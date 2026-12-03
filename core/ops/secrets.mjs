@@ -1,8 +1,8 @@
-// secrets.*: 設定 › 秘密情報と変数（core/secrets.mjs。ADR 0217）。
+// secrets.*: 設定 › 秘密情報と変数（core/secrets.mjs）。
 //
-// 値は返さない（変数の値だけは返す）。危険度は ADR 0217 の表のとおり:
+// 値は返さない（変数の値だけは返す）。危険度は の表のとおり:
 //   一覧 read・変数 write・使い道を狭める write／広げる guarded・削除 guarded・AI が作った値 guarded・人に頼む write。
-//   人の項目の秘密の値を入れる・差し替える（secrets.save・secrets.import・secrets.answerRequest）は human-only（「秘密の値」の組。ADR 0094）。
+//   人の項目の秘密の値を入れる・差し替える（secrets.save・secrets.import・secrets.answerRequest）は human-only（「秘密の値」の組）。
 // 本体はサーバーが ctx.secrets で渡す（core/server.mjs の secretsOps）。
 import { z } from 'zod';
 import { defineOp, OpError } from './registry.mjs';

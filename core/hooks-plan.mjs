@@ -1,4 +1,4 @@
-// 「Pleiad がそろえる」の組み立て（ADR 0049、docs/context-runtime.md「Hooks」）。純粋な関数だけを置く（ファイルもプロセスも触らない）。
+// 「Pleiad がそろえる」の組み立て（docs/context-runtime.md「Hooks」）。純粋な関数だけを置く（ファイルもプロセスも触らない）。
 //   Claude Code: query() の hooks コールバックで Pleiad の登録を渡し、ネイティブはフラグ設定の disableAllHooks で止める
 //   Codex:       thread/start・thread/resume の config に hooks（登録）と hooks.state（自分の定義に trusted_hash、ユーザー・プロジェクトの key に enabled:false）
 //   Antigravity: Pleiad の一時の置き場（--add-dir）の .agents/hooks.json に、登録（pleiad-<id>、アダプター越し）と、ネイティブの名前ごとの { enabled: false }
@@ -11,7 +11,7 @@ import { convertHook, ADAPTER_MARGIN, adapterCommand, defaultTimeout, safeAdapte
 export const CLAUDE_CALLBACK_UNSUPPORTED = ['SessionStart', 'Setup'];
 // Antigravity のツールのイベント（matcher group を持つ）
 const AGY_TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse']);
-// Codex の hooks の state で止める出どころ（hooks/list の source）。プラグイン・管理者の定義は止めない（ADR 0045）
+// Codex の hooks の state で止める出どころ（hooks/list の source）。プラグイン・管理者の定義は止めない
 export const CODEX_STOP_SOURCES = new Set(['user', 'project']);
 export const AGY_NAME_PREFIX = 'pleiad-';
 // agy の置き場の .agents の中のアダプターのフォルダー
@@ -122,7 +122,7 @@ export function codexKeyMatches(h, row) {
 }
 /**
  * Codex の hooks.state。probe は同じ表を起動の -c で渡した app-server の hooks/list（source: sessionFlags の定義の currentHash）、
- * list はその会話の app-server の hooks/list（ネイティブの定義）。stopRows（ADR 0338）があれば、その行（path・event・group・handler）の key だけを止め（{ source } は出どころごと止める）、
+ * list はその会話の app-server の hooks/list（ネイティブの定義）。stopRowsがあれば、その行（path・event・group・handler）の key だけを止め（{ source } は出どころごと止める）、
  * ほかのユーザー・プロジェクトの定義は動き続ける（kept）。
  * 戻り: { state, stopped（止めるネイティブ）, kept（止めない出どころ: プラグイン・管理者）, untrusted（hash が取れなかった自分の定義の数） }
  */
@@ -230,7 +230,7 @@ export function claudeIdentityOutput(event, result) {
 }
 
 /**
- * 担当の切り替えで止まる・動き続けるネイティブの行の区分（ADR 0049）。止め方の無い出どころは「動き続ける」（kept）。
+ * 担当の切り替えで止まる・動き続けるネイティブの行の区分。止め方の無い出どころは「動き続ける」（kept）。
  * 元の設定で動いていないもの（agy の enabled:false・同じ名前で止まっている、Codex の /hooks で止めた・未審査・変更あり）は inactive
  * （止めても再開しても変わらない。取り込むならオフで）
  */
@@ -250,7 +250,7 @@ export function nativeFate(row) {
 export function classifyNativeRun({ record, backend, pleiad = false, name = '', event = '', leak = false }) {
   if (record?.owner !== 'ply' || pleiad) return { leak: false, unknownNative: false };
   if (backend !== 'claude') return { leak: leak === true, unknownNative: false };
-  // Hook × エージェント（ADR 0338）で Claude をまとめて止めていないターンは、ネイティブの定義が動いてよい
+  // Hook × エージェントで Claude をまとめて止めていないターンは、ネイティブの定義が動いてよい
   if (record.mode === 'agents' && !record.stopAll) return { leak: false, unknownNative: false };
   const at = String(name).indexOf(':'), matcher = at < 0 ? null : String(name).slice(at + 1);
   const hit = (record.stopped ?? []).some(r => r.event === event && (matcher === null ? !r.matcher || r.matcher === '*' : r.matcher === matcher));

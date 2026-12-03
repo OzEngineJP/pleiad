@@ -2,7 +2,7 @@
 // 画面の WS コマンド（newSession・deleteUnsentSession・abort・resume・compactConversation・cancelCompaction・setConversationAutoCompaction・
 // setTurnSettings・listMessages・messageAction・markRead・lineage・sessionChanges・suggestTitle）の中身はここへ移した。WS は同じ操作を呼ぶだけの外側（core/server.mjs の viaOp）。
 // 本体（実際に会話を動かす処理）はサーバーが ctx.conversations で渡す（core/server.mjs の opsConversations）。
-// 返り値は AI が 1 回で読める大きさに抑える（一覧は limit / cursor、本文は切る）。画面（人）には uiHandler で、画面が読む全量の形を返す（ADR 0091 追記）。
+// 返り値は AI が 1 回で読める大きさに抑える（一覧は limit / cursor、本文は切る）。画面（人）には uiHandler で、画面が読む全量の形を返す。
 import { z } from 'zod';
 import { agentT, t } from '../i18n.mjs';
 import { familyOf } from '../lineage.mjs';
@@ -15,7 +15,7 @@ const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
 /** sessions.listMessages: 1 件の本文の字数 */
 export const OUTBOX_CHARS = 500;
 
-// ---- 別の会話へ送る（sessions.send）の強さの比べ方と歯止め（ADR 0104）
+// ---- 別の会話へ送る（sessions.send）の強さの比べ方と歯止め
 
 /** sessions.send の本文の字数の上限 */
 export const SEND_TEXT_MAX = 100_000;
@@ -189,7 +189,7 @@ export const conversationOps = [
     },
   }),
 
-  // 会話を消す（送った会話も）。Pleiad の記録だけを消し、ネイティブの会話（transcript・rollout）は残す。戻せないので guarded（ADR 0147）。
+  // 会話を消す（送った会話も）。Pleiad の記録だけを消し、ネイティブの会話（transcript・rollout）は残す。戻せないので guarded。
   // 走っている・承認や裏の作業を待っている・委譲の子が終わっていない・bot の会話は、サーバーが断る（ctx.conversations.delete）
   defineOp({
     id: 'sessions.delete',
@@ -379,7 +379,7 @@ export const conversationOps = [
     uiHandler: (ctx, { sessionId: id }) => ctx.conversations.outbox(id),
   }),
 
-  // 別の会話にメッセージを送る（AI・CLI・HTTP の口。ADR 0104）。画面の送信（WS の sendMessage）と同じ送信待ちに積み、宛先の会話の承認モードで走る。
+  // 別の会話にメッセージを送る（AI・CLI・HTTP の口）。画面の送信（WS の sendMessage）と同じ送信待ちに積み、宛先の会話の承認モードで走る。
   // 宛先の履歴には「<送り手> があなたの代わりに送信」の印で出る（人の発言と見分ける）。画面の送信は添付・巻き戻し・承認モードの欄を持つので WS のまま
   defineOp({
     id: 'sessions.send',

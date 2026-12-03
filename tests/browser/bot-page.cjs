@@ -1,11 +1,11 @@
 // playwright-cli -s=bot-page run-code --filename=tests/browser/bot-page.cjs
 // fake,codex,antigravity を有効にした、実データと分離したサーバー（別ポート・使い捨ての置き場）を開いてから実行する
 // （AGENT_HOST_BACKENDS=fake,codex,antigravity AGENT_HOST_CODEX_BIN="node tests/lib/fake-codex.mjs" AGENT_HOST_AGY_BIN="node tests/lib/fake-agy.mjs"）。
-// bot のページと作成・記憶の一覧（web/channels/bot-page.mjs・memory-list.mjs。ADR 0109・0110）:
-//   作る 3 段（名前 → 色 → 人格。名前が空なら次へ進めない。ADR 0362）・設定の変更（名前・色・人格・モデル・エフォート・承認モード・フォルダー・他の会話に送る）、
-//   Antigravity（承認モードは 5 つ。ADR 0365）・全部自動ではフォルダーを「すべてのフォルダー」で非活性（Codex の全部自動は限れるので活性のまま）、
+// bot のページと作成・記憶の一覧（web/channels/bot-page.mjs・memory-list.mjs）:
+//   作る 3 段（名前 → 色 → 人格。名前が空なら次へ進めない）・設定の変更（名前・色・人格・モデル・エフォート・承認モード・フォルダー・他の会話に送る）、
+//   Antigravity（承認モードは 5 つ）・全部自動ではフォルダーを「すべてのフォルダー」で非活性（Codex の全部自動は限れるので活性のまま）、
 //   記憶の直す・忘れる・元に戻す・出どころ、360 幅で横にはみ出さない。
-//   作ると、その bot の DM が開いて入力欄に焦点がある（ADR 0358）。DM の見出しの名前から bot のページへ行ける。
+//   作ると、その bot の DM が開いて入力欄に焦点がある。DM の見出しの名前から bot のページへ行ける。
 async page => {
   // run-code は Node のモジュールも process も使えない。このリポジトリの絶対パスを書いてから実行する（フォルダーを足す確認に使う）
   const ROOT = 'C:/path/to/ply';
@@ -178,7 +178,7 @@ async page => {
   await waitBot('Owl2', b => b.mode === 'auto', '承認モードを戻す');
   check(await page.locator('#botView .bp-fold.allf').count() === 0 && await page.locator('#botAddFolder').isEnabled(), '戻すとフォルダーを限れる');
 
-  // ---- 記憶（bot ごとの層だけ。ADR 0385）。直す・忘れる・元に戻す・出どころ
+  // ---- 記憶（bot ごとの層だけ）。直す・忘れる・元に戻す・出どころ
   const dm = (await call('bots.list')).bots.find(b => b.name === 'Owl2').dmChannelId;
   const post = await call('channels.post', { channelId: dm, text: 'ベンチマークは 3 回の中央値で比べて' });
   const botId = (await botOf('Owl2')).id;
@@ -225,7 +225,7 @@ async page => {
   await panel.getByText('金曜に本番へ出さない', { exact: true }).waitFor();
   check(true, '別の経路で書いた記憶が一覧に現れる');
 
-  // ---- Antigravity: 承認モードは 5 つ（ACP。ADR 0365）。「1 つだけ」の 1 行は出ない。全部自動（yolo）ではフォルダーは「すべてのフォルダー」
+  // ---- Antigravity: 承認モードは 5 つ（ACP）。「1 つだけ」の 1 行は出ない。全部自動（yolo）ではフォルダーは「すべてのフォルダー」
   await makeBot('Kit');
   const kit = await call('bots.update', { botId: (await botOf('Kit')).id, backend: 'antigravity' });
   await botPage(kit.id);

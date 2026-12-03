@@ -300,7 +300,7 @@ export function createClientTaskCards(dependencies) {
 
   function receiveTaskSettings(ev) {
     if (ev.type !== 'agentTaskChanged') return false;
-    // 終わったタスクは running に載らないため、既知の行を取り直す（ADR 0134）。
+    // 終わったタスクは running に載らないため、既知の行を取り直す。
     dependencies.sessionStore.invalidateTaskTrees(ev);
     void taskIndex.fetch([ev.taskId], { known: true });
     return true;

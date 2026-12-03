@@ -1,4 +1,4 @@
-// worktree の画面の部品（web/worktree-ui.mjs。ADR 0089）を最小の DOM で見る。
+// worktree の画面の部品（web/worktree-ui.mjs）を最小の DOM で見る。
 // 別の会話の書き込みの知らせ・会話の中の静かな 1 行の状態（here / backing / back）・
 // 右パネルの「残っている worktree」（取り込みを頼む・退避して消す・残す・取り消し・元に戻す）・取り込みの依頼文。
 import assert from 'node:assert/strict';

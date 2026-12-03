@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 import { relTime } from './dom.mjs';
-// 通知ボタンと通知の一覧（承認済み 2026-10-06。docs/design-system.md「通知の一覧」、ADR 0149）。
+// 通知ボタンと通知の一覧（承認済み 2026-10-06。docs/design-system.md「通知の一覧」）。
 // 脇の頭（ロゴの右）のベル → 浮く面（広い幅はポップ、700px 以下は下からのシート）。サーバーの notifications.*（core/ops/notifications.mjs）を読む。
 //
 //   ベル … 未読があれば右上に件数。あなた待ちが（未読で）あれば ◆ を前に付ける。件数はベルの名前（aria-label）にも入れる
@@ -27,7 +27,7 @@ export function describeNotification(n, t, titleOf = () => '') {
   const title = live || n.title || '';
   const name = n.actor?.name || '';
   const open = n.kind === 'wait' && n.resolvedAt == null;
-  // 同期で届いた変更の受け入れ待ち（ADR 0250）: 続いている状態の 1 行。開くのは設定 › Pleiad Plus
+  // 同期で届いた変更の受け入れ待ち: 続いている状態の 1 行。開くのは設定 › Pleiad Plus
   if (n.kind === 'wait' && n.ask === 'syncInbox') {
     return { icon: 'wait', line: t('inbox.line.syncInbox', { count: Number.isFinite(n.count) ? n.count : 1 }), place: t('inbox.place.plus'), outcome: '', open: true };
   }
@@ -50,7 +50,7 @@ export function describeNotification(n, t, titleOf = () => '') {
   let line;
   if (n.kind === 'wait') {
     const what = ['question', 'chrome', 'command', 'device'].includes(n.ask) ? n.ask : 'approval';
-    // 端末の追加の許可待ち（ADR 0248）は、待っている端末の名前を出す（題に入れてある）
+    // 端末の追加の許可待ちは、待っている端末の名前を出す（題に入れてある）
     const who = what === 'device' ? title : name;
     line = t(`inbox.line.${what}.${who ? 'named' : 'plain'}.${open ? 'open' : 'closed'}`, { name: who });
   } else if (n.kind === 'failed') {
@@ -70,7 +70,7 @@ export function describeNotification(n, t, titleOf = () => '') {
       : (n.threadTitle || '');
   } else if (n.target?.sessionId) place = t('inbox.place.chat', { title: title || t('session.untitled') });
   else if (n.target?.settings === 'remote') place = t('inbox.place.remote');
-  // Chrome の操作待ちが済んだことは「承認済み」と言わない（承認ではない）。「…待っていました」だけで足りる。戻らないコマンド（ADR 0227）の決着も同じ
+  // Chrome の操作待ちが済んだことは「承認済み」と言わない（承認ではない）。「…待っていました」だけで足りる。戻らないコマンドの決着も同じ
   const outcome = n.kind === 'wait' && n.outcome && !(n.ask === 'chrome' && n.outcome === 'allowed') && n.ask !== 'command' ? t(`inbox.outcome.${n.outcome}`) : '';
   const icon = n.kind === 'wait' ? (open ? 'wait' : 'closed') : n.kind;
   return { icon, line, place, outcome, open };

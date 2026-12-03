@@ -1,4 +1,4 @@
-// 入力欄の編集欄（ADR 0060）。contenteditable の 1 要素を、Markdown をその場で整える編集欄にする（外部のライブラリは使わない）。
+// 入力欄の編集欄。contenteditable の 1 要素を、Markdown をその場で整える編集欄にする（外部のライブラリは使わない）。
 //
 // - 正本は Markdown の文字列。ソースの 1 行 = 1 つのブロック（div.md-b）。行の種類（見出し・箇条書き・引用・コード・添付）と
 //   インラインの強調は DOM に描く。往復では文字が変わらない（web/md-doc.mjs）。
@@ -328,7 +328,7 @@ export function createMarkdownEditor(root, o) {
     div.dataset.state = pend.state === 'sending' || pend.state === 'importing' ? pend.state : 'failed';
     const box = el('div', 'md-att-up');
     if (pend.state === 'importing') {
-      // ホストが取りに行っている画像（貼り付けの HTML。ADR 0141）。進み具合は分からないので細い棒の中を光が往復する
+      // ホストが取りに行っている画像（貼り付けの HTML）。進み具合は分からないので細い棒の中を光が往復する
       box.dataset.state = 'importing';
       box.title = t('chat.paste.importingTitle', { name: pend.name, host: pend.host ?? '' });
       box.append(el('span', 'md-att-up-name', pend.name));
@@ -354,7 +354,7 @@ export function createMarkdownEditor(root, o) {
   }
 
   /**
-   * 札の操作（キャンセル・外す・再試行）。アイコンだけのボタンで、名前は title と aria-label に持たせる（ADR 0252）。
+   * 札の操作（キャンセル・外す・再試行）。アイコンだけのボタンで、名前は title と aria-label に持たせる。
    * 色の無い字で、ポインターを置くと面が出る（無彩の面に --ink-blue の字は載せない。docs/design-system.md）
    */
   function actions(...items) {
@@ -400,7 +400,7 @@ export function createMarkdownEditor(root, o) {
   };
 
   // ---- 行の飾り（字下げ・項目の記号・引用の線・コードの角）。どれも前後の行で決まる（親の項目・番号・引用の深さ）ので、
-  // 行の中身とは別に、行の記号を上から読んだ入れ物（md-doc.mjs の rowTree。遅延の続きは使わない。ADR 0301）から毎回つける。
+  // 行の中身とは別に、行の記号を上から読んだ入れ物（md-doc.mjs の rowTree。遅延の続きは使わない）から毎回つける。
   // 字下げ・記号の決まりは履歴と同じ（md-structure.mjs の lineIndent・itemMarker）。
   // 中身（子の要素）には触らず属性だけを替えるので、キャレット・選択・IME の途中の字は動かない
   const decoKey = new WeakMap();
@@ -630,7 +630,7 @@ export function createMarkdownEditor(root, o) {
   }
   /**
    * クリップボードに構造のある HTML（見出し・リスト・引用・コード・太字・リンク・画像・表など）があれば、text/plain があっても HTML を優先し、
-   * 入力欄の形にして入れる（書式は Markdown に、画像は文中の札に。docs/adr/0141）。入れたら true。
+   * 入力欄の形にして入れる（書式は Markdown に、画像は文中の札に）。入れたら true。
    * 構造の無い HTML（色付きの span だけの VS Code・ターミナルなど）・シェルの形・コードの中は対象外で、text/plain を使う。
    * HTML は DOM に入れない（DOMParser で読むだけ。外の画像は読み込まれない）。Ctrl+Shift+V は text/plain だけが届くので平文になる
    */
@@ -1112,7 +1112,7 @@ export function createMarkdownEditor(root, o) {
     hasAttachment(key) { return atomsNow().has(key); },
     attachmentKeys() { return new Set(atomsNow()); },
     /**
-     * 文の中に札の無い添付を、末尾に札として置く（下書き・履歴から戻した添付で、文に印が無いもの。添付の一覧の面は無い。ADR 0252）。
+     * 文の中に札の無い添付を、末尾に札として置く（下書き・履歴から戻した添付で、文に印が無いもの。添付の一覧の面は無い）。
      * 戻す・やり直しの起点にする（置いたことは戻す対象にしない）。置いた数を返す
      */
     placeAtEnd(paths) {

@@ -86,11 +86,11 @@ export default async function (t) {
     // 見つけられないままログインを見張ると、ログインの時間切れ（10 分）まで帰ってこない
     if (!installed.installed) return;
 
-    // ---- 4. ログイン。ACP の authenticate（oauth-personal）でブラウザーを開く（ADR 0365 の追記）
+    // ---- 4. ログイン。ACP の authenticate（oauth-personal）でブラウザーを開く
     //
     // 1 つ目のアカウントは OS の資格情報ストアに置く既定の場所のまま（ファイル保存の env は付けない）。
     // 身代わりは合図のファイル（signedInBrowser）ができるまでブラウザーを待ち、済むと印のファイル（authFile）を書く
-    // 先に 1 度［やめる］: authenticate を待つ agy を止めて CANCELLED で返り、ほかの窓には cancelled が届く（ADR 0243）
+    // 先に 1 度［やめる］: authenticate を待つ agy を止めて CANCELLED で返り、ほかの窓には cancelled が届く
     const first = c.mark();
     const abandoned = c.cmd("authLogin", { backend: "antigravity" }).then(() => null, (e) => e);
     const waiting = await c.waitFor((e) => e.type === "auth" && e.phase === "url", { ms: 30_000, from: first });

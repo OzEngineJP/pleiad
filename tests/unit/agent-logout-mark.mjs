@@ -1,6 +1,6 @@
 // 設定 › エージェント設定の「CLI のログイン」のカードの［ログアウト］を出すかは、能力の印 logout で決める（エージェント名では決めない）。
 // 外せないエージェント（OpenCode）は印が impossible で、画面には logout: false だけが届く。OpenCode は代わりに、端末で打つコマンドを案内する。
-// Antigravity は agy が initialize で auth.logout を申告するので外せる（ADR 0365 の追記）。
+// Antigravity は agy が initialize で auth.logout を申告するので外せる。
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';

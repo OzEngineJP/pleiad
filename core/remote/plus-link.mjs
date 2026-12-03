@@ -30,7 +30,7 @@
 //   ほかのアカウントになった、または止まったあとに GET /v1/account を読めて plus のまま（accountReadAt が進んだ）。
 //   止まっている間に session の知らせや設定の書き換えで見直しが来ても、これらが無ければ張りに行かない
 //
-// 受け入れ（onIncomingAdmit）: 中継が deviceId の無い端末を incoming {admit:true} で知らせたとき（ADR 0248）。
+// 受け入れ（onIncomingAdmit）: 中継が deviceId の無い端末を incoming {admit:true} で知らせたとき。
 //   Noise IK の応答側でハンドシェイクし、メッセージ 1 の plus を verifyAdmission で確かめる（今のアカウントのものでなければ
 //   窓を出さずに断る）。既定の確かめは受け入れの券 plus.ticket（aud:"pleiad-host"）: 署名（<api>/.well-known/pleiad-keys）・
 //   期限・hostId が自分・devicePub が Noise の相手の静的鍵・uid が今のアカウント・jti が初めて。どれかが違えば 'account'、

@@ -1,4 +1,4 @@
-// ply_shell: Pleiad がホストでシェルのコマンドを走らせる MCP（ADR 0227 §1）。会話ごとの HTTP の口（core/mcp-bridge.mjs）。
+// ply_shell: Pleiad がホストでシェルのコマンドを走らせる MCP。会話ごとの HTTP の口（core/mcp-bridge.mjs）。
 //
 // ツール: run（少し待つ。終わらなければ止めずに裏のジョブへ移して戻る）・start（裏で始めてすぐ戻る）・output（ジョブの出力の続き）・stop（ジョブを止める）・list（この会話のジョブ）。
 // - run の待ちは既定 RUN_WAIT_MS（timeoutMs で RUN_WAIT_MAX_MS まで）。過ぎたら kind を start に変え（promote）、ジョブ id・今までの出力・「まだ走っている」を返す。
@@ -10,7 +10,7 @@
 //   （エージェントのサンドボックスの外になるので、エージェント側の承認とは別に Pleiad が決める。エージェント側では ply_shell を自動で通す）。
 //   カードで「常に許可」が選ばれたらその会話の印を覚え、以後は確認を出さない（読むだけのモードへ変わったら印があっても断る）
 // - ジョブの出力はメモリだけ（OUTPUT_KEEP。古い方から捨て、どこまで捨てたかを数える）。データ置き場に書かない。
-//   保持役に載せたジョブ（ADR 0270 段 2a）は、保持役の子の記録にも残る（サーバーを入れ替えても output・list で読める）
+//   保持役に載せたジョブは、保持役の子の記録にも残る（サーバーを入れ替えても output・list で読める）
 // - 終わったジョブは JOBS_KEPT まで覚える（output で読み直せる）。起動で引き取るのも、会話ごとに新しい JOBS_KEPT 件と、
 //   RESTORE_ENDED_MAX_AGE_MS より新しいものだけ。会話のジョブを止めたとき（stopSession）は、保持役の記録も捨てる
 //
@@ -36,7 +36,7 @@ import { agentT } from './i18n.mjs';
 export const SHELL_MCP_PATH = '/mcp/shell';
 export const SHELL_SERVER = 'ply_shell';
 export const SHELL_TOOL_NAMES = Object.freeze(['run', 'start', 'output', 'stop', 'list']);
-/** run が終わるのを待つ時間の既定。過ぎても止めず、裏のジョブ（start と同じ扱い）に移して戻る（ADR 0227 の 2026-11-25 の追記） */
+/** run が終わるのを待つ時間の既定。過ぎても止めず、裏のジョブ（start と同じ扱い）に移して戻る */
 export const RUN_WAIT_MS = 30_000;
 /** timeoutMs で伸ばせる待ちの上限。MCP のクライアント（OpenCode など）は 300 秒前後で通信を切るので、それより短くする */
 export const RUN_WAIT_MAX_MS = 240_000;
@@ -156,7 +156,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
   }
 
   /** ジョブを始める。終わったら onJobEnd。job.done は結果の Promise。
-   * 保持役があれば保持役の子に載せ（ADR 0270 段 2a）、載せられなければ今の流れ（サーバーの子） */
+   * 保持役があれば保持役の子に載せ、載せられなければ今の流れ（サーバーの子） */
   function launch(sessionId, plan, { timeoutMs, kind }) {
     const map = jobsOf(sessionId);
     const job = { id: `sh-${crypto.randomUUID().slice(0, 8)}`, kind, stoppedBy: null, sessionId, command: plan.command, cwd: plan.cwd, shell: plan.shell, startedAt: now(),
@@ -307,7 +307,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
   }
 
   /**
-   * 起動で、保持役に残ったジョブを復元する（ADR 0270 の規則 ③。core/ply-shell-held.mjs の adoptable）。
+   * 起動で、保持役に残ったジョブを復元する（core/ply-shell-held.mjs の adoptable）。
    * 走っているジョブは onJobStart で数え直し、終わりを処理していないジョブは onJobEnd を出す。ack 済みの終わりは出し直さない
    */
   function restore(items) {
@@ -385,7 +385,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     cwds: () => [...sessions.values()].flatMap((m) => [...m.values()].filter((j) => j.endedAt == null).map((j) => j.cwd)),
     /** 起動で拾う（core/ply-shell-held.mjs の adoptable） */
     restore,
-    /** アプリの終了（同期）。保持役の子は札を置き直して stop を書く（次の起動が引き取らない。ADR 0270 決定 4） */
+    /** アプリの終了（同期）。保持役の子は札を置き直して stop を書く（次の起動が引き取らない） */
     stopAll() {
       for (const map of sessions.values()) for (const j of map.values()) if (j.endedAt == null) stopJob(j, 'session');
     },

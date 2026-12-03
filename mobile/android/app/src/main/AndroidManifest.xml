@@ -45,7 +45,7 @@
                 <data android:scheme="pleiad" android:host="pair" />
             </intent-filter>
 
-            <!-- pleiad://open?h=<hostId>&s=<sessionId>: a notification (ADR 0086) opening that conversation. It only opens the
+            <!-- pleiad://open?h=<hostId>&s=<sessionId>: a notification opening that conversation. It only opens the
                  host's window on a host already paired here; nothing is read or changed by the link. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -90,7 +90,7 @@
             android:launchMode="singleTop"
             android:exported="false" />
 
-        <!-- Notifications while away (ADR 0086): keeps one light line per host to the relay and shows what arrives.
+        <!-- Notifications while away: keeps one light line per host to the relay and shows what arrives.
              remoteMessaging: messages from another device (not dataSync, which Android stops after 6 hours) -->
         <service
             android:name=".NotifyService"

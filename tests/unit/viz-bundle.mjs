@@ -1,5 +1,5 @@
-// 可視化の束（ADR 0295 の 3 の 4。core/viz-bundle.mjs）と、記録の行の束（core/history.mjs）と、束を作る集め役（core/visualize.mjs）。
-//   - HTML と同じフォルダーの下を束にする。ドットで始まる名前・node_modules・ジャンクションは入れない。データ置き場の中のものは入れない（ADR 0050）
+// 可視化の束（core/viz-bundle.mjs）と、記録の行の束（core/history.mjs）と、束を作る集め役（core/visualize.mjs）。
+//   - HTML と同じフォルダーの下を束にする。ドットで始まる名前・node_modules・ジャンクションは入れない。データ置き場の中のものは入れない
 //   - 上限（200 ファイル・32 MiB・1 ファイル 8 MiB）を超えたら HTML だけの束にして、行に理由を残す
 //   - 中身は sha256 の名前で 1 つだけ。目録のハッシュが束のハッシュ。名前と中身が合わない目録は読まない
 //   - 起動の片付け: 記録に名前が出ない束を消す（猶予の内は残す。記録が読めなければ何もしない）。前の片付けから 7 日は記録を読まない
@@ -56,7 +56,7 @@ export default async function (t) {
     t.ok('入口はファイルを読み直さず、会話の行と同じ中身（entryBody）を使う',
       edited.hash !== bundle.hash && (await fs.readFile(blobPath(dataDir, edited.files.find(f => f.path === 'chart.html').sha256), 'utf8')) === '<p>会話に載せた版</p>');
 
-    // 束の中のファイルも 1 つずつ ADR 0050 の検査をかける（データ置き場のアップロードの外は守られる）
+    // 束の中のファイルも 1 つずつ の検査をかける（データ置き場のアップロードの外は守られる）
     const insideData = path.join(dataDir, 'viz');
     await fs.mkdir(insideData);
     await fs.writeFile(path.join(insideData, 'x.html'), '<p>x</p>');

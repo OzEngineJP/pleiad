@@ -141,7 +141,7 @@ export function createDelegateCards(dependencies) {
   function pinnedFacts(card, routing) {
     const result = delegateResultJson(card) ?? {};
     const task = taskById(card.dataset.taskId) ?? {};
-    // 依頼元が子の設定を替えたら（ADR 0134）、ply_delegate の返り値は前の委譲先のもの。タスクの記録の今の mode を使う
+    // 依頼元が子の設定を替えたら、ply_delegate の返り値は前の委譲先のもの。タスクの記録の今の mode を使う
     const mode = (routing.changed ? task.mode ?? result.mode : result.mode ?? task.mode) ?? '';
     // worktree の子は、パスの代わりに「作業場所」の行（ブランチ付き。paintDelegateWorkspace）が出る
     return { names: routingNames, mode: mode ? cachedVocabFor(routing.target.backend, routing.target.account ?? task.account ?? '')?.modes?.[mode]?.label ?? mode : '', cwd: task.worktree ? '' : result.cwd ?? task.cwd ?? '',
@@ -149,7 +149,7 @@ export function createDelegateCards(dependencies) {
   }
 
   function delegateDetail(card, routing) {
-    // 子の自動圧縮の閾値と内訳（タスクの記録の compaction。最後に走った子のターンの分。ADR 0166）
+    // 子の自動圧縮の閾値と内訳（タスクの記録の compaction。最後に走った子のターンの分）
     return isAutoRouting(routing)
       ? routingDetail(routing, { showCandidates: showRoutingCandidates, names: routingNames, logo: routingLogo, onRetry: host => mountRetryEntry(host, t('routing.retry.open'), button => toggleRetry(card, button)),
         compaction: taskById(card.dataset.taskId)?.compaction ?? null })
@@ -210,7 +210,7 @@ export function createDelegateCards(dependencies) {
     (card.querySelector('.tc-pane-main') ?? card.querySelector('.tc-details-body'))?.prepend(...(request ? [request] : []), where, delegateDetail(card, routing));
     paintRouteLine(card, routing);
     paintRetried(card);
-    // 開いたとき、子の作業場所（worktree のブランチ）の行を出す。「変更」の行（ADR 0085 の決定 6）は ADR 0354 でやめた
+    // 開いたとき、子の作業場所（worktree のブランチ）の行を出す。
     const shell = card.querySelector('.tc-details');
     if (shell && !shell.dataset.gitHook) {
       shell.dataset.gitHook = '1';
@@ -219,7 +219,7 @@ export function createDelegateCards(dependencies) {
     } else if (shell?.open) paintDelegateWorkspace(card);
   }
 
-  /** 委譲カードの「作業場所」の行（worktree のとき。ブランチと「worktree」。ADR 0089）。開いたときに出す */
+  /** 委譲カードの「作業場所」の行（worktree のとき。ブランチと「worktree」）。開いたときに出す */
   function paintDelegateWorkspace(card) {
     const task = taskById(card.dataset.taskId);
     card.querySelector('.wt-delegate')?.remove();
@@ -272,7 +272,7 @@ export function createDelegateCards(dependencies) {
     for (const [b, acct] of missing) loadVocab(b, acct, state.cwd || '').then(paint).catch(() => {});
   }
 
-  /** 委譲先の印（依頼元が子の設定を替えると変わる。ADR 0134） */
+  /** 委譲先の印（依頼元が子の設定を替えると変わる） */
   const routeSig = routing => [routing?.target?.backend, routing?.target?.model, routing?.changed?.at].join('|');
 
   /** 依頼元が委譲先を替えた。題の前と行き先の行のロゴ、行き先の行を新しい委譲先で書き直す */
@@ -341,7 +341,7 @@ export function createDelegateCards(dependencies) {
 
   /**
    * 委譲カードの右端（値の列）。動いている間は弧と経過（m:ss）、承認待ちは差し色の字だけ、失敗は「✕ 失敗」、
-   * 終わったものは静止した印（✓・横線）。終わった時刻は触れたときだけ。弧・印で足りる状態の字は出さない（ADR 0067）。
+   * 終わったものは静止した印（✓・横線）。終わった時刻は触れたときだけ。弧・印で足りる状態の字は出さない。
    * 印の名前は読み上げ・title が持つ
    */
   function delegateStateOf(item) {
@@ -393,7 +393,7 @@ export function createDelegateCards(dependencies) {
       if (!res || card.classList.contains('tc-error')) continue;
       const item = card.dataset.taskId ? items.find(i => i.taskId === card.dataset.taskId) : items.find(i => i.origin && i.origin === card.dataset.id);
       const next = item ? delegateStateOf(item) : null;
-      // worktree が終わった後も台帳に残っている（未取り込み）。閉じた行の右端に出す（ADR 0089）
+      // worktree が終わった後も台帳に残っている（未取り込み）。閉じた行の右端に出す
       const unmerged = Boolean(item?.worktree?.live) && !item.live;
       const sig = next ? `${next.key}|${next.when ?? ''}|${next.mark?.getAttribute('aria-label') ?? ''}|${next.text ?? ''}|${unmerged ? 'u' : ''}` : '';
       // 読み上げ名は、題・委譲先・状態。押すと開く（summary は開閉の状態を持つ）

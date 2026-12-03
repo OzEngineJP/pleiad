@@ -1,4 +1,4 @@
-// tests/browser/browser-files-load.cjs の補助（ADR 0320）。run-code の中では fs が使えないので、
+// tests/browser/browser-files-load.cjs の補助。run-code の中では fs が使えないので、
 // 「ファイルを書き換える」操作だけを、種のリポジトリの直下に限った小さな HTTP の口で受ける（127.0.0.1 のみ）。
 // 使い方: node tests/browser/browser-files-load-writer.mjs <シードしたリポジトリ> [port=7457]
 //   POST /write?name=<ファイル名（直下の 1 つだけ）>  本文がそのまま新しい中身になる

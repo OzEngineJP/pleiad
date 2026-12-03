@@ -1,12 +1,12 @@
 // sessions.* のうち、会話の中で動いているもの（バックグラウンドの処理・サブエージェント）を読む・止める操作と、
-// エージェントの切り替え・グループの外し方（ADR 0105）。画面の WS コマンド（loadBackground・stopBackground・loadSubagent・findSubagent・
+// エージェントの切り替え・グループの外し方。画面の WS コマンド（loadBackground・stopBackground・loadSubagent・findSubagent・
 // switchBackend・setGrouped）はこの操作を呼ぶ薄い外側。本体はサーバーが ctx.sessionWork で渡す（core/server.mjs の opsSessionWork）。
 // 画面（人）には今までの形を返し（uiHandler）、AI・CLI には一覧を limit / cursor で区切り、本文と出力を切った形を返す。
 //
 // 危険度:
 //   switchBackend は guarded。sessions.setTurnSettings の backend（次のターンからの切り替え）と同じ理由（承認モードの掛かる範囲と既定のモードが変わる）で、
 //   こちらだけ緩めると抜け道になる。切り替え先の最初の承認モードが今より緩くなる（例: Antigravity は全自動）切り替えは、AI からは NEEDS_UI で断る
-//   （承認モードは人だけが決める。ADR 0094）。
+//   （承認モードは人だけが決める）。
 //   stopBackground は write（裏の処理を 1 本止めるだけ。会話もターンも消えない）。他の会話のものも止められるので、読み取りの会話からは断る（sessions.abort と同じ）。
 //   setGrouped は write（一覧の見え方だけ）。
 import { z } from 'zod';

@@ -1,4 +1,4 @@
-// 委譲先の自動選択（docs/agent-delegation.md「委譲先の自動選択」。決定は docs/adr/0022-delegation-routing.md）。
+// 委譲先の自動選択（docs/agent-delegation.md「委譲先の自動選択」。決定は ）。
 //
 // ここはプロセスも HTTP も起こさない純粋な関数だけを置く。難しさを自動で決めるモデル（HTTP）は core/delegation-judges.mjs、
 // 使用量の取り置き（定期的な取得）は core/delegation-usage.mjs。「古い」の閾値（STALE_MS）はそちらの定数を使う。
@@ -65,7 +65,7 @@ export const DEFAULTS = Object.freeze({
     design: Object.freeze(['t3', 't4', 't4']), ux_change: Object.freeze(['t4', 't4', 't4']),
     ux_new: Object.freeze(['t4', 't4', 't4']), visual: Object.freeze(['t4', 't4', 't4']),
   }),
-  // レベルごとの子の思考の強さ（ADR 0164）。'*' はレベルの既定、候補の id（backend:model）はその候補だけの上書き。'' は会話の既定に従う
+  // レベルごとの子の思考の強さ。'*' はレベルの既定、候補の id（backend:model）はその候補だけの上書き。'' は会話の既定に従う
   efforts: Object.freeze({
     t1: Object.freeze({ '*': 'low' }), t2: Object.freeze({ '*': 'medium' }), t3: Object.freeze({ '*': 'medium' }),
     t4: Object.freeze({ '*': 'high' }),
@@ -79,7 +79,7 @@ const WEEK_MINUTES = 10080;
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
- * 候補の id。`backend:model` と `backend@<アカウント id>:model`（ADR 0264）。最初の `:` で分け、前半に `@` があればその後ろがアカウント。
+ * 候補の id。`backend:model` と `backend@<アカウント id>:model`。最初の `:` で分け、前半に `@` があればその後ろがアカウント。
  * model に `:`・`@` が入ってもそのまま。account は `@` が無ければ null（アカウントを持てるエージェントではログイン中のアカウント）
  */
 export function parseCandidate(id, { allowDefault = false } = {}) {
@@ -91,18 +91,18 @@ export function parseCandidate(id, { allowDefault = false } = {}) {
   if (mark < 0) return { backend: head, model, account: null };
   const account = head.slice(mark + 1);
   if (mark === 0 || !ACCOUNT_ID.test(account)) return null;
-  // 互換の接続先（ADR 0361）。`@` の後ろが ep- で始まれば接続先の id（アカウントの id は acct-…）。
+  // 互換の接続先。`@` の後ろが ep- で始まれば接続先の id（アカウントの id は acct-…）。
   // 古い版はこれを登録の無いアカウントとして no_account で飛ばす（レベルを既定に戻さない）
   if (isEndpointRef(account)) return { backend: head.slice(0, mark), model, account: null, endpoint: account };
   return { backend: head.slice(0, mark), model, account };
 }
 
-/** 互換の接続先の id か（core/compat-endpoints.mjs の ep-<16 進>。ADR 0361） */
+/** 互換の接続先の id か（core/compat-endpoints.mjs の ep-<16 進>） */
 export const isEndpointRef = s => typeof s === 'string' && s.startsWith('ep-');
 
 /**
  * 候補の id を組む。account が ''・null（ログイン中・アカウントを持たない）なら `backend:model`。
- * endpoint（互換の接続先の id）を渡せば `backend@<接続先>:model`（account は見ない。ADR 0361）
+ * endpoint（互換の接続先の id）を渡せば `backend@<接続先>:model`（account は見ない）
  */
 export function candidateId(backend, model, account = null, endpoint = null) {
   const scope = endpoint || account;
@@ -131,7 +131,7 @@ export function tierAccounts(settings, backend) {
   return out;
 }
 
-/** レベルに入っている互換の接続先の id（Set。ADR 0361） */
+/** レベルに入っている互換の接続先の id（Set） */
 export function tierEndpoints(settings, backend = null) {
   const out = new Set();
   for (const list of Object.values(settings?.tiers ?? {})) for (const c of list) {
@@ -406,7 +406,7 @@ export function windowsFor(backend, model, windows = []) {
 
 /**
  * 枠の集まりで使えるか。{ ok, reason?, window? }。
- *   5 時間以外が後回しの線以上 → quota_high（後回し。100% でも使えない扱いにはしない。ADR 0352）
+ *   5 時間以外が後回しの線以上 → quota_high（後回し。100% でも使えない扱いにはしない）
  *   週次の枠のペースが上限を超える（経過率 20% 未満は見ない）→ pace_high
  *   経過率が出せない週次の枠は、使用率が 20% × 上限以下ならペースで後回しにならず、超えれば pace_unknown
  *   5 時間以外の使用率が分からない・枠が 1 つも無い → usage_unknown
@@ -458,7 +458,7 @@ const pressure = (a, b, now) =>
 
 /**
  * 2 つのアカウントが同じ人か（組織 organizationUuid とメールの両方が分かって一致する）。ログイン中のアカウントの中身が
- * 登録したアカウントと同じ人なら、設定画面は「ログイン中のアカウント（personal）」と添える（ADR 0264）。
+ * 登録したアカウントと同じ人なら、設定画面は「ログイン中のアカウント（personal）」と添える。
  * どちらかが分からなければ同じとみなさない（docs/agent-delegation.md）
  */
 export function sameIdentity(a, b) {
@@ -469,12 +469,12 @@ export function sameIdentity(a, b) {
  * 1 つの候補を見る。{ ok, reason?, detail?, account?, accountLabel?, window?, windows?, checkedAt }
  * detail は unavailable の中身（画面が「使えない（入っていない）」と添える）: disabled（エージェントが有効でない）・
  * not_installed（CLI が入っていない）・no_token（登録したアカウントにトークンが無い）・no_account（候補のアカウントが登録に無い）
- * モデルが一覧にあるかは見ない（一覧は CLI が使えるモデルの正本ではない。使えるかは CLI/API が決め、断られたら次の候補へ。ADR 0311）。
+ * モデルが一覧にあるかは見ない（一覧は CLI が使えるモデルの正本ではない。使えるかは CLI/API が決め、断られたら次の候補へ）。
  * usage は core/delegation-usage.mjs の snapshot()：
  *   { [backend]: { available, checkedAt, windows, accounts?: [{ account, label, windows, identity, runnable }], models: { [model]: bool } } }
- * 候補はアカウント 1 つの単位（ADR 0264）。アカウントを登録したエージェントでは、候補のアカウント（`@` が無ければログイン中）の行だけを見て、
+ * 候補はアカウント 1 つの単位。アカウントを登録したエージェントでは、候補のアカウント（`@` が無ければログイン中）の行だけを見て、
  * 使えなくてもほかのアカウントへは落とさない（route が次の候補へ進む）
- * blocked(backend, model, account) は、上限で再試行を待っている・上限で止まったばかりの枠（ADR 0229）。
+ * blocked(backend, model, account) は、上限で再試行を待っている・上限で止まったばかりの枠。
  *   { reason: 'retry_waiting' | 'recently_limited', until? }（until は戻る見込みの時刻 ms）を返せば、その枠は使えない
  */
 export function checkCandidate(candidate, { usage, settings, now, blocked = () => null, endpoints = [], limitsOnly = false }) {
@@ -494,7 +494,7 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
       return { ok: false, reason: 'unavailable', detail: entry?.available === false ? 'not_installed' : row ? 'no_token' : 'no_account', account, accountLabel, checkedAt };
     return { ok: true, account, accountLabel, checkedAt, windows: windows.map(w => brief(w, usedNow(w, now))) };
   }
-  // 互換の接続先の候補は公式の使用量を使わない（ADR 0361）。使用量をまだ一度も取っていない（取り置きが空）ときも接続先の状態で決める。
+  // 互換の接続先の候補は公式の使用量を使わない。使用量をまだ一度も取っていない（取り置きが空）ときも接続先の状態で決める。
   // 止めるのは、エージェントが入っていない・無効と分かっているときだけ
   if (parsed?.endpoint && (entry?.available || (!entry && !Object.keys(usage ?? {}).length))) return checkEndpoint(parsed, { endpoints, blocked });
   // 使用量をまだ一度も取っていない（取り置きが空）ときは、有効かどうかも分からないので中身を付けない
@@ -502,7 +502,7 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
     ...(parsed?.account ? { account: parsed.account } : {}), ...(parsed?.endpoint ? endpointOf(parsed, endpoints) : {}) };
   const checkedAt = entry.checkedAt ?? null;
   const policy = { now, avoidPercent: settings.avoidPercent, paceLimit: settings.paceLimit };
-  // アカウントを登録したエージェント（ADR 0222）: 候補のアカウントの行だけ
+  // アカウントを登録したエージェント: 候補のアカウントの行だけ
   if (Array.isArray(entry.accounts)) {
     const row = entry.accounts.find(a => a.account === (parsed.account ?? ''));
     if (!row) return { ok: false, reason: 'unavailable', detail: 'no_account', account: parsed.account ?? '', accountLabel: null, checkedAt };
@@ -532,7 +532,7 @@ function endpointOf(parsed, endpoints) {
   return { account: null, endpoint: parsed.endpoint, endpointLabel: endpointRow(parsed, endpoints)?.name ?? null };
 }
 /**
- * 互換の接続先の候補（ADR 0361）。使用量は読めないので、使用量では後回しにしない（使える）。
+ * 互換の接続先の候補。使用量は読めないので、使用量では後回しにしない（使える）。
  * 飛ばすのは、登録に無い・別のエージェントの接続先（no_endpoint）、確認に失敗した（check_failed）、キーを読めない（key_unreadable）、
  * 直近に 429 を返した（blocked の枠のアカウントは endpoint:<id>）ときだけ
  */
@@ -565,7 +565,7 @@ function assessRow(backend, model, row, { checkedAt, policy, settings, now, bloc
 }
 
 /**
- * アカウントを書かない固定の委譲で使うアカウント（ADR 0264）。accounts（段に入っているアカウント。ログイン中は ''）の中から、
+ * アカウントを書かない固定の委譲で使うアカウント。accounts（段に入っているアカウント。ログイン中は ''）の中から、
  * 余裕のあるもの → 余裕の少ないもの の順に、使用量の少ないものを選ぶ。モデルの一覧は見ない（固定の委譲はモデルを書かないことがある）。
  * 使えるものが無ければ accounts の先頭。accounts が空なら null
  */
@@ -589,10 +589,10 @@ export function pinnedRouting({ kind, backend, model = null, account = null, acc
     target: { backend, model: model ?? null, account: account ?? null, ...(accountLabel ? { accountLabel } : {}), ...endpointFields({ endpoint, endpointLabel }) },
     skipped: [], usageAt: null, fallback: null };
 }
-/** target・飛ばした行の接続先の欄（互換の接続先のときだけ。ADR 0361） */
+/** target・飛ばした行の接続先の欄（互換の接続先のときだけ） */
 const endpointFields = c => c?.endpoint ? { endpoint: c.endpoint, ...(c.endpointLabel ? { endpointLabel: c.endpointLabel } : {}) } : {};
 
-// ---- 子の思考の強さ（ADR 0164） -----------------------------------------------------
+// ---- 子の思考の強さ -----------------------------------------------------
 
 /**
  * 子の思考の強さの決め方。上書き（efforts[段][候補]）→ 段の既定（efforts[段]['*']）→ そのモデルに合わせる。
@@ -680,7 +680,7 @@ export function routeFromLevel({ kind = null, judged = {}, difficulty = null, ba
   };
   const soft = [];
   // アカウントを持つ候補（アカウントを書いた候補・登録のあるエージェントの候補）は、飛ばした行にアカウントを添える
-  // 互換の接続先の候補は、アカウントの代わりに接続先を添える（ADR 0361）
+  // 互換の接続先の候補は、アカウントの代わりに接続先を添える
   const scopedOf = parsed => Boolean(parsed) && !parsed.endpoint && (parsed.account != null || Array.isArray(usage?.[parsed.backend]?.accounts));
   const inspect = (tier, chooseSoft) => {
     const localSoft = [];
@@ -743,7 +743,7 @@ export function candidateStates({ settings, usage, now = Date.now(), blocked, en
   return ids.map(candidate => {
     const parsed = parseCandidate(candidate, { allowDefault: limitsOnly });
     const check = checkCandidate(candidate, { usage, settings, now, blocked, endpoints, limitsOnly });
-    // 互換の接続先の候補（ADR 0361）: 使用量は読めない（windows は空）。画面は「使用量は読めない」と出す
+    // 互換の接続先の候補: 使用量は読めない（windows は空）。画面は「使用量は読めない」と出す
     if (parsed?.endpoint) {
       return { candidate, backend: parsed.backend, model: parsed.model, account: null, endpoint: parsed.endpoint, endpointLabel: check.endpointLabel ?? null,
         tiers: order.filter(level => (settings.tiers[level] ?? []).includes(candidate)),
@@ -758,7 +758,7 @@ export function candidateStates({ settings, usage, now = Date.now(), blocked, en
       ...(scoped ? { scoped: true, account: parsed.account ?? '', accountLabel: row?.label ?? null } : { account: check.ok ? check.account ?? null : null }),
       tiers: order.filter(level => (settings.tiers[level] ?? []).includes(candidate)),
       usable: check.ok, deferred: Boolean(check.deferred), reason: check.reason ?? null, ...(check.detail ? { detail: check.detail } : {}),
-      // 一覧に見当たらない（注意だけ。使えるかは CLI が決めるので usable は変えない。ADR 0311）
+      // 一覧に見当たらない（注意だけ。使えるかは CLI が決めるので usable は変えない）
       ...(parsed?.model && entry?.available && !modelKnownInUsage(entry, parsed) ? { modelNotListed: true } : {}),
       ...(check.until ? { until: new Date(check.until).toISOString() } : {}),
       ...(check.window ? { window: check.window } : {}),
@@ -788,7 +788,7 @@ export function settingsWarnings({ settings, usage }) {
   for (const candidate of [...new Set(Object.values(settings.tiers ?? {}).flat())]) {
     const parsed = parseCandidate(candidate);
     const entry = usage?.[parsed.backend];
-    // 互換の接続先の候補は、エージェントが使えるかだけ（接続先の状態は候補の行に出す。モデルは接続先が決める。ADR 0361）
+    // 互換の接続先の候補は、エージェントが使えるかだけ（接続先の状態は候補の行に出す。モデルは接続先が決める）
     if (parsed.endpoint) { if (!entry?.available) out.push({ candidate, reason: 'unavailable' }); continue; }
     const missingAccount = Array.isArray(entry?.accounts) ? !entry.accounts.some(a => a.account === (parsed.account ?? '')) : Boolean(parsed.account);
     if (!entry?.available) out.push({ candidate, reason: 'unavailable' });

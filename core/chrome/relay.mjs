@@ -1,4 +1,4 @@
-// エージェントのブラウザー（PC の Chrome）の絞り込みの中継（docs/inapp-browser.md「Chrome の中継」、ADR 0148・0153）。
+// エージェントのブラウザー（PC の Chrome）の絞り込みの中継（docs/inapp-browser.md「Chrome の中継」）。
 //
 // 会話ごとに鍵付きの loopback の ws の端点（ws://127.0.0.1:<port>/devtools/browser/<鍵 48 桁>）を出し、
 // Chrome への 1 本の接続（core/chrome/connection.mjs）の上で、その会話の窓の範囲にだけ絞った CDP を中継する。
@@ -11,13 +11,13 @@
 // 「今の origin」は、そのセッションの Page.frameNavigated（主フレーム）で移り終えた先の securityOrigin で持つ（targetInfo の URL は断った先も指すため）。
 // 要求を出さずに移った（履歴の移動・bfcache の復元）ときは、移った後に聞き、断られたら about:blank に戻す。
 // window.open で開いたタブの最初の要求は Fetch では止められない（実機。docs）ので、開いた後に聞き、断られたら閉じる。
-// 窓の作り方は scope の口（既定は core/chrome/windows.mjs の専用の窓。ADR 0154）。窓は最小化せず、画面の外の見えない窓に置く。
+// 窓の作り方は scope の口（既定は core/chrome/windows.mjs の専用の窓）。窓は最小化せず、画面の外の見えない窓に置く。
 //   - エージェントの Page.bringToFront・Target.activateTarget は Chrome へ送らずに成功で返す（窓が前面を取るため。agent-browser の「今のタブ」は自分の側で持つ）
 //   - エージェントのターンの間、会話の窓のタブすべてに中継の自分のセッションで Emulation.setFocusEmulationEnabled(true) を保つ（隠した窓の描画・入力を保つため）。
 //     エージェントのセッションの付け外しでは切れない。ターンが終わったら外す
 //   - 範囲のタブが window.open の popup で開いた別窓にも、同じ置き方を当てる（scope.adoptPopup）
-// 一時停止（entry.paused。状態機械は core/chrome/control.mjs）: 前の版（ADR 0148・0154 の、会話ごとの引き継ぎ）から更新を越えて持ち越した引き継ぎだけが入る（restore の paused）。
-// ADR 0296 からは、人の操作はタブごとの持ち手（tab-holder.mjs）で断り、新しく一時停止に入る経路は無い。
+// 一時停止（entry.paused。状態機械は core/chrome/control.mjs）: 前の版（0154 の、会話ごとの引き継ぎ）から更新を越えて持ち越した引き継ぎだけが入る（restore の paused）。
+// は、人の操作はタブごとの持ち手（tab-holder.mjs）で断り、新しく一時停止に入る経路は無い。
 // 一時停止の間は、エージェントのコマンドを全部 PAUSED_MESSAGE で断る（人が窓を操作している。エージェントは hand_to_user で戻るのを待つ）。
 // 呼び手は「任せる」（control の resume）か窓を閉じる操作で unpause() する。Chrome との接続が切れたとき・窓が無くなったときも解く。
 //   - 一時停止の間は、タブを「エージェントが動かしている」と見なさない（人の移動をサイトの利用の確認にかけない）
@@ -26,12 +26,12 @@
 //   - onTabsLost(fn): 会話のタブが、エージェントが閉じたのでなく全部無くなった（窓を閉じる操作・人が窓を閉じた・Chrome が切れた）ときに sessionId を渡す。
 //     agent-browser は --pin-tab で消えたタブに縛られたまま、次の open からも tab_gone で断り続ける。聞き手（core/agent-browser.mjs）が縛りの記録を消して true を返したら、
 //     中継はエージェントの接続を切る。デーモンはつなぎ直すときに記録を読み直し、縛りが無ければ新しいタブ（新しい専用窓）を作る。
-//     縛りの無いエージェントの接続は切らない（次の createTarget で黙って窓を開き直す。ADR 0154）
-// 右パネルの映像（core/chrome/screencast.mjs。ADR 0148 第 5 段）には view の口を出す: 会話の窓のタブ・AI のタブ（view.current。エージェントが CLAIMS のコマンドで操作したタブの履歴の、残っている一番新しいもの。ADR 0321）・
+//     縛りの無いエージェントの接続は切らない（次の createTarget で黙って窓を開き直す）
+// 右パネルの映像（core/chrome/screencast.mjs）には view の口を出す: 会話の窓のタブ・AI のタブ（view.current。エージェントが CLAIMS のコマンドで操作したタブの履歴の、残っている一番新しいもの）・
 // タブの題（右パネルのタブの列。見ている端末にだけ送る）・操作中の印・中継自身のセッションの付け外し（エージェントのセッションとは別。映像を見ている間だけ付け、focus emulation も映像側のセッションで持つ）・変化の知らせ
-// ブラウザーの一本化（ADR 0294〜0297）の口: 移動の検査とコマンドの前後のふるい（page-policy.mjs）・操作の前の門（tab-holder.mjs）・
+// ブラウザーの一本化の口: 移動の検査とコマンドの前後のふるい（page-policy.mjs）・操作の前の門（tab-holder.mjs）・
 // タブの情報（tab-info.mjs）・ページからの頼み（page-bridge.mjs）。出来事は onTabEvent(fn) に 1 本で出す（TAB_EVENTS）。setPagePorts でサーバーの port を受ける
-// ダウンロード（ADR 0328。記録は downloads.mjs）: 上りの接続に Browser.setDownloadBehavior { behavior: 'default', eventsEnabled: true } を送り、
+// ダウンロード（記録は downloads.mjs）: 上りの接続に Browser.setDownloadBehavior { behavior: 'default', eventsEnabled: true } を送り、
 // ブラウザー全体のダウンロードのイベントのうち、会話のタブで始まったもの（始まったフレームから会話を引けたもの）だけを記録する。保存先は替えない（Chrome のいつもの保存先）。
 // 利用者自身のダウンロードは記録せず、エージェントの接続にはどのダウンロードのイベントも配らない。エージェントからの Browser.setDownloadBehavior・Page.setDownloadBehavior は引き続き断る
 import http from 'node:http';
@@ -39,7 +39,7 @@ import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { createChromeWindows } from './windows.mjs';
 import { CARRY_MAX_BYTES } from './link-wire.mjs';
-// ブラウザーの一本化（ADR 0294〜0297）の 4 つの口。試験では hooks で差し替える
+// ブラウザーの一本化の 4 つの口。試験では hooks で差し替える
 import { createPagePolicy, safeUrl } from './page-policy.mjs';
 import { createTabHolder, PAUSED_MESSAGE, HUMAN_MESSAGE } from './tab-holder.mjs';
 import { createTabInfo } from './tab-info.mjs';
@@ -59,7 +59,7 @@ const CONNECT_WAIT_MS = 20_000;
 /** エージェントのコマンドの上りの上限。移動の確認（人が答える）を待つことがあるので長くとる。CLI は自分で先に打ち切る */
 const COMMAND_TIMEOUT_MS = 600_000;
 
-/** 応答のときに確認の答えを待ち、断られた文を返すコマンド（ADR 0042） */
+/** 応答のときに確認の答えを待ち、断られた文を返すコマンド */
 const OPERATES = /^(Input\.|Runtime\.(evaluate|callFunctionOn)$|Page\.(navigate|reload|navigateToHistoryEntry)$)/;
 /**
  * エージェントがタブを動かしている印を付けないコマンド（有効化と、iframe・worker の自動 attach の続き）。
@@ -67,7 +67,7 @@ const OPERATES = /^(Input\.|Runtime\.(evaluate|callFunctionOn)$|Page\.(navigate|
  */
 const PASSIVE = /(\.enable|\.disable)$|^(Runtime\.runIfWaitingForDebugger|Target\.setAutoAttach)$/;
 /**
- * AI のタブ（映像が追い、人が引き継ぐ対象。ADR 0321）を、そのタブへ移すコマンドの許可の一覧。ここに無いコマンドでは AI のタブは移らない。
+ * AI のタブ（映像が追い、人が引き継ぐ対象）を、そのタブへ移すコマンドの許可の一覧。ここに無いコマンドでは AI のタブは移らない。
  * 理由: agent-browser は、範囲に入ったタブ（人が開いたタブ・持ち越して戻したタブも）に自分から Target.attachToTarget し、
  * 続けて準備のコマンド（runIfWaitingForDebugger・各 enable・setAutoAttach・Page.getFrameTree）を送る（実測 2026-11-12、agent-browser 0.38.1）。
  * それを数えると、人がタブを開いた瞬間や、つなぎ直したときに AI のタブが勝手に移る。数えるのは、エージェントがそのタブを相手に選んだと分かるものだけ:
@@ -128,7 +128,7 @@ class RelayError extends Error {
   constructor(message, code = -32000) { super(message); this.code = code; }
 }
 const denied = what => new RelayError(`${what} denied`);
-/** エージェントからは受けないダウンロードの命令（ADR 0328）。断るときは、理由と次の手の文を返す */
+/** エージェントからは受けないダウンロードの命令。断るときは、理由と次の手の文を返す */
 const DOWNLOAD_COMMANDS = new Set(['Browser.setDownloadBehavior', 'Page.setDownloadBehavior', 'Browser.cancelDownload']);
 
 const originOf = value => { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.origin : null; } catch { return null; } };
@@ -153,7 +153,7 @@ function committedOrigin(frame) {
  * @param [deps.handoff]  操作待ち（core/chrome/handoff.mjs）。接続が無いまま待つとき connect(sessionId) で許可待ちのカードを出す（20 秒の待ちが外れても試行は続く）
  * @param [deps.turnLive] (sessionId) => その会話のターンが走っているか。無い・false のとき、つながっていなければ確認を出さずに断る（頼んだ人が居ない）
  * @param [deps.turnSignal] (sessionId) => 走っているターンの中断の合図。人の「止める」で、その会話の接続待ちを外す
- * @param [deps.carryExtra] 更新を越えて持ち越す、中継の外の状態（{ snapshot() → 小さな object, restore(object) }）。carry の extra に載り、変わったら touch() で預け直す（一時 id のプロフィール選択・ログイン待ちの束ねの鍵。ADR 0167）
+ * @param [deps.carryExtra] 更新を越えて持ち越す、中継の外の状態（{ snapshot() → 小さな object, restore(object) }）。carry の extra に載り、変わったら touch() で預け直す（一時 id のプロフィール選択・ログイン待ちの束ねの鍵）
  * @param [deps.connectWaitText] (sessionId) => 20 秒待ってもつながらないときに（setup・permission で）エージェントへ返す文。会話の言語。無ければ英語の固定
  * @param [deps.downloadDeniedText] (sessionId) => エージェントのダウンロードの命令（Browser.setDownloadBehavior・Page.setDownloadBehavior・Browser.cancelDownload）を断るときに返す文（理由と次の手。会話の言語）。無ければ英語の固定
  * @param [deps.hooks] ブラウザーの一本化の口の差し替え（試験用。{ pagePolicy, tabHolder, tabInfo, pageBridge, downloads } の作り方。各モジュールの create* と同じ引数）。無いものは各モジュールの既定
@@ -176,7 +176,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   const carryListeners = new Set();
   const changeListeners = new Set(), tapListeners = new Set(), lostListeners = new Set();
   const fire = (set, ...args) => { for (const fn of [...set]) { try { fn(...args); } catch (error) { log(`chrome-relay: listener failed: ${error?.message ?? error}`); } } };
-  // ---- ブラウザーの一本化の口（ADR 0294〜0297） ----
+  // ---- ブラウザーの一本化の口 ----
   let pagePorts = null;        // サーバーの 3 つの port（setPagePorts）。{ main, pages, isolated }
   let pageCookie = null;       // ファイルのページの Cookie（setPageCookie。ログに書かない）
   const tabEventListeners = new Set();
@@ -185,7 +185,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   const tabHolder = (hooks.tabHolder ?? createTabHolder)({ emit: emitTab, now, log });
   const tabInfo = (hooks.tabInfo ?? createTabInfo)({ emit: emitTab, log });
   const pageBridge = (hooks.pageBridge ?? createPageBridge)({ emit: emitTab, ports: () => pagePorts, log });
-  // 会話のタブで始まったダウンロードの記録（ADR 0328）
+  // 会話のタブで始まったダウンロードの記録
   const downloads = (hooks.downloads ?? createChromeDownloads)({ emit: emitTab, now, log });
   /** 口の呼び出し（タブの出入りの知らせ）。口が投げても中継は止めない */
   const callHook = (name, fn) => { try { fn(); } catch (error) { log(`chrome-relay: ${name} failed: ${error?.message ?? error}`); } };
@@ -312,7 +312,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       for (const sessionId of stale) cdp.send('Target.detachFromTarget', { sessionId }).catch(() => {});   // 前のサーバーの確認の Fetch は、答える相手が居ない
       await cdp.send('Target.setDiscoverTargets', { discover: true });
       state.live = true;   // これ以降に届いた targetCreated だけが「今できたタブ」。既存のタブの数え直しは外から渡った URL と見なさない（external-tab.mjs）
-      // ダウンロードのイベントを受ける（ADR 0328）。保存先は替えない（behavior: 'default'）。旗は接続の単位で、どのプロフィールのダウンロードも届く。
+      // ダウンロードのイベントを受ける。保存先は替えない（behavior: 'default'）。旗は接続の単位で、どのプロフィールのダウンロードも届く。
       // browserContextId は付けない（既定でないプロフィールの id は断られる。実機）。待たない・断られても（古い Chrome など）つなぐのは止めない
       cdp.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true })
         .catch(error => log(`chrome-relay: download events unavailable: ${error?.message ?? error}`));
@@ -327,7 +327,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
         const listed = await cdp.send('Target.getTargets').catch(() => null);
         const targetInfos = Array.isArray(listed?.targetInfos) ? listed.targetInfos : [];
         await Promise.all(targetInfos.filter(info => info?.type === 'page').map(info => onTargetCreated(state, info).catch(() => {})));
-        // 持ち越した AI のタブの履歴・人の印から、この Chrome にもう無いタブ（居ない間に閉じた）を除く。一覧を引けなかったときは除かない（ADR 0321）
+        // 持ち越した AI のタブの履歴・人の印から、この Chrome にもう無いタブ（居ない間に閉じた）を除く。一覧を引けなかったときは除かない
         if (listed) {
           const alive = new Set(targetInfos.map(info => info?.targetId));
           for (const entry of entries.values()) for (const id of [...entry.ai, ...entry.human]) if (!alive.has(id)) forgetTab(entry, id);
@@ -361,7 +361,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     const state = connection.state?.().state;
     // 層が入れ替わっている途中（interrupted）は、閉じる側へ倒さない。層が戻ったときの readopt がもう一度判断する
     if (!lost.interrupted && !up && state !== 'connected' && state !== 'permission') { await scope.closeHidden?.(); carryChanged(); }
-    // 印から取り込み直した後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓。ADR 0386）を層に数えさせて取り込ませる。取り込み直しが終わった後なので、取り込んだ窓とは取り違えない。
+    // 印から取り込み直した後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を層に数えさせて取り込ませる。取り込み直しが終わった後なので、取り込んだ窓とは取り違えない。
     // 層が入れ替わっている途中（interrupted）は、層が戻ったときの readopt がもう一度やる
     if (!lost.interrupted) {
       const swept = await scope.sweepUntracked?.().catch(() => null);
@@ -462,7 +462,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     entry.windows.add(windowId);
   }
 
-  /** その会話の Chrome の窓を使った（最後に使った時刻。24 時間使われない会話の窓を閉じるのに使う。ADR 0246） */
+  /** その会話の Chrome の窓を使った（最後に使った時刻。24 時間使われない会話の窓を閉じるのに使う） */
   function noteUsed(entry) { if (entry) entry.lastUsedAt = now(); }
 
   /** タブを会話の範囲に入れる。発見中の接続に targetCreated を送り、真似た自動 attach と確認の Fetch を付ける */
@@ -474,7 +474,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     addWindow(state, entry, windowId);
     // 人が開いたタブの印（エージェントに知らせる前に付ける。知らせると agent-browser がすぐ attach と準備を送る）。人のタブが開いた popup も人のタブ
     if (human || (opener && entry.human.has(opener.targetId))) markHuman(entry, tab.targetId);
-    // ほかの会話の持ち越しに同じ id があれば外す（持ち越しが壊れていても、ほかの会話のタブを AI のタブ・人のタブとして覚え続けない。ADR 0321）
+    // ほかの会話の持ち越しに同じ id があれば外す（持ち越しが壊れていても、ほかの会話のタブを AI のタブ・人のタブとして覚え続けない）
     for (const other of entries.values()) if (other !== entry && (other.ai.includes(tab.targetId) || other.human.has(tab.targetId))) forgetTab(other, tab.targetId);
     // 持ち越した AI のタブがつなぎ直しで戻った・閉じた後の繰り上げ先が戻った
     if (up === state) refreshCurrent(entry);
@@ -517,14 +517,14 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   const profileDirOfTab = tab => scope.profileOf?.(tab.entry.id, { windowId: tab.windowId, context: tab.info?.browserContextId ?? null })?.replace(/^chrome:/, '') ?? null;
 
   /** エージェントが選んだ・操作したタブ（Target.activateTarget と CLAIMS のコマンドの宛先）を AI のタブにする（claim。映像が追う。
-   *  agent-browser の「今のタブ」は自分の側で持つので、コマンドの宛先から知る）。使った時刻と操作中の印も見直す。下ごしらえのコマンドでは呼ばない（ADR 0321） */
+   *  agent-browser の「今のタブ」は自分の側で持つので、コマンドの宛先から知る）。使った時刻と操作中の印も見直す。下ごしらえのコマンドでは呼ばない */
   function touch(tab) {
     const entry = tab.entry;
     noteUsed(entry);
     claim(tab);
     refreshOperating(entry);
   }
-  /** AI のタブにする: 人の印を外し、履歴の先頭へ置く（ADR 0321。呼ぶのは CLAIMS のコマンド・Target.activateTarget・エージェントが作ったタブだけ） */
+  /** AI のタブにする: 人の印を外し、履歴の先頭へ置く（呼ぶのは CLAIMS のコマンド・Target.activateTarget・エージェントが作ったタブだけ） */
   function claim(tab) {
     const entry = tab.entry, id = tab.targetId;
     const wasHuman = entry.human.delete(id);
@@ -576,7 +576,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
         const isNewWindow = !tab.entry.windows.has(where.windowId);
         tab.windowId = where.windowId; addWindow(state, tab.entry, where.windowId);
         notifyView(tab.entry.id, 'tabs');   // 映像の側がタブの窓を知る（開いた直後は窓が分からない）
-        // popup の別窓は画面の左上などに出て前面を取る。同じ置き方（画面の外・透明）を当てる（ADR 0154）
+        // popup の別窓は画面の左上などに出て前面を取る。同じ置き方（画面の外・透明）を当てる
         if (isNewWindow) Promise.resolve(scope.adoptPopup?.({ cdp: state.cdp, entryId: tab.entry.id, windowId: where.windowId, profile: profileDirOfTab(opener) })).catch(() => {});
       }
       return;
@@ -690,14 +690,14 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
         return;
       }
       case 'Fetch.requestPaused': onBrowserPaused(state, params); return;
-      // ダウンロード。会話のタブで始まったものだけを記録する。エージェントの接続には配らない（ADR 0328）
+      // ダウンロード。会話のタブで始まったものだけを記録する。エージェントの接続には配らない
       case 'Browser.downloadWillBegin': onDownloadBegin(state, params); return;
       case 'Browser.downloadProgress': onDownloadProgress(state, params); return;
       default: return;   // ほかのブラウザー全体のイベントは配らない
     }
   }
 
-  // ---- ダウンロード（ADR 0328） ----------------------------------------------------------------
+  // ---- ダウンロード ----------------------------------------------------------------
   /** セッションの Page.getFrameTree から、フレームの id を全部読む */
   async function frameIds(send) {
     const tree = await send('Page.getFrameTree', {}).catch(() => null);
@@ -721,7 +721,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     finally { state.cdp.send('Target.detachFromTarget', { sessionId: attached.sessionId }).catch(() => {}); }
   }
   /**
-   * ダウンロードの始まったフレーム（Browser.downloadWillBegin の frameId）から、会話のタブを引く。会話のタブで始まったものでなければ null（実機 Chrome 157。ADR 0328）。
+   * ダウンロードの始まったフレーム（Browser.downloadWillBegin の frameId）から、会話のタブを引く。会話のタブで始まったものでなければ null（実機 Chrome 157）。
    *   - 主フレームのリンク: frameId はタブの targetId
    *   - target=_blank・window.open: 開いてすぐ消えるタブの targetId。開いた知らせ（openerId 付き）が先に届き、範囲に入っている（onTargetCreated）
    *   - cross-site の iframe: iframe の target の id。Target.getTargets の parentFrameId を親へたどる
@@ -864,7 +864,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   }
   const attachFor = (state, client, tab) => attach(state, tab, client);
 
-  // ---- focus emulation（ADR 0154） ---------------------------------------------------------------
+  // ---- focus emulation ---------------------------------------------------------------
   /**
    * 隠した窓のページに、見えている・フォーカスがあるものとして描かせ、入力を受けさせる（Emulation.setFocusEmulationEnabled）。
    * セッションごとの状態なので、エージェントのセッション（付け外しされる）とは別に、中継自身のセッションを 1 タブにつき 1 本、ターンの間だけ保つ
@@ -1246,7 +1246,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     while (tab.gate) await tab.gate.promise;
     live();
     // 窓を前に出して前面を取る命令は、Chrome へ送らずに成功で返す。agent-browser の「今のタブ」は自分の側で持つので操作は変わらず、
-    // 隠した窓は前面を取らない。前に出すのは人が引き継いだときの Pleiad だけ（ADR 0154）
+    // 隠した窓は前面を取らない。前に出すのは人が引き継いだときの Pleiad だけ
     if (method === 'Page.bringToFront') return {};
     // Cookie は今のページのものだけ（ほかのサイトのログインを読む・消す・植えるのを防ぐ）
     if (method === 'Network.getCookies') forward = {};
@@ -1299,7 +1299,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     while (tab.commits === commits && Date.now() < end && !tab.controller.signal.aborted) await new Promise(resolve => setTimeout(resolve, 10));
   }
 
-  /** ダウンロードの命令を断る（保存先はエージェントに決めさせない。ADR 0328）。文は会話の言語で、押して始める・list_downloads で確かめる、を案内する */
+  /** ダウンロードの命令を断る（保存先はエージェントに決めさせない）。文は会話の言語で、押して始める・list_downloads で確かめる、を案内する */
   function downloadDenied(client) {
     let text = null;
     try { text = downloadDeniedText?.(client.entry.id) ?? null; } catch { /* 文が引けなければ固定の字 */ }
@@ -1342,7 +1342,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       }
       case 'Target.closeTarget': {
         const tab = mine(state, client, params.targetId);
-        // 人の操作のタブは閉じさせない（ADR 0296 の 1）
+        // 人の操作のタブは閉じさせない
         if (tabHolder.holder?.(entry.id, tab.targetId)?.holder === 'human') throw new RelayError(HUMAN_MESSAGE);
         tab.agentClosed = true;
         return state.cdp.send(method, { targetId: params.targetId });
@@ -1506,7 +1506,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       const { targetId, windowId } = opened;
       const fresh = await state.cdp.send('Target.getTargetInfo', { targetId }).catch(() => null);
       const tab = adopt(state, entry, fresh?.targetInfo ?? { targetId, type: 'page', title: '', url: cookieFirst ? 'about:blank' : url, attached: false, canAccessOpener: false }, { windowId, human: true });
-      // 人が開いたタブは「AI のタブ」にしない（人の印を付ける。エージェントが CLAIMS のコマンドで明示に操作したときだけ AI のタブになる。ADR 0321）
+      // 人が開いたタブは「AI のタブ」にしない（人の印を付ける。エージェントが CLAIMS のコマンドで明示に操作したときだけ AI のタブになる）
       noteUsed(entry); refreshOperating(entry);
       if (cookieFirst) {
         const sessionId = await ensureInternal(state, tab);
@@ -1578,7 +1578,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       const entry = entries.get(sessionId);
       return entry ? { turn: entry.turn, stopped: entry.stopped, paused: entry.paused ? { ...entry.paused } : null, lastWindowId: up?.tabs.get(shownTab(entry))?.windowId ?? null } : null;
     },
-    /** その会話で Chrome の窓を最後に使った時刻（ms）。中継に無ければ null（ADR 0246 の 24 時間の掃除） */
+    /** その会話で Chrome の窓を最後に使った時刻（ms）。中継に無ければ null（時間の掃除） */
     lastUsed(sessionId) { const entry = entries.get(sessionId); return Number.isFinite(entry?.lastUsedAt) ? entry.lastUsedAt : null; },
     /** 窓の作り方（core/chrome/windows.mjs。control が引き継ぎで窓を見える形に戻す・隠し直すのに使う） */
     get scope() { return scope; },
@@ -1671,7 +1671,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       carryChanged();
     },
 
-    // ---- 更新を越える（ADR 0167）
+    // ---- 更新を越える
     /** 持ち越す状態（端点・窓の印）。変わるたびに onCarry の聞き手へも渡す */
     snapshot,
     /** carryExtra の中身が変わった。預け直す */
@@ -1695,8 +1695,8 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
         for (const item of carry.entries) {
           if (typeof item?.id !== 'string' || !item.id || item.id.length > 200 || !/^[a-f0-9]{48}$/.test(item.key ?? '') || entries.has(item.id) || byKey.has(item.key)) continue;
           const entry = { id: item.id, key: item.key, stopped: item.stopped === true, clients: new Set(), windows: new Set(), turn: false, current: null, operating: false,
-            lastUsedAt: Number.isFinite(item.lastUsedAt) ? item.lastUsedAt : now(),   // 更新で窓を持ち越しても、最後に使った時刻は戻さない（ADR 0246）
-            // AI のタブの履歴と人が開いたタブの印（更新・再起動を越えて AI のタブを保つ。ADR 0321）。タブの id の字だけ受ける
+            lastUsedAt: Number.isFinite(item.lastUsedAt) ? item.lastUsedAt : now(),   // 更新で窓を持ち越しても、最後に使った時刻は戻さない
+            // AI のタブの履歴と人が開いたタブの印（更新・再起動を越えて AI のタブを保つ）。タブの id の字だけ受ける
             ai: carriedIds(item.ai), human: new Set(carriedIds(item.human)) };
           // 一時停止は更新を越えて解けない（人が窓を操作している間に、エージェントのコマンドが通らない）。at・by は始まりの時刻と押した人
           if (item.paused && typeof item.paused === 'object') entry.paused = restoredPause(item.paused);
@@ -1813,7 +1813,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       },
       /**
        * AI のタブ: AI のタブの履歴（新しい順）のうち、いま開いている最初のタブ。履歴に入るのは、エージェントが作ったタブと、
-       * エージェントが許可の一覧（CLAIMS）のコマンドで明示に操作したタブだけ（つなぐ・準備では入らない）。閉じたら 1 つ前へ戻る。無ければ null（ADR 0321）
+       * エージェントが許可の一覧（CLAIMS）のコマンドで明示に操作したタブだけ（つなぐ・準備では入らない）。閉じたら 1 つ前へ戻る。無ければ null
        */
       current(sessionId) {
         const entry = entries.get(sessionId);
@@ -1853,7 +1853,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       refreshInterception(up);   // 後から決まった port を、もう開いているタブの Fetch にも効かせる
     },
     /**
-     * port が替わった・サーバーが入れ替わったあと、残っているタブを新しい URL へ移す（ADR 0295 の 7 の 1）。
+     * port が替わった・サーバーが入れ替わったあと、残っているタブを新しい URL へ移す。
      * move(url) は新しい URL か null（core/isolated-origins.mjs の movedPageUrl。サーバーが鍵と秘密を持つので外から渡す）。
      * 移したタブは targetInfoChanged → tabInfo.changed が URL と印を報せる
      */
@@ -1882,7 +1882,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     /** 4 つの口の実体（{ pagePolicy, tabHolder, tabInfo, pageBridge }）。口を持つ段が足した呼び口へ、中継を変えずに外から届くため */
     get unify() { return { pagePolicy, tabHolder, tabInfo, pageBridge }; },
     /**
-     * 会話のタブで始まったダウンロード（ADR 0328）。list はエージェントへ返す形、screen は画面へ出す形（'tab:downloads' と同じ）。
+     * 会話のタブで始まったダウンロード。list はエージェントへ返す形、screen は画面へ出す形（'tab:downloads' と同じ）。
      * wait は進行中のものが無くなるか seconds が過ぎるまで待つ。stop は人の「ダウンロードを止める」（{ stopped }）。onSettled は決着の聞き手（会話の行）
      */
     downloads: {

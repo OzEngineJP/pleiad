@@ -1,5 +1,5 @@
 /**
- * Shared matrix builder and runtime resolution for external instructions and skills (ADR 0337).
+ * Shared matrix builder and runtime resolution for external instructions and skills.
  * Guarantees Settings UI, Right Panel, and runtime per-agent execution derive from the exact same rules.
  */
 import os from 'node:os';
@@ -95,7 +95,7 @@ export function groupDocEntries(kind, entries = [], preferMap = {}) {
 }
 
 /**
- * 行のスイッチの見え方（ADR 0337 §決定 4。2026-11-17 の改訂。web/context-matrix.mjs の recalcDocRow と同じ）。
+ * 行のスイッチの見え方（web/context-matrix.mjs の recalcDocRow と同じ）。
  * 集計は、鍵の無いマスと鍵つきでオンのマスを数える（固定オフ・対象外のマスは分母に入れない）。
  * どれかのエージェントに実際に渡っていればオン、全部オフのときだけオフ、一部なら「一部」。
  * - rowFixed: 鍵つきでオンのマスがある（押しても残る）
@@ -340,7 +340,7 @@ export function applyDocTouch(cfg, { kind, entries = [], legacyConfig, matrixCwd
     }
     return cfg;
   }
-  // 行のスイッチ（ADR 0337 §決定 4。2026-11-17 の改訂）。オフは、鍵の無いオンのマスだけをまとめてオフにする（鍵つきのオンは残り、外す前の規則を was に覚える）。
+  // 行のスイッチ。オフは、鍵の無いオンのマスだけをまとめてオフにする（鍵つきのオンは残り、外す前の規則を was に覚える）。
   // オンは、外す前の規則（was）→ この場所の上書きが無いときの動き → 出どころのエージェントだけ、の順に戻す。
   // まとまり・まとめの行で複数の名前を押すときは、外す前の記録のある名前だけを戻す（もともとオフだった名前をオンにしない）。
   // 記録がどの名前にも無いときだけ、鍵つきのオンの無い名前を出どころのエージェントだけにする

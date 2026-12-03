@@ -1,6 +1,6 @@
 import { idleCompactionDefaults } from './backends/agents.mjs';
 
-/** 会話を離れた後の自動の圧縮の行を持つエージェント（エージェントの記述の idleCompaction。ADR 0068） */
+/** 会話を離れた後の自動の圧縮の行を持つエージェント（エージェントの記述の idleCompaction） */
 export const IDLE_COMPACTION_AGENTS = Object.freeze(Object.keys(idleCompactionDefaults()));
 
 export const DEFAULT_COMPACTION_SETTINGS = Object.freeze({
@@ -27,8 +27,8 @@ export const DELEGATED_HEADROOM_MAX = 1_000_000;
 /** 固定の部分（最初のリクエストの文脈）をまだ 1 度も測っていないときの見積もり（実測 2026-10-08: 7.1 万〜7.2 万） */
 export const DEFAULT_CONTEXT_BASE = 70_000;
 
-// 知らない項目は読まずに落とす。前の版の delegatedTokens（委譲の子の固定の閾値。ADR 0163）が prefs に残っていても、
-// 読むときは無視し、次に保存するときに消える（ADR 0166）
+// 知らない項目は読まずに落とす。前の版の delegatedTokens（委譲の子の固定の閾値）が prefs に残っていても、
+// 読むときは無視し、次に保存するときに消える
 export function normalizeCompactionSettings(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid auto compaction settings');
   const defaults = DEFAULT_COMPACTION_SETTINGS;
@@ -75,7 +75,7 @@ export function delegatedCompactThreshold(window) {
 export const validContextBase = (tokens) => Number.isInteger(tokens) && tokens > 0 && tokens < AUTO_COMPACT_WINDOW_MAX;
 
 /**
- * 委譲の子のこのターンの自動圧縮（ADR 0166）。閾値 = 固定の部分 + 空き（delegatedHeadroom）。
+ * 委譲の子のこのターンの自動圧縮。閾値 = 固定の部分 + 空き（delegatedHeadroom）。
  * base は { tokens, source }。source は own（その子自身の値）・same（同じ作業場所・同じモデルの直近）・recent（直近）・default（測った値が無い）。
  * 空きが 0（オフ）か、利用者の環境変数があれば null。threshold は CLI が実際に使う値（窓 − 33000。下限・上限で丸めた後）
  */

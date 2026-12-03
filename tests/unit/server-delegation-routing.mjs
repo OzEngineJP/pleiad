@@ -137,7 +137,7 @@ export default async function (t) {
     const tasks = await c.cmd('agentTasks');
     const row = tasks.find(x => x.taskId === auto.data.taskId);
     t.ok('タスクに routing を保存する（確率つき）', row?.routing?.mode === 'auto' && row.routing.probabilities.choose === 0.01 && tasks.find(x => x.taskId === pinned.data.taskId).routing.mode === 'pinned');
-    // 画面の一覧（listSessions）は routing を載せない（ADR 0179）。会話の記録そのものは操作の一覧で見る
+    // 画面の一覧（listSessions）は routing を載せない。会話の記録そのものは操作の一覧で見る
     const sessions = await c.cmd('invoke', { op: 'sessions.list', args: {} });
     t.ok('子の会話のメタデータにも routing', sessions.find(s => s.id === row.sessionId)?.routing?.target?.model === 'gemini-3.8-flash-high');
     t.ok('画面の一覧には routing を載せない', !('routing' in ((await c.cmd('listSessions')).find(s => s.id === row.sessionId) ?? { routing: 1 })));
@@ -242,7 +242,7 @@ export default async function (t) {
       && (await c.cmd('listSessions')).find(s => s.id === owner)?.claudeAccount === registered, limited.text.slice(0, 300));
     const stoppedRow = await settle(limited.data?.taskId);
     // flash から同じ子のまま pro に切り替える。pro も上限で断る。偽の agy の Claude と GPT の枠は 5 時間が 100% だが、
-    // 使用率では先回りして外さない（ADR 0352）ので、段の外の（t2 の）gemini-3.8-lite-high にも切り替え、そこも断られて止まる枠は 3 つになる
+    // 使用率では先回りして外さないので、段の外の（t2 の）gemini-3.8-lite-high にも切り替え、そこも断られて止まる枠は 3 つになる
     t.ok('agy の子は Claude のアカウントの id を継がず（ログイン中の agy で走り）、上限で止まる',
       stoppedRow?.status === 'failed' && stoppedRow.limit?.backend === 'antigravity' && (await c.cmd('listSessions')).find(s => s.id === limited.data.sessionId)?.claudeAccount === '',
       JSON.stringify(stoppedRow?.limit ?? stoppedRow?.status));

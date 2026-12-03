@@ -89,7 +89,7 @@ export default async function (t) {
       && /found = await listFolders\(value\);[\s\S]*?if \(seq !== checkSeq\) return;\s*done\(\);\s*msg\.replaceChildren\(\);[\s\S]*?commitCwd\(/.test(controlsSrc));
   t.ok('タッチではチップも 36px', /@media \(pointer:coarse\)\{[^@]*\.chip\{height:36px\}/s.test(css));
   t.ok('480px 以下は ▾ を省く', /@media \(max-width:480px\)\{[^@]*\.chip svg\.caret\{display:none\}/s.test(css));
-  // 中断は全幅で同じ形（塗りの四角・送信と同じ高さの面・字なし。ADR 0317）。480px 以下で別の形にしない
+  // 中断は全幅で同じ形（塗りの四角・送信と同じ高さの面・字なし）。480px 以下で別の形にしない
   t.ok('中断は全幅で、塗りの四角（15×15）を送信と同じ高さの面（34px・タッチ 36px・スマホ 44px）に置く。字は出さない',
     /\n\.abort\{[^}]*width:34px;height:34px[^}]*border-radius:var\(--r-s\)\}/.test(css)
       && /\n\.abort svg\.i\{[^}]*width:15px;height:15px;fill:currentColor;stroke:none\}/.test(css)

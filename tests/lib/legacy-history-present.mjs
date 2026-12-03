@@ -23,7 +23,7 @@ const HEIGHTS = [["small", 240], ["medium", 440], ["large", 760]];
 const kindLabel = (kind) => (kind === "html" ? "HTML" : t(`timeline.present.kind.${kind}`));
 
 /**
- * 本文が印のままの提示（ADR 0182）の枠。見える近くに来るまで本文を取らず、高さは本物の枠（iframe の既定 150px）と同じにして、
+ * 本文が印のままの提示の枠。見える近くに来るまで本文を取らず、高さは本物の枠（iframe の既定 150px）と同じにして、
  * 差し替えても下の行が動かないようにする。取れなかったときは押すともう一度取る
  */
 function lazyHold() {
@@ -59,19 +59,19 @@ function loadWhenNear(hold, ev, place) {
  */
 export function renderPresent(ev) {
   const e = ev ?? {};
-  // 返答の下の変更の行（kind: 'git'。ADR 0085）は、記録をやめた（ADR 0354）。古い保存分はここへ来る前に省く（web/timeline.mjs）が、
+  // 返答の下の変更の行（kind: 'git'）は、記録をやめた。古い保存分はここへ来る前に省く（web/timeline.mjs）が、
   // 来ても「未知の種類」のカードにせず、何も出さない
   if (e.kind === 'git') { const none = el('div'); none.hidden = true; return none; }
-  // worktree で始めた印の行（ADR 0089）
+  // worktree で始めた印の行
   if (e.kind === 'worktree') return renderWorktreeLine(e);
-  // 引き継いで戻した行（エージェントの Chrome の窓。ADR 0154）
+  // 引き継いで戻した行（エージェントの Chrome の窓）
   if (e.kind === 'chromeHandover') return renderChromeHandoverLine(e);
   // エージェントが Chrome のプロフィールを切り替えた行
   if (e.kind === 'chromeProfile') return renderChromeProfileLine(e);
   if (e.kind === 'chromeClosed') return renderChromeClosedLine(e);
   // Chrome のウィンドウで終わったダウンロードの行（docs/inapp-browser.md「ダウンロード」）
   if (e.kind === 'chromeDownload') return renderChromeDownloadLine(e);
-  // 作業中に設定を変えた跡の行（docs/design-system.md「作業中の設定の変更」・ADR 0341）
+  // 作業中に設定を変えた跡の行（docs/design-system.md「作業中の設定の変更」）
   if (e.kind === 'settingsChange') return renderSettingsChangeLine(e);
   const kind =["image", "html", "text", "file", "visualization"].includes(e.kind) ? e.kind : "text";
   const card = el("figure", `present present-${kind}`);
@@ -110,8 +110,8 @@ export function renderPresent(ev) {
         controls.append(b);
         return b;
       };
-      // 「広げる / 元の幅に戻す」はその場で広げるだけ（列の幅を越えて本文の領域の右端まで。web/visualize-widen.mjs、ADR 0252）。
-      // 「ページで開く」は別のボタン: 会話の Chrome のタブへ、無ければ右の欄へ映す（ADR 0295 の 4。狭い画面は右の欄）
+      // 「広げる / 元の幅に戻す」はその場で広げるだけ（列の幅を越えて本文の領域の右端まで。web/visualize-widen.mjs）。
+      // 「ページで開く」は別のボタン: 会話の Chrome のタブへ、無ければ右の欄へ映す（狭い画面は右の欄）
       const widen = tool('', '');
       wireWiden(card, widen);
       const open = tool(panelIcon, t('timeline.present.open'), 'visualize-open');

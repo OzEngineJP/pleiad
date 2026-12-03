@@ -159,7 +159,7 @@ export default async function (t) {
       await b.relay.close(); await b.conn.close(); await b.link.quit();
     }
 
-    // ===== 1c. 更新を越えて AI のタブを保つ（ADR 0321）: 窓の最初のタブが人のタブでも、持ち越した AI のタブが AI のタブ。つなぎ直したエージェントの attach・準備では替わらない =====
+    // ===== 1c. 更新を越えて AI のタブを保つ: 窓の最初のタブが人のタブでも、持ち越した AI のタブが AI のタブ。つなぎ直したエージェントの attach・準備では替わらない =====
     {
       await clearChildren();
       const chrome = await startFakeChrome({ permission: 'auto' });
@@ -189,7 +189,7 @@ export default async function (t) {
       await b.relay.close(); await b.conn.close(); await b.link.quit();
     }
 
-    // ===== 1d. AI のタブの持ち越しの中身（ADR 0321）: ほかの会話のタブ・居ない間に閉じたタブ・壊れた id は除く／旧版の形（ai が無い）も読む／
+    // ===== 1d. AI のタブの持ち越しの中身: ほかの会話のタブ・居ない間に閉じたタブ・壊れた id は除く／旧版の形（ai が無い）も読む／
     //            つなぎ直しで id が替わったら、別のタブを AI のタブに戻さない =====
     {
       await clearChildren();
@@ -399,7 +399,7 @@ export default async function (t) {
       await b.relay.close(); await b.conn.close(); await b.link.quit();
     }
 
-    // ===== 5. 「PC で操作する」のまま更新を越える: 窓は見せたまま・paused（by: pc）に戻り、そのタブはエージェントに触らせない。「任せる」で隠して AI に戻す（ADR 0167・0296）=====
+    // ===== 5. 「PC で操作する」のまま更新を越える: 窓は見せたまま・paused（by: pc）に戻り、そのタブはエージェントに触らせない。「任せる」で隠して AI に戻す=====
     {
       await clearChildren();
       const chrome = await startFakeChrome({ permission: 'auto' });
@@ -451,7 +451,7 @@ export default async function (t) {
       await b.relay.close(); await b.conn.close(); await b.link.quit();
     }
 
-    // ===== 5b. 前の版（引き継ぎ＝会話の一時停止の形）から一時停止のまま更新した: 一時停止は解けず、全部断る。「任せる」で隠して解く（ADR 0154・0167）=====
+    // ===== 5b. 前の版（引き継ぎ＝会話の一時停止の形）から一時停止のまま更新した: 一時停止は解けず、全部断る。「任せる」で隠して解く=====
     {
       await clearChildren();
       const chrome = await startFakeChrome({ permission: 'auto' });
@@ -597,7 +597,7 @@ export default async function (t) {
       await b.relay.close(); await b.conn.close();
     }
 
-    // ===== 10. 更新の先で main の層が遅れて戻る（ADR 0167）。層の口は本物（parentPortChromeOs）、main は偽（fakeMainPort）で、呼び出しは遅れて返る =====
+    // ===== 10. 更新の先で main の層が遅れて戻る。層の口は本物（parentPortChromeOs）、main は偽（fakeMainPort）で、呼び出しは遅れて返る =====
     {
       await clearChildren();
       const chrome = await startFakeChrome({ permission: 'auto' });

@@ -1,4 +1,4 @@
-// 端末の AI の口（core/remote/agent-port.mjs）へのレビュー後の守り（docs/remote.md §4.5、ADR 0146）。
+// 端末の AI の口（core/remote/agent-port.mjs）へのレビュー後の守り（docs/remote.md §4.5）。
 //   口だけの部品（偽のストリーム）: 同時数の予約（確かめと行の作成の競合）・send の起こし直しも枠に数える・許可を切る／すべて止めるで作りかけの依頼を今打ち切る・
 //     口の数の上限・sync が知らない ID を返す
 //   サーバー越し（fake・中継・試験用の端末）: 取り消し・すべて止めるが任された子の子孫（孫）まで止める（終わった子の下の孫も）・止めた子の会話は新しいターンを始めない・
@@ -162,7 +162,7 @@ export default async function (t) {
     await cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${relayPort}`, enrollSecret: SECRET, enabled: true, hostName: 'desk-test' });
     await c.waitFor(e => e.type === 'remoteStatus' && e.status.connection.state === 'connected', { from: 0, ms: 10_000 });
 
-    // ---- 端末の画面（中継越しの /ws）からの setRemoteDeviceAgent。端末ごとの許可は無い（ADR 0239）ので、enabled は何も変えない
+    // ---- 端末の画面（中継越しの /ws）からの setRemoteDeviceAgent。端末ごとの許可は無いので、enabled は何も変えない
     const lap = await pair('laptop');
     const w = await lap.d.ws('/ws');
     await w.next();   // ready

@@ -7,12 +7,12 @@ import { acquireDataLock } from './data-lock.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
 import { migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, migrateSchema5To6, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
 
-// 2: 件数とともに増える記録は SQLite（pleiad.db）の行（ADR 0115）。1 は記録ごとの JSON ファイル。
+// 2: 件数とともに増える記録は SQLite（pleiad.db）の行。1 は記録ごとの JSON ファイル。
 // 形式番号を上げる変更は、バックアップ → 移行 → 突き合わせ → 番号の更新を、ここと同じ形（core/schema-migration.mjs）で足す。
 // 3: bot 削除後の閲覧用状態と、行単位で消せる記憶履歴。旧版の起動を拒否する。
-// 4: 会話の ToDo（todos・todo_scopes の表。ADR 0342）。旧版は ToDo を知らずに会話を消し、ToDo だけが残るので起動を拒否する。
+// 4: 会話の ToDo（todos・todo_scopes の表）。旧版は ToDo を知らずに会話を消し、ToDo だけが残るので起動を拒否する。
 // 5: 手元のページとデータベース、本文、索引、添付の目録。
-// 6: 全 bot 共通の記憶の層（user）を無くす（ADR 0385）。旧版は user の層を前提に動くので起動を拒否する。
+// 6: 全 bot 共通の記憶の層（user）を無くす。旧版は user の層を前提に動くので起動を拒否する。
 export const DATA_SCHEMA = 6;
 
 const reasonOf = e => String(e?.message ?? e);

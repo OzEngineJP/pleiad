@@ -1,11 +1,11 @@
-// PC の Chrome への CDP 接続 1 本の持ち主（docs/inapp-browser.md「Chrome への接続」、ADR 0148・0153）。
+// PC の Chrome への CDP 接続 1 本の持ち主（docs/inapp-browser.md「Chrome への接続」）。
 //
 // 会話をまたいで 1 本を使い回す（許可の確認は接続ごとに出るため、切ってつなぎ直さない）。状態は 6 つ:
 //   off         何もしていない（起動直後・「切る」・「やめる」・接続が切れた後）
 //   setup  (A)  Chrome のトグル（chrome://inspect/#remote-debugging）がオフ。DevToolsActivePort が無い（reason null）・書かれたポートにつながらない
 //               （reason unreachable。Chrome が起動していないときも。ファイルは Chrome を閉じても残る）。1 秒ごとに読み直し、時間では打ち切らない。
-//               人が「オンにしてつなぐ」を押すと（enable）、OS の層がトグルを入れる（ADR 0218）。確認なしのモードでも、自動では入れない
-//   consent     ポートは生きているが、Chrome の確認に Pleiad が答える前の、Pleiad の中の許可を待っている（ADR 0218）。Chrome にはまだ何も出さない。
+//               人が「オンにしてつなぐ」を押すと（enable）、OS の層がトグルを入れる。確認なしのモードでも、自動では入れない
+//   consent     ポートは生きているが、Chrome の確認に Pleiad が答える前の、Pleiad の中の許可を待っている。Chrome にはまだ何も出さない。
 //               Pleiad が確認を押せる（OS の層の allow・設定の autoAllow）ときだけ入る。許可（consent）・設定の「つなぐ」・確認なしのモードの demand で抜ける
 //   permission (B)  Chrome に「リモート デバッグを許可しますか？」が出ている。待ちは無期限。Chrome の約 5 分の打ち切りは、Pleiad が確認を閉じてつなぎ直して覆う
 //   denied (C)  利用者が「キャンセル」を押した（打ち切りでは入らない）
@@ -60,7 +60,7 @@ export function probeLoopbackPort(port, timeoutMs = DEFAULTS.probeMs) {
  * @param {object} deps
  * @param {{ browser: string, userDataDir: string }|null} deps.locate  Chrome の User Data（null・空なら unsupported / platform）
  * @param os  core/chrome/os.mjs の口（偽物でもよい）
- * @param link  接続の子への口（core/chrome/link.mjs。ADR 0167）。あれば ws はそこ経由で張る・引き継ぐ。無い・切れたときは WebSocketImpl（このプロセスの中の ws）
+ * @param link  接続の子への口（core/chrome/link.mjs）。あれば ws はそこ経由で張る・引き継ぐ。無い・切れたときは WebSocketImpl（このプロセスの中の ws）
  */
 export function createChromeConnection({ locate, os, WebSocketImpl = NodeWebSocket, link = null, clock = realClock, probePort = probeLoopbackPort, log = () => {},
   autoAllow = () => true, lastUsedProfile = readLastUsedProfile, ...overrides }) {
@@ -246,7 +246,7 @@ export function createChromeConnection({ locate, os, WebSocketImpl = NodeWebSock
     rnd.dialog = ref;
     if (att.consented && !att.allowFailed && await pressing()) {
       if (stale(att, rnd) || rnd.opened || rnd.failed) return;
-      // 許可を得た試行の確認は、Pleiad が押す（ADR 0218）。押せない・押しても開かないときは、人が押す案内（前に出す）へ戻す
+      // 許可を得た試行の確認は、Pleiad が押す。押せない・押しても開かないときは、人が押す案内（前に出す）へ戻す
       setStatus({ dialog: true, assist: 'allowing' });
       const ok = await os.allowPermission(ref);
       if (stale(att, rnd) || rnd.opened || rnd.failed) return;
@@ -426,7 +426,7 @@ export function createChromeConnection({ locate, os, WebSocketImpl = NodeWebSock
       return true;
     },
     /**
-     * 「オンにしてつなぐ」: OS の層にトグルを入れてもらい、この接続の許可も兼ねる（ADR 0218。2 回聞かない）。
+     * 「オンにしてつなぐ」: OS の層にトグルを入れてもらい、この接続の許可も兼ねる（2 回聞かない）。
      * A（setup）のときだけ動く。入れられなければ assist: enable-failed（人が入れる案内）。試行が無ければ設定の「つなぐ」と同じに始める
      */
     async enable() {
@@ -492,7 +492,7 @@ export function createChromeConnection({ locate, os, WebSocketImpl = NodeWebSock
       return result;
     },
     /**
-     * 入れ替わったサーバーが、接続の子の持つ接続を引き継ぐ（ADR 0167）。つながっていれば確認なしで connected、
+     * 入れ替わったサーバーが、接続の子の持つ接続を引き継ぐ。つながっていれば確認なしで connected、
      * 確認待ち（upgrading）なら permission の続き（出し直しの残り時間は upgrade を始めた時刻から数える）。何も無ければ false
      */
     async adopt() {

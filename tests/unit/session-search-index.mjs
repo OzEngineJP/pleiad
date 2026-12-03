@@ -1,4 +1,4 @@
-// セッション検索の索引（core/session-search-index.mjs・ADR 0349）。2 字ずつの語・候補の引き方・書き方（先頭を残す更新）・
+// セッション検索の索引（core/session-search-index.mjs）。2 字ずつの語・候補の引き方・書き方（先頭を残す更新）・
 // ファイルの持ち越しと作り直し（壊れた・形式が違う）・createSessionSearch から使ったときの結果と更新を確かめる。
 import fs from 'node:fs/promises';
 import os from 'node:os';

@@ -33,7 +33,7 @@ const plus = () => {
 
 // i18n-dynamic: context.ply.target.
 // i18n-dynamic: context.ply.targetOpt.
-// scope(): 設定 › プラグインの今の範囲（ADR 0348）。null = 全体の設定。Pleiad の指示はすべての場所に共通なので、
+// scope(): 設定 › プラグインの今の範囲。null = 全体の設定。Pleiad の指示はすべての場所に共通なので、
 // フォルダーの範囲では見るだけ（足すボタン・スイッチ・並べ替えを止め、見出しの右は量だけ）
 export function createPlyInstructions({ cmd, request = cmd, work, saved, openDelegation, opened, showMenu, onCount, scope = () => null,
   dialogParent = document.body, schedule = setTimeout, cancelScheduled = clearTimeout }) {

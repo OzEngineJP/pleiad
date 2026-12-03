@@ -1,4 +1,4 @@
-// 審査用ホストの Plus ログインと自動承認（ADR 0339、core/review-plus-login.mjs・core/plus/session.mjs の loginWithPassword・core/remote/plus-link.mjs の 5a）。
+// 審査用ホストの Plus ログインと自動承認（core/review-plus-login.mjs・core/plus/session.mjs の loginWithPassword・core/remote/plus-link.mjs の 5a）。
 // A. メールとパスワードでのログイン（偽の Plus）: 入る・間違いは入れない・再起動しても残る・失効のあと入り直す・別のメールの保管は入り直す
 // B. 審査用アカウントの端末だけが承認の窓なしで入る。普段のホスト・別のアカウント・uid が合わない審査用ホストは今までどおり
 // LLM も外のネットワークも使わない。

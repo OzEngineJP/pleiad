@@ -141,7 +141,7 @@ export default async function (t) {
     t.ok("present は履歴に残る",
       (await c.cmd("loadSession", { sessionId: sid })).presents.some((p) => p.path === up.path));
     t.ok("端末から送った添付の present は出どころ device と大きさを持つ", pres?.origin === "device" && pres?.size === 8, JSON.stringify({ origin: pres?.origin, size: pres?.size }));
-    // ホストのファイルをパスのまま渡した添付（ADR 0060）: 読み取りの検査は /local-file と同じ。中身は載せず、パス・出どころ・大きさだけ
+    // ホストのファイルをパスのまま渡した添付: 読み取りの検査は /local-file と同じ。中身は載せず、パス・出どころ・大きさだけ
     const hostFile = path.join(ROOT, "package.json");
     const m1 = c.mark();
     const hosted = await c.runTurn({ prompt: "echo:x", sessionId: sid, cwd: ROOT, attachments: [{ path: hostFile, name: "package.json", mime: "" }] }, { ms: 20_000 });
@@ -167,7 +167,7 @@ export default async function (t) {
       const pc = viaCase.events.find((e) => e.type === "present");
       t.ok("Windows はドライブの大小が違っても置き場の中（端末から送ったもの）として扱う", pc?.origin === "device" && String(pc?.dataUri ?? "").startsWith("data:image/png"), JSON.stringify({ origin: pc?.origin, path: pc?.path }));
     } else t.ok("置き場のパスの大小を区別しない判定は Windows だけ（skip）", true);
-    // データ置き場の中（uploads の外。pleiad.db など）と、置き場へのジャンクション・シンボリックリンクは、載せない（ADR 0050。/local-file と同じ検査）
+    // データ置き場の中（uploads の外。pleiad.db など）と、置き場へのジャンクション・シンボリックリンクは、載せない（/local-file と同じ検査）
     const dataDir = path.join(scratch, "data");
     const dataFile = path.join(dataDir, "pleiad.db");
     const m3 = c.mark();

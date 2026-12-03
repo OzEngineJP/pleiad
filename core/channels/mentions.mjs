@@ -1,10 +1,10 @@
-// 投稿の本文の明示的な @ の解析（ADR 0109。S1）。投稿の時点で botId に解き、Post.mentions に保存する（あとで名前が変わっても壊れない）。
+// 投稿の本文の明示的な @ の解析（S1）。投稿の時点で botId に解き、Post.mentions に保存する（あとで名前が変わっても壊れない）。
 // 暗黙の宛先（DM・スレッドで作業中の bot）は ここでは扱わない（S4 の dispatch が決める）。
 //
 //   parseMentions(text, bots, { strict }?) → { mentions: string[], botIds: string[], you: boolean }
 //     bots … [{ id, name }]。名前は NFKC・大小を区別しない（チャンネルを通して一意。重複は bots.create / update が断る）
 //     mentions … 出てきた順の botId と 'you' / 'here' / 'everyone'（重複なし）。botIds … そのうち botId だけ。you … `@あなた` / `@you`
-//     strict … bot の投稿（ADR 0117）。bot を呼ぶのは行頭の半角の `@名前` だけ（行頭の `@A @B` のように続けて並べたものは数える）。
+//     strict … bot の投稿。bot を呼ぶのは行頭の半角の `@名前` だけ（行頭の `@A @B` のように続けて並べたものは数える）。
 //              文中・全角の `＠` の bot の名前は数えない（bot が報告の文の中で名前を出しただけで起こし合わないため）。`@here` / `@everyone` は常に数えない。`@あなた` は今までどおり
 //
 // 規則:
@@ -37,7 +37,7 @@ export function maskNonMentionable(text) {
     // 引用行と、添付の印の行（`[添付] パス`。パスに `@` があっても呼びかけではない）
     return /^[ \t]*>/.test(line) || ATTACHMENT_LINE.test(line.trim()) ? blank(line) : line;
   });
-  // インラインのコード（同じ数のバッククォートで挟んだもの）と、同じ行の中で閉じる括弧・引用符（ADR 0117。「（@Owl に聞いた）」は呼びかけではない）
+  // インラインのコード（同じ数のバッククォートで挟んだもの）と、同じ行の中で閉じる括弧・引用符（「（@Owl に聞いた）」は呼びかけではない）
   return lines.join('\n').replace(/(`+)(?:(?!\1)[\s\S])+?\1/g, blank).replace(BRACKETS, blank);
 }
 // 括弧の対（入れ子は外側だけ見る。開いたまま閉じない括弧は消さない）

@@ -1,4 +1,4 @@
-// Devin のモデルと思考の強さは、Devin CLI の ACP が出す選択肢（configOptions）だけに従う（ADR 0356）。
+// Devin のモデルと思考の強さは、Devin CLI の ACP が出す選択肢（configOptions）だけに従う。
 // - モデルの一覧は `model` の選択肢（値・表示名）。Pleiad は名前を読み替えない・分解しない。
 // - 思考の強さは `thought_level` の選択肢。選んだモデルで有無と選択肢が変わり、model を切り替えると
 //   そのモデルの既定の段に戻る（3000.14.30821 で確認）。Pleiad の共通の「思考の強さ」の軸に載せる。

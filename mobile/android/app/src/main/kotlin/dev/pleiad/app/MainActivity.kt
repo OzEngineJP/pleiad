@@ -92,7 +92,7 @@ class MainActivity : BridgeActivity() {
     }
 
     /**
-     * pleiad://open?h=<hostId>&s=<sessionId> (a notification was tapped, ADR 0086): open that host's window on that conversation.
+     * pleiad://open?h=<hostId>&s=<sessionId> (a notification was tapped): open that host's window on that conversation.
      * The notification system forgets the tapped notification; the planner is told so a bundle can shrink or go.
      * No route is given: the host window keeps an open proxy's route, else takes own, else Plus (RemoteDevice.routeFor).
      */

@@ -1,4 +1,4 @@
-// API キーの置き場（core/api-keys.mjs。ADR 0155）。LLM は呼ばない。偽の OpenRouter・偽の互換 API とだけ話す。
+// API キーの置き場（core/api-keys.mjs）。LLM は呼ばない。偽の OpenRouter・偽の互換 API とだけ話す。
 // 移行（同じ値は 1 件・違う値は別の件・通話と自動選択は登録済みの所だけ引き継ぐ・冪等・保留）・値を出さない・
 // 差し替え/割り当て/削除が古い置き場にも書かれる・確認・接続先の keyRef を確かめる。
 import fs from 'node:fs/promises';
@@ -135,8 +135,8 @@ export default async function (t) {
       t.ok('同じプロバイダーのキーが 2 件でも、案内の後に作り直さない（再起動しても出ない）', (await (async () => { const r = wire(d2); await r.apiKeys.init(); return r.apiKeys.list(); })()).guide === null);
     }
 
-    // ---- 移行済みの台帳で Cerebras の自動選択を選んでいた人（ADR 0177）: 読むときに OpenRouter の自動選択へ移し、Cerebras のキーは使わないキーとして残す
-    // （Cerebras を名前付きのプロバイダーにしなくなった ADR 0183 の後は、provider 'cerebras' のキーは custom（host なし）として読む）
+    // ---- 移行済みの台帳で Cerebras の自動選択を選んでいた人: 読むときに OpenRouter の自動選択へ移し、Cerebras のキーは使わないキーとして残す
+    // （Cerebras を名前付きのプロバイダーにしなくなった の後は、provider 'cerebras' のキーは custom（host なし）として読む）
     {
       const d = await fresh();
       const CB_EP = 'ep-444444444444';

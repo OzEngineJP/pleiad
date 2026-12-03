@@ -1,4 +1,4 @@
-/* 右の欄の Chrome の映像（docs/design-system.md「Chrome の窓」、ADR 0294・0297）。
+/* 右の欄の Chrome の映像（docs/design-system.md「Chrome の窓」）。
    エージェントの専用の Chrome の窓の映像を映し、そのまま触れる。色は面（surface）・文字（ink）・線（line）の既存の族だけ。
    動きは --dur・--ease-out。動きを減らす設定では出し入れだけにする。 */
 

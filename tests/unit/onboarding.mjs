@@ -54,7 +54,7 @@ export default async function(t) {
   await fs.writeFile(path.join(dir, 'agent'), '#!/bin/sh');
   await fs.writeFile(path.join(dir, 'agent.cmd'), '@echo off');
   t.ok('Windows chooses command shim instead of extensionless POSIX script', findExecutable(path.join(dir, 'agent'), {}, 'win32') === path.join(dir, 'agent.cmd'));
-  // npm の .cmd の包みは、中の node のスクリプトに解いてから起こす（保持役は shell: false で起こす。ADR 0270 の規則 ①）
+  // npm の .cmd の包みは、中の node のスクリプトに解いてから起こす（保持役は shell: false で起こす）
   const shimDir = path.join(dir, 'node_modules', 'some-cli', 'bin');
   await fs.mkdir(shimDir, { recursive: true });
   const shimScript = path.join(shimDir, 'some-cli.js');

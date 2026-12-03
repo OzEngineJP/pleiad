@@ -96,7 +96,7 @@ const RULES = {
 /**
  * 会話の権限の規則と、その組み合わせの印（変わったら入れ直す）。
  * - Skills を Pleiad が担当するターンは、OpenCode の組み込みの skill のツールも止める（中身の無いツールを見せない）
- * - ply_shell（ADR 0227）は聞かない（承認は橋が会話の承認モードで決める。二重に聞かない）。
+ * - ply_shellは聞かない（承認は橋が会話の承認モードで決める。二重に聞かない）。
  *   エージェントのシェルを切る会話（shellRuntime.nativeOff）は bash を全面拒否にする（OpenCode は全面拒否のツールを一覧から外す）
  */
 export function sessionPermission(mode, { noSkill = false, shellRuntime = null } = {}) {
@@ -205,7 +205,7 @@ const server = createOpencodeServer({
 
 /**
  * OpenCode に渡す環境変数。中継とプラグインの口は Pleiad の待ち受けが決まってから。
- * 利用者の opencode.json は書き換えずに、Pleiad のプラグインだけを足す。Pleiad が起こした OpenCode は勝手に自分を更新しない（ADR 0037）。
+ * 利用者の opencode.json は書き換えずに、Pleiad のプラグインだけを足す。Pleiad が起こした OpenCode は勝手に自分を更新しない。
  * config は OPENCODE_CONFIG_CONTENT に合わせる設定（Pleiad 担当のコンテキストの専用のサーバーが、作業場所の設定を渡し直す）
  */
 async function serverEnv(config = {}, account = null) {
@@ -609,7 +609,7 @@ export const backend = {
       await srv.request('PATCH', `/session/${sessionId}`, { directory, body: { permission } });
       appliedMode.set(sessionKey(sessionId, srv), permissionKey);
     }
-    // Pleiad がそろえる Hooks（hooksRuntime。ADR 0049）。Claude Code の形で、Pleiad の中で走らせる（core/backends/opencode-hooks.mjs）
+    // Pleiad がそろえる Hooks（hooksRuntime）。Claude Code の形で、Pleiad の中で走らせる（core/backends/opencode-hooks.mjs）
     const hooks = args.hooksRuntime
       ? createHookRunner(args.hooksRuntime, { onRun: (run) => emit({ type: 'hookRun', ...run }), base: { session_id: sessionId, cwd: directory } })
       : null;
@@ -777,7 +777,7 @@ export const backend = {
       // 子の会話の出来事は、承認・質問のほかは親のターンに流さない（サブエージェントの中身は getSubagentMessages で読む）
       if ((p.sessionID ?? p.info?.sessionID ?? p.part?.sessionID) !== sessionId) return;
       if (mapper.handle(event)) settle();
-      // 待っても通らない上限の再試行（無料枠・Go の枠など。ADR 0229）。OpenCode は 5 回まで待ち直すので、こちらで止めて limited で終える
+      // 待っても通らない上限の再試行（無料枠・Go の枠など）。OpenCode は 5 回まで待ち直すので、こちらで止めて limited で終える
       if (mapper.limit && !limitStop && !aborted) {
         limitStop = true;
         srv.request('POST', `/session/${sessionId}/abort`, { directory }).catch(() => settle());
@@ -873,7 +873,7 @@ export const backend = {
           if(!Array.isArray(pending?.data))throw new Error('OpenCode v2: invalid inbox response');
           if(!pending.data.length)await srv.resync();
         }
-        // 再試行を待っている最中に引き取った。待ちの印（次の再試行の時刻）を出し直し、上限なら止める（ADR 0229）
+        // 再試行を待っている最中に引き取った。待ちの印（次の再試行の時刻）を出し直し、上限なら止める
         else if (state === 'retry') onEvent({ type: 'session.status', properties: { sessionID: sessionId, status: status[sessionId] } });
         control?.onReady?.();
         if (signal?.signal?.aborted) onAbort();
@@ -1020,7 +1020,7 @@ export const backend = {
     const onEvent = (event) => {
       if (event.type === 'pleiad.gone') failure = event.properties.error;
       if (event.type === 'session.error' && !limitStop) failure = errorOf(event.properties.error);
-      // 要約の依頼も上限で再試行を待つ（ADR 0229）。待ちを画面に出し、待っても通らない上限なら止めて、その理由で失敗にする
+      // 要約の依頼も上限で再試行を待つ。待ちを画面に出し、待っても通らない上限なら止めて、その理由で失敗にする
       const status = event.properties?.status;
       if (event.type === 'session.status' && status?.type === 'retry') {
         const retry = retryOf(status);

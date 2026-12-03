@@ -35,7 +35,7 @@ export function createConversationBrowserWindows(dependencies) {
       void dependencies.panels.openBrowserScreen(sessionId, { anchor: $('browserEntry') }).catch(dependencies.reportPanelError);
       return;
     }
-    // 窓が右パネルの行に無い（Channels のスレッドのカードなど）: 子の会話をモーダルで開いてから、モーダルの入口で映す（ADR 0318）
+    // 窓が右パネルの行に無い（Channels のスレッドのカードなど）: 子の会話をモーダルで開いてから、モーダルの入口で映す
     await openConversation(sessionId);
     if (modalPaneTarget() === sessionId) dependencies.modalRightPane.open();
   }

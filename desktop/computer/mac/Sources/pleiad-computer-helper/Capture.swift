@@ -1,4 +1,4 @@
-// 撮影（ADR 0173 §2）。macOS 14 以上の SCScreenshotManager。
+// 撮影。macOS 14 以上の SCScreenshotManager。
 // 頼み: { display: CGDirectDisplayID, rect: グローバルの point, width, height: 出力の画素, quality, gray, excludePid }
 // 答え: { jpeg: base64, width, height } か { gray: base64（1 画素 1 バイト）, width, height }
 // オーバーレイ（Pleiad の窓のうち screen-saver の段 = 1000 以上）は写さない。

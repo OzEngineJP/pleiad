@@ -1,7 +1,7 @@
 import { ACTIVITY_LABEL } from "./live-turn.mjs";
 import { el } from "./dom.mjs";
 import { hhmm } from "./client-format.mjs";
-// 中断した会話の見せ方（docs/design-system.md「中断と再開」、ADR 0036）。
+// 中断した会話の見せ方（docs/design-system.md「中断と再開」）。
 // 中断はサーバーが会話ごとの状態として持つ（client のセッションの interrupted: {at, reason} | null、turnEnd にも載る）。
 // 次のターンが始まったら消える。ここは印・文言・数え方だけを持ち、DOM の置き場所は client.mjs と side.mjs が決める。
 import { svgEl } from "./dom.mjs";
@@ -175,7 +175,7 @@ export const limitTime = (at, now = Date.now()) => Number.isFinite(at) ? whenTex
 
 /**
  * 再開ボタンの字。保留があれば「保留中の N 件を送って再開」。
- * 上限で止まった会話も同じ（解除前でも押せる。先回りして待たせない。ADR 0352）。まだ上限なら、送ってもう一度止まるだけ
+ * 上限で止まった会話も同じ（解除前でも押せる。先回りして待たせない）。まだ上限なら、送ってもう一度止まるだけ
  */
 export function resumeLabel(paused) {
   return paused > 0 ? t("interrupt.resumeOutbox", { count: paused }) : t("interrupt.resume");
@@ -326,7 +326,7 @@ export function createClientInterrupt(dependencies) {
       button.title = label;
       button.setAttribute('aria-label', label);
     }
-    // 上限で止まった会話も、解除前から押せる（先回りして待たせない。まだ上限ならもう一度止まるだけ。ADR 0352）
+    // 上限で止まった会話も、解除前から押せる（先回りして待たせない。まだ上限ならもう一度止まるだけ）
     button.disabled = disabled;
     const note = dependencies.$('resumeNote');
     // 保留があれば、送った指示は保留の後ろに並ぶ（サーバーが保留を先に送り直す。sendMessage）
@@ -403,7 +403,7 @@ export function createClientInterrupt(dependencies) {
     return dependencies.state.current ? dependencies.state.runningIds.has(dependencies.state.current) : dependencies.state.submitting;
   }
 
-  // 設定の変更の承認（detached）はターンを止めていない。中断しても残るので、中断・再開の判断には数えない（ADR 0088）
+  // 設定の変更の承認（detached）はターンを止めていない。中断しても残るので、中断・再開の判断には数えない
   const isWaitingHere = () => [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && dependencies.belongsHere(p));
 
   /** いま表示している会話の中断を受け付けて、止まり終えるのを待っているか */

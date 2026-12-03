@@ -1,12 +1,12 @@
-// Chrome の操作待ちのカード（permission の browserHandoff。core/chrome/handoff.mjs、ADR 0148・0168）。
+// Chrome の操作待ちのカード（permission の browserHandoff。core/chrome/handoff.mjs）。
 // 接続の案内（reason: connect。setup / consent / permission / denied）と、人への依頼（asked → operating）の 2 種類を 1 枚で描く。
-// 接続の案内は承認の形（「許可　{エージェント} に Chrome への接続を許可しますか？」）で聞き、押したら Pleiad が Chrome の確認に答える（ADR 0218）。
+// 接続の案内は承認の形（「許可　{エージェント} に Chrome への接続を許可しますか？」）で聞き、押したら Pleiad が Chrome の確認に答える。
 // トグルがオフ（setup）なら「オンにしてつなぐ」で Pleiad がトグルを入れる。確認なしのモードでも、ここは人が押す。
 // client.mjs は枠（見出し・置き場・名簿への登録）を作り、中身とボタンはここが持つ。
 // 一覧から消えたとき、決着（戻した・つながった・断った・中断）の字を settledLine が決める。
 // リモートの端末（client が operateHere を渡す）では「Chrome で操作する」を「この端末で操作する」（右の欄の Chrome の映像で操作する。by: 'device'）と
 // 「PC で操作する」に分ける（第 7 段）。
-// 人が操作している間のカードは「あなたが操作中」・頼まれた本文・「画面を開く」・「AI に戻す」を出す（戻す入口はどの画面からも届く。ADR 0296）。
+// 人が操作している間のカードは「あなたが操作中」・頼まれた本文・「画面を開く」・「AI に戻す」を出す（戻す入口はどの画面からも届く）。
 
 
 // i18n-dynamic: ui:chat.browserHandoff.

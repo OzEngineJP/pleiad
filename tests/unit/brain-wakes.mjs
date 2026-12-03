@@ -1,5 +1,5 @@
-// bot の予約（ADR 0140）: 作る（時刻の範囲・件数の上限）・時刻が来たら 1 回起こす・止まっていた間に重なった予約は 1 回にまとめて遅れて起こす・
-// 再起動しても残る・予算の値は効かない（ADR 0357）・休憩中は捨てずに待つ・家の無い DM だけの bot も起こす・止めたスレッドは起こさない・取り消し・タイマー・案内の 1 行。
+// bot の予約: 作る（時刻の範囲・件数の上限）・時刻が来たら 1 回起こす・止まっていた間に重なった予約は 1 回にまとめて遅れて起こす・
+// 再起動しても残る・予算の値は効かない・休憩中は捨てずに待つ・家の無い DM だけの bot も起こす・止めたスレッドは起こさない・取り消し・タイマー・案内の 1 行。
 // チャンネルは本物のサービス、保存は一時のデータ置き場、dispatch は身代わり。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -84,7 +84,7 @@ export default async function (t) {
     await wakes.tick();
     t.ok('次の tick では重ねて起こさない', calls.length === 2);
 
-    // ---- 予算の値は効かない（bot 専用の使用量の仕組みは無い。ADR 0357）: budget を渡されても、時刻が来れば起こす
+    // ---- 予算の値は効かない（bot 専用の使用量の仕組みは無い）: budget を渡されても、時刻が来れば起こす
     calls.length = 0;
     const w2 = wakes.add({ ...where, at: clock + 2 * MIN, note: '予算の値が 0 のときの予約' });
     await channels.update({ channelId: dev.id, budget: { daily: 0 } }, human);

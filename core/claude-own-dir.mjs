@@ -6,7 +6,7 @@ import { constants } from 'node:fs';
 import { run as runProcess } from './process.mjs';
 
 export const OWN_DIR = 'own-dir';
-/** 鍵束を見る security の打ち切り（ロック中・確認待ちで待ち続けない。ADR 0351） */
+/** 鍵束を見る security の打ち切り（ロック中・確認待ちで待ち続けない） */
 export const KEYCHAIN_TIMEOUT_MS = 5_000;
 /** CLI の削除（claude auth logout）の打ち切り */
 export const LOGOUT_TIMEOUT_MS = 15_000;
@@ -119,7 +119,7 @@ export async function ensureClaudeOwnDirLinks(dir, shared) {
   return moves;
 }
 
-/** 退避した項目を残す日数（ADR 0350）。過ぎたものは sweepClaudeOwnDirArchives が消す */
+/** 退避した項目を残す日数。過ぎたものは sweepClaudeOwnDirArchives が消す */
 export const ARCHIVE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ARCHIVE_NAME = /\.pleiad-moved-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -145,7 +145,7 @@ export async function sweepClaudeOwnDirArchives(root, { now = Date.now(), keepMs
 
 /**
  * macOS で CLI がログインを置くキーチェーンの項目名。CLAUDE_CONFIG_DIR に渡す文字列そのもの（NFC）の SHA-256 の先頭 8 桁を付ける
- * （CLI 2.1.322 の実機で確認。ADR 0351）。realpath や末尾の / の調整はしない（ログイン・会話・使用量に渡す文字列と同じにするため）
+ * （CLI 2.1.322 の実機で確認）。realpath や末尾の / の調整はしない（ログイン・会話・使用量に渡す文字列と同じにするため）
  */
 export function claudeKeychainService(configDir) {
   return `Claude Code-credentials-${createHash('sha256').update(String(configDir).normalize('NFC')).digest('hex').slice(0, 8)}`;
@@ -157,7 +157,7 @@ export function claudeKeychainAccount() {
 }
 
 /**
- * 専用フォルダにログインがあるか（ADR 0351）。中身は読まない。
+ * 専用フォルダにログインがあるか。中身は読まない。
  *   'present' … ある / 'missing' … 無い（ログインし直す） / 'keychain' … 鍵束を開けない（ロック・拒否・打ち切り） / 'platform' … この Mac ではまだ使えない
  * Windows・Linux は <dir>/.credentials.json がファイルとしてあるか。macOS は security find-generic-password を -w なしで呼ぶ
  * （-w は中身を読むので確認のダイアログが出る。ここでは決して付けない）
@@ -181,7 +181,7 @@ export async function claudeLoginPresent(dir, { platform = process.platform, run
 }
 
 /**
- * macOS で、専用フォルダのログインを使った CLI・使用量の読み取りが認証の失敗で終わったときの見分け（ADR 0351 の M7）。
+ * macOS で、専用フォルダのログインを使った CLI・使用量の読み取りが認証の失敗で終わったときの見分け。
  * -w なしの有無の判定は、鍵束がロック中でも 0（有り）を返す（実機）。項目が有る（または有無を確かめられない）のに断られたら、
  * 鍵束を開けなかった（ロック中）か、サーバー側で取り消された（M6。未確認で見分けられない）とみて 'keychain' を返す。
  * 呼び手は期限切れの印を付けず、ロックの解除と再送を主に、続くときのログインし直しも出す（会話は keychainAuth、使用量は keychain の行）。
@@ -193,13 +193,13 @@ export async function macKeychainAuthFailure(dir, { platform = process.platform,
   return found === 'present' || found === 'keychain' ? 'keychain' : null;
 }
 
-/** macOS で ssh 経由で起動したか（ADR 0351 の M8。画面の無いセッションでは鍵束を開けない） */
+/** macOS で ssh 経由で起動したか（画面の無いセッションでは鍵束を開けない） */
 export function sshSession(env = process.env) {
   return ['SSH_CONNECTION', 'SSH_TTY', 'SSH_CLIENT'].some(name => Boolean(env?.[name]));
 }
 
 /**
- * アカウントを消す前に、CLI に自分のキーチェーンの項目を消させる（macOS だけ。ADR 0351）。Pleiad は security delete-generic-password を呼ばない。
+ * アカウントを消す前に、CLI に自分のキーチェーンの項目を消させる（macOS だけ）。Pleiad は security delete-generic-password を呼ばない。
  * 消えたかを有無で確かめ、残っていればログに書く。失敗しても削除は止めない（戻り値で結果だけ返す）
  */
 export async function logoutClaudeOwnDir(dir, { command, env = process.env, platform = process.platform, run = runProcess,

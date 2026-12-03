@@ -53,7 +53,7 @@ export default async function(t) {
     const result = classify(input, options);
     t.ok(input, result.kind === kind && (result.path ?? result.url ?? result.query ?? result.code) === expected, JSON.stringify(result));
   }
-  // The address bar shows and edits the absolute path on PC and phone alike (ADR 0294 2.5), so what it shows can be submitted unchanged
+  // The address bar shows and edits the absolute path on PC and phone alike (2.5), so what it shows can be submitted unchanged
   for (const [file, options] of [['D:\\work\\docs\\a.md', win], ['D:\\work\\notes', win], ['/work/docs/a.md', unix], ['/work/notes', unix], ['/other/a', unix], ['/work', unix], ['C:\\other\\a', win]]) {
     const result = classify(file, options);
     t.ok('absolute address can be submitted unchanged', result.kind === 'path' && result.path === file);

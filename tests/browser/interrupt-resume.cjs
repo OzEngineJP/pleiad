@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/interrupt-resume.cjs
-// 更新理由で中断した会話を表示し、まとめて再開する（docs/design-system.md「中断と再開」、ADR 0036）。
+// 更新理由で中断した会話を表示し、まとめて再開する（docs/design-system.md「中断と再開」）。
 // fake バックエンドを別ポート・別のデータ置き場で立て、最初の案内を済ませてから流す（docs/dev-verification.md「fake で画面を出す」）。
 // fake は "slow" で中断されるまで走り、"ask" で承認を待つ。更新理由の中断は WebSocket から作る。
 // 撮った画面は temporary/screenshots/interrupt-resume-impl-*.png（playwright-cli を起動した作業ディレクトリからの相対）。

@@ -10,7 +10,7 @@ export function createChatVoice(ports) {
   const voiceWraps = new WeakMap();
 
   function initVoiceDelivery() {
-    // 会話の本文の面（web/conversation-view.mjs。ADR 0319 段 6-5）。進行中のターン（live-turn.mjs）と履歴の面（history-pane.mjs）の実例、
+    // 会話の本文の面（web/conversation-view.mjs。-5）。進行中のターン（live-turn.mjs）と履歴の面（history-pane.mjs）の実例、
     // 履歴を読む間の出来事の取り置き、筋への行の置き方をこの実例が持つ。今の関数名は、この実例への薄い委任として残す。
     // 部品は state.current などを直に読まない。主の会話の値は下の hooks で渡す。
     // 声で送った発言の配送の一行（3 つの言い方。web/voice/delivery.mjs）。入力欄から送った発言の言い方は変えない

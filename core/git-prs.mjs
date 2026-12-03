@@ -1,4 +1,4 @@
-// 会話の PR の状態を gh で読む（git パネルの頭の PR の行。docs/git-panel-pr.md、ADR 0206）。
+// 会話の PR の状態を gh で読む（git パネルの頭の PR の行。docs/git-panel-pr.md）。
 // gh pr view <URL> --json … の読み取りだけ（ネットワークは読むだけ。PR にも git にも書かない）。結果は URL ごとに 60 秒覚える。
 // 画面へは正規化した形だけを返す: { number, url, repo, title?, state?: open|draft|merged|closed, checks?: pass|fail|pending, child? }。
 // gh が無い・ログインしていないときは state・title・checks を付けず、reason（no-gh | no-auth）で理由を返す。
@@ -54,7 +54,7 @@ export async function runGh(args, { env = process.env } = {}) {
   const custom = env.AGENT_HOST_GH;
   const script = custom && /\.m?js$/i.test(custom);
   const file = script ? process.execPath : (custom || 'gh');
-  // PR の状態は画面の裏で取る（誰も止めて待たない）。止めても終わらない gh は待たずに戻る（ADR 0354）
+  // PR の状態は画面の裏で取る（誰も止めて待たない）。止めても終わらない gh は待たずに戻る
   const result = await runBackground(file, script ? [custom, ...args] : args, {
     timeoutMs: GH_TIMEOUT_MS, maxOutputChars: 1024 * 1024, windowsHide: true,
     env: { ...env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', GH_PAGER: '' },

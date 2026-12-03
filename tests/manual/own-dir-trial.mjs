@@ -1,4 +1,4 @@
-// ADR 0350（段 2a の前に満たすこと）の試験 T1〜T7 を、使い捨てのログインと別のデータの場所で流す。手で流す試験（npm test には入らない）。
+// （段 2a の前に満たすこと）の試験 T1〜T7 を、使い捨てのログインと別のデータの場所で流す。手で流す試験（npm test には入らない）。
 //
 //   node tests/manual/own-dir-trial.mjs setup [--root <dir>]       試験の場所を作り、使い捨てのログインの手順を出す
 //   node tests/manual/own-dir-trial.mjs status                      ログインの有無・CLI/SDK の版・リンクの状態を出す（何も書かない）

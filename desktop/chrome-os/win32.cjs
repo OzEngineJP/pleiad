@@ -1,5 +1,5 @@
 'use strict';
-// Chrome への接続の OS の層（Windows）。core/chrome/os.mjs の口の実装（docs/inapp-browser.md「OS ごとの層」、ADR 0153・0154）。
+// Chrome への接続の OS の層（Windows）。core/chrome/os.mjs の口の実装（docs/inapp-browser.md「OS ごとの層」）。
 // koffi は desktop/computer/win32.cjs の表（createWin32 の戻り値）だけが読む。ここは表の関数を呼ぶだけで、テストは偽の表で動かす。
 //
 // WindowRef = { id: string }（窓のハンドルの 10 進）。自分が出した ref だけを Map で覚え、知らない値には何もしない
@@ -22,7 +22,7 @@ const WM_CLOSE = 0x0010;
 const MAX_REFS = 200;
 const MAX_AGENT_REFS = 64;
 
-// 画面の外へ置いた窓のスタイル（ADR 0154）。タスクバーと Alt+Tab から外し、透明度 0 で見えなくし、マウスを素通しにする
+// 画面の外へ置いた窓のスタイル。タスクバーと Alt+Tab から外し、透明度 0 で見えなくし、マウスを素通しにする
 const WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_LAYERED = 0x80000;
 const STYLE_BITS = WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_APPWINDOW | WS_EX_LAYERED;
 const SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20;
@@ -35,13 +35,13 @@ const PLACE_CHECK_MS = 1000;
 /** 閉じる依頼（WM_CLOSE）を出した窓が、これだけ経っても残っていたら（beforeunload の確認など）、見える形へ戻す */
 const CLOSE_GRACE_MS = 3000;
 /**
- * 人かエージェントかの見分け（ADR 0246）。隠した窓を層が隠した・引き継いだ直後の前面取りは、エージェントの操作
+ * 人かエージェントかの見分け。隠した窓を層が隠した・引き継いだ直後の前面取りは、エージェントの操作
  * （開きかけの窓・window.open の popup）とみなす。同じプロフィールの見える窓を開く間隔（同じ窓が前面を取り直すたびに何枚も開かない）
  */
 const AGENT_GRACE_MS = 2000;
 const OPEN_VISIBLE_COOLDOWN_MS = 30_000;
 /**
- * 最後の人の入力（キー・マウス）からこの時間以内の前面取りだけを、人が開こうとしたと見る（ADR 0386）。エージェントの操作（CDP・
+ * 最後の人の入力（キー・マウス）からこの時間以内の前面取りだけを、人が開こうとしたと見る。エージェントの操作（CDP・
  * `window.open` の popup・Chrome 自身の前面化）は人の入力を伴わない。人がプロフィールを選んでから前面が動くまでは 1 秒に満たない。
  * 人の入力が分からない層（GetLastInputInfo が取れない）は、今までどおり直前の前面だけで見る
  */
@@ -53,7 +53,7 @@ const ORPHAN_IDLE_MS = 24 * 60 * 60 * 1000;
 /** 記録の無い隠した窓を閉じる依頼（WM_CLOSE）は、見張りの 1 回につきこの数まで。31 枚を一度に閉じない */
 const ORPHAN_CLOSE_PER_TICK = 4;
 /**
- * 見える窓を開いた（chrome.exe --new-window）後、その新しい窓が画面に収まっているかを見張る間（ADR 0386）。Chrome は新しい窓を
+ * 見える窓を開いた（chrome.exe --new-window）後、その新しい窓が画面に収まっているかを見張る間。Chrome は新しい窓を
  * 「最後にアクティブだった窓」の位置から少しずらして置くので、最後の窓が隠した窓（画面の外）だと、見える窓もほぼ画面の外に出る
  * （実機: 2026-12-01、隠した窓の位置 x=2780 の近く、画面の右端から 30 画素だけ見える位置に開いた）。
  * 周期は新しい窓を見つけるまで。窓が出て PLACEMENT_SETTLE_MS を過ぎても画面に収まっていなければ、画面の中へ動かす
@@ -82,7 +82,7 @@ const NONCE_URL = /^data:text\/html[,;]/;
 
 const FEATURES = Object.freeze({ dialog: true, raise: true, launch: true, conceal: true, watch: true, bounds: true, allow: true, enable: true });
 
-// リモート デバッグのトグルの画面（ADR 0218）。外からは開けない（コマンドラインで渡すと Chrome は新しいタブにする）ので、Pleiad が開いた窓のアドレス欄に入れる
+// リモート デバッグのトグルの画面。外からは開けない（コマンドラインで渡すと Chrome は新しいタブにする）ので、Pleiad が開いた窓のアドレス欄に入れる
 const INSPECT_URL = 'chrome://inspect/#remote-debugging';
 /** トグルの窓を開いてから見つけるまで（Chrome が起動していなければ起動から） */
 const ENABLE_FIND_MS = 20_000;
@@ -109,7 +109,7 @@ const isInt = v => Number.isInteger(v) && Math.abs(v) < 100000;
  * @param [deps.appHwnd] Pleiad 自身の窓（main の BrowserWindow）のハンドルを返す関数。引き継ぎで窓を戻す画面を、押した時の前面でなく Pleiad の窓のある画面にするのに使う
  * @param [deps.uia] Chrome 自身の画面を UI Automation で押す口（win32-uia.cjs の createUiaRunner。テストは偽物）
  * @param [deps.sleep] 待つ（既定は setTimeout。テストは偽物）
- * @param [deps.cleanOrphans] 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を閉じてよいか（ADR 0386）。既定は false（数えて見張るだけで、閉じない）。
+ * @param [deps.cleanOrphans] 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を閉じてよいか。既定は false（数えて見張るだけで、閉じない）。
  *   配布版の main だけが true にする（同じ Chrome を別の Pleiad が使っているかもしれない開発版は、ほかの Pleiad の窓を閉じない）
  * @param [deps.orphanIdleMs] 取り込んだ記録の無い窓を、使われないまま閉じるまでの時間（既定 24 時間。cleanOrphans のときだけ）
  */
@@ -120,7 +120,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
   const refs = new Map();   // id -> { hwnd, kind: 'dialog' | 'foreign' | 'agent', ex0?, concealed?, ghost?, profileDir?, aumid?, agentAt?, orphan?, orphanAt?, sweepClose? }
   const browsers = new Map();   // id -> { path, product }
   let browserSeq = 0;
-  // プロフィールの手がかり: chrome.exe で開いたときの nonce → フォルダー名、AUMID → フォルダー名（ADR 0246）。
+  // プロフィールの手がかり: chrome.exe で開いたときの nonce → フォルダー名、AUMID → フォルダー名。
   // 窓は 1 つの Chrome のプロセスを共有するので、プロフィールは窓ごとの AUMID で見分ける。AUMID は不透明な鍵として比べ、
   // 見える窓を開くときのフォルダー名は core の記録か、開いたときに覚えた対応から取る
   const launchProfiles = new Map();
@@ -225,7 +225,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
 
   /**
    * 隠していない Chrome の窓か（プロフィールの選択画面・利用者の窓）。直前の前面がこれだったときだけ、人がプロフィールを
-   * 開こうとしたと見る（ADR 0246）。隠した窓・透明の窓・最小化・cloaked の窓は数えない
+   * 開こうとしたと見る。隠した窓・透明の窓・最小化・cloaked の窓は数えない
    */
   function visibleChromeWindow(hwnd) {
     if (!hwnd) return false;
@@ -236,7 +236,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     } catch { return false; }
   }
 
-  /** タスクバー（explorer.exe のシェルの窓）か。人がタスクバーの Chrome のアイコン・ジャンプリストから開いたとき、直前の前面はこれになる（ADR 0386） */
+  /** タスクバー（explorer.exe のシェルの窓）か。人がタスクバーの Chrome のアイコン・ジャンプリストから開いたとき、直前の前面はこれになる */
   function taskbarWindow(hwnd) {
     if (!hwnd) return false;
     try {
@@ -254,7 +254,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
   }
 
   /**
-   * 最後の人の入力（キー・マウス）が基準の時間内か。true / false、層が入力の時刻を取れなければ null（ADR 0386）。
+   * 最後の人の入力（キー・マウス）が基準の時間内か。true / false、層が入力の時刻を取れなければ null。
    * エージェントの操作（CDP・window.open・Chrome 自身の前面化）は人の入力を伴わない。OS 上の合成入力（SendInput）も入力に数える（見分けられない）
    */
   function humanInputRecent() {
@@ -426,7 +426,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
   };
 
   /**
-   * 確認の窓として出した ref の「許可する」を押す（ADR 0218）。ボタンは UI Automation の InvokePattern で押し、マウス・キーボードは使わない。
+   * 確認の窓として出した ref の「許可する」を押す。ボタンは UI Automation の InvokePattern で押し、マウス・キーボードは使わない。
    * ボタンは名前（Allow・許可する）で探し、ちょうど 1 つのときだけ押す。ほかの言語の Chrome・見つからないときは false（人が押す案内に戻る）
    */
   async function allowPermission(ref) {
@@ -438,7 +438,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
   }
 
   /**
-   * Chrome のリモート デバッグのトグルをオンにする（ADR 0218。人が「オンにしてつなぐ」を押したときだけ core が呼ぶ）。
+   * Chrome のリモート デバッグのトグルをオンにする（人が「オンにしてつなぐ」を押したときだけ core が呼ぶ）。
    * 1. 題に nonce を持つ新しい窓を画面の外に開き、隠す（conceal。透明・マウスの素通し・タスクバーの外）
    * 2. 透明のまま、画面の中の最前面（topmost）へ置く。Chrome は画面の外・覆われた窓のページの中身をアクセシビリティに出さず、
    *    ほかの窓が前面に戻ると一番上（HWND_TOP）の窓にも重なる（実機で確認）
@@ -508,7 +508,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     return result?.ok === true ? { ok: true } : { ok: false, reason: String(result?.reason ?? 'failed') };
   }
 
-  // ---- エージェントの窓（ADR 0154） -----------------------------------------------------------------
+  // ---- エージェントの窓 -----------------------------------------------------------------
 
   /** ブラウザーの場所。レジストリの App Paths（HKCU → HKLM）、無ければ既定の 3 か所。層が出した id だけが launchWindow に使える */
   function locateBrowser({ product = 'chrome' } = {}) {
@@ -743,7 +743,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
   }
 
   /**
-   * 隠している窓の持ち物（窓のハンドルと元の拡張スタイル）を、main の入れ替わりを越える印にする（ADR 0167）。窓はそのまま（閉じない・戻さない）。
+   * 隠している窓の持ち物（窓のハンドルと元の拡張スタイル）を、main の入れ替わりを越える印にする。窓はそのまま（閉じない・戻さない）。
    * 隠していない窓・エージェントの窓でない ref には null
    */
   function exportAgent(ref) {
@@ -785,7 +785,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
       // 人が操作している窓（revealed）は隠さない・見張らない（戻すときの conceal が元のスタイルで隠す）
       entry.concealed = !revealed;
       entry.closeAt = 0;
-      // サーバーが印から取り込み直した窓は、サーバーの記録（24 時間の掃除・閉じる操作）の持ち物。層が記録の無い窓として閉じない（ADR 0386）
+      // サーバーが印から取り込み直した窓は、サーバーの記録（24 時間の掃除・閉じる操作）の持ち物。層が記録の無い窓として閉じない
       entry.orphan = false;
       entry.sweepClose = false;
       if (!revealed) {
@@ -815,7 +815,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     return Math.abs(rect.left - spot.x) <= 64 && Math.abs(rect.top - spot.y) <= 64;
   }
 
-  // ---- 記録の無い隠した窓（ADR 0386） -------------------------------------------------------------
+  // ---- 記録の無い隠した窓 -------------------------------------------------------------
   // 更新の再起動などで、Pleiad が隠した窓の記録（refs）が落ちることがある（印の引き継ぎに入らなかった窓）。窓は隠した形のまま残り、
   // 利用者がそのプロフィールを開くと Chrome はその窓を前に出す。記録が無いと見張りは何もせず、利用者には何も起きないように見える。
   // 隠した形そのものを証拠にして、記録の無い窓も同じ扱いにする（記録に取り込み、24 時間の掃除の対象に戻す）。
@@ -870,7 +870,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
   }
 
   /**
-   * 起動・更新の後の掃除（サーバーが記録から窓を取り込み直した後に 1 回。ADR 0386）。記録の無い隠した窓を数えて取り込み、
+   * 起動・更新の後の掃除（サーバーが記録から窓を取り込み直した後に 1 回）。記録の無い隠した窓を数えて取り込み、
    * 数と処置を 1 行で記録する。cleanOrphans のときは閉じる（見張りが 1 回に 4 枚ずつ WM_CLOSE を出す。閉じ終わらない窓は隠したまま残す）。
    * そうでなければ取り込んで見張るだけ（閉じない・戻さない）。利用者の見える窓には触らない（隠した形の判定は hiddenShaped）
    */
@@ -902,7 +902,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     return count;
   }
 
-  // ---- 人がプロフィールを開こうとしたとき（ADR 0246） ---------------------------------------------
+  // ---- 人がプロフィールを開こうとしたとき ---------------------------------------------
   /**
    * そのプロフィールに見えている Chrome の窓があるか。隠した窓・透明の窓・cloaked・最小化の窓は「見える」に数えない
    * （最小化は、プロフィールを選んでも前に出ないので、開き直したほうがよい）。プロフィールは窓の AUMID で比べる
@@ -921,7 +921,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     return false;
   }
 
-  // ---- 開いた見える窓の置き場所（ADR 0386） ------------------------------------------------------
+  // ---- 開いた見える窓の置き場所 ------------------------------------------------------
   // Chrome は新しい窓を「最後にアクティブだった窓」の位置から少しずらして置く。その窓が隠した窓（画面の外）だと、
   // 見える窓も隠した窓の位置に引きずられて、画面の端からほんの少ししか見えない所に出る（利用者には窓が出ないように見える）。
   // 見える窓を開いたあと、その新しい窓だけを見張り、画面に収まっていなければ、画面の中へ動かす。
@@ -1061,7 +1061,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     if (origin !== 'chrome' && origin !== 'taskbar') { logVisibleReason('not-from-visible-chrome'); return false; }
     if (now() - (entry.agentAt ?? 0) < agentGraceMs) { logVisibleReason('agent-grace'); return false; }
     if (previous && hidden.has(previous)) { logVisibleReason('from-hidden'); return false; }
-    // 人の入力の直後か（ADR 0386）。エージェントの操作は人の入力を伴わない。入力の時刻が取れない層は、Chrome の窓から移ったときだけ
+    // 人の入力の直後か。エージェントの操作は人の入力を伴わない。入力の時刻が取れない層は、Chrome の窓から移ったときだけ
     // 今までどおり開く（タスクバーは、前面の取り違えが多いので入力の時刻が分かるときだけ）
     const recent = humanInputRecent();
     if (origin === 'taskbar' ? recent !== true : recent === false) { logVisibleReason('no-human-input'); return false; }
@@ -1182,7 +1182,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     }
     if (!hidden.has(fg) || ghosts.has(fg)) return;
     // 人がプロフィールを開こうとして、Chrome がこのプロフィールの最後の窓（隠した窓）を前に出したなら、
-    // 前面を返すだけでなく、そのプロフィールの見える窓を開く（ADR 0246）。エージェントの操作のときは開かない
+    // 前面を返すだけでなく、そのプロフィールの見える窓を開く。エージェントの操作のときは開かない
     const raised = refs.get(String(fg));
     let opened = false;
     try { opened = openVisibleIfHuman(raised, before.get(fg), hidden, beforeOrigin.get(fg) ?? null); } catch { logVisibleReason('spawn-failed'); }

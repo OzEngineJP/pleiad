@@ -1,5 +1,5 @@
 'use strict';
-// xdotool の形のキー名（`cmd+s`・`Return`・`F5`）→ macOS の仮想キーコード（Carbon の kVK_*。ADR 0173 §3・§4）。
+// xdotool の形のキー名（`cmd+s`・`Return`・`F5`）→ macOS の仮想キーコード（Carbon の kVK_*）。
 // 1 文字のキー（`a`・`/`・`@`）はここでは決めず { char } で返し、ヘルパーが今のキー配列で引く（keys の頼み）。
 // ⌘（cmd・command・super・meta）は通す。Spotlight・強制終了・ロック・ログアウトの組み合わせは system_key で拒む。
 const { ComputerError } = require('./errors.cjs');

@@ -41,7 +41,7 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
   let disposed = false;
   let keepOnClose = false;   // dispose({ keepHeld: true }) の後は、どの entry も保持役の子を止めずに手を離す
   // 鍵には、定義と、定義が参照している env の値だけを入れる（サーバーの起動ごとに変わる値が入らないように。
-  // 利用者が変えうる秘密・変数（${env:…} の参照先）を変えたら、同じ MCP でも別の鍵にして起こし直す。ADR 0270 段 3）
+  // 利用者が変えうる秘密・変数（${env:…} の参照先）を変えたら、同じ MCP でも別の鍵にして起こし直す）
   const keyFor = (item, config) => `${item.id}:${hash([item.definition, { ...config, env: envKeyOf(item.definition, config), fetch: undefined }])}`;
   const snapshotGet = key => {
     let snapshot = cache.get(key);
@@ -141,7 +141,7 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     if (user.closed || disposed) throw new Error(t('context.bridge.aborted'));
     const reused = !!entry;
     if (!entry) {
-      // 前のサーバーが保持役に残した子（ADR 0270 段 2c）。あれば起こさずにそれへ付く（standby にもしない）
+      // 前のサーバーが保持役に残した子。あれば起こさずにそれへ付く（standby にもしない）
       const held = heldFor?.(key) ?? null;
       entry = { key, id: item.id, cwd: user.runtime.policy.cwd, users: new Set(), retired: false, item, resolved, held,
         standby: !held && lazy && !!snapshotFor(key), snapshot: lazy ? snapshotGet(key) : undefined };

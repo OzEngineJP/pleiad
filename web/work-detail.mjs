@@ -239,7 +239,7 @@ export function createWorkDetail({
       const owner = active;
       if (!owner) return;
       if (owner.kind === 'child' && event.sessionId === owner.item.childId && childEvents.has(event.type)) {
-        // The open main conversation owns that stream (ADR 0318).
+        // The open main conversation owns that stream.
         const urgent = event.type === 'turnEnd' || followsEvent(owner.item, currentSession(), event)?.urgent === true;
         if (event.type === 'outboxChanged' || event.type === 'contextWindow' || event.type === 'compaction') owner.composer?.onEvent(event);
         if (readsOnEvent(owner.item)) {
@@ -485,7 +485,7 @@ export function createClientWorkDetail(dependencies) {
   const DETAIL_MIN_MS = 2500;
 
   /**
-   * 出来事が届く詳細（委譲した子・開いている会話のサブエージェント）は、出来事ごとに間引いて読み直す（ADR 0315 の段 2）。
+   * 出来事が届く詳細（委譲した子・開いている会話のサブエージェント）は、出来事ごとに間引いて読み直す。
    * 配信での読み直しは取りこぼしに備えた長い間隔に残す。ホストに任せた子・コマンド・親が別の会話のサブエージェントは出来事が届かないので従来どおり。
    */
   const followGate = (view) => createDetailGate({
@@ -937,7 +937,7 @@ export function createClientWorkDetail(dependencies) {
     try {
       const load = view.loads.begin(id);
       view.displayLoad = load;
-      // 主の静かな読み直し（loadAndPaint）と同じ読み方: 今持っている窓の続きだけを頼み（差分。ADR 0062）、大きい返事は WS の外で受ける（bulk。ADR 0179）。
+      // 主の静かな読み直し（loadAndPaint）と同じ読み方: 今持っている窓の続きだけを頼み（差分）、大きい返事は WS の外で受ける（bulk）。
       // 返事は出来事より後に届くが、読み込み（load）を頼む前に始めてあるので、その間の出来事は取り置かれ、streamSeq で流し直される（順序は保たれる）。
       // 描く行は残さず全部描き直す（retainPlan の items は子の項目＝追加の指示・依頼を含まない並びなので、子の筋の添字と合わない）
       const pane = view.historyPane;
@@ -1151,7 +1151,7 @@ export function createClientWorkDetail(dependencies) {
 
   function mountChildNavigation() {
     // 最新へのボタンと Alt+↑↓・End も主と同じ（作業のダイアログが最前面で開いている間、前面の筋に効く。一覧・右の欄・シートの中では奪わない）
-    // 表示の世代は映している項目（bg.view.key）。合わせ直しの途中で別の項目・子へ移ったら、前の位置へ送り続けない（ADR 0347 第 3 段）
+    // 表示の世代は映している項目（bg.view.key）。合わせ直しの途中で別の項目・子へ移ったら、前の位置へ送り続けない
     modalNav = createThreadNav({ log: dependencies.$('workBody'), thread: workThread, frame: dependencies.$('workBodyFrame'), keys: dependencies.$('workDialog'), skip: '.work-side, #filePreview, .toc, .toc-sheet', isRunning: () => dependencies.bg.view?.item?.live === true,
       generation: () => dependencies.bg.view?.key ?? null });
     modalToc = createConversationToc({ thread: workThread, log: dependencies.$('workBody'), nav: modalNav,
@@ -1161,7 +1161,7 @@ export function createClientWorkDetail(dependencies) {
         panelOpen: key => Boolean(dependencies.dialogPanelId) && dependencies.panels.panelOpen(dependencies.dialogPanelId, key),
       },
       narrow: dependencies.navNarrow, button: dependencies.$('workTocEntry'), openSheet: dependencies.openTocSheet, createRows: dependencies.createTocRowsPresentation,
-      onOpen: () => dependencies.modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする。ADR 0182）。読むだけの筋（modalChild なし）は全部描いてある
+      onOpen: () => dependencies.modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする）。読むだけの筋（modalChild なし）は全部描いてある
     });
     return { modalNav, modalToc };
   }

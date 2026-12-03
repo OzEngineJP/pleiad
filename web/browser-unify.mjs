@@ -14,10 +14,10 @@ import { browserShortcutLabel } from './header-entries.mjs';
 
 /** メニューの行のアイコン（タブの列・アドレスバーと同じ線の絵） */
 const menuIcon = kind => { const svg = browserIcon(kind); svg.classList.add('i'); return svg; };
-/** 待ちを見せ始めるまで（これより短い待ちは何も出さない）と、失敗とみなす上限（ms）。docs/adr/0320 */
+/** 待ちを見せ始めるまで（これより短い待ちは何も出さない）と、失敗とみなす上限（ms）。 */
 const LOAD_DELAY = 150, LOAD_LIMIT = 60000;
 
-// Right-pane browser styles; injected once when the host reports browserUnify (always, since ADR 0294 stage C1).
+// Right-pane browser styles; injected once when the host reports browserUnify (always, since stage C1).
 const css = `
 .bu-display{flex:none;font-size:12px!important;padding:6px 8px!important;border-radius:var(--r-pill);min-height:34px}
 .bu-display:hover{background:var(--surface-3)}
@@ -198,7 +198,7 @@ export function tabLabel(tab) {
 }
 
 /**
- * 右の欄（タブの列・アドレスバー・ファイルツリー・スマホの入口）。web/client.mjs は本体が browserUnify を返したときに読む（ADR 0294 の段 C1 から常に返す）。
+ * 右の欄（タブの列・アドレスバー・ファイルツリー・スマホの入口）。web/client.mjs は本体が browserUnify を返したときに読む（常に返す）。
  * deps:
  *   - operations・state・chrome（web/chrome-panel.mjs）・showMenu・notify
  *   - preview: web/file-preview.mjs（タブの ⋮ と右クリックのファイルの操作 tabMenu）。osActions(): サーバーのある PC の画面か（外で開く操作を出す）
@@ -220,13 +220,13 @@ export function createBrowserUnify(deps = {}) {
   const pendingReissue = new Set();
   const listen = (unsubscribe) => { if (typeof unsubscribe === 'function') unsubscribers.push(unsubscribe); };
   let style;
-  // 待ちを見せ始めるまでと失敗とみなす上限（ms）。試験が短い値へ替えられる（ADR 0320）
+  // 待ちを見せ始めるまでと失敗とみなす上限（ms）。試験が短い値へ替えられる
   const loadDelay = deps.loadDelay ?? LOAD_DELAY, loadLimit = deps.loadLimit ?? LOAD_LIMIT;
   // 上の列（会話の題・ウィンドウの番号）の元: chromeWindow イベントの表と、窓のある子の会話の一覧（browser.chromeWindows の行）
   const windowsTbl = deps.windows ?? null;
   const convIds = () => new Set([currentSession(), ...(deps.conversations?.() ?? []).map(row => row?.sessionId).filter(Boolean)]);
   // active は端末内のページ、または切り替えの応答待ちの選択だけ。確定した映像の対象は chrome().tabId が持つ。
-  // タブの持ち手は会話ごとの置き場（holderStore。頭の行の印と同じものを見る。ADR 0296）
+  // タブの持ち手は会話ごとの置き場（holderStore。頭の行の印と同じものを見る）
   const rows = new Map(), holderStore = deps.holderStore ?? createTabHolderStore(); let active = null, enabled = false, pagePort = null, order = 0;
   const orders = new Map();
   const session = () => chrome()?.sessionId ?? currentSession();
@@ -245,19 +245,19 @@ export function createBrowserUnify(deps = {}) {
   const current = () => tabs().find(tab => active?.sessionId === session() && tab.targetId === active.targetId) ?? tabs().find(tab => tab.targetId === chrome()?.tabId) ?? tabs()[0] ?? null;
   const holderOf = (sessionId, targetId) => holderStore.holderOf(sessionId, targetId);
   const phoneQuery = matchMedia('(max-width: 600px)');
-  // サーバーが 'view-only' で断った（引き継ぐ前の AI のタブ）は、文を出さずに行を AI の形に描き直して [引き継ぐ] を促す（ADR 0321）
+  // サーバーが 'view-only' で断った（引き継ぐ前の AI のタブ）は、文を出さずに行を AI の形に描き直して [引き継ぐ] を促す
   const failed = error => (error?.code ?? error?.message) === 'view-only' ? refusedViewOnly() : notify(t(`tabs:address.reasons.${error?.code ?? error?.message}`, { defaultValue:t('tabs:address.failed') }));
-  /** サーバーが 'view-only' で断った: 画面の持ち手が古かった（AI へ戻った後に押した など）。そのタブの持ち手を AI に戻して描き直し、[引き継ぐ] を促す（ADR 0321） */
+  /** サーバーが 'view-only' で断った: 画面の持ち手が古かった（AI へ戻った後に押した など）。そのタブの持ち手を AI に戻して描き直し、[引き継ぐ] を促す */
   function refusedViewOnly(targetId = chrome()?.screencastState?.agentTabId ?? null) {
     const sessionId = session();
     if (sessionId && targetId) holderStore.event({ type:'tab:holder', sessionId, targetId, holder:'ai' });
     paint(); badge?.nudge();
   }
-  // 引き継ぐ前の AI のタブ（映像は見るだけ。ADR 0321）か。そのタブへは戻る・進む・再読み込み・閉じる・表示の切り替えを送らない
+  // 引き継ぐ前の AI のタブ（映像は見るだけ）か。そのタブへは戻る・進む・再読み込み・閉じる・表示の切り替えを送らない
   const viewOnlyTab = (sessionId, id) => id != null && id === chrome()?.screencastState?.agentTabId && holderOf(sessionId, id).holder !== 'human';
   /**
    * 今あるタブへの chromeNavigate。サーバーが 'view-only' で断った（画面の持ち手が古かった）ら、文を出さずに AI の形へ描き直して促し、blocked を返す。
-   * アドレスバー・タブの列・メニューのどの入口から来ても同じにする（アドレスバーは自分で失敗の文を出すので、ここで受ける。ADR 0321）
+   * アドレスバー・タブの列・メニューのどの入口から来ても同じにする（アドレスバーは自分で失敗の文を出すので、ここで受ける）
    */
   const chromeNavigate = args => operations.navigate(args).catch(error => {
     if ((error?.code ?? error?.message) !== 'view-only') throw error;
@@ -274,7 +274,7 @@ export function createBrowserUnify(deps = {}) {
   const pinFailed = error => { const key = `browser.chromeWindow.reasons.${error?.code ?? error?.message}`; notify(has(key) ? t(key) : t('browser.chromeWindow.pinFailed')); };
   /**
    * タブの ⋮ と右クリックの今のタブの操作。ファイル・フォルダーのページはファイルの操作（web/file-preview.mjs の tabMenu）、
-   * Web のページは「既定のブラウザーで開く」（URL）。リモートの画面では外で開く操作を出さない（ADR 0010。モック v6 の 9）
+   * Web のページは「既定のブラウザーで開く」（URL）。リモートの画面では外で開く操作を出さない（モック v6 の 9）
    */
   const tabMenu = tab => {
     // 保存した版（kind:'viz'）は束の印（vizHash・entry）が要るので、タブをそのまま渡す
@@ -313,7 +313,7 @@ export function createBrowserUnify(deps = {}) {
     // 置き換え先のタブ自身と同じパスなら、そのタブを読み直す（アドレスバーに同じパスを入れ直した）。別のタブが持っているパスならそのタブへ移る
     const existing = path && (pages.list(sessionId).find(tab => tab !== replace && tab.page?.kind !== 'viz' && samePath(tab.page?.path, path))
       ?? (replace && replace.page?.kind !== 'viz' && samePath(replace.page?.path, path) ? replace : null));
-    // 開いているファイルをもう一度開く操作は、前面へ出して読み直す（入力のあるタブだけ「更新を表示」。ADR 0320）。新しいタブの「最近のファイル」も増やす
+    // 開いているファイルをもう一度開く操作は、前面へ出して読み直す（入力のあるタブだけ「更新を表示」）。新しいタブの「最近のファイル」も増やす
     if (existing) { if (sessionId === session()) await pick(existing); pages.refresh(existing); refreshNewTabs(sessionId); return existing; }
     if (replace && !discard(replace)) return replace;
     const tab = await pages.open({ sessionId, kind:kind ?? 'new', path, vizHash, entry, title, line, url }, replace);
@@ -389,7 +389,7 @@ export function createBrowserUnify(deps = {}) {
     }
     // 端末内タブでない HTML の Chrome タブ（リモート・エージェントの窓）も ?view= で原文を出せる
     // 引き継ぐ前の AI のタブ（映像は見るだけ）: 戻る・進む・再読み込み・閉じる・表示の切り替えは送らず [引き継ぐ] を促す。
-    // アドレスバーに打った URL は AI のタブを動かさず、新しい人のタブで開く（ファイルのパスは new の openInput が今までどおり端末内のタブで開く）。ADR 0321
+    // アドレスバーに打った URL は AI のタブを動かさず、新しい人のタブで開く（ファイルのパスは new の openInput が今までどおり端末内のタブで開く）。
     const remoteId = tab?.chromeId ?? (tab?.local ? undefined : tab?.targetId);
     if (action !== 'new' && action !== 'home' && viewOnlyTab(sessionId, remoteId)) return action === 'navigate' ? navigate('new', { input:args.input }) : nudgeTakeOver(remoteId);
     if (action === 'view' && !tab?.local && tab?.page?.kind === 'html' && tab.url) {
@@ -404,7 +404,7 @@ export function createBrowserUnify(deps = {}) {
     if (result?.targetId) await pick(tabs().find(item => item.targetId === result.targetId) ?? { targetId:result.targetId });
     return result;
   }
-  // ---- 読み込み線・タブの印・骨組み（PC もスマホも。待ちが 150ms を超えたら出し、中身が届くか失敗するまで続ける。古い応答では下ろさない。ADR 0320） ----
+  // ---- 読み込み線・タブの印・骨組み（PC もスマホも。待ちが 150ms を超えたら出し、中身が届くか失敗するまで続ける。古い応答では下ろさない） ----
   const loadLine = document.createElement('div'); loadLine.className = 'bu-load'; loadLine.hidden = true;
   let loadTicket = null, loadShowTimer = 0, loadCutTimer = 0, loadShown = false;
   function beginLoad(ticket) {
@@ -412,7 +412,7 @@ export function createBrowserUnify(deps = {}) {
     loadTicket = { sessionId:session(), ...ticket }; loadShown = false; loadLine.hidden = true;
     const captured = loadTicket;
     loadShowTimer = setTimeout(() => { if (loadTicket === captured) { loadShown = true; loadLine.hidden = false; paint(); } }, loadDelay);
-    // 応答が無いまま続く待ちは、この上限で失敗とみなす（長い待ちでも見た目は変えない。ADR 0320）
+    // 応答が無いまま続く待ちは、この上限で失敗とみなす（長い待ちでも見た目は変えない）
     loadCutTimer = setTimeout(() => { if (loadTicket === captured) giveUp(captured); }, loadLimit);
     return loadTicket;
   }
@@ -447,7 +447,7 @@ export function createBrowserUnify(deps = {}) {
       // AI が操作中のタブを選ぶ = エージェントを追う（固定を解く。専用の追うボタンは無い）
       const follow = target != null && target === chrome()?.screencastState?.agentTabId;
       const pin = follow ? { windowId:null, tabId:null } : { windowId:tab.windowId ?? null, tabId:target };
-      // 最初の絵が届くまでの骨組み（150ms を超えたら。ADR 0321）。もう映しているタブで絵が来ないときは、線も出さない（60 秒残さない）
+      // 最初の絵が届くまでの骨組み（150ms を超えたら）。もう映しているタブで絵が来ないときは、線も出さない（60 秒残さない）
       if (chrome()?.expectFrame?.({ tabId:target, follow }) !== false) beginLoad({ targetId:tab.targetId, chrome:target, follow });
       const pending = chrome()?.pinTab ? chrome().pinTab(selection.sessionId, pin) : operations.pinWindow({ sessionId:selection.sessionId, ...pin });
       paint(); await pending;
@@ -482,16 +482,16 @@ export function createBrowserUnify(deps = {}) {
       if (!result?.targetId) throw new Error('NO_WINDOW');
       tab.chromeId = result.targetId;
     }
-    // 引き継ぐ前の AI のタブ（見るだけ）は動かさず、今のページのまま映像へ戻す（ADR 0321）
+    // 引き継ぐ前の AI のタブ（見るだけ）は動かさず、今のページのまま映像へ戻す
     if (viewOnlyTab(session(), tab.chromeId)) { tab.mode = 'chrome'; await pick(tab); return; }
     if (tab.chromeUrl && tab.chromeUrl !== tab.url) { const moved = await chromeNavigate({ sessionId:session(), targetId:tab.chromeId, action:'navigate', input }); if (moved?.blocked) return; }
     tab.chromeUrl = tab.url; tab.mode = 'chrome'; await pick(tab);
   }
-  /** [引き継ぐ]: 映像の AI のタブを、窓を出さずにこの画面の人の操作にする。スマホは映像の箱の大きさを添える。押したら入力を映像へ移す（ADR 0321） */
+  /** [引き継ぐ]: 映像の AI のタブを、窓を出さずにこの画面の人の操作にする。スマホは映像の箱の大きさを添える。押したら入力を映像へ移す */
   async function takeOver() {
     const sessionId = session(); if (!sessionId) return;
     const size = phoneQuery.matches ? await chrome()?.measure?.().catch(() => null) : null;
-    // 画面が映している AI のタブを添える。サーバーの AI のタブと違えば（入れ違い）引き継がず、届く状態で描き直す（ADR 0321）
+    // 画面が映している AI のタブを添える。サーバーの AI のタブと違えば（入れ違い）引き継がず、届く状態で描き直す
     const tabId = control().agentTab ?? undefined;
     await operations.takeOver({ sessionId, by:'screen', tabId, ...(size ?? {}) }).catch(failed);
     paint();
@@ -503,7 +503,7 @@ export function createBrowserUnify(deps = {}) {
     const store = deps.controlStore?.get?.(sessionId)?.state ?? 'idle';
     const anyHuman = holderStore.anyHuman(sessionId);
     const held = tab ? holderOf(sessionId, tab.chromeId ?? tab.targetId) : { holder:'ai' };
-    // 映像に映っているのが AI のタブか。AI のタブは、人が引き継ぐ（持ち手が人になる）までは見るだけ（ADR 0321）。端末内のページを出している間は映像ではない
+    // 映像に映っているのが AI のタブか。AI のタブは、人が引き継ぐ（持ち手が人になる）までは見るだけ。端末内のページを出している間は映像ではない
     const page = Boolean(tab?.local && tab.mode !== 'chrome');
     const videoTab = page ? null : (live?.tabId ?? tab?.chromeId ?? tab?.targetId ?? null);
     const aiView = agentTab != null && videoTab === agentTab;
@@ -632,13 +632,13 @@ export function createBrowserUnify(deps = {}) {
   function paintControl() {
     if (!enabled) return;
     const c = control();
-    // 人が触っているタブは会話ごとに数える（anyHuman）。PC は別のタブを見ていても「AI に戻す」は消えない（ADR 0296）。
+    // 人が触っているタブは会話ごとに数える（anyHuman）。PC は別のタブを見ていても「AI に戻す」は消えない。
     // スマホは「II あなたが操作中 [AI に戻す]」を人のタブを開いている間だけ出す（一覧を開いている間も出さない。承認済み 2026-11-08）
     const shown = phoneQuery.matches ? (c.held.holder === 'human' && overview.hidden) : (c.anyHuman && c.store !== 'paused');
-    // AI のタブを見ている間は、「<名前> が Chrome を操作中 [引き継ぐ]」を出し続ける（ADR 0321。人が引き継ぐと、上の「あなたが操作中 [AI に戻す]」になる。同じ高さで入れ替わる）
+    // AI のタブを見ている間は、「<名前> が Chrome を操作中 [引き継ぐ]」を出し続ける（人が引き継ぐと、上の「あなたが操作中 [AI に戻す]」になる。同じ高さで入れ替わる）
     if (c.viewOnly) badge?.update({ visible:overview.hidden, mode:'ai', name:deps.agentName?.(c.sessionId) || '' });
     else badge?.update({ visible:shown, mode:'human' });
-    chrome()?.refreshInput?.();   // 見るだけの間は確認・ファイル選び・選択の窓を出さず、引き継いだら開いたままのものを出す（ADR 0321）
+    chrome()?.refreshInput?.();   // 見るだけの間は確認・ファイル選び・選択の窓を出さず、引き継いだら開いたままのものを出す
   }
   function paint() {
     const tab = current(), shown = session(), live = chrome()?.screencastState;
@@ -706,7 +706,7 @@ export function createBrowserUnify(deps = {}) {
         else { entry.rereading = true; entry.rereadAt = Date.now(); entry.rereadQueued = false; entry.scrollSaved = null; pageCommand(entry, { type:'reload' }); }
         beginLoad({ targetId:tab.targetId, local:true });
       }
-      // 端末内のページは枠を空にせず、中の文書が前の中身のまま読み直す（ページを描き終えるまでは次の描き直しで届く。ADR 0320）
+      // 端末内のページは枠を空にせず、中の文書が前の中身のまま読み直す（ページを描き終えるまでは次の描き直しで届く）
       else if (same && bridged) {
         beginLoad({ targetId:tab.targetId, local:true });
         if (entry.ready) { entry.done = false; pageCommand(entry, { type:'reread' }); } else entry.rereadWanted = true;   // 描き終えの知らせが来るまで待ち続ける（途中の描き直しで線を下ろさない）
@@ -795,7 +795,7 @@ export function createBrowserUnify(deps = {}) {
     const entry = [...frames.values()].find(item => event.source === item.frame.contentWindow);
     if (!entry || event.origin !== new URL(entry.url).origin) return;
     if (event.data?.type === 'pleiad:page-state' && event.origin === location.origin) {
-      // 端末内のページが描き始め・描き終え・失敗を知らせる（読み込み線と骨組みの出し入れ。ADR 0320）
+      // 端末内のページが描き始め・描き終え・失敗を知らせる（読み込み線と骨組みの出し入れ）
       const state = event.data.state;
       if (state === 'loading') { entry.ready = false; entry.done = false; if (entry === local && !(loadTicket?.local && loadTicket.targetId === entry.targetId)) beginLoad({ targetId:entry.targetId, local:true }); }
       else if (state === 'ready' || state === 'failed') {
@@ -941,7 +941,7 @@ export function createBrowserUnify(deps = {}) {
       const view = sessionId === session() ? {} : { target:sessionId };
       if (!aim(sessionId)) return;
       await pick(tab); chrome()?.open?.(null, view);
-      // 会話のリンクで開いているファイルをもう一度開いたときも、アドレスバーと同じに読み直す（入力のあるタブだけ「更新を表示」。ADR 0320）
+      // 会話のリンクで開いているファイルをもう一度開いたときも、アドレスバーと同じに読み直す（入力のあるタブだけ「更新を表示」）
       if (tab?.local && tab.page && tab.page.kind !== 'viz') { pages.refresh(tab); refreshNewTabs(sessionId); }
     },
     /**
@@ -1023,10 +1023,10 @@ export function createBrowserUnify(deps = {}) {
       pagePort = caps.browserUnify.pages ?? pagePort;
       if (!enabled) {
         enabled = true; style = document.createElement('style'); style.dataset.browserUnify = ''; style.textContent = css; document.head.append(style); document.body.classList.add('browser-unify');
-        // 札は止める・任せるだけ（映像に触れるだけでは引き継がない。ADR 0296）
+        // 札は止める・任せるだけ（映像に触れるだけでは引き継がない）
         badge = createControlBadge({ mountContent:deps.mountBrowserControlBadge,
           onResume:() => operations.resume({ sessionId:session() }).catch(failed), onTakeOver:takeOver });
-        // AI のタブの映像は引き継ぐまで見るだけ。触れたら [引き継ぐ] を強調する（ADR 0321）
+        // AI のタブの映像は引き継ぐまで見るだけ。触れたら [引き継ぐ] を強調する
         chrome()?.useInput?.({ phone:() => phoneQuery.matches, showMenu, viewOnly:() => control().viewOnly, onBlocked:() => badge?.nudge(), onRefused:tabId => refusedViewOnly(tabId ?? undefined) });
         listen(chrome()?.onOpenChange(attach));
         // 開いたら中へフォーカスを移す: 新しいタブならアドレスバー、ほかは今のタブ（docs/design-system.md「会話の頭の行のアイコン」）。

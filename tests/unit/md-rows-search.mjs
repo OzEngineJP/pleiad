@@ -1,4 +1,4 @@
-// 入力欄の Markdown の編集（web/md-doc.mjs、ADR 0301）を、打鍵の並びを総当たり・でたらめに流して、決まりが崩れる並びを探す。
+// 入力欄の Markdown の編集（web/md-doc.mjs）を、打鍵の並びを総当たり・でたらめに流して、決まりが崩れる並びを探す。
 // 操作の流れは web/md-editor.mjs と同じ（beforeinput → enter・backspaceAtStart・deleteAtEnd・deleteSelection・pasteText、
 // input → applyTriggers と normalizeRows、apply() → normalizeRows、同じ理由の履歴）。操作のたびに次を確かめる:
 //   TYPE   キャレットで引き金にならない字を打っても、打った行・ほかの行の入れ物（引用の数・項目の数）と種類が変わらない
@@ -113,7 +113,7 @@ function observe(blocks) {
 // キャレットを置く空行（pad）は、空のうちは Markdown に出ない
 const isPad = (b) => !!b.pad && b.kind !== "att" && !runsLength(b.runs);
 const rowKey = (b) => `${b.kind}|${b.marker}|${b.kind === "att" ? b.raw : runsText(b.runs)}|${b.pad ? 1 : 0}`;
-// 下書きは送る Markdown から読み直す（ADR 0301）。中身の頭の空白は送らない（md-rows-serialize と同じ比べ方）。空の pad は比べない。
+// 下書きは送る Markdown から読み直す。中身の頭の空白は送らない（md-rows-serialize と同じ比べ方）。空の pad は比べない。
 // 中身は Markdown の字で比べる。行の中の飾り（字のまま打った `` `b` `` が読み直すとコードになる・空白で終わる太字）は行の入れ物と別の話
 const draftKey = (b) => `${b.kind}|${b.marker}|${b.kind === "att" ? b.raw : b.kind === "code" ? runsText(b.runs) : serializeRuns(b.runs).replace(/^[ \t]+/, "")}`;
 const shownOf = (o) => o.rows.filter((r) => !r.pad).map((r) => r.shown?.join(",") ?? "-").join(" ");

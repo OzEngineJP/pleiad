@@ -1,4 +1,4 @@
-// 貼り付けた HTML の画像を取り込む（docs/adr/0141、docs/design-system.md「入力欄の編集欄」）。入力欄（Chats・Channels）が共有する。
+// 貼り付けた HTML の画像を取り込む（docs/design-system.md「入力欄の編集欄」）。入力欄（Chats・Channels）が共有する。
 //   - data: の画像: その場でファイルにして、今のファイルの添付（断片送り）へ
 //   - https の画像: ホスト（core）が取りに行く（WS の attachImport。画面の fetch は CORS で読めず、Electron の main はリモート・モバイルで使えない）。
 //     取りに行く間は貼った位置に「取り込み中」の札（取得元のホスト名つき。取りやめられる）。取れたら画像の札に替わる。

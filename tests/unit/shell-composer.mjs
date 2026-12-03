@@ -1,4 +1,4 @@
-// 入力欄の `!`（シェルの行。web/shell-composer.mjs、ADR 0054）。DOM は tests/lib/dom-stub.mjs。
+// 入力欄の `!`（シェルの行。web/shell-composer.mjs）。DOM は tests/lib/dom-stub.mjs。
 //   - 空の欄の先頭で `!` を打ったときだけシェルの形になる（`!` は欄に残さない）。貼り付け・途中の `!`・IME の変換中では入らない
 //   - 空の欄で Backspace を押すと元の欄に戻る
 //   - 使えない会話では `!` を残し、頭に理由を出して送信を止める見た目にする（押せる。押すと光らせる）

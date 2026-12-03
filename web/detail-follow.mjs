@@ -1,4 +1,4 @@
-// 子の会話のモーダル（#workDialog）の本文を、出来事に合わせて読み直すための部品（ADR 0315 の段 2）。
+// 子の会話のモーダル（#workDialog）の本文を、出来事に合わせて読み直すための部品。
 // 読み直し本体は web/client.mjs の refreshDetail。ここは「いつ読み直すか」だけを決める（描画は触らない）。
 //
 //  - どの出来事がこの詳細のものか（followsEvent）
@@ -15,7 +15,7 @@ export const SUBAGENT_MIN_MS = 1000;
 /** 出来事が届く詳細の、取りこぼしに備えた読み直し（running の配信ごとに読んでいた従来の 2.5 秒の代わり） */
 export const FOLLOW_INSURANCE_MS = 10000;
 
-/** The server reserves one watch slot for the work dialog (ADR 0315). */
+/** The server reserves one watch slot for the work dialog. */
 export function createModalWatch(send) {
   let target = null;
   let announced = null;

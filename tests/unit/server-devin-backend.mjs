@@ -45,7 +45,7 @@ export default async function (t) {
     await deliveryBackend.runTurn({ cwd, prompt: 'no shell', model: 'swe-2-high', mode: 'ask', emit: () => {} });
     t.ok('別のターンにply_shellを持ち越さない', deliveryCalls.slice(deliveryMark).find(c => c.method === 'session/new').params.mcpServers.length === 0);
 
-    // ACP の model に無い名前（2026-11、古いカタログの名前 swe-2-1-high で委譲が始まってすぐ止まった）は送らずに断る（ADR 0356）
+    // ACP の model に無い名前（2026-11、古いカタログの名前 swe-2-1-high で委譲が始まってすぐ止まった）は送らずに断る
     const runnableCalls = [];
     class RunnableClient extends DevinAcp {
       async call(method, params, options) { runnableCalls.push({ method, params }); return super.call(method, params, options); }

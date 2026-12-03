@@ -1,7 +1,7 @@
 // 会話の頭の行のアイコンボタン（docs/design-system.md「会話の頭の行のアイコン」、web/header-entries.mjs）。
 //   - 右の欄（会話の Chrome のウィンドウ）の近道の判定（Ctrl+Shift+B・macOS は ⌘⇧B・IME の変換中は奪わない）
 //   - 右の欄のボタンは会話を開いている間だけ出し、押すと開け閉めする
-//   - 頭の行の並び（目次・右の欄のボタンが同じ 30px のアイコンボタン。プラグイン・git の入口は置かない。ADR 0294）
+//   - 頭の行の並び（目次・右の欄のボタンが同じ 30px のアイコンボタン。プラグイン・git の入口は置かない）
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { t as translate, setLanguage } from '../../web/i18n.mjs';
@@ -112,7 +112,7 @@ async function body(t) {
     t.ok('エージェントの操作中（working）は読み上げない', said.length === 2);
   }
 
-  // ---- 角の印: 人が触っているタブがあれば ⏸（一時停止と同じ印。見ているタブとは無関係。ADR 0296）
+  // ---- 角の印: 人が触っているタブがあれば ⏸（一時停止と同じ印。見ているタブとは無関係）
   {
     let held = false, state = 'idle', operating = false;
     const entryButton = new N('button');

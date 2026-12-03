@@ -19,7 +19,7 @@ const CONVERSATION_FADE = `<script>(()=>{const root=document.documentElement;con
 // Only framed documents need the bridge. Standalone snapshots keep ordinary links.
 // A bundle served from the isolated origin (core/isolated-routes.mjs) follows its own relative links inside the frame;
 // a srcdoc frame has no http location, so every link still goes through the parent.
-// external: Ctrl/⌘+click or middle click (auxclick) asks for the default browser (ADR 0041).
+// external: Ctrl/⌘+click or middle click (auxclick) asks for the default browser.
 // The location report keeps the parent's address bar, history and file watching in step with
 // in-page navigation (relative links, hash changes, back/forward, pushState).
 // pleiad:page-command lets the parent drive the frame: 'reload' reloads the current document

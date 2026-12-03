@@ -6,7 +6,7 @@
 //   - フォルダーまとまり（>8 折りたたみ・展開後の親ロゴ/パス非重複・mixed 一括切替）
 //   - Skills 絞り込み（入力フォーカス維持・自動展開・0 件表示・Escape 解除）
 //   - 会話の右パネル編集（行スイッチのみ・エージェント列/担当 2 択なし）・1280 / 360・ライト / ダークで横はみ出し無し・押し先サイズ確保
-//   - Devin の自分の名前（ADR 0336）: 一覧の Devin のアイコンを off → 読み込み直しても off → on に戻す・
+//   - Devin の自分の名前: 一覧の Devin のアイコンを off → 読み込み直しても off → on に戻す・
 //     リンクを作れない PC の鍵（nolinks）・会話の右パネルの止められなかった行の鍵（workspace）。偽の Devin（tests/lib/fake-devin.mjs）と別の置き場で
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -49,7 +49,7 @@ try {
   // ユーザー側（設定 › プラグインで表示）: CLAUDE.md + GEMINI.md + 9 rules（探す場所に足した ~/team-rules）+ 9 .codex/skills + 2 .agents/skills + MCP + Hook
   // 押して切り替える rules・Skills は、Devin・Grok が自分で読まない置き場に置く（鍵つきのオンが無い行は、まとまりのスイッチが「全部オン／オフ」になって試しやすい）。
   // .claude/ などエージェントの置き場の物は Devin か Grok のマスが鍵つきでオンなので、行のスイッチは変えられるオンだけをまとめてオフにし、
-  // 鍵つきのオンが残る（横棒＋鍵。ADR 0337 §決定 4 の 2026-11-17 改訂）。rules はどの置き場も Devin か Grok が読むので、探す場所に足したフォルダーに置く
+  // 鍵つきのオンが残る（横棒＋鍵）。rules はどの置き場も Devin か Grok が読むので、探す場所に足したフォルダーに置く
   const teamRoot = path.join(home, 'team-rules');
   write(path.join(home, '.claude/CLAUDE.md'), '# User Instructions\nAlways be concise.\n');
   write(path.join(home, '.gemini/GEMINI.md'), '# Gemini User Instructions\nExplain briefly.\n');
@@ -517,7 +517,7 @@ try {
     await page.setViewportSize({ width: 1280, height: 820 });
     check(true, 'スクロールで鍵アイコンが隠れると吹き出しを閉じる');
 
-    // ==================== 2. Desktop 1280 Light: 会話の右パネル（ADR 0348: 場所の 1 行と「この場所の設定を開く」だけ） ====================
+    // ==================== 2. Desktop 1280 Light: 会話の右パネル（場所の 1 行と「この場所の設定を開く」だけ） ====================
     await closeSettings(page);
     await page.waitForSelector(`[data-session="${managed.sessionId}"]`, { state: 'visible', timeout: 15000 });
     await page.locator(`[data-session="${managed.sessionId}"]`).first().click();
@@ -552,7 +552,7 @@ try {
       'フォルダーの設定: 指示には担当 2 択を出さず、作業場所の AGENTS.md の行スイッチを出す');
     await shoot(page, 'context-agents-1280-light-folder-inst.png');
 
-    // フォルダーの設定でも、まとまり（>8 の rules）の開閉と一部オンの一括切替は全体の設定と同じ動き（ADR 0337 §決定 4）
+    // フォルダーの設定でも、まとまり（>8 の rules）の開閉と一部オンの一括切替は全体の設定と同じ動き
     const fArchGrp = page.locator('#cx-panel-instruction .cx-row.grp', { hasText: 'team-rules' }).last();
     await fArchGrp.locator('.cx-tw').click();
     const fKids = page.locator('#cx-panel-instruction .cx-row.kid');
@@ -662,7 +662,7 @@ try {
     await ctx.close();
   }
 
-  // ==================== 3b. 行のスイッチの鍵（ADR 0337 §決定 4）: 当たりの分け・吹き出し（タッチ・focus・ホバー）・4 タブ ====================
+  // ==================== 3b. 行のスイッチの鍵: 当たりの分け・吹き出し（タッチ・focus・ホバー）・4 タブ ====================
   // 鍵の当たり（12×12 の鍵の左へ 4px・下へ 1px 足した 16×13）は、スイッチの押せる面（360 幅で 44×44）から切り抜く。
   // 鍵の見える位置は同じまま、スイッチの中央・端を押せば切り替わり、鍵を押したときだけ吹き出しが開く。
   // 4 タブすべてに「鍵つきのオンだけが残る行」と押せない行を置くため、専用のサーバー（別のデータ置き場・home）を立てる。
@@ -931,7 +931,7 @@ try {
   check(TAB_IDS.every(id => lockedTabs[360].includes(id) && lockedTabs[1280].includes(id)), '3b 鍵の吹き出しを 4 タブすべて（360・1280）で確かめた', lockedTabs);
   check(blockedTabs.length > 0, '3b 押せない行（鍵つきのオンだけで戻し先も無い行）のキーボード・理由を確かめた', blockedTabs);
 
-  // ==================== 4. Devin の自分の名前（ADR 0336） ====================
+  // ==================== 4. Devin の自分の名前 ====================
   // 別のデータ置き場・home・Devin の設定の置き場（DEVIN_CONFIG_HOME）で、偽の Devin を使うサーバーを立てる。
   // devBoth は Claude と Devin の設定に、wsdup は Devin のユーザーの設定と作業場所（repoD/.devin）の両方にある
   const dvRoot = path.join(dataDir, 'devin-part');

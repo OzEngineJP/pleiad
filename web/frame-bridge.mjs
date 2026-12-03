@@ -443,7 +443,7 @@ export function createFrameTheme({ onChange }) {
     else document.documentElement.dataset.theme = m;
     try { localStorage.setItem("agent-host-theme", m); } catch { /* 保存できなくても動く */ }
     paintShellTheme();
-    // 会話の Chrome のファイルのページと右パネルの iframe も同じ配色にする（ADR 0295。browserUnify を返す本体だけ）
+    // 会話の Chrome のファイルのページと右パネルの iframe も同じ配色にする（browserUnify を返す本体だけ）
     onChange(m);
   }
 

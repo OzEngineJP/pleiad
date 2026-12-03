@@ -1,5 +1,5 @@
 // ==================== エージェントの設定の Hook の部品（行の名前・状態・詳細）と、追加・編集のシート ====================
-// docs/design-system.md「Hooks」、ADR 0045・0338。一覧（Hook × エージェントの表）は web/hooks-matrix.mjs。
+// docs/design-system.md「Hooks」。一覧（Hook × エージェントの表）は web/hooks-matrix.mjs。
 // 実行するのは各エージェント。Pleiad は元の設定ファイル（core/hooks-config.mjs）を読み、利用者が明示した編集だけを書く。
 //   行の詳細（peekHook）: 出どころ・定義の単位・状態と、伏せ字の定義。Antigravity は名前単位の enabled のスイッチも詳細に置く
 // 追加・編集のシート（openHookSheet）は command 型だけ。書く前に、書き先ごとの差分を確かめる（書き直しが要る TOML はそこで許可を取る）。

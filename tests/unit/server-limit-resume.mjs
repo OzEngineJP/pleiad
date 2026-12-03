@@ -120,7 +120,7 @@ export default async function (t) {
     t.ok('替えた会話の中断の印は残る', (await info(switchedAgain)).interrupted?.reason === 'limit');
     t.ok('替えた後も、解除時刻の前に人の「再開」が通る', (await op('sessions.resume', { sessionId: switchedAgain })).sent === 'text');
 
-    // 押した時点の設定（settings。ADR 0347）を持つ送信も、上限で止まった会話に待たずすぐ、その設定で送られる
+    // 押した時点の設定（settings）を持つ送信も、上限で止まった会話に待たずすぐ、その設定で送られる
     const captured = await newSession();
     const capturedMeta = await info(captured);
     await c.runTurn({ sessionId: captured, prompt: `limit ${Date.now() + 3 * HOUR}` });

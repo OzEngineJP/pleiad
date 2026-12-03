@@ -59,7 +59,7 @@ export default async function test(t) {
   } catch (error) { t.ok('fake fixture はプロセスをまたいで session list を保持', false, error.stack); }
   finally { await reopened.close(); }
 
-  // 設定の値の断り（-32602）には、どの設定かだけの印を付ける。wire の message は外へ出さない（ADR 0356）
+  // 設定の値の断り（-32602）には、どの設定かだけの印を付ける。wire の message は外へ出さない
   const configRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-devin-acp-config-'));
   const config = launch(configRoot);
   try {

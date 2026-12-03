@@ -81,7 +81,7 @@ export default async function (t) {
     t.ok('引数なしはコマンドの一覧（操作の一覧から作る）とつなぎ先', (() => { const o = run().out; return /sessions list/.test(o) && /settings get/.test(o) && /つなぎ先: http:\/\/127\.0\.0\.1:\d+（会話に束縛されない）/.test(o); })());
     t.ok('ops: 使える操作の一覧（--json は id・説明・危険度・CLI の形）', /sessions\.list/.test(run('ops').out) && JSON.parse(run('ops', '--json').out).some((o) => o.id === 'sessions.read' && o.cli.path.join(' ') === 'sessions read'));
     t.ok('human-only の代役は CLI の一覧に出ない', !/probe\.humanOnly/.test(run('ops').out));
-    // human-only は 5 つだけ（ADR 0094）。外した操作は CLI のコマンドになり、5 つに当たる操作は出ない
+    // human-only は 5 つだけ。外した操作は CLI のコマンドになり、5 つに当たる操作は出ない
     const cliOps = JSON.parse(run('ops', '--json').out);
     t.ok('human-only から外した操作（モデル・worktree・通知・Hooks の読み出し・接続先・computer の停止）が CLI の一覧に出る',
       ['sessions.setModel', 'worktrees.archive', 'notify.setPc', 'hooks.readPly', 'compatEndpoints.recheck', 'compatEndpoints.delete', 'computer.stop'].every((id) => cliOps.some((o) => o.id === id)));
@@ -125,7 +125,7 @@ export default async function (t) {
     t.ok('記録は by: agent・via: cli・その会話', change?.by === 'agent' && change.via === 'cli' && change.bySession === turn.sessionId);
     const ro = cli(['sessions', 'rename', '--title', 'x'], baseEnv(dataDir, { PLEIAD_CONTROL_URL: planInfo.envUrl, PLEIAD_CONTROL_TOKEN: planInfo.token }));
     t.ok('読み取り専用の会話に束縛された CLI の write は 4（READ_ONLY_MODE）', ro.code === 4 && /読み取り専用/.test(ro.err), ro.err);
-    // 承認が要る会話に束縛された CLI の guarded は、会話に承認カードを出して待たずに 6（承認待ち）で返る。結果は会話に届く（ADR 0088）
+    // 承認が要る会話に束縛された CLI の guarded は、会話に承認カードを出して待たずに 6（承認待ち）で返る。結果は会話に届く
     const cliAsync = (args, env) => new Promise((resolve) => {
       const child = spawn(process.execPath, [BIN, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '', err = '';

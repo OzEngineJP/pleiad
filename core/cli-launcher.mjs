@@ -1,4 +1,4 @@
-// pleiad CLI（bin/pleiad.mjs）の起動口と、外の AI に渡す MCP の設定（ADR 0090、docs/design.md「操作の一覧」の CLI）。
+// pleiad CLI（bin/pleiad.mjs）の起動口と、外の AI に渡す MCP の設定（docs/design.md「操作の一覧」の CLI）。
 //
 // - 起動口は bin/ の pleiad.cmd（Windows）と pleiad（シェルスクリプト）。デスクトップ版では resources/app/bin に入り、
 //   Ply.exe（mac は Pleiad.app の MacOS/Pleiad）の内蔵 Node で bin/pleiad.mjs を走らせる。リポジトリでは node で走らせる

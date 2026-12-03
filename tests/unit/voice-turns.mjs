@@ -343,7 +343,7 @@ export default async function (t) {
     t.ok('続きを読む: resume をホストへ送る', rig.link.sent.at(-1)?.t === 'resume');
     engine.end('user');
 
-    // 通話を終えたときのまとめ待ち（ADR 0158）: 言いよどみだけでなければ、ended の前に turn（ended: true）で出す
+    // 通話を終えたときのまとめ待ち: 言いよどみだけでなければ、ended の前に turn（ended: true）で出す
     const order = () => events.filter((e) => e.type === 'turn' || e.type === 'ended').map((e) => (e.type === 'turn' ? `turn:${e.text}:${e.ended === true}` : 'ended'));
     await boot({ echoCancellation: true });
     for (let i = 0; i < 6; i++) { clock += 85; frame(0.2); }

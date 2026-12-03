@@ -1,4 +1,4 @@
-// worktree をサーバー越しに（fake + 一時リポジトリ。ADR 0089）。
+// worktree をサーバー越しに（fake + 一時リポジトリ）。
 // ぶつかりの判定（書き込み中の別の会話・読むだけ・git 管理外・自分は数えない）・worktree で始める（予約・取り消し・戻す）・
 // 自動では作らない・委譲の子は isolate: true のときだけ作る・完了通知と ply_task_status の作業場所の行・
 // 取り込み後の片付け・右パネルの残り（残す・退避・作り直し）・ファイルのプレビューの許可。
@@ -93,7 +93,7 @@ export default async function (t) {
       && (await c.cmd('loadSession', { sessionId: seed.sessionId })).messages.length > 0, JSON.stringify(row?.cwd));
     // 使っている会話が居る間は、掃除しても消えない
     t.ok('cwd がそこにある会話が居る間は消えない', (await exists(split2.path)) && branches().includes(split2.branch));
-    // ファイルのプレビュー: worktree の中のファイルが読める（ADR 0050。置き場はリポジトリの隣）
+    // ファイルのプレビュー: worktree の中のファイルが読める（置き場はリポジトリの隣）
     await fs.writeFile(`${split2.path}/note.txt`, 'wip\n');
     const url = `http://127.0.0.1:${server.port}/file-preview?token=${server.token}&sessionId=${seed.sessionId}&path=${encodeURIComponent(`${split2.path}/note.txt`)}`;
     const preview = await fetch(url);
@@ -195,7 +195,7 @@ export default async function (t) {
     const afterStatus = await parentTurn({ sessionId: first.sessionId, prompt: ply('ply_task_status', { taskId: forcedTask.taskId }) });
     const afterReply = (await c.cmd('loadSession', { sessionId: afterStatus.sessionId })).messages.filter((m) => m.role === 'assistant').at(-1)?.text ?? '';
     t.ok('片付いた後の ply_task_status は「片付け済み」', /作業場所: worktree pleiad\/ply-[0-9a-f]+（片付け済み）/.test(afterReply), afterReply.slice(0, 400));
-    // 片付いた子へ人が直接送る（ADR 0355）: タスクが動き直し、作業場所を作り直してからターンを走らせ、止まったら依頼元へ知らせる
+    // 片付いた子へ人が直接送る: タスクが動き直し、作業場所を作り直してからターンを走らせ、止まったら依頼元へ知らせる
     await quiet();
     const wakeFrom = c.mark();
     await c.cmd('sendMessage', { sessionId: forcedTask.sessionId, messageId: 'wake-cleaned-0001', prompt: 'echo:wake after cleanup' });

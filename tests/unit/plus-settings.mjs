@@ -224,7 +224,7 @@ export default async function (t) {
     } finally { document.getElementById = savedGet; }
   }
 
-  // ---- モバイルの殻でも Plus のページは出す。出さないのは購入への誘導だけ（両 OS。ADR 0263 決定 5）
+  // ---- モバイルの殻でも Plus のページは出す。出さないのは購入への誘導だけ（両 OS）
   {
     const savedWindow = globalThis.window, savedGet = document.getElementById;
     globalThis.window = { plyRemote: { hostId: 'h1', hostName: 'iPad', shell: 'mobile' } };

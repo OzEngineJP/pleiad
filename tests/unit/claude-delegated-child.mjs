@@ -16,7 +16,7 @@ export default async function (t) {
     let options = null, mcpConf = {};
     restoreSdk = setClaudeSdkForTest({ executable: () => 'claude-fake', query: ({ prompt, options: o }) => {
       options = o;
-      // HTTP の MCP は --mcp-config に渡すファイルに載る（ADR 0284）。ターンの終わりに消すので、走っている最中に読む
+      // HTTP の MCP は --mcp-config に渡すファイルに載る。ターンの終わりに消すので、走っている最中に読む
       const conf = o?.extraArgs?.['mcp-config'];
       mcpConf = conf && fss.existsSync(conf) ? JSON.parse(fss.readFileSync(conf, 'utf8')).mcpServers ?? {} : {};
       (async () => { for await (const _ of prompt) { /* 入力は読み捨てる */ } })();

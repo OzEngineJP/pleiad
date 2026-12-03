@@ -1,4 +1,4 @@
-// 委譲 worktree の片付けの改修（core/worktrees.mjs。ADR 0089 改訂）:
+// 委譲 worktree の片付け（core/worktrees.mjs）:
 // cherry-pick・rebase で同じパッチが取り込まれたものを消す・`+` があれば残す・無視された生成物を守る・リンクを外せなければ消さない。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';

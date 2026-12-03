@@ -1,5 +1,5 @@
-// 記憶の正本（ADR 0110。層は bot ごとだけ。ADR 0385）。markdown（<dir>/bots/<botId>.md）と変更履歴（rev・墓石・誰がしたか）。
-// 履歴は <dir>/log.jsonl。bot の削除時には既存 memory_state の memory.log / memory.log.meta へ移し、以降は行単位で保存・削除する（ADR 0293）。
+// 記憶の正本（層は bot ごとだけ）。markdown（<dir>/bots/<botId>.md）と変更履歴（rev・墓石・誰がしたか）。
+// 履歴は <dir>/log.jsonl。bot の削除時には既存 memory_state の memory.log / memory.log.meta へ移し、以降は行単位で保存・削除する。
 // 索引（index.mjs）は派生で、ここが持つのは正本だけ。
 //
 // markdown の形（docs/channels.md の元の計画 §1.6）:
@@ -8,7 +8,7 @@
 //
 //   - 本文 <!-- {"id":"m_…","at":…,"up":…,"by":{…},"why":"…","src":[{…}],"k":"promise","w":3,"st":"open"} -->
 //   1 行 1 件。本文は人が読めて直せる。メタは行末の HTML コメントの JSON（読めない・無い行は「出どころ不明」の人の記憶として読む）。
-//   k（種類）・w（重み 1〜3）・st（状態）は任意（ADR 0118。無い行は strength.mjs の既定）。tier（段 always/workspace/archive）・ws（作業場所。
+//   k（種類）・w（重み 1〜3）・st（状態）は任意（無い行は strength.mjs の既定）。tier（段 always/workspace/archive）・ws（作業場所。
 //   スラッシュ形・末尾なし・500 字まで）も任意で、無い行は未振り分け（公開の欄は tier / workspace）。知らないキーは捨てずに、書き直しでもそのまま残す
 //   （新しい版が足した欄を古い版が読んで書き直しても消さないため。版の印 v1 は変えない）。
 //   人が markdown を直接直したら、次に読むとき（sync）に差分を人の変更として log.jsonl に記録する。
@@ -33,7 +33,7 @@ import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 
 export const MEMORY_TEXT_MAX = 300;
 
-/** 段（ADR 0110 の段 2）。always = いつも渡す・workspace = その作業場所の会話にだけ渡す・archive = 保存だけ。段なし = 未振り分け（従来どおり） */
+/** 段。always = いつも渡す・workspace = その作業場所の会話にだけ渡す・archive = 保存だけ。段なし = 未振り分け（従来どおり） */
 export const MEMORY_TIERS = ['always', 'workspace', 'standard', 'archive'];
 export const isTier = (tier) => MEMORY_TIERS.includes(tier);
 export const WORKSPACE_MAX = 500;

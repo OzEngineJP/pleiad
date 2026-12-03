@@ -1,7 +1,7 @@
 // 公開文書の生成に使う core/ のファイルの一覧（DOCS_SOURCE_FILES）と、その閉包を確かめる道具。
 //
 // site/tools/build-site.mjs は、最新の安定版のタグから raw.githubusercontent.com でこの一覧のファイルを取り、
-// site/docs/scripts/generate.mjs に渡す（ADR 0271・0274）。Cloudflare の clone は浅くタグを持たないので、
+// site/docs/scripts/generate.mjs に渡す。Cloudflare の clone は浅くタグを持たないので、
 // git show ではなく Releases API のタグを使う。
 //
 // 一覧は「エージェントのページの生成に読むファイル」とその相対 import の閉包。ファイルを足したら一覧にも足す。

@@ -1,4 +1,4 @@
-// ==================== 設定 › プラグイン › 外部 MCP の一覧（名前 × エージェント。docs/design-system.md「外部 MCP」・ADR 0327） ====================
+// ==================== 設定 › プラグイン › 外部 MCP の一覧（名前 × エージェント。docs/design-system.md「外部 MCP」） ====================
 // 行ごとに「全体のスイッチ」と、エージェントごとのアイコンを並べる。担当の 2 択（エージェントに任せる／Pleiad がそろえる）は無い。
 //   - アイコンを押す = その名前をそのエージェントで使う／使わない（core/ops/context.mjs の context.setMcpAgent）。外すときは確かめない
 //   - 自分の設定に持っていないエージェントのアイコンを入れる（= 他のエージェントの設定の MCP を広げる）ときだけ、名前ごとに 1 回その場で確かめる
@@ -8,7 +8,7 @@
 //   - claude.ai のコネクター・プラグインの MCP は Claude にだけつながるので、Claude のアイコンだけを押せる
 // どのアイコンが on か・押せるかは、サーバーが決めた行（core/context-mcp-matrix.mjs の buildMcpMatrix）をそのまま描く。
 // 行の詳細（編集・名前の変更・ログイン・削除・取り込み）は web/mcp-config.mjs の peek。
-// フォルダー別の設定（ADR 0348）: ctx.place（null = 全体の設定）へ保存する。行の印（「● 変更」＋「戻す」・受け継いだ場所・
+// フォルダー別の設定: ctx.place（null = 全体の設定）へ保存する。行の印（「● 変更」＋「戻す」・受け継いだ場所・
 // 全体の設定の「website で別の設定」）は ctx.rowMarks(row.key) が返す（web/context.mjs。4 つのタブで同じ印）。
 // 節は「スキャン場所」（ctx.scanSection）→「ユーザースコープの外部 MCP」→「Pleiad に登録」の順。足すのは全体の設定でだけ。
 import { el } from './dom.mjs';
@@ -41,7 +41,7 @@ export function createMcpMatrix({ section, onCount }) {
   const calledOf = row => row.kind === 'plugin' ? t('mcp.matrix.pluginCalled', { plugin: row.plugin, name: row.name })
     : row.kind === 'connector' ? t('mcp.matrix.connectorCalled', { name: row.name }) : row.name;
   const toggles = (m, row) => m.agents.filter(a => row.cells[a].mode === 'toggle');
-  // 行のスイッチは指示・Skills・Hooks の表と同じ規則（ADR 0337 §決定 4 の 2026-11-17 改訂・ToBe-A′）。
+  // 行のスイッチは指示・Skills・Hooks の表と同じ規則。
   // 数えるのは鍵の無いマスと鍵つきでオンのマス。押すと、鍵の無いオンをまとめてオフにする（鍵つきのオンは残る）。
   // 残っていなければ、オフにする前の組（無ければ既定）へ戻す。戻す先も無い行（鍵つきのオンだけなど）は押せない
   // 行の集計はサーバーの行（core/context-mcp-matrix.mjs の mcpRowMeta）が持つ。押した直後の見た目だけ、ここでセルから数え直す（保存の後に読み直す）
@@ -251,7 +251,7 @@ export function createMcpMatrix({ section, onCount }) {
     return block;
   }
 
-  // ---- 登録した Claude アカウントごとの claude.ai のコネクター（ADR 0340 段 3。docs/design-system.md「登録した Claude アカウントごとの claude.ai のコネクター」）
+  // ---- 登録した Claude アカウントごとの claude.ai のコネクター（docs/design-system.md「登録した Claude アカウントごとの claude.ai のコネクター」）
   // コネクターの切り替えに確認の画面は置かない。機械で確かめられる検査に合わなければ、
   // オンにする向きだけを鍵で止めて理由を出す（オンのまま止まっているときは、オフにする向きは押せる。会話を止めたままにしない）。
   // コネクターの一覧は上の「エージェントの設定」に並べず、行の下の畳みにだけ出す（名前と状態だけ。個別のオフは置かない）
@@ -364,7 +364,7 @@ export function createMcpMatrix({ section, onCount }) {
     const body = el('span', 't');
     const line = el('span', 'nl'); line.append(el('span', 'nm', r.name));
     body.append(line, el('span', 'p', acctStatusText(r)));
-    // 更新のあとの準備で、専用フォルダーから共有へ移した・名前が重なって退避した項目（ADR 0350。退避は 30 日後に消える）
+    // 更新のあとの準備で、専用フォルダーから共有へ移した・名前が重なって退避した項目（退避は 30 日後に消える）
     if (r.moved?.shared?.length) body.append(el('span', 'p', t('mcp.accounts.movedShared', { entries: r.moved.shared.join(', ') })));
     if (r.moved?.archived?.length) body.append(el('span', 'p', t('mcp.accounts.movedArchived', { entries: r.moved.archived.join(', ') })));
     const key = `acct:${r.id}`;

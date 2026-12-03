@@ -83,7 +83,7 @@ export default async function (t) {
     t.ok('最後の端末を閉じてもページの大きさを触らない（セッションを外すだけ）', sizeCalls(mark3).length === 0, JSON.stringify(sizeCalls(mark3)));
   } finally { await hub.unwatch(pc, 's'); await hub.unwatch(phone, 's'); bridge.close(); holder.forget({ sessionId: 's' }); }
 
-  // ---- AI のタブ（host.current）は引き継ぐまで見るだけ（ADR 0321）: 画面の封じが抜けても、サーバーが入力を断る
+  // ---- AI のタブ（host.current）は引き継ぐまで見るだけ: 画面の封じが抜けても、サーバーが入力を断る
   {
     const calls = []; let dialogEvent, hold = null, release = null;
     const holder = createTabHolder();

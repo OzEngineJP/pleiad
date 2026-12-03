@@ -1,5 +1,5 @@
 // 端末（デスクトップ版）のローカルのサーバーの側: この PC の AI から、リモートのホストへ作業を任せる
-// （docs/agent-delegation.md「リモートのホストへ任せる」、docs/remote.md §4.5、ADR 0146）。
+// （docs/agent-delegation.md「リモートのホストへ任せる」、docs/remote.md §4.5）。
 //
 //   parentPortRemoteAgent(port)   main との口。ホストへの依頼（request）・人の答え（answer）・経過の読み出し（view）・つなぎ直しの同期（sync）と、ホストの便りの受け取り
 //   createRemoteDelegation(deps)  ply_delegate の host・ホストのタスクの写し（agent-tasks の host の行）の追跡と追いつき・中継された承認のカード
@@ -141,7 +141,7 @@ class DelegationError extends Error {
  * @param deps.locale        () => 言語。依頼元の会話がまだ分からない場所のエージェント向けの文に使う
  * @param deps.changed       () => void。承認の待ちが変わった（ply_task_wait を起こす・実行中の配信）
  * @param deps.log           (line) => void
- * @param deps.deliverNotice async (ownerSessionId, build(lng) => 文) => 'ok' | 'requeue' | 'error'。依頼元の会話へ内部のターンで知らせる（無音の通知と同じ道。ADR 0171）
+ * @param deps.deliverNotice async (ownerSessionId, build(lng) => 文) => 'ok' | 'requeue' | 'error'。依頼元の会話へ内部のターンで知らせる（無音の通知と同じ道）
  * @param deps.now           () => ms。時計（試験で偽物にする）
  * @param deps.offlineMinutes        ホストがこの分数オフラインのままなら、走っている子のある依頼元へ知らせる（0 で知らせない）
  * @param deps.offlineRepeatMinutes  同じオフラインが続くとき、最初の通知からこの分数あけて、もう 1 回だけ知らせる
@@ -168,7 +168,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   const hostById = hostId => hostsNow().find(h => h.hostId === hostId) ?? null;
   const usable = h => Boolean(h) && h.allowed === true && h.state === 'ready';
 
-  /** ply_delegate の説明に載せる、任せられるホスト（ホストが「ほかの端末からの操作を許可する」を入れているもの。ADR 0239）。オフラインは online: false */
+  /** ply_delegate の説明に載せる、任せられるホスト（ホストが「ほかの端末からの操作を許可する」を入れているもの）。オフラインは online: false */
   function describe() {
     // 名前は AI の道具の説明に入るので、改行・制御文字を空白にして短くする（ホストが名乗る名前をそのまま信じない）
     return hostsNow().filter(h => h.allowed === true).map(h => ({ name: String(h.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40), online: h.state === 'ready' }));
@@ -188,7 +188,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     if (hits.length > 1) throw new DelegationError(agentT(lng, 'delegation.remote.hostAmbiguous', { host: String(name) }), 'HOST_AMBIGUOUS');
     const host = hits[0];
     if (!host) throw unknown();
-    // つながっているのに受けない・口が無いのは、ホストの Pleiad が古いとき（許可を切ったホストは中継から離れるので、オフラインに見える。ADR 0239）
+    // つながっているのに受けない・口が無いのは、ホストの Pleiad が古いとき（許可を切ったホストは中継から離れるので、オフラインに見える）
     if (host.state === 'unsupported' || (host.state === 'ready' && !host.allowed)) throw new DelegationError(agentT(lng, 'delegation.remote.hostNotAllowed', { host: host.name }), 'HOST_NOT_ALLOWED');
     // オフラインは待たずに失敗する（走り出す前に分かる失敗を、AI に待たせない）。線が張り直し・ハンドシェイクの最中（pending）だけは送り、
     // main が送る直前に少し待つ（core/remote/device.mjs の agentReady。待ち切れなければ OFFLINE で返り、依頼は一度も送られない）
@@ -397,7 +397,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     changed();
   }
 
-  // ---- 依頼元の会話への通知（ホストが落ちたままのとき。ADR 0171） ----
+  // ---- 依頼元の会話への通知（ホストが落ちたままのとき） ----
 
   const hhmm = ms => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
   const itemsOf = (rows, state) => rows.map(r => `- ${r.title || r.taskId} (${r.taskId})${state ? `: ${state(r)}` : ''}`).join('\n');

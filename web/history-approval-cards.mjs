@@ -19,7 +19,7 @@ export function createHistoryApprovalCards({
   const computerStates = new Map();
 
   // ---------------------------------------------------------------- コンピューターの操作
-  // 止める・別の会話を待つ・承認カード（docs/computer-use.md、ADR 0071・0073）。行と塊は web/render.mjs・web/tool-bundle.mjs、中身は web/computer-use.mjs
+  // 止める・別の会話を待つ・承認カード（docs/computer-use.md）。行と塊は web/render.mjs・web/tool-bundle.mjs、中身は web/computer-use.mjs
 
   /** 塊の「止める」。その会話の走っているターンに止めた印を付ける（Esc と同じ。ターンは続き、エージェントには止められたと返る）。リモートの端末からも押せる */
   async function stopComputer(bundle) {
@@ -208,7 +208,7 @@ export function createHistoryApprovalCards({
   }
 
   /**
-   * 設定の変更などの guarded の操作の承認（permission の settingChange。ADR 0082・0088）。会話の単独のカード: 呼び出しは承認を待たずに返り、カードはターンが終わっても残るので、
+   * 設定の変更などの guarded の操作の承認（permission の settingChange）。会話の単独のカード: 呼び出しは承認を待たずに返り、カードはターンが終わっても残るので、
    * ツールの行の下には置かない（閉じた塊の中に隠れる）。ボタンは「拒否」と塗りの許可（操作の言葉。設定なら「変更を許可」、送信なら「送信を許可」）だけ（「常に許可」は出さない）。
    * 答えには出したカードの受領証を添える（サーバーが照合する）。押したら「◯◯を送っています…」でボタンを止め、受け取られてから 1 行に畳む
    * （失敗したら押す前の形に戻って押し直せる）。別の端末での回答・取り下げは待ち一覧への反映で畳む。
@@ -251,7 +251,7 @@ export function createHistoryApprovalCards({
   }
 
   /**
-   * 秘密情報の入力のカード（permission の secretRequest。ADR 0217、docs/design-system.md「秘密情報の入力のカード」）。
+   * 秘密情報の入力のカード（permission の secretRequest。、docs/design-system.md「秘密情報の入力のカード」）。
    * AI が secrets.request で人に値を頼んだ。値は画面から保存先へ直に送り（secrets.answerRequest）、AI には保存した名前だけが後で届く。
    * カードは承認カードと同じ並びで、ターンが終わっても残る。保存・やめると 1 行に畳む。
    */
@@ -499,7 +499,7 @@ export function createHistoryApprovalCards({
   }
 
   /**
-   * 端末の依頼元に出る、ホストの Chrome の操作待ちのカード（web/chrome-wait-card.mjs、ADR 0204）。1 会話 1 枚。
+   * 端末の依頼元に出る、ホストの Chrome の操作待ちのカード（web/chrome-wait-card.mjs）。1 会話 1 枚。
    * 状態の変わり（setup → permission → denied）は一覧の同じカードで中身を替え、一覧から消えたら ◇ の 1 行に縮む。
    * 「許可」は出さない。押せるのは「Chrome を使わずに続けてもらう」（子へは「人が Chrome を使わずに続けるよう選んだ」と返る）
    */
@@ -648,7 +648,7 @@ export function createHistoryApprovalCards({
   // 出ている承認・質問のカード（permission id → カードの集合。web/card-roll.mjs）。ほかで片付いたときに畳むための名簿。
   // 同じ承認のカードが 2 か所に出ることがある（ホストの子の承認は、依頼元の会話と作業の窓の詳細の両方）ので、id ごとに集合で持つ。
   // 端末の会話のカード（ev.remote）はホストのオフラインでボタンを止め、ホストで先に答えられたら 1 行に畳む。
-  // ホストの側の子のカード（ev.remoteOrigin）は、端末で答えられたら 1 行に畳む（docs/remote.md §4.5、ADR 0146）。
+  // ホストの側の子のカード（ev.remoteOrigin）は、端末で答えられたら 1 行に畳む（docs/remote.md §4.5）。
   const openCards = approvals.open;
   const alreadyResolved = (err, id) => err?.code === 'ALREADY_RESOLVED' || !approvals.cards.has(id);
   const foldElsewhere = id => openCards.fold(id, { by: 'elsewhere' });
@@ -716,8 +716,8 @@ export function createHistoryApprovalCards({
     if (thread.querySelector(`.mw[data-key="perm:${CSS.escape(ev.id)}"], [data-perm-id="${CSS.escape(ev.id)}"]`)) return;
     // ホストの画面でしか答えられない承認（設定の変更など。ホストの子の承認の中継）は、答えるボタンの無い知らせのカード
     if (ev.remote?.hostOnly) { closeTurnEl(); activity.show(t("activity.waitingApproval")); return hostOnlyCard(ev); }
-    // 設定の変更の承認（ply_control の guarded。ADR 0082）。読めなければ（形が違う）ふつうの承認として出す
-    // 秘密情報の入力のカード（secrets.request。ADR 0217）
+    // 設定の変更の承認（ply_control の guarded）。読めなければ（形が違う）ふつうの承認として出す
+    // 秘密情報の入力のカード（secrets.request）
     if (ev.secretRequest?.requestId) {
       closeTurnEl();
       return secretRequestCard(ev);

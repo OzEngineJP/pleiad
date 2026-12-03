@@ -1,11 +1,11 @@
-// Claude の起動（会話・保持役の起動の変換・内部ターン・題の生成・モデル一覧・コネクター一覧・使用量）を、変更前の main の記録で固定する（段 0。ADR 0340）。
+// Claude の起動（会話・保持役の起動の変換・内部ターン・題の生成・モデル一覧・コネクター一覧・使用量）を、変更前の main の記録で固定する（段 0）。
 // LLM も本物の CLI も呼ばない（起動の入力を記録する偽の CLI。tests/lib/launch-record-cli.mjs）。認証の値は固定の偽物だけ。
 //   - 期待値は tests/fixtures/claude-launch-main.<win32|linux>.json（OS ごと。win32 以外は linux と比べる。fixtureFile()）。
 //     「親の env × アカウント × 接続先」× 経路ごとの、SDK に渡した options と、実際に起こされた CLI の argv・cwd・env の記録の
 //     sha256 と、argv の数・env のキーの一覧・認証に関わる env の値。このブランチの組み立ての関数からは作らない（旧い道が変わると両方が一緒にずれて気づけないため）
 //   - 含めない経路: 保持役に載せるかの判断（heldPlan。保持役の実体が要る）と、その先の保持役の中の動き。保持役への起動の変換（createHeldCli の spawn）だけを記録する。
 //     付け直し（adoptTurn）は runTurn に同じ options を渡すだけなので別には記録しない
-//   - 固定するのはアカウントの指定なし（none）の行だけ。登録したアカウント（registered）の行は ADR 0353 で意図して変えた（会話用のトークンをやめ、
+//   - 固定するのはアカウントの指定なし（none）の行だけ。登録したアカウント（registered）の行は で意図して変えた（会話用のトークンをやめ、
 //     全アカウントを専用フォルダで起動する）ので fixture から外し、tests/unit/claude-connectors-auth.mjs の 4 節（オン・オフの記録の差は
 //     ENABLE_CLAUDEAI_MCP_SERVERS だけ・トークンを渡さない）で確かめる
 //   - 落ちたとき: 失敗の行に、合わなかった組み合わせ × 経路と手がかり（argv の数・env のキーの増減・認証の値）が出る。中身を見るには

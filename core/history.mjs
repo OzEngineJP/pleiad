@@ -96,7 +96,7 @@ export async function loadTranscript(sessionId, backend, options) {
 /**
  * バックエンドが返した行を、画面に出す前の形へ整える。
  * 中断の後に添えた「止めたもの」の文・bot の会話の先頭の包み（記憶・チャンネルの出来事）は、人の発言から切り分ける（どのバックエンドの行も通る。完了通知の見分けより先に）。
- * 委譲の完了通知として送った発言には internalTaskNotice を、別の会話の AI が送った発言（sessions.send。ADR 0104）には送り手（sentBy）を付ける。
+ * 委譲の完了通知として送った発言には internalTaskNotice を、別の会話の AI が送った発言（sessions.send）には送り手（sentBy）を付ける。
  * loadTranscript とセッション検索の写しが同じ整え方を使う。
  */
 export async function prepareMessages(sessionId, raw, sidecar) {
@@ -104,8 +104,8 @@ export async function prepareMessages(sessionId, raw, sidecar) {
   const side = sidecar ?? await store.get(sessionId);
   const notices = new Set(side.taskNotices ?? []);
   const relayed = new Map((side.relayed ?? []).map(r => [r.hash, r.sentBy]));
-  // 委譲の子の会話へ実際に渡った発言の台帳（core/server.mjs の recordDelivery。ADR 0317）。人が直接送った発言か、依頼元の AI の追加の指示かを決める元
-  // Chrome を戻した続き（by: handoff。ADR 0355）と再開の文（by: resume）は人の発言とも AI の指示とも分けて、別の名札（sentByHandoff・sentByResume）にする
+  // 委譲の子の会話へ実際に渡った発言の台帳（core/server.mjs の recordDelivery）。人が直接送った発言か、依頼元の AI の追加の指示かを決める元
+  // Chrome を戻した続き（by: handoff）と再開の文（by: resume）は人の発言とも AI の指示とも分けて、別の名札（sentByHandoff・sentByResume）にする
   const human = humanMessages(messages, side.deliveries ?? []);
   for (const m of messages) {
     if (m.role !== 'user' || m.kind) continue;
@@ -185,7 +185,7 @@ export async function readPresents(sessionId, { strict = false } = {}) {
  */
 export async function recordPresent(sessionId, payload) {
   if (!sessionId || !payload) return null;
-  // 返答の下の変更の行（kind: 'git'。ADR 0085）は、記録をやめた（ADR 0354）。誰かが渡しても残さない
+  // 返答の下の変更の行（kind: 'git'）は、記録をやめた。誰かが渡しても残さない
   if (payload.kind === 'git') return null;
 
   const record = {
@@ -198,7 +198,7 @@ export async function recordPresent(sessionId, payload) {
     path: payload.path ?? null,
     // id は可視化を後から指すため（隔離の origin の束・ファイルのページの一覧）。以前の記録は at で指す
     ...(payload.kind === 'visualization' ? { id: crypto.randomUUID(), mode: payload.mode, error: payload.error, reference: payload.reference } : {}),
-    // 可視化の束（core/visualize.mjs が載せる。ADR 0295 の 3 の 4）。隔離の origin が /viz/<hash>/ で配る
+    // 可視化の束（core/visualize.mjs が載せる）。隔離の origin が /viz/<hash>/ で配る
     ...(payload.kind === 'visualization' && cleanBundle(payload.bundle) ? { bundle: cleanBundle(payload.bundle) } : {}),
     // 誰が置いたか。人間の添付と AI の提示は同じ流れに並ぶので、履歴でも区別できるようにする
     by: payload.by === "human" ? "human" : "ai",
@@ -206,7 +206,7 @@ export async function recordPresent(sessionId, payload) {
     ...(payload.origin === "host" || payload.origin === "device" ? { origin: payload.origin } : {}),
     ...(Number.isFinite(payload.size) && payload.size >= 0 ? { size: payload.size } : {}),
     ...(payload.turnKey ? { turnKey: payload.turnKey } : {}),
-    // worktree で始めた印の行（ADR 0089）: { id, branch, origin, conflicts: [別の会話の題], count }
+    // worktree で始めた印の行: { id, branch, origin, conflicts: [別の会話の題], count }
     ...(payload.kind === 'worktree' ? { worktree: payload.worktree ?? null } : {}),
     // 引き継いで戻した行（core/chrome/control.mjs）: { seconds }（引き継いでいた秒数）
     ...(payload.kind === 'chromeHandover' ? { chromeHandover: { seconds: Number.isFinite(payload.chromeHandover?.seconds) ? Math.max(0, Math.round(payload.chromeHandover.seconds)) : 0 } } : {}),
@@ -215,7 +215,7 @@ export async function recordPresent(sessionId, payload) {
     // 会話の Chrome のウィンドウのダウンロードが決着した行（core/chrome/downloads.mjs）: { name, state, size, path }（path は終わったものだけ）
     ...(payload.kind === 'chromeDownload' ? { chromeDownload: chromeDownloadLine(payload.chromeDownload) } : {}),
     ...(payload.kind === 'chromeClosed' ? { chromeClosed: { by: ['agent', 'human', 'idle'].includes(payload.chromeClosed?.by) ? payload.chromeClosed.by : 'human' } } : {}),
-    // 作業中に設定を変えた跡の行（core/server.mjs の recordSettingsChange。ADR 0341）: { live, changes: [{ field, from, to }] }。
+    // 作業中に設定を変えた跡の行（core/server.mjs の recordSettingsChange）: { live, changes: [{ field, from, to }] }。
     // 値は id のまま残し、画面が今の言語の表示名に引く（web/render.mjs）
     ...(payload.kind === 'settingsChange' ? { settingsChange: settingsChangeLine(payload.settingsChange) } : {}),
   };
@@ -239,7 +239,7 @@ export async function recordPresent(sessionId, payload) {
 }
 
 /**
- * 画面へ返す保存済みの提示から、もう出さない種類を除く（ADR 0354）。返答の下の変更の行（kind: 'git'。ADR 0085）は、ターンごとの記録を
+ * 画面へ返す保存済みの提示から、もう出さない種類を除く。返答の下の変更の行（kind: 'git'）は、ターンごとの記録を
  * やめたので出さない。古い会話のファイルに残った行は書き換えず（keepPresents・巻き戻しの添字は記録のままの並びで数える）、読んで返すときだけ黙って省く。
  * 画面の側（web/render.mjs・web/client.mjs）も同じ種類を黙って飛ばす（壊れた表示や「未知の種類」の表示にしない）
  */
@@ -247,7 +247,7 @@ export function shownPresents(presents) {
   return Array.isArray(presents) ? presents.filter(p => p?.kind !== 'git') : presents;
 }
 
-// 束の無い可視化の行（束を持つ前の版の記録）は、読むときに HTML だけの束を書いて付ける（ADR 0295 の 3 の 4）。
+// 束の無い可視化の行（束を持つ前の版の記録）は、読むときに HTML だけの束を書いて付ける。
 // 記録の行は書き換えない（付けるのは返す写し）。同じ中身は書き直さないよう、中身のハッシュで覚えておく。
 // 書いた束は記録に名前が出ないので、起動の片付けの猶予（1 時間）を過ぎれば消え、次に読むときにまた書く
 const legacyBundles = new Map();
@@ -277,7 +277,7 @@ export async function withLegacyBundles(presents) {
 }
 
 /**
- * 会話に保存された提示の本文（content・dataUri）を 1 つ探す（画面が /present-body で取りに行く。ADR 0182）。
+ * 会話に保存された提示の本文（content・dataUri）を 1 つ探す（画面が /present-body で取りに行く）。
  * 画面が持っている通し番号 i を先に見て、その時刻（at）が合えば採る。ずれていたら（走っているターンの提示の並びと記録の並びが違うとき）時刻で探す。
  * 本文が文字列で無いもの・上限を超えて落とした提示は null
  */
@@ -293,7 +293,7 @@ export async function findPresentBody(sessionId, backend, { i, at, field }) {
 }
 
 /**
- * 会話のツール呼び出しの入力（input）の全文を 1 つ探す（画面が /tool-input で取りに行く。ADR 0335）。
+ * 会話のツール呼び出しの入力（input）の全文を 1 つ探す（画面が /tool-input で取りに行く）。
  * loadSession は入力の大きい文字列を頭だけにして運び、呼び出しの id と入力の署名（inputSig）を印にする。ここはその 2 つが合う呼び出しの入力を返す。
  * 署名が合わなければ（記録が書き換わった・巻き戻した後）別の入力を返さず null。
  * extra は走っているターンの発言（まだ記録に載っていない呼び出し）。記録より先に見る（メモリの中だけで済む）
@@ -353,7 +353,7 @@ export async function seedPresents(sessionId, rows) {
   });
 }
 
-/** 会話を消したときに、その会話の提示（添付・present・可視化の写し）の記録を消す（sessions.delete。ADR 0147） */
+/** 会話を消したときに、その会話の提示（添付・present・可視化の写し）の記録を消す（sessions.delete） */
 export async function forgetPresents(sessionId) {
   const file = presentFile(sessionId);
   await serialize(file, () => fs.rm(file, { force: true }));

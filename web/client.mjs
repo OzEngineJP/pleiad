@@ -98,7 +98,7 @@ function onEvent(ev, replay = false) {
   if (ev.type === 'outbox') return app.chatDelivery.receiveOutbox(ev);
   app.sessionRouting.turnEnd(ev, replay);
   if (app.notificationEvents.permission(ev, replay)) return;
-  // 子の会話のモーダルが見ている会話の出来事なら、詳細を読み直す（間引いて。ADR 0315 の段 2）
+  // 子の会話のモーダルが見ている会話の出来事なら、詳細を読み直す（間引いて）
   if (!replay) app.followDetail(ev);
   if (!replay && app.sessionLoads.capture(ev, app.state.current)) return;
   // 作業のダイアログが子の会話の実例で開いているなら、その会話の出来事は実例が描く（主が同じ会話を開いているときは主が描く）
@@ -157,7 +157,7 @@ function onEvent(ev, replay = false) {
       break;
     case "nextSettings":
       return app.receiveNextSettings(ev);
-    // エージェントの変更は会話に行を出さない（入力欄の「次のターンから」の行と引き継ぎの案内が持つ。ADR 0067）
+    // エージェントの変更は会話に行を出さない（入力欄の「次のターンから」の行と引き継ぎの案内が持つ）
     case "backend":
       return app.mainSessionSettings.receiveBackendChange();
     case "auth":
@@ -166,7 +166,7 @@ function onEvent(ev, replay = false) {
       return app.sessionRouting.adoptSession(ev);
 
     // 設定の変化（状態・タイトル・承認モード・モデル・作業ディレクトリ・AI の分岐・指示の読み直し）は会話に行を出さない。
-    // 結果は別の場所（脇の行・見出し・入力欄のチップと「次のターンから」・分岐の節）に出ている。誰がいつ変えたかは脇の行の「変更の記録」（ADR 0067）
+    // 結果は別の場所（脇の行・見出し・入力欄のチップと「次のターンから」・分岐の節）に出ている。誰がいつ変えたかは脇の行の「変更の記録」
     case "status":
     case 'statusProgress':
     case "statusIcon":
@@ -195,7 +195,7 @@ function onEvent(ev, replay = false) {
 
     case "turnEnd":
       app.mainView.apply(ev, replay);
-      // git の状態（ブランチ・変更の数）はターンの終わりに取り直す。開いている git パネルも（ADR 0085）
+      // git の状態（ブランチ・変更の数）はターンの終わりに取り直す。開いている git パネルも
       if (ev.sessionId && ev.sessionId === app.state.current) {
         app.repository.invalidateGit();
         app.refreshGit({ force: app.panels.isGitOpen() }).catch(() => {});

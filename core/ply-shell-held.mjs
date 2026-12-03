@@ -1,4 +1,4 @@
-// ply_shell（ADR 0227）のジョブを、保持役（core/holder/）の子に載せる（ADR 0270 段 2a。規則 ①・③）。
+// ply_shellのジョブを、保持役（core/holder/）の子に載せる（規則 ①・③）。
 // サーバーを入れ替えてもジョブは止まらず、新しいサーバーが起動で保持役の子の一覧から拾う（手放す/引き取るの対は書かない）。
 //   子: core/shell-held-child.mjs（`!` の行と同じ包み。runHostShell で走らせ、stdout・stderr・終わりを 1 行 1 JSON の記録にする）。policy は 'none'
 //   印: 'ply_shell' を通番 1 に置く（記録を捨てさせない。出力は runHostShell の上限で stdout・stderr それぞれ 256 KB まで）
@@ -130,7 +130,7 @@ export function createPlyShellHolder({ dataDir, root = bootEnv('AGENT_HOST_RUNTI
         started = await startProcess({
           dataDir, root, key, appVersion,
           id, command: process.execPath, args: [CHILD], cwd: job.cwd || undefined,
-          // job.env は秘密情報と変数（ADR 0217。shell-bridge の prepare）。札（label）には載せない
+          // job.env は秘密情報と変数（shell-bridge の prepare）。札（label）には載せない
           env: { ...process.env, ...(job.env ?? {}) }, policy: 'none', label: card, marks: { [PLY_SHELL_MARK]: 1 }, log,
         });
       } catch (error) {

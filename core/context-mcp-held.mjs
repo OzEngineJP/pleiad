@@ -1,4 +1,4 @@
-// 外部の stdio MCP を保持役の子にする（ADR 0270 段 2c。docs/adr/0270-server-may-die-anytime.md）。
+// 外部の stdio MCP を保持役の子にする。
 //
 // 規則 ①: 長く生きる子（MCP のサーバーは会話のあいだ生き続ける）は保持役でしか起こさない。`core/process.mjs` の start() で起こし、
 // policy は `jsonrpc`（答えていない依頼の控えを、付け直した親へ渡し直す）。子はサーバーが終わっても止めない（止めるのはアプリの終了と、

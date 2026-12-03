@@ -52,7 +52,7 @@ export async function inspectFile(requested, { dataDir, uploadDir, guard = null,
   const protectedDir = await fs.realpath(dataDir);
   rejectNetworkPath(protectedDir);
   if (confine) {
-    // 審査モード（ADR 0172）: 作業フォルダーの中だけ。データ置き場の保護はこの外側でかかる（作業フォルダーは置き場の中にある）
+    // 審査モード: 作業フォルダーの中だけ。データ置き場の保護はこの外側でかかる（作業フォルダーは置き場の中にある）
     if (!containsPath(await fs.realpath(confine), file)) throw new PreviewError('protected-data', t('filePreview.protectedData'));
   } else if (containsPath(protectedDir, file)) {
     rejectNetworkPath(uploadDir);

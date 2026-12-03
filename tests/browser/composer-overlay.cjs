@@ -1,4 +1,4 @@
-// fake サーバーで案内とログインを済ませて実行する。ADR 0266・docs/design-system.md「入力欄と上端」。
+// fake サーバーで案内とログインを済ませて実行する。・docs/design-system.md「入力欄と上端」。
 // 会話の入力欄（#composer）は履歴（#log）の下端に重ね、空いた所（帯の左・箱の左右）から履歴が透けて見える。
 // 見る所: 末尾の行は帯と入力欄に隠れない／空いた所は押しても選んでも履歴に届く／末尾の余白は入力欄の高さに付いていく／最新へと末尾の判定。
 async page => {
@@ -14,7 +14,7 @@ async page => {
   const frames = (n = 2) => page.evaluate(n => new Promise(done => { const step = () => (--n ? requestAnimationFrame(step) : done()); requestAnimationFrame(step); }), n + 1);
   const toEnd = async () => { await page.evaluate(() => { const log = document.querySelector('#log'); log.scrollTop = log.scrollHeight; }); await page.waitForTimeout(250); };
   // 右の欄を開け閉めする。開くのは頭の行のアイコン（#browserEntry）、開いている間はそのアイコンがタブの列の右端の ✖ へ受け渡され
-  // （.entry-handed で並びから外れる）、閉じる役は ✖ が持つ（ADR 0312・docs/design-system.md「会話の頭の行のアイコン」）。
+  // （.entry-handed で並びから外れる）、閉じる役は ✖ が持つ（docs/design-system.md「会話の頭の行のアイコン」）。
   // 開閉のばねが止まり、受け渡しが済む（移る絵が消え、止まった側の本物だけが見える）まで待つ
   const panel = async open => {
     const shown = await page.evaluate(() => document.body.classList.contains('file-preview-open'));

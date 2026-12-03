@@ -106,7 +106,7 @@ export default async function (t) {
     t.ok('post: state: checking は bot だけが付けられる（AI の agent の投稿には付かない）', sneaky.ok && sneaky.result.state === undefined
       && (await run(agent('s_bot'), 'channels.post', { channelId: cid, text: '要確認', state: 'checking', new: true })).result.state === 'checking');
 
-    // 添付（ADR 0116）: 実物の確かめは server.mjs の describeAttachments（ここでは偽）。読めないものがあれば全体を INVALID で断る
+    // 添付: 実物の確かめは server.mjs の describeAttachments（ここでは偽）。読めないものがあれば全体を INVALID で断る
     const described = [];
     const attDeps = { ...deps, describeAttachments: async (list) => {
       described.push(list.map((a) => a.path));
@@ -271,7 +271,7 @@ export default async function (t) {
       t.ok('S-2: 人の投稿は確認なし（hold も checked も付けない）', humanPost.result.wake === undefined && lastHook().extra.hold === undefined && lastHook().extra.checked === undefined);
       const roStrong = await call(agent('s_plan'), 'channels.post', { channelId: made.id, text: '@Owl 計画モードから' });
       t.ok('S-2: 読み取りの bot（計画）は、動くモードが上の bot を起こせない。投稿は残り、wake は READ_ONLY_MODE で断られる', roStrong.ok && roStrong.result.wake[0].status === 'denied' && roStrong.result.wake[0].code === 'READ_ONLY_MODE', JSON.stringify(roStrong.result.wake));
-      // ADR 0137: 読み取り・計画のモードの bot は、自分のスレッド・DM にだけ書ける・リアクションできる
+      // 読み取り・計画のモードの bot は、自分のスレッド・DM にだけ書ける・リアクションできる
       {
         const plan = agent('s_plan');
         const inside = await call(plan, 'channels.post', { channelId: made.id, threadId: root.id, text: '計画の bot の自分のスレッドへの返事' });
@@ -299,7 +299,7 @@ export default async function (t) {
       t.ok('S-2: 承認の口が無い呼び出しは NEEDS_APPROVAL（起こさない）', noCard.result.wake[0].status === 'denied' && noCard.result.wake[0].code === 'NEEDS_APPROVAL');
       const dmPost = await call(agent('s_chat'), 'channels.post', { channelId: dm.id, text: 'DM の bot（全部自動）へ' });
       t.ok('S-2: DM（@ なしで bot へ届く）も、宛先の bot が強ければ確認が要る', dmPost.result.wake?.[0].status === 'pending' && dmPost.result.wake[0].botId === 'b_lynx');
-      // ターンの投稿に入った返事（ADR 0117）も、新しい投稿と同じく強い bot への @ は確認を出す（書いたときに @ を解く）
+      // ターンの投稿に入った返事も、新しい投稿と同じく強い bot への @ は確認を出す（書いたときに @ を解く）
       const turnPost = await reviewChannels.post({ channelId: made.id, threadId: root.id, text: '…', state: 'working', turn: { botId: 'b_owl', sessionId: 's_owl' }, new: true }, { kind: 'bot', botId: 'b_owl' });
       const progressMark = asked.length;
       const progress = await call(agent('s_owl'), 'channels.post', { channelId: made.id, text: '@Lynx あとで頼む' });
@@ -335,7 +335,7 @@ export default async function (t) {
         && (await call(agent('s_chat'), 'channels.create', { name: 'with-cwd', cwd: path.join(tmp, 'work') })).pending === true
         && (await call(agent('s_chat'), 'channels.create', { name: 'without-cwd' })).ok === true);
 
-      // ここでの決まり（memo）は人も AI も同じく承認なしで書ける（ADR 0137）。bot のターンへは書いた者に依らず同じに包んで渡る
+      // ここでの決まり（memo）は人も AI も同じく承認なしで書ける。bot のターンへは書いた者に依らず同じに包んで渡る
       const memoMark = asked.length;
       const memoWrite = await call(agent('s_chat'), 'channels.update', { channelId: made.id, memo: '返事は 3 行まで' });
       t.ok('memo: AI が channels.update で決まりを書いても承認なしで変わる', memoWrite.ok === true && memoWrite.pending !== true && asked.length === memoMark
@@ -345,7 +345,7 @@ export default async function (t) {
         && (await call(HUMAN, 'channels.update', { channelId: made.id, memo: '人が書いた決まり' })).ok === true
         && (await call(agent('s_chat'), 'channels.update', { channelId: made.id, memo: '' })).ok === true && asked.length === memoMark);
 
-      // ADR 0357: bot 専用の使用量の仕組み（予算）は無い。channels.get は予算も今日の使用も返さず、update に渡すと知らない引数として INVALID（承認も求めず、何も変えない）
+      // bot 専用の使用量の仕組み（予算）は無い。channels.get は予算も今日の使用も返さず、update に渡すと知らない引数として INVALID（承認も求めず、何も変えない）
       const noBudget = await reviewChannels.get({ channelId: made.id });
       t.ok('予算は無い: channels.get は budget も spentToday も返さない', noBudget.budget === undefined && noBudget.spentToday === undefined, JSON.stringify(noBudget));
       const budgetMark = asked.length;
@@ -380,7 +380,7 @@ export default async function (t) {
       t.ok('定義は <data>/channels/index.json、投稿は <id>.jsonl に追記される', JSON.parse(await fs.readFile(path.join(dataDir, 'channels', 'index.json'), 'utf8')).channels.some((x) => x.id === ch.id)
         && (await fs.readFile(path.join(dataDir, 'channels', `${ch.id}.jsonl`), 'utf8')).split('\n').filter(Boolean).length === 2);
 
-      // 添付つきの投稿（ADR 0116）: 置き場に送ったファイル（device）と読んでよいホストのファイル（host）が載り、データ置き場の中・無いファイルは断る
+      // 添付つきの投稿: 置き場に送ったファイル（device）と読んでよいホストのファイル（host）が載り、データ置き場の中・無いファイルは断る
       const sent = await c.cmd('attachFile', { sessionId: ch.id, name: 'shot.png', mime: 'image/png', data: Buffer.from('png-bytes').toString('base64') });
       const hostFile = path.join(tmp, 'host-note.txt');
       await fs.writeFile(hostFile, 'host file');

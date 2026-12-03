@@ -172,7 +172,7 @@ export function rowSwitch({
 let wholeSeq = 0;
 
 /**
- * 行・まとまりの全体のスイッチ（外部 MCP・指示・Skills・Hooks の 4 つの表と会話の右パネルで共通。ADR 0337 §決定 4 の 2026-11-17 改訂・ToBe-A′）。
+ * 行・まとまりの全体のスイッチ（外部 MCP・指示・Skills・Hooks の 4 つの表と会話の右パネルで共通）。
  * 形は今のスイッチのまま。一部だけオンなら横棒、押しても残る鍵つきのオン（fixed）があれば小さな鍵を重ねる。
  * role="checkbox" + aria-checked="true|mixed|false"（role="switch" は mixed を持てない）。
  * 読み上げ名は「項目名、いまの状態。押したときの動き」。鍵の理由（fixedReason）は名前に混ぜず、説明（aria-describedby）と鍵へのホバーに分ける。
@@ -304,7 +304,7 @@ export function docRowLockSummary(doc, items) {
 }
 
 /**
- * 行のスイッチの見え方（core/context-doc-matrix.mjs の summarizeRowMeta と同じ。ADR 0337 §決定 4・2026-11-17 の改訂）。
+ * 行のスイッチの見え方（core/context-doc-matrix.mjs の summarizeRowMeta と同じ）。
  * 集計は、鍵の無いマスと鍵つきでオンのマスを数える（固定オフ・対象外のマスは分母に入れない）。
  * restore は、鍵の無いオンのマスが 1 つも無いときの戻し先（'was' | 'default' | null）。省略したら前の値を引き継ぐ
  */

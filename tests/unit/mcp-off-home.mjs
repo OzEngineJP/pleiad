@@ -49,7 +49,7 @@ export default async function (t) {
     t.ok('本物の置き場のファイルは増えも減りもしない（生成するファイルを本物に書かない）',
       (await fs.readdir(source)).sort().join() === sourceBefore && await read(path.join(source, 'gen.toml')) === 'real');
 
-    // ---- 写しの中で置き換わったファイルを本物へ運ぶ（settle。ADR 0336 の再レビュー A・F）
+    // ---- 写しの中で置き換わったファイルを本物へ運ぶ（settle。・F）
     const s2 = path.join(root, 'settle-src'), t2 = path.join(root, 'settle-overlay'), kept = path.join(root, 'kept');
     await fs.mkdir(s2, { recursive: true });
     await fs.writeFile(path.join(s2, 'auth.json'), '{"v":1}');

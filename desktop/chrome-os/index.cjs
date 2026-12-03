@@ -1,5 +1,5 @@
 'use strict';
-// Chrome への接続の OS の層（docs/inapp-browser.md「OS ごとの層」、ADR 0153・0154）を選び、core の parentPort の依頼につなぐ。
+// Chrome への接続の OS の層（docs/inapp-browser.md「OS ごとの層」）を選び、core の parentPort の依頼につなぐ。
 // 実装があるのは Windows（win32.cjs）と macOS（mac.cjs）。ほかの OS・ネイティブ層を読めないときは「使えない」を返す層（どの口も null / false）。
 // core は main の `chrome-os-ready { supported, reason, features, epoch }` を見て、エージェントのブラウザーを出すか決める。epoch は main の起動ごとの印
 // （起動時の ready と chrome-os-ready-request への返事は重なって届く。core は epoch が替わったときだけ「main が入れ替わった」と見る）。
@@ -77,7 +77,7 @@ function attachChromeOs(worker, { chromeOs, openVisible = null, log = () => {} }
         case 'launchWindow': result = chromeOs.launchWindow(a); break;
         case 'findWindowByNonce': result = chromeOs.findWindowByNonce(a.nonce); break;
         case 'findWindowByBounds': result = chromeOs.findWindowByBounds({ bounds: a.bounds, port: a.port, since: a.since, tolerance: a.tolerance }); break;
-        // profile・userDataDir を落とすと、main の入れ替わりの後に隠した窓のプロフィールが分からず、見える窓を開けない（ADR 0386）
+        // profile・userDataDir を落とすと、main の入れ替わりの後に隠した窓のプロフィールが分からず、見える窓を開けない
         case 'conceal': result = chromeOs.conceal(a.ref, { profile: a.profile ?? null, userDataDir: a.userDataDir ?? null }); break;
         case 'reveal': result = chromeOs.reveal(a.ref, { near: a.near }); break;
         case 'release': result = chromeOs.release(a.ref); break;
@@ -104,7 +104,7 @@ function attachChromeOs(worker, { chromeOs, openVisible = null, log = () => {} }
     }
   });
   ready();
-  // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）の見張りを始める（ADR 0386）。無い層・macOS は何もしない
+  // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）の見張りを始める。無い層・macOS は何もしない
   try { chromeOs.watchUntracked?.(); } catch (error) { log(`watchUntracked failed: ${error.message}`); }
 }
 

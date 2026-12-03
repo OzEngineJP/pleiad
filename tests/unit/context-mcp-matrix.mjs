@@ -62,7 +62,7 @@ export default async function (t) {
       noConnRows.rows.every(r => r.kind !== 'connector') && !connectorLegendShown({ connectors: 'none' }, noConnRows.rows)
       && connectorLegendShown({ connectors: 'reading' }, noConnRows.rows) && connectorLegendShown(rich, rich.rows));
 
-    // --- Devin の取り込みが止まる場所（Pleiad が Devin へ Hook を渡す。ADR 0338）: 取り込んだだけの定義の Devin のマスは鍵つきのオフ（表示だけ）
+    // --- Devin の取り込みが止まる場所（Pleiad が Devin へ Hook を渡す）: 取り込んだだけの定義の Devin のマスは鍵つきのオフ（表示だけ）
     {
       const h2 = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-mcp-import-')));
       const r2 = path.join(h2, 'repo');

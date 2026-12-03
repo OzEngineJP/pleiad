@@ -107,7 +107,7 @@ export function screen(count, logWidth = 988, { fractional = false, heights = AC
 }
 
 export default async function (t) {
-  // historyAnchor は web/history-pane.mjs の createHistoryPane の中（ADR 0319 段 6-4）。字下げされているので cutFunction で切る
+  // historyAnchor は web/history-pane.mjs の createHistoryPane の中（-4）。字下げされているので cutFunction で切る
   const anchorSource = cutFunction(readHistoryPane(), "historyAnchor");
   const atBottomSource = readConversationView().match(/^ *const atBottom = .*$/m)?.[0];   // 本体は web/conversation-view.mjs（段 6-5）
   t.ok("history-pane.mjs から historyAnchor、conversation-view.mjs から atBottom を切り出せる", !!anchorSource && !!atBottomSource);

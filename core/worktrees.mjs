@@ -1,4 +1,4 @@
-// worktree（git worktree）の台帳・作成・片付け（docs/design.md「worktree」、ADR 0089）。
+// worktree（git worktree）の台帳・作成・片付け（docs/design.md「worktree」）。
 //
 //   - 作るのは、人が明示したときか委譲で isolate: true が指定されたときだけ（判定は core/server.mjs）。画面から任意のパスを受けない:
 //     置き場は <リポジトリの親>/<リポジトリ名>.pleiad/<短い id>、ブランチは pleiad/<短い id>、ベースは今の HEAD。依存（node_modules など）は張らない
@@ -31,7 +31,7 @@ export const insideDir = (dir, parent) => {
   return d === p || d.startsWith(`${p}/`);
 };
 
-/** 退避を残す期間（隠し ref。ADR 0089） */
+/** 退避を残す期間（隠し ref） */
 export const ARCHIVE_KEEP_MS = 90 * 24 * 60 * 60 * 1000;
 const ARCHIVE_SWEEP_MS = 24 * 60 * 60 * 1000;
 const REMOVE_RETRY_MS = [200, 500, 1000, 2000];
@@ -60,7 +60,7 @@ export const archiveStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, 
 /**
  * 無視されたファイルのうち、消しても利用者の成果物にならないものか。
  * 依存（node_modules）とビルドの生成物だけ。temporary/ の下は利用者のメモや検証の出力が入るので残し、
- * リリースの作業が毎回作り直す temporary/release-notes.md だけ例外にする（ADR 0089 改訂）。
+ * リリースの作業が毎回作り直す temporary/release-notes.md だけ例外にする。
  */
 export const disposableIgnoredFile = (file) => {
   const p = slash(file).replace(/^\/+/, '');
@@ -821,7 +821,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     ids() { return entries ? Object.values(entries).filter((e) => e.state !== 'creating').map((e) => ({ id: e.id, kept: Boolean(e.kept) })) : []; },
     /** パスが台帳の worktree の中なら、その入口（同期。読み込み済みのときだけ。一覧の行の印に使う） */
     lookup(p) { return entries ? Object.values(entries).find((e) => e.state !== 'creating' && insideDir(p, e.path)) ?? null : null; },
-    /** 台帳のパス（ファイルのプレビューの基準。読み取りの許可には使わない。ADR 0050） */
+    /** 台帳のパス（ファイルのプレビューの基準。読み取りの許可には使わない） */
     paths() { return entries ? Object.values(entries).map((e) => e.path) : []; },
     /** 会話が使う作業場所（分けた場所の中の、元の cwd と同じサブフォルダー） */
     cwdOf(entry) { return entry.sub ? `${entry.path}/${entry.sub}` : entry.path; },

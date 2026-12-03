@@ -1,4 +1,4 @@
-// OpenCode の上限と再試行の待ち（ADR 0229）の部品: session.status の retry の読み方（retryOf）・エラーの解除時刻（errorOf）・
+// OpenCode の上限と再試行の待ちの部品: session.status の retry の読み方（retryOf）・エラーの解除時刻（errorOf）・
 // 出来事の写し替え（retrying / running・待っても通らない上限）・振り分けで上限に当たっている委譲先を外して戻す（checkCandidate・route の blocked）
 import { createTurnMapper, retryOf, errorOf } from '../../core/backends/opencode-normalize.mjs';
 import { checkBackendEvent } from '../../core/backends/contract.mjs';

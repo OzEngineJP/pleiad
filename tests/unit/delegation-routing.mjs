@@ -38,7 +38,7 @@ const S2 = scenario({ main: { h5: 40, week: [85, 70] }, oz: { h5: 96, week: [42,
 const S3 = scenario({ main: { h5: 20, week: [40, 50] }, oz: { h5: 0, week: [10, 50] }, codex: { week: [92, 80] }, agGemini: { h5: 0, week: 0 }, agClaude: { h5: 1, week: 1 } });
 const S4 = scenario({ main: { h5: 96, week: [60, 60] }, oz: { h5: 20, week: [30, 40] }, codex: { week: [30, 50] }, agGemini: { h5: 10, week: 3 }, agClaude: { h5: 1, week: 1 } });
 const settings = normalizeSettings({});
-// 既定の段の Claude の候補ごとに、oz のアカウントの候補を後ろに足した設定（ADR 0264: 候補はアカウント 1 つの単位）
+// 既定の段の Claude の候補ごとに、oz のアカウントの候補を後ろに足した設定（候補はアカウント 1 つの単位）
 const withOz = normalizeSettings({ tiers: Object.fromEntries(Object.entries(DEFAULTS.tiers).map(([tier, list]) =>
   [tier, list.flatMap(c => c.startsWith('claude:') ? [c, c.replace('claude:', 'claude@acct-oz:')] : [c])])) });
 const target = r => r.ok ? `${r.routing.target.backend}:${r.routing.target.model}${r.routing.target.account !== null ? '@' + (r.routing.target.account || 'main') : ''}` : 'none';
@@ -114,7 +114,7 @@ export default async function (t) {
 
   // ---- 使用量の判定
   const policy = { now: NOW, avoidPercent: 80, paceLimit: 1.2 };
-  // ADR 0352: 使用量が 100% でも、先回りで「使えない」とは扱わない（追加の使用量が有効なら Claude Code は走り続ける）。止まるのは実際に断られたときだけ
+  // 使用量が 100% でも、先回りで「使えない」とは扱わない（追加の使用量が有効なら Claude Code は走り続ける）。止まるのは実際に断られたときだけ
   t.ok('5 時間は線を超えても 100% でも、後回しにも拒否にもしない', judgeWindows([h5(87), week(64, 70)], policy).ok
     && judgeWindows([h5(100), week(10, 50)], policy).ok && judgeWindows([h5(100), week(10, 50)], policy).reason === undefined);
   t.ok('週次などが 100% でも使えない扱い（quota_full）にはせず、線以上の後回し（quota_high）のまま', judgeWindows([h5(10), week(100, 70)], policy).reason === 'quota_high'
@@ -258,7 +258,7 @@ export default async function (t) {
     claude: { ...S1.claude, accounts: [{ account: '', label: 'login', runnable: true, windows: [h5(95), week(75, 80)] }] },
   }, normalizeSettings({ avoidPercent: 70, tiers: { t3: ['codex:gpt-6-sol', 'claude:sonnet'], t4: [] } }));
   t.ok('余裕が少ない候補同士でも 5 時間を除く最大使用率を優先する', target(candidatePressure) === 'claude:sonnet@main');
-  // 使えない扱いは、実際に上限で断られた枠（blocked。slot-limits）だけ。使用率が 100% でも先回りでは断らない（ADR 0352）
+  // 使えない扱いは、実際に上限で断られた枠（blocked。slot-limits）だけ。使用率が 100% でも先回りでは断らない
   const routeBlocked = (kind, difficulty, usage, s, blocked) => route({ kind, judged: { judge: DEFAULT_JUDGE, signals: byDifficulty[difficulty], probabilities: null, fallback: null }, settings: s, usage, now: NOW, blocked });
   const claudeHeld = backend => backend === 'claude' ? { reason: 'recently_limited', until: NOW + HOUR } : null;
   const ozOnly = routeAt('design', 'mid', ozWeekFull, normalizeSettings({ avoidPercent: 70, tiers: { t4: ['claude@oz:opus', 'codex:gpt-6-sol'], t3: [] } }));
@@ -521,7 +521,7 @@ export default async function (t) {
     && scopedSnap.claude.accountModels['']?.opus === true, JSON.stringify(scopedSnap.claude.accountModels));
   await scopedMonitor.settle();
 
-  // ---- 使用量の取り置き: アカウントごとに一覧を持つエージェント（capabilities.accounts が 'token'）は、一覧の確かめ直し（warm）を使用量の公開の後に回す（ADR 0329）。
+  // ---- 使用量の取り置き: アカウントごとに一覧を持つエージェント（capabilities.accounts が 'token'）は、一覧の確かめ直し（warm）を使用量の公開の後に回す。
   // 公開はアカウントの数に比例して遅れない・確かめ直しはバックエンドごとに 1 本ずつ順に走る・一覧が変わったときだけもう 1 回知らせる
   {
     let warmRunning = 0, warmPeak = 0, warmStarts = 0, lateKnown = false, changes = 0;
@@ -599,7 +599,7 @@ export default async function (t) {
       JSON.stringify([...asked].sort()) === JSON.stringify(['claude|a1|true', 'claude||true', 'codex|a2|false', 'codex||false', 'fake||false'].sort()), JSON.stringify(asked));
   }
 
-  // ---- 使用量の取り置き: 一覧の確かめ直し（warm）の方針（createUsageWarm。ADR 0329）。
+  // ---- 使用量の取り置き: 一覧の確かめ直し（warm）の方針（createUsageWarm）。
   // アカウントごとに一覧を持つエージェント（'token'）だけ一覧を引き直し（warmModels）、成否・ログイン中の状態によらず 30 分に 1 回まで。
   // ほかのエージェントは一覧を引かず、これまでどおりログインの確認（auth.status）だけ。時計は差し替えて、30 分の境目を見る
   {
@@ -740,7 +740,7 @@ export default async function (t) {
   await warmMonitor.refresh();
   t.ok('一覧に無ければ warm の後にもう 1 回だけ引き直す', warmListCalls === 2 && warmCalls === 1 && warmMonitor.snapshot().devin.models['swe-2-high'] === true);
 
-  // ---- 子の思考の強さ（ADR 0164）
+  // ---- 子の思考の強さ
   const strictFails = (raw, code) => { try { normalizeSettings(raw, { strict: true }); return false; } catch (e) { return e instanceof RoutingSettingsError && e.code === code; } };
   t.ok('強さの既定: 段 1 low・段 2 medium・段 3 medium・段 4 high', JSON.stringify(settings.efforts)
     === '{"t1":{"*":"low"},"t2":{"*":"medium"},"t3":{"*":"medium"},"t4":{"*":"high"}}' && JSON.stringify(DEFAULTS.efforts) === JSON.stringify(settings.efforts));
@@ -805,7 +805,7 @@ export default async function (t) {
   t.ok('人が選び直した記録は強さを引く段を持つ（段が無ければ付けない）', manual.effortTier === 't3'
     && !('effortTier' in manualRouting({ kind: 'implement', candidate: 'claude:sonnet', check: { ok: true, account: '', checkedAt: NOW }, of: 'ply-task-x', from: null })));
 
-  // ---- 互換の接続先の候補（ADR 0361）
+  // ---- 互換の接続先の候補
   {
   const EP = 'ep-0123456789ab';
   const epCand = `codex@${EP}:vendor/fake-large`;

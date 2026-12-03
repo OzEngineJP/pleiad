@@ -1,4 +1,4 @@
-// 一覧と強さを読む ACP の会話を Devin 側に溜めない・CLI の版が変わったら強さを読み直す（ADR 0356）。
+// 一覧と強さを読む ACP の会話を Devin 側に溜めない・CLI の版が変わったら強さを読み直す。
 // 偽物の Devin（tests/lib/fake-devin.mjs）は会話を DEVIN_SESSIONS_DIR に devin-fixture-<id>.json で残すので、その数を数える
 import fs from 'node:fs/promises';
 import os from 'node:os';

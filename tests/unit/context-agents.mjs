@@ -192,7 +192,7 @@ export default async function (t) {
     t.ok('オフにしてからオンにすると、前の状態（Claude だけ）に戻る',
       rowBackCustom.claude.on === true && ['codex', 'antigravity', 'opencode', 'devin', 'grok'].every(a => !rowBackCustom[a].on));
 
-    // ---- 行のスイッチの計画（ADR 0337 §決定 4 の 2026-11-17 改訂）: 鍵つきのオンが残る行でも、鍵の無いオンだけをまとめてオフにして戻せる
+    // ---- 行のスイッチの計画: 鍵つきのオンが残る行でも、鍵の無いオンだけをまとめてオフにして戻せる
     const lockedOnList = (cells) => Object.keys(cells).filter((a) => cells[a].locked && cells[a].on).sort().join(',');
     const unlockedOnList = (cells) => Object.keys(cells).filter((a) => !cells[a].locked && cells[a].on).sort().join(',');
     const instBase = { off: [], spread: ['codex'] };

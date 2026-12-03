@@ -1,10 +1,10 @@
-// コネクターで止まった発言の、失敗の行（web/connectors-fail.mjs。ADR 0340 段 3）をブラウザー無しで確かめる。
+// コネクターで止まった発言の、失敗の行（web/connectors-fail.mjs）をブラウザー無しで確かめる。
 // 期待値は承認済みのモック（temporary/mockups/claude-connectors-account-stage3.html）と docs/design-system.md
 // 「登録した Claude アカウントごとの claude.ai のコネクター」から書いた（今の実装から写さない）:
 //   - 止めた理由ごとに一文を出し、直せる理由（未ログイン・ログイン切れ・反映・Mac のキーチェーン）だけ直す入口を出す
 //   - 直す入口が無い理由（版・OS・環境変数・settings.json・履歴の置き場）は一文で直し方を書き、［取り消す］だけ
 //   - ログインする → 済んだら自動でもう一度送る。取り消し・失敗なら元の行へ戻し、押したボタンへ焦点を戻す
-//   - ［コネクターをオフにして送る］は出さない（ADR 0353 から、オフのアカウントも同じ専用フォルダのログインで動き、同じ条件で止まる）
+//   - ［コネクターをオフにして送る］は出さない（オフのアカウントも同じ専用フォルダのログインで動き、同じ条件で止まる）
 // 描画は本物の web/connectors-fail.mjs と web/i18n.mjs（辞書）。下に小さな DOM を置く（依存を足さない）
 export const name = 'connectors-fail-ui';
 export const title = 'コネクターで止まった発言の失敗の行: 理由ごとの一文・直す入口・ログインの後の自動の送り直し・焦点';
@@ -182,7 +182,7 @@ export default async function (t) {
       if (!only(mount('env', { extra: { scope: 'settings' } }))) bad.push('settings');
       t.ok('版・OS・ssh からの起動・環境変数・settings.json・履歴の置き場・リンクを作れない: 直す入口を出さず、［取り消す］だけ', bad.length === 0, bad.join(','));
     }
-    // 6b. Mac でログインが断られた（keychainAuth。キーチェーンのロックか取り消しかを見分けられない。ADR 0351）: ［再送する］が主、横に［claude.ai にログインし直す］
+    // 6b. Mac でログインが断られた（keychainAuth。キーチェーンのロックか取り消しかを見分けられない）: ［再送する］が主、横に［claude.ai にログインし直す］
     {
       const v = mount('keychainAuth');
       const names = v.node.querySelectorAll('button').map(b => b.dataset.fix);
@@ -269,7 +269,7 @@ export default async function (t) {
         matrix.render(host, ctx);
         return host.textContent;
       };
-      // 専用フォルダ方式だけ（ADR 0350）。方式を切り替えるスイッチは無い
+      // 専用フォルダ方式だけ。方式を切り替えるスイッチは無い
       for (const enabled of [false, true]) {
         row.enabled = enabled;
         render();

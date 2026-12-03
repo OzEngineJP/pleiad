@@ -1,5 +1,5 @@
 // Claude のアカウント切り替えを server の配線で通す。fake バックエンドは Claude と同じく選んだアカウント（account）を受け取り、
-// "whoami" でその id の指紋を返す。LLM は呼ばない。アカウントはログインが済んだ形で置く（tests/lib/claude-account-seed.mjs。ADR 0353）。
+// "whoami" でその id の指紋を返す。LLM は呼ばない。アカウントはログインが済んだ形で置く（tests/lib/claude-account-seed.mjs）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -79,7 +79,7 @@ export default async function (t) {
     const { sessionId: fresh } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
     t.ok('新しい会話は前回選んだアカウントで始まる', (await row(fresh)).claudeAccount === work);
 
-    // アカウントを書かない固定の委譲は、段ごとの候補に入っているアカウントだけを使う（ADR 0264）。どの段にも無ければ断る
+    // アカウントを書かない固定の委譲は、段ごとの候補に入っているアカウントだけを使う。どの段にも無ければ断る
     const from = c.mark();
     await c.runTurn({ sessionId: plain, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'whoami' }) });
     const refusedDelegate = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === plain, { from, ms: 60000 });

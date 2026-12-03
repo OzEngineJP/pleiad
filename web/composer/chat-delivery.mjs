@@ -42,7 +42,7 @@ export function createChatDelivery(ports) {
 
   function markFailedMessage(row, item) {
     const status = row.querySelector('.outbox-status');
-    // コネクターで止まった発言（ADR 0340 段 3）。描いた行は送信待ちの読み直しのたびに描き直さない（ログインを待っている間の姿を保つ）
+    // コネクターで止まった発言。描いた行は送信待ちの読み直しのたびに描き直さない（ログインを待っている間の姿を保つ）
     if (item.connectorsError) {
       if (status.dataset.connectors === item.id && status.isConnected) return;
       ports.mainView.clearDeliveryTimer(row);

@@ -2,7 +2,7 @@
 // 実画面にも LLM にも触れない（AGENT_HOST_COMPUTER_DRIVER=fake、tests/lib/fake-codex.mjs・fake-agy.mjs）:
 //   - Codex: thread/start の config（ply_computer・同梱を切るキー・tool_timeout_sec）と developerInstructions、mcpToolCall の正規化、履歴の読み直し
 //   - Antigravity: agent.md の 2 本目の中継、接頭辞付きの名前で橋を呼び、画像のパスと印から表示を作る
-//   - 委譲の子の会話にも渡す（ADR 0071）。設定でオフにした会話には何も足さない
+//   - 委譲の子の会話にも渡す。設定でオフにした会話には何も足さない
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,7 +78,7 @@ export default async function (t) {
     const aHistory = (await c.cmd('loadSession', { sessionId: listed.sessionId })).messages.flatMap(m => m.toolCalls ?? []).find(x => x.name === 'mcp__ply_computer__screenshot');
     t.ok('agy: 会話を開き直しても画像と印が出る', aHistory?.result?.images?.[0]?.url === aResult?.images?.[0]?.url && aHistory?.result?.computer?.tool === 'screenshot', JSON.stringify(aHistory ?? null).slice(0, 300));
 
-    // ---- 委譲の子の会話にも渡す（ADR 0071）
+    // ---- 委譲の子の会話にも渡す
     const before = (await turnStarts()).filter(e => e.computer).length;
     const parent = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'codex', title: 'child-computer', task: 'computer:' + JSON.stringify([shotCall]) } }) });
     const child = await until(async () => (await turnStarts()).filter(e => e.computer).length > before && (await turnStarts()).filter(e => e.computer).at(-1));

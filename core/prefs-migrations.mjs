@@ -4,7 +4,7 @@
 // 済んだ移行の名前は prefs.json の migrations（文字列の配列）に残し、二度は走らせない。前の版も prefs.json の知らない項目を
 // そのまま書き戻す（core/store.mjs の jsonFile は読んだ全体を書く）ので、版を戻して上げ直しても印は残り、もう走らない。
 //
-// devin-acp-candidates（ADR 0356）: 委譲の自動選択の段（delegationRouting.tiers）に保存した Devin の候補は、前のモデル名
+// devin-acp-candidates: 委譲の自動選択の段（delegationRouting.tiers）に保存した Devin の候補は、前のモデル名
 // （`devin models list` のカタログの名前）で、今の CLI では選べない。読み替えずに全部外し、利用者に新しい一覧から選び直してもらう。
 // 印を立てた後は、選び直した Devin の候補に触れない。
 import { isDeepStrictEqual } from 'node:util';
@@ -18,7 +18,7 @@ const isObject = value => !!value && typeof value === 'object' && !Array.isArray
 export function withoutDevinCandidates(prefs) {
   const routing = isObject(prefs) ? prefs.delegationRouting : null;
   if (!isObject(routing)) return { prefs, removed: [] };
-  // backend-allow: 1 回きりの移行は Devin の保存済みの候補だけを名指しで外す（別のエージェントへ広げない。ADR 0356）。能力の印・記述からは引けない
+  // backend-allow: 1 回きりの移行は Devin の保存済みの候補だけを名指しで外す（別のエージェントへ広げない）。能力の印・記述からは引けない
   const isDevin = id => parseCandidate(id)?.backend === 'devin';
   const removed = [];
   const next = { ...routing };

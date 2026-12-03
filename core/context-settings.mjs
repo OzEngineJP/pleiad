@@ -1,6 +1,6 @@
 // コンテキストの設定（設定 › プラグイン）。エージェント側の設定ファイルは変えない。
 //
-// 形式 4（context-scans.json、version: 4。ADR 0348）は、既定（全体の設定）を丸ごと、場所（フォルダー）を**差分だけ**で持つ:
+// 形式 4（context-scans.json、version: 4）は、既定（全体の設定）を丸ごと、場所（フォルダー）を**差分だけ**で持つ:
 //   { version: 4,
 //     defaults: { roots: { instruction: [..], skill: [..], mcp: [..], hooks: [..] }, kinds: { instruction: K, skill: K, mcp: K } },
 //     places: { <pathKey>: { path, roots?: { <kind>?: [この場所で足した場所] }, rootsOff?: { <kind>?: [上から受け継ぐのに使わない場所] },
@@ -63,7 +63,7 @@ const MAX_SOURCES = SOURCES.length + RETIRED_SOURCES.length;
 const scopeSchema = z.object({ sources: z.array(storedSource).max(MAX_SOURCES), excludePaths: paths }).strict();
 const NAME = z.string().min(1).max(128);
 const AGENT_ID = z.string().regex(/^[a-z0-9_-]{1,32}$/);
-// 外部 MCP の「名前 × エージェント」の設定（ADR 0327）。off: そのエージェントでは使わない、
+// 外部 MCP の「名前 × エージェント」の設定。off: そのエージェントでは使わない、
 // spread: 他のエージェントの設定の定義を、そのエージェントへも広げた。持っていれば「名前ごとのモデル」で、
 // 担当（owner）の 2 択ではなくなる（無ければ従来どおり担当で決める）
 const agentsSchema = z.object({
@@ -168,7 +168,7 @@ export function normalizeAgents(value) {
   return { off: part(value.off), spread: part(value.spread) };
 }
 /**
- * 担当の 2 択（agents が無い設定）を、名前 × エージェントの明示の設定にする。今の接続が変わらないように写す（ADR 0327）。
+ * 担当の 2 択（agents が無い設定）を、名前 × エージェントの明示の設定にする。今の接続が変わらないように写す。
  *   「Pleiad がそろえる」（owner: ply）: 探す対象だったエージェント（spreadFrom）の設定にある名前を、他のエージェントへ広げた形（spread）。
  *     探す対象でなかったエージェントの名前は、そのエージェントの列だけ on。Pleiad の登録はすべて on。
  *     Claude のプラグイン・claude.ai のコネクター（extras）は、そろえている間 Claude に出ていなかった（strict）ので off

@@ -40,7 +40,7 @@ export function createPhoneInput({ surface, send = () => {}, getRect = () => sur
   const sheet = el('div', 'b2-sheet'), sheetBody = el('div', 'b2-sheet-body'); sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true'); sheet.append(sheetBody);
   surface.append(overlay, secret); document.body.append(fallback, note, sheet);
   // pending: the dialog / file chooser / select still open on the page. Not shown while the video is view-only (the agent's tab before
-  // take-over, ADR 0321); refresh() shows it after take-over and hides it again if the tab goes back to the agent.
+  // take-over); refresh() shows it after take-over and hides it again if the tab goes back to the agent.
   let fields = [], focused = null, active = overlay, previousFocus = null, sheetCleanup = () => {}, alive = true, pending = null;
   const post = value => { try { Promise.resolve(send(value)).catch(onError); } catch (error) { onError(error); } };
   const composition = createCompositionInput(post);

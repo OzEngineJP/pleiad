@@ -10,7 +10,7 @@ export const name = 'memory-index';
 export const title = '記憶の索引: FTS5 と走査が同じ結果・node:sqlite が無くても検索できる・壊れた索引の作り直し';
 
 const HUMAN = { kind: 'human' };
-const OTHER = 'b_cat12345';   // 層は bot ごとだけ（ADR 0385）
+const OTHER = 'b_cat12345';   // 層は bot ごとだけ
 const entry = (id, text, extra = {}) => ({ id, layer: OTHER, text, sources: [], at: 1, updatedAt: 1, by: HUMAN, ...extra });
 const CORPUS = [
   entry('m_a00001', 'PR は小さく、テストを先に書く', { updatedAt: 5 }),

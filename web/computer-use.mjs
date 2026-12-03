@@ -34,7 +34,7 @@ const REASONS = new Set(["escape", "stop", "update", "locked", "forbidden", "den
 
 /**
  * 結果から表示に使う情報を読む。`computer`（印の行から橋が作ったもの）が無ければ isError だけで決める。
- * stopped（止めた・断った・拒否・ロック・待ちの打ち切り）は失敗に数えない（ADR 0073）
+ * stopped（止めた・断った・拒否・ロック・待ちの打ち切り）は失敗に数えない
  */
 export function computerInfo(result) {
   const c = result?.computer && typeof result.computer === "object" ? result.computer : null;
@@ -161,7 +161,7 @@ export function appWhere(id) {
   const s = String(id ?? "");
   if (s.startsWith("exe:")) return s.slice(4);
   if (s.startsWith("aumid:")) return s.slice(6);
-  if (s.startsWith("bundle:")) return s.slice(7); // macOS のバンドル ID（ADR 0173）
+  if (s.startsWith("bundle:")) return s.slice(7); // macOS のバンドル ID
   return "";
 }
 

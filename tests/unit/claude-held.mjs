@@ -4,7 +4,7 @@
 //   - 偽の SpawnedProcess: spawn と印を SDK の最初の書き込みより前に送る・stdin の書き込みを保持役へ写す・ack は処理し終えた uuid の行・
 //     手を離した（detach）後は write・end・kill を転送しない
 //   - 付け直し: attach の答えの時点までの、答え済みの control_request と旧い親への control_response を SDK へ流さない。控えの渡し直しは流す
-//   - 札のフラグ設定・MCP の設定（--mcp-config の 0600 の JSON。ADR 0284）のファイル（名前の形だけを受ける）と、起動の掃除が札の指すファイルを外す
+//   - 札のフラグ設定・MCP の設定（--mcp-config の 0600 の JSON）のファイル（名前の形だけを受ける）と、起動の掃除が札の指すファイルを外す
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -192,7 +192,7 @@ export default async function (t) {
       t.ok('札のフラグ設定のファイル: 名前の形だけを受け、起動の掃除は札の指すファイルを外し、付け直したターンの終わりに消す', true);
     }
 
-    // 札の MCP の設定のファイル（ADR 0284。--mcp-config に渡す 0600 の JSON）
+    // 札の MCP の設定のファイル（--mcp-config に渡す 0600 の JSON）
     {
       const dataDir = path.join(scratch, 'data-mcp');
       await fs.mkdir(path.join(dataDir, 'run'), { recursive: true });

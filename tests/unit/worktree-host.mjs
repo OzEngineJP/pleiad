@@ -1,4 +1,4 @@
-// worktree を会話・委譲・画面につなぐ層（core/worktree-host.mjs。ADR 0089）。
+// worktree を会話・委譲・画面につなぐ層（core/worktree-host.mjs）。
 // ぶつかりの判定（書き込みの範囲だけ・別のルート・圧縮・自分）・委譲の isolate 指定の判定・
 // 子の完了時の状態と片付け・準備中の子を片付けない・残っている worktree の絞り込み・会話の cwd を戻す。
 import { execFileSync } from 'node:child_process';

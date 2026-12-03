@@ -264,7 +264,7 @@ export default async function (t) {
     }
 
     {
-      // 長く使われていない会話の隠した窓を閉じる（ADR 0246）。24 時間の既定・実行中・引き継ぎ・依頼の待ちは除く
+      // 長く使われていない会話の隠した窓を閉じる。24 時間の既定・実行中・引き継ぎ・依頼の待ちは除く
       const HOUR = 60 * 60_000;
       const clock = { value: 1_000_000_000 };
       const idle = await rig({ now: () => clock.value });

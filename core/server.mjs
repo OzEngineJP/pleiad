@@ -246,14 +246,14 @@ import { onExit, holderRootFor } from './process.mjs';
 // 子（エージェントの CLI・`!` の行・MCP）は process.env を継ぐので、どれを起こすより前に外す。以後の読み出しはこの写しから。
 // 読み込みの間に読むもの（core/server-log-boot.mjs の出力の向け先・core/i18n.mjs の最初の言語）は、ここより前なので今のまま
 const BOOT_ENV = takeBootEnv(process.env);
-// 画面・リモートへ送る前に、秘密情報の値と一致する部分を伏せる（core/secret-mask.mjs。ADR 0217）。emitGlobal・sendTo が使うので、どの出来事より先に作る
+// 画面・リモートへ送る前に、秘密情報の値と一致する部分を伏せる（core/secret-mask.mjs）。emitGlobal・sendTo が使うので、どの出来事より先に作る
 const secretMasker = createSecretMasker();
 let waitingInputs = new WeakMap();
 const secretStream = createStreamMasker(secretMasker);
 
-// 保存（DB への書き込み）の失敗は例外として返る（ADR 0115）。待たずに呼んで受けていない箇所が残っていると、Node の既定
+// 保存（DB への書き込み）の失敗は例外として返る。待たずに呼んで受けていない箇所が残っていると、Node の既定
 // （処理されない Promise の拒否でプロセスが落ちる）では、1 件の保存の失敗でサーバーごと落ち、走っている他の会話のターンまで止まる。
-// 呼び出し側で受けるのが先で（洗い出しは ADR 0115）、これは念のための受け止め: ログに出して、サーバーは落とさない。
+// 呼び出し側で受けるのが先で（洗い出しは ）、これは念のための受け止め: ログに出して、サーバーは落とさない。
 // 拒否した処理の結果は誰も待っていないので、続けても状態は食い違わない
 process.on('unhandledRejection', (reason) => {
   console.error('  [unhandledRejection]', String(reason?.stack ?? reason));
@@ -265,7 +265,7 @@ let lifecycleLeaseId = null;
 const quotaStore = createQuotaStore({ dir: store.dataDir, log: line => console.log(`  [usage] ${line}`) });
 quotaStore.subscribe(backend => emitGlobal({ type: 'usageChanged', backend, sessionId: null }));
 // ログインの期限切れ（バックエンド id → 気づいた時刻）。会話のターンが 401（kind: 'auth'）で失敗したときに付け、
-// ログインし直す・CLI のログインのターンが通る・ログアウトで消す。メモリだけ（再起動で消える。次の 401 でまた付く。ADR 0212）
+// ログインし直す・CLI のログインのターンが通る・ログアウトで消す。メモリだけ（再起動で消える。次の 401 でまた付く）
 const authExpired = new Map();
 // 最後に読めたログイン中のアカウント（バックエンド id → メールアドレス）。失敗の行に「どのアカウントでログインし直すか」を出す
 const authAccounts = new Map();
@@ -281,13 +281,13 @@ function noteAuth(id, status) {
 
 // 書き込みを始める前に、データ置き場をこのプロセスだけが持つようにする（別のプロセスが持っていれば、理由を出して起動を止める。
 // 終了まで持つ。core/data-lock.mjs）。そのうえで形式を確かめ、古ければここで移行する（core/schema-migration.mjs。失敗すれば起動を止める）。
-// 更新・落ちた後の起こし直しで main が起こしたサーバーは、旧サーバーがデータ置き場を放すのを待って取る（数十 ms 刻み。ADR 0270 決定 5）。
+// 更新・落ちた後の起こし直しで main が起こしたサーバーは、旧サーバーがデータ置き場を放すのを待って取る（数十 ms 刻み）。
 // 手で起こした 2 台目（npm start）は、待たずに理由を出して止める（どちらが持ち主か分からないまま 2 台を走らせない）
 const STARTED_BY_MAIN = Boolean(handoverEnabled(BOOT_ENV) || process.parentPort);
 // 版ごとの実行場所で走っているなら、その版を使っている印を付ける（desktop/runtime.cjs の掃除がこの版を消さない。core/runtime-use.mjs）。
 // 外す関数は捨てる: プロセスの exit で外れる（落ちたときは OS が外す）
 if (BOOT_ENV.AGENT_HOST_RUNTIME_ROOT && BOOT_ENV.AGENT_HOST_RUNTIME_KEY) markRuntimeInUse({ root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY });
-// 審査モード（AGENT_HOST_REVIEW=1。ADR 0172）: fake だけ・審査用の置き場でなければ、データ置き場に触れる前に起動を止める（core/review-mode.mjs）
+// 審査モード（AGENT_HOST_REVIEW=1）: fake だけ・審査用の置き場でなければ、データ置き場に触れる前に起動を止める（core/review-mode.mjs）
 if (isReviewMode()) prepareReviewHost({ dataDir: store.dataDir, backendIds: listBackends().map((b) => b.id) });
 // 起動の段ごとの時刻（プロセスの始まりからの ms）。announce で 1 行にして server.log に残す。
 // 起動が遅いとき（main は 60 秒で「まだ起動中」を出す。desktop/boot-wait.cjs）、どの段に掛かったかを後から読めるように
@@ -301,7 +301,7 @@ bootStage('lock');
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
-// 委譲の段の Devin の候補を 1 回だけ外す（prefs.json の印で 1 回きり。core/prefs-migrations.mjs、ADR 0356）。store が prefs.json を読む前に済ませる
+// 委譲の段の Devin の候補を 1 回だけ外す（prefs.json の印で 1 回きり。core/prefs-migrations.mjs）。store が prefs.json を読む前に済ませる
 // （store の設定の書き込みの口 migratePrefs を通る）。画面には出さず、起動のログに 1 行だけ残す。失敗しても起動は止めない（印が立たないので、次の起動でやり直す）
 try {
   const devin = await store.migratePrefs(removeDevinCandidatesOnce);
@@ -310,7 +310,7 @@ try {
 const slowLog = createSlowLog({ dataDir: store.dataDir });
 let wsInFlight = 0;
 const usageStore = createUsageStore(store.dataDir);
-// Claude の記録に入っていた会話の累計を、ターンの分へ一度だけ直す（core/usage-migrations.mjs、ADR 0053）。
+// Claude の記録に入っていた会話の累計を、ターンの分へ一度だけ直す（core/usage-migrations.mjs）。
 // transcript を読むので起動は待たせない。記録の書き込みとは usageStore の中で直列になる
 migrateClaudeUsage({ store: usageStore, projects: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects') })
   .then(result => { if (result) console.log(`  ${t('usage.migrated', result)}`); })
@@ -339,10 +339,10 @@ const mainAway = createMainAway({ mainPort });
 const loginItem = createLoginItemClient({ port: mainPort });
 const openExternal = createExternalOpener({ mainPort, log: line => console.log(`  [main-away] ${line}`) });
 const screencastClients = new WeakMap();   // ws -> 映像の hub（core/browser-screencast.mjs）に渡す端末
-// エージェントのブラウザー（PC の Chrome）への接続 1 本（core/chrome/connection.mjs、ADR 0148・0153）。デスクトップ版だけ。OS ごとの層は main（desktop/chrome-os）
+// エージェントのブラウザー（PC の Chrome）への接続 1 本（core/chrome/connection.mjs）。デスクトップ版だけ。OS ごとの層は main（desktop/chrome-os）
 const chromeLocate = chromeHomes()[0] ?? null;
 const chromeOs = hostedPort ? parentPortChromeOs(hostedPort) : null;
-// Chrome への ws を持つ接続の子（保持役の子。更新のサーバー・main の入れ替わりを越えて接続を保つ。ADR 0167）。AGENT_HOST_CHROME_LINK=off・実行場所の置き場が無い・つなげないときは、このプロセスの中の ws
+// Chrome への ws を持つ接続の子（保持役の子。更新のサーバー・main の入れ替わりを越えて接続を保つ）。AGENT_HOST_CHROME_LINK=off・実行場所の置き場が無い・つなげないときは、このプロセスの中の ws
 let chromeHolder = null;   // 保持役への口（接続の子を起こしたとき。終わるときに保持役ごと終わらせる）
 const chromeLink = chromeOs && chromeLinkEnabled({ runtimeRoot: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, handover: handoverEnabled(BOOT_ENV), bootValue: BOOT_ENV.AGENT_HOST_CHROME_LINK })
   ? await holderLink({ dataDir: store.dataDir, root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY ?? '', appVersion: APP_VERSION })
@@ -353,10 +353,10 @@ const chromeLink = chromeOs && chromeLinkEnabled({ runtimeRoot: BOOT_ENV.AGENT_H
   : null;
 const chromeConnection = chromeOs
   ? createChromeConnection({ locate: chromeLocate, os: chromeOs, link: chromeLink, log: line => console.log(`  ${line}`),
-    // 設定 › ブラウザーの「Chrome の確認に自動で答える」（既定はオン。ADR 0218）
+    // 設定 › ブラウザーの「Chrome の確認に自動で答える」（既定はオン）
     autoAllow: async () => (await store.getPrefs()).chromeAutoAllow !== false })
   : null;
-// 人を待つ場面の台帳（接続の許可の案内・ログインなどの依頼。core/chrome/handoff.mjs、ADR 0148・0168）。待ちは askPermission の outlivesTurn で出す。
+// 人を待つ場面の台帳（接続の許可の案内・ログインなどの依頼。core/chrome/handoff.mjs）。待ちは askPermission の outlivesTurn で出す。
 // control は第 6 段の core/chrome/control.mjs（{ state, onChange }）。中継の後に作られるので、下の chromeControl を作った所で useControl で差し込む
 const chromeHandoffs = chromeConnection ? createChromeHandoffs({
   askPermission: request => askPermission(request),
@@ -366,9 +366,9 @@ const chromeHandoffs = chromeConnection ? createChromeHandoffs({
   // 人の「止める」・子の取り消しで待ちを片付ける合図。ターンが普通に終わっても abort されない（ターンの AbortController は中断のときだけ引く）
   turnSignal: id => runtime.turns.get(id)?.ac.signal,
   continueTurn: (sessionId, { kind, messageId }) => continueAfterHandoff(sessionId, kind, messageId),
-  // 接続の案内の題は「{エージェント} が Chrome への接続の許可を待っています」（通知・一覧で、何を待っているかが分かるように。ADR 0218）
+  // 接続の案内の題は「{エージェント} が Chrome への接続の許可を待っています」（通知・一覧で、何を待っているかが分かるように）
   titleFor: ({ reason, message, sessionId }) => reason === 'connect' ? t('permission.browserHandoffConnect', { agent: runtime.turns.get(sessionId)?.backend.label ?? t('permission.agentFallback') }) : t('permission.browserHandoff', { message: handoffTitleLine(message) }),
-  // 確認なし・制限なしのモード（範囲 full・自律 never。web/composer-controls.mjs の isDanger と同じ）の会話は、Pleiad の中の許可を飛ばす（ADR 0218）
+  // 確認なし・制限なしのモード（範囲 full・自律 never。web/composer-controls.mjs の isDanger と同じ）の会話は、Pleiad の中の許可を飛ばす
   agentLabel: id => runtime.turns.get(id)?.backend.label ?? null,
   autoConsent: id => { const live = runtime.turns.get(id); if (!live) return false; const m = modePosition(live.backend.modes()?.[live.info.mode]); return m.scope === 'full' && m.autonomy === 'never'; },
   log: line => console.log(`  ${line}`),
@@ -414,29 +414,29 @@ if (chromeRelay && chromeOs) {
   chromeOs.onReady(readoptChromeWindows);
   if (chromeOs.capabilities().supported) readoptChromeWindows();
 }
-// 会話の Chrome の窓の映像（右パネルの「Chrome の窓」。ホストの画面もリモートの端末も見られる。見るだけ。core/chrome/screencast.mjs、ADR 0148）。
+// 会話の Chrome の窓の映像（右パネルの「Chrome の窓」。ホストの画面もリモートの端末も見られる。見るだけ。core/chrome/screencast.mjs）。
 // WS のコマンドは args.source === 'chrome' のものだけを受ける（core/browser-screencast.mjs の screencastCommand）
 const chromeScreencast = chromeRelay ? createChromeScreencast({ host: chromeRelay.view, relay: chromeRelay, log: line => console.log(`  ${line}`) }) : null;
 const chromeScreencastHub = chromeScreencast ? createScreencastHub({ bridge: chromeScreencast, source: 'chrome' }) : null;
-// エージェントの Chrome の窓の止める・引き継ぐ・戻す（core/chrome/control.mjs、ADR 0148・0154）。戻したときの会話の行は recordChromeHandover
+// エージェントの Chrome の窓の止める・引き継ぐ・戻す（core/chrome/control.mjs）。戻したときの会話の行は recordChromeHandover
 const chromeControl = chromeRelay ? createChromeControl({ relay: chromeRelay, os: chromeOs, capture: chromeScreencast, log: line => console.log(`  ${line}`), record: ({ sessionId, seconds }) => recordChromeHandover(sessionId, seconds) }) : null;
 const chromeWindowCloser = chromeRelay ? createChromeWindowCloser({ relay: chromeRelay, screencast: chromeScreencast, handoffs: chromeHandoffs,
   dataDir: store.dataDir, record: recordChromeWindowClose, log: line => console.log(`  ${line}`) }) : null;
 // 人への依頼のカードは、この引き継ぐ・戻すの変化で「あなたが操作中」になり、戻したときに決着する
 chromeHandoffs?.useControl(chromeControl);
-// 端末・映像から人が持ったタブ（ADR 0296 の 1）も、hand_to_user の「あなたが操作中」と「Claude に戻す」の決着に使う
+// 端末・映像から人が持ったタブも、hand_to_user の「あなたが操作中」と「Claude に戻す」の決着に使う
 if (chromeRelay) chromeHandoffs?.useHolders({
   held: sessionId => chromeRelay.unify.tabHolder.held(sessionId),
   onChange: fn => chromeRelay.onTabEvent((type, payload) => { if (type === 'tab:holder') fn(payload?.sessionId); }),
 });
-// 操作の前の門（core/chrome/tab-holder.mjs）が、hand_to_user の頼みの最中かを読めるように渡す（ADR 0296 の 1。既定の門は使わない）
+// 操作の前の門（core/chrome/tab-holder.mjs）が、hand_to_user の頼みの最中かを読めるように渡す（既定の門は使わない）
 chromeRelay?.unify.tabHolder.attach?.({ handoffs: chromeHandoffs });
 // 会話の端点を出す口（ターンの開始・新しい会話の id の付け替え・ターンの終わり・会話の削除）。Chrome の中継があるホスト（デスクトップ版）だけ。Windows 以外（unsupported）では渡さない（下の browserEnv）
 const agentBrowserEndpoints = chromeRelay ? chromeRelayBrowser(chromeRelay, { dataDir: store.dataDir }) : null;
-// その会話の agent-browser の置き場を今は触れないか: ターンが走っている（ID 確定前の id も）・中継でターンの印が付いている・人が引き継いでいる（ADR 0180）
+// その会話の agent-browser の置き場を今は触れないか: ターンが走っている（ID 確定前の id も）・中継でターンの印が付いている・人が引き継いでいる
 const agentBrowserBusy = id => [...runtime.turns.values()].some(turn => turn.key === id || turn.browserRelayId === id || turn.info?.sessionId === id)
   || Boolean(chromeRelay?.state?.(id)?.turn || chromeRelay?.state?.(id)?.paused);
-// 長く使われていない会話の Chrome の窓を閉じる（既定 24 時間。ADR 0246）。閉じた行と静止画は close_browser_window と同じ道。
+// 長く使われていない会話の Chrome の窓を閉じる（既定 24 時間）。閉じた行と静止画は close_browser_window と同じ道。
 // 1 時間ごとに見る。ターンの実行・人の引き継ぎ・人への依頼の待ち（close-window.mjs が見る）と、更新の途中（OS の層が pending）は触らない。
 // タイマーはプロセスを生かさない（unref）。無停止の更新で手を離すときは release で止める
 const chromeIdleTimer = chromeWindowCloser ? setInterval(() => {
@@ -448,7 +448,7 @@ chromeIdleTimer?.unref?.();
 // A nested server may inherit another conversation's shell environment; only this process's bridge can issue browser access.
 delete process.env.AGENT_BROWSER_CONFIG;
 delete process.env.AGENT_BROWSER_SESSION;
-// 会話のシェルで pleiad CLI を使えるよう、起動口（bin/）を PATH の先頭に足す。エージェントのプロセスと `!` の行はこの env を継ぐ（ADR 0090）
+// 会話のシェルで pleiad CLI を使えるよう、起動口（bin/）を PATH の先頭に足す。エージェントのプロセスと `!` の行はこの env を継ぐ
 addCliToPath(process.env);
 // このサーバーが起動した時刻。ready で配る。画面は、これより前の更新による中断だけを「更新の後」とみなす（web/interrupt.mjs の updateInterrupted）
 const SERVER_STARTED_AT = Date.now();
@@ -469,7 +469,7 @@ try {
     console.error('  自動圧縮の既定値を保存できませんでした:', String(saveError?.message ?? saveError));
   });
 }
-// 委譲の子の固定の部分（最初のリクエストの文脈）の直近の値。子の最初のターンの自動圧縮の閾値を見積もる（ADR 0166）
+// 委譲の子の固定の部分（最初のリクエストの文脈）の直近の値。子の最初のターンの自動圧縮の閾値を見積もる
 const contextBases = createContextBases({ file: path.join(store.dataDir, 'context-bases.json') });
 await contextBases.load();
 
@@ -518,11 +518,11 @@ const lastAutoCompaction = new Map();
 const forking = new Set(); // Separate ownership: a running turn retains its own lock.
 const settingsWrites = new Map();
 const COOKIE_NAME = "agent_host_token";
-// ページからの頼みの検査と、テーマ・言語のページへの知らせ（ADR 0295 の 2 の 6）。下で作る（savePref が先に呼ばれても困らないよう let で置く）
+// ページからの頼みの検査と、テーマ・言語のページへの知らせ。下で作る（savePref が先に呼ばれても困らないよう let で置く）
 let pageRequests = null;
 // 既定のブラウザーでフォルダーのページを開くときの 1 回だけの入場券（core/page-tickets.mjs）
 const pageTickets = createPageTickets();
-// 可視化の束（相対の資源を含めて隔離の origin で配る。ADR 0295 の 3）を置くデータの置き場
+// 可視化の束（相対の資源を含めて隔離の origin で配る）を置くデータの置き場
 const VIZ_BUNDLE_DIR = store.dataDir;
 // 人間が渡したファイルの置き場。作業ディレクトリを汚さないよう外に出す
 const UPLOAD_DIR = path.join(store.dataDir, "uploads");
@@ -576,7 +576,7 @@ function attachTarget(sessionId, name) {
   const bucket = sessionId ? String(sessionId).replace(/[^A-Za-z0-9._-]/g, "_").replace(/[. ]+$/, "_").slice(0, 200) : "_new";
   return { bucket, dir: path.join(UPLOAD_DIR, bucket), rel: `${stamp}_${safe}` };
 }
-// 貼り付けた HTML の画像を取りに行く口（core/image-import.mjs、docs/adr/0141）。置き場と名前の決め方は添付と同じ。
+// 貼り付けた HTML の画像を取りに行く口（core/image-import.mjs）。置き場と名前の決め方は添付と同じ。
 // 本番では公開アドレスの https だけ。テスト専用の緩め: バックエンドが fake だけのときに限り、AGENT_HOST_IMAGE_IMPORT_TEST_ORIGIN=<http://127.0.0.1:ポート>
 // （ホストがループバックのものだけ有効）を渡すと、検査をやめ、どの https の URL も、パスと問い合わせだけを残してそのテスト用サーバーへ向ける
 // （本物の外へは出ない。ブラウザーでの確認用。testImportOrigin）
@@ -593,7 +593,7 @@ const IMAGE_MIME = /^image\//;
 const workspaceRoots = new Set([process.cwd()]);
 const contextSettings = createContextSettings(store.dataDir);
 const contextAgents = createContextAgents(store.dataDir);
-// 外部 MCP の行のスイッチでオフにする前の組（context-mcp-was.json。覚えだけで、設定ではない。ADR 0337 §決定 4）
+// 外部 MCP の行のスイッチでオフにする前の組（context-mcp-was.json。覚えだけで、設定ではない）
 const mcpWas = createMcpWas(store.dataDir);
 // 担当が Pleiad の外部 MCP。登録は Pleiad 自身の設定（エージェントの設定ファイルは書き換えない）、秘密は safeStorage で暗号化して置く
 // 暗号器は 1 つを使い回す（main の口の応答は id で引くので、2 つ作ると同じ id を取り合う）
@@ -602,14 +602,14 @@ const mcpSecrets = createSecretStore({ file: path.join(store.dataDir, 'mcp-secre
 const plyMcp = createPlyMcp({ dataDir: store.dataDir, secrets: mcpSecrets });
 // 暗号化できる起動（Pleiad デスクトップ）になったら、平文で残っている秘密を暗号化し直す（ロックの中で。npm start では何もしない）
 mcpSecrets.migrate().catch(() => {});
-// Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダの claude.ai のログイン。ADR 0353。core/claude-accounts.mjs）
+// Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダの claude.ai のログイン。core/claude-accounts.mjs）
 // 子の claude CLI の起動の形（ログインとアカウントの削除の logout で同じものを使う）
-const claudeBackendId = 'claude'; // 既存のアカウント・ログイン API は Claude 専用（ADR 0353）
+const claudeBackendId = 'claude'; // 既存のアカウント・ログイン API は Claude 専用
 const claudeCliCommand = () => backendAllowed(claudeBackendId) ? cliCommand(claudeBackendId) : null;
 const claudeAccounts = createClaudeAccounts({ dataDir: store.dataDir,
-  // macOS だけ、アカウントを消す前に同じ CLAUDE_CONFIG_DIR で claude auth logout を呼ぶ（ADR 0351。ほかの OS は何もしない）
+  // macOS だけ、アカウントを消す前に同じ CLAUDE_CONFIG_DIR で claude auth logout を呼ぶ（ほかの OS は何もしない）
   logout: dir => logoutClaudeOwnDir(dir, { command: claudeCliCommand }) });
-// 登録アカウントの会話を専用フォルダで起動する入口（ADR 0340・0350・0353）。コネクターのオン・オフに関係なく認証側を通り、オフは claude.ai のコネクターを出さない。
+// 登録アカウントの会話を専用フォルダで起動する入口。コネクターのオン・オフに関係なく認証側を通り、オフは claude.ai のコネクターを出さない。
 // 認証側のファクトリーは I/O もタイマーも持たない。トークンは持ち出さず、更新は CLI が自分で行う
 const claudeAccountConnectors = createClaudeConnectorsWiring({
   dataDir: store.dataDir,
@@ -625,19 +625,19 @@ const claudeAccountConnectors = createClaudeConnectorsWiring({
 });
 const claudeConnectorsCache = createClaudeConnectorsCache({ dataDir: store.dataDir });
 async function markConnectorsLoginExpired(accountId, reason) {
-  // macOS で項目が有るのに断られたのは、鍵束を開けなかった（ロック中など）だけ。期限切れの印は付けない（ADR 0351 の M7）
+  // macOS で項目が有るのに断られたのは、鍵束を開けなかった（ロック中など）だけ。期限切れの印は付けない
   if (await macKeychainAuthFailure(claudeAccounts.usageDir(accountId)).catch(() => null) === 'keychain') return;
   const result = await claudeAccounts.markUsageExpired(accountId, reason).catch(() => null);
   if (result?.changed) emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
 }
-// そのアカウントのログインで会話が通った = ログインは生きている。期限切れの印（ply-usage-expired.json）を外す（ADR 0340・0351）
+// そのアカウントのログインで会話が通った = ログインは生きている。期限切れの印（ply-usage-expired.json）を外す
 async function clearConnectorsLoginExpired(accountId) {
   const result = await claudeAccounts.clearUsageExpired(accountId).catch(() => null);
   if (result?.changed) emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
 }
 const tokenAccountBackend = () => listBackends().find(b => accountKind(b) === 'token') ?? null;
 
-// アカウントの認可を Pleiad から行う（疑似端末で claude auth login を、そのアカウントの専用フォルダで回す。core/claude-login.mjs。ADR 0353）。
+// アカウントの認可を Pleiad から行う（疑似端末で claude auth login を、そのアカウントの専用フォルダで回す。core/claude-login.mjs）。
 // 新しいアカウントは id を先に決め、ログインが済んだときだけ登録する（取り消し・失敗では専用フォルダごと消す）
 const claudeLogin = createClaudeLogin({
   command: claudeCliCommand,
@@ -658,7 +658,7 @@ const claudeLogin = createClaudeLogin({
   openExternal,
 });
 onExit(() => claudeLogin.cancelAll());
-// Claude 以外のエージェントのアカウント（capabilities.accounts が 'agent'。ADR 0222、core/agent-accounts.mjs）。資格情報はエージェントが決めた形で暗号化してしまう
+// Claude 以外のエージェントのアカウント（capabilities.accounts が 'agent'。、core/agent-accounts.mjs）。資格情報はエージェントが決めた形で暗号化してしまう
 const agentAccountSecrets = createSecretStore({ file: path.join(store.dataDir, 'agent-account-secrets.json'), cipher: secretCipher });
 agentAccountSecrets.migrate().catch(() => {});
 const agentAccounts = createAgentAccounts({ dataDir: store.dataDir, secrets: agentAccountSecrets });
@@ -710,7 +710,7 @@ async function accountResolve(backend, id) {
   if (!id || !kind) return null;
   if (kind === 'token') {
     if (await agentAccounts.get(id)) return null;
-    // 登録したアカウントの専用フォルダの認証（ADR 0353）。コネクターのオン・オフは認証の中で分ける
+    // 登録したアカウントの専用フォルダの認証。コネクターのオン・オフは認証の中で分ける
     return claudeAccountConnectors.resolve(id);
   }
   return agentAccounts.resolve(backend.id, id, { known: other => claudeAccounts.has(other) });
@@ -756,7 +756,7 @@ function warmBackendModels(b, cwd = os.homedir()) {
 }
 /**
  * 起動時・SDK 取得後の先読みのあとで、使用量の取り置き（設定の「一覧に見当たらない」の判定）を取り直す。
- * アカウントごとに一覧を持つエージェントは、判定が手元の一覧だけで答える（一覧の CLI を起こさない。ADR 0329）ので、一覧が揃ってから見直す
+ * アカウントごとに一覧を持つエージェントは、判定が手元の一覧だけで答える（一覧の CLI を起こさない）ので、一覧が揃ってから見直す
  */
 function warmCatalogs(b) {
   return warmBackendModels(b, os.homedir())
@@ -764,7 +764,7 @@ function warmCatalogs(b) {
     .catch(() => {});
 }
 /**
- * トークン別のアカウント（capabilities.accounts が 'token'）の一覧の記憶を、そのアカウントの分だけ捨てる（追加・トークンの差し替え・削除。ADR 0329）。
+ * トークン別のアカウント（capabilities.accounts が 'token'）の一覧の記憶を、そのアカウントの分だけ捨てる（追加・トークンの差し替え・削除）。
  * warm なら引き直して使用量の判定も更新する（削除では引き直さない）。対象はエージェントの印から選ぶ（id は書かない）
  */
 function refreshClaudeAccountCatalog(accountId, { warm = false } = {}) {
@@ -780,7 +780,7 @@ function refreshClaudeAccountCatalog(accountId, { warm = false } = {}) {
   }
 }
 // 一覧が手元に入った・変わったとき（画面の要求が先に着いて固定の一覧を答えたあと、本物の一覧が取れたとき）に画面へ知らせる。
-// 画面は固定の一覧を持ち続けず、同じ取り直し（claudeAccountsChanged）で引き直す。知らせる口を持つのはトークン別のエージェント（ADR 0329）
+// 画面は固定の一覧を持ち続けず、同じ取り直し（claudeAccountsChanged）で引き直す。知らせる口を持つのはトークン別のエージェント
 for (const b of listBackends()) {
   if (accountKind(b) === 'token') b.onModelsChanged?.(() => emitGlobal({ type: 'claudeAccountsChanged', sessionId: null }));
 }
@@ -788,7 +788,7 @@ for (const b of listBackends()) {
 // キーは Claude のアカウント・MCP と同じ暗号化の置き場。前の起動で消し損ねたフラグ設定のファイル（キーを含む）は起動時に片付ける
 const compatSecrets = createSecretStore({ file: path.join(store.dataDir, 'compat-endpoint-secrets.json'), cipher: secretCipher });
 compatSecrets.migrate().catch(() => {});
-// API キーの置き場（設定 › API キー。core/api-keys.mjs、ADR 0155）。接続先・通話・委譲先の自動選択に使うキーはここに 1 回だけ登録し、使う側は選ぶだけにする。
+// API キーの置き場（設定 › API キー。core/api-keys.mjs）。接続先・通話・委譲先の自動選択に使うキーはここに 1 回だけ登録し、使う側は選ぶだけにする。
 // 古い置き場（compat-endpoint-secrets.json・voice-secrets.json）は移行で消さず、キーを変えるたびに同じ状態を書く（古い版が読む）
 const voiceSecrets = createSecretStore({ file: path.join(store.dataDir, 'voice-secrets.json'), cipher: secretCipher });
 voiceSecrets.migrate().catch(() => {});
@@ -802,7 +802,7 @@ const apiKeys = createApiKeys({
   onChange: change => apiKeysChanged(change),
 });
 const compatEndpoints = createCompatEndpoints({ dataDir: store.dataDir, secrets: compatSecrets, apiKeys, managed: Boolean(managedBackendIds), chatGpt: chatGptConnections });
-// 秘密情報と変数（設定 › 秘密情報と変数。core/secrets.mjs、ADR 0217）。登録しただけでは渡さず、使い道（環境変数・サイトでの入力）を選んだものだけを使う。
+// 秘密情報と変数（設定 › 秘密情報と変数。core/secrets.mjs）。登録しただけでは渡さず、使い道（環境変数・サイトでの入力）を選んだものだけを使う。
 // 値は secret-values.json（API キー・MCP と同じ暗号化）。API キーの使い道（環境変数）も台帳の keyUses に id で持つ
 const secretValueStore = createSecretStore({ file: path.join(store.dataDir, 'secret-values.json'), cipher: secretCipher });
 secretValueStore.migrate().catch(() => {});
@@ -994,7 +994,7 @@ const contextBridge = createContextBridge({ plyMcp, oauth: mcpOAuth, ledger: mcp
 try { await mcpLedger.sweep(); } catch (e) { console.error('  MCP の孤児の掃除に失敗:', String(e?.message ?? e)); }
 // リモートの接続口（docs/remote.md §4.2・§6.1）。既定は無効で、有効にするまで中継へはつながない。
 // 端末からのストリームはこのサーバー自身（localOrigin）へ組み立て直し、UI トークンは接続口が差し込む
-// 端末の AI 用の口 /agent（docs/remote.md §4.5、ADR 0146）。委譲の本体は remoteAgentInvoke（下の「端末の AI からの委譲」）
+// 端末の AI 用の口 /agent（docs/remote.md §4.5）。委譲の本体は remoteAgentInvoke（下の「端末の AI からの委譲」）
 const remoteAgentPort = createAgentPort({
   allowed: deviceId => remote.agentAllowed(deviceId),
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
@@ -1033,7 +1033,7 @@ const taskLinks = createTaskLinkHandler({
   read: store.get, list: store.getAll,
   save: (id, status) => store.setSessionData(id, 'taskLinkStatus', status, { durable: true }),
   request: (...args) => plusSession.client.request(...args),
-  // 管理下ホストは接続券の利用者・ワークスペースとホストを照合する（ADR 0378）。
+  // 管理下ホストは接続券の利用者・ワークスペースとホストを照合する。
   ...managedBackendIds
     ? { access: cloudTaskLinkAccess(cloudRuntime, () => remote.hostInfo()?.hostId) }
     : { identity: ({ uid, hostId }) => plusSession.snapshot().uid === uid && plusHost.host()?.hostId === hostId },
@@ -1067,7 +1067,7 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
   },
   log: line => console.log(`  ${line}`) });
 /**
- * 新しい端末が PC の画面の承認を待っている（ADR 0248）。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
+ * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
  * OS の通知は画面（web/notifications.mjs）が出す。許可は PC の画面だけ
  */
 function devicePairingNotice({ phase, request }) {
@@ -1199,7 +1199,7 @@ secretCipher.onAvailable?.(() => {
   plusSession.retryLocked().catch(() => {});
   void plusHost.maybeRegister();
 });
-// スマホ（離れた端末）への通知（ADR 0086）。判定は core/notify/policy.mjs、暗号は crypto.mjs、送り先は中継の通知の線。
+// スマホ（離れた端末）への通知。判定は core/notify/policy.mjs、暗号は crypto.mjs、送り先は中継の通知の線。
 // 各画面が送る presence（見ている会話）で「見ている間は送らない」を決める。PC の通知の設定は <data>/notify.json
 const notifyPresence = createPresence();
 const notifySettings = createNotifySettings({ dataDir: store.dataDir });
@@ -1216,12 +1216,12 @@ const pushNotifier = createPushNotifier({
   shortTurnMs: Number.isFinite(Number(process.env.AGENT_HOST_NOTIFY_MIN_TURN_MS)) && process.env.AGENT_HOST_NOTIFY_MIN_TURN_MS !== undefined
     ? Number(process.env.AGENT_HOST_NOTIFY_MIN_TURN_MS) : undefined,
 });
-// 通知の一覧（ベルのボタン。ADR 0149）。DB の notifications 表。書く側は core/notification-sources.mjs（ターンの完了・承認・チャンネルの出来事から行を作る）。
+// 通知の一覧（ベルのボタン）。DB の notifications 表。書く側は core/notification-sources.mjs（ターンの完了・承認・チャンネルの出来事から行を作る）。
 // 件数が変わったら notificationsChanged を全画面へ（リモートの端末にも届く）
 const inbox = createNotifications({ dataDir: store.dataDir, emit: event => emitGlobal({ ...event, sessionId: null }) });
-// スレッドの入力欄の書きかけのサーバーの写し（drafts.*。ADR 0157 の F35）
+// スレッドの入力欄の書きかけのサーバーの写し（drafts.*）
 const threadDrafts = createDrafts({ dataDir: store.dataDir });
-// 会話の ToDo（ADR 0342）。書いたら全部の画面へ配る（開いている会話の ToDo のパネル・入口の未読の点）
+// 会話の ToDo。書いたら全部の画面へ配る（開いている会話の ToDo のパネル・入口の未読の点）
 const todoBoards = createTodoBoards(plusSession);
 const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTasks?.todoState(id),
   onChange: ({ scope, rev, items, changed, by }) => {
@@ -1230,12 +1230,12 @@ const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTa
     if (scope.kind === 'list') emitGlobal({ type: 'todoListChanged', listId: scope.id, rev });
   } });
 const inboxSources = createNotificationSources({
-  // 最初から既読で載せるのは、その会話を描き終えて見ている画面があるときだけ（読み込みに失敗した画面には映っていない。ADR 0347 第 3 段）
+  // 最初から既読で載せるのは、その会話を描き終えて見ている画面があるときだけ（読み込みに失敗した画面には映っていない）
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`),
 });
-// 同期で届いた変更の受け入れ待ち（ADR 0250）: 1 件以上あれば、あなた待ちの行を 1 つ置く（いちばん新しく届いた時刻が版。件数は同じ行で直す）
+// 同期で届いた変更の受け入れ待ち: 1 件以上あれば、あなた待ちの行を 1 つ置く（いちばん新しく届いた時刻が版。件数は同じ行で直す）
 plusSync.onChange(({ inbox: count, inboxAt }) => {
   try {
     inbox.standing('syncInbox', count > 0 && inboxAt
@@ -1310,9 +1310,9 @@ const contextSession = createContextSession({ store, snapshots: CONTEXT_SNAPSHOT
 const mcpConfig = createMcpConfig();
 // Hooks（各エージェントの元の設定ファイル。core/hooks-config.mjs）。読むのと、利用者が明示した編集だけ
 const hooksConfig = createHooksConfig();
-// Pleiad 自身の Hooks の登録と、Hooks の担当（<data>/hooks.json。core/ply-hooks.mjs、ADR 0049）
+// Pleiad 自身の Hooks の登録と、Hooks の担当（<data>/hooks.json。core/ply-hooks.mjs）
 const plyHooks = createPlyHooks(store.dataDir);
-// Hooks × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs、ADR 0338）。在れば担当の 2 択の代わりにこれでターンの Hooks を決める
+// Hooks × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs）。在れば担当の 2 択の代わりにこれでターンの Hooks を決める
 // Codex の信頼は一覧のときだけ app-server で重ねる（ターンの直前には確かめない）
 const hooksAgents = createHooksAgents({ dataDir: store.dataDir, hooksConfig, plyHooks, findNode: findNodeOnPath,
   codexTrust: (report, cwd, trust) => withCodexTrust(report, cwd ?? os.homedir(), { trust: trust !== false }),
@@ -1333,7 +1333,7 @@ async function hooksUnifyPreview({ cwd = null, direction = 'ply' } = {}) {
   const all = await plyHooks.read();
   const view = await plyHooks.view(dir);
   const owner = dir ? view.place?.value : view.defaults.value;
-  // agy はコンテキストの Skills も Pleiad 担当だと、カスタムエージェントが hooks まで止める（ADR 0049）。その場所ではそろえた agy の会話を始めない
+  // agy はコンテキストの Skills も Pleiad 担当だと、カスタムエージェントが hooks まで止める。その場所ではそろえた agy の会話を始めない
   const context = await contextSettings.get(dir ?? os.homedir(), dir ? {} : { level: 'default' }).catch(() => null);
   return { ...unifyPreview({ report, raws, hooks: all.hooks, owner, direction }), cwd: dir, owner, scope: dir ? 'place' : 'user',
     // 確認票: 登録と担当の版。保存（setHooksOwner）の直前に照合する
@@ -1371,11 +1371,11 @@ async function withCodexTrust(report, cwd, { trust = true } = {}) {
   } catch (e) { return applyCodexHooks(report, null, String(e?.message ?? e).slice(0, 200)); }
 }
 let agentTasks;
-// 普通の会話の長いコマンドの見張り（ADR 0227 §2）。委譲の台帳の後に作る
+// 普通の会話の長いコマンドの見張り。委譲の台帳の後に作る
 let sessionCommands;
 // bot・Channels・ルーティン（core/bots-host.mjs）。つなぎ目は botHost?.xxx() で呼ぶ（生成前・失敗時は何もしない）
 let botHost;
-// 設定の変更の承認の台帳と、結果を会話へ届ける待ち行列（core/setting-approvals.mjs、ADR 0088）
+// 設定の変更の承認の台帳と、結果を会話へ届ける待ち行列（core/setting-approvals.mjs）
 let settingApprovals;
 const agentConnections = new Map();
 const taskExecutions = new Map();
@@ -1390,8 +1390,8 @@ const peerRejection = r => ({
   kind: ['policy', 'spawn', 'other'].includes(r.kind) ? r.kind : 'other', reason: redactForPeer(r.reason ?? null, REJECTION_TEXT_MAX),
   raw: redactForPeer(r.raw ?? null, REJECTION_TEXT_MAX), approvalRequested: r.approvalRequested === true, callId: pick(r.callId, 200), turnId: pick(r.turnId, 200),
 });
-// 子の worktree の 1 行（ADR 0089。ブランチの差とファイル数もここに入る）。分けていない子には何も足さない
-// （同じ作業場所の別の会話のコミットまで混ざり当てにならないため、「変更: … N ファイル」の行は ADR 0354 でやめた）
+// 子の worktree の 1 行（ブランチの差とファイル数もここに入る）。分けていない子には何も足さない
+// （同じ作業場所の別の会話のコミットまで混ざるため、「変更: … N ファイル」の行は出さない）
 const workspaceNotice = (lng, task) => (task.worktree ? workspaceLine(lng, task.worktree, task.workspace) + '\n' : '');
 // 完了通知に載せる拒否の件数（先頭から）。全件は ply_task_status の rejections で読む
 const NOTICE_REJECTIONS = 3;
@@ -1401,11 +1401,11 @@ function rejectionNotice(lng, list) {
     command: r.command ?? r.raw ?? '', reason: r.reason ?? r.kind ?? '' })).join('\n');
   return agentT(lng, 'delegation.noticeRejections', { count: list.length, items }) + '\n';
 }
-// 子が返答を終えた後も走っている裏の作業を依頼元へ知らせる形（ADR 0170）。見出しはコマンドのことがあるので、拒否と同じく秘密を伏せて切る
+// 子が返答を終えた後も走っている裏の作業を依頼元へ知らせる形。見出しはコマンドのことがあるので、拒否と同じく秘密を伏せて切る
 const peerBackground = x => ({ kind: pick(x.kind, 20) ?? 'other', label: redactForPeer(String(x.label ?? ''), REJECTION_TEXT_MAX) ?? '' });
 // 裏のシェルの出力ファイル（Claude の tracker が拾う outputFile）の大きさと、最後に伸びてからの分（mtime から）。読めなければ null。
-// 出力が長く伸びない裏の作業は、終わらないか、出力の口を握られて戻れない（Windows の agent-browser のデーモン。#156・ADR 0285）。
-// 止めるかは依頼元が決める（ADR 0170）。ここは見せるだけ
+// 出力が長く伸びない裏の作業は、終わらないか、出力の口を握られて戻れない（Windows の agent-browser のデーモン。#156）。
+// 止めるかは依頼元が決める。ここは見せるだけ
 function backgroundOutput(file, at = Date.now()) {
   if (typeof file !== 'string' || !file) return null;
   try {
@@ -1445,7 +1445,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   const mutation = DELEGATING_TOOLS.includes(name);
   if (mutation && !canDelegate(turn.backend.modes()[turn.info.mode])) throw new Error(agentT(lng, 'delegation.readOnly'));
   // リモートのホストへ任せる（ply_delegate の host と、写しの行があるタスクへの ply_task_*。docs/agent-delegation.md「リモートのホストへ任せる」）
-  // account はこの PC に登録した Claude のアカウント（ply_usage の名前）なので、ホストへは渡さない（ホストのアカウントは別。ADR 0205）
+  // account はこの PC に登録した Claude のアカウント（ply_usage の名前）なので、ホストへは渡さない（ホストのアカウントは別）
   if (name === 'ply_delegate' && args.host !== undefined) {
     if (args.account !== undefined) throw new Error(agentT(lng, 'delegation.remote.accountUnsupported'));
     // 互換の接続先もこの PC に登録したもの（ホストの接続先は別）
@@ -1460,7 +1460,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   // 委譲先の自動選択（docs/agent-delegation.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
   if (name === 'ply_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'));
-  // ply_task_send の backend・model・effort（ADR 0134）と account（ADR 0205）。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
+  // ply_task_send の backend・model・effortと account。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
   let settings = name === 'ply_task_send' && TASK_SETTINGS.some(k => args[k] !== undefined) ? await taskSettingsPlan(owner, args, lng, turn) : null;
   // 子の承認モードは「親の強さまで継ぐ、それを超えない」（core/modes.mjs）。
   // 決めるのはここだけ。prepare は決まった結果をそのまま使う（同じ判定を二度しない）。
@@ -1527,13 +1527,13 @@ async function callRemoteDelegate(owner, turn, args, lng) {
   });
 }
 
-// ---- 委譲した子の設定を親が替える（ply_task_send の backend・model・effort・account。docs/agent-delegation.md「ツール」、ADR 0134・0205）
+// ---- 委譲した子の設定を親が替える（ply_task_send の backend・model・effort・account。docs/agent-delegation.md「ツール」）
 const TASK_SETTINGS = ['backend', 'model', 'effort', 'account'];
 
 /**
- * 依頼元の AI が書いた Claude のアカウント（ply_delegate・ply_task_send の account。ADR 0205）を内部の値に直して確かめる。
+ * 依頼元の AI が書いた Claude のアカウント（ply_delegate・ply_task_send の account）を内部の値に直して確かめる。
  * 書ける名前は ply_usage の account: 'login'（ログイン中のアカウント。内部は ''）か、登録したアカウントの id。
- * 断るのは、登録に無い・ログインが無い（子を走らせられない）ときだけ。使用枠が満杯と分かっていても先回りして断らない（ADR 0352。
+ * 断るのは、登録に無い・ログインが無い（子を走らせられない）ときだけ。使用枠が満杯と分かっていても先回りして断らない（
  * 実際に断られたら、その枠が止まったと記録して引き継ぐ）。黙ってほかのアカウントに落とさない。
  * 返すのは { account（内部の値）, label（伏せた見出し） }
  */
@@ -1548,7 +1548,7 @@ async function requestedAccount(name, lng, backend = getBackend('claude')) {
   return { account: id, label: await accountLabelOf(id, accounts) };
 }
 /**
- * 依頼元の AI が書いた互換の接続先（ply_delegate の endpoint。接続先の id か名前。ADR 0361）を確かめる。
+ * 依頼元の AI が書いた互換の接続先（ply_delegate の endpoint。接続先の id か名前）を確かめる。
  * backendId（書いた backend）があれば、そのエージェントの接続先から先に引く。断るのは、登録に無い・名前が 2 つ以上に当たる・
  * 別のエージェントの接続先・確認に失敗している・キーを読めないとき。黙って公式に落とさない。
  * 返すのは { endpoint（id）, label（名前）, agent }
@@ -1574,13 +1574,13 @@ async function requestedEndpoint(ref, lng, backendId) {
   }
   return { endpoint: hit.id, label: hit.name, agent: hit.agent };
 }
-/** 段に入っている互換の接続先の状態（振り分けの checkCandidate の endpoints。ADR 0361）。extra はほかに確かめる id */
+/** 段に入っている互換の接続先の状態（振り分けの checkCandidate の endpoints）。extra はほかに確かめる id */
 async function routingEndpoints(extra = []) {
   return compatEndpoints.routingStates([...tierEndpoints(routingSettingsCache), ...extra]).catch(() => []);
 }
 /** ply_usage の endpoints の上限（OpenRouter のように数百のモデルを持つ接続先で、返り値を膨らませない） */
 const USAGE_ENDPOINT_MODELS = 20;
-/** ply_usage のエージェントの互換の接続先（ADR 0361）。キーの値は持たない。models はメインのモデルを先頭に USAGE_ENDPOINT_MODELS 件まで */
+/** ply_usage のエージェントの互換の接続先。キーの値は持たない。models はメインのモデルを先頭に USAGE_ENDPOINT_MODELS 件まで */
 async function usageEndpoints(b) {
   if (!endpointCapable(b)) return [];
   const { endpoints = [] } = await compatEndpoints.list(b.id);
@@ -1601,7 +1601,7 @@ async function accountLabelOf(id, accounts) {
   return row ? maskEmail(row.name) : null;
 }
 /**
- * アカウントを書かない固定の委譲（と ply_task_send でエージェントを替えるとき）のアカウント（ADR 0264）。
+ * アカウントを書かない固定の委譲（と ply_task_send でエージェントを替えるとき）のアカウント。
  * アカウントを登録したエージェントでは、段ごとの候補に入っているアカウントだけを使う: 継ぐアカウント（wanted）が入っていればそれ、
  * 入っていなければ入っているものの中から使用量で選ぶ。1 つも入っていなければ断る（自動の選択で頼むように返す。
  * 自動の選択が無効なら頼めないので、ほかの backend で頼み直すかユーザーに確かめるように返す）。
@@ -1623,7 +1623,7 @@ const childStarting = sessionId => forking.has(sessionId) || (switching.has(sess
  * 子のターンが始まるところか・message の形・モデルが子の作業場所の一覧にあるか・使用枠が満杯か・思考の強さを選べるか。
  * エージェントを替えるときの子の承認モードもここで決める（親の強さと、子の今の強さの弱い方まで。decided）。
  * 接続先は ply_delegate と同じ規則（自動・人が選んだ委譲先なら公式、固定なら親の会話から継ぐ）。アカウントは account を書いたときだけ替え
- * （登録した中から。requestedAccount で確かめる。ADR 0205）、そのときは公式で走らせる（互換の接続先は Claude のアカウントを使わない）。
+ * （登録した中から。requestedAccount で確かめる）、そのときは公式で走らせる（互換の接続先は Claude のアカウントを使わない）。
  * key は計画の元にした状態（承認カードを待つ間に変わったかを見る）
  */
 async function taskSettingsPlan(owner, args, lng, turn) {
@@ -1646,7 +1646,7 @@ async function taskSettingsPlan(owner, args, lng, turn) {
   const current = reserved ?? source;
   let target = args.backend !== undefined ? getBackend(args.backend) : current;
   if (!target) throw new Error(agentT(lng, 'delegation.backendDisabled'));
-  // アカウントはアカウントを持てるエージェントの子だけ（同じ呼び出しでそのエージェントへ替えるときも含む。ADR 0222）
+  // アカウントはアカウントを持てるエージェントの子だけ（同じ呼び出しでそのエージェントへ替えるときも含む）
   const accountGiven = args.account !== undefined;
   if (accountGiven && !accountKind(target)) throw new Error(agentT(lng, 'tasks.accountClaudeOnly', { backend: target.id }));
   const cwd = meta.nextSettings?.cwd ?? meta.cwd ?? task.cwd;
@@ -1667,7 +1667,7 @@ async function taskSettingsPlan(owner, args, lng, turn) {
   const beforeAccount = meta.nextSettings?.account ?? meta.claudeAccount ?? '';
   const preselected = accountGiven ? await requestedAccount(args.account, lng, target) : null;
   const carried = preselected ? preselected.account : target.id === current.id ? beforeAccount : beforeAccount && await accountHas(target, beforeAccount) ? beforeAccount : '';
-  // 別のエージェントへ替えるときに継ぐアカウントは、固定の委譲と同じく段に入っているものだけ（ADR 0264）
+  // 別のエージェントへ替えるときに継ぐアカウントは、固定の委譲と同じく段に入っているものだけ
   const account = preselected || target.id === current.id || endpoint ? carried : await tierAccountFor(target, carried, args.model ?? null, lng);
   if (!endpoint) target = await backendForAccount(getBackend(target.id), await accountResolve(target, account));
   const asked = await canonicalModel(target, args.model, cwd, endpoint);
@@ -1775,7 +1775,7 @@ async function accountLabelMap() {
   return { '': maskEmail(t('claude.usage.loginAccount')), ...Object.fromEntries(accounts.map(a => [a.id, maskEmail(a.name)])) };
 }
 
-// ---- 端末の AI からの委譲（ホストの側。docs/remote.md §4.5、docs/agent-delegation.md「リモートのホストへ任せる」、ADR 0146）------------
+// ---- 端末の AI からの委譲（ホストの側。docs/remote.md §4.5、docs/agent-delegation.md「リモートのホストへ任せる」）------------
 // 端末（リモートでつないだデスクトップ版）の会話の AI が、ply_delegate の host と ply_task_* でこのホストの Pleiad に仕事を任せる。
 // 口は接続口の /agent（core/remote/agent-port.mjs。端末ごとの許可・上限はそこ）。ここは口から呼ばれる委譲の本体で、手元の callAgentOp と同じ規則を使う:
 // 子の承認モードは依頼元（端末の会話）の位置までを継ぎ（resolveDelegatedMode）、引き上げが要るときは子を作らずに計画を返して端末で確かめさせる。
@@ -1784,7 +1784,7 @@ const REMOTE_DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'context', 'cw
 const REMOTE_TASK_TOOLS = { status: 'ply_task_status', wait: 'ply_task_wait', send: 'ply_task_send', cancel: 'ply_task_cancel', list: 'ply_task_list' };
 const REMOTE_ACTIVE = new Set(['queued', 'running', 'cancelling']);
 const remoteRowsOf = deviceId => agentTasks?.rowsWhere(r => parseRemoteOwner(r.parentSessionId)?.deviceId === deviceId) ?? [];
-/** 端末から任された子と、その子がホストの中で作った孫・ひ孫（止める・数えるのはこの全部。ADR 0146） */
+/** 端末から任された子と、その子がホストの中で作った孫・ひ孫（止める・数えるのはこの全部） */
 const remoteTreeOf = deviceId => {
   const roots = remoteRowsOf(deviceId);
   return [...roots, ...(agentTasks?.descendants(roots.map(r => r.sessionId)) ?? [])];
@@ -1867,7 +1867,7 @@ async function remoteAgentInvoke({ device, requester, op, args, signal, valid = 
   if (op === 'delegate') return remoteDelegate({ device, requester, args, signal, lng, owner, valid });
   if (op === 'send') {
     if (!canDelegate(requester.mode)) throw new AgentError('READ_ONLY_MODE', agentT(lng, 'delegation.readOnly'));
-    // 子の設定を替える（backend・model・effort・account。ADR 0134・0205）は、ホストのタスクに使えない
+    // 子の設定を替える（backend・model・effort・account）は、ホストのタスクに使えない
     if (TASK_SETTINGS.some(k => args[k] !== undefined)) throw new AgentError('UNSUPPORTED', agentT(lng, 'delegation.remote.settingsUnsupported'));
   }
   const clean = {};
@@ -1889,7 +1889,7 @@ async function remoteAgentInvoke({ device, requester, op, args, signal, valid = 
 async function remoteDelegate({ device, requester, args, signal, lng, owner, valid = () => true }) {
   if (!canDelegate(requester.mode)) throw new AgentError('READ_ONLY_MODE', agentT(lng, 'delegation.readOnly'));
   if (!valid()) throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.cutOff'));
-  // account は端末の PC に登録したアカウントの名前で、このホストのアカウントではない（端末も送らない。ADR 0205）
+  // account は端末の PC に登録したアカウントの名前で、このホストのアカウントではない（端末も送らない）
   if (args.account !== undefined) throw new AgentError('UNSUPPORTED', agentT(lng, 'delegation.remote.accountUnsupported'));
   // 端末が余計な項目（remote など）を足しても通さない
   const clean = {};
@@ -1944,7 +1944,7 @@ function remoteDescendantEvent(row, parentTaskId) {
     backend: ev.backend, model: ev.model, effort: ev.effort, createdAt: ev.createdAt, updatedAt: ev.updatedAt, error: ev.error };
 }
 /**
- * 端末の画面の経過の読み出し（口の view。docs/remote.md §4.5「経過の読み出し」、ADR 0146）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
+ * 端末の画面の経過の読み出し（口の view。docs/remote.md §4.5「経過の読み出し」）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
  * 読むだけ。末尾 40 発言・ツールの出力 1 つ 2 KB・考えた内容 4 KB・画像と添付は枠だけ・発言 1 件 48 KB・答え全体を口の上限の内側に絞って返す
  * （core/remote/agent-view.mjs）。task は子孫の要約と同じ形（結果・作業場所は運ばない。端末は一覧の行の状態を替えるだけに使う）。
  * 走っているターンは、手元の委譲の詳細と同じく履歴＋出来事の畳み込み（streamMessages）を 1 つの発言の並びにして返す。cursor は続きの位置（発言の位置と先頭の署名）
@@ -2091,16 +2091,16 @@ const routingUsage = createUsageMonitor({
       return account ? await backendForAccount(b, account) : null;
     } catch { return null; }
   },
-  // 設定画面の「一覧に見当たらない」の注意だけに使う（振り分けは一覧で飛ばさない。ADR 0311）。一覧の id のほか、行の resolvedModel に一致する名前も「ある」。
+  // 設定画面の「一覧に見当たらない」の注意だけに使う（振り分けは一覧で飛ばさない）。一覧の id のほか、行の resolvedModel に一致する名前も「ある」。
   // passive（アカウントごとに一覧を持つエージェントを、監視が頼むとき）は、手元の一覧だけで答える（一覧の CLI を起こさない・待たない・取り直しの確かめをしない。
-  // 起こすのは先読み（warm）だけで、アカウントを 1 つずつ順に。先読みと同じ作業場所の一覧を読む。ADR 0329）
+  // 起こすのは先読み（warm）だけで、アカウントを 1 つずつ順に。先読みと同じ作業場所の一覧を読む）
   modelKnown: async (b, model, _account, { passive = false } = {}) => {
     const cwd = passive ? os.homedir() : process.cwd();
     return await validModel(b, model, cwd, '', { passive }) || Boolean(await b.matchModel?.(model, cwd, ...(passive ? [{ passive: true }] : [])).catch(() => null));
   },
   // 一覧を引き直す（warmModels）のは、アカウントごとに一覧を持つエージェント（'token'）だけ。起動時の先読みと同じ作業場所（ホーム）で、
   // ログイン中＋登録済みのアカウントを順に引き、30 分に 1 回まで（成否・ログイン中の状態によらない。未ログインや失敗が続いても繰り返さない）。
-  // ほかのエージェントはこれまでどおり、ログインの確認（agy はこれで一覧を覚える）だけ。方針は createUsageWarm（core/delegation-usage.mjs。ADR 0329）
+  // ほかのエージェントはこれまでどおり、ログインの確認（agy はこれで一覧を覚える）だけ。方針は createUsageWarm（core/delegation-usage.mjs）
   warm: createUsageWarm({ warmModels: b => warmBackendModels(b, os.homedir()) }),
   claudeIdentities: () => claudeAccounts.identities(),
   onChange: () => emitGlobal({ type: 'delegationRoutingChanged', change: 'usage', sessionId: null }),
@@ -2117,8 +2117,8 @@ async function routeDelegation(args, lng, cwd) {
   assertBackendAllowed(args.backend);
   const settings = routingSettingsCache;
   if (!kindOrder(settings).includes(args.kind)) throw new Error(agentT(lng, 'routing.kindRequired', { kinds: kindList(lng, settings.kinds) }));
-  // 依頼元が名指しした互換の接続先（ADR 0361）。account とは一緒に書けない。backend を省けば接続先のエージェント。
-  // 段に無い接続先も通す（明示したものは通す。ADR 0264 の 5 と同じ）。自動の選択が無効でも頼める
+  // 依頼元が名指しした互換の接続先。account とは一緒に書けない。backend を省けば接続先のエージェント。
+  // 段に無い接続先も通す（明示したものは通す。と同じ）。自動の選択が無効でも頼める
   if (args.endpoint !== undefined) {
     if (args.account !== undefined) throw new Error(agentT(lng, 'delegation.endpointWithAccount'));
     if (args.backend !== undefined && typeof args.backend !== 'string') throw new Error(agentT(lng, 'delegation.backendDisabled'));
@@ -2130,7 +2130,7 @@ async function routeDelegation(args, lng, cwd) {
   }
   if (args.backend !== undefined) {
     if (args.account === undefined) return { ...args, routing: pinnedRouting({ kind: args.kind, backend: args.backend, model: args.model }) };
-    // 依頼元が選んだアカウント（ADR 0205・0222）。使用枠が満杯でも先回りして断らない（ADR 0352）
+    // 依頼元が選んだアカウント。使用枠が満杯でも先回りして断らない
     const backend = getBackend(args.backend);
     if (backend && !accountKind(backend)) throw new Error(agentT(lng, 'routing.accountClaudeOnly', { backend: String(args.backend) }));
     if (!backend) throw new Error(agentT(lng, 'delegation.backendDisabled'));
@@ -2161,7 +2161,7 @@ async function routeDelegation(args, lng, cwd) {
     ({ ok, routing } = route({ kind: args.kind, judged, settings, usage: routingUsage.snapshot(), now: Date.now(), rejected, blocked: slotBlocked, endpoints }));
     if (!ok) break;
     const picked = routingBackend(routing.target);
-    // モデルが一覧にあるかは見ない（使えるかは CLI/API が決め、断られたら次の候補で作り直す。ADR 0311）。
+    // モデルが一覧にあるかは見ない（使えるかは CLI/API が決め、断られたら次の候補で作り直す）。
     // 見るのは、エージェントが有効か・モデル名の形だけ（互換の接続先の候補は、接続先を持てるエージェントか）
     if (picked) break;
     rejected[targetCandidate(routing.target)] = getBackend(routing.target.backend) ? 'model_unknown' : 'unavailable';
@@ -2312,7 +2312,7 @@ async function delegationRoutingState(bot = null) {
   const candidates = await Promise.all(candidateStates({ settings, usage, now: Date.now(), blocked: bot ? botSlotBlocked : slotBlocked,
     endpoints: endpointStates, limitsOnly: Boolean(bot) }).map(async c => {
     const raw = c.backend ? getBackend(c.backend) : null;
-    // 互換の接続先の候補は接続先の段（ADR 0361。消えた接続先は段を持たない）
+    // 互換の接続先の候補は接続先の段（消えた接続先は段を持たない）
     if (raw && c.endpoint) {
       const row = await endpointRow(c.endpoint).catch(() => null);
       return { ...c, effort: row ? await effortCapability(raw, c.model, process.cwd(), row) : { levels: [], fixed: null } };
@@ -2336,7 +2336,7 @@ async function delegationRoutingState(bot = null) {
     warnings: settingsWarnings({ settings, usage }), candidates, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
 }
 /**
- * 互換の接続先（設定 › 委譲の候補の面の接続先の 2 段目。ADR 0361）。{ [agent]: [行] }。行は入力欄と同じ一覧の行（キーの値は持たない）に、
+ * 互換の接続先（設定 › 委譲の候補の面の接続先の 2 段目）。{ [agent]: [行] }。行は入力欄と同じ一覧の行（キーの値は持たない）に、
  * 振り分けの状態（state: ready・check_failed・key_unreadable）を足したもの
  */
 async function routingEndpointRows(states) {
@@ -2350,7 +2350,7 @@ async function routingEndpointRows(states) {
   return out;
 }
 /**
- * アカウントを登録したエージェントのアカウント（設定 › 委譲の追加メニューの 3 段目と、段の上の「使う / 使わない」。ADR 0264）。
+ * アカウントを登録したエージェントのアカウント（設定 › 委譲の追加メニューの 3 段目と、段の上の「使う / 使わない」）。
  * { [backend]: [{ account（ログイン中は ''）, name, ready, sameAs? }] }。登録の無いエージェントは入れない（画面はアカウントを出さない）。
  * sameAs はログイン中のアカウントの中身が同じ人と分かる登録の名前（「ログイン中のアカウント（personal）」）
  */
@@ -2385,14 +2385,14 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   let parsed = parseCandidate(candidate);
   if (!parsed) throw new Error(t('routing.retry.badCandidate'));
   assertBackendAllowed(parsed.backend);
-  // 候補はアカウントまで含む（ADR 0264）。account を別に書いた呼び出し（前の版の画面）は候補に畳む
+  // 候補はアカウントまで含む。account を別に書いた呼び出し（前の版の画面）は候補に畳む
   if (parsed.account == null && typeof account === 'string' && account) {
     candidate = candidateId(parsed.backend, parsed.model, account);
     parsed = parseCandidate(candidate);
     if (!parsed) throw new Error(t('routing.retry.badCandidate'));
   }
   const from = original.routing?.target ?? { backend: original.backend, model: original.model, account: null };
-  // 互換の接続先の候補（ADR 0361）は、接続先の状態（確認に失敗・キーを読めない・消した）を見て確かめる
+  // 互換の接続先の候補は、接続先の状態（確認に失敗・キーを読めない・消した）を見て確かめる
   const endpoints = parsed.endpoint ? await routingEndpoints([parsed.endpoint]) : [];
   const check = checkCandidate(candidate, { usage: routingUsage.snapshot(), settings: routingSettingsCache, now: Date.now(), blocked: slotBlocked, endpoints });
   if (parsed.backend === from.backend && parsed.model === from.model && (check.account ?? null) === (from.account ?? null) && (check.endpoint ?? null) === (from.endpoint ?? null))
@@ -2539,9 +2539,9 @@ function releaseAgentConnection(key) {
   try { entry.browser?.close(); } catch {}
   try { entry.control?.close(); } catch {}
   try { entry.shell?.close(); } catch {}
-  // 会話を消したら、その会話の ply_shell のジョブも止める（ADR 0227）
+  // 会話を消したら、その会話の ply_shell のジョブも止める
   void shellBridge.stopSession(key);
-  // 会話を消したら、その会話で撮ったスクリーンショットも消す（ADR 0075）
+  // 会話を消したら、その会話で撮ったスクリーンショットも消す
   computerShots.removeSession(key).catch(() => {});
 }
 
@@ -2574,9 +2574,9 @@ function openComputerPort(entry, backend, token) {
     } });
 }
 
-// ---- ply_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs、ADR 0148） ----------------------------
+// ---- ply_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs） ----------------------------
 const browserBridge = createBrowserBridge({ handoffs: chromeHandoffs, closeWindow: async (sessionId, taskId) => chromeWindowCloser?.close(taskId ? await delegatedChromeTarget(sessionId, taskId) : sessionId),
-  // 登録したログイン情報をサイトの入力欄に入れる（fill_secret。core/secret-fill.mjs、ADR 0217）。Chrome の中継があるホストだけ
+  // 登録したログイン情報をサイトの入力欄に入れる（fill_secret。core/secret-fill.mjs）。Chrome の中継があるホストだけ
   fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets, log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null });
 const delegatedChromeTarget = (sessionId, taskId) => resolveDelegatedChromeTarget(sessionId, taskId, { task: id => agentTasks?.get(id), meta: id => store.get(id) });
 // プロフィールのツールは ops（browser.listProfiles・useProfile）を通す（画面・CLI と同じ断り・同じ監査）
@@ -2612,9 +2612,9 @@ function browserRuntimeFor(turn) {
   return { url: entry.browser.url, headers: entry.browser.headers };
 }
 
-// ply_control: 操作の一覧（core/ops/）を会話に渡す HTTP の MCP（ADR 0081）。会話に束縛し、その会話の承認モードで権限が決まる（ADR 0082）
+// ply_control: 操作の一覧（core/ops/）を会話に渡す HTTP の MCP。会話に束縛し、その会話の承認モードで権限が決まる
 const controlBridge = createControlBridge({ registry: opsRegistry, depsFor: opsDeps });
-// CLI 用トークン（control.json に書く。画面のトークンとは別で、効くのは /api/ops だけ。ADR 0083）
+// CLI 用トークン（control.json に書く。画面のトークンとは別で、効くのは /api/ops だけ）
 const CLI_TOKEN = crypto.randomBytes(32).toString('hex');
 const cliTokenOk = (given) => { const a = Buffer.from(String(given)), b = Buffer.from(CLI_TOKEN); return a.length === b.length && crypto.timingSafeEqual(a, b); };
 const opsHttp = createOpsHttp({
@@ -2641,10 +2641,10 @@ function controlRuntimeFor(turn) {
     env: { PLEIAD_CONTROL_URL: localOrigin(), PLEIAD_CONTROL_TOKEN: entry.control.token } };
 }
 
-// ply_shell: Pleiad がホストでシェルのコマンドを走らせる口（core/shell-bridge.mjs、ADR 0227 §1）。承認は会話の承認モードで Pleiad が決める。
+// ply_shell: Pleiad がホストでシェルのコマンドを走らせる口（core/shell-bridge.mjs）。承認は会話の承認モードで Pleiad が決める。
 // ジョブは長いコマンドの見張り（sessionCommands）と会話の裏の一覧に載せ、start のジョブ（待ちを過ぎて裏へ移った run を含む）が終わったら会話へ知らせる（エージェントが自分で止めたものを除く）。
 // 少し待っている run も、裏の一覧に出して人が 1 本だけ止められる（止めた結果は、待っているエージェントへ run の戻りとして返る。ターンは続く）。
-// 保持役があればジョブは保持役の子に載り、サーバーを入れ替えても続く（ADR 0270 段 2a。core/ply-shell-held.mjs）
+// 保持役があればジョブは保持役の子に載り、サーバーを入れ替えても続く（core/ply-shell-held.mjs）
 const shellJobHolder = createPlyShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
 const shellBridge = createShellBridge({
   withSessionWrite: withWritableSession,
@@ -2684,7 +2684,7 @@ function openShellPort(entry, token) {
       return { sessionId, cwd: live.info.cwd, mode: modePosition(live.backend.modes()[live.info.mode]), signal: live.ac.signal, env: { ...(entry.shellEnv ?? {}), ...await turnSecretsEnv(live) } };
     } });
 }
-/** エージェントのシェルのツール（設定 shellTool。ADR 0227 §3）: 'native'（エージェントのもの）か 'ply'（ply_shell だけ） */
+/** エージェントのシェルのツール（設定 shellTool）: 'native'（エージェントのもの）か 'ply'（ply_shell だけ） */
 async function shellToolChoice(backend) {
   const chosen = (await store.getPrefs()).shellTool?.[backend.id];
   return chosen === 'ply' || chosen === 'native' ? chosen : (agentOf(backend.id)?.shellDefault ?? 'native');
@@ -2759,7 +2759,7 @@ async function deliverJobEnd(sessionId, job, tail) {
 }
 
 /**
- * このターンに渡す秘密情報と変数（ADR 0217）。{ env: 会話のシェルへ渡す環境変数, instructions: 名前だけの一覧の文 }。どちらも無ければ null。
+ * このターンに渡す秘密情報と変数。{ env: 会話のシェルへ渡す環境変数, instructions: 名前だけの一覧の文 }。どちらも無ければ null。
  * ログイン情報は、ply_browser を渡すターンだけ一覧に書く（fill_secret はそのターンでしか使えない）。読めないときは渡さず、ターンは止めない
  */
 async function secretsRuntimeFor(cwd, lng, { browser = false, envFile = false } = {}) {
@@ -2872,7 +2872,7 @@ function tokenFromCookie(header) {
 }
 
 /**
- * プレビューのツリー表示の基準。読み取りの許可には使わない（ADR 0050）。
+ * プレビューのツリー表示の基準。読み取りの許可には使わない。
  * 作業ディレクトリ・添付の置き場・Codex の生成画像・全会話の cwd とその変更履歴
  */
 function fileRoots(sessions) {
@@ -2897,7 +2897,7 @@ async function worktreeCwd(args) {
   return gitCwd(args);
 }
 /**
- * git の問い合わせの作業場所（ADR 0085）。会話があればその会話の cwd（sidecar か、無ければエージェントの記録）。
+ * git の問い合わせの作業場所。会話があればその会話の cwd（sidecar か、無ければエージェントの記録）。
  * 会話の無い下書きは、cwd を言ってきても、どれかの会話が使ったことのある場所だけ通す（任意のフォルダーで git を走らせない）。
  */
 async function gitCwd(args) {
@@ -3062,7 +3062,7 @@ async function startPageListeners() {
     };
     chromeRelay?.setPagePorts(pagePorts);
     chromeRelay?.setPageCookie(pagesCookie(TOKEN));
-    remote.setPagePorts(pagePorts);   // スマホの道（端末のプロキシの 2 つ目・隔離の行き先。ADR 0295 の 5）
+    remote.setPagePorts(pagePorts);   // スマホの道（端末のプロキシの 2 つ目・隔離の行き先）
     // 残ったタブを新しい URL へ移し、開いている画面へ今の port を知らせる（Chrome がまだ無ければ中身は何もしない）
     await browserUnifyWs.portsChanged({ previous: earlierPagePorts });
     pagesLog(`pages http://localhost:${pagePorts.pages}/ isolated http://localhost:${pagePorts.isolated}/`);
@@ -3124,7 +3124,7 @@ const server = http.createServer(async (req, res) => {
   const browserRemote = browserLevel(browserScope) === 'remote';
   const browserResource = browserScope && browserHttpResource(url.pathname, browserRemote ? 'remote' : 'conversation');
   if (browserHandle !== undefined && !browserResource) return sendStatus(req, res, 404, 'not found');
-  // 審査モード（ADR 0172）: エージェントの MCP・CLI の口・webhook は閉じる（fake の台本は ply_* のツールを使えないが、口そのものも無い）
+  // 審査モード: エージェントの MCP・CLI の口・webhook は閉じる（fake の台本は ply_* のツールを使えないが、口そのものも無い）
   if (isReviewMode() && REVIEW_CLOSED_PATHS.some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`))) { res.writeHead(404); return res.end(); }
   // agy が中継を起こしたか（組織の管理ポリシーで MCP が止められたことに気づく。core/mcp-contact.mjs）
   if (AGY_RELAY_PATHS.includes(url.pathname)) noteMcpContact(req.headers.authorization);
@@ -3139,9 +3139,9 @@ const server = http.createServer(async (req, res) => {
   // CLI の口。画面のトークンは受けず、CLI 用トークンか会話の接続のトークンだけを受ける（core/ops/surfaces/http.mjs）
   if (url.pathname === OPS_PATH || url.pathname.startsWith(`${OPS_PATH}/`)) return opsHttp(req, res, url);
   if (url.pathname.startsWith(WORKSPACE_DATA_PATH + '/')) return workspaceDataHttp(req, res, url.pathname);
-  // webhook の受け口（P3。/hooks/<id>。画面のトークンの前。ADR 0113）。自分の要求でなければ false
+  // webhook の受け口（P3。/hooks/<id>。画面のトークンの前）。自分の要求でなければ false
   if (!browserScope && !isReviewMode() && await botHost?.handleHttp(req, res)) return;
-  // Pleiad のページの本体の入口（画面の iframe。ADR 0295 の 2 の 3）。本体の Cookie だけで認証し、?token= は受けない
+  // Pleiad のページの本体の入口（画面の iframe）。本体の Cookie だけで認証し、?token= は受けない
   if (url.pathname.startsWith(PAGES_PATH)) {
     for (const [key, value] of Object.entries(COMMON_HEADERS)) res.setHeader(key, value);
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('allow', 'GET, HEAD'); return sendStatus(req, res, 405, 'method not allowed'); }
@@ -3168,12 +3168,12 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, { "cache-control": "no-store" });
     return res.end();
   }
-  // 画面の殻の束（端末のプロキシが版ごとに保存して自分で配る。docs/remote.md §8.6、ADR 0181）
+  // 画面の殻の束（端末のプロキシが版ごとに保存して自分で配る。docs/remote.md §8.6）
   if (url.pathname === BUNDLE_PATH) return staticBundle.handle(req, res, url);
-  // WS の外で渡す大きい返事（core/bulk-replies.mjs。ADR 0179）。トークンの認証は上で済んでいる
+  // WS の外で渡す大きい返事（core/bulk-replies.mjs）。トークンの認証は上で済んでいる
   if (await bulkReplies.handle(req, res, url, browserPartition(browserScope))) return;
 
-  // コンピューターの操作のスクリーンショット（core/computer-use/shots.mjs）。id は 32 桁の hex だけ。トークンの認証は上で済んでいる（/local-file は使わない。ADR 0075）
+  // コンピューターの操作のスクリーンショット（core/computer-use/shots.mjs）。id は 32 桁の hex だけ。トークンの認証は上で済んでいる（/local-file は使わない）
   const computerShot = /^\/computer-shot\/([0-9a-f]{32})\.jpg$/.exec(url.pathname)?.[1];
   if (computerShot && (!browserScope || browserRemote)) {
     const body = await computerShots.read(computerShot);
@@ -3213,7 +3213,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, headers);
       return res.end(body);
     }
-    // 会話の提示（Visualize の HTML・画像）の本文を 1 件ずつ返す（ADR 0182）。loadSession は大きい本文を運ばず、画面が見える近くに来た提示だけをここから取る。
+    // 会話の提示（Visualize の HTML・画像）の本文を 1 件ずつ返す。loadSession は大きい本文を運ばず、画面が見える近くに来た提示だけをここから取る。
     // 本文は記録に追記されるだけで変わらないので、(sessionId, i, at) ごとに長く覚えさせてよい。画像は画像のまま（<img src> が直に読む）、HTML は文字で返す。
     // どちらも画面の外では実行されない形（nosniff・sandbox）にして、直に開かれても同じオリジンのスクリプトにならないようにする
     if (url.pathname === '/present-body') {
@@ -3237,7 +3237,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { ...safe, 'content-type':'text/plain; charset=utf-8', 'content-length':buf.length });
       return res.end(req.method === 'HEAD' ? undefined : buf);
     }
-    // ツール呼び出しの入力（input）の全文を 1 件ずつ返す（ADR 0335）。loadSession は入力の大きい文字列を頭だけにして運び（lazyInput の印）、
+    // ツール呼び出しの入力（input）の全文を 1 件ずつ返す。loadSession は入力の大きい文字列を頭だけにして運び（lazyInput の印）、
     // 画面は行を開いたときだけここから全文を取る。呼び出しの id と、入力の署名（inputSig）の両方が合うものだけを返す。
     // 入力は記録に追記されるだけで変わらず、署名が URL に入っているので、(sessionId, id, sig) ごとに長く覚えさせてよい。JSON で返し、画面の外では実行されない形（nosniff・sandbox）にする
     if (url.pathname === '/tool-input') {
@@ -3327,13 +3327,13 @@ server.on("upgrade", (req, socket, head) => {
 
 const toMs = (v) => (Number.isFinite(v) ? v : (v ? Date.parse(v) || null : null));
 
-// ---- 中断と再開（docs/design.md「中断と再開」・ADR 0036） ----------------------------
+// ---- 中断と再開（docs/design.md「中断と再開」） ----------------------------
 // 中断の理由。user = 中断ボタン、update = 更新のため、quit = 終了のため、hostAway = ホスト不在の猶予切れ、
 // restart = Pleiad が落ちた・強制終了で終わりが記録されていないターン（起動時に store.recoverInterruptedTurns が付ける）、
-// timeout = ルーティンの承認待ちが期限（approvalTimeoutMin）を過ぎて止めた（ADR 0112）、
+// timeout = ルーティンの承認待ちが期限（approvalTimeoutMin）を過ぎて止めた、
 // auth = ログインが切れて（401・トークンの失効）ターンが止まった（Issue #232。どのアカウントかを auth に添える）
 const INTERRUPT_REASONS = new Set(["user", "update", "quit", "hostAway", "restart", "limit", "timeout", "settings", "auth"]);
-/** ログイン切れの中断に添える、何が切れたか（turnResult の auth と同じ形。mode: cli | account | connectorsLogin。token は ADR 0353 より前に保存された中断だけ） */
+/** ログイン切れの中断に添える、何が切れたか（turnResult の auth と同じ形。mode: cli | account | connectorsLogin。token は より前に保存された中断だけ） */
 const authOfInterrupt = (auth) => auth && typeof auth === "object" ? { mode: String(auth.mode ?? ""), accountId: auth.accountId ?? null,
   name: auth.name ?? null, email: auth.email ?? null } : null;
 // abort で画面・デスクトップ・ルーティンが渡せる理由。ほかの値（不正・省略）は user として扱う
@@ -3360,7 +3360,7 @@ function interruptedOf(value) {
  * （codex の forkedFromId）の両方から読む。一覧と系譜（lineage）が同じ行を見るよう、合成はここだけ。
  */
 /**
- * worktree の中で動いている会話の行に、元の場所と枝分かれの印を足す（ADR 0089）。行の場所は元の場所の名前で出し、
+ * worktree の中で動いている会話の行に、元の場所と枝分かれの印を足す。行の場所は元の場所の名前で出し、
  * 最近の場所の候補（place）にも worktree のパスを並べない。sessionRow は台帳を知らない純粋な組み立てのまま
  */
 function withWorktree(row) {
@@ -3410,7 +3410,7 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     // 対応を終えたエージェントの会話（core/backends/index.mjs の RETIRED）。読めるが続けられない理由
     ...(b.retired ? { retired: b.retired } : {}),
     unsent: extra.unsent ?? false,
-    // bot の会話（Chats の一覧には出さない。あなた待ちの間だけ出る。ADR 0109）。bot でなければ null
+    // bot の会話（Chats の一覧には出さない。あなた待ちの間だけ出る）。bot でなければ null
     bot: extra.bot ? { botId: extra.bot.botId, kind: extra.bot.kind, channelId: extra.bot.channelId ?? null, threadId: extra.bot.threadId ?? null } : null,
     deletedBot: extra.deletedBot ?? null,
     hasDraft: Boolean(extra.draft?.text || extra.draft?.attached?.length),
@@ -3419,7 +3419,7 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     // 変えていなければネイティブ優先（公式 CLI で移した分も拾える）
     cwd: ((extra.history ?? []).some((h) => h?.field === "cwd") ? extra.cwd ?? s?.cwd : s?.cwd ?? extra.cwd) ?? null,
     // 最近の場所の候補（ユーザーが Pleiad で使った場所。委譲の子会話やネイティブのみの会話は除外）
-    // 隠れた bot の会話（夜の整理・心拍。cwd はホーム）は利用者が選んだ場所ではないので、候補に入れない（ADR 0127）
+    // 隠れた bot の会話（夜の整理・心拍。cwd はホーム）は利用者が選んだ場所ではないので、候補に入れない
     place: (extra.delegation || HIDDEN_BOT_KINDS.has(extra.bot?.kind) || typeof extra.cwd !== 'string' || !extra.cwd.trim()) ? null : extra.cwd.trim(),
     // Pleiad で保存したターンは次のネイティブ照合を待たずに並び順へ反映する。
     lastModified: nativeModified === null || (savedModified !== null && savedModified > nativeModified) ? savedModified : nativeModified,
@@ -3514,7 +3514,7 @@ async function sessionList({ limit = 100, track = true, includeInternal = false,
 }
 
 /**
- * セッション検索（会話の本文まで。docs/design.md「セッション検索」・ADR 0349）。本文はデータ置き場の search-index.db に持ち、search(input) に答える。
+ * セッション検索（会話の本文まで。docs/design.md「セッション検索」）。本文はデータ置き場の search-index.db に持ち、search(input) に答える。
  * ここから呼ぶ（画面・MCP・CLI への口は core/ops/ が持つ）。起動後に裏で索引を作り、ターンの終わり・loadSession で更新する。
  * 一覧は workspaceRoots に足さない（検索が読むだけで、ファイルの許可を広げない）。
  */
@@ -3526,7 +3526,7 @@ const sessionSearch = createHostSessionSearch({
 });
 
 /**
- * 次の発言の候補の作りかけ（core/prompt-suggestions.mjs、ADR 0211）。Codex・Antigravity の会話は、ターンの後にここで作る（suggestAfterTurn）。
+ * 次の発言の候補の作りかけ（core/prompt-suggestions.mjs）。Codex・Antigravity の会話は、ターンの後にここで作る（suggestAfterTurn）。
  * Claude の会話はターンの中で届く（promptSuggestions）。どちらも promptSuggestion の出来事で画面へ流す。保存はしない（画面が会話ごとに持つ）
  */
 const promptSuggestions = createSuggestionJobs({
@@ -3535,7 +3535,7 @@ const promptSuggestions = createSuggestionJobs({
 });
 
 /**
- * 使用量の表示に使うアカウント。会話と同じ、アカウントごとの設定フォルダ（`claude auth login` 済み）で読む（ADR 0353）。
+ * 使用量の表示に使うアカウント。会話と同じ、アカウントごとの設定フォルダ（`claude auth login` 済み）で読む。
  * 認可が済んでいないものは理由を出す。
  * 1 件も登録していなければ空＝今までどおりログイン中のアカウントだけ
  */
@@ -3649,7 +3649,7 @@ async function resolveEffort(sessionId, asked, backend, model, cwd, endpoint = n
 /**
  * モデルの検証。互換の接続先を選んでいる会話（endpointId）は、接続先の一覧＋自由入力なので形だけを見る
  * （`/` や `:` を含む ID も通す。黙って既定に戻さない）。'' は接続先のメインのモデル
- * passive: 手元の一覧だけで判定する（取り直しの確かめをしない。一覧の CLI を起こさない・待たない。使用量の判定用。ADR 0329）
+ * passive: 手元の一覧だけで判定する（取り直しの確かめをしない。一覧の CLI を起こさない・待たない。使用量の判定用）
  */
 async function validModel(backend, model, cwd, endpointId = '', { passive = false } = {}) {
   if (endpointId) return model === '' || isModelId(model);
@@ -3661,7 +3661,7 @@ async function validModel(backend, model, cwd, endpointId = '', { passive = fals
   // 一覧の置き場が古い間に「一覧に無い」と誤って断らないよう、取り直して確かめる（{ refresh } を読まない backend はそのまま再判定）
   if (Object.hasOwn(await backend.models(cwd, { refresh: true }), model)) return true;
   // 一覧をまだ持てない backend が、形の良い id を CLI の判断へ委ねる余地（antigravity。一覧が無い間に保存済みの
-  // 明示モデルを「一覧に無い」で断らない。docs/adr/0304・0308）。一覧が取れている backend はここまでの結果どおり断る
+  // 明示モデルを「一覧に無い」で断らない。・0308）。一覧が取れている backend はここまでの結果どおり断る
   return backend.validModel ? backend.validModel(model, cwd) : false;
 }
 async function canonicalModel(backend, name, cwd, endpointId = '') {
@@ -3694,7 +3694,7 @@ async function resolveModel(sessionId, given, backend, cwd, endpointId = '') {
 /**
  * 送信の経路のモデル決め。渡された値 → 会話の保存値 → そのエージェントの設定の既定（resolveModel と同じ順）。
  * 一覧では裁かない。形だけ確かめてそのまま CLI/API へ渡す（使えなければ CLI/API が断り、その理由が会話に出る。
- * 予約の送信と同じ。ADR 0309）。エージェントを替えるとき（switchBackend）は保存値を消すので、別エージェントの名前は残らない
+ * 予約の送信と同じ）。エージェントを替えるとき（switchBackend）は保存値を消すので、別エージェントの名前は残らない
  */
 async function sendModel(sessionId, given, backend, endpointId = '') {
   const asked = typeof given === "string" ? given : null;
@@ -3743,7 +3743,7 @@ async function resolveMode(sessionId, given, backend) {
  * 戻りは { cwd, changedFrom }。changedFrom はそれまでの cwd と違うときだけ（履歴とイベントに使う）
  */
 async function resolveCwd(resume, given, backend) {
-  // 審査モードの会話の作業フォルダーは、置き場の中の空のフォルダー 1 つに固定する（ADR 0172）
+  // 審査モードの会話の作業フォルダーは、置き場の中の空のフォルダー 1 つに固定する
   if (isReviewMode()) return { cwd: reviewWorkDir(), changedFrom: null };
   const asked = typeof given === "string" && given.trim() ? given : null;
 
@@ -3836,13 +3836,13 @@ function giveUp() {
 
 // 接続ごとに、いま開いている会話（loadSession の watch）。宣言した接続には、流れの出来事（streamEvents）を
 // その会話の分だけ送る。画面は開いていない会話の流れを捨てていたが、全部の会話の文字の流れが全端末へ届き、
-// 中継を通るスマホでは通信と処理の重さになっていた（ADR 0024）。
+// 中継を通るスマホでは通信と処理の重さになっていた。
 // 完了（turnEnd）は一覧・通知に使うので全部送る。宣言していない接続（古い画面・テスト）には今までどおり全部送る
 // 見る会話は接続ごとに 2 枠: main（メインの画面の会話）と modal（作業のダイアログで開いている子の会話）。
-// どちらかの枠に当たる分を送る（ADR 0024 の改訂）。絞るのは main を宣言した接続だけ（wanted の先頭）。main を宣言していない接続は
+// どちらかの枠に当たる分を送る。絞るのは main を宣言した接続だけ（wanted の先頭）。main を宣言していない接続は
 // 今までどおり全部届くので、modal の枠だけを宣言しても絞りは変わらない（後から main を宣言した時点で modal の枠も効き始める）
 // 3 つ目の枠 thread: スレッドの画面が開いているスレッド（{ channelId, threadId }。会話の id ではない）。
-// そのスレッドに書いている途中の bot の会話の書きかけ（THREAD_STREAM_EVENTS）だけを、この枠の接続へ足して送る（ADR 0367。保存は今のまま）。
+// そのスレッドに書いている途中の bot の会話の書きかけ（THREAD_STREAM_EVENTS）だけを、この枠の接続へ足して送る（保存は今のまま）。
 // 枠を宣言していない接続への配信は変わらない（中継のスマホも、スレッドを開いた接続だけが増える）。
 const watching = new WeakMap();        // ws -> sessionId（main の枠）
 const watchingModal = new WeakMap();   // ws -> sessionId（modal の枠）
@@ -3867,7 +3867,7 @@ function wanted(ws, event) {
   const th = botHost?.threadOfSession?.(event.sessionId);
   return th?.threadId === slot.threadId && th.channelId === slot.channelId;
 }
-/** thread の枠を宣言した接続へ返す、書きかけの流し直し（そのスレッドで書いている途中の会話の分。伏せたあとの写しから。ADR 0367） */
+/** thread の枠を宣言した接続へ返す、書きかけの流し直し（そのスレッドで書いている途中の会話の分。伏せたあとの写しから） */
 function threadStreamFor(channelId, threadId) {
   const sessions = botHost?.sessionsOfThread?.(channelId, threadId) ?? [];
   return sessions.map((sessionId) => ({ sessionId, events: threadStreamSnapshot(runtime.turns.get(sessionId)?.stream?.events) })).filter((s) => s.events.length);
@@ -3875,7 +3875,7 @@ function threadStreamFor(channelId, threadId) {
 
 /** つながっている host 全部に送る（開いている会話を宣言した接続には、その会話の流れだけ）。1つでも届けば true。 */
 function sendTo(frame, waiting) {
-  // 秘密情報の値（エージェントがシェルで表示したものなど）は、画面・リモートへ出す前に伏せる（ADR 0217）
+  // 秘密情報の値（エージェントがシェルで表示したものなど）は、画面・リモートへ出す前に伏せる
   const text = secretMasker.json(JSON.stringify(frame));
   const event = frame.kind === P.EVENT ? frame.event : null;
   let sent = false;
@@ -3916,14 +3916,14 @@ function sendTo(frame, waiting) {
   }
   return sent || (!waiting && scoped.length > 0);
 }
-// 入力欄の `!`（シェルの行。ADR 0054）。走っている子のプロセスはサーバーの終わりに止める。保持役があれば保持役の子に載せ、引き継ぎで渡す（無停止の更新 段階 3）
+// 入力欄の `!`（シェルの行）。走っている子のプロセスはサーバーの終わりに止める。保持役があれば保持役の子に載せ、引き継ぎで渡す（無停止の更新 段階 3）
 const shellHolder = createShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
 const shellRuns = createShellRuns({ store, emit: event => emitGlobal(event), holder: shellHolder,
-  // 秘密情報と変数（ADR 0217）。エージェントのシェルと同じく、その行の場所に渡すものを足す
+  // 秘密情報と変数。エージェントのシェルと同じく、その行の場所に渡すものを足す
   envFor: async run => (await secrets.envFor(run.cwd)).vars });
-// git の動き（ADR 0085・0354）。状態・変更の一覧と差分・履歴・残った隠し ref の片付け。git が無い・git 管理外は null
+// git の動き。状態・変更の一覧と差分・履歴・残った隠し ref の片付け。git が無い・git 管理外は null
 const gitActivity = createGitActivity();
-// 会話が作った PR を会話に覚える（親の会話の git パネルが、委譲した子の PR も 1 つの一覧に出すため。ADR 0206）。
+// 会話が作った PR を会話に覚える（親の会話の git パネルが、委譲した子の PR も 1 つの一覧に出すため）。
 // 作った瞬間（gh pr create の結果が届いたとき）とターンの終わりに呼ぶ。同じ PR は 1 件のまま、変わらなければ書かない。書き込みは順に
 let prWrites = Promise.resolve();
 function recordPrs(sessionId, events) {
@@ -3937,7 +3937,7 @@ function recordPrs(sessionId, events) {
 }
 // 会話の PR の状態を gh で読む（60 秒覚える。読み取りだけ）
 const prReader = createPrReader();
-// worktree（ADR 0089）。台帳・作成・片付けと、ぶつかり・委譲の判定。使っているもの（走っているターン・シェル・委譲の子）を見てから消す
+// worktree。台帳・作成・片付けと、ぶつかり・委譲の判定。使っているもの（走っているターン・シェル・委譲の子）を見てから消す
 const worktreeHost = createWorktreeHost({
   dataDir: store.dataDir, store,
   turns: () => runtime.turns, shellCwds: () => [...shellRuns.cwds(), ...shellBridge.cwds()],
@@ -3980,13 +3980,13 @@ async function settleWorktreeAt(cwd) {
   if (entry && entry.state === 'ready') await worktreeHost.worktrees.settle(entry.id).catch(() => {});
 }
 const publicWorktree = entry => ({ id: entry.id, branch: entry.branch, path: entry.path, origin: entry.origin, baseBranch: entry.baseBranch ?? null });
-// AGENT_HOST_AGENT_BROWSER_PRESTART=off で agent-browser のデーモンを先に起こさない（ADR 0285）。偽の中継を使うテストのサーバーが、
+// AGENT_HOST_AGENT_BROWSER_PRESTART=off で agent-browser のデーモンを先に起こさない。偽の中継を使うテストのサーバーが、
 // PATH の上の本物の agent-browser を起こして残さないため（tests/lib/server.mjs）。戻し道も兼ねる
 const BROWSER_PRESTART = process.env.AGENT_HOST_AGENT_BROWSER_PRESTART !== 'off';
 onExit(() => botHost?.stop());
 onExit(() => removeControlFile({ dataDir: store.dataDir }));
 onExit(() => mainLink?.dispose());
-// 端末の Ctrl-C・kill でも、更新と同じ道で終わる（保持役の子は止めない。DB を書き切ってロックを放す。ADR 0270 決定 4）
+// 端末の Ctrl-C・kill でも、更新と同じ道で終わる（保持役の子は止めない。DB を書き切ってロックを放す）
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { void shutdownServer(); });
 const completionNotices = createCompletionNotices({
   // 裏の作業は委譲の完了と同じく awaitedBackground で見る。開きっぱなしの端末（開発サーバーなど）で通知が出なくならないように
@@ -4019,7 +4019,7 @@ const completionNotices = createCompletionNotices({
       if (meta?.delegation) return;
       botHost?.onSessionDone(sessionId, outcome);
       // スレッド・DM の完了は投稿の行き先を付けた上の経路で送る。
-      // 隠れた会話（夜の整理・心拍）は失敗も送らない（endTurn が finished を呼ばないのでここへは来ないが、念のため。ADR 0127）
+      // 隠れた会話（夜の整理・心拍）は失敗も送らない（endTurn が finished を呼ばないのでここへは来ないが、念のため）
       if (HIDDEN_BOT_KINDS.has(meta?.bot?.kind)) return;
       if (meta?.bot && outcome !== 'error') return;
       pushNotifier.finished({ sessionId, outcome, completedAt, startedAt, title: await conversationTitleOf(sessionId) });
@@ -4038,7 +4038,7 @@ async function savePref(key, value, backendId, { quiet = false } = {}) {
   void pageRequests?.env({ lang: locale.lang });
   // デスクトップ版の main（ダイアログ・通知・更新のエラー文）にも知らせる（desktop/main.cjs）
   mainPort.postMessage({ type: "locale", locale: locale.lang });
-  // quiet は起動時の移行など、利用者の操作でない保存（画面へ流さない。ADR 0268）
+  // quiet は起動時の移行など、利用者の操作でない保存（画面へ流さない）
   if (!quiet) emitGlobal({ type: "prefs", sessionId: null, prefs, locale });
   return prefs;
 }
@@ -4047,14 +4047,14 @@ async function savePref(key, value, backendId, { quiet = false } = {}) {
 const liveReads = new Set();
 let streamSequence = 0;
 function emitGlobal(event) {
-  // 秘密情報の値は、流れの切れ端にまたがっても伏せる（core/secret-mask.mjs の createStreamMasker。ADR 0217）。
+  // 秘密情報の値は、流れの切れ端にまたがっても伏せる（core/secret-mask.mjs の createStreamMasker）。
   // ここで伏せれば、読み上げ・走っているターンの写し・届け直しの置き場・画面のどれにも値が残らない
   for (const ev of secretStream.process(event)) emitOne(ev);
 }
 function emitOne(event) {
   voiceHost.onEvent(event);   // 通話が見ている会話の読み上げ（core/voice/host.mjs）
   if (event.type === 'routinesChanged') void postResident();
-  // 通知の一覧: 人以外の投稿の @あなた・チャンネルの既読・アーカイブ（ADR 0149）
+  // 通知の一覧: 人以外の投稿の @あなた・チャンネルの既読・アーカイブ
   if (event.type === 'channelPost' || event.type === 'channelRead' || event.type === 'channelsChanged') void inboxSources.observe(event);
   if (streamEvents.has(event.type)) event = { ...event, streamSeq: ++streamSequence };
   const live = runtime.turns.get(event.sessionId);
@@ -4118,7 +4118,7 @@ async function recordChromeWindowClose(sessionId, payload) {
   const record = await history.recordPresent(sessionId, payload);
   emitGlobal({ type: 'present', sessionId, ...record });
 }
-/** 会話の Chrome のウィンドウのダウンロードが決着したときの会話の行（present kind: 'chromeDownload'。ADR 0328）。進行中は出さない */
+/** 会話の Chrome のウィンドウのダウンロードが決着したときの会話の行（present kind: 'chromeDownload'）。進行中は出さない */
 async function recordChromeDownload(sessionId, download) {
   const record = await history.recordPresent(sessionId, { kind: 'chromeDownload', chromeDownload: { name: download.name, state: download.state, size: download.total || download.received, path: download.path } });
   emitGlobal({ type: 'present', sessionId, ...record });
@@ -4291,7 +4291,7 @@ function makeEmit(turn) {
     if (event?.type === 'tool.result' && event.id) turn.openTools?.delete(event.id);
     if (event?.type) {
       agentTasks?.observe(turn.info.sessionId, event); sessionCommands?.observe(turn.info.sessionId, event);
-      // 委譲の子が仕事を始めた印（ADR 0302）。再生でも立てる（起きた仕事の記録の再生は、起きたことの証拠）
+      // 委譲の子が仕事を始めた印。再生でも立てる（起きた仕事の記録の再生は、起きたことの証拠）
       const execution = taskExecutions.get(turn.info.sessionId);
       if (execution && !execution.touched
         && (REROUTE_TOUCHED_EVENTS.has(event.type) || (event.type === 'activity' && REROUTE_TOUCHED_ACTIVITY.has(event.state)))) execution.touched = true;
@@ -4301,7 +4301,7 @@ function makeEmit(turn) {
     if (gitFound?.length && !replay) recordPrs(turn.info.sessionId, gitFound);
     // Internal activity and command observations do not add conversation UI events.
     if (event?.type === 'task.activity' || event?.type === 'task.command') return;
-    // 新しい会話の最初のリクエストの文脈（固定の部分）。委譲の子の分だけ覚え、画面へは流さない（ADR 0166）
+    // 新しい会話の最初のリクエストの文脈（固定の部分）。委譲の子の分だけ覚え、画面へは流さない
     if (event?.type === 'contextBase') { if (!replay) rememberContextBase(turn, event.tokens); return; }
     if (event?.type === 'usage') turn.usage = { ...turn.usage, ...event };
     // bot の投稿と途中送信の状態も記録の再生から戻す。確定済みの配達印は冪等に直し、画面への二重通知は出さない
@@ -4433,12 +4433,12 @@ function makeEmit(turn) {
       }
       // ログインの期限切れ（401。バックエンドの kind: 'auth'）。互換の接続先の会話は接続先のキーの問題なので、ふつうの失敗のまま。
       // CLI のログイン（mode: cli）か、登録したアカウントのログイン（Claude は mode: connectorsLogin、ほかは mode: account）かを添える。CLI のときは期限切れを覚える
-      // （claude auth status は期限が切れてもログイン済みを返すので、設定の行の ⚠ はこれで出す。ADR 0212）
+      // （claude auth status は期限が切れてもログイン済みを返すので、設定の行の ⚠ はこれで出す）
       if (event.outcome === 'error' && event.kind === 'auth' && !turn.info.endpoint) {
         const accountId = limitAccount(turn.backend, turn.info.account) || '';
         const name = turn.authAccount?.id === accountId ? turn.authAccount.name : null;
         const connErr = event.connectorsError ?? turn.connectorsError ?? null;
-        // 登録した Claude のアカウントは、コネクターのオン・オフに関係なく専用フォルダのログインで走る（ADR 0353）
+        // 登録した Claude のアカウントは、コネクターのオン・オフに関係なく専用フォルダのログインで走る
         const viaConnectors = Boolean(connErr || (accountId && accountKind(turn.backend) === 'token'));
         if (viaConnectors) {
           const ce = connErr ?? { kind: 'ownDirLogin', scope: null, code: 'connectors-ownDirLogin', accountId, accountName: name ?? '', reauth: true };
@@ -4460,7 +4460,7 @@ function makeEmit(turn) {
       // CLI のログインで走ったターンが通った = ログインは生きている（期限切れの印を消す）
       if (event.outcome === 'ok' && !replay && !turn.info.endpoint && !limitAccount(turn.backend, turn.info.account)) authExpired.delete(turn.backend.id);
       // 登録したアカウント（専用フォルダ）で通った = そのアカウントのログインは生きている。前に付けた期限切れの印を外す
-      // （外さないと、使用量の読み取りが控えに回っている間、ログインし直しの印が残り続けた。ADR 0351 の M7）
+      // （外さないと、使用量の読み取りが控えに回っている間、ログインし直しの印が残り続けた）
       if (event.outcome === 'ok' && !replay && !turn.info.endpoint && accountKind(turn.backend) === 'token') {
         const accountId = limitAccount(turn.backend, turn.info.account);
         if (accountId) void clearConnectorsLoginExpired(accountId);
@@ -4476,15 +4476,15 @@ function makeEmit(turn) {
           error: String(event.backendFailure.error ?? '').slice(0, 1000) };
       const execution = taskExecutions.get(turn.info.sessionId);
       if (execution) { execution.outcome = event.outcome; execution.error = event.error ?? null; execution.limit = event.outcome === 'limited' ? turn.limit : null;
-        // CLI/API がモデルを断った（backend が kind: 'model' で知らせる）。pristine（ツール・返答がまだ出ていない）なら任せ直せる（ADR 0311）
+        // CLI/API がモデルを断った（backend が kind: 'model' で知らせる）。pristine（ツール・返答がまだ出ていない）なら任せ直せる
         execution.modelRejected = event.outcome === 'error' && event.kind === 'model' ? { pristine: event.pristine === true } : null;
         // ログイン切れ（Issue #232）。自動で選んだ委譲先なら、上限のときと同じく別の委譲先に切り替えて同じ会話で続ける（agentTasks の run）
         execution.authFailed = event.outcome === 'error' && event.auth ? { backend: turn.backend.id, model: turn.info.model ?? null,
           account: limitAccount(turn.backend, turn.info.account) || null, name: event.auth.name ?? null } : null; }
-      // 上限で止まった枠は、委譲の振り分けでしばらく飛ばす。同じ枠のターンが通ったら戻す（ADR 0229）
+      // 上限で止まった枠は、委譲の振り分けでしばらく飛ばす。同じ枠のターンが通ったら戻す
       // 解除の見込みを過ぎてすぐ同じ枠がまた止まったら、保留を延ばす（core/slot-limits.mjs。Issue #111）。
       // 解除時刻がもう過ぎている（取得元が古い）上限は覚えない。アカウント全体の枠（scope: 'account'。Claude の 5 時間・週）は、モデルを問わず 1 つに記録する
-      // 互換の接続先の会話（429 など）は、接続先の枠（endpoint:<id>）として記録する（自動の選択がその候補を飛ばす。ADR 0361）
+      // 互換の接続先の会話（429 など）は、接続先の枠（endpoint:<id>）として記録する（自動の選択がその候補を飛ばす）
       if (!replay) {
         const slot = turn.info.endpoint ? endpointSlot(turn.info.endpoint) : limitAccount(turn.backend, turn.info.account);
         // 接続先の枠のモデルは、実際に送ったモデル（空なら接続先のメインのモデル。段の候補 backend@ep-…:model と合わせる）
@@ -4502,7 +4502,7 @@ function makeEmit(turn) {
       if (event.outcome === 'error' && event.kind === 'auth' && !ctx?.acceptedSent
         && ctx?.hooks.claimFailureNotice?.() === false) return;
     }
-    // エージェントが上限・一時的な失敗のあと再試行を待っている（OpenCode の session.status の retry。ADR 0229）。
+    // エージェントが上限・一時的な失敗のあと再試行を待っている（OpenCode の session.status の retry）。
     // 委譲の子なら台帳が依頼元へ知らせ、ply_task_wait を待たずに返す（agentTasks の retrying）。
     // 待ちの回（retryEpisode）は、再試行の間の busy では切らず、返答・思考・ツールが出たら終える（同じ待ちで何度も知らせない）
     if (event?.type === 'activity') {
@@ -4624,7 +4624,7 @@ function makeEmit(turn) {
  * 送信と一緒に渡された添付を会話に載せる。
  * 人間の添付も AI の提示と同じ present で並ぶ（設計メモ §7）。記録は emit（makeEmit）が present を見て行う。
  * - 置き場（uploads/）のファイル（attachFile が置いた、この端末から送ったもの）: 中身も載せる。origin は device
- * - それ以外（ホストのファイルをパスのまま渡したもの。origin は host）: 読み取りの検査は /local-file と同じ（ADR 0050。UNC・データ置き場は
+ * - それ以外（ホストのファイルをパスのまま渡したもの。origin は host）: 読み取りの検査は /local-file と同じ（UNC・データ置き場は
  *   拒否）。クライアントの言うことを鵜呑みにしてファイルを読まないため、中身は載せず、パス・出どころ・大きさだけを載せる。
  *   送信後の発言が、本文の印（[添付] パス）の位置にそのパスを札として出せる。エージェントは自分の道具でパスから読む
  */
@@ -4678,8 +4678,8 @@ function inUploadDir(file) {
 }
 
 /**
- * チャンネルの投稿に付ける添付の実物を確かめる（channels.post の attachments。ADR 0116）。会話の添付（presentAttachments）と同じ規則で、
- * 置き場（attachFile が置いた、この端末から送ったもの）の中のファイルと、読んでよいホストのファイル（ADR 0050。UNC・データ置き場は断る）だけ。
+ * チャンネルの投稿に付ける添付の実物を確かめる（channels.post の attachments）。会話の添付（presentAttachments）と同じ規則で、
+ * 置き場（attachFile が置いた、この端末から送ったもの）の中のファイルと、読んでよいホストのファイル（UNC・データ置き場は断る）だけ。
  * 中身は載せない（記録はパス・名前・種類・大きさだけ。画像は /local-file で見せる）。返りの rejected は読めなかったものの名前
  */
 async function describeAttachments(list) {
@@ -4741,11 +4741,11 @@ async function subagentState(t, sessionId, agentId) {
  * いま動いているものを集める。
  * 会話が終わってもサブエージェントが残ることがあるので、数だけでも常に見えるようにする。
  */
-// ---- 設定を書く・会話を分ける・状態のグループを作る。画面の WS コマンドと操作の一覧（core/ops/）が同じ関数を通る（ADR 0007・0081）
+// ---- 設定を書く・会話を分ける・状態のグループを作る。画面の WS コマンドと操作の一覧（core/ops/）が同じ関数を通る
 
 /**
  * 設定が変わったことを全画面へ。どの口から変えても開いている画面が更新される。prefs・autoCompactionSettings・delegationRoutingChanged など
- * 既存の配信に加えて、配信の無かった設定（context の既定）のために全設定で出す。by・via・bySession は変えた主体（ADR 0082）。
+ * 既存の配信に加えて、配信の無かった設定（context の既定）のために全設定で出す。by・via・bySession は変えた主体。
  */
 function settingsChanged(keys, actor = { by: 'human' }) {
   const who = changeBy(actor);
@@ -4777,7 +4777,7 @@ async function applyAutoCompaction(settings) {
 }
 
 /**
- * 試験的な機能「会話の区切りで、記録から組み立て直す」（ADR 0287）の入切。次の区切りから効く。
+ * 試験的な機能「会話の区切りで、記録から組み立て直す」の入切。次の区切りから効く。
  * 入れたときは、置いてある放置の圧縮の予約は全部取り消す（同じ区切りで 2 回は区切らない）。切れば今の経路へそのまま戻る
  */
 async function applyContextRebuild(enabled) {
@@ -4828,11 +4828,11 @@ async function applyRoutingSettings(patch) {
   return settings;
 }
 
-/** 登録を消したアカウントの候補を段から外す（ADR 0264）。外した候補の強さの上書きは applyRoutingSettings が一緒に外す */
+/** 登録を消したアカウントの候補を段から外す。外した候補の強さの上書きは applyRoutingSettings が一緒に外す */
 async function dropAccountCandidates(id) {
   return dropScopedCandidates(id, 'account');
 }
-/** 消した互換の接続先の候補を段から外す（ADR 0361。アカウントと同じ扱い） */
+/** 消した互換の接続先の候補を段から外す（アカウントと同じ扱い） */
 async function dropEndpointCandidates(id) {
   return dropScopedCandidates(id, 'endpoint');
 }
@@ -4850,7 +4850,7 @@ async function dropScopedCandidates(id, field) {
 
 /** Pleiad の指示の項目を保存する。前の版の委譲の指示のスイッチ（addedContext）は plyInstructions に写したので消す（残すと古い版に戻したときだけ効く） */
 async function applyPlyInstructions(next) {
-  // agentsMigrated は、前の版の「Claude・Codex だけ」を今の全部へ広げる移行を済ませた印（ADR 0268）
+  // agentsMigrated は、前の版の「Claude・Codex だけ」を今の全部へ広げる移行を済ませた印
   await savePref('plyInstructions', { items: next, agentsMigrated: true });
   await savePref('addedContext', null);
   plyInstructionsCache = next;
@@ -4858,14 +4858,14 @@ async function applyPlyInstructions(next) {
 }
 
 /**
- * 一度だけ、前の版の「Claude・Codex だけ」（当時の全部）を今の全部へ広げる（2026-10-24、ADR 0268）。
+ * 一度だけ、前の版の「Claude・Codex だけ」（当時の全部）を今の全部へ広げる（2026-10-24）。
  * 印が無いときだけ。以後に 2 つだけ選び直した分は広げない
  */
 async function migratePlyInstructionAgents() {
   const prefs = await store.getPrefs();
   if (prefs.plyInstructions?.agentsMigrated) return;
   const widened = widenLegacyAgents(plyInstructionsCache);
-  // 起動時の移行なので画面へ流さない（利用者の操作ではない。ADR 0268）
+  // 起動時の移行なので画面へ流さない（利用者の操作ではない）
   await savePref('plyInstructions', { items: widened, agentsMigrated: true }, undefined, { quiet: true });
   plyInstructionsCache = widened;
 }
@@ -4924,7 +4924,7 @@ async function forkWritableConversation({ sessionId, upToMessageId, beforeMessag
 }
 
 /**
- * 同じ会話の中で、ある発言（beforeMessageId。自分の発言）の手前まで巻き戻す（sendMessage の rewind。ADR 0102）。
+ * 同じ会話の中で、ある発言（beforeMessageId。自分の発言）の手前まで巻き戻す（sendMessage の rewind）。
  * 会話の id は変わらない。分岐（forkConversation）と同じ排他（forking）で、実行中のターン・分岐・別の送り直しと重ならない。
  * 実行中のターンがあるときは stopRunning: true のときだけ止める（止まり終えてから巻き戻す）。
  * 巻き戻しは、バックエンドの履歴の切り方（conversations.mjs の rewind）のほかに、切り口より後のものを整える:
@@ -4940,7 +4940,7 @@ async function rewindWritableConversation({ sessionId, beforeMessageId, stopRunn
   if (forking.has(sessionId) || switching.has(sessionId) && !running) throw new Error(t('session.preparingRewind'));
   forking.add(sessionId);
   try {
-    settleOutlivingWaits(sessionId);   // ターンが走っていなくても残っている待ち（ADR 0168）
+    settleOutlivingWaits(sessionId);   // ターンが走っていなくても残っている待ち
     compactionScheduler.cancel(sessionId);
     await settingsWrites.get(sessionId);
     const backend = refuseRetired(await pickBackend(sessionId));
@@ -5007,7 +5007,7 @@ async function stopTurnForRewind(sessionId, turn) {
   }
 }
 
-// ---- 作業中の設定の変更（docs/design-system.md「作業中の設定の変更」・ADR 0341） ------------------
+// ---- 作業中の設定の変更（docs/design-system.md「作業中の設定の変更」） ------------------
 // 作業中に面で選んだ値は予約（nextSettings）に入り、入力欄の上の帯「以下の設定に変更予定」に並ぶ。
 // ［今すぐ変える］か、作業中に送ったとき（message-queue の applyReserved）に、今のターンへ効かせる。
 // 全部がその場で効くなら止めずに切り替える。1 つでも効かないものがあれば、今のターンを止め、次のターンの prepareTurn が予約を適用する。
@@ -5218,12 +5218,12 @@ const opsApp = {
   },
 };
 
-/** 変更の主体 → 記録の by・via・bySession（ADR 0082）。人間は by: 'human'（これまでの記録と同じ）、操作の一覧の agent は by: 'agent' と、どの口から・どの会話の AI か */
+/** 変更の主体 → 記録の by・via・bySession。人間は by: 'human'（これまでの記録と同じ）、操作の一覧の agent は by: 'agent' と、どの口から・どの会話の AI か */
 const changeBy = (actor) => actor?.by === 'agent'
   ? { by: 'agent', ...(actor.via ? { via: actor.via } : {}), ...(actor.sessionId ? { bySession: actor.sessionId } : {}) }
   : { by: 'human' };
 
-/** 題の変更。setTitle コマンドと sessions.setTitle が同じ経路を通る（人間も AI も同じ store・同じイベント。ADR 0007）。reason は reasonOf / clientReason の形 */
+/** 題の変更。setTitle コマンドと sessions.setTitle が同じ経路を通る（人間も AI も同じ store・同じイベント）。reason は reasonOf / clientReason の形 */
 async function changeTitle(backend, sessionId, title, { actor, reason } = {}) {
   const who = changeBy(actor);
   if (backend.capabilities?.title && backend.setTitle) await backend.setTitle(sessionId, title);
@@ -5332,7 +5332,7 @@ async function initializeSession(args, creation, workspaceId) {
   const model = args?.model ?? (inherit ? source.nextSettings?.model ?? source.model ?? "" : chosen?.model);
   const mode = args?.mode ?? (inherit ? source.nextSettings?.mode ?? (backend.id === sourceBackend.id ? source.mode : undefined) : chosen?.mode);
   const status = typeof args?.status === "string" ? args.status.trim() || null : null;
-  // draft: 入力欄に入れておく文（「見直しを頼む」。ADR 0056）。作るのと同時に下書きとして保存し、送らない
+  // draft: 入力欄に入れておく文（「見直しを頼む」）。作るのと同時に下書きとして保存し、送らない
   const draft = args?.draft;
   if (draft !== undefined && (typeof draft !== "string" || draft.length > 2_000_000)) throw new Error(t('session.draftTooLarge'));
   const now = Date.now();
@@ -5365,7 +5365,7 @@ async function initializeSession(args, creation, workspaceId) {
     if (!endpoint && chosenAccount) {
       try { scopedBackend = await backendForAccount(backend, await accountResolve(backend, chosenAccount)); }
       catch (error) {
-        // そのアカウントの claude.ai のコネクターがオンで、止める条件に当たっている（ADR 0340 段 3）。会話は作り、送ったときに
+        // そのアカウントの claude.ai のコネクターがオンで、止める条件に当たっている。会話は作り、送ったときに
         // 止めた理由と直す入口を出す。モデルの一覧はログイン中のアカウントへ落として引かない（モデル・強さは形だけ見て持ち越す）
         if (!error?.connectorsError) throw error;
         connectorsBlocked = true;
@@ -5434,9 +5434,9 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       if (!manual.model && model === undefined) model = scoped?.model ?? global.model ?? '';
       if (!manual.effort && args.effort === undefined) args = { ...args, effort: scoped?.effort ?? global.effort ?? '' };
       if (!manual.mode && mode === undefined) mode = scoped?.mode ?? global.mode;
-      // bot の会話のアカウントは bot の定義（bots.setAccount。ADR 0224）。スレッドで作業場所を変えても Chats の既定に替えない
+      // bot の会話のアカウントは bot の定義（bots.setAccount）。スレッドで作業場所を変えても Chats の既定に替えない
       if (!manual.account && account === undefined && !current.bot) account = scoped?.account ?? await defaultAccount(bid);
-      // bot の会話の接続先も bot の定義（bots.setAccount。ADR 0359）。アカウントと同じく、作業場所を変えても既定に替えない
+      // bot の会話の接続先も bot の定義（bots.setAccount）。アカウントと同じく、作業場所を変えても既定に替えない
       if (!manual.endpoint && endpoint === undefined && !current.bot) endpoint = scoped?.endpoint ?? await compatEndpoints.defaultFor(bid);
       pendingWorktree = Boolean(!manual.worktree && remembered?.worktree && !worktreeHost.worktrees.lookup(requestedCwd));
     }
@@ -5461,7 +5461,7 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       : endpoint ?? (target.id === previousSelection ? previousEndpoint : target.id === source.id ? currentEndpoint : await compatEndpoints.defaultFor(target.id));
     if (!cancel && endpoint && !(await compatEndpoints.has(endpoint, target.id))) throw new Error(t('settings.endpointNotRegistered'));
     const previousBackend = current.nextSettings?.backend ?? source.id;
-    // アカウント（'' = ログイン中のアカウント。ADR 0222）。モデルと同じく次のターンから効く。
+    // アカウント（'' = ログイン中のアカウント）。モデルと同じく次のターンから効く。
     // エージェントを替えたとき、今のアカウントが替えた先のものでなければ、替えた先のログイン中のアカウントにする
     if (account !== undefined && typeof account !== 'string') throw new Error(t('settings.accountInvalid'));
     const carried = current.nextSettings?.account ?? current.claudeAccount ?? '';
@@ -5516,7 +5516,7 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       if (explicit.worktreePending === false) manual.worktree = true;
       if (Object.keys(manual).length) await store.setSessionData(sessionId, 'selectedSettings', manual);
     }
-    // 取り消した・別の場所に替えた予約が worktree なら、使っていなければ片付ける（ADR 0089）
+    // 取り消した・別の場所に替えた予約が worktree なら、使っていなければ片付ける
     if (current.nextSettings?.cwd && current.nextSettings.cwd !== next?.cwd) settleWorktreeAt(current.nextSettings.cwd).catch(() => {});
     // keepPrefs: 依頼元の AI が子の設定を替えるとき（applyTaskSettings）。人の既定には覚えない
     if (!cancel && !args.keepPrefs) {
@@ -5525,7 +5525,7 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       if (args.rememberEffort && !selectedEndpoint) await savePref("effort", selectedEffort, target.id);
       if (args.rememberModel && !selectedEndpoint) await savePref("model", selectedModel, target.id);
       if (args.rememberMode && selectedMode !== undefined) await savePref("mode", selectedMode, target.id);
-      // 接続先（アカウントも）の既定は設定のカードの［既定にする］だけで決まる。入力欄で選んだ接続先は覚えない（ADR 0359）
+      // 接続先（アカウントも）の既定は設定のカードの［既定にする］だけで決まる。入力欄で選んだ接続先は覚えない
     }
     emitGlobal({ type: "nextSettings", sessionId, nextSettings: next, worktreePending: Boolean(current.unsent && pendingWorktree) });
     return next;
@@ -5557,15 +5557,15 @@ async function deleteUnsentSessionOf(args) {
 }
 
 /**
- * 会話を消せないなら、理由（code: CANNOT_DELETE）を投げる（sessions.delete の承認カードの前と、消す直前。ADR 0147）。
- * 断るのは、走っている・準備中（切り替え・分岐）・承認や質問を待っている（ターンの終わった後も残る待ち outlivesTurn は断らず、消す時に片付ける。ADR 0168）・裏の作業（Codex のバックグラウンド端末・シェルの行）がある・
+ * 会話を消せないなら、理由（code: CANNOT_DELETE）を投げる（sessions.delete の承認カードの前と、消す直前）。
+ * 断るのは、走っている・準備中（切り替え・分岐）・承認や質問を待っている（ターンの終わった後も残る待ち outlivesTurn は断らず、消す時に片付ける）・裏の作業（Codex のバックグラウンド端末・シェルの行）がある・
  * 委譲の子として終わっていない・委譲した子が終わっていない（完了の通知がまだ届いていないものを含む）・送信待ちや送信予定がある会話と、bot の会話
  */
 const deleteRefusal = (message) => Object.assign(new Error(message), { code: 'CANNOT_DELETE' });
 async function refuseDelete(sessionId, { bot = false, discardQueued = false } = {}) {
   if (!sessionId) throw new Error(t('session.required'));
   const meta = await store.get(sessionId);
-  // bot の会話は Channels のスレッド・DM・ルーティンが持つ（一覧にも出ない）。隠れた会話は host.deleteHidden が片付ける（ADR 0127）
+  // bot の会話は Channels のスレッド・DM・ルーティンが持つ（一覧にも出ない）。隠れた会話は host.deleteHidden が片付ける
   if (meta.bot && !bot) throw deleteRefusal(t('session.deleteBot'));
   if (sessionBusy(sessionId) || [...runtime.waiting.values()].some(w => w.payload?.sessionId === sessionId && !(w.outlivesTurn && w.origin === sessionId && !blocksTurn(w)))
       || runtime.background.get(sessionId)?.tasks?.length || shellRuns.runningIn(sessionId) || shellBridge.running(sessionId)
@@ -5576,7 +5576,7 @@ async function refuseDelete(sessionId, { bot = false, discardQueued = false } = 
 }
 
 /**
- * 会話を消す（sessions.delete。WS の deleteSession の中身。送った会話も。ADR 0147）。消すのは Pleiad の記録だけで、
+ * 会話を消す（sessions.delete。WS の deleteSession の中身。送った会話も）。消すのは Pleiad の記録だけで、
  * ネイティブの会話（Claude の transcript・Codex の rollout・Antigravity の控え）は消さない（バックエンドの deleteSession は呼ばない）。
  * 一緒に消す: sidecar（DB の sessions・session_fields・context_entry_refs）・会話の記録（索引・本文・引き継ぎの写し）・提示の記録（presents）・
  * 撮影（computer use）・内蔵ブラウザーの設定・自動圧縮と上限の再開の予約・設定の変更の承認の結果・まだ知らせていない完了。
@@ -5592,7 +5592,7 @@ async function deleteSessionOf(sessionId, options) {
   switching.add(sessionId);
   let deleted = false;
   try {
-    settleOutlivingWaits(sessionId);   // ターンの終わった後も残る待ち（ADR 0168）。普通の待ちは上の sessionBusy で無い
+    settleOutlivingWaits(sessionId);   // ターンの終わった後も残る待ち。普通の待ちは上の sessionBusy で無い
     compactionScheduler.cancel(sessionId);
     queuedCompactions.delete(sessionId);
     shellRuns.stopSession(sessionId);
@@ -5641,7 +5641,7 @@ async function compactionBackend(sessionId) {
 
 /** 会話の圧縮を頼む（sessions.compact。WS の compactConversation の中身） */
 /**
- * 前の起動で走っていた圧縮のターン（印が残っている会話）を、もう一度頼む（ADR 0270 段 4）。
+ * 前の起動で走っていた圧縮のターン（印が残っている会話）を、もう一度頼む。
  * 圧縮は冪等なので、付け直すより中断してやり直す方が安い。中断の記録（interrupted）は recoverInterruptedTurns が残している
  */
 async function redoInterruptedCompactions(resuming = new Set()) {
@@ -5786,14 +5786,14 @@ async function providerUsageOf(args, { force = false } = {}) {
 }
 
 /**
- * 会話へ発言を送る（送信待ちに積む）。画面の送信（WS の sendMessage）と、別の会話からの送信（sessions.send。ADR 0104）が同じ経路を通る。
- * 走っている会話では送信待ちのまま順番を待つ（途中送信できるエージェントは渡す）。rewind は画面だけ（同じ会話の中で発言の手前まで巻き戻す。ADR 0102）
+ * 会話へ発言を送る（送信待ちに積む）。画面の送信（WS の sendMessage）と、別の会話からの送信（sessions.send）が同じ経路を通る。
+ * 走っている会話では送信待ちのまま順番を待つ（途中送信できるエージェントは渡す）。rewind は画面だけ（同じ会話の中で発言の手前まで巻き戻す）
  */
 async function acceptMessage(sessionId, messageId, args, options) { return withWritableSession(sessionId, () => acceptWritableMessage(sessionId, messageId, args, options)); }
 async function acceptWritableMessage(sessionId, messageId, args, { rewind } = {}) {
   compactionScheduler.cancel(sessionId);
   if (rewind) {
-    // 巻き戻しと受け付けは 1 つの操作（ADR 0347）。受け付けられない送信（同じ id の別の中身・送信待ちが満杯）は、履歴を変える前に断る。
+    // 巻き戻しと受け付けは 1 つの操作。受け付けられない送信（同じ id の別の中身・送信待ちが満杯）は、履歴を変える前に断る。
     // 受け付け済みの再送（応答が届かず送り直した同じ messageId）は、巻き戻し直さない（もう巻き戻してある）
     if (await outbox.check(sessionId, messageId, args) === 'accepted') return outbox.accept(sessionId, messageId, args);
     const rewound = await rewindConversation({ sessionId, beforeMessageId: rewind.beforeMessageId, stopRunning: rewind.stopRunning === true });
@@ -5802,7 +5802,7 @@ async function acceptWritableMessage(sessionId, messageId, args, { rewind } = {}
   return acceptWritableSend(sessionId, messageId, args);
 }
 
-// 別の会話の AI が送った発言の印（sessions.send。ADR 0104）。本文のハッシュと送り手を会話に残し、履歴が「<送り手> があなたの代わりに送信」で描く
+// 別の会話の AI が送った発言の印（sessions.send）。本文のハッシュと送り手を会話に残し、履歴が「<送り手> があなたの代わりに送信」で描く
 // （完了通知の taskNotices と同じ見分け方）。古いものから捨てる
 const RELAYED_KEEP = 500;
 async function recordRelayed(sessionId, prompt, sentBy) {
@@ -5810,10 +5810,10 @@ async function recordRelayed(sessionId, prompt, sentBy) {
   const kept = ((await store.get(sessionId)).relayed ?? []).filter(r => r.hash !== hash);
   await store.setSessionData(sessionId, 'relayed', [...kept, { hash, sentBy: publicSender(sentBy) }].slice(-RELAYED_KEEP));
 }
-// 委譲の子の会話へ「実際に渡った」発言の台帳（sidecar deliveries。ADR 0317）。人が直接送った発言（by: human）と、依頼元の AI の追加の指示
+// 委譲の子の会話へ「実際に渡った」発言の台帳（sidecar deliveries）。人が直接送った発言（by: human）と、依頼元の AI の追加の指示
 // （by: ai。ply_task_send）を、渡った順に { id, by, hash, at, nativeId? } で残す。履歴（core/history.mjs の prepareMessages）が
 // 同じ本文の発言を台帳と突き合わせて「あなた」の名札を付ける（本文のハッシュだけで決めると、同じ文面の AI の指示まで「あなた」になる）。
-// 人からの指示（完了通知の「これまでの出来事」に中身と添付の数を載せる。ADR 0355）も、ここで初めて載った id だけを 1 回ずつ記録する
+// 人からの指示（完了通知の「これまでの出来事」に中身と添付の数を載せる）も、ここで初めて載った id だけを 1 回ずつ記録する
 // （受け付けた時ではなく渡った時。取り消した送信待ちは数えない。同じ messageId の送り直しは台帳に既にあるので数えない）。
 // 古いものから捨てる（DELIVERY_KEEP 件）。書けなかったときは送信そのものは止めず、ログに残す
 const DELIVERY_KEEP = 500;
@@ -5832,7 +5832,7 @@ function recordDelivery(sessionId, { id, by, text, attachments = 0, nativeId = n
       }
       ledger.push({ id, by, hash: sha256(text), at: Date.now(), ...(nativeId ? { nativeId } : {}) });
       await store.setSessionData(sessionId, 'deliveries', ledger.slice(-DELIVERY_KEEP));
-      // 人の指示は中身と添付の数も、依頼元へ届ける出来事に残す（ADR 0355。agent-tasks が伏せて 300 字に切る）
+      // 人の指示は中身と添付の数も、依頼元へ届ける出来事に残す（agent-tasks が伏せて 300 字に切る）
       if (by === 'human') await agentTasks.humanSent(sessionId, { text, attachments });
       return true;
     } catch (e) {
@@ -5847,7 +5847,7 @@ function recordDelivery(sessionId, { id, by, text, attachments = 0, nativeId = n
 }
 /**
  * 送信待ちの項目が人の送信なら台帳に載せる（渡った時に呼ぶ。項目は sidecar の outbox から引く＝付け直しの後でも分かる）。
- * Chrome を戻した続き（byHandoff。ADR 0355）も 'handoff' で、再開の文（byResume）も 'resume' で載せる。
+ * Chrome を戻した続き（byHandoff）も 'handoff' で、再開の文（byResume）も 'resume' で載せる。
  * 名札を「Chrome を戻した続き」「再開」にするためで、人の指示には数えない
  */
 async function recordHumanDelivery(sessionId, messageId, nativeId = null, item = null) {
@@ -5857,10 +5857,10 @@ async function recordHumanDelivery(sessionId, messageId, nativeId = null, item =
   if (!by) return false;
   return recordDelivery(sessionId, { id: messageId, by, text: found.args.prompt, attachments: found.args.attachments?.length ?? 0, nativeId });
 }
-/** 子の会話へ渡った発言の名札の印（画面の出来事 userMessage に付ける）。人の送信は「あなた」、Chrome を戻した続き・再開は別の名札（ADR 0355） */
+/** 子の会話へ渡った発言の名札の印（画面の出来事 userMessage に付ける）。人の送信は「あなた」、Chrome を戻した続き・再開は別の名札 */
 const senderMark = args => args?.byHuman ? { sentByHuman: true } : args?.byHandoff ? { sentByHandoff: true } : args?.byResume ? { sentByResume: true } : {};
 /**
- * 委譲の子の会話で送信待ちから始まるターンの、回の終わりの出来事に載せるきっかけ（ADR 0355）。
+ * 委譲の子の会話で送信待ちから始まるターンの、回の終わりの出来事に載せるきっかけ。
  * 人の送信（human）は数で出すので、ここでは種類だけ返す。依頼元の追加の指示（ply_task_send）は送信待ちを通らない
  */
 const wakeKind = args => args?.byHandoff ? 'handoff' : args?.byResume ? 'resume' : args?.byHuman ? 'human' : args?.sentBy ? 'relay' : null;
@@ -5875,7 +5875,7 @@ const publicSender = (sentBy) => {
 async function markReads(reads) {
   const changed = await store.markRead(reads);
   if (changed.length) emitGlobal({ type: "read", sessionId: null, reads: changed });
-  // 通知の一覧: 会話の既読が進んだ分の完了・失敗の通知も既読にする（ADR 0149）
+  // 通知の一覧: 会話の既読が進んだ分の完了・失敗の通知も既読にする
   try { for (const [id, readAt] of changed) inbox.markSession(id, readAt); } catch (e) { console.error('  通知の一覧: 既読にできなかった:', String(e?.message ?? e)); }
   // どこかで見た完了・失敗は、スマホに出ている通知を消す
   for (const [id] of changed) pushNotifier.viewed(id);
@@ -5965,7 +5965,7 @@ const opsAgents = {
   authStatus: async (id, probe = false) => {
     const backend = await pickBackend(null, id);
     const installed = installation(backend.id);
-    // Claude Agent SDK の取得の状態（Claude だけ。配布物は SDK を持たない。ADR 0208）。CLI の有無・ログインと別に出す
+    // Claude Agent SDK の取得の状態（Claude だけ。配布物は SDK を持たない）。CLI の有無・ログインと別に出す
     const sdk = backend.sdk ? { sdk: backend.sdk.status() } : {};
     if (!installed.installed) return { backend: backend.id, status: { supported: true, ...installed, ...sdk } };
     // 使っている CLI の在り処（ホームは ~）と版（設定の行の名前の下。版は説明にだけ出す）。持つバックエンドだけ（Claude）
@@ -5982,7 +5982,7 @@ const opsAgents = {
 };
 
 /**
- * 会話のモデルの変更。setModel コマンドと sessions.setModel が同じ経路を通る（ADR 0007・0094）。走っているターンにも即時に伝える（できるエージェントだけ）。
+ * 会話のモデルの変更。setModel コマンドと sessions.setModel が同じ経路を通る。走っているターンにも即時に伝える（できるエージェントだけ）。
  * 新しい会話の既定のモデル（prefs）として覚えるのは人間の変更だけ（AI が自分の会話で替えたモデルを、黙って全体の既定にしない）
  */
 async function changeModel(sessionId, model, { actor, reason, backend: given } = {}) {
@@ -6064,7 +6064,7 @@ const worktreeEntry = async (id) => {
   if (!entry) throw new OpError('WORKTREE_NOT_FOUND', t('worktree.notFound'));
   return entry;
 };
-// worktree（worktrees.*。ADR 0089）の本体。画面の WS コマンドも AI もここを通る
+// worktree（worktrees.*）の本体。画面の WS コマンドも AI もここを通る
 const opsWorktrees = {
   split: async (args) => {
     const sessionId = typeof args?.sessionId === 'string' && args.sessionId ? args.sessionId : null;
@@ -6101,7 +6101,7 @@ const opsWorktrees = {
     emitGlobal({ type: 'worktreesChanged', sessionId: null });
     return { worktree: made.entry, cwd: made.cwd };
   },
-  // ぶつかりの確認（チップと面の元。worktrees.check。ADR 0136）
+  // ぶつかりの確認（チップと面の元。worktrees.check）
   check: async (args) => {
     const sessionId = typeof args?.sessionId === 'string' && args.sessionId ? args.sessionId : null;
     const cwd = await worktreeCwd(args);
@@ -6110,10 +6110,10 @@ const opsWorktrees = {
   },
 };
 
-// 通知の設定（notify.*。ADR 0086）の本体。変えたら設定 › 通知の材料を全画面へ配る
+// 通知の設定（notify.*）の本体。変えたら設定 › 通知の材料を全画面へ配る
 const notifyChanged = async () => emitGlobal({ type: 'notifyStatus', status: await notifyStatus(), sessionId: null });
 const opsNotify = {
-  // 設定 › 通知の材料（notify.status。ADR 0105）。スマホの一覧を含むので、AI への返りは操作が数だけにする
+  // 設定 › 通知の材料（notify.status）。スマホの一覧を含むので、AI への返りは操作が数だけにする
   status: () => notifyStatus(),
   setPc: async (patch) => { const pc = await notifySettings.set(patch); await notifyChanged(); return pc; },
   setDevice: async (id, muted) => {
@@ -6140,7 +6140,7 @@ const opsCompat = {
   remove: async (id) => {
     if (!(await compatEndpoints.has(String(id ?? '')))) throw new OpError('ENDPOINT_NOT_FOUND', t('compat.store.notRegistered'));
     await compatEndpoints.remove(String(id));
-    // 段に入れていた候補も外す（ADR 0361 の決定 3。外さないと、段に「登録の無い接続先」の候補が残る）
+    // 段に入れていた候補も外す（外さないと、段に「登録の無い接続先」の候補が残る）
     await dropEndpointCandidates(String(id));
     emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
     return { id: String(id), deleted: true };
@@ -6236,7 +6236,7 @@ const opsMcp = {
 
 // Hooks の定義の読み出しの失敗の文はファイルの読み方（hooks-config・ply-hooks）が持つ
 const hookFailure = (e) => new OpError('HOOK_NOT_FOUND', String(e?.message ?? e));
-// Hooks（core/ops/hooks.mjs）の本体。各エージェントの設定ファイル（core/hooks-config.mjs。コマンドは実行しない）と、Pleiad の登録と担当（core/ply-hooks.mjs、ADR 0049）
+// Hooks（core/ops/hooks.mjs）の本体。各エージェントの設定ファイル（core/hooks-config.mjs。コマンドは実行しない）と、Pleiad の登録と担当（core/ply-hooks.mjs）
 const opsHooks = {
   scan: async ({ cwd: dir, scope, trust } = {}) => {
     const cwd = dir ? await scanDirectory(dir) : null;
@@ -6292,7 +6292,7 @@ const opsHooks = {
     return plyHooks.setOwner({ place, value: args.value ?? null, add, cwd: args.cwd ?? place, expect: args.revision });
   },
   // 壊れた hooks.json を退避して、読めた部分だけで書き直す（画面で影響を知らせてから押させる）。
-  // 読めない hooks-agents.json（Hook × エージェントの一覧。ADR 0338）は退避して移行前の動きへ戻す。そのとき hooks.json が無事なら書き直さない
+  // 読めない hooks-agents.json（Hook × エージェントの一覧）は退避して移行前の動きへ戻す。そのとき hooks.json が無事なら書き直さない
   repair: async (cwd) => {
     const agents = await hooksAgents.repair();
     if (agents) {
@@ -6302,17 +6302,17 @@ const opsHooks = {
     }
     return plyHooks.repair({ cwd });
   },
-  // 担当を変える前の見込み（hooks.unifyPreview。ADR 0105）
+  // 担当を変える前の見込み（hooks.unifyPreview）
   unifyPreview: (args) => hooksUnifyPreview(args),
-  // Hook × エージェントの一覧と更新（hooks.matrix・hooks.setAgent など。ADR 0338）
+  // Hook × エージェントの一覧と更新（hooks.matrix・hooks.setAgent など）
   agents: hooksAgents,
   // Hooks を書き換えた操作の後（core/ops/hooks.mjs）。開いている画面が取り直す
   changed: actor => settingsChanged(['hooks'], actor),
 };
 
-// 設定 › 外部 MCP に出す、Claude だけにある MCP（プラグイン・claude.ai のコネクター。ADR 0327）。コネクターは最後に読めた一覧を覚えておく
+// 設定 › 外部 MCP に出す、Claude だけにある MCP（プラグイン・claude.ai のコネクター）。コネクターは最後に読めた一覧を覚えておく
 // 読み取りは、新しい会話の既定の Claude のアカウント（無ければログイン中）で起こす。コネクターの入口がオンのアカウントは会話と同じ組み立てで読み、
-// 止める条件に当たれば読めなかった扱いにする（ログイン中のアカウントで読み直さない・覚えの一覧を書かない。ADR 0340）
+// 止める条件に当たれば読めなかった扱いにする（ログイン中のアカウントで読み直さない・覚えの一覧を書かない）
 async function probeClaudeConnectors(args) {
   assertBackendAllowed(claudeBackendId);
   const { probeClaudeConnectors: probe } = await import('./backends/claude.mjs');
@@ -6321,8 +6321,8 @@ async function probeClaudeConnectors(args) {
 
 const claudeConnectors = createConnectorReader({ file: path.join(store.dataDir, 'claude-connectors.json'),
   probe: connectorListProbe({
-    defaultId: () => defaultAccount('claude'), // backend-allow: コネクターの一覧は Claude の既定のアカウントで読む（ADR 0327・0340）
-    resolve: id => accountResolve(getBackend('claude'), id), // backend-allow: コネクターの読み取りは Claude 固有（ADR 0327）
+    defaultId: () => defaultAccount('claude'), // backend-allow: コネクターの一覧は Claude の既定のアカウントで読む
+    resolve: id => accountResolve(getBackend('claude'), id), // backend-allow: コネクターの読み取りは Claude 固有
     probe: probeClaudeConnectors,
   }) });
 
@@ -6408,7 +6408,7 @@ async function docScanContext({ kind, cwd, place }) {
   const defaultDir = SCAN_OPTIONS.home
     ? await fs.access(SCAN_OPTIONS.home).then(() => SCAN_OPTIONS.home, () => store.dataDir)
     : os.homedir();
-  // 見つからなくなった場所（ADR 0348）: ユーザーの範囲だけを探し、その場所の保存した設定を重ねて見せる（読むだけ。書く操作は scanDirectory で断る）
+  // 見つからなくなった場所: ユーザーの範囲だけを探し、その場所の保存した設定を重ねて見せる（読むだけ。書く操作は scanDirectory で断る）
   let scanDir = defaultDir, gone = null;
   if (!isDefault) {
     const want = place ?? cwd;
@@ -6466,7 +6466,7 @@ function serializeDocRow(row) {
     origins: row.origins, duplicates: row.duplicates.map(compactCopy),
     rule: row.rule, cells: row.cells, rowLocked: row.rowLocked, rowMixed: row.rowMixed,
     rowSwitchOn: row.rowSwitchOn, anyOn: row.anyOn,
-    // 行のスイッチの押す向きと戻し先（ADR 0337 §決定 4 の 2026-11-17 改訂）。画面は rowNextOn を setDocRow の on に送る
+    // 行のスイッチの押す向きと戻し先。画面は rowNextOn を setDocRow の on に送る
     rowFixed: row.rowFixed, rowChangeableOn: row.rowChangeableOn, rowNextOn: row.rowNextOn, rowRestore: row.rowRestore,
   };
 }
@@ -6493,7 +6493,7 @@ function docConfigsUpTo(rawConfig, docAgents, chain, keep) {
 }
 
 /**
- * 指示・Skills の行ごとの出どころ（ADR 0348）。全体 → 上の場所 → この場所と段を重ねて表を作り、行の見かけが変わった最後の段を出どころにする。
+ * 指示・Skills の行ごとの出どころ。全体 → 上の場所 → この場所と段を重ねて表を作り、行の見かけが変わった最後の段を出どころにする。
  *   here:  この場所で変えた（この場所の段で見かけが変わった）行の key
  *   from:  上の保存済みの場所で変えた行の key → その場所のパス（全体からの受け継ぎは載せない）
  *   changes: この場所で変えた行の数（まとめの行も 1 つに数える）
@@ -6527,7 +6527,7 @@ function docRowMarks({ kind, entries, rawConfig, docAgents, matrixCwd, home, dev
 
 /**
  * 場所の表（context-agents.json の places[pk][kind]）から、消しても見かけが変わらない規則を消す。全部消えたら場所の種類ごと消す。
- * 触ったときに写した基準が残ると、全体の設定を変えても下の場所へ届かない（ADR 0348: 受け継ぐ値と同じ上書きは持たない）。
+ * 触ったときに写した基準が残ると、全体の設定を変えても下の場所へ届かない（受け継ぐ値と同じ上書きは持たない）。
  * まとめの行（__workspace__）は、作業場所の行すべての見かけが変わらないときだけ消す。表に出ていない名前の規則は残す
  */
 function pruneDocPlace(cfg, { kind, entries, legacyConfig, matrixCwd, home, devinImportsStopped }) {
@@ -6563,7 +6563,7 @@ function pruneDocPlace(cfg, { kind, entries, legacyConfig, matrixCwd, home, devi
 const accountConnectorProbes = new Map(); // accountId -> Promise<void>
 const accountConnectorFailed = new Set();
 
-// 専用フォルダの準備（共有へのリンク・名前の重なりの退避。ADR 0350・0353）の結果。更新のあとの起動（prepareAllAccountConnectors）と、入口をオンにしたときに作る。
+// 専用フォルダの準備（共有へのリンク・名前の重なりの退避）の結果。更新のあとの起動（prepareAllAccountConnectors）と、入口をオンにしたときに作る。
 // failure: リンクを作れなかった理由（inspect の失敗の形）。方式 b1 へは戻さず、止めて理由を画面に出す（直せば、見るたびにやり直して消える）。
 // moves: 共有へ移した・退避した項目（この起動の間だけ覚え、一覧の moved で画面に出す）
 const accountConnectorPrepared = new Map(); // accountId -> { failure: object | null, moves: object[] }
@@ -6592,7 +6592,7 @@ async function inspectAccountConnectors(acct, { cwd = null } = {}) {
 }
 
 /**
- * 更新のあとの起動で、既存のアカウントの専用フォルダを準備する（リンク・退避）。コネクターのオン・オフに関係なく全アカウント（ADR 0353）。
+ * 更新のあとの起動で、既存のアカウントの専用フォルダを準備する（リンク・退避）。コネクターのオン・オフに関係なく全アカウント。
  * 先に、前の版が保存した会話用のトークン（setup-token）と持ち主の照合の記録を消す。1 件の失敗が残りを止めない
  */
 async function prepareAllAccountConnectors() {
@@ -6607,7 +6607,7 @@ async function prepareAllAccountConnectors() {
   if (changed) emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
 }
 
-/** 退避から 30 日を過ぎた項目を消す（claude-usage の直下。ADR 0350）。起動時と、そのあとは 1 日ごと */
+/** 退避から 30 日を過ぎた項目を消す（claude-usage の直下）。起動時と、そのあとは 1 日ごと */
 const sweepClaudeUsageArchives = () => sweepClaudeOwnDirArchives(path.join(store.dataDir, 'claude-usage')).catch(() => 0);
 
 function probeAccountConnectors(acct, { identityHash, deny = [] }) {
@@ -6796,7 +6796,7 @@ const opsContext = {
     const [plugins, connectorAccounts, defaultId] = await Promise.all([
       readClaudePlugins({ cwd }).catch(() => []),
       accountConnectorsList({ cwd, refresh, wait }),
-      defaultAccount('claude').catch(() => ''),   // backend-allow: コネクターの一覧は Claude の既定のアカウントで読む（ADR 0327・0340）
+      defaultAccount('claude').catch(() => ''),   // backend-allow: コネクターの一覧は Claude の既定のアカウントで読む
     ]);
     // 入口がオンのアカウントのコネクターは、下部「claude.ai のコネクター（アカウントごと）」の行の畳みにだけ出す（上の表に並べない。利用者の判断 2026-11-19）。
     // 既定がそのアカウントのときは、上の表のための読み取りをしない（一覧は行の読み取り＝会話と同じ組み立てで読む）。
@@ -6852,7 +6852,7 @@ const opsContext = {
       const base = buildDocMatrix({ kind, entries: scan.entries, legacyConfig: legacyBase, docAgentsConfig: agentsBase, cwd: matrixCwd, home: scan.home, devinImportsStopped });
       inherited = new Map(base.rows.map((r) => [r.key, r.rowSwitchOn]));
     }
-    // 行の出どころ（ADR 0348）。場所: この場所で変えた（here）・上の場所の設定（from）。全体: 別の設定にした保存済みの場所（elsewhere）
+    // 行の出どころ。場所: この場所で変えた（here）・上の場所の設定（from）。全体: 別の設定にした保存済みの場所（elsewhere）
     const marks = docRowMarks({ kind, entries: scan.entries, rawConfig, docAgents, matrixCwd, home: scan.home, devinImportsStopped });
     const elsewhere = new Map();
     if (!pk) {
@@ -6914,7 +6914,7 @@ const opsContext = {
     settingsChanged(['context.default'], actor);
     return { ok: true, defaults: nextCfg.config.defaults, pruned: nextCfg.pruned, ...(where ? { place: where } : {}) };
   },
-  // 場所の行を受け継ぐ値へ戻す（ADR 0348 の「戻す」）。表の規則を消し、消して見かけが変わる名前は受け継ぐ規則を写す。Skills の選んだ写し（prefer）も戻す
+  // 場所の行を受け継ぐ値へ戻す（「戻す」）。表の規則を消し、消して見かけが変わる名前は受け継ぐ規則を写す。Skills の選んだ写し（prefer）も戻す
   revertDocRows: async ({ kind, keys, place } = {}, actor) => {
     if (!DOC_KINDS.includes(kind)) throw new OpError('INVALID', t('context.settings.unknownKind'));
     const list = [...new Set(Array.isArray(keys) ? keys : [])];
@@ -6947,7 +6947,7 @@ const opsContext = {
     return { ok: true, place: where };
   },
   /**
-   * 設定 › プラグインの場所の一覧（ADR 0348）。保存した場所（設定・表・Hooks のどれかを持つ）ごとに、見つかるか・上の場所・変えた数。
+   * 設定 › プラグインの場所の一覧。保存した場所（設定・表・Hooks のどれかを持つ）ごとに、見つかるか・上の場所・変えた数。
    *   changes: { settings（外部 MCP と種類の設定）, roots（足した・使わないスキャン場所）, instruction, skill, hooks, total }
    * 指示・Skills の数は、その場所を探して行の見かけで数える（見つからない場所は保存の数）
    */
@@ -6987,7 +6987,7 @@ const opsContext = {
     list.sort((a, b) => (a.missing - b.missing) || a.path.localeCompare(b.path));
     return { places: list };
   },
-  // 場所の設定を全部消す（ADR 0348 の「全体の設定に戻す」「設定を消す」）。設定（context-scans）・表（context-agents）・Hooks（hooks-agents）。見つからない場所も消せる
+  // 場所の設定を全部消す（「全体の設定に戻す」「設定を消す」）。設定（context-scans）・表（context-agents）・Hooks（hooks-agents）。見つからない場所も消せる
   removePlace: async ({ place } = {}, actor) => {
     if (!place || place === 'default') throw new OpError('INVALID', t('context.settings.placeRequired'));
     await setContextSettingsWithDocAgents({ place, remove: true }, actor);
@@ -7018,7 +7018,7 @@ const opsContext = {
     const live = runtime.turns.get(sessionId)?.contextRecord;
     return (live ?? (await store.get(sessionId)).contextSession)?.policy?.removedMcp ?? [];
   },
-  // ---- 中身を読む（context.session・diff・scan・skills・agentMcp・nativeInstructions・findings。ADR 0105）。WS の同じ名前のコマンドがしていた処理
+  // ---- 中身を読む（context.session・diff・scan・skills・agentMcp・nativeInstructions・findings）。WS の同じ名前のコマンドがしていた処理
   // 会話の文脈。固定された会話だけ、今のファイルと突き合わせる（ネイティブの会話では探索しない）。ほかの探索が走っている間は突き合わせを飛ばす
   session: async (sessionId, { compare = true, lock = null } = {}) => {
     const saved = sessionId ? (await store.get(sessionId)).contextSession : null;
@@ -7042,7 +7042,7 @@ const opsContext = {
   // place: 'default' なら場所ごとの上書きを使わず既定だけで探す（設定の「すべての場所」）。scope: 'user' ならユーザーの範囲（home と足した場所）だけ、'directory' なら作業場所の範囲だけ
   scan: async ({ cwd, place, scope } = {}) => scanContext(await contextSettings.get(cwd ?? process.cwd(), { level: place === 'default' ? 'default' : null }),
     { plyServers: await plyMcp.scanInput(), ...(scope === 'user' || scope === 'directory' ? { scopes: [scope] } : {}) }),
-  // 入力欄の「/」の候補。コンテキストの画面と同じ探索・名前×エージェントの表（ADR 0337）に従い、有効なスキルだけを返す
+  // 入力欄の「/」の候補。コンテキストの画面と同じ探索・名前×エージェントの表に従い、有効なスキルだけを返す
   skills: async (cwd, backend = null) => {
     const target = cwd ?? process.cwd();
     const [effective, rawConfig, docAgents] = await Promise.all([
@@ -7081,7 +7081,7 @@ function scanLockOf(holder) {
 }
 const agentScanLock = scanLockOf({});
 
-// git の動き（git.*。core/ops/git.mjs、ADR 0085・0105）の本体。作業場所は会話の cwd。git が無い・git 管理外は git: null
+// git の動き（git.*。core/ops/git.mjs）の本体。作業場所は会話の cwd。git が無い・git 管理外は git: null
 const opsGit = {
   status: async (args) => {
     const cwd = await gitCwd(args);
@@ -7185,7 +7185,7 @@ const opsGit = {
   },
 };
 
-// 会話のシェル（shell.*。core/ops/shell.mjs、ADR 0054・0105）の本体。WS の runShell・stopShell・skipShell がしていた処理
+// 会話のシェル（shell.*。core/ops/shell.mjs）の本体。WS の runShell・stopShell・skipShell がしていた処理
 const opsShell = {
   // 承認カードの 1 文の材料（どの会話で・どこで動くか）
   describe: async (sessionId) => {
@@ -7214,7 +7214,7 @@ const opsShell = {
   },
   wait: (runId, ms) => shellRuns.wait(runId, ms),
   stop: (runId) => ({ stopped: shellRuns.stop(runId) }),
-  // 行ごとの「渡さない」（ADR 0055）。ホストで走らせる会話だけ。Codex は結果がエージェントの会話に入っていて外せない
+  // 行ごとの「渡さない」。ホストで走らせる会話だけ。Codex は結果がエージェントの会話に入っていて外せない
   skip: async ({ sessionId, runId, skip }) => {
     return withWritableSession(sessionId, () => opsShell.skipWritable({ sessionId, runId, skip }));
   },
@@ -7232,7 +7232,7 @@ const opsShell = {
   },
 };
 
-// バックグラウンドの処理・サブエージェント・エージェントの切り替え・グループ（core/ops/session-work.mjs、ADR 0105）の本体。WS の同じ名前のコマンドがしていた処理
+// バックグラウンドの処理・サブエージェント・エージェントの切り替え・グループ（core/ops/session-work.mjs）の本体。WS の同じ名前のコマンドがしていた処理
 const opsSessionWork = {
   // 切り替えの見込み: 今のエージェントと承認モード、切り替え先と、切り替えたときの承認モード（切り替え先の最初のモード。core/conversations.mjs の switchBackend）
   switchPlan: async (sessionId, targetId) => {
@@ -7256,7 +7256,7 @@ const opsSessionWork = {
       const target = getBackend(targetId);
       if (!source || !target) throw new Error(t('agents.notFound'));
       await switchBackend(sessionId, source, target);
-      // 入力欄の `!`: 走っている分は止め、渡していない分は捨てる（前のエージェントの形でしか渡せない。ADR 0054）
+      // 入力欄の `!`: 走っている分は止め、渡していない分は捨てる（前のエージェントの形でしか渡せない）
       if (source.id !== target.id) await shellRuns.switched(sessionId, source, target);
       // 接続先はエージェントごとの形式なので、エージェントが変わったら変えた先の既定（「既定にする」を押したもの。無ければ公式）に置き直す
       if (source.id !== target.id) await store.setSessionData(sessionId, 'compatEndpoint', endpointCapable(target) ? await compatEndpoints.defaultFor(target.id) : '');
@@ -7368,7 +7368,7 @@ const clipValue = (value) => { const text = JSON.stringify(value) ?? 'null'; ret
 // 出している設定の変更の承認カード（requestId -> 取り下げ用の AbortController）。カードはメモリだけで、台帳は settingApprovals
 const settingCards = new Map();
 
-// ---- 承認・質問のカードの控え（ADR 0270 段 3 の ②） ------------------------------------------------
+// ---- 承認・質問のカードの控え ------------------------------------------------
 // 現在の一覧は runtime.waiting。DB の waiting_cards の行は再起動後の復元に使う。
 // 起動で行を読み、付け直したターンが同じ id で出し直したカードは拾い、拾わなかった行は取り下げを会話へ届ける（core/waiting-cards.mjs）
 const waitingCards = createWaitingCards({
@@ -7393,7 +7393,7 @@ function compactWaitingPayload(payload) {
 }
 
 /**
- * 会話の承認カードで設定の変更を聞く（registry.invoke の approve。ADR 0088）。カードを出し、答えを待たずに { pending: true, requestId } を返す。
+ * 会話の承認カードで設定の変更を聞く（registry.invoke の approve）。カードを出し、答えを待たずに { pending: true, requestId } を返す。
  * カードは期限なしで残り（ターンの終わり・中断・host の不在では取り下げない。detached）、人の答えで決着する。
  * 許可なら proceed()（受領証の照合と実行。値が変わっていれば同じ requestId で聞き直す）を呼び、結果（変えた・拒否・変えられなかった）を
  * その会話へ届ける（settingApprovals。委譲の完了通知と同じ届け方）。同じ会話・同じ設定で待っている古いカードは取り下げ、置き換えたことを届ける。
@@ -7444,8 +7444,8 @@ async function finishSettingApproval(requestId, outcome, extra = {}) {
 }
 
 /**
- * 秘密情報の入力のカード（secrets.request。ADR 0217）。会話にカードを出し、待たずに返す。人が値を入れて保存したら（secrets.answerRequest）
- * 項目を作ってカードを決着させ、保存した名前だけを会話へ届ける（設定の変更の承認と同じ台帳・同じ届け方。ADR 0088）。値はカードにも結果にも載せない
+ * 秘密情報の入力のカード（secrets.request）。会話にカードを出し、待たずに返す。人が値を入れて保存したら（secrets.answerRequest）
+ * 項目を作ってカードを決着させ、保存した名前だけを会話へ届ける（設定の変更の承認と同じ台帳・同じ届け方）。値はカードにも結果にも載せない
  */
 const secretRequests = new Map();   // requestId -> { sessionId, spec, settle }
 /** cwd の git の本体のフォルダー（worktree なら元のリポジトリ）。git 管理外なら cwd */
@@ -7552,7 +7552,7 @@ function settingNotice(lng, notices, { live = null, sessionId = null } = {}) {
 }
 
 /**
- * 承認の結果（設定の変更・ほかの guarded な操作。settingApprovals に積むものすべて）の届け先（ADR 0088「届け先」）。
+ * 承認の結果（設定の変更・ほかの guarded な操作。settingApprovals に積むものすべて）の届け先（「届け先」）。
  * 承認を求めた会話が委譲の子で、そのタスクが動いていない（完了・失敗・取り消しなど）なら、子の新しいターンは誰にも見られないので、
  * 依頼元の会話へ届ける（via に子のタスクを添える。依頼元は ply_task_send で子に続きを頼める）。
  * タスクが動いている（待機・実行中・子のターンが走っている）・依頼元の会話がもう無い・委譲の子でない会話は、求めた会話のまま（null）。
@@ -7642,7 +7642,7 @@ function opsDeps(lng = currentLocale()) {
       cancel: async (taskId) => {
         const task = agentTasks.get(taskId);
         if (!task) throw new Error(t('delegation.taskNotFound'));
-        // 人が止めた。止まったら終了通知を 1 つ依頼元へ届ける（ADR 0355）
+        // 人が止めた。止まったら終了通知を 1 つ依頼元へ届ける
         await agentTasks.cancel(task.taskId, { by: 'human' });
         return agentTasks.get(task.taskId);
       },
@@ -7663,16 +7663,16 @@ function opsDeps(lng = currentLocale()) {
     },
     prefs: () => store.getPrefs(),
     voice: { status: async () => ({ ...(await voiceHost.status()), ...(await keyChoiceInfo('voice')) }) },
-    // 設定 › API キー（core/ops/api-keys.mjs）。キーの値は持たない。入れる・消す・割り当てるのは human-only の WS コマンド（ADR 0155）
+    // 設定 › API キー（core/ops/api-keys.mjs）。キーの値は持たない。入れる・消す・割り当てるのは human-only の WS コマンド
     apiKeys: { list: async () => ({ ...(await apiKeys.list()), plus: await plusKeyInfo() }), check: id => apiKeys.check(id) },
-    // 設定 › 秘密情報と変数（core/ops/secrets.mjs。ADR 0217）。値は返さない（変数の値だけ）
+    // 設定 › 秘密情報と変数（core/ops/secrets.mjs）。値は返さない（変数の値だけ）
     secrets: secretsOps,
     compactionSettings: () => compactionSettings,
     statuses: opsStatuses,
     worktrees: opsWorktrees,
     notify: opsNotify,
     notifications: inbox,
-    // 入力欄の書きかけのサーバーの写し（drafts.*。ADR 0157 の F35）
+    // 入力欄の書きかけのサーバーの写し（drafts.*）
     drafts: {
       load: args => threadDrafts.load(args),
       async save(args) {
@@ -7694,7 +7694,7 @@ function opsDeps(lng = currentLocale()) {
     chromeControl: opsChromeControl,
     chromeNavigate: args => browserUnifyWs.navigate(args),
     chromeProfiles: opsChromeProfiles,
-    // MCP・Hooks・コンテキスト・リモート・接続先の操作（core/ops/mcp.mjs・hooks.mjs・context.mjs・remote.mjs。ADR 0095）。WS の同じ名前のコマンドがしていた処理
+    // MCP・Hooks・コンテキスト・リモート・接続先の操作（core/ops/mcp.mjs・hooks.mjs・context.mjs・remote.mjs）。WS の同じ名前のコマンドがしていた処理
     mcp: opsMcp,
     hooks: opsHooks,
     context: opsContext,
@@ -7727,12 +7727,12 @@ function opsDeps(lng = currentLocale()) {
       syncAcceptRestart: (keyId) => plusSync.acceptRestart(keyId),
       syncRecoveryStop: () => plusSync.stopRecovery(),
     },
-    // git・会話のシェル・会話の裏の処理とサブエージェント・フォルダーの一覧（core/ops/git.mjs・shell.mjs・session-work.mjs・files.mjs。ADR 0105）
+    // git・会話のシェル・会話の裏の処理とサブエージェント・フォルダーの一覧（core/ops/git.mjs・shell.mjs・session-work.mjs・files.mjs）
     git: opsGit,
     shell: opsShell,
     sessionWork: opsSessionWork,
     files: { listDirs: (p, opts) => listDirs(p, isReviewMode() ? { ...opts, confine: reviewWorkDir() } : opts) },
-    // 貼り付けた HTML の画像を取りに行く（attachments.*。ADR 0141）
+    // 貼り付けた HTML の画像を取りに行く（attachments.*）
     attachments: { importImage: (input) => imageImporter.importImage(input), cancelImport: (id) => imageImporter.cancel(id) },
     // コンテキストの探索の錠。AI・CLI はまとめて 1 つ（画面の WS は接続ごとの錠で上書きする）
     scanLock: agentScanLock,
@@ -7989,8 +7989,8 @@ async function runningWork() {
     askedAt: w.askedAt ?? null,
     relay: Boolean(w.relay),   // 祖先の会話へ中継した複製。元のカードと同じ1件を指す
     ...(w.remote ? { remote: { hostId: w.remote.hostId, hostName: w.remote.hostName, online: w.remote.online !== false } } : {}),   // ホストの子の承認の中継（docs/remote.md §4.5）
-    ...(w.detached ? { detached: true } : {}),   // ターンを止めていない承認（設定の変更。ADR 0088）
-    ...(w.outlivesTurn ? { outlivesTurn: true } : {}),   // ターンが終わっても残る待ち（ADR 0168）
+    ...(w.detached ? { detached: true } : {}),   // ターンを止めていない承認（設定の変更）
+    ...(w.outlivesTurn ? { outlivesTurn: true } : {}),   // ターンが終わっても残る待ち
     // Chrome の準備・許可・操作を待っている承認。一覧の行は「承認待ち」ではなく「Chrome の操作待ち」と言う
     ...(w.payload.browserHandoff || w.payload.chromeWait ? { chromeWait: true } : {}),
     // 質問（AskUserQuestion など）の待ち。一覧の行と会話は「承認待ち」ではなく「回答待ち」と言う（Issue #231）
@@ -8042,7 +8042,7 @@ async function runningWork() {
   const background = [...runtime.background.values()].map((b) => ({
     kind: "background", ...b, tasks: b.tasks.map((x) => ({ ...x })), ...(getBackend(b.backend)?.holdsBackground?.() ? { held: true } : {}),
   }));
-  // ply_shell の裏のジョブ（ADR 0227）。保持役の子なら held（引き継ぎで止まらない。ADR 0270 段 2a）
+  // ply_shell の裏のジョブ。保持役の子なら held（引き継ぎで止まらない）
   for (const sessionId of shellBridge.sessionsWithJobs()) {
     const tasks = shellBackground(sessionId);
     if (tasks.length) background.push({ kind: "background", sessionId, backend: SHELL_JOBS_HOST.id, capabilities: { backgroundDetails: true, stopBackground: true }, tasks, since: new Date(Math.min(...shellBridge.jobs(sessionId).filter(j => j.running && j.listed).map(j => j.startedAt))).toISOString(), ...(tasks.every(t => t.held) ? { held: true } : {}) });
@@ -8143,8 +8143,8 @@ function detach(ws) {
 /** この会話のターンが走っているか */
 const liveTurn = sessionId => Boolean(sessionId) && runtime.turns.has(sessionId);
 /**
- * 承認待ちが今ターンを止めているか。設定の変更の承認（detached。ADR 0088）は止めない。
- * outlivesTurn の待ちは、承認を求めた会話（origin。中継の複製でも元の子の会話）のターンが走っている間だけ止める（ADR 0168）
+ * 承認待ちが今ターンを止めているか。設定の変更の承認（detached）は止めない。
+ * outlivesTurn の待ちは、承認を求めた会話（origin。中継の複製でも元の子の会話）のターンが走っている間だけ止める
  */
 const blocksTurn = w => w.outlivesTurn ? liveTurn(w.origin) : !w.detached;
 /** ターンを止めている承認待ち */
@@ -8214,15 +8214,15 @@ function settleAll(messageKey, sessionId) {
     // この会話のターンが終わっても取り下げない（元の会話が決着すれば一緒に消える）。
     // 取り下げると、依頼元が ply_task_wait を終えただけで子の承認が拒否される
     if (w.relay) continue;
-    // 設定の変更の承認（detached）はターンを止めていない。ターンが終わっても、中断しても残す（ADR 0088）
+    // 設定の変更の承認（detached）はターンを止めていない。ターンが終わっても、中断しても残す
     if (w.detached) continue;
-    // ターンの終わった後も残す待ち（outlivesTurn）は、ターンの終わりでだけ飛ばす。人の「止める」・巻き戻しでは片付ける（ADR 0168）
+    // ターンの終わった後も残す待ち（outlivesTurn）は、ターンの終わりでだけ飛ばす。人の「止める」・巻き戻しでは片付ける
     if (w.outlivesTurn && messageKey === 'turnEnded') continue;
     w.settle({ allow: false, messageKey });
   }
 }
 
-/** ターンの終わった後も残る待ち（outlivesTurn）のうち、この会話が求めたもの（中継の複製の元も）を片付ける。巻き戻し・会話の削除のため（ADR 0168） */
+/** ターンの終わった後も残る待ち（outlivesTurn）のうち、この会話が求めたもの（中継の複製の元も）を片付ける。巻き戻し・会話の削除のため */
 function settleOutlivingWaits(sessionId) {
   if (!sessionId) return;
   for (const [, w] of [...runtime.waiting]) if (w.outlivesTurn && w.origin === sessionId) w.settle({ allow: false, messageKey: 'aborted' });
@@ -8321,7 +8321,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
   const lng = agentLocaleOf(locale) ?? await agentLocaleFor(sessionId);
   // i18n-dynamic: agent:approval.
   const localize = answer => answer?.messageKey ? { ...answer, message: agentT(lng, `approval.${answer.messageKey}`, answer.messageParams) } : answer;
-  // 隠れた会話（心拍の安いモデル・夜の記憶の整理。ADR 0126）は人に見えない。承認を求めても誰も答えず、その心拍・整理が止まったまま
+  // 隠れた会話（心拍の安いモデル・夜の記憶の整理）は人に見えない。承認を求めても誰も答えず、その心拍・整理が止まったまま
   // （心拍は 1 本ずつ流すので、ほかの bot の心拍も）になる。カードもスマホの通知も出さず、すぐ断る（道具は使わせない）
   if (HIDDEN_BOT_KINDS.has(askingMeta?.bot?.kind)) return localize({ allow: false, messageKey: 'hiddenConversation' });
   // 祖先を読むあいだに中断されたなら、待たせずに返す（abort はもう来ない）
@@ -8341,7 +8341,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       ...(browserSite ? { browserSite } : {}),
       ...(computerApp ? { computerApp } : {}),
       ...(settingChange ? { settingChange } : {}),
-      // 秘密情報の入力のカード（secrets.request。ADR 0217）。値は載せない。人が保存すると secrets.answerRequest が決着させる
+      // 秘密情報の入力のカード（secrets.request）。値は載せない。人が保存すると secrets.answerRequest が決着させる
       ...(secretRequest ? { secretRequest } : {}),
       ...(browserHandoff ? { browserHandoff } : {}),
       ...(questions ? { questions } : {}),
@@ -8372,7 +8372,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
     let remoteRelay = null;
     let answeredByDevice = false;
     let opened = false;
-    // 決着していなければ、全部のカードの browserHandoff に patch を重ねて知らせる（カードの id は替えない。ADR 0168）
+    // 決着していなければ、全部のカードの browserHandoff に patch を重ねて知らせる（カードの id は替えない）
     const updateCards = patch => {
       if (!cards.some(card => runtime.waiting.has(card.id))) return false;
       let changed = false;
@@ -8418,7 +8418,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       let found = false;
       for (const card of cards) if (runtime.waiting.delete(card.id)) found = true;
       if (!found) return;
-      // 決着したカードの行を DB から消す（続きに要るのは答えていないカードだけ。ADR 0270 段 3 の ②）。
+      // 決着したカードの行を DB から消す（続きに要るのは答えていないカードだけ）。
       // 中継の複製の id は行に無い（消しても何も起きない）
       waitingCards.remove(cards.map(card => card.id));
       touchCard(runtime.turns.get(sessionId));
@@ -8435,7 +8435,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       try { onSettle?.(answer); } catch (e) { console.error('  onSettle:', String(e?.message ?? e)); }
       // スマホに出ている承認・質問の通知を消す（どの端末で答えても、ターンが終わっても）
       pushNotifier.approvalResolved({ id: cards[0].id, sessionId: payload.sessionId });
-      // 通知の一覧のあなた待ちを決着させる（承認済み・回答済み・却下・取り消し。ADR 0149）
+      // 通知の一覧のあなた待ちを決着させる（承認済み・回答済み・却下・取り消し）
       void inboxSources.permissionSettled({ id: cards[0].id, answer, kind: payload.kind });
       // 人の回答以外（中断・ターンの終わり・ホスト不在）で閉じた質問は、理由と中身を会話に残す（Issue #231）
       if (answer?.allow !== true) noteClosedQuestion(cards[0].id, payload, answer?.messageKey);
@@ -8447,7 +8447,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
     };
 
     for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null });
-    // 続きに要る状態（カードの中身）を DB に置く（ADR 0270 段 3 の ②）。中継の複製は元のカードから作り直せるので置かない。
+    // 続きに要る状態（カードの中身）を DB に置く。中継の複製は元のカードから作り直せるので置かない。
     // 起動で拾えなかった行は、取り下げを会話へ届ける（core/waiting-cards.mjs・withdrawRestoredCards）
     waitingCards.put({
       id: cards[0].id, sessionId: payload.sessionId ?? null, origin: sessionId ?? null,
@@ -8455,7 +8455,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       payload: compactWaitingPayload(payload), target: approvalStop(cards[0].id, payload).target,
       detached: Boolean(detached), outlivesTurn: Boolean(outlivesTurn),
     });
-    // 呼び出し側へ、元のカードの id と中身の差し替え・外からの決着の口を渡す（最初の送信より前に同期で。ADR 0168）
+    // 呼び出し側へ、元のカードの id と中身の差し替え・外からの決着の口を渡す（最初の送信より前に同期で）
     onOpen?.({
       id: cards[0].id,
       ids: cards.map(card => card.id),
@@ -8493,7 +8493,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       });
     }
     botHost?.onPermission({ id: cards[0].id, ...payload, askedAt: restoredCards.get(cards[0].id)?.askedAt }, 'open');
-    // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ（ADR 0149）
+    // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ
     if (payload.sessionId) void inboxSources.permissionOpened({ id: cards[0].id, sessionId: payload.sessionId, kind: payload.kind, via: ancestors[0] ?? null, chrome: Boolean(payload.browserHandoff || payload.chromeWait) });
     signal?.addEventListener?.("abort", onAbort, { once: true });
     // 離れたスマホへ（画面が居るかによらない。委譲の子の承認・質問は子の会話の分だけ。中継の複製は送らない）
@@ -8510,7 +8510,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
   });
 };
 
-// サイトの利用の確認（ADR 0042）。Chrome の中継が使う
+// サイトの利用の確認。Chrome の中継が使う
 const browserSiteApprovals = createBrowserSiteApprovals({
   getPrefs: store.getPrefs,
   getAgent: async id => {
@@ -8522,14 +8522,14 @@ const browserSiteApprovals = createBrowserSiteApprovals({
 });
 chromeRelay?.setConfirm((await store.getPrefs()).confirmAgentSites === true);
 
-// ---- コンピューターの操作（docs/computer-use.md、ADR 0070〜0075） ----------------------------
+// ---- コンピューターの操作（docs/computer-use.md） ----------------------------
 // driver は main（Electron）への口。Electron でない起動では null で、ply_computer は渡さない。
 // AGENT_HOST_COMPUTER_DRIVER=fake は偽の driver（実画面には何もしない。テスト用）。AGENT_HOST_COMPUTER_LOG にその呼び出しを 1 行ずつ残す
 const computerDriver = process.env.AGENT_HOST_COMPUTER_DRIVER === 'fake'
   ? fakeComputerDriver({ log: process.env.AGENT_HOST_COMPUTER_LOG ? entry => appendFileSync(process.env.AGENT_HOST_COMPUTER_LOG, JSON.stringify(entry) + '\n') : undefined })
   : parentPortComputer(hostedPort);
 const computerShots = createComputerShots({ dataDir: store.dataDir });
-// 画面の一覧の差分（接続ごとの写し）と、中継越しの大きい返事の置き場（ADR 0179）
+// 画面の一覧の差分（接続ごとの写し）と、中継越しの大きい返事の置き場
 const listDeltas = createListDeltas();
 const bulkReplies = createBulkReplies();
 const computerLock = createComputerLock({
@@ -8551,7 +8551,7 @@ const computerBridge = computerDriver ? createComputerBridge({
       if (!current.introduced) await savePref('computerUse', { ...current, introduced: true });
     },
   },
-  // wait_until の問い（ADR 0165）。キーは設定 › コンピューターの操作で人が選んだもの（computer:decider。Pleiad Plus か OpenRouter のキー）。選ぶまでは via が null で、画面を送らない
+  // wait_until の問い。キーは設定 › コンピューターの操作で人が選んだもの（computer:decider。Pleiad Plus か OpenRouter のキー）。選ぶまでは via が null で、画面を送らない
   decider: { route: () => apiKeys.useRoute('computer:decider') },
 }) : null;
 // 物理の Esc（main が離す・隠すまで済ませて知らせる）。ロックの持ち主と、貸し借りでつながるターン全部に止めた印を付ける
@@ -8568,18 +8568,18 @@ const outboxWatchers = new Map();
 const taskStopReasons = new Map();
 // 走っている依頼元のターンへ途中送信（control.steer）で渡した完了通知のうち、「渡った」合図（steerConfirms）を待っているもの。
 // 通知の item id -> { owner, prompt, items: [{ taskId, revision }] }。渡れば画面へ通知の一行を出し、
-// 読まれないままターンが死んだら（userMessage.dropped・ターンの終わり）空いたときの経路で送り直す（ADR 0057）。
+// 読まれないままターンが死んだら（userMessage.dropped・ターンの終わり）空いたときの経路で送り直す。
 // 付け直すターンへは札の steers で渡る（steersOf・restoreSteers。redeliver は関数なので settingNotices から作り直す）
 const liveNotices = new Map();
 // 走っている子のターンへ途中送信（control.steer）で渡した追加指示（ply_task_send）のうち、「渡った」合図（steerConfirms）を待っているもの。
 // 指示の item id（task-send-<指示 ID>） -> { sessionId: 子の会話, taskId, instructionId }。合図で指示の状態を決め、
-// 合図が来ないままターンが終わったら待機へ戻して次のターンで送る（ADR 0065）
+// 合図が来ないままターンが終わったら待機へ戻して次のターンで送る
 const liveInstructions = new Map();
-// 上限で止まったばかりの枠（エージェント・モデル・アカウント）。委譲の振り分けで飛ばす（ADR 0229）。
+// 上限で止まったばかりの枠（エージェント・モデル・アカウント）。委譲の振り分けで飛ばす。
 // 解除の見込み（最低 1 分。見込みを過ぎてすぐの再発は延ばす）を過ぎるか、同じ枠のターンが通ったら外す。
 // 解除時刻が分からないものは 30 分（覚えるのはこのサーバーの間だけ。core/slot-limits.mjs）
 const limitedSlots = createSlotLimits();
-// CLI/API がモデルを断った枠（自動の振り分けのモデルの断り。30 分外す。振り分けの設定が変わったら忘れる。ADR 0311）
+// CLI/API がモデルを断った枠（自動の振り分けのモデルの断り。30 分外す。振り分けの設定が変わったら忘れる）
 const modelRejects = createModelRejects();
 /**
  * 枠のアカウント（limitedSlots の記録・slotBlocked・heldSlots・turn.limit・完了の通知で同じ規則にする。Issue #121）。
@@ -8593,7 +8593,7 @@ function slotBlocked(backend, model, account) {
   const key = slotKey(backend, model, account);
   for (const turn of runtime.turns.values()) {
     if (turn.ended || !turn.retry) continue;
-    // 互換の接続先の会話は接続先の枠（ADR 0361）
+    // 互換の接続先の会話は接続先の枠
     const slot = turn.info.endpoint ? endpointSlot(turn.info.endpoint) : limitAccount(turn.backend, turn.info.account);
     if (slotKey(turn.backend.id, turn.info.endpoint ? turn.slotModel || turn.info.model : turn.info.model, slot) === key)
       return { reason: 'retry_waiting', ...(Number.isFinite(turn.retry.next) ? { until: turn.retry.next } : {}) };
@@ -8621,14 +8621,14 @@ function heldSlots(backend) {
     out.push({ model: turn.info.model ?? null, account: account || null, reason: 'retry_waiting', until, resetsAt: until, window: null });
   }
   for (const s of limitedSlots.list(backend)) {
-    // 互換の接続先の枠は、ply_usage の endpoints の行に出す（endpointHeld。ADR 0361）
+    // 互換の接続先の枠は、ply_usage の endpoints の行に出す（endpointHeld）
     if (seen.has(slotKey(backend, s.model, s.account)) || String(s.account ?? '').startsWith(endpointSlot(''))) continue;
     out.push({ model: s.model, account: s.account || null, reason: 'recently_limited', until: new Date(s.until).toISOString(),
       resetsAt: s.resetsAt != null ? new Date(s.resetsAt).toISOString() : null, window: s.window ?? null });
   }
   return out;
 }
-/** 互換の接続先の今止まっている枠（ply_usage の endpoints[].held。429 の後。ADR 0361） */
+/** 互換の接続先の今止まっている枠（ply_usage の endpoints[].held。429 の後） */
 function endpointHeld(backend, id) {
   return limitedSlots.list(backend).filter(s => s.account === endpointSlot(id))
     .map(s => ({ model: s.model ?? null, reason: 'recently_limited', until: new Date(s.until).toISOString(), resetsAt: s.resetsAt != null ? new Date(s.resetsAt).toISOString() : null }));
@@ -8672,7 +8672,7 @@ const outbox = createMessageQueue({
       } : null };
   },
   // 委譲の子の会話で送信待ちから始まるターン（人の送信・Chrome を戻した続き・再開・別の会話からの送信・送信予定）は、
-  // agentTasks に引き取らせる（タスクを running にして、止まったら結果を書いて依頼元へ知らせる。ADR 0355）。
+  // agentTasks に引き取らせる（タスクを running にして、止まったら結果を書いて依頼元へ知らせる）。
   // began は送信待ちがターンを受け付けた直後（onStarted が true）に呼ぶ。ターンが始まる前にタスクを動かす
   start: (args, onStarted) => agentTasks?.isChild(args.sessionId)
     ? agentTasks.external(args.sessionId, wakeKind(args), hooks => runTurn(args, async () => {
@@ -8703,7 +8703,7 @@ const outbox = createMessageQueue({
 });
 // 付け直すターン（無停止の更新 2b-4。stage2-server-state.md §5.1）。後片付け（送信待ちの戻し・中断の記録・worktree の整理）と、
 // ターンを始めうるもの（予定・上限の再開・bot）より前に runtime.turns に載せる。口を開き直して記録を流すのは待ち受けの後
-// 前の起動が残した承認・質問のカードの行も読む（ADR 0270 段 3 の ②）。付け直すターンが同じ id で出し直すまでは、まだ何も出さない
+// 前の起動が残した承認・質問のカードの行も読む。付け直すターンが同じ id で出し直すまでは、まだ何も出さない
 const restoredCards = waitingCards.load();
 if (restoredCards.size) console.log(`  前の起動が残した承認・質問のカード ${restoredCards.size} 件を読んだ`);
 const startupHeldChildren = new Map();
@@ -8746,19 +8746,19 @@ async function taskStopUnconfirmed(task) {
 }
 // 付け直さない会話のカードは、ここで取り下げを会話へ届ける（黙って消さない）。付け直すターンの分は、記録の再生が終わってから
 await withdrawRestoredCards(adopting, restoringAgentDecisions);
-// 前のサーバーが保持役に残した外部の stdio MCP も拾う（ADR 0270 段 2c。core/context-mcp-held.mjs）。規則 ③: 起動の処理が復元の処理。
+// 前のサーバーが保持役に残した外部の stdio MCP も拾う（core/context-mcp-held.mjs）。規則 ③: 起動の処理が復元の処理。
 // 子は保持役に居るので、次にその MCP を使うターンの acquire が付く（initialize は送り直さない。札の initialize の結果を読み直す）
 {
   const adoptedMcp = await contextBridge.adoptHeld().catch(err => { console.error('  外部 MCP を引き取れませんでした:', String(err?.message ?? err)); return 0; });
   if (adoptedMcp) console.log(`  外部 MCP ${adoptedMcp} 件を引き取った`);
 }
 // 前のサーバーが保持役に残した `!` の行（無停止の更新 段階 3。core/shell-held.mjs）も引き取る。
-// ADR 0270 の規則 ③: 起動の処理が復元の処理。保持役の子の一覧から自分の分（札が shell）を拾う（条件を付けない）
+// 起動の処理が復元の処理。保持役の子の一覧から自分の分（札が shell）を拾う（条件を付けない）
 {
   const restoredShells = shellRuns.restore(await shellHolder.adoptable().catch(err => { console.error('  `!` の行を復元できませんでした:', String(err?.message ?? err)); return []; }));
   if (restoredShells) console.log(`  \`!\` の行 ${restoredShells} 件を復元した`);
 }
-// 前のサーバーが保持役に残した ply_shell のジョブ（ADR 0270 段 2a。core/ply-shell-held.mjs）は、schedule と sessionCommands を作った後に引き取る
+// 前のサーバーが保持役に残した ply_shell のジョブ（core/ply-shell-held.mjs）は、schedule と sessionCommands を作った後に引き取る
 // （onJobStart が running の配りと見張りを使うため。規則 ③: 起動の処理が復元の処理）
 // 前の起動で消し損ねた Claude のフラグ設定のファイル（core/compat-endpoints.mjs）。同じデータ置き場を別の Pleiad（開発版と配布版）が使っていることがあるので、
 // 走っている会話のファイルは消さない（1 日より古いものだけ）。付け直すターンの札が指すファイル（無停止の更新 2c）も消さない（そのターンの終わりに消える）
@@ -8776,7 +8776,7 @@ bootStage('adopt');
     .catch(err => { console.error("  中断の記録に失敗:", String(err?.message ?? err)); return []; });
   if (recovered.length) console.log(`  前の起動で終わらなかったターン ${recovered.length} 件を中断として残した`);
 }
-// 前の起動で待っていた承認・質問はメモリにしか無く、再起動で消えた。通知の一覧のあなた待ちも決着させる（ADR 0149）
+// 前の起動で待っていた承認・質問はメモリにしか無く、再起動で消えた。通知の一覧のあなた待ちも決着させる
 // 付け直すターンの出している承認（札の waits。止め始めていたターンは承認を出し直さないので外さない）の行は残す。承認の id が決まった値（core/approval-id.mjs）なので、
 // 付け直しで出し直す承認が同じ行になる（決着の行が dedupeKey で居座って新しい行が載らない、を防ぐ）
 try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.ctx.card.stopping ? [] : a.ctx.card.waits),
@@ -8817,19 +8817,19 @@ function completionNotice(lng, tasks) {
   const limit = tasks.length > 1 ? Math.max(2000, Math.floor(16000 / tasks.length)) : 16000;
   const parts = [...tasks].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0)).map(task => ({
     taskId: task.taskId, backend: task.backend, status: task.status, task: task.task,
-    // 「結果」「エラー」の段落は、子が止まっていて最後の回がその結果を書いたときだけ（ADR 0355 §7）
+    // 「結果」「エラー」の段落は、子が止まっていて最後の回がその結果を書いたときだけ
     ...noticeResultParts(lng, task, limit),
     // 人が委譲先を変えてやり直したタスクは、依頼元のエージェントが作ったものではないので一行添える
     retry: task.routing?.retry?.of ? agentT(lng, 'delegation.noticeRetry', { of: task.routing.retry.of }) : '',
-    // 仕事を始める前に断られた委譲先を自動で替えた（ADR 0302）なら、元の委譲先と理由・実際に走った委譲先を 1 行ずつ添える
+    // 仕事を始める前に断られた委譲先を自動で替えたなら、元の委譲先と理由・実際に走った委譲先を 1 行ずつ添える
     // i18n-dynamic: agent:delegation.noticeRerouted
     rerouted: (task.routing?.attempts ?? []).flatMap((attempt, i, all) => attempt.continued ? [] : [agentT(lng,
       attempt.outcome === 'limited' ? 'delegation.noticeReroutedLimited' : 'delegation.noticeReroutedError',
       { from: candidateNoticeName(attempt.target), to: candidateNoticeName(all[i + 1]?.target ?? task.routing.target) })]).join(''),
     rejections: rejectionNotice(lng, task.rejections),
-    // まだ届けていない出来事（子の回の終わり・人が子へ直接送った指示）を起きた順に並べ、今の子の状態を添える（ADR 0355・0317）
+    // まだ届けていない出来事（子の回の終わり・人が子へ直接送った指示）を起きた順に並べ、今の子の状態を添える
     events: eventsNotice(lng, task),
-    // 子の worktree の 1 行（ブランチの差・ファイル数。ADR 0089）。worktree を切らない子には何も載せない（ADR 0354）
+    // 子の worktree の 1 行（ブランチの差・ファイル数）。worktree を切らない子には何も載せない
     workspace: workspaceNotice(lng, task),
   }));
   const completed = parts.length === 1 ? agentT(lng, 'delegation.notice', parts[0])
@@ -8870,7 +8870,7 @@ async function steerNotice(turn, owner, prompt, tasks, settingNotices = null, ho
 
 /**
  * 渡った合図を待つ完了通知の控え（liveNotices の値）。設定の変更の承認の結果は、台帳へ戻す口を settingNotices から作る。
- * hooks（{ delivered, redeliver }）は、長いコマンドの知らせ（ADR 0227）が受け取り・捨てられたことを知る口（メモリだけ。付け直した先には無い）
+ * hooks（{ delivered, redeliver }）は、長いコマンドの知らせが受け取り・捨てられたことを知る口（メモリだけ。付け直した先には無い）
  */
 function noticeEntry(owner, prompt, items, settingNotices = null, hooks = null) {
   return { owner, prompt, items, ...(settingNotices ? { settingNotices, redeliver: () => settingApprovals.requeue(settingNotices) } : {}),
@@ -8945,15 +8945,15 @@ function renewFailureText(renewal) {
 
 /**
  * 委譲の子のターンの実行の控え（taskExecutions の値）。makeEmit が出来事を集め、finishChild が結果にする。
- * waitingSince は、main が返答を終えて裏の作業だけを待ち始めた時刻（watchChildBackground。ADR 0170）。付け直すターンでは札の delegation から戻す
+ * waitingSince は、main が返答を終えて裏の作業だけを待ち始めた時刻（watchChildBackground）。付け直すターンでは札の delegation から戻す
  */
 function newExecution(card = null) {
   return { outcome: null, error: null, limit: null, rejections: [], waitingSince: Number.isFinite(card?.waitingSince) ? card.waitingSince : null, streamed: '', streamEnded: false,
-    // 仕事を始めた印（ADR 0302）。下の REROUTE_TOUCHED_* の出来事が 1 つでも来たら立つ。経過時間では測らない
+    // 仕事を始めた印。下の REROUTE_TOUCHED_* の出来事が 1 つでも来たら立つ。経過時間では測らない
     touched: false };
 }
 
-// 委譲の子のターンで「仕事を始めた」と数える出来事（ADR 0302）。稼働表示（activity の thinking・preparing・idle・stopping）は
+// 委譲の子のターンで「仕事を始めた」と数える出来事。稼働表示（activity の thinking・preparing・idle・stopping）は
 // プロンプトの受理で出るもので仕事の痕跡ではないので数えない。task.activity / task.command は実行の中身（hook・コマンド）の通知
 const REROUTE_TOUCHED_EVENTS = new Set(['text.delta', 'text.end', 'thinking.delta', 'thinking.end', 'tool.start', 'tool.result', 'task.activity', 'task.command']);
 const REROUTE_TOUCHED_ACTIVITY = new Set(['writing', 'running', 'compacting', 'waiting', 'retrying']);
@@ -8973,7 +8973,7 @@ function trackChild(task, signal, execution) {
     child?.ac.abort();
     // 委譲を取り消したら、子が残した ply_shell のジョブも止める（完了を待つ逃げ道。dev サーバーなどを残さない）
     void shellBridge.stopSession(task.sessionId).catch(() => {});
-    // タスクの記録の backend は、依頼元が替えた次のターンの値のことがある（ADR 0134）。止めるのは今の会話のエージェント
+    // タスクの記録の backend は、依頼元が替えた次のターンの値のことがある。止めるのは今の会話のエージェント
     resolveBackendForSession(task.sessionId).then(b => b?.stopSession?.(task.sessionId)).catch(() => {});
   };
   signal.addEventListener('abort', stopChild, { once: true });
@@ -8990,8 +8990,8 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   const childrenBusy = () => agentTasks.list(task.sessionId).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification));
   // ターンの外に残る端末（Codex）は待たない。終わっても main は再開せず、結果は変わらない（awaitedBackground）
   // 外から起きたターン（人の送信・Chrome を戻した続きなど）が合流している間・送信待ちが次のターンを始めようとしている間も待つ。
-  // 待ち終えたら closeRun で回を締める（この後に来たターンは次の回として走り、もう 1 回知らせる。ADR 0355）
-  // ply_shell のジョブは start / 裏へ移った run のどちらでも待つ。終わりの知らせで子がもう一度動き、ジョブを止めるか結果を受け取って返答を終えるまで完了にしない（ADR 0227）
+  // 待ち終えたら closeRun で回を締める（この後に来たターンは次の回として走り、もう 1 回知らせる）
+  // ply_shell のジョブは start / 裏へ移った run のどちらでも待つ。終わりの知らせで子がもう一度動き、ジョブを止めるか結果を受け取って返答を終えるまで完了にしない
   const free = () => !sessionBusy(task.sessionId) && !agentTasks.joining(task.taskId) && !outbox.busySessions().includes(task.sessionId);
   const shellBusy = () => shellBridge.running(task.sessionId) || shellEndWaiting(task.sessionId);
   for (;;) {
@@ -9030,7 +9030,7 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   const withNote = error => [error, historyNote].filter(Boolean).join('\n') || null;
   if (agentTasks.list(task.sessionId).some(r => r.notification === 'unknown')) return { outcome: 'error', text, error: withNote(agentT(await agentLocaleFor(task.parentSessionId), 'delegation.noticeUnknown')), rejections, touched: Boolean(execution.touched), ...extra };
   // 上限で止まった（limited）は、解除時刻・枠と、止まった委譲先（エージェント・モデル・アカウント）を結果に添える
-  // （台帳の row.limit。失敗と分けて知らせ、自動の振り分けがいつまで選ばないかを添える。ADR 0229、Issue #111）
+  // （台帳の row.limit。失敗と分けて知らせ、自動の振り分けがいつまで選ばないかを添える。、Issue #111）
   const limit = !signal.aborted && execution.outcome === 'limited' && execution.limit
     ? { resetsAt: execution.limit.resetsAt ?? null, window: execution.limit.window ?? null,
       backend: execution.limit.backend ?? null, model: execution.limit.model ?? null, account: execution.limit.account ?? null } : null;
@@ -9165,7 +9165,7 @@ const remoteAgentBridge = parentPortRemoteAgent(hostedPort ?? cloudAgentPort);
 const remoteDelegation = createRemoteDelegation({
   bridge: remoteAgentBridge, tasks: () => agentTasks, agentT, titleOf: async id => (await store.get(id)).title ?? '', cards: remoteCards,
   locale: () => currentLocale(), changed: () => permissionsChanged(), log: line => console.log(`  ${line}`),
-  // ホストが落ちたままのとき・つながり直したときの、依頼元の会話への知らせ（無音の通知と同じ道。ADR 0171）
+  // ホストが落ちたままのとき・つながり直したときの、依頼元の会話への知らせ（無音の通知と同じ道）
   deliverNotice: async (owner, build) => {
     if (isRemoteOwner(owner)) return 'ok';
     if (await noticeBlocked(owner)) return 'requeue';
@@ -9200,7 +9200,7 @@ agentTasks = await createAgentTasks({
   cancelHost: row => remoteDelegation.cancelHost(row),
   // コンピューターの操作のロックを待っている子は、黙っているとは数えない（承認待ちではないので ply_task_wait の waiting にはしない）
   lockWaiting: sessionId => computerLock.snapshot().some(s => s.sessionId === sessionId && s.state === 'waiting'),
-  // 委譲の子が止まった（完了・失敗・取り消し）: 子のエージェントのブラウザーのデーモンを止め、置き場を消す。依頼元の会話は消すまで止めない（ADR 0180）
+  // 委譲の子が止まった（完了・失敗・取り消し）: 子のエージェントのブラウザーのデーモンを止め、置き場を消す。依頼元の会話は消すまで止めない
   ended: sessionId => {
     if (!agentBrowserEndpoints || agentBrowserBusy(sessionId)) return;
     discardBrowserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId, busy: agentBrowserBusy })
@@ -9235,11 +9235,11 @@ agentTasks = await createAgentTasks({
     if (!(await fs.stat(cwd)).isDirectory()) throw new Error(agentT(lng, 'delegation.cwdNotDirectory'));
     // 自動の振り分けで選んだ委譲先（agentBridge の call の routeDelegation）と、人が使用量を見て選び直した委譲先。
     // 公式の候補は使用枠で選んでいるので、接続先は継がず公式で走らせ、アカウントも選んだものを使う。
-    // 互換の接続先の候補を選んだときは、その接続先で走らせる（ADR 0361。docs/agent-delegation.md「委譲先の自動選択」）
+    // 互換の接続先の候補を選んだときは、その接続先で走らせる（docs/agent-delegation.md「委譲先の自動選択」）
     const auto = args.routing?.mode === 'auto' || manual;
-    // 振り分け・依頼元の名指し（ply_delegate の endpoint）で決めた互換の接続先（ADR 0361）
+    // 振り分け・依頼元の名指し（ply_delegate の endpoint）で決めた互換の接続先
     const routedEndpoint = endpointCapable(backend) ? String(args.routing?.target?.endpoint ?? args.endpoint ?? '') : '';
-    // 依頼元が固定の委譲で選んだアカウント（routeDelegation の requestedAccount が確かめた内部の値。ADR 0205・0222）。
+    // 依頼元が固定の委譲で選んだアカウント（routeDelegation の requestedAccount が確かめた内部の値）。
     // 互換の接続先はアカウントを使わないので、自動と同じく接続先は継がず公式で走らせる
     const chosen = !auto && !routedEndpoint && Boolean(accountKind(backend)) && typeof args.account === 'string';
     // 接続先（決定 3）: 同じエージェントへの委譲なら親の会話の接続先を継ぐ。違うエージェントへは公式に戻す（形式が合わない）
@@ -9252,7 +9252,7 @@ agentTasks = await createAgentTasks({
     const sourceBackend = parent?.backend?.id ?? (await store.get(owner)).backend;
     const carried = !inheritedAccount ? '' : auto || chosen || sourceBackend === backend.id ? inheritedAccount
       : await accountHas(backend, inheritedAccount) ? inheritedAccount : '';
-    // アカウントを書かない固定の委譲は、段ごとの候補に入っているアカウントだけを使う（継ぐアカウントが入っていなければ段の中から選ぶ。ADR 0264）。
+    // アカウントを書かない固定の委譲は、段ごとの候補に入っているアカウントだけを使う（継ぐアカウントが入っていなければ段の中から選ぶ）。
     // 互換の接続先はアカウントを使わないので見ない
     const tierRule = !auto && !chosen && !endpoint && Boolean(accountKind(backend)) && (await accountRows(backend)).length > 0;
     const account = routedEndpoint ? '' : tierRule ? await tierAccountFor(backend, carried, typeof args.model === 'string' ? args.model : null, lng) : carried;
@@ -9266,7 +9266,7 @@ agentTasks = await createAgentTasks({
     }
     // 選んだモデルを使えなくなっていたら、黙って既定に落とさず断る
     if (auto && model !== args.model) throw new Error(agentT(lng, 'routing.modelUnavailable', { model: args.model, backend: backend.id }));
-    // 自動の振り分け・人が選び直した委譲の子の強さは、上書き → 段の既定 → そのモデルに合わせる（ADR 0164）。
+    // 自動の振り分け・人が選び直した委譲の子の強さは、上書き → 段の既定 → そのモデルに合わせる。
     // 振り分けでは断らず、モデルが持たない強さは合わせて記録に残す。固定の委譲は依頼元が書いた値のまま（検証する）
     const { effort, decided } = auto ? await routedEffort({ settings: routingSettingsCache, tier: manual ? args.routing.effortTier ?? null : args.routing.tier ?? null,
       candidate: candidateId(backend.id, model, accountKind(backend) && !endpoint ? account || null : null, endpoint || null), backend, model, cwd, endpoint })
@@ -9290,7 +9290,7 @@ agentTasks = await createAgentTasks({
       : { account: accountKind(backend) ? account : null, ...label };
     const routing = args.routing ? { ...routed, target: { backend: backend.id, model, ...where, effort:(decided?.source === 'model' ? decided.effort : effort) || null },
       ...(decided ? { effortSource: decided.source, ...(decided.tier ? { effortTier: decided.tier } : {}), ...(decided.asked ? { effortAsked: decided.asked } : {}) } : {}) } : null;
-    // worktree（ADR 0089）。子の作業場所をここで作る。作れなければ（git でない・コミットが無い・失敗）今の場所のまま走らせる
+    // worktree。子の作業場所をここで作る。作れなければ（git でない・コミットが無い・失敗）今の場所のまま走らせる
     let worktree = null;
     if (args.isolate === true) {
       const made = await worktreeHost.createForTask({ cwd, owner, taskId });
@@ -9324,7 +9324,7 @@ agentTasks = await createAgentTasks({
     return { backend: backend.id, model, effort, cwd, mode, sessionId, ...(worktree ? { worktree } : {}), ...(routing ? { routing } : {}),
       ...(remoteReq ? { requester: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title } } : {}) };
   },
-  // 上限なら同じ子の次のターンを予約し、仕事前のエラーなら新しい子の会話を作る（ADR 0302）。
+  // 上限なら同じ子の次のターンを予約し、仕事前のエラーなら新しい子の会話を作る。
   // 候補の選び方・子の会話の作り方は prepare の自動の分と同じ規則（公式の接続先・使用量で選んだアカウント・段の強さ）。
   // worktree は新しく作らずタスクのものを継ぐ（片付け済みなら execute の renewTaskWorktree が作り直す）。
   // 失敗した子の会話は消さず、delegation に superseded を添えて残す。次の候補が無ければ null
@@ -9341,7 +9341,7 @@ agentTasks = await createAgentTasks({
       : [...(prev.attempts ?? []), { target: prev.target, reason: failed?.modelRejected ? 'model_rejected' : null }];
     for (const a of excluded)
       if (a?.target?.backend && a.target.model) rejected[targetCandidate(a.target)] = a.reason ?? 'rejected_before_work';
-    // CLI/API がモデルを断った（最初のターン。ADR 0311）: その枠をしばらく振り分けから外し、続く委譲も選ばない
+    // CLI/API がモデルを断った（最初のターン）: その枠をしばらく振り分けから外し、続く委譲も選ばない
     if (failed?.modelRejected && prev.target?.backend && prev.target.model)
       modelRejects.record({ backend: prev.target.backend, model: prev.target.model,
         account: prev.target.endpoint ? endpointSlot(prev.target.endpoint) : limitAccount(prev.target.backend, prev.target.account), message: failed.error });
@@ -9444,9 +9444,9 @@ agentTasks = await createAgentTasks({
   },
   execute: async (task, prompt, signal, meta = {}) => {
     if (signal.aborted) return { outcome: 'aborted' };
-    // 外から起きたターン（meta.external。ADR 0355）は送信待ちが始めるターンなので、忙しいかは runTurn が見る（requeue で送信待ちへ戻る）
+    // 外から起きたターン（meta.external）は送信待ちが始めるターンなので、忙しいかは runTurn が見る（requeue で送信待ちへ戻る）
     if (!meta.external && sessionBusy(task.sessionId)) return { requeue: true };
-    // 子の会話を人が消した（sessions.delete。ADR 0147）。追加の指示・やり直しは、消した会話を作り直さずに失敗で返す
+    // 子の会話を人が消した（sessions.delete）。追加の指示・やり直しは、消した会話を作り直さずに失敗で返す
     if (!(await resolveBackendForSession(task.sessionId))) throw new Error(agentT(await agentLocaleFor(task.parentSessionId), 'delegation.childDeleted'));
     const execution = newExecution();
     const release = trackChild(task, signal, execution);
@@ -9454,7 +9454,7 @@ agentTasks = await createAgentTasks({
       // 追加の指示（ply_task_send）で再開した子の作業場所が、前の完了で片付いていたら作り直す（元の場所に書かせない）
       const renewal = await renewTaskWorktree(task).catch(e => ({ needed: true, ok: false, worktree: null, reason: 'git', error: String(e?.message ?? e) }));
       if (renewal.needed && !renewal.ok) {
-        // 外から起きたターン（人の送信など）は始めずに断る。発言は送信待ちに「送れなかった」で残り、理由を人の言語で出す（ADR 0360 §3）
+        // 外から起きたターン（人の送信など）は始めずに断る。発言は送信待ちに「送れなかった」で残り、理由を人の言語で出す
         if (meta.external) meta.external.refuse?.(t('queue.worktreeRenewFailed', { reason: renewFailureText(renewal) }));
         return { outcome: 'error', text: '', error: agentT(await agentLocaleFor(task.parentSessionId), 'delegation.worktreeRenewFailed') };
       }
@@ -9478,13 +9478,13 @@ agentTasks = await createAgentTasks({
       return await finishChild(task, signal, execution, outcome, renewed);
     } finally { release(); }
   },
-  // 依頼元の会話を人が止めたままか（直前のターンが人の中断で終わり、その後ターンが始まっていない。ADR 0355）。
+  // 依頼元の会話を人が止めたままか（直前のターンが人の中断で終わり、その後ターンが始まっていない）。
   // その間は、終了通知でその会話のターンを始めない（次のターンの始めに beginTurn が takeHeld で渡す）。
-  // 上限・ログイン切れ・再起動など人の中断でない止まり方は数えない（子が終われば起こす。ADR 0355 §7・0161）
+  // 上限・ログイン切れ・再起動など人の中断でない止まり方は数えない（子が終われば起こす。・0161）
   ownerStopped: owner => !isRemoteOwner(owner) && !runtime.turns.has(owner) && interruptedOf(store.peek(owner)?.interrupted)?.reason === 'user',
   // 依頼元が完了通知を受け取れるか。受け取れない間、委譲の管理は通知の状態を書き換えない（保存を減らす）
   ready: async task => isRemoteOwner(task.parentSessionId) ? remoteAgentPort.online(parseRemoteOwner(task.parentSessionId)?.deviceId) : !(await noticeBlocked(task.parentSessionId)),
-  // 走っている依頼元のターンへ、今すぐ途中送信で渡せるか（無音・コマンドの通知は使わない。ADR 0057）
+  // 走っている依頼元のターンへ、今すぐ途中送信で渡せるか（無音・コマンドの通知は使わない）
   steerable: async task => !isRemoteOwner(task.parentSessionId) && Boolean(await noticeTarget(task.parentSessionId)),
   // 追加指示を受け付けた直後（agentTasks が保存した時点）。会話への位置はこの出来事の位置（streamSeq）で確定する。
   // 画面の行の向こう側は instructions の記録（state）で描くので、渡るまでの表示も位置もこれだけで済む
@@ -9526,7 +9526,7 @@ agentTasks = await createAgentTasks({
     }
     return null;
   },
-  // 走っている子のターンへ、追加指示を今すぐ途中送信で渡せるか（ADR 0065）。instruction は先頭の指示（{ nextTurn }）
+  // 走っている子のターンへ、追加指示を今すぐ途中送信で渡せるか。instruction は先頭の指示（{ nextTurn }）
   childSteerable: async (task, instruction) => Boolean((await childTarget(task.sessionId, instruction)).turn),
   steer: steerInstruction,
   // 同じ依頼元への完了通知をまとめて 1 つ届ける。走っているターンへ渡せれば途中送信で（noticeTarget）、
@@ -9580,7 +9580,7 @@ agentTasks = await createAgentTasks({
       title: delegatedNoticeTitle(task), command: redactForPeer(command.command, 200), minutes: command.elapsedMinutes });
     return runTurn({ sessionId: owner, prompt }, () => {}, { internal: true, onAccepted: accepted });
   },
-  // 子が上限・一時的な失敗のあと再試行を待っている（OpenCode の session.status の retry。ADR 0229）。makeEmit が turn.retry に置く
+  // 子が上限・一時的な失敗のあと再試行を待っている（OpenCode の session.status の retry）。makeEmit が turn.retry に置く
   retrying: sessionId => runtime.turns.get(sessionId)?.retry ?? null,
   deliverLimitSwitch: async (task, target, { redeliver }) => {
     const owner = task.parentSessionId;
@@ -9618,7 +9618,7 @@ agentTasks = await createAgentTasks({
     const prompt = agentT(lng, 'delegation.silenceNotice', { taskId: task.taskId, title: delegatedNoticeTitle(task), minutes });
     return runTurn({ sessionId: owner, prompt }, () => {}, { internal: true, onAccepted: accepted });
   },
-  // 子の main が返答を終えて裏の作業だけを待っている（ADR 0170）。止めずに、待っているものを依頼元へ見せる
+  // 子の main が返答を終えて裏の作業だけを待っている。止めずに、待っているものを依頼元へ見せる
   backgroundWaiting: sessionId => {
     const execution = taskExecutions.get(sessionId);
     const turn = runtime.turns.get(sessionId);
@@ -9641,7 +9641,7 @@ agentTasks = await createAgentTasks({
     return runTurn({ sessionId: owner, prompt: backgroundNotice(lng, task.host ? { ...task, title: delegatedNoticeTitle(task) } : task, notice, reply) }, () => {}, { internal: true, onAccepted: accepted });
   },
 });
-// 普通の会話の長いコマンドを、その会話自身へ知らせる（ADR 0227 §2）。委譲の子は上の台帳が親へ知らせる。止めない。
+// 普通の会話の長いコマンドを、その会話自身へ知らせる。委譲の子は上の台帳が親へ知らせる。止めない。
 // 走っているターンへは途中送信で渡し（渡った合図で受け取り）、渡せなければ空いてから新しいターンで渡す。
 // 受け取られないまま（エージェントが自分のシェルのツールの中で固まっている）なら、通知の一覧のあなた待ちに載せる
 sessionCommands = createSessionCommands({
@@ -9668,7 +9668,7 @@ await recordTaskStops(agentTasks.restored, 'restart', { restart: true });
 bootStage('tasks');
 // ホストに任せたタスクの写し: 動いていたものはホストで続いている。ホストの便りを聞き、つながり次第追いつく（remote-delegation.mjs）
 remoteDelegation.start();
-// 持ち主の居ないエージェントのブラウザーのデーモンと置き場の掃除（起動の 1 分後と 1 時間ごと。ADR 0180）。
+// 持ち主の居ないエージェントのブラウザーのデーモンと置き場の掃除（起動の 1 分後と 1 時間ごと）。
 // 持ち主は記録にある会話と走っているターン。終わった委譲の子のものも止める
 if (agentBrowserEndpoints) {
   const sweep = async () => {
@@ -9685,7 +9685,7 @@ if (agentBrowserEndpoints) {
 // 活動はメモリだけで更新される。変化をまとめ、最大 30 秒に 1 通だけ状態の便りへ載せる。
 const remoteTelemetryTimer = setInterval(() => remoteTasksChanged(true), 30_000);
 remoteTelemetryTimer.unref();
-// 設定の変更の承認の結果を会話へ届ける（ADR 0088）。届け方は委譲の完了通知と同じ（ADR 0057）: 走っているターンへ途中送信で渡せればそこへ、
+// 設定の変更の承認の結果を会話へ届ける。届け方は委譲の完了通知と同じ: 走っているターンへ途中送信で渡せればそこへ、
 // 渡せなければ会話が空いてから新しいターンで。前の起動で待っていた要求は、再起動で取り下げた結果として届ける
 secretsTurnsReady = true;
 settingApprovals = await createSettingApprovals({
@@ -9711,7 +9711,7 @@ settingApprovals = await createSettingApprovals({
   },
 });
 if (settingApprovals.restored) console.log(`  前の起動で承認を待っていた設定の変更 ${settingApprovals.restored} 件を取り下げた（結果を会話へ届ける）`);
-// worktree: 台帳と git worktree list を突き合わせ（作成の途中で落ちたものは巻き戻す）、使っていない片付けられるものを消す（ADR 0089）
+// worktree: 台帳と git worktree list を突き合わせ（作成の途中で落ちたものは巻き戻す）、使っていない片付けられるものを消す
 await worktreeHost.worktrees.reconcile()
   .then(r => { const n = Object.values(r).reduce((a, l) => a + l.length, 0); if (n) console.log(`  worktree を ${n} 件整理した`); })
   .catch(e => console.error('  worktree の整理に失敗:', String(e?.message ?? e)));
@@ -9757,10 +9757,10 @@ function makeBotHost() {
     // スレッドを分ける（channels.branchThread）: bot の会話の発言（分けた行）を読み、切り口で会話を分ける
     readMessages: async (id) => { const backend = await resolveBackendForSession(id); return backend?.getMessages ? backend.getMessages(id) : []; },
     forkSession: ({ sessionId, beforeMessageId }) => forkConversation({ sessionId, ...(beforeMessageId ? { beforeMessageId } : {}), reason: 'branch' }, { by: 'human' }),
-    // スレッドの送り直し（channels.resend）: 巻き戻せるかを先に全部確かめ、確かめた後で巻き戻す（ADR 0102 の順）
+    // スレッドの送り直し（channels.resend）: 巻き戻せるかを先に全部確かめ、確かめた後で巻き戻す
     rewindPlan: async ({ sessionId, beforeMessageId }) => (await pickBackend(sessionId)).rewindPlan(sessionId, { beforeMessageId }),
     rewindSession: (args) => rewindConversation(args),
-    // 隠れた会話（夜の整理・心拍）をネイティブの会話ごと消す。消せないバックエンド・走っている会話は残して false（ADR 0127）
+    // 隠れた会話（夜の整理・心拍）をネイティブの会話ごと消す。消せないバックエンド・走っている会話は残して false
     deleteHidden: async id => {
       if (sessionBusy(id) || !HIDDEN_BOT_KINDS.has((await store.get(id)).bot?.kind)) return false;
       if (!await conversation(id)) { await store.removeSession(id); return true; }
@@ -9771,9 +9771,9 @@ function makeBotHost() {
       await store.removeSession(id);
       return true;
     },
-    // bot のアカウント（bots.setAccount。ADR 0224）の検査: そのエージェントに登録があり、使えるものだけ選ばせる（入力欄と同じ一覧）
+    // bot のアカウント（bots.setAccount）の検査: そのエージェントに登録があり、使えるものだけ選ばせる（入力欄と同じ一覧）
     accountList: async (backendId) => { const b = getBackend(backendId); return b ? accountRows(b) : []; },
-    // bot の互換の接続先（bots.setAccount。ADR 0359）: そのエージェントに登録のある接続先だけ選ばせる。心拍の内部呼出しは resolve（引けなければ投げる）
+    // bot の互換の接続先（bots.setAccount）: そのエージェントに登録のある接続先だけ選ばせる。心拍の内部呼出しは resolve（引けなければ投げる）
     endpointHas: (backendId, id) => compatEndpoints.has(id, backendId),
     endpointRow: (id) => endpointRow(id),
     endpointResolve: (id, backendId) => compatEndpoints.resolve(id, backendId),
@@ -9870,7 +9870,7 @@ async function runTurnInternal(args, onStarted, hooks) {
 }
 
 /**
- * 区切り（放置後の送信。「会話の区切りで、記録から組み立て直す」ADR 0287）: 送信のターンの直前に確かめ、条件がそろえば
+ * 区切り（放置後の送信。「会話の区切りで、記録から組み立て直す」）: 送信のターンの直前に確かめ、条件がそろえば
  * 今のネイティブの会話を捨てて、次の送信を新しい会話＋記録からの引き継ぎで始める印を立てる。
  * 条件は放置の圧縮と同じ組（全体・そのエージェントの行が入っていて、使用トークンが最小サイズ以上）に、
  * キャッシュの持ち時間を過ぎた（エージェントごとの rebuildIdleMinutes）ことを足す。圧縮のターン・中断中・委譲の子・bot は対象外。
@@ -9965,13 +9965,13 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const agentLocale = sessionId ? await ensureAgentLocale(sessionId) : currentLocale();
   const permissionMode = await resolveMode(sessionId, reserved ? reserved.mode || undefined : args?.mode, backend);
   // 予約のモデルは選んだときに確かめ、送る直前に形を確かめた値をそのまま渡す。予約の無い送信も同じく、保存値を一覧で裁かず
-  // そのまま渡す（一覧が縮んでいても黙って既定へ戻さない。別エージェントのモデルだけ既定に戻す。sendModel。ADR 0309）
+  // そのまま渡す（一覧が縮んでいても黙って既定へ戻さない。別エージェントのモデルだけ既定に戻す。sendModel）
   const model = reserved ? reserved.model : await sendModel(sessionId, args?.model, backend, endpointId);
   const askedEffort = reserved ? reserved.effort ?? '' : args?.effort ?? (delegated ? (await store.get(sessionId)).effort ?? '' : undefined);
   const effort = delegated && askedEffort !== undefined
     ? await validateEffort(backend, askedEffort, model, cwd, endpointInfo, { allowUnlistedModel: true })
     : await resolveEffort(sessionId, askedEffort, backend, model, cwd, endpointInfo);
-  // worktree（ADR 0089）。使う場所が worktree の中なら控える（片付けの印・取り込みを頼む相手）。片付けている最中の場所では始めない。
+  // worktree。使う場所が worktree の中なら控える（片付けの印・取り込みを頼む相手）。片付けている最中の場所では始めない。
   const worktreeEntry = await worktreeHost.worktrees.byPath(cwd);
   if (worktreeEntry && worktreeEntry.state !== 'ready') throw new Error(t('worktree.cleaning'));
   if (sessionId) {
@@ -10002,7 +10002,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
         ), { live: false }).catch(err => console.error('  設定の変更の跡を残せません:', String(err?.message ?? err)));
       }
     }
-    // 委譲の子なら、タスクの記録を実際に走る値に合わせる（依頼元が替えた予約を人が取り消した・替えたとき。ADR 0134）
+    // 委譲の子なら、タスクの記録を実際に走る値に合わせる（依頼元が替えた予約を人が取り消した・替えたとき）
     const synced = await agentTasks?.sync(sessionId, { backend: backend.id, model, effort, mode: permissionMode, account: accountKind(backend) ? accountId : null }).catch(() => null);
     if (synced) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: synced });
   }
@@ -10026,7 +10026,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const effectiveSettings = attachDocPolicy(await contextSettings.get(cwd), rawContextCfg, docAgentsCfg);
   const { policy: followed, changed: settingsChanged } = followSettings(previousContext?.policy ?? null, effectiveSettings,
     { keepNative: !previousContext && baseline.messages.length > 0 });
-  // どのエージェントのターンか（外部 MCP を名前ごとに中継・止めるために使う。ADR 0327）。読み込み直しも同じエージェントで解く
+  // どのエージェントのターンか（外部 MCP を名前ごとに中継・止めるために使う）。読み込み直しも同じエージェントで解く
   let policy = { ...followed, agent: backend.id };
   // Pleiad 担当のコンテキストを受け取れないバックエンド（antigravity）では、担当が Pleiad でもエージェント任せとして扱う。
   // 開いても届かない上に、外部 MCP へ無駄に接続（stdio なら起動）してしまう
@@ -10034,8 +10034,8 @@ async function prepareTurn(args, hooks, compactionRevision) {
   let resolvedContext = plyContext ? await resolveRuntime(policy, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), snapshots: CONTEXT_SNAPSHOTS, locale: agentLocale, agent: backend.id,
     devinImportsStopped: await hooksAgents.importsStoppedFor(backend.id, cwd) }) : null;
   // 名前ごとのモデルで、指示・Skills がエージェントそのまま、中継する MCP も止める名前も 0 なら、エージェント任せの道と同じにする
-  // （ターンだけの口・中継を起こさない。ADR 0327 / ADR 0337）
-  // off にしたのに止められなかった名前（作業場所の定義・リンクを作れない PC）だけは、エージェント任せの記録にも残す（右パネルの鍵。ADR 0336）
+  // （ターンだけの口・中継を起こさない。/ ）
+  // off にしたのに止められなかった名前（作業場所の定義・リンクを作れない PC）だけは、エージェント任せの記録にも残す（右パネルの鍵）
   let unstopped = [];
   if (nativeEquivalentTurn(policy, resolvedContext)) {
     unstopped = unstoppedMcp(resolvedContext.report);
@@ -10058,7 +10058,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const contextRecord = { policy: refreshedContext || appliedSettings ? { ...policy, refreshedAt: new Date().toISOString() } : policy,
     pin: resolvedContext?.pin ?? (plyContext ? null : previousContext?.pin ?? null), report: resolvedContext?.report ?? nativeContextReport(policy, cwd, backend, undefined, unstopped),
     delivered: { backend: backend.id, entries: delivered },
-    // Pleiad が足した文の量（ADR 0056）。渡す文が出そろった所（下の runArgs の後）で数え直す。それまでは前のターンの値を見せる
+    // Pleiad が足した文の量。渡す文が出そろった所（下の runArgs の後）で数え直す。それまでは前のターンの値を見せる
     ...(previousContext?.plyParts ? { plyParts: previousContext.plyParts } : {}) };
   // Pleiad の指示（core/ply-instructions.mjs）。担当によらず、ターンごとに今の設定・モード・子かどうか・エージェントで決める。
   // 渡すのは ply_agents の instructions の後ろ（下の agentRuntime）。項目ごとに入れたか（入れなかった理由）を会話の記録に残し、右パネルに出す
@@ -10067,7 +10067,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     canDelegate: canDelegate(backend.modes()[permissionMode]), bridge: Boolean(backend.capabilities?.plyAgents),
     agent: INSTRUCTION_AGENTS.includes(backend.id) ? backend.id : null });
   if (added) contextRecord.added = added;
-  // Hooks の担当が Pleiad の場所（ADR 0049）。このエージェントへ渡す登録・止めるネイティブ・渡せないものを組み立て、会話の記録に残す。
+  // Hooks の担当が Pleiad の場所。このエージェントへ渡す登録・止めるネイティブ・渡せないものを組み立て、会話の記録に残す。
   // 組み立てられなければ送らない（ネイティブと登録が二重に動くか、どちらも動かないため）
   let hooksTurn = null;
   try { if (backend.capabilities?.hooks) hooksTurn = await prepareHooksTurn({ agent: backend.id, cwd, ctx: { plyHooks, hooksConfig, hooksAgents, dataDir: store.dataDir, findNode: findNodeOnPath,
@@ -10127,9 +10127,9 @@ async function prepareTurn(args, hooks, compactionRevision) {
     // 受理した途中送信（送信待ちの項目）のうち、渡った合図（userMessage.delivered / dropped）をまだ待っているものの id（steerConfirms のバックエンドだけ）。札の steers
     pendingSteers: new Set(),
     ended: false,
-    // このターンが使う Claude のアカウント（Pleiad で発行したトークン）の id と名前。401 の失敗の行に名前を出す（makeEmit。ADR 0212）
+    // このターンが使う Claude のアカウント（Pleiad で発行したトークン）の id と名前。401 の失敗の行に名前を出す（makeEmit）
     authAccount: account ? { id: account.id, name: account.name } : null,
-    // 互換の接続先の会話で実際に送るモデル（モデルを選んでいなければ接続先のメインのモデル）。429 を委譲の候補の枠に記録する鍵（ADR 0361）
+    // 互換の接続先の会話で実際に送るモデル（モデルを選んでいなければ接続先のメインのモデル）。429 を委譲の候補の枠に記録する鍵
     slotModel: endpointId ? model || endpointInfo?.roles?.main || '' : null,
     info: {
       sessionId,
@@ -10173,9 +10173,9 @@ async function prepareTurn(args, hooks, compactionRevision) {
     },
   });
 
-  // 入力欄の `!` の結果（ADR 0054）。人の発言のターンでだけ、発言と一緒に渡す（完了通知で再開するターン・圧縮では渡さない）。
+  // 入力欄の `!` の結果。人の発言のターンでだけ、発言と一緒に渡す（完了通知で再開するターン・圧縮では渡さない）。
   // 'host' の会話は未送の追記を shouldQuery: false の行で先に渡す。'native'（Codex）はエージェントの会話に既に入っている。
-  // 「渡さない」の行は渡さず、渡った後に会話に残す行へ移す（ADR 0055）
+  // 「渡さない」の行は渡さず、渡った後に会話に残す行へ移す
   const shellHandoff = sessionId && !hooks.internal && !hooks.compact && shellMode(backend)
     ? (shellMode(backend) === 'host' ? await shellRuns.appendsFor(sessionId) : { ids: [], skipped: [], lines: [] }) : null;
 
@@ -10271,7 +10271,7 @@ function bindTurnContext(ctx) {
 }
 
 /**
- * 記録からの組み立て直しの区切り（ADR 0287）を会話へ残し、全画面へ配る。conversations.mjs の引き継ぎの包みが
+ * 記録からの組み立て直しの区切りを会話へ残し、全画面へ配る。conversations.mjs の引き継ぎの包みが
  * args.onContextRebuild 経由で渡す。start は組み立て中の帯だけ（会話へは残さない）。complete/failed は区切りの記録（rebuilds）へ。
  * at は区切りの直後の発言の前に置くため、その発言の時刻の直前（区切りは発言がエージェントへ渡る直前に組み立てる）
  */
@@ -10294,7 +10294,7 @@ async function beginTurn(ctx) {
     permissionMode, model, effort, attachments, contextRecord, hooksTurn, turn, emit,
     resolvedContext, shellHandoff } = ctx;
 
-  // 依頼元を人が止めている間に終わった子の終了通知（ADR 0355）は、ターンを始めずに貯めてある。このターンの始めに渡す。
+  // 依頼元を人が止めている間に終わった子の終了通知は、ターンを始めずに貯めてある。このターンの始めに渡す。
   // 人が止めていたか（中断の印。理由が user）は、印を消す前に読む（ownerStopped と同じ）。圧縮のターンでは渡さない（次の普通のターンで渡す）
   if (sessionId && !hooks.compact && agentTasks) {
     const stopped = interruptedOf(store.peek(sessionId)?.interrupted)?.reason === 'user';
@@ -10307,7 +10307,7 @@ async function beginTurn(ctx) {
     }
   }
   // 次のターンが始まったので中断の印を消し、走っている印を付ける（新しい会話は id が決まったとき。makeEmit の session）
-  // 圧縮のターンは印も置く（落ちたら、起動で中断として残してもう一度頼む。ADR 0270 段 4）
+  // 圧縮のターンは印も置く（落ちたら、起動で中断として残してもう一度頼む）
   if (sessionId) await store.setMeta(sessionId, { turnStartedAt: turn.startedAtMs, interrupted: null,
     ...(hooks.compact ? { compacting: { trigger: hooks.compact, at: Date.now() } } : {}) }).catch(err => {
     console.error("  ターンの開始の記録に失敗:", String(err?.message ?? err));
@@ -10332,7 +10332,7 @@ async function beginTurn(ctx) {
   if (hooks.internal && !hooks.quiet) {
     await recordTaskNotice(sessionId, prompt);
     // bot の会話へ渡すチャンネルの出来事・記憶の包みは、履歴と同じ行の形で出す（splitLeadingNotes）。それ以外は、本文も載せる。
-    // 画面の「タスクの結果で再開」の 1 行を開くと読める（ADR 0053）
+    // 画面の「タスクの結果で再開」の 1 行を開くと読める
     const rows = channelEventRows(prompt);
     if (rows.length) emit({ type: 'channelEvent', rows });
     else if (!hooks.retryUndelivered) emit({ type: 'taskNotice', text: String(prompt ?? '') });
@@ -10352,7 +10352,7 @@ async function beginTurn(ctx) {
   // 再開なら id が分かっているので先に載せる。新規は session イベントで id が決まった瞬間に（makeEmit）
   if (sessionId && attachments.length) await presentAttachments(sessionId, attachments, emit);
   if (hooks.signal?.aborted) throw new Error(t('turn.aborted'));
-  // Codex は走っている `!` のターンに発言を入れ、返答しないまま閉じる。終わるまで待ってから始める（ADR 0054）
+  // Codex は走っている `!` のターンに発言を入れ、返答しないまま閉じる。終わるまで待ってから始める
   if (sessionId && shellMode(backend) === 'native' && shellRuns.runningIn(sessionId)) {
     await shellRuns.settled(sessionId, turn.ac.signal);
     if (turn.ac.signal.aborted) throw new Error(t('turn.aborted'));
@@ -10363,7 +10363,7 @@ async function beginTurn(ctx) {
   if (turn.info.sessionId && !ctx.hooks?.internal && !ctx.hooks?.onAccepted) {
     const meta = await store.get(turn.info.sessionId);
     if (!meta?.bot && !isInternalConversationMeta(meta)) {
-      // bot でない会話へ渡すのは ToDo だけ（記憶は bot の会話にだけ渡す。ADR 0385）。以前の版が残した sessionNotes.memory は読まず、次の保存で落ちる
+      // bot でない会話へ渡すのは ToDo だけ（記憶は bot の会話にだけ渡す）。以前の版が残した sessionNotes.memory は読まず、次の保存で落ちる
       const previous = meta?.sessionNotes;
       const { items } = sessionTodos.list({ id: turn.info.sessionId });
       const { text, versions } = todoContext({ items, previous: previous?.todos,
@@ -10372,12 +10372,12 @@ async function beginTurn(ctx) {
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
     }
   }
-  // 委譲の子の Claude だけ、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親・bot は CLI の既定のまま。docs/design.md「自動圧縮」、ADR 0166）
+  // 委譲の子の Claude だけ、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親・bot は CLI の既定のまま。docs/design.md「自動圧縮」）
   const autoCompactWindow = await delegatedCompaction(ctx);
-  // 委譲の子は、可視化（出力は依頼元が受け取る）と ply_control の指示を渡さず、Claude は使わない組み込みの道具も外す（ADR 0169）
+  // 委譲の子は、可視化（出力は依頼元が受け取る）と ply_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
   const delegatedChild = Boolean(sessionMeta?.delegation);
-  // 送った設定をリポジトリの既定に覚える（ADR 0216）。覚えられなくても送信は止めない
+  // 送った設定をリポジトリの既定に覚える。覚えられなくても送信は止めない
   if (rememberableRepoTurn(sessionId, sessionMeta, hooks)) {
     const worktree = Boolean(worktreeHost.worktrees.lookup(cwd));
     await repoDefaultKey(cwd).then(key => store.rememberRepoDefault(key, {
@@ -10422,7 +10422,7 @@ async function beginTurn(ctx) {
     visualizeInstructions: delegatedChild || !backend.capabilities?.visualize ? null : visualizeInstructions(agentLocale),
     ...(delegatedChild ? { delegatedChild: true } : {}),
     // Chrome の層が使えないホスト（Windows 以外・Electron なし）や、ブラウザーを受け取れないエージェント（印 browser）では、環境・指示・ply_browser のどれも渡さない
-    // Windows では agent-browser のデーモンを Pleiad が先に起こす（子のシェルのパイプをデーモンが持ったまま残らないように。ADR 0285）
+    // Windows では agent-browser のデーモンを Pleiad が先に起こす（子のシェルのパイプをデーモンが持ったまま残らないように）
     browserEnv: !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' ? null : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: sessionId || turn.key, unlock: turn.userInitiated,
       daemon: agentBrowserEndpoints && BROWSER_PRESTART ? await locateAgentBrowser() : null, cwd, log: line => console.log(`  ${line}`) }).catch(error => { console.error('agent browser unavailable:', error.message); return null; }),
     browserInstructions: null,
@@ -10431,9 +10431,9 @@ async function beginTurn(ctx) {
     // ply_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（computerRuntimeFor）
     computerRuntime: await computerRuntimeFor(turn),
     // ply_control（操作の一覧）。印 plyControl のあるエージェントに渡す。env は会話のシェルへ渡す CLI の接続情報
-    // 委譲の子には指示（約 0.2k）だけ渡さない。MCP は残す: 子の設定変更の承認を依頼元へ中継する口（ADR 0088）が ply_control を通るため
+    // 委譲の子には指示（約 0.2k）だけ渡さない。MCP は残す: 子の設定変更の承認を依頼元へ中継する口が ply_control を通るため
     controlRuntime: !backend.capabilities?.plyControl ? null : delegatedChild ? { ...controlRuntimeFor(turn), instructions: null } : controlRuntimeFor(turn),
-    // ply_shell（ADR 0227 §1）。受け取れるエージェントだけ。nativeOff ならエージェントのシェルのツールを切る（§3）
+    // ply_shell。受け取れるエージェントだけ。nativeOff ならエージェントのシェルのツールを切る（§3）
     shellRuntime: await shellRuntimeFor(turn),
     // Pleiad の指示を受け取るが委譲の橋を持たないバックエンドだけ addedInstructions で渡す（橋を持つものは agentRuntime.instructions の後ろに足す）
     addedInstructions: backend.capabilities?.plyInstructions && !backend.capabilities?.plyAgents ? withAdded(null, contextRecord.added) : null,
@@ -10442,7 +10442,7 @@ async function beginTurn(ctx) {
     ...(hooksTurn?.runtime ? { hooksRuntime: hooksTurn.runtime } : {}),
     // 橋は会話ごとに使い回すので、Pleiad の指示はターンごとにここで足す（設定の変更が始まっている会話にも次のターンから効く）
     agentRuntime: !backend.capabilities?.plyAgents ? null : { ...agentPort, instructions: withAdded(agentPort.instructions, contextRecord.added) },
-    // アカウント（ADR 0222・0353）: Claude は専用フォルダ（束縛したバックエンドが整える）、ほかのエージェントはアカウントの置き場と資格情報
+    // アカウント: Claude は専用フォルダ（束縛したバックエンドが整える）、ほかのエージェントはアカウントの置き場と資格情報
     ...(account ? { account } : {}),
     // 互換の接続先（キーを含む。backend の中でだけ使い、ログ・イベントには出さない。core/compat-endpoints.mjs）
     ...(endpoint ? { endpoint } : {}),
@@ -10459,7 +10459,7 @@ async function beginTurn(ctx) {
     runArgs.browserInstructions = browserInstruction(runArgs.browserEnv, agentLocale, agentT);
     runArgs.browserRuntime = browserRuntimeFor(turn);
   }
-  // 秘密情報と変数（ADR 0217）。この会話の場所に渡す環境変数（シェルにだけ入る）と、名前だけの一覧の文。圧縮のターンには渡さない
+  // 秘密情報と変数。この会話の場所に渡す環境変数（シェルにだけ入る）と、名前だけの一覧の文。圧縮のターンには渡さない
   turn.secretsEnabled = !hooks.compact && Boolean(backend.capabilities?.secrets);
   // 下で読む前の世代を控える。読んだ後〜エージェントの起動までに変わったときだけ、起動の前に読み直す
   turn.secretsGen = secretsGen;
@@ -10471,7 +10471,7 @@ async function beginTurn(ctx) {
   }
   // ply_shell のコマンドへ渡す、会話のシェルの環境変数（エージェントのシェルと同じ: ブラウザー・CLI の接続・秘密情報）
   conversationConnection(turn).shellEnv = { ...(runArgs.browserEnv ?? {}), ...(runArgs.controlRuntime?.env ?? {}) };
-  // Pleiad が足した文の量（右パネルの「指示の量」。ADR 0056）。このターンで渡す文が出そろったここで数え、変わったときだけ記録し直す
+  // Pleiad が足した文の量（右パネルの「指示の量」）。このターンで渡す文が出そろったここで数え、変わったときだけ記録し直す
   const parts = plyParts({ plyAgents: Boolean(backend.capabilities?.plyAgents), context: ctx.runtimeContext?.sections ?? null,
     visualize: runArgs.visualizeInstructions, browser: runArgs.browserInstructions, agents: agentPort.instructions, added: contextRecord.added,
     computer: computerPrompt(runArgs.computerRuntime, { locale: agentLocale, agent: backend.id }), control: runArgs.controlRuntime?.instructions ?? null,
@@ -10482,7 +10482,7 @@ async function beginTurn(ctx) {
 
 /**
  * 委譲の子の Claude のターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。委譲の子でない・オフ・利用者の環境変数があれば null。
- * 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順（ADR 0166）。
+ * 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
  * 使った閾値と内訳はタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）
  */
 async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
@@ -10499,7 +10499,7 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   return plan?.window ?? null;
 }
 
-/** 委譲の子の新しい会話の最初の返答が出した固定の部分（contextBase）を、子自身の値と直近の値に残す（ADR 0166） */
+/** 委譲の子の新しい会話の最初の返答が出した固定の部分（contextBase）を、子自身の値と直近の値に残す */
 function rememberContextBase(turn, tokens) {
   const sessionId = turn.info.sessionId;
   if (!turn.contextBaseKey || !sessionId || !validContextBase(tokens)) return;
@@ -10518,7 +10518,7 @@ function hostInvokeFor(agentLocale) {
 }
 
 async function launchTurn(ctx, dispatch = null) {
-  // ターンの始まりと終わりの変更の撮影（ADR 0085）は、ADR 0354 でやめた。ここで git は走らせない（遅いファイルシステムでターンの始まりを待たせない）
+  // ここで git は走らせない（遅いファイルシステムでターンの始まりを待たせない）
   const { turn, backend, hooks, runArgs } = ctx;
   await hooks.beforeDelivery?.();
   if (dispatch) {
@@ -10594,7 +10594,7 @@ async function driveTurn(ctx, start) {
     else if (ctx.contextRecord && err?.nativeInjected) await ctx.saveContext().catch(() => {});
     if (!turn.errorShown) {
       if (turn.backend.traits?.failureDiagnostics) turn.failureReason = { source: 'server.catch', error: String(err?.message ?? err).slice(0, 1000) };
-      // コネクターの検査で止めた（ADR 0340 段 3）。会話の失敗の行が直す入口（ログインし直す・再送する）を出す。
+      // コネクターの検査で止めた。会話の失敗の行が直す入口（ログインし直す・再送する）を出す。
       // undelivered: 発言は渡っていない（送信待ちの「送れませんでした」に戻る）。画面は発言の下の行で直させ、送り直しは送信待ちの再送で行う
       const ce = err?.connectorsError;
       emit({ type: "turnResult", outcome: "error", error: String(err?.message ?? err),
@@ -10628,7 +10628,7 @@ async function closeTurn(ctx) {
   if (args.settings && !ctx.initialDelivered) recordSendPhase('sendAgentStartup', sessionId, ctx.dispatchStartedAt, 'error');
   // 渡らずに終わった `!` の行は、また「渡さない」を切り替えられる
   if (ctx.shellHandoff && !ctx.shellHanded) shellRuns.release(sessionId, ctx.shellHandoff);
-  // 渡らずに終わった、止められている間の終了通知（ADR 0355）は pending に戻す（普通の配送か、次のターンの始めに渡る）
+  // 渡らずに終わった、止められている間の終了通知は pending に戻す（普通の配送か、次のターンの始めに渡る）
   if (ctx.heldNotice && !ctx.heldNoticeTaken) {
     ctx.heldNoticeTaken = true;
     await store.recordTaskNoticeReceipt(sessionId, ctx.heldNotice.tasks, 'undelivered').catch(() => {});
@@ -10653,7 +10653,7 @@ async function closeTurn(ctx) {
     if (turn.backend.traits?.failureDiagnostics) turn.failureReason = { source: 'saveContext', error: t('turn.contextSaveFailed') };
     emit({ type: 'turnResult', outcome: 'error', error: t('turn.contextSaveFailed') });
   });
-  // 作った PR の覚え書きを残す（作った瞬間に書いた分は、変わらないので書かない。返答の下の変更の行は ADR 0354 でやめた）
+  // 作った PR の覚え書きを残す（作った瞬間に書いた分は、変わらないので書かない）
   if (turn.gitCalls && turn.info.sessionId) await recordPrs(turn.info.sessionId, turn.gitCalls.events());
   await endTurn(turn, emit, { record: ctx.didStart });
 }
@@ -10900,7 +10900,7 @@ async function restoreTurn(card, source) {
   // 止め始めていたターン（T7）。中断をもう一度送るのは adoptTurn
   if (fields.stopping) turn.info.stopping = true;
   turn.savedHookLeaks = savedHookLeaks(contextRecord?.hooks, startedAtMs);
-  // 古い版が書いた turn card の fields.git（始まりの撮影。ADR 0085・T33）は読まない（ADR 0354 で撮影をやめた）
+  // 古い版がターンのカードに書いた fields.git（ターン開始時の変更の記録）は読まない。
   turn.ac.signal.addEventListener('abort', () => { turn.stops ??= captureStops(turn); touchCard(turn); }, { once: true });
   turn.worktreeId = (await worktreeHost.worktrees.byPath(cwd).catch(() => null))?.id ?? null;
   turn.gitCalls = createCallTracker();
@@ -11013,7 +11013,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
         const hooksTurn = ctx.card.hooks && backend.capabilities?.hooks ? await prepareHooksTurn({ agent: backend.id, cwd: ctx.cwd, ctx: { plyHooks, hooksConfig, hooksAgents, dataDir: store.dataDir, findNode: findNodeOnPath,
           context: { owners: ctx.policy?.owners ?? {}, delivered: false } } }).catch(e => { console.error(`  Hooks を組み直せない（${sessionId}）:`, String(e?.message ?? e)); return null; }) : null;
         // ply_context の口（Pleiad がコンテキストを担当する会話。2c）。札のトークンで開き直す。外部の stdio MCP は、保持役の子が居ればその子のまま
-        // （状態が残る。ADR 0270 段 2c）、居なければこのターンのために起こし直す（R15。ツールの名前は項目の id とツールの名前から決まるので同じ）。
+        // （状態が残る）、居なければこのターンのために起こし直す（R15。ツールの名前は項目の id とツールの名前から決まるので同じ）。
         // 開けなければ口の無いまま続ける（CLI の ply_context の呼び出しが失敗する）。CLI は口の URL・ヘッダーを持っているので、バックエンドには渡さない
         if (managed(ctx.policy) && acceptsPlyContext(backend, ctx.policy)) {
           try {
@@ -11100,7 +11100,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
 }
 
 /**
- * 起動で付け直すターンを読み、登録する（restoreTurn。ADR 0270 の規則 ③）。**条件を付けない**: 保持役に居る子のうち、札とターンの印を持つものを
+ * 起動で付け直すターンを読み、登録する（restoreTurn）。**条件を付けない**: 保持役に居る子のうち、札とターンの印を持つものを
  * 自分の分として拾う（core/adopt.mjs の readHolderSources）。utilityProcess 起動でも保持役を使う。
  * 付け直せない元は何もせず、起動時の restart の回復（中断）に任せる
  */
@@ -11127,7 +11127,7 @@ async function restoreAdoptedTurns() {
   return adopted;
 }
 
-// ---- 前の起動が残した承認・質問のカード（ADR 0270 段 3 の ②） ----------------------------------------
+// ---- 前の起動が残した承認・質問のカード ----------------------------------------
 // 付け直したターンが同じ id で出し直したカードは、記録の再生の間に runtime.waiting へ戻る（core/waiting-cards.mjs の put が印を付ける）。
 // 出し直されなかった行は、黙って消さずに「止めたもの」（stops）と permissionSettled で取り下げを届ける。
 // ターンの外の待ち（outlivesTurn。Chrome の接続・ログイン）は waits、ターンの中のカードは approvals に残す。
@@ -11222,9 +11222,9 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // 時刻は completedAt と同じ値にする（確認済みの印 readAt は completedAt で丸めるので、ずらすと未読から戻れない）
   const limited = !requeued && turn.outcome === 'limited';
   const stopped = !requeued && (limited || turn.outcome === "aborted" || (turn.ac.signal.aborted && turn.outcome !== "ok"));
-  // 上限で止まった会話は自動では再開しない（ADR 0161）。解除時刻がもう過ぎている（取得元が古い）なら、分からないものとして残す
+  // 上限で止まった会話は自動では再開しない。解除時刻がもう過ぎている（取得元が古い）なら、分からないものとして残す
   // 作業中の設定の変更のために止めた（settings）ターンは中断として残さない。すぐ新しい設定で続きのターンが始まり、
-  // 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md「作業中の設定の変更」・ADR 0341）
+  // 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md「作業中の設定の変更」）
   const settingsStop = stopped && !limited && turn.abortReason === 'settings';
   // ログインが切れて（401・トークンの失効）止まったターン（Issue #232）。会話を開き直しても「ログイン切れ（どのアカウント）」と
   // ログインし直す入口が出るように、中断（reason: auth）として残す。止めたもの（承認待ち・裏の作業）も記録する
@@ -11283,7 +11283,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // 委譲された子の会話（delegation）の完了は、画面が通知しない。結果は依頼元の会話へ届く
   const endMeta = turn.info.sessionId ? await store.get(turn.info.sessionId).catch(() => null) : null;
   const delegated = Boolean(endMeta?.delegation);
-  // bot の会話の種類（thread・dm・routine・learner・pulse）。完了の知らせの出し分けに使う（ADR 0127）
+  // bot の会話の種類（thread・dm・routine・learner・pulse）。完了の知らせの出し分けに使う
   const botKind = endMeta?.bot?.kind ?? null;
   // 答えを待たずに閉じた質問（Issue #231）。中断などで先に閉じた分と、この後の settleAll('turnEnded') が閉じる分を、
   // 閉じた理由（中断の理由・失敗・答える前にターンが終わった）と一緒に、turnEnd より前に会話へ残す
@@ -11324,7 +11324,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
     }
   }
   agentBrowserEndpoints?.endTurn(turn.info.sessionId || turn.key);
-  // このターンで agent-browser を呼ばなかったなら、ターンの初めに書いた設定の置き場を消す（ADR 0180）。先に起こしたまま使わなかったデーモンも止める（ADR 0285）
+  // このターンで agent-browser を呼ばなかったなら、ターンの初めに書いた設定の置き場を消す。先に起こしたまま使わなかったデーモンも止める
   if (agentBrowserEndpoints && turn.browserRelayId) settleBrowserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: turn.browserRelayId, busy: agentBrowserBusy }).catch(() => {});
   chromeHandoffs?.turnChanged(turn.info.sessionId || turn.key, false);
   // ロックの解放、止めた印・このターンの拒否の消去、main への後始末（押したままの入力を離し、オーバーレイを消す）
@@ -11334,10 +11334,10 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
   settleAll('turnEnded', turn.info.sessionId);
   broadcastRunning();
-  // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける（ADR 0089）。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
+  // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
   worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
   // 空いている間の自動圧縮（idle）は利用者の作業ではないので、完了として知らせない
-  // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える。ADR 0127）
+  // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える）
   const notifyCompletion = !delegated && !HIDDEN_BOT_KINDS.has(botKind) && turn.compactTrigger !== 'idle';
   const notifyChannelPost = turn.outcome === 'ok' && (botKind === 'thread' || botKind === 'dm');
   const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
@@ -11353,7 +11353,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
         : undefined });
     if (botHost?.enablement.finishing(turn.info.sessionId)) await finishing;
   }
-  // 利用者の送信でも、委譲の完了通知などで始まったターンでも予約する（ADR 0068）。圧縮のターンの後は予約し直さない
+  // 利用者の送信でも、委譲の完了通知などで始まったターンでも予約する。圧縮のターンの後は予約し直さない
   if (record && turn.outcome === 'ok' && !turn.compactTrigger && !turn.compaction
       && !delegated && turn.info.sessionId) {
     const id = turn.info.sessionId;
@@ -11361,7 +11361,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
     const queued = await outbox.list(id);
     const row = compactionSettings[idleCompactionKey(turn.backend.id)];
     const usage = turn.contextWindow ?? meta.contextWindow;
-    // 「記録から組み立て直す」が入っている間は放置の圧縮を予約しない（区切りは次の送信で記録からの引き継ぎになる。ADR 0287）
+    // 「記録から組み立て直す」が入っている間は放置の圧縮を予約しない（区切りは次の送信で記録からの引き継ぎになる）
     if (compactionScheduler.revision(id) === turn.compactionRevision && !runtime.turns.has(id)
         && !queued.some(m => !['sent', 'cancelled'].includes(m.status))
         && compactionSettings.enabled && row?.enabled && turn.backend.capabilities?.compact
@@ -11375,7 +11375,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
 }
 
 /**
- * 次の発言の候補を、ターンの後に作る（Codex・Antigravity。backend.suggestNext。core/prompt-suggestions.mjs、ADR 0211）。
+ * 次の発言の候補を、ターンの後に作る（Codex・Antigravity。backend.suggestNext。core/prompt-suggestions.mjs）。
  * Claude はターンの中で届くので作らない（capabilities.promptSuggestions が 'native'）。
  * 成功で終わった、人と話している会話（委譲の子・bot・圧縮でない）で、設定がオンで、次のターンも送信待ちも無いときだけ。
  * 要約は会話の言語のまま渡し、モデルは軽いもの（バックエンドが選ぶ）。会話で選んだ互換の接続先があればそれで回す
@@ -11424,7 +11424,7 @@ async function kickQueued() {
 // 同じ会話のターン（準備中を含む）が終わるのを待つ
 const sessionBusy = (id) => runtime.turns.has(id) || switching.has(id) || forking.has(id);
 const COMPACTION_SCHEDULE_FILE = path.join(store.dataDir, 'compaction-schedule.json');
-// 見えている予約をファイルに写す。同じティック内の連続変更は 1 回にまとめ、書き込みは順に行う（ADR 0069）
+// 見えている予約をファイルに写す。同じティック内の連続変更は 1 回にまとめ、書き込みは順に行う
 let compactionSaveTimer = null;
 let compactionSaveChain = Promise.resolve();
 let savedCompactionTimes = new Map();
@@ -11476,7 +11476,7 @@ const compactionScheduler = createCompactionScheduler({
     // 圧縮のターンは runTurn 経由なので、切り替えの予約があれば次のエージェントで走る。可否はそのエージェントで見る
     const [meta, backend, queued] = await Promise.all([store.get(id), compactionBackend(id), outbox.list(id)]);
     const row = compactionSettings[idleCompactionKey(backend?.id)];
-    // 「記録から組み立て直す」が入っている間は発火しない（予約は予約のまま消える。ADR 0287）
+    // 「記録から組み立て直す」が入っている間は発火しない（予約は予約のまま消える）
     return backend?.id === expectedBackend && !sessionBusy(id) && !meta.autoCompactionOff && !meta.delegation
       && !rebuildEnabled(await store.getPrefs())
       && !queued.some(m => !['sent', 'cancelled'].includes(m.status))
@@ -11554,7 +11554,7 @@ async function lastReply(sessionId) {
 }
 
 /**
- * 委譲の子のターンで、main が返答を終えて裏の作業だけを待ち始めた時刻を控える（phase: waiting。ADR 0170）。
+ * 委譲の子のターンで、main が返答を終えて裏の作業だけを待ち始めた時刻を控える（phase: waiting）。
  * 裏の作業は止めない。agentTasks が控えを見て依頼元へ知らせ（backgroundWaiting・deliverBackground）、終われば main が再開して完了になる。
  * 以前は 10 分で止めていたが、裏へ回った長い試験を止め、途中の報告が完了として届いた（2026-10-08。docs/agent-delegation.md「子に残った裏の作業」）
  */
@@ -11712,7 +11712,7 @@ async function abortSessions({ sessionId = null, reason } = {}) {
   if (targets.length) broadcastRunning();
   let cancelled = [];
   try {
-    // 1 つの会話を人が止めた: 子の終了通知は止めず、この会話の次のターンの始めに渡す（ADR 0355）。返るのはホストに任せた子だけ。
+    // 1 つの会話を人が止めた: 子の終了通知は止めず、この会話の次のターンの始めに渡す。返るのはホストに任せた子だけ。
     // すべて止める（終了）は今までどおり通知を止め、「止めたもの」に残す
     cancelled = await agentTasks.cancelOwner(sessionId || undefined, sessionId ? { by: 'human' } : {});
   } finally {
@@ -11721,7 +11721,7 @@ async function abortSessions({ sessionId = null, reason } = {}) {
   }
   const ownTask = sessionId ? agentTasks.list().find(r => r.sessionId === sessionId) : null;
   // 子の会話を直接止めたときは、その委譲タスクも取り消す（終わっていれば止めるものは無く、届いていない結果は依頼元へ届く）。
-  // 人が止めた子の回は終了通知を 1 つ作り、依頼元が止められていなければすぐ届けて起こす（ADR 0355。返るのはホストに任せた子だけ）
+  // 人が止めた子の回は終了通知を 1 つ作り、依頼元が止められていなければすぐ届けて起こす（返るのはホストに任せた子だけ）
   const own = ownTask ? await agentTasks.cancel(ownTask.taskId, { by: 'human' }) : null;
   // 決まりの外（ホストに任せた子・すべて止める）の取り消しと届いていなかった結果を、依頼元の会話ごとに残す（次のターンで伝える）
   await recordTaskStops([...cancelled, ...(own ? [own] : [])], why);
@@ -11752,7 +11752,7 @@ function outboxSettled(sessionId, ids, ms = 120000) {
 }
 
 /**
- * ターンの外で人が Chrome を戻した・Chrome につながったとき、会話へ「続けてください」を送る（core/chrome/handoff.mjs。ADR 0148）。
+ * ターンの外で人が Chrome を戻した・Chrome につながったとき、会話へ「続けてください」を送る（core/chrome/handoff.mjs）。
  * 文は会話の言語で、人の送信として見える。messageId はカードの id から決まる値なので、同じカードで二度呼んでも 1 件にまとまる
  */
 async function continueAfterHandoff(sessionId, kind, messageId) {
@@ -11760,7 +11760,7 @@ async function continueAfterHandoff(sessionId, kind, messageId) {
   const lng = agentLocaleOf(entry.agentLocale) ?? currentLocale();
   // i18n-dynamic: browserHandoff.continue.
   const prompt = t(`browserHandoff.continue.${kind === 'connected' ? 'connected' : 'resumed'}`, { lng });
-  // 委譲の子では「Chrome を戻した続き」の名札にし、完了通知のきっかけにする（人の指示には数えない。ADR 0355）
+  // 委譲の子では「Chrome を戻した続き」の名札にし、完了通知のきっかけにする（人の指示には数えない）
   return outbox.accept(sessionId, messageId, { prompt, ...(agentTasks.isChild(sessionId) ? { byHandoff: true } : {}) });
 }
 
@@ -11805,7 +11805,7 @@ async function resumeWritableSession(sessionId, { onSettled } = {}) {
     const lng = agentLocaleOf(entry.agentLocale) ?? currentLocale();
     // i18n-dynamic: resume.prompt.
     const prompt = t(`resume.prompt.${interrupted.reason}`, { lng });
-    // 委譲の子では、完了通知のきっかけを「再開」にする（ADR 0355）
+    // 委譲の子では、完了通知のきっかけを「再開」にする
     const item = await outbox.accept(sessionId, crypto.randomUUID(), { prompt, ...(agentTasks.isChild(sessionId) ? { byResume: true } : {}) });
     sent = [item.id];
     return { sent: 'text', count: 1 };
@@ -11906,7 +11906,7 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
     throw new Error(`Unsupported schedule kind: ${row.kind}`);
   },
 });
-// 前のサーバーが保持役に残した ply_shell のジョブ（ADR 0270 段 2a。core/ply-shell-held.mjs）を引き取る。
+// 前のサーバーが保持役に残した ply_shell のジョブ（core/ply-shell-held.mjs）を引き取る。
 // 規則 ③: 起動の処理が復元の処理。ジョブのプロセスと出力（output・list で読む分）は保持役の子の記録にある。
 // onJobStart が running の配り（schedule を使う）と見張り（sessionCommands）を使うので、どちらも作った後に呼ぶ
 {
@@ -11919,7 +11919,7 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
 /**
  * 送信予定の時刻が来た。ふつうの送信と同じ入口（acceptSend）から送信待ちの末尾へ入れるので、会話が走っていれば
  * 「作業が終わると自動で送信」で待ち、上限で止まっていれば解除まで待つ。予定は送信待ちの順番を塞がない。
- * 遅れが 1 時間以内なら送り、それより遅れていたら送らずに行を残して確かめさせる（ADR 0103）
+ * 遅れが 1 時間以内なら送り、それより遅れていたら送らずに行を残して確かめさせる
  */
 async function fireScheduledSend(row) {
   const bot = await botSession(row.sessionId);
@@ -12035,7 +12035,7 @@ wss.on("connection", (ws, req) => {
   // 中継越しの端末の画面（接続口が付ける x-pleiad-device）。見ている印と通知鍵の登録はこの端末のものとして扱う
   const via = local ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
   if (via) connectionDevices.set(ws, via);
-  // コンテキストの探索の錠（この接続で 1 つずつ。context.scan・context.skills・context.session の突き合わせ。ADR 0105）
+  // コンテキストの探索の錠（この接続で 1 つずつ。context.scan・context.skills・context.session の突き合わせ）
   const wsScanLock = scanLockOf(ws);
   // 古い接続を閉じてはいけない。クライアントは切れると自動再接続するので、
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
@@ -12057,13 +12057,13 @@ wss.on("connection", (ws, req) => {
     startedAt: SERVER_STARTED_AT,
     // この PC の今の時刻（ms）。画面は端末の時計とのずれを覚え、出来事の時刻（tool.start の at など）から経過を数えるときに補う（web/server-clock.mjs）
     now: Date.now(),
-    // 離れた端末への通知（ADR 0086）を受けられる。古いホストにはこの欄が無く、端末は鍵の登録を送らない
+    // 離れた端末への通知を受けられる。古いホストにはこの欄が無く、端末は鍵の登録を送らない
     notify: 1,
     // 通話モード（/voice-ws）に対応している。キーを持つこの PC の画面だけ（中継越しの端末の画面には出さない。docs/voice-call.md）
     voice: local ? 1 : 0,
     // 画面の言語。setting は設定値（auto|ja|en）、lang は実際に使う言語（ja|en）、explicit は利用者か環境変数で明示的に選ばれているか
     locale,
-    // 送信予定の時刻をこの PC の時刻でも添えるため（見ている端末と時刻帯が違うとき。ADR 0103）
+    // 送信予定の時刻をこの PC の時刻でも添えるため（見ている端末と時刻帯が違うとき）
     hostTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     // 遅い命令・送信待ちの診断記録のしきい値（ms）
     slow: slowLog.clientConfig(),
@@ -12120,7 +12120,7 @@ wss.on("connection", (ws, req) => {
     // (connection-check receipts and concurrent clients can share the same ID).
     // code: 失敗の種類。画面は文言（言語で変わる）ではなくこれで見分ける
     // extra: 失敗に添える機械が読む欄（invoke の issues）
-    // 画面が bulk を添えたコマンドの大きい返事は、中継越しなら WS の外（HTTP の /bulk/<id>）で渡す。WS の後の返事・出来事を待たせない（ADR 0179）
+    // 画面が bulk を添えたコマンドの大きい返事は、中継越しなら WS の外（HTTP の /bulk/<id>）で渡す。WS の後の返事・出来事を待たせない
     const reply = (ok, payload, code, extra) => {
       if (!replied) {
         replied = true;
@@ -12140,16 +12140,16 @@ wss.on("connection", (ws, req) => {
       ws.send(secretMasker.json(JSON.stringify(P.commandResponse(msg.id, ok, payload, { bulk, code, extra }))));
     };
 
-    // 審査モード（ADR 0172）: 許可の一覧（core/review-mode.mjs の COMMAND_PASS）にある命令だけ通す。ほかは何もせずに断る
+    // 審査モード: 許可の一覧（core/review-mode.mjs の COMMAND_PASS）にある命令だけ通す。ほかは何もせずに断る
     if (isReviewMode() && !commandAllowed(msg.command)) return reply(false, t('review.commandRefused'), 'REVIEW_MODE');
-    // ホストの PC の画面だけでできる操作（ADR 0248）。中継越しの端末から来たものは断る
+    // ホストの PC の画面だけでできる操作。中継越しの端末から来たものは断る
     if (!local && HOST_ONLY_COMMANDS.has(msg.command)) return reply(false, t('remote.hostOnly'), 'host_only');
 
     // 画面のコマンドは、操作の一覧（core/ops/）の同じ操作を人（画面）として呼ぶだけの外側。返り値は人に返す形（uiHandler）のまま。
     // viaOp(id)                  msg.args をそのまま渡す。then（成功の返り値を画面の形に直す）は第 2 引数に関数で渡せる
     // viaOp(id, input, { shape })  input を渡す（送らない欄 null・undefined は省く）。shape は従来の返り値の形へ寄せるとき
     // code が FAILED（code の無い失敗）なら画面へは code を付けない
-    // msg.args をそのまま渡すときは、操作の入力に無い欄を無視する（昔の呼び出しは、前の返りをそのまま重ねて渡すことがある。ADR 0095）
+    // msg.args をそのまま渡すときは、操作の入力に無い欄を無視する（昔の呼び出しは、前の返りをそのまま重ねて渡すことがある）
     const args = msg.args;
     const known = (id, raw) => {
       const shape = opsRegistry.get(id)?.input?.shape;
@@ -12275,7 +12275,7 @@ wss.on("connection", (ws, req) => {
         }
         case 'contextSettings':
           return await viaOp('context.settings');
-        // 会話の文脈（context.session。ADR 0105）。突き合わせはこの接続の探索の錠の中（別のスキャンが走っていれば飛ばす）
+        // 会話の文脈（context.session）。突き合わせはこの接続の探索の錠の中（別のスキャンが走っていれば飛ばす）
         case 'sessionContext':
           return await viaOp('context.session');
         case 'plyInstructions':
@@ -12286,7 +12286,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('context.refresh');
         case 'contextDiff':
           return await viaOp('context.diff');
-        // ---- git の動き（読み取りだけ。ADR 0085）。作業場所は会話の cwd。git が無い・git 管理外は git: null
+        // ---- git の動き（読み取りだけ）。作業場所は会話の cwd。git が無い・git 管理外は git: null
         case 'gitStatus':
           return await viaOp('git.status');
         case 'gitPanel':
@@ -12303,7 +12303,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('git.worktree');
         case 'gitPrs':
           return await viaOp('git.prs');
-        // ---- worktree（ADR 0136）。ぶつかりの確認・明示的な作成・片付けの操作
+        // ---- worktree。ぶつかりの確認・明示的な作成・片付けの操作
         case 'worktreeCheck':
           return await viaOp('worktrees.check');
         // 作成・片付け・残す・退避・元に戻すは worktrees.*（core/ops/worktrees.mjs。AI も同じ操作を呼ぶ）
@@ -12360,7 +12360,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('hooks.copy');
         case 'sessionHooks':
           return await viaOp('hooks.session');
-        // ---- Pleiad の Hooks の登録と担当（<data>/hooks.json。core/ply-hooks.mjs、ADR 0049）。エージェントの設定ファイルは書かない
+        // ---- Pleiad の Hooks の登録と担当（<data>/hooks.json。core/ply-hooks.mjs）。エージェントの設定ファイルは書かない
         case 'plyHooks':
           return await viaOp('hooks.list');
         case 'readPlyHook':
@@ -12400,12 +12400,12 @@ wss.on("connection", (ws, req) => {
           return await viaOp('hooks.removePlace');
         case 'resetHooksAgents':
           return await viaOp('hooks.resetAgents');
-        // 探索は接続ごとに 1 つずつ（context.scan・context.skills。ADR 0105）。走っている間の 2 つ目は SCAN_BUSY
+        // 探索は接続ごとに 1 つずつ（context.scan・context.skills）。走っている間の 2 つ目は SCAN_BUSY
         case 'scanContext':
           return await viaOp('context.scan');
         case 'slashSkills':
           return await viaOp('context.skills');
-        // 画面の一覧は行を細くし、delta なら前に受けた写し（since）からの差分で返す（core/session-list-delta.mjs。ADR 0179）。
+        // 画面の一覧は行を細くし、delta なら前に受けた写し（since）からの差分で返す（core/session-list-delta.mjs）。
         // delta・since は画面の受け方の指定なので、操作（sessions.list）の入力には渡さない
         case "listSessions": {
           const { delta, since, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
@@ -12436,10 +12436,10 @@ wss.on("connection", (ws, req) => {
         case 'remoteDevices':
           return reply(true, await remote.devices());
 
-        // 通知（ADR 0086）。この PC の設定とスマホの一覧は設定 › 通知。スマホの通知鍵と設定の登録は、端末の画面（中継越し）からだけ
+        // 通知。この PC の設定とスマホの一覧は設定 › 通知。スマホの通知鍵と設定の登録は、端末の画面（中継越し）からだけ
         case 'notifyStatus':
           return await viaOp('notify.status');
-        // この PC の通知・スマホごとの切り替えは notify.*（AI も同じ操作を呼ぶ。ADR 0094）。画面には設定 › 通知の材料を返す
+        // この PC の通知・スマホごとの切り替えは notify.*（AI も同じ操作を呼ぶ）。画面には設定 › 通知の材料を返す
         case 'setNotifyPc':
           return await viaOp('notify.setPc', () => notifyStatus());
         case 'setNotifyDevice':
@@ -12451,7 +12451,7 @@ wss.on("connection", (ws, req) => {
           emitGlobal({ type: 'notifyStatus', status: await notifyStatus(), sessionId: null });
           return reply(true, registered);
         }
-        // 取り消しは端末からもできる（失くした端末を別の端末から止める。ADR 0248）。by は取り消した機器
+        // 取り消しは端末からもできる（失くした端末を別の端末から止める）。by は取り消した機器
         case 'remoteRevoke':
           return reply(true, withResident(await remote.revoke(msg.args?.id, { by: connectionDevices.get(ws)?.id ?? 'host' })));
         case 'remoteRevokedHide':
@@ -12461,7 +12461,7 @@ wss.on("connection", (ws, req) => {
           return reply(true, withResident(await remote.resumePlusRequests()));
         case 'plusHostRebind':
           return reply(true, withResident(await remote.plusHostRebind()));
-        // この端末から任された作業をすべて止める（人だけ。docs/remote.md §4.5）。端末ごとの許可は無くした（ADR 0239）
+        // この端末から任された作業をすべて止める（人だけ。docs/remote.md §4.5）。端末ごとの許可は無くした
         case 'setRemoteDeviceAgent': {
           const a = msg.args ?? {};
           return reply(true, await remote.setDeviceAgent(a.id, { ...(a.stopAll === true ? { stopAll: true } : {}) }));
@@ -12496,12 +12496,12 @@ wss.on("connection", (ws, req) => {
           emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
           return reply(true, saved);
         }
-        // 保存済みの接続先の確認し直しと削除は compatEndpoints.*（キーを入力しない。AI も同じ操作を呼ぶ。ADR 0094）
+        // 保存済みの接続先の確認し直しと削除は compatEndpoints.*（キーを入力しない。AI も同じ操作を呼ぶ）
         case 'compatEndpointRecheck':
           return await viaOp('compatEndpoints.recheck');
         case 'compatEndpointDelete':
           return await viaOp('compatEndpoints.delete', () => compatEndpoints.list());
-        // 設定の接続先の［既定にする］（新しい会話の既定は 1 つ。ADR 0359）。互換の接続先は id。CLI のログイン・登録したアカウントは
+        // 設定の接続先の［既定にする］（新しい会話の既定は 1 つ）。互換の接続先は id。CLI のログイン・登録したアカウントは
         // account（'' = CLI のログイン）を付け、既定の接続先を公式に戻してから既定のアカウントを書く（データの形は今のまま）
         case 'compatEndpointDefault': {
           const agentId = String(msg.args?.agent ?? '');
@@ -12522,7 +12522,7 @@ wss.on("connection", (ws, req) => {
         case 'claudeAccounts':
           assertBackendAllowed(claudeBackendId);
           return reply(true, await enrichClaudeAccountsList(await claudeAccounts.list()));
-        // 名前の変更だけ（新しいアカウントは claudeLoginStart の名前とログインで作る。ADR 0353）
+        // 名前の変更だけ（新しいアカウントは claudeLoginStart の名前とログインで作る）
         case 'saveClaudeAccount': {
           assertBackendAllowed(claudeBackendId);
           const { id, name } = msg.args ?? {};
@@ -12545,7 +12545,7 @@ wss.on("connection", (ws, req) => {
           emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
           return reply(true, await enrichClaudeAccountsList(await claudeAccounts.list()));
         }
-        // アカウントの認可（専用フォルダの claude auth login）を Pleiad から回す。accountId が無ければ name の新しいアカウント（ADR 0353）。進み具合は claudeLogin イベント
+        // アカウントの認可（専用フォルダの claude auth login）を Pleiad から回す。accountId が無ければ name の新しいアカウント。進み具合は claudeLogin イベント
         case 'claudeLoginStart': {
           assertBackendAllowed(claudeBackendId);
           const { kind, accountId, name, open } = msg.args ?? {};
@@ -12582,7 +12582,7 @@ wss.on("connection", (ws, req) => {
             // size: 一覧の面に出す大きさ（分かるときだけ）
             ...(Number.isFinite(a?.size) && a.size >= 0 ? { size: a.size } : {}) }));
           if (files.some(a => a.path.length > 8192 || a.name.length > 4096)) throw new Error(t('session.attachmentInfoTooLarge'));
-          // version: 2 = text が文中の添付の印（[添付] パス）を含む Markdown（位置が残る。ADR 0060）。無い下書きは印が無く、添付は文末に付く
+          // version: 2 = text が文中の添付の印（[添付] パス）を含む Markdown（位置が残る）。無い下書きは印が無く、添付は文末に付く
           const edit = sanitizeDraftEdit(msg.args?.edit);
           const editing = normalizeEditingState(text, msg.args?.editing);
           await store.setSessionData(sessionId, "draft", { text, attached: files, ...(editing ? { editing } : {}), ...(Number.isInteger(version) ? { version } : {}), ...(typeof revision === 'string' && revision.length <= 80 ? { revision } : {}), ...(edit ? { edit } : {}) }, { durable: true });
@@ -12597,7 +12597,7 @@ wss.on("connection", (ws, req) => {
         case "deleteSession":
           return await viaOp('sessions.delete', args, { shape: () => "deleted" });
 
-        // エージェントの切り替え（sessions.switchBackend。ADR 0105）
+        // エージェントの切り替え（sessions.switchBackend）
         case "switchBackend":
           return await viaOp('sessions.switchBackend');
 
@@ -12612,19 +12612,19 @@ wss.on("connection", (ws, req) => {
           if (typeof messageId !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/.test(messageId)) throw new Error(t('send.messageIdRequired'));
           if (typeof prompt !== 'string' || !prompt.trim()) throw new Error(t('send.messageRequired'));
           if (attachments !== undefined && !Array.isArray(attachments)) throw new Error(t('send.invalidAttachments'));
-          // 同じ会話の中で、発言の手前まで巻き戻して送り直す（ADR 0102）。{ beforeMessageId, stopRunning? }
+          // 同じ会話の中で、発言の手前まで巻き戻して送り直す。{ beforeMessageId, stopRunning? }
           if (rewind !== undefined && (typeof rewind?.beforeMessageId !== 'string' || !rewind.beforeMessageId)) throw new Error(t('rewind.invalid'));
           // 委譲の子へ人が直接送る分には byHuman を付ける。届いた出来事が「あなた」の名札を付ける元（履歴は渡った時に残す台帳 recordDelivery）
           const args = { prompt, ...(attachments ? { attachments } : {}), ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}), ...(settings ? { settings } : {}), ...(agentTasks.isChild(sessionId) ? { byHuman: true } : {}) };
           const accepted = await acceptMessage(sessionId, messageId, args, { rewind });
           return reply(true, accepted);
         }
-        // 入力欄の `!`（シェルの行。ADR 0054）。人の操作なので承認モードは掛けない。送信待ちにも送り直しの控えにも積まない
+        // 入力欄の `!`（シェルの行）。人の操作なので承認モードは掛けない。送信待ちにも送り直しの控えにも積まない
         case 'runShell':
           return await viaOp('shell.run');
         case 'stopShell':
           return await viaOp('shell.stop');
-        // 行ごとの「渡さない」（ADR 0055）
+        // 行ごとの「渡さない」
         case 'skipShell':
           return await viaOp('shell.skip');
         case 'compactConversation':
@@ -12663,7 +12663,7 @@ wss.on("connection", (ws, req) => {
         // settings は prefs.json の delegationRouting に重ねる項目（null の項目は既定に戻す）。全体を検証してから保存する（settings.set の delegationRouting と同じ定義）
         case 'setDelegationRouting':
           return await viaOp('settings.set', { key: 'delegationRouting', value: args?.settings }, { shape: () => delegationRoutingState() });
-        // API キー（設定 › API キー。ADR 0155）。値は返さない。入れる・消す・割り当てるのは人だけ（HUMAN_ONLY の秘密の値）。
+        // API キー（設定 › API キー）。値は返さない。入れる・消す・割り当てるのは人だけ（HUMAN_ONLY の秘密の値）。
         // 登録しただけでは送らない。送り始めるのは、通話・自動選択・wait_until の問いに使うキーを選んだとき（setApiKeyUse）と、接続先で選んだとき（compatEndpointSave の keyRef）
         case 'setApiKey': {
           const a = msg.args ?? {};
@@ -12677,7 +12677,7 @@ wss.on("connection", (ws, req) => {
         // 移行の案内。{ keep: キーの id }（ほかの同じプロバイダーのキーをまとめる）か { keep: null }（このままにする）。どちらでも案内は二度と出ない
         case 'resolveApiKeyGuide':
           return reply(true, await apiKeys.resolveGuide(msg.args?.keep ?? null));
-        // 古い版の口（自動選択・通話のキー）。設定 › API キーへ移した後の互換で、同じ値のキーがあればそれを、無ければ登録して、使うキーに選ぶ。後片付けで外す（ADR 0155）
+        // 古い版の口（自動選択・通話のキー）。設定 › API キーへ移した後の互換で、同じ値のキーがあればそれを、無ければ登録して、使うキーに選ぶ。後片付けで外す
         case 'setDelegationRoutingKey':
         case 'deleteDelegationRoutingKey': {
           const service = String(msg.args?.service ?? '');
@@ -12750,7 +12750,7 @@ wss.on("connection", (ws, req) => {
         case "watchSession": {
           // slot: 'modal' は作業のダイアログで開いた子の会話の枠（main は外れない。閉じるときは sessionId を空にして外す）
           // slot: 'thread' はスレッドの画面が開いているスレッド（{ channelId, threadId }。空なら外す）。そのスレッドの bot の書きかけを足して送り、
-          //   いま書いている途中の分は返事に載せる（枠を決めた同じ場所で写しを切るので、取りこぼしも重なりも無い。ADR 0367）
+          //   いま書いている途中の分は返事に載せる（枠を決めた同じ場所で写しを切るので、取りこぼしも重なりも無い）
           const { sessionId, slot, channelId, threadId, checkEmpty } = msg.args ?? {};
           if (slot === "thread") {
             if (!setWatchThread(ws, channelId, threadId)) return reply(true, "ok");
@@ -12767,7 +12767,7 @@ wss.on("connection", (ws, req) => {
           return reply(true, "ok");
         }
 
-        // 各画面が「いま見ている会話」を知らせる（可視でその会話を開いているときだけ）。スマホへの通知を送らない・消すために使う（ADR 0086）。
+        // 各画面が「いま見ている会話」を知らせる（可視でその会話を開いているときだけ）。スマホへの通知を送らない・消すために使う。
         // 画面は変わるたびと 1 分ごとに送り直す（一定時間更新が無い印は捨てる）
         case 'presence': {
           const a = msg.args ?? {};
@@ -12778,7 +12778,7 @@ wss.on("connection", (ws, req) => {
           if (a.visible === true && typeof a.sessionId === 'string' && a.sessionId) {
             // スマホへの通知を送らない・消すのは、見ている報告だけで決める（今までどおり）
             pushNotifier.viewed(a.sessionId);
-            // 通知の一覧の既読は、実際に表示した位置（shownAt）まで（ADR 0149・ADR 0347 第 3 段）。読み込み中・読み込みに失敗した画面の報告では進めない
+            // 通知の一覧の既読は、実際に表示した位置（shownAt）まで。読み込み中・読み込みに失敗した画面の報告では進めない
             if (shownAt != null && a.slot !== 'channel') {
               try { inbox.viewSession(a.sessionId, shownAt); } catch (e) { console.error('  通知の一覧: 既読にできなかった:', String(e?.message ?? e)); }
             }
@@ -12819,7 +12819,7 @@ wss.on("connection", (ws, req) => {
               if (!subagentToolNames.has(key)) subagentToolNames.set(key, subagentToolSet(getBackend(key)?.subagentTools));
               return subagentToolNames.get(key);
             };
-            // 入力を頭だけにして運ぶとき（lazyInput。ADR 0335）、編集・書き込みの量の種類は発言を出したエージェントの申告（toolHints の shape）で決める
+            // 入力を頭だけにして運ぶとき（lazyInput）、編集・書き込みの量の種類は発言を出したエージェントの申告（toolHints の shape）で決める
             const toolHintsOf = (id) => getBackend(id ?? backend?.id ?? "")?.toolHints;
             // A later completion cannot be acknowledged by an older history snapshot.
             const sidecar = await timing.run('sidecar', () => store.get(sessionId));
@@ -12834,8 +12834,8 @@ wss.on("connection", (ws, req) => {
             const decorating = performance.now();
             // 読んだ履歴を渡し、Codex のように記録を自分で読めない相手の履歴をもう一度読ませない。
             if (!msg.args?.outline) sessionSearch.refresh(sessionId, data.messages);
-            // 入力欄の `!`: Pleiad が走らせた分の終了コードを付け、まだ渡していない分・走っている分を末尾に足す（ADR 0054）。
-            // 渡さなかった分は、次の人の発言の前に差す（ADR 0055）
+            // 入力欄の `!`: Pleiad が走らせた分の終了コードを付け、まだ渡していない分・走っている分を末尾に足す。
+            // 渡さなかった分は、次の人の発言の前に差す
             data.messages = msg.args?.outline ? shellRuns.decorate(data.messages, sidecar, backend)
               : [...shellRuns.placeKept(shellRuns.decorate(data.messages, sidecar, backend), sidecar), ...shellRuns.rows(sessionId, sidecar)];
             // 送信予定で送った発言には、予定の時刻を付ける（画面は遅れて送ったものにだけ「9:00 の予定を 9:32 に送りました」を出す）
@@ -12843,7 +12843,7 @@ wss.on("connection", (ws, req) => {
             timing.add('decorate', performance.now() - decorating);
             // 系譜の照合（web/branches.mjs）は uuid・役割・本文・ツール名しか見ない。
             // ツール結果や提示まで載せると、家族を開くたびに数十MBが流れて画面が止まる。
-            // `outline: { digest: true }` で頼まれたら、本文も運ばず、本文とツール名の指紋と人の発言の抜粋だけを返す（web/outline.mjs・ADR 0334）。
+            // `outline: { digest: true }` で頼まれたら、本文も運ばず、本文とツール名の指紋と人の発言の抜粋だけを返す（web/outline.mjs）。
             // `outline: true`（古い画面）は今までの形。本文・ツール名を返す
             if (msg.args?.outline) return loadReply(true, { messages: msg.args.outline?.digest === true ? data.messages.map(digestOf) : data.messages.map(m => ({
               uuid: m.uuid, role: m.role, text: m.text, tools: m.tools,
@@ -12853,14 +12853,14 @@ wss.on("connection", (ws, req) => {
             const draft = (await store.get(sessionId)).draft ?? null;
             const nativeCompactions = backend.getCompactions ? await timing.run('compactions', () => backend.getCompactions(sessionId).catch(() => [])) : [];
             const savedCompactions = await store.getCompactions(sessionId);
-            // 圧縮の要約は発言として出さず、区切りの「要約を表示」に入れる（ADR 0053）
+            // 圧縮の要約は発言として出さず、区切りの「要約を表示」に入れる
             const compactions = attachCompactSummaries(compactSummaries, mergeCompactionHistory(nativeCompactions, savedCompactions));
             const compactionData = { deletedBot: sidecar.deletedBot ?? null, compactions, contextWindow: read.turn?.contextWindow ?? sidecar.contextWindow ?? null,
               compactionAt: compactionScheduler.get(sessionId), autoCompactionOff: Boolean(sidecar.autoCompactionOff),
               rebuilds: sidecar.rebuilds ?? [], closedQuestions: sidecar.closedQuestions ?? [] };
-            // from・check（web/history-sync.mjs）を付けて頼まれたら、持っている先頭が合うときだけ続きを返す（ADR 0062）。合わなければ全量。
-            // tail・lazy・older を付けて頼まれたら、末尾の窓・提示の本文の印・手前の分だけを返す（ADR 0182）
-            // 走っているターンの頭は畳んだ発言（core/live-snapshot.mjs。ADR 0257）。窓・手前の読み込みは同じ並び（ターン前の履歴＋畳んだ発言）の通し番号で数える
+            // from・check（web/history-sync.mjs）を付けて頼まれたら、持っている先頭が合うときだけ続きを返す。合わなければ全量。
+            // tail・lazy・older を付けて頼まれたら、末尾の窓・提示の本文の印・手前の分だけを返す
+            // 走っているターンの頭は畳んだ発言（core/live-snapshot.mjs）。窓・手前の読み込みは同じ並び（ターン前の履歴＋畳んだ発言）の通し番号で数える
             const liveBody = (turn) => {
               const live = turn.stream;
               // 利用者の発言が無いターン（user が無い）もある
@@ -12888,7 +12888,7 @@ wss.on("connection", (ws, req) => {
                 initialMessageId: turn.stream.initialMessageId,
               }, msg.args, subagentToolsOf, toolHintsOf));
             }
-            // shownAt: この返事が映す履歴の時点（読み始めた時刻）。画面は描き終えたら presence でこれを返し、通知の一覧はここまでを既読にする（ADR 0347 第 3 段）
+            // shownAt: この返事が映す履歴の時点（読み始めた時刻）。画面は描き終えたら presence でこれを返し、通知の一覧はここまでを既読にする
             return loadReply(true, serve({ ...data, completedAt, interrupted, draft, ...compactionData, streamCursor: streamSequence, shownAt: readStarted, ...retired }, msg.args, subagentToolsOf, toolHintsOf));
           } finally {
             liveReads.delete(read);
@@ -12934,7 +12934,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('files.listDirs', { path: msg.args?.path, files: msg.args?.files === true });
 
 
-        // 会話の Chrome の窓の映像を見る・操作する（core/browser-screencast.mjs、ADR 0294・0297）
+        // 会話の Chrome の窓の映像を見る・操作する（core/browser-screencast.mjs）
         case 'browserScreencast': case 'browserScreencastStop': case 'browserScreencastAck': case 'browserScreencastInput': {
           if (!screencastClients.has(ws)) screencastClients.set(ws, { send: message => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message)); } });
           const answer = await screencastCommand({ command: msg.command, args: msg.args ?? {},
@@ -12963,7 +12963,7 @@ wss.on("connection", (ws, req) => {
         case 'chromeConnect': return await viaOp('browser.chromeConnect');
         case 'chromeDisconnect': return await viaOp('browser.chromeDisconnect');
         case 'chromeRaiseDialog': return await viaOp('browser.chromeRaiseDialog');
-        // 接続のカードの「許可」「オンにしてつなぐ」（人だけ。画面とリモートの端末から。ADR 0218）
+        // 接続のカードの「許可」「オンにしてつなぐ」（人だけ。画面とリモートの端末から）
         case 'chromeConsent': return await viaOp('browser.chromeConsent');
         case 'chromeEnable': return await viaOp('browser.chromeEnable');
         // エージェントの Chrome の窓の引き継ぐ・戻す・止める（人だけ。画面とリモートの端末から。browser.chromeTakeOver・chromeResume・chromeStop）
@@ -12972,7 +12972,7 @@ wss.on("connection", (ws, req) => {
         case 'chromeStop': return await viaOp('browser.chromeStop');
         case 'chromeCloseWindow': return await viaOp('browser.chromeCloseWindow');
         case 'chromePinWindow': return await viaOp('browser.chromePinWindow');
-        // openDefault は許した拡張子のファイルを既定のアプリで（ADR 0294 の 3）。拡張子はリンクを解いた実体で見る
+        // openDefault は許した拡張子のファイルを既定のアプリで。拡張子はリンクを解いた実体で見る
         case "resolvePath": case "revealPath": case "openPath": case "openDefault": {
           const hostAction = msg.command !== 'resolvePath';
           if (hostAction && !local) return reply(false, t('files.remoteOnly'));
@@ -13020,7 +13020,7 @@ wss.on("connection", (ws, req) => {
           await backend.auth.login({
             emit: (ev) => { if (ev?.phase === 'error') told = true; emitGlobal({ ...ev, backend: backend.id, sessionId: null }); },
           }).catch((e) => {
-            // 始めた窓は応答で知るが、ほかの窓（リモートの窓も）はイベントで待ちを畳み、時間切れ・失敗の一文を出す（ADR 0243）。
+            // 始めた窓は応答で知るが、ほかの窓（リモートの窓も）はイベントで待ちを畳み、時間切れ・失敗の一文を出す。
             // やめたものは失敗として出さない。エージェントが失敗を出さずに投げたもの（Codex・Claude）はここで出す
             if (e?.code === 'CANCELLED') emitGlobal({ type: 'auth', phase: 'cancelled', backend: backend.id, sessionId: null });
             else if (!told) emitGlobal({ type: 'auth', phase: 'error', code: e?.code, message: String(e?.message ?? e), backend: backend.id, sessionId: null });
@@ -13031,14 +13031,14 @@ wss.on("connection", (ws, req) => {
           return reply(true, { supported: true, ...noteAuth(backend.id, await backend.auth.status?.() ?? {}) });
         }
 
-        // 待っているログイン（authLogin）をやめる（設定のカード・初回の案内・会話の失敗の行の［やめる］。リモートの窓からも。ADR 0212・0243）。authLogin は CANCELLED の失敗で返る
+        // 待っているログイン（authLogin）をやめる（設定のカード・初回の案内・会話の失敗の行の［やめる］。リモートの窓からも）。authLogin は CANCELLED の失敗で返る
         case "authCancel": {
           const backend = await pickBackend(null, msg.args?.backend);
           if (!backend.auth?.cancel) return reply(true, { supported: false });
           return reply(true, { supported: true, ...(await backend.auth.cancel()) });
         }
 
-        // Claude Agent SDK を npm から取る（設定の Claude の行の「取得」。案内に同意して押した。ADR 0208）。人だけ（HUMAN_ONLY の accounts）。
+        // Claude Agent SDK を npm から取る（設定の Claude の行の「取得」。案内に同意して押した）。人だけ（HUMAN_ONLY の accounts）。
         // 進み具合は claudeSdk イベントで出る。取り終わるか失敗するまで待ち、その時の状態を返す（失敗は状態の error に載る）
         case "claudeSdkInstall": {
           const backend = await pickBackend(null, 'claude');
@@ -13069,7 +13069,7 @@ wss.on("connection", (ws, req) => {
         case "running":
           return await viaOp('app.running', args);
 
-        // 操作の一覧（core/ops/）の汎用の口。画面は新しい機能をここから呼ぶ（protocol.mjs を触らずに増やせる。ADR 0080）
+        // 操作の一覧（core/ops/）の汎用の口。画面は新しい機能をここから呼ぶ（protocol.mjs を触らずに増やせる）
         case 'invoke': {
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }) });
           return r.ok ? reply(true, r.result) : reply(false, r.error, r.code, r.issues ? { issues: r.issues } : undefined);
@@ -13190,7 +13190,7 @@ wss.on("connection", (ws, req) => {
           attachPending.delete(id);
           return reply(true, { path: pending.file, bytes: r.bytes, kind: IMAGE_MIME.test(pending.mime) ? "image" : "file" });
         }
-        // 貼り付けた HTML の画像（https）をホストが取りに行く（ADR 0141）。取れなければ失敗（画面は理由を出さず、札を静かに外す）
+        // 貼り付けた HTML の画像（https）をホストが取りに行く。取れなければ失敗（画面は理由を出さず、札を静かに外す）
         case "attachImport":
           return await viaOp('attachments.importImage');
         case "attachImportCancel":
@@ -13231,7 +13231,7 @@ wss.on("connection", (ws, req) => {
         case "findSubagent":
           return await viaOp('sessions.subagents');
 
-        // モデルの切り替え（sessions.setModel）。AI も同じ操作を呼ぶ（ADR 0094）。承認モードは人間だけ（下の setMode）
+        // モデルの切り替え（sessions.setModel）。AI も同じ操作を呼ぶ。承認モードは人間だけ（下の setMode）
         case "setModel":
           return await viaOp('sessions.setModel', (r) => ({ live: r.live }));
 
@@ -13313,7 +13313,7 @@ wss.on("connection", (ws, req) => {
           return r.ok ? reply(true, "ok") : reply(false, r.error, r.code);
         }
 
-        // send: { messageId, prompt, attachments? }（［分岐して送る］）。分岐を作るのと同じ操作で、分岐先の送信待ちに受け付ける（ADR 0347）。
+        // send: { messageId, prompt, attachments? }（［分岐して送る］）。分岐を作るのと同じ操作で、分岐先の送信待ちに受け付ける。
         // 中身は分岐を作る前に確かめる。分岐はできて受け付けだけが失敗したら、分岐の id と sendError を返す（画面は中身を分岐先の下書きに残す）
         case "fork": {
           const { send, ...forkArgs } = msg.args ?? {};
@@ -13476,7 +13476,7 @@ async function shutdownChromeHolder() {
 
 /**
  * アプリの終了: 保持役の子（app-server・OpenCode・`!` の行・ply_shell のジョブ・`!` の出力）を止めてから終わる。
- * 利用者が終了を選んだ・アンインストールのときだけ通る（ADR 0270 決定 4）
+ * 利用者が終了を選んだ・アンインストールのときだけ通る
  */
 const quitAppServers = new Map();
 
@@ -13509,7 +13509,7 @@ async function stopHeldChildren() {
 }
 
 /**
- * サーバーの終わり方（1 つ。ADR 0270 決定 4）。SIGTERM・SIGINT・更新・孤児の見張りのどれでも、保持役の子を止めずに手を離し、
+ * サーバーの終わり方（1 つ）。SIGTERM・SIGINT・更新・孤児の見張りのどれでも、保持役の子を止めずに手を離し、
  * DB を書き切ってデータ置き場のロックを放して終わる。止めるのはアプリの終了（stopHeld: true）と、会話の後片付けだけ。
  * 何度呼んでも 1 回（途中で SIGTERM が重なっても、後片付けを二重に走らせない）
  */
@@ -13598,7 +13598,7 @@ async function announce() {
   const { port } = server.address();
   // OpenCode の中継の口の宛先（OpenCode の共有のサーバーは、これが決まってから起こす。core/backends/opencode.mjs）
   opencodeRelay.setOrigin(localOrigin());
-  // CLI がつなぎ先を見つける control.json（ADR 0083）。権限 0600。終了時に pid が自分のときだけ消す。
+  // CLI がつなぎ先を見つける control.json。権限 0600。終了時に pid が自分のときだけ消す。
   // 起動の案内（下の URL の行）を見て CLI や検査が動き出すので、その前に書き終える
   // main とのパイプは、control.json に名前を書く前に立てる（main-link.json の秘密も一緒に書く）
   const link = await mainLink?.listen().catch(err => { console.error('  main とのパイプを立てられませんでした:', String(err?.message ?? err)); return null; });
@@ -13621,14 +13621,14 @@ async function announce() {
   remote.start().catch(() => {});
   taskLinks.start();
   // 更新のあとの最初の起動で、既存のアカウントの専用フォルダを準備する（共有へのリンク・退避。作れなければ理由を画面に出す。前の版のトークンも消す）。
-  // 退避から 30 日を過ぎた項目は、起動時とそのあと 1 日ごとに消す（ADR 0350）
+  // 退避から 30 日を過ぎた項目は、起動時とそのあと 1 日ごとに消す
   void prepareAllAccountConnectors().catch(() => {});
   void sweepClaudeUsageArchives();
   setInterval(() => { void sweepClaudeUsageArchives(); }, 24 * 60 * 60 * 1000).unref();
   // Pleiad Plus: ログインの読み込みと中継の接続のあとで、登録とつながりの条件を最初に見直す
   void syncPlusLink();
   if (ROUTING_USAGE_AUTO) routingUsage.start();
-  // Claude Agent SDK（配布物は持たず、初めて要るときに npm から取る。ADR 0208）: 取得の状態を全端末へ配る。
+  // Claude Agent SDK（配布物は持たず、初めて要るときに npm から取る）: 取得の状態を全端末へ配る。
   // 同意済みで固定の版が無ければ（更新で版が変わった）裏で取り、少し後に古い版を片付ける。取り終えたらモデルの一覧を引き直す
   for (const b of listBackends()) {
     if (!b.sdk) continue;
@@ -13701,11 +13701,11 @@ await Promise.all([...restoringAgentDecisions].map(([sessionId, { decision }]) =
     });
 })));
 await kickQueued();
-// 中継の移動の検査が本体の port を知る（ページのリスナーが立つ前から、本体の port を断る手当てを効かせる。ADR 0295 の 4）
+// 中継の移動の検査が本体の port を知る（ページのリスナーが立つ前から、本体の port を断る手当てを効かせる）
 chromeRelay?.setPagePorts({ main: server.address().port });
 // ファイルのページと隔離のリスナー。待たない（覚えた port を前のサーバーが放すのを待つことがある）
 void startPageListeners();
-// 前の版が可視化を内蔵ブラウザーで開くために書いた写し（visualization-snapshots/。ADR 0294 の 6 で無くした）を消す。待たない・失敗しても続ける
+// 前の版が可視化を内蔵ブラウザーで開くために書いた写し（visualization-snapshots/。で無くした）を消す。待たない・失敗しても続ける
 void fs.rm(path.join(store.dataDir, "visualization-snapshots"), { recursive: true, force: true }).catch(() => {});
 // 登録しておいた付け直すターンの口を開き直し、記録を流して締める（待たない。ターンが終わるまで続く）
 for (const { card, source, ctx } of adopting) {
@@ -13724,7 +13724,7 @@ await redoInterruptedCompactions(new Set(adopting.filter(item => item.ctx.turn.c
 setTimeout(() => { for (const row of schedule.list()) if (row.kind === 'send' && row.held && !row.notified) notifyScheduleMissed(row); }, 15_000).unref();
 // 届ける前の出来事の戻し・ルーティンの取りこぼし（ターンを始めるので、ポートが決まった後）
 await botHost.start();
-// 前の版の「Claude・Codex だけ」（当時の全部）を今の全部へ広げる（一度だけ。ADR 0268）
+// 前の版の「Claude・Codex だけ」（当時の全部）を今の全部へ広げる（一度だけ）
 await migratePlyInstructionAgents().catch(err => console.error('  Pleiad の指示の移行に失敗:', String(err?.message ?? err)));
 
 export { runTurn, prepareTurn, beginTurn, launchTurn, driveTurn, releaseTurn, endTurn, restoreTurn, adoptTurn };

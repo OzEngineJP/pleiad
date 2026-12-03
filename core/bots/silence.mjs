@@ -1,4 +1,4 @@
-// bot が「話すことが無い」と終えたターンの見分け方（S4。ADR 0119 の追記）。dispatch の finalizePost・progressBody が使う。純粋な部品。
+// bot が「話すことが無い」と終えたターンの見分け方（S4）。dispatch の finalizePost・progressBody が使う。純粋な部品。
 //
 // Claude Code は文章の無い終わりを許さず、bot は「（なし）」のような短い一言を書いてしまう。そこで:
 //   - 固定の印 SILENT_MARK（指示文 agent:guide.bot.silent で伝える）を本文から外す。印だけの返事は文章なしと同じ

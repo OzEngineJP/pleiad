@@ -19,7 +19,7 @@ Object.assign(app, { jumpToConversation, rowConnItems, selectedMode, commitTitle
 export function wireLists() {
   // ---------------------------------------------------------------- 添付
   // present の逆方向。AI が人間に見せるのと同じ流れに、人間からも置けるようにする（設計メモ §7）。
-  // 添付は字の欄の、置いた位置の 1 行の印（[添付] パス）として持つ（web/md-editor.mjs、ADR 0060）。state.attached が添付の実体
+  // 添付は字の欄の、置いた位置の 1 行の印（[添付] パス）として持つ（web/md-editor.mjs）。state.attached が添付の実体
   // （パス・名前・出どころ）、文中の位置は本文が持つ。文中に無い添付（古い下書き・平文の間に足したもの）は「文末に付く」で、
   // 送るときに末尾へ印を足す。会話に載るのは送信のとき（runTurn の attachments → present）。
   // 札・入口・一覧・送っている途中のものは入力欄の部品（web/composer/attachments.mjs の chatAttach）が持つ。

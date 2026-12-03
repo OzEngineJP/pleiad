@@ -96,7 +96,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
   };
 
   function stateOf(candidate) { return getData().candidates.find(c => c.candidate === candidate) ?? null; }
-  // ---- アカウント（ADR 0264）。アカウントを登録したエージェント（getData().accounts にある）の候補は、アカウント 1 つの単位。
+  // ---- アカウント。アカウントを登録したエージェント（getData().accounts にある）の候補は、アカウント 1 つの単位。
   // 書かない候補はログイン中のアカウント。登録の無いエージェントはアカウントを出さない
   const accountsOf = backend => getData().accounts?.[backend] ?? null;
   const candidateOf = (backend, model, account) => `${backend}${account ? `@${account}` : ''}:${model}`;
@@ -107,7 +107,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     if (!account) return row?.sameAs ? t('routing.settings.accountLoginSame', { name: row.sameAs }) : t('routing.settings.accountLogin');
     return row?.name ?? account;
   }
-  // ---- 互換の接続先（ADR 0361）。候補は `backend@<接続先>:model`（モデルは接続先の ID をそのまま）。
+  // ---- 互換の接続先。候補は `backend@<接続先>:model`（モデルは接続先の ID をそのまま）。
   // 一覧と状態はサーバーの getData().endpoints（エージェントごと。state は ready / check_failed / key_unreadable）
   const endpointsOf = backend => getData().endpoints?.[backend] ?? [];
   const endpointInfo = id => Object.values(getData().endpoints ?? {}).flat().find(e => e.id === id) ?? null;
@@ -357,7 +357,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     announceOrder(t('routing.settings.levelDeleted', { name }));
   }
 
-  // ---- 思考の強さ（ADR 0164。決め方は web/delegation-effort.mjs・サーバーの decideEffort と同じ）
+  // ---- 思考の強さ（決め方は web/delegation-effort.mjs・サーバーの decideEffort と同じ）
   const conversationOf = backend => getData().conversationEfforts?.[backend] ?? '';
   /** レベルの見出しの右の「レベルの既定」。レベルの中の候補は、上書きが無ければこの値で走る */
   function levelEffortSelect(lv, list) {
@@ -382,7 +382,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     const model = candidateName(candidate);
     const effort = candidateEffort({ settings: getData().settings, tier, candidate,
       capability, conversation: conversation ?? conversationOf(backend) }).value ?? '';
-    // 互換の接続先の候補は ◇（入力欄のチップと同じ印。ADR 0361）
+    // 互換の接続先の候補は ◇（入力欄のチップと同じ印）
     paintWhoChip(chip, { backend, model, effort, endpoint: Boolean(endpoint) });
     const label = t('routing.settings.candidateChange', { tier: levelName(tier), position: position + 1,
       candidate: [labelOf(backend), model, effort].filter(Boolean).join(t('routing.line.join')) });
@@ -593,7 +593,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
         const next = kind === 'model' ? (endpoint ? endpointCandidate(backend, value, endpoint) : candidateOf(backend, value, account)) : candidateOf(backend, model, value);
         return duplicate(next) ? duplicateText() : null;
       };
-      // 接続先の一覧（CLI のログイン → 登録したアカウント → 互換の接続先 → 接続先を管理…。入力欄と同じ並び。ADR 0359・0361）
+      // 接続先の一覧（CLI のログイン → 登録したアカウント → 互換の接続先 → 接続先を管理…。入力欄と同じ並び）
       const epRows = endpointsOf(backend);
       const epRow = endpoint ? epRows.find(e => e.id === endpoint) ?? null : null;
       const where = e => `${KIND_LABEL[e.kind ?? KIND[e.agent ?? backend]] ?? ''} · ${String(e.baseUrl ?? '').replace(/^https?:\/\//, '')}`;

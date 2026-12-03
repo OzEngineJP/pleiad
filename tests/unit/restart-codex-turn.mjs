@@ -1,6 +1,6 @@
-// 無停止の更新 段 2b（ADR 0270）: Codex のターン専用の app-server（Pleiad がコンテキストを持つ会話）を保持役に載せ、
+// 無停止の更新 段 2b: Codex のターン専用の app-server（Pleiad がコンテキストを持つ会話）を保持役に載せ、
 // サーバーを普通に止めて起こし直してもターンが続くことを確かめる。
-// 止め方は引き継ぎ（handover）ではなく、普通に止めて普通に起こす（SIGTERM → 5 秒で SIGKILL。ADR 0270 の規則 ③）。
+// 止め方は引き継ぎ（handover）ではなく、普通に止めて普通に起こす（SIGTERM → 5 秒で SIGKILL）。
 // 専用の app-server は 1 ターン 1 本（子の id は codex-turn-…）。起動で拾った新しいサーバーは、札のターンを CodexRpc につないで続きを受ける
 // （core/backends/codex-held.mjs の expandCodexHeld → codex.mjs の adoptTurn）。
 import assert from 'node:assert/strict';

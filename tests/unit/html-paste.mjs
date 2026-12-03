@@ -1,4 +1,4 @@
-// 貼り付けの HTML → 入力欄の形（web/html-paste.mjs。docs/adr/0141、docs/design-system.md「入力欄の編集欄」）。
+// 貼り付けの HTML → 入力欄の形（web/html-paste.mjs。、docs/design-system.md「入力欄の編集欄」）。
 //   - Chrome の選択 HTML の形（ブロックに長い style・語の間の <span> </span>・絶対 URL の img）・Slack 風・Google ドキュメント風・色だけの span（VS Code 風）
 //   - 見出し・リスト（入れ子・番号）・引用・pre・インラインコード・太字・斜体・取り消し線・リンク・表・画像（data: / https / 小さな画像 / 非表示 / 上限）
 //   - 構造の無い HTML は null（text/plain を使う）。非表示・script・style は読まない。字の中の記号の逃がし方
@@ -56,7 +56,7 @@ export default async function (t) {
   same('li の外の入れ子のリスト（崩れた HTML）・閉じの省略', '<ul><li>a<li>b<ul><li>c</ul></ul>', '- a\n- b\n  - c');
   // 並んだ 2 つの引用は空行で分ける（続けると 1 つの引用になり、「一」が入れ子の「内」の続きに読まれる）
   same('入れ子の引用は > > ・引用の中の段落・並んだ引用は空行で分ける', '<blockquote>外<blockquote>内</blockquote></blockquote><blockquote><p>一</p><p>二</p></blockquote>', '> 外\n> > 内\n\n> 一\n>\n> 二');
-  // 引用・リストのすぐ後の字の行は、Markdown では前の段落の続き（遅延の続き）に読まれて中へ入る。空行で切る（ADR 0301）
+  // 引用・リストのすぐ後の字の行は、Markdown では前の段落の続き（遅延の続き）に読まれて中へ入る。空行で切る
   same('引用の後の段落・div は空行で切る', '<blockquote><p>q</p></blockquote><p>y</p><blockquote>r</blockquote><div>z</div>', '> q\n\ny\n> r\n\nz');
   same('リストの後の段落は空行で切る・リストの後の見出し・コードはそのまま', '<ul><li>a</li></ul><p>y</p><ol><li>b</li></ol><h3>h</h3><ul><li>c</li></ul><pre>x</pre>', '- a\n\ny\n1. b\n### h\n- c\n```\nx\n```');
   same('引用・リストの中でも、入れ子の後の字は空行で切る', '<blockquote><blockquote>内</blockquote>外</blockquote><ul><li>a<ul><li>b</li></ul>c</li></ul>', '> > 内\n>\n> 外\n- a\n  - b\n\n  c');

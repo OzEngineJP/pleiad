@@ -16,7 +16,7 @@ export function paintHistoryBoundaries({ thread, floor, compactions, rebuilds, a
   }
   // 量の分からない自動圧縮が続けて起きた分は、最後の 1 つだけ出す（Devin が要求ごとに内部で圧縮する。2026-10-24）
   const tokenlessAuto = e => e?.phase === 'complete' && e.trigger !== 'manual' && !Number.isFinite(e.beforeTokens) && !Number.isFinite(e.afterTokens);
-  // 圧縮の区切りは記録の並びのまま、記録からの組み立て直しの区切り（ADR 0287）は時刻で間に挿す
+  // 圧縮の区切りは記録の並びのまま、記録からの組み立て直しの区切りは時刻で間に挿す
   // （圧縮の記録は一部に実測の時刻が無いものがあり、時刻で並べ替えると順序が逆転する。2026-11-05）
   const rebuildEntries = (rebuilds ?? []).slice().sort((a, b) => a.at - b.at);
   const boundaries = [];
@@ -44,7 +44,7 @@ export function paintHistoryBoundaries({ thread, floor, compactions, rebuilds, a
       return at && Date.parse(at) > entry.at;
     }));
     after?.before(row);
-    // 区切りの後ろの AI の発言は、前の発言の続き（見出しを省いた形）にしない。要約の行が間に無くなったので（ADR 0053）
+    // 区切りの後ろの AI の発言は、前の発言の続き（見出しを省いた形）にしない。要約の行が間に無くなったので
     if (after?.classList.contains('cont')) {
       after.classList.replace('cont', 'node');
       after.querySelector(':scope .m.ai.cont')?.classList.remove('cont');

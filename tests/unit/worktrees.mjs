@@ -1,4 +1,4 @@
-// worktree（core/worktrees.mjs・git-worktree.mjs。ADR 0089）。一時リポジトリで実際に作って消す。
+// worktree（core/worktrees.mjs・git-worktree.mjs）。一時リポジトリで実際に作って消す。
 // 前半: 作成と失敗時の巻き戻し・台帳と git の突き合わせ・片付けの判定（変更なし／取り込み済み／未取り込み）・使用中は消さない・
 // ReparsePoint（ジャンクション）を外してから消す（リンク先が残る）。
 // 後半（掴まれて消せない・半分消えた・畳む・退避の隠し ref・片付けの範囲・やり直し）は worktrees-remove.mjs。

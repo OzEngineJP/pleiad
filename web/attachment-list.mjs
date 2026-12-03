@@ -1,9 +1,9 @@
-// 添付の一覧の面（docs/design-system.md「添付の一覧」、ADR 0059）。
+// 添付の一覧の面（docs/design-system.md「添付の一覧」）。
 // デスクトップは動線（呼び出したボタン）の近くに浮く面、700px 以下は下からのシート。native の <dialog>（showModal）なので、
 // Tab は面の中に留まり、Esc で閉じ、閉じたら呼び出したボタンへフォーカスを戻す。
 //
 // 使うのは送信後の発言（web/user-message.mjs）の「📎 N ▾」だけで、読み取り用（開く・パスをコピー）。
-// 入力欄には一覧の面を置かない（添付は字の欄の中の札だけ。ADR 0252）。行の操作は actions(item) で渡す。
+// 入力欄には一覧の面を置かない（添付は字の欄の中の札だけ）。行の操作は actions(item) で渡す。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { formatBytes } from './folder-upload.mjs';

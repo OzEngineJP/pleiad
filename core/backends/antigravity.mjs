@@ -527,12 +527,12 @@ function keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey,
     yolo: yolo ? 1 : 0,
     // 起動の型（agyLaunchProfile）。アカウントごとに環境・引数が変わる将来のための区別（今は 'default' だけ）
     profile: profileKey,
-    // 秘密情報と変数（ADR 0217）。値はハッシュだけ（札に残る）。無い会話は今までと同じ印
+    // 秘密情報と変数。値はハッシュだけ（札に残る）。無い会話は今までと同じ印
     ...(secretsKey ? { secrets: digest(secretsKey) } : {}) };
 }
 /**
  * agy 自身が認証・接続先に読む環境変数（Gemini CLI と同じ名前）。秘密情報と変数に同じ名前があっても agy のプロセスには入れない
- * （agy はシェルを自分の子として起こし、プロセスの env を継がせるので、入れると agy 自身の認証が替わる。ADR 0217）
+ * （agy はシェルを自分の子として起こし、プロセスの env を継がせるので、入れると agy 自身の認証が替わる）
  */
 export const AGY_OWN_ENV = Object.freeze(['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GENAI_USE_GCA']);
 const agyOwn = new Set(AGY_OWN_ENV);
@@ -625,7 +625,7 @@ export const backend = {
   },
 
   // 一覧を引けていない間（受動では `agy models` を起こさない）は、保存済みの明示モデルを
-  // 「一覧に無い」で断らない（不実な id は CLI が断る。docs/adr/0304・0308）。
+  // 「一覧に無い」で断らない（不実な id は CLI が断る。・0308）。
   // 一覧（メモリか写し）があるあとは一覧どおりに見る。
   // server の validModel は一覧の確認・取り直しのあと、それでも無いときの最後の判断としてこれを呼ぶ
   async validModel(model, { account = null } = {}) {
@@ -1192,7 +1192,7 @@ export const backend = {
       else outcome = 'error';
       if (outcome === 'error' && AUTH_REQUIRED.test(String(error?.message ?? ''))) {
         catalog.authGuess = 'out';   // agy が自ら認証を求めた＝未ログインが確定
-        // ログインは設定の［ログインする］（ブラウザー）から。1 つ目も端末のコマンドは案内しない（ADR 0365 の追記）
+        // ログインは設定の［ログインする］（ブラウザー）から。1 つ目も端末のコマンドは案内しない
         error = Object.assign(new Error(profile.guard ? t('accounts.backend.notLoggedIn', { agent: 'Antigravity' }) : t('antigravity.auth.notLoggedInTurn')), { code: 'AGY_NOT_LOGGED_IN' });
       }
       // 何も実行せずに thought signature で断られた: 発言を控えから外し、再開した会話はネイティブの会話を使えない印を付ける
@@ -1414,9 +1414,9 @@ export const backend = {
   // ---- 認証 ---------------------------------------------------------------
   //
   // `agy` は login サブコマンドを持たない。ログイン・ログアウトは `agy acp` の `authenticate`（ブラウザー）と `logout` で行う
-  // （1 つ目も 2 つ目以降も同じ口。1 つ目は OS の資格情報ストアに入る。ADR 0365 の追記）。
+  // （1 つ目も 2 つ目以降も同じ口。1 つ目は OS の資格情報ストアに入る）。
 
-  // ---- 2 つ目以降のアカウント（ADR 0222。トークンをファイルに保存させて別の置き場に分ける。antigravity-accounts.mjs） -------------------
+  // ---- 2 つ目以降のアカウント（トークンをファイルに保存させて別の置き場に分ける。antigravity-accounts.mjs） -------------------
   //
   // 1 つ目（account 無し）は今の OS の鍵束のまま。agy のバックエンドはモジュールに 1 つで、アカウントごとの状態は profile（key = アカウントの id）に持つ。
 
@@ -1495,7 +1495,7 @@ export const backend = {
      */
     async status({ probe = false, account = null } = {}) {
       const catalog = profileState(profileFor(account).key);
-      // logout: agy がログアウトの口を返すか（分かっているときだけ載せる。false の版では画面が［ログアウト］を出さない。ADR 0365）
+      // logout: agy がログアウトの口を返すか（分かっているときだけ載せる。false の版では画面が［ログアウト］を出さない）
       const offer = () => { const known = agyLogoutOffer(); return known === null ? {} : { logout: known }; };
       // probe=false（起動時・定期の受動確認）は `agy` を起こさない。最後に分かった見通しだけを返す
       if (!probe) {
@@ -1526,7 +1526,7 @@ export const backend = {
     /**
      * 1 つ目のアカウントのログイン。`agy acp` を**ファイル保存の env を付けずに**起こし、ACP の `authenticate`（oauth-personal）を送って、
      * agy にブラウザーを開かせる（2 つ目以降と同じ口。antigravity-accounts.mjs の authenticateInBrowser）。トークンは今までどおり
-     * OS の資格情報ストアに入り、端末で `agy` と打ってログインしたのと同じ結果になる（ADR 0365 の追記）。
+     * OS の資格情報ストアに入り、端末で `agy` と打ってログインしたのと同じ結果になる。
      *
      * 試しの session/new は送らない（agy の会話を 1 つ作ってしまうのと、期限切れのときも入り直せるように）。
      * ［やめる］（cancel）は agy を止め、CANCELLED で返る。agy が断ったときは理由を 1 行にして AGY_LOGIN_REFUSED で返る
@@ -1828,7 +1828,7 @@ function refreshModelsSoon(catalog, account = null) {
   void fetchModels(catalog, account).catch((e) => { if (AUTH_REQUIRED.test(String(e?.message ?? e))) catalog.authGuess = 'out'; });
 }
 
-// サーバが終わったら、サーバーの子として起こした agy を道連れにする（保持役の子には触れない。新しいサーバーが起動で拾う。ADR 0270）。
+// サーバが終わったら、サーバーの子として起こした agy を道連れにする（保持役の子には触れない。新しいサーバーが起動で拾う）。
 // **SIGINT / SIGTERM のハンドラは足さない**（server はワーカースレッドでも動く。
 // 既定の終了挙動を変えないため、`exit` の範囲に留める）。
 process.once("exit", () => {

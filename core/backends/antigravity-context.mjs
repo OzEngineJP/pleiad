@@ -76,9 +76,9 @@ export function contextRefusal(owners = {}) {
 }
 
 /**
- * 会話用のエージェント定義に渡す担当（agentDefinition の owners）。名前ごとのモデル（ADR 0337）で、エージェント自身の分を
+ * 会話用のエージェント定義に渡す担当（agentDefinition の owners）。名前ごとのモデルで、エージェント自身の分を
  * 止める名前があるときだけ 'ply'（指示は作業場所の指示ファイルの注入をやめる・Skills は inheritCustomizations: false）。
- * 外部 MCP を名前ごとに中継するときは inheritMcp を切らない（ADR 0327）。core/backends/antigravity.mjs と試験が同じ関数を使う
+ * 外部 MCP を名前ごとに中継するときは inheritMcp を切らない。core/backends/antigravity.mjs と試験が同じ関数を使う
  */
 export function antigravityAgentOwners(contextRuntime) {
   const baseOwners = contextRuntime?.mcp?.named ? { ...contextRuntime.owners, mcp: 'native' } : contextRuntime?.owners ?? { instruction: 'native', skill: 'native', mcp: 'native' };
@@ -164,7 +164,7 @@ export async function prepareAgent({ owners, prompt, cwd, url, authorization, lo
     await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     await fs.promises.writeFile(file, agentDefinition({ owners, prompt, cwd, home, locale }), { encoding: 'utf8', mode: 0o600 });
   }
-  // Hooks を Pleiad がそろえる会話（ADR 0049）: 置き場の .agents/hooks.json に登録（pleiad-<id>、アダプター越し）と、ネイティブの名前ごとの
+  // Hooks を Pleiad がそろえる会話: 置き場の .agents/hooks.json に登録（pleiad-<id>、アダプター越し）と、ネイティブの名前ごとの
   // { enabled: false } を書く。agy は --add-dir の .agents/hooks.json も読み、同じ名前の enabled:false はスコープをまたいで止める（実機で確認。2026-09-28）。
   // アダプターは置き場の .agents/pleiad-hooks/ に置き、発火の記録（runs.jsonl）もそこに書かせる。コマンドのアダプターは絶対パスにする
   // （今の agy は置き場の hook を .agents 以外で動かし、相対パスでは見つからない。2026-11-15 実機）
@@ -181,7 +181,7 @@ export async function prepareAgent({ owners, prompt, cwd, url, authorization, lo
     ...(agents?.url ? { PLY_AGENTS_URL: agents.url, PLY_AGENTS_AUTHORIZATION: agents.authorization } : {}),
     ...(computer?.url ? { PLY_COMPUTER_URL: computer.url, PLY_COMPUTER_AUTHORIZATION: computer.authorization } : {}),
     ...(browser?.url ? { PLY_BROWSER_URL: browser.url, PLY_BROWSER_AUTHORIZATION: browser.authorization } : {}),
-    // PLY_CONTROL_* は中継の接続先（MCP の URL）。PLEIAD_CONTROL_* は会話のシェルの pleiad CLI を同じ会話に束縛する接続情報（ADR 0083）
+    // PLY_CONTROL_* は中継の接続先（MCP の URL）。PLEIAD_CONTROL_* は会話のシェルの pleiad CLI を同じ会話に束縛する接続情報
     ...(control?.url ? { PLY_CONTROL_URL: control.url, PLY_CONTROL_AUTHORIZATION: control.authorization, ...control.env } : {}),
     // PLY_CONTEXT_LOCALE は中継が agy へ返すエラーの言語（会話の言語。core/agy-context-relay.mjs）
     ...(locale ? { PLY_CONTEXT_LOCALE: locale } : {}),

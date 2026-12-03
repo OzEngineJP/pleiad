@@ -31,7 +31,7 @@ export default async function (t) {
   t.ok('human-only の除外表に承認モード・承認の応答・秘密・リモートのペアリングがある',
     ['setMode', 'resolvePermission', 'saveClaudeAccount', 'setDelegationRoutingKey', 'compatEndpointSave', 'remotePairingApprove'].every((n) => baseline.commands[n] === 'human-only'));
 
-  // ---- human-only は 5 つだけ（ADR 0094）
+  // ---- human-only は 5 つだけ
   const humanOnlyListed = Object.entries(baseline.commands).filter(([, k]) => k === 'human-only').map(([n]) => n).sort();
   t.ok('human-only は 5 つ（AI の稼働と承認・秘密の値・アカウント・接続先の既定・リモートのペアリング）で、除外表の human-only はその一覧とちょうど同じ',
     Object.keys(HUMAN_ONLY).join() === 'mode,secrets,accounts,endpointDefault,remotePairing' && JSON.stringify(humanOnlyListed) === JSON.stringify([...HUMAN_ONLY_COMMANDS].sort()), humanOnlyListed.join(' '));

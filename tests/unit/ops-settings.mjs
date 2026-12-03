@@ -1,4 +1,4 @@
-// settings.set: 設定の一覧から作る書き込み（registry 越し。サーバーは身代わりの依存）。ADR 0081・0082。
+// settings.set: 設定の一覧から作る書き込み（registry 越し。サーバーは身代わりの依存）。
 //   - 全設定 × 全主体の判定表（human / agent の束縛なし・ask・bypass 相当・読み取り）と、関所を緩める向きの riskExamples
 //   - 値の検査（INVALID）と、読むだけの設定（SETTING_READ_ONLY）、human-only の設定は agent に無いのと同じ
 //   - 承認カード: 待たずに承認待ち（PENDING_APPROVAL・requestId）を返し、許可（proceed）で実行する。受領証（承認のあとに値が変わったら聞き直す）。変わらない設定は聞かない
@@ -63,7 +63,7 @@ function fake({ prefs: initial = {}, answers = [] } = {}) {
 export default async function (t) {
   const settings = registry.settings;
 
-  // ---- 全設定 × 全主体の判定表: 設定ごとの危険度から、主体ごとの判定が ADR 0082 の表どおり
+  // ---- 全設定 × 全主体の判定表: 設定ごとの危険度から、主体ごとの判定が の表どおり
   const principals = {
     human: human, 'agent-unbound': unbound,
     'agent-ask': { ...bound('ask'), mode: MODES.ask }, 'agent-bypass': { ...bound('bypass'), mode: MODES.bypass }, 'agent-plan': { ...bound('plan'), mode: MODES.plan },
@@ -198,7 +198,7 @@ export default async function (t) {
     t.ok('関所を狭める向きは write として承認なしで通る', ok.ok && f.prefs.confirmAgentSites === true && f.log.approvals.length === 0);
   }
 
-  // ---- 承認カード（待たずに返し、許可で実行する。ADR 0088）
+  // ---- 承認カード（待たずに返し、許可で実行する）
   {
     const f = fake({ prefs: { confirmAgentSites: true } });
     const r = await registry.invoke(bound('ask'), 'settings.set', loosen, f.deps);

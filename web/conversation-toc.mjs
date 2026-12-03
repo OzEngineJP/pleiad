@@ -1,4 +1,4 @@
-// 目次と会話の中の検索（docs/design-system.md「会話の移動」D、ADR 0063）。
+// 目次と会話の中の検索（docs/design-system.md「会話の移動」D）。
 // 広い画面では右パネル（web/file-preview.mjs の openPanel。ファイルプレビューと同じ枠）、狭い画面（700px 以下）では下からのシート。
 // 中身は同じ部品: 検索欄（pill）・対象の区分（発言 / ＋返答 / ＋ツール）・並び順・一覧。
 //
@@ -147,7 +147,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
           if (!answer) { answer = { id: out.length, kind: 'answer', turn, row: child, el: ai, bodies: [], at: at(ai), hits: 0, hitStart: -1, marks: [] }; out.push(answer); }
           answer.bodies.push(node);
         } else if (node.matches('.tc') || node.matches('.bundle')) {
-          // ツールのまとまり（web/tool-bundle.mjs、ADR 0061）の中の行も、1 件ずつ項目にする
+          // ツールのまとまり（web/tool-bundle.mjs）の中の行も、1 件ずつ項目にする
           const cards = node.matches('.tc') ? [node] : [...node.querySelectorAll('.tc')].filter((c) => !c.parentElement.closest('.tc'));
           for (const card of cards) out.push({ id: out.length, kind: 'tool', turn, row: child, el: card, at: at(ai), hits: 0, hitStart: -1, marks: [] });
         }
@@ -276,7 +276,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     if (scroll) sendTo(mark ?? entry.row, mark ?? entry.el, 90);
   }
   /**
-   * 畳まれたところ（<details>・閉じたツールのまとまり・長い発言の畳み。ADR 0061）を開いて見せる。まとまりは開く動き（240ms）があるので、終わってから送る
+   * 畳まれたところ（<details>・閉じたツールのまとまり・長い発言の畳み）を開いて見せる。まとまりは開く動き（240ms）があるので、終わってから送る
    * （動いている間に送ると、行の高さが伸びる前の位置へ着いてしまう）
    */
   function sendTo(target, inside, gap) {
@@ -519,7 +519,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     /** ターンの終わりなど、内容が変わった。開いていれば取り直す */
     refresh() { entriesDirty = true; if (opened) search({ select: false }); },
     /**
-     * 脇の検索の結果から会話へ飛んだとき、探した語を引き継ぐ（パネルは開かない。ADR 0063 の D・docs/design-system.md「会話の移動」）。
+     * 脇の検索の結果から会話へ飛んだとき、探した語を引き継ぐ（パネルは開かない。の D・docs/design-system.md「会話の移動」）。
      * 語は検索欄に入り、本文の一致に印を付け、飛んだ先の発言の一致を指す。Ctrl+F・目次のボタンで開けば、同じ語で残りの一致へ進める。
      * scope は対象の段（自分の発言だけを探したなら user、返答も当たるなら answer）。uuid は飛んだ先の発言
      */

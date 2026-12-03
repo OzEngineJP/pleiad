@@ -29,7 +29,7 @@ export function createAgentConnections({
   /** 「接続先の種類」（［＋ 接続先を追加］の次）を開いているエージェント（'' は閉じ） */
   let connAddOpen = '';
 
-  /** 接続先の一覧の中の 1 節（管理の面が入る枠。見出しは置かない。ADR 0359） */
+  /** 接続先の一覧の中の 1 節（管理の面が入る枠。見出しは置かない） */
   function connSection(which) {
     const sec = el('section', 'conn-sec');
     sec.dataset.sec = which;
@@ -38,7 +38,7 @@ export function createAgentConnections({
   }
 
   /**
-   * 新しい会話の既定の接続先（設定のカードの「· 新しい会話の既定」は 1 か所だけ。ADR 0359）。
+   * 新しい会話の既定の接続先（設定のカードの「· 新しい会話の既定」は 1 か所だけ）。
    * 互換の既定があればそれ。無ければ既定のアカウント（無い・消えたなら CLI のログイン）。保存の形は今のまま（既定の接続先・既定のアカウント）
    */
   function connDefaultOf(bid) {
@@ -189,7 +189,7 @@ export function createAgentConnections({
     return { n: 1 + accts.length + eps.length, fix };
   }
 
-  /** CLI のログインの接続先のカード（一覧の先頭。［ログインする］［既定にする］［ログアウト］。ログイン中のメールは状態の行。ADR 0359） */
+  /** CLI のログインの接続先のカード（一覧の先頭。［ログインする］［既定にする］［ログアウト］。ログイン中のメールは状態の行） */
   function cliLoginCard(b, st) {
     const remote = isRemote();
     const isDef = connIsDefault(b.id, 'cli');
@@ -332,7 +332,7 @@ export function createAgentConnections({
     return box;
   }
 
-  /** 接続先の一覧の面（灰色の面 1 枚: CLI のログイン → 登録したアカウント → 互換の接続先 →［＋ 接続先を追加］。ADR 0359） */
+  /** 接続先の一覧の面（灰色の面 1 枚: CLI のログイン → 登録したアカウント → 互換の接続先 →［＋ 接続先を追加］） */
   function connPanel(b, st, { accounts, endpoints }) {
     const { claudeAccounts } = readPanels();
     const p = el('div', 'mp-panel conn-panel');
@@ -737,7 +737,7 @@ export function createAgentAuthentication(dependencies) {
   }
 
   /**
-   * ［やめる］（設定のカード・初回の案内）。待っている authLogin は CANCELLED で返り、カードは未ログインに戻る（一文は出さない。ADR 0243）。
+   * ［やめる］（設定のカード・初回の案内）。待っている authLogin は CANCELLED で返り、カードは未ログインに戻る（一文は出さない）。
    * ほかの窓が始めたログインもやめられる（その窓はサーバーの cancelled のイベントで待ちを畳む）
    */
   async function cancelLogin(b) {
@@ -761,7 +761,7 @@ export function createAgentAuthentication(dependencies) {
   }
 
   /**
-   * ターンがログインの期限切れ（401）で失敗した行を、何が切れたかの一文と直す入口にする（docs/design-system.md「ログインの期限切れ」、ADR 0212）。
+   * ターンがログインの期限切れ（401）で失敗した行を、何が切れたかの一文と直す入口にする（docs/design-system.md「ログインの期限切れ」）。
    * CLI のログインなら、設定の行にも期限切れを出す（server も覚えている。開いていない窓は次の authStatus で知る）
    */
   function authFailureRow(node, ev) {
@@ -798,7 +798,7 @@ export function createAgentAuthentication(dependencies) {
   }
 
   /**
-   * 失敗した発言をもう一度送る（ログインし直したあと）。同じ会話の中で、その発言の手前まで巻き戻して送り直す（「再送信」と同じ rewindSend。ADR 0102）。
+   * 失敗した発言をもう一度送る（ログインし直したあと）。同じ会話の中で、その発言の手前まで巻き戻して送り直す（「再送信」と同じ rewindSend）。
    * 巻き戻すので、失敗した発言と失敗の返答は履歴に二重に残らない。何も出ていないターン（pristine）で、後ろに自分の発言も走っている返答も無いときだけ
    * 確かめずに送る。そうでなければ（auto なら送らずに false）、いつもの「再送信」（消えるものを入力欄の上の帯で確かめる）に任せる。
    * auto で送れたら、送り直した発言の手前に「ログインし直して、もう一度送りました」の行を置く（元の失敗の行は巻き戻した範囲と一緒に消える）
@@ -846,7 +846,7 @@ export function createAgentAuthentication(dependencies) {
       state.authUrl.set(ev.backend, { url: String(ev.url ?? ""), message: ev.message ? String(ev.message) : "" });
       renderAuth();
       dependencies.onboarding.paint();             // 初期設定ダイアログの中でログインを始めたときは、そちらに出す
-      // 設定・初回の案内から始めたログインは、カード（行）が待っている様子と開く・写す入口を出すので、会話に URL の一行を足さない（ADR 0243）
+      // 設定・初回の案内から始めたログインは、カード（行）が待っている様子と開く・写す入口を出すので、会話に URL の一行を足さない
       // 開いている設定・案内はそのまま（開き直すと、押した［やめる］から焦点が外れる）
       if (!rowLogins.has(ev.backend)) { if (!dependencies.onboarding.isOpen()) openSettings(); return; }
       // 会話の失敗の行から始めたログインは、設定の面を開かず、その行に開く・写す入口を出す（URL の一行も会話に残す）
@@ -897,7 +897,7 @@ export function createAgentAuthentication(dependencies) {
 
   function connectionEvent(ev) {
     switch (ev.type) {
-      // Claude Agent SDK の取得の状態（ADR 0208）。prompt は、同意が無いまま Claude の会話を始めようとした（取得の案内を開く）
+      // Claude Agent SDK の取得の状態。prompt は、同意が無いまま Claude の会話を始めようとした（取得の案内を開く）
       case 'claudeSdk': {
         if (!ev.status) break;
         const { prompt, ...status } = ev.status;
@@ -926,7 +926,7 @@ export function createAgentAuthentication(dependencies) {
         // 数と既定の印は取り直した一覧で描く（askConnLists が読み終えてから描き直す）
         agentConnections.invalidate(); renderAuth();
         try { dependencies.channelsUi.connChanged(); } catch {}
-        // 設定 › 委譲の互換の接続先の候補（名前・「使えない（確認に失敗）」。ADR 0361）を取り直す
+        // 設定 › 委譲の互換の接続先の候補（名前・「使えない（確認に失敗）」）を取り直す
         break;
     }
   }
@@ -975,7 +975,7 @@ export function createConnectionChoices(dependencies) {
     isDefault: (id) => connIsDefault(claudeAccounts.agent, 'account', id),
     makeDefault: (id) => setConnDefault(claudeAccounts.agent, { account: id }),
     onAddEnd: () => connAddEnd() });
-  // Claude 以外のエージェントのアカウントの設定（web/agent-accounts.mjs。ADR 0222）
+  // Claude 以外のエージェントのアカウントの設定（web/agent-accounts.mjs）
   const agentAccounts = setupAgentAccounts({ cmd: requestHost, labelOf, requests: sessionStore.connections.accounts,
     openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); dependencies.onboarding.open(); },
     onChange: backend => { forgetVocab(backend); agentConnections.invalidate(); renderAuth(); },
@@ -1000,7 +1000,7 @@ export function createConnectionChoices(dependencies) {
   }
 
   /**
-   * 登録した Claude アカウントの claude.ai のコネクター（ADR 0340 段 3）の、モデルの面の 2 行目の短い文。
+   * 登録した Claude アカウントの claude.ai のコネクターの、モデルの面の 2 行目の短い文。
    * スイッチがオンのアカウントだけ（サーバーの enrichClaudeAccountsList が connectors を足す）。止まっていれば warn
    */
   // i18n-dynamic: composer.account.connectors.why.

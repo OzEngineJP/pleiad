@@ -1,5 +1,5 @@
 // 操作の権限。主体 × 危険度 × 呼び出しが束縛された会話の承認モード → allow | ask | deny | hidden。
-// 純関数だけ（server・store には依存しない）。表は tests/unit/ops-policy.mjs が全組み合わせで固定する（ADR 0081）。
+// 純関数だけ（server・store には依存しない）。表は tests/unit/ops-policy.mjs が全組み合わせで固定する。
 //
 // 主体は 2 つ。
 //   human   画面（PC・リモートの端末・モバイル）。全部通す。
@@ -11,7 +11,7 @@
 //   write       Pleiad の状態を変える（題・状態・圧縮の閾値など）
 //   guarded     関所を緩める・権限を広げる・取り返しがつかない（MCP の登録・Hooks・computer use の許可・接続先の削除など）
 //   human-only  下の HUMAN_ONLY の 5 つだけ（AI の稼働と承認・秘密の値・アカウント・接続先の既定・リモートのペアリング）。agent には出さない
-//               Pleiad の機能はほかは全部 agent も使える。5 つに当たらない操作を human-only にしない（ADR 0094。tests/lint-ops.mjs が落とす）
+//               Pleiad の機能はほかは全部 agent も使える。5 つに当たらない操作を human-only にしない（tests/lint-ops.mjs が落とす）
 //
 // agent の guarded は、束縛された会話の承認モード（core/modes.mjs の軸）で決める。
 //   scope が none / readonly                  → deny（READ_ONLY_MODE。write も同じ）
@@ -26,20 +26,20 @@ export const VIAS = ['mcp', 'cli', 'mcp-stdio'];
 export const DECISIONS = ['allow', 'ask', 'deny', 'hidden'];
 
 /**
- * human-only にしてよいものの全部（ADR 0094）。WS のコマンド（commands）と設定の一覧のキー（settings）と、WS のコマンドを持たない操作の id（ops）。
+ * human-only にしてよいものの全部。WS のコマンド（commands）と設定の一覧のキー（settings）と、WS のコマンドを持たない操作の id（ops）。
  * ここに無いものは human-only にしない（操作の risk・tests/ops-baseline.json の human-only・設定の risk を tests/lint-ops.mjs が突き合わせる）。
  * 足すのは ADR の範囲。
  */
 export const HUMAN_ONLY = Object.freeze({
-  // 承認モード。AI が自分の関所を緩められると承認フローが意味を失う（design.md §8.5）。承認カードへの応答も同じ。bot の承認モード（bots.setMode。ADR 0109）も
+  // 承認モード。AI が自分の関所を緩められると承認フローが意味を失う（design.md §8.5）。承認カードへの応答も同じ。bot の承認モード（bots.setMode）も
   // bot の全体スイッチも人が決める。bot が実行中に全体を止めると、自分の応答を待つことになる。
   mode: { commands: ['setMode', 'resolvePermission'], settings: ['mode', 'botEnabled'], ops: ['bots.setMode'] },
-  // 秘密の値を入れる・消す・認可する・割り当てる（API キー: 入れる・差し替える・消す・通話と自動選択に使うキーを選ぶ・移行の案内の答え。互換の接続先のキー・MCP の OAuth。古い口の委譲の自動選択・通話のキー）。秘密情報と変数（ADR 0217）: 人の項目の秘密の値・パスワードを入れる・差し替える・.env の取り込み・入力のカードへの答え
+  // 秘密の値を入れる・消す・認可する・割り当てる（API キー: 入れる・差し替える・消す・通話と自動選択に使うキーを選ぶ・移行の案内の答え。互換の接続先のキー・MCP の OAuth。古い口の委譲の自動選択・通話のキー）。秘密情報と変数: 人の項目の秘密の値・パスワードを入れる・差し替える・.env の取り込み・入力のカードへの答え
   secrets: { commands: ['setApiKey', 'deleteApiKey', 'setApiKeyUse', 'resolveApiKeyGuide', 'setDelegationRoutingKey', 'deleteDelegationRoutingKey', 'setVoiceKey', 'deleteVoiceKey', 'compatEndpointCheck', 'compatEndpointSave', 'mcpAuthStart', 'mcpAuthLogout'], settings: [], ops: ['routines.rotateSecret', 'secrets.save', 'secrets.import', 'secrets.answerRequest'] },
   // アカウント（契約・課金の主体）。一覧も含む。契約の主体として、提供元の規約に同意する操作（Claude Agent SDK の取得）もここ。
-  // bot が動くアカウント（bots.setAccount。ADR 0224）も同じ: どの契約の枠で動くかを AI が自分で選び直せない
+  // bot が動くアカウント（bots.setAccount）も同じ: どの契約の枠で動くかを AI が自分で選び直せない
   accounts: { commands: ['saveClaudeAccount', 'deleteClaudeAccount', 'claudeLoginStart', 'claudeLoginCode', 'claudeLoginCancel', 'authLogin', 'authLogout', 'authSubmit', 'authCancel', 'claudeAccounts',
-    // Claude Agent SDK の取得。Anthropic の規約への同意を含むので、人が案内を読んで押す（ADR 0208）
+    // Claude Agent SDK の取得。Anthropic の規約への同意を含むので、人が案内を読んで押す
     'claudeSdkInstall',
     // Pleiad Plus のログイン（外のブラウザー + ループバック + PKCE）とログアウト。アカウントの契約主体なので人だけ
     'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout', 'chatGptConnection'], settings: ['claudeAccount', 'account'], ops: ['accounts.list', 'accounts.create', 'accounts.rename', 'accounts.remove', 'accounts.login', 'accounts.cancel', 'bots.setAccount', 'bots.routing', 'bots.setRouting', 'accounts.setConnectors', 'accounts.refreshConnectors'] },
@@ -49,7 +49,7 @@ export const HUMAN_ONLY = Object.freeze({
   remotePairing: { commands: ['remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny', 'remoteRevoke', 'remoteRevokedHide', 'remotePlusRequestsResume', 'remoteDevices', 'remotePcWorkspaces', 'setRemoteSettings', 'setRemoteDeviceAgent', 'plusHostRebind'], settings: [] },
 });
 /**
- * ホストの PC の画面だけでできる命令（ADR 0248）。中継越しの端末の画面から来たものは 403 host_only で断る。
+ * ホストの PC の画面だけでできる命令。中継越しの端末の画面から来たものは 403 host_only で断る。
  * 中継の設定・「ほかの端末からの操作を許可する」・Plus のつなぎ直し・ペアリングのコードと承認・公式の中継からの申し込みの再開・Plus のログインとログアウト。取り消しは端末からもできる。
  * 操作の一覧の口から来る同じ種類の操作（同期のスイッチ・やり直し・登録し直し）は、操作の定義の hostScreenOnly で断る
  */

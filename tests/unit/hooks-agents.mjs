@@ -1,4 +1,4 @@
-// Hooks を「Hook × エージェント」の一覧にする（ADR 0338）。LLM もエージェントも呼ばない。試験用のホーム・作業場所・データ置き場だけを使う。
+// Hooks を「Hook × エージェント」の一覧にする。LLM もエージェントも呼ばない。試験用のホーム・作業場所・データ置き場だけを使う。
 //   - 行 ID: 並びの位置を入れない（前に 1 つ足しても変わらない）
 //   - 移行: 移行前は今までと同じ（ファイルを作らない）。最初の操作で、そのときの実効の状態を写す（任せる・そろえる・場所ごとの担当）
 //   - 旧の保存を新しいコードで動かすと、同じ Hook が同じエージェントで動く（渡すもの・止めるもの）
@@ -413,7 +413,7 @@ export default async function (t) {
     const mRelay = await ha.matrix({ cwd: repo });
     const relay = cell(mRelay, ss.id, CLAUDE);
     t.ok('Pleiad が渡せないセルは鍵（relay）で理由のコード付き（Claude の SessionStart はコールバックで渡せない）', relay.mode === 'locked' && relay.reason === 'relay' && relay.detail === 'claudeCallback', JSON.stringify(relay));
-    // 入れても動くエージェントが無い行のスイッチは押せない（押しても変わらない、を作らない。ADR 0337 §決定 4）。理由は渡せないマスの鍵
+    // 入れても動くエージェントが無い行のスイッチは押せない（押しても変わらない、を作らない）。理由は渡せないマスの鍵
     const relayRow = mRelay.rows.find(r => r.key === ss.id);
     const relayRefused = await ha.setRow({ key: ss.id, on: true, cwd: repo }).then(() => null, e => e.message);
     t.ok('入れても動くエージェントが無い行は、行のスイッチが鍵（switchLock は渡せないマスの理由）で、操作も断る',
@@ -532,7 +532,7 @@ export default async function (t) {
       t.ok('覚えた組は revision に入れない（一覧を開いて保存しても版は変わらない）', (await hb.matrix({ cwd: rkRepo })).revision === m.revision);
     }
 
-    // ---------------------------------------------------------------- 行のスイッチ（指示・Skills の行のスイッチと同じ決まり。ADR 0337・0338）
+    // ---------------------------------------------------------------- 行のスイッチ（指示・Skills の行のスイッチと同じ決まり）
     {
       const rowOf = (mm, k) => mm.rows.find(r => r.key === k);
       const states = (mm, k) => Object.fromEntries(AGENTS.filter(a => rowOf(mm, k).cells[a]).map(a => [a, cell(mm, k, a).state]));
@@ -566,7 +566,7 @@ export default async function (t) {
       m = await ha.matrix({ cwd: repo });
       t.ok('行を入れ直す: 覚えた選択（Codex は切ったまま・広げた先は入ったまま）に戻る', JSON.stringify(states(m, reg.id)) === picked
         && cell(m, reg.id, CODEX).state === 'off' && cell(m, reg.id, wide).state === 'on', `${picked} → ${JSON.stringify(states(m, reg.id))}`);
-      // (c) 切っても鍵つきでオンが残る行（Claude の定義は Devin が取り込む）: 押せる。切れるオンだけを一緒に切り、鍵つきのオン（Devin）は残す（ADR 0337 §決定 4・A′）
+      // (c) 切っても鍵つきでオンが残る行（Claude の定義は Devin が取り込む）: 押せる。切れるオンだけを一緒に切り、鍵つきのオン（Devin）は残す
       const stopSw = rowOf(m, stopRow.key);
       t.ok('鍵つきでオンのマスが残る行（Claude の定義 × Devin の取り込み）: 一部オン（rowMixed でなくてよい）・鍵つきのオンが残り（rowFixed）、切れるオンがあり、押せる',
         stopSw.on === true && stopSw.switchable === true && stopSw.rowFixed === true && stopSw.rowChangeableOn === true && stopSw.rowNextOn === false

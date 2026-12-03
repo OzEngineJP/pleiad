@@ -1,4 +1,4 @@
-// スレッドの bot の返事の「書きかけ」の組み立て（ADR 0367）。純粋な部品（DOM に触れない。web/channels/thread-stream.mjs が使う）。
+// スレッドの bot の返事の「書きかけ」の組み立て。純粋な部品（DOM に触れない。web/channels/thread-stream.mjs が使う）。
 // core/bots/dispatch.mjs が投稿の本文を組む畳み方と同じにする:
 //   - 文章の流れ（text.delta）は貯め、区切り（text.end・tool.start）で 1 つの段落に確定する
 //   - 段落は黙る印（[[no-reply]]）を外し、空になったものは落とし、「空行 1 つ」でつなぐ

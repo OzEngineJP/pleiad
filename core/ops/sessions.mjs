@@ -1,5 +1,5 @@
 // sessions.*: 会話に関する操作（検索・一覧・メタ・本文の範囲・題と状態）。
-// 画面は WS の invoke から、MCP・CLI も同じ入口から呼ぶ。handler は人間の操作と同じ store・同じイベントを使う（ADR 0007）。
+// 画面は WS の invoke から、MCP・CLI も同じ入口から呼ぶ。handler は人間の操作と同じ store・同じイベントを使う。
 // 本体はサーバーが ctx.sessions で渡す（list・get・read・setTitle・setStatus。core/server.mjs の opsDeps）。
 // sessions.search は会話の題・状態・場所・本文を探す（core/session-search.mjs。docs/design.md「セッション検索」）。ctx.app.searchSessions を呼ぶ。入力と出力の形が SearchInput / SearchResult。
 import { z } from 'zod';

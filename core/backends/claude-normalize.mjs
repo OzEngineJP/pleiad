@@ -71,7 +71,7 @@ export function createClaudeCompactDiagnostic() {
  */
 /**
  * 失敗の文面がログインの期限切れ（401）か。SDK の印（authFailed）が届かずに例外だけが来たときの控え
- * （`Claude Code returned an error result: Failed to authenticate. API Error: 401 OAuth access token has expired. …`）。ADR 0212
+ * （`Claude Code returned an error result: Failed to authenticate. API Error: 401 OAuth access token has expired. …`）。
  */
 export function isClaudeAuthError(message) {
   return /authentication_failed|access token has expired|failed to authenticate|\bAPI Error:? 401\b/i.test(String(message ?? ''));
@@ -79,7 +79,7 @@ export function isClaudeAuthError(message) {
 
 /**
  * 失敗の文面が「選んだモデルを API が断った」（404。`There's an issue with the selected model (…). It may not exist or you may not have access to it.`）か。
- * 例外だけが届いたときの控え。ADR 0309・0311
+ * 例外だけが届いたときの控え。
  */
 export function isClaudeModelError(message) {
   return /issue with the selected model|model.{0,60}(?:may not exist|not found|does not exist)|API Error:? 404.{0,200}model/i.test(String(message ?? ''));
@@ -95,7 +95,7 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
   // 子の中身は「サブエージェント N」の画面（listSubagents / getSubagentMessages）で見る
   if ((m.type === "assistant" || m.type === "user" || m.type === "stream_event") && m.parent_tool_use_id) return out;
 
-  // 使用量の上限（ADR 0352）。止まったと数えるのは、Claude Code が実際に断ったときだけ:
+  // 使用量の上限。止まったと数えるのは、Claude Code が実際に断ったときだけ:
   //   assistant の error: 'rate_limit'（transcript の行は quotaLimits を持つが、ライブの行は持たない）と、
   //   result の is_error・api_error_status: 429。どちらも `limit`（失敗の印。claude.mjs が失敗の turnResult を limited にする）。
   // SDK の rate_limit_event は「枠が埋まった」という知らせで、追加の使用量（従量課金）が有効なら Claude Code はそのまま走り続ける。
@@ -116,13 +116,13 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
   }
 
   // ログインの期限切れ（401）。SDK は assistant の error: 'authentication_failed' と、result の is_error・api_error_status: 401 で知らせる。
-  // 印（authFailed）は claude.mjs が受け取り、失敗の turnResult に kind: 'auth' を付ける（画面へは流さない。'limit' と同じ扱い。ADR 0212）
+  // 印（authFailed）は claude.mjs が受け取り、失敗の turnResult に kind: 'auth' を付ける（画面へは流さない。'limit' と同じ扱い）
   if (m.type === 'assistant' && m.error === 'authentication_failed') out.push({ type: 'authFailed' });
   if (m.type === 'result' && m.is_error === true && m.api_error_status === 401)
     out.push({ type: 'authFailed', ...(typeof m.result === 'string' && m.result ? { message: m.result } : {}) });
 
   // 選んだモデルを API が断った（404）。result の is_error・api_error_status: 404。印（modelRejected）は claude.mjs が受け取り、
-  // 失敗の turnResult に kind: 'model' を付ける（401 の authFailed と同じ形。ADR 0311）。subtype は success のままなので、印が無いと成功に見える
+  // 失敗の turnResult に kind: 'model' を付ける（401 の authFailed と同じ形）。subtype は success のままなので、印が無いと成功に見える
   if (m.type === 'result' && m.is_error === true && m.api_error_status === 404)
     out.push({ type: 'modelRejected', ...(typeof m.result === 'string' && m.result ? { message: m.result } : {}) });
 
@@ -352,7 +352,7 @@ function systemMarkCollector() {
     if (!boundary && !summary && !mark && !attachment) return;
     if (!row || typeof row !== "object" || typeof row.uuid !== "string" || row.isSidechain) return;
     parentOf.set(row.uuid, row.parentUuid ?? null);
-    // finish に要るフィールドだけ持つ（コマンド出力・要約の本文の行は大きい。ADR 0330）
+    // finish に要るフィールドだけ持つ（コマンド出力・要約の本文の行は大きい）
     if (row.type === "system" && row.subtype === "compact_boundary") {
       boundaries.set(row.uuid, { timestamp: row.timestamp, compactMetadata: row.compactMetadata ?? row.compact_metadata });
       return;
@@ -430,7 +430,7 @@ function extract(entry, fullResults = false) {
     const results = [];
     for (const block of content) {
       // VS Code が人の発言に足す文脈（開いているファイル・選択）。人の本文とは別の text ブロックで入るので、ブロックごと外す。
-      // 行は origin: human なので行では分けられない（ADR 0053）
+      // 行は origin: human なので行では分けられない
       if (block?.type === "text" && typeof block.text === "string" && /^\s*<ide_(opened_file|selection)>/.test(block.text)) continue;
       if (block?.type === "text" && typeof block.text === "string") text += block.text;
       else if (block?.type === "tool_result" && block.tool_use_id) {
@@ -583,7 +583,7 @@ export function stopHookFollowUps(text) {
 const isQueuedCommandRow = (row) => row?.type === 'attachment' && typeof row.uuid === 'string'
   && row.attachment?.type === 'queued_command' && typeof row.attachment.prompt === 'string';
 
-// ---- 差分読みで保持する「蒸留」形（ADR 0330）----
+// ---- 差分読みで保持する「蒸留」形----
 // 大きい行をまるごと保持するとヒープが transcript なみに育つので、SDK の選別（getSessionMessages）が
 // 実際に読むフィールドだけに縮めて持ち、返り値に載った行は行のバイト位置から読み直して message を戻す。
 // SDK が読むのは、構造のフィールド（uuid・parentUuid・type・isSidechain・teamName・isMeta・
@@ -628,7 +628,7 @@ const slimEntry = (row) => ({
 });
 
 /**
- * transcript の行を 1 行ずつ受け取る解釈器。追加分だけを後から足せるよう状態を持つ（ADR 0330）。
+ * transcript の行を 1 行ずつ受け取る解釈器。追加分だけを後から足せるよう状態を持つ。
  * 最後の改行で終わっていない行（書きかけの末尾）は feedTail に渡す。
  * feedTail の行がまだ伸びた（行の続きが後から来た）ときは、unfeedTail で取り消してから
  * 完結した形で feed / feedTail し直す。JSON として読めた末尾（tailParsed）は取り消せない
@@ -866,7 +866,7 @@ export function invalidQueuedCommandTranscript(text) {
  * @param limit 返す上限。超えたら最初の 1 件（依頼文）と末尾を残す。走っている子の「いま」が見えるように
  */
 /**
- * サブエージェントの transcript の解釈器。追加分だけを後から足せるよう状態を持つ（ADR 0330）。
+ * サブエージェントの transcript の解釈器。追加分だけを後から足せるよう状態を持つ。
  * 書きかけの末尾は feedTail。解釈できなかった末尾は状態に残らないので unfeedTail は何もしない。
  */
 export function createSubagentParser() {

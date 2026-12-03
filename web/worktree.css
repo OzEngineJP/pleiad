@@ -1,4 +1,4 @@
-/* worktree（docs/design-system.md「worktree」、ADR 0136）。
+/* worktree（docs/design-system.md「worktree」）。
    会話の中の静かな 1 行・入力欄のチップと作業場所の面・委譲カードの行・右パネル「git」の worktree。
    色の族は面（surface）・文字（ink）・塗り（fill）だけ。枠線は使わない。差し色（待っている専用）は使わない。 */
 

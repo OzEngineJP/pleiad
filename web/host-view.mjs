@@ -1,4 +1,4 @@
-// ホストに任せた子の経過（docs/remote.md §4.5「経過の読み出し」、ADR 0146）を、端末の画面が持って育てるための純粋な部品。
+// ホストに任せた子の経過（docs/remote.md §4.5「経過の読み出し」）を、端末の画面が持って育てるための純粋な部品。
 // ホストの答え（core/remote/agent-view.mjs）は末尾の数発言を取り直す続きの形で届き、画面は持っている分につなぐ。
 // core の読み出し（agent-view.mjs）も、続きの位置の計算にこのファイルの RESEND を使う（同じ数でないと署名が合わない）。
 import { messageSig } from "./history-sync.mjs";

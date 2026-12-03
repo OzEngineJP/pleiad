@@ -1,4 +1,4 @@
-// Antigravity の会話の、次の発言の候補を作る 1 回（core/prompt-suggestions.mjs、ADR 0211）。
+// Antigravity の会話の、次の発言の候補を作る 1 回（core/prompt-suggestions.mjs）。
 //
 // agy には予測の口も fork も無いので、指示と要約を `agy --print` に 1 回渡して作る。
 // **`agy --print` は 1 回ごとに会話を履歴に残す**（~/.gemini/antigravity-cli/ の conversations・brain・要約の DB に 1 件ずつ増える。

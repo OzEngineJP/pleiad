@@ -1,9 +1,9 @@
-// OS にサインインしたら Pleiad を起動する設定（docs/desktop-releases.md「サインインで起動」、ADR 0175）。
+// OS にサインインしたら Pleiad を起動する設定（docs/desktop-releases.md「サインインで起動」）。
 // 持ち主は OS（Windows は HKCU\...\Run、macOS はログイン項目）。Pleiad は設定を別に覚えず、画面の表示も毎回 OS から読む
 // （設定アプリ・タスクマネージャー・レジストリの削除で外されたら、画面もオフになる）。
 //
 // 登録するのは版に依らない起動用の exe（process.execPath = $INSTDIR\Ply.exe）と --hidden。
-//   - main は更新（無停止の引き継ぎ ADR 0167 を含む）の後も、インストーラーが置いた $INSTDIR\Ply.exe から起動する。
+//   - main は更新（無停止の引き継ぎ を含む）の後も、インストーラーが置いた $INSTDIR\Ply.exe から起動する。
 //     版ごとの実行場所（%LOCALAPPDATA%\agent-host-runtime\app\<版>\…）で走るのはサーバーだけで、main の exe ではない
 //   - なので更新しても登録は無効にならず、書き直しも要らない。それでも入れ先を変えた再インストールなどで古いパスが残ったら、
 //     起動のたびに reconcile が今の exe へ直す（登録が無い人には何も書かない）

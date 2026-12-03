@@ -1,6 +1,6 @@
 // playwright-cli -s=routine-sheet run-code --filename=tests/browser/routine-sheet.cjs
 // 実データと分離したサーバー（AGENT_HOST_BACKENDS=fake・別ポート・使い捨ての置き場。ポート 7433・トークン routine-test）を開いてから実行する。
-// ルーティンの編集のシート・脇のルーティンの節・チャンネルの見出しの［ルーティン n］・bot のページの節（web/channels/routine-sheet.mjs・routine-entry.mjs・sidebar.mjs。ADR 0112）:
+// ルーティンの編集のシート・脇のルーティンの節・チャンネルの見出しの［ルーティン n］・bot のページの節（web/channels/routine-sheet.mjs・routine-entry.mjs・sidebar.mjs）:
 //   作る（検査・種類ごとの欄・次の時刻・承認モード・期限）・試しに動かす（一時停止で作って dryRun で走らせ、取り消すと消す）・直して保存・一時停止/再開・削除（2 度押し）・
 //   脇は次の時刻の近い順に全部（件数で絞らない。一時停止は薄く、失敗は「✕ 失敗」）・出来事 routinesChanged で脇と見出しが更新される・360 幅は全画面で横にはみ出さない。
 // チャンネルは本物の channels.*。routines.*（R1 の操作）と bots.list / bots.get はページの中で答える（記録は window.__rcalls）。
@@ -101,7 +101,7 @@ async page => {
   await page.locator('#chFeed').waitFor();
   await page.waitForSelector('.ch-routines');
   check(await page.locator('.ch-routines .rt-n').textContent() === '', '見出しにルーティンの入口がある（無い間は数を付けない）');
-  // 脇のルーティンは木の一番上の畳める見出し。最初は畳んである（ADR 0288）。開くと覚える
+  // 脇のルーティンは木の一番上の畳める見出し。最初は畳んである。開くと覚える
   const routinesHead = page.locator('#csRoutinesHead');
   check(await routinesHead.getAttribute('aria-expanded') === 'false' && await page.locator('#groups > .cs-sec[data-sec="routines"]').evaluate(n => n === n.parentElement.firstElementChild), 'ルーティンは木の一番上の見出しで、最初は畳んである');
   await routinesHead.locator('.grp-name').click();
@@ -237,7 +237,7 @@ async page => {
   check(await page.locator('.ch-routines .rt-n').textContent() === '1', '見出しの［ルーティン］に数が付く');
   await shot('07-created');
 
-  // ---- 件数で絞らずに全部・並べ方・一時停止は薄く・失敗は「✕ 失敗」（ADR 0260）
+  // ---- 件数で絞らずに全部・並べ方・一時停止は薄く・失敗は「✕ 失敗」
   const mk = (id, name, nextAt, extra = {}) => ({ id, name, botId: 'b_owl', channelId: ch.id, prompt: 'x', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, paused: false, createdBy: { kind: 'human' }, createdAt: 1, nextAt, ...extra });
   const t0 = Date.now();
   await page.evaluate(([a, b, c]) => { window.__routines.push(a, b, c); }, [mk('r_a', '夜の失敗の見回り', t0 + 20 * 60e3, { last: { at: t0 - 3600e3, runId: 'x', state: 'failed' } }), mk('r_b', '依存の更新', null, { paused: true }), mk('r_c', '週次のまとめ', t0 + 7 * 86400e3)]);
@@ -315,7 +315,7 @@ async page => {
   await sheet.waitFor({ state: 'hidden' });
   check(await page.locator('#groups .cs-row', { hasText: '夜の失敗の見回り' }).count() === 0, '別の所で消されたら、開いているシートも閉じて脇からも消える');
 
-  // ---- bot のページの畳んだ行「ルーティン」（ADR 0358。説明文は置かず、右に「なし」「n 件」）
+  // ---- bot のページの畳んだ行「ルーティン」（説明文は置かず、右に「なし」「n 件」）
   await page.evaluate(() => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id: 'b_lynx' } })));
   await page.waitForSelector('#botView:not([hidden]) #botRoutines:not([hidden])');
   const botRows = await page.locator('#botRoutines .bp-rt .bp-rt-name').allTextContents();

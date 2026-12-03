@@ -1,7 +1,7 @@
 // 偽の OS の層（core/chrome/os.mjs の口）。偽の Chrome（tests/lib/fake-chrome.mjs）の確認の窓を findPermissionDialog で返し、
 // close(ref) で偽の Chrome の保留を壊す（本物の WM_CLOSE と同じ）。前面は setForeground で操り、呼び出しは log に残す。
 //
-// エージェントの窓（ADR 0154）: 偽の Chrome の窓ができるたびに偽の HWND を作る（hwnds()）。窓の題は偽の Chrome の窓の最後のタブの題、
+// エージェントの窓: 偽の Chrome の窓ができるたびに偽の HWND を作る（hwnds()）。窓の題は偽の Chrome の窓の最後のタブの題、
 // 外形は偽の Chrome の窓の bounds。launchWindow は偽の Chrome に窓を作り（位置・大きさは honorPosition のとき守る）、findWindowByNonce は題で、
 // findWindowByBounds は外形で窓を見つけ、conceal・reveal・release は HWND のスタイル・位置を替える。
 // findWindowByBounds は、つないだ Chrome のプロセス（listenerPid。既定は CHROME_PID）の窓だけを、since に無いものに絞って、外形が合うちょうど 1 つを返す
@@ -15,7 +15,7 @@ export const CHROME_PID = 4242;
 export function fakeChromeOs({ chrome = null, supported = true, reason = 'platform', features } = {}) {
   const realCaps = Object.freeze({
     supported, ...(supported ? {} : { reason }),
-    // allow・enable（Chrome の確認を押す・トグルを入れる。ADR 0218）は既定では持たない。押す流れを見る試験だけが features で渡す
+    // allow・enable（Chrome の確認を押す・トグルを入れる）は既定では持たない。押す流れを見る試験だけが features で渡す
     features: features ?? { dialog: supported, raise: supported, launch: supported, conceal: supported, watch: supported, bounds: supported },
   });
   // main が居ない間（更新）は pending（supported: false）。setPending(false) で戻して onReady を呼ぶ
@@ -194,7 +194,7 @@ export function fakeChromeOs({ chrome = null, supported = true, reason = 'platfo
       return { id: h.id };
     },
     /**
-     * 記録の無い隠した窓（前の起動・更新で記録が落ちた窓。ADR 0386）を数えて取り込む。隠した姿（スタイル）の窓だけが対象で、利用者の見える窓は数えない。
+     * 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を数えて取り込む。隠した姿（スタイル）の窓だけが対象で、利用者の見える窓は数えない。
      * opts.cleanOrphans（層が閉じてよい設定）なら取り込んだ窓をそのまま閉じる。opts.noSweep ならこの操作を持たない層（null）
      */
     async sweepUntracked() {

@@ -1,4 +1,4 @@
-// 依頼元の AI が、委譲する子の Claude のアカウントを登録済みの中から選ぶ（ADR 0205、docs/agent-delegation.md「Claude のアカウントを選ぶ」）。
+// 依頼元の AI が、委譲する子の Claude のアカウントを登録済みの中から選ぶ（docs/agent-delegation.md「Claude のアカウントを選ぶ」）。
 // 依頼元は fake、子は身代わりの Claude CLI でサーバー全体を通す。LLM は呼ばない
 //   - ply_usage: Claude の各アカウントに account の名前（login・内部の id）。claude.ai のログインが無い行は runnable: false。資格情報・メールアドレスは出さない
 //   - ply_delegate: backend: "claude" と account で、その子はそのアカウントで走り、routing.target に残る

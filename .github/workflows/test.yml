@@ -61,7 +61,7 @@ jobs:
         # (os, node) は 3 本（直積の 4 本から Windows の node 24 を外した）。Windows の実行枠は 2 倍で計上されるので、1 本あたりの費用は ubuntu の約 4 倍になる。
         # shard の数は、重みの合計（Windows 約 61 分・ubuntu 約 33 分。worker 2 本）から、1 ジョブが 5〜8 分になるように決めた。
         include:
-          # 下限（engines の node>=22.16。node:sqlite の FTS5 が使える最初の版。ADR 0115・0349）と最新。プラットフォーム非依存の壊れ方は実績上ここで捕まる
+          # 下限（engines の node>=22.16。node:sqlite の FTS5 が使える最初の版）と最新。プラットフォーム非依存の壊れ方は実績上ここで捕まる
           - { os: ubuntu-latest, node: "22.16", shard: 1, shards: 2 }
           - { os: ubuntu-latest, node: "22.16", shard: 2, shards: 2 }
           - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
@@ -102,7 +102,7 @@ jobs:
       # npm test を通さず直に呼ぶ。Windows の既定の shell（pwsh）は `npm test -- --jobs 2` の `--` を食べ、
       # npm が --jobs を自分の設定として取るので、tests/run.mjs には `2 temporary/…` だけが suite 名として届いて落ちる（0.8.0 で起きた）
       # --retry-failed 1: 落ちた suite だけを新しい worker で 1 回流し直し、通れば緑にする（Windows の負荷で時々 1 本だけ落ちる試験を、リリースの足止めにしない。
-      # 手元の npm test は流し直さない）。流し直したら、警告の注釈とジョブのまとめに、どの suite が 1 回目に落ちたかが必ず残る。2 回目も落ちたら赤（docs/adr/0162）
+      # 手元の npm test は流し直さない）。流し直したら、警告の注釈とジョブのまとめに、どの suite が 1 回目に落ちたかが必ず残る。2 回目も落ちたら赤
       - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard ${{ matrix.shard }}/${{ matrix.shards }} --timings temporary/test-timings.json
       # suite ごとの時間・判定数・skip の記録（tests/run.mjs --timings）だけを残す。ログや環境変数・トークンは上げない。
       # 落ちた実行でも残し（always）、npm test が引数の不正などで書けなかったときは警告だけ（失敗にしない）

@@ -3,7 +3,7 @@
 web/release-info.json text eol=lf
 # Preserve the published Mermaid bundle byte for byte.
 web/vendor/mermaid/*.min.js binary
-# pleiad CLI の起動口（ADR 0090）。シェルスクリプトは CRLF だと sh が読めず、.cmd は LF だと goto の飛び先を見失うことがある
+# pleiad CLI の起動口。シェルスクリプトは CRLF だと sh が読めず、.cmd は LF だと goto の飛び先を見失うことがある
 bin/pleiad text eol=lf
 bin/pleiad.cmd text eol=crlf
 .githooks/pre-commit text eol=lf

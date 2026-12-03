@@ -1,4 +1,4 @@
-// 設定 › エージェントのカードの［接続先］（実ブラウザー。ADR 0359）:
+// 設定 › エージェントのカードの［接続先］（実ブラウザー）:
 //   一覧は灰色の面 1 枚に「CLI のログイン → 登録したアカウント → 互換の接続先 →［＋ 接続先を追加］」の順。頭の行は「接続先 N」と［状態を確認］［接続先］だけ。
 //   ［既定にする］で「· 新しい会話の既定」の印が 1 か所だけ移る。［＋ 接続先を追加］→ 種類（公式・互換のプリセット）→ 追加の欄。
 //   カードの描き直し（［状態を再確認］など。renderAuth）を挟んでも、管理の面（アカウント・接続先）が枠から消えない。
@@ -10,7 +10,7 @@
 //   Esc・［やめる］で閉じ、失敗はカードの中に赤で出し、外れたら「⚠ ログインしていません」と［ログインする］（ブラウザーでのログイン。端末の案内は出さない）。
 //   Claude・Codex・Grok の［ログアウト］は確かめ無しのまま（docs/design-system.md「接続先の一覧」承認済み 2026-11-26）。
 //   接続先の一覧を持たない Devin の頭の行も同じ印で決める: 外せる Devin は［ログアウト］［状態を確認］のまま。
-//   Antigravity も［＋ 接続先を追加］を 1 回押せばすぐ名前の欄が開く（注意のモーダルは挟まない。ADR 0387）。Esc でやめられ、360px に収まる。
+//   Antigravity も［＋ 接続先を追加］を 1 回押せばすぐ名前の欄が開く（注意のモーダルは挟まない）。Esc でやめられ、360px に収まる。
 //   SHOT_DIR を渡すと、その追加の画面（ja・1280px と 360px）と、Antigravity のログアウトの各場面（1280・360・ダーク）を PNG で保存する。
 // 実行: node tests/browser/agent-conn-panel.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる。CONN_PANEL_AGENTS=codex,opencode で確かめるカードを絞る）
 // 本物のサーバー（Claude・Codex・OpenCode・Grok・Antigravity・Devin の偽の CLI・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
@@ -253,7 +253,7 @@ try {
       check(await page.locator(`${card(id)} .agent-conn`).isVisible(), `${id}: Esc は 1 層だけ閉じ、設定の画面や接続先の一覧は閉じない`);
     }]);
   }
-  // Antigravity: ［＋ 接続先を追加］を 1 回押せばすぐ名前の欄が開く（Claude Code・Codex と同じ。注意のモーダルは挟まない。ADR 0387）。Esc でやめられ、360px に収まる
+  // Antigravity: ［＋ 接続先を追加］を 1 回押せばすぐ名前の欄が開く（Claude Code・Codex と同じ。注意のモーダルは挟まない）。Esc でやめられ、360px に収まる
   if (AGENTS.includes('antigravity')) {
     scenes.push(['antigravity: ［＋ 接続先を追加］1 回で名前の欄（注意のモーダルなし）', async page => {
       const id = 'antigravity';

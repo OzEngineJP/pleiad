@@ -44,9 +44,9 @@ const FAM = {
   line:    n => n === '--line' || n.startsWith('--line-'),
   onfill:  n => n === '--on-fill',
   shadow:  n => n === '--shadow',
-  diff:    n => n.startsWith('--diff-'),   /* git の差分と状態の文字だけ（ADR 0135）。使える場所は DIFF_FILE */
-  glow:    n => n.startsWith('--glow-'),   /* 通話中のメインの背景（radial-gradient）だけ（ADR 0150）。使える場所は GLOW_FILE */
-  bot:     n => /^--bc\d$/.test(n) || n === '--bot-color',   /* bot の色（--bc1〜8）と、それを受けて要素に置く --bot-color。bot の顔と @ の宛先の塊だけ（ADR 0362）。面にだけ使える（ALLOW） */
+  diff:    n => n.startsWith('--diff-'),   /* git の差分と状態の文字だけ。使える場所は DIFF_FILE */
+  glow:    n => n.startsWith('--glow-'),   /* 通話中のメインの背景（radial-gradient）だけ。使える場所は GLOW_FILE */
+  bot:     n => /^--bc\d$/.test(n) || n === '--bot-color',   /* bot の色（--bc1〜8）と、それを受けて要素に置く --bot-color。bot の顔と @ の宛先の塊だけ。面にだけ使える（ALLOW） */
   tag:     n => n.startsWith('--tag-'),    /* データベースの選択肢の色（Notion の 10 色）。札の中の小さな点（svg の fill）にだけ使える（ALLOW）。札の面・文字には使わない */
 };
 /* プロパティごとに許す族。ここに無い族のトークンを色のプロパティに書いたら落とす。 */

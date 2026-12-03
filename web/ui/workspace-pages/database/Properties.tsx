@@ -28,7 +28,7 @@ export function SelectLabel({ label, color, icon }: { label: string; color?: Opt
     {label}
   </span>;
 }
-/** How many calm colours the initial avatars take (--fill-avatar-*); not the bot colours of ADR 0362 */
+/** How many calm colours the initial avatars take (--fill-avatar-*); not the bot colours of */
 const avatarColors = 6;
 /** The same person always takes the same colour: a hash of their id (or of the name typed in a local user column) */
 export function avatarColor(id: string) {

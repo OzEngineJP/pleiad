@@ -1,4 +1,4 @@
-// 能力の印と性質の正本（docs/multi-backend.md §2.3、ADR 0273・0274）。SDK にもネットワークにも依存しない。
+// 能力の印と性質の正本（docs/multi-backend.md §2.3）。SDK にもネットワークにも依存しない。
 //
 // 1. 能力の印（CAPABILITIES）: バックエンドは**全部のキーに状態を書く**。状態は 4 つ:
 //    対応（true・'host'・'native'・'turn' などの値）/ covered（Pleiad の共通処理が補う）/
@@ -9,7 +9,7 @@
 //    （impossible・todo にできない。対応を終えたバックエンドの RETIRED だけ許す。capabilityProblem が落とす）。
 //    impossible は cause（upstream / design / retired）を持つ。手段があるのに確かめていない・未実装のものは todo('#Issue') に書く。
 //    印を足すときは、ここに 1 行足し、全バックエンドに状態を書く（agent-marks.mjs）。
-//    印の説明は CAPABILITY_DOCS の 1 か所だけに書く（開発者向けの一覧の写しは持たない。ADR 0364）。
+//    印の説明は CAPABILITY_DOCS の 1 か所だけに書く（開発者向けの一覧の写しは持たない）。
 //    server・画面へは、レジストリ（core/backends/index.mjs）が状態を今までの値へ引いて渡す（legacyCapabilities）。
 // 2. 性質（TRAITS）: 機能ではなく、そのエージェントの特徴。全エージェントにそろえる対象ではない。
 //    true / false だけで書き、covered・impossible・todo は持たない（「持っていない」は未対応ではなく、そのエージェントの性質）。
@@ -95,7 +95,7 @@ export const CAPABILITIES = {
   // Pleiad の画面（設定 › エージェント設定の「CLI のログイン」のカード）の［ログアウト］で、本当に接続先を外せる（auth.logout()）。
   // 外せないエージェントはカードに［ログアウト］を出さず、端末で打つコマンド（auth.logoutCommand）を案内する（docs/design-system.md「接続先」）
   logout: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['auth'] : []) },
-  // 会話ごとにアカウントを選べる（ADR 0222）。token: Pleiad が台帳を持ち、server は account を渡す（Claude。値の名前は歴史的。専用フォルダのログイン。ADR 0353）。
+  // 会話ごとにアカウントを選べる。token: Pleiad が台帳を持ち、server は account を渡す（Claude。値の名前は歴史的。専用フォルダのログイン）。
   // agent: アカウントごとの置き場でエージェント自身がログインし、server は account（core/agent-accounts.mjs の resolve）を渡す
   accounts: { valid: oneOf('token', 'agent'), absent: false, hint: "'token' or 'agent'", requires: (v) => (v === 'agent' ? ['accountLogin', 'accountStatus', 'forAccount'] : []) },
   compatEndpoints: { valid: yes, absent: false, hint: 'true' },
@@ -119,13 +119,13 @@ export const CAPABILITIES = {
   plyContext: { valid: oneOf('turn', 'conversation'), absent: false, probe: true, hint: "'turn' or 'conversation'" },
   // ply_computer を受け取る（画像の渡し方と待ちの区切り。docs/computer-use.md）
   computerUse: { valid: (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v) && ['inline', 'path'].includes(v.images) && (v.waitSliceMs === null || Number.isFinite(v.waitSliceMs)), absent: false, probe: true, hint: "{ images: 'inline' | 'path', waitSliceMs: number | null }" },
-  // 入力欄の `!`（host: Pleiad が走らせて次のターンで渡す / native: エージェントが走らせる。ADR 0054）
+  // 入力欄の `!`（host: Pleiad が走らせて次のターンで渡す / native: エージェントが走らせる）
   shell: { valid: oneOf('host', 'native'), absent: false, hint: "'host' or 'native'", requires: (v) => (v === 'native' ? ['shell'] : []) },
-  // Pleiad のシェルのツール（ply_shell。runArgs.shellRuntime）を受け取る（ADR 0227 §1）
+  // Pleiad のシェルのツール（ply_shell。runArgs.shellRuntime）を受け取る
   plyShell: { valid: yes, absent: false, probe: true, hint: 'true' },
-  // エージェントのシェルのツールを会話ごとに切れる（runArgs.shellRuntime.nativeOff。ADR 0227 §3）。切るのは ply_shell を受け取るときだけ
+  // エージェントのシェルのツールを会話ごとに切れる（runArgs.shellRuntime.nativeOff）。切るのは ply_shell を受け取るときだけ
   nativeShellOff: { valid: yes, absent: false, hint: 'true' },
-  // エージェント自身の外部 MCP を会話ごとに名前単位で止められる（contextRuntime.mcp.suppress。ADR 0327・0336）。
+  // エージェント自身の外部 MCP を会話ごとに名前単位で止められる（contextRuntime.mcp.suppress）。
   // true: どこの定義でも止める。'user': ユーザーの設定の定義だけ止める（作業場所の設定にもある名前は止められない）
   nativeMcpOff: { valid: oneOf(true, 'user'), absent: false, hint: "true or 'user'" },
   // 走っているターンへ途中で入力を渡せる（runArgs.control.steer。委譲の追加指示・完了通知）。
@@ -135,13 +135,13 @@ export const CAPABILITIES = {
   handover: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['adoptTurn'] : []) },
   // エージェントのブラウザー（会話の Chrome の窓。AGENT_BROWSER_* の環境変数と ply_browser と指示）を受け取る（docs/inapp-browser.md）
   browser: { valid: yes, absent: false, probe: true, required: true, hint: 'true' },
-  // ply_control（操作の一覧の MCP）と、会話に束縛した CLI の環境変数（PLEIAD_CONTROL_*）を受け取る（ADR 0081）
+  // ply_control（操作の一覧の MCP）と、会話に束縛した CLI の環境変数（PLEIAD_CONTROL_*）を受け取る
   plyControl: { valid: yes, absent: false, probe: true, required: true, hint: 'true' },
-  // 秘密情報と変数（runArgs.secretsRuntime。会話のシェルの環境変数と一覧の文）を受け取る（ADR 0217）
+  // 秘密情報と変数（runArgs.secretsRuntime。会話のシェルの環境変数と一覧の文）を受け取る
   secrets: { valid: yes, absent: false, probe: true, required: true, hint: 'true' },
   // 可視化の指示（runArgs.visualizeInstructions）を受け取る
   visualize: { valid: yes, absent: false, probe: true, hint: 'true' },
-  // Pleiad がそろえる Hooks（runArgs.hooksRuntime）を受け取る（ADR 0049）
+  // Pleiad がそろえる Hooks（runArgs.hooksRuntime）を受け取る
   hooks: { valid: yes, absent: false, probe: true, hint: 'true' },
 };
 
@@ -164,7 +164,7 @@ export const TRAITS = {
   // 無出力で終わった発言を未達（failed・自動再送の対象）にせず結果不明（unknown）にする（server.mjs の closeTurn）
   promptDelivery: { hint: 'true' },
   // 秘密情報と変数は、値ファイルを読むスクリプト（CLAUDE_ENV_FILE。core/claude-env-file.mjs）経由で Bash 系のシェルにだけ届く。
-  // エージェント自身の PowerShell ツールには渡らないので、AI への一覧の文を替える（core/secrets-prompt.mjs・ADR 0284）
+  // エージェント自身の PowerShell ツールには渡らないので、AI への一覧の文を替える（core/secrets-prompt.mjs）
   secretsViaEnvFile: { hint: 'true' },
   liveSecrets: { hint: 'true' }, // 走っているターンのシェルへ、既存の道の環境変数を入れ直せる
 };
@@ -178,7 +178,7 @@ export const NO_TRAITS = Object.freeze(Object.fromEntries(TRAIT_KEYS.map((key) =
  * 印の説明（公開文書 site/docs が使う利用者向けの文。ja・en）。
  * label は短い名前、summary はできることの説明、unavailable はできないときの理由、values は値ごとの補足。
  * covered は Pleiad が補える印（CAPABILITIES の covered: true）だけが持つ、補い方の説明（持たないと backend-contract が落とす）。
- * 印の説明はここだけに書く（旧 tests/lib/backend-matrix.mjs の ABOUT はここへ寄せた。ADR 0364）。
+ * 印の説明はここだけに書く（旧 tests/lib/backend-matrix.mjs の ABOUT はここへ寄せた）。
  */
 export const CAPABILITY_DOCS = {
   title: { label: { ja: 'タイトル', en: 'Title' }, summary: { ja: '会話に名前を付けて、一覧や見出しに表示します。', en: 'Name a conversation and show it in the list and header.' }, unavailable: { ja: 'このエージェントではタイトルを保存できません。', en: 'This agent cannot store conversation titles.' }, covered: { ja: 'Pleiad の控えに題名を保存します。', en: 'Pleiad stores the title on its side.' } }, // i18n-ignore: 公開文書（site/docs）の生成に使う利用者向けの文。アプリの辞書の外

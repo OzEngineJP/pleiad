@@ -3,7 +3,7 @@
 //   - HTTP の認証: トークン無し・知らないトークン・画面のトークン・別の口のトークンは通らない。CLI 用トークンは /api/ops だけに効く
 //   - 会話への束縛: ply_control の接続は全会話に渡り、同じトークンで CLI（環境変数）も同じ会話に束縛される。会話ごとに別
 //   - 権限の配線: 会話の承認モード（bypass・ask・plan）→ policy。束縛なしは NEEDS_UI。human-only は agent に見えない
-//   - human-only は 5 つだけ（ADR 0094）: 外した操作は agent の一覧に出て呼べ（同じ本体・記録は by: agent）、5 つは一覧にも呼び出しにも出ない
+//   - human-only は 5 つだけ: 外した操作は agent の一覧に出て呼べ（同じ本体・記録は by: agent）、5 つは一覧にも呼び出しにも出ない
 //   - 承認カード: ask の会話の guarded は会話にカード（settingChange）を出し、待たずに承認待ち（202・requestId）で返る。許可・拒否・受領証の不一致。
 //     結果は会話へ届く（ターンの終わり・途中送信・置き換え・聞き直し・再起動は server-setting-approval）。settings.set の実物と settingsChanged の配信
 //   - 記録: by: 'agent'・via・どの会話の AI か。人間の操作は by: 'human' のまま
@@ -37,7 +37,7 @@ export default async function (t) {
     computerUse: { enabled: true, secret: MARKER }, delegationRouting: { enabled: false, apiKey: MARKER }, memoryLearnAt: '03:30',
   }));
 
-  // MCP・Hooks の秘密（ADR 0095）: 各エージェントの設定ファイル（使い捨ての home）の env・引数・ヘッダー・Hook のコマンドと、Pleiad の登録の引数
+  // MCP・Hooks の秘密: 各エージェントの設定ファイル（使い捨ての home）の env・引数・ヘッダー・Hook のコマンドと、Pleiad の登録の引数
   const home = path.join(scratch, 'home');
   const writeJson = async (p, v) => { await fs.mkdir(path.dirname(p), { recursive: true }); await fs.writeFile(p, JSON.stringify(v)); };
   await writeJson(path.join(home, '.claude.json'), { mcpServers: {
@@ -156,7 +156,7 @@ export default async function (t) {
     const allowed = await guard(bypass);
     t.ok('承認なしの会話（bypass: 範囲 full・自律 never）の guarded は通る', allowed.status === 200 && allowed.body.result.done === true, JSON.stringify(allowed.body));
     t.ok('その記録が会話に残る（by: agent・via・field: op）', (await api(cli, 'POST', '/api/ops/sessions.get', { sessionId: bypass.sessionId })).body.result.changes.some((x) => x.field === 'op' && x.to === 'probe.guarded' && x.by === 'agent'));
-    // 承認が要る会話: 会話に承認カード（settingChange）を出し、待たずに承認待ちで返る（ADR 0088）
+    // 承認が要る会話: 会話に承認カード（settingChange）を出し、待たずに承認待ちで返る
     const cardFor = (sessionId, from) => c.waitFor((e) => e.type === 'permission' && e.settingChange && e.sessionId === sessionId, { from, ms: 15_000 });
     const noticeFor = (sessionId, requestId, from) => c.waitFor((e) => e.type === 'taskNotice' && e.sessionId === sessionId && String(e.text).includes(requestId), { from, ms: 30_000 });
     const settledFor = (requestId, from) => c.waitFor((e) => e.type === 'settingApproval' && e.requestId === requestId, { from, ms: 15_000 });
@@ -207,7 +207,7 @@ export default async function (t) {
     await noticeFor(asker.sessionId, card5.settingChange.requestId, from);
     await c.waitFor((e) => e.type === 'turnEnd' && e.sessionId === asker.sessionId, { from, ms: 30_000 });
 
-    // ---- human-only は 5 つだけ（ADR 0094）
+    // ---- human-only は 5 つだけ
     const MOVED = ['worktrees.split', 'worktrees.discard', 'worktrees.keep', 'worktrees.archive', 'worktrees.restore', 'notify.setPc', 'notify.setDevice',
       'hooks.read', 'hooks.readPly', 'compatEndpoints.recheck', 'compatEndpoints.delete', 'sessions.setModel', 'computer.stop'];
     const cliIds = (await api(cli, 'GET', '/api/ops')).body.result.ops.map((o) => o.id);
@@ -241,7 +241,7 @@ export default async function (t) {
       && !cliOutput.includes(MARKER), cliOutput);
     t.ok('5 つのコマンドの名前で call_op を呼んでも NOT_FOUND（setMode・resolvePermission・claudeAccounts・remoteDevices・compatEndpointDefault・setRemoteSettings・compatEndpointSave）',
       (await Promise.all(['setMode', 'resolvePermission', 'claudeAccounts', 'remoteDevices', 'compatEndpointDefault', 'setRemoteSettings', 'compatEndpointSave'].map((n) => callCode(n)))).every((code) => code === 'NOT_FOUND'));
-    // ---- 画面の中だけ（ui-internal）から移した操作（ADR 0105）
+    // ---- 画面の中だけ（ui-internal）から移した操作
     const { MOVED: UI_MOVED, KEPT: UI_KEPT } = await import('./ops-session-work.mjs');
     t.ok('画面の中だけから移した 24 の操作は ply_control の list_ops に出て、残した ui-internal の 11 はどの操作にも当たらない',
       Object.values(UI_MOVED).every((id) => listedOps.some((o) => o.id === id)) && !listedOps.some((o) => UI_KEPT.includes(registry.get(o.id)?.legacyCommand)),
@@ -319,7 +319,7 @@ export default async function (t) {
       && c.events.some((e) => e.type === 'settingsChanged' && e.keys?.join() === 'context.default'));
     await c.cmd('setPref', { key: 'memoryLearnAt', value: '03:30' });
 
-    // ---- MCP・Hooks の操作（ADR 0095）: 画面の昔のコマンドは同じ操作を通り、agent には秘密を伏せ、guarded は承認カード
+    // ---- MCP・Hooks の操作: 画面の昔のコマンドは同じ操作を通り、agent には秘密を伏せ、guarded は承認カード
     const legacyList = await c.cmd('listPlyMcp', {});
     t.ok('画面の listPlyMcp（昔のコマンド）は mcp.list を通り、編集に要る引数はそのまま返る（人）', legacyList.servers.find((s) => s.name === 'x')?.args.includes(MARKER), JSON.stringify(legacyList.servers));
     const agentList = await api(bound(ask), 'POST', '/api/ops/mcp.list', {});
@@ -416,7 +416,7 @@ export default async function (t) {
         : o.id === 'hooks.readPly' ? [{ id: 'none' }] : o.id === 'hooks.read' ? [{ agent: 'claude', scope: 'project', base: scratch, loc: { event: 'PreToolUse', group: 0, handler: 0 } }]
         : o.id === 'mcp.nativeList' ? [{ format: 'claude', scope: 'user', cwd: home }] : o.id === 'mcp.nativeRead' ? [{ format: 'claude', scope: 'user', cwd: home, name: 'leak' }, { format: 'claude', scope: 'user', cwd: home, name: 'web' }]
         : o.id === 'mcp.read' ? [{ name: 'x' }] : o.id === 'hooks.scan' ? [{}, { cwd: home }] : o.id === 'hooks.session' ? [{ sessionId: ask.sessionId, cwd: home, backend: 'claude' }]
-        // 中身を読む操作（ADR 0105）: 目印の入った home を探す・並べる
+        // 中身を読む操作: 目印の入った home を探す・並べる
         : ['context.scan', 'context.agentMcp', 'context.skills', 'hooks.unifyPreview'].includes(o.id) ? [{}, { cwd: home }] : o.id === 'context.nativeInstructions' ? [{ cwd: home, backend: 'claude' }]
         : o.id === 'context.docMatrix' ? [{ kind: 'instruction' }, { kind: 'skill' }, { kind: 'instruction', cwd: home }, { kind: 'skill', cwd: home }]
         : o.id === 'files.listDirs' ? [{ path: home, files: true }] : o.id === 'git.diff' ? [{ sessionId: ask.sessionId, path: 'a.txt' }] : o.id === 'git.commit' ? [{ sessionId: ask.sessionId, hash: 'abcdef1' }] : o.id === 'git.worktree' ? [{ sessionId: ask.sessionId, worktree: 'x' }]

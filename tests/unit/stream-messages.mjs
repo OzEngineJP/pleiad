@@ -38,7 +38,7 @@ export default withReactHistory(async function (t) {
   t.ok('結果がまだのツールは result を持たない（走っているカード）', !('result' in m0.toolCalls[1]));
   t.ok('発言者は渡したエージェントとモデル', m0.backend === 'antigravity' && m0.model === 'gemini-3.8-flash-high');
 
-  // 人が委譲の子へ直接送った発言は、出来事の sentByHuman を発言に引き継ぐ（モーダルが「あなた」の名札を描く元。ADR 0317）
+  // 人が委譲の子へ直接送った発言は、出来事の sentByHuman を発言に引き継ぐ（モーダルが「あなた」の名札を描く元）
   const human = streamMessages(seq([
     { type: 'userMessage', messageId: 'h1', text: '人の指示', sentByHuman: true },
     { type: 'userMessage', messageId: 'a1', text: '別の AI の指示', sentBy: { sessionId: 'other' } },
@@ -47,7 +47,7 @@ export default withReactHistory(async function (t) {
   t.ok('出来事の sentByHuman が発言に付く（sentBy とは別。ほかの発言には付かない）',
     human.messages.length === 3 && human.messages[0].sentByHuman === true && !human.messages[0].sentBy
     && !human.messages[1].sentByHuman && human.messages[1].sentBy?.sessionId === 'other' && !human.messages[2].sentByHuman, json(human.messages));
-  // Chrome を戻した後の「続けてください」は、出来事の sentByHandoff を発言に引き継ぐ（名札「Chrome を戻した続き」の元。ADR 0355）
+  // Chrome を戻した後の「続けてください」は、出来事の sentByHandoff を発言に引き継ぐ（名札「Chrome を戻した続き」の元）
   const handoff = streamMessages(seq([
     { type: 'userMessage', messageId: 'c1', text: '続けてください', sentByHandoff: true },
     { type: 'userMessage', messageId: 'p2', text: '印の無い発言' },
@@ -117,7 +117,7 @@ export default withReactHistory(async function (t) {
   applyToolResult(card, m0.toolCalls[0].result);
   t.ok('畳んだツールからカードが描ける（入力と結果が出る）', card.dataset.tool === 'Bash' && card.querySelector(".tc-input").textContent.includes('"ls"') && card.querySelector(".tc-term").textContent.includes("a.txt"), card.outerHTML.slice(0, 200));
 
-  // ---- 配線（client.mjs と、履歴の面の web/history-pane.mjs。ADR 0319 段 6-4）
+  // ---- 配線（client.mjs と、履歴の面の web/history-pane.mjs。-4）
   const source = readClientAndLiveTurn();
   const body = (name) => cutFunction(source, name);
   const task = body('taskThread');

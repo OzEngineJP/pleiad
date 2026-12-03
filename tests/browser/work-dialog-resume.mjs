@@ -1,4 +1,4 @@
-// 作業のダイアログの「再開」（ADR 0317）。実ブラウザー。メインの入力欄の「▶ 再開」と同じ出し方・同じ字・同じ送り先。
+// 作業のダイアログの「再開」。実ブラウザー。メインの入力欄の「▶ 再開」と同じ出し方・同じ字・同じ送り先。
 //   1. 上限で止まった子（解除の後）: 中断と同じ位置に「再開」。保留がなければ欄の下の注記は出ない。
 //   2. 字を書くと「再開」は隠れ、一行が見える。消すとまた出る
 //   3. 押すと resume が子の会話へ届く（メインの resumeSession と同じ）
@@ -139,7 +139,7 @@ try {
   await wait(() => cmds('resume').some(c => c.sessionId === readyChild), 'resume sent to the child');
   console.log('PASS: pressing 再開 sends resume to the child');
 
-  // ---- 4. 解除の前の子も、普通の「再開」（先回りして待たせない。ADR 0352） ----
+  // ---- 4. 解除の前の子も、普通の「再開」（先回りして待たせない） ----
   await openCard(clockT.taskId, 'clock');
   await wait(() => state().shown, 'resume on the not-yet-released child');
   const s4 = state();

@@ -1,4 +1,4 @@
-// 会話の本文の面（web/conversation-view.mjs）の子の会話の役（role: 'child'）の設定（ADR 0319 段 6-5）。
+// 会話の本文の面（web/conversation-view.mjs）の子の会話の役（role: 'child'）の設定（-5）。
 // 事実は、今の作業のダイアログが描く筋（client.mjs の readonlyThread・web/history-pane.mjs の historyRow の readonly）から取った:
 //   - 発言者の語: 最初は「依頼」、人が子へ直接送った発言は「あなた」、それ以外は「追加の指示」（古い分を省いた筋の最初は追加の指示）
 //   - 分岐・編集・再送・git の印は出さない。発言のメニューは CHILD_MENU。git・作業ブランチの提示は出さない

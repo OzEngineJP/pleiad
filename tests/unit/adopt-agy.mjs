@@ -2,7 +2,7 @@
 // （docs/zero-downtime-update/stage3-agy.md。載せ方は core/backends/acp-held.mjs（lifetime: 'conversation'）、付け直しは antigravity.mjs の adoptTurn）。
 //   1. 載せるかの切り替え: 実行場所の置き場が無い・AGENT_HOST_AGY_HOLDER=off では agy は保持役の子にならない（今の流れ）。置き場があれば既定で載る。
 //      ターンが終わった子は idle（札も印も無い）で、次のターンにも使われる
-//   2. 途中で落とす（ADR 0270 の形: A を普通に止める。札はターンの間に保持役の子へ置き直されている）。同じデータ置き場で B が起動で付け直す。
+//   2. 途中で落とす（A を普通に止める。札はターンの間に保持役の子へ置き直されている）。同じデータ置き場で B が起動で付け直す。
 //      時点: ツールの実行中（ゲートで止める）・A が居ない間に agy が result まで出した（終わった子）。どちらも turnEnd・completedAt・使用量（presentKey の 1 件）が
 //      1 回だけ、本文・ツールの結果・人の発言は履歴に 1 回、restart の中断にならない。付け直した子は会話の次のターンにも使う（同じ agy。起こし直さない）。
 //      A の起動（restoreAdoptedTurns の後の sweepIdleAtStart）が、前のサーバーが残した idle の子を止める

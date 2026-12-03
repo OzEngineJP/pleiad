@@ -260,7 +260,7 @@ async function run(s, user, prompt, { system = null } = {}) {
         responseBody: JSON.stringify({ error: { type: 'usage_limit_reached', resets_at: 2000000000 } }) } } });
       return;
     }
-    // 再試行の待ち（実機 1.19.3 に 429 を返す provider を当てて確かめた形。ADR 0229）
+    // 再試行の待ち（実機 1.19.3 に 429 を返す provider を当てて確かめた形）
     if (text.startsWith('retry-free') || text.startsWith('retry-go')) {
       // 待っても通らない上限（Zen の無料枠・Go の枠）。本物は 5 回まで待ち直す。ここでは中断されるまで待ち、中断で session.error なしに idle
       retryStatus(s, text.startsWith('retry-free')

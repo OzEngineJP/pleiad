@@ -8,8 +8,8 @@ export const hasPendingChild = tasks => tasks.some(r =>
 /**
  * ターンの終わりを、会話が落ち着いてから 1 回だけ知らせる。正常終了（ok）と失敗（error）が対象で、中断は知らせない。
  * send は画面へ（届け先が居なければ false を返し、次に誰かがつながったとき届ける）。
- * ready は離れた端末への通知用で、画面が居るかによらず、落ち着いた時点で 1 回だけ呼ぶ（ADR 0086）。
- * info.startedAt は 30 秒未満のターンを通知から外すために ready へ渡す。info.uuid はターンの最後の発言の id で、通知の一覧の飛び先（ADR 0149）として ready へ渡す。info.bot は bot の会話の種類（sidecar の bot.kind）で、画面への completionReady に `bot` として載せる。
+ * ready は離れた端末への通知用で、画面が居るかによらず、落ち着いた時点で 1 回だけ呼ぶ。
+ * info.startedAt は 30 秒未満のターンを通知から外すために ready へ渡す。info.uuid はターンの最後の発言の id で、通知の一覧の飛び先として ready へ渡す。info.bot は bot の会話の種類（sidecar の bot.kind）で、画面への completionReady に `bot` として載せる。
  */
 export function createCompletionNotices({ busy, send, ready = () => {}, prepareChannelPost }) {
   const pending = new Map();
@@ -59,13 +59,13 @@ export function createCompletionNotices({ busy, send, ready = () => {}, prepareC
       if (sessionId) flush(sessionId);
       else for (const id of pending.keys()) flush(id);
     },
-    /** 会話を消した（sessions.delete。ADR 0147）。まだ知らせていない完了を捨てる */
+    /** 会話を消した（sessions.delete）。まだ知らせていない完了を捨てる */
     forget(sessionId) { pending.delete(sessionId); },
   };
 }
 
 /**
- * 走っているターンへ、完了通知（依頼元のターン。ADR 0057）や追加指示（子のターン。ADR 0065）を途中送信（control.steer）で渡してよいか。
+ * 走っているターンへ、完了通知（依頼元のターン）や追加指示（子のターン）を途中送信（control.steer）で渡してよいか。
  * 人間の送信待ち（unsent）を優先し、次ターンの設定が予約されている会話（outbox も途中送信を断る）・圧縮のターン・
  * 中断や終了に向かっているターン・途中送信を持たないバックエンドには渡さない
  */

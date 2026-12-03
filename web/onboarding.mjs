@@ -8,7 +8,7 @@ import { createSettingsOperations } from './settings-operations.mjs';
  * folderBrowser はブラウザー版の「フォルダーを選ぶ…」の簡易ブラウザー（web/composer-controls.mjs。入力欄の面と同じ部品）
  * kit は行の部品の束（web/agent-row.mjs の createRowKit。設定・会話の中の一覧と共有）、capabilities(id) は能力の印、
  * loadEndpoints() は確かめ済みの互換の接続先を読み直す、onUsable(id) は「使えるエージェントがありません」が自分で閉じたときの行き先、
- * authNote(id) は直前のログインの時間切れ・失敗の一文（ADR 0243）
+ * authNote(id) は直前のログインの時間切れ・失敗の一文
  *
  * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/desktop-onboarding.md「使えるエージェントが無いとき」）。
  * 出す・出さないの判断は web/agent-usable.mjs の gateKind だけ

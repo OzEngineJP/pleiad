@@ -1,4 +1,4 @@
-// 閉じた Chrome の窓の静止画（uploads/chrome-window/<sha256(会話の id)>/…）の置き場と、見せてよい相手の確かめ（ADR 0115）。
+// 閉じた Chrome の窓の静止画（uploads/chrome-window/<sha256(会話の id)>/…）の置き場と、見せてよい相手の確かめ。
 // 置き場の名前が会話の id の hash なので、パスから持ち主の会話が分かる。読み取りの口（/local-file・/file-preview。core/file-preview.mjs の inspectFile）は
 // この guard を通し、持ち主の会話を見ている要求（sessionId がその会話）にだけ見せる。会話を消すと置き場も消える（close-window.mjs の forget）。
 import fs from 'node:fs/promises';

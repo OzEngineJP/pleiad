@@ -1,5 +1,5 @@
 // 委譲の子へ人が直接送った発言の名札（あなた）の元になる欄（sentByHuman）が、そのターンの最初の発言でも、
-// 走っている間に開き直した loadSession の返り値（live）に入っていること（ADR 0317・段 6-2）。
+// 走っている間に開き直した loadSession の返り値（live）に入っていること。
 // 文字起こしが書かれる前の最初の発言は、進行中のターンの user（turn.stream.user）から返る。ここに欄が無いと、開き直したとき名札が変わる。
 import fs from 'node:fs/promises';
 import os from 'node:os';

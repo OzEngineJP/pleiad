@@ -94,7 +94,7 @@ export default async function test(t) {
       ui.authEvent({ backend: 'codex', accountId: 'A', loginId: current.args.attempt, phase: 'url', url: 'https://auth.example.invalid/current' });
       assert.ok(currentPopup.location.href.endsWith('/current'));
       current.resolve({ label: 'new identity' }); await tick();
-      // 済んだ流れは「ログインしました」の一言だけ。ログインした名前（メール）はカードの状態の行に出る（ADR 0359）
+      // 済んだ流れは「ログインしました」の一言だけ。ログインした名前（メール）はカードの状態の行に出る
       assert.ok($('aaFlowBody').textContent.includes(tr('conn.loggedInNote')));
       check('cancel and same-ID retry serialize; old results and missing/wrong nonce events cannot repaint or close the new popup');
     }
@@ -399,7 +399,7 @@ export default async function test(t) {
       check('account auth-expired action opens account settings without pretending to start a login or resend');
     }
     {
-      // 追加は、どのエージェントも注意の画面を挟まず、すぐ名前の欄を開く（Antigravity も。ADR 0387）
+      // 追加は、どのエージェントも注意の画面を挟まず、すぐ名前の欄を開く（Antigravity も）
       const dialogOf = ui => ui.panel.children.find(n => n.tagName === 'DIALOG');
       for (const id of ['codex', 'antigravity']) {
         const ui = fresh(); await ui.open(id);

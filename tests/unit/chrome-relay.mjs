@@ -94,7 +94,7 @@ export default async function (t) {
         'Target.createBrowserContext', 'Target.disposeBrowserContext', 'Target.exposeDevToolsProtocol', 'Target.setRemoteLocations', 'Target.sendMessageToTarget', 'SystemInfo.getInfo'];
       const replies = await Promise.all(browserDenied.map(method => a1.cmd(method, method === 'Browser.setWindowBounds' ? { windowId: tab.windowId, bounds: { windowState: 'normal' } } : {})));
       t.ok('ブラウザー全体の操作を断る（Browser.close・Storage.*・Cookie の一括・context・窓を戻すなど）', replies.every(m => m.error), browserDenied.filter((_, i) => !replies[i].error).join());
-      // 中継自身が窓の大きさを決める setWindowBounds（windowState なし）と、中継自身がダウンロードのイベントを受けるための setDownloadBehavior（保存先は変えない default。ADR 0328）は除く
+      // 中継自身が窓の大きさを決める setWindowBounds（windowState なし）と、中継自身がダウンロードのイベントを受けるための setDownloadBehavior（保存先は変えない default）は除く
       const forwarded = r.chrome.calls.filter(c => browserDenied.includes(c.method) && !(c.method === 'Browser.setWindowBounds' && !c.params.bounds?.windowState)
         && !(c.method === 'Browser.setDownloadBehavior' && c.params.behavior === 'default' && !c.params.downloadPath && !c.sessionId));
       t.ok('断ったものは上りへ送っていない', forwarded.length === 0, forwarded.map(c => c.method).join());
@@ -594,7 +594,7 @@ export default async function (t) {
     let c, a, configDir = null;
     try {
       c = await openHost({ port: server.port, token: server.token });
-      // agent-browser を呼ばなかったターンの設定の置き場は、ターンの終わりに待たずに消える（settleBrowserEnvironment。ADR 0180）。
+      // agent-browser を呼ばなかったターンの設定の置き場は、ターンの終わりに待たずに消える（settleBrowserEnvironment）。
       // ターンの後に読むと片付けと競うので、ツールの承認待ちでターンを止めている間に読み、読んでから承認する（issue #79）
       const paused = 'steps:' + JSON.stringify({ steps: [{ tool: 'Bash', input: { command: 'x' }, result: 'ok', ask: true }, { text: 'ok' }] });
       const duringTurn = async (args, read) => {
@@ -628,7 +628,7 @@ export default async function (t) {
     }
   }
 
-  // ===== 更新の先の引き継ぎ（readopt）は 1 本ずつ。重なって呼ばれても、層への引き継ぎを並べて走らせない（ADR 0167）=====
+  // ===== 更新の先の引き継ぎ（readopt）は 1 本ずつ。重なって呼ばれても、層への引き継ぎを並べて走らせない=====
   {
     const r = await rig();
     let a;
@@ -645,7 +645,7 @@ export default async function (t) {
     } finally { a?.close(); await r.stop(); }
   }
 
-  // ===== 起動・更新の後の引き継ぎで、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を数えて取り込む（ADR 0386）=====
+  // ===== 起動・更新の後の引き継ぎで、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を数えて取り込む=====
   {
     const r = await rig();
     let a;

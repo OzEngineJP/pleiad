@@ -1,5 +1,5 @@
 // statuses.*: 状態のグループ（会話の状態の器）の操作。グループは使われた時点で存在する（設計メモ §6）が、人が先に作った器と、その器のアイコンは statuses.json に残る。
-// 画面（状態の見出しのメニュー）も AI も同じ store・同じイベントを通る（ADR 0007）。本体はサーバーが ctx.statuses で渡す（core/server.mjs の opsStatuses）。
+// 画面（状態の見出しのメニュー）も AI も同じ store・同じイベントを通る。本体はサーバーが ctx.statuses で渡す（core/server.mjs の opsStatuses）。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';
 import { fromHost, pageOf, PAGE_MAX } from './host.mjs';

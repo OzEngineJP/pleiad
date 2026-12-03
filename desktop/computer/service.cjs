@@ -50,7 +50,7 @@ function withPerMonitorDpi(win32) {
 }
 
 /**
- * Windows の部品（input・capture・apps・desktop）を win32.cjs の表から作る。macOS の部品は mac.cjs の loadMac が同じ形で作る（ADR 0173）
+ * Windows の部品（input・capture・apps・desktop）を win32.cjs の表から作る。macOS の部品は mac.cjs の loadMac が同じ形で作る
  * @returns {{ input, capture, apps, desktop, cursor(): { x, y }, listDisplays(): object[], selfElevated: boolean }}
  */
 function createWin32Backend({ win32: rawWin32, nativeImage, escape, sleep, listStartApps, selfPid, selfExe, getDisplays }) {
@@ -287,7 +287,7 @@ function createComputerService({ post, win32: rawWin32 = null, backend: injected
 
 /**
  * desktop/main.cjs からつなぐ。対応する backend が無いときは `computer-ready { supported: false, reason }` を返す。
- * macOS は main が mac.cjs の loadMac で作った backend を渡す（ADR 0173）。
+ * macOS は main が mac.cjs の loadMac で作った backend を渡す。
  * @param worker utilityProcess（core）
  * @param {{ electron?: { screen?, nativeImage? }, app?, escape?, log?, win32?, backend?, reason? }} [options] win32 は main が 1 回だけ読んで共有する表（Chrome の OS の層と共有。読めなかった理由は reason）。無ければここで読む
  */

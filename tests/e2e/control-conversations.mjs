@@ -1,4 +1,4 @@
-// 実際の Codex 会話から、会話・委譲の読み取りの操作を ply_control の call_op で呼ぶ（ADR 0091 追記）。
+// 実際の Codex 会話から、会話・委譲の読み取りの操作を ply_control の call_op で呼ぶ。
 // 別の会話に目印を残し、新しい会話で list_ops（prefix）・sessions.list・sessions.read（別の会話の発言）・sessions.listMessages・delegation.tasks を呼ばせ、結果を答えに使わせる。
 import crypto from 'node:crypto';
 

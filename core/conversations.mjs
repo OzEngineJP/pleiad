@@ -18,7 +18,7 @@ import { WORK_NOTES_VERSION } from "./brain/inner.mjs";
 import { historyGaveUp, readWithRetry, transientStorageError } from "./history-retry.mjs";
 import { rebuildEnabled, buildRebuildPackage } from "./context-rebuild.mjs";
 
-// 会話の索引（本文を除いたメタ情報）は SQLite の conversations（1 会話 1 行。core/db.mjs、ADR 0115）、本文は
+// 会話の索引（本文を除いたメタ情報）は SQLite の conversations（1 会話 1 行。core/db.mjs）、本文は
 // conversations/<id>.json（会話ごとに 1 ファイル）。索引は変えた会話の行だけを書く。本文はまだ変更のたびに 1 会話分を丸ごと書く
 // （会話の長さに比例する。tests/unit/data-writes.mjs の許可リストに既知の例外として載せている）
 const convDir = path.join(store.dataDir, "conversations");
@@ -28,7 +28,7 @@ let table = null;
 let handle = null;
 let writes = Promise.resolve();
 const indexSaved = new Map();   // 索引に最後に書けた JSON（id -> 文字列）。変わった会話だけを書くための比べ元
-// 消した会話（deleteConversation）が持っていたネイティブの id。backend -> Set<nativeId>。一覧から隠す（ADR 0147）
+// 消した会話（deleteConversation）が持っていたネイティブの id。backend -> Set<nativeId>。一覧から隠す
 const deletedNatives = new Map();
 let deletedTable = null;
 const isDeletedNative = (backend, nativeId) => Boolean(deletedNatives.get(backend)?.has(nativeId));
@@ -289,7 +289,7 @@ function nativesOf(r) {
 }
 
 /**
- * 会話を Pleiad の記録から消す（sessions.delete。送った会話も。ADR 0147）。消したら true、記録が無ければ false。
+ * 会話を Pleiad の記録から消す（sessions.delete。送った会話も）。消したら true、記録が無ければ false。
  * ネイティブの会話（Claude の transcript・Codex の rollout・Antigravity の控え）は消さない（claude --resume・使用量の調査から見えるように）。
  * 残したネイティブの会話が一覧にネイティブだけの行として戻らないよう、持っていたネイティブの id を DB（deleted_natives）に覚えて隠す。
  * Pleiad の記録を持たない会話（ネイティブだけの行。id がネイティブの id）は、nativeBackend（その行のエージェント）で隠す。
@@ -333,7 +333,7 @@ async function tolerateMissing(call) {
 }
 
 /**
- * 人に見せない隠れた会話（夜の整理・心拍。ADR 0127）を、ネイティブの会話ごと消す。消したら true。
+ * 人に見せない隠れた会話（夜の整理・心拍）を、ネイティブの会話ごと消す。消したら true。
  * ネイティブの会話を消せないバックエンド（deleteSession を持たない）なら何もせず false。host の記録だけを消すと、
  * 隠していたネイティブの会話が一覧に出てくる（wrapBackend の listSessions は、host の記録が持つネイティブの id だけを隠す）。
  * backendOf(id) はバックエンドの id から、deleteSession を持つバックエンドを返す。sidecar（store）は呼び出し側が消す
@@ -580,7 +580,7 @@ export async function switchBackend(id, source, target, { restart = false } = {}
   entry.backend = target.id;
   entry.nativeId = null;
   entry.base = messages.length;
-  // 試験的な機能「会話の区切りで、記録から組み立て直す」が入っていれば、次の送信の引き継ぎを記録から組み立てる印（ADR 0287）
+  // 試験的な機能「会話の区切りで、記録から組み立て直す」が入っていれば、次の送信の引き継ぎを記録から組み立てる印
   if (rebuildEnabled(await store.getPrefs())) entry.rebuild = { kind: 'switch', beforeTokens: meta.contextWindow?.usedTokens ?? null };
   else delete entry.rebuild;
   entry._dirty = true;
@@ -616,7 +616,7 @@ export function wrapBackend(native) {
   wrapped.listSessions = async (args) => {
     const entries = Object.entries(await all());
     const hidden = new Set(entries.flatMap(([id, r]) => [id, ...r.segments.filter(s => s.backend === native.id).map(s => s.nativeId)]));
-    // 消した会話のネイティブの会話（残してある）も出さない（ADR 0147）
+    // 消した会話のネイティブの会話（残してある）も出さない
     const rows = (await native.listSessions(args)).filter(s => !hidden.has(s.sessionId) && !isDeletedNative(native.id, s.sessionId));
     for (const [id, r] of entries) if (r.backend === native.id) rows.push(await wrapped.getSession(id));
     return rows;
@@ -880,7 +880,7 @@ export function wrapBackend(native) {
     // ネイティブが item id を使い回すと、どの発言か決められない（最初に当たった発言で切ると、残すべき履歴まで消える）
     if (full.some((m, i) => i !== at && m.uuid === beforeMessageId)) throw new Error(t("conversations.rewindAmbiguous"));
     const target = full[at];
-    // bot の会話の、包みだけのまとまり（最後の行がチャンネルの出来事）も自分の発言として扱う（スレッドの送り直し。ADR 0157）
+    // bot の会話の、包みだけのまとまり（最後の行がチャンネルの出来事）も自分の発言として扱う（スレッドの送り直し）
     if ((target.role !== "user" || target.kind) && target.kind !== "channelEvent") throw new Error(t("conversations.rewindNotUser"));
     // 1 つの発言から分けた行（中断の文・記憶・文脈・包み）は、まとまりの先頭で切る。ネイティブの切り口は元の発言の uuid
     const group = target.groupUuid ?? null;
@@ -906,7 +906,7 @@ export function wrapBackend(native) {
   };
 
   /**
-   * 会話を、ある発言（beforeMessageId。自分の発言）の手前まで巻き戻す。会話の id は変わらない（ADR 0102）。
+   * 会話を、ある発言（beforeMessageId。自分の発言）の手前まで巻き戻す。会話の id は変わらない。
    * 方式はバックエンドで違う（capabilities.rewind）:
    *   resumeAt … Claude。次のターンが resume + resumeSessionAt + resumeDropsTurn で葉を付け替える。それまでの間は保留の印（sidecar の rewind）で
    *              履歴を見かけ上切る
@@ -1010,7 +1010,7 @@ export function wrapBackend(native) {
     if (nativeId) await Promise.resolve(native.releaseConversation?.(nativeId)).catch(() => {});
   }
   /**
-   * 放置後の送信の区切り（ADR 0287）: 今のネイティブの会話を捨て、次の送信を記録からの引き継ぎで新しいネイティブの会話として始める印。
+   * 放置後の送信の区切り: 今のネイティブの会話を捨て、次の送信を記録からの引き継ぎで新しいネイティブの会話として始める印。
    * 戻せるように捨てる id と base を rebuild に残す（組み立てに失敗したときは元の続きに戻す）。
    * 記録が要るのはこの印（rebuild）なので、Pleiad の記録の無いネイティブだけの会話は、先にホスト管理へ変える（becomeHostManaged。
    * 切り替えや巻き戻しの救済と同じ作り）。会話が無い・本文が無い・すでに区切りにあるときは何もしない
@@ -1160,7 +1160,7 @@ export function wrapBackend(native) {
       const messages = r.messages.slice(r.contextStart ?? 0).map(({ thinking, ...m }) => m);
       const transcript = JSON.stringify({ messages, presents });
       const ref = handoffPath(id);
-      // 試験的な機能「会話の区切りで、記録から組み立て直す」（ADR 0287）。切り替え・放置後の送信で立てた印（rebuild）があれば、
+      // 試験的な機能「会話の区切りで、記録から組み立て直す」。切り替え・放置後の送信で立てた印（rebuild）があれば、
       // JSON の写しではなく、人の発言・索引・直近のやりとりに畳んだ引き継ぎを渡す。組み立てに失敗したら今の経路に戻す
       const rebuildMark = r.rebuild && typeof r.rebuild === 'object' ? r.rebuild : null;
       const kind = rebuildMark && rebuildEnabled(await store.getPrefs()) ? (rebuildMark.kind ?? 'switch') : null;
@@ -1294,7 +1294,7 @@ export function wrapBackend(native) {
           const info = await native.getSession(r.nativeId).catch(() => null);
           const meta = await store.get(id);
           if ((!meta.title || meta.title === "新しいセッション") && !meta.history?.some(h => h.field === "title")) { // i18n-ignore: 過去の記録の既定タイトルとの照合
-            // 入力欄の `!` の結果は発言の前に渡る（ADR 0054）。その行（<bash-input>・CLI が題に使う `! コマンド`）は題にせず、最初の人の発言を使う
+            // 入力欄の `!` の結果は発言の前に渡る。その行（<bash-input>・CLI が題に使う `! コマンド`）は題にせず、最初の人の発言を使う
             const nativeTitle = info?.title?.trim();
             const title = (nativeTitle && !/^(<[a-z-]+>|! )/.test(nativeTitle) ? nativeTitle : '')
               || promptTitle(classifySystemMessages(messages).find(m => m.role === "user" && !m.kind && m.text)?.text);

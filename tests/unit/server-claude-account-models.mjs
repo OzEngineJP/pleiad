@@ -1,5 +1,5 @@
 // サーバー通し: Claude のアカウントごとのモデル一覧・検証・委譲・bot・設定 › 委譲・アカウント追加/ログインし直し/削除（fake CLI）
-// アカウントは専用フォルダのログインで走る（ADR 0353）。偽の CLI は専用フォルダの資格情報の accessToken（'cred:<access>'）でアカウントを見分ける
+// アカウントは専用フォルダのログインで走る。偽の CLI は専用フォルダの資格情報の accessToken（'cred:<access>'）でアカウントを見分ける
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import fss from 'node:fs';
@@ -269,7 +269,7 @@ export default async function (t) {
 
     // 使用量の取り直し（設定 › 委譲を開くたび・5 分ごと）は、アカウントの数だけ一覧の CLI を起こさない。
     // 一覧が揃った後なら、候補が一覧に無い（承認の無いアカウントの Mythos 5.2）まま取り直しを重ねても、CLI は 1 本も増えない
-    // （監視は手元の一覧だけで読み、一覧を引くのは先読みだけ。ADR 0329）。数える前に、走っている委譲の子を片づけて CLI の起動が止むのを待つ
+    // （監視は手元の一覧だけで読み、一覧を引くのは先読みだけ）。数える前に、走っている委譲の子を片づけて CLI の起動が止むのを待つ
     await settleTask(verifiedDel.data.taskId, parentSid);
     const countsBefore = await quiet();
     for (let i = 0; i < 6; i++) await c.cmd('delegationRouting', { refresh: true });

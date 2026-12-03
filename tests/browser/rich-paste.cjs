@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/rich-paste.cjs
-// 貼り付けの HTML を書式・画像ごと入力欄へ入れる（ADR 0141）: Chats と Channels の入力欄に、合成の paste（text/html と text/plain を持つ DataTransfer）を送る。
+// 貼り付けの HTML を書式・画像ごと入力欄へ入れる: Chats と Channels の入力欄に、合成の paste（text/html と text/plain を持つ DataTransfer）を送る。
 // 書式 → Markdown・構造の無い HTML と text/plain だけは平文・シェルの形とコードの中は字だけ・data: の画像は札（3 枚目から小さなタイル）・
 // 取りに行けない https の画像（私設アドレス。ホストが断る）は取り込み中の札が静かに消える・Ctrl+Z で貼り付けごと戻る・Channels でも同じ。
 // Open an isolated AGENT_HOST_BACKENDS=fake server first (AGENT_HOST_PORT=7497 AGENT_HOST_TOKEN=a11a-test AGENT_HOST_LOCALE=ja、別のデータ置き場). Never run against live data.

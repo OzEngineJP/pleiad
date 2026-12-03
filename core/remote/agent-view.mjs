@@ -1,4 +1,4 @@
-// 端末の画面が、ホストに任せた子の会話の経過を読むための部品（docs/remote.md §4.5「経過の読み出し」、ADR 0146）。純粋な関数だけ。
+// 端末の画面が、ホストに任せた子の会話の経過を読むための部品（docs/remote.md §4.5「経過の読み出し」）。純粋な関数だけ。
 // ホスト（core/server.mjs の remoteAgentView）が、読んだ会話を「運ぶ前に絞る」ために使う。端末は messageSig（web/history-sync.mjs）で続きの位置を確かめる。
 import { messageSig } from '../../web/history-sync.mjs';
 import { RESEND, hostViewCursor } from '../../web/host-view.mjs';

@@ -97,7 +97,7 @@ export default async function(t) {
   assert((await authorize({ sessionId: 'codex', url: 'https://example.org/a' })).allow); assert.equal(asked.length, 0);
   sitePrefs.confirmAgentSites = true;
   assert(!(await authorize({ sessionId: 'codex', url: 'https://example.org/a' })).allow);
-  // 「ログイン済み」（アカウント名）は出さない（ADR 0153）。渡されても題・payload に載せない
+  // 「ログイン済み」（アカウント名）は出さない。渡されても題・payload に載せない
   answer = { allow: true }; assert((await authorize({ sessionId: 'codex', url: 'https://example.org/a', account: 'alice' })).allow);
   assert(!asked.at(-1).title.includes('alice') && !('account' in asked.at(-1).browserSite));
   await authorize({ sessionId: 'codex', url: 'https://example.org/b' }); assert.equal(asked.length, 3);

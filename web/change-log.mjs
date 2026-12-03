@@ -1,5 +1,5 @@
 // 会話の変更の記録（会話の記録の history。時刻・誰が・前 → 後・理由）。脇の会話の行の ⋯ / 右クリックの「変更の記録」から開く。
-// 会話の中には設定の変化を知らせる行を出さない（ADR 0067）。変更者と理由はこの記録で確認する。
+// 会話の中には設定の変化を知らせる行を出さない。変更者と理由はこの記録で確認する。
 // 行の組み立て（changeRows）は DOM に触れない（tests/unit/change-log.mjs から直接呼ぶ）。
 import { t } from './i18n.mjs';
 import { savedReason } from './saved-text.mjs';
@@ -15,7 +15,7 @@ const known = (prefix, value) => {
   const text = t(key);
   return text === key ? String(value ?? '') : text;
 };
-/** 誰が。human → あなた、ai・agent → AI（agent は操作の一覧からの変更。ADR 0081）、ply → Pleiad（知らない値は届いたまま） */
+/** 誰が。human → あなた、ai・agent → AI（agent は操作の一覧からの変更）、ply → Pleiad（知らない値は届いたまま） */
 export const byText = (by) => known('changeLog.by', by);
 const valueText = (v) => (v == null || v === '' ? t('changeLog.none') : String(v));
 /** エージェントの行は id でなく名前（Claude Code・Codex・Antigravity。知らない id はそのまま） */

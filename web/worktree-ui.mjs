@@ -1,7 +1,7 @@
-// worktree の画面の部品（docs/design-system.md「worktree」、ADR 0136）。
+// worktree の画面の部品（docs/design-system.md「worktree」）。
 //   - 書き込み中の別の会話を知らせるチップ（web/composer-controls.mjs が描く）
 //   - 会話の中の静かな 1 行（worktree で始めました・元の場所に戻す）— present kind: 'worktree'
-//   - 右パネル「git」の作業場所タブの、未取り込みの行を開いた中の操作（取り込みを頼む・退避して消す・残す。ADR 0135）
+//   - 右パネル「git」の作業場所タブの、未取り込みの行を開いた中の操作（取り込みを頼む・退避して消す・残す）
 // 文の組み立ては DOM に触れない関数に分ける。DOM は web/dom.mjs の el だけ。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';

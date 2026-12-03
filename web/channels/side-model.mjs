@@ -13,7 +13,7 @@ export function sideChannels(channels) {
  * bot の今の状態。一覧の会話（state.sessions の `bot.botId`）と、走っている・あなたを待っている会話の印から決める
  * （bots.list の state は読んだ時点の写しで、ターンの始まり・終わりでは botsChanged が来ないため）。
  * その bot の会話が一覧に 1 つも無ければ、bots.list の state を使う。
- * 作業中・あなた待ちでなく、使用量の上限で休んでいる（bots.list の restingUntil が先）なら 'resting'（ADR 0119）
+ * 作業中・あなた待ちでなく、使用量の上限で休んでいる（bots.list の restingUntil が先）なら 'resting'
  * @returns {'idle'|'working'|'waiting'|'resting'}
  */
 export function botState(bot, { sessions = [], runningIds = new Set(), waitingIds = new Set(), now = Date.now(), homeChannels = new Set() } = {}) {

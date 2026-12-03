@@ -1,4 +1,4 @@
-// git.prs: 会話の PR（会話が作ったものと、委譲した子の会話が作ったもの）と、その状態（読み取りだけ。docs/git-panel-pr.md、ADR 0206）。
+// git.prs: 会話の PR（会話が作ったものと、委譲した子の会話が作ったもの）と、その状態（読み取りだけ。docs/git-panel-pr.md）。
 // 右パネルの git の頭の PR の行の元。状態（open・draft・merged・closed とチェック）は gh pr view の読み取りで、60 秒覚える。
 // gh が無い・ログインしていないときは、番号・repo・URL だけ返し、reason で理由を伝える。core は正規化した形だけを画面へ渡す。
 import { z } from 'zod';

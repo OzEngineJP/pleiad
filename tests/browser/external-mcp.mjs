@@ -1,4 +1,4 @@
-// 設定 › プラグイン › 外部 MCP の打鍵（実ブラウザー。承認済み 2026-11-14、ADR 0327・docs/design-system.md「設定 › 外部 MCP」）:
+// 設定 › プラグイン › 外部 MCP の打鍵（実ブラウザー。承認済み 2026-11-14、・docs/design-system.md「設定 › 外部 MCP」）:
 //   名前 × エージェントの一覧 → 全体のスイッチ → アイコン → 広げる前の確認 → 鍵 → コネクター（読み取り中・読めた後）→ キーボード。
 //   ライト・ダーク・1280・360 で横にはみ出さない。
 // 実行: node tests/browser/external-mcp.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる。EXTERNAL_MCP_SHOTS=<ディレクトリ> で場面ごとに撮る）
@@ -107,7 +107,7 @@ try {
   check(await reg.locator('.cx-ag button, button.cx-ag').count() === 0, '切れている名前にはアイコンは出ない（押せない）');
   await sw.click();
   await page.waitForTimeout(800);
-  // 一部のエージェントにだけ渡る行は横棒（mixed）。全体のスイッチは role=checkbox の 3 状態（ADR 0337 §決定 4 の 2026-11-17 改訂）
+  // 一部のエージェントにだけ渡る行は横棒（mixed）。全体のスイッチは role=checkbox の 3 状態
   check(await row(page, 'reg').locator('.cx-ag[aria-pressed=true]').count() >= 1 && ['true', 'mixed'].includes(await row(page, 'reg').locator('.cx-sw').getAttribute('aria-checked')), '全体のスイッチを入れると、その名前が使えるエージェントに渡る');
   await row(page, 'reg').locator('.cx-ag[aria-pressed=true]').first().click();
   await page.waitForTimeout(800);

@@ -1,4 +1,4 @@
-// ACP（JSON-RPC の stdio）の CLI を保持役（core/holder/）の子に載せる（ADR 0270 段 2b）。
+// ACP（JSON-RPC の stdio）の CLI を保持役（core/holder/）の子に載せる。
 // Devin・Grok は 1 ターン 1 プロセスで、stdin に 1 行 1 JSON を書き、stdout の 1 行 1 JSON を読む。保持役の子にすれば、
 // サーバーが入れ替わっても CLI は走り続け、新しいサーバーが同じ子の記録を印から読み直して続きを受ける（devin.mjs・grok.mjs の adoptTurn）。
 //   載せるか（heldAcpPlan）: 切り替え（AGENT_HOST_DEVIN_HOLDER・AGENT_HOST_GROK_HOLDER。既定は実行場所の置き場 AGENT_HOST_RUNTIME_ROOT があるとき on）・

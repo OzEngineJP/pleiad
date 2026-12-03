@@ -1,8 +1,8 @@
-// 操作させないアプリ（禁止）と、警告付きで聞くアプリ（高リスク）の固定の一覧（docs/computer-use.md「判定の順」、ADR 0071）。
+// 操作させないアプリ（禁止）と、警告付きで聞くアプリ（高リスク）の固定の一覧（docs/computer-use.md「判定の順」）。
 // 出典: Codex の同梱の computer use が操作を拒むアプリの一覧に倣い、Claude Desktop の「シェルと同じことができる」アプリを高リスクに足した。
 //
 // アプリの id は `aumid:<AUMID>` か `exe:<フルパスを小文字にして \ を / にしたもの>`。照合は exe 名（パスの最後）と AUMID の接頭辞で行う。
-// macOS（ADR 0173 §5）は `bundle:<バンドル ID>` で、バンドル ID の接頭辞（小文字）で照合する。バンドルの無いプロセスは `exe:<パス>`。
+// macOSは `bundle:<バンドル ID>` で、バンドル ID の接頭辞（小文字）で照合する。バンドルの無いプロセスは `exe:<パス>`。
 // 一覧に載せるのは、すべて許可・確認なしでも拒む対象だけ。聞くだけでよいものは高リスクの一覧に置く。
 
 /** 小文字・/ 区切りにそろえた exe の名前（パスの最後）。id が aumid のときは null */
@@ -88,7 +88,7 @@ const HIGH_BUNDLE = [
   'com.microsoft.vscode', 'com.todesktop.230313mzl4w4u92', 'com.exafunction.windsurf', 'dev.zed.', 'com.apple.dt.xcode', 'com.jetbrains.',
 ];
 
-/** 操作させないアプリか。Pleiad は通常のアプリと同じ承認で扱う（ADR 0235） */
+/** 操作させないアプリか。Pleiad は通常のアプリと同じ承認で扱う */
 export function isForbiddenApp(app) {
   if (!app) return false;
   const exe = exeName(app);

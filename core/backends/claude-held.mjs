@@ -100,14 +100,14 @@ export function cliVersion(exe, { run = askVersion } = {}) {
 async function askVersion(exe) {
   const target = commandOf(exe);
   if (!target) return null;
-  // 完了を待つ短命の子（ADR 0270 の規則 ①。core/process.mjs の runBackground。ターンの前の確認で、止めても終わらない子は待たずに戻る。ADR 0354）
+  // 完了を待つ短命の子（core/process.mjs の runBackground。ターンの前の確認で、止めても終わらない子は待たずに戻る）
   const result = await runBackground(target.command, [...target.args, '--version'], { timeoutMs: 10_000 }).catch(() => null);
   return result && result.exitCode === 0 ? parseCliVersion(result.stdout) : null;
 }
 
 /**
  * このターンの CLI を保持役に載せるか。載せるなら { client }（保持役への共有の口。core/holder/link.mjs）、載せないなら null。
- * 圧縮のターンは付け直さず、中断して新しいサーバーでやり直す（冪等なので、やり直しの方が安い。ADR 0270 段 4）ので載せない。
+ * 圧縮のターンは付け直さず、中断して新しいサーバーでやり直す（冪等なので、やり直しの方が安い）ので載せない。
  * 保持役を起こせない（抜け道の無い Job など）ときも載せない
  */
 export async function heldPlan({ dataDir, executable, compact = false, log = console.error } = {}) {

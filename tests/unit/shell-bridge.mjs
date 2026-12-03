@@ -1,6 +1,6 @@
-// ply_shell（core/shell-bridge.mjs、ADR 0227 §1）を使い捨てのポートの HTTP で確かめる。サーバーは立てない。LLM は呼ばない。
+// ply_shell（core/shell-bridge.mjs）を使い捨てのポートの HTTP で確かめる。サーバーは立てない。LLM は呼ばない。
 //   - run: 出力と終了コードを返す。裏に残ったプロセスがあっても戻り、そのことを書く
-//   - run は待ちを過ぎても止めない（ADR 0227 の 2026-11-25 の追記）: 裏のジョブ（start と同じ扱い）に移して戻る。
+//   - run は待ちを過ぎても止めない: 裏のジョブ（start と同じ扱い）に移して戻る。
 //     timeoutMs は「移すまでの待ち」（上限を超えた値も弾かず丸める）。output・stop・終わりの知らせ・裏の一覧が start と同じ。
 //     待っている run を人が止めたら、run の戻りで返る（ターンは続く）。ターンが止まったら、待っている run は止め、裏へ移したものは止めない
 //   - 保持役に載ったジョブも、裏へ移したら同じ扱い（札を置き直す。保持役には 24 時間の上限で頼み、待ちでは止めない）
@@ -88,7 +88,7 @@ export default async function (t) {
     for (let i = 0; i < 100; i++) { try { process.kill(pid, 0); } catch { break; } await sleep(50); }
     t.ok('run: 裏に残ったプロセスがあっても戻り、そのことを書く', took < 9000 && r.text.includes('spawned') && r.text.includes('出力を握ったまま'), `${took}ms ${r.text}`);
 
-    // ---- run は待ちを過ぎても止めず、裏のジョブ（start と同じ扱い）へ移す（ADR 0227 の 2026-11-25 の追記）
+    // ---- run は待ちを過ぎても止めず、裏のジョブ（start と同じ扱い）へ移す
     const longNode = `${node} -e "setTimeout(() => {}, 20000)"`;
     const jobIdIn = (text) => /jobId: (sh-[a-f0-9]+)/.exec(text)?.[1];
     t.ok('既定の待ちは 30 秒。timeoutMs で伸ばせる上限は、MCP の通信が切れる 300 秒前後より短い 240 秒。止め忘れの保険は 24 時間',
@@ -163,7 +163,7 @@ export default async function (t) {
     await bridge.stop('s1', keptId);
     turnSignal = null;
 
-    // ---- output の waitMs: 走っているジョブを、終わるか waitMs が過ぎるまで待ってから返す（ADR 0227 の 2026-11-25 の追記）
+    // ---- output の waitMs: 走っているジョブを、終わるか waitMs が過ぎるまで待ってから返す
     const startJob = async (command) => /ジョブ (sh-[a-f0-9]+)/.exec((await call('start', { command })).text)?.[1];
     const waitArgOf = (tools) => tools.find((x) => x.name === 'output').inputSchema.properties.waitMs.description;
     const waitSchema = shellTools('ja').find((x) => x.name === 'output').inputSchema.properties.waitMs;
@@ -343,7 +343,7 @@ export default async function (t) {
     t.ok('stop: 子ごと止めて、止めたと書く・終わりを知らせる', r.text.includes('止めました') && ended.some((x) => x.job.jobId === jobId && x.job.stopped), r.text);
     t.ok('止めた後は走っていない', !bridge.running('s1') && bridge.jobs('s1').every((j) => !j.running));
 
-    // ---- 同時のジョブの本数は限らない（ADR 0227 追記 2026-11-23、Issue #207。前は 9 本目の start を断っていた）
+    // ---- 同時のジョブの本数は限らない（追記 2026-11-23、Issue #207。前は 9 本目の start を断っていた）
     const many = [];
     for (let i = 0; i < 10; i++) {
       r = await call('start', { command: `${node} -e "setTimeout(() => {}, 30000)"` });

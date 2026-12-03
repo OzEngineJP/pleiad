@@ -110,7 +110,7 @@ export default async function (t) {
   t.ok('設定の入切・待ち時間を保持する', normalizeCompactionSettings({ codex: { enabled: true, delayMinutes: 12 } }).codex.delayMinutes === 12);
   t.ok('不正な設定を拒否する', (() => { try { normalizeCompactionSettings({ minTokens: -1 }); return false; } catch { return true; } })());
 
-  // 委譲の子の閾値 = 固定の部分 + 空き（delegatedHeadroom。ADR 0166）: 既定 10 万・0 はオフ・0 以外は 3 万〜100 万
+  // 委譲の子の閾値 = 固定の部分 + 空き（delegatedHeadroom）: 既定 10 万・0 はオフ・0 以外は 3 万〜100 万
   const rejects = (input) => { try { normalizeCompactionSettings(input); return false; } catch { return true; } };
   t.ok('委譲の子の空きは既定 10 万で、保存済みの設定（項目なし）にも既定が入る',
     defaults.delegatedHeadroom === 100000 && normalizeCompactionSettings({ enabled: false, minTokens: 60000 }).delegatedHeadroom === 100000);

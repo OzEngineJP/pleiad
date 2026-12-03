@@ -4,7 +4,7 @@ import { t } from './i18n.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
 import { childRoute } from './child-route.mjs';
-// 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手。ADR 0179）。DOM を触らない。
+// 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
 
 export const REFRESH_REPLY_TIMEOUT_MS = 60_000;
@@ -412,7 +412,7 @@ export function createClientSessionList(ports) {
       return;
     }
     if (event.deleted === state.current) {
-      // 開いていた会話が消えたときは、文脈や圧縮の状態も持ち越さない（ADR 0147）。
+      // 開いていた会話が消えたときは、文脈や圧縮の状態も持ち越さない。
       state.current = null;
       ports.watchTaskRoot(null);
       ports.clearThread();

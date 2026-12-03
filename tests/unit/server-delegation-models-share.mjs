@@ -1,5 +1,5 @@
 // 設定 › 委譲の画面が 1 回組み立てる routing 状態で、同じエージェントのモデル一覧は 1 回だけ引く。
-// Devin の一覧は ACP の会話（`devin acp`）を開いて読む（ADR 0356）。起動に秒かかるので、候補ごとに取りに行くと画面がその回数だけ待つ。
+// Devin の一覧は ACP の会話（`devin acp`）を開いて読む。起動に秒かかるので、候補ごとに取りに行くと画面がその回数だけ待つ。
 // 置き場（TTL）の内は続けて組み立てても取り直さない
 import fs from 'node:fs/promises';
 import os from 'node:os';

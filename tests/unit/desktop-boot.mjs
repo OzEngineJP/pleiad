@@ -165,7 +165,7 @@ async function start({ env = {}, packaged = false, choice = 'link', connectError
 }
 
 export default async function (t) {
-  // サーバーへ渡す env はログインシェルの環境を読み込んだ後に作る（desktop/shell-env.cjs。ADR 0213）
+  // サーバーへ渡す env はログインシェルの環境を読み込んだ後に作る（desktop/shell-env.cjs）
   {
     const shellEnv = async ({ env }) => { await tick(); env.PATH = '/opt/homebrew/bin:/usr/bin'; env.FROM_SHELL = '1'; return true; };
     const { calls } = await start({ env: { PATH: '/usr/bin' }, shellEnv });
@@ -299,7 +299,7 @@ export default async function (t) {
     t.ok('「まだ起動中」で待つのをやめた（cancelled）: 失敗のダイアログを出さずに終わり、パイプのサーバーは止めない',
       calls.dialogs.length === 0 && calls.quits === 1 && calls.relaunches.length === 0 && calls.left === 'boot-failed' && calls.killed === false);
   }
-  // 最初の loadURL の間に renderer が落ちると、復帰の読み直し（desktop/renderer-recovery.cjs）が最初の読み込みを中断する（ERR_ABORTED・-3。ADR 0324）。
+  // 最初の loadURL の間に renderer が落ちると、復帰の読み直し（desktop/renderer-recovery.cjs）が最初の読み込みを中断する（ERR_ABORTED・-3）。
   // その中断だけは起動の失敗にしない。ほかの失敗（つながらない等）と、復帰が読み直していない中断は今までどおり起動の失敗
   {
     const aborted = () => Object.assign(new Error("ERR_ABORTED (-3) loading 'http://127.0.0.1/'"), { code: 'ERR_ABORTED', errno: -3 });
@@ -467,7 +467,7 @@ export default async function (t) {
     t.ok('update uses normal shutdown', calls.messages.some(m => m.type === 'shutdown') && calls.closeAlls === undefined, String(calls.closeAlls));
   }
   {
-    // 更新で離れるときは、隠したエージェントの Chrome の窓を閉じない（新しい main が印から引き継ぐ。ADR 0167）
+    // 更新で離れるときは、隠したエージェントの Chrome の窓を閉じない（新しい main が印から引き継ぐ）
     const { app, calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, hangInstall: true });
     link.exitOnShutdown = true;
     void calls.updates.install().catch(() => {});

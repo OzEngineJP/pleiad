@@ -1,4 +1,4 @@
-// ホストに任せたタスクの写し（agent-tasks の host の行。docs/agent-delegation.md「リモートのホストへ任せる」、ADR 0146）の台帳の規則。
+// ホストに任せたタスクの写し（agent-tasks の host の行。docs/agent-delegation.md「リモートのホストへ任せる」）の台帳の規則。
 //   - adopt: ホストの便りの taskId は形を確かめ、手元のタスクと同じ ID・__proto__ は受けない。最初から終わっている行は完了通知を送らない（戻りで知らせ済み）
 //   - mirror: ホストの状態をそのまま写し、終わったら完了通知の対象にする。止める予定（cancelPending）の間は、ホストの running で止めた状態を戻さない
 //   - 止める: 応答しないホストは短い待ちで切り上げて「止める予定」に残し、会話の中断は並列に止める（ホストごとに直列で待たない）
@@ -247,7 +247,7 @@ export default async function (t) {
         const endCw = closed.find(([id]) => id === ccw.id), endTool = closed.find(([id]) => id === ctool.id);
         t.ok('取り込み: 子が待つのをやめた（abort）は、Chrome の操作待ちだけ残し、ふつうの承認は誰が答えたか分からない決着にする', endCw?.[1].by === 'abort' && endTool?.[1].by === null, JSON.stringify([endCw, endTool]));
         t.ok('取り込み: 承認待ちの行を AI に見せるとき、ホストの画面で答える旨（hostOnlyApproval）が付く', Boolean(rd.presentList({ tasks: [m2.get(ID(5))] }).tasks[0].hostOnlyApproval));
-        // ホストを消す（任せられるかはホストの許可だけが決める。ADR 0239）
+        // ホストを消す（任せられるかはホストの許可だけが決める）
         await add2(6);
         nowHosts = [host({ allowed: true, state: 'offline' })];
         handlers.hosts.forEach(f => f([{ hostId: 'h2', allowed: true, state: 'offline' }]));

@@ -52,7 +52,7 @@ const NL = String.fromCharCode(10);
 export function createCodexBackend({ rpc = defaultRpc, account = null, env = null, modelRpc = null } = {}) {
 const nativeRpc = rpc;
 const heldAppServer = () => heldForAccount(account);
-// 待っているログインをやめる口（auth.cancel。ADR 0243）
+// 待っているログインをやめる口（auth.cancel）
 const loginCancels = new Set();
 class CodexRpc extends BaseCodexRpc {
   constructor(config = {}, options = {}) { super({ ...(account ? { cli_auth_credentials_store: 'file' } : {}), ...config }, { ...(env ? { env } : {}), ...options }); }
@@ -376,7 +376,7 @@ function toolInput(item) {
 }
 
 /**
- * 同梱の computer use が切れたかを確かめる（ADR 0074）。上書きのキーは Codex の版で変わりうるので、残っていればログに 1 行出す。
+ * 同梱の computer use が切れたかを確かめる。上書きのキーは Codex の版で変わりうるので、残っていればログに 1 行出す。
  * ターンは待たせない（失敗も黙って捨てる）
  */
 function checkBundledComputerUse(rpc, threadId) {
@@ -676,7 +676,7 @@ const loadedProvider = new Map();
 // 同じく、ロード済みのスレッドに渡した developerInstructions。Pleiad の指示（core/ply-instructions.mjs）は
 // 設定・承認モードでターンごとに変わるので、前と違えば接続先と同じく外してから読み直す（始まっている会話にも次のターンから効かせる）
 const loadedInstructions = new Map();
-// 同じく、ロード済みのスレッドに渡した hooks の config の指紋（'' は渡していない）。Hooks を Pleiad がそろえる会話（ADR 0049）は
+// 同じく、ロード済みのスレッドに渡した hooks の config の指紋（'' は渡していない）。Hooks を Pleiad がそろえる会話は
 // thread の config で hooks と hooks.state を渡すが、ロード済みのスレッドへの resume は config を無視する（実機で確認。2026-09-28）。
 // 指紋が変わったら外してから読み直し、外せなければターンを始めない（二重実行か未実行になるため）
 const loadedHooks = new Map();
@@ -763,7 +763,7 @@ function probeHookHashes(table, cwd, { spawn = config => new CodexRpc(config), n
 }
 /**
  * Hooks を Pleiad がそろえるターンの config の hooks。ターンごとに hooks/list（その会話の app-server・その cwd）を取り直し、
- * ユーザー・プロジェクトの定義の key を enabled:false にする。自分の定義には trusted_hash を付ける（ADR 0049。Pleiad の画面で確かめた登録だけ）
+ * ユーザー・プロジェクトの定義の key を enabled:false にする。自分の定義には trusted_hash を付ける（Pleiad の画面で確かめた登録だけ）
  */
 async function codexHooksConfig(runtime, rpc, cwd, { probe = probeHookHashes } = {}) {
   const list = (await rpc.request('hooks/list', { cwds: [cwd] }, 15_000))?.data;
@@ -792,7 +792,7 @@ function codexHookRun(method, params, hooksRuntime = null) {
   const one = mine.length === 1 ? mine[0].hook : null;
   return { type: 'hookRun', phase: method === 'hook/started' ? 'started' : 'response', hookId: String(run.id ?? ''), name: one?.name ?? event, event, source,
     ...(pleiad ? { pleiad: true, ...(one ? { id: one.id } : {}) } : {}),
-    // 行ごとに止める会話（ADR 0338。stopRows）は、動き続けるユーザー・プロジェクトの定義もあるので、出どころだけでは漏れと言えない
+    // 行ごとに止める会話（stopRows）は、動き続けるユーザー・プロジェクトの定義もあるので、出どころだけでは漏れと言えない
     ...(hooksRuntime && !hooksRuntime.stopRows && ['user', 'project'].includes(source) ? { leak: true } : {}),
     ...(method === 'hook/completed' ? { outcome: HOOK_OUTCOME[run.status] ?? 'error', ...(Number.isInteger(run.durationMs) ? { ms: run.durationMs } : {}) } : {}) };
 }
@@ -996,7 +996,7 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
       }
       if (item?.type === "userMessage") {
         flushTools();
-        // Codex Desktop が人の本文の先頭に付ける画面の状態（<in-app-browser-context>）は外す（ADR 0053）
+        // Codex Desktop が人の本文の先頭に付ける画面の状態（<in-app-browser-context>）は外す
         const text = stripInjectedContext((item.content ?? [])
           .filter((c) => c?.type === "text" && typeof c.text === "string")
           .map((c) => c.text).join(""));
@@ -1027,7 +1027,7 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
         continue;
       }
 
-      // 入力欄の `!`（Codex の TUI・Desktop の `!` も同じ）。エージェントのツールではなく、人が走らせた行（ADR 0054）
+      // 入力欄の `!`（Codex の TUI・Desktop の `!` も同じ）。エージェントのツールではなく、人が走らせた行
       if (isUserShell(item)) {
         flushTools();
         const command = userShellCommand(item);
@@ -1359,7 +1359,7 @@ const backend = {
     let off, timer;
     try {
       // 圧縮でも PreCompact / PostCompact の hooks が動く。通常のターンと同じく、Hooks を Pleiad がそろえる会話は登録と止める key を渡し、
-      // 違う config でロードされている（か分からない）スレッドは外してから読み直す（ADR 0049）
+      // 違う config でロードされている（か分からない）スレッドは外してから読み直す
       const hooks = hooksRuntime ? await codexHooksConfig(hooksRuntime, rpc, cwd) : null;
       const hooksKey = hooks?.key ?? '';
       await unloadForHooks(rpc, sessionId, hooksKey);
@@ -1537,7 +1537,7 @@ const backend = {
   // ---- 実行 ---------------------------------------------------------------
 
   async runTurn({ prompt, sessionId, hostSessionId, cwd, mode, model, effort, emit, onPromptDelivered, askPermission, signal, control, ephemeral = false, autoCompactWindow = null, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, endpoint = null, internal = false, locale, notes = [], botInstructions = null, botFolders = null }, adopt = null) {
-    // 会話のシェルへ渡す秘密情報と変数（ADR 0217）。空なら渡さない
+    // 会話のシェルへ渡す秘密情報と変数。空なら渡さない
     const secretsEnv = secretsRuntime?.env && Object.keys(secretsRuntime.env).length ? secretsRuntime.env : null;
     // adopt は付け直し（{ source, card }。adoptTurn だけが渡す。無停止の更新 段階 3）。保持役の子の app-server が持つ走っているターンを、記録の再生で引き取る
     // 再生の間の emit は replay（実行中のスナップショットとメモリの状態だけを作り、画面へは流さない。server の makeEmit）
@@ -1592,7 +1592,7 @@ const backend = {
     const completedMessages = new Set();
     let turnId = null;
     let settleTurn = null;
-    // 新規スレッドの最初のリクエストの入力トークン数（固定の部分の重さ。委譲の子の自動圧縮の閾値の見積もりに使う。ADR 0166）
+    // 新規スレッドの最初のリクエストの入力トークン数（固定の部分の重さ。委譲の子の自動圧縮の閾値の見積もりに使う）
     let toldBase = Boolean(sessionId || adopt);
     // 実行前の拒否を拾う rollout（thread.path）と、turn/start の直前の長さ（ここから後がこのターンの分）。ephemeral では持たない
     let rolloutPath = null;
@@ -1898,21 +1898,21 @@ const backend = {
           // 内部呼出しの閉じ方（hooks・検索・画像・目標・記憶・コネクター・利用者の MCP・notify。上の internalConfig）
           ...(internalConfig ?? {}),
           ...(agentRuntime ? { 'mcp_servers.ply_agents': { url: agentRuntime.url, http_headers: agentRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: 60 } } : {}),
-          // エージェントのブラウザー操作（core/browser-bridge.mjs。ADR 0148）
+          // エージェントのブラウザー操作（core/browser-bridge.mjs）
           ...(browserRuntime ? { [`mcp_servers.${BROWSER_SERVER}`]: { url: browserRuntime.url, http_headers: browserRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: COMPUTER_CALL_TIMEOUT_SEC } } : {}),
-          // Pleiad の操作の一覧（core/ops/surfaces/control.mjs。ADR 0081）。承認は registry.invoke が会話の承認モードで決めるので、ツールごとには聞かない
+          // Pleiad の操作の一覧（core/ops/surfaces/control.mjs）。承認は registry.invoke が会話の承認モードで決めるので、ツールごとには聞かない
           ...(controlRuntime ? { [`mcp_servers.${CONTROL_SERVER}`]: { url: controlRuntime.url, http_headers: controlRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: 60 } } : {}),
-          // Pleiad のシェルのツール（ADR 0227）。承認は橋が会話の承認モードで決める。run は最長 10 分待つ
+          // Pleiad のシェルのツール。承認は橋が会話の承認モードで決める。run は最長 10 分待つ
           ...(shellRuntime ? { [`mcp_servers.${SHELL_SERVER}`]: { url: shellRuntime.url, http_headers: shellRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: Math.ceil(CALL_TIMEOUT_MS / 1000) } } : {}),
             // The context bridge applies the selected mode to external tool calls.
             ...(contextRuntime ? { 'mcp_servers.ply_context': { url: contextRuntime.url, http_headers: contextRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20 } } : {}),
           // コンピューターの操作（ply_computer）と、同梱の computer use を切る上書き。渡さない会話には何も足さない（利用者の ~/.codex に任せる）
           ...codexComputerConfig(computerRuntime),
           ...(compat ? compat.config : {}),
-          // 会話のシェルへ渡す環境変数。内蔵ブラウザーの接続と、pleiad CLI をこの会話に束縛する接続情報（PLEIAD_CONTROL_URL・PLEIAD_CONTROL_TOKEN。ADR 0083）。
+          // 会話のシェルへ渡す環境変数。内蔵ブラウザーの接続と、pleiad CLI をこの会話に束縛する接続情報（PLEIAD_CONTROL_URL・PLEIAD_CONTROL_TOKEN）。
           // app-server は 1 本を全会話で共有するので、プロセスの env ではなくスレッドごとの config で渡す
           ...((browserEnv || controlRuntime || secretsEnv) ? { 'shell_environment_policy.set': {
-            // 秘密情報と変数（ADR 0217）。set は既定の除外（名前に KEY・SECRET・TOKEN を含むもの）の後に入るので、そういう名前でも届く。
+            // 秘密情報と変数。set は既定の除外（名前に KEY・SECRET・TOKEN を含むもの）の後に入るので、そういう名前でも届く。
             // Pleiad の値（下）が同じ名前に勝つ（使えない名前は登録の時点で断っている）
             ...secretsEnv,
             ...(browserEnv ? {
@@ -1922,7 +1922,7 @@ const backend = {
               AGENT_BROWSER_NAMESPACE: browserEnv.AGENT_BROWSER_NAMESPACE,
               // Chrome の中継の道だけ（core/agent-browser.mjs の chromeRelayBrowser）。agent-browser を自分のタブに縛る
               ...(browserEnv.AGENT_BROWSER_PIN_TAB ? { AGENT_BROWSER_PIN_TAB: browserEnv.AGENT_BROWSER_PIN_TAB } : {}),
-              // 暇なデーモンを落とすまでの時間（ADR 0180）
+              // 暇なデーモンを落とすまでの時間
               ...(browserEnv.AGENT_BROWSER_IDLE_TIMEOUT_MS ? { AGENT_BROWSER_IDLE_TIMEOUT_MS: browserEnv.AGENT_BROWSER_IDLE_TIMEOUT_MS } : {}),
             } : {}),
             ...controlRuntime?.env,
@@ -2146,7 +2146,7 @@ const backend = {
   },
 
   /**
-   * 入力欄の `!`（ADR 0054）。app-server の thread/shellCommand { threadId, command, timeoutMs }（応答は {}。
+   * 入力欄の `!`。app-server の thread/shellCommand { threadId, command, timeoutMs }（応答は {}。
    * codex-cli 0.156.1 の generate-json-schema で確認。サンドボックスの外・全権限で走る）。
    * 結果は commandExecution（source: userShell）の item/started → item/commandExecution/outputDelta → item/completed で流れる。
    * スレッドがこの app-server に読み込まれていなければ読み込み、終わったら外す（次のターンが自分の設定で読み込めるように）。
@@ -2256,7 +2256,7 @@ const backend = {
   },
 
   /**
-   * 次の発言の候補（core/prompt-suggestions.mjs、ADR 0211）。prompt は指示と要約。返すのは生の返り（読むのは server 側）。
+   * 次の発言の候補（core/prompt-suggestions.mjs）。prompt は指示と要約。返すのは生の返り（読むのは server 側）。
    * 内部呼出しと同じ ephemeral の使い捨てのスレッドで 1 回だけ回す
    */
   async suggestNext({ prompt, endpoint = null, signal }) {
@@ -2308,7 +2308,7 @@ const backend = {
   },
 
   /**
-   * 同じ会話の中で、ある発言（ユーザーの発言の item id）の手前まで巻き戻す（conversations.mjs の rewind。ADR 0102）。
+   * 同じ会話の中で、ある発言（ユーザーの発言の item id）の手前まで巻き戻す（conversations.mjs の rewind）。
    * 切れるのはターン単位なので、その発言がターンの先頭にあるときだけ（ターンの途中に差し込んだ送信は、前半も道連れになるので断る）。
    * まず thread/revert（paginated のスレッドだけ。codex-cli 0.156.1。履歴を置き換え、thread id は変わらない）。
    * 断られたら（以前に作った legacy のスレッド）thread/fork { beforeTurnId } で別スレッドに差し替える（thread id が変わるので返す）。

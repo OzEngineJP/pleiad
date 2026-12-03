@@ -1,4 +1,4 @@
-// 安いモデルの返事（心拍 1 回分の JSON）の読み取り（ADR 0126）。純粋な関数。型は最小にして、中身は自由。
+// 安いモデルの返事（心拍 1 回分の JSON）の読み取り。純粋な関数。型は最小にして、中身は自由。
 //
 //   parseBeat(raw, { now }) → { do, thought, refs, loops, handoff }   … 読めなければ投げる（Error('pulse returned no JSON object') など）
 //     do … 'none' | 'think' | 'act' | 'sleep'（知らない値は 'none'）

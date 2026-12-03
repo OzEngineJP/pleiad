@@ -8,7 +8,7 @@
 //                       （デスクトップは safeStorage で包む cipher を渡す。試験・暗号化できない起動は 0600 の平文）
 //   <dir>/hosts.json    { version: 1, hosts: [{ hostId, hostName, label, relayUrl, hostPublicKey, deviceId, port,
 //                         pairedAt, lastConnectedAt, revokedAt, reapproveAt? }] }（秘密は入れない。port は §7.1 のホストごとに覚えるポート。
-//                         前の版が書いた agentUse は読まない。ホストの許可だけで任せられる。ADR 0239）
+//                         前の版が書いた agentUse は読まない。ホストの許可だけで任せられる）
 //   <dir>/static/<hostId>.bin  そのホストの画面の殻の束（core/remote/static-bundle.mjs。docs/remote.md §8.6）
 //
 //   const device = createRemoteDevice({ dir, cipher, app: '0.1.0', name: os.hostname() });
@@ -426,7 +426,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     return run;
   }
 
-  // ---- ホストへの線（docs/remote.md §4.5、ADR 0146）。窓の口と、この PC の AI からホストへ任せる口（端末の main が持ち、ローカルのサーバーとは parentPort の橋で話す）が同じ線を使う
+  // ---- ホストへの線（docs/remote.md §4.5）。窓の口と、この PC の AI からホストへ任せる口（端末の main が持ち、ローカルのサーバーとは parentPort の橋で話す）が同じ線を使う
 
   /** Plus 経由の線に要るもの（無ければ null。Plus を使えない間） */
   const plusAuthFor = hostId => (plusAuth ? plusAuth(hostId) ?? null : null);
@@ -525,7 +525,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     events.emit('agent-state', { hostId: entry.hostId, ...st });
   }
 
-  /** hosts.json のホストに合わせて線を張る・閉じる・張り直す（起動のとき・ホストが増減したとき）。任せられるかはホストの許可が決める（ADR 0239） */
+  /** hosts.json のホストに合わせて線を張る・閉じる・張り直す（起動のとき・ホストが増減したとき）。任せられるかはホストの許可が決める */
   async function agentSync() {
     const hosts = await store.hosts();
     const ids = new Set(hosts.map(h => h.hostId));

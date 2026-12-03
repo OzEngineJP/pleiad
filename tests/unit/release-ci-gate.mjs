@@ -497,7 +497,7 @@ export default async function (t) {
   }
 
   {
-    // 外からのリンクやコメントの「ADR 0301」を壊さないため、承認済みの古い 2 ファイルだけを例外にする
+    // 外からのリンクやコメントの「」を壊さないため、承認済みの古い 2 ファイルだけを例外にする
     const KNOWN_DUPLICATE_ADR_FILES = new Set(['0301-markdown-rows-truth.md', '0301-session-list-without-ai-label.md']);
     const duplicatedAdrNumbers = (names) => {
       const byNumber = new Map();

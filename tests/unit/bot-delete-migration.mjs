@@ -84,7 +84,7 @@ export default async function(t) {
     let error; try { await refused.init(); } catch (e) { error = e; } finally { refused.close(); }
     t.ok('番号更新後に別内容が追記された旧ログは黙って消さず停止', !!error && (await fs.readFile(path.join(changed, 'memory/log.jsonl'), 'utf8')).includes(extra.text));
 
-    // ── 形式 5 → 6: 全 bot 共通の記憶の層（user）を無くす（ADR 0385）。共通の記憶は捨てる（各 bot にも指示にも移さない）
+    // ── 形式 5 → 6: 全 bot 共通の記憶の層（user）を無くす。共通の記憶は捨てる（各 bot にも指示にも移さない）
     const has = file => fs.access(file).then(() => true, () => false);
     const sharedRows = [
       { rev: 1, at: 1, op: 'add', layer: 'user', id: 'm_user', text: 'common', by: { kind: 'human' } },

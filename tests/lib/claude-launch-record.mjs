@@ -1,4 +1,4 @@
-// Claude の起動の記録（段 0。「Claude アカウントで claude.ai のコネクターを使う」計画。ADR 0340）。
+// Claude の起動の記録（段 0。「Claude アカウントで claude.ai のコネクターを使う」計画）。
 // 各起動の経路を、親の env・アカウントの状態・接続先の組み合わせごとに流し、次の 2 つを記録する:
 //   sdk   … SDK の query に渡した options（関数・AbortController などは型名にする。env は値まで残す）
 //   proc  … 実際に起こされた CLI の argv・cwd・env（偽の CLI が書く。tests/lib/launch-record-cli.mjs）。起こされなければ null
@@ -46,7 +46,7 @@ export const PARENTS = {
   undefinedOauth: { CLAUDE_CODE_OAUTH_TOKEN: undefined, CLAUDE_CONFIG_DIR: undefined },
   lowerCase: { claude_code_oauth_token: FAKE.parentOauth, Claude_Config_Dir: FAKE.configDir },
 };
-/** アカウントの状態: none = 指定なし（ログイン中のアカウントを選んだ場合も同じ道）/ registered = 登録したアカウント（専用フォルダ。accountFor で入口を通す。ADR 0353） */
+/** アカウントの状態: none = 指定なし（ログイン中のアカウントを選んだ場合も同じ道）/ registered = 登録したアカウント（専用フォルダ。accountFor で入口を通す） */
 export const ACCOUNTS = ['none', 'registered'];
 export const ENDPOINTS = { none: null, compat: { baseUrl: 'https://compat.example.invalid', auth: 'bearer', key: FAKE.endpointKey, roles: { main: 'fake-model' }, options: {} } };
 

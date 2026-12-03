@@ -1,6 +1,6 @@
-// 入力欄の添付（Chats の入力欄とチャンネル・スレッドの入力欄が共有する。docs/design-system.md「入力欄の編集欄」・「添付の出どころ」、ADR 0060・0116）。
+// 入力欄の添付（Chats の入力欄とチャンネル・スレッドの入力欄が共有する。docs/design-system.md「入力欄の編集欄」・「添付の出どころ」）。
 // 入力欄 1 つ分の持ち物: 添付の実体（パス・名前・出どころ）・送っている途中のもの（仮の ID）・
-// 字の欄の札（web/md-editor.mjs の原子）へ渡す口・貼り付け・ドロップ・送れない理由。添付は札だけで見せる（一覧の面・入口は持たない。ADR 0252）。
+// 字の欄の札（web/md-editor.mjs の原子）へ渡す口・貼り付け・ドロップ・送れない理由。添付は札だけで見せる（一覧の面・入口は持たない）。
 // 違いは引数で受ける: 持ち主（下書きの key）・置き場の分け先・添付の実体の置き場（Chats は state.attached）・ボタンと隠した file input を
 // 自分で作るか（チャンネル）受け取るか（Chats は + の添付の面を持つので client.mjs が配線する）・画像の縮小を作るか。
 import { el, icon, randomId } from '../dom.mjs';
@@ -126,7 +126,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
   };
   const editorOptions = {
     resolve, pending, onAtoms, onAtomAction,
-    // 貼り付けた HTML の画像（data: はその場で、https はホストが取りに行く。ADR 0141）。書けない間は取り込まない
+    // 貼り付けた HTML の画像（data: はその場で、https はホストが取りに行く）。書けない間は取り込まない
     importImages: (images) => (accepts() ? pasteImages.start(images) : []),
     locale,
     onZoom: (info) => host.openImage?.(attachedImageSrc(info), info.name, info.path),
@@ -241,7 +241,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     }
   }
 
-  /** 貼り付けた HTML の画像の取り込み（web/paste-images.mjs。ADR 0141）。送信中の一覧（uploads）に載せ、送れない間・下書きは添付と同じ扱い */
+  /** 貼り付けた HTML の画像の取り込み（web/paste-images.mjs）。送信中の一覧（uploads）に載せ、送れない間・下書きは添付と同じ扱い */
   const pasteImages = createPasteImages({
     operations: host.operations ?? createAttachmentOperations((name, args) => host.cmd(name, args)),
     editor: () => editor,

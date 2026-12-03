@@ -1,5 +1,5 @@
 // 無停止の更新: 保持役に載せた OpenCode の共有のサーバー（身代わり。tests/lib/fake-opencode.mjs）を、サーバーの入れ替えをまたいで引き継ぐ
-// （載せ方は core/backends/opencode-held.mjs、組み立て直しは core/backends/opencode.mjs の adoptTurn、ADR 0221）。
+// （載せ方は core/backends/opencode-held.mjs、組み立て直しは core/backends/opencode.mjs の adoptTurn）。
 //   1. 載せるかの切り替え: AGENT_HOST_OPENCODE_HOLDER=off では OpenCode は保持役の子にならない（今の流れ）
 //   2. 本当に終わる（main の shutdown）ときは、手を離していない OpenCode も止める
 //   3. 通常停止と起動: 承認待ち・ツールの実行中・本文の途中の 3 つのターンを、OpenCode を起こし直さずに復元する。

@@ -1,4 +1,4 @@
-// 端末の静的鍵と中継用トークンを、同期・移行しない Keychain の 1 項目に保管する（ADR 0174）。
+// 端末の静的鍵と中継用トークンを、同期・移行しない Keychain の 1 項目に保管する。
 import Foundation
 import Security
 import PleiadRemote

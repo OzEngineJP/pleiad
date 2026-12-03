@@ -1,4 +1,4 @@
-// 子の会話のモーダル（#workDialog）と主の会話を、本物のブラウザーで比べる試験・計測の共通の部品（ADR 0318。段 6-1）。
+// 子の会話のモーダル（#workDialog）と主の会話を、本物のブラウザーで比べる試験・計測の共通の部品。
 //   tests/perf/child-modal-weight.mjs（重さの計測）と tests/browser/work-dialog-live-stream.mjs・main-thread-nav.mjs が使う。
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・空いている別ポート）だけと話す。実データ・7477 には触れない。
 // ブラウザーは playwright-core の headless shell（会話の共有の窓は使わない。CDP の計測を使うため）。

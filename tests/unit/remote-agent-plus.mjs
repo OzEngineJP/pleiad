@@ -1,4 +1,4 @@
-// Pleiad Plus 経由だけでペアリングした PC へ、端末の AI から任せる（docs/remote.md §4.5「端末の線」、ADR 0146）。
+// Pleiad Plus 経由だけでペアリングした PC へ、端末の AI から任せる（docs/remote.md §4.5「端末の線」）。
 // 偽の Plus（tests/lib/fake-plus.mjs）と認可付き公式中継（relay/server.mjs + tests/lib/plus-relay-authz.mjs）、
 // ホスト（core/remote/connector.mjs + core/plus/hosts.mjs。/agent の口は core/remote/agent-port.mjs）をこのプロセスで立て、
 // 端末は createRemoteDevice で Plus の受け入れ（admit）だけをする（hosts.json は via: 'plus' の記録だけ）。

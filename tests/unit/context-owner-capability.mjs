@@ -1,5 +1,5 @@
 // Pleiad のコンテキスト（ply_context）を受け取れるかは、バックエンドの能力と担当の組み合わせで決まる。
-// 会話の右パネルで担当を選ぶ面は ADR 0348 で無くした（場所ごとの設定は設定 › プラグインの範囲で変える）ので、ここでは実行時の判定だけを確かめる。
+// 会話の右パネルで担当を選ぶ面は で無くした（場所ごとの設定は設定 › プラグインの範囲で変える）ので、ここでは実行時の判定だけを確かめる。
 import { createGrokBackend } from '../../core/backends/grok.mjs';
 import { acceptsPlyContext } from '../../core/context-runtime.mjs';
 

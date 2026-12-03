@@ -1,8 +1,8 @@
 // ==================== 会話の右パネル「この会話のコンテキスト」（docs/design-system.md「コンテキスト」） ====================
 // 会話の頭の札（指示 2 · Skills 14 · MCP … · Pleiad の指示 3）を押すと、ファイルプレビューと同じ右パネルに開く（web/file-preview.mjs の openPanel）。
-// 一番上は作業場所の面（ADR 0348）: 「<場所>」と「全体の設定どおり／このフォルダーで n 件変更／<親> の設定から n 件変更／<親> の設定どおり」、
+// 一番上は作業場所の面: 「<場所>」と「全体の設定どおり／このフォルダーで n 件変更／<親> の設定から n 件変更／<親> の設定どおり」、
 //   「この場所の設定を開く」（設定 › プラグインを、範囲をこのフォルダーにして開く）。一言は保存したフォルダーの一覧（contextScopes）から決める。
-// そのすぐ下が指示の量の面（ADR 0056）: 毎ターン最初に読み込まれる指示の合計と、ユーザー／この場所と親フォルダー／Pleiad が足す分の積み上げ、
+// そのすぐ下が指示の量の面: 毎ターン最初に読み込まれる指示の合計と、ユーザー／この場所と親フォルダー／Pleiad が足す分の積み上げ、
 //   自分で書いた分にだけ引く目安の線。エージェント任せの指示は、そのエージェントの規則で Pleiad が探した結果を数えて「推定」と添える。
 //   同じ面の中に「気になる所」（違うファイルのほぼ同じ段落と、もう無いパス。contextFindings）を件数付きで畳む（0 件も完了を残す）。
 //   面の最後が「見直しを頼む」: 同じ作業場所に未送信の新しい会話を作り、入力欄に依頼文の下書きを入れて開く（送らない。askReview）
@@ -12,7 +12,7 @@
 //   - エージェント任せの MCP は、そのエージェントの設定に登録されているものを読み取りのみで並べる（agentMcp）
 //   - antigravity で Pleiad 担当を扱わなかった会話は、その理由
 //   - Pleiad の指示（core/ply-instructions.mjs。担当によらない）: 項目ごとに入れたか・入れなかった理由と、渡した文
-//   - Hooks（ADR 0045）: この場所で見つかった定義は「登録あり · 読み込み未確認」まで（有効・実行済みにしない）。
+//   - Hooks: この場所で見つかった定義は「登録あり · 読み込み未確認」まで（有効・実行済みにしない）。
 //     発火の記録は受け取った事実だけ（Claude の hook_started / hook_response）。受け取れない接続は「観測できません」
 import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
@@ -76,7 +76,7 @@ const samePath = (a, b) => pathKeyOf(a) === pathKeyOf(b);
 const inside = (child, parent) => pathKeyOf(child).startsWith(`${pathKeyOf(parent)}/`);
 
 /**
- * 作業場所の面の一言（ADR 0348）。places は contextScopes の places（保存したフォルダー: { path, changes: { total }, parent: { path } | null }）。
+ * 作業場所の面の一言。places は contextScopes の places（保存したフォルダー: { path, changes: { total }, parent: { path } | null }）。
  * この場所を保存していれば、その変えた数と上のフォルダー。保存していなければ、保存した一番近い上のフォルダーに従う
  */
 export function placeLine(cwd, places) {
@@ -118,7 +118,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   let place = { cwd: null, view: null, scopes: null, loading: false }, placeBusy = false, toastTimer = null, toastOn = false, toastFresh = false, toastPruned = null;
   // Hooks（sessionHooks の戻り）。会話・場所・実行中かが変わったら取り直す
   let hooks = { key: null, data: null };
-  // 同じ名前の Skill の定義の選択肢を［変更］で開いている名前（ADR 0290）
+  // 同じ名前の Skill の定義の選択肢を［変更］で開いている名前
   const choiceOpen = new Set();
 
   const title = t('sessionContext.title');
@@ -240,7 +240,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     body.append(el('div', 'nm', name));
     if (sub) body.append(el('div', 'p', sub));
     row.append(m, body);
-    // 指示の行の右端の量（ADR 0056）
+    // 指示の行の右端の量
     if (Number.isFinite(tokens)) row.append(el('span', 'scx-tok', about(tokens)));
     return { row, body };
   }
@@ -255,7 +255,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
   }
 
-  // ---------------------------------------------------------------- 指示の量の面（ADR 0056「① 量を見せる」）
+  // ---------------------------------------------------------------- 指示の量の面（「① 量を見せる」）
   // 数えるのは毎ターン最初に読み込まれる指示だけ（条件付きの rules・Skills の本文・MCP のツール定義・履歴は数えない）。
   // 自分で書いた分は、Pleiad が渡した会話では記録の行（tokens）、エージェント任せの会話では nativeInstructions の見積もり。
   // Pleiad が足す分は、直前のターンで実際に渡した文（plyParts。core/instruction-amount.mjs）。この面はファイルを変えない
@@ -302,7 +302,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     return k;
   }
 
-  // ---------------------------------------------------------------- 見直しを頼む（ADR 0056「③ 見直しを頼む」）
+  // ---------------------------------------------------------------- 見直しを頼む（「③ 見直しを頼む」）
   // 目安を超えたか気になる所があれば主要操作、どちらも無ければ控えめ。押すと同じ作業場所に未送信の新しい会話を作り、
   // 入力欄に依頼文の下書き（web/context-review.mjs）を入れて開く。自動では送らない
   function reviewModel({ rows, amount, found, cwd }) {
@@ -324,7 +324,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     };
   }
 
-  // ---------------------------------------------------------------- 気になる所（ADR 0056「② 気になる所を知らせる」）
+  // ---------------------------------------------------------------- 気になる所（「② 気になる所を知らせる」）
   // 数えている指示ファイルのうち、違うファイルのほぼ同じ段落（重複）と、この場所の指示に書かれたもう無いパスだけ。
   // 文の意味は読まない（core/context-findings.mjs）。パネルを開いたときにサーバーが計算し、保存しない
   function findingsOf(data) {
@@ -479,7 +479,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   /** 定義の置き場所の呼び方。出どころ（ユーザー・この場所）がほかの定義と違えばその呼び方、同じ出どころの定義があれば Skills のフォルダー */
   const skillPlace = (x, group) => group.some(g => g !== x && groupOf(g) === groupOf(x)) ? shortPath(dir(dir(x.path))) : t(`sessionContext.findings.scope.${groupOf(x)}`);
   /**
-   * 同じ名前の Skill の定義が複数あったとき: どれを使ったかの 1 行と［変更］、開くと定義の選択肢（ADR 0290）。
+   * 同じ名前の Skill の定義が複数あったとき: どれを使ったかの 1 行と［変更］、開くと定義の選択肢。
    * 1 行は記録どおり（このターンに使った方）。選び直したものは次のターンから使うので、違えばその旨を添える
    */
   function skillChoice(used, group) {
@@ -532,7 +532,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   }
   function mcp(data) {
     const ply = managed(data, 'mcp');
-    // off にしたのにエージェント自身の側を止められなかった行（nativeLock。作業場所の定義・リンクを作れない PC。ADR 0336）も出す。
+    // off にしたのにエージェント自身の側を止められなかった行（nativeLock。作業場所の定義・リンクを作れない PC）も出す。
     // エージェントが自分でつなぐので「使う」側に置き、一覧と同じ鍵のアイコンと吹き出しで理由を出す
     const rows = data.report.entries.filter(e => e.kind === 'mcp' && (['connected', 'standby', 'starting', 'pending', 'needs-auth', 'failed', 'removed'].includes(e.status)
       || (e.status === 'excluded' && e.nativeLock)));
@@ -595,7 +595,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     return k;
   }
   /**
-   * 会話の Claude のアカウント（登録したもの）の claude.ai のコネクター（ADR 0340 段 3。サーバーの sessionConnectorsInfo）。
+   * 会話の Claude のアカウント（登録したもの）の claude.ai のコネクター（サーバーの sessionConnectorsInfo）。
    * オンで使えるなら名前と状態、オフなら外部 MCP へ、止まっていれば理由と直す先。ログイン中のアカウント・互換の接続先では何も出さない
    */
   // i18n-dynamic: mcp.accounts.status.
@@ -675,7 +675,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const list = cached.agents[s.backend] ?? [];
     if (!list.length) { k.append(el('p', 'cx-sub', t('sessionContext.nativeMcp.none', { agent: label }))); return; }
     k.append(el('p', 'cx-sub', t('sessionContext.nativeMcp.list', { agent: label, count: list.length })));
-    // off にしたのに止められなかった名前（記録の unstopped。ADR 0336）は、右端に設定の一覧と同じ鍵つきのアイコン
+    // off にしたのに止められなかった名前（記録の unstopped）は、右端に設定の一覧と同じ鍵つきのアイコン
     const locks = new Map((data.report.unstopped ?? []).map(u => [u.name, u.nativeLock]));
     const rowOf = x => {
       const r = el('div', 'scx-item'); const body = el('div', 't');

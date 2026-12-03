@@ -1,6 +1,6 @@
 // ファイルのページの「最近のファイル」（core/pages-routes.mjs の recentFiles。web/pages/README.md）に出す、
 // 会話が読んだ・編集した・添付したファイル。会話の記録（ツールの呼び出しと添付の行）から拾うだけで、
-// 読めるかどうかは pages-routes がファイルの検査（ADR 0050）で決める。ここに出ても読める権利にはならない。
+// 読めるかどうかは pages-routes がファイルの検査で決める。ここに出ても読める権利にはならない。
 
 // Claude Code のツールの名前。ほかのバックエンドは toolHints の shape（read・write・edit）で見分ける（web/render.mjs と同じ）
 import { vizMark } from './isolated-origins.mjs';

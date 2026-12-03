@@ -1,4 +1,4 @@
-// 記憶に書く内容と出どころの検査（ADR 0110）。AI が書く記憶は、人が承認する段を持たない代わりに、ここでコードが断る。
+// 記憶に書く内容と出どころの検査。AI が書く記憶は、人が承認する段を持たない代わりに、ここでコードが断る。
 //   本文: 300 字まで・1 行・URL・コマンドらしい文・「前の指示を無視」型・包みの開閉タグ・忘れた記憶と同じ内容（墓石）は断る（MEMORY_REJECTED）
 //   出どころ: 人の発言を 1 つ以上含むこと。チャンネルの人の投稿（taint の無いもの）か、Chats の user の行（完了通知・代理の送信・包みの行でないもの）。
 //     AI の出力（bot・agent の投稿、assistant の発言）は、それを採用した人の発言を一緒に挙げたときだけ根拠にできる。
@@ -95,7 +95,7 @@ async function verifyOne(src, resolvers) {
     const stored = { kind: 'message', sessionId: src.sessionId, messageId: src.messageId, quote, at: Number.isFinite(at) ? at : 0 };
     if (msg.role === 'user') stored.author = { kind: 'human' };
     // 委譲の子・bot・ルーティンの会話の最初の user の行は、親の AI・仕組みが書いた依頼で、人の発言ではない。
-    // 完了通知・別の会話の AI が送った発言（sessions.send の sentBy。ADR 0104・0114）も人の発言ではない
+    // 完了通知・別の会話の AI が送った発言（sessions.send の sentBy）も人の発言ではない
     if (msg.role === 'user' && msg.origin && msg.firstUser) return { problem: 'notHuman' };
     if (msg.role === 'user' && !msg.kind && !msg.internalTaskNotice && !msg.sentBy && !msg.proxyBy && !msg.proxy) return { kind: 'human', source: stored };
     if (msg.role === 'assistant' && !msg.kind) return { kind: 'ai', source: stored };
@@ -120,13 +120,13 @@ export async function checkSources(sources, resolvers, { required = true } = {})
   return { sources: verified.map((r) => r.source), grounded, problems, humanQuotes: verified.filter((r) => r.kind === 'human').map((r) => r.source.quote) };
 }
 
-// 人の発言の中の、強く覚えてほしい合図（「覚えて」「絶対」「やめて」など）。AI が重み 3 を付けるときの根拠（ADR 0118）
+// 人の発言の中の、強く覚えてほしい合図（「覚えて」「絶対」「やめて」など）。AI が重み 3 を付けるときの根拠
 const STRONG_CUE_RX = /覚えて|忘れないで|忘れずに|絶対|必ず|二度と|やめて|ないで(?:ほしい|ください)|禁止|大事|重要|\b(?:remember|don'?t forget|never|always|must|stop doing|important)\b/i;
 /** 重み 3 を AI が付けてよい種類（やめたこと・約束・決めたこと）。ほかは人の強い合図が要る */
 const STRONG_KINDS = new Set(['stop', 'promise', 'decision']);
 
 /**
- * AI が付けた重みの上限（ADR 0118）。人が書く記憶は 1〜3 をそのまま。AI は 2 まで、重み 3 は
+ * AI が付けた重みの上限。人が書く記憶は 1〜3 をそのまま。AI は 2 まで、重み 3 は
  * 種類がやめたこと・約束・決めたこと、または根拠の人の発言に強い合図があるときだけ（全部を 3 にして人の記憶を押し出さないため）
  */
 export function capWeight(weight, { human = false, kind = null, humanQuotes = [] } = {}) {

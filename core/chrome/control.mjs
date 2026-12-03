@@ -1,17 +1,17 @@
-// エージェントのブラウザー（PC の Chrome）の止める・PC で操作する・この端末で操作する・任せる（docs/inapp-browser.md「Chrome の中継（開発中）」、ADR 0148・0154・0296）。
+// エージェントのブラウザー（PC の Chrome）の止める・PC で操作する・この端末で操作する・任せる（docs/inapp-browser.md「Chrome の中継（開発中）」）。
 //
 // 窓（会話）ごとの状態:
 //   running  エージェントのターンの間（第 4 段の focus emulation の付け外しと同じ合図）
 //   idle     ターンの外（待機中）
 //   stopped  「止める」: 接続を閉じ、次の人の送信まで再接続を断る（ターンの開始で鍵を作り直す。中継の stop / resume）
-//   paused   「PC で操作する」: 見ているタブの窓を画面の中に出し、そのタブを人の操作にしている間（ADR 0296 の 1 の 6）。
+//   paused   「PC で操作する」: 見ているタブの窓を画面の中に出し、そのタブを人の操作にしている間。
 //            会話の一時停止はしない（エージェントはほかのタブで続けられる。人の操作のタブの断りは core/chrome/tab-holder.mjs の門）。
 //            人が本物の窓で入力したことは CDP から見えないので、窓を出している間は時間で戻さない。映像は止める（2 段階認証のコードなどを映さない）。
 //            「任せる」で窓を画面の外の見えない窓に戻し、人の操作のタブを全部 AI に戻す
 // 「この端末で操作する」（takeOver(sessionId, { by: 'device', width, height, scale })）は、見ているタブをその端末の人の操作にする（持ち手の口の touch。窓は出さない）。
 // 状態は中継の会話の記録（turn・stopped）と「PC で操作する」の記録（pcTabs）が持ち、ここは操作（OS の層の reveal・raise・conceal の順序）と、状態の変わった便りを受け持つ。
-// 自動の一時停止は作らない（ADR 0154）。
-// 前の版（引き継ぎ＝会話の一時停止の形）から更新で持ち越した一時停止（中継の paused。ADR 0167 の carry）も paused として見せ、「任せる」で窓を隠してから解く。
+// 自動の一時停止は作らない。
+// 前の版（引き継ぎ＝会話の一時停止の形）から更新で持ち越した一時停止（中継の paused。の carry）も paused として見せ、「任せる」で窓を隠してから解く。
 // 新しく一時停止に入る道は無い（Chrome が閉じたときは中継が解く。「PC で操作する」も Chrome が閉じたら解く）。
 //
 // 撮影を断る（右パネルの映像。core/chrome/screencast.mjs の suspend / resume）: paused に入った時に suspend し、paused が解けた時に resume する。
@@ -95,7 +95,7 @@ export function createChromeControl({ relay, os, now = Date.now, capture = null,
     for (const fn of [...listeners]) { try { fn(state); } catch (error) { log(`chrome-control: listener failed: ${error?.message ?? error}`); } }
   }
   const offChange = relay.onChange(publish);
-  /** カードのボタン（PC で操作する・この端末で操作する）の対象: AI のタブ。AI がまだどのタブも操作していないときだけ、窓の最初のタブ（ボタンが何も起こさず終わらないように。ADR 0321） */
+  /** カードのボタン（PC で操作する・この端末で操作する）の対象: AI のタブ。AI がまだどのタブも操作していないときだけ、窓の最初のタブ（ボタンが何も起こさず終わらないように） */
   function handoverTab(sessionId) { return relay.view?.current?.(sessionId) ?? relay.view?.shown?.(sessionId) ?? null; }
 
   /** 更新で持ち越した「PC で操作する」の窓（見せている窓の印だけが carry に載る）のタブが分かったら、そのタブを人の操作に戻す */
@@ -144,7 +144,7 @@ export function createChromeControl({ relay, os, now = Date.now, capture = null,
   }
 
   /**
-   * 「PC で操作する」（ADR 0296 の 1 の 6）: 見ているタブの窓を画面の中に出し、そのタブを人の操作にする（pinned）。
+   * 「PC で操作する」: 見ているタブの窓を画面の中に出し、そのタブを人の操作にする（pinned）。
    * 会話の一時停止はしない（エージェントはほかのタブで続けられる）。人が本物の窓で入力したことは CDP から見えないので、窓を出している間は時間で戻さない。
    * 戻すのは「任せる」（doResume）。映像は「PC で操作中」の幕（撮影を断つ）
    */
@@ -193,9 +193,9 @@ export function createChromeControl({ relay, os, now = Date.now, capture = null,
   }
 
   /**
-   * 「引き継ぐ」（右の欄の行のボタン。ADR 0321）: AI のタブを、窓を出さずにその画面の人の操作にする（持ち手の touch）。
+   * 「引き継ぐ」（右の欄の行のボタン）: AI のタブを、窓を出さずにその画面の人の操作にする（持ち手の touch）。
    * 映像は AI のタブの間は見るだけで、これを押すと触れる。スマホは映像の箱の大きさ（width・height・scale）を添える（無ければ大きさは変えない）
-   * tabId は画面が映している AI のタブ。今の AI のタブと違えば（押す間に AI が別のタブへ移った・古い画面）、何も替えずに今の状態を返す（画面は描き直す。ADR 0321）
+   * tabId は画面が映している AI のタブ。今の AI のタブと違えば（押す間に AI が別のタブへ移った・古い画面）、何も替えずに今の状態を返す（画面は描き直す）
    */
   async function takeOverTab(sessionId, { width, height, scale, tabId } = {}) {
     const targetId = relay.view?.current?.(sessionId) ?? null;

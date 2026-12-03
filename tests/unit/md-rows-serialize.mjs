@@ -1,4 +1,4 @@
-// 入力欄の編集行から送る Markdown（web/md-doc.mjs の docToMarkdown・web/md-rows.mjs、ADR 0301）: でたらめな行の並びで、
+// 入力欄の編集行から送る Markdown（web/md-doc.mjs の docToMarkdown・web/md-rows.mjs）: でたらめな行の並びで、
 // 送った形を CommonMark（履歴と同じ web/md-structure.mjs）で読んでも行ごとの構造が同じで、読み直すと同じ行に戻ることを確かめる
 import { markdownToDoc, docToMarkdown, normalizeRows, rowTree, serializeRuns, runsLength } from "../../web/md-doc.mjs";
 import { parseStructure } from "../../web/md-structure.mjs";

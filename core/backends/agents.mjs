@@ -15,9 +15,9 @@ import path from 'node:path';
  *             文字列か、サーバーの OS（process.platform）を受けて文字列か null を返す関数（OS ごとに公式のコマンドが違うため。null は「コマンドを出さない」）、
  *             installUrl は「インストール」の案内、searchDirs は PATH のほかに見る置き場（起動済みの Pleiad が PATH の変更を拾えないため）。
  *             null は CLI を使わない（fake）
- * idleCompaction  会話を離れた後の自動の圧縮（ADR 0068）の既定 { enabled, delayMinutes }。null は Pleiad が圧縮しない
+ * idleCompaction  会話を離れた後の自動の圧縮の既定 { enabled, delayMinutes }。null は Pleiad が圧縮しない
  *             （エージェントが自分で決める）。文字列なら、その id の設定の行を借りる（fake は claude の行で試験する）
- * rebuildIdleMinutes  記録からの組み立て直し（ADR 0287。設定「会話の区切りで、記録から組み立て直す」）が区切りとみなす放置の分。
+ * rebuildIdleMinutes  記録からの組み立て直し（設定「会話の区切りで、記録から組み立て直す」）が区切りとみなす放置の分。
  *             プロンプトのキャッシュの持ち時間の目安（Claude は 60）。null はそのエージェントでは組み立て直さない。
  *             文字列なら、その id の値を借りる（fake は claude の値で試験する）
  * hooksAs     Pleiad がそろえる Hooks を、このエージェントへ、どのエージェントの形を真似て渡すか（core/hooks-config.mjs の UNIFY_TARGETS）。
@@ -28,9 +28,9 @@ import path from 'node:path';
  * contextSources  エージェントが自分で読む指示・Skills・MCP の読み込み元（core/context-settings.mjs の SOURCES）。
  *             エージェント任せの会話の「指示の量」の見積もりと、エージェントの設定に登録された MCP の一覧に使う。null は読み方を知らない
  * contextAt   エージェントが自分で読む指示・Skills・MCP の設定を読み込む時点。'turn' は始まっている会話にも次のターンから届く、
- *             'conversation' は会話を始めるときだけ読む（始まっている会話には届かない）。画面の保存の知らせ（ADR 0337 §7）が引く
+ *             'conversation' は会話を始めるときだけ読む（始まっている会話には届かない）。画面の保存の知らせが引く
  * logoutConfirm     CLI のログインの［ログアウト］を押したとき、画面が外す前にカードの中で確かめる文の鍵（web の ui の辞書）。null なら確かめずに外す
- * shellDefault  エージェントのシェルのツールの既定（設定 shellTool。ADR 0227 §3）。'native' はエージェントのもの、'ply' は Pleiad の ply_shell だけ
+ * shellDefault  エージェントのシェルのツールの既定（設定 shellTool）。'native' はエージェントのもの、'ply' は Pleiad の ply_shell だけ
  *             （能力の印 nativeShellOff が無いエージェントは 'native' のまま）
  * shellTools  シェルのコマンドを走らせるネイティブのツールの名前（tool.start の name。大文字と小文字を区別する）。長いコマンドの知らせ・
  *             声の待ちの案内が、この一覧で見分ける（core/shell-tools.mjs）。バックエンドの toolHints の shape: 'shell' と同じ名前を書く

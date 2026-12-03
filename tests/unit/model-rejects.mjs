@@ -1,4 +1,4 @@
-// CLI/API にモデルを断られた枠の記録（core/model-rejects.mjs）と、エージェントごとの断りの検出（ADR 0311）
+// CLI/API にモデルを断られた枠の記録（core/model-rejects.mjs）と、エージェントごとの断りの検出
 import { createModelRejects, HOLD_MS } from '../../core/model-rejects.mjs';
 import { codexModelError } from '../../core/backends/codex-limit.mjs';
 import { isClaudeModelError, normalizeSdkMessage } from '../../core/backends/claude-normalize.mjs';

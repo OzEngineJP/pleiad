@@ -1,14 +1,14 @@
-// bot のページと作成（W4。ADR 0109・docs/channels.md「bot のページ」・承認済みのモック 05）。
+// bot のページと作成（W4。・docs/channels.md「bot のページ」・承認済みのモック 05）。
 // #channelsBody の中に section#botView.bot-page を作る。見せるのは show({ kind: 'bot', id }) のとき。
-// id が 'new' なら作る 3 段（名前 → 色 → 人格。エージェント・モデル・承認モードは既定。作ったら DM を開く。ADR 0362）。
+// id が 'new' なら作る 3 段（名前 → 色 → 人格。エージェント・モデル・承認モードは既定。作ったら DM を開く）。
 //
 // 設定は Chats の入力欄と同じ程度に簡単にする:
-//   名前・色（顔を押すと 8 色の面）・人格（自由文）… 離れたときに bots.update。前の版の絵文字・画像は保存に残すが読まない（ADR 0362）
+//   名前・色（顔を押すと 8 色の面）・人格（自由文）… 離れたときに bots.update。前の版の絵文字・画像は保存に残すが読まない
 //   エージェント・モデル・接続先・思考の強さ … 委譲の設定と共通の候補の選択。bots.setRouting
-//   承認モード … 入力欄と同じ選択（renderMode）。bots.setMode（人だけ。ADR 0082）
+//   承認モード … 入力欄と同じ選択（renderMode）。bots.setMode（人だけ）
 //   接続先 … モデルの面の「接続先」の行（入力欄と同じ 1 つの一覧: CLI のログイン → 登録したアカウント → 互換の接続先。週の使用量は公式の枠の行だけ）。
-//     bots.setAccount（人だけ。ADR 0224・0359）。そのエージェントが接続先を選べ（capabilities.accounts・compatEndpoints。
-//     Claude はトークン・Codex などは資格情報。ADR 0222）、登録があるか bot が選んでいるときだけ出す。「既定」の札は新しい会話の既定の印なので出さない
+//     bots.setAccount（人だけ）。そのエージェントが接続先を選べ（capabilities.accounts・compatEndpoints。
+//     Claude はトークン・Codex などは資格情報）、登録があるか bot が選んでいるときだけ出す。「既定」の札は新しい会話の既定の印なので出さない
 //   触れてよいフォルダー … 行（パス・読み書き/読み取り）と［フォルダーを足す］。bots.update の folders（置き換え）
 //     実際に書き込みの範囲を限れないモード（範囲 full: Claude の Bypass・Codex の Bypass・Antigravity）だけ「すべてのフォルダー」で非活性（計画 §7.2-2）
 //   他の会話に送る … スイッチ（既定 ON）。bots.update の sendToOthers
@@ -46,7 +46,7 @@ function glyph(paths, cls = 'i') {
 const caret = () => { const g = glyph(CARET); g.classList.add('caret'); return g; };
 const message = (e) => (e && typeof e === 'object' && 'message' in e ? e.message : String(e));
 const show = (node, on) => { node.hidden = !on; };
-// 8 色の名前（作る順: 青 → 橙 → 緑 → 桃 → 紫 → 黄 → 青緑 → 赤。ADR 0362）
+// 8 色の名前（作る順: 青 → 橙 → 緑 → 桃 → 紫 → 黄 → 青緑 → 赤）
 // i18n-dynamic: channels:bot.color.
 const COLOR_NAMES = ['blue', 'orange', 'green', 'pink', 'purple', 'yellow', 'teal', 'red'].map((k) => `channels:bot.color.${k}`);
 
@@ -132,7 +132,7 @@ export function createBotPage(host) {
     moreBtn.remove();
   };
 
-  // 作る 3 段（名前 → 色 → 人格）。右の面の中ほどに置く。段は点で示す（ADR 0362）
+  // 作る 3 段（名前 → 色 → 人格）。右の面の中ほどに置く。段は点で示す
   const ob = el('div', 'bp-ob');
   ob.hidden = true;
   const { render: renderOnboarding, showColors } = host.createBotOnboarding(ob);
@@ -180,7 +180,7 @@ export function createBotPage(host) {
   const folderNote = el('p', 'bp-locknote bp-folder-note');
   folderNote.hidden = true;
 
-  // 他の会話に送る（畳んだ行の中身。題は行の見出し。ADR 0358）
+  // 他の会話に送る（畳んだ行の中身。題は行の見出し）
   const sw = el('button', 'bp-sw');
   sw.type = 'button';
   sw.id = 'botSendSwitch';
@@ -445,7 +445,7 @@ export function createBotPage(host) {
   const backends = () => host.state?.backends ?? [];
   const backendLabel = (id) => backends().find((b) => b.id === id)?.label ?? id;
 
-  // ---------------------------------------------------------------- bot の接続先（ADR 0224・0359）
+  // ---------------------------------------------------------------- bot の接続先
   // 入力欄・子の会話のモーダルと同じ部品（web/composer-controls.mjs の「接続先」の行と一覧）。候補はホストの 1 つの取得口（host.conn）から読む
   const caps = (backend) => backends().find((b) => b.id === backend)?.capabilities ?? {};
   /** 接続先を選べるエージェントか（アカウントを使える・互換の接続先を持てる） */
@@ -529,7 +529,7 @@ export function createBotPage(host) {
       parts.push(el('span', 'dot', '·'));
       if (S.bot.state === 'working') parts.push(runMark(t('channels:bot.state.working')), document.createTextNode(t('channels:bot.state.working')));
       else if (S.bot.state === 'waiting') parts.push(el('span', 'wait', t('channels:bot.state.waiting')));
-      // 使用量の上限で休んでいる（ADR 0119）。解除の時刻は見出しの title に
+      // 使用量の上限で休んでいる。解除の時刻は見出しの title に
       else if (Number(S.bot.restingUntil) > Date.now()) {
         const rest = el('span', null, t('channels:bot.state.resting'));
         rest.title = t('channels:bot.state.restingUntil', { time: new Date(S.bot.restingUntil).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) });
@@ -677,7 +677,7 @@ export function createBotPage(host) {
     });
   }
 
-  // ---------------------------------------------------------------- 作る 3 段（名前 → 色 → 人格。ADR 0362）
+  // ---------------------------------------------------------------- 作る 3 段（名前 → 色 → 人格）
   let createBusy = false;
   let createError = '';
   const onboardingIcon = (slot, color, className, size) => slot.replaceChildren(botIcon({ ...S.draft, color }, className, size));

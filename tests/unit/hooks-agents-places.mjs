@@ -1,4 +1,4 @@
-// Hook × エージェントの選択をフォルダーごとに持つ（hooks-agents.json の形式 2。Issue #25・ADR 0338）。LLM もエージェントも呼ばない。試験用のホーム・作業場所・データ置き場だけを使う。
+// Hook × エージェントの選択をフォルダーごとに持つ（hooks-agents.json の形式 2。Issue #25）。LLM もエージェントも呼ばない。試験用のホーム・作業場所・データ置き場だけを使う。
 //   - 形式 1 から 2 への移行: 写し（hooks-agents.v1-backup.json。既にあれば残す）・同じ意味（全体とどの場所でも同じ選択）・受け継ぐ値と同じ差分は書かない
 //   - 行ごとの受け継ぎ（全体 → 祖先の場所 → この場所。深い場所が勝つ）・上書き・戻す（hooks.revertRow）・場所を消す（hooks.removePlace。フォルダーが無くても）
 //   - 一覧の from・overridden・overriddenAt・changes・places・groupRows

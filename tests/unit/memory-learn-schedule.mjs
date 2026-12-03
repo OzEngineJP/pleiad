@@ -1,4 +1,4 @@
-// 夜の整理の走り方（ADR 0118）: ほかの会話のターンが走っていても走る・走っている会話は次の回へ・飛ばした回数と理由・失敗の後の間隔・
+// 夜の整理の走り方: ほかの会話のターンが走っていても走る・走っている会話は次の回へ・飛ばした回数と理由・失敗の後の間隔・
 // 対象を絞った実行・種類と重みを記憶へ渡す・memory.learnStatus の形。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -15,7 +15,7 @@ export const title = '夜の整理: ほかのターンで止まらない・走�
 
 const MIN = 60_000;
 const DAY = 86_400_000;
-const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ（ADR 0385）。学ぶ発言は、この bot の会話のもの
+const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ。学ぶ発言は、この bot の会話のもの
 const botsOf = { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) };
 
 export default async function (t) {
@@ -150,7 +150,7 @@ export default async function (t) {
     memory.stop();
     await channels.close();
 
-    // ---- 読む量の上限: 最後まで読んだ会話は読み直さない・読む範囲より古い発言は読まない・1 回の呼び出しに 40 件、1 回の実行は 5 回（200 件）まで（ADR 0127）
+    // ---- 読む量の上限: 最後まで読んだ会話は読み直さない・読む範囲より古い発言は読まない・1 回の呼び出しに 40 件、1 回の実行は 5 回（200 件）まで
     const dir2 = path.join(dir, 'limits');
     const channels2 = createChannelService({ dir: path.join(dir2, 'channels') });
     await channels2.start();

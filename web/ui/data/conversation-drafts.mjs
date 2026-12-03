@@ -202,7 +202,7 @@ export function mountMainConversationDrafts(ports) {
   function dropBlankDraft() { drafts.discard(""); }
   /**
    * 下書きの保存の状態。state は saving | saved | failed | restored。保存できている間は何も出さず、失敗だけを
-   * 行の空き（「保存できませんでした … · 再試行」）に出す（ADR 0252）。700px 以下は行に出さず、チップの行の上の一行（#draftFail）に出す
+   * 行の空き（「保存できませんでした … · 再試行」）に出す。700px 以下は行に出さず、チップの行の上の一行（#draftFail）に出す
    * （行の隙間では文が途中で切れるため。style.css）
    */
   function setDraftNote(st) {

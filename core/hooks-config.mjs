@@ -1,4 +1,4 @@
-// Hooks の探索と、各エージェントの元の設定ファイルへの書き込み（docs/context-management.md「Hooks」、ADR 0045）。
+// Hooks の探索と、各エージェントの元の設定ファイルへの書き込み（docs/context-management.md「Hooks」）。
 // hooks を実行するのは各エージェント。Pleiad は定義を読み、利用者が明示した編集だけを元のファイルへ書く。
 // 抑止のために元のファイルを書き換えない。コマンドは実行しない。
 //
@@ -216,7 +216,7 @@ function summary(h) {
 
 // 行 → 元の定義（伏せ字でない handler と group の matcher）。画面へ返す行には載せない
 const RAW = new WeakMap();
-/** scan で返した行の元の定義（{ row, handler, matcher, groupKeys }。無ければ null）。読み直さずに使う（Hook × エージェントの一覧。ADR 0338） */
+/** scan で返した行の元の定義（{ row, handler, matcher, groupKeys }。無ければ null）。読み直さずに使う（Hook × エージェントの一覧） */
 export const rawOf = row => (RAW.has(row) ? { row, ...structuredClone(RAW.get(row)) } : null);
 /** Claude の管理者の設定ファイルの置き場（新しい置き場が先。https://docs.claude.com/en/docs/claude-code/settings） */
 export function claudeManagedFiles(platform = process.platform) {
@@ -426,10 +426,10 @@ export function createHooksConfig({ home = os.homedir(), codexHome = process.env
       }
     }
     // Claude のプラグインの hooks（有効にしたプラグインの hooks/hooks.json と plugin.json の hooks）。読むだけ。
-    // 「Pleiad がそろえる」ではフラグ設定の disableAllHooks で一緒に止まるので、切り替えの確認に並べる（ADR 0049）
+    // 「Pleiad がそろえる」ではフラグ設定の disableAllHooks で一緒に止まるので、切り替えの確認に並べる
     if (agents.includes('claude') && scopes.includes('user')) entries.push(...await claudePluginRows(ancestors, diagnostics));
     // Claude の管理者の設定（managed-settings.json）の hooks。読むだけで、止めない（disableAllHooks でも止まらない）。
-    // Hook × エージェントの一覧（ADR 0338）だけが managed: true で読む（今の Hooks の画面の一覧は変えない）
+    // Hook × エージェントの一覧だけが managed: true で読む（今の Hooks の画面の一覧は変えない）
     // backend-allow: 管理者の設定（managed-settings.json）は Claude Code だけにある
     if (managed && agents.includes('claude')) {
       for (const file of claudeManaged) {
@@ -756,7 +756,7 @@ export function createHooksConfig({ home = os.homedir(), codexHome = process.env
       await renameRetry(tmp, p.data.real);
     } finally { await fs.rm(tmp, { force: true }); }
   }
-  // ---------------------------------------------------------------- 他のエージェントへ写す（ADR 0047）
+  // ---------------------------------------------------------------- 他のエージェントへ写す
   /** Antigravity の名前（ユーザーの 2 つのファイルと、作業場所の .agents/hooks.json）。同じ名前はスコープをまたいで止まり、両方有効なら両方走る */
   async function agyNames(base) {
     const out = new Map();

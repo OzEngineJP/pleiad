@@ -341,7 +341,7 @@ async function probeClaude({ scratch, caps }) {
     query: ({ prompt, options }) => {
       received = options;
       envFileText = options?.env?.CLAUDE_ENV_FILE ? fss.readFileSync(options.env.CLAUDE_ENV_FILE, 'utf8') : null;
-      // 値ファイル: CLAUDE_ENV_FILE のスクリプトが読む .vals（ADR 0284。値はこちらにだけある。スクリプトの中身は argv に載る）
+      // 値ファイル: CLAUDE_ENV_FILE のスクリプトが読む .vals（値はこちらにだけある。スクリプトの中身は argv に載る）
       const valsPath = envFileText && /\. '([^']+\.vals)'/.exec(envFileText)?.[1];
       envValuesText = valsPath && fss.existsSync(valsPath) ? fss.readFileSync(valsPath, 'utf8') : null;
       // HTTP の MCP は --mcp-config のファイルに載る（トークンを argv に出さない）

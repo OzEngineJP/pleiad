@@ -1,4 +1,4 @@
-// ホバーの無い端末で、発言を押すと時刻を数秒だけ出す（web/message-peek.mjs、ADR 0067）
+// ホバーの無い端末で、発言を押すと時刻を数秒だけ出す（web/message-peek.mjs）
 import { peekTarget, setupMessagePeek, PEEK_MS } from "../../web/message-peek.mjs";
 
 export const name = "message-peek";

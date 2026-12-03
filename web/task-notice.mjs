@@ -35,7 +35,7 @@ const SETTING_HEAD = /^\[Pleiad (設定の変更の結果|setting change result|
 const SETTING_STATUS = { 許可: "allowed", 拒否: "denied", 失敗: "failed", 取り下げ: "withdrawn", allowed: "allowed", denied: "denied", failed: "failed", withdrawn: "withdrawn" };
 
 /**
- * 設定と操作の承認結果（ADR 0088。core の settingNotice）。1 つの通知に複数の節が並ぶことがある。読めなければ空
+ * 設定と操作の承認結果（core の settingNotice）。1 つの通知に複数の節が並ぶことがある。読めなければ空
  * @param {string} text
  * @returns {{requestId:string, outcome:"allowed"|"denied"|"failed"|"withdrawn", kind:"setting"|"op", words:string}[]}
  */

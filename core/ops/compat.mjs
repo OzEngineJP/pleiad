@@ -1,5 +1,5 @@
 // compatEndpoints.*: 互換の接続先（core/compat-endpoints.mjs。設定 › エージェント）のうち、秘密を入力しない操作。
-// キーを入れる確認・保存（compatEndpointCheck・compatEndpointSave）と既定の切り替え（compatEndpointDefault）は human-only（ADR 0094）で、ここには無い。
+// キーを入れる確認・保存（compatEndpointCheck・compatEndpointSave）と既定の切り替え（compatEndpointDefault）は human-onlyで、ここには無い。
 // 本体はサーバーが ctx.compat で渡す（core/server.mjs の opsCompat）。キーはどの返り値にも入らない。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';

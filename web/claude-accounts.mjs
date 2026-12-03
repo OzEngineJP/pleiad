@@ -1,7 +1,7 @@
 // Claude のアカウント（会話ごとに選ぶ。core/claude-accounts.mjs）の設定。
 // 一覧の追加・名前の変更・削除と、claude.ai のログイン（Pleiad が疑似端末で `claude auth login` を回す。core/claude-login.mjs）。
 //
-// 1 つのアカウントが持つ認証は claude.ai のログイン 1 つだけ（ADR 0353）。会話・使用量の表示・claude.ai のコネクターは、
+// 1 つのアカウントが持つ認証は claude.ai のログイン 1 つだけ。会話・使用量の表示・claude.ai のコネクターは、
 // どれもアカウントごとの専用フォルダのログインで動く。新しいアカウントは、名前を付けてログインが済んだ時点で一覧に載る。
 //
 // 面は「カードがその場で開く」形（docs/design-system.md「Claude のアカウント」）:
@@ -34,7 +34,7 @@ const MAX_NAME = 60;
 const AGENT = 'claude';   // backend-allow: この面は Claude のアカウント専用。id の置き場はここ 1 つ（web/client.mjs は claudeAccounts.agent で引く）
 export { AGENT as CLAUDE_ACCOUNTS_KEY };
 
-// isDefault(id) / makeDefault(id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ。ADR 0359）。
+// isDefault(id) / makeDefault(id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ）。
 // onAddEnd: 追加のカードを閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す）
 export function setupClaudeAccounts({ cmd, request = cmd, openSettings, requests = createAccountRequestCache({ read: () => request('claudeAccounts') }), onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
   const panel = document.createElement('section');
@@ -111,7 +111,7 @@ export function setupClaudeAccounts({ cmd, request = cmd, openSettings, requests
   function cardHtml(a) {
     const id = a.id, dr = Boolean(a.draft), edit = openId === id, n = esc(a.name), e = err[id];
     const hasLogin = !dr && a.usageLogin;
-    // claude.ai のログインが切れている（更新できなかった印。ADR 0340 段 3）。直すボタンは「claude.ai にログインし直す」
+    // claude.ai のログインが切れている（更新できなかった印）。直すボタンは「claude.ai にログインし直す」
     const expired = hasLogin && Boolean(a.usageExpired);
     const f = flow?.id === id ? flow : null, confirm = confirmId === id;
     // edit = 名前を書き換えている（［完了］を出す）。open = 中身が開いている（書き換え中か、流れが走っている）
@@ -153,7 +153,7 @@ export function setupClaudeAccounts({ cmd, request = cmd, openSettings, requests
     return `<div class="mp-fold${(dr ? open : true) && removing !== id ? ' open' : ''}" data-k="fold:${esc(key)}"><div class="mp-fold-in"><div class="mp-card mp-acct cc${open ? ' is-open' : ''}${edit ? ' is-edit' : ''}${want ? ' has-fix' : ''}" data-account="${esc(id)}">${head}${body}${conf}</div></div></div>`;
   }
 
-  // 見出し・説明・［＋ 追加］は持たない（接続先の一覧の面が持つ。web/client.mjs の connPanel。ADR 0359）
+  // 見出し・説明・［＋ 追加］は持たない（接続先の一覧の面が持つ。web/client.mjs の connPanel）
   function html() {
     return `<div class="mp-list">${entries().map(cardHtml).join('')}</div>`
       + `<p class="mp-state" data-k="state" role="status">${esc(message)}</p>`;
@@ -413,8 +413,8 @@ export function setupClaudeAccounts({ cmd, request = cmd, openSettings, requests
     for (const k of Object.keys(fresh)) delete fresh[k];
     draw();
   }
-  // usageLogin: そのアカウントの claude.ai のログイン（し直し）を始める（会話の失敗の行の［ログインし直す］。web/auth-expired.mjs、ADR 0212・0353）。
-  // focus: そのアカウントのカードの［編集］へフォーカスを置く（設定 › 委譲の「ログインし直す」。ADR 0264）
+  // usageLogin: そのアカウントの claude.ai のログイン（し直し）を始める（会話の失敗の行の［ログインし直す］。web/auth-expired.mjs）。
+  // focus: そのアカウントのカードの［編集］へフォーカスを置く（設定 › 委譲の「ログインし直す」）
   let onOpen = () => {};
   async function open({ usageLogin, focus } = {}) {
     openSettings(); panel.hidden = false; onOpen(AGENT);

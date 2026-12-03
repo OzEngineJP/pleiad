@@ -2,7 +2,7 @@
 //
 // 「どこで」（作業ディレクトリ）「誰が・どれだけ考えて」（エージェント・モデル・エフォート・アカウント）
 // 「どこまで任せるか」（承認モード）を 2 つのチップにまとめる。モデルの面は 2 段（1 段目の行を押すと一覧。承認モードは最後の行）で、
-// 既定から外れているときだけモデルのチップに印を出す（ADR 0252）。チップは押すと上へ浮く面（ポップオーバー）を開く。
+// 既定から外れているときだけモデルのチップに印を出す。チップは押すと上へ浮く面（ポップオーバー）を開く。
 //
 //   - チップの字は全部同じ色・太さ。「既定から外れている」を色で示さない（既定が見えないと意味が伝わらないため）。
 //     代わりにチップは**実際に使う値**を出す（例: Opus 5.5 · high）。一覧では「既定」は札として添えるだけ。
@@ -61,7 +61,7 @@ function nameBox(chip) {
 
 const FIT_CLASSES = ["fit-nosplit", "fit-nobranch", "fit-short", "fit-noef", "fit-nomodel", "fit-cwd-icon", "fit-mode-icon", "fit-model-icon"];
 /**
- * 入力欄の下の行を 1 行に収める（Chats の入力欄。docs/design-system.md「入力欄の設定」。スレッドの欄はチップを持たない。ADR 0362）。
+ * 入力欄の下の行を 1 行に収める（Chats の入力欄。docs/design-system.md「入力欄の設定」。スレッドの欄はチップを持たない）。
  * ① ブランチ・段を外す・承認モードを短い名前に ② bot なら「· モデル」を外して名前だけ
  * ③ 作業ディレクトリ 9 → 7 字・宛先とモデル 6 字（bot なしのモデル名は 4 字）まで … で詰める
  * ④ それでも入らなければ 作業ディレクトリ → 承認モード → 宛先とモデル の順にアイコンだけ。送信は常に右端
@@ -413,7 +413,7 @@ export function paintWhoChip(chip, { bot = null, backend, backendLabel = backend
 // ---- 2 段の面（承認済み（2026-11-18）。docs/design-system.md「入力欄の設定」）
 //
 // 1 段目は 1 種類の行（アイコン・見出し・今の値・右端の ›）を エージェント → 接続先 → アカウント → モデル → エフォート →
-// 承認モード の順に並べる（承認モードは常に最後。ADR 0252）。行を押すとその項目の一覧（2 段目）に替わり、先頭の「‹ 見出し」か Esc で戻る。
+// 承認モード の順に並べる（承認モードは常に最後）。行を押すとその項目の一覧（2 段目）に替わり、先頭の「‹ 見出し」か Esc で戻る。
 // 一覧で選ぶと 1 段目に戻り、押した行へフォーカスを戻す。エフォートだけは 1 段目の行の中の棒で選ぶ（1 つの role=slider）。
 // どの段にいるかは面ごとに覚える（views。面を開くたびに 1 段目から）
 
@@ -520,7 +520,7 @@ function skeleton(n, text) {
 }
 
 /**
- * 接続先の一覧（CLI のログイン → 登録したアカウント → 互換の接続先。ADR 0359）。d.accounts（アカウント）と d.endpoint（互換）を 1 つに並べる。
+ * 接続先の一覧（CLI のログイン → 登録したアカウント → 互換の接続先）。d.accounts（アカウント）と d.endpoint（互換）を 1 つに並べる。
  * アカウントの節が無い面では、接続先の「公式」の行を CLI のログインとして先頭に置く。key は account:<id> / endpoint:<id>
  */
 function connOptions(d) {
@@ -609,7 +609,7 @@ function topView(ctx) {
   const dest = d.destination;
   const rows = [];
   const labelOf = (id) => d.backends?.find((b) => b.id === id)?.label ?? dest?.backendLabel?.(id) ?? id;
-  // 接続先（CLI のログイン・アカウント・互換を 1 行。選べる先が CLI のログインだけなら出さない。ADR 0359）。
+  // 接続先（CLI のログイン・アカウント・互換を 1 行。選べる先が CLI のログインだけなら出さない）。
   // 週の使用量の棒は公式の枠（CLI のログイン・アカウント）の行だけ。接続先の行が無ければエージェントの行に出す
   const ep = d.endpoint;
   const conn = connShown(d);
@@ -624,7 +624,7 @@ function topView(ctx) {
     const cur = connOptions(d).find((o) => o.key === sel);
     rows.push(navRow({ key: "nav:conn", ic: glyph(PLUG), label: t("composer.endpoint.title"), value: cur?.label ?? "", title: cur?.title,
       note: cur?.warn ? cur.note : null, two: Boolean(cur?.warn), warn: Boolean(cur?.warn),
-      // connLocked: bot の接続先は bot のページで変える（スレッドの入力欄は読むだけ。ADR 0359）
+      // connLocked: bot の接続先は bot のページで変える（スレッドの入力欄は読むだけ）
       meta: cur?.kind === "account" ? weekMeta(cur.usage) : null, onClick: d.connLocked ? null : () => go("conn") }));
   }
   // モデル
@@ -695,7 +695,7 @@ function subView(ctx) {
       return wrap(t("composer.agent"), [plist(usable, t("composer.agent")), rest, links.length ? plist(links) : null]);
     }
     case "conn": {
-      // 接続先（CLI のログイン → アカウント → 互換を 1 つの一覧。棒は公式の枠の行だけ。既定の札は新しい会話の既定の 1 か所。ADR 0359）
+      // 接続先（CLI のログイン → アカウント → 互換を 1 つの一覧。棒は公式の枠の行だけ。既定の札は新しい会話の既定の 1 か所）
       const opts = connOptions(d);
       if (!opts.length) return null;
       const ep = d.endpoint, sel = connSelected(d), title = t("composer.endpoint.title");
@@ -709,7 +709,7 @@ function subView(ctx) {
       return wrap(title, [
         plist(opts.map((o) => optRow({ key: o.key, sel: o.key === sel, ic: o.warn ? glyph(...WARN) : null, name: o.label, note: o.note, two: Boolean(o.note), warn: o.warn,
           tag: o.isDefault ? DEFAULT_TAG() : "", meta: o.kind === "account" ? weekMeta(o.usage) : null, title: o.title,
-          // 選べない理由（設定 › 委譲の候補の面だけが渡す。確認に失敗した互換の接続先・同じ候補。ADR 0361）
+          // 選べない理由（設定 › 委譲の候補の面だけが渡す。確認に失敗した互換の接続先・同じ候補）
           disabledReason: o.key !== sel && !o.gone ? ctx.blocked?.(o.kind, o.value) : null,
           onPick: () => ctx.pick("conn", () => choose(o)) })), title),
         ep?.row && ep.lost ? pnote(t("composer.endpoint.lost", { items: ep.lost })) : null,
@@ -978,14 +978,14 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
 
   // チップの骨組み（アイコン + 字 + ▾）。2 つとも同じ形（docs/design-system.md「入力欄の設定」）
   const cwdName = el("span", "v");
-  // ブランチ（作業場所が git のときだけ。ADR 0085）。狭いときは fitRow が最初に削る
+  // ブランチ（作業場所が git のときだけ）。狭いときは fitRow が最初に削る
   const gitBranch = el("span", "git-br");
   gitBranch.hidden = true;
-  // worktree のとき: アイコンを枝分かれにし、名前の後ろに「· worktree」（狭いと最初に畳む。ADR 0089）
+  // worktree のとき: アイコンを枝分かれにし、名前の後ろに「· worktree」（狭いと最初に畳む）
   const folderGlyph = glyph(FOLDER), splitGlyph = branchGlyph();
   const splitSuffix = el("span", "wt-sfx");
   splitSuffix.hidden = true;
-  // 別の会話も書き込み中なのは、チップには出さず作業ディレクトリの面の中だけで知らせる（title と読み上げには足す。ADR 0252）
+  // 別の会話も書き込み中なのは、チップには出さず作業ディレクトリの面の中だけで知らせる（title と読み上げには足す）
   chips.cwd.append(folderGlyph, cwdName, splitSuffix, gitBranch, glyph(CARET));
   chips.cwd.lastChild.classList.add("caret");
   const modelName = el("span", "v");
@@ -1098,7 +1098,7 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
     const box = el("div", "cbrowse");
     box.hidden = true;
     const browse = folderBrowser({ listFolders, box, err, onChoose: commitCwd, onAt: (dir) => { browsing = dir; }, closed: () => pops.cwd.hidden });
-    // worktree（ADR 0089）: いるときは面の先頭に元の場所と「元の場所に戻す」、git の場所には末尾に「worktree で始める」
+    // worktree: いるときは面の先頭に元の場所と「元の場所に戻す」、git の場所には末尾に「worktree で始める」
     const current = d.worktree?.current;
     const bar = current ? splitBar(current) : null;
     // worktree を作れる場所では、末尾から明示的に始められる
@@ -1198,7 +1198,7 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
       title: epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : null });
     chips.model.dataset.value = d.model ?? "";
     chips.model.dataset.backend = d.backend ?? "";
-    // 承認モード。既定から外れているときだけ、モデルのチップの ▾ の前に「· 盾 名前」を --ink-blue で出す（ADR 0252）。
+    // 承認モード。既定から外れているときだけ、モデルのチップの ▾ の前に「· 盾 名前」を --ink-blue で出す。
     // Bypass は盾を ⚠ の線画に替え、強い字にする（字の頭に ⚠ は書かない・太字にしない）。
     // 狭い行では短い名前（サーバーの short。「都度」など）に替える（fitRow）。読み上げは長い名前のまま。
     // 切り替えた直後でモードの一覧が取れるまでは、前のエージェントのモードを出さない
@@ -1250,7 +1250,7 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
 
   /**
    * チップの行を 1 行に収める（docs/design-system.md「入力欄と上端」）。短い値は詰めない。足りない分だけ、この順に削る:
-   *   0. worktree の札と競合の知らせを畳み、次に作業場所のブランチを外す（ADR 0136）
+   *   0. worktree の札と競合の知らせを畳み、次に作業場所のブランチを外す
    *   1. 承認モードの印を短い名前に（都度確認 → 都度）  2. モデルの「 · 段」を外す
    *   3. モデル名を … で詰める（「Smart…」くらいまで）  4. 作業ディレクトリの名前を … で詰める（9 字くらいまでは残す）
    * 縮める前の幅は、チップを縮めない状態（.measuring）で測る。行の幅・中身が変わるたびに呼ぶ（paint・窓の幅・中断の出入り）

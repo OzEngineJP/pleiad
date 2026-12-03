@@ -1,4 +1,4 @@
-// 設定 › プラグイン › Hooks の表（web/hooks-matrix.mjs · ADR 0338）を DOM の代役で動かす。
+// 設定 › プラグイン › Hooks の表（web/hooks-matrix.mjs · ）を DOM の代役で動かす。
 // 実ブラウザーでは作れない形（管理者の Hook・Grok Build の設定の Hook）と、鍵の文・行が切れたときのセル・
 // ほかのエージェントへ広げる前の確認（注意の一覧）・保存に失敗したときの戻しを確かめる。
 // 段 8 は core の一覧（実際の移行結果）をそのまま渡し、Devin の取り込みが止まり始める操作の確認の帯を確かめる。
@@ -407,7 +407,7 @@ export default async function (t) {
       }
     }
 
-    // ---- 9. フォルダー別の設定（ADR 0348）: 節の並び・この場所で変えた行の「● 変更」と「戻す」・受け継いだ行・cwd つきの保存 ----
+    // ---- 9. フォルダー別の設定: 節の並び・この場所で変えた行の「● 変更」と「戻す」・受け継いだ行・cwd つきの保存 ----
     {
       const btnText = b => [b._text ?? '', ...b.children.map(c => c.textContent)].join(''); // 代役は textContent = '' の後に足した字を数えない
       const EV = { stopPropagation() {} }; // 印のボタンは押した事の伝わりを止める（代役の click は事を渡さない）

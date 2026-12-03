@@ -8,7 +8,7 @@
 //   - 止めたものが無ければ今の文のまま（何も添えない）
 //   - 届いていなかった結果は ply_task_status で読める
 //   - 再起動で止まった委譲タスクも、依頼元の会話の stops に残って伝わる
-//   - 上限で止まった依頼元は子が終われば起こす。起こしたターンも上限で断られても、終了通知は履歴に残る（ADR 0355 §7）
+//   - 上限で止まった依頼元は子が終われば起こす。起こしたターンも上限で断られても、終了通知は履歴に残る
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,7 +52,7 @@ export default async function (t) {
   const history = async sessionId => (await c.cmd('loadSession', { sessionId })).messages;
   try {
     // ================= 委譲タスク: 取り消したもの・終わっていたのに届いていなかったもの（resume の text で伝える）
-    // 人が会話を止めても子の終了通知は止めない。人が止めている間は依頼元を起こさず、次のターンの始めに渡す（ADR 0355。上限で止まったときは起こす。下の節）
+    // 人が会話を止めても子の終了通知は止めない。人が止めている間は依頼元を起こさず、次のターンの始めに渡す（上限で止まったときは起こす。下の節）
     const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask', title: 'Early' }) })).sessionId;
     await c.runTurn({ sessionId: parent, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: 'Long' }) });
     const tasks = await until(async () => { const rows = await tasksOf(parent); return rows.length === 2 && rows.every(r => r.sessionId) ? rows : null; });
@@ -110,7 +110,7 @@ export default async function (t) {
     const status = JSON.parse(read.events.find(e => e.type === 'tool.result')?.text ?? '{}');
     t.ok('届いていなかった結果は ply_task_status で読める', status.status === 'completed' && typeof status.result === 'string' && status.result.length > 0, JSON.stringify({ status: status.status, result: status.result }));
 
-    // ================= 上限で止まった依頼元は、子が終われば起こす（貯めるのは人が止めたときだけ。ADR 0355 §7）
+    // ================= 上限で止まった依頼元は、子が終われば起こす（貯めるのは人が止めたときだけ）
     const FAR = Date.now() + 3 * 60 * 60 * 1000;
     const limitParent = async (task, title) => {
       const owner = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task, title }) })).sessionId;

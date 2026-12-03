@@ -1,6 +1,6 @@
-// Pleiad のページから Pleiad への頼み（ADR 0295 の 2 の 5・6）: 中継の口（core/chrome/page-bridge.mjs）と検査（core/page-requests.mjs）。
+// Pleiad のページから Pleiad への頼み: 中継の口（core/chrome/page-bridge.mjs）と検査（core/page-requests.mjs）。
 //   - 形の検査: 知っている種類と欄だけを写す・会話の違う頼み・形の外を捨てる
-//   - パスの検査し直し（ADR 0050）: 検査した実体のパスに置き換える・検査で断られたら捨てる・use-file はファイルだけ
+//   - パスの検査し直し: 検査した実体のパスに置き換える・検査で断られたら捨てる・use-file はファイルだけ
 //   - 中継の口: ファイルのページのタブにだけ binding を足す・主フレームの既定の world のファイルのページからの呼び出しだけ・
 //     人の操作のタブだけ（AI の操作のタブの頼みは捨てる）・最後に触った画面（by）を載せる・数と大きさの上限・検査が無ければ捨てる
 //   - 本物の中継と偽の Chrome: 人の操作のタブでは AI の Runtime.evaluate が断られ、AI の操作のタブでは頼みが捨てられる
@@ -26,7 +26,7 @@ async function until(check, ms = 3000) {
 const PAGES = 7421;
 const pageUrl = (session = 'one', rest = 'file?path=a.txt') => `http://localhost:${PAGES}/_pleiad/s/${encodeURIComponent(session)}/${rest}`;
 const fail = code => Object.assign(new Error(code), { code });
-/** ファイルのページの API と同じ道具の偽物。'secret' を含むパスは ADR 0050 の検査で断る。'/dir' で終わればフォルダー */
+/** ファイルのページの API と同じ道具の偽物。'secret' を含むパスは の検査で断る。'/dir' で終わればフォルダー */
 function fileDeps(extra = {}) {
   const inspected = [];
   return {
@@ -118,7 +118,7 @@ export default async function (t) {
       && ok({ type: 'worktree', sessionId: 'one', action: 'restore', requestId: rid, row: {}, ref: 'main' }).request.ref === 'main');
   }
 
-  // ===== 2. パスの検査し直し（ADR 0050） =====
+  // ===== 2. パスの検査し直し =====
   {
     const deps = fileDeps();
     const requests = createPageRequests(deps);

@@ -68,7 +68,7 @@ const BATCH_SPEC = { props: { actions: batchActions }, required: ['actions'] };
 
 export const COMPUTER_TOOL_NAMES = [...Object.keys(SPECS), 'computer_batch'];
 
-// macOS で説明を差し替えるツール（⌘ を使える。ADR 0173 §4）
+// macOS で説明を差し替えるツール（⌘ を使える）
 const MAC_DESCRIPTIONS = new Set(['left_click', 'right_click', 'key', 'open_application', 'request_access']);
 
 /** ツールの定義。名前と引数（inputSchema）は言語に依らず、説明だけ会話の言語。title は全部のツールにあり、スキーマでは必須 */

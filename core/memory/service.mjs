@@ -1,4 +1,4 @@
-// bot の記憶（S3。ADR 0110）。正本は store.mjs の markdown、索引は index.mjs、ターンの末尾の文は tail.mjs、出どころの検査は guard.mjs。
+// bot の記憶（S3）。正本は store.mjs の markdown、索引は index.mjs、ターンの末尾の文は tail.mjs、出どころの検査は guard.mjs。
 // 夜の整理（学習）は P3 の core/memory/learn.mjs。core/ops/memory.mjs の handler は `ctx.memory` としてこれを呼ぶ。
 // 形の正本は core/channels/types.mjs の MemoryEntry、置き場は <data>/memory/（types.mjs の冒頭）。
 //
@@ -11,7 +11,7 @@
 //
 // MemoryService（author は types.mjs の Author。ctx は { sessions, sessionId, locale }）:
 //   start(): Promise<void>・stop(): void
-//   list({ layer }): Promise<MemoryEntry[]>                       … layer は botId（層は bot ごとだけ。ADR 0385）。ファイルの順。各行に今の強さ strength と faded（核の写しに入らない）を付ける
+//   list({ layer }): Promise<MemoryEntry[]>                       … layer は botId（層は bot ごとだけ）。ファイルの順。各行に今の強さ strength と faded（核の写しに入らない）を付ける
 //   get({ id }): Promise<MemoryEntry|null>
 //   search({ query, layer?, layers?, limit }): Promise<MemoryEntry[]>   … 8 件・各 150 トークン・合計 1200 トークンまで。layer 省略なら layers（無ければ全層）。保存だけ（tier = archive）は出さない（list には出る）。
 //       ほかの作業場所の記憶は引ける（会話へ自動で渡すものとは違う）
@@ -19,7 +19,7 @@
 //       … 会話の始まりに入りきらない記憶の件数（MCP・CLI 用。設定画面は出さない）。layer は bot の id。
 //         workspace を省くと、作業場所ごとに見て入りきらなかった数の合計
 //   write({ layer, text, why?, sources, kind?, weight?, status?, tier?, workspace? }, author, ctx): Promise<MemoryEntry>   … 出どころの検査（MEMORY_SOURCE・MEMORY_REJECTED）はここ。
-//       kind・weight・status は記憶の種類・重み・状態（strength.mjs。ADR 0118）。AI の重み 3 は guard.capWeight が根拠を見て 2 に抑える
+//       kind・weight・status は記憶の種類・重み・状態（strength.mjs）。AI の重み 3 は guard.capWeight が根拠を見て 2 に抑える
 //       tier・workspace は段と作業場所（store.mjs）。既定は standard。AI の通常の記憶にも会話の作業場所を記録する。
 //       人が場所だけ指定すると workspace の段になる。tier=workspace で場所を決められなければ MEMORY_REJECTED（workspaceUnknown）。
 //   edit({ id, text?, why?, sources?, kind?, weight?, status?, tier?, workspace? }, author, ctx): Promise<MemoryEntry>・forget({ id }, author, ctx): Promise<MemoryEntry>・unforget({ id }, author, ctx): Promise<MemoryEntry>
@@ -89,7 +89,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
   const announce = (layer) => emit({ type: 'memoryChanged', layer, rev: store.rev() });
 
   /**
-   * 段の無い既存の約束（kind = promise）を、AI を使わずコードで保存だけ（archive）にする（ADR 0363）。起動の最初の読み込みで 1 度行い、何度走っても同じ。
+   * 段の無い既存の約束（kind = promise）を、AI を使わずコードで保存だけ（archive）にする。起動の最初の読み込みで 1 度行い、何度走っても同じ。
    * updatedAt は進めず、変更記録に「システムが段を付けた（migration）」と前後を残す。段を外せば元に戻り、外した後の起動でもやり直さない（記録にある id は飛ばす）。
    * ToDo・気がかりへは写さない。返りは変えた層
    */

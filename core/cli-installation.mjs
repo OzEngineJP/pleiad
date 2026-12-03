@@ -39,7 +39,7 @@ export function findExecutable(command, env = process.env, platform = process.pl
 /**
  * npm の .cmd/.bat の包み（"%_prog%" "%dp0%\node_modules\…\bin\x.js" %*）を、中のスクリプトに解く。
  * 戻り値は { kind: 'node', script } か { kind: 'exe', script }、解けなければ null。
- * 包みは cmd.exe 経由でしか起こせず、保持役（shell: false）では起こせない（ADR 0270 の規則 ①）
+ * 包みは cmd.exe 経由でしか起こせず、保持役（shell: false）では起こせない
  */
 export function unwrapCommandShim(file, { readFile = fs.readFileSync, platform = process.platform } = {}) {
   if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(String(file))) return null;

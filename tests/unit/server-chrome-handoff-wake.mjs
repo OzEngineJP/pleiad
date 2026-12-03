@@ -1,4 +1,4 @@
-// Issue #235 の再現（ADR 0355）: 委譲の子が hand_to_user を呼んで待ちの切れ目（FAKE_COMPUTER_SLICE_MS）でターンを終え、タスクが終わって依頼元へ知らせた後で、
+// Issue #235 の再現: 委譲の子が hand_to_user を呼んで待ちの切れ目（FAKE_COMPUTER_SLICE_MS）でターンを終え、タスクが終わって依頼元へ知らせた後で、
 // 人が Chrome を「戻す」。子は「続けてください」で新しいターンを走らせる。そのターンも
 //   - タスクを running → completed と動かし、最新の返答を結果にして、依頼元へ 1 回知らせる（きっかけ「Chrome を戻した続き」）
 //   - 子の会話の発言は「Chrome を戻した続き」の印（sentByHandoff）。人の指示には数えない（sentByHuman を付けない）
@@ -45,7 +45,7 @@ export default async function (t) {
       task: browser('hand_to_user', { reason: 'login', message: 'ログインしてください' }) }) });
     const rowOf = async () => (await c.cmd('agentTasks')).find(row => row.parentSessionId === parent);
     const noticesOf = (from = 0) => c.since(from).filter(e => e.type === 'taskNotice' && e.sessionId === parent);
-    // 子は待ちの切れ目でターンを終え、タスクが終わって 1 回知らせる。人へのカードは残る（ADR 0168）
+    // 子は待ちの切れ目でターンを終え、タスクが終わって 1 回知らせる。人へのカードは残る
     const done = await wait(async () => { const row = await rowOf(); return row?.status === 'completed' && row.notification === 'sent' ? row : null; });
     const child = done.sessionId;
     t.ok('hand_to_user の後で子のターンが終わり、タスクが completed・1 回知らせた', noticesOf().length === 1, String(noticesOf().length));

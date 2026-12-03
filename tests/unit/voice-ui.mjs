@@ -55,7 +55,7 @@ export default async function (t) {
     await send('生存会話への声');
     t.ok('生存会話の音声送信は維持する', sent === 1 && placed === 1 && claims === 1);
   }
-  // ---- 送り先は発言を確定した時の会話（ADR 0347 第 2 段）。順番を待つ間に画面が移っても変わらず、1 回だけ送る
+  // ---- 送り先は発言を確定した時の会話。順番を待つ間に画面が移っても変わらず、1 回だけ送る
   {
     const a = { id: 'voice-a' }, b = { id: 'voice-b' };
     const state = { current: a.id, sessions: [a, b], busy: false, loadingSession: null };

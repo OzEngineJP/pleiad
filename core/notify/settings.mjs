@@ -1,4 +1,4 @@
-// この PC の通知の設定（設定 › 通知 › この PC。ADR 0086）。<data>/notify.json に { pc: { done, reply, failed } }。
+// この PC の通知の設定（設定 › 通知 › この PC）。<data>/notify.json に { pc: { done, reply, failed } }。
 // スマホの設定は端末ごと（端末が持ち、ホストの端末一覧 devices.json にも写す）なので、ここには置かない。
 import fs from 'node:fs/promises';
 import path from 'node:path';

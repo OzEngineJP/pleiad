@@ -70,7 +70,7 @@ const SUITES = [
   './unit/plus-sync-admission.mjs',
   './unit/acp-error.mjs',
   './unit/slot-limits.mjs',
-  // CLI/API にモデルを断られた枠の記録と、エージェントごとの断りの検出（ADR 0311）
+  // CLI/API にモデルを断られた枠の記録と、エージェントごとの断りの検出
   './unit/model-rejects.mjs',
   './unit/opencode-v2.mjs',
   './unit/compaction.mjs',
@@ -83,7 +83,7 @@ const SUITES = [
   './unit/server-limit-resume.mjs',
   './unit/send-schedule.mjs',
   './unit/server-scheduled-send.mjs',
-  // 次の発言の候補（要約・読み取り・作りかけ・Claude の予測・Antigravity の使い捨てのホーム）と、入力欄の ↑ の呼び出しの並び（ADR 0211）
+  // 次の発言の候補（要約・読み取り・作りかけ・Claude の予測・Antigravity の使い捨てのホーム）と、入力欄の ↑ の呼び出しの並び
   './unit/prompt-suggestions.mjs',
   './unit/server-prompt-suggestions.mjs',
   // 内部 AI 呼出し（Issue #180）: 会話も接続先の履歴も作らない共通経路・journal・使用量・中断・再起動
@@ -101,7 +101,7 @@ const SUITES = [
   // 可視化のメニュー（web/file-preview.mjs の vizMenuItems）: カード・新しいタブの行・保存版のタブが例外なく項目を組み立てる
   './unit/file-preview-viz-menu.mjs',
   './unit/file-access.mjs',
-  // 審査モード（ADR 0172）: 全命令の通す/断る表・操作の一覧の許可・起動の条件・作業フォルダーへの閉じ込め・fake の台本の絞り込み
+  // 審査モード: 全命令の通す/断る表・操作の一覧の許可・起動の条件・作業フォルダーへの閉じ込め・fake の台本の絞り込み
   './unit/review-mode.mjs',
   './unit/preview-links.mjs',
   // 文中の URL のリンク: 範囲の判定（ASCII の字まで）・リンクにする場所としない場所・行き先の一行と右クリックのメニューの項目
@@ -153,14 +153,14 @@ const SUITES = [
   // 会話別の agent-browser の設定ファイル・環境変数・指示（Chrome の中継の形の偽物。各 backend へ届く）
   './unit/agent-browser-env.mjs',
   './unit/agent-browser-lifetime.mjs',
-  // Windows でデーモンを先に起こす（指紋・起こし直し・ターンの終わりの片付け・実物の CLI のパイプ。ADR 0285）
+  // Windows でデーモンを先に起こす（指紋・起こし直し・ターンの終わりの片付け・実物の CLI のパイプ）
   './unit/agent-browser-prestart.mjs',
-  // ply_browser の骨組み（ADR 0148）: 鍵付きの口・プロフィール（ADR 0078）の削除後の形・agy の束ね
+  // ply_browser の骨組み: 鍵付きの口・プロフィールの削除後の形・agy の束ね
   './unit/browser-bridge.mjs',
-  // Chrome への接続（ADR 0148・0153）: A〜D の状態機械・無期限の待ち・確認の出し直し・OS の層が無いとき（偽の Chrome・偽の OS の層・偽の時計）
+  // Chrome への接続: A〜D の状態機械・無期限の待ち・確認の出し直し・OS の層が無いとき（偽の Chrome・偽の OS の層・偽の時計）
   './unit/chrome-connection.mjs',
   './unit/chrome-auto-allow.mjs',
-  // Chrome の絞り込みの中継（ADR 0148・0153）: 会話の窓の範囲・断る／真似る一覧・sessionId の持ち主・サイトの利用の確認（Fetch・window.open）・止める・鍵・agent-browser の本物の通し（偽の Chrome）
+  // Chrome の絞り込みの中継: 会話の窓の範囲・断る／真似る一覧・sessionId の持ち主・サイトの利用の確認（Fetch・window.open）・止める・鍵・agent-browser の本物の通し（偽の Chrome）
   './unit/chrome-relay.mjs',
   // 外のアプリから渡った URL が隠した窓に入ったタブを見える窓へ移す（判定と偽の Chrome での通し）
   './unit/chrome-external-tab.mjs',
@@ -168,28 +168,28 @@ const SUITES = [
   './unit/chrome-window-shots.mjs',
   './unit/chrome-close-confirm.mjs',
   './unit/chrome-panel-lifecycle.mjs',
-  // スマホで端末内のページを描いている間は Chrome の映像を止め、外したら映し直す（ADR 0295 の追記 2）
+  // スマホで端末内のページを描いている間は Chrome の映像を止め、外したら映し直す
   './unit/browser-unify-local-pause.mjs',
   './unit/chrome-pill-resume.mjs',
   './unit/browser-handoff-card.mjs',
   './unit/chrome-wait-card.mjs',
-  // Chrome の操作待ち（ADR 0148・0168）: 1 会話 1 枚・状態の差し替え・つながったら決着・wait の区切りと中断・ターンの外で戻したら続ける（偽の askPermission / 接続 / control）
+  // Chrome の操作待ち: 1 会話 1 枚・状態の差し替え・つながったら決着・wait の区切りと中断・ターンの外で戻したら続ける（偽の askPermission / 接続 / control）
   './unit/chrome-handoff.mjs',
   './unit/chrome-delegation.mjs',
   './unit/server-chrome-delegation.mjs',
-  // Chrome を戻した続き（Issue #235・ADR 0355）: 終わった委譲の子の続きのターンもタスクを動かし、1 回知らせる。名札・数えない・二度押し
+  // Chrome を戻した続き（Issue #235）: 終わった委譲の子の続きのターンもタスクを動かし、1 回知らせる。名札・数えない・二度押し
   './unit/server-chrome-handoff-wake.mjs',
-  // Chrome の窓の映像（ADR 0148 第 5 段）: 今のタブへの付け外し・ack の間引き・focus emulation の理由の数え方（ターンと映像。閉じてすぐ開き直しても残る）・タブの付け替え・rebind／forget／Chrome 側の detach・撮影を断つ口（suspend。見る前・開始の途中・会話の寿命）・見るだけ（偽の Chrome）
+  // Chrome の窓の映像: 今のタブへの付け外し・ack の間引き・focus emulation の理由の数え方（ターンと映像。閉じてすぐ開き直しても残る）・タブの付け替え・rebind／forget／Chrome 側の detach・撮影を断つ口（suspend。見る前・開始の途中・会話の寿命）・見るだけ（偽の Chrome）
   './unit/chrome-screencast.mjs',
   // Chrome の窓の映像（サーバー越し）: chromeWindow イベントがホストの画面にもリモートの端末にも届く・接続の直後に今の分・hostCapabilities.chromeWindow・source: chrome の映像と view-only（偽の Chrome・parentPort の身代わり）
   './unit/server-chrome-screencast.mjs',
-  // hand_to_user → 人が触ったタブ → 「AI に戻す」（サーバー越し）: 依頼のカード・「あなたが操作中」・人のタブを全部戻す releaseAll・待ちの決着（偽の Chrome・fake バックエンド。ADR 0148・0296）
+  // hand_to_user → 人が触ったタブ → 「AI に戻す」（サーバー越し）: 依頼のカード・「あなたが操作中」・人のタブを全部戻す releaseAll・待ちの決着（偽の Chrome・fake バックエンド）
   './unit/server-browser-handback.mjs',
   // 「AI に戻す」の残りの入口（サーバー越し・実の browser-unify）: PC の右の欄の札・スマホのアドレスバーの下の 1 行 → chromeResume → 待ちの決着
   './unit/server-browser-handback-row.mjs',
-  // 会話ごとの専用の Chrome の窓（ADR 0154）: chrome.exe の最初の窓・画面の外の隠した窓・前面を返す・窓だけ閉じられた／Chrome が閉じた・popup・bringToFront の握りつぶし・focus emulation（ターンの間だけ）（偽の OS の層・偽の Chrome）
+  // 会話ごとの専用の Chrome の窓: chrome.exe の最初の窓・画面の外の隠した窓・前面を返す・窓だけ閉じられた／Chrome が閉じた・popup・bringToFront の握りつぶし・focus emulation（ターンの間だけ）（偽の OS の層・偽の Chrome）
   './unit/chrome-windows.mjs',
-  // エージェントの Chrome の窓の止める・引き継ぐ・戻す（ADR 0148・0154）: 状態機械・一時停止中の断り・映像を断る・止めて人の送信で解く・窓を見える形に戻して前に出す／画面の外へ戻す・窓が閉じられた／Chrome が閉じた・押した位置（偽の OS の層・偽の Chrome）
+  // エージェントの Chrome の窓の止める・引き継ぐ・戻す: 状態機械・一時停止中の断り・映像を断る・止めて人の送信で解く・窓を見える形に戻して前に出す／画面の外へ戻す・窓が閉じられた／Chrome が閉じた・押した位置（偽の OS の層・偽の Chrome）
   './unit/chrome-control.mjs',
   // 端末から Chrome の窓を操作する（第 7 段 C。by: 'device'）: 入力の変換は内蔵ブラウザーと同じ CDP・by: device の間だけ入力が通る・ページの大きさを合わせて戻す・窓は見せず映像も止めない・Chrome で開く（偽の Chrome・偽の OS の層）
   './unit/chrome-device.mjs',
@@ -197,7 +197,7 @@ const SUITES = [
   './unit/chrome-handoff-flow.mjs',
   // エージェントの Chrome の窓の状態（web/chrome-control.mjs）: 一時停止中の帯と戻すボタン・押した位置の輪・スマホの帯の読み上げ・状態の置き場・会話の引き継ぎの行・記録（DOM の代役）
   './unit/chrome-control-ui.mjs',
-  // 作業中に設定を変えた跡の行の文・記録の形・止めたことを見せない・送ったら予約を効かせる列（ADR 0341）
+  // 作業中に設定を変えた跡の行の文・記録の形・止めたことを見せない・送ったら予約を効かせる列
   './unit/settings-trace.mjs',
   // Chrome への接続の OS の層（Windows）: 確認の窓の見つけ方・前面化・閉じる・使えない OS・parentPort の往復（偽の Win32 の表）
   './unit/chrome-os.mjs',
@@ -206,11 +206,11 @@ const SUITES = [
   './unit/server-chrome.mjs',
   // Chrome の OS の層をパイプの経路（無停止の更新）で作る: parentPort が無くても層ができる・chrome-os の依頼が main に届く・付け直しで求め直す・main が居ない間は失敗で返す
   './unit/chrome-os-link.mjs',
-  // Chrome への ws を保持役の子が持つ（接続の子。パイプ・引き継ぎ・つなぎ手が居ない間・許可待ちの続き・版。ADR 0167）
+  // Chrome への ws を保持役の子が持つ（接続の子。パイプ・引き継ぎ・つなぎ手が居ない間・許可待ちの続き・版）
   './unit/chrome-link.mjs',
-  // 接続の子から引き継ぐ Chrome への接続（入れ替わりで確認が出ない・確認待ちの続き・異常終了・接続の子が居ないとき。ADR 0167）
+  // 接続の子から引き継ぐ Chrome への接続（入れ替わりで確認が出ない・確認待ちの続き・異常終了・接続の子が居ないとき）
   './unit/chrome-link-adopt.mjs',
-  // 更新を越えるエージェントのブラウザー（中継の端点・隠した窓の持ち越し・引き継げなかった窓・main が居ない間。ADR 0167）
+  // 更新を越えるエージェントのブラウザー（中継の端点・隠した窓の持ち越し・引き継げなかった窓・main が居ない間）
   './unit/chrome-persist.mjs',
   // 設定 › ブラウザー › エージェントのブラウザー: 状態ごとの字とボタン・使えない環境（DOM の代役）
   './unit/chrome-settings.mjs',
@@ -232,13 +232,13 @@ const SUITES = [
   // main への口（core/main-port.mjs）: parentPort の素通し・main が居ない起動・つながっていない口・差し込める形
   './unit/main-port.mjs',
   './unit/process-exit.mjs',
-  // 裏の作業の子プロセス（ADR 0354）: 止めても終わらない子でも期限で戻る・数える・taskkill は非同期・ply_shell と `!` は変えない
+  // 裏の作業の子プロセス: 止めても終わらない子でも期限で戻る・数える・taskkill は非同期・ply_shell と `!` は変えない
   './unit/process-background.mjs',
   // 子の起動を起動専用プロセスへ（core/spawn-pool.mjs・spawn-helper.mjs）: 遅い起動で主ループが止まらない・結果は今までと同じ・起動前の kill・期限・taskkill が遅い起動の後ろで待たない・鍵なしでパイプを受け継がない・死・killUnder が待つ
   './unit/process-offload.mjs',
-  // 場所ごとの見張り（ADR 0354）: 止めても終わらない子を数える・生きている間は新しく始めない・続く時間切れで休む・同じ種類は 1 本に合流
+  // 場所ごとの見張り: 止めても終わらない子を数える・生きている間は新しく始めない・続く時間切れで休む・同じ種類は 1 本に合流
   './unit/place-guard.mjs',
-  // git の裏の作業の見張り（ADR 0354。偽の git）: 止まらない git は BUSY・続く時間切れは REST・同じ種類は 1 本・隠し ref の片付けは 1 回・撮影の口が無い
+  // git の裏の作業の見張り（偽の git）: 止まらない git は BUSY・続く時間切れは REST・同じ種類は 1 本・隠し ref の片付けは 1 回・撮影の口が無い
   './unit/git-background-guard.mjs',
   './unit/opencode-server-exit.mjs',
   // main とサーバーを結ぶ名前付きパイプの口（段階 1 の 1-2）: 符号化・行の分け方・握手の拒否・往復と順序・大きなバイナリー・切断と再接続・別プロセスのサーバー
@@ -259,11 +259,11 @@ const SUITES = [
   // サーバー越し: 承認カードの payload・スクショの保存と配信・computer.state・computerStop・委譲の子の承認（fake + 偽の driver）
   './unit/server-computer.mjs',
   './unit/modes.mjs',
-  // git の動き（ADR 0085・0354）: 状態・差分の解析、コマンド結果からのタイムライン（ブランチ・コミット・PR）、残った隠し ref の片付け（一時リポジトリ）
+  // git の動き: 状態・差分の解析、コマンド結果からのタイムライン（ブランチ・コミット・PR）、残った隠し ref の片付け（一時リポジトリ）
   './unit/git-info.mjs',
   './unit/git-info-index-mtime.mjs',
   './unit/git-pr.mjs',
-  // 会話の PR の覚え書き・状態の読み取り（偽の gh）・サーバー越し（委譲した子の PR が親の一覧に合流する。ADR 0206）
+  // 会話の PR の覚え書き・状態の読み取り（偽の gh）・サーバー越し（委譲した子の PR が親の一覧に合流する）
   './unit/git-prs.mjs',
   './unit/server-prs.mjs',
   './unit/git-history.mjs',
@@ -274,11 +274,11 @@ const SUITES = [
   './unit/git-prs-view.mjs',
   './unit/server-git.mjs',
   './unit/server-git-panel-load.mjs',
-  // git の動きの画面（ADR 0085）: 要約行・委譲カードの変更の行・したことの行・差分の面（色なし）・右パネルの表（gitSlots）
+  // git の動きの画面: 要約行・委譲カードの変更の行・したことの行・差分の面（色なし）・右パネルの表（gitSlots）
   './unit/git-view.mjs',
-  // worktree の画面（ADR 0136）: 競合を知らせるチップと面・会話の中の静かな 1 行・残っている worktree の操作と結果の行・取り込みの依頼文
+  // worktree の画面: 競合を知らせるチップと面・会話の中の静かな 1 行・残っている worktree の操作と結果の行・取り込みの依頼文
   './unit/worktree-view.mjs',
-  // worktree（ADR 0089）: 作成と失敗の巻き戻し・片付けの判定・使用中は消さない・ジャンクションを外してから消す（リンク先が残る）・退避の隠し ref・台帳と git の突き合わせ（一時リポジトリ）
+  // worktree: 作成と失敗の巻き戻し・片付けの判定・使用中は消さない・ジャンクションを外してから消す（リンク先が残る）・退避の隠し ref・台帳と git の突き合わせ（一時リポジトリ）
   './unit/worktrees.mjs',
   // worktree の片付け（後半。上の worktrees の続き・同じ準備 tests/lib/worktrees-env.mjs）: 掴まれて消せない・半分消えた・フォルダーだけ残った・登録だけ外れた形・消す直前に畳む・台帳の形が違えば触らない・退避の隠し ref・片付けの範囲・退避の掃除の起こし方・やり直しの間隔（一時リポジトリ。git を直列に起こす数が多いので前半と分けて別の worker に並べる）
   './unit/worktrees-remove.mjs',
@@ -298,13 +298,13 @@ const SUITES = [
   './unit/worktree-leak-guard.mjs',
   // 委譲の子の worktree: 子への指示・完了通知と status の「作業場所」の行・isolate の検査・ツールの定義
   './unit/agent-tasks-workspace.mjs',
-  // 操作の一覧（core/ops/、ADR 0080・0081）: 権限の表（主体 × 危険度 × 会話の承認モード）・関所の順序と定義の検査・載せ忘れの lint（WS のコマンドと prefs のキーのラチェット）・
+  // 操作の一覧（core/ops/）: 権限の表（主体 × 危険度 × 会話の承認モード）・関所の順序と定義の検査・載せ忘れの lint（WS のコマンドと prefs のキーのラチェット）・
   // 一覧の中身（snapshot・文の量・主体ごとの見え方・伏せ字・辞書・JSON Schema）・WS の invoke をサーバー越しに
   './unit/ops-policy.mjs',
   './unit/workspace-ops.mjs',
   './unit/ops-registry.mjs',
   './unit/ops-coverage.mjs',
-  // バックエンドの契約（ADR 0220）: 能力の印の明示・記述・性質ごとの契約の試験・runArgs の絞り込み・配達物の証拠の照らし方・対応表（静的）
+  // バックエンドの契約: 能力の印の明示・記述・性質ごとの契約の試験・runArgs の絞り込み・配達物の証拠の照らし方・対応表（静的）
   // （全エージェントに共通の試験 backend-common は下: 基本の流れ・中断・エラー・再起動の後の続きと、配達物が届くこと）
   './unit/backend-contract.mjs',
   // 「CLI のログイン」のカードの［ログアウト］は能力の印 logout で決める（外せない OpenCode は端末のコマンドを案内する）
@@ -346,14 +346,14 @@ const SUITES = [
   './unit/server-pleiad-agent.mjs',
   // エージェントの種類の漏れの lint（tests/lint-agents.mjs。core/backends/ の外）: id の直書きのラチェット・backend-allow の印の数と死んだ印・一覧への入れ忘れ・README・AGENTS.md の一致
   './unit/agents-lint.mjs',
-  // 子を起こす API の lint（ADR 0270 の規則 ①）: 口（core/process.mjs・desktop/process.cjs）の外で直に読むファイルを増やさない
+  // 子を起こす API の lint: 口（core/process.mjs・desktop/process.cjs）の外で直に読むファイルを増やさない
   './unit/child-process-lint.mjs',
   // Windows の標準の道具（whoami・icacls・taskkill・tasklist・powershell・cmd）は System32 の絶対パスで呼ぶ（core/win-system.mjs）: システムのフォルダーの決め方・PATH の先頭の同名の道具に当たらない・core/ に名前だけの呼び出しを残さない
   './unit/win-system-tools.mjs',
   // OpenCode（身代わりの opencode serve）: 語彙・ツール・承認・質問・Pleiad の MCP の中継・シェルの環境変数・途中送信・中断・失敗・サブエージェント・圧縮
   './unit/server-opencode.mjs',
   './unit/opencode-parts.mjs',
-  // OpenCode の上限と再試行の待ち（ADR 0229）: retry の読み方・解除時刻・写し替え・振り分けで外して戻す
+  // OpenCode の上限と再試行の待ち: retry の読み方・解除時刻・写し替え・振り分けで外して戻す
   './unit/opencode-retry.mjs',
   // 同じくターンと圧縮で通しで（身代わりの opencode serve）: limited で終える・待ちの表示・明けたら running・待ちの間の中断
   './unit/opencode-retry-turn.mjs',
@@ -366,29 +366,29 @@ const SUITES = [
   './unit/ops-sessions.mjs',
   // 会話・選べるもの・委譲の続き（sessions.new・abort・setTurnSettings・agents.*・delegation.retry ほか）: 危険度・人だけの項目・画面と AI の形・理由の記録・自分の子だけ
   './unit/ops-conversations.mjs',
-  // 別の会話への送信（sessions.send）・送信待ちの取り消しと送り直し・既読（ADR 0104）: 強さの比べ方・歯止め・送り手の印
+  // 別の会話への送信（sessions.send）・送信待ちの取り消しと送り直し・既読: 強さの比べ方・歯止め・送り手の印
   './unit/ops-send.mjs',
   './unit/sessions-send-bot.mjs',
   './unit/server-ops-send.mjs',
-  // pleiad CLI の起動口（ADR 0090）: 会話のシェルの PATH・外の AI の MCP の設定（app.cliSetup）・起動口の改行・デスクトップ版の同梱
+  // pleiad CLI の起動口: 会話のシェルの PATH・外の AI の MCP の設定（app.cliSetup）・起動口の改行・デスクトップ版の同梱
   './unit/cli-launcher.mjs',
   // 設定を書く(settings.set): 全設定 × 全主体の判定・値の検査・承認カードと受領証・bypass で承認なし・束縛なしの NEEDS_UI（身代わりのサーバー）
   './unit/ops-settings.mjs',
   './unit/setting-change-ui.mjs',
-  // MCP・Hooks・コンテキスト・リモートの操作（ADR 0095）: agent への伏せ字・伏せ字の書き戻し・guarded と riskOf
+  // MCP・Hooks・コンテキスト・リモートの操作: agent への伏せ字・伏せ字の書き戻し・guarded と riskOf
   './unit/ops-mcp-hooks.mjs',
   './unit/ops-session-work.mjs',
   './unit/ops-mcp.mjs',
   './unit/control-delivery.mjs',
   './unit/ops-control.mjs',
   './unit/ops-cli.mjs',
-  // 設定の変更の承認: 待たずに返る・期限なしのカード・結果を会話へ届ける（ターンの終わり・中断・途中送信・置き換え・聞き直し・再起動。ADR 0088）
+  // 設定の変更の承認: 待たずに返る・期限なしのカード・結果を会話へ届ける（ターンの終わり・中断・途中送信・置き換え・聞き直し・再起動）
   './unit/server-setting-approval.mjs',
-  // 委譲の子が出した承認の結果の届け先: 子のタスクが終わっていれば依頼元の会話へ、動いていれば子へ、再起動の取り下げも同じ（ADR 0088）
+  // 委譲の子が出した承認の結果の届け先: 子のタスクが終わっていれば依頼元の会話へ、動いていれば子へ、再起動の取り下げも同じ
   './unit/server-setting-approval-delegated.mjs',
   // 途中切り替えに対応しないエージェントの承認モード: 走っている間の変更は次のターンへの予約（nextSettings）になる（#147）
   './unit/server-mode-next-turn.mjs',
-  // 作業中の設定の変更: 予約・［今すぐ変える］（止めずに／止めて続ける）・送ったら適用・跡の行（ADR 0341）
+  // 作業中の設定の変更: 予約・［今すぐ変える］（止めずに／止めて続ける）・送ったら適用・跡の行
   './unit/server-live-settings.mjs',
   // 止まっている会話から送った予約: 一致すれば消え、違えば残り、書き込みと重なっても同じ値は残らない
   './unit/server-send-reservation.mjs',
@@ -399,7 +399,7 @@ const SUITES = [
   './unit/sessions-search-op.mjs',
   './unit/agent-tasks.mjs',
   './unit/agent-tasks-silence.mjs',
-  // 子の再試行の待ち（ADR 0229）: waiting と回ごとの知らせ・ply_task_wait・上限で止まった子の limit と指示の保留
+  // 子の再試行の待ち: waiting と回ごとの知らせ・ply_task_wait・上限で止まった子の limit と指示の保留
   './unit/agent-tasks-retry.mjs',
   './unit/agent-tasks-auth-switch.mjs',
   './unit/task-command-notice.mjs',
@@ -413,19 +413,19 @@ const SUITES = [
   './unit/agent-tasks-notice.mjs',
   // 完了・無音通知は親が受け取った時点で settling から外れ（sent を先に保存）、ターンの終わりまで無停止の更新の引き継ぎを待たせない
   './unit/agent-tasks-notice-accepted.mjs',
-  // 追加指示（ply_task_send）を走っている子のターンへ途中送信で渡す: 受理・合図・捨てられた・合図なし・順序・止めた後（ADR 0065）
+  // 追加指示（ply_task_send）を走っている子のターンへ途中送信で渡す: 受理・合図・捨てられた・合図なし・順序・止めた後
   './unit/agent-tasks-steer.mjs',
   // 付け直した委譲の子（無停止の更新 2b-7）: 起動の復元で interrupted にせず、結果の確定を引き継ぐ（手を離した側は書かない・途中送信の claim・あきらめ・取り消し）
   './unit/agent-tasks-adopt.mjs',
   // 中断で委譲タスクを止める: 届いていない結果を捨てずに返す・取り消したものを返す・cancel は終わったタスクの通知を止めない・再起動で止まったもの
   './unit/agent-tasks-interrupt.mjs',
   './unit/agent-tasks-end-notice.mjs',
-  // 完了通知の出来事の行と「結果」「エラー」の段落: 結果を書かずに止まった回に前の結果を出さない・動いている子の返答は 1 度だけ（ADR 0355 §7）
+  // 完了通知の出来事の行と「結果」「エラー」の段落: 結果を書かずに止まった回に前の結果を出さない・動いている子の返答は 1 度だけ
   './unit/task-notice-events.mjs',
   './unit/server-delegation-notice.mjs',
-  // 人が子の会話へ直接送った発言（ADR 0317）: 履歴の「あなた」の印・出来事の印・完了通知の出来事に載る人の指示
+  // 人が子の会話へ直接送った発言: 履歴の「あなた」の印・出来事の印・完了通知の出来事に載る人の指示
   './unit/server-human-sent.mjs',
-  // 止まった委譲の子が外から起きた（ADR 0355）: 人の送信・続けて 2 件・再開で、タスクが running → completed、止まったら 1 回知らせる
+  // 止まった委譲の子が外から起きた: 人の送信・続けて 2 件・再開で、タスクが running → completed、止まったら 1 回知らせる
   './unit/server-task-wake.mjs',
   // 追加指示を走っている子のターンへ途中送信で渡す（fake の bg 台本。合図あり・なし、受理されない、結果不明、捨てられた、合図なし）
   './unit/server-delegation-steer.mjs',
@@ -451,16 +451,16 @@ const SUITES = [
   // 承認が片付いた知らせ（permissionSettled）: 子と中継の複製の id ごと・中断でも・片付いた承認への答えは ALREADY_RESOLVED・画面の配線
   './unit/server-permission-settled.mjs',
   './unit/server-closed-questions.mjs',
-  // ターンを越えて残る承認の待ち（outlivesTurn。ADR 0168）と待ち一覧での中身の差し替え
+  // ターンを越えて残る承認の待ち（outlivesTurn）と待ち一覧での中身の差し替え
   './unit/server-permission-update.mjs',
   // 委譲の子に裏の作業が残るとき: 終わらないコマンドも自動停止しない・サブエージェントは止めない・端末は待たない（子にも親にも）
   './unit/server-delegation-background.mjs',
-  // 委譲の子の再試行の待ちと上限（ADR 0229）: 長い待ちは waiting と 1 回の知らせ・短い待ちは起こさない・上限で止まった子の解除の見込みと指示の保留
+  // 委譲の子の再試行の待ちと上限: 長い待ちは waiting と 1 回の知らせ・短い待ちは起こさない・上限で止まった子の解除の見込みと指示の保留
   './unit/server-delegation-retry.mjs',
   // 依頼元が子のエージェント・モデル・思考の強さを ply_task_send で替える（走っている子・走っていない子・断る場合・記録）
   './unit/server-delegation-settings.mjs',
   './unit/server-delegation-model-name.mjs',
-  // 依頼元が子の Claude のアカウントを ply_delegate・ply_task_send の account で選ぶ（ply_usage の名前・断る場合・次のターンから・記録。ADR 0205）
+  // 依頼元が子の Claude のアカウントを ply_delegate・ply_task_send の account で選ぶ（ply_usage の名前・断る場合・次のターンから・記録）
   './unit/server-delegate-account.mjs',
   // 委譲の結果に選ぶ返答: Stop フックの続き（調べものだけ）は飛ばす・中身の仕事をした続きは選ぶ（Claude の transcript の印）
   './unit/delegation-result.mjs',
@@ -474,7 +474,7 @@ const SUITES = [
   // 同じくサーバー全体: kind の検査・自動で選んで子を作る・記録・設定とキーの口（偽の自動選択のモデルと偽の agy）
   './unit/server-delegation-routing.mjs',
   './unit/server-delegation-routing-settings.mjs',
-  // 仕事を始める前に断られた子を次の候補へ任せ直す（ADR 0302）: 任せ直す・痕跡があれば替えない・回数の上限と記録
+  // 仕事を始める前に断られた子を次の候補へ任せ直す: 任せ直す・痕跡があれば替えない・回数の上限と記録
   './unit/server-delegation-reroute.mjs',
   // 委譲の画面の 1 回の組み立てで、同じエージェントのモデル一覧は 1 回だけ引く（偽の Devin の起動回数で確かめる）
   './unit/server-delegation-models-share.mjs',
@@ -511,7 +511,7 @@ const SUITES = [
   './unit/composer-usage-placement.mjs',
   // 互換の接続先（保存・確認・キーを出さない・env と Codex の上書き）。偽の互換 API とだけ話す
   './unit/compat-endpoints.mjs',
-  // API キーの置き場（設定 › API キー。ADR 0155）: 移行（同じ値は 1 件・違う値は別の件・登録済みの所だけ引き継ぐ・冪等・保留）・値を出さない・古い置き場にも書く・確認・接続先の keyRef
+  // API キーの置き場（設定 › API キー）: 移行（同じ値は 1 件・違う値は別の件・登録済みの所だけ引き継ぐ・冪等・保留）・値を出さない・古い置き場にも書く・確認・接続先の keyRef
   './unit/api-keys.mjs',
   // API キーのコマンドをサーバー越しに: 引数とエラー・使う側へのイベント・通話中の差し替え／使わない／削除で通話が切れる・値が出ない
   './unit/server-api-keys.mjs',
@@ -519,7 +519,7 @@ const SUITES = [
   './unit/api-keys-plus.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」が返す形（via・hasKey・keyRef・plus の状態。値・トークンは出さない）
   './unit/delegation-settings-plus.mjs',
-  // 秘密情報と変数（ADR 0217）: 置き場（値を出さない・使えない名前・渡す場所の勝ち負け・worktree・.env・origin の照合・伏せる・Claude のシェルへ渡すファイル）
+  // 秘密情報と変数: 置き場（値を出さない・使えない名前・渡す場所の勝ち負け・worktree・.env・origin の照合・伏せる・Claude のシェルへ渡すファイル）
   './unit/secrets-store.mjs',
   // 渡す場所の判定が引く git の本体のフォルダーの覚え: 覚えた間は git を起こさない・期限と消失で捨てる・答えは覚えない場合と同じ
   './unit/repo-root-memo.mjs',
@@ -529,7 +529,7 @@ const SUITES = [
   './unit/remote-noise.mjs',
   './unit/remote-browser-shell.mjs',
   './unit/remote-browser-static-bundle.mjs',
-  // タスクから会話を始める口: PC とクラウドのホストの本人確認・券の頼み先（ADR 0378）
+  // タスクから会話を始める口: PC とクラウドのホストの本人確認・券の頼み先
   './unit/remote-task-links.mjs',
   './unit/remote-pairing-vectors.mjs',
   // ペアリングの QR の読み書き（Kotlin・Swift と同じベクトル）と、アプリの入れ方の QR を読んだときの言い分け
@@ -540,12 +540,12 @@ const SUITES = [
   './unit/compat-models.mjs',
   // 入力欄の設定のチップ: フォルダーの一覧（listDirs）・「既定」の解決・エフォートの既定の段
   './unit/composer-settings.mjs',
-  // アカウント別のモデル一覧の画面配線（委譲設定・委譲表示・bot ページ・スレッド入力欄。ADR 0329）
+  // アカウント別のモデル一覧の画面配線（委譲設定・委譲表示・bot ページ・スレッド入力欄）
   './unit/web-account-models.mjs',
   // 設定 › 入力（web/input-settings.mjs）: 次の発言の候補の行は、能力の印があるエージェントがいるときだけ（#147）
   './unit/input-settings.mjs',
   './unit/context-transports.mjs',
-  // 外部 MCP の接続の鍵: 起動ごとに変わる値では変わらず、${env:…} の参照先を変えたら変わる（ADR 0270 段 3）
+  // 外部 MCP の接続の鍵: 起動ごとに変わる値では変わらず、${env:…} の参照先を変えたら変わる
   './unit/context-key.mjs',
   './unit/context-warm.mjs',
   './unit/context-lazy.mjs',
@@ -578,7 +578,7 @@ const SUITES = [
   './unit/updates-view.mjs',
   './unit/release-startup-gate.mjs',
   './unit/retry-on-codesign-timestamp.mjs',
-  // 自動更新の確かめ（ADR 0209）: latest.yml の sha512・方針（update-trust.json）で無署名・発行元・固定の指紋を受け入れる・改ざんは止める・CLOSE を必ず呼ぶ・
+  // 自動更新の確かめ: latest.yml の sha512・方針（update-trust.json）で無署名・発行元・固定の指紋を受け入れる・改ざんは止める・CLOSE を必ず呼ぶ・
   // リリースのビルドの署名の方式（none を含む）と無署名の前の橋渡しの確かめ（偽の koffi。Windows では本物の koffi の呼び出しも）
   './unit/desktop-update-signature.mjs',
   './unit/desktop-store.mjs',
@@ -587,12 +587,12 @@ const SUITES = [
   './unit/desktop-plus-link.mjs',
   // OS にサインインしたら起動する設定: 登録するパス・引数（版に依らない exe と --hidden）・OS の実際の状態・古いパスの直し・使えない構成（偽の electron。本物の Run には書かない）
   './unit/desktop-login-item.mjs',
-  // サーバーを起こす前のログインシェルの環境の読み込み（ADR 0213）: 重ね方・時間切れ・rc の出力に紛れない（偽のシェル。利用者の rc は走らせない）
+  // サーバーを起こす前のログインシェルの環境の読み込み: 重ね方・時間切れ・rc の出力に紛れない（偽のシェル。利用者の rc は走らせない）
   './unit/desktop-shell-env.mjs',
   './unit/login-item-server.mjs',
   './unit/login-item-ui.mjs',
   './unit/message-queue.mjs',
-  // 送り終わった outbox は刈らない: 古い項目でも returned・undelivered・同じ ID の再試行が見つかる（ADR 0115）
+  // 送り終わった outbox は刈らない: 古い項目でも returned・undelivered・同じ ID の再試行が見つかる
   './unit/outbox-keep.mjs',
   './unit/message-steer.mjs',
   './unit/visualize.mjs',
@@ -609,23 +609,23 @@ const SUITES = [
   // 同じくレビューの指摘ごと（漏れ・ガードの消失・確認の迂回）
   './unit/hooks-unify-review.mjs',
   './unit/server-hooks-unify-review.mjs',
-  // Hook × エージェントの一覧（ADR 0338）: 行 ID・移行の式・旧の保存と同じ動き・一覧と実行時の一致
+  // Hook × エージェントの一覧: 行 ID・移行の式・旧の保存と同じ動き・一覧と実行時の一致
   './unit/hooks-agents.mjs',
   './unit/hooks-agents-places.mjs',
   // 同じく、更新しただけの人のターンを main の値で固定して比べる（期待値をこのブランチの旧い道から作らない）
   './unit/hooks-main-pinned.mjs',
-  // Claude の起動の記録を main の値で固定する（段 0。ADR 0340）
+  // Claude の起動の記録を main の値で固定する（段 0）
   './unit/claude-launch-main-pinned.mjs',
-  // 登録アカウントのコネクターの入口（段 1。ADR 0340）: オフ・未設定・壊れた設定の起動が main の記録と同じ
+  // 登録アカウントのコネクターの入口（段 1）: オフ・未設定・壊れた設定の起動が main の記録と同じ
   './unit/claude-connectors-off.mjs',
-  // 登録アカウントのコネクターの認証（段 2。ADR 0340）: アクセス用トークンだけ・止める条件・オンの差分は 3 つの環境変数だけ・オフは何も呼ばない
+  // 登録アカウントのコネクターの認証（段 2）: アクセス用トークンだけ・止める条件・オンの差分は 3 つの環境変数だけ・オフは何も呼ばない
   './unit/claude-connectors-auth.mjs',
   './unit/claude-own-dir.mjs',
   './unit/context-scan.mjs',
   './unit/context-claude-json-size.mjs',
   // コンテキストの設定の形式 2 と、形式 1 からの移行（意味が変わらないこと）
   './unit/context-settings.mjs',
-  // Stage 2: 指示・Skills を名前 × エージェントで管理・評価・実行時適用する（ADR 0337）
+  // Stage 2: 指示・Skills を名前 × エージェントで管理・評価・実行時適用する
   './unit/context-agents.mjs',
   './unit/context-agents-pruned.mjs',
   './unit/context-doc-matrix.mjs',
@@ -639,7 +639,7 @@ const SUITES = [
   './unit/context-doc-main-touch-instPlyExclude.mjs',
   './unit/context-doc-main-touch-skillPlyExclude.mjs',
   './unit/context-doc-main-touch-bothPlyRoots.mjs',
-  // 外部 MCP を名前 × エージェントで中継する・止める（ADR 0327）
+  // 外部 MCP を名前 × エージェントで中継する・止める
   './unit/context-agent-mcp.mjs',
   './unit/context-mcp-matrix.mjs',
   './unit/context-mcp-review.mjs',
@@ -657,13 +657,13 @@ const SUITES = [
   './unit/context-panel-tabs.mjs',
   // 同じ画面を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/context-tabs-and-lock-tip.mjs）
   './unit/context-tabs-browser.mjs',
-  // 設定 › プラグイン › Hooks の Hook × エージェントの表と右の欄の「この場所で使うか」を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/hooks-matrix.mjs。ADR 0338）
+  // 設定 › プラグイン › Hooks の Hook × エージェントの表と右の欄の「この場所で使うか」を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/hooks-matrix.mjs）
   './unit/hooks-matrix-browser.mjs',
   // 同じ表の、ブラウザーで作れない形（管理者の Hook・Grok Build の設定の Hook）と鍵の文・確認の注意・保存の失敗で戻す（DOM の代役）
   './unit/hooks-matrix-ui.mjs',
   // Pleiad の指示の並べ替え: 取っ手のキーとメニュー・続けて動かす・フォーカス・読み上げ（タッチで引く操作は tests/browser/ply-instructions-reorder.mjs）
   './unit/ply-instructions-order.mjs',
-  // 指示の量（ADR 0056）: 自分で書いた分と Pleiad が足した分・目安・エージェント任せの見積もり
+  // 指示の量: 自分で書いた分と Pleiad が足した分・目安・エージェント任せの見積もり
   './unit/instruction-amount.mjs',
   // 気になる所: 違うファイルのほぼ同じ段落・もう無いパス（言語に依存しない判定）・サーバー越しの対象
   './unit/context-findings.mjs',
@@ -671,7 +671,7 @@ const SUITES = [
   './unit/context-review.mjs',
   './unit/slash-skills.mjs',
   './unit/notifications.mjs',
-  // スマホへの通知（core/notify、ADR 0086）: 種類・抑制（見ている会話・古さ・短さ）・取り消し・暗号の往復と固定長・Android と共有する例・完了と失敗の保留
+  // スマホへの通知（core/notify）: 種類・抑制（見ている会話・古さ・短さ）・取り消し・暗号の往復と固定長・Android と共有する例・完了と失敗の保留
   './unit/push-notify.mjs',
   // ホスト（fake）→ 中継の通知の線 → 端末の代わりのクライアントで復号: 承認・質問・完了・失敗・取り消し・見ている会話・止めた端末・溜めて渡す
   './unit/server-push-notify.mjs',
@@ -736,9 +736,9 @@ const SUITES = [
   './unit/tool-elapsed.mjs',
   // 作業の詳細の読み直し: 開いたツールの詳細・まとまり・長文の畳みを、作り直しの後も同じ所で開いたままにする
   './unit/view-state.mjs',
-  // 子の会話のモーダルの詳細: 出来事（承認・本文の流れ）で間引いて読み直す・古い子の出来事は捨てる・入力中は待つ（ADR 0315 の段 2）
+  // 子の会話のモーダルの詳細: 出来事（承認・本文の流れ）で間引いて読み直す・古い子の出来事は捨てる・入力中は待つ
   './unit/detail-follow.mjs',
-  // 入力欄の配送の核: 送る先の会話ごとの受け取り・文中の添付の印・予定の冪等（ADR 0315 の段 4）
+  // 入力欄の配送の核: 送る先の会話ごとの受け取り・文中の添付の印・予定の冪等
   './unit/composer-sender.mjs',
   './unit/conversation-operations.test.mjs',
   './unit/timeline-images.mjs',
@@ -747,28 +747,28 @@ const SUITES = [
   './unit/user-message.mjs',
   // ホバーの無い端末で発言を押すと時刻を 4 秒出す（リンク・ボタン・コード・字の選択の上では出さない）
   './unit/message-peek.mjs',
-  // 発言のメニュー（⋯・右クリック・キーボード）・長い発言の畳みを開く・送った直後の画像の枠（ADR 0067）
+  // 発言のメニュー（⋯・右クリック・キーボード）・長い発言の畳みを開く・送った直後の画像の枠
   './unit/message-actions.mjs',
-  // 会話内検索（目次）を面ごとに持てる: 本体とダイアログの目次で keydown・シート・inert が混ざらない（ADR 0315 段 3）
+  // 会話内検索（目次）を面ごとに持てる: 本体とダイアログの目次で keydown・シート・inert が混ざらない
   './unit/conversation-toc-instances.mjs',
-  // 送り直し（ADR 0102・0178）: 消えるものの見立て・帯の文・編集中の引用と変更の判定・巻き戻しの印と提示の切り取り
+  // 送り直し: 消えるものの見立て・帯の文・編集中の引用と変更の判定・巻き戻しの印と提示の切り取り
   './unit/resend-band.mjs',
   // Claude の巻き戻し（resumeSessionAt・resumeDropsTurn を resume に添える。拒否は呼び出し側へ）: SDK の query を身代わりに
   './unit/claude-rewind.mjs',
   './unit/md-doc.mjs',
   './unit/md-rows-serialize.mjs',
-  // 打鍵の並びの総当たりとでたらめ（ADR 0301）。MD_ROWS_SEARCH=full で手元の長い探索
+  // 打鍵の並びの総当たりとでたらめ。MD_ROWS_SEARCH=full で手元の長い探索
   './unit/md-rows-search.mjs',
   './unit/md-exit-in-place.mjs',
   './unit/md-editing-state.mjs',
-  // 貼り付けの HTML → 入力欄の形（ADR 0141）: 書式・リスト・引用・コード・リンク・表・画像の振り分け・構造の無い HTML は対象外・往復
+  // 貼り付けの HTML → 入力欄の形: 書式・リスト・引用・コード・リンク・表・画像の振り分け・構造の無い HTML は対象外・往復
   './unit/html-paste.mjs',
   './unit/prompt-title.mjs',
   // 添付の件数に上限が無い（下書き・送信）。出どころの印。1 件 8MB の上限は残る
   './unit/attach-no-limit.mjs',
   // 添付を断片で送る（1 件 100MB まで）: 境目・抜け・やめる・切れても続きから・大きな画像は会話にパスだけ
   './unit/attach-chunked.mjs',
-  // 貼り付けた HTML の画像をホストが取りに行く口（ADR 0141）: https・公開アドレスのみ・リダイレクトの検査・大きさ・SVG と画像でない中身・やめる・置き場
+  // 貼り付けた HTML の画像をホストが取りに行く口: https・公開アドレスのみ・リダイレクトの検査・大きさ・SVG と画像でない中身・やめる・置き場
   './unit/image-import.mjs',
   // 貼った画像の取り込みの画面側の段取り: 同時 3 枚・順番待ちのやめる・やめたあとの結果は捨てる・取れなければ静かに外す・読み上げ
   './unit/paste-images.mjs',
@@ -782,7 +782,7 @@ const SUITES = [
   // 確認済み（既読）の置き場と、2 本の接続で共有されること（fake バックエンド）
   './unit/read-store.mjs',
   './unit/store-flush.mjs',
-  // 再発防止（ADR 0115）: データ置き場への丸ごと書きは許可リスト（上限と理由）に載ったものだけ・件数が増えても 1 件の更新は全体を直列化しない
+  // 再発防止: データ置き場への丸ごと書きは許可リスト（上限と理由）に載ったものだけ・件数が増えても 1 件の更新は全体を直列化しない
   // 形式 1（記録ごとの JSON）→ 2（SQLite）の移行: 成功・失敗しても元が残る・2 回目は移行しない・整形済み/compact
   './unit/schema-migration.mjs',
   './unit/prefs-migrations.mjs',
@@ -802,11 +802,11 @@ const SUITES = [
   './unit/test-guard.mjs',
   './unit/store-write-scale.mjs',
   './unit/server-read.mjs',
-  // 開いている会話の宣言（流れの出来事を絞る）と、会話の一覧の使い回し（ADR 0024）
+  // 開いている会話の宣言（流れの出来事を絞る）と、会話の一覧の使い回し
   './unit/server-watch.mjs',
-  // スレッドの書きかけの流し（ADR 0367）: 3 つ目の窓口 thread。開いているスレッドの接続だけに届く・流し直し・伏せ・外せる・ほかの接続は増えない
+  // スレッドの書きかけの流し: 3 つ目の窓口 thread。開いているスレッドの接続だけに届く・流し直し・伏せ・外せる・ほかの接続は増えない
   './unit/server-thread-stream.mjs',
-  // スレッドの書きかけの組み立て（ADR 0367）: 写しの切り出し（core）と、画面の純粋な部品（出来事の取り込み・確定前の分の切り出し・黙る印の写し）
+  // スレッドの書きかけの組み立て: 写しの切り出し（core）と、画面の純粋な部品（出来事の取り込み・確定前の分の切り出し・黙る印の写し）
   './unit/thread-stream-model.mjs',
   './unit/desktop-port.mjs',
   // 版ごとの実行場所（無停止の更新 1-3）: 置き場が $INSTDIR と前方一致しない・ハードリンクで組む・二重に組まない・壊れた写しの検出・掃除・使っている版を消さない・起動口
@@ -851,19 +851,19 @@ const SUITES = [
   './unit/history-retain.mjs',
   // 送った発言の表示（2026-11-24 承認）: 吹き出しの下の 1 行（送信中・送信待ち・保留・結果不明・送れなかった）と、送信待ちの吹き出しの並び
   './unit/send-display.mjs',
-  // 会話の本文の面の子の会話の役（ADR 0319 段 6-5）: 発言者の語・出さないもの・追加の指示の行・稼働表示（作業のダイアログと同じ事実）
+  // 会話の本文の面の子の会話の役（-5）: 発言者の語・出さないもの・追加の指示の行・稼働表示（作業のダイアログと同じ事実）
   './unit/conversation-view-child.mjs',
-  // 作業のダイアログの子の実例への出来事の振り分け（ADR 0319 段 6-6）: 主が同じ会話なら主・別の会話と閉じたあとは描かない・読み込み中は取り置く
+  // 作業のダイアログの子の実例への出来事の振り分け（-6）: 主が同じ会話なら主・別の会話と閉じたあとは描かない・読み込み中は取り置く
   './unit/modal-child-routing.mjs',
-  // 子の実例の履歴の読み方を主にそろえる（ADR 0319 段 6-6 の追補）: 差分の読み直し・bulk と出来事の順序・画面外の行を省く・目次の onOpen・閉じた実例は読み足さない
+  // 子の実例の履歴の読み方を主にそろえる（-6 の追補）: 差分の読み直し・bulk と出来事の順序・画面外の行を省く・目次の onOpen・閉じた実例は読み足さない
   './unit/child-modal-history-read.mjs',
-  // loadSession の差分（ADR 0062）: 合うときだけ続きを返す・つないだ結果は全量と同じ・合わなければ全量・画面の頼み方
+  // loadSession の差分: 合うときだけ続きを返す・つないだ結果は全量と同じ・合わなければ全量・画面の頼み方
   './unit/history-sync.mjs',
   './unit/server-history-diff.mjs',
-  // 会話を開く速さ (ADR 0182): 末尾の窓だけ運ぶ・大きい提示の本文は印（/present-body で取る）・遡りでつなぐと全量と同じ・手前を後から足す描き方（vm）
+  // 会話を開く速さ: 末尾の窓だけ運ぶ・大きい提示の本文は印（/present-body で取る）・遡りでつなぐと全量と同じ・手前を後から足す描き方（vm）
   './unit/history-window.mjs',
   './unit/server-history-window.mjs',
-  // ツール呼び出しの入力（input）の大きい文字列も、窓では頭だけの印にして運ぶ (ADR 0335): 印の形・古い頼みは全文・差分と遡りの署名・開いたら /tool-input で全文
+  // ツール呼び出しの入力（input）の大きい文字列も、窓では頭だけの印にして運ぶ: 印の形・古い頼みは全文・差分と遡りの署名・開いたら /tool-input で全文
   './unit/tool-input-lazy.mjs',
   './unit/server-tool-input.mjs',
   // 返答の本文は 1 コマに 1 回だけ描く・流れの終わりでは描き切る・会話を切り替えたら別の会話へ描かない
@@ -875,12 +875,12 @@ const SUITES = [
   './unit/title-clean.mjs',
   './unit/claude-normalize.mjs',
   './unit/claude-transcript.mjs',
-  // 履歴のシステム側のメッセージ: 形（transcript の印）と文面での見分け・区切りへの要約・中断・teammate・文脈のタグ・保存分（ADR 0053）
+  // 履歴のシステム側のメッセージ: 形（transcript の印）と文面での見分け・区切りへの要約・中断・teammate・文脈のタグ・保存分
   './unit/system-messages.mjs',
   './unit/model-switch.mjs',
   // bot の会話の先頭の包み（記憶・チャンネルの出来事）の組み立てと剥がし・本文の閉じタグが外へ出ない・id と発言者
   './unit/system-messages-leading.mjs',
-  // 入力欄の `!`（ADR 0054）: ホストで走らせる・止める・上限・同じ runId・Claude に渡す形・Codex の userShell の履歴
+  // 入力欄の `!`: ホストで走らせる・止める・上限・同じ runId・Claude に渡す形・Codex の userShell の履歴
   './unit/shell-runs.mjs',
   './unit/host-shell-leftover.mjs',
   './unit/session-commands.mjs',
@@ -899,9 +899,9 @@ const SUITES = [
   './unit/claude-turn-end.mjs',
   // Claude の裏のコマンドの出力（Query.getTaskOutput）: コマンド・制御文字・末尾だけ・止めた後・ターンの後（身代わりの SDK）
   './unit/claude-background-output.mjs',
-  // Claude のログインの期限切れ（401）: 見分け・pristine・失敗の行に添える auth・設定の行の期限切れの印と CLI の在り処（ADR 0212）
+  // Claude のログインの期限切れ（401）: 見分け・pristine・失敗の行に添える auth・設定の行の期限切れの印と CLI の在り処
   './unit/claude-auth-expired.mjs',
-  // 待っているログインをやめる: 見張り・Grok・Devin・Codex の cancel と、時間切れの code（ADR 0243）
+  // 待っているログインをやめる: 見張り・Grok・Devin・Codex の cancel と、時間切れの code
   './unit/login-cancel.mjs',
   // Claude のモデル一覧: CLI の実体（版）が変わったら 30 分の TTL の中でも引き直す
   './unit/claude-catalog-cli-version.mjs',
@@ -912,7 +912,7 @@ const SUITES = [
   './unit/claude-model-match.mjs',
   // Claude の会話一覧（10 秒ごとの引き直し）: 置き場（projects の uuid.jsonl）が変わっていなければ SDK を呼ばず、変わったら呼び直す
   './unit/claude-native-list.mjs',
-  // Claude のモデル一覧: アカウントごとの分離・無効化・秘匿・心拍と bot のアカウント解決（ADR 0329）
+  // Claude のモデル一覧: アカウントごとの分離・無効化・秘匿・心拍と bot のアカウント解決
   './unit/claude-catalog-accounts.mjs',
   './unit/codex-background.mjs',
   './unit/codex-terminals.mjs',
@@ -928,7 +928,7 @@ const SUITES = [
   './unit/react-stage1-sync.mjs',
   './unit/react-perf-results.mjs',
   './unit/design-tokens.mjs',
-  // 操作のメニューを開く「…」はどこでも縦の 3 点（docs/design-system.md「「…」の形」・ADR 0313）
+  // 操作のメニューを開く「…」はどこでも縦の 3 点（docs/design-system.md「「…」の形」）
   './unit/more-icon.mjs',
   // メインの頭（Chats・チャンネル・DM・スレッド・bot のページ）の ≡・⋮・虫眼鏡・✦ は web/icons.mjs の 1 つの絵
   './unit/main-head-icons.mjs',
@@ -978,7 +978,7 @@ const SUITES = [
   // agy の中継の再試行（無停止の更新 段階 3）: 口が数秒つながらなくても、つながる前の失敗だけやり直す。送った後の切れは二重に走らせない
   './unit/agy-relay-retry.mjs',
   // `!` の行を保持役に載せる（無停止の更新 段階 3）: 起動の復元で出力・完了・中断を引き継ぐ
-  // 「途中でサーバーを止めて起こし直す」試験の仕掛け（issue #143 段 1・ADR 0270）: 既存の土台に被せ、普通に止めて普通に起こす。
+  // 「途中でサーバーを止めて起こし直す」試験の仕掛け（issue #143 段 1）: 既存の土台に被せ、普通に止めて普通に起こす。
   // held: のターン（Claude の代用）は続き、ply_shell の start のジョブは今の作りでは消える（段 2・3 で反転する）
   './unit/restart-mode.mjs',
   // 段 2b: Devin・Grok の ACP の子を保持役に載せ、普通に止めて起こし直してもターン・承認・途中送信が続く
@@ -1013,7 +1013,7 @@ const SUITES = [
   './unit/conn-card-logout.mjs',
   // 設定 › Claude のアカウント（web/claude-accounts.mjs）: 送るコマンドの並び（origin/main と同じ）・流れを閉じない決まり・遅れて届く応答
   './unit/claude-accounts-ui.mjs',
-  // コネクターで止まった発言の失敗の行（web/connectors-fail.mjs。ADR 0340 段 3）
+  // コネクターで止まった発言の失敗の行（web/connectors-fail.mjs）
   './unit/connectors-fail-ui.mjs',
   './unit/account-backend-i18n.mjs',
   './unit/opencode-adopt.mjs',
@@ -1025,16 +1025,16 @@ const SUITES = [
   './unit/server-claude-accounts.mjs',
   // 同じ設定の画面の差し替え（web/dom-patch.mjs）を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/dom-patch.mjs）
   './unit/dom-patch-browser.mjs',
-  // サーバー通し: Claude のアカウント別モデル一覧・Mythos・委譲・bot・アカウント切替/入替（ADR 0329）
+  // サーバー通し: Claude のアカウント別モデル一覧・Mythos・委譲・bot・アカウント切替/入替
   './unit/server-claude-account-models.mjs',
-  // サーバー通し: 設定 › 外部 MCP のコネクターの一覧を既定の Claude アカウントで読む（ADR 0340 段 2。オフは main と同じ・オンは会話と同じ組み立て・止める条件ではログイン中へ戻らない）
+  // サーバー通し: 設定 › 外部 MCP のコネクターの一覧を既定の Claude アカウントで読む（オフは main と同じ・オンは会話と同じ組み立て・止める条件ではログイン中へ戻らない）
   './unit/server-claude-connectors-list.mjs',
-  // Claude Agent SDK を配布物に入れず npm から取る（ADR 0208）: 固定の版と package-lock・配布の設定から外す行／integrity・外へ出るパス・途中で止まった展開・オフライン・版の切り替え・peer 依存の解決・同意
+  // Claude Agent SDK を配布物に入れず npm から取る: 固定の版と package-lock・配布の設定から外す行／integrity・外へ出るパス・途中で止まった展開・オフライン・版の切り替え・peer 依存の解決・同意
   './unit/claude-sdk-pin.mjs',
   // 画面として配る web/ の範囲（client.mjs が直接読む web/ui の .mjs を、ホスト・vite・配布物が揃って配る）
   './unit/published-web.mjs',
   './unit/claude-sdk.mjs',
-  // 前の版から Claude を使っていた人は、取得への同意を済ませたものとみなして取る（ADR 0208）
+  // 前の版から Claude を使っていた人は、取得への同意を済ませたものとみなして取る
   './unit/claude-sdk-legacy.mjs',
   // アカウントの認可を Pleiad から回す（疑似端末の偽物と、偽の CLI を本物の疑似端末で）
   './unit/claude-login.mjs',
@@ -1045,10 +1045,10 @@ const SUITES = [
   // 対応を終えた procway-code の会話・設定が残っていても安全に動く
   './unit/server-retired.mjs',
   './unit/server-fork.mjs',
-  // 同じ会話で巻き戻して送り直す（sendMessage の rewind。ADR 0102）: バックエンドの形ごと（Claude・拒否・Codex・巻き戻せない）× 実行中・送信待ち・検査。契約は身代わりのネイティブで
+  // 同じ会話で巻き戻して送り直す（sendMessage の rewind）: バックエンドの形ごと（Claude・拒否・Codex・巻き戻せない）× 実行中・送信待ち・検査。契約は身代わりのネイティブで
   './unit/server-rewind.mjs',
   './unit/server-ux.mjs',
-  // 送った会話の削除（sessions.delete。ADR 0147）: 片付けるデータ・ネイティブの会話は残す・断る条件・承認カード・委譲の親子
+  // 送った会話の削除（sessions.delete）: 片付けるデータ・ネイティブの会話は残す・断る条件・承認カード・委譲の親子
   './unit/server-session-delete.mjs',
   // 変更の記録: sessionChanges の返す時刻・変更者・内容・理由
   './unit/server-session-changes.mjs',
@@ -1058,7 +1058,7 @@ const SUITES = [
   './unit/conversations-storage.mjs',
   // セッション検索（core/session-search.mjs）: 照合（AND・NFKC・"…"・場所はフォルダー名）・発言者・委譲・期間・関連度の順・抜粋の ranges・索引の更新と partial
   './unit/session-search.mjs',
-  // 検索の索引（core/session-search-index.mjs・ADR 0349）: 2 字ずつの語・候補・先頭を残す更新・持ち越しと作り直し・結果が総当たりの照合と同じ
+  // 検索の索引（core/session-search-index.mjs）: 2 字ずつの語・候補・先頭を残す更新・持ち越しと作り直し・結果が総当たりの照合と同じ
   './unit/session-search-index.mjs',
   // 読み込み元（core/session-search-host.mjs）: 保存分は直接・それ以外は getMessages・完了通知とコマンドの行とツールの出力は写さない
   './unit/session-search-host.mjs',
@@ -1070,7 +1070,7 @@ const SUITES = [
   './unit/server-codex-compaction.mjs',
   // 互換の接続先の配線。codex の身代わりと偽の互換 API だけと話す
   './unit/server-compat-endpoints.mjs',
-  // bot の互換の接続先（ADR 0359）。会話・ルーティン・委譲が接続先で走り、消したら止まる
+  // bot の互換の接続先。会話・ルーティン・委譲が接続先で走り、消したら止まる
   './unit/server-bot-compat.mjs',
   './unit/server-delegation-compat.mjs',
   './unit/server-setup-endpoint-only.mjs',
@@ -1112,13 +1112,13 @@ const SUITES = [
   // つながり（link）の張り直し: 中継の障害のあらゆる失敗の仕方（拒否・DNS・shutdown・101 でない応答・headers の失敗）で張り直しが続く
   './unit/remote-reconnect.mjs',
   './unit/remote-plus.mjs',
-  // 端末の受け入れと取り消し（ADR 0248）: 同じアカウントの知らない鍵は承認の窓・取り消した鍵・一緒に外れる端末・ホストだけの操作・もう一度の許可
+  // 端末の受け入れと取り消し: 同じアカウントの知らない鍵は承認の窓・取り消した鍵・一緒に外れる端末・ホストだけの操作・もう一度の許可
   './unit/remote-admission.mjs',
   // 券での中継と受け入れ: 制御の接続の券と accept・受け入れの券の確かめ（他のアカウント・鍵違い・使い回し）・更新の要求・前の版の api
   './unit/remote-tickets.mjs',
   // クラウドのホストへの Plus ブラウザーの受け入れ: 券を通った新しい鍵は確認なしで許可し、PC は承認の窓のまま
   './unit/remote-cloud-browser.mjs',
-  // 審査の招待（ADR 0172）: 同じコードで複数台・台数と 1 時間の上限・期限・取り消しと作り直しで端末が切れる・審査モードでしか作れない。中継とホストをこのプロセスで立てて往復する
+  // 審査の招待: 同じコードで複数台・台数と 1 時間の上限・期限・取り消しと作り直しで端末が切れる・審査モードでしか作れない。中継とホストをこのプロセスで立てて往復する
   './unit/remote-review-invite.mjs',
   // 端末の AI からの委譲の口 /agent（ホスト側。core/remote/agent-port.mjs）: 許可・防火壁・委譲と状態・承認モードの継承と引き上げ・上限・承認の中継と人の答え・取り消し
   './unit/remote-agent.mjs',
@@ -1141,7 +1141,7 @@ const SUITES = [
   // 端末の線は 1 ホスト 1 本: 窓と AI の口が同じ線・流量（/agent が窓の転送で詰まらない）・窓を閉じても委譲できる・再試行・委譲の直前の短い待ち
   './unit/remote-one-link.mjs',
   './unit/remote-device-plus.mjs',
-  // 画面の殻を端末に持つ（ADR 0181）: 束の形と検証・ホストの /static-bundle・端末の保存と配り・ポートが変わったとき・古いホストと古いアプリ
+  // 画面の殻を端末に持つ: 束の形と検証・ホストの /static-bundle・端末の保存と配り・ポートが変わったとき・古いホストと古いアプリ
   './unit/remote-static-bundle.mjs',
   // 静的な束（Plus へ配る画面の殻）の大きさ: Vite が束ねた元ファイル・画面が読まない辞書を外す規則と、読まれないファイルが増えないこと
   './unit/static-bundle-omit.mjs',
@@ -1160,13 +1160,13 @@ const SUITES = [
   './unit/remote-links.mjs',
   './unit/desktop-external-link.mjs',
 
-  // ==== ブラウザーの一本化（ADR 0294〜0297、temporary/browser-unify-plan.md）。段ごとの区画。各段は自分の区画の下にだけ足す（並列の衝突を避ける）====
+  // ==== ブラウザーの一本化（temporary/browser-unify-plan.md）。段ごとの区画。各段は自分の区画の下にだけ足す（並列の衝突を避ける）====
   // --- S0（差し込み口） ---
   // 映像の座標の変換の引っ越し（web/page-coords.mjs）・ページの port の認証（core/page-auth.mjs）・2 つのリスナー（Host・GET だけ・::1・旗・port の引き継ぎ）
   './unit/page-coords.mjs',
   // 中継の 4 つの口（既定は今のまま・差し替えた口が決めた場所で呼ばれる）
   './unit/chrome-relay-hooks.mjs',
-  // 会話の Chrome のウィンドウのダウンロード（会話のタブで始まったものだけ記録・画面へ知らせる・止める・エージェントの命令は断る。ADR 0328）
+  // 会話の Chrome のウィンドウのダウンロード（会話のタブで始まったものだけ記録・画面へ知らせる・止める・エージェントの命令は断る）
   './unit/chrome-downloads.mjs',
   './unit/server-chrome-downloads.mjs',
   // ページの入口の認証（ページの Cookie・本体の Cookie・?token= を受けない）
@@ -1175,7 +1175,7 @@ const SUITES = [
   './unit/pages-listeners.mjs',
 
   // --- A1 映像 ---
-  // 映像の返事ごとの 1 枚と 7 段（ADR 0297）: 見る人ごとの ack・印の時間 S・段の上下・still・stale・lag（偽の Chrome・偽の見る人 2 つ）
+  // 映像の返事ごとの 1 枚と 7 段: 見る人ごとの ack・印の時間 S・段の上下・still・stale・lag（偽の Chrome・偽の見る人 2 つ）
   './unit/screencast-pacing.mjs',
 
   // --- A2 ページの Cookie と中継の範囲 ---
@@ -1250,7 +1250,7 @@ const SUITES = [
   './unit/browser-video-input.mjs',
   './unit/browser-handoff-ai-tab.mjs',
 
-  // ==== bot・Channels・ルーティン（docs/channels.md、ADR 0106〜0114）。パッケージごとの区画。各パッケージは自分の区画の下にだけ足す（並列の衝突を避ける）====
+  // ==== bot・Channels・ルーティン（docs/channels.md）。パッケージごとの区画。各パッケージは自分の区画の下にだけ足す（並列の衝突を避ける）====
   // つなぎ目（core/bots-host.mjs）と土台: 空のままでは何も変えない・例外を出さない・使用量の sessionId・fake の台本の包み外し
   './unit/bots-host.mjs',
   // --- channels (S1) ---
@@ -1278,15 +1278,15 @@ const SUITES = [
   './unit/memory-sources.mjs',
   // 末尾の文: 差分・関係する記憶・渡し済みを繰り返さない・核の写しは始まりと圧縮の後だけ・時刻は末尾だけ
   './unit/memory-tail.mjs',
-  // 記憶の強さ（重み × 新しさ・種類）・markdown の後方互換（知らないキーを捨てない）・核の写しは強さの順で薄れたものを外す（ADR 0118）
+  // 記憶の強さ（重み × 新しさ・種類）・markdown の後方互換（知らないキーを捨てない）・核の写しは強さの順で薄れたものを外す
   './unit/memory-strength.mjs',
   // 記憶の段と作業場所（tier / workspace。markdown の tier / ws・git の本体の canonical・既定・updatedAt を進めない振り分け・AI が人の行の段を変えるときの承認）
   './unit/memory-tier.mjs',
-  // 約束は記憶に書かない（AI・夜の整理は MEMORY_REJECTED。ToDo か気がかりへ）・既存の約束は起動で保存だけへ（AI なし・戻せる）・保存だけは配送・検索・夜の整理に出ない（ADR 0363）
+  // 約束は記憶に書かない（AI・夜の整理は MEMORY_REJECTED。ToDo か気がかりへ）・既存の約束は起動で保存だけへ（AI なし・戻せる）・保存だけは配送・検索・夜の整理に出ない
   './unit/memory-promise.mjs',
-  // 夜の整理の最後の振り分け（約束は先に保存だけ・50 件 / 8000 トークンの束・壊れた返りは段なしのまま・作業場所が決まらなければ保存だけ・止める/再開・取り消しは人の直しを残す。ADR 0363）
+  // 夜の整理の最後の振り分け（約束は先に保存だけ・50 件 / 8000 トークンの束・壊れた返りは段なしのまま・作業場所が決まらなければ保存だけ・止める/再開・取り消しは人の直しを残す）
   './unit/memory-sort.mjs',
-  // 夜の整理は増やすから選び直すへ（選んだ記憶だけを渡す・保存だけ/約束/忘れた記憶は渡さない・重みを使わない・12,000 / 40,000 トークンの上限・段の付け直しはコードが決めて 20 件まで・人の記憶と約束と人が選んだ段は触らず記録に残る・全件で重複を調べる。ADR 0363）
+  // 夜の整理は増やすから選び直すへ（選んだ記憶だけを渡す・保存だけ/約束/忘れた記憶は渡さない・重みを使わない・12,000 / 40,000 トークンの上限・段の付け直しはコードが決めて 20 件まで・人の記憶と約束と人が選んだ段は触らず記録に残る・全件で重複を調べる）
   './unit/memory-nightly.mjs',
   // --- dispatch (S4) ---
   // bot を起こす・配る: @ で起こす・返事の @ で連鎖・［止める］・途中送信とたまった出来事・DM・暗黙では起こさない・末尾（記憶の核の写し）・再起動の戻し・inbox.json
@@ -1295,27 +1295,27 @@ const SUITES = [
   // 置き換えられた会話（#261）: 候補の切り替えで作り直された古い会話は、sessions.send・完了の知らせを今の会話へ転送し、スレッドへ投稿せず参照先も書き換えない
   './unit/bot-superseded.mjs',
   './unit/bot-next-actions.mjs',
-  // bot の投稿へのリアクション（問いへの答えは人・bot・AI のどれでも起こす・bot と AI は DM では起こさない・ほかは次に渡す）と、黙って終えたターン（印・括弧だけの一言は投稿しない。ADR 0109・0119 の追記）
+  // bot の投稿へのリアクション（問いへの答えは人・bot・AI のどれでも起こす・bot と AI は DM では起こさない・ほかは次に渡す）と、黙って終えたターン（印・括弧だけの一言は投稿しない）
   './unit/bot-reactions-silence.mjs',
-  // 人の途中送信で bot のターンの投稿を分ける細かい場合（今の投稿を本文のまま確定・続きは新しい投稿。bot・AI・聞こえた投稿・リアクションは分けない・止める・失敗・返事の @・呼んだ bot への返事。ADR 0117 の追記）と、実サーバーの並び・channelPost
+  // 人の途中送信で bot のターンの投稿を分ける細かい場合（今の投稿を本文のまま確定・続きは新しい投稿。bot・AI・聞こえた投稿・リアクションは分けない・止める・失敗・返事の @・呼んだ bot への返事）と、実サーバーの並び・channelPost
   './unit/bot-steer-split.mjs',
-  // @ の無い投稿の宛先と、聞こえた投稿の手がかり（引用した bot が宛先・無ければ最後に話した bot。宛先の名前を包みの to に付ける。ADR 0128 の追記）
+  // @ の無い投稿の宛先と、聞こえた投稿の手がかり（引用した bot が宛先・無ければ最後に話した bot。宛先の名前を包みの to に付ける）
   './unit/bot-heard-addressee.mjs',
-  // 流れの要約の「作業中の bot」の選び方（bot 専用の使用量の仕組みは ADR 0357 でやめた）
+  // 流れの要約の「作業中の bot」の選び方
   './unit/post-live-bots.mjs',
-  // bot の頭の中（ADR 0126）: 欲求・ふるい・返事の読み取り・思考の流れの束・独り言の写り・思考の流れと気がかりの保存
+  // bot の頭の中: 欲求・ふるい・返事の読み取り・思考の流れの束・独り言の写り・思考の流れと気がかりの保存
   './unit/brain-core.mjs',
   // 心拍（ふるい → 安いモデル → 引き継ぎ・失敗・止める・下限）
   './unit/brain-pulse.mjs',
   // サーバー越し: 心拍を入れた bot（呼ばれたターンの末尾・引き継ぎ・結果の行・漏れ・隠れた会話の書き込みの拒否）
   './unit/brain-server.mjs',
-  // bot の予約（ADR 0140）: 時刻に 1 回起こす・止まっていた間に重なった予約は 1 回・再起動で残る・休憩中は待つ・止めたスレッドは起こさない・取り消し
+  // bot の予約: 時刻に 1 回起こす・止まっていた間に重なった予約は 1 回・再起動で残る・休憩中は待つ・止めたスレッドは起こさない・取り消し
   './unit/brain-wakes.mjs',
   './unit/brain-wakes-server.mjs',
   // bot の会話は Chats の一覧に出さず、あなた待ちのときだけ出す（一覧の行の bot・承認待ち・検索の除外・スマホ通知）
   './unit/bot-sessions-list.mjs',
-  // 通知の一覧（ベルのボタン。ADR 0149）: 重複しない・見ている会話は既読・既読の整合・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則
-  // 会話の ToDo（ADR 0342）: 保存・操作・会話の削除で消える・形式 3 → 4 の移行
+  // 通知の一覧（ベルのボタン）: 重複しない・見ている会話は既読・既読の整合・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則
+  // 会話の ToDo: 保存・操作・会話の削除で消える・形式 3 → 4 の移行
   './unit/session-todos.mjs',
   './unit/workspace-data.mjs',
   // デスクトップ版のページ・データベース: ホストの中継で Plus を読み書きする（作成・編集・削除と元に戻す・DB の行・誤りの形・ログアウト）
@@ -1334,7 +1334,7 @@ const SUITES = [
   './unit/channels-side-ui.mjs',
   './unit/view-address.mjs',
   './unit/frame-routes.mjs',
-  // 会話を開く行き先（web/child-route.mjs。ADR 0318）: 委譲の子・孫は根をメインに・子をモーダルに。保存した id の読み替え
+  // 会話を開く行き先（web/child-route.mjs）: 委譲の子・孫は根をメインに・子をモーダルに。保存した id の読み替え
   './unit/child-route.mjs',
   './unit/channels-threads-index.mjs',
   './unit/home-channel.mjs',
@@ -1346,7 +1346,7 @@ const SUITES = [
   './unit/drafts-store.mjs',
   // 流れ (W2): @ の補完の判定・候補の絞り込み・リアクションの札と先取り・時刻の文言・スレッドを開く口の配線（描画とキーは tests/browser/channels.cjs）
   './unit/channels-feed-ui.mjs',
-  // 入力欄を Chats に揃えた分 (ADR 0116): 送る本文と添付の印・書きかけの保存と上限・添付つきの投稿の描き方・配線。画面の打鍵は tests/browser/channels-composer.cjs
+  // 入力欄を Chats に揃えた分: 送る本文と添付の印・書きかけの保存と上限・添付つきの投稿の描き方・配線。画面の打鍵は tests/browser/channels-composer.cjs
   './unit/channels-composer-ui.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
@@ -1377,7 +1377,7 @@ const SUITES = [
   './unit/memory-learn.mjs',
   './unit/memory-episodes.mjs',
   './unit/memory-learn-gate.mjs',
-  // 夜の整理の走り方: ほかのターンで止まらない・走っている会話は次へ・飛ばした回数と理由・失敗の間隔・対象を絞った実行（ADR 0118）
+  // 夜の整理の走り方: ほかのターンで止まらない・走っている会話は次へ・飛ばした回数と理由・失敗の間隔・対象を絞った実行
   './unit/memory-learn-schedule.mjs',
   // テストランナー自身（tests/lib/runner*.mjs）: 引数・登録の検査・--shard の分け方・--jobs の worker・異常系・環境の隔離。試験用の小さな suite を子プロセスで走らせる（実際の suite は走らせない）
   './unit/runner-contract.mjs',

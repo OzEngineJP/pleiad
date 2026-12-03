@@ -1,4 +1,4 @@
-// スレッドの bot の返事の「書きかけ」を、保存より先に、書いたそばから投稿の本文の下へ出す（ADR 0367）。
+// スレッドの bot の返事の「書きかけ」を、保存より先に、書いたそばから投稿の本文の下へ出す。
 // 流れは、開いているスレッドの画面にだけ届く（core/server.mjs の「スレッド」の枠。web/channels/thread.mjs が watchSession で宣言する）。
 //   - 受けた出来事（text.delta・text.end・tool.start）は、会話ごとに貯めるだけにする。描くのは 1 コマに 1 回（web/live-turn.mjs の appendText と同じ）
 //   - 出すのは「確定前の分」: 書きかけの全体から、保存された投稿の本文を先頭から外した残り（web/channels/stream-model.mjs）。

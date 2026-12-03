@@ -209,7 +209,7 @@ async function macKeychain(t, root) {
 }
 
 /**
- * Mac の実機の M7・M8 を受けた直し（ADR 0351）。偽の security と偽の CLI の失敗で確かめる（本物の鍵束・CLI には触れない）
+ * Mac の実機の M7・M8 を受けた直し。偽の security と偽の CLI の失敗で確かめる（本物の鍵束・CLI には触れない）
  *   M7: 項目が有るのに CLI・使用量が断られた = 鍵束を開けなかった（ロック中）か、サーバー側で取り消された（M6 は未確認で見分けられない）。
  *       期限切れの印は付けず、会話は keychainAuth（再送と、ログインし直しも出す）、使用量は keychain の行（ログインし直しも出す）にする
  *   M8: ssh で起動したら止める（ssh）
@@ -380,7 +380,7 @@ async function macAuthFailures(t, root) {
 }
 
 /**
- * 退避した項目（<claude-usage>/<名前>.pleiad-moved-<日時>-<uuid>）は 30 日後に消す（ADR 0350）。
+ * 退避した項目（<claude-usage>/<名前>.pleiad-moved-<日時>-<uuid>）は 30 日後に消す。
  * 名前の形が合うものだけを、日時が 30 日より前のときだけ消す。ほかのアカウントのフォルダ・日時が読めないもの・新しいものは残す
  */
 async function archiveSweep(t, root) {
@@ -441,10 +441,10 @@ export default async function (t) {
     const own = accounts.usageDir(id);
     await fs.mkdir(own, { recursive: true });
 
-    // コネクターがオフでも専用フォルダのログインが要る（会話用のトークンへ戻らない。ADR 0353）
+    // コネクターがオフでも専用フォルダのログインが要る（会話用のトークンへ戻らない）
     await assert.rejects(wiring.resolve(id), { code: 'connectors-ownDirLogin' });
     await wiring.settings.setEnabled(id, true);
-    // 入口の設定は enabled だけ。b1 の時代の mode が書かれていても読まない・書き直すと消える（ADR 0350）
+    // 入口の設定は enabled だけ。b1 の時代の mode が書かれていても読まない・書き直すと消える
     assert.deepEqual(await wiring.settings.read(id), { enabled: true });
     await fs.writeFile(path.join(dataDir, 'claude-account-connectors.json'), JSON.stringify({ version: 1, accounts: { [id]: { enabled: true, mode: 'b1' } } }));
     assert.deepEqual(await wiring.settings.read(id), { enabled: true });

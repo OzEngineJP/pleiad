@@ -74,13 +74,13 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     alwaysAllow: true,
     login: true,
     logout: true,
-    // 会話ごとのアカウント（Pleiad の台帳。アカウントごとの専用フォルダのログイン。ADR 0353）を選べる。server は account を渡す（core/claude-accounts.mjs）
+    // 会話ごとのアカウント（Pleiad の台帳。アカウントごとの専用フォルダのログイン）を選べる。server は account を渡す（core/claude-accounts.mjs）
     accounts: 'token',
     // 互換の接続先（Anthropic 互換）を会話ごとに選べる。server は endpoint を渡す（core/compat-endpoints.mjs）
     compatEndpoints: true,
-    // 入力欄の `!`: Pleiad がホストで走らせ、結果を次のターンの始めに shouldQuery: false の行で渡す（runTurn の shellAppends。ADR 0054）
+    // 入力欄の `!`: Pleiad がホストで走らせ、結果を次のターンの始めに shouldQuery: false の行で渡す（runTurn の shellAppends）
     shell: 'host',
-    // ply_shell を受け取り、Bash・PowerShell を disallowedTools で切れる（ADR 0227）
+    // ply_shell を受け取り、Bash・PowerShell を disallowedTools で切れる
     plyShell: true,
     nativeShellOff: true,
     nativeMcpOff: true,
@@ -107,7 +107,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     hostTools: covered,   // ply_control の sessions.setTitle / setStatus / fork で同じことができる
     plyAgents: true,    // ply_agents を mcp_servers に、その instructions を developerInstructions に渡す
     plyInstructions: true, // Pleiad の指示は ply_agents の instructions の後ろに足されて同じ欄に届く
-    // ply_computer（runArgs.computerRuntime）を mcp_servers に、指示を developerInstructions に渡す。同梱の computer use は切る（ADR 0074）。
+    // ply_computer（runArgs.computerRuntime）を mcp_servers に、指示を developerInstructions に渡す。同梱の computer use は切る。
     // MCP の image は gpt-5.x では自動で、gpt-6 系のコードモードでは image() で渡したときモデルに見える（指示文で頼む）
     computerUse: { images: 'inline', waitSliceMs: null },
     alwaysAllow: true,  // acceptForSession
@@ -115,11 +115,11 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     logout: true,
     // 互換の接続先（OpenAI Responses 互換）を会話ごとに選べる（core/compat-endpoints.mjs）
     compatEndpoints: true,
-    // 入力欄の `!`: app-server の thread/shellCommand で走らせる（下の shell。ADR 0054）
+    // 入力欄の `!`: app-server の thread/shellCommand で走らせる（下の shell）
     shell: 'native',
     // ply_shell を受け取る。Codex のシェルはまだ切らない。口はある（thread/start の config の features.shell_tool: false を、
     // 内部呼出しが既に会話ごとに使っている。codex 0.169.0 の features list で stable）。通常の会話で切ると、サンドボックスと安全判定も外れるので、
-    // 切ってよいか・切った後の代わりの判定を確かめてから対応にする（ADR 0227）
+    // 切ってよいか・切った後の代わりの判定を確かめてから対応にする
     plyShell: true,
     nativeShellOff: todo('#108'),
     nativeMcpOff: true,
@@ -154,7 +154,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     alwaysAllow: true,      // session/request_permission の allow_always を使う
     login: true,
     // ACP の logout（initialize の agentCapabilities.auth.logout を返す版だけ。返さない版は auth.status が logout: false を返し、画面は［ログアウト］を出さない）。
-    // 1 つ目のログインはこの PC の Antigravity のアプリ・端末の agy と共用なので、画面は確かめてから外す（agents.mjs の logoutConfirm。ADR 0365）
+    // 1 つ目のログインはこの PC の Antigravity のアプリ・端末の agy と共用なので、画面は確かめてから外す（agents.mjs の logoutConfirm）
     logout: true,
     // ply_computer は束ねた 1 本の中継に載せて渡す。MCP の画像は agy がファイルに退避し、モデルは view_file で読む
     // ので、保存先のパスも書く（images: 'path'）。1 回の呼び出しは 3 分で切れ、設定では伸びなかった（stream-json で 1.2.14 の実測。ACP でも同じとみなして据え置く）ので、ロックの待ちは 150 秒ごとに分けて返す
@@ -163,7 +163,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     rewind: covered,              // 巻き戻しの口も無い -> Pleiad の写しで戻す
     approvals: 'interactive', // session/request_permission を Pleiad の承認カードへ繋ぐ
     mcpApproval: 'agent',
-    // 2 つ目以降のアカウントは、トークンをファイルに保存させて別の置き場に分ける（AGY_CLI_FORCE_FILE_TOKEN_STORAGE と --app-data-dir。1 つ目は OS の鍵束のまま。ADR 0222）
+    // 2 つ目以降のアカウントは、トークンをファイルに保存させて別の置き場に分ける（AGY_CLI_FORCE_FILE_TOKEN_STORAGE と --app-data-dir。1 つ目は OS の鍵束のまま）
     accounts: 'agent',
     compatEndpoints: impossible('agy 1.4.7 の customModelsConfig は Gemini API key 専用で、Google アカウントでは無視される', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     compact: true,          // /compact を session/prompt で送る
@@ -181,8 +181,8 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     // （antigravity-context.mjs の prepareAgent。足さないとカスタムエージェント化で指示が抜け落ちる）
     plyAgents: true,
     plyInstructions: true,
-    shell: 'host',          // Pleiad が実行し、その結果を次のターンの発言に含める（ADR 0054）
-    // ply_shell はまだ渡さない（ADR 0227 の理由は stream-json の口のもので、ACP の mcpServers なら渡せる見込み。再判定は ADR 0365 の残る課題。それまで印は据え置く）
+    shell: 'host',          // Pleiad が実行し、その結果を次のターンの発言に含める
+    // ply_shell はまだ渡さない。制約は stream-json の接続方式にあり、ACP の mcpServers で渡せるかを再確認するまでは対応状況を据え置く。
     plyShell: impossible('Pleiad の MCP はカスタムエージェント経由でしか渡せず、必ずカスタムエージェントにすると作業場所の AGENTS.md を読まなくなる（ADR 0227）', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     nativeShellOff: impossible('run_command を外すと作業場所の AGENTS.md を読まなくなる', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     nativeMcpOff: impossible('会話ごとに 1 つずつ MCP を止める設定が無い（inheritMcp で全止めのみ）', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
@@ -222,7 +222,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyContext: 'turn',     // そのターンだけ専用のサーバーを起こし、ply_context はターンごとの口を中継で渡す（opencode-context.mjs）
     computerUse: { images: 'inline', waitSliceMs: null },
     shell: 'host',          // 入力欄の `!` は Pleiad が走らせ、次のターンの始めに返答を起こさない行（noReply）で渡す
-    // ply_shell を受け取り、会話の権限で bash を拒否して切れる（ADR 0227。既定は切る: エージェントの記述の shellDefault）
+    // ply_shell を受け取り、会話の権限で bash を拒否して切れる（既定は切る: エージェントの記述の shellDefault）
     plyShell: true,
     nativeShellOff: true,
     nativeMcpOff: true,
@@ -266,7 +266,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     shell: 'host',
     plyShell: true,
     nativeShellOff: true,              // 会話限定 disabled_tools で native shell tools を外す
-    // 止める名前があるターンだけ、設定の置き場（DEVIN_CONFIG_HOME）を写しに替え、写しの mcp_config.json で disabled にする（ADR 0336）。
+    // 止める名前があるターンだけ、設定の置き場（DEVIN_CONFIG_HOME）を写しに替え、写しの mcp_config.json で disabled にする。
     // 作業場所の .devin/mcp_config.json・.mcp.json の定義は写しの外で、同じ名前なら作業場所が勝つので止められない（'user'）。
     // 写しはリンクでつなぐので、シンボリックリンクを作れない PC では止める手が無いものとして読む（mcp-off-home.mjs の nativeMcpOffMode）
     nativeMcpOff: 'user',
@@ -310,7 +310,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyShell: true,
     nativeShellOff: true,       // agent-profile の disallowedTools で bash を外す（grok-hooks.mjs）
     // disabled_mcp_servers は効くが、GROK_HOME を写しに替えると Grok の auth.json の更新（一時ファイルからの rename）が本物に届かず、
-    // ログインが切れうる。写しのコードは入れていない。外す前に確かめることは ADR 0336 の「Grok の鍵を外す前に確かめること」
+    // ログインが切れうる。写しのコードは入れていない。外す前に確かめることは 「Grok の鍵を外す前に確かめること」
     nativeMcpOff: impossible('会話ごとにネイティブ設定の MCP を止める手段が無い', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     steer: true,
     handover: true,      // ACP の CLI を保持役に載せ、新しいサーバーが付け直す（acp-held.mjs）
@@ -326,7 +326,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
  * 能力ではないので、false は「未対応」ではなく、そのエージェントの特徴（そろえる対象ではない）。
  */
 export const AGENT_TRAITS = definePerAgentMap('AGENT_TRAITS', {
-  // 秘密情報は CLAUDE_ENV_FILE（値ファイルを読むスクリプト）で Bash のシェルにだけ届く。PowerShell ツールには渡らない（ADR 0284）
+  // 秘密情報は CLAUDE_ENV_FILE（値ファイルを読むスクリプト）で Bash のシェルにだけ届く。PowerShell ツールには渡らない
   claude: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: false, promptDelivery: true, liveSecrets: true, secretsViaEnvFile: true },
   codex: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: false, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
   // 強さはモデル名に入り、人格は会話の始めに固定され、失敗の理由は Pleiad が控えに残す。渡ったかは session/prompt を書く前後で区別できる

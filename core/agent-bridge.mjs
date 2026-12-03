@@ -43,13 +43,13 @@ export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kin
   // backend は無効のときも required にしない（省いたら、設定が無効だと言うエラーで導く。ホストへ任せるときはホストの設定で決まる）。
   // kind はどちらでも必須（振り分けの記録にも残す）
   // host はリモートのホストへ任せる（端末側・ホスト側の両方がオンのホストがあるときだけ出す。docs/agent-delegation.md「リモートのホストへ任せる」）
-  // account は backend と一緒に書き、子の登録アカウントを固定する（ply_usage の account の値。ADR 0205）
-  // endpoint は子を互換の接続先（ply_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない（ADR 0361）
+  // account は backend と一緒に書き、子の登録アカウントを固定する（ply_usage の account の値）
+  // endpoint は子を互換の接続先（ply_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
   tool('ply_delegate', delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, isolate: { type: 'boolean' }, account: str, endpoint: str,
     ...(hosts.length || managed ? { host: str } : {}) }, ['kind', 'task']),
   tool('ply_task_status', agentT(locale, 'bridge.tools.ply_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
   tool('ply_task_wait', agentT(locale, 'bridge.tools.ply_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
-  // backend・model・effort・account は子の設定を替える（次のターンから。ADR 0134・0205）。設定だけなら message を省ける
+  // backend・model・effort・account は子の設定を替える（次のターンから）。設定だけなら message を省ける
   tool('ply_task_send', agentT(locale, 'bridge.tools.ply_task_send'), { taskId: str, message: str, backend: { type: 'string', enum: [...backends] }, model: str, effort: str, account: str }, ['taskId']),
   tool('ply_task_cancel', agentT(locale, 'bridge.tools.ply_task_cancel'), { taskId: str }, ['taskId']),
   tool('ply_task_list', agentT(locale, 'bridge.tools.ply_task_list'), {}),
@@ -93,7 +93,7 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
       if (m?.jsonrpc !== '2.0' || typeof m.method !== 'string') return reply(400);
       if (m.id === undefined) return reply(202);
       let result;
-      if (m.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'ply_agents', version: '1.0.0' } };  // instructions は systemPrompt の append だけで渡す（二重にしない。ADR 0169）
+      if (m.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'ply_agents', version: '1.0.0' } };  // instructions は systemPrompt の append だけで渡す（二重にしない）
       else if (m.method === 'ping') result = {};
       else if (m.method === 'tools/list') result = { tools: agentTools(locale, hosts(), backends(), kinds(), routing(), managed) };
       else if (m.method === 'tools/call') {

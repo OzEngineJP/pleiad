@@ -1,6 +1,6 @@
-// ply_control（操作の一覧。ADR 0081）が実エージェント（Claude）に渡り、検索と設定の読み出しを呼んで結果を使えること。
+// ply_control（操作の一覧）が実エージェント（Claude）に渡り、検索と設定の読み出しを呼んで結果を使えること。
 // 別の会話に目印を残し、新しい会話で search_sessions に探させ、get_setting で設定の値を読ませる。
-// 承認が要る設定の変更（set_setting で確認を切る）は待たずに承認待ちで返ってターンが終わり、後で許可すると、結果の通知がその会話に届いて Claude が答える（ADR 0088）。
+// 承認が要る設定の変更（set_setting で確認を切る）は待たずに承認待ちで返ってターンが終わり、後で許可すると、結果の通知がその会話に届いて Claude が答える。
 import crypto from 'node:crypto';
 
 export const name = 'control';

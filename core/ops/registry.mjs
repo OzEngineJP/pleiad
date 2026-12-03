@@ -1,4 +1,4 @@
-// 操作の一覧（レジストリ）。画面・MCP・CLI が外へ出す操作の正本（ADR 0080）。
+// 操作の一覧（レジストリ）。画面・MCP・CLI が外へ出す操作の正本。
 //
 // 操作は defineOp、設定は defineSetting で定義し、createRegistry で集める。口はすべて registry.invoke を通り、
 // 入力の検査・権限（policy.mjs）・記録・伏せ字をここで 1 回だけ行う。handler は人間の操作と同じ store・同じイベントを使う。
@@ -51,7 +51,7 @@ export function defineOp(def) {
   if (def.riskOf !== undefined && typeof def.riskOf !== 'function') fail(id, 'riskOf must be a function (ctx, args) => risk');
   if ((def.risk === 'guarded' || def.riskOf) && typeof def.confirm !== 'function')
     fail(id, 'an op that can be guarded needs confirm(ctx, args) (the approval card line and the receipt)');
-  // 承認カードの言葉の組（見出し・項目名・許可のボタン・畳んだ 1 行・⚠・通知）。画面の辞書 ui:chat.opApproval.<組> にある。無ければ共通の言葉（ADR 0088 追記）
+  // 承認カードの言葉の組（見出し・項目名・許可のボタン・畳んだ 1 行・⚠・通知）。画面の辞書 ui:chat.opApproval.<組> にある。無ければ共通の言葉
   if (def.approvalWords !== undefined && !(typeof def.approvalWords === 'string' && APPROVAL_WORDS_RX.test(def.approvalWords)))
     fail(id, 'approvalWords must be a word set name of ui:chat.opApproval (lowercase start, letters only)');
   if (def.approvalWords !== undefined && typeof def.confirm !== 'function') fail(id, 'approvalWords is for an op that can be guarded (it has confirm)');
@@ -180,14 +180,14 @@ export function stableStringify(value) {
   return JSON.stringify(value) ?? 'null';
 }
 
-/** 承認の受領証。承認した変更（操作・引数・承認時の前の値）の印。書く直前に今の値で作り直して合わなければ、別の変更として聞き直す（ADR 0049 の確認票と同じ考え） */
+/** 承認の受領証。承認した変更（操作・引数・承認時の前の値）の印。書く直前に今の値で作り直して合わなければ、別の変更として聞き直す */
 export const receiptOf = (opId, args, before) => crypto.createHash('sha256').update(stableStringify([opId, args, before ?? null])).digest('hex').slice(0, 32);
 
 // 許可のあとに値が変わって聞き直す上限（これを超えて変わり続けたら STALE）
 const RECEIPT_RETRIES = 2;
 
 /**
- * 承認が要る呼び出し（policy の ask）。承認を待たずに返す（ADR 0088）。
+ * 承認が要る呼び出し（policy の ask）。承認を待たずに返す。
  * confirm(ctx, args) が承認カードに出す変更（{ key, rows, loosens } か説明の文字列）を返し、
  * deps.approve({ op, change, receipt, reason, actor, requestId?, proceed }) が会話にカードを出して { pending: true, requestId } か
  * { allow: false, code } をすぐ返す。人が許可したら、サーバーが proceed() を呼ぶ: 前の値を読み直して受領証を作り直し、
@@ -221,7 +221,7 @@ async function approval(ctx, op, args, failure, run) {
   return ask(0, null);
 }
 
-/** 承認待ちの返り値。エージェントへの文（会話の言語）と requestId。結果は後で会話に届く（ADR 0088） */
+/** 承認待ちの返り値。エージェントへの文（会話の言語）と requestId。結果は後で会話に届く */
 function pendingResult(locale, opId, key, words, requestId) {
   const message = opId === 'settings.set'
     ? agentT(locale, 'ops.pending', { target: targetText(locale, opId, key), requestId })
@@ -337,7 +337,7 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
     const run = async () => {
       if (risk !== 'read') await deps.audit?.({ op: op.id, risk, reason: verdict.reason, actor, sessionScope: op.scope });
       try {
-        // 画面（人）には、画面が読む全量の形を返せる（uiHandler）。AI・CLI は handler の、件数と字数に上限のある形（ADR 0091 追記）
+        // 画面（人）には、画面が読む全量の形を返せる（uiHandler）。AI・CLI は handler の、件数と字数に上限のある形
         const handle = () => op.uiHandler && principal.by === 'human' ? op.uiHandler(ctx, parsed.data) : op.handler(ctx, parsed.data);
         const result = principal.by === 'agent' && sessionId && deps.withSessionWrite
           ? await deps.withSessionWrite(sessionId, handle) : await handle();

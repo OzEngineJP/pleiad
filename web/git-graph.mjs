@@ -1,4 +1,4 @@
-// git パネルのコミットのグラフ（docs/design-system.md「git の動き」、ADR 0135）。DOM に触れない部分（レーンの割り当て・範囲の判定）と、
+// git パネルのコミットのグラフ（docs/design-system.md「git の動き」）。DOM に触れない部分（レーンの割り当て・範囲の判定）と、
 // 1 行ぶんの SVG の座標を作る部分。線の色は線の族だけ（HEAD の筋は --line-blue、ほかは --line-strong。差分の緑・赤は使わない）。
 
 export const ROW_H = 30;
@@ -50,7 +50,6 @@ export function layoutGraph(commits, { withWorktree = false, headHash = null } =
  * 範囲に入るコミット（行の添字の Set）と、比べる起点の行。
  *  - uncommitted: 作業ツリーの行だけ。起点は HEAD
  *  - commit: 押したコミットだけ。起点は null
- * （「この会話の間」の範囲は ADR 0354 でやめた）
  */
 export function rangeNodes(layout, commits, { kind, hash = null, head = null }) {
   const offset = layout.rows[0]?.wt ? 1 : 0;

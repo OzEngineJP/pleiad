@@ -140,7 +140,7 @@ export default async function (t) {
       limited.outcome === "limited" && interruption?.endpoint === id && interruption.resetsAt > Date.now(), JSON.stringify(interruption));
     await cmd("setTurnSettings", { sessionId: limitSession, endpoint: "" });
     await cmd("setTurnSettings", { sessionId: limitSession, endpoint: id });
-    // 解除の前でも人の再開は断らず、選び直した互換接続先でそのまま送る（上限で先に止めない。まだ断られるなら、そのターンがまた止まる。ADR 0352）
+    // 解除の前でも人の再開は断らず、選び直した互換接続先でそのまま送る（上限で先に止めない。まだ断られるなら、そのターンがまた止まる）
     const resumeFrom = c.mark();
     const resumeError = await rejects(cmd("resume", { sessionId: limitSession }));
     await c.waitFor(e => e.type === "turnEnd" && e.sessionId === limitSession, { from: resumeFrom, ms: 10000 });

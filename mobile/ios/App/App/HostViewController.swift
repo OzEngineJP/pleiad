@@ -1,4 +1,4 @@
-// ホストの窓。127.0.0.1 のプロキシを開き、main frame の同じオリジンだけに plyRemote を渡す（ADR 0174）。
+// ホストの窓。127.0.0.1 のプロキシを開き、main frame の同じオリジンだけに plyRemote を渡す。
 import UIKit
 import WebKit
 import PleiadRemote

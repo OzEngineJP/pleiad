@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/git-panel.cjs
-// git パネル（docs/design-system.md「git の動き」、ADR 0135）: Ctrl+Shift+G・タブ（線画 + 語）・コミットの行を開く箱（同時に 1 つ・Esc）・
+// git パネル（docs/design-system.md「git の動き」）: Ctrl+Shift+G・タブ（線画 + 語）・コミットの行を開く箱（同時に 1 つ・Esc）・
 // 差分（左右は常に折り返す・新規のファイルは 1 列）・キーボード。
 // Open an isolated AGENT_HOST_BACKENDS=fake server first (token git-panel-test, port 7433, AGENT_HOST_LOCALE=ja). Never run against live data.
 // 「コミットしていない分」の一覧はグラフの下に出さず、「未コミットの変更」の行の箱にまとめる（作業場所に未コミットの変更があれば、その箱を初めから開く。
@@ -46,7 +46,7 @@ async (page) => {
   // 読み込み中の仮行には開く箱も山形もない。履歴が届いてから実際の行を数える。
   const graphRows = page.locator('.cg-row:not(.sk)');
   await page.waitForFunction(() => document.querySelectorAll('.cg-row:not(.wt, .sk)').length >= 3);
-  // 範囲の切り替え（「この会話の間」）は ADR 0354 で消した。残る範囲は「コミットしていない変更」と履歴だけなので、切り替えは出さない
+  // 範囲の切り替え（「この会話の間」）は で消した。残る範囲は「コミットしていない変更」と履歴だけなので、切り替えは出さない
   check(await page.locator('.rbar, [data-rg]').count() === 0, 'no range switch: only the uncommitted changes and the history remain');
   const rowCount = await graphRows.count();
   check(rowCount >= 3, 'the graph has commit rows');

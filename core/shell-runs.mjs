@@ -1,4 +1,4 @@
-// 入力欄の `!`（シェルの行）で走らせたコマンドの管理（ADR 0054、docs/multi-backend.md「シェルの行」）。
+// 入力欄の `!`（シェルの行）で走らせたコマンドの管理（docs/multi-backend.md「シェルの行」）。
 //
 // - 走らせ方はバックエンドの capabilities.shell で決まる
 //   - 'host'   … Pleiad がホストのシェルで走らせ（core/host-shell.mjs）、結果を会話の「未送の追記」（会話の記録の shellPending）に貯める。
@@ -6,16 +6,16 @@
 //   - 'native' … エージェントが走らせる（Codex の thread/shellCommand）。記録もエージェントの会話に残る
 //   - 無し     … 使えない（Antigravity）
 // - エージェントは返答しない。送信待ち（outbox）にも送り直しの控え（receipts）にも積まない。同じ runId は 2 度走らせない
-// - 'host' の会話では、行ごとに「渡さない」を選べる（ADR 0055）。渡さなかった行は次の発言の後、会話の記録の shellKept に移して会話に残す
+// - 'host' の会話では、行ごとに「渡さない」を選べる。渡さなかった行は次の発言の後、会話の記録の shellKept に移して会話に残す
 // - 出来事: shell.start / shell.output / shell.done / shell.skip / shell.handed（全部の接続へ）
 // - 'host' の行は、保持役があれば保持役の子に載せる（無停止の更新 段階 3。core/shell-held.mjs）。サーバーを再起動しても走り続け、新しいサーバーが復元して
-//   出力の続きと終わりを受ける。サーバーは終わりに子を止めない（起動で引き取る。ADR 0270）
+//   出力の続きと終わりを受ける。サーバーは終わりに子を止めない（起動で引き取る）
 import { messageShellKey, runHostShell, shellKey, shellLines } from './host-shell.mjs';
 
 export const SHELL_TIMEOUT_MS = 10 * 60 * 1000;
 /** 控えておく終了コードの数（会話ごと。古いものから捨てる） */
 const EXITS_KEEP = 200;
-/** 渡さなかった行を残す数（会話ごと。古いものから捨てる。ADR 0055） */
+/** 渡さなかった行を残す数（会話ごと。古いものから捨てる） */
 const KEPT_KEEP = 20;
 /** 渡さなかった行に残す出力（stdout・stderr それぞれ）。越えた分は捨て、truncated を立てる */
 const KEPT_OUTPUT_MAX = 32 * 1024;
@@ -32,7 +32,7 @@ export const shellMode = (backend) => {
  * @param emit 出来事を全部の接続へ流す（server の emitGlobal）
  * @param timeoutMs 上限。既定 10 分（AGENT_HOST_SHELL_TIMEOUT_MS で短くできる。テスト用）
  * @param holder 保持役の口（core/shell-held.mjs の createShellHolder）。無ければ 'host' の行はいつもサーバーの子
- * @param envFor 'host' の行のシェルに足す環境変数（秘密情報と変数。ADR 0217）。(run) => Promise<{ NAME: value }>
+ * @param envFor 'host' の行のシェルに足す環境変数（秘密情報と変数）。(run) => Promise<{ NAME: value }>
  */
 export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AGENT_HOST_SHELL_TIMEOUT_MS) || SHELL_TIMEOUT_MS, runHost = runHostShell, holder = null, envFor = async () => ({}) }) {
   const runs = new Map();          // runId -> 走っている分 { sessionId, runId, command, cwd, at, backend, stdout, stderr, ac, mode, held? }
@@ -58,7 +58,7 @@ export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AG
     // 送り直された同じ runId は走らせない（つながり直しの再送で 2 回走る事故を防ぐ）
     if (seen.has(runId)) return { runId, duplicate: true };
     seen.add(runId);
-    // 秘密情報と変数（ADR 0217）。走らせる前に読む（start が返る前にプロセスを起こす今の順を変えない）。読めなくても行は走らせる（足さないだけ）
+    // 秘密情報と変数。走らせる前に読む（start が返る前にプロセスを起こす今の順を変えない）。読めなくても行は走らせる（足さないだけ）
     const env = mode === 'host' ? await Promise.resolve().then(() => envFor({ sessionId, cwd })).catch(e => { console.error('shell: 秘密情報と変数を読めなかった:', e?.code ?? e?.message ?? e); return {}; }) ?? {} : {};
     const run = { sessionId, runId, command, cwd, at: new Date().toISOString(), backend: backend.id, mode, stdout: '', stderr: '', skip: false, ac: new AbortController(), env };
     runs.set(runId, run);
@@ -140,7 +140,7 @@ export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AG
       ...(run.mode === 'native' ? { stdout, stderr: null } : {}) });
   }
 
-  /** 終わるまで最長 ms 待って結果を返す（shell.run の AI の呼び出し。ADR 0105）。待ちきれなければ null（走り続ける）。知らない runId も null */
+  /** 終わるまで最長 ms 待って結果を返す（shell.run の AI の呼び出し）。待ちきれなければ null（走り続ける）。知らない runId も null */
   async function wait(runId, ms) {
     const run = runs.get(runId);
     if (run && !finished.has(runId)) {
@@ -158,7 +158,7 @@ export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AG
     return true;
   }
   /**
-   * 行を次の発言で渡すか（'host' の会話だけ。ADR 0055）。走っている間も、終わって未送の追記にある間も切り替えられる。
+   * 行を次の発言で渡すか（'host' の会話だけ）。走っている間も、終わって未送の追記にある間も切り替えられる。
    * 次の発言と一緒に渡しかけている間（appendsFor から delivered まで）と、もう渡した行は切り替えない
    */
   async function setSkip({ sessionId, runId, skip, backend }) {
@@ -202,7 +202,7 @@ export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AG
     for (const run of runs.values()) if (run.sessionId === sessionId) { run.ac.abort(); n++; }
     return n;
   }
-  /** 全部止める（アプリの終了。同期）。保持役の子は札を外して止める（次の起動が引き取らない。ADR 0270 決定 4） */
+  /** 全部止める（アプリの終了。同期）。保持役の子は札を外して止める（次の起動が引き取らない） */
   function stopAll() {
     for (const run of runs.values()) { if (run.held) run.held.stop(); else run.ac.abort(); }
   }
@@ -210,7 +210,7 @@ export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AG
   const runningIn = (sessionId) => [...runs.values()].some(r => r.sessionId === sessionId);
   /** 走っている分の一覧（running の shells。デスクトップの切り替えが待つ作業に数える。desktop/switch.cjs）。held は保持役に載っていて、引き継ぎで新しいサーバーへ渡せる分（待たない） */
   const list = () => [...runs.values()].map(r => ({ sessionId: r.sessionId, runId: r.runId, command: String(r.command ?? '').slice(0, 200), at: r.at, ...(r.held ? { held: true } : {}) }));
-  /** 走っているシェルの作業ディレクトリ（worktree を消してよいかの確かめに使う。ADR 0089） */
+  /** 走っているシェルの作業ディレクトリ（worktree を消してよいかの確かめに使う） */
   const cwds = () => [...runs.values()].map(r => r.cwd).filter(Boolean);
   /**
    * この会話で走っている分が全部終わるまで待つ。'native'（Codex）の会話で次のターンを始める前に使う。
@@ -246,7 +246,7 @@ export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AG
 
   /**
    * 次の発言がエージェントに渡った。'host' の分は未送の追記から外して終了コードを控え、'native' の分と合わせて「渡した」を出す。
-   * 「渡さない」の分は、渡さないまま会話に残す行（shellKept）へ移す（ADR 0055）
+   * 「渡さない」の分は、渡さないまま会話に残す行（shellKept）へ移す
    * @param ids appendsFor が返した runId（'host' の会話）。省けば 'native' の分だけ
    * @param skipped appendsFor が返した「渡さない」の runId
    */
@@ -328,7 +328,7 @@ export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AG
     truncated: e.truncated || undefined, at: e.at, backend: e.backend, runId: e.runId });
 
   /**
-   * 渡さなかった行（shellKept）を履歴の中に差す（ADR 0055）。走らせた時刻より後の最初の人の発言の前（渡した行が並ぶ場所と同じ）。
+   * 渡さなかった行（shellKept）を履歴の中に差す。走らせた時刻より後の最初の人の発言の前（渡した行が並ぶ場所と同じ）。
    * 後に人の発言が無ければ末尾
    */
   function placeKept(messages, sidecar) {

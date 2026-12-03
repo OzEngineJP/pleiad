@@ -1,4 +1,4 @@
-// 自動の振り分けの子が仕事を始める前に断られたら、次の候補へ任せ直す（ADR 0302）をサーバー全体で確かめる。
+// 自動の振り分けの子が仕事を始める前に断られたら、次の候補へ任せ直すをサーバー全体で確かめる。
 // 委譲先は偽の agy（tests/lib/fake-agy.mjs: limit-no-reply は返事の前に上限で断る・error-body は本文を書いてから失敗・
 // limit-after-reply は返事を終えてから上限だが、ACP では終わりを区別しないので上限として任せ直す）と手元の偽物（fail・fail-auth tool）。
 // 本物の自動選択のサービス・LLM へは送らない
@@ -92,7 +92,7 @@ export default async function (t) {
       && done.backend === 'fake' && done.model === 'fast' && done.sessionId === oldChild && done.result.includes('limit-no-reply'),
       JSON.stringify({ s: done?.status, b: done?.backend }));
     const attempts = done?.routing?.attempts ?? [];
-    // fake-agy の使用量は Claude 系の 5 時間枠が残り 0 だが、使用率だけでは先に断らない（ADR 0352）。上の段の Claude 系も一度試し、
+    // fake-agy の使用量は Claude 系の 5 時間枠が残り 0 だが、使用率だけでは先に断らない。上の段の Claude 系も一度試し、
     // 実際に断られてから次の候補（fake:fast）へ移る。断られた回は順に残り、使用率を理由にした除外（quota_full）は残らない
     t.ok('routing.attempts に、断られた回（委譲先・会話・limited）が順に残る', attempts.length === 2
       && attempts[0].target?.backend === 'antigravity' && attempts[0].target?.model === 'gemini-3.8-flash-high'
@@ -189,7 +189,7 @@ export default async function (t) {
       renewRow?.status === 'failed' && /worktree.*作り直せなかった/.test(renewRow.error ?? '') && !String(renewRow.result ?? '').includes('should-not-run'),
       JSON.stringify({ status: renewRow?.status, error: renewRow?.error, result: renewRow?.result }));
 
-    // ---- 片付いた子へ人が直接送ったとき（外から起きたターン。ADR 0355）も、作り直せなければ元の場所で走らせない。
+    // ---- 片付いた子へ人が直接送ったとき（外から起きたターン）も、作り直せなければ元の場所で走らせない。
     // 発言は送信待ちに「送れなかった」で残り、作り直せなかった理由と次にすることが出る。タスクの行は起こす前のまま
     const isoChild = iso.data.sessionId;
     // 上の失敗の知らせが依頼元へ届くのを待ってから比べる（届く途中だと通知の状態が並行して動く）
@@ -328,7 +328,7 @@ export default async function (t) {
       fixedLimitRow?.status === 'failed' && fixedLimitRow.limit && fixedLimitRow.sessionId === fixedLimit.data.sessionId
       && fixedLimitRow.backend === 'antigravity' && !fixedLimitRow.routing?.attempts?.length);
 
-    // ---- モデルを CLI に断られた子（ADR 0311）。一覧に無い名前（fake:rejected-a は fake の一覧に無い）も、飛ばさず選ぶ
+    // ---- モデルを CLI に断られた子。一覧に無い名前（fake:rejected-a は fake の一覧に無い）も、飛ばさず選ぶ
     await setTiers(['fake:rejected-a', 'fake:fast']);
     const refusedFirst = await delegate(sid, { kind: 'trivial', task: 'echo:after-refusal' });
     t.ok('（準備）一覧に無いモデルでも飛ばさず、先頭の候補として選ぶ', refusedFirst.data?.routing?.target?.backend === 'fake' && refusedFirst.data.routing.target.model === 'rejected-a'

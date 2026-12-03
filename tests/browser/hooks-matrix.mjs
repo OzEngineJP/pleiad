@@ -1,4 +1,4 @@
-// 設定 › プラグイン › Hooks（Hook × エージェントの表。ADR 0338）と会話の右の欄の Hooks を、本物のサーバーと画面で確かめる:
+// 設定 › プラグイン › Hooks（Hook × エージェントの表）と会話の右の欄の Hooks を、本物のサーバーと画面で確かめる:
 //   - タブ・件数・3 つのまとまり（Pleiad に登録／ユーザー／作業場所の 1 行）・担当の 2 択が無いこと
 //   - 移行前（hooks-agents.json が無い）: 開いただけでは何も保存せず、説明（以前の「任せる」の登録がオフに見える理由）を出す。最初に押したときに保存する
 //   - 鍵の吹き出し（Devin が Claude Code の設定から取り込む・作業場所の行に従う）と、行のスイッチの鍵
@@ -180,7 +180,7 @@ try {
       for (const on of [true, false, true]) {
         const current = (await client.cmd('hooksMatrix', { trust: false })).rows.find(r => r.key === key);
         if (current.on !== on) await swOf(page, key).click();
-        // 登録の行は Claude・Codex だけが対象なので、オンは「一部オン（mixed）」に見える（全体のスイッチは role=checkbox の 3 状態。ADR 0337 §決定 4 の 2026-11-17 改訂）
+        // 登録の行は Claude・Codex だけが対象なので、オンは「一部オン（mixed）」に見える（全体のスイッチは role=checkbox の 3 状態）
         await page.waitForFunction(({ key, on }) => {
           const v = document.querySelector(`#cx-panel-hooks .cx-row[data-key="${key}"] .cx-sw`)?.getAttribute('aria-checked');
           return on ? (v === 'true' || v === 'mixed') : v === 'false';
@@ -550,7 +550,7 @@ try {
     await ctx.close();
   }
 
-  // ==================== 4. フォルダーの設定（ADR 0348）: 右の欄の「この場所の設定を開く」→ 行ごとの差分・「戻す」 ====================
+  // ==================== 4. フォルダーの設定: 右の欄の「この場所の設定を開く」→ 行ごとの差分・「戻す」 ====================
   /** 会話の右の欄から、範囲をこのフォルダーにした設定 › プラグイン › Hooks を開く */
   async function openFolderHooks(page) {
     await page.goto(baseUrl, { waitUntil: 'load' });

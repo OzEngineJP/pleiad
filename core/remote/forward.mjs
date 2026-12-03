@@ -1,6 +1,6 @@
 // ホストの接続口の防火壁（docs/remote.md §4.2）。復号したストリームを、ホストの既存サーバーへの HTTP / WebSocket に組み立て直す。
 //
-// - `/hooks`（webhook は利用者のトンネルで公開する）・`/mcp` で始まるパス（エージェント CLI 用の内部口）と、`/api/ops`（CLI 用の操作の一覧の口。ADR 0083）は通さない
+// - `/hooks`（webhook は利用者のトンネルで公開する）・`/mcp` で始まるパス（エージェント CLI 用の内部口）と、`/api/ops`（CLI 用の操作の一覧の口）は通さない
 // - HTTP は GET・HEAD と、ペアリング済み端末からのページ API の POST。WebSocket は /ws だけ
 // - 端末から来たヘッダーは決まったものだけを通す（Cookie・Authorization・Host・Origin・hop-by-hop などは落ちる）。
 //   `?token=` も落とし、ホストの UI トークンは接続口が付ける（HTTP は Cookie、/ws は ?token=）
@@ -34,7 +34,7 @@ export const isWorkspaceDataPath = path => /^\/workspace-data\/[a-z][a-zA-Z]+$/.
 export const isJsonContentType = value => typeof value === 'string' &&
   value.split(';')[0].trim().toLowerCase() === 'application/json';
 
-/** ADR 0295 §5。圧縮された本体で上限を逃れないよう、ページの転送は identity にする。 */
+/** 圧縮された本体で上限を逃れないよう、ページの転送は identity にする。 */
 export function pageResponseLimit(path, isolated = false) {
   let p;
   try { p = decodeURIComponent(new URL(path, 'http://host.invalid').pathname); } catch { return 0; }
@@ -141,7 +141,7 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
     if (scope && checked.pathname !== BUNDLE_PATH) delete headers['accept-encoding'];
     if (limit) headers['accept-encoding'] = 'identity';
     // このヘッダーは端末の HTTP 要求からは通さず、認証済みチャネルの頭からだけ作る。
-    // ファイルページの api/env と CSP を端末の origin にするための情報（ADR 0295 §5）。
+    // ファイルページの api/env と CSP を端末の origin にするための情報。
     if (!isolated && limit && ports) headers['x-pleiad-page-ports'] = JSON.stringify(ports);
     // ファイルのページの出どころ（Sec-Fetch-Site）は、ページの道だけ通す。ホストの入口が same-origin・none のほかを断る（core/page-auth.mjs）
     if (!isolated && (limit || workspacePost)) { const site = fetchSiteOf(head.headers); if (site) headers['sec-fetch-site'] = site; }

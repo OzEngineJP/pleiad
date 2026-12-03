@@ -1,4 +1,4 @@
-// 可視化の束（ADR 0295 の 3 の 4）。visualize{"path":…} が指す HTML と、同じフォルダーの下のファイルを、
+// 可視化の束。visualize{"path":…} が指す HTML と、同じフォルダーの下のファイルを、
 // 内容のハッシュで <データ置き場>/viz-blobs/<sha256> に 1 ファイルずつ書く（書いたら変えない）。
 // 束の目録（相対パス → sha256）も同じ置き場に、目録そのものの sha256 の名前で置く。この名前が束のハッシュで、
 // 隔離の origin は /viz/<束のハッシュ>/<相対パス> で目録を引いて配る（core/isolated-routes.mjs）。
@@ -119,7 +119,7 @@ const insideRoot = (root, file) => {
 /**
  * 可視化の束を集めて書く。file は visualize の参照が指す HTML（prepareVisualization が読んだもの）、
  * entryBody はその中身（会話の行の content と同じもの。入口はこれを使い、読み直さない）。
- * 1 つずつ ADR 0050 の検査（inspectFile）をかけ、通らないファイルは束に入れない。
+ * 1 つずつ の検査（inspectFile）をかけ、通らないファイルは束に入れない。
  */
 export async function collectBundle(file, access, { dataDir, entryBody, limits = BUNDLE_LIMITS }) {
   const { file: real } = await inspectFile(file, access);

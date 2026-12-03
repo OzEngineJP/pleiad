@@ -7,7 +7,7 @@
 //
 // SDK メッセージ -> 正規化イベントの変換は claude-normalize.mjs（SDK 非依存・テスト可能）。
 //
-// SDK は静的に import しない。配布物には入っておらず、初めて要るときに npm から取る（core/claude-sdk.mjs。ADR 0208）。
+// SDK は静的に import しない。配布物には入っておらず、初めて要るときに npm から取る（core/claude-sdk.mjs）。
 // 取っていないうちも、起動・ほかのバックエンド・会話の一覧は動く（一覧は空、会話を始めると取得の案内）。
 import { loadClaudeSdk, isClaudeSdkMissing, requestClaudeSdkConsent, claudeSdkStatus, onClaudeSdkChange, ensureClaudeSdk, startClaudeSdkMaintenance } from '../claude-sdk.mjs';
 import { claudeAuth } from '../auth/claude-cli.mjs';
@@ -138,12 +138,12 @@ const PROVIDER_ENV = ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_C
 const states = new Map();
 const accountScopeKey = (account) => {
   const id = typeof account === "string" ? account : account?.id;
-  // 登録したアカウントは、コネクターのオン・オフに関係なく専用フォルダのログインで一覧を引く（ADR 0353）。一覧はオン・オフで変わらないので分けない
+  // 登録したアカウントは、コネクターのオン・オフに関係なく専用フォルダのログインで一覧を引く。一覧はオン・オフで変わらないので分けない
   return id ? `account:${id}` : "login";
 };
-/** 試験用: アカウントごとのキャッシュのキー（ADR 0353。コネクターのオン・オフで変わらないことを試験が確かめる） */
+/** 試験用: アカウントごとのキャッシュのキー（コネクターのオン・オフで変わらないことを試験が確かめる） */
 export const accountScopeKeyForTest = (account) => accountScopeKey(account);
-/** 試験用: 一覧を覚える場所を作り（touch のアカウントごと）、今あるキーを返す（invalidateModels が入口オンのキーも消すことを試験が確かめる。ADR 0340） */
+/** 試験用: 一覧を覚える場所を作り（touch のアカウントごと）、今あるキーを返す（invalidateModels が入口オンのキーも消すことを試験が確かめる） */
 export const catalogStateKeysForTest = (touch = []) => { for (const account of touch) stateFor(account); return [...states.keys()]; };
 function stateFor(account) {
   const key = accountScopeKey(account);
@@ -164,7 +164,7 @@ function invalidateCatalog(accountId) {
   const s = states.get(key);
   if (s) { s.gen++; states.delete(key); }
 }
-// 一覧が手元に入った・変わったことを知らせる口（サーバーが画面へ取り直しを促す。ADR 0329）。
+// 一覧が手元に入った・変わったことを知らせる口（サーバーが画面へ取り直しを促す）。
 // 画面の要求が先に着いて固定の一覧を答えたあと（起動直後・アカウントの追加直後）に本物の一覧が取れても、画面からは見えないので、
 // 取れた時点で知らせる。渡すのはアカウントの id だけ（トークンは渡さない。ログイン中は ''）。
 // 答えていた一覧と同じ中身のとき（TTL の取り直し・別の作業場所の取得）は知らせない
@@ -200,7 +200,7 @@ function cliSignature() {
 function resetCliSignatureCache() { cliSigAt = 0; cliSigValue = null; }
 
 async function probeCatalog(cwd, withSettings, account = null) {
-  // 登録したアカウントは、会話と同じく専用フォルダを整えてから、そのログインで引く（ADR 0353）。整えられなければ投げる（保存した一覧か固定の一覧に戻る）
+  // 登録したアカウントは、会話と同じく専用フォルダを整えてから、そのログインで引く。整えられなければ投げる（保存した一覧か固定の一覧に戻る）
   if (account?.id && !account?.ownDir) throw new Error("missing Claude account own dir");
   const auth = account?.ownDir ? await account.ownDir.prepare({ cwd }) : null;
   const ac = new AbortController();
@@ -243,8 +243,8 @@ export const probeClaudeCatalogForTest = (cwd, withSettings, account = null) => 
 /** コネクターの読み取りの上限（ms）。画面の待ちはこれ以上にする */
 export const CONNECTOR_PROBE_MS = 20_000;
 
-/** claude.ai のコネクターの名前を読む（設定 › 外部 MCP の一覧用。ADR 0327）。話しかけずに起こし、deny の名前は止める（読み取りが Pleiad の登録をつながない） */
-// connectors: 登録したアカウントの専用フォルダの認証（ADR 0350・0353）。会話と同じ組み立て（専用フォルダ・権限）で読み、取れなければ投げる。無ければログイン中のアカウント
+/** claude.ai のコネクターの名前を読む（設定 › 外部 MCP の一覧用）。話しかけずに起こし、deny の名前は止める（読み取りが Pleiad の登録をつながない） */
+// connectors: 登録したアカウントの専用フォルダの認証。会話と同じ組み立て（専用フォルダ・権限）で読み、取れなければ投げる。無ければログイン中のアカウント
 export async function probeClaudeConnectors({ deny = [], connectors = null, signal = null } = {}) {
   const ownDir = connectors?.identity === OWN_DIR;
   const auth = ownDir ? await connectors.prepare() : null;
@@ -447,7 +447,7 @@ function makeScopedBackend(account) {
 }
 
 /**
- * 登録したアカウント（専用フォルダ方式。ADR 0350・0353）の会話・内部呼出し: 起動の直前に専用フォルダを整え（リンク・設定の反映。
+ * 登録したアカウント（専用フォルダ方式）の会話・内部呼出し: 起動の直前に専用フォルダを整え（リンク・設定の反映。
  * core/claude-connectors-auth.mjs の prepare）、env（CLAUDE_CONFIG_DIR。コネクターがオフなら ENABLE_CLAUDEAI_MCP_SERVERS=false も）を渡す。
  * トークンは渡さない（更新は CLI が自分で行う）。整えられなければ投げて始めない。
  * 互換の接続先の呼出しは今までどおり（専用フォルダの認証を足さない）
@@ -566,12 +566,12 @@ function buildToolServer(ctx, { createSdkMcpServer, tool }) {
 }
 
 /**
- * 委譲の子（Claude）に使わせない組み込みの道具。定義だけで約 12,300 トークンあり、子の最初のリクエストを膨らませる（ADR 0169）。
+ * 委譲の子（Claude）に使わせない組み込みの道具。定義だけで約 12,300 トークンあり、子の最初のリクエストを膨らませる。
  * Workflow は子が更に多段のエージェントを組む道具、ScheduleWakeup は /loop 用、ReportFindings は code-review 用、ListAgents は SendMessage の宛先の一覧で、
  * いずれも子の仕事（依頼元へ結果を返す）には要らない。AskUserQuestion・Agent・Bash・PowerShell は残す。
  */
 export const DELEGATED_CHILD_DISALLOWED_TOOLS = ['Workflow', 'ScheduleWakeup', 'ReportFindings', 'ListAgents'];
-/** エージェントのシェルのツールを切る会話で外すもの（ply_shell だけにする。ADR 0227 §3）。TOOL_HINTS の shape: 'shell'（記述の shellTools と同じ名前） */
+/** エージェントのシェルのツールを切る会話で外すもの（ply_shell だけにする）。TOOL_HINTS の shape: 'shell'（記述の shellTools と同じ名前） */
 export const NATIVE_SHELL_TOOLS = Object.freeze(Object.keys(TOOL_HINTS).filter((name) => TOOL_HINTS[name].shape === 'shell'));
 
 /**
@@ -610,13 +610,13 @@ function makeCanUseTool(ctx, askPermission) {
 // deny の理由はツールの結果としてエージェントに返る（画面のツールの結果にも出る）。会話の言語（ctx.locale）で
 async function decidePermission(ctx, askPermission, toolName, input, options) {
   if (AUTO_ALLOW.has(toolName)) return { behavior: "allow", updatedInput: input };
-  // コンピューターの操作はツールごとに聞かない。アプリ単位の承認は橋（core/computer-bridge.mjs）の中で行う（ADR 0071）
+  // コンピューターの操作はツールごとに聞かない。アプリ単位の承認は橋（core/computer-bridge.mjs）の中で行う
   if (isComputerTool(toolName)) return { behavior: "allow", updatedInput: input };
-  // ply_browser も聞かない。サイトの利用の確認は中継が行う（ADR 0042）
+  // ply_browser も聞かない。サイトの利用の確認は中継が行う
   if (typeof toolName === "string" && toolName.startsWith(`mcp__${BROWSER_SERVER}__`)) return { behavior: "allow", updatedInput: input };
-  // 操作の一覧（ply_control）も聞かない。権限と承認は registry.invoke が会話の承認モードで決める（ADR 0082）
+  // 操作の一覧（ply_control）も聞かない。権限と承認は registry.invoke が会話の承認モードで決める
   if (typeof toolName === "string" && toolName.startsWith(`mcp__${CONTROL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
-  // ply_shell も聞かない。承認は橋（core/shell-bridge.mjs）が会話の承認モードで決める（ADR 0227。二重に聞かない）
+  // ply_shell も聞かない。承認は橋（core/shell-bridge.mjs）が会話の承認モードで決める（二重に聞かない）
   if (typeof toolName === "string" && toolName.startsWith(`mcp__${SHELL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
 
   if (typeof askPermission !== "function") {
@@ -693,7 +693,7 @@ const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 const subagentFiles = new Map();   // "sessionId/agentId" -> transcript のパス。置き場は変わらない
 const subagentReads = new Map();   // "sessionId/agentId" -> { stamp, size, ino, dev, head, tail, tailStart, windowStart, window, parser, version, bytes }。running の配信が 4 秒ごとに読みに来る
 const subagentBusy = new Map();    // "sessionId/agentId" -> 直列化のための promise。差分の追記状態を並行に触らない
-const SUBAGENT_CACHE_BYTES = 64 * 1024 * 1024;   // 蒸留した行で数える保持量の上限（ADR 0330）
+const SUBAGENT_CACHE_BYTES = 64 * 1024 * 1024;   // 蒸留した行で数える保持量の上限
 let subagentBytes = 0;
 const dropSubagent = (key) => {
   const s = subagentReads.get(key);
@@ -704,7 +704,7 @@ const dropSubagent = (key) => {
  * サブエージェントの transcript を自分で読む。SDK の getSubagentMessages は最後の 1 件しか返さない
  * （claude-normalize.mjs の subagentEntries）。見つからなければ null（呼び出し側が SDK へ落とす）。
  * 置き場は組み立てず、projects の下を探す。
- * 追記しかない版は、親の transcript と同じく窓を照合して差分だけを読む（claude-transcript.mjs・ADR 0330）。
+ * 追記しかない版は、親の transcript と同じく窓を照合して差分だけを読む（claude-transcript.mjs）。
  */
 async function readSubagentEntries(sessionId, agentId, { limit = 0 } = {}) {
   if (!SAFE_ID.test(String(sessionId ?? "")) || !SAFE_ID.test(String(agentId ?? ""))) return null;
@@ -749,7 +749,7 @@ async function readSubagentEntriesNow(sessionId, agentId, key, { limit }) {
       } else {
         dropSubagent(key);
         const buf = await fs.readFile(file);
-        // 行の解釈は区切ってイベントループへ返す（ADR 0333）。版と形の検査は解釈器が feed で畳み込む
+        // 行の解釈は区切ってイベントループへ返す。版と形の検査は解釈器が feed で畳み込む
         const parser = createSubagentParser();
         await feedBufferLines(parser, buf);
         if (parser.invalid) await recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'subagent-shape', detectedVersion: parser.version });
@@ -917,7 +917,7 @@ export const backend = {
   subagentTools: ["Task", "Agent"],
 
   auth: claudeAuth,
-  // 使っている claude の実行ファイルと版（設定の Claude の行の名前の下。版は説明にだけ出す。ADR 0212）。版は実体ごとに 1 回だけ聞く（claude-held.mjs）
+  // 使っている claude の実行ファイルと版（設定の Claude の行の名前の下。版は説明にだけ出す）。版は実体ごとに 1 回だけ聞く（claude-held.mjs）
   async cliInfo() {
     let exe; try { exe = sdk.executable(); } catch { return null; }
     return { path: exe, version: await cliVersion(exe) };
@@ -975,7 +975,7 @@ export const backend = {
     const activeConnectorsEnv = connectorsEnv;
     const ownDir = connectors?.identity === OWN_DIR || adopt?.card.connectorsMode === OWN_DIR;
     // 専用フォルダのログインで CLI が断られたとき、macOS で項目が有れば鍵束を開けなかった（ロック中など）とみて keychain の失敗にする
-    // （server は connectorsError があれば期限切れの印を付けない。ADR 0351 の M7）。それ以外は null
+    // （server は connectorsError があれば期限切れの印を付けない）。それ以外は null
     const ownDirAuthFailure = async () => ownDir && typeof connectors?.authFailure === 'function'
       ? await connectors.authFailure().catch(() => null) : null;
     let resumeTarget = sessionId;
@@ -1035,31 +1035,31 @@ export const backend = {
     // ply_computer はロックを最長 10 分待つ。HTTP の MCP は既定で 60 秒（と無通信 300 秒）で切れるので、timeout で両方を上げる（実測 2026-10-01）
     const plyServers = { host: buildToolServer(ctx, api), ...(agentRuntime ? { ply_agents: { type: "http", url: agentRuntime.url, headers: agentRuntime.headers } } : {}), ...(contextRuntime ? { ply_context: { type: 'http', url: contextRuntime.url, headers: contextRuntime.headers } } : {}),
       ...(computerRuntime ? { [COMPUTER_SERVER]: { type: 'http', url: computerRuntime.url, headers: computerRuntime.headers, timeout: COMPUTER_CALL_TIMEOUT_SEC * 1000 } } : {}),
-      // エージェントのブラウザー操作（core/browser-bridge.mjs。ADR 0148）。hand_to_user は人が戻すまで最長 BROWSER_WAIT_SLICE_MS（600 秒）待つので、ply_computer と同じ上限にする
+      // エージェントのブラウザー操作（core/browser-bridge.mjs）。hand_to_user は人が戻すまで最長 BROWSER_WAIT_SLICE_MS（600 秒）待つので、ply_computer と同じ上限にする
       ...(browserRuntime ? { [BROWSER_SERVER]: { type: 'http', url: browserRuntime.url, headers: browserRuntime.headers, timeout: COMPUTER_CALL_TIMEOUT_SEC * 1000 } } : {}),
-      // Pleiad の操作の一覧（core/ops/surfaces/control.mjs。ADR 0081）。全会話に渡す
-      // 承認が要る呼び出しも待たずに返る（ADR 0088）ので、待ちの上限はほかの Pleiad の MCP と同じ既定
+      // Pleiad の操作の一覧（core/ops/surfaces/control.mjs）。全会話に渡す
+      // 承認が要る呼び出しも待たずに返るので、待ちの上限はほかの Pleiad の MCP と同じ既定
       ...(controlRuntime ? { [CONTROL_SERVER]: { type: 'http', url: controlRuntime.url, headers: controlRuntime.headers } } : {}),
-      // Pleiad のシェルのツール（core/shell-bridge.mjs。ADR 0227）。承認を待つ時間と run の待ちを足した分より、待ちの上限を長くする。
+      // Pleiad のシェルのツール（core/shell-bridge.mjs）。承認を待つ時間と run の待ちを足した分より、待ちの上限を長くする。
       // ネイティブのシェルを切った会話（nativeOff）では ply_shell が唯一のシェルなので、ツール検索の後ろに回さず最初から読み込む（alwaysLoad。
       // 後ろに回すと、スキーマを読む前に呼んで一度失敗する・検索の 1 手が増える。2026-11-25 の実測）。切っていない会話は今のまま（ネイティブの Bash がある）
       ...(shellRuntime ? { [SHELL_SERVER]: { type: 'http', url: shellRuntime.url, headers: shellRuntime.headers, timeout: CALL_TIMEOUT_MS, ...(shellRuntime.nativeOff ? { alwaysLoad: true } : {}) } } : {}) };
     // SDK がインプロセスで持つ sdk 型（host）と、CLI の設定に載るもの（HTTP。トークンを headers に持つ）に分ける。
     // mcpServers に入れたものは SDK が --mcp-config の JSON に直列化して argv に載せるので、
-    // HTTP 系は 0600 のファイルに書き、--mcp-config にはパスだけを渡す（ADR 0284。core/claude-mcp-file.mjs）
+    // HTTP 系は 0600 のファイルに書き、--mcp-config にはパスだけを渡す（core/claude-mcp-file.mjs）
     const sdkServers = {}, httpServers = {};
     for (const [name, s] of Object.entries(plyServers)) (s && s.type === 'sdk' && s.instance ? sdkServers : httpServers)[name] = s;
     const computerInstructions = computerPrompt(computerRuntime, { locale, agent: 'claude' });
     // 互換の接続先（core/compat-endpoints.mjs）。env を組み替え（親の ANTHROPIC_* と OAuth トークンを外して接続先の値を入れる）、
     // 同じ値をフラグ設定のファイルにも書く（ユーザーの settings.json の env が options.env に勝つため。オブジェクトで渡すと argv にキーが載る）。
     // Pleiad の担当の設定（claudeContextOptions の settings）も同じファイルに入れる
-    // Hooks を Pleiad がそろえる会話（hooksRuntime。ADR 0049）は、ネイティブの hooks をフラグ設定の disableAllHooks で止め、登録をコールバックで渡す。
-    // Hook × エージェントの一覧（ADR 0338）で止める行が無いターンは stopAll: false（ネイティブはそのまま動き、渡すものだけをコールバックで足す）
+    // Hooks を Pleiad がそろえる会話（hooksRuntime）は、ネイティブの hooks をフラグ設定の disableAllHooks で止め、登録をコールバックで渡す。
+    // Hook × エージェントの一覧で止める行が無いターンは stopAll: false（ネイティブはそのまま動き、渡すものだけをコールバックで足す）
     const contextOptions = claudeContextOptions(contextRuntime, { compact: Boolean(compact), hooks: Boolean(hooksRuntime) && hooksRuntime.stopAll !== false, bot: Boolean(botInstructions) });
     const compactDiagnostic = compact ? createClaudeCompactDiagnostic() : null;
     // 付け直しは、旧サーバーが書いたファイルを札から引き継ぐ（CLI は起動のときだけ読む。ターンの終わりにこちらが消す）
     const flag = adopt ? adoptClaudeFlagSettings(store.dataDir, adopt.card.flag) : endpoint ? await writeClaudeFlagSettings(store.dataDir, endpoint, contextOptions.settings) : null;
-    // 秘密情報と変数（ADR 0217）。CLI 本体の env には入れず、CLAUDE_ENV_FILE で Bash ツールのシェルにだけ渡す（core/claude-env-file.mjs）。
+    // 秘密情報と変数。CLI 本体の env には入れず、CLAUDE_ENV_FILE で Bash ツールのシェルにだけ渡す（core/claude-env-file.mjs）。
     // 付け直しは旧サーバーが書いたファイルを札から引き継ぐ（Bash の各コマンドの前に読まれるので、ターンの終わりまで消さない）
     let envFile = null, mcpFile = null;
     try {
@@ -1275,19 +1275,19 @@ export const backend = {
     // （付けると、別タブが新規の id を待っている最中に再開ターンの id を掴んでしまう）。
     let toldModel = false;
     let heldResult = null;
-    // 使用量の上限（ADR 0352）。limit は Claude Code が実際に断った印（assistant の error と result の 429）。
+    // 使用量の上限。limit は Claude Code が実際に断った印（assistant の error と result の 429）。
     // limitInfo は rate_limit_event の知らせ（解除時刻と枠だけ。これだけでは止まったことにしない）
     let limit = null;
     let limitInfo = null;
     // ログインの期限切れ（401）の印（normalize の authFailed）と、このターンにツールの実行か返答の本文がもう出たか。
-    // 失敗の turnResult に kind: 'auth' と pristine（何も出ていない = 最初の API 呼び出しで断られた）を付ける（ADR 0212）
+    // 失敗の turnResult に kind: 'auth' と pristine（何も出ていない = 最初の API 呼び出しで断られた）を付ける
     let authFailed = null;
-    // 選んだモデルを API が断った（404）印（normalize の modelRejected）。失敗の turnResult に kind: 'model' と pristine を付ける（ADR 0311）
+    // 選んだモデルを API が断った（404）印（normalize の modelRejected）。失敗の turnResult に kind: 'model' と pristine を付ける
     let modelRejected = null;
     let produced = false;
     // CLI から最初のメッセージが届いたか。巻き戻しを伴うターンが、これより前に失敗したら（catch の rewindRejected）
     let sawMessage = false;
-    // 新しい会話の最初のリクエストの文脈の大きさ（固定の部分）を出したか。委譲の子の自動圧縮の閾値に使う（server の makeEmit。ADR 0166）
+    // 新しい会話の最初のリクエストの文脈の大きさ（固定の部分）を出したか。委譲の子の自動圧縮の閾値に使う（server の makeEmit）
     let toldBase = Boolean(sessionId || adopt);
     // replay は付け直しの再生（印から ack まで。画面へは出さず、実行中のスナップショットとメモリの状態だけを作る。server の makeEmit）
     const send = (ev, replay) => replay ? emit(ev, { replay: true }) : emit(ev);
@@ -1373,7 +1373,7 @@ export const backend = {
     }
 
     // 外す道具: bot の読み取り専用フォルダーの deny ルール + 委譲の子が使わない組み込みの道具（DELEGATED_CHILD_DISALLOWED_TOOLS）
-    // + エージェントのシェルのツールを切る会話（ply_shell だけにする。ADR 0227 §3）の Bash・PowerShell。
+    // + エージェントのシェルのツールを切る会話（ply_shell だけにする）の Bash・PowerShell。
     // コンテキストの担当が足す分（Skill。context-options.mjs）も残す（後ろの disallowedTools が上書きしないように混ぜる）
     const disallowedTools = [...(contextOptions.disallowedTools ?? []), ...(botFolders?.readOnlyRoots?.length ? readOnlyDenyRules(botFolders.readOnlyRoots) : []), ...(delegatedChild ? DELEGATED_CHILD_DISALLOWED_TOOLS : []),
       ...(shellRuntime?.nativeOff ? NATIVE_SHELL_TOOLS : [])];
@@ -1392,8 +1392,8 @@ export const backend = {
             ...(held ? { spawnClaudeCodeProcess: held.spawnClaudeCodeProcess } : {}),
             // env は置き換え（足し算ではない）なので process.env を必ず広げる。
             // 待ちの上限は 0 = 無し。入力を開けている限り CLI は上限を見ないが、閉じた後の保険として外す。
-            // 会話で選んだアカウントは専用フォルダ（CLAUDE_CONFIG_DIR）を、この会話の env にだけ入れる（process.env は触らない。ADR 0353）
-            // 委譲の子だけ、自動圧縮の閾値を下げる窓（autoCompactWindow。固定の部分 + 設定 compaction.auto の delegatedHeadroom。ADR 0166）を足す
+            // 会話で選んだアカウントは専用フォルダ（CLAUDE_CONFIG_DIR）を、この会話の env にだけ入れる（process.env は触らない）
+            // 委譲の子だけ、自動圧縮の閾値を下げる窓（autoCompactWindow。固定の部分 + 設定 compaction.auto の delegatedHeadroom）を足す
             env: { ...(endpoint ? { ...claudeCompatEnv(process.env, endpoint, claudeExtraEnv), ...browserEnv, ...controlRuntime?.env }
               : ownDir ? claudeOwnDirEnv({ ...process.env, ...browserEnv, ...controlRuntime?.env }, { ...claudeExtraEnv, ...activeConnectorsEnv })
               : { ...process.env, ...claudeExtraEnv, ...browserEnv, ...controlRuntime?.env }),
@@ -1402,7 +1402,7 @@ export const backend = {
             // CLI の stderr は今まで捨てていた（上限で subagent を殺したことも分からなかった）。トークン・接続先のキーが紛れても伏せる
             stderr: createStderrLog({ secrets: [endpoint?.key].filter(Boolean) }),
             resume: resumeTarget ?? undefined,
-        // 同じ会話の中で巻き戻して送り直す（core/conversations.mjs の rewind。ADR 0102）。at は残す最後の発言、drops は捨てる発言（ユーザーの発言）の uuid。
+        // 同じ会話の中で巻き戻して送り直す（core/conversations.mjs の rewind）。at は残す最後の発言、drops は捨てる発言（ユーザーの発言）の uuid。
         // 同じ session id・同じ JSONL のまま、at から枝を伸ばす。捨てる範囲が drops のターンだけでなければ CLI が拒否する（下の catch）
         ...(rewind && sessionId ? { resumeSessionAt: rewind.at, resumeDropsTurn: rewind.drops } : {}),
         cwd,
@@ -1440,7 +1440,7 @@ export const backend = {
         ...(model || endpoint?.roles?.main ? { model: model || endpoint.roles.main } : {}),
         ...(effort && (!endpoint || endpoint.options?.sendThinking) ? { effort } : {}),
         includePartialMessages: true,
-        // 次の発言の候補（core/prompt-suggestions.mjs、ADR 0211）。result の後に prompt_suggestion が 1 つ届く（最初のターン・プランモード・上限の近くでは来ない）。
+        // 次の発言の候補（core/prompt-suggestions.mjs）。result の後に prompt_suggestion が 1 つ届く（最初のターン・プランモード・上限の近くでは来ない）。
         // 入力を result の直後に閉じても、CLI は終わる前に届ける（2026-10-15 実測。resume で起こし直したプロセスの 1 ターン目でも届く）
         ...(promptSuggestions ? { promptSuggestions: true } : {}),
         // hooks の発火（hook_started / hook_response）を受け取る。会話の右パネルの「発火の記録」に使う（claude-normalize.mjs）
@@ -1689,7 +1689,7 @@ export const backend = {
   },
 
   setTitle: async (sessionId, title) => (await loadClaudeSdk()).renameSession(sessionId, title),
-  // 隠れた会話（夜の整理・心拍）を片付けるときだけ使う（core/conversations.mjs の deleteHiddenConversation。ADR 0127）
+  // 隠れた会話（夜の整理・心拍）を片付けるときだけ使う（core/conversations.mjs の deleteHiddenConversation）
   deleteSession: async (sessionId) => (await loadClaudeSdk()).deleteSession(sessionId),
   setTag: async (sessionId, tag) => (await loadClaudeSdk()).tagSession(sessionId, tag || null),
   fork: async (sessionId, { upToMessageId, title } = {}) => (await loadClaudeSdk()).forkSession(sessionId, { upToMessageId, title }),

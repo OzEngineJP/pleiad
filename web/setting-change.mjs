@@ -1,9 +1,9 @@
-// 設定の変更の承認カード（permission の settingChange。ADR 0082・0088、docs/design-system.md「設定の変更の承認カード」）の中身。
+// 設定の変更の承認カード（permission の settingChange。、docs/design-system.md「設定の変更の承認カード」）の中身。
 // 型は computer use の承認カード（web/computer-use.mjs の approvalBody）と同じ: 「承認を待っている」の見出し・太字の一文・弱い字・理由・⚠ と強い字の一言・「拒否」と塗りのボタン。
 // 項目と値は、設定画面と同じ名前（辞書）と値の言い方（オン/オフ・サイトの一覧）で出す。設定のキーは出さない（辞書に無い設定だけ、名前の代わりに等幅で出す）。
 // 「常に許可」は出さない（設定の変更は、その 1 回の内容を見て決める）。置き場とボタンの動きは web/client.mjs の settingChangeApproval。ここは数え方（純粋）と中身の DOM。
 // 設定の変更のほかの guarded の操作（別の会話への送信・コマンドの実行・削除など）も同じカードに出る。見出し・項目名・許可のボタン・畳んだ 1 行・⚠・通知は、
-// 操作の言葉の組（defineOp の approvalWords → payload の words。辞書 chat.opApproval.<組>）で言い分け、組に無い欄は共通の言葉（op）にする（ADR 0088 追記）。
+// 操作の言葉の組（defineOp の approvalWords → payload の words。辞書 chat.opApproval.<組>）で言い分け、組に無い欄は共通の言葉（op）にする。
 //
 // i18n-dynamic: chat.opApproval.
 import { el } from "./dom.mjs";
@@ -36,7 +36,7 @@ const LABELS = {
   "computerUse.alwaysAllowed": { section: "computer", name: () => t("settings.computer.allowedTitle"), kind: "apps" },
   plyInstructions: { section: "context", name: () => t("context.ply.title"), kind: "raw" },
 };
-// 項目の名前が辞書に無い設定でも、節だけは分かる（委譲先の自動選択・コンテキストの既定。MCP・Hooks・コンテキストの操作の行。ADR 0095）
+// 項目の名前が辞書に無い設定でも、節だけは分かる（委譲先の自動選択・コンテキストの既定。MCP・Hooks・コンテキストの操作の行）
 const SECTION_OF_ROOT = { delegationRouting: "delegation", "context.default": "context", addedContext: "context", context: "context", mcp: "context", hooks: "context", plyInstructions: "context" };
 
 /** 項目（path）の表示用の名前・節・値の種類。辞書に無ければ名前は path のまま（等幅で出す。mono: true） */

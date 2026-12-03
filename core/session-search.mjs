@@ -1,4 +1,4 @@
-// セッション検索（会話の本文まで）。画面・MCP・CLI が同じ search(input) を呼ぶ（docs/design.md「セッション検索」・ADR 0349）。
+// セッション検索（会話の本文まで）。画面・MCP・CLI が同じ search(input) を呼ぶ（docs/design.md「セッション検索」）。
 //
 // 方式: 本文はデータ置き場の別ファイル search-index.db（SQLite FTS5・2 字ずつの語。core/session-search-index.mjs）に持ち、
 // 語ごとに候補の発言を引いて、今までと同じ照合で確かめる（全部の語が字の連なりなら、候補がそのまま本物の一致なので確かめない）。
@@ -375,7 +375,7 @@ export function passesFilters(row, f) {
   if (f.sessionIds && !f.sessionIds.has(row.id)) return false;
   // 旧内部会話（心拍・学習の隠れた会話。Issue #180）は includeDelegated と独立に常に除く（接頭辞では判定しない）
   if (isInternalConversationMeta(row)) return false;
-  // 委譲の子と bot の会話（Channels のスレッド・DM。ADR 0109）は既定で除く。includeDelegated で含める
+  // 委譲の子と bot の会話（Channels のスレッド・DM）は既定で除く。includeDelegated で含める
   if (!f.includeDelegated && (row.delegation || row.bot)) return false;
   if (f.backends && !f.backends.has(row.backend)) return false;
   if (f.cwd && !samePath(row.cwd, f.cwd)) return false;

@@ -1,10 +1,10 @@
-// hooks.*: Hooks。各エージェントの元の設定ファイルの定義（core/hooks-config.mjs）と、Pleiad 自身の登録と担当（<data>/hooks.json。core/ply-hooks.mjs、ADR 0049）。
-// 画面の WS コマンド（scanHooks・savePlyHook など）はこの操作を呼ぶ薄い外側（ADR 0095）。本体はサーバーが ctx.hooks で渡す（core/server.mjs の opsDeps）。
+// hooks.*: Hooks。各エージェントの元の設定ファイルの定義（core/hooks-config.mjs）と、Pleiad 自身の登録と担当（<data>/hooks.json。core/ply-hooks.mjs）。
+// 画面の WS コマンド（scanHooks・savePlyHook など）はこの操作を呼ぶ薄い外側。本体はサーバーが ctx.hooks で渡す（core/server.mjs の opsDeps）。
 // Hooks はエージェントの操作のたびに任意のコマンドを動かすので、書き込み（保存・写す・有効にする・担当・修復・削除）は guarded。
 // 例外: 書く前の確認（dryRun）は書かないので write、無効にする向き（togglePlyHook の enabled: false、一覧で Pleiad の登録を外す向き）は関所を狭めるので write（riskOf が上げる）。
 // 一覧（hooks.set*）でエージェントの設定の定義・作業場所の Hooks を外す向きは、利用者の見張りの Hook を止めるので hooks.setOwner と同じ guarded。
 // 返りのコマンドはモジュールが形で伏せる（maskText）。agent にはさらに、会話の記録に載るコマンドも伏せる。
-// 定義 1 つを読む hooks.read・hooks.readPly（readHook・readPlyHook。ADR 0094）は、画面の編集のシートには元のコマンドを、agent には形で伏せたコマンドを返す。
+// 定義 1 つを読む hooks.read・hooks.readPly（readHook・readPlyHook）は、画面の編集のシートには元のコマンドを、agent には形で伏せたコマンドを返す。
 import { z } from 'zod';
 import { t } from '../i18n.mjs';
 import { HOOK_AGENTS, maskText } from '../hooks-config.mjs';
@@ -31,7 +31,7 @@ const masked = (ctx, value) => (ctx.principal.by === 'human' || typeof value?.co
 
 /**
  * Hook × エージェントの一覧に移った（hooks-agents.json がある）人の、旧い担当の操作（担当の切り替え・場所ごとの担当・取り込み・切り替えの確認・写す）は、
- * 実行時に効かないので、効いたように見せず理由と新しい操作の名前で断る（ADR 0338）。承認のカードを出す前（riskOf）に断る
+ * 実行時に効かないので、効いたように見せず理由と新しい操作の名前で断る。承認のカードを出す前（riskOf）に断る
  */
 async function refuseIfMoved(ctx, op) {
   if (await ctx.hooks?.agents?.exists?.()) throw new OpError('HOOKS_MOVED', t('hooksAgents.legacyMoved', { op }));
@@ -57,7 +57,7 @@ async function agentsRow(ctx, key, cwd) {
   return { matrix: m, row: m?.rows.find((r) => r.key === key) ?? null };
 }
 /**
- * 承認のカードの文に、この操作で Devin の取り込みが止まり始める（core の試算 dry の devinImportsStop）ことを足す（ADR 0338）。
+ * 承認のカードの文に、この操作で Devin の取り込みが止まり始める（core の試算 dry の devinImportsStop）ことを足す。
  * 試算が読めない・断られるなら足さない（実行の時に同じ理由で断る）。外す向きで write のまま通る操作（Pleiad の登録を外す・使わない）は、
  * Devin へ渡すものを減らすだけで取り込みを止め始めないので、試算しない（riskOf が guarded にした操作だけここを通る）
  */
@@ -69,7 +69,7 @@ async function withStopNote(note, preview) {
 const rowLabel = (row, key) => row?.name ?? (row ? `${row.event ?? ''} ${maskText(row.command ?? '')}`.trim() : key);
 const agentKey = z.string().min(1).max(40);
 const revision = z.string().max(100).optional().describe(D('setAgent', 'revision'));
-// 外す向きの強さは、同じ結果になる今の操作にそろえる（ADR 0095・0338）。
+// 外す向きの強さは、同じ結果になる今の操作にそろえる。
 //   Pleiad の登録（h-…）を外す = togglePlyHook の enabled: false と同じ write。
 //   エージェントの設定の定義（hk-…）・作業場所の Hooks（ws:hooks）・組 own / place を外す = 利用者の見張りの Hook を止めるので、
 //   hooks.setOwner・hooks.saveNative と同じ guarded（承認のカード）。入れる向きは、コマンドが動き始めるのでいつも guarded
@@ -250,7 +250,7 @@ const defs = [
     legacyCommand: 'togglePlyHook',
     handler: (ctx, { id, enabled, cwd: dir }) => run(ctx, async () => shown(ctx, await ctx.hooks.toggle(id, enabled !== false, (await cwdFor(ctx, dir)) ?? null))),
   }),
-  // 担当を変える前の見込み（取り込む定義・止める定義と、hooks.setOwner に渡す imports の digest と revision。ADR 0105）。何も書かない
+  // 担当を変える前の見込み（取り込む定義・止める定義と、hooks.setOwner に渡す imports の digest と revision）。何も書かない
   defineOp({
     id: 'hooks.unifyPreview', summary: 'agent:ops.hooks.unifyPreview.summary', risk: 'read',
     input: z.object({ cwd: z.string().max(4096).nullable().optional().describe(A('cwd')), direction: z.enum(['ply', 'native']).optional().describe(D('unifyPreview', 'direction')) }),
@@ -296,7 +296,7 @@ const defs = [
     handler: (ctx, { cwd: dir }) => run(ctx, async () => shown(ctx, await ctx.hooks.repair((await cwdFor(ctx, dir)) ?? null))),
   }),
 
-  // ---- Hook × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs、ADR 0338）。外部 MCP の一覧（context.mcpMatrix・setMcpAgent）と同じ形
+  // ---- Hook × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs）。外部 MCP の一覧（context.mcpMatrix・setMcpAgent）と同じ形
   // 移行していなければ、今の担当の動きを写した形を返す（押した時点で写して保存する）。押せないセル（mode が toggle でない）は断る
   defineOp({
     id: 'hooks.matrix', summary: 'agent:ops.hooks.matrix.summary', risk: 'read',
@@ -463,7 +463,7 @@ const defs = [
 
 /**
  * Hooks を書き換える操作。終わったら全画面へ settingsChanged（hooks）を配る（ctx.hooks.changed。どの口から変えても、開いている
- * 設定のページ・会話の右のパネルを取り直す。指示・Skills の表の Devin の取り込むマスも Hooks で変わる。ADR 0338）。書く前の確認（dryRun）は配らない
+ * 設定のページ・会話の右のパネルを取り直す。指示・Skills の表の Devin の取り込むマスも Hooks で変わる）。書く前の確認（dryRun）は配らない
  */
 const CHANGES = new Set(['hooks.saveNative', 'hooks.copy', 'hooks.save', 'hooks.remove', 'hooks.toggle', 'hooks.setOwner', 'hooks.repair',
   'hooks.setAgent', 'hooks.setRow', 'hooks.setGroup', 'hooks.setPlace', 'hooks.revertRow', 'hooks.removePlace', 'hooks.resetAgents']);

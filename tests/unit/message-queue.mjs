@@ -307,7 +307,7 @@ export default async function(t) {
   await plain2.kick('p');
   t.ok('ターンが終わりかけ（blocked）なら予約があっても待つ', (await plain2.list('p'))[1].status === 'queued');
 
-  // claude.ai のコネクターで止まった発言（ADR 0340 段 3）。止めた理由（connectorsError）を失敗に残し、送り直し・取り消し・送り直しの開始で消す
+  // claude.ai のコネクターで止まった発言。止めた理由（connectorsError）を失敗に残し、送り直し・取り消し・送り直しの開始で消す
   const ceData = {};
   const ceStore = { get: async id => ceData[id] ?? {}, getAll: async () => ceData,
     setSessionData: async (id, field, value) => { (ceData[id] ??= {})[field] = structuredClone(value); } };

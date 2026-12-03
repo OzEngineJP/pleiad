@@ -1,4 +1,4 @@
-// 記憶の正本（core/memory/store.mjs。ADR 0110）: markdown の読み書き・手で壊した行・手書きの直しの記録・墓石・rev・再起動。
+// 記憶の正本（core/memory/store.mjs）: markdown の読み書き・手で壊した行・手書きの直しの記録・墓石・rev・再起動。
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -8,7 +8,7 @@ export const name = 'memory-store';
 export const title = '記憶の正本: markdown・手で壊した行・手書きの直し・墓石・rev・再起動';
 
 const BOT = 'b_owl12345';
-const OTHER = 'b_cat12345';   // もう 1 つの bot の層（層は bot ごとだけ。ADR 0385）
+const OTHER = 'b_cat12345';   // もう 1 つの bot の層（層は bot ごとだけ）
 const HUMAN = { kind: 'human' };
 const BOT_AUTHOR = { kind: 'bot', botId: BOT };
 

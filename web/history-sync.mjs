@@ -1,10 +1,10 @@
-// 履歴を全部読み直さずに済ませるための道具（issue #37 段階 2。ADR 0062・ADR 0182）。
+// 履歴を全部読み直さずに済ませるための道具（issue #37 段階 2）。
 //   - retainPlan: 静かな読み直しで、画面に残す行と描き直す行の境目（画面の DOM は client.mjs が触る）
 //   - syncRequest / serveFrom / joinReply: loadSession を「今持っている先頭の続きだけ」にする（画面が頼み、サーバーが切り、画面がつなぐ）
 //   - serveHistory / windowStart / presentBaseFor / stubPresent: 会話を開くときに末尾の窓だけを運び（base = 窓の最初の発言の通し番号）、
-//     大きい提示の本文（Visualize の HTML・画像）は印（lazy）だけにする。古い側は serveOlder で遡って運ぶ（ADR 0182）
+//     大きい提示の本文（Visualize の HTML・画像）は印（lazy）だけにする。古い側は serveOlder で遡って運ぶ
 //   - stubMessage / inputSig: ツール呼び出しの input の大きい文字列（コマンド・書き込みの本文・画像のデータ）も、頭だけにして印（lazyInput）を付ける。
-//     全文は行を開いたときに /tool-input から取る（頼みに lazyInput: true がある時だけ。ADR 0335）
+//     全文は行を開いたときに /tool-input から取る（頼みに lazyInput: true がある時だけ）
 // 中身の同じ発言を見分けるのは、発言全体の署名（messageSig）。uuid・本文だけでなく、後から付いたツールの結果・
 // 圧縮の印など、行の見た目に効く値が変わっても「違う」になる（web/branches.mjs の commonPrefix は本文とツール名しか見ない）。
 import { buildItems, inlineAttachments } from "./timeline.mjs";
@@ -167,7 +167,7 @@ export function joinReply(prev, data, request) {
   return { messages: [...prev.messages.slice(0, data.from - base), ...messages], presents: [...prev.presents.slice(0, data.presentFrom - presentBase), ...presents], base, presentBase };
 }
 
-// ---------------------------------------------------------------- 窓と本文の遅延（ADR 0182）
+// ---------------------------------------------------------------- 窓と本文の遅延
 
 /**
  * 委譲先のエージェント（サブエージェント）を呼ぶツールの既定の一覧。作業ダイアログの過去の一覧は、この呼び出しから子を引き直す。
@@ -223,7 +223,7 @@ const intArg = (v, max = Number.MAX_SAFE_INTEGER) => Number.isInteger(v) && v >=
  * 窓の最初が AI の発言なら、手前の人の発言（20 件まで）に寄せる（連続する AI の発言の「続き」の形が窓の頭で変わらないように）。
  * 寄せる分にも容量の上限（頼んだ bytes。無ければ WINDOW_BYTES）を付け、超えるなら寄せず、AI の発言が頭の窓を許す
  * （ツールの結果の大きい AI の発言が続く会話で、さかのぼりだけで窓が上限の数倍にならないように）
- * measure は発言 1 件の大きさの数え方（既定は JSON の長さ）。入力を頭だけにして運ぶ頼み（ADR 0335）は、運ぶ形の大きさで数える
+ * measure は発言 1 件の大きさの数え方（既定は JSON の長さ）。入力を頭だけにして運ぶ頼みは、運ぶ形の大きさで数える
  */
 export function windowStart(messages, count, bytes = 0, end = messages.length, measure = sizeOf) {
   const limit = Math.min(count, MAX_WINDOW_MESSAGES);
@@ -241,7 +241,7 @@ export function windowStart(messages, count, bytes = 0, end = messages.length, m
   return i;
 }
 
-// ---------------------------------------------------------------- ツール呼び出しの入力の遅延（ADR 0335）
+// ---------------------------------------------------------------- ツール呼び出しの入力の遅延
 
 /** 入力の大きい文字列に残す頭の長さ。行の要約（1 行目の 160 字まで）・開く前の見た目に足りる */
 export const INPUT_HEAD = 200;
@@ -372,7 +372,7 @@ const stubAll = (presents, from, lazy) => lazy ? presents.map((p, k) => stubPres
  *   - tail（件数）: 末尾の窓。応答に base・total・presentBase・presentTotal を足す（差分の印 from は無い）
  *   - それ以外: 全量（lazy なら提示は印）
  * 応答の base の有無が、この仕組みを知っているサーバーの印になる（画面は base が無ければ窓なし・提示は全文として扱う）。
- * 頼みに lazyInput: true があるときだけ、ツール呼び出しの input の大きい文字列を頭だけにして印（lazyInput）を付ける（stubMessage。ADR 0335）。
+ * 頼みに lazyInput: true があるときだけ、ツール呼び出しの input の大きい文字列を頭だけにして印（lazyInput）を付ける（stubMessage）。
  * 提示の印（lazy）とは別の頼みにしてある（lazy だけを知っている古い画面に、取りに行けない入力を運ばない）。
  * 画面は運ばれた形の発言で署名（messageSig・anchorSig）を数えるので、差分・遡りの照合（check）も、このときは頭だけにした形で数える
  * tools は subagentCalls と同じ（委譲の呼び出しを見分ける名前の集合、または発言の backend から引く関数）。

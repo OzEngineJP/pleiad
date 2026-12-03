@@ -1,4 +1,4 @@
-// The same tool row moves between its original history position and the final activity node (ADR 0267).
+// The same tool row moves between its original history position and the final activity node.
 import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { clearToolStatus } from "./tool-bundle.mjs";

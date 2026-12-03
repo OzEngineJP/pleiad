@@ -1,4 +1,4 @@
-// プロセスの口（ADR 0270 の規則 ①。docs/adr/0270-server-may-die-anytime.md）。
+// プロセスの口。
 // 子を起こす API をこのファイルに集める。**ほかのモジュールは node:child_process を読まない**（tests/lint-child-process.mjs が数える）。
 //
 //   run()        完了を待つ短命の子（git・gh・--version・taskkill・`!` の 1 回のシェルなど）。プロセスのハンドルは返さない。
@@ -260,7 +260,7 @@ export function run(command, args = [], {
 }
 
 /**
- * 裏の作業（runBackground）の子は、止めてからこの時間たっても終わらなければ待たずに戻る（ADR 0354）。
+ * 裏の作業（runBackground）の子は、止めてからこの時間たっても終わらなければ待たずに戻る。
  * 3 秒の根拠: 正常な木ごとの停止（taskkill /t /f の起動 + 終了）が、この PC で約 1.3 秒かかった（1 秒では、止まる子まで詰まり扱いになる）
  */
 export const BACKGROUND_KILL_DEADLINE_MS = 3_000;
@@ -326,7 +326,7 @@ export function spawnChild(command, args = [], options = {}) {
   return child;
 }
 
-/** 親（サーバー）が居ないまま残った子を、保持役が止めるまでの既定（アプリが落ちた後も残り続けない保険。ADR 0270 決定 4） */
+/** 親（サーバー）が居ないまま残った子を、保持役が止めるまでの既定（アプリが落ちた後も残り続けない保険） */
 export const KEEP_MS = 10 * 60_000;
 
 /**

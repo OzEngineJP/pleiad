@@ -9,7 +9,7 @@ export const name = "place-scan";
 export const title = "履歴を描く間、1 行ごとに筋を探し回らない（稼働表示の行は activity.el で持つ）";
 
 export default async function (t) {
-  const source = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（ADR 0319 段 6-5）
+  const source = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（-5）
   const cut = name => cutFunction(source, name);
   t.ok("conversation-view.mjs から wrap・place・append を切り出せる", !!cut("wrap") && !!cut("place") && !!cut("append") && !!cut("firstPinned"));
 

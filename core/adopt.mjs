@@ -1,6 +1,6 @@
 // 走っているターンの付け直し（無停止の更新 2b-4。docs/zero-downtime-update/stage2-server-state.md §4.2-§4.4・§5、design.md §4.5）。
 // サーバーの adoptTurn とバックエンドの adoptTurn が使う、付け直す元（source）の形と、記録の再生の道。
-// サーバーは起動のたびに、保持役の子の一覧から自分の分（札とターンの印を持つ子）を拾う（ADR 0270 の規則 ③）。
+// サーバーは起動のたびに、保持役の子の一覧から自分の分（札とターンの印を持つ子）を拾う。
 //
 // 付け直す元（source）は、保持役の子 1 つ分の見え方（core/holder/protocol.mjs の「子の状態」と replay・attach・ack）:
 //   state      … { id, alive, exitCode, signal, error, label（札）, seq, first, acked, marks: { name: seq }, truncated }

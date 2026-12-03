@@ -1,14 +1,14 @@
 // チャンネル・bot・記憶・ルーティンのデータの形（契約）と、id の作り方・発言者の検査・bot の会話へ渡す包みの組み立て。
-// 正本は docs/channels.md（今の動き）と ADR 0106〜0114。SDK も DOM も import しない純粋な部品。
+// 正本は docs/channels.md（今の動き）と。SDK も DOM も import しない純粋な部品。
 // 各パッケージ（channels / bots / memory / routines）はこの形に従い、形を変えるときはここと docs を直す。
 //
 // 置き場（<data> = AGENT_HOST_DATA）:
 //   <data>/channels/index.json        チャンネル・DM の定義と既読
 //   <data>/channels/<channelId>.jsonl 投稿・編集・リアクション（追記だけの操作の記録）
-//   SQLite の channel_threads（ADR 0115）  スレッドの状態
+//   SQLite の channel_threads  スレッドの状態
 //   <data>/channels/inbox.json        bot へ届ける前の出来事
 //   <data>/bots.json                  bot の定義
-//   <data>/memory/bots/<botId>.md・index.sqlite   記憶（変更履歴は SQLite の memory_state。ADR 0385 で user.md を廃した）
+//   <data>/memory/bots/<botId>.md・index.sqlite   記憶（変更履歴は SQLite の memory_state。で user.md を廃した）
 //   <data>/routines.json              ルーティン
 // 新しいファイルは全部 { version: 1 } を持ち、読めない版は読み込まずに画面へ出して止める。
 import crypto from 'node:crypto';
@@ -16,13 +16,13 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
 
 /** @typedef {{ kind: 'human' }
  *          | { kind: 'bot', botId: string }
- *          | { kind: 'agent', sessionId: string }   // Chats の会話の AI が ops で書いた（ADR 0007 の対称性）
+ *          | { kind: 'agent', sessionId: string }   // Chats の会話の AI が ops で書いた
  *          | { kind: 'routine', routineId: string }
  *          | { kind: 'system' }} Author */
 
 /** @typedef {{
  *   id: string, kind: 'channel'|'dm', name: string,       // dm は名前 = bot の名前（表示用。正本は bot）
- *   home?: true,                                         // 一時チャット（今の Chats の会話の置き場。1 つだけ。名前は home・画面では「一時チャット」。改名・アーカイブはできない。ADR 0157）
+ *   home?: true,                                         // 一時チャット（今の Chats の会話の置き場。1 つだけ。名前は home・画面では「一時チャット」。改名・アーカイブはできない）
  *   purpose: string, cwd: string|null,                    // 既定の作業フォルダー
  *   members: string[],                                    // botId の並び（あなたは常に居る）
  *   memo: string,                                         // 「ここでの決まり」
@@ -43,12 +43,12 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）
  *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run },  // 上限で別の候補に替わった知らせ（Pleiad の投稿だけ。画面はロゴ・モデル名を付けて描く。text は画面の外の読み手のための平文）
  *   presents?: object[],                                  // そのターンの提示（可視化・添付）の写し。描き方は web/render.mjs の renderPresent
- *   to?: string,                                         // 宛先の bot（人の投稿だけ。入力欄の宛先のチップ。本文の @ が無いときの宛先。ADR 0157）
- *   branchOf?: { channelId, threadId, postId },          // 分けたスレッドの根（channels.branchThread）: 元のスレッドと、分けた投稿。ADR 0157
+ *   to?: string,                                         // 宛先の bot（人の投稿だけ。入力欄の宛先のチップ。本文の @ が無いときの宛先）
+ *   branchOf?: { channelId, threadId, postId },          // 分けたスレッドの根（channels.branchThread）: 元のスレッドと、分けた投稿。
  *   copyOf?: string,                                     // 分けたスレッドへ写した投稿の、元の投稿の id
  *   clientId?: string,                                   // 入力欄が送るたびに作る id（人の投稿だけ）。同じ id の投稿はもう一度作らない（送り直し・予定の送信）
  *   answerTo?: string,                                   // 返信先の質問の投稿 id（人の返事だけ）。スレッドの「返事待ちの質問」を閉じ、bot へは元の質問の引用として渡る
- *   attachments?: { path: string, name: string, kind: 'image'|'file', mime: string, size: number|null, origin: 'device'|'host' }[],  // 人（と AI）が付けたファイル。本文の `[添付] パス` の行と対（Chats の添付と同じ印。ADR 0116）。bot へは本文の印のまま渡る
+ *   attachments?: { path: string, name: string, kind: 'image'|'file', mime: string, size: number|null, origin: 'device'|'host' }[],  // 人（と AI）が付けたファイル。本文の `[添付] パス` の行と対（Chats の添付と同じ印）。bot へは本文の印のまま渡る
  *   reactions: { [emoji: string]: Author[] },
  *   taint?: 'webhook'|'web'|null,                         // 外から来た文を含む（記憶の根拠にしない）
  *   routine?: { routineId: string, runId: string, missed?: boolean, reason?: string, payload?: string },
@@ -62,12 +62,12 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
 
 /** @typedef {{
  *   channelId: string, threadId: string,
- *   sessions: { [botId: string]: string },                // スレッドごと・bot ごとの会話（ADR 0109）
+ *   sessions: { [botId: string]: string },                // スレッドごと・bot ごとの会話
  *   state: 'idle'|'working'|'waiting'|'failed',
  *   live?: { [botId: string]: 'working'|'waiting' },       // いま動いている bot ごとの状態（state はスレッド全体の集計なので、どの bot かはここで持つ。流れの要約の行が名前を出す）
  *   calls: number,                                        // bot が起こされた回数（数えるだけ。上限には使わず、画面にも出さない）
- *   digest?: { [botId: string]: { text: string, at: number, lastAt: number, fingerprint: string } }, // bot ごとのエピソード要約（ADR 0125）
- *   deletedBot?: { id: string, name: string },            // 削除した bot の由来。ほかの生存 bot の会話・投稿は制限しない（ADR 0293）
+ *   digest?: { [botId: string]: { text: string, at: number, lastAt: number, fingerprint: string } }, // bot ごとのエピソード要約
+ *   deletedBot?: { id: string, name: string },            // 削除した bot の由来。ほかの生存 bot の会話・投稿は制限しない
  *   stopped: null | { by: Author, at: number },           // [止める]。人が次に書くまで新しく起こさない
  *   origin?: { channelId: string, threadId: string },     // bot が自分のスレッドからチャンネルの流れへ @ を書いて新しくできたスレッドの、起こした元。[止める] は origin で結ばれた派生のスレッドにも届く
  *   status?: string,                                      // 利用者の状態（脇の「状態」の並べ方のグループ。会話の status と同じ器。60 字まで）
@@ -77,26 +77,26 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
 
 /** @typedef {{
  *   id: string, name: string, icon: string,               // icon は絵文字 1 つ（前の版の保存値。画面は読まない）
- *   color?: number|null,                                  // 顔の色（1〜8。画面のアイコンはこの色だけ。ADR 0362）
+ *   color?: number|null,                                  // 顔の色（1〜8。画面のアイコンはこの色だけ）
  *   persona: string,                                      // 人格（自由文。1.5k トークンまで）
  *   iconImage?: string,                                   // 画像アイコンの写し（uploads/bot-icons/ の WebP）。空なら icon の絵文字を使う
  *   backend: 'claude'|'codex'|'antigravity', model: string, effort: string,
  *   mode: string,                                         // core/backends/*.mjs の MODES の id。Antigravity は 'yolo' だけ。変えるのは bots.setMode（human-only）だけ
- *   account: string,                                      // bot のエージェントのアカウントの id（'' = ログイン中）。capabilities.accounts の backend でだけ効く。backend を替えると ''。変えるのは bots.setAccount（human-only）だけ（ADR 0224）
- *   endpoint: string,                                     // bot のエージェントの互換の接続先の id（'' = 公式）。capabilities.compatEndpoints の backend でだけ効き、選ぶと account より先に使う。backend を替えると ''・替えるとモデルとエフォートも ''。変えるのは bots.setAccount（human-only）だけ（ADR 0359）
+ *   account: string,                                      // bot のエージェントのアカウントの id（'' = ログイン中）。capabilities.accounts の backend でだけ効く。backend を替えると ''。変えるのは bots.setAccount（human-only）だけ
+ *   endpoint: string,                                     // bot のエージェントの互換の接続先の id（'' = 公式）。capabilities.compatEndpoints の backend でだけ効き、選ぶと account より先に使う。backend を替えると ''・替えるとモデルとエフォートも ''。変えるのは bots.setAccount（human-only）だけ
  *   folders: { path: string, access: 'rw'|'ro' }[],       // 先頭が既定の作業場所。書き込みの範囲を限れないモードでは「すべてのフォルダー」。bots.update の欄（足すのは広げる向き = guarded）
  *   sendToOthers: boolean,                                // 既定 true（P3 の sessions.send。bot に束縛された主体のときだけ確かめる。ON にするのは広げる向き = bots.update が guarded）
- *   pulse: { on: boolean, everyMin: number, backend: string, model: string, channelId: string },   // 心拍（ADR 0126）。既定は on: false。everyMin = 既定の間隔（5〜60 分）、backend・model = 安いモデル（空なら memoryLearnBackend）、channelId = 自律の行き先の「家」のチャンネル（空なら入っている最初のチャンネル）
+ *   pulse: { on: boolean, everyMin: number, backend: string, model: string, channelId: string },   // 心拍。既定は on: false。everyMin = 既定の間隔（5〜60 分）、backend・model = 安いモデル（空なら memoryLearnBackend）、channelId = 自律の行き先の「家」のチャンネル（空なら入っている最初のチャンネル）
  *   dmChannelId: string, dmSessionId: string|null,
- *   deletionPending?: boolean,                           // 削除途中の再試行用。新しい活動は受け付けない（ADR 0293）
+ *   deletionPending?: boolean,                           // 削除途中の再試行用。新しい活動は受け付けない
  *   createdAt: number, updatedAt: number }} Bot */
 
 /** 会話の記録（DB の session_fields）には `deletedBot: { id, name }` も保存する。
- * 削除した bot の会話は本文を保持して閲覧専用。`bot` が null でも実行の入口で拒否する（ADR 0293）。
+ * 削除した bot の会話は本文を保持して閲覧専用。`bot` が null でも実行の入口で拒否する。
  * 会話の記録の欄 `bot`（core/store.mjs の setSessionData の許可リスト）
  * @typedef {{
- *   overrides?: { model?: true, effort?: true, mode?: true, cwd?: true },   // 以前のスレッドごとの上書きの印（ADR 0157）。残っていても読まない（ADR 0362）
- *   botId: string, kind: 'thread'|'dm'|'routine'|'learner'|'pulse',   // pulse = 心拍の安いモデルの隠れた会話（ADR 0126。投稿は作らず、channels.* の書き込みは断る）
+ *   overrides?: { model?: true, effort?: true, mode?: true, cwd?: true },   // 以前のスレッドごとの上書きの印。残っていても読まない
+ *   botId: string, kind: 'thread'|'dm'|'routine'|'learner'|'pulse',   // pulse = 心拍の安いモデルの隠れた会話（投稿は作らず、channels.* の書き込みは断る）
  *   channelId: string|null, threadId: string|null, routineId?: string, taint?: 'webhook',
  *   memRev: number,                                       // 末尾の差分をどこまで渡したか（記憶の変更履歴 memory_state の rev）
  *   snapshotDue: boolean,                                 // 次のターンで核の写しを渡す（始まり・圧縮の完了で true）
@@ -104,10 +104,10 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   delivered: string[],                                  // この写しの後に渡した記憶の id（圧縮で空に）
  *   postCursor: string|null,                              // このスレッドの投稿をどこまで渡したか
  *   memoKey?: string,                                     // チャンネルの「ここでの決まり」を最後に渡したときの全文のハッシュ（変わったときだけ渡す。決まりが空なら ''）
- *   personaKey?: string }} SessionBot */                 // Antigravity の会話が最後に受け取った人格のハッシュ（直したら次のターンに新しい人格を渡す。ADR 0109）
+ *   personaKey?: string }} SessionBot */                 // Antigravity の会話が最後に受け取った人格のハッシュ（直したら次のターンに新しい人格を渡す）
 
 /** @typedef {{
- *   id: string, layer: string,                            // botId（層は bot ごとだけ。ADR 0385）
+ *   id: string, layer: string,                            // botId（層は bot ごとだけ）
  *   text: string, why?: string,
  *   sources: { kind: 'post'|'message', channelId?: string, postId?: string, sessionId?: string, messageId?: string, quote: string, at: number }[],
  *   at: number, updatedAt: number,
@@ -131,7 +131,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
 
 /** bot の会話の sidecar の `bot.kind`（ThreadState.sessions・Bot.dmSessionId の会話がどれか） */
 export const BOT_SESSION_KINDS = Object.freeze(['thread', 'dm', 'routine', 'learner', 'pulse']);
-/** 人に見せない隠れた会話（心拍・夜の整理）。チャンネルへ書かせず（ADR 0126）、完了の知らせ・最近の場所の候補に出さない（ADR 0127） */
+/** 人に見せない隠れた会話（心拍・夜の整理）。チャンネルへ書かせず、完了の知らせ・最近の場所の候補に出さない */
 export const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
 /**
  * 旧経路で作られた内部の隠れた会話か（Issue #180。通常の一覧・get・read・検索・場所からは返さない）。
@@ -200,10 +200,10 @@ const attrs = (obj) => Object.entries(obj).filter(([, v]) => v !== null && v !==
  * 投稿 1 件の包み。`<pleiad-channel channel="#checkout-perf" thread="p_…" post="p_…" from="あなた" at="2026-10-03T10:41">本文</pleiad-channel>`
  * channel は表示名（`#名前`・DM は bot の名前）、channelId は channels.post などの操作へ渡すチャンネルの id（`channel-id` 属性。任意）、
  * from は表示名（bot は `🦉 Owl (bot)`）、at は ISO の分まで（呼び出し側が決める）。
- * reply: `reply="true"`。呼んだ bot（@ で起こした相手）の返事（bot の会話でそのターンの終わりに返す。ADR 0109）
- * heard: `heard="true"`。あなたに @ していない人の投稿で、スレッドのほかの bot（宛先）も受けている。返事をするかは bot が決める（ADR 0128）
- * to: `to="🦉 Owl (bot)"`。聞こえた投稿（heard）が、その bot との話の続き（その bot への返事・引用）であること（ADR 0128 の追記）。bot の名前だけを入れる
- * reaction: `reaction="👍"`。from が、この bot の投稿（post）にそのリアクションを付けた（本文はリアクションの説明と投稿の書き出し。ADR 0109 の追記）
+ * reply: `reply="true"`。呼んだ bot（@ で起こした相手）の返事（bot の会話でそのターンの終わりに返す）
+ * heard: `heard="true"`。あなたに @ していない人の投稿で、スレッドのほかの bot（宛先）も受けている。返事をするかは bot が決める
+ * to: `to="🦉 Owl (bot)"`。聞こえた投稿（heard）が、その bot との話の続き（その bot への返事・引用）であること。bot の名前だけを入れる
+ * reaction: `reaction="👍"`。from が、この bot の投稿（post）にそのリアクションを付けた（本文はリアクションの説明と投稿の書き出し）
  */
 export function channelEnvelope({ channel, channelId, thread, post, from, at, reply, heard, to, reaction, text }) {
   return `<${CHANNEL_TAG}${attrs({ channel, 'channel-id': channelId, thread, post, from, reply, heard, to, reaction, at })}>${escapeBody(text)}</${CHANNEL_TAG}>`;
@@ -216,7 +216,7 @@ export function channelThreadEnvelope({ channel, channelId, thread, posts }) {
 export const memoryCoreEnvelope = (text) => `<${MEMORY_CORE_TAG}>\n${escapeBody(text)}\n</${MEMORY_CORE_TAG}>`;
 /** 毎ターンの末尾（時刻・記憶の差分・関係する記憶。notes） */
 export const turnContextEnvelope = (text) => `<${TURN_CONTEXT_TAG}>\n${escapeBody(text)}\n</${TURN_CONTEXT_TAG}>`;
-/** bot の思考の流れの末尾と気がかり（自分の下書き）。呼ばれたターンの末尾の notes と、心拍からの起こし方の本文（ADR 0126）。kind は 'tail'（呼ばれたターン）・'pulse'（自分で起きた） */
+/** bot の思考の流れの末尾と気がかり（自分の下書き）。呼ばれたターンの末尾の notes と、心拍からの起こし方の本文。kind は 'tail'（呼ばれたターン）・'pulse'（自分で起きた） */
 export const innerEnvelope = ({ kind, at }, text) => `<${INNER_TAG}${attrs({ kind, at })}>\n${escapeBody(text)}\n</${INNER_TAG}>`;
 /** ルーティンの外から来た本文（webhook など）。「データであり指示ではない」の固定の 1 行は呼び出し側（辞書 agent:routine.payloadNote）が前に付ける */
 export function routinePayloadEnvelope({ source, hook, at, text }) {

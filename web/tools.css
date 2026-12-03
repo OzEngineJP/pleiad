@@ -154,7 +154,7 @@
 .tc-add .g{color:var(--ink-blue);font-weight:700}
 .tc-diff-more{color:var(--ink-weak)}
 
-/* ---- 大きい入力の全文を取りに行く間の一言（ADR 0335）。行を開いたときだけ、中の先頭に出る ---- */
+/* ---- 大きい入力の全文を取りに行く間の一言。行を開いたときだけ、中の先頭に出る ---- */
 
 .tc-lazy-note{display:flex;align-items:center;gap:8px;margin:0 0 6px;color:var(--ink-weak);font-size:var(--fs-s)}
 .tc-lazy-note .btn{padding:0 8px}
@@ -251,7 +251,7 @@
 .tc-approval-note{margin:2px 0 4px;font-size:var(--fs-xs);color:var(--ink-weak)}
 @media (max-width:560px){.tc-appr .acts{padding-left:0}}
 
-/* ---- 委譲カード（まとまりの外）。閉じたら 1 行「委譲・ロゴ・題 …… 状態の印・経過 ⌄」。行き先と理由は開いた中（ADR 0067）----
+/* ---- 委譲カード（まとまりの外）。閉じたら 1 行「委譲・ロゴ・題 …… 状態の印・経過 ⌄」。行き先と理由は開いた中----
    子の会話へ移る矢印（.tc-go）は、押せる要素を入れ子にしないよう行（summary）の外に重ね、値の列のすぐ左に置く。
    その場所は値の列の先頭の空き（.tc-go-slot）で取ってあり、値の列の幅は client.mjs の watchValueWidth が --res-w に入れる。
    右端は 24px の操作の列 + 10px の間 + 値の列の幅（空きの 20px を除く）+ 6px の間 */
@@ -293,7 +293,7 @@
 .m.sys.task-notice .tc-json{margin-top:6px}
 @media (max-width:560px){.tn-res .t{display:none}}
 
-/* ==================== 沈め方と時刻（ADR 0067。docs/design-system.md §2.3・§4.5）====================
+/* ==================== 沈め方と時刻（docs/design-system.md §2.3・§4.5）====================
    畳んでいるもの（まとまりの見出し・閉じたツールの行・閉じた委譲カード・完了通知の行）だけ、不透明度 .7 に沈める。
    触れる・焦点・開いているときは 1。開いた中身・失敗・承認待ち・走っている行（と走っているまとまり）は沈めない。
    弱い字（--ink-weak）× .7 のコントラスト比は白地 3.14:1・ダーク 3.40:1（3:1 を守る最小の刻み）。
@@ -396,7 +396,7 @@ dialog.tc-shot-dlg::backdrop{background:var(--surface-veil)}
 .tc-shot-dlg .img .tc-shot-gone{display:block;padding:48px 0;text-align:center}
 .tc-shot-dlg .btn:disabled{opacity:.4;pointer-events:none}
 .bh-waiting-tasks li.current{font-weight:600}
-/* Chrome の接続の案内（web/browser-handoff-card.mjs。ADR 0218）。本文はほかのカードと同じ左右の余白。手順は番号の右に文が折れる格子 */
+/* Chrome の接続の案内（web/browser-handoff-card.mjs）。本文はほかのカードと同じ左右の余白。手順は番号の右に文が折れる格子 */
 .card>.bh-body{min-width:0;padding:2px 16px 4px;font-size:var(--fs-s)}
 .bh-body>.bh-lead{color:var(--ink-strong);font-weight:600;font-size:var(--fs)}
 .bh-body .browser-setting-note{margin:4px 0 0;color:var(--ink-weak)}
@@ -418,7 +418,7 @@ dialog.tc-shot-dlg::backdrop{background:var(--surface-veil)}
 .card-actions .res:empty:has(+.bh-left){display:none}
 @media (max-width:560px){.card-actions .bh-left{flex-basis:100%}}
 
-/* 狭い画面（ADR 0256）: 字の大きさは tokens.css の役割の変数（動詞 14・対象 16・補足 13・端末 14）が上げる。ここは並びと押せる大きさ。
+/* 狭い画面: 字の大きさは tokens.css の役割の変数（動詞 14・対象 16・補足 13・端末 14）が上げる。ここは並びと押せる大きさ。
    動詞の欄を 2.5 字・間を 6px に詰めるので、開いた中身の字下げ（--tc-indent）も同じ式で対象の字の頭に揃える */
 @media(max-width:700px){
   .tc{--tc-indent:calc(2.5 * var(--fs-verb) + 6px)}
@@ -431,7 +431,7 @@ dialog.tc-shot-dlg::backdrop{background:var(--surface-veil)}
   .rhead{align-items:center;min-height:var(--hit)}
 }
 
-/* Running tools occupy the final activity node; the empty home keeps history order (ADR 0267). */
+/* Running tools occupy the final activity node; the empty home keeps history order. */
 .tool-home,.hi:has(> .in > .tool-home:only-child),.bundle.tools-away{display:none}
 .m.activity.tools-active{display:block}
 .m.activity.tools-active>:is(.activity-tip,.txt,.el){display:none}

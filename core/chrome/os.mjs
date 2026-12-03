@@ -1,4 +1,4 @@
-// OS ごとの層の口（docs/inapp-browser.md「OS ごとの層」、ADR 0153）。
+// OS ごとの層の口（docs/inapp-browser.md「OS ごとの層」）。
 //
 // 窓を前に出す・確認の窓を見つけて閉じる、といった OS で違う操作は、すべてこの口の向こう（Electron main の desktop/chrome-os/<os>.cjs）に
 // 閉じ込める。core/chrome/ のほかのファイルは OS の値（窓のハンドルなど）を解釈せず、この口だけを呼ぶ。
@@ -23,13 +23,13 @@
 // generation()                           → number  層が入れ替わった（main が替わった・main との縁が切れた）回数。引き継ぎの途中で層が入れ替わり、呼び出しが「聞けなかった」だけなのを、
 //                                          「見つからなかった」と取り違えないために使う（windows.mjs の readopt）
 // close(ref)                             → Promise<boolean>  確認の窓を閉じる（層が確認として出した ref だけ）
-// allowPermission(ref)                   → Promise<boolean>  確認の窓の「許可する」を押す（層が確認として出した ref だけ。ADR 0218）。押せなければ false（人が押す案内に戻る）
+// allowPermission(ref)                   → Promise<boolean>  確認の窓の「許可する」を押す（層が確認として出した ref だけ）。押せなければ false（人が押す案内に戻る）
 // enableRemoteDebugging({ browser, profileDir, userDataDir? })
-//                                        → Promise<{ ok: boolean, reason?: string }>  Chrome のリモート デバッグのトグルをオンにする（ADR 0218）。層が開いた新しい窓の
+//                                        → Promise<{ ok: boolean, reason?: string }>  Chrome のリモート デバッグのトグルをオンにする。層が開いた新しい窓の
 //                                          chrome://inspect/#remote-debugging で入れ、その窓を閉じる。利用者の窓・タブには触らない。browser は locateBrowser の値。
 //                                          人が「オンにしてつなぐ」を押したときだけ呼ぶ（確認なしのモードでも、自動では呼ばない）
 //
-// エージェントの専用の窓（ADR 0154。core/chrome/windows.mjs が使う）。層が出した ref・browser 以外には何もしない
+// エージェントの専用の窓（core/chrome/windows.mjs が使う）。層が出した ref・browser 以外には何もしない
 // locateBrowser({ product })             → Promise<{ id, product } | null>  ブラウザーの実行ファイル（Windows はレジストリの App Paths → 既定の 3 か所）。id は launchWindow だけが使える。
 //                                          id は main のプロセスごとの値で、main が入れ替わると新しい層は前の id を知らない（windows.mjs は世代が替われば探し直す）
 // launchWindow({ browser, profileDir, url, nonce, userDataDir?, position?, size? })
@@ -44,7 +44,7 @@
 // hiddenSpot()                           → Promise<{ x, y } | null>  仮想デスクトップの右の外（物理画素）。createTarget の left・top と --window-position に使う
 // conceal(ref, { profile })                     → Promise<boolean>  画面の外へ置き、タスクバーと Alt+Tab から外し、透明度 0・マウスの素通しにする。最小化はしない。かけ直せる
 //                                          profile は窓の Chrome のプロフィールのフォルダー名（core の記録。分からなければ省く）。層は隠した窓の
-//                                          AUMID と対応づけて持ち、人がプロフィールを開こうとしたときに見える窓を開くのに使う（ADR 0246）。
+//                                          AUMID と対応づけて持ち、人がプロフィールを開こうとしたときに見える窓を開くのに使う。
 //                                          userDataDir は見える窓を開くときの --user-data-dir（確かめ専用の User Data のときだけ）
 //                                          隠している間、層が前面の見張りを持ち、隠した窓が前面を取ったら直前の前面へ返す（第 6 段の引き継ぎの外）
 // reveal(ref, { near })                  → Promise<boolean>  conceal の逆。near（層が出した ref）のあるモニターの中へ戻す。前には出さない（第 6 段の「引き継ぐ」）
@@ -52,9 +52,9 @@
 // closeAgent(ref)                        → Promise<boolean>  エージェントの窓を閉じる（WM_CLOSE）。窓がもう無ければ記録を捨てて true。閉じる依頼が出せなければ見える形へ戻して false
 //                                          （画面の外・透明のまま誰にも戻せない窓を残さない）。Chrome との接続が切れたとき・窓の開きかけの失敗に使う。
 //                                          main は Pleiad の終了でも、隠している窓を全部これと同じに片付ける（closeAllAgents。main の中だけの口で、core からは呼ばない）
-// exportAgent(ref)                      → Promise<string | null>  隠している窓を main の入れ替わりを越えて渡す印にする（窓は閉じない・戻さない。ADR 0167）。隠していない窓には null
+// exportAgent(ref)                      → Promise<string | null>  隠している窓を main の入れ替わりを越えて渡す印にする（窓は閉じない・戻さない）。隠していない窓には null
 // adoptAgent(token, { revealed, profile })        → Promise<WindowRef | null>  印から窓の記録を作り直す（新しい main の層）。窓がもう無い・ブラウザーの窓でなければ null。作った窓は隠しているものとして見張る（revealed: true は人が操作中の見せている窓。隠さず見張らない）
-// sweepUntracked()                       → Promise<{ found, adopted, closing } | null>  起動・更新の後、窓を印から取り込み直した後に 1 回（ADR 0386）。記録の無い隠した窓
+// sweepUntracked()                       → Promise<{ found, adopted, closing } | null>  起動・更新の後、窓を印から取り込み直した後に 1 回。記録の無い隠した窓
 //                                          （前の起動・更新で記録が落ちた窓）を数えて層の記録に取り込む。層が閉じてよい設定（配布版の main）なら、見張りが 1 回に数枚ずつ閉じる。
 //                                          窓を数えた結果（found: 隠した形の窓・adopted: 取り込めた窓・closing: 閉じにかかったか）。使えない層・返事が無いときは null
 // 画面の構成が変わったときの置き直し（reconceal）は main が Electron の screen のイベントで呼ぶので、core から呼ぶ口は無い

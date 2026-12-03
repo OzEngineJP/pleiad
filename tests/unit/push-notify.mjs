@@ -1,4 +1,4 @@
-// スマホ（離れた端末）への通知の判定・暗号・取り消し（core/notify/*、ADR 0086）。ネットワークは使わない。
+// スマホ（離れた端末）への通知の判定・暗号・取り消し（core/notify/*）。ネットワークは使わない。
 // 種類・抑制（見ている会話・古さ・短さ）・取り消し、暗号化と復号の往復、固定長、Android と共有する例（tests/remote/notify-vectors.json）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -97,7 +97,7 @@ export default async function (t) {
   t.ok('presence: 接続を閉じたら消える', presence.entries().length === 0);
   presence.set(wsA, { visible: true, sessionId: '' });
   t.ok('presence: 会話が空なら見ていない', !presence.viewing(''));
-  // 窓口（main / modal）ごとに 1 つの印（ADR 0315）。作業のダイアログが映す子の会話も、見ている会話に数える
+  // 窓口（main / modal）ごとに 1 つの印。作業のダイアログが映す子の会話も、見ている会話に数える
   presence.set(wsA, { visible: true, sessionId: 's1' });
   presence.set(wsA, { visible: true, sessionId: 's9', slot: 'modal' });
   t.ok('presence: 窓口が 2 つなら、どちらの会話も見ている', presence.viewing('s1') && presence.viewing('s9') && presence.entries().length === 2);
@@ -196,7 +196,7 @@ export default async function (t) {
     return quiet.approval({ id: 'z', sessionId: 'zz', kind: 'tool', title: '' }).length === 0;
   })());
 
-  // 端末の追加の申し込み（ADR 0248）: 会話に結び付かない「返事が要るとき」。PC が会話を見ていても送り、決着したら消す
+  // 端末の追加の申し込み: 会話に結び付かない「返事が要るとき」。PC が会話を見ていても送り、決着したら消す
   reset();
   notifier.deviceRequest({ id: 'r1', name: 'Galaxy Tab' });
   t.ok('端末の追加の申し込み: 種類 device・端末の名前・申し込みの id を送る', sent.length === 2

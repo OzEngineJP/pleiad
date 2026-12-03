@@ -1,4 +1,4 @@
-// ツールの結果の最後の行に入れる「印の行」の作成と読み取り（docs/computer-use.md「印の行」、ADR 0075）。
+// ツールの結果の最後の行に入れる「印の行」の作成と読み取り（docs/computer-use.md「印の行」）。
 // 橋が作り（computerMarker）、3 つのエージェントの正規化と履歴の読み直しが読む（computerDisplay・computerToolInput）。
 import { redactSecrets } from '../redact.mjs';
 

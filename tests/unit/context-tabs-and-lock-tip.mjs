@@ -439,7 +439,7 @@ export default async function (t) {
       groupedSkill1.length === 1 && groupedSkill1[0].type === 'bundle' && groupedSkill1[0].defaultOpen === true
       && groupedSkill9[0].type === 'bundle' && groupedSkill9[0].defaultOpen === false);
 
-    // まとまりのスイッチは、子の全マスを行と同じ規則で数える（ADR 0337 §決定 4・2026-11-17 改訂・ToBe-A′）。
+    // まとまりのスイッチは、子の全マスを行と同じ規則で数える。
     // 分母は「鍵の無いマス + 鍵つきでオンのマス」。押すと、変えられるオンのある子だけをオフにし、無ければ外す前の記録のある子から戻す
     const AG = ['claude', 'codex', 'devin', 'grok'];
     // 行は web/context-matrix.mjs が受け取る形（cells・rule）。rule は今の配り（off = 自分で読むのに外した物・spread = 渡した物）を持つ

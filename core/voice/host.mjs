@@ -5,7 +5,7 @@
 //   onEvent(event)              server.mjs の emitGlobal から全部の出来事を受け、通話が見ている会話（chat = 会話の id、thread = そのスレッドの bot の会話）の
 //                               text.delta・text.end・tool.start・userMessage・turnEnd だけを通話へ渡す（tool.start は名前だけ。引数・コマンド・ファイル名は通話へ渡さない。待ちの実況の種類を決めるため）。まだ見ていない会話の直近 3 秒は覚えておき、見始めたら渡す
 //                               （新しい会話は最初のターンで id が決まるため、見る先の更新が数 ms 遅れても最初の文を落とさない）
-//   status() / checkKey / keysChanged   設定 › 通話。使う送り先は設定 › API キー（core/api-keys.mjs。ADR 0155）で選んだもの（endpoint が返す { kind, baseUrl, authorization }。仮想のキー plus は送るたびに ID トークンを取る）で、画面へも返さない
+//   status() / checkKey / keysChanged   設定 › 通話。使う送り先は設定 › API キー（core/api-keys.mjs）で選んだもの（endpoint が返す { kind, baseUrl, authorization }。仮想のキー plus は送るたびに ID トークンを取る）で、画面へも返さない
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { createVoiceSession } from './session.mjs';

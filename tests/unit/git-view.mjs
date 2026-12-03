@@ -1,6 +1,6 @@
 // git の動きの画面の部品（web/git-view.mjs・web/git-panel.mjs の純粋な部分）。
 // 文の組み立て（changeText・branchLabel・filesText）と、右パネルの枠の表（gitSlots）を、最小の DOM で見る。
-// 返答の下の要約行と委譲カードの「変更」の行は ADR 0354 でやめた（web/git-view.mjs に残っていないこと）。
+// 返答の下の要約行と委譲カードの「変更」の行が web/git-view.mjs に無いことを確かめる。
 import assert from 'node:assert/strict';
 import * as view from '../../web/git-view.mjs';
 import { changeText, branchLabel, filesText } from '../../web/git-view.mjs';

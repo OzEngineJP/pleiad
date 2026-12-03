@@ -1,11 +1,11 @@
-// 作業のダイアログ（#workDialog）の中断ボタン（ADR 0317）。実ブラウザー。
+// 作業のダイアログ（#workDialog）の中断ボタン。実ブラウザー。
 //   1. 見出しに「停止」は無い。止めるのは入力欄の中断ボタン 1 つ（塗りの四角・34×34・字なし・名前は「中断」）
 //   2. 走っている子: 押すと abort が子の会話へ届き、子が止まる。一覧の印・見出しの印が同時に「中止」へ変わる
 //   3. 承認待ちの子: 出る。押すと承認も片づき、子が止まる
 //   4. ターンの外で孫の完了を待っている子: 出る。押すと子も孫も止まる
-//   5. 人が止めた子は、依頼元をすぐ起こす知らせ（taskNotice）で伝わる。その子の節に子の ID と「人が止めました」が載る（ADR 0355 §7）
+//   5. 人が止めた子は、依頼元をすぐ起こす知らせ（taskNotice）で伝わる。その子の節に子の ID と「人が止めました」が載る
 //   6. メインの中断ボタンも同じ形（塗りの四角・34×34・字なし）
-// 順番待ち（queued）のまま留まる子は、上限の子へ積んだ指示も待たずに走る（ADR 0352）ので画面の操作だけでは作れない。
+// 順番待ち（queued）のまま留まる子は、上限の子へ積んだ指示も待たずに走るので画面の操作だけでは作れない。
 // 順番待ちの子を止めたときの動き（止めた通知・上限を外す）は tests/unit/agent-tasks-end-notice.mjs が更新の準備中（canStart）に止める形で見る
 // 実行: node tests/browser/work-dialog-stop.mjs   （WORK_DIALOG_STOP_SHOTS=<dir> で画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
@@ -165,7 +165,7 @@ try {
   await wait(() => !stopBtn().shown, 'stop button hidden after the stop', 8000);
   console.log('PASS: running child — one stop button (filled square 34px, no heading 停止); abort stops it; list/heading marks change together', JSON.stringify({ before, after: marks(runT.taskId) }));
 
-  // ---- 2a. 止めた子へ人が直接送ると、タスクそのものが running に戻る（ADR 0355）。
+  // ---- 2a. 止めた子へ人が直接送ると、タスクそのものが running に戻る。
   //          詳細の見出し・一覧の行・■ は台帳どおり「実行中」。止めればまた止まった状態に戻る ----
   const stoppedStatus = (await taskOf(runT.taskId)).status;
   const stoppedMark = marks(runT.taskId).head;
@@ -216,7 +216,7 @@ try {
   await wait(async () => (await tasks()).filter(r => r.parentSessionId === grChild).every(r => !['queued', 'running', 'cancelling'].includes(r.status)), 'the grandchild stopped too');
   console.log('PASS: child waiting for a grandchild — the button shows; abort stops both');
 
-  // ---- 5. 人が止めた子は、依頼元をすぐ起こす知らせで伝わる（次のターンを待たない。ADR 0355 §7） ----
+  // ---- 5. 人が止めた子は、依頼元をすぐ起こす知らせで伝わる（次のターンを待たない） ----
   //      知らせは子ごとの節（1 件なら見出しが「[Pleiad タスク完了通知 / <ID>]」、まとめたら「--- <ID> ---」）に分かれる。その子の節だけを見る
   evaluate(() => document.getElementById('workDialog').close());
   const sectionOf = (text, id) => {

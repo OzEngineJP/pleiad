@@ -1,4 +1,4 @@
-// 操作の権限（core/ops/policy.mjs）を、主体 × 危険度 × 会話の承認モードの全組み合わせで表に固定する（ADR 0081）。
+// 操作の権限（core/ops/policy.mjs）を、主体 × 危険度 × 会話の承認モードの全組み合わせで表に固定する。
 // ここが崩れると、AI が自分の関所を黙って緩められる・人間が自分の画面で断られる。
 import { decide, visibleTo, maxRisk, RISKS } from '../../core/ops/policy.mjs';
 import { SCOPES, AUTONOMIES } from '../../core/modes.mjs';

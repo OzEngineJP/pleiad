@@ -1,4 +1,4 @@
-// 殻とページの間の値・失敗コード・スクリプト。OS に依存せず試験できる部分（ADR 0174）。
+// 殻とページの間の値・失敗コード・スクリプト。OS に依存せず試験できる部分。
 import Foundation
 public struct VaultError: Error, CustomStringConvertible {
     public let description: String

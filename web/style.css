@@ -211,7 +211,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .combo.combo:has(>.cbadge:not([hidden]))>input{padding-right:48px}
 /* 入力欄の「/」の候補（web/slash-skills.mjs）。既存の .clist と同じ面を使い、1 件を 2 段にする */
 /* 左右端は入力欄の箱（.cbox）に揃える（箱の中に置くので left:0 / right:0）。
-   .clist の min-width:100%（親の幅）と max-width は外す（ADR 0256） */
+   .clist の min-width:100%（親の幅）と max-width は外す */
 :is(#skillList,#thSkillList,#wkSkillList){left:0;right:0;width:auto;min-width:0;max-width:none;max-height:312px;white-space:normal;top:auto;bottom:calc(100% + 6px)}   /* 入力欄の箱（.cbox）のすぐ上に浮かせる。高さは slash-skills.mjs が上に残っている分までにする */
 :is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head{display:flex;gap:8px}
 :is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .n{margin-left:auto;font-family:var(--font-mono);letter-spacing:0}
@@ -346,7 +346,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .pending-label .run{width:14px;height:14px}
 .pending-label.queued{color:var(--ink-blue)}
 /* 脇の一覧の保存待ち（移動中・削除中・作成中）。回る弧は「動いている会話」の印なので置かず、
-   語の上をタイトル生成と同じ光が通る（design-system.md §4.6、ADR 0038）。色は変えず mask の濃淡だけを流す */
+   語の上をタイトル生成と同じ光が通る（design-system.md §4.6）。色は変えず mask の濃淡だけを流す */
 .pending-glint{color:var(--ink);
   -webkit-mask-image:linear-gradient(90deg,rgba(0,0,0,.5) 35%,#000 50%,rgba(0,0,0,.5) 65%);
   mask-image:linear-gradient(90deg,rgba(0,0,0,.5) 35%,#000 50%,rgba(0,0,0,.5) 65%);
@@ -431,7 +431,7 @@ button.conn-lost:hover{color:var(--ink)}
 .auth-url a{display:block}
 .auth-paste{display:flex;gap:4px;padding:0 8px 6px}
 .auth-paste input{flex:1;min-width:0;background:var(--surface-2);border-radius:var(--r-pill);padding:5px 10px}
-/* Claude Agent SDK の取得の案内（取り終えるまで Claude の行の下。ADR 0208）。案内・規約・進み・失敗・ボタンを縦に */
+/* Claude Agent SDK の取得の案内（取り終えるまで Claude の行の下）。案内・規約・進み・失敗・ボタンを縦に */
 .auth-sdk{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:2px 8px 8px;font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
 .auth-sdk p{margin:0}
 .auth-sdk .err{color:var(--ink-strong)}
@@ -696,7 +696,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .top input:disabled{background:transparent}
 #conversationTitle{display:contents}
 .title-field{flex:1;min-width:0;display:flex;align-items:center;gap:2px;position:relative}
-/* AI にタイトルを考えてもらうボタンは、題の右に。題にポインターを置いたとき・題か杖にフォーカスがあるときだけ出す（ADR 0252）。
+/* AI にタイトルを考えてもらうボタンは、題の右に。題にポインターを置いたとき・題か杖にフォーカスがあるときだけ出す。
    題の欄は字の幅（field-sizing）にして、杖が題の直後に来るようにする。触る端末では題を編集している間だけ */
 #titleEdit{flex:0 1 auto;field-sizing:content;min-width:4em;max-width:100%}
 #titleWand{flex:none;opacity:0;transform:translateX(-4px);transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur) var(--ease-out),background-color var(--dur-fast) var(--ease-out)}
@@ -740,7 +740,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
   animation:title-think 1.6s var(--ease-organic) infinite}
 @keyframes title-think{from{background-position:100% 0}to{background-position:0 0}}
 @media (prefers-reduced-motion:reduce){.title-field.generating::after{animation:none}}
-/* 上へ戻って前の発言を読むときの先頭の表示（ADR 0182）。筋の右、発言の列に揃える */
+/* 上へ戻って前の発言を読むときの先頭の表示。筋の右、発言の列に揃える */
 .older-load{padding:8px 0 4px var(--gut,72px);min-height:8px}
 .older-note{margin:10px 0 8px;text-align:center;color:var(--ink-weak);font-size:var(--fs-s)}
 .older-retry{display:block;margin:0 auto 10px;min-height:36px;padding:6px 16px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--ink);font-size:var(--fs-s)}
@@ -756,10 +756,10 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* ---- 会話と溝。#log の左の余白は 8px（溝の外側）。溝は 72px: 筋 x=20（24px の当たり判定を左端 8px から置く）
    + 曲線の横幅 30 + 3 本目までの逃げ 16 + 端の余白 6。溝の中には筋・節・分岐点の曲線しか置かない ---- */
 #log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 22px 24px 8px;scrollbar-gutter:stable}
-#logFrame > #log{padding-bottom:calc(24px + var(--composer-h,0px))}   /* 末尾の余白は、重ねた入力欄の高さの上に 24px（ADR 0266） */
+#logFrame > #log{padding-bottom:calc(24px + var(--composer-h,0px))}   /* 末尾の余白は、重ねた入力欄の高さの上に 24px */
 #log.branch-transition{overflow-anchor:none}
 .thread{position:relative;max-width:860px;min-width:0}
-/* 列（ADR 0252）: 履歴と入力欄は同じ 760px の列（--col）に入れ、本文の領域（#log の左右の余白 8px と 22px + スクロールバー 10px の内側）の
+/* 列: 履歴と入力欄は同じ 760px の列（--col）に入れ、本文の領域（#log の左右の余白 8px と 22px + スクロールバー 10px の内側）の
    中央に置く。溝（時間の線）は本文の領域の左端に固定する。列が溝にかかる幅では、列を溝の右へ寄せる（左端は溝の右）。
    中央に寄せる余白は列の入れ物の左右の padding。padding の内側までは .mw-body の overflow で切られないので、
    可視化を「広げる」は溝の右から本文の領域の右端まで使える。入力欄（#composer）の左右の余白は同じ式。
@@ -839,7 +839,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
    輪（2px の影）が .mw-body の overflow:hidden に左を切られて文字の縁に重なるので、輪が出ている間だけ切る位置を 4px 外へ広げる（並びは動かさない） */
 .bg-thread .mw-body:has(.flash){overflow:clip;overflow-clip-margin:4px}
 .m.user .body{display:inline-block;max-width:680px;background:var(--surface-2);border-radius:var(--r-l);padding:9px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
-/* ---- 自分の発言の Markdown と添付（web/user-message.mjs、docs/design-system.md「自分の発言」、ADR 0059）。
+/* ---- 自分の発言の Markdown と添付（web/user-message.mjs、docs/design-system.md「自分の発言」）。
    本文は AI の本文と同じ md の見た目。添付は本文の印の位置に縮小（画像）か札（ファイル）で出る ---- */
 /* 狭い画面で、折り返さないコード・表の幅に吹き出しが引きずられて画面の外へ出ないよう、幅は入れ物で止める（中身は横にスクロール） */
 .m.user .body.md-user{white-space:normal;max-width:min(680px,100%)}
@@ -992,10 +992,10 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
   .cl-dialog,.conn-dialog{left:0;right:0;top:auto;bottom:0;width:100%;max-width:none;max-height:85dvh;border-radius:var(--r-l) var(--r-l) 0 0}
   .cl-handle{display:block;width:32px;height:4px;margin:0 auto 14px;background:var(--surface-3);border-radius:var(--r-pill)}
 }
-/* 送り直すと消える範囲は薄く見せ、畳むときは高さと不透明度を 240ms で（ADR 0102） */
+/* 送り直すと消える範囲は薄く見せ、畳むときは高さと不透明度を 240ms で */
 .mw.doomed{opacity:.42;transition-duration:var(--dur-fast)}
 .mw.leaving{grid-template-rows:0fr;opacity:0;pointer-events:none;transition-duration:var(--dur)}
-/* 編集して再送信（web/composer/edit-mode.mjs。ADR 0178）: いつもの入力欄を「編集中」にする。帯は入力欄の上（#composerNote と同じ作り） */
+/* 編集して再送信（web/composer/edit-mode.mjs）: いつもの入力欄を「編集中」にする。帯は入力欄の上（#composerNote と同じ作り） */
 .edit-note{font-size:var(--fs-xs);color:var(--ink-weak);padding:0 6px 6px;display:grid;grid-template-rows:1fr;transition:grid-template-rows var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out)}
 .edit-note>div{min-height:0;overflow:hidden}
 .edit-note.enter{grid-template-rows:0fr;opacity:0}
@@ -1079,7 +1079,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .m.user.cmd .cmd-text{flex:1 1 12em;min-width:0;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-s);white-space:pre-wrap;overflow-wrap:anywhere}
 .m.user.cmd .cmd-res{flex:none;margin-left:auto;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}
 .m.user:is(.cmd,.relayed) .who .handed{letter-spacing:0}
-/* 渡す前の `!` の行の「渡さない」／「渡す」（ADR 0055）と、別の会話の AI が送った発言の「開く」（ADR 0104）。見出しの字に並ぶ小さな字のボタン */
+/* 渡す前の `!` の行の「渡さない」／「渡す」と、別の会話の AI が送った発言の「開く」。見出しの字に並ぶ小さな字のボタン */
 .m.user:is(.cmd,.relayed) .who .who-act{color:var(--ink-blue);padding:0 4px;font-size:var(--fs-xs);letter-spacing:0;border:0;background:transparent;cursor:pointer;font-family:inherit}
 .m.user:is(.cmd,.relayed) .who .who-act:disabled{opacity:.5;cursor:default}
 .m.user.cmd .cmd-fold>summary{opacity:.8}
@@ -1088,7 +1088,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
   white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;max-width:680px}
 /* ! の出力は罫線の表が多く横に長い。折り返すと表が崩れるので、面の中で横にスクロールする */
 .m.user.cmd .cmd-out.wide{white-space:pre;overflow-wrap:normal}
-/* 入力欄の `!` の行（ADR 0054）。右端は結果（exit 0・止めました）、走っている間は弧と経過と「止める」 */
+/* 入力欄の `!` の行。右端は結果（exit 0・止めました）、走っている間は弧と経過と「止める」 */
 .m.user.cmd .cmd-res{display:inline-flex;align-items:center;gap:6px}
 .m.user.cmd .cmd-res .stop{color:var(--ink-blue);font-family:var(--font);font-size:var(--fs-xs);padding:0 4px}
 .m.user.cmd svg.arc{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:cmd-spin 1s linear infinite}
@@ -1112,7 +1112,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 :is(.body,.md-content) :is(h4,h5,h6){font-size:1em;color:var(--ink-weak)}
 /* リストの字下げと記号は入力欄の行と同じ決まり（web/md-structure.mjs の listClass・markerExtra、tokens.css の --md-list-*）。
    1 段目 1.5em・項目の中の入れ子は 1 段ごとに +1.2em。2 桁以上の番号は、記号の幅（--mk 字。web/render.mjs が付ける）だけ足して字に重ねない。
-   字の幅は最低 12 字を残し、深い入れ子（.md-scroll）はその中だけ横へ送る。承認済み（2026-11-06、ADR 0292・docs/design-system.md「Markdown のリストと引用」） */
+   字の幅は最低 12 字を残し、深い入れ子（.md-scroll）はその中だけ横へ送る。承認済み（2026-11-06、・docs/design-system.md「Markdown のリストと引用」） */
 :is(.body,.md-content) :is(ul,ol){--mk:0;margin:0 0 .8em;padding-left:calc(var(--md-list-indent) + var(--mk) * 1ch)}
 :is(.body,.md-content) li{margin:.15em 0;min-width:12ch}
 :is(.body,.md-content) li>:is(ul,ol){margin:.2em 0;padding-left:calc(var(--md-list-step) + var(--mk) * 1ch)}
@@ -1249,7 +1249,7 @@ md-mermaid>.code-block{margin:0}
 /* iframe の中身の高さは sandbox かつスクリプト無しでは測れない。固定高 + 縦スクロールで妥協する */
 .present-body>iframe{display:block;width:100%;height:440px;border:0;border-radius:var(--r-s);background:var(--surface-paper)}
 .present-note{padding:22px 16px;color:var(--ink-weak);font-size:var(--fs-s);text-align:center}
-/* 本文が印のままの提示の枠（web/present-lazy.mjs。ADR 0182）。高さは本物の iframe の既定と同じ 150px で、差し替えても下の行が動かない */
+/* 本文が印のままの提示の枠（web/present-lazy.mjs）。高さは本物の iframe の既定と同じ 150px で、差し替えても下の行が動かない */
 .present-lazy{display:flex;align-items:center;justify-content:center;height:150px;border-radius:var(--r-m);background:var(--surface-1)}
 .present-lazy .history-line{width:36%}
 .present-lazy[role=button]{cursor:pointer}
@@ -1261,7 +1261,7 @@ md-mermaid>.code-block{margin:0}
 /* 見出し行は狭いので、可視化の操作はアイコンだけにする（名前は title / aria-label） */
 .present-tools .h-icon{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0}
 .present-tools .h-icon svg.i{width:14px;height:14px}
-/* 承認済みの会話内の可視化（ADR 0092）。折り畳み中の .mw-body からも左右の 4px を見せる。 */
+/* 承認済みの会話内の可視化。折り畳み中の .mw-body からも左右の 4px を見せる。 */
 .mw-body:has(.present-visualization.visualize-seamless){overflow:clip;overflow-clip-margin:5px}
 .present-visualization.visualize-seamless{position:relative;margin:20px -4px;max-width:none;min-width:0;background:transparent;overflow:visible;border-radius:var(--r-m);box-shadow:0 0 0 1px transparent;transition:box-shadow var(--dur-fast) var(--ease-out)}
 .visualize-seamless .present-body{padding:0;max-width:none}
@@ -1273,7 +1273,7 @@ md-mermaid>.code-block{margin:0}
 .visualize-seamless:is(:hover,:focus-within,.point) .present-tools,.visualize-seamless .present-tools:is(:hover,:focus-within){opacity:1;pointer-events:auto}
 .visualize-seamless .present-tools .h-icon:hover{background:var(--surface-1);color:var(--ink)}
 .visualize-seamless .visualize-title{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-/* 広げる（web/visualize-widen.mjs、ADR 0252）。左右の margin は列の入れ物（上の「列」）の padding の箱の 4px 内側までを JS が測る。
+/* 広げる（web/visualize-widen.mjs）。左右の margin は列の入れ物（上の「列」）の padding の箱の 4px 内側までを JS が測る。
    動きを減らす設定では --dur-slow が 0ms になり、すぐ切り替わる */
 .present-visualization.visualize-widen-able{transition:box-shadow var(--dur-fast) var(--ease-out),margin var(--dur-slow) var(--ease-organic)}
 .present-visualization.visualize-widened{margin-left:var(--widen-l,-4px);margin-right:var(--widen-r,-4px)}
@@ -1400,7 +1400,7 @@ md-mermaid>.code-block{margin:0}
 /* ---- 入力欄（design-system.md「入力欄と上端」） ----
    1 つの角丸の箱（--surface-1・--r-l）の中に、送る前の添付 → 字の欄 → チップと送信の行を入れる。デスクトップもスマホも同じ */
 .composer{--cpad-l:18px;--cpad-r:18px;--cpad-b:12px;flex:none;padding:4px var(--cpad-r) var(--cpad-b) var(--cpad-l);min-width:0;position:relative}   /* 候補（.clist）を入力欄の上に浮かせる基準 */
-/* 会話の入力欄は履歴（.log-frame）の下端に重ねる（ADR 0266）。履歴は main の下端まで伸び、入力欄の空いた所（帯の左・箱の左右と下）から透けて見える。
+/* 会話の入力欄は履歴（.log-frame）の下端に重ねる。履歴は main の下端まで伸び、入力欄の空いた所（帯の左・箱の左右と下）から透けて見える。
    空いた所は押しても選んでも履歴に届く（pointer-events は見える部品だけ）。#log の末尾の余白と「最新へ」は、入力欄の高さ（--composer-h。client.mjs が
    ResizeObserver で測る）だけ上げる */
 #composer{position:absolute;left:0;right:0;bottom:0;pointer-events:none}
@@ -1522,7 +1522,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .cg-take svg.i{width:15px;height:15px}
 @media (prefers-reduced-motion:reduce){.recall-row,.composer-ghost{transition:none}:is(#prompt,#thPrompt,#wkPrompt).recall-swap,.recall-row.loading svg.i,.recall-pos.bump,.recall-conv.enter{animation:none}
   .cg-key.nudge{animation-name:cg-nudge-still}}
-/* 行の飾りは web/md-editor.mjs の decorate が、文書の構造（web/md-structure.mjs。履歴と同じ解析）から行ごとに付ける（ADR 0292）。
+/* 行の飾りは web/md-editor.mjs の decorate が、文書の構造（web/md-structure.mjs。履歴と同じ解析）から行ごとに付ける。
    --md-ind は中身の始まり、--md-mk-at は項目の中身の始まり（記号 data-mk・data-bt はその手前に右寄せ。2 桁以上の番号も字に重ならない）、
    --md-bar-img / --md-bar-pos は引用の線（引用ごとに 1 本、その引用の手前の字下げの位置）、data-q は引用の中、data-pos はコードの角。
    見出しとコードは字の大きさが変わるので、字下げは欄の字で固めた長さ（--md-em・--md-ch）で数え、履歴と同じ幅にする。値は tokens.css の --md-list-* と同じ。
@@ -1585,7 +1585,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .md-b.md-att[data-state=ok] .md-att-acts{opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
 .md-b.md-att[data-state=ok]:is(:hover,:focus-within) .md-att-acts{opacity:1}
 @media (hover:none){.md-b.md-att[data-state=ok] .md-att-acts{opacity:1}}
-/* 取り込み中の札（貼り付けた HTML の画像をホストが取りに行く間。ADR 0141）。進み具合は分からないので、細い棒の中を光が往復する。
+/* 取り込み中の札（貼り付けた HTML の画像をホストが取りに行く間）。進み具合は分からないので、細い棒の中を光が往復する。
    取得元のホスト名は等幅の弱い字。取れたら画像の札に替わり、取れなかった札は 160ms で薄れて外れる（動きを減らす設定では、光は止めて棒の左 1/3 を塗ったまま・消えるのは即座） */
 .md-att-up[data-state=importing]{animation:att-in var(--dur) var(--ease-out)}
 .md-att-up[data-state=importing] .md-att-up-bar::after{width:34%;animation:att-indet 1.5s var(--ease-organic) infinite}
@@ -1639,7 +1639,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 @media (prefers-reduced-motion:reduce){.composer-note.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
 /* 送らせない間の送信。塗りをやめ、押せない見た目（disabled にはしない。押すと理由の一行へ） */
 .send.blocked,.send.blocked:hover{background:var(--surface-3);color:var(--ink-weak);cursor:not-allowed}
-/* 入力欄のシェルの形（web/shell-composer.mjs、ADR 0054）。箱の中の頭の行・等幅の欄・▶ 実行。面も色も足さない */
+/* 入力欄のシェルの形（web/shell-composer.mjs）。箱の中の頭の行・等幅の欄・▶ 実行。面も色も足さない */
 .shell-head{display:flex;align-items:center;gap:6px;padding:8px 12px 0;font-size:var(--fs-xs);color:var(--ink-weak);min-width:0;line-height:1.5}
 .shell-head[hidden]{display:none}
 .shell-head svg.i{width:14px;height:14px}
@@ -1687,16 +1687,16 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .resume-note{font-size:var(--fs-xs);color:var(--ink-weak);padding:4px 10px 0;min-height:22px}
 .resume-note[hidden]{display:none}
 .resume-note.quiet{visibility:hidden}
-/* 下書きを保存できなかったときだけ、行の空きに強い字で（保存できている間は何も出さない。ADR 0252）。詰めるときは最初に消える（字が詰まる） */
+/* 下書きを保存できなかったときだけ、行の空きに強い字で（保存できている間は何も出さない）。詰めるときは最初に消える（字が詰まる） */
 .crow .draft-saved{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-xs);color:var(--ink-strong);padding:2px 6px}
 /* ---- 入力欄の設定のチップ（web/composer-controls.mjs、design-system.md「入力欄の設定」） ----
    モデル・作業ディレクトリの 2 つ（スレッドの欄は承認モードのチップも）。同じ書体（本文）・大きさ（14px）・太さ（400）・高さ（マウス 30px / タッチ 36px。
    添付・中断と同じ）・余白・アイコン（15px の線画）・▾（12px）。既定から外れても色を変えない。
-   承認モードは、既定から外れているときだけモデルのチップの ▾ の前に「· 盾 名前」（.mk）を --ink-blue で出す（ADR 0252）。
+   承認モードは、既定から外れているときだけモデルのチップの ▾ の前に「· 盾 名前」（.mk）を --ink-blue で出す。
    Bypass は盾のアイコンを ⚠ に替え、アイコンと字を強い字にする（太字にはしない）。
    足りないときは作業ディレクトリ → モデル名の順に … で詰める（段「high」と承認モードは削らない）。押すと上に浮く面（.cpop）が開く */
 .crow-gap{flex:1 1 0;min-width:0}
-/* 添付のボタン（+）。メニューを開いている間は 45° 回って × になる（ADR 0252） */
+/* 添付のボタン（+）。メニューを開いている間は 45° 回って × になる */
 .attach-plus svg.i{transition:transform var(--dur) var(--ease-out)}
 .attach-plus[aria-expanded=true] svg.i{transform:rotate(45deg)}
 @media (prefers-reduced-motion:reduce){.attach-plus svg.i{transition:none}}
@@ -1831,7 +1831,7 @@ button.prow:hover{background:var(--surface-hover)}
 .copt .main{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .copt .main.hasb{display:flex;align-items:baseline;min-width:0}
 .copt .main.hasb .txt{min-width:0;overflow:hidden;text-overflow:ellipsis}
-/* エージェントの行: ロゴ + 名前（宛先とモデルの面。ADR 0228） */
+/* エージェントの行: ロゴ + 名前（宛先とモデルの面） */
 .copt .main.hasmark{display:flex;align-items:center;gap:8px;min-width:0}
 .copt .main.hasmark .txt{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .copt .main.hasmark .row-be{flex:none;width:16px;height:16px}
@@ -2006,7 +2006,7 @@ main.dropping #log{background:var(--surface-1)}
 #workDialog>header [data-close]{flex:none}
 .work-count{flex:1;min-width:0;font-size:var(--fs-xs);color:var(--ink-weak)}
 .work-split{flex:1;display:flex;min-height:0}
-/* 右の欄をダイアログの中に載せている間（web/file-preview.mjs の mount。ADR 0315）。欄の部品はメインと同じで、置き場の幅だけがここで決まる。
+/* 右の欄をダイアログの中に載せている間（web/file-preview.mjs の mount）。欄の部品はメインと同じで、置き場の幅だけがここで決まる。
    ダイアログは欄の分だけ広げ（画面の 96% まで）、一覧・会話・欄を横に並べる。開け閉めの動きは --file-preview-shown がメインと同じに追う */
 #workDialog{--file-preview-shown:var(--file-preview-width)}
 #workDialog:is(.file-preview-open,.file-preview-leaving){width:min(96vw,calc(1040px + var(--file-preview-shown,var(--file-preview-width))))}
@@ -2076,7 +2076,7 @@ main.dropping #log{background:var(--surface-1)}
 .bg-dt-title>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bg-dt-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:var(--fs-xs);color:var(--ink-weak);margin-top:3px}
 .bg-dt-actions{display:flex;align-items:center;gap:6px;flex:none}
-/* 子の会話の入力欄（ADR 0315 段 4。web/composer/work-composer.mjs）。メインと同じ部品を、会話の面の下に静的に置く（メインの #composer は履歴に重ねる） */
+/* 子の会話の入力欄（web/composer/work-composer.mjs）。メインと同じ部品を、会話の面の下に静的に置く（メインの #composer は履歴に重ねる） */
 .work-composer-slot{flex:none;min-width:0;position:relative}
 .work-composer-slot > .wk-composer{--cpad-l:18px;--cpad-r:18px}
 .work-composer-slot > .wk-composer[hidden]{display:none}
@@ -2192,7 +2192,7 @@ main.dropping #log{background:var(--surface-1)}
   .work-detail{border-radius:var(--r-l) var(--r-l) 0 0}
   .work-dh{padding-left:8px;padding-right:8px;align-items:center}
   .bg-back{display:inline-flex}
-  /* 見出しのボタンもメインの上部と同じ 44px（--hit。ADR 0256）。‹ 戻る・検索・タブの数・⋮・↗ */
+  /* 見出しのボタンもメインの上部と同じ 44px（--hit）。‹ 戻る・検索・タブの数・⋮・↗ */
   .work-dh .bg-dt-actions{gap:var(--sp-1)}
   .work-dh :is(.bg-back,#workTocEntry,#workBrowserEntry,#workMore,.bg-open){width:var(--hit);height:var(--hit);min-width:var(--hit);min-height:var(--hit)}
   .work-dh :is(.bg-back,#workTocEntry,#workBrowserEntry,#workMore,.bg-open) > svg.i{width:var(--icon);height:var(--icon)}
@@ -2354,7 +2354,7 @@ main.dropping #log{background:var(--surface-1)}
 .sheet-grab{width:36px;height:4px;border-radius:2px;background:var(--surface-3);margin:2px auto 8px}
 @keyframes sheet-in{from{transform:translateY(30px);opacity:0}}
 @media (prefers-reduced-motion:reduce){.cpop.sheet{animation:none}}
-/* 委譲した子の詳細: 途中送信できずに待機している追加の指示（ADR 0067）。一段明るい面・節なしで末尾に置き、「待機中」の字の代わりに発言者の行に時計の印を出す */
+/* 委譲した子の詳細: 途中送信できずに待機している追加の指示。一段明るい面・節なしで末尾に置き、「待機中」の字の代わりに発言者の行に時計の印を出す */
 .m.user.queued>.body { background: var(--surface-1); }
 .who-queued { display: inline-grid; place-items: center; color: var(--ink-weak); margin-left: -4px; }
 .who-queued svg.i { width: 12px; height: 12px; }
@@ -2438,7 +2438,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   body > .side-veil{display:block;position:fixed;inset:var(--top-inset) 0 0 0;z-index:40;background:var(--surface-veil);opacity:0;pointer-events:none;
     transition:opacity var(--dur) var(--ease-out)}
   :root.side-open body > .side-veil{opacity:1;pointer-events:auto}
-  /* 指への追従中だけ遷移を外す（ADR 0262）。確定後は通常の --dur / --ease-out に戻す。 */
+  /* 指への追従中だけ遷移を外す。確定後は通常の --dur / --ease-out に戻す。 */
   :root.side-dragging body > #sidebar{visibility:visible;transition:none}
   :root.side-dragging body > .side-veil{transition:none;pointer-events:auto}
   /* 引き出しの見出し: 左は P の印（.side-pm の重ね置き）、右端は通知と ✕（どちらも 44px、✕ は引き出しの右端から 8px。hover の丸が端に触れない） */
@@ -2470,7 +2470,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 @media (max-width:480px){
   .composer{--cpad-b:max(8px,env(safe-area-inset-bottom,0px))}
   .chip svg.caret{display:none}
-  /* 再開は面を出さず、押せる 44px の箱に印だけを置く（中断は全幅で同じ形。ADR 0317） */
+  /* 再開は面を出さず、押せる 44px の箱に印だけを置く（中断は全幅で同じ形） */
   .resume{width:var(--hit);height:var(--hit);padding:0;border-radius:var(--r-m);background:transparent}
   .resume:hover,.resume:active{background:var(--surface-2)}
   .resume svg.i{width:var(--icon);height:var(--icon)}
@@ -2539,7 +2539,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .title-col .title-field{flex:0 1 auto;min-width:0}
   /* 題は 24px に固定する（タッチでは字が 16px になるので、行の高さで決めると 26px に伸びる） */
   .title-col .title-field input{width:100%;min-width:0;padding:1px 5px;height:24px;line-height:22px;box-sizing:border-box}
-  /* 頭の高さは 60px。題の列（題 24px + 2 行目 24px）と 44px のボタンを縦の中央に揃える。2 行目の語は押せる高さ 24px（WCAG 2.5.8）。ADR 0256 */
+  /* 頭の高さは 60px。題の列（題 24px + 2 行目 24px）と 44px のボタンを縦の中央に揃える。2 行目の語は押せる高さ 24px（WCAG 2.5.8）。 */
   .top,:root.remote-mobile main > .top{min-height:60px;padding-top:2px;padding-bottom:0}
   .title-sub{display:flex;align-items:center;gap:4px;min-width:0;height:24px;overflow:hidden;padding-left:5px;color:var(--ink-weak);font-size:var(--fs-meta);white-space:nowrap}
   .title-sub > *{order:0;flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2577,7 +2577,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 
 @media (max-width:700px){
   main > .top #browserEntry{display:none!important}
-  /* 作業のダイアログの見出しも同じ（ADR 0316）: 700px 以下はパネルの入口を「…」へ畳み、600px 以下は [N] を出す */
+  /* 作業のダイアログの見出しも同じ: 700px 以下はパネルの入口を「…」へ畳み、600px 以下は [N] を出す */
   #workHead #workBrowserEntry{display:none!important}
   #workHead #workMore:not([hidden]){display:inline-flex}
 }
@@ -2596,7 +2596,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   #workHead .entry-run.run,#workHead .entry-paused{top:3px;right:3px}
 }
 
-/* 承認済み（2026-10-23）: スマホの大きさの段階（ADR 0256、docs/design-system.md「スマホの大きさの段階」）。
+/* 承認済み（2026-10-23）: スマホの大きさの段階（docs/design-system.md「スマホの大きさの段階」）。
    字・アイコン・押せる大きさは tokens.css の役割の変数（--fs-body … --hit）から取り、ここは部品への当てはめだけ。
    押せる所は実体の 44px の箱にし、擬似要素で広げない（隣の当たりと重ならない） */
 @media (max-width:700px){
@@ -2633,7 +2633,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .row{min-height:var(--hit)}
 }
 
-/* ==================== 端末の AI からホストへ任せる（docs/remote.md §4.5、ADR 0146） ====================
+/* ==================== 端末の AI からホストへ任せる（docs/remote.md §4.5） ====================
    「⇄ ホスト名」「⇄ 端末の AI」の印は、リモートのバッジと同じ差しの青（--ink-blue）。枠・片側の線・色地の札は使わない。
    ホストがオフラインの間は、印の丸を中抜きにして字（title・読み上げ名）でも言う */
 .host-mark,.relay-host,.row-remote,.remote-origin{color:var(--ink-blue);font-size:var(--fs-s);font-weight:600;white-space:nowrap}
@@ -2645,7 +2645,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .relay-note{margin:2px 0 0;color:var(--ink-weak);font-size:var(--fs-s)}
 .card .res.strong{color:var(--ink-strong);font-weight:600}
 .relay-note.strong{color:var(--ink-strong);font-weight:600;padding:0 16px 6px}
-/* ---- ホストの Chrome の操作待ち（web/chrome-wait-card.mjs、docs/design-system.md §4.5、ADR 0204）。
+/* ---- ホストの Chrome の操作待ち（web/chrome-wait-card.mjs、docs/design-system.md §4.5）。
    最初の 1 行が「どの PC の Chrome で何をするか」。状態が変わると本文だけが入れ替わる。枠・片側の線・色地の札は使わない ---- */
 .cw-body{padding:2px 16px 0}
 .cw-lead{font-size:var(--fs-l);font-weight:600;color:var(--ink-strong);margin:2px 0 4px;overflow-wrap:anywhere}
@@ -2664,7 +2664,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .remote-origin{flex-basis:100%;order:99;white-space:normal;font-size:var(--fs-xs)}}
 
 
-/* 承認済み（2026-10-23）: 作業・メーターを入力欄の 8px 上の 1 段にする。待ち行は会話の筋の末尾（ADR 0265） */
+/* 承認済み（2026-10-23）: 作業・メーターを入力欄の 8px 上の 1 段にする。待ち行は会話の筋の末尾 */
 :is(#contextStrip,#thContextStrip,#chFeedContextStrip){padding:0;margin-bottom:8px;min-height:28px;gap:8px}
 :is(#contextStrip,#thContextStrip,#chFeedContextStrip)::before{content:"";flex:1}
 #contextStrip > .work-entry{order:1;margin-left:auto}
@@ -2674,7 +2674,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 #thContextStrip > .usage-chip{order:1}
 /* 列が狭く、縮めた形でも入り切らないとき（compaction.css の .tight）だけ、札を縮めて中を切る */
 #contextStrip.tight > :is(.context-meter-wrap,.usage-chip){flex:0 1 auto;min-width:0}
-/* 子の会話のモーダルの入力欄の上の帯（ADR 0317）。メインの帯と同じ並び・寸法で、文脈の使用量（メニュー付き）・圧縮の状態・使用量のチップを出す */
+/* 子の会話のモーダルの入力欄の上の帯。メインの帯と同じ並び・寸法で、文脈の使用量（メニュー付き）・圧縮の状態・使用量のチップを出す */
 #wkContextStrip{padding:0;margin-bottom:8px;min-height:28px;gap:8px}
 #wkContextStrip::before{content:"";flex:1}
 #wkContextStrip > .context-meter-wrap{order:2;flex:none}
@@ -2688,7 +2688,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   :is(#contextStrip,#thContextStrip) .bgc-n{font-size:var(--fs-meta)}
 }
 
-/* モデルの面のアカウントの 2 行目で、claude.ai のコネクターが止まっている（ADR 0340 段 3。web/client.mjs の connectorsNote） */
+/* モデルの面のアカウントの 2 行目で、claude.ai のコネクターが止まっている（web/client.mjs の connectorsNote） */
 .prow .val.two .nt.warn{color:var(--ink-strong)}
 /* 送れなかった発言の下の、コネクターで止まった直す入口（web/connectors-fail.mjs）。待つ印と完了の一文は .auth-fail と同じ姿 */
 .outbox-fix.conn-fail .acts .auth-fail-note{flex-basis:100%;font-size:var(--fs-xs)}
@@ -2696,7 +2696,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .outbox-fix.conn-fail .wait .run,.outbox-fix.conn-fail .wait .run svg{width:12px;height:12px}
 .outbox-fix.conn-fail .done,.auth-fail .acts .done{color:var(--ink);font-weight:500}
 
-/* ==================== 会話の ToDo（承認済み 2026-11-19。temporary/mockups/session-todo.html。ADR 0342。web/session-todo.mjs） ====================
+/* ==================== 会話の ToDo（承認済み 2026-11-19。temporary/mockups/session-todo.html。web/session-todo.mjs） ====================
    頭の ToDo の入口（PC）・⋮ の先頭（700px 以下）から開く。PC は会話の頭の下・右に浮く面、狭い画面は下からのシート。
    普段は見るだけで、鉛筆で編集の状態（data-mode=edit）。依存の形で、行のリスト（data-view=list）と上から下の流れ図（flow）を替える */
 #todoEntry{position:relative}

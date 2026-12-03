@@ -32,7 +32,7 @@ export function createHistoryTitle(dependencies) {
     syncTitle(s);
     // この会話の操作（脇の行の「…」と同じメニュー）。一覧に載っている会話だけ
     updateHeaderEntry('more', { hidden: !s });
-    // 会話の ToDo（ADR 0342）。一覧に載っている（送った）会話だけ。入口の出し入れは session-todo.mjs
+    // 会話の ToDo。一覧に載っている（送った）会話だけ。入口の出し入れは session-todo.mjs
     dependencies.sessionTodo.load(s && !s.unsent ? s.id : null);
     paintHeaderEntries();
   }

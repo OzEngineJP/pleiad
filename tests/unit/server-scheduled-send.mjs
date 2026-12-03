@@ -81,7 +81,7 @@ export default async function (t) {
     await c.cmd('resume', { sessionId });
     t.ok('再開すると予定だった発言が送られる', await until(async () => (await c.cmd('listMessages', { sessionId })).find(m => m.id === 'sched-00000002')?.status === 'sent'));
 
-    // ---- 上限で止まっている会話に時刻が来ても、解除を待たずにふつうに送る（先回りして止めない。ADR 0352）。まだ上限なら、その回がまた止まるだけ
+    // ---- 上限で止まっている会話に時刻が来ても、解除を待たずにふつうに送る（先回りして止めない）。まだ上限なら、その回がまた止まるだけ
     const limited = (await c.cmd('newSession', { backend: 'fake', cwd: ROOT })).sessionId;
     const resetsAt = Date.now() + 60 * 60_000;
     await c.runTurn({ sessionId: limited, prompt: `limit ${resetsAt}` }, { ms: 3000 });
@@ -123,7 +123,7 @@ export default async function (t) {
     const running = await c.cmd('running');
     t.ok('終了の確認に送信予定の件数と次の時刻が載る', running.scheduled.send === 2 && Number.isFinite(running.scheduled.nextSendAt) && running.scheduled.held === 0, JSON.stringify(running.scheduled));
 
-    // ---- スレッドへの返信の予定（channels.schedulePost。kind 'post'。ADR 0157）と、clientId で二重に投稿しない
+    // ---- スレッドへの返信の予定（channels.schedulePost。kind 'post'）と、clientId で二重に投稿しない
     await op('settings.set', { key: 'botEnabled', value: true });
     const ch = await op('channels.create', { name: 'sched-post' });
     const root = await op('channels.post', { channelId: ch.id, text: '根' });

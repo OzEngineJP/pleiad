@@ -5,7 +5,7 @@
 //   - 候補が出ている空の欄の Ctrl+Enter は送らず、Tab の印が光り、読み上げに「Tab で候補を入れます」
 //   - Esc で候補が薄れて消え、欄を打って空に戻しても出ない
 //   - ↑ はこの会話 → ほかの会話。ほかの会話の分だけ会話名の札。一番古いものでさらに ↑ は数が跳ねる（字は変わらない）
-//   - ↑・↓ が履歴を辿るのは欄の先頭・末尾の角だけ。行の途中の ↑ は先頭へ動くだけ（折り返した 1 行目でも）、呼び出し中の行の途中の ↓ は末尾へ動くだけ。範囲を選んでいる間は取らない（ADR 0286）
+//   - ↑・↓ が履歴を辿るのは欄の先頭・末尾の角だけ。行の途中の ↑ は先頭へ動くだけ（折り返した 1 行目でも）、呼び出し中の行の途中の ↓ は末尾へ動くだけ。範囲を選んでいる間は取らない
 //   - ↑ から戻すと、候補は欄と同じ位置に出る（閉じかけの行の分だけずれない）
 //   - 読み込みが遅いときは「読み込み中…」（Esc の印は出さない）。待つ間に打った字は上書きしない
 //   - タッチの画面: 候補のボタンは ⇥。欄が空で候補も無いときは履歴のボタン（面なし）。押すと行に「前へ」「次へ」「下書きに戻す」
@@ -128,7 +128,7 @@ async page => {
   check('待つ間に打った字は上書きしない', s.value === '打った字' && !s.row, JSON.stringify(s));
   await page.evaluate(() => { window.__recallDelay = 0; });
 
-  // ---- ↑・↓ が履歴を辿るのは欄の先頭・末尾の角だけ（ADR 0286）
+  // ---- ↑・↓ が履歴を辿るのは欄の先頭・末尾の角だけ
   const caret = (p) => p.evaluate(() => { const pr = document.querySelector('#prompt'); return { start: pr.selectionStart, end: pr.selectionEnd, len: String(pr.value ?? '').length }; });
   const setCaret = (p, a, b = a) => p.evaluate(([x, y]) => { const pr = document.querySelector('#prompt'); pr.focus(); pr.setSelectionRange(x, y); }, [a, b]);
   const setDraft = (p, text) => p.evaluate((t) => { const pr = document.querySelector('#prompt'); pr.value = t; pr.focus(); }, text);

@@ -1,4 +1,4 @@
-// 待っている間の声（承認済み 2026-10-07。ADR 0158、docs/voice-call.md「待っている間の声」）。時計を差し替えて、受け取りの一言・待ちの実況の出し分けを確かめる。
+// 待っている間の声（承認済み 2026-10-07。、docs/voice-call.md「待っている間の声」）。時計を差し替えて、受け取りの一言・待ちの実況の出し分けを確かめる。
 // 状態機械（core/voice/wait-voice.mjs）は決めた時刻で、通話 1 本（session.mjs）は偽の聞き取り・読み上げ・時計で、決まった文の音のキャッシュ（phrase-cache.mjs）は偽の TTS で見る。
 import { ACK_AFTER_MS, NARRATE_GAP_MS, NARRATE_MAX, NARRATE_QUIET_MS, createWaitVoice, toolKindOf } from '../../core/voice/wait-voice.mjs';
 import { createPhraseCache } from '../../core/voice/phrase-cache.mjs';

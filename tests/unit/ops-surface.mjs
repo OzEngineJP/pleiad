@@ -187,10 +187,10 @@ export default async function (t) {
     },
     statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }] },
     voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, sttSeconds: 0, ttsChars: 0 }, active: 0 }) },
-    // API キー（ADR 0155）。値は持たない（名前・プロバイダー・確認の結果・使っている所だけ）
+    // API キー。値は持たない（名前・プロバイダー・確認の結果・使っている所だけ）
     apiKeys: { list: async () => ({ migration: { state: 'done' }, storage: { encrypted: true, backend: 'fake' }, keys: [{ id: 'key-aaaaaaaaaaaa', provider: 'openrouter', label: 'OpenRouter', uses: [{ kind: 'voice' }], ...secret }], uses: { voice: 'key-aaaaaaaaaaaa', 'judge:routing': null }, guide: null }),
       check: async (id) => ({ id, ok: true, at: 'a' }) },
-    // 秘密情報と変数（ADR 0217）。秘密の値は持たない（変数の値だけ）
+    // 秘密情報と変数。秘密の値は持たない（変数の値だけ）
     secrets: { store: {
       list: async () => ({ broken: false, storage: { encrypted: true, backend: 'fake' }, items: [{ id: 'sec-aaaaaaaaaaaa', kind: 'var', label: 'NODE_ENV', value: 'test', env: { name: 'NODE_ENV', scope: 'all' }, sites: [], ...secret }], keyUses: {} }),
       agentList: async () => ({ items: [{ id: 'sec-aaaaaaaaaaaa', kind: 'var', label: 'NODE_ENV', value: 'test', env: { name: 'NODE_ENV', scope: 'all' }, ...secret }] }),
@@ -202,7 +202,7 @@ export default async function (t) {
       hostView: async () => ({ state: 'ok', messages: [], ...secret }),
       routing: async () => ({ settings: { enabled: true }, warnings: [], keys: { openrouter: { hasKey: true } }, candidates: [{ candidate: 'x:y' }], ...secret }),
       providerUsage: async () => ({ backend: 'x', label: 'X', quota: { ...secret }, local: {}, ...secret }) },
-    // MCP・Hooks・コンテキスト・リモート・接続先（ADR 0095）。秘密の値の置き場（env・ヘッダー・bearer・clientSecret・URL のクエリ）に目印を入れる
+    // MCP・Hooks・コンテキスト・リモート・接続先。秘密の値の置き場（env・ヘッダー・bearer・clientSecret・URL のクエリ）に目印を入れる
     mcp: {
       native: { list: async () => ({ path: 'p', format: 'claude', scope: 'user', revision: 'r', servers: ['a'], ...secret }),
         get: async () => ({ name: 'a', revision: 'r', value: { command: 'node', env: { PLAIN_NAME: MARKER }, headers: { X: MARKER }, http_headers: { Y: MARKER }, url: `https://u:${MARKER}@x.example/m?k=${MARKER}`, oauth: { clientSecret: MARKER } } }) },
@@ -220,7 +220,7 @@ export default async function (t) {
       agents: { matrix: async () => ({ agents: [], adopted: false, revision: 'r', rows: [{ key: 'hk-0000000000000000', command: 'x', ...secret }] }) },
     },
     context: { view: async () => ({ defaults: { kinds: { instruction: { value: {} }, skill: { value: {} }, mcp: { value: { owner: 'native' } } }, ...secret }, places: [] }), plyInstructions: () => ({ items: [{ id: 'x', ...secret }] }),
-      // 中身を読む操作（ADR 0105）
+      // 中身を読む操作
       session: async () => ({ report: { entries: [{ kind: 'mcp', name: 'm', command: 'x', ...secret }] }, owners: {}, pinned: false, changed: null, ...secret }),
       diff: async () => ({ files: [{ path: 'p', before: 'a', after: 'b', ...secret }] }),
       scan: async () => ({ cwd: 'c', entries: [{ kind: 'instruction', content: 'x', ...secret }] }),
@@ -290,8 +290,8 @@ export default async function (t) {
       get: async () => null,
       coreFit: async ({ layer }) => ({ layer, workspace: null, omitted: { untiered: 0, always: 1, workspace: 0 }, total: 1, inactiveWorkspace: 0, ...secret }),   // 段 2 単位 3（始まりに入りきらない件数）
     },
-    brain: { list: () => [{ seq: 1, botId: 'b_1', at: 1, kind: 'think', text: '考える', ...secret }], loops: () => [{ id: 'l1', status: 'open', text: 'やりかけ', updatedAt: 1, ...secret }], count: () => 1 },   // 頭の中（ADR 0126）
-    wakes: { list: () => [{ id: 'w1', botId: 'b_1', status: 'pending', at: 1, note: 'あとで確かめる', channelId: 'c_1', threadId: null, createdAt: 1, ...secret }], now: () => 1 },   // 予約（ADR 0140）
+    brain: { list: () => [{ seq: 1, botId: 'b_1', at: 1, kind: 'think', text: '考える', ...secret }], loops: () => [{ id: 'l1', status: 'open', text: 'やりかけ', updatedAt: 1, ...secret }], count: () => 1 },   // 頭の中
+    wakes: { list: () => [{ id: 'w1', botId: 'b_1', status: 'pending', at: 1, note: 'あとで確かめる', channelId: 'c_1', threadId: null, createdAt: 1, ...secret }], now: () => 1 },   // 予約
     pulse: { status: async () => ({ on: false, paused: false, running: false, nextAt: null, lastBeatAt: null, drives: null, home: null, ...secret }) },
     memoryLearner: {   // S3
       lastChanges: async () => [],
@@ -305,7 +305,7 @@ export default async function (t) {
         mode: 'default', approvalTimeoutMin: 30, paused: false, createdBy: { kind: 'human' }, createdAt: 1, nextAt: 2, ...secret }),
     },
     botOfSession: async () => null,
-    // 通知の一覧（ADR 0149）
+    // 通知の一覧
     notifications: {
       list: () => ({ items: [{ id: 'n_1', seq: 1, kind: 'done', at: 1, unread: true, target: { sessionId: 's1' }, title: 'こんにちは', ...secret }], hasMore: false, unread: 1, waiting: 0 }),
       counts: () => ({ unread: 1, waiting: 0 }), markRead: () => ({ changed: 0 }),
@@ -340,7 +340,7 @@ export default async function (t) {
     'todos.list': [{ sessionId: 's1' }], 'todos.checkLinks': [{ sessionId: 's1', id: 'todo_1' }],
     'todoLists.list': [{ listId: todoList.id }], 'todoLists.checkLinks': [{ listId: todoList.id, id: todoItem.id }],
     'todoBoards.read': [todoBoardRef],
-    'memory.list': [{ layer: 'b_1' }], 'memory.search': [{ query: 'PR' }], 'memory.coreFit': [{ layer: 'b_1' }],   // 記憶の層は bot ごとだけ（ADR 0385）。bot でない呼び出しは層が要る
+    'memory.list': [{ layer: 'b_1' }], 'memory.search': [{ query: 'PR' }], 'memory.coreFit': [{ layer: 'b_1' }],   // 記憶の層は bot ごとだけ。bot でない呼び出しは層が要る
     'git.commit': [{ hash: 'abc1234' }], 'git.worktree': [{ worktree: 'C:/r' }],
     'bots.get': [{ botId: 'b_1' }], 'brain.view': [{ botId: 'b_1' }], 'brain.wakeList': [{ botId: 'b_1' }],
     'routines.get': [{ routineId: 'r_000000000aaaaaa' }],

@@ -14,7 +14,7 @@ import { t } from '../i18n.mjs';
 /**
  * 使用量を読むプロセスの env。
  *   configDir あり … 登録したアカウントの使用量。そのアカウント専用の設定フォルダ（`claude auth login` 済み）を
- *                    CLAUDE_CONFIG_DIR にし、env の長期トークン（CLAUDE_CODE_OAUTH_TOKEN）は外す（会話と同じログインで読む。ADR 0353）。
+ *                    CLAUDE_CONFIG_DIR にし、env の長期トークン（CLAUDE_CODE_OAUTH_TOKEN）は外す（会話と同じログインで読む）。
  *   無し          … ログイン中のアカウント（今までどおり）
  */
 export function usageEnv(base = process.env, { configDir } = {}) {
@@ -27,7 +27,7 @@ export function usageEnv(base = process.env, { configDir } = {}) {
 
 // A control-only query: no prompt is yielded and no inference request is made.
 // Keep stdin open until get_usage completes, then close the owned process.
-// 同じ設定フォルダの更新の直列化は CLI の .oauth_refresh.lock に任せる（ADR 0350。Pleiad 側の順番の口は持たない）
+// 同じ設定フォルダの更新の直列化は CLI の .oauth_refresh.lock に任せる（Pleiad 側の順番の口は持たない）
 export const readClaudeUsage = (options = {}) => readClaudeUsageNow(options);
 
 async function readClaudeUsageNow({ configDir } = {}) {
@@ -56,7 +56,7 @@ const filled = value => typeof value === 'string' && value.length > 0;
  * トークンの値は比べも返しもせず、項目（claudeAiOauth）があるか・アクセス用のトークンが空でないかだけを見る。
  *   configDir あり … 登録したアカウントの使用量の設定フォルダ。無し … ログイン中のアカウント（CLAUDE_CONFIG_DIR、無ければ ~/.claude）
  * API キー（やログイン中のアカウントの会話用のトークン）が env にあれば、CLI はそちらで動くのでファイルは手がかりにならない（false）。
- * macOS の CLI はキーチェーンに置く。登録したアカウント（configDir あり）は、claudeLoginPresent で項目の有無だけを見る（中身は読まない。ADR 0351）。
+ * macOS の CLI はキーチェーンに置く。登録したアカウント（configDir あり）は、claudeLoginPresent で項目の有無だけを見る（中身は読まない）。
  *   ログイン中のアカウントは今までどおり手がかりにしない。
  * ログイン中のアカウントは API の接続でもファイルが無いので、ファイルが無いことは手がかりにしない（登録したアカウントは Pleiad がログインさせた設定フォルダ）
  */
@@ -98,7 +98,7 @@ const errorText = error => String(error?.message ?? error).replace(/sk-ant-[A-Za
 const USAGE_REFRESH_CONTENTION = /another Claude Code process is (?:refreshing|holding the refresh lock)|OAuthRefreshLock(?:Timeout|Contended)Error/i;
 
 // 認証が無い・更新できない、と CLI / SDK が返す文言だけ。429 や時間切れは含めない。
-//   - isClaudeAuthError（ADR 0212）: sdk.mjs は失敗を "Claude Code returned an error result: …" で包む。
+//   - isClaudeAuthError: sdk.mjs は失敗を "Claude Code returned an error result: …" で包む。
 //     sdk.d.ts の SDKAssistantMessageError に authentication_failed。
 //     観測した文は "Failed to authenticate. API Error: 401 OAuth access token has expired."
 //   - claude.exe の文言: authentication_error（401 の error.type）、
@@ -175,7 +175,7 @@ export async function readClaudeAccountsUsage({ accounts = [], loginLabel = t('c
       // ログイン切れの印は、CLI が認証失敗を返したときに付ける。429・時間切れ・起動失敗は「取得できませんでした」
       const reason = quotaFailure(e);
       const auth = reason !== 'rate-limited' && reason !== 'timeout' && claudeUsageAuthFailure(e);
-      // macOS で項目が有るのに断られたのは、鍵束を開けなかった（ロック中など。ADR 0351 の M7）か、サーバー側でログインが取り消された（M6。未確認）か。
+      // macOS で項目が有るのに断られたのは、鍵束を開けなかった（ロック中など）か、サーバー側でログインが取り消された（M6。未確認）か。
       // 見分けられないので、ログイン切れの印（cliAuthFailed）は付けず、ロックの解除を先に、続くときの「ログインし直す」も出す（reauth）
       if (auth && await Promise.resolve().then(() => keychainFailure(a.configDir)).catch(() => null) === 'keychain') {
         return { ...base, windows: [], reason, keychain: true, reauth: true, message: t('claude.usage.keychain') };

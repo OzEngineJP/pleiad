@@ -1,4 +1,4 @@
-// 端末から PC の Chrome の窓を操作する（「この端末で操作する」。by: 'device'。ADR 0296）と、ビューアの⋯「Chrome で開く」（openForConversation）。偽の Chrome・偽の OS の層。
+// 端末から PC の Chrome の窓を操作する（「この端末で操作する」。by: 'device'）と、ビューアの⋯「Chrome で開く」（openForConversation）。偽の Chrome・偽の OS の層。
 //   - core/chrome/input.mjs の変換は決まった CDP の形になる
 //   - 端末が「この端末で操作する」を押すと、見ているタブをその端末の人の操作にする（core/chrome/tab-holder.mjs の touch）。窓は見せず、映像も止めず、
 //     会話の一時停止もしない。ページの大きさは見る・操作するのどれでも変えない（AI が決めた大きさの実ページをそのまま操作する）。任せると AI に戻す
@@ -117,7 +117,7 @@ export default async function (t) {
       const other = (await a.cmd('Target.createTarget', { url: 'about:blank' })).result.targetId;
       const sid = (await a.cmd('Target.attachToTarget', { targetId: tab, flatten: true })).result.sessionId;
       const sidOther = (await a.cmd('Target.attachToTarget', { targetId: other, flatten: true })).result.sessionId;
-      await a.cmd('Runtime.evaluate', { expression: '1' }, sid);   // 今のタブ（AI のタブ）を 1 つ目に戻す（準備の getFrameTree では移らない。ADR 0321）
+      await a.cmd('Runtime.evaluate', { expression: '1' }, sid);   // 今のタブ（AI のタブ）を 1 つ目に戻す（準備の getFrameTree では移らない）
       await until(() => r.relay.view.current('one') === tab);
       // AI が自分でページの大きさを決めた（agent-browser の set viewport。中継のセッション経由）
       const windowId = r.fake.targets().find(x => x.targetId === tab)?.windowId;

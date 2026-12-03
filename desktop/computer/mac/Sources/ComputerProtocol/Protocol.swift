@@ -1,4 +1,4 @@
-// main（desktop/computer/mac-helper.cjs）との JSON Lines の契約（ADR 0173 §1）。
+// main（desktop/computer/mac-helper.cjs）との JSON Lines の契約。
 //   頼み: {"id":1,"op":"capture","args":{...}}
 //   答え: {"id":1,"ok":true,"data":{...}} / {"id":1,"ok":false,"error":{"code":"permission","message":"...","permission":"screen"}}
 //   起きたら最初に {"event":"hello","protocol":1,...} を 1 行出す。

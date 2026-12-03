@@ -1,4 +1,4 @@
-// 貼り付けた HTML の画像を、ホストが取りに行く口（core/image-import.mjs、WS の attachImport。docs/adr/0141）。
+// 貼り付けた HTML の画像を、ホストが取りに行く口（core/image-import.mjs、WS の attachImport）。
 //   - 守り: https のみ・公開アドレスのみ（名前の解決先・IP 直書き・リダイレクト先を毎回検査）・Cookie / Referer / 認証を付けない・
 //     リダイレクト 5 回まで・1 枚 10 MiB・時間切れ・やめる・同時の上限・先頭のバイトが png / jpeg / gif / webp / avif のものだけ（SVG・HTML は断る）
 //   - 置き場: 添付と同じ（<データ置き場>/uploads/<会話>/…）。同名・同時刻は枝番

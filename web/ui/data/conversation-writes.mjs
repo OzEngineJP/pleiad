@@ -659,7 +659,7 @@ export function createMainConversationSelection(ports) {
   }
 
   /**
-   * 「見直しを頼む」（ADR 0056「③ 見直しを頼む」。右パネルの指示の量の面）。同じ作業場所に未送信の新しい会話を作り、
+   * 「見直しを頼む」（「③ 見直しを頼む」。右パネルの指示の量の面）。同じ作業場所に未送信の新しい会話を作り、
    * 入力欄に依頼文の下書きを入れて開く。送らない。設定（エージェント・モデルなど）は今の会話から新しい会話を作るときと同じ引き継ぎ
    * （newSession の sourceSessionId）。下書きはサーバーが作るのと同時に保存する（開き直しても残る）。作っている間の二度目は同じ約束を返す
    */
@@ -758,7 +758,7 @@ export function createMainConversationSelection(ports) {
   const OPEN_SETTLE_MAX_MS = 3000;
 
   /**
-   * 会話を開く入口（ADR 0318）。メインの画面に出るのは根の会話だけで、委譲の子（孫を含む）は依頼元の根の会話をメインに開き、その上のモーダルで出す
+   * 会話を開く入口。メインの画面に出るのは根の会話だけで、委譲の子（孫を含む）は依頼元の根の会話をメインに開き、その上のモーダルで出す
    * （子の行き先は web/child-route.mjs）。脇の検索・通知・スマホの通知・起動の復元・ロック待ち・代理送信・Channels・Chrome の窓から、ここを通る。
    * - 子でない会話（根として扱う子 = 端末の AI から任された子・依頼元を消した子 を含む）は、今までどおりメインで開く
    * - jump（検索の抜粋）があれば、開いた会話の中のその発言へ送って輪を付ける（子ならモーダルの中の筋）
@@ -1040,7 +1040,7 @@ export function createMainConversationSelection(ports) {
   /**
    * Create the actual child first, then grow its edge, reveal its node, and promote it.
    * draft（［分岐して送る］）: 送る中身は押した時に決め、分岐を作るのと同じ 1 つの操作（fork の send）でサーバーが分岐先の送信待ちに受け付ける。
-   * 分岐の先へ移った後に入力欄を読み直して送ることはしない（ADR 0347）。受け付けられなかったら、中身は分岐先の下書きに残す。
+   * 分岐の先へ移った後に入力欄を読み直して送ることはしない。受け付けられなかったら、中身は分岐先の下書きに残す。
    * 返り値: 分岐を作れたら { sessionId, sent }、作れなかったら null
    */
   async function forkFrom(m, { draft, pending } = {}) {

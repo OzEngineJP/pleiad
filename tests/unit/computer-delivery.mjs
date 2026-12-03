@@ -1,6 +1,6 @@
 // コンピューターの操作（ply_computer）を 3 つのエージェントへ渡す形と、結果の正規化（docs/computer-use.md「エージェントへの渡し方」
 // 「tool.start / tool.result」「エージェントごとの値」）。LLM も本物の CLI も呼ばない:
-//   - Claude: SDK の query を身代わりにして、--mcp-config のファイル（ADR 0284）・timeout・指示文・ツールごとの承認を見る。正規化は純粋な関数で
+//   - Claude: SDK の query を身代わりにして、--mcp-config のファイル・timeout・指示文・ツールごとの承認を見る。正規化は純粋な関数で
 //   - Codex: app-server の rpc を身代わりにして、thread/start の config（ply_computer・同梱を切るキー・tool_timeout_sec）と mcpToolCall の正規化を見る
 //   - Antigravity: 置き場を分けた別プロセス（tests/lib/agy-computer-worker.mjs）で、偽の agy と 2 本目の中継を通す
 import fs from "node:fs";
@@ -26,7 +26,7 @@ const SHOT_TEXT = `ディスプレイ 1 / 1・1460×821\n${MARK}`;
 const IMAGE = "/9j/4AAQSkZJRgABAQAAAQABAAD" + "A".repeat(4000);
 const runtime = { url: "http://127.0.0.1:1/mcp/computer", headers: { Authorization: `Bearer ${"a".repeat(64)}` }, instructions: "COMPUTER-COMMON-INSTRUCTIONS" };
 
-/** Claude の HTTP の MCP は --mcp-config に渡すファイルに載る（options.mcpServers は sdk 型だけ。ADR 0284）。ターンの中で読む */
+/** Claude の HTTP の MCP は --mcp-config に渡すファイルに載る（options.mcpServers は sdk 型だけ）。ターンの中で読む */
 const mcpConfOf = (options) => { const conf = options?.extraArgs?.['mcp-config']; return conf && fs.existsSync(conf) ? JSON.parse(fs.readFileSync(conf, 'utf8')).mcpServers ?? {} : {}; };
 
 /** 中継を env なしで起こし（--computer）、JSON-RPC を流して返事を集める */

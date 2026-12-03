@@ -1,10 +1,10 @@
-// HTML のファイルを隔離の origin で読ませる鍵（ADR 0295 の 3 の 1）。ファイルのページの api/html-key（core/pages-routes.mjs）と
+// HTML のファイルを隔離の origin で読ませる鍵。ファイルのページの api/html-key（core/pages-routes.mjs）と
 // pageOpen（core/browser-unify-ws.mjs）が出し、隔離の /f/<鍵>/…（core/isolated-routes.mjs）が引く。
 // 鍵は { 会話・フォルダー・入口・一度だけの出どころ・発行時刻 } を AES-256-GCM で閉じた自己完結の文。
 // 秘密は page-secrets.json（core/isolated-origins.mjs の loadPageSecrets）にだけあり、鍵の中身は外から読めない・作れない。
 // サーバーの入れ替えをまたいでも引けるので、残ったタブの URL は新しい port に付け替えるだけで読める（24 時間の期限は文の中）。
 // ファイルの検査の範囲（access）は鍵に持たず、引くたびにその会話の今の範囲で確かめ直す（許可を下げたらすぐ効く）。
-// 「一度だけ読み込む」は、その一度の許可（https の出どころ）を載せた別の鍵で読み直す（ADR 0295 の 3 の 3）。
+// 「一度だけ読み込む」は、その一度の許可（https の出どころ）を載せた別の鍵で読み直す。
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { externalOrigin } from './preview-policy.mjs';
@@ -25,7 +25,7 @@ const VERSION = 1;
  * @param [deps.log]    ログの 1 行（パスを書かない）
  * @param [deps.ttlMs]  鍵の寿命（既定は 24 時間）
  * @returns
- *   - issue({ sessionId, path, once?, access? }): 鍵（文字列）か null。path は ADR 0050 の検査を通した後の HTML のファイルの実体のパス。
+ *   - issue({ sessionId, path, once?, access? }): 鍵（文字列）か null。path は の検査を通した後の HTML のファイルの実体のパス。
  *     once は「一度だけ読み込む」で足す https の出どころ。access は今の呼び口との互換のためだけ（鍵には持たず、引くときに会話の範囲を引き直す）
  *   - resolve(key): { sessionId, root（鍵で読めるフォルダー）, entry（HTML のファイルの相対パス）, once, access: null } か null
  *   - close(): 使い回しの控えを捨てる（鍵そのものは秘密が同じ限り引ける）

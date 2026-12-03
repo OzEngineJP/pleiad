@@ -1,14 +1,14 @@
 import { concernSources } from '../brain/store.mjs';
 // i18n-dynamic: agent:brain.loop.
-// bot の頭の中（思考の流れ・気がかり・心拍。ADR 0126）の操作（`brain.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。
+// bot の頭の中（思考の流れ・気がかり・心拍）の操作（`brain.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。
 // handler は `ctx.brain`（core/brain/store.mjs）と `ctx.pulse`（core/brain/pulse.mjs）を呼ぶ（core/bots-host.mjs の BotHost.opsDeps）。直のツール（mcp: 'direct'）は足さない。
 //
 // 誰がしたか: 人は botId を渡す。bot の会話に束縛された AI は自分の bot だけ（botId は省ける。別の bot のものは BOT_NOT_FOUND と同じに見せる）。
-//   bot でない会話の AI（Chats の AI）は読める（記憶と同じ扱い。ADR 0110）。
+//   bot でない会話の AI（Chats の AI）は読める（記憶と同じ扱い）。
 // 危険度: view・list は read。気がかりの足す・手放す・眠らせる（止める向き）は write。起こす（pause: false）・［今すぐ］（beat）は AI が呼ぶと guarded
 //   （自発の動きを増やす向き。人は write）。流れを消す（clear）は guarded（記録を消す。人は承認なしで通る）。
 // 心拍の ON・間隔は bots.update の pulse（広げる向きは guarded）。ここでは足さない。
-// 予約（wakeAdd・wakeList・wakeCancel。ADR 0140）は `ctx.wakes`（core/brain/wakes.mjs）。予約を作れるのは bot のスレッド・DM の会話の AI だけで、行き先はその会話。
+// 予約（wakeAdd・wakeList・wakeCancel）は `ctx.wakes`（core/brain/wakes.mjs）。予約を作れるのは bot のスレッド・DM の会話の AI だけで、行き先はその会話。
 //   作る・取り消すは write で、読み取りのモードの bot も使える（modeGate: false。channels.post と同じ）。起きたターンは、その会話のモード・承認のまま走る。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
@@ -27,7 +27,7 @@ async function target(ctx, botId) {
   const id = botId ?? own;
   if (!id || (own && id !== own)) throw new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id: String(botId ?? '') }));
   const bot = await ctx.bots.get({ botId: id });
-  // 組み込みの bot（bot なし）は頭の中（活動メモ・気がかり・予約）を持たない（ADR 0157）
+  // 組み込みの bot（bot なし）は頭の中（活動メモ・気がかり・予約）を持たない
   if (!bot || bot.plain) throw new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id }));
   return { bot, sb };
 }

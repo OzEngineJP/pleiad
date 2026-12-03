@@ -1,4 +1,4 @@
-// 送信予定（schedule.json の kind: 'send'）の取り決め。副作用の無い関数だけ（ADR 0103、docs/design.md「送信予定」）。
+// 送信予定（schedule.json の kind: 'send'）の取り決め。副作用の無い関数だけ（docs/design.md「送信予定」）。
 //
 // 時刻は UTC のミリ秒で持つ。画面が見ている端末の時刻帯で出す。
 // 送信予定は送信待ち（outbox）の状態にしない。送信待ちは再起動で保留になり、順番も塞ぐので、
@@ -42,7 +42,7 @@ export function buildSendRow({ sessionId, messageId, prompt, attachments, cwd, m
 }
 
 /**
- * スレッドへの投稿の予定の行（kind: 'post'。ADR 0157）。本文は送信予定と同じく args.prompt に置く（画面の予定の行が同じ形で描く）。
+ * スレッドへの投稿の予定の行（kind: 'post'）。本文は送信予定と同じく args.prompt に置く（画面の予定の行が同じ形で描く）。
  * id は投稿の clientId から決まるので、同じ指定を送り直しても 1 件。チャンネル・スレッドの存在と枠の数は呼び出し側が確かめる
  */
 export function buildPostRow({ channelId, threadId, clientId, text, attachments, to, answerTo, at, by = 'human' }, now = Date.now()) {

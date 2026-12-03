@@ -1,4 +1,4 @@
-// 自分の発言の描画（docs/design-system.md「自分の発言」、ADR 0059）。
+// 自分の発言の描画（docs/design-system.md「自分の発言」）。
 //
 // 本文は Markdown（web/render.mjs の renderMarkdown と同じ描画）。本文の中の `[添付] パス` の行のうち、この発言に結び付いた
 // human の present（web/timeline.mjs の attachmentMessageIndex / buildItems）とパスが一致するものだけを、その位置で添付の表示
@@ -31,7 +31,7 @@ export const attachmentName = p =>
 /** 画像の src。画像でない・載せられない（大きすぎて中身を外した）ものは、ホストが配る /local-file か null */
 export function attachmentImageSrc(p) {
   if (p?.kind !== 'image') return null;
-  // 本文が印のままの添付（ADR 0182）は、<img> が本文の URL を直に読む
+  // 本文が印のままの添付は、<img> が本文の URL を直に読む
   return presentImg(isLazy(p, 'dataUri') ? presentBodyUrl(p, 'dataUri') : p.dataUri ?? p.path);
 }
 

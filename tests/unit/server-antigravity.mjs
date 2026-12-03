@@ -227,7 +227,7 @@ export default async function (t) {
         && after.turnResults?.at(-1)?.usage?.input_tokens === 22,
       JSON.stringify({ usage: second.events.filter((e) => e.type === "usage"), trace: after.turnResults?.at(-1) ?? null }));
 
-    // ---- 入力欄の `!`。Pleiad が実行し、結果を次の発言の前に agy へ渡す（ADR 0054・0281）。
+    // ---- 入力欄の `!`。Pleiad が実行し、結果を次の発言の前に agy へ渡す。
     const shellFrom = c.mark();
     await c.cmd('runShell', { sessionId: sid, runId: 'agy-host-shell-001', command: 'echo AGY_HOST_SHELL_OK', cwd: ROOT });
     const shellDone = await c.waitFor(e => e.type === 'shell.done' && e.runId === 'agy-host-shell-001', { from: shellFrom, ms: 20_000 });

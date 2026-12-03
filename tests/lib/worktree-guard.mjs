@@ -1,4 +1,4 @@
-// テストが、このリポジトリの git に worktree（git worktree。ADR 0089）を残していないかの見張り。
+// テストが、このリポジトリの git に worktree（git worktree）を残していないかの見張り。
 //
 // worktree は <リポジトリ>.pleiad/<id>・ブランチ pleiad/<id> に作られ、リポジトリの Git の登録は worktree 同士で共有される。
 // cwd がこのリポジトリのテストが作ると、片付けの前にサーバーを止めたとき（一時の台帳ごと消えるので誰も片付けない）、

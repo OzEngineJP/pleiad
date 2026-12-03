@@ -86,7 +86,7 @@ export default async function (t) {
     } finally { restore(); }
   }
 
-  // ---- 2. 上限（ADR 0352）。止まったと数えるのは、ターンが実際に失敗したときだけ。
+  // ---- 2. 上限。止まったと数えるのは、ターンが実際に失敗したときだけ。
   //   rate_limit_event（rejected）は枠が埋まったという知らせにすぎず、追加の使用量（従量課金）が有効なら Claude Code はそのまま走り続ける。
   //   成功したターンは、知らせや上限の assistant 行があっても limited に書き換えない
   {

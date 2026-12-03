@@ -1,4 +1,4 @@
-// wait_until の待ち方（docs/computer-use.md「wait_until の待ち方」、ADR 0165）。
+// wait_until の待ち方（docs/computer-use.md「wait_until の待ち方」）。
 // 小さい灰色の画面を 100ms ごとに撮って前のコマと比べ、「変化してから静止」を待つ。問い（until）があれば、静止するたびに 1 回聞く。
 // 画面が動き続けるときも、最後に聞いて（または呼んで）から askEveryMs 静止が来なければ 1 回聞く。
 // 撮る・聞く・時計・眠るは呼び出し側が渡す（テストは偽物と仮想の時計で回す）。

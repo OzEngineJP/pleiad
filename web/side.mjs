@@ -163,7 +163,7 @@ function loadPrefs() {
       collapsed: new Set(Array.isArray(p.collapsed) ? p.collapsed : []),
       expanded: new Set(Array.isArray(p.expanded) ? p.expanded : []),
       sort: p.sort === "recent" ? "recent" : "relevance",
-      // 前の版の "home"（チャット見出しの畳み）と chMore・statusMore は読まない。次の保存で消える（ADR 0260）
+      // 前の版の "home"（チャット見出しの畳み）と chMore・statusMore は読まない。次の保存で消える
       chCollapsed: new Set((Array.isArray(p.chCollapsed) ? p.chCollapsed : []).filter((k) => k !== "home")),
     };
   } catch {
@@ -540,7 +540,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- 置き場所の木 ---------------------------------------------------
   // チャットの面: 会話（状態ごと）だけ。bot の面: 畳めるルーティン（channelExtras）→「Bots ＋」→ bot の行（下に DM のスレッド）
-  // →「チャンネル ＋」（channelExtras）→ チャンネルごとに開閉できる見出しとスレッド（全部）。ADR 0362
+  // →「チャンネル ＋」（channelExtras）→ チャンネルごとに開閉できる見出しとスレッド（全部）。
 
   /** ◆ の字。待っているものが Chrome の操作だけなら、承認ではないのでそう言う */
   // 質問への回答だけを待っている会話は「回答待ち」（Issue #231。通知の一覧の「あなた待ち」の質問と同じ見分け）
@@ -1436,7 +1436,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (when && !disclosure) meta.push(when);
     if (last.backendLabels && s.backend) meta.push(backendLogo(s.backend, agentTitle(s.backend)));
     const cwd = el("span", "row-cwd");
-    // worktree の中の会話は、元の場所の名前に枝分かれの印（ADR 0089）
+    // worktree の中の会話は、元の場所の名前に枝分かれの印
     if (s.worktree) { const mark = el("span", "wt-ic"); mark.innerHTML = branchIcon; mark.setAttribute("aria-hidden", "true"); cwd.append(mark); }
     cwd.append(shortDir(s.worktree?.origin ?? s.cwd));
     if (s.cwd) cwd.title = s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd;
@@ -1609,7 +1609,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** 結果の 1 行分のデータ。手元の照合（題・状態・場所）とサーバーの結果を同じ形にそろえる */
   /**
-   * 会話の結果に、チャンネルの当たり（名前の一致・投稿の本文）を混ぜる（脇の 2 タブを横断する検索。ADR 0107）。
+   * 会話の結果に、チャンネルの当たり（名前の一致・投稿の本文）を混ぜる（脇の 2 タブを横断する検索）。
    * 名前の一致は手元で即座に先頭へ、投稿は会話の本文と同じ問い合わせで届いてから（新しい順なら会話と時刻で混ぜ、関連度順なら会話の後）。
    * Chats の絞り込み（場所・状態・エージェント・期間）をかけている間は会話だけを探す（チャンネルには当てはまらない）
    */

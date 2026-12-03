@@ -1,5 +1,5 @@
 // 人が書いていないのに user の行として履歴に残る「システム側のメッセージ」の見分けと、表示用の形
-// （ADR 0053、docs/design-system.md「システム側のメッセージ」、docs/multi-backend.md「NormalizedMessage」）。
+// （docs/design-system.md「システム側のメッセージ」、docs/multi-backend.md「NormalizedMessage」）。
 //
 // 見分けは行の形・フィールドを優先する。Claude は transcript から拾った印（claude-normalize.mjs の
 // transcriptSystemMarks: 要約の uuid・コマンドの行の子の出力の uuid）を marks で渡す。
@@ -44,12 +44,12 @@ export function splitInterruptionNotes(messages) {
   return out;
 }
 
-// bot の会話の user の行の先頭に付く包み（docs/design.md「Channels と bot」、ADR 0109・0110）。発言と同じ user の行に入る
+// bot の会話の user の行の先頭に付く包み（docs/design.md「Channels と bot」）。発言と同じ user の行に入る
 // （Claude は別の text ブロック、Codex は別の入力、agy は本文の前）ので、履歴で切り分ける。組み立ては core/channels/types.mjs
 export const MEMORY_CORE_TAG = "pleiad-memory-core";       // 会話の始まり・圧縮の後の最初のターンに 1 回だけ付く、核の記憶の写し
 export const BOT_RECENT_TAG = "pleiad-bot-recent";          // bot の会話の最初に 1 回だけ付く、最近のスレッドの申し送り
 export const TURN_CONTEXT_TAG = "pleiad-turn-context";     // 毎ターンの末尾: 時刻・記憶の差分・関係する記憶
-export const INNER_TAG = "pleiad-inner";                   // bot の思考の流れの末尾と気がかり（自分の下書き。呼ばれたターンの末尾と、心拍からの起こし方の本文。ADR 0126）
+export const INNER_TAG = "pleiad-inner";                   // bot の思考の流れの末尾と気がかり（自分の下書き。呼ばれたターンの末尾と、心拍からの起こし方の本文）
 export const CHANNEL_THREAD_TAG = "pleiad-channel-thread"; // 初回に渡す、スレッドのそれまでの投稿（中に <pleiad-channel> が並ぶ）
 export const CHANNEL_TAG = "pleiad-channel";               // 起こした投稿・途中送信する投稿 1 件
 export const ROUTINE_PAYLOAD_TAG = "routine-payload";      // ルーティンの外から来た本文（先頭には付かない。<pleiad-channel> の中身に入る）
@@ -63,7 +63,7 @@ function leadingRow(tag, attrText, body, m) {
   const base = { role: "system", text: "", at: m.at ?? null, ...(m.backend ? { backend: m.backend } : {}) };
   if (tag === INTERRUPTION_TAG) return { ...base, kind: "interruptionNote", body, ...(attrsOf(attrText).reason === 'settings' ? { hidden: true } : {}), ...(attrsOf(attrText).reason === 'auth' ? { reason: 'auth' } : {}) };
   const a = attrsOf(attrText);
-  // <pleiad-inner> の kind（tail・pulse・wake）は見出しの出し分けに使う（wake は予約した時刻に起きた。ADR 0140）
+  // <pleiad-inner> の kind（tail・pulse・wake）は見出しの出し分けに使う（wake は予約した時刻に起きた）
   if (tag === MEMORY_CORE_TAG || tag === BOT_RECENT_TAG || tag === TURN_CONTEXT_TAG || tag === INNER_TAG) return { ...base, kind: "contextNote", tag: tag === MEMORY_CORE_TAG ? "memory-core" : tag === BOT_RECENT_TAG ? "bot-recent" : tag === INNER_TAG ? "inner" : "turn-context", ...(tag === INNER_TAG && a.kind ? { innerKind: a.kind } : {}), body };
   return { ...base, kind: "channelEvent", history: tag === CHANNEL_THREAD_TAG, channel: a.channel ?? "", threadId: a.thread ?? null,
     postId: a.post ?? null, from: a.from ?? "", sentAt: a.at ?? null, body };
@@ -74,7 +74,7 @@ function leadingRow(tag, attrText, body, m) {
  *   - `<pleiad-interruption>` … `{ kind: 'interruptionNote', body }`
  *   - `<pleiad-memory-core>`・`<pleiad-bot-recent>`・`<pleiad-turn-context>`・`<pleiad-inner>` … `{ kind: 'contextNote', tag: 'memory-core' | 'bot-recent' | 'turn-context' | 'inner', innerKind?, body }`
  *   - `<pleiad-channel-thread …>`・`<pleiad-channel …>` … `{ kind: 'channelEvent', history, channel, threadId, postId, from, sentAt, body }`
- * 発言の uuid（分岐点）は続く発言に残す。続きが空なら最後の行に付ける。bot の会話では、包みだけの行は人の吹き出しにならない（ADR 0053）。何度かけても同じ
+ * 発言の uuid（分岐点）は続く発言に残す。続きが空なら最後の行に付ける。bot の会話では、包みだけの行は人の吹き出しにならない。何度かけても同じ
  */
 export function splitLeadingNotes(messages) {
   const out = [];
@@ -89,7 +89,7 @@ export function splitLeadingNotes(messages) {
     if (!rows.length) { out.push(m); continue; }
     const keep = Boolean(rest.trim() || m.attachments?.length);
     if (!keep) rows[rows.length - 1].uuid = m.uuid;
-    // 分けた行は、元の発言（まとまり）の uuid を全部が持つ。分岐・巻き戻しの切り口をまとまりの先頭に合わせる（兄弟の行を切り口の前に残さない。ADR 0157）
+    // 分けた行は、元の発言（まとまり）の uuid を全部が持つ。分岐・巻き戻しの切り口をまとまりの先頭に合わせる（兄弟の行を切り口の前に残さない）
     if (m.uuid) for (const row of rows) row.groupUuid = m.uuid;
     out.push(...rows);
     if (keep) out.push({ ...m, text: rest, ...(m.uuid ? { groupUuid: m.uuid } : {}) });
@@ -288,7 +288,7 @@ export function classifySystemMessages(messages, marks = null) {
 }
 
 /**
- * 作業中の設定の変更で止めたときに CLI が残す中断の行は出さない（止めたことは画面に出さない。ADR 0341）。
+ * 作業中の設定の変更で止めたときに CLI が残す中断の行は出さない（止めたことは画面に出さない）。
  * 見分けは、続く行が設定の変更の印（`<pleiad-interruption reason="settings">` → hidden の interruptionNote）であること
  */
 function dropSettingsInterrupts(rows) {

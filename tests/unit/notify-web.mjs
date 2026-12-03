@@ -1,4 +1,4 @@
-// 通知の画面側（ADR 0086）: この PC の通知（切った種類・見ている会話・失敗）、見ている会話の知らせ（presence）、
+// 通知の画面側: この PC の通知（切った種類・見ている会話・失敗）、見ている会話の知らせ（presence）、
 // 設定 › 通知、スマホのアプリの帯と通知から開く会話、デスクトップ版の OS 通知の失敗の種類。ブラウザーは使わない（DOM の身代わり）。
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
@@ -53,12 +53,12 @@ export default async function (t) {
   alerts.completed({ type: 'completionReady', sessionId: 'b', completedAt: 70 }, { title: '別の会話' });
   alerts.waiting({ type: 'permission', notifyReply: true, id: 'p3', sessionId: 'b', conversationTitle: '承認' });
   t.ok('別の会話の分は出る', shown.length === 5);
-  // ADR 0127: 夜の整理・心拍の隠れた会話は、完了も失敗も出さない（server が completionReady の bot に種類を載せる。一覧にまだ無い会話でも効く）
+  // 夜の整理・心拍の隠れた会話は、完了も失敗も出さない（server が completionReady の bot に種類を載せる。一覧にまだ無い会話でも効く）
   alerts.completed({ type: 'completionReady', sessionId: 'learn-1', completedAt: 80, bot: 'learner' });
   alerts.completed({ type: 'completionReady', sessionId: 'learn-2', completedAt: 81, bot: 'learner', outcome: 'error' });
   alerts.completed({ type: 'completionReady', sessionId: 'pulse-1', completedAt: 82, bot: 'pulse', outcome: 'error' });
   t.ok('隠れた会話（learner・pulse）は完了も失敗も出ない', shown.length === 5);
-  // スレッド・DM・ルーティンの bot の会話は、スマホと同じく完了は出さず、失敗だけ出す（ADR 0109）
+  // スレッド・DM・ルーティンの bot の会話は、スマホと同じく完了は出さず、失敗だけ出す
   alerts.completed({ type: 'completionReady', sessionId: 'th-1', completedAt: 90, bot: 'thread' });
   alerts.completed({ type: 'completionReady', sessionId: 'dm-1', completedAt: 91 }, { title: 'DM', bot: { botId: 'b_1', kind: 'dm' } });
   t.ok('bot の会話の完了は出ない（event の bot か、一覧の会話の bot で見分ける）', shown.length === 5);
@@ -105,7 +105,7 @@ export default async function (t) {
   rep.report(true);
   t.ok('presence: つなぎ直したときは force で送り直す', sent.length >= 2 && sent.at(-1)[1] === 's2' && sent.at(-2)[1] === 's2');
   {
-    // 描き終えた位置（shownAt）: 描き終えた会話だけに付け、変わったら送り直す（ホストは通知の一覧をここまでだけ既読にする。ADR 0347 第 3 段）
+    // 描き終えた位置（shownAt）: 描き終えた会話だけに付け、変わったら送り直す（ホストは通知の一覧をここまでだけ既読にする）
     const got = [], shownMap = new Map();
     let c2 = 's1', v2 = true;
     const r2 = createPresenceReporter({ send: (v, s, at) => { got.push([v, s, at]); }, current: () => c2, visible: () => v2, shown: id => shownMap.get(id) ?? null, now: () => clock });

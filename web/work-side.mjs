@@ -305,7 +305,7 @@ export function createClientWorkSupport(dependencies) {
 
   /**
    * 状態の字。弧・印で足りる状態（実行中・待機中・完了・停止）は字にしない（読み上げ名・title は印が持つ）。
-   * 字を残すのは、人を待っている「承認待ち」（差し色）と「✕ 失敗」だけ（ADR 0067）
+   * 字を残すのは、人を待っている「承認待ち」（差し色）と「✕ 失敗」だけ
    */
   function statusText(item) {
     if (item.group === 'command') return item.kindLabel;
@@ -585,7 +585,7 @@ export function createClientWorkSupport(dependencies) {
   let sessionTodo;
 
   function mountTodo() {
-    // 会話の ToDo（承認済み 2026-11-19。web/session-todo.mjs。ADR 0342）。PC は頭の ToDo の入口、700px 以下は ⋮ のメニューの先頭から開く。
+    // 会話の ToDo（承認済み 2026-11-19。web/session-todo.mjs）。PC は頭の ToDo の入口、700px 以下は ⋮ のメニューの先頭から開く。
     // 成果物はファイルのリンクと同じ開き方（ファイル・フォルダーは Pleiad のページ、URL は既定のブラウザー）。右クリックはファイルのメニュー
     sessionTodo = createSessionTodo({
       mountControls: dependencies.mountTodoControls, mountRow: dependencies.mountTodoRow, createMenu: dependencies.createTodoMenu, mountCanvas: dependencies.mountTodoCanvas, mountTabs: dependencies.mountTodoTabs, mountRename: dependencies.mountTodoRename, mountEdges: dependencies.mountTodoEdges, mountMap: dependencies.mountTodoMap, mountStack: dependencies.mountTodoStack,

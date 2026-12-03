@@ -1,4 +1,4 @@
-// bot を起こす・配る（S4。ADR 0109・0108）。投稿の @ から会話を決め、途中送信・ターンの投稿の更新・止める・トークンの集計までを持つ。
+// bot を起こす・配る（S4）。投稿の @ から会話を決め、途中送信・ターンの投稿の更新・止める・トークンの集計までを持つ。
 // core/bots-host.mjs がこれを束ね、core/server.mjs のつなぎ目（turnExtras・onTurnEvent・onTurnEnd・onPermission・onCompacted・start）はここへ届く。
 //
 // i18n-dynamic: agent:brain.line.
@@ -34,21 +34,21 @@
 //   - 投稿の本文の明示的な @ だけで起こす（自分自身への @ は、書いた会話のスレッドの中では数えない。別のスレッドへ書いたものは、そのスレッドの自分の会話を起こす）。
 //     チャンネルの流れの投稿で @ されたら、その投稿を根にスレッドを作る。
 //   - DM は人の投稿がすべてその bot 宛て（@ 不要）。スレッドは作らず、会話は bot ごとに 1 本（Bot.dmSessionId）。DM の中の他の bot への @ は起こさない。
-//   - スレッドで @ の無い人の投稿は、宛先の 1 体が受ける（ADR 0117）: 投稿の `>` の引用がスレッドの bot の投稿と一致すればその bot（ADR 0128 の追記）、
+//   - スレッドで @ の無い人の投稿は、宛先の 1 体が受ける: 投稿の `>` の引用がスレッドの bot の投稿と一致すればその bot、
 //     当たらなければ、今作業中（始めかけを含む）の bot が 1 体だけならそれ、そうでなければそのスレッドで最後に話した bot
 //     （いちばん新しい bot の投稿の bot）、bot の投稿がまだ無ければスレッドの会話を持つ bot が 1 体だけならそれ。
-//     スレッドの会話を持つほかの bot には、聞こえた投稿（包みに heard="true"）として届く（ADR 0128）。宛先がこの投稿で新しいターンを始めたら、その返事が
+//     スレッドの会話を持つほかの bot には、聞こえた投稿（包みに heard="true"）として届く。宛先がこの投稿で新しいターンを始めたら、その返事が
 //     書き終わってから、返事も添えて届ける。返事をするかは各 bot が決め、文章を書かずに終えたら投稿は残らない（聞こえただけのターンは、見せるものができるまで「…」を作らない）。
 //     休憩中の bot には知らせずに届けない。
-//     聞こえた投稿の包みには、誰との話の続きかを to="<宛先の bot の名前>" で付ける（ADR 0128 の追記。引用した bot か、最後に話した bot）。
+//     聞こえた投稿の包みには、誰との話の続きかを to="<宛先の bot の名前>" で付ける（引用した bot か、最後に話した bot）。
 //     足すのは bot の名前だけ（bot の思考は渡さない）。@ のある投稿は @ の相手が受け、引用では宛先を変えない。
 //     bot・Chats の AI の @ の無い投稿は誰も起こさない（暗黙の宛先は人の投稿だけ。bot 同士が起こし合わない）。
 //   - ThreadState.stopped があれば、人が次に書くまで起こさない。ThreadState.calls は数えるだけ。
 //   - bot の投稿へのリアクションは、その bot の会話へ次に起きたときに渡す（包みに reaction="👍"）。起こすのは、問いかけの投稿に付いた答えのリアクション（👍 👎 など）だけで、
 //     その投稿・付けた者ごとに 1 回まで。付けたのが人でも bot・Chats の AI でも同じに起こす。ただし人でない者のリアクションは DM では起こさない
-//     （DM への bot の書き込みで起こさないのと同じ）。外したら、まだ渡していない同じリアクションを取り消す（ADR 0109 の追記）。
-//   - bot が bot を起こす（返事・channels.post の @、呼んだ bot へ返す返事）のに、回数・使用量の上限は置かない（ADR 0357。bot 専用の予算は無い）。
-//   - 使用量の上限に当たった bot は休憩中（core/bots/resting.mjs）。休憩中の @ は配らず、その場所に 1 回だけ Pleiad のお知らせを出す（ADR 0119）。
+//     （DM への bot の書き込みで起こさないのと同じ）。外したら、まだ渡していない同じリアクションを取り消す。
+//   - bot が bot を起こす（返事・channels.post の @、呼んだ bot へ返す返事）のに、回数・使用量の上限は置かない（bot 専用の予算は無い）。
+//   - 使用量の上限に当たった bot は休憩中（core/bots/resting.mjs）。休憩中の @ は配らず、その場所に 1 回だけ Pleiad のお知らせを出す。
 //   - bot の投稿で bot を呼ぶのは行頭の半角の @名前 だけ（mentions.mjs の strict）。人は全角の ＠ も文中も数える。どちらも括弧・コード・引用の中は数えない。
 //   - 動く承認モードが投稿した bot より強い bot（範囲・自律のどちらかが上）は、bot の返事の @ では起こさない（起こさなかったことをスレッドの投稿で知らせる。人が @ すると起きる）。
 //     channels.post の @ は ops が決め済み（extra.hold・checked）で、承認（channels.wake）が出る。人の投稿は確認しない。
@@ -56,12 +56,12 @@
 //   無ければ新しいターン、途中送信できない（圧縮・人の送信待ち）・忙しいときはターンの終わりにまとめて渡す。結果不明は自動では送り直さない。
 // ターンの投稿: ターンが始まると、そのスレッドに bot の投稿を 1 つ作り（state: working）、本文を 1 秒に 1 回まで書き換える。
 //   終わりにターン中の assistant の文章を順番どおりまとめ、提示と state を決める。
-//   ターンの中で bot が channels.post で自分のスレッドへ書いたら、最初の 1 件はターンの投稿に入り、2 件目からは新しい投稿（ADR 0117）。
+//   ターンの中で bot が channels.post で自分のスレッドへ書いたら、最初の 1 件はターンの投稿に入り、2 件目からは新しい投稿。
 //   assistant の文章は道具や Stop フックを挟んでも、順番どおりにターンの投稿へまとめる。
 //   途中送信のうち、人がスレッドへ投稿して（聞こえただけでない）走っているターンへ届くものは、そこまでの投稿を確定し、続きは人の投稿の下の新しい投稿に出す
-//   （見せる文ができてから作る。ADR 0117 の追記）。bot・ルーティンの途中送信・リアクション・聞こえた投稿では分けない。
+//   （見せる文ができてから作る）。bot・ルーティンの途中送信・リアクション・聞こえた投稿では分けない。
 //   保存は今のまま（1 秒に 1 回・文の切れ目まで）。生の流れ（text.delta）は全接続へは流さず、そのスレッドを開いている接続（server.mjs の「スレッド」の枠）にだけ、
-//   開いているスレッドの画面の書きかけとして流す（ADR 0367。ADR 0109・0024 の改め）。
+//   開いているスレッドの画面の書きかけとして流す。
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { agentT } from '../i18n.mjs';
@@ -156,8 +156,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const startFailures = new Map(); // sessionId → 始められなかった回数（配り直しの上限用。始まったら消す）
   const stoppedKeys = new Set();   // 止めたスレッド（canStart の同期の判定用。人が書いたら外す）
   const failedKeys = new Set();    // 最後のターンが失敗で終わったスレッド
-  const followers = new Map();     // sessionId → その会話のターンが終わったら、ほかの bot に聞かせる処理（@ の無い人の投稿。ADR 0128）
-  // アカウントごとの枠で休むのは、アカウントを選べるバックエンド（capabilities.accounts）の bot だけ（ADR 0224）
+  const followers = new Map();     // sessionId → その会話のターンが終わったら、ほかの bot に聞かせる処理（@ の無い人の投稿）
+  // アカウントごとの枠で休むのは、アカウントを選べるバックエンド（capabilities.accounts）の bot だけ
   const resting = createResting({ now, onChange: (key) => restingChanged(key), takesAccount: (id) => Boolean(host?.getBackend?.(id)?.capabilities?.accounts) });
   let reactionChain = Promise.resolve();   // リアクションの出来事は 1 件ずつ（連打・付け外しの重なりを見分ける）
   let closed = false;
@@ -266,17 +266,17 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     const [botList, page] = await Promise.all([bots.list(), channels.read({ channelId: channel.id, ...(threadId ? { threadId } : {}), limit: 100 })]);
     // 消した投稿もカーソルの位置を探す材料に残す。消された投稿を境に古い文脈を再送しない。
     const posts = page.posts;
-    // 自分の心拍から起きた出来事（inner。ADR 0126）は投稿を持たない。本文は <pleiad-inner> の包みで渡す
+    // 自分の心拍から起きた出来事（inner）は投稿を持たない。本文は <pleiad-inner> の包みで渡す
     const postItems = items.filter((i) => i.postId && !i.reaction);
-    // bot の投稿に付いたリアクション（ADR 0109 の追記）。投稿は文脈ではなく、リアクションの包みの本文に書き出しを入れる
+    // bot の投稿に付いたリアクション。投稿は文脈ではなく、リアクションの包みの本文に書き出しを入れる
     const reactionItems = items.filter((i) => i.postId && i.reaction);
     const innerItems = items.filter((i) => i.inner?.workNotesVersion === WORK_NOTES_VERSION);
     const triggerIds = new Set(postItems.map((i) => i.postId));
-    // 聞こえただけの投稿（@ の無い人の投稿の、宛先でない bot。ADR 0128）。包みに heard="true" を付ける。
+    // 聞こえただけの投稿（@ の無い人の投稿の、宛先でない bot）。包みに heard="true" を付ける。
     // 渡すのが聞こえた投稿だけなら、その後に書き上がった投稿（宛先の bot の返事など）も後ろに渡す（それを見て、言うことがあるかを決める）
     const heardIds = new Set(postItems.filter((i) => i.heard && !postItems.some((o) => o.postId === i.postId && !o.heard)).map((i) => i.postId));
     const heardOnly = postItems.length > 0 && !innerItems.length && postItems.every((i) => heardIds.has(i.postId));
-    // 聞こえた投稿が誰との話の続きか（ADR 0128 の追記）。自分なら付けない。消えた bot の名前は出さない
+    // 聞こえた投稿が誰との話の続きか。自分なら付けない。消えた bot の名前は出さない
     const heardTo = new Map(postItems.filter((i) => heardIds.has(i.postId) && i.heardTo && i.heardTo !== sb?.botId && botList.some((b) => b.id === i.heardTo)).map((i) => [i.postId, i.heardTo]));
     const from = sb?.postCursor ? posts.findIndex((p) => p.id === sb.postCursor) : -1;
     const afterCursor = from >= 0 ? posts.slice(from + 1) : posts;
@@ -369,7 +369,7 @@ ${text}`;
   /**
    * bot が channels.post で書く前に、ChannelService が聞く（hooks.botPost）。sessionId はその操作を呼んだ会話。
    * その会話の走っているターンが同じスレッド（DM なら DM）へ書くなら、それがこのターンの返事: 最初の 1 件はターンの投稿に入れ、2 件目からは新しい投稿にする。
-   * 返事を書いた印（spoke）が立つと、終わりの最終の返答は投稿に書かない（作業の報告で返事を上書きしない。ADR 0117）。
+   * 返事を書いた印（spoke）が立つと、終わりの最終の返答は投稿に書かない（作業の報告で返事を上書きしない）。
    * 会話が分からない（sessionId なし）なら undefined（service がこれまでの規則で決める）
    */
   function claimPost({ channelId, threadId = null, botId, sessionId } = {}) {
@@ -386,7 +386,7 @@ ${text}`;
   }
 
   /**
-   * スレッドで @ の無い人の投稿を渡す bot（ADR 0117）。今作業中（始めかけを含む）の bot が 1 体だけならそれ（途中送信で書き足す）。
+   * スレッドで @ の無い人の投稿を渡す bot。今作業中（始めかけを含む）の bot が 1 体だけならそれ（途中送信で書き足す）。
    * そうでなければ、そのスレッドで最後に話した bot（その投稿より前の、いちばん新しい bot の投稿の bot）。bot の投稿がまだ無ければ、スレッドの会話を持つ bot が 1 体だけならそれ。決まらなければ null
    */
   async function conversingBot(channelId, threadId, postId) {
@@ -402,7 +402,7 @@ ${text}`;
   }
 
   /**
-   * 人の投稿の `>` の引用が、同じスレッドのそれより前の bot の投稿の本文と一致するなら、その bot（ADR 0128 の追記。core/bots/quotes.mjs）。
+   * 人の投稿の `>` の引用が、同じスレッドのそれより前の bot の投稿の本文と一致するなら、その bot（core/bots/quotes.mjs）。
    * @ の無い人の投稿の宛先の 1 体にし、聞こえた投稿の包みの to にもする。引用が無い・当たらなければ null（conversingBot に任せる）
    */
   async function quotedBot(channelId, threadId, post) {
@@ -450,11 +450,11 @@ ${text}`;
       const ownBot = kind === 'bot' ? post.author.botId : null;
       let threadId = post.threadId;
       let targets = [];
-      let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿。ADR 0128）
+      let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿）
       let origin = null;
       if (channel.kind === 'dm') {
         if (kind === 'bot') return;
-        // DM の流れへの投稿は DM の会話（1 本）が受ける。DM の投稿の「スレッドで返信」は、そのスレッドの会話が受け、返事もそのスレッドへ出る（チャンネルと同じ。ADR 0358）
+        // DM の流れへの投稿は DM の会話（1 本）が受ける。DM の投稿の「スレッドで返信」は、そのスレッドの会話が受け、返事もそのスレッドへ出る（チャンネルと同じ）
         if (post.threadId && await threadStopped(channel.id, post.threadId)) return;
         targets = channel.botId ? [channel.botId] : [];
       } else {
@@ -462,7 +462,7 @@ ${text}`;
         const selfElsewhere = ownBot && extra.bySession ? await writtenElsewhere(extra.bySession, ownBot, channel.id, post.threadId ?? post.id) : false;
         const groupRequested = kind === 'human' && (post.mentions ?? []).some((m) => m === 'here' || m === 'everyone');
         const mentioned = (post.mentions ?? []).filter((m) => !['you', 'here', 'everyone'].includes(m) && (m !== ownBot || selfElsewhere));
-        // 入力欄の宛先のチップで選んだ bot（人の投稿だけ）。本文の @ が先に効き、@ が無いときの宛先になる（ADR 0157）
+        // 入力欄の宛先のチップで選んだ bot（人の投稿だけ）。本文の @ が先に効き、@ が無いときの宛先になる
         const chosen = kind === 'human' && typeof post.to === 'string' && post.to ? post.to : null;
         if (post.threadId === null) {
           if (!mentioned.length && !chosen) return;
@@ -473,9 +473,9 @@ ${text}`;
           if (await threadStopped(channel.id, post.threadId)) return;
           if (mentioned.length) targets = mentioned;
           else if (kind === 'human' && !groupRequested) {
-            // @ の無い人の投稿は、`>` で引用した投稿の bot が受ける（ADR 0128 の追記）。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
+            // @ の無い人の投稿は、`>` で引用した投稿の bot が受ける。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
             // （作業中なら途中送信、そうでなければ新しいターン）。スレッドにいるほかの bot にも、聞こえた投稿として届く（返事をするかは各 bot が決める。
-            // 包みの to に宛先の名前を付ける。ADR 0128）。bot・AI の @ の無い投稿は誰も起こさない
+            // 包みの to に宛先の名前を付ける）。bot・AI の @ の無い投稿は誰も起こさない
             const botId = chosen ?? (await quotedBot(channel.id, post.threadId, post)) ?? await conversingBot(channel.id, post.threadId, post.id);
             heard = (await threadBots(channel.id, post.threadId)).filter((id) => id !== botId);
             if (!botId && !heard.length) return;
@@ -512,7 +512,7 @@ ${text}`;
   }
 
   /**
-   * @ の無い人の投稿を、宛先でない bot（heard）に聞こえた投稿として届ける（ADR 0128）。宛先の bot がこの投稿で新しいターンを始めたなら、
+   * @ の無い人の投稿を、宛先でない bot（heard）に聞こえた投稿として届ける。宛先の bot がこの投稿で新しいターンを始めたなら、
    * そのターンが終わってから届ける（宛先の返事も見たうえで、付け足すことがあるかを決められる。全員が同じことを言わない）。
    * 宛先が無い・作業中で途中送信した・起こせなかったときは、すぐ届ける。talkingTo = 誰との話の続きか（包みの to。受け取る bot 自身には付けない）
    */
@@ -627,7 +627,7 @@ ${text}`;
   }
 
   /**
-   * スレッドを atPostId のところで分ける（channels.branchThread。ADR 0157 の 4.4）。
+   * スレッドを atPostId のところで分ける（channels.branchThread）。
    * bot ごとに、atPostId より後の投稿を最初に含むまとまりの手前で会話を分ける（無ければ末尾まで）。atPostId より後に呼ばれた bot（残す配達が無い）は連れて行かない。
    * 子の会話の sidecar は親の写しで、スレッドは新しい根・postCursor は残した配達のうち最後の投稿の写し（P と後ろの投稿を 1 通にまとめて渡していたら P の前。次のターンで P を渡し直す）。
    * 投稿を黙って写し（channels.branchCopy）、新しいスレッドの状態（会話・利用者の状態）を作る。呼んだ回数・申し送り・止めた印は写さない
@@ -678,7 +678,7 @@ ${text}`;
   }
 
   /**
-   * スレッドのあなたの投稿 H を送り直す（channels.resend。ADR 0157 の 4.5。ADR 0102 の順: 全部確かめてから変える）。
+   * スレッドのあなたの投稿 H を送り直す（channels.resend。全部確かめてから変える）。
    * bot ごとに、H 以後の投稿を最初に含むまとまりの手前まで会話を巻き戻す（巻き戻せない bot・H 以後に会話が始まった bot はスレッドから外す。
    * 次に呼ばれたら新しい会話で始まる）。走っていれば stopRunning で止める（無ければ SESSION_RUNNING で断る）。届ける前の出来事は捨てる。
    * sidecar を戻し（postCursor = H の直前・snapshotDue）、H とその後ろを取り下げ、新しい本文を人の投稿として書く（宛先は決まり直す）
@@ -738,7 +738,7 @@ ${text}`;
   }
 
   /**
-   * bot へ届く前の人の投稿（inbox の pending。ADR 0157 の F12）。スレッドの入力欄の上に送信待ちの行として出す。
+   * bot へ届く前の人の投稿（inbox の pending）。スレッドの入力欄の上に送信待ちの行として出す。
    * 返り: { items: { postId, botIds }[] }（投稿の順）。届け始めた（delivering）・届いた（sent）ものは入れない
    */
   async function pendingPosts({ channelId, threadId }) {
@@ -802,8 +802,8 @@ ${text}`;
 
   /**
    * 1 体の bot を、この投稿で起こす（届ける前の出来事を保存してから配る）。届けたら { sessionId, itemId }、配らなかったら null。
-   * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける（ADR 0128）。休憩中なら知らせずに配らない。
-   * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない。ADR 0128 の追記）
+   * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。休憩中なら知らせずに配らない。
+   * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない）
    */
   async function wake({ botId, channel, threadId, post, approved = false, heard = false, talkingTo = null, nextAction = false }) {
     const args = { botId, channel, threadId, post, approved, heard, talkingTo, nextAction };
@@ -866,7 +866,7 @@ ${text}`;
     if (!live.some((i) => !i.reaction?.quiet)) { updateDeferred.delete(sessionId); return; }
     if (host.updating?.()) { deferForUpdate(sessionId); return; }
     const turn = rt()?.turns?.get(sessionId);
-    // 自分の心拍から起きた出来事（inner）は途中送信しない。走っているターンが終わってから、新しいターンで渡す（ADR 0126）
+    // 自分の心拍から起きた出来事（inner）は途中送信しない。走っているターンが終わってから、新しいターンで渡す
     if (turn || starting.has(sessionId)) { const steerable = live.filter((i) => !i.inner); return steerable.length ? steerAll(sessionId, steerable, turn) : undefined; }
     if (await host.noticeBlocked?.(sessionId)) { updateDeferred.delete(sessionId); retryLater(sessionId); return; }
     return startTurn(sessionId, live);
@@ -897,7 +897,7 @@ ${text}`;
         liveSteers.set(message.id, { sessionId, ids, text: built.prompt, cursor: built.cursor, callers, suggestionRequest });
         turn.control?.touch?.();
       }
-      // 人がこのスレッドへ投稿した（聞こえただけでない）: 今の投稿をそこまでで確定し、続きは人の投稿の下の新しい投稿に出す（ADR 0117 の追記）。
+      // 人がこのスレッドへ投稿した（聞こえただけでない）: 今の投稿をそこまでで確定し、続きは人の投稿の下の新しい投稿に出す。
       // 読まれる前に書かれた文も新しい投稿に入るよう、渡す前に区切る。前の投稿の @ は、確定したそのときに解く（返事の終わりを待たない）
       const manual = humanPostIn(group, built.triggers);
       if (manual && rec.threadId && rec.channelId === channel.id && (rec.threadId ?? null) === (group[0].threadId ?? null)) {
@@ -914,7 +914,7 @@ ${text}`;
       }
       catch (e) {
         liveSteers.delete(message.id);
-        await inbox.mark(ids, 'unknown', { error: errText(e) });   // 結果不明。自動では送り直さない（ADR 0057 と同じ）
+        await inbox.mark(ids, 'unknown', { error: errText(e) });   // 結果不明。自動では送り直さない（と同じ）
         continue;
       }
       if (!accepted) { liveSteers.delete(message.id); await inbox.mark(ids, 'pending'); return; }
@@ -1040,7 +1040,7 @@ ${text}`;
       }
     } catch (e) { log('could not clean up a turn that did not start:', errText(e)); }
     await refreshThread(pre.channelId, pre.threadId);
-    // 始まらなかった（戻して後で始めるときを除く）: 返事を待たせていた聞こえた投稿は、待たずに届ける（ADR 0128）
+    // 始まらなかった（戻して後で始めるときを除く）: 返事を待たせていた聞こえた投稿は、待たずに届ける
     if (result !== 'requeue') await releaseFollowers(sessionId).catch((e) => log('could not deliver a heard post:', errText(e)));
   }
 
@@ -1058,7 +1058,7 @@ ${text}`;
   /** 平文の知らせの名前: モデルがあればモデル（画面はモデルの表示名・ロゴに描き直す）、無ければエージェントの名前 */
   const runLabel = (run, { agent = false } = {}) => (!agent && run?.model) || host.getBackend?.(run?.backend)?.label || run?.backend || '';
 
-  // ------------------------------------------------------------ 休憩中（使用量の上限。ADR 0119）
+  // ------------------------------------------------------------ 休憩中（使用量の上限）
 
   const botLabel = (bot) => `${bot?.icon ?? ''} ${bot?.name ?? ''}`.trim();
   /** 解除の時刻: 今日なら「14:20」、別の日なら「10/5 14:20」 */
@@ -1117,7 +1117,7 @@ ${text}`;
     if (!sessionId || turn.compactTrigger) return none;
     const sb = await sidecarOf(sessionId);
     if (!sb) return none;
-    // 心拍の安いモデルの隠れた会話（ADR 0126）は、末尾の文脈も投稿も作らない（人格は bots の turnSetup が足す）
+    // 心拍の安いモデルの隠れた会話は、末尾の文脈も投稿も作らない（人格は bots の turnSetup が足す）
     if (sb.kind === 'pulse') return none;
     const bot = await getBot(sb.botId);
     if (!bot) return none;
@@ -1143,12 +1143,12 @@ ${text}`;
       startedAt: pre?.startedAt ?? turn.startedAtMs ?? now(),
       // このターンが実際に使う backend・model・account（返答の投稿の turn に書く。承認済み 2026-12-01）。上限で替わった後は、替わった先になる
       run: runShape(turn.info ?? {}),
-      // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す。ADR 0126）
+      // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す）
       inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
       suggestionRequest: pre?.suggestionRequest ?? null, superseded,
       itemIds: pre?.itemIds ?? [], cursor: pre?.cursor ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
       // 宛先の投稿で起きたのでないターンは、見せるもの（文・提示・承認待ち）ができるまでターンの投稿（「…」）を作らない。黙って終えたら何も残らない。
-      // 聞こえた投稿だけ（ADR 0128）・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
+      // 聞こえた投稿だけ・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
       // 人が会話の画面から書いたターン（userInitiated）と、呼び出しの印の無い古い呼び方は、これまでどおり始まりに作る
       deferPost: !superseded && Boolean(channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || sb.threadId))
@@ -1156,7 +1156,7 @@ ${text}`;
       cur: '', last: '', parts: [], sawText: false, presents: [],
       // bot が channels.post で自分のスレッドへ書いた（spoke）・そのうち最初の 1 件がターンの投稿に入った（filled）・2 件目からの新しい投稿の最後（explicit）
       spoke: false, filled: false, explicit: null, explicitMentions: new Set(), waiting: new Set(),
-      // 途中送信で確定した前の投稿の返事（最後の投稿に返事が無いとき、呼んだ bot へ返す返事になる。ADR 0117 の追記）
+      // 途中送信で確定した前の投稿の返事（最後の投稿に返事が無いとき、呼んだ bot へ返す返事になる）
       priorReply: null,
       state: 'working', postedState: 'working', lastWritten: PLACEHOLDER, botControlled: false, error: null,
       committed: false, compactedDuring: false, ended: false, stopped: false, receivedSteer: false, abandoned: false,
@@ -1169,7 +1169,7 @@ ${text}`;
     // 止めたスレッドの、自分が始めたターンは始めない（canStart と turnExtras の間に止められたとき）
     if (pre && key && stoppedKeys.has(key)) { rec.stopped = true; host.abortSessions?.({ sessionId, reason: 'user' }).catch(() => {}); }
     let notes = [];
-    // 組み込みの bot（bot なし）は記憶もスレッドの申し送りも持たない（ADR 0157）
+    // 組み込みの bot（bot なし）は記憶もスレッドの申し送りも持たない
     if (!bot.plain) {
       try {
         // 作業場所は会話の cwd（このターンの cwd。無ければ保存済みの会話の cwd）。無い会話は「この作業場所で」の記憶を受けない
@@ -1245,7 +1245,7 @@ ${text}`;
     // 付け直す前から作業中の投稿があれば、それは今までどおり追って終わらせる（「…」のまま残さない）
     const { superseded } = await supersededState(sessionId, sb, bot.id);
     const page = channelId ? await channels.read({ channelId, ...(threadId ? { threadId } : {}), limit: 100 }).catch(() => ({ posts: [] })) : { posts: [] };
-    // 途中送信で投稿が分かれていれば、同じ会話の投稿が何件かある。書き続けているのは最後の投稿（ADR 0117 の追記）。
+    // 途中送信で投稿が分かれていれば、同じ会話の投稿が何件かある。書き続けているのは最後の投稿。
     // 付け直すのは書き途中のターンの投稿（作業中・あなた待ち）。同じ会話の前のターンの、書き終えた投稿を拾わない（拾うと黙って終えたときに消してしまう）
     const post = (page.posts ?? []).findLast(p => p.turn?.sessionId === sessionId && p.turn?.botId === bot.id && !p.deletedAt && ['working', 'waiting'].includes(p.state)) ?? null;
     const rec = {
@@ -1453,7 +1453,7 @@ ${text}`;
 
   /**
    * その会話がいま書いているスレッド（{ channelId, threadId }）。スレッドの bot のターンでなければ null。
-   * 開いているスレッドの画面にだけ書きかけを流す枠（server.mjs の「スレッド」の枠。ADR 0367）の突き合わせに使う。DM・チャンネルの直の投稿・内部のターンは対象にしない。
+   * 開いているスレッドの画面にだけ書きかけを流す枠（server.mjs の「スレッド」の枠）の突き合わせに使う。DM・チャンネルの直の投稿・内部のターンは対象にしない。
    */
   function threadOfSession(sessionId) {
     const rec = sessionId ? active.get(sessionId) : null;
@@ -1533,7 +1533,7 @@ ${text}`;
   }
 
   /**
-   * 人の投稿が途中送信で届く: ターンの今の投稿を、そこまでの本文で確定し（書いている印を外す）、以降の出力は新しい投稿に出す（ADR 0117 の追記）。
+   * 人の投稿が途中送信で届く: ターンの今の投稿を、そこまでの本文で確定し（書いている印を外す）、以降の出力は新しい投稿に出す。
    * 新しい投稿は、見せる文ができてから作る（openDeferredPost と同じ。何も言わずに終われば作らない）。書き換え・投稿づくりと同じ順番待ち（rec.chain）に載せる。
    * 返りは、確定した投稿の @（解くのは呼んだ側。無ければ null）
    */
@@ -1641,7 +1641,7 @@ ${text}`;
       }
       if (ok && !rec.committed) commit(rec);
       if (!retry && !rec.committed && rec.itemIds.length) await inbox.mark(rec.itemIds, 'unknown', { error: rec.error ?? String(outcome) });
-      // 聞こえた投稿だけのターンでも、assistant の文章があれば道具の前後を問わず残す（ADR 0128）。
+      // 聞こえた投稿だけのターンでも、assistant の文章があれば道具の前後を問わず残す。
       if (!retry && rec.deferPost && !rec.postId && ((!rec.spoke && !isSilentReply(speakingParts([...rec.parts, rec.cur]).join('\n\n'))) || rec.presents.length || state === 'failed')) {
         rec.deferPost = false;
         const post = await channels.post({ channelId: rec.channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: rec.taint,
@@ -1655,7 +1655,7 @@ ${text}`;
       if (ok && !interrupted && !rec.waiting.size && reply && rec.suggestionRequest) {
         host.onNextActionReply?.({ request: rec.suggestionRequest, reply: post, turn, finishedAt: now() });
       }
-      // 途中送信で前の投稿を確定していて、最後の投稿に返事が無いとき（何も言わずに終えた・まだ投稿が無い）は、前の投稿の返事を呼んだ bot へ返す（ADR 0117 の追記）
+      // 途中送信で前の投稿を確定していて、最後の投稿に返事が無いとき（何も言わずに終えた・まだ投稿が無い）は、前の投稿の返事を呼んだ bot へ返す
       if (!reply && rec.priorReply && (ok || state === 'failed') && !rec.stopped && !limited) reply = rec.priorReply;
       const key = threadKeyOf(rec.channelId, rec.threadId);
       if (key && !rec.superseded) { if (state === 'failed') failedKeys.add(key); else failedKeys.delete(key); }
@@ -1699,13 +1699,13 @@ ${text}`;
     }
     // 呼ばれて答えたなら、返事を呼んだ bot の会話へ返す（暗黙のメンションではなく「呼んだ相手が答えた」こと）
     if (reply && rec.callers.size) await returnReply(rec, reply, woke).catch((e) => log('could not return a reply to the caller:', errText(e)));
-    // このターンの返事を待っていた、ほかの bot への聞こえた投稿を届ける（ADR 0128）
+    // このターンの返事を待っていた、ほかの bot への聞こえた投稿を届ける
     await releaseFollowers(sessionId).catch((e) => log('could not deliver a heard post:', errText(e)));
     // 終わるまでにたまった出来事をまとめて渡す
     await pump(nextSession ?? sessionId);
   }
 
-  // ------------------------------------------------------------ 頭の中（ADR 0126）
+  // ------------------------------------------------------------ 頭の中
 
   const oneLine = (text, max) => { const a = [...String(text ?? '').replace(/\s+/g, ' ').trim()]; return a.length > max ? `${a.slice(0, max - 1).join('')}…` : a.join(''); };
 
@@ -1763,7 +1763,7 @@ ${text}`;
   }
 
   /**
-   * 予約した時刻になった bot を、予約した会話で起こす（core/brain/wakes.mjs。ADR 0140）。handoff と同じく、投稿を持たない出来事（inner。kind: 'wake'）を
+   * 予約した時刻になった bot を、予約した会話で起こす（core/brain/wakes.mjs）。handoff と同じく、投稿を持たない出来事（inner。kind: 'wake'）を
    * inbox に積んでふつうの道に乗せる。承認・強い bot の確認・［止める］はそのまま効き、走っているターンには途中送信しない。
    * 止めたスレッド・その bot の会話でなくなったものは断る。返りは { ok: true, sessionId, channelId, threadId } | { ok: false, reason }（resting・closed は待てば起こせる）
    */
@@ -1797,7 +1797,7 @@ ${text}`;
   /**
    * B が本文を書いて ok または failed で終わったとき、B を呼んだ bot（A。B の投稿の @ ・channels.post の @ で起こした側）の会話へ、B の返事を「返事」の包みで届けて A を起こす。
    * 人が直接 @B で起こしたときは返さない。A（と A のスレッド）が止められているときも返さない。B の返事が A への @ を含むときは、その @ で起こるので重ねない。
-   * 回数・使用量の上限は置かない（ADR 0357）
+   * 回数・使用量の上限は置かない
    */
   async function returnReply(rec, reply, woke) {
     if (!await allowed()) return;
@@ -1824,7 +1824,7 @@ ${text}`;
   async function finalizePost(rec, state, ok, { limited = false } = {}) {
     const lng = locale();
     let text = postText(speakingParts([...rec.parts, rec.cur]).join('\n\n'));
-    // 黙ったことを表すだけの文（印・「（なし）」のような括弧だけの一言）は、文章を書かずに終えたのと同じ（ADR 0119 の追記）
+    // 黙ったことを表すだけの文（印・「（なし）」のような括弧だけの一言）は、文章を書かずに終えたのと同じ
     if (isSilentReply(text)) text = '';
     const none = { woke: null, reply: null, post: null };
     const current = await channels.getPost({ channelId: rec.channelId, postId: rec.postId }).catch(() => null);
@@ -1838,8 +1838,8 @@ ${text}`;
     if (rec.spoke && bodyByBot && text) text = postText(`${current.text}\n\n${text}`);
     const hasBody = Boolean(text || (bodyByBot && current.text !== PLACEHOLDER && current.text.trim()));
     if (!text && state === 'failed' && !bodyByBot) text = agentT(lng, 'channel.turn.failed', { error: rec.error ?? '' });
-    // 使用量の上限で終わったターンは、bot の発言に「止めました」も上限の文も書かない（知らせは Pleiad の投稿。ADR 0119）。bot が書いた分は残す
-    // 何も言わずに終わった（文章を書かずにリアクションだけ・黙ってやめる。ADR 0119）・上限で何も書けなかった: 投稿は残さない。
+    // 使用量の上限で終わったターンは、bot の発言に「止めました」も上限の文も書かない（知らせは Pleiad の投稿）。bot が書いた分は残す
+    // 何も言わずに終わった（文章を書かずにリアクションだけ・黙ってやめる）・上限で何も書けなかった: 投稿は残さない。
     // 消す（remove）と「削除された投稿」の行が残るので、取り下げる（withdraw。流れ・スレッド・bot の文脈のどれからも消える）
     if (!text && !bodyByBot && !rec.presents.length && (state === 'done' || limited)) { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); return none; }
     const edit = { channelId: rec.channelId, postId: rec.postId, state };
@@ -1999,7 +1999,7 @@ ${text}`;
     threadBusy,
     /** テスト・診断用: 走っている bot のターンの数 */
     activeCount: () => active.size,
-    /** 使用量の上限で休んでいれば解除の時刻（ms）。bots.overview の restingUntil（ADR 0119） */
+    /** 使用量の上限で休んでいれば解除の時刻（ms）。bots.overview の restingUntil */
     restingUntil: (bot) => resting.until(bot),
   };
 }

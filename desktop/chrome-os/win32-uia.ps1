@@ -1,4 +1,4 @@
-# Chrome's own UI through UI Automation (desktop/chrome-os/win32-uia.cjs, ADR 0218). ASCII only: Windows PowerShell 5.1 reads a BOM-less file as the ANSI code page.
+# Chrome's own UI through UI Automation (desktop/chrome-os/win32-uia.cjs). ASCII only: Windows PowerShell 5.1 reads a BOM-less file as the ANSI code page.
 # The request comes in the environment variable PLEIAD_UIA (JSON). One JSON line goes to stdout. No mouse or keyboard input: patterns and posted messages to the given window only.
 #   { "op": "allow",  "hwnd": <permission dialog> }            press the allow button of the remote debugging dialog
 #   { "op": "navigate", "hwnd": <window Pleiad opened>, "url": "chrome://inspect/#remote-debugging", "nonce": <its title>, "timeoutMs": 8000 }

@@ -13,7 +13,7 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PleiadRemotePlugin())
         bridge?.registerPluginInstance(PleiadPlusPlugin())
         bridge?.registerPluginInstance(QRScannerPlugin())
-        // 通知は iOS の対象外（ADR 0086）。共通の www を変えずに入口を隠す。
+        // 通知は iOS の対象外。共通の www を変えずに入口を隠す。
         let script = "document.getElementById('notifyOpen')?.setAttribute('hidden', '');"
         webView?.configuration.userContentController.addUserScript(
             WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))

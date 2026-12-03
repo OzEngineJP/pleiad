@@ -1,4 +1,4 @@
-// 更新しただけの人の Hooks の動きを、main（0.42.5-beta.33・d786872e）の値で固定して比べる（ADR 0338）。LLM もエージェントも呼ばない。
+// 更新しただけの人の Hooks の動きを、main（0.42.5-beta.33・d786872e）の値で固定して比べる。LLM もエージェントも呼ばない。
 //   - 期待値（PINNED）は main の prepareHooksTurn を同じ入力で動かして書き出したもの。このブランチの旧い道（hooksAgents の無い prepareHooksTurn）から作らない
 //     （旧い道がこのブランチで変わると、比べる両方が一緒にずれて気づけないため）
 //   - Devin は main の「実際の動き」で固定する。main は --config を作っていたが、Devin が読む前に消していたので、登録は Devin で動かず、取り込み（AGENTS.md・

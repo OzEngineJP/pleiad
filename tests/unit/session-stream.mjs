@@ -27,7 +27,7 @@ export const name = "session-stream";
 export const title = "途中で開いたセッションを履歴と受信イベントから欠落なく復元する";
 
 export default async function (t) {
-  const source = readClientAndLiveTurn();   // appendText 〜 resetLiveTurn は web/live-turn.mjs（ADR 0319 段 6-3）
+  const source = readClientAndLiveTurn();   // appendText 〜 resetLiveTurn は web/live-turn.mjs（-3）
   // 切り出す関数が動いて見つからなくなったとき、空のまま通さずに落とす
   const cut = (from, name) => {
     const code = cutFunction(from, name, { withAsync: true });
@@ -101,7 +101,7 @@ export default async function (t) {
     pruneSettingCards: noop, bg: { view: null },
     syncWaitingStatus: () => false, syncStopAndResume: noop, controls: { fit: noop }, paintDelegateCards: noop,
     paintPendingPerms: id => { for (const ev of state.waitingCards.values()) if (ev.sessionId === id) context.renderPermission(ev); }, paintComputerWait: noop,
-    // 描き終えた履歴の時点（閲覧状況の報告に載せ、通知の一覧の既読に使う。ADR 0347 第 3 段）
+    // 描き終えた履歴の時点（閲覧状況の報告に載せ、通知の一覧の既読に使う）
     shownUpTo, noteShown: (id, at) => { if (id && Number.isFinite(at)) shownUpTo.set(id, at); },
     readCompletions: { mark: noop }, renderSessions: noop, acknowledgeDisplayed: noop, el: () => ({ dataset: {} }), renderMarkdown: x => x, renderAssistantMarkdown: x => x,
     closeBundle: noop, settleStrays: noop, followBottom: noop, closeThink: noop, activity: { show: noop, hide: noop }, atBottom: () => false,
@@ -131,8 +131,8 @@ export default async function (t) {
     chatRecall: { release: noop, reset: noop, input: noop, active: false }, chatSuggestion: { set: noop, refresh: noop }, suggestions: new Map(), dropSuggestion: noop, inputSettings: { paint: noop },
     // 中断と再開（client.mjs の syncResume / paintInterruptLine、web/interrupt.mjs）。このテストの対象外
     syncResume: noop, paintInterruptLine: noop, isInterrupted: () => false, interruptReadPoint: () => 0, resumeSettled: () => false,
-    // 会話を開くときの窓と手前を足す仕事（ADR 0182）。このテストの対象外
-    // 履歴の面（web/history-pane.mjs の createHistoryPane の実例）の状態。client の paintSession などが historyPane 越しに読み書きする（ADR 0319 段 6-4）
+    // 会話を開くときの窓と手前を足す仕事。このテストの対象外
+    // 履歴の面（web/history-pane.mjs の createHistoryPane の実例）の状態。client の paintSession などが historyPane 越しに読み書きする（-4）
     WINDOW_MESSAGES, WINDOW_BYTES, historyPane: { backfill: null, paintBefore: null, painting: false, olderFail: null },
     cancelBackfill: noop, maybeLoadOlder: noop, hideOlder: noop, splitFirstPaint: () => null, paintedFloor: () => 0,
     // 子の会話を開く呼び出しの世代（select が他の会話へ移ると古い呼び出しを止める）
@@ -156,7 +156,7 @@ export default async function (t) {
   context.loadHistory = createSessionStore({ cmd: context.cmd }).loadHistory;
   context.loadBranches = (id) => context.branches.load(id);   // client.mjs の const loadBranches（窓の先頭を添えて系譜を読む）
   bindLiveState(state, context);
-  vm.runInContext(`${liveTurnStateDecl()}\n${functions}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（ADR 0319 段 6-5）
+  vm.runInContext(`${liveTurnStateDecl()}\n${functions}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（-5）
   context.mainView = vm.runInContext('mainView', context);
   context.mainView.syncSavedHistory = () => { syncs++; return { kind: 'unchanged' }; };
   context.sessionRouting = createMainSessionRouting(context);

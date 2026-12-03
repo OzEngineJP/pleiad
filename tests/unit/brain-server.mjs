@@ -1,4 +1,4 @@
-// 心拍を入れた bot（ADR 0126）をサーバー越しに通す。fake バックエンド（安いモデルの返事は AGENT_HOST_FAKE_PULSE の台本）。LLM もネットワークも使わない。
+// 心拍を入れた botをサーバー越しに通す。fake バックエンド（安いモデルの返事は AGENT_HOST_FAKE_PULSE の台本）。LLM もネットワークも使わない。
 //   ① 心拍の設定は bots.update の pulse（広げる向きは guarded）。② ［今すぐ］の心拍 → 思考の流れの行・気がかり。③ 引き継ぎ → DM の賢いモデルのターン → 投稿・結果の行。
 //   ④ 黙る引き継ぎは投稿を残さない。⑤ 独り言が投稿に写らない。⑥ 呼ばれたターンの末尾に思考の流れの末尾と気がかり（心拍を入れた bot だけ）。
 //   ⑦ 隠れた会話（pulse・learner）からの channels.* の書き込みは断る。
@@ -156,7 +156,7 @@ export default async function (t) {
     const dmPosts = (await read(dmId)).posts.filter((p) => p.author?.kind === 'bot' && !p.deletedAt);
     t.ok('黙って終えたターンは投稿を残さない。結果の行は「黙った」', dmPosts.length === 1 && silent.stream.some((r) => r.text === '（黙った）'));
 
-    // ---- ⑤ 予算: bot 専用の使用量の仕組みは無い（ADR 0357）。心拍と引き継ぎを何度走らせても、予算の欄も 1 日の上限も出てこない
+    // ---- ⑤ 予算: bot 専用の使用量の仕組みは無い。心拍と引き継ぎを何度走らせても、予算の欄も 1 日の上限も出てこない
     const info = await call('channels.get', { channelId: dev.id });
     t.ok('予算: 心拍と引き継ぎを走らせても、状態にもチャンネルにも予算の欄が無い', (await view(owl.id)).status.budget === undefined && info.budget === undefined);
 

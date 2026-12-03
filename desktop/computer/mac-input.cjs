@@ -1,5 +1,5 @@
 'use strict';
-// macOS の入力（ADR 0173 §3）。input.cjs と同じ面（perform・validate・releaseAll・pressed）を、ヘルパーの CGEvent で満たす。
+// macOS の入力。input.cjs と同じ面（perform・validate・releaseAll・pressed）を、ヘルパーの CGEvent で満たす。
 // 座標は CoreGraphics のグローバル座標（point）。待ち時間は input.cjs にそろえる。
 // 押したままのキーとボタンはここでも覚え、releaseAll は名前をすぐ返し、ヘルパーへの releaseAll は投げっぱなしにする（service の releaseAll は同期）。
 const { ComputerError } = require('./errors.cjs');

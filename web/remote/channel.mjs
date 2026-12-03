@@ -12,7 +12,7 @@
 // 流量の制御（§4.3）: HTTP/2 と同じクレジット方式。DATA と WS_MSG の payload の分だけ窓を減らし、
 // 受け側は**下流に渡し終えてから** release() で WINDOW を返す。制御フレームは数えない。
 // 窓の初期値（ストリーム 256 KiB・チャネル 1 MiB）は取り決めの定数で、両側が同じ値を使う（交渉しない）。
-// 受け手はそこから WINDOW の足し増しで自分の窓を広げる（ストリーム 1 MiB・チャネル 4 MiB。ADR 0179）。
+// 受け手はそこから WINDOW の足し増しで自分の窓を広げる（ストリーム 1 MiB・チャネル 4 MiB）。
 // 古い相手も WINDOW はそのまま受けるので、版の組み合わせを問わない。
 import { WireBytes as Buffer, WireEvents as EventEmitter } from './wire-runtime.mjs';
 import {
@@ -23,7 +23,7 @@ import {
 export const STREAM_WINDOW = 256 * 1024;
 export const CHANNEL_WINDOW = 1024 * 1024;
 /**
- * 受け手として広げた後の窓（ADR 0179）。往復 300 ms・20 Mbps の帯域と遅延の積（約 0.75 MB）を 1 本のストリームで満たす。
+ * 受け手として広げた後の窓。往復 300 ms・20 Mbps の帯域と遅延の積（約 0.75 MB）を 1 本のストリームで満たす。
  * チャネルは中継の上限（相手側に溜まってよい量 8 MiB。§5.3）の半分に収める。
  * ストリームの窓は、大きい返事の後ろに並ぶ小さい返事の待ち（窓 ÷ 帯域）も決めるので、要る分より広げない。
  */
@@ -424,7 +424,7 @@ export class Channel extends EventEmitter {
   }
 
   /**
-   * 受け手の窓を取り決めの初期値から広げる（ADR 0179）。ふつうの WINDOW の足し増しなので、相手の版を問わない。
+   * 受け手の窓を取り決めの初期値から広げる。ふつうの WINDOW の足し増しなので、相手の版を問わない。
    * チャネルは HELLO の直後、ストリームは開いた直後（端末は HTTP_REQ / WS_OPEN の直後、ホストは受け付けた直後）。
    */
   #widen(stream) {

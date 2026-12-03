@@ -1,4 +1,4 @@
-// 記憶の強さ（ADR 0118）: 種類・重み・半減期、markdown の後方互換（知らないキーを捨てない）、核の写しは強さの順で薄れたものを外す。
+// 記憶の強さ: 種類・重み・半減期、markdown の後方互換（知らないキーを捨てない）、核の写しは強さの順で薄れたものを外す。
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -14,7 +14,7 @@ const DAY = 86_400_000;
 const HUMAN = { kind: 'human' };
 const AI = { kind: 'bot', botId: 'b_learner' };
 const NOW = Date.UTC(2026, 9, 4);
-const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ（ADR 0385）
+const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ
 
 export default async function (t) {
   // ---- 強さの計算

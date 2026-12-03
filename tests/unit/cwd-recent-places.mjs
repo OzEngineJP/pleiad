@@ -101,7 +101,7 @@ export default async function (t) {
   const nativeOnlyRow = rowCtx.sessionRow(fakeBackend, { sessionId: "t3", cwd: "/cli/dir" }, { id: "t3" });
   t.ok("sessionRow: sidecar に cwd がない会話は place が null", nativeOnlyRow.place === null && nativeOnlyRow.cwd === "/cli/dir");
 
-  // D. 夜の整理・心拍の隠れた会話（作業場所はホーム。ADR 0127）
+  // D. 夜の整理・心拍の隠れた会話（作業場所はホーム）
   const hiddenRows = ["learner", "pulse"].map((kind) => rowCtx.sessionRow(fakeBackend, null, { id: `t-${kind}`, cwd: "/home/user", bot: { botId: "b_x", kind } }));
   const threadRow = rowCtx.sessionRow(fakeBackend, null, { id: "t-thread", cwd: "/bot/folder", bot: { botId: "b_x", kind: "thread", channelId: "c_1", threadId: "p_1" } });
   t.ok("sessionRow: 隠れた会話（learner・pulse）は place が null。スレッドの bot の会話はそのまま", hiddenRows.every((r) => r.place === null && r.cwd === "/home/user") && threadRow.place === "/bot/folder");

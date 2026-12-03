@@ -1,4 +1,4 @@
-// 次の発言の候補（docs/design.md「次の発言の候補」、ADR 0211）。返答が終わった会話の、空の入力欄にグレーで出す 1 行。
+// 次の発言の候補（docs/design.md「次の発言の候補」）。返答が終わった会話の、空の入力欄にグレーで出す 1 行。
 //
 // 作り方はエージェントで違う:
 //   - Claude: Claude Code の予測（Agent SDK の promptSuggestions）。ターンの中で prompt_suggestion が届く（core/backends/claude.mjs）。

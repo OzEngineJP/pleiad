@@ -1,9 +1,9 @@
-// スレッドの bot の書きかけの流し（ADR 0367）: 3 つ目の窓口 thread（watchSession { slot: 'thread', channelId, threadId }）。
+// スレッドの bot の書きかけの流し: 3 つ目の窓口 thread（watchSession { slot: 'thread', channelId, threadId }）。
 // fake バックエンドでサーバーを立て、スレッドの bot が書いている最中を、宣言した接続・別のスレッドを宣言した接続・main だけの接続（スマホ・中継と同じ）・
 // 宣言していない接続の 4 本で確かめる。LLM もネットワークも要らない。
 //   - 流れ（text.delta・text.end・tool.start）は、そのスレッドの窓口を宣言した接続だけに足して届く（保存は今のまま）
 //   - 窓口を宣言した返事に、いま書いている途中の分（伏せたあとの写し）が載る
-//   - 秘密情報の値は流れにも写しにも出ない（ADR 0217）
+//   - 秘密情報の値は流れにも写しにも出ない
 //   - 窓口を外す・別のスレッドへ替えれば届かない。ほかの接続（main だけ）への配達は増えない
 import fs from 'node:fs/promises';
 import os from 'node:os';

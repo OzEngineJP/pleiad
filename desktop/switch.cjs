@@ -6,7 +6,7 @@
 // 状態（snapshot().state）:
 //   current       切り替えは要らない（S1 がこの版）
 //   preparing     新しい版の実行場所（chooseServer が裏で組み始めたもの）を待つ・起こせるか（Job）を見る
-//   checking      事前の確かめ（core/compat-check.mjs）と、新しい版が固定した Claude Agent SDK の先取り（core/claude-sdk-fetch.mjs。ADR 0208）
+//   checking      事前の確かめ（core/compat-check.mjs）と、新しい版が固定した Claude Agent SDK の先取り（core/claude-sdk-fetch.mjs）
 //   incompatible  実行場所・データ形式が合わず、新しい main の起動確認が必要。reason は INCOMPATIBLE_REASONS
 //   held          互換性の確認で「あとで」を選び、旧サーバーのまま待っている
 //   locking       update-lock を取っている
@@ -19,7 +19,7 @@
 //   failed        S2 も前の版も起こせなかった
 //   cancelled     main が終わる
 //
-// 切り替えの形（ADR 0270 決定 5）: 旧サーバーを普通に止め（shutdown）、新しい版を同じトークン・ポートで普通に起こす。新しいサーバーは起動で、
+// 切り替えの形: 旧サーバーを普通に止め（shutdown）、新しい版を同じトークン・ポートで普通に起こす。新しいサーバーは起動で、
 // 保持役に残った子（ターン・`!` の行・ply_shell のジョブ・外部 MCP・Chrome の接続）を自分で拾う。
 //
 // 互換性に問題がある場合だけ確認を行う。作業数・停止対象・待機時間では切り替えを止めない。
@@ -251,7 +251,7 @@ function runCompatCheck({ timeoutMs = CHECK_TIMEOUT_MS, ...options }) {
   return runAppScript('compat-check.mjs', { ...options, timeoutMs });
 }
 
-/** 組んだ実行場所で core/claude-sdk-fetch.mjs を走らせ、新しい版が固定した Claude Agent SDK を置き場に取っておく（ADR 0208） */
+/** 組んだ実行場所で core/claude-sdk-fetch.mjs を走らせ、新しい版が固定した Claude Agent SDK を置き場に取っておく */
 function runClaudeSdkFetch({ timeoutMs = CLAUDE_SDK_FETCH_TIMEOUT_MS, ...options }) {
   return runAppScript('claude-sdk-fetch.mjs', { ...options, timeoutMs });
 }

@@ -1,5 +1,5 @@
 // 作業場所 → git の本体（canonical root）の求め方。claude-connectors-auth.mjs（CLI の projects のキー）と
-// 記憶の作業場所（core/memory/store.mjs の ws。ADR 0110 の段 2）が同じ規則を使う。
+// 記憶の作業場所（core/memory/store.mjs の ws）が同じ規則を使う。
 //   gitRootOf(start, P, io)            … start から上へ .git（ファイルでもフォルダでも）を探した作業ツリーの場所。無ければ null
 //   canonicalRoot(root, P, io, platform) … worktree なら本体の作業ツリー、そうでなければ root のまま（CLI の判定の控えめな近似）
 //   canonicalWorkspace(cwd, opts)      … 記憶の作業場所。git の外は null、worktree は本体、区切りはスラッシュ・末尾なし

@@ -342,7 +342,7 @@ function link(isImg, label, href, title, options, depth, noLink = false) {
 }
 
 // -------------------------------------------------------------------- ブロック
-// 構造は web/md-structure.mjs（入力欄と同じ解き方。CommonMark のブロック。ADR 0292）。ここは木を HTML にするだけ。
+// 構造は web/md-structure.mjs（入力欄と同じ解き方。CommonMark のブロック）。ここは木を HTML にするだけ。
 // 入れ子の深さは切らない（引用・リストの何段目でも同じ部品で描く）。字下げ・記号・番号の決まりも md-structure.mjs と web/style.css。
 
 /** `|` 区切りのセル分割。\| はセル内の縦棒として扱う */

@@ -98,11 +98,11 @@ export function wireConversation() {
     contextInfoId: null, // 上の記録がどのセッションのものか
     auth: new Map(),         // backendId -> authStatus の戻り（{ supported, loggedIn, account?, detail?, pending?, unconfirmed? }。unconfirmed は受動では分からない = 未ログインと断定しない）
     authUrl: new Map(),      // backendId -> { url, message } ログインの途中で出た URL
-    authNote: new Map(),     // backendId -> 直前のログインの時間切れ・失敗の一文（カードの中に出す。次のログインで消える。ADR 0243）
+    authNote: new Map(),     // backendId -> 直前のログインの時間切れ・失敗の一文（カードの中に出す。次のログインで消える）
     logoutNote: new Map(),   // backendId -> 直前のログアウトの失敗の一文（押したカードの中に出す。次のログアウト・ログインで消える）
     busy: false,             // 枝の動きの最中。重ねて動かさない
     compactions: [],
-    rebuilds: [],            // 記録からの組み立て直しの区切り（contextRebuild イベント・loadSession の rebuilds。ADR 0287）
+    rebuilds: [],            // 記録からの組み立て直しの区切り（contextRebuild イベント・loadSession の rebuilds）
     contextWindow: null,
     compactionAt: null,
     compactionPhase: null,

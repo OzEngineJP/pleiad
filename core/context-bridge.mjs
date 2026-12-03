@@ -116,7 +116,7 @@ async function listServerTools(client, item, config, log = () => {}, signal) {
 }
 
 /**
- * 1 つの外部 MCP につなぐ。stdio は必ず保持役の子として起こす（ADR 0270 規則 ①）。
+ * 1 つの外部 MCP につなぐ。stdio は必ず保持役の子として起こす（規則 ①）。
  * held は付け直す子（{ id, source, adopted, init, label }）。保持役を使えない場合は直起動せず接続を失敗させる。
  */
 export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached, onClient = () => {}, key = null, name = null,
@@ -401,7 +401,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       // held: 保持役の子に付け直した外部 MCP の id（起こし直していない。状態が残っている）
       const heldIds = [...binding.leases].filter(([, lease]) => lease?.held).map(([id]) => id);
       // sections: prompt の内訳（Pleiad が足した文の量を数える。core/instruction-amount.mjs）
-      // markUnstopped: 止めるはずだった自分の MCP（mcp.suppress）を、起動のときに止められなかった（写しの置き場のリンクを作れなかった。ADR 0336）。
+      // markUnstopped: 止めるはずだった自分の MCP（mcp.suppress）を、起動のときに止められなかった（写しの置き場のリンクを作れなかった）。
       // その行を「自分の側を使う」に戻し、鍵の理由 'nolinks' を付ける（右パネルが、off なのにつながっていることと、その理由を出す）
       const markUnstopped = async (names = []) => {
         const set = new Set(names);
@@ -485,7 +485,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
   }
   async function callExternal(b, call, args, diagnostic) {
     // standby の MCP は最初の呼び出しで起きる。起きる間は行を「起動しています」にし、活動の帯にも出す（承認は呼び出し側が先に済ませる）。
-    // 起動に失敗したら lazy のまま残し、次の呼び出しで起こし直す（失敗した entry は退役済みなので、wake が新しく取り直す。ADR 0368）
+    // 起動に失敗したら lazy のまま残し、次の呼び出しで起こし直す（失敗した entry は退役済みなので、wake が新しく取り直す）
     if (call.lazy) {
       diagnostic.phase = 'wake';
       const row = b.runtime.report.entries.find(e => e.id === call.item.id);
@@ -593,7 +593,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
   };
   /**
    * 口を閉じる。keepHeld: true はサーバーの終わり（更新・落ちたとき）で、保持役の子を止めずに手を離す
-   * （止めるのはアプリの終了と、会話の後片付け＝ warm の idle・worktree を消す前だけ。ADR 0270）。
+   * （止めるのはアプリの終了と、会話の後片付け＝ warm の idle・worktree を消す前だけ）。
    * アプリの終了（keepHeld: false）では、起動で拾ってまだ使っていない子も止める（忘れるだけだと保持役に残る）
    */
   function dispose({ keepHeld = false } = {}) {

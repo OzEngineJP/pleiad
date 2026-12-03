@@ -1,4 +1,4 @@
-// 心拍（ADR 0126）: ふるいで止まる行・安いモデルの呼び方と返事の当てはめ・引き継ぎ・失敗・止めた bot・間隔の下限・使用量の枠で止めない（bot 専用の使用量の仕組みは無い。ADR 0357）・
+// 心拍: ふるいで止まる行・安いモデルの呼び方と返事の当てはめ・引き継ぎ・失敗・止めた bot・間隔の下限・使用量の枠で止めない（bot 専用の使用量の仕組みは無い）・
 // 気がかりの条件で早める・外から来た文・他の bot の投稿も人の投稿と同じに数える（ふるい・@・答え済み・外から来た文のきっかけ）。モデルは身代わり（ask）。チャンネルは本物のサービス、保存は一時のデータ置き場。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -122,7 +122,7 @@ export default async function (t) {
     pulse.stop();
     brain.applyLoops(bot.id, [{ op: 'resolve', id: 'doc-wake' }]);
 
-    // ---- 使った量では止めない（bot 専用の予算・1 日のトークンの上限は無い。ADR 0357）。channels.update の budget は受け付けず、効かない
+    // ---- 使った量では止めない（bot 専用の予算・1 日のトークンの上限は無い）。channels.update の budget は受け付けず、効かない
     clock += 11 * MIN;
     brain.setState(bot.id, { cursorAt: clock - MIN });
     await channels.update({ channelId: home.id, budget: { daily: 0 } }, human);

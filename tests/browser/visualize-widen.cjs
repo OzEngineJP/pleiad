@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/visualize-widen.cjs
-// 会話内の可視化を「広げる」（web/visualize-widen.mjs、ADR 0252）: 道具の並びの左端にあり、押すと列の幅を越えて本文の領域の右端の 4px 内側まで広がる。
+// 会話内の可視化を「広げる」（web/visualize-widen.mjs）: 道具の並びの左端にあり、押すと列の幅を越えて本文の領域の右端の 4px 内側まで広がる。
 //   名前が「元の幅に戻す」に変わる・Esc で戻る・広げたまま窓の幅を変えても端に付いたまま・幅 700px 以下では出さない。
 // 道具の並びは触れたときかフォーカスが入ったときに出る。ここはキーボード（フォーカス）で出す
 // （headless では、別プロセスの iframe の上のポインターが親の :hover にならないことがある）。
@@ -72,7 +72,7 @@ async (page) => {
   await page.waitForTimeout(300);
   check(!(await geo()).shown, '幅 700px では「広げる」を出さない');
 
-  // 6. 右の欄を開いている間（会話の列に広げる余地が無い）は、右の欄に映す（Chrome につながっていないとき。ADR 0294 の 3）
+  // 6. 右の欄を開いている間（会話の列に広げる余地が無い）は、右の欄に映す（Chrome につながっていないとき）
   await page.setViewportSize({ width: 1280, height: 800 });
   await settle();
   if ((await geo()).widened) { await button.focus(); await page.keyboard.press('Enter'); await settle(); }
