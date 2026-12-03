@@ -2,6 +2,7 @@
 // 例外を出さずに項目を組み立てること。import の漏れ（copyIcon is not defined）で ⋯ を押すと「開けません」の通知になったのを止める
 import { N } from '../lib/dom-stub.mjs';
 import { setupFilePreview } from '../../web/file-preview.mjs';
+import { visualizationOsAllowed } from '../../web/visualize-frame.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 
 export const name = 'file-preview-viz-menu';
@@ -37,18 +38,24 @@ function previewEnv() {
 export default async function (t) {
   const restoreEnv = previewEnv();
   const shown = [];
+  const opened = [];
+  let osOpen = true;
   const preview = setupFilePreview({
     getContext: () => ({ sessionId: 's1' }), useFile() {}, onLayout() {},
     showMenu: (x, y, items) => shown.push(items),
-    fileOperations: { resolve: async where => ({ path: where.path, kind: 'file' }) },
+    fileOperations: {
+      resolve: async where => ({ path: where.path, kind: 'file' }),
+      open: async (command, target) => { opened.push({ command, target }); },
+    },
     createPane: () => ({ element: Object.assign(new Part('aside'), { hidden: true }), dispose() {} }),
-    createFileTreePresentation: () => () => {}, osActions: () => true,
+    createFileTreePresentation: () => () => {}, osActions: () => osOpen,
   });
   const items = list => list.filter(item => !item.sep);
   const labels = list => items(list).map(item => item.label).join('、');
   // どの項目にも絵が付く（絵の名前の import 漏れは、ここで例外か空の絵になる）
   const drawn = list => items(list).every(item => item.icon?._html);
   try {
+    t.ok('ページの準備前にも可視化カードは端末の操作が許されていることを取得できる', visualizationOsAllowed());
     const viz = { hash: HASH, entry: 'index.html', title: 'グラフ' };
     for (const variant of ['card', 'row']) {
       shown.length = 0;
@@ -56,8 +63,30 @@ export default async function (t) {
       await preview.menu(0, 0, { path: '/w/graph.html', viz, variant, sessionId: 's1' });
       const menu = shown[0] ?? [];
       t.ok(`${variant}: メニューが開き「パスをコピー」が出る`, items(menu).some(item => item.label === tr('files.menu.copyPath')), labels(menu));
+      t.ok(`${variant}: 「既定のブラウザーで開く」が出る`, items(menu).some(item => item.label === tr('browser.openExternal')), labels(menu));
       t.ok(`${variant}: どの項目にも絵が付く`, menu.length > 0 && drawn(menu), labels(menu));
+      if (variant === 'card') {
+        const names = items(menu).map(item => item.label);
+        t.ok('card: 開く系の項目はエクスプローラー・既定のブラウザー・保存した版の順に並ぶ',
+          names.slice(0, 3).join('、') === [tr('files.menu.revealFile'), tr('browser.openExternal'), tr('tabs:display.openSaved')].join('、'), names.join('、'));
+        opened.length = 0;
+        await items(menu).find(item => item.label === tr('browser.openExternal')).onClick();
+        t.ok('card: 「既定のブラウザーで開く」は外へ開く処理（openPath）へ元のパスを渡す',
+          opened.length === 1 && opened[0].command === 'openPath' && opened[0].target.path === '/w/graph.html' && opened[0].target.sessionId === 's1', JSON.stringify(opened));
+      }
     }
+    osOpen = false;
+    shown.length = 0;
+    await preview.menu(0, 0, { path: '/w/graph.html', viz, variant: 'card', sessionId: 's1' });
+    const remoteMenu = shown[0] ?? [];
+    t.ok('card: OS の操作が許されない画面では「既定のブラウザーで開く」を出さない',
+      !items(remoteMenu).some(item => item.label === tr('browser.openExternal')), labels(remoteMenu));
+    osOpen = true;
+    shown.length = 0;
+    await preview.menu(0, 0, { viz, variant: 'card', sessionId: 's1' });
+    const pathlessMenu = shown[0] ?? [];
+    t.ok('card: 元のパスがない可視化には「既定のブラウザーで開く」を出さない',
+      pathlessMenu.length > 0 && !items(pathlessMenu).some(item => item.label === tr('browser.openExternal')), labels(pathlessMenu));
     let saved = [], error = null;
     try { saved = preview.tabMenu({ sessionId: 's1', title: 'グラフ', page: { kind: 'viz', path: '/w/graph.html', vizHash: HASH, entry: 'index.html', title: 'グラフ' } }); }
     catch (caught) { error = caught; }

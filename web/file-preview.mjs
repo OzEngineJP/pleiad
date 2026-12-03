@@ -92,6 +92,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     resolvedFiles.set(where.path, where);
   };
   const unifiedEnabled = () => !!unified?.caps?.()?.pages;
+  // 可視化カードはページの準備より先に描くので、端末の操作の判定は先に渡す。
+  configureVisualizationTabs({ osActions });
   /** Connect file links to the screen-owned page tabs. */
   function configureBrowserUnify(options) {
     sessionGeneration++;
@@ -716,6 +718,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         vizItem(t('tabs:display.copyTitle'), 'copyTitle', copyIcon, target)].filter(Boolean));
     } else if (variant === 'card') {
       const local = [osOk && vizItem(t('files.menu.revealFile'), 'reveal', folderIcon, target),
+        osOk && vizItem(t('browser.openExternal'), 'external', openInBrowserIcon, target),
         hasHash && vizItem(t('tabs:display.openSaved'), 'vizSaved', historyIcon, target)].filter(Boolean);
       const tail = [hasPath && vizItem(t('files.menu.copyPath'), 'copy', copyIcon, target),
         canSave && vizItem(t('timeline.present.download'), 'vizSave', downloadIcon, target)].filter(Boolean);
@@ -903,7 +906,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       if (signal.aborted) return;
       lifetime.abort();
       observer.disconnect();
-      if (unified) configureBrowserUnify(null);
+      configureBrowserUnify(null);
       if (!panel.hidden) close(false);
       if (host) unmount();
       finishLeave();
