@@ -3,6 +3,7 @@ import { defineOp, OpError } from './registry.mjs';
 
 const id = z.uuid();
 const session = { sessionId: z.string().min(1).max(200).optional() };
+const workspaceSelection = { workspaceId: z.union([z.literal('personal'), id]).optional() };
 const property = z.union([z.literal('title'), id]);
 const value = z.union([
   z.string().max(8000), z.number(), z.boolean(), z.array(id).max(100),
@@ -18,14 +19,14 @@ const change = z.discriminatedUnion('kind', [
 ]);
 const version = z.string().regex(/^\d+:\d+$/);
 
-function requestOf(ctx, { sessionId: requested, ...input }) {
+function requestOf(ctx, { sessionId: requested, workspaceId, ...input }) {
   const bound = ctx.actor.sessionId;
   if (ctx.actor.by === 'agent' && (!bound || requested && requested !== bound)) {
     throw new OpError('WORKSPACE_CONVERSATION_REQUIRED', 'Use the workspace of the conversation that made this call.');
   }
   const sessionId = bound ?? requested;
   if (!sessionId) throw new OpError('WORKSPACE_CONVERSATION_REQUIRED', 'Choose a conversation first.');
-  return { sessionId, input };
+  return { sessionId, workspaceId, input };
 }
 
 function operationInput(ctx, args, name) {
@@ -44,13 +45,13 @@ function workspaceOp(name, shape, output, write = false) {
     summary: 'agent:ops.workspace.' + name + '.summary',
     risk: write ? 'guarded' : 'read',
     scope: 'session',
-    input: z.object(Object.fromEntries(Object.entries({ ...session, ...shape })
+    input: z.object(Object.fromEntries(Object.entries({ ...session, ...workspaceSelection, ...shape })
       .map(([key, schema]) => [key, schema.describe('agent:ops.workspace.fields.' + key)]))),
     output,
     surfaces: { ui: true, cli: false, mcp: 'catalog' },
     ...(write ? { async confirm(ctx, args) {
-      const { sessionId, input } = operationInput(ctx, args, name);
-      const grant = await ctx.workspace.prepare(sessionId, name, input);
+      const { sessionId, workspaceId, input } = operationInput(ctx, args, name);
+      const grant = await ctx.workspace.prepare(sessionId, name, input, workspaceId);
       prepared.set(ctx, grant);
       return {
         before: { tenantId: grant.tenantId, uid: grant.uid, sessionId },
@@ -59,8 +60,8 @@ function workspaceOp(name, shape, output, write = false) {
       };
     } } : {}),
     async handler(ctx, args) {
-      const { sessionId, input } = operationInput(ctx, args, name);
-      const grant = prepared.get(ctx) ?? await ctx.workspace.prepare(sessionId, name, input);
+      const { sessionId, workspaceId, input } = operationInput(ctx, args, name);
+      const grant = prepared.get(ctx) ?? await ctx.workspace.prepare(sessionId, name, input, workspaceId);
       return ctx.workspace.execute(name, input, grant);
     },
   });

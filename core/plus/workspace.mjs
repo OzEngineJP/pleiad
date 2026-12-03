@@ -24,11 +24,15 @@ export function createWorkspaceOperations({ session, workspaceOf }) {
   }
 
   return {
-    async prepare(sessionId, op, input) {
+    async prepare(sessionId, op, input, selectedWorkspace) {
       const { signedIn, uid } = await session.status({ refresh: false });
       if (!signedIn || !uid) throw new OpError('WORKSPACE_SIGN_IN_REQUIRED', 'Sign in to use workspace operations.');
-      const workspace = await workspaceOf(sessionId);
-      if (!workspace) throw new OpError('NOT_FOUND', 'Conversation not found.');
+      const conversationWorkspace = await workspaceOf(sessionId);
+      if (!conversationWorkspace) throw new OpError('NOT_FOUND', 'Conversation not found.');
+      if (conversationWorkspace !== 'personal' && selectedWorkspace && selectedWorkspace !== conversationWorkspace) {
+        throw new OpError('WORKSPACE_FORBIDDEN', 'This conversation is restricted to its organization.');
+      }
+      const workspace = selectedWorkspace ?? conversationWorkspace;
       const sessionRef = createHash('sha256').update(sessionId).digest('hex');
       const digest = createHash('sha256').update(stableStringify(JSON.parse(JSON.stringify(input)))).digest('hex');
       const grant = await request('/v1/workspace-agent/grant', {

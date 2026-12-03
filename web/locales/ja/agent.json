@@ -883,7 +883,7 @@
       }
     },
     "workspace": {
-      "fields": {"sessionId":"会話の ID。エージェントは現在の会話を使います。","query":"タイトルに含まれる文字。","limit":"返す件数の上限。","pageId":"workspace.search が返すページの ID。","databaseId":"workspace.search が返すデータベースの ID。","baseVersion":"workspace.readPage が返した版。","blockId":"workspace.readPage が返したブロックの ID。文章を置き換えるときに必須。段落の追加では省きます。","change":"段落の追加または文章の置き換えと、変更後の文字列。","requestId":"呼び出し側で生成した UUID。同じ変更の再試行に限って再利用できます。","viewId":"保存済みビューの ID。省略できます。","filters":"すべての条件を満たす行を返します。項目の ID と型は workspace.queryDatabase で確認できます。","sorts":"優先順に並べた整列条件。","offset":"前回の検索が返した開始位置。","title":"タスクのタイトル。","values":"項目 ID と値の組。workspace.queryDatabase が示す型を使います。"},
+      "fields": {"workspaceId":"組織の ID または personal。省略すると会話のワークスペースを使います。","sessionId":"会話の ID。エージェントは現在の会話を使います。","query":"タイトルに含まれる文字。","limit":"返す件数の上限。","pageId":"workspace.search が返すページの ID。","databaseId":"workspace.search が返すデータベースの ID。","baseVersion":"workspace.readPage が返した版。","blockId":"workspace.readPage が返したブロックの ID。文章を置き換えるときに必須。段落の追加では省きます。","change":"段落の追加または文章の置き換えと、変更後の文字列。","requestId":"呼び出し側で生成した UUID。同じ変更の再試行に限って再利用できます。","viewId":"保存済みビューの ID。省略できます。","filters":"すべての条件を満たす行を返します。項目の ID と型は workspace.queryDatabase で確認できます。","sorts":"優先順に並べた整列条件。","offset":"前回の検索が返した開始位置。","title":"タスクのタイトル。","values":"項目 ID と値の組。workspace.queryDatabase が示す型を使います。"},
       "search": { "summary": "この会話のワークスペースでタイトルからページを探します。" },
       "readPage": { "summary": "ページを Markdown、ブロック ID、基準の版とともに読みます。" },
       "writePage": { "summary": "基準の版と要求 ID を指定し、段落の追加やブロックの文章の置き換えを行います。" },
