@@ -137,7 +137,7 @@ export default async function (t) {
       && (await op('sessions.schedules', {})).some((r) => r.kind === 'post' && r.threadId === root.id && r.args.prompt === 'あとで送る返信'));
     t.ok('時刻の前は投稿しない', (await replies()).length === 1);
     t.ok('時刻が来ると人の投稿として 1 回だけ投稿される', await until(async () => (await replies()).some((p) => p.text === 'あとで送る返信' && p.author.kind === 'human' && p.clientId === 'client-0000002')));
-    t.ok('投稿したら予定の一覧から消える', !(await op('sessions.schedules', {})).some((r) => r.id === 'post:client-0000002'));
+    t.ok('投稿したら予定の一覧から消える', await until(async () => !(await op('sessions.schedules', {})).some((r) => r.id === placedPost.id)));
     await op('channels.schedulePost', { channelId: ch.id, threadId: root.id, text: '取り消す返信', at: Date.now() + 5 * HOUR, clientId: 'client-0000003' });
     const takenPost = await op('sessions.cancelSchedule', { id: 'post:client-0000003' });
     t.ok('返信の予定も取り消すと取り出して返す（入力欄へ戻せる）', takenPost.cancelled && takenPost.entry?.args.prompt === '取り消す返信');
