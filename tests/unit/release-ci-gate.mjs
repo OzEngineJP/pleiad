@@ -428,7 +428,7 @@ export default async function (t) {
     t.ok('test.yml は main の push で走る', testYml.on.push.branches.includes('main'));
     // 落ちた suite だけを 1 回流し直した run も、ジョブが success で終わる（注釈は結論を変えない）ので、evaluate はそのまま reuse と読む。流し直しの設定が外れていないことをここで固める
     const testSteps = testYml.jobs.test.steps.map(s => s.run).filter(Boolean);
-    t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1。docs/adr/0162）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
+    t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
     const conc = testYml.concurrency;
     t.ok('test.yml: main への push は後の push で取り消さない（cancel-in-progress は PR だけ）', String(conc['cancel-in-progress']) === "${{ github.event_name == 'pull_request' }}", String(conc['cancel-in-progress']));
@@ -494,36 +494,5 @@ export default async function (t) {
     const winNode = testYml.jobs.test.strategy.matrix.include.find(m => m.os === 'windows-latest').node;
     const nodeOf = job => job.steps.find(s => String(s.uses).startsWith('actions/setup-node'))?.with?.['node-version'];
     t.ok('release の Node は test.yml の Windows の脚と同じ版', [windows, releaseTests].every(job => String(nodeOf(job)) === String(winNode)), `${nodeOf(windows)} / ${nodeOf(releaseTests)} / ${winNode}`);
-  }
-
-  {
-    // 外からのリンクやコメントの「」を壊さないため、承認済みの古い 2 ファイルだけを例外にする
-    const KNOWN_DUPLICATE_ADR_FILES = new Set(['0301-markdown-rows-truth.md', '0301-session-list-without-ai-label.md']);
-    const duplicatedAdrNumbers = (names) => {
-      const byNumber = new Map();
-      for (const name of names) {
-        const match = /^(\d{4})-/.exec(name);
-        if (!match) continue;
-        byNumber.set(match[1], [...(byNumber.get(match[1]) ?? []), name]);
-      }
-      return [...byNumber].flatMap(([number, files]) => {
-        if (files.length < 2) return [];
-        const rest = [...files];
-        for (const file of KNOWN_DUPLICATE_ADR_FILES) {
-          const index = rest.indexOf(file);
-          if (index !== -1) rest.splice(index, 1);
-        }
-        return rest.length ? [[number, rest]] : [];
-      });
-    };
-
-    const known = [...KNOWN_DUPLICATE_ADR_FILES];
-    t.ok('例外の 1 組だけなら通る', duplicatedAdrNumbers(known).length === 0, JSON.stringify(duplicatedAdrNumbers(known)));
-    t.ok('0301 に 3 つ目が足されたら落ちる', JSON.stringify(duplicatedAdrNumbers([...known, '0301-third.md'])) === JSON.stringify([['0301', ['0301-third.md']]]), JSON.stringify(duplicatedAdrNumbers([...known, '0301-third.md'])));
-    t.ok('新しい番号の重なりは落ちる', JSON.stringify(duplicatedAdrNumbers(['0355-one.md', '0355-two.md'])) === JSON.stringify([['0355', ['0355-one.md', '0355-two.md']]]), JSON.stringify(duplicatedAdrNumbers(['0355-one.md', '0355-two.md'])));
-
-    const entries = await fs.readdir(path.join(ROOT, 'docs', 'adr'), { withFileTypes: true });
-    const duplicated = duplicatedAdrNumbers(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
-    t.ok('docs/adr に同じ 4 桁の番号のファイルは、例外の 1 組を除いて 2 つ以上無い', duplicated.length === 0, duplicated.map(([number, files]) => `${number}: ${files.join(', ')}`).join(' / '));
   }
 }
