@@ -1,10 +1,8 @@
-// npm install / npm ci の後の初期化。どちらの失敗でもインストール自体を止めない。
+// npm install / npm ci の後（package.json の prepare）に、git の作業場所なら commit のフックを有効にする。
+// git でない場所・.githooks が無い場所・git が無い環境・CI では何もせず、インストールを失敗させない。
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { fixSpawnHelperMode } = require('./node-pty-mode.cjs');
-
-fixSpawnHelperMode(path.join(__dirname, '..', 'node_modules'));
 
 try {
   const root = path.resolve(__dirname, '..');
@@ -17,5 +15,5 @@ try {
     });
   }
 } catch {
-  // Git 管理外の展開・読み取り専用の環境・CI では、フックの設定だけでインストールを失敗させない。
+  // Git 管理外の展開・読み取り専用の環境では、フックの設定だけでインストールを失敗させない。
 }

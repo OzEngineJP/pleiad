@@ -38,6 +38,7 @@ export default async function (t) {
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   t.ok('package.json: postinstall で実行権限を付ける', pkg.scripts.postinstall === 'node scripts/node-pty-mode.cjs');
+  t.ok('package.json: prepare で commit のフックを有効にする（postinstall の実行権限の処理とは別）', pkg.scripts.prepare === 'node scripts/enable-git-hooks.cjs' && fs.existsSync(path.join(ROOT, 'scripts', 'enable-git-hooks.cjs')));
   const after = fs.readFileSync(path.join(ROOT, 'scripts', 'after-pack.cjs'), 'utf8');
   t.ok('after-pack.cjs: macOS のパッケージでも実行権限を付ける', /electronPlatformName === 'darwin'[\s\S]*fixSpawnHelperMode\(/.test(after));
 }
