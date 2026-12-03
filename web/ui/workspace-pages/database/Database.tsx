@@ -255,8 +255,11 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       return <CellEditor client={client} pageId={target.id} database={database} property={property} cell={target.values[property.id]}
         titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} people={peopleSuggestions(database, data ?? undefined)}
         onSave={async value => {
-          await updateRow(target, { cells: { [property.id]: value } });
-          if (property.kind === 'person') rememberPerson(database.id, value);
+          const plusPerson = property.kind === 'person' && capabilities.propertyKinds !== undefined;
+          if (!plusPerson || value !== (target.values[property.id]?.value ?? null)) {
+            await updateRow(target, { cells: { [property.id]: value } });
+          }
+          if (property.kind === 'person' && !plusPerson) rememberPerson(database.id, value);
           closeEditor();
         }} onOptions={choices && optionsAllowed(capabilities) ? options => saveDefinition(
           database.properties.map(item => item.id === property.id ? { ...property, options } as Property : item), database.views) : undefined} />;

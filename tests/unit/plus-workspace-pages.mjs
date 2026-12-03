@@ -451,7 +451,7 @@ export default async function (t) {
       : { ...view, settings: { ...view.settings, groupBy: now.properties[0].id } }) });
     await refusal('先頭列の名前', { properties: now.properties, views: now.views.map((view, index) => index ? view
       : { ...view, settings: { ...view.settings, titleName: '題' } }) });
-    await refusal('Plus が足せない種類の列（person）', { views: now.views, properties: [...now.properties, { id: randomUUID(), name: '人', kind: 'person' }] });
+    await refusal('Plus が足せない種類の列', { views: now.views, properties: [...now.properties, { id: randomUUID(), name: '未対応', kind: 'unknown' }] });
     const bad = async (label, patch) => {
       const start = marker();
       const result = await call('saveDatabase', { id: databaseId, ifRevision: now.revision, ...patch });
@@ -571,12 +571,16 @@ export default async function (t) {
         'image', 'file', 'mermaid', 'markdownTable', 'linked'].every(type => capabilities.blocks.includes(type)));
 
     // 数式の列: Plus が作れると答えたときだけ入口を出す。式の確認・保存・計算は Plus がする（手元のストアと同じ計算の部品）
-    t.ok('ローカルのストアの種類をみな作れる Plus なら、capabilities の propertyKinds に数式・URL・メール・電話・ファイル・関係・集計・作成と最終更新が加わる（人は出さない）',
-      (await ok('capabilities', {})).propertyKinds.join() === 'text,number,boolean,select,multi_select,date,formula,url,email,phone,file,relation,rollup,'
+    t.ok('ローカルのストアの種類をみな作れる Plus なら、capabilities の propertyKinds にユーザー・数式・URL・メール・電話・ファイル・関係・集計・作成と最終更新が加わる',
+      (await ok('capabilities', {})).propertyKinds.join() === 'text,number,boolean,select,multi_select,date,person,formula,url,email,phone,file,relation,rollup,'
         + 'created_time,updated_time,created_by,updated_by'
       && sent('capabilities').at(-1)?.body.propertyKinds === 3);
     t.ok('作れる種類を答える Plus なら propertyChange: true（列の種類・関係先・数式・集計を変える入口を出す。名前の変更は出さない）',
       (await ok('capabilities', {})).propertyChange === true);
+    const people = await ok('listPeople', { databaseId });
+    t.ok('ホストの中継は個人のワークスペースで本人の識別子と表示名を返す',
+      people.people.length === 1 && people.people[0].id === 'user-1'
+      && people.people[0].displayName === 'Hanako Yamada');
     fake.state.allKinds = false;
     const formulaPlus = await ok('capabilities', {});
     fake.state.allKinds = true;

@@ -7,7 +7,7 @@ export const WORKSPACE_DATA_PATH = '/workspace-data';
 const operations = new Set([
   'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'restorePage', 'editBlocks', 'exchange',
   'addComment', 'listComments', 'resolveComment', 'search',
-  'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView',
+  'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView', 'listPeople',
   'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown',
   'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace', 'pageSharing',
@@ -119,7 +119,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       if (operation === 'workspaces') return send(res, 200, { key: 'local', current: '', items: [] });
       // 使用量と容量・添付のごみ箱は Plus のもの。ローカルのストアには無い（画面は、バナーを出さない）
       if (operation === 'pageSharing' || operation === 'selectWorkspace' || operation === 'storageUsage'
-        || operation === 'deleteAttachment' || operation === 'restoreAttachment') {
+        || operation === 'deleteAttachment' || operation === 'restoreAttachment' || operation === 'listPeople') {
         return send(res, 404, { code: 'NOT_FOUND' });
       }
       // actor は作成者・更新者の列に入る名前（無ければその列は空のまま）

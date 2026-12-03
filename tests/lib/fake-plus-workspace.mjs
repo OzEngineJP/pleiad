@@ -432,7 +432,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     // 数式の列を持つ Plus（state.formulas）は、作れる種類を答える（allKinds ならストアの種類をみな）。古い Plus はこの操作を持たない
     capabilities: () => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
-      return { propertyKinds: kinds(), ...(state.rename && { propertyRename: true }), ...(state.optionEdits && { propertyOptions: true }),
+      return { propertyKinds: kinds(), ...(state.allKinds && { personCandidates: true }), ...(state.rename && { propertyRename: true }), ...(state.optionEdits && { propertyOptions: true }),
         ...(state.optionIcons && { propertyOptionIcons: true }) };
     },
     parseFormula: (store, body) => {
@@ -440,7 +440,12 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       return store.parseFormula({ databaseId: body.databaseId, source: body.source });
     },
     getDatabase: (store, body) => store.getDatabase({ id: body.id }),
-    listPeople: () => ({ people: state.people }),
+    listPeople: (store, body, workspace) => {
+      store.getDatabase({ id: body.databaseId });
+      if (workspace.role === 'guest') throw new WorkspaceError('FORBIDDEN', 'guest');
+      return { people: workspace.kind === 'personal'
+        ? state.people.filter(({ id }) => id === state.session.uid) : state.people };
+    },
     getView: (store, body) => rawView(store.getView({ databaseId: body.databaseId, viewId: body.viewId, offset: body.offset ?? 0,
       limit: body.limit }), body.offset ?? 0),
     resolveView: (store, body) => {

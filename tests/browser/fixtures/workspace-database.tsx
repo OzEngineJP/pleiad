@@ -13,7 +13,8 @@ const client: DatabaseClient = {
   scope: { subscribe: store.subscribe, getSnapshot: () => store.getState().current ?? 0 },
   async request(operation, input, options) {
     if (operation === 'capabilities' && capabilities) return JSON.parse(capabilities);
-    const response = await fetch('/workspace-data/' + operation, {
+    const prefix = params.get('plus') === 'true' ? '/fixture-plus/' : '/workspace-data/';
+    const response = await fetch(prefix + operation, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),

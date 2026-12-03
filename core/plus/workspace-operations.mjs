@@ -165,7 +165,8 @@ export async function capabilitiesWithPlus(tenant, ask) {
   // 種類を答える Plus は、列の種類の変更・数式や関係や集計の編集（changeProperty）も持つ。答えない Plus では出さない。
   // 列の名前の変更（renameProperty）は propertyRename: true、選択肢の編集（changeOptions）は propertyOptions: true、
   // 選択肢のアイコンは propertyOptionIcons: true と答える Plus だけ
-  return { ...base, propertyKinds: [...base.propertyKinds, ...offeredKinds.filter(kind => offered.includes(kind))], propertyChange: true,
+  const kinds = offeredKinds.filter(kind => offered.includes(kind) && (kind !== 'person' || answer.personCandidates === true));
+  return { ...base, propertyKinds: [...base.propertyKinds, ...kinds], propertyChange: true,
     ...(answer.propertyRename === true && { propertyRename: true }), ...(answer.propertyOptions === true && { propertyOptions: true }),
     ...(answer.propertyOptionIcons === true && { propertyOptionIcons: true }) };
 }

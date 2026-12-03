@@ -223,13 +223,12 @@ function PlusPersonInput({ value, onChange, autoFocus, candidates }: {
     {unknown && <p className="workspace-db-muted">{t('workspacePages.properties.userNotCandidate')}</p>}
     <DatabaseInput type="search" autoFocus={autoFocus} value={query} aria-label={t('workspacePages.properties.userCandidates')}
       placeholder={t('workspacePages.properties.userNamePlaceholder')} onChange={event => setQuery(event.currentTarget.value)} />
-    <div className="workspace-db-person-options" role="listbox" aria-label={t('workspacePages.properties.userCandidates')}>
+    {visible.length > 0 ? <div className="workspace-db-person-options" role="listbox" aria-label={t('workspacePages.properties.userCandidates')}>
       {visible.map(person => <DatabaseButton key={person.id} type="button" role="option" aria-selected={value === person.id}
         className="workspace-db-person-option" onClick={() => onChange(person.id)}>
         <span className="workspace-db-person"><span className="workspace-db-avatar" aria-hidden="true">{Array.from(person.displayName)[0]}</span><span>{person.displayName}</span></span>
       </DatabaseButton>)}
-      {!visible.length && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
-    </div>
+    </div> : <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
   </div>;
 }
 
@@ -240,8 +239,7 @@ export function ValueInput({ client, property, value, onChange, contains = false
 }) {
   const type = valueType(property);
   const capabilities = useCapabilities();
-  // Plus does not yet expose workspace members or validate a stable user identifier, so its existing plain text input stays unchanged.
-  const localPeople = !capabilities.propertyKinds || capabilities.propertyKinds.includes('person');
+  const localPeople = capabilities.propertyKinds === undefined;
   if (property.kind === 'relation') return <RelationInput client={client} property={property} value={value}
     onChange={onChange} single={contains} />;
   if (property.kind === 'person' && cell && !contains && plusPeople) return <PlusPersonInput value={value} onChange={onChange}
@@ -561,7 +559,7 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
   const capabilities = useCapabilities();
   const plusPerson = property.kind === 'person' && capabilities.propertyKinds !== undefined && database;
   const memberQuery = useDatabaseQuery<{ people: PersonCandidate[] }>(client, 'listPeople',
-    plusPerson ? { databaseId: database.id, rowId: pageId ?? null } : null);
+    plusPerson && capabilities.propertyKinds?.includes('person') ? { databaseId: database.id, rowId: pageId ?? null } : null);
   const [removing, setRemoving] = useState<Option | null>(null);
   const clearing = useRef(false);
   const choices = property.kind === 'select' || property.kind === 'multi_select';
@@ -593,7 +591,7 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
       {property.kind === 'file' && pageId
         ? <FileInput client={client} pageId={pageId} property={property} value={value} titles={titles} onChange={setValue} />
         : <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus cell edit={edit} people={people}
-          plusPeople={memberQuery.data?.people} />}
+          plusPeople={plusPerson ? memberQuery.data?.people ?? [] : undefined} />}
       {property.kind === 'url' && typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value) &&
         <a href={value} target="_blank" rel="noreferrer">{t('workspacePages.actions.openUrl')}</a>}
       {property.kind !== 'boolean' && filled(cell?.value ?? null) && <DatabaseButton type="submit" formNoValidate className="workspace-db-clear"

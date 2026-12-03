@@ -7,14 +7,13 @@
 // 1 つも書く前に UNSUPPORTED で断る（書き始めてから断ると、半分だけ保存された状態が残る）。
 
 /** Plus で新しく足せる列の種類（画面の選べる種類 = 中継の capabilities.propertyKinds と同じ） */
-export const creatableKinds = Object.freeze(['text', 'number', 'boolean', 'select', 'multi_select', 'date', 'person']);
+export const creatableKinds = Object.freeze(['text', 'number', 'boolean', 'select', 'multi_select', 'date']);
 /**
  * Plus の capabilities（workspace-data/capabilities）が作れると答えたときだけ画面に出す種類。それより古い Plus は capabilities を
  * 持たない（どれも作れない）か、formula だけを答える。計算の列（数式・集計・作成と最終更新）の値は Plus がサーバーで計算する
  * （手元のストアと同じ計算の部品）。関係は、書き手が読めるデータベースならどこへでも（片方向・双方向）。ファイルは行のページの添付。
- * 人（person）は、Plus に人を選ぶ口がまだ無いので出さない
  */
-export const offeredKinds = Object.freeze(['formula', 'url', 'email', 'phone', 'file', 'relation', 'rollup',
+export const offeredKinds = Object.freeze(['person', 'formula', 'url', 'email', 'phone', 'file', 'relation', 'rollup',
   'created_time', 'updated_time', 'created_by', 'updated_by']);
 const addableKinds = new Set([...creatableKinds, ...offeredKinds]);
 const choiceKinds = new Set(['select', 'multi_select']);

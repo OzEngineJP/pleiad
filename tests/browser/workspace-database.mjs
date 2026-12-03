@@ -8,6 +8,10 @@ import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
+import { createPlusClient } from '../../core/plus/client.mjs';
+import { createPlusWorkspacePages } from '../../core/plus/workspace-pages.mjs';
+import { startFakePlus } from '../lib/fake-plus.mjs';
+import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
@@ -71,6 +75,19 @@ function seed(dir) {
   } finally { store.close(); }
 }
 
+function seedPlus(store) {
+  const page = store.createPage({ title: '案件管理' });
+  const person = id();
+  const { database, blockId } = store.createDatabase({
+    title: '案件', parentId: page.id, inline: true,
+    properties: [{ id: person, name: '担当', kind: 'person' }],
+    views: [{ id: id(), kind: 'table', name: '表' }],
+  });
+  store.createRow({ databaseId: database.id, title: first, cells: { [person]: '佐藤 美咲' } });
+  store.createRow({ databaseId: database.id, title: second });
+  return { page: page.id, block: blockId, database: database.id };
+}
+
 const button = (container, name) => container.getByRole('button', { name, exact: true });
 const tab = (page, name) => page.getByRole('tab', { name, exact: true });
 const dialog = (page, name) => page.getByRole('dialog', { name, exact: true });
@@ -102,10 +119,20 @@ async function compare(browser, name) {
 const worktreeTemporary = fileURLToPath(new URL('../../temporary/', import.meta.url));
 await fs.mkdir(worktreeTemporary, { recursive: true });
 const dir = await fs.mkdtemp(path.join(worktreeTemporary, 'workspace-database-browser-'));
-let server, browser;
+let server, browser, plus, fake;
 try {
   const fixture = seed(dir);
-  const handle = makeWorkspaceDataHttp(dir, { authorize: req => req.socket.remoteAddress === '127.0.0.1', log: console.error });
+  plus = await startFakePlus();
+  fake = installFakePlusWorkspace(plus, { dir: path.join(dir, 'plus') });
+  const organization = fake.addWorkspace({ name: '制作チーム', dir: path.join(dir, 'organization') });
+  const plusFixture = fake.withStore(seedPlus, organization);
+  const client = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
+  const relay = createPlusWorkspacePages({ session: { client,
+    status: async () => ({ signedIn: true, uid: 'user-1', email: 'user@example.com' }) } });
+  await relay.run('selectWorkspace', { id: organization.tenantId });
+  const authorize = req => req.socket.remoteAddress === '127.0.0.1';
+  const handle = makeWorkspaceDataHttp(dir, { authorize, log: console.error });
+  const handlePlus = makeWorkspaceDataHttp(dir, { authorize, log: console.error, backend: relay });
   server = await createServer({
     configFile: false,
     clearScreen: false,
@@ -114,6 +141,7 @@ try {
     plugins: [react(), {
       name: 'workspace-database-browser-api',
       configureServer(vite) {
+        vite.middlewares.use('/fixture-plus', (req, res) => void handlePlus(req, res, '/workspace-data' + req.url));
         vite.middlewares.use((req, res, next) => req.url?.startsWith('/workspace-data/')
           ? void handle(req, res, req.url) : next());
       },
@@ -552,6 +580,57 @@ try {
       }
     } finally { await plusPage.close(); }
   }
+  // 偽の Plus とデスクトップの中継を通し、表示名と保存する識別子を別々に確かめる。
+  for (const viewport of sizes) for (const theme of ['light', 'dark']) {
+    const personPage = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+    personPage.on('pageerror', error => plusErrors.push(error.message));
+    try {
+      await personPage.goto(base + new URLSearchParams({ ids: JSON.stringify(plusFixture), theme, plus: 'true' }));
+      const legacy = button(personPage, first + '、担当、佐藤 美咲').first();
+      await legacy.click();
+      const panel = dialog(personPage, 'セルの内容');
+      await panel.getByText(/候補にない今の値/).waitFor();
+      await panel.getByRole('option', { name: 'Hanako Yamada' }).waitFor();
+      const calls = fake.state.operations.length;
+      await button(panel, '適用').click();
+      await panel.waitFor({ state: 'hidden' });
+      assert.ok(!fake.state.operations.slice(calls).some(({ operation }) => operation === 'updateRow'));
+      const name = '確認者';
+      if (viewport === sizes[0] && theme === 'light') {
+        await button(personPage, 'プロパティを追加').click();
+        const editor = dialog(personPage, 'プロパティの設定');
+        await editor.getByLabel('プロパティ名').fill(name);
+        await editor.getByLabel('種類').selectOption('person');
+        await button(editor, '追加').click();
+        await editor.waitFor({ state: 'hidden', timeout: 5000 }).catch(async error => {
+          throw new Error(await editor.innerText(), { cause: error });
+        });
+      }
+      const empty = button(personPage, first + '、' + name + '、空欄').first();
+      await empty.click();
+      await panel.getByRole('option', { name: 'Hanako Yamada' }).waitFor();
+      if (process.env.PLUS_PERSON_PICKER_SHOTS) {
+        await personPage.screenshot({ path: path.join(process.env.PLUS_PERSON_PICKER_SHOTS,
+          `plus-person-picker-${viewport.width}-${theme}.png`), animations: 'disabled' });
+      }
+      await panel.getByRole('searchbox', { name: 'ユーザーの候補' }).fill('Hanako');
+      assert.equal(await panel.getByRole('option').count(), 1);
+      await panel.getByRole('option', { name: 'Hanako Yamada' }).click();
+      await button(panel, '適用').click();
+      const selected = button(personPage, first + '、' + name + '、Hanako Yamada').first();
+      await selected.waitFor();
+      const saved = fake.state.operations.findLast(({ operation }) => operation === 'updateRow');
+      assert.deepEqual(Object.values(saved.body.cells), ['user-1']);
+      assert.ok(fake.state.operations.some(({ operation, body }) => operation === 'listPeople'
+        && body.databaseId === plusFixture.database && body.rowId === saved.body.id));
+      await selected.click();
+      await button(panel, '空にする').click();
+      await empty.waitFor();
+      assert.deepEqual(Object.values(fake.state.operations.findLast(({ operation }) => operation === 'updateRow').body.cells), [null]);
+    } finally { await personPage.close(); }
+  }
+  console.log('Plus person columns preserve legacy text and save or clear candidate identifiers');
+
   // ホストが capabilities を持たない（古いホスト: NOT_FOUND）なら、入口は全部出る。読み取り専用の版は印を問い合わせない
   const unknownHost = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
   unknownHost.on('pageerror', error => plusErrors.push(error.message));
@@ -815,5 +894,7 @@ try {
 } finally {
   await browser?.close();
   await server?.close();
+  fake?.close();
+  await plus?.close();
   await fs.rm(dir, { recursive: true, force: true });
 }
