@@ -1,6 +1,9 @@
 // 設定 › Pleiad Plus（web/plus-settings.mjs）: 状態ごとの行とボタン、送るコマンド、届かないときの一行、メニューの出し入れ（DOM の代役）
 import assert from 'node:assert/strict';
+import { createRoot } from 'react-dom/client';
 import { N } from '../lib/dom-stub.mjs';
+import { makeEnv } from '../lib/window-env.mjs';
+import { loadReactView } from '../lib/load-react-view.mjs';
 import { renderPlus, setupPlusSettings } from '../../web/plus-settings.mjs';
 import { plusKeyRow, plusRowVisible } from '../../web/plus-key-row.mjs';
 
@@ -316,21 +319,16 @@ export default async function (t) {
 
   // ---- 同期の鍵を渡す承認の窓（status.approvals。端末の承認の窓と同じ rm-dialog）・リセットの操作 ----
   {
-    const nodes2 = { plusTab: new N('button'), plusPanel: new N('section') };
-    const savedGet = document.getElementById, savedCreate = document.createElement, savedBody = document.body;
-    document.getElementById = id => nodes2[id] ?? null;
-    // 代役の dialog: showModal・close・open だけ
-    document.createElement = tag => {
-      const n = savedCreate(tag);
-      if (tag === 'dialog') {
-        let open = false;
-        Object.defineProperty(n, 'open', { get: () => open, set: v => { open = Boolean(v); } });
-        n.showModal = () => { open = true; };
-        n.close = () => { open = false; };
-      }
-      return n;
-    };
-    document.body = new N('body');
+    const { mountPlusApproval } = await loadReactView(new URL('../../web/ui/frame/settings/PlusApproval.tsx', import.meta.url));
+    const env = makeEnv();
+    const savedElement = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement');
+    Object.defineProperty(globalThis, 'HTMLElement', { value: env.window.HTMLElement, configurable: true });
+    const nodes2 = { plusTab: document.createElement('button'), plusPanel: document.createElement('section') };
+    for (const [id, node] of Object.entries(nodes2)) { node.id = id; document.body.append(node); }
+    // jsdom does not implement the native dialog's modal methods.
+    env.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    env.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
+    let dispose;
     const invoked = [];
     const replies = {};
     try {
@@ -341,46 +339,47 @@ export default async function (t) {
           return replies[args.op] ?? {};
         },
         page: () => {}, getPrefs: () => ({}),
+        mountApproval: source => { dispose = mountPlusApproval(createRoot(document.createDocumentFragment()), source); },
       });
-      const dialog = () => document.body.children.find(n => n.id === 'plusSyncApproval') ?? null;
+      const dialog = () => document.getElementById('plusSyncApproval');
       const LAP = { hostId: 'h-lap', name: 'lap', platform: 'win32', app: '0.34.0', code: '731058', at: '2026-10-21T05:00:00Z' };
       settings.event({ type: 'plusStatus', status: { ...BASE, signedIn: true, account: ACCOUNT, host: { state: 'registered' } } });
       t.ok('承認の窓: 申し込みが無ければ窓は作らない', dialog() === null);
       settings.event({ type: 'plusSyncStatus', status: { state: 'idle', approvals: [LAP] } });
       let d = dialog();
-      t.ok('承認の窓: 申し込みが来たら、どの画面にいても rm-dialog の窓を開く', d?.open === true && d.className === 'rm-dialog' && d.getAttribute('aria-labelledby') === 'plusSyncApprovalTitle');
+      t.ok('承認の窓: 申し込みが来たら、どの画面にいても rm-dialog の窓を開く', d?.open === true && d.classList.contains('rm-dialog') && d.getAttribute('aria-labelledby') === 'plusSyncApprovalTitle');
       t.ok('承認の窓: 題・PC の種類と版・3 桁ずつの確認コード・見比べる案内',
         d.textContent.includes('「lap」の同期を許可しますか？') && d.textContent.includes('Windows · 0.34.0') && d.textContent.includes('731 058') && d.textContent.includes('同じ数字が出ている'), d.textContent);
-      let prevented = false;
-      d.dispatchEvent({ type: 'cancel', preventDefault: () => { prevented = true; } });
-      t.ok('承認の窓: Esc では黙って閉じない', prevented && d.open === true);
+      const cancel = new env.window.Event('cancel', { cancelable: true });
+      d.dispatchEvent(cancel);
+      t.ok('承認の窓: Esc では黙って閉じない', cancel.defaultPrevented && d.open === true);
       // 同じ申し込みのまま状態が届き直しても、窓を作り直さない
-      const before = d.children[1];
+      const before = d.querySelector('h2');
       settings.event({ type: 'plusSyncStatus', status: { state: 'idle', approvals: [LAP] } });
-      t.ok('承認の窓: 同じ申し込みなら描き直さない', d.children[1] === before);
+      t.ok('承認の窓: 同じ申し込みなら描き直さない', d.querySelector('h2') === before);
       // 渡さない
       replies['plus.syncDeny'] = { status: { state: 'idle', approvals: [] } };
-      byFk([d], 'syncApproveNo').onclick();
+      byFk([d], 'syncApproveNo').click();
       await new Promise(r => setImmediate(r));
       t.ok('「渡さない」は plus.syncDeny（hostId）を送り、窓を閉じる', invoked.at(-1)?.[0] === 'plus.syncDeny' && invoked.at(-1)[1].hostId === 'h-lap' && d.open === false, JSON.stringify(invoked.at(-1)));
       // 渡す: 読み直したらコードが変わっていた → 新しいコードで出し直す
       settings.event({ type: 'plusSyncStatus', status: { state: 'idle', approvals: [LAP] } });
       replies['plus.syncApprove'] = { shared: false, reason: 'changed', status: { state: 'idle', approvals: [{ ...LAP, code: '222333' }] } };
-      byFk([dialog()], 'syncApproveYes').onclick();
+      byFk([dialog()], 'syncApproveYes').click();
       await new Promise(r => setImmediate(r));
       d = dialog();
       t.ok('「渡す」は見せたコードを付けて plus.syncApprove を送る', invoked.at(-1)?.[0] === 'plus.syncApprove' && invoked.at(-1)[1].hostId === 'h-lap' && invoked.at(-1)[1].code === '731058', JSON.stringify(invoked.at(-1)));
       t.ok('コードが変わっていたら、新しいコードと「変わりました」で窓を出し直す', d.open === true && d.textContent.includes('222 333') && d.textContent.includes('確認コードが変わりました'), d.textContent);
       replies['plus.syncApprove'] = { shared: true, status: { state: 'idle', approvals: [] } };
-      byFk([d], 'syncApproveYes').onclick();
+      byFk([d], 'syncApproveYes').click();
       await new Promise(r => setImmediate(r));
       t.ok('渡せたら窓を閉じる（2 回目は新しいコードで送る）', d.open === false && invoked.at(-1)[1].code === '222333');
       // 申し込みが取り下げられた（gone）: 窓を閉じ、同期の行に一言
       settings.event({ type: 'plusSyncStatus', status: { state: 'idle', approvals: [LAP] } });
       replies['plus.syncApprove'] = { shared: false, reason: 'gone', status: { state: 'idle', approvals: [] } };
-      byFk([dialog()], 'syncApproveYes').onclick();
+      byFk([dialog()], 'syncApproveYes').click();
       await new Promise(r => setImmediate(r));
-      t.ok('取り下げられていたら窓を閉じ、同期の行に「取り下げられました」', dialog().open === false && nodes2.plusPanel.textContent.includes('申し込みが取り下げられました'), nodes2.plusPanel.textContent);
+      t.ok('取り下げられていたら窓を閉じ、同期の行に「取り下げられました」', !dialog()?.open && nodes2.plusPanel.textContent.includes('申し込みが取り下げられました'), nodes2.plusPanel.textContent);
       settings.event({ type: 'plusSyncStatus', status: { state: 'waiting_key', wait: { kind: 'preparing', relogin: true } } });
       t.ok('自動で始め直すために再ログインが必要なら案内を出す', nodes2.plusPanel.textContent.includes('ログインし直してください')
         && byFk([nodes2.plusPanel], 'syncRelogin') !== null && !byFk([nodes2.plusPanel], 'syncReset'));
@@ -390,7 +389,13 @@ export default async function (t) {
       await new Promise(r => setImmediate(r));
       t.ok('始め直された同期に加わる操作は、表示した鍵の ID を送る',
         invoked.at(-1)?.[0] === 'plus.syncAcceptRestart' && invoked.at(-1)[1].keyId === 'key-new');
-    } finally { document.getElementById = savedGet; document.createElement = savedCreate; document.body = savedBody; }
+    } finally {
+      dispose?.();
+      await new Promise(resolve => setImmediate(resolve));
+      if (savedElement) Object.defineProperty(globalThis, 'HTMLElement', savedElement);
+      else delete globalThis.HTMLElement;
+      env.restore();
+    }
   }
 
   // ---- ログインで委譲と通話に plus が自動で選ばれた案内（apiKeysChanged の autoPlus。1 度きり） ----

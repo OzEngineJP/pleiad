@@ -9,7 +9,8 @@ import './overlays.css';
 type Props = {
   id?: string;
   label: string;
-  onClose: () => void;
+  labelledBy?: string;
+  onClose?: () => void;
   opener?: OverlayOpener;
   initialFocus?: RefObject<HTMLElement | null>;
   dismissOutside?: boolean;
@@ -17,7 +18,7 @@ type Props = {
   children: ReactNode;
 };
 
-export function Dialog({ id, label, onClose, opener, initialFocus, dismissOutside = true, className = '', children }: Props) {
+export function Dialog({ id, label, labelledBy, onClose, opener, initialFocus, dismissOutside = true, className = '', children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
@@ -30,9 +31,14 @@ export function Dialog({ id, label, onClose, opener, initialFocus, dismissOutsid
     setContainer(node);
     return () => node.close();
   }, []);
-  useOverlay(surface, onClose, opener ?? (() => previous.current), initialFocus, dismissOutside);
-  return createPortal(<dialog ref={dialog} id={id} aria-label={label} className={`shared-dialog ${className}`}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    if (!onClose && !node.open) { node.showModal(); initialFocus?.current?.focus(); }
+  });
+  const dismiss = () => onClose?.();
+  useOverlay(surface, dismiss, opener ?? (() => previous.current), initialFocus, dismissOutside && Boolean(onClose));
+  return createPortal(<dialog ref={dialog} id={id} aria-label={label} aria-labelledby={labelledBy} className={`shared-dialog ${className}`}
+    onCancel={event => { event.preventDefault(); dismiss(); }}>
     <div ref={surface} className="shared-dialog-content" tabIndex={-1}>
       <OverlayContainer.Provider value={container}>{children}</OverlayContainer.Provider>
     </div>

@@ -43,6 +43,7 @@ import { mountTodoChooser } from './conversation-support/TodoChooser';
 import { mountMarkdownToolbar } from './conversation-support/MarkdownToolbar';
 import { mountWindowNotice } from './frame/WindowNotice';
 import { PlusInbox, type PlusInboxProps } from './frame/settings/PlusInbox';
+import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusApproval';
 import { mountWindowLayer } from './frame/WindowLayer';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
@@ -367,6 +368,7 @@ function mountDetached<Args extends unknown[], Result>(present: (root: ReturnTyp
 }
 
 export const mountTodoCanvas = mountAt(todoPresentation.mountTodoCanvas);
+export const mountPlusApproval = mountDetached(presentPlusApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
 export const createWindowNotice = mountAt(mountWindowNotice);
 export const presentWindowLayer = mountAt(mountWindowLayer);

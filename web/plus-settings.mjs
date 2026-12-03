@@ -15,7 +15,6 @@ import { openExternalLink } from './link-open.mjs';
 import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from './plus-billing.mjs';
 import { inMobileShell } from './remote-badge.mjs';
 import { renderSync } from './plus-sync.mjs';
-import { mountPlusApproval } from './plus-approval.mjs';
 import { loadingMark } from './plus-key-row.mjs';
 
 /** ボタン。外のブラウザーで開くものは外へのリンクの印を付ける */
@@ -221,11 +220,11 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
   return out;
 }
 
-export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => ({}), refreshBilling }) {
+export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => ({}), refreshBilling, mountApproval }) {
   const root = document.getElementById('plusPanel');
   const tab = document.getElementById('plusTab');
   const source = createPlusSettings({ request, getPrefs, refreshBilling });
-  mountPlusApproval(source);
+  mountApproval?.(source);
   let lastFocus;
   let inboxSurface;
   function paint() {
