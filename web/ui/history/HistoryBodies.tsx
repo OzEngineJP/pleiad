@@ -21,6 +21,7 @@ import { DelegateDetails, DelegateOpen, DelegateRouting, DelegateRouteLine, type
 import { OlderHistory } from './HistoryWait';
 import { MessageHeader } from './MessageHeader';
 import { DeliveryFailure } from './DeliveryFailure';
+import { UnsentMessage, type UnsentMessageProps } from './UnsentMessage';
 import { RunningToolControls } from './RunningToolControls';
 import { Tabs } from '../components/Tabs';
 import { t } from './history-text';
@@ -43,7 +44,8 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   const batches = new Map<HistoryRoot, Placement[]>();
   const attached = new WeakMap<Element, HistoryRoot>();
   const interruptions = new WeakMap<HTMLElement, (content: ReactNode) => void>();
-  const deliveryFailures = new WeakMap<HTMLElement, (content: ReactNode) => void>();
+  const deliveryStatuses = new WeakMap<HTMLElement, (content: ReactNode) => void>();
+  const activeDeliveryStatuses = new WeakSet<HTMLElement>();
   const activeDeliveryFailures = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
   let liveTool: Placement[] | undefined;
@@ -74,6 +76,15 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       attached.set(target, mounted);
       flushSync(() => render(mounted, placements));
     };
+  }
+  function paintDeliveryStatus(target: HTMLElement, content: ReactNode) {
+    let paint = deliveryStatuses.get(target);
+    if (!paint) {
+      paint = projector(target);
+      deliveryStatuses.set(target, paint);
+    }
+    activeDeliveryStatuses.add(target);
+    paint(content);
   }
   function bind(target: HTMLElement, deferred: boolean) {
     const queue = deferred ? pending : liveTool;
@@ -125,18 +136,20 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
 
   return {
     deliveryFailure(target: HTMLElement, id: string, props: ComponentProps<typeof DeliveryFailure>) {
-      let paint = deliveryFailures.get(target);
-      if (!paint) {
-        paint = projector(target);
-        deliveryFailures.set(target, paint);
-      }
       activeDeliveryFailures.add(target);
-      paint(<DeliveryFailure key={id} {...props} />);
+      paintDeliveryStatus(target, <DeliveryFailure key={id} {...props} />);
+    },
+    unsentMessage(target: HTMLElement, props: UnsentMessageProps) {
+      activeDeliveryFailures.delete(target);
+      target.classList.remove('outbox-status-mark', 'outbox-fix', 'conn-fail');
+      target.classList.add('outbox-status-failed');
+      delete target.dataset.connectors;
+      paintDeliveryStatus(target, <UnsentMessage key={props.kind} {...props} />);
     },
     hasDeliveryFailure: (target: HTMLElement) => activeDeliveryFailures.has(target),
-    clearDeliveryFailure(target: HTMLElement) {
-      if (!activeDeliveryFailures.delete(target)) return;
-      deliveryFailures.get(target)?.(null);
+    clearDeliveryStatus(target: HTMLElement) {
+      activeDeliveryFailures.delete(target);
+      if (activeDeliveryStatuses.delete(target)) deliveryStatuses.get(target)?.(null);
     },
     runningTools(target: HTMLElement) {
       // The activity node moves between rows as streaming text arrives and can be reused after detaching.

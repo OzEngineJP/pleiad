@@ -28,7 +28,6 @@ import { toolStartedAt } from "./server-clock.mjs";
 import { isComputerTool } from "./computer-use.mjs";
 import { attachmentMessageIndex, normalizeAttachmentPath } from "./timeline.mjs";
 import { runMark, satMark } from "./arc.mjs";
-import { paintUnsent } from "./outbox.mjs";
 import { CHILD_MENU } from "./message-actions.mjs";
 import { waitsForNextTurn, injectTaskInstructions } from "./task-instructions.mjs";
 import { revealFold } from "./fold.mjs";
@@ -406,7 +405,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     if (kind === 'sending') row.dataset.deliverySending = '1';
     else delete row.dataset.deliverySending;
     const waiting = kind === 'pending' || kind === 'sending';
-    hooks.historyBodies?.clearDeliveryFailure(status);
+    hooks.historyBodies?.clearDeliveryStatus(status);
     if (voiceDelivery.isVoice(row) && voiceDelivery.mark(row, kind)) return;
     status.replaceChildren(...(kind === 'sent' ? [] : [DELIVERY[kind]]));
     // 送れなかったときの直す入口（web/send-fail.mjs・web/connectors-fail.mjs）の姿も外す。もう一度止まったら描き直す
@@ -438,7 +437,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   const clearDeliveryTimer = (row) => clearTimeout(deliveryTimers.get(row));
 
   /**
-   * 渡っていない発言の吹き出しの下を、送信待ち・保留・結果不明・送れなかったの姿にする（docs/design-system.md「送信の表示」。描きは web/outbox.mjs の paintUnsent）。
+   * 渡っていない発言の吹き出しの下を、送信待ち・保留・結果不明・送れなかったの姿にする（docs/design-system.md「送信の表示」）。
    * 送信待ちと保留は薄い面にして会話の一番下へ並べる。押したら opts.act の動きをして、取り消し・編集なら吹き出しを会話から下げる
    * @param {HTMLElement} row 発言の行（.mw）
    * @param {'queued'|'paused'|'unknown'|'failed'} kind
@@ -461,8 +460,11 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
       await run();
       if (leave.includes(name)) { pinned.delete(row); row.remove(); relayoutBranches(); }
     }]));
-    hooks.historyBodies?.clearDeliveryFailure(status);
-    paintUnsent(status, kind, { waiting: opts.waiting, error: opts.error, act });
+    const presentation = hooks.historyBodies;
+    if (!presentation) return;
+    presentation.clearDeliveryStatus(status);
+    status.replaceChildren();
+    presentation.unsentMessage(status, { kind, waiting: opts.waiting, error: opts.error, act });
   }
 
   /** 送信待ち・保留・結果不明の吹き出しを、いったん普通の行へ戻す（渡った・失敗の描きの前） */

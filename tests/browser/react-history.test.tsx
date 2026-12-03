@@ -261,10 +261,10 @@ test('a failed send releases its status container before another delivery state 
     history.deliveryFailure(status, 'first', { error: 'offline', act: vi.fn(), onError: vi.fn() });
     expect(within(status).getByText('· offline', { exact: false })).toBeTruthy();
     expect(history.hasDeliveryFailure(status)).toBe(true);
-    history.clearDeliveryFailure(status);
+    history.clearDeliveryStatus(status);
     expect(history.hasDeliveryFailure(status)).toBe(false);
     status.textContent = 'Sending';
-    history.clearDeliveryFailure(status);
+    history.clearDeliveryStatus(status);
     expect(status.textContent).toBe('Sending');
     status.textContent = '';
     history.deliveryFailure(status, 'next', { error: 'unavailable', act: vi.fn(), onError: vi.fn() });

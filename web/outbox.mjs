@@ -1,56 +1,6 @@
 import { shortPath } from './worktree-ui.mjs';
 import { t } from './i18n.mjs';
-import { el } from './dom.mjs';
 import { whenText } from './schedule-times.mjs';
-
-// 送信待ちが何を待っているか（core/message-queue.mjs の waiting）。待ちの理由が無い送信待ち（受け付けたばかり）は「送信中」
-function queuedLabel(wait) {
-  // 次のターンの設定の予約がある間は、main の返答が終わった時点（裏だけを待つ間も含む）で流れる（core/message-queue.mjs）
-  if (wait?.reason === 'turn') return wait.detail === 'reserved' ? t('outbox.waitReply') : t('outbox.waitTurn');
-  if (wait?.reason === 'order') return t('outbox.waitOrder');
-  if (wait?.reason === 'preparing') return t('outbox.preparing');
-  return t('chat.delivery.sending');
-}
-
-/**
- * 送った発言の吹き出しの下の 1 行を、渡るまでの間の姿へ描く（docs/design-system.md「送信の表示」）。
- * 送信待ち・保留・結果不明・送れなかったものは、入力欄の上のカードではなく、会話の中の吹き出しの下に出す。
- *   queued   送信待ち（待っている理由）            ［取り消す］（act.edit があれば［編集］も）
- *   paused   送信を保留中（中断のあと）             ［再送する］［取り消す］
- *   unknown  送信結果を確認できません ＋ 注意の一文  ［再送する］［取り消す］
- *   failed   ✕ 送れませんでした · 理由              ［再送する］［取り消す］
- * 「送信中」（渡る前の弧と一言）は conversation-view.mjs の markDelivery が描く。
- * @param {HTMLElement} status 吹き出しの下の .outbox-status
- * @param {'queued'|'paused'|'unknown'|'failed'} kind
- * @param {{ waiting?: object|null, error?: string, act?: Record<string, () => Promise<unknown>> }} [o]
- *   act: 押したときの動き（retry・cancel・edit のうち使うもの）。失敗したら行の中に理由を出す
- */
-export function paintUnsent(status, kind, { waiting = null, error = '', act = {} } = {}) {
-  status.classList.remove('outbox-status-mark', 'outbox-fix', 'conn-fail');
-  status.classList.add('outbox-status-failed');
-  delete status.dataset.connectors;
-  if (kind === 'failed') status.replaceChildren(el('b', null, t('chat.delivery.failed')), document.createTextNode(error ? ` · ${error}` : ''));
-  else if (kind === 'unknown') status.replaceChildren(el('b', null, t('outbox.status.unknown')), el('span', 'hint', t('outbox.unknownHint')));
-  else status.replaceChildren(document.createTextNode(kind === 'paused' ? t('outbox.status.paused') : queuedLabel(waiting)));
-  unsentActions(status, kind === 'queued' ? ['edit', 'cancel'] : ['retry', 'cancel'], act);
-}
-
-/** 吹き出しの下の行に操作のボタンを足す（act に無いものは出さない）。押して失敗したら、行の最後に理由を出す */
-export function unsentActions(status, names, act) {
-  for (const name of names) {
-    if (!act[name]) continue;
-    const button = el('button', 'btn', name === 'retry' ? t('outbox.retry') : name === 'edit' ? t('schedule.rowEdit') : t('outbox.cancel'));
-    button.type = 'button';
-    button.onclick = async () => {
-      button.disabled = true;
-      status.querySelector(':scope > .hint.err')?.remove();
-      try { await act[name](); }
-      catch (e) { status.append(el('span', 'hint err', e?.message ?? String(e))); }
-      finally { button.disabled = false; }
-    };
-    status.append(button);
-  }
-}
 
 export function createChatOutbox(ports, renderOutbox) {
   let scheduleActions, limitOp, schedules;

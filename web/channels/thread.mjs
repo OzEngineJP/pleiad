@@ -22,7 +22,6 @@ import { announce } from '../message-actions.mjs';
 import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
 import { penGlyph } from '../resend-band.mjs';
-import { paintUnsent } from '../outbox.mjs';
 import { createDeck } from './deck.mjs';
 import { createThreadHead } from './thread-head.mjs';
 import { conversationIcon } from '../conversation-usage.mjs';
@@ -651,7 +650,7 @@ export function createThread(host) {
     // bot へ届く前のあなたの投稿: 本文の下の 1 行（送信中 ＋［編集］［取り消す］。Chats の送信待ちの吹き出しと同じ。入力欄の上のカードは無い）
     if (S.pending.some((x) => x.postId === p.id)) {
       const line = el('div', 'outbox-status');
-      paintUnsent(line, 'queued', { act: { edit: () => composer.pendingAction(p.id, 'edit'), cancel: () => composer.pendingAction(p.id, 'cancel') } });
+      host.projectTool.unsentMessage(line, { kind: 'queued', act: { edit: () => composer.pendingAction(p.id, 'edit'), cancel: () => composer.pendingAction(p.id, 'cancel') } });
       bodyEl.after(line);
       below = line;
     }

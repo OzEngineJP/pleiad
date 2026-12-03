@@ -1,48 +1,31 @@
 // 送った発言の表示（承認済み 2026-11-24、docs/design-system.md「送信の表示」）。
 // 送った発言は押した瞬間に会話の中の吹き出しとして出て、下の 1 行（.outbox-status）に今の状態を 1 つだけ出す。
 //   送信中（［取り消す］なし）／送信待ち（薄い面・会話の一番下・理由と［取り消す］）／保留・結果不明・送れなかった（［再送する］［取り消す］）
-// ここでは、行の描き（web/outbox.mjs の paintUnsent）と、会話の本文の面（web/conversation-view.mjs）が送信待ちの一覧（outbox）をどう吹き出しにするかを確かめる。
+// ここでは、行の描き（React の UnsentMessage）と、会話の本文の面（web/conversation-view.mjs）が送信待ちの一覧（outbox）をどう吹き出しにするかを確かめる。
 // 画面の組み立て（押した瞬間の吹き出し・入力欄を空にする・新しい会話）は tests/unit/composer-new-session.mjs、ブラウザーでは tests/browser/messages.cjs。
 import { createConversationView } from "../../web/conversation-view.mjs";
-import { paintUnsent } from "../../web/outbox.mjs";
+import { act as reactAct } from "react";
+import { historyBodies, withReactHistory } from "../lib/history-react.mjs";
 import { t as tr } from "../../web/i18n.mjs";
-import { N } from "../lib/dom-stub.mjs";
 
 export const name = "send-display";
 export const title = "送った発言の表示: 吹き出しの下の 1 行（送信中・送信待ち・保留・結果不明・送れなかった）と、送信待ちの吹き出しの並び";
 
-/** 複合の指定（.a.b・:not(.c)・[attr]）を読み、親から外れたら外れたと答える作りもの（web/conversation-view.mjs の並べ替えが使う） */
-class Row extends N {
-  constructor(tag, cls) { super(tag); if (cls) this.className = cls; }
-  get isConnected() { let x = this; while (x.parent) x = x.parent; return x.root === true; }
-  matches(sel) {
-    const tokens = sel.trim().match(/:not\([^)]*\)|\.[\w-]+|\[[\w-]+\]|[a-z]+/gi) ?? [];
-    return tokens.every(tok => {
-      if (tok.startsWith(":not(")) return !this.matches(tok.slice(5, -1));
-      if (tok.startsWith(".")) return this._classes().includes(tok.slice(1));
-      if (tok.startsWith("[")) return tok.slice(1, -1) in this.attrs;
-      return this.tagName === tok.toUpperCase();
-    });
-  }
-  append(...n) { for (const c of n) if (c instanceof Row) c.remove(); super.append(...n); }
-  before(...n) { for (const c of n) if (c instanceof Row) c.remove(); super.before(...n); }
-  remove() { super.remove(); this.parent = null; }
-}
-
 function userMsg(text) {
-  const m = new Row("div", "m user");
-  const body = new Row("div", "body");
+  const m = document.createElement("div"); m.className = "m user";
+  const body = document.createElement("div"); body.className = "body";
   body.textContent = text;
   m.append(body);
   return m;
 }
 
 function makeView(extra = {}) {
-  const thread = new Row("div", "thread"); thread.root = true;
-  const log = new Row("div", "log"), frame = new Row("div", "frame");
+  const thread = document.createElement("div"); thread.className = "thread";
+  const log = document.createElement("div"), frame = document.createElement("div");
+  document.querySelector("main").append(thread);
   const calls = [];
   const hooks = {
-    userMsg, isBusy: () => false, isLoadingSession: () => false, currentSession: () => "s1", backendVocab: () => null,
+    userMsg, historyBodies: historyBodies(), isBusy: () => false, isLoadingSession: () => false, currentSession: () => "s1", backendVocab: () => null,
     outbox: () => [], paintOutbox: () => { calls.push("paint"); }, markSentBy() {},
     messageAction: async (id, action) => { calls.push(`${action}:${id}`); },
     ...extra,
@@ -51,24 +34,28 @@ function makeView(extra = {}) {
   return { view, thread, calls };
 }
 
-const buttons = status => status.children.filter(c => c.tagName === "BUTTON");
+const buttons = status => [...status.querySelectorAll("button")];
+async function click(button) {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try { await reactAct(async () => button.click()); }
+  finally { delete globalThis.IS_REACT_ACT_ENVIRONMENT; }
+}
 const labels = status => buttons(status).map(b => b.textContent);
-const order = thread => thread.children.map(w => w.dataset.messageId);
+const order = thread => [...thread.children].map(w => w.dataset.messageId);
 const statusOf = row => row.querySelector(".outbox-status");
 const item = (id, status, extra = {}) => ({ id, status, args: { prompt: `本文 ${id}` }, at: "2026-11-24T00:00:00Z", ...extra });
 
-export default async function (t) {
-  // 本物の document の作りもの（dom-stub）に無い createTextNode を足す。文字列のまま append すれば文字の節になる
-  const saved = { createElement: document.createElement, createTextNode: document.createTextNode };
-  document.createElement = tag => new Row(tag);
-  document.createTextNode = s => String(s);
-  try {
+export default withReactHistory(async t => {
     const [retry, cancel, edit] = [tr("outbox.retry"), tr("outbox.cancel"), tr("schedule.rowEdit")];
     t.ok("（前提）3 つの操作の語は互いに違う", new Set([retry, cancel, edit]).size === 3, `${retry}/${cancel}/${edit}`);
 
     // ---------------------------------------------------------------- 吹き出しの下の 1 行（paintUnsent）
     {
-      const line = (kind, o) => { const s = new Row("div", "outbox-status"); paintUnsent(s, kind, o); return s; };
+      const line = (kind, options) => {
+        const status = document.createElement("div");
+        historyBodies().unsentMessage(status, { kind, ...options });
+        return status;
+      };
       const act = { retry: async () => {}, cancel: async () => {}, edit: async () => {} };
 
       const failed = line("failed", { error: "未接続", act });
@@ -96,10 +83,10 @@ export default async function (t) {
       // 押したら動きを呼ぶ。失敗したら行の最後に理由を出す。押している間は押せない
       let ran = 0;
       const ok = line("failed", { act: { retry: async () => { ran++; } } });
-      await buttons(ok)[0].click();
+      await click(buttons(ok)[0]);
       t.ok("［再送する］を押すと動きを呼ぶ。終われば押せる", ran === 1 && buttons(ok)[0].disabled === false);
       const bad = line("failed", { act: { retry: async () => { throw new Error("まだ未接続です"); } } });
-      await buttons(bad)[0].click();
+      await click(buttons(bad)[0]);
       t.ok("動きが失敗したら、行の最後に理由を出す", bad.children[bad.children.length - 1].textContent === "まだ未接続です" && bad.children[bad.children.length - 1].className === "hint err");
     }
 
@@ -110,7 +97,7 @@ export default async function (t) {
       view.markDelivery(row, "sending");
       view.clearDeliveryTimer(row);
       t.ok("送信中: 吹き出しの下に「送信中」だけ。［取り消す］は出さない", statusOf(row).textContent === tr("chat.delivery.sending") && buttons(statusOf(row)).length === 0 && statusOf(row).classList.contains("outbox-status-mark"));
-      t.ok("送信中の吹き出しは普通の行（薄い面にせず、会話の一番下に固定もしない）", !row.classList.contains("notyet") && row.dataset.unsent === undefined && row.parent === thread);
+      t.ok("送信中の吹き出しは普通の行（薄い面にせず、会話の一番下に固定もしない）", !row.classList.contains("notyet") && row.dataset.unsent === undefined && row.parentElement === thread);
       view.markDelivery(row, "sent");
       t.ok("渡ったら 1 行ごと消える", statusOf(row).textContent === "" && !statusOf(row).classList.contains("outbox-status-mark") && row.dataset.deliverySending === undefined);
       view.markDelivery(row, "sending"); view.clearDeliveryTimer(row);
@@ -134,7 +121,7 @@ export default async function (t) {
       view.markDelivery(row, "sent");
       t.ok("渡ったら薄い面をやめ、渡った位置（送信待ちの手前）へ移り、行は消える", !row.classList.contains("notyet") && row.dataset.unsent === undefined && order(thread).join() === "d1,q1,q2"
         && statusOf(row).textContent === "");
-      await buttons(statusOf(second))[0].click();
+      await click(buttons(statusOf(second))[0]);
       t.ok("［取り消す］を押すと動きを呼び、吹き出しを会話から下げる", order(thread).join() === "d1,q1" && !second.isConnected);
     }
 
@@ -148,7 +135,7 @@ export default async function (t) {
         item("d", "failed", { error: "接続が切れました" }),
         item("e", "queued"),
       ]);
-      const rowOf = id => thread.children.find(w => w.dataset.messageId === id);
+      const rowOf = id => [...thread.children].find(w => w.dataset.messageId === id);
       t.ok("送信待ち: 薄い面・理由の文・［取り消す］（吹き出しの本文は送った文）", rowOf("a").classList.contains("notyet") && statusOf(rowOf("a")).textContent.includes(tr("outbox.waitTurn"))
         && labels(statusOf(rowOf("a"))).join() === cancel && rowOf("a").querySelector(".body").textContent === "本文 a");
       t.ok("保留: 薄い面・［再送する］［取り消す］", rowOf("b").classList.contains("notyet") && statusOf(rowOf("b")).textContent.includes(tr("outbox.status.paused")) && labels(statusOf(rowOf("b"))).join() === [retry, cancel].join());
@@ -167,8 +154,8 @@ export default async function (t) {
       t.ok("取り消した（cancelled）: 吹き出しを会話から下げる", rowOf("b") === undefined);
 
       // 押したときの動き
-      await buttons(statusOf(rowOf("c")))[0].click();
-      await buttons(statusOf(rowOf("c")))[1].click();
+      await click(buttons(statusOf(rowOf("c")))[0]);
+      await click(buttons(statusOf(rowOf("c")))[1]);
       t.ok("［再送する］［取り消す］は messageAction に流れる。［取り消す］のあと吹き出しは下がる", calls.includes("retry:c") && calls.includes("cancel:c") && rowOf("c") === undefined, calls.join());
     }
 
@@ -193,8 +180,4 @@ export default async function (t) {
       view.syncOutboxRows([item("l", "queued", { waiting: { reason: "turn" } })]);
       t.ok("履歴を読み込んでいる間は吹き出しを足さず、入力欄まわりの描き直しだけ呼ぶ（読み終えたあとの描きが組む）", thread.children.length === 0 && calls.includes("paint"));
     }
-  } finally {
-    document.createElement = saved.createElement;
-    if (saved.createTextNode === undefined) delete document.createTextNode; else document.createTextNode = saved.createTextNode;
-  }
-}
+});

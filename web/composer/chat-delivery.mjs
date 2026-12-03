@@ -56,7 +56,7 @@ export function createChatDelivery(ports) {
     if (item.connectorsError) {
       if (status.dataset.connectors === item.id && status.isConnected) return;
       sendFailures.delete(status);
-      ports.mainView.historyBodies.clearDeliveryFailure(status);
+      ports.mainView.historyBodies.clearDeliveryStatus(status);
       ports.mainView.clearDeliveryTimer(row);
       delete row.dataset.deliveryPending;
       delete row.dataset.deliverySending;
@@ -75,7 +75,10 @@ export function createChatDelivery(ports) {
     delete row.dataset.deliverySending;
     status.classList.remove('outbox-status-mark');
     status.classList.add('outbox-status-failed');
-    if (!ports.mainView.historyBodies.hasDeliveryFailure(status)) status.replaceChildren();
+    if (!ports.mainView.historyBodies.hasDeliveryFailure(status)) {
+      ports.mainView.historyBodies.clearDeliveryStatus(status);
+      status.replaceChildren();
+    }
     if (paintFixableFailure(status, item)) return;
     if (sendFailures.has(status)) {
       // The latest auth refresh can mark an existing recovery row usable.

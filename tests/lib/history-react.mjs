@@ -37,7 +37,7 @@ export function withReactHistory(run) {
     const { createHistoryBodies } = await (presentation ??= loadPresentation());
     const dom = new JSDOM('<main></main>', { url: 'http://localhost/', pretendToBeVisual: true });
     const globals = ['window', 'document', 'MutationObserver', 'Event', 'KeyboardEvent', 'MouseEvent',
-      'HTMLElement', 'Node', 'CustomEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'];
+      'HTMLElement', 'Node', 'CustomEvent', 'AbortController', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'];
     const saved = globals.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
     for (const name of globals) {
       const value = name === 'window' ? dom.window : dom.window[name];
