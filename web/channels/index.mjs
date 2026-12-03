@@ -158,7 +158,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       access = null;
       cancelRequestedView();
       hold(false);
-      if (!quietTabChange) host.noteChats?.();
+      host.noteChats?.({ quiet: quietTabChange });
     } else if (legacyEvents && !host.botEnablement && !showing) {
       if (lastView) host.noteView(lastView);
       else sidebar.openDefault();
@@ -339,7 +339,13 @@ export function mountClientChannels(ports) {
     openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
       : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
     openRoutingConnections: (backend) => openAgentConns(backend),
-    noteChats: () => { noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' }); queueMicrotask(() => ports.channelPresence.report()); renderSessions(); },
+    noteChats: ({ quiet }) => {
+      if (!quiet) {
+        noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' });
+        queueMicrotask(() => ports.channelPresence.report());
+      }
+      renderSessions();
+    },
     // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う（docs/design-system.md「バックグラウンド」「委譲カード」）
     background: {
       watch: (ids) => watchSessions(ids),

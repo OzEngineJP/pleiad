@@ -2,7 +2,45 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInThisContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { startRig } from '../lib/child-modal-rig.mjs';
+import { makeRoot, startRig } from '../lib/child-modal-rig.mjs';
+
+async function checkChatSelection(rig) {
+  const prompt = 'Selected conversation';
+  const sessionId = await makeRoot(rig, `echo:${prompt}`);
+  for (let index = 0; index < 10; index++) {
+    await makeRoot(rig, `echo:Newer conversation ${index + 1}`);
+  }
+  const { page } = rig;
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ ...viewport, height: 380 });
+  const rowSelector = `#groups .row[data-session="${sessionId}"]`;
+  const row = page.locator(rowSelector);
+  const selected = row.and(page.locator('.sel[aria-selected="true"]'));
+  const message = page.locator('body:not(.channels) #logFrame .m.user').filter({ hasText: prompt });
+  const isRowInView = selector => {
+    const bounds = document.querySelector(selector)?.getBoundingClientRect();
+    const list = document.getElementById('groups').getBoundingClientRect();
+    return Boolean(bounds && bounds.top >= list.top && bounds.top + bounds.height / 2 < list.bottom);
+  };
+  await row.click();
+  await message.waitFor();
+  await selected.waitFor();
+  await page.locator('#groups').evaluate(list => { list.scrollTop = 0; });
+  await page.waitForFunction(selector => {
+    const row = document.querySelector(selector);
+    const list = document.getElementById('groups');
+    return !row || row.getBoundingClientRect().top >= list.getBoundingClientRect().bottom;
+  }, rowSelector);
+
+  await page.locator('#faceChannels').click();
+  await page.locator('body.channels #channelsView').waitFor();
+  await page.locator('#faceChannels[aria-pressed="true"]').waitFor();
+  await page.locator('#faceChats').click();
+  await message.waitFor();
+  await selected.waitFor({ timeout: 5000 });
+  await page.waitForFunction(isRowInView, rowSelector, { timeout: 5000 });
+  await page.setViewportSize(viewport);
+}
 
 async function checkNavigation(rig) {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
@@ -74,6 +112,8 @@ async function checkNavigation(rig) {
   await page.locator('#faceChats[aria-pressed="true"]').waitFor();
   await page.evaluate(() => window.releaseBotSettings());
   console.log('Channels and Chats switch while the bot enablement setting is delayed');
+  await checkChatSelection(rig);
+  console.log('The displayed chat is selected after returning from Channels');
 
   const bot = await invoke('bots.create', { name: 'NavigationBot', backend: 'fake' });
   const botHash = '#pleiad/channels/bot/' + encodeURIComponent(bot.id);
