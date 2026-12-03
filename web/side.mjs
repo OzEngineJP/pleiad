@@ -195,12 +195,11 @@ function loadRecentSearches() {
  * @param {(x: number, y: number) => void} [o.onListContext]  一覧の空白の右クリック
  * @param {() => string} o.cwdNow  入力欄の今の作業ディレクトリ（絞っていないときの引き継ぎ元）
  * @param {(channelId: string) => void} [o.onOpenChannel]  置き場所の木の見出しの名前を押した（流れを開く）
- * @param {(channelId: string) => void} [o.onNewInChannel]  チャンネルの見出しの ＋（そのチャンネルの流れの入力欄へ）
  * @param {() => Element[]} [o.channelExtras]  置き場所の木に差し込む節（data-sec が routines は先頭、channels は一時チャットのすぐ下。web/channels/sidebar.mjs が描く）
  */
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewInChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch }) {
+                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
@@ -754,7 +753,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
     function header({ cls, id, isChannel = false, closed, toggle, open, menu, glyph, label, members, directUnread = 0 }) {
       const node = el('div', `grp-head channel-thread-face ${cls}`);
-      treeItem(node, id, isChannel ? level : level + 1, { expanded: !closed, open, expand: toggle, menu });
+      treeItem(node, id, isChannel ? level : level + 1, { expanded: toggle ? !closed : undefined, open, expand: toggle, menu });
       const title = el('span', isChannel ? 'grp-name chsec-name' : 'grp-name', label);
       title.onclick = open;
       const mark = el('span', 'channel-thread-mark');
@@ -803,6 +802,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       }
     }
 
+    if (channel.archivedAt) {
+      const open = () => openChannel(key);
+      const { wrapper } = section(`chsec:${key}`, 'chsec thread-channel', true);
+      addTo(wrapper, header({ cls: 'chsec-head', id: 'c:' + key, isChannel: true, open,
+        menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel }, x, y)),
+        glyph: el('span', 'chsec-ic', '#'), label: name, members: [] }));
+      return wrapper;
+    }
+
     const closed = chCollapsed.has(key);
     const { wrapper, panel } = section(`chsec:${key}`, 'chsec thread-channel', closed);
     const toggle = (open) => setOpen(key, open);
@@ -814,7 +822,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     glyph.onclick = () => toggle(closed);
     const heading = header({ cls: 'chsec-head', id: `c:${key}`, isChannel: true, closed, toggle,
       open: () => onOpenChannel ? openChannel(key) : toggle(closed),
-      menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, onOpenChannel: openChannel, onNewInChannel }, x, y)),
+      menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel }, x, y)),
       glyph, label: name, members: rows, directUnread: closed ? channel.unread : channel.directUnread });
     dropTarget(heading, key, drag => drag.kind === 'thread', () => ({
       action: 'moveThread', folderId: ROOT_FOLDER, beforeId: groups.get(ROOT_FOLDER)[0]?.thread.threadId,
@@ -877,7 +885,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       button.append(icon(PLUS));
       button.onclick = (e) => { e.stopPropagation(); add(button); };
       const status = closed ? mark() : null;
-      head.append(sideDisclosure(glyph), name, ...(status ? [status] : []), button);
+      head.append(sideDisclosure(glyph), name, ...(status ? [status] : []));
+      if (add) head.append(button);
       head.setAttribute("aria-label", spoken([name, ...(status ? [status] : [])]));
       addTo(sec, head);
     }
@@ -956,8 +965,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     const filtered = filtering();
     if (!filtered) putExtra(wanted, "routines");
-    const channels = [...directory.channels.values()].filter((c) => c.kind === "channel" && !c.archivedAt && !c.home)
+    const allChannels = [...directory.channels.values()].filter((c) => c.kind === "channel" && !c.home)
       .sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: "base" }));
+    const channels = allChannels.filter(c => !c.archivedAt);
     const byChannel = new Map();
     for (const s of last.threads.filter(matchesFilter)) {
       if (!byChannel.has(s.thread.channelId)) byChannel.set(s.thread.channelId, []);
@@ -982,6 +992,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     if (!channelGroup.closed && plan.hasChildren(channelGroup.children)) addTo(channelGroup.sec, channelGroup.children);
     addTo(wanted, channelGroup.sec);
+
+    const archivedChannels = allChannels.filter(c => c.archivedAt);
+    if (!filtered && archivedChannels.length) {
+      const archive = botPaneGroup({
+        key: "archivedChannels", label: t("channels:side.archivedChannels"),
+        glyph: threadFolderIcon(true), mark: () => null,
+      });
+      if (!archive.closed) {
+        for (const channel of archivedChannels) addTo(archive.children, channelSection(channel, [], 2));
+        addTo(archive.sec, archive.children);
+      }
+      addTo(wanted, archive.sec);
+    }
 
     const bots = [...directory.bots.values()].filter(b => !b.plain);
     const allByChannel = new Map();

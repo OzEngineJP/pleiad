@@ -106,14 +106,13 @@ async page => {
   check(dmId, 'the bot has a DM channel');
   await page.locator('#chThread .th-close').click().catch(() => {});
   await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), dmId);
-  await page.locator('#chFeed > .top > .ch-more').waitFor();
-  const dmEntry = page.locator('#chFeed > .top > .ch-todo');
+  await page.locator('#channelsView > .top').waitFor();
+  const dmEntry = page.locator('#channelsView > .top > .ch-todo');
   check(await dmEntry.count() === 1 && !(await dmEntry.isVisible()), 'the DM ToDo entry is hidden until the DM conversation exists');
   await rpc('channels.post', { channelId: dmId, text: 'こんにちは' });
   await until(async () => (await rpc('bots.list')).bots.find((b) => b.id === owl.id).dmSessionId, 'DM session');
   await until(() => dmEntry.isVisible(), 'the DM ToDo entry shows once the DM conversation exists');
-  const order = await page.locator('#chFeed > .top > .ch-head-x').evaluateAll((els) => els.map((e) => e.className.split(' ').find((c) => /ch-todo|ch-more/.test(c)) ?? '').filter(Boolean).join());
-  check(order === 'ch-todo,ch-more', 'the DM entry sits just before the ⋮', order);
+  check(await page.locator('#channelsView > .top > .ch-more').count() === 0, 'the DM header has no ⋯');
   const dmSession = (await rpc('bots.list')).bots.find((b) => b.id === owl.id).dmSessionId;
   await rpc('todos.add', { sessionId: dmSession, items: [{ text: 'DM で頼まれたこと' }] });
   await until(async () => /0\/1/.test(await dmEntry.getAttribute('aria-label')), 'the DM entry shows its count');

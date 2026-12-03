@@ -39,6 +39,7 @@ import { createFeed } from './feed.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
 import { createBotDelete } from './bot-delete.mjs';
+import { openChannelSettings } from './feed-settings.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */
 export const CHANNEL_EVENTS = new Set([
@@ -54,6 +55,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const { signal } = controller;
   const parts = [];
   parts.push(createBotDelete(host));
+  host.openChannelSettings = async (channel, returnTo) => {
+    const got = channel.kind === 'dm' ? null : await host.invoke('bots.list', {});
+    return openChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
+  };
   // 見ている場所（web/view-address.mjs）。部品が host.noteView で知らせ、Channels の側へ戻ったときに知らせ直せるよう最後の 1 つを持つ
   let lastView = null;
   const noteOuter = host.noteView;
@@ -234,6 +239,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     /** 脇のルーティンの見出しを開く（閉じたレールの時計から。web/channels/sidebar.mjs） */
     openRoutines() { each('openRoutines'); },
     openRoutine: detail => host.openRoutine(detail),
+    openChannelSettings: (channel, returnTo) => host.openChannelSettings(channel, returnTo),
+    toggleArchiveChannel: channel => host.invoke('channels.archive', { channelId: channel.id, on: !channel.archivedAt }),
     /** 右パネルの作業場所の基準。Channels の中の要素でなければ null */
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#channelsView')) return null;

@@ -254,12 +254,6 @@ export function mountSessionSidebar(ports) {
     onNewBot: async (anchor) => {
       if (await ports.botEnablement.request(anchor)) ports.nativeNavigation.open({ kind: 'bot', id: 'new' });
     },
-    // チャンネルの見出しの ＋: 流れを開いて、流れの入力欄（新しいスレッドを書く所）へ
-    onNewInChannel: (channelId) => {
-      ports.nativeNavigation.open({ channelId });
-      // 狭い画面では移ると引き出しが閉じる（channels:show）。背後の inert を外してから置く
-      requestAnimationFrame(() => { ports.settleDrawer(); document.querySelector('#chFeed .ch-input')?.focus({ preventScroll: true }); });
-    },
     channelExtras: () => channelExtraNodes,
     // 本文まで探す。画面は新しい WS コマンドを足さず、操作の一覧の sessions.search を汎用の invoke で呼ぶ（core/ops/sessions.mjs）
     onSearch: sidebarActions.search,
@@ -300,9 +294,13 @@ export function mountSessionSidebar(ports) {
   });
   const { refresh: loadThreadIndex } = threadIndex;
   const threads = createSidebarThreads({
-    side, channelActions, loadThreadIndex, getIndex: () => state.threadIndex, sessions: () => state.sessions,
+    channelActions, loadThreadIndex, getIndex: () => state.threadIndex, sessions: () => state.sessions,
     showSidebarMenu: (...args) => ports.showSidebarMenu(...args), sideNote, t,
-    navigate: address => ports.nativeNavigation.open(address), copy: (...args) => ports.copy(...args),
+    copy: (...args) => ports.copy(...args),
+    channelMenu: {
+      openSettings: (channel, opener) => ports.channelsUi.openChannelSettings(channel, opener),
+      toggleArchive: channel => ports.channelsUi.toggleArchiveChannel(channel),
+    },
   });
   const { setThreadStatusOf, threadMenu } = threads;
 

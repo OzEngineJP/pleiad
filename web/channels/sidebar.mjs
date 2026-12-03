@@ -147,8 +147,10 @@ export function createSidebar(host, getTabs) {
   }
 
   function botMenu(b, x, y, opener, options) {
+    const dm = S.channels.find(channel => channel.id === b.dmChannelId);
     (host.showSidebarMenu ?? host.showMenu)?.(x, y, [
       ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate({ kind: 'channel', id: b.dmChannelId }) }] : []),
+      ...(dm ? [{ label: t('channels:side.dmSettings'), onClick: () => host.openChannelSettings(dm, opener) }] : []),
       { label: t('channels:side.openBot'), onClick: () => navigate({ kind: 'bot', id: b.id }) },
       ...(!b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
     ], b.name, options);

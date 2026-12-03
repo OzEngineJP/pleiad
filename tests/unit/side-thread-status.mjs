@@ -388,27 +388,26 @@ export default async function (t) {
     const source = (await Promise.all(['sidebar-threads.mjs', 'sidebar-menus.mjs'].map(file =>
       fs.readFile(new URL(`../../web/${file}`, import.meta.url), 'utf8')))).join('\n').replace(/\r\n/g, '\n');
     const body = (head) => { const at = source.indexOf(head); return source.slice(at, source.indexOf('\n  }\n', at) + 4); };
-    const menus = ['function threadMenu(', 'function familyMenu(', 'function rowMenu('];
-    t.ok('状態の候補を組む 3 つのメニューが side.statusChoices を使い、state.sessions から候補を集めない',
+    const menus = ['function familyMenu(', 'function rowMenu('];
+    t.ok('チャットで状態の候補を組むメニューが side.statusChoices を使い、state.sessions から候補を集めない',
       menus.every((m) => body(m).includes('side.statusChoices()') && !/state\.sessions\.map\(\(z\) => z\.status\)/.test(body(m))),
       menus.filter((m) => !body(m).includes('side.statusChoices()')).join());
 
-    // スレッドの行のメニューを実際に組み、候補の項目が statusChoices どおりで、今の状態（候補に無い）は hint に出ることを見る
+    // bot のスレッドには移動とコピーの操作を出す。
     const shown = [];
     const moves = [];
     const threads = createSidebarThreads({
-      side: { statusChoices: () => ['A', '残した器'] },
       channelActions: { organizeThreads: move => { moves.push(move); return Promise.resolve(); } },
-      getIndex: () => null,
+      getIndex: () => ({ threads: [{ channelId: 'c1', threadId: 't1', sessions: { bot: 's1' } }] }),
+      sessions: () => [{ id: 's1', cwd: '/work' }],
       showSidebarMenu: (x, y, items) => shown.push(items),
-      navigate: () => {}, copy: () => {},
+      copy: () => {},
       t: (key) => key,
     });
     threads.threadMenu({ id: 'thread:c1:t1', thread: { channelId: 'c1', threadId: 't1' }, title: 'x', status: 'チャンネルのスレッドだけ' }, 0, 0, { folderId: ROOT_FOLDER, folders: [] });
-    const change = shown[0]?.find((i) => i.label === 'session.menu.changeStatus');
-    const labels = change?.sub().filter((i) => i.label && !i.input).map((i) => i.label);
-    t.ok('メニューの候補は statusChoices の順。候補に無い今の状態は足さず hint で示す',
-      JSON.stringify(labels) === JSON.stringify(['A', '残した器', 'session.menu.clearStatus']) && change.hint === 'チャンネルのスレッドだけ', JSON.stringify({ labels, hint: change?.hint }));
+    const labels = shown[0].map(item => item.label);
+    t.ok('bot のスレッドのメニューは移動とコピーだけ',
+      JSON.stringify(labels) === JSON.stringify(['channels:side.moveThread', 'session.menu.copyCwd', 'session.menu.copyId']), JSON.stringify(labels));
     const archive = shown[0]?.find(i => i.label === 'channels:side.moveThread')?.sub().find(i => i.label === 'channels:side.threadArchive');
     if (archive && !archive.disabled) archive.onClick();
     t.ok('スレッドのメニューからアーカイブに移せる', moves[0]?.folderId === ARCHIVE_FOLDER && moves[0].threadId === 't1');

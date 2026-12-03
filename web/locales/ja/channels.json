@@ -26,6 +26,13 @@
   },
   "plain": { "name": "エージェント" },
   "side": {
+    "channelSettings": "チャンネルの設定",
+    "dmSettings": "ダイレクトメッセージの設定",
+    "archiveChannel": "アーカイブ",
+    "unarchiveChannel": "アーカイブを解除",
+    "archivedChannels": "アーカイブ済みのチャンネル",
+    "settingsFailed": "チャンネルの設定を開けませんでした（{{error}}）",
+    "archiveFailed": "チャンネルのアーカイブ状態を変更できませんでした（{{error}}）",
     "threadArchive": "アーカイブ",
     "threadCount_other": "{{count}} 件",
     "createFolder": "フォルダーを作る",
@@ -57,9 +64,6 @@
     "face": { "label": "表示する一覧", "chats": "チャット", "channels": "bot", "waitingChats": "チャット · あなたを待っている会話があります", "waitingChannels": "bot · あなたを待っているものがあります", "waitingTip": "あなたを待っているものがあります" },
     "newChat": "新規チャット",
     "newChatTitle": "新規チャット（{{key}}）",
-    "newInChannel": "{{name}} に新しいスレッド",
-    "openThread": "スレッドを開く",
-    "openFeed": "チャンネルの流れを開く",
     "searchPlaceholder": "会話とチャンネルを検索",
     "search": { "count_other": "{{count}} 件", "none": "一致する会話・チャンネルがありません" }
   },
@@ -159,7 +163,6 @@
       "members": "メンバーのスキル"
     },
     "settings": {
-      "open": "メモ・設定",
       "title": "{{name}} のメモ・設定",
       "name": "名前",
       "purpose": "目的",
@@ -177,8 +180,6 @@
       "noBots": "bot はまだありません。",
       "memo": "ここでの決まり（メモ）",
       "memoHint": "このチャンネルで動く bot が毎回読む、短い決まり事を書けます。",
-      "archive": "アーカイブする",
-      "unarchive": "アーカイブをやめる",
       "cancel": "やめる",
       "save": "保存",
       "failed": "保存できませんでした: {{error}}"

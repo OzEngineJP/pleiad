@@ -83,7 +83,7 @@ async page => {
     more: !!document.querySelector('.ch-more'),
   }));
   check(head.title === `#${name}`, 'the header shows # and the channel name');
-  check(head.purpose?.includes('300ms') && head.more, 'the header shows the purpose and the ⋯ button');
+  check(head.purpose?.includes('300ms') && !head.more, 'the header shows the purpose without a ⋯ button');
   // bot の顔は色の SVG（字を持たない）。あなたの頭文字 + メンバーの 3 体
   check(head.avatars.length === 4 && head.avatars[0] === 'あ', 'the header shows you and the member bots as icons');
   check(await page.locator('.ch-empty-feed').count() === 1, 'an empty channel says so');
@@ -266,15 +266,23 @@ async page => {
   await page.keyboard.press('Escape');
 
   // ---- メモ・設定
-  await page.locator('.ch-more').click();
+  const channelRow = page.getByRole('treeitem', { name, exact: true });
+  await channelRow.hover();
+  await channelRow.locator('.row-more').click();
+  const channelMenu = page.getByRole('menu').last();
+  const channelMenuText = await channelMenu.textContent();
+  check(channelMenuText.includes('アーカイブ') && channelMenuText.includes('フォルダーを作る'), 'the channel row menu offers archive and folder creation');
+  await channelMenu.getByText('チャンネルの設定', { exact: true }).click();
   const dlg = page.locator('dialog.ch-settings');
   await dlg.waitFor({ state: 'visible' });
-  check(await dlg.locator('.cs-member input:checked').count() === 3, 'the settings dialog lists the members');
+  check(await dlg.locator('.cs-members input').count() === 3, 'the settings dialog lists the bots');
+  check(await dlg.getByRole('button', { name: 'アーカイブ', exact: true }).count() === 0, 'the archive action moved out of settings');
+  await dlg.locator('.cs-members input').first().check();
   // ページで答えた bot はサーバーに無いので、メンバーは外して保存する（有るものしかメンバーにできない）
   await dlg.getByRole('button', { name: '保存' }).click();
   await page.waitForFunction(() => document.querySelector('dialog.ch-settings .cs-error')?.textContent.length > 0);
   check(true, 'a save the server refuses keeps the dialog open and says why');
-  for (const box of await dlg.locator('.cs-member input').all()) await box.uncheck();
+  for (const box of await dlg.locator('.cs-members input').all()) await box.uncheck();
   await dlg.locator('.cs-memo').fill('ここでは日本語で書く。');
   await dlg.locator('.cs-input').nth(1).fill('p95 を 250ms に');
   await dlg.getByRole('button', { name: '保存' }).click();

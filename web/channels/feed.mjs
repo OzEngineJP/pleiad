@@ -1,5 +1,5 @@
 // チャンネルの流れ（W2。docs/design-system.md「チャンネルの流れ」、モック 02）。
-// #channelsBody の中に section#chFeed.ch-feed を作る: 投稿の列（.ch-log）と入力欄（#chFeedComposer）。見出し（# 名前・目的・メンバー・⋯）は
+// #channelsBody の中に section#chFeed.ch-feed を作る: 投稿の列（.ch-log）と入力欄（#chFeedComposer）。見出し（# 名前・目的・メンバー）は
 // メインの頭（#channelsView > .top）に出す。読み書きはすべて channels.* の操作を invoke で呼ぶ（新しい WS コマンドは足さない）。
 // 出来事 channelPost・channelReaction・channelThread・channelRead・channelsChanged・botsChanged で、その場で描き直す。
 import { shownReadPosition } from './read-position.mjs';
@@ -9,7 +9,6 @@ import { shownReadPosition } from './read-position.mjs';
 // スレッドを開く空間（W3）はここに無い。要約の行・「スレッドで返信」は host.openThread(channelId, threadId) を呼ぶだけ。
 // DM の頭には ToDo の入口を置く（Chats と同じ部品 web/session-todo.mjs。DM の会話 = Bot.dmSessionId のもの。会話ができるまでは隠す）。
 import { el } from '../dom.mjs';
-import { moreIcon } from '../icons.mjs';
 import { TODO_ICON } from '../session-todo.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { t } from '../i18n.mjs';
@@ -19,7 +18,6 @@ import { withReaction } from './reactions.mjs';
 import { createChComposer } from './ch-composer.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { feedDraftKey } from './ch-attach-model.mjs';
-import { openChannelSettings } from './feed-settings.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { headingButton } from './routine-entry.mjs';
 import { shownBot } from './plain-bot.mjs';
@@ -242,13 +240,6 @@ export function createFeed(host) {
     x(members);
     if (!ch.archivedAt) x(headingButton(host, ch));   // ［ルーティン n］（W5）
     if (dmBot) x(todoEntry);
-    const more = el('button', 'btn btn-icon ch-more');
-    more.type = 'button';
-    more.title = t('channels:feed.settings.open');
-    more.setAttribute('aria-label', t('channels:feed.settings.open'));
-    more.innerHTML = moreIcon;   // 縦の 3 点（「…」の形。web/icons.mjs）
-    more.onclick = () => openChannelSettings({ host, channel: ch, bots: [...S.bots.values()], returnTo: more });
-    x(more);
     paintPlaceholder();
     composer.setDisabled(Boolean(ch.archivedAt), t('channels:feed.archived'));
   }

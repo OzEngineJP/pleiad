@@ -1,4 +1,4 @@
-// チャンネルのメモ・設定（見出しの ⋯ から。channels.update / channels.archive）。名前・目的・作業フォルダー・メンバー・ここでの決まり。
+// チャンネルのメモ・設定（脇のチャンネルのメニューから。channels.update）。名前・目的・作業フォルダー・メンバー・ここでの決まり。
 // 追加・編集のシートと同じ白い <dialog>（docs/design-system.md「追加・編集のシート」）。メンバーは「一覧に載る bot」で、起こすには投稿の @ が要る。
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
@@ -24,10 +24,9 @@ const textInput = (value, max) => {
  * @param {object} o.host
  * @param {object} o.channel Channel
  * @param {object[]} o.bots bots.list の定義
- * @param {(channel: object) => void} [o.onSaved] 保存・アーカイブの結果（channelsChanged の出来事でも画面は更新される）
  * @param {HTMLElement} [o.returnTo] 閉じたときにフォーカスを返す先
  */
-export function openChannelSettings({ host, channel, bots, onSaved = () => {}, returnTo }) {
+export function openChannelSettings({ host, channel, bots, returnTo }) {
   const dlg = el('dialog', 'ch-settings');
   dlg.setAttribute('aria-labelledby', 'chSettingsTitle');
   const form = el('form', 'cs-form');
@@ -68,13 +67,11 @@ export function openChannelSettings({ host, channel, bots, onSaved = () => {}, r
   const error = el('p', 'cs-error');
   error.setAttribute('role', 'alert');
   const actions = el('div', 'cs-actions');
-  const archive = el('button', 'btn btn-quiet cs-archive', channel.archivedAt ? t('channels:feed.settings.unarchive') : t('channels:feed.settings.archive'));
-  archive.type = 'button';
   const cancel = el('button', 'btn btn-quiet', t('channels:feed.settings.cancel'));
   cancel.type = 'button';
   const save = el('button', 'btn btn-primary', t('channels:feed.settings.save'));
   save.type = 'submit';
-  actions.append(...(isDm ? [] : [archive]), el('span', 'cs-sp'), cancel, save);
+  actions.append(cancel, save);
   form.append(error, actions);
   dlg.append(form);
   document.body.append(dlg);
@@ -91,12 +88,11 @@ export function openChannelSettings({ host, channel, bots, onSaved = () => {}, r
 
   const run = async (fn) => {
     error.textContent = '';
-    save.disabled = archive.disabled = true;
-    try { onSaved(await fn()); close(); }
+    save.disabled = true;
+    try { await fn(); close(); }
     catch (err) { error.textContent = t('channels:feed.settings.failed', { error: err?.message ?? String(err) }); }
-    finally { save.disabled = archive.disabled = false; }
+    finally { save.disabled = false; }
   };
-  archive.onclick = () => run(() => host.invoke('channels.archive', { channelId: channel.id, on: !channel.archivedAt }));
   form.onsubmit = (e) => {
     e.preventDefault();
     const args = { channelId: channel.id, memo: memo.value };

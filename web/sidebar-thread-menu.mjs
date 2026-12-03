@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 
-export function threadFolderItems({ channel, folder, index, onOpenChannel, onNewInChannel }, organizeThreads) {
+export function threadFolderItems({ channel, folder, index, onOpenSettings, onToggleArchive }, organizeThreads) {
   const channelId = channel.id;
   const folders = channel.threadFolders?.folders ?? [];
   const move = (beforeId) => organizeThreads({ channelId, action: 'moveFolder', folderId: folder.id, beforeId });
@@ -11,10 +11,10 @@ export function threadFolderItems({ channel, folder, index, onOpenChannel, onNew
     ...(index > 0 ? [{ label: t('channels:side.moveUp'), onClick: () => move(folders[index - 1].id) }] : []),
     ...(index < folders.length - 1 ? [{ label: t('channels:side.moveDown'), onClick: () => move(folders[index + 2]?.id) }] : []),
   ] : [
-    { label: t('channels:side.openFeed'), onClick: () => onOpenChannel?.(channelId) },
-    { label: t('channels:side.newInChannel', { name: channel.name }), onClick: () => onNewInChannel?.(channelId) },
-    { label: t('channels:side.createFolder'), sub: () => [
+    { label: t('channels:side.channelSettings'), onClick: () => onOpenSettings?.(channel) },
+    { label: channel.archivedAt ? t('channels:side.unarchiveChannel') : t('channels:side.archiveChannel'), onClick: () => onToggleArchive?.(channel) },
+    ...(!channel.archivedAt ? [{ label: t('channels:side.createFolder'), sub: () => [
       { input: { placeholder: t('channels:side.folderName'), onCommit: name => organizeThreads({ channelId, action: 'createFolder', name }) } },
-    ] },
+    ] }] : []),
   ];
 }
