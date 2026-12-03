@@ -461,9 +461,12 @@ jobs:
   # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。
   # 版は名指ししない: 古いタグのやり直しで本番が後戻りしないよう、Plus 側が公開済みの最新を選ぶ。
   # トークンは Plus の Actions の起動だけができるもの（docs/desktop-releases.md「Plus への通知」）。
+  # 秘密を使うので site-rebuild と同じく publish から分け、権限も checkout も持たず、release の環境に置く。
+  # 起こせなくても公開は済んでいて Plus の毎時の定時が拾うので、警告だけにする
   plus-app-release:
     needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    environment: release
+    if: ${{ !cancelled() && needs.publish.result == 'success' && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -474,11 +477,14 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::error::PLUS_ACTIONS_TOKEN is not set. Create a token that can only run Actions in OzEngineJP/pleiad-plus (docs/desktop-releases.md「Plus への通知」)."
-            exit 1
+            echo "::warning::PLUS_ACTIONS_TOKEN is not set; Plus app-release was not started (its hourly schedule will pick the release up)"
+            exit 0
           fi
-          gh workflow run app-release.yml --repo OzEngineJP/pleiad-plus --ref main -f action=deploy
-          echo "Plus の app-release を起こした（Pleiad $RELEASE_TAG の公開後。出す版は Plus 側が公開済みの最新から選ぶ）" >> "$GITHUB_STEP_SUMMARY"
+          if gh workflow run app-release.yml --repo OzEngineJP/pleiad-plus --ref main -f action=deploy; then
+            echo "Plus の app-release を起こした（Pleiad $RELEASE_TAG の公開後。出す版は Plus 側が公開済みの最新から選ぶ）" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Plus app-release could not be started; its hourly schedule will pick the release up"
+          fi
   # サイト（/download）は組んだ時点の最新の Release を焼くので、公開の後に Cloudflare のデプロイフックで組み直す
   # （site/README.md）。秘密を使うので、書く権限を持つ publish から分け、権限も checkout も持たない。
   # 呼べなくても公開は済んでいるので、警告だけにする
