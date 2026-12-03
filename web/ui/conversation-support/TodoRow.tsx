@@ -2,7 +2,7 @@ import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import type { SurfaceRoot } from '../components/MessageOverlays';
 
-type Labels = { human: string; child: string; more: string };
+type Labels = { human: string; child: string; more: string; wakeConfirm: string; wakeBack: string; wakeCancel: string };
 
 export function mountTodoRow(root: SurfaceRoot, labels: Labels) {
   flushSync(() => root.render(<>
@@ -22,7 +22,11 @@ export function mountTodoRow(root: SurfaceRoot, labels: Labels) {
           <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.01M12 12v.01M12 19v.01" strokeWidth="2.6" /></svg>
         </Button>
         <span className="td-wake-menu" hidden>
-          <Button className="td-wake-cancel" hidden /><span className="td-wake-confirm" hidden />
+          <Button className="td-wake-cancel" hidden /><span className="td-wake-confirm" hidden>
+            <strong>{labels.wakeConfirm}</strong>
+            <Button className="btn td-wake-back">{labels.wakeBack}</Button>
+            <Button className="btn btn-primary td-wake-do">{labels.wakeCancel}</Button>
+          </span>
         </span>
       </div>
     </div>

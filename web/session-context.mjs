@@ -258,6 +258,9 @@ export function setupSessionContext({ operations, preview, session, info, refres
     return { row, body };
   }
   const about = n => t('sessionContext.amount.about', { n: fmt.number(n) });
+  function grouped(k, rows, make) {
+    for (const group of instructionGroups(rows, make)) k.append(el('p', 'scx-grp', group.label), ...group.rows);
+  }
 
   // ---------------------------------------------------------------- 指示の量の面（「① 量を見せる」）
   // 数えるのは毎ターン最初に読み込まれる指示だけ（条件付きの rules・Skills の本文・MCP のツール定義・履歴は数えない）。

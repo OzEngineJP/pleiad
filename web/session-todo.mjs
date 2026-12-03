@@ -187,7 +187,8 @@ export function createSessionTodo(o) {
   /* ---- 行・箱の要素 ---- */
   function itemEl(cls) {
     const node = el('div', cls);
-    node._unmount = o.mountRow(node, { human: t('todo.humanWaiting'), child: t('todo.child'), more: t('todo.more') });
+    node._unmount = o.mountRow(node, { human: t('todo.humanWaiting'), child: t('todo.child'), more: t('todo.more'),
+      wakeConfirm: t('todo.wake.confirm'), wakeBack: t('todo.wake.back'), wakeCancel: t('todo.wake.doCancel') });
     const part = (selector) => node.querySelector(selector);
     node._p = {
       mark: part('.td-mark'), text: part('.td-text'), meta: part('.td-meta'),
@@ -196,6 +197,7 @@ export function createSessionTodo(o) {
       wakeTime: part('.td-wake time'), wakeText: part('.td-wake-text'),
       wakeActions: part('.td-wake-actions'),
       wakeMenu: part('.td-wake-menu'), wakeCancel: part('.td-wake-cancel'), wakeConfirm: part('.td-wake-confirm'),
+      wakeBack: part('.td-wake-back'), wakeDo: part('.td-wake-do'),
       foot: part('.td-foot'), by: part('.td-by'), byLogo: part('.td-logo'), byText: part('.td-by > span:last-child'),
       badge: part('.td-badge'), badgeN: part('.td-badge > span'), more: part('.td-more'),
     };
@@ -213,7 +215,7 @@ export function createSessionTodo(o) {
     wakeAction = step ? { id, step } : null;
     refresh();
     const row = els.get(id)?._p;
-    const focus = step === 'confirm' ? row?.wakeConfirm.querySelector('.td-wake-back')
+    const focus = step === 'confirm' ? row?.wakeBack
       : step === 'menu' ? row?.wakeCancel : row?.wakeActions;
     focus?.focus({ preventScroll: true });
   }
@@ -237,15 +239,8 @@ export function createSessionTodo(o) {
   }
   function paintWakeConfirm(p, it, wake, confirming) {
     p.wakeConfirm.hidden = !confirming;
-    if (!confirming) { p.wakeConfirm.replaceChildren(); return; }
-    if (p.wakeConfirm.firstChild) return;
-    const back = el('button', 'btn td-wake-back', t('todo.wake.back'));
-    back.type = 'button';
-    back.onclick = (event) => { event.stopPropagation(); showWakeAction(it.id, 'menu'); };
-    const cancel = el('button', 'btn btn-primary td-wake-do', t('todo.wake.doCancel'));
-    cancel.type = 'button';
-    cancel.onclick = (event) => { event.stopPropagation(); void cancelWake(it, wake); };
-    p.wakeConfirm.replaceChildren(el('strong', null, t('todo.wake.confirm')), back, cancel);
+    p.wakeBack.onclick = confirming ? (event) => { event.stopPropagation(); showWakeAction(it.id, 'menu'); } : null;
+    p.wakeDo.onclick = confirming ? (event) => { event.stopPropagation(); void cancelWake(it, wake); } : null;
   }
   function fillFoot(p, it) {
     p.owner.hidden = !it.assignee;
