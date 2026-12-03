@@ -1,6 +1,10 @@
 import { useRef } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Button } from '../../components/Button';
+
+export function Switch({ checked, ...props }: Omit<ComponentProps<typeof Button>, 'role' | 'aria-checked'> & { checked: boolean }) {
+  return <Button className="cx-sw" {...props} role="switch" aria-checked={checked} />;
+}
 
 export function SwitchRow({ label, description, name = label, checked, disabled, change, status }: {
   label: string;
@@ -17,7 +21,7 @@ export function SwitchRow({ label, description, name = label, checked, disabled,
   }}>
     <div className="nf-info"><span className="nf-label">{label}</span>{description && <small>{description}</small>}</div>
     {status}
-    <Button className="cx-sw" ref={control} role="switch" aria-checked={checked} aria-label={name}
+    <Switch ref={control} checked={checked} aria-label={name}
       disabled={disabled} onClick={change} />
   </div>;
 }

@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { t as tr, setLanguage } from '../../web/i18n.mjs';
-import { inboxDiffOps, inboxSub, inboxRow, inboxHiddenNotes, sizeText } from '../../web/plus-inbox.mjs';
+import { inboxDiffOps, inboxSub, inboxHiddenNotes, sizeText } from '../../web/plus-inbox.mjs';
 
 export const name = 'plus-inbox-ui';
 export const title = '同期の届いた変更: 1 件ずつ開く・差分（変更・新しいファイル・削除）・取り込む／捨てる・押した後の 1 行・手元が変わったときは取り込めない・新しい版が届いた・文字でない中身は大きさと sha256 ともう一度の確かめ・見えない文字・「すべて取り込む」は無い';
@@ -29,6 +29,7 @@ const DETAILS = {
 export default async function (t) {
   const before = (await import('../../web/i18n.mjs')).lang;
   const { PlusInbox } = await loadReactView(new URL('../../web/ui/frame/settings/PlusInbox.tsx', import.meta.url));
+  const { PlusSyncInboxRow } = await loadReactView(new URL('../../web/ui/frame/settings/PlusSync.tsx', import.meta.url));
   const env = makeEnv();
   const host = document.createElement('div');
   document.body.append(host);
@@ -130,6 +131,10 @@ export default async function (t) {
     t.ok('空なら「届いた変更はありません」の一言', text(renderInbox({ items: [], ...deps })).includes(tr('settings.plus.inboxEmpty')));
 
     // 同期の行（plus-sync から使う）
+    const inboxRow = (count, open) => {
+      flushSync(() => root.render(createElement(PlusSyncInboxRow, { count, open })));
+      return host.firstElementChild;
+    };
     const row = inboxRow(5, () => calls.push(['open']));
     row.click();
     t.ok('「届いた変更 5 件」の行は押すと開く', deepText(row).includes('届いた変更 5 件') && calls.at(-1)[0] === 'open');

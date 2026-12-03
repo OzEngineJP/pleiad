@@ -2,6 +2,7 @@ import { t } from '../../../i18n.mjs';
 import { inboxDiffOps, inboxHiddenNotes, inboxSub, sizeText } from '../../../plus-inbox.mjs';
 import { Button } from '../../components/Button';
 import { LineDifference } from '../../patterns/LineDifference';
+import { RemoteSpinner } from './PlusSync';
 
 type Item = { id: string; path: string; kind: string; at?: string; fromName?: string };
 type Detail = {
@@ -24,8 +25,7 @@ const errorText: Record<string, () => string> = {
 
 function InboxLoading() {
   return <p className="rm-wait" role="status">
-    <svg className="rm-spin" viewBox="0 0 16 16" aria-hidden="true"><circle className="rm-spin-track" cx="8" cy="8" r="6" />
-      <path className="rm-spin-arc" d="M8 2a6 6 0 0 1 6 6" /></svg>
+    <RemoteSpinner />
     <span>{t('settings.plus.inboxLoading')}</span>
   </p>;
 }

@@ -6,22 +6,9 @@
 // 文字として見せられないものは、大きさと sha256 と警告を出し、「取り込む」の後にもう一度確かめる。
 // 見えない文字（向きを変える制御文字・幅の無い文字）は差分の中で ⟨U+XXXX⟩ と書き、改行コードだけの違いも一言出す。
 // 差分と通知文の組み立て。画面は web/ui/frame/settings/PlusInbox.tsx。
-import { el, relTime } from './dom.mjs';
+import { relTime } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { button, rmIcon } from './remote-parts.mjs';
 import { lineDiff } from './line-diff.mjs';
-
-/** 「同期」のまとまりの行「届いた変更 N 件」。押すと届いた変更の面を開く */
-export function inboxRow(count, onOpen) {
-  const row = button('', onOpen, 'rm-row');
-  row.dataset.fk = 'syncInbox';
-  const text = el('span', 'rm-rt');
-  text.append(el('span', 'rm-nm', t('settings.plus.syncInbox', { count })));
-  const end = el('span', 'rm-end');
-  end.append(rmIcon('chevron'));
-  row.append(el('span', 'card-kind', '◆'), text, end);
-  return row;
-}
 
 /** 文字の行（終わりの改行 1 つが作る空の行は落とす） */
 const linesOf = s => {

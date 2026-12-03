@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { inMobileShell } from '../../../remote-badge.mjs';
-import { paintInto, focusRemoteControl } from '../../../remote-parts.mjs';
+import { focusRemoteControl } from '../../../remote-parts.mjs';
 import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from '../../../plus-billing.mjs';
 import { resetDateText } from '../../../plus-key-row.mjs';
 import { PlusInbox } from './PlusInbox';
-import { renderSync } from '../../../plus-sync.mjs';
+import { PlusSync, RemoteSpinner } from './PlusSync';
 import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
 import { ExternalMark, PlusAccountRow, PlusEntriesSection, PlusRemoteLink } from './plus-page';
@@ -29,15 +29,6 @@ function AccountRow({ account, t }: { account: Account; t: Translate }) {
   return <PlusAccountRow email={account.email} provider={account.provider} t={t} />;
 }
 
-function PlusSync({ view }: { view: ReturnType<Source['getSnapshot']>['sync'] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (ref.current) paintInto(ref.current, JSON.stringify(view), () => renderSync(view));
-  }, [view]);
-  return <div ref={ref} id="plusSyncSection" />;
-}
-
-
 function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions & {
   t: Translate; state: ReturnType<Source['getSnapshot']>;
 }) {
@@ -51,8 +42,7 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
   if (status.state === 'maintenance') return <>{warning}<p className="rm-warn">{t('settings.plus.maintenance')}</p>
     {status.signedIn && account && <>{heading}<AccountRow account={account} t={t} /></>}</>;
   if (phase === 'waiting' || phase === 'finishing') return <>{warning}<p className="rm-wait" role="status">
-    <svg className="rm-spin" viewBox="0 0 16 16" aria-hidden="true"><circle className="rm-spin-track" cx="8" cy="8" r="6" />
-      <path className="rm-spin-arc" d="M8 2a6 6 0 0 1 6 6" /></svg><span>{t('settings.plus.signingIn')}</span></p>
+    <RemoteSpinner /><span>{t('settings.plus.signingIn')}</span></p>
     <div className="rm-acts"><Button className="btn" data-fk="cancel" onClick={() => source.send('plusLoginCancel')}>{t('settings.plus.cancel')}</Button></div></>;
   if (phase === 'failed') return <>{warning}<p className="rm-err" role="alert">{t('settings.plus.signInFailed')}</p>
     <div className="rm-acts"><Button className="btn btn-primary" data-fk="retry" onClick={() => source.send('plusLogin')}>{t('settings.plus.tryAgain')}</Button></div></>;

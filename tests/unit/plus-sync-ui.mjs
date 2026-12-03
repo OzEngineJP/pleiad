@@ -1,13 +1,16 @@
-// 設定 › Pleiad Plus の「同期」（web/plus-sync.mjs）: 状態ごとの行とボタン・書式（DOM の代役）
-import { renderSync, syncTimeText, megaBytes, syncCodeText } from '../../web/plus-sync.mjs';
+// 設定 › Pleiad Plus の「同期」: 状態ごとの行とボタン・書式。
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { makeEnv } from '../lib/window-env.mjs';
+import { loadReactView } from '../lib/load-react-view.mjs';
+import { syncTimeText, megaBytes, syncCodeText } from '../../web/plus-sync.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 
 export const name = 'plus-sync-ui';
-export const title = '設定 › Pleiad Plus の同期: 状態ごとの中身・確かめ・鍵を待つ場面と始め直しの窓・登録の外れ・前の鍵で確かめられない鍵・前の版の api・時刻と MB の書式（DOM の代役）';
+export const title = '設定 › Pleiad Plus の同期: 状態ごとの中身・確かめ・鍵を待つ場面と始め直しの窓・登録の外れ・前の鍵で確かめられない鍵・前の版の api・時刻と MB の書式';
 
 const text = nodes => nodes.map(n => n.textContent).join(' ');
-// 子を足したボタン（button('') の後に append）は、代役では textContent が空のままなので葉を集める
-const deepText = n => (n.children?.length ? n.children.map(deepText).join('') : (n.textContent ?? ''));
 function byFk(nodes, fk) {
   const walk = n => {
     if (n.dataset?.fk === fk) return n;
@@ -36,6 +39,24 @@ const liveOf = nodes => {
 const BASE = { state: 'idle', lastSyncedAt: '2026-10-21T05:00:00Z', totalBytes: 0, limitBytes: 0, conflicts: 0, error: null };
 
 export default async function (t) {
+  const { PlusSync } = await loadReactView(new URL('../../web/ui/frame/settings/PlusSync.tsx', import.meta.url));
+  const env = makeEnv();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    assertions(t, ({ now, ...view }) => {
+      flushSync(() => root.render(createElement(PlusSync, { view, now })));
+      return Array.from(host.firstElementChild.children);
+    });
+  } finally {
+    root.unmount();
+    await new Promise(resolve => setImmediate(resolve));
+    env.restore();
+  }
+}
+
+function assertions(t, renderSync) {
   const calls = [];
   const deps = { onToggle: v => calls.push(['toggle', v]), onNow: () => calls.push(['now']), onAskReset: () => calls.push(['askReset']), onCancelReset: () => calls.push(['cancelReset']), onReset: () => calls.push(['reset']), onOpenConflicts: () => calls.push(['openConflicts']) };
   const render = (sync, extra = {}) => renderSync({ enabled: true, sync, ...deps, ...extra });
@@ -43,7 +64,7 @@ export default async function (t) {
   // 見出し・スイッチ・「同期するもの」はいつも出る
   let nodes = render(BASE);
   t.ok('見出し「同期」とスイッチ（既定は入）と「同期するもの」', text(nodes).includes('同期') && switchOf(nodes)?.getAttribute('aria-checked') === 'true' && text(nodes).includes('同期するもの'));
-  byFk(nodes, 'syncToggle').onclick();
+  byFk(nodes, 'syncToggle').click();
   t.ok('スイッチは onToggle(false) を呼ぶ', calls.at(-1)[0] === 'toggle' && calls.at(-1)[1] === false);
   t.ok('「同期するもの」の中身は箇条書きの 5 項目（「同期しない」・暗号の一言は出さない）',
     text(nodes).includes('設定（PC ごとの値・パス・リモート・秘密を除く）') && text(nodes).includes('~/.claude/skills') && text(nodes).includes('~/.agents/skills') && text(nodes).includes('Pleiad の skill') && text(nodes).includes('Claude・Codex・Gemini の全体の指示ファイル')
@@ -53,7 +74,7 @@ export default async function (t) {
   // enabled: false → 状態の行は出さない（スイッチだけ残る）
   nodes = renderSync({ enabled: false, sync: { ...BASE, state: 'idle' }, ...deps });
   t.ok('enabled=false → スイッチは切で、状態の行は出さない', switchOf(nodes).getAttribute('aria-checked') === 'false' && !text(nodes).includes('最後の同期') && liveOf(nodes) === null);
-  byFk(nodes, 'syncToggle').onclick();
+  byFk(nodes, 'syncToggle').click();
   t.ok('切のスイッチは onToggle(true)', calls.at(-1)[0] === 'toggle' && calls.at(-1)[1] === true);
 
   // disabled: 状態の行は出さない
@@ -83,13 +104,13 @@ export default async function (t) {
   nodes = waiting({ kind: 'approval', approvers: ['desk'], deniedAt: startsAt, code: '731058' });
   t.ok('許可されなければ次に進める時間だけを案内する', text(nodes).includes('1 時間たつと') && !text(nodes).includes('731 058'));
   nodes = waiting({ kind: 'preparing', relogin: true }, { onLogin: () => calls.push(['login']) });
-  byFk(nodes, 'syncRelogin').onclick();
+  byFk(nodes, 'syncRelogin').click();
   t.ok('ログインし直す案内と操作', text(nodes).includes('ログインし直してください') && calls.at(-1)[0] === 'login');
   nodes = waiting({ kind: 'restarted', keyId: 'key-9', byName: 'tablet' }, { onAcceptRestart: id => calls.push(['restart', id]) });
   const accept = byFk(nodes, 'syncAcceptRestart');
   t.ok('始め直された同期には利用者が相手を確認してから加わる', text(nodes).includes('tablet で同期が始め直されました')
     && text(nodes).includes('知らない PC なら') && accept?.textContent === 'tablet と同期する');
-  accept.onclick();
+  accept.click();
   t.ok('始め直しの選択には表示した鍵の ID を送る', calls.at(-1).join() === 'restart,key-9');
 
   // syncing
@@ -99,7 +120,7 @@ export default async function (t) {
   nodes = render(BASE);
   t.ok('同期済みと時刻はスイッチの行にあり、操作は「今すぐ同期」', line(nodes)?.textContent.includes('同期済み')
     && buttonTexts(nodes).join() === '今すぐ同期');
-  byFk(nodes, 'syncNow').onclick();
+  byFk(nodes, 'syncNow').click();
   t.ok('「今すぐ同期」は onNow', calls.at(-1)[0] === 'now');
 
   // quota: 赤・使用量・新しいものは送られない・「同期をリセット」
@@ -132,15 +153,15 @@ export default async function (t) {
   // 確かめ: 題・本文・「リセットする」「やめる」
   nodes = render({ ...BASE, state: 'quota' }, { confirming: true });
   t.ok('確かめ: 題と本文と 2 ボタン', text(nodes).includes('同期をリセットしますか？') && text(nodes).includes('サーバーの同期のデータを消して、この PC の内容で始め直します') && buttonTexts(nodes).includes('リセットする') && buttonTexts(nodes).includes('やめる'));
-  byFk(nodes, 'syncResetNo').onclick();
+  byFk(nodes, 'syncResetNo').click();
   t.ok('「やめる」は onCancelReset', calls.at(-1)[0] === 'cancelReset');
-  byFk(nodes, 'syncResetYes').onclick();
+  byFk(nodes, 'syncResetYes').click();
   t.ok('「リセットする」は onReset', calls.at(-1)[0] === 'reset');
 
   // 競合: 1 件以上で行と「フォルダーを開く」と 30 日
   nodes = render({ ...BASE, conflicts: 3 });
   t.ok('競合 3: 文と「フォルダーを開く」と 30 日', text(nodes).includes('3 件の古い方を残しました') && buttonTexts(nodes).includes('フォルダーを開く') && text(nodes).includes('30 日で消えます'));
-  byFk(nodes, 'syncOpenConflicts').onclick();
+  byFk(nodes, 'syncOpenConflicts').click();
   t.ok('「フォルダーを開く」は onOpenConflicts', calls.at(-1)[0] === 'openConflicts');
   nodes = render({ ...BASE, conflicts: 0 });
   t.ok('競合 0: 行は出さない', !text(nodes).includes('古い方を残しました'));
@@ -148,8 +169,8 @@ export default async function (t) {
   // 届いた変更: 1 件以上で「届いた変更 N 件」の行（◆・山）。0 件・同期を切っているときは出さない
   nodes = render({ ...BASE, inbox: 2 }, { onOpenInbox: () => calls.push(['openInbox']) });
   const inx = byFk(nodes, 'syncInbox');
-  t.ok('届いた変更 2: 「届いた変更 2 件」の行（button.rm-row・◆）', inx?.tagName === 'BUTTON' && inx.className.includes('rm-row') && deepText(inx).includes('届いた変更 2 件') && deepText(inx).includes('◆'));
-  inx.onclick();
+  t.ok('届いた変更 2: 「届いた変更 2 件」の行（button.rm-row・◆）', inx?.tagName === 'BUTTON' && inx.className.includes('rm-row') && inx.textContent.includes('届いた変更 2 件') && inx.textContent.includes('◆'));
+  inx.click();
   t.ok('「届いた変更」の行は onOpenInbox', calls.at(-1)[0] === 'openInbox');
   t.ok('届いた変更 0: 行は出さない', byFk(render({ ...BASE, inbox: 0 }), 'syncInbox') === null && byFk(render(BASE), 'syncInbox') === null);
   t.ok('同期を切っているとき（disabled）は、届いた変更の行も出さない', byFk(render({ ...BASE, state: 'disabled', inbox: 2 }), 'syncInbox') === null);
@@ -158,7 +179,7 @@ export default async function (t) {
     { now: nowScene, onRecoveryStop: () => calls.push(['stop']) });
   t.ok('登録が外れた PC に始め直しの知らせと期限を表示する', text(nodes).includes('tablet が同期を始め直そうとしています')
     && text(nodes).includes('09:05 に始め直されます') && !line(nodes));
-  byFk(nodes, 'syncRecoveryStop').onclick();
+  byFk(nodes, 'syncRecoveryStop').click();
   t.ok('「止める」は始め直しを止める操作を呼ぶ', calls.at(-1)[0] === 'stop');
   t.ok('止めたあとに結果を表示する', text(render(BASE, { recoveryNote: 'stopped' })).includes('止めました'));
   const sharedTo = [{ name: 'desk', at: startsAt }];

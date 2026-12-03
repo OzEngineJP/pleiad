@@ -14,7 +14,6 @@ import { button, rmIcon, keyValues, errorLine, waitLine, paintInto, focusRemoteC
 import { openExternalLink } from './link-open.mjs';
 import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from './plus-billing.mjs';
 import { inMobileShell } from './remote-badge.mjs';
-import { renderSync } from './plus-sync.mjs';
 import { loadingMark } from './plus-key-row.mjs';
 
 /** ボタン。外のブラウザーで開くものは外へのリンクの印を付ける */
@@ -68,11 +67,10 @@ export function planValue(s, { retrying = false, onRetry = () => {} } = {}) {
  * @param openExternal  URL を外のブラウザーで開く受け手
  * @param askRebind / cancelRebind  「つなぎ直す」の確かめの出し入れ（画面の中だけの状態）
  * @param confirming  確かめを出しているか
- * @param syncView    「同期」の中身に渡す引数（web/plus-sync.mjs の renderSync）
  * @param retrying / onRetry  プランを読めなかったときの「再試行」（読み直している間は場所取りに戻す）
  * @param reregister  利用者が外した PC を登録し直す（plus.hostReregister 操作）
  */
-export function renderPlus(status, { send = () => {}, openExternal = () => {}, askRebind = () => {}, cancelRebind = () => {}, confirming = false, syncView = {},
+export function renderPlus(status, { send = () => {}, openExternal = () => {}, askRebind = () => {}, cancelRebind = () => {}, confirming = false,
   retrying = false, onRetry = () => {}, reregister = () => {}, openBilling = openExternal, onBillingRefresh = () => {} } = {}) {
   const s = status ?? {};
   const account = s.account ?? null;
@@ -168,14 +166,6 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
     out.push(el('p', 'rm-weak', t('settings.plus.usage', { used, limit, date })));
     if ((account.usage.credits ?? 0) >= (account.limits.creditsPerMonth ?? Infinity)) out.push(el('p', 'rm-warn', t('settings.plus.limitReached')));
   }
-  // 同期（web/plus-sync.mjs）。plus のときだけ
-  if (account?.status === 'plus') {
-    const sync = el('div', null);
-    sync.id = 'plusSyncSection';
-    sync.append(...renderSync(syncView));
-    out.push(sync);
-  }
-
   // この PC の行（host は B4 が埋める。null なら出さない）
   // ほかのアカウントの PC と同じ鍵で登録できないときは「つなぎ直す」を確かめる
   const rebindRow = () => {
@@ -220,16 +210,15 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
   return out;
 }
 
-export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => ({}), refreshBilling, mountApproval }) {
+export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => ({}), refreshBilling }) {
   const root = document.getElementById('plusPanel');
   const tab = document.getElementById('plusTab');
   const source = createPlusSettings({ request, getPrefs, refreshBilling });
-  mountApproval?.(source);
   let lastFocus;
   let inboxSurface;
   function paint() {
     const state = source.getSnapshot();
-    const { status, inbox, focusRequest, sync, confirming, retrying, message, autoNotice } = state;
+    const { status, inbox, focusRequest, confirming, retrying, message, autoNotice } = state;
     if (status) tab.hidden = status.available === false;
     if (inbox) {
       void import('./generated/react.mjs').then(({ mountPlusInbox }) => {
@@ -246,9 +235,9 @@ export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => (
     }
     inboxSurface?.dispose();
     inboxSurface = null;
-    paintInto(root, JSON.stringify([status, confirming, retrying, message, autoNotice, sync]), () => {
+    paintInto(root, JSON.stringify([status, confirming, retrying, message, autoNotice]), () => {
       const nodes = renderPlus(status, { send: source.send, openExternal: openExternalLink, askRebind: source.askRebind,
-        cancelRebind: source.cancelRebind, confirming, syncView: sync, retrying, onRetry: source.retryPlan, reregister: source.hostReregister,
+        cancelRebind: source.cancelRebind, confirming, retrying, onRetry: source.retryPlan, reregister: source.hostReregister,
         openBilling: source.openBilling, onBillingRefresh: () => source.billingRefresh(true) });
       if (autoNotice) nodes.unshift(autoNoticeRow());
       if (message) nodes.push(errorLine(message));
