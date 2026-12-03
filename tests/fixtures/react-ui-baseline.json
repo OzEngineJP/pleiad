@@ -918,8 +918,6 @@
     "web/visualize-frame.mjs dom document.body": 1,
     "web/visualize-frame.mjs dom document.documentElement": 2,
     "web/visualize-frame.mjs dom querySelectorAll": 2,
-    "web/visualize-widen.mjs dom document.body": 1,
-    "web/visualize-widen.mjs dom innerHTML": 1,
     "web/voice/chat-send.mjs command injected": 1,
     "web/voice/delivery.mjs control button": 1,
     "web/voice/delivery.mjs dom createTextNode": 3,

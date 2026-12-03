@@ -50,7 +50,7 @@ try {
 <main><div id="thread"><div class="mw"><div class="mw-gutter"></div><div class="mw-body" id="body"></div></div></div></main>
 <script type="module">
 import { createThreadPresentation } from '/web/generated/react.mjs';
-import { configureIsolatedOrigin, configureVisualizationTabs } from '/visualize-frame.mjs';
+import { configureIsolatedOrigin, configureVisualizationTabs } from '/web/visualize-frame.mjs';
 window.opened = [];
 configureIsolatedOrigin({ port: ${isolated.port} });
 configureVisualizationTabs({ sessionId: () => 'one', connected: () => true, openTab: args => window.opened.push(args) });
@@ -158,6 +158,11 @@ window.ready = true;
   ok('キーボード（フォーカス + Enter）でも広げられる', (await geo()).widened);
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => !document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'), null, { timeout: 5000 });
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'));
+  ok('Escape で元の幅に戻る', !(await geo()).widened);
 
   // マウスをカードの外へ → .point が外れ、操作列が引っ込む
   await page.evaluate(() => document.querySelector('.visualize-widen').blur());

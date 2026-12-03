@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { fileReference, baseName } from '../../file-reference.mjs';
 import { safeUrl } from '../../md-render.mjs';
 import { fetchPresentBody, isLazy, presentBodyUrl, whenNear } from '../../present-lazy.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, withCsp } from '../../render.mjs';
 import { moreIcon, openInBrowserIcon, panelIcon } from '../../icons.mjs';
 import { openVisualizationTab, visualizationBundleNotice, visualizationFrame, visualizationOsAllowed } from '../../visualize-frame.mjs';
-import { wireWiden } from '../../visualize-widen.mjs';
+import { observeWideCard } from '../../visualize-widen.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
 import { PresentWait } from './HistoryWait';
@@ -73,7 +73,25 @@ function VisualizationImage({ content, event, body }: { content: string; event: 
 
 function VisualizationTools({ event, card, label }: { event: PresentEvent; card: HTMLElement; label: string }) {
   const { bundle, path = '', caption = '' } = event;
-  const widen = useCallback((button: HTMLButtonElement | null) => { if (button) wireWiden(card, button); }, [card]);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    card.classList.add('visualize-widen-able');
+    return () => {
+      card.classList.remove('visualize-widen-able');
+      card.style.removeProperty('--widen-l');
+      card.style.removeProperty('--widen-r');
+    };
+  }, [card]);
+  useLayoutEffect(() => {
+    if (!wide) return;
+    const unobserve = observeWideCard(card, () => setWide(false));
+    card.classList.add('visualize-widened');
+    return () => {
+      unobserve();
+      card.classList.remove('visualize-widened');
+    };
+  }, [card, wide]);
+  const widenLabel = t(wide ? 'timeline.present.narrow' : 'timeline.present.widen');
   const withContent = (use: (content: string) => void) => isLazy(event, 'content')
     ? fetchPresentBody(presentBodyUrl(event, 'content')).then(use).catch(() => {}) : use(event.content ?? '');
   const icon = (html: string) => <span style={{ display: 'contents' }}
@@ -83,7 +101,12 @@ function VisualizationTools({ event, card, label }: { event: PresentEvent; card:
   };
   return <span className="present-tools" role="group" aria-label={t('filePreview.visual.actions')}>
     <span className="visualize-title">{label} · {caption}</span>
-    <Button className="h-btn h-icon" ref={widen} />
+    <Button className="h-btn h-icon visualize-widen" title={widenLabel} aria-label={widenLabel}
+      onClick={() => setWide(value => !value)}>
+      <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={wide
+        ? 'M3 12h6.5M21 12h-6.5M6.5 8.5L10 12l-3.5 3.5M17.5 8.5L14 12l3.5 3.5'
+        : 'M3.5 12h17M7.5 8l-4 4 4 4M16.5 8l4 4-4 4'} /></svg>
+    </Button>
     <Button className="h-btn h-icon visualize-open" title={t('timeline.present.open')} aria-label={t('timeline.present.open')}
       onClick={click => {
         click.stopPropagation();

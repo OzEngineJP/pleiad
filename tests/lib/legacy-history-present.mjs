@@ -3,7 +3,6 @@ import { fileReference, baseName } from '../../web/file-reference.mjs';
 import { langFromPath, esc, fileAnchor } from '../../web/md-render.mjs';
 import { codeBlock, presentImg, withCsp } from '../../web/render.mjs';
 import { visualizationFrame, openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed } from '../../web/visualize-frame.mjs';
-import { wireWiden } from '../../web/visualize-widen.mjs';
 import { el } from "../../web/dom.mjs";
 import { t } from "../../web/i18n.mjs";
 import { moreIcon, panelIcon, openInBrowserIcon } from '../../web/icons.mjs';
@@ -108,9 +107,10 @@ export function renderPresent(ev) {
         return b;
       };
       // 「広げる / 元の幅に戻す」はその場で広げるだけ（列の幅を越えて本文の領域の右端まで。web/visualize-widen.mjs）。
-      // 「ページで開く」は別のボタン: 会話の Chrome のタブへ、無ければ右の欄へ映す（狭い画面は右の欄）
-      const widen = tool('', '');
-      wireWiden(card, widen);
+      // 「ページで開く」は別のボタン: 会話の Chrome のタブへ、無ければ右の欄へ映す（ADR 0295 の 4。狭い画面は右の欄）
+      card.classList.add('visualize-widen-able');
+      tool('<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17M7.5 8l-4 4 4 4M16.5 8l4 4-4 4"/></svg>',
+        t('timeline.present.widen'), 'visualize-widen');
       const open = tool(panelIcon, t('timeline.present.open'), 'visualize-open');
       open.addEventListener('click', event => {
         if (openVisualizationTab(e.bundle, open, e.caption ?? '', e.path)) { event.stopImmediatePropagation(); return; }
