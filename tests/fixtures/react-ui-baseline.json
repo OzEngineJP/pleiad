@@ -455,8 +455,6 @@
     "web/file-actions.mjs dom el": 6,
     "web/file-actions.mjs dom innerHTML": 2,
     "web/file-actions.mjs dom querySelector": 6,
-    "web/file-preview-content.mjs dom createElement": 1,
-    "web/file-preview-content.mjs dom innerHTML": 1,
     "web/file-preview-content.mjs dom querySelectorAll": 1,
     "web/file-preview.mjs control button": 1,
     "web/file-preview.mjs dom document.body": 8,

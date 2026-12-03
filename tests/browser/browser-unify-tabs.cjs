@@ -42,7 +42,9 @@ const entryButton=document.querySelector('#browserEntry');
 window.entry=setupBrowserEntry({button:entryButton,present:mountBrowserEntry(entryButton),bindClick:true,chrome:()=>chromeFixture,windows:{has:()=>false,operating:()=>window.agentOperating===true},getSessionId:()=>window.entrySid||'one',chromeAvailable:()=>true,getChromeState:()=>window.agentState||'idle',humanHeld:id=>holderStore.anyHuman(id),mobile:()=>matchMedia('(max-width:600px)').matches,tabs:id=>ui.tabsOf(id),openEntry:id=>ui.openEntry(id)});
 holderStore.onChange(()=>window.entry?.paint());
 matchMedia('(max-width:600px)').addEventListener('change',()=>window.entry?.paint());
-document.querySelector('#content').append((await markdownContent(__SAMPLE__)).article);
+const article=document.createElement('article'); article.className='body file-preview-document';
+await markdownContent(article,__SAMPLE__,async()=>{throw new Error('resource')},new AbortController().signal);
+document.querySelector('#content').append(article);
 window.ready=true;
 </script></html>`.replace('__SAMPLE__', JSON.stringify(sample).replaceAll('<', '\\u003c'));
   const server = http.createServer(async (req, res) => {

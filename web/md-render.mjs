@@ -321,7 +321,7 @@ function wordInner(s, at, delim) {
 
 /** リンク／画像を組み立てる。安全でない URL はリンクにせず、文字として出す */
 function link(isImg, label, href, title, options, depth, noLink = false) {
-  const { t, fileHref } = options;
+  const { t, fileHref, deferImages } = options;
   const raw = String(href ?? "").replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\]^_`{|}~\\])/g, "$1");
   const tt = title ? ` title="${esc(title)}"` : "";
   if (isImg) {
@@ -330,7 +330,8 @@ function link(isImg, label, href, title, options, depth, noLink = false) {
     if (u === null) return `<a class="md-link" href="${esc(safeUrl(raw) ?? "")}" target="_blank" rel="noopener noreferrer nofollow"${tt}>${inline(label, options, depth + 1, true)}</a>`;
     // ホストのファイルならパスを持たせ、下に所在の一行を添える（リンクの中では添えない）
     const file = u.startsWith("/local-file?") ? fileReference(u) : null;
-    const img = `<img class="md-img" src="${esc(u)}" alt="${esc(label)}"${tt}${file ? ` data-file-path="${esc(file.path)}"` : ""} loading="lazy" referrerpolicy="no-referrer">`;
+    const source = deferImages && !/^data:image\//i.test(u) ? 'data-preview-image' : 'src';
+    const img = `<img class="md-img" ${source}="${esc(u)}" alt="${esc(label)}"${tt}${file ? ` data-file-path="${esc(file.path)}"` : ""} loading="lazy" referrerpolicy="no-referrer">`;
     return file && !noLink ? `<span class="md-figure">${img}${whereHtml(file.path, t, fileHref)}</span>` : img;
   }
   const u = safeUrl(raw);
@@ -461,13 +462,13 @@ function structureOf(src) {
  * @param {string} src 生の markdown（信用しない）
  * @param {{t?: (key: string, values?: Record<string, unknown>) => string, document?: Document,
  *   mentionNames?: string[], mentionBots?: {id?: string, name?: string, color?: number}[], checklist?: boolean,
- *   fileHref?: (ref: {path: string, line?: number | null}) => string, mermaid?: boolean}} options
+ *   fileHref?: (ref: {path: string, line?: number | null}) => string, mermaid?: boolean, deferImages?: boolean}} options
  * @returns {string} エスケープ済みの HTML。メンションとチェックリストは渡された Document の未接続の要素で描く。
  */
-export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [], mentionBots = [], checklist = false, fileHref, mermaid = true } = {}) {
+export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [], mentionBots = [], checklist = false, fileHref, mermaid = true, deferImages = false } = {}) {
   const st = structureOf(src);
   if (!st) return "";
-  const options = { t, fileHref, mermaid };
+  const options = { t, fileHref, mermaid, deferImages };
   const html = st.root.children.map(node => topHtml(node, options)).join("");
   if (!document || (!mentionNames.length && !checklist)) return html;
   const template = document.createElement('template');

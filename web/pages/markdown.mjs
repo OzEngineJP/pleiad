@@ -3,27 +3,28 @@ import { api, followPageLink, pageUrl, request } from './bridge.mjs';
 
 const folder = path => path.replace(/[\\/]+/g, '/').replace(/\/[^/]*$/, '').toLowerCase();
 
-// The shared renderer escapes the Markdown. Bind each link and action in its detached article.
+// The shared renderer escapes the Markdown. Bind each link and action in the rendered article.
 export function markdownForFile(file) {
-  return async (source, loadAsset) => {
+  return async (article, source, loadAsset, signal) => {
     let bytes = 0;
-    const result = await markdownContent(source, async path => {
+    const note = await markdownContent(article, source, async path => {
       const asset = await loadAsset(path);
       bytes += asset.size;
       if (bytes > 8 * 1024 * 1024) throw new Error('resource-limit');
       return asset;
-    }, ({ path, line }) => pageUrl('file', path + (line ? `:${line}` : ''), { base:file.path }));
-    for (const link of result.article.querySelectorAll('a[data-file-path]')) {
+    }, signal, ({ path, line }) => pageUrl('file', path + (line ? `:${line}` : ''), { base:file.path }));
+    if (signal.aborted) return note;
+    for (const link of article.querySelectorAll('a[data-file-path]')) {
       const follow = event => followPageLink(event, link.href);
       link.addEventListener('click', follow);
       link.addEventListener('auxclick', follow);
     }
-    for (const copy of result.article.querySelectorAll('md-code-copy')) copy.setAttribute('data-quiet', '');
-    for (const dir of result.article.querySelectorAll('.file-where-dir')) if (folder(`${dir.title}/x`) === folder(file.path)) dir.remove();
-    for (const menu of result.article.querySelectorAll('[data-file-menu]')) menu.addEventListener('click', event => {
+    for (const copy of article.querySelectorAll('md-code-copy')) copy.setAttribute('data-quiet', '');
+    for (const dir of article.querySelectorAll('.file-where-dir')) if (folder(`${dir.title}/x`) === folder(file.path)) dir.remove();
+    for (const menu of article.querySelectorAll('[data-file-menu]')) menu.addEventListener('click', event => {
       request('file-menu', { path:menu.dataset.fileMenu, base:file.path, kind:'file', x:event.clientX, y:event.clientY });
     });
-    return result;
+    return note;
   };
 }
 

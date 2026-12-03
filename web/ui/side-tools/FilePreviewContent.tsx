@@ -26,7 +26,7 @@ export type FilePreviewContentProps = {
   line?: number | null;
   onOpen?: (item: DirectoryItem, element: HTMLElement) => void;
   onMenu?: (item: DirectoryItem, x: number, y: number, element: HTMLButtonElement) => void;
-  loadAsset?: (path: string, base: string, signal: AbortSignal) => Promise<Parameters<typeof markdownContent>[1] extends (...args: any[]) => Promise<infer Asset> ? Asset : never>;
+  loadAsset?: (path: string, base: string, signal: AbortSignal) => ReturnType<Parameters<typeof markdownContent>[2]>;
   renderHtml?: MediaRenderer;
   renderPdf?: MediaRenderer;
   renderMarkdown?: typeof markdownContent;
@@ -93,34 +93,35 @@ function RenderedDocument({ file, render, renderMarkdown, loadAsset, onNote, onD
   onDocumentRead?: FilePreviewContentProps['onDocumentRead']; translate: SideToolsTranslation;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const article = useRef<HTMLElement>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   useEffect(() => {
     const element = host.current;
     if (!element) return;
     const lifetime = new AbortController();
     setStatus('loading');
-    const content = element.ownerDocument.createElement('div');
-    element.append(content);
-    async function paint(container: HTMLElement) {
-      if (render) await render(container, file, lifetime.signal);
-      else if (renderMarkdown) {
-        const result = await renderMarkdown(file.text ?? '', (path: string) => {
+    const content = render && element.ownerDocument.createElement('div');
+    if (content) element.append(content);
+    async function paint() {
+      if (render && content) await render(content, file, lifetime.signal);
+      else if (renderMarkdown && article.current) {
+        const note = await renderMarkdown(article.current, file.text ?? '', (path: string) => {
           if (!loadAsset) return Promise.reject(new Error('resource'));
           return loadAsset(path, file.path, lifetime.signal);
-        });
-        if (lifetime.signal.aborted) return;
-        container.append(result.article);
-        onNote?.(String(result.note));
+        }, lifetime.signal);
+        if (!lifetime.signal.aborted) onNote?.(note);
       }
     }
-    void paint(content).then(
+    void paint().then(
       () => { if (!lifetime.signal.aborted) { setStatus('ready'); onDocumentRead?.(); } },
       error => { if (!lifetime.signal.aborted) { setStatus('failed'); onDocumentRead?.(error); } },
     );
-    return () => { lifetime.abort(); content.remove(); };
+    return () => { lifetime.abort(); if (content) content.remove(); };
   }, [file, loadAsset, onNote, onDocumentRead, render, renderMarkdown]);
   return <>
-    <div ref={host} hidden={status !== 'ready'} />
+    <div ref={host} hidden={status !== 'ready'}>
+      {renderMarkdown && <div><article className="body file-preview-document" ref={article} /></div>}
+    </div>
     {status === 'loading' && <DelayedWait label={t('filePreview.loading')}>{t('filePreview.loading')}</DelayedWait>}
     {status === 'failed' && !onDocumentRead && <div role="alert">{t('filePreview.error.preview')}</div>}
   </>;

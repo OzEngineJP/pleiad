@@ -26,22 +26,26 @@ export function parseTable(text, delimiter = ',', maxRows = 501, maxColumns = 10
 
 const dataUrl = file => `data:${file.mime};base64,${file.data}`;
 
-/** @param {string} text @param {(path: string) => Promise<{kind: string, size: number, mime: string, data: string}>} loadAsset
- * @param {NonNullable<Parameters<typeof renderMarkdown>[1]>['fileHref']} [fileHref] */
-export async function markdownContent(text, loadAsset, fileHref) {
-  const article = document.createElement('article'); article.className = 'body file-preview-document';
-  article.innerHTML = renderMarkdown(text, { t, fileHref, mermaid: !fileHref });
-  const notes = [];
+/** @param {HTMLElement} article @param {string} text
+ * @param {(path: string) => Promise<{kind: string, size: number, mime: string, data: string}>} loadAsset
+ * @param {AbortSignal} signal @param {NonNullable<Parameters<typeof renderMarkdown>[1]>['fileHref']} [fileHref] */
+export async function markdownContent(article, text, loadAsset, signal, fileHref) {
+  const range = article.ownerDocument.createRange();
+  range.selectNodeContents(article);
+  const html = renderMarkdown(text, { t, fileHref, mermaid: !fileHref, deferImages: true });
+  article.textContent = '';
+  article.append(range.createContextualFragment(html));
+  let missingImage = false;
   let count = 0;
-  for (const img of article.querySelectorAll('img')) {
-    const raw = img.getAttribute('src'); img.removeAttribute('src');
-    if (/^data:image\//i.test(raw)) { img.src = raw; continue; }
+  for (const img of article.querySelectorAll('img[data-preview-image]')) {
+    if (signal.aborted) break;
+    const raw = img.getAttribute('data-preview-image'); img.removeAttribute('data-preview-image');
     try {
       if (++count > 24) throw new Error('resource');
       const file = await loadAsset(fileReference(raw)?.path || raw);
       if (file.kind !== 'image' || file.size > 4 * 1024 * 1024) throw new Error('image');
-      img.src = dataUrl(file);
-    } catch { img.alt = unavailableAlt(img.alt); notes.push(t('filePreview.someImages')); }
+      if (!signal.aborted) img.src = dataUrl(file);
+    } catch { if (!signal.aborted) { img.alt = unavailableAlt(img.alt); missingImage = true; } }
   }
-  return { article, note:notes[0] || '' };
+  return missingImage ? t('filePreview.someImages') : '';
 }
