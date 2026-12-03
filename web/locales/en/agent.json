@@ -2190,6 +2190,10 @@
     "envelope": { "from": { "you": "You", "bot": "{{icon}} {{name}} (bot)", "agent": "An AI in a Chats conversation", "routine": "Routine", "system": "Pleiad" }, "reaction": "{{emoji}} was put on your post. Start of the post: {{text}}" },
     "stopped": "Stopped",
     "heldWake": "{{bot}} runs in {{mode}}, so {{from}}'s reply did not wake it. It wakes when a person @-mentions it.",
+    "initialCwd": {
+      "selected": "Working folder: {{cwd}}",
+      "approval": "Start {{bot}} in {{cwd}}?"
+    },
     "resting": {
       "limited": "{{bot}} hit its usage limit and is resting until about {{time}}. It cannot answer @-mentions until then.",
       "limitedNoTime": "{{bot}} hit its usage limit and cannot answer for a while.",

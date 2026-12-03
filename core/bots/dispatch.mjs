@@ -77,6 +77,9 @@ import { isSilentReply, speakingParts, stripSilentMark } from './silence.mjs';
 import { answerOf, asksQuestion, excerpt } from './reactions.mjs';
 import { quotedPost } from './quotes.mjs';
 import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
+import { defaultMode, realDirectory, threadCwdAllowed } from './sessions.mjs';
+import { suggestThreadCwd } from './thread-cwd.mjs';
+import { knownMode } from '../modes.mjs';
 
 /** ターンの投稿の本文を書き換える間隔の下限（ms）。全接続へ配る間隔と同じ */
 export const PROGRESS_INTERVAL_MS = 1000;
@@ -152,6 +155,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const threadChains = new Map();  // threadKey → スレッドの状態の書き換えの直列化
   const threadStates = new Map();  // threadKey → 最後に書いた ThreadState.state と live の印
   const creating = new Map();      // threadKey/botId → スレッドの会話を作っている最中
+  const choosingCwd = new Map();   // threadKey → 同じスレッドの最初の問い合わせ
   const startFailures = new Map(); // sessionId → 始められなかった回数（配り直しの上限用。始まったら消す）
   const stoppedKeys = new Set();   // 止めたスレッド（canStart の同期の判定用。人が書いたら外す）
   const failedKeys = new Set();    // 最後のターンが失敗で終わったスレッド
@@ -433,11 +437,25 @@ ${text}`;
     return Boolean(target && subject && strongerMode(target.entry, subject.entry));
   }
 
+  // 投稿の保存への応答は、人の承認を待たずに返す。配達は同じ処理で続ける。
+  function untilApproval(run, onApproval) {
+    const { promise, resolve } = Promise.withResolvers();
+    let waiting = false;
+    return Promise.race([run(() => { waiting = true; onApproval?.(); resolve(); }).catch(e => {
+      if (!waiting) throw e;
+      log('could not wake a bot after asking for approval:', errText(e));
+    }), promise]);
+  }
+
   /**
    * @ の宛先を決めて起こす。ターンの終わりに確定した返事も、同じ規則でここを通る。
    * extra: ops の channels.post が渡す。hold = 起こさない bot（承認の channels.wake に回した）・checked = 強さの確認は済み・origin = 起こして新しくできるスレッドの元
    */
-  async function route(post, channel, extra = {}) {
+  function route(post, channel, extra) {
+    return untilApproval(onApproval => routePost(post, channel, extra, onApproval));
+  }
+
+  async function routePost(post, channel, extra = {}, onApproval) {
     if (!await allowed()) return;
     try {
       if (closed || !post || post.deletedAt || !channel) return;
@@ -497,7 +515,9 @@ ${text}`;
       for (const botId of unique) {
         if (held.has(botId)) continue;
         const nextAction = isNextActionTarget(post, channel, botId);
-        const woken = await wake({ botId, channel, threadId, post, nextAction }).catch((e) => { log(`${botId} could not be woken:`, errText(e)); return null; });
+        const deliver = signalApproval => wake({ botId, channel, threadId, post, nextAction, onApproval: signalApproval })
+          .catch((e) => { log(`${botId} could not be woken:`, errText(e)); return null; });
+        const woken = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
         if (heard.length) addressed = woken;
       }
       if (heard.length) await overhear({ addressed, heard, channel, threadId, post, talkingTo: targets[0] ?? null });
@@ -556,7 +576,7 @@ ${text}`;
     if (!asked) return { woken: false, reason: 'notMentioned' };
     const threadId = channel.kind === 'dm' ? (post.threadId ?? null) : (post.threadId ?? post.id);
     if (await threadStopped(channel.id, threadId)) return { woken: false, reason: 'stopped' };
-    await wake({ botId, channel, threadId, post, approved: true });
+    await untilApproval(onApproval => wake({ botId, channel, threadId, post, approved: true, onApproval }));
     return { woken: true };
   }
 
@@ -760,8 +780,26 @@ ${text}`;
     return { withdrawn: true };
   }
 
+  function initialThreadCwd({ bot, channel, threadId, target }) {
+    const key = threadKeyOf(channel.id, threadId);
+    if (channel.cwd || !key || !host.internalCall) return null;
+    const pending = choosingCwd.get(key);
+    if (pending) return pending;
+    const work = (async () => {
+      const thread = await channels.threads.get(channel.id, threadId);
+      if (thread?.initialCwd !== undefined) return thread.initialCwd;
+      const cwd = await suggestThreadCwd({ host, channels, memory, bot, channel, threadId, target });
+      if (closed) return null;
+      await channels.threads.update(channel.id, threadId, { initialCwd: cwd });
+      if (cwd) await systemPost(channel.id, threadId, agentT(locale(), 'channel.initialCwd.selected', { cwd }), undefined, undefined, { kind: 'initialCwd' });
+      return cwd;
+    })().finally(() => choosingCwd.delete(key));
+    choosingCwd.set(key, work);
+    return work;
+  }
+
   /** この bot の、このスレッド（DM なら DM）の会話。無ければ作る */
-  async function sessionFor({ bot, channel, threadId, post, backend = null, cwd = null, limitedSession = null }) {
+  async function sessionFor({ bot, channel, threadId, post, backend = null, cwd = null, limitedSession = null, onApproval }) {
     const choose = async sessionId => {
       if (!limitedSession && sessionId && (active.has(sessionId) || starting.has(sessionId) || rt()?.turns?.has(sessionId))) {
         return botCandidates(botRoutingSettings(bot)).length > 1 ? { keep: true } : undefined;
@@ -775,7 +813,13 @@ ${text}`;
     }
     const key = `${threadKeyOf(channel.id, threadId)}/${bot.id}`;
     const running = creating.get(key);
-    if (running) return running;
+    if (running) {
+      if (onApproval) void running.approval.then(onApproval);
+      return running.work;
+    }
+    const { promise: approval, resolve: requestApproval } = Promise.withResolvers();
+    const controller = new AbortController();
+    if (onApproval) void approval.then(onApproval);
     const work = (async () => {
       const th = await channels.threads.get(channel.id, threadId);
       const known = th?.sessions?.[bot.id];
@@ -787,6 +831,30 @@ ${text}`;
         return existing;
       }
       if (existing && (!selection || selection.keep)) return existing;
+      if (!existing && !cwd && !channel.cwd) {
+        const suggested = await initialThreadCwd({ bot, channel, threadId, target: selection?.target });
+        const selectedBackend = suggested && (selection?.target?.backend ?? host.getBackend(backend ?? bot.backend));
+        if (suggested && selectedBackend && !controller.signal.aborted) {
+          const current = await getBot(bot.id);
+          const modes = selectedBackend.modes();
+          const mode = selection?.target?.mode ?? knownMode(modes, current?.mode) ?? defaultMode(modes);
+          if (current && await realDirectory(suggested) === suggested) {
+            if (await threadCwdAllowed(current, suggested, modes[mode])) cwd = suggested;
+            else if (host.approveThreadCwd && !controller.signal.aborted) {
+              const approved = await host.approveThreadCwd({ channelId: channel.id, threadId, bot: current, cwd: suggested,
+                signal: controller.signal, onOpen: requestApproval });
+              if (controller.signal.aborted) return;
+              const latest = await channels.get({ channelId: channel.id }).catch(() => null);
+              const source = post && await channels.getPost({ channelId: channel.id, postId: post.id }).catch(() => null);
+              if (!latest || latest.archivedAt || (post && (!source || source.deletedAt))) return;
+              if (approved && await realDirectory(suggested) === suggested) cwd = suggested;
+            }
+          }
+        }
+      } else if (existing && !cwd && !channel.cwd && th?.initialCwd) {
+        cwd = (await host.store.get(existing)).cwd;
+      }
+      if (closed || controller.signal.aborted || (post && (!await allowed() || await threadStopped(channel.id, threadId)))) return;
       const rootText = threadId === post?.id ? post.text : (await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null))?.text ?? '';
       const made = await bots.createSession({ botId: bot.id, channel, threadId, kind: 'thread', rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
       await channels.threads.update(channel.id, threadId, { sessions: { [bot.id]: made.sessionId } });
@@ -795,7 +863,7 @@ ${text}`;
       if (existing) await updateSidecar(existing, (sb) => (supersededByOf(sb) === made.sessionId ? null : { ...sb, supersededBy: made.sessionId })).catch(() => {});
       return made.sessionId;
     })().finally(() => creating.delete(key));
-    creating.set(key, work);
+    creating.set(key, { work, approval, controller });
     return work;
   }
 
@@ -804,20 +872,21 @@ ${text}`;
    * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。休憩中なら知らせずに配らない。
    * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない）
    */
-  async function wake({ botId, channel, threadId, post, approved = false, heard = false, talkingTo = null, nextAction = false }) {
-    const args = { botId, channel, threadId, post, approved, heard, talkingTo, nextAction };
+  async function wake({ botId, channel, threadId, post, approved = false, heard = false, talkingTo = null, nextAction = false, onApproval }) {
+    const args = { botId, channel, threadId, post, approved, heard, talkingTo, nextAction, onApproval };
     if (bots.withActivity) return bots.withActivity(botId, () => wakeOwned(args));
     return wakeOwned(args);
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, approved, heard, talkingTo, nextAction }) {
-    if (!await allowed()) return;
+  async function wakeOwned({ botId, channel, threadId, post, approved, heard, talkingTo, nextAction, onApproval }) {
+    if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
     // 使用量の上限で休憩中なら配らない（解除の後にもう一度呼んでもらう）。その場所で初めてなら知らせる（聞こえただけの投稿では知らせない）
     const hasAlternatives = botCandidates(botRoutingSettings(bot)).length > 1;
     if (!hasAlternatives && (heard ? resting.until(bot) : await restingWake(bot, channel, threadId))) return null;
-    const sessionId = await sessionFor({ bot, channel, threadId, post });
+    const sessionId = await sessionFor({ bot, channel, threadId, post, onApproval });
+    if (sessionId === undefined || closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     if (!sessionId) {
       if (!heard && !await restingWake(bot, channel, threadId)) await limitReached({ botId, channelId: channel.id, threadId });
       return null;
@@ -1885,6 +1954,7 @@ ${text}`;
   async function stopOne(channelId, threadId) {
     const key = threadKeyOf(channelId, threadId);
     stoppedKeys.add(key);
+    for (const [id, entry] of creating) if (id.startsWith(`${key}/`)) entry.controller.abort();
     const lng = locale();
     try {
       // 保留中の出来事を取り消す（渡している最中のものは、止めるターンの中で扱う）
@@ -1942,6 +2012,7 @@ ${text}`;
 
   function stop() {
     closed = true;
+    for (const entry of creating.values()) entry.controller.abort();
     for (const rec of active.values()) clearTimeout(rec.timer);
     for (const timer of retries.values()) clearTimeout(timer);
     retries.clear();

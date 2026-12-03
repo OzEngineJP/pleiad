@@ -246,6 +246,14 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       return fitEntries(hits, { max, perItem: RESULT_TOKENS, total: SEARCH_TOTAL_TOKENS }).map((e) => withStrength(e, at));
     },
 
+    // スレッドの場所が決まる前に、投稿の一部と重なる記憶を bot の層から拾う。
+    async related({ text, layer }) {
+      needLayer(layer);
+      await ensureIndex();
+      const hits = await index.related({ text, layers: [layer], accept: e => !archived(e) });
+      return fitEntries(hits.map(hit => hit.entry), { max: 5, perItem: RESULT_TOKENS, total: SEARCH_TOTAL_TOKENS });
+    },
+
     /**
      * 会話の始まりに入りきらない記憶の件数（MCP・CLI 用。設定画面は出さない）。layer は bot の id。
      * workspace を省くと、作業場所ごとに見て入りきらなかった数の合計。返りは tail.mjs の coreFitCounts の形に layer・workspace を足したもの

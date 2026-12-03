@@ -25,7 +25,9 @@
 //   書き込みの範囲を限れないモード（modes() の scope が full。Claude の Bypass・Codex の Bypass・Antigravity の yolo）では、
 //   フォルダーの選択は無効で「すべてのフォルダー」（all: true。・計画 §7.2-2）。Codex の full は sandbox で書き込みを
 //   作業場所に限るので scope が workspace のまま、選択は有効
+import fs from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 import { agentT } from '../i18n.mjs';
 import { modePosition, scopeRank, knownMode } from '../modes.mjs';
 import { workPlace } from '../../web/work-place.mjs';
@@ -61,6 +63,19 @@ export function pulseInstructions(bot, locale) {
 
 /** そのモードが書き込みの範囲を限れないか（フォルダーを「すべて」と見せるモード）。modes() の 1 エントリで見る */
 export const unrestrictedMode = (modeEntry) => scopeRank(modePosition(modeEntry).scope) >= scopeRank('full');
+
+export async function realDirectory(cwd) {
+  if (typeof cwd !== 'string' || /[\r\n\0]/.test(cwd) || !path.isAbsolute(cwd) || (process.platform === 'win32' && path.parse(cwd).root.length < 3)) return null;
+  try {
+    const real = await fs.realpath(cwd);
+    return (await fs.stat(real)).isDirectory() ? real : null;
+  } catch { return null; }
+}
+
+export async function threadCwdAllowed(bot, cwd, modeEntry) {
+  const folders = await Promise.all((bot.folders ?? []).map(async f => ({ ...f, path: await realDirectory(f.path) })));
+  return workPlace({ folders, channelCwd: cwd, unrestricted: unrestrictedMode(modeEntry) }).uses === 'channel';
+}
 
 /**
  * フォルダーの渡し方。cwd はこのターンの作業場所（無ければ先頭のフォルダー）。
@@ -247,5 +262,10 @@ export async function botTurnSetup({ host, bots, turn }) {
   if (meta.bot.kind === 'pulse') return { botInstructions: pulseInstructions(bot, locale), folders: null };
   // 組み込みの bot（bot なし）: 人格を入れず、投稿の決まりだけ。作業場所は会話の cwd 1 つ（フォルダーを持たない）
   if (bot.plain) return { botInstructions: botInstructions(bot, locale), folders: null };
-  return { botInstructions: botInstructions(bot, locale), folders: folderPlan(bot, modeEntry, turn.info?.cwd ?? meta.cwd ?? null) };
+  const folders = folderPlan(bot, modeEntry, turn.info?.cwd ?? meta.cwd ?? null);
+  if (meta.bot.kind === 'thread' && folders.readOnlyRoots.length) {
+    const realRoots = await Promise.all(folders.readOnlyRoots.map(realDirectory));
+    folders.readOnlyRoots = [...new Set([...folders.readOnlyRoots, ...realRoots.filter(Boolean)])];
+  }
+  return { botInstructions: botInstructions(bot, locale), folders };
 }

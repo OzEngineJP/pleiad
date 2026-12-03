@@ -72,6 +72,7 @@ const runOfNotice = (run) => (typeof run?.backend === 'string' && run.backend
   ? { backend: run.backend, ...(typeof run.model === 'string' && run.model ? { model: run.model } : {}), ...(typeof run.account === 'string' && run.account ? { account: run.account } : {}) }
   : null);
 function noticeOf(notice) {
+  if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
   const from = runOfNotice(notice?.from), to = runOfNotice(notice?.to);
   return NOTICE_KINDS.includes(notice?.kind) && from && to
     ? { kind: notice.kind, ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), from, to } : null;

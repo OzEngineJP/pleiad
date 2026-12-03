@@ -41,7 +41,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   completedAt?: number,                                 // 返信の投稿後、待っていた作業を含めて bot のターンが正常に完了した時刻
  *   state?: 'working'|'waiting'|'done'|'checking'|'failed'|'stopped'|'skipped',  // bot のターンの投稿・ルーティンの実行の根だけ
  *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）
- *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run },  // 上限で別の候補に替わった知らせ（Pleiad の投稿だけ。画面はロゴ・モデル名を付けて描く。text は画面の外の読み手のための平文）
+ *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run } | { kind: 'initialCwd' },  // Pleiad の設定の跡
  *   presents?: object[],                                  // そのターンの提示（可視化・添付）の写し。描き方は web/render.mjs の renderPresent
  *   to?: string,                                         // 宛先の bot（人の投稿だけ。入力欄の宛先のチップ。本文の @ が無いときの宛先）
  *   branchOf?: { channelId, threadId, postId },          // 分けたスレッドの根（channels.branchThread）: 元のスレッドと、分けた投稿。
@@ -63,6 +63,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
 /** @typedef {{
  *   channelId: string, threadId: string,
  *   sessions: { [botId: string]: string },                // スレッドごと・bot ごとの会話
+ *   initialCwd?: string|null,                            // 初回に選んだ実パス。null は既定、欄が無ければ未確認
  *   state: 'idle'|'working'|'waiting'|'failed',
  *   live?: { [botId: string]: 'working'|'waiting' },       // いま動いている bot ごとの状態（state はスレッド全体の集計なので、どの bot かはここで持つ。流れの要約の行が名前を出す）
  *   calls: number,                                        // bot が起こされた回数（数えるだけ。上限には使わず、画面にも出さない）

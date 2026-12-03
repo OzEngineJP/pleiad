@@ -98,6 +98,10 @@ export function createBotHost(deps) {
     return deps.internalCall({ ...args, signal: args.signal ? AbortSignal.any([args.signal, background]) : background });
   };
 
+  if (deps.approveThreadCwd) host.approveThreadCwd = (args) => deps.approveThreadCwd({
+    ...args, signal: AbortSignal.any([args.signal, enablement.backgroundSignal()]),
+  });
+
   /** sidecar の `bot`（SessionBot）。bot の会話でなければ null */
   const botOfSession = async (sessionId) => {
     if (!sessionId) return null;

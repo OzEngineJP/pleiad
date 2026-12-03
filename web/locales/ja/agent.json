@@ -2186,6 +2186,10 @@
     }
   },
   "channel": {
+    "initialCwd": {
+      "selected": "作業フォルダーを {{cwd}} に設定しました",
+      "approval": "{{bot}} を {{cwd}} で起こしますか？"
+    },
     "envelope": { "from": { "you": "あなた", "bot": "{{icon}} {{name}} (bot)", "agent": "Chats の会話の AI", "routine": "ルーティン", "system": "Pleiad" }, "reaction": "あなたの投稿に {{emoji}} が付きました。投稿の書き出し: {{text}}" },
     "stopped": "中断しました",
     "heldWake": "{{bot}} は {{mode}} で動くので、{{from}} の返事からは起こしていません。人が @ すると起きます。",

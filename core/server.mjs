@@ -7867,7 +7867,7 @@ function waitingSnapshot(resolutions = []) {
   const cards = [...runtime.waiting].map(([id, w]) => {
     const { kind, sessionId, targetSessionId, toolName, input, toolUseID, title, conversationTitle,
       canAlways, questions, editableField, browserSite, computerApp, settingChange, secretRequest,
-      browserHandoff, chromeWait, remoteOrigin } = w.payload;
+      browserHandoff, chromeWait, remoteOrigin, thread } = w.payload;
     const remote = w.remote && {
       hostId: w.remote.hostId, hostName: w.remote.hostName, taskId: w.remote.taskId,
       childSessionId: w.remote.childSessionId, online: w.remote.online, hostOnly: w.remote.hostOnly,
@@ -7875,7 +7875,7 @@ function waitingSnapshot(resolutions = []) {
     return {
       id, kind, sessionId, targetSessionId, toolName, toolUseID, title, conversationTitle,
       canAlways, questions, editableField, browserSite, computerApp, settingChange, secretRequest,
-      browserHandoff, chromeWait, remoteOrigin, remote, relay: Boolean(w.relay), detached: Boolean(w.detached),
+      browserHandoff, chromeWait, remoteOrigin, ...(thread ? { thread } : {}), remote, relay: Boolean(w.relay), detached: Boolean(w.detached),
       outlivesTurn: Boolean(w.outlivesTurn), blocking: blocksTurn(w), askedAt: w.askedAt,
       ...(waitingInput(w) ?? { input }),
     };
@@ -7884,6 +7884,7 @@ function waitingSnapshot(resolutions = []) {
 }
 
 async function browserCanSeeCard(scope, card) {
+  if (card.thread) return browserLevel(scope) === 'remote';
   // Delegated titles and shared Chrome targets are also conversation data.
   const ids = [card.sessionId, card.targetSessionId, card.browserHandoff?.targetSessionId];
   return Boolean(card.sessionId) && !card.remote && !card.remoteOrigin
@@ -7946,7 +7947,7 @@ function permissionNotice(id, payload, scoped = false) {
 
 function notifyWaiting(ws, scope = null) {
   for (const [id, w] of runtime.waiting) {
-    if (w.relay || w.notified) continue;
+    if (w.relay || w.notified || w.payload.thread) continue;
     if (scope) {
       const card = { ...w.payload, remote: w.remote };
       void browserCanSeeCard(scope, card).then(visible => {
@@ -7967,7 +7968,7 @@ function notifyWaiting(ws, scope = null) {
 
 function notifyNewWaiting(id) {
   const w = runtime.waiting.get(id);
-  if (!w || w.notified) return;
+  if (!w || w.notified || w.payload.thread) return;
   w.notified = sendTo({ kind: P.EVENT, event: permissionNotice(id, w.payload) }, w);
 }
 
@@ -8299,7 +8300,7 @@ function chromeHandoffProfile(sessionId) {
   const dir = chromeRelay?.scope.windows?.(sessionId)?.find(window => window.windowId === windowId)?.profile;
   return dir ? { browser: 'chrome', dir } : null;
 }
-const askPermission = async ({ toolName, input, sessionId, toolUseID, title, signal, canAlways, kind, questions, editableField, locale, browserSite, computerApp, settingChange, secretRequest, detached = false, outlivesTurn = false, onOpen, onSettle, browserHandoff, replayable = false }) => {
+const askPermission = async ({ toolName, input, sessionId, toolUseID, title, signal, canAlways, kind, questions, editableField, locale, browserSite, computerApp, settingChange, secretRequest, thread, detached = false, outlivesTurn = false, onOpen, onSettle, browserHandoff, replayable = false }) => {
   const { chain: ancestors, remote: remoteRoot } = sessionId ? await delegationRoot(sessionId) : { chain: [], remote: null };
   // 中継先の見出しは「どの会話の承認か」。委譲したときの info.title を使う
   const childTitle = ancestors.length || remoteRoot ? (await store.get(sessionId)).title || t('permission.childConversation') : "";
@@ -8339,6 +8340,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       ...(browserSite ? { browserSite } : {}),
       ...(computerApp ? { computerApp } : {}),
       ...(settingChange ? { settingChange } : {}),
+      ...(thread ? { thread } : {}),
       // 秘密情報の入力のカード（secrets.request）。値は載せない。人が保存すると secrets.answerRequest が決着させる
       ...(secretRequest ? { secretRequest } : {}),
       ...(browserHandoff ? { browserHandoff } : {}),
@@ -8447,7 +8449,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
     for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null });
     // 続きに要る状態（カードの中身）を DB に置く。中継の複製は元のカードから作り直せるので置かない。
     // 起動で拾えなかった行は、取り下げを会話へ届ける（core/waiting-cards.mjs・withdrawRestoredCards）
-    waitingCards.put({
+    if (!thread) waitingCards.put({
       id: cards[0].id, sessionId: payload.sessionId ?? null, origin: sessionId ?? null,
       toolName: payload.toolName ?? null, askedAt: new Date().toISOString(),
       payload: compactWaitingPayload(payload), target: approvalStop(cards[0].id, payload).target,
@@ -9725,6 +9727,13 @@ function makeBotHost() {
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter(),
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
+    approveThreadCwd: async ({ channelId, threadId, bot, cwd, signal, onOpen }) => {
+      const answer = await askPermission({
+        toolName: 'channels.wake', title: agentT(currentLocale(), 'channel.initialCwd.approval', { bot: bot.name, cwd }),
+        input: {}, thread: { channelId, threadId }, detached: true, signal, onOpen,
+      });
+      return answer?.allow === true;
+    },
     generateBotSuggestion: ({ request, reply, turn, signal }) => {
       const gist = suggestionGist([{ role: 'user', text: request.text }, { role: 'assistant', text: reply.text }]);
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;

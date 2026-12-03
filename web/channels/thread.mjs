@@ -675,6 +675,7 @@ export function createThread(host) {
   const describeSystem = (p) => {
     if (p.author?.kind !== 'system') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
+    if (p.notice?.kind === 'initialCwd') return { ...row, trace: true, time: whenText(p.at) };
     const notice = postNoticeParts(p, ctx);
     if (!notice) return row;
     const trace = notice.kind === 'limitSwitched';
@@ -1122,7 +1123,8 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 承認のカード
   function showCard(ev) {
-    if (!ev?.id || cards.has(ev.id) || !sessionIds().has(ev.sessionId)) return;
+    if (!ev?.id || cards.has(ev.id)) return;
+    if (ev.thread ? ev.thread.channelId !== S.channelId || ev.thread.threadId !== S.threadId : !sessionIds().has(ev.sessionId)) return;
     if (perms.querySelector(`[data-key="perm:${CSS.escape(ev.id)}"]`)) return;
     const stick = nearBottom();
     const m = host.permissionCard(ev, perms);
