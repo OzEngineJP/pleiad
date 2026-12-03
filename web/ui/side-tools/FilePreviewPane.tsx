@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import { useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { ToolIcon } from './ToolIcon';
@@ -28,6 +28,24 @@ export type FilePreviewPaneLayout = {
 };
 
 export type FilePreviewPaneSize = { expanded: boolean; narrow: boolean };
+export type FilePreviewPaneText = {
+  title?: string | Node;
+  subtitle?: string;
+  note?: string;
+  status?: string;
+  statusTitle?: string;
+};
+
+function PreviewTitle({ title }: { title?: string | Node }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const host = ref.current;
+    if (!host || !title || typeof title === 'string') return;
+    host.append(title);
+    return () => { if (title.parentNode === host) host.removeChild(title); };
+  }, [title]);
+  return <span className="file-preview-name" ref={ref}>{typeof title === 'string' ? title : null}</span>;
+}
 
 function PreviewIconButton({ icon, label, ...props }: ComponentProps<typeof Button> & {
   icon: ComponentProps<typeof ToolIcon>['name'];
@@ -37,19 +55,20 @@ function PreviewIconButton({ icon, label, ...props }: ComponentProps<typeof Butt
 }
 
 // The slot controller moves action nodes between these stable hosts. Mount this frame once.
-export function FilePreviewPane({ actions, translate: t, layout, size }: {
+export function FilePreviewPane({ actions, translate: t, layout, size, text }: {
   actions: FilePreviewPaneActions;
   translate: (key: string) => string;
   layout?: FilePreviewPaneLayout;
   size?: FilePreviewPaneSize;
+  text?: FilePreviewPaneText;
 }) {
   return <>
     <div className="file-preview-resize" tabIndex={0} role="separator" aria-label={t('filePreview.width')}
       aria-orientation="vertical" aria-valuemin={30} aria-valuemax={65} />
     <header className="file-preview-head">
       <div className="file-preview-title">
-        <h2><span className="file-preview-name" /><span className="file-preview-kind" hidden={!layout?.kind}>{layout?.kind}</span></h2>
-        <div className="file-preview-path" />
+        <h2><PreviewTitle title={text?.title} /><span className="file-preview-kind" hidden={!layout?.kind}>{layout?.kind}</span></h2>
+        <div className="file-preview-path">{text?.subtitle}</div>
       </div>
       <div className="file-preview-actions" />
     </header>
@@ -64,7 +83,7 @@ export function FilePreviewPane({ actions, translate: t, layout, size }: {
       <Input readOnly aria-label={t('filePreview.fullPath')} />
       <PreviewIconButton icon="copy" label={t('filePreview.copyPath')} data-file-control="copy" onClick={actions.copyPath} />
     </div>
-    <div className="file-preview-note" role="status" hidden />
+    <div className="file-preview-note" role="status" hidden={!text?.note}>{text?.note}</div>
     <div className="file-preview-body-layout">
       <div className="file-preview-tree-pane collapsed" hidden={!layout?.treeVisible}>
         <div className="file-preview-tree-header">
@@ -79,7 +98,7 @@ export function FilePreviewPane({ actions, translate: t, layout, size }: {
       <div className="file-preview-content" aria-label={t('filePreview.contents')} tabIndex={0} hidden={layout?.browser} />
       <div className="file-preview-content file-preview-browser-content" hidden={!layout?.browser} />
     </div>
-    <footer className="file-preview-foot" hidden={!layout?.footerVisible}><span role="status" /><div className="file-preview-foot-actions" /></footer>
+    <footer className="file-preview-foot" hidden={!layout?.footerVisible}><span role="status" title={text?.statusTitle}>{text?.status}</span><div className="file-preview-foot-actions" /></footer>
     <div hidden>
       <PreviewIconButton icon="folder" label={t('filePreview.tree')} data-file-control="tree" aria-expanded={false} onClick={actions.toggleTree} />
       <PreviewIconButton icon="more" label={t('files.currentActions')} data-file-control="more" aria-haspopup="menu" onClick={actions.more} />

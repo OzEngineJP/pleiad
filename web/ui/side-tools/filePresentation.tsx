@@ -1,6 +1,6 @@
 import { createPortal, flushSync } from 'react-dom';
 import { mountContent, type CreateRoot } from './mountContent';
-import { FilePreviewPane, type FilePreviewPaneActions, type FilePreviewPaneLayout, type FilePreviewPaneSize } from './FilePreviewPane';
+import { FilePreviewPane, type FilePreviewPaneActions, type FilePreviewPaneLayout, type FilePreviewPaneSize, type FilePreviewPaneText } from './FilePreviewPane';
 import { FileTreeRow, type FileTreeRowProps } from './FileTreeRow';
 import { PreviewConfirmationNotice, type PreviewConfirmationNoticeProps } from './PreviewConfirmationNotice';
 import { VisualizationFrame, type VisualizationFrameProps } from './VisualizationFrame';
@@ -36,13 +36,19 @@ export function createFilePreviewPane(createRoot: CreateRoot, actions: FilePrevi
 export function mountFilePreviewPane(createRoot: CreateRoot, element: HTMLElement, actions: FilePreviewPaneActions, translate: (key: string) => string) {
   let layout: FilePreviewPaneLayout | undefined;
   let size: FilePreviewPaneSize | undefined;
-  const props = () => ({ actions, translate, layout, size });
+  let text: FilePreviewPaneText = {};
+  const props = () => ({ actions, translate, layout, size, text });
   const view = mountContent(createRoot, element, FilePreviewPane, props(), true);
+  const updateText = ({ title = text.title, subtitle = text.subtitle, note = text.note, status = text.status, statusTitle = text.statusTitle }: FilePreviewPaneText) => {
+    text = { title, subtitle, note, status, statusTitle };
+    view.update(props());
+  };
   return {
-    updateLayout(next: FilePreviewPaneLayout) {
+    updateLayout(next: FilePreviewPaneLayout, labels: FilePreviewPaneText) {
       layout = next;
-      view.update(props());
+      updateText(labels);
     },
+    updateText,
     updateSize(next: FilePreviewPaneSize) {
       if (size?.expanded === next.expanded && size.narrow === next.narrow) return;
       size = next;

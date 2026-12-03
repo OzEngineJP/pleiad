@@ -141,12 +141,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   const part = name => panel.querySelector(`.file-preview-${name}`);
   const control = name => panel.querySelector(`[data-file-control="${name}"]`);
-  const name = part('name'), path = part('path'), actions = part('actions');
+  const actions = part('actions');
   const tools = part('tools');
-  const location = part('location'), fullPath = location.querySelector('input'), note = part('note');
+  const location = part('location'), fullPath = location.querySelector('input');
   const treePane = part('tree-pane'), treeRoot = part('tree');
   const content = part('content'), browserContent = part('browser-content');
-  const footer = part('foot'), footActions = part('foot-actions'), status = footer.querySelector('[role="status"]');
+  const footActions = part('foot-actions');
   const handle = part('resize');
   const treeToggle = control('tree'), more = control('more'), wide = control('wide'), closeButton = control('close');
   const rendered = control('rendered'), original = control('original'), locationButton = control('path');
@@ -227,7 +227,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     menu(x, y, { path:node.id, kind:node.kind === 'directory' ? 'directory' : 'file', cwd:file?.cwd, current:samePath(node.id, file?.path) });
   }
   // 枠の部品。どれを出すかはモードの設定（web/side-panel.mjs）が決め、show() だけが当てる
-  const parts = { panel, name, path, actions, tools, location, note, footActions, status, content,
+  const parts = { panel, actions, tools, location, footActions, content,
     buttons: { tree:treeToggle, more, wide, close:closeButton, path:locationButton, reload, reveal, save, use } };
   document.body.append(panel);
   const main = document.querySelector('body > main'), sidebar = document.getElementById('sidebar');
@@ -359,9 +359,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
    * 枠に今のモードを当てる。extra は見出し・下の行・状態などの文言（渡さなければ今のまま）。
    * 部品の出し入れは必ずここを通す。モードを変える関数の中で hidden を書き足さない
    */
-  function show(extra = {}) {
+  function show({ body, ...text } = {}) {
     const browser = custom?.key === 'chrome-window';
-    mountedPane.updateLayout(applySlots({ ...parts, content:browser ? browserContent : content }, { ...slots(), ...extra }));
+    const slotsForView = slots();
+    mountedPane.updateLayout(applySlots({ ...parts, content:browser ? browserContent : content }, { ...slotsForView, body }), { ...slotsForView, ...text });
     if (file) reveal.textContent = file.kind === 'directory' ? t('files.menu.revealFolder') : t('files.menu.revealFile');
   }
   const clearCurrent = () => document.querySelectorAll('.file-link[aria-current]').forEach(node => node.removeAttribute('aria-current'));
@@ -386,7 +387,6 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     was?.onClose?.();
     if (restore && opener?.isConnected) opener.focus({ preventScroll:true });
   }
-  function setNote(text) { note.textContent = text; note.hidden = !text; }
   function stateMessage(title, description) {
     renderPreview('state', mountPreviewState, { title, description });
   }
@@ -479,7 +479,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!file) return;
     renderTask?.cancel(); const ticket = ++paintId;
     setPressed();
-    setNote(''); content.scrollTop = 0;
+    mountedPane.updateText({ note:'' }); content.scrollTop = 0;
     const snapshot = file, signal = abort.signal;
     let resources = 0, resourceBytes = 0;
     const loadAsset = async (raw, base) => {
@@ -500,7 +500,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         onOpen: (item, element) => activate({ path: item.path }, element, snapshot.path),
         onMenu: (item, x, y, element) => menu(x, y, { path: item.path, kind: item.kind === 'directory' ? 'directory' : 'file',
           cwd: snapshot.cwd, sessionId: context.sessionId, base: snapshot.path, element }),
-        onNote: text => setNote([text, previewNote].filter(Boolean).join(' ')),
+        onNote: text => queueMicrotask(() => {
+          if (ticket === paintId && !signal.aborted) mountedPane.updateText({ note:[text, previewNote].filter(Boolean).join(' ') });
+        }),
       };
       renderPreview('file', mountFilePreviewContent, props);
     } catch (error) {
@@ -554,9 +556,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (panel.hidden || custom?.key !== key) return false;
     const target = key === 'chrome-window' ? browserContent : content;
     const top = target.scrollTop;
-    if (title !== undefined) { if (title && typeof title === 'object') name.replaceChildren(title); else name.textContent = title; }
-    if (subtitle !== undefined) path.textContent = subtitle;
-    if (statusText !== undefined) status.textContent = statusText;
+    mountedPane.updateText({ title, subtitle, status:statusText });
     if (body && target.firstChild !== body) target.replaceChildren(body);
     target.scrollTop = top;
     return true;

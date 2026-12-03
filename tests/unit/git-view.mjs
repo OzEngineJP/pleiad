@@ -28,10 +28,9 @@ export default async function (t) {
   assert.equal(slots.aside, false); assert.equal(slots.views, false); assert.deepEqual(slots.toolbar, []); assert.equal(gitSlots({ label: 'git' }).footer, null);
   const node = (tag = 'div') => document.createElement(tag);
   const buttons = Object.fromEntries(['close', 'custom0', 'custom1', 'reload', 'use'].map((id) => { const b = node('button'); b.textContent = id; return [id, b]; }));
-  const parts = { panel: node('aside'), name: node('span'), kind: node('span'), path: node('div'), actions: node(), toolbar: node(), switcher: node(), tools: node(),
-    location: node(), note: node(), treePane: node(), footer: node('footer'), footActions: node(), status: node('span'), content: node(), buttons };
-  const layout = applySlots(parts, { ...slots, title: 'git', subtitle: 'D:/dev/pleiad', status: '12:40 に取得' });
+  const parts = { panel: node('aside'), actions: node(), tools: node(), location: node(), footActions: node(), content: node(), buttons };
+  const layout = applySlots(parts, slots);
   assert.deepEqual(parts.footActions.children.map((c) => c.textContent), ['custom0', 'custom1'], '下の行は渡した 2 つだけ（ファイルの reload・use ではない）');
-  assert.equal(layout.footerVisible, true); assert.equal(layout.treeVisible, false); assert.equal(parts.status.textContent, '12:40 に取得'); assert.equal(parts.path.textContent, 'D:/dev/pleiad');
+  assert.equal(layout.footerVisible, true); assert.equal(layout.treeVisible, false);
   t.ok('右パネルの表: git は閉じる・本文・下の行（取得時刻と 2 つのボタン）だけ', true);
 }

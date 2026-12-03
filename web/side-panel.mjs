@@ -63,7 +63,7 @@ export function subtitleFor(path, cwd, fallback = '') {
 
 /**
  * 設定を枠に当てる。parts は枠の要素と、id ごとのボタン（parts.buttons）。
- * config = 上の *Slots の結果 + { title, subtitle, note, status, statusTitle, body }
+ * config = 上の *Slots の結果 + { body }
  * 並びは設定の順。設定に無い部品は DOM から外すか隠す
  */
 export function applySlots(parts, config) {
@@ -71,16 +71,11 @@ export function applySlots(parts, config) {
   parts.panel.dataset.mode = config.mode;
   parts.panel.classList.toggle('custom', config.mode === 'custom');
   parts.panel.setAttribute('aria-label', config.label ?? '');
-  if (config.title !== undefined) { if (config.title && typeof config.title === 'object') parts.name.replaceChildren(config.title); else parts.name.textContent = config.title; }
-  if (config.subtitle !== undefined) parts.path.textContent = config.subtitle;
   parts.actions.replaceChildren(...pick(config.head));
   parts.tools.replaceChildren(...pick(config.toolbar));
   // パスの行は「パス」を押したときだけ開く。「パス」が無いモードでは必ず閉じる
   if (!config.toolbar?.includes('path')) parts.location.hidden = true;
-  if (config.note !== undefined) { parts.note.textContent = config.note; parts.note.hidden = !config.note; }
   parts.footActions.replaceChildren(...pick(config.footer));
-  if (config.status !== undefined) parts.status.textContent = config.status;
-  if (config.statusTitle !== undefined) parts.status.title = config.statusTitle;
   if (config.body && parts.content.firstChild !== config.body) parts.content.replaceChildren(config.body);
   return {
     kind: config.kind ?? '', views: Boolean(config.views),

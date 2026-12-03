@@ -11,8 +11,8 @@ function makeParts() {
   const node = (tag = 'div') => document.createElement(tag);
   const ids = ['tree', 'more', 'wide', 'close', 'path', 'reload', 'reveal', 'save', 'use', 'status', 'profile', 'windowMore'];
   const buttons = Object.fromEntries(ids.map(id => { const b = node('button'); b.textContent = id; return [id, b]; }));
-  return { panel: node('aside'), name: node('span'), path: node('div'), actions: node(),
-    tools: node(), location: node(), note: node(), footActions: node(), status: node('span'),
+  return { panel: node('aside'), actions: node(),
+    tools: node(), location: node(), footActions: node(),
     content: node(), buttons };
 }
 const shown = (parts, container) => parts[container].children.map(c => c.textContent);
@@ -47,26 +47,25 @@ export default async function (t) {
 
   // ---- 枠に当てる。前のモードの部品が残らない
   const parts = makeParts();
-  const htmlLayout = applySlots(parts, { ...html, title: 'a.html', subtitle: 'docs/a.html', note: '', status: 'HTML · 12:00 に取得' });
+  const htmlLayout = applySlots(parts, html);
   assert.deepEqual(shown(parts, 'actions'), ['tree', 'more', 'wide', 'close']);
   assert.equal(htmlLayout.treeVisible, true); assert.equal(htmlLayout.kind, 'ファイル');
   parts.location.hidden = false;
-  applySlots(parts, { ...html, title: 'a.html' });
+  applySlots(parts, html);
   assert.equal(parts.location.hidden, false, '「パス」があれば開いた行はそのまま');
-  const browserLayout = applySlots(parts, { ...chrome, title: '会話の Chrome', subtitle: '', note: '' });
+  const browserLayout = applySlots(parts, chrome);
   assert.equal(browserLayout.treeVisible, false, 'ファイルの次に Chrome の窓を開いてもツリーの枠が残らない');
   assert.deepEqual(shown(parts, 'actions'), ['wide', 'close']);
   assert.deepEqual(shown(parts, 'tools'), ['status', 'profile', 'windowMore']);
   assert.equal(browserLayout.footerVisible, false);
   assert.equal(parts.location.hidden, true, '「パス」が無いモードではパスの行を閉じる');
-  assert.equal(parts.note.hidden, true); assert.equal(parts.panel.dataset.mode, 'browser');
+  assert.equal(parts.panel.dataset.mode, 'browser');
   assert.equal(parts.panel.getAttribute('aria-label'), '会話の Chrome');
-  const customLayout = applySlots(parts, { ...custom, title: 'コンテキスト', subtitle: '', note: '' });
+  const customLayout = applySlots(parts, custom);
   assert.equal(customLayout.toolbarVisible, false); assert.equal(customLayout.footerVisible, false); assert.equal(customLayout.kind, '');
   assert.deepEqual(shown(parts, 'actions'), ['close']); assert(parts.panel.classList.contains('custom'));
-  const loadingLayout = applySlots(parts, { ...loading, title: 'b.md' });
+  const loadingLayout = applySlots(parts, loading);
   assert(!parts.panel.classList.contains('custom')); assert.equal(loadingLayout.footerVisible, true); assert.equal(loadingLayout.treeVisible, true);
-  assert.equal(parts.name.textContent, 'b.md');
   t.ok('枠: 渡された部品だけを並べ、ほかは隠す（ファイル → Chrome の窓 → コンテキスト → ファイル）', true);
 
   // ---- 見出しの下の行

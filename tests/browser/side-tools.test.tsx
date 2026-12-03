@@ -333,13 +333,19 @@ test('the shared panel targets the selected child and releases its mount', async
 test('shared side panel actions still work when the panel changes mode', () => {
   const close = vi.fn(), reload = vi.fn(), view = vi.fn(), widen = vi.fn();
   const noop = () => {};
+  const branch = document.createElement('strong');
+  branch.textContent = 'main';
   const pane = <FilePreviewPane translate={key => key} layout={{
     kind: 'File', views: true, toolbarVisible: true, treeVisible: true, footerVisible: true, browser: false,
-  }} actions={{
+  }} text={{ title: branch, subtitle: 'D:/dev/pleiad', note: '200 × 100', status: '12:40 に取得', statusTitle: '2026-12-04 12:40' }} actions={{
     toggleTree: noop, more: noop, widen, close, view, location: noop, reload,
     copyPath: noop, locate: noop, collapse: noop, reveal: noop, use: noop,
   }} />;
   const { container, rerender } = render(pane);
+  expect(screen.getByRole('heading').querySelector('strong')).toBe(branch);
+  expect(screen.getByText('D:/dev/pleiad').hidden).toBe(false);
+  expect(screen.getByText('200 × 100').hidden).toBe(false);
+  expect(screen.getByText('12:40 に取得').title).toBe('2026-12-04 12:40');
   const closeButton = container.querySelector('[data-file-control="close"]')!;
   const widenButton = container.querySelector('[data-file-control="wide"]')!;
   const reloadButton = container.querySelector('[data-file-control="reload"]')!;
@@ -353,11 +359,14 @@ test('shared side panel actions still work when the panel changes mode', () => {
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.original' }));
   const browserContent = container.querySelector<HTMLElement>('.file-preview-browser-content')!;
   const frame = browserContent.appendChild(document.createElement('iframe'));
-  rerender(<FilePreviewPane {...pane.props} size={{ expanded: true, narrow: true }} layout={{
+  rerender(<FilePreviewPane {...pane.props} size={{ expanded: true, narrow: true }} text={{ title: 'Browser' }} layout={{
     kind: '', views: false, toolbarVisible: false, treeVisible: false, footerVisible: false, browser: true,
   }} />);
   expect(browserContent.hidden).toBe(false);
   expect(browserContent.firstChild).toBe(frame);
+  expect(screen.getByRole('heading', { name: 'Browser' }).hidden).toBe(false);
+  expect(branch.isConnected).toBe(false);
+  expect(screen.queryByText('200 × 100')).toBeNull();
   expect(screen.getByRole('button', { name: 'filePreview.backToChat' })).toBe(closeButton);
   expect(screen.getByRole('button', { name: 'filePreview.besideChat' })).toBe(widenButton);
   fireEvent.click(widenButton);
