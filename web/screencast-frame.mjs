@@ -23,7 +23,7 @@ export function framesPerSecond(times, now) {
  * viewOnly() が真の間（AI のタブ。引き継ぐまで）は、クリック・タップ・キー・ホイール・メニューをページへ送らず、人の操作にも数えない。
  * 触れたときは onBlocked() を呼ぶ（行の [引き継ぐ] を強調する）。拡大・移動（手元だけ）とカーソルの問い合わせは今までどおり。
  */
-export function createScreencastInput({ surface, img, getFrame, send = () => {}, phone = false, onError = () => {}, showMenu = null, openLink = null, viewOnly = () => false, onBlocked = () => {}, onRipple = () => {} }) {
+export function createScreencastInput({ surface, img, mountSheet, getFrame, send = () => {}, phone = false, onError = () => {}, showMenu = null, openLink = null, viewOnly = () => false, onBlocked = () => {}, onRipple = () => {} }) {
   ensureBrowserControlStyles();
   surface.classList.add('b2-input-surface'); surface.tabIndex = 0;
   img.draggable = false;
@@ -42,7 +42,7 @@ export function createScreencastInput({ surface, img, getFrame, send = () => {},
   const flushTap = () => { clearTimeout(tapTimer); tapTimer = null; if (pendingTap) { const value = pendingTap; pendingTap = null; dispatch(value); } };
   const cancelTap = () => { clearTimeout(tapTimer); tapTimer = null; pendingTap = null; };
   const transform = () => { img.style.transformOrigin = '50% 50%'; img.style.transform = `translate(${panX}px,${panY + keyboardPan}px) scale(${zoom})`; };
-  const phoneInput = createPhoneInput({ surface, phone, onError, viewOnly, getRect: rect, getKeyboardRect: () => { const box = rect(); return { ...box, top: box.top - keyboardPan }; }, getMetadata: metadata,
+  const phoneInput = createPhoneInput({ surface, mountSheet, phone, onError, viewOnly, getRect: rect, getKeyboardRect: () => { const box = rect(); return { ...box, top: box.top - keyboardPan }; }, getMetadata: metadata,
     send: value => { flushTap(); return transmit(value); }, onPan: offset => { keyboardPan = offset; transform(); }, onCopy: cut => copySelection(cut) });
   function ripple(event) {
     const box = surface.getBoundingClientRect();

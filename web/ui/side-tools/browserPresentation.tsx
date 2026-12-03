@@ -1,4 +1,5 @@
 import { createPortal, flushSync } from 'react-dom';
+import { PhoneInputSheet, type PhoneInputSheetProps } from './PhoneInputSheet';
 import { ChromeSurface, type ChromeSurfaceProps } from './ChromeSurface';
 import { DownloadRows, type DownloadRowsProps } from './DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './BrowserOverview';
@@ -28,6 +29,8 @@ export function createBrowserViews(createRoot: CreateRoot) {
       mountContent(createRoot, container, AddressSuggestions, props, true),
     mountBrowserTreeFrame: (container: HTMLElement, props: Parameters<typeof mountBrowserTreeFrame>[2]) =>
       mountBrowserTreeFrame(createRoot, container, props),
+    mountPhoneInputSheet: (container: HTMLElement, props: PhoneInputSheetProps) =>
+      mountContent(createRoot, container, PhoneInputSheet, props, true),
     mountChromeSurface: (container: HTMLElement, props: ChromeSurfaceProps) =>
       mountContent(createRoot, container, ChromeSurface, props, true),
     mountChromeProfilePill: (container: HTMLElement, props: ChromeProfilePillProps) =>

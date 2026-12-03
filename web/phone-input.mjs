@@ -25,7 +25,7 @@ export function fieldAt(fields, point) {
 }
 
 /** Receive field/sheet events; reset on target changes, destroy on close. */
-export function createPhoneInput({ surface, send = () => {}, getRect = () => surface?.getBoundingClientRect(), getKeyboardRect = getRect, getMetadata = () => ({}), onPan = () => {}, phone = true, onError = () => {}, onCopy = null, viewOnly = () => false } = {}) {
+export function createPhoneInput({ surface, mountSheet, send = () => {}, getRect = () => surface?.getBoundingClientRect(), getKeyboardRect = getRect, getMetadata = () => ({}), onPan = () => {}, phone = true, onError = () => {}, onCopy = null, viewOnly = () => false } = {}) {
   // The caller can construct the part before mounting its surface.
   if (!surface) return { focus() {}, blur() {}, beforeTap() { return true; }, receive() {}, refresh() {}, reset() {}, destroy() {} };
   ensureBrowserControlStyles();
@@ -37,11 +37,11 @@ export function createPhoneInput({ surface, send = () => {}, getRect = () => sur
   const note = el('div', 'b2-phone-note', t('control:passwordNote')); note.hidden = true; note.setAttribute('role', 'status');
   const fallback = el('div', 'b2-fallback'), fallbackInput = el('input'), fallbackDone = el('button', 'b2-action', t('control:done'));
   fallbackInput.type = 'text'; fallbackInput.setAttribute('aria-label', t('control:keyboardInput')); fallbackDone.type = 'button'; fallback.append(fallbackInput, fallbackDone); fallback.hidden = true;
-  const sheet = el('div', 'b2-sheet'), sheetBody = el('div', 'b2-sheet-body'); sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true'); sheet.append(sheetBody);
+  const sheet = el('div', 'b2-sheet'); sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true');
   surface.append(overlay, secret); document.body.append(fallback, note, sheet);
   // pending: the dialog / file chooser / select still open on the page. Not shown while the video is view-only (the agent's tab before
   // take-over); refresh() shows it after take-over and hides it again if the tab goes back to the agent.
-  let fields = [], focused = null, active = overlay, previousFocus = null, sheetCleanup = () => {}, alive = true, pending = null;
+  let fields = [], focused = null, active = overlay, previousFocus = null, sheetView = null, alive = true, pending = null;
   const post = value => { try { Promise.resolve(send(value)).catch(onError); } catch (error) { onError(error); } };
   const composition = createCompositionInput(post);
   const sentinel = '\u200b';
@@ -82,56 +82,34 @@ export function createPhoneInput({ surface, send = () => {}, getRect = () => sur
       }
     });
   }
-  const closeSheet = (restore = true) => { const visible = !sheet.hidden; sheet.hidden = true; sheetCleanup(); sheetCleanup = () => {}; if (visible && restore) previousFocus?.focus?.({ preventScroll: true }); previousFocus = null; };
-  async function act(value, button, error) {
-    button.disabled = true; error.textContent = '';
-    try { await send(value); pending = null; closeSheet(); } catch { error.textContent = t('control:failed'); } finally { button.disabled = false; }
+  function closeSheet(restore = true) {
+    const visible = !sheet.hidden;
+    sheet.hidden = true;
+    const view = sheetView;
+    sheetView = null;
+    view?.dispose();
+    if (visible && restore) previousFocus?.focus?.({ preventScroll: true });
+    previousFocus = null;
   }
   function showSheet(message) {
-    sheetCleanup(); sheetBody.replaceChildren(); previousFocus = document.activeElement;
-    const title = el('h2', 'b2-sheet-title'), error = el('p', 'b2-sheet-error'), actions = el('div', 'b2-actions');
-    const cancel = el('button', 'b2-action', t('control:cancel')), done = el('button', 'b2-action primary', t('control:done'));
-    cancel.type = done.type = 'button'; actions.append(cancel, done); sheetBody.append(title); sheet.hidden = false;
+    if (!mountSheet) return;
+    const back = sheet.hidden ? document.activeElement : previousFocus;
+    closeSheet(false);
+    previousFocus = back;
+    sheet.hidden = false;
     sheet.setAttribute('aria-label', message.type === 'select' ? t('control:select') : message.type === 'file' ? t('control:file') : t('control:dialog'));
-    cancel.addEventListener('click', () => message.type === 'dialog' ? act({ type: 'dialog', accept: false }, cancel, error) : message.type === 'file' ? act({ type: 'files', files: [] }, cancel, error) : (pending = null, closeSheet()));
-    if (message.type === 'dialog') {
-      title.textContent = t('control:dialog'); sheetBody.append(el('p', 'b2-sheet-message', message.message));
-      const prompt = el('input'); prompt.type = 'text'; prompt.value = message.defaultPrompt ?? ''; prompt.setAttribute('aria-label', t('control:keyboardInput'));
-      if (message.dialogType === 'prompt') sheetBody.append(prompt);
-      cancel.hidden = message.dialogType === 'alert'; done.addEventListener('click', () => act({ type: 'dialog', accept: true, text: prompt.value }, done, error));
-    } else if (message.type === 'select') {
-      title.textContent = t('control:select'); const choices = [];
-      for (const option of message.options ?? []) {
-        const row = el('label', 'b2-sheet-option'), input = el('input'); input.type = message.multiple ? 'checkbox' : 'radio'; input.name = 'browser-select'; input.checked = !!option.selected; input.disabled = !!option.disabled;
-        row.append(input, el('span', '', option.label)); sheetBody.append(row); choices.push({ input, index: option.index });
-      }
-      done.addEventListener('click', () => act({ type: 'select', id: message.id, selected: choices.filter(choice => choice.input.checked).map(choice => choice.index) }, done, error));
-    } else if (message.type === 'file') {
-      title.textContent = t('control:file'); const input = el('input'); input.type = 'file'; input.multiple = !!message.multiple; input.setAttribute('aria-label', t('control:file')); sheetBody.append(input, el('p', 'b2-sheet-message', t('control:fileLimit')));
-      done.addEventListener('click', async () => {
-        const files = [...input.files];
-        if (files.length > 10 || files.reduce((size, file) => size + file.size, 0) > 8 * 1024 * 1024) { error.textContent = t('control:fileLimit'); return; }
-        done.disabled = true;
-        try {
-          const payload = [];
-          for (const file of files) {
-            const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); });
-            payload.push({ name: file.name, data });
-          }
-          if (alive) await act({ type: 'files', files: payload }, done, error);
-        } catch { error.textContent = t('control:failed'); } finally { done.disabled = false; }
-      });
-    }
-    sheetBody.append(error, actions); done.focus();
+    const accept = () => { pending = null; closeSheet(); };
+    const view = mountSheet(sheet, {
+      message,
+      onCancel: accept,
+      async onAnswer(value) {
+        if (sheetView !== view) return;
+        await send(value);
+        if (sheetView === view) accept();
+      },
+    });
+    sheetView = view;
   }
-  listen(sheet, 'keydown', event => {
-    if (event.key === 'Escape') { event.preventDefault(); sheetBody.querySelector('.b2-actions button:not([hidden])')?.click(); }
-    if (event.key === 'Tab') {
-      const nodes = [...sheetBody.querySelectorAll('button:not([hidden]):not(:disabled),input:not(:disabled)')];
-      const next = event.shiftKey ? nodes.at(-1) : nodes[0], end = event.shiftKey ? nodes[0] : nodes.at(-1);
-      if (document.activeElement === end) { event.preventDefault(); next?.focus(); }
-    }
-  });
   function position(field) {
     const rect = getRect(), box = surface.getBoundingClientRect(), metadata = getMetadata();
     if (!rect?.width || !metadata?.deviceWidth) return;
@@ -176,6 +154,6 @@ export function createPhoneInput({ surface, send = () => {}, getRect = () => sur
     },
     refresh() { if (viewOnly()) { if (!sheet.hidden) closeSheet(false); } else if (pending && sheet.hidden) showSheet(pending); },
     reset() { fields = []; focused = null; pending = null; composition.reset(); closeSheet(false); active.blur(); fallbackInput.blur(); fallback.hidden = note.hidden = true; onPan(0); },
-    destroy() { alive = false; composition.reset(); sheetCleanup(); for (const dispose of disposers) dispose(); overlay.remove(); secret.remove(); fallback.remove(); note.remove(); sheet.remove(); onPan(0); },
+    destroy() { alive = false; composition.reset(); closeSheet(false); for (const dispose of disposers) dispose(); overlay.remove(); secret.remove(); fallback.remove(); note.remove(); sheet.remove(); onPan(0); },
   };
 }

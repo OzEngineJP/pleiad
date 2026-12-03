@@ -3,7 +3,6 @@
 // 枠の寸法は先に取る（入力欄で読めた縦横。分からなければ 240 × 144 = 5:3 で取り、読めたら実寸へ 240ms で動く）。
 // 0〜150ms は無地の枠、150ms を越えたら光（1.6 秒で左から右へ）、読めたら 240ms のフェードで差し替える。
 // 読めなかったら同じ枠の大きさのまま「読み込めませんでした」と「もう一度」。
-import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 
 /** 縮小の最大（style.css の .msg-att-zoom img と同じ。700px 以下は 220px） */
@@ -30,76 +29,23 @@ export function pendingImageHtml({ name, src, path, width, height }) {
     `<span class="att-glint" aria-hidden="true"></span></span><figcaption>${esc(name)}</figcaption></figure>`;
 }
 
-function failGlyph() {
-  const s = svgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  s.append(svgEl('rect', { x: 3, y: 5, width: 18, height: 14, rx: 2.5 }), svgEl('path', { d: 'M3 16l5-5 4 4M14 13l2-2 5 5' }), svgEl('path', { d: 'M4 3l16 18' }));
-  return s;
-}
+const mounted = new WeakMap();
 
-/** 枠を読み込む。読めたら画像に差し替え、読めなかったら「もう一度」 */
-function load(frame, attempt = 0) {
-  const { src, name, path } = frame.dataset;
-  const label = t('chat.attach.imageLoading', { name });
-  frame.classList.remove('failed', 'slow');
-  frame.setAttribute('role', 'img');
-  frame.setAttribute('aria-label', label);
-  frame.querySelector('.att-fail')?.remove();
-  const timer = setTimeout(() => { if (frame.isConnected && !frame.classList.contains('loaded')) frame.classList.add('slow'); }, SLOW_MS);
-  const img = new Image();
-  img.alt = name;
-  if (path) img.dataset.filePath = path;
-  img.onload = () => {
-    clearTimeout(timer);
-    if (!frame.isConnected) return;
-    const button = el('button', 'msg-att-zoom');
-    button.type = 'button';
-    const zoom = t('chat.attach.enlarge', { name });
-    button.setAttribute('aria-label', zoom);
-    button.title = zoom;
-    button.append(img);
-    frame.append(button);
-    // 縦横が分からなかった枠だけ、実寸へ動かす（分かっていたものは、最初から実寸）
-    if (frame.dataset.known !== '1') {
-      const size = frameSize(img.naturalWidth, img.naturalHeight);
-      frame.style.width = `${size.width}px`;
-      frame.style.height = `${size.height}px`;
-      frame.dataset.known = '1';
-    }
-    // 1 コマ置いてからフェードさせる（付けた瞬間の不透明度 0 から動かすため）
-    requestAnimationFrame(() => {
-      frame.classList.add('loaded');
-      frame.classList.remove('slow');
-      frame.removeAttribute('role');
-      frame.removeAttribute('aria-label');
-    });
-  };
-  img.onerror = () => {
-    clearTimeout(timer);
-    if (!frame.isConnected) return;
-    frame.classList.remove('slow');
-    frame.classList.add('failed');
-    const text = t('chat.attach.imageFailed');
-    frame.setAttribute('aria-label', text);
-    const box = el('span', 'att-fail');
-    const retry = el('button', 'att-retry', t('chat.attach.imageRetry'));
-    retry.type = 'button';
-    retry.onclick = (e) => {
-      e.stopPropagation();
-      // 同じ URL だと読めなかった結果が使い回されることがあるので、印を変えて取り直す
-      frame.dataset.base ||= src;
-      frame.dataset.src = `${frame.dataset.base}${frame.dataset.base.includes('?') ? '&' : '?'}r=${attempt + 1}`;
-      load(frame, attempt + 1);
-    };
-    box.append(failGlyph(), el('span', 'att-fail-text', text), retry);
-    frame.append(box);
-  };
-  img.src = src;
-}
-
-/** root の中の、まだ読んでいない仮の枠を読み込む。すでに読み込みを始めた枠は触らない */
-export function hydrateFrames(root) {
-  for (const frame of root.querySelectorAll('.att-frame[data-src]:not([data-started])')) {
-    frame.dataset.started = '1';
-    load(frame);
+/** Repainted message bodies release their previous image frames. */
+export async function hydrateFrames(root) {
+  const previous = mounted.get(root);
+  const current = { views: [] };
+  const frames = [...root.querySelectorAll('.att-frame[data-src]')];
+  if (frames.length) mounted.set(root, current);
+  else mounted.delete(root);
+  if (previous) {
+    await Promise.resolve();
+    for (const view of previous.views) view.dispose();
+  }
+  if (!frames.length) return;
+  const { mountPendingAttachment } = await import('./generated/react.mjs');
+  if (mounted.get(root) !== current) return;
+  for (const frame of frames) {
+    if (root.contains(frame)) current.views.push(mountPendingAttachment(frame));
   }
 }

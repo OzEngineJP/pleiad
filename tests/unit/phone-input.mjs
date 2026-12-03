@@ -80,7 +80,11 @@ export default async function (t) {
       let viewOnly = true; const answers = [];
       const box = new N('div'); box.getBoundingClientRect = surface.getBoundingClientRect; box.setPointerCapture = () => {};
       const shot = new N('img'); shot.naturalWidth = 360; shot.naturalHeight = 640; shot.getBoundingClientRect = surface.getBoundingClientRect;
-      const frame = createScreencastInput({ surface: box, img: shot, phone: onPhone, viewOnly: () => viewOnly, getFrame: () => ({ metadata: { deviceWidth: 360, deviceHeight: 640 } }), send: value => { answers.push(value); return Promise.resolve({}); } });
+      const mountSheet = (host, { message }) => {
+        host.textContent = message.message ?? '';
+        return { dispose() { host.textContent = ''; } };
+      };
+      const frame = createScreencastInput({ surface: box, mountSheet, img: shot, phone: onPhone, viewOnly: () => viewOnly, getFrame: () => ({ metadata: { deviceWidth: 360, deviceHeight: 640 } }), send: value => { answers.push(value); return Promise.resolve({}); } });
       try {
         const sheet = frame.phoneInput.sheet;
         for (const message of [{ type: 'dialog', dialogType: 'confirm', message: '続ける？' }, { type: 'file', multiple: false }, { type: 'select', options: [{ label: 'あ', value: 'a' }], index: 0 }]) {

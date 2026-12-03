@@ -106,7 +106,7 @@ export function mountConversationSideTools({
       const views = createBrowserViews(createRoot);
       const chrome = setupChromePanel({
         ...browserOptions.chrome, session: currentSession, preview, windows, notify,
-        operations: operations.browser, mountSurface: views.mountChromeSurface,
+        operations: operations.browser, mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
       const unify = createBrowserUnify({

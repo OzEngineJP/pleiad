@@ -74,6 +74,8 @@ import { mountLinkStatus as presentLinkStatus } from './side-tools/LinkStatus';
 import { mountPanelHandoff as presentPanelHandoff } from './side-tools/PanelHandoff';
 import { ImageLightbox, type ImageLightboxProps } from './side-tools/ImageLightbox';
 import { WorktreeList, type WorktreeListProps } from './side-tools/WorktreeList';
+import { PhoneInputSheet, type PhoneInputSheetProps } from './side-tools/PhoneInputSheet';
+import { PendingAttachment } from './side-tools/PendingAttachment';
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
 import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
@@ -348,6 +350,12 @@ function OnboardingCwd({ cwd, home }: { cwd: string; home: boolean }) {
 
 export const mountOnboardingCwd = (container: HTMLElement, props: Parameters<typeof OnboardingCwd>[0]) =>
   mountContent(container, OnboardingCwd, props, true);
+
+export const mountPhoneInputSheet = (container: HTMLElement, props: PhoneInputSheetProps) =>
+  mountContent(container, PhoneInputSheet, props, true);
+
+export const mountPendingAttachment = (frame: HTMLElement) =>
+  mountContent(frame, PendingAttachment, { frame });
 
 export const mountChromeSurface = (container: HTMLElement, props: ChromeSurfaceProps) =>
   mountContent(container, ChromeSurface, props, true);

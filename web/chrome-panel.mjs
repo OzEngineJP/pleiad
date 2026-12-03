@@ -43,7 +43,7 @@ export { createWindowTable };
  * @param menuItems (会話の id) → ⋮ の先頭に足す行（リモートの端末の「PC で操作する」など）
  * @param openConversation (会話の id) → ⋮「会話を開く」（子の会話を映しているとき）
  */
-export function setupChromePanel({ operations, mountSurface, preview, session = () => null, windows = createWindowTable(),
+export function setupChromePanel({ operations, mountSurface, mountPhoneInputSheet, preview, session = () => null, windows = createWindowTable(),
   canOperateHere = () => false, operateHere = null, menuItems = () => [], openConversation = null } = {}) {
   let unifiedHeader = null; const tabListeners = new Set();
   let unifiedInput = null, inputOptions = null;   // 映像からの入力（useInput。web/screencast-frame.mjs の createScreencastInput）
@@ -88,7 +88,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
   /** 映像に触れる・打つと、映しているタブを人の操作にしてページへ送る（B2。PC もスマホも） */
   function ensureInput() {
     if (!inputOptions || unifiedInput || !parts) return;
-    unifiedInput = createScreencastInput({ surface: parts.screen, img: parts.img, getFrame: () => parts.sink.frame, phone: inputOptions.phone(),
+    unifiedInput = createScreencastInput({ surface: parts.screen, img: parts.img, mountSheet: mountPhoneInputSheet, getFrame: () => parts.sink.frame, phone: inputOptions.phone(),
       showMenu: inputOptions.showMenu,
       onRipple: (x, y) => parts?.rippleRef.current?.(x, y),
       // AI のタブは引き継ぐまで見るだけ（web/browser-unify.mjs が決める）

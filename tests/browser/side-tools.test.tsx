@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
@@ -24,6 +24,7 @@ import { mountBrowserTreeFrame } from '../../web/ui/side-tools/BrowserTreeFrame'
 import { createBrowserTree } from '../../web/browser-tree.mjs';
 import { createAddressBar } from '../../web/address-bar.mjs';
 import { createBrowserViews } from '../../web/ui/side-tools/browserPresentation';
+import { createPhoneInput } from '../../web/phone-input.mjs';
 import { mountConversationSideTools } from '../../web/ui/side-tools/panel.mjs';
 import { mountLinkStatus } from '../../web/ui/side-tools/LinkStatus';
 import { setupLinkMenu } from '../../web/link-menu.mjs';
@@ -31,11 +32,55 @@ import { createPageRequestHandler, createSideToolOperations } from '../../web/ui
 import { fileMenuItems } from '../../web/file-actions.mjs';
 import { Menu } from '../../web/ui/components/Menu';
 import { LineDifference } from '../../web/ui/patterns/LineDifference';
+import { PendingAttachment } from '../../web/ui/side-tools/PendingAttachment';
 import { lineDiff } from '../../web/line-diff-model.mjs';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 afterEach(cleanup);
+
+test('a provisional attachment retains its dimensions and retries within the same frame', () => {
+  const frame = document.createElement('span');
+  frame.className = 'att-frame';
+  frame.style.width = '240px';
+  Object.assign(frame.dataset, { src: '/picture', name: 'shot.png', path: '/work/shot.png', known: '1' });
+  render(<PendingAttachment frame={frame} />, { container: frame });
+  fireEvent.error(frame.querySelector('img')!);
+  expect(frame.classList.contains('failed')).toBe(true);
+  expect(frame.style.width).toBe('240px');
+  fireEvent.click(within(frame).getByRole('button', { name: 'chat.attach.imageRetry' }));
+  const image = frame.querySelector('img')!;
+  expect(image.getAttribute('src')).toBe('/picture?r=1');
+  expect(image.dataset.filePath).toBe('/work/shot.png');
+  fireEvent.load(image);
+  expect(within(frame).getByRole('button', { name: 'chat.attach.enlarge' }).contains(image)).toBe(true);
+});
+
+test('embedded browser prompt waits for control and restores focus after sending', async () => {
+  const { container } = render(<><button type="button">Browser frame</button><div className="browser-surface" /></>);
+  const opener = screen.getByRole('button', { name: 'Browser frame' });
+  const surface = container.querySelector('.browser-surface') as HTMLElement;
+  const send = vi.fn().mockResolvedValue(undefined);
+  let viewOnly = true;
+  opener.focus();
+  const phone = createPhoneInput({ surface, send, viewOnly: () => viewOnly, mountSheet: createBrowserViews(createRoot).mountPhoneInputSheet });
+  try {
+    act(() => phone.receive({ type: 'dialog', dialogType: 'prompt', message: 'Name', defaultPrompt: 'Before' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    viewOnly = false;
+    act(() => phone.refresh());
+    const done = screen.getByRole('button', { name: 'control:done' });
+    expect(document.activeElement).toBe(done);
+    const field = within(screen.getByRole('dialog')).getByRole('textbox', { name: 'control:keyboardInput' });
+    fireEvent.change(field, { target: { value: 'After' } });
+    await act(async () => { fireEvent.click(done); });
+    expect(send).toHaveBeenCalledWith({ type: 'dialog', accept: true, text: 'After' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  } finally {
+    act(() => phone.destroy());
+  }
+});
 
 test('file actions use the shared menu icons and activate the chosen file action', () => {
   const run = vi.fn();
