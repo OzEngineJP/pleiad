@@ -1292,6 +1292,7 @@ const SUITES = [
   // bot を起こす・配る: @ で起こす・返事の @ で連鎖・［止める］・途中送信とたまった出来事・DM・暗黙では起こさない・末尾（記憶の核の写し）・再起動の戻し・inbox.json
   './unit/bot-enablement.mjs',
   './unit/bot-dispatch.mjs',
+  './unit/bot-thread-cwd.mjs',
   // 置き換えられた会話（#261）: 候補の切り替えで作り直された古い会話は、sessions.send・完了の知らせを今の会話へ転送し、スレッドへ投稿せず参照先も書き換えない
   './unit/bot-superseded.mjs',
   './unit/bot-next-actions.mjs',
