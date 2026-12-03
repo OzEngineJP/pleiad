@@ -10,7 +10,7 @@ import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody'
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
 import { BrowserHandoffCard, ChromeWaitCard } from '../../web/ui/history/BrowserHandoffCard';
 import { ComputerApprovalBody, PermissionCard } from '../../web/ui/history/PermissionCard';
-import { approvalApps, approvalHeading } from '../../web/computer-use.mjs';
+import { approvalApps, approvalHeading, lockWaitBox } from '../../web/computer-use.mjs';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
 import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
 import { TimelineRow } from '../../web/ui/history/TimelineRow';
@@ -191,6 +191,23 @@ test('a worktree update preserves the open request and its keyboard focus', () =
   expect(view.getByText('review')).toBeTruthy();
   expect(button.getAttribute('aria-expanded')).toBe('true');
   expect(document.activeElement).toBe(button);
+});
+
+test('computer wait shows the current holder and opens that conversation', () => {
+  const { container } = render(<div />);
+  const history = createHistoryBodies(container, () => createRoot(document.createDocumentFragment()));
+  const open = vi.fn();
+  try {
+    const row = lockWaitBox({ sessionId: 'other', title: 'Other task' }, Date.now() - 62_000, open, history.computerWait);
+    container.appendChild(row);
+    expect(row.getAttribute('role')).toBe('status');
+    expect(row.textContent).toContain('Other task');
+    expect(row.querySelector('.tc-elapsed')?.textContent).toMatch(/^1:0/);
+    fireEvent.click(row.querySelector('button')!);
+    expect(open).toHaveBeenCalledWith('other');
+  } finally {
+    history.dispose();
+  }
 });
 
 vi.mock('../../web/i18n.mjs', async () => {

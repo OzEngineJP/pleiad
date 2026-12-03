@@ -54,7 +54,7 @@ export function createHistoryApprovalCards({
     for (const box of thread.querySelectorAll(".tc-lockwait")) if (box.closest?.(".tc") !== row) clearLockWait(box);
     if (!row || row.querySelector(".tc-lockwait, .tc-appr")) return;
     const details = row.querySelector(".tc-details"), host = row.closest(".in") ?? row;
-    const box = lockWaitBox(ev.holder, ev.since, (id) => openConversation(id));
+    const box = lockWaitBox(ev.holder, ev.since, openConversation, historyBodies.computerWait);
     swapHeight(host, () => { if (details) details.hidden = true; row.append(box); });
     fadeIn(box);
     bundleOf(row)?.reveal(row);

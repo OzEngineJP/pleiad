@@ -13,7 +13,7 @@ import { TimelineEvent, type TimelineEventData } from './TimelineEvent';
 import { QuestionCardContents } from './QuestionCard';
 import { ActionApprovalContents, ComputerApprovalBody, HostApprovalNotice, InlinePermissionContents, PermissionCardContents, SettingApprovalBody } from './PermissionCard';
 import { BrowserHandoffContents, ChromeWaitContents } from './BrowserHandoffCard';
-import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLoadNote, ToolResultContents,
+import { ComputerWait, ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLoadNote, ToolResultContents,
   ToolResultFiles, ToolResultImage, ToolResultReason } from './ToolLog';
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 import { HistoryIcon, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
@@ -156,6 +156,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     clearDeliveryStatus(target: HTMLElement) {
       activeDeliveryFailures.delete(target);
       if (activeDeliveryStatuses.delete(target)) deliveryStatuses.get(target)?.(null);
+    },
+    computerWait(target: HTMLElement, props: ComponentProps<typeof ComputerWait>) {
+      projector(target)(<ComputerWait {...props} />);
     },
     runningTools(target: HTMLElement) {
       // The activity node moves between rows as streaming text arrives and can be reused after detaching.

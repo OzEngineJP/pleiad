@@ -2,6 +2,8 @@ import { useCallback, type ReactNode } from 'react';
 import { codeBlock, mountRenderedMarkdown, whereHtml } from '../../render.mjs';
 import { Tabs } from '../components/Tabs';
 import { Button } from '../components/Button';
+import { RunningMark } from '../components/RunningMark';
+import { ToolElapsed } from './ToolHeading';
 import { t } from './history-text';
 import { diffLines } from '../../tool-change.mjs';
 import { fmt } from '../../i18n.mjs';
@@ -69,6 +71,22 @@ export function ToolResultContents({ text, partial }: { text: string; partial: b
 export function ToolComputerActions({ actions }: { actions: { label: string; detail: string }[] }) {
   return <div className="tc-kv tc-batch">{actions.map(({ label, detail }, index) =>
     <ToolComputerAction key={index} label={label} detail={detail} />)}</div>;
+}
+
+function waitTime(milliseconds: number) {
+  const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+export function ComputerWait({ title, since, open }: { title: string; since: number; open?: () => void }) {
+  return <>
+    <div className="ln">
+      <span className="tc-label">{t('timeline.computer.verb.wait')}</span>
+      <span className="tc-main tc-wrap">{title ? t('timeline.computer.wait.text', { title }) : t('timeline.computer.wait.textUntitled')}</span>
+      <span className="tc-res"><RunningMark title={t('timeline.computer.wait.running')} /><ToolElapsed since={since} format={waitTime} /></span>
+    </div>
+    {open && <div className="wait-ln"><Button className="btn" onClick={open}>{t('timeline.computer.wait.go')}</Button></div>}
+  </>;
 }
 
 function ToolComputerAction({ label, detail }: { label: string; detail: string }) {

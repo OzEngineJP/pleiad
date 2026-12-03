@@ -3,7 +3,6 @@
 // 履歴の React 部品へ表示データを渡し、撮った画面の拡大と、別の会話を待つ行を扱う。
 import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
-import { runMark } from "./arc.mjs";
 
 export const COMPUTER_PREFIX = "mcp__ply_computer__";
 /** ply_computer のツールか（Claude・Codex・agy のどれも、正規化でこの名前にそろう） */
@@ -224,42 +223,17 @@ export async function openShots(captures, index = 0, opener = document.activeEle
 
 // ---------------------------------------------------------------- 別の会話が操作中（ロックの待ち）
 
-const waits = new Set();
-let waitTimer = 0;
-const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-function tickWaits() {
-  const now = Date.now();
-  for (const box of waits) {
-    if (!box.isConnected) { waits.delete(box); continue; }
-    box.querySelector(".tc-elapsed").textContent = clock(Math.max(0, now - box.since) / 1000);
-  }
-  if (!waits.size) { clearInterval(waitTimer); waitTimer = 0; }
-}
-
 /**
  * 走っている行の場所に出す「別の会話（{題}）が操作中です。終わったら続けます」と「その会話へ移る」。
  * holder は { sessionId, title }。since は待ち始めた時刻（ms）。go(sessionId) でその会話を開く
  */
-export function lockWaitBox(holder, since, go) {
+export function lockWaitBox(holder, since, go, present) {
   const box = el("div", "tc-lockwait");
   box.setAttribute("role", "status");
-  box.since = Number.isFinite(since) ? since : Date.now();
-  const ln = el("div", "ln");
-  const title = holder?.title ? String(holder.title) : "";
-  const res = el("span", "tc-res");
-  res.append(runMark(t("timeline.computer.wait.running")), el("span", "tc-elapsed", "0:00"));
-  ln.append(el("span", "tc-label", t("timeline.computer.verb.wait")),
-    el("span", "tc-main tc-wrap", title ? t("timeline.computer.wait.text", { title }) : t("timeline.computer.wait.textUntitled")), res);
-  box.append(ln);
-  if (holder?.sessionId) {
-    const act = el("div", "wait-ln");
-    const b = el("button", "btn", t("timeline.computer.wait.go"));
-    b.type = "button";
-    b.onclick = () => go(holder.sessionId);
-    act.append(b);
-    box.append(act);
-  }
-  waits.add(box);
-  if (!waitTimer) waitTimer = setInterval(tickWaits, 1000);
+  present(box, {
+    since: Number.isFinite(since) ? since : Date.now(),
+    title: holder?.title ? String(holder.title) : "",
+    open: holder?.sessionId ? () => go(holder.sessionId) : undefined,
+  });
   return box;
 }
