@@ -113,51 +113,59 @@ const RING_MS = 700;
 
 /**
  * @param {object} o
+ * @param {Function} o.mountBanner
+ * @param {Function} o.mountRings
  * @param {() => Promise<any>} o.resume  帯の「AI に戻す」を押したときに呼ぶ（browser.chromeResume。人のタブを全部戻すのはサーバー側）
  * @param {() => string} [o.getName]  エージェントの名前（行・記録のための呼び名。戻すボタンの語は「AI に戻す」で固定）
  * @param {(error: Error) => void} [o.onError]
  * @returns {{ banner: HTMLElement, overlay: HTMLElement, apply: (next: {state: string, since?: number|null, error?: string|null}|null) => void,
  *            ring: (x: number, y: number, size?: {width: number, height: number}) => void, state: () => string|null, refresh: () => void }}
  */
-export function createChromeControlView({ resume, getName = () => '', onError = () => {} } = {}) {
+export function createChromeControlView({ mountBanner, mountRings, resume, getName = () => '', onError = () => {} }) {
   let current = null, showBanner = true;
-  let busy = false;
-  const label = () => t('chromeControl.resume', { name: getName() });
+  let busy = false, disposed = false;
+  let nextRing = 0;
+  const rings = new Map();
+  const timers = new Set();
   const act = () => {
-    if (busy) return;
+    if (busy || disposed) return;
     busy = true; paint();
-    Promise.resolve().then(() => resume()).catch(error => onError(error)).finally(() => { busy = false; paint(); });
+    Promise.resolve().then(() => resume()).catch(error => onError(error)).finally(() => { busy = false; if (!disposed) paint(); });
   };
+  const bannerProps = () => ({
+    text: current?.error === 'conceal-failed' ? t('chromeControl.error.concealFailed') : t('chromeControl.banner'),
+    label: t('chromeControl.resume', { name: getName() }), busy, onResume: act,
+  });
 
   // 一時停止中の帯（会話の中。「一時停止中 · あなたが Chrome で操作しています」）
   // 帯は role=status にしない（アドレスバーの札が同じことを示すので、二重にしない）
   const banner = el('div', 'cc-banner'); banner.hidden = true;
-  const bannerText = el('span', 'cc-banner-text');
-  const bannerBtn = el('button', 'btn cc-btn', label()); bannerBtn.type = 'button';
-  bannerBtn.onclick = act;
-  banner.append(bannerText, bannerBtn);
+  const bannerContent = mountBanner(banner, bannerProps());
 
   // 映像の上に重ねる層（親が position: relative の枠に入れる）。押した位置の輪だけを出す
   const overlay = el('div', 'cc-overlay'); overlay.setAttribute('aria-hidden', 'true');
+  const ringContent = mountRings(overlay, { rings: [] });
+  const paintRings = () => ringContent.update({ rings: [...rings.values()] });
 
   function paint() {
     const state = current?.state ?? null;
     banner.hidden = state !== 'paused' || !showBanner;
     overlay.dataset.state = state ?? '';
-    if (!state) return;
-    bannerText.textContent = current.error === 'conceal-failed' ? t('chromeControl.error.concealFailed') : t('chromeControl.banner');
-    bannerBtn.textContent = label(); bannerBtn.disabled = busy;
+    if (state) bannerContent.update(bannerProps());
   }
 
   /** 押した位置に輪を出す。(x, y) は押した位置（ページの CSS 画素）、size は映像の元のページの大きさ。大きさが分からなければ出さない（位置を偽らない） */
   function ring(x, y, size = null) {
     const w = Number(size?.width), h = Number(size?.height);
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !(w > 0) || !(h > 0)) return;
-    const node = el('span', 'cc-ring');
-    node.style.left = `${Math.max(0, Math.min(100, (x / w) * 100))}%`;
-    node.style.top = `${Math.max(0, Math.min(100, (y / h) * 100))}%`;
-    overlay.append(node);
-    setTimeout(() => node.remove(), RING_MS);
+    if (disposed || !Number.isFinite(x) || !Number.isFinite(y) || !(w > 0) || !(h > 0)) return;
+    const id = ++nextRing;
+    rings.set(id, {
+      id, left: `${Math.max(0, Math.min(100, (x / w) * 100))}%`,
+      top: `${Math.max(0, Math.min(100, (y / h) * 100))}%`,
+    });
+    paintRings();
+    const timer = setTimeout(() => { timers.delete(timer); rings.delete(id); paintRings(); }, RING_MS);
+    timers.add(timer);
   }
 
   return {
@@ -166,6 +174,16 @@ export function createChromeControlView({ resume, getName = () => '', onError = 
     apply(next, { banner = true } = {}) { showBanner = banner; current = next && CONTROL_STATES.includes(next.state) ? { state: next.state, since: next.since ?? null, error: next.error ?? null, by: next.by ?? null } : null; paint(); },
     state: () => current?.state ?? null,
     refresh: paint,
+    dispose() {
+      disposed = true;
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      rings.clear();
+      bannerContent.dispose();
+      ringContent.dispose();
+      banner.remove();
+      overlay.remove();
+    },
   };
 }
 

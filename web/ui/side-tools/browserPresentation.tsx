@@ -4,6 +4,7 @@ import { DownloadRows, type DownloadRowsProps } from './DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './BrowserOverview';
 import { BrowserTab, type BrowserTabProps } from './BrowserTab';
 import { BrowserControlBadge, type BrowserControlBadgeProps } from './BrowserControlBadge';
+import { ChromeControlBanner, ChromeTapRings, type ChromeControlBannerProps, type ChromeTapRingsProps } from './ChromeControlFeedback';
 import { mountContent, type CreateRoot } from './mountContent';
 
 function createBrowserTabPresentation(createRoot: CreateRoot) {
@@ -28,6 +29,10 @@ export function createBrowserViews(createRoot: CreateRoot) {
       mountContent(createRoot, container, BrowserOverview, props, true),
     mountBrowserControlBadge: (container: HTMLElement, props: BrowserControlBadgeProps) =>
       mountContent(createRoot, container, BrowserControlBadge, props, true),
+    mountChromeControlBanner: (container: HTMLElement, props: ChromeControlBannerProps) =>
+      mountContent(createRoot, container, ChromeControlBanner, props),
+    mountChromeTapRings: (container: HTMLElement, props: ChromeTapRingsProps) =>
+      mountContent(createRoot, container, ChromeTapRings, props),
     createBrowserTabPresentation: () => createBrowserTabPresentation(createRoot),
   };
 }

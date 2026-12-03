@@ -116,6 +116,7 @@ export function mountConversationSideTools({
       });
       const target = () => chrome.sessionId ?? currentSession();
       const control = createChromeControlView({
+        mountBanner: views.mountChromeControlBanner, mountRings: views.mountChromeTapRings,
         getName: () => browserOptions.unify?.agentName?.(target()) ?? '',
         resume: () => operations.browser.resume({ sessionId: target() }), onError: fail,
       });
@@ -157,8 +158,7 @@ export function mountConversationSideTools({
         unify.dispose();
         chrome.dispose();
         profile?.dispose();
-        control.banner.remove();
-        control.overlay.remove();
+        control.dispose();
       } };
       paintControl();
       unify.capsChanged(getCapabilities());

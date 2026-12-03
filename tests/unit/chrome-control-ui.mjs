@@ -9,6 +9,30 @@ export const title = 'エージェントの Chrome の窓の状態（web/chrome-
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+function mountBanner(element, props) {
+  const text = document.createElement('span'), button = document.createElement('button');
+  element.append(text, button);
+  const update = props => {
+    text.textContent = props.text;
+    button.textContent = props.label;
+    button.disabled = props.busy;
+    button.onclick = props.onResume;
+  };
+  update(props);
+  return { update, dispose() {} };
+}
+
+function mountRings(element) {
+  return { update({ rings }) {
+    element.replaceChildren(...rings.map(({ left, top }) => {
+      const ring = document.createElement('span');
+      ring.className = 'cc-ring';
+      Object.assign(ring.style, { left, top });
+      return ring;
+    }));
+  }, dispose() {} };
+}
+
 export default async function (t) {
   // ---- 字とボタンの表
   t.ok('状態は 4 つ', CONTROL_STATES.join() === 'running,idle,stopped,paused');
@@ -18,7 +42,7 @@ export default async function (t) {
   const calls = [];
   let reply = async () => ({});
   const errors = [];
-  const view = createChromeControlView({ resume: async () => { calls.push('resume'); return reply(); }, getName: () => 'Claude', onError: error => errors.push(error.message) });
+  const view = createChromeControlView({ mountBanner, mountRings, resume: async () => { calls.push('resume'); return reply(); }, getName: () => 'Claude', onError: error => errors.push(error.message) });
   // ---- 札: 窓の大きさが変わったら閉じるだけで、札に焦点を移さない（スマホではキーボードが開くと窓が縮み、ページの欄から焦点が外れてキーボードが閉じた）
   {
     const oldDoc = globalThis.document, oldWindow = globalThis.window, oldFocus = N.prototype.focus;
@@ -79,7 +103,7 @@ export default async function (t) {
   t.ok('知らない状態は隠す', view.banner.hidden === true && view.state() === null);
 
   // 戻す先はエージェントの名前でなく「AI」（どのエージェントでも同じ語。札・カード・帯と揃える）
-  const named = createChromeControlView({ resume: async () => {} });
+  const named = createChromeControlView({ mountBanner, mountRings, resume: async () => {} });
   named.apply({ state: 'paused', since: 1 });
   t.ok('戻すボタンはどのエージェントでも「AI に戻す」', named.banner.querySelector('button').textContent === 'AI に戻す');
 
@@ -94,6 +118,8 @@ export default async function (t) {
   t.ok('映像の大きさが分からない・座標が数でないときは出さない（位置を偽らない）', rings().length === n);
   await sleep(760);
   t.ok('輪は一定時間で消える', rings().length === 0);
+  named.dispose();
+  view.dispose();
 
   // ---- 状態の置き場
   const store = createChromeControlStore();
