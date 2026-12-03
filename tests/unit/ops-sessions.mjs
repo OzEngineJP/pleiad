@@ -91,7 +91,8 @@ export default async function (t) {
     setTitle: async (id, title, opts) => { calls.push(['title', id, title, opts]); },
     setStatus: async (id, status, opts) => { calls.push(['status', id, status, opts]); return ['k']; },
   };
-  const deps = { locale: 'ja', sessions: sessionsDep, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }), audit: () => {} };
+  const audits = [];
+  const deps = { locale: 'ja', sessions: sessionsDep, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }), audit: (entry) => audits.push(entry) };
   const run = (p, id, args) => registry.invoke(p, id, args, deps);
 
   const list = await run(agent('me'), 'sessions.list', { limit: 2 });
@@ -113,7 +114,10 @@ export default async function (t) {
   t.ok('AI は sessionId を省けば自分の会話の題を変える（前後の空白は削る）', own.ok && own.result.sessionId === 'me' && own.result.title === '新しい題' && calls[0].join('|').startsWith('title|me|新しい題'), JSON.stringify(calls[0]));
   t.ok('変えた主体（actor）が本体へ渡る（by・via・会話）', calls[0][3].actor.by === 'agent' && calls[0][3].actor.via === 'mcp' && calls[0][3].actor.sessionId === 'me' && calls[0][3].reason === '整理');
   const other = await run(agent('me'), 'sessions.setTitle', { sessionId: 'a', title: '別の会話' });
-  t.ok('別の会話の題も変えられる（write。どの会話の AI かは actor で残る）', other.ok && calls[1][1] === 'a' && calls[1][3].actor.sessionId === 'me');
+  const audit = audits.at(-1);
+  t.ok('別の会話のタイトルを変えると依頼元の会話 ID と操作経路を監査に残す',
+    other.ok && calls[1][1] === 'a' && audit?.op === 'sessions.setTitle'
+    && audit.actor.sessionId === 'me' && audit.actor.via === 'mcp' && audit.actor.by === 'agent');
   const needId = await run(human, 'sessions.setTitle', { title: 'x' });
   t.ok('人間（画面）は sessionId を省けない', !needId.ok && needId.code === 'INVALID');
   t.ok('束縛されない CLI も省けない', (await run({ by: 'agent', via: 'cli' }, 'sessions.setStatus', { status: 'x' })).code === 'INVALID');
