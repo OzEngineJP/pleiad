@@ -176,7 +176,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(await page.locator('.th-band, .th-band-tokens, .th-stop').count() === 0 && !(await page.locator('#chThread').textContent()).includes('トークン'), 'there is no band under the log any more (no tokens, no context %, no stop band)');
   const turnA = (await turnPosts(A.id))[0];
   check(await page.locator(`#chThread [data-post-id="${turnA.id}"] a.file-link, #chThread [data-post-id="${turnA.id}"] .post-body a`).count() >= 1, 'a file path in the reply is a link');
-  check(await page.locator('#chThread .post-tool.reply').first().evaluate((n) => getComputedStyle(n).display) === 'none', 'the reply tool is not shown inside the thread (the composer is the reply)');
+  check(await page.locator('#chThread .post-tool.reply').first().evaluate((n) => getComputedStyle(n).display) !== 'none', 'the reply tool is shown inside the thread with a fine pointer (it picks the post to answer; touch uses the menu)');
 
   // ---- 右パネルのリンクの基準は、そのスレッドの bot の会話
   const s0 = await dk();
