@@ -79,11 +79,19 @@ export default async function (t) {
     let currentProfile = work;
     let currentBusy = null;
     let hostCaps = { chromeBrowser: 'available', chromeWindow: true };
+    let props;
+    let disposed = false;
+    const anchor = { getBoundingClientRect: () => ({ left: 12, bottom: 32 }) };
 
     const testPrefs = { confirmAgentSites: true, chromeNewProfile: work, chromeProfileNotes: [{ ...work, note: '社内サイト用' }] };
 
     const pill = setupChromeProfilePill({
       slot,
+      mount: (container, initial) => {
+        assert.equal(container, slot);
+        props = initial;
+        return { update: next => { props = next; }, dispose: () => { disposed = true; } };
+      },
       operations: createSideToolOperations({ request: async (command, args) => {
         if (command === 'invoke' && args.op === 'browser.listProfiles') {
           if (hostCaps.chromeBrowser === false && hostCaps.chromeWindow === false) {
@@ -109,18 +117,16 @@ export default async function (t) {
 
     // 1. 出る条件: Chrome が使える環境で会話があるとき
     await pill.refresh();
-    const btn = slot.querySelector('button');
-    assert(btn, 'pill の button が slot に生成されること');
-    assert.equal(btn.getAttribute('aria-haspopup'), 'menu');
-    assert.equal(btn.getAttribute('aria-expanded'), 'false');
-    assert.match(btn.textContent, /仕事/);
-    assert.match(btn.textContent, /社内サイト用/);
+    assert.equal(props.profile.open, false);
+    assert.match(props.profile.label, /仕事/);
+    assert.equal(props.profile.note, '社内サイト用');
 
     // 2. 選ぶと op が呼ばれる: クリックでメニューを開き、項目を選ぶと browser.useProfile が呼ばれて表示が変わる
-    btn.onclick();
+    props.onOpen(anchor);
     assert.equal(menuCalls.length, 1);
-    assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    assert.equal(props.profile.open, true);
     const menu = menuCalls[0];
+    assert.deepEqual([menu.x, menu.y], [12, 36]);
     const defaultItem = menu.items.find(i => i.label?.includes('個人'));
     assert(defaultItem, '「個人」のメニュー項目があること');
     await defaultItem.onClick();
@@ -128,18 +134,17 @@ export default async function (t) {
       op: 'browser.useProfile',
       args: { sessionId: 's1', browser: 'chrome', profile: 'Default' },
     });
-    assert.match(btn.textContent, /個人/);
+    assert.match(props.profile.label, /個人/);
     // メニューを閉じたときの aria-expanded リセット
     menu.opts.onClose();
-    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(props.profile.open, false);
 
     // 3. busy のとき: 操作中・依頼待ち・引き継ぎ中は aria-disabled になり、メニューで理由が出る
     currentBusy = 'operating';
     await pill.refresh();
-    assert.equal(btn.getAttribute('aria-disabled'), 'true');
-    assert.equal(btn.dataset.busy, 'operating');
+    assert.equal(props.profile.busy, 'operating');
     menuCalls = [];
-    btn.onclick();
+    props.onOpen(anchor);
     assert.equal(menuCalls.length, 1);
     assert(menuCalls[0].items[0].head, '先頭に busy 理由の見出しがあること');
     assert(menuCalls[0].items.slice(1).filter(i => i.radio).every(i => i.disabled), '各プロフィール項目が disabled であること');
@@ -148,22 +153,24 @@ export default async function (t) {
     currentBusy = null;
     currentProfile = work;
     pill.onProfileEvent({ sessionId: 's1', profile: { browser: 'chrome', dir: 'Default' } });
-    assert.match(btn.textContent, /個人/);
+    assert.match(props.profile.label, /個人/);
     // 別の会話のイベントは無視される
     pill.onProfileEvent({ sessionId: 's2', profile: { browser: 'chrome', dir: 'Profile 1' } });
-    assert.match(btn.textContent, /個人/);
+    assert.match(props.profile.label, /個人/);
 
     // 5. 出ない条件:
     // 5a. 会話が無いとき
     session = null;
     await pill.refresh();
-    assert.equal(slot.children.length, 0, '会話が無いときはスロットが空になること');
+    assert.equal(props.profile, null, '会話が無いときはスロットが空になること');
 
     // 5b. Chrome の層が無いホスト（Windows 以外など）
     session = 's1';
     hostCaps = { chromeBrowser: false, chromeWindow: false };
     await pill.refresh();
-    assert.equal(slot.children.length, 0, 'Chrome 層が無いホストではスロットが空になること');
+    assert.equal(props.profile, null, 'Chrome 層が無いホストではスロットが空になること');
+    pill.dispose();
+    assert.equal(disposed, true);
 
     t.ok('Chrome の固定タブの道具の列で、出る・出ない条件、メニュー選択での op 呼出、busy、イベントによる更新が正しく動く', true);
   }

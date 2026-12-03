@@ -1,19 +1,16 @@
 // 右パネル「Claude の Chrome」の固定タブの道具の列に置く、プロフィールの選択 pill（docs/specs/web.md「プロフィール」）。
 // .cp-profile-slot へ差し込み、今のプロフィールの名前（メモがあれば弱い字）を出す。
 // 押すと web/chrome-profile-menu.mjs の profileMenuItems でメニューを出し、選ぶと browser.useProfile を呼ぶ。
-import { el } from './dom.mjs';
 import { t as translate } from './i18n.mjs';
 import { notify } from './file-actions.mjs';
 import { profileMenuItems } from './chrome-profile-menu.mjs';
 import { noteOf, profileLabel } from './chrome-profile-model.mjs';
 
-const CHROME_ICON_SVG = '<svg class="i cp-profile-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.6"/><path d="M12 8.4h8.4M9 13.8l-4.2 7.2M15 13.8l-4.2-7.2"/></svg>';
-const CHEV_ICON_SVG = '<svg class="i chev cp-profile-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-
 /**
  * プロフィール選択の pill とメニューを管理する。
  * @param {object} options
  * @param {HTMLElement} options.slot 差し込み口（.cp-profile-slot）
+ * @param {Function} options.mount プロフィール選択の表示を取り付ける
  * @param {(command: string, args: object) => Promise<any>} options.operations プロフィールの操作
  * @param {(x: number, y: number, items: any[], title: string, opts?: object) => void} options.showMenu コンテキストメニュー表示
  * @param {() => string | null} options.getSessionId 今の会話の id
@@ -26,6 +23,7 @@ const CHEV_ICON_SVG = '<svg class="i chev cp-profile-chev" viewBox="0 0 24 24" a
  */
 export function setupChromeProfilePill({
   slot,
+  mount,
   operations,
   showMenu,
   getSessionId,
@@ -39,21 +37,17 @@ export function setupChromeProfilePill({
   let profiles = null;   // [{ browser, dir, name, note }] | null
   let current = null;    // { browser, dir } | null
   let busy = null;       // 'operating' | 'waiting' | 'human' | null
-  let button = null;
-  let nameEl = null;
-  let noteEl = null;
   let open = false;
-  let loading = false;
+  let disposed = false;
   let loadSeq = 0;
+  const view = slot && mount(slot, { profile: null, onOpen });
 
   function hide() {
     profiles = null;
     current = null;
     busy = null;
-    button = null;
-    nameEl = null;
-    noteEl = null;
-    slot?.replaceChildren?.();
+    open = false;
+    view?.update({ profile: null, onOpen });
   }
 
   function activeProfile() {
@@ -72,7 +66,7 @@ export function setupChromeProfilePill({
   }
 
   function paint() {
-    if (!slot) return;
+    if (disposed || !view) return;
     if (!profiles?.length) {
       hide();
       return;
@@ -84,91 +78,51 @@ export function setupChromeProfilePill({
     const notes = Array.isArray(prefs.chromeProfileNotes) ? prefs.chromeProfileNotes : [];
     const note = profile ? (noteOf(notes, profile) || profile.note || '') : '';
 
-    if (!button) {
-      button = el('button', 'btn cp-profile-btn pf');
-      button.type = 'button';
-      button.setAttribute('aria-haspopup', 'menu');
-      button.setAttribute('aria-expanded', 'false');
-
-      const iconWrap = el('span', 'cp-profile-icon-wrap');
-      iconWrap.innerHTML = CHROME_ICON_SVG;
-
-      const textWrap = el('span', 'cp-profile-text t');
-      nameEl = el('span', 'cp-profile-name');
-      noteEl = el('span', 'cp-profile-note weak');
-      textWrap.append(nameEl, noteEl);
-
-      const chevWrap = el('span', 'cp-profile-chev-wrap');
-      chevWrap.innerHTML = CHEV_ICON_SVG;
-
-      button.append(iconWrap, textWrap, chevWrap);
-
-      button.onclick = () => {
-        if (!button) return;
-        const r = button.getBoundingClientRect?.() ?? { left: 0, bottom: 0 };
-        open = true;
-        button.setAttribute('aria-expanded', 'true');
-
-        const items = profileMenuItems({
-          profiles: profiles ?? [],
-          notes: (getPrefs?.() ?? {}).chromeProfileNotes ?? [],
-          current,
-          busy,
-          onPick: async (ref) => {
-            const id = getSessionId?.();
-            if (!id) return;
-            try {
-              const res = await operations.useProfile({ sessionId: id, browser: ref.browser, profile: ref.dir });
-              if (res && res.dir) {
-                current = { browser: res.browser, dir: res.dir };
-              } else {
-                current = { browser: ref.browser, dir: ref.dir };
-              }
-              paint();
-              onPick?.(ref);
-            } catch (error) {
-              notify?.(error?.message || t('chromeProfiles.switchFailed'));
-            }
-          },
-          onManage: openSettings ? () => openSettings() : null,
-          t,
-        });
-
-        const menuTitle = t('browser.chromeWindow.profileActions') || t('browser.chromeWindow.panel');
-        showMenu?.(r.left, r.bottom + 4, items, menuTitle, {
-          onClose: () => {
-            open = false;
-            button?.setAttribute?.('aria-expanded', 'false');
-          },
-        });
-      };
-
-      slot.replaceChildren(button);
-    }
-
-    if (nameEl) nameEl.textContent = label;
-    if (noteEl) {
-      noteEl.textContent = note;
-      noteEl.hidden = !note;
-    }
-
     const fullTitle = note ? `${label} (${note})` : label;
-    if (busy) {
-      button.dataset.busy = busy;
-      button.setAttribute('aria-disabled', 'true');
-      const busyReason = t(`chromeProfiles.busy.${busy}`);
-      button.title = busyReason || fullTitle;
-      button.setAttribute('aria-label', `${fullTitle} · ${busyReason || busy}`);
-    } else {
-      delete button.dataset.busy;
-      button.removeAttribute('aria-disabled');
-      button.title = fullTitle;
-      button.setAttribute('aria-label', fullTitle);
-    }
-    button.setAttribute('aria-expanded', String(open));
+    const busyReason = busy ? t(`chromeProfiles.busy.${busy}`) : '';
+    view.update({ profile: {
+      label, note, busy, open, title: busyReason || fullTitle,
+      accessibleLabel: busy ? `${fullTitle} · ${busyReason || busy}` : fullTitle,
+    }, onOpen });
   }
 
-  async function load({ force = false } = {}) {
+  function onOpen(anchor) {
+    const sessionId = getSessionId?.();
+    if (disposed || !profiles?.length || !sessionId) return;
+    const r = anchor.getBoundingClientRect();
+    open = true;
+    paint();
+    const items = profileMenuItems({
+      profiles,
+      notes: (getPrefs?.() ?? {}).chromeProfileNotes ?? [],
+      current,
+      busy,
+      onPick: async (ref) => {
+        if (disposed || getSessionId?.() !== sessionId) return;
+        try {
+          const res = await operations.useProfile({ sessionId, browser: ref.browser, profile: ref.dir });
+          if (disposed || getSessionId?.() !== sessionId) return;
+          current = res?.dir ? { browser: res.browser, dir: res.dir } : ref;
+          paint();
+          onPick?.(ref);
+        } catch (error) {
+          if (!disposed && getSessionId?.() === sessionId) notify?.(error?.message || t('chromeProfiles.switchFailed'));
+        }
+      },
+      onManage: openSettings ? () => openSettings() : null,
+      t,
+    });
+    const title = t('browser.chromeWindow.profileActions') || t('browser.chromeWindow.panel');
+    showMenu?.(r.left, r.bottom + 4, items, title, {
+      onClose: () => {
+        open = false;
+        paint();
+      },
+    });
+  }
+
+  async function load() {
+    if (disposed) return;
     const seq = ++loadSeq;
     const id = getSessionId?.();
     if (!id) {
@@ -187,7 +141,6 @@ export function setupChromeProfilePill({
       return;
     }
 
-    loading = true;
     try {
       const res = await operations.listProfiles({ sessionId: id });
       if (seq !== loadSeq) return;
@@ -202,21 +155,12 @@ export function setupChromeProfilePill({
     } catch {
       if (seq !== loadSeq) return;
       hide();
-    } finally {
-      if (seq === loadSeq) loading = false;
     }
   }
 
   return {
-    dispose() { loadSeq++; button.remove(); },
-    refresh(opts) { return load(opts); },
-    updateProfile(profile) {
-      if (profile && typeof profile === 'object') {
-        current = { browser: profile.browser, dir: profile.dir };
-        paint();
-      }
-      return load();
-    },
+    dispose() { disposed = true; loadSeq++; view?.dispose(); },
+    refresh: load,
     onProfileEvent(ev) {
       const id = getSessionId?.();
       if (!id || ev?.sessionId !== id) return;
@@ -226,11 +170,6 @@ export function setupChromeProfilePill({
       }
       return load();
     },
-    onStateChange() { return load(); },
-    hide,
-    get element() { return button; },
-    get current() { return current; },
-    get profiles() { return profiles; },
-    get busy() { return busy; },
+    onStateChange: load,
   };
 }

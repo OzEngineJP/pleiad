@@ -124,6 +124,7 @@ export function mountConversationSideTools({
       browserOptions.banner?.append(control.banner);
       const profile = browserOptions.profile && setupChromeProfilePill({
         ...browserOptions.profile, slot: chrome.profileSlot,
+        mount: views.mountChromeProfilePill,
         operations: operations.browser, getSessionId: target,
         getHostCaps: getCapabilities, showMenu: browserOptions.profile.showMenu ?? showMenu,
       });

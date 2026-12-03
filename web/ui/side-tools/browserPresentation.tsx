@@ -4,6 +4,7 @@ import { DownloadRows, type DownloadRowsProps } from './DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './BrowserOverview';
 import { BrowserTab, type BrowserTabProps } from './BrowserTab';
 import { BrowserControlBadge, type BrowserControlBadgeProps } from './BrowserControlBadge';
+import { ChromeProfilePill, type ChromeProfilePillProps } from './ChromeProfilePill';
 import { ChromeControlBanner, ChromeTapRings, type ChromeControlBannerProps, type ChromeTapRingsProps } from './ChromeControlFeedback';
 import { mountContent, type CreateRoot } from './mountContent';
 
@@ -23,6 +24,8 @@ export function createBrowserViews(createRoot: CreateRoot) {
   return {
     mountChromeSurface: (container: HTMLElement, props: ChromeSurfaceProps) =>
       mountContent(createRoot, container, ChromeSurface, props, true),
+    mountChromeProfilePill: (container: HTMLElement, props: ChromeProfilePillProps) =>
+      mountContent(createRoot, container, ChromeProfilePill, props),
     mountDownloadRows: (container: HTMLElement, props: DownloadRowsProps) =>
       mountContent(createRoot, container, DownloadRows, props, true),
     mountBrowserOverview: (container: HTMLElement, props: BrowserOverviewProps) =>
