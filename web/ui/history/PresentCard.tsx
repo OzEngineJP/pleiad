@@ -8,6 +8,7 @@ import { openVisualizationTab, visualizationBundleNotice, visualizationFrame, vi
 import { wireWiden } from '../../visualize-widen.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
+import { PresentWait } from './HistoryWait';
 
 type Bundle = { hash?: string; entry?: string; htmlOnly?: boolean };
 export type PresentEvent = {
@@ -20,29 +21,34 @@ export function presentKind(event: PresentEvent) {
   return event.kind === 'image' || event.kind === 'html' || event.kind === 'file' || event.kind === 'visualization' ? event.kind : 'text';
 }
 
-function DeferredContent({ event, render }: { event: PresentEvent; render: (value: string) => ReactNode }) {
+function DeferredContent({ url, content, render }: { url?: string; content?: string; render: (value: string) => ReactNode }) {
   const wait = useRef<HTMLDivElement>(null);
   const [body, setBody] = useState<string>();
   const [failed, setFailed] = useState(false);
-  const load = useCallback(() => {
-    setFailed(false);
-    void fetchPresentBody(event, 'content').then(setBody, () => setFailed(true));
-  }, [event]);
-  const lazy = isLazy(event, 'content');
+  const retry = useRef<() => void>(undefined);
   useEffect(() => {
-    if (!lazy || !wait.current) return;
-    let active = true;
-    whenNear(wait.current, () => { if (active) load(); });
-    return () => { active = false; };
-  }, [lazy, load]);
-  if (!lazy || body !== undefined) return render(lazy ? body! : event.content ?? '');
-  return <div ref={wait} className="present-lazy" role={failed ? 'button' : undefined} tabIndex={failed ? 0 : undefined}
-    aria-busy={failed ? undefined : true} aria-label={failed ? undefined : t('timeline.present.loadingBody')}
-    onClick={failed ? load : undefined} onKeyDown={failed ? event => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); load(); }
-    } : undefined}>
-    {failed ? <div className="present-note">{t('timeline.present.bodyFailed')}</div> : <span className="history-line" />}
-  </div>;
+    if (!url || !wait.current) return;
+    let active = true, pending = false;
+    const load = () => {
+      if (pending || !active) return;
+      pending = true;
+      setFailed(false);
+      void fetchPresentBody(url).then(value => {
+        if (active) setBody(value);
+      }, () => {
+        if (active) setFailed(true);
+      }).finally(() => { pending = false; });
+    };
+    retry.current = load;
+    const stop = whenNear(wait.current, load);
+    return () => {
+      active = false;
+      stop?.();
+      retry.current = undefined;
+    };
+  }, [url]);
+  if (!url || body !== undefined) return render(body ?? content ?? '');
+  return <PresentWait pendingRef={wait} failed={failed} retry={() => retry.current?.()} />;
 }
 
 function PresentImage({ event }: { event: PresentEvent }) {
@@ -69,7 +75,7 @@ function VisualizationTools({ event, card, label }: { event: PresentEvent; card:
   const { bundle, path = '', caption = '' } = event;
   const widen = useCallback((button: HTMLButtonElement | null) => { if (button) wireWiden(card, button); }, [card]);
   const withContent = (use: (content: string) => void) => isLazy(event, 'content')
-    ? fetchPresentBody(event, 'content').then(use).catch(() => {}) : use(event.content ?? '');
+    ? fetchPresentBody(presentBodyUrl(event, 'content')).then(use).catch(() => {}) : use(event.content ?? '');
   const icon = (html: string) => <span style={{ display: 'contents' }}
     ref={node => { if (node) mountRenderedMarkdown(node, html); }} />;
   const emit = (button: HTMLButtonElement, name: string, detail: object) => {
@@ -115,6 +121,7 @@ function PresentPath({ path }: { path: string }) {
 export function PresentContents({ event, card }: { event: PresentEvent; card: HTMLElement }) {
   const kind = presentKind(event);
   const body = useRef<HTMLDivElement>(null);
+  const contentUrl = isLazy(event, 'content') ? presentBodyUrl(event, 'content') : undefined;
   const [height, setHeight] = useState<number>(heights[1][1]);
   // i18n-dynamic: timeline.present.kind.
   const label = kind === 'html' ? 'HTML' : t(`timeline.present.kind.${kind}`);
@@ -140,12 +147,12 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
     <div className="present-body" ref={body}>
       {event.truncated ? <div className="present-note">{t('timeline.present.truncated')}</div>
         : kind === 'image' ? <PresentImage event={event} />
-          : kind === 'html' ? <DeferredContent event={event} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
+          : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
             loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
             : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>
-              <DeferredContent event={event} render={content => <VisualizationImage content={content} event={event} body={body} />} />
+              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <VisualizationImage content={content} event={event} body={body} />} />
               {notice && <p className="present-note">{notice}</p>}
-            </> : <DeferredContent event={event} render={content => <div style={{ display: 'contents' }}
+            </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <div style={{ display: 'contents' }}
               ref={node => { if (node) mountRenderedMarkdown(node, codeBlock(content, langFromPath(event.path))); }} />} />}
     </div>
     {visualization && <VisualizationTools card={card} event={event} label={label} />}

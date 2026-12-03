@@ -17,9 +17,11 @@ export const isLazy = (ev, field) => Boolean(ev?.lazy && ev.lazy[field] !== unde
 const KEEP = 6;
 const bodies = new Map();
 
-/** 本文（文字）を取る。同じ提示を続けて頼まれたら 1 度だけ取る。直近の KEEP 件だけ覚える */
-export function fetchPresentBody(ev, field = "content") {
-  const url = presentBodyUrl(ev, field);
+/** 本文（文字）を取る。同じ提示を続けて頼まれたら 1 度だけ取る。直近の KEEP 件だけ覚える
+ * @param {string} url
+ * @returns {Promise<string>}
+ */
+export function fetchPresentBody(url) {
   let hit = bodies.get(url);
   if (hit) { bodies.delete(url); bodies.set(url, hit); return hit; }
   hit = fetch(url, { credentials: "same-origin" }).then((res) => {
@@ -37,7 +39,7 @@ const waiting = new WeakMap();
 
 /**
  * node がスクロールの面（#log）の margin 分まで近づいたら、1 度だけ run を呼ぶ。見える前に取り始めて、見えたときには出来上がっているようにする。
- * IntersectionObserver が無い環境（試験の簡易 DOM）は、すぐ呼ぶ
+ * IntersectionObserver が無い環境（試験の簡易 DOM）は、すぐ呼ぶ。表示が外れたら戻り値で監視を外す
  */
 export function whenNear(node, run, { margin = 800 } = {}) {
   if (typeof IntersectionObserver === "undefined" || typeof document === "undefined") { run(); return; }
@@ -52,4 +54,9 @@ export function whenNear(node, run, { margin = 800 } = {}) {
   }, { root: document.getElementById("log"), rootMargin: `${margin}px 0px` });
   waiting.set(node, run);
   observer.observe(node);
+  return () => {
+    if (waiting.get(node) !== run) return;
+    waiting.delete(node);
+    observer.unobserve(node);
+  };
 }

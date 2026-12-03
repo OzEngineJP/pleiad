@@ -3,6 +3,7 @@ import { fileReference } from '../../file-reference.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, withCsp } from '../../render.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
+import { PresentWait } from './HistoryWait';
 
 const heights = [['small', 240], ['medium', 440], ['large', 760]] as const;
 type PresentationKind = 'image' | 'html' | 'text' | 'file' | 'visualization';
@@ -39,13 +40,7 @@ export function TimelineRow({ kind, caption = '', path, content = '', source, la
   let body: ReactNode;
   if (truncated) body = <div className="present-note">{t('timeline.present.truncated')}</div>;
   else if (error) body = <div className="present-note">{error}</div>;
-  else if (bodyState === 'loading') body = <div className="present-lazy" aria-busy="true" aria-label={t('timeline.present.loadingBody')}>
-    <span className="history-line" />
-  </div>;
-  else if (bodyState === 'failed') body = <div className="present-lazy" role="button" tabIndex={0} onClick={retry}
-    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); retry?.(); } }}>
-    <div className="present-note">{t('timeline.present.bodyFailed')}</div>
-  </div>;
+  else if (bodyState) body = <PresentWait failed={bodyState === 'failed'} retry={retry} />;
   else if (kind === 'image') body = <PresentedImage key={source ?? path} source={source} caption={caption} path={path} lazy={lazyImage} />;
   else if (kind === 'html') body = <iframe sandbox="" referrerPolicy="no-referrer" loading="lazy" style={{ height }} srcDoc={withCsp(content)} />;
   else if (seamless) body = visualization;

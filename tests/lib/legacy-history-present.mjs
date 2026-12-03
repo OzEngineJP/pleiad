@@ -47,7 +47,7 @@ function lazyHold() {
 
 /** 印の本文を、近づいたときに取って place(text) に渡す。取れなければ枠を「もう一度」にする */
 function loadWhenNear(hold, ev, place) {
-  const run = () => fetchPresentBody(ev, 'content').then(place, () => hold.failed(run));
+  const run = () => fetchPresentBody(presentBodyUrl(ev, 'content')).then(place, () => hold.failed(run));
   whenNear(hold, run);
 }
 
@@ -98,7 +98,7 @@ export function renderPresent(ev) {
         loadWhenNear(hold, e, (text) => hold.replaceWith(visualizationFrame(text, e.caption, { conversation: true, bundle: e.bundle })));
       } else body.append(visualizationFrame(e.content ?? '', e.caption, { conversation: true, bundle: e.bundle }));
       // 本文が印のままの提示は、保存・サイドパネル・ブラウザーで開くを押したときに本文を取ってから渡す
-      const withContent = (use) => lazyContent ? fetchPresentBody(e, 'content').then(use).catch(() => {}) : use(e.content ?? '');
+      const withContent = (use) => lazyContent ? fetchPresentBody(presentBodyUrl(e, 'content')).then(use).catch(() => {}) : use(e.content ?? '');
       const controls = el('span', 'present-tools');
       controls.setAttribute('role', 'group');
       controls.setAttribute('aria-label', t('filePreview.visual.actions'));

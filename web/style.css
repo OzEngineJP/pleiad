@@ -1258,7 +1258,7 @@ md-mermaid>.code-block{margin:0}
 /* 本文が印のままの提示の枠（web/present-lazy.mjs）。高さは本物の iframe の既定と同じ 150px で、差し替えても下の行が動かない */
 .present-lazy{display:flex;align-items:center;justify-content:center;height:150px;border-radius:var(--r-m);background:var(--surface-1)}
 .present-lazy .history-line{width:36%}
-.present-lazy[role=button]{cursor:pointer}
+button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointer}
 .present-body>img.present-pending{width:100%;min-height:160px;background:var(--surface-1)}
 .present-path{display:flex;align-items:center;gap:4px;padding:2px 14px 6px;font-size:var(--fs-xs);color:var(--ink-weak);overflow-x:auto;white-space:nowrap}
 .present-path code{font-size:var(--fs-xs);color:var(--ink-weak)}

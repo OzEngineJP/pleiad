@@ -12,6 +12,7 @@ import { PermissionCard } from '../../web/ui/history/PermissionCard';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
 import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
 import { TimelineRow } from '../../web/ui/history/TimelineRow';
+import { PresentContents } from '../../web/ui/history/PresentCard';
 import { TimelineEvent, type TimelineEventData } from '../../web/ui/history/TimelineEvent';
 import { ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
 import { createHistoryActions } from '../../web/history-actions.mjs';
@@ -774,6 +775,42 @@ test.each([
     old.querySelectorAll('button')[buttonIndex].click();
     fireEvent.click(view.getAllByRole('button')[buttonIndex]);
     expect(view.container.firstChild).toEqual(old);
+  }
+});
+
+test('presented content waits for visibility, retries a failed fetch, and stops observing when removed', async () => {
+  const observed = new Set<Element>();
+  let intersect: (entries: { target: Element; isIntersecting: boolean }[]) => void = () => {};
+  class Observer {
+    constructor(callback: typeof intersect) { intersect = callback; }
+    observe(target: Element) { observed.add(target); }
+    unobserve(target: Element) { observed.delete(target); }
+  }
+  const fetchBody = vi.fn().mockResolvedValueOnce(new Response('', { status: 500 }))
+    .mockResolvedValueOnce(new Response('Recovered source'));
+  vi.stubGlobal('IntersectionObserver', Observer);
+  vi.stubGlobal('fetch', fetchBody);
+  const event = { kind: 'text', caption: 'Saved output', lazy: { sessionId: 'present-test', i: 1, content: 16 } };
+  const card = document.createElement('figure');
+  try {
+    const previous = render(<PresentContents event={event} card={card} />);
+    const [removed] = observed;
+    expect(removed).toBeTruthy();
+    previous.unmount();
+    expect(observed.size).toBe(0);
+    intersect([{ target: removed, isIntersecting: true }]);
+    expect(fetchBody).not.toHaveBeenCalled();
+
+    const view = render(<PresentContents event={event} card={card} />);
+    const [visible] = observed;
+    act(() => intersect([{ target: visible, isIntersecting: true }]));
+    const retry = await view.findByRole('button', { name: t('timeline.present.bodyFailed') });
+    view.rerender(<PresentContents event={{ ...event }} card={card} />);
+    fireEvent.click(retry);
+    await view.findByText('Recovered source');
+    expect(fetchBody).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
 

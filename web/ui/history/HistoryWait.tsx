@@ -1,5 +1,5 @@
 import { useStore } from 'zustand';
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type Ref } from 'react';
 import { Button } from '../components/Button';
 import { t } from './history-text';
 import { DelayedWait } from '../components/DelayedWait';
@@ -26,6 +26,17 @@ export function OlderHistory({ kind, onRetry }: { kind: 'loading' | 'failed' | '
     {kind === 'loading' && <HistorySkeletons />}
     {kind === 'failed' && <Button className="older-retry" onClick={onRetry}>{t('pending.retry')}</Button>}
   </>;
+}
+
+export function PresentWait({ pendingRef, failed, retry }: {
+  pendingRef?: Ref<HTMLDivElement>; failed?: boolean; retry?: () => void;
+}) {
+  if (failed) return <Button className="present-lazy" onClick={retry}>
+    <span className="present-note">{t('timeline.present.bodyFailed')}</span>
+  </Button>;
+  return <div ref={pendingRef} className="present-lazy" aria-busy="true" aria-label={t('timeline.present.loadingBody')}>
+    <span className="history-line" />
+  </div>;
 }
 
 export function HistoryWait({ store, translations }: { store: ReturnType<typeof createUiStore>; translations: Translations }) {
