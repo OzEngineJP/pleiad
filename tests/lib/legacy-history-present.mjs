@@ -8,7 +8,6 @@ import { t } from "../../web/i18n.mjs";
 import { moreIcon, panelIcon, openInBrowserIcon } from '../../web/icons.mjs';
 import { isLazy, presentBodyUrl, fetchPresentBody, whenNear } from '../../web/present-lazy.mjs';
 import { renderChromeHandoverLine, renderChromeClosedLine } from '../../web/chrome-control.mjs';
-import { renderChromeProfileLine } from '../../web/chrome-profile-menu.mjs';
 import { renderChromeDownloadLine } from '../../web/chrome-downloads.mjs';
 import { renderSettingsChangeLine } from '../../web/settings-trace.mjs';
 
@@ -63,7 +62,6 @@ export function renderPresent(ev) {
   // 引き継いで戻した行（エージェントの Chrome の窓）
   if (e.kind === 'chromeHandover') return renderChromeHandoverLine(e);
   // エージェントが Chrome のプロフィールを切り替えた行
-  if (e.kind === 'chromeProfile') return renderChromeProfileLine(e);
   if (e.kind === 'chromeClosed') return renderChromeClosedLine(e);
   // Chrome のウィンドウで終わったダウンロードの行（docs/specs/web.md「ダウンロード」）
   if (e.kind === 'chromeDownload') return renderChromeDownloadLine(e);

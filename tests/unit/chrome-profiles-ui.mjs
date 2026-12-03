@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
 import { setupBrowserSettings } from '../../web/browser-settings.mjs';
 import { setupChromeProfilePill } from '../../web/chrome-profile-pill.mjs';
-import { profileMenuItems, renderChromeProfileLine } from '../../web/chrome-profile-menu.mjs';
+import { profileMenuItems } from '../../web/chrome-profile-menu.mjs';
 import { validProfileNotes, parseProfileKey } from '../../web/chrome-profile-model.mjs';
 
 export const name = 'chrome-profiles-ui';
-export const title = 'プロフィールの設定と共通メニュー: メモ・既定・選択・忙しい理由・会話の記録';
+export const title = 'プロフィールの設定と共通メニュー: メモ・既定・選択・忙しい理由';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 export default async function (t) {
@@ -26,7 +26,6 @@ export default async function (t) {
     assert(blocked[0].head && blocked.slice(1).every(i => i.disabled));
   }
   assert.equal(profileMenuItems({ profiles: [] })[0].disabled, true);
-  assert.match(renderChromeProfileLine({ chromeProfile: { name: '仕事', agent: 'Claude' } }).textContent, /Claude.*仕事/);
   assert.equal(validProfileNotes([{ ...work, note: 'a' }, { ...work, note: 'b' }]), false);
   assert.equal(parseProfileKey('chrome:../x'), null);
   t.ok('共通メニューが一覧のメモ・選択中・拒否理由を出し、選択を呼び出し側へ返す', true);

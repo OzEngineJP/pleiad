@@ -1,6 +1,5 @@
 // プロフィールを選ぶメニューの中身（docs/specs/web.md「プロフィール」）。どこからでも呼べる部品で、web/ui/components/Menu.tsx の項目の形を返す。
-// Chrome タブの道具の列への差し込みは呼び出し側が受け持つ。エージェントが切り替えた会話の行（renderChromeProfileLine）もここ
-import { el } from './dom.mjs';
+// Chrome タブの道具の列への差し込みは呼び出し側が受け持つ。
 import { t as translate } from './i18n.mjs';
 import { parseProfileKey, profileKey, noteOf, browserLabel, profileLabel } from './chrome-profile-model.mjs';
 
@@ -35,12 +34,4 @@ export function profileMenuItems({ profiles = [], notes = [], current = null, bu
   if (!profiles.length) items.push({ label: t('chromeProfiles.none'), disabled: true });
   if (onManage) items.push({ sep: true }, { label: t('chromeProfiles.manage'), onClick: onManage });
   return items;
-}
-
-/** エージェントがプロフィールを切り替えた会話の行（present kind: 'chromeProfile'。chromeProfile: { browser, dir, name, agent }）。「Claude が『仕事』に切り替えました」 */
-export function renderChromeProfileLine(ev, { t = translate } = {}) {
-  const p = ev?.chromeProfile ?? {};
-  const row = el('div', 'cc-line');
-  row.append(el('span', 'cc-line-t', t('chromeProfiles.switched', { agent: p.agent || t('chromeProfiles.agent'), name: p.name || p.dir || '' })));
-  return row;
 }

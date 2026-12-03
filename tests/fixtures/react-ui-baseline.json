@@ -248,7 +248,6 @@
     "web/chrome-downloads.mjs dom svgEl": 3,
     "web/chrome-panel.mjs dom el": 2,
     "web/chrome-panel.mjs dom querySelector": 4,
-    "web/chrome-profile-menu.mjs dom el": 2,
     "web/claude-accounts.mjs command injected": 1,
     "web/claude-accounts.mjs control button": 10,
     "web/claude-accounts.mjs control input": 2,

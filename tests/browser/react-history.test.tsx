@@ -920,10 +920,18 @@ test('worktree history shows the source, reservation and completed state with th
   expect(view.container.firstElementChild?.outerHTML).toBe('<div class="wt-line"></div>');
 });
 
+test('the Chrome profile event names the agent and profile in the conversation', () => {
+  const view = render(<TimelineEvent event={{ kind: 'chromeProfile', chromeProfile: { agent: 'Claude', name: '仕事', dir: 'Profile 1' } }} />);
+  expect(view.container.firstElementChild?.className).toBe('cc-line');
+  expect(view.container.textContent).toMatch(/Claude.*仕事/);
+  expect(view.container.textContent).not.toContain('Profile 1');
+  view.rerender(<TimelineEvent event={{ kind: 'chromeProfile', chromeProfile: { agent: 'Codex', dir: 'Profile 2' } }} />);
+  expect(view.container.textContent).toMatch(/Codex.*Profile 2/);
+});
+
 test.each<TimelineEventData>([
   { kind: 'git' },
   { kind: 'chromeHandover', chromeHandover: { seconds: 72 } },
-  { kind: 'chromeProfile', chromeProfile: { agent: 'Codex', dir: 'Profile 2' } },
   { kind: 'chromeClosed', chromeClosed: { by: 'idle' }, path: 'D:/docs/last.png' },
   { kind: 'chromeDownload', chromeDownload: { state: 'completed', name: 'report.pdf', size: 1024, path: 'D:/docs/report.pdf' } },
   { kind: 'chromeDownload', chromeDownload: { state: 'canceled', name: 'report.pdf' } },
