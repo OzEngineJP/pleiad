@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { bareUrl, wholeUrl, findUrls } from '../../web/url-detect.mjs';
 import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
 import { renderMarkdown, plainTextHtml } from '../../web/render.mjs';
-import { sysFold } from '../../web/system-messages.mjs';
 import { statusParts, linkMenuItems, menuTitle } from '../../web/link-menu.mjs';
 import { appLinkOf } from '../../web/link-open.mjs';
 import { audit } from '../lib/audit.mjs';
@@ -85,8 +84,6 @@ export default withReactHistory(async function (t) {
   const plain = plainTextHtml('PR: https://github.com/x/pull/31 D:\\dev\\a.md', { paths: false });
   assert.deepEqual(hrefs(plain), ['https://github.com/x/pull/31']);
   assert.ok(!plain.includes('file-link'), 'paths:false ではパスは字のまま');
-  const notice = sysFold('Pleiad タスクの結果を受け取って再開しました', 'PR を作りました: https://github.com/tekalu1/pleiad/pull/31\n実行先: codex').outerHTML;
-  assert.deepEqual(hrefs(notice), ['https://github.com/tekalu1/pleiad/pull/31']);
   t.ok('自分の発言・完了通知・委譲の依頼: 字は書いたとおり、URL だけリンク（通知と依頼のパスは字のまま）', true);
 
   // ---- WebFetch の見出し ----

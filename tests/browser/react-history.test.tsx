@@ -18,7 +18,7 @@ import { createHistoryActions } from '../../web/history-actions.mjs';
 import { createHistoryApprovals, mountSecretRequest } from '../../web/history-approvals.mjs';
 import { toolNodes } from '../../web/channels/thread-tools.mjs';
 import { terminalView, updateTerminal } from '../../web/terminal.mjs';
-import { commandParts } from '../../web/system-messages.mjs';
+import { SystemMessage } from '../../web/ui/history/SystemMessage';
 import { renderContextUsage } from '../../web/conversation-usage.mjs';
 import { el } from '../../web/dom.mjs';
 import { t } from '../../web/ui/history/history-text';
@@ -54,14 +54,42 @@ test.each([true, false])('terminal matches the old surface (running=%s)', runnin
 
 test('shell output preserves folding and stop', () => {
   const message = { kind: 'shell', command: 'status', stdout: 'one\ntwo\n', stderr: 'warning', exitCode: 1 };
-  const old = document.createElement('div');
-  old.append(...commandParts(message));
   const stop = vi.fn();
   const view = render(<CommandOutput message={message} />);
-  expect(view.container).toEqual(old);
+  const stdout = view.getByText('出力 · 2 行').closest('details');
+  const stderr = view.getByText('warning', { selector: 'summary .first' }).closest('details');
+  expect(stdout?.open).toBe(false);
+  expect(stderr?.open).toBe(false);
+  expect(stdout?.querySelector('pre')).toMatchObject({ textContent: 'one\ntwo\n', className: 'cmd-out wide' });
+  expect(stderr?.querySelector('pre')?.textContent).toBe('warning');
+  expect(view.getByText('! status')).toBeTruthy();
+  expect(view.getByText(t('chat.shell.failed', { code: 1 }))).toBeTruthy();
   view.rerender(<CommandOutput message={{ ...message, running: true }} stop={stop} />);
   fireEvent.click(view.container.querySelector('.stop')!);
   expect(stop).toHaveBeenCalledTimes(1);
+});
+
+test('saved commands fold their output and empty shell results omit exit codes', () => {
+  const view = render(<CommandOutput message={{ kind: 'command', command: '/model opus', output: 'Set model to opus' }} />);
+  expect(view.getByText('コマンド')).toBeTruthy();
+  expect(view.getByText('/model opus')).toBeTruthy();
+  expect(view.getByText('Set model to opus').closest('details')?.open).toBe(false);
+  view.rerender(<CommandOutput message={{ kind: 'shell', command: 'mkdir -p out' }} />);
+  expect(view.getByText('出力なし')).toBeTruthy();
+  expect(view.container.querySelector('details')).toBeNull();
+  expect(view.container.textContent).not.toContain('exit');
+});
+
+test('system notices preserve closed details, timestamps and URL-only links', () => {
+  const label = t('chat.system.teammateFrom', { from: 'core-B' });
+  const body = 'PR: https://github.com/tekalu1/pleiad/pull/31\nD:\\dev\\a.md <unsafe>';
+  const view = render(<SystemMessage label={label} at="16:18" body={body} />);
+  expect(label).toContain('別のセッションからのメッセージ（core-B）');
+  expect(view.getByText(label).closest('details')?.open).toBe(false);
+  expect(view.getByText('16:18')).toBeTruthy();
+  const links = view.getAllByRole('link', { hidden: true });
+  expect(links.map(link => link.getAttribute('href'))).toEqual(['https://github.com/tekalu1/pleiad/pull/31']);
+  expect(view.container.querySelector('.sys-body')?.textContent).toBe(body);
 });
 
 test.each([{}, { usage: { usedTokens: 51, windowTokens: 110 }, auto: { enabled: true, minTokens: 50 }, compact: true, scheduled: '12:34' }])(

@@ -8,7 +8,7 @@ import { whenText, timeText } from '../schedule-times.mjs';
 import { paintUserBody, attachmentImageSrc, showAttachmentList, userTools } from '../user-message.mjs';
 import { copyPathText } from '../file-actions.mjs';
 import { parseSettingNotices, parseTaskNotice } from '../task-notice.mjs';
-import { sysFold, teammateNode, shellFailed } from '../system-messages.mjs';
+import { shellFailed } from '../system-messages.mjs';
 import { backgroundTitle } from '../background-model.mjs';
 import { stillMark } from '../arc.mjs';
 import { plainTextHtml } from '../render.mjs';
@@ -147,11 +147,18 @@ export function createMessageRows(dependencies) {
     ...(a.from === 'host' || a.from === 'device' ? { origin: a.from } : {}), ...(Number.isFinite(a.size) ? { size: a.size } : {}),
     ...(a.width > 0 && a.height > 0 ? { width: a.width, height: a.height } : {}) });
 
-  function taskNoticeNode(text, at = '') {
+  function sysFold(label, body, at = '', deferred = false) {
+    const node = el('div', 'm sys');
+    if (body == null) node.textContent = label;
+    else historyBodies.systemMessage(node, { label, body, at }, deferred);
+    return node;
+  }
+
+  function taskNoticeNode(text, at = '', deferred = false) {
     // 設定と操作の承認結果は、開ける 1 行にする
     const settings = parseSettingNotices(text);
     if (settings.length > 1) return sysFold(settings.every((n) => n.kind === 'setting')
-      ? t('chat.sys.settingResults', { count: settings.length }) : t('chat.sys.opResults', { count: settings.length }), text, at);
+      ? t('chat.sys.settingResults', { count: settings.length }) : t('chat.sys.opResults', { count: settings.length }), text, at, deferred);
     // i18n-dynamic: chat.sys.settingState.
     // i18n-dynamic: chat.sys.opState.
     if (settings.length) {
@@ -160,10 +167,10 @@ export function createMessageRows(dependencies) {
         : n.outcome === 'allowed' ? t(`chat.sys.opState.${n.words}.allowed`, { defaultValue: t('chat.sys.opState.op.allowed') })
           : n.outcome === 'failed' ? t(`chat.opApproval.${n.words}.failed`, { defaultValue: t('chat.opApproval.op.failed') })
             : t(`chat.sys.opState.${n.outcome}`);
-      return sysFold(n.kind === 'setting' ? t('chat.sys.settingResult', { state }) : t('chat.sys.opResult', { state }), text, at);
+      return sysFold(n.kind === 'setting' ? t('chat.sys.settingResult', { state }) : t('chat.sys.opResult', { state }), text, at, deferred);
     }
     const notice = parseTaskNotice(text);
-    if (!notice) return text ? sysFold(t('chat.sys.taskResumed'), text, at) : el('div', 'm sys', t('chat.sys.taskResumed'));
+    if (!notice) return sysFold(t('chat.sys.taskResumed'), text || null, at, deferred);
     const task = dependencies.taskById(notice.taskId);
     const first = notice.task.split(/\r?\n/).find(Boolean) ?? '';
     const title = task ? backgroundTitle(task) : [...first].slice(0, 40).join('');
@@ -203,17 +210,17 @@ export function createMessageRows(dependencies) {
     if (m.kind === 'turnFailure') return dependencies.turnFailedRow(m, { mount: false });
     if (m.kind === 'compactSummary') return null;   // 区切りの「要約を表示」に入っている（サーバーが外す。念のため）
     if (m.kind === 'interrupt') return interruptHistoryLine(m);
-    if (m.kind === 'teammate') return teammateNode(m, hhmm(m.at));
+    if (m.kind === 'teammate') return sysFold(m.from ? t('chat.system.teammateFrom', { from: m.from }) : t('chat.system.teammate'), m.body ?? '', hhmm(m.at), history);
     if (m.kind === 'command' || m.kind === 'shell') return commandMsg(m, history ? 'history' : null);
     // 中断で止めたものを Pleiad がエージェントへ伝えた文。開くと中身が読める
     // 作業中の設定の変更で止めたとき（hidden）は、エージェントへは伝えるが画面には出さない
-    if (m.kind === 'interruptionNote') return m.hidden ? null : sysFold((m.reason === 'auth' ? t('chat.sys.authRestartNote') : t('chat.sys.interruptionNote')), m.body ?? '');
+    if (m.kind === 'interruptionNote') return m.hidden ? null : sysFold((m.reason === 'auth' ? t('chat.sys.authRestartNote') : t('chat.sys.interruptionNote')), m.body ?? '', '', history);
     if (m.kind === 'modelSwitch') return dependencies.switchRow(m);
     // bot の会話の先頭の包み（core/system-messages.mjs の splitLeadingNotes）。チャンネルの出来事は「#チャンネル · 発言者」、記憶は渡した印。開くと中身が読める
-    if (m.kind === 'channelEvent') return sysFold(m.history ? t('channels:event.thread', { channel: m.channel }) : t('channels:event.post', { channel: m.channel, from: m.from }), m.body ?? '', hhmm(m.at));
-    if (m.kind === 'contextNote') return sysFold(m.tag === 'memory-core' ? t('channels:event.memoryCore') : m.tag === 'bot-recent' ? t('channels:event.botRecent') : m.tag === 'inner' ? (m.innerKind === 'wake' ? t('channels:event.wake') : t('channels:event.inner')) : t('channels:event.turnContext'), m.body ?? '', hhmm(m.at));
+    if (m.kind === 'channelEvent') return sysFold(m.history ? t('channels:event.thread', { channel: m.channel }) : t('channels:event.post', { channel: m.channel, from: m.from }), m.body ?? '', hhmm(m.at), history);
+    if (m.kind === 'contextNote') return sysFold(m.tag === 'memory-core' ? t('channels:event.memoryCore') : m.tag === 'bot-recent' ? t('channels:event.botRecent') : m.tag === 'inner' ? (m.innerKind === 'wake' ? t('channels:event.wake') : t('channels:event.inner')) : t('channels:event.turnContext'), m.body ?? '', hhmm(m.at), history);
     // Pleiad の完了通知。「タスクの結果で再開」の 1 行を開くと、エージェントに渡した本文が読める
-    if (m.internalTaskNotice) return taskNoticeNode(m.text, hhmm(m.at));
+    if (m.internalTaskNotice) return taskNoticeNode(m.text, hhmm(m.at), history);
     return undefined;
   }
 

@@ -5,7 +5,6 @@ import { classifySystemMessages, stripInjectedContext, parseTeammate, splitInter
 import { interruptionNote } from "../../core/interrupt-stops.mjs";
 import { transcriptSystemMarks, transcriptToMessages } from "../../core/backends/claude-normalize.mjs";
 import { attachCompactSummaries } from "../../core/compaction-history.mjs";
-import { commandParts, teammateNode } from "../../web/system-messages.mjs";
 import fs from "node:fs/promises";
 
 export const name = "system-messages";
@@ -178,21 +177,6 @@ export default async function (t) {
     t.ok("区切りの uuid が合えばそれに付く", list[0].summary === "S1");
     t.ok("uuid が分からなければ 2 分以内の区切り。既に要約があればそちらを残す", list[1].id === "saved" && list[1].summary === "PostCompact の要約");
     t.ok("合う区切りが無ければ要約から自動の区切りを作る", list.length === 3 && list[2].trigger === "auto" && list[2].summary === "S3" && list[2].phase === "complete");
-  }
-  // ---- 画面の部品
-  {
-    const text = (n) => n.textContent ?? "";
-    const cmd = commandParts({ kind: "command", command: "/model opus", output: "Set model to opus" });
-    t.ok("コマンドは「コマンド」のラベルと本文、出力は閉じた折りたたみ", cmd.length === 2 && text(cmd[0]).includes("コマンド") && text(cmd[0]).includes("/model opus")
-      && cmd[1].tagName?.toLowerCase() === "details" && !cmd[1].open);
-    const shell = commandParts({ kind: "shell", command: "git switch feature/x", stdout: "a\nb\nc", stderr: "Switched to branch 'feature/x'\nmore" });
-    t.ok("シェルは「! コマンド」、出力は「出力 · N 行」、stderr は「エラー出力 · 1 行目」（横スクロールの形）",
-      text(shell[0]).includes("! git switch feature/x") && text(shell[1]).includes("出力 · 3 行") && text(shell[2]).includes("エラー出力")
-      && text(shell[2]).includes("Switched to branch 'feature/x'") && String(shell[1].querySelector?.("pre")?.className ?? "").includes("wide"));
-    const empty = commandParts({ kind: "shell", command: "mkdir -p out", stdout: null, stderr: null });
-    t.ok("出力が両方空なら折りたたみを出さず「出力なし」。終了コードは書かない", empty.length === 1 && text(empty[0]).includes("出力なし") && !text(empty[0]).includes("exit"));
-    const mate = teammateNode({ kind: "teammate", from: "core-B", body: "API の型の修正が終わりました。" }, "16:18");
-    t.ok("teammate は「別のセッションからのメッセージ（core-B）」の閉じた折りたたみ", text(mate).includes("別のセッションからのメッセージ（core-B）") && !mate.querySelector?.("details")?.open);
   }
   // ---- 中断で止めたものを Pleiad が伝えた文（<pleiad-interruption>。core/interrupt-stops.mjs）
   {

@@ -2,6 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { ComponentProps, ReactNode } from 'react';
 import { AttachmentListControl, MarkdownBody, UserMessageBody } from './MessageBody';
 import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
+import { SystemMessage } from './SystemMessage';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { AuthFailureContents } from './AuthFailure';
 import { SecretRequestContents } from './SecretRequestCard';
@@ -115,6 +116,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
 
   return {
     isActive: () => active,
+    systemMessage(target: HTMLElement, props: ComponentProps<typeof SystemMessage>, deferred: boolean) {
+      bind(target, deferred)(<SystemMessage {...props} />);
+    },
     mountTool<T>(draw: () => T) {
       const previous = liveTool;
       const placements: Placement[] = [];
