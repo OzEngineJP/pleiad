@@ -66,7 +66,7 @@ export function renderPresent(ev) {
   // 返答の下の変更の行（kind: 'git'）は、記録をやめた。古い保存分はここへ来る前に省く（web/timeline.mjs）が、
   // 来ても「未知の種類」のカードにせず、何も出さない
   if (e.kind === 'git') { const none = el('div'); none.hidden = true; return none; }
-  // 作業中に設定を変えた跡の行（docs/design-system.md「作業中の設定の変更」・ADR 0341）
+  // 作業中に設定を変えた跡の行（docs/design-system.md「作業中の設定の変更」）
   if (e.kind === 'settingsChange') return renderSettingsChangeLine(e);
   const kind =["image", "html", "text", "file", "visualization"].includes(e.kind) ? e.kind : "text";
   const card = el("figure", `present present-${kind}`);
@@ -106,7 +106,7 @@ export function renderPresent(ev) {
         return b;
       };
       // 「広げる / 元の幅に戻す」はその場で広げるだけ（列の幅を越えて本文の領域の右端まで。web/visualize-widen.mjs）。
-      // 「ページで開く」は別のボタン: 会話の Chrome のタブへ、無ければ右の欄へ映す（ADR 0295 の 4。狭い画面は右の欄）
+      // 「ページで開く」は別のボタン: 会話の Chrome のタブへ、無ければ右の欄へ映す（狭い画面は右の欄）
       card.classList.add('visualize-widen-able');
       tool('<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17M7.5 8l-4 4 4 4M16.5 8l4 4-4 4"/></svg>',
         t('timeline.present.widen'), 'visualize-widen');
