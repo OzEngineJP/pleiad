@@ -9,7 +9,7 @@ import { t } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
 import { copyText } from '../../code-copy.mjs';
 import { fileDownloadUrl } from '../../file-reference.mjs';
-import { setWorktreeLineMode, paintWorktreeLine, askText } from '../../worktree-ui.mjs';
+import { askText } from '../../worktree-ui.mjs';
 import { randomId, el } from '../../dom.mjs';
 import { createConversationSheet, conversationMenuItems, menuMeter, contextMetrics } from '../../conversation-usage.mjs';
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './browser-windows.mjs';
@@ -238,7 +238,7 @@ export function createConversationPanels(dependencies) {
   }
 
   function paintWorktreeLines() {
-    for (const row of frame.worktreeLines()) if (row.worktreeNote) paintWorktreeLine(row, worktreeLineMode(row.worktreeNote));
+    for (const row of frame.worktreeLines()) if (row.worktreeNote) row.projectWorktree?.(worktreeLineMode(row.worktreeNote));
   }
 
   function chromeAgentName(id) {
@@ -422,12 +422,6 @@ export function createConversationPanels(dependencies) {
   function bindConversationContext() {
     /** 今のセッションの読み込み記録を取り直す。固定された会話ではサーバが今のファイルと突き合わせる */
     contextInfoRequest = 0;
-    setWorktreeLineMode(worktreeLineMode);
-    document.addEventListener('ply-worktree', (event) => {
-      const { act, note } = event.detail ?? {};
-      if (act === 'back') backFromWorktree(note?.origin);
-      else if (act === 'again') startWorktree();
-    });
     /** 右パネル「残っている worktree」の操作（web/worktree-ui.mjs の createLeftovers） */
     worktreeOps = {
       keep: sideTools.worktrees.keep,

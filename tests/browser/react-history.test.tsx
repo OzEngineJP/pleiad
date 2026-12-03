@@ -37,7 +37,6 @@ import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 import { applyToolResult, renderAssistantMarkdown, renderToolCall } from '../../web/render.mjs';
 import { renderPresent } from '../lib/legacy-history-present.mjs';
 import { attachmentListItem, paintUserBody } from '../../web/user-message.mjs';
-import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
 import { createHistoryMessageActions } from '../../web/message-actions.mjs';
 import { createMessageOverlays } from '../../web/ui/components/MessageOverlays';
 import { DeliveryFailure } from '../../web/ui/history/DeliveryFailure';
@@ -894,9 +893,35 @@ test('tool rows retain input controls and keyboard focus when a result arrives',
   }
 });
 
+test('worktree history shows the source, reservation and completed state with their actions', () => {
+  const note = { id: 'tree', origin: 'D:/dev/project', conflicts: ['Other session'], count: 3 };
+  const event = { kind: 'worktree', worktree: note } as const;
+  const changeWorktree = vi.fn();
+  const view = render(<TimelineEvent event={event} changeWorktree={changeWorktree} />);
+  const row = view.container.firstElementChild!;
+  expect(row.className).toBe('wt-line');
+  expect(row.getAttribute('data-worktree-id')).toBe(note.id);
+  expect(row.getAttribute('data-mode')).toBe('here');
+  expect(row.querySelector('.wt-line-t')?.textContent).toBe('worktree で始めました（「Other session」ほか 2 件が作業中）');
+  fireEvent.click(view.getByRole('button', { name: '元の場所に戻す' }));
+  expect(changeWorktree).toHaveBeenCalledWith('back', note);
+  view.rerender(<TimelineEvent event={event} worktreeMode="backing" changeWorktree={changeWorktree} />);
+  expect(row.querySelector('.wt-line-t')?.textContent).toBe('次のターンから元の場所に戻します');
+  fireEvent.click(view.getByRole('button', { name: 'もう一度 worktree で始める' }));
+  expect(changeWorktree).toHaveBeenLastCalledWith('again', note);
+  view.rerender(<TimelineEvent event={event} worktreeMode="back" changeWorktree={changeWorktree} />);
+  expect(row.getAttribute('data-mode')).toBe('back');
+  expect(row.querySelector('.wt-line-t')?.textContent).toBe('元の場所に戻しました');
+  expect(view.getByRole('button', { name: 'もう一度 worktree で始める' })).toBeTruthy();
+  expect(render(<TimelineEvent event={event} worktreeMode="back" />).container.firstElementChild?.getAttribute('data-mode')).toBe('back');
+  view.rerender(<TimelineEvent event={{ kind: 'worktree', worktree: { id: 'empty' } }} />);
+  expect(row.querySelector('.wt-line-t')?.textContent).toBe('worktree で始めました');
+  view.rerender(<TimelineEvent event={{ kind: 'worktree' }} />);
+  expect(view.container.firstElementChild?.outerHTML).toBe('<div class="wt-line"></div>');
+});
+
 test.each<TimelineEventData>([
   { kind: 'git' },
-  { kind: 'worktree', worktree: { id: 'tree', conflicts: ['Other session'], count: 2 } },
   { kind: 'chromeHandover', chromeHandover: { seconds: 72 } },
   { kind: 'chromeProfile', chromeProfile: { agent: 'Codex', dir: 'Profile 2' } },
   { kind: 'chromeClosed', chromeClosed: { by: 'idle' }, path: 'D:/docs/last.png' },
@@ -912,15 +937,6 @@ test.each<TimelineEventData>([
   const view = render(<TimelineEvent event={event} screenshotUrl={screenshot?.getAttribute('src') ?? undefined}
     changeWorktree={changeWorktree} openFile={openFile} />);
   expect(view.container.firstChild).toEqual(old);
-  if (event.kind === 'worktree') {
-    fireEvent.click(view.getByRole('button'));
-    expect(changeWorktree).toHaveBeenCalledWith('back', event.worktree);
-    paintWorktreeLine(old, 'backing');
-    view.rerender(<TimelineEvent event={event} worktreeMode="backing" changeWorktree={changeWorktree} />);
-    expect(view.container.firstChild).toEqual(old);
-    fireEvent.click(view.getByRole('button'));
-    expect(changeWorktree).toHaveBeenLastCalledWith('again', event.worktree);
-  }
   if (event.kind === 'chromeDownload' && event.chromeDownload?.path) {
     fireEvent.click(view.getByRole('button'));
     expect(openFile).toHaveBeenCalledWith(event.chromeDownload.path);

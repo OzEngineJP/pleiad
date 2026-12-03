@@ -943,10 +943,6 @@
     "web/work-detail.mjs dom querySelector": 13,
     "web/work-detail.mjs dom replaceChildren": 6,
     "web/work-detail.mjs dom svgEl": 1,
-    "web/work-side.mjs dom querySelector": 3,
-    "web/worktree-ui.mjs control button": 1,
-    "web/worktree-ui.mjs dom el": 5,
-    "web/worktree-ui.mjs dom innerHTML": 1,
-    "web/worktree-ui.mjs dom querySelector": 2
+    "web/work-side.mjs dom querySelector": 3
   }
 }

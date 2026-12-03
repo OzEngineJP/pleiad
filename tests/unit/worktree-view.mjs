@@ -2,7 +2,7 @@
 // 別の会話の書き込みの知らせ・会話の中の静かな 1 行の状態（here / backing / back）・
 // 右パネルの「残っている worktree」（取り込みを頼む・退避して消す・残す・取り消し・元に戻す）・取り込みの依頼文。
 import assert from 'node:assert/strict';
-import { shortPath, whoText, askText, busyPlan, renderWorktreeLine, paintWorktreeLine, setWorktreeLineMode, createLeftovers } from '../../web/worktree-ui.mjs';
+import { shortPath, whoText, askText, busyPlan, createLeftovers } from '../../web/worktree-ui.mjs';
 
 export const name = 'worktree-view';
 export const title = 'worktree の画面: 競合の知らせ・会話の中の静かな 1 行・残っている worktree の操作と結果の行・取り込みの依頼文';
@@ -27,34 +27,6 @@ export default async function (t) {
   assert.equal(busyPlan(conflict, { running: true }), null);
   assert.equal(busyPlan(null), null);
   t.ok('衝突は worktree を作れる場所で別の会話が書き込み中のときだけ知らせる', true);
-
-  // ---- 会話の中の静かな 1 行
-  const ev = { kind: 'worktree', worktree: { id: 'ply-7f3a', branch: 'pleiad/ply-7f3a', path: 'D:/dev/pleiad.pleiad/ply-7f3a', origin: 'D:/dev/pleiad', conflicts: ['リリースノートの下書き'], count: 1 } };
-  let modeNow = 'here';
-  setWorktreeLineMode(() => modeNow);
-  const line = renderWorktreeLine(ev);
-  assert.equal(line.className, 'wt-line'); assert.equal(line.dataset.worktreeId, 'ply-7f3a');
-  assert.equal(line.querySelector('.wt-line-t').textContent, 'worktree で始めました（「リリースノートの下書き」が作業中）');
-  const lineBtn = line.querySelector('button');
-  assert.equal(lineBtn.textContent, '元の場所に戻す');
-  let acted = null;
-  line.addEventListener('ply-worktree', (e) => { acted = e.detail; });
-  lineBtn.onclick();
-  assert.equal(acted?.act, 'back'); assert.equal(acted?.note.origin, 'D:/dev/pleiad');
-  paintWorktreeLine(line, 'backing');
-  assert.equal(line.querySelector('.wt-line-t').textContent, '次のターンから元の場所に戻します'); assert.equal(lineBtn.textContent, 'もう一度 worktree で始める');
-  acted = null; lineBtn.onclick(); assert.equal(acted?.act, 'again', '戻す前（backing）の「もう一度 worktree で始める」は again');
-  paintWorktreeLine(line, 'back');
-  assert.equal(line.querySelector('.wt-line-t').textContent, '元の場所に戻しました'); assert.equal(lineBtn.textContent, 'もう一度 worktree で始める');
-  modeNow = 'back';
-  assert.equal(renderWorktreeLine(ev).dataset.mode, 'back', '初めの状態は client が決める（cwd と予約から）');
-  const many = renderWorktreeLine({ worktree: { id: 'x', conflicts: ['A'], count: 3 } });
-  modeNow = 'here'; paintWorktreeLine(many, 'here');
-  assert.equal(many.querySelector('.wt-line-t').textContent, 'worktree で始めました（「A」ほか 2 件が作業中）', '件数が題より多いときは、ほか N 件');
-  paintWorktreeLine(renderWorktreeLine({ worktree: { id: 'y', conflicts: [], count: 0 } }), 'here');
-  assert.equal(renderWorktreeLine({ worktree: { id: 'y' } }).querySelector('.wt-line-t').textContent, 'worktree で始めました');
-  assert.equal(renderWorktreeLine({}).className, 'wt-line', '印が無ければ空の枠');
-  t.ok('会話の中の行: 始めた文・here / backing / back の文とボタン・押すと ply-worktree（back / again）・題が無い・件数が多い', true);
 
   // ---- 取り込みの依頼文
   assert.equal(askText({ branch: 'pleiad/ply-7f3a', path: 'D:/dev/pleiad.pleiad/ply-7f3a', origin: 'D:/dev/pleiad', baseBranch: 'main' }),

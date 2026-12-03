@@ -291,6 +291,7 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
         const row = Object.assign(target, {
           worktreeNote: event.worktree,
           projectWorktree(mode: ComponentProps<typeof TimelineEvent>['worktreeMode']) {
+            target.dataset.mode = mode ?? 'here';
             placement.content = content(mode);
             if (root) {
               const placements = batches.get(root);

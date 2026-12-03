@@ -2,10 +2,7 @@
 //   - 書き込み中の別の会話を知らせるチップ（web/composer-controls.mjs が描く）
 //   - 会話の中の静かな 1 行（worktree で始めました・元の場所に戻す）— present kind: 'worktree'
 //   - 右パネル「git」の作業場所タブの、未取り込みの行を開いた中の操作（取り込みを頼む・退避して消す・残す）
-// 文の組み立ては DOM に触れない関数に分ける。DOM は web/dom.mjs の el だけ。
-import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { branchIcon } from './icons.mjs';
 
 /** パスの末尾 2 つ（D:/dev/pleiad.pleiad/ply-7f3a → pleiad.pleiad/ply-7f3a）。次のターンの行・チップの title に使う */
 export function shortPath(p) {
@@ -19,20 +16,6 @@ export function whoText(conflicts) {
   const count = (conflicts ?? []).length;
   if (!titles.length) return t('worktree.whoAnother');
   return count > 1 ? t('worktree.whoMany', { title: titles[0], count: count - 1 }) : t('worktree.who', { title: titles[0] });
-}
-
-function icon(svg) {
-  const s = el('span', 'wt-ic');
-  s.innerHTML = svg;
-  s.setAttribute('aria-hidden', 'true');
-  return s;
-}
-
-function button(className, label, onClick) {
-  const b = el('button', className, label);
-  b.type = 'button';
-  b.onclick = onClick;
-  return b;
 }
 
 // ---------------------------------------------------------------- 別の会話の書き込み
@@ -49,36 +32,6 @@ export function busyPlan(data, { running = false } = {}) {
 }
 
 // ---------------------------------------------------------------- 会話の中の静かな 1 行
-
-/** 会話の中の行の初めの状態を決める関数（client.mjs が入れる。会話の cwd と次のターンの予約から here / backing / back を返す） */
-let modeOf = () => 'here';
-export const setWorktreeLineMode = (fn) => { modeOf = fn; };
-
-/**
- * worktree で始めた印の行（present kind: 'worktree'。worktree: { id, branch, path, origin, conflicts, count }）。
- * 状態は paintWorktreeLine で切り替える（here: 元の場所に戻す / backing: 次のターンから戻す・もう一度 worktree で始める / back: 戻した・もう一度 worktree で始める）。
- * 押したら ply-worktree を投げる（detail: { act: 'back' | 'again', note }）。聞くのは web/client.mjs
- */
-export function renderWorktreeLine(ev) {
-  const note = ev?.worktree;
-  if (!note) return el('div', 'wt-line');
-  const row = el('div', 'wt-line');
-  row.dataset.worktreeId = note.id ?? '';
-  row.worktreeNote = note;
-  const text = el('span', 'wt-line-t');
-  const act = button('btn btn-quiet', '', () => row.dispatchEvent(new CustomEvent('ply-worktree', { bubbles: true, detail: { act: row.dataset.mode === 'here' ? 'back' : 'again', note } })));
-  row.append(icon(branchIcon), text, act);
-  paintWorktreeLine(row, modeOf(note));
-  return row;
-}
-
-export function paintWorktreeLine(row, mode) {
-  const note = row.worktreeNote ?? {};
-  row.dataset.mode = mode;
-  if (row.projectWorktree) { row.projectWorktree(mode); return; }
-  row.querySelector('.wt-line-t').textContent = worktreeLineText(note, mode);
-  row.querySelector('button').textContent = mode === 'here' ? t('worktree.back') : t('worktree.line.again');
-}
 
 /** @returns {string} */
 export function worktreeLineText(note, mode) {

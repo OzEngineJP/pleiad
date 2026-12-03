@@ -8,7 +8,6 @@ import { el } from "../../web/dom.mjs";
 import { t } from "../../web/i18n.mjs";
 import { moreIcon, panelIcon, openInBrowserIcon } from '../../web/icons.mjs';
 import { isLazy, presentBodyUrl, fetchPresentBody, whenNear } from '../../web/present-lazy.mjs';
-import { renderWorktreeLine } from '../../web/worktree-ui.mjs';
 import { renderChromeHandoverLine, renderChromeClosedLine } from '../../web/chrome-control.mjs';
 import { renderChromeProfileLine } from '../../web/chrome-profile-menu.mjs';
 import { renderChromeDownloadLine } from '../../web/chrome-downloads.mjs';
@@ -62,8 +61,6 @@ export function renderPresent(ev) {
   // 返答の下の変更の行（kind: 'git'）は、記録をやめた。古い保存分はここへ来る前に省く（web/timeline.mjs）が、
   // 来ても「未知の種類」のカードにせず、何も出さない
   if (e.kind === 'git') { const none = el('div'); none.hidden = true; return none; }
-  // worktree で始めた印の行
-  if (e.kind === 'worktree') return renderWorktreeLine(e);
   // 引き継いで戻した行（エージェントの Chrome の窓）
   if (e.kind === 'chromeHandover') return renderChromeHandoverLine(e);
   // エージェントが Chrome のプロフィールを切り替えた行
