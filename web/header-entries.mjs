@@ -34,10 +34,10 @@ export const browserEntryMark = ({ requested = false, paused = false, working = 
 export function setupBrowserEntry({ button, chrome = () => null, windows = null, getSessionId = () => null,
   getAgentName = () => '', getChromeState = () => 'idle', waiting = () => false, chromeAvailable = () => false, pagesOnly = () => false,
   humanHeld = () => false, mac = isMac(), blocked = () => false, announce = () => {},
-  mobile = () => false, tabs = () => [], openEntry = null, panelClose = () => null, present, bindClick = false }) {
+  mobile = () => false, tabs = () => [], openEntry = null, panelClose = () => null, present, bindClick = false, mountHandoff = null }) {
   if (!button) return null;
   // 開いている間は、このボタンをタブの列の右端の ✖ へ受け渡す（web/panel-handoff.mjs）
-  const handoff = createPanelHandoff({ entry: button, target: panelClose, onPress: () => toggle() });
+  const handoff = createPanelHandoff({ entry: button, target: panelClose, onPress: () => toggle(), mount: mountHandoff });
   const shortcut = mac ? 'Meta+Shift+B' : 'Control+Shift+B';
   const activeId = () => getSessionId() ?? null;
   const open = () => chrome()?.isOpen() === true;

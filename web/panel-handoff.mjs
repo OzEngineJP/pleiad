@@ -21,7 +21,7 @@ const mix = (a, b, q) => (q <= 0 ? a : q >= 1 ? b : `color-mix(in srgb,${b} ${(q
  * entry は頭の行のボタン（#browserEntry）。target() は今の ✖（無い・見えない＝狭い画面では受け渡さない）。
  * onPress は移る絵を押したとき（動いている途中でも逆へ折り返す）
  */
-export function createPanelHandoff({ entry, target = () => null, onPress = null }) {
+export function createPanelHandoff({ entry, target = () => null, onPress = null, mount = null }) {
   if (!entry || typeof document === 'undefined') return { update() {}, settle() {}, get moving() { return false; } };
   let flier = null, glyphA = null, glyphB = null, markSlot = null, rest = null, phase = 'closed';
   let geo = null;   // 動き始めに量った両端の姿（update の中で作る）。null なら次のコマで量り直す
@@ -30,17 +30,6 @@ export function createPanelHandoff({ entry, target = () => null, onPress = null 
   if (typeof window !== 'undefined') window.addEventListener('resize', remeasure);
 
   const usable = (node) => !!node && typeof node.getBoundingClientRect === 'function' && node.getBoundingClientRect().width > 0;
-  function build() {
-    flier = document.createElement('button');
-    flier.type = 'button'; flier.className = 'panel-flier'; flier.tabIndex = -1; flier.hidden = true;
-    flier.setAttribute('aria-hidden', 'true');
-    glyphA = document.createElement('span'); glyphA.className = 'panel-flier-g';
-    glyphB = document.createElement('span'); glyphB.className = 'panel-flier-g';
-    markSlot = document.createElement('span'); markSlot.className = 'panel-flier-mark';
-    flier.append(glyphA, glyphB, markSlot);
-    flier.addEventListener('click', () => onPress?.());
-    document.body.append(flier);
-  }
   /** 頭のアイコンの止まった姿（幅・間・字形の大きさ・色）。閉じて止まっている間に量っておく */
   function measureRest() {
     const computed = typeof getComputedStyle === 'function' ? getComputedStyle : () => ({});
@@ -80,7 +69,14 @@ export function createPanelHandoff({ entry, target = () => null, onPress = null 
     if (!geo && !usable(x)) { if (flier) flier.hidden = true; clearEntry(); return; }
     // 止まった所から開き始めたら、その瞬間の姿（指が乗った色など）を量り直す。最初のコマで色が跳ばない
     if (!rest || (was === 'closed' && next === 'opening')) { clearEntry(); measureRest(); }
-    if (!flier) build();
+    if (!flier && mount) {
+      const parts = mount(document.body, () => onPress?.());
+      flier = parts.button;
+      glyphA = parts.entryGlyph;
+      glyphB = parts.closeGlyph;
+      markSlot = parts.mark;
+    }
+    if (!flier) return;
     if (next === 'closing' && was !== 'closing') quietWand();
     if (flier.hidden || was === 'open' || was === 'closed') {
       // 絵は本物の字形を写す（線の太さ・形が同じになる）。角の印も写し、開くほど薄くする（開いている間は出さない）

@@ -640,8 +640,6 @@
     "web/pages/bridge.mjs dom document.documentElement": 4,
     "web/pages/git-data.mjs dom replaceChildren": 3,
     "web/pages/markdown.mjs dom querySelectorAll": 4,
-    "web/panel-handoff.mjs control button": 1,
-    "web/panel-handoff.mjs dom createElement": 4,
     "web/panel-handoff.mjs dom document.body": 1,
     "web/panel-handoff.mjs dom document.documentElement": 1,
     "web/panel-handoff.mjs dom querySelector": 5,

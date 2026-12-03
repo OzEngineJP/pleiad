@@ -2,7 +2,7 @@ import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
 import { setChromeHandoverAgentName, setChromeClosedSession } from '../../chrome-control.mjs';
 import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
-import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus } from '../../generated/react.mjs';
+import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus, mountPanelHandoff } from '../../generated/react.mjs';
 import { notify, download } from '../../file-actions.mjs';
 import { budgetOf } from '../../instruction-amount.mjs';
 import { t } from '../../i18n.mjs';
@@ -356,6 +356,7 @@ export function createConversationPanels(dependencies) {
     const phoneEntryView = matchMedia("(max-width:600px)");
     browserEntry = setupBrowserEntry({ button: $('browserEntry'),
       present: patch => updateHeaderEntry('browser', patch),
+      mountHandoff: mountPanelHandoff,
       chrome: () => rightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(state.current), getSessionId: () => state.current ?? null, getAgentName: () => labelOf(activeBackendId()),
       getChromeState: id => panelControl(id).state,
       humanHeld: id => panels.browserStatus(id).hasHumanTab,
@@ -379,6 +380,7 @@ export function createConversationPanels(dependencies) {
     {
       const button = $('workBrowserEntry');
       const entry = setupBrowserEntry({ button, present: mountBrowserEntry(button), bindClick: true,
+        mountHandoff: mountPanelHandoff,
         chrome: () => modalRightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(modalPaneTarget()), getSessionId: modalPaneTarget,
         getChromeState: id => panelControl(id).state,
         humanHeld: id => panels.browserStatus(id).hasHumanTab,
