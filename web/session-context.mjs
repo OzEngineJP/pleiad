@@ -224,6 +224,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
     const sections = [instructions(data)];
     if (data.added?.length) sections.push(addedInstructions(data));
+    sections.push(skills(data));
     const props = { sections, translate: t };
     if (instructionContent) instructionContent.view.update(props);
     else {
@@ -232,7 +233,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       instructionContent = { host, view: mountInstructions(host, props) };
     }
     box.append(instructionContent.host);
-    box.append(skills(data), mcp(data), ...hookBoxes(data));
+    box.append(mcp(data), ...hookBoxes(data));
     const toast = el('div', 'cx-toast scx-toast' + (toastOn ? ' on' : ''), savedText(toastFresh, toastPruned)); toast.setAttribute('role', 'status');
     box.append(toast);
     return box;
@@ -257,15 +258,6 @@ export function setupSessionContext({ operations, preview, session, info, refres
     return { row, body };
   }
   const about = n => t('sessionContext.amount.about', { n: fmt.number(n) });
-  /** 行を出どころ（ユーザー／この場所と親フォルダー／追加した場所）で分けて並べる */
-  function grouped(k, rows, make) {
-    for (const g of GROUPS) {
-      const list = rows.filter(e => groupOf(e) === g);
-      if (!list.length) continue;
-      k.append(el('p', 'scx-grp', t(`sessionContext.group.${g}`)));
-      for (const e of list) k.append(make(e));
-    }
-  }
 
   // ---------------------------------------------------------------- 指示の量の面（「① 量を見せる」）
   // 数えるのは毎ターン最初に読み込まれる指示だけ（条件付きの rules・Skills の本文・MCP のツール定義・履歴は数えない）。
@@ -463,29 +455,28 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const ply = managed(data, 'skill');
     const rows = data.report.entries.filter(e => e.kind === 'skill');
     const offered = rows.filter(e => ['available', 'manual-only', 'loaded', 'native'].includes(e.status));
-    const k = kindBox('Skills', ply ? t('sessionContext.skill.who', { count: offered.length }) : t('sessionContext.native'), ply);
-    if (!ply) { k.append(el('p', 'cx-sub', t('sessionContext.skill.native', { agent: backendLabel() }))); return k; }
+    const section = { title: 'Skills', owner: ply ? t('sessionContext.skill.who', { count: offered.length }) : t('sessionContext.native'), managed: ply };
+    if (!ply) return { ...section, hint: t('sessionContext.skill.native', { agent: backendLabel() }) };
     // 使ったものを先に。多いので最初の数件だけ並べ、残りは畳む
     const sorted = [...offered.filter(e => e.status === 'loaded'), ...offered.filter(e => e.status !== 'loaded')];
     // 同じ名前の定義が複数あったとき、使わなかった方（core/context-runtime.mjs の markChoices）
     const unused = rows.filter(e => e.shadowedBy === 'choice');
     const make = e => {
       const note = e.status === 'loaded' ? t('sessionContext.skill.usedMark') : e.status === 'manual-only' ? t('sessionContext.skill.manualOnly') : e.status === 'native' ? t('sessionContext.native') : '';
-      const { row, body } = item('✓', e.name, [shortPath(dir(dir(e.path))), note].filter(Boolean).join(' · '), { on: true });
-      if (e.choice) body.append(...skillChoice(e, [e, ...unused.filter(x => x.name === e.name)]));
-      return row;
+      return { mark: '✓', name: e.name, description: [shortPath(dir(dir(e.path))), note].filter(Boolean).join(' · '), on: true,
+        choice: e.choice ? skillChoice(e, [e, ...unused.filter(x => x.name === e.name)]) : undefined };
     };
-    grouped(k, sorted.slice(0, SKILLS_SHOWN), make);
-    if (!offered.length) k.append(el('p', 'cx-sub', t('sessionContext.skill.noneOffered')));
+    const groups = instructionGroups(sorted.slice(0, SKILLS_SHOWN), make);
+    const folds = [];
     if (sorted.length > SKILLS_SHOWN) {
-      const rest = el('div');
-      grouped(rest, sorted.slice(SKILLS_SHOWN), make);
-      k.append(fold(t('sessionContext.more', { count: sorted.length - SKILLS_SHOWN }), [...rest.childNodes]));
+      folds.push({ label: t('sessionContext.more', { count: sorted.length - SKILLS_SHOWN }), groups: instructionGroups(sorted.slice(SKILLS_SHOWN), make) });
     }
-    if (unused.length) k.append(fold(t('sessionContext.mcp.unusedDefs', { count: unused.length }), unused.map(e => item('–', e.name, `${shortPath(dir(dir(e.path)))} · ${reasonOf(e)}`).row)));
+    if (unused.length) folds.push({ label: t('sessionContext.mcp.unusedDefs', { count: unused.length }),
+      rows: unused.map(e => ({ mark: '–', name: e.name, description: `${shortPath(dir(dir(e.path)))} · ${reasonOf(e)}` })) });
     const other = rows.filter(e => !offered.includes(e) && !unused.includes(e));
-    if (other.length) k.append(fold(t('sessionContext.skill.notOffered', { count: other.length }), other.map(e => item('–', e.name, reasonOf(e)).row)));
-    return k;
+    if (other.length) folds.push({ label: t('sessionContext.skill.notOffered', { count: other.length }),
+      rows: other.map(e => ({ mark: '–', name: e.name, description: reasonOf(e) })) });
+    return { ...section, groups, folds, hint: offered.length ? '' : t('sessionContext.skill.noneOffered') };
   }
   /** 定義の置き場所の呼び方。出どころ（ユーザー・この場所）がほかの定義と違えばその呼び方、同じ出どころの定義があれば Skills のフォルダー */
   const skillPlace = (x, group) => group.some(g => g !== x && groupOf(g) === groupOf(x)) ? shortPath(dir(dir(x.path))) : t(`sessionContext.findings.scope.${groupOf(x)}`);
@@ -495,26 +486,19 @@ export function setupSessionContext({ operations, preview, session, info, refres
    */
   function skillChoice(used, group) {
     const name = used.name, id = `scx-skill-choice-${String(used.id).replace(/[^\w-]/g, '_')}`;
-    const line = el('div', 'ln');
-    line.append(el('span', null, t('sessionContext.skill.choice', { n: used.choice.others + 1, place: skillPlace(used, group),
-      by: used.choice.by === 'prefer' ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst') })));
     const open = choiceOpen.has(name);
-    const change = button(t('mcp.change'), 'btn', () => { if (open) choiceOpen.delete(name); else choiceOpen.add(name); refresh(); focusIn(`#${CSS.escape(id)}-change`); });
-    change.id = `${id}-change`;
-    change.setAttribute('aria-expanded', String(open)); change.setAttribute('aria-controls', id);
-    line.append(change);
     const saved = here()?.kinds?.skill?.value?.prefer?.[name];
     const pick = group.find(x => saved && samePath(x.path, saved)) ?? used;
-    const box = el('div', 'cx-choice'); box.id = id; box.hidden = !open;
-    box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', t('mcp.choice.aria', { name }));
-    for (const x of group) {
-      const label = el('label'), input = el('input');
-      input.type = 'radio'; input.name = `${id}-pick`; input.checked = x === pick; input.disabled = placeBusy || !place.view;
-      input.onchange = () => saveSkillPrefer(name, x.path, group, `#${CSS.escape(id)} input:checked`);
-      label.append(input, el('span', null, t(`sessionContext.findings.scope.${groupOf(x)}`)), el('span', 'cx-mono', shortPath(dir(dir(x.path)))));
-      box.append(label);
-    }
-    return [line, ...(pick !== used ? [el('div', 'p', t('sessionContext.skill.nextTurn', { place: skillPlace(pick, group) }))] : []), box];
+    return {
+      id, open, label: t('mcp.choice.aria', { name }),
+      summary: t('sessionContext.skill.choice', { n: used.choice.others + 1, place: skillPlace(used, group),
+        by: used.choice.by === 'prefer' ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst') }),
+      toggle() { if (open) choiceOpen.delete(name); else choiceOpen.add(name); refresh(); focusIn(`#${CSS.escape(id)}-change`); },
+      nextTurn: pick !== used ? t('sessionContext.skill.nextTurn', { place: skillPlace(pick, group) }) : '',
+      options: group.map(x => ({ path: x.path, label: t(`sessionContext.findings.scope.${groupOf(x)}`), folder: shortPath(dir(dir(x.path))),
+        selected: x === pick, disabled: placeBusy || !place.view,
+        select: () => saveSkillPrefer(name, x.path, group, `#${CSS.escape(id)} input:checked`) })),
+    };
   }
   /**
    * 選んだ定義を保存する。この場所の定義が絡むなら この場所に、ユーザーの定義どうしなら今効いている設定（上の場所か全体）に。
