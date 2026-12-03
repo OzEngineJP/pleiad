@@ -22,7 +22,7 @@ export default async function (t) {
   }
   const { w, sent } = load();
   t.ok('ホスト名の引用符・改行を壊さず渡す', w.plyRemote.hostName === info.hostName);
-  t.ok('iOS の殻は OS の印を付けない（モバイルは shell: mobile で共通。docs/plus.md「iOS」）',
+  t.ok('iOS の殻は OS の印を付けない（モバイルは shell: mobile で共通）',
     !w.plyRemote.platform && w.plyRemote.shell === 'mobile');
   t.ok('開いたら hello を一度送る', sent.length === 1 && sent[0].type === 'hello');
   t.ok('API は書換え・再定義できない', Object.isFrozen(w.plyRemote) && !Object.getOwnPropertyDescriptor(w, 'plyRemote').configurable);

@@ -102,7 +102,7 @@ export default async function (t) {
   t.ok('Plus が止まっている間の一行', plusRemoteLine(PLUS_OFF, WAITING)?.text === 'Pleiad Plus が一時的に止まっています（再開を待っています）');
   t.ok('Plus 契約中だけ手順の既定選択が Plus', initialRemoteMethod({ account: { status: 'plus' } }) === 'plus' && initialRemoteMethod({ account: { status: 'free' } }) === 'own');
 
-  // ---- モバイルの殻でも Plus の入口・まとまり・既定の選択は同じ（両 OS。出さないのは購入への誘導だけ。docs/plus.md「iOS」）
+  // ---- モバイルの殻でも Plus の入口・まとまり・既定の選択は同じ（両 OS。出さないのは購入への誘導だけ）
   {
     const savedWindow = globalThis.window;
     for (const remote of [{ hostId: 'h1', hostName: 'iPad', shell: 'mobile' }, { hostId: 'h1', hostName: 'Pixel', shell: 'mobile' }]) {
@@ -212,7 +212,7 @@ export default async function (t) {
   t.ok('Plus が止まっている間も「この PC へ」に Plus のまとまりと「一時的に止まっています」', Boolean(stopped)
     && (stopped.textContent ?? '').includes('Pleiad Plus が一時的に止まっています（再開を待っています）'), stopped?.textContent);
 
-  // モバイルの殻でも「この PC へ」の Plus のまとまりと端末の行は出す（両 OS）。出さないのは購入への誘導だけ（docs/plus.md「iOS」）
+  // モバイルの殻でも「この PC へ」の Plus のまとまりと端末の行は出す（両 OS）。出さないのは購入への誘導だけ
   {
     const savedWindow = globalThis.window;
     globalThis.window = { plyRemote: { hostId: 'h1', hostName: 'iPad', shell: 'mobile' } };

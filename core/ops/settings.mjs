@@ -2,7 +2,7 @@
 // 設定を 1 つ足しても MCP のツールと CLI のサブコマンドは増えない。ここに 1 件書けば settings.list / get / schema / set に出る（ADR 0081）。
 // 値は ctx から読む（サーバーが渡す。prefs.json と、自分のモジュールの持つ値）。秘密は持たない（返す前の伏せ字は registry が最後の網で掛ける）。
 //
-// 同期（Plus の同期。docs/plus.md「同期」）: sync: false の設定はほかの PC へ運ばない。パス・機械に固有の値・アカウント・
+// 同期（Plus の同期）: sync: false の設定はほかの PC へ運ばない。パス・機械に固有の値・アカウント・
 //   関所に関わるもの（human-only・guarded・riskOf）・読むだけのものが当たる。全部の判断は tests/unit/ops-settings.mjs の表。
 // 書き方（ADR 0082）: settings.set は write の操作で、設定ごとの危険度は defineSetting の risk と riskOf（関所を緩める向きだけ guarded）で決まる。
 //   write の設定は agent も通す。guarded は会話の承認モードで決まり（承認なしのモードは通す・それ以外は承認カード・束縛なしは NEEDS_UI）、
@@ -157,7 +157,7 @@ export const settings = [
     prefKeys: ['childThreadRenderer'], schema: z.enum(['live', 'reread']), default: 'live', read: fromPrefs('childThreadRenderer'),
     normalize: (ctx, v) => { if (v !== 'live' && v !== 'reread') throw invalid(ctx, 'childThreadRenderer: live | reread'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('childThreadRenderer', v) }),
-  // Pleiad Plus の画面の記憶（docs/plus.md）。ログイン時に両方へ仮想のキー plus を選んだ案内を閉じた印（plus.autoNoticeSeen）と、
+  // Pleiad Plus の画面の記憶。ログイン時に両方へ仮想のキー plus を選んだ案内を閉じた印（plus.autoNoticeSeen）と、
   // 入口を出す印（plus.entrance。リンク pleiad://plus/enable が立てる。visibility: optin の間だけ効く）
   defineSetting({ key: 'plus', sync: false, summary: S('plus'), risk: 'write', riskReason: `Dismissed notices and the opt-in mark for Pleiad Plus. ${WRITE_ABOUT}`,
     prefKeys: ['plus'], schema: loose, default: {}, read: async (ctx) => (await prefs(ctx)).plus ?? {},

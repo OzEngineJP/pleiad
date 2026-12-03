@@ -40,12 +40,11 @@ Play Console の「アプリのコンテンツ › コンテンツのレーテ�
 | 申告 | 回答 |
 |---|---|
 | 広告 | 含まない |
-| アプリへのアクセス | 制限がある（[app-access.md](app-access.md)） |
-| データセーフティ | [data-safety.md](data-safety.md) |
+| アプリへのアクセス | 制限がある |
 | 前面サービス | `remoteMessaging`（[foreground-service.md](foreground-service.md)） |
 | 政府のアプリ | いいえ |
 | 金融に関する機能 | なし |
 | 健康 | なし |
 | ニュース・雑誌のアプリ | いいえ |
 | 新型コロナウイルスの接触確認・状況のアプリ | いいえ |
-| アカウントの削除 | 当てはまる（Plus のログインで、アカウントができる）。アプリの「アカウントを管理」から開くページで Plus を退会でき（アカウントも消える）、Web の削除の URL を Play Console に入れる（[data-safety.md](data-safety.md)） |
+| アカウントの削除 | 当てはまる（Plus のログインで、アカウントができる）。アプリの「アカウントを管理」から開くページで Plus を退会でき（アカウントも消える）、Web の削除の URL を Play Console に入れる |

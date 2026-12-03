@@ -97,7 +97,7 @@ GitHub Release の APK の流れはそのまま残し、Google Play へは同じ
 
 **アプリ ID と署名鍵（2026-10-23 に Android だけ変えた）。** Android のアプリ ID を `dev.pleiad.app` から `dev.pleiad.android` に替え、APK と Play のアプリ署名鍵も新しい鍵（SHA-256 `7F:BC:3F:2A:…:E1:F8:C8`）にした（[ADR 0259](adr/0259-android-package-dev-pleiad-android.md)）。前の鍵（`70:4C:…`）が Android デベロッパーの確認で別のデベロッパーの名義に `dev.pleiad.app` と登録されていて外せず、Play が `dev.pleiad.app` の AAB を受け付けなかったため。iOS の Bundle ID は `dev.pleiad.app` のまま（`mobile/capacitor.config.json` の `appId` は iOS の値で、Android は `mobile/android/app/build.gradle` の `applicationId`）。`dev.pleiad.app` の APK を入れた端末は別のアプリ扱いになり、`dev.pleiad.android` の APK は上書きにならない。旧版を消して入れ直し、ペアリングを 1 回やり直す。Play の `dev.pleiad.app` のアプリと、そのパッケージ名の登録は消さずに未公開のまま残す（同じ名前を第三者に使わせないため）。「同じ鍵なので GitHub の APK から Play へ移れる」は、`dev.pleiad.android` の APK 以降の話である。
 
-申請に要る資料の下書きは [play-store/](play-store/) にある（掲載文・前面サービスの申告・審査員向けのアクセス方法・データセーフティ・コンテンツのレーティング）。プライバシーポリシーはサイトの `site/privacy/`（https://pleiad.dev/privacy/ ）で、アプリのホスト一覧の下からも開ける。
+申請に要る資料の下書きは [play-store/](play-store/) にある（掲載文・前面サービスの申告・コンテンツのレーティング）。プライバシーポリシーはサイトの `site/privacy/`（https://pleiad.dev/privacy/ ）で、アプリのホスト一覧の下からも開ける。
 
 ### 自動の流れ（内部テスト）
 
@@ -147,11 +147,11 @@ Actions の画面で「Android Play upload」を `main` で手動で実行する
 5. **アプリのコンテンツ（申告）を埋める。** 下書きは [play-store/](play-store/)。
    - プライバシーポリシー: https://pleiad.dev/privacy/
    - 広告: 無し
-   - アプリへのアクセス: [play-store/app-access.md](play-store/app-access.md)（ホストとのペアリングが要るので、審査用のホストと審査の招待を用意する。[ADR 0172](adr/0172-play-review-access.md)、置き方と招待の作り方は [play-store/review-host.md](play-store/review-host.md)。用意できるまではクローズドテストを申請しない）
+   - アプリへのアクセス: 審査で必要な操作を確認できるように準備する。
    - コンテンツのレーティング: [play-store/content-rating.md](play-store/content-rating.md)
    - ターゲット層: 18 歳以上だけ（[play-store/content-rating.md](play-store/content-rating.md)）
-   - データセーフティ: [play-store/data-safety.md](play-store/data-safety.md)
-   - 前面サービス（AAB を上げた後に出る）: [play-store/foreground-service.md](play-store/foreground-service.md)。動画が要る
+   - データセーフティ: アプリの実装と公開のプライバシーポリシーに合わせて記入する。
+   - 前面サービス（AAB を上げた後に出る）: [前面サービスと通知の動作](play-store/foreground-service.md)を確認し、申告用の動画を用意する。
    - ニュース・政府・金融・健康などの申告: どれも当てはまらない
 6. **ストアの掲載情報を入れる。** 文は [play-store/listing.md](play-store/listing.md)。アイコン（512×512 の PNG。`docs/play-store/icon-512.png`）・フィーチャー グラフィック（1024×500）・スクリーンショット（2 枚以上）が要る。[^listing]
 7. **Play App Signing に今の鍵を登録する（最初のリリースを出す前に）。** 新しいアプリは、既定で Google が作る鍵になる。自分の鍵に変えられるのは、オープンテストか製品版にリリースを出す前まで。[^signing]

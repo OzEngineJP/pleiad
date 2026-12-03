@@ -163,7 +163,6 @@ export function createRemoteHost({
   backoff = { minMs: 1000, maxMs: 60_000 }, log = () => {}, agent = null,
   now = Date.now, reviewLimits = {}, onIdentity = null, taskLink = null,
   hostKind = bootEnv('AGENT_HOST_KIND'),
-  // 審査用ホスト専用: 審査用アカウント（起動のときの自動ログインで入ったもの）の uid を返す。null なら自動承認はしない
   reviewPlusUid = () => null,
 }) {
   const limits = { maxDevices: reviewLimits.maxDevices ?? INVITE_MAX_DEVICES, perHour: reviewLimits.perHour ?? INVITE_MAX_PER_HOUR };
@@ -481,7 +480,7 @@ export function createRemoteHost({
         startChannel(link, ws, device, transport, scope);
       },
       /**
-       * 審査用ホストの審査用アカウント、またはクラウドのホストなら、承認の窓を出さずに許可してよいか。
+       * 接続の承認を省略できるかを確かめる。
        * 普段のホストは常に false（初めての端末は今までどおり承認待ち）
        */
       autoApprove: uid => (reviewMode() && typeof uid === 'string' && uid !== '' && reviewPlusUid() === uid) || cloudDesktopAutoApprove(uid, hostKind),
@@ -978,7 +977,7 @@ export function createRemoteHost({
       devices: [...deviceCache.values()].map(d => publicDevice(d, channels.get(d.id)?.size ?? 0, notifyKeys.has(d.id), agent?.stats?.(d.id), deviceName)),
       // 取り消した端末（「一覧から消す」を押したものは出さない）。鍵はずっと通さない
       revoked: [...revokedKeys.values()].filter(k => !k.hidden).map(k => publicRevoked(k, deviceName)),
-      // Pleiad Plus のつながり（docs/plus.md）。connect は設定、link は link の状態、host はこの PC の登録、devices は via:'plus' の数
+      // Pleiad Plus のつながり。connect は設定、link は link の状態、host はこの PC の登録、devices は via:'plus' の数
       plus: {
         connect: cfg.plusConnect,
         link: linkStatus(links.plus),
@@ -1298,7 +1297,7 @@ export function createRemoteHost({
     setPlusHostState(next) { plusHostState = next ?? null; queueStatus(); },
 
     /**
-     * ほかのアカウントに hostId を取られているときの「つなぎ直す」（人だけの操作。docs/plus.md）:
+     * ほかのアカウントに hostId を取られているときの「つなぎ直す」（人だけの操作）:
      * ホストの鍵を作り直し（hostId が変わる）、今の端末を全部取り消し、中継へ張り直す。
      * Plus への登録し直しは、onIdentity で知らせた新しい鍵で core/plus/hosts.mjs が行う。
      */

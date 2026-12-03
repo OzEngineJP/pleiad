@@ -118,7 +118,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         enabled: raw.enabled === true,
         relayUrl: typeof raw.relayUrl === 'string' ? raw.relayUrl : '',
         hostName: typeof raw.hostName === 'string' ? raw.hostName : '',
-        // Pleiad Plus の公式の中継につなぐか（docs/plus.md §既定）。既定は入（リモートが入で Plus にログインしているときだけ張る）。
+        // Pleiad Plus の公式の中継につなぐか。既定は入（リモートが入で Plus にログインしているときだけ張る）。
         // userSet は人が切り替えた印。印の無い connect は、既定が切だった頃に何もしなくても書かれた値と区別できないので入とみなす
         plus: raw.plus?.userSet === true
           ? { connect: raw.plus.connect === true, userSet: true }

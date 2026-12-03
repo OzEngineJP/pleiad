@@ -1,6 +1,6 @@
 package dev.pleiad.app
 
-// Pleiad Plus sign-in for the shell (docs/plus.md "Android"). Holds the config (fetched at start and every 5 min
+// Pleiad Plus sign-in for the shell. Holds the config (fetched at start and every 5 min
 // while the app is in front, last-good otherwise), the sealed pending/session, and the login flow
 // (Custom Tab + PKCE, back through the App Link or pleiad://auth). The page sees only state(); the ID token
 // stays in Kotlin (currentIdToken() is the seam the official-relay work uses).
@@ -250,7 +250,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
     /** The ID token it has, refreshed only near its expiry: for calls the screen waits on (a 401 then asks currentIdToken). */
     fun idToken(): String? = session.idToken(config?.refreshUrl)
 
-    // Tickets for the relay and the host (docs/plus.md "Tickets"). The ID token is refreshed only near its expiry here
+    // Tickets for the relay and the host. The ID token is refreshed only near its expiry here
     // (one connection asks for a ticket each time); a 401 refreshes it and asks once more.
     private val tickets = PlusTicketIssuer(
         post = { path, body ->

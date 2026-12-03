@@ -1,10 +1,4 @@
-// 審査用ホスト（AGENT_HOST_REVIEW=1。ADR 0172・0339）の Plus ログイン。
-// 審査員は Plus に「メールでログイン」し、一覧に出た審査用ホストへペアリングなしで入る。そのため審査用ホストは、
-// 環境変数のメールアドレスとパスワード（AGENT_HOST_REVIEW_PLUS_EMAIL / AGENT_HOST_REVIEW_PLUS_PASSWORD）で、審査用アカウントとして Plus に入っておく。
-//   - 入れていなければ入る。ログアウト・失効（Firebase が更新を拒んだ）のときも入り直す。失敗は間をあけて取り直す
-//   - 再起動しても保管（plus-secrets.json）の refresh token で入ったまま。保管が別のメールのものなら入り直す
-//   - 審査用アカウントの uid は uid() で返す（その端末だけを自動承認するため）。入っていなければ null
-// 秘密（パスワード・トークン）は、ログにも出さない。
+// Review-mode sign-in lifecycle.
 import { isReviewMode } from './review-mode.mjs';
 
 export const REVIEW_PLUS_EMAIL = 'AGENT_HOST_REVIEW_PLUS_EMAIL';

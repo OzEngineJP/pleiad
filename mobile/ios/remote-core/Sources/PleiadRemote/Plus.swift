@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// Pleiad Plus for iOS: the Swift port of dev.pleiad.app.plus.* (docs/plus.md "iOS"). The login page opens in an
+// Pleiad Plus for iOS: the Swift port of dev.pleiad.app.plus.* . The login page opens in an
 // ASWebAuthenticationSession (callbackURLScheme pleiad) with client=ios and redirect_uri=pleiad://auth; the app comes
 // back through pleiad://auth?code=…&state=… (the SceneDelegate / offerLink path). Config is fetched from
 // GET <api>/v1/auth/config, never baked into the app (no GoogleService-Info.plist).
@@ -102,7 +102,7 @@ public struct PlusConfig {
     public var relayUrl: String
     public var refreshUrl: String
     public var minClientIOS: String?
-    /// 受け入れの版（1 | 2）。数なら券を出す api（docs/plus.md「券」）。欄が無ければ券の口が無い前の版の api
+    /// 受け入れの版（1 | 2）。数なら券を出す api。欄が無ければ券の口が無い前の版の api
     public var admission: Int?
     public var billing: JSON?
 
@@ -309,7 +309,7 @@ public enum PlusStorePending {
 }
 
 public enum PlusApi {
-    /// The admission mark (docs/plus.md "Tickets"): every request to the Plus api says this client takes tickets.
+    /// The admission mark: every request to the Plus api says this client takes tickets.
     /// Not sent to the token refresh endpoint (not the Plus api).
     public static let ADMISSION_HEADER = "X-Pleiad-Admission"
     public static let ADMISSION_MARK = "2"
@@ -717,7 +717,7 @@ public enum PlusHostList {
 
 /**
  * Connection to a listed host: prove the account identity inside the encrypted IK handshake (ADR 0248).
- * With a ticket (docs/plus.md "Tickets") the relay gets the relay ticket and message 1 carries the admission ticket;
+ * With a ticket, the relay gets the relay ticket and message 1 carries the admission ticket;
  * without one (an api that has no tickets yet) both carry the ID token.
  * The account alone does not admit a key. mode "admit" (background reconnect) only works for a key the host
  * already allowed; mode "pair" (the person picked the host) goes to the approval window on the host's screen

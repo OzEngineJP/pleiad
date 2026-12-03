@@ -102,7 +102,7 @@ class DeviceLink(
     private val log: (String) -> Unit = {},
     private val plusIdToken: (() -> String?)? = null,
     private val plusReadmit: ((String) -> HostCreds?)? = null,
-    // The relay ticket for one connection (docs/plus.md "Tickets"). Runs on a worker. Null: the api has no tickets yet
+    // The relay ticket for one connection. Runs on a worker. Null: the api has no tickets yet
     // (use the ID token). Throws PairError("plus-update") when the app is too old for the api.
     private val plusTicket: ((hostId: String, keyPair: KeyPair) -> String?)? = null,
 ) {

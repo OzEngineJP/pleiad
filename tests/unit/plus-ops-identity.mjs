@@ -1,4 +1,4 @@
-// Plus のアカウントを名指しする欄（uid・email）を、agent（CLI の pleiad plus status・ply_control・pleiad mcp）に出さない（docs/plus.md「状態」）。
+// Plus のアカウントを名指しする欄（uid・email）を、agent（CLI の pleiad plus status・ply_control・pleiad mcp）に出さない。
 // サーバーを立てずに、偽の依存を渡した invoke で確かめる。
 //   - plus.status: 状態の上の段の uid（core/plus/session.mjs の statusShape）と account の uid・email
 //   - voice.status・delegation.routing: 混ぜて返す Plus の行（plus.email）

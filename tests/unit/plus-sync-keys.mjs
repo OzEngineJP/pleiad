@@ -1,6 +1,6 @@
-// 同期の鍵の始め方と受け渡し（core/plus/sync/keys.mjs、docs/plus.md「同期」）。偽の Plus（tests/lib/fake-plus.mjs）と本物の api の客で、
+// 同期の鍵の始め方と受け渡し（core/plus/sync/keys.mjs）。偽の Plus（tests/lib/fake-plus.mjs）と本物の api の客で、
 // 最初の 1 台・2 台目が待つ → 1 台目が渡す → 開ける・持つホストが居なくなったら作り直す・reset の 409 で読み直す・開けない包みで待ちのまま、を確かめる。
-// 鍵を持たない PC はサーバーにデータがあれば黙って消さない（docs/plus.md「同期の始め直しと登録の外れ」）: 待つ・確かめの印・前の api も見る。
+// 鍵を持たない PC はサーバーにデータがあれば黙って消さない: 待つ・確かめの印・前の api も見る。
 // LLM も外のネットワークも使わない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -161,7 +161,7 @@ export default async function (t) {
     await d.keys.forget();
     t.ok('別アカウントで plus:syncAccountKey を消し、plus:syncKey は残す', !(await d.secrets.get(SYNC_ACCOUNT_KEY)) && Boolean((await d.secrets.get(SYNC_KEY_PAIR))?.privateKey));
 
-    // ---- サーバーにデータがあり、鍵を持つ PC が外れた（docs/plus.md「同期の始め直しと登録の外れ」）
+    // ---- サーバーにデータがあり、鍵を持つ PC が外れた
     const UID3 = 'test-user-3';
     account(UID3);
     const f = await makeHost(UID3, 'f');

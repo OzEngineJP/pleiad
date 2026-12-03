@@ -85,7 +85,7 @@ export default async function (t) {
     && settings.filter((s) => s.risk === 'guarded').map((s) => s.key).sort().join() === 'addedContext,context.default,delegationRouting,launchAtLogin,plyInstructions'
     && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,chromeAutoAllow,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions,voice');
 
-  // ---- Plus の同期（sync）: 全部の設定に同期するかの判断が書いてある（docs/plus.md「同期」の表と同じ）。設定を足したらこの表にも足す
+  // ---- Plus の同期（sync）: 全部の設定に同期するかの判断が書いてある。設定を足したらこの表にも足す
   const SYNC_TABLE = [
     ['plus', false, 'Pleiad Plus の案内を閉じた印と入口を出す印。その PC の記憶・端末ごとの印なので運ばない'],
     ['locale', true, '表示の言語。どの PC でも同じでよい'],

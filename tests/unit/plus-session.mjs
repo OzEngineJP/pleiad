@@ -360,7 +360,7 @@ export default async function (t) {
     await plus.close();
   }
 
-  // ---- 12. visibility と入口の印（docs/plus.md「入口を出すリンク」）------------
+  // ---- 12. visibility と入口の印 ----
   {
     const plus = await startFakePlus();
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-plus-vis-'));

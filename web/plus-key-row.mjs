@@ -1,4 +1,4 @@
-// 仮想のキー「Pleiad Plus」と OpenRouter のキーを 1 つだけ選ぶラジオの行（docs/plus.md「キー無しの機能」）。
+// 仮想のキー「Pleiad Plus」と OpenRouter のキーを 1 つだけ選ぶラジオの行。
 // 設定 › 委譲「委譲先の自動選択に使うキー」と設定 › 通話のキーが同じ形を使う。行の形は設定 › リモートの選択肢（.rm-opts/.rm-row.rm-opt）。
 // 状態はサーバーの delegationRouting・voice.status の plus（core/server.mjs の plusKeyInfo）をそのまま描くだけ。
 import { el } from './dom.mjs';
@@ -55,11 +55,11 @@ export function loadingMark() {
   return s;
 }
 
-/** Plus の行を出すか（state: off・AGENT_HOST_PLUS=0 のときは行ごと出さない。docs/plus.md） */
+/** Plus の行を出すか（state: off・AGENT_HOST_PLUS=0 のときは行ごと出さない） */
 export const plusRowVisible = info => info && info.available !== false && info.state !== 'off';
 
 /**
- * Pleiad Plus の行。状態ごとの右と選べるかは docs/plus.md「画面の行」の表。
+ * Pleiad Plus の行。利用状態に応じて表示と選択可否を切り替える。
  * @param {object} o
  * @param {object} o.info      delegationRouting・voice.status の plus（{ state, available, signedIn, status, email, reachable, limitReached, resetAt }）
  * @param {boolean} o.checked

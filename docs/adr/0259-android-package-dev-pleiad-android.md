@@ -29,6 +29,6 @@ Android のアプリ ID（パッケージ名）は `dev.pleiad.app`（iOS の Bu
 
 - `dev.pleiad.app` の APK を入れた端末は、`dev.pleiad.android` の版で上書きできない。消して入れ直し、ペアリングをやり直す。
 - 環境 `release` の Secrets（`PLY_ANDROID_KEYSTORE_*`・`PLY_ANDROID_KEY_*`）と変数 `PLY_ANDROID_CERT_SHA256` を新しい鍵に替える。替えるのはこの変更が `main` に入るときで、それより前に替えると `main` の `dev.pleiad.app` の APK が別の鍵で出てしまう。
-- Plus のログインの App Links（`https://account.pleiad.dev/app/callback`）の `assetlinks.json` は、`dev.pleiad.android` と新しい鍵を足すまで確かめられない。その間は予備の戻り道（`pleiad://auth`）で戻る（`docs/plus.md`）。
+- Plus のログインの App Links（`https://account.pleiad.dev/app/callback`）の `assetlinks.json` は、`dev.pleiad.android` と新しい鍵を足すまで確かめられない。その間は予備の戻り道（`pleiad://auth`）で戻る。
 - 掲載情報・アプリのコンテンツの申告・テストの設定は、Play の新しいアプリに入れ直す。
 - iOS と Android でアプリ ID が違う。サーバー・文書でアプリ ID を書くところは、どちらの値かを書き分ける。

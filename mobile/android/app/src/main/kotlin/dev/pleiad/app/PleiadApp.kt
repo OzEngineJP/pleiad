@@ -19,7 +19,7 @@ class PleiadApp : Application() {
     lateinit var device: RemoteDevice
         private set
 
-    /** Pleiad Plus sign-in (docs/plus.md "Android"). */
+    /** Pleiad Plus sign-in. */
     val plus: PlusManager by lazy { PlusManager(this, log = { Log.i("Pleiad", it) }) }
 
     /** The notification lines and what arrives on them (ADR 0086). Started by [NotifyService]; idle until notifications are on. */

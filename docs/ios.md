@@ -1,14 +1,14 @@
 # iOS の殻と TestFlight
 
-iPhone・iPad（iOS / iPadOS 16 以上）向けの Capacitor の殻は `mobile/ios/App/`。ホスト一覧は Android と同じ `mobile/www`、暗号とループバックの中継は `mobile/ios/remote-core/` を使う（[ADR 0174](adr/0174-ios-capacitor-shell.md)）。通知は対象外（ADR 0086）。公式の中継とログインを入れるときの App Review の危険（4.2.7 のリモートデスクトップのクライアント・4.8 の Sign in with Apple・5.1.1(v) のアカウントの削除）は [ADR 0263](adr/0263-accounts-and-hosted-relay.md)（提案）の「影響」。
+iPhone・iPad（iOS / iPadOS 16 以上）向けの Capacitor の殻は `mobile/ios/App/`。ホスト一覧は Android と同じ `mobile/www`、暗号とループバックの中継は `mobile/ios/remote-core/` を使う（[ADR 0174](adr/0174-ios-capacitor-shell.md)）。通知は対象外（ADR 0086）。
 
-Pleiad Plus のログインと Plus のホストへの接続は Android と同じだけ入っている（`pleiad://auth` + `ASWebAuthenticationSession` + PKCE。`mobile/ios/App/App/` の `PlusStore`・`PlusManager`・`PleiadPlusPlugin`）。流れと保管の決まりは [plus.md](plus.md) の iOS の節。
+Pleiad Plus のログインと Plus のホストへの接続は Android と同じだけ入っている（`pleiad://auth` + `ASWebAuthenticationSession` + PKCE。`mobile/ios/App/App/` の `PlusStore`・`PlusManager`・`PleiadPlusPlugin`）。
 
 ## モバイルの購入と契約管理
 
-Android と iOS のホスト一覧から開く「Pleiad Plus」では、各ストアでの購入・復元と、購入元ごとの契約管理ができる。[ADR 0380](adr/0380-plus-in-app-billing.md) と [Plus のプラン画面](plus.md#ios-と-android-のプラン画面) に従う。
+Android と iOS のホスト一覧から開く「Pleiad Plus」では、各ストアでの購入・復元と、購入元ごとの契約管理ができる。[ADR 0380](adr/0380-plus-in-app-billing.md) に従う。
 
-- **Plus へのログイン・ホストの一覧からの Plus の行・ホストの窓**: Android と同じ。Plus のホストは QR 無しで一覧に並び、初回に開いても確認コードやホスト側の承認は要らない（決定 1 のアカウントの台帳）。自分の中継で追加したホストと `hostId` ごとに 1 行にまとめ、経路は `HostRoute` の規則（remote.md §8.2）
+- **Plus へのログイン・ホストの一覧からの Plus の行・ホストの窓**: Android と同じ。Plus のホストは QR 無しで一覧に並び、初回に開いても確認コードやホスト側の承認は要らない。自分の中継で追加したホストと `hostId` ごとに 1 行にまとめ、経路は `HostRoute` の規則（remote.md §8.2）
 - **ホストの窓の中**: PC が Plus にログインしているとホストの画面に Plus のまとまりが並ぶが、モバイルの殻（`shell: 'mobile'`。`web/remote-badge.mjs` の `inMobileShell()`）の中では購入・支払い・アップグレードへの誘導を出さない（Android でも同じ）
 - **アカウントと契約の管理**: アカウントの削除はプロフィールのページから行う。Web で購入済みの契約はアカウントサイトの管理ページを開く。新規購入の入口は各ストアに限る
 - **通知**: iOS は通知の対象外（ADR 0086）なので、通知の線・通知からの `pleiad://open`・通知の入口は Android だけ。Plus の回線と通知の回線を分ける Android の取り決めのうち、通知の側は iOS に無い
@@ -61,19 +61,7 @@ node tests/run.mjs mobile-web
 - **秘密の扱い**: 証明書・プロファイル・API キーは実行の間だけ一時の Keychain とランナーの一時領域に復元し、成否にかかわらず消す。Keychain の検索リストは終わったら元に戻す（手元の Mac で流しても利用者の設定を残さない）。プロファイルの Bundle ID が `capacitor.config.json` の `appId` と違えば止まる。
 - **上がった後**: App Store Connect の処理が終わると TestFlight に出る。暗号の輸出コンプライアンスは Info.plist の `ITSAppUsesNonExemptEncryption` = NO で宣言し、ビルドごとの質問を出さない（暗号は HTTPS と、リモートの Noise の計算に使う iOS の CryptoKit の標準の方式〈AES-GCM・ChaChaPoly・Curve25519・SHA-256〉だけで、独自の暗号は使わない。2026-10-23 に利用者が決めた）。独自の暗号や iOS に無い暗号のライブラリを足すときは、この宣言を見直す。内部テスターのグループに自動で配るかは、TestFlight のグループの設定で決める。
 
-Secrets は Environment `release` に置く（[ADR 0214](adr/0214-release-environment-secrets.md)。`gh secret set <名前> --env release`）。秘密ファイルはリポジトリに置かない（`temporary/` も含む）。
-
-| Secret | 内容 |
-| --- | --- |
-| `IOS_TEAM_ID` | Developer の Team ID |
-| `IOS_DISTRIBUTION_P12_BASE64` | 秘密鍵付き Apple Distribution 証明書 `.p12` の Base64 |
-| `IOS_DISTRIBUTION_P12_PASSWORD` | `.p12` のパスワード（空にしない） |
-| `IOS_PROVISION_PROFILE_BASE64` | `dev.pleiad.app` の App Store Connect 用 `.mobileprovision` の Base64 |
-| `ASC_KEY_ID` | API キーの Key ID |
-| `ASC_ISSUER_ID` | API キーの Issuer ID |
-| `ASC_PRIVATE_KEY_BASE64` | API キー `.p8` の Base64 |
-
-2026-10-22 に入れたもの: Team は Oz Engine Inc.、証明書は CSR を手元の openssl で作った Apple Distribution（期限 2027-10-22）、プロファイルは「Pleiad iOS App Store CI」（同じ期限）、API キーは「Pleiad CI TestFlight」（App Manager）。証明書とプロファイルの期限の前に作り直して Secrets を入れ替える。
+Secrets は Environment `release` に置く（[ADR 0214](adr/0214-release-environment-secrets.md)）。秘密ファイルはリポジトリに置かない。
 
 ### 作り直すとき
 

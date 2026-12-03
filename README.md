@@ -86,7 +86,7 @@ Detailed documentation is currently in Japanese.
 - [Design](docs/design.md)
 - [Agent setup](docs/backends.md)
 - [Releases](docs/desktop-releases.md)
-- [Pleiad Plus](docs/plus.md)
+- [Pleiad Plus](https://pleiad.dev/plus/)
 - [Architecture decision records](docs/adr/)
 
 ## Security

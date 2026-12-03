@@ -26,3 +26,9 @@ _site/
 output/
 .playwright-cli/
 /web/generated/
+
+# Local verification artifacts
+scratchpad/
+.research_tmp/
+.scratch-plus-bugs/
+/verify-task-*.png

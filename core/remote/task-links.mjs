@@ -3,9 +3,7 @@ const runtimeToken = /^[A-Za-z0-9_-]{43}$/;
 export const TASK_LINK_PATH = '/_remote/task-link';
 
 /**
- * A cloud host has no Plus sign-in. The runner gives this start its user, workspace, and runtime credential.
- * The host serves only that user and workspace, and only through its own relay identity.
- * Without a complete configuration it refuses every link.
+ * The host checks the user, workspace, and relay identity before accepting a link.
  */
 export function cloudTaskLinkAccess({ uid, tenantId, cloudHostId, generation, token }, relayHostId) {
   const ready = typeof uid === 'string' && uid.length > 0 && uuid.test(tenantId ?? '') && uuid.test(cloudHostId ?? '') &&

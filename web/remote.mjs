@@ -129,7 +129,7 @@ const STATE_KINDS = new Set(['ok', 'off', 'connecting']);
 /**
  * null=status の初期化前、hide=条件行、disabled=状態表示、enabled=操作可。
  * 中継が 4401 account で閉じた（link の error account）だけなら、アカウントは plus と読めているので操作可のまま
- * （切って入れ直すと、止まりを解いてつなぎ直す。docs/plus.md「Plus のつながり」）
+ * （切って入れ直すと、止まりを解いてつなぎ直す）
  */
 export function plusRemoteToggleMode(plusStatus, remoteStatus) {
   if (!plusStatus) return 'hide';

@@ -358,7 +358,7 @@
   $('notifyBack').onclick = () => show('list');
   $('notifySystem').onclick = () => Remote.notifyOpenSystemSettings?.();
 
-  // ── Pleiad Plus (docs/plus.md "Android") ──
+  // ── Pleiad Plus ──
   // The native PleiadPlus plugin owns the session; the page paints state() / the `state` event.
 
   let pstate = null;

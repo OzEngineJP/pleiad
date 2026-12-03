@@ -1,15 +1,5 @@
 #!/usr/bin/env node
-// 審査の招待を作る・見る・取り消すコマンド（ADR 0172 の決定 3、docs/play-store/review-host.md）。
-//
-//   node core/review-invite.mjs init                    審査用のホストの最初の設定（中継の URL と登録用の秘密を設定ファイルへ）
-//   node core/review-invite.mjs create [--days 90]      招待を作る（今ある招待は置き換わり、入っていた端末は切れる）
-//   node core/review-invite.mjs show [--code-only]     残りの日数・端末の数・ペアリングのコード（pleiad://pair?...）
-//   node core/review-invite.mjs revoke                  取り消す（入った端末もすべて切れる）
-//   node core/review-invite.mjs serve [--port 8081] [--bind 127.0.0.1]   QR の画像を固定の URL で配る（任意）
-//
-// 審査モード（AGENT_HOST_REVIEW=1）のときだけ動く。データ置き場は AGENT_HOST_DATA（サーバーと同じ）。
-// 取り消し・作り直しは、動いているホストが 10 秒ほどで記録を読み直して端末を切る（ホストが止まっていれば次の起動で）。
-// 出力は運用する人が読むもので、英語にそろえてある（画面の文言ではない）。
+// Review-mode invite management.
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';

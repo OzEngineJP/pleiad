@@ -1,4 +1,4 @@
-// この PC の Pleiad Plus への登録（core/plus/hosts.mjs、docs/plus.md）。
+// この PC の Pleiad Plus への登録（core/plus/hosts.mjs）。
 // fake の Plus（tests/lib/fake-plus.mjs。証明の照合も本物と同じ）に、登録・PATCH・誤りの扱いを確かめる。
 // LLM も外のネットワークも使わない。
 import fs from 'node:fs/promises';
@@ -190,7 +190,7 @@ export default async function (t) {
     await until(() => host.host().state === 'registered' && host.host().hostId === out.hostId, 3000, '新しい鍵で登録し直す');
     t.ok('新しい hostId が台帳に載る', Boolean(plus.state.hosts[out.hostId]), out.hostId);
 
-    // ---- 登録の外れ（docs/plus.md「同期の始め直しと登録の外れ」）
+    // ---- 登録の外れ
     const hid = host.host().hostId;
     const puts = () => callsTo(plus, 'PUT', '/v1/hosts/').length;
     const putsBefore = puts();

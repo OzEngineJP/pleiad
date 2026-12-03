@@ -28,7 +28,7 @@ import { t } from './i18n.mjs';
 export { providerOfEndpoint };
 
 export const SECRET_PREFIX = 'key:';
-/** 仮想のキー「Pleiad Plus」の id。値を持たない（秘密の置き場に何も書かない）。選べるのは judge:routing・voice・computer:decider（wait_until の問い。2026-11-13）だけ（docs/plus.md「キー無しの機能」） */
+/** 仮想のキー「Pleiad Plus」の id。値を持たない（秘密の置き場に何も書かない）。選べるのは judge:routing・voice・computer:decider（wait_until の問い。2026-11-13）だけ */
 export const PLUS_KEY_ID = 'plus';
 const PLUS_USES = new Set([JUDGE_USE, 'voice', 'computer:decider']);
 /** 古い置き場（互換の接続先のキー）の項目名 */
@@ -163,7 +163,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     await mirror(legacy.compat, LEGACY_ENDPOINT_PREFIX + endpointId, value);
   }
 
-  // ---- Pleiad Plus（仮想のキー plus。値を持たず、送るときは api の中継の口へ ID トークンを付ける。docs/plus.md「キー無しの機能」）
+  // ---- Pleiad Plus（仮想のキー plus。値を持たず、送るときは api の中継の口へ ID トークンを付ける）
   const plusSession = () => (typeof plus?.session === 'function' ? plus.session() : plus?.session) ?? null;
   const plusApiBase = () => String(typeof plus?.apiBase === 'function' ? plus.apiBase() : plus?.apiBase ?? '').replace(/\/+$/, '');
   // 中継が 429 credit_exhausted を返した月の resetAt（ISO）。resetAt を過ぎるか、アカウントの読み直しが上限未満を示すまで、plus へは送らずに断る

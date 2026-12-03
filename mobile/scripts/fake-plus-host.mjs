@@ -1,5 +1,5 @@
 // Android の Plus 接続を試すためのローカルホスト。偽の Plus と relay/server.mjs だけを使う。
-// 中継と PC は券（docs/plus.md「券」）も ID トークンも受ける。v2-on で券だけにする（中継は券の無い接続を
+// 中継と PC は券も ID トークンも受ける。v2-on で券だけにする（中継は券の無い接続を
 // 4401 'update required'、PC は ID トークンだけの申し込みを 'update_required' で断る）。
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';

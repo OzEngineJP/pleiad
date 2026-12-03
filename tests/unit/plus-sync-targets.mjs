@@ -1,4 +1,4 @@
-// 同期で運ぶもの（core/plus/sync/targets.mjs・settings.mjs、docs/plus.md「同期」）。論理名と実体の対応・入れないもの・1MB・リンク・
+// 同期で運ぶもの（core/plus/sync/targets.mjs・settings.mjs）。論理名と実体の対応・入れないもの・1MB・リンク・
 // sync: false の設定・全体の指示ファイルの場所が文脈の一覧（core/context-scan.mjs）と同じこと。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';
 import os from 'node:os';

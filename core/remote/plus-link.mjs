@@ -1,4 +1,4 @@
-// Pleiad Plus の公式の中継への「つながり（link）」の provider と、つなぎに来た端末の受け入れ（docs/plus.md）。
+// Pleiad Plus の公式の中継への「つながり（link）」の provider と、つなぎに来た端末の受け入れ。
 // connector.mjs の setPlusProvider() に渡す形（docs/remote.md §6.4）。自分の中継（own）の振る舞いは変えない。
 //
 // provider が決めること:
@@ -288,7 +288,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       onAdmitted(known.device);
       return;
     }
-    // 5a. 審査用ホストの審査用アカウントだけ: 承認の窓を出さず、その場で許可する（審査員が PC を操作できないため）。台数と 1 時間の数は守る
+    // 5a. 自動承認の条件と接続の上限を確かめる。
     if (ctx.autoApprove?.(uid)) {
       const limited = await checkRequest({ publicKey });
       if (limited) return refuse(limited);

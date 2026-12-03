@@ -81,7 +81,7 @@ class MainActivity : BridgeActivity() {
 
     /**
      * The Pleiad Plus sign-in return: the verified App Link (https://account.pleiad.dev/app/callback) or the page's
-     * pleiad://auth fallback on builds whose App Link is not verified (docs/plus.md "Android"). Handled once.
+     * pleiad://auth fallback on builds whose App Link is not verified. Handled once.
      */
     private fun takeAuthLink(intent: Intent?) {
         val data = intent?.data ?: return
@@ -114,7 +114,7 @@ class MainActivity : BridgeActivity() {
     }
 
     /**
-     * pleiad://plus/enable|disable: the Plus entrance mark on this device (docs/plus.md "入口を出すリンク").
+     * pleiad://plus/enable|disable: the Plus entrance mark on this device.
      * enable shows the entrance while the api says visibility is optin; disable clears it. Handled once.
      */
     private fun takePlusLink(intent: Intent?) {

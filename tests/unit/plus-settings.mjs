@@ -178,7 +178,7 @@ export default async function (t) {
   nodes = render({ ...BASE, signedIn: true, account: ACCOUNT, host: { state: 'ok' } });
   t.ok('ほかの host.state ならこの PC の行は出さない', !text(nodes).includes('つないでいます'));
 
-  // 登録の外れ（docs/plus.md「同期の始め直しと登録の外れ」）: 利用者が外した PC は自分では登録し直さない
+  // 登録の外れ: 利用者が外した PC は自分では登録し直さない
   let rereg = 0;
   nodes = renderPlus({ ...BASE, signedIn: true, account: ACCOUNT, host: { state: 'removed' } }, { ...deps, reregister: () => { rereg++; } });
   t.ok('host removed: 外されている旨と「この PC を登録し直す」', text(nodes).includes('この PC は Pleiad Plus の登録から外されています') && byFk(nodes, 'hostReregister')?.textContent === 'この PC を登録し直す', text(nodes));

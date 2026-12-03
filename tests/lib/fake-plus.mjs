@@ -21,7 +21,7 @@
 //     syncPublicKey は 426、印の無い登録し直しは syncPublicKey を変えない
 //     承認の途中の申し込みは、承認を担う PC を外したとき・別の PC が新しい K を置いたときに committed に戻る。
 //     回復を頼んだ PC を外すと回復の待ちも消える
-//     state も docs/plus.md の「同期の始め直しと登録の外れ」の欄（itemCount・updatedAt・lastWriter・holders・resetAt・resetBy）を返す
+//     state も再登録とリセットに必要な欄（itemCount・updatedAt・lastWriter・holders・resetAt・resetBy）を返す
 //     state.syncLimitBytes   アカウントの容量の上限（limitBytes。試験から変える）。超える PUT items は 413 sync_quota（error に limitBytes）
 //     state.syncItemLimit    暗号文の字数の上限（null なら本文の上限だけ）。超えると 413 too_large
 //     state.syncBodies       /v1/sync/* が受けた本文の全部（生の文字列。試験が中身を調べる）
@@ -38,7 +38,7 @@
 //   DELETE /v1/hosts/{id} は最近のログイン（auth_time が 300 秒以内）が要り、鍵の行を消さず detachedAt・name を付けて残し、
 //   state.hostsRemoved に by: 'user' を書く（unbindHost(hostId, by) で運営が外したのも作れる）。墓標は消えず、同じ PC の登録・券は
 //   403 host_removed。GET /v1/hosts は removed も返す
-//   券（docs/plus.md「券」）: 本物の api の順で確かめて、中継の券・受け入れの券・同期の券を出す（iss は pleiad-tickets）
+//   券: 本物の api の順で確かめて、中継の券・受け入れの券・同期の券を出す（iss は pleiad-tickets）
 //     state.ticketKeysDown = true の間は /.well-known/pleiad-keys が 503
 //     state.ticketFail  券の口への誤りの差し込み [{ purpose?, path?, status, code, message?, extra?, count? }]（count 回まで）
 //     state.tickets     出した券 [{ purpose, hostId, uid, relay?, admission?, sync?, expiresAt }]

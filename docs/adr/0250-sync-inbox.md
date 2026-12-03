@@ -37,4 +37,3 @@ Pleiad Plus の同期は、ほかの PC で変えた設定・skill・全体の�
 - 手元の覚え（`sync-state.json`）に `dropped` が増える。状態に `inbox`・`inboxAt` が増える。
 - skill と指示ファイルの競合の写し（`sync-conflicts/`）は作らなくなる（届いた版を待たせ、手元の版は手元に残る）。
 - 通知の一覧に、会話の外で人を待つ行（standing）が入る。起動時に承認のあなた待ちを決着させる処理では消さない。
-- 仕組みと画面は [plus.md](../plus.md) の「同期で届いた skill と指示ファイル」に記載する。

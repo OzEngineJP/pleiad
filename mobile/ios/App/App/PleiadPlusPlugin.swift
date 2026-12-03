@@ -1,4 +1,4 @@
-// 殻から Pleiad Plus への橋（docs/plus.md「iOS」。Android の PleiadPlusPlugin.kt）。同梱の一覧ページだけが見る。
+// 殻から Pleiad Plus への橋。同梱の一覧ページだけが見る。
 // メソッド: state() · login()（ASWebAuthenticationSession で認証画面を開く; 結果は `state` イベントで届く）·
 // logout() · openAccount()。イベント: `state`（state() と同じ形）。ID トークンはネイティブの中に留める。
 import Foundation

@@ -31,7 +31,7 @@ const { createRemoteWindows } = require('./remote-windows.cjs');
 const { clearOldBrowserPartition } = require('./browser-partition-cleanup.cjs');
 const { prepareAgentBrowserBin } = require('./agent-browser-bin.cjs');
 const { applyLoginShellEnv } = require('./shell-env.cjs');
-// pleiad://plus/enable|disable リンクの解析（docs/plus.md「入口を出すリンク」。desktop/plus-link.cjs）
+// pleiad://plus/enable|disable リンクの解析
 const { plusLinkAction, plusLinkArgv, isAppReturnLink } = require('./plus-link.cjs');
 // コンピューターの操作（Windows）の Win32 の層: 撮影・入力・アプリの特定（docs/computer-use.md、desktop/computer/service.cjs）
 const { attachComputerService, withPerMonitorDpi } = require('./computer/service.cjs');

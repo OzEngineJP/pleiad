@@ -1,4 +1,4 @@
-// この PC（ホスト）を、鍵を持っている証明つきで Pleiad Plus に登録する（docs/plus.md「この PC の登録」）。
+// この PC（ホスト）を、鍵を持っている証明つきで Pleiad Plus に登録する。
 //
 // いつ: 起動したとき・ログインした直後・アカウントが変わったとき・ホストの鍵（identity）を作った直後。
 //   ログインしていて account.status === 'plus' のときだけ行う。
@@ -23,7 +23,7 @@
 //   426 update_required → 'update'（このアプリの版では登録できない。やり直さない）、
 //   ネットの誤り・5xx → 'error' で 1 分おきにやり直す。
 //
-// 登録の外れ（docs/plus.md「同期の始め直しと登録の外れ」）: 同期の 403 host・中継の 4401 host・30 分ごとの見直し（recheck）で
+// 登録の外れ: 同期の 403 host・中継の 4401 host・30 分ごとの見直し（recheck）で
 //   台帳に自分が無いと分かったら登録し直す（鍵の行が戻る）。GET /v1/hosts の removed に自分が by: 'user' で載っていれば
 //   登録し直さず 'removed' で待つ（人の「この PC を登録し直す」= reregister で登録する）。
 //   外れていたのを登録し直したときは、状態に notice: 'reregistered' を載せる。

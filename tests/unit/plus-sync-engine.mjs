@@ -1,8 +1,8 @@
-// 同期のエンジン（core/plus/sync/engine.mjs、docs/plus.md「同期」）。偽の Plus（tests/lib/fake-plus.mjs）と 2 台のホストで、
+// 同期のエンジン（core/plus/sync/engine.mjs）。偽の Plus（tests/lib/fake-plus.mjs）と 2 台のホストで、
 // バイト列のまま運ぶ・秘密情報と変数を運ばない・api に届くのは暗号文だけ・消すのが伝わる・競合と写しの片付け・5 秒まとめ・10 分ごと・同時に 1 本・
 // （skill と指示ファイルは受け入れ待ちに置き、取り込んでから書く。待ちそのものは plus-sync-inbox で見る）
 // 容量の上限と戻り・同期を切る・自分で書いたものを上げ直さない・決めた欄だけを送る、を確かめる。
-// 登録が外れた PC（403 host）・鍵を持つ PC が外れてもデータを消さない・始め直したあとの設定の勝ち負け（docs/plus.md「同期の始め直しと登録の外れ」）も見る。
+// 登録が外れた PC（403 host）・鍵を持つ PC が外れてもデータを消さない・始め直したあとの設定の勝ち負けも見る。
 // 時計と fs.watch は差し替える。LLM も外のネットワークも使わない。
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';

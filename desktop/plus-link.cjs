@@ -1,5 +1,5 @@
 'use strict';
-// pleiad:// リンクのうち、Pleiad Plus の入口をこの端末で出す印を変えるもの（docs/plus.md「入口を出すリンク」）。
+// pleiad:// リンクのうち、Pleiad Plus の入口をこの端末で出す印を変えるもの。
 //   pleiad://plus/enable   印を立てる（visibility: optin の間だけ効く）
 //   pleiad://plus/disable  印を外す
 // それ以外の pleiad://…（pleiad://pair など）と pleiad 以外は null。呼び出し側が今までどおり扱う・無視する

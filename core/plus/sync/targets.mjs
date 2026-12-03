@@ -1,4 +1,4 @@
-// Plus の同期で運ぶもの（docs/plus.md「同期」）。項目の論理名と、この PC の実体の対応。
+// Plus の同期で運ぶもの。項目の論理名と、この PC の実体の対応。
 //
 //   settings/<key>              defineSetting の設定のうち sync のもの（値は JSON。既定の値のままのものは項目にしない）
 //   skills/claude/<相対パス>      <CLAUDE_CONFIG_DIR か ~/.claude>/skills/ の下

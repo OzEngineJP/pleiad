@@ -1,4 +1,4 @@
-// 同期の鍵の始め方と受け渡し（docs/plus.md「同期」「同期の始め直しと登録の外れ」）。鍵は端末の中で作り、api にはホストごとに包んだものだけを渡す。
+// 同期の鍵の始め方と受け渡し。鍵は端末の中で作り、api にはホストごとに包んだものだけを渡す。
 // 人に鍵を意識させない（ADR 0346）: 画面に出すのは同期の状態だけ。始め直し・戻り方は api の決まりに従って自動で進める。
 //
 //   plus:syncKey         このホストの同期用の X25519 の鍵対 { privateKey, publicKey }（raw 32 バイトの base64url）。ログアウトでも残す
@@ -50,7 +50,7 @@
 //   - 手元に K が無く承認した PC の覚えも無いときは、wrappedBy の台帳の公開鍵で開き、keyId と resetPublicKey が指紋と合うものだけを受ける
 //   - wrappedBy が自分の hostId で、自分の鍵対で開けたもの（自分で作った・作り直した・始め直した K）も受ける
 //
-// 待つときの wait（engine の状態に載る。docs/plus.md「エンジンの状態」）:
+// 待つときの wait（engine の状態に載る）:
 //   { kind: 'approval', approvers: [名前], code, deniedAt }   ほかの PC の許可を待つ（code は承認の途中の確認コード）
 //   { kind: 'preparing', startsAt, relogin }                準備しています（startsAt は始め直しの readyAt）
 //   { kind: 'restarted', keyId, by, byName }                前の K の PC。「{name} と同期する」を押すまで待つ

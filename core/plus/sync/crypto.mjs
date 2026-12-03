@@ -1,4 +1,4 @@
-// 同期の暗号（docs/plus.md「同期」）。暗号化と復号はこの PC の中だけで行い、鍵は api に渡さない。
+// 同期の暗号。暗号化と復号はこの PC の中だけで行い、鍵は api に渡さない。
 //
 //   K（アカウントの同期鍵・32 バイト）と keyId（8 バイトの小文字の hex）
 //   K_enc = HKDF-SHA256(K, salt 空, "pleiad sync enc v1")      … 項目の中身の AES-256-GCM の鍵
@@ -180,7 +180,7 @@ export const resetMessage = ({ uid, previousKeyId, keyId, hostId, resetPublicKey
 /** 回復の取り消しの署名の文 */
 export const recoveryCancelMessage = ({ uid, keyId, requestedAt }) => `pleiad sync recovery cancel v1\n${uid}\n${keyId}\n${requestedAt}`;
 
-/** K を持つ証明で戻るときの署名の文（docs/plus.md「同期の始め直しと登録の外れ」）。最後は sha256(wrapped の文字列を UTF-8 で) の base64url */
+/** K を持つ証明で戻るときの署名の文。最後は sha256(wrapped の文字列を UTF-8 で) の base64url */
 export const rejoinMessage = ({ uid, keyId, hostId, syncPublicKey, wrapped }) =>
   `pleiad sync rejoin v1\n${uid}\n${keyId}\n${hostId}\n${syncPublicKey}\n${b64url(crypto.createHash('sha256').update(String(wrapped), 'utf8').digest())}`;
 

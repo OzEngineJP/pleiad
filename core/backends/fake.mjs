@@ -12,7 +12,7 @@
 //   "tool"         … tool.start / tool.result を挟む
 //   "ask"          … askPermission（kind:"tool"）を呼び、結果を本文にする
 //   "ask-slow"     … "ask" の後、中断されるまで走り続ける（承認の前後で状態が変わるのを測る）
-//   "ask-later"    … 約 20 秒（AGENT_HOST_FAKE_ASK_LATER_MS で変える）待ってから "ask" と同じ承認を求める。送ってすぐアプリを閉じ、通知（前面サービス）が来るのを試す台本（docs/play-store/app-access.md）
+//   "ask-later"    … 約 20 秒（AGENT_HOST_FAKE_ASK_LATER_MS で変える）待ってから "ask" と同じ承認を求める。送ってすぐアプリを閉じ、通知（前面サービス）が来るのを試す台本
 //   "outlives:<json>" … ターンが終わっても残る承認（outlivesTurn。ADR 0168）を出す／その handle を操る（update・settle・result）。tests/unit/server-permission-update.mjs
 //   "question"     … askPermission（kind:"question"）を呼び、回答を本文にする
 //   "slow"         … 中断されるまで待つ

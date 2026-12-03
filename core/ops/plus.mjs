@@ -1,4 +1,4 @@
-// plus.*: Pleiad Plus の状態（docs/plus.md）。ログイン・ログアウトは human-only の WS コマンド（plusLogin・plusLoginCancel・plusLogout）で、ここには無い。
+// plus.*: Pleiad Plus の状態。ログイン・ログアウトは human-only の WS コマンド（plusLogin・plusLoginCancel・plusLogout）で、ここには無い。
 // agent にはアカウントを名指しする欄（uid・account.uid・account.email）を伏せる。トークン・apiKey はどの口にも出さない。
 // Plus の行を混ぜて返すほかの操作（voice.status・delegation.routing の plus）も plusIdentityShown を通す。
 import { z } from 'zod';
@@ -37,7 +37,7 @@ export const plusOps = [
     legacyCommand: 'plusStatus',
     handler: (ctx, { refresh } = {}) => run(ctx, async () => plusIdentityShown(ctx,(await ctx.plus?.status?.({ refresh: refresh === true })) ?? { available: false, signedIn: false, account: null })),
   }),
-  // 同期（docs/plus.md「同期」）。状態は plusSyncStatus 出来事で全接続へ。内容・論理名・鍵はどの口にも出さない
+  // 同期。状態は plusSyncStatus 出来事で全接続へ。内容・論理名・鍵はどの口にも出さない
   defineOp({
     id: 'plus.syncStatus', summary: 'agent:ops.plus.syncStatus.summary', risk: 'read',
     input: z.object({}),
@@ -121,7 +121,7 @@ export const plusOps = [
     hostScreenOnly: true,
     handler: (ctx) => run(ctx, () => ctx.plus.syncOpenConflicts()),
   }),
-  // 同期の鍵の受け渡し（docs/plus.md「同期の鍵の受け渡し」）。許可する・始め直しに加わる・止めるは、その PC の前の人だけ
+  // 同期の鍵の受け渡し。許可する・始め直しに加わる・止めるは、その PC の前の人だけ
   defineOp({
     id: 'plus.syncApprove', summary: 'agent:ops.plus.syncApprove.summary', risk: 'write',
     riskReason: 'Hands the account sync key to another PC after the person compared the confirmation code; only the host PC\'s settings screen can call it (not on MCP or the CLI)',

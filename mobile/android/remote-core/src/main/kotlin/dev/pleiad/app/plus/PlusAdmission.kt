@@ -16,7 +16,7 @@ import org.json.JSONObject
 
 /**
  * Connection to a listed host: prove the account identity inside the encrypted IK handshake (ADR 0248).
- * With a ticket (docs/plus.md "Tickets") the relay gets the relay ticket and message 1 carries the admission ticket;
+ * With a ticket, the relay gets the relay ticket and message 1 carries the admission ticket;
  * without one (an api that has no tickets yet) both carry the ID token.
  * The account alone does not admit a key. mode "admit" (background reconnect) only works for a key the host
  * already allowed; mode "pair" (the person picked the host) goes to the approval window on the host's screen

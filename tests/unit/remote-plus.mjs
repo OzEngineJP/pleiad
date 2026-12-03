@@ -1,4 +1,4 @@
-// Pleiad Plus のつながり（core/remote/plus-link.mjs + core/plus/hosts.mjs、docs/plus.md、docs/remote.md §6.4）。
+// Pleiad Plus のつながり（core/remote/plus-link.mjs + core/plus/hosts.mjs）。
 // 実物の中継（relay/server.mjs）に試験の authz（tests/lib/plus-relay-authz.mjs）を差し込んで「公式の中継」にし、
 // fake の Plus（tests/lib/fake-plus.mjs）と試験用の端末（tests/lib/remote-device.mjs）で
 // 登録 → つながり → 同じアカウントの端末を PC の承認の窓で受け入れ → 再接続 → 断り・止め・張り直し を往復する。

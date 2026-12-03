@@ -1,4 +1,4 @@
-// Pleiad Plus の保管（docs/plus.md「iOS」。Android の PlusStore.kt）。
+// Pleiad Plus の保管。
 //   UserDefaults "plus.config"  — 最後に取れた /v1/auth/config（秘密は無いので平文）
 //   UserDefaults "plus.entrance" — visibility: optin の間の入口の印（pleiad://plus/enable で立つ。同期しない）
 //   Keychain "plus-pending"     — 進行中のログインの verifier/state（ASWebAuthenticationSession を跨ぐ）

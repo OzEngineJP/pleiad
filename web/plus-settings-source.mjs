@@ -258,7 +258,7 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
     finally { busy = false; paint(); }
   }
 
-  /** 同期の操作（plus.sync* 操作。docs/plus.md「同期」）。状態は届く plusSyncStatus で描き直す */
+  /** 同期の操作（plus.sync* 操作）。状態は届く plusSyncStatus で描き直す */
   async function syncSend(op) {
     if (syncBusy) return;
     syncBusy = true; syncMessage = '';
