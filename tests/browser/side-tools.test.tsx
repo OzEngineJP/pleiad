@@ -20,6 +20,8 @@ import { ContextAmount } from '../../web/ui/side-tools/ContextAmount';
 import { ContextPlace } from '../../web/ui/side-tools/ContextPlace';
 import { instructionAmount } from '../../web/instruction-amount.mjs';
 import { createFileTreePresentation } from '../../web/ui/side-tools/filePresentation';
+import { mountBrowserTreeFrame } from '../../web/ui/side-tools/BrowserTreeFrame';
+import { createBrowserTree } from '../../web/browser-tree.mjs';
 import { mountConversationSideTools } from '../../web/ui/side-tools/panel.mjs';
 import { mountLinkStatus } from '../../web/ui/side-tools/LinkStatus';
 import { setupLinkMenu } from '../../web/link-menu.mjs';
@@ -28,6 +30,44 @@ import { createPageRequestHandler, createSideToolOperations } from '../../web/ui
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 afterEach(cleanup);
+
+test('the browser tree shows a failed request and restores focus after retry', async () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('prefers-reduced-motion') })));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const request = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true, json: async () => ({
+    tree: [{ id: '/work', name: 'work', kind: 'directory', children: [{ id: '/work/readme.md', name: 'readme.md', kind: 'file' }] }],
+  }) });
+  vi.stubGlobal('fetch', request);
+  const { container } = render(<div />);
+  const host = container.firstElementChild as HTMLDivElement;
+  Object.defineProperty(host, 'clientWidth', { value: 900 });
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  let tree!: ReturnType<typeof createBrowserTree>;
+  try {
+    act(() => {
+      tree = createBrowserTree({ host, open: vi.fn(), menu: vi.fn(), createFileTreePresentation: () => createFileTreePresentation(createRoot),
+        mountFrame: (element, actions) => mountBrowserTreeFrame(createRoot, element, actions) });
+    });
+    await act(async () => tree.show({ page: { kind: 'file', path: '/work/readme.md' } }, 'retry-test'));
+    act(() => tree.toggle(true));
+    const retry = screen.getByRole('button', { name: 'filePreview.treeRetry' });
+    expect(retry.getAttribute('aria-describedby')).toBe(screen.getByText('filePreview.treeLoadFailed').id);
+    retry.focus();
+    await act(async () => { fireEvent.click(retry); });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'filePreview.treeRetry' })).toBeNull();
+    const list = screen.getByRole('tree', { name: 'tabs:address.tree' });
+    expect(list.textContent).toContain('readme.md');
+    expect(document.activeElement).toBe(list);
+  } finally {
+    act(() => tree?.dispose());
+    localStorage.removeItem('pleiad.browser-tree.retry-test');
+    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    vi.unstubAllGlobals();
+  }
+});
 
 test('link destinations render above the composer in the active conversation', () => {
   const { container } = render(<main>

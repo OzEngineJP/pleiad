@@ -116,6 +116,7 @@ export function mountConversationSideTools({
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
         canReissueSession: id => id === currentSession() || id === child?.sessionId,
         createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,
+        mountBrowserTreeFrame: views.mountBrowserTreeFrame,
         mountBrowserOverview: views.mountBrowserOverview, mountBrowserControlBadge: views.mountBrowserControlBadge,
         mountDownloadRows: views.mountDownloadRows,
       });

@@ -7,6 +7,7 @@ import { BrowserControlBadge, type BrowserControlBadgeProps } from './BrowserCon
 import { ChromeProfilePill, type ChromeProfilePillProps } from './ChromeProfilePill';
 import { ChromeControlBanner, ChromeTapRings, type ChromeControlBannerProps, type ChromeTapRingsProps } from './ChromeControlFeedback';
 import { mountContent, type CreateRoot } from './mountContent';
+import { mountBrowserTreeFrame } from './BrowserTreeFrame';
 
 function createBrowserTabPresentation(createRoot: CreateRoot) {
   let root: ReturnType<CreateRoot> | undefined;
@@ -22,6 +23,8 @@ function createBrowserTabPresentation(createRoot: CreateRoot) {
 
 export function createBrowserViews(createRoot: CreateRoot) {
   return {
+    mountBrowserTreeFrame: (container: HTMLElement, props: Parameters<typeof mountBrowserTreeFrame>[2]) =>
+      mountBrowserTreeFrame(createRoot, container, props),
     mountChromeSurface: (container: HTMLElement, props: ChromeSurfaceProps) =>
       mountContent(createRoot, container, ChromeSurface, props, true),
     mountChromeProfilePill: (container: HTMLElement, props: ChromeProfilePillProps) =>

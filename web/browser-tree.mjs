@@ -1,7 +1,5 @@
 import { createTree } from './tree.mjs';
-import { browserButton } from './tab-strip.mjs';
 import { t } from './i18n.mjs';
-import { locateIcon, collapseAllIcon } from './icons.mjs';
 import { createSpring } from './motion.mjs';
 
 /**
@@ -9,25 +7,16 @@ import { createSpring } from './motion.mjs';
  * 読めなかったら欄の中に「読み込めませんでした」と「再試行」を出す（短い知らせは出さない）。同じパスは描き直しのたびに読み直さず、
  * パス・会話が替わったときと「再試行」を押したときだけ読み直す（docs/design-system.md「ファイルのツリーと更新」）
  */
-export function createBrowserTree({ host, open, menu, createFileTreePresentation }) {
+export function createBrowserTree({ host, open, menu, createFileTreePresentation, mountFrame }) {
   const lifetime = new AbortController();
   const root = document.createElement('aside'); root.className = 'bu-explorer'; root.id = 'browser-explorer'; root.hidden = true;
-  const head = document.createElement('div'); head.className = 'bu-explorer-head';
-  const title = document.createElement('span');
-  const close = browserButton('close', t('tabs:tree.close'), () => { toggle(false); host.querySelector('.bu-tree')?.focus(); });
-  const locate = browserButton('file', t('filePreview.treeLocate'), () => { tree.reveal(path); tree.select(path, false); tree.scrollToRow(path); tree.focus(); }); locate.innerHTML = locateIcon;
-  const collapse = browserButton('dir', t('filePreview.treeCollapseAll'), () => tree.collapseAll({ keepRoots:false })); collapse.innerHTML = collapseAllIcon;
-  head.append(title, locate, collapse, close);
-  const list = document.createElement('div'); list.className = 'tree bu-explorer-list'; list.setAttribute('aria-label', t('tabs:address.tree'));
-  // 読めなかったとき、一覧の代わりに出す
-  const failed = document.createElement('div'); failed.className = 'bu-explorer-failed'; failed.hidden = true;
-  const failedText = document.createElement('p'); failedText.id = 'browser-explorer-failed'; failedText.textContent = t('filePreview.treeLoadFailed');
-  const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn btn-quiet'; retry.textContent = t('filePreview.treeRetry');
-  retry.setAttribute('aria-describedby', failedText.id);
-  failed.append(failedText, retry);
-  const resize = document.createElement('div'); resize.className = 'bu-tree-resize'; resize.tabIndex = 0;
-  resize.setAttribute('role', 'separator'); resize.setAttribute('aria-orientation', 'vertical'); resize.setAttribute('aria-label', t('tabs:tree.width'));
-  root.append(head, list, failed, resize); host.append(root);
+  const { title, close, locate, collapse, list, failed, retry, resize, dispose } = mountFrame(root, {
+    close: () => { toggle(false); host.querySelector('.bu-tree')?.focus(); },
+    locate: () => { tree.reveal(path); tree.select(path, false); tree.scrollToRow(path); tree.focus(); },
+    collapse: () => tree.collapseAll({ keepRoots:false }),
+    retry: () => load(true),
+  });
+  host.append(root);
   // loaded は読み始めたパス（読めた・読んでいる・読めなかった、のどれでも）。同じパスの間は show() で読み直さない
   let sessionId, path, generation = 0, narrow = true, overlay = false, prefs = { open:false, width:208 }, loaded = null;
   // 開け閉めは右パネルと同じばね（docs/design-system.md §8「動きの語彙」）。動きを減らす設定では端へ飛ぶ（motion.mjs が受け持つ）
@@ -120,7 +109,6 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
     const active = document.activeElement;
     if (byUser && visible && (!active || active === document.body || root.contains(active))) (ok ? tree : retry).focus();
   }
-  retry.onclick = () => load(true);
   async function show(tab, id) {
     if (sessionId !== id) {
       // 既定は閉じる。会話ごとに開け閉めを覚える（docs/design-system.md「ファイルのツリーと更新」）
@@ -141,6 +129,7 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
       layoutWatch.disconnect();
       reveal.stop();
       renderTreeRows([]);
+      dispose();
       host.style.removeProperty('--bu-tree-width');
       root.remove();
     },

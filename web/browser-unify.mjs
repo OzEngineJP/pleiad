@@ -669,6 +669,7 @@ export function createBrowserUnify(deps = {}) {
     const tab = current(), sessionId = session();
     if (!enabled) return;
     if (!explorer && chrome()?.workspace) explorer = createBrowserTree({ host:chrome().workspace, createFileTreePresentation:deps.createFileTreePresentation,
+      mountFrame: deps.mountBrowserTreeFrame,
       open:(path, fresh) => navigate(fresh ? 'new' : 'navigate', { input:path }).catch(failed),
       menu:(item, x, y) => { const target = { sessionId:session(), page:{ path:item.id, kind:item.kind === 'directory' ? 'dir' : 'file' } };
         showMenu(x, y, [{ label:t('tabs:tree.new'), onClick:() => navigate('new', { input:item.id }).catch(failed) }, ...tabMenu(target)]); } });

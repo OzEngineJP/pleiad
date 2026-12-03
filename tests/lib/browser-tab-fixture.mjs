@@ -1,4 +1,5 @@
 // The Node protocol tests drive the tab controller without mounting React.
+import { t } from '../../web/i18n.mjs';
 export function createBrowserTabPresentation() {
   return {
     render(entries) {
@@ -42,4 +43,22 @@ export function createFileTreePresentation() {
       row.append(name);
     }
   };
+}
+
+export function mountBrowserTreeFrame(root, actions) {
+  const title = document.createElement('span');
+  const close = document.createElement('button');
+  const locate = document.createElement('button');
+  const collapse = document.createElement('button');
+  close.onclick = actions.close;
+  locate.onclick = actions.locate;
+  collapse.onclick = actions.collapse;
+  const list = document.createElement('div'); list.className = 'tree bu-explorer-list';
+  const failed = document.createElement('div'); failed.className = 'bu-explorer-failed'; failed.hidden = true;
+  const message = document.createElement('p'); message.textContent = t('filePreview.treeLoadFailed');
+  const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = t('filePreview.treeRetry'); retry.onclick = actions.retry;
+  const resize = document.createElement('div');
+  failed.append(message, retry);
+  root.append(title, close, locate, collapse, list, failed, resize);
+  return { title, close, locate, collapse, list, failed, retry, resize, dispose() {} };
 }
