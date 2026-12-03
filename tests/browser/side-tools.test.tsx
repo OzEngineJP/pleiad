@@ -124,8 +124,20 @@ test('the shared panel targets the selected child and releases its mount', async
     await act(async () => { finishFile(new Response(JSON.stringify({ error: { message: 'File is unavailable' } }), { status: 404 })); });
     expect(screen.getByRole('heading', { name: 'filePreview.error.open' })).toBeTruthy();
     expect(screen.getByText('File is unavailable')).toBeTruthy();
+    await act(async () => {
+      opener.dispatchEvent(new CustomEvent('ply-visualize-browser', {
+        bubbles: true, detail: { title: 'Saved chart', content: '<p>Chart from history</p>' },
+      }));
+    });
+    const frame = screen.getByTitle<HTMLIFrameElement>('Saved chart');
+    expect(slot.contains(frame)).toBe(true);
+    expect(frame.classList.contains('visualize-fill')).toBe(true);
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(frame.srcdoc).toContain('<p>Chart from history</p>');
     act(() => disposeChild());
     expect(slot.querySelector('#filePreview')).toBeNull();
+    expect(frame.isConnected).toBe(false);
     expect(document.activeElement).toBe(opener);
     await expect(panel.handlePageRequest({ type: 'use-text', text: 'closed' }, { sessionId: 'child' })).resolves.toBe(false);
   } finally {

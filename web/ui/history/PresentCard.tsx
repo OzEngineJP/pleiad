@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { fileReference, baseName } from '../../file-reference.mjs';
 import { safeUrl } from '../../md-render.mjs';
 import { fetchPresentBody, isLazy, presentBodyUrl, whenNear } from '../../present-lazy.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, withCsp } from '../../render.mjs';
 import { moreIcon, openInBrowserIcon, panelIcon } from '../../icons.mjs';
-import { openVisualizationTab, visualizationBundleNotice, visualizationFrame, visualizationOsAllowed } from '../../visualize-frame.mjs';
-import { releaseConfirmedPreview } from '../../preview-confirm.mjs';
+import { openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed } from '../../visualize-frame.mjs';
 import { observeWideCard } from '../../visualize-widen.mjs';
 import { Button } from '../components/Button';
+import { VisualizationFrame } from '../side-tools/VisualizationFrame';
 import { t } from './history-text';
 import { PresentWait } from './HistoryWait';
 
@@ -61,15 +61,6 @@ function PresentImage({ event }: { event: PresentEvent }) {
   return <img className={pending ? 'present-pending' : undefined} src={src} alt={event.caption ?? ''} loading="lazy"
     data-file-path={event.path && fileReference(event.path) ? event.path : undefined}
     onLoad={lazy ? () => setPending(false) : undefined} onError={lazy ? () => setFailed(true) : undefined} />;
-}
-
-function VisualizationImage({ content, event, body }: { content: string; event: PresentEvent; body: RefObject<HTMLDivElement | null> }) {
-  useEffect(() => {
-    const iframe = visualizationFrame(content, event.caption, { conversation: true, bundle: event.bundle });
-    body.current?.prepend(iframe);
-    return () => { releaseConfirmedPreview(iframe); iframe.remove(); };
-  }, [body, content, event]);
-  return null;
 }
 
 function VisualizationTools({ event, card, label }: { event: PresentEvent; card: HTMLElement; label: string }) {
@@ -144,7 +135,6 @@ function PresentPath({ path }: { path: string }) {
 
 export function PresentContents({ event, card }: { event: PresentEvent; card: HTMLElement }) {
   const kind = presentKind(event);
-  const body = useRef<HTMLDivElement>(null);
   const contentUrl = isLazy(event, 'content') ? presentBodyUrl(event, 'content') : undefined;
   const [height, setHeight] = useState<number>(heights[1][1]);
   // i18n-dynamic: timeline.present.kind.
@@ -168,13 +158,13 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
         </Button>)}
       </span>}
     </figcaption>}
-    <div className="present-body" ref={body}>
+    <div className="present-body">
       {event.truncated ? <div className="present-note">{t('timeline.present.truncated')}</div>
         : kind === 'image' ? <PresentImage event={event} />
           : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
             loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
             : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>
-              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <VisualizationImage content={content} event={event} body={body} />} />
+              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <VisualizationFrame content={content} title={event.caption} conversation bundle={event.bundle} />} />
               {notice && <p className="present-note">{notice}</p>}
             </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} render={content => <div style={{ display: 'contents' }}
               ref={node => { if (node) mountRenderedMarkdown(node, codeBlock(content, langFromPath(event.path))); }} />} />}

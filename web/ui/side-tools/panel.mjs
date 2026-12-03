@@ -6,7 +6,7 @@ import { setupLinkMenu } from '../../link-menu.mjs';
 import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../preview-confirm.mjs';
 import { createWindowTable } from '../../browser-windows.mjs';
 import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
-import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice } from './filePresentation';
+import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 
 /**
@@ -48,6 +48,7 @@ export function mountConversationSideTools({
     createPane: (actions, translate) => createFilePreviewPane(createRoot, actions, translate),
     createFileTreePresentation: createTreeViews,
     mountPreviewState: (element, props) => mountFilePreviewState(createRoot, element, props),
+    mountVisualization: (element, props) => mountVisualizationFrame(createRoot, element, props),
     canMountChild: () => Boolean(child && getCapabilities()?.browserUnify?.pages),
     ensureBrowser: asyncBrowserFor,
     loadContentViews: () => import('./fileContentViews').then(({ createFileContentViews }) => createFileContentViews(createRoot)),

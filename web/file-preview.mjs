@@ -4,8 +4,7 @@ import { t, fmt } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { fileReference, fileDownloadUrl } from './file-reference.mjs';
 import { markdownContent, parseTable } from './file-preview-content.mjs';
-import { visualizationFrame, configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
-import { releaseConfirmedPreview } from './preview-confirm.mjs';
+import { configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
 import { createFilePageRouter } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
 import { closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
@@ -81,7 +80,7 @@ export function bindGitPanelShortcut(toggle, canOpen, signal) {
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const listen = (type, handler, capture = false) => document.addEventListener(type, handler, { signal, capture });
@@ -515,7 +514,6 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   function leaveCustom() {
     if (!custom) return;
     const was = custom; custom = null;
-    if (was.key === 'visualization') releaseConfirmedPreview(content.firstChild);
     delete panel.dataset.panel; content.tabIndex = 0;
     if (was.opener?.isConnected) was.opener.setAttribute('aria-expanded', 'false');
   }
@@ -532,7 +530,6 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const previous = custom;
     abort?.abort(); generation++; paintId++; disposePdf(); disposePreviewContent();
     if (previous && previous.key !== key && !resume) { leaveCustom(); previous.onClose?.(); }
-    if (key === 'visualization' && body && content.firstChild !== body) releaseConfirmedPreview(content.firstChild);
     opener = element ?? null; file = null; reference = null;
     // 下の行のボタン（git の「再読み込み」「会話で使う」など）。枠の部品の表（parts.buttons）へ名前を付けて足し、モードの設定が並べる
     const footerIds = (footer ?? []).map((f, i) => { parts.buttons[`custom${i}`] = button(f.label, f.onClick); return `custom${i}`; });
@@ -562,10 +559,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (title !== undefined) { if (title && typeof title === 'object') name.replaceChildren(title); else name.textContent = title; }
     if (subtitle !== undefined) path.textContent = subtitle;
     if (statusText !== undefined) status.textContent = statusText;
-    if (body && target.firstChild !== body) {
-      if (key === 'visualization') releaseConfirmedPreview(target.firstChild);
-      target.replaceChildren(body);
-    }
+    if (body && target.firstChild !== body) target.replaceChildren(body);
     target.scrollTop = top;
     return true;
   }
@@ -867,7 +861,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (loading && !await loading.catch(failed)) return;
     if (openVisualization({ sessionId, path:d.path ?? '', hash:d.bundle?.hash, entry:d.bundle?.entry, title:d.title, element:event.target }))
       return;
-    return openPanel({ key:'visualization', title:d.title, body:visualizationFrame(d.content, d.title, { fill:true, bundle:d.bundle }), element:event.target });
+    openPanel({ key:'visualization', title:d.title, element:event.target });
+    renderPreview('visualization', mountVisualization, { content:d.content, title:d.title, fill:true, bundle:d.bundle });
   });
   // カードの「外で開く」: 元の HTML を既定のブラウザーへ（元のパスがあって、サーバーのある PC の画面のときだけボタンが出る）
   listen('ply-visualize-external', event => {

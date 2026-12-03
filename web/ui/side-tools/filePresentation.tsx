@@ -3,6 +3,7 @@ import { mountContent, type CreateRoot } from './mountContent';
 import { FilePreviewPane, type FilePreviewPaneActions } from './FilePreviewPane';
 import { FileTreeRow, type FileTreeRowProps } from './FileTreeRow';
 import { PreviewConfirmationNotice, type PreviewConfirmationNoticeProps } from './PreviewConfirmationNotice';
+import { VisualizationFrame, type VisualizationFrameProps } from './VisualizationFrame';
 
 type FilePreviewStateProps = { title: string; description?: string };
 
@@ -16,6 +17,10 @@ export function mountFilePreviewState(createRoot: CreateRoot, element: HTMLEleme
 
 export function mountPreviewConfirmationNotice(createRoot: CreateRoot, element: HTMLElement, props: PreviewConfirmationNoticeProps) {
   return mountContent(createRoot, element, PreviewConfirmationNotice, props);
+}
+
+export function mountVisualizationFrame(createRoot: CreateRoot, element: HTMLElement, props: VisualizationFrameProps) {
+  return mountContent(createRoot, element, VisualizationFrame, props, true);
 }
 
 export function createFilePreviewPane(createRoot: CreateRoot, actions: FilePreviewPaneActions, translate: (key: string) => string) {

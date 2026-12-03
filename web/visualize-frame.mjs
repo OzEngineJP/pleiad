@@ -4,7 +4,6 @@
 import { t } from './i18n.mjs';
 import { visualizationDocument } from './visualize-document.mjs';
 import { confirmedPreview, currentPreviewPolicy } from './preview-confirm.mjs';
-import { browserEmbedded, unavailablePreview } from './remote/browser-view.mjs';
 export { VISUALIZE_CSP, visualizationDocument } from './visualize-document.mjs';
 
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('message', event => {
@@ -101,25 +100,14 @@ export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', 
   return `http://${hostname}:${isolated.port}/viz/${bundle.hash}/${entry}?${params}`;
 }
 
-// fill: the frame gets its height from the container (the preview panel), so the
-// iframe's own height report is ignored instead of clamping it to 900px.
 // bundle: 記録の行の束（core/viz-bundle.mjs）。隔離の origin があれば、束を URL で読ませる（相対パスの画像・fetch・WASM が効く）
-/** @param {{fill?: boolean, conversation?: boolean, bundle?: {hash?: string, entry?: string} | null}} options */
-export function visualizationFrame(content, title, options = {}) {
-  const { fill = false, conversation = false, bundle = null } = options;
-  if (browserEmbedded) {
-    const note = document.createElement('p');
-    note.textContent = unavailablePreview();
-    return note;
-  }
-  const frame = document.createElement('iframe');
-  frame.className = fill ? 'visualize-frame visualize-fill' : 'visualize-frame';
+/** @param {{conversation?: boolean, bundle?: {hash?: string, entry?: string} | null}} options */
+export function loadVisualizationFrame(frame, content, { conversation = false, bundle = null } = {}) {
   isolateFrame(frame);
-  frame.title = title || t('timeline.present.kind.visualization');
   const srcdoc = policy => visualizationDocument(content, { theme: document.documentElement?.dataset?.theme, policy, conversation });
   if (!isolatedVisualizationUrl(bundle)) {
     confirmedPreview(frame, srcdoc);
-    return frame;
+    return;
   }
   // 隔離の origin の応答のヘッダーの sandbox と同じ（APP_SANDBOX。アプリの専用の出どころなので allow-same-origin が付く）
   frame.setAttribute('sandbox', APP_FRAME_SANDBOX);
@@ -132,7 +120,6 @@ export function visualizationFrame(content, title, options = {}) {
     const src = typeof token === 'string' && token ? isolatedVisualizationUrl(bundle, { embed, theme, once: token }) : null;
     return src ? { src } : srcdoc(policy);
   });
-  return frame;
 }
 
 /** 元のファイル名を使う。無ければタイトルから作り、保存先で困る文字は落とす */
