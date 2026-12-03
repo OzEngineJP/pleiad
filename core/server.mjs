@@ -10339,7 +10339,7 @@ async function beginTurn(ctx) {
   }
   await ctx.saveContext();
   // agy のように会話のあいだ 1 本のプロセスを生かすバックエンドには、会話ごとの同じトークンで開く（起動時にしか渡せない）
-  if (resolvedContext) ctx.runtimeContext = await contextBridge.open({ runtime: resolvedContext, prompt,
+  if (resolvedContext) ctx.runtimeContext = await contextBridge.open({ runtime: resolvedContext, prompt, sessionId: turn.info.sessionId,
     ...(backend.capabilities?.plyContext === 'conversation' ? { token: conversationConnection(turn).contextToken } : {}),
     origin: localOrigin(), signal: turn.ac.signal,
     isActive: () => runtime.turns.get(turn.key) === turn && !turn.ac.signal.aborted, changed: ctx.saveContext,
@@ -11020,7 +11020,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
             const agentId = ctx.policy?.agent ?? backend.id;
             const resolved = await resolveRuntime(ctx.policy, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), snapshots: CONTEXT_SNAPSHOTS, locale: agentLocale, agent: agentId,
               devinImportsStopped: await hooksAgents.importsStoppedFor(agentId, ctx.cwd) });
-            const opened = await contextBridge.open({ runtime: resolved, prompt: ctx.prompt, token: ctx.card.connectionTokens.context, restarted: true,
+            const opened = await contextBridge.open({ runtime: resolved, prompt: ctx.prompt, sessionId, token: ctx.card.connectionTokens.context, restarted: true,
               origin: localOrigin(), signal: turn.ac.signal, isActive: () => runtime.turns.get(turn.key) === turn && !turn.ac.signal.aborted,
               activity: (state, name) => emit({ type: 'activity', state, ...(name ? { name } : {}) }) });
             ctx.runtimeContext = opened;

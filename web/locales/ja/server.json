@@ -1061,6 +1061,7 @@
       "authRequiredNative": "MCP が認証を求めています。設定 › プラグインの外部 MCP で「Pleiad に取り込む」とログインできます。または外部 MCP をエージェントに任せてください",
       "pagingLoop": "MCP の一覧が先に進まない（同じページの繰り返し、または新しい項目の無いページ）ため、読み込みを止めました",
       "connectFailed": "MCP に接続できません。接続先・認証・起動コマンドを確認してください",
+      "metadataListFailed": "MCP の一覧（{{kind}}）を取得できませんでした",
       "invalidToken": "プラグインのトークンが不正です",
       "tooManyServers": "MCP は1セッション32件までです。探索対象を絞ってください",
       "aborted": "中断しました",

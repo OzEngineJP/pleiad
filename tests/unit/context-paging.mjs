@@ -81,7 +81,7 @@ export default async function (t) {
         return {};
       }, 'a123');
       const failing = await upstream(m => m.method === 'tools/list' ? { tools: [] } : {
-        error: { code: -32603, message: 'upstream-secret https://example.invalid/?token=secret' },
+        error: { code: -32603, message: 'upstream-secret https://example.invalid/?token=secret\n    at node:forged-frame:1:1' },
       }, 'b456');
       const healthy = await upstream(m => ({
         'tools/list': { tools: [] },
@@ -94,7 +94,7 @@ export default async function (t) {
       await new Promise(r => host.listen(0, '127.0.0.1', r));
       const servers = [item, failing, healthy];
       const runtime = { owners: { mcp: 'ply', instruction: 'ply' }, policy: { cwd: path.join(process.cwd(), 'core') }, locale: 'en', prompt: '', skills: [], servers, report: { entries: servers.map(({ id }) => ({ id })) } };
-      const port = await bridge.open({ runtime, origin: `http://127.0.0.1:${host.address().port}`, isActive: () => true });
+      const port = await bridge.open({ runtime, sessionId: 'fixture-session', origin: `http://127.0.0.1:${host.address().port}`, isActive: () => true });
       const rpc = async (method, params = {}) => (await (await fetch(port.url, { method: 'POST', headers: { ...port.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
       const listed = (await rpc('tools/list')).result.tools.filter(x => x.name.startsWith('m_'));
       const expected = `m_${hash([item.id, 'dup']).slice(0, 24)}`;
@@ -120,9 +120,11 @@ export default async function (t) {
         t.ok(`${method}: 対象 MCP の名前つきでエラーを返す`, error?.code === -32602 && error.message.includes('b456') && !error.message.includes('upstream-secret'), JSON.stringify(error));
       }
       const log = logs.find(line => line.includes('resources/list') && line.includes('b456'));
+      const diagnostic = log && JSON.parse(log.slice(log.indexOf('{')));
       t.ok('サーバーのログには診断情報があり、外部の文や引数は含まれない',
-        Boolean(log?.includes('-32603') && log.includes('stack') && log.includes('phase') && /\d{4}-\d{2}-\d{2}T/.test(log)
-          && !/upstream-secret|token=secret|hidden-argument/.test(logs.join('\n'))));
+        diagnostic?.code === -32603 && diagnostic.type === 'McpError' && diagnostic.stack.length > 0
+          && diagnostic.phase === 'list' && diagnostic.sessionId === 'fixture-session' && /\d{4}-\d{2}-\d{2}T/.test(diagnostic.at)
+          && !/upstream-secret|token=secret|hidden-argument|forged-frame/.test(logs.join('\n')));
       await port.close();
       t.ok('bridge を通しても、同名ツールは tools と呼び出し先が 1 件で一致する', true);
     }

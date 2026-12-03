@@ -1064,6 +1064,7 @@
       "authRequiredNative": "The MCP server requires authentication. Use \"Import into Pleiad\" under Settings › Plugins › External MCP to sign in, or leave external MCP to the agent.",
       "pagingLoop": "Stopped loading the MCP list because it is not advancing (a repeated page, or a page with no new items).",
       "connectFailed": "Cannot connect to the MCP server. Check the endpoint, authentication, and launch command.",
+      "metadataListFailed": "The MCP {{kind}} list could not be loaded.",
       "invalidToken": "Invalid context token.",
       "tooManyServers": "Up to 32 MCP servers per session. Narrow the search.",
       "aborted": "Stopped.",

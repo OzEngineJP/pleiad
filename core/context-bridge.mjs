@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { contextTools, mcpTransportConfig, hash } from './context-runtime.mjs';
+import { ContextAgentError, contextTools, mcpTransportConfig, hash } from './context-runtime.mjs';
 import { t, agentT } from './i18n.mjs';
 import { createContextConnections, WARM_IDLE_MS } from './context-connections.mjs';
 import { insideDir } from './worktrees.mjs';
@@ -70,6 +70,30 @@ export async function listAllPages(fetchPage, { itemsOf = page => page.tools, ke
   return pages;
 }
 const pagingError = e => e?.code === 'PAGING_LOOP' ? t('context.bridge.pagingLoop') : null;
+const coreUrl = new URL('./', import.meta.url).href;
+const diagnosticCodes = new Set(['PAGING_LOOP', 'MCP_START', 'MCP_AUTH_REQUIRED', 'ENOENT', 'EACCES', 'EPERM',
+  'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ENOTFOUND', 'ABORT_ERR', 'ERR_INVALID_ARG_TYPE']);
+
+function errorStack(error) {
+  // The stack header may contain an upstream message, including multiple lines.
+  // Keep only source locations from the local bridge, SDK, and Node runtime.
+  if (!(error instanceof Error)) return [];
+  const stack = String(error.stack ?? '');
+  const header = Error.prototype.toString.call(error);
+  if (!stack.startsWith(header + '\n')) return [];
+  const frames = [];
+  for (const line of stack.slice(header.length + 1).split('\n')) {
+    const source = /^\s+at (?:[^()]* \()?((?:file:\/\/\/|node:)[^\s()?\x23]+:\d+:\d+)\)?\s*$/.exec(line)?.[1];
+    if (!source) continue;
+    if (source.startsWith(coreUrl)) frames.push(`core/${source.slice(coreUrl.length)}`);
+    else if (source.startsWith('node:')) frames.push(source);
+    else {
+      const sdk = /\/node_modules\/(@modelcontextprotocol\/sdk\/[\w/.-]+:\d+:\d+)$/.exec(source)?.[1];
+      if (sdk) frames.push(sdk);
+    }
+  }
+  return frames;
+}
 
 // 同名ツールを捨てたログは、接続（client）ごと・ツール名ごとに 1 回だけ（一覧の更新のたびに繰り返さない）
 const duplicateLogged = new WeakMap();
@@ -125,12 +149,12 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
     if (tracker.authRequired || e?.code === 'MCP_AUTH_REQUIRED') {
       const reason = tracker.authRequired ?? e.message;
       // 「ログインが必要」の定型文なら画面は理由を重ねて出さない（文言ではなく reasonCode で見分ける）
-      return { status: 'needs-auth', reason, ...(reason === t('mcp.oauth.loginRequired') ? { reasonCode: 'MCP_AUTH_REQUIRED' } : {}) };
+      return { status: 'needs-auth', reason, error: e, ...(reason === t('mcp.oauth.loginRequired') ? { reasonCode: 'MCP_AUTH_REQUIRED' } : {}) };
     }
     if (e?.code === 401 || /\b401\b/.test(String(e?.message ?? ''))) {
-      return { status: 'needs-auth', reason: ply ? t('context.bridge.authRequiredPly') : t('context.bridge.authRequiredNative') };
+      return { status: 'needs-auth', reason: ply ? t('context.bridge.authRequiredPly') : t('context.bridge.authRequiredNative'), error: e };
     }
-    return { status: 'failed', reason: pagingError(e) ?? t('context.bridge.connectFailed') };
+    return { status: 'failed', reason: pagingError(e) ?? t('context.bridge.connectFailed'), error: e };
   }
 }
 
@@ -148,6 +172,17 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     idleMs: warmIdleMs, snapshots: ledger?.snapshots ?? null,
   });
   let disposed = false;
+
+  function failureMessage(b, request, error, fallback) {
+    if (error instanceof ContextAgentError) return error.message;
+    log(`  ply_context failure ${JSON.stringify({
+      at: new Date().toISOString(), sessionId: b.sessionId, ...request,
+      type: error instanceof Error ? error.constructor.name : typeof error,
+      code: Number.isSafeInteger(error?.code) || diagnosticCodes.has(error?.code) ? error.code : null,
+      stack: errorStack(error),
+    })}`);
+    return pagingError(error) ?? fallback;
+  }
 
   const samePath = (a, b) => {
     if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
@@ -235,7 +270,9 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       }
       row.status = lazy ? 'standby' : 'connected'; row.tools = result.tools.length; delete row.reason; delete row.reasonCode;
       row.capabilities = Object.keys(caps ?? {});
-      binding.entries.set(item.id, { client: result.client, item, caps, lazy, entry });
+      const failures = binding.metadataFailures.get(item.id);
+      if (failures?.size) { row.status = 'failed'; row.reason = [...failures.values()].join('\n'); }
+      binding.entries.set(item.id, { item, caps, lease });
     }
     if (binding.entries.size) {
       binding.tools.push({ name: 'mcp_resources', description: agentT(binding.runtime.locale, 'context.tools.mcp_resources'), inputSchema: { type:'object',properties:{uri:{type:'string'}},additionalProperties:false } });
@@ -259,11 +296,11 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
    * restarted: true は、無停止の更新で付け直したターンの開き直し（同じ token。外部の MCP は起こし直すので状態が消えている。R15）。
    * 外部の MCP ごとに、起こし直した後の最初の呼び出しの結果へその旨を添える
    */
-  async function open({ runtime, prompt, origin, isActive, changed = async () => {}, progress = () => {}, authorize = async () => true, signal, token: fixed, restarted = false, activity = () => {} }) {
+  async function open({ runtime, prompt, origin, sessionId = crypto.randomUUID(), isActive, changed = async () => {}, progress = () => {}, authorize = async () => true, signal, token: fixed, restarted = false, activity = () => {} }) {
     if (disposed) throw new Error(t('context.bridge.aborted'));
     if (fixed !== undefined && !/^[a-f0-9]{64}$/.test(fixed)) throw new Error(t('context.bridge.invalidToken'));
     const token = fixed ?? crypto.randomBytes(32).toString('hex'), helpers = contextTools(runtime, prompt);
-    const binding = { origin, isActive, runtime, helpers, controller: new AbortController(), tools: [...helpers.tools], leases: new Map(), entries: new Map(), calls: new Map(), pending: new Set(), changed, authorize, activity, closed: false,
+    const binding = { origin, sessionId, isActive, runtime, helpers, controller: new AbortController(), tools: [...helpers.tools], leases: new Map(), entries: new Map(), metadataFailures: new Map(), calls: new Map(), pending: new Set(), changed, authorize, activity, closed: false,
       restarted: new Set(restarted ? runtime.servers.map(item => item.id) : []) };
     let closing;
     const close = () => {
@@ -383,55 +420,91 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     } catch (e) { binding.discard = true; await close(); throw e; }
     finally { opening.delete(binding); }
   }
-  async function metadata(b, kind, params = {}) {
+  function metadataFallback(b, request) {
+    return request.tool ? agentT(b.runtime.locale, 'context.errors.callFailed') : 'MCP metadata request failed';
+  }
+  async function metadata(b, request, kind, params = {}) {
     const resource = kind === 'resources';
     const selected = resource ? params.uri : params.name;
-    // standby の MCP は、resources/prompts が求められたときに起きる（一覧の caps が resource/prompt を持つものだけここへ来る）
-    const clientOf = async entry => entry.lazy && !entry.client ? (await connections.wake({ entry }, b)).result.client : entry.client;
+    let reportChanged = false;
+    async function clientOf({ lease }, diagnostic) {
+      if (lease.result.status === 'connected') return lease.result.client;
+      diagnostic.phase = 'wake';
+      const { result } = await connections.wake(lease, b);
+      if (result.status !== 'connected') throw result.error ?? Object.assign(new Error(), { code: 'MCP_START' });
+      reportChanged = true;
+      return result.client;
+    }
     if (selected) {
       const match = /^ply-mcp:([a-f0-9]+):(.*)$/.exec(selected);
       const entry = match && b.entries.get(match[1]);
-      if (!entry) throw new Error('Unknown MCP metadata');
-      const client = await clientOf(entry);
-      if (!client) throw new Error('MCP start failed');
-      const key = decodeURIComponent(match[2]);
-      return resource ? client.readResource({ uri:key }, { signal: b.controller.signal }) : client.getPrompt({name:key,arguments:params.arguments}, { signal: b.controller.signal });
-    }
-    const rows=[];
-    for(const [id,entry] of b.entries) {
-      if(!entry.caps?.[kind])continue;
-      const client = await clientOf(entry);
-      if (!client) continue;
-      let pages;
+      const item = entry?.item ?? (match && b.runtime.servers.find(item => item.id === match[1]));
+      if (!item) throw new Error('Unknown MCP metadata');
+      const diagnostic = { ...request, server: item.name, phase: 'read' };
       try {
-        pages = await listAllPages((cursor, opts) => resource ? client.listResources(cursor ? { cursor } : {}, opts) : client.listPrompts(cursor ? { cursor } : {}, opts), { itemsOf: page => page[kind], keyOf: item => item[resource ? 'uri' : 'name'], signal: b.controller.signal });
-      } catch (e) { throw e?.code === 'PAGING_LOOP' ? Object.assign(new Error('paging does not advance'), { code: 'PAGING_LOOP' }) : e; }
-      for (const data of pages) for (const item of data[kind] ?? []) { const field = resource ? 'uri' : 'name'; rows.push({ ...item, [field]: `ply-mcp:${id}:${encodeURIComponent(item[field])}` }); }
+        if (!entry) throw Object.assign(new Error(), { code: 'MCP_START' });
+        const client = await clientOf(entry, diagnostic);
+        diagnostic.phase = 'read';
+        const key = decodeURIComponent(match[2]);
+        const options = { signal: b.controller.signal };
+        return await (resource ? client.readResource({ uri: key }, options) : client.getPrompt({ name: key, arguments: params.arguments }, options));
+      } catch (e) {
+        const reason = failureMessage(b, diagnostic, e, metadataFallback(b, request));
+        throw new ContextAgentError(`${reason} (${item.name})`);
+      } finally {
+        if (reportChanged && !b.closed) { register(b); await b.changed(); }
+      }
     }
-    return {[kind]:rows};
+    const rows = [], field = resource ? 'uri' : 'name', signal = b.controller.signal;
+    for (const [id, entry] of [...b.entries]) {
+      if (!entry.caps?.[kind]) continue;
+      const diagnostic = { ...request, server: entry.item.name, phase: 'list' };
+      try {
+        const client = await clientOf(entry, diagnostic);
+        diagnostic.phase = 'list';
+        const listPage = (cursor, options) => client[resource ? 'listResources' : 'listPrompts'](cursor ? { cursor } : {}, options);
+        const pages = await listAllPages(listPage, { itemsOf: page => page[kind], keyOf: item => item[field], signal });
+        const listed = pages.flatMap(page => (page[kind] ?? []).map(item => ({ ...item, [field]: `ply-mcp:${id}:${encodeURIComponent(item[field])}` })));
+        for (const item of listed) rows.push(item);
+        const failures = b.metadataFailures.get(id);
+        if (failures?.delete(kind)) {
+          if (!failures.size) b.metadataFailures.delete(id);
+          reportChanged = true;
+        }
+      } catch (e) {
+        signal.throwIfAborted();
+        const fallback = diagnostic.phase === 'wake' ? t('context.bridge.connectFailed') : t('context.bridge.metadataListFailed', { kind });
+        const failures = b.metadataFailures.get(id) ?? new Map();
+        failures.set(kind, failureMessage(b, diagnostic, e, fallback));
+        b.metadataFailures.set(id, failures);
+        reportChanged = true;
+      }
+    }
+    if (reportChanged && !b.closed) { register(b); await b.changed(); }
+    return { [kind]: rows };
   }
-  async function callExternal(b, call, args) {
+  async function callExternal(b, call, args, diagnostic) {
     // standby の MCP は最初の呼び出しで起きる。起きる間は行を「起動しています」にし、活動の帯にも出す（承認は呼び出し側が先に済ませる）。
     // 起動に失敗したら lazy のまま残し、次の呼び出しで起こし直す（失敗した entry は退役済みなので、wake が新しく取り直す。ADR 0368）
     if (call.lazy) {
+      diagnostic.phase = 'wake';
       const row = b.runtime.report.entries.find(e => e.id === call.item.id);
       if (row && ['standby', 'failed', 'needs-auth'].includes(row.status)) { row.status = 'starting'; await b.changed(); }
       b.activity?.('mcpStart', call.item.name);
-      const standby = call.lease.result;
       let woken;
       try { woken = await connections.wake(call.lease, b); }
-      catch (e) { woken = { result: { status: 'failed', reason: e?.message } }; }
+      catch (e) { woken = { result: { status: 'failed', error: e } }; }
       b.activity?.('thinking');
       if (woken.entry) call.entry = woken.entry;
       if (woken.result.status !== 'connected') {
         // 一覧を作り直しても（register）、写しのツールを standby のまま広告し続ける
-        call.lease.result = standby;
         if (row && row.status === 'starting') { row.status = woken.result.status === 'needs-auth' ? 'needs-auth' : 'failed'; row.reason = woken.result.reason ?? t('context.bridge.connectFailed'); if (woken.result.reasonCode) row.reasonCode = woken.result.reasonCode; }
         await b.changed();
-        throw woken.result.reason ? Object.assign(new Error(woken.result.reason), { code: 'MCP_START' }) : new Error('MCP start failed');
+        throw woken.result.error ?? Object.assign(new Error(), { code: 'MCP_START' });
       }
       call.lazy = false; call.client = woken.result.client;
     }
+    diagnostic.phase = 'call';
     const invoke = () => call.client.callTool({ name: call.name, arguments: args }, undefined,
       { timeout: Math.min(300000, (call.item.definition.tool_timeout_sec ?? 60) * 1000), signal: b.controller.signal });
     let result, failure;
@@ -479,23 +552,27 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     if (m.method === 'ply/bootstrap') return reply({ prompt: b.helpers.prompt });
     if (m.method === 'tools/list') return reply({ tools: b.tools });
     if (['resources/list','resources/read','prompts/list','prompts/get'].includes(m.method)) {
-      try { return reply(await metadata(b,m.method.startsWith('resources')?'resources':'prompts',m.params)); }
-      catch (e) { return error(e?.code === 'PAGING_LOOP' ? pagingError(e) : 'MCP metadata request failed'); }
+      const request = { method: m.method, tool: null, phase: 'metadata' };
+      try { return reply(await metadata(b, request, m.method.startsWith('resources') ? 'resources' : 'prompts', m.params)); }
+      catch (e) { return error(failureMessage(b, request, e, metadataFallback(b, request))); }
     }
     if (m.method !== 'tools/call') return error('Method not supported');
     const call = b.calls.get(m.params?.name);
     if (!b.tools.some(t => t.name === m.params?.name)) return error('Unknown tool');
+    const request = { method: m.method, tool: m.params.name, ...(call && { server: call.item.name }), phase: 'authorize' };
     const work = (async () => {
       try {
         if (call && !await b.authorize(call.item.name, call.name, m.params.arguments ?? {})) return { isError: true, content: [{type:'text',text:agentT(b.runtime.locale, 'context.errors.mcpDeclined')}] };
         if (b.closed || !b.isActive()) throw new Error('Turn ended');
         const isMetadata=['mcp_resources','mcp_prompts'].includes(m.params.name);
-        const result = call ? await callExternal(b, call, m.params.arguments ?? {}) : isMetadata ? {content:[{type:'text',text:JSON.stringify(await metadata(b,m.params.name==='mcp_resources'?'resources':'prompts',m.params.arguments))}]} : await b.helpers.call(m.params.name, m.params.arguments);
+        request.phase = isMetadata ? 'metadata' : 'call';
+        const result = call ? await callExternal(b, call, m.params.arguments ?? {}, request) : isMetadata ? {content:[{type:'text',text:JSON.stringify(await metadata(b, request, m.params.name==='mcp_resources'?'resources':'prompts',m.params.arguments))}]} : await b.helpers.call(m.params.name, m.params.arguments);
+        request.phase = 'report';
         if (call) { const row = b.runtime.report.entries.find(e => e.id === call.item.id); row.calls = (row.calls ?? 0) + 1; }
         await b.changed();
         if (call && b.restarted.delete(call.item.id)) return { ...result, content: [{ type: 'text', text: agentT(b.runtime.locale, 'context.errors.mcpRestarted') }, ...(result?.content ?? [])] };
         return result;
-      } catch (e) { return { isError: true, content: [{ type: 'text', text: pagingError(e) ?? agentT(b.runtime.locale, 'context.errors.callFailed') }] }; }
+      } catch (e) { return { isError: true, content: [{ type: 'text', text: failureMessage(b, request, e, agentT(b.runtime.locale, 'context.errors.callFailed')) }] }; }
     })();
     b.pending.add(work);
     try { return reply(await work); } finally { b.pending.delete(work); }

@@ -178,7 +178,7 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
   }
   /**
    * standby の entry を起こす（最初の呼び出し・resources/prompts の要求で呼ぶ）。
-   * 退役済みなら同じキーで取り直す（新しい接続）。lease.entry / lease.result を新しいものに差し替える。
+   * 退役済みなら同じキーで取り直す（新しい接続）。lease.entry は差し替え、失敗時も一覧の写しは残す。
    */
   async function wake(lease, user) {
     let entry = lease.entry;
@@ -186,12 +186,13 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
       const next = await acquire(entry.item, entry.resolved, user, false, { lazy: false });
       // 退役した古い側を放す（起動の失敗を呼び出しのたびにやり直しても、古い entry を溜めない）。release は今の entry を放す
       void Promise.resolve(release(entry, user)).catch(() => {});
-      lease.entry = next.entry; lease.result = next.result;
+      lease.entry = next.entry;
+      if (next.result.status === 'connected') lease.result = next.result;
       return { entry: next.entry, result: next.result };
     }
     if (entry.standby) start(entry);
     const result = await waitForUser(entry.started, entry, user);
-    lease.result = result;
+    if (result.status === 'connected') lease.result = result;
     // 写しで応えていた分は、起きた一覧を裏で取り直す（古い広告を差し替える）
     if (result.status === 'connected' && (result.cached || entry.stale) && !entry.background) entry.background = entry.refresh().catch(() => {}).finally(() => { entry.background = null; });
     return { entry, result };

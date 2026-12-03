@@ -458,6 +458,11 @@ export async function pinChanges(record, options = {}) {
   return { differs: true, paths: files.map(f => f.path).slice(0, 20), files: files.slice(0, 20) };
 }
 
+// Only locally authored messages may cross the MCP error boundary.
+export class ContextAgentError extends Error {
+  code = 'CONTEXT_AGENT_ERROR';
+}
+
 export function contextTools(runtime, userPrompt = '') {
   // チャンネルの投稿は <pleiad-channel …>本文</pleiad-channel> の包みで渡る（core/channels/types.mjs）。
   // 包みの開きタグ（属性は `>` を文字参照にしてあるので `[^>]*` で閉じまで取れる）は、行頭の /名前 の手前の境目として空白に置き換える
@@ -508,7 +513,7 @@ export function contextTools(runtime, userPrompt = '') {
       return textResult(`${before && before !== digest ? agentT(locale, 'context.skillChanged') + '\n' : ''}${agentT(locale, 'context.skillBody', { dir, body })}`);
     }
     if (name === 'instructions_for_path') {
-      if (typeof args?.id !== 'string' || !path.isAbsolute(args.id)) throw new Error(agentT(locale, 'context.errors.absolutePath'));
+      if (typeof args?.id !== 'string' || !path.isAbsolute(args.id)) throw new ContextAgentError(agentT(locale, 'context.errors.absolutePath'));
       // これから作るファイル（paths 付きの rules はその前に読み足す）も求められるよう、無い部分は在る親の実体パスにつなぐ
       let real = null;
       for (let dir = path.resolve(args.id), rest = []; !real; rest.unshift(path.basename(dir)), dir = path.dirname(dir)) {
@@ -516,7 +521,7 @@ export function contextTools(runtime, userPrompt = '') {
       }
       // 要求側は実体パスにしたので、作業場所も実体で比べる（8.3 短縮名・junction 越しの cwd でも中を拒まない）
       const root = await fs.realpath(runtime.policy.cwd).catch(() => runtime.policy.cwd);
-      if (!containsPath(root, real)) throw new Error(agentT(locale, 'context.errors.outsideWorkspace'));
+      if (!containsPath(root, real)) throw new ContextAgentError(agentT(locale, 'context.errors.outsideWorkspace'));
       const cwd = (await fs.stat(real).catch(() => null))?.isDirectory() ? real : path.dirname(real);
       const childPolicy = runtime.docs?.instruction
         ? { ...runtime.policy, cwd }
