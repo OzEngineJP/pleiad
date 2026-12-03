@@ -18,6 +18,11 @@ import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor,
 
 export { WorkspaceRelayError, pagesCapabilities };
 
+export async function listWorkspaceTenants(client, expectedUid) {
+  const { tenants = [] } = await client.request('GET', '/v1/tenants', { expectedUid });
+  return tenants.filter(item => item?.id);
+}
+
 /** Plus・ページ同期・書き換えの誤りを、画面が扱う {code, status, quota} にする */
 export function relayErrorOf(error) {
   if (error instanceof WorkspaceRelayError || error instanceof WorkspaceError) return error;
@@ -46,19 +51,20 @@ export function relayErrorOf(error) {
  * @param {{ get: (uid: string) => string | undefined, set: (uid: string, tenantId: string | undefined) => void }} [o.selection]
  *   選んでいるワークスペース（tenant の id）の保管（core/plus/workspace-selection.mjs）。無ければ、この起動の間だけ覚える
  */
-export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab }) {
+export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab, fixed }) {
   let scoped; // { uid, wanted, promise }: ログインした人・選んだワークスペースごとの範囲
+
+  const request = (method, path, options) => session.client.request(method, path,
+    fixed ? { ...options, expectedUid: fixed.uid } : options);
 
   async function signedInUid() {
     const { signedIn, uid } = await session.status({ refresh: false });
     if (!signedIn || !uid) throw new WorkspaceRelayError('UNAUTHORIZED', 'Sign in to Pleiad Plus');
+    if (fixed && fixed.uid !== uid) throw new WorkspaceRelayError('FORBIDDEN', 'Pleiad Plus account changed');
     return uid;
   }
 
-  async function listTenants() {
-    const { tenants = [] } = await session.client.request('GET', '/v1/tenants');
-    return tenants.filter(item => item?.id);
-  }
+  const listTenants = () => listWorkspaceTenants(session.client, fixed?.uid);
 
   /** 選んだ所。所属が外れていたら選びを消して個人に戻す。個人が無ければ最初の所 */
   function currentTenant(uid, tenants, wanted) {
@@ -69,15 +75,15 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
 
   async function loadWorkspace() {
     const uid = await signedInUid();
-    const wanted = selection?.get(uid);
+    const wanted = fixed?.tenantId ?? selection?.get(uid);
     if (scoped?.uid !== uid || scoped.wanted !== wanted) {
       const entry = { uid, wanted };
       entry.promise = (async () => {
         const tenants = await listTenants();
-        const tenant = currentTenant(uid, tenants, wanted);
+        const tenant = fixed ? tenants.find(item => item.id === wanted) : currentTenant(uid, tenants, wanted);
         if (!tenant?.id) throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace unavailable');
         if (wanted && tenant.id !== wanted) entry.wanted = undefined; // 選びを消して個人に戻した
-        const { workspace_id: workspaceId } = await session.client.request('POST', `/v1/tenants/${encodeURIComponent(tenant.id)}/workspace`);
+        const { workspace_id: workspaceId } = await request('POST', `/v1/tenants/${encodeURIComponent(tenant.id)}/workspace`);
         if (!workspaceId) throw new WorkspaceRelayError('NOT_FOUND', 'Plus workspace unavailable');
         return { scope: { tenantId: tenant.id, workspaceId }, tenant };
       })();
@@ -119,10 +125,13 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     try {
       const { tenant } = await loadWorkspace();
       return capabilitiesFor(tenant);
-    } catch { return pagesCapabilities; }
+    } catch (error) {
+      if (fixed) throw error;
+      return pagesCapabilities;
+    }
   }
 
-  const post = (path, body, signal) => session.client.request('POST', path, { body, signal });
+  const post = (path, body, signal) => request('POST', path, { body, signal });
   // ブラウザー版の読み手・書き手が呼ぶ口（web/transport.mjs の createPlusBrowserTransport と同じ名前・同じ形）
   const app = {
     loadScope: async () => ({ scope: await loadScope() }),
@@ -136,7 +145,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     },
     // 添付ファイル。Plus の添付は共有の添付の口（ページごと・100 MB まで・1 ファイルの上限は使用量の枠）
     sharingRequest(method, path, body, { signal } = {}) {
-      return session.client.request(method, '/v1' + path, { body, signal });
+      return request(method, '/v1' + path, { body, signal });
     },
     async attachmentRequest(pageId, body, { signal } = {}) {
       const { tenantId, workspaceId } = await loadScope();
@@ -152,7 +161,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     // ストレージ（保存容量）。今の範囲の tenant の /storage/usage（読む）だけ
     async storageRequest(method, name, body, { signal } = {}) {
       const { tenantId } = await loadScope();
-      return session.client.request(method, storagePath('/v1', tenantId, name), { body, signal });
+      return request(method, storagePath('/v1', tenantId, name), { body, signal });
     },
   };
   const reader = createPlusWorkspaceReader(app);

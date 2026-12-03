@@ -6,6 +6,8 @@ import path from 'node:path';
 import * as Y from 'yjs';
 import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
+import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
+import { registry } from '../../core/ops/index.mjs';
 import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
 import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
@@ -88,6 +90,68 @@ async function workspaceSwitchTests(t) {
     t.ok('保管したファイルは tenant の id と uid だけ（秘密を入れない）',
       JSON.stringify(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort()) === JSON.stringify(['tenantId', 'uid', 'version'])
       && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === acme.tenantId);
+
+    const workspace = createWorkspaceOperations({ session, workspaceOf: async () => 'personal' });
+    const actor = { by: 'agent', via: 'mcp', sessionId: 'bot-session' };
+    const invoke = (op, input) => registry.invoke(actor, 'workspace.' + op, input, {
+      workspace, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }),
+      approve: async (request) => { approval = request; return { pending: true, requestId: 'approval' }; },
+    });
+    let approval;
+    const workspaces = await invoke('listWorkspaces', {});
+    t.ok('Bot discovers its member organizations without changing the screen selection',
+      workspaces.result?.items.some(item => item.id === beta.tenantId) && !Object.hasOwn(workspaces.result, 'email')
+      && (await pages.run('workspaces', {})).current === acme.tenantId);
+    const insert = { operation: 'editBlocks', id: orgPage.id, edits: [
+      { type: 'insert', at: 0, block: { type: 'heading', attrs: { blockId: randomUUID(), level: 2 }, content: [{ type: 'text', text: '見出し' }] } },
+      { type: 'insert', at: 1, block: { type: 'markdownTable', attrs: { blockId: randomUUID(), header: ['項目'], rows: [['値']], align: [null] } } },
+    ] };
+    const pending = await invoke('edit', { workspaceId: acme.tenantId, action: insert });
+    t.ok('Structured page changes wait for approval', pending.pending === true &&
+      !(await pages.run('getPage', { id: orgPage.id })).blocks.some(block => block.type === 'markdownTable'));
+    const saved = await approval?.proceed();
+    const read = await invoke('get', { workspaceId: acme.tenantId, action: { operation: 'getPage', id: orgPage.id } });
+    t.ok('The screen and the agent read the same heading and table', saved?.ok &&
+      read.result?.blocks.some(block => block.type === 'heading') &&
+      read.result?.blocks.some(block => block.type === 'markdownTable' && block.attrs.rows[0][0] === '値') &&
+      (await pages.run('getPage', { id: orgPage.id })).blocks.some(block => block.type === 'markdownTable'));
+    const forbiddenRead = await invoke('get', { workspaceId: randomUUID(), action: { operation: 'listPages' } });
+    const forbiddenWrite = await invoke('edit', { workspaceId: guest.tenantId,
+      action: { operation: 'createPage', title: 'Guest write', requestId: randomUUID() } });
+    t.ok('A non-member workspace is refused, and a guest cannot create a page',
+      forbiddenRead.code === 'WORKSPACE_FORBIDDEN' && forbiddenWrite.pending &&
+      (await approval?.proceed())?.code === 'WORKSPACE_FORBIDDEN');
+    t.ok('The read operation cannot invoke workspace changes',
+      !(await invoke('get', { workspaceId: acme.tenantId, action: { operation: 'createPage', title: 'Invalid' } })).ok);
+
+    const edit = async action => {
+      const queued = await invoke('edit', { workspaceId: acme.tenantId, action });
+      assert.equal(queued.pending, true);
+      const reply = await approval.proceed();
+      assert.equal(reply.ok, true, reply.error);
+      return reply.result;
+    };
+    const databaseId = randomUUID();
+    await edit({ operation: 'createDatabase', id: databaseId, title: 'Agent database', requestId: randomUUID() });
+    const definition = await pages.run('getDatabase', { id: databaseId });
+    const row = await edit({ operation: 'createRow', databaseId, title: 'Before', requestId: randomUUID() });
+    await edit({ operation: 'updateRow', id: row.id, ifVersion: row.version, title: 'After', requestId: randomUUID() });
+    const view = await invoke('get', { workspaceId: acme.tenantId,
+      action: { operation: 'getView', databaseId, viewId: definition.views[0].id } });
+    t.ok('The agent can create a database and edit a row through the screen operations',
+      view.result?.rows.some(item => item.id === row.id && item.title === 'After') &&
+      (await pages.run('getRow', { id: row.id })).title === 'After');
+    const attachmentId = randomUUID();
+    const attachment = await edit({ operation: 'addAttachment', id: attachmentId, pageId: orgPage.id,
+      name: 'note.txt', mediaType: 'text/plain', bytes: 'dGVzdA==', requestId: attachmentId });
+    t.ok('The screen can read a file attached by the agent', attachment.pageId === orgPage.id &&
+      (await pages.run('getAttachment', { id: attachment.id, pageId: orgPage.id })).bytes === 'dGVzdA==');
+
+    const scopedWorkspace = createWorkspaceOperations({ session, workspaceOf: async () => acme.tenantId });
+    const scopedList = await scopedWorkspace.list(actor.sessionId);
+    t.ok('An organization-bound browser conversation stays within its organization', scopedList.items.length === 1 &&
+      scopedList.current === acme.tenantId &&
+      await code(scopedWorkspace.prepareScreen(actor.sessionId, beta.tenantId)) === 'WORKSPACE_FORBIDDEN');
 
     pages = relay();
     t.ok('ホストを起こし直しても（新しい中継と選択の保管）、同じ所を開く',

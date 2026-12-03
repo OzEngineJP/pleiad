@@ -34,7 +34,8 @@ export default async function (t) {
   const deps = { workspace, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }),
     approve: async (request) => { card = request; return { pending: true, requestId: 'approval-request' }; } };
   const input = { pageId, baseVersion: '1:0', requestId: randomUUID(), change: { kind: 'appendParagraph', text: 'task' } };
-  t.ok('MCP lists the five workspace operations', registry.list(actor).filter(({ id }) => id.startsWith('workspace.')).length === 5);
+  t.ok('MCP lists workspace discovery and the screen operations', ['listWorkspaces', 'get', 'edit'].every(name =>
+    registry.list(actor).some(({ id }) => id === 'workspace.' + name)));
   const pending = await registry.invoke(actor, 'workspace.writePage', input, deps);
   t.ok('The write stops at approval and its content stays on the host', pending.pending && calls.length === 1 &&
     calls[0].path.endsWith('/grant') && !JSON.stringify(calls[0].body).includes('task') && calls[0].body.targetId === pageId);

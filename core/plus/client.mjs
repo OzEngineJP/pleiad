@@ -41,9 +41,9 @@ function errorFrom(status, body, headers) {
  * @param {Function} [o.onAccountDisabled] 403 account_disabled のとき（覚えているアカウントを disabled に）
  */
 export function createPlusClient({ config, getIdToken, appVersion = '0.0.0', fetchFn = fetch, onAuthFailure = () => {}, onNotPlus = () => {}, onAccountDisabled = () => {} }) {
-  async function send(method, path, { body, auth, signal, token, headers: extra, redirect } = {}) {
+  async function send(method, path, { body, auth, signal, token, headers: extra, redirect, expectedUid } = {}) {
     const headers = { ...extra, 'x-pleiad-client': `desktop/${appVersion}`, 'x-pleiad-admission': '2' };
-    if (auth) headers.authorization = `Bearer ${token ?? await getIdToken()}`;
+    if (auth) headers.authorization = `Bearer ${token ?? await getIdToken({ expectedUid })}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
     let res;
     try {
@@ -63,15 +63,15 @@ export function createPlusClient({ config, getIdToken, appVersion = '0.0.0', fet
    * 2 回目も 401 なら onAuthFailure を呼んでから投げる。403 account_disabled は onAccountDisabled を呼ぶ。
    * headers は足すヘッダー（同期の券 X-Pleiad-Sync-Ticket など。core/plus/sync/ticket.mjs）。
    */
-  async function request(method, path, { body, auth = true, signal, headers, redirect } = {}) {
+  async function request(method, path, { body, auth = true, signal, headers, redirect, expectedUid } = {}) {
     try {
-      return await send(method, path, { body, auth, signal, headers, redirect });
+      return await send(method, path, { body, auth, signal, headers, redirect, expectedUid });
     } catch (e) {
       if (!(e instanceof PlusError) || !auth) throw followup(e);
       if (e.status === 401 && e.code === 'unauthenticated') {
         // トークンを取り直して 1 回だけやり直す
         let token;
-        try { token = await getIdToken({ force: true }); }
+        try { token = await getIdToken({ force: true, expectedUid }); }
         catch (re) { throw followup(re); }
         try { return await send(method, path, { body, auth, signal, token, headers, redirect }); }
         catch (re) {

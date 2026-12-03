@@ -339,6 +339,9 @@ export default async function (t) {
   // 人の画面には返すが agent には伏せるもの（引数の秘密・承認の URL・ペアリングの番号・URL のクエリ）は tests/unit/ops-mcp-hooks.mjs
   // 必須の引数がある read 操作に渡す引数（設定は全部の key）
   deps.workspace = {
+    list: async () => ({ items: [], current: null, ...secret }),
+    prepareScreen: async () => ({}),
+    runScreen: async () => ({ pages: [], ...secret }),
     prepare: async () => ({ ticket: MARKER }),
     execute: async (op, input) => ({
       search: { pages: [], more: false },
@@ -370,6 +373,8 @@ export default async function (t) {
     'bots.get': [{ botId: 'b_1' }], 'brain.view': [{ botId: 'b_1' }], 'brain.wakeList': [{ botId: 'b_1' }],
     'routines.get': [{ routineId: 'r_000000000aaaaaa' }],
     'plus.syncInboxItem': [{ id: '0123456789abcdef0123456789abcdef' }],
+    'workspace.listWorkspaces': [{ sessionId: 's1' }],
+    'workspace.get': [{ sessionId: 's1', action: { operation: 'listPages' } }],
     'workspace.search': [{ sessionId: 's1' }],
     'workspace.readPage': [{ sessionId: 's1', pageId: '840733ab-841c-4d44-b3be-404ce7d01f11' }],
     'workspace.queryDatabase': [{ sessionId: 's1', databaseId: '840733ab-841c-4d44-b3be-404ce7d01f11' }],

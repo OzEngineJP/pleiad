@@ -346,8 +346,10 @@ export default async function (t) {
       if (n === 1) { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":{"code":"unauthenticated","message":"bad token"}}'); }
       res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}');
     });
-    const out = await session.client.request('GET', '/v1/thing');
-    t.ok('401 を 1 回 → 取り直してやり直す', out?.ok === true && n === 2, `n=${n}`);
+    const wrongAccount = await session.client.request('GET', '/v1/thing', { expectedUid: 'other-user' }).catch(error => error);
+    t.ok('対象と異なるアカウントで Plus へ送らない', wrongAccount?.status === 403 && n === 0);
+    const out = await session.client.request('GET', '/v1/thing', { expectedUid: 'user-1' });
+    t.ok('アカウントを固定した要求も 401 を 1 回 → 取り直してやり直す', out?.ok === true && n === 2, `n=${n}`);
     // ずっと 401 → relogin
     let m = 0;
     plus.route('GET', '/v1/bad', (req, res) => { m++; res.writeHead(401, { 'content-type': 'application/json' }); res.end('{"error":{"code":"unauthenticated","message":"bad token"}}'); });

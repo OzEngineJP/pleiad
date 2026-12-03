@@ -5778,6 +5778,51 @@
       "input": "26aa86fdea6d"
     },
     {
+      "id": "workspace.edit",
+      "risk": "guarded",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "074a6bf9327d"
+    },
+    {
+      "id": "workspace.get",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "bb8de29ae73c"
+    },
+    {
+      "id": "workspace.listWorkspaces",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "7345983f3ad6"
+    },
+    {
       "id": "workspace.queryDatabase",
       "risk": "read",
       "riskOf": false,

@@ -80,7 +80,19 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
 
   const client = createPlusClient({
     config, appVersion, fetchFn,
-    getIdToken,
+    async getIdToken({ force, expectedUid } = {}) {
+      const token = await getIdToken({ force });
+      if (expectedUid !== undefined) {
+        // A scoped operation may span several requests or wait for approval.
+        // Check the token that will actually be sent, including after a refresh.
+        let claims;
+        try { claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')); } catch {}
+        if (claims?.sub !== expectedUid || stored?.uid !== expectedUid) {
+          throw new PlusError({ status: 403, code: 'forbidden', message: 'Pleiad Plus account changed' });
+        }
+      }
+      return token;
+    },
     onAuthFailure: () => void clearSession({ code: 'relogin' }),
     onNotPlus: () => { void fetchAccount(); },
     onAccountDisabled: () => { if (account) { account = { ...account, status: 'disabled' }; emit('account'); } },

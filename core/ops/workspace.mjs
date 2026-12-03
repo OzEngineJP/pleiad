@@ -18,6 +18,56 @@ const change = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('replaceText'), text: z.string().max(16_000).regex(/^[^\x00-\x1f]*$/) }),
 ]);
 const version = z.string().regex(/^\d+:\d+$/);
+const revision = z.int().positive();
+const position = z.int().nonnegative();
+const jsonObject = z.record(z.string(), z.json());
+const action = (operation, shape = {}) => z.strictObject({ operation: z.literal(operation), ...shape });
+const page = { id };
+const newPage = { id: id.optional(), title: z.string().optional(), parentId: id.nullable().optional(), requestId: id };
+const row = { title: z.string().optional(), cells: jsonObject.optional(), beforeRowId: id.nullable().optional(), requestId: id };
+const sharing = { pageId: id.optional(), id: id.optional(), body: jsonObject.optional() };
+const point = z.strictObject({ blockId: z.string(), leaf: position.optional(), offset: position });
+const blockId = z.string();
+const segment = { blockId, path: z.array(position), segment: position };
+const blockEdit = (type, fields = {}) => z.strictObject({ type: z.literal(type), ...fields });
+const edit = z.discriminatedUnion('type', [
+  blockEdit('insert', { block: jsonObject, at: position.optional() }),
+  blockEdit('move', { blockId, at: position }), blockEdit('duplicate', { blockId, at: position }),
+  blockEdit('attributes', { blockId, attributes: jsonObject }), blockEdit('delete', { blockId }),
+  blockEdit('ensureBlockIds'),
+  blockEdit('text', { ...segment, at: position, remove: position, insert: z.string() }),
+  blockEdit('format', { ...segment, at: position, length: position, mark: z.string(), attrs: z.record(z.string(), z.string()).nullable() }),
+]);
+
+const readAction = z.discriminatedUnion('operation', [
+  action('capabilities'), action('listPages'), action('getPage', page),
+  action('getAttachment', { id, pageId: id }), action('storageUsage'),
+  action('listComments', { pageId: id }),
+  action('listDatabases'), action('getDatabase', page),
+  action('getRow', { id, databaseId: id.optional(), includeValues: z.boolean().optional() }),
+  action('getView', { databaseId: id, viewId: id, allRows: z.boolean().optional() }),
+  action('resolveView', { pageId: id, blockId: z.string(), viewId: id.optional() }),
+  action('listPeople', { databaseId: id, rowId: id.nullable().optional() }),
+  action('parseFormula', { databaseId: id, source: z.string() }),
+  action('pageSharing', { pageId: id.optional(), action: z.enum(['settings', 'grants', 'policy']) }),
+]);
+const writeAction = z.discriminatedUnion('operation', [
+  action('createPage', newPage),
+  action('updatePage', { id, title: z.string().optional(), parentId: id.nullable().optional(), position: position.optional(), ifRevision: revision }),
+  action('deletePage', { id, ifRevision: revision }), action('restorePage', { deletionId: id }),
+  action('editBlocks', { id, ifRevision: revision.optional(), edits: z.array(edit).min(1) }),
+  action('createDatabase', { ...newPage, inline: z.boolean().optional(), views: z.array(jsonObject).optional() }),
+  action('saveDatabase', { id, ifRevision: revision, properties: z.array(jsonObject), views: z.array(jsonObject), requestId: id }),
+  action('createRow', { ...row, databaseId: id }),
+  action('updateRow', { ...row, id, databaseId: id.optional(), ifVersion: revision }),
+  action('addComment', { pageId: id, threadId: id.optional(), blockId: z.string().optional(),
+    range: z.strictObject({ start: point, end: point }).optional(), body: z.string().min(1), requestId: id }),
+  action('resolveComment', { pageId: id, id, resolved: z.boolean() }),
+  action('addAttachment', { id: id.optional(), pageId: id, name: z.string(), mediaType: z.string().optional(), bytes: z.base64(), requestId: id }),
+  action('deleteAttachment', { pageId: id, id }),
+  action('restoreAttachment', { ids: z.array(id).min(1).max(100) }),
+  action('pageSharing', { ...sharing, action: z.enum(['publish', 'stop', 'invite', 'guest', 'revoke', 'grant', 'inherit', 'setPolicy']) }),
+]);
 
 function requestOf(ctx, { sessionId: requested, workspaceId, ...input }) {
   const bound = ctx.actor.sessionId;
@@ -38,8 +88,11 @@ function operationInput(ctx, args, name) {
   return request;
 }
 
-function workspaceOp(name, shape, output, write = false) {
+function workspaceOp(name, shape, output, write = false, screen = false) {
   const prepared = new WeakMap();
+  const prepare = (ctx, sessionId, input, workspaceId) => screen
+    ? ctx.workspace.prepareScreen(sessionId, workspaceId)
+    : ctx.workspace.prepare(sessionId, name, input, workspaceId);
   return defineOp({
     id: 'workspace.' + name,
     summary: 'agent:ops.workspace.' + name + '.summary',
@@ -51,23 +104,33 @@ function workspaceOp(name, shape, output, write = false) {
     surfaces: { ui: true, cli: false, mcp: 'catalog' },
     ...(write ? { async confirm(ctx, args) {
       const { sessionId, workspaceId, input } = operationInput(ctx, args, name);
-      const grant = await ctx.workspace.prepare(sessionId, name, input, workspaceId);
+      const grant = await prepare(ctx, sessionId, input, workspaceId);
       prepared.set(ctx, grant);
+      const details = screen ? input.action : input;
       return {
         before: { tenantId: grant.tenantId, uid: grant.uid, sessionId },
-        rows: Object.entries({ workspace: grant.tenantId, ...input }).map(([key, after]) =>
-          ({ path: 'workspace.' + key, before: null, after: JSON.stringify(after) })),
+        rows: Object.entries({ workspace: grant.tenantId, ...details }).map(([key, after]) =>
+          ({ path: 'workspace.' + key, before: null, after: key === 'bytes' && screen
+            ? `${after.length} base64 characters` : JSON.stringify(after) })),
       };
     } } : {}),
     async handler(ctx, args) {
       const { sessionId, workspaceId, input } = operationInput(ctx, args, name);
-      const grant = prepared.get(ctx) ?? await ctx.workspace.prepare(sessionId, name, input, workspaceId);
+      if (name === 'listWorkspaces') return ctx.workspace.list(sessionId);
+      const grant = prepared.get(ctx) ?? await prepare(ctx, sessionId, input, workspaceId);
+      if (screen) {
+        const { operation, ...args } = input.action;
+        return ctx.workspace.runScreen(operation, args, grant);
+      }
       return ctx.workspace.execute(name, input, grant);
     },
   });
 }
 
 export const workspaceOps = [
+  workspaceOp('listWorkspaces', {}, z.object({ current: id.nullable(), items: z.array(z.object({
+    id, name: z.string(), kind: z.string(), role: z.string(), group: z.string(), writable: z.boolean(), deleteAt: z.string().optional(),
+  })) })),
   workspaceOp('search', { query: z.string().max(256).optional(), limit: z.int().min(1).max(100).optional() },
     z.object({ pages: z.array(z.object({ pageId: id, title: z.string(), kind: z.string(), databaseId: id.nullable() })), more: z.boolean() })),
   workspaceOp('readPage', { pageId: id },
@@ -83,4 +146,6 @@ export const workspaceOps = [
   })), rows: z.array(z.object({ id, title: z.string(), version: z.number(), values: z.record(id, value.nullable()) })), nextOffset: z.number().nullable() })),
   workspaceOp('createTask', { databaseId: id, title: z.string().min(1).max(200), values: z.record(id, value.nullable()).optional(), requestId: id },
     z.object({ id, version: z.number() }), true),
+  workspaceOp('get', { action: readAction }, z.json(), false, true),
+  workspaceOp('edit', { action: writeAction }, z.json(), true, true),
 ];
