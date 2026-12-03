@@ -12,10 +12,9 @@
 import { normalizeEditingState } from '../md-editing-state.mjs';
 import { mergeEditingContent } from '../md-doc.mjs';
 import { el } from '../dom.mjs';
-import { runMark } from '../arc.mjs';
+
 import { isComposingKey } from '../keyboard.mjs';
-import { KEY_LABELS } from '../i18n.mjs';
-import { branchGlyph, penGlyph, sendGlyph, sendLabels, tailLines } from '../resend-band.mjs';
+import { sendLabels, tailLines } from '../resend-band.mjs';
 
 let seq = 0;
 
@@ -47,6 +46,7 @@ export function mergeContent(edited, stash) {
  * @param {object} o
  * @param {ReturnType<import('./composer.mjs').createComposer>} o.composer
  * @param {Function} o.t
+ * @param {typeof import('../ui/entry').mountResendBand} o.mountBand
  * @param {(text: string) => void} [o.announce]
  * @param {object} o.host 面ごとの決まり
  * @param {() => { text: string, attached: object[] }} o.host.read 入力欄の今の中身
@@ -61,14 +61,14 @@ export function mergeContent(edited, stash) {
  * @param {'message' | 'reply'} [o.kind] 帯の「発言」「返信」
  * @param {{ running?: string }} [o.texts] 文の差し替え
  */
-export function createEditMode({ composer, t, announce = () => {}, host, kind = 'message', texts = {} }) {
+export function createEditMode({ composer, t, announce = () => {}, host, mountBand, kind = 'message', texts = {} }) {
   const { els } = composer;
   const form = els.composer;
   const prompt = els.prompt;
   /** @type {null | { id: string, time: string, quote: string, base: { text: string, paths: string[] }, stash: { text: string, attached: object[], extra?: unknown }, tail: object, confirm: null | object }} */
   let st = null;
   let ui = null;
-  let sending = false;
+  let sending = null;
   let narrow = null;
 
   const dirty = () => Boolean(st) && changedFrom(st.base, host.read());
@@ -77,96 +77,30 @@ export function createEditMode({ composer, t, announce = () => {}, host, kind = 
   // i18n-dynamic: chat.resend.announce
   const titleText = () => t(kind === 'reply' ? 'chat.resend.titleReply' : 'chat.resend.title', { time: st.time });
 
-  function build() {
-    const note = el('div', 'edit-note');
-    note.id = `editNote${++seq}`;
-    note.setAttribute('role', 'group');
-    note.setAttribute('aria-label', t('chat.resend.group'));
-    const inner = el('div');
-    const head = el('div', 'en-1');
-    const q = el('span', 'q');
-    const acts = el('span', 'en-acts');
-    const jump = el('button', 'en-act', t('chat.resend.jump'));
-    const cancel = el('button', 'en-act', t('chat.resend.cancelEdit'));
-    jump.type = cancel.type = 'button';
-    jump.onclick = () => host.locate?.(st.id);
-    cancel.onclick = () => api.cancel();
-    acts.append(jump, cancel);
-    const title = el('b');
-    head.append(penGlyph(), title, q, acts);
-    const lines = el('div', 'en-lines');
-    const confirm = el('div', 'en-confirm-slot');
-    inner.append(head, lines, confirm);
-    note.append(inner);
-    note.onkeydown = (e) => { if (!sending) api.key(e); };
-
-    const row = el('div', 'erow');
-    const branch = el('button', 'btn btn-quiet');
-    const send = el('button', 'btn btn-primary');
-    branch.type = send.type = 'button';
-    const branchText = el('span', null, t('chat.resend.branch'));
-    const sendText = el('span');
-    branch.append(branchGlyph(), branchText);
-    send.append(sendGlyph(), sendText);
-    branch.setAttribute('aria-label', t('chat.resend.branchLabel'));
-    branch.setAttribute('aria-keyshortcuts', 'Control+Shift+Enter Meta+Shift+Enter');
-    branch.title = `${t('chat.resend.branch')} (${KEY_LABELS.scheduleKeys})`;
-    send.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter');
-    branch.onclick = () => api.branch();
-    send.onclick = () => api.send();
-    row.append(branch, send);
-    return { note, title, q, lines, confirm, jump, cancel, row, branch, send, sendText, mark: null };
+  function render(canSend) {
+    const { label, aria } = sendLabels(st.tail);
+    ui.canSend = canSend;
+    ui.view.render({
+      title: titleText(), quote: st.quote ? `「${st.quote}」` : '',
+      lines: tailLines(st.tail, texts), hasDraft: Boolean(st.stash.text.trim() || st.stash.attached.length),
+      sendLabel: label, sendAria: aria, forkOnly: Boolean(st.tail.forkOnly), hasTail: Boolean(st.tail.any),
+      canSend, sending, confirmation: st.confirm,
+    });
   }
 
-  /** 帯の文・ボタンの名前を今の状態から作り直す */
   function paint() {
     if (!st || !ui) return;
-    const { tail } = st;
-    ui.title.textContent = titleText();
-    ui.q.textContent = st.quote ? `「${st.quote}」` : '';
-    const lines = tailLines(tail, texts);
-    ui.lines.replaceChildren(...lines.map((text) => el('div', 'en-2', text)));
-    if (st.stash.text.trim() || st.stash.attached.length) ui.lines.append(el('div', 'en-2 sub', t('chat.resend.stashNote')));
-    const { label, aria } = sendLabels(tail);
-    ui.sendText.textContent = label;
-    ui.send.setAttribute('aria-label', aria);
-    ui.send.title = `${label} (${KEY_LABELS.sendKeys})`;
-    // 同じ会話では送り直せないとき（委譲された作業の会話）は［送り直す］を出さず、分岐して送るが主になる
-    ui.send.hidden = Boolean(tail.forkOnly);
-    // 消えるものが無ければ、分岐しても同じなので出さない
-    ui.branch.hidden = !tail.forkOnly && !tail.any;
-    ui.branch.classList.toggle('btn-primary', Boolean(tail.forkOnly));
-    ui.branch.classList.toggle('btn-quiet', !tail.forkOnly);
-    paintConfirm();
-    refresh();
+    render(!sending && valid());
     prompt.setAttribute('aria-label', t('chat.resend.inputLabel'));
     prompt.setAttribute('aria-describedby', ui.note.id);
     place();
     composer.controls?.fit();
   }
 
-  function paintConfirm() {
-    ui.confirm.replaceChildren();
-    if (!st.confirm) return;
-    const box = el('div', 'en-confirm');
-    box.setAttribute('role', 'group');
-    box.setAttribute('aria-label', t('chat.resend.switchGroup'));
-    const keep = el('button', 'btn btn-quiet', t('chat.resend.switchKeep'));
-    const go = el('button', 'btn btn-primary', t('chat.resend.switchGo'));
-    keep.type = go.type = 'button';
-    keep.onclick = () => { st.confirm = null; paintConfirm(); composer.focus(); };
-    go.onclick = () => { const next = st.confirm; st.confirm = null; switchTo(next); };
-    box.append(el('span', null, t('chat.resend.switchAsk', { time: st.confirm.target.time })), keep, go);
-    ui.confirm.append(box);
-    keep.focus({ preventScroll: true });
-  }
-
-  /** 送れるか（空では送らせない）と、送っている間の止め方 */
   function refresh() {
     if (!ui) return;
-    const off = sending || !valid();
-    ui.send.disabled = ui.branch.disabled = off;
-    ui.jump.disabled = ui.cancel.disabled = sending;
+    const canSend = !sending && valid();
+    if (ui.canSend !== canSend) render(canSend);
   }
 
   /** ボタンの置き場: 広い幅は送信の円のあった所（行の右端）、狭い幅は入力欄の下の 2 段目 */
@@ -197,8 +131,22 @@ export function createEditMode({ composer, t, announce = () => {}, host, kind = 
   }
 
   function mount({ enter }) {
-    ui = build();
-    els.cbox.before(ui.note);
+    const note = el('div', 'edit-note');
+    note.id = `editNote${++seq}`;
+    note.setAttribute('role', 'group');
+    note.setAttribute('aria-label', t('chat.resend.group'));
+    const row = el('div', 'erow');
+    const view = mountBand(note, row, {
+      jump: () => host.locate?.(st.id),
+      cancel: () => api.cancel(),
+      send: () => api.send(),
+      branch: () => api.branch(),
+      keep: () => { st.confirm = null; render(!sending && valid()); composer.focus(); },
+      switchTarget: () => switchTo(st.confirm),
+      key: event => api.key(event),
+    });
+    ui = { note, row, view, canSend: false };
+    els.cbox.before(note);
     form.classList.add('editing');
     watch(true);
     if (enter) {
@@ -213,6 +161,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, kind = 
 
   function unmount() {
     watch(false);
+    ui?.view.destroy();
     ui?.note.remove();
     ui?.row.remove();
     ui = null;
@@ -253,7 +202,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, kind = 
   const api = {
     get active() { return Boolean(st); },
     get id() { return st?.id ?? null; },
-    get sending() { return sending; },
+    get sending() { return Boolean(sending); },
     dirty,
     /**
      * 編集を始める。target = { id, time, quote?, tail }、content = { text, attached }（元の本文と添付）。
@@ -279,7 +228,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, kind = 
       mount({ enter: true });
       host.decorate?.(st.id, true, st.tail);
       paint();
-      if (focus === 'send') (st.tail.forkOnly ? ui.branch : ui.send).focus({ preventScroll: true });
+      if (focus === 'send') ui.view.focus();
       else cursorToEnd();
       say();
       host.change?.();
@@ -319,7 +268,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, kind = 
       if (!st) return;
       host.decorate?.(st.id, false);
       st = null;
-      sending = false;
+      sending = null;
       unmount();
     },
     /** 元の発言が無くなった: 編集をやめ、書きかけを今の中身に足す */
@@ -351,7 +300,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, kind = 
       const { stash, id } = st;
       host.decorate?.(id, false);
       st = null;
-      sending = false;
+      sending = null;
       unmount();
       if (restore) {
         host.write({ text: stash.text, attached: stash.attached, ...(stash.editing ? { editing: stash.editing } : {}) });
@@ -393,28 +342,24 @@ export function createEditMode({ composer, t, announce = () => {}, host, kind = 
   async function run(which) {
     const c = host.read();
     const ctx = { id: st.id, text: c.text, attached: c.attached, tail: st.tail, edit: api };
-    const id = st.id;
-    sending = true;
+    const current = ui;
+    const operation = which === 'branch' || st.tail.forkOnly ? 'branch' : 'send';
+    sending = operation;
     prompt.disabled = true;
-    ui.note.toggleAttribute('aria-busy', true);
-    refresh();
-    const target = which === 'branch' || st.tail.forkOnly ? ui.branch : ui.send;
-    ui.mark = runMark();
-    target.prepend(ui.mark);
+    current.note.setAttribute('aria-busy', 'true');
+    render(false);
     let ok = false;
-    try { ok = await (which === 'branch' || st.tail.forkOnly ? host.branch(ctx) : host.send(ctx)); }
+    try { ok = await (operation === 'branch' ? host.branch(ctx) : host.send(ctx)); }
     finally {
-      sending = false;
-      if (ui) {
-        ui.mark?.remove();
-        ui.mark = null;
-        ui.note.removeAttribute('aria-busy');
+      if (ui === current) {
+        sending = null;
+        current.note.removeAttribute('aria-busy');
         prompt.disabled = false;
-        refresh();
+        render(valid());
       }
     }
-    // 送れたら編集を終えて、書きかけを戻す。面が別の会話へ移っていたら（分岐）、持ち主はもう別なので入力欄は触らない
-    if (ok && st?.id === id) api.end({ restore: true });
+    // 分岐などで会話を移ったら、新しい入力欄の状態は変えない
+    if (ok && ui === current) api.end({ restore: true });
     return ok;
   }
 

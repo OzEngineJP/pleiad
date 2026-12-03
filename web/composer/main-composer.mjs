@@ -1,3 +1,4 @@
+import { mountResendBand } from '../generated/react.mjs';
 import { rememberComposerTemplate, createComposer, composerEls } from './composer.mjs';
 import { t } from '../i18n.mjs';
 import { notify } from '../file-actions.mjs';
@@ -143,6 +144,7 @@ export function createMainComposer(ports) {
     chatAttach = chatComposer.attach, composerEditor = chatComposer.editor, composerWait = chatComposer.wait;
     // 発言の ⋯ › 「編集して再送信」「再送信」は、いつもの入力欄を「編集中」にする（web/composer/edit-mode.mjs）。関数は下で宣言する
     chatEdit = chatComposer.useEdit({
+      mountBand: mountResendBand,
       announce: (text) => announce(text),
       host: {
         read: () => ports.editRead(), write: (content) => ports.editWrite(content),

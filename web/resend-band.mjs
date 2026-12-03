@@ -5,16 +5,12 @@ import { svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { toolChange } from './render.mjs';
 
-const glyph = (paths) => {
+export const PEN_PATH = 'M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3';
+export function penGlyph() {
   const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  for (const p of paths) svg.append(p);
+  svg.append(svgEl('path', { d: PEN_PATH }));
   return svg;
-};
-const stroke = (d) => svgEl('path', { d });
-export const sendGlyph = () => glyph([stroke('M21 3L10 14M21 3l-7 18-4-7-7-4z')]);
-export const branchGlyph = () => glyph([svgEl('circle', { cx: 6, cy: 5, r: 2 }), svgEl('circle', { cx: 6, cy: 19, r: 2 }),
-  svgEl('circle', { cx: 18, cy: 9, r: 2 }), stroke('M6 7v10M18 11c0 4-6 3-12 6')]);
-export const penGlyph = () => glyph([stroke('M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3')]);
+}
 
 /**
  * 送り直すと消えるものの見立て。messages は履歴（loadSession の messages）、index は送り直す発言の添字。

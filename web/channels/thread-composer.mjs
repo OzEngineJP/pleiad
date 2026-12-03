@@ -8,6 +8,7 @@
 // 押すと bot のページの「動かし方」へ移る＝設定を変える場所は今までどおり bot のページだけ（承認済み 2026-12-01。web/channels/agent-run.mjs）。
 // 上段はサブエージェントのボタンだけを使う。送信の日時、待ち行列、文脈のメーター、再開は隠す。
 // 口は流れの入力欄（createChComposer）と同じ形にしてある（thread.mjs がそのまま使う）。
+import { mountResendBand } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { setupMentionComplete } from './mention-complete.mjs';
 import { setupMentionBlocks } from './mention-blocks.mjs';
@@ -153,6 +154,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   // 発言の ⋯ › 「編集して再送信」「再送信」: いつもの入力欄を「編集中」にする（web/composer/edit-mode.mjs）。
   // 何を送るか・元の投稿の見せ方は thread.mjs（options.edit）。投稿を読み込むまでは、保存した状態を持っておく（syncEdit）
   const edit = c.useEdit({
+    mountBand: mountResendBand,
     kind: 'reply', texts: { running: t('channels:thread.resend.running') }, announce: (text) => announce(text),
     host: {
       read: () => ({ text: input.value, attached: att.ordered(), editing: input.editor.snapshotEditing() }),

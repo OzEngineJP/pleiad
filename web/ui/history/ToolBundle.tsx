@@ -23,11 +23,13 @@ interface Props {
 }
 
 export function ToolBundle({ computer, count, errors, open, more, summary, since, elapsed, stop, toggle, showAll, stopComputer, refs }: Props) {
-  const label = t(computer ? 'timeline.computer.bundle.label' : 'timeline.bundle.label', { count, n: count })
+  const amount = { count, n: count };
+  const label = (computer ? t('timeline.computer.bundle.label', amount) : t('timeline.bundle.label', amount))
     + (errors ? t('timeline.bundle.labelFailed', { count: errors, n: errors }) : '')
-    + t(open ? 'timeline.bundle.labelClose' : 'timeline.bundle.labelOpen');
-  const heading = !computer ? 'timeline.bundle.title' : since != null || (stop && !stop.hidden)
-    ? 'timeline.computer.bundle.running' : 'timeline.computer.bundle.done';
+    + (open ? t('timeline.bundle.labelClose') : t('timeline.bundle.labelOpen'));
+  const running = since != null || (stop && !stop.hidden);
+  const heading = !computer ? t('timeline.bundle.title')
+    : running ? t('timeline.computer.bundle.running') : t('timeline.computer.bundle.done');
   return <>
     <Button ref={refs.head} className={computer && errors ? 'rhead xm-err' : 'rhead'}
       aria-expanded={open} aria-label={label} onClick={toggle}>
@@ -35,7 +37,7 @@ export function ToolBundle({ computer, count, errors, open, more, summary, since
         {computer ? <svg className="stk" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="1.5" y="2.5" width="13" height="9" rx="2" /><path d="M6 14h4M8 11.5V14" />
         </svg> : <svg className="stk" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 9.5h7M3.5 6.5h5M4.5 3.5h3" /></svg>}
-        <span className="mix">{t(heading)}</span>
+        <span className="mix">{heading}</span>
         <span ref={refs.count} className="n" title={t('timeline.bundle.count', { count, n: count })}>{count > 99 ? '99+' : count}</span>
       </span>
       <span className="res"><span className="xm">{summary}</span><span className="el">
@@ -53,6 +55,6 @@ export function ToolBundle({ computer, count, errors, open, more, summary, since
         event.preventDefault();
         event.stopPropagation();
         stopComputer();
-      }}>{t(stop.busy ? 'timeline.computer.bundle.stopping' : 'timeline.computer.bundle.stop')}</Button>}
+      }}>{stop.busy ? t('timeline.computer.bundle.stopping') : t('timeline.computer.bundle.stop')}</Button>}
   </>;
 }

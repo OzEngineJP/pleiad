@@ -94,8 +94,8 @@ export function ContextStripStatus({ id, phase, narrow, workDialog, reason, time
   const failed = phase === 'failed';
   let label = '';
   if (phase === 'rebuilding') label = t('contextRebuild.running');
-  else if (phase === 'running') label = t(short ? 'compaction.runningShort' : 'compaction.running');
-  else if (failed) label = t(short ? 'compaction.failedShort' : 'compaction.failed');
+  else if (phase === 'running') label = short ? t('compaction.runningShort') : t('compaction.running');
+  else if (failed) label = short ? t('compaction.failedShort') : t('compaction.failed');
   else if (scheduled) label = t('compaction.scheduled', { time });
   return <>
     <span className="context-strip-text" id={id} role="status" title={failed ? reason ?? '' : undefined}>

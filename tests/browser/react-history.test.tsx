@@ -41,8 +41,62 @@ import { createHistoryMessageActions } from '../../web/message-actions.mjs';
 import { createMessageOverlays } from '../../web/ui/components/MessageOverlays';
 import { DeliveryFailure } from '../../web/ui/history/DeliveryFailure';
 import { sendFailureRecovery } from '../../web/send-fail.mjs';
+import { createEditMode } from '../../web/composer/edit-mode.mjs';
+import { presentResendBand } from '../../web/ui/history/ResendBand';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
+
+test('the editing band keeps focus during draft changes and restores the original draft after cancellation', async () => {
+  const view = render(<form><div className="cbox"><div className="crow">
+    <textarea /><button type="button">Send</button>
+  </div></div></form>);
+  const form = view.container.querySelector('form')!;
+  const cbox = form.querySelector('.cbox')!;
+  const prompt = form.querySelector('textarea')!;
+  const send = form.querySelector('button')!;
+  let resolveSend: (accepted: boolean) => void = () => {};
+  let attached: object[] = [];
+  prompt.value = 'draft in progress';
+  const host = {
+    read: () => ({ text: prompt.value, attached }),
+    write: (content: { text: string; attached: object[] }) => { prompt.value = content.text; attached = content.attached; },
+    send: vi.fn(() => new Promise<boolean>(resolve => { resolveSend = resolve; })),
+    branch: vi.fn(async () => false),
+  };
+  const edit = createEditMode({
+    composer: { els: { composer: form, cbox, prompt, send }, focus: () => prompt.focus() },
+    t, host,
+    mountBand: (note: HTMLElement, row: HTMLElement, actions: Parameters<typeof presentResendBand>[3]) =>
+      presentResendBand(createRoot(document.createDocumentFragment()), note, row, actions),
+  });
+  const tail = { any: true, users: 1, saved: 1 };
+  try {
+    edit.begin({ id: 'first', time: '09:10', tail }, { text: 'original', attached: [] }, { focus: 'send' });
+    const button = view.getByRole('button', { name: name => name.startsWith(t('chat.resend.send')) });
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(button).toHaveProperty('disabled', true);
+    expect(button.querySelector('.run')).not.toBeNull();
+    resolveSend(false);
+    await waitFor(() => expect(button).toHaveProperty('disabled', false));
+    expect(prompt.value).toBe('original');
+
+    prompt.value = 'edited';
+    edit.begin({ id: 'second', time: '09:15', tail }, { text: 'other', attached: [] });
+    const keep = view.getByRole('button', { name: t('chat.resend.switchKeep') });
+    expect(document.activeElement).toBe(keep);
+    edit.refresh();
+    expect(document.activeElement).toBe(keep);
+    fireEvent.click(keep);
+    expect(document.activeElement).toBe(prompt);
+    expect(edit.id).toBe('first');
+    fireEvent.click(view.getByRole('button', { name: t('chat.resend.cancelEdit') }));
+    expect(prompt.value).toBe('draft in progress');
+    expect(view.queryByRole('group', { name: t('chat.resend.group') })).toBeNull();
+  } finally {
+    edit.destroy();
+  }
+});
 
 test('the compact context strip announces the current phase and keeps its actions separate', () => {
   const retry = vi.fn();
@@ -68,7 +122,10 @@ vi.mock('../../web/i18n.mjs', async () => {
   await translations.init({
     lng: 'ja', defaultNS: 'ui', resources: { ja: { ui, tabs, control } }, interpolation: { escapeValue: false },
   });
-  return { lang: 'ja', t: translations.t.bind(translations), fmt: { number: (n: number) => n.toLocaleString('ja') } };
+  return {
+    lang: 'ja', t: translations.t.bind(translations), fmt: { number: (n: number) => n.toLocaleString('ja') },
+    KEY_LABELS: { sendKeys: 'Ctrl+Enter', scheduleKeys: 'Ctrl+Shift+Enter' },
+  };
 });
 
 afterEach(cleanup);

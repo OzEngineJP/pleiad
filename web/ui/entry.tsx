@@ -28,6 +28,7 @@ import { ChangeLog, type ChangeLogProps } from './conversation-support/ChangeLog
 import { NoAgent, type NoAgentView } from './conversation-support/NoAgent';
 import { WorkList, type WorkListProps } from './conversation-support/WorkList';
 import { ResumeStrip, type ResumeStripProps } from './conversation-support/ResumeStrip';
+import { presentResendBand } from './history/ResendBand';
 import { presentLatestButton } from './conversation-support/LatestButton';
 import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
@@ -384,6 +385,7 @@ export const mountPlusInbox = mountAt(root => ({
 }));
 
 export const mountLatestButton = mountDetached(presentLatestButton);
+export const mountResendBand = mountDetached(presentResendBand);
 
 function mountDetached<Args extends unknown[], Result>(present: (root: ReturnType<typeof createRoot>, ...args: Args) => Result) {
   return (...args: Args) => mountAt(present)(document.createDocumentFragment(), ...args);
