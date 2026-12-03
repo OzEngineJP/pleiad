@@ -38,6 +38,7 @@ import { mountTodoControls as presentTodoControls } from './conversation-support
 import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMenu';
 import { TaskChrome, type TaskChromeProps } from './conversation-support/TaskChrome';
 import * as todoPresentation from './conversation-support/TodoPresentation';
+import { mountTodoBoard as presentTodoBoard } from './conversation-support/TodoBoard';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
 import { CompactionControls, ContextMeterMenu, ContextStripMeter } from './history/ContextUsage';
@@ -357,7 +358,14 @@ function mountDetached<Args extends unknown[], Result>(present: (root: ReturnTyp
 
 export const mountTodoCanvas = mountAt(todoPresentation.mountTodoCanvas);
 export const createMobileNotifyBand = (host: HTMLElement) => presentMobileNotifyBand(host, createRoot);
-export const mountTodoTabs = mountAt(todoPresentation.mountTodoTabs);
+export function mountTodoTabs(
+  rail: HTMLElement, board: HTMLElement, ...args: Parameters<typeof todoPresentation.mountTodoTabs> extends [unknown, ...infer Args] ? Args : never
+) {
+  return {
+    drawTabRail: todoPresentation.mountTodoTabs(createRoot(rail), ...args),
+    presentBoard: presentTodoBoard(createRoot(board)),
+  };
+}
 export const mountTodoRename = mountAt(todoPresentation.mountTodoRename);
 export const mountTodoMap = mountAt(todoPresentation.mountTodoMap);
 export const mountTodoEdges = mountAt(todoPresentation.mountTodoEdges);

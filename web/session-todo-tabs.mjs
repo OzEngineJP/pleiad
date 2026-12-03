@@ -1,6 +1,6 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { chevRightIcon, openInBrowserIcon, panelIcon } from './icons.mjs';
+import { chevRightIcon, panelIcon } from './icons.mjs';
 
 const storageKey = 'pleiad.todoTabs';
 const conversation = { type: 'conversation', key: 'conversation' };
@@ -79,7 +79,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     return node;
   };
 
-  const drawTabRail = mountTabs(rail, panel, label('lists'),
+  const { drawTabRail, presentBoard } = mountTabs(rail, alternate, panel, label('lists'),
     id => { const ref = tabs().find(tab => tab.key === id); if (ref) activate(ref, { focus: true }); },
     id => { const ref = tabRefs.find(tab => tab.key === id); if (ref) remove(ref); });
   function drawTabs() {
@@ -124,7 +124,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     } else {
       boardEpoch++;
       boardData = null;
-      alternate.replaceChildren();
+      presentBoard(null);
       const opened = showNative(ref === conversation ? null : ref.key, false);
       if (ref.type === 'list' && record) {
         void opened.then(ok => { if (ok && active.key === ref.key) remember(ref); });
@@ -191,14 +191,20 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     return line;
   }
   function choose(ref) { activate(ref, { focus: true }); }
-  function boardError(error, retry) {
+  function boardNotice(error, retry) {
     if (error?.code === 'TODO_BOARDS_SIGN_IN') {
-      return [status('signInRequired'), button('td-tab-action', label('signIn'), () => {
-        void Promise.resolve(login?.()).catch(() => retry());
-      })];
+      return { text: label('signInRequired'), actionLabel: label('signIn'), onAction: () => {
+        void Promise.resolve(login?.()).catch(retry);
+      } };
     }
-    if (error?.code === 'TODO_BOARDS_FORBIDDEN') return [status('noAccess')];
-    return [status('unavailable'), button('td-tab-action', label('retry'), retry)];
+    if (error?.code === 'TODO_BOARDS_FORBIDDEN') return { text: label('noAccess') };
+    return { text: label('unavailable'), actionLabel: label('retry'), onAction: retry };
+  }
+  function boardError(error, retry) {
+    const { text, actionLabel, onAction } = boardNotice(error, retry);
+    const message = status('unavailable');
+    message.textContent = text;
+    return actionLabel ? [message, button('td-tab-action', actionLabel, onAction)] : [message];
   }
   function createForm(content, stillHere, targets) {
     const isBoard = targets !== undefined;
@@ -410,42 +416,27 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     title.focus({ preventScroll: true });
   }
 
-  function drawBoard() {
+  function drawBoard(busy = false) {
     const { title, viewName, url, columns, rows, conversation: showConversation, nextOffset } = boardData;
-    const toolbar = el('div', 'td-board-head');
     const metadata = titles.get(active.key);
-    toolbar.append(el('span', 'td-tab-state', boardInfo({ ...metadata, viewName })));
-    const open = button('td-board-link', label('openPlus'), () => openLink?.({ kind: 'url', url }));
-    open.insertAdjacentHTML('beforeend', openInBrowserIcon);
-    toolbar.append(open);
-    const groups = new Map(columns.map(column => [column.id, { name: column.label, rows: [] }]));
-    const unset = { name: label('unset'), rows: [] };
-    for (const row of rows) (groups.get(row.columnId) ?? unset).rows.push(row);
-    if (unset.rows.length || !groups.size) groups.set(null, unset);
-    const sections = [...groups.values()].map(group => {
-      const section = el('section', 'td-board-group');
-      section.append(el('h3', '', group.name));
-      if (!group.rows.length) section.append(status('noTasks'));
-      else {
-        const items = el('ul', '');
-        for (const row of group.rows) {
-          const item = el('li', '', row.title);
-          if (showConversation) item.append(el('small', '', row.conversationStates.length
-            ? row.conversationStates.map(label).join(label('statusSeparator')) : label('noConversation')));
-          items.append(item);
-        }
-        section.append(items);
-      }
-      return section;
-    });
-    alternate.replaceChildren(toolbar, ...sections);
-    if (nextOffset !== null) {
-      const more = button('td-tab-action', label('more'), () => {
-        more.disabled = true;
-        void readBoard({ offset: nextOffset, focus: true });
-      });
-      alternate.append(more);
+    const groups = new Map(columns.map(column => [column.id, { id: column.id, name: column.label, rows: [] }]));
+    const unset = { id: null, name: label('unset'), rows: [] };
+    for (const row of rows) {
+      const conversation = showConversation ? row.conversationStates.length
+        ? row.conversationStates.map(label).join(label('statusSeparator')) : label('noConversation') : undefined;
+      (groups.get(row.columnId) ?? unset).rows.push({ ...row, conversation });
     }
+    if (unset.rows.length || !groups.size) groups.set(null, unset);
+    presentBoard({
+      detail: boardInfo({ ...metadata, viewName }), groups: [...groups.values()], emptyLabel: label('noTasks'),
+      openLabel: label('openPlus'), onOpen: () => openLink?.({ kind: 'url', url }),
+      moreLabel: label('more'), busy,
+      onMore: nextOffset === null ? undefined : () => {
+        drawBoard(true);
+        void readBoard({ offset: nextOffset, focus: true });
+      },
+    });
+    if (busy) return;
     titles.set(active.key, { ...metadata, title, viewName });
     drawTabs();
   }
@@ -455,7 +446,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     const epoch = ++boardEpoch;
     if (!offset) {
       boardData = null;
-      alternate.replaceChildren(status('loading'));
+      presentBoard({ text: label('loading') });
     }
     try {
       const value = await invoke('todoBoards.read', { ...boardArgs(ref), offset });
@@ -471,7 +462,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
       boardData = null;
       titles.delete(ref.key);
       drawTabs();
-      alternate.replaceChildren(...boardError(error, () => void readBoard()));
+      presentBoard(boardNotice(error, () => void readBoard()));
     }
   }
   function refresh() {
@@ -499,7 +490,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     }
     titles = new Map();
     boardData = null;
-    alternate.replaceChildren();
+    presentBoard(null);
     boardEpoch++;
     drawTabs();
     if (!visible) return;
