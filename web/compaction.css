@@ -13,7 +13,7 @@
 .pop.menu.context-meter-pop { position:absolute; top:auto; right:auto; bottom:calc(100% + 5px); left:0; z-index:60; min-width:180px; width:max-content; max-width:min(300px,calc(100vw - 16px)); padding:4px; }
 .context-meter[aria-expanded=true] .context-meter-bar { background:var(--surface-2); }
 .context-strip-status { display:flex; align-items:center; flex:0 1 auto; min-width:0; margin-left:6px; text-align:left; }
-.context-strip-status:has(> .context-strip-text:empty:only-child) { display:none; }
+.context-strip-status:empty, .context-strip-status:has(> .context-strip-text:empty:only-child) { display:none; }
 .context-strip-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .context-strip-text:empty { display:none; }
 .context-strip-status button, .compaction-boundary button { border:0; background:none; color:var(--ink-blue); padding:0 0 0 7px; cursor:pointer; font:inherit; }

@@ -6,7 +6,6 @@ import { batchToolMeasurements } from "./render.mjs";
 import { ACTIVITY_LABEL } from "./live-turn.mjs";
 import { batchToolUpdates, bundleOf, markWaiting } from "./tool-bundle.mjs";
 import { modelDisplayName } from "./composer-labels.mjs";
-import { runMark } from "./arc.mjs";
 import { el, svgEl } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { savedEvent } from "./saved-text.mjs";
@@ -361,32 +360,16 @@ export function createClientWorkDetail(dependencies) {
     if (!id || (!hasUsage && !phase)) { dependencies.workComposer.setContext(null); return; }
     const backend = dependencies.workControls.selection(id).backend;
     const canCompact = Boolean(dependencies.capsOf(backend).compact);
-    const parts = { canCompact, compacting: phase?.phase === 'start', why: canCompact ? '' : t('compaction.agentManaged', { agent: dependencies.labelOf(backend) }), actions: [] };
-    parts.phase = phase?.phase === 'start' ? 'running' : phase?.phase === 'failed' ? 'failed' : '';
+    const parts = { canCompact, compacting: phase?.phase === 'start',
+      why: canCompact ? '' : t('compaction.agentManaged', { agent: dependencies.labelOf(backend) }),
+      phase: phase?.phase === 'start' ? 'running' : phase?.phase === 'failed' ? 'failed' : null,
+      reason: phase?.reason,
+      retry: canCompact && phase?.phase === 'failed' ? () => compactFromDialog(id) : undefined };
     // 狭い形では、圧縮中・失敗はメーターの位置に状態のチップを出す（メインと同じ）
     if (hasUsage && !(dependencies.workComposer.narrow && parts.phase)) {
       const rate = Math.round(100 * usage.usedTokens / usage.windowTokens);
-      const amounts = { rate, used: compactNumber(usage.usedTokens), window: compactNumber(usage.windowTokens) };
-      const bar = el('span', 'context-meter-bar');
-      const fill = el('span');
-      fill.style.width = `${Math.min(100, Math.max(0, rate))}%`;
-      bar.append(fill);
-      const caret = svgEl('svg', { class: 'i caret', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-      caret.append(svgEl('path', { d: 'M7 10l5 5 5-5' }));
-      parts.nodes = [document.createTextNode(t('compaction.context')), bar, document.createTextNode(dependencies.workComposer.narrow ? t('compaction.meterShort', { rate }) : t('compaction.meter', amounts)), caret];
-      parts.label = [t('compaction.meterLabel', amounts), t('compaction.openActions')].join(t('compaction.spokenJoin'));
-    }
-    if (phase?.phase === 'start') parts.text = [runMark(), document.createTextNode(t('compaction.running'))];
-    else if (phase?.phase === 'failed') {
-      parts.text = [document.createTextNode(t('compaction.failed'))];
-      parts.title = phase.reason ?? '';
-      if (canCompact) {
-        const retry = el('button', null, t('compaction.retry'));
-        retry.type = 'button';
-        retry.onclick = () => compactFromDialog(id);
-        parts.actions.push(retry);
-      }
-      if (phase.reason && !dependencies.workComposer.narrow) parts.actions.push(el('small', null, phase.reason));
+      parts.amounts = { rate, used: compactNumber(usage.usedTokens), window: compactNumber(usage.windowTokens) };
+      parts.label = [t('compaction.meterLabel', parts.amounts), t('compaction.openActions')].join(t('compaction.spokenJoin'));
     }
     dependencies.workComposer.setContext(parts);
   }

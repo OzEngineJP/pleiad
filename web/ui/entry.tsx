@@ -51,7 +51,7 @@ import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusA
 import { mountWindowLayer } from './frame/WindowLayer';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
-import { CompactionControls, ContextMeterMenu, ContextStripMeter } from './history/ContextUsage';
+import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus } from './history/ContextUsage';
 import type { ComponentProps, ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { FilePreviewPane, type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
@@ -225,6 +225,12 @@ export function mountCompactionControls(target: HTMLElement) {
 export function mountContextStripMeter(target: HTMLElement) {
   const root = createRoot(target);
   return (props: ComponentProps<typeof ContextStripMeter>) => flushSync(() => root.render(<ContextStripMeter {...props} />));
+}
+
+export function mountContextStripStatus(target: HTMLElement) {
+  const root = createRoot(target);
+  return (props: Omit<ComponentProps<typeof ContextStripStatus>, 'id'>) => flushSync(() =>
+    root.render(<ContextStripStatus {...props} id={target.id.replace(/Status$/, 'Text')} />));
 }
 
 export function mountContextMeterMenu(target: HTMLElement) {

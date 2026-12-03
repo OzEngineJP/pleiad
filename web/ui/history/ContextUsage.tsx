@@ -3,6 +3,7 @@ import { Fragment, type MouseEvent } from 'react';
 import { fmt } from '../../i18n.mjs';
 import { t } from './history-text';
 import { Button } from '../components/Button';
+import { RunningMark } from '../components/RunningMark';
 
 interface ContextInfo {
   usage?: { usedTokens?: number; windowTokens?: number } | null;
@@ -80,6 +81,33 @@ export function ContextMeterMenu({ amounts, narrow, scheduled, time, disabled, c
       {t('compaction.cancelAt', { time })}</Button>}
     <Button className="li" role="menuitem" id={prefix ? prefix + 'MeterCompact' : 'meterCompact'} disabled={disabled} title={reason} onClick={compact}>{t('compaction.compactNow')}</Button>
     <Button className="li" role="menuitem" id={prefix ? prefix + 'MeterSettings' : 'meterSettings'} onClick={settings}>{t('compaction.settings')}</Button>
+  </>;
+}
+
+export function ContextStripStatus({ id, phase, narrow, workDialog, reason, time, retry, cancel }: {
+  id: string; phase?: 'rebuilding' | 'running' | 'failed' | 'scheduled' | null;
+  narrow?: boolean; workDialog?: boolean; reason?: string; time?: string;
+  retry?: () => void; cancel?: () => void;
+}) {
+  const short = narrow && !workDialog;
+  const scheduled = phase === 'scheduled' && !narrow;
+  const failed = phase === 'failed';
+  let label = '';
+  if (phase === 'rebuilding') label = t('contextRebuild.running');
+  else if (phase === 'running') label = t(short ? 'compaction.runningShort' : 'compaction.running');
+  else if (failed) label = t(short ? 'compaction.failedShort' : 'compaction.failed');
+  else if (scheduled) label = t('compaction.scheduled', { time });
+  return <>
+    <span className="context-strip-text" id={id} role="status" title={failed ? reason ?? '' : undefined}>
+      {(phase === 'rebuilding' || (phase === 'running' && (short || workDialog))) && <RunningMark />}
+      {failed && short && <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 4l9 16H3z" /><path d="M12 10v4" /><path d="M12 17h.01" />
+      </svg>}
+      {label}
+    </span>
+    {failed && retry && <Button onClick={retry}>{t('compaction.retry')}</Button>}
+    {failed && reason && !narrow && <small>{reason}</small>}
+    {scheduled && cancel && <Button onClick={cancel}>{t('compaction.cancel')}</Button>}
   </>;
 }
 

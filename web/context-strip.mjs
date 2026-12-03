@@ -1,7 +1,5 @@
-import { runMark } from './arc.mjs';
 import { dismissPopup } from './dismiss-popup.mjs';
-import { el, svgEl } from './dom.mjs';
-import { mountContextMeterMenu, mountContextStripMeter } from './generated/react.mjs';
+import { mountContextMeterMenu, mountContextStripMeter, mountContextStripStatus } from './generated/react.mjs';
 import { t, lang } from './i18n.mjs';
 
 export const compactNumber = value => `${Math.round(value / 1000)}k`;
@@ -65,17 +63,17 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
     paintContextStripNow();
     if (fit) fitContextStrip();
   }
-  let paintContextMeter, paintContextMenu;
+  let paintContextMeter, paintContextMenu, paintContextStatus;
   function paintContextStripNow() {
     document.dispatchEvent(new Event('ply-context-usage'));
     const usage = state.contextWindow;
     const show = Boolean(state.current && (usage || state.compactionAt || state.compactionPhase || state.rebuildPhase));
     contextShown = show;
-    const wrap = $('contextMeterWrap'), meter = $('contextMeter'), text = $('contextStripText'), status = $('contextStripStatus');
+    const wrap = $('contextMeterWrap'), meter = $('contextMeter');
+    paintContextStatus ??= mountContextStripStatus($('contextStripStatus'));
     if (!show) {
       wrap.hidden = true;
-      text.textContent = '';
-      for (const node of [...status.children]) if (node !== text) node.remove();
+      paintContextStatus({});
       $('contextStrip').removeAttribute('data-phase');
       syncStripVisible();
       return;
@@ -104,29 +102,9 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
         disabled: !canCompactHere() || state.compactionPhase?.phase === 'start',
         compact: requestCompaction, cancel: cancelScheduledCompaction, settings: openAutoCompactionSettings });
     }
-    // 状態の文（role=status は文だけ。ボタンの名前を状態として読ませない）
-    for (const node of [...status.children]) if (node !== text) node.remove();
-    const action = (label, run) => { const button = el('button', null, label); button.type = 'button'; button.onclick = run; status.append(button); };
-    text.replaceChildren();
-    const failed = state.compactionPhase?.phase === 'failed' ? state.compactionPhase : null;
-    if (phase === 'rebuilding') {
-      text.append(runMark(), t('contextRebuild.running'));
-    } else if (phase === 'running') {
-      if (narrow) text.append(runMark(), t('compaction.runningShort'));
-      else text.append(t('compaction.running'));
-    } else if (phase === 'failed') {
-      if (narrow) {
-        const warn = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' }); warn.append(svgEl('path', { d: 'M12 4l9 16H3z' }), svgEl('path', { d: 'M12 10v4' }), svgEl('path', { d: 'M12 17h.01' }));
-        text.append(warn, t('compaction.failedShort'));
-      } else text.append(t('compaction.failed'));
-      text.title = failed.reason ?? '';
-      if (canCompactHere()) action(t('compaction.retry'), () => requestCompaction());
-      if (failed.reason && !narrow) status.append(el('small', null, failed.reason));
-    } else if (phase === 'scheduled' && !narrow) {
-      text.append(t('compaction.scheduled', { time }));
-      action(t('compaction.cancel'), cancelScheduledCompaction);
-    }
-    if (phase !== 'failed') text.removeAttribute('title');
+    paintContextStatus({ phase, narrow, time, reason: state.compactionPhase?.reason,
+      retry: phase === 'failed' && canCompactHere() ? () => requestCompaction() : undefined,
+      cancel: cancelScheduledCompaction });
     syncStripVisible();
   }
   stripNarrow.addEventListener('change', () => { paintContextStrip(); paintMoreEntry(); });

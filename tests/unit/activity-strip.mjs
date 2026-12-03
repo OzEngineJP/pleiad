@@ -20,7 +20,7 @@ const matches = (node, sel) => sel.split(',').some(one => {
   return has.every(c => classes.includes(c)) && not.every(c => !classes.includes(c));
 });
 
-// この試験で文脈の帯は再構築の状態を使う。使用量の React 部品は取付不要。
+// この試験は帯の表示条件を検査する。React で描く文言はブラウザー試験で検査する。
 async function contextStripModule() {
   const result = await build({
     entryPoints: [fileURLToPath(new URL('../../web/context-strip.mjs', import.meta.url))],
@@ -28,7 +28,7 @@ async function contextStripModule() {
     plugins: [{ name: 'unused-context-meter', setup(build) {
       build.onResolve({ filter: /generated\/react\.mjs$/ }, () => ({ path: 'meter', namespace: 'stub' }));
       build.onLoad({ filter: /meter/, namespace: 'stub' }, () => ({
-        contents: 'export function mountContextMeterMenu() {} export function mountContextStripMeter() {}',
+        contents: 'export function mountContextMeterMenu() {} export function mountContextStripMeter() {} export function mountContextStripStatus() { return () => {}; }',
       }));
     } }],
   });
@@ -42,7 +42,7 @@ export default async function(t) {
   const actor = liveSrc.slice(liveSrc.indexOf('const activity = {'), liveSrc.indexOf('// ---------------------------------------------------------------- thinking'));
   const thread = new N('div');
   const dom = new JSDOM(`<div id="contextStrip"><div id="contextMeterWrap"><button id="contextMeter"></button></div>
-    <div id="contextMeterPop"></div><div id="contextStripStatus"><span id="contextStripText"></span></div>
+    <div id="contextMeterPop"></div><div id="contextStripStatus"></div>
     <button hidden id="usageChip"></button><div hidden id="workEntry"></div></div>`);
   const { createContextStrip } = await contextStripModule();
   const get = id => dom.window.document.getElementById(id);

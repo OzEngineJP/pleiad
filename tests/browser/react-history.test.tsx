@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
-import { CompactionBoundary, CompactionControls, ContextUsage } from '../../web/ui/history/ContextUsage';
+import { CompactionBoundary, CompactionControls, ContextStripStatus, ContextUsage } from '../../web/ui/history/ContextUsage';
 import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
 import { BrowserHandoffCard, ChromeWaitCard } from '../../web/ui/history/BrowserHandoffCard';
@@ -43,6 +43,21 @@ import { DeliveryFailure } from '../../web/ui/history/DeliveryFailure';
 import { sendFailureRecovery } from '../../web/send-fail.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
+
+test('the compact context strip announces the current phase and keeps its actions separate', () => {
+  const retry = vi.fn();
+  const view = render(<ContextStripStatus id="contextStripText" phase="rebuilding" narrow />);
+  expect(view.getByRole('status').textContent).toBe(t('contextRebuild.running'));
+  expect(view.container.querySelector('.run')).not.toBeNull();
+  view.rerender(<ContextStripStatus id="contextStripText" phase="failed" reason="offline" retry={retry} narrow />);
+  expect(view.getByRole('status').textContent).toBe(t('compaction.failedShort'));
+  expect(view.getByRole('status').getAttribute('title')).toBe('offline');
+  fireEvent.click(view.getByRole('button', { name: t('compaction.retry') }));
+  expect(retry).toHaveBeenCalledTimes(1);
+  view.rerender(<ContextStripStatus id="contextStripText" />);
+  expect(view.getByRole('status').getAttribute('title')).toBeNull();
+  expect(view.queryByRole('button')).toBeNull();
+});
 
 vi.mock('../../web/i18n.mjs', async () => {
   const [{ default: i18next }, { default: ui }, { default: tabs }, { default: control }] = await Promise.all([

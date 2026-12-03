@@ -10,7 +10,7 @@
 // カーソル・IME の変換・添付は、子が流れている間も消えない。
 import { buildComposer, composerEls, createComposer } from './composer.mjs';
 import { createSender, sendAttachments } from './sender.mjs';
-import { renderOutbox } from '../generated/react.mjs';
+import { mountContextStripMeter, mountContextStripStatus, renderOutbox } from '../generated/react.mjs';
 import { runMark } from '../arc.mjs';
 import { t } from '../i18n.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
@@ -164,7 +164,8 @@ export function createWorkComposer(h) {
   const att = c.attach;
 
   // ---- 入力欄の上の帯: 文脈のメーター（メインと同じメニュー）・圧縮の状態・使用量のチップ
-  let contextParts = null;   // { nodes, label, canCompact, compacting, why, text, actions }
+  let contextParts = null;
+  let paintContextMeter, paintContextStatus;
   const paintMeter = h.mountContextMeterMenu(els.contextMeterPop);
   const syncMeter = () => {
     const disabled = !contextParts?.canCompact || Boolean(contextParts?.compacting);
@@ -202,18 +203,17 @@ export function createWorkComposer(h) {
   function paintStrip() {
     const parts = childId ? contextParts : null;
     if (!childId) els.usageChip.hidden = true;
-    const meter = Boolean(parts?.nodes);
+    const meter = Boolean(parts?.amounts);
     els.contextMeterWrap.hidden = !meter;
     if (meter) {
-      els.contextMeter.replaceChildren(...parts.nodes);
+      paintContextMeter ??= mountContextStripMeter(els.contextMeter);
+      paintContextMeter({ amounts: parts.amounts, narrow: narrow(), scheduled: false, time: '' });
       els.contextMeter.setAttribute('aria-label', parts.label);
       if (!els.contextMeterPop.hidden) syncMeter();
     } else closeMeter();
-    for (const node of [...els.contextStripStatus.children]) if (node !== els.contextStripText) node.remove();
     els.contextStrip.dataset.phase = parts?.phase ?? '';
-    els.contextStripText.replaceChildren(...(parts?.text ?? []));
-    if (parts?.title) els.contextStripText.title = parts.title; else els.contextStripText.removeAttribute('title');
-    els.contextStripStatus.append(...(parts?.actions ?? []));
+    paintContextStatus ??= mountContextStripStatus(els.contextStripStatus);
+    paintContextStatus({ workDialog: true, narrow: narrow(), phase: parts?.phase, reason: parts?.reason, retry: parts?.retry });
     els.contextStrip.hidden = !(childId && (parts || !els.usageChip.hidden));
   }
 
