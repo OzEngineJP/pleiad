@@ -440,8 +440,9 @@ export function fillPost(root, post, ctx) {
     const quick = iconButton('quick', t('channels:feed.quick', { emoji: '👍' }), document.createTextNode('👍'));
     quick.onclick = () => ctx.actions.quick(post, '👍');
     const add = addButton(post, (emoji, on, had) => ctx.actions.react(post, emoji, on, had), 'post-tool add');
-    const reply = iconButton('reply', t('channels:feed.reply'), replyIcon());
-    reply.onclick = () => ctx.actions.openThread(post);
+    // 吹き出し: 流れでは「スレッドで返信」（スレッドを開く）、スレッドの中では「この投稿に返信」（返信先を選ぶ）。字は持ち主（ctx.actions.replyLabel）が決める
+    const reply = iconButton('reply', ctx.actions.replyLabel?.() ?? t('channels:feed.reply'), replyIcon());
+    reply.onclick = () => ctx.actions.openThread(post, reply);
     // コピー（Chats の発言のコピーと同じ ✓ と「コピーしました」）。bot の返事は投稿の本文だけ（作業ログ・進捗の一覧は入れない）
     const copy = iconButton('copy', post.author?.kind === 'human' ? t('chat.message.copy') : t('chat.message.copyReply'), document.createDocumentFragment());
     copy.append(...copyGlyphs());

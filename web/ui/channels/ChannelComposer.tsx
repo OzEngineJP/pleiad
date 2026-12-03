@@ -1,6 +1,7 @@
 import type { MountRoot } from '../entry';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
+import { ThreadReplyTarget, type ReplyTarget } from './ThreadReply';
 
 type Translate = (key: string, args?: Record<string, string>) => string;
 type WakeActions = { cancelWake: () => void; confirmWake: () => void };
@@ -13,18 +14,20 @@ export function createComposerNotices(createRoot: MountRoot, t: Translate, actio
   let wakeCard!: HTMLDivElement;
   let wakeText!: HTMLSpanElement;
   let wakeButton!: HTMLButtonElement;
-  flushSync(() => root.render(<>
+  const showReplyTarget = (target?: ReplyTarget) => flushSync(() => root.render(<>
     <div className="ch-hint" ref={node => { if (node) hint = node; }} hidden />
     <div className="ch-wake-confirm card" ref={node => { if (node) wakeCard = node; }} hidden role="group" aria-label={t('channels:feed.wakeConfirm.label')}>
       <span className="ch-wake-count" ref={node => { if (node) wakeText = node; }} />
       <Button className="btn" onClick={actions.cancelWake}>{t('channels:feed.wakeConfirm.cancel')}</Button>
       <Button className="btn btn-primary" ref={node => { if (node) wakeButton = node; }} onClick={actions.confirmWake}>{t('channels:feed.wakeConfirm.wake')}</Button>
     </div>
+    {target && <ThreadReplyTarget {...target} />}
   </>));
+  showReplyTarget();
   const hints = createRoot(hint);
   let hintName = '';
   return {
-    container, wakeCard, wakeText, wakeButton,
+    container, wakeCard, wakeText, wakeButton, showReplyTarget,
     showHint(name: string, call: () => void) {
       if (name === hintName) return;
       hintName = name;

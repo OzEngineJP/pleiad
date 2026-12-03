@@ -18,7 +18,8 @@ import { notify } from '../file-actions.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
-import { openSourceDialog } from '../message-actions.mjs';
+import { openSourceDialog, announce } from '../message-actions.mjs';
+import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
 import { penGlyph } from '../resend-band.mjs';
 import { paintUnsent } from '../outbox.mjs';
@@ -63,7 +64,10 @@ export function createThread(host) {
     channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
     nextBefore: null, ready: false, seq: 0, queue: [], loadingOlder: null,
     pending: [],   // bot へ届く前のあなたの投稿（channels.pending。送信待ちの行）
+    quotes: new Map(),   // 返信の引用の材料（元の投稿の id → 写し。読み込んだ範囲の外の元も描ける。channels.read の quotes・channelPost 出来事の quote）
   };
+  // 返信先に選んでいる投稿（answerTo）と、選ぶときに押した道具（Esc でフォーカスを戻す先。承認済み 2026-12-04）
+  let answerTarget = null, answerOpener = null;
   const toolCache = new Map();  // postId -> { sig, wrap, bundles }（道具の行。同じなら作り直さず、開いた状態を保つ）
   const cards = new Map();      // 承認の id -> .mw
   let windows = new Map();
@@ -106,6 +110,7 @@ export function createThread(host) {
     suggest: () => suggestion(),
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.channelId, threadId: S.threadId, text }),
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
+    replyTo: () => answerTarget,
     onSend: (draft) => send(draft),
     onStop: () => stopThread(),
     receiver: () => receiver(),
@@ -116,6 +121,52 @@ export function createThread(host) {
     edit: { target: (id) => resendTarget(id), send: (ctx) => resendSend(ctx), branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
   });
+
+  // ---------------------------------------------------------------- 返信先（answerTo。承認済み 2026-12-04）
+  // 入力欄のすぐ上の札: 吹き出し・投稿者名 · 元の投稿の書き出し（1 行）・✕。選ぶと入力欄へフォーカス、別の投稿を選ぶと入れ替わる。
+  // ✕ は入力欄に留まり、Esc は押した吹き出しへフォーカスを戻す。どちらでも本文は残る。送ると外れる
+  const quoteText = ({ text, image }) => image ? t('channels:thread.quote.image') : text;
+  const postTool = (node, name) => node?.querySelector(`.post-tool.${name}`);
+  function paintAnswerTarget() {
+    const p = answerTarget ? S.index.get(answerTarget) : null;
+    if (answerTarget && !p) answerTarget = null;
+    composer.showReplyTarget(p ? {
+      label: `${authorInfo(p.author, ctx).name} · ${quoteText(replyExcerpt(p))}`,
+      clearLabel: t('channels:thread.replyTarget.clear'),
+      clear: () => clearAnswerTarget(),
+    } : undefined);
+  }
+  /** 投稿を返信先に選ぶ（道具の吹き出し・「⋯」の「この投稿に返信」）。選び直すと返信先だけ入れ替わる */
+  function selectAnswerTarget(p, opener) {
+    if (!p || p.deletedAt || threadReadOnly() || S.channel?.archivedAt) return;
+    if (composer.edit.active) composer.edit.end({ restore: true });   // 編集して再送信の最中は、新しい返信に移る（編集は下書きへ戻る）
+    if (answerTarget !== p.id) composer.dismissWake();
+    answerTarget = p.id;
+    answerOpener = opener?.classList.contains('reply') ? 'reply' : 'more';
+    paintAnswerTarget();
+    composer.focus();
+    announce(t('channels:thread.replyTarget.set', { name: authorInfo(p.author, ctx).name, excerpt: quoteText(replyExcerpt(p)) }));
+  }
+  /** 返信先を外す。restore: Esc（押した吹き出しへ戻る）。focus: false のときはフォーカスを動かさない（元の投稿が消えたとき） */
+  function clearAnswerTarget({ restore = false, focus = true } = {}) {
+    if (!answerTarget) return;
+    const opener = restore && postTool(postElement(answerTarget), answerOpener);
+    answerTarget = null;
+    composer.dismissWake();
+    paintAnswerTarget();
+    announce(t('channels:thread.replyTarget.cleared'));
+    if (opener) opener.focus({ preventScroll: true });
+    else if (focus) composer.focus();
+    answerOpener = null;
+  }
+  // Esc: 返信先を外して、押した吹き出しへフォーカスを戻す。候補（@・スキル）が開いているときは、候補を閉じる方を先に
+  composer.el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || !answerTarget) return;
+    if (composer.hasOpenSuggestions()) return;
+    e.preventDefault();
+    clearAnswerTarget({ restore: true });
+  });
+
   // 目次のボタンは会話の目次（web/conversation-toc.mjs）が自分で受ける
   const closeThread = () => host.navigate({ kind: 'channel', id: S.channelId });
   const head = createThreadHead({ host, onClose: closeThread, onBack: closeThread, onToc: () => {},
@@ -331,7 +382,9 @@ export function createThread(host) {
     actions: {
       react: (p, emoji, on, had) => react(p, emoji, on, had),
       quick: (p, emoji) => react(p, emoji, true, false),
-      openThread: () => composer.focus(),   // スレッドの中の「返信」は入力欄へ
+      // スレッドの中の吹き出しは「この投稿に返信」: その投稿を返信先に選ぶ（流れの「スレッドで返信」と同じアイコン。承認済み 2026-12-04）
+      openThread: (p, opener) => selectAnswerTarget(p, opener),
+      replyLabel: () => t('channels:thread.replyToPost'),
       menu: (p, x, y, anchor) => openMenu(p, x, y, anchor),
       // 失敗した返事の［やり直す］（最後の投稿のときだけ。web/channels/retry.mjs）
       canRetry: (p) => !threadReadOnly() && Boolean(retrySource(S.posts, p)),
@@ -570,6 +623,28 @@ export function createThread(host) {
     return c.wrap;
   }
 
+  // ---------------------------------------------------------------- 返信の引用（answerTo。承認済み 2026-12-04）
+  // 本文の上の 1 行: 細い縦線と「投稿者名・元の投稿の書き出し」。押す・Enter で元の投稿へ移り、.post.flash と同じ 1.2 秒の強調。
+  // 元が消えていれば「元の投稿は削除されました」（押せない）。画像だけの投稿は画像のアイコンと「画像」
+  /** 読み込み・出来事に載った引用の写し、または読み込み済みの元の投稿 */
+  function quoteInfoFor(id) {
+    const cached = S.quotes.get(id);
+    if (cached) return cached;
+    const live = S.index.get(id);
+    if (live) {
+      return live.deletedAt || live.withdrawnAt ? { id, deleted: true }
+        : { id, author: live.author, ...replyExcerpt(live) };
+    }
+    return null;
+  }
+  function describeQuote(id) {
+    const info = quoteInfoFor(id);
+    if (!info || info.deleted) return { deleted: t('channels:thread.quote.deleted') };
+    const name = authorInfo(info.author, ctx).name;
+    const excerpt = quoteText(info);
+    return { name, excerpt, image: info.image, jumpLabel: t('channels:thread.quote.jump', { name, excerpt }), jump: () => void jumpToPost(id) };
+  }
+
   /** fillPost の後に足すもの: 提示（可視化はインライン）と、その下に畳んだ作業ログ。会話そのものを開く入口は投稿の ⋯（openMenu） */
   function decorate(node, p) {
     const main = node.querySelector(':scope > .post-main');
@@ -596,6 +671,7 @@ export function createThread(host) {
       const slot = logSlot(p);
       if (slot) below.after(slot);
     }
+    if (p.answerTo) return { before: bodyEl, quote: describeQuote(p.answerTo) };
   }
 
   // システムの行。使用量の上限の知らせ（Post.notice）は、値（エージェント・モデル）をロゴつきの太字にする。
@@ -611,19 +687,21 @@ export function createThread(host) {
   const paintPost = (node, p) => {
     const flashing = node.classList.contains('flash');
     fillPost(node, p, ctx);
-    decorate(node, p);
+    const quote = decorate(node, p);
     if (flashing) node.classList.add('flash');
+    return quote;
   };
   const firstPost = host.createChannelPosts(rootSlot, paintPost, describeSystem);
   const replyPosts = host.createChannelPosts(replies, paintPost, describeSystem);
   const postElement = (id) => firstPost.nodes.get(id) ?? replyPosts.nodes.get(id);
+  const postRows = (id) => firstPost.nodes.has(id) ? firstPost : replyPosts;
   function repaint(id) {
     const p = S.index.get(id);
     const old = postElement(id);
     if (!p || !old) return;
     if (p.author?.kind === 'system') { paintAll(); return; }
     // 通知の一覧・目次から着いた直後の強調（flash）は、bot の返事の更新で描き直されても消さない（クラスが書き換わっても同じ動きが続く）
-    paintPost(old, p);
+    postRows(id).repaint(p);
     paintDelegates();
   }
   const repaintTurns = (sessionId) => { for (const p of S.posts) if (p.turn && (!sessionId || p.turn.sessionId === sessionId)) repaint(p.id); };
@@ -655,7 +733,8 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 読み込み
   function reset() {
-    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [] });
+    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map() });
+    answerTarget = null; answerOpener = null; paintAnswerTarget();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
     perms.replaceChildren();
     firstPost.show(); replyPosts.show();
@@ -689,6 +768,7 @@ export function createThread(host) {
       S.index = new Map(S.posts.map((p) => [p.id, p]));
       S.thread = (page.threads ?? []).find((th) => th.threadId === threadId) ?? null;
       S.nextBefore = page.nextBefore ?? null;
+      for (const q of Object.values(page.quotes ?? {})) S.quotes.set(q.id, q);
       S.ready = true;
       void composer.nextActions.load();
       windows = turnWindows(S.posts);
@@ -735,11 +815,11 @@ export function createThread(host) {
       S.posts = [S.posts[0], ...olderPosts, ...S.posts.slice(1)];
       for (const p of olderPosts) S.index.set(p.id, p);
       S.nextBefore = page.nextBefore ?? null;
+      for (const q of Object.values(page.quotes ?? {})) if (!S.quotes.has(q.id)) S.quotes.set(q.id, q);
       windows = turnWindows(S.posts);
       paintAll();
       for (const post of S.posts) {
-        const node = postElement(post.id);
-        if (node && post.author?.kind !== 'system') paintPost(node, post);
+        if (post.author?.kind !== 'system') postRows(post.id).repaint(post);
       }
       void paintBranches();
       log.scrollTop = log.scrollHeight - before;
@@ -747,17 +827,21 @@ export function createThread(host) {
   }
 
   // ---------------------------------------------------------------- 操作
-  async function send({ text, attachments, confirmedWake, clientId, at }) {
+  async function send({ text, attachments, confirmedWake, clientId, at, answerTo }) {
     if (threadReadOnly()) { composer.edit.end({ restore: true }); throw new Error(t('ui:deletedBotReadOnly')); }
     // 送り先は押した時のスレッド。途中の待ち（会話を作る・投稿の応答）の間に別のスレッドへ移っても、送り先と載せる先は変えない
     const channelId = S.channelId, threadId = S.threadId;
     const here = () => S.channelId === channelId && S.threadId === threadId;
+    // 返信先（answerTo）: 選んでいる投稿が消えていなければ乗せる。送れたら返信先は外れる（下書きと同じく入力欄の持ち物）
+    const clearAnswer = () => { if (here() && answerTo && answerTarget === answerTo) clearAnswerTarget({ focus: false }); };
     // 日時を指定した返信は予定として置く（時刻が来たら人の投稿として投稿される。channels.schedulePost）
     if (at) {
-      await host.invoke('channels.schedulePost', { channelId, threadId, text, at, clientId, ...(attachments?.length ? { attachments } : {}) });
+      await host.invoke('channels.schedulePost', { channelId, threadId, text, at, clientId, ...(attachments?.length ? { attachments } : {}), ...(answerTo ? { answerTo } : {}) });
+      clearAnswer();
       return;
     }
-    const made = await host.invoke('channels.post', { channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}) });
+    const made = await host.invoke('channels.post', { channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}) });
+    clearAnswer();
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
       const names = made.addedMembers.map((id) => S.bots.get(id)?.name).filter(Boolean);
@@ -813,14 +897,17 @@ export function createThread(host) {
   }
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postElement(p.id);
-    const more = node?.querySelector('.post-tool.more') ?? null;
+    const more = postTool(node, 'more') ?? null;
     // 原文は、このスレッド（DM）で bot が受けた人の投稿だけ
     const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
     const { items, title } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
-      copyButton: node?.querySelector('.post-tool.copy') ?? null,
+      copyButton: postTool(node, 'copy') ?? null,
+      // 「この投稿に返信」: タッチは道具の列が ⋯ だけなので、ここが入口（広い画面でも同じ項目を置く）
+      reply: threadReadOnly() || S.channel?.archivedAt ? null : () => selectAnswerTarget(p, more ?? anchor),
+      replyLabel: t('channels:thread.replyToPost'),
       react: () => {
-        const at = node?.querySelector('.post-tool.add') ?? anchor;
+        const at = postTool(node, 'add') ?? anchor;
         openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human')) });
       },
       source: received ? () => showSource(p, more ?? anchor) : null,
@@ -1021,16 +1108,19 @@ export function createThread(host) {
   function goTo(p) {
     flashPost(postElement(p.id));
   }
+  async function jumpToPost(id, current = () => true) {
+    const seq = S.seq;
+    const here = () => seq === S.seq && current();
+    const post = await findPostByPaging({ current: here, find: () => S.index.get(id), cursor: () => S.nextBefore, loadOlder });
+    if (post && here()) goTo(post);
+  }
   /** 通知の一覧から開いたとき、着いたら送って輪を付ける投稿。読み込みが済んでから flushReveal が使う */
   let pendingReveal = null;
   async function flushReveal() {
     if (!pendingReveal || !S.ready) return;
     const { id, current } = pendingReveal;
-    const seq = S.seq;
     pendingReveal = null;
-    const here = () => current() && seq === S.seq && !pendingReveal;
-    const post = await findPostByPaging({ current: here, find: () => S.index.get(id), cursor: () => S.nextBefore, loadOlder });
-    if (post && here()) goTo(post);
+    await jumpToPost(id, () => current() && !pendingReveal);
   }
 
   // ---------------------------------------------------------------- 承認のカード
@@ -1114,6 +1204,15 @@ export function createThread(host) {
       if (!S.ready) { S.queue.push(ev); return; }
       const p = ev.post;
       if (!p) return;
+      if (p.id === S.threadId || p.threadId === S.threadId) {
+        if (ev.quote && !S.quotes.has(ev.quote.id)) S.quotes.set(ev.quote.id, ev.quote);
+        const gone = ev.op === 'delete' || ev.op === 'withdraw' || p.deletedAt || p.withdrawnAt;
+        if (S.quotes.has(p.id) || S.posts.some((reply) => reply.answerTo === p.id)) {
+          S.quotes.set(p.id, gone ? { id: p.id, deleted: true } : { id: p.id, author: p.author, ...replyExcerpt(p) });
+          for (const reply of S.posts) if (reply.answerTo === p.id) repaint(reply.id);
+        }
+        if (answerTarget === p.id && gone) clearAnswerTarget({ focus: false });
+      }
       if (ev.op === 'withdraw') { if (p.threadId === S.threadId) { withdrawPost(p.id); refreshPendingSoon(); } return; }
       // 黙って終えたターンが消した投稿は、取り下げと同じく列から消す（「削除された投稿」の行を残さない）
       if (ev.op === 'delete' && p.threadId === S.threadId && vanishedTurnPost(p)) { withdrawPost(p.id); refreshPendingSoon(); return; }

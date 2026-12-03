@@ -35,7 +35,8 @@ const UNUSED = ['armedChip', 'draftSaved', 'resume', 'contextMeterWrap', 'contex
  * @param {() => object|null} [o.suggest] 誰も @ していないときに勧める bot
  * @param {(backend: string) => string} [o.backendLabel]
  * @param {(text: string) => Promise<{required: boolean, botIds: string[]}>} [o.wakePreview]
- * @param {(post: { text: string, attachments: object[], confirmedWake?: string[] }) => Promise<void>} o.onSend
+ * @param {() => string|null} [o.replyTo] 今選んでいる返信先
+ * @param {(post: { text: string, attachments: object[], answerTo?: string, confirmedWake?: string[] }) => Promise<void>} o.onSend
  * @param {() => object|null} [o.receiver] @ の無い文を受ける bot（前に答えた bot。DM ならその bot）。いなければ null（誰も起きない）
  * @param {() => ({ sessionId: string|null, cwd: string }|null)} [o.session] 受ける bot の、このスレッドの会話（「/」の候補・`!`・/compact が使う）
  * @param {() => object[]} [o.schedules] このスレッドへの返信の予定（schedule.json の kind post。時刻順）
@@ -45,7 +46,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'resume', 'contextMeterWrap', 'contex
  * @param {() => void} [o.onStop] 送信の横の ■（作業中の返事を止める。通常の会話の中断と同じ形。出し入れは setStop）
  * @param {object} [o.edit] 「編集して再送信」の持ち分（web/composer/edit-mode.mjs の host）: target(id) → { time, tail } か null、send(ctx)、branch(ctx)、decorate(id, on, tail)、locate(id)
  */
-export function createThreadComposer({ host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview, onSend, receiver = () => null, session = () => null, onStop = () => {},
+export function createThreadComposer({ host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview, replyTo = () => null, onSend, receiver = () => null, session = () => null, onStop = () => {},
   schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {}, edit: editHost = {}, nextActionScope, botOf }) {
   const form = buildComposer(PREFIX);
   form.classList.add('th-composer');
@@ -281,7 +282,8 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
       if ((draftKey ?? '') !== owner) return;
       await onSend({ ...body, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
-      clearSent(owner, version);
+      const target = replyTo();
+      if ((draftKey ?? '') !== owner || !target || target === body.answerTo) clearSent(owner, version);
     } catch (err) {
       const message = t('channels:feed.composer.failed', { error: err?.message ?? String(err) });
       if ((draftKey ?? '') === owner) { dismissWake(); say(message, true); } else failures.set(owner, message);
@@ -291,13 +293,18 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
       wakeButton.disabled = false;
     }
   }
+  function composePost() {
+    const body = att.compose(input.value);
+    const answerTo = replyTo();
+    return answerTo ? { ...body, answerTo } : body;
+  }
   async function submit({ at = null } = {}) {
     if (edit.active) return edit.send();
     if (busy() || disabled || pendingWake) return;
     if (c.shell?.active) return runShell();
     if (c.shell?.blocked) return c.shell.flash?.();
     c.slash?.close();
-    const body = att.compose(input.value);
+    const body = composePost();
     if (!body.text.trim() && !body.attachments.length) return;
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
@@ -319,7 +326,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
       syncSend();
       try {
         const preview = await wakePreview(body.text);
-        if (owner !== (draftKey ?? '') || JSON.stringify(att.compose(input.value)) !== JSON.stringify(body)) return;
+        if (owner !== (draftKey ?? '') || JSON.stringify(composePost()) !== JSON.stringify(body)) return;
         if (preview.required) {
           pendingWake = { body, botIds: preview.botIds };
           wakeText.textContent = t('channels:feed.wakeConfirm.count', { count: preview.botIds.length });
@@ -350,6 +357,9 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   });
 
   return {
+    dismissWake,
+    showReplyTarget: notices.showReplyTarget,
+    hasOpenSuggestions: () => !list.hidden || Boolean(els.skillList && !els.skillList.hidden),
     el: form,
     nextActions,
     work: { strip: els.contextStrip, entry: els.workEntryButton, wrap: els.workEntry, usageChip: els.usageChip, runChip: els.modelChip },

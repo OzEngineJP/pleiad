@@ -10,11 +10,18 @@ export async function findPostByPaging({ current, find, cursor, loadOlder }) {
   return null;
 }
 
+const flashTimers = new WeakMap();
+
 export function flashPost(node) {
   if (!node) return;
-  node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  node.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
+  clearTimeout(flashTimers.get(node));
   node.classList.remove('flash');
   void node.offsetWidth;
   node.classList.add('flash');
-  setTimeout(() => node.classList.remove('flash'), 1300);
+  flashTimers.set(node, setTimeout(() => {
+    node.classList.remove('flash');
+    flashTimers.delete(node);
+  }, reducedMotion ? 1200 : 1300));
 }

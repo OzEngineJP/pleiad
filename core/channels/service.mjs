@@ -56,6 +56,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isUnreadCompletion } from '../../web/unread.mjs';
 import { EMOJI_RE } from '../../web/emoji.mjs';
+import { replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from '../../web/channels/thread-folders.mjs';
 import { authorKey, isAuthor, isId, newId, POST_STATES } from './types.mjs';
 import { createChannelStore } from './store.mjs';
@@ -93,6 +94,12 @@ export class ChannelError extends Error {
   }
 }
 const invalid = (detail) => new ChannelError('INVALID', { detail }, `INVALID ${detail}`);
+
+/** 読み込んだ範囲の外の投稿を引用するときに必要な情報 */
+function quoteInfoOf(answerTo, target) {
+  if (!target || target.deletedAt || target.withdrawnAt) return { id: answerTo, deleted: true };
+  return { id: target.id, author: clone(target.author), ...replyExcerpt(target) };
+}
 
 const foldName = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
 const clone = (v) => (v === undefined ? v : structuredClone(v));
@@ -362,7 +369,12 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const start = Math.max(0, end - max);
         const page = replies.slice(start, end);
         const thread = (await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now());
-        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [thread], summaries: {}, nextBefore: start > 0 ? page[0].id : null };
+        // 返信（answerTo）の引用の材料: 元の投稿が読み込んだ範囲より前にあっても、投稿者・書き出し・消えたかを描けるように返す。
+        // キーは元の投稿の id（同じ投稿を指す返信が何件あっても 1 つ）
+        const targets = new Set(page.map((p) => p.answerTo).filter(Boolean));
+        const originals = new Map([root, ...replies].filter((p) => targets.has(p.id)).map((p) => [p.id, p]));
+        const quotes = Object.fromEntries([...targets].map((id) => [id, quoteInfoOf(id, originals.get(id))]));
+        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [thread], summaries: {}, nextBefore: start > 0 ? page[0].id : null, quotes };
       }
       const feed = all.filter((p) => p.threadId === null);
       const end = before === undefined ? feed.length : feed.findIndex((p) => p.id === before);
@@ -599,8 +611,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         if (root.taint) taint = root.taint;
         if (root.threadId !== null) throw invalid('threadId must be the id of a post in the channel flow (a thread root)');
       }
+      const targetPost = answerTo ? all.find((p) => p.id === answerTo && !p.deletedAt && !p.withdrawnAt) : null;
       if (answerTo) {
-        const targetPost = all.find((p) => p.id === answerTo && !p.deletedAt);
         if (!threadId || !targetPost || (targetPost.id !== threadId && targetPost.threadId !== threadId)) {
           throw invalid('answerTo must be a post in this thread');
         }
@@ -643,7 +655,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       await hooks.requirePost?.({ turn }, author);
       const saved = await store.append(channelId, { op: 'post', post });
       const updated = await store.updateChannel(channelId, (c) => ({ ...c, lastPostAt: Math.max(c.lastPostAt ?? 0, at) })) ?? channel;
-      emit({ type: 'channelPost', channelId, op: 'add', post: saved });
+      // 返信（answerTo）の引用の材料を出来事に乗せる: 受け取った画面は、元の投稿を読み込んでいなくても引用を描ける
+      emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
       // 人が書いたら、止めていたスレッドをまた起こせるようにする
       if (author.kind === 'human' && threadId) {
         const th = await threadStore.get(channelId, threadId);

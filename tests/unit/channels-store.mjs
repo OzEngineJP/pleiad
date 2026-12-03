@@ -316,6 +316,19 @@ export default async function (t) {
     const branch = await feedSvc.branchCopy({ ...sameThread, atPostId: replyToHuman.id, sessions: {} });
     const copiedAnswer = await feedSvc.getPost({ channelId: fc.id, postId: branch.idMap.get(replyToHuman.id) });
     t.ok('branchCopy: answerTo は写した投稿の id へ付け替える', copiedAnswer?.answerTo === branch.idMap.get(replyToRoot.id));
+    const imagePost = await feedSvc.post({
+      ...sameThread, text: '[添付] /tmp/sample.png',
+      attachments: [{ path: '/tmp/sample.png', name: 'sample.png', kind: 'image', mime: 'image/png' }],
+    }, HUMAN);
+    await feedSvc.post({ ...sameThread, text: '画像への返信', answerTo: imagePost.id }, HUMAN);
+    const lastReply = await feedSvc.read({ ...sameThread, limit: 1 });
+    const imageQuote = lastReply.quotes[imagePost.id];
+    t.ok('ページ外の画像だけの投稿は画像の印を返し、添付のパスを引用に出さない',
+      !lastReply.posts.some((p) => p.id === imagePost.id) && imageQuote?.image && imageQuote.text === '');
+    await feedSvc.remove({ channelId: fc.id, postId: imagePost.id }, HUMAN);
+    const afterQuoteDelete = await feedSvc.read({ ...sameThread, limit: 1 });
+    const deletedQuote = afterQuoteDelete.quotes[imagePost.id];
+    t.ok('削除済みの返信先は削除の印だけを返す', deletedQuote?.deleted && !Object.hasOwn(deletedQuote, 'text'));
 
     // 一覧・既読
     const clockBase = clock;

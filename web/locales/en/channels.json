@@ -209,6 +209,9 @@
     "replies_one": "{{count}} reply",
     "replies_other": "{{count}} replies",
     "noReplies": "No replies yet",
+    "replyToPost": "Reply to this post",
+    "replyTarget": { "clear": "Clear the reply target", "set": "Reply target {{name}} {{excerpt}}", "cleared": "Reply target cleared" },
+    "quote": { "jump": "Jump to the original post {{name}} {{excerpt}}", "deleted": "The original post was deleted", "image": "Image" },
     "entry": {
       "browser": "Browser"
     },

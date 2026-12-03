@@ -78,11 +78,16 @@ export default async function (t) {
     // ---- 添付つきで送り直す（入力欄の「編集中」から送る形）
     const file = path.join(tmp, 'note.txt');
     await fs.writeFile(file, 'memo');
-    const h3 = await call('channels.post', { channelId: dev.id, threadId: root.id, text: 'echo:F' });
-    await until(async () => (await done(root.id, owl)).some((p) => p.text === 'F'), { label: 'F の返事' });
+    const beforeReply = (await done(root.id, owl)).length;
+    const h3 = await call('channels.post', { channelId: dev.id, threadId: root.id, text: 'echo:F', answerTo: botPost.id });
+    await until(async () => (await done(root.id, owl)).length > beforeReply, { label: '引用つきの投稿への返事' });
     await idle(root.id);
     const withFile = await call('channels.resend', { channelId: dev.id, postId: h3.id, text: `echo:G\n[添付] ${file}`, attachments: [{ path: file, name: 'note.txt' }], clientId: 'resend-0003' });
     t.ok('送り直した新しい投稿に添付が付く（本文の印と対）', withFile.attachments?.length === 1 && withFile.attachments[0].path === file && withFile.text.includes('[添付]'), JSON.stringify(withFile));
+    t.ok('編集して再送信しても、返信先は同じ bot の投稿', withFile.answerTo === botPost.id);
+    await until(async () => (await done(root.id, owl)).length > beforeReply, { label: '引用つきの再送信への返事' });
+    const resentHistory = (await c.cmd('loadSession', { sessionId: owlSession })).messages;
+    t.ok('再送信でも bot が元の投稿を引用として受け取る', resentHistory.some((m) => m.kind === 'channelEvent' && m.postId === withFile.id && (m.body ?? '').includes('> A\n\necho:G')));
     t.ok('サーバーのログに例外が出ていない', !/Unhandled|TypeError|ReferenceError/.test(server.tail(80)), server.tail(30));
   } finally {
     c?.close();

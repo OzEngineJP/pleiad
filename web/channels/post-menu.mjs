@@ -15,19 +15,20 @@ import { replyIcon, reactIcon } from '../icons.mjs';
  * @param {string} o.time 投稿の時刻の字（13:17）
  * @param {HTMLElement|null} [o.copyButton] 投稿の道具のコピー（✓ を出す）
  * @param {() => void} o.react リアクションの面を開く
- * @param {(() => void)|null} [o.reply] 「スレッドで返信」（流れだけ）
+ * @param {(() => void)|null} [o.reply] 「スレッドで返信」（流れ）・「この投稿に返信」（スレッドの中）
+ * @param {string} [o.replyLabel] 返信の項目の字（既定は「スレッドで返信」。スレッドの中は「この投稿に返信」）
  * @param {(() => void)|null} [o.source] エージェントに渡した原文を見る（bot が受けた人の投稿だけ）
  * @param {(() => void)|null} [o.fork] ここから分岐（スレッドの中だけ）
  * @param {(() => void)|null} [o.edit] 編集して再送信（スレッドのあなたの返信だけ）
  * @param {(() => void)|null} [o.resend] 再送信（同じ）
  * @returns {{ items: object[], title: string|undefined }}
  */
-export function postMenu({ post, t, name, time, copyButton = null, react, reply = null, source = null, fork = null, edit = null, resend = null }) {
+export function postMenu({ post, t, name, time, copyButton = null, react, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null }) {
   const kind = post.author?.kind === 'human' ? 'user' : post.author?.kind === 'bot' ? 'ai' : 'cmd';
   const plan = messageMenuPlan({ kind, canFork: Boolean(fork), editable: Boolean(edit && resend), source: kind === 'user' && Boolean(source) });
   const run = { copy: () => copyToClipboard(post.text ?? '', copyButton), source: () => source?.(), fork: () => fork?.(), edit: () => edit?.(), resend: () => resend?.(), report: reportAiContent };
   const items = [
-    ...(reply ? [{ label: t('channels:feed.reply'), icon: replyIcon, onClick: reply }] : []),
+    ...(reply ? [{ ...(replyLabel ? { key: 'thread-reply' } : {}), label: replyLabel ?? t('channels:feed.reply'), icon: replyIcon, onClick: reply }] : []),
     ...plan.map((p) => (p.sep ? { sep: true } : { label: p.label, icon: p.icon, onClick: run[p.key] })),
     { sep: true },
     { label: t('channels:feed.react'), icon: reactIcon, onClick: react },

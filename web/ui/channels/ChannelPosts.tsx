@@ -1,10 +1,13 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { flushSync } from 'react-dom';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
+import { ThreadReplyQuote, type ReplyQuote } from './ThreadReply';
 
 type Post = { id: string; at: number };
+type QuotePlacement = { before: HTMLElement; quote: ReplyQuote };
+type PaintPost<P> = (node: HTMLDivElement, post: P) => QuotePlacement | HTMLElement | void;
 // parts: 使用量の上限の知らせの文（地の文と、ロゴつきの値）。logo はエージェントのロゴの要素を作る関数（web/side.mjs の agentLogo）。
 // trace: チャットの設定の跡と同じ小さい行（時刻は右端）
 type SystemPart = string | { logo?: string; value: string };
@@ -31,19 +34,27 @@ function SystemText({ system }: { system: SystemPost }) {
     : <b key={`${i}:${part.logo ?? ''}`} className="st-v">{part.logo && system.logo && <Logo id={part.logo} make={system.logo} />}{part.value}</b>)}</span>;
 }
 
-function PostBody<P extends Post>({ post, nodes, paint, system }: {
+function PostBody<P extends Post>({ post, nodes, paint, repaints, system }: {
   post: P; nodes: Map<string, HTMLDivElement>;
-  paint: (node: HTMLDivElement, post: P) => void; system?: SystemPost;
+  paint: PaintPost<P>; repaints: Map<string, (post: P) => void>; system?: SystemPost;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState<QuotePlacement>();
   useLayoutEffect(() => {
     const node = ref.current!;
     nodes.set(post.id, node);
     return () => { nodes.delete(post.id); };
   }, [nodes, post.id]);
   useLayoutEffect(() => {
-    if (!system) paint(ref.current!, post);
-  }, [post, paint, system]);
+    if (system) return;
+    const repaint = (next: P) => {
+      const result = paint(ref.current!, next);
+      setPlacement(result && 'quote' in result ? result : undefined);
+    };
+    repaints.set(post.id, repaint);
+    repaint(post);
+    return () => { repaints.delete(post.id); };
+  }, [post, paint, repaints, system]);
   if (system?.trace) return <div ref={ref} className="th-sys th-sys-trace" data-post-id={post.id}>
     <SystemText system={system} />
     {system.time && <span className="th-sys-when">{system.time}</span>}
@@ -54,7 +65,9 @@ function PostBody<P extends Post>({ post, nodes, paint, system }: {
     {system.time && <span className="th-sys-when">· {system.time}</span>}
   </div>;
   // Plus B owns the contents of this row, including the inline message controls.
-  return <div ref={ref} tabIndex={-1} />;
+  return <div ref={ref} tabIndex={-1}>
+    {placement && createPortal(<ThreadReplyQuote {...placement} />, placement.before.parentElement!)}
+  </div>;
 }
 
 function ThreadWait() {
@@ -73,11 +86,13 @@ function ThreadWait() {
 }
 
 export function createChannelPosts<P extends Post>(createRoot: MountRoot, element: HTMLElement,
-  paint: (node: HTMLDivElement, post: P) => void, describeSystem?: (post: P) => SystemPost | undefined) {
+  paint: PaintPost<P>, describeSystem?: (post: P) => SystemPost | undefined) {
   const root = createRoot(element);
   const nodes = new Map<string, HTMLDivElement>();
+  const repaints = new Map<string, (post: P) => void>();
   return {
     nodes,
+    repaint(post: P) { flushSync(() => repaints.get(post.id)?.(post)); },
     show({ posts = [], older, empty, dayLabel, loading, loadingKind, error, activity }: Rows<P> = {}) {
       let day: string | undefined;
       const rows: ReactNode[] = [];
@@ -87,7 +102,7 @@ export function createChannelPosts<P extends Post>(createRoot: MountRoot, elemen
           if (next !== day) rows.push(<div key={`day:${post.id}`} className="ch-day" data-day={next}><span>{dayLabel(post.at)}</span></div>);
           day = next;
         }
-        rows.push(<PostBody key={post.id} post={post} nodes={nodes} paint={paint}
+        rows.push(<PostBody key={post.id} post={post} nodes={nodes} paint={paint} repaints={repaints}
           system={describeSystem?.(post)} />);
       }
       flushSync(() => root.render(<>
