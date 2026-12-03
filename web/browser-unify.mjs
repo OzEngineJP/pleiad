@@ -1,5 +1,5 @@
 import { t, has } from './i18n.mjs';
-import { createTabStrip, browserButton, browserIcon } from './tab-strip.mjs';
+import { createTabStrip, browserIcon } from './tab-strip.mjs';
 import { createCombo } from './combo.mjs';
 import { runMark } from './arc.mjs';
 import { createAddressBar, hasFileViews } from './address-bar.mjs';
@@ -582,7 +582,7 @@ export function createBrowserUnify(deps = {}) {
     conv.root.hidden = convs.length < 2;
     if (convs.length >= 2) conv.set(shown);
     const running = shown ? windowsTbl?.operating?.(shown) === true : false;
-    convRun.hidden = ovRun.hidden = !running;
+    convRun.hidden = !running;
   }
   const tabRow = document.createElement('div'); tabRow.className = 'bu-tabrow';
   tabRow.append(conv.root, ...strip.items);
@@ -590,23 +590,21 @@ export function createBrowserUnify(deps = {}) {
   address.root.append(loadLine);
   // ---- スマホの一覧（[N]）: 上段は閉じる・会話の切替・＋。カードは選んだ会話のタブだけ ----
   const overview = document.createElement('div'); overview.className = 'bu-overview'; overview.hidden = true;
-  const ovBack = browserButton('back', t('tabs:strip.closeList'), () => { closeOverview(); paintControl(); });
-  const ovNew = browserButton('plus', t('tabs:strip.new'), () => { closeOverview(); navigate('new').catch(failed); });
   const ovConv = createCombo({ ariaLabel: t('browser.chromeWindow.pickConversation'), cls: 'bu-conv', strict: true, options: convOptions,
     onCommit: id => onPickConv(id) });
-  const ovRun = runMark(); ovRun.hidden = true; ovConv.root.prepend(ovRun);
-  const ovCards = document.createElement('div'); ovCards.className = 'bu-ov-cards';
-  const ovHead = document.createElement('div'); ovHead.className = 'bu-ov-head'; ovHead.append(ovBack, ovConv.root, ovNew);
-  overview.append(ovHead, ovCards); root.append(overview, downloads.pop, downloads.sheet);
+  root.append(overview, downloads.pop, downloads.sheet);
   let badge = null, overviewContent = null;
   const thumbnail = ({ sessionId, targetId }) => operations.address({ sessionId, input: '', targetId, thumbnail: true });
   function paintOverview() {
     if (overview.hidden) return;
     const convs = convList();
-    ovConv.root.hidden = convs.length < 2;
     if (convs.length >= 2) ovConv.set(session());
+    const shown = session();
     const props = {
       tabs: tabs(), current: current()?.targetId, label: tabLabel, thumbnail, translate: t, onPick: pick,
+      onCloseList: () => { closeOverview(); paintControl(); },
+      onNew: () => { closeOverview(); navigate('new').catch(failed); },
+      conversation: { picker: ovConv.root, visible: convs.length >= 2, running: shown ? windowsTbl?.operating?.(shown) === true : false },
       onClose: tab => {
         void navigate('close', { targetId: tab.targetId }).then(result => {
           if (result?.blocked || session() !== tab.sessionId) return;
@@ -616,7 +614,7 @@ export function createBrowserUnify(deps = {}) {
       },
     };
     if (overviewContent) overviewContent.update(props);
-    else overviewContent = deps.mountBrowserOverview(ovCards, props);
+    else overviewContent = deps.mountBrowserOverview(overview, props);
   }
   function closeOverview() {
     overview.hidden = true;

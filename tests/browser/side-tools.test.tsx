@@ -15,6 +15,7 @@ import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
 import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
 import { BrowserControlBadge } from '../../web/ui/side-tools/BrowserControlBadge';
+import { BrowserOverview } from '../../web/ui/side-tools/BrowserOverview';
 import { ChromeSurface } from '../../web/ui/side-tools/ChromeSurface';
 import { ContextAmount } from '../../web/ui/side-tools/ContextAmount';
 import { ContextPlace } from '../../web/ui/side-tools/ContextPlace';
@@ -115,6 +116,29 @@ test('file actions use the shared menu icons and activate the chosen file action
   expect(save.querySelector('svg')).not.toBeNull();
   fireEvent.click(save);
   expect(run).toHaveBeenCalledWith('save');
+});
+
+test('the mobile browser overview renders its head and keeps the conversation picker mounted', () => {
+  const picker = document.createElement('label');
+  picker.className = 'bu-conv';
+  const closeList = vi.fn(), openNew = vi.fn(), pick = vi.fn(), closeTab = vi.fn();
+  const props = {
+    tabs: [{ sessionId: 's', targetId: 'one', page: { kind: 'web' }, local: false }],
+    current: 'one', label: () => 'Example', thumbnail: vi.fn(async () => ({})), translate: (key: string) => key,
+    onPick: pick, onClose: closeTab, onCloseList: closeList, onNew: openNew,
+    conversation: { picker, visible: true, running: true },
+  };
+  const { container, rerender } = render(<BrowserOverview {...props} />);
+  expect(container.querySelector('.bu-ov-head .bu-conv')).toBe(picker);
+  expect(picker.querySelector('.run')).not.toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'tabs:strip.closeList' }));
+  fireEvent.click(screen.getByRole('button', { name: 'tabs:strip.new' }));
+  expect(closeList).toHaveBeenCalledOnce();
+  expect(openNew).toHaveBeenCalledOnce();
+  rerender(<BrowserOverview {...props} conversation={{ picker, visible: false, running: false }} />);
+  expect(container.querySelector('.bu-ov-head .bu-conv')).toBe(picker);
+  expect(picker.hidden).toBe(true);
+  expect(picker.querySelector('.run')).toBeNull();
 });
 
 test('the shared difference shows signs, folds unchanged lines, and displays file text literally', () => {

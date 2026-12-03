@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { tabFavicon } from '../../browser-icon-paths.mjs';
 import { Button } from '../components/Button';
+import { RunningMark } from '../components/RunningMark';
 import { BrowserIcon } from './BrowserIcon';
 import type { SideToolsTranslation } from './translations';
 
@@ -13,7 +15,27 @@ export type BrowserOverviewProps = {
   translate: SideToolsTranslation;
   onPick: (tab: OverviewTab) => void;
   onClose: (tab: OverviewTab) => void;
+  onCloseList: () => void;
+  onNew: () => void;
+  conversation: { picker: HTMLElement; visible: boolean; running: boolean };
 };
+
+function ConversationPicker({ picker, visible, running }: BrowserOverviewProps['conversation']) {
+  const host = useRef<HTMLSpanElement>(null);
+  const [mounted, setMounted] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const parent = host.current;
+    if (!parent) return;
+    parent.append(picker);
+    setMounted(picker);
+    return () => { picker.remove(); setMounted(null); };
+  }, [picker]);
+  useLayoutEffect(() => { picker.hidden = !visible; }, [picker, visible]);
+  return <>
+    <span ref={host} style={{ display: 'contents' }} hidden={!visible} />
+    {mounted && running ? createPortal(<RunningMark />, mounted) : null}
+  </>;
+}
 
 function Thumbnail({ sessionId, targetId, load }: { sessionId: string; targetId: string; load: BrowserOverviewProps['thumbnail'] }) {
   const [data, setData] = useState<string>();
@@ -25,8 +47,8 @@ function Thumbnail({ sessionId, targetId, load }: { sessionId: string; targetId:
   return <img alt="" className="bu-card-preview" src={data ? `data:image/jpeg;base64,${data}` : undefined} />;
 }
 
-export function BrowserOverview({ tabs, current, label, thumbnail, translate: t, onPick, onClose }: BrowserOverviewProps) {
-  return tabs.map(tab => {
+export function BrowserOverview({ tabs, current, label, thumbnail, translate: t, onPick, onClose, onCloseList, onNew, conversation }: BrowserOverviewProps) {
+  const cards = tabs.map(tab => {
     const name = label(tab);
     const close = t('tabs:strip.close', { title: name });
     const favicon = tabFavicon(tab);
@@ -44,4 +66,16 @@ export function BrowserOverview({ tabs, current, label, thumbnail, translate: t,
       </Button>
     </div>;
   });
+  return <>
+    <div className="bu-ov-head">
+      <Button className="bu-icon" title={t('tabs:strip.closeList')} aria-label={t('tabs:strip.closeList')} onClick={onCloseList}>
+        <BrowserIcon name="back" />
+      </Button>
+      <ConversationPicker {...conversation} />
+      <Button className="bu-icon" title={t('tabs:strip.new')} aria-label={t('tabs:strip.new')} onClick={onNew}>
+        <BrowserIcon name="plus" />
+      </Button>
+    </div>
+    <div className="bu-ov-cards">{cards}</div>
+  </>;
 }
