@@ -1,6 +1,6 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { chevRightIcon, panelIcon } from './icons.mjs';
+import { panelIcon } from './icons.mjs';
 
 const storageKey = 'pleiad.todoTabs';
 const conversation = { type: 'conversation', key: 'conversation' };
@@ -73,13 +73,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
   }
   const tabs = () => directBotMode ? [bot] : [conversation, ...(bot ? [bot] : []), ...tabRefs];
   const activeButton = () => rail.querySelector('[aria-selected="true"]');
-  const status = message => {
-    const node = el('p', 'td-tab-state', label(message));
-    node.setAttribute('role', 'status');
-    return node;
-  };
-
-  const { drawTabRail, presentBoard } = mountTabs(rail, alternate, panel, label('lists'),
+  const { drawTabRail, presentBoard, picker } = mountTabs(rail, alternate, chooser, panel, label('lists'),
     id => { const ref = tabs().find(tab => tab.key === id); if (ref) activate(ref, { focus: true }); },
     id => { const ref = tabRefs.find(tab => tab.key === id); if (ref) remove(ref); });
   function drawTabs() {
@@ -162,7 +156,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
   function closeChooser(focus = true) {
     if (!mode) return false;
     mode = ''; chooserEpoch++;
-    chooser.replaceChildren();
+    picker.show(null);
     chooser.hidden = true;
     panel.hidden = false;
     add.setAttribute('aria-expanded', 'false');
@@ -178,18 +172,6 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     from.setAttribute('aria-expanded', 'true');
     showChooser(next);
   }
-  function option(name, fn, detail, arrow = false) {
-    const line = button('td-tab-option', '', fn);
-    const text = el('span', 'td-tab-option-text', name);
-    if (detail) text.append(el('small', '', detail));
-    line.append(text);
-    if (arrow) {
-      const icon = el('span', 'td-tab-chevron');
-      icon.innerHTML = chevRightIcon;
-      line.append(icon);
-    }
-    return line;
-  }
   function choose(ref) { activate(ref, { focus: true }); }
   function boardNotice(error, retry) {
     if (error?.code === 'TODO_BOARDS_SIGN_IN') {
@@ -200,79 +182,42 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     if (error?.code === 'TODO_BOARDS_FORBIDDEN') return { text: label('noAccess') };
     return { text: label('unavailable'), actionLabel: label('retry'), onAction: retry };
   }
-  function boardError(error, retry) {
-    const { text, actionLabel, onAction } = boardNotice(error, retry);
-    const message = status('unavailable');
-    message.textContent = text;
-    return actionLabel ? [message, button('td-tab-action', actionLabel, onAction)] : [message];
-  }
-  function createForm(content, stillHere, targets) {
+  function createForm(stillHere, targets) {
     const isBoard = targets !== undefined;
-    const form = el('form', 'td-tab-form');
-    const field = el('label', '', label(isBoard ? 'boardName' : 'listName'));
-    const input = el('input', 'field');
-    input.required = true;
-    input.maxLength = isBoard ? 100 : 80;
-    input.autocomplete = 'off';
-    field.append(input);
-
-    let select;
-    if (targets?.length > 1) {
-      const targetField = el('label', '', label('boardTarget'));
-      select = el('select', 'field ui-select');
-      select.required = true;
-      const placeholder = new Option(label('selectWorkspace'), '', true, true);
-      placeholder.disabled = true;
-      select.append(placeholder, ...targets.map(({ workspaceName }, index) => new Option(workspaceName, String(index))));
-      targetField.append(select);
-      form.append(targetField);
-    }
-    form.append(field);
-    const submit = button(isBoard ? 'btn btn-primary' : 'td-tab-action', label('create'), null);
-    submit.type = 'submit';
-    const error = status(isBoard ? 'boardCreateFailed' : 'createFailed');
-    error.textContent = '';
-    if (isBoard) {
-      const cancel = button('btn', label('cancel'), () => showChooser('add'));
-      const actions = el('div', 'td-tab-form-actions');
-      actions.append(cancel, submit);
-      form.append(actions);
-    } else form.append(submit);
-    content.replaceChildren(form, error);
-    form.onsubmit = async event => {
-      event.preventDefault();
-      const name = input.value.trim();
-      const account = plusAccount;
-      const place = targets?.[select?.value ?? 0];
-      if (!name || submit.disabled || (isBoard && (!account || !place))) return;
-      submit.disabled = input.readOnly = true;
-      if (select) select.disabled = true;
-      error.textContent = '';
-      try {
-        if (isBoard) {
-          const { tenantId, workspaceId } = place;
-          const info = await invoke('todoBoards.create', { tenantId, workspaceId, title: name });
-          if (account !== plusAccount) return;
-          const ref = boardRef(info);
-          remember(ref);
-          if (stillHere()) {
-            titles.set(ref.key, info);
-            activate(ref, { focus: true, record: false });
+    return {
+      kind: 'form',
+      form: {
+        nameLabel: label(isBoard ? 'boardName' : 'listName'),
+        submitLabel: label('create'), maxLength: isBoard ? 100 : 80,
+        targets: targets?.map(({ workspaceName }) => ({ name: workspaceName })),
+        targetLabel: label('boardTarget'), chooseLabel: label('selectWorkspace'),
+        cancelLabel: label('cancel'), cancel: isBoard ? () => showChooser('add') : undefined,
+        async submit(name, target) {
+          const account = plusAccount;
+          const place = targets?.[target];
+          if (isBoard && (!account || !place)) return;
+          try {
+            if (isBoard) {
+              const { tenantId, workspaceId } = place;
+              const info = await invoke('todoBoards.create', { tenantId, workspaceId, title: name });
+              if (account !== plusAccount) return;
+              const ref = boardRef(info);
+              remember(ref);
+              if (stillHere()) {
+                titles.set(ref.key, info);
+                activate(ref, { focus: true, record: false });
+              }
+            } else {
+              const ref = listRef(await invoke('todoLists.create', { name }));
+              if (stillHere()) choose(ref);
+            }
+          } catch (failure) {
+            if (stillHere()) return label(!isBoard ? 'createFailed'
+              : failure?.code === 'TODO_BOARDS_FORBIDDEN' ? 'boardCreateForbidden' : 'boardCreateFailed');
           }
-        } else {
-          const ref = listRef(await invoke('todoLists.create', { name }));
-          if (stillHere()) choose(ref);
-        }
-      } catch (failure) {
-        if (stillHere()) error.textContent = label(!isBoard ? 'createFailed'
-          : failure?.code === 'TODO_BOARDS_FORBIDDEN' ? 'boardCreateForbidden' : 'boardCreateFailed');
-      } finally {
-        submit.disabled = input.readOnly = false;
-        if (select) select.disabled = false;
-        if (stillHere() && document.activeElement === document.body) input.focus({ preventScroll: true });
-      }
+        },
+      },
     };
-    return select ?? input;
   }
   function showChooser(next) {
     mode = next;
@@ -280,140 +225,107 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     panel.hidden = true;
     chooser.hidden = false;
     chooser.scrollTop = 0;
-    const title = el('h3', '', label(next === 'all' ? 'allTabs' : next === 'add' ? 'addTab' : next));
-    title.id = `${panelId}-chooser-title`;
-    title.tabIndex = -1;
-    const back = button('td-tab-tool', '‹', () => showChooser('add'));
-    back.setAttribute('aria-label', label('back'));
-    const close = button('td-tab-tool', '×', () => closeChooser());
-    close.setAttribute('aria-label', label('closePicker'));
-    const top = el('div', 'td-tab-pickerhead');
-    if (!['add', 'all'].includes(next)) top.append(back);
-    top.append(title, close);
-    const content = el('div', 'td-tab-options');
-    chooser.replaceChildren(top, content);
     const stillHere = () => epoch === chooserEpoch;
+    const back = () => showChooser('add');
+    const retry = () => showChooser(next);
+    const render = content => picker.show({
+      panelId, epoch, title: label(next === 'all' ? 'allTabs' : next === 'add' ? 'addTab' : next),
+      backLabel: ['add', 'all'].includes(next) ? undefined : label('back'),
+      back, closeLabel: label('closePicker'), close: () => closeChooser(), content,
+    });
+    const notice = text => render({ kind: 'notice', notice: { text: label(text) } });
     if (next === 'all') {
-      content.append(...tabs().map(ref => {
+      const renderTabs = () => render({ kind: 'choices', rows: true, choices: tabs().map(ref => {
         const name = nameOf(ref);
         const detail = ref.type === 'board' ? boardInfo(titles.get(ref.key) ?? {})
           : ref.type === 'list' ? label('standalone') : '';
-        const pick = option(name, () => choose(ref), detail);
-        if (active.key === ref.key) pick.setAttribute('aria-current', 'true');
-        const row = el('div', 'td-tab-option-row');
-        row.append(pick);
-        if (ref !== conversation) {
-          const detach = button('td-tab-close', '×', () => {
+        return {
+          key: ref.key, name, detail, current: active.key === ref.key, pick: () => choose(ref),
+          removeLabel: t('todoTabs.closeNamed', { name }),
+          remove: ref !== conversation ? () => {
+            const previous = tabs();
+            const index = previous.indexOf(ref);
             remove(ref);
-            if (mode === 'all') {
-              const nextPick = row.nextElementSibling?.firstElementChild ?? row.previousElementSibling?.firstElementChild;
-              row.remove();
-              nextPick?.focus({ preventScroll: true });
-            }
-          });
-          detach.title = t('todoTabs.closeNamed', { name });
-          detach.setAttribute('aria-label', detach.title);
-          row.append(detach);
-        }
-        return row;
-      }));
+            if (mode !== 'all') return;
+            renderTabs();
+            picker.focusChoice(previous[index + 1]?.key, previous[index - 1]?.key);
+          } : undefined,
+        };
+      }) });
+      renderTabs();
     } else if (next === 'add') {
-      const recent = el('div', 'td-tab-recents');
-      content.append(recent,
-        option(label('newList'), () => showChooser('newList'), '', true),
-        option(label('existing'), () => showChooser('existing'), '', true),
-        option(label('board'), () => showChooser('board'), '', true));
-      if (plusAccount) content.append(option(label('newBoard'), () => showChooser('newBoard'), '', true));
+      const kinds = ['newList', 'existing', 'board'];
+      if (plusAccount) kinds.push('newBoard');
+      const choices = kinds.map(key => ({ key, name: label(key), arrow: true, pick: () => showChooser(key) }));
       const refs = saved().recent;
-      const lists = new Map();
-      const boards = new Map();
+      const available = new Map();
       const drawRecent = () => {
         if (!stillHere()) return;
-        const options = refs.flatMap(ref => {
-          const info = ref.type === 'board' ? boards.get(ref.key) : lists.get(ref.key);
+        const recent = refs.flatMap(ref => {
+          const info = available.get(ref.key);
           if (!info) return [];
-          const pick = option(info.title ?? info.name, () => {
-            if (ref.type === 'board') titles.set(ref.key, info);
-            choose(ref);
-          }, ref.type === 'board' ? boardInfo(info) : label('standalone'));
-          pick.dataset.recentKey = ref.key;
-          return [pick];
+          return [{ key: ref.key, name: info.title ?? info.name,
+            detail: ref.type === 'board' ? boardInfo(info) : label('standalone'),
+            pick: () => { if (ref.type === 'board') titles.set(ref.key, info); choose(ref); } }];
         }).slice(0, 3);
-        const focus = document.activeElement?.dataset.recentKey;
-        recent.replaceChildren(...(options.length ? [el('h4', '', label('recent')), ...options] : []));
-        if (focus) (options.find(option => option.dataset.recentKey === focus) ?? options[0] ?? title).focus({ preventScroll: true });
+        const focus = chooser.ownerDocument.activeElement?.dataset.recentKey;
+        render({ kind: 'choices', choices, recent, recentLabel: label('recent') });
+        if (focus && !recent.some(item => item.key === focus)) picker.focusChoice(focus, recent[0]?.key);
       };
+      drawRecent();
       if (refs.some(ref => ref.type === 'list')) {
-        void invoke('todoLists.catalog').then(({ lists: results }) => {
-          for (const entry of results.map(listRef)) lists.set(entry.key, entry);
+        void invoke('todoLists.catalog').then(({ lists }) => {
+          for (const entry of lists.map(listRef)) available.set(entry.key, entry);
           drawRecent();
         }).catch(() => {});
       }
       if (refs.some(ref => ref.type === 'board')) {
-        void invoke('todoBoards.catalog').then(({ boards: results }) => {
-          if (!stillHere()) return;
-          for (const entry of results) boards.set(boardRef(entry).key, entry);
+        void invoke('todoBoards.catalog').then(({ boards }) => {
+          for (const entry of boards) available.set(boardRef(entry).key, entry);
           drawRecent();
         }).catch(() => {});
       }
     } else if (next === 'newList') {
-      createForm(content, stillHere).focus({ preventScroll: true });
+      render(createForm(stillHere));
+      picker.focusField();
       return;
     } else if (next === 'newBoard') {
-      content.append(status('loading'));
+      notice('loading');
       void invoke('todoBoards.targets').then(({ targets }) => {
         if (!stillHere()) return;
-        if (!targets.length) {
-          content.replaceChildren(status('noBoardTargets'));
-          return;
-        }
-        const focus = createForm(content, stillHere, targets);
-        if (document.activeElement === title) focus.focus({ preventScroll: true });
+        if (!targets.length) { notice('noBoardTargets'); return; }
+        const hadFocus = chooser.ownerDocument.activeElement === picker.heading();
+        render(createForm(stillHere, targets));
+        if (hadFocus) picker.focusField();
       }).catch(error => {
         if (!stillHere()) return;
-        content.replaceChildren(...(error?.code === 'TODO_BOARDS_FORBIDDEN'
-          ? [status('noBoardTargets')] : boardError(error, () => showChooser(next))));
+        if (error?.code === 'TODO_BOARDS_FORBIDDEN') notice('noBoardTargets');
+        else render({ kind: 'notice', notice: boardNotice(error, retry) });
       });
     } else {
       const isBoard = next === 'board';
-      content.append(status('loading'));
+      notice('loading');
       void invoke(isBoard ? 'todoBoards.catalog' : 'todoLists.catalog').then(result => {
         if (!stillHere()) return;
         const candidates = isBoard ? result.boards : result.lists;
-        if (!candidates.length) {
-          content.replaceChildren(status(isBoard ? 'noBoards' : 'noLists'));
-          return;
-        }
-        const search = el('input', 'field td-tab-search');
-        search.type = 'search';
-        search.placeholder = label(isBoard ? 'searchBoards' : 'searchLists');
-        search.setAttribute('aria-label', search.placeholder);
-        const matches = el('div', '');
-        const entries = candidates.map(info => {
-          const name = isBoard ? info.title : info.name;
-          const detail = isBoard ? boardInfo(info) : '';
-          const pick = option(name, () => {
+        if (!candidates.length) { notice(isBoard ? 'noBoards' : 'noLists'); return; }
+        render({
+          kind: 'search', searchLabel: label(isBoard ? 'searchBoards' : 'searchLists'), noMatches: label('noMatches'),
+          choices: candidates.map(info => {
             const ref = isBoard ? boardRef(info) : listRef(info);
-            if (isBoard) titles.set(ref.key, info);
-            choose(ref);
-          }, detail);
-          return { pick, terms: `${name} ${detail}`.toLocaleLowerCase() };
+            return {
+              key: ref.key, name: isBoard ? info.title : info.name, detail: isBoard ? boardInfo(info) : '',
+              pick: () => { if (isBoard) titles.set(ref.key, info); choose(ref); },
+            };
+          }),
         });
-        const updateMatches = () => {
-          const term = search.value.trim().toLocaleLowerCase();
-          const options = entries.filter(({ terms }) => terms.includes(term)).map(({ pick }) => pick);
-          matches.replaceChildren(...(options.length ? options : [status('noMatches')]));
-        };
-        search.oninput = updateMatches;
-        updateMatches();
-        content.replaceChildren(search, matches);
       }).catch(error => {
         if (!stillHere()) return;
-        content.replaceChildren(...(isBoard ? boardError(error, () => showChooser(next))
-          : [status('listFailed'), button('td-tab-action', label('retry'), () => showChooser(next))]));
+        render({ kind: 'notice', notice: isBoard ? boardNotice(error, retry)
+          : { text: label('listFailed'), actionLabel: label('retry'), onAction: retry } });
       });
     }
-    title.focus({ preventScroll: true });
+    picker.focusHeading();
   }
 
   function drawBoard(busy = false) {

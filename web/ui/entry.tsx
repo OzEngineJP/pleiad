@@ -39,6 +39,7 @@ import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMe
 import { TaskChrome, type TaskChromeProps } from './conversation-support/TaskChrome';
 import * as todoPresentation from './conversation-support/TodoPresentation';
 import { mountTodoBoard as presentTodoBoard } from './conversation-support/TodoBoard';
+import { mountTodoChooser } from './conversation-support/TodoChooser';
 import { mountMarkdownToolbar } from './conversation-support/MarkdownToolbar';
 import { mountWindowNotice } from './frame/WindowNotice';
 import { mountWindowLayer } from './frame/WindowLayer';
@@ -365,11 +366,12 @@ export const createWindowNotice = mountAt(mountWindowNotice);
 export const presentWindowLayer = mountAt(mountWindowLayer);
 export const createMobileNotifyBand = (host: HTMLElement) => presentMobileNotifyBand(host, createRoot);
 export function mountTodoTabs(
-  rail: HTMLElement, board: HTMLElement, ...args: Parameters<typeof todoPresentation.mountTodoTabs> extends [unknown, ...infer Args] ? Args : never
+  rail: HTMLElement, board: HTMLElement, chooser: HTMLElement, ...args: Parameters<typeof todoPresentation.mountTodoTabs> extends [unknown, ...infer Args] ? Args : never
 ) {
   return {
     drawTabRail: todoPresentation.mountTodoTabs(createRoot(rail), ...args),
     presentBoard: presentTodoBoard(createRoot(board)),
+    picker: mountTodoChooser(createRoot(chooser)),
   };
 }
 export const mountTodoRename = mountAt(todoPresentation.mountTodoRename);
