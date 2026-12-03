@@ -137,7 +137,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
     rows: [...document.querySelectorAll('#workList .bg-row')].map((r) => ({ name: r.querySelector('.bg-row-name')?.textContent, time: r.querySelector('.bg-row-time')?.textContent, mark: Boolean(r.querySelector('.run, svg')), command: Boolean(r.querySelector('.bg-row-title.mono')), bot: r.closest('.work-list-group')?.querySelector('.bg-bot')?.textContent })),
     count: document.getElementById('workCount').textContent,
   }));
-  check(modal.title === 'サブエージェント' && modal.groups.includes('Owl') && modal.groups.includes('Lynx') && modal.groups.length === 2, 'the list is grouped by bot', modal);
+  check(modal.title === 'バックグラウンド' && modal.groups.includes('Owl') && modal.groups.includes('Lynx') && modal.groups.length === 2, 'the list is grouped by bot', modal);
   const kids = modal.rows.filter((r) => !r.command), cmds = modal.rows.filter((r) => r.command);
   check(kids.length === 3 && kids.every((r) => r.name && r.time && r.mark), 'each child shows a mark, its title and the elapsed time / done time', modal);
   // 委譲の子（active-shell）が抱える裏のコマンドも、Chats と同じ集合として、親をたどった根の bot の見出しの下に出る
@@ -159,7 +159,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   await go.click({ force: true });
   await until(async () => page.evaluate(() => document.getElementById('workDialog').open), 'dialog from the card arrow');
   const selected = await page.evaluate(() => ({ title: document.getElementById('workTitle').textContent, current: Boolean(document.querySelector('#workList .bg-row[aria-current]')) }));
-  check(selected.title === 'サブエージェント' && selected.current, 'the card arrow opens the thread list with that child selected', selected);
+  check(selected.title === 'バックグラウンド' && selected.current, 'the card arrow opens the thread list with that child selected', selected);
   await page.keyboard.press('Escape');
 
   // ================================================================ 裏のコマンドだけのスレッド（Chats と同じ集合: 入口の数・bot の見出しの下の行）
@@ -178,7 +178,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
     rows: [...document.querySelectorAll('#workList .bg-row')].map((r) => r.querySelector('.bg-row-name')?.textContent),
     count: document.getElementById('workCount').textContent,
   }));
-  check(term.title === 'サブエージェント' && term.groups.join() === 'Owl' && term.rows.join() === 'npm run dev', 'the command row sits under its bot heading', term);
+  check(term.title === 'バックグラウンド' && term.groups.join() === 'Owl' && term.rows.join() === 'npm run dev', 'the command row sits under its bot heading', term);
   check(/実行中 1 · 完了 0/.test(term.count), 'the header counts the running command', term.count);
   await page.keyboard.press('Escape');
   await until(async () => page.evaluate(() => !document.getElementById('workDialog').open), 'command dialog closed');

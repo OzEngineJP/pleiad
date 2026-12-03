@@ -464,7 +464,6 @@ export function createClientWorkSupport(dependencies) {
   /** ダイアログを開く。key を渡すとその項目を選んだ状態で開く（会話の中のカードから） */
   function openWork(key, scope = null) {
     bg.scope = scope;
-    dependencies.$('workTitle').textContent = scope ? t('dialog.work.titleSub') : t('dialog.work.title');
     bg.shownEnded = 10;
     if (typeof key === 'string') {
       const rows = dialogItems().filter(x => x.group === 'agent' && !(x.rootLive ?? x.live));
