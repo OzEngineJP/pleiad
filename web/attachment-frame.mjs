@@ -4,6 +4,7 @@
 // 0〜150ms は無地の枠、150ms を越えたら光（1.6 秒で左から右へ）、読めたら 240ms のフェードで差し替える。
 // 読めなかったら同じ枠の大きさのまま「読み込めませんでした」と「もう一度」。
 import { t } from './i18n.mjs';
+import { loadReactEntry } from './react-entry.mjs';
 
 /** 縮小の最大（style.css の .msg-att-zoom img と同じ。700px 以下は 220px） */
 const MAX_H = 144;
@@ -43,7 +44,7 @@ export async function hydrateFrames(root) {
     for (const view of previous.views) view.dispose();
   }
   if (!frames.length) return;
-  const { mountPendingAttachment } = await import('./generated/react.mjs');
+  const { mountPendingAttachment } = await loadReactEntry();
   if (mounted.get(root) !== current) return;
   for (const frame of frames) {
     if (root.contains(frame)) current.views.push(mountPendingAttachment(frame));

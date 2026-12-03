@@ -80,6 +80,7 @@ import { WorktreeList, type WorktreeListProps } from './side-tools/WorktreeList'
 import { PhoneInputSheet, type PhoneInputSheetProps } from './side-tools/PhoneInputSheet';
 import { PendingAttachment } from './side-tools/PendingAttachment';
 import { ComputerCaptureDialog } from './side-tools/ComputerCaptureDialog';
+import { registerReactEntry } from '../react-entry.mjs';
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
 import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
@@ -679,3 +680,6 @@ export function registerPlusBrowserSettings(open: NonNullable<FrameState['plusSe
 }
 
 export const mountHeaderUsage = (chip: HTMLElement, title: HTMLElement, body: HTMLElement) => presentHeaderUsage(createRoot, chip, title, body);
+
+// 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。
+registerReactEntry({ mountPendingAttachment, mountAuthLinks, mountLineDifference, mountComputerCaptureDialog });

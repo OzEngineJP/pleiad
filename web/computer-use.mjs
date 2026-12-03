@@ -3,6 +3,7 @@
 // 履歴の React 部品へ表示データを渡し、撮った画面の拡大と、別の会話を待つ行を扱う。
 import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
+import { loadReactEntry } from "./react-entry.mjs";
 
 export const COMPUTER_PREFIX = "mcp__ply_computer__";
 /** ply_computer のツールか（Claude・Codex・agy のどれも、正規化でこの名前にそろう） */
@@ -210,7 +211,7 @@ let captureRequest = 0;
 export async function openShots(captures, index = 0, opener = document.activeElement) {
   if (!captures.length) return;
   const request = ++captureRequest;
-  const { mountComputerCaptureDialog } = await import('./generated/react.mjs');
+  const { mountComputerCaptureDialog } = await loadReactEntry();
   if (request !== captureRequest) return;
   closeCapture?.();
   const close = () => {

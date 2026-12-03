@@ -8,6 +8,7 @@ import { t } from './i18n.mjs';
 import { codeBlock } from './render.mjs';
 import { copyIcon } from './icons.mjs';
 import { lineDiff, diffView } from './line-diff.mjs';
+import { loadReactEntry } from './react-entry.mjs';
 
 export const HOOK_AGENTS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['antigravity', 'Antigravity']];
 /** Pleiad がそろえるときの渡し先（ネイティブの Hooks の表を持たず、Pleiad が Claude Code の形を真似て渡す Devin CLI・OpenCode・Grok Build を足す。core/hooks-config.mjs の UNIFY_TARGETS） */
@@ -337,7 +338,7 @@ export async function openHookSheet(ctx, opts = {}) {
     let mountLineDifference;
     try {
       [dry, { mountLineDifference }] = await Promise.all([
-        ctx.cmd('saveHooks', { items, dryRun: true }), import('./generated/react.mjs'),
+        ctx.cmd('saveHooks', { items, dryRun: true }), loadReactEntry(),
       ]);
     }
     catch (e) { box.replaceChildren(el('p', 'mcp-error', e.message), actsOf()); return; }
