@@ -64,6 +64,8 @@
 
   /* -- データベースの選択肢の色（Notion と同じ 10 色の名前）。選択肢の札の中の小さな点（svg の fill）にだけ使う。札の面は無彩色のまま（提案 2026-12-01） -- */
   --tag-default:#c4c7d4;--tag-gray:#8e93a8;--tag-brown:#a27a5c;--tag-orange:#d9822b;--tag-yellow:#c9a227;--tag-green:#3f9b6c;--tag-blue:#3a77c9;--tag-purple:#8a5cc7;--tag-pink:#c95b9b;--tag-red:#cf4d4d;
+  /* -- データベースの人の頭文字。選択肢の色を 35%、主の塗りへ 65% 寄せた 6 色。明暗で変えず、--on-fill に 4.5:1 以上を保つ。bot の --bc* とは別 -- */
+  --fill-avatar-1:#3a59ad;--fill-avatar-2:#3c668c;--fill-avatar-3:#5650ac;--fill-avatar-4:#5e5a87;--fill-avatar-5:#725d76;--fill-avatar-6:#6e4a82;
 
   /* -- 線（line）。会話の筋・枝・フォーカスの輪・光の走り。枠を引くためのものではない -- */
   --line:#c9cee0;             /* 会話の筋・脇の枝 */

@@ -577,6 +577,29 @@ export default async function (t) {
     t.ok('サブアイテムとボードの横のまとまり（groupBy）は saveView の設定で送り、読み戻せる',
       nestView?.operation === 'saveView' && nestView.body.settings.subItems === parentColumn && nestView.body.settings.groupBy === parentColumn
       && nested.settings.subItems === parentColumn && nested.settings.groupBy === parentColumn);
+    // merge の取り決め: 送られなかったキーは残し、null はそのキーを外す。中継は「無い」を空の filters・sorts に入れ替えない
+    const beforeOmit = await ok('getDatabase', { id: databaseId });
+    const nestedBoard = beforeOmit.views.find(view => view.id === addedBoard.id);
+    const { filters: _filters, sorts: _sorts, groupBy: _groupBy, subItems: _subItems, ...partialSettings } = nestedBoard.settings;
+    const omitMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: beforeOmit.revision, properties: beforeOmit.properties,
+      views: beforeOmit.views.map(view => view.id === addedBoard.id ? { ...view, name: 'ボード2（省略）', settings: partialSettings } : view) });
+    const [omittedSave] = writesSince(omitMark);
+    const afterOmit = definitionOf().views.find(view => view.id === addedBoard.id);
+    t.ok('ビューの保存で送らなかった filters・sorts・groupBy・subItems は Plus にも送らず残る',
+      omittedSave?.operation === 'saveView' && !Object.hasOwn(omittedSave.body.settings, 'filters') && !Object.hasOwn(omittedSave.body.settings, 'sorts')
+      && !Object.hasOwn(omittedSave.body.settings, 'groupBy') && !Object.hasOwn(omittedSave.body.settings, 'subItems')
+      && afterOmit.settings.filters.length === 1 && afterOmit.settings.groupBy === parentColumn && afterOmit.settings.subItems === parentColumn);
+    const beforeClear = await ok('getDatabase', { id: databaseId });
+    const clearMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: beforeClear.revision, properties: beforeClear.properties,
+      views: beforeClear.views.map(view => view.id === addedBoard.id
+        ? { ...view, settings: { ...view.settings, groupBy: null, subItems: null } } : view) });
+    const [clearSave] = writesSince(clearMark);
+    const afterClear = definitionOf().views.find(view => view.id === addedBoard.id);
+    t.ok('groupBy・subItems の null はそのまま Plus に送り、保存後は外れる',
+      clearSave?.operation === 'saveView' && clearSave.body.settings.groupBy === null && clearSave.body.settings.subItems === null
+      && !Object.hasOwn(afterClear.settings, 'groupBy') && !Object.hasOwn(afterClear.settings, 'subItems'));
     const beforeDelete = await ok('getDatabase', { id: databaseId });
     const deleteMark = marker();
     await ok('saveDatabase', { id: databaseId, ifRevision: beforeDelete.revision, properties: beforeDelete.properties,

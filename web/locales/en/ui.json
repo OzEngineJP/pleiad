@@ -5684,7 +5684,10 @@
       "rename": "Rename",
       "duplicate": "Duplicate",
       "delete": "Delete",
-      "deleted": "Deleted the view \"{{name}}\""
+      "deleted": "Deleted the view \"{{name}}\"",
+      "confirmDeleteTitle": "Delete the view \"{{name}}\"?",
+      "confirmDeleteButton": "Delete",
+      "inUse": "This view is published or linked from another page. Remove the publication or links before deleting it."
     },
     "database": {
       "actions": "Database actions",
@@ -5735,8 +5738,7 @@
       "subItems": "Sub-items",
       "subItemName": "Sub-item name",
       "noParent": "No parent",
-      "backToParent": "Back to the parent {{row}}",
-      "parentNamed": "Parent: {{row}}"
+      "backToParent": "Back to the parent {{row}}"
     },
     "transfer": {
       "importTitle": "Import",

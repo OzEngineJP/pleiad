@@ -160,21 +160,29 @@ export function ViewOptions({ data, onSave }: { data: ViewData; onSave: (view: V
   const eligible = properties.filter(property => isViewField(view.kind, property));
   const parents = selfRelations(database);
   // Grouping is offered where the rows are drawn in groups (table, list) or lanes (board), never by the title
-  const groupable = capabilities.groupBy !== false && view.kind !== 'calendar';
+  const groupable = capabilities.groupBy === true && view.kind !== 'calendar';
   const groupChoices = properties.filter(property => property.id !== 'title' && (view.kind !== 'board' || property.id !== propertyId));
   return <EditorForm onSave={() => {
     const created: Property | undefined = subItems === newParent
       ? { id: crypto.randomUUID(), name: t('workspacePages.views.parentName'), kind: 'relation', databaseId: database.id, multiple: false } : undefined;
+    const clearGroup = groupable && !groupBy && view.settings.groupBy !== undefined;
+    const clearSubItems = capabilities.subItems === true && view.kind !== 'calendar' && !created && !subItems && view.settings.subItems !== undefined;
     const next = { ...view, name: name.trim() || viewNames[view.kind], settings: {
       ...view.settings, columns: created && view.settings.columns ? [...columns, created.id] : columns,
-      groupBy: groupable && groupBy ? groupBy : groupable ? undefined : view.settings.groupBy,
-      propertyId: propertyId || undefined, subItems: created?.id ?? (subItems || undefined),
+      groupBy: groupable ? groupBy || (clearGroup ? null : undefined) : view.settings.groupBy,
+      propertyId: propertyId || undefined,
+      subItems: capabilities.subItems === true && view.kind !== 'calendar'
+        ? created?.id ?? (subItems || (clearSubItems ? null : undefined)) : view.settings.subItems,
     } };
     return created ? onSave(next, [...database.properties, created]) : onSave(next);
   }}>
     <label>{t('workspacePages.views.name')}<DatabaseInput autoFocus value={name} onChange={event => setName(event.currentTarget.value)} /></label>
     {eligible.length > 0 && <label>{view.kind === 'board' ? t('workspacePages.views.boardColumn') : t('workspacePages.views.calendarDate')}
-      <DatabaseSelect value={propertyId} onChange={event => setPropertyId(event.currentTarget.value)}>
+      <DatabaseSelect value={propertyId} onChange={event => {
+        const next = event.currentTarget.value;
+        setPropertyId(next);
+        if (next === groupBy) setGroupBy('');
+      }}>
         {eligible.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
       </DatabaseSelect>
     </label>}
@@ -183,7 +191,7 @@ export function ViewOptions({ data, onSave }: { data: ViewData; onSave: (view: V
         <option value="">{t('workspacePages.views.noGrouping')}</option>
         {groupChoices.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
       </DatabaseSelect></label>}
-    {capabilities.subItems !== false && view.kind !== 'calendar' && <label>{t('workspacePages.views.subItems')}
+    {capabilities.subItems === true && view.kind !== 'calendar' && <label>{t('workspacePages.views.subItems')}
       <DatabaseSelect value={subItems} onChange={event => setSubItems(event.currentTarget.value)}>
         <option value="">{t('workspacePages.views.noSubItems')}</option>
         {parents.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}

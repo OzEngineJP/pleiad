@@ -209,18 +209,75 @@ function filterValue(property, type, op, value) {
   return cellValue({ ...property, kind }, value);
 }
 
-export function normalizeView(database, view, describe) {
-  requireValue(isObject(view) && isId(view.id) && isText(view.name) && viewKinds.includes(view.kind), 'Invalid view');
-  const { id, name, kind, settings = {} } = view;
+/**
+ * Merges one view's saved settings with the settings a client sent. A key the client did not send keeps its previous
+ * value, so an old client does not erase settings it does not know; null removes a key the client explicitly cleared.
+ * undefined is treated as absent (it cannot cross JSON).
+ */
+export function mergeViewSettings(previous = {}, incoming = {}) {
+  requireValue(isObject(previous) && isObject(incoming), 'Invalid view settings');
+  const merged = { ...previous };
+  for (const [key, value] of Object.entries(incoming)) {
+    if (value === undefined) continue;
+    if (value === null) delete merged[key];
+    else merged[key] = value;
+  }
+  return merged;
+}
+
+const FILTER_LIMIT = 20;
+const SORT_LIMIT = 8;
+const COLUMN_LIMIT = 100;
+
+function settingsField(properties, id) {
+  const property = id === 'title' ? title : properties.find(item => item?.id === id);
+  requireValue(property, 'Unknown property: ' + id);
+  return property;
+}
+
+// The type a column filters as. Plus marks a formula's checked result as type, the local store as resultType;
+// a rollup's type follows its operation, and the legacy reference is a list of row ids.
+function settingsType(property, typeOf) {
+  if (typeOf) return typeOf(property.id, property);
+  if (property.kind === 'formula') return property.resultType ?? property.type ?? 'text';
+  if (property.kind === 'rollup') return rollupType(property.operation);
+  if (property.kind === 'reference') return 'list';
+  return simpleTypes.get(property.kind);
+}
+
+/** Whether a column can hang sub-items: a legacy reference, or a relation whose target is this database. */
+function selfReference(property, databaseId) {
+  return property.kind === 'reference' || (property.kind === 'relation'
+    && (property.databaseId ?? property.targetDatabaseId) === databaseId);
+}
+
+/**
+ * Validates and normalizes the settings of one view against the database's columns. Unknown keys pass through:
+ * a newer client can save a setting this package does not know yet, while the merge above keeps it when an older
+ * client saves the view. The known keys follow the shared contract: filters and sorts, visible columns and widths,
+ * the title column's name, the board / calendar column, groupBy (a real column other than the title), subItems
+ * (a reference or a relation to the database itself), and conversation.
+ *
+ * properties are the database's columns (without the title). Options accept the view's kind for the board / calendar
+ * check and a typeOf(propertyId, property) callback for a host that checks formulas while it validates.
+ */
+export function normalizeViewSettings(settings, properties, { databaseId, kind, typeOf } = {}) {
   requireValue(isObject(settings), 'Invalid view settings');
-  const { columns, columnWidths, titleName, filters = [], sorts = [], propertyId, groupBy, subItems, conversation } = settings;
-  requireValue(Array.isArray(filters) && Array.isArray(sorts), 'Invalid filters or sorts');
+  requireValue(Array.isArray(properties), 'Invalid database properties');
+  const known = id => settingsField(properties, id);
+  const {
+    columns, columnWidths, titleName, filters = [], sorts = [], propertyId, groupBy, subItems, conversation,
+    ...rest
+  } = settings;
+  requireValue(Array.isArray(filters) && filters.length <= FILTER_LIMIT && Array.isArray(sorts) && sorts.length <= SORT_LIMIT,
+    'Invalid filters or sorts');
   const result = {
+    ...rest,
     filters: filters.map(entry => {
       requireValue(isObject(entry), 'Invalid filter');
       const { propertyId, op, value } = entry;
-      const property = known(database, propertyId);
-      const { type } = describe(database, propertyId);
+      const property = known(propertyId);
+      const type = settingsType(property, typeOf);
       if (['empty', 'not_empty'].includes(op)) return { propertyId, op };
       requireValue(['eq', 'ne'].includes(op) || (['lt', 'lte', 'gt', 'gte'].includes(op) && ['number', 'text', 'date'].includes(type))
         || (op === 'contains' && ['text', 'list'].includes(type)), 'Invalid filter operator');
@@ -228,18 +285,18 @@ export function normalizeView(database, view, describe) {
     }),
     sorts: sorts.map(entry => {
       requireValue(isObject(entry) && ['asc', 'desc'].includes(entry.direction), 'Invalid sort');
-      known(database, entry.propertyId);
+      known(entry.propertyId);
       return { propertyId: entry.propertyId, direction: entry.direction };
     }),
   };
   if (columns !== undefined) {
-    requireValue(Array.isArray(columns) && unique(columns), 'Invalid visible columns');
-    result.columns = columns.map(id => known(database, id).id);
+    requireValue(Array.isArray(columns) && columns.length <= COLUMN_LIMIT && unique(columns), 'Invalid visible columns');
+    result.columns = columns.map(id => known(id).id);
   }
   if (columnWidths !== undefined) {
     requireValue(isObject(columnWidths), 'Invalid column widths');
     result.columnWidths = Object.fromEntries(Object.entries(columnWidths).map(([id, width]) => {
-      known(database, id);
+      known(id);
       requireValue(Number.isSafeInteger(width) && width >= 48 && width <= 1200, 'Invalid column width');
       return [id, width];
     }));
@@ -248,26 +305,38 @@ export function normalizeView(database, view, describe) {
     requireValue(isText(titleName) && titleName.trim().length > 0, 'Invalid title column name');
     result.titleName = titleName.trim();
   }
-  if (kind === 'board' || kind === 'calendar') {
-    const property = known(database, propertyId);
-    requireValue(kind === 'board' ? property.kind === 'select' : describe(database, propertyId).type === 'date', 'Invalid board or calendar column');
-    result.propertyId = propertyId;
+  if (propertyId !== undefined || kind === 'board' || kind === 'calendar') {
+    const property = known(propertyId);
+    if (kind === 'board' || kind === 'calendar') {
+      requireValue(kind === 'board' ? property.kind === 'select' : settingsType(property, typeOf) === 'date',
+        'Invalid board or calendar column');
+    }
+    result.propertyId = property.id;
   }
   if (groupBy !== undefined) {
-    known(database, groupBy);
-    result.groupBy = groupBy;
+    requireValue(typeof groupBy === 'string' && groupBy !== 'title', 'Invalid group-by column');
+    result.groupBy = known(groupBy).id;
   }
-  // Sub-items nest rows under the row a relation of the database to itself points at
+  // Sub-items nest rows under the row a reference or a relation of the database to itself points at
   if (subItems !== undefined) {
-    const property = known(database, subItems);
-    requireValue(property.kind === 'relation' && property.databaseId === database.id, 'Invalid sub-items column');
-    result.subItems = subItems;
+    requireValue(typeof subItems === 'string' && subItems !== 'title', 'Invalid sub-items column');
+    const property = known(subItems);
+    requireValue(selfReference(property, databaseId), 'Invalid sub-items column');
+    result.subItems = property.id;
   }
   if (conversation !== undefined) {
     requireValue(typeof conversation === 'boolean', 'Invalid conversation setting');
     result.conversation = conversation;
   }
-  return { id, name, kind, settings: result };
+  return result;
+}
+
+export function normalizeView(database, view, describe) {
+  requireValue(isObject(view) && isId(view.id) && isText(view.name) && viewKinds.includes(view.kind), 'Invalid view');
+  const { id, name, kind, settings = {} } = view;
+  return { id, name, kind, settings: normalizeViewSettings(settings, database.properties, {
+    databaseId: database.id, kind, typeOf: propertyId => describe(database, propertyId).type,
+  }) };
 }
 
 // A file cell lists attachments of the row's own page; getAttachment checks that when the caller knows the row.

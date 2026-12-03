@@ -1,11 +1,3 @@
-:root {
-  --fill-avatar-1: #4a5a8c;
-  --fill-avatar-2: #2f6b6b;
-  --fill-avatar-3: #4f6a3a;
-  --fill-avatar-4: #6d4a78;
-  --fill-avatar-5: #8a4f3a;
-  --fill-avatar-6: #7a5f2a;
-}
 .workspace-db {
   min-inline-size: 0;
   color: var(--ink);
@@ -539,7 +531,7 @@ body.workspace-db-dragging { user-select: none; }
   font-size: .75rem;
   font-weight: 700;
 }
-/* 頭文字の丸は ID から決めた落ち着いた 6 色（--on-fill に対して 4.5:1 以上。ADR 0362 の --bc* は会話の色なので使わない） */
+/* 頭文字の丸は ID から決めた落ち着いた 6 色（選択肢の色を主色の塗りへ寄せたトークン。ADR 0362 の --bc* は会話の色なので使わない） */
 .workspace-db .workspace-db-avatar[data-color="2"] { background: var(--fill-avatar-2); color: var(--on-fill); }
 .workspace-db .workspace-db-avatar[data-color="3"] { background: var(--fill-avatar-3); color: var(--on-fill); }
 .workspace-db .workspace-db-avatar[data-color="4"] { background: var(--fill-avatar-4); color: var(--on-fill); }
@@ -759,6 +751,11 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
 .workspace-db-board-cell[data-drop] { background: var(--surface-sel); }
 .workspace-db-board-lanes > .workspace-db-board-add { justify-self: start; }
 .workspace-db-card-parent {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
   grid-column: 1 / -1;
   display: flex;
   align-items: center;

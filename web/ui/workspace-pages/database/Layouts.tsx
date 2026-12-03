@@ -528,9 +528,11 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
         onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setDragging(row); }}
         onDragEnd={() => { setDragging(undefined); setOver(undefined); }} />
       <Summary row={row} data={data} skip={[property?.id, laneField?.id, sub?.id]} />
-      {parentTitle && <span className="workspace-db-card-parent" aria-label={t('workspacePages.database.parentNamed', { row: parentTitle })}>
+      {parentTitle && parent && <DatabaseButton className="workspace-db-card-parent"
+        aria-label={t('workspacePages.actions.openNamed', { row: parentTitle })}
+        onClick={event => openRow(rowsById.get(parent) ?? { id: parent, title: parentTitle, position: 0, version: 0, values: {} }, event)}>
         <Icon name="epic" /><span>{parentTitle}</span>
-      </span>}
+      </DatabaseButton>}
       {(canMove || rowMenu) && <span className="workspace-db-card-tools">
         {canMove && <Action icon="forward" label={t('workspacePages.database.moveRowToGroup', { row: rowTitle(row.title) })}
           aria-expanded={moving === row.id} onClick={() => setMoving(moving === row.id ? undefined : row.id)} />}

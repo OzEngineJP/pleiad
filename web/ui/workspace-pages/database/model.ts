@@ -66,18 +66,28 @@ export type FilterOperator = keyof typeof filterNames;
 export type Filter = { propertyId: string; op: FilterOperator; value?: Value };
 export type Sort = { propertyId: string; direction: 'asc' | 'desc' };
 export type ViewSettings = {
-  columns?: string[];
-  columnWidths?: Record<string, number>;
-  titleName?: string;
+  columns?: string[] | null;
+  columnWidths?: Record<string, number> | null;
+  titleName?: string | null;
   filters: Filter[];
   sorts: Sort[];
-  propertyId?: string;
-  groupBy?: string;
+  propertyId?: string | null;
+  groupBy?: string | null;
   // A relation column of the database to itself: rows nest under the row it points at (their parent)
-  subItems?: string;
-  conversation?: boolean;
+  subItems?: string | null;
+  conversation?: boolean | null;
 };
 export type View = { id: string; name: string; kind: ViewKind; settings: ViewSettings };
+const viewSettingKeys = ['columns', 'columnWidths', 'titleName', 'filters', 'sorts', 'propertyId', 'groupBy', 'subItems', 'conversation'] as const;
+/**
+ * The settings this screen understands, as they are sent to the host. Keys it does not know stay out (the host keeps
+ * their previous values); null stays in, because it explicitly clears a known key.
+ */
+export function settingsForSave(settings: ViewSettings): ViewSettings {
+  const source = settings as unknown as Record<string, unknown>;
+  return Object.fromEntries(viewSettingKeys.flatMap(key =>
+    Object.hasOwn(source, key) && source[key] !== undefined ? [[key, source[key]]] : [])) as ViewSettings;
+}
 export type Database = { id: string; revision: number; properties: Property[]; views: View[] };
 export type DatabaseName = { id: string; title: string };
 export type ViewRow = { id: string; title: string; position: number; version: number; values: Record<string, Cell>; date?: DateValue };
@@ -274,6 +284,7 @@ export function errorMessage(error: unknown) {
     // A kind change the host refuses (both Plus and the local store name the reason in the message)
     if (/\bproperty_conversion\b/.test(error.message)) return t('workspacePages.properties.conversionRefused');
     if (/\bproperty_used_in_(formula|view)\b/.test(error.message)) return t('workspacePages.properties.kindInUse');
+    if (error.code === 'view_in_use' || /\bview_in_use\b/.test(error.message)) return t('workspacePages.views.inUse');
     // A name another column has (Plus says property_name, the local store refuses the duplicate)
     if (/\bproperty_name\b|^Duplicate property ID or name$/.test(error.message)) return t('workspacePages.properties.nameTaken');
     if (error.code === 'CONFLICT') return t('workspacePages.database.conflict');

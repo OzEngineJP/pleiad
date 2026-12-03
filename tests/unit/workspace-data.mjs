@@ -137,6 +137,9 @@ function databaseTests(t, s, root) {
   assert.deepEqual(values(s, db, calendar)[0].date, { date: '2024-02-29' });
   assert.equal(s.getView({ databaseId: db.id, viewId: board, limit: 1 }).nextOffset, 1);
   assert.equal(s.getView({ databaseId: db.id, viewId: board }).groups[0].value, active);
+  assert.throws(() => s.saveDatabase({ id: db.id, properties: db.properties, ifRevision: db.revision,
+    views: db.views.filter(view => view.id !== board) }), error => error?.code === 'CONFLICT' && error.message === 'view_in_use');
+  t.ok('ほかのページにリンクされたビューは view_in_use で消せない', true);
   t.ok('インラインと別ページからの参照は同じ行を表示し、表・ボード・リスト・カレンダーに絞り込み、並べ替え、まとめを適用する', true);
 
   const expression = parse(s, db, 'if(empty(prop("Due")), 0, round(prop("Total") * 1.1, 2))');
@@ -294,6 +297,17 @@ function databaseViewEditingTests(t, s, root) {
   const badView = { ...database.views[0], settings: { columnWidths: { title: 47 } } };
   assert.throws(() => s.saveDatabase({ id: database.id, properties: database.properties,
     ifRevision: database.revision, views: [badView, database.views[1]] }), code('INVALID'));
+  let current = s.getDatabase({ id: database.id });
+  current = s.saveDatabase({ id: database.id, properties: database.properties, ifRevision: current.revision,
+    views: [{ ...current.views[0], settings: { filters: [], sorts: [] } }, current.views[1]] });
+  assert.equal(current.views[0].settings.titleName, '案件名');
+  assert.equal(current.views[0].settings.columnWidths.title, 171);
+  const cleared = s.saveDatabase({ id: database.id, properties: database.properties, ifRevision: current.revision,
+    views: [{ ...current.views[0], settings: { ...current.views[0].settings, titleName: null } }, current.views[1]] });
+  assert.equal(Object.hasOwn(cleared.views[0].settings, 'titleName'), false);
+  s.saveDatabase({ id: database.id, properties: database.properties, ifRevision: cleared.revision,
+    views: [{ ...cleared.views[0], settings: { ...cleared.views[0].settings, titleName: '案件名' } }, cleared.views[1]] });
+  t.ok('ビューの保存は送られなかったキーを残し、null はそのキーを外す（古い画面が幅・見出し名を消さない）', true);
   t.ok('列幅と見出し名を保存し、行の前への挿入・移動を同じデータベースに限定し、関係先の表示名を返す', true);
 
   const { markdown } = s.exportMarkdown({ databaseId: database.id, viewId: table });
@@ -499,8 +513,8 @@ async function httpTests(t, dir) {
     assert.equal((await res.json()).title, 'HTTP');
     t.ok('ホストへの入口は同じオリジンの認証 Cookie と JSON を確認し、公開した操作だけを通す', true);
     const capabilities = await post('capabilities', { cookie: 'test=yes' });
-    t.ok('ローカルのストアの capabilities は空（画面の入口を絞る印は無い = 全部出す）',
-      capabilities.status === 200 && JSON.stringify(await capabilities.json()) === '{}');
+    t.ok('ローカルのストアの capabilities は、新しいビューの操作だけを明示する（ほかの印が無い = 全部出す）',
+      capabilities.status === 200 && JSON.stringify(await capabilities.json()) === '{"groupBy":true,"subItems":true,"viewDelete":true}');
   } finally {
     server.close();
     await once(server, 'close');
@@ -731,6 +745,16 @@ function subItemTests(t, s) {
   assert.deepEqual(lanes.groups.map(group => group.value).sort(), [done, todo].sort());
   assert.equal(lanes.relatedTitles[epic.id], '親');
   t.ok('ボードの列は列の設定（propertyId）で分け、groupBy の関係は横のまとまりとして行の値で返す', true);
+  let merged = s.getDatabase({ id: created.id });
+  merged = s.saveDatabase({ id: created.id, ifRevision: merged.revision, properties: merged.properties,
+    views: merged.views.map(view => view.id === board ? { ...view, settings: { propertyId: status, filters: [], sorts: [] } } : view) });
+  assert.equal(merged.views.find(view => view.id === board).settings.groupBy, parent);
+  assert.equal(merged.views.find(view => view.id === board).settings.subItems, parent);
+  const unset = s.saveDatabase({ id: created.id, ifRevision: merged.revision, properties: merged.properties,
+    views: merged.views.map(view => view.id === board ? { ...view, settings: { ...view.settings, groupBy: null, subItems: null } } : view) });
+  assert.equal(Object.hasOwn(unset.views.find(view => view.id === board).settings, 'groupBy'), false);
+  assert.equal(Object.hasOwn(unset.views.find(view => view.id === board).settings, 'subItems'), false);
+  t.ok('古い画面が送らなかった groupBy・subItems は残り、null では外せる', true);
   const other = s.createDatabase({ title: '別の表', properties: [] }).database;
   const foreign = uuid();
   const later = s.getDatabase({ id: withParent.id });

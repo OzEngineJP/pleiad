@@ -146,7 +146,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
     try {
       if (backend) return send(res, 200, await backend.run(operation, input));
       // この画面の「Plus では出さない入口」の印。ローカルのストアは全部持つので、印は空（= 全部出す）
-      if (operation === 'capabilities') return send(res, 200, {});
+      if (operation === 'capabilities') return send(res, 200, { groupBy: true, subItems: true, viewDelete: true });
       // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）
       if (operation === 'workspaces') return send(res, 200, { key: 'local', current: '', items: [] });
       // 使用量と容量・添付のごみ箱は Plus のもの。ローカルのストアには無い（画面は、バナーを出さない）

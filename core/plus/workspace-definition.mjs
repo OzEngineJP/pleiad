@@ -24,8 +24,9 @@ const sortKeys = value => Array.isArray(value) ? value.map(sortKeys)
 const same = (a, b) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
 // Plus が持つビューの設定（database-query.mjs の viewSettings）。ほかの項目は Plus が捨てる
 // groupBy・subItems は、それを持つと答えた Plus（capabilities の groupBy・subItems）のときだけ残す（keep）
-const settingsOf = ({ filters = [], sorts = [], propertyId, columns, conversation, groupBy, subItems } = {}, keep = {}) =>
-  ({ filters, sorts, ...(propertyId !== undefined && { propertyId }), ...(columns !== undefined && { columns }),
+const settingsOf = ({ filters, sorts, propertyId, columns, conversation, groupBy, subItems } = {}, keep = {}) =>
+  ({ ...(filters !== undefined && { filters }), ...(sorts !== undefined && { sorts }),
+    ...(propertyId !== undefined && { propertyId }), ...(columns !== undefined && { columns }),
     ...(conversation !== undefined && { conversation }), ...(keep.groupBy && groupBy !== undefined && { groupBy }),
     ...(keep.subItems && subItems !== undefined && { subItems }) });
 const droppedSettings = ['columnWidths', 'titleName', 'groupBy', 'subItems'];
@@ -223,12 +224,12 @@ export function planDefinition(current, next, fail, { rename = false, options: o
     const settings = view.settings ?? {};
     for (const key of dropped) {
       const value = settings[key];
-      if (value !== undefined && !(isObject(value) && !Object.keys(value).length)) {
+      if (value !== undefined && value !== null && !(isObject(value) && !Object.keys(value).length)) {
         fail('UNSUPPORTED', `The ${key} view setting is not available with Pleiad Plus pages yet`);
       }
     }
     const wanted = settingsOf(settings, keep);
-    if (wanted.subItems !== undefined) {
+    if (wanted.subItems != null) {
       // サブアイテムの列は、同じデータベースを指す関係（Plus も確かめる。ここでは書く前に断る）
       const relation = next.properties.find(property => property.id === wanted.subItems);
       if (relation?.kind !== 'relation' || (relation.databaseId !== undefined && relation.databaseId !== current.id)) {
@@ -237,11 +238,14 @@ export function planDefinition(current, next, fail, { rename = false, options: o
     }
     const referenced = [...(Array.isArray(wanted.filters) ? wanted.filters : []).map(filter => filter?.propertyId),
       ...(Array.isArray(wanted.sorts) ? wanted.sorts : []).map(sort => sort?.propertyId),
-      ...(Array.isArray(wanted.columns) ? wanted.columns : []), ...(wanted.propertyId === undefined ? [] : [wanted.propertyId]),
-      ...(wanted.groupBy === undefined ? [] : [wanted.groupBy]), ...(wanted.subItems === undefined ? [] : [wanted.subItems])];
+      ...(Array.isArray(wanted.columns) ? wanted.columns : []), ...(wanted.propertyId == null ? [] : [wanted.propertyId]),
+      ...(wanted.groupBy == null ? [] : [wanted.groupBy]), ...(wanted.subItems == null ? [] : [wanted.subItems])];
     if (referenced.some(id => !known.has(id))) fail('INVALID', 'Unknown property in a view');
     const old = beforeViews.get(view.id);
-    if (old && old.name === view.name && old.kind === view.kind && same(settingsOf(old.settings, keep), wanted)) continue;
+    // Keys the client did not send are not a change: the host merges the sent settings over the saved ones.
+    const previousSettings = old ? settingsOf(old.settings, keep) : {};
+    const settingsChanged = Object.entries(wanted).some(([key, value]) => !same(value, previousSettings[key]));
+    if (old && old.name === view.name && old.kind === view.kind && !settingsChanged) continue;
     plan.views.push({ ...(old && { id: view.id }), screenId: view.id, name: view.name.trim(), kind: view.kind, settings: wanted });
   }
   return plan;
@@ -249,12 +253,13 @@ export function planDefinition(current, next, fail, { rename = false, options: o
 
 /** 計画の settings の、新しい列の id（画面の id）を Plus が付けた id に直す */
 export function settingsWithIds(settings, ids) {
-  const swap = id => ids[id] ?? id;
+  const swap = id => id === null ? null : ids[id] ?? id;
+  const map = (list, fn) => list === null ? null : list.map(fn);
   return { ...settings,
-    filters: settings.filters.map(filter => ({ ...filter, propertyId: swap(filter.propertyId) })),
-    sorts: settings.sorts.map(sort => ({ ...sort, propertyId: swap(sort.propertyId) })),
+    ...(settings.filters !== undefined && { filters: map(settings.filters, filter => ({ ...filter, propertyId: swap(filter.propertyId) })) }),
+    ...(settings.sorts !== undefined && { sorts: map(settings.sorts, sort => ({ ...sort, propertyId: swap(sort.propertyId) })) }),
     ...(settings.propertyId !== undefined && { propertyId: swap(settings.propertyId) }),
-    ...(settings.columns !== undefined && { columns: settings.columns.map(swap) }),
+    ...(settings.columns !== undefined && { columns: map(settings.columns, swap) }),
     ...(settings.groupBy !== undefined && { groupBy: swap(settings.groupBy) }),
     ...(settings.subItems !== undefined && { subItems: swap(settings.subItems) }) };
 }

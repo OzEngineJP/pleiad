@@ -7,7 +7,7 @@ import {
   applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock,
   makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument,
 } from './document.mjs';
-import { convertCell, field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
+import { convertCell, field, mergeViewSettings, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
 import { FORMULA_LIMITS, parseFormula } from '../workspace-data-core/formula.mjs';
 import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from '../workspace-data-core/validation.mjs';
 import { WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
@@ -453,7 +453,13 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     requireValue(unique(raw.map(p => p.id)) && unique(raw.map(p => p.name)), 'Duplicate property ID or name');
     // A database keeps at least one view (the tab menu deletes the others)
     requireValue(views.length > 0 || current.views.length === 0, 'Invalid database definition');
-    const draft = { ...current, properties: raw, views };
+    // A view the client already knows keeps a key it did not send; null removes one it explicitly cleared.
+    // Unknown keys ride along too, so saving with an older screen does not erase a newer host's settings.
+    const mergedViews = views.map(view => {
+      const before = current.views.find(item => item.id === view?.id);
+      return before ? { ...view, settings: mergeViewSettings(before.settings, view.settings ?? {}) } : view;
+    });
+    const draft = { ...current, properties: raw, views: mergedViews };
     const { drafts, pairing } = pairDrafts(id, properties, current, draft);
     requireValue(unique(draft.properties.map(p => p.id)) && unique(draft.properties.map(p => p.name)), 'Duplicate property ID or name');
     const load = target => drafts.get(target) ?? database(target);
@@ -481,10 +487,25 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     }
     return { draft, dependents, pairing };
   }
+  /** Whether another page links to this view (an inline database's own placement is not a link). */
+  function viewLinked(databaseId, viewId) {
+    for (const entry of query('SELECT snapshot FROM workspace_pages').all()) {
+      const doc = createPageDocument(entry.snapshot);
+      try {
+        if (blocksOf(doc).some(block => block.type === 'databaseView' && block.attrs.display === 'linked'
+          && block.attrs.databaseId === databaseId && block.attrs.viewId === viewId)) return true;
+      } finally { doc.destroy(); }
+    }
+    return false;
+  }
   function saveDefinition(id, properties, views, ifRevision) {
     const current = needDatabase(id);
     conflict(current.revision === ifRevision, 'Database definition changed');
     const { draft, dependents, pairing } = withDatabaseDraft(id, properties, views);
+    const kept = new Set(draft.views.map(view => view.id));
+    for (const removed of current.views.filter(view => !kept.has(view.id))) {
+      requireValue(!viewLinked(id, removed.id), 'view_in_use', 'CONFLICT');
+    }
     const inputs = new Map(draft.properties.map(p => [p.id, p]));
     const before = new Map(current.properties.map(p => [p.id, p]));
     // A column that changes kind (or a relation its target) converts or drops its cells first, as Plus does

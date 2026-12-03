@@ -5565,7 +5565,10 @@
       "rename": "名前を変更",
       "duplicate": "複製",
       "delete": "削除",
-      "deleted": "ビュー「{{name}}」を削除しました"
+      "deleted": "ビュー「{{name}}」を削除しました",
+      "confirmDeleteTitle": "ビュー「{{name}}」を削除しますか？",
+      "confirmDeleteButton": "削除する",
+      "inUse": "このビューは公開されているか、ほかのページからリンクされています。公開やリンクを外してから削除してください。"
     },
     "database": {
       "actions": "データベースの操作",
@@ -5616,8 +5619,7 @@
       "subItems": "サブアイテム",
       "subItemName": "サブアイテムの名前",
       "noParent": "親なし",
-      "backToParent": "親の {{row}} へ戻る",
-      "parentNamed": "親: {{row}}"
+      "backToParent": "親の {{row}} へ戻る"
     },
     "transfer": {
       "importTitle": "取り込み",

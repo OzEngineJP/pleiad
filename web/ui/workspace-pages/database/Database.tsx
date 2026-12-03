@@ -11,7 +11,7 @@ import { isComposingKey } from '../../../keyboard.mjs';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { PageTitleField } from '../PageTitleField';
 import { CapabilitiesContext, optionsAllowed, usePagesCapabilities } from './capabilities';
-import { Action, Icon } from './controls';
+import { Action, EditorForm, Icon } from './controls';
 import { ProgressCount, ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
 import { parentOf, progressOf, statusField, subItemsField } from './hierarchy';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
@@ -20,7 +20,7 @@ import { reorderItems } from './Reorder';
 import { ExportData, ImportData } from './Transfer';
 import { Filters, NewView, Sorts, ViewOptions } from './ViewSettings';
 import {
-  columnWidth, databaseTitle, errorMessage, rowTitle, type BlockLocation, type Database, type Location,
+  columnWidth, databaseTitle, errorMessage, rowTitle, settingsForSave, type BlockLocation, type Database, type Location,
   type Option, type Page, type Property, type RowData, type RowPatch, type Value, type View, type ViewData, type ViewRow, withFileNames,
 } from './model';
 import { useDatabaseQuery, useLiveDatabase, writeDatabase, type DatabaseClient } from './queries';
@@ -50,11 +50,12 @@ type Editor = { anchor: HTMLButtonElement } & (
   | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' }
   | { kind: 'property'; property?: Property }
   | { kind: 'cell'; row: ViewRow; property: Property }
+  | { kind: 'deleteView'; view: View }
 );
 const editorNames = {
   newView: t('workspacePages.views.add'), filters: t('workspacePages.views.filter'), sorts: t('workspacePages.views.sort'), options: t('workspacePages.views.visibility'),
   menu: t('workspacePages.database.actions'), import: t('workspacePages.transfer.importTitle'), export: t('workspacePages.transfer.exportTitle'),
-  property: t('workspacePages.properties.settings'), cell: t('workspacePages.properties.cellValue'),
+  property: t('workspacePages.properties.settings'), cell: t('workspacePages.properties.cellValue'), deleteView: t('workspacePages.views.delete'),
 };
 const mobileQuery = '(max-width: 700px)';
 function subscribeMobile(listener: () => void) {
@@ -101,6 +102,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   const removeRow = client.readOnly ? undefined : onDeleteRow;
   const [selection, setActive] = useState(preferred);
   const active = selection ?? definition.views[0]?.id;
+  // A view this screen has just added is missing from the definition until the refresh answers; that is not a deletion.
+  const pendingViews = useRef(new Set<string>());
   const [editor, setEditor] = useState<Editor>();
   const [rowId, setRowId] = useState<string>();
   const [titleEdit, setTitleEdit] = useState<string>();
@@ -143,7 +146,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     if (editor.kind === 'import') requestAnimationFrame(focusAnchor);
     else focusAnchor();
   }
-  function selectView(viewId: string | undefined) {
+  function selectView(viewId: string | undefined, pending = false) {
+    if (viewId && pending) pendingViews.current.add(viewId);
     setActive(viewId);
     setEditor(undefined);
     setTitleEdit(undefined);
@@ -166,6 +170,14 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     const end = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
     setTabEdges(current => current.start === start && current.end === end ? current : { start, end });
   }
+  useEffect(() => {
+    if (!selection) return;
+    if (definition.views.some(item => item.id === selection)) {
+      pendingViews.current.delete(selection);
+      return;
+    }
+    if (!pendingViews.current.has(selection)) setActive(definition.views[0]?.id);
+  }, [definition.views, selection]);
   useEffect(() => {
     tabRefs.current.get(active ?? '')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     measureTabs();
@@ -190,11 +202,10 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   async function duplicateView(target: View) {
     setFailure('');
     const copy: View = { ...target, id: crypto.randomUUID(), name: t('workspacePages.views.copyName', { name: target.name }) };
-    const index = database.views.findIndex(item => item.id === target.id);
     try {
-      const saved = await saveDefinition(database.properties, [...database.views.slice(0, index + 1), copy, ...database.views.slice(index + 1)]);
+      const saved = await saveDefinition(database.properties, [...database.views, copy]);
       const id = saved.ids?.[copy.id] ?? copy.id;
-      selectView(id);
+      selectView(id, true);
       focusTab(id);
     } catch (error) { setFailure(errorMessage(error)); }
   }
@@ -211,7 +222,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
         focusTab(next);
       } else focusTab();
       setNotice(t('workspacePages.views.deleted', { name: target.name }));
-    } catch (error) { setFailure(errorMessage(error)); }
+    } catch (error) { setFailure(errorMessage(error)); throw error; }
   }
   const tabMenuView = tabMenu && database.views.find(item => item.id === tabMenu.id);
   function openRow(pageId: string, trigger: HTMLButtonElement) {
@@ -241,8 +252,9 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     });
   }
   function saveDefinition(properties: Property[], views: View[]) {
+    const sending = views.map(item => ({ ...item, settings: settingsForSave(item.settings) }));
     return writeDatabase<{ ids?: Record<string, string> }>(client, 'saveDatabase',
-      { id: database.id, properties, views, ifRevision: database.revision });
+      { id: database.id, properties, views: sending, ifRevision: database.revision });
   }
   async function saveView(next: View) {
     await saveDefinition(database.properties, database.views.map(item => item.id === next.id ? next : item));
@@ -256,7 +268,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     const widths = view && width !== undefined && width !== columnWidth(next.id, view)
       ? { ...view.settings.columnWidths, [next.id]: width } : view?.settings.columnWidths;
     if (next.id === 'title' && view) {
-      return saveView({ ...view, settings: { ...view.settings, titleName: next.name || undefined, columnWidths: widths } });
+      return saveView({ ...view, settings: { ...view.settings,
+        titleName: next.name || (view.settings.titleName !== undefined ? null : undefined), columnWidths: widths } });
     }
     const exists = database.properties.some(item => item.id === next.id);
     const properties = exists ? database.properties.map(item => item.id === next.id ? next : item) : [...database.properties, next];
@@ -307,7 +320,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     if (open.kind === 'newView') return <NewView database={database} onSave={async (next, properties) => {
       // A host that decides the ids (Plus) answers with the ids it gave to the new view and columns.
       const saved = await saveDefinition(properties, [...database.views, next]);
-      selectView(saved.ids?.[next.id] ?? next.id);
+      selectView(saved.ids?.[next.id] ?? next.id, true);
       open.anchor.focus({ preventScroll: true });
     }} />;
     if (open.kind === 'property') return <PropertyEditor client={client} database={database} property={open.property}
@@ -346,6 +359,13 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
         <Action icon="download" label={t('workspacePages.transfer.exportTitle')} onClick={() => setEditor({ kind: 'export', anchor: open.anchor })}>{t('workspacePages.transfer.exportTitle')}</Action>
       </>}
     </div>;
+    if (open.kind === 'deleteView') return <EditorForm label={t('workspacePages.views.confirmDeleteButton')} onBack={() => closeEditor()}
+      onSave={async () => { await deleteView(open.view); closeEditor(false); }}>
+      <div className="workspace-db-change-confirm" tabIndex={-1}>
+        <h3>{t('workspacePages.views.confirmDeleteTitle', { name: open.view.name })}</h3>
+        <p>{t('workspacePages.properties.cannotUndo')}</p>
+      </div>
+    </EditorForm>;
     if (!data) return null;
     if (open.kind === 'filters') return <Filters client={client} data={data}
       onSave={filters => saveView({ ...data.view, settings: { ...data.view.settings, filters } })} />;
@@ -376,8 +396,11 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       onClose={() => setTabMenu(undefined)} items={[
         { label: t('workspacePages.views.rename'), icon: <Icon name="pencil" />, onClick: () => { setTabMenu(undefined); setRenamingView(tabMenuView.id); } },
         { label: t('workspacePages.views.duplicate'), icon: <Icon name="copy" />, onClick: () => { setTabMenu(undefined); void duplicateView(tabMenuView); } },
-        ...(capabilities.viewDelete === false ? [] : [{ label: t('workspacePages.views.delete'), icon: <Icon name="trash" />, danger: true,
-          disabled: database.views.length < 2, onClick: () => { setTabMenu(undefined); void deleteView(tabMenuView); } }]),
+        ...(capabilities.viewDelete !== true ? [] : [{ label: t('workspacePages.views.delete'), icon: <Icon name="trash" />, danger: true,
+          disabled: database.views.length < 2, onClick: () => {
+            const anchor = tabMenu.opener instanceof HTMLButtonElement ? tabMenu.opener : toolbarAdd.current;
+            if (anchor) setEditor({ kind: 'deleteView', view: tabMenuView, anchor });
+          } }]),
       ]} />}
     {display === 'full' && banner}
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
