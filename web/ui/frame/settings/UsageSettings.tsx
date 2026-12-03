@@ -94,7 +94,7 @@ function LocalUsage({ local, t }: { local: Local; t: Translate }) {
           <th>{t('usage.local.output')}</th><th>{t('usage.local.cost')}</th></tr></thead>
         <tbody>{(['fiveHour', 'sevenDay'] as const).map(period => {
           const total = local[period];
-          return <tr key={period}><th>{t(period === 'fiveHour' ? 'usage.local.fiveHour' : 'usage.local.sevenDay')}</th>
+          return <tr key={period}><th>{period === 'fiveHour' ? t('usage.local.fiveHour') : t('usage.local.sevenDay')}</th>
             {metrics.map(key => {
               const metric = total[key];
               const value = !total.turns ? t('usage.local.none') : metric.value == null ? t('usage.unknown')
@@ -190,7 +190,7 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
             {result.quota.checkedAt && !(result.quota.accounts ?? [result.quota]).some(a => a.connections?.some(c => c.staleSince)) &&
               <p className="usage-note">{t('usage.checkedAt', { when: fmt.dateTime(result.quota.checkedAt) })}</p>}
             <EndpointUsage endpoints={endpointRows[id] ?? []} t={t} /><LocalUsage local={result.local} t={t} />
-          </> : <p className="usage-note">{t(request.failed ? 'usage.failed' : 'usage.loading')}</p>}
+          </> : <p className="usage-note">{request.failed ? t('usage.failed') : t('usage.loading')}</p>}
         </section>;
       })}
     </div>

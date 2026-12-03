@@ -13,7 +13,7 @@ type Action = { label: string; run: () => void; className?: string };
 type Row = { mark?: string; name: string; description: string; on?: boolean; amount?: string; choice?: Choice;
   path?: string; edit?: { label: string; title: string; run: () => void }; dot?: string; dim?: boolean; plainName?: boolean;
   detail?: { lead?: string; className?: string; url?: string; link?: string }; extra?: string; action?: Action;
-  toggle?: { checked: boolean; label: string; busy: boolean; saving: boolean; change: () => void };
+  toggle?: { checked: boolean; label: string; busy: boolean; saving?: string; change: () => void };
   lock?: (host: HTMLDivElement | null) => void; trailingLock?: (host: HTMLDivElement | null) => void };
 type Group = { label: string; rows: Row[] };
 type Fold = { label: string; groups?: Group[]; rows?: Row[]; markdown?: string };
@@ -55,7 +55,7 @@ function InstructionRows({ rows = [], groups = [], translate }: { rows?: Row[]; 
         {row.action && <Button className={row.action.className} onClick={row.action.run}>{row.action.label}</Button>}
         {row.lock && <div ref={row.lock} style={{ display: 'contents' }} />}
         {row.toggle && <Switch className="cx-sw" checked={row.toggle.checked} aria-label={row.toggle.label} disabled={row.toggle.busy} onClick={row.toggle.change} />}
-        {row.toggle?.saving && <span className="pending-label"><RunningMark />{translate('pending.saving')}</span>}
+        {row.toggle?.saving && <span className="pending-label"><RunningMark />{row.toggle.saving}</span>}
       </div>}
     </div>
     {row.amount && <span className="scx-tok">{row.amount}</span>}

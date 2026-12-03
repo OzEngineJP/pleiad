@@ -18,7 +18,7 @@ export function UsageConnection({ connection: c, pending, retry, showPlan, child
       t('usage.connection.stale', { when: fmt.relative(c.staleSince) })].join(' · ')}</p>}
     {pending && (!c.windows?.length || c.state === 'failed') ? <p className="usage-note" role="status">{t('usage.loading')}</p>
       : (c.state === 'expired' || c.state === 'no-login') ? <>
-        <p className="usage-note">{t(c.state === 'expired' ? 'usage.connection.expired' : 'usage.connection.noLogin')}</p>
+        <p className="usage-note">{c.state === 'expired' ? t('usage.connection.expired') : t('usage.connection.noLogin')}</p>
         <details className="usage-other"><summary>{t('usage.connection.loginHelp')}</summary><code>opencode auth login</code></details>
       </> : c.state === 'not-subscribed' ? <p className="usage-status usage-note">{t('usage.connection.notSubscribed')}
         <a href="https://opencode.ai/go" target="_blank" rel="noopener">{t('usage.connection.goLink')}</a></p>

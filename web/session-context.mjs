@@ -564,7 +564,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       if (e.status === 'needs-auth' && e.auth !== 'oauth') row.action = { label: t('sessionContext.mcp.openSettings'), className: 'btn', run: () => openSettings() };
       if (unstopped && session()?.backend) row.lock = lockChip(session().backend, e.nativeLock, e.name);
       if (['needs-auth', 'failed', 'removed'].includes(raw.status) || pending) {
-        row.toggle = { checked: e.status !== 'removed', busy: Boolean(pending), saving: Boolean(pending?.visible),
+        row.toggle = { checked: e.status !== 'removed', busy: Boolean(pending), saving: pending?.visible ? t('pending.saving') : undefined,
           label: e.status === 'removed' ? t('sessionContext.mcp.restore') : t('sessionContext.mcp.remove'),
           change: () => setRemoved(e.name, e.status !== 'removed') };
       }
