@@ -24,6 +24,7 @@ import { DeliveryFailure } from './DeliveryFailure';
 import { UnsentMessage, type UnsentMessageProps } from './UnsentMessage';
 import { RunningToolControls } from './RunningToolControls';
 import { Tabs } from '../components/Tabs';
+import { RunningMark } from '../components/RunningMark';
 import { t } from './history-text';
 
 interface Placement {
@@ -145,6 +146,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       target.classList.add('outbox-status-failed');
       delete target.dataset.connectors;
       paintDeliveryStatus(target, <UnsentMessage key={props.kind} {...props} />);
+    },
+    deliveryProgress(target: HTMLElement, label: string, markTitle?: string) {
+      activeDeliveryFailures.delete(target);
+      paintDeliveryStatus(target, <>{markTitle && <RunningMark title={markTitle} />}{label}</>);
     },
     hasDeliveryFailure: (target: HTMLElement) => activeDeliveryFailures.has(target),
     clearDeliveryStatus(target: HTMLElement) {

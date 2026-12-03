@@ -407,14 +407,17 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     const waiting = kind === 'pending' || kind === 'sending';
     hooks.historyBodies?.clearDeliveryStatus(status);
     if (voiceDelivery.isVoice(row) && voiceDelivery.mark(row, kind)) return;
-    status.replaceChildren(...(kind === 'sent' ? [] : [DELIVERY[kind]]));
+    status.textContent = '';
     // 送れなかったときの直す入口（web/send-fail.mjs・web/connectors-fail.mjs）の姿も外す。もう一度止まったら描き直す
     status.classList.remove('outbox-status-failed', 'outbox-fix', 'conn-fail');
     delete status.dataset.connectors;
     status.classList.toggle('outbox-status-mark', waiting);
+    if (kind === 'sent') return;
+    const label = DELIVERY[kind];
+    hooks.historyBodies?.deliveryProgress(status, label);
     if (waiting) deliveryTimers.set(row, setTimeout(() => {
-      if (row.isConnected && status.textContent === DELIVERY[kind])
-        status.prepend(runMark(kind === 'sending' ? DELIVERY.sending : t('chat.delivery.notYet')));
+      if (row.isConnected && status.textContent === label)
+        hooks.historyBodies?.deliveryProgress(status, label, kind === 'sending' ? label : t('chat.delivery.notYet'));
     }, 150));
   }
 

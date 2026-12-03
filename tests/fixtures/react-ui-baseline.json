@@ -415,7 +415,6 @@
     "web/conversation-view.mjs dom innerHTML": 2,
     "web/conversation-view.mjs dom querySelector": 26,
     "web/conversation-view.mjs dom querySelectorAll": 14,
-    "web/conversation-view.mjs dom replaceChildren": 1,
     "web/conversation-view.mjs dom svgEl": 3,
     "web/delegation-routing-view.mjs dom el": 17,
     "web/delegation-settings.mjs command injected": 1,

@@ -5,6 +5,7 @@
 // 画面の組み立て（押した瞬間の吹き出し・入力欄を空にする・新しい会話）は tests/unit/composer-new-session.mjs、ブラウザーでは tests/browser/messages.cjs。
 import { createConversationView } from "../../web/conversation-view.mjs";
 import { act as reactAct } from "react";
+import { mock } from "node:test";
 import { historyBodies, withReactHistory } from "../lib/history-react.mjs";
 import { t as tr } from "../../web/i18n.mjs";
 
@@ -103,6 +104,28 @@ export default withReactHistory(async t => {
       view.markDelivery(row, "sending"); view.clearDeliveryTimer(row);
       view.settleSending();
       t.ok("ターンが終わっても「送信中」のまま残った吹き出しは片付く（渡った合図が来なかったとき）", statusOf(row).textContent === "");
+    }
+
+    {
+      const { view } = makeView();
+      const row = view.ensureMessageRow("delayed", "本文", "2026-11-24T00:00:00Z");
+      const status = statusOf(row);
+      mock.timers.enable({ apis: ["setTimeout"] });
+      try {
+        view.markDelivery(row, "sending");
+        mock.timers.tick(149);
+        t.ok("送信直後は回転マークを出さない", !status.querySelector(".run"));
+        mock.timers.tick(1);
+        t.ok("送信が続くと回転マークを出す", status.querySelector(".run")?.title === tr("chat.delivery.sending"));
+        view.markDelivery(row, "pending");
+        mock.timers.tick(150);
+        t.ok("配送確認待ちの文言と回転マークを出す", status.textContent === tr("chat.delivery.pending")
+          && status.querySelector(".run")?.title === tr("chat.delivery.notYet"));
+        view.markDelivery(row, "sending");
+        view.markDelivery(row, "sent");
+        mock.timers.tick(150);
+        t.ok("配送確認後に回転マークが出ない", status.childNodes.length === 0);
+      } finally { mock.timers.reset(); }
     }
 
     // ---------------------------------------------------------------- 送信待ち: 薄い面・会話の一番下・後から渡った発言はその手前
