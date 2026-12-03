@@ -74,10 +74,12 @@ export default async function(t) {
   const provisional = workItems({ roots: [null], tasks, subagents: [{ id: 'new' }, ...subs] });
   t.ok('正式な会話 ID が付く前は、送信中のサブエージェントだけを出す', provisional.length === 1 && provisional[0].agentId === 'new');
   const scoped = workItems({ roots: ['top', 'a'], tasks, scoped: true, waiting: () => false,
-    subagents: [{ id: 'direct', sessionId: 'a' }], commands: [{ task: { id: 'cmd' }, entry: { sessionId: 'a' } }] });
+    subagents: [{ id: 'direct', sessionId: 'a' }], commands: [{ task: { id: 'cmd' }, entry: { sessionId: 'a' }, kindLabel: 'シェル', owner: 'top' }] });
   t.ok('チャンネルの根の会話に直接属するサブエージェントは、別の根の孫として重複しない',
     scoped.filter(item => item.agentId === 'direct').length === 1 && scoped.find(item => item.agentId === 'direct').owner === 'a'
-    && scoped.find(item => item.taskId === 'root-old').childCount === 1 && scoped.every(item => item.group !== 'command'));
+    && scoped.find(item => item.taskId === 'root-old').childCount === 1);
+  t.ok('scope 付きでも、呼び手が渡した裏のコマンドは落とさず、渡された根（bot）の持ち物にする',
+    scoped.filter(item => item.group === 'command').length === 1 && scoped.find(item => item.group === 'command').owner === 'top');
   const remote = { taskId: 'host-root', parentSessionId: 'top', status: 'running', host: { hostId: 'remote' } };
   const child = { taskId: 'host-child', status: 'waiting', rawStatus: 'running', updatedAt: 1 };
   const workHost = now => workItems({ roots: ['top'], tasks: [remote], now, waiting: () => false,
@@ -92,8 +94,8 @@ export default async function(t) {
   const items = [row('a1', 'owl', true, { rootLive: true }), row('l1', 'lynx', false, { rootLive: false }), row('a1c', 'owl', true, { depth: 1, rootLive: true }),
     row('a2', 'owl', false, { rootLive: false }), { key: 'cmd', group: 'command', owner: 'owl', live: true }, row('l2', 'lynx', true, { rootLive: true })];
   const groups = groupByOwner(items);
-  t.ok('bot（根の会話）ごとに分け、出てくる順・中の順は元のまま。コマンドは入れない', [...groups.keys()].join() === 'owl,lynx'
-    && groups.get('owl').map(x => x.key).join() === 'a1,a1c,a2' && groups.get('lynx').map(x => x.key).join() === 'l1,l2');
+  t.ok('bot（根の会話）ごとに分け、出てくる順・中の順は元のまま。裏のコマンドも持ち主の bot の中に入れる', [...groups.keys()].join() === 'owl,lynx'
+    && groups.get('owl').map(x => x.key).join() === 'a1,a1c,a2,cmd' && groups.get('lynx').map(x => x.key).join() === 'l1,l2');
   const rows = [row('r1', 'o', true, { rootLive: true }), row('r2', 'o', false, { rootLive: false }), row('r2c', 'o', false, { depth: 1, rootLive: false }),
     row('r3', 'o', false, { rootLive: false }), row('r3c', 'o', false, { depth: 1, rootLive: false })];
   const two = visibleRows(rows, 1);

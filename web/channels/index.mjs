@@ -343,7 +343,7 @@ export function mountClientChannels(ports) {
     // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う（docs/design-system.md「バックグラウンド」「委譲カード」）
     background: {
       watch: (ids) => watchSessions(ids),
-      items: (scope) => backgroundItems(scope).filter(i => i.group === 'agent'),
+      items: (scope) => backgroundItems(scope),
       subscribe: (fn) => { channelTaskListeners.add(fn); return () => channelTaskListeners.delete(fn); },
       open: (scope, key) => openWork(key, scope),
       link: (card, input, result, ctx) => linkDelegateCard(card, input, result, ctx),

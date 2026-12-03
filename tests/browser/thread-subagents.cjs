@@ -71,7 +71,12 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   await rpc('channels.post', { channelId: ch.id, threadId: A.id, text: `@Lynx ${delegate('負荷試験を回す', 'active-shell', 'investigate')}` });
   await until(async () => (await turns(A.id)).length >= 3, 'lynx turn');
   await rpc('channels.setThreadTitle', { channelId: ch.id, threadId: A.id, title: 'スレッドの画面を確認' });
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
+  // 委譲の子のいない、bot の会話が裏の端末（ply_shell のジョブと同じ「裏のコマンド」の行）だけを持つスレッド
+  const C = await rpc('channels.post', { channelId: ch.id, text: '@Owl term 端末を残した' });
+  await until(async () => (await turns(C.id)).length >= 1, 'owl terminal turn');
+  // 画面は URL の hash（#pleiad/channels/channel/<id>[/<threadId>]）で開く（旧 channels:show の DOM イベントは受けない）
+  const show = (threadId) => page.evaluate(([id, thread]) => { location.hash = '#pleiad/channels/channel/' + [id, ...(thread ? [thread] : [])].map(encodeURIComponent).join('/'); }, [ch.id, threadId]);
+  await show();
   await page.locator('#chFeed .post .thread-summary').first().waitFor();
   const open = async (id) => {
     await page.locator(`#chFeed .post[data-post-id="${id}"] .thread-summary`).click();
@@ -89,8 +94,9 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
     const r = (s) => document.querySelector(s)?.getBoundingClientRect();
     return { chip: r('#thWorkEntryButton'), box: r('#thCbox'), width: innerWidth };
   });
-  const aligned = ({ chip, box, width }) => chip.bottom <= box.top && Math.abs(chip.right - box.right) <= 1 && chip.left >= box.left && box.right <= width;
-  check(aligned(await position()), 'the subagent chip aligns with the right edge of the text box');
+  // 帯の右端には ToDo の札なども並ぶので、右端そのものではなく「入力欄の幅の中で、入力欄の上」を見る
+  const aligned = ({ chip, box, width }) => chip.bottom <= box.top && chip.right <= box.right + 1 && chip.left >= box.left && box.right <= width;
+  check(aligned(await position()), 'the subagent chip sits above the text box inside its width');
   const threadUnread = async (id) => (await rpc('channels.threads', { channelId: ch.id })).threads.find((row) => row.threadId === id)?.unread;
   await until(async () => (await threadUnread(A.id)) === false, 'opened thread is read');
   check(await threadUnread(B.id) === true, 'the feed and newer thread leave the older thread unread');
@@ -128,12 +134,15 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   const modal = await page.evaluate(() => ({
     title: document.getElementById('workTitle').textContent,
     groups: [...document.querySelectorAll('#workList .bg-bot')].map((n) => n.textContent.replace(/^\S*(?=Lynx|Owl)/, '')),
-    rows: [...document.querySelectorAll('#workList .bg-row')].map((r) => ({ name: r.querySelector('.bg-row-name')?.textContent, time: r.querySelector('.bg-row-time')?.textContent, mark: Boolean(r.querySelector('.run, svg')) })),
+    rows: [...document.querySelectorAll('#workList .bg-row')].map((r) => ({ name: r.querySelector('.bg-row-name')?.textContent, time: r.querySelector('.bg-row-time')?.textContent, mark: Boolean(r.querySelector('.run, svg')), command: Boolean(r.querySelector('.bg-row-title.mono')), bot: r.closest('.work-list-group')?.querySelector('.bg-bot')?.textContent })),
     count: document.getElementById('workCount').textContent,
   }));
-  check(modal.title === 'サブエージェント' && modal.groups.includes('Owl') && modal.groups.includes('Lynx') && modal.groups.length === 2, 'the list is grouped by bot', modal);
-  check(modal.rows.length === 3 && modal.rows.every((r) => r.name && r.time && r.mark), 'each child shows a mark, its title and the elapsed time / done time', modal);
-  check(/実行中 2 · 完了 1/.test(modal.count), 'the header counts running and done children', modal.count);
+  check(modal.title === 'バックグラウンド' && modal.groups.includes('Owl') && modal.groups.includes('Lynx') && modal.groups.length === 2, 'the list is grouped by bot', modal);
+  const kids = modal.rows.filter((r) => !r.command), cmds = modal.rows.filter((r) => r.command);
+  check(kids.length === 3 && kids.every((r) => r.name && r.time && r.mark), 'each child shows a mark, its title and the elapsed time / done time', modal);
+  // 委譲の子（active-shell）が抱える裏のコマンドも、Chats と同じ集合として、親をたどった根の bot の見出しの下に出る
+  check(cmds.length === 2 && cmds.every((r) => r.mark) && cmds.map((r) => r.bot).sort().join() === 'Lynx,Owl', 'the background commands of the delegated children sit under their root bot', modal);
+  check(/実行中 4 · 完了 1/.test(modal.count), 'the header counts running children and commands, and done children', modal.count);
   await page.locator('#workList .bg-row').first().click();
   await until(async () => page.locator('#workBody .m, #workBody .mw').count(), 'child conversation in the detail');
   check(await page.locator('#workHead .bg-open').count() === 0, 'the detail has no way to open the child as a main conversation (ADR 0318)');
@@ -141,7 +150,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   await until(async () => page.evaluate(() => !document.getElementById('workDialog').open), 'dialog closed');
 
   // ---- カードの矢印から: スレッドの一覧で、その子を選んだ状態で開く
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
+  await show(A.id);
   await page.locator('#chThread .post').first().waitFor();
   await sleep(1500);
   for (const d of await page.locator('#chThread details.th-worklog').all()) await d.evaluate((n) => { n.open = true; });
@@ -150,13 +159,34 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   await go.click({ force: true });
   await until(async () => page.evaluate(() => document.getElementById('workDialog').open), 'dialog from the card arrow');
   const selected = await page.evaluate(() => ({ title: document.getElementById('workTitle').textContent, current: Boolean(document.querySelector('#workList .bg-row[aria-current]')) }));
-  check(selected.title === 'サブエージェント' && selected.current, 'the card arrow opens the thread list with that child selected', selected);
+  check(selected.title === 'バックグラウンド' && selected.current, 'the card arrow opens the thread list with that child selected', selected);
   await page.keyboard.press('Escape');
+
+  // ================================================================ 裏のコマンドだけのスレッド（Chats と同じ集合: 入口の数・bot の見出しの下の行）
+  await open(C.id);
+  const termChip = page.locator('#thComposer #thContextStrip button.bg-chip');
+  await until(async () => termChip.count(), 'the chip appears for a thread with only a background command');
+  check(await page.evaluate(() => !document.querySelector('#thContextStrip')?.hidden && document.querySelectorAll('#thContextStrip .bgc-slot').length >= 1),
+    'the thread chip counts a background command of the bot conversation');
+  await termChip.focus();
+  await page.keyboard.press('Enter');
+  await until(async () => page.evaluate(() => document.getElementById('workDialog').open), 'dialog open for the command thread');
+  await sleep(600);
+  const term = await page.evaluate(() => ({
+    title: document.getElementById('workTitle').textContent,
+    groups: [...document.querySelectorAll('#workList .bg-bot')].map((n) => n.textContent.replace(/^\S*(?=Lynx|Owl)/, '')),
+    rows: [...document.querySelectorAll('#workList .bg-row')].map((r) => r.querySelector('.bg-row-name')?.textContent),
+    count: document.getElementById('workCount').textContent,
+  }));
+  check(term.title === 'バックグラウンド' && term.groups.join() === 'Owl' && term.rows.join() === 'npm run dev', 'the command row sits under its bot heading', term);
+  check(/実行中 1 · 完了 0/.test(term.count), 'the header counts the running command', term.count);
+  await page.keyboard.press('Escape');
+  await until(async () => page.evaluate(() => !document.getElementById('workDialog').open), 'command dialog closed');
 
   // ================================================================ 子のいないスレッド
   await open(B.id);
   const none = await page.evaluate(() => ({ hidden: document.querySelector('#thContextStrip')?.hidden, shown: document.querySelectorAll('#thContextStrip .bgc-slot, #thContextStrip .bgc-done').length }));
-  check(none.hidden === true && none.shown === 0, 'a thread whose bots delegated nothing shows no subagent chip', none);
+  check(none.shown === 0, 'a thread whose bots delegated nothing shows no subagent chip', none);
   await page.locator('#faceChannels .unread-mark').waitFor({ state: 'hidden' });
   check(await threadUnread(B.id) === false, 'opening the older thread clears its unread state');
 

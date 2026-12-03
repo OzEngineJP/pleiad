@@ -1091,7 +1091,7 @@ export function createClientWorkDetail(dependencies) {
       });
     }
     const { task, entry } = view.item;
-    const live = dependencies.backgroundHere().some(x => x.entry.sessionId === entry.sessionId && x.task.id === task.id);
+    const live = dependencies.backgroundHere(dependencies.bg.scope).some(x => x.entry.sessionId === entry.sessionId && x.task.id === task.id);
     view.command.update({ ...view.item, live });
     await view.command.refresh();
   }
