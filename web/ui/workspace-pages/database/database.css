@@ -466,6 +466,129 @@
 .workspace-db [role="alert"] { color: var(--ink-strong); overflow-wrap: anywhere; }
 .workspace-db a { color: var(--ink-blue); }
 
+/* Row / column reordering: the six-dot grip, the gap left by the lifted element and its pointer ghost */
+.workspace-db .workspace-db-column-box { display: flex; align-items: center; min-inline-size: 0; inline-size: 100%; }
+.workspace-db .workspace-db-column-box .workspace-db-column { flex: 1 1 auto; }
+.workspace-db .workspace-db-reorder-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+  margin-inline-start: var(--sp-1);
+  padding: 0;
+  border-radius: var(--r-pill);
+  color: var(--ink-weak);
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.workspace-db .workspace-db-row-order { inline-size: 2rem; text-align: center; }
+.workspace-db .workspace-db-row-order .workspace-db-reorder-handle { margin-inline-start: 0; opacity: .55; }
+.workspace-db .workspace-db-table-row:is(:hover, :focus-within) .workspace-db-reorder-handle,
+.workspace-db .workspace-db-reorder-handle:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+.workspace-db .workspace-db-reorder-handle:hover { color: var(--ink); background: var(--surface-hover); }
+.workspace-db .workspace-db-reorder-handle:active { cursor: grabbing; }
+.workspace-db .workspace-db-grip-icon { fill: currentColor; stroke: none; inline-size: .55rem; block-size: .9rem; }
+.workspace-db .workspace-db-table .workspace-db-reorder-source { color: transparent; }
+.workspace-db .workspace-db-table .workspace-db-reorder-source > * { visibility: hidden; }
+.workspace-db .workspace-db-table .workspace-db-reorder-source { outline: 1px dashed var(--line); outline-offset: -1px; background: var(--surface-hover); }
+body.workspace-db-dragging { user-select: none; }
+.workspace-db-reorder-ghost {
+  position: fixed;
+  z-index: 140;
+  max-inline-size: 12rem;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--surface-paper);
+  box-shadow: 0 var(--sp-2) var(--sp-5) var(--shadow);
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: rotate(2deg);
+}
+.workspace-db-reorder-ghost[data-still] { transform: none; }
+.workspace-db .workspace-db-menu { display: grid; gap: var(--sp-1); }
+.workspace-db .workspace-db-menu .workspace-db-action { justify-content: start; inline-size: 100%; }
+
+/* User values and their picker */
+.workspace-db .workspace-db-person { display: inline-flex; align-items: center; gap: var(--sp-1); min-inline-size: 0; }
+.workspace-db .workspace-db-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border-radius: 50%;
+  color: var(--on-fill);
+  background: var(--fill-primary);
+  font-size: .75rem;
+  font-weight: 700;
+}
+.workspace-db .workspace-db-person-picker { display: grid; gap: var(--sp-2); }
+.workspace-db .workspace-db-person-options { display: grid; gap: 1px; max-block-size: 12rem; overflow: auto; }
+.workspace-db .workspace-db-person-option {
+  justify-content: start;
+  inline-size: 100%;
+  min-block-size: var(--hit);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-pill);
+  background: transparent;
+  text-align: start;
+}
+.workspace-db .workspace-db-person-option:hover, .workspace-db .workspace-db-person-option[aria-selected="true"] { background: var(--surface-hover); }
+
+/* Month calendar */
+.workspace-db .workspace-db-month-calendar { display: grid; gap: var(--sp-3); }
+.workspace-db .workspace-db-calendar-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.workspace-db .workspace-db-calendar-actions { display: flex; align-items: center; gap: var(--sp-1); }
+.workspace-db .workspace-db-calendar-actions .workspace-db-action { min-inline-size: var(--hit); min-block-size: var(--hit); padding: 0 var(--sp-2); }
+.workspace-db .workspace-db-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; outline: 1px solid var(--line); background: var(--surface-3); border-radius: var(--r-m); overflow: clip; inline-size: 100%; }
+.workspace-db .workspace-db-weekday { padding: var(--sp-1); color: var(--ink-weak); background: var(--surface-2); font-size: .75rem; font-weight: 600; text-align: center; }
+.workspace-db .workspace-db-day { position: relative; display: flex; flex-direction: column; gap: 1px; min-block-size: 5.5rem; padding: var(--sp-1); background: var(--surface-paper); }
+.workspace-db .workspace-db-day[data-outside] { background: var(--surface-2); color: var(--ink-weak); }
+.workspace-db .workspace-db-day[data-selected] { outline: 2px solid var(--line-blue); outline-offset: -2px; }
+.workspace-db .workspace-db-day-number {
+  align-self: start;
+  min-inline-size: 1.75rem;
+  min-block-size: 1.75rem;
+  padding: 0 var(--sp-1);
+  border-radius: 50%;
+  background: transparent;
+  font-weight: 600;
+}
+.workspace-db .workspace-db-day-number[aria-current="date"] { color: var(--on-fill); background: var(--fill-primary); }
+.workspace-db .workspace-db-date-dot { position: absolute; inset-block-start: .45rem; inset-inline-end: .55rem; inline-size: .35rem; block-size: .35rem; border-radius: 50%; color: var(--on-fill); background: var(--fill-primary); display: none; }
+.workspace-db .workspace-db-calendar-event {
+  justify-content: start;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 1.35rem;
+  padding: 0 var(--sp-1);
+  border-radius: var(--sp-1);
+  overflow: hidden;
+  color: var(--ink-blue); /* allow-blue: 行を開くリンク */
+  background: var(--surface-sel);
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspace-db .workspace-db-calendar-event:hover { background: var(--surface-hover); }
+.workspace-db .workspace-db-agenda { margin: 0; }
+.workspace-db .workspace-db-agenda h3, .workspace-db .workspace-db-agenda summary { margin: 0 0 var(--sp-1); font-size: var(--fs-ui); font-weight: 600; }
+.workspace-db .workspace-db-agenda ul { list-style: none; display: grid; gap: var(--sp-1); padding: 0; margin: 0; }
+.workspace-db .workspace-db-agenda li { display: flex; align-items: center; gap: var(--sp-2); min-block-size: var(--hit); padding-inline: var(--sp-1); border-radius: var(--r-pill); }
+.workspace-db .workspace-db-agenda li:hover { background: var(--surface-hover); }
+.workspace-db .workspace-db-agenda time { min-inline-size: 3rem; color: var(--ink-weak); font-variant-numeric: tabular-nums; }
+.workspace-db .workspace-db-calendar-agenda-row { inline-size: auto; min-inline-size: 10rem; color: var(--ink); background: transparent; font-size: var(--fs-ui); }
+
 @media (max-width: 700px) {
   .workspace-db-toolbar { flex-wrap: wrap; }
   .workspace-db-view-tabs { flex-basis: calc(100% + var(--sp-2)); }
@@ -475,10 +598,14 @@
   .workspace-db-split[data-split] { display: block; }
   .workspace-db .workspace-db-resize { display: none; }
   .workspace-db label.workspace-db-check, .workspace-db-options label { min-block-size: var(--hit); }
+  .workspace-db .workspace-db-day { min-block-size: 2.7rem; }
+  .workspace-db .workspace-db-day .workspace-db-calendar-event { display: none; }
+  .workspace-db .workspace-db-date-dot { display: block; }
+  .workspace-db .workspace-db-calendar-agenda-row { min-inline-size: 0; flex: 0 1 auto; }
 }
 
 @media (hover: none), (max-width: 700px) {
-  .workspace-db .workspace-db-row-more { opacity: 1; }
+  .workspace-db .workspace-db-row-more, .workspace-db .workspace-db-row-order .workspace-db-reorder-handle { opacity: 1; }
 }
 
 /* 開いた行が画面いっぱいに被さる（z-index 110）ときも、その見出しの「…」のメニューは上に出す */

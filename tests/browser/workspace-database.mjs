@@ -235,9 +235,8 @@ try {
   await tab(page, 'リスト').click();
   await page.getByRole('list').waitFor();
   await tab(page, 'カレンダー').click();
-  const dates = page.getByRole('list', { name: '日付別の行', exact: true }).locator('time');
-  await dates.first().waitFor();
-  assert.deepEqual(await dates.allTextContents(), ['11/30', '12/02', '12/04']);
+  await page.locator('.workspace-db-month').waitFor();
+  assert.equal(await page.locator('.workspace-db-weekday').count(), 7);
   await tab(page, '表').click();
   await row(page, first).waitFor();
   await button(page, 'ビューを追加').click();
@@ -390,9 +389,111 @@ try {
   assert.deepEqual(runtimeErrors, []);
   console.log('CSV, Markdown and JSON import/export, full-page navigation and linked data');
 
+  // 表の行・列は 6 点のつまみから動かせ、保存後も残る。Esc でのドラッグ取消しは順を変えない
+  const reorderErrors = [];
+  const reorderPage = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
+  reorderPage.on('pageerror', error => reorderErrors.push(error.message));
+  try {
+    await reorderPage.goto(url('light'));
+    await row(reorderPage, first).first().waitFor();
+    const moveA = '並替甲', moveB = '並替乙';
+    for (const name of [moveA, moveB]) {
+      await button(reorderPage, '新規行を末尾に追加').click();
+      const rowName = reorderPage.locator('.workspace-db-title-cell input:focus');
+      await rowName.fill(name);
+      await rowName.press('Enter');
+      await row(reorderPage, name).waitFor();
+    }
+    const rowTitles = async () => (await tableTitles(reorderPage)).filter(text => [moveA, moveB].includes(text));
+    const rowHandle = name => button(reorderPage, name + ' を並べ替え');
+    await rowHandle(moveA).click();
+    await reorderPage.getByRole('menuitem', { name: '下へ', exact: true }).click();
+    await reorderPage.waitForFunction(async titles => {
+      const order = [...document.querySelectorAll('tbody .workspace-db-title-cell input')].map(input => input.value);
+      return order.indexOf(titles[1]) < order.indexOf(titles[0]);
+    }, [moveA, moveB]);
+    await reorderPage.reload();
+    await row(reorderPage, moveB).first().waitFor();
+    assert.deepEqual(await rowTitles(), [moveB, moveA]);
+    await rowHandle(moveA).click();
+    await reorderPage.getByRole('menuitem', { name: '上へ', exact: true }).click();
+    await reorderPage.waitForFunction(async titles => {
+      const order = [...document.querySelectorAll('tbody .workspace-db-title-cell input')].map(input => input.value);
+      return order.indexOf(titles[0]) < order.indexOf(titles[1]);
+    }, [moveA, moveB]);
+
+    const columnOrder = () => reorderPage.locator('thead th[scope="col"]').evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute('aria-label')).filter(Boolean));
+    assert.deepEqual((await columnOrder()).slice(0, 3), ['案件名', '状態', '担当']);
+    await button(reorderPage, '状態 を並べ替え').click();
+    await reorderPage.getByRole('menuitem', { name: '列を右へ', exact: true }).click();
+    await reorderPage.waitForFunction(() => [...document.querySelectorAll('thead th[scope="col"]')]
+      .map(node => node.getAttribute('aria-label')).filter(Boolean).slice(1, 3).join('/') === '担当/状態');
+    await reorderPage.reload();
+    await row(reorderPage, first).first().waitFor();
+    assert.deepEqual((await columnOrder()).slice(0, 3), ['案件名', '担当', '状態']);
+    await button(reorderPage, '状態 を並べ替え').click();
+    await reorderPage.getByRole('menuitem', { name: '列を左へ', exact: true }).click();
+    await reorderPage.waitForFunction(() => [...document.querySelectorAll('thead th[scope="col"]')]
+      .map(node => node.getAttribute('aria-label')).filter(Boolean).slice(1, 3).join('/') === '状態/担当');
+
+    const handle = rowHandle(moveA);
+    const box = await handle.boundingBox();
+    await reorderPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await reorderPage.mouse.down();
+    await reorderPage.mouse.move(box.x + 20, box.y + 52, { steps: 4 });
+    await reorderPage.locator('.workspace-db-reorder-ghost').waitFor();
+    await saveShot(reorderPage, 'database-reorder-dragging-1280-light');
+    await reorderPage.keyboard.press('Escape');
+    await reorderPage.mouse.up();
+    assert.deepEqual(await rowTitles(), [moveA, moveB]);
+    assert.deepEqual(reorderErrors, []);
+  } finally { await reorderPage.close(); }
+  console.log('Table rows and columns reorder from their grips, persist, and Escape cancels a drag');
+
+  // ユーザー型: 同じデータベースに入っている名前を候補に出し、自由入力も残す
+  const userPage = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
+  try {
+    await userPage.goto(url('light'));
+    await row(userPage, first).first().waitFor();
+    await userPage.getByRole('button', { name: new RegExp('^' + first + '、担当、') }).first().click();
+    let personPanel = dialog(userPage, 'セルの内容');
+    await personPanel.getByLabel('ユーザー名').fill('田');
+    await personPanel.getByRole('option', { name: /田中 翔/ }).click();
+    await saveShot(userPage, 'database-user-picker-1280-light');
+    await button(personPanel, '適用').click();
+    await button(userPage, first + '、担当、田中 翔').waitFor();
+    await userPage.getByRole('button', { name: new RegExp('^' + first + '、担当、') }).first().click();
+    personPanel = dialog(userPage, 'セルの内容');
+    await personPanel.getByLabel('ユーザー名').fill('佐藤 美咲');
+    await button(personPanel, '適用').click();
+    await button(userPage, first + '、担当、佐藤 美咲').waitFor();
+  } finally { await userPage.close(); }
+  console.log('User cells suggest names already used in the database and still accept free input');
+
+  // 月のカレンダー: 月曜始まり、前月・次月・今日、選んだ日の一覧と日付なしの折りたたみ
+  const calendarPage = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
+  try {
+    await calendarPage.goto(url('light'));
+    await row(calendarPage, first).first().waitFor();
+    await tab(calendarPage, 'カレンダー').click();
+    await calendarPage.locator('.workspace-db-month').waitFor();
+    assert.equal(await calendarPage.locator('.workspace-db-weekday').count(), 7);
+    const delta = await calendarPage.evaluate(() => {
+      const now = new Date();
+      return (2026 - now.getFullYear()) * 12 + (11 - now.getMonth());
+    });
+    for (let n = 0; n < Math.abs(delta); n++) await button(calendarPage, delta > 0 ? '次の月' : '前の月').click();
+    await button(calendarPage, '12/2、1 件').click();
+    await calendarPage.locator('.workspace-db-agenda').getByText(first, { exact: true }).waitFor();
+    await calendarPage.locator('details', { hasText: '日付なし' }).waitFor();
+    await saveShot(calendarPage, 'database-calendar-1280-light');
+  } finally { await calendarPage.close(); }
+  console.log('The month calendar starts on Monday, navigates months, lists the selected day and folds undated rows');
+
   // Plus につないだページ: 中継が持たない操作の入口は出さない（ホストの capabilities の印）。読み取り専用とは別
   const plusCapabilities = { propertyKinds: ['text', 'number', 'boolean', 'select', 'multi_select', 'date'],
-    propertyEdit: false, columnWidths: false, groupBy: false, filterContains: ['text', 'multi_select'], transfer: false };
+    propertyEdit: false, columnWidths: false, groupBy: false, filterContains: ['text', 'multi_select'], transfer: false, rowReorderEnd: false };
   const plusUrl = (theme, extra = {}) => url(theme) + '&' + new URLSearchParams({ capabilities: JSON.stringify(plusCapabilities), ...extra });
   const plusErrors = [];
   for (const viewport of sizes) for (const theme of ['light', 'dark']) {
@@ -438,6 +539,17 @@ try {
       assert.equal(await button(menu, '取り込み').count(), 0);
       assert.equal(await button(menu, '書き出し').count(), 0);
       await saveShot(plusPage, `database-plus-menu-${viewport.width}-${theme}`);
+      if (viewport.width === 1280 && theme === 'light') {
+        await plusPage.keyboard.press('Escape');
+        await button(plusPage, first + ' を並べ替え').click();
+        assert.equal(await plusPage.getByRole('menuitem', { name: '最後へ', exact: true }).count(), 0);
+        await plusPage.keyboard.press('Escape');
+        await plusPage.getByRole('button', { name: new RegExp('^' + first + '、担当、') }).first().click();
+        const personEditor = dialog(plusPage, 'セルの内容');
+        assert.equal(await personEditor.locator('.workspace-db-person-options').count(), 0);
+        await personEditor.locator('input').first().waitFor();
+        await plusPage.keyboard.press('Escape');
+      }
     } finally { await plusPage.close(); }
   }
   // ホストが capabilities を持たない（古いホスト: NOT_FOUND）なら、入口は全部出る。読み取り専用の版は印を問い合わせない

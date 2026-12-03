@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
 import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
+import { dayOf } from '../../web/ui/workspace-pages/database/model';
 import { moveTarget, textSplice, type Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
@@ -199,4 +200,10 @@ test('keeps the other people who have a live page open, drops them when the page
   const idle = createPagesStore({ request: vi.fn(async () => []) } as unknown as WorkspaceClient);
   idle.setCursor('a', { anchor: place(0), head: place(0) });
   expect(idle.getState().presence).toEqual({});
+});
+
+test('places instants on calendar days in the display timezone, not UTC', () => {
+  expect(dayOf({ instant: '2026-12-01T15:30:00Z', timeZone: 'Asia/Tokyo' }, 'Asia/Tokyo')).toBe('2026-12-02');
+  expect(dayOf({ instant: '2026-12-01T15:30:00Z', timeZone: 'Asia/Tokyo' }, 'America/Los_Angeles')).toBe('2026-12-01');
+  expect(dayOf({ date: '2026-12-02' }, 'Asia/Tokyo')).toBe('2026-12-02');
 });

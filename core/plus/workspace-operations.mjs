@@ -118,6 +118,7 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
  * - transfer: データベースの「インポート」「エクスポート」の入口（取り込み・書き出しの操作が無い）
+ * - rowReorderEnd: 行を末尾へ移す操作。Plus の updateRow は beforeId（どの行の前か）だけなので false。
  * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース。削除予定の組織）。
  *   capabilitiesFor が足すのはこの 1 つだけで、pagesCapabilities には無い（出さない = 全部出す）
  * - attachmentTrash: 画像・ファイルのブロックの「ファイルを削除」（Plus の添付はごみ箱に 7 日残り、元に戻せる）。ローカルのストアにはごみ箱が無いので、
@@ -134,6 +135,7 @@ export const pagesCapabilities = Object.freeze({
   groupBy: false,
   filterContains: ['text', 'multi_select'],
   transfer: false,
+  rowReorderEnd: false,
   sharing: true,
   attachmentTrash: true,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'image', 'file', 'codeBlock',

@@ -102,7 +102,7 @@ export function withFileNames<T extends { relatedTitles: Record<string, string>;
   const names = Object.fromEntries(Object.entries(data.files).map(([id, file]) => [id, file.name]));
   return { ...data, relatedTitles: { ...data.relatedTitles, ...names } };
 }
-export type RowPatch = { title?: string; cells?: Record<string, Value>; beforeRowId?: string };
+export type RowPatch = { title?: string; cells?: Record<string, Value>; beforeRowId?: string; position?: number };
 export type Location = { databaseId: string; viewId?: string };
 export type BlockLocation = { pageId: string; blockId: string };
 export type Page = DatabaseName & { parentId: string | null; revision: number; kind: string; blocks: PageBlock[] };
@@ -209,10 +209,20 @@ export function filterOperators(property: Property, containsKinds?: readonly str
 }
 
 const numberFormat = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 12 });
-export function dayOf(value?: DateValue | null) {
+export function dayOf(value?: DateValue | null, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
   if (!value) return '';
-  // The view and the workspace formula engine both use UTC for calendar days.
-  return 'date' in value ? value.date : new Date(value.instant).toISOString().slice(0, 10);
+  if ('date' in value) return value.date;
+  // Calendar days follow the timezone the screen shows, not UTC (an instant near midnight can fall on another day).
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(value.instant));
+  const values = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+/** The clock time of an instant in the timezone the screen shows; empty for a date-only value. */
+export function timeOf(value?: DateValue | null, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  if (!value || 'date' in value) return '';
+  return new Intl.DateTimeFormat(undefined, { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value.instant));
 }
 export function displayValue(property: Property, value: Value, titles: Record<string, string> = {}, compact = false): string {
   if (value === null) return '';

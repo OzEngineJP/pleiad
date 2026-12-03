@@ -5,10 +5,12 @@ import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components
 import { below, type PageMenuState } from '../tree/PageMenu';
 import { PageTitleField } from '../PageTitleField';
 import { changeAllowed, optionsAllowed, useCapabilities } from './capabilities';
+import { Calendar } from './Calendar';
 import { Action, EditorForm, Icon } from './controls';
 import { CellValue, OptionRemoval, propertyIcon, SelectLabel } from './Properties';
+import { ReorderHandle, ReorderMenu, rowReorderPatch, useTableReorder, type ReorderMenuState } from './Reorder';
 import {
-  clampWidth, columnWidth, dayOf, displayValue, errorMessage, fields, rowTitle, viewGroups,
+  clampWidth, columnWidth, displayValue, errorMessage, fields, rowTitle, viewGroups,
   type Group, type Option, type Property, type RowPatch, type Value, type ViewData, type ViewRow,
 } from './model';
 import { newOption, optionEdits, OptionRow } from './Options';
@@ -23,7 +25,7 @@ export type RowMenu = {
   /** The row whose menu is open now */
   current?: string;
 };
-type LayoutProps = {
+export type LayoutProps = {
   data: ViewData;
   selected?: string;
   readOnly?: boolean;
@@ -40,6 +42,7 @@ type LayoutProps = {
   client: DatabaseClient;
   saveOptions: (property: Property & { options: Option[] }, options: Option[]) => Promise<unknown>;
   reportError: (message: string) => void;
+  reorderColumn: (propertyId: string, to: number) => Promise<unknown>;
 };
 
 function visibleFields(data: ViewData) {
@@ -139,16 +142,44 @@ function WidthHandle({ property, width, onPreview, onSave }: {
     }}><span aria-hidden="true" /></DatabaseButton>;
 }
 
-function Table({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, resizeColumn }: LayoutProps) {
+function Table({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn }: LayoutProps) {
   const capabilities = useCapabilities();
   const properties = visibleFields(data);
   const hasTitle = properties.some(property => property.id === 'title');
-  const count = properties.length + Number(!hasTitle) + Number(!readOnly);
-  const [preview, setPreview] = useState<{ id: string; width: number }>();
   const insert = !readOnly && !data.view.settings.filters.length && !data.view.settings.sorts.length && !data.view.settings.groupBy;
-  return <div className="table-wrap workspace-db-scroll" role="region" aria-label={t('workspacePages.database.scrollTable')} tabIndex={0}>
+  const rowsReorderable = insert;
+  const columnsReorderable = !readOnly;
+  const endAllowed = capabilities.rowReorderEnd !== false;
+  const count = properties.length + Number(!hasTitle) + Number(!readOnly) + Number(rowsReorderable);
+  const [preview, setPreview] = useState<{ id: string; width: number }>();
+  const [menu, setMenu] = useState<ReorderMenuState>();
+  const root = useRef<HTMLDivElement>(null);
+  const idsFor = (dimension: 'row' | 'column') => dimension === 'row' ? data.rows.map(row => row.id) : data.columns;
+  function move(dimension: 'row' | 'column', id: string, to: number) {
+    if (dimension === 'column') void reorderColumn(id, to);
+    else {
+      const row = data.rows.find(item => item.id === id);
+      const patch = row && rowReorderPatch(data.rows, id, to, endAllowed);
+      if (row && patch) void updateRow(row, patch);
+    }
+  }
+  function step(dimension: 'row' | 'column', id: string, key: 'first' | 'back' | 'forward' | 'last') {
+    const ids = idsFor(dimension);
+    const index = ids.indexOf(id);
+    if (index < 0) return;
+    const to = key === 'first' ? 0 : key === 'back' ? index - 1 : key === 'forward' ? index + 1 : ids.length - 1;
+    if (key !== 'last' || dimension === 'column' || endAllowed) move(dimension, id, Math.max(0, Math.min(ids.length - 1, to)));
+  }
+  const reorder = useTableReorder({
+    root, idsFor, endAllowed: dimension => dimension === 'column' || endAllowed,
+    commit: move,
+  });
+  const menuIndex = menu ? idsFor(menu.dimension).indexOf(menu.id) : -1;
+  const menuCount = menu ? idsFor(menu.dimension).length : 0;
+  return <div ref={root} className="table-wrap workspace-db-scroll" role="region" aria-label={t('workspacePages.database.scrollTable')} tabIndex={0}>
     <table className="workspace-db-table" aria-label={data.view.name}>
       <colgroup>
+        {rowsReorderable && <col style={{ width: 32 }} />}
         {!hasTitle && <col style={{ width: 48 }} />}
         {properties.map(property => <col key={property.id} style={{
           width: preview?.id === property.id ? preview.width : columnWidth(property.id, data.view),
@@ -156,15 +187,20 @@ function Table({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
         {!readOnly && <col style={{ width: 'var(--hit)' }} />}
       </colgroup>
       <thead><tr>
+        {rowsReorderable && <th scope="col"><span className="workspace-db-sr">{t('workspacePages.database.rowOrder')}</span></th>}
         {!hasTitle && <th scope="col"><span className="workspace-db-sr">{t('workspacePages.pages.title')}</span></th>}
         {properties.map(property => {
           const width = columnWidth(property.id, data.view);
           // The heading is always the same box as a cell (icon, then the name, from the left edge); only whether it can be pressed differs.
-          return <th key={property.id} scope="col" style={{ width: preview?.id === property.id ? preview.width : width }}>
-            {readOnly || (capabilities.propertyEdit === false && !(changeAllowed(capabilities) && property.id !== 'title'))
-              ? <span className="workspace-db-column"><Icon name={propertyIcon(property)} />{property.name}</span>
-              : <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
-                onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>}
+          return <th key={property.id} scope="col" aria-label={property.name} data-column-id={property.id} style={{ width: preview?.id === property.id ? preview.width : width }}>
+            <span className="workspace-db-column-box">
+              {columnsReorderable && <ReorderHandle dimension="column" id={property.id} label={property.name} menuOpen={menu?.dimension === 'column' && menu.id === property.id}
+                onMenu={setMenu} onStep={step} onDragStart={reorder.start} />}
+              {readOnly || (capabilities.propertyEdit === false && !(changeAllowed(capabilities) && property.id !== 'title'))
+                ? <span className="workspace-db-column"><Icon name={propertyIcon(property)} />{property.name}</span>
+                : <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
+                  onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>}
+            </span>
             {!readOnly && capabilities.columnWidths !== false && <WidthHandle property={property} width={width} onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value })}
               onSave={value => resizeColumn(property.id, value)} />}
           </th>;
@@ -176,26 +212,31 @@ function Table({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
         {section.label && <tr className="workspace-db-group-heading"><th scope="rowgroup" colSpan={count}>{section.label}</th></tr>}
         {section.rows.map((row, index) => <TableRow key={row.id} row={row} count={count} insert={insert && index > 0} stripe={index % 2 === 1}
           properties={properties} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly} rowMenu={rowMenu}
-          titleEdit={titleEdit} finishTitle={finishTitle} openRow={openRow} openCell={openCell} createRow={createRow} />)}
+          titleEdit={titleEdit} finishTitle={finishTitle} openRow={openRow} openCell={openCell} createRow={createRow}
+          reorderHandle={rowsReorderable && <ReorderHandle dimension="row" id={row.id} label={rowTitle(row.title)} menuOpen={menu?.dimension === 'row' && menu.id === row.id}
+            onMenu={setMenu} onStep={step} onDragStart={reorder.start} />} />)}
       </tbody>)}
       {!readOnly && <tfoot><tr><td colSpan={count}><Action icon="plus" label={t('workspacePages.database.appendRow')}
         onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action></td></tr></tfoot>}
     </table>
+    {menu && <ReorderMenu menu={menu} index={menuIndex} count={menuCount} endAllowed={menu.dimension === 'column' || endAllowed}
+      onMove={(dimension, id, to) => move(dimension, id, to)} onClose={() => setMenu(undefined)} />}
   </div>;
 }
 
-function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, titles, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, createRow }: {
+function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, titles, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, createRow, reorderHandle }: {
   row: ViewRow; count: number; insert: boolean; stripe: boolean; properties: Property[]; hasTitle: boolean;
-  selected?: string; titles: Record<string, string>;
+  selected?: string; titles: Record<string, string>; reorderHandle?: ReactNode;
 } & Pick<LayoutProps, 'readOnly' | 'rowMenu' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow'>) {
   return <>
     {insert && <tr className="workspace-db-insert"><td colSpan={count}>
       <Action icon="plus" label={t('workspacePages.database.insertBefore', { row: rowTitle(row.title) })} onClick={() => createRow(row.id)} />
     </td></tr>}
-    <tr className="workspace-db-table-row" data-stripe={stripe || undefined} data-selected={selected === row.id || undefined}
+    <tr className="workspace-db-table-row" data-row-id={row.id} data-stripe={stripe || undefined} data-selected={selected === row.id || undefined}
       data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
+      {reorderHandle && <td className="workspace-db-row-order">{reorderHandle}</td>}
       {!hasTitle && <td><Action icon="file" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
-      {properties.map(property => <td key={property.id}>
+      {properties.map(property => <td key={property.id} data-column-id={property.id}>
         {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} inTable readOnly={readOnly} /> :
           readOnly ? <CellValue property={property} cell={row.values[property.id]} titles={titles} compact /> :
           <DatabaseButton className="workspace-db-cell" data-number={typeof row.values[property.id]?.value === 'number' || undefined}
@@ -403,27 +444,6 @@ function List({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openR
       </li>)}</ul>
     </section>)}
     {!readOnly && <Action icon="plus" label={t('workspacePages.database.appendRow')} onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action>}
-  </div>;
-}
-
-function Calendar({ data, selected, rowMenu, openRow }: LayoutProps) {
-  return <div className="workspace-db-calendar">
-    {sections(data).map(section => {
-      const entries = section.rows.map(row => ({ row, day: dayOf(row.date) }));
-      if (!data.view.settings.sorts.length) {
-        entries.sort((left, right) => Number(!left.day) - Number(!right.day) || left.day.localeCompare(right.day));
-      }
-      return <section key={JSON.stringify(section.group?.value ?? null)}>
-        {section.label && <h3>{section.label}</h3>}
-        <ul aria-label={t('workspacePages.database.rowsByDate')}>{entries.map(({ row, day }) => <li key={row.id}
-          data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
-          {day ? <time dateTime={day} title={day} aria-label={day}>{day.slice(5).replace('-', '/')}</time> : <span>{t('workspacePages.database.noDate')}</span>}
-          <RowLink row={row} open={openRow} selected={selected} />
-          <Summary row={row} data={data} skip={data.view.settings.propertyId} />
-          <RowMore row={row} menu={rowMenu} />
-        </li>)}</ul>
-      </section>;
-    })}
   </div>;
 }
 

@@ -19,6 +19,7 @@ import { useDatabaseQuery, type DatabaseClient } from './queries';
  * - groupBy: the "group by" setting of a view
  * - filterContains: the kinds of column that can use the "contains" filter
  * - transfer: the import / export entries of the database menu
+ * - rowReorderEnd: moving a row after the last row. A host with only "before this row" answers false.
  * - blocks: the entries of the block menu (the "/" menu) a page body can save
  * - structure: creating, deleting and moving pages and databases, and so the entries that do it (new page, child page,
  *   database, delete, drag). A workspace the person can only work inside (a guest of a shared page) answers false.
@@ -38,6 +39,7 @@ export type PagesCapabilities = {
   transfer?: boolean;
   blocks?: string[];
   structure?: boolean;
+  rowReorderEnd?: boolean;
   sharing?: boolean;
   attachmentTrash?: boolean;
 };
@@ -45,6 +47,7 @@ export type PagesCapabilities = {
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */
 export const restricted: PagesCapabilities = {
   propertyKinds: ['text'], propertyEdit: false, propertyChange: false, propertyRename: false, propertyOptions: false, propertyOptionIcons: false, columnWidths: false, groupBy: false, filterContains: [], transfer: false,
+  rowReorderEnd: false,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
 };
 

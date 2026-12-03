@@ -60,6 +60,9 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   if (property.kind === 'boolean') return <span title={text}><span aria-hidden="true">{value ? '☑' : '☐'}</span>
     <span className="workspace-db-visually-hidden">{text}</span>
   </span>;
+  if (property.kind === 'person') return <span className="workspace-db-person" title={text}>
+    <span className="workspace-db-avatar" aria-hidden="true">{Array.from(text)[0]}</span><span>{text}</span>
+  </span>;
   return <span title={text}>{text}</span>;
 }
 
@@ -182,14 +185,42 @@ function RelationInput({ client, property, value, onChange, single }: {
     multiple={!single && property.multiple} onChange={values => onChange(single ? values[0] ?? null : values)} />;
 }
 
-export function ValueInput({ client, property, value, onChange, contains = false, autoFocus = false, cell = false, edit }: {
+function PersonInput({ property, value, onChange, autoFocus, suggestions }: {
+  property: Property; value: Value; onChange: (value: Value) => void; autoFocus?: boolean; suggestions: string[];
+}) {
+  const list = useId();
+  const text = typeof value === 'string' ? value : '';
+  const query = text.trim().toLocaleLowerCase();
+  const visible = suggestions.filter((name, index) => suggestions.indexOf(name) === index && (!query || name.toLocaleLowerCase().includes(query))).slice(0, 8);
+  return <div className="workspace-db-person-picker">
+    <label>{t('workspacePages.properties.userName')}
+      <DatabaseInput autoFocus={autoFocus} value={text} role="combobox" aria-expanded="true" aria-controls={list}
+        placeholder={t('workspacePages.properties.userNamePlaceholder')}
+        onChange={event => onChange(event.currentTarget.value || null)} />
+    </label>
+    {visible.length > 0 && <div id={list} className="workspace-db-person-options" role="listbox" aria-label={t('workspacePages.properties.userCandidates')}>
+      {visible.map(name => <DatabaseButton key={name} type="button" role="option" aria-selected={text === name}
+        className="workspace-db-person-option" onClick={() => onChange(name)}>
+        <span className="workspace-db-person"><span className="workspace-db-avatar" aria-hidden="true">{Array.from(name)[0]}</span><span>{name}</span></span>
+      </DatabaseButton>)}
+    </div>}
+    {text && <p className="workspace-db-muted">{t('workspacePages.properties.userFreeInput')}</p>}
+  </div>;
+}
+
+export function ValueInput({ client, property, value, onChange, contains = false, autoFocus = false, cell = false, edit, people = [] }: {
   client: DatabaseClient; property: Property; value: Value; onChange: (value: Value) => void; contains?: boolean; autoFocus?: boolean;
   /** A cell (not a filter): a select shows its options as a list, and with `edit` they can be created and edited in place */
-  cell?: boolean; edit?: ChoiceEdit;
+  cell?: boolean; edit?: ChoiceEdit; people?: string[];
 }) {
   const type = valueType(property);
+  const capabilities = useCapabilities();
+  // Plus does not yet expose workspace members or validate a stable user identifier, so its existing plain text input stays unchanged.
+  const localPeople = !capabilities.propertyKinds || capabilities.propertyKinds.includes('person');
   if (property.kind === 'relation') return <RelationInput client={client} property={property} value={value}
     onChange={onChange} single={contains} />;
+  if (property.kind === 'person' && cell && !contains && localPeople) return <PersonInput property={property} value={value} onChange={onChange}
+    autoFocus={autoFocus} suggestions={people} />;
   if (property.kind === 'multi_select' && !contains) return <ChoiceList label={property.name} options={property.options}
     value={Array.isArray(value) ? value : []} onChange={values => onChange(cell && !values.length ? null : values)} multiple
     colored={cell} edit={cell ? edit : undefined} />;
@@ -279,9 +310,9 @@ export function OptionRemoval({ client, database, property, option, onConfirm, o
   </EditorForm>;
 }
 
-export function PropertyEditor({ client, database, property, width, onSave, onMove }: {
+export function PropertyEditor({ client, database, property, width, onSave }: {
   client: DatabaseClient; database: Database; property?: Property;
-  width?: number; onSave: (property: Property, width?: number) => Promise<unknown>; onMove?: (direction: -1 | 1) => Promise<unknown>;
+  width?: number; onSave: (property: Property, width?: number) => Promise<unknown>;
 }) {
   const capabilities = useCapabilities();
   // editable: the name, options, width and place (the local store). changeable: the kind and what a formula, relation or
@@ -306,7 +337,6 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   const [pairedName, setPairedName] = useState('');
   const [confirming, setConfirming] = useState(false);
   const confirmation = useRef<HTMLDivElement>(null);
-  const [moveError, setMoveError] = useState('');
   const relations = database.properties.filter((item): item is Extract<Property, { kind: 'relation' }> => item.kind === 'relation');
   const relation = relations.find(item => item.id === relationId);
   const targetDB = useDatabaseQuery<Database>(client, 'getDatabase',
@@ -444,13 +474,6 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
     </>}
     {kind === 'formula' && <label>{t('workspacePages.properties.formula')}<DatabaseTextarea required rows={3} value={source}
       placeholder={t('workspacePages.properties.formulaExample')} onChange={event => setSource(event.currentTarget.value)} /></label>}
-    {onMove && editable && <div className="workspace-db-inline" aria-label={t('workspacePages.properties.columnPosition')}>
-      {([-1, 1] as const).map(direction => <Action key={direction} icon={direction < 0 ? 'back' : 'forward'}
-        label={direction < 0 ? t('workspacePages.properties.moveLeft') : t('workspacePages.properties.moveRight')} onClick={() => {
-          setMoveError(''); void onMove(direction).catch(error => setMoveError(errorMessage(error)));
-        }} />)}
-      {moveError && <span role="alert">{moveError}</span>}
-    </div>}
   </EditorForm>;
 }
 
@@ -503,9 +526,9 @@ function FileInput({ client, pageId, property, value, titles, onChange }: {
  * The editor of one cell. A filled value can be emptied in one step ("空にする" saves the empty value). With `onOptions`
  * (a host that edits options) a select cell creates options by typing and edits them through each option's "…".
  */
-export function CellEditor({ client, pageId, database, property, cell, titles, onSave, onOptions }: {
+export function CellEditor({ client, pageId, database, property, cell, titles, onSave, onOptions, people = [] }: {
   client: DatabaseClient; pageId?: string; database?: Database; property: Property; cell?: Cell; titles: Record<string, string>;
-  onSave: (value: Value) => Promise<unknown>; onOptions?: (options: Option[]) => Promise<unknown>;
+  onSave: (value: Value) => Promise<unknown>; onOptions?: (options: Option[]) => Promise<unknown>; people?: string[];
 }) {
   const [value, setValue] = useState<Value>(cell?.value ?? null);
   const [removing, setRemoving] = useState<Option | null>(null);
@@ -538,7 +561,7 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
     }}>
       {property.kind === 'file' && pageId
         ? <FileInput client={client} pageId={pageId} property={property} value={value} titles={titles} onChange={setValue} />
-        : <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus cell edit={edit} />}
+        : <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus cell edit={edit} people={people} />}
       {property.kind === 'url' && typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value) &&
         <a href={value} target="_blank" rel="noreferrer">{t('workspacePages.actions.openUrl')}</a>}
       {property.kind !== 'boolean' && filled(cell?.value ?? null) && <DatabaseButton type="submit" formNoValidate className="workspace-db-clear"

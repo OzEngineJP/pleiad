@@ -12,6 +12,8 @@ import { CapabilitiesContext, optionsAllowed, usePagesCapabilities } from './cap
 import { Action, Icon } from './controls';
 import { ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
+import { readPeople, rememberPerson } from './people';
+import { reorderItems } from './Reorder';
 import { ExportData, ImportData } from './Transfer';
 import { Filters, NewView, Sorts, ViewOptions } from './ViewSettings';
 import {
@@ -22,6 +24,15 @@ import { useDatabaseQuery, writeDatabase, type DatabaseClient } from './queries'
 import './database.css';
 
 type RenderRowPage = (input: { pageId: string }) => ReactNode;
+
+/** Names offered by a user cell: the saved local history first, then names already visible in this database. */
+function peopleSuggestions(database: Database, data?: ViewData) {
+  const people = database.properties.filter(property => property.kind === 'person').map(property => property.id);
+  const visible = data?.rows.flatMap(row => people.map(id => row.values[id]?.value)) ?? [];
+  return [...readPeople(database.id), ...visible].filter((name, index, all): name is string =>
+    typeof name === 'string' && !!name.trim() && all.indexOf(name) === index);
+}
+
 // Deleting a row is the page list's delete (with its "元に戻す" notice). The host passes it only where the person may delete.
 type SharedProps = { client: DatabaseClient; renderRowPage?: RenderRowPage; onDeleteRow?: (rowId: string) => void };
 export type DatabaseBlockProps = SharedProps & BlockLocation & {
@@ -189,12 +200,9 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     await saveDefinition(properties, views);
     closeEditor();
   }
-  async function moveColumn(data: ViewData, propertyId: string, direction: -1 | 1) {
-    const columns = [...data.columns];
-    const from = columns.indexOf(propertyId);
-    const to = from + direction;
-    if (from < 0 || to < 0 || to >= columns.length) return;
-    [columns[from], columns[to]] = [columns[to], columns[from]];
+  async function reorderColumn(data: ViewData, propertyId: string, to: number) {
+    const columns = reorderItems(data.columns, propertyId, to);
+    if (!columns) return;
     await saveView({ ...data.view, settings: { ...data.view.settings, columns } });
   }
   async function updateRow(target: ViewRow, patch: RowPatch) {
@@ -238,15 +246,18 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     }} />;
     if (open.kind === 'property') return <PropertyEditor client={client} database={database} property={open.property}
       width={open.property && view?.kind === 'table' ? columnWidth(open.property.id, view) : undefined}
-      onSave={saveProperty} onMove={open.property && data ? direction => moveColumn(data, open.property!.id, direction) : undefined} />;
+      onSave={saveProperty} />;
     if (open.kind === 'cell') {
       const target = rowData?.id === open.row.id ? rowData : data?.rows.find(item => item.id === open.row.id) ?? open.row;
       // The column as it is now: an option created or edited from this cell (or by someone else) shows at once
       const property = database.properties.find(item => item.id === open.property.id) ?? open.property;
       const choices = property.kind === 'select' || property.kind === 'multi_select';
       return <CellEditor client={client} pageId={target.id} database={database} property={property} cell={target.values[property.id]}
-        titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} onSave={async value => {
-          await updateRow(target, { cells: { [property.id]: value } }); closeEditor();
+        titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} people={peopleSuggestions(database, data ?? undefined)}
+        onSave={async value => {
+          await updateRow(target, { cells: { [property.id]: value } });
+          if (property.kind === 'person') rememberPerson(database.id, value);
+          closeEditor();
         }} onOptions={choices && optionsAllowed(capabilities) ? options => saveDefinition(
           database.properties.map(item => item.id === property.id ? { ...property, options } as Property : item), database.views) : undefined} />;
     }
@@ -347,6 +358,11 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
                 void saveView({ ...data.view, settings: { ...data.view.settings,
                   columnWidths: { ...data.view.settings.columnWidths, [propertyId]: width },
                 } }).catch(error => setFailure(errorMessage(error)));
+              }}
+              reorderColumn={async (propertyId, to) => {
+                setFailure('');
+                try { await reorderColumn(data, propertyId, to); setNotice(t('workspacePages.database.columnMoved')); }
+                catch (error) { setFailure(errorMessage(error)); throw error; }
               }} />
               : query.data === null ? <p role="status">{t('workspacePages.views.unavailable')}</p>
               : <LoadState error={query.error} retry={query.retry} />}
