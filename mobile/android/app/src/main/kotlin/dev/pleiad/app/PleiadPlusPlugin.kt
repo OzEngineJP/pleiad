@@ -1,6 +1,6 @@
 package dev.pleiad.app
 
-// The shell's bridge to Pleiad Plus (docs/plus.md "Android"). Only the bundled shell page sees it.
+// The shell's bridge to Pleiad Plus. Only the bundled shell page sees it.
 // Methods: state() · login() (starts the Custom Tab; the result arrives as the `state` event) · logout() ·
 // openAccount(). Event: `state` (same shape as state()). The ID token remains native-only via PlusManager.
 

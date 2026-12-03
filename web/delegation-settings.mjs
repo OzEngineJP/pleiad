@@ -265,7 +265,7 @@ export function setupDelegationSettings({ cmd, request = cmd, routingOperations,
     const rows = [];
     const name = t('routing.settings.service.openrouter');
     const info = data.key ?? {};
-    // 仮想のキー「Pleiad Plus」（state: off・AGENT_HOST_PLUS=0 なら行ごと出さない。docs/plus.md「画面の行」）
+    // 仮想のキー「Pleiad Plus」（state: off・AGENT_HOST_PLUS=0 なら行ごと出さない）
     if (plusRowVisible(info.plus)) {
       const { row } = plusKeyRow({ info: info.plus, checked: info.via === 'plus',
         onChoose: () => chooseKey('plus'), onLogin: () => request('plusLogin').catch(() => {}) });

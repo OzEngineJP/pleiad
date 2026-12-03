@@ -1,5 +1,5 @@
-// 同期の暗号（core/plus/sync/crypto.mjs、docs/plus.md「同期」）。HKDF・鍵を包む・開く・項目の暗号文の往復と、固定の試験ベクトル。
-// 試験ベクトルは docs/plus.md の「試験ベクトル」と同じ値。LLM もネットワークも使わない。
+// 同期の暗号（core/plus/sync/crypto.mjs）。HKDF・鍵を包む・開く・項目の暗号文の往復と、固定の試験ベクトル。
+// 暗号化の試験ベクトルを固定する。LLM もネットワークも使わない。
 import crypto from 'node:crypto';
 import {
   deriveItemKeys, syncKeyPairFromPrivate, wrapKey, unwrapKey, itemIdFor, itemPlaintext, encryptItem, decryptItem, newAccountKey, KEY_ID_RX, ITEM_ID_RX,
@@ -11,7 +11,7 @@ export const title = '同期の暗号: HKDF・包む・開く・項目の往復�
 
 const seq = (start, n) => Buffer.from(Array.from({ length: n }, (_, i) => (start + i) & 255));
 
-// docs/plus.md「試験ベクトル」と同じ入力
+// 固定の試験入力
 const K = seq(0x00, 32);
 const KEY_ID = '0011223344556677';
 const UID = 'test-user';

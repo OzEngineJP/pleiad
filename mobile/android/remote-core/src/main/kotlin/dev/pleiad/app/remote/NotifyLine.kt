@@ -32,7 +32,7 @@ class NotifyLine(
     private val client: OkHttpClient = Http.client,
     private val log: (String) -> Unit = {},
     private val plusIdToken: (() -> String?)? = null,
-    // The relay ticket (role device) for one connection (docs/plus.md "Tickets"); null: the api has no tickets yet
+    // The relay ticket (role device) for one connection; null: the api has no tickets yet
     private val plusTicket: ((HostCreds) -> String?)? = null,
 ) {
     private val timer = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "pleiad-notify-line").also { it.isDaemon = true } }

@@ -1,4 +1,4 @@
-// 設定 › Pleiad Plus（docs/plus.md「設定 › Pleiad Plus」）。ログイン・プラン・今月の利用・アカウントの管理・ログアウト。
+// 設定 › Pleiad Plus。ログイン・プラン・今月の利用・アカウントの管理・ログアウト。
 // 状態はサーバーが持つ（plusStatus コマンドと、変わるたびに届く plusStatus イベント）。
 // この画面は表示と、B1 のコマンド（plusLogin・plusLoginCancel・plusLogout・plusHostRebind）を送ることだけをする。
 // 利用者が外した PC（host.state removed）は「この PC を登録し直す」で plus.hostReregister 操作を送る。
@@ -65,7 +65,7 @@ export function planValue(s, { retrying = false, onRetry = () => {} } = {}) {
 
 /**
  * 状態から DOM を作る純粋な関数（tests/unit/plus-settings.mjs が tests/lib/dom-stub.mjs で動かす）。
- * @param status  plusStatus の形（docs/plus.md「状態と知らせ」）
+ * @param status  plusStatus の形
  * @param send    WS コマンドを送る受け手（'plusLogin'・'plusLoginCancel'・'plusLogout'・'plusHostRebind'）
  * @param openExternal  URL を外のブラウザーで開く受け手
  * @param askRebind / cancelRebind  「つなぎ直す」の確かめの出し入れ（画面の中だけの状態）
@@ -170,7 +170,7 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
     out.push(el('p', 'rm-weak', t('settings.plus.usage', { used, limit, date })));
     if ((account.usage.credits ?? 0) >= (account.limits.creditsPerMonth ?? Infinity)) out.push(el('p', 'rm-warn', t('settings.plus.limitReached')));
   }
-  // 同期（web/plus-sync.mjs。docs/plus.md「同期」）。plus のときだけ
+  // 同期（web/plus-sync.mjs）。plus のときだけ
   if (account?.status === 'plus') {
     const sync = el('div', null);
     sync.id = 'plusSyncSection';
@@ -204,7 +204,7 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
   } else if (s.host?.state === 'update') {
     if (!s.needsUpdate) out.push(el('p', 'rm-warn', t('settings.plus.needsUpdate')));
   } else if (s.host?.state === 'removed') {
-    // 利用者がこの PC を外した: 自分では登録し直さない（docs/plus.md「同期の始め直しと登録の外れ」）
+    // 利用者がこの PC を外した: 自分では登録し直さない
     out.push(el('p', 'rm-warn', t('settings.plus.hostRemoved')));
     const acts = el('div', 'rm-acts');
     acts.append(actButton(t('settings.plus.hostReregister'), reregister, 'btn', { fk: 'hostReregister' }));

@@ -796,7 +796,7 @@ const apiKeySecrets = createSecretStore({ file: path.join(store.dataDir, 'api-ke
 apiKeySecrets.migrate().catch(() => {});
 const apiKeys = createApiKeys({
   dataDir: store.dataDir, secrets: apiKeySecrets, legacy: { compat: compatSecrets, voice: voiceSecrets }, endpoints: () => compatEndpoints,
-  // 仮想のキー「Pleiad Plus」（docs/plus.md「キー無しの機能」）。plusConfig・plusSession は下で作るので遅れて結ぶ
+  // 仮想のキー「Pleiad Plus」。plusConfig・plusSession は下で作るので遅れて結ぶ
   plus: { apiBase: () => plusConfig.apiBase, session: () => plusSession },
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => apiKeysChanged(change),
@@ -848,7 +848,7 @@ const mcpOAuth = createMcpOAuth({ secrets: mcpSecrets, lockDir: path.join(store.
   // utilityProcess からはブラウザを開けないので main に頼む（desktop/main.cjs。main が居ない間は OS に直に頼む）。npm start では画面に出る URL から開く
   openExternal,
   emit: event => emitGlobal({ ...event, sessionId: null }) });
-// Pleiad Plus のセッション（core/plus/、docs/plus.md）。ログインの基盤の値は起動時に api の /v1/auth/config から読む（焼き込まない）。
+// Pleiad Plus のセッション（core/plus/）。ログインの基盤の値は起動時に api の /v1/auth/config から読む（焼き込まない）。
 // 更新トークンだけを plus-secrets.json（ほかと同じ secretCipher）に置く。状態が変わるたびに全接続へ plusStatus を送る
 const plusSecrets = createSecretStore({ file: path.join(store.dataDir, 'plus-secrets.json'), cipher: secretCipher });
 plusSecrets.migrate().catch(() => {});
@@ -971,7 +971,7 @@ plusSession.onChange(({ type, status }) => {
   plusHostsCache = null;
   clearCloudCache();
   emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
-  // キー無しの機能（docs/plus.md）: ログインしたら、自動選択と通話のどちらも「使わない」のときだけ仮想のキー plus を両方に選ぶ（{ autoPlus }）
+  // キー無しの機能: ログインしたら、自動選択と通話のどちらも「使わない」のときだけ仮想のキー plus を両方に選ぶ（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
   if (type === 'signedIn' || type === 'signedOut' || type === 'account' || type === 'config') {
@@ -984,7 +984,6 @@ plusSession.onChange(({ type, status }) => {
 (async () => {
   try { plusEntrance = (await store.getPrefs())?.plus?.entrance === true; } catch { /* 読めなければ印無し */ }
   await plusSession.init();
-  // 審査用ホスト: 審査用アカウントで Plus に入っておく（環境変数が無ければ何もしない。core/review-plus-login.mjs）
   void reviewPlusLogin?.ensure();
 })().catch(e => console.error('  plus: 起動の読み込みに失敗:', String(e?.code ?? e?.message ?? e)));
 // 外部 MCP の台帳と一覧の写し（pleiad.db の行。遅延起動・孤児の掃除。core/mcp-ledger.mjs）
@@ -1022,7 +1021,6 @@ const remoteAgentPort = createAgentPort({
 });
 // remote の状態の便りは、emitGlobal が使う定義を初期化し終えた announce() から送る。
 let remoteEmitReady = false;
-// クラウドのホスト（AGENT_HOST_KIND=cloud）の起動の情報。Plus にはログインせず、ランナーが渡した利用者・ワークスペース・資格情報で動く
 const cloudRuntime = {
   uid: BOOT_ENV.PLEIAD_CLOUD_UID,
   tenantId: BOOT_ENV.PLEIAD_CLOUD_TENANT_ID,
@@ -1035,7 +1033,7 @@ const taskLinks = createTaskLinkHandler({
   read: store.get, list: store.getAll,
   save: (id, status) => store.setSessionData(id, 'taskLinkStatus', status, { durable: true }),
   request: (...args) => plusSession.client.request(...args),
-  // クラウドのホストは PC として登録されない。この起動の利用者・ワークスペースと、自分の中継の id で確かめる（ADR 0378）
+  // 管理下ホストは接続券の利用者・ワークスペースとホストを照合する（ADR 0378）。
   ...managedBackendIds
     ? { access: cloudTaskLinkAccess(cloudRuntime, () => remote.hostInfo()?.hostId) }
     : { identity: ({ uid, hostId }) => plusSession.snapshot().uid === uid && plusHost.host()?.hostId === hostId },
@@ -1085,7 +1083,7 @@ function devicePairingNotice({ phase, request }) {
     pushNotifier.deviceResolved({ id: request.id });
   } catch (e) { console.error(`  device pairing notice: ${e.message}`); }
 }
-// Pleiad Plus: この PC の登録（core/plus/hosts.mjs）と公式の中継へのつながりの provider（core/remote/plus-link.mjs。docs/plus.md）
+// Pleiad Plus: この PC の登録（core/plus/hosts.mjs）と公式の中継へのつながりの provider（core/remote/plus-link.mjs）
 let plusConfigLast = null;
 let notifiedPlusIdentity = null;
 let plusHostRegistrationInputs = null;
@@ -1108,7 +1106,7 @@ const plusHost = createPlusHost({
   apiAdmission: plusAdmission,
   log: line => console.log(`  ${line}`),
 });
-// Pleiad Plus の同期（core/plus/sync/。docs/plus.md「同期」）。設定は画面からの変更と同じ検査（normalize・write）を通して書く
+// Pleiad Plus の同期（core/plus/sync/）。設定は画面からの変更と同じ検査（normalize・write）を通して書く
 const settingsListeners = new Set();
 plusSync = createPlusSync({
   session: plusSession, host: () => plusHost.host(), secrets: plusSecrets, dataDir: store.dataDir,
@@ -1120,14 +1118,14 @@ plusSync = createPlusSync({
   }),
   settingsEvents: { subscribe: fn => { settingsListeners.add(fn); return () => settingsListeners.delete(fn); } },
   openFolder: dir => openOnHost('open', dir, { directory: true }),
-  // api の 403 host（この PC の登録が外れた）→ 台帳を見直し、外れていれば登録し直す（docs/plus.md「同期の始め直しと登録の外れ」）
+  // api の 403 host（この PC の登録が外れた）→ 台帳を見直し、外れていれば登録し直す
   onHostLost: () => plusHost.recheck(),
   // 同期の券（v2 の api）はホストの鍵で取る。鍵がまだ無ければ作らずに待つ
   identity: () => remote.store.peekIdentity(),
   issuer: plusTickets,
   log: line => console.log(`  ${line}`),
 });
-// 同期の状態が変わるたびに全画面へ（docs/plus.md「同期」。ポーリングはしない）
+// 同期の状態が変わるたびに全画面へ
 plusSync.onChange(status => emitGlobal({ type: 'plusSyncStatus', status, sessionId: null }));
 let plusDevicesNow = 0;
 const plusLink = createPlusLink({
@@ -1150,7 +1148,7 @@ async function syncPlusLink({ registerHost = true, signedInAgain = false } = {})
   const cfg = await plusConfig.known().catch(() => null);
   plusConfigLast = cfg ?? plusConfigLast;
   const uid = snap.signedIn ? snap.account?.uid ?? null : null;
-  // ログアウト（またはアカウントの切り替え）→ 前の uid の via:'plus' の端末を全部取り消す（docs/plus.md「止める」）。
+  // ログアウト（またはアカウントの切り替え）→ 前の uid の via:'plus' の端末を全部取り消す。
   // 起動直後でまだ一度もログインを見ていないときは消さない
   if ((sawSignedIn && !snap.signedIn) || (uid && uid !== lastPlusUid)) {
     const raw = await remote.store.devices().catch(() => []);
@@ -2178,7 +2176,7 @@ async function routeDelegation(args, lng, cwd) {
 }
 
 /**
- * 画面が「Pleiad Plus」の行を描くための、キーを含まない状態（設定 › 委譲・設定 › 通話で共用。docs/plus.md「画面の行」）。
+ * 画面が「Pleiad Plus」の行を描くための、キーを含まない状態（設定 › 委譲・設定 › 通話で共用）。
  * state は /v1/auth/config、status は GET /v1/account。limitReached は今月の上限に達した（使い切った、または中継が credit_exhausted を返した月）。
  */
 async function plusKeyInfo() {
@@ -7702,7 +7700,7 @@ function opsDeps(lng = currentLocale()) {
     context: opsContext,
     remote: opsRemote,
     endpoints: { list: (agent) => compatEndpoints.list(agent) },
-    // Pleiad Plus の状態（plus.status。core/ops/plus.mjs）と同期（plus.sync*。docs/plus.md「同期」）
+    // Pleiad Plus の状態（plus.status。core/ops/plus.mjs）と同期（plus.sync*）
     plus: {
       status: (opts) => plusSession.status(opts),
       syncStatus: () => plusSync?.getSyncStatus() ?? null,
@@ -12249,7 +12247,7 @@ wss.on("connection", (ws, req) => {
         }
         case 'mcpReconnect':
           return await viaOp('mcp.reconnect');
-        // Pleiad Plus（docs/plus.md）。状態は plus.status 操作を通し、ログイン・取り消し・ログアウトは人だけ（HUMAN_ONLY のアカウント）
+        // Pleiad Plus。状態は plus.status 操作を通し、ログイン・取り消し・ログアウトは人だけ（HUMAN_ONLY のアカウント）
         case 'plusStatus':
           return await viaOp('plus.status');
         case 'plusBillingRefresh':

@@ -1,12 +1,12 @@
 # Pleiad Agent の提供前確認
 
-Pleiad `1931fa165` と Pleiad Agent `d509ffc` の組み合わせで、試験提供の入口を確認した。PC では `AGENT_HOST_BACKENDS` で選択肢に加える。管理下のクラウドホストでは Pleiad Agent と Pleiad Plus の管理接続だけを使う。
+PC では `AGENT_HOST_BACKENDS` で Pleiad Agent を選択肢に加える。
 
 表の「実経路」は、偽のモデルと実際の標準入出力アダプターを使い、記載した操作の結果まで確認した範囲を指す。「共通」は Pleiad 共通の画面またはホストの処理を指す。「一部」は未対応か、同じ経路を一続きで確認していない箇所を含む。試験名は `node tests/run.mjs <試験名>` で指定できる。
 
 | 機能 | 利用画面・MCP・ホストの入口 | 試験と確認範囲 |
 |---|---|---|
-| エージェント登録と会話開始 | 新規会話、`agents.list`、`newSession` | 実経路。配布物とクラウドイメージの起動確認、`server-pleiad-agent`、`managed-host` |
+| エージェント登録と会話開始 | 新規会話、`agents.list`、`newSession` | 実経路。 `server-pleiad-agent`、`managed-host` |
 | 承認・常に許可・承認モード | 入力欄のモード、承認カード、`resolvePermission`、`applyTurnSettingsNow` | 実経路。編集した書き込み、再起動でのカード復元、同じ会話のファイル操作への許可、ライブ変更を `server-pleiad-agent` で確認 |
 | プランモード | 入力欄のモード、承認カード、標準入出力の `mode.set` | 実経路。変更で待機中の承認を閉じ、プランモード中にファイルを書かないことを `server-pleiad-agent` で確認。プラン承認後の実行は利用者がモード変更して送信する |
 | 利用者への質問 | 質問カード、`resolvePermission` | 実経路。選択、元の要求への回答、再起動での復元、中断を `server-pleiad-agent` で確認。秘密専用の質問は対象外 |
@@ -35,7 +35,7 @@ Pleiad `1931fa165` と Pleiad Agent `d509ffc` の組み合わせで、試験提�
 | 作業場所、worktree、ファイル・git 表示 | 新規会話の作業場所、委譲の分離、ファイルと git のパネル | 実経路。空白・日本語を含む場所でのファイル読み取りと委譲した子の worktree 分離を `server-pleiad-agent`、共通操作を `ops-session-work` で確認 |
 | 検索・題・状態・会話を開く／削除 | 会話一覧・検索・会話メニュー、`sessions.*`、`setStatus` | 題・状態・履歴は `server-pleiad-agent`。検索と削除は共通の `session-search`、`ops-sessions` |
 | クリップボード・パスを開く・ホストの画面 | 添付表示、端末のクリップボードやファイルを開く操作 | 共通。Pleiad Agent の返した添付が提示に届くことを `server-pleiad-agent` で確認。OS のクリップボードとファイルを開く操作は配布物で今回未実施 |
-| 委譲の子を作る | `ply_agents.ply_delegate`、依頼元の会話と作業一覧 | 実経路。別エージェントへの委譲と結果、管理下ホストから PC への経路を `server-pleiad-agent`、`managed-host` で確認 |
+| 委譲の子を作る | `ply_agents.ply_delegate`、依頼元の会話と作業一覧 | 実経路。別エージェントへの委譲と結果を `server-pleiad-agent`、`managed-host` で確認 |
 | 委譲の子として動く | 委譲の実行先選択、子の会話、承認カード | 実経路。別エージェントからの依頼、worktree 分離、承認を待つ子の完了を `server-pleiad-agent` で確認 |
 | ルーティン・予約・通知 | ルーティンの設定、会話とスレッドへの通知 | 実経路。再起動時の補完実行と返信を一度だけ行うことを `server-pleiad-agent` で確認 |
 | bot・チャンネル・記憶・承認 | チャンネルの呼びかけ、bot の会話、承認カード | 一部。呼びかけから Pleiad Agent の返信を `server-pleiad-agent` で確認。bot 固有の記憶と承認の組み合わせは今回未実施 |
@@ -52,10 +52,6 @@ Windows x64 は `npm run desktop:dist -- --win --x64 --publish never` で作っ�
 Windows とクラウドの接続確認に使ったビルドは、対応宣言と承認の永続化を修正する前のソースを使った。修正後のソースで、再起動後にも同じ会話に「常に許可」が効くことを `server-pleiad-agent` で確認した。
 
 macOS は [評価版の配布ワークフロー](../.github/workflows/evaluation-release.yml) の `mac` と `mac-smoke` を確認した。`PLY_MAC_RELEASE=on` で Apple Silicon と Intel のジョブが動き、Developer ID 署名、公証、成果物のアーキテクチャ、キーチェーンと画面の起動を検査する。配布候補を Mac で検査するときは、[配布手順](desktop-releases.md) で署名と公証を確認し、新しいテストユーザーで起動する。Pleiad Agent を明示登録し、認証情報を空のまま一度起動した後に、ループバックの偽接続先を保存して選択する。会話を一往復し、未選択の接続先への要求がないことを確認する。既存の CI の画面確認では共通の偽バックエンドを使う。
-
-クラウドでは Plus の `deploy/cloud-host/test-model.sh` で、Pleiad と Pleiad Agent のコミットラベルを照合した。ネットワークをループバックに閉じ、空の永続領域でホスト本体を起動した。持ち込み接続を拒み、偽の Plus からホスト用の短命の券を取り、道具の定義付きでストリーミングし、返答が履歴に残ることを確認した。
-
-ランナー経由の起動は Plus の `deploy/cloud-host/test-wsl.sh` で確認した。ブラウザーの入場券に承認済みワークスペースの ID と種類を含めるよう Plus API を更新し、初回承認、使い捨ての券、再接続を通した。
 
 ## 今の制限
 

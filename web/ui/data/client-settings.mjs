@@ -215,7 +215,7 @@ export function createClientSettings(dependencies) {
       get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
     };
     remoteSettings = createRemoteSettings({ request: requestHost, open: onboarding.open, plusHosts });
-    // 設定 › Pleiad Plus（docs/plus.md「設定 › Pleiad Plus」）
+    // 設定 › Pleiad Plus
     plusSettings = createPlusSettings({
       request: requestHost, getPrefs: () => state.prefs,
       refreshBilling(reconcile) {

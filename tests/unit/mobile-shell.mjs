@@ -84,7 +84,7 @@ export default async function (t) {
   const info = remoteInfo({ hostId: 'trleh4p5diok2b3hxpcck5nsba', hostName: 'desk', relay: 'https://relay.example', device: 'Pixel', shell: 'mobile' });
   t.ok('remoteInfo はモバイルの形を受ける（shell: mobile）', info?.shell === 'mobile' && info.host === 'desk');
   // モバイルの殻は OS で分けない。買い方の制限が要るのはストアの規則が求める所（購入への誘導）だけで、
-  // web は plyRemote.shell === 'mobile' で読む（inMobileShell。docs/plus.md「iOS」・ADR 0263 決定 5）
+  // web は plyRemote.shell === 'mobile' で読む（inMobileShell。ADR 0263 決定 5）
   t.ok('Android の殻は OS の印（platform）を付けない', !script.includes('platform:') && info.platform === '');
   t.ok('モバイルの殻は OS を問わず inMobileShell が true。デスクトップの窓・plyRemote の無い画面では false',
     inMobileShell({ hostId: 'h', shell: 'mobile' }) && inMobileShell({ hostId: 'h', shell: 'mobile', platform: 'android' })

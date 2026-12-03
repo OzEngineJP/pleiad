@@ -515,7 +515,7 @@ const SUITES = [
   './unit/api-keys.mjs',
   // API キーのコマンドをサーバー越しに: 引数とエラー・使う側へのイベント・通話中の差し替え／使わない／削除で通話が切れる・値が出ない
   './unit/server-api-keys.mjs',
-  // 仮想のキー「Pleiad Plus」（docs/plus.md「キー無しの機能」）: 選べる使い道・useEndpoint の表・秘密に書かない・ログインの自動選択・credit_exhausted
+  // 仮想のキー「Pleiad Plus」: 選べる使い道・useEndpoint の表・秘密に書かない・ログインの自動選択・credit_exhausted
   './unit/api-keys-plus.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」が返す形（via・hasKey・keyRef・plus の状態。値・トークンは出さない）
   './unit/delegation-settings-plus.mjs',

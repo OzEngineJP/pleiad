@@ -1,4 +1,4 @@
-// 仮想のキー「Pleiad Plus」（core/api-keys.mjs の plus。docs/plus.md「キー無しの機能」）。
+// 仮想のキー「Pleiad Plus」（core/api-keys.mjs の plus）。
 // 値を持たない・judge:routing・voice・computer:decider（wait_until の問い）に選べる・useEndpoint の表・ログイン時の自動の選択・中継の credit_exhausted の記憶。
 import fs from 'node:fs/promises';
 import os from 'node:os';

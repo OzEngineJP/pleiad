@@ -54,7 +54,7 @@
                 <data android:scheme="pleiad" android:host="open" />
             </intent-filter>
 
-            <!-- Pleiad Plus sign-in: the page returns through this verified App Link (docs/plus.md "Android"). -->
+            <!-- Pleiad Plus sign-in: the page returns through this verified App Link. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -71,7 +71,7 @@
                 <data android:scheme="pleiad" android:host="auth" />
             </intent-filter>
 
-            <!-- pleiad://plus/enable|disable: the Plus entrance mark on this device (docs/plus.md "入口を出すリンク").
+            <!-- pleiad://plus/enable|disable: the Plus entrance mark on this device.
                  Other pleiad://plus/… paths land here too and are ignored in MainActivity. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

@@ -82,7 +82,7 @@ textarea:focus { outline: 2px solid var(--lineb); outline-offset: 0; }
 .menu button { text-align: left; background: none; border: 0; padding: 12px; border-radius: var(--r-s); min-height: 44px; cursor: pointer; }
 .menu button:active, .menu button:focus-visible { background: var(--surface-1); }
 
-/* Pleiad Plus (docs/plus.md "Android"): the entry under "add host", the account circle top right, the account sheet */
+/* Pleiad Plus: the entry under "add host", the account circle top right, the account sheet */
 .plus { display: flex; flex-direction: column; margin-top: 4px; }
 .plus > * { margin-top: 8px; }
 .plus .weak { margin-left: 4px; margin-right: 4px; }

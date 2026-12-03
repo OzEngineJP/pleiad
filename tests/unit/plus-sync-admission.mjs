@@ -1,4 +1,4 @@
-// 同期の鍵の受け渡しの承認（core/plus/sync/keys.mjs・ticket.mjs・engine.mjs、docs/plus.md「同期の鍵の受け渡し」）。
+// 同期の鍵の受け渡しの承認（core/plus/sync/keys.mjs・ticket.mjs・engine.mjs）。
 // 偽の Plus（tests/lib/fake-plus.mjs）の v2 の口（同期の券・申し込み・同期のリセット）と本物の api の客で、
 // 承認を通した受け渡し・確認コード・断る・承認の途中から戻る・PC を外したときの作り直し（carry）・同期のリセット・前の版の K からの移行・
 // 券の取り直し・券の口の無い api（今の流れのまま）・426 で更新を促す、を確かめる。

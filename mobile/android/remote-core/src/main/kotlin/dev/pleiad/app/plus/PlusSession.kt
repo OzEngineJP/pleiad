@@ -1,7 +1,7 @@
 package dev.pleiad.app.plus
 
 // The Pleiad Plus session: only the refresh token is kept (sealed by the app); the ID token lives in memory and is
-// refreshed 5 minutes before it expires. Concurrent asks share one refresh (single-flight). docs/plus.md "Android".
+// refreshed 5 minutes before it expires. Concurrent asks share one refresh (single-flight).
 
 import dev.pleiad.app.remote.Http
 import java.io.IOException
@@ -87,7 +87,7 @@ enum class PlusStorePending {
 }
 
 object PlusApi {
-    // The admission mark (docs/plus.md "Tickets"): every request to the Plus api says this client takes tickets.
+    // The admission mark: every request to the Plus api says this client takes tickets.
     // Not sent to the token refresh endpoint (not the Plus api).
     const val ADMISSION_HEADER = "X-Pleiad-Admission"
     const val ADMISSION_MARK = "2"

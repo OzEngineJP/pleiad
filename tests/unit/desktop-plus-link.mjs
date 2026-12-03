@@ -1,4 +1,4 @@
-// pleiad://plus/enable|disable リンクの解析（desktop/plus-link.cjs。docs/plus.md「入口を出すリンク」）
+// pleiad://plus/enable|disable リンクの解析（desktop/plus-link.cjs）
 import { createRequire } from 'node:module';
 
 export const name = 'desktop-plus-link';

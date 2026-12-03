@@ -1,7 +1,7 @@
 package dev.pleiad.app.plus
 
 // Pleiad Plus sign-in config: read from GET /v1/auth/config at startup and every 5 min while the app is in front
-// (docs/plus.md "Android"). Only the fields the client uses are parsed; unknown fields are ignored.
+// Only the fields the client uses are parsed; unknown fields are ignored.
 
 import org.json.JSONObject
 
@@ -16,7 +16,7 @@ data class PlusConfig(
     val relayUrl: String,
     val refreshUrl: String,
     val minClientAndroid: String?,
-    // 受け入れの版（1 | 2）。数なら券を出す api（docs/plus.md「券」）。欄が無ければ券の口が無い前の版の api
+    // 受け入れの版（1 | 2）。数なら券を出す api。欄が無ければ券の口が無い前の版の api
     val admission: Int? = null,
     val billing: JSONObject? = null,
 ) {

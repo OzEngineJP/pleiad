@@ -87,7 +87,7 @@ export function defineOp(def) {
  *     writeSchema                                   settings.set の value の形（読んだ値と違うときだけ。既定は schema）
  *   riskOf(before, after) は、関所を緩める向きだけ 'guarded' を返す（定義の risk を下げられない）。riskOf を持つ設定は riskExamples
  *   （[{ before, after, risk }]。tests/unit/ops-settings.mjs が riskOf と突き合わせる）を書く。
- *   sync（boolean、既定 true）: Plus の同期でほかの PC へ運ぶか（docs/plus.md「同期」）。human-only・guarded・riskOf・読むだけの設定は false にする
+ *   sync（boolean、既定 true）: Plus の同期でほかの PC へ運ぶか。human-only・guarded・riskOf・読むだけの設定は false にする
  */
 export function defineSetting(def) {
   const key = def?.key;

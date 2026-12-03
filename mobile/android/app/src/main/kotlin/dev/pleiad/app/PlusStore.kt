@@ -1,6 +1,6 @@
 package dev.pleiad.app
 
-// Pleiad Plus persistence (docs/plus.md "Android"). SharedPreferences "plus":
+// Pleiad Plus persistence. SharedPreferences "plus":
 //   config  — the last /v1/auth/config the api returned (plain JSON; nothing secret in it)
 //   pending — the in-flight login's verifier/state, sealed with the Keystore (survives the Custom Tab)
 //   session — the session record, sealed with the Keystore. Only the refresh token is kept; the ID token never is.

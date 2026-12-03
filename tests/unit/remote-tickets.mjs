@@ -1,4 +1,4 @@
-// Pleiad Plus の券での中継と受け入れ（docs/plus.md「券」、docs/remote.md §3.4）。
+// Pleiad Plus の券での中継と受け入れ。
 // 実物の中継（relay/server.mjs）に試験の authz（tests/lib/plus-relay-authz.mjs。本物の中継と同じ順に券を確かめる）を差し込み、
 // fake の Plus が出す券で、
 //   H. この PC の制御の接続は中継の券で張り、受け入れ（accept）は今の制御の接続の券を使う。閉じると新しい券で張り直す

@@ -54,7 +54,7 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
             PleiadShell.plus?.onAuthLink(url.absoluteString)
             return
         }
-        // pleiad://plus/enable|disable: この端末の入口の印（docs/plus.md「入口を出すリンク」）
+        // pleiad://plus/enable|disable: この端末の入口の印
         if url.scheme?.lowercased() == "pleiad", url.host?.lowercased() == "plus" {
             switch url.path.hasSuffix("/") ? String(url.path.dropLast()) : url.path {
             case "/enable": PleiadShell.plus?.setEntrance(true)

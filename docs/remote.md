@@ -119,14 +119,13 @@ AEAD は AES-256-GCM にする（2026-09-23 に ChaChaPoly から変更）。Ele
 - `deviceId` は `d` + 12 バイトの base64url、中継用トークンは 32 バイトの base64url。`devices.json` には `tokenHash` も置く（`sync` に要る）
 - 中継の URL は `https://`（`wss://`）だけ。`http://` はループバックの中継だけ（試験用。登録用の秘密を平文で流さない）
 - 設定が空のときは環境変数 `AGENT_HOST_RELAY_URL`・`AGENT_HOST_RELAY_SECRET` を代わりに使う（有効にするのは設定だけ）
-- **審査の招待（審査モードのホストだけ。[ADR 0172](adr/0172-play-review-access.md)、[play-store/review-host.md](play-store/review-host.md)）。** Play の審査員に渡す、期限つき（既定 90 日・最長 180 日）で何度でも使えるコード。ペアリングの秘密を `core/review-invite.mjs create` が secret-store に 1 つだけ置き、入場券は同じ秘密から導いて、使うたびと 4 分ごとに中継へ置き直す（中継の「5 分・1 回」の約束と中継のコードは変えない）。確認コードの突き合わせと持ち主の承認は省き、自動で通す。上限は生きている端末 8 台・自動で通すのは 1 時間に 4 台で、超えたら `denied` で閉じる（承認待ちを残さない）。入った端末は `devices.json` の `invite` に招待の id を持ち、招待の取り消し・作り直し・期限切れで、その端末がすべて取り消される。審査モードでは通常の「端末を追加」は使えない。Noise_IKpsk2 とホストの公開鍵の照合はそのまま
 
 **取り消し**: ホストの端末一覧で「取り消す」→ 鍵を取り消した鍵の一覧（`<data>/remote/revoked.json`）に書き、一覧から消し、中継からトークンのハッシュを消し、その端末のチャネルを即座に切る。中継が古い情報のままでも、ホストがハンドシェイクで静的鍵を弾く（二重）。取り消した鍵は、どの中継から来ても、受け入れも通常の接続も通さない。同じ鍵の記録も一緒に取り消す（その端末が許可した端末もたどるが、今は許可が PC の画面だけなので、ここで外れる端末は無い）。取り消しは端末の画面からもできる（取り消した機器を `by` に残す）。「一覧から消す」は表示だけを外す（[ADR 0248](adr/0248-device-approval-and-revocation.md)）。
 端末一覧は名前・種類・追加した日・最後に使った時刻・今つながっているかを出す。ホスト自身の窓は一覧に出さない（ローカルは今のままの一時トークン）。
 
 ### 3.4 同じアカウントの端末の受け入れ（Pleiad Plus）
 
-公式の中継（Pleiad Plus）では QR の代わりに、アカウントで中継を通り、PC の画面の承認の窓で許可する（[ADR 0248](adr/0248-device-approval-and-revocation.md)。前の [ADR 0240](adr/0240-plus-same-account-admission.md) を置き換えた）。端末は自分の鍵で api から券（docs/plus.md「券」。[ADR 0249](adr/0249-plus-tickets.md)）を取り、`/v1/device` に `X-Pleiad-Host`・`X-Pleiad-Ticket`（中継の券）だけでつなぎ、Noise_IK のメッセージ 1 に `{ proto, name, platform, app, plus: { ticket } }`（受け入れの券）を入れる。ホストは券を自分で確かめ（署名・期限・`hostId` が自分・`devicePub` が相手の静的鍵・uid が今のアカウント・一度きり）、合わなければ窓を出さずに断る。券の無い前の版の api の間は `X-Pleiad-Account`（ID トークン）と `plus: { idToken }` を使い、ホストは ID トークンの uid を確かめる。
+公式の中継（Pleiad Plus）では QR の代わりに、アカウントで中継を通り、PC の画面の承認の窓で許可する（[ADR 0248](adr/0248-device-approval-and-revocation.md)。前の [ADR 0240](adr/0240-plus-same-account-admission.md) を置き換えた）。端末は自分の鍵で api から券（[ADR 0249](adr/0249-plus-tickets.md)）を取り、`/v1/device` に `X-Pleiad-Host`・`X-Pleiad-Ticket`（中継の券）だけでつなぎ、Noise_IK のメッセージ 1 に `{ proto, name, platform, app, plus: { ticket } }`（受け入れの券）を入れる。ホストは券を自分で確かめ（署名・期限・`hostId` が自分・`devicePub` が相手の静的鍵・uid が今のアカウント・一度きり）、合わなければ窓を出さずに断る。券の無い前の版の api の間は `X-Pleiad-Account`（ID トークン）と `plus: { idToken }` を使い、ホストは ID トークンの uid を確かめる。
 
 - 端末はメッセージ 2 のあと transport で 1 通送る。`{ type: 'admit' }` は裏でのつなぎ直し、`{ type: 'pair' }` は人がホストを選んだつなぎ
 - 許可済みの鍵（`approvedBy` を持つ記録の鍵。QR で足した端末の鍵も含む）なら、どちらでも窓を出さずに `{ type: 'approved', deviceId, token, hostName }` を返す（同じ deviceId でトークンを出し直す）
@@ -135,7 +134,7 @@ AEAD は AES-256-GCM にする（2026-09-23 に ChaChaPoly から変更）。Ele
 - 同じアカウントからの申し込みをこの PC で 1 時間に 3 回拒否したら、そのアカウントの許可していない鍵の `pair` を 1 時間、窓を出さずに `rejected` で断る（待っている窓も閉じる。許可済みの鍵は通る）。記録は `<data>/remote/plus-requests.json`。止めている間は PC の画面の「Pleiad Plus」のまとまりに警告の一行と「再開する」（`remotePlusRequestsResume`、ホストだけの操作）を出す
 - 承認を待っている間は、PC の通知の一覧（あなた待ち）・OS の通知・許可済みのスマホへの通知（ボタン無し。ロック画面は題だけ）で知らせる。許可は PC の画面だけ
 - 前の版で確認コードなしに入った `via: 'plus'` の記録（`approvedBy` が無い）は「もう一度の許可が要る端末」。通常の接続も `admit` も通さず、`pair` で同じ記録のまま窓に出る（`again`）
-- 登録は `devices.json` の `via: 'plus'`・`plusUid`・`approvedBy`・`approvedAt`。細部は docs/plus.md
+- 登録は `devices.json` の `via: 'plus'`・`plusUid`・`approvedBy`・`approvedAt`
 - 端末の鍵の順: Plus の記録の鍵 → 同じホストの QR の記録の鍵 → 端末の鍵。`pair` で `revoked` と断られたら新しい鍵で申し込み直す。その新しい鍵は許可されるまで手元に残し（デスクトップは秘密の `host-plus-pending:<hostId>`、Android は `plusPending:<hostId>`）、拒否のあとにもう一度選んでも同じ鍵で申し込む。PC は拒否した鍵を 1 時間 `rejected` で断るので、端末は待たずに「ホストで断られました」を出し、PC に窓は出ない（2026-10-22。前は選ぶたびに鍵を作り直し、拒否の 1 時間をすり抜けて窓を出し直させていた）。残した鍵が許可されたあと保存する前に取り消されていたら、別の新しい鍵で 1 度だけ始め直す
 
 端末の画面（中継越し）からの接続は、ホストだけの操作（リモートの設定・ペアリングの開始と答え・Plus のつなぎ直し・Plus のログインとログアウト・止めた申し込みの再開）を `host_only` で断る（`core/ops/policy.mjs` の `HOST_ONLY_COMMANDS`）。操作の一覧の口（`invoke { op }`）で来る Plus の同期のスイッチ・やり直し・登録し直し（`plus.syncSetEnabled`・`plus.syncReset`・`plus.hostReregister`）は、操作の `hostScreenOnly` で `HOST_SCREEN_ONLY` を返す。
@@ -506,7 +505,7 @@ link ごとの振る舞いは provider が決める:
 - 端末の記録（devices.json）の `via` は `'own'` か `'plus'`（無いものは `'own'` とみなす。今のファイルはそのまま読める）。`plusUid` は `via: 'plus'` の端末を受け入れたアカウントの uid（状態には出さない）
 - 「ほかの端末からの操作を許可する」が off なら全部の link を閉じる。`status()` の `links.<名>` に各 link の状態が出る（`connection` は `links.own` と同じもの）
 
-plus の link の provider は `core/remote/plus-link.mjs` が作る（docs/plus.md「Plus のつながり」）。`enabled`・`signedIn`・`account.status === 'plus'`・`remote/settings.json` の `plus.connect`・この PC の登録（`core/plus/hosts.mjs`）が `registered`、の全部がそろったときだけ張り、行き先は `/v1/auth/config` の `urls.relay`、認証は `X-Pleiad-Host` と `X-Pleiad-Ticket`（張るたびに取る中継の券。accept は今の制御の接続と同じ券。券の無い前の版の api の間は `X-Pleiad-Account` の ID トークン）。`onIncomingAdmit` で、アカウントでの受け入れ（§3.4）を担う。条件が変わったときはサーバーが `refreshPlus()` で見直す（張っている間は何もしない。中継が `4401 'account'` で閉じたあとは、アカウントが Plus で使えると新しく分かるか条件がいったん崩れるまで ready() が error を返し、見直しでも張らない）。`status().plus` に `{ connect, link, host, devices }` を出す。`plusHostRebind`（人だけ）はホストの鍵を作り直して端末を全部取り消し、`onIdentity` で登録し直す。
+plus の link の provider は `core/remote/plus-link.mjs` が作る。`enabled`・`signedIn`・`account.status === 'plus'`・`remote/settings.json` の `plus.connect`・この PC の登録（`core/plus/hosts.mjs`）が `registered`、の全部がそろったときだけ張り、行き先は `/v1/auth/config` の `urls.relay`、認証は `X-Pleiad-Host` と `X-Pleiad-Ticket`（張るたびに取る中継の券。accept は今の制御の接続と同じ券。券の無い前の版の api の間は `X-Pleiad-Account` の ID トークン）。`onIncomingAdmit` で、アカウントでの受け入れ（§3.4）を担う。条件が変わったときはサーバーが `refreshPlus()` で見直す（張っている間は何もしない。中継が `4401 'account'` で閉じたあとは、アカウントが Plus で使えると新しく分かるか条件がいったん崩れるまで ready() が error を返し、見直しでも張らない）。`status().plus` に `{ connect, link, host, devices }` を出す。`plusHostRebind`（人だけ）はホストの鍵を作り直して端末を全部取り消し、`onIdentity` で登録し直す。
 
 ## 7. デスクトップ版の端末（#14）
 
@@ -616,7 +615,7 @@ window.plyDesktop = { platform, setTitleBar, notifyCompletion, onNotificationCli
 
 殻が持つのは**ホスト一覧・QR のペアリング・資格情報の保管・端末内プロキシだけ**。画面はホストが配る `web/` をそのまま全部（設定を含む）出す。
 
-- 殻の画面（アプリに同梱。Capacitor の既定のオリジン）: ホスト一覧（名前・オンライン / オフライン / 確認中・最後に使った時刻）、「＋ ホストを追加」（カメラで QR → 「ホストの画面で承認してください · 確認コード 482 193」）、行の「…」（名前を変える・削除）。「＋ ホストを追加」の下に Pleiad Plus の入口（ログインと状態の知らせ、アカウントのシートへの丸）を出す（[docs/plus.md](plus.md)「Android」「iOS」）。Plus にログインしている間は同じアカウントの PC が QR 無しで並び、初回に開いたときも確認コードやホスト側の承認を求めない。自前の中継で追加したホストも同じ一覧に残る。購入・支払い・プラン・購入への誘導の入口はモバイルの殻（`shell: 'mobile'`）では両 OS とも出さない（[ADR 0263](adr/0263-accounts-and-hosted-relay.md) 決定 5）
+- 殻の画面（アプリに同梱。Capacitor の既定のオリジン）: ホスト一覧（名前・オンライン / オフライン / 確認中・最後に使った時刻）、「＋ ホストを追加」（カメラで QR → 「ホストの画面で承認してください · 確認コード 482 193」）、行の「…」（名前を変える・削除）。「＋ ホストを追加」の下に Pleiad Plus の入口（ログインと状態の知らせ、アカウントのシートへの丸）を出す。Plus にログインしている間は同じアカウントの PC が QR 無しで並び、初回に開いたときも確認コードやホスト側の承認を求めない。自前の中継で追加したホストも同じ一覧に残る。購入・支払い・プラン・購入への誘導の入口はモバイルの殻（`shell: 'mobile'`）では両 OS とも出さない（[ADR 0263](adr/0263-accounts-and-hosted-relay.md) 決定 5）
 - 1 台 1 行と開く経路（2026-10-21 承認。`remote-core` の `HostRoute`、JVM と Swift の試験つき）: Android も iOS も、同じ PC を自分の中継サーバーと Pleiad Plus の両方で組んでいても、ホスト一覧は 1 台 1 行。行をタップすると、Plus の一覧でその PC がオンラインなら Plus で、そうでなければ自分の中継サーバーで開く。すでにつながっている窓があるときは、その経路のまま開く。状態の行には「オンライン · Pleiad Plus」「オンライン · 自分の中継サーバー」のように、開く経路を出す。起動時に前回のホストを開き直すときは、前回開いた経路を使う（`ResumeStore` は経路も覚える）。その組み合わせが取り消されていたり消されていたりすれば、自分の中継サーバー、Plus の順に、残っている方で開く（通知から開くときも、開いている窓が無ければこの順）。Plus だけで組んだホストが自分の中継サーバーで開かれることはない。通知の回線は 1 台に 1 本で、自分の中継サーバーを優先し、無ければ Plus を使う。回線は、選んだ経路の資格情報だけを使う。iOS は通知の対象外（ADR 0086）なので、通知の回線の決まりは Android だけ
 - ホストを選ぶと、殻がそのホストのプロキシを立てて WebView を `http://127.0.0.1:<p>/?token=…` へ移す。殻のプラグインのブリッジはホストの画面に入れない。代わりに小さなスクリプトで `window.plyRemote = { hostId, hostName, shell: 'mobile', backToHosts() }` だけを入れる（`backToHosts` はメッセージハンドラー経由。送り元がそのプロキシのオリジンの本体フレームのときだけ受ける）
 - 今のホスト名（`⇄ desktop-home`）を出す。押すと `backToHosts()` でホスト一覧へ戻る。2026-09-23 から塗りは使わない（H1 配置・塗りなし）: 700px 以下はタイトルの下の差しの青の添え字、701px 以上（タブレット）は上端の帯（脇と同じ面）の左の「‹ ⇄ ホスト名」で、タイトル行は帯の右に上げる。「…」の中にも「ホスト一覧に戻る」
@@ -677,8 +676,6 @@ iOS も A 案にした（2026-10-06、[ADR 0144](adr/0144-ios-remote-core-in-swi
 - 待ち受けを閉じるときは、`accept` を 250 ms ずつの `poll` で待たせ、その区切りで閉じる（ブロックした `accept` の下でハンドルを解放すると、番号が次の待ち受けに使い回されて古い `accept` のループに渡る）。つないだソケットは、読み書き中のスレッドが居る間はハンドルを解放しない（`shutdown` で起こしてから、最後の使い手が閉じる）
 - Android とのずれ（2026-10-06 に見つけた。Android 側は直していない）: Kotlin の `PairingCodec.cleanLabel` の `\s+` は java.util.regex の ASCII の空白だけなので、名前の中の U+3000・U+00A0 などの連なりを 1 つの空白に詰めない。Node（JS の `\s` は Unicode の空白）と Swift は詰める。ホストは届いた端末名を自分の `cleanLabel` で整え直すので、違いが残るのは Android の中で付けた名前（名前を変える）の表示だけ。また `DeviceProxy.bridge`（Kotlin）は、ローカルの WebSocket を閉じたあと、受け口を差し替えるまでの間に届いたホストのメッセージの窓を返さない（チャネル全体の窓が、張り直すまでその分だけ減る）。Swift は差し替えた後にもう一度残りを返す
 - 第 2 段階（[ADR 0174](adr/0174-ios-capacitor-shell.md)）: `mobile/ios/App/` の Capacitor の殻（SPM）、Keychain の `SecretVault`、AVFoundation の QR、ホストの窓（WKWebView・`window.plyRemote`・シーンの前面復帰・一覧へ戻る）、ATS の `NSAllowsLocalNetworking` を実装。`ios-app.yml` が署名なしのシミュレーター向けビルド・単体試験を行う。TestFlight は秘密が揃った手動実行だけ進む雛形。登録後の設定・実機確認は [ios.md](ios.md)。WKWebView の secure context は実機での確認を残す（§11 の 4）
-
-App Store の審査: 殻がホスト一覧・QR ペアリング・Keychain の保管・接続の案内を持つ「自分のホストのクライアント」として出す（中身の無い殻の扱いを避ける）。審査用に fake バックエンドで動くデモのホストと、ペアリング済みの状態を用意する。
 
 ### 8.4 スマホで全機能を使うための画面の手直し
 

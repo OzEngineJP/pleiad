@@ -1,4 +1,4 @@
-// 同期の券（docs/plus.md「同期」）。v2 の api の /v1/sync/* は、ID トークンに加えて X-Pleiad-Sync-Ticket が要る。
+// 同期の券。v2 の api の /v1/sync/* は、ID トークンに加えて X-Pleiad-Sync-Ticket が要る。
 //
 // 取り方は中継・受け入れの券と同じ手（core/plus/tickets.mjs の createTicketIssuer。purpose 'sync' → { sync, expiresAt }）。
 //   proof は登録と同じ式で、最後の語だけ 'sync'（tickets.mjs の proofFor）。

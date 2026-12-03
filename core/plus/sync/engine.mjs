@@ -1,4 +1,4 @@
-// 同期のエンジン（docs/plus.md「同期」）。手元の項目を暗号化して上げ、ほかの PC の項目を受ける。
+// 同期のエンジン。手元の項目を暗号化して上げ、ほかの PC の項目を受ける。
 //
 //   手元の覚え: <data>/plus/sync-state.json = { uid, keyId, cursor, items: { <論理名>: { itemId, rev, sha256, deleted, mtime } }, rejoinedAt, sharedTo, dropped }
 //     rejoinedAt: 前の鍵を持っていて、別の鍵に替わった時刻。覚えを空にしたあと、手元の設定の mtime の代わりに使う

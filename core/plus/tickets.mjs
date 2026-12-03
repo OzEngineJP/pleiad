@@ -1,4 +1,4 @@
-// Pleiad Plus の券を取る・確かめる（docs/plus.md「券」）。
+// Pleiad Plus の券を取る・確かめる。
 //
 // 券は api が Ed25519 で署名した JWS のコンパクト形（header {"alg":"EdDSA","typ":"pleiad-ticket+jwt","kid"}）。
 //   中継の券     aud:"relay"        { role: 'host' | 'device', sub, hostId, lim }  中継の X-Pleiad-Ticket に載せる

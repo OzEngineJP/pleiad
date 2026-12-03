@@ -1,4 +1,4 @@
-// Pleiad Plus のサインイン（docs/plus.md「iOS」。Android の PlusManager.kt）。
+// Pleiad Plus のサインイン。
 // config（起動時と前面のあいだ 5 分ごとに取り、失敗時は最後に取れたもの）、封印した pending/セッション、
 // ログインの流れ（ASWebAuthenticationSession + PKCE、pleiad://auth 経由で戻る）を持つ。
 // 画面が見るのは stateJson() だけ。ID トークンは Swift の中に留める（currentIdToken() は公式の中継が使う口）。
@@ -251,7 +251,7 @@ final class PlusManager {
     /// 持っている ID トークンを期限ぎりぎりまで使う口（画面の呼び出しが 401 のあと currentIdToken を聞く）。
     func idToken() -> String? { session.idToken(config?.refreshUrl) }
 
-    // 中継とホストの券（docs/plus.md「Tickets」）。ここでは期限ぎりぎりまで使い（接続のたびに券を取るので）、
+    // 中継とホストの券。ここでは期限ぎりぎりまで使い（接続のたびに券を取るので）、
     // 401 なら新しくしてもう一度だけ聞く。
     private lazy var tickets = PlusTicketIssuer(
         post: { [self] path, body in

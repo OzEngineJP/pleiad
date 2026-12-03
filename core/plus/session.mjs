@@ -401,9 +401,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     login,
     cancelLogin,
     /**
-     * メールとパスワードでログインする（審査用ホスト専用。人の画面には出さない）。
-     * Firebase の signInWithPassword を直接呼び、返った refreshToken を今までと同じ保管に置く。
-     * パスワードとトークンは、ログにも誤りの文にも出さない。
+     * パスワードによる認証。資格情報はログにも誤りの文にも出さない。
      */
     async loginWithPassword({ email, password } = {}) {
       if (!email || !password) throw new PlusError({ code: 'bad_request', message: 'email and password are required' });

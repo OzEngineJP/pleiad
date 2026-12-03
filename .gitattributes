@@ -7,5 +7,3 @@ web/vendor/mermaid/*.min.js binary
 bin/pleiad text eol=lf
 bin/pleiad.cmd text eol=crlf
 .githooks/pre-commit text eol=lf
-# 審査用のホストの起動口（ADR 0172）。CRLF だと Linux の sh が読めない
-deploy/review-host/*.sh text eol=lf

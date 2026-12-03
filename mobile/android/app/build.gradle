@@ -80,7 +80,7 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation "androidx.activity:activity:$androidxActivityVersion"
-    // Pleiad Plus: the sign-in page opens in a Custom Tab (docs/plus.md "Android")
+    // Pleiad Plus: the sign-in page opens in a Custom Tab
     implementation "androidx.browser:browser:$androidxBrowserVersion"
     implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
     implementation project(':capacitor-cordova-android-plugins')

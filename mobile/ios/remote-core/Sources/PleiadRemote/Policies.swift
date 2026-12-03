@@ -42,7 +42,7 @@ public enum LinkPolicy {
 
 /**
  * Which route (own relay or Pleiad Plus) a host is opened with, when the device has a pairing for it each way
- * (docs/remote.md §8.2, docs/plus.md, approved 2026-10-21). Pure, so the rules are unit-tested (HostRoute.kt).
+ * (docs/remote.md §8.2, , approved 2026-10-21). Pure, so the rules are unit-tested (HostRoute.kt).
  *
  * - A host window that is already connected keeps its route (opening it again must not drop that connection).
  * - Otherwise Plus while the PC is online on the Plus ledger, the own relay when it is not (or the ledger is unknown).

@@ -2,7 +2,7 @@ package dev.pleiad.app.plus
 
 // Pleiad Plus sign-in for Android: the login page opens in a Custom Tab with PKCE (RFC 7636), and the app comes back
 // through an App Link on https://account.pleiad.dev/app/callback — or, on builds whose App Link is not verified, the
-// fallback pleiad://auth the page offers (docs/plus.md "Android").
+// fallback pleiad://auth the page offers.
 
 import java.net.URI
 import java.net.URLDecoder

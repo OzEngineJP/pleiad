@@ -1,6 +1,6 @@
 package dev.pleiad.app.plus
 
-// Pleiad Plus tickets (docs/plus.md "Tickets"): a device takes a relay ticket (role device, for X-Pleiad-Ticket) and
+// Pleiad Plus tickets: a device takes a relay ticket (role device, for X-Pleiad-Ticket) and
 // an admission ticket (for the Noise message 1) from POST /v1/tickets/challenge → POST /v1/tickets, proving it holds
 // its key. Mirrors core/plus/tickets.mjs (issueTicket / createTicketIssuer).
 

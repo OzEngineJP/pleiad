@@ -5,7 +5,7 @@
 // 「はい」の確率はどの手がかりも 0.5 で真偽に分ける（DECISION_THRESHOLD）。前の版の 2 つのモデル（Jev と、迷ったときに聞き直す Qwen）は廃止。
 // 送り先は使うキーごとに endpointOf が返す { kind, baseUrl, authorization }（core/api-keys.mjs の useEndpoint。uses の judge:routing）。
 //   OpenRouter のキー … OpenRouter の api へキーを付けて送る
-//   仮想のキー「Pleiad Plus」（kind: 'plus'） … Pleiad Plus の api の中継の口へ ID トークンを付けて送る（docs/plus.md「キー無しの機能」）
+//   仮想のキー「Pleiad Plus」（kind: 'plus'） … Pleiad Plus の api の中継の口へ ID トークンを付けて送る
 // キー・トークン・応答の本文は、エラー・記録・ログに出さない。失敗は固定のコード（fallback）で返す:
 //   no_key / key_unreadable / timeout / network / http_<status> / bad_response / judge_none
 //   plus のときは中継の error.code（credit_exhausted・rate_limited・not_plus・account_disabled・unauthenticated・upstream_error）

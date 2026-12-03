@@ -1,4 +1,4 @@
-// 設定 › Pleiad Plus の「同期」のまとまり（docs/plus.md「同期」。承認済みの形は docs/design-system.md「設定 › Pleiad Plus › 同期」）。
+// 設定 › Pleiad Plus の「同期」のまとまり。
 // 状態から DOM を作る純粋な関数（tests/unit/plus-sync-ui.mjs が tests/lib/dom-stub.mjs で動かす）。
 // スイッチはアカウントの sync.enabled（status.account.sync）、状態は getSyncStatus() の形。
 // 人に鍵を意識させない（ADR 0346）: 画面には「鍵」と出さない。状態はスイッチの行の中の 1 行で、見え方は 4 つだけ:

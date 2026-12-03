@@ -141,7 +141,7 @@ public final class DeviceLink {
     private let plusIdToken: (() -> String?)?
     /// Ask the host to admit this device again (a 4401 refusal); returns fresh credentials. Runs on a worker.
     private let plusReadmit: ((String) throws -> HostCreds?)?
-    /// The relay ticket for one connection (docs/plus.md "Tickets"). Runs on a worker. Nil: the api has no tickets yet
+    /// The relay ticket for one connection. Runs on a worker. Nil: the api has no tickets yet
     /// (use the ID token). Throws PairError("plus-update") when the app is too old for the api.
     private let plusTicket: ((String, KeyPair) throws -> String?)?
 
