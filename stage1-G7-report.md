@@ -85,6 +85,8 @@
 - `node tests/browser/session-context-loading.mjs` の全組み合わせの試験では 22 ケースを通過した。続く 1280px・暗色の部分更新では、会話一覧に試験用の会話が表示されず、右パネルを開く前に時間切れになった。部分更新と応答の順序が入れ替わるケースを 1280px と 360px × 明暗で再実行し、8 ケースすべてを通過した。
 - `node tests/browser/context-tabs-and-lock-tip.mjs` は 360px と 1280px で指示、Skills、MCP、フックの鍵の吹き出しを確認した。後半は Devin の試験用の会話が一覧に表示されず、右パネルを開く前に時間切れになった。
 - `node tests/browser/login-cancel-card.mjs` は、設定の試験用エージェントにあるログインボタンを待つところで時間切れになった。初回案内の設定ボタンから開く手順でも、試験用エージェントのログインボタンが非表示のままで、実ブラウザーではリンクのコピーや取り消しまで確認できなかった。
+- 取り込み前に `main` の `fea5dc6c1` を一時作業ツリーへ展開し、`npm run build:web` の成功後に同じ `node tests/browser/login-cancel-card.mjs` を実行した。G7 ブランチでも同じ試験を再実行し、両方とも設定の `#authSec .agent-card[data-agent="fake"] [data-act="login"]` が表示されるのを 20 秒待って終了コード 1 になった。ログイン操作に入る前の時間切れは G7 の変更前から再現する。
+- `main` のタイムアウト時点では、初回案内の状態が `first` でダイアログが開いており、設定画面は閉じていた。対象のボタンは 0 件だった。試験はダイアログを直接閉じてから `#settings` をプログラムで押すが、設定へ移れないと初回案内を出し直す実装と噛み合っていないとみられる。
 - `git diff --check main...HEAD` は通過。`web/plus-host-*.mjs`、`web/transport.mjs`、`web/workspace-data-request.mjs` は `main` との差分が 0 件だった。
 
 ## コミット
