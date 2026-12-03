@@ -31,6 +31,6 @@ export default function (t) {
   const thread = read('web/channels/thread-head.mjs');
   t.ok('スレッドの頭は menuIcon・searchIcon・wandIcon を使う', ['menuIcon', 'searchIcon', 'wandIcon'].every((n) => thread.includes(n)));
   t.ok('スレッドの頭に ≡ のパスを書き写していない', !thread.includes(MENU_PATH));
-  t.ok('流れの頭の ⋮ は moreIcon', read('web/channels/feed.mjs').includes('moreIcon'));
+  t.ok('チャンネルの流れの右上に ⋮ ボタンを出さない', !read('web/channels/feed.mjs').includes('moreIcon'));
   t.ok('bot のページの ⋮ は moreIcon', read('web/channels/bot-page.mjs').includes('moreIcon'));
 }
