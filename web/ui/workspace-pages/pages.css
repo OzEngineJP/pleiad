@@ -121,7 +121,7 @@
 .wp-scroll{flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
 .wp-document{max-width:760px;margin-inline:auto;padding:var(--sp-5) var(--sp-5) var(--sp-6);min-width:0}
 .wp-document h1{margin:0 0 var(--sp-3);color:var(--ink-strong);font-size:calc(var(--fs-xl) + var(--sp-3));letter-spacing:-.03em;line-height:1.24}
-.wp-document h1 input{width:100%;min-height:0;border:0;padding:0;background:transparent;outline:none;font:inherit;letter-spacing:inherit}
+.wp-title-input{width:100%;min-height:0;border:0;padding:0;background:transparent;outline:none;font:inherit;letter-spacing:inherit;color:inherit}
 .wp-document h1 input::placeholder,.wp-search input::placeholder{color:var(--ink-weak);opacity:1}
 .wp-kicker{margin:0 0 var(--sp-2);color:var(--ink-weak);font-size:var(--fs-ui)}
 .wp-meta{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2);margin:var(--sp-2) 0 var(--sp-5);color:var(--ink-weak);font-size:var(--fs-ui)}

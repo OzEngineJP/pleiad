@@ -9,6 +9,7 @@ import type { PagePeer } from '../../data/workspace-http';
 import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
+import { PageTitleField } from '../PageTitleField';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
@@ -106,7 +107,6 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
-  const title = useStore(store, state => state.titles[id] ?? doc.title);
   const pending = useStore(store, state => Boolean(state.pending[id] || state.creatingUnder[id]));
   const sync = useStore(store, state => state.sync[id]);
   const error = useStore(store, state => state.errors[id] ?? state.errors[state.creatingUnder[id] ?? '']);
@@ -496,7 +496,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     {row && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
     {!row && <header className="wp-top">
       {listOpener}
-      <strong>{pageName({ ...doc, title })}</strong>
+      <strong>{pageName(doc)}</strong>
       {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
       {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
@@ -512,20 +512,19 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {!row && <>
           {parent ? <Button type="button" className="wp-page-link" onClick={() => open([parent.id])}><Icon name="back" />{pageName(parent)}</Button>
             : <p className="wp-kicker">{options.workspaceName ?? t('workspacePages.pages.workspace')}</p>}
-          {readOnly ? <h1>{pageName({ ...doc, title })}</h1> : <h1><Input ref={pageTitle} aria-label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
-            placeholder={pageName({ ...doc, title: '' })} value={title} autoComplete="off"
-            onChange={event => { void store.rename(id, event.target.value); }}
+          <PageTitleField readOnly={readOnly} inputRef={pageTitle}
+            label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
+            placeholder={pageName({ ...doc, title: '' })} value={doc.title}
+            onCommit={next => store.rename(id, next)}
             onBlur={() => { if (doc.kind === 'database' && titleFocus) store.setState({ focusTitle: undefined }); }}
-            onKeyDown={event => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-              event.preventDefault();
+            onEnter={() => {
               if (doc.kind === 'database' && options.DatabasePage) { store.setState({ focusTitle: undefined }); return; }
               if (editor.current && doc.blocks.length) {
                 const field = elements(editor.current, element => element.isContentEditable || element.classList.contains('wp-page-link')).next().value;
                 field?.focus();
               }
               else addBlock(paragraph());
-            }} /></h1>}
+            }} />
           {readOnly ? <div className="wp-meta">{t('app.frame.readOnlyPage')}<PeerAvatars peers={peers} /></div> :
             <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
               <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span><PeerAvatars peers={peers} /></div>}

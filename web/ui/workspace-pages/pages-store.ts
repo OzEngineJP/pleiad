@@ -35,7 +35,7 @@ export type Deletion = {
   id: string; title: string; kind: Page['kind']; parentId: string | null; next: string | null;
   deletionId: string; pageIds: string[];
 };
-type Job = { run: () => Promise<void>; key?: string; started?: boolean; resolve: () => void };
+type Job = { run: () => Promise<void>; key?: string; started?: boolean; resolve: () => void; reject?: (error: unknown) => void };
 const treeKey = 'tree';
 /** Answers to creating a page that retrying cannot turn into a yes: read-only workspace, no right to write, no room, or the workspace is gone. */
 const refusing = new Set(['READ_ONLY', 'FORBIDDEN', 'UNAUTHORIZED', 'QUOTA_EXCEEDED', 'CAPACITY', 'NOT_FOUND', 'GENERATION', 'SCOPE']);
@@ -271,9 +271,15 @@ export function createPagesStore(client: WorkspaceClient) {
         while (queue.length) {
           const job = queue[0];
           job.started = true;
-          await job.run();
+          try {
+            await job.run();
+            job.resolve();
+          } catch (error) {
+            if (!job.reject) throw error;
+            fail(id, error);
+            job.reject(error);
+          }
           queue.shift();
-          job.resolve();
           set(state => ({ pending: { ...state.pending, [id]: queue.length } }));
         }
         queues.delete(id);
@@ -295,19 +301,23 @@ export function createPagesStore(client: WorkspaceClient) {
     })();
   }
 
-  function enqueue(id: string, run: Job['run'], key?: string) {
+  function enqueue(id: string, run: Job['run'], key?: string, retryOnFailure = true) {
     if (!queues.has(id)) queues.set(id, []);
     const queue = queues.get(id)!;
     const previous = queue.at(-1);
-    const promise = new Promise<void>(resolve => {
+    const promise = new Promise<void>((resolve, reject) => {
       if (key && previous?.key === key && !previous.started) {
         const settled = previous.resolve;
         previous.run = run;
         previous.resolve = () => { settled(); resolve(); };
-      } else queue.push({ run, key, resolve });
+        if (!retryOnFailure) {
+          const rejected = previous.reject;
+          previous.reject = error => { rejected?.(error); reject(error); };
+        }
+      } else queue.push({ run, key, resolve, reject: retryOnFailure ? undefined : reject });
     });
     set(state => ({ pending: { ...state.pending, [id]: queue.length } }));
-    if (!store.getState().errors[id]) flush(id);
+    if (!store.getState().errors[id] || (!retryOnFailure && !queue[0].started)) flush(id);
     return promise;
   }
 
@@ -402,13 +412,24 @@ export function createPagesStore(client: WorkspaceClient) {
   }
 
   function rename(id: string, title: string) {
+    const state = store.getState();
+    const revision = creating.has(id) ? undefined : (state.docs[id] ?? state.pages.find(page => page.id === id))?.revision;
     set(state => ({ titles: { ...state.titles, [id]: title } }));
     return enqueue(id, async () => {
-      await exists(id);
-      const page = await client.request<Page>('updatePage', { id, title });
-      receivePage(page);
-      set(state => state.titles[id] === title ? { titles: { ...state.titles, [id]: undefined } } : state);
-    }, 'title');
+      try {
+        await exists(id);
+        const current = store.getState().docs[id] ?? store.getState().pages.find(page => page.id === id) ?? await loadPage(id);
+        const page = await client.request<Page>('updatePage',
+          { id, title, ifRevision: revision ?? current.revision });
+        receivePage(page);
+      } catch (error) {
+        // Another title or body edit won: read the page back instead of writing over it. The typed text stays in the field.
+        if ((error as { code?: string })?.code === 'CONFLICT') await loadPage(id).catch(() => {});
+        throw error;
+      } finally {
+        set(state => state.titles[id] === title ? { titles: { ...state.titles, [id]: undefined } } : state);
+      }
+    }, 'title', false);
   }
 
   function create(parentId: string | null, database = false, inline = false, before?: string) {

@@ -1,14 +1,18 @@
 import { t } from '../../../i18n.mjs';
+import { isComposingKey } from '../../../keyboard.mjs';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { DatabaseButton, DatabaseInput } from '../../components/WorkspaceDatabaseControls';
+import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { below, type PageMenuState } from '../tree/PageMenu';
-import { changeAllowed, useCapabilities } from './capabilities';
-import { Action, Icon } from './controls';
-import { CellValue, propertyIcon, SelectLabel } from './Properties';
+import { PageTitleField } from '../PageTitleField';
+import { changeAllowed, optionsAllowed, useCapabilities } from './capabilities';
+import { Action, EditorForm, Icon } from './controls';
+import { CellValue, OptionRemoval, propertyIcon, SelectLabel } from './Properties';
 import {
-  clampWidth, columnWidth, dayOf, displayValue, fields, rowTitle, viewGroups,
-  type Group, type Property, type RowPatch, type Value, type ViewData, type ViewRow,
+  clampWidth, columnWidth, dayOf, displayValue, errorMessage, fields, rowTitle, viewGroups,
+  type Group, type Option, type Property, type RowPatch, type Value, type ViewData, type ViewRow,
 } from './model';
+import { newOption, optionEdits, OptionRow } from './Options';
+import type { DatabaseClient } from './queries';
 
 type RowAction = (row: ViewRow, event: MouseEvent<HTMLButtonElement>) => void;
 // 'enter' / 'escape' hand the focus back to the toolbar; 'blur' leaves it where the user clicked.
@@ -33,6 +37,9 @@ type LayoutProps = {
   createRow: (beforeRowId?: string, cells?: Record<string, Value>) => void;
   updateRow: (row: ViewRow, patch: RowPatch) => Promise<unknown>;
   resizeColumn: (propertyId: string, width: number) => void;
+  client: DatabaseClient;
+  saveOptions: (property: Property & { options: Option[] }, options: Option[]) => Promise<unknown>;
+  reportError: (message: string) => void;
 };
 
 function visibleFields(data: ViewData) {
@@ -88,28 +95,21 @@ function RowMore({ row, menu }: { row: ViewRow; menu?: RowMenu }) {
     onClick={event => menu.open(row, below(event.currentTarget), event.currentTarget)} />;
 }
 
-function TitleInput({ row, finish }: { row: ViewRow; finish: LayoutProps['finishTitle'] }) {
-  const input = useRef<HTMLInputElement>(null);
-  const done = useRef(false);
-  useEffect(() => { input.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, []);
-  function end(how: TitleEnd) {
-    if (done.current) return;
-    done.current = true;
-    finish(row, how === 'escape' ? null : input.current?.value ?? row.title, how);
-  }
-  return <DatabaseInput ref={input} autoFocus className="workspace-db-title-input" maxLength={256}
-    aria-label={t('workspacePages.database.rowName')} placeholder={t('workspacePages.actions.untitled')} defaultValue={row.title}
-    onKeyDown={event => {
-      if (event.key === 'Enter') { event.preventDefault(); end('enter'); }
-      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); end('escape'); }
-    }}
-    onBlur={() => end('blur')} />;
-}
-
-function RowTitle({ edit, finish, ...link }: Parameters<typeof RowLink>[0] & {
-  edit?: string; finish: LayoutProps['finishTitle'];
+function RowTitle({ edit, finish, inTable = false, readOnly = false, ...link }: Parameters<typeof RowLink>[0] & {
+  edit?: string; finish: LayoutProps['finishTitle']; inTable?: boolean; readOnly?: boolean;
 }) {
-  return edit === link.row.id ? <TitleInput row={link.row} finish={finish} /> : <RowLink {...link} />;
+  const row = link.row;
+  const input = (autoFocus: boolean) => <PageTitleField heading="div" compact value={row.title} label={t('workspacePages.database.rowName')}
+    placeholder={t('workspacePages.actions.untitled')} autoFocus={autoFocus} readOnly={readOnly}
+    inputRef={autoFocus ? node => node?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) : undefined}
+    onCommit={(title, end) => finish(row, title, end)} onCancel={() => finish(row, null, 'escape')} />;
+  // In the table the title itself is always the place to type; the small page icon next to it opens the detail.
+  if (inTable) return <div className="workspace-db-title-cell">
+    {input(edit === row.id)}
+    <Action icon="file" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })}
+      aria-current={link.selected === row.id ? 'true' : undefined} onClick={event => link.open(row, event)} />
+  </div>;
+  return edit === row.id ? input(true) : <RowLink {...link} />;
 }
 
 function WidthHandle({ property, width, onPreview, onSave }: {
@@ -196,7 +196,7 @@ function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, 
       data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
       {!hasTitle && <td><Action icon="file" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => <td key={property.id}>
-        {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} /> :
+        {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} inTable readOnly={readOnly} /> :
           readOnly ? <CellValue property={property} cell={row.values[property.id]} titles={titles} compact /> :
           <DatabaseButton className="workspace-db-cell" data-number={typeof row.values[property.id]?.value === 'number' || undefined}
             aria-label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
@@ -220,7 +220,65 @@ function Summary({ row, data, skip }: { row: ViewRow; data: ViewData; skip?: str
   })}</span>;
 }
 
-function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow, updateRow }: LayoutProps) {
+
+function GroupNameInput({ option, options, onSave, onDone, onError }: {
+  option: Option; options: Option[]; onSave: (options: Option[]) => Promise<unknown>; onDone: () => void; onError: (message: string) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(option.label);
+  const busy = useRef(false);
+  useEffect(() => { input.current?.select(); }, []);
+  async function finish(commit: boolean) {
+    if (busy.current) return;
+    const label = draft.trim();
+    if (!commit || label === option.label) { onDone(); return; }
+    if (!label) { onDone(); return; }
+    if (options.some(item => item.id !== option.id && item.label === label)) {
+      onError(t('workspacePages.properties.optionTaken', { name: label }));
+      input.current?.select();
+      return;
+    }
+    busy.current = true;
+    try {
+      await onSave(options.map(item => item.id === option.id ? { ...item, label } : item));
+      onDone();
+    } catch (error) {
+      onError(errorMessage(error));
+      busy.current = false;
+      input.current?.focus();
+    }
+  }
+  return <DatabaseInput ref={input} autoFocus className="workspace-db-board-rename" value={draft} maxLength={256}
+    aria-label={t('workspacePages.properties.optionName')} onChange={event => setDraft(event.currentTarget.value)}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' && event.key !== 'Escape') return;
+      if (event.key === 'Escape') event.stopPropagation();
+      if (isComposingKey(event.nativeEvent)) return;
+      event.preventDefault();
+      if (event.key === 'Enter') void finish(true);
+      else { setDraft(option.label); onDone(); }
+    }}
+    onBlur={() => void finish(true)} />;
+}
+
+function AddStatus({ options, onSave, onClose }: {
+  options: Option[]; onSave: (options: Option[]) => Promise<unknown>; onClose: () => void;
+}) {
+  const [label, setLabel] = useState('');
+  return <EditorForm label={t('workspacePages.actions.add')} onBack={onClose} backLabel={t('workspacePages.actions.cancel')}
+    disabled={!label.trim()} onSave={async () => {
+    const name = label.trim();
+    if (options.some(option => option.label === name)) throw new Error(t('workspacePages.properties.optionTaken', { name }));
+    await onSave([...options, newOption(name)]);
+    onClose();
+  }}>
+    <label>{t('workspacePages.properties.newOption')}
+      <DatabaseInput autoFocus value={label} placeholder={t('workspacePages.properties.addOption')}
+        onChange={event => setLabel(event.currentTarget.value)} /></label>
+  </EditorForm>;
+}
+
+function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow, updateRow, client, saveOptions, reportError }: LayoutProps) {
   const property = groupingField(data);
   const canMove = !readOnly && property?.kind === 'select';
   const [dragging, setDragging] = useState<ViewRow>();
@@ -228,6 +286,19 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
   const [moving, setMoving] = useState<string>();
   const groups = sections(data);
   const hasUnassignedGroup = groups.some(section => section.group?.value === null);
+  const capabilities = useCapabilities();
+  const editableOptions = !readOnly && property?.kind === 'select' && optionsAllowed(capabilities);
+  const [renaming, setRenaming] = useState<string>();
+  const [adding, setAdding] = useState<HTMLElement>();
+  const [removing, setRemoving] = useState<{ option: Option; anchor: HTMLElement }>();
+  const headers = useRef(new Map<string, HTMLElement>());
+  const currentOptions = property?.kind === 'select' ? property.options : [];
+  async function writeOptions(next: Option[]) {
+    if (property?.kind !== 'select') return;
+    try { await saveOptions(property, next); }
+    catch (error) { reportError(errorMessage(error)); throw error; }
+  }
+  const fireOptions = (next: Option[]) => void writeOptions(next).catch(() => {});
   function drop(row: ViewRow, value: Value, before?: ViewRow) {
     setDragging(undefined);
     setOver(undefined);
@@ -245,12 +316,25 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
         data-drop={over === key || undefined}
         onDragOver={event => { if (dragging && canMove) { event.preventDefault(); setOver(key); } }}
         onDrop={event => { if (dragging && canMove) { event.preventDefault(); drop(dragging, value); } }}>
-        <header className="workspace-db-board-header">
-          <h3><SelectLabel label={section.label ?? t('workspacePages.database.row')}
-            color={property?.kind === 'select' ? option?.color ?? (value === null ? undefined : 'default') : undefined}
-            icon={option?.icon} />
+        <header className="workspace-db-board-header" ref={node => {
+          if (!option) return;
+          if (node) headers.current.set(option.id, node); else headers.current.delete(option.id);
+        }}>
+          <h3>{editableOptions && renaming === option?.id && option
+            ? <GroupNameInput option={option} options={currentOptions} onSave={writeOptions} onDone={() => setRenaming(undefined)} onError={reportError} />
+            : editableOptions && option && property?.kind === 'select'
+              ? <OptionRow option={option} first={false} last={false} reorder={false} edits={optionEdits(currentOptions, fireOptions, reportError, target => {
+                const anchor = headers.current.get(target.id);
+                if (anchor) setRemoving({ option: target, anchor });
+              })(option, currentOptions.indexOf(option))}>
+                <DatabaseButton className="workspace-db-board-option" aria-label={t('workspacePages.actions.rename')} onClick={() => setRenaming(option.id)}>
+                  <SelectLabel label={option.label} color={option.color ?? 'default'} icon={option.icon} />
+                </DatabaseButton>
+              </OptionRow>
+              : <SelectLabel label={section.label ?? t('workspacePages.database.row')}
+                color={property?.kind === 'select' ? option?.color ?? (value === null ? undefined : 'default') : undefined}
+                icon={option?.icon} />}
             {' '}<span>{section.rows.length}</span></h3>
-          {!readOnly && <Action icon="plus" label={t('workspacePages.database.addRowTo', { group: section.label ?? t('workspacePages.views.board') })} onClick={() => createRow(undefined, canMove ? { [property.id]: value } : undefined)} />}
         </header>
         {section.rows.map(row => <div key={row.id} className="workspace-db-card" data-menu={rowMenu?.current === row.id || undefined}
           onContextMenu={contextMenuOf(row, rowMenu)}
@@ -279,8 +363,33 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
             <DatabaseButton onClick={() => setMoving(undefined)}>{t('workspacePages.actions.cancel')}</DatabaseButton>
           </div>}
         </div>)}
+        {!readOnly && <Action className="workspace-db-board-new-row" icon="plus"
+          label={t('workspacePages.database.addRowTo', { group: section.label ?? t('workspacePages.views.board') })}
+          onClick={() => createRow(undefined, canMove ? { [property.id]: value } : undefined)}>
+          {t('workspacePages.actions.new')}
+        </Action>}
       </section>;
     })}
+    {editableOptions && property?.kind === 'select' && <div className="workspace-db-board-add">
+      <DatabaseButton title={t('workspacePages.database.addStatus')} aria-label={t('workspacePages.database.addStatus')} onClick={event => setAdding(event.currentTarget)}>
+        {t('workspacePages.database.addStatus')}
+      </DatabaseButton>
+    </div>}
+    {editableOptions && adding && <DatabasePopover anchor={adding} label={t('workspacePages.database.addStatus')}
+      onClose={restore => { setAdding(undefined); if (restore) adding.focus({ preventScroll: true }); }}>
+      <AddStatus options={currentOptions} onSave={writeOptions} onClose={() => {
+        setAdding(undefined);
+        adding.focus({ preventScroll: true });
+      }} />
+    </DatabasePopover>}
+    {editableOptions && removing && <DatabasePopover anchor={removing.anchor} label={t('workspacePages.properties.removeOption')}
+      onClose={() => setRemoving(undefined)}>
+      <OptionRemoval client={client} database={data.database} property={property} option={removing.option}
+        onBack={() => setRemoving(undefined)} onConfirm={async () => {
+          await writeOptions(currentOptions.filter(option => option.id !== removing.option.id));
+          setRemoving(undefined);
+        }} />
+    </DatabasePopover>}
   </div>;
 }
 

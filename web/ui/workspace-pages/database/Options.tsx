@@ -61,7 +61,7 @@ export function optionEdits(options: Option[], setOptions: (next: Option[]) => v
   });
 }
 
-function optionItems(option: Option, first: boolean, last: boolean, edits: OptionEdits, onPickIcon?: () => void): MenuItem[] {
+function optionItems(option: Option, first: boolean, last: boolean, edits: OptionEdits, onPickIcon?: () => void, reorder = true): MenuItem[] {
   return [
     { input: { placeholder: t('workspacePages.properties.optionName'), value: option.label, onCommit: edits.rename } },
     ...(onPickIcon ? [
@@ -79,17 +79,19 @@ function optionItems(option: Option, first: boolean, last: boolean, edits: Optio
       key: color, label: colorNames[color], icon: <OptionDot color={color} />, radio: true,
       checked: (option.color ?? 'default') === color, onClick: () => edits.color(color),
     })),
-    { sep: true },
-    { label: t('workspacePages.properties.moveOptionUp'), icon: <Icon name="up" />, disabled: first, onClick: () => edits.move(-1) },
-    { label: t('workspacePages.properties.moveOptionDown'), icon: <Icon name="down" />, disabled: last, onClick: () => edits.move(1) },
+    ...(reorder ? [
+      { sep: true as const },
+      { label: t('workspacePages.properties.moveOptionUp'), icon: <Icon name="up" />, disabled: first, onClick: () => edits.move(-1) },
+      { label: t('workspacePages.properties.moveOptionDown'), icon: <Icon name="down" />, disabled: last, onClick: () => edits.move(1) },
+    ] : []),
     { sep: true },
     { label: t('workspacePages.actions.delete'), icon: <Icon name="trash" />, danger: true, onClick: edits.remove },
   ];
 }
 
 /** One option with its "…" menu (name, icon, colour, place, delete) — the shared menu, as the page list's "…" */
-export function OptionRow({ option, first, last, edits, children }: {
-  option: Option; first: boolean; last: boolean; edits?: OptionEdits; children: ReactNode;
+export function OptionRow({ option, first, last, edits, reorder = true, children }: {
+  option: Option; first: boolean; last: boolean; edits?: OptionEdits; reorder?: boolean; children: ReactNode;
 }) {
   const iconsAllowed = optionIconsAllowed(useCapabilities());
   const [menu, setMenu] = useState<{ anchor: OverlayAnchor; opener: HTMLElement } | null>(null);
@@ -121,6 +123,6 @@ export function OptionRow({ option, first, last, edits, children }: {
         setMenu({ anchor: below(event.currentTarget), opener: event.currentTarget });
       }} />
     {menu && <Menu label={t('workspacePages.properties.optionActions', { name: option.label })} anchor={menu.anchor} opener={menu.opener}
-      onClose={() => setMenu(null)} items={optionItems(option, first, last, edits, iconsAllowed ? () => pickIcon(menu.opener) : undefined)} />}
+      onClose={() => setMenu(null)} items={optionItems(option, first, last, edits, iconsAllowed ? () => pickIcon(menu.opener) : undefined, reorder)} />}
   </div>;
 }

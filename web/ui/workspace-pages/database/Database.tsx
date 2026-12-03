@@ -4,18 +4,19 @@ import {
 } from 'react';
 import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
-import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
+import { DatabaseButton, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { Button } from '../../components/Controls';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
+import { PageTitleField } from '../PageTitleField';
 import { CapabilitiesContext, optionsAllowed, usePagesCapabilities } from './capabilities';
-import { Action, EditorForm, Icon } from './controls';
+import { Action, Icon } from './controls';
 import { ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
 import { ExportData, ImportData } from './Transfer';
 import { Filters, NewView, Sorts, ViewOptions } from './ViewSettings';
 import {
   columnWidth, databaseTitle, errorMessage, rowTitle, type BlockLocation, type Database, type Location,
-  type Page, type Property, type RowData, type RowPatch, type Value, type View, type ViewData, type ViewRow, withFileNames,
+  type Option, type Page, type Property, type RowData, type RowPatch, type Value, type View, type ViewData, type ViewRow, withFileNames,
 } from './model';
 import { useDatabaseQuery, writeDatabase, type DatabaseClient } from './queries';
 import './database.css';
@@ -32,13 +33,13 @@ export type DatabasePageProps = SharedProps & Location & {
   onBack?: () => void; listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; banner?: ReactNode;
 };
 type Editor = { anchor: HTMLButtonElement } & (
-  | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' | 'name' }
+  | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' }
   | { kind: 'property'; property?: Property }
   | { kind: 'cell'; row: ViewRow; property: Property }
 );
 const editorNames = {
   newView: t('workspacePages.views.add'), filters: t('workspacePages.views.filter'), sorts: t('workspacePages.views.sort'), options: t('workspacePages.views.visibility'),
-  menu: t('workspacePages.database.actions'), import: t('workspacePages.transfer.importTitle'), export: t('workspacePages.transfer.exportTitle'), name: t('workspacePages.database.name'),
+  menu: t('workspacePages.database.actions'), import: t('workspacePages.transfer.importTitle'), export: t('workspacePages.transfer.exportTitle'),
   property: t('workspacePages.properties.settings'), cell: t('workspacePages.properties.cellValue'),
 };
 const mobileQuery = '(max-width: 700px)';
@@ -73,16 +74,6 @@ export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage
   return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
     definition={definition.data} preferred={viewId} display="full" onBack={onBack}
     renderRowPage={renderRowPage} listOpener={listOpener} onShare={onShare} onDelete={onDelete} onDeleteRow={onDeleteRow} banner={banner} />;
-}
-
-function NameEditor({ value, label, placeholder, button, onSave }: {
-  value: string; label: string; placeholder?: string; button: string; onSave: (name: string) => Promise<unknown>;
-}) {
-  const [name, setName] = useState(value);
-  return <EditorForm label={button} onSave={() => onSave(name.trim())}>
-    <label>{label}<DatabaseInput autoFocus value={name} placeholder={placeholder}
-      onChange={event => setName(event.currentTarget.value)} /></label>
-  </EditorForm>;
 }
 
 function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, banner }: SharedProps & {
@@ -180,6 +171,10 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     await saveDefinition(database.properties, database.views.map(item => item.id === next.id ? next : item));
     closeEditor();
   }
+  function saveOptions(property: Property & { options: Option[] }, options: Option[]) {
+    const properties = database.properties.map(item => item.id === property.id ? { ...property, options } : item);
+    return saveDefinition(properties, database.views);
+  }
   async function saveProperty(next: Property, width?: number) {
     const widths = view && width !== undefined && width !== columnWidth(next.id, view)
       ? { ...view.settings.columnWidths, [next.id]: width } : view?.settings.columnWidths;
@@ -205,6 +200,10 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   async function updateRow(target: ViewRow, patch: RowPatch) {
     return writeDatabase<RowData>(client, 'updateRow', { id: target.id, ifVersion: target.version, ...patch }, { idempotent: true });
   }
+  function saveDatabaseTitle(title: string) {
+    if (!page.data) return Promise.resolve();
+    return writeDatabase<Page>(client, 'updatePage', { id: page.data.id, title, ifRevision: page.data.revision });
+  }
   // Adding a row never asks for a name: the empty row is created at once and its title is typed in place.
   async function addRow(beforeRowId?: string, cells?: Record<string, Value>) {
     setFailure('');
@@ -220,7 +219,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     if (end !== 'blur') requestAnimationFrame(() => toolbarAdd.current?.focus({ preventScroll: true }));
     if (title === null || title.trim() === target.title.trim()) return;
     try { await updateRow(target, { title: title.trim() }); }
-    catch (error) { setFailure(errorMessage(error)); }
+    catch (error) { setFailure(errorMessage(error)); throw error; }
   }
   function beginCell(target: ViewRow, property: Property, anchor: HTMLButtonElement) {
     setRowMenu(null);
@@ -236,10 +235,6 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       const saved = await saveDefinition(properties, [...database.views, next]);
       selectView(saved.ids?.[next.id] ?? next.id);
       open.anchor.focus({ preventScroll: true });
-    }} />;
-    if (open.kind === 'name' && page.data) return <NameEditor value={page.data.title} label={t('workspacePages.database.name')} button={t('workspacePages.actions.save')} onSave={async title => {
-      await writeDatabase(client, 'updatePage', { id: page.data?.id, title, ifRevision: page.data?.revision });
-      closeEditor();
     }} />;
     if (open.kind === 'property') return <PropertyEditor client={client} database={database} property={open.property}
       width={open.property && view?.kind === 'table' ? columnWidth(open.property.id, view) : undefined}
@@ -263,9 +258,6 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       {block && onOpenDatabase && <Action icon="expand" label={t('workspacePages.database.openFull')} onClick={() => {
         closeEditor(false); onOpenDatabase({ databaseId: database.id, viewId: active });
       }}>{t('workspacePages.actions.openFull')}</Action>}
-      {page.data && <Action icon="text" label={t('workspacePages.database.rename')} onClick={() => setEditor({ kind: 'name', anchor: open.anchor })}>
-        {t('workspacePages.actions.rename')}
-      </Action>}
       <Action icon="plus" label={t('workspacePages.properties.add')} onClick={() => setEditor({ kind: 'property', anchor: open.anchor })}>
         {t('workspacePages.properties.add')}
       </Action>
@@ -302,7 +294,13 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
         <div className="workspace-db-content">
           <div className="workspace-db-heading">
             {!page.data ? <LoadState error={page.error} retry={page.retry} /> :
-              display === 'full' ? <h1>{name}</h1> : <h2>{name}</h2>}
+              <PageTitleField heading={display === 'full' ? 'h1' : 'h2'} value={page.data.title} label={t('workspacePages.database.name')}
+                placeholder={databaseTitle('')} readOnly={client.readOnly}
+                onCommit={async title => {
+                  setFailure('');
+                  try { await saveDatabaseTitle(title); }
+                  catch (error) { setFailure(errorMessage(error)); throw error; }
+                }} />}
             {display === 'linked' && <span className="workspace-db-linked">
               <Icon name="relation" /><span className="workspace-db-visually-hidden">{t('workspacePages.views.linked')}</span>
             </span>}
@@ -327,7 +325,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
               <Action icon="properties" label={t('workspacePages.views.visibility')} disabled={!data}
                 aria-haspopup="dialog" aria-expanded={editor?.kind === 'options'} onClick={launchEditor('options')} />
               <Action icon="more" label={t('workspacePages.database.actions')} aria-haspopup="dialog"
-                aria-expanded={['menu', 'import', 'export', 'name'].includes(editor?.kind ?? '')} onClick={launchEditor('menu')} />
+                aria-expanded={['menu', 'import', 'export'].includes(editor?.kind ?? '')} onClick={launchEditor('menu')} />
               <Action ref={toolbarAdd} icon="plus" label={t('workspacePages.actions.new')} className="workspace-db-primary" disabled={!view}
                 onClick={() => void addRow()}>{t('workspacePages.actions.new')}</Action>
             </div></>}
@@ -343,6 +341,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
                 try { await updateRow(target, patch); setNotice(t('workspacePages.database.rowMoved')); }
                 catch (error) { setFailure(errorMessage(error)); throw error; }
               }}
+              client={client} saveOptions={saveOptions} reportError={setFailure}
               resizeColumn={(propertyId, width) => {
                 setFailure('');
                 void saveView({ ...data.view, settings: { ...data.view.settings,
@@ -358,7 +357,11 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
         row={rowData} error={row.error} retry={row.retry} overlay={Boolean(overlay)} mobile={mobile} expanded={expanded}
         onExpand={() => setExpanded(!expanded)} onClose={closeRow} onCell={beginCell}
         onMenu={removeRow ? button => openRowMenu(rowId, below(button), button) : undefined} menuOpen={rowMenu?.id === rowId}
-        renderRowPage={renderRowPage} updateTitle={(target, title) => updateRow(target, { title })} />}
+        renderRowPage={renderRowPage} updateTitle={async (target, title) => {
+          setFailure('');
+          try { await updateRow(target, { title }); }
+          catch (error) { setFailure(errorMessage(error)); throw error; }
+        }} />}
     </div>
     {editor && <DatabasePopover key={editor.kind} anchor={editor.anchor} label={editorNames[editor.kind]}
       modal={editor.kind === 'import'} onClose={closeEditor}>
@@ -381,7 +384,6 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
   const expand = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  const [editing, setEditing] = useState(false);
   // The first control of the bar (the back button on a phone, otherwise "…" / expand): Tab wraps around it inside the overlay
   const first = () => mobile ? close.current : more.current ?? expand.current ?? close.current;
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
@@ -402,11 +404,10 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
       {!mobile && <Action icon="close" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
     </header>
     <div className="workspace-db-detail-content">
-      <h2 id={titleId}>{row ? rowTitle(row.title) : t('workspacePages.database.rowDetails')}</h2>
+      <PageTitleField id={titleId} heading="h2" value={row?.title ?? ''} label={t('workspacePages.database.rowName')}
+        placeholder={t('workspacePages.actions.untitled')} readOnly={client.readOnly || !row}
+        onCommit={title => row ? updateTitle(row, title) : undefined} />
       {row ? <>
-        {!client.readOnly && (editing ? <NameEditor value={row.title} label={t('workspacePages.database.rowName')} button={t('workspacePages.actions.save')} onSave={async title => {
-          await updateTitle(row, title); setEditing(false); close.current?.focus({ preventScroll: true });
-        }} /> : <Action icon="text" label={t('workspacePages.database.editRowName')} onClick={() => setEditing(true)} />)}
         {database.properties.length > 0 && <dl className="workspace-db-detail-fields">
           {database.properties.map(property => <div key={property.id}>
             <dt><Icon name={propertyIcon(property)} />{property.name}</dt>

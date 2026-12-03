@@ -45,6 +45,26 @@ test('passes cancellation and cookie authentication through the HTTP transport a
   expect(send).toHaveBeenCalledWith('/workspace-data/getPage', expect.objectContaining({ credentials: 'same-origin', signal }));
 });
 
+test('a stale title refreshes the page and stays out of the retry queue', async () => {
+  const original = item('a', null, 0);
+  const latest = { ...original, title: '別の変更', revision: 1, blocks: [] };
+  const request = vi.fn(async (operation: string) => {
+    if (operation === 'listPages') return [original];
+    if (operation === 'getPage') return latest;
+    if (operation === 'listComments') return [];
+    throw Object.assign(new Error('revision'), { code: 'CONFLICT' });
+  });
+  const store = createPagesStore({ request } as unknown as WorkspaceClient);
+  await store.loadTree();
+  await expect(store.rename(original.id, '自分の変更')).rejects.toHaveProperty('code', 'CONFLICT');
+  expect(request).toHaveBeenCalledWith('updatePage', { id: original.id, title: '自分の変更', ifRevision: 0 });
+  expect(store.getState().docs[original.id].title).toBe(latest.title);
+  expect(store.getState().titles[original.id]).toBeUndefined();
+  store.retry(original.id);
+  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('listComments', { pageId: original.id }));
+  expect(request.mock.calls.filter(([operation]) => operation === 'updatePage')).toHaveLength(1);
+});
+
 // A tree of  a (b, c)  and  d  on the server; deleting answers with every page that went with it.
 function server(options: { conflictOnce?: boolean } = {}) {
   let pages = [item('a', null, 0), item('b', 'a', 0), item('c', 'a', 1), item('d', null, 1)];

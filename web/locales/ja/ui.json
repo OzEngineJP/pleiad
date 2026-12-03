@@ -5549,13 +5549,10 @@
       "rowName": "行の名前",
       "rowAdded": "行を追加しました。",
       "openFull": "データベースを全面で開く",
-      "rename": "データベース名を変更",
       "rowMoved": "行を移動しました。",
       "closeRow": "行を閉じる",
       "moveRowToSide": "右側に戻す",
       "openRowFull": "行を全面で開く",
-      "rowDetails": "行の詳細",
-      "editRowName": "行の名前を編集",
       "scrollTable": "表を横にスクロール",
       "appendRow": "新規行を末尾に追加",
       "insertBefore": "{{row}}の前に行を挿入",
@@ -5573,7 +5570,8 @@
       "conflict": "別の変更が保存されました。最新の内容を確認してやり直してください。",
       "unavailable": "データベースを表示する権限がないか、既に削除されています。",
       "newDatabase": "新規データベース",
-      "create": "新規データベースを追加"
+      "create": "新規データベースを追加",
+      "addStatus": "＋ ステータス"
     },
     "transfer": {
       "importTitle": "取り込み",

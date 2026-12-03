@@ -254,7 +254,7 @@ const sampleView = (database: Database) => database.views.find(view => view.kind
   ?? database.views.find(view => !view.settings.filters?.length) ?? database.views[0];
 
 /** Asks before an option leaves its column from a cell: it cannot be undone, and the cells holding it lose it */
-function OptionRemoval({ client, database, property, option, onConfirm, onBack }: {
+export function OptionRemoval({ client, database, property, option, onConfirm, onBack }: {
   client: DatabaseClient; database: Database; property: Property; option: Option; onConfirm: () => Promise<unknown>; onBack: () => void;
 }) {
   const editable = useCapabilities().propertyEdit !== false;

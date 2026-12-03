@@ -51,6 +51,14 @@
   margin-block-end: var(--sp-2);
 }
 .workspace-db-heading :is(h1, h2) { overflow-wrap: anywhere; }
+/* Titles are typed in place: the input itself has no box (the shared PageTitleField) */
+.workspace-db input.wp-title-input { min-block-size: 0; padding: 0; border-radius: 0; background: transparent; }
+.workspace-db .wp-title-field { min-inline-size: 0; }
+.workspace-db .wp-title-field.compact { inline-size: 100%; font-weight: 600; }
+.workspace-db-title-cell { display: flex; align-items: center; inline-size: 100%; min-inline-size: 0; }
+.workspace-db-title-cell .wp-title-field { flex: 1; min-inline-size: 0; }
+.workspace-db .workspace-db-title-cell input.wp-title-input { min-block-size: var(--hit); padding-inline: var(--table-pad-x, var(--sp-2)); }
+.workspace-db-title-cell > .workspace-db-action { flex: none; margin-inline-end: var(--sp-1); }
 .workspace-db-linked { display: inline-flex; margin-inline-start: auto; color: var(--ink-blue); }
 .workspace-db-expand { margin-inline-start: auto; }
 .workspace-db-linked + .workspace-db-expand { margin-inline-start: 0; }
@@ -82,6 +90,7 @@
   outline: 2px solid var(--line-blue);
   outline-offset: -2px;
 }
+.workspace-db input:is(.wp-title-input, .workspace-db-board-rename):focus-visible { outline: none; }
 .workspace-db-icon {
   inline-size: var(--icon);
   block-size: var(--icon);
@@ -143,7 +152,7 @@
   white-space: nowrap;
   font-weight: 600 !important;
 }
-.workspace-db .workspace-db-table :is(.workspace-db-column, .workspace-db-row-link, .workspace-db-cell, .workspace-db-title-input) {
+.workspace-db .workspace-db-table :is(.workspace-db-column, .workspace-db-row-link, .workspace-db-cell) {
   padding-inline: var(--table-pad-x, var(--sp-2));
 }
 .workspace-db-table .workspace-db-insert > td,
@@ -174,8 +183,7 @@
 }
 .workspace-db .workspace-db-row-link { font-weight: 600; }
 /* 追加した行の題名を、その場で書く入力（名前を先に聞くダイアログは出さない）。見た目は行のリンクと同じ寸法 */
-.workspace-db .workspace-db-title-input { font-weight: 600; background: var(--surface-paper); }
-.workspace-db .workspace-db-title-input::placeholder { color: var(--ink-weak); font-weight: 400; }
+.workspace-db-title-cell .wp-title-input::placeholder { color: var(--ink-weak); font-weight: 400; }
 .workspace-db .workspace-db-cell[data-number] { justify-content: end; font-variant-numeric: tabular-nums; }
 .workspace-db :is(.workspace-db-row-link, .workspace-db-cell) > span {
   min-inline-size: 0;
@@ -267,7 +275,21 @@
 .workspace-db-board-group[data-drop] { background: var(--surface-sel); }
 .workspace-db-board-header { display: flex; align-items: center; justify-content: space-between; }
 .workspace-db-board-header h3 { display: flex; align-items: center; gap: var(--sp-2); }
-.workspace-db-board-header h3 span:last-child { color: var(--ink-weak); }
+.workspace-db-board-header h3 > span:last-child { color: var(--ink-weak); }
+.workspace-db-board-header h3 .workspace-db-option { min-inline-size: 0; }
+.workspace-db .workspace-db-board-option { min-block-size: 0; padding: 0; background: transparent; }
+.workspace-db input.workspace-db-board-rename { inline-size: 9rem; min-block-size: 1.8em; padding: 0; border-radius: 0; background: transparent; font-weight: 400; }
+.workspace-db-board-add { flex: 0 0 auto; align-self: start; }
+.workspace-db .workspace-db-board-add button {
+  min-block-size: var(--hit);
+  padding-inline: var(--sp-2);
+  border: 1px dashed var(--line); /* allow-border: the approved board design marks the add-status control with a dashed outline */
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--ink-weak);
+}
+.workspace-db .workspace-db-board-add button:hover { background: var(--surface-hover); }
+.workspace-db-board-new-row { justify-self: start; }
 .workspace-db-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -347,8 +369,6 @@
 .workspace-db-detail-bar > span { margin-inline-end: auto; }
 .workspace-db-detail-content { padding: var(--sp-4); }
 .workspace-db-detail[data-overlay] .workspace-db-detail-content { max-inline-size: 46rem; margin-inline: auto; }
-.workspace-db-detail-content h2 { display: inline; }
-.workspace-db-detail-content h2 + .workspace-db-action { margin-inline-start: var(--sp-1); vertical-align: middle; }
 .workspace-db-detail-fields { margin: var(--sp-2) 0 var(--sp-3); }
 .workspace-db-detail-fields > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--sp-2); align-items: center; }
 .workspace-db-detail-fields dt { display: flex; gap: var(--sp-2); align-items: center; color: var(--ink-weak); overflow-wrap: anywhere; }
@@ -404,7 +424,7 @@
 .workspace-db-form-actions[data-confirm] button:not(.workspace-db-primary) { background: transparent; }
 .workspace-db-form-actions[data-confirm] button:not(.workspace-db-primary):hover { background: var(--surface-hover); }
 .workspace-db label.workspace-db-check, .workspace-db-options label { display: flex; align-items: center; gap: var(--sp-2); }
-.workspace-db :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+.workspace-db :is(input:not([type="checkbox"], [type="radio"], .wp-title-input, .workspace-db-board-rename), select, textarea) {
   display: block;
   inline-size: 100%;
   min-inline-size: 0;

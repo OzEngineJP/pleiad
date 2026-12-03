@@ -5668,13 +5668,10 @@
       "rowName": "Row name",
       "rowAdded": "Row added.",
       "openFull": "Open database as a full page",
-      "rename": "Rename database",
       "rowMoved": "Row moved.",
       "closeRow": "Close row",
       "moveRowToSide": "Open at the side",
       "openRowFull": "Open row as a full page",
-      "rowDetails": "Row details",
-      "editRowName": "Edit row name",
       "scrollTable": "Scroll table horizontally",
       "appendRow": "Add row at end",
       "insertBefore": "Insert row before {{row}}",
@@ -5692,7 +5689,8 @@
       "conflict": "Another change was saved. Review the latest content and try again.",
       "unavailable": "The database is unavailable or has been deleted.",
       "newDatabase": "New database",
-      "create": "Add new database"
+      "create": "Add new database",
+      "addStatus": "+ Status"
     },
     "transfer": {
       "importTitle": "Import",

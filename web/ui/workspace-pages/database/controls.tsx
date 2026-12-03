@@ -52,10 +52,11 @@ export function Action({ icon, label, children, className = '', ...props }: Comp
   </DatabaseButton>;
 }
 
-export function EditorForm({ children, onSave, onBack, label = t('workspacePages.actions.apply'), disabled = false }: {
+export function EditorForm({ children, onSave, onBack, backLabel = t('workspacePages.actions.back'), label = t('workspacePages.actions.apply'), disabled = false }: {
   children: ReactNode;
   onSave: () => Promise<unknown>;
   onBack?: () => void;
+  backLabel?: string;
   label?: string;
   disabled?: boolean;
 }) {
@@ -79,7 +80,7 @@ export function EditorForm({ children, onSave, onBack, label = t('workspacePages
       {children}
       {error && <p role="alert">{error}</p>}
       <div className="workspace-db-form-actions" data-confirm={!!onBack || undefined}>
-        {onBack && <DatabaseButton onClick={onBack}>{t('workspacePages.actions.back')}</DatabaseButton>}
+        {onBack && <DatabaseButton onClick={onBack}>{backLabel}</DatabaseButton>}
         <DatabaseButton className="workspace-db-primary" type="submit" disabled={disabled || working}>
           {working ? t('workspacePages.actions.processing') : label}
         </DatabaseButton>

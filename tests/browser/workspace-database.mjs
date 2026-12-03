@@ -77,7 +77,7 @@ const dialog = (page, name) => page.getByRole('dialog', { name, exact: true });
 const row = (page, name) => button(page, name + 'を開く');
 const focus = locator => locator.evaluate(element => element === document.activeElement);
 async function tableTitles(page) {
-  return page.getByRole('table').locator('tbody .workspace-db-row-link').allTextContents();
+  return page.getByRole('table').locator('tbody .workspace-db-title-cell input').evaluateAll(inputs => inputs.map(input => input.value));
 }
 async function saveShot(page, name) {
   if (output) await page.screenshot({ path: path.join(output, name + '.png'), animations: 'disabled' });
@@ -134,6 +134,12 @@ try {
       await row(page, first).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
       await saveShot(page, `database-${viewport.width}-${theme}`);
+      const title = page.getByRole('textbox', { name: 'データベース名', exact: true });
+      assert.equal(await title.evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+      await title.fill('公開案件');
+      await saveShot(page, `database-title-edit-${viewport.width}-${theme}`);
+      await title.press('Escape');
+      assert.equal(await title.inputValue(), '案件');
       await row(page, first).click();
       await page.getByRole('heading', { name: first, exact: true }).waitFor();
       await page.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
@@ -151,6 +157,18 @@ try {
       }
       await page.keyboard.press('Escape');
       await button(page, '行を閉じる').waitFor({ state: 'detached' });
+      await tab(page, 'ボード').click();
+      const stage = page.getByRole('region', { name: '進行中', exact: true });
+      await button(stage, '「進行中」の操作').click();
+      const menu = page.getByRole('menu', { name: '「進行中」の操作', exact: true });
+      await menu.getByRole('menuitem', { name: 'アイコン', exact: true }).waitFor();
+      await saveShot(page, `database-board-menu-${viewport.width}-${theme}`);
+      await page.keyboard.press('Escape');
+      await button(page, '＋ ステータス').click();
+      const addStatus = dialog(page, '＋ ステータス');
+      await addStatus.getByLabel('新しい選択肢').fill('公開待ち');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
+      await saveShot(page, `database-board-add-${viewport.width}-${theme}`);
     } finally { await page.close(); }
   }
   for (const name of ['database-1280-light', 'database-1280-dark', 'database-360-light', 'database-360-dark',
@@ -172,6 +190,48 @@ try {
   await button(done, first + 'を別のグループへ移動').press('Enter');
   await button(done, '進行中へ移動').press('Enter');
   await row(page.getByRole('region', { name: '進行中', exact: true }), first).waitFor();
+  // ボードの見出し: その場で改名し、右端から追加し、削除は件数を確かめてから「未設定」へ戻す
+  let doing = page.getByRole('region', { name: '進行中', exact: true });
+  await button(doing, '名前を変更').click();
+  let groupName = page.getByRole('textbox', { name: '選択肢の名前', exact: true });
+  await groupName.fill('作業中');
+  await groupName.press('Enter');
+  doing = page.getByRole('region', { name: '作業中', exact: true });
+  await doing.waitFor();
+  await button(page, '＋ ステータス').click();
+  let addStatus = dialog(page, '＋ ステータス');
+  await addStatus.getByLabel('新しい選択肢').fill('レビュー');
+  await button(addStatus, '追加').click();
+  const review = page.getByRole('region', { name: 'レビュー', exact: true });
+  await review.waitFor();
+  await button(doing, first + 'を別のグループへ移動').click();
+  await button(doing, 'レビューへ移動').click();
+  await row(review, first).waitFor();
+  await button(review, '「レビュー」の操作').click();
+  await page.getByRole('menu', { name: '「レビュー」の操作', exact: true }).getByRole('menuitem', { name: '削除', exact: true }).click();
+  const removal = dialog(page, '削除する');
+  await removal.getByRole('heading', { name: '「状態」の選択肢「レビュー」を削除します', exact: true }).waitFor();
+  await removal.getByText('「状態」の値 1 件が消えます。', { exact: true }).waitFor();
+  await button(removal, '削除する').click();
+  await review.waitFor({ state: 'detached' });
+  const unset = page.getByRole('region', { name: '未設定', exact: true });
+  await row(unset, first).waitFor();
+  assert.equal(await button(unset, '名前を変更').count(), 0);
+  await button(unset, first + 'を別のグループへ移動').click();
+  await button(unset, '作業中へ移動').click();
+  await row(doing, first).waitFor();
+  await button(doing, '「作業中」の操作').click();
+  await page.getByRole('menu', { name: '「作業中」の操作', exact: true }).getByRole('menuitemradio', { name: 'グリーン', exact: true }).click();
+  await doing.locator('[data-color="green"]').waitFor();
+  await saveShot(page, 'database-board-manage-1280-light');
+  await button(doing, '「作業中」の操作').click();
+  await page.getByRole('menu', { name: '「作業中」の操作', exact: true }).getByRole('menuitemradio', { name: 'デフォルト', exact: true }).click();
+  await doing.locator('[data-color="default"]').waitFor();
+  await button(doing, '名前を変更').click();
+  groupName = page.getByRole('textbox', { name: '選択肢の名前', exact: true });
+  await groupName.fill('進行中');
+  await groupName.press('Enter');
+  await page.getByRole('region', { name: '進行中', exact: true }).waitFor();
   await tab(page, 'リスト').click();
   await page.getByRole('list').waitFor();
   await tab(page, 'カレンダー').click();
@@ -215,7 +275,7 @@ try {
   await panel.getByRole('combobox', { name: '並べ替え 1 のプロパティ' }).selectOption(fixture.date);
   await panel.getByRole('combobox', { name: '並べ替え 1 の順序' }).selectOption('asc');
   await button(panel, '適用').click();
-  await page.waitForFunction(name => document.querySelector('tbody .workspace-db-row-link')?.textContent === name, third);
+  await page.waitForFunction(name => document.querySelector('tbody .workspace-db-title-cell input')?.value === name, third);
   assert.deepEqual(await tableTitles(page), [third, first, second]);
   await button(page, '並べ替え').click();
   panel = dialog(page, '並べ替え');
@@ -231,12 +291,12 @@ try {
   await insert.click();
   // 行の追加は名前を聞かない。空の行をすぐ作り、題名のセルにカーソルを置く。
   assert.equal(await page.getByRole('dialog', { name: '新規行', exact: true }).count(), 0);
-  let title = page.getByRole('textbox', { name: '行の名前', exact: true });
+  let title = page.locator('.workspace-db-title-cell input:focus');
   await title.waitFor();
   assert.equal(await focus(title), true);
   assert.equal(await title.inputValue(), '');
   assert.equal(await title.getAttribute('placeholder'), '無題');
-  assert.deepEqual(await tableTitles(page), originalOrder);
+  assert.deepEqual((await tableTitles(page)).filter(Boolean), originalOrder);
   await title.fill('途中の案件');
   await title.press('Enter');
   await row(page, '途中の案件').waitFor();
@@ -244,12 +304,11 @@ try {
   assert.deepEqual(await tableTitles(page), originalOrder.flatMap(name => name === second ? ['途中の案件', name] : [name]));
   // 何も書かずに Escape で抜けても、空の行は「無題」として残る。末尾にも同じ流れで足せる。
   await button(page, '新規行を末尾に追加').click();
-  title = page.getByRole('textbox', { name: '行の名前', exact: true });
+  title = page.locator('.workspace-db-title-cell input:focus');
   await title.waitFor();
   await title.press('Escape');
   await row(page, '無題').waitFor();
-  assert.equal(await title.count(), 0);
-  assert.deepEqual((await tableTitles(page)).at(-1), '無題');
+  assert.deepEqual((await tableTitles(page)).at(-1), '');
   const width = button(page, '案件名の列幅 192 ピクセル');
   await width.press('ArrowRight');
   await button(page, '案件名の列幅 202 ピクセル').waitFor();
@@ -565,7 +624,7 @@ try {
     // 日本語の名前は、数字を数として並べる（第1回・第2回・第10回）
     for (const name of ['第10回 確認', '第2回 確認', '第1回 確認']) {
       await button(editPage, '新規行を末尾に追加').click();
-      const rowName = editPage.getByRole('textbox', { name: '行の名前', exact: true });
+      const rowName = editPage.locator('.workspace-db-title-cell input:focus');
       await rowName.fill(name);
       await rowName.press('Enter');
       await row(editPage, name).waitFor();
@@ -577,8 +636,8 @@ try {
     await panel.getByRole('combobox', { name: '並べ替え 1 の順序' }).selectOption('asc');
     await button(panel, '適用').click();
     await panel.waitFor({ state: 'detached' });
-    await editPage.waitForFunction(() => [...document.querySelectorAll('tbody .workspace-db-row-link')]
-      .map(link => link.textContent).filter(text => text?.startsWith('第')).join('/') === '第1回 確認/第2回 確認/第10回 確認');
+    await editPage.waitForFunction(() => [...document.querySelectorAll('tbody .workspace-db-title-cell input')]
+      .map(input => input.value).filter(text => text?.startsWith('第')).join('/') === '第1回 確認/第2回 確認/第10回 確認');
     // 写し: 空に戻した値・消した選択肢・足した選択肢・日本語の並び
     await editPage.reload();
     await row(editPage, first).first().waitFor();
@@ -612,6 +671,18 @@ try {
         await saveShot(plusPage, `database-plus-${newer ? 'rename' : 'old'}-${viewport.width}-${theme}`);
         await plusPage.keyboard.press('Escape');
         await editor.waitFor({ state: 'detached' });
+        await tab(plusPage, 'ボード').click();
+        await plusPage.getByRole('region', { name: '進行中', exact: true }).waitFor();
+        assert.equal(await button(plusPage, '＋ ステータス').count(), newer ? 1 : 0);
+        assert.equal(await button(plusPage.getByRole('region', { name: '進行中', exact: true }), '「進行中」の操作').count(), newer ? 1 : 0);
+        if (newer) {
+          await button(plusPage, '「進行中」の操作').click();
+          const menu = optionMenu(plusPage, '進行中');
+          await menu.waitFor();
+          assert.equal(await menu.getByRole('menuitem', { name: 'アイコン', exact: true }).count(), 0);
+          await plusPage.keyboard.press('Escape');
+        }
+        await tab(plusPage, '表').click();
         await cellOf(plusPage, first, '状態').click();
         const cellEditor = dialog(plusPage, 'セルの内容');
         await cellEditor.getByRole('group', { name: '状態', exact: true }).waitFor();
