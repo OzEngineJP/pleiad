@@ -17,6 +17,7 @@ import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 import { HistoryIcon, ToolElapsed, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
 import { DelegateDetails, DelegateOpen, type DelegateCardData } from './DelegateCard';
 import { OlderHistory } from './HistoryWait';
+import { RunningToolControls } from './RunningToolControls';
 import { Tabs } from '../components/Tabs';
 import { t } from './history-text';
 
@@ -117,6 +118,13 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
+    runningTools(target: HTMLElement) {
+      // The activity node moves between rows as streaming text arrives and can be reused after detaching.
+      const root = makeRoot();
+      return (props: ComponentProps<typeof RunningToolControls>) => {
+        flushSync(() => root.render(createPortal(<RunningToolControls {...props} />, target)));
+      };
+    },
     older(target: HTMLElement, kind: ComponentProps<typeof OlderHistory>['kind'], onRetry: () => void) {
       projector(target)(<OlderHistory kind={kind} onRetry={onRetry} />);
     },

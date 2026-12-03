@@ -58,7 +58,11 @@ export function createLiveTurn(hooks) {
   // 印は本文列に置き、実行中のツール行を優先する。
 
 
-  const runningTools = new RunningTools(() => activity.toolsChanged(), { before: () => atBottom(), after: stick => { relayout(); if (stick && !painting()) followBottom(); } });
+  const runningTools = new RunningTools(() => activity.toolsChanged(), {
+    project: projectTool?.runningTools,
+    before: () => atBottom(),
+    after: stick => { relayout(); if (stick && !painting()) followBottom(); },
+  });
   const activity = {
     t0: 0,         // 経過の起点。走っているターンの始まり（turnStartHere）。分からなければ出し始めた時刻
     timer: null,

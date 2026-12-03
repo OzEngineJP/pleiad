@@ -1,6 +1,5 @@
 // The same tool row moves between its original history position and the final activity node.
 import { el } from "./dom.mjs";
-import { t } from "./i18n.mjs";
 import { clearToolStatus } from "./tool-bundle.mjs";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -18,23 +17,21 @@ const move = (node, mutate, motion = true) => {
 };
 
 export class RunningTools {
-  constructor(changed, { before, after } = {}) {
+  constructor(changed, { before, after, project }) {
     this.changed = changed;
     this.before = before;
     this.after = after;
     this.cards = new Set();
     this.el = el("div", "running-tools");
     this.rows = el("div", "running-tool-rows");
-    this.more = el("button", "running-tools-more");
-    this.more.type = "button";
-    this.more.onclick = () => {
+    this.el.append(this.rows);
+    this.project = project;
+    this.toggle = () => {
       const stick = this.before?.();
-      this.expanded = !this.expanded; this.layout();
+      this.expanded = !this.expanded;
+      this.layout();
       this.after?.(stick);
     };
-    this.status = el("span", "visually-hidden");
-    this.status.setAttribute("role", "status");
-    this.el.append(this.rows, this.more, this.status);
   }
   get size() { return this.cards.size; }
   /** Restore completed rows without animating each historical start and finish. */
@@ -81,11 +78,11 @@ export class RunningTools {
   layout() {
     if (this.restoring) return;
     [...this.cards].forEach((card, i) => { card.hidden = !this.expanded && i >= 3; });
-    const n = Math.max(0, this.size - 3);
-    this.more.hidden = !n;
-    this.more.textContent = this.expanded ? t("activity.toolsLess") : t("activity.toolsMore", { count: n });
-    this.more.setAttribute("aria-expanded", String(Boolean(this.expanded)));
-    this.status.textContent = [...this.cards].map(card => `${card.toolLabel ?? ""} ${card.toolSubject ?? ""}`).join("; ");
+    if (!this.paintControls && this.size) this.paintControls = this.project(this.el);
+    this.paintControls?.({
+      overflow: Math.max(0, this.size - 3), expanded: Boolean(this.expanded), onToggle: this.toggle,
+      status: [...this.cards].map(card => `${card.toolLabel ?? ""} ${card.toolSubject ?? ""}`).join("; "),
+    });
   }
   clear() {
     for (const card of [...this.cards]) {
