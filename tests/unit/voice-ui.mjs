@@ -328,7 +328,8 @@ export default async function (t) {
 
     // (a) 聞き取れなかった: 会話の末尾の行。次に話し始めたら畳み、通話を終えたら消える
     const a = rig();
-    a.n.listenFailed({ code: 'stt', kind: 'transient', status: 500 });
+    const upstreamFailure = { code: 'stt', kind: 'transient', status: 500, message: 'fixture response from upstream' };
+    a.n.listenFailed(upstreamFailure);
     t.ok('聞き取れなかった: 1 回目は会話の末尾の行（where: row・回数 1）', a.log.listen.length === 1 && a.log.listen[0].where === 'row' && a.log.listen[0].kind === 'stt' && a.log.listen[0].count === 1 && a.n.listening !== null);
     a.n.speaking();
     t.ok('聞き取れなかった: 次に話し始めたら畳む（行は null で消え、続けて失敗した回数は残る）', a.log.listen.at(-1) === null && a.n.listening === null && a.n.misses === 1);
@@ -359,7 +360,10 @@ export default async function (t) {
     // 別の発話の吹き出しが出ているあいだは、その吹き出しの中
     const b = rig();
     b.setBubble(true);
-    b.n.listenFailed({ code: 'stt' });
+    b.n.listenFailed(upstreamFailure);
+    t.ok('外部サービスの失敗本文は吹き出しにも会話末尾の失敗表示にも渡さない',
+      JSON.stringify(a.log.listen[0]) === JSON.stringify({ where: 'row', kind: 'stt', count: 1 })
+      && JSON.stringify(b.log.listen[0]) === JSON.stringify({ where: 'bubble', kind: 'stt', count: 1 }));
     t.ok('吹き出しが出ているあいだに別の発話が聞き取れなかった: 吹き出しの中に出す（where: bubble。末尾に行を足さない）', b.log.listen[0].where === 'bubble');
     b.n.speaking();
     t.ok('吹き出しの中の 1 行も、次に話し始めたら消える', b.log.listen.at(-1) === null);
