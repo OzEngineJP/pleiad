@@ -106,6 +106,31 @@ export default async function (t) {
     }
     if (op.risk === 'human-only') t.ok(`T5 ${op.id}: human-only は MCP・CLI に出す設定が無い`, op.surfaces.mcp === false && op.surfaces.cli === false);
   }
+  const mcpOps = new Set(registry.list(agents[0]).map(op => op.id));
+  t.ok('送信予定の作成と即時送信を AI の MCP 操作一覧に出さない',
+    !mcpOps.has('sessions.scheduleSend') && !mcpOps.has('sessions.sendScheduledNow')
+    && Boolean(registry.get('sessions.scheduleSend') && registry.get('sessions.sendScheduledNow')));
+  const endpoint = { id: 'saved', name: '保存済みの接続先', agent: 'codex', key: 'fake-test-key' };
+  const calls = [];
+  let deleteRequest;
+  const compat = {
+    get: () => endpoint,
+    recheck: id => { calls.push(['recheck', id]); return { ok: true }; },
+    deleteNote: () => '接続先を削除',
+    remove: id => { calls.push(['remove', id]); delete endpoint.key; return { ok: true }; },
+  };
+  const endpointDeps = {
+    locale: 'ja', compat, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }),
+    approve: async request => { deleteRequest = request; return { pending: true, requestId: 'setting-endpoint' }; },
+  };
+  const checked = await registry.invoke(agents[0], 'compatEndpoints.recheck', { id: endpoint.id }, endpointDeps);
+  const deletingEndpoint = await registry.invoke(agents[0], 'compatEndpoints.delete', { id: endpoint.id }, endpointDeps);
+  t.ok('保存済み互換接続先の再確認は承認なしで実行し、削除の承認まではキーを保持する',
+    checked.ok && !checked.pending && deletingEndpoint.pending === true
+    && calls.length === 1 && calls[0].join() === 'recheck,saved' && endpoint.key === 'fake-test-key');
+  const deletedEndpoint = await deleteRequest?.proceed();
+  t.ok('互換接続先の削除が承認されると保存済みキーを消す',
+    deletedEndpoint?.ok === true && calls[1]?.join() === 'remove,saved' && !Object.hasOwn(endpoint, 'key'));
   const readonly = { by: 'agent', via: 'mcp', sessionId: 'own' };
   const compatDeps = { locale: 'ja', modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }),
     delegation: { call: async () => ({ stopped: true }) } };

@@ -116,6 +116,36 @@ export default async function (t) {
   const card = asked.deps.calls.find((c) => c[0] === 'approve');
   t.ok('mcp.save: 承認が要る会話では承認待ち（PENDING_APPROVAL）を返し、まだ保存しない', asked.r.pending === true && asked.r.result.code === 'PENDING_APPROVAL' && !asked.deps.calls.some((c) => c[0] === 'ply.save'));
   t.ok('mcp.save: 承認カードは前後の行・説明・緩める印を持ち、引数の秘密は出さない', card?.[1] === 'mcp.save' && card[2].rows.length > 0 && card[2].note && card[2].loosens === true && !JSON.stringify(card[2]).includes(MARKER), JSON.stringify(card?.[2]));
+  const pending = [];
+  const versioned = fakeDeps();
+  let revision = 'before';
+  versioned.mcp.list = async () => ({ file: 'f', revision, servers: [] });
+  versioned.approve = async request => {
+    pending.push(request);
+    return { pending: true, requestId: 'setting-versioned' };
+  };
+  await call(agent('ask'), 'mcp.save', { name: 'new', mode: 'add', value: { transport: 'stdio', command: 'node' } }, versioned);
+  revision = 'after';
+  const reasked = await pending[0].proceed();
+  t.ok('外部ツール設定の版が承認前から変わったら書き込まずに承認を取り直す',
+    reasked.pending === true && pending.length === 2 && pending[1].requestId === 'setting-versioned'
+    && pending[0].receipt !== pending[1].receipt && !versioned.calls.some(([op]) => op === 'ply.save'));
+  const applied = await pending[1]?.proceed();
+  t.ok('新しい版への承認後に外部ツール設定を一度だけ保存する',
+    applied?.ok === true && versioned.calls.filter(([op]) => op === 'ply.save').length === 1);
+  for (const [id, args, write] of [
+    ['mcp.nativeSave', { format: 'claude', scope: 'user', name: 'new', mode: 'add', revision: 'rev1', value: { command: 'node' } }, 'native.save'],
+    ['hooks.save', { value: { name: 'new', event: 'PreToolUse', command: 'node', targets: ['claude'] } }, 'hooks.save'],
+    ['context.setPlyInstructions', { action: 'save', name: '指示', body: 'テストの指示' }, 'context.setPlyInstructions'],
+  ]) {
+    const deps = fakeDeps();
+    deps.context.plyInstructionItems = () => [];
+    deps.context.previewPlyInstructions = () => [];
+    deps.context.setPlyInstructions = () => deps.calls.push(['context.setPlyInstructions']);
+    const result = (await call(agent('ask'), id, args, deps)).r;
+    t.ok(`${id}: コマンドや全体の指示は承認まで書き込まない`,
+      result.pending === true && !deps.calls.some(([op]) => op === write), result.code ?? '');
+  }
   const bypass = await call(agent('bypass'), 'mcp.delete', { name: 'srv' });
   t.ok('承認なしの会話（bypass）の guarded は確認なしで通り、記録（audit）が残る', bypass.r.ok && bypass.deps.calls.some((c) => c[0] === 'ply.remove') && bypass.deps.calls.some((c) => c[0] === 'audit' && c[1] === 'mcp.delete' && c[2] === 'guarded'));
   t.ok('読み取りの会話の guarded は READ_ONLY_MODE、束縛されない呼び出しは NEEDS_UI', (await call(agent('plan'), 'mcp.delete', { name: 'srv' })).r.code === 'READ_ONLY_MODE'

@@ -73,7 +73,8 @@ export default async function (t) {
   const api = await startFakeCompatApi({ keys: [KEY], auth: 'bearer' });
   try {
     const secrets = createSecretStore({ file: path.join(dir, 'compat-endpoint-secrets.json'), cipher: plainCipher });
-    const eps = createCompatEndpoints({ dataDir: dir, secrets, chatGpt: bridge });
+    let clock = Date.now();
+    const eps = createCompatEndpoints({ dataDir: dir, secrets, chatGpt: bridge, now: () => clock });
 
     t.ok('ChatGPT の接続先は提供元のエージェントの一覧にだけ出る',
       (await eps.list(bridge.agent)).endpoints.some(e => e.id === endpointId) && (await eps.list('codex')).endpoints.length === 0);
@@ -92,12 +93,17 @@ export default async function (t) {
       roles: { main: 'fake-large', opus: 'fake-large', sonnet: 'fake-large', haiku: 'vendor/fake-small' } };
     const noReceipt = await rejects(() => eps.save(input, 'nope'));
     t.ok('確認していない値は保存できない', noReceipt?.message.includes('接続を確認'));
-    const checked = await eps.check(input);
+    const expiring = await eps.check(input);
     const probe = api.requests.find(r => r.path === '/v1/messages');
     t.ok('確認は POST /v1/messages を max_tokens 1 で 1 回送る', probe && probe.body?.max_tokens === 1 && probe.headers['anthropic-version'] === '2023-06-01');
-    t.ok('自動の認証は Bearer から試す', checked.auth === 'bearer' && probe.headers.authorization === `Bearer ${KEY}`);
-    t.ok('モデルの一覧を GET /v1/models で取る', checked.models.includes('vendor/fake-small') && api.requests.some(r => r.method === 'GET' && r.path.startsWith('/v1/models')));
-    t.ok('確認の結果にキーは出ない', !JSON.stringify(checked).includes(KEY));
+    t.ok('自動の認証は Bearer から試す', expiring.auth === 'bearer' && probe.headers.authorization === `Bearer ${KEY}`);
+    t.ok('モデルの一覧を GET /v1/models で取る', expiring.models.includes('vendor/fake-small') && api.requests.some(r => r.method === 'GET' && r.path.startsWith('/v1/models')));
+    t.ok('確認の結果にキーは出ない', !JSON.stringify(expiring).includes(KEY));
+    clock += 15 * 60_000 + 1;
+    const expired = await rejects(() => eps.save(input, expiring.receipt));
+    t.ok('接続確認の受領証は 15 分を過ぎると保存に使えない',
+      expired instanceof CheckError && (await eps.list('claude')).endpoints.length === 0);
+    const checked = await eps.check(input);
     const changed = await rejects(() => eps.save({ ...input, baseUrl: api.url + '/other' }, checked.receipt));
     t.ok('URL を変えたら受領証は使えない', changed?.message.includes('接続を確認'));
     const missingRole = await rejects(() => eps.save({ ...input, roles: { ...input.roles, haiku: '' } }, checked.receipt));

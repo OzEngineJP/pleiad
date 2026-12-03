@@ -58,8 +58,10 @@ export default async function(t) {
     t.ok('結果を待たずに Pleiad の ID を返す', job.taskId.startsWith('ply-task-'));
     t.ok('title 未指定は依頼文に戻して返す', job.title === 'hold');
     await until(() => release);
-    const denied = await manager.call('stranger', 'ply_task_status', { taskId: job.taskId }).catch(e => e.message);
-    t.ok('別の親からタスクにアクセスできない', typeof denied === 'string');
+    for (const operation of ['ply_task_status', 'ply_task_wait']) {
+      const denied = await manager.call('stranger', operation, { taskId: job.taskId, seconds: 1 }).catch(e => e);
+      t.ok(`別の会話からの委譲詳細・待機を拒む（${operation}）`, denied instanceof Error);
+    }
     await manager.call('parent', 'ply_task_send', { taskId: job.taskId, message: 'second' });
     await manager.call('parent', 'ply_task_send', { taskId: job.taskId, message: 'second' });
     const pending = manager.instructions(job.taskId).instructions;
@@ -86,6 +88,9 @@ export default async function(t) {
     const slow = await manager.call('parent', 'ply_delegate', { backend: 'claude', task: 'hold' });
     await until(() => release);
     await manager.call('parent', 'ply_task_send', { taskId: slow.taskId, message: 'stop pending' });
+    const deniedCancel = await manager.call('stranger', 'ply_task_cancel', { taskId: slow.taskId }).catch(e => e);
+    t.ok('別の会話からの委譲停止を拒み、子は実行中のまま',
+      deniedCancel instanceof Error && manager.get(slow.taskId).status === 'running');
     const sentBefore = notifications.length;
     const cancelOut = await manager.call('parent', 'ply_task_cancel', { taskId: slow.taskId });
     t.ok('ply_task_cancel は止める合図を送ってすぐ戻り、結果は渡さない（ADR 0355）',

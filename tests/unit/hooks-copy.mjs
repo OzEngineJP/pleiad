@@ -254,7 +254,10 @@ process.stdout.write(JSON.stringify(i.toolCall?.args?.CommandLine==='echo hi'?{d
     const home =path.join(tmp, 'home'), repo = path.join(tmp, 'repo');
     const write = async (file, v) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, typeof v === 'string' ? v : JSON.stringify(v, null, 2)); };
     await fs.mkdir(path.join(repo, '.git'), { recursive: true });
-    await write(path.join(home, '.claude', 'settings.json'), { model: 'keep', env: { API_KEY: 'SECRET-ENV' }, hooks: {
+    const sourceEnv = 'source-only-value';
+    const sourcePermission = 'Edit(source-only.txt)';
+    await write(path.join(home, '.claude', 'settings.json'), {
+      model: 'keep', env: { FIXTURE_VALUE: sourceEnv }, permissions: { allow: [sourcePermission] }, hooks: {
       PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${guard} --token SECRET-TOKEN-1`, timeout: 10 }] }],
       SessionStart: [{ hooks: [{ type: 'command', command: 'node ctx.mjs' }] }],
       PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'http', url: 'https://x' }] }] } });
@@ -289,7 +292,10 @@ process.stdout.write(JSON.stringify(i.toolCall?.args?.CommandLine==='echo hi'?{d
     t.ok('書き込み: 2 つの写し先に書けた', done.results.every(r => r.ok && r.written), JSON.stringify(done.results.map(({ agent, status, reasons, error }) => ({ agent, status, reasons, error }))));
     const toml = await fs.readFile(path.join(home, '.codex', 'config.toml'), 'utf8');
     t.ok('Codex: 既存の TOML の本文とコメントを残して末尾に足す', toml.startsWith(codexToml) && /\[\[hooks\.PreToolUse\]\]\nmatcher = "Bash"/.test(toml), toml);
-    const agy = JSON.parse(await fs.readFile(path.join(home, '.gemini', 'config', 'hooks.json'), 'utf8'));
+    const agyText = await fs.readFile(path.join(home, '.gemini', 'config', 'hooks.json'), 'utf8');
+    t.ok('フックをコピーしても元のファイルに別途ある環境変数や実行許可はコピーしない',
+      [toml, agyText].every(text => !text.includes(sourceEnv) && !text.includes(sourcePermission)));
+    const agy = JSON.parse(agyText);
     const h = agy.guard2?.PreToolUse?.[0];
     t.ok('agy: 名前 → PreToolUse → matcher run_command → アダプター越しのコマンド・timeout 15', h?.matcher === 'run_command' && /hook-adapter-[0-9a-f]{12}\.mjs" claude antigravity PreToolUse 10 /.test(h.hooks[0].command)
       && h.hooks[0].timeout === 15 && !h.hooks[0].command.includes('\\'), JSON.stringify(agy));
@@ -301,7 +307,7 @@ process.stdout.write(JSON.stringify(i.toolCall?.args?.CommandLine==='echo hi'?{d
       && await fs.readFile(path.join(home, '.gemini', 'config', 'pleiad-hooks', adapters[0]), 'utf8') === shipped
       && (await fs.readdir(path.join(home, '.codex', 'pleiad-hooks'))).length === 1);
     const claudeAfter = JSON.parse(await fs.readFile(path.join(home, '.claude', 'settings.json'), 'utf8'));
-    t.ok('元の定義は変えない', claudeAfter.hooks.PreToolUse[0].hooks[0].command.includes('SECRET-TOKEN-1') && claudeAfter.env.API_KEY === 'SECRET-ENV');
+    t.ok('元の定義は変えない', claudeAfter.hooks.PreToolUse[0].hooks[0].command.includes('SECRET-TOKEN-1') && claudeAfter.env.FIXTURE_VALUE === sourceEnv && claudeAfter.permissions.allow[0] === sourcePermission);
     const rescan = await svc.scan({ scopes: ['user'] });
     const copied = rescan.entries.find(e => e.agent === 'antigravity' && e.name === 'guard2');
     t.ok('一覧は写した定義に元のエージェントと元のコマンド（伏せ字）を付ける', copied?.adapter?.from === 'claude' && copied.adapter.command.includes('••••') && !copied.adapter.command.includes('SECRET'));

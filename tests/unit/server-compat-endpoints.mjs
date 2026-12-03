@@ -4,6 +4,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { startServer, ROOT } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
 import { startFakeCompatApi } from "../lib/fake-compat-api.mjs";
@@ -20,9 +21,21 @@ export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-compat-"));
   const log = path.join(scratch, "fake-codex.log");
   const control = path.join(scratch, "fake-codex.control");
+  const launcher = path.join(scratch, "launch-fake-codex.mjs");
+  const startup = path.join(scratch, "fake-codex-startup.jsonl");
+  const fake = pathToFileURL(path.join(ROOT, "tests/lib/fake-codex.mjs")).href;
+  await fs.writeFile(launcher, `
+    import { appendFileSync } from "node:fs";
+    const key = ${JSON.stringify(KEY)};
+    appendFileSync(${JSON.stringify(startup)}, JSON.stringify({
+      inArgs: process.argv.some(value => value.includes(key)),
+      inEnv: Object.values(process.env).some(value => value.includes(key)),
+    }) + "\\n");
+    await import(${JSON.stringify(fake)});
+  `);
   const api = await startFakeCompatApi({ keys: [KEY], auth: "bearer", models: ["vendor/fake-large", "fake-small"] });
   const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake,codex",
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"`, FAKE_CODEX_LOG: log, FAKE_CODEX_CONTROL: control } });
+    AGENT_HOST_CODEX_BIN: `node "${launcher}"`, FAKE_CODEX_LOG: log, FAKE_CODEX_CONTROL: control } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const replies = [];
   const cmd = async (command, args) => { const r = await c.cmd(command, args); replies.push(r); return r; };
@@ -64,11 +77,20 @@ export default async function (t) {
     await cmd("setTurnSettings", { sessionId, model: "" });
     const wrongEffort = await rejects(cmd("setTurnSettings", { sessionId, effort: "xhigh" }));
     t.ok("互換の接続先の段は low / medium / high だけ", wrongEffort !== null);
+    const beforeSwitch = (await entries()).length;
     const compatTurn = await c.runTurn({ sessionId, prompt: "hello compat" });
     const used = await lastTurn(official.threadId);
     t.ok("次のターンは互換の接続先で走る（URL・鍵・メインのモデル）", compatTurn.outcome === "ok" && used?.provider?.baseUrl === api.url + "/v1"
       && used.provider.bearer === KEY && used.model === "vendor/fake-large" && /^ply_ep_/.test(used.provider.id), JSON.stringify({ ...used, provider: { ...used?.provider, bearer: used?.provider?.bearer ? "(set)" : null } }));
-    t.ok("ロード済みのスレッドはいったん外してから読み直す", (await entries()).some(e => e.method === "thread/unsubscribe" && e.threadId === official.threadId));
+    const switchRequests = (await entries()).slice(beforeSwitch).filter(e => e.threadId === official.threadId);
+    const unsubscribe = switchRequests.findIndex(e => e.method === "thread/unsubscribe");
+    const resume = switchRequests.findIndex(e => e.method === "thread/resume" && e.modelProvider === used?.provider?.id);
+    const start = switchRequests.findIndex(e => e.method === "turn/start");
+    t.ok("Codex は接続先が変わったスレッドを外し、新しい接続先で再開してから送る",
+      unsubscribe >= 0 && resume > unsubscribe && start > resume, switchRequests.map(e => e.method).join(" → "));
+    const launches = (await fs.readFile(startup, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    t.ok("Codex の互換接続キーは設定メッセージに載せ、起動引数と環境には載せない",
+      used?.provider?.bearer === KEY && launches.length > 0 && launches.every(run => !run.inArgs && !run.inEnv));
     t.ok("互換の会話では web_search を止める", used.provider.webSearch === "disabled");
     t.ok("段を選んでいなければ段を送らない", used.effort === null);
     row = (await cmd("listSessions")).find(s => s.id === sessionId);

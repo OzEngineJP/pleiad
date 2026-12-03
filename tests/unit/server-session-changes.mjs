@@ -22,6 +22,12 @@ export default async function (t) {
     t.ok('前の値・誰が・理由のキーが付く', status[1].from === '進行中' && status[1].by === 'human' && status[1].reasonKey === 'menu');
     const row = (await c.cmd('listSessions')).find(s => s.id === sessionId);
     t.ok('一覧に現在の状態を返す', row.status === '保留');
+    await c.runTurn({ sessionId, prompt: 'echo:another message' });
+    const afterTurn = (await c.cmd('listSessions')).find(s => s.id === sessionId);
+    const history = (await c.cmd('sessionChanges', { sessionId })).changes;
+    t.ok('通常ターンで明示的に付けたタイトルを変えず、タイトル変更の履歴も増やさない',
+      afterTurn?.title === '会話の地図' && history.filter(x => x.field === 'title').length === 1
+      && history.some(x => x.field === 'title' && x.to === '会話の地図' && x.by === 'human'));
     let refused = false;
     await c.cmd('sessionChanges', {}).catch(() => { refused = true; });
     t.ok('会話の指定が無ければ断る', refused);

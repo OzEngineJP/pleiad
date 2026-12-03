@@ -76,6 +76,9 @@ export default async function(t) {
       t.ok('受理しただけでは送信中（sending）で、待機にも配送済みにもしない', instruction.state === 'sending' && out.pendingMessages === 0, instruction.state);
       await manager.steered(id, instruction.id, 'delivered');
       t.ok('渡った合図で配送済みになる', states(id) === 'steered-b:delivered');
+      await manager.steered(id, instruction.id, 'dropped');
+      t.ok('配送済みの指示は遅れて不達が届いても待機に戻さない',
+        states(id) === 'steered-b:delivered' && manager.get(id).pendingMessages === 0);
       release(id);
       await until(() => manager.get(id).status === 'completed');
       await sleep(200);
@@ -289,7 +292,11 @@ export default async function(t) {
       await send(id, 'steered-k');
       await manager.cancel(id);
       await until(() => manager.get(id).status === 'cancelled');
-      t.ok('止めた後は待機に残さず未配送（dropped）', states(id) === 'steered-k:dropped' && manager.get(id).pendingMessages === 0 && JSON.stringify(runsOf(id)) === '["hold-k"]', `${states(id)} ${manager.get(id).status}`);
+      const instruction = manager.instructions(id).instructions[0];
+      await manager.steered(id, instruction.id, 'dropped');
+      t.ok('停止した委譲に遅れて不達が届いても指示を待機に戻さず再起動しない',
+        states(id) === 'steered-k:dropped' && manager.get(id).pendingMessages === 0
+        && manager.get(id).status === 'cancelled' && JSON.stringify(runsOf(id)) === '["hold-k"]', states(id));
     }
 
     // 送信 RPC 中に停止しても、未送信分を流したり後始末より後に再送したりしない。
@@ -394,6 +401,24 @@ export default async function(t) {
       await send(job.taskId, 'after-l');
       await until(() => manager.get(job.taskId).status === 'completed' && runsOf(job.taskId).length === 2);
       t.ok('完了後の指示は今までどおり新しいターンで走らせる', steered.length === 0 && JSON.stringify(runsOf(job.taskId)) === '["quick-l","after-l"]');
+    }
+
+    // ---- 旧版の文字列キューを、順序付きの配送記録として読み戻す
+    {
+      const taskId = 'ply-task-legacy';
+      const stored = { taskId, parentSessionId: 'p', sessionId: 'legacy-child', backend: 'fake',
+        status: 'running', queue: ['first', 'second'], notification: 'none', createdAt: 10, updatedAt: 20 };
+      const legacy = await createAgentTasks({
+        dataDir: dir, log: () => {}, silenceMinutes: 0, commandMinutes: 0,
+        taskStorage: { loadRows: () => [[taskId, JSON.stringify(stored)]], save: () => {} },
+      });
+      try {
+        const { instructions } = legacy.instructions(taskId);
+        t.ok('旧版の文字列キューを別々の ID と元の順序で復元し、未配送として残す',
+          instructions.map(i => i.text).join() === 'first,second'
+          && new Set(instructions.map(i => i.id)).size === 2
+          && instructions.every(i => i.id && i.state === 'dropped'));
+      } finally { await legacy.close(); }
     }
 
     // ---- 再起動: 合図待ちの指示（sending）は配送済みとして残り、再実行しない
