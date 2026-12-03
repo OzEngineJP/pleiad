@@ -92,7 +92,7 @@ function VisualizationTools({ event, card, label }: { event: PresentEvent; card:
       card.classList.remove('visualize-widened');
     };
   }, [card, wide]);
-  const widenLabel = t(wide ? 'timeline.present.narrow' : 'timeline.present.widen');
+  const widenLabel = wide ? t('timeline.present.narrow') : t('timeline.present.widen');
   const withContent = (use: (content: string) => void) => isLazy(event, 'content')
     ? fetchPresentBody(presentBodyUrl(event, 'content')).then(use).catch(() => {}) : use(event.content ?? '');
   const icon = (html: string) => <span style={{ display: 'contents' }}

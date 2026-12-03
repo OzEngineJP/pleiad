@@ -53,7 +53,7 @@ function DownloadLine({ download, openFile }: { download: Download; openFile?: (
   </span><span className="cc-line-t">
     {state === 'completed' ? <>{head}{path
       ? <Button className="cc-file" data-file-path={path} onClick={() => openFile?.(path)}>{name}</Button>
-      : name}{tail}</> : t(state === 'canceled' ? 'tabs:downloads.line.canceled' : 'tabs:downloads.line.failed', { name })}
+      : name}{tail}</> : state === 'canceled' ? t('tabs:downloads.line.canceled', { name }) : t('tabs:downloads.line.failed', { name })}
   </span></>;
 }
 
@@ -93,7 +93,7 @@ export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, ag
           </svg>
         </span><span className="wt-line-t">{worktreeLineText(note, worktreeMode)}</span>
         <Button className="btn btn-quiet" onClick={() => changeWorktree?.(here ? 'back' : 'again', note)}>
-          {t(here ? 'worktree.back' : 'worktree.line.again')}
+          {here ? t('worktree.back') : t('worktree.line.again')}
         </Button>
       </>;
       return contentsOnly ? content : <div className="wt-line" data-worktree-id={note.id ?? ''} data-mode={worktreeMode}>{content}</div>;
