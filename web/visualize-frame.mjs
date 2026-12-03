@@ -101,8 +101,13 @@ export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', 
 }
 
 // bundle: 記録の行の束（core/viz-bundle.mjs）。隔離の origin があれば、束を URL で読ませる（相対パスの画像・fetch・WASM が効く）
-/** @param {{conversation?: boolean, bundle?: {hash?: string, entry?: string} | null}} options */
-export function loadVisualizationFrame(frame, content, { conversation = false, bundle = null } = {}) {
+/**
+ * @param {HTMLIFrameElement} frame
+ * @param {string} content
+ * @param {{conversation?: boolean, bundle?: {hash?: string, entry?: string} | null}} [options]
+ */
+export function loadVisualizationFrame(frame, content, options = {}) {
+  const { conversation = false, bundle = null } = options;
   isolateFrame(frame);
   const srcdoc = policy => visualizationDocument(content, { theme: document.documentElement?.dataset?.theme, policy, conversation });
   if (!isolatedVisualizationUrl(bundle)) {
