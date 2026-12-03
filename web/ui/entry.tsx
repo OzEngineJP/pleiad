@@ -20,6 +20,7 @@ import { createRoutingCandidateUsage as mountUsage } from './channels/RoutingCan
 import { createMessageOverlays as configureMessageOverlays, createMenuPresentation as configureMenuPresentation } from './components/MessageOverlays';
 import type { MenuLabels } from './components/Menu';
 import { NotificationInbox, type NotificationInboxProps } from './conversation-support/NotificationInbox';
+import { createMobileNotifyBand as presentMobileNotifyBand } from './conversation-support/MobileNotifyBand';
 import { ChangeLog, type ChangeLogProps } from './conversation-support/ChangeLog';
 import { NoAgent, type NoAgentView } from './conversation-support/NoAgent';
 import { WorkList, type WorkListProps } from './conversation-support/WorkList';
@@ -355,6 +356,7 @@ function mountDetached<Args extends unknown[], Result>(present: (root: ReturnTyp
 }
 
 export const mountTodoCanvas = mountAt(todoPresentation.mountTodoCanvas);
+export const createMobileNotifyBand = (host: HTMLElement) => presentMobileNotifyBand(host, createRoot);
 export const mountTodoTabs = mountAt(todoPresentation.mountTodoTabs);
 export const mountTodoRename = mountAt(todoPresentation.mountTodoRename);
 export const mountTodoMap = mountAt(todoPresentation.mountTodoMap);

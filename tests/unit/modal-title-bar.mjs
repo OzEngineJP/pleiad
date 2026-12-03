@@ -32,11 +32,10 @@ export default function(t) {
   let id = 0;
   let duration = '240ms';
   const root = { setAttribute() {} };
-  const colors = { setAttribute() {}, classList: { toggle() {} } };
+  const colors = { classList: { toggle() {} } };
   const document = {
     documentElement: root,
     body: {},
-    createElement: () => colors,
     addEventListener: (name, handler) => events.set(name, handler),
   };
   const window = {
@@ -78,7 +77,7 @@ export default function(t) {
     events.get('cancel')({ target: dialog });
     dialog.dispatchEvent(event);
   };
-  watchModalTitleBar({ document, window, bar: { append() {} }, send: value => sent.push(value) });
+  watchModalTitleBar({ document, window, colors, send: value => sent.push(value) });
   const first = createDialog(), second = createDialog();
   first.showModal();
   paint();

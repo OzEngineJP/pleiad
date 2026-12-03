@@ -50,12 +50,12 @@ export function createPresenceReporter({ send, current, visible, shown = () => n
 
 export function mountConversationPresence(ports) {
   const {
-    $, openNotificationTarget, conversationSupport, state, watchingNow,
+    presentMobileNotify, openNotificationTarget, conversationSupport, state, watchingNow,
     displayed, channelActions, channelsUi, modalPresence,
   } = ports;
 
   // スマホのアプリの中だけ: 最初の作業が終わったときの帯と、通知から開く会話
-  const mobileNotify = setupMobileNotify({ band: $('notifyBand'), openSession: openNotificationTarget });
+  const mobileNotify = setupMobileNotify({ present: presentMobileNotify, openSession: openNotificationTarget });
   // 手元の窓の中継のカードの「子の会話を見る」で、このリモートの窓の会話を開く（desktop/remote-windows.cjs の openHost）
   window.plyRemote?.onOpenSession?.(id => { if (id) openNotificationTarget(id); });
   // 見ている会話をホストへ知らせる。スマホへの通知を送らない・消すのに使う

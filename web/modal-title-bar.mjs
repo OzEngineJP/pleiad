@@ -14,7 +14,7 @@ export function blendTitleBarColor(base, backdrops) {
   return '#' + result.slice(0, 3).map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('');
 }
 
-export function watchModalTitleBar({ document, window, bar, send }) {
+export function watchModalTitleBar({ document, window, colors, send }) {
   const root = document.documentElement;
   root.setAttribute('data-modal-title-bar', '');
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -36,12 +36,7 @@ export function watchModalTitleBar({ document, window, bar, send }) {
   let until = 0;
   let sent = '';
 
-  // Read the browser's interpolated colors, including the backdrop's current
-  // alpha. The Windows caption and the renderer then use the same frame.
-  const colors = document.createElement('span');
-  colors.setAttribute('aria-hidden', 'true');
-  colors.className = 'modal-title-colors';
-  bar.append(colors);
+  // Read the browser's interpolated title bar and backdrop colors each frame.
   const duration = () => parseFloat(window.getComputedStyle(root).getPropertyValue('--dur')) || 0;
   function update(now) {
     frame = 0;

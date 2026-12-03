@@ -2,7 +2,11 @@
 // 設定 › 通知、スマホのアプリの帯と通知から開く会話、デスクトップ版の OS 通知の失敗の種類。ブラウザーは使わない（DOM の身代わり）。
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { N } from '../lib/dom-stub.mjs';
+import { makeEnv } from '../lib/window-env.mjs';
+import { loadReactView } from '../lib/load-react-view.mjs';
 import { createCompletionNotifications } from '../../web/notifications.mjs';
 import { createPresenceReporter, REFRESH_MS } from '../../web/presence.mjs';
 import { setupNotifySettings, phoneState, lastSentText } from '../../web/notify-settings.mjs';
@@ -180,41 +184,49 @@ export default async function (t) {
 
   // ── スマホのアプリの帯と通知から開く会話 ──
   const opened = [];
-  const bandEl = new N('div');
-  bandEl.hidden = true;
-  const listeners = {};
-  let st = { enabled: false, dismissed: false };
-  const events = { enabled: 0, dismissed: 0 };
-  const shellHost = {
-    plyRemote: { notify: { state: async () => st, enable: async () => { events.enabled++; st = { enabled: true }; }, dismiss: () => { events.dismissed++; } } },
-    addEventListener: (type, fn) => { listeners[type] = fn; },
-    location: { href: 'http://127.0.0.1:41000/?token=abc&open=sess-9' },
-    history: { replaceState: (_s, _t, url) => { shellHost.location.href = 'http://127.0.0.1:41000' + url; } },
-  };
-  const mobile = setupMobileNotify({ host: shellHost, band: bandEl, openSession: id => opened.push(id) });
-  await mobile.completed(true);
-  t.ok('帯: 履歴の再生（リプレイ）の完了では出さない', bandEl.hidden === true);
-  await mobile.completed(false);
-  t.ok('帯: 最初の作業が終わったとき、通知がオフなら「離れていても知らせますか？」を出す', bandEl.hidden === false && bandEl.shown.includes('離れていても知らせますか？') && bandEl.shown.includes('オンにする'));
-  const buttons = bandEl.querySelectorAll('button');
-  t.ok('帯: 「あとで」には名前がある', buttons.length === 2 && buttons[1].getAttribute('aria-label') === 'あとで');
-  await buttons[0].onclick();
-  t.ok('帯: 「オンにする」で殻に頼み、帯を閉じる', events.enabled === 1 && bandEl.hidden === true);
-  await mobile.completed(false);
-  t.ok('帯: すでにオンなら出さない', bandEl.hidden === true);
-  st = { enabled: false, dismissed: false };
-  await mobile.completed(false);
-  bandEl.querySelectorAll('button')[1].onclick();
-  t.ok('帯: 「あとで」で殻に覚えさせて閉じる', events.dismissed === 1 && bandEl.hidden === true);
-  st = { enabled: false, dismissed: true };
-  await mobile.completed(false);
-  t.ok('帯: 閉じたことがあれば二度と出さない', bandEl.hidden === true);
-  t.ok('通知から開く: URL の ?open= を 1 回だけ取り出して URL から消す', mobile.takeOpenRequest() === 'sess-9' && shellHost.location.href === 'http://127.0.0.1:41000/?token=abc' && mobile.takeOpenRequest() === null);
-  listeners['plyremote:open']({ detail: { sessionId: 'sess-3' } });
-  listeners['plyremote:open']({ detail: {} });
-  t.ok('通知から開く: 開いている間は plyremote:open でその会話を開く', opened.join() === 'sess-3');
-  const plain = setupMobileNotify({ host: { addEventListener() {} }, band: new N('div'), openSession: () => {} });
-  await plain.completed(false);
-  t.ok('スマホのアプリでなければ何もしない', plain.available === false && plain.takeOpenRequest() === null);
+  const { createMobileNotifyBand } = await loadReactView(new URL('../../web/ui/conversation-support/MobileNotifyBand.tsx', import.meta.url));
+  const env = makeEnv();
+  try {
+    const bandEl = env.side;
+    bandEl.hidden = true;
+    const listeners = {};
+    let st = { enabled: false, dismissed: false };
+    const events = { enabled: 0, dismissed: 0 };
+    const shellHost = {
+      plyRemote: { notify: { state: async () => st, enable: async () => { events.enabled++; st = { enabled: true }; }, dismiss: () => { events.dismissed++; } } },
+      addEventListener: (type, fn) => { listeners[type] = fn; },
+      location: { href: 'http://127.0.0.1:41000/?token=abc&open=sess-9' },
+      history: { replaceState: (_s, _t, url) => { shellHost.location.href = 'http://127.0.0.1:41000' + url; } },
+    };
+    const mobile = setupMobileNotify({ host: shellHost, present: createMobileNotifyBand(bandEl, createRoot), openSession: id => opened.push(id) });
+    await mobile.completed(true);
+    t.ok('帯: 履歴の再生（リプレイ）の完了では出さない', bandEl.hidden === true);
+    await mobile.completed(false);
+    t.ok('帯: 最初の作業が終わったとき、通知がオフなら「離れていても知らせますか？」を出す', bandEl.hidden === false && bandEl.textContent.includes('離れていても知らせますか？') && bandEl.textContent.includes('オンにする'));
+    const buttons = bandEl.querySelectorAll('button');
+    t.ok('帯: 「あとで」には名前がある', buttons.length === 2 && buttons[1].getAttribute('aria-label') === 'あとで');
+    flushSync(() => buttons[0].click());
+    await Promise.resolve();
+    t.ok('帯: 「オンにする」で殻に頼み、帯を閉じる', events.enabled === 1 && bandEl.hidden === true);
+    await mobile.completed(false);
+    t.ok('帯: すでにオンなら出さない', bandEl.hidden === true);
+    st = { enabled: false, dismissed: false };
+    await mobile.completed(false);
+    flushSync(() => bandEl.querySelectorAll('button')[1].click());
+    t.ok('帯: 「あとで」で殻に覚えさせて閉じる', events.dismissed === 1 && bandEl.hidden === true);
+    st = { enabled: false, dismissed: true };
+    await mobile.completed(false);
+    t.ok('帯: 閉じたことがあれば二度と出さない', bandEl.hidden === true);
+    t.ok('通知から開く: URL の ?open= を 1 回だけ取り出して URL から消す', mobile.takeOpenRequest() === 'sess-9' && shellHost.location.href === 'http://127.0.0.1:41000/?token=abc' && mobile.takeOpenRequest() === null);
+    listeners['plyremote:open']({ detail: { sessionId: 'sess-3' } });
+    listeners['plyremote:open']({ detail: {} });
+    t.ok('通知から開く: 開いている間は plyremote:open でその会話を開く', opened.join() === 'sess-3');
+    const plain = setupMobileNotify({ host: { addEventListener() {} }, present: () => {}, openSession: () => {} });
+    await plain.completed(false);
+    t.ok('スマホのアプリでなければ何もしない', plain.available === false && plain.takeOpenRequest() === null);
+  } finally {
+    await new Promise(resolve => setImmediate(resolve));
+    env.restore();
+  }
   void EventEmitter;
 }

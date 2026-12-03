@@ -60,9 +60,9 @@ export function createClientFramePresentation(dependencies) {
   // ここは解決した結果を読むだけ。tokens.css の値も二重に持たない。同じ色は送り直さない
   function watchTitleBar() {
     const desktop = window.plyDesktop;
-    const bar = document.querySelector('.titlebar');
-    if (bar && desktop?.setTitleBar && desktop.platform !== 'darwin') {
-      watchModalTitleBar({ document, window, bar, send: colors => desktop.setTitleBar(colors) });
+    const colors = document.querySelector('.titlebar > .modal-title-colors');
+    if (colors && desktop?.setTitleBar && desktop.platform !== 'darwin') {
+      watchModalTitleBar({ document, window, colors, send: value => desktop.setTitleBar(value) });
     }
   }
 

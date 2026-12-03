@@ -6,43 +6,30 @@
 // - 通知を押して開いたときの行き先: 殻が会話の id を渡す（開いた直後は URL の ?open=、開いている間は plyremote:open）
 //
 // 殻（mobile/android の HostActivity）が window.plyRemote.notify = { state(), enable(), dismiss() } を入れる。無い画面（デスクトップ・ブラウザー）では何もしない。
-import { el, icon } from './dom.mjs';
-import { t } from './i18n.mjs';
-
 /**
  * @param host        window（試験では偽物）
- * @param band        帯を入れる要素（会話の上）
+ * @param present     会話の上の通知の帯を表示する
  * @param openSession (sessionId) => 会話を開く
  */
-export function setupMobileNotify({ host = window, band, openSession, managedLifecycle = false }) {
+export function setupMobileNotify({ host = window, present, openSession, managedLifecycle = false }) {
   const api = host.plyRemote?.notify;
   let pending = false, shown = false, disposed = false;
 
   function hide() {
     shown = false;
-    band.hidden = true;
-    band.replaceChildren();
+    present(null);
   }
 
   function show() {
     if (shown) return;
     shown = true;
-    const text = el('span', 'nb-text', t('notify.mobile.band'));
-    const enable = el('button', 'btn nb-enable', t('notify.mobile.enable'));
-    enable.type = 'button';
-    const later = el('button', 'btn btn-icon nb-later');
-    later.type = 'button';
-    later.setAttribute('aria-label', t('notify.mobile.later'));
-    later.title = t('notify.mobile.later');
-    later.append(icon('M6 6l12 12M18 6L6 18'));
-    enable.onclick = async () => {
-      enable.disabled = true;
-      try { await api.enable(); } catch { /* 殻が案内を出す。帯は閉じる */ }
-      hide();
-    };
-    later.onclick = () => { try { api.dismiss(); } catch { /* 済み */ } hide(); };
-    band.replaceChildren(text, enable, later);
-    band.hidden = false;
+    present({
+      async onEnable() {
+        try { await api.enable(); } catch { /* 殻が案内を出す。帯は閉じる */ }
+        hide();
+      },
+      onLater() { try { api.dismiss(); } catch { /* 済み */ } hide(); },
+    });
   }
 
   function opened(e) {

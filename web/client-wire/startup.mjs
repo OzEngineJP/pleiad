@@ -6,6 +6,7 @@ import { setupRemoteBadge } from '../remote-badge.mjs';
 import { setupPlusHostWindows } from '../plus-host-windows.mjs';
 import { setupLongPress } from '../long-press.mjs';
 import { mountConversationPresence } from '../presence.mjs';
+import { createMobileNotifyBand } from '../generated/react.mjs';
 import { watchRemoteReason } from '../connection-status.mjs';
 import { watchShellBack } from '../client-keyboard.mjs';
 import { app } from '../client-app.mjs';
@@ -14,7 +15,8 @@ export function wireStartup() {
   app.paintSideFoot();   // 脇の下端の丸と名（status が届くまで「使えない」の出し方）
   ({ browserSettings: app.browserSettings, inputSettings: app.inputSettings, notifySettings: app.notifySettings } = app.clientSettings.startDesktopSources());
   ({ mobileNotify: app.mobileNotify, presenceReporter: app.presenceReporter, channelPresence: app.channelPresence } = mountConversationPresence({
-    $: app.$, openNotificationTarget: app.openNotificationTarget, conversationSupport: app.conversationSupport, state: app.state, watchingNow: app.watchingNow,
+    presentMobileNotify: createMobileNotifyBand(app.$('notifyBand')),
+    openNotificationTarget: app.openNotificationTarget, conversationSupport: app.conversationSupport, state: app.state, watchingNow: app.watchingNow,
     displayed: app.displayed, channelActions: app.channelActions, channelsUi: app.channelsUi, modalPresence: app.modalPresence,
     get shellStopped() { return app.shellStopped; }, set shellStopped(value) { app.shellStopped = value; },
   }));
