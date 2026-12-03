@@ -2,7 +2,7 @@
 import { fileReference, baseName } from '../../web/file-reference.mjs';
 import { langFromPath, esc, fileAnchor } from '../../web/md-render.mjs';
 import { codeBlock, presentImg, withCsp } from '../../web/render.mjs';
-import { visualizationFrame, openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed } from '../../web/visualize-frame.mjs';
+import { loadVisualizationFrame, openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed, visualizationUnavailableNotice } from '../../web/visualize-frame.mjs';
 import { el } from "../../web/dom.mjs";
 import { t } from "../../web/i18n.mjs";
 import { moreIcon, panelIcon, openInBrowserIcon } from '../../web/icons.mjs';
@@ -17,6 +17,15 @@ const HEIGHTS = [["small", 240], ["medium", 440], ["large", 760]];
 // i18n-dynamic: timeline.present.kind.
 // i18n-dynamic: timeline.present.height.
 const kindLabel = (kind) => (kind === "html" ? "HTML" : t(`timeline.present.kind.${kind}`));
+
+function visualizationFrame(content, title, options) {
+  const notice = visualizationUnavailableNotice();
+  if (notice !== null) return el('p', null, notice);
+  const frame = el('iframe', 'visualize-frame');
+  frame.title = title || kindLabel('visualization');
+  loadVisualizationFrame(frame, content, options);
+  return frame;
+}
 
 /**
  * 本文が印のままの提示の枠。見える近くに来るまで本文を取らず、高さは本物の枠（iframe の既定 150px）と同じにして、

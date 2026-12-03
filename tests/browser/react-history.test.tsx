@@ -16,6 +16,7 @@ import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
 import { TimelineRow } from '../../web/ui/history/TimelineRow';
 import { PresentContents } from '../../web/ui/history/PresentCard';
 import { TimelineEvent, type TimelineEventData } from '../../web/ui/history/TimelineEvent';
+import { PresentContents } from '../../web/ui/history/PresentCard';
 import { ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
 import { createHistoryActions } from '../../web/history-actions.mjs';
 import { createHistoryApprovals, mountSecretRequest } from '../../web/history-approvals.mjs';
@@ -1002,6 +1003,19 @@ test('Chrome download events show the outcome and only open completed files with
   view.rerender(<TimelineEvent event={{ kind: 'chromeDownload', chromeDownload: { state: 'canceled', name } }} />);
   expect(view.container.textContent).toBe(`${name} のダウンロードを止めました`);
   expect(view.queryByRole('button')).toBeNull();
+});
+
+test('legacy HTML stays static and visualizations use an opaque sandbox', () => {
+  const card = document.createElement('figure');
+  const content = '<button onclick="this.textContent = 2">1</button>';
+  const legacy = render(<PresentContents card={card} event={{ kind: 'html', content }} />);
+  const visual = render(<PresentContents card={card} event={{ kind: 'visualization', content, caption: '比較' }} />);
+  const oldFrame = legacy.container.querySelector('iframe')!;
+  const frame = visual.container.querySelector('iframe')!;
+  expect(oldFrame.getAttribute('sandbox')).toBe('');
+  expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+  expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+  expect(frame.srcdoc).toContain('connect-src https:');
 });
 
 test.each<TimelineEventData>([
