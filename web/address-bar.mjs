@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 import { tabCountBadge } from './tab-count-badge.mjs';
-import { browserButton, browserIcon } from './tab-strip.mjs';
+import { browserButton } from './tab-strip.mjs';
 
 // i18n-dynamic: tabs:address.reasons.
 // i18n-dynamic: tabs:address.locations.
@@ -17,7 +17,7 @@ export function addressCrumbs(file) {
 
 export const hasFileViews = tab => (tab?.page?.kind === 'file' && /\.(?:md|markdown|html?|csv|tsv|svg)$/i.test(tab.page.path ?? '')) || tab?.page?.kind === 'html';
 
-export function createAddressBar({ mountSuggestions, navigate = async () => {}, suggest = async () => ({}), cwd = () => '', onMenu = () => {}, onTabs = () => {}, onClose = () => {}, onDisplay = null, externalFor = null, extra = [], mobile = () => matchMedia('(max-width: 600px)').matches } = {}) {
+export function createAddressBar({ mountSuggestions, mountLocation, navigate = async () => {}, suggest = async () => ({}), cwd = () => '', onMenu = () => {}, onTabs = () => {}, onClose = () => {}, onDisplay = null, externalFor = null, extra = [], mobile = () => matchMedia('(max-width: 600px)').matches } = {}) {
   const root = document.createElement('div'); root.className = 'bu-toolbar';
   const back = browserButton('back', t('tabs:address.back'), () => run('back'));
   const forward = browserButton('forward', t('tabs:address.forward'), () => run('forward'));
@@ -47,13 +47,14 @@ export function createAddressBar({ mountSuggestions, navigate = async () => {}, 
   const external = browserButton('external', t('browser.openExternal'), () => externalFor?.(tab)?.()); external.classList.add('bu-external'); external.hidden = true;
   omni.append(tree, crumbs, views, external, input); root.append(conversation, back, forward, reload, omni, display, count, ...extra, menu, list, error);
   let tab = null, view = 'preview', ticket = 0, timer = 0, active = -1, suggestions = [], blockedInput = null, lastTotal = 0;
-  let suggestionPrefix = '', suggestionView, disposed = false;
+  let suggestionPrefix = '', suggestionView, locationView, disposed = false;
   function renderSuggestions() {
     const props = { suggestions, prefix: suggestionPrefix, active, onPick: value => { void submit(value); } };
     if (suggestionView) suggestionView.update(props);
     else suggestionView = mountSuggestions(list, props);
   }
   const savedViews = new Map();
+  const lastPathPart = path => path.split(/[\\/]/).filter(Boolean).at(-1);
   const reason = code => t(`tabs:address.reasons.${code}`, { defaultValue: t('tabs:address.failed') });
   function failed(e) { error.textContent = reason(e?.code ?? e?.message); error.hidden = false; }
   async function run(action, extra = {}) { error.hidden = true; try { await navigate(action, extra); return true; } catch (e) { failed(e); return false; } }
@@ -142,50 +143,38 @@ export function createAddressBar({ mountSuggestions, navigate = async () => {}, 
     back.disabled = !tab?.canGoBack; forward.disabled = !tab?.canGoForward; reload.disabled = !tab;
     const file = Boolean(tab?.page?.path); omni.classList.toggle('bu-file', file); tree.hidden = !['file', 'dir', 'html'].includes(tab?.page?.kind);
     external.hidden = !(externalFor?.(tab) && !mobile());
-    crumbs.hidden = false; crumbs.replaceChildren();
-    if (tab?.page?.kind === 'viz') {
-      // 保存した版: 元のパスは現在の出どころではないので出さず、印と題だけを出す（元パスは ⋮ の操作が使う）
-      const chip = document.createElement('span'); chip.className = 'bu-saved';
-      chip.append(browserIcon('saved'), document.createTextNode(t('tabs:address.savedVersion')));
-      const name = document.createElement('span'); name.className = 'bu-saved-title';
-      name.textContent = tab.page.title || tab.title || ''; crumbs.append(chip, name); crumbs.title = name.textContent;
-    } else if (file && tab.page.kind !== 'attachment' && !mobile()) {
-      const all = addressCrumbs(tab.page.path);
-      all.forEach((part, index) => {
-        const current = index === all.length - 1;
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'bu-crumb' + (current ? ' bu-current' : ''); b.textContent = part.name; b.title = part.path;
-        const open = event => { event.stopPropagation(); if (current) edit(); else run(event.ctrlKey || event.metaKey || event.button === 1 ? 'new' : 'navigate', { input: part.path }); };
-        b.onclick = open; b.onauxclick = event => { if (event.button === 1) { event.preventDefault(); open(event); } };
-        crumbs.append(b);
-        if (index < all.length - 1) { const sep = document.createElement('span'); sep.className = 'bu-separator'; sep.textContent = '›'; crumbs.append(sep); }
-        if (index === 0) { const dots = document.createElement('span'); dots.className = 'bu-ellipsis'; dots.textContent = '…'; dots.hidden = true; crumbs.append(dots); }
-      });
-    } else if (['git', 'plugins', 'new', 'attachment', 'viz', 'html'].includes(tab?.page?.kind)) {
-      const kind = tab.page.kind;
-      if (kind === 'git' && cwd()) {
-        const folder = document.createElement('button'); folder.type = 'button'; folder.className = 'bu-crumb'; folder.textContent = cwd().split(/[\\/]/).filter(Boolean).at(-1); folder.onclick = event => { event.stopPropagation(); if (mobile()) edit(); else run('navigate', {input:cwd()}); };
-        crumbs.append(folder, document.createTextNode(' › '));
-      }
-      const label = t(`tabs:address.locations.${kind}`);
-      // アプリのタブは題をパンの列に足す（HTML は ?title=、可視化は開いた束の題）
+    crumbs.hidden = false;
+    let location = { kind: 'text', label: '' }, title = '', parts = [], folder = null, hasParent = false;
+    const kind = tab?.page?.kind;
+    if (kind === 'viz') {
+      title = tab.page.title || tab.title || '';
+      location = { kind: 'saved', label: title };
+    } else if (file && kind !== 'attachment' && !mobile()) {
+      location = { kind: 'path', label: '' };
+      parts = addressCrumbs(tab.page.path);
+      title = tab.page.path;
+    } else if (['git', 'plugins', 'new', 'attachment', 'html'].includes(kind)) {
+      const path = kind === 'git' && cwd();
+      if (path) folder = { path, name: lastPathPart(path) };
+      title = t(`tabs:address.locations.${kind}`);
       const named = kind === 'attachment' && file ? tab.page.path.split(/[\\/]/).at(-1)
-        : kind === 'html' && tab.page.title ? tab.page.title
-        : kind === 'viz' ? (tab.page.title || tab.title || '') : '';
-      crumbs.append(document.createTextNode(label + (named ? ` › ${named}` : '')));
-      crumbs.title = label;
+        : kind === 'html' ? tab.page.title : '';
+      location = { kind: 'app', label: title + (named ? ` › ${named}` : '') };
     } else {
-      let text = tab?.page?.path ?? tab?.url ?? '';
-      if (mobile() && !file) { try { text = new URL(text).host; } catch {} }
-      if (mobile() && file) {
-        // The phone is narrow, so it shows "… › name". Tapping edits the full absolute path, the same as on PC (2.5).
-        const name = text.split(/[\\/]/).filter(Boolean).at(-1) ?? text, label = document.createElement('span'); label.className = 'bu-phone-filename'; label.textContent = name;
-        crumbs.append(document.createTextNode(text !== name ? '… › ' : ''), label);
-      } else crumbs.textContent = text;
-      crumbs.title = text;
+      title = tab?.page?.path ?? tab?.url ?? '';
+      if (mobile() && !file) { try { title = new URL(title).host; } catch {} }
+      const name = mobile() && file ? lastPathPart(title) ?? title : title;
+      location = { kind: mobile() && file ? 'phone-file' : 'text', label: name };
+      hasParent = title !== name;
     }
+    crumbs.title = title;
+    const props = { location, parts, folder, hasParent, onEdit: edit,
+      onOpen: (path, newTab) => folder && mobile() ? edit() : run(newTab ? 'new' : 'navigate', { input: path }) };
+    if (locationView) locationView.update(props);
+    else locationView = mountLocation(crumbs, props);
     preview.classList.toggle('on', view === 'preview'); source.classList.toggle('on', view === 'source');
     preview.setAttribute('aria-pressed', String(view === 'preview')); source.setAttribute('aria-pressed', String(view === 'source')); fit();
   }
   const observer = new ResizeObserver(() => { if (input.hidden) show(tab); }); observer.observe(root);
-  return { root, show, edit, setView, destroy() { disposed = true; observer.disconnect(); clearTimeout(timer); ++ticket; suggestionView?.dispose(); } };
+  return { root, show, edit, setView, destroy() { disposed = true; observer.disconnect(); clearTimeout(timer); ++ticket; suggestionView?.dispose(); locationView?.dispose(); } };
 }

@@ -10,6 +10,7 @@ import { ChromeControlBanner, ChromeTapRings, type ChromeControlBannerProps, typ
 import { mountContent, type CreateRoot } from './mountContent';
 import { mountBrowserTreeFrame } from './BrowserTreeFrame';
 import { AddressSuggestions, type AddressSuggestionsProps } from './AddressSuggestions';
+import { AddressLocation, type AddressLocationProps } from './AddressLocation';
 
 function createBrowserTabPresentation(createRoot: CreateRoot) {
   let root: ReturnType<CreateRoot> | undefined;
@@ -27,6 +28,8 @@ export function createBrowserViews(createRoot: CreateRoot) {
   return {
     mountAddressSuggestions: (container: HTMLElement, props: AddressSuggestionsProps) =>
       mountContent(createRoot, container, AddressSuggestions, props, true),
+    mountAddressLocation: (container: HTMLElement, props: AddressLocationProps) =>
+      mountContent(createRoot, container, AddressLocation, props, true),
     mountBrowserTreeFrame: (container: HTMLElement, props: Parameters<typeof mountBrowserTreeFrame>[2]) =>
       mountBrowserTreeFrame(createRoot, container, props),
     mountPhoneInputSheet: (container: HTMLElement, props: PhoneInputSheetProps) =>

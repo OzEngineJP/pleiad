@@ -524,7 +524,7 @@ export function createBrowserUnify(deps = {}) {
     });
   // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/specs/web.md「ダウンロード」
   const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phoneQuery.matches, notify });
-  const address = createAddressBar({ mountSuggestions: deps.mountAddressSuggestions, navigate, cwd:workingDirectory, extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
+  const address = createAddressBar({ mountSuggestions: deps.mountAddressSuggestions, mountLocation: deps.mountAddressLocation, navigate, cwd:workingDirectory, extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
     externalFor:tab => tab?.page?.kind === 'html' && tab.page.path && osActions() ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
     onDisplay:(anchor, tab) => { const rect = anchor.getBoundingClientRect(); showMenu(rect.left, rect.bottom, [

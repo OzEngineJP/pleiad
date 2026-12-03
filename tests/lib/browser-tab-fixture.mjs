@@ -1,5 +1,11 @@
 // The Node protocol tests drive the tab controller without mounting React.
 import { t } from '../../web/i18n.mjs';
+
+export function mountAddressLocation(element, initial) {
+  const update = ({ location }) => { element.textContent = location.label; };
+  update(initial);
+  return { update, dispose() {} };
+}
 export function createBrowserTabPresentation() {
   return {
     render(entries) {

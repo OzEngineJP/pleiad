@@ -4,7 +4,7 @@ import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // サーバーの側の関所は browser-unify-ws.mjs、映像の入力は browser-unify-input.mjs が確かめる
 import { N } from '../lib/dom-stub.mjs';
 import { createBrowserUnify } from '../../web/browser-unify.mjs';
-import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 import { createChromeControlStore, createTabHolderStore } from '../../web/chrome-control.mjs';
 
 export const name = 'browser-unify-view-only';
@@ -51,7 +51,7 @@ export default async function (t) {
       isOpen: () => true, open() {}, close() {}, mountBrowserChrome(root) { this.mounted = root; }, onOpenChange() {}, onTargetChange() {}, onTabChange() {},
       useInput(options) { this.input = options; }, refreshInput() {}, focusScreen() {}, measure: async () => null };
     const holderStore = createTabHolderStore();
-    ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountBrowserControlBadge, state: { current: 's', cwd: '' }, chrome: () => fixture, controlStore: createChromeControlStore(), holderStore, notify: () => {}, showMenu: () => {}, operations: createSideToolOperations({ request: cmd }).browser });
+    ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountBrowserControlBadge, state: { current: 's', cwd: '' }, chrome: () => fixture, controlStore: createChromeControlStore(), holderStore, notify: () => {}, showMenu: () => {}, operations: createSideToolOperations({ request: cmd }).browser });
     ui.capsChanged({ browserUnify: true });
     ui.onEvent({ type: 'tab:info', sessionId: 's', reset: true, tabs: [{ sessionId: 's', targetId: 'A', url: 'https://ai.example/', title: 'AI のページ', canGoBack: true, canGoForward: true }] });
     await settle();

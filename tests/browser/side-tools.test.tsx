@@ -136,12 +136,15 @@ test('address suggestions keep input focus and open the keyboard selection', asy
   const first = '/work/readme.md';
   const second = '/work/report.md';
   const suggest = vi.fn().mockResolvedValue({ suggestions: [{ path: first }, { path: second }] });
-  const { mountAddressSuggestions } = createBrowserViews(createRoot);
+  const { mountAddressSuggestions, mountAddressLocation } = createBrowserViews(createRoot);
   const { container } = render(<div />);
-  const address = createAddressBar({ mountSuggestions: mountAddressSuggestions, navigate, suggest, mobile: () => false });
+  const address = createAddressBar({ mountSuggestions: mountAddressSuggestions, mountLocation: mountAddressLocation, navigate, suggest, mobile: () => false });
   container.firstElementChild!.append(address.root);
   try {
-    address.edit();
+    act(() => address.show({ targetId: 'file', page: { kind: 'file', path: first } }));
+    fireEvent.click(screen.getByRole('button', { name: 'work' }), { ctrlKey: true });
+    expect(navigate).toHaveBeenCalledWith('new', { input: '/work' });
+    fireEvent.click(screen.getByRole('button', { name: 'readme.md' }));
     const input = screen.getByRole('textbox', { name: 'tabs:address.edit' }) as HTMLInputElement;
     fireEvent.input(input, { target: { value: '/work/re' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(120); });

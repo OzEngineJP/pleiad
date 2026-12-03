@@ -118,6 +118,7 @@ export function mountConversationSideTools({
         createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,
         mountBrowserTreeFrame: views.mountBrowserTreeFrame,
         mountAddressSuggestions: views.mountAddressSuggestions,
+        mountAddressLocation: views.mountAddressLocation,
         mountBrowserOverview: views.mountBrowserOverview, mountBrowserControlBadge: views.mountBrowserControlBadge,
         mountDownloadRows: views.mountDownloadRows,
       });
