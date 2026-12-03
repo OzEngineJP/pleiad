@@ -1,8 +1,9 @@
 import { t } from '../../../i18n.mjs';
 import { useState } from 'react';
 import { DatabaseInput, DatabaseSelect } from '../../components/WorkspaceDatabaseControls';
-import { useCapabilities } from './capabilities';
+import { kindAllowed, useCapabilities } from './capabilities';
 import { Action, EditorForm } from './controls';
+import { selfRelations } from './hierarchy';
 import { ValueInput } from './Properties';
 import {
   databaseTitle, displayValue, fields, filterNames, filterOperators, isViewField, viewNames,
@@ -143,28 +144,51 @@ export function Sorts({ data, onSave }: { data: ViewData; onSave: (sorts: Sort[]
   </EditorForm>;
 }
 
-export function ViewOptions({ data, onSave }: { data: ViewData; onSave: (view: View) => Promise<unknown> }) {
+/** The sub-items choice that makes a new relation of the database to itself (named 「親アイテム」) and nests the rows by it */
+const newParent = '\u0000new';
+
+/** properties: given when the choices add a column (a new parent relation for the sub-items) */
+export function ViewOptions({ data, onSave }: { data: ViewData; onSave: (view: View, properties?: Property[]) => Promise<unknown> }) {
   const { view, database } = data;
   const [name, setName] = useState(view.name);
   const [columns, setColumns] = useState(data.columns);
   const capabilities = useCapabilities();
   const [groupBy, setGroupBy] = useState(view.settings.groupBy ?? '');
   const [propertyId, setPropertyId] = useState(view.settings.propertyId ?? '');
+  const [subItems, setSubItems] = useState(view.settings.subItems ?? '');
   const properties = fields(database, view);
   const eligible = properties.filter(property => isViewField(view.kind, property));
-  return <EditorForm onSave={() => onSave({ ...view, name: name.trim() || viewNames[view.kind], settings: {
-    ...view.settings, columns, groupBy: groupBy || undefined, propertyId: propertyId || undefined,
-  } })}>
+  const parents = selfRelations(database);
+  // Grouping is offered where the rows are drawn in groups (table, list) or lanes (board), never by the title
+  const groupable = capabilities.groupBy !== false && view.kind !== 'calendar';
+  const groupChoices = properties.filter(property => property.id !== 'title' && (view.kind !== 'board' || property.id !== propertyId));
+  return <EditorForm onSave={() => {
+    const created: Property | undefined = subItems === newParent
+      ? { id: crypto.randomUUID(), name: t('workspacePages.views.parentName'), kind: 'relation', databaseId: database.id, multiple: false } : undefined;
+    const next = { ...view, name: name.trim() || viewNames[view.kind], settings: {
+      ...view.settings, columns: created && view.settings.columns ? [...columns, created.id] : columns,
+      groupBy: groupable && groupBy ? groupBy : groupable ? undefined : view.settings.groupBy,
+      propertyId: propertyId || undefined, subItems: created?.id ?? (subItems || undefined),
+    } };
+    return created ? onSave(next, [...database.properties, created]) : onSave(next);
+  }}>
     <label>{t('workspacePages.views.name')}<DatabaseInput autoFocus value={name} onChange={event => setName(event.currentTarget.value)} /></label>
     {eligible.length > 0 && <label>{view.kind === 'board' ? t('workspacePages.views.boardColumn') : t('workspacePages.views.calendarDate')}
       <DatabaseSelect value={propertyId} onChange={event => setPropertyId(event.currentTarget.value)}>
         {eligible.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
       </DatabaseSelect>
     </label>}
-    {capabilities.groupBy !== false && <label>{t('workspacePages.views.groupBy')}<DatabaseSelect value={groupBy} onChange={event => setGroupBy(event.currentTarget.value)}>
-      <option value="">{t('workspacePages.views.noGrouping')}</option>
-      {properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
-    </DatabaseSelect></label>}
+    {groupable && <label>{view.kind === 'board' ? t('workspacePages.views.lanes') : t('workspacePages.views.groupBy')}
+      <DatabaseSelect value={groupBy} onChange={event => setGroupBy(event.currentTarget.value)}>
+        <option value="">{t('workspacePages.views.noGrouping')}</option>
+        {groupChoices.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
+      </DatabaseSelect></label>}
+    {capabilities.subItems !== false && view.kind !== 'calendar' && <label>{t('workspacePages.views.subItems')}
+      <DatabaseSelect value={subItems} onChange={event => setSubItems(event.currentTarget.value)}>
+        <option value="">{t('workspacePages.views.noSubItems')}</option>
+        {parents.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
+        {kindAllowed(capabilities, 'relation') && <option value={newParent}>{t('workspacePages.views.newParentRelation')}</option>}
+      </DatabaseSelect></label>}
     <fieldset className="workspace-db-choice">
       <legend>{t('workspacePages.views.visibleProperties')}</legend>
       {properties.map(property => <label key={property.id} className="workspace-db-check">

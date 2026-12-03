@@ -16,8 +16,10 @@ const operations = new Set([
   // 共同編集（Plus の中継だけ）: ページ同期の中継・範囲、と知らせの購読（GET の SSE）
   // pagePresence = 自分のカーソルを、開いている pageEvents の接続（stream）から collab へ知らせる
   'pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence',
+  // データベースの変更の知らせの購読（GET の SSE。Plus の中継だけ）
+  'databaseEvents',
 ]);
-const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence']);
+const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence', 'databaseEvents']);
 // 1 つのカーソルの大きさの上限（Yjs の相対位置 2 つ。本文は載らない）
 const CURSOR_LIMIT = 2_048;
 const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
@@ -81,12 +83,42 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
     });
   }
 
+  /**
+   * GET /workspace-data/databaseEvents?database= : 開いているデータベースの変更の知らせを流す（SSE）。
+   * event: message（collab の database_row・database_schema・database_linked と、つなぎ直した印の reconnected。画面は読み直す）
+   */
+  function databaseEvents(req, res) {
+    if (req.method !== 'GET') {
+      res.setHeader('allow', 'GET');
+      return send(res, 405, { code: 'METHOD' });
+    }
+    const databaseId = new URL(req.url, 'http://host').searchParams.get('database') ?? '';
+    if (!databaseId) return send(res, 400, { code: 'INVALID' });
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff', connection: 'keep-alive' });
+    res.write(': open\n\n');
+    const keep = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 25_000);
+    let unsubscribe = () => {};
+    req.on('close', () => { clearInterval(keep); unsubscribe(); });
+    Promise.resolve(backend.subscribeDatabase(databaseId, notice => {
+      if (!res.writableEnded) res.write(`event: message\ndata: ${JSON.stringify(notice)}\n\n`);
+    })).then(stop => {
+      if (res.writableEnded || req.destroyed) stop?.();
+      else unsubscribe = () => stop?.();
+    }, error => {
+      log('databaseEvents: ' + String(error?.code ?? error?.name ?? 'error'));
+      clearInterval(keep);
+      res.end();
+    });
+  }
+
   return async function handle(req, res, pathname) {
     const operation = pathname.slice(WORKSPACE_DATA_PATH.length + 1);
     if (!operations.has(operation)) return send(res, 404, { code: 'NOT_FOUND' });
     if (!authorize(req) || !fetchSiteOk(req.headers['sec-fetch-site'])) return send(res, 401, { code: 'UNAUTHORIZED' });
     if (backendOnly.has(operation) && !backend?.subscribe) return send(res, 404, { code: 'NOT_FOUND' });
     if (operation === 'pageEvents') return pageEvents(req, res);
+    if (operation === 'databaseEvents') return backend.subscribeDatabase ? databaseEvents(req, res) : send(res, 404, { code: 'NOT_FOUND' });
     if (req.method !== 'POST') {
       res.setHeader('allow', 'POST');
       return send(res, 405, { code: 'METHOD' });

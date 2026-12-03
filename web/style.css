@@ -1485,6 +1485,8 @@ md-mermaid>.code-block{margin:0}
 /* タッチの画面の履歴のボタン。欄が空で候補も無いとき、候補を入れるボタンと同じ位置に。面も影も持たない弱いアイコン（目立たせない） */
 .recall-open{position:absolute;right:10px;z-index:2;display:inline-grid;place-items:center;width:28px;height:28px;padding:0;border-radius:50%;background:transparent;color:var(--ink-weak);cursor:pointer}
 .recall-open[hidden]{display:none}
+/* 欄は設定・ページの画面（z-index:1）の下に残る。z-index:2 のこのボタンだけが上へ抜けて浮くので、その間は出さない */
+body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .recall-open svg.i{width:15px;height:15px}
 :is(#prompt,#thPrompt,#wkPrompt)[data-recall-open]{padding-right:48px}
 .recall-from{flex:none;white-space:nowrap}

@@ -213,7 +213,10 @@ try {
   const done = page.getByRole('region', { name: '完了', exact: true });
   await done.waitFor();
   assert.equal(await focus(tab(page, 'ボード')), true);
-  await row(page, first).dragTo(done, { targetPosition: { x: 4, y: 120 } });
+  // カードの上に落とすとそのカードの前へ並べ替わる。列の余白（最後のカードのすぐ下）へ落とし、並びを変えずに移す
+  const doneBox = await done.boundingBox();
+  const lastCard = await done.locator('.workspace-db-card').last().boundingBox();
+  await row(page, first).dragTo(done, { targetPosition: { x: 4, y: lastCard.y + lastCard.height + 4 - doneBox.y } });
   await row(done, first).waitFor();
   await button(done, first + 'を別のグループへ移動').press('Enter');
   await button(done, '進行中へ移動').press('Enter');

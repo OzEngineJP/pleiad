@@ -5554,7 +5554,18 @@
       "board": "ボード",
       "list": "リスト",
       "calendar": "カレンダー",
-      "defaultTable": "テーブル"
+      "defaultTable": "テーブル",
+      "subItems": "サブアイテム",
+      "noSubItems": "使わない",
+      "newParentRelation": "親アイテムのプロパティを作成",
+      "parentName": "親アイテム",
+      "lanes": "横の帯",
+      "menu": "{{name}} のメニュー",
+      "copyName": "{{name}} のコピー",
+      "rename": "名前を変更",
+      "duplicate": "複製",
+      "delete": "削除",
+      "deleted": "ビュー「{{name}}」を削除しました"
     },
     "database": {
       "actions": "データベースの操作",
@@ -5594,7 +5605,19 @@
       "unavailable": "データベースを表示する権限がないか、既に削除されています。",
       "newDatabase": "新規データベース",
       "create": "新規データベースを追加",
-      "addStatus": "＋ ステータス"
+      "addStatus": "＋ ステータス",
+      "addSubItem": "{{row}} にサブアイテムを追加",
+      "addSubItemShort": "サブアイテムを追加",
+      "open": "開く",
+      "expandRow": "{{row}} のサブアイテムを表示",
+      "collapseRow": "{{row}} のサブアイテムを隠す",
+      "progress": "{{total}} 件中 {{done}} 件完了",
+      "childCount": "サブアイテム {{count}} 件",
+      "subItems": "サブアイテム",
+      "subItemName": "サブアイテムの名前",
+      "noParent": "親なし",
+      "backToParent": "親の {{row}} へ戻る",
+      "parentNamed": "親: {{row}}"
     },
     "transfer": {
       "importTitle": "取り込み",
@@ -5776,7 +5799,8 @@
         "purple": "パープル",
         "pink": "ピンク",
         "red": "レッド"
-      }
+      },
+      "member": "メンバー"
     },
     "pages": {
       "title": "ページ",

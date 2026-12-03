@@ -9,7 +9,7 @@
 //     止める関数に announce(cursor) があれば、自分のカーソル（Yjs の相対位置）を collab に知らせ、onPresence には自分以外の人が届く（在席とカーソル）
 import { createPageDocument, makeCursor, resolveCursor } from '../workspace-data/document.mjs';
 import { PAGE_SYNC_VERSION, pageSync } from '../workspace-data/sync.mjs';
-import { collabDocumentName, collabFeed } from './collab-feed.mjs';
+import { collabDocumentName, collabFeed, databaseDocumentName } from './collab-feed.mjs';
 import { applyPageEdits, pageBlocks, WorkspaceRelayError } from './workspace-operations.mjs';
 
 const stoppedStates = new Set(['blocked', 'closed']);
@@ -23,6 +23,41 @@ export function collabSubscriber({ request, connect, ...options }) {
     const feed = collabFeed({ ...options, ...handlers, name: collabDocumentName(target), connect,
       authorize: () => request('authorize', { version: PAGE_SYNC_VERSION, scope: target }) });
     return Object.assign(() => feed.close(), { announce: cursor => feed.setLocal(cursor) });
+  };
+}
+
+// Plus の collab がデータベースについて知らせるもの（包まない JSON）。行が変わった・列やビューが変わった・つないだ先が変わった
+const databaseNotices = new Set(['database_row', 'database_schema', 'database_linked']);
+
+/**
+ * 1 つのデータベースの変更の知らせを collab で聞く（ブラウザー版と、デスクトップのホスト）。
+ * 券は Plus の POST .../databases/{id}/connection-ticket（ticket(databaseId) -> { token }）。
+ * 途切れた後につなぎ直したら、間の知らせを取りこぼしているので { type: 'reconnected' } を渡す（読み直しの合図。券の取り直しでは渡さない）
+ * @param {{ ticket: (databaseId: string) => Promise<{ token: string }>, connect: () => WebSocket }} o
+ * @returns {(target: { tenantId: string, workspaceId: string, databaseId: string }, onNotice: (notice: { type: string }) => void) => () => void}
+ */
+export function databaseSubscriber({ ticket, connect, ...options }) {
+  return (target, onNotice) => {
+    let opened = false;
+    let gap = false;
+    const feed = collabFeed({ ...options, name: databaseDocumentName(target), connect,
+      authorize: async () => ({ ticket: (await ticket(target.databaseId)).token }),
+      onOpen: () => { if (opened && gap) onNotice({ type: 'reconnected' }); opened = true; gap = false; },
+      onState: state => { if (opened && state !== 'open') gap = true; },
+      onMessage: message => { if (databaseNotices.has(message?.type)) onNotice(message); } });
+    return () => feed.close();
+  };
+}
+
+/** 画面の client.liveDatabases: 開いているデータベースの変更の知らせを聞く口。watch は止める関数を返す */
+export function createLiveDatabases({ loadScope, subscribe }) {
+  return {
+    watch(databaseId, onNotice) {
+      let stop;
+      let closed = false;
+      loadScope().then(({ scope }) => { if (!closed) stop = subscribe({ ...scope, databaseId }, onNotice); }, () => {});
+      return () => { closed = true; stop?.(); };
+    },
   };
 }
 

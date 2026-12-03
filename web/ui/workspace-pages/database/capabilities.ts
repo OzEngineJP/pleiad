@@ -16,7 +16,9 @@ import { useDatabaseQuery, type DatabaseClient } from './queries';
  *   value in a cell creates one too). When absent it follows propertyEdit; a Plus with changeOptions says true.
  * - propertyOptionIcons: setting or clearing an option's icon. When absent it follows propertyEdit; a Plus that stores option icons says true.
  * - columnWidths: resizing a column
- * - groupBy: the "group by" setting of a view
+ * - groupBy: the "group by" setting of a view (on a board, the horizontal lanes)
+ * - subItems: the "sub-items" setting of a view (a relation of the database to itself that nests rows under their parent)
+ * - viewDelete: deleting a view from the tab menu
  * - filterContains: the kinds of column that can use the "contains" filter
  * - transfer: the import / export entries of the database menu
  * - rowReorderEnd: moving a row after the last row. A host with only "before this row" answers false.
@@ -35,6 +37,8 @@ export type PagesCapabilities = {
   propertyOptionIcons?: boolean;
   columnWidths?: boolean;
   groupBy?: boolean;
+  subItems?: boolean;
+  viewDelete?: boolean;
   filterContains?: string[];
   transfer?: boolean;
   blocks?: string[];
@@ -46,7 +50,7 @@ export type PagesCapabilities = {
 
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */
 export const restricted: PagesCapabilities = {
-  propertyKinds: ['text'], propertyEdit: false, propertyChange: false, propertyRename: false, propertyOptions: false, propertyOptionIcons: false, columnWidths: false, groupBy: false, filterContains: [], transfer: false,
+  propertyKinds: ['text'], propertyEdit: false, propertyChange: false, propertyRename: false, propertyOptions: false, propertyOptionIcons: false, columnWidths: false, groupBy: false, subItems: false, viewDelete: false, filterContains: [], transfer: false,
   rowReorderEnd: false,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
 };

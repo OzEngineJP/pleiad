@@ -23,10 +23,12 @@ const sortKeys = value => Array.isArray(value) ? value.map(sortKeys)
   : isObject(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sortKeys(value[key])])) : value;
 const same = (a, b) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
 // Plus が持つビューの設定（database-query.mjs の viewSettings）。ほかの項目は Plus が捨てる
-const settingsOf = ({ filters = [], sorts = [], propertyId, columns, conversation } = {}) =>
+// groupBy・subItems は、それを持つと答えた Plus（capabilities の groupBy・subItems）のときだけ残す（keep）
+const settingsOf = ({ filters = [], sorts = [], propertyId, columns, conversation, groupBy, subItems } = {}, keep = {}) =>
   ({ filters, sorts, ...(propertyId !== undefined && { propertyId }), ...(columns !== undefined && { columns }),
-    ...(conversation !== undefined && { conversation }) });
-const dropped = ['columnWidths', 'titleName', 'groupBy'];
+    ...(conversation !== undefined && { conversation }), ...(keep.groupBy && groupBy !== undefined && { groupBy }),
+    ...(keep.subItems && subItems !== undefined && { subItems }) });
+const droppedSettings = ['columnWidths', 'titleName', 'groupBy', 'subItems'];
 
 const isId = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
 
@@ -136,18 +138,23 @@ function sameKindChange(property, old, fail) {
  * @param {{ properties: object[], views: object[] }} current
  * @param {{ properties: object[], views: object[] }} next
  * @param {(code: string, message: string) => never} fail 誤りを投げる（中継の WorkspaceRelayError）
- * @param {{ rename?: boolean, options?: boolean }} [options] rename: Plus が列の名前を変えられる（capabilities の propertyRename）。
- *   無ければ名前の変更は断る。options: Plus が選択肢の一覧を置き換えられる（capabilities の propertyOptions。changeOptions）。
- *   無ければ選択肢の追加・名前・色・並び・削除は断る
+ * @param {{ rename?: boolean, options?: boolean, groupBy?: boolean, subItems?: boolean, viewDelete?: boolean }} [options]
+ *   rename: Plus が列の名前を変えられる（capabilities の propertyRename）。無ければ名前の変更は断る。
+ *   options: Plus が選択肢の一覧を置き換えられる（capabilities の propertyOptions。changeOptions）。無ければ選択肢の追加・名前・色・並び・削除は断る。
+ *   groupBy・subItems: Plus のビューの設定がグループ分け・サブアイテムを持つ。無ければその設定は断る。
+ *   viewDelete: Plus がビューを消せる（deleteView）。無ければビューの削除は断る。あっても最後の 1 つは消さない（INVALID）
  * @returns {{ renames: {id: string, name: string}[], options: {id: string, options: {id?: string, label: string, color: string}[]}[],
  *   adds: {id: string, name: string, kind: string, labels: string[], choices: object[], fields: object}[],
  *   kinds: {id: string, kind: string, labels: string[], choices: object[], fields: object}[],
- *   views: {id?: string, screenId: string, name: string, kind: string, settings: object}[] }}
+ *   views: {id?: string, screenId: string, name: string, kind: string, settings: object}[], deletes: string[] }}
  *   adds・kinds の id は画面が決めた id（kinds は Plus の id）。fields は種類ごとの設定（Plus の入力の名前。fieldsOf）。
  *   options は選択肢の一覧まるごと（並びのとおり。無い選択肢は Plus が消し、使っていたセルから外す）。
- *   views の settings は新しい列の id がまだ画面の id のまま
+ *   views の settings は新しい列の id がまだ画面の id のまま。deletes は消すビューの id（saveView の後に deleteView で 1 つずつ消す）
  */
-export function planDefinition(current, next, fail, { rename = false, options: optionEdits = false } = {}) {
+export function planDefinition(current, next, fail, { rename = false, options: optionEdits = false, groupBy = false, subItems = false,
+  viewDelete = false } = {}) {
+  const keep = { groupBy, subItems };
+  const dropped = droppedSettings.filter(key => !keep[key]);
   const ids = new Set();
   for (const property of next.properties) {
     if (!isObject(property) || typeof property.id !== 'string' || ids.has(property.id)) fail('INVALID', 'Invalid database property');
@@ -167,7 +174,7 @@ export function planDefinition(current, next, fail, { rename = false, options: o
     fail('UNSUPPORTED', 'Reordering columns is not available with Pleiad Plus pages yet');
   }
 
-  const plan = { renames: [], options: [], adds: [], kinds: [], views: [] };
+  const plan = { renames: [], options: [], adds: [], kinds: [], views: [], deletes: [] };
   for (const property of next.properties) {
     const old = before.get(property.id);
     if (!old) { plan.adds.push({ id: property.id, ...checkNewProperty(property, fail) }); continue; }
@@ -200,9 +207,14 @@ export function planDefinition(current, next, fail, { rename = false, options: o
   const known = new Set(['title', ...ids]);
   const beforeViews = new Map(current.views.map(view => [view.id, view]));
   for (const view of current.views) {
-    if (!viewIds.has(view.id)) fail('UNSUPPORTED', 'Deleting a view is not available with Pleiad Plus pages yet');
+    if (viewIds.has(view.id)) continue;
+    if (!viewDelete) fail('UNSUPPORTED', 'Deleting a view is not available with Pleiad Plus pages yet');
+    plan.deletes.push(view.id);
   }
-  if (!same(next.views.filter(view => beforeViews.has(view.id)).map(view => view.id), current.views.map(view => view.id))) {
+  if (!next.views.length) fail('INVALID', 'A database needs at least one view');
+  // 残すビューの順が前と同じか（消すビューは除いて比べる）
+  const kept = current.views.filter(view => viewIds.has(view.id)).map(view => view.id);
+  if (!same(next.views.filter(view => beforeViews.has(view.id)).map(view => view.id), kept)) {
     fail('UNSUPPORTED', 'Reordering views is not available with Pleiad Plus pages yet');
   }
   for (const view of next.views) {
@@ -215,13 +227,21 @@ export function planDefinition(current, next, fail, { rename = false, options: o
         fail('UNSUPPORTED', `The ${key} view setting is not available with Pleiad Plus pages yet`);
       }
     }
-    const wanted = settingsOf(settings);
+    const wanted = settingsOf(settings, keep);
+    if (wanted.subItems !== undefined) {
+      // サブアイテムの列は、同じデータベースを指す関係（Plus も確かめる。ここでは書く前に断る）
+      const relation = next.properties.find(property => property.id === wanted.subItems);
+      if (relation?.kind !== 'relation' || (relation.databaseId !== undefined && relation.databaseId !== current.id)) {
+        fail('INVALID', 'Sub-items need a relation to the same database');
+      }
+    }
     const referenced = [...(Array.isArray(wanted.filters) ? wanted.filters : []).map(filter => filter?.propertyId),
       ...(Array.isArray(wanted.sorts) ? wanted.sorts : []).map(sort => sort?.propertyId),
-      ...(Array.isArray(wanted.columns) ? wanted.columns : []), ...(wanted.propertyId === undefined ? [] : [wanted.propertyId])];
+      ...(Array.isArray(wanted.columns) ? wanted.columns : []), ...(wanted.propertyId === undefined ? [] : [wanted.propertyId]),
+      ...(wanted.groupBy === undefined ? [] : [wanted.groupBy]), ...(wanted.subItems === undefined ? [] : [wanted.subItems])];
     if (referenced.some(id => !known.has(id))) fail('INVALID', 'Unknown property in a view');
     const old = beforeViews.get(view.id);
-    if (old && old.name === view.name && old.kind === view.kind && same(settingsOf(old.settings), wanted)) continue;
+    if (old && old.name === view.name && old.kind === view.kind && same(settingsOf(old.settings, keep), wanted)) continue;
     plan.views.push({ ...(old && { id: view.id }), screenId: view.id, name: view.name.trim(), kind: view.kind, settings: wanted });
   }
   return plan;
@@ -234,5 +254,7 @@ export function settingsWithIds(settings, ids) {
     filters: settings.filters.map(filter => ({ ...filter, propertyId: swap(filter.propertyId) })),
     sorts: settings.sorts.map(sort => ({ ...sort, propertyId: swap(sort.propertyId) })),
     ...(settings.propertyId !== undefined && { propertyId: swap(settings.propertyId) }),
-    ...(settings.columns !== undefined && { columns: settings.columns.map(swap) }) };
+    ...(settings.columns !== undefined && { columns: settings.columns.map(swap) }),
+    ...(settings.groupBy !== undefined && { groupBy: swap(settings.groupBy) }),
+    ...(settings.subItems !== undefined && { subItems: swap(settings.subItems) }) };
 }

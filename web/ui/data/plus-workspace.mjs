@@ -1,5 +1,5 @@
 import { createPlusStorageOperations, storageOperations, storagePath } from '../../../core/plus/storage.mjs';
-import { collabSubscriber, createLivePages } from '../../../core/plus/live-page.mjs';
+import { collabSubscriber, createLiveDatabases, createLivePages, databaseSubscriber } from '../../../core/plus/live-page.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
 import { WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
   scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
@@ -28,7 +28,8 @@ function rowValues({ cells, errors = {}, ...row }) {
  */
 function projectDatabaseView(database, view, rows, { relatedTitles: titles = {}, files = {}, people = {} } = {}) {
   const columns = view.settings.columns ?? ['title', ...database.properties.map(({ id }) => id)];
-  const groupBy = view.settings.groupBy ?? (view.kind === 'board' ? view.settings.propertyId : undefined);
+  // A board's columns follow its column setting (its groupBy makes lanes, which the screen draws from the rows), as in projectView
+  const groupBy = view.kind === 'board' ? view.settings.propertyId : view.settings.groupBy;
   const groups = new Map();
   const names = Object.fromEntries(Object.entries(people).map(([id, person]) => [id, person.displayName ?? id]));
   const relatedTitles = { ...names, ...titles, ...Object.fromEntries(rows.map(row => [row.id, row.title])) };
@@ -225,18 +226,21 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
   // 共同編集: 開いたページの本文を手元の複製で持ち、collab の知らせで他の画面の変更を受け取る（core/plus/live-page.mjs）。
   // 購読は同じオリジンの /collab（app.pleiad.dev の Traefik が collab へ渡す）。読むだけの人も受け取る（書く入口は出ない）
   // 削除予定の組織（readOnly）は全部の書き込みを Plus が断るので、複製（collab 経由の書き込み口）も開かず、読む口だけにする
+  const connect = () => {
+    const url = new URL('/collab', location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    return new Socket(url.href);
+  };
   const live = Socket && location?.href && !readOnly ? createLivePages({
     loadScope: () => app.loadScope(),
     request: (action, body) => app.syncRequest(action, body),
-    subscribe: collabSubscriber({
-      request: (action, body) => app.syncRequest(action, body),
-      connect: () => {
-        const url = new URL('/collab', location.href);
-        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-        return new Socket(url.href);
-      },
-    }),
+    subscribe: collabSubscriber({ request: (action, body) => app.syncRequest(action, body), connect }),
+  }) : undefined;
+  // データベースの変更の知らせ（行・列・ビュー）。読むだけの人も受け取る（開いている画面を読み直すだけ）
+  const liveDatabases = Socket && location?.href && app.databaseTicket ? createLiveDatabases({
+    loadScope: () => app.loadScope(),
+    subscribe: databaseSubscriber({ ticket: databaseId => app.databaseTicket(databaseId), connect }),
   }) : undefined;
 
-  return { readOnly: !writable, requestWorkspace, ...(live ? { live } : {}) };
+  return { readOnly: !writable, requestWorkspace, ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
 }

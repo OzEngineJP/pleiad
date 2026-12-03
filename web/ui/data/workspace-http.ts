@@ -30,4 +30,7 @@ export type LivePageHandlers = {
 };
 export type LivePages = { open: (meta: { id: string; generation: number; databaseViews?: unknown[] }, handlers?: LivePageHandlers) => LivePage };
 
-export type WorkspaceTransport = ReturnType<typeof createWorkspaceHttpTransport> & { readOnly?: boolean; live?: LivePages };
+/** 開いているデータベースの変更の知らせ（core/plus/live-page.mjs の createLiveDatabases・workspace-live-host.mjs の hostLiveDatabases） */
+export type LiveDatabases = { watch: (databaseId: string, onNotice: (notice: { type: string }) => void) => () => void };
+
+export type WorkspaceTransport = ReturnType<typeof createWorkspaceHttpTransport> & { readOnly?: boolean; live?: LivePages; liveDatabases?: LiveDatabases };

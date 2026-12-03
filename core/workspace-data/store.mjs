@@ -421,11 +421,12 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     return { drafts, pairing };
   }
   function withoutColumn(view, propertyId) {
-    const { columns, columnWidths, filters = [], sorts = [], groupBy } = view.settings ?? {};
+    const { columns, columnWidths, filters = [], sorts = [], groupBy, subItems } = view.settings ?? {};
     const settings = { ...view.settings, filters: filters.filter(f => f.propertyId !== propertyId), sorts: sorts.filter(s => s.propertyId !== propertyId) };
     if (columns) settings.columns = columns.filter(c => c !== propertyId);
     if (columnWidths) settings.columnWidths = Object.fromEntries(Object.entries(columnWidths).filter(([c]) => c !== propertyId));
     if (groupBy === propertyId) delete settings.groupBy;
+    if (subItems === propertyId) delete settings.subItems;
     return { ...view, settings };
   }
   // A deleted select option also leaves the saved filters that name it, as Plus's changeOptions does.
@@ -450,6 +451,8 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     requireValue(Array.isArray(properties) && Array.isArray(views), 'Invalid database definition');
     const raw = properties.map(normalizeProperty);
     requireValue(unique(raw.map(p => p.id)) && unique(raw.map(p => p.name)), 'Duplicate property ID or name');
+    // A database keeps at least one view (the tab menu deletes the others)
+    requireValue(views.length > 0 || current.views.length === 0, 'Invalid database definition');
     const draft = { ...current, properties: raw, views };
     const { drafts, pairing } = pairDrafts(id, properties, current, draft);
     requireValue(unique(draft.properties.map(p => p.id)) && unique(draft.properties.map(p => p.name)), 'Duplicate property ID or name');
@@ -567,7 +570,9 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     const projection = allRows ? { ...view, settings: { ...view.settings, filters: [], sorts: [] } } : view;
     const projected = projectView(definition, candidates, projection, read, { offset, limit });
     return { database: definition, view, ...projected,
-      relatedTitles: relationTitles(definition, projected.rows, projected.groups, view.settings.groupBy),
+      // The groups are a board's columns (its propertyId), else the groupBy groups; a relation's groups name rows
+      relatedTitles: relationTitles(definition, projected.rows, projected.groups,
+        view.kind === 'board' ? view.settings.propertyId : view.settings.groupBy),
       files: fileDetails(definition, projected.rows) };
   }
   function createRow({ databaseId, id, title, beforeRowId, position, cells = {} }) {

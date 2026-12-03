@@ -10,6 +10,7 @@ import { WebSocket } from 'ws';
 import * as Y from 'yjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { collabDocumentName, collabFeed, encodeAwarenessFrame } from '../../core/plus/collab-feed.mjs';
+import { createLiveDatabases, databaseSubscriber } from '../../core/plus/live-page.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
 import { createPageDocument, makeCursor } from '../../core/workspace-data/document.mjs';
@@ -313,7 +314,50 @@ async function feedTests(t) {
   }
 }
 
+// データベースの変更の知らせ: 券はデータベースごとに取り、行・列の知らせだけを渡し、途切れてつなぎ直したら読み直しの合図を出す
+async function databaseFeedTests(t) {
+  const plus = await startFakePlus();
+  const fake = installFakePlusWorkspace(plus);
+  const url = plus.url.replace(/^http/, 'ws') + '/collab';
+  const scope = { tenantId: 't', workspaceId: 'w' };
+  const stops = [];
+  try {
+    const asked = [];
+    const subscribe = databaseSubscriber({ ticket: async databaseId => { asked.push(databaseId); return { token: 'fake-ticket' }; },
+      connect: () => new WebSocket(url) });
+    const notices = [];
+    const live = createLiveDatabases({ loadScope: async () => ({ scope }), subscribe });
+    const stop = live.watch('db-1', notice => notices.push(notice));
+    stops.push(stop);
+    const target = { ...scope, databaseId: 'db-1' };
+    const joined = () => [...fake.state.collab.sockets].some(socket => socket.name === 't/t/w/w/db/db-1');
+    await until(joined);
+    fake.state.collab.notifyDatabase(target, { type: 'database_row', rowId: 'r1', version: 2 });
+    fake.state.collab.notifyDatabase(target, { type: 'unrelated' });
+    fake.state.collab.notifyDatabase({ ...scope, databaseId: 'db-2' }, { type: 'database_row', rowId: 'x', version: 1 });
+    fake.state.collab.notifyDatabase(target, { type: 'database_schema' });
+    await until(() => notices.some(notice => notice.type === 'database_schema'));
+    t.ok('データベースの知らせ: 券はそのデータベースの分を取り、行・列の知らせだけを順に渡す（ほかの種類・ほかのデータベースは渡さない）',
+      asked[0] === 'db-1' && JSON.stringify(notices.map(notice => notice.type)) === '["database_row","database_schema"]' && notices[0].rowId === 'r1');
+    fake.state.collab.drop();
+    await until(() => notices.some(notice => notice.type === 'reconnected'), 8_000);
+    await until(joined);
+    t.ok('データベースの知らせ: 途切れてつなぎ直したら、取りこぼしの読み直しの合図（reconnected）を渡す',
+      notices.some(notice => notice.type === 'reconnected'));
+    stop();
+    const before = notices.length;
+    fake.state.collab.notifyDatabase(target, { type: 'database_row', rowId: 'r2', version: 3 });
+    await wait(200);
+    t.ok('データベースの知らせ: watch の戻り値で止めた後は渡さない', notices.length === before);
+  } finally {
+    for (const stop of stops) stop();
+    fake.close();
+    await plus.close();
+  }
+}
+
 export default async function (t) {
   await feedTests(t);
+  await databaseFeedTests(t);
   await liveTests(t);
 }

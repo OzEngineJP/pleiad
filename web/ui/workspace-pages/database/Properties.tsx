@@ -6,7 +6,7 @@ import { isComposingKey } from '../../../keyboard.mjs';
 import { changeAllowed, kindAllowed, optionsAllowed, renameAllowed, useCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import {
-  databaseTitle, displayValue, errorMessage, filled, formulaSource, isComputed, labelsOf, lostValues, optionUses, propertyNames,
+  databaseTitle, displayValue, errorMessage, looksLikeId, filled, formulaSource, isComputed, labelsOf, lostValues, optionUses, propertyNames,
   removedOptions, rollupNames, rollupNeeds, rollupReads, rowTitle, valueType,
   type Cell, type Database, type DatabaseName, type DateValue, type Formula, type Option, type OptionColor, type Page,
   type Property, type PropertyKind, type RollupOperation, type Value, type ViewData,
@@ -28,6 +28,28 @@ export function SelectLabel({ label, color, icon }: { label: string; color?: Opt
     {label}
   </span>;
 }
+/** How many calm colours the initial avatars take (database.css --fill-avatar-1…); not the bot colours of ADR 0362 */
+const avatarColors = 6;
+/** The same person always takes the same colour: a hash of their id (or of the name typed in a local user column) */
+export function avatarColor(id: string) {
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+  return hash % avatarColors + 1;
+}
+/**
+ * A person: the first letter of their name on a colour of their own. A member the host names no display name for
+ * reads as "メンバー" with a person icon, never as a raw id.
+ */
+export function Person({ id, name }: { id: string; name?: string }) {
+  const label = name?.trim();
+  if (!label) return <span className="workspace-db-person" title={t('workspacePages.properties.member')}>
+    <span className="workspace-db-avatar" data-none="" aria-hidden="true"><Icon name="person" /></span>
+    <span>{t('workspacePages.properties.member')}</span>
+  </span>;
+  return <span className="workspace-db-person" title={label}>
+    <span className="workspace-db-avatar" data-color={avatarColor(id)} aria-hidden="true">{Array.from(label)[0]}</span><span>{label}</span>
+  </span>;
+}
 const OptionLabel = ({ option }: { option: Option }) =>
   <SelectLabel label={option.label} color={option.color ?? 'default'} icon={option.icon} />;
 
@@ -39,6 +61,8 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   </span>;
   const value = cell?.value ?? null;
   const text = displayValue(property, value, titles, compact);
+  // An empty number says nothing (the column stays a column of figures)
+  if (!text && valueType(property) === 'number') return <span className="workspace-db-visually-hidden">{t('workspacePages.properties.empty')}</span>;
   if (!text) return <span className="workspace-db-muted"><span aria-hidden="true">—</span>
     <span className="workspace-db-visually-hidden">{t('workspacePages.properties.empty')}</span>
   </span>;
@@ -60,9 +84,10 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   if (property.kind === 'boolean') return <span title={text}><span aria-hidden="true">{value ? '☑' : '☐'}</span>
     <span className="workspace-db-visually-hidden">{text}</span>
   </span>;
-  if (property.kind === 'person') return <span className="workspace-db-person" title={text}>
-    <span className="workspace-db-avatar" aria-hidden="true">{Array.from(text)[0]}</span><span>{text}</span>
-  </span>;
+  if (['person', 'created_by', 'updated_by'].includes(property.kind) && typeof value === 'string') {
+    // The host names a member through the titles; a local user column holds the name itself
+    return <Person id={value} name={Object.hasOwn(titles, value) ? titles[value] : looksLikeId(value) ? undefined : value} />;
+  }
   return <span title={text}>{text}</span>;
 }
 
@@ -201,7 +226,7 @@ function PersonInput({ property, value, onChange, autoFocus, suggestions }: {
     {visible.length > 0 && <div id={list} className="workspace-db-person-options" role="listbox" aria-label={t('workspacePages.properties.userCandidates')}>
       {visible.map(name => <DatabaseButton key={name} type="button" role="option" aria-selected={text === name}
         className="workspace-db-person-option" onClick={() => onChange(name)}>
-        <span className="workspace-db-person"><span className="workspace-db-avatar" aria-hidden="true">{Array.from(name)[0]}</span><span>{name}</span></span>
+        <Person id={name} name={name} />
       </DatabaseButton>)}
     </div>}
     {text && <p className="workspace-db-muted">{t('workspacePages.properties.userFreeInput')}</p>}
@@ -219,14 +244,14 @@ function PlusPersonInput({ value, onChange, autoFocus, candidates }: {
   const text = query.trim().toLocaleLowerCase();
   const visible = candidates.filter(person => !text || person.displayName.toLocaleLowerCase().includes(text)).slice(0, 8);
   return <div className="workspace-db-person-picker">
-    {current && <span className="workspace-db-person"><span className="workspace-db-avatar" aria-hidden="true">{Array.from(current.displayName)[0]}</span><span>{current.displayName}</span></span>}
+    {current && <Person id={current.id} name={current.displayName} />}
     {unknown && <p className="workspace-db-muted">{t('workspacePages.properties.userNotCandidate')}</p>}
     <DatabaseInput type="search" autoFocus={autoFocus} value={query} aria-label={t('workspacePages.properties.userCandidates')}
       placeholder={t('workspacePages.properties.userNamePlaceholder')} onChange={event => setQuery(event.currentTarget.value)} />
     {visible.length > 0 ? <div className="workspace-db-person-options" role="listbox" aria-label={t('workspacePages.properties.userCandidates')}>
       {visible.map(person => <DatabaseButton key={person.id} type="button" role="option" aria-selected={value === person.id}
         className="workspace-db-person-option" onClick={() => onChange(person.id)}>
-        <span className="workspace-db-person"><span className="workspace-db-avatar" aria-hidden="true">{Array.from(person.displayName)[0]}</span><span>{person.displayName}</span></span>
+        <Person id={person.id} name={person.displayName} />
       </DatabaseButton>)}
     </div> : <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
   </div>;

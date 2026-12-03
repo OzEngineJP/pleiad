@@ -11,7 +11,7 @@ import { WorkspaceError, requireValue } from '../workspace-data-core/validation.
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
-import { collabSubscriber } from './live-page.mjs';
+import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
   isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
@@ -146,6 +146,12 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
       return post(`/v1/tenants/${encodeURIComponent(tenantId)}/workspaces/${encodeURIComponent(workspaceId)}`
         + `/pages/${encodeURIComponent(pageId)}/sharing/attachments`, body, signal);
     },
+    // データベースの変更の知らせに使う接続券（Plus の POST .../databases/{id}/connection-ticket）
+    async databaseTicket(databaseId, { signal } = {}) {
+      const { tenantId, workspaceId } = await loadScope();
+      return post(`/v1/tenants/${encodeURIComponent(tenantId)}/workspaces/${encodeURIComponent(workspaceId)}`
+        + `/databases/${encodeURIComponent(databaseId)}/connection-ticket`, {}, signal);
+    },
     // ストレージ（保存容量）。今の範囲の tenant の /storage/usage（読む）だけ
     async storageRequest(method, name, body, { signal } = {}) {
       const { tenantId } = await loadScope();
@@ -175,6 +181,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   }
   const pageSyncScope = async () => ({ scope: await loadScope() });
   const subscribeCollab = connectCollab ? collabSubscriber({ request: (action, body) => app.syncRequest(action, body), connect: connectCollab }) : undefined;
+  const subscribeDatabase = connectCollab ? databaseSubscriber({ ticket: databaseId => app.databaseTicket(databaseId), connect: connectCollab }) : undefined;
 
   const operations = {
     capabilities, workspaces, selectWorkspace, pageSync, pageSyncScope,
@@ -209,6 +216,11 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
       async subscribe({ pageId, generation }, handlers) {
         const scope = await loadScope();
         return subscribeCollab({ ...scope, pageId, generation }, handlers);
+      },
+      /** GET /workspace-data/databaseEvents の本体: 今のワークスペースのデータベースの変更の知らせを聞く。止める関数を返す */
+      async subscribeDatabase(databaseId, onNotice) {
+        const scope = await loadScope();
+        return subscribeDatabase({ ...scope, databaseId }, onNotice);
       },
     } : {}),
   };

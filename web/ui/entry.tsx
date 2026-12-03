@@ -440,9 +440,10 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     // デスクトップ版: 本文はホストの中継で同期し、collab の知らせはホストの SSE で受ける（共同編集）。
     // 複製（Yjs）は最初の画面の束に入れず、ページの領域を開くときに読む（Plus の画面の generated/workspace.mjs と同じ遅さ）
     const transport = createWorkspaceDataTransport();
-    const { hostLivePages } = await import('./data/workspace-live-host.mjs');
+    const { hostLiveDatabases, hostLivePages } = await import('./data/workspace-live-host.mjs');
     const live = hostLivePages(transport);
-    return live ? { ...transport, live } : transport;
+    const liveDatabases = hostLiveDatabases();
+    return { ...transport, ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
   }) {
   // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）
   let transport: Promise<WorkspaceTransport> | undefined;

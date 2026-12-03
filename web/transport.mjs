@@ -143,8 +143,15 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     return request('/session/workspace-page-sync/' + operation, { csrf, body, signal });
   }
 
+  // データベースの変更の知らせに使う接続券（Plus の POST /session/.../databases/{id}/connection-ticket）
+  async function databaseTicket(databaseId, { signal } = {}) {
+    const { csrf, scope } = await loadScope();
+    return request(`/session/tenants/${encodeURIComponent(scope.tenantId)}/workspaces/${encodeURIComponent(scope.workspaceId)}`
+      + `/databases/${encodeURIComponent(databaseId)}/connection-ticket`, { csrf, body: {}, signal });
+  }
+
   // writable: ページ・データベースの書き込みも同じ口（クッキー + CSRF）で送る。読み手（plus-workspace.mjs）が見て、書く操作を開く
-  return { loadSession, loadScope, workspaceRequest, syncRequest, writable: true };
+  return { loadSession, loadScope, workspaceRequest, syncRequest, databaseTicket, writable: true };
 }
 
 /** Read the host's capabilities for the connection that requested them. */

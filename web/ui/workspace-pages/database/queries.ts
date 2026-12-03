@@ -7,6 +7,8 @@ export type DatabaseClient = {
   request(operation: string, input: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<unknown>;
   // The workspace host can advance the scope on reconnect or on an access change.
   scope?: { subscribe(listener: () => void): () => void; getSnapshot(): string | number };
+  // Changes other screens save to a database (Plus's collab notices). Absent with the local store.
+  liveDatabases?: { watch(databaseId: string, onNotice: (notice: { type: string }) => void): () => void };
 };
 
 function createDatabaseState() {
@@ -27,6 +29,21 @@ function stateFor(client: DatabaseClient) {
 /** Makes every database screen of this client read again (a row was deleted or brought back from outside the database screen). */
 export function refreshDatabaseQueries(client: DatabaseClient) {
   stateFor(client).invalidate();
+}
+/**
+ * Reads the open database again when another screen saves a change to it (a row, a column or a view; and after the notices
+ * reconnect, as some may have been missed). A burst of notices reads once.
+ */
+export function useLiveDatabase(client: DatabaseClient, databaseId: string | undefined, delay = 120) {
+  useEffect(() => {
+    if (!databaseId || !client.liveDatabases) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = client.liveDatabases.watch(databaseId, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => refreshDatabaseQueries(client), delay);
+    });
+    return () => { clearTimeout(timer); stop(); };
+  }, [client, databaseId, delay]);
 }
 const noSubscription = () => () => {};
 const defaultScope = () => 0;

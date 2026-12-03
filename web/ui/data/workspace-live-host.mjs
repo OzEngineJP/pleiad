@@ -4,6 +4,28 @@
 import { createLivePages } from '../../../core/plus/live-page.mjs';
 
 /**
+ * デスクトップ版の画面の client.liveDatabases: 開いているデータベースの変更の知らせを、ホストの SSE（GET /workspace-data/databaseEvents）で受ける。
+ * ホストとの間が切れて EventSource がつなぎ直したら、間の知らせを取りこぼしているので { type: 'reconnected' } を渡す。
+ * ホストが Plus の中継を持たない（ローカルのストア）ときは 404 で閉じ、何も届かない
+ * @param {{ EventSource?: typeof EventSource }} [options]
+ */
+export function hostLiveDatabases({ EventSource: Events = globalThis.EventSource } = {}) {
+  if (!Events) return undefined;
+  return {
+    /** @param {string} databaseId @param {(notice: { type: string }) => void} onNotice */
+    watch(databaseId, onNotice) {
+      const events = new Events(`/workspace-data/databaseEvents?database=${encodeURIComponent(databaseId)}`);
+      let opened = false;
+      events.addEventListener('open', () => { if (opened) onNotice({ type: 'reconnected' }); opened = true; });
+      events.addEventListener('message', event => {
+        try { onNotice(JSON.parse(event.data)); } catch { /* 読めない知らせは捨てる */ }
+      });
+      return () => events.close();
+    },
+  };
+}
+
+/**
  * @param {{ requestWorkspace: (operation: string, input: Record<string, unknown>) => Promise<any> }} transport
  * @param {{ EventSource?: typeof EventSource }} [options]
  */

@@ -1,3 +1,11 @@
+:root {
+  --fill-avatar-1: #4a5a8c;
+  --fill-avatar-2: #2f6b6b;
+  --fill-avatar-3: #4f6a3a;
+  --fill-avatar-4: #6d4a78;
+  --fill-avatar-5: #8a4f3a;
+  --fill-avatar-6: #7a5f2a;
+}
 .workspace-db {
   min-inline-size: 0;
   color: var(--ink);
@@ -527,10 +535,19 @@ body.workspace-db-dragging { user-select: none; }
   block-size: 1.5rem;
   border-radius: 50%;
   color: var(--on-fill);
-  background: var(--fill-primary);
+  background: var(--fill-avatar-1);
   font-size: .75rem;
   font-weight: 700;
 }
+/* 頭文字の丸は ID から決めた落ち着いた 6 色（--on-fill に対して 4.5:1 以上。ADR 0362 の --bc* は会話の色なので使わない） */
+.workspace-db .workspace-db-avatar[data-color="2"] { background: var(--fill-avatar-2); color: var(--on-fill); }
+.workspace-db .workspace-db-avatar[data-color="3"] { background: var(--fill-avatar-3); color: var(--on-fill); }
+.workspace-db .workspace-db-avatar[data-color="4"] { background: var(--fill-avatar-4); color: var(--on-fill); }
+.workspace-db .workspace-db-avatar[data-color="5"] { background: var(--fill-avatar-5); color: var(--on-fill); }
+.workspace-db .workspace-db-avatar[data-color="6"] { background: var(--fill-avatar-6); color: var(--on-fill); }
+/* 名前の分からないメンバー: 人の形を弱い字で */
+.workspace-db .workspace-db-avatar[data-none] { background: var(--surface-3); color: var(--ink-weak); }
+.workspace-db .workspace-db-avatar[data-none] .workspace-db-icon { inline-size: .9rem; block-size: .9rem; }
 .workspace-db .workspace-db-person-picker { display: grid; gap: var(--sp-2); }
 .workspace-db .workspace-db-person-options { display: grid; gap: 1px; max-block-size: 12rem; overflow: auto; }
 .workspace-db .workspace-db-person-option {
@@ -622,4 +639,202 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
 
 @media (prefers-reduced-motion: reduce) {
   .workspace-db :is(.workspace-db-view-layout, .workspace-db-detail), .workspace-db-popover { animation: none; }
+}
+
+/* サブアイテム（承認済み 2026-12-03）: 行の字下げ・開閉の印・子の進み具合・行に触れている間だけ出る「＋」「開く」 */
+.workspace-db-indent { flex: none; inline-size: calc(var(--level, 0) * 24px); }
+.workspace-db .workspace-db-chevron {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  min-block-size: 0;
+  padding: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--ink-weak);
+}
+.workspace-db .workspace-db-chevron:hover { background: var(--surface-3); color: var(--ink); }
+.workspace-db-chevron .workspace-db-icon { transition: transform var(--dur) var(--ease-out); }
+.workspace-db-chevron[aria-expanded="false"] .workspace-db-icon { transform: rotate(-90deg); }
+.workspace-db-chevron-space { flex: none; inline-size: 22px; }
+.workspace-db-title-cell > .workspace-db-chevron, .workspace-db-title-cell > .workspace-db-chevron-space { margin-inline-start: var(--sp-1); }
+.workspace-db .workspace-db-title-cell:has(.workspace-db-chevron, .workspace-db-chevron-space) input.wp-title-input { padding-inline-start: var(--sp-1); }
+.workspace-db-progress { flex: none; padding-inline: var(--sp-1); color: var(--ink-weak); font-size: var(--fs-meta); font-weight: 400; font-variant-numeric: tabular-nums; }
+.workspace-db-table-row[data-level], .workspace-db-list li[data-level] { animation: workspace-db-child-in var(--dur) var(--ease-out); }
+@keyframes workspace-db-child-in { from { opacity: 0; } to { opacity: 1; } }
+.workspace-db .workspace-db-table-row { --surface-row: var(--surface-1); }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-stripe] { --surface-row: var(--surface-2); }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-selected] { --surface-row: var(--surface-sel); }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-menu] { --surface-row: var(--surface-hover); }
+.workspace-db-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+  padding-inline-start: var(--sp-1);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+/* 触れている間だけ見せる（行の「…」と同じく、押せる場所は消さない。ポインターが乗れば必ず見えている） */
+.workspace-db :is(.workspace-db-table-row, .workspace-db-list li, .workspace-db-board-lane-header):is(:hover, :focus-within) .workspace-db-row-actions { opacity: 1; }
+.workspace-db-title-cell { position: relative; }
+.workspace-db-title-cell > .workspace-db-row-actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--sp-1);
+  padding-inline-start: var(--sp-3);
+  background: linear-gradient(to right, transparent, var(--surface-row) var(--sp-3));
+}
+.workspace-db .workspace-db-row-actions .workspace-db-action {
+  min-block-size: 24px;
+  padding: 0 6px;
+  border-radius: var(--r-s);
+  background: var(--surface-paper);
+  color: var(--ink-weak);
+  font-size: var(--fs-meta);
+}
+.workspace-db .workspace-db-row-actions .workspace-db-icon-action { min-inline-size: 24px; padding: 0; }
+.workspace-db .workspace-db-row-actions .workspace-db-action:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
+.workspace-db .workspace-db-row-actions .workspace-db-action[aria-current] { color: var(--ink); }
+.workspace-db-list li > .workspace-db-chevron, .workspace-db-list li > .workspace-db-chevron-space { margin-inline-start: var(--sp-1); }
+/* タッチでは触れている間が無いので、行を開く手段の「開く」だけは常に見せ、子を足す「＋」は詳細から。
+   題名に被さらないよう、題名の後ろに並べて印だけにする（読み上げの名前は aria-label） */
+@media (hover: none) {
+  .workspace-db .workspace-db-row-actions { opacity: 1; }
+  .workspace-db .workspace-db-row-actions .workspace-db-icon-action { display: none; }
+  .workspace-db .workspace-db-row-actions .workspace-db-row-action-text { display: none; }
+  .workspace-db .workspace-db-row-actions .workspace-db-action { min-inline-size: 24px; padding: 0; background: transparent; }
+  .workspace-db .workspace-db-title-cell > .workspace-db-row-actions { position: static; flex: none; padding-inline: 0 var(--sp-1); background: none; }
+}
+
+/* ボードの横の帯（ToBe-A）: 列の見出しは上に貼り付け、帯ごとに 1 段の格子。親は帯の見出しになり、カードには出さない */
+.workspace-db-board[data-lanes] { display: block; }
+.workspace-db-board-lanes { display: grid; gap: var(--sp-2); min-inline-size: 0; }
+.workspace-db-board-columns {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(13.5rem, 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-1) 0 var(--sp-2);
+  background: var(--surface-paper);
+}
+.workspace-db-board-lane { display: grid; gap: var(--sp-1); }
+.workspace-db-board-lane-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-block-size: var(--hit);
+  padding: 0 var(--sp-2) 0 var(--sp-1);
+  border-radius: var(--r-s);
+  font-size: var(--fs-ui);
+}
+.workspace-db-board-lane-header:hover { background: var(--surface-hover); }
+.workspace-db-board-lane-header[data-selected] { background: var(--surface-sel); }
+.workspace-db-board-lane-header h3 {
+  min-inline-size: 0;
+  overflow: hidden;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-db-board-lane-header h3[data-unset] { color: var(--ink-weak); }
+.workspace-db-board-lane-header > .workspace-db-row-actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  padding-inline-start: var(--sp-3);
+  background: linear-gradient(to right, transparent, var(--surface-hover) var(--sp-3));
+}
+.workspace-db-board-lane-header[data-selected] > .workspace-db-row-actions { background: linear-gradient(to right, transparent, var(--surface-sel) var(--sp-3)); }
+.workspace-db-board-lane-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(13.5rem, 1fr));
+  gap: var(--sp-3);
+  padding-block: var(--sp-1);
+}
+.workspace-db-board-cell { display: grid; align-content: start; gap: var(--sp-2); min-block-size: var(--hit); border-radius: var(--r-m); }
+.workspace-db-board-cell[data-drop] { background: var(--surface-sel); }
+.workspace-db-board-lanes > .workspace-db-board-add { justify-self: start; }
+.workspace-db-card-parent {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-inline-size: 0;
+  padding: 0 var(--sp-2);
+  color: var(--ink-weak);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+.workspace-db-card-parent > span { overflow: hidden; text-overflow: ellipsis; }
+
+/* 開いた行: 上の帯の親へ戻る道と、詳細の「サブアイテム」 */
+.workspace-db-crumb { display: flex; align-items: center; gap: var(--sp-1); flex: 1; min-inline-size: 0; overflow: hidden; white-space: nowrap; margin-inline-end: auto; }
+.workspace-db-crumb > * { overflow: hidden; text-overflow: ellipsis; }
+.workspace-db .workspace-db-crumb > button { min-block-size: var(--hit); padding: 0 var(--sp-1); border-radius: var(--r-s); background: transparent; color: var(--ink-weak); }
+.workspace-db .workspace-db-crumb > button:hover { background: var(--surface-hover); color: var(--ink); }
+.workspace-db-subitems { margin-block-start: var(--sp-5); }
+.workspace-db-subitems h3 { display: flex; align-items: baseline; gap: var(--sp-2); margin-block-end: var(--sp-2); }
+.workspace-db-subitems ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.workspace-db .workspace-db-subitems li > button, .workspace-db-subitem-draft {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2);
+  inline-size: 100%;
+  min-block-size: var(--hit);
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-s);
+  background: var(--surface-1);
+  font-size: var(--fs-ui);
+  text-align: start;
+}
+.workspace-db .workspace-db-subitems li > button:hover { background: var(--surface-sel); }
+.workspace-db-subitem-draft { grid-template-columns: minmax(0, 1fr); }
+.workspace-db .workspace-db-subitem-draft input { background: transparent; padding-inline: 0; }
+.workspace-db-subitem-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+/* 担当は丸だけ（名前は読み上げにだけ残す） */
+.workspace-db-subitems li .workspace-db-person > span:not(.workspace-db-avatar) {
+  position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap;
+}
+.workspace-db .workspace-db-subitems-add { margin-block-start: var(--sp-1); color: var(--ink-weak); }
+.workspace-db .workspace-db-subitems-add:hover:not(:disabled) { color: var(--ink); }
+
+/* ビューのタブ: 選ばずに長押ししても字が選ばれない。あふれた側の端を薄く消す */
+.workspace-db-view-tabs { user-select: none; -webkit-user-select: none; }
+.workspace-db-view-tabs[data-fade-start] { mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%); }
+.workspace-db-view-tabs[data-fade-end] { mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%); }
+.workspace-db-view-tabs[data-fade-start][data-fade-end] { mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%); }
+.workspace-db-tab-rename { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; padding-inline-start: var(--sp-2); border-radius: var(--r-pill); background: var(--surface-sel); }
+.workspace-db .workspace-db-tab-rename input { inline-size: 10rem; min-block-size: var(--hit); padding-inline: var(--sp-1); background: transparent; }
+
+/* 列の見出しのつまみは、見出しに触れている間・フォーカスがある間だけ */
+.workspace-db .workspace-db-column-box .workspace-db-reorder-handle { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.workspace-db th:is(:hover, :focus-within) .workspace-db-column-box .workspace-db-reorder-handle,
+.workspace-db .workspace-db-column-box .workspace-db-reorder-handle:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+
+/* 階層のある表の題名は、字下げ・開閉・進み具合の分を取る（狭い幅では下の 244px） */
+.workspace-db-table[data-tree] { --workspace-db-title-min: 300px; }
+
+@media (max-width: 700px) {
+  .workspace-db-indent { inline-size: calc(var(--level, 0) * 20px); }
+  .workspace-db .workspace-db-chevron, .workspace-db-chevron-space { inline-size: 32px; block-size: 32px; }
+  /* 行の間の「＋」は狭い幅では出さない（題名の幅を取らない）。行の追加はツールバーの「新規」から */
+  .workspace-db-table .workspace-db-insert { display: none; }
+  .workspace-db-table[data-tree] { --workspace-db-title-min: 244px; }
+  .workspace-db .workspace-db-table .workspace-db-row-order { inline-size: 1.5rem; }
+  .workspace-db-board[data-lanes] .workspace-db-board-lanes { min-inline-size: calc(4 * 216px + 3 * var(--sp-3)); }
+  .workspace-db-board-columns, .workspace-db-board-lane-grid { grid-template-columns: repeat(var(--columns), 216px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-db .workspace-db-chevron .workspace-db-icon,
+  .workspace-db :is(.workspace-db-row-actions, .workspace-db-column-box .workspace-db-reorder-handle) { transition: none; }
+  .workspace-db :is(.workspace-db-table-row[data-level], .workspace-db-list li[data-level]) { animation: none; }
 }

@@ -213,7 +213,7 @@ export function normalizeView(database, view, describe) {
   requireValue(isObject(view) && isId(view.id) && isText(view.name) && viewKinds.includes(view.kind), 'Invalid view');
   const { id, name, kind, settings = {} } = view;
   requireValue(isObject(settings), 'Invalid view settings');
-  const { columns, columnWidths, titleName, filters = [], sorts = [], propertyId, groupBy, conversation } = settings;
+  const { columns, columnWidths, titleName, filters = [], sorts = [], propertyId, groupBy, subItems, conversation } = settings;
   requireValue(Array.isArray(filters) && Array.isArray(sorts), 'Invalid filters or sorts');
   const result = {
     filters: filters.map(entry => {
@@ -256,6 +256,12 @@ export function normalizeView(database, view, describe) {
   if (groupBy !== undefined) {
     known(database, groupBy);
     result.groupBy = groupBy;
+  }
+  // Sub-items nest rows under the row a relation of the database to itself points at
+  if (subItems !== undefined) {
+    const property = known(database, subItems);
+    requireValue(property.kind === 'relation' && property.databaseId === database.id, 'Invalid sub-items column');
+    result.subItems = subItems;
   }
   if (conversation !== undefined) {
     requireValue(typeof conversation === 'boolean', 'Invalid conversation setting');
@@ -430,6 +436,8 @@ export function projectView(database, rows, view, read, { offset = 0, limit = In
   const conditions = filters.map(filter => [known(database, filter.propertyId), filter]);
   const order = sorts.map(sort => [known(database, sort.propertyId), sort.direction]);
   const cell = (row, id) => read(database, row, id);
+  // The lanes and the parent of each row are read even from a column the view hides
+  const shown = [...new Set([...columns, ...[groupBy, view.settings.subItems].filter(id => id && id !== 'title')])];
   const candidates = rows.filter(row => conditions.every(([property, filter]) => matches(property, cell(row, property.id).value, filter)));
   candidates.sort((a, b) => {
     for (const [property, direction] of order) {
@@ -451,8 +459,9 @@ export function projectView(database, rows, view, read, { offset = 0, limit = In
   });
   const groups = new Map();
   const result = candidates.slice(offset, offset + limit).map(row => {
-    const values = Object.fromEntries(columns.map(id => [id, cell(row, id)]));
-    const groupProperty = groupBy ?? (view.kind === 'board' ? propertyId : undefined);
+    const values = Object.fromEntries(shown.map(id => [id, cell(row, id)]));
+    // A board's columns follow its column setting; its groupBy makes lanes, which the screen draws from the rows
+    const groupProperty = view.kind === 'board' ? propertyId : groupBy;
     if (groupProperty) {
       const value = cell(row, groupProperty).value;
       const key = JSON.stringify(value);

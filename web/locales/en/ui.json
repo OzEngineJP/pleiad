@@ -5673,7 +5673,18 @@
       "board": "Board",
       "list": "List",
       "calendar": "Calendar",
-      "defaultTable": "Table"
+      "defaultTable": "Table",
+      "subItems": "Sub-items",
+      "noSubItems": "Off",
+      "newParentRelation": "Create a parent item property",
+      "parentName": "Parent item",
+      "lanes": "Swimlanes",
+      "menu": "Menu for {{name}}",
+      "copyName": "{{name}} copy",
+      "rename": "Rename",
+      "duplicate": "Duplicate",
+      "delete": "Delete",
+      "deleted": "Deleted the view \"{{name}}\""
     },
     "database": {
       "actions": "Database actions",
@@ -5713,7 +5724,19 @@
       "unavailable": "The database is unavailable or has been deleted.",
       "newDatabase": "New database",
       "create": "Add new database",
-      "addStatus": "+ Status"
+      "addStatus": "+ Status",
+      "addSubItem": "Add a sub-item to {{row}}",
+      "addSubItemShort": "Add sub-item",
+      "open": "Open",
+      "expandRow": "Show the sub-items of {{row}}",
+      "collapseRow": "Hide the sub-items of {{row}}",
+      "progress": "{{done}} of {{total}} done",
+      "childCount": "{{count}} sub-items",
+      "subItems": "Sub-items",
+      "subItemName": "Sub-item name",
+      "noParent": "No parent",
+      "backToParent": "Back to the parent {{row}}",
+      "parentNamed": "Parent: {{row}}"
     },
     "transfer": {
       "importTitle": "Import",
@@ -5895,7 +5918,8 @@
         "purple": "Purple",
         "pink": "Pink",
         "red": "Red"
-      }
+      },
+      "member": "Member"
     },
     "pages": {
       "title": "Pages",

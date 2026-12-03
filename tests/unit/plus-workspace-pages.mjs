@@ -374,7 +374,7 @@ export default async function (t) {
 
     // データベースの定義の保存: 画面は定義まるごとを送る。中継は今の定義との差を、Plus の addProperty / changeProperty / saveView に分ける
     const definitionOf = () => fake.withStore(store => store.getDatabase({ id: databaseId }));
-    const definitionWrites = ['addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions'];
+    const definitionWrites = ['addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions', 'deleteView'];
     const writesSince = start => fake.state.operations.slice(start).filter(item => definitionWrites.includes(item.operation));
     const marker = () => fake.state.operations.length;
     const first = await ok('getDatabase', { id: databaseId });
@@ -558,6 +558,34 @@ export default async function (t) {
     t.ok('アイコンを外すと changeOptions から icon が消え、保存後も外れる',
       clearedIcon?.operation === 'changeOptions' && clearedIcon.body.options[0].icon === undefined
       && definitionOf().properties.find(property => property.id === addedStatus.id).options[0].icon === undefined);
+    // ビューのグループ分け・サブアイテム・削除は、それを持つと答える新しい Plus（groupBy・subItems・viewDelete: true）にだけ送る
+    fake.state.viewEdits = true;
+    const viewPlus = await ok('capabilities', {});
+    t.ok('groupBy・subItems・viewDelete を持つ Plus なら capabilities にそれぞれ true が載る',
+      viewPlus.groupBy === true && viewPlus.subItems === true && viewPlus.viewDelete === true);
+    const parentId = randomUUID();
+    const beforeParent = await ok('getDatabase', { id: databaseId });
+    const withParent = await ok('saveDatabase', { id: databaseId, ifRevision: beforeParent.revision, views: beforeParent.views,
+      properties: [...beforeParent.properties, { id: parentId, name: '親アイテム', kind: 'relation', databaseId, multiple: false }] });
+    const parentColumn = withParent.ids[parentId];
+    const nestMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: withParent.revision, properties: withParent.properties,
+      views: withParent.views.map(view => view.id === addedBoard.id
+        ? { ...view, settings: { ...view.settings, groupBy: parentColumn, subItems: parentColumn } } : view) });
+    const [nestView] = writesSince(nestMark);
+    const nested = definitionOf().views.find(view => view.id === addedBoard.id);
+    t.ok('サブアイテムとボードの横のまとまり（groupBy）は saveView の設定で送り、読み戻せる',
+      nestView?.operation === 'saveView' && nestView.body.settings.subItems === parentColumn && nestView.body.settings.groupBy === parentColumn
+      && nested.settings.subItems === parentColumn && nested.settings.groupBy === parentColumn);
+    const beforeDelete = await ok('getDatabase', { id: databaseId });
+    const deleteMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: beforeDelete.revision, properties: beforeDelete.properties,
+      views: beforeDelete.views.filter(view => view.id !== addedBoard.id) });
+    const [removal] = writesSince(deleteMark);
+    t.ok('定義から外したビューは deleteView 1 回で消す（ほかのビュー・列には触れない）',
+      writesSince(deleteMark).length === 1 && removal.operation === 'deleteView' && removal.body.viewId === addedBoard.id
+      && !definitionOf().views.some(view => view.id === addedBoard.id));
+    fake.state.viewEdits = false;
     fake.state.optionIcons = false;
     fake.state.rename = false;
     fake.state.optionEdits = false;

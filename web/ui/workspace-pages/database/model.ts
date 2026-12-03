@@ -73,6 +73,8 @@ export type ViewSettings = {
   sorts: Sort[];
   propertyId?: string;
   groupBy?: string;
+  // A relation column of the database to itself: rows nest under the row it points at (their parent)
+  subItems?: string;
   conversation?: boolean;
 };
 export type View = { id: string; name: string; kind: ViewKind; settings: ViewSettings };
@@ -224,6 +226,9 @@ export function timeOf(value?: DateValue | null, timeZone = Intl.DateTimeFormat(
   if (!value || 'date' in value) return '';
   return new Intl.DateTimeFormat(undefined, { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value.instant));
 }
+/** A member id the host gave no name for (a UUID or a long opaque id), as opposed to a name typed in a local user column */
+export const looksLikeId = (value: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) || /^[A-Za-z0-9_-]{20,}$/.test(value);
 export function displayValue(property: Property, value: Value, titles: Record<string, string> = {}, compact = false): string {
   if (value === null) return '';
   if (property.kind === 'select' || property.kind === 'multi_select') {
@@ -234,7 +239,9 @@ export function displayValue(property: Property, value: Value, titles: Record<st
     Object.hasOwn(titles, id) ? [rowTitle(titles[id])] : []).join('、');
   if (property.kind === 'file') return (Array.isArray(value) ? value : []).flatMap(id =>
     Object.hasOwn(titles, id) ? [titles[id]] : []).join('、');
-  if (['person', 'created_by', 'updated_by'].includes(property.kind) && typeof value === 'string') return titles[value] ?? value;
+  if (['person', 'created_by', 'updated_by'].includes(property.kind) && typeof value === 'string') {
+    return titles[value] || (looksLikeId(value) ? t('workspacePages.properties.member') : value);
+  }
   // A rollup's percentages are fractions (0.25 for a quarter), shown as Notion shows them
   if (property.kind === 'rollup' && property.operation.startsWith('percent_') && typeof value === 'number') {
     return numberFormat.format(Math.round(value * 1000) / 10) + '%';

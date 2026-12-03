@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
-import { collabDocumentName, encodeAwarenessFrame, encodeFrame, frameReader, readAwareness } from '../../core/plus/collab-feed.mjs';
+import { collabDocumentName, databaseDocumentName, encodeAwarenessFrame, encodeFrame, frameReader, readAwareness } from '../../core/plus/collab-feed.mjs';
 import { propertyKinds } from '../../core/workspace-data-core/database.mjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
@@ -200,6 +200,9 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     rename: false,        // true なら、列の名前を変えられる（renameProperty。capabilities に propertyRename: true）新しい Plus を真似る
     optionEdits: false,   // true なら、選択肢の一覧を置き換えられる（changeOptions。capabilities に propertyOptions: true）新しい Plus を真似る
     optionIcons: false,   // true なら、選択肢のアイコンを保存できる（capabilities に propertyOptionIcons: true）新しい Plus を真似る
+    // true なら、ビューの設定の groupBy・subItems を保存でき、ビューを消せる（deleteView。capabilities に groupBy・subItems・viewDelete: true）新しい Plus を真似る。
+    // false の古い Plus は、ビューの設定の groupBy・subItems を捨てる
+    viewEdits: false,
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
     session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
@@ -230,7 +233,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   const via = req => viaSession(req) ? { session: true } : {};
   const reject = (res, status, code, extra = {}, headers = {}) => send(res, status, { version: 1, code, ...extra }, headers);
   const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'createDatabase', 'createRow',
-    'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions']);
+    'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions', 'deleteView']);
   // Plus の定義の操作は、1 回ごとに ifRevision（今の revision と同じ整数）を要る。違えば 409
   const atRevision = (store, body) => {
     const current = store.getDatabase({ id: body.databaseId });
@@ -354,10 +357,22 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       const current = atRevision(store, body);
       const id = body.viewId ?? crypto.randomUUID();
       if (body.viewId && !current.views.some(view => view.id === body.viewId)) throw new WorkspaceError('NOT_FOUND', 'view');
-      const view = { id, name: body.name, kind: body.kind, settings: body.settings };
+      const { groupBy, subItems, ...older } = body.settings ?? {};
+      const settings = state.viewEdits ? body.settings : older;
+      const view = { id, name: body.name, kind: body.kind, settings };
       store.saveDatabase({ id: body.databaseId, properties: stored(current.properties),
         views: body.viewId ? current.views.map(old => old.id === id ? view : old) : [...current.views, view], ifRevision: current.revision });
-      return { id, name: view.name, kind: view.kind, settings: body.settings };
+      return { id, name: view.name, kind: view.kind, settings };
+    },
+    // 新しい Plus のビューの削除（state.viewEdits）。最後の 1 つは 400 last_view（本物の Plus と同じ）
+    deleteView: (store, body) => {
+      if (!state.viewEdits) throw new WorkspaceError('INVALID', 'operation');
+      const current = atRevision(store, body);
+      if (!current.views.some(view => view.id === body.viewId)) throw new WorkspaceError('NOT_FOUND', 'view');
+      if (current.views.length < 2) throw new WorkspaceError('INVALID', 'last_view');
+      const saved = store.saveDatabase({ id: body.databaseId, properties: stored(current.properties),
+        views: current.views.filter(view => view.id !== body.viewId), ifRevision: current.revision });
+      return { deleted: true, revision: saved.revision ?? store.getDatabase({ id: body.databaseId }).revision };
     },
     // 新しい Plus の列の名前の変更（state.rename）。古い Plus はこの操作を持たない
     renameProperty: (store, body) => {
@@ -433,7 +448,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     capabilities: () => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
       return { propertyKinds: kinds(), ...(state.allKinds && { personCandidates: true }), ...(state.rename && { propertyRename: true }), ...(state.optionEdits && { propertyOptions: true }),
-        ...(state.optionIcons && { propertyOptionIcons: true }) };
+        ...(state.optionIcons && { propertyOptionIcons: true }),
+        ...(state.viewEdits && { groupBy: true, subItems: true, viewDelete: true }) };
     },
     parseFormula: (store, body) => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
@@ -516,8 +532,31 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       if (writes.has(operation) && workspace.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (structural.has(operation) && workspace.role === 'guest') throw new WorkspaceError('FORBIDDEN', 'role');
       if (!operations[operation]) throw new WorkspaceError('INVALID', 'operation');
-      return operations[operation](store, body, workspace);
+      const result = operations[operation](store, body, workspace);
+      tellDatabase(store, workspace, operation, body, result);
+      return result;
     }, operation);
+  });
+  // データベースの変更の知らせ（Plus の collab の database_row・database_schema）。開いているデータベースの購読者に届く
+  const schemaOperations = new Set(['addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions', 'deleteView']);
+  function tellDatabase(store, workspace, operation, body, result) {
+    const scope = { tenantId: workspace.tenantId, workspaceId: workspace.workspaceId };
+    if (schemaOperations.has(operation)) collab.notifyDatabase({ ...scope, databaseId: body.databaseId }, { type: 'database_schema' });
+    else if (operation === 'createRow' || operation === 'updateRow') {
+      const row = store.getRow({ id: result.id });
+      collab.notifyDatabase({ ...scope, databaseId: row.databaseId }, { type: 'database_row', rowId: row.id, version: row.version });
+    }
+  }
+  // データベースの変更の知らせに使う接続券（Plus の POST .../databases/{id}/connection-ticket）。読むだけの券
+  plus.route('POST', new RegExp('^/(?:v1|session)/tenants/[^/]+/workspaces/[^/]+/databases/[^/]+/connection-ticket$'), async (req, res, url) => {
+    const [, , , tenant, , workspace, , databaseId] = url.pathname.split('/').map(decodeURIComponent);
+    return handle(req, res, (store, body, found) => {
+      state.operations.push({ operation: 'database.ticket', databaseId, authorization: req.headers.authorization, ...via(req) });
+      if (tenant !== found.tenantId || workspace !== found.workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
+      store.getDatabase({ id: databaseId });
+      return { document: databaseDocumentName({ tenantId: tenant, workspaceId: workspace, databaseId }),
+        token: collab.ticket({ uid: state.session.uid, name: state.session.name, access: 'read' }), expiresAt: Date.now() + 60_000, access: 'read' };
+    }, 'database.ticket', 200, () => workspaces.get(tenant) ?? primary);
   });
   // 共有の添付の口（Plus の page-sharing-routes の POST .../pages/{pageId}/sharing/attachments）。画面の添付はこれで上げる。
   // 種類は中身から決める（png・jpeg・webp 以外は octet-stream）。同じ requestId の再送は、前と同じ添付を返す
@@ -673,6 +712,14 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
         if (control.paused) return;
         const name = collabDocumentName(scope);
         const frame = encodeFrame(name, 5, JSON.stringify({ version: 1, scope, ...message }));
+        control.notices.push({ name, message });
+        for (const socket of control.sockets) if (socket.name === name) socket.ws.send(frame);
+      },
+      /** データベースの知らせ（Plus と同じく、包まない {type, rowId?, version?}） */
+      notifyDatabase(scope, message) {
+        if (control.paused) return;
+        const name = databaseDocumentName(scope);
+        const frame = encodeFrame(name, 5, JSON.stringify(message));
         control.notices.push({ name, message });
         for (const socket of control.sockets) if (socket.name === name) socket.ws.send(frame);
       },

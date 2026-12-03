@@ -115,7 +115,9 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - propertyChange: 今ある列の種類の変更と、数式・関係・集計の中身の編集。capabilitiesWithPlus が、種類を答える Plus のときだけ true にする
  *   （それより古い Plus・つながらないときは false。印が無い = ローカルのストアは出す）
  * - columnWidths: 列の幅（Plus のビューの設定が幅を持たない）
- * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
+ * - groupBy: 「グループ分け」の項目（ボードでは横のまとまり）。capabilitiesWithPlus が、groupBy: true と答える Plus のときだけ true にする
+ * - subItems: 「サブアイテム」（同じデータベースを指す関係の列で、行を親子に並べる）。capabilitiesWithPlus が、subItems: true と答える Plus のときだけ出す
+ * - viewDelete: ビューの「削除」。capabilitiesWithPlus が、viewDelete: true と答える Plus のときだけ出す
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
  * - transfer: データベースの「インポート」「エクスポート」の入口（取り込み・書き出しの操作が無い）
  * - rowReorderEnd: 行を末尾へ移す操作。Plus の updateRow は beforeId（どの行の前か）だけなので false。
@@ -133,6 +135,8 @@ export const pagesCapabilities = Object.freeze({
   propertyEdit: false,
   columnWidths: false,
   groupBy: false,
+  subItems: false,
+  viewDelete: false,
   filterContains: ['text', 'multi_select'],
   transfer: false,
   rowReorderEnd: false,
@@ -168,7 +172,10 @@ export async function capabilitiesWithPlus(tenant, ask) {
   const kinds = offeredKinds.filter(kind => offered.includes(kind) && (kind !== 'person' || answer.personCandidates === true));
   return { ...base, propertyKinds: [...base.propertyKinds, ...kinds], propertyChange: true,
     ...(answer.propertyRename === true && { propertyRename: true }), ...(answer.propertyOptions === true && { propertyOptions: true }),
-    ...(answer.propertyOptionIcons === true && { propertyOptionIcons: true }) };
+    ...(answer.propertyOptionIcons === true && { propertyOptionIcons: true }),
+    // ビューのグループ分け・サブアイテム（settings.groupBy・subItems）と、ビューの削除（deleteView）
+    ...(answer.groupBy === true && { groupBy: true }), ...(answer.subItems === true && { subItems: true }),
+    ...(answer.viewDelete === true && { viewDelete: true }) };
 }
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
@@ -467,7 +474,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   }
 
   // 定義の保存。画面は定義まるごとを送るので、今の定義との差を Plus の個別の操作に分けて順に出す。
-  // 順は 列の名前を変える → 選択肢の一覧を置き換える → 列を足す → 列の種類を変える → ビューを足す／直す（ビューが新しい列を使うため）。
+  // 順は 列の名前を変える → 選択肢の一覧を置き換える → 列を足す → 列の種類を変える → ビューを足す／直す（ビューが新しい列を使うため）→ ビューを消す。
   // Plus の操作は 1 回ごとに ifRevision を要り、1 回ごとに revision が進むので、毎回読み直して次へ渡す。
   // Plus が決める新しい列・ビューの id は、画面の id との対応 ids にして返す（画面が開き直すのに使う）。
   async function saveDatabase({ id, properties, views, ifRevision }, { send }) {
@@ -475,8 +482,8 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
       && Number.isSafeInteger(ifRevision) && ifRevision >= 1, 'Invalid database definition');
     const current = await send('getDatabase', { id });
     if (current.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Database definition changed');
-    const plan = planDefinition(current, { properties, views }, fail, { rename: true, options: true });
-    if (!plan.renames.length && !plan.options.length && !plan.adds.length && !plan.kinds.length && !plan.views.length) {
+    const plan = planDefinition(current, { properties, views }, fail, { rename: true, options: true, groupBy: true, subItems: true, viewDelete: true });
+    if (!plan.renames.length && !plan.options.length && !plan.adds.length && !plan.kinds.length && !plan.views.length && !plan.deletes.length) {
       return { ...current, ids: {} };
     }
     // 列の名前の変更は renameProperty、選択肢の編集は changeOptions を持つと答える Plus だけ（古い Plus には 1 つも書く前に断る）。
@@ -487,7 +494,14 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
       const before = current.properties.find(property => property.id === change.id)?.options ?? [];
       return change.options.some(option => option.icon) || before.some(option => option.icon);
     }) || [...plan.adds, ...plan.kinds].some(change => change.choices.some(choice => choice.icon));
-    const answer = plan.renames.length || plan.options.length || choosing || iconChange ? await send('capabilities', {}).catch(() => null) : null;
+    // ビューのグループ分け・サブアイテム・削除は、groupBy・subItems・viewDelete: true と答える Plus だけ（古い Plus は設定を捨て、消す口が無い）
+    const grouping = plan.views.some(view => view.settings.groupBy !== undefined);
+    const nesting = plan.views.some(view => view.settings.subItems !== undefined);
+    const answer = plan.renames.length || plan.options.length || choosing || iconChange || grouping || nesting || plan.deletes.length
+      ? await send('capabilities', {}).catch(() => null) : null;
+    if (grouping && answer?.groupBy !== true) fail('UNSUPPORTED', 'The groupBy view setting is not available with this Pleiad Plus');
+    if (nesting && answer?.subItems !== true) fail('UNSUPPORTED', 'The subItems view setting is not available with this Pleiad Plus');
+    if (plan.deletes.length && answer?.viewDelete !== true) fail('UNSUPPORTED', 'Deleting a view is not available with this Pleiad Plus');
     if (plan.renames.length && answer?.propertyRename !== true) fail('UNSUPPORTED', 'Renaming a column is not available with this Pleiad Plus');
     if (plan.options.length && answer?.propertyOptions !== true) {
       fail('UNSUPPORTED', 'Editing select options is not available with Pleiad Plus pages yet');
@@ -527,6 +541,8 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
           settings: settingsWithIds(view.settings, ids) });
         ids[view.screenId] = saved.id;
       }
+      // ビューを消すのは、残すビューを保存した後（最後の 1 つを消さないよう、足すビューが先に入る）
+      for (const viewId of plan.deletes) await write('deleteView', { viewId });
       return { ...latest, ids };
     } catch (error) {
       if (!applied) throw error;

@@ -711,6 +711,39 @@ function optionTests(t, s) {
   t.ok('文字の並べ替えは日本語の自然な順（数字は数の大きさで並ぶ。Plus の plus.natural_ja と同じ）', true);
 }
 
+function subItemTests(t, s) {
+  const status = uuid(), parent = uuid(), table = uuid(), board = uuid();
+  const [todo, done] = [uuid(), uuid()];
+  const created = s.createDatabase({ title: 'サブアイテム', properties: [
+    { id: status, name: '状態', kind: 'select', options: [{ id: todo, label: '未着手' }, { id: done, label: '完了', color: 'green' }] }] }).database;
+  const withParent = s.saveDatabase({ id: created.id, ifRevision: created.revision,
+    properties: [...created.properties, { id: parent, name: '親アイテム', kind: 'relation', databaseId: created.id, multiple: false }],
+    views: [
+      { id: table, name: '表', kind: 'table', settings: { columns: ['title', status], subItems: parent } },
+      { id: board, name: 'ボード', kind: 'board', settings: { propertyId: status, groupBy: parent, subItems: parent } },
+    ] });
+  const epic = s.createRow({ databaseId: created.id, title: '親', cells: { [status]: todo } });
+  const story = s.createRow({ databaseId: created.id, title: '子', cells: { [status]: done, [parent]: [epic.id] } });
+  const shown = s.getView({ databaseId: created.id, viewId: table });
+  assert.deepEqual(shown.rows.find(row => row.id === story.id).values[parent].value, [epic.id]);
+  t.ok('サブアイテムの列は、ビューが列を隠していても行の値に入る（画面が親子を組む）', true);
+  const lanes = s.getView({ databaseId: created.id, viewId: board });
+  assert.deepEqual(lanes.groups.map(group => group.value).sort(), [done, todo].sort());
+  assert.equal(lanes.relatedTitles[epic.id], '親');
+  t.ok('ボードの列は列の設定（propertyId）で分け、groupBy の関係は横のまとまりとして行の値で返す', true);
+  const other = s.createDatabase({ title: '別の表', properties: [] }).database;
+  const foreign = uuid();
+  const later = s.getDatabase({ id: withParent.id });
+  assert.throws(() => s.saveDatabase({ id: later.id, ifRevision: later.revision,
+    properties: [...later.properties, { id: foreign, name: '別', kind: 'relation', databaseId: other.id, multiple: false }],
+    views: [{ ...later.views[0], settings: { ...later.views[0].settings, subItems: foreign } }, later.views[1]] }), code('INVALID'));
+  t.ok('サブアイテムには、同じデータベースを指す関係の列だけを選べる', true);
+  assert.throws(() => s.saveDatabase({ id: later.id, ifRevision: later.revision, properties: later.properties, views: [] }), code('INVALID'));
+  assert.throws(() => s.saveDatabase({ id: later.id, ifRevision: later.revision,
+    properties: later.properties.filter(property => property.id !== parent), views: later.views }), /Unknown property/);
+  t.ok('ビューを全部は消せず、サブアイテムに使っている列は設定を外さずには消せない', true);
+}
+
 export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-data-'));
   const dir = path.join(root, 'original'), copyDir = path.join(root, 'copy'), restoreDir = path.join(root, 'restore');
@@ -724,6 +757,7 @@ export default async function (t) {
     const attachmentId = transferTests(t, s, copy, fixture);
     databaseViewEditingTests(t, s, page);
     optionTests(t, s);
+    subItemTests(t, s);
     fs.mkdirSync(path.join(root, 'trash'));
     trashTests(t, path.join(root, 'trash'));
     fs.mkdirSync(path.join(root, 'kinds'));
