@@ -28,10 +28,22 @@ import { mountConversationSideTools } from '../../web/ui/side-tools/panel.mjs';
 import { mountLinkStatus } from '../../web/ui/side-tools/LinkStatus';
 import { setupLinkMenu } from '../../web/link-menu.mjs';
 import { createPageRequestHandler, createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
+import { fileMenuItems } from '../../web/file-actions.mjs';
+import { Menu } from '../../web/ui/components/Menu';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 afterEach(cleanup);
+
+test('file actions use the shared menu icons and activate the chosen file action', () => {
+  const run = vi.fn();
+  const items = fileMenuItems({ path: '/work/readme.md', kind: 'file' }, { osActions: false, run });
+  render(<Menu items={items} anchor={{ x: 0, y: 0 }} onClose={() => {}} />);
+  const save = screen.getByRole('menuitem', { name: 'files.menu.save' });
+  expect(save.querySelector('svg')).not.toBeNull();
+  fireEvent.click(save);
+  expect(run).toHaveBeenCalledWith('save');
+});
 
 test('address suggestions keep input focus and open the keyboard selection', async () => {
   vi.useFakeTimers();

@@ -18,8 +18,7 @@ const isHtml = path => /\.html?$/i.test(String(path ?? ''));
 export function fileMenuItems(target, { osActions, canUse = true, run, defaultAppAllowed = false, platform = globalThis.navigator?.platform ?? '' }) {
   const directory = target.kind === 'directory';
   const item = (label, action) => {
-    const icon = el('span');
-    icon.innerHTML = ({ reveal:folderIcon, external:openInBrowserIcon, default:openInBrowserIcon,
+    const icon = ({ reveal:folderIcon, external:openInBrowserIcon, default:openInBrowserIcon,
       copy:copyIcon, copyRelative:copyIcon, save:downloadIcon, use:fileIcon })[action];
     return { label, icon, onClick: () => run(action) };
   };

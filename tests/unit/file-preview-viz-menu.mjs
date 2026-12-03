@@ -53,7 +53,7 @@ export default async function (t) {
   const items = list => list.filter(item => !item.sep);
   const labels = list => items(list).map(item => item.label).join('、');
   // どの項目にも絵が付く（絵の名前の import 漏れは、ここで例外か空の絵になる）
-  const drawn = list => items(list).every(item => item.icon?._html);
+  const drawn = list => items(list).every(item => item.icon?.startsWith('<svg'));
   try {
     t.ok('ページの準備前にも可視化カードは端末の操作が許されていることを取得できる', visualizationOsAllowed());
     const viz = { hash: HASH, entry: 'index.html', title: 'グラフ' };

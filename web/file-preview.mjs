@@ -700,8 +700,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       await openSaved();
     }
   }
-  const menuIconOf = markup => { const icon = el('span'); icon.innerHTML = markup; return icon; };
-  const vizItem = (label, action, markup, target) => ({ label, icon:menuIconOf(markup), onClick:() => runViz(action, target) });
+  const vizItem = (label, action, icon, target) => ({ label, icon, onClick:() => runViz(action, target) });
   /** 可視化のメニュー。row: 新しいタブの行の ⋯ / card: 会話のカードの ⋯ / saved: 保存版のタブの ⋮。OS の操作は元のパスの記録があるものに出す（消えたものは押すと「元のファイルが見つかりません」。記録自体が無いもの・remote には出さない） */
   function vizMenuItems(target, { osActions: allowed = osActions(), variant = 'row' } = {}) {
     const hasPath = typeof target.path === 'string' && target.path.length > 0;
