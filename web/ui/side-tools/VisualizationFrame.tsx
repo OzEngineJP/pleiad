@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { t } from '../../i18n.mjs';
 import { releaseConfirmedPreview } from '../../preview-confirm.mjs';
-import { browserEmbedded, unavailablePreview } from '../../remote/browser-view.mjs';
-import { loadVisualizationFrame } from '../../visualize-frame.mjs';
+import { loadVisualizationFrame, visualizationUnavailableNotice } from '../../visualize-frame.mjs';
 
 export type VisualizationFrameProps = {
   content: string;
@@ -21,7 +20,8 @@ export function VisualizationFrame({ content, title, fill, conversation, bundle 
     loadVisualizationFrame(frame, content, { conversation, bundle: { hash, entry } });
     return () => releaseConfirmedPreview(frame);
   }, [content, conversation, hash, entry]);
-  if (browserEmbedded) return <p>{unavailablePreview()}</p>;
+  const unavailable = visualizationUnavailableNotice();
+  if (unavailable !== null) return <p>{unavailable}</p>;
   return <iframe ref={frameRef} className={fill ? 'visualize-frame visualize-fill' : 'visualize-frame'}
     title={title || t('timeline.present.kind.visualization')} />;
 }

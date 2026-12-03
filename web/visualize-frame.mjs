@@ -4,7 +4,10 @@
 import { t } from './i18n.mjs';
 import { visualizationDocument } from './visualize-document.mjs';
 import { confirmedPreview, currentPreviewPolicy } from './preview-confirm.mjs';
+import { browserEmbedded, unavailablePreview } from './remote/browser-view.mjs';
 export { VISUALIZE_CSP, visualizationDocument } from './visualize-document.mjs';
+
+export const visualizationUnavailableNotice = () => browserEmbedded ? unavailablePreview() : null;
 
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('message', event => {
   // cross-origin の iframe の上では親の要素に :hover が付かない。枠の中の橋の「触れている」の報告で
