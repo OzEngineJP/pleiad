@@ -1101,6 +1101,7 @@
     "changedFiles": "Changed files",
     "wtHere": "Here",
     "wtUnmerged": "Not merged",
+    "wtLeftover": "Not removed",
     "wtBusy": "In use",
     "wtPlain": "Outside Pleiad",
     "committed": "Committed",

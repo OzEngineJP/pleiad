@@ -1088,6 +1088,7 @@
     "changedFiles": "変わったファイル",
     "wtHere": "ここ",
     "wtUnmerged": "未取り込み",
+    "wtLeftover": "消せずに残っています",
     "wtBusy": "使用中",
     "wtPlain": "Pleiad の外",
     "committed": "コミット済み",

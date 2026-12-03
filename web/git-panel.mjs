@@ -364,7 +364,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   function refreshWorktreeActions() {
     worktreeList?.update(worktreeProps());
   }
-  const badge = (w) => (w.kind === 'here' ? ['here', t('git.wtHere')] : w.kind === 'left' ? ['wait', t('git.wtUnmerged')] : w.kind === 'busy' ? ['', t('git.wtBusy')] : w.kind === 'plain' ? ['', t('git.wtPlain')] : ['', '']);
+  const badge = (w) => (w.kind === 'here' ? ['here', t('git.wtHere')] : w.kind === 'left' ? ['wait', !w.leftover?.reason || w.leftover.reason === 'unmerged' ? t('git.wtUnmerged') : t('git.wtLeftover')] : w.kind === 'busy' ? ['', t('git.wtBusy')] : w.kind === 'plain' ? ['', t('git.wtPlain')] : ['', '']);
   function worktreeProps() {
     const base = st.wt?.base?.branch ?? 'main';
     const rows = st.wt?.rows.map((w, i) => {
