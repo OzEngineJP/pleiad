@@ -378,7 +378,17 @@ export default async function (t) {
       historyRow: (m) => { const r = mk("div", "m"); r.textContent = m?.text ?? ""; return r; },
       renderPresent: () => mk("div", "m"),
       spine: () => mk("svg", "spine"),
-      mountHistoryBodies: undefined, historyBodies: undefined,
+      mountHistoryBodies: undefined,
+      historyBodies: {
+        assistant(target, text) {
+          const body = mk("div", "body");
+          body.dataset.raw = text;
+          body.textContent = text;
+          target.append(body);
+        },
+        older() {},
+        commit() {},
+      },
       isBusy: () => false, isLoadingSession: () => false, isEditing: () => false,
       currentSession: () => "c-inst", backendVocab: () => null,
       loadOlderHistory, joinOlder,

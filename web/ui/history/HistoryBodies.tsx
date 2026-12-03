@@ -16,6 +16,7 @@ import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLo
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 import { HistoryIcon, ToolElapsed, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
 import { DelegateDetails, DelegateOpen, type DelegateCardData } from './DelegateCard';
+import { OlderHistory } from './HistoryWait';
 import { Tabs } from '../components/Tabs';
 import { t } from './history-text';
 
@@ -116,6 +117,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
+    older(target: HTMLElement, kind: ComponentProps<typeof OlderHistory>['kind'], onRetry: () => void) {
+      projector(target)(<OlderHistory kind={kind} onRetry={onRetry} />);
+    },
     tips(target: HTMLElement, tips: BranchTip[], selected: string, pick: (id: string) => void,
       navigate: (event: KeyboardEvent, id: string) => void) {
       projector(target)(<BranchTips tips={tips} selected={selected} pick={pick} navigate={navigate} />);

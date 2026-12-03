@@ -8,7 +8,7 @@
 //   child.place(w)                          wrap 済みの行を筋に置く
 import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
-import { renderAssistantMarkdown, renderToolCall, applyToolResult } from "./render.mjs";
+import { renderToolCall, applyToolResult } from "./render.mjs";
 import { lazyInputOf } from "./tool-input-lazy.mjs";
 import { Bundle, splitToolCalls } from "./tool-bundle.mjs";
 import { isComputerTool } from "./computer-use.mjs";
@@ -147,18 +147,6 @@ export function createHistoryPane(hooks) {
       else log.scrollTop = scrollAt;
     };
   }
-
-  /** 履歴を読み込む間の骨組みの行（開くとき全体に・上へ戻って前の発言を読むとき先頭に出す） */
-  function historySkeletons() {
-    return [[42, 62], [35, 78, 54]].map((widths) => {
-      const lines = el('div', 'history-lines');
-      for (const width of widths) { const line = el('span', 'history-line'); line.style.width = `${width}%`; lines.append(line); }
-      const skeleton = el('div', 'm history-skeleton');
-      skeleton.append(lines);
-      return skeleton;
-    });
-  }
-
 
   /**
    * 履歴を描く。from 以降の添字（messages の mi）だけ。返すのは足した要素。
@@ -387,10 +375,7 @@ export function createHistoryPane(hooks) {
       });
       if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null, { projectTool: historyBodies, deferred: true }));
       node.append(...toolNodes(cards, subagentToolsOf(m.backend ?? backend ?? activeBackendId())));
-      if (m.text) {
-        if (historyBodies) historyBodies.assistant(node, m.text, refs);
-        else { const body = el("div", "body"); body.dataset.raw = m.text; body.innerHTML = renderAssistantMarkdown(m.text, refs); node.append(body); }
-      }
+      if (m.text) historyBodies.assistant(node, m.text, refs);
     }
     // 読むだけの筋は data-uuid を持たない（持つと ⋯ のメニューが分岐・編集を出す）。検索から開いたとき発言へ送る目印だけ別に付ける（revealMessage の inModal）
     if (readonly && m.uuid && node) node.dataset.hitUuid = m.uuid;
@@ -426,15 +411,8 @@ export function createHistoryPane(hooks) {
     const restore = olderEl?.isConnected || kind ? holdReading() : null;
     olderEl?.remove();
     const box = el('div', 'older-load');
-    if (kind === 'loading') {
-      box.setAttribute('aria-busy', 'true');
-      box.append(el('div', 'older-note', t('pending.olderLoading')), ...historySkeletons());
-    } else if (kind === 'failed') {
-      const retry = el('button', 'older-retry', t('pending.retry'));
-      retry.type = 'button';
-      retry.onclick = () => { olderFail = null; loadOlder(); };
-      box.append(el('div', 'older-note', t('pending.olderFailed')), retry);
-    } else box.append(el('div', 'older-note', t('pending.olderStart')));
+    if (kind === 'loading') box.setAttribute('aria-busy', 'true');
+    historyBodies.older(box, kind, () => { olderFail = null; loadOlder(); });
     olderEl = box;
     thread.querySelector(':scope > .spine')?.after(box);
     restore?.();

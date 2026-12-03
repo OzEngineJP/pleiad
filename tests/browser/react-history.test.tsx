@@ -19,6 +19,7 @@ import { createHistoryApprovals, mountSecretRequest } from '../../web/history-ap
 import { toolNodes } from '../../web/channels/thread-tools.mjs';
 import { terminalView, updateTerminal } from '../../web/terminal.mjs';
 import { SystemMessage } from '../../web/ui/history/SystemMessage';
+import { OlderHistory } from '../../web/ui/history/HistoryWait';
 import { ScheduledOutbox } from '../../web/ui/history/ScheduledOutbox';
 import { makeBranchRow } from '../../web/branch-view.mjs';
 import { createClientInterrupt, interruptLineText } from '../../web/interrupt.mjs';
@@ -130,6 +131,21 @@ test('saved commands fold their output and empty shell results omit exit codes',
   expect(view.getByText('出力なし')).toBeTruthy();
   expect(view.container.querySelector('details')).toBeNull();
   expect(view.container.textContent).not.toContain('exit');
+});
+
+test('older history keeps its loading, retry and beginning states', () => {
+  const retry = vi.fn();
+  const view = render(<OlderHistory kind="loading" onRetry={retry} />);
+  expect(view.getByText(t('pending.olderLoading'))).toBeTruthy();
+  const lines = Array.from(view.container.querySelectorAll<HTMLElement>('.history-line'), line => line.style.width);
+  expect(lines).toEqual(['42%', '62%', '35%', '78%', '54%']);
+  view.rerender(<OlderHistory kind="failed" onRetry={retry} />);
+  expect(view.getByText(t('pending.olderFailed'))).toBeTruthy();
+  fireEvent.click(view.getByRole('button', { name: t('pending.retry') }));
+  expect(retry).toHaveBeenCalledTimes(1);
+  view.rerender(<OlderHistory kind="start" onRetry={retry} />);
+  expect(view.getByText(t('pending.olderStart'))).toBeTruthy();
+  expect(view.queryByRole('button')).toBeNull();
 });
 
 test('system notices preserve closed details, timestamps and URL-only links', () => {
