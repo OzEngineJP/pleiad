@@ -7,3 +7,4 @@ web/vendor/mermaid/*.min.js binary
 bin/pleiad text eol=lf
 bin/pleiad.cmd text eol=crlf
 .githooks/pre-commit text eol=lf
+.githooks/commit-msg text eol=lf

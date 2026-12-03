@@ -1,2 +1,3 @@
 #!/bin/sh
+node scripts/lint-decisions.mjs --staged || exit $?
 exec node tests/lint-design.mjs --staged-fonts

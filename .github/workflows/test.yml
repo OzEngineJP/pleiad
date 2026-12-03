@@ -23,10 +23,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  decision-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Check the document tree and Git trailers
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -n "$BASE" ]; then
+            if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+              BASE=$(git rev-parse "$HEAD^")
+            fi
+            npm run lint:decisions -- --range "$BASE" "$HEAD"
+          else
+            npm run lint:decisions
+          fi
+
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
   test:
-    # 定期実行は safe-storage-macos と ui-perf が受け持つ。
+    needs: decision-ledger
+    # 定期実行の試験は safe-storage-macos と ui-perf が受け持つ。
     if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
@@ -89,6 +116,7 @@ jobs:
           retention-days: 30
 
   ui:
+    needs: decision-ledger
     if: github.event_name != 'schedule'
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
     runs-on: ubuntu-24.04
@@ -126,6 +154,7 @@ jobs:
           fi
 
   ui-perf:
+    needs: decision-ledger
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
     runs-on: ubuntu-24.04
@@ -181,6 +210,7 @@ jobs:
   # main ↔ utilityProcess の橋渡し（desktop/secret-bridge.cjs）を通して暗号化・復号が往復するか、
   # 暗号化できない環境（Linux で鍵束が無い = basic_text）では平文に切り替えて理由を出すかを見る。ウィンドウは出さない。
   safe-storage:
+    needs: decision-ledger
     if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
@@ -235,14 +265,15 @@ jobs:
   # shard の数や matrix を変えても ci-gate は直さなくてよい。`needs` が全部 success のときだけ走るので、落ちた・飛ばされた shard があればこのジョブは走らない。
   # needs の一覧は、push で回るほかのジョブ全部と一致させる（tests/unit/release-ci-gate.mjs が突き合わせる）
   test-summary:
-    needs: [test, safe-storage, ui]
+    needs: [decision-ledger, test, safe-storage, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo "test、safe-storage、ui の全部のジョブが通った"
+      - run: echo "decision-ledger、test、safe-storage、ui の全部のジョブが通った"
 
   # macOS の Keychain 側。リリース時の検査に加え、週次と手動でも確かめる。
   safe-storage-macos:
+    needs: decision-ledger
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 21 * * 0')
     runs-on: macos-latest
     timeout-minutes: 15

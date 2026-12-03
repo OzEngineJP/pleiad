@@ -1,0 +1,12 @@
+{
+  "host": { "decisions": 0, "specBytes": 0 },
+  "web": { "decisions": 0, "specBytes": 0 },
+  "desktop": { "decisions": 0, "specBytes": 0 },
+  "mobile": { "decisions": 0, "specBytes": 0 },
+  "remote-relay": { "decisions": 0, "specBytes": 0 },
+  "command-line": { "decisions": 0, "specBytes": 0 },
+  "design-tokens": { "decisions": 0, "specBytes": 1181 },
+  "public-site": { "decisions": 0, "specBytes": 0 },
+  "delivery": { "decisions": 0, "specBytes": 0 },
+  "repository": { "decisions": 0, "specBytes": 0 }
+}

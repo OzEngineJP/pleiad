@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { generateDesignTokens } from '../../scripts/generate-design-tokens.mjs';
 
 export const name = 'design-tokens';
-export const title = 'デザイントークンの CSS と配布用のファイルが一致する';
+export const title = '配布用のデザイントークンは一つの CSS から生成する';
 
 export default function (t) {
   generateDesignTokens({ check: true });
