@@ -61,7 +61,8 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
 
   function build() {
     const node = el('div', 'cp');
-    const surface = mountSurface(node, { translate: t, onOperate });
+    const rippleRef = { current: null };
+    const surface = mountSurface(node, { translate: t, onOperate, rippleRef });
     const part = name => node.querySelector('.cp-' + name);
     const screen = part('screen'), img = part('frame');
     if (unifiedHeader) { node.classList.add('bu-panel'); node.prepend(unifiedHeader); }
@@ -73,7 +74,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
       const w = Number(metadata?.deviceWidth), h = Number(metadata?.deviceHeight);
       if (w > 0 && h > 0) { const ratio = `${Math.round(w)} / ${Math.round(h)}`; if (screen.style.aspectRatio !== ratio) screen.style.aspectRatio = ratio; }
     };
-    return { node, profileSlot, screen, img, sink, fit, ghost: part('ghost'), surface };
+    return { node, profileSlot, screen, img, sink, fit, ghost: part('ghost'), surface, rippleRef };
   }
 
   async function onOperate() {
@@ -89,6 +90,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
     if (!inputOptions || unifiedInput || !parts) return;
     unifiedInput = createScreencastInput({ surface: parts.screen, img: parts.img, getFrame: () => parts.sink.frame, phone: inputOptions.phone(),
       showMenu: inputOptions.showMenu,
+      onRipple: (x, y) => parts?.rippleRef.current?.(x, y),
       // AI のタブは引き継ぐまで見るだけ（web/browser-unify.mjs が決める）
       viewOnly: () => inputOptions.viewOnly?.() === true, onBlocked: () => inputOptions.onBlocked?.(),
       send: input => {
@@ -193,7 +195,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
     if (surfaceLanguage === lang && surfaceState && Object.keys(next).every(key => next[key] === surfaceState[key])) return;
     surfaceState = next;
     surfaceLanguage = lang;
-    parts.surface.update({ translate: t, onOperate, ...next });
+    parts.surface.update({ translate: t, onOperate, rippleRef: parts.rippleRef, ...next });
   }
 
   function paint() {

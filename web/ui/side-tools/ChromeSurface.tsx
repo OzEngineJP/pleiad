@@ -1,4 +1,6 @@
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Button } from '../components/Button';
+import { ChromeTapRings, type ChromeTapRingsProps } from './ChromeControlFeedback';
 import type { SideToolsTranslation } from './translations';
 import './chrome-surface.css';
 
@@ -14,9 +16,30 @@ export type ChromeSurfaceProps = {
   stale?: boolean;
   pinned?: boolean;
   loading?: boolean;
+  rippleRef?: Ref<(x: number, y: number) => void>;
 };
 
-export function ChromeSurface({ translate: t, onOperate, localPage, noWindow, ended, suspended, canOperateHere, lag, stale, pinned, loading }: ChromeSurfaceProps) {
+function ScreencastRipples({ rippleRef }: Pick<ChromeSurfaceProps, 'rippleRef'>) {
+  const [rings, setRings] = useState<ChromeTapRingsProps['rings']>([]);
+  const nextId = useRef(0);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useLayoutEffect(() => {
+    const active = timers.current;
+    return () => { for (const timer of active) clearTimeout(timer); active.clear(); };
+  }, []);
+  useImperativeHandle(rippleRef, () => (x, y) => {
+    const id = ++nextId.current;
+    setRings(current => [...current, { id, left: `${x}px`, top: `${y}px` }]);
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      setRings(current => current.filter(ring => ring.id !== id));
+    }, 600);
+    timers.current.add(timer);
+  }, []);
+  return <ChromeTapRings rings={rings} className="b2-ripple" />;
+}
+
+export function ChromeSurface({ translate: t, onOperate, localPage, noWindow, ended, suspended, canOperateHere, lag, stale, pinned, loading, rippleRef }: ChromeSurfaceProps) {
   return <>
     <div className={ended ? 'cp-screen ended' : 'cp-screen'} tabIndex={localPage ? -1 : 0} role={localPage ? undefined : 'img'}
       aria-label={t('browser.chromeWindow.screenUnified')} hidden={noWindow && !localPage} data-pinned={pinned ? '' : undefined}>
@@ -39,6 +62,7 @@ export function ChromeSurface({ translate: t, onOperate, localPage, noWindow, en
       <div className="cp-pin" aria-hidden="true">
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7" /></svg>
       </div>
+      <ScreencastRipples rippleRef={rippleRef} />
     </div>
     <div className="cp-empty" hidden={!noWindow || localPage}>{t('browser.chromeWindow.none')}</div>
   </>;

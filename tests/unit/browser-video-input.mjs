@@ -134,11 +134,12 @@ export default async function (t) {
     surface.setPointerCapture = () => {};
     const img = new N('img'); img.naturalWidth = 800; img.naturalHeight = 600; img.getBoundingClientRect = surface.getBoundingClientRect;
     const frame = { metadata: { deviceWidth: 800, deviceHeight: 600 } };
-    const sent = [], errors = [], opened = []; let menu = null, copyInfo = { text: '選択', editable: false, link: null }, menuInfo = copyInfo;
+    const sent = [], errors = [], opened = [], ripples = []; let menu = null, copyInfo = { text: '選択', editable: false, link: null }, menuInfo = copyInfo;
     const input = createScreencastInput({ surface, img, phone: false, getFrame: () => frame,
       send: value => { sent.push(value); const info = value.type === 'copy' ? copyInfo : value.type === 'menu' ? menuInfo : value.type === 'cursor' ? { cursor: 'pointer' } : null; return Promise.resolve(info ? { info } : {}); },
       showMenu: (x, y, items, title) => { menu = { x, y, items, title }; },
       openLink: url => opened.push(url),
+      onRipple: (x, y) => ripples.push([x, y]),
       onError: error => errors.push(error) });
     const pointer = (type, x, y, stamp, extra = {}) => surface.dispatchEvent({ type, target: img, button: 0, pointerId: 1, clientX: x, clientY: y, timeStamp: stamp, ...extra });
     const key = (key, extra = {}) => { let prevented = false; surface.dispatchEvent({ type: 'keydown', target: surface, key, preventDefault() { prevented = true; }, ...extra }); return prevented; };
@@ -158,6 +159,7 @@ export default async function (t) {
       for (let i = 0; i < 3; i++) { pointer('pointerdown', 60, 60, 2000 + i * 150, { pointerType: 'mouse' }); pointer('pointerup', 60, 60, 2020 + i * 150, { pointerType: 'mouse' }); }
       await sleep(0);
       t.ok('続けた押しは 2・3 回と数える', sent.map(v => v.clicks).join() === '1,2,3');
+      t.ok('クリックした位置の表示を映像の枠内の座標で渡す', JSON.stringify(ripples) === '[[60,60],[60,60],[60,60]]');
       sent.length = 0;
       pointer('pointerdown', 400, 400, 2600, { pointerType: 'mouse' }); pointer('pointerup', 400, 400, 2620, { pointerType: 'mouse' });
       await sleep(0);

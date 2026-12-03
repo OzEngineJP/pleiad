@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createChromeControlView } from '../../web/chrome-control.mjs';
 import { createFrameSink } from '../../web/screencast-frame.mjs';
 import { createBrowserViews } from '../../web/ui/side-tools/browserPresentation';
+import { type ChromeSurfaceProps } from '../../web/ui/side-tools/ChromeSurface';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -53,7 +54,8 @@ test('tap rings keep their projected position and expire without replacing the o
   vi.useFakeTimers();
   const { overlay, ring } = mount();
   const host = document.createElement('div');
-  const props = { translate: (key: string) => key, onOperate: async () => {} };
+  const rippleRef = createRef<(x: number, y: number) => void>();
+  const props: ChromeSurfaceProps = { translate: (key: string) => key, onOperate: async () => {}, rippleRef };
   const views = createBrowserViews(createRoot);
   let surface!: ReturnType<typeof views.mountChromeSurface>;
   act(() => { surface = views.mountChromeSurface(host, props); });
@@ -65,6 +67,9 @@ test('tap rings keep their projected position and expire without replacing the o
     sink.push({ type: 'mark', seq: 3 });
     sink.push({ seq: 4, data: 'AQ==' });
     act(() => ring(300, -5, { width: 400, height: 20 }));
+    act(() => rippleRef.current?.(12, 24));
+    const ripple = host.querySelector<HTMLElement>('.b2-ripple')!;
+    expect([ripple.style.left, ripple.style.top]).toEqual(['12px', '24px']);
     const first = overlay.querySelector<HTMLElement>('.cc-ring')!;
     expect([first.style.left, first.style.top]).toEqual(['75%', '0%']);
     expect(overlay.getAttribute('aria-hidden')).toBe('true');
@@ -74,6 +79,7 @@ test('tap rings keep their projected position and expire without replacing the o
     expect(overlay.firstElementChild).toBe(first);
     act(() => surface.update({ ...props, stale: true }));
     expect(host.querySelector('.cp-frame')).toBe(img);
+    expect(host.querySelector('.b2-ripple')).toBe(ripple);
     expect(host.querySelector('.cc-overlay')).toBe(overlay);
     expect(img.getAttribute('src')).toBe('data:image/jpeg;base64,AQ==');
     expect(onMark).toHaveBeenCalledWith(3);
@@ -81,6 +87,7 @@ test('tap rings keep their projected position and expire without replacing the o
     img.dispatchEvent(new Event('load'));
     expect(onAck).toHaveBeenCalledWith(4);
     act(() => vi.advanceTimersByTime(400));
+    expect(host.querySelector('.b2-ripple')).toBeNull();
     expect(overlay.firstElementChild).toBe(second);
     act(() => vi.advanceTimersByTime(300));
     expect(overlay.childElementCount).toBe(0);

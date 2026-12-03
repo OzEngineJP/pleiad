@@ -16,8 +16,9 @@ export function ChromeControlBanner({ text, label, busy, onResume }: ChromeContr
 
 export type ChromeTapRingsProps = {
   rings: { id: number; left: string; top: string }[];
+  className?: string;
 };
 
-export function ChromeTapRings({ rings }: ChromeTapRingsProps) {
-  return rings.map(({ id, left, top }) => <span key={id} className="cc-ring" style={{ left, top }} />);
+export function ChromeTapRings({ rings, className = 'cc-ring' }: ChromeTapRingsProps) {
+  return rings.map(({ id, left, top }) => <span key={id} className={className} style={{ left, top }} aria-hidden="true" />);
 }

@@ -23,7 +23,7 @@ export function framesPerSecond(times, now) {
  * viewOnly() が真の間（AI のタブ。引き継ぐまで）は、クリック・タップ・キー・ホイール・メニューをページへ送らず、人の操作にも数えない。
  * 触れたときは onBlocked() を呼ぶ（行の [引き継ぐ] を強調する）。拡大・移動（手元だけ）とカーソルの問い合わせは今までどおり。
  */
-export function createScreencastInput({ surface, img, getFrame, send = () => {}, phone = false, onError = () => {}, showMenu = null, openLink = null, viewOnly = () => false, onBlocked = () => {} }) {
+export function createScreencastInput({ surface, img, getFrame, send = () => {}, phone = false, onError = () => {}, showMenu = null, openLink = null, viewOnly = () => false, onBlocked = () => {}, onRipple = () => {} }) {
   ensureBrowserControlStyles();
   surface.classList.add('b2-input-surface'); surface.tabIndex = 0;
   img.draggable = false;
@@ -45,8 +45,8 @@ export function createScreencastInput({ surface, img, getFrame, send = () => {},
   const phoneInput = createPhoneInput({ surface, phone, onError, viewOnly, getRect: rect, getKeyboardRect: () => { const box = rect(); return { ...box, top: box.top - keyboardPan }; }, getMetadata: metadata,
     send: value => { flushTap(); return transmit(value); }, onPan: offset => { keyboardPan = offset; transform(); }, onCopy: cut => copySelection(cut) });
   function ripple(event) {
-    const box = surface.getBoundingClientRect(), ring = document.createElement('span'); ring.className = 'b2-ripple'; ring.style.left = `${event.clientX - box.left}px`; ring.style.top = `${event.clientY - box.top}px`;
-    surface.append(ring); setTimeout(() => ring.remove(), 600);
+    const box = surface.getBoundingClientRect();
+    onRipple(event.clientX - box.left, event.clientY - box.top);
   }
   listen(surface, 'pointerdown', event => {
     if (event.target !== surface && event.target !== img) return;
