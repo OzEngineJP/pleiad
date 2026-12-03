@@ -43,7 +43,9 @@ CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通�
 
 `Evaluation release` の `publish` が正式版・先行版を公開すると、`plus-app-release` のジョブが Plus の `app-release.yml` をすぐ起こす。版は名指しせず、Plus 側が公開済みの最新を `APP_RELEASE_CHANNEL` の範囲で選ぶ。古いタグのやり直しで本番が後戻りしないようにするためと、ベータを拾うかどうかの判断を Plus 側の 1 か所に残すため。Plus の毎時の定時は、通知が取りこぼされたときの予備として残す。
 
-通知に使う秘密は 1 つだけ。GitHub の fine-grained personal access token を、resource owner `OzEngineJP`、repository access は `OzEngineJP/pleiad-plus` の 1 件だけ、repository permissions は **Actions: Read and write** のみ（Contents・Pull requests なし）で作る。リリースの通知（`plus-app-release`）は Environment `release` の secret `PLUS_ACTIONS_TOKEN` を読む。トークンの値はワークフロー・ログ・報告に書かない。期限が切れたら同じ権限で作り直して更新する。リリースの通知は、secret が無い・起こせないときも警告だけにして公開を失敗にしない（Plus の毎時の定時が拾う）。`plus-app-release` も `release-ci-gate` の試験でジョブの形（publish の後・権限なし・秘密 1 つ）を確かめている。
+`core/workspace-data-core/**` が main で変わると、`plus-workspace-data-sync.yml` が Plus の `vendor-sync.yml` を起こす。Plus は起動時点の Pleiad main からパッケージを作り、中身が変わったときに計算の試験を通してから Plus の main に反映する。通知元のコミットは記録に使う。
+
+通知に使う秘密は 1 つだけ。GitHub の fine-grained personal access token を、resource owner `OzEngineJP`、repository access は `OzEngineJP/pleiad-plus` の 1 件だけ、repository permissions は **Actions: Read and write** のみ（Contents・Pull requests なし）で作る。リリースの通知（`plus-app-release`）は Environment `release` の secret を読み、共通パッケージの更新通知（`plus-workspace-data-sync.yml`）は Repository secret を読む。どちらも既存の `PLUS_ACTIONS_TOKEN` を使う。トークンの値はワークフロー・ログ・報告に書かない。期限が切れたら同じ権限で作り直して両方を更新する。リリースの通知は、secret が無い・起こせないときも警告だけにして公開を失敗にしない（Plus の毎時の定時が拾う）。`plus-app-release` も `release-ci-gate` の試験でジョブの形（publish の後・権限なし・秘密 1 つ）を確かめている。
 
 ## 利用者の操作
 
