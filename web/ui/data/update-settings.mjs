@@ -139,6 +139,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
 
 /** @param {State} state @param {boolean} installing @param {import('../frame/types').Translate} translate */
 export function updateProgress(state, installing, translate) {
+  // i18n-dynamic: ui:updates.stage.
   const applying = installing || state.phase === 'installing';
   const downloading = state.phase === 'downloading';
   const progress = typeof state.progress === 'number' && Number.isFinite(state.progress)

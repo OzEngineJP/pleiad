@@ -190,7 +190,7 @@ export function createClientSettings(dependencies) {
       lock: onboarding.lock,
       hasUpdate(available) {
         $('settings').classList.toggle('has-update', available);
-        $('settings').title = t(available ? 'updates.settingsHasUpdate' : 'app.settings');
+        $('settings').title = available ? t('updates.settingsHasUpdate') : t('app.settings');
       },
       focusSettings: () => $('settings').focus(),
       presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')),

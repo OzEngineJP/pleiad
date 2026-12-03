@@ -15,8 +15,12 @@ export type PlusInboxProps = {
   onAskTake?: (id: string) => void; onCancelTake?: () => void;
 };
 
-const doneText: Record<string, string> = { taken: 'settings.plus.inboxTaken', dropped: 'settings.plus.inboxDropped', gone: 'settings.plus.inboxGone' };
-const errorText: Record<string, string> = { local_changed: 'settings.plus.inboxLocalChanged', not_applied: 'settings.plus.inboxNotApplied' };
+const doneText: Record<string, () => string> = {
+  taken: () => t('settings.plus.inboxTaken'), dropped: () => t('settings.plus.inboxDropped'), gone: () => t('settings.plus.inboxGone'),
+};
+const errorText: Record<string, () => string> = {
+  local_changed: () => t('settings.plus.inboxLocalChanged'), not_applied: () => t('settings.plus.inboxNotApplied'),
+};
 
 function InboxLoading() {
   return <p className="rm-wait" role="status">
@@ -65,7 +69,7 @@ export function PlusInbox({ items = [], open, details = {}, results = {}, renewe
           {isOpen && <div className="inx-b">
             {renewed[id] && <p className="rm-warn inx-renewed">{t('settings.plus.inboxRenewed')}</p>}
             {detail ? <InboxDetail detail={detail} /> : <InboxLoading />}
-            {error && <p className="rm-err">{Object.hasOwn(errorText, error) ? t(errorText[error]) : error}</p>}
+            {error && <p className="rm-err">{Object.hasOwn(errorText, error) ? errorText[error]() : error}</p>}
             {confirmBinary ? <div className="rm-confirm">
               <p>{t('settings.plus.inboxBinaryConfirm')}</p>
               <div className="rm-acts">
@@ -78,7 +82,7 @@ export function PlusInbox({ items = [], open, details = {}, results = {}, renewe
                 onClick={() => detail?.binary ? onAskTake?.(id) : onTake?.(id)}>{t('settings.plus.inboxTake')}</Button>
             </div>}
           </div>}
-          <p className="inx-done rm-sub" hidden={!done}>{done && t(Object.hasOwn(doneText, done) ? doneText[done] : doneText.gone)}</p>
+          <p className="inx-done rm-sub" hidden={!done}>{done && (Object.hasOwn(doneText, done) ? doneText[done]() : doneText.gone())}</p>
         </div>;
       })}</div>}
   </div>;
