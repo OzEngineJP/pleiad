@@ -221,6 +221,8 @@ window.ready=true;
     await page.locator('.b2-control .b2-action').click();
     check('the held row returns control to the AI', (await page.evaluate(() => window.sent)).some(c => c.command === 'chromeResume' && c.args.sessionId === 'one'));
     await page.evaluate(() => { ui.onEvent({ type:'tab:holder', sessionId:'one', targetId:'web', holder:'ai' }); });
+    await page.locator('.b2-control').waitFor({ state:'hidden' });
+    await page.locator('#browserEntry .entry-paused').waitFor({ state:'detached' });
     check('the row and the mark go away once no human tab remains', await page.locator('.b2-control').isHidden() && await page.locator('#browserEntry .entry-paused').count() === 0);
     await page.setViewportSize({ width:1280, height:720 });
     await page.evaluate(() => ui.onEvent({ type:'tab:info', sessionId:'one', targetId:'web2', title:'Third again' }));
