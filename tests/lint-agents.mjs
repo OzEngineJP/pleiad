@@ -385,7 +385,7 @@ export const ALLOWED = [
   { file: 'core/hooks-copy.mjs', expect: 'nativeHooks', reason: 'Hooks の設定を別エージェントの形に写すときの対象（native だけ）' },
   { file: 'core/hook-adapter.mjs', expect: 'nativeHooks', reason: 'Hooks の機構を持つエージェントだけを扱う単独ファイル（import しない）' },
   { file: 'core/hooks-unify.mjs', expect: 'nativeHooks', reason: 'Hooks の統合で native 側の鍵を扱う一覧' },
-  { file: 'core/hooks-agents.mjs', expect: 'nativeHooks', reason: '旧「Pleiad がそろえる」から移すとき、作業場所の Hooks の行で止める相手（作業場所の定義を自分で持つエージェント = HOOK_AGENTS。ADR 0338）' },
+  { file: 'core/hooks-agents.mjs', expect: 'nativeHooks', reason: '旧「Pleiad がそろえる」から移すとき、作業場所の Hooks の行で止める相手（作業場所の定義を自分で持つエージェント = HOOK_AGENTS）' },
   { file: 'web/hooks-card.mjs', expect: 'nativeHooks', reason: 'Hooks の機構を持つエージェントの欄（HOOK_AGENTS）' },
   // 互換エンドポイント（capabilities.compatEndpoints: true のエージェントだけ）
   { file: 'web/compat-presets.mjs', expect: 'compatEndpoints', reason: '互換エンドポイントの preset の対象' },
@@ -405,7 +405,7 @@ export const ALLOWED = [
   { file: 'core/ply-instructions.mjs', ids: ['claude', 'codex'], reason: 'LEGACY_AGENTS: 前の版の選択肢（固定の組。今の選択肢は REGISTERABLE_AGENT_IDS から引く）' },
   { file: 'core/computer-use/apps.mjs', ids: ['claude', 'codex'], reason: 'computer-use が起動したと見なす CLI の実行ファイル名（プロセス名との照合）' },
   { file: 'core/ops/mcp.mjs', ids: ['claude', 'codex', 'devin'], reason: 'MCP の操作が扱える形式（core/mcp-config.mjs と同じ 3 形式）' },
-  { file: 'core/hooks-agents.mjs', ids: ['grok', 'devin'], reason: 'compat: Claude の設定の Hooks を自分で取り込むエージェントの取り込みの止め方（Grok の互換・Devin の取り込み。ADR 0338）' },
+  { file: 'core/hooks-agents.mjs', ids: ['grok', 'devin'], reason: 'compat: Claude の設定の Hooks を自分で取り込むエージェントの取り込みの止め方（Grok の互換・Devin の取り込み）' },
   { file: 'site/main.js', ids: ['claude', 'codex'], reason: 'デモの描画のためのチップの表（対応エージェントの名簿ではない）' },
   { file: 'site/tools/build-site.mjs', ids: ['claude', 'antigravity'], reason: 'サイトのロゴの素材名（openai はロゴのファイル名でエージェントの id ではない）' },
   { file: 'site/tools/check-i18n.mjs', ids: ['claude', 'antigravity'], reason: '英語版の {name} 置き換えの素材名（openai はロゴのファイル名でエージェントの id ではない）' },

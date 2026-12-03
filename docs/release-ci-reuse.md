@@ -1,7 +1,7 @@
 # リリースでの main の CI の結果の使い方
 
 タグの `Evaluation release`（`.github/workflows/evaluation-release.yml`）は、同じ commit の main の CI（`.github/workflows/test.yml` の push の run）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。
-CI が赤ければ公開しない。使える成功が無ければ、今までどおり release の中で `npm test` を全部回す（[ADR 0130](adr/0130-release-reuses-main-ci.md)）。
+CI が赤ければ公開しない。使える成功が無ければ、今までどおり release の中で `npm test` を全部回す。
 
 ## 流れ
 
@@ -41,7 +41,7 @@ test.yml に push で回るジョブを足したら、`test-summary` の `needs`
 
 ## CI の流し直しと、取り消さない push
 
-- test.yml の `npm test` の脚（shard ごとの `node tests/run.mjs --jobs 2 --retry-failed 1 --shard k/N`）と、release の fallback の全部のテスト（`release-tests`。こちらは shard に分けない）は、**落ちた suite だけを新しい worker で 1 回流し直す**。通ればそのジョブは success で終わるので、この照合は何も変えずに `reuse` と読む（ジョブの結論だけを見る。警告の注釈は結論を変えない）。2 回目も落ちたジョブは `failure` で、今までどおり赤（[ADR 0162](adr/0162-ci-retry-failed-suites.md)）。
+- test.yml の `npm test` の脚（shard ごとの `node tests/run.mjs --jobs 2 --retry-failed 1 --shard k/N`）と、release の fallback の全部のテスト（`release-tests`。こちらは shard に分けない）は、**落ちた suite だけを新しい worker で 1 回流し直す**。通ればそのジョブは success で終わるので、この照合は何も変えずに `reuse` と読む（ジョブの結論だけを見る。警告の注釈は結論を変えない）。2 回目も落ちたジョブは `failure` で、今までどおり赤。
 - 流し直したことは、ジョブの警告の注釈（`::warning`）とジョブのまとめ（step summary）に、どの suite が 1 回目のどの判定で落ちたかと一緒に残る。`test-timings-*` の成果物の `suites[].retried` にも入る。リリースの前後で気になったら、test.yml の run のまとめを見る。
 - test.yml の `concurrency` は、PR だけ古い run を止める。main への push と手動の起動は、group を commit ごとに分けて取り消さない（タグを打った commit の run が後の push で `cancelled` になって `fallback` に落ち、release が全部のテストを回し直すのを避ける）。
 - `--shard` の分け方は、OS ごとの重みの表（`tests/suite-weights.win32.json`・`tests/suite-weights.linux.json`）で決まる。重みは分け方のためだけで、表が古くても全部の suite がちょうど 1 つの shard に入ることは変わらない（偏ると 1 つの shard が長くなるだけ。更新は [dev-verification.md](dev-verification.md)）。

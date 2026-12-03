@@ -95,7 +95,7 @@ async page => {
   check(await page.locator('#botView .bp-av .bot-face-svg').count() === 1, '頭の顔は色の顔（64px）');
   check(await page.locator('#botView .bp-av .bp-av-edit[aria-hidden="true"]').count() === 1 && await page.locator('#botView .bp-av button').count() === 0, '鉛筆は常時表示する飾りで、アバターが単一のボタン');
   check(await page.locator('#botName').inputValue() === 'Owl' && await page.locator('#botView .bp-folders').isVisible() && await page.locator('#botView .bp-memory').isVisible(), 'DM の見出しから開く bot のページには、フォルダーと記憶がある');
-  check(await page.locator('#botView .bp-usage').count() === 0 && !(await page.locator('#botView').innerText()).includes('今週'), 'bot 専用の使用量（今週）は出さない（ADR 0357）');
+  check(await page.locator('#botView .bp-usage').count() === 0 && !(await page.locator('#botView').innerText()).includes('今週'), 'bot 専用の使用量（今週）は出さない');
   const activity = page.getByRole('switch', { name: '自発的な活動' });
   await activity.waitFor();
   check(await activity.getAttribute('aria-checked') === 'true', '自発的な活動は設定にあり、未設定ではオン');

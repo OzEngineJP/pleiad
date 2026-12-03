@@ -267,7 +267,7 @@ export default async function (t) {
       assert.equal('claude-opus-4-6' in mShort, true);
       assert.equal('claude-opus-4-8' in mShort, false);
       assert.equal('claude-mythos-5-2' in mShort, false);
-      t.ok('短い一覧しか返さないアカウントへ、別のアカウントの完全な一覧を貸さない（ADR 0310 の規則もアカウントごと）', true);
+      t.ok('短い一覧しか返さないアカウントへ、別のアカウントの完全な一覧を貸さない（規則もアカウントごと）', true);
 
       // invalidateModels(accountId) と in-flight の世代保護
       customRows.set('plain-iso', () => STANDARD_14);

@@ -338,7 +338,7 @@ async page => {
     document.querySelector('#prompt').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   });
   await page.waitForTimeout(300);
-  check('HTML だけの貼り付けは Markdown として入る（要素・外の画像・style は入らない。ADR 0141）',
+  check('HTML だけの貼り付けは Markdown として入る（要素・外の画像・style は入らない）',
     await page.evaluate(() => ({ v: document.querySelector('#prompt').value, img: document.querySelectorAll('#prompt img[src^="http"]').length, h1: document.querySelectorAll('#prompt h1').length })),
     { v: 'x\n# Big\nline2', img: 0, h1: 0 });
   await reset();

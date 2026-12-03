@@ -364,7 +364,7 @@ export default async function (t) {
   t.ok("配線: 会話を開く読み込み（loadAndPaint の窓・枝の切り替え・遡り）は bulk を付け、syncHistory と全量の読み込みには付けない",
     /\{ window: true, bulk: true, current:/.test(cut("loadAndPaint")) && /bulk: true/.test(cut("changeBranch")) && /loadOlderHistory:.*bulk: true/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8"))
     && !/bulk/.test(cut("syncHistory")));
-  t.ok("配線: 窓の頼みは lazy・lazyInput・tail・tailBytes を添える（ADR 0335）。遡りは older を頼み、lazy・lazyInput を添える",
+  t.ok("配線: 窓の頼みは lazy・lazyInput・tail・tailBytes を添える。遡りは older を頼み、lazy・lazyInput を添える",
     /lazy: true, lazyInput: true, tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8"))
     && /loadOlderHistory:.*lazy: true, lazyInput: true, older/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8")));
   t.ok("配線: 手前の発言が要る操作（遡り・目次・会話の中の検索）は、描いていない手前を先に描き切る", /flushBackfill\(\)/.test(cut("loadOlder")) && /flushBackfill\(\)/.test(cut("loadAllOlder")) && /view\.jumpTo\(/.test(cut("revealMessage")) && /flushBackfill\(\)/.test(cut("jumpTo")));

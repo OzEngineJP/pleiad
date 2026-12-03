@@ -11,7 +11,7 @@ import { openChromeLink } from '../../core/chrome/link.mjs';
 import { parentPortChromeOs } from '../../core/chrome/os.mjs';
 
 export const name = 'chrome-persist';
-export const title = '通常再起動を越えるエージェントのブラウザー: 中継の端点（同じポート・同じ鍵）・隠した窓の復元・付け直せない窓の処理・main が居ない間の待ち（本物の保持役と接続の子・偽の Chrome と偽の OS の層。ADR 0167）';
+export const title = '通常再起動を越えるエージェントのブラウザー: 中継の端点（同じポート・同じ鍵）・隠した窓の復元・付け直せない窓の処理・main が居ない間の待ち（本物の保持役と接続の子・偽の Chrome と偽の OS の層）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (cond, ms = 5000, what = '') => {

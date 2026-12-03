@@ -191,7 +191,7 @@ export default async function (t) {
 
     // 起動できない
     let noKind = null; try { login.start({ kind: 'setup-token', name: 'x' }); } catch (e) { noKind = e; }
-    t.ok('setup-token など知らない種類は断る（ADR 0353）', Boolean(noKind));
+    t.ok('setup-token など知らない種類は断る', Boolean(noKind));
     let noName = null; try { login.start({ name: '  ' }); } catch (e) { noName = e; }
     t.ok('新しいアカウントは名前が要る', Boolean(noName));
     const noCli = createClaudeLogin({ command: () => null, emit: () => {}, spawn: pty.spawn, usageDir: () => dir, newAccountId: () => 'x' });

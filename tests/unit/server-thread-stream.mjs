@@ -14,7 +14,7 @@ import { streamEvents } from '../../web/session-stream.mjs';
 import { THREAD_STREAM_EVENTS } from '../../core/bots/thread-stream.mjs';
 
 export const name = 'server-thread-stream';
-export const title = 'スレッドの書きかけの流し: 開いているスレッドの接続だけに届く・流し直し・伏せ・外せる・ほかの接続は増えない（ADR 0367）';
+export const title = 'スレッドの書きかけの流し: 開いているスレッドの接続だけに届く・流し直し・伏せ・外せる・ほかの接続は増えない';
 
 const SECRET = 'ts-' + 'q'.repeat(28);
 const until = async (fn, { ms = 20_000, label = '' } = {}) => {

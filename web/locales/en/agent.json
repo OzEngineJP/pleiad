@@ -2291,7 +2291,7 @@
     "compaction": {
       "auto": "Auto compaction (enabled, the token threshold, and the idle minutes per agent). delegatedHeadroom is the room for a delegated Claude child: it is compacted once its context passes its fixed part (the size of its first request) plus this many tokens (0 = off, otherwise 30000 to 1000000)."
     },
-    "contextRebuild": "At conversation boundaries (after idle time, agent switches), hands over a handoff rebuilt from Pleiad's records instead of a summary (true / false; ADR 0287). While on, idle auto compaction is stopped.",
+    "contextRebuild": "At conversation boundaries (after idle time, agent switches), hands over a handoff rebuilt from Pleiad's records instead of a summary (true / false). While on, idle auto compaction is stopped.",
     "confirmAgentSites": "Whether to confirm before the agent's browser opens a new site.",
     "confirmExternalLoads": "Whether to confirm before external loads.",
     "chromeAutoAllow": "Whether Pleiad answers Chrome's \"Allow remote debugging?\" prompt (default true). It answers only for connections a person allowed on the card and for conversations in a no-confirmation mode. Turning it on needs the user's approval.",

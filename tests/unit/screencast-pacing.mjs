@@ -5,7 +5,7 @@
 import { createScreencastHub, SCREENCAST_TIERS } from '../../core/browser-screencast.mjs';
 
 export const name = 'screencast-pacing';
-export const title = '映像の返事ごとの 1 枚と 7 段（ADR 0297）: 見る人ごとの ack・印の時間 S・段の上下・静止時の最上段・stale・lag';
+export const title = '映像の返事ごとの 1 枚と 7 段: 見る人ごとの ack・印の時間 S・段の上下・静止時の最上段・stale・lag';
 
 /** 手で進める時計とタイマー */
 function clock(start = 1000) {

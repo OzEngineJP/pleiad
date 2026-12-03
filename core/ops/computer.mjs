@@ -8,7 +8,7 @@ export const computerOps = [
     id: 'computer.stop',
     summary: 'agent:ops.computer.stop.summary',
     risk: 'write',
-    riskReason: 'Only stops a conversation\'s computer use (mouse and keyboard on this PC); it never starts or permits it. Stopping is allowed even from a read-only conversation so an agent can always halt it (ADR 0094)',
+    riskReason: 'Only stops a conversation\'s computer use (mouse and keyboard on this PC); it never starts or permits it. Stopping is allowed even from a read-only conversation so an agent can always halt it',
     modeGate: false,
     input: z.object({ sessionId: z.string().min(1).max(200).nullable().optional().describe('agent:ops.computer.stop.sessionId') }),
     output: z.object({ stopped: z.boolean() }),

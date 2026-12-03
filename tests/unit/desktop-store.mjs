@@ -68,7 +68,7 @@ export default async function (t) {
   const base = require('yaml').parse(fs.readFileSync(path.join(ROOT, 'electron-builder.yml'), 'utf8'));
   t.ok('Store 用は appx だけを作り、更新フィードを入れない', JSON.stringify(placeholder.win.target) === JSON.stringify([{ target: 'appx', arch: ['x64', 'arm64'] }]) && placeholder.publish === null);
   t.ok('Store 用は plyStore を焼き込み、plyRelease は入れない', placeholder.extraMetadata.plyStore === true && placeholder.extraMetadata.plyRelease === undefined);
-  t.ok('識別子（appId・実行ファイル名・package の name）は NSIS と同じ（ADR 0019）',
+  t.ok('識別子（appId・実行ファイル名・package の name）は NSIS と同じ',
     placeholder.appId === 'jp.ply.desktop' && placeholder.win.executableName === 'Ply' && placeholder.extraMetadata.name === undefined && base.win.target[0].target === 'nsis');
   t.ok('Store が割り当てる値が無ければ仮の値', placeholder.appx.identityName === 'PleiadPlaceholder.Pleiad' && /^CN=0{8}-/.test(placeholder.appx.publisher));
   const assigned = loadStoreConfig({ PLY_STORE_IDENTITY_NAME: '12345Example.Pleiad', PLY_STORE_PUBLISHER: 'CN=11111111-2222-3333-4444-555555555555', PLY_STORE_PUBLISHER_DISPLAY_NAME: 'Example' });

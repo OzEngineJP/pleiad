@@ -14,7 +14,7 @@ import { N } from '../lib/dom-stub.mjs';
 import { mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 
 export const name = 'browser-handoff-ai-tab';
-export const title = 'AI のタブを別に持つ・引き継ぐまで映像は見るだけ（ADR 0321）: 中継の今のタブ・サーバーの view-only・[引き継ぐ] の行・映像の封じ（偽の Chrome・DOM の代役）';
+export const title = 'AI のタブを別に持つ・引き継ぐまで映像は見るだけ: 中継の今のタブ・サーバーの view-only・[引き継ぐ] の行・映像の封じ（偽の Chrome・DOM の代役）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 3000) { const end = Date.now() + ms; while (!(await check())) { if (Date.now() > end) return false; await sleep(10); } return true; }

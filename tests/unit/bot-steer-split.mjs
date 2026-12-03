@@ -13,7 +13,7 @@ import { createDispatcher, PROGRESS_MIN_CHARS } from '../../core/bots/dispatch.m
 import { newStream, applyStreamEvent, unsettledFor } from '../../web/channels/stream-model.mjs';
 
 export const name = 'bot-steer-split';
-export const title = '途中送信で投稿を分ける: 分ける・分けない・止める・失敗・リアクション・返事の @・呼んだ bot への返事・流し・実サーバーの並びと channelPost（ADR 0117）';
+export const title = '途中送信で投稿を分ける: 分ける・分けない・止める・失敗・リアクション・返事の @・呼んだ bot への返事・流し・実サーバーの並びと channelPost';
 
 const until = async (fn, { ms = 20_000, label = '' } = {}) => {
   const end = Date.now() + ms;

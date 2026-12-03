@@ -183,7 +183,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyInstructions: true,
     shell: 'host',          // Pleiad が実行し、その結果を次のターンの発言に含める
     // ply_shell はまだ渡さない。制約は stream-json の接続方式にあり、ACP の mcpServers で渡せるかを再確認するまでは対応状況を据え置く。
-    plyShell: impossible('Pleiad の MCP はカスタムエージェント経由でしか渡せず、必ずカスタムエージェントにすると作業場所の AGENTS.md を読まなくなる（ADR 0227）', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    plyShell: impossible('Pleiad の MCP はカスタムエージェント経由でしか渡せず、必ずカスタムエージェントにすると作業場所の AGENTS.md を読まなくなる', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     nativeShellOff: impossible('run_command を外すと作業場所の AGENTS.md を読まなくなる', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     nativeMcpOff: impossible('会話ごとに 1 つずつ MCP を止める設定が無い（inheritMcp で全止めのみ）', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     steer: true,            // 走っているターンへ追加の入力を足す（acp-steer.mjs）
@@ -210,7 +210,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     login: true,            // 端末で opencode auth login を案内して待つ
     logout: impossible('OpenCode CLI の接続先は端末の opencode auth logout で外す。Pleiad から起こす口が無い', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     accounts: 'agent',
-    compatEndpoints: impossible('OpenCode 自身の接続先としてつなぐので、Pleiad の互換の接続先は使わない（ADR 0221）', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    compatEndpoints: impossible('OpenCode 自身の接続先としてつなぐので、Pleiad の互換の接続先は使わない', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     compact: true,          // POST /session/{id}/summarize
     autoCompactWindow: impossible('OpenCode 2.0.32 は compaction.buffer を全体設定でしか受けず、セッション別の自動圧縮閾値を設定する API が無い', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     // 別 session を作って消す従来形は、接続先の履歴に残らない保証が無いので、分離できるか確かめるまで出さない（Issue #180）

@@ -91,7 +91,7 @@ try {
   side.set(many, { backend: 'fake', lastModified: Date.now() + 2000, bot: { botId: OWL, kind: 'dm' } });
   const fourth = await learner.runNow();
   assert.equal(fourth.changed, 7, '5 件を超えても残りの候補を失わない');
-  assert.equal(calls, 2, '40 件までの発言を 1 回の learner 会話でまとめて整理する（ADR 0127。以前は 5 件ずつ別の会話）');
+  assert.equal(calls, 2, '40 件までの発言を 1 回の learner 会話でまとめて整理する（以前は 5 件ずつ別の会話）');
   assert.equal((await memory.list({ layer: OWL })).length, 8);
   const adopted = `fake-${crypto.randomUUID()}`;
   await runFake(adopted, 'echo:bot の会話の初期指示');

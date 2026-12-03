@@ -56,7 +56,7 @@ export default async function(t) {
   const unheaded = backspaceAtStart({ ...heading, sel: caret(1, 0) });
   t.ok('解除後の本文を見出しにして戻しても元の引用外に留まる', heading.blocks[1].kind === 'h' && md(unheaded) === '> a\n\ntitle' && unheaded.blocks[1].kind === 'p');
   const soft = enter(enter({ ...start('> a'), sel: caret(0, 1) }), { soft: true });
-  t.ok('空引用のShift+Enterも引用の行を足す（ADR 0301）', md(soft) === '> a\n> \n> ' && shape(soft) === 'quote,quote,quote' && soft.sel.s.b === 2);
+  t.ok('空引用のShift+Enterも引用の行を足す', md(soft) === '> a\n> \n> ' && shape(soft) === 'quote,quote,quote' && soft.sel.s.b === 2);
   // 打鍵: 字・'\n' Enter・'\r' Shift+Enter・'\b' 行頭の Backspace
   const keys = (seq) => { let s = start(''); for (const k of seq) s = k === '\n' ? enter(s) : k === '\r' ? enter(s, { soft: true }) : k === '\b' ? backspaceAtStart(s) : type(s, k); return s; };
   for (const [seq, want, kinds, label] of [

@@ -116,7 +116,7 @@ export const botOps = [
     id: 'bots.update',
     summary: 'agent:ops.bots.update.summary',
     risk: 'write',
-    riskReason: 'Changing the name, emoji icon, model or effort, or narrowing the folders, only changes a bot definition. Widening what a bot can touch (adding a folder, turning send-to-others on, a backend with a stronger approval mode), turning the heartbeat on or making it more frequent (the bot then acts by itself, ADR 0126), and an AI changing a persona or image icon (its own included) are raised to guarded by riskOf',
+    riskReason: 'Changing the name, emoji icon, model or effort, or narrowing the folders, only changes a bot definition. Widening what a bot can touch (adding a folder, turning send-to-others on, a backend with a stronger approval mode), turning the heartbeat on or making it more frequent (the bot then acts by itself), and an AI changing a persona or image icon (its own included) are raised to guarded by riskOf',
     input: z.object({
       botId: z.string().min(1).max(100).describe(D('update', 'botId')),
       name: z.string().min(1).max(64).optional().describe(D('update', 'name')),

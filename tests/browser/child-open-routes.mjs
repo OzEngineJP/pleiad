@@ -151,7 +151,7 @@ try {
   await ready();
   await wait(async () => (await current()) === orphanRow.sessionId, 'the orphan child opens in main');
   assert.equal((await modal()).open, false, 'no modal for a child whose requester was deleted');
-  console.log('PASS: a child whose requester was deleted opens in main (ADR 0147)');
+  console.log('PASS: a child whose requester was deleted opens in main');
 
   // ---- 4. 保存していた子の id は、起動で根になる
   evaluate((id) => localStorage.setItem('agent-host-current', id), kidRow.sessionId);

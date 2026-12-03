@@ -11,6 +11,7 @@
     "prestart": "npm run build:web",
     "start": "node core/server.mjs",
     "postinstall": "node scripts/node-pty-mode.cjs",
+    "prepare": "node scripts/enable-git-hooks.cjs",
     "pretest": "npm run lint:decisions",
     "test": "node tests/run.mjs",
     "build:web": "vite build",

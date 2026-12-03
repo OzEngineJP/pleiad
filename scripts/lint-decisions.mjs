@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 
@@ -7,7 +7,7 @@ const LIMITS = 'docs/decision-limits.json';
 const SCHEMA = 'docs/decision-frontmatter.schema.json';
 const DECISIONS = 'docs/decisions/';
 const SPECS = 'docs/specs/';
-const LEGACY = 'docs/adr/';
+const LEGACY = ['docs', 'adr'].join('/') + '/';
 const SLUG = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*';
 const slug = new RegExp('^' + SLUG + '$');
 const markdown = /\.mdx?$/i;
@@ -145,6 +145,28 @@ function checkReferences(body, file, exists, roots, fail) {
     const target = relative ? posix.join(posix.dirname(file), candidate) : candidate;
     check(target, 'missing repository path ' + candidate);
   }
+}
+
+function scanLegacyReferences(staged) {
+  const legacy = LEGACY.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = '\\bADR[ \\t-]*[0-9]{4}\\b|' + legacy;
+  const excluded = [
+    'node_modules/**', '**/node_modules/**',
+    'vendor/**', '**/vendor/**', 'vendored/**', '**/vendored/**',
+    'third-party/**', '**/third-party/**',
+    'package-lock.json', '**/package-lock.json', 'npm-shrinkwrap.json', '**/npm-shrinkwrap.json',
+    'yarn.lock', '**/yarn.lock', 'pnpm-lock.yaml', '**/pnpm-lock.yaml', '*.lock', '**/*.lock',
+  ].map(path => ':(exclude)' + path);
+  const args = ['grep', '-z', '-n', '-I', '-E', ...(staged ? ['--cached'] : []), '-e', pattern, '--', '.', ...excluded];
+  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  if (result.status !== 0 && result.status !== 1) throw new Error(result.stderr.trim() || 'git grep failed');
+  const parts = result.stdout.split('\0');
+  const rows = [];
+  for (let i = 0; i + 2 < parts.length; i += 3) {
+    rows.push({ file: parts[i], line: parts[i + 1], text: parts[i + 2].replace(/\r?\n$/, '') });
+  }
+  return rows;
 }
 
 async function checkTree(files, legacyFiles, readFile) {
@@ -345,6 +367,9 @@ async function main(args) {
   const readFile = staged ? file => git(['show', ':' + file]) : file => readFileSync(file, 'utf8');
   const legacy = new Set(nulList(git(['ls-tree', '-rz', '--name-only', 'HEAD', '--', LEGACY])));
   const { errors, limitUpdates, usage, uncovered } = await checkTree(files, legacy, readFile);
+  for (const hit of scanLegacyReferences(staged)) {
+    errors.push(hit.file + ':' + hit.line + ': legacy ADR reference is banned');
+  }
   if (limitUpdates.length) {
     const trailers = staged ? expectedTrailers(stagedChanges(), 'HEAD', null, () => {}) : new Set();
     trailers.add(limitsTrailer);

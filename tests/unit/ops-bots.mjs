@@ -95,7 +95,7 @@ export default async function (t) {
     const made = await call(human, 'bots.create', { name: 'Owl', icon: '🦉', persona: 'のんびり屋', backend: 'claude' });
     t.ok('人が作ると通り、DM のチャンネルができる', made.ok && made.result.dmChannelId === `c_dm_${made.result.id}` && calls.dm.length === 1, JSON.stringify(made));
     t.ok('承認モードは作業場所に書けて毎回聞くもの・フォルダーなし・他の会話へ送るは既定で ON', made.result.mode === 'default' && made.result.folders.length === 0 && made.result.sendToOthers === true);
-    t.ok('返りに状態が付く。bot 専用の使用量（usage）は付けない（ADR 0357）', made.result.usage === undefined && made.result.state === 'idle');
+    t.ok('返りに状態が付く。bot 専用の使用量（usage）は付けない', made.result.usage === undefined && made.result.state === 'idle');
     t.ok('botsChanged が出る', calls.events.some((e) => e.type === 'botsChanged' && e.bot?.name === 'Owl'));
     const owl = made.result.id;
     const dup = await call(human, 'bots.create', { name: 'ＯＷＬ', backend: 'claude' });

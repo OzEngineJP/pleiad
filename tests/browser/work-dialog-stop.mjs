@@ -171,7 +171,7 @@ try {
   const stoppedMark = marks(runT.taskId).head;
   await client.cmd('sendMessage', { sessionId: runChild, messageId: 'stop-rerun-0001', prompt: `steps:@${runFile}` });
   await wait(() => stopBtn().shown, 'stop button on the re-run child', 10_000);
-  await wait(async () => (await taskOf(runT.taskId)).status === 'running', 'the task row itself is running again (ADR 0355)', 10_000);
+  await wait(async () => (await taskOf(runT.taskId)).status === 'running', 'the task row itself is running again', 10_000);
   await wait(() => { const m = marks(runT.taskId); return m.head && m.head === m.row && m.head !== stoppedMark; }, 'marks show running again', 8000);
   assert.deepEqual(marks(runT.taskId), { head: '実行中', row: '実行中' }, 'heading and list row both say running');
   shot('2a-rerun-1280');

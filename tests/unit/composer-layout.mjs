@@ -54,7 +54,7 @@ export default async function (t) {
   const html = fs.readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
   const box = html.slice(html.indexOf('class="cbox"'), html.indexOf('id="cwdPop"'));
   const crow = box.slice(box.indexOf('class="crow"'));
-  t.ok('箱の中は 字の欄 → チップと送信の行（「添付 N 件 ▾」の行は無い。ADR 0252）', box.indexOf('id="prompt"') < box.indexOf('class="crow"') && !box.includes('id="attached"') && !/att-entry/.test(box));
+  t.ok('箱の中は 字の欄 → チップと送信の行（「添付 N 件 ▾」の行は無い）', box.indexOf('id="prompt"') < box.indexOf('class="crow"') && !box.includes('id="attached"') && !/att-entry/.test(box));
   t.ok('行は ＋ → 宛先とモデル → 作業ディレクトリ → … → 送信。承認モードのチップは無い（モデルの面の区分け）',
     ['id="attach"', 'id="modelChip"', 'id="cwdChip"', 'class="crow-gap"', 'id="abort"', 'id="send"'].every((k, i, a) => crow.includes(k) && (i === 0 || crow.indexOf(a[i - 1]) < crow.indexOf(k)))
       && !html.includes('id="modeChip"') && !html.includes('id="modePop"') && /class="btn btn-icon attach-plus" id="attach"/.test(crow));
@@ -78,7 +78,7 @@ export default async function (t) {
     /measureText\(`\$\{chars\.slice\(0, n\)\.join\(""\)\}…`\)/.test(controlsSrc) && !/calc\(\$\{frame\}px \+ \$\{ch\}ch\)/.test(controlsSrc));
   const threadSrc = fs.readFileSync(new URL('../../web/channels/thread-composer.mjs', import.meta.url), 'utf8');
   // 例外は 1 つ: いま動いているエージェントとモデルを見せる読むだけの札（承認済み 2026-12-01。選ぶ口ではない）。tests/unit/channels-agent-run.mjs
-  t.ok('スレッドの入力欄は選ぶチップを持たない（宛先・作業フォルダー・承認モードを隠し、行は添付と送信と、読むだけのモデルの札 1 つだけ。ADR 0362）',
+  t.ok('スレッドの入力欄は選ぶチップを持たない（宛先・作業フォルダー・承認モードを隠し、行は添付と送信と、読むだけのモデルの札 1 つだけ）',
     /const UNUSED = \[[^\]]*'cwdChip'\]/.test(threadSrc) && !/'modelChip'\]/.test(threadSrc) && /els\.modelChip\.hidden = true/.test(threadSrc)
       && !/destChip|modeChip|fitComposerRow/.test(threadSrc));
   const hideFn = controlsSrc.slice(controlsSrc.indexOf('hide(returnFocus = true) {'), controlsSrc.indexOf('place() {'));

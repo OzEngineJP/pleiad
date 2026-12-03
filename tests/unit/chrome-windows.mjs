@@ -9,7 +9,7 @@ import { createChromeWindows, nonceUrl, WINDOW_DIP, PROFILE_LAUNCH_FAILED } from
 import { readLastUsedProfile, chromeHomes } from '../../core/chrome/locate.mjs';
 
 export const name = 'chrome-windows';
-export const title = '会話ごとの専用の Chrome の窓（ADR 0154）: chrome.exe の最初の窓・2 枚目からの窓・題の nonce で隠す・前面を返す・窓だけ閉じられた／Chrome が閉じた・popup の窓・bringToFront の握りつぶし・focus emulation（ターンの間だけ）（偽の OS の層と偽の Chrome）';
+export const title = '会話ごとの専用の Chrome の窓: chrome.exe の最初の窓・2 枚目からの窓・題の nonce で隠す・前面を返す・窓だけ閉じられた／Chrome が閉じた・popup の窓・bringToFront の握りつぶし・focus emulation（ターンの間だけ）（偽の OS の層と偽の Chrome）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 3000) {
@@ -95,7 +95,7 @@ export default async function (t) {
       t.ok('窓は最小化せず、決めた大きさ（Browser.setWindowBounds。画面の外へは conceal が動かす）', r.fake.windows().find(w => w.windowId === tab?.windowId)?.state === 'normal' && r.fake.windowBounds(tab.windowId).width === WINDOW_DIP.width && r.fake.windowBounds(tab.windowId).height === WINDOW_DIP.height);
       const hw = hwndOf(r, tab?.windowId);
       t.ok('題の nonce で窓を見つけて隠す（画面の外・タスクバーと Alt+Tab から外す・透明度 0・マウスの素通し）', concealedOk(hw) && hw.agent, JSON.stringify(hw));
-      t.ok('層に窓のプロフィールを渡す（AUMID と対応づけ、人がプロフィールを開こうとしたときに見える窓を開ける。ADR 0246）', r.os.calls('conceal').length > 0 && r.os.calls('conceal').every(c => c.profile === 'Default'), JSON.stringify(r.os.calls('conceal')));
+      t.ok('層に窓のプロフィールを渡す（AUMID と対応づけ、人がプロフィールを開こうとしたときに見える窓を開ける）', r.os.calls('conceal').length > 0 && r.os.calls('conceal').every(c => c.profile === 'Default'), JSON.stringify(r.os.calls('conceal')));
       t.ok('最初のタブは nonce のページでなく、頼まれた URL（about:blank）', tab?.url === 'about:blank' && !a.raw.some(text => text.includes('PLY-')) && !r.logs.some(line => line.includes(args.nonce)));
       t.ok('エージェントには自分のタブだけが見える', JSON.stringify((await a.cmd('Target.getTargets')).result.targetInfos.map(x => x.targetId)) === JSON.stringify([tabId]));
       t.ok('前面は取られていない（最初から前に戻す対象が無いか、取られても返す）', r.os.getForeground() === before);

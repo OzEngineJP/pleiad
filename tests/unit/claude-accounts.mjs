@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createClaudeAccounts, AccountError, readOauthAccount, cliConfigFile, newAccountId, normalizeName } from '../../core/claude-accounts.mjs';
 
 export const name = 'claude-accounts';
-export const title = 'Claude のアカウント: 一覧・名前・ログインの印・削除・会話用トークンの片付け（ADR 0353）';
+export const title = 'Claude のアカウント: 一覧・名前・ログインの印・削除・会話用トークンの片付け';
 
 const ORG_WORK = '11111111-0000-4000-8000-000000000001';
 const LEGACY_TOKEN = 'sk-ant-oat01-' + 'A'.repeat(40);

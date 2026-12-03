@@ -1,7 +1,7 @@
 import { mergeToolTurns } from '../../web/tool-turns.mjs';
 
 export const name = 'tool-turns';
-export const title = '委譲した子の詳細: ツールだけの発言が続いたら、本文が来るまで 1 つの発言にまとめる（ADR 0067）';
+export const title = '委譲した子の詳細: ツールだけの発言が続いたら、本文が来るまで 1 つの発言にまとめる';
 
 const tool = (id) => ({ id, name: 'Read', input: { file_path: `/a/${id}` } });
 const ai = (o) => ({ role: 'assistant', ...o });

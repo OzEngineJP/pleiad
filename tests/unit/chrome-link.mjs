@@ -9,7 +9,7 @@ import { LineReader, peekLine, parseControl, controlLine, linkPipeName, CARRY_MA
 const OLD_CHILD = fileURLToPath(new URL('../lib/link-old-child.mjs', import.meta.url));
 
 export const name = 'chrome-link';
-export const title = '接続の子（Chrome への ws を保持役の子が持つ）: パイプ・通常停止後の再接続・つなぎ手が居ない間・許可待ちの続き・版の不一致（偽の Chrome・本物の保持役と子。ADR 0167）';
+export const title = '接続の子（Chrome への ws を保持役の子が持つ）: パイプ・通常停止後の再接続・つなぎ手が居ない間・許可待ちの続き・版の不一致（偽の Chrome・本物の保持役と子）';
 
 const wsUrl = chrome => `ws://127.0.0.1:${chrome.port}${chrome.wsPath}`;
 const opened = socket => new Promise((resolve, reject) => { socket.on('open', () => resolve(socket)); socket.on('close', () => reject(new Error('closed before open'))); });

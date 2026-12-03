@@ -191,7 +191,7 @@ async function body(t) {
   const header = fs.readFileSync(new URL('../../web/ui/history/ConversationHeader.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(header, /id="(contextEntry|gitEntry)"/, 'プラグイン・git の入口は頭の行に置かない（＋の新しいタブから行く）');
   const order = ['id="todoEntry"', 'id="tocEntry"', 'id="browserEntry"'].map((id) => header.indexOf(id));
-  assert(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'ToDo・目次・右の欄のボタンの順（ADR 0342）');
+  assert(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'ToDo・目次・右の欄のボタンの順');
   for (const id of ['todoEntry', 'tocEntry', 'browserEntry']) assert.match(header, new RegExp(`id="${id}"[^>]*className=.*'?(?:btn btn-icon)`), `${id} は 30px のアイコンボタン`);
   assert.match(header, /id="tocEntry"[^>]*hidden=\{toc\.hidden\} aria-controls="filePreview"\s+aria-expanded=\{toc\.expanded\} aria-keyshortcuts="Control\+F"/, '目次は発言がある会話でだけ出し、開閉の ARIA と Ctrl+F を持つ');
   // 目次は履歴の移動（web/history/navigation.mjs）、通話の置き場所は通話の入口（web/composer/chat-voice.mjs）が受け持つ

@@ -8,7 +8,7 @@ import { createUpdateGate } from '../../core/update-gate.mjs';
 
 const { claimQueuedResume } = createRequire(import.meta.url)('../../desktop/lifecycle.cjs');
 export const name = 'agent-tasks-retry';
-export const title = '子の再試行の待ち（ADR 0229）: 長い・上限の待ちは waiting と回ごとに 1 回の知らせ・ply_task_wait はすぐ戻る・上限で止まった子は limit を残し、次の指示は解除時刻の前でもふつうに走らせる（ADR 0352）';
+export const title = '子の再試行の待ち: 長い・上限の待ちは waiting と回ごとに 1 回の知らせ・ply_task_wait はすぐ戻る・上限で止まった子は limit を残し、次の指示は解除時刻の前でもふつうに走らせる';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn) { for (let i = 0; i < 200; i++) { if (fn()) return; await sleep(10); } throw new Error('timeout'); }
 

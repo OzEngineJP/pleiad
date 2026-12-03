@@ -293,7 +293,7 @@ export default async function (t) {
     // 表の行は引用の段落の遅延の続き（平文で貼っても同じ）。行は自分の `>` を持つ
     return kinds(r) === "code,code,code,code,code,quote,quote" && md(r) === "```sh\na\n\n  b\n```\n> 引\n> | a | b |";
   })());
-  t.ok("貼った行は、キャレットのあった行の入れ物（引用・項目）の中に入る。自分の記号を持つ行はその構造を足す（ADR 0301）", (() => {
+  t.ok("貼った行は、キャレットのあった行の入れ物（引用・項目）の中に入る。自分の記号を持つ行はその構造を足す", (() => {
     const q = pasteText(st("> 引用", 0, 3), "x\ny");
     const e = pasteText(st("> ", 0, 0), "x\n- y\n\nz");
     const i = pasteText(st("- a", 0, 1), "x\n> y");
@@ -474,7 +474,7 @@ export default async function (t) {
     const h = fire("# "), u = fire("- "), q = fire("> ");
     return md(h.state) === "- a\n  # " && kinds(h.state) === "ul,h" && md(u.state) === "- a\n\n  - " && kinds(u.state) === "ul,ul" && md(q.state) === "- a\n  > " && kinds(q.state) === "ul,quote";
   })());
-  t.ok("項目の頭の中身の頭で > ・ - ・ 1. を打つと Space で確定する（# は字のまま。ADR 0301）", (() => {
+  t.ok("項目の頭の中身の頭で > ・ - ・ 1. を打つと Space で確定する（# は字のまま）", (() => {
     const row = (text) => { const s = typeAll(st(""), text).s; return `${kinds(s)}|${md(s)}`; };
     return row("- > a") === "quote|- > a" && row("- - a") === "ul|- - a" && row("- 1. a") === "ol|- 1. a"
       && row("1. > a") === "quote|1. > a" && row("1. - a") === "ul|1. - a" && row("- > - a") === "ul|- > - a"

@@ -197,7 +197,7 @@ export const channelOps = [
   }),
   defineOp({
     id: 'channels.setThreadStatus', summary: D('setThreadStatus', 'summary'), risk: 'write',
-    riskReason: 'Sets or clears the status label of a thread (the same status groups as conversations). It only changes how the sidebar groups the thread; no post or bot is touched. A human can do the same, so an agent is treated the same (ADR 0082)',
+    riskReason: 'Sets or clears the status label of a thread (the same status groups as conversations). It only changes how the sidebar groups the thread; no post or bot is touched. A human can do the same, so an agent is treated the same',
     input: z.object({
       channelId: channelId('setThreadStatus'), threadId: postId('setThreadStatus', 'threadId'),
       status: z.string().trim().max(THREAD_STATUS_MAX).describe(D('setThreadStatus', 'status')),
@@ -208,7 +208,7 @@ export const channelOps = [
   }),
   defineOp({
     id: 'channels.setThreadTitle', summary: D('setThreadTitle', 'summary'), risk: 'write',
-    riskReason: 'Sets or clears the title shown for a thread. The root post is not changed, and clearing it goes back to the first line of the root post. A human can do the same, so an agent is treated the same (ADR 0082)',
+    riskReason: 'Sets or clears the title shown for a thread. The root post is not changed, and clearing it goes back to the first line of the root post. A human can do the same, so an agent is treated the same',
     input: z.object({
       channelId: channelId('setThreadTitle'), threadId: postId('setThreadTitle', 'threadId'),
       title: z.string().max(THREAD_TITLE_MAX).describe(D('setThreadTitle', 'title')),
@@ -368,7 +368,7 @@ export const channelOps = [
 
   defineOp({
     id: 'channels.create', summary: D('create', 'summary'), risk: 'write',
-    riskReason: 'Creates an empty channel (a name, purpose, default folder and member list). It runs nothing by itself, and a human can create one too, so an agent is treated the same (ADR 0082). An AI setting a default folder is raised to guarded by riskOf, because that folder becomes the working place of bots that have no folders of their own',
+    riskReason: 'Creates an empty channel (a name, purpose, default folder and member list). It runs nothing by itself, and a human can create one too, so an agent is treated the same. An AI setting a default folder is raised to guarded by riskOf, because that folder becomes the working place of bots that have no folders of their own',
     input: z.object({
       name: z.string().trim().min(1).max(LIMITS.name + 1).describe(D('create', 'name')),
       purpose: z.string().max(LIMITS.purpose).optional().describe(D('create', 'purpose')),
@@ -383,7 +383,7 @@ export const channelOps = [
   }),
   defineOp({
     id: 'channels.update', summary: D('update', 'summary'), risk: 'write',
-    riskReason: 'Edits a channel\'s name, purpose, default folder, members or house rules. Members only decide who is listed there; waking a bot still needs an explicit @ in a post. A human can do the same, so an agent is treated the same (ADR 0082), except changing the default folder, which riskOf raises to guarded for an AI (it becomes the working place of bots that have no folders of their own)',
+    riskReason: 'Edits a channel\'s name, purpose, default folder, members or house rules. Members only decide who is listed there; waking a bot still needs an explicit @ in a post. A human can do the same, so an agent is treated the same, except changing the default folder, which riskOf raises to guarded for an AI (it becomes the working place of bots that have no folders of their own)',
     input: z.object({
       channelId: channelId('update'),
       name: z.string().trim().min(1).max(LIMITS.name + 1).optional().describe(D('update', 'name')),
@@ -446,7 +446,7 @@ export const channelOps = [
   }),
   defineOp({
     id: 'channels.post', summary: D('post', 'summary'), risk: 'write', modeGate: false,
-    riskReason: 'Writing a message in a channel is what a human and a bot are for, so a read-only or plan-mode bot may reply in its own thread or DM (the handler refuses any other place with READ_ONLY_MODE; ADR 0137). It only adds a post; an explicit @ may wake another bot, which runs in that bot\'s own approval mode (ADR 0109)',
+    riskReason: 'Writing a message in a channel is what a human and a bot are for, so a read-only or plan-mode bot may reply in its own thread or DM (the handler refuses any other place with READ_ONLY_MODE). It only adds a post; an explicit @ may wake another bot, which runs in that bot\'s own approval mode',
     input: z.object({
       channelId: channelId('post'),
       threadId: z.string().min(1).nullable().optional().describe(D('post', 'threadId')),
@@ -584,7 +584,7 @@ export const channelOps = [
   }),
   defineOp({
     id: 'channels.react', summary: D('react', 'summary'), risk: 'write', modeGate: false,
-    riskReason: 'A reaction is one emoji on a post, added or removed by its own author. It is allowed from a read-only or plan-mode bot on posts of its own thread or DM, like a reply (ADR 0137)',
+    riskReason: 'A reaction is one emoji on a post, added or removed by its own author. It is allowed from a read-only or plan-mode bot on posts of its own thread or DM, like a reply',
     input: z.object({
       channelId: channelId('react'), postId: postId('react'),
       emoji: z.string().min(1).max(32).describe(D('react', 'emoji')),

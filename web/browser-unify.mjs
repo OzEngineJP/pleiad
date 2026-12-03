@@ -135,7 +135,7 @@ const css = `
 .bu-conv:has(>.run:not([hidden])) input{padding-left:28px}
 .bu-conv .clist{z-index:30}
 .bu-tabrow .bu-tabs{align-self:stretch}
-/* 2px loading line under the address bar (PC and phone): shown once a wait passes 150 ms, until the tab supplies its content or fails (ADR 0320). */
+/* 2px loading line under the address bar (PC and phone): shown once a wait passes 150 ms, until the tab supplies its content or fails. */
 .bu-load{position:absolute;left:0;right:20%;bottom:0;height:2px;background:var(--line-blue);animation:bu-load .8s ease-in-out infinite alternate}
 @keyframes bu-load{to{right:0}}
 @media(prefers-reduced-motion:reduce){.bu-load{animation:none}}

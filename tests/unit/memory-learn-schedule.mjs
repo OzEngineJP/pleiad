@@ -172,8 +172,8 @@ export default async function (t) {
     asked = [];
     const capped = await learner2.runNow();
     t.ok('1 回に読むのは 200 件まで。残りがあることを結果に残す', capped.read === 200 && capped.more === true && (await learner2.status()).lastResult.more === true, JSON.stringify(capped));
-    t.ok('ADR 0127: 200 件を 40 件ずつ 5 回の呼び出しで渡す（以前は 5 件ずつ 40 回で、呼び出しのたびに隠れた会話と通知ができた）', asked.length === 5 && asked.every((list) => list.length === 40), asked.map((l) => l.length).join());
-    t.ok('ADR 0127: 1 回の呼び出しで書く候補は 20 件まで（40 件の発言から 20 件。5 件の上限は夜の整理では呼び出しの候補の数に置き換わる）', capped.changed === 100, JSON.stringify(capped));
+    t.ok('200 件を 40 件ずつ 5 回の呼び出しで渡す（以前は 5 件ずつ 40 回で、呼び出しのたびに隠れた会話と通知ができた）', asked.length === 5 && asked.every((list) => list.length === 40), asked.map((l) => l.length).join());
+    t.ok('1 回の呼び出しで書く候補は 20 件まで（40 件の発言から 20 件。5 件の上限は夜の整理では呼び出しの候補の数に置き換わる）', capped.changed === 100, JSON.stringify(capped));
     const texts2 = () => memory2.list({ layer: OWL }).then((list) => list.map((e) => e.text).join('\n'));
     t.ok('読む範囲より古い会話は読まない（最初の回は 3 日）', !reads.includes('syn-old') && !(await texts2()).includes('old 番目'));
     asked = [];

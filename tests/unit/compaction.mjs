@@ -120,7 +120,7 @@ export default async function (t) {
     && rejects({ delegatedHeadroom: 29999 }) && rejects({ delegatedHeadroom: 1_000_001 }) && rejects({ delegatedHeadroom: -1 })
     && rejects({ delegatedHeadroom: 1.5 }) && rejects({ delegatedHeadroom: '100000' }));
   const legacy = normalizeCompactionSettings({ delegatedTokens: 180000, minTokens: 60000 });
-  t.ok('前の版の delegatedTokens（ADR 0163）が残っていても読めて、結果には残さない（空きは既定に戻る）',
+  t.ok('前の版の delegatedTokensが残っていても読めて、結果には残さない（空きは既定に戻る）',
     !('delegatedTokens' in legacy) && legacy.delegatedHeadroom === 100000 && legacy.minTokens === 60000
     && normalizeCompactionSettings({ delegatedTokens: 'x' }).delegatedHeadroom === 100000);
 

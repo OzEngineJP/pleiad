@@ -207,7 +207,7 @@ export default async function (t) {
       const ch = await claimSvc.create({ name: 'claim' }, HUMAN);
       const croot = await claimSvc.post({ channelId: ch.id, text: '根' }, HUMAN);
       const cturn = await claimSvc.post({ channelId: ch.id, threadId: croot.id, text: '…', state: 'working', turn: { botId: 'b_owl', sessionId: 's_o' }, new: true }, BOT);
-      t.ok('ADR 0117: ターンの投稿そのものを作るときは botPost に聞かない', asked.length === 0);
+      t.ok('ターンの投稿そのものを作るときは botPost に聞かない', asked.length === 0);
       const other = await claimSvc.post({ channelId: ch.id, threadId: croot.id, text: '別会話から', bySession: 's_other' }, BOT);
       t.ok('botPost が claim しない別会話の投稿は、同じ bot の作業中でも新しい投稿になる', other.id !== cturn.id
         && (await claimSvc.getPost({ channelId: ch.id, postId: cturn.id })).text === '…');
@@ -216,12 +216,12 @@ export default async function (t) {
       posted.length = 0;
       const first = await claimSvc.post({ channelId: ch.id, threadId: croot.id, text: '@Lynx 返事', new: true, bySession: 's_o' }, BOT);
       await sleep(5);
-      t.ok('ADR 0117: botPost が返した投稿（ターンの投稿）に、new: true でも返事が入る。呼んだ会話の id が渡る', first.id === cturn.id && first.text === '@Lynx 返事'
+      t.ok('botPost が返した投稿（ターンの投稿）に、new: true でも返事が入る。呼んだ会話の id が渡る', first.id === cturn.id && first.text === '@Lynx 返事'
         && asked.at(-1).sessionId === 's_o' && asked.at(-1).threadId === croot.id && asked.at(-1).botId === 'b_owl', JSON.stringify(asked.at(-1)));
-      t.ok('ADR 0117: 入れた返事も posted へ渡る（extra.filled。@ をここで解く）', posted.length === 1 && posted[0][0].id === cturn.id && posted[0][1].filled === true && posted[0][0].mentions.includes('b_lynx'), JSON.stringify(posted.map((x) => x[1])));
+      t.ok('入れた返事も posted へ渡る（extra.filled。@ をここで解く）', posted.length === 1 && posted[0][0].id === cturn.id && posted[0][1].filled === true && posted[0][0].mentions.includes('b_lynx'), JSON.stringify(posted.map((x) => x[1])));
       answer = { postId: null };
       const second = await claimSvc.post({ channelId: ch.id, threadId: croot.id, text: '2 件目', bySession: 's_o' }, BOT);
-      t.ok('ADR 0117: botPost が null を返したら、new が無くても新しい投稿（前の返事を同じ id で消さない）', second.id !== cturn.id && (await claimSvc.getPost({ channelId: ch.id, postId: cturn.id })).text === '@Lynx 返事');
+      t.ok('botPost が null を返したら、new が無くても新しい投稿（前の返事を同じ id で消さない）', second.id !== cturn.id && (await claimSvc.getPost({ channelId: ch.id, postId: cturn.id })).text === '@Lynx 返事');
       const softened = await claimSvc.edit({ channelId: ch.id, postId: cturn.id, state: 'failed', failedWithBody: true }, BOT);
       t.ok('本文のある failed の印は編集後も保存され、画面が区別できる', softened.failedWithBody === true
         && (await claimSvc.getPost({ channelId: ch.id, postId: cturn.id })).failedWithBody === true);
@@ -229,7 +229,7 @@ export default async function (t) {
       const lost = await claimSvc.post({ channelId: ch.id, threadId: croot.id, text: '失敗しました: x', state: 'failed', turn: { botId: 'b_owl', sessionId: 's_o' }, failure: 'a'.repeat(400), new: true }, BOT);
       const editedFail = await claimSvc.edit({ channelId: ch.id, postId: lost.id, failure: '理由を直した' }, BOT);
       const humanFail = await claimSvc.post({ channelId: ch.id, threadId: croot.id, text: '人の投稿', failure: '付かない' }, HUMAN);
-      t.ok('ADR 0358: 失敗の理由（failure）はターンの投稿に付き、上限で切れ、編集で直せる。ターンでない投稿には付かない',
+      t.ok('失敗の理由（failure）はターンの投稿に付き、上限で切れ、編集で直せる。ターンでない投稿には付かない',
         lost.failure.length === 300 && editedFail.failure === '理由を直した'
         && (await claimSvc.getPost({ channelId: ch.id, postId: lost.id })).failure === '理由を直した' && humanFail.failure === undefined);
     }

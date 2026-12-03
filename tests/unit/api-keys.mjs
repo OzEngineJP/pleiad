@@ -287,7 +287,7 @@ export default async function (t) {
       list = await w.apiKeys.list();
       t.ok('wait_until の問いも同じキーを選べて、使っている所に並び、変更が配られる', await w.apiKeys.useKey('computer:decider') === A && list.uses['computer:decider'] === id
         && list.keys[0].uses.some(u => u.kind === 'computer') && w.events.some(e => e.uses?.includes('computer:decider')) && !JSON.stringify(list).includes(A));
-      t.ok('wait_until の問いは古い置き場に書かない（ADR 0155 の後に足した割り当て）', [...await w.voice.keys(''), ...await w.compat.keys('')].sort().join() === legacyBefore);
+      t.ok('wait_until の問いは古い置き場に書かない（後から足した割り当て）', [...await w.voice.keys(''), ...await w.compat.keys('')].sort().join() === legacyBefore);
       // 差し替え
       await w.apiKeys.replace(id, B);
       t.ok('差し替え: 使っている所すべてが新しい値で送り、古い置き場にも新しい値が書かれる', await w.apiKeys.useKey('voice') === B && await w.apiKeys.useKey('judge:routing') === B && await w.apiKeys.useKey('computer:decider') === B

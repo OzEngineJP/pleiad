@@ -76,7 +76,7 @@ export default async function (t) {
     const waiting = (await c.cmd('listMessages', { sessionId })).find(m => m.id === 'sched-00000002');
     t.ok('走っている会話では「作業が終わると自動で送信」で待つ', waiting?.status === 'queued' && waiting.waiting?.reason === 'turn', JSON.stringify(waiting));
     await c.cmd('abort', { sessionId }).catch(() => {});
-    t.ok('中断した会話の送信待ちは保留になり、勝手に送らない（ADR 0036）', await until(async () => (await c.cmd('listMessages', { sessionId })).find(m => m.id === 'sched-00000002')?.status === 'paused'));
+    t.ok('中断した会話の送信待ちは保留になり、勝手に送らない', await until(async () => (await c.cmd('listMessages', { sessionId })).find(m => m.id === 'sched-00000002')?.status === 'paused'));
     await until(async () => !(await c.cmd('running')).turns.some(x => x.sessionId === sessionId));
     await c.cmd('resume', { sessionId });
     t.ok('再開すると予定だった発言が送られる', await until(async () => (await c.cmd('listMessages', { sessionId })).find(m => m.id === 'sched-00000002')?.status === 'sent'));

@@ -309,7 +309,7 @@ export const sessionOps = [
     id: 'sessions.setTitle',
     summary: 'agent:ops.sessions.setTitle.summary',
     risk: 'write',
-    riskReason: "The title change is kept in the conversation's change log (previous value, reason, who changed it) and can be undone. A human can change another conversation's title too, so an agent is treated the same (ADR 0082)",
+    riskReason: "The title change is kept in the conversation's change log (previous value, reason, who changed it) and can be undone. A human can change another conversation's title too, so an agent is treated the same",
     scope: 'session',
     input: z.object({
       sessionId: optionalSessionId('setTitle'),
@@ -332,7 +332,7 @@ export const sessionOps = [
     id: 'sessions.setStatus',
     summary: 'agent:ops.sessions.setStatus.summary',
     risk: 'write',
-    riskReason: "The status change is kept in the conversation's change log (previous value, reason, who changed it) and can be undone. A human can change another conversation's status too, so an agent is treated the same (ADR 0082)",
+    riskReason: "The status change is kept in the conversation's change log (previous value, reason, who changed it) and can be undone. A human can change another conversation's status too, so an agent is treated the same",
     scope: 'session',
     input: z.object({
       sessionId: optionalSessionId('setStatus'),
@@ -359,7 +359,7 @@ export const sessionOps = [
     id: 'sessions.fork',
     summary: 'agent:ops.sessions.fork.summary',
     risk: 'write',
-    riskReason: 'Forking only creates a new conversation as a copy of the history; the parent is untouched and the copy starts with the same approval mode as the parent, so no gate is loosened. A human can fork any conversation, so an agent is treated the same (ADR 0082)',
+    riskReason: 'Forking only creates a new conversation as a copy of the history; the parent is untouched and the copy starts with the same approval mode as the parent, so no gate is loosened. A human can fork any conversation, so an agent is treated the same',
     scope: 'session',
     input: z.object({
       sessionId: optionalSessionId('fork'),
@@ -386,7 +386,7 @@ export const sessionOps = [
     id: 'sessions.setModel',
     summary: 'agent:ops.sessions.setModel.summary',
     risk: 'write',
-    riskReason: "Picks among the models the agent offers (or the model list of the conversation's endpoint); it does not touch the approval mode or the endpoint. The change is kept in the conversation's change log and can be switched back. The default for new conversations is remembered only from a human's change (ADR 0094)",
+    riskReason: "Picks among the models the agent offers (or the model list of the conversation's endpoint); it does not touch the approval mode or the endpoint. The change is kept in the conversation's change log and can be switched back. The default for new conversations is remembered only from a human's change",
     scope: 'session',
     input: z.object({
       sessionId: optionalSessionId('setModel'),

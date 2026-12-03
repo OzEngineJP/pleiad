@@ -145,7 +145,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   check(/実行中 4 · 完了 1/.test(modal.count), 'the header counts running children and commands, and done children', modal.count);
   await page.locator('#workList .bg-row').first().click();
   await until(async () => page.locator('#workBody .m, #workBody .mw').count(), 'child conversation in the detail');
-  check(await page.locator('#workHead .bg-open').count() === 0, 'the detail has no way to open the child as a main conversation (ADR 0318)');
+  check(await page.locator('#workHead .bg-open').count() === 0, 'the detail has no way to open the child as a main conversation');
   await page.keyboard.press('Escape');
   await until(async () => page.evaluate(() => !document.getElementById('workDialog').open), 'dialog closed');
 

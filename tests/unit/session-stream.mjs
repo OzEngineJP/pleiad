@@ -203,7 +203,7 @@ export default async function (t) {
   t.ok('turnEnd 自体は OS 通知を出さない', notices.length === 0);
   deliver({ type: 'completionReady', sessionId: 'target', completedAt: 100 });
   t.ok("読込中の終了による同期は復元まで待つ", syncs === 0);
-  t.ok('読み込み中は、その会話を「表示した」と言わない（閲覧状況の報告に位置を付けない。ADR 0347 第 3 段）', !shownUpTo.has('target'));
+  t.ok('読み込み中は、その会話を「表示した」と言わない（閲覧状況の報告に位置を付けない）', !shownUpTo.has('target'));
   releaseHistory({ messages: [], presents: [], stream: { events: [event("全文", 5)] }, streamCursor: 5, shownAt: 50 });
   await next;
   t.ok('描き終えたら、返事が映す履歴の時点（shownAt）を表示した位置として覚える', shownUpTo.get('target') === 50);

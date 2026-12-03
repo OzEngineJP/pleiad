@@ -7,7 +7,7 @@ import { createChromeConnection } from '../../core/chrome/connection.mjs';
 import { openChromeLink } from '../../core/chrome/link.mjs';
 
 export const name = 'chrome-link-adopt';
-export const title = '接続の子を通常起動で復元: A の終了後も Chrome 接続を保ち、B が確認なしで付け直す（本物の保持役と接続の子・偽の Chrome と偽の OS の層。ADR 0167）';
+export const title = '接続の子を通常起動で復元: A の終了後も Chrome 接続を保ち、B が確認なしで付け直す（本物の保持役と接続の子・偽の Chrome と偽の OS の層）';
 
 const until = async (cond, ms = 5000, what = '') => {
   const end = Date.now() + ms;

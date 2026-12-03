@@ -169,7 +169,7 @@ export default async function (t) {
 
     // 状態・使った分
     t.ok('状態: 既定は空（止めていない）。書いた分だけ変わる', brain.state('b_1').paused === false && brain.state('b_1').nextAt === null && brain.setState('b_1', { nextAt: 5, paused: true }).paused === true && brain.state('b_1').nextAt === 5 && brain.state('b_2').paused === false);
-    t.ok('使った分: 数える口は無い（bot 専用の使用量の仕組みを外した。ADR 0357）', ['addSpend', 'spentPercent', 'spentTokens', 'spentUnknown'].every((k) => brain[k] === undefined));
+    t.ok('使った分: 数える口は無い（bot 専用の使用量の仕組みを外した）', ['addSpend', 'spentPercent', 'spentTokens', 'spentUnknown'].every((k) => brain[k] === undefined));
 
     // 件数の抑え
     for (let i = 0; i < STREAM_KEEP_MAX + 120; i++) brain.append('b_3', { kind: 'quiet' });

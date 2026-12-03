@@ -33,7 +33,7 @@ export default async function (t) {
   assert.deepEqual([...DEFAULT_APP_EXTENSIONS].sort(), [...ADR_LIST].sort());
   assert(Object.isFrozen(DEFAULT_APP_EXTENSIONS));
   assert(DEFAULT_APP_EXTENSIONS.every(ext => /^\.[a-z0-9]+$/.test(ext)), '小文字の . 付きだけ');
-  t.ok('一覧は ADR 0294 の 3 の文書・文字のデータ・画像・音・動画の 38 種と同じで、凍らせてある', true, `${DEFAULT_APP_EXTENSIONS.length} 種`);
+  t.ok('一覧は の文書・文字のデータ・画像・音・動画の 38 種と同じで、凍らせてある', true, `${DEFAULT_APP_EXTENSIONS.length} 種`);
 
   for (const ext of DANGEROUS) assert.equal(defaultAppAllowed(`C:\\w\\a${ext}`), false, ext);
   assert(DANGEROUS.every(ext => !DEFAULT_APP_EXTENSIONS.includes(ext)));

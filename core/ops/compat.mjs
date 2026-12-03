@@ -11,7 +11,7 @@ export const compatOps = [
     id: 'compatEndpoints.recheck',
     summary: 'agent:ops.compatEndpoints.recheck.summary',
     risk: 'write',
-    riskReason: 'Re-runs the connection check of a saved endpoint with its saved URL and key (nothing is entered) and records the result and the model list. A failed check makes conversations on that endpoint stop instead of silently falling back, which is the same as a human pressing "check again" (ADR 0094)',
+    riskReason: 'Re-runs the connection check of a saved endpoint with its saved URL and key (nothing is entered) and records the result and the model list. A failed check makes conversations on that endpoint stop instead of silently falling back, which is the same as a human pressing "check again"',
     input: z.object({ id: z.string().min(1).max(200).describe(D('recheck', 'id')) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['endpoints', 'recheck'], positional: ['id'] } },
     legacyCommand: 'compatEndpointRecheck',

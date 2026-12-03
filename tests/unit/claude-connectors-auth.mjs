@@ -146,7 +146,7 @@ export default async function (t) {
 
       reset();
       const resolved = (await make()(account)).account;
-      t.ok('認証: 成功 — 全アカウントが専用フォルダ（ownDir・識別子 own-dir）。コネクターがオフなら connectors は置かない（ADR 0353）',
+      t.ok('認証: 成功 — 全アカウントが専用フォルダ（ownDir・識別子 own-dir）。コネクターがオフなら connectors は置かない',
         resolved.id === ACCOUNT_ID && resolved.name === 'fake-account' && resolved.ownDir.identity === OWN_DIR && OWN_DIR === 'own-dir' && resolved.ownDir.enabled === false
         && Object.keys(resolved).sort().join() === 'id,name,ownDir' && Object.keys(resolved.ownDir).sort().join() === 'authFailure,enabled,identity,prepare');
       t.ok('認証: 解決のときは準備（リンク・設定の反映）をしない（project 0 回）・版とログインの有無は見る', calls.project === 0 && calls.versions === 1 && calls.login === 1, JSON.stringify(calls));
@@ -403,7 +403,7 @@ export default async function (t) {
       const written = JSON.parse(await fs.readFile(path.join(modeData, CONNECTORS_FILE), 'utf8'));
       t.ok('入口の設定: 保存済みの mode は読まない（enabled だけでオン）・書き直すときに mode を捨てる',
         JSON.stringify(read) === '{"enabled":true}' && JSON.stringify(written.accounts[ACCOUNT_ID]) === '{"enabled":true}', JSON.stringify({ read, written }));
-      t.ok('キャッシュのキー: コネクターのオン・オフで変わらない（account:<id>。一覧は同じ専用フォルダのログインで引く。ADR 0353）',
+      t.ok('キャッシュのキー: コネクターのオン・オフで変わらない（account:<id>。一覧は同じ専用フォルダのログインで引く）',
         accountScopeKeyForTest({ id: ACCOUNT_ID, connectors: { identity: OWN_DIR } }) === `account:${ACCOUNT_ID}`
         && accountScopeKeyForTest({ id: ACCOUNT_ID }) === `account:${ACCOUNT_ID}` && accountScopeKeyForTest(null) === 'login');
     }
@@ -430,7 +430,7 @@ export default async function (t) {
         resolves.length === 1 && resolves[0].rest === 0 && onAccount.ownDir?.identity === OWN_DIR && onAccount.connectors === onAccount.ownDir && onAccount.token === undefined, JSON.stringify(resolves));
       resolves.length = 0;
       const offAccount = await offW.resolve(ACCOUNT_ID);
-      t.ok('配線: オフも同じ認証側を通る（専用フォルダの ownDir あり・connectors なし・トークンなし。ADR 0353）',
+      t.ok('配線: オフも同じ認証側を通る（専用フォルダの ownDir あり・connectors なし・トークンなし）',
         resolves.length === 1 && offAccount.ownDir?.identity === OWN_DIR && offAccount.ownDir.enabled === false && !offAccount.connectors && offAccount.token === undefined);
       const authSrc = await fs.readFile(path.join(REPO, 'core/claude-connectors-auth.mjs'), 'utf8');
       const code = authSrc.replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');

@@ -16,7 +16,7 @@ import { backend as codex } from '../../core/backends/codex.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 
 export const name = 'chrome-relay';
-export const title = 'Chrome の絞り込みの中継: 会話の窓の範囲・断る／真似る一覧・sessionId の持ち主・サイトの利用の確認（Fetch・window.open の後追い）・止める・鍵・agent-browser の本物の通し（偽の Chrome。ADR 0148・0153）';
+export const title = 'Chrome の絞り込みの中継: 会話の窓の範囲・断る／真似る一覧・sessionId の持ち主・サイトの利用の確認（Fetch・window.open の後追い）・止める・鍵・agent-browser の本物の通し（偽の Chrome）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 3000) {
@@ -399,7 +399,7 @@ export default async function (t) {
         const carried = { v: 1, port: 0, chrome: same ? r4.chrome.wsPath : '/devtools/browser/00000000-0000-0000-0000-000000000000',
           entries: [{ id: 'k2', key: 'cd'.repeat(24), stopped: false, paused: null, lastUsedAt: 123456789 }], windows: [{ id: 'k2', windows: [{ windowId: 101, role: 'main', token: 'fake:hw101' }] }] };
         await r4.relay.restore(carried);
-        t.ok('最後に使った時刻も更新を越えて戻る（24 時間の掃除が更新で窓を閉じない。ADR 0246）', r4.relay.lastUsed('k2') === 123456789, String(r4.relay.lastUsed('k2')));
+        t.ok('最後に使った時刻も更新を越えて戻る（24 時間の掃除が更新で窓を閉じない）', r4.relay.lastUsed('k2') === 123456789, String(r4.relay.lastUsed('k2')));
         a4 = await agent(await r4.relay.endpoint('k2'));
         await a4.cmd('Browser.getVersion');
         await until(() => last?.chrome === r4.chrome.wsPath);

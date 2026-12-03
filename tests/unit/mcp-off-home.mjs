@@ -6,7 +6,7 @@ import { syncMcpOffHome, claimMcpOffHome, mcpOffHomeDir, settleMcpOffHome, settl
 import { prepareDevinMcpOff, prepareDevinLaunch, DEVIN_CARRY } from '../../core/backends/devin-config.mjs';
 
 export const name = 'mcp-off-home';
-export const title = 'Devin 自身の MCP を名前で止める設定の置き場の写し（本物は書き換えず、止める名前だけ写しに書く。ADR 0336）';
+export const title = 'Devin 自身の MCP を名前で止める設定の置き場の写し（本物は書き換えず、止める名前だけ写しに書く）';
 
 const read = p => fs.readFile(p, 'utf8');
 const exists = p => fs.lstat(p).then(() => true, () => false);

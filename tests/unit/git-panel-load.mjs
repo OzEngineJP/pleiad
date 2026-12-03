@@ -25,7 +25,7 @@ export default async function (t) {
   t.ok('mapLimit: 同時は n 個まで・結果は元の順', peak === 3 && done.join() === '2,4,6,8,10,12,14,16,18,20', `peak=${peak} ${done}`);
   t.ok('mapLimit: 空でも落ちない', (await history.mapLimit([], 4, async () => 1)).length === 0);
   t.ok('同時に読む行の既定は 4〜6', history.WORKTREE_READ_CONCURRENCY >= 4 && history.WORKTREE_READ_CONCURRENCY <= 6);
-  t.ok('会話の始まりを探す口は無い（ADR 0354）', history.startPosition === undefined && history.START_SEARCH_MAX === undefined);
+  t.ok('会話の始まりを探す口は無い', history.startPosition === undefined && history.START_SEARCH_MAX === undefined);
 
   try { execFileSync('git', ['--version'], { windowsHide: true }); } catch { t.skip('git が無い'); return; }
   const scratch = realpathSync(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-git-panel-load-')));

@@ -89,7 +89,7 @@ export default async function (t) {
     const notice = await until(async () => (await notices(limited.parent)).find((m) => m.text.includes('使用量の上限で止まりました')));
     t.ok('完了通知に、解除の見込みを一行だけ載せる', /^使用量の上限で止まりました。.+ に枠が戻ります。$/.test(notice?.text ?? ''), notice?.text);
     const sent = await callTool(limited.parent, 'ply_task_send', { taskId: limited.task.taskId, message: 'echo:続き' });
-    t.ok('解除の前の ply_task_send も、警告や limitHeld を付けずにふつうに受け付ける（先回りして待たせない。ADR 0352）',
+    t.ok('解除の前の ply_task_send も、警告や limitHeld を付けずにふつうに受け付ける（先回りして待たせない）',
       sent.taskId === limited.task.taskId && !('warning' in sent) && !('limitHeld' in sent), JSON.stringify(sent));
     const continued = await until(async () => { const r = await taskOf(limited.task.taskId); return r?.status === 'completed' ? r : null; });
     t.ok('解除の前でも子の次の回が走り、通れば完了して limit を消す', continued?.result?.includes('続き') && !('limit' in continued), JSON.stringify(continued ?? await taskOf(limited.task.taskId)));
