@@ -331,20 +331,21 @@ test('the shared panel targets the selected child and releases its mount', async
 });
 
 test('shared side panel actions still work when the panel changes mode', () => {
-  const close = vi.fn(), reload = vi.fn(), view = vi.fn();
+  const close = vi.fn(), reload = vi.fn(), view = vi.fn(), widen = vi.fn();
   const noop = () => {};
   const pane = <FilePreviewPane translate={key => key} layout={{
     kind: 'File', views: true, toolbarVisible: true, treeVisible: true, footerVisible: true, browser: false,
   }} actions={{
-    toggleTree: noop, more: noop, widen: noop, close, view, location: noop, reload,
+    toggleTree: noop, more: noop, widen, close, view, location: noop, reload,
     copyPath: noop, locate: noop, collapse: noop, reveal: noop, use: noop,
   }} />;
   const { container, rerender } = render(pane);
   const closeButton = container.querySelector('[data-file-control="close"]')!;
+  const widenButton = container.querySelector('[data-file-control="wide"]')!;
   const reloadButton = container.querySelector('[data-file-control="reload"]')!;
   const headerActions = container.querySelector('.file-preview-actions')!;
   const toolbarActions = container.querySelector('.file-preview-tools')!;
-  headerActions.replaceChildren(closeButton);
+  headerActions.replaceChildren(widenButton, closeButton);
   toolbarActions.replaceChildren(reloadButton);
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.close' }));
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.reload' }));
@@ -352,11 +353,15 @@ test('shared side panel actions still work when the panel changes mode', () => {
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.original' }));
   const browserContent = container.querySelector<HTMLElement>('.file-preview-browser-content')!;
   const frame = browserContent.appendChild(document.createElement('iframe'));
-  rerender(<FilePreviewPane {...pane.props} layout={{
+  rerender(<FilePreviewPane {...pane.props} size={{ expanded: true, narrow: true }} layout={{
     kind: '', views: false, toolbarVisible: false, treeVisible: false, footerVisible: false, browser: true,
   }} />);
   expect(browserContent.hidden).toBe(false);
   expect(browserContent.firstChild).toBe(frame);
+  expect(screen.getByRole('button', { name: 'filePreview.backToChat' })).toBe(closeButton);
+  expect(screen.getByRole('button', { name: 'filePreview.besideChat' })).toBe(widenButton);
+  fireEvent.click(widenButton);
+  expect(widen).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'filePreview.original' })).toBeNull();
   expect(close).toHaveBeenCalledOnce();
   expect(reload).toHaveBeenCalledOnce();

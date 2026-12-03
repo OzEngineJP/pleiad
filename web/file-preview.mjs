@@ -7,7 +7,7 @@ import { markdownContent, parseTable } from './file-preview-content.mjs';
 import { configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
 import { createFilePageRouter } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
-import { closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
+import { folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
 import { applySlots, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
 import { copyText } from './code-copy.mjs';
@@ -252,8 +252,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!host) { main.inert = open && (narrow() || expanded); sidebar.inert = open && narrow(); }
     panel.setAttribute('role', narrow() ? 'dialog' : 'complementary');
     if (narrow()) panel.setAttribute('aria-modal', 'true'); else panel.removeAttribute('aria-modal');
-    setIcon(wide, expanded ? collapseIcon : expandIcon, expanded ? t('filePreview.besideChat') : t('filePreview.expand'));
-    setIcon(closeButton, narrow() ? backIcon : closeIcon, narrow() ? t('filePreview.backToChat') : t('filePreview.closePreview'));
+    mountedPane.updateSize({ expanded, narrow: narrow() });
     // 作業のダイアログの中では、窓の 96%（ダイアログの最大幅）から左の一覧の列（開いて 320px・畳んで 52px）を除いた分を割合の分母にする。
     // 会話の幅は 360px を残し、欄は 520px まで。一覧を開き直したときは欄が縮む（web/work-side.mjs の modalPaneWidth）
     const available = host ? 0 : besideSidebar();

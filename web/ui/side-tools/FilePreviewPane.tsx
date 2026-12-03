@@ -27,6 +27,8 @@ export type FilePreviewPaneLayout = {
   browser: boolean;
 };
 
+export type FilePreviewPaneSize = { expanded: boolean; narrow: boolean };
+
 function PreviewIconButton({ icon, label, ...props }: ComponentProps<typeof Button> & {
   icon: ComponentProps<typeof ToolIcon>['name'];
   label: string;
@@ -35,10 +37,11 @@ function PreviewIconButton({ icon, label, ...props }: ComponentProps<typeof Butt
 }
 
 // The slot controller moves action nodes between these stable hosts. Mount this frame once.
-export function FilePreviewPane({ actions, translate: t, layout }: {
+export function FilePreviewPane({ actions, translate: t, layout, size }: {
   actions: FilePreviewPaneActions;
   translate: (key: string) => string;
   layout?: FilePreviewPaneLayout;
+  size?: FilePreviewPaneSize;
 }) {
   return <>
     <div className="file-preview-resize" tabIndex={0} role="separator" aria-label={t('filePreview.width')}
@@ -80,8 +83,12 @@ export function FilePreviewPane({ actions, translate: t, layout }: {
     <div hidden>
       <PreviewIconButton icon="folder" label={t('filePreview.tree')} data-file-control="tree" aria-expanded={false} onClick={actions.toggleTree} />
       <PreviewIconButton icon="more" label={t('files.currentActions')} data-file-control="more" aria-haspopup="menu" onClick={actions.more} />
-      <PreviewIconButton icon="expand" label={t('filePreview.expand')} data-file-control="wide" className="btn btn-icon btn-wide" onClick={actions.widen} />
-      <PreviewIconButton icon="close" label={t('filePreview.close')} data-file-control="close" onClick={actions.close} />
+      <PreviewIconButton icon={size?.expanded ? 'collapse' : 'expand'}
+        label={size?.expanded ? t('filePreview.besideChat') : t('filePreview.expand')}
+        data-file-control="wide" className="btn btn-icon btn-wide" onClick={actions.widen} />
+      <PreviewIconButton icon={size?.narrow ? 'back' : 'close'}
+        label={size?.narrow ? t('filePreview.backToChat') : size ? t('filePreview.closePreview') : t('filePreview.close')}
+        data-file-control="close" onClick={actions.close} />
       <Button className="btn" data-file-control="path" aria-expanded={false} onClick={actions.location}>{t('filePreview.path')}</Button>
       <Button className="btn" data-file-control="reload" onClick={actions.reload}>{t('filePreview.reload')}</Button>
       <Button className="btn" data-file-control="reveal" onClick={actions.reveal}>{t('files.menu.revealFile')}</Button>
