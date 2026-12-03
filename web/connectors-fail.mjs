@@ -1,10 +1,10 @@
-// 登録した Claude アカウントの claude.ai のコネクター（ADR 0340 段 3）で止まった会話の、失敗の行の中身。
+// 登録した Claude アカウントの claude.ai のコネクターで止まった会話の、失敗の行の中身。
 // 止めた理由の一文と、直す入口・［取り消す］を出す（docs/design-system.md「登録した Claude アカウントごとの claude.ai のコネクター」）。
 //   - 直す入口: 未ログイン・ログイン切れ → ［claude.ai にログイン］、
 //     共有の設定フォルダーへの反映の失敗・Mac のキーチェーンを開けない（ロックの解除の後） → ［再送する］、
 //     Mac でログインが断られた（ロックか取り消し） → ［再送する］と［claude.ai にログインし直す］。版・OS・ssh からの起動・環境変数・settings.json・履歴の置き場は直す入口が無い（一文で直し方を書く）
 //   - ログインが済んだら、発言は渡っていない・ターンで何も出ていないので自動でもう一度送る（「✓ claude.ai にログインし直して、もう一度送りました」）
-//   - ［コネクターをオフにして送る］は出さない。ADR 0353 から、コネクターをオフにしたアカウントも同じ条件で止まるため
+//   - ［コネクターをオフにして送る］は出さない。コネクターをオフにしたアカウントも同じ条件で止まるため
 // 置き場は 2 つ: 送れなかった発言の下（layout: 'outbox'。発言は会話の中の吹き出しに戻っていて、その下の 1 行になる）と、
 // ターンの途中で切れたときの会話の失敗の行（layout: 'sys'。.m.sys.turn-failed）。動き（ログイン・送り直し）は呼び手（web/client.mjs）が渡す
 import { el } from './dom.mjs';
@@ -13,7 +13,7 @@ import { t } from './i18n.mjs';
 const KEYS = ['login', 'version', 'platform', 'env', 'settings', 'history', 'profile', 'ownDirLogin', 'ownDirLinks', 'ownDirLinksWindows', 'ownDirProfile', 'keychain', 'keychainAuth', 'ssh'];
 const FIX = { login: 'login', profile: 'resend', ownDirLogin: 'login', ownDirProfile: 'resend', keychain: 'resend', keychainAuth: 'resend' };
 // 主の入口のあとに並べる 2 つ目の入口。Mac でログインが断られたとき（keychainAuth）は、ロックの解除の後の再送を主に、
-// 解除しても続くとき（サーバー側の取り消しかもしれない。ADR 0351 の M6 は未確認）のログインし直しも出す
+// 解除しても続くとき（サーバー側の取り消しかもしれない。は未確認）のログインし直しも出す
 const FIX_ALSO = { keychainAuth: 'relogin' };
 
 /** 止めた理由の鍵（env の settings.json の分は settings） */

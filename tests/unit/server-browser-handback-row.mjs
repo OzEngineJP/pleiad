@@ -1,7 +1,7 @@
 import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // hand_to_user → 人が触ったタブ → ブラウザーの枠の「AI に戻す」（サーバー越し・実の web/browser-unify.mjs）。
 // server-browser-handback.mjs のカードと同じ結合を、残りの 2 つの入口で確かめる:
-//   - PC: 右の欄のブラウザーのアドレスバーの下に出る札（paintControl は会話のどのタブが人のものでも出す。ADR 0296）
+//   - PC: 右の欄のブラウザーのアドレスバーの下に出る札（paintControl は会話のどのタブが人のものでも出す）
 //   - スマホ: 全画面のブラウザーのアドレスバーのすぐ下の 1 行（人のタブを開いている間だけ。承認済み 2026-11-08）
 // どちらも同じ createControlBadge（.b2-control）で、実の配線は browser-unify の onResume → chromeResume。
 // サーバーの便り（tab:info・tab:holder）は watchSession の本物の流れで ui.onEvent へ流す。
@@ -140,7 +140,7 @@ export default async function (t) {
         await c.cmd('browserScreencast', { sessionId: id, source: 'chrome', width: 400, height: 300, ...(phone ? { device: 'phone' } : {}) });
         await c.cmd('chromePinWindow', { sessionId: id, windowId: null, tabId: held });
         await until(() => chrome.browser.screencasting(held), 10000, 'screencasting');
-        // AI のタブの映像は見るだけ（ADR 0321）。[引き継ぐ]（chromeTakeOver by: screen）を押してから触れる
+        // AI のタブの映像は見るだけ。[引き継ぐ]（chromeTakeOver by: screen）を押してから触れる
         const refused = await c.cmd('browserScreencastInput', { sessionId: id, source: 'chrome', tabId: held, input: { type: 'tap', x: 3, y: 3 } }).then(() => null, error => error?.code);
         t.ok(`${variant}: 引き継ぐ前の AI のタブの映像への入力はサーバーが断る`, refused === 'view-only', String(refused));
         await c.cmd('chromeTakeOver', { sessionId: id, by: 'screen', tabId: held });

@@ -20,7 +20,7 @@ export default async function (t) {
   t.ok('前の版で委譲の指示を切っていたら、child を切った状態で引き継ぐ（前の版に無かった codexPolicy は入れたまま）', normalizePlyInstructions(undefined, { delegation: false }).map(i => `${i.id}:${i.on}`).join() === 'child:false,codexPolicy:true,todos:true,ask:true'
     && normalizePlyInstructions(undefined, null).every(i => i.on === true) && normalizePlyInstructions(undefined, null).map(i => i.id).join() === 'child,codexPolicy,todos,ask');
   t.ok('壊れた項目は落とし、既定の項目が欠けていれば足す', normalizePlyInstructions({ items: [{ id: 'u-abcd12', name: 'x' }, { id: 'child', on: false }, { id: '../x' }] }).map(i => `${i.id}:${i.on}`).join() === 'child:false,codexPolicy:true,todos:true,ask:true');
-  // 前の版の既定の項目 delegate（委譲の進め方。ADR 0210）
+  // 前の版の既定の項目 delegate（委譲の進め方）
   t.ok('前の版の delegate は、本文を編集していなければ捨てる', normalizePlyInstructions({ items: [{ id: 'delegate', on: true }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }).map(i => i.id).join() === 'child,codexPolicy,todos,ask'
     && normalizePlyInstructions({ items: [{ id: 'delegate', on: false, name: '任せ方' }] }).map(i => i.id).join() === 'child,codexPolicy,todos,ask');
   const former = normalizePlyInstructions({ items: [{ id: 'delegate', on: false, body: '- 3 ファイルまでは自分でやる。' }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }, null, 'en');
@@ -170,7 +170,7 @@ ${askText}`, answer.slice(-160));
     t.ok('Claude Code の会話には Codex だけの項目を入れず、理由 agent と対象のエージェントを記録する（画面が「… だけ」と出せる）',
       forClaude.find(r => r.name === 'Codex だけ')?.reason === 'agent' && forClaude.find(r => r.name === 'Codex だけ')?.agents?.join() === 'codex'
       && turnInstructions({ list: stored, locale: 'ja', child: false, routing: true, supported: false, canDelegate: true, bridge: true, agent: null }) === null);
-    // 前の版の「Claude・Codex だけ」（当時の全部）は今の全部へ広げる。1 つだけの絞り込みは広げない（ADR 0268）
+    // 前の版の「Claude・Codex だけ」（当時の全部）は今の全部へ広げる。1 つだけの絞り込みは広げない
     const legacy = normalizePlyInstructions({ items: [{ id: 'u-legacy0001', on: true, name: '旧', body: 'x', target: 'parent', agents: ['claude', 'codex'] }] });
     const widened = widenLegacyAgents(legacy).find(i => i.id === 'u-legacy0001');
     t.ok('前の版の 2 つだけ（当時の全部）は今の全部へ広げる', widened.agents.length === AGENTS.length && widened.agents.includes('devin'), widened.agents.join());

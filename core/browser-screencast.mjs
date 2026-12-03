@@ -1,7 +1,7 @@
-// エージェントの Chrome の窓の映像を、見ている端末へ配る（ADR 0148・0294・0297）。撮影元は core/chrome/screencast.mjs（bridge）。
+// エージェントの Chrome の窓の映像を、見ている端末へ配る。撮影元は core/chrome/screencast.mjs（bridge）。
 //   - createScreencastHub: 会話ごとに見ている端末を束ね、フレームを配る。見る端末がいなくなったら止める
 //   - screencastCommand: WS のコマンド（args.source === 'chrome'）を hub と bridge へ渡す
-// 映像の送り方（ADR 0297。ADR 0148 の画質の選び方を置き換える）:
+// 映像の送り方:
 //   - フレームが届いたら、見ている端末を待たずにすぐ撮影元へ ack を返す（Chrome は ack のあと次を出す。返事を待つと 5 fps を超えない）
 //   - 見る人（接続）ごとに「届いていない 1 枚」だけを持つ。見る人の返事（browserScreencastAck）が来たら、そのときの最新の 1 枚をすぐ送る。
 //     返事を待つ間に届いたフレームは最新で上書きする。遅い端末は自分の分だけ fps が下がり、ほかの見る人には響かない
@@ -10,7 +10,7 @@
 //   - 段は SCREENCAST_TIERS（k 0.4/0.67/1 × q 30/55/80 の 7 段）。段ごとの撮影の口は bridge の能力で分かれる:
 //       · bridge.setFormats がある（core/chrome/screencast.mjs）: 段ごとに中継のセッションを分ける（フレームは stream（段）つきで届く）
 //       · 無い: 見ている人の中で一番低い段にそろえ、変わったら start を掛け直す（画質だけ。大きさは端末の箱のまま）
-//   - 300 ms 静まったら screencast 自体を最上段へ切り替える。変更が続いたら各端末の通信量に応じた段へ戻す（ADR 0297 §4）
+//   - 300 ms 静まったら screencast 自体を最上段へ切り替える。変更が続いたら各端末の通信量に応じた段へ戻す
 //   - 段 0 でも S の中央値が 50 ms を超え続ける → lag、返事が 3 秒来ない → stale を、type: 'video' のメッセージで見る人へ知らせる
 // hub は source を messages に載せる（画面は source: 'chrome' の映像だけを受ける）。
 // 撮影元が居なくなった（bridge.onAway）ときは、見ている端末へ ended('away') を送って畳む。
@@ -18,7 +18,7 @@
 /**
  * WS のコマンドを処理する（core/server.mjs から呼ぶ）。戻り値は { ok, result } か { ok: false, code }。
  * 映像はエージェントの Chrome の窓だけ（args.source === 'chrome'、chrome = { hub, bridge }）。ホストの画面もリモートも見られる。
- * 入力はどの端末からも受け、触ったタブを人の操作にする（ADR 0296。bridge は core/chrome/screencast.mjs）。その会話を見ている接続からだけ。
+ * 入力はどの端末からも受け、触ったタブを人の操作にする（bridge は core/chrome/screencast.mjs）。その会話を見ている接続からだけ。
  */
 export async function screencastCommand({ command, args = {}, client, chrome = null }) {
   if (args.source !== 'chrome' || !chrome?.hub || !chrome.bridge?.ready) return { ok: false, code: 'unavailable' };
@@ -48,7 +48,7 @@ export async function screencastCommand({ command, args = {}, client, chrome = n
   }
 }
 
-/** 映像の段（k は見る人の映像の枠〔表示の大きさ × 画素の倍率〕に掛ける大きさ、q は JPEG の画質）。およその中身の量の順（ADR 0297 §3） */
+/** 映像の段（k は見る人の映像の枠〔表示の大きさ × 画素の倍率〕に掛ける大きさ、q は JPEG の画質）。およその中身の量の順 */
 export const SCREENCAST_TIERS = [
   { k: 0.4, q: 30 }, { k: 0.4, q: 55 },
   { k: 0.67, q: 30 }, { k: 0.67, q: 55 }, { k: 0.67, q: 80 },

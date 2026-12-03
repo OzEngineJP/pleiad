@@ -170,7 +170,7 @@ window.ready=true;
     check('reconnect re-registers the session watch before reissuing page keys',
       order.indexOf('watchSession') !== -1 && order.indexOf('pageOpen') !== -1 && order.indexOf('watchSession') < order.indexOf('pageOpen'), order.join(','));
 
-    // ---- 人が触っているタブがある間の戻す入口（ADR 0296）: 見ているタブとは無関係に会話ごと
+    // ---- 人が触っているタブがある間の戻す入口: 見ているタブとは無関係に会話ごと
     const third = await page.evaluate(async () => {
       resetRows();   // 実機 Chrome の確認で棚を空にしたので、file・web の 2 枚を戻す（計: ファイルのページ + 3 枚）
       ui.onEvent({ type:'tab:info', sessionId:'one', targetId:'web2', title:'Third', url:'https://example.net/' });
@@ -283,7 +283,7 @@ window.ready=true;
     check('the phone tab list opens with a head row (close · conversation combo · +)', await page.locator('.bu-overview:not([hidden]) .bu-ov-head').count() === 1
       && await page.locator('.bu-ov-head .bu-conv').count() === 1 && await page.locator('.bu-ov-head .bu-icon').count() === 2);
     check('the list shows only this conversation\'s tabs', await page.evaluate(() => document.querySelectorAll('.bu-card').length === ui.tabsOf('one').length));
-    // 選択と固定は押した同じ一続きの中ですぐ。読み込み線は待ちが 150ms を超えてから出る（ADR 0320 §3 の 3。速い切り替えでちらつかせない）。
+    // 選択と固定は押した同じ一続きの中ですぐ。読み込み線は待ちが 150ms を超えてから出る（速い切り替えでちらつかせない）。
     // 線が出た時刻を控えて、押してから 150ms より前に出ていないことを見る（タイマーは早くは鳴らないので、重い PC でも揺れない）
     const tapped = await page.evaluate(() => {
       const line = document.querySelector('.bu-load');
@@ -310,7 +310,7 @@ window.ready=true;
     await page.locator('.bu-count').click();
     await page.locator('.bu-overview:not([hidden])').waitFor({ timeout:3000 });
     await page.evaluate(() => { [...document.querySelectorAll('.bu-card')].find(el => el.textContent.includes('GitHub'))?.querySelector('.bu-card-pick')?.click(); });
-    // 線は 150ms を超えてから出る（ADR 0320）。出るまで待ってから、残るべき場面で残るかを見る
+    // 線は 150ms を超えてから出る。出るまで待ってから、残るべき場面で残るかを見る
     await page.waitForFunction(() => document.querySelector('.bu-load')?.hidden === false, null, { timeout:3000 }).catch(() => {});
     check('following the agent tab still shows the loading line (pin released)', await page.evaluate(() => document.querySelector('.bu-load')?.hidden === false && chromeFixture.pins.at(-1)?.tabId === null));
     await page.evaluate(() => { chromeFixture.change?.({ type:'frame', tabId:'old' }); });

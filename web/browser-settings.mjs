@@ -1,4 +1,4 @@
-// Browser settings and confirmation preferences (docs/inapp-browser.md, ADR 0042).
+// Browser settings and confirmation preferences (docs/inapp-browser.md).
 // External resources can be confirmed on every screen; agent access needs the desktop browser.
 import { t } from './i18n.mjs';
 import { el, svgEl } from './dom.mjs';
@@ -9,7 +9,7 @@ import { profileKey, noteOf, browserLabel, validProfileRef, profileLabel, NOTE_M
 const AGENT_BROWSER_VERSION = '0.38.1';
 
 // エージェントのブラウザー（PC の Chrome）への接続の案内で開いてもらうアドレス。chrome.exe に渡しても新しいタブになるので、コピーして貼り付けてもらう
-// （OS の層がトグルを入れられるときは「オンにしてつなぐ」で Pleiad が入れる。ADR 0218）
+// （OS の層がトグルを入れられるときは「オンにしてつなぐ」で Pleiad が入れる）
 const CHROME_INSPECT_ADDRESS = 'chrome://inspect/#remote-debugging';
 
 /** Chrome の印（16px の線画。ブラウザーの固定タブと同じ形） */
@@ -102,7 +102,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, request =
   }
   onBlockedPreviewOrigins(paintConfirmation);
 
-  // ---- エージェントのブラウザー（PC の Chrome）への接続。状態はサーバーの chromeBrowser イベントで替わる（docs/inapp-browser.md「Chrome への接続」、ADR 0148・0153）
+  // ---- エージェントのブラウザー（PC の Chrome）への接続。状態はサーバーの chromeBrowser イベントで替わる（docs/inapp-browser.md「Chrome への接続」）
   let chrome = null;   // { state, reason, dialog, product, assist, enable } | null（まだ分からない）
   let copied = false, copyFailed = false, copyTimer = null;
   const chromeError = el('p', 'browser-setting-note browser-chrome-error'); chromeError.setAttribute('role', 'status');
@@ -142,7 +142,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, request =
     } else if (state === 'setup') {
       // ファイルはあるのにつながらない（unreachable）ときは、Chrome が閉じているだけのこともある（ファイルは Chrome を閉じても残る）
       const unreachable = reason === 'unreachable';
-      // Pleiad がトグルを入れられる（Windows）なら「オンにしてつなぐ」。押したときだけ入れる（ADR 0218）。手で入れる手順とコピーは残す
+      // Pleiad がトグルを入れられる（Windows）なら「オンにしてつなぐ」。押したときだけ入れる。手で入れる手順とコピーは残す
       const canEnable = chrome.enable === true && chrome.assist !== 'enable-failed';
       status.textContent = chrome.assist === 'enable-failed' ? t(`${k}enable.failed`) : t(unreachable ? `${k}setup.unreachable` : `${k}setup.status`);
       const permissionNote = { 'screen-permission': 'macScreenPermission', 'accessibility-permission': 'macAccessibilityPermission', 'chrome-data-permission': 'macChromeDataPermission' }[chrome.enableReason];
@@ -194,7 +194,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, request =
     const waiting = ['setup', 'consent', 'permission', 'denied'].includes(state) ? getChromeWaiting() : [];
     const name = el('span', 'nm'); name.append(el('strong', null, t(`${k}name`)), el('small', null, waiting.length ? t(`${k}waiting`, { title: waiting.join(' · ') }) : t(`${k}description`)));
     row.append(chromeMark(), name, status, ...actions);
-    // Chrome の確認に自動で答える（既定はオン。ADR 0218）。オフにすると、今までどおり Chrome の確認を人が押す
+    // Chrome の確認に自動で答える（既定はオン）。オフにすると、今までどおり Chrome の確認を人が押す
     const auto = [];
     if (state !== 'unsupported') {
       const autoRow = el('label', 'browser-setting');

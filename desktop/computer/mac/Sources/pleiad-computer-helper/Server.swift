@@ -1,4 +1,4 @@
-// 標準入力を読む糸と、頼みを順に捌く main の RunLoop（ADR 0173 §1）。
+// 標準入力を読む糸と、頼みを順に捌く main の RunLoop。
 // 頼みは main のスレッドで 1 つずつ捌く（AppKit・TIS・AX は main で呼ぶ）。撮影と起動は完了の callback から答える。
 // main の RunLoop を回し続けるのは、NSWorkspace.frontmostApplication を新しく保つため（回さないと古い値のまま）。
 #if canImport(AppKit) && canImport(ScreenCaptureKit)

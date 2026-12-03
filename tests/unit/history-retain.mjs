@@ -102,13 +102,13 @@ export default async function (t) {
   t.ok("添付が発言へ結ばれた（messageId が付いた）ら、その位置から描き直す", anchoredLater && anchoredLater.keepItems < 30, `${anchoredLater?.keepItems}`);
 
   // ---------------------------------------------------------------- 画面の行（retainThread・paintHistory）
-  const source = readClientAndLiveTurn();   // resetLiveTurn は web/live-turn.mjs（ADR 0319 段 6-3）
+  const source = readClientAndLiveTurn();   // resetLiveTurn は web/live-turn.mjs（-3）
   const cut = name => {
     const body = cutFunction(source, name);
     if (!body) throw new Error(`client.mjs・live-turn.mjs・history-pane.mjs に ${name} が無い`);
     return body;
   };
-  // 履歴の面の中の状態（paintingHistory・paintBefore）は、client の place・append からは historyPane 越しに見える（ADR 0319 段 6-4）
+  // 履歴の面の中の状態（paintingHistory・paintBefore）は、client の place・append からは historyPane 越しに見える（-4）
   const PANE_BRIDGE = [
     "const placeRow = (node, key) => append(node, key);",
     "const pinned = new Set();",

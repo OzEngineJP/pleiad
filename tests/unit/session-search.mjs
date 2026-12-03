@@ -1,4 +1,4 @@
-// セッション検索の core（core/session-search.mjs。docs/design.md「セッション検索」・ADR 0349）。
+// セッション検索の core（core/session-search.mjs。docs/design.md「セッション検索」）。
 // 純粋な部分（語の解釈・照合・関連度・抜粋）と、索引を持つ部分（読み込み・更新・partial）を、偽の一覧と偽の読み手で確かめる。
 import {
   parseQuery, fold, placeName, findRanges, makeExcerpt, extractMessages, normalizeInput, encodeCursor, createSessionSearch,

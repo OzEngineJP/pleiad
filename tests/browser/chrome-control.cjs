@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/chrome-control.cjs
-// 右の欄の Chrome の映像に重ねる層と、会話の側の一時停止の帯（web/chrome-control.mjs。ADR 0148・0154・0296）: 古い状態の一行が残っていない・押した位置の輪・
+// 右の欄の Chrome の映像に重ねる層と、会話の側の一時停止の帯（web/chrome-control.mjs）: 古い状態の一行が残っていない・押した位置の輪・
 // 一時停止中の帯と戻すボタン・撮影を断つ幕は映像の側の 1 つだけ・窓が無くなっても一時停止中は戻せる・会話の引き継ぎの行・動きを減らす設定・狭い幅・スマホの帯の読み上げ。
 // 誰が操作中かと止める・任せるはアドレスバーの札（tests/browser/browser-unify-tabs.cjs）。
 // Open an isolated AGENT_HOST_BACKENDS=fake server first (token chrome-control-test, port 7435, AGENT_HOST_LOCALE=ja). Never run against live data.

@@ -1,17 +1,17 @@
-// context.*: コンテキスト（指示・Skills・外部 MCP をどこから読み、誰が担当するか）の設定、Pleiad の指示、会話ごとの読み込み直しと MCP の外し方（ADR 0095）。
+// context.*: コンテキスト（指示・Skills・外部 MCP をどこから読み、誰が担当するか）の設定、Pleiad の指示、会話ごとの読み込み直しと MCP の外し方。
 // 画面の WS コマンド（contextSettings・setPlyInstructions など）はこの操作を呼ぶ薄い外側。本体はサーバーが ctx.context で渡す（core/server.mjs の opsDeps）。
 //
 // 危険度:
 //   setSettings・setPlyInstructions は guarded。どちらも全部の会話のエージェントに渡る文脈を変える（どのフォルダーの指示・Skills を読むか、
 //   担当を Pleiad にして Pleiad の MCP の登録をつなぐか、会話ごとに足す指示の本文）。同じ値を変える settings.set の
-//   context.default・plyInstructions も guarded（ADR 0088）なので、こちらだけ緩めると抜け道になる。
-//   setDocAgent・setDocRow（名前×エージェントの表。ADR 0337）も、入れる・外すのどちらの向きも guarded。外すのは「守るべき決まり」を減らすので、
+//   context.default・plyInstructions も guardedなので、こちらだけ緩めると抜け道になる。
+//   setDocAgent・setDocRow（名前×エージェントの表）も、入れる・外すのどちらの向きも guarded。外すのは「守るべき決まり」を減らすので、
 //   外部 MCP（setMcpAgent。外すと呼べる道具が減るだけ）と違い、今の除外（setSettings）と同じ強さにする。指示も Skills も同じ（レビュー M1）。
 //   表の Pleiad の指示のマスは setPlyInstructions（guarded）を通る。
 //   repairDocAgents（読めない context-agents.json を退避して表を触る前の動きに戻す。レビュー M6）も guarded。表で外していた物が旧い設定に戻って渡り直すので、緩める向き。
 //   refresh は write（その会話の固定した文脈を、今のファイルから読み直すだけ。読む場所は変わらない）。
 //   setSessionMcp は write で、外した MCP を戻す向き（removed: false）だけ riskOf が guarded に上げる（戻すと次のターンでつなぎ直す）。
-// 中身を読む操作（session・diff・scan・skills・agentMcp・nativeInstructions・findings。ADR 0105）は read。画面（人）には今までの形を返し（uiHandler）、
+// 中身を読む操作（session・diff・scan・skills・agentMcp・nativeInstructions・findings）は read。画面（人）には今までの形を返し（uiHandler）、
 // AI・CLI には一覧を limit / cursor で区切り、本文を切り、コマンド・URL・env の秘密を伏せた形を返す（maskTree）。
 // 探索（scan・skills・会話の文脈の突き合わせ）は 1 つずつ。画面は接続ごと、AI はまとめて 1 つ（ctx.scanLock。core/server.mjs）。
 import { z } from 'zod';
@@ -106,7 +106,7 @@ async function matrixInput(ctx, { cwd, place, refresh = false, wait = false }) {
   const servers = list.servers ?? [];
   // 読み取りの起動で、利用者の stdio の MCP が動かないように、claude.ai 以外の既知の名前（Pleiad の登録すべて・Claude の設定の MCP）を止める
   const deny = [...servers.map((s) => s.name), ...(known.agents?.claude ?? []).map((s) => s.name)];
-  const claude = Object.hasOwn(known.agents ?? {}, 'claude'); // backend-allow: コネクターの読み取りは Claude 固有（ADR 0327）
+  const claude = Object.hasOwn(known.agents ?? {}, 'claude'); // backend-allow: コネクターの読み取りは Claude 固有
   const extras = await ctx.context.claudeExtras({ refresh, deny, wait: wait && claude, cwd: dir });
   const input = {
     kind: level.kinds.mcp.value,
@@ -246,7 +246,7 @@ export const contextOps = [
       note: t('opsApproval.mcpRow', { name }), loosens: on !== false }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'mcp-row'], positional: ['name'] } },
     legacyCommand: 'setMcpRow',
-    // 行のスイッチ（ADR 0337 §決定 4 の 2026-11-17 改訂）。鍵の無いオンをまとめて 1 度の保存でオフにする（鍵つきのオンは残る）。
+    // 行のスイッチ。鍵の無いオンをまとめて 1 度の保存でオフにする（鍵つきのオンは残る）。
     // オンは、鍵の無いオンが 1 つも無いときだけ、オフにする前の組（無ければ既定）へ戻す。途中まで保存した状態を作らない
     handler: (ctx, { name, on, place, cwd }) => run(ctx, async () => {
       const where = place ?? null;
@@ -470,7 +470,7 @@ export const contextOps = [
     handler: (ctx, { sessionId, name, removed }) => run(ctx, async () => { await ctx.context.setSessionMcp(needSession(ctx, sessionId), name, removed !== false); return { ok: true }; }),
   }),
 
-  // ---- 中身を読む（ADR 0105）
+  // ---- 中身を読む
   defineOp({
     id: 'context.session', summary: 'agent:ops.context.session.summary', risk: 'read', scope: 'session',
     input: z.object({ sessionId: sessionArg, compare: z.boolean().optional().describe(D('session', 'compare')), kind: z.enum(['instruction', 'skill', 'mcp']).optional().describe(D('scan', 'kind')), limit, cursor, maxChars }),

@@ -1,4 +1,4 @@
-// 入力欄の Markdown 文書モデル（web/md-doc.mjs、ADR 0060）: 往復で文字が変わらない・整形の規則と元に戻す・行の操作・添付の位置
+// 入力欄の Markdown 文書モデル（web/md-doc.mjs）: 往復で文字が変わらない・整形の規則と元に戻す・行の操作・添付の位置
 import {
   markdownToDoc, docToMarkdown, classifyLine, parseInline, serializeRuns, sliceRaw, fenceRoles, ensureShape,
   caret, deleteSelection, insertText, insertPlain, enter, backspaceAtStart, deleteAtEnd, insertAtom, removeAtoms, newAtom, atomKeys,
@@ -261,7 +261,7 @@ export default async function (t) {
     return md(x) === "aXc" && md(y) === "**b**X" && runsLength(x.blocks[0].runs) === 3;
   })());
 
-  // ------------------------------------------------------------ 貼り付けの HTML（pasteRich。web/html-paste.mjs の結果を入れる。ADR 0141）
+  // ------------------------------------------------------------ 貼り付けの HTML（pasteRich。web/html-paste.mjs の結果を入れる）
   const pAtom = (pid) => ({ atom: newAtom({ pid }) });
   const rich = (md0, b, v, parts) => pasteRich(st(md0, b, v), parts, { resolve });
   t.ok("pasteRich: 1 行のふつうの字は今の行へ（記法は整える・字の途中でも）", (() => {
@@ -451,7 +451,7 @@ export default async function (t) {
   t.ok("平文の間（plain）は今までどおり記号を続けない", md(enter(st("- a", 0, 3), { plain: true })) === "- a\n" && kinds(enter(st("・a", 0, 2), { plain: true })) === "p,p"
     && md(enter(st("・a", 0, 2), { plain: true })) === "・a\n");
 
-  // ------------------------------------------------------------ 構造（web/md-structure.mjs。履歴と同じ読み方。ADR 0292）
+  // ------------------------------------------------------------ 構造（web/md-structure.mjs。履歴と同じ読み方）
   const kindsOf = (s) => kinds({ blocks: doc(s) });
   t.ok("6 段・14 段の入れ子の箇条書きも、どの段も項目（往復で文字は変わらない）", [6, 14].every((n) => {
     const s = Array.from({ length: n }, (_, i) => `${"  ".repeat(i)}- ${i}`).join("\n");

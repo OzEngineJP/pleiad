@@ -1,4 +1,4 @@
-// 作業のダイアログ（#workDialog）で走っている子の詳細が、出来事に合わせて読み直される（ADR 0315 の段 2。web/detail-follow.mjs）。実ブラウザー。
+// 作業のダイアログ（#workDialog）で走っている子の詳細が、出来事に合わせて読み直される（web/detail-follow.mjs）。実ブラウザー。
 //   1. 子が承認を待っている: 承認のカード・一覧の「承認待ち」・見出しの経過が、待った状態で出る
 //   2. 承認を押す: カードがすぐ消え、子の続き（ツールの行）が 1 秒ほどで増える（従来は running の配信ごと = 数秒おきの読み直しだった）
 //   3. 流れている間の読み直しで、開いたまとまり・ツールの詳細・読んでいる位置・フォーカスが変わらない（ここでは読み直しを何度も数える）
@@ -109,7 +109,7 @@ try {
   console.log(`parent=${parent} child=${child.childId} other=${other.childId}`);
   await sleep(800);
 
-  // CHILD_THREAD=reread: 子の本文を従来の読み直しで描く（ADR 0319 段 6-6 の切り替え）。既定は子の役の実例（live）
+  // CHILD_THREAD=reread: 子の本文を従来の読み直しで描く（-6 の切り替え）。既定は子の役の実例（live）
   const live = process.env.CHILD_THREAD !== 'reread';
   const pageUrl = `http://127.0.0.1:${server.port}/?token=${server.token}${live ? '' : '&childThread=reread'}`;
   // まとまりの件数: live は発言ごとに切れる（メインと同じ。台本の最初のまとまりは 3 件）、reread は発言をまたいで 6 件

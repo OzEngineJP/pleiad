@@ -559,7 +559,7 @@ function seedSubagents(cwd) {
 
 // ---- ディスパッチ -----------------------------------------------------------
 
-// ---- hooks（Hooks を Pleiad がそろえる会話。ADR 0049）
+// ---- hooks（Hooks を Pleiad がそろえる会話）
 // 起動の -c hooks=<表>（本物では source: sessionFlags・sourcePath "<session-flags>/config.toml"）。プローブが hash を取るのに使う
 import { parse as tomlParse } from "smol-toml";
 import crypto from "node:crypto";
@@ -649,7 +649,7 @@ function applyProvider(t, params) {
     contextWindow: params?.config?.model_context_window ?? null, webSearch: params?.config?.web_search ?? null };
   // developerInstructions も読み込んだときのものだけが効く（ロード済みの resume では変わらない）
   t.developerInstructions = params?.developerInstructions ?? null;
-  // ply_computer の MCP と、同梱の computer use を切る上書き（ADR 0074）も同じ
+  // ply_computer の MCP と、同梱の computer use を切る上書きも同じ
   t.computer = params?.config?.["mcp_servers.ply_computer"] ?? null;
   // ply_agents（委譲）の MCP。"agents:<JSON>" のターンが呼ぶ
   t.agents = params?.config?.["mcp_servers.ply_agents"] ?? null;

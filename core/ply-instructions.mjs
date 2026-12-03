@@ -1,13 +1,13 @@
-// Pleiad の指示（設定 › コンテキストの「指示」のカード。docs/context-runtime.md「Pleiad の指示」、ADR 0026）。
-// 指示ファイル・Skills・外部 MCP の担当（ADR 0014）によらず、能力の印 plyInstructions を持つ会話へ毎ターン入れる。
-// 入れる経路は ADR 0023 のまま: core/server.mjs の runTurn が ply_agents の instructions の後ろに足す（印 plyAgents）、
+// Pleiad の指示（設定 › コンテキストの「指示」のカード。docs/context-runtime.md「Pleiad の指示」）。
+// 指示ファイル・Skills・外部 MCP の担当によらず、能力の印 plyInstructions を持つ会話へ毎ターン入れる。
+// 入れる経路は のまま: core/server.mjs の runTurn が ply_agents の instructions の後ろに足す（印 plyAgents）、
 // 橋を持たないバックエンドには addedInstructions で渡す。Claude は append、Codex は developerInstructions、
 // ACP の系統（Devin・Grok）と agy は発言の前に足す形で受け取る。保存は prefs.json の plyInstructions（すべての場所に共通。場所ごとには持たない）。
 //
 // 項目は 3 種類:
 //   - 既定（todos: 会話の ToDo / child: 委譲された会話でのコマンドの扱い / codexPolicy: Codex の実行前の拒否（Codex の子だけ）/
 //     ask: 人への質問（質問の前に本文を書く。#233））。
-//     依頼元に委譲を勧める既定（前の版の delegate: 委譲の進め方）は持たない。委譲するかは利用者が自分で足した指示で決める（ADR 0210）。
+//     依頼元に委譲を勧める既定（前の版の delegate: 委譲の進め方）は持たない。委譲するかは利用者が自分で足した指示で決める。
 //     Pleiad が最初から入れている。編集でき、編集していなければ
 //     文面は辞書（agent:guide.*）から会話の言語で引く（Pleiad の更新で新しい文面になる）。編集したら保存した文のまま（「既定に戻す」で戻る）。
 //   - 委譲と連動（route: 委譲先の自動選択の使い方）。ply_delegate の約束なので編集・スイッチは無く、委譲先の自動選択が有効なときだけ入る。
@@ -17,7 +17,7 @@
 // 保存の形 { items: [{ id, on, name?, body?, target?, agents? }] }（並びが入る順）。既定の項目は編集したときだけ name などを持つ。
 // plyInstructions が無い間は、前の版の addedContext（{ delegation: false } で委譲の指示を切っていた）から作る（child のスイッチに写す。
 // codexPolicy は前の版に無かった項目なので入れたまま）。
-// 保存に残った delegate は、本文を編集していなければ捨て、編集していれば自分で足した指示（u-delegate）に変えて残す（ADR 0210）。
+// 保存に残った delegate は、本文を編集していなければ捨て、編集していれば自分で足した指示（u-delegate）に変えて残す。
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { agentT, t } from './i18n.mjs';
@@ -111,7 +111,7 @@ export function resolvePlyInstructions(list, locale) {
 }
 
 /**
- * 前の版の「Claude・Codex だけ」を今の全部へ広げる（2026-10-24、ADR 0268）。
+ * 前の版の「Claude・Codex だけ」を今の全部へ広げる（2026-10-24）。
  * 当時は選択肢が 2 つしか無かったので、この組は「当時の全部」と読める。1 つだけ・3 つ以上の絞り込みと既定の項目は触らない
  */
 export function widenLegacyAgents(list) {

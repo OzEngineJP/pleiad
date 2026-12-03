@@ -73,7 +73,7 @@ export function startConversationPresentation(store, { thread, title, wait, head
       return () => store.setState({ forkPending: null });
     },
     setRemoteOrigin(remote, mode) {
-      // The remote delegation is the child opened in the main conversation (ADR 0318).
+      // The remote delegation is the child opened in the main conversation.
       const origin = remote ? [
         t('session.remoteOrigin.badge', { device: remote.deviceName || '' }),
         ...(remote.title ? [t('session.remoteOrigin.request', { title: remote.title })] : []),
@@ -314,9 +314,9 @@ export function createReadonlyHistory(dependencies) {
     };
     const requestNode = (text, at) => parentMsg(text, at, t('dialog.work.request'));
     const followUp = (text, at) => parentMsg(text, at, t('dialog.work.instruction'));
-    // 人が子の会話へ直接送った発言は「あなた」（ADR 0317）。親の AI の追加の指示と見分ける。印は送った時に記録する（履歴は sentByHuman）
+    // 人が子の会話へ直接送った発言は「あなた」。親の AI の追加の指示と見分ける。印は送った時に記録する（履歴は sentByHuman）
     const youNode = (text, at) => parentMsg(text, at, t('chat.message.you'));
-    // 人が Chrome を戻した後の「続けてください」（ADR 0355）。人の発言とも依頼元の指示とも分ける
+    // 人が Chrome を戻した後の「続けてください」。人の発言とも依頼元の指示とも分ける
     const handoffNode = (text, at) => parentMsg(text, at, t('dialog.work.handoffContinue'));
     const resumeNode = (text, at) => parentMsg(text, at, t('dialog.work.resumeContinue'));
     const pendingNode = (instruction) => {
@@ -352,7 +352,7 @@ export function createReadonlyHistory(dependencies) {
     // 追加指示の行は、受け付けた位置（出来事・錨・受付時刻）に置く。配送中・待機・届かなかった分も同じ行で状態だけ変わる
     for (const it of buildItems(messages, presents)) {
       // worktree の印の行は、押して開く先（今の会話の右パネル）が読んでいる子の会話ではないので、読むだけの筋には出さない
-      // （古い保存分の kind: 'git' は buildItems が既に省く。ADR 0354）
+      // （古い保存分の kind: 'git' は buildItems が既に省く）
       if (it.kind === 'present' && (it.p.kind === 'git' || it.p.kind === 'worktree')) continue;
       if (it.kind === 'present') { last = put(historyPresent(savedEvent(it.p), true, sessionId), `p:${it.pi}`); continue; }
       if (it.m?.role === 'instruction') {

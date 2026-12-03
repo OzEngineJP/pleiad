@@ -1,10 +1,10 @@
 // settings.*: 設定の一覧（defineSetting）と、そこから作る 4 つの操作（list・get・schema・set）。
-// 設定を 1 つ足しても MCP のツールと CLI のサブコマンドは増えない。ここに 1 件書けば settings.list / get / schema / set に出る（ADR 0081）。
+// 設定を 1 つ足しても MCP のツールと CLI のサブコマンドは増えない。ここに 1 件書けば settings.list / get / schema / set に出る。
 // 値は ctx から読む（サーバーが渡す。prefs.json と、自分のモジュールの持つ値）。秘密は持たない（返す前の伏せ字は registry が最後の網で掛ける）。
 //
 // 同期（Plus の同期）: sync: false の設定はほかの PC へ運ばない。パス・機械に固有の値・アカウント・
 //   関所に関わるもの（human-only・guarded・riskOf）・読むだけのものが当たる。全部の判断は tests/unit/ops-settings.mjs の表。
-// 書き方（ADR 0082）: settings.set は write の操作で、設定ごとの危険度は defineSetting の risk と riskOf（関所を緩める向きだけ guarded）で決まる。
+// 書き方: settings.set は write の操作で、設定ごとの危険度は defineSetting の risk と riskOf（関所を緩める向きだけ guarded）で決まる。
 //   write の設定は agent も通す。guarded は会話の承認モードで決まり（承認なしのモードは通す・それ以外は承認カード・束縛なしは NEEDS_UI）、
 //   human-only（承認モード・アカウント）は agent の一覧にも set にも出ない。
 // 検査と保存は、画面の WS コマンド setPref と同じこの定義を通る（どの口から変えても同じ検査・同じ配信）。サーバーの状態に触る保存は ctx.writes、
@@ -73,7 +73,7 @@ const siteExample = { origin: 'https://a.example', mode: 'always', agent: 'claud
 
 const confirmRiskOf = (before, after) => (before === true && after !== true ? 'guarded' : 'write');
 const confirmExamples = [{ before: true, after: false, risk: 'guarded' }, { before: false, after: true, risk: 'write' }];
-// Pleiad が Chrome の確認に答える向き（オフ → オン）は関所を緩めるので guarded（ADR 0218）
+// Pleiad が Chrome の確認に答える向き（オフ → オン）は関所を緩めるので guarded
 const autoAllowRiskOf = (before, after) => (before === false && after === true ? 'guarded' : 'write');
 const autoAllowExamples = [{ before: false, after: true, risk: 'guarded' }, { before: true, after: false, risk: 'write' }];
 
@@ -130,7 +130,7 @@ export const settings = [
   defineSetting({ key: 'effort', summary: S('effort'), risk: 'write', riskReason: `The default thinking depth for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('effort'),
     ...plainPref('effort', (ctx, v) => { if (typeof v !== 'string' || !/^[a-z]{0,20}$/.test(v)) throw invalid(ctx, `effort: ${String(v).slice(0, 40)}`); return v; }) }),
-  // エージェントのシェルのツール（ADR 0227 §3）。エージェントごとに native（エージェントのもの）か ply（Pleiad の ply_shell だけ）。渡した分を重ねる。
+  // エージェントのシェルのツール。エージェントごとに native（エージェントのもの）か ply（Pleiad の ply_shell だけ）。渡した分を重ねる。
   // null で全部を既定（エージェントの記述の shellDefault）に戻す。ply_shell も会話の承認モードで聞くので、どちらへ替えても関所は緩まない
   defineSetting({ key: 'shellTool', summary: S('shellTool'), risk: 'write', riskReason: `Which shell tool each agent uses: its own, or Pleiad's ply_shell, which asks for approval under the same approval modes. ${PICK_ABOUT}`,
     prefKeys: ['shellTool'], schema: z.record(z.string(), z.enum(['native', 'ply'])), default: {}, read: async (ctx) => (await prefs(ctx)).shellTool ?? {},
@@ -151,7 +151,7 @@ export const settings = [
     prefKeys: ['composerSuggestions'], schema: z.boolean(), default: true, read: fromPrefs('composerSuggestions'),
     normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'composer.suggestions: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('composerSuggestions', v) }),
-  // 子の会話のモーダルの本文の描き方（ADR 0319 段 6-6）。設定の画面には出さない。live は会話の本文の部品で出来事を直に描く（既定）、
+  // 子の会話のモーダルの本文の描き方（-6）。設定の画面には出さない。live は会話の本文の部品で出来事を直に描く（既定）、
   // reread は従来どおり出来事のたびに読み直す。新しい描き方に不具合が出たときの逃げ道
   defineSetting({ key: 'childThreadRenderer', sync: false, summary: S('childThreadRenderer'), risk: 'write', riskReason: `Only switches how the delegated-child dialog draws its body; it does not touch the conversation gates. ${WRITE_ABOUT}`,
     prefKeys: ['childThreadRenderer'], schema: z.enum(['live', 'reread']), default: 'live', read: fromPrefs('childThreadRenderer'),
@@ -165,7 +165,7 @@ export const settings = [
     write: (ctx, v) => ctx.writes.pref('plus', v) }),
   // 承認モードは人間だけが変える（design.md §8.5）。agent には出さない
   defineSetting({ key: 'mode', sync: false, summary: S('mode'), risk: 'human-only', schema: z.string(), default: '', read: fromPrefs('mode'), ...plainPref('mode', knownValue('mode')) }),
-  // 既定のアカウントを替えると、新しい会話が別の契約・課金で動く。アカウントは human-only（ADR 0082）
+  // 既定のアカウントを替えると、新しい会話が別の契約・課金で動く。アカウントは human-only
   defineSetting({ key: 'claudeAccount', sync: false, summary: S('claudeAccount'), risk: 'human-only', schema: z.string().nullable(), default: null, read: fromPrefs('claudeAccount'),
     ...plainPref('claudeAccount', async (ctx, v) => { if (!(await ctx.host.accountIds()).includes(v)) throw invalid(ctx, `claudeAccount: ${String(v).slice(0, 40)}`); return v; }, { nullable: true }) }),
   defineSetting({ key: 'account', sync: false, summary: S('account'), risk: 'human-only', schema: z.string().nullable(), default: null,
@@ -185,12 +185,12 @@ export const settings = [
       } catch (e) { throw invalid(ctx, 'compaction.auto', String(e?.message ?? e)); }
     },
     write: (ctx, value) => ctx.writes.compaction(value) }),
-  // 試験的な機能「会話の区切りで、記録から組み立て直す」（ADR 0287）。次の区切りから効く。入れても関所（承認モード・許可）には触れない
+  // 試験的な機能「会話の区切りで、記録から組み立て直す」。次の区切りから効く。入れても関所（承認モード・許可）には触れない
   defineSetting({ key: 'contextRebuild', summary: S('contextRebuild'), risk: 'write', riskReason: `At conversation boundaries, passes a handoff rebuilt from Pleiad's records instead of asking the agent for a summary. ${WRITE_ABOUT}`,
     prefKeys: ['contextRebuild'], schema: z.boolean(), default: false, read: fromPrefs('contextRebuild'),
     normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'contextRebuild: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.contextRebuild(v) }),
-  // 確認を切る向き（オン → オフ）は関所を緩めるので guarded（広げる向きだけ確認する。ADR 0031・0082）
+  // 確認を切る向き（オン → オフ）は関所を緩めるので guarded（広げる向きだけ確認する）
   defineSetting({ key: 'confirmAgentSites', sync: false, summary: S('confirmAgentSites'), risk: 'write', riskReason: `Turning the confirmation on only narrows the gate; turning it off is raised to guarded by riskOf`,
     riskOf: confirmRiskOf, riskExamples: confirmExamples, schema: z.boolean(), default: false, read: fromPrefs('confirmAgentSites'),
     normalize: (ctx, v) => { if (!validBrowserPref('confirmAgentSites', v)) throw invalid(ctx, 'confirmAgentSites: boolean'); return { after: v }; },
@@ -258,7 +258,7 @@ export const settings = [
       catch (e) { throw invalid(ctx, e instanceof VoiceSettingsError ? e.message : String(e?.message ?? e)); }
     },
     write: (ctx, value) => ctx.writes.pref('voice', value) }),
-  // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」。ADR 0175）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
+  // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
   // 常駐の入口を増やす設定なので guarded（束縛なしの agent は断られ、会話の承認モードで聞く）。使えない構成（開発起動・Store 版・Linux・main が居ない起動）でのオンは断る
   defineSetting({ key: 'launchAtLogin', sync: false, summary: S('launchAtLogin'), risk: 'guarded', prefKeys: [],
     schema: z.boolean(), default: false, read: async (ctx) => (await ctx.host?.loginItem?.get())?.enabled === true,
@@ -419,7 +419,7 @@ export const settingOps = [
   }),
 
   // 設定ごとの危険度（defineSetting の risk と riskOf）が、この操作の危険度になる。write の設定は agent も通し、関所を緩める向きは承認カード
-  // （会話の承認モードで決まる。ADR 0082）、human-only は agent には無いのと同じ。値の検査・保存・配信は画面の setPref と同じ定義を通る
+  // （会話の承認モードで決まる）、human-only は agent には無いのと同じ。値の検査・保存・配信は画面の setPref と同じ定義を通る
   defineOp({
     id: 'settings.set',
     summary: 'agent:ops.settings.set.summary',
@@ -427,7 +427,7 @@ export const settingOps = [
     riskReason: 'Each setting carries its own risk: the write settings only change a display or a default; the ones that loosen a gate are raised to guarded by riskOf (an approval card for the user), and human-only settings are invisible to an agent',
     legacyCommand: 'setPref',
     // 画面の別の入口。setAutoCompaction（設定 › 自動圧縮）は key が compaction.auto、setDelegationRouting（設定 › 委譲）は key が delegationRouting
-    // の settings.set と同じ定義を通る（検査・保存・配信・AI から見た危険度が同じ。ADR 0091 追記）
+    // の settings.set と同じ定義を通る（検査・保存・配信・AI から見た危険度が同じ）
     legacyAliases: ['setAutoCompaction', 'setDelegationRouting'],
     input: z.object({
       key: z.string().min(1).max(100).describe(D('set', 'key')),

@@ -1,4 +1,4 @@
-// サーバーを起こし直したときの委譲の子の復元（ADR 0270）: agentTasks.adoptRun。
+// サーバーを起こし直したときの委譲の子の復元: agentTasks.adoptRun。
 // A の通常終了で manager を閉じた後も、保持役の子と DB の running 記録が残る。B は同じデータ置き場でそのタスクを復元し、
 // 結果の確定（execute の後半）を adoptRun() から続ける。
 //   - 起動の復元は付け直すタスクを interrupted にしない（付け直さないタスクは今までどおり interrupted）

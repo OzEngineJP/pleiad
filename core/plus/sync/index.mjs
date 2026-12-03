@@ -4,13 +4,13 @@
 //   条件から外れた（Plus でなくなった・登録が外れた）: 回していても止める。そろい直したら start から回し直す（タイマーも張り直す）
 //   api が 403 not_plus・account_disabled を返した（engine が stopped で止まる）: セッションがまだ plus と読んでいても、
 //     止まったあとに GET /v1/account を読めて plus と分かる（accountReadAt が進む）か、条件がいったん外れるまで回さない
-//   サインアウト（人のログアウト・401 の繰り返し・更新の拒否）: 止めるだけ。同期鍵（K）・申し込みの覚え・手元の覚えは残す（ADR 0346 の D7）
+//   サインアウト（人のログアウト・401 の繰り返し・更新の拒否）: 止めるだけ。同期鍵（K）・申し込みの覚え・手元の覚えは残す
 //   別のアカウントで同期を始める（保存した K の uid が今の uid と違う）: そのときだけ K と申し込みの覚え・手元の覚えを捨てる。ホストの鍵対は残す
 //   api が 403 host を返した（engine が unregistered で止まる）: onHostLost（登録の確かめ直し）を待ってから update で回し直す
 //   getSyncStatus(): { state: off|disabled|waiting_key|syncing|idle|quota|stopped|unregistered|update_required|error, lastSyncedAt,
 //     totalBytes, limitBytes, conflicts, error, wait, sharedTo, inbox, inboxAt }
 //     wait: 鍵を待つ間の見え方 { kind: approval|preparing|restarted, ... }（keys.mjs の冒頭）。sharedTo: 7 日の間に鍵を渡した新しい PC
-//     inbox・inboxAt: 受け入れ待ちの件数と、いちばん新しく届いた時刻（ADR 0250）
+//     inbox・inboxAt: 受け入れ待ちの件数と、いちばん新しく届いた時刻
 //     approvals: 鍵を渡す承認を待っている新しい PC [{ hostId, name, platform, code, at }]（v2 の api）
 //     recoveryAlert: この PC は外された（または活動していなかった）が今の鍵を持っていて、ほかの PC が始め直しを頼んでいる
 //       { requestedByName, readyAt }

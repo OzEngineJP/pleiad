@@ -1,7 +1,7 @@
-// Pleiad のページ（ファイルのページ）から Pleiad への頼みの検査（ADR 0295 の 2 の 6）。
+// Pleiad のページ（ファイルのページ）から Pleiad への頼みの検査。
 // 中継の口（core/chrome/page-bridge.mjs）が、人が操作中のタブのページ自身から届いた頼みだけをここへ渡す。ここでは
 //   - 頼みの形を検査し、知っている欄だけを写す（形の外・知らない欄は捨てる。頼みが開くのはメニューと確認だけで、外で開くなどの操作の欄は無い）
-//   - 頼みに載ったパスを、ファイルのページの API と同じ検査（ADR 0050。core/file-preview.mjs の inspectFile）でかけ直し、検査した実体のパスに置き換える
+//   - 頼みに載ったパスを、ファイルのページの API と同じ検査（core/file-preview.mjs の inspectFile）でかけ直し、検査した実体のパスに置き換える
 //   - 通った頼みは中継が 'tab:page-request' で出し、画面への配り（core/browser-unify-ws.mjs）は by（最後に触った画面）だけへ送る
 // 書き込みの頼み（worktree）は、画面が確認と実行を終えたら result で結果を返す。テーマと言語の変化は env でページへ知らせる。
 // ログにパス・文・頼みの中身を書かない。
@@ -140,7 +140,7 @@ export function createPageRequests(deps = {}) {
   const tabHolder = () => deps.relay?.unify?.tabHolder ?? null;
   let current = {};   // 最後に知らされたテーマと言語
 
-  /** パスを ADR 0050 の検査にかけ直し、検査した実体のパスと種類を返す（ファイルのページの API の resolve と同じ順） */
+  /** パスを の検査にかけ直し、検査した実体のパスと種類を返す（ファイルのページの API の resolve と同じ順） */
   async function recheck(sessionId, raw, base) {
     const sessions = await deps.store.getAll();
     if (!Object.hasOwn(sessions, sessionId)) throw new Error('session-not-found');

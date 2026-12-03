@@ -1,5 +1,5 @@
 'use strict';
-// macOS のアプリの特定（ADR 0173 §5）。ヘルパーが返す事実（pid・bundleId・bundlePath・executable・name）を AppInfo にする。
+// macOS のアプリの特定。ヘルパーが返す事実（pid・bundleId・bundlePath・executable・name）を AppInfo にする。
 // id は `bundle:<バンドル ID>`、バンドルの無いプロセスは `exe:<実行ファイルのパス>`。elevated は常に false（macOS に UIPI に当たる仕組みは無い）。
 // 名前での検索（findApp）の点数の付け方は apps.cjs（Windows）と同じ形。
 const path = require('node:path');

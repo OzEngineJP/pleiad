@@ -1,4 +1,4 @@
-// 入力欄の `!`（シェルの行。ADR 0054）をサーバー越しに通す。LLM は呼ばない（fake と tests/lib/fake-codex.mjs）。
+// 入力欄の `!`（シェルの行）をサーバー越しに通す。LLM は呼ばない（fake と tests/lib/fake-codex.mjs）。
 //   - fake（Claude と同じくホストで走らせる）: すぐ返り、出力と終了コードを流す。送信待ちに入らない。エージェントは返答しない。
 //     次の発言のターンで CLI の `!` と同じ 2 行を先に渡し、「渡した」を出す。開き直した履歴は kind: 'shell'（終了コードつき）
 //   - 止める・同じ runId は 2 度走らせない・会話の無い id は断る
@@ -55,7 +55,7 @@ export default async function (t) {
     const titled = (await c.cmd('listSessions')).find(s => s.id === sessionId);
     t.ok('会話の題は `!` の行ではなく最初の人の発言から取る', titled?.title === 'echo:見た？', titled?.title);
 
-    // ---- 行ごとの「渡さない」（ADR 0055）。ほかの接続（別の端末の画面）にも同じ状態を流す
+    // ---- 行ごとの「渡さない」。ほかの接続（別の端末の画面）にも同じ状態を流す
     const other = await open({ ...server, autoAllow: true });
     try {
       const skipFrom = c.mark(), otherFrom = other.mark();

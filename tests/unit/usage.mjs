@@ -120,7 +120,7 @@ async function japaneseCases(t) {
   assert.equal(claude.accounts[0].windows[0].usedPercent, 40);
   assert.equal(claude.accounts[1].label, 't***@example.com');
   assert.ok(!JSON.stringify(all).includes('accountId') && !JSON.stringify(all).includes('tekalu@'));
-  // account は ply_delegate・ply_task_send の account に書ける名前（ログイン中は login、登録したものは内部の id。ADR 0205）
+  // account は ply_delegate・ply_task_send の account に書ける名前（ログイン中は login、登録したものは内部の id）
   assert.deepEqual(claude.accounts.map(a => a.account), ['login', 'acct-0123456789ab']);
   assert.ok(claude.accounts.every(a => a.runnable === undefined));
   assert.equal(typeof claude.checkedAt, 'string');

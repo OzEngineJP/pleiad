@@ -59,7 +59,7 @@ export function acpComputerText(raw) {
 /** 印の state から isError（state が ok 以外のとき true。橋の isError と同じ） */
 export const computerFailed = computer => Boolean(computer && computer.state !== 'ok');
 
-/** Codex の thread/start の config に足すもの（ADR 0074）。runtime が無ければ何も足さない */
+/** Codex の thread/start の config に足すもの。runtime が無ければ何も足さない */
 export function codexComputerConfig(runtime) {
   if (!runtime) return {};
   return {

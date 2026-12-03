@@ -1,5 +1,5 @@
 'use strict';
-// macOS のヘルパー（desktop/computer/mac/ の pleiad-computer-helper）を子プロセスとして 1 つ起こし、標準入出力の JSON Lines で話す（ADR 0173 §1）。
+// macOS のヘルパー（desktop/computer/mac/ の pleiad-computer-helper）を子プロセスとして 1 つ起こし、標準入出力の JSON Lines で話す。
 // 頼み: {"id":1,"op":"capture","args":{...}} / 答え: {"id":1,"ok":true,"data":{...}} か {"id":1,"ok":false,"error":{"code":"...","message":"..."}}
 // 起きたら最初に {"event":"hello","protocol":1,...} を 1 行出す。落ちたら待っていた頼みは failed で返し、次の頼みで起こし直す。
 // spawn は注入する（試験は偽のヘルパーを渡す）。

@@ -150,7 +150,7 @@ export default async function (t) {
   const savedClose = await history.recordPresent(id, { kind: 'chromeClosed', chromeClosed: { by: 'agent' }, path: 'C:/shot.png' });
   t.ok('静止画は present にパスと閉じた人の印だけを保存し、画像本体は DB に入れない', savedClose.path === 'C:/shot.png' && savedClose.chromeClosed.by === 'agent' && !savedClose.dataUri);
 
-  // ---- タブの持ち手の置き場（会話ごとの「人が触っているタブがあるか」。ADR 0296）
+  // ---- タブの持ち手の置き場（会話ごとの「人が触っているタブがあるか」）
   const holders = createTabHolderStore();
   const holderSeen = [];
   holders.onChange((sessionId, anyHuman) => holderSeen.push(`${sessionId}:${anyHuman}`));

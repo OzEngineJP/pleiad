@@ -192,7 +192,7 @@ export default async function (t) {
 
     // ---------------- 1. 設定 › プラグイン（web/context.mjs · Stage 2） ----------------
     // ユーザーの段で source が codex の指示は ~/.codex/AGENTS.md だけで、Codex が必ず読む（Codex の列は鍵）。ここでは押せる行にするため OpenCode の物だけにする。
-    // ~/.opencode/ の下は Devin も取り込み（read_config_from の opencode）、止めると Hooks・MCP も止まるので鍵つきでオンになる（ADR 0337 §8）。
+    // ~/.opencode/ の下は Devin も取り込み（read_config_from の opencode）、止めると Hooks・MCP も止まるので鍵つきでオンになる。
     // 鍵の無い行にするため、Devin が読まない OpenCode の設定の置き場（~/.config/opencode）に置く
     const rules = Array.from({ length: 9 }, (_, i) => ({
       id: `r${i}`, kind: 'instruction', scope: 'user', rule: true, defaultStatus: 'candidate',

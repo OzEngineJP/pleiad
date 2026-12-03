@@ -1,4 +1,4 @@
-// モーダルで委譲の子を開くとき、出来事の見張り（watchSession の modal の口）を読み込み（loadSession）より先に送る順（ADR 0315・段 6-2）。
+// モーダルで委譲の子を開くとき、出来事の見張り（watchSession の modal の口）を読み込み（loadSession）より先に送る順。
 //   - 画面の側: 作業詳細の公開口から子を読むと、watch を先に送る。
 //   - サーバーの側: 同じ WebSocket に watchSession → loadSession を続けて送ると、読み込みの返り値の streamCursor より後の子の出来事が、
 //     欠けずにこの接続へ届く（見張りが読み込みの前に立っているので、読み込みの間に子が出した分も落ちない）。

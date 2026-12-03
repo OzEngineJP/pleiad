@@ -1,9 +1,9 @@
-// Claude の会話のシェルにだけ渡す環境変数（ADR 0217「環境変数の渡し方」→ ADR 0284）。
+// Claude の会話のシェルにだけ渡す環境変数（「環境変数の渡し方」→ ）。
 //
 // Claude Code は CLAUDE_ENV_FILE のスクリプトを、Bash ツールの各コマンドの前に同じシェルで読む。秘密情報と変数をここに書けば、
 // CLI 本体の env（options.env）には入らない。利用者が自分のアプリのために登録した ANTHROPIC_API_KEY などが、Claude Code 自身の認証・接続先を替えない。
 //
-// ファイルは 2 つ（ADR 0284）。**値は `run/claude-env-<uuid>.vals`（0600）にだけ書き、CLAUDE_ENV_FILE の `run/claude-env-<uuid>.sh` には
+// ファイルは 2 つ。**値は `run/claude-env-<uuid>.vals`（0600）にだけ書き、CLAUDE_ENV_FILE の `run/claude-env-<uuid>.sh` には
 // そのファイルを読む source 行だけを置く**。値の入ったスクリプト本文は Claude Code が `bash.exe -c` の引数に埋め込み、
 // 値がプロセスのコマンドラインに残るため。
 // どちらもターンの終わりに消す（消し損ねは起動時に片付ける。フラグ設定のファイルと同じ扱い）。

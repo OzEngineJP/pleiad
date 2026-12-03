@@ -120,7 +120,7 @@ export default async function(t) {
     t.ok('持ち主でなかったターン（終わった後・待っていただけ）の中断では onStop を呼ばない', (abort('A'), log.stops.length === 0));
   }
 
-  // ---- 委譲の子へ貸す（ADR 0072）
+  // ---- 委譲の子へ貸す
   {
     const { lock, log, info, last } = make();
     await lock.run(info('P', 'sp'), async () => {});

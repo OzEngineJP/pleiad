@@ -45,7 +45,7 @@ async page => {
   await page.evaluate(() => { if (!document.querySelector('#armedChip').hidden) document.querySelector('#armedRemove').click(); });
   await schedule(); await reset(''); await K.type('>'); await editSchedule();
   const pending = await snap();
-  check('予約編集で前置きしても末尾の記号は未確定', [pending.raw, pending.kinds, pending.markers.at(-1)], ['予約本文\n\n\\>', ['p', 'p', 'p'], '']);  // 確定していない行頭の記号はエスケープして送る（ADR 0301 の S3）
+  check('予約編集で前置きしても末尾の記号は未確定', [pending.raw, pending.kinds, pending.markers.at(-1)], ['予約本文\n\n\\>', ['p', 'p', 'p'], '']);  // 確定していない行頭の記号はエスケープして送る
   await reload(); check('前置き後の未確定記号も復元', (await snap()).kinds, ['p', 'p', 'p']);
   await page.evaluate(() => { if (!document.querySelector('#armedChip').hidden) document.querySelector('#armedRemove').click(); });
   await exit();
@@ -66,7 +66,7 @@ async page => {
   await reset('- A\n- B\n  > > x\n  > > y'); await K.press('Home'); await K.press('Backspace');
   await page.evaluate(() => { const p = document.querySelector('#prompt'); p.setSelectionRange(6, 6); }); await K.press('Tab');
   const indented = await snap(); evidence.push({ name: 'nested-indent', ...indented });
-  check('実際のTabで解除境界も子項目内へ移動', [indented.raw, indented.before.at(-1)], ['- A\n  - B\n    > > x\n    >\n    > y', '    >']);  // 引用の中の空行は `>` だけで送る（ADR 0301 の S2）
+  check('実際のTabで解除境界も子項目内へ移動', [indented.raw, indented.before.at(-1)], ['- A\n  - B\n    > > x\n    >\n    > y', '    >']);  // 引用の中の空行は `>` だけで送る
   await K.press('Shift+Tab');
   check('Shift+Tabで境界も戻る', (await snap()).raw, '- A\n- B\n  > > x\n  >\n  > y');
   await reload(); check('字下げ後の保存復元でも4編集行', (await snap()).kinds.length, 4);

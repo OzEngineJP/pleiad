@@ -1,4 +1,4 @@
-// worktree を、ホストの会話・委譲・画面につなぐ層（docs/design.md「worktree」、ADR 0089）。
+// worktree を、ホストの会話・委譲・画面につなぐ層（docs/design.md「worktree」）。
 // core/worktrees.mjs（台帳・作成・片付け）は会話を知らない。ここが「使っているもの」「ぶつかり」「委譲で isolate が指定されたか」「画面に出す残り」を決める。
 // 依存（会話の一覧・走っているターン・委譲の台帳）は引数で受けるので、サーバーなしで試せる。
 import fs from 'node:fs/promises';
@@ -194,7 +194,7 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
         : e.kept ? 'kept'
         : kind === 'unmerged' ? 'unmerged'
         : kind === 'unknown' ? 'unknown' : null;
-      // 取り込みを頼む会話。消した会話（sessions.delete。ADR 0147）は頼めない（画面は「取り込みを頼む」を押せなくする）
+      // 取り込みを頼む会話。消した会話（sessions.delete）は頼めない（画面は「取り込みを頼む」を押せなくする）
       const mergeSessionId = (e.purpose === 'task' ? e.parentSessionId : e.sessionId) ?? e.sessionId ?? e.parentSessionId ?? null;
       return { id: e.id, branch: e.branch, path: e.path, origin: e.origin, baseBranch: e.baseBranch ?? null, purpose: e.purpose, kept: e.kept,
         files: state.files ?? null, fileNames: state.fileList ?? [], at: state.at ?? e.createdAt, kind, mergeSessionId: mergeSessionId && snapshot[mergeSessionId] ? mergeSessionId : null,

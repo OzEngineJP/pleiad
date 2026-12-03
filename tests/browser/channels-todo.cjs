@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/channels-todo.cjs
-// スレッドと DM の ToDo（ADR 0358。Chats と同じ部品 web/session-todo.mjs を、スレッド・DM の頭の入口から開く）:
+// スレッドと DM の ToDo（Chats と同じ部品 web/session-todo.mjs を、スレッド・DM の頭の入口から開く）:
 //   - スレッドの頭の ToDo の入口は、そのスレッドの bot の会話ができてから出る。件数は入口の名前に出て、押すとスレッドの上に Chats と同じ浮く面が開く。
 //   - 中身はスレッドごと（別のスレッドへ移ると替わる）。bot が（ここでは操作で）ToDo を足すと、開いていなくても入口の名前の件数が変わる。
 //   - DM の頭の入口は、DM の会話（bot の dmSessionId）ができてから出る。bot ページ・ほかの面へ集計は出さない。

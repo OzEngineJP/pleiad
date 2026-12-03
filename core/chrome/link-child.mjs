@@ -1,4 +1,4 @@
-// 接続の子（ADR 0167）。Chrome への ws を持つ、保持役（core/holder/）の子。サーバーが入れ替わっても（引き継ぎ・異常終了）、main が入れ替わっても切れない。
+// 接続の子。Chrome への ws を持つ、保持役（core/holder/）の子。サーバーが入れ替わっても（引き継ぎ・異常終了）、main が入れ替わっても切れない。
 // 持つのは ws だけ（つなぐ途中＝確認を待っている upgrade も含む）。状態機械・中継・窓の台帳はサーバーに残す。
 //   Chrome ──ws── このプロセス ──名前付きパイプ（core/chrome/link-wire.mjs の約束）── サーバー（core/chrome/link.mjs）
 // 起こされ方: 環境変数 PLEIAD_LINK_PIPE・PLEIAD_LINK_SECRET（パイプの名前と挨拶の秘密。保持役の札と同じ値）、PLEIAD_LINK_ROOT・PLEIAD_LINK_KEY（使用中の印）。

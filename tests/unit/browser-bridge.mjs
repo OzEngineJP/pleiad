@@ -1,4 +1,4 @@
-// ply_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs、ADR 0148）の骨組みと、内蔵ブラウザーのプロフィール（ADR 0078）を削除した後の形。
+// ply_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs）の骨組みと、内蔵ブラウザーのプロフィールを削除した後の形。
 //   - 口: 会話ごとの Bearer の鍵・origin の検査・initialize / tools/list / tools/call（載せるツールは無いので呼び出しは断る）
 //   - サーバー越し（fake + parentPort の身代わり）: 設定・中継の準備・新しい会話にプロフィールが無い。ply_browser は渡るが、エージェントへの指示にプロフィールの段落が無い
 //   - agy: 2 つ以上のサーバーは 1 本の中継に束ねる（agy は mcpServers の先頭 1 本しか起こさない。1.2.14 で実測）
@@ -45,7 +45,7 @@ export default async function (t) {
   }
   t.ok('口: 会話ごとの Bearer の鍵・origin の検査・台帳が無いホストでは tools/list が空で呼び出しは断る', true);
 
-  // ---- hand_to_user（ADR 0148。台帳は身代わり）
+  // ---- hand_to_user（台帳は身代わり）
   {
     const calls = [];
     let next = { kind: 'resumed', at: new Date(2026, 9, 8, 9, 5).toISOString(), url: 'https://a.example/', title: 'A' };
@@ -124,7 +124,7 @@ export default async function (t) {
     const turn = await c.runTurn({ backend: 'fake', cwd, sessionId, prompt: 'browser:{"name":"list_browser_profiles","arguments":{}}' });
     assert(!(await messages()).some(m => m.type?.startsWith('agent-browser-')), '内蔵ブラウザーの中継の準備・設定は main に頼まない');
     const result = turn.events.find(e => e.type === 'tool.result');
-    // list_browser_profiles は第 10 段の Chrome のプロフィールの一覧（ADR 0078 の内蔵ブラウザーのプロフィールではない）。試験の User Data には Local State が無いので空
+    // list_browser_profiles は第 10 段の Chrome のプロフィールの一覧（の内蔵ブラウザーのプロフィールではない）。試験の User Data には Local State が無いので空
     assert.equal(result?.isError, false, 'list_browser_profiles は Chrome のプロフィールの一覧を返す');
     assert.deepEqual(JSON.parse(result.text).profiles, [], '試験の User Data（Local State が無い）では空');
     assert.deepEqual(turn.tools, ['mcp__ply_browser__list_browser_profiles'], '呼び出しは会話のツール履歴に残る');

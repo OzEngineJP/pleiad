@@ -186,7 +186,7 @@
 .rt-reset{margin:18px 0 8px}
 .rt-reset>.btn{color:var(--ink-blue)}
 /* 設定 › リモート（web/remote.mjs・web/remote-hosts.mjs・web/remote-parts.mjs）と 設定 › アプリ情報・更新 › 常駐（web/resident-settings.mjs）。
-   タブの行・スイッチの行・まとまり・一覧の行・詳しい画面・＋ の流れのダイアログ・承認のダイアログ（ADR 0239） */
+   タブの行・スイッチの行・まとまり・一覧の行・詳しい画面・＋ の流れのダイアログ・承認のダイアログ */
 .rm-switch { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:8px; }
 .rm-switch-label { font-weight:600; cursor:pointer; }
 .settings-content .rm-state { margin:6px 0 0; color:var(--ink-weak); font-size:var(--fs-s); overflow-wrap:anywhere; }
@@ -264,7 +264,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-ext:hover { text-decoration:underline; }
 .rm-ext svg.i { width:13px; height:13px; }
 /* 設定 › Pleiad Plus の「同期」（web/plus-sync.mjs） */
-/* スイッチの行の中の状態の 1 行（同期済み・同期しています・ほかの PC の許可を待っています・準備しています。ADR 0346） */
+/* スイッチの行の中の状態の 1 行（同期済み・同期しています・ほかの PC の許可を待っています・準備しています） */
 .sync-row { min-height:56px; padding:6px 8px; }
 .sync-st { display:flex; align-items:center; gap:6px; margin-top:2px; font-size:var(--fs-s); font-weight:400; color:var(--ink-weak); line-height:1.4; overflow-wrap:anywhere; }
 .sync-st > span { min-width:0; }
@@ -279,7 +279,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 .sync-code { margin:8px 8px 0; }
 /* 状態の行の下の補足（失敗の詳細・更新の案内・渡した PC など）: ほかの行と同じ左の端にそろえる */
 .sync-live > p.rm-sub { margin:4px 8px 0; }
-/* 届いた変更（web/plus-inbox.mjs。ADR 0250）: 1 件ずつ開き、差分（.scx-lines）と取り込む / 捨てる。押し終えた行は名前を弱く */
+/* 届いた変更（web/plus-inbox.mjs）: 1 件ずつ開き、差分（.scx-lines）と取り込む / 捨てる。押し終えた行は名前を弱く */
 .inx-list { margin-top:12px; }
 .inx { border-radius:var(--r-s); }
 .inx-h .rm-end svg { transition:transform var(--dur-fast) var(--ease-out); }
@@ -440,7 +440,7 @@ button.rm-row.inx-h:disabled:hover { background:none; }
 #claudeAccountsPanel [data-slot]{display:flow-root;box-sizing:border-box;min-width:0;padding:4px;margin:-4px}
 #claudeAccountsPanel [data-slot][tabindex="-1"],.mp-body[tabindex="-1"]{outline:none}
 .mp-list{margin-top:10px}
-/* 接続先の一覧（ADR 0359）: エージェントのカード（白）の中の 1 枚の灰色の面に、CLI のログイン → アカウント → 互換の接続先の白いカードを並べる。
+/* 接続先の一覧: エージェントのカード（白）の中の 1 枚の灰色の面に、CLI のログイン → アカウント → 互換の接続先の白いカードを並べる。
    狭い幅では、エージェントのカードの余白へ 6px ずつ広げる */
 .conn-panel{padding:2px 14px 14px;background:var(--surface-1);border-radius:var(--r-l)}
 @media (max-width:700px){.conn-panel{margin-inline:-6px;padding:2px 6px 8px}}

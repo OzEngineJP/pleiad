@@ -16,7 +16,7 @@
 //   {"event":"notify","status":{…}}                            the host's notifyStatus (the phones list), after "notify-status"
 // Commands on stdin (one per line): offer | approve <id> | deny <id> | devices | revoke <deviceId> | revoke-all | login | disable | quit
 //   turn <prompt…>   start a fake turn in a new conversation ("ask" waits for an approval, "question" for an answer,
-//                    "echo:<text>" finishes, "fail" fails). Notifications to a phone that registered a key follow (ADR 0086)
+//                    "echo:<text>" finishes, "fail" fails). Notifications to a phone that registered a key follow
 //   resolve          allow / answer the latest pending approval or question
 //   read <sessionId> mark that conversation's last completion as seen (cancels its notification on the phone)
 //   notify-status    print the phones list (name, last sent, on/off)

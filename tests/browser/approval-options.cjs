@@ -1,6 +1,6 @@
 // Run on an authenticated, isolated fake,codex server (tests/lib/fake-codex.mjs).
-// 送る前の会話では予約の帯（#nextSettings）を出さない（帯は走っているターンがあるときだけ。ADR 0341）ので、ここでは帯と［取り消す］を見ない。帯は tests/browser/settings-band.cjs の側
-// 入力欄の設定はチップ（web/composer-controls.mjs）。モデルの面は 2 段: 1 段目の行（data-key="nav:<段>"）を押すと 2 段目の一覧。承認モードの id は #modelChip の data-mode（ADR 0252）
+// 送る前の会話では予約の帯（#nextSettings）を出さない（帯は走っているターンがあるときだけ）ので、ここでは帯と［取り消す］を見ない。帯は tests/browser/settings-band.cjs の側
+// 入力欄の設定はチップ（web/composer-controls.mjs）。モデルの面は 2 段: 1 段目の行（data-key="nav:<段>"）を押すと 2 段目の一覧。承認モードの id は #modelChip の data-mode
 async page => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
   if (await later.isVisible()) await later.click();

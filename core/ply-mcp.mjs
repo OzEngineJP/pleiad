@@ -13,7 +13,7 @@ import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js
 import { withFileLock } from './secret-store.mjs';
 import { t } from './i18n.mjs';
 
-/** 外部 MCP の起動（initialize と一覧）の待ちの既定。npx の冷えた起動は 20 秒を超える（ADR 0368）。上限も同じ 60 秒 */
+/** 外部 MCP の起動（initialize と一覧）の待ちの既定。npx の冷えた起動は 20 秒を超える。上限も同じ 60 秒 */
 export const MCP_STARTUP_TIMEOUT_SEC = 60;
 
 export const MASK = '••••';

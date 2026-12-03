@@ -1,4 +1,4 @@
-// 「Pleiad がそろえる」のサーバー側（ADR 0049、docs/context-runtime.md「Hooks」）。
+// 「Pleiad がそろえる」のサーバー側（docs/context-runtime.md「Hooks」）。
 //   - 切り替えの確認（unifyPreview）: 止まるネイティブの hooks・動き続けるもの・Pleiad の登録として動くもの・エージェントごとに渡せないもの
 //   - 取り込み（importCandidate）: ネイティブの定義を Pleiad の登録の形にする（サーバーがファイルから読み直した元の定義だけを使う）
 //   - ターンの準備（prepareHooksTurn）: その会話のエージェントへ渡す形（Claude のコールバック・Codex の表・agy の hooks.json）と会話の記録
@@ -82,7 +82,7 @@ export const rowSummary = r => ({ id: r.id, agent: r.agent, scope: r.scope, even
   ...(r.trust ? { trust: { status: r.trust.status ?? null, enabled: r.trust.enabled !== false } } : {}) });
 
 /**
- * 切り替えの確認（ADR 0031 に倣う。モック ④ の「そろえる」）。report は hooksConfig.scan（と Codex の hooks/list を重ねたもの）、raws はその行の元の定義。
+ * 切り替えの確認（に倣う。モック ④ の「そろえる」）。report は hooksConfig.scan（と Codex の hooks/list を重ねたもの）、raws はその行の元の定義。
  * direction: 'ply'（そろえる）| 'native'（エージェントに任せるへ戻す）
  * 戻り: { direction, stops（止まる・戻すと再開する）, inactive（元の設定で動いていない。止めても戻しても変わらない）, keeps（止め方の無い出どころ）,
  *         registry（Pleiad の登録ごとの、エージェントごとの渡し方）, files（読めなかったファイル）, incomplete（止める一覧を作れないエージェント） }
@@ -128,7 +128,7 @@ const refuse = (key, params = {}) => Object.assign(new Error(t(key, params)), { 
  */
 export async function prepareHooksTurn({ agent, cwd, ctx }) {
   const { plyHooks, hooksConfig, dataDir, findNode, platform = process.platform, now = new Date(), context = null, grokHome = process.env.GROK_HOME || path.join(os.homedir(), '.grok') } = ctx;
-  // Hook × エージェントへ移行済み（hooks-agents.json が在る）なら、そちらで決める（ADR 0338）。読めなければ会話を止める
+  // Hook × エージェントへ移行済み（hooks-agents.json が在る）なら、そちらで決める。読めなければ会話を止める
   if (ctx.hooksAgents && await ctx.hooksAgents.exists()) {
     try { return await ctx.hooksAgents.forTurn({ agent, cwd, ctx: { context, now } }); }
     catch (e) { if (e.code === 'UNREADABLE') throw refuse('hooksAgents.unreadable'); throw e; }
@@ -138,7 +138,7 @@ export async function prepareHooksTurn({ agent, cwd, ctx }) {
   // 登録はバックエンドが受け取り、Pleiad の中で走らせる（core/backends/opencode-hooks.mjs）。プラグインで渡すもの（Grok）は下
   if (HOOK_EMULATED[agent]) {
     // 設定（--config）で渡すエージェント（Devin）: 移行前は何も渡さない。旧「そろえる」でも --config を Devin が読む前に消していたので、
-    // 登録は動かず、取り込みも止まっていなかった（main の動き）。更新しただけで動きを変えない。渡すのは Hook × エージェントの表で入れたときだけ（ADR 0338）
+    // 登録は動かず、取り込みも止まっていなかった（main の動き）。更新しただけで動きを変えない。渡すのは Hook × エージェントの表で入れたときだけ
     if (HOOK_VIA[agent] === 'config') return null;
     const owner = await plyHooks.resolveForTurn(cwd);
     if (owner.owner !== 'ply') return null;

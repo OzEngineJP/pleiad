@@ -17,7 +17,7 @@ const captureTurnConfig = () => {
 // 呼ばれた回数を試験が数える口（FAKE_DEVIN_LOG のファイルに 1 起動ごとにコマンド名を 1 行足す。fake-codex.mjs の FAKE_CODEX_LOG と同じ）
 if (process.env.FAKE_DEVIN_LOG) fs.appendFileSync(process.env.FAKE_DEVIN_LOG, `${command ?? argv.join(' ')}\n`);
 // 実機（3000.14.30821）の形: thought_level・speed の有無と選択肢は選んだ model で変わり、
-// model を切り替えると thought_level はそのモデルの既定の段に戻る。Pleiad はこの選択肢だけに従う（ADR 0356）。
+// model を切り替えると thought_level はそのモデルの既定の段に戻る。Pleiad はこの選択肢だけに従う。
 // FAKE_DEVIN_MODELS（カンマ区切り）で model の選択肢を絞れる（一覧が変わったときの試験用）
 const ALL_MODELS = {
   'swe-2-high': { thought: ['medium', 'high', 'max'], implicit: 'high', speed: ['standard', 'fast'] },
@@ -193,7 +193,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
         const options = configs(session);
         if (process.env.FAKE_DEVIN_BAD_ACK === p.configId) options.find(o => o.id === p.configId).currentValue = 'wrong';
         const drift = process.env.FAKE_DEVIN_SETUP_DRIFT;
-        // 揺らぎは Pleiad が最後に送る設定（モデルだけ選んだターンでは model）の応答に重ねる。speed は Pleiad が送らない（ADR 0356）
+        // 揺らぎは Pleiad が最後に送る設定（モデルだけ選んだターンでは model）の応答に重ねる。speed は Pleiad が送らない
         if (p.configId === 'model' && drift) {
           const frames = [];
           const configFrame = values => ({ method: 'session/update', params: { sessionId: session.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: values } } });

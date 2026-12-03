@@ -80,14 +80,14 @@ export function wireSession() {
    * 取り消す操作（cancel）が混ざるときは重ねない（保存できた値を見せる）
    */
   /**
-   * 接続先の警告（入力欄の上の一文）は 1 つ。互換の接続先を選んでいればその警告、公式なら選んだアカウントの警告（ADR 0359）
+   * 接続先の警告（入力欄の上の一文）は 1 つ。互換の接続先を選んでいればその警告、公式なら選んだアカウントの警告
    */
 
   ({ compatEndpoints: app.compatEndpoints } = app.connectionChoices.startEndpoints());
   ({ connChoices: app.connChoices } = app.connectionChoices.connectChoices());
 
   ({ folderUpload: app.folderUpload } = app.chatAttachments.initFolderUpload());
-  app.attachMenu = null;   // 添付のボタン（+）のメニュー（wireDropZone で作る。どの接続でも開く。ADR 0252）
+  app.attachMenu = null;   // 添付のボタン（+）のメニュー（wireDropZone で作る。どの接続でも開く）
 
 
   /** モデルの一覧・エフォートの段が見る作業場所。会話があればその次のターンの場所、まだ無い草稿では選んでいる場所。

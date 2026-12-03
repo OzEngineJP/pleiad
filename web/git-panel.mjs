@@ -1,7 +1,7 @@
-// 右パネル「git」（docs/design-system.md「git の動き」、ADR 0085・0135・0354）。
+// 右パネル「git」（docs/design-system.md「git の動き」）。
 // タブは「グラフ」と「Worktree」（線画 + 語。件数は読み上げ用の名前に持つ）。グラフは、コミットのグラフ（一番上は「コミットしていない変更」の行）→
 // 開いた箱のファイルの一覧 → 差分。コミットの行を押すと、その行のすぐ下に変わったファイルの箱が開く（同時に 1 つ）。Worktree は、このリポジトリの
-// git worktree を並べ、Pleiad の worktree の操作は行を開いた中に置く。「この会話の間」の範囲は ADR 0354 でやめた。
+// git worktree を並べ、Pleiad の worktree の操作は行を開いた中に置く。
 // 読むだけ（ステージ・コミット・ブランチの切り替えは作らない）。取るのは開いたとき・再読み込み・ターンの終わり・コミットを選んだときだけ。
 // 右パネルの枠は web/file-preview.mjs の openPanel（頭の再読み込み・広げる・閉じる、道具の列にタブ）。ここは中身だけを作る。
 import { t, fmt } from './i18n.mjs';
@@ -99,7 +99,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     const to = e.key === 'ArrowRight' ? keys[(k + 1) % keys.length] : e.key === 'ArrowLeft' ? keys[(k + keys.length - 1) % keys.length] : e.key === 'Home' ? keys[0] : e.key === 'End' ? keys.at(-1) : null;
     if (to) { e.preventDefault(); selectTab(to, true); }
   });
-  // 頭の PR の行（この会話と、委譲した子の会話の PR。ADR 0206）。道具の列のタブの上に置く
+  // 頭の PR の行（この会話と、委譲した子の会話の PR）。道具の列のタブの上に置く
   const prs = createPrsRow({ ask });
   const resize = new ResizeObserver(() => { const w = root.clientWidth >= WIDE_PX; if (w !== wide) { wide = w; if (st.diff) paint(); } });
   resize.observe(root);

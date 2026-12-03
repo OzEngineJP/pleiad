@@ -1,4 +1,4 @@
-// 設定 › リモート › ほかの PC へ（docs/remote.md §4、ADR 0239）。デスクトップ版のローカルの窓だけに出す（plyDesktop.hosts。desktop/remote-windows.cjs）。
+// 設定 › リモート › ほかの PC へ（docs/remote.md §4）。デスクトップ版のローカルの窓だけに出す（plyDesktop.hosts。desktop/remote-windows.cjs）。
 //
 // - 一覧: クラウドのホスト（Pleiad Agent。Plus にログインしていて見える人だけ。一番上）、Pleiad Plus のホスト、ペアリングしたホスト（自分の中継サーバー）。
 //   - Plus の行を押すとその PC の窓を開く。同じ hostId の窓は 1 枚で前面化。まだ許可されていない（もう一度の許可が要る）PC は、
@@ -7,7 +7,7 @@
 //   - 自分の中継の行を押すと詳しい画面（つなぎ方・中継サーバー・最後の接続・開く・名前を変える・削除）
 // - ＋ の流れ（PC を追加）: アプリを入れる › つなぎ方（Plus / 自分の中継）› つなぐ（待つ/コード貼り付け）› 完了
 //
-// ホストの一覧と資格情報は desktop 側が持つ（サーバーの設定・AI の操作の一覧には置かない。ADR 0146）。見え方は web/manage-panel.css の .rm-*。
+// ホストの一覧と資格情報は desktop 側が持つ（サーバーの設定・AI の操作の一覧には置かない）。見え方は web/manage-panel.css の .rm-*。
 import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
 import {
@@ -64,7 +64,7 @@ export function hostLine(host, { plusState = null } = {}) {
 }
 
 /**
- * 詳しい画面の弱い字の 1 行（docs/remote.md §7.4）。この PC の AI から任せられるのは、ホストが許可を入れていればすべて（ADR 0239）。
+ * 詳しい画面の弱い字の 1 行（docs/remote.md §7.4）。この PC の AI から任せられるのは、ホストが許可を入れていればすべて。
  * つながっているのに受けないのは、ホストの Pleiad が古い（/agent の口が無い・端末ごとの許可があった版）ときだけ。ほかは何も出さない
  */
 export function agentLine(host) {

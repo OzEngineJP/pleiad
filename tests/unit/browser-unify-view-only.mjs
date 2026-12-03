@@ -1,5 +1,5 @@
 import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
-// 画面の「見るだけ」の関所（実の web/browser-unify.mjs。ADR 0321）: 引き継ぐ前の AI のタブには、アドレスバー・戻る・進む・再読み込み・閉じる・表示の切り替えを送らず、
+// 画面の「見るだけ」の関所（実の web/browser-unify.mjs）: 引き継ぐ前の AI のタブには、アドレスバー・戻る・進む・再読み込み・閉じる・表示の切り替えを送らず、
 // アドレスバーに打った URL は新しい人のタブで開く。サーバーが 'view-only' で断ったら AI の形に描き直して [引き継ぐ] を促し、[引き継ぐ] は映している AI のタブを添える。
 // サーバーの側の関所は browser-unify-ws.mjs、映像の入力は browser-unify-input.mjs が確かめる
 import { N } from '../lib/dom-stub.mjs';
@@ -133,7 +133,7 @@ export default async function (t) {
       t.ok('引き継いだ後のアドレスバーは、そのタブを移す', sent(mark).length === 1 && sent(mark)[0][1].action === 'navigate' && sent(mark)[0][1].targetId === 'B', JSON.stringify(sent(mark)));
     }
   } finally {
-    ui?.dispose?.();   // 読み込み線の遅延・打ち切りのタイマー（PC でも立つ。ADR 0320）を、同じ worker の次の suite へ残さない
+    ui?.dispose?.();   // 読み込み線の遅延・打ち切りのタイマー（PC でも立つ）を、同じ worker の次の suite へ残さない
     restoreEnv();
     if (!hadDocument) delete globalThis.document; else globalThis.document = oldDocument;
   }

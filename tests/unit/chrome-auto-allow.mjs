@@ -1,4 +1,4 @@
-// Chrome の確認に Pleiad が答える（ADR 0218）。偽の Chrome と偽の OS の層（allow・enable を持つ）で、接続の状態と、会話のカードの台帳を見る。
+// Chrome の確認に Pleiad が答える。偽の Chrome と偽の OS の層（allow・enable を持つ）で、接続の状態と、会話のカードの台帳を見る。
 //   - Pleiad が押せるときは、ポートが生きていても consent（Pleiad の中の許可）で止まり、Chrome には何も出さない（upgrade 0 回）
 //   - 許可（consent・設定の「つなぐ」・確認なしのモードの demand）で upgrade し、出た確認を allowPermission で押す。前に出す（raise）はしない
 //   - 押せない・押しても開かない・設定で止めた・OS の層が押せない、のどれでも、今までどおり人が Chrome で押す案内（raise）に戻る

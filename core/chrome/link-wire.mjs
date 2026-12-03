@@ -1,4 +1,4 @@
-// 接続の子（core/chrome/link-child.mjs）とサーバー側の口（core/chrome/link.mjs）が共有する、パイプの上の約束（ADR 0167 の決定 2）。Node の組み込みだけ。
+// 接続の子（core/chrome/link-child.mjs）とサーバー側の口（core/chrome/link.mjs）が共有する、パイプの上の約束。Node の組み込みだけ。
 //
 // 名前付きパイプ（Windows は \\.\pipe\pleiad-chrome-link-<乱数>、それ以外は一時フォルダーの unix ソケット）。1 行 1 メッセージ。
 //   CDP のメッセージはそのまま 1 行（JSON は改行を含まない）。制御は `!` で始まる行（`!<名前> <JSON>`）:

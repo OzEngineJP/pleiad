@@ -1,4 +1,4 @@
-// bot を起こす・配る（S4。ADR 0109・0108、docs/channels.md「起こし方」）。fake バックエンドのサーバー越しに通す。LLM もネットワークも使わない。
+// bot を起こす・配る（S4。、docs/channels.md「起こし方」）。fake バックエンドのサーバー越しに通す。LLM もネットワークも使わない。
 //   「チャンネルに @Owl やって」→ Owl の会話がターンを走らせ、返事がスレッドの投稿になる → Owl が返事で @Lynx と書くと Lynx が起きる → ［止める］で止まる。
 //   途中送信（Claude・Codex の形）と、途中送信できない形（Antigravity と同じ。承認待ちの間）のたまった出来事・DM・暗黙では起こさない・再起動での戻し。
 //   あわせて inbox.json の保存（状態・壊れたファイル・古いものの整理）を、サーバー無しで確かめる。
@@ -146,7 +146,7 @@ export default async function (t) {
         w.d.stop();
       }
 
-      // 人の途中送信を受けたら、そのターンの今の投稿をそこまでの本文で確定し、続きは新しい投稿に出す（ADR 0117 の追記。節 12）。
+      // 人の途中送信を受けたら、そのターンの今の投稿をそこまでの本文で確定し、続きは新しい投稿に出す（節 12）。
       // 分け方の細かい場合（分けない途中送信・止める・失敗・リアクション・channelPost）は tests/unit/bot-steer-split.mjs。
       {
         const w = world('confirm');
@@ -339,7 +339,7 @@ export default async function (t) {
           && w.started[0].args.prompt.includes('post="p_3"') && !w.started[0].args.prompt.includes('post="p_t'), w.started[0]?.args.prompt);
       }
 
-      // 添付つきの投稿（ADR 0116）: 本文の「[添付] パス」の行が、Chats で添付を渡すのと同じ形のまま包みの中に入って bot へ届く（途中送信でも新しいターンでも）
+      // 添付つきの投稿: 本文の「[添付] パス」の行が、Chats で添付を渡すのと同じ形のまま包みの中に入って bot へ届く（途中送信でも新しいターンでも）
       {
         const w = world('plain');
         await w.d.turnExtras(w.turn);
@@ -745,7 +745,7 @@ export default async function (t) {
         t.ok('フック前の返事とフック後の一言を順番に投稿する', post.text === '依頼された一覧です。\n\nスキルを更新しました。' && post.state === 'done', JSON.stringify(post));
       }
 
-      // ADR 0117: @ の無い人の投稿は、作業中の bot が 1 体ならそれを先にする（後から別の bot が話していても）
+      // @ の無い人の投稿は、作業中の bot が 1 体ならそれを先にする（後から別の bot が話していても）
       {
         const w = world('plain', { more: true });
         w.turns.delete('s1');
@@ -902,7 +902,7 @@ export default async function (t) {
         const owlItems = await itemsOf(mention, 's1');
         t.ok('E1-4: 返事が呼んだ bot への @ を含むときは、@ で 1 回だけ起こす（reply の出来事を重ねない）', owlItems.length === 1 && !owlItems[0].reply && owlItems[0].caller === 'b_2', JSON.stringify(owlItems));
 
-        // 呼び合いの回数に上限は置かない: 人が書かないまま何往復でも続く（ADR 0119・0357）
+        // 呼び合いの回数に上限は置かない: 人が書かないまま何往復でも続く
         const loop = mkWorld();
         await callOwl(loop);
         await tick();
@@ -927,7 +927,7 @@ export default async function (t) {
           return loop.started.length === before + 1;
         })());
 
-        // bot 専用の使用量の仕組み（チャンネルの予算・スレッドの割り当て）は ADR 0357 でやめた。前に保存された budget・spend が残っていても、何も止めず、数えず、渡さない
+        // 保存済みの budget・spend が残っていても、何も止めず、数えず、渡さない。
         {
           const b = mkWorld();
           b.channel.budget = { daily: 1, perThread: 100 };                    // 前の版が保存した値（読まれない）
@@ -964,7 +964,7 @@ export default async function (t) {
           t.ok('ADR 0357: 毎ターンの末尾の文脈に、予算・使用量の残りを渡さない', !notes.some((n) => /予算|今日の残り|budget/.test(n)), JSON.stringify(notes));
         }
 
-        // 黙る自由（ADR 0119）: 文章を書かずに（リアクションだけで）終えたターンは投稿を残さず、呼んだ bot へも返さない
+        // 黙る自由: 文章を書かずに（リアクションだけで）終えたターンは投稿を残さず、呼んだ bot へも返さない
         {
           const q = mkWorld();
           const removed = [];
@@ -994,7 +994,7 @@ export default async function (t) {
         t.ok('E1-5: 走っている会話は 1 回だけ止める（二重に止めない）', running.aborted.filter((a) => a.sessionId === 's1').length === 1, JSON.stringify(running.aborted));
       }
 
-      // 使用量の上限（ADR 0119）: 何も書けずに上限で終わったターンは作業中の投稿を消し、Pleiad のお知らせを出して休憩中にする。休憩中の @ は配らず、場所ごとに 1 回だけ知らせる
+      // 使用量の上限: 何も書けずに上限で終わったターンは作業中の投稿を消し、Pleiad のお知らせを出して休憩中にする。休憩中の @ は配らず、場所ごとに 1 回だけ知らせる
       {
         const lines = [];
         const w = world('plain', { brain: { append: (botId, line) => lines.push(line), tail: () => [], loops: () => [] } });
@@ -1278,7 +1278,7 @@ export default async function (t) {
     t.ok('明示の @ が無ければ起こさない（人の名前・コード・引用・メールの形・流れへの @ なし投稿・bot が話していないスレッド）', botPost(eRead, owl).length === 0 && botPost(eRead, lynx).length === 0
       && !c.since(mE).some((e) => e.type === 'turnEnd') && (await read(dev.id)).posts.every((p) => !p.turn));
 
-    // ---- 宛先のチップ（to。ADR 0157）: 本文に @ が無いときの宛先。@ があれば @ が先に効く
+    // ---- 宛先のチップ（to）: 本文に @ が無いときの宛先。@ があれば @ が先に効く
     {
       const rootT = await call('channels.post', { channelId: dev.id, text: 'echo:宛先のチップ', to: lynx.id });
       await until(async () => botPost(await read(dev.id, rootT.id), lynx, 'done').length === 1, { label: 'to で流れから Lynx' });
@@ -1298,7 +1298,7 @@ export default async function (t) {
       t.ok('to: 投稿に宛先が残る（承認の後の起こし直しが使う）', (await read(dev.id, rootT.id)).posts.some((p) => p.to === owl.id));
     }
 
-    // ---- G: スレッドで @ の無い人の投稿は、そのスレッドで最後に話した bot が受ける（ADR 0117）。bot の @ の無い返事は誰も起こさない
+    // ---- G: スレッドで @ の無い人の投稿は、そのスレッドで最後に話した bot が受ける。bot の @ の無い返事は誰も起こさない
     {
       const rootG = await call('channels.post', { channelId: dev.id, text: '@Owl echo:G1' });
       await until(async () => botPost(await read(dev.id, rootG.id), owl, 'done').length === 1, { label: 'G Owl の返事' });
@@ -1371,7 +1371,7 @@ export default async function (t) {
     await sleep(400);
     t.ok('DM の中の他の bot への @ は起こさない（DM は 1 対 1）', (await read(lynx.dmChannelId)).posts.length === 0 && !(await c.cmd('listSessions')).some((s) => s.bot?.botId === lynx.id && s.bot.kind === 'dm'));
 
-    // ---- F2: DM のスレッド返信（ADR 0358）。DM の流れの投稿へ「スレッドで返信」すると、そのスレッドの会話（kind: thread）が受け、返事は同じスレッドに出る。DM の流れには新しい投稿が出ない
+    // ---- F2: DM のスレッド返信。DM の流れの投稿へ「スレッドで返信」すると、そのスレッドの会話（kind: thread）が受け、返事は同じスレッドに出る。DM の流れには新しい投稿が出ない
     {
       const rootDm = (await read(dm.id)).posts.find((p) => p.author.kind === 'human' && p.text === 'echo:DM です');
       const flowBefore = (await read(dm.id)).posts.length;
@@ -1502,7 +1502,7 @@ export default async function (t) {
         JSON.stringify(k1.posts.map((p) => [p.author.kind, p.threadId, p.text.slice(0, 20)])));
       await settled(rootK);
 
-      // ADR 0117: channels.post で自分のスレッドへ 2 回書くと、1 件目はターンの投稿に入り、2 件目は新しい投稿。ターンの最後の文章（ここでは操作の返りの JSON）は投稿に書かない
+      // channels.post で自分のスレッドへ 2 回書くと、1 件目はターンの投稿に入り、2 件目は新しい投稿。ターンの最後の文章（ここでは操作の返りの JSON）は投稿に書かない
       const postTwice = `control:${JSON.stringify(['返事の 1 件目', '返事の 2 件目'].map((text) => ({ name: 'call_op', arguments: { op: 'channels.post', args: { channelId: dev.id, text } } })))}`;
       const rootP = await call('channels.post', { channelId: dev.id, text: `@Owl ${postTwice}` });
       const p1 = await until(async () => { const r = await read(dev.id, rootP.id); return botPost(r, owl, 'done')[0] && r.posts.some((p) => p.text === '返事の 2 件目') ? r : null; }, { label: 'P 2 回の channels.post' });

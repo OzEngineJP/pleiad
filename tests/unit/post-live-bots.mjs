@@ -1,5 +1,5 @@
 // 流れの要約の「作業中の bot」の選び方（web/channels/post.mjs）の、画面を持たない判定。
-// 描画は tests/browser/channels.cjs。bot 専用の使用量の仕組み（予算・メーター）は ADR 0357 でやめた（このファイルの前身は thread-budget-ui）。
+// 描画は tests/browser/channels.cjs で確かめる。
 import { readFileSync } from 'node:fs';
 import { liveBotIds } from '../../web/channels/post.mjs';
 

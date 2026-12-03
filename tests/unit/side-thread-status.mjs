@@ -175,7 +175,7 @@ export default async function (t) {
     dom.restore();
   }
 
-  // ---- 件数で絞らずに全部（ADR 0260）・手動の畳みの印。最後の好みは前の版の「ほか n 件」を開いた区画（chMore・statusMore）が残っているもの
+  // ---- 件数で絞らずに全部・手動の畳みの印。最後の好みは前の版の「ほか n 件」を開いた区画（chMore・statusMore）が残っているもの
   const rows = Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, title: `chat ${i}`, status: 'A', backend: 'fake', cwd: '/work', lastModified: 10000 - i }));
   for (const prefs of [{}, { filter: { status: 'A' } }, { filter: { backends: ['fake'] } }, { filter: { dir: '/work' } }, { chMore: ['a'], statusMore: ['A'], chCollapsed: ['home', 'c1'] }]) {
     const d = installDom(prefs);
@@ -383,7 +383,7 @@ export default async function (t) {
     } finally { d.restore(); }
   }
 
-  // ---- 3 つのメニュー（スレッドの行・グループの見出し・会話の行。一時チャットの流れは ADR 0362 で無い）は、どれも side.statusChoices を使う
+  // ---- 3 つのメニュー（スレッドの行・グループの見出し・会話の行。一時チャットの流れは で無い）は、どれも side.statusChoices を使う
   {
     const source = (await Promise.all(['sidebar-threads.mjs', 'sidebar-menus.mjs'].map(file =>
       fs.readFile(new URL(`../../web/${file}`, import.meta.url), 'utf8')))).join('\n').replace(/\r\n/g, '\n');

@@ -1,7 +1,7 @@
 // 無停止の更新 段階 3: 保持役に載せた Codex の共有の app-server（fake の app-server。tests/lib/fake-codex.mjs）を、サーバーの入れ替えをまたいで引き継ぐ
 // （docs/zero-downtime-update/stage3-codex.md。載せ方は core/backends/codex-held.mjs、再生は codex-rpc.mjs の adoptThread・codex.mjs の adoptTurn）。
 //   1. 載せるかの切り替え: AGENT_HOST_CODEX_HOLDER=off では app-server は保持役の子にならない（今の流れ）。既定（置き場があって何も書かない）は保持役の子
-//   2. 途中で落とす（ADR 0270 の形: A を普通に止める）: 新しいサーバー B が同じ app-server を起動で引き継ぐ（initialize は送らない）。
+//   2. 途中で落とす（A を普通に止める）: 新しいサーバー B が同じ app-server を起動で引き継ぐ（initialize は送らない）。
 //      同時に走る 3 つのターン: 承認待ち（B に A と同じ id の承認が 1 つだけ）・ツールの実行中（ゲートを開くと B で終わる）・サブエージェント（子の承認が親の会話に出る）。
 //      どれも turnEnd・completedAt・使用量が 1 回だけ、restart の中断にならない
 //   3. 終わった直後: A が app-server の出力を読まないうちにターンが終わる（B が続きの側で締める）
@@ -84,7 +84,7 @@ export default async function (t) {
   const env = { ...base, AGENT_HOST_RUNTIME_ROOT: root };
   const holderChildren = async () => {
     const probe = await connectHolder({ dataDir, root });
-    try { return probe.welcome.children.filter(x => !x.id.startsWith('chrome-link-')); } finally { probe.close(); }   // 接続の子（Chrome への ws。ADR 0167）は数えない
+    try { return probe.welcome.children.filter(x => !x.id.startsWith('chrome-link-')); } finally { probe.close(); }   // 接続の子（Chrome への ws）は数えない
   };
   let a = null, b = null, ca = null, cb = null, m1 = null, m2 = null, holderPid = null;
   // 旧サーバー A と、付け直す新サーバー B
@@ -117,7 +117,7 @@ export default async function (t) {
     }
 
     // サーバーが普通に終わる（main の shutdown。Windows では stop() の強制終了は 'exit' を走らせないので、本番と同じ main への口から終わらせる）ときも、
-    // 手を離していない app-server は止めない（保持役の子は残り、次のサーバーが起動で拾う。止めるのはアプリの終了だけ。ADR 0270 決定 4）
+    // 手を離していない app-server は止めない（保持役の子は残り、次のサーバーが起動で拾う。止めるのはアプリの終了だけ）
     {
       const s = await startServer({ env: { ...base, AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_HANDOVER: 'on' }, dataDir, timeoutMs: 40_000 });
       const main = await attachMain(dataDir, s);

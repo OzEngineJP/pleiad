@@ -140,7 +140,7 @@ export default async function(t) {
     await ws.navigate({sessionId:'one',targetId:'a',action:'view',view:'source'}, { client:clients[0] });
     t.ok('view changes persist in the page URL before painting', calls.at(-1)[1].expression.includes('history.replaceState') && calls.at(-1)[1].expression.includes('source'));
 
-    // 引き継ぐ前の AI のタブは見るだけ（ADR 0321）: アドレスバーの移動・戻る・進む・再読み込み・閉じる・表示の切り替えは、どれも view-only で断り、CDP も持ち手も触らない
+    // 引き継ぐ前の AI のタブは見るだけ: アドレスバーの移動・戻る・進む・再読み込み・閉じる・表示の切り替えは、どれも view-only で断り、CDP も持ち手も触らない
     aiTab = 'a';
     for (const args of [{ input:'https://moved.example/' }, { action:'back' }, { action:'forward' }, { action:'reload' }, { action:'close' }, { action:'view', view:'preview' }]) {
       const sent = calls.length, held = touched.length;
@@ -160,7 +160,7 @@ export default async function(t) {
     t.ok('a tab that is not the agent tab works as before even while its holder is ai', calls.at(-1)[0] === 'Page.reload');
     aiTab = null;
 
-    // pageOpen: 開く先はサーバーが決める（ADR 0295 の 7）。ページは pages の port、HTML と可視化は印の出どころ
+    // pageOpen: 開く先はサーバーが決める。ページは pages の port、HTML と可視化は印の出どころ
     const secret = crypto.randomBytes(32);
     const htmlKeys = createHtmlKeys({ secret });
     const watches = [];
@@ -177,7 +177,7 @@ export default async function(t) {
     t.ok('ページは pages の port の URL（画面が組み立てない）。開いたファイルは変化の見張りに登る',
       page.kind === 'file' && page.path === file && page.url === `http://localhost:12345${page.suffix}`
       && page.suffix.startsWith('/_pleiad/s/one/file?path=') && watches.some(w => w[0] === 'one' && w[1] === file));
-    // 版の印（ADR 0320）: 「更新時刻（ミリ秒を丸めた整数）:大きさ」。開いた時点のファイルの stat と一致し、関所を通ったパスにだけ付く
+    // 版の印: 「更新時刻（ミリ秒を丸めた整数）:大きさ」。開いた時点のファイルの stat と一致し、関所を通ったパスにだけ付く
     const statOf = async target => { const stat = await fs.stat(target); return `${Math.round(stat.mtimeMs)}:${stat.size}`; };
     t.ok('pageOpen（ファイル）は版の印「更新時刻:大きさ」を返す', /^\d+:\d+$/.test(page.stamp ?? '') && page.stamp === await statOf(file), String(page.stamp));
     const dirPage = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'dir', path:work }, client:clients[0] });
@@ -377,7 +377,7 @@ export default async function(t) {
         t.ok('実サーバー: 直接の子だけが届き、孫・無関係な会話は届かない',
           resets.includes(parent) && resets.includes(child.sessionId) && !resets.includes(grandchild.sessionId) && !resets.includes(other),
           `resets=${JSON.stringify(resets)} parent=${parent} child=${child.sessionId} grandchild=${grandchild.sessionId} other=${other}`);
-        // 作業のダイアログの窓口（slot:'modal'。ADR 0315）: 見ている親の子孫でない会話も、モーダルが映す間は開ける。
+        // 作業のダイアログの窓口（slot:'modal'）: 見ている親の子孫でない会話も、モーダルが映す間は開ける。
         // 窓口を空にすれば元へ戻る。メインの窓口（親）は替わらない
         const openGrand = () => screen.cmd('pageOpen', { sessionId:grandchild.sessionId, kind:'file', path:`${ROOT}/package.json` }).then(() => 'ok', e => e.code ?? String(e.message));
         const before = await openGrand();

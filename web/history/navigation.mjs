@@ -22,7 +22,7 @@ export function createHistoryNavigation(dependencies) {
 
   createConversationRail({ frame: $("logFrame"), log, thread, nav, narrow: navNarrow });
 
-  // 入力欄は履歴の下端に重ねる（ADR 0266）。その高さを --composer-h に入れて、#log の末尾の余白・最新へ・末尾の判定を上げる。
+  // 入力欄は履歴の下端に重ねる。その高さを --composer-h に入れて、#log の末尾の余白・最新へ・末尾の判定を上げる。
   // 字の欄が伸びる・添付の札・帯の出入りで高さが変わる。末尾にいたら、伸びた分だけ末尾に合わせ直す（最後の行を入力欄の後ろに隠さない）
   {
     const frame = $("logFrame"), composer = $("composer");

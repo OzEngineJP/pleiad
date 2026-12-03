@@ -36,7 +36,7 @@ export const NAME_MAX = 32;
 const NAME_RX = /^[^\s@<>"'`.,;:!?、。，．！？：；()（）[\]{}「」『』]+$/u;
 export const PERSONA_MAX_CHARS = 6000;   // 人格は 1.5k トークンまで（estimateTokens の上限の目安。日本語は 1 字 ≒ 1 トークン弱なので字数でも抑える）
 export const FOLDERS_MAX = 20;
-/** 心拍の間隔（分）。既定 10。下限 5 はコードで持つ（bot が決めても 5 分より短くしない。ADR 0126） */
+/** 心拍の間隔（分）。既定 10。下限 5 はコードで持つ（bot が決めても 5 分より短くしない） */
 export const PULSE_MIN_MINUTES = 5;
 export const PULSE_MAX_MINUTES = 60;
 export const PULSE_DEFAULT_MINUTES = 10;
@@ -94,13 +94,13 @@ export function normalizeBot(raw, now = Date.now()) {
   const routing = raw.routing ? validateBotRouting(raw.routing) : null;
   return {
     id: raw.id, name: raw.name, icon: str(raw.icon), iconImage: str(raw.iconImage), persona: str(raw.persona),
-    // 顔の色（1〜8。無い行は load が作った順に補う。色だけを選べ、絵文字・画像は残っていても画面では読まない。ADR 0362）
+    // 顔の色（1〜8。無い行は load が作った順に補う。色だけを選べ、絵文字・画像は残っていても画面では読まない）
     color: colorValue(raw.color),
     backend: str(raw.backend), model: str(raw.model), effort: str(raw.effort), mode: str(raw.mode),
     // bot のエージェントのアカウントの id（'' = ログイン中のアカウント）。人だけが bots.setAccount で変える。capabilities.accounts を持たない backend では使わない
     account: str(raw.account),
     // bot のエージェントの互換の接続先の id（'' = 公式）。account と同じく人だけが bots.setAccount で変える。接続先を選べない backend では使わない。
-    // 古い bots.json には無いので、足りなければ ''（ADR 0224 の account と同じく版は上げない。ADR 0359）
+    // 古い bots.json には無いので、足りなければ ''（版は上げない）
     endpoint: str(raw.endpoint),
     ...(routing ? { routing } : {}),
     folders: normalizeFolders(raw.folders),
@@ -108,7 +108,7 @@ export function normalizeBot(raw, now = Date.now()) {
     pulse: normalizePulse(raw.pulse),
     dmChannelId: str(raw.dmChannelId), dmSessionId: typeof raw.dmSessionId === 'string' && raw.dmSessionId ? raw.dmSessionId : null,
     createdAt: num(raw.createdAt, now), updatedAt: num(raw.updatedAt, num(raw.createdAt, now)),
-    // 組み込みの bot（チャンネルのスレッドの「bot なし」。人格・記憶・心拍を持たず、名前で呼べない。ADR 0157）
+    // 組み込みの bot（チャンネルのスレッドの「bot なし」。人格・記憶・心拍を持たず、名前で呼べない）
     ...(raw.plain === true ? { plain: true } : {}),
     ...(raw.deletionPending === true ? { deletionPending: true } : {}),
   };

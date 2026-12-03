@@ -1,7 +1,7 @@
-// fake サーバーで案内とログインを済ませて実行する。docs/design-system.md §6・会話の圧縮。ADR 0265。
+// fake サーバーで案内とログインを済ませて実行する。docs/design-system.md §6・会話の圧縮。
 // 稼働表示は会話の筋（#thread）の末尾の節。筋はその点の中心で終わり、ほかの発言の本文と同じ列に弧・衛星、その右に文言。
 // 入力欄の上の帯（#contextStrip）は作業・文脈・使用量だけで、右のパネルで列が狭まっても列の中に収める。
-// 入力欄は履歴の下端に重ねる（ADR 0266）。末尾までスクロールしたら、稼働表示は帯と入力欄の上に出る。
+// 入力欄は履歴の下端に重ねる。末尾までスクロールしたら、稼働表示は帯と入力欄の上に出る。
 async page => {
   const results = [];
   const check = (label, ok, detail) => {
@@ -18,7 +18,7 @@ async page => {
     await page.locator('#abort').waitFor({ state: 'hidden' });
   };
   // 右の欄を開け閉めする。開くのは頭の行のアイコン（#browserEntry）、開いている間はそのアイコンがタブの列の右端の ✖ へ受け渡され
-  // （.entry-handed で並びから外れる）、閉じる役は ✖ が持つ（ADR 0312・docs/design-system.md「会話の頭の行のアイコン」）。
+  // （.entry-handed で並びから外れる）、閉じる役は ✖ が持つ（docs/design-system.md「会話の頭の行のアイコン」）。
   // 開閉のばねが止まり、受け渡しが済む（移る絵が消え、止まった側の本物だけが見える）まで待つ
   const panel = async open => {
     const shown = await page.evaluate(() => document.body.classList.contains('file-preview-open'));

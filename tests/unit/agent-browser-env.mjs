@@ -23,7 +23,7 @@ export default async function (t) {
     socketDirs.add(env.AGENT_BROWSER_SOCKET_DIR);
     const config = JSON.parse(await readFile(env.AGENT_BROWSER_CONFIG, 'utf8'));
     t.ok('会話別の設定ファイルと環境変数', /^ply-[a-f0-9]{24}$/.test(env.AGENT_BROWSER_SESSION) && Object.keys(config).join() === 'cdp' && config.cdp.includes('/key') && env.AGENT_BROWSER_PIN_TAB === '1');
-    // Windows はデーモンが自分で作るので前もって作らない（ADR 0180）。ここでは作ったものとして続ける
+    // Windows はデーモンが自分で作るので前もって作らない。ここでは作ったものとして続ける
     const created = Boolean(await stat(env.AGENT_BROWSER_SOCKET_DIR).catch(() => null));
     await mkdir(env.AGENT_BROWSER_SOCKET_DIR, { recursive: true });
     await writeFile(path.join(env.AGENT_BROWSER_SOCKET_DIR, 'probe'), 'ok');
@@ -46,7 +46,7 @@ export default async function (t) {
     await writeFile(bindingFile, '{}');
     const unpinned = tabsLost?.('native-thread-1');
     t.ok('タブが無くなったら agent-browser の縛りの記録だけを消す（ID 確定後の id でも同じ置き場）', !(await stat(bindingFile).catch(() => null)) && (await stat(path.join(env.AGENT_BROWSER_SOCKET_DIR, 'probe')).catch(() => null))?.isFile() === true);
-    // 消したときだけ true（中継はそのときだけエージェントの接続を切る。縛りの無いエージェントの接続は窓が無くなっても切らない。ADR 0154）
+    // 消したときだけ true（中継はそのときだけエージェントの接続を切る。縛りの無いエージェントの接続は窓が無くなっても切らない）
     t.ok('縛りの記録を消したときだけ true を返す（記録が無ければ false）', unpinned === true && tabsLost?.('native-thread-1') === false && tabsLost?.('conversation-2') === false, JSON.stringify(unpinned));
     t.ok('新規スレッドの ID 確定後も設定パスを保ち、鍵を更新する', rebound.AGENT_BROWSER_CONFIG === env.AGENT_BROWSER_CONFIG && rebound.AGENT_BROWSER_SESSION === env.AGENT_BROWSER_SESSION && JSON.parse(await readFile(env.AGENT_BROWSER_CONFIG, 'utf8')).cdp === endpointUrl);
     t.ok('デスクトップ以外では渡さない', await browserEnvironment({ bridge: null, dataDir: dir, sessionId: 'one' }) === null);

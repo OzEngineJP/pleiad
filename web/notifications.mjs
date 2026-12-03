@@ -15,7 +15,7 @@ const SETTINGS_TARGET = 'settings:';
 /**
  * この PC の通知（デスクトップ版の OS 通知・ブラウザーの Notification）。
  * settings は設定 › 通知 › この PC（{ done, reply, failed }。切った種類は出さない）、
- * isViewing(sessionId) はその会話を今見ているか（見ている間は出さない。ADR 0086）、
+ * isViewing(sessionId) はその会話を今見ているか（見ている間は出さない）、
  * isFocused() は Pleiad の窓を見て操作しているか（承認の窓が目の前に出るので、端末の追加の通知は出さない。
  * デスクトップ版では使わない: 裏で起動した窓でも hasFocus が true になるので、本体が OS の前面の窓で決める）、
  * openSettings(page) は設定のそのページを開く
@@ -82,7 +82,7 @@ export function createCompletionNotifications({ host = window, openSession, open
         title: computer ? approvalNotice(computer) : change ? changeNotice(change) : t('notify.waitingReply'), body: body(session?.title || event.conversationTitle) });
     },
     /**
-     * 新しい端末が承認を待っている（remotePairing の request。ADR 0248）。ホストの画面だけが呼ぶ。
+     * 新しい端末が承認を待っている（remotePairing の request）。ホストの画面だけが呼ぶ。
      * あなた待ちの一つなので「返事待ち」の設定に従う。押すと 設定 › リモート（承認の窓もそこに出ている）
      */
     deviceWaiting(request) {
@@ -138,12 +138,12 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
 }
 
 export function createClientCompletionNotifications(ports) {
-  // この PC の通知（設定 › 通知 › この PC）。切った種類と、いま見ている会話は出さない（ADR 0086）
+  // この PC の通知（設定 › 通知 › この PC）。切った種類と、いま見ている会話は出さない
   // スマホのアプリの殻が背面に回っている間は、画面が可視でも見ていない（殻が plyremote:stop / plyremote:start を投げる）
   const watchingNow = () => !ports.shellStopped && document.visibilityState === 'visible';
   const openNotificationTarget = (target, options) => ports.notificationNavigation.open(target, options);
   const completionNotifications = createCompletionNotifications({ openSession: openNotificationTarget, openSettings: ports.openNotificationSettings,
-    // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話。ADR 0315・0318）
+    // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話）
     settings: () => ports.notifyPc, isViewing: id => watchingNow() && (ports.state.current === id || ports.modalWatchId() === id
       || channelNoticeId(ports.channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && document.hasFocus() });
 
@@ -205,13 +205,13 @@ export function mountNotificationNavigation(ports) {
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page, pane) {
-    // 同期で届いた変更（ADR 0250）は 設定 › Pleiad Plus の「届いた変更」、鍵を待つ PC（同期の鍵の承認）は Plus の面を開く
+    // 同期で届いた変更は 設定 › Pleiad Plus の「届いた変更」、鍵を待つ PC（同期の鍵の承認）は Plus の面を開く
     if (page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
       void ports.settingsConnection.openSettings('plus', pane === 'inbox' ? ['inbox'] : []);
       return;
     }
-    // 端末の承認待ち（ADR 0248）は 設定 › リモート
+    // 端末の承認待ちは 設定 › リモート
     ports.onboarding.open(page);
   }
   // 会話の行の「設定 › コンピューターの操作 を開く」（web/computer-use.mjs）

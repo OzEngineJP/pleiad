@@ -39,7 +39,7 @@ export function attachmentMessageIndex(messages, present) {
 
 /**
  * Preserve message order; human attachments belong immediately after their message.
- * 末尾の窓だけを持っているとき（ADR 0182）は、base = messages[0] の通し番号、presentBase = presents[0] の通し番号。
+ * 末尾の窓だけを持っているときは、base = messages[0] の通し番号、presentBase = presents[0] の通し番号。
  * mi・pi・anchorMi は常に通し番号（画面の行の印 m:<mi>・p:<pi> が、窓が伸びても変わらないように）。結び付く先が窓の手前にある提示は anchorMi = -1
  */
 export function buildItems(messages, presents, base = 0, presentBase = 0) {
@@ -61,7 +61,7 @@ export function buildItems(messages, presents, base = 0, presentBase = 0) {
   });
   presents.forEach((p, i) => {
     const pi = presentBase + i;
-    // 返答の下の変更の行（kind: 'git'。ADR 0085）は、記録をやめた（ADR 0354）。古い会話に残った行は黙って出さない（通し番号 pi は詰めない）
+    // 返答の下の変更の行（kind: 'git'）は、記録をやめた。古い会話に残った行は黙って出さない（通し番号 pi は詰めない）
     if (p?.kind === 'git') return;
     const anchorMi = p.kind === 'visualization' && p.reference
       ? (visualAnchors.get(p.reference)?.shift() ?? -1) : absolute(attachmentMessageIndex(messages, p));

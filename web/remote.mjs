@@ -1,10 +1,10 @@
-// 設定 › リモート（docs/remote.md §3.3・§6.1・§9、ADR 0239）。2 つのタブを持つ。
+// 設定 › リモート（docs/remote.md §3.3・§6.1・§9）。2 つのタブを持つ。
 //
 // - この PC へ（ホスト側）: 「ほかの端末からの操作を許可する」のスイッチ 1 つ。オンのときだけ、つないだ端末の行（自分の中継サーバー）と「＋ 端末を追加」
 //   - 行を押すと詳しい画面（つなぎ方・中継サーバー・許可した端末・追加した日・最後の接続・取り消す）
 //   - まとまりは「Pleiad Plus（公式の中継）」「もう一度の許可が要る端末」「自分の中継サーバー」「取り消した端末」。
 //     見出しのすぐ下にそれぞれの状態の一行（docs/design-system.md）。取り消した端末の行からは「一覧から消す」（鍵は PC が覚えたまま）
-//   - 端末の画面（リモートの窓）では、ホストの画面だけの操作（スイッチ・中継の編集・端末を追加・承認）を出さない。取り消しはできる（ADR 0248）
+//   - 端末の画面（リモートの窓）では、ホストの画面だけの操作（スイッチ・中継の編集・端末を追加・承認）を出さない。取り消しはできる
 //   - ＋ の流れ: アプリを入れる › つなぎ方 › つなぐ（QR かコード・確認コードで許可）。中継の URL・秘密が無ければ つなぎ方 の段で入れる。
 //     完了だけの段は無く、つなぐ の段がそのまま「つなぎました」と「閉じる」に替わる。Plus は待ちながら閉じられる（承認 2026-10-21）
 // - ほかの PC へ（デスクトップ版のローカルの窓だけ）: web/remote-hosts.mjs
@@ -352,7 +352,7 @@ export function createRemoteSettings({ request, page = () => {}, open = () => {}
     if (line?.kind === 'login') {
       group.append(listRow({ icon: 'monitor', name: line.text, key: 'plusLogin', onclick: () => request('plusLogin').catch(() => {}) }));
     } else if (line?.kind === 'getPlus') {
-      // モバイルの殻では購入画面への誘導を出さない（両 OS。ADR 0263 決定 5）: 「アカウントを管理」はプランと支払いを
+      // モバイルの殻では購入画面への誘導を出さない（両 OS）: 「アカウントを管理」はプランと支払いを
       // 含まないページを開く
       if (inMobileShell()) {
         group.append(el('p', 'rm-warn', t('settings.remote.plus.account')));
@@ -654,7 +654,7 @@ export function createRemoteSettings({ request, page = () => {}, open = () => {}
   function plusConnectBody(newDevice) {
     const line = plusRemoteLine(plusStatus, status);
     if (line?.kind === 'getPlus') {
-      // モバイルの殻では購入画面への誘導を出さない（両 OS。ADR 0263 決定 5）
+      // モバイルの殻では購入画面への誘導を出さない（両 OS）
       if (inMobileShell()) {
         return plusStatus?.urls?.profile
           ? [el('p', 'rm-warn', t('settings.remote.plus.account')), listRow({ icon: 'monitor', name: t('settings.plus.manage'), key: 'plusManage', onclick: () => openExternalLink(plusStatus.urls.profile) })]

@@ -62,7 +62,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
     if (!value) throw Object.assign(new Error(t('devin.errors.notInstalled')), { code: 'NOT_INSTALLED' });
     return value;
   }
-  // モデルの一覧は、Devin CLI の ACP が出す `model` の選択肢そのもの（ADR 0356）。Pleiad 専用の置き場（devin-config.mjs の
+  // モデルの一覧は、Devin CLI の ACP が出す `model` の選択肢そのもの。Pleiad 専用の置き場（devin-config.mjs の
   // metadata。利用者の設定・会話に触れない）で session/new を開いて読む。起動に秒かかるので、直近の値と取りかけを分け合う
   // （codex.mjs の modelCache/modelFetch と同じ形）。成功した取得だけを覚え、失敗は次の要求で取り直す。
   // 思考の強さ（`thought_level`）はモデルを選んで初めて見えるので、同じ会話でモデルを順に選んで裏で読む（170 個で 1 分ほど）。
@@ -407,10 +407,10 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
             client.begin();
             response = client.running;
           } else {
-            // モデルと思考の強さは、開いた会話の ACP の選択肢だけで確かめる（一覧の取得を待たない。ADR 0356）
+            // モデルと思考の強さは、開いた会話の ACP の選択肢だけで確かめる（一覧の取得を待たない）
             const requested = { model: typeof args.model === 'string' ? args.model : '', effort: typeof args.effort === 'string' ? args.effort : '' };
             // 保持役に載せるか（実行場所の置き場があるときだけ。acp-held.mjs）。載せると、CLI はサーバーの入れ替えをまたいで走り続ける
-            // 名前ごとの外部 MCP で Devin 自身の MCP を止める名前があるターンだけ、設定の置き場を写しに替える（devin-config.mjs の prepareDevinMcpOff。ADR 0336）
+            // 名前ごとの外部 MCP で Devin 自身の MCP を止める名前があるターンだけ、設定の置き場を写しに替える（devin-config.mjs の prepareDevinMcpOff）
             const launch = await prepareDevinLaunch({ command: argv(), cwd, dataDir, env: { ...process.env, ...extraEnv },
               turnConfig: devinTurnConfig({ hooksRuntime: args.hooksRuntime, nativeShellOff: Boolean(args.shellRuntime?.nativeOff) }),
               mcpOff: args.contextRuntime?.mcp?.named ? args.contextRuntime.mcp.suppress ?? [] : [] });
@@ -548,7 +548,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
           if (sessionId) liveControls.delete(sessionId);
           if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.holder = null; control.backendCard = null; }
           mapper?.finish();
-          // 選んだモデル・思考の強さを CLI が断った（送る前に選択肢に無かったものも）: kind: 'model' で知らせ、委譲の自動の振り分けでは次の候補へ回す（ADR 0311・0356）
+          // 選んだモデル・思考の強さを CLI が断った（送る前に選択肢に無かったものも）: kind: 'model' で知らせ、委譲の自動の振り分けでは次の候補へ回す
           emit({ type: 'turnResult', outcome, ...(sessionId ? { sessionId } : {}), ...(outcome === 'error' ? { error: String(error?.message ?? t('devin.errors.promptFailed')) } : {}),
             ...(outcome === 'error' && modelRejection(error) ? { kind: 'model', pristine: !sent } : {}),
             ...(outcome === 'limited' && error?.acpLimit ? { error: String(error.message), resetsAt: error.acpLimit.resetsAt, window: null } : {}) });

@@ -57,7 +57,7 @@ export function createChatAttachments(ports) {
   }
 
   /**
-   * 添付の実体が替わった。文中に無い添付（古い下書き・予定から戻したもの）は字の欄の末尾に札で置き（一覧の面は無い。ADR 0252）、
+   * 添付の実体が替わった。文中に無い添付（古い下書き・予定から戻したもの）は字の欄の末尾に札で置き（一覧の面は無い）、
    * 送信ボタンの状態を合わせる。字の欄の値を入れた後に呼ぶ
    */
   function renderAttached() {
@@ -93,7 +93,7 @@ export function createChatAttachments(ports) {
   }
 
   function wireDropZone() {
-    // + → 「この端末から / ホストから」のメニュー（web/attach-menu.mjs）。ホストの PC の画面でも同じ面を出す（ADR 0252）。
+    // + → 「この端末から / ホストから」のメニュー（web/attach-menu.mjs）。ホストの PC の画面でも同じ面を出す。
     // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。フォルダーを送るのはリモートの窓だけ
     ports.attachMenu = setupAttachMenu({
       button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: ports.cwdOptions, listFiles: ports.conversationRequests.attachments.listFiles,

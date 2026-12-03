@@ -1,6 +1,6 @@
 // オーバーレイの描画（desktop/computer-overlay.html）。ふつうの script として読む（file: ではモジュールを読めないため）。
 // Node（tests/unit/computer-overlay.mjs）から require したときは、描く前の純粋な部品だけを返す。
-// 動きの数値は ADR 0073・0129。main（desktop/computer-overlay.cjs）が送る { op: show | rest | pill | cursor | hide | stop } だけで動く。
+// 動きの数値は。main（desktop/computer-overlay.cjs）が送る { op: show | rest | pill | cursor | hide | stop } だけで動く。
 (function () {
   // heldDepth / heldOpacity: 操作の合間（rest）の縁。呼吸を止め、にじみを浅く・全体を薄くする
   const OVC = { enter: 480, exit: 600, escExit: 360, rmFade: 150, pillDelay: 120, pillHold: 1200, half: 2000, restDepth: 30, maxDepth: 36, heldDepth: 10, heldOpacity: .6 };

@@ -1,4 +1,4 @@
-// fake ACP 越しに runTurn のモデル・思考の強さの設定を確かめる（ADR 0356）。実機（3000.14.30821）と同じく、
+// fake ACP 越しに runTurn のモデル・思考の強さの設定を確かめる。実機（3000.14.30821）と同じく、
 // thought_level の有無と選択肢はモデルで変わる。Pleiad は名前を読み替えず、選択肢に無いものは送らずに断る
 import fs from 'node:fs/promises';
 import os from 'node:os';

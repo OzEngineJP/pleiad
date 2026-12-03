@@ -1,4 +1,4 @@
-// 指示・Skills の名前 × エージェントの表（ADR 0337）を、main の実装で採った記録と突き合わせる試験の A と B（触っていない人の計画・表の初期のマス）。
+// 指示・Skills の名前 × エージェントの表を、main の実装で採った記録と突き合わせる試験の A と B（触っていない人の計画・表の初期のマス）。
 // 中身と確かめることの説明は tests/lib/context-doc-equivalence.mjs
 import { runEquivalence } from '../lib/context-doc-equivalence.mjs';
 

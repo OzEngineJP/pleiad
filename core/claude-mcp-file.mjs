@@ -1,4 +1,4 @@
-// Claude へ渡す HTTP の MCP の設定（ADR 0284）。
+// Claude へ渡す HTTP の MCP の設定。
 //
 // ply_agents・ply_context・ply_computer・ply_browser・ply_control・ply_shell などの HTTP の MCP は、
 // 会話ごとのトークンを `headers.Authorization` に持つ。**`mcpServers` のオブジェクトで渡すと SDK が `--mcp-config` の JSON に

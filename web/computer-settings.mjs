@@ -1,7 +1,7 @@
 // 設定 › コンピューターの操作（docs/computer-use.md「設定と会話のデータ」、docs/design-system.md「設定 › コンピューターの操作」）。
 // 全体のスイッチ・すべてのアプリを許可・常に許可したアプリ（消せる）・操作できないアプリ（読み取りのみ）。
 // 保存は setPref { key: 'computerUse', value } に全体を渡す。使えない起動（Electron でない・対象外の OS）ではスイッチを止めて理由を書く。
-// wait_until の問い（決定モデル pplx-decider。ADR 0165）に使う口は、Pleiad Plus / OpenRouter のキー / 使わない の 3 択のラジオ（setApiKeyUse の computer:decider。2026-11-13）。選ぶまで画面は送らない。
+// wait_until の問い（決定モデル pplx-decider）に使う口は、Pleiad Plus / OpenRouter のキー / 使わない の 3 択のラジオ（setApiKeyUse の computer:decider。2026-11-13）。選ぶまで画面は送らない。
 import { t } from './i18n.mjs';
 import { el, svgEl } from './dom.mjs';
 import { computerUsePrefs } from './computer-prefs.mjs';

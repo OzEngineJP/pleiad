@@ -1,5 +1,5 @@
 /**
- * Persistent per-item × per-agent matrix rules for external instructions and skills (ADR 0337).
+ * Persistent per-item × per-agent matrix rules for external instructions and skills.
  * Stored in <dataDir>/context-agents.json (version 1), separate from context-scans.json, so the strict
  * validation of context-scans.json in beta.31 does not fail after a downgrade. beta.31 ignores this file,
  * so the table settings do not apply after a downgrade (the legacy settings do).
@@ -35,7 +35,7 @@ export const DOC_KINDS = ['instruction', 'skill'];
 export const DOC_AGENTS_FILE = 'context-agents.json';
 export const DOC_AGENTS_VERSION = 1;
 export const WORKSPACE_SUMMARY_KEY = '__workspace__';
-// 上限の理由は ADR 0337 §決定 10（会話ごとに全部を読むので、ファイルを小さく保つ）
+// 上限の理由は （会話ごとに全部を読むので、ファイルを小さく保つ）
 export const MAX_PLACES = 100;
 export const MAX_AGENT_KEYS = 2000;
 // 退避した読めないファイル（context-agents.broken-<時刻>.json）を残す数。超えたら古い物から消す（今退避した物は必ず残る）
@@ -61,13 +61,13 @@ const agentRuleSchema = z.object({
   spread: z.array(z.string()).optional(),
 }).strict();
 
-// was: 行のスイッチでオフにする前の規則。行のスイッチでオンに戻すときに使う（ADR 0337 §決定 4。マスを押すと消える）
+// was: 行のスイッチでオフにする前の規則。行のスイッチでオンに戻すときに使う（マスを押すと消える）
 const agentEntrySchema = agentRuleSchema.extend({
   was: agentRuleSchema.optional(),
 }).strict();
 
 // legacyOwner: この段を初めて触ったときの旧い担当（context-scans.json の owner）。旧い「Pleiad がそろえる」の場所は、触った後も
-// エージェントが自分で読む物をまとめて止め（Claude の自動メモリ・表に無い入れ子の CLAUDE.md も含む）、オンの物を Pleiad が渡す（ADR 0337 §決定 9）
+// エージェントが自分で読む物をまとめて止め（Claude の自動メモリ・表に無い入れ子の CLAUDE.md も含む）、オンの物を Pleiad が渡す
 const kindOverrideSchema = z.object({
   agents: z.record(z.string(), agentEntrySchema),
   legacyOwner: z.enum(['native', 'ply']).optional(),
@@ -388,7 +388,7 @@ export function nativeOnlyDocRule(kind, entryOrSummary, currentRule, ctx = null)
 }
 
 /**
- * 行のスイッチ（設定の行・右パネルの「この場所で使う」・まとまり）。ADR 0337 §決定 4。
+ * 行のスイッチ（設定の行・右パネルの「この場所で使う」・まとまり）。
  * - オフ: 鍵の無いマスを全部オフにし、オフにする前の規則を was に覚える（すでにオフなら前の was を保つ）
  * - オン: was があり、戻すと鍵の無いマスのどれかがオンになるなら、それに戻す。無ければ出どころのエージェントだけオン（nativeOnlyDocRule）。
  *   ほかのエージェントへ広げるのは、マスを押して確認を通ったときだけ
@@ -412,7 +412,7 @@ export function setDocRowRule(kind, entryOrSummary, currentRule, on, ctx = null)
 }
 
 /**
- * 行のスイッチでオンに戻すときの戻し先（ADR 0337 §決定 4。2026-11-17 の改訂）。鍵つきのオンのマスは数えない（鍵は触らない）。
+ * 行のスイッチでオンに戻すときの戻し先。鍵つきのオンのマスは数えない（鍵は触らない）。
  * - { source: 'was', rule }: オフにする前の規則（was）に戻すと鍵の無いマスのどれかがオンになる。鍵つきのオンが残っていても戻せる
  * - { source: 'default', rule }: 記録が無いとき、出どころのエージェントだけをオンにする（nativeOnlyDocRule）。
  *   鍵つきのオンが 1 つでもある行では使わない（初めから鍵だけの行は、止めたい意図と逆になるので、ほかのエージェントへ配らない）

@@ -1,5 +1,5 @@
 // 会話の履歴の面（窓・最初の塗り・後からの足し・古いページの読み足し・静かな読み直しで残す行）を描く部品。
-// web/client.mjs から動かしただけ（ADR 0319 段 6-4）。主の会話と、作業のダイアログの子の会話（段 6-6）が使う。
+// web/client.mjs から動かしただけ（-4）。主の会話と、作業のダイアログの子の会話（段 6-6）が使う。
 // 子の会話は hooks.child で、項目の足し引き（追加の指示・依頼の行）・行ごとの描き方・出さない提示を渡す:
 //   child.items(items, { messages, base })  buildItems の結果に、追加の指示・依頼の項目（kind: 'instruction' / 'request'）を足し、親の記録の行を引いて返す
 //   child.extraRow(item)                    足した項目の行（wrap 済みの .mw）
@@ -36,7 +36,7 @@ export function createHistoryPane(hooks) {
   }
 
   // 状態
-  // 今のセッションの履歴（loadSession の messages）。長い会話は末尾の窓だけ（ADR 0182）。client の messages はここへつながる
+  // 今のセッションの履歴（loadSession の messages）。長い会話は末尾の窓だけ。client の messages はここへつながる
   let messages = [];
   // messages[0] の通し番号。画面の行の印 m:<通し番号> とサーバーの添字はこの値で揃える
   let base = 0;
@@ -50,11 +50,11 @@ export function createHistoryPane(hooks) {
   let paintingHistory = false;
   // 古い発言を読み足して描く間（paintOlder）、行は末尾ではなくこの行の手前に置く
   let paintBefore = null;
-  // 前の発言の読み込み（ADR 0182）。読み込み中の約束・読めなかった会話と窓の位置・先頭に出している表示
+  // 前の発言の読み込み。読み込み中の約束・読めなかった会話と窓の位置・先頭に出している表示
   let olderBusy = null;
   let olderFail = null;
   let olderEl = null;
-  // 会話を開いたとき、末尾の数行だけ先に描き、手前は idle に小分けで足している最中の仕事（ADR 0182: C1）。無ければ null
+  // 会話を開いたとき、末尾の数行だけ先に描き、手前は idle に小分けで足している最中の仕事（C1）。無ければ null
   let backfill = null;
 
 
@@ -240,7 +240,7 @@ export function createHistoryPane(hooks) {
     return null;
   }
 
-  // 会話を開くとき（ADR 0182: C1）: 末尾の FIRST_PAINT_ROWS 件の発言を先に描いて見せ、手前は idle に BACKFILL_MS ほどずつ足す。
+  // 会話を開くとき（C1）: 末尾の FIRST_PAINT_ROWS 件の発言を先に描いて見せ、手前は idle に BACKFILL_MS ほどずつ足す。
   // 全部を 1 回で描くと、スマホでは 1 つの長いタスクが数百 ms になり、開いた後の最初の操作が待たされる
   const FIRST_PAINT_ROWS = 16;
   const BACKFILL_MIN = 12;    // 手前がこれより少ない（項目の数）なら分けずに全部描く
@@ -415,7 +415,7 @@ export function createHistoryPane(hooks) {
   }
 
 
-  // ---------------------------------------------------------------- 前の発言（ADR 0182）
+  // ---------------------------------------------------------------- 前の発言
 
   // 長い会話は末尾の窓だけを読んで開く。上へ戻って先頭に近づいたら、窓の手前の発言を足す。読んでいる位置は動かさない。
   // 先頭には「前の発言を読み込んでいます…」と骨組みの線を出し、読めなかったら「もう一度」を出す（自動では読み直さない）

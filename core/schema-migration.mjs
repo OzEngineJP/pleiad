@@ -1,4 +1,4 @@
-// データ置き場の形式 1 → 2 の移行（ADR 0115）。形式 1 は記録ごとの JSON ファイル、形式 2 は SQLite（pleiad.db）。
+// データ置き場の形式 1 → 2 の移行。形式 1 は記録ごとの JSON ファイル、形式 2 は SQLite（pleiad.db）。
 //
 // 手順（docs/desktop-releases.md「適用とデータ保護」）。起動時、書き込みを始める前に 1 回だけ走る:
 //   1. 対象の JSON を <data>/backup-schema1-<日時>/ へ写す
@@ -247,7 +247,7 @@ export function migrateSchema2To3(dir, { now = new Date(), afterMemoryImport, af
 }
 
 /**
- * 形式 3 → 4（会話の ToDo の表を足す。ADR 0342）。DB 全体を backup-schema3-<日時>/ へ写してから表を作り、
+ * 形式 3 → 4（会話の ToDo の表を足す）。DB 全体を backup-schema3-<日時>/ へ写してから表を作り、
  * 表があることを確かめてから番号を 4 にする。失敗したら番号は 3 のまま（表は IF NOT EXISTS なので、やり直しても同じ）。
  * options.afterTodosCreate(db) はテスト用（表を作った後・番号の更新前に失敗を差し込む）
  */
@@ -296,7 +296,7 @@ export function migrateSchema4To5(dir, { now = new Date(), afterWorkspaceCreate 
 }
 
 /**
- * 形式 5 → 6（全 bot 共通の記憶の層 user を無くす。ADR 0385）。共通の層の記憶は各 bot へも指示へも移さず捨てる（使っている人がいない）。
+ * 形式 5 → 6（全 bot 共通の記憶の層 user を無くす）。共通の層の記憶は各 bot へも指示へも移さず捨てる（使っている人がいない）。
  * 捨てるもの: memory/user.md、記憶の履歴（memory_state の memory.log。旧ログ memory/log.jsonl が正本のときはその中）の layer が user の行。
  * 履歴に user の行が残ると、user.md が無い起動で「消された」と読んで偽の forget を足すので、行ごと消す。
  * 消した行の rev より後の番号しか持たない会話の印（bot の memRev）が、番号の後戻りで新しい記録を見落とさないよう、

@@ -11,9 +11,9 @@
 // `--computer` を付けて起こした中継は ply_computer（/mcp/computer）を中継し、PLY_COMPUTER_URL / PLY_COMPUTER_AUTHORIZATION を読む
 // （docs/computer-use.md「エージェントへの渡し方」）。agy はツールの定義をサーバー名の階層なしで書くので、ツール名に
 // ply_computer_ を付けて見せ、呼び出しでは外して Pleiad へ渡す（core/backends/computer-delivery.mjs の AGY_TOOL_PREFIX）。
-// `--control` を付けて起こした中継は ply_control（/mcp/control。Pleiad の操作の一覧。ADR 0081）を中継し、PLY_CONTROL_URL / PLY_CONTROL_AUTHORIZATION を読む。
+// `--control` を付けて起こした中継は ply_control（/mcp/control。Pleiad の操作の一覧）を中継し、PLY_CONTROL_URL / PLY_CONTROL_AUTHORIZATION を読む。
 // `--agents` を付けて起こした中継は ply_agents（/mcp/agents。委譲の橋）を中継し、PLY_AGENTS_URL / PLY_AGENTS_AUTHORIZATION を読む。
-// `--browser` を付けて起こした中継は ply_browser（/mcp/browser。エージェントのブラウザー操作。ADR 0148）を中継し、
+// `--browser` を付けて起こした中継は ply_browser（/mcp/browser。エージェントのブラウザー操作）を中継し、
 // PLY_BROWSER_URL / PLY_BROWSER_AUTHORIZATION を読む。ツール名（list_browser_profiles・use_browser_profile・hand_to_user・close_browser_window）は衝突しにくいので付け外ししない。
 // agy は agent.md の mcpServers に複数書いても先頭の 1 本しか起こさない（1.2.14 で実測。後ろの中継には initialize も来ない）ので、
 // 2 つ以上を渡す会話は 1 本の中継に束ねる。`--context` `--agents` `--computer` `--browser` `--control` を並べて起こすと、接続先ごとの tools/list を足し合わせ、
@@ -27,7 +27,7 @@ const TOOL_PREFIX = 'ply_computer_';
 // core/ops/surfaces/mcp.mjs の ply_control のツール名の接頭辞（同上、軽く起こすため読み込まない）。agy はツールの定義をサーバー名の階層なしで書くので、
 // search_sessions のような一般的な名前は他のサーバーと衝突する。tools/list の名前に付け、呼び出しでは外して Pleiad へ渡す
 const CONTROL_PREFIX = 'ply_control_';
-// core/browser-bridge.mjs の browserTools に載せるツール名（ADR 0148。軽く起こすため読み込まない）
+// core/browser-bridge.mjs の browserTools に載せるツール名（軽く起こすため読み込まない）
 const BROWSER_TOOLS = new Set(['list_browser_profiles', 'use_browser_profile', 'list_downloads', 'hand_to_user', 'close_browser_window']);
 // core/agent-bridge.mjs の agentTools のツール名（同上）。ply_ で始まるので他の接続先と被らないが、束ねた中継では名前で振り分ける
 const AGENTS_TOOLS = new Set(['ply_delegate', 'ply_task_status', 'ply_task_wait', 'ply_task_send', 'ply_task_cancel', 'ply_task_list', 'ply_usage']);
@@ -41,7 +41,7 @@ const KINDS = {
   agents: { url: 'PLY_AGENTS_URL', authorization: 'PLY_AGENTS_AUTHORIZATION', server: 'Pleiad Agents', methods: ['initialize', 'ping', 'tools/list', 'tools/call'], timeoutMs: 60_000 },
   computer: { url: 'PLY_COMPUTER_URL', authorization: 'PLY_COMPUTER_AUTHORIZATION', server: 'Pleiad Computer', methods: ['initialize', 'ping', 'tools/list', 'tools/call'] },
   browser: { url: 'PLY_BROWSER_URL', authorization: 'PLY_BROWSER_AUTHORIZATION', server: 'Pleiad Browser', methods: ['initialize', 'ping', 'tools/list', 'tools/call'] },
-  // ply_control は承認が要る呼び出しも待たずに返る（ADR 0088）。ほかの Pleiad の MCP と同じ 60 秒で切る
+  // ply_control は承認が要る呼び出しも待たずに返る。ほかの Pleiad の MCP と同じ 60 秒で切る
   control: { url: 'PLY_CONTROL_URL', authorization: 'PLY_CONTROL_AUTHORIZATION', server: 'Pleiad Control', methods: ['initialize', 'ping', 'tools/list', 'tools/call'], timeoutMs: 60_000 },
 };
 // 旗の無い起動は ply_context だけ

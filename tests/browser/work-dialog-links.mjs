@@ -1,7 +1,7 @@
 // 作業のダイアログ（モーダル）のリンク（実ブラウザー）:
 //   委譲した子の会話をモーダルで開き、子の発言の中の外部リンクを押すと既定のブラウザーへ渡ることを確かめる。
 //   殻の口（window.plyDesktop.openExternal）は画面の側で記録だけする身代わりにする。
-//   ファイルのリンク（ADR 0315）: ダイアログを閉じずに、ダイアログの中の右の欄で子のタブとして開く。Esc は欄 → ダイアログの一段ずつ、
+//   ファイルのリンク: ダイアログを閉じずに、ダイアログの中の右の欄で子のタブとして開く。Esc は欄 → ダイアログの一段ずつ、
 //   ダイアログを閉じると主の欄は親のタブで戻る。別の子（cwd も別）・サブエージェント・ホストの子・360px の幅も確かめる。
 // 実行: node tests/browser/work-dialog-links.mjs   （会話の agent-browser の窓を使う）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
@@ -75,7 +75,7 @@ try {
   assert.ok(evaluate(() => !!document.querySelector('#workDialog[open]')), 'the dialog stays open');
   console.log('PASS: links in the work dialog open in the default browser', JSON.stringify(opened));
 
-  // ---- ファイルのリンク: モーダルの右の欄（ADR 0315）----
+  // ---- ファイルのリンク: モーダルの右の欄----
   // 親の cwd には無く、子の cwd にだけあるファイルで、相対パスが子の cwd で解けることも確かめる
   const childDir = path.join(base, 'child-dir');
   fs.mkdirSync(path.join(childDir, 'docs'), { recursive: true });
@@ -141,7 +141,7 @@ try {
   };
   const openCard = async (taskId, label) => {
     const isOpen = () => evaluate(id => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId && !!document.querySelector(`#workList [data-key="t:${id}"][aria-current="true"]`), taskId);
-    // 右の欄の開閉の動き（ADR 0312）で会話の幅が動く間に押すと外れる。落ち着いてから押し、開かなければ押し直す
+    // 右の欄の開閉の動きで会話の幅が動く間に押すと外れる。落ち着いてから押し、開かなければ押し直す
     for (let tries = 0; ; tries++) {
       await new Promise(r => setTimeout(r, 700));
       clickOn(`.tc[data-tool$="ply_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);

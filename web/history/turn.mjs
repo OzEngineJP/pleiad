@@ -12,7 +12,7 @@ export function createTurnPresentation(dependencies) {
     // ターンの失敗は会話の出来事として残す。「✕ 失敗」は強い字（ツールの失敗と同じ語）
     const node = sys(html.t("chat.sys.failed", { head: t("timeline.result.failed"), error: ev.error ?? t("chat.sys.unknownReason") }, ["head"]), { mount });
     node.classList.add("turn-failed");
-    // ログインの期限切れ（401）だけは、何が切れたかの一文と直す入口に替える（web/auth-expired.mjs。ADR 0212）
+    // ログインの期限切れ（401）だけは、何が切れたかの一文と直す入口に替える（web/auth-expired.mjs）
     if (ev.kind === 'auth' && ev.auth?.mode === 'connectorsLogin') {
       // 発言が渡らずに止まったら、直す入口は発言の下（送れませんでした）に出す。行は二重に出さない（発言の行が無いときだけここに出す）
       if (ev.undelivered && messageRow(ev.messageId)) node.hidden = true;

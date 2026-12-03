@@ -1,5 +1,5 @@
 // 試験 context-doc-main-equivalence と context-doc-main-touch-<組> の中身。
-// 指示・Skills の名前 × エージェントの表（ADR 0337）が、旧い保存（context-scans.json）の動きを変えていないかを、
+// 指示・Skills の名前 × エージェントの表が、旧い保存（context-scans.json）の動きを変えていないかを、
 // main の実装で採った記録（tests/fixtures/context-doc-main-plans.json。tests/lib/record-main-doc-plans.mjs で作る）と突き合わせる。
 //
 // A. 触っていない人: 旧い保存の組み合わせ × 作業場所 × 6 エージェントの計画（起動の設定・Pleiad が渡す物）が main と同じ

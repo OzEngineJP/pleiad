@@ -12,7 +12,7 @@
 // あるときだけ作る。古いタグ（v0.40.0 など）には無いので、そのときは一覧だけを作る（ビルドを落とさない）。
 // 手で書く「つなぎ方」は src/content/docs/agents/<id>/_connect.md（英語は en/agents/<id>/_connect.md）に置くと、
 // ページの本文の先頭に入る。無ければ空。_ で始まるファイルは Astro の content に読まれない。
-// 性質（traits。能力ではない）はページにも一覧にも出さない（ADR 0274）。
+// 性質（traits。能力ではない）はページにも一覧にも出さない。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

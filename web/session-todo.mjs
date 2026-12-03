@@ -1,6 +1,6 @@
 import { dismissPopup } from './dismiss-popup.mjs';
 import { createTodoTabs } from './session-todo-tabs.mjs';
-// 会話の ToDo のパネル（承認済み 2026-11-19。モック temporary/mockups/session-todo.html の createTodo・createFrame を移したもの。ADR 0342）。
+// 会話の ToDo のパネル（承認済み 2026-11-19。モック temporary/mockups/session-todo.html の createTodo・createFrame を移したもの）。
 // - 頭の ToDo の入口（PC）・⋮ のメニュー（700px 以下）から開く。PC は浮く面、狭い画面は下からのシート。大きく表示できる
 // - 普段は見るだけ（完了の印は押せない）。鉛筆で編集の状態へ入り、「編集を終了」か Esc で戻る
 // - 初期表示は枝分かれ・合流があればフロー、それ以外はリスト。項目があれば手で切り替えられる
@@ -155,7 +155,7 @@ export function createSessionTodo(o) {
   const unseen = new Set();       // 閉じている間に AI が変えた id（開いたときに光らせる）
   /**
    * 表示していない会話の変更の印（会話 ID → { badges, unseen, rev }）。切り替えで捨てず、戻ったときに戻す。
-   * 表示していない会話に届いた AI の変更（todosChanged）もここへ覚える（rev が覚えより新しいものだけ。ADR 0347 第 3 段）
+   * 表示していない会話に届いた AI の変更（todosChanged）もここへ覚える（rev が覚えより新しいものだけ）
    */
   const kept = new Map();
   const keptOf = (id) => {

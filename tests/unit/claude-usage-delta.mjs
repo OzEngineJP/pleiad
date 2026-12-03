@@ -1,4 +1,4 @@
-// Claude の使用量を、会話の累計（transcript の cost-state）からターンの分へ直す（ADR 0052）。
+// Claude の使用量を、会話の累計（transcript の cost-state）からターンの分へ直す。
 // - normalize: 開始時点を引く（モデルの切り替え・負の差分・開始 0・開始が分からない）
 // - cost-state の読み取り: 無い・壊れている・末尾近く・分岐・古い版
 // - runTurn: resume する前に transcript を読み、result の累計から引く（SDK は身代わり。LLM は呼ばない）

@@ -63,7 +63,7 @@ try {
     const resume = document.getElementById('resume');
     return !resume.hidden && resume.disabled === disabled;
   }, disabled);
-  // 上限で止まった会話も、解除の前から普通の「再開」（時計にしない・待たせない。ADR 0352）。末尾の 2 行目に解除の時刻だけ出す
+  // 上限で止まった会話も、解除の前から普通の「再開」（時計にしない・待たせない）。末尾の 2 行目に解除の時刻だけ出す
   await waitResume(false);
   const fact = (await tail.innerText()).trim();
   assert.match(fact, /に解除$/);

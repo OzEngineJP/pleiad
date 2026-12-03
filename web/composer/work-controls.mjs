@@ -1,4 +1,4 @@
-// 子の会話のモーダルの入力欄の設定チップ（モデルと effort・作業場所・承認モード）の値と口（ADR 0315 段 4）。
+// 子の会話のモーダルの入力欄の設定チップ（モデルと effort・作業場所・承認モード）の値と口。
 // メインの controls（web/client.mjs）と同じ部品（web/composer-controls.mjs の setupComposerControls）に渡す get / on を、
 // 「いま詳細に出している子」の行から作る。子のエージェントは送る前から決まっているので切り替えず（backendSwitchable: false）、
 // 値の読みは「予約中の選択 → 次のターンの予約 → 子の行」の順（メインの composerSelection と同じ）。変えると次のターンから効く。
@@ -129,7 +129,7 @@ export function createWorkControls(h) {
     endpoint: (childId, v) => choose(childId, { endpoint: v }, { endpoint: v, model: '', effort: '' }),
     // アカウント。'' は CLI のログイン
     account: (childId, v) => choose(childId, { account: v }, { account: v }),
-    // 接続先の一覧で CLI のログイン・アカウントを選んだ（互換を選んでいれば公式に戻す。ADR 0359）
+    // 接続先の一覧で CLI のログイン・アカウントを選んだ（互換を選んでいれば公式に戻す）
     conn: (childId, { endpoint = '', account = '' }) => {
       const moved = endpoint !== (selection(childId).endpoint ?? '');
       choose(childId, { endpoint, account }, moved ? { endpoint, account, model: '', effort: '' } : { endpoint, account });

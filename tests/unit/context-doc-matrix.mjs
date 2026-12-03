@@ -253,7 +253,7 @@ export default async function (t) {
     !offRow.rowSwitchOn && onAgents(backRow) === onAgents(beforeRow) && onAgents(backRow) === 'antigravity,codex',
     `${onAgents(beforeRow)} → ${onAgents(offRow)} → ${onAgents(backRow)}`);
 
-  // ---- 行のスイッチの規則（ADR 0337 §決定 4・レビュー M4）
+  // ---- 行のスイッチの規則
   const defEntries = [userClaude, userCodex, userOpen, wsClaude, wsAgents];
   const defMatrix = (cfg) => buildDocMatrix({ kind: 'instruction', entries: defEntries, legacyConfig: nativeRaw, docAgentsConfig: cfg, cwd: null, home });
   const defPress = (cfg, key, on, agent = null) => applyDocTouch(cfg, {
@@ -262,7 +262,7 @@ export default async function (t) {
   });
   const onSet = (row) => Object.keys(row.cells).filter((a) => row.cells[a].on).sort().join(',');
   // 自分の物（~/.codex/AGENTS.md は Codex の鍵つきでオン）: 初めから鍵つきのオンだけで、戻す先（外す前の記録）も無いので、押せない。
-  // 押しても変わらない、を作らず、ほかのエージェントへ配ることもしない（ADR 0337 §決定 4 の 2026-11-17 改訂）
+  // 押しても変わらない、を作らず、ほかのエージェントへ配ることもしない
   const codexRow = defMatrix(emptyDocAgentsConfig()).byKey.get(docItemKey(userCodex));
   let lockedErr = null;
   try { defPress(emptyDocAgentsConfig(), docItemKey(userCodex), false); } catch (e) { lockedErr = e; }

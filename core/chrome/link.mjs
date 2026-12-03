@@ -1,4 +1,4 @@
-// 接続の子（core/chrome/link-child.mjs）へのサーバー側の口（ADR 0167）。
+// 接続の子（core/chrome/link-child.mjs）へのサーバー側の口。
 // 接続の子は保持役（core/holder/）の子で、Chrome への ws を持つ。サーバーはパイプでつなぎ、ws の代わりに LinkSocket を core/chrome/connection.mjs の WebSocketImpl に渡す。
 //   openChromeLink({ holder, dataDir, root, key })  … 保持役の welcome の子から札（kind: 'chrome-link'）で接続の子を探してつなぐ。無ければ起こす。つなげなければ null（今のサーバー内の ws）
 //   ChromeLink { welcome, WebSocketImpl, adopted(), setCarry(carry), flush(), quit(), onLost(fn) }

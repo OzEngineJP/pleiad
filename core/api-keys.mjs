@@ -1,11 +1,11 @@
-// API キーの置き場（ADR 0155。設定 › API キー、docs/design.md「API キー」）。
+// API キーの置き場（設定 › API キー、docs/design.md「API キー」）。
 //
 // 外部サービスのキーはここ 1 か所に登録し、使う側（互換の接続先・通話・委譲先の自動選択）は「どのキーを使うか」を選ぶだけにする。
 //   <data>/api-keys.json         秘密でない台帳: { keys: [{ id, provider, label, createdAt, lastCheck }], uses, guide, migration }
 //   <data>/api-key-secrets.json  キーの値（core/secret-store.mjs。エントリ key:<id>。Claude のアカウント・MCP と同じ暗号化）
 //   接続先の割り当ては compat-endpoints.json の各行の keyRef（値を持たない。書くのは compatEndpointSave・このモジュールの削除・まとめ）。
 //   通話・自動選択・wait_until の問いの割り当ては uses（voice・judge:routing・computer:decider。judge:routing は OpenRouter の自動選択の判定モデルが使う）。prefs の voice は AI も書ける設定なので、割り当てはそこに置かない。
-// 登録しただけでは、どの機能も外部に送らない。送るのは「使うキー」を人が選んだときから（ADR 0022・0150 の「キーの登録＝同意」を選ぶ操作へ移した）。
+// 登録しただけでは、どの機能も外部に送らない。送るのは「使うキー」を人が選んだときから（0150 の「キーの登録＝同意」を選ぶ操作へ移した）。
 // キーの値は返り値・ログ・エラー文に出さない（list は値を持たず、使っている所の名前だけを返す）。
 //
 // 古い置き場（compat-endpoint-secrets.json の compat-endpoint:<id>・delegation-routing:<service>、voice-secrets.json の openrouter）は
@@ -41,10 +41,10 @@ export const USES = Object.freeze(['voice', JUDGE_USE, 'computer:decider']);
  * 前の版の割り当て。読み込むたびに、自動選択に使うキーがまだ無ければそのまま（judge:jev）・OpenRouter のキーを judge:routing に
  * 選んだ状態にし（judge:cerebras）、台帳からは次に書くときに消える（起動だけでは書き直さない。同じ置き場を読む前の版の割り当てを、何もしないうちに消さない）
  *   judge:jev      … 前の版の自動選択（Jev・Qwen が 1 つの OpenRouter のキーを使う）。2026-11-06 に判定を 1 つのモデルへ変えたとき judge:routing へ
- *   judge:cerebras … さらに前の Cerebras の直の自動選択（2026-10-09 に廃止、ADR 0177）
+ *   judge:cerebras … さらに前の Cerebras の直の自動選択（2026-10-09 に廃止）
  */
 const RETIRED_JUDGE_USES = Object.freeze({ 'judge:jev': 'same', 'judge:cerebras': 'adopt' });
-/** 古い置き場を持たない割り当て（ADR 0155 の後に足したもの。移行・古い置き場への書き写しの対象にしない） */
+/** 古い置き場を持たない割り当て（移行・古い置き場への書き写しの対象にしない） */
 const NO_LEGACY = new Set(['computer:decider']);
 const SERVICE_OF_USE = Object.freeze({ [JUDGE_USE]: JUDGE_SERVICE });
 
@@ -69,7 +69,7 @@ export function normalizeApiKey(value) {
   return key;
 }
 
-/** 前の版が名前付きのプロバイダーにしていたもの（Cerebras。2026-10-09 に直の経路を廃止、ADR 0183）は、ほかの互換の接続先と同じ custom として読む */
+/** 前の版が名前付きのプロバイダーにしていたもの（Cerebras。2026-10-09 に直の経路を廃止）は、ほかの互換の接続先と同じ custom として読む */
 const RETIRED_PROVIDERS = Object.freeze({ cerebras: 'custom' });
 const normalizeProvider = value => PROVIDER.test(String(value ?? '')) ? (RETIRED_PROVIDERS[value] ?? String(value)) : 'custom';
 

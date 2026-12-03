@@ -10,7 +10,7 @@ import Foundation
 // Backoff 0.5 s -> 30 s doubling (±25 % jitter), reset after 10 s connected. Streams never survive a reconnect.
 // (Plus) paused: Plus comes back on its own, so the line keeps asking, 5 s -> 30 s doubling, without showing "connecting".
 // iOS suspends the app in the background, which kills the relay socket: back in the foreground the proxy calls
-// checkNow() (ADR 0144).
+// checkNow().
 
 public struct LinkStatus: Equatable {
     public var state: String

@@ -8,7 +8,7 @@ import { randomId } from '../dom.mjs';
 import { remoteInfo } from '../remote-badge.mjs';
 
 export function createChildComposer(ports) {
-  // 子の会話のモーダルの入力欄（ADR 0315 段 4）。メインと同じ部品を #workBody の外に置き、送る先は「いま詳細に出している子」。
+  // 子の会話のモーダルの入力欄。メインと同じ部品を #workBody の外に置き、送る先は「いま詳細に出している子」。
   // 下書き・添付・送信中・送信待ちは子ごと。送る核・送信待ちの行・チップ・日時の面はメインと同じ部品
   const workEfforts = createEffortsView({ loader: ports.effortsLoader });
   const workControls = createWorkControls({

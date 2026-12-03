@@ -1,4 +1,4 @@
-// bot・Channels・ルーティンを束ねて、core/server.mjs に「つなぎ目（seam）」を出す工場（ADR 0106〜0114、docs/channels.md）。
+// bot・Channels・ルーティンを束ねて、core/server.mjs に「つなぎ目（seam）」を出す工場（docs/channels.md）。
 // server.mjs が触るのはここの返り（BotHost）だけ。各パッケージは自分のモジュールを埋め、server.mjs・client.mjs には触らない。
 //
 //   createBotHost(deps) → BotHost
@@ -7,25 +7,25 @@
 //     createConversation, runTurn(args, onStarted, hooks), noticeTarget, noticeBlocked, abortSessions, emitGlobal,
 //     updating()（更新のリース中か）・reserveBotStart()（配達開始からターン確保までリースの取得を防ぎ、解除関数を返す。リース中なら null）
 //     getBackend(id), listBackends(), resolveModel, resolveEffort, agentLocaleFor(sessionId), agentT, currentLocale(),
-//     accountList(backendId)（そのエージェントに登録したアカウント [{ id, name, ready }]。bots.setAccount の検査が使う。ADR 0224）、
+//     accountList(backendId)（そのエージェントに登録したアカウント [{ id, name, ready }]。bots.setAccount の検査が使う）、
 //     endpointHas(backendId, id)（そのエージェントに登録した互換の接続先か。bots.setAccount の検査）・endpointRow(id)（一覧の行。キー無し。段の確かめ）・
-//     endpointResolve(id, backendId)（キー付きで引く。引けなければ投げる。心拍の内部呼出しが使う）（ADR 0359）、
+//     endpointResolve(id, backendId)（キー付きで引く。引けなければ投げる。心拍の内部呼出しが使う）、
 //     reserveAccount(sessionId, account)（送った会話のアカウントを次のターンの予約にする。Codex・OpenCode の bot の会話を揃えるのに使う）、
-//     deleteHidden(sessionId)（隠れた会話をネイティブの会話ごと消す。消せなければ false。心拍・夜の整理の片付けが使う。ADR 0127）
+//     deleteHidden(sessionId)（隠れた会話をネイティブの会話ごと消す。消せなければ false。心拍・夜の整理の片付けが使う）
 //   各モジュールには deps をまとめた HostTools（下の host）を渡す。emit(event) は sessionId: null で全接続へ、emitSession(sessionId, event) は会話の出来事
 //
 //   BotHost（server.mjs のつなぎ目。どれも例外を外へ出さない。bot の会話でなければ何もしない）:
 //     currentSessionOf(sessionId): Promise<string>   … 置き換えられた会話（候補の切り替えで作り直された古い会話。#261）の、スレッドの今の会話。置き換えられていなければ自分。読めなければ自分（転送しない）
 //     supersededThread(sessionId): Promise<{ channelId, threadId, current } | null>   … 置き換えられた会話なら、置き換えられたスレッドとスレッドの今の会話（#261。明示の channels.post がそのスレッドへの書き込みを断る）。読めなければ null（書き込みを止めない）
 //     opsDeps(): { channels, bots, memory, memoryLearner, brain, pulse, wakes, routines, botOfSession, currentSessionOf, supersededThread, wake }   … opsDeps() に足す。ops の handler が ctx.channels などで呼ぶ。
-//                       brain は bot の頭の中の保存（思考の流れ・気がかり。core/brain/store.mjs）、pulse は心拍（core/brain/pulse.mjs。ADR 0126）、
-//                       wakes は bot が自分で決めた時刻に起きる予約（core/brain/wakes.mjs。ADR 0140）
+//                       brain は bot の頭の中の保存（思考の流れ・気がかり。core/brain/store.mjs）、pulse は心拍（core/brain/pulse.mjs）、
+//                       wakes は bot が自分で決めた時刻に起きる予約（core/brain/wakes.mjs）
 //                       memoryLearner は夜の整理（core/memory/learn.mjs）。memory.learnStatus が status() を呼ぶ
 //                       wake({ channelId, postId, botId }) は channels.wake の本体（dispatch.wakePost。起こせたかを { woken, reason? } で返す）
 //     turnExtras(turn): Promise<{ botInstructions: string|null, notes: string[], folders: object|null }>   … runArgs に足す（notes は既存の notes の後ろ。
 //                       folders は触れてよいフォルダーの渡し方 { all, additionalDirectories, writableRoots }。runArgs の botFolders になる）
 //     onTurnEvent(turn, event): void                 … makeEmit の中。bot の会話の分
-//     threadOfSession(sessionId): { channelId, threadId } | null     … 走っているスレッドの bot のターンの会話なら、その書いているスレッド（server.mjs の「スレッド」の枠の突き合わせ。ADR 0367）
+//     threadOfSession(sessionId): { channelId, threadId } | null     … 走っているスレッドの bot のターンの会話なら、その書いているスレッド（server.mjs の「スレッド」の枠の突き合わせ）
 //     sessionsOfThread(channelId, threadId): string[]               … そのスレッドに書いている途中の bot の会話（スレッドを開いた接続への流し直し）
 //     threadSessions(channelId, threadId): string[]                 … そのスレッドに属する bot の会話（保存済みの ThreadState.sessions と走っているターンの和。開いているスレッドからの pageOpen 等の許可範囲）
 //     onTurnEnd(turn, { outcome, interrupted, requeued }): Promise<void>    … endTurn の最後（ターンを手放した後。最終の返答は lastReply、提示は onTurnEvent の present）
@@ -132,7 +132,7 @@ export function createBotHost(deps) {
     return enablement.requireEnabled();
   };
   const channels = createChannelService({
-    // 組み込みの bot（plain。チャンネルのスレッドの「bot なし」）は名前で呼べない（@ の候補・一時チャットの宛先に入れない。ADR 0157）
+    // 組み込みの bot（plain。チャンネルのスレッドの「bot なし」）は名前で呼べない（@ の候補・一時チャットの宛先に入れない）
     dir: path.join(dataDir, 'channels'), emit, listBots: async () => (await bots.list()).filter((b) => !b.plain),
     hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost,
       posted: async (...args) => withPost(args[0], args[0].author, async () => {
@@ -151,7 +151,7 @@ export function createBotHost(deps) {
       },
     },
   });
-  // ---- 頭の中（思考の流れ・気がかり。ADR 0126）
+  // ---- 頭の中（思考の流れ・気がかり）
   const brain = createBrainStore({ dataDir, emit });
   let pulse, wakes;
   // bot を消したら、その bot の思考の流れ・気がかり・予約も消す
@@ -173,7 +173,7 @@ export function createBotHost(deps) {
   host.refuseBotRemoval = async botId => {
     if (await dispatch.deletionBlocked(botId)) throw new OpError('CANNOT_DELETE', agentT(deps.currentLocale?.() ?? 'ja', 'server:session.deleteQueued'));
   };
-  // bots.overview の restingUntil（使用量の上限で休憩中。ADR 0119）は dispatch が持つ
+  // bots.overview の restingUntil（使用量の上限で休憩中）は dispatch が持つ
   host.restingUntil = (bot) => dispatch.restingUntil(bot);
   // ---- routines（R1）
   const routines = createRoutineService({ dataDir, channels, bots, dispatch, host, emit, clock: routinesClock });
@@ -184,7 +184,7 @@ export function createBotHost(deps) {
     ...(Number(process.env.AGENT_HOST_PULSE_FLOOR_MS) > 0 ? { floorMs: Number(process.env.AGENT_HOST_PULSE_FLOOR_MS) } : {}),
     ...(Number(process.env.AGENT_HOST_PULSE_TICK_MS) > 0 ? { tickMs: Number(process.env.AGENT_HOST_PULSE_TICK_MS) } : {}),
     ...(Number(process.env.AGENT_HOST_PULSE_EVERY_MS) > 0 ? { everyMs: Number(process.env.AGENT_HOST_PULSE_EVERY_MS) } : {}) });
-  // ---- 予約（bot が自分で決めた時刻に、その会話で起きる。心拍の ON・OFF に依らない。ADR 0140）
+  // ---- 予約（bot が自分で決めた時刻に、その会話で起きる。心拍の ON・OFF に依らない）
   wakes = createWakes({ dataDir, channels, bots, dispatch, enablement, clock: routinesClock, emit,
     localeOf: () => deps.currentLocale?.() ?? 'ja', expireConcerns: brain.expireConcerns });
   // ---- webhook（H1）
@@ -263,7 +263,7 @@ export function createBotHost(deps) {
     liveSteersFor: (sessionId) => dispatch.liveSteersFor(sessionId),
     itemIdsFor: (sessionId) => dispatch.itemIdsFor(sessionId),
     callersFor: (sessionId) => dispatch.callersFor(sessionId),
-    // スレッドの枠（開いているスレッドの画面にだけ書きかけを流す。ADR 0367）。壊れても「配らない」だけにする
+    // スレッドの枠（開いているスレッドの画面にだけ書きかけを流す）。壊れても「配らない」だけにする
     threadOfSession: guard('threadOfSession', (sessionId) => dispatch.threadOfSession(sessionId), null),
     sessionsOfThread: guard('sessionsOfThread', (channelId, threadId) => dispatch.sessionsOfThread(channelId, threadId), []),
     // 開いているスレッドに属する bot の会話（保存済み ThreadState.sessions と走っているターンの和）。browserUnifyWs の許可範囲に使う

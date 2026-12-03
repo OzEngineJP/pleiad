@@ -2,7 +2,7 @@
 //   起動の引数（作業場所・HOME・追加の場所・制限した会話の agent・承認の省略・起動の型 profile）・
 //   断られた依頼に載せる安全な印（使用量の上限 antigravityLimit・thought signature の失敗・設定の断り）。
 // 起動の型（agyLaunchProfile）は、アカウントごとに環境・引数を変える 1 つの出入口。account 無し（1 つ目。OS の鍵束のまま）は何も足さず、
-// 登録した 2 つ目以降のアカウントだけ、トークンをファイルに保存させて別の置き場に分ける（ADR 0222）。
+// 登録した 2 つ目以降のアカウントだけ、トークンをファイルに保存させて別の置き場に分ける。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -136,7 +136,7 @@ export function agyAcpArgs({ cwd, home, extraDirs = [], restricted = false, skip
 
 /**
  * このプロセスで起こした agy が initialize でログアウトの口（agentCapabilities.auth.logout）を返したか（null は未確認）。
- * 口は agy の版で決まり、アカウントを問わない。返す版でだけ［ログアウト］を出すために、起こすたびに控える（ADR 0365）
+ * 口は agy の版で決まり、アカウントを問わない。返す版でだけ［ログアウト］を出すために、起こすたびに控える
  */
 let logoutOffer = null;
 export const agyLogoutOffer = () => logoutOffer;
@@ -176,7 +176,7 @@ export class AgyAcp extends AcpClient {
         // 会話が見つからない（resume・load の失敗の見分け）
         if (error?.code === -32002) reject.notFound = true;
         // ログイン（authenticate）を agy が断った理由（例: -32603 no Gemini Enterprise license…）。ログインの段で本人に見せる
-        // ためだけに、1 行・300 字までに整えて載せる（ほかの依頼の wire の message は今までどおり外へ出さない。ADR 0366）
+        // ためだけに、1 行・300 字までに整えて載せる（ほかの依頼の wire の message は今までどおり外へ出さない）
         if (method === 'authenticate' && error?.code !== -32001) {
           const reason = authRefusalReason(text);
           if (reason) reject.authRefused = reason;

@@ -1,4 +1,4 @@
-// 同梱の一覧用の API。Android と同じメソッド・応答・イベントを返す。通知は対象外（ADR 0086）。
+// 同梱の一覧用の API。Android と同じメソッド・応答・イベントを返す。通知は対象外。
 import Foundation
 import Capacitor
 import PleiadRemote
@@ -103,7 +103,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 if let online = row.online { o["online"] = online }
                 // その行の経路のプロキシの状態だけを出す（別の経路の窓の状態を見せない）
                 let st = device.proxy(hostId).flatMap { $0.creds.via == row.via ? $0.link.status : nil }
-                // Plus の行で、まだ許可の無い鍵（"unpaired"）かもう一度許可が要る鍵（"reapprove"。ADR 0248）は、
+                // Plus の行で、まだ許可の無い鍵（"unpaired"）かもう一度許可が要る鍵（"reapprove"）は、
                 // タップでホストの画面へ問い合わせる（admit()）。
                 let plusRec: HostRecord? = row.via == "plus" ? try device.store.host(hostId, via: "plus") : nil
                 let plusCreds = row.via == "plus" ? try device.store.credentials(hostId, via: "plus") : nil
@@ -145,7 +145,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    // Plus のホストにこの端末の許可を求める（ADR 0248）。ホストの画面に QR と同じ確認コードが出て、それを pairCode でも送る。
+    // Plus のホストにこの端末の許可を求める。ホストの画面に QR と同じ確認コードが出て、それを pairCode でも送る。
     // ホストの画面で許可されると解決する。cancelPair() でやめる。
     @objc func admit(_ call: CAPPluginCall) {
         guard let hostId = call.getString("hostId") else { return call.reject("hostId", "unknown-host") }
@@ -216,7 +216,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 case "removed": throw PairError("plus-removed")
                 default: break
                 }
-                // アカウントだけではこの端末は入れない（ADR 0248）: ページはまず admit() でホストに問い合わせる
+                // アカウントだけではこの端末は入れない: ページはまず admit() でホストに問い合わせる
                 if try device.store.host(hostId, via: "plus")?.reapproveAt != nil { throw PairError("plus-reapprove") }
                 if try device.store.credentials(hostId, via: "plus") == nil { throw PairError("plus-unpaired") }
             }

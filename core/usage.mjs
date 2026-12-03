@@ -294,7 +294,7 @@ const percent = value => number(value) == null ? null : Math.round(value * 10) /
 // リセット時刻を過ぎた枠の使用率は今の値ではない。画面（web/usage.mjs）と同じく不明（null）として渡す
 const expired = (w, now) => w.resetsAt != null && new Date(w.resetsAt).getTime() <= now;
 // アカウントの行には、ply_delegate・ply_task_send の account に書ける名前（account）を付ける。登録したアカウントは内部の id
-// （acct-… の無作為な名前で、秘密ではない。資格情報は別の暗号化した保存先にある）、ログイン中のアカウントは 'login'（ADR 0205・0222）。
+// （acct-… の無作為な名前で、秘密ではない。資格情報は別の暗号化した保存先にある）、ログイン中のアカウントは 'login'。
 // runnable: false は、登録してあるが資格情報（Claude はトークン）が無く、子を走らせられないアカウント（tokens に渡したときだけ分かる）
 export const LOGIN_ACCOUNT = 'login';
 export function compactQuota(quota, now = Date.now(), { tokens } = {}) {
@@ -327,8 +327,8 @@ export function compactQuota(quota, now = Date.now(), { tokens } = {}) {
  * until は振り分けが外す時刻、resetsAt は告げられた解除の見込み（分からなければ null）。
  * window はアカウント全体の枠（five_hour など）で止まったときの枠の名前（model は null）
  * inTiers(b) は委譲の段ごとの候補に入っているそのエージェントのアカウント（Set。ログイン中は ''）。アカウントの行に inTiers を付ける
- * （true なら自動の選択・account を省いた固定の委譲で使われうる。false は account を書いたときだけ使われる。ADR 0264）
- * endpoints(b) はそのエージェントの互換の接続先（[{ id, name, kind, models, ready, inTiers, held? }]。ADR 0361）。
+ * （true なら自動の選択・account を省いた固定の委譲で使われうる。false は account を書いたときだけ使われる）
+ * endpoints(b) はそのエージェントの互換の接続先（[{ id, name, kind, models, ready, inTiers, held? }]）。
  * 使用量は読めないので usage: 'not_reported' を付ける。キーの値は渡さない
  */
 export async function agentUsage({ backend, list, get, read, latest, locale, accounts, held, inTiers, endpoints }) {
@@ -372,7 +372,7 @@ const totals = value => value && typeof value === 'object' ? Object.fromEntries(
 export function usageRecord(record, at) {
   const safe = { id: record.id, backend: record.backend, at, ...Object.fromEntries(USAGE_KEYS.map(key => [key, number(record[key])])) };
   if (typeof record.nativeSessionId === 'string' && /^[\w-]{1,200}$/.test(record.nativeSessionId)) safe.nativeSessionId = record.nativeSessionId;
-  // どの会話のターンか（bot ごと・スレッドごとの合計を引くため。ADR 0109）。この欄が付く前の記録には無い
+  // どの会話のターンか（bot ごと・スレッドごとの合計を引くため）。この欄が付く前の記録には無い
   if (typeof record.sessionId === 'string' && /^[\w-]{1,200}$/.test(record.sessionId)) safe.sessionId = record.sessionId;
   // 会話を持たない内部呼出しの内訳（Issue #180。記憶の整理・心拍・要約・候補・題名）。sessionId は付けないので会話の集計には混ざらず、
   // backend ごとの合計には入る。値は短い文字列だけを残す（秘密は渡さない。アカウントは id・接続先は id）
@@ -391,7 +391,7 @@ export const USAGE_MIGRATIONS = Object.freeze([CLAUDE_COST_DELTA]);
 
 /**
  * 使用量の記録（SQLite の usage_meta・usage_records。core/db.mjs）。1 ターン 1 行で、足すのは新しい 1 行だけ。
- * 以前の usage.json（全体を毎回書き直す）は形式 2 への移行で取り込む（ADR 0115）。dir は データ置き場
+ * 以前の usage.json（全体を毎回書き直す）は形式 2 への移行で取り込む。dir は データ置き場
  */
 export function createUsageStore(dir, { now = Date.now } = {}) {
   let handle = null, table = null;
@@ -439,7 +439,7 @@ export function createUsageStore(dir, { now = Date.now } = {}) {
     },
     /** DB の接続を離す（データ置き場を消す前。サーバーは閉じない） */
     async close() { await writes.catch(() => {}); handle?.release(); handle = null; table = null; },
-    /** 会話ごとの記録（bot ごと・スレッドごとの合計を引く。ADR 0109）。sessionIds に含まれる会話の、since（ms）以降の記録。sessionId を持たない古い記録は載らない */
+    /** 会話ごとの記録（bot ごと・スレッドごとの合計を引く）。sessionIds に含まれる会話の、since（ms）以降の記録。sessionId を持たない古い記録は載らない */
     async records({ sessionIds, since = 0 } = {}) {
       await writes;
       return open().forSessions([...new Set(sessionIds ?? [])], since);

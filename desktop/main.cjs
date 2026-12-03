@@ -22,12 +22,12 @@ const { attachFileBridge } = require('./file-bridge.cjs');
 // ホストとして常駐する（リモートが有効な間、窓を閉じてもトレイに残す・スリープを防ぐ。docs/remote.md §6.3）
 const { attachResident } = require('./resident.cjs');
 let resident;
-// OS にサインインしたら起動する設定（desktop/login-item.cjs、ADR 0175）。OS の状態を読み書きし、--hidden の起動では窓を前面に出さない
+// OS にサインインしたら起動する設定（desktop/login-item.cjs）。OS の状態を読み書きし、--hidden の起動では窓を前面に出さない
 const { createLoginItem, attachLoginItem, launchedHidden } = require('./login-item.cjs');
 // 窓ごとのオリジンの表と、ほかのホストへつなぐ端末の窓（docs/remote.md §7。desktop/remote-windows.cjs）
 const { createWindowTrust } = require('./window-trust.cjs');
 const { createRemoteWindows } = require('./remote-windows.cjs');
-// 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs、ADR 0294 の 6）
+// 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs）
 const { clearOldBrowserPartition } = require('./browser-partition-cleanup.cjs');
 const { prepareAgentBrowserBin } = require('./agent-browser-bin.cjs');
 const { applyLoginShellEnv } = require('./shell-env.cjs');
@@ -36,14 +36,14 @@ const { plusLinkAction, plusLinkArgv, isAppReturnLink } = require('./plus-link.c
 // コンピューターの操作（Windows）の Win32 の層: 撮影・入力・アプリの特定（docs/computer-use.md、desktop/computer/service.cjs）
 const { attachComputerService, withPerMonitorDpi } = require('./computer/service.cjs');
 const { loadWin32 } = require('./computer/win32.cjs');
-// macOS の層（Swift のヘルパーに頼む。ADR 0173）
+// macOS の層（Swift のヘルパーに頼む）
 const { loadMac } = require('./computer/mac.cjs');
-// Chrome への接続（エージェントのブラウザー）の OS の層: 確認の窓を見つけて前に出す・閉じる（docs/inapp-browser.md「OS ごとの層」、ADR 0153）
+// Chrome への接続（エージェントのブラウザー）の OS の層: 確認の窓を見つけて前に出す・閉じる（docs/inapp-browser.md「OS ごとの層」）
 const { createChromeOs, attachChromeOs } = require('./chrome-os/index.cjs');
 const { attachChromePill } = require('./chrome-pill.cjs');
 const { createWorkerMessages } = require('./worker-messages.cjs');
 let computerService;
-// コンピューターの操作中のオーバーレイと Esc（docs/computer-use.md、ADR 0073）。画面を撮る・入力する側（desktop/computer）はこの overlay を受け取って使う
+// コンピューターの操作中のオーバーレイと Esc（docs/computer-use.md）。画面を撮る・入力する側（desktop/computer）はこの overlay を受け取って使う
 const { attachComputerOverlay } = require('./computer-overlay.cjs');
 let computerOverlay;
 const trust = createWindowTrust();
@@ -413,7 +413,7 @@ function waitWorkerExit(target, timeoutMs) {
 /**
  * 連続クラッシュで利用者が「Pleiad を再起動する」を選んだときに終了処理の問い合わせ無しで起動し直す。
  * linked（名前付きパイプ接続）ではサーバーを落とさず main だけ離脱・再起動し、
- * utilityProcess 経路ではサーバーの停止完了を待ってから起動し直す（ADR 0324）。
+ * utilityProcess 経路ではサーバーの停止完了を待ってから起動し直す。
  */
 async function restartFromCrashLoop() {
   if (crashRestarting) return;
@@ -468,7 +468,7 @@ async function boot() {
   void clearOldBrowserPartition({ userData: app.getPath('userData'), session, log: line => log(`browser partition: ${line}`) });
   // キーチェーンの確認は、サーバーの起動の待ちを始める前に済ませる（desktop/secret-bridge.cjs の warmSecretStorage）
   warmSecretStorage(safeStorage, { log: message => console.warn('[secrets]', message) });
-  // Dock・Finder から起こすと PATH が launchd の最小限なので、ログインシェルの環境を読み込む（desktop/shell-env.cjs。ADR 0213）。
+  // Dock・Finder から起こすと PATH が launchd の最小限なので、ログインシェルの環境を読み込む（desktop/shell-env.cjs）。
   // サーバーへ渡す env（下の forkUtility（desktop/process.cjs）・desktop/server-boot.cjs の serverEnv）を作る前に終える
   const shellEnv = applyLoginShellEnv({ log: message => console.warn('[shell-env]', message) }).catch(error => console.warn('[shell-env]', error?.message ?? error));
   // サーバーが起動するまでは、設定（prefs.json）と OS の言語で決める。起動後はサーバーが解決した言語に合わせる（desktop/i18n.cjs）。
@@ -544,13 +544,13 @@ async function boot() {
     escape: computerEscape });
   chromeOs = createChromeOs({ platform: process.platform, win32: win32 ? withPerMonitorDpi(win32) : null, mac: macBackend, reason: process.platform === 'darwin' ? computerReason : win32Reason, log: line => { console.warn('[chrome-os]', line); desktopLog?.warn('[chrome-os]', line); },
     pointToDip: point => screen.screenToDipPoint(point),
-    // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）は、配布版だけ閉じて片付ける（ADR 0386）。開発版は数えて見張るだけ（ほかの Pleiad が同じ Chrome に作った窓を閉じない）。
+    // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）は、配布版だけ閉じて片付ける。開発版は数えて見張るだけ（ほかの Pleiad が同じ Chrome に作った窓を閉じない）。
     // PLEIAD_CHROME_ORPHANS=keep で配布版も閉じない
     cleanOrphans: app.isPackaged && process.env.PLEIAD_CHROME_ORPHANS !== 'keep',
     appHwnd: () => { const w = window; return w && !w.isDestroyed() ? Number(w.getNativeWindowHandle().readBigUInt64LE()) : 0; } });
   attachChromeOs(messages, { chromeOs, openVisible: openUrlVisibly, log: line => console.warn('[chrome-os]', line) });
   chromePill = attachChromePill(messages, { electron: { BrowserWindow, ipcMain, screen }, os: chromeOs, t, log: line => console.warn('[chrome-pill]', line) });
-  // 画面の構成が変わったら（モニターの増減・解像度・DPI・スリープ復帰）、画面の外へ隠しているエージェントの Chrome の窓を置き直す（ADR 0154）
+  // 画面の構成が変わったら（モニターの増減・解像度・DPI・スリープ復帰）、画面の外へ隠しているエージェントの Chrome の窓を置き直す
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, () => chromeOs.reconceal());
   powerMonitor.on('resume', () => chromeOs.reconceal());
   resident = attachResident({ app, worker: messages, icon: path.join(__dirname, 'icon.png'), getWindow: () => window, quit: () => closeSafely() });
@@ -680,7 +680,7 @@ async function boot() {
   };
   serverExitHandler = onServerExit;
   worker.once('exit', onServerExit);
-  // 最初の読み込みの間に renderer が落ちても、起動の失敗にしない（復帰が読み直す。ADR 0324）。Electron 44 の実測では、
+  // 最初の読み込みの間に renderer が落ちても、起動の失敗にしない（復帰が読み直す）。Electron 44 の実測では、
   // ページの確定前に落ちると復帰の loadURL が最初の loadURL を ERR_ABORTED（-3）で中断し、確定後に落ちると
   // render-process-gone より先に ERR_FAILED（-2）で reject される。ほかの失敗（つながらない等）は今までどおり起動の失敗
   let bootRendererGone = false;
@@ -716,7 +716,7 @@ async function boot() {
   // Microsoft Store の版は Store が更新する。確認もダウンロードもしない（docs/microsoft-store.md「自動更新」）
   const pkg = require('../package.json');
   const updaterOn = updaterEnabled({ packaged: app.isPackaged, pkg, windowsStore: process.windowsStore, feed: fs.existsSync(path.join(process.resourcesPath, 'app-update.yml')) });
-  // 更新のインストーラーを desktop/update-trust.json の方針で確かめる（desktop/update-signature.cjs。ADR 0209）。中身は latest.yml の sha512 と
+  // 更新のインストーラーを desktop/update-trust.json の方針で確かめる（desktop/update-signature.cjs）。中身は latest.yml の sha512 と
   // 突き合わせ、無署名・指紋で固定した自己署名・認めた発行元の署名を受け入れる。Store 版・開発起動は今のまま
   if (updaterOn) try { installUpdateSignatureVerifier(autoUpdater); } catch (e) { bootLogger.warn?.(`update signature verifier: ${e.message}`); }
   updates = new Updates({ updater: autoUpdater, version: app.getVersion(), file: path.join(app.getPath('userData'), 'updates.json'),
@@ -790,7 +790,7 @@ async function closeSafely() {
     const work = await runningWork();
     const waiting = scheduledText(work.scheduled);
     if (work.count > 0) {
-      // 「作業に戻る」か「中断して終了」（reason: quit。中断した会話は次の起動で残り、「再開」で続けられる。ADR 0036）。
+      // 「作業に戻る」か「中断して終了」（reason: quit。中断した会話は次の起動で残り、「再開」で続けられる）。
       // 送信予定があれば、終了している間は動かないことも添える
       const { response } = await dialog.showMessageBox(window, { type: 'info', title: t('quit.busyTitle'),
         message: waiting ? `${t('quit.busyMessage')}
@@ -800,12 +800,12 @@ ${waiting}` : t('quit.busyMessage'),
       if (response !== 1) return;
       await abortAll('quit');
     } else if (waiting) {
-      // 作業が無くても、送信予定があれば確かめる（終了している間は送られない。ADR 0103）
+      // 作業が無くても、送信予定があれば確かめる（終了している間は送られない）
       const { response } = await dialog.showMessageBox(window, { type: 'info', title: t('quit.scheduledTitle'), message: waiting,
         buttons: [t('quit.backToWork'), t('quit.quitAnyway')], defaultId: 0, cancelId: 0, noLink: true });
       if (response !== 1) return;
     }
-    // アプリの終了: 保持役の子も止める（更新と違う。ADR 0270 決定 4）
+    // アプリの終了: 保持役の子も止める（更新と違う）
     quitting = true; worker.postMessage({ type: 'shutdown', stopHeld: true }); app.quit();
   } catch (e) { await dialog.showMessageBox(window, { message: e.message, buttons: [t('common.back')] }); }
   finally { closing = false; if (!quitting) { exitInProgress = false; mainHealth?.checkDeferred?.(); } }
@@ -860,7 +860,7 @@ ipcMain.on('ply:title-bar', (event, colors) => {
   window.setTitleBarOverlay({ color: colors.color, symbolColor: colors.symbolColor, height: TITLE_BAR_HEIGHT });
 });
 // 画面の外・透明・マウス素通しの窓は、Pleiad が終わると誰にも戻せない。終了の道（will-quit・will-quit を通らない app.exit）で閉じる（閉じられなければ見える形へ戻す）
-// アプリ更新では閉じない。窓は新しい main が exportAgent の印から引き継ぐ（ADR 0167）。引き継げなかった窓は新しい main が CDP で閉じる
+// アプリ更新では閉じない。窓は新しい main が exportAgent の印から引き継ぐ。引き継げなかった窓は新しい main が CDP で閉じる
 function closeAgentWindows() {
   chromePill?.close();
   if (updateInProgress || keepAgentWindows) { try { chromeOs?.stopGuard?.(); } catch { /* 見張りが無い層 */ } return; }

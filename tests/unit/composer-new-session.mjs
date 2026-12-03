@@ -157,7 +157,7 @@ export default async function (t) {
     log: { scrollTop: 0, scrollHeight: 0, clientHeight: 0 }, thread: { children: [], querySelectorAll: () => [], classList: { toggle: noop } },
     setUuid: noop, closeTurnEl: noop, paintHistory: () => [], syncOutboxRows: noop, outboxes: new Map(), onEvent: noop, paintPendingPerms: noop, paintComputerWait: noop,
     acknowledgeDisplayed: noop, placeJunctions: () => [], refreshContextInfo: async () => null,
-    // 描き終えた履歴の時点・片付いた承認の覚え（ADR 0347 第 3 段）。このテストの対象外
+    // 描き終えた履歴の時点・片付いた承認の覚え。このテストの対象外
     shownUpTo: new Map(), noteShown: noop, adoptPendingPerms: noop, settledPerms: new Set(),
     isRunningHere: () => false, behindHere: () => null, backgroundCounts: () => ({ live: 0, ended: 0 }), relayoutBranches: noop, branchIsFresh: () => true, promptPlaceholder: () => '',
     ACTIVITY_LABEL: {}, attachMenu: null, setDraftNote: noop,
@@ -192,7 +192,7 @@ export default async function (t) {
     onboarding: { gated: () => false },
     usableNow: () => ({ levels: new Map(), usable: [{}], count0: false }),
   });
-  vm.runInContext(`${code}\n${stopAndResume}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（ADR 0319 段 6-5）
+  vm.runInContext(`${code}\n${stopAndResume}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（-5）
   const ports = new Proxy(context, {
     get(target, key) { return key in state ? state[key] : target[key]; },
     set(target, key, value) { (key in state ? state : target)[key] = value; return true; },
@@ -391,7 +391,7 @@ export default async function (t) {
   context.uploads.clear();
   state.current = 'existing';
 
-  // ---------------------------------------------------------------- 文中の添付（ADR 0060）: 本文の印はそのまま送り、文中に無い添付だけ末尾に足す
+  // ---------------------------------------------------------------- 文中の添付: 本文の印はそのまま送り、文中に無い添付だけ末尾に足す
   const A = 'C:\\up\\a.png', B = 'C:\\up\\b.md';
   state.attached = [{ path: B, name: 'b.md', kind: 'file', mime: '' }, { path: A, name: 'a.png', kind: 'image', mime: 'image/png' }];
   context.composerEditor = editor({ attachmentKeys: () => new Set([context.attachedKey(A)]) });   // a.png だけ文中に置いてある

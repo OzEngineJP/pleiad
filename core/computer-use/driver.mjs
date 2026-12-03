@@ -57,7 +57,7 @@ export function parentPortComputer(port, { timeoutMs = CALL_TIMEOUT_MS, launchTi
         if (message.ok) item.resolve(message.data);
         else {
           const error = new ComputerError(message.error?.code ?? 'failed', message.error?.message);
-          // macOS の許可（TCC）が無い: どの許可か（screen / accessibility。ADR 0173 §6）
+          // macOS の許可（TCC）が無い: どの許可か（screen / accessibility）
           if (typeof message.error?.permission === 'string') error.permission = message.error.permission;
           item.reject(error);
         }
@@ -70,7 +70,7 @@ export function parentPortComputer(port, { timeoutMs = CALL_TIMEOUT_MS, launchTi
   // 名前付きパイプの口（core/main-link.mjs）は main が後からつながる・付け直すので、つながるたびに頼み直す
   // （main の service は computer-ready-request で「core が作り直された」として状態を捨てる。utilityProcess の口では 'connect' は来ない）
   port.on('connect', () => port.postMessage({ type: 'computer-ready-request' }));
-  // main が居なくなった（更新）。オーバーレイも Esc も無いまま画面を動かさないので、待っていた呼び出しは失敗にし、使用を止めさせる（Esc と同じ。ADR 0071・0072）。
+  // main が居なくなった（更新）。オーバーレイも Esc も無いまま画面を動かさないので、待っていた呼び出しは失敗にし、使用を止めさせる（Esc と同じ）。
   // ready は残す（戻った main の computer-ready まで、ツールを渡す・渡さないの判定を変えない）。戻った main には止めたことを送り直さない
   port.on('disconnect', () => {
     failAll(new ComputerError('away', 'main is away'));

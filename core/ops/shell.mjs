@@ -1,4 +1,4 @@
-// shell.*: 会話のシェル（入力欄の `!`。ADR 0054・0055・0105）。画面の runShell・stopShell・skipShell はこの操作を呼ぶ薄い外側（core/server.mjs の opsShell）。
+// shell.*: 会話のシェル（入力欄の `!`）。画面の runShell・stopShell・skipShell はこの操作を呼ぶ薄い外側（core/server.mjs の opsShell）。
 // 走らせた行と結果は人が `!` で走らせたものと同じ形で会話に残り、次の発言と一緒にその会話のエージェントへ渡る（「渡さない」は shell.skip）。
 //
 // 危険度:

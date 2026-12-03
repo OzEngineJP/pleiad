@@ -1,5 +1,5 @@
-// スレッドの状態（ThreadState）の保存（S1。ADR 0109）。SQLite の channel_threads（キーは channelId/rootPostId、値は ThreadState。1 スレッド 1 行。ADR 0115。以前は channels/threads.json だったが、
-// スレッドの数だけ増えて、状態の更新のたびに全体を書き直していたので行にした）。
+// スレッドの状態（ThreadState）は SQLite の channel_threads に 1 スレッド 1 行で保存する。キーは channelId/rootPostId。
+// 行単位で保存するので、状態の更新でスレッド一覧全体を書き直さずに済む。
 // スレッドの本体（投稿）は channels/<channelId>.jsonl。ここにあるのは「どの bot がどの会話で・作業中か・止めた印」だけ。
 //
 //   createThreadStore({ dir, dataDir?, now }) → { get, list, update, load, close }
@@ -106,7 +106,7 @@ export function applyThreadPatch(current, patch, now) {
 }
 
 export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date.now, beforeWrite } = {}) {
-  // 保存は SQLite の channel_threads（1 スレッド 1 行。core/db.mjs、ADR 0115）。更新したスレッドの行だけを書き、DB を先に書いてからメモリへ反映する
+  // 保存は SQLite の channel_threads（1 スレッド 1 行。core/db.mjs）。更新したスレッドの行だけを書き、DB を先に書いてからメモリへ反映する
   // （書けなければ投げて、メモリは変えない）。読みは最初の 1 回で全部をメモリへ持つ。dataDir は DB のあるデータ置き場（既定は dir の 1 つ上）
   let handle = null;
   let table = null;

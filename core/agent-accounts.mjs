@@ -1,4 +1,4 @@
-// Claude 以外のエージェントのアカウント（会話ごとに切り替える。ADR 0222）。Claude は今までの台帳（core/claude-accounts.mjs）のまま。
+// Claude 以外のエージェントのアカウント（会話ごとに切り替える）。Claude は今までの台帳（core/claude-accounts.mjs）のまま。
 //
 // アカウントの中身（資格情報の持ち方）はエージェントごとに違うので、ここは台帳と置き場だけを持つ:
 //   <data>/agent-accounts.json         一覧（id・エージェント・表示名。秘密は入れない）

@@ -1,4 +1,4 @@
-// bot の会話の作り方・人格の文・触れてよいフォルダーの渡し方（S2。ADR 0109）。SDK も DOM も import しない。
+// bot の会話の作り方・人格の文・触れてよいフォルダーの渡し方（S2）。SDK も DOM も import しない。
 //
 //   botInstructions(bot, locale)          … 人格の文。各バックエンドの指示の最後に足す。**決定的**（時刻・件数・順序の揺れを入れない）。
 //                                            同じ bot・同じ言語なら毎ターン同じバイト列。人格・名前・アイコンを直したときだけ変わる
@@ -6,13 +6,13 @@
 //   botTurnSetup(...)                     … ターンの組み立てに足す { botInstructions, folders }（bots-host の turnExtras が使う）
 //   createBotSessions({ host, now })      … bot の会話を作る。委譲の prepare（core/server.mjs）と同じ手順
 //
-// アカウント: bot の `account`（'' = ログイン中。ADR 0224）を会話の記録の claudeAccount（名前は歴史的。どのエージェントの id も入る）に写す。
+// アカウント: bot の `account`（'' = ログイン中）を会話の記録の claudeAccount（名前は歴史的。どのエージェントの id も入る）に写す。
 //   写すのは capabilities.accounts を持つ backend の会話だけ（Antigravity の会話には付けない）。使えなくなったアカウント（消した・資格情報が無い）
 //   でも写し、ターンの始め（server の accountResolve）で止める（黙ってログイン中のアカウントで走らせない。入力欄で選んだアカウントと同じ）。
 //   Codex・OpenCode（accounts: 'agent'）の送った会話は、ネイティブの会話がアカウントごとなので、claudeAccount を直に替えず次のターンの予約
 //   （host.reserveAccount。入力欄でアカウントを替えたのと同じ）にする。スレッドごとの上書きは無い
 //
-// 互換の接続先: bot の `endpoint`（'' = 公式。ADR 0359）を会話の記録の compatEndpoint に写す（capabilities.compatEndpoints を持つ backend の会話だけ）。
+// 互換の接続先: bot の `endpoint`（'' = 公式）を会話の記録の compatEndpoint に写す（capabilities.compatEndpoints を持つ backend の会話だけ）。
 //   ターンの始め（server の prepareTurn）が compatEndpoint を引くので、会話・ルーティン・学習・委譲の子（親の接続先を継ぐ）は同じ接続先で走る。
 //   選んでいる間はアカウントを使わない（接続先のキーで送る）ので、アカウントの写しは触らない。消した・確認に失敗した接続先でも写し、ターンの始めで止める
 //   （黙って公式で走らせない）。モデル・エフォートは接続先の語彙で決める（モデルは形だけ・段は接続先の行）
@@ -23,7 +23,7 @@
 //   Codex         rw のうち cwd 以外を turn/start の sandboxPolicy.workspaceWrite.writableRoots（ro は書き込みに入れないだけ。cwd そのものは sandbox が常に書ける）
 //   Antigravity   cwd 以外の全部を --add-dir（ワークスペースに見せるだけ。書き込みは範囲を限れない）
 //   書き込みの範囲を限れないモード（modes() の scope が full。Claude の Bypass・Codex の Bypass・Antigravity の yolo）では、
-//   フォルダーの選択は無効で「すべてのフォルダー」（all: true。ADR 0109・計画 §7.2-2）。Codex の full は sandbox で書き込みを
+//   フォルダーの選択は無効で「すべてのフォルダー」（all: true。・計画 §7.2-2）。Codex の full は sandbox で書き込みを
 //   作業場所に限るので scope が workspace のまま、選択は有効
 import os from 'node:os';
 import { agentT } from '../i18n.mjs';
@@ -42,18 +42,18 @@ export function botInstructions(bot, locale) {
     persona || null,
     // 組み込みの bot（bot なし）は記憶・予約を持たない（memory.write・brain.* を断る）。道具の文もそれを書かない
     bot?.plain ? agentT(locale, 'guide.bot.plainTools') : agentT(locale, 'guide.bot.tools'),
-    // @ の無い人の投稿は、スレッドのほかの bot にも聞こえた投稿として届く（ADR 0128）。答えるかは bot が決める
+    // @ の無い人の投稿は、スレッドのほかの bot にも聞こえた投稿として届く。答えるかは bot が決める
     agentT(locale, 'guide.bot.heard'),
-    // 黙るときの書き方（ADR 0119 の追記）: 文章なしか、印 [[no-reply]] だけ。印・括弧だけの一言は投稿しない（core/bots/silence.mjs）
+    // 黙るときの書き方: 文章なしか、印 [[no-reply]] だけ。印・括弧だけの一言は投稿しない（core/bots/silence.mjs）
     agentT(locale, 'guide.bot.silent'),
-    // 自分の投稿へのリアクションは reaction の包みで届き、問いへの答えのリアクションは、付けたのが人でも bot・AI でも起こす（ADR 0109 の追記）
+    // 自分の投稿へのリアクションは reaction の包みで届き、問いへの答えのリアクションは、付けたのが人でも bot・AI でも起こす
     agentT(locale, 'guide.bot.reaction'),
-    // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd。ADR 0140）。会話の中のタイマーはターンが止まっている間は鳴らない
+    // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
     bot?.plain ? null : agentT(locale, 'guide.bot.wake'),
   ].filter(Boolean).join('\n\n');
 }
 
-/** 心拍の安いモデル（隠れた会話）の指示。人格は入れる（独り言の口調のもと）。投稿・道具の使い方は書かない（ADR 0126。使わせない） */
+/** 心拍の安いモデル（隠れた会話）の指示。人格は入れる（独り言の口調のもと）。投稿・道具の使い方は書かない（使わせない） */
 export function pulseInstructions(bot, locale) {
   const persona = String(bot?.persona ?? '').replace(/\r\n/g, '\n').trim();
   return [agentT(locale, 'guide.pulse.heading', { icon: bot?.icon ?? '', name: bot?.name ?? '' }), persona || null, agentT(locale, 'guide.pulse.rules')].filter(Boolean).join('\n\n');
@@ -203,8 +203,8 @@ export function createBotSessions({ host, now = Date.now } = {}) {
         : base;
       const modes = backend.modes();
       // ルーティンの会話の承認モードはルーティンの mode（core/routines/runner.mjs）。人が bot のモードを変えても、実行中・過去の実行の強さは変えない
-      // 心拍の会話は読み取りのモードで作る（ADR 0126）。人が bot のモードを変えても替えない
-      // スレッドごとの上書き（以前の sidecar の overrides）は読まない。どのスレッドの会話も bot の設定に揃える（ADR 0362）
+      // 心拍の会話は読み取りのモードで作る。人が bot のモードを変えても替えない
+      // スレッドごとの上書き（以前の sidecar の overrides）は読まない。どのスレッドの会話も bot の設定に揃える
       const botMode = knownMode(modes, bot.mode);
       if (botMode && meta.mode !== botMode && meta.bot?.kind !== 'routine' && meta.bot?.kind !== 'pulse') await host.store.setMode(sessionId, botMode);
       const cwd = meta.cwd ?? bot.folders?.[0]?.path ?? os.homedir();

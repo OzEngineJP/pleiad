@@ -128,7 +128,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
   devinHome = process.env.DEVIN_CONFIG_HOME ? path.join(process.env.DEVIN_CONFIG_HOME, 'devin') : path.join(process.env.APPDATA ?? process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'devin'),
   geminiHome = path.join(home, '.gemini'), grokHome = process.env.GROK_HOME || path.join(home, '.grok'),
-  // softMcp: 名前ごとのモデルで、外部 MCP の設定ファイルが読めない（壊れている・大きすぎる）ときに、そのファイルだけ飛ばして skipped に残す（ADR 0327）
+  // softMcp: 名前ごとのモデルで、外部 MCP の設定ファイルが読めない（壊れている・大きすぎる）ときに、そのファイルだけ飛ばして skipped に残す
   softMcp = false } = {}) {
   const { cwd } = settings;
   const userInstructions = userInstructionPaths({ home, claudeHome, codexHome, geminiHome });
@@ -212,7 +212,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     if (!data || !data.text.trim()) return;
     const key = pathKey(data.real);
     if (stack.has(key)) { issue(file, t('context.scan.circularReference')); return; }
-    // tokens: 渡す本文の量の見積もり（設定と右パネルの行の「約 N」、右パネルの「指示の量」。ADR 0056）
+    // tokens: 渡す本文の量の見積もり（設定と右パネルの行の「約 N」、右パネルの「指示の量」）
     const item = add(data, file, ctx, { kind: 'instruction', name: path.basename(file), status, bytes: data.bytes, hash: digest(data.text), content: data.text,
       tokens: estimateTokens(instructionBody({ ...more, content: data.text })), references: [], ...more });
     if (item.status === 'excluded' || item.status === 'shadowed') return;
@@ -478,7 +478,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     for (const e of entries) if (e.kind === 'mcp' && e.origins[0].source !== 'ply' && e.status === 'candidate' && preferred.has(e.name)) { e.status = 'shadowed'; e.shadowedBy = 'ply'; }
   }
   // 同じ名前の外部 MCP・Skill が複数あるときは 1 つだけ使う。選んだ定義（prefer: 名前 → 設定ファイル。Skills は SKILL.md）があればそれ、
-  // 無ければ先に見つかったもの（ユーザー → 作業場所の順）。以前は Skills を実行時に「同名の Skill があります」で止めていた（ADR 0290）。
+  // 無ければ先に見つかったもの（ユーザー → 作業場所の順）。
   // 同じ実体（リンクなど）は別の定義と数えない。残った方は実行時に duplicate として一度だけ渡す
   for (const kind of ['mcp', 'skill']) {
     const byName = new Map();

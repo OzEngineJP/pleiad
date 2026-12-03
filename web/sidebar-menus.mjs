@@ -93,7 +93,7 @@ export function createSidebarMenus({
         { sep: true },
         { label: t("session.menu.clearStatus"), onClick: () => setStatusOf(s.id, "") },
       ] },
-      // 会話の設定を誰がいつ変えたか（AI が変えた状態・タイトルもここで辿れる。会話の中には行を出さない。ADR 0067）
+      // 会話の設定を誰がいつ変えたか（AI が変えた状態・タイトルもここで辿れる。会話の中には行を出さない）
       { label: t("changeLog.menu"), onClick: () => showChangeLog(s) },
       ...(capsOf(s.backend).fork === false ? [] : [{ label: t("session.menu.forkTail"), disabled: Boolean(s.deletedBot), onClick: () => forkTail(s.id) }]),
       ...groupItems(s),
@@ -168,7 +168,7 @@ export function createSidebarMenus({
     ] };
   }
 
-  /** 送った会話を消す前の確かめ。戻せないことと、エージェント側の会話の記録は残ることを書く（ADR 0147） */
+  /** 送った会話を消す前の確かめ。戻せないことと、エージェント側の会話の記録は残ることを書く */
   function confirmDeleteSession(s, x, y) {
     const title = s.title && s.title !== "(no title)" ? s.title : t("session.untitled");
     showSidebarMenu(x, y, [
@@ -219,7 +219,7 @@ export function createRowConnectionMenu(ports) {
   } = ports;
 
   /**
-   * 右クリックメニューの「接続先（次のターン）」（入力欄と同じ並び: CLI のログイン → アカウント → 互換。ADR 0359）。
+   * 右クリックメニューの「接続先（次のターン）」（入力欄と同じ並び: CLI のログイン → アカウント → 互換）。
    * 選べる先が CLI のログインだけで、それを選んでいれば出さない
    */
   async function rowConnItems(s) {

@@ -101,7 +101,7 @@ export function createEpisodes({ channels, bots, summarize, enabled = async () =
       try { release = bots.acquire?.(botId); } catch { continue; }
       try {
       const bot = await bots.get({ botId }).catch(() => null);
-      if (!bot || bot.plain) continue;   // 組み込みの bot（bot なし）はエピソードを持たない（ADR 0157）
+      if (!bot || bot.plain) continue;   // 組み込みの bot（bot なし）はエピソードを持たない
       const recent = episodePosts(page.posts, threadId, botId);
       if (!recent.some((p) => p.author?.kind === 'human')) continue;
       const currentFingerprint = fingerprint(recent);

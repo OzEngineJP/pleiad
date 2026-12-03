@@ -1,6 +1,6 @@
 // bots.* の操作（registry 越し。サーバーの道具は身代わり）: 作成と DM のチャンネル・AI から見える操作と見えない操作（承認モードは人だけ）・
-// 範囲を広げる向きの update は承認・狭める向きは通る・モードが 1 つだけのバックエンドの bot・削除・一覧の状態（使用量は出さない）・DM の会話。ADR 0082・0109
-// bot のアカウント（bots.setAccount。人だけ・bot のエージェントに登録の無い id と使えないアカウントは断る・会話に写す（送った Codex の会話は次のターンの予約）・バックエンドを替えると ''。ADR 0224）
+// 範囲を広げる向きの update は承認・狭める向きは通る・モードが 1 つだけのバックエンドの bot・削除・一覧の状態（使用量は出さない）・DM の会話。
+// bot のアカウント（bots.setAccount。人だけ・bot のエージェントに登録の無い id と使えないアカウントは断る・会話に写す（送った Codex の会話は次のターンの予約）・バックエンドを替えると ''）
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -29,7 +29,7 @@ function fake(dataDir, { dmFails = false } = {}) {
   const backends = {
     claude: { id: 'claude', modes: () => CLAUDE_MODES, capabilities: { accounts: 'token' } },
     codex: { id: 'codex', capabilities: { accounts: 'agent' }, modes: () => ({ ask: { scope: 'workspace', autonomy: 'ask' }, full: { scope: 'workspace', autonomy: 'never' }, yolo: { scope: 'full', autonomy: 'never' } }) },
-    // 身代わりの antigravity はモードが 1 つ（yolo）だけ。実物は ACP で 5 つ持つ（ADR 0365。既定が default になるのは tests/unit/bot-instructions.mjs）。
+    // 身代わりの antigravity はモードが 1 つ（yolo）だけ。実物は ACP で 5 つ持つ（既定が default になるのは tests/unit/bot-instructions.mjs）。
     // ここでは「モードが 1 つだけのバックエンド」の経路（既定・他を断る・強くなる向きの承認）を確かめるために 1 つのままにする
     antigravity: { id: 'antigravity', modes: () => ({ yolo: { scope: 'full', autonomy: 'never' } }) },
   };
@@ -149,7 +149,7 @@ export default async function (t) {
     t.ok('Antigravity の bot は yolo で始まる', agy.mode === 'yolo');
     t.ok('Antigravity の bot は yolo 以外を断る', (await call(human, 'bots.setMode', { botId: agy.id, mode: 'default' })).code === 'INVALID' && (await call(human, 'bots.setMode', { botId: agy.id, mode: 'yolo' })).ok);
 
-    // ---- bot のアカウントも人だけ（ADR 0224）
+    // ---- bot のアカウントも人だけ
     t.ok('作った bot のアカウントは \'\'（ログイン中）', made.result.account === '' && sessions[sess.sessionId].claudeAccount === undefined);
     const aiAccount = await call(asking, 'bots.setAccount', { botId: owl, account: 'acc-oz' });
     const freeAccount = await call({ ...agent('bypass'), mode: MODES.bypass }, 'bots.setAccount', { botId: owl, account: 'acc-oz' });
@@ -296,7 +296,7 @@ export default async function (t) {
     const outside = await f.service.createSession({ botId: owl, channel: { id: 'c_2', kind: 'channel', name: 'x', cwd: path.join(dir, 'elsewhere') }, threadId: 'p_2', kind: 'thread' });
     t.ok('チャンネルの cwd が bot のフォルダーの外なら、bot の先頭のフォルダー', outside.cwd === folderA, outside.cwd);
 
-    // ---- 一覧: 状態（bot 専用の使用量は出さない。ADR 0357）
+    // ---- 一覧: 状態（bot 専用の使用量は出さない）
     const g = fake(path.join(dir, 'g'));
     await g.service.start();
     const gBot = (await g.call(human, 'bots.create', { name: 'Metered', backend: 'claude' })).result;

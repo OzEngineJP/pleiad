@@ -1,8 +1,8 @@
 import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
-// 右の欄の待っている間の見せ方（ADR 0320）を、実の web/browser-unify.mjs と DOM の代役で確かめる:
+// 右の欄の待っている間の見せ方を、実の web/browser-unify.mjs と DOM の代役で確かめる:
 //   60 秒の打ち切り（時間は差し替え）・打ち切りの後に遅れて届いた中身が失敗の文を外す・dispose・pleiad:page-state の扱い・
 //   描きかけのタブへ戻ったときの線と打ち切り・HTML の読み直しの線。
-//   Chrome の映像のタブ（ADR 0321 の最初の絵の骨組みと同じ待ち）: 絵で下ろす・映しているタブでは出さない・打ち切りの後に絵が届いても何も残らない。
+//   Chrome の映像のタブ（の最初の絵の骨組みと同じ待ち）: 絵で下ろす・映しているタブでは出さない・打ち切りの後に絵が届いても何も残らない。
 // 実ブラウザーでの見た目は tests/browser/browser-files-load.cjs（手元の確認）。
 import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
@@ -392,7 +392,7 @@ export default async function (t) {
       t.ok('同じタブで別のファイルへ替えて応答が無いときも、前の文書の「描き終えた」を引きずらず、打ち切りで失敗の文を出す', true);
     }
 
-    // ---- 10. Chrome の映像のタブ（ADR 0321 の 6）: 骨組みと同じ判断で線を出し、二重の面や失敗の文を出さない ----
+    // ---- 10. Chrome の映像のタブ: 骨組みと同じ判断で線を出し、二重の面や失敗の文を出さない ----
     {
       // 右の欄の代役に映像の面を足す: expectFrame は映しているタブなら false（絵は来ない）、ほかは骨組みの待ちを記録して true
       const chromeBox = box => ({

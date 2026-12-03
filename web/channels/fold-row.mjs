@@ -1,4 +1,4 @@
-// bot のページの畳んだ 1 行（ADR 0358）。details の 1 行: 左に ›、題、右に今の値。開くと中身（body）が出る。
+// bot のページの畳んだ 1 行。details の 1 行: 左に ›、題、右に今の値。開くと中身（body）が出る。
 // 触る頻度の低い設定（他の会話に送る・ルーティン・活動メモ）を、説明文なしの 1 行ずつに畳む。
 //   foldRow({ id, title }) → { el, body, setValue(text) }
 import { el, svgEl } from '../dom.mjs';

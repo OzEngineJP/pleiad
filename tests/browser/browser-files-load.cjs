@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/browser-files-load.cjs
-// 右の欄のファイルの読み直しと待っている間の見せ方（ADR 0320、docs/design-system.md §4.6）:
+// 右の欄のファイルの読み直しと待っている間の見せ方（docs/design-system.md §4.6）:
 //   新しいタブは見出しとボタンを先に出す（件数は後・ボタンは動かない・最近は件数を待たない）・
 //   開き直すと読み直す（同じタブ 1 枚のまま問い合わせが増える）・最近のファイルが増える・
 //   150ms 未満は何も出さない・超えたら読み込み線とタブの印と骨組み（PC の幅）・届いたら消える・失敗は止まって文言・動きを減らす設定。
@@ -151,7 +151,7 @@ async (page) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.waitForTimeout(1500);
 
-  // ---- 5b. HTML の読み直しはスクロール位置（縦・横）を保つ。短くなったら届くところまで・別のファイルへ替えたら上から（ADR 0320 の読み直しの後も位置が飛ばない）
+  // ---- 5b. HTML の読み直しはスクロール位置（縦・横）を保つ。短くなったら届くところまで・別のファイルへ替えたら上から
   delay.preview = 0;
   const WRITER = 'http://127.0.0.1:7457/write';   // tests/browser/browser-files-load-writer.mjs（run-code の中では fs が使えない）
   const rewrite = async (name, body) => { const r = await page.request.post(`${WRITER}?name=${name}`, { data: body }); if (!r.ok()) throw Error(`書き換えられない: ${name}`); };
@@ -218,7 +218,7 @@ async (page) => {
   await shot('html-reread-away-kept');
   await rewrite('page.html', htmlBody('HTML ページ', 3000, 3000));
 
-  // ---- 5c. 読み直しの位置の保持の細部（ADR 0320）: 復元は「触れた」に数えない・smooth でも即座・連続した読み直しは最初の位置・利用者が触れたら追うのをやめる・偽の位置は何も起こさない
+  // ---- 5c. 読み直しの位置の保持の細部: 復元は「触れた」に数えない・smooth でも即座・連続した読み直しは最初の位置・利用者が触れたら追うのをやめる・偽の位置は何も起こさない
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   const live = () => frameOf(/page\.html/);

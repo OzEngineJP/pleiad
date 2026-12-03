@@ -12,7 +12,7 @@ export const TASKS_MAX = 100;
 /** delegation.instructions: 1 件の本文の字数 */
 export const INSTRUCTION_CHARS = 1_000;
 
-// changedBy: 依頼元が子の設定を替えた（ply_task_send の backend・model・effort。ADR 0134）なら 'parent'
+// changedBy: 依頼元が子の設定を替えた（ply_task_send の backend・model・effort）なら 'parent'
 const routingOf = (r) => (r?.target ? { kind: r.kind ?? null, mode: r.mode ?? null, backend: r.target.backend ?? null, model: r.target.model ?? null, changedBy: r.changed?.by ?? null } : null);
 
 /** 一覧の 1 行。長い本文（依頼・結果）は載せない */
@@ -107,7 +107,7 @@ export const delegationOps = [
       isolate: z.boolean().optional().describe(D('delegate', 'isolate')),
       host: z.string().max(200).optional().describe(D('delegate', 'host')),
       account: z.string().max(200).optional().describe(D('delegate', 'account')),
-      // 互換の接続先（ADR 0361。id か名前。account とは一緒に書けない。確かめるのは server の requestedEndpoint）
+      // 互換の接続先（id か名前。account とは一緒に書けない。確かめるのは server の requestedEndpoint）
       endpoint: z.string().max(200).optional().describe(D('delegate', 'endpoint')),
     }) },
     { id: 'taskStatus', tool: 'ply_task_status', risk: 'read', input: z.object({ taskId: z.string().min(1).describe(D('taskStatus', 'taskId')),
@@ -171,7 +171,7 @@ export const delegationOps = [
     },
   }),
 
-  // ホストに任せた子の会話の経過を読む（docs/remote.md §4.5「経過の読み出し」、ADR 0146）。詳細を開いている画面（人）だけが呼ぶ。
+  // ホストに任せた子の会話の経過を読む（docs/remote.md §4.5「経過の読み出し」）。詳細を開いている画面（人）だけが呼ぶ。
   // ホストの口 /agent の view を、端末の main の橋で運ぶ。見せる範囲（この端末が任せた子とその子孫）の絞り込みはホストがする。
   // AI の道具（MCP・CLI）には出さない: 子の会話の中身は、AI には ply_task_status の結果の要約までしか渡さない
   defineOp({

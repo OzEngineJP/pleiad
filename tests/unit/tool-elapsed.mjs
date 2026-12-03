@@ -98,8 +98,8 @@ export default withReactHistory(async function (t) {
   // ---- 配線（client.mjs・thread-tools.mjs は文字列で）
   {
     const client = readClient();
-    const liveTurn = await read('web/live-turn.mjs');   // 進行中のターン（ADR 0319 段 6-3）
-    const view = await read('web/conversation-view.mjs');   // 出来事を本文へ描く仕事（ADR 0319 段 6-5）
+    const liveTurn = await read('web/live-turn.mjs');   // 進行中のターン（-3）
+    const view = await read('web/conversation-view.mjs');   // 出来事を本文へ描く仕事（-5）
     const workStatus = await read('web/work-status.mjs');   // 作業の状況（入口の分割で client.mjs から移った）
     const thread = await read('web/channels/thread-tools.mjs');
     const server = await read('core/server.mjs');

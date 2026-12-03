@@ -4,7 +4,7 @@
 // transcript へ書き、resume のたびにその最後の行を読み戻す。そのため resume した query の result の
 // `total_cost_usd` / `modelUsage` は会話を作ったときからの累計になる。Pleiad はターンごとに resume するので、
 // ターンを始める前に最後の cost-state を「開始時点の累計」として読み、result の累計から引く（docs/design.md「使用量」、
-// ADR 0052）。cost-state は文書に無い CLI の内部の形なので、読めないときは数えすぎるより null にする。
+// ）。cost-state は文書に無い CLI の内部の形なので、読めないときは数えすぎるより null にする。
 //
 // SDK を import しない（claude-normalize.mjs と移行（core/usage-migrations.mjs）から使う）。
 import fs from 'node:fs/promises';

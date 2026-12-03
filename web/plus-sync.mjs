@@ -1,7 +1,7 @@
 // 設定 › Pleiad Plus の「同期」のまとまり。
 // 状態から DOM を作る純粋な関数（tests/unit/plus-sync-ui.mjs が tests/lib/dom-stub.mjs で動かす）。
 // スイッチはアカウントの sync.enabled（status.account.sync）、状態は getSyncStatus() の形。
-// 人に鍵を意識させない（ADR 0346）: 画面には「鍵」と出さない。状態はスイッチの行の中の 1 行で、見え方は 4 つだけ:
+// 人に鍵を意識させない: 画面には「鍵」と出さない。状態はスイッチの行の中の 1 行で、見え方は 4 つだけ:
 //   同期済み · {時刻}（idle）／同期しています…（syncing）／ほかの PC の許可を待っています（waiting_key の approval）
 //   ／準備しています…（waiting_key の preparing・restarted。preparing に startsAt があれば「· {時刻} に始まります」）
 // waiting_key の中身（status.wait.kind）:
@@ -14,7 +14,7 @@
 // 「同期をリセット」は容量の上限（quota）のときだけ出す。確かめの窓を通してから送る
 // stopped（アカウントの停止で止まっている）は誤りにしない。Plus と分かり直せば自動で回し直すので、ボタンも出さない
 // update_required（この版では使えない api）→ 更新を促す。error の api_downgraded（券を取れた後に api が前の版を名乗った）→ 「同期できませんでした」
-// 受け入れ待ち（status.inbox）が 1 件以上あれば、まとまりの終わりに「届いた変更 N 件」の行（押すと web/plus-inbox.mjs の面。ADR 0250）
+// 受け入れ待ち（status.inbox）が 1 件以上あれば、まとまりの終わりに「届いた変更 N 件」の行（押すと web/plus-inbox.mjs の面）
 import { el } from './dom.mjs';
 import { t, lang } from './i18n.mjs';
 import { button, switchButton, spinner } from './remote-parts.mjs';

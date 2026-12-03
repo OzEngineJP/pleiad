@@ -1,11 +1,11 @@
-// 会話の Chrome の窓を閉じる共通の口。静止画は uploads に置き、会話の present にはパスだけを残す（ADR 0115）。
+// 会話の Chrome の窓を閉じる共通の口。静止画は uploads に置き、会話の present にはパスだけを残す。
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { windowShotFolder as folderOf } from './window-shots.mjs';
 
 const MAX_IMAGE = 10 * 1024 * 1024;
-/** 会話の窓を、最後に Chrome を使った時刻からこれだけ経っても動いていなければ閉じる（既定 24 時間。ADR 0246） */
+/** 会話の窓を、最後に Chrome を使った時刻からこれだけ経っても動いていなければ閉じる（既定 24 時間） */
 export const CHROME_WINDOW_IDLE_MS = 24 * 60 * 60 * 1000;
 
 /** エージェントが閉じようとしたが、人への依頼の待ち・人の引き継ぎの最中（code: BUSY、reason: waiting | human。profile-choice の busy と同じ理由の名前） */
@@ -133,7 +133,7 @@ export function createChromeWindowCloser({ relay, screencast, handoffs, dataDir,
   return {
     close,
     /**
-     * 長く使われていない会話の隠した窓を閉じる（ADR 0246）。動いている会話（ターンの間・人の引き継ぎ・人への依頼の待ち・サーバーの実行中）は触らない。
+     * 長く使われていない会話の隠した窓を閉じる。動いている会話（ターンの間・人の引き継ぎ・人への依頼の待ち・サーバーの実行中）は触らない。
      * 閉じた窓は close と同じ道（静止画と chromeClosed の行）で残す。閉じた会話の id を返す
      * @param [options.isLive] (sessionId) => boolean  中継の外で「今その会話が動いている」ことを見る（ターンの実行・更新の途中など）
      */
@@ -163,7 +163,7 @@ export function createChromeWindowCloser({ relay, screencast, handoffs, dataDir,
       await fs.rm(folderOf(dataDir, sessionId), { recursive: true, force: true });
     },
     revive(sessionId) { forgotten.delete(sessionId); },
-    /** 閉じる処理・人が × で閉じた窓の静止画と記録の書き込みが途中か。途中の間は無停止の更新で手を離さない（書きかけの静止画と記録の欠けを残さない。ADR 0167） */
+    /** 閉じる処理・人が × で閉じた窓の静止画と記録の書き込みが途中か。途中の間は無停止の更新で手を離さない（書きかけの静止画と記録の欠けを残さない） */
     busy: () => active.size + pending.size > 0,
     stop() { off(); forgotten.clear(); },
   };

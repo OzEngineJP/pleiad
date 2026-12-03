@@ -1,5 +1,5 @@
 'use strict';
-// darwin の部品（ADR 0173）。win32.cjs の表の代わりに、service.cjs が使う backend（input・capture・apps・desktop・cursor・listDisplays）を作る。
+// darwin の部品。win32.cjs の表の代わりに、service.cjs が使う backend（input・capture・apps・desktop・cursor・listDisplays）を作る。
 // 座標は CoreGraphics のグローバル座標（point）。Electron の screen（mac では DIP = point）と CGEvent と CGDisplayBounds が同じ値で話す。
 // 撮影・入力・アプリはヘルパー（mac-helper.cjs）に頼む。許可（TCC）が無いと言われたら、OS の確認を頼み、システム設定のペインを開く。
 const fs = require('node:fs');
@@ -50,7 +50,7 @@ function intersect(a, b) {
 
 /**
  * 撮る範囲（point）と出力の画素の大きさ。実の画素（point × scale）を上限まで縮める（upscale なら上限まで拡大）。
- * 結果の scale は「出力の画素 / point」で、core の toPhysical がそのまま使える（ADR 0173 §8）
+ * 結果の scale は「出力の画素 / point」で、core の toPhysical がそのまま使える
  */
 function planCapture(args, display) {
   const limits = { maxPixels: args.maxPixels ?? 1_200_000, maxEdge: args.maxEdge ?? 1568, quality: args.quality ?? 75 };
@@ -92,7 +92,7 @@ function createMacDesktopState({ helper }) {
 }
 
 /**
- * 許可（TCC）が無いと言われたときの後始末（ADR 0173 §6）: OS の確認を頼み、システム設定のペインを開き、次の頼みの前にヘルパーを起こし直す。
+ * 許可（TCC）が無いと言われたときの後始末: OS の確認を頼み、システム設定のペインを開き、次の頼みの前にヘルパーを起こし直す。
  * 開くのは、同じ許可について 60 秒に 1 回まで
  */
 function withPermissionPrompt(client, { openExternal = () => {}, now = Date.now, log = () => {} }) {

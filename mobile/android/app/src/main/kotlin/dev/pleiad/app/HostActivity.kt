@@ -65,7 +65,7 @@ class HostActivity : ComponentActivity() {
     companion object {
         const val EXTRA_HOST_ID = "hostId"
         const val EXTRA_VIA = "via"
-        /** A conversation to open once the page is up (a tapped notification, ADR 0086). */
+        /** A conversation to open once the page is up (a tapped notification). */
         const val EXTRA_OPEN_SESSION = "open"
         private const val BRIDGE = "plyRemoteBridge"
         private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "pleiad-host").also { it.isDaemon = true } }
@@ -452,7 +452,7 @@ class HostActivity : ComponentActivity() {
                 "retry" -> px.retryNow()
                 "theme" -> applyTheme(message.data)
                 "back" -> backToList()
-                // The notification band (web/mobile-notify.mjs, ADR 0086)
+                // The notification band (web/mobile-notify.mjs)
                 "notify.state" -> replyTo(idOf(message.data), NotifyControl.state(this))
                 "notify.enable" -> {
                     val id = idOf(message.data)

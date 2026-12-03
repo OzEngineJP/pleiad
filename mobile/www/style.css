@@ -110,7 +110,7 @@ textarea:focus { outline: 2px solid var(--lineb); outline-offset: 0; }
   background: var(--ink); color: var(--surface-paper); border-radius: var(--r-m); padding: 12px 16px; font-size: 14px; z-index: 20;
 }
 
-/* 通知の設定（ADR 0086）。行ごと押せるスイッチ。親がオフの間は下の項目を薄くして押せなくする */
+/* 通知の設定。行ごと押せるスイッチ。親がオフの間は下の項目を薄くして押せなくする */
 .top .push { margin-left: auto; margin-right: -8px; color: var(--ink); }
 .grp { background: var(--surface-paper); border-radius: var(--r-l); padding: 2px 16px; }
 .grp.off { opacity: .45; pointer-events: none; }

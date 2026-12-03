@@ -58,9 +58,9 @@ function compound(node, sel) {
 const at = (n) => new Date(Date.UTC(2026, 8, 29, 0, n)).toISOString();
 
 export default async function (t) {
-  const view = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（ADR 0319 段 6-5）
+  const view = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（-5）
   const functions = ['firstPinned', 'wrap', 'place', 'append', 'ensureMessageRow'].map(name => cutFunction(view, name)).join('\n');
-  const head = view.indexOf("case 'userMessage': {");   // 出来事を描く仕事は view.apply（ADR 0319 段 6-5）
+  const head = view.indexOf("case 'userMessage': {");   // 出来事を描く仕事は view.apply（-5）
   const tail = view.indexOf("case 'userMessage.delivered'", head);
   if (head < 0 || tail < 0) throw new Error("conversation-view.mjs に case 'userMessage' が無い");
   const userMessage = view.slice(head + "case 'userMessage': {".length, tail).trim().replace(/\}$/, '');

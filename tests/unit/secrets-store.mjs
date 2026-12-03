@@ -1,4 +1,4 @@
-// 秘密情報と変数の置き場（core/secrets.mjs。ADR 0217）と、その周りの純粋な部品:
+// 秘密情報と変数の置き場（core/secrets.mjs）と、その周りの純粋な部品:
 //   - 登録・変更・削除。秘密の値は台帳にも一覧にも出ない（変数の値だけ出す）。秘密を変数へ戻さない
 //   - 使えない名前（Pleiad 自身の名前・PATH など）は断り、ANTHROPIC_* などは断らない。同じ名前・同じ場所は重ねない
 //   - 渡す場所: すべて < フォルダー < 深いフォルダー。worktree は元のリポジトリの使い道を引く。API キーの使い道（keyUses）も同じ規則
@@ -161,7 +161,7 @@ export default async function (t) {
       && (await fs.readFile(path.join(scratch, 'secrets.json'), 'utf8')) === '{ broken');
   } finally {}
 
-  // ---- Claude のシェルへ渡すファイル（ADR 0284: 値は .vals にだけ書き、CLAUDE_ENV_FILE の .sh は読む行だけ）
+  // ---- Claude のシェルへ渡すファイル（値は .vals にだけ書き、CLAUDE_ENV_FILE の .sh は読む行だけ）
   t.ok("sh の単一引用符: ' は '\\'' にする", shQuote("a'b") === `'a'\\''b'`);
   const vals = envValues({ A: "x'y", B: 'line1\nline2', 'bad-name': 'z' });
   t.ok('値ファイル: export で値を入れる。名前の形が違うものは書かない',
@@ -226,7 +226,7 @@ export default async function (t) {
   await ocAdopted.dispose(); await ocWriting;
   t.ok('OpenCode: 更新中の終了でもファイルが復活せず、終了後の更新を断る', !await fs.stat(oc.file).then(() => true, () => false) && await ocAdopted.update({}) === false);
 
-  // ---- Claude Code の Bash ツールと同じ形（bash -c '<env file の中身>\n: && <command>'）で動かし、値がプロセスのコマンドラインに出ないか（ADR 0284）
+  // ---- Claude Code の Bash ツールと同じ形（bash -c '<env file の中身>\n: && <command>'）で動かし、値がプロセスのコマンドラインに出ないか
   const bash = resolveShell('bash');
   if (!bash) t.ok('bash が見つかる（この環境ではプロセスの検査はできない）', false, 'bash not found');
   else {
@@ -258,7 +258,7 @@ export default async function (t) {
   const noBrowser = secretsPrompt({ entries: [], logins: [{ id: 'sec-aaaaaaaaaaaa', label: 'GitHub', sites: ['github.com'] }], browser: false, agentT, locale: 'en' });
   t.ok('一覧が空なら文を足さない', none === null && noBrowser === null);
   t.ok('文は名前・種類・メモ・サイト・id だけ（値は無い）', text.includes('API_TOKEN（秘密 · 本番では使わない）') && text.includes('GitHub [sec-aaaaaaaaaaaa] · github.com · ユーザー名 bot') && text.includes('fill_secret'));
-  // env file 経由のエージェント（Claude）は Bash・ply_shell にだけ届き、PowerShell ツールには渡らないことを書く（ADR 0284）
+  // env file 経由のエージェント（Claude）は Bash・ply_shell にだけ届き、PowerShell ツールには渡らないことを書く
   const envFileText = secretsPrompt({ entries: [{ name: 'API_TOKEN', kind: 'secret', label: 'API_TOKEN', secret: true }], envFile: true, agentT, locale: 'ja' });
   t.ok('env file のエージェント向け: Bash ツールか ply_shell にだけ届き、PowerShell ツールには渡らないと書く',
     envFileText.includes('Bash ツールか ply_shell') && envFileText.includes('PowerShell ツールには渡されていません'));

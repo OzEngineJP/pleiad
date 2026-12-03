@@ -1,5 +1,5 @@
 // 無停止の更新 段階 2 の 2c の実機の確かめ: 本物の Claude Code CLI を Pleiad のサーバーから保持役に載せ（置き場 AGENT_HOST_RUNTIME_ROOT を渡す。載せるのは既定）、
-// 承認待ちのターンをサーバー A → B で付け直す（ADR 0270 の形: A を普通に落とす。札はターンの間に保持役の子へ置き直されている）。
+// 承認待ちのターンをサーバー A → B で付け直す（A を普通に落とす。札はターンの間に保持役の子へ置き直されている）。
 // B に A と同じ id の承認が 1 つだけ出て、答えるとターンが続き、turnEnd・completedAt・使用量が 1 回だけ残ることを見る。LLM は haiku で 1 ターン（数セント）。
 //
 //   node scripts/zero-downtime/claude/held-server.mjs [--keep]

@@ -1,16 +1,16 @@
-// コンピューターの操作中のオーバーレイと Esc（docs/computer-use.md「core と main」、ADR 0072・0073）。
+// コンピューターの操作中のオーバーレイと Esc（docs/computer-use.md「core と main」）。
 //
 // 操作中のディスプレイだけを覆う、透明・最前面・クリック透過・フォーカスを奪わない窓を出す（縁のグロー・上端のピル・霧のカーソル）。
-// 描くのは desktop/computer-overlay.html（数値は ADR 0073）。この main 側は窓の出し入れ・時間・Esc だけを持つ。
+// 描くのは desktop/computer-overlay.html（数値は ）。この main 側は窓の出し入れ・時間・Esc だけを持つ。
 //   - computer-overlay { owner, state, display, agent, title, cursor? } … activity で出す・6 秒を数え直す／hide・stopped
-//     6 秒たってもロックの持ち主のままなら、消さずに「使用中」の薄い縁とピルにする（ADR 0129）。消すのはターンの終わり・持ち主の変更・hide
+//     6 秒たってもロックの持ち主のままなら、消さずに「使用中」の薄い縁とピルにする。消すのはターンの終わり・持ち主の変更・hide
 //   - computer-arm { owner } … ロックの持ち主。変わったら前の持ち主の表示を消す。前に出したことのある持ち主へ戻ったら（委譲の子から返った）「使用中」で出す
 //   - computer-stop { owner } … 会話の「止める」。Esc と同じ見た目の後始末（computer-escape は返さない）
 //   - computer-turn-ended { owner } … すぐ消す
 //   - 物理の Esc … 操作中（active）の間だけ globalShortcut を持つ。「使用中」の間は持たない（長く続くので、人の Esc を奪わない）。
 //     拾ったら onEscape（A: 押したままの入力を離す）→ 止めました → computer-escape
 // オーバーレイの窓だけを setContentProtection(true) で撮影から外す。Pleiad 本体の窓には掛けない（契約）。
-// macOS（ADR 0173 §10）: 座標は point のまま（DIP = point）。全画面の Space にも出す。Esc に ⌘Esc も足す（⌥⌘Esc は強制終了なので奪わない）。
+// macOS: 座標は point のまま（DIP = point）。全画面の Space にも出す。Esc に ⌘Esc も足す（⌥⌘Esc は強制終了なので奪わない）。
 const path = require('node:path');
 
 // idleMs: 最後の操作からフェードまで。stopMs: 「止めました」を残す時間（tailMs はその後のピルのフェード）。exitMs / rmExitMs: 縁の引き（描画側の値と揃える）。

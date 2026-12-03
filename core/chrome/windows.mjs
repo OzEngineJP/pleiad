@@ -1,4 +1,4 @@
-// 会話ごとの専用の Chrome の窓（docs/inapp-browser.md「Chrome の中継（開発中）」、ADR 0148・0154）。中継（core/chrome/relay.mjs）の scope の口。
+// 会話ごとの専用の Chrome の窓（docs/inapp-browser.md「Chrome の中継（開発中）」）。中継（core/chrome/relay.mjs）の scope の口。
 //
 // 窓は最小化しない。画面の外へ置き、タスクバーと Alt+Tab から外し、透明度 0・マウスの素通しにする（OS の層の conceal。desktop/chrome-os/win32.cjs）。
 //   - 会話の最初の窓: chrome.exe --profile-directory --new-window（プロフィールは Local State の profile.last_used。AGENT_HOST_CHROME_USER_DATA があれば
@@ -14,11 +14,11 @@
 //     外形で探すときは、先に CDP でその窓を一意な位置（画面の外）へ置き、つないだ Chrome のプロセスの窓で、開く前の写しに無いものだけを見る
 //     （利用者の窓・Edge の窓・別の Chrome の窓を取り違えて隠さない）。プロセスが分からなければ採用しない
 //   - Chrome の接続が切れたとき・窓の開きかけに失敗したときは、隠した窓を閉じる（閉じられなければ見える形へ戻す）。見えない窓を残さない。
-//     隠す層の無い OS（macOS。ADR 0219）でも、開きかけに失敗した題（nonce）のページの窓は残さない（見えたまま残ると利用者に見える）
-//   - 更新（ADR 0167）: 隠した窓は閉じずに持ち越す。窓ごとの印（os.exportAgent）を snapshot() で接続の子に預け（relay の carry）、新しいサーバーが
+//     隠す層の無い OS（macOS）でも、開きかけに失敗した題（nonce）のページの窓は残さない（見えたまま残ると利用者に見える）
+//   - 更新: 隠した窓は閉じずに持ち越す。窓ごとの印（os.exportAgent）を snapshot() で接続の子に預け（relay の carry）、新しいサーバーが
 //     restore() で受けて、main の層が戻ったら readopt()（os.adoptAgent）で記録を作り直す。層が窓を引き継げなかった窓は readopt() の返り値で relay に渡し、CDP で閉じる
 //     main が居ない間（層が pending）に窓を開く・採用する依頼は、readyWaitMs だけ待ち、それでも戻らなければ「更新中」で失敗させる
-// 引き継ぎ（ADR 0154。control.mjs が呼ぶ）: reveal は会話の窓を見える形に戻して（Pleiad の窓のある画面の中へ）前に出し、conceal は画面の外の見えない窓に戻す。
+// 引き継ぎ（control.mjs が呼ぶ）: reveal は会話の窓を見える形に戻して（Pleiad の窓のある画面の中へ）前に出し、conceal は画面の外の見えない窓に戻す。
 // 見えている間は、層の前面の見張りがその窓を見ない（層の reveal が窓の隠した印を外す）。見えている間に開いた popup は隠さず、戻すときに探して隠す
 // 窓の大きさ（DIP）は Pleiad が決める（Browser.setWindowBounds）。窓の ref は層が出した値で、core は覚えて返すだけ。
 // ログには窓の題・URL・プロフィール名を出さない。
@@ -71,7 +71,7 @@ async function waitFor(check, totalMs, pollMs) {
 export function createChromeWindows({ os, locate, log = () => {}, random = () => crypto.randomBytes(8).toString('hex'), timing = {}, profileFor = () => null, profileUsed = () => {} }) {
   const time = { ...DEFAULT_TIMING, ...timing };
   // 確かめ専用の User Data（AGENT_HOST_CHROME_USER_DATA）。人がプロフィールを開こうとしたときに開く見える窓にも同じ値を渡し、
-  // 利用者の既定の Chrome に窓を開かない（ADR 0246）
+  // 利用者の既定の Chrome に窓を開かない
   const userDataDir = locate?.custom ? locate.userDataDir : null;
   // 会話の id -> { windows: Map<windowId, { ref, nonce, role, token, profile, context }>, queue: Promise }
   // profile: 窓のプロフィールのフォルダー名（分からなければ null）。context: 窓の最初のタブの browserContextId（同じプロフィールに窓を足すときに渡す）
@@ -293,14 +293,14 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
         else if ((os.generation?.() ?? 0) !== layer) throw new Error('Pleiad is updating. Retry in a minute.');   // 層が入れ替わる間に探せなかった。隠せていない窓を残さず、閉じて失敗にする（下の catch）
         else log('chrome-windows: window not found, so it was not hidden');
       }
-      // 隠す層の無い OS（macOS。ADR 0219）: 窓は見えたまま使う。引き継ぎ（control.mjs）で前に出せるように、題の nonce で窓だけ覚える
+      // 隠す層の無い OS（macOS）: 窓は見えたまま使う。引き継ぎ（control.mjs）で前に出せるように、題の nonce で窓だけ覚える
       if (!features.conceal && features.raise) ref = await waitFor(() => os.findWindowByNonce(nonce), time.hwndWaitMs, time.hwndPollMs);
       // 大きさを決める。最大化のまま開いた窓（前回の最大化がプロフィールに残っている chrome.exe の最初の窓）には、先に通常へ戻してから大きさを送る（normalize）。
       // 通常に戻った窓は Chrome が保存していた画面の中の位置へ動くので、隠し直してから印（token）を作る。Chrome が後から動かした分は、層の見張りが隠し直す
       await normalize(cdp, windowId);
       await cdp.send('Browser.setWindowBounds', { windowId, bounds: { ...WINDOW_DIP } }).catch(() => {});
       // プロフィールは、窓の最初のタブの browserContextId からも引ける（同じ context の記録があれば同じプロフィール）。
-      // 隠し直すときに渡し、層が AUMID と対応づける（ADR 0246）
+      // 隠し直すときに渡し、層が AUMID と対応づける
       const context = await contextOf(cdp, targetId);
       if (!profile && context) profile = records.find(record => record.context === context && record.profile)?.profile ?? null;
       if (ref && features.conceal) await os.conceal(ref, { profile, userDataDir });
@@ -544,14 +544,14 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
           else { entry.windows.delete(windowId); lost.push({ entryId, windowId, revealed: entry.revealed === true }); }
         }
       }
-      // 記録が 1 件でもあれば、引き継ぎの結果を毎回残す（落ちた窓が 0 のときも「引き継げた」と分かる。ADR 0386。以前は落ちたときだけ残していたので、0 件の起動と記録が無い起動を見分けられなかった）
+      // 記録が 1 件でもあれば、引き継ぎ結果を毎回残す。落ちた窓が 0 件でも、引き継ぎが成功した起動と引き継ぎ記録の無い起動を区別できる。
       if (records) log(`chrome-windows: readopt records=${records} adopted=${adopted} lost=${lost.length}${lost.interrupted ? ' interrupted' : ''}`);
       if (lost.length) { log(`chrome-windows: ${lost.length} window(s) could not be taken over`); changed(); }
       return lost;
     },
 
     /**
-     * 起動・更新の後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を層に数えさせて取り込ませる（ADR 0386）。readopt の後に呼ぶ（印のある窓は取り込み済みなので数に入らない）。
+     * 起動・更新の後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を層に数えさせて取り込ませる。readopt の後に呼ぶ（印のある窓は取り込み済みなので数に入らない）。
      * 層が閉じてよい設定なら、層の見張りが 1 回に数枚ずつ閉じていく。層が使えない・この操作を持たないなら null
      */
     async sweepUntracked() {

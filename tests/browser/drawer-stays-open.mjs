@@ -1,5 +1,5 @@
-// スマホの幅の引き出し（脇。web/client.mjs の initSidebar・ADR 0251 の置き場所の木）の実ブラウザーの確かめ:
-//   - どの区画も件数で絞らずに全部を出す（ADR 0260）。同じ状態の会話 12 件・スレッド 9 件のチャンネルがすべて並び、「ほか N 件」「表示を減らす」は無い
+// スマホの幅の引き出し（脇。web/client.mjs の initSidebar・の置き場所の木）の実ブラウザーの確かめ:
+//   - どの区画も件数で絞らずに全部を出す。同じ状態の会話 12 件・スレッド 9 件のチャンネルがすべて並び、「ほか N 件」「表示を減らす」は無い
 //   - 前の版が保存した好み（chMore・statusMore）が残っていても崩れず、次の保存で消える
 //   - 状態の見出し・チャンネルの開閉・行の「…」・フィルターを押しても閉じない
 //   - 会話の行・チャンネルの名前・チャンネルの新規スレッド・スレッドの行を押すと閉じる。新規スレッドは流れの入力欄に居場所を置く
@@ -113,7 +113,7 @@ try {
   await page.locator(`${sessionRows}[data-session="${target}"]`).click();
   await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
   check(true, '会話の行を押すと閉じる');
-  // スレッドは bot の一覧を開いて確かめる（ADR 0362）。
+  // スレッドは bot の一覧を開いて確かめる。
   await openDrawer();
   await page.locator('#faceChannels').click();
   await page.waitForURL(url => url.hash === `#pleiad/channels/channel/${channel.id}`);

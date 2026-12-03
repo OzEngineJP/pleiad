@@ -24,7 +24,7 @@ export function remoteInfo(remote) {
 
 /**
  * モバイル（Android・iOS）のアプリの殻の中か。殻が plyRemote に shell: 'mobile' を付ける。
- * モバイルでは Plus の購入への誘導（値段・プランの案内・Web の購入画面へのリンク）を出さない（ADR 0263 決定 5）。
+ * モバイルでは Plus の購入への誘導（値段・プランの案内・Web の購入画面へのリンク）を出さない。
  * ログイン・アカウントの管理・Plus の機能は両 OS で出す
  */
 export const inMobileShell = (remote = globalThis.window?.plyRemote) => remoteInfo(remote)?.shell === 'mobile';

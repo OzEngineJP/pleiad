@@ -1,4 +1,4 @@
-// Electron main の側のプロセスの口（ADR 0270 の規則 ①。docs/adr/0270-server-may-die-anytime.md）。
+// Electron main の側のプロセスの口。
 // main が子を起こす API はここだけ（tests/lint-child-process.mjs が数える）。
 //   forkUtility     サーバーを utilityProcess で起こす（AGENT_HOST_HANDOVER=off の経路）
 //   run             完了を待つ短命の子（core/process.mjs の run() と同じ形。main は CJS なので、asar の中の ESM を読まずに写す）

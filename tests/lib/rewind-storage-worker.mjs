@@ -1,4 +1,4 @@
-// 同じ会話での巻き戻し（core/conversations.mjs の rewind。ADR 0102）の契約。身代わりのネイティブで、
+// 同じ会話での巻き戻し（core/conversations.mjs の rewind）の契約。身代わりのネイティブで、
 // 保留の印・履歴の見かけ上の切り取り・提示の切り取り・ホスト管理への落とし先を測る。
 // 他のテストが store を先に読み込むので、自分のデータ置き場を持つ子プロセスで走らせる（tests/unit/server-rewind.mjs）
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ const store = await import("../../core/store.mjs");
 
 const iso = n => new Date(Date.UTC(2026, 9, 3, 10, 0, n)).toISOString();
 const msg = (role, uuid, n, extra = {}) => ({ role, uuid, text: `${role}:${uuid}`, at: iso(n), ...extra });
-// 時刻（at）を渡せる提示の種類（worktree の印の行）。kind: "git" は ADR 0354 で記録をやめたので使わない
+// 時刻（at）を渡せる提示の種類（worktree の印の行）。kind: "git" は で記録をやめたので使わない
 const git = (id, n) => recordPresent(id, { kind: "worktree", at: iso(n), worktree: { n }, by: "ai" });
 let seq = 0;
 

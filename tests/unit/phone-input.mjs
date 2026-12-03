@@ -74,7 +74,7 @@ export default async function (t) {
     surface.dispatchEvent({ type: 'mousedown', target: image, button: 0, preventDefault() { held = true; } });
     t.ok('指を離した後の互換の mousedown で、重ねた入力欄から焦点を外さない', held);
 
-    // 見るだけの映像（引き継ぐ前の AI のタブ。ADR 0321）では、確認・ファイル選び・選択の窓を出さない。引き継いだら開いたままのものを出す。PC の欄（phone: false）も同じ部品で同じ
+    // 見るだけの映像（引き継ぐ前の AI のタブ）では、確認・ファイル選び・選択の窓を出さない。引き継いだら開いたままのものを出す。PC の欄（phone: false）も同じ部品で同じ
     for (const onPhone of [true, false]) {
       const where = onPhone ? 'スマホ' : 'PC';
       let viewOnly = true; const answers = [];

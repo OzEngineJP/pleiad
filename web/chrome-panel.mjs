@@ -1,4 +1,4 @@
-// 右の欄の Chrome の映像（docs/inapp-browser.md、ADR 0294・0297）。
+// 右の欄の Chrome の映像（docs/inapp-browser.md）。
 // 会話の専用の Chrome の窓（エージェントが操作する、画面の外の見えない窓）の「今のタブ」の映像を、WS の screencast（source: 'chrome'）で受けて映す。
 // タブの列・アドレスバーは web/browser-unify.mjs が mountBrowserChrome で映像の上に置き、映像からの入力は useInput（web/screencast-frame.mjs の createScreencastInput）で送る。
 // 見る会話: パネルは開いた会話（owner）のもの。映すのはその会話か、窓のある直接の子の会話（sessionId）。子の Chrome を見ても会話は移らない（open(element, { target })）。
@@ -28,7 +28,7 @@ const FADE_MS = 240;
 const HOLD_MS = 1000;
 /** タブを替えてから、最初の絵が届かないまま骨組みを出すまで */
 const SKELETON_DELAY_MS = 150;
-/** 骨組みを出し続ける上限（絵が届かなかったときに残さない）。右の欄の読み込み線の打ち切りと同じ 60 秒（ADR 0320 の 3） */
+/** 骨組みを出し続ける上限（絵が届かなかったときに残さない）。右の欄の読み込み線の打ち切りと同じ 60 秒 */
 const SKELETON_MAX_MS = 60000;
 
 /** 会話の Chrome の窓の知らせ（サーバーの chromeWindow イベント）を会話ごとに覚える。入口の表示と弧が読む */
@@ -89,7 +89,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
     if (!inputOptions || unifiedInput || !parts) return;
     unifiedInput = createScreencastInput({ surface: parts.screen, img: parts.img, getFrame: () => parts.sink.frame, phone: inputOptions.phone(),
       showMenu: inputOptions.showMenu,
-      // AI のタブは引き継ぐまで見るだけ（web/browser-unify.mjs が決める。ADR 0321）
+      // AI のタブは引き継ぐまで見るだけ（web/browser-unify.mjs が決める）
       viewOnly: () => inputOptions.viewOnly?.() === true, onBlocked: () => inputOptions.onBlocked?.(),
       send: input => {
         const id = sessionId;
@@ -400,7 +400,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
     /** 待ちをやめる（固定に失敗した） */
     cancelFrameWait() { endFrameWait(); paint(); },
     /**
-     * その会話の AI のタブを映す（カードの「画面を開く」・「この端末で操作する」。ADR 0321）。開いて、前に選んだタブの固定を外し、
+     * その会話の AI のタブを映す（カードの「画面を開く」・「この端末で操作する」）。開いて、前に選んだタブの固定を外し、
      * 映像が替わって最初の絵が届くまで骨組みを出す（待ちが 150ms を超えたら）。もう AI のタブを映しているなら待たない
      */
     openAiTab(id) {
@@ -446,7 +446,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
     },
     /**
      * 端末内に描く Pleiad のページ（web/browser-unify.mjs）。映像の箱いっぱいに重ね、置いている間は映像を絵として読ませない。null で外す。
-     * 置いている間は下の映像（見えない）を止めて通信と電池を使わない。外したら映し直す（ADR 0295 の追記 2）
+     * 置いている間は下の映像（見えない）を止めて通信と電池を使わない。外したら映し直す
      */
     get workspace() { if (!parts) { parts = build(); root = parts.node; } return root; },
     mountPage(node) {
@@ -536,7 +536,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
      * ページの大きさはこの箱にする（高さは窓の形で箱が決まるので、画面の高さから取る）
      */
     async measure(element = null, { target = null } = {}) {
-      if (target) this.openAiTab(target);   // カードの「この端末で操作する」は AI のタブを映す（ADR 0321）
+      if (target) this.openAiTab(target);   // カードの「この端末で操作する」は AI のタブを映す
       else if (!isOpen()) open(element, { target });
       if (!isOpen() || !parts) return null;
       await new Promise(resolve => requestAnimationFrame(() => resolve()));

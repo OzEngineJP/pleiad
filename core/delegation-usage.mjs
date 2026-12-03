@@ -4,8 +4,8 @@
 //
 // snapshot() の形（core/delegation-routing.mjs の checkCandidate が読む）:
 //   { [backend]: { available, checkedAt, windows, accounts?, models: { [model]: bool } } }
-//   accounts … アカウントを登録したエージェント（ADR 0222）。[{ account: ''（ログイン中）| アカウント id, label, windows, identity, runnable }]
-//   models   … 候補に挙がっているモデルが今の一覧にあるか（設定画面の「一覧に見当たらない」の注意だけに使う。振り分けは飛ばさない。ADR 0311）
+//   accounts … アカウントを登録したエージェント。[{ account: ''（ログイン中）| アカウント id, label, windows, identity, runnable }]
+//   models   … 候補に挙がっているモデルが今の一覧にあるか（設定画面の「一覧に見当たらない」の注意だけに使う。振り分けは飛ばさない）
 
 import { maskEmail } from './usage.mjs';
 
@@ -17,7 +17,7 @@ export const WARM_MS = 30 * 60_000;
 /**
  * 監視の warm の方針（一覧を確かめ直す・登録するのは server.mjs）。バックエンドごとに、WARM_MS のあいだは繰り返さない。
  *   アカウントごとに一覧を持つエージェント（capabilities.accounts が 'token'）… warmModels を回し、成否・ログイン中のアカウントの状態によらず
- *       回したら立てる（ログイン中が未ログインでも、登録したアカウントの一覧だけを引く使い方があり、失敗が続いても 5 分ごとに CLI を起こさない）。ADR 0329
+ *       回したら立てる（ログイン中が未ログインでも、登録したアカウントの一覧だけを引く使い方があり、失敗が続いても 5 分ごとに CLI を起こさない）。
  *   それ以外 … 一覧は引かず、ログインの確認（auth.status。agy はこれで一覧を覚える）だけ。確かめられたら立て、未ログイン・失敗なら次の取り直しでまた確かめる
  * warmModels(b) は、そのエージェントの一覧をログイン中＋使える登録アカウントの分だけ引く（失敗は呑む）。now は試験用
  */
@@ -43,7 +43,7 @@ export function createUsageWarm({ warmModels, now = () => Date.now(), intervalMs
  * candidates() … 今の設定の候補（'backend:model' の一覧）
  * modelKnown(b, model, account, { passive }) … そのモデルが一覧にあるか（一覧の id と行の resolvedModel の名前）。一覧を引く前なら warm(b) を 1 回呼んでから見直す。
  *               passive が true のとき（アカウントごとに一覧を持つエージェント。capabilities.accounts が 'token'）は、手元の一覧だけで答えること
- *               （一覧の CLI を起こさない・待たない。取り直しを伴う確かめをしない。起こすのは warm だけ。ADR 0329）
+ *               （一覧の CLI を起こさない・待たない。取り直しを伴う確かめをしない。起こすのは warm だけ）
  * warm(b)      … 一覧を確かめ直す（繰り返さない間隔・エージェントごとの違いは createUsageWarm）。アカウントごとに一覧を持つエージェントでは、
  *               アカウントの数だけ時間がかかりうるので、使用量の公開を待たせず、公開した後に（アカウントを 1 つずつ順に）呼ぶ。
  *               一覧が変わったときだけ、もう 1 回知らせる
@@ -58,7 +58,7 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
   let rechecking = null;
   const recheckIds = new Set();
 
-  /** 候補は `backend:model`・`backend@<account>:model`（ADR 0264。delegation-routing.mjs の parseCandidate と同じ形） */
+  /** 候補は `backend:model`・`backend@<account>:model`（delegation-routing.mjs の parseCandidate と同じ形） */
   const parseWanted = async () => (await candidates()).map(c => {
     const at = c.indexOf(':');
     const [backend, account] = c.slice(0, at).split('@');

@@ -1,4 +1,4 @@
-// 会話内の可視化を、列の幅（760px）を越えて横に広げる（docs/design-system.md「可視化を広げる」、ADR 0252）。
+// 会話内の可視化を、列の幅（760px）を越えて横に広げる（docs/design-system.md「可視化を広げる」）。
 //
 // 広げた先は、列の入れ物（LANE。style.css の「列」）の padding の箱の 4px 内側。
 // Chats は発言の中身（#thread .mw-body）で、時間の線の右から本文の領域の右端まで。可視化があるときは overflow:clip の外へ 5px だけ見せる

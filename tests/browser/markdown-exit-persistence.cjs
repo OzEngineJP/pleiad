@@ -109,7 +109,7 @@ async page => {
     const at = raw.includes('```') ? raw.indexOf('\nx\n') + 2 : raw.includes('`code`') ? raw.indexOf('code') + 4 : raw.length;
     await page.evaluate(([raw, at]) => { const p = document.querySelector('#prompt'); p.value = raw; p.focus(); p.setSelectionRange(at, at); }, [raw, at]);
     await K.type('z');
-    // 編集した後は、どの行も自分の入れ物の記号を全部持って送る（ADR 0301 の S1）。履歴での見え方は元と同じ
+    // 編集した後は、どの行も自分の入れ物の記号を全部持って送る。履歴での見え方は元と同じ
     const typedRaw = raw.slice(0, at) + 'z' + raw.slice(at), sent = (await snap('無関係な原文を保持')).raw;
     const sameView = await page.evaluate(async ([a, b]) => { const { renderMarkdown } = await import('/render.mjs'); return renderMarkdown(a) === renderMarkdown(b); }, [sent, typedRaw]);
     check('見出し・コード・装飾を編集すると、引用の続きの行は記号を付けて送り、見え方は変えない ' + raw, [sent, sameView], [typedRaw.replace('> a\nb', '> a\n> b'), true]);

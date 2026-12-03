@@ -161,7 +161,7 @@ export default async function (t) {
     } finally { await r.stop(); }
   }
 
-  // ===== 2b. 人が開いたタブがあっても、引き継ぎ（PC・この端末・画面）は AI のタブを対象にする（ADR 0321） =====
+  // ===== 2b. 人が開いたタブがあっても、引き継ぎ（PC・この端末・画面）は AI のタブを対象にする =====
   {
     const r = await rig();
     try {
@@ -170,7 +170,7 @@ export default async function (t) {
       const aiTab = (await a.cmd('Target.createTarget', { url: 'about:blank' })).result.targetId;
       const humanTab = (await r.relay.openForConversation('one', 'https://human.test/')).targetId;
       t.ok('人が開いたタブがあっても、AI のタブは AI が操作したタブのまま', !!humanTab && r.relay.view.current('one') === aiTab, String(r.relay.view.current('one')));
-      // [引き継ぐ] は画面が映している AI のタブを添える。今の AI のタブと違う（入れ違い）・添えないなら何も引き継がない（ADR 0321）
+      // [引き継ぐ] は画面が映している AI のタブを添える。今の AI のタブと違う（入れ違い）・添えないなら何も引き継がない
       const stale = await r.control.takeOver('one', { by: 'screen', tabId: humanTab });
       t.ok('[引き継ぐ]（screen）が映していたタブが今の AI のタブでなければ、どのタブも人の操作にしない', r.holder('one', aiTab) === 'ai' && r.holder('one', humanTab) === 'ai' && stale.state !== 'paused',
         JSON.stringify({ ai: r.holder('one', aiTab), human: r.holder('one', humanTab), state: stale.state }));
@@ -225,7 +225,7 @@ export default async function (t) {
     } finally { await r.stop(); }
   }
 
-  // ===== 4b. 隠す層の無い OS（macOS。ADR 0219）: 見えたままの窓を前に出し、任せても隠さずに解く =====
+  // ===== 4b. 隠す層の無い OS（macOS）: 見えたままの窓を前に出し、任せても隠さずに解く =====
   {
     const r = await rig({ features: { dialog: true, raise: true, launch: true, conceal: false, watch: false, bounds: true } });
     try {

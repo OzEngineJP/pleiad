@@ -112,7 +112,7 @@ const kindLabel = kind => t(`net.addressKind.${kind}`, { defaultValue: kind });
  * @param {string} [o.serverUrl] 利用者が登録した MCP の URL（publicOnly のときは要らない）
  * @param {(host: string, opts: object) => Promise<Array<{address: string}>>} [o.lookup] 名前解決（テストで差し替える）
  * @param {boolean} [o.publicOnly] 基準になる MCP が無い（貼り付けた画像の URL など、信頼できない URL を取りに行く）。
- *   いつでも「公開の側」として扱う: https だけ・解決先が公開アドレスだけ。ループバックの http も許さない（docs/adr/0141）
+ *   いつでも「公開の側」として扱う: https だけ・解決先が公開アドレスだけ。ループバックの http も許さない
  */
 export function createUrlGuard({ serverUrl, lookup = dns.lookup, publicOnly = false }) {
   const server = publicOnly ? null : new URL(serverUrl);

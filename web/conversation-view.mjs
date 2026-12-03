@@ -1,4 +1,4 @@
-// 会話の本文の面を束ねる部品（ADR 0319 段 6-5）。web/client.mjs から動かしただけ。
+// 会話の本文の面を束ねる部品（-5）。web/client.mjs から動かしただけ。
 // 進行中のターン（web/live-turn.mjs）と履歴の面（web/history-pane.mjs）の実例、履歴を読む間の出来事の取り置き（createSessionLoads）、
 // 筋への行の置き方（wrap・place・append・末尾へ送る）を、この実例が持つ。主の会話の 1 つだけが使う（子の会話は段 6-6 から）。
 // この部品は主の会話の値（state.current など）を直に読まない。必要なものは次の hooks で受ける。
@@ -336,7 +336,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     }
     beforeFirstPaint?.();
     liveTurn.closeTurnEl();
-    // 長い会話を開くときは、末尾の数行を先に描き、手前は idle に足す（ADR 0182: C1）。
+    // 長い会話を開くときは、末尾の数行を先に描き、手前は idle に足す（C1）。
     // 位置を保つ描き替え・枝の切り替え・編集中・開いた直後に送った会話は、全部を描く
     const split = !retained && keepUpTo === undefined && !transition && (!quiet || atEnd) && !hooks.isEditing() && !initialMessageId ? historyPane.splitFirstPaint() : null;
     const added = split ? historyPane.paintHistory(0, null, split.tail) : historyPane.paintHistory(keepUpTo ?? 0, retained);
@@ -525,7 +525,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   // ---------------------------------------------------------------- 出来事を本文に描く（onEvent の本文の部分）
 
-  /** 上限・一時的な失敗のあと、バックエンドが再試行を待っている（ADR 0229）。人の応答待ちとは別の言い方で、次の時刻と回数を出す */
+  /** 上限・一時的な失敗のあと、バックエンドが再試行を待っている。人の応答待ちとは別の言い方で、次の時刻と回数を出す */
   const retryLabel = (retry) => {
     const time = Number.isFinite(retry?.next) ? hooks.hhmm(retry.next) : "";
     const attempt = retry?.attempt ?? 1;
@@ -722,7 +722,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         if (ev.outcome === "ok") { hooks.onTurnOk?.(); return; }
         closeTurnEl();
         // 作業中の設定の変更のために止めた（すぐ新しい設定で続く）。止めたことは出さず、「変えました」の跡の行だけを残す
-        // （docs/design-system.md「作業中の設定の変更」・ADR 0341）
+        // （docs/design-system.md「作業中の設定の変更」）
         if (ev.outcome === 'aborted' && ev.reason === 'settings') return;
         // 中断の一行は保存された状態と同じ形で描く（paintInterruptLine が二重に出さない）
         if (ev.outcome === "aborted" || ev.outcome === 'limited') hooks.paintInterruptLine({ at: ev.at ?? Date.now(),
@@ -804,8 +804,8 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   }
 
   /**
-   * 子の会話の履歴の発言者の語。最初の発言は依頼、人が子へ直接送った発言（sentByHuman。ADR 0317）は「あなた」、
-   * 人が Chrome を戻した後の「続けてください」（sentByHandoff。ADR 0355）は「Chrome を戻した続き」、再開の文（sentByResume）は「再開」、それ以外は追加の指示。
+   * 子の会話の履歴の発言者の語。最初の発言は依頼、人が子へ直接送った発言（sentByHuman）は「あなた」、
+   * 人が Chrome を戻した後の「続けてください」（sentByHandoff）は「Chrome を戻した続き」、再開の文（sentByResume）は「再開」、それ以外は追加の指示。
    * 古い分を省いた筋（base > 0）の最初の発言は会話の途中なので、依頼ではなく追加の指示。主は null（人の発言の既定のまま）
    */
   function userWord(m, { index = 1, base = 0 } = {}) {
@@ -1137,7 +1137,7 @@ export function createHistoryEvents({
   closedQuestions, trackSwitch, mainView, onChatGptError,
 }) {
   function receiveHistorySettings(ev) {
-    // 設定の変更の承認が決着した（どの端末で答えても・取り下げても）。開いているカードを 1 行に畳む（ADR 0088）
+    // 設定の変更の承認が決着した（どの端末で答えても・取り下げても）。開いているカードを 1 行に畳む
     if (ev.type === 'settingApproval') { settleSettingCards(ev); return true; }
     if (ev.type === 'compactionSchedule') {
       if (ev.sessionId === state.current) { state.compactionAt = ev.at; paintContextStrip(); }

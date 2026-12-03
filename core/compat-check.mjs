@@ -6,8 +6,7 @@
 //   dataSchema       この版が使うデータの形式番号（core/data-schema.mjs の DATA_SCHEMA）
 //   dataSchemaFound  データ置き場の今の形式番号。読めなければ null
 // 形が変わっても、読む側（main）が知っている欄だけを見る。欄を消さない・意味を変えない（check の版を上げるときは読む側も直す）。
-// データの形式番号が変わる版は「中断して更新」にする（ADR 0151 決定 10）。それ以外は、旧サーバーを普通に止めて新しい版を普通に起こす
-// （ADR 0270 決定 5。引き継ぎの形（handover）の欄は段 4 で消した）。
+// データの形式番号が変わる版は「中断して更新」にする。それ以外は、旧サーバーを普通に止めて新しい版を普通に起こす
 // readBuildInfo はサーバーの ready（core/server.mjs）も使う。
 import fs from 'node:fs';
 import os from 'node:os';

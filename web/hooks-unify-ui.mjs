@@ -1,4 +1,4 @@
-// ==================== Pleiad の Hook の登録の部品と、会話の右パネルの記録（ADR 0049・0338） ====================
+// ==================== Pleiad の Hook の登録の部品と、会話の右パネルの記録 ====================
 // docs/design-system.md「Hooks」。設定 › プラグイン › Hooks の表（web/hooks-matrix.mjs）が使う部品:
 //   - 渡せない理由（reasonText）・渡し方の 1 行（deliveryText）。文は hooks.reason.*・hooks.warn.*（「写す」でなく「渡す・実行する」の言い方）
 //   - Pleiad の登録の詳細（plyPeek）と追加・編集のシート（openPlyHookSheet）。登録は <data>/hooks.json で、エージェントの設定ファイルは書かない

@@ -8,7 +8,7 @@
 //   通常は IK（端末の静的鍵が端末一覧にあり、中継が名乗った deviceId の鍵と一致すること）、ペアリングは IKpsk2
 // - 確立したら channel.mjs のチャネルに載せ、ストリームを forward.mjs の防火壁を通して既存サーバーへ流す
 // - ペアリング: 入場券を中継に登録 → QR → IKpsk2 → 承認待ち（確認コード）→ 承認で deviceId と中継用トークンを発行
-// - 審査の招待（ADR 0172）: 審査モードのホストだけが、長く使えて人の承認なしで通る招待を持てる。同じ秘密から導いた入場券を
+// - 審査の招待: 審査モードのホストだけが、長く使えて人の承認なしで通る招待を持てる。同じ秘密から導いた入場券を
 //   使われるたびと 4 分ごとに中継へ置き直し、端末を台数と回数の上限の中で自動で登録する。招待の記録は秘密の置き場にあり、
 //   CLI（core/review-invite.mjs）が作る・取り消す。ホストは記録を読み直して、消えた・切れた・作り直された招待で入った端末を取り消す
 // - 既定は無効。有効にするまで何もつながない（鍵も作らない）
@@ -66,7 +66,7 @@ function publicNotify(d, registered) {
 
 /**
  * 端末の AI からの委譲（docs/remote.md §4.5）。デスクトップ版の端末だけが対象（スマホには AI が無い）。stats は { active, waiting }（任された作業の数）。
- * 許可は「ほかの端末からの操作を許可する」の 1 つにまとめた（ADR 0239）。enabled は available と同じ（前の版の画面のために残す）
+ * 許可は「ほかの端末からの操作を許可する」の 1 つにまとめた。enabled は available と同じ（前の版の画面のために残す）
  */
 function publicAgent(d, stats) {
   const available = d.platform === 'desktop';
@@ -74,7 +74,7 @@ function publicAgent(d, stats) {
 }
 
 /**
- * もう一度の許可が要る端末か。via:'plus' で許可した機器の記録が無いものは、前の版で確認コードなしに入った端末（ADR 0248）。
+ * もう一度の許可が要る端末か。via:'plus' で許可した機器の記録が無いものは、前の版で確認コードなしに入った端末。
  * もう一度の許可が済むまで、操作を通さない
  */
 const needsReapproval = d => Boolean(d) && d.via === 'plus' && !d.approvedBy;
@@ -102,7 +102,7 @@ function publicRevoked(k, nameOf) {
 }
 
 /**
- * この端末の AI からの依頼を受けてよいか。一覧にあるデスクトップ版の端末なら受ける（ADR 0239）。
+ * この端末の AI からの依頼を受けてよいか。一覧にあるデスクトップ版の端末なら受ける。
  * つないだ端末は人の操作でこの PC のすべての操作ができるので、AI の依頼を別に止めても許すことは狭まらない。
  * 前の版が devices.json に書いた agentDelegation は読まない
  */
@@ -588,7 +588,7 @@ export function createRemoteHost({
         return closeWs(ws, HOST_CLOSE.UNAUTHORIZED, 'revoked');
       }
       // 前の版で確認コードなしに入った端末は、もう一度の許可が済むまで通さない。中継は理由を端末へ渡さないので、
-      // 端末は受け入れをやり直して { denied, reason: 'approval' } で知る（ADR 0248）
+      // 端末は受け入れをやり直して { denied, reason: 'approval' } で知る
       if (needsReapproval(current)) {
         clearTimeout(timer);
         return closeWs(ws, HOST_CLOSE.UNAUTHORIZED, 'reapprove');
@@ -774,7 +774,7 @@ export function createRemoteHost({
     queueStatus();
   }
 
-  // ── 審査の招待（ADR 0172） ───────────────────────────────────
+  // ── 審査の招待 ───────────────────────────────────
 
   const reviewMode = () => isReviewMode(env);
 
@@ -930,7 +930,7 @@ export function createRemoteHost({
   /** 一覧・中継・つながり中のチャネルから外す（取り消した鍵には書かない）。 */
   async function removeDevice(id) {
     deviceCache.delete(id);   // 照合は先に止める（消し終わるのを待つ間にハンドシェイクを通さない）
-    // 任された作業も止める（ADR 0146）。口を閉じてから、動いているタスクを止める
+    // 任された作業も止める。口を閉じてから、動いているタスクを止める
     agent?.closeDevice(id, 'revoked');
     await agent?.stopTasks?.(id);
     await store.removeDevice(id);
@@ -1067,7 +1067,7 @@ export function createRemoteHost({
       return apply();
     },
     status,
-    /** ファイルのページと隔離の port（{ main, pages, isolated }。server がリスナーを立てた後に呼ぶ。ADR 0295 の 5）。
+    /** ファイルのページと隔離の port（{ main, pages, isolated }。server がリスナーを立てた後に呼ぶ）。
      *  スマホの道で /_pleiad/ と隔離へ通す。null で無効に戻す */
     setPagePorts(ports) {
       pagePorts = ports && Number.isInteger(ports.isolated) && ports.isolated > 0 && ports.isolated <= 65535 ? { ...ports } : null;
@@ -1085,7 +1085,7 @@ export function createRemoteHost({
         if (/[\s]/.test(secret) || secret.length > 1024) throw new Error(t('remote.settings.secretWhitespace'));
         await store.setEnrollSecret(secret);
       }
-      // 中継の URL・秘密が無くても許可だけは入れられる（設定 › リモートの ＋ の流れで入れる。ADR 0239）。無い間は status の configured が false
+      // 中継の URL・秘密が無くても許可だけは入れられる（設定 › リモートの ＋ の流れで入れる）。無い間は status の configured が false
       if (Object.keys(patch).length) await store.saveSettings(patch);
       await apply();
       return status();
@@ -1176,7 +1176,7 @@ export function createRemoteHost({
 
     async devices() { return (await status()).devices; },
 
-    // ── 端末の AI からの委譲（docs/remote.md §4.5、ADR 0146） ────────
+    // ── 端末の AI からの委譲（docs/remote.md §4.5） ────────
 
     /** 設定 › リモートの端末の行の材料（任された作業の数など）が変わった。状態を配り直す */
     touchStatus: () => queueStatus(),
@@ -1186,7 +1186,7 @@ export function createRemoteHost({
 
     /**
      * この端末から任された作業をすべて止める（人だけ。server の setRemoteDeviceAgent）。
-     * 端末ごとの「AI からの依頼を受ける」は無くした（ADR 0239）。止めたくなければ、端末を取り消すか受付を切る
+     * 端末ごとの「AI からの依頼を受ける」は無くした。止めたくなければ、端末を取り消すか受付を切る
      */
     async setDeviceAgent(id, { stopAll } = {}) {
       id = String(id ?? '');
@@ -1197,7 +1197,7 @@ export function createRemoteHost({
       return publicDevice(d, channels.get(id)?.size ?? 0, notifyKeys.has(id), agent?.stats?.(id));
     },
 
-    // ── スマホへの通知（ADR 0086） ───────────────────────────────
+    // ── スマホへの通知 ───────────────────────────────
 
     /** 端末の画面から来た接続（forward.mjs が付ける x-pleiad-device）の端末。一覧にあるものだけ。 */
     deviceInfo(deviceId) {

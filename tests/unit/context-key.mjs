@@ -1,4 +1,4 @@
-// 外部 MCP の接続の鍵（ADR 0270 段 3）: サーバーの起動ごとに変わる値では変わらず、利用者が変えうる
+// 外部 MCP の接続の鍵: サーバーの起動ごとに変わる値では変わらず、利用者が変えうる
 // ${env:…} の参照先（秘密・変数）を変えたら変わること。段 2c で env を丸ごと鍵から外した退行を直した分。
 import assert from 'node:assert/strict';
 import { createContextConnections } from '../../core/context-connections.mjs';

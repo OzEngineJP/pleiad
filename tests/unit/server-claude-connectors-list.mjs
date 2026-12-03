@@ -1,14 +1,14 @@
-// サーバー通し: 設定 › 外部 MCP のコネクターの一覧を、新しい会話の既定の Claude アカウントで読む（ADR 0327・0340 段 2）。
+// サーバー通し: 設定 › 外部 MCP のコネクターの一覧を、新しい会話の既定の Claude アカウントで読む。
 // 偽の CLI（AGENT_HOST_CLAUDE_BIN）・偽の値だけ。本物の CLI・本物の資格情報・ホーム直下の .claude.json は使わない（CLAUDE_CONFIG_DIR は一時フォルダ）。
 // server の accountResolve → 入口（gate）→ 認証側の組み立て（createClaudeConnectorsWiring）→ connectorListProbe → probeClaudeConnectors を本物の配線で通す。
-//   1. オフ（入口の設定なし）: 同じ専用フォルダで、claude.ai のコネクターを切って（ENABLE_CLAUDEAI_MCP_SERVERS=false）読む。会話用のトークンは無い（ADR 0353）
+//   1. オフ（入口の設定なし）: 同じ専用フォルダで、claude.ai のコネクターを切って（ENABLE_CLAUDEAI_MCP_SERVERS=false）読む。会話用のトークンは無い
 //   2. オンで止める条件に当たる（使用量のログインが無い）: ログイン中のアカウントで読み直さない（一覧のための CLI を起こさない）・覚えの一覧を書かない
 //   3. オンで使える: 会話と同じ組み立て（アクセス用トークン・権限の並び・共有の設定フォルダの 3 つ）で読み、覚えの一覧を書く
 //   段 3（2026-11-19）: オンのアカウントのコネクターは上の表に並べず、「claude.ai のコネクター（アカウントごと）」の行で読む（accounts.refreshConnectors）。
 //   覚えはアカウントごとの覚え（CONNECTORS_CACHE_FILE。名前と要認可だけ）に書き、ログイン中の覚え（claude-connectors.json）は書かない
 //   4. 段 3 のスイッチ（accounts.setConnectors。人だけ）: 止める条件に当たれば入れない（設定を書かない）・使えれば入れる・切れる。
 //      オンで止める条件に当たった会話は、CLI を起こさず発言を「送れませんでした」に戻し、止めた理由（connectorsError）と直す入口（auth.mode connectorsLogin）を渡す
-//   コネクターは専用フォルダ方式だけ（ADR 0350。方式 b1 は無い）。オンのアカウントの CLI は CLAUDE_CONFIG_DIR だけで起動し、トークン・権限の環境変数を持たない
+//   コネクターは専用フォルダ方式だけ（方式 b1 は無い）。オンのアカウントの CLI は CLAUDE_CONFIG_DIR だけで起動し、トークン・権限の環境変数を持たない
 //   5. 更新のあとの起動（サーバーを止めて起こし直す）: オンの既存のアカウントの専用フォルダを自動で準備し（実体を共有へ移す・名前が重なれば退避する）、一覧の moved に出す
 //   macOS: 専用フォルダのログインは本物のキーチェーンにあるので、2・3・4・5 は Windows・Linux で確かめる（偽の security での確かめは tests/unit/claude-own-dir.mjs）。
 //      macOS では、オンにしてもログインが無ければ止まり（ownDirLogin・keychain）CLI を起こさないことだけ確かめる
@@ -275,7 +275,7 @@ export default async function (t) {
       await c.cmd('setTurnSettings', { sessionId, account: s.id });
       const turns = () => fss.existsSync(s.probeLog) ? fss.readFileSync(s.probeLog, 'utf8').trim().split('\n') : [];
       before = turns().length;
-      // 前に付いた期限切れの印（使用量の読み取りが控えに回っている間も残っていた。ADR 0351 の M7）
+      // 前に付いた期限切れの印（使用量の読み取りが控えに回っている間も残っていた）
       const expiredMarker = path.join(dir, 'ply-usage-expired.json');
       await fs.writeFile(expiredMarker, JSON.stringify({ at: new Date().toISOString(), reason: 'no-login' }));
       const markedBefore = (await c.cmd('claudeAccounts')).accounts.find(a => a.id === s.id)?.usageExpired === true;
@@ -295,7 +295,7 @@ export default async function (t) {
       t.ok('コネクターをオフにすると設定は off になり、モデル一覧は同じ専用フォルダで読める',
         !enabledInFile() && !offModels.error, JSON.stringify(offModels).slice(0, 300));
 
-      // 更新のあとの起動: オンの既存のアカウントの専用フォルダを自動で準備する（共有へ移す・名前が重なれば退避する）。画面（一覧の moved）に出す（ADR 0350）
+      // 更新のあとの起動: オンの既存のアカウントの専用フォルダを自動で準備する（共有へ移す・名前が重なれば退避する）。画面（一覧の moved）に出す
       await set(true);
       const shared = path.join(s.claudeConfig, 'skills');
       await fs.writeFile(path.join(shared, 'both.md'), 'shared copy');

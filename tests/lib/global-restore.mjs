@@ -5,7 +5,7 @@
 //
 // なぜ: 「値を退避 → 差し替え → 代入で戻す」と、元から無かった項目が値 undefined の自前の項目として残る（`globalThis.CSS = undefined`）。
 //   `'CSS' in globalThis` や `Object.hasOwn` で有無を見て分岐する別の suite は、それを「ある」と読んで落ちる（web-account-models → computer-settings）。
-//   同じ worker に続けて流れたときにだけ起きるので、suite の順番が変わると出たり消えたりし、落ち方は worker ごとの死になる（CI は worker の死を流し直さない: ADR 0162）。
+//   同じ worker に続けて流れたときにだけ起きるので、suite の順番が変わると出たり消えたりし、落ち方は worker ごとの死になる（CI は worker の死を流し直さない: ）。
 //   後片付けを suite ごとに正しく書く前提をやめ、ランナーが 1 か所で戻す。suite 側で正しく戻すこと（tests/lib/keep-props.mjs）は引き続き望ましい。ここは取りこぼしの受け皿。
 //
 // 控えて戻すもの（対象）。suite の本体（default の関数）が動いている間の変化だけを見る:

@@ -5,7 +5,7 @@
 // 元は既定で AGENT_HOST_DATA、無ければ ~/.agent-host。**元は読むだけ**（DB は読み取り専用の接続で VACUUM INTO する。
 // 動いているサーバーの DB のファイルをそのままコピーしない。WAL に未反映の分が -wal にあり、途中の写しは壊れる）。
 //   写さないもの: remote/（同じホストの鍵で中継へつなぎ、本物のホストの接続を追い出す）・名前に secret を含むもの（秘密の値。下の isSecret）・
-//                 *.lock・pleiad.lock*（データ置き場のロック）・control.json（接続情報）・search-index.db（検索の索引。写した先で作り直す。ADR 0349）・
+//                 *.lock・pleiad.lock*（データ置き場のロック）・control.json（接続情報）・search-index.db（検索の索引。写した先で作り直す）・
 //                 worktrees.json（worktree の台帳。下の skipFile）・devin/mcp-off-kept/（Devin の設定・認証情報の控え。下の SKIP_PATHS）
 //   --keep-tasks  写しの agent_tasks（委譲のタスク）を残す。既定は空にする（委譲の続きを走らせない）。
 //                 委譲のタスクが載る送信量（running など）を測るときだけ使う
@@ -31,12 +31,11 @@ fs.mkdirSync(out, { recursive: true });
 const WORKSPACE_ATTACHMENTS = 'workspace-attachments';
 const SKIP_DIRS = new Set(['remote', WORKSPACE_ATTACHMENTS]);
 // 秘密の値の置き場は、名前に secret を含むものを階層を問わずすべて写さない（大小を区別しない。ファイルもフォルダーも）。
-// 以前は `*-secrets.json` の形だけを除いていて、秘密情報と変数の値（secret-values.json。ADR 0217）がその形に当たらず写っていた。
 // 名前を 1 つずつ挙げるやり方は、次に足される秘密の置き場（名前の形が違うもの・書きかけの .tmp）を黙って写す。広く除けば、
 // 外れたときに起きるのは「写しに無害なファイルが 1 つ足りない」だけで、秘密が漏れる向きには外れない（写しは画面と測定にしか使わない）
 const isSecret = name => /secret/i.test(name);
 // 場所で除くフォルダー（データ置き場からの相対。区切りは /）。devin/mcp-off-kept は、Devin の写しの置き場から本物へ運べなかった・置き換える前の
-// 設定と認証情報（credentials.toml など）の控えで、名前に secret を含まなくても秘密を含みうる（ADR 0336）
+// 設定と認証情報（credentials.toml など）の控えで、名前に secret を含まなくても秘密を含みうる
 const SKIP_PATHS = new Set(['devin/mcp-off-kept']);
 const LIGHT_SKIP_DIRS = new Set(['conversations', 'uploads', 'presents', 'context-snapshots', 'agent-browser', 'claude-login-tmp', 'mcp-locks', 'computer-use', 'antigravity', 'claude-usage', 'run', 'hooks-runtime']);
 // worktree の台帳は写さない。写すと、写しで立てたサーバーが起動の後の整理（core/worktrees.mjs の reconcile・sweep）で本物のリポジトリの

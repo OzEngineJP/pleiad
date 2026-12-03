@@ -1,6 +1,6 @@
-// apiKeys.*: 設定 › API キー（core/api-keys.mjs。ADR 0155）の状態と、キーそのものの確認。
+// apiKeys.*: 設定 › API キー（core/api-keys.mjs）の状態と、キーそのものの確認。
 // キーの値は返さない（登録の名前・プロバイダー・確認の結果・使っている所の名前だけ）。
-// キーを入れる・消す・割り当てる（setApiKey・deleteApiKey・setApiKeyUse・resolveApiKeyGuide）は human-only の WS コマンド（秘密の値。ADR 0094）で、ここには出さない。
+// キーを入れる・消す・割り当てる（setApiKey・deleteApiKey・setApiKeyUse・resolveApiKeyGuide）は human-only の WS コマンド（秘密の値）で、ここには出さない。
 // 本体はサーバーが ctx.apiKeys で渡す（core/server.mjs）。
 import { z } from 'zod';
 import { defineOp, OpError } from './registry.mjs';

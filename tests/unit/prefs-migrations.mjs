@@ -1,4 +1,4 @@
-// 設定（prefs.json）の一度きりの移行（core/prefs-migrations.mjs、ADR 0356）。
+// 設定（prefs.json）の一度きりの移行（core/prefs-migrations.mjs）。
 // 委譲の段の Devin の候補だけを外す・ほかは残す・印が立つ・2 回目は何もしない・版を戻して上げ直しても印で何もしない・書き込みに失敗したらやり直せる。
 // 移行そのものは設定を受け取って返すだけの純粋な関数（ここで直接試す）。書き込みは core/store.mjs の migratePrefs（setPref と同じ口）を通るので、
 // store が使い捨ての置き場を読み込み時に決める都合で、子プロセスで起動 1 回分ずつ試す（server.mjs と同じ呼び方）。

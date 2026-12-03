@@ -46,7 +46,7 @@ export function learnPanelView(status, { enabled, authOut, unconfirmed } = {}) {
 const count = (value) => (Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0);
 
 /**
- * 設定 › bot の「渡す場面が決まっていない記憶」の 2 行（毎晩の整理が少しずつ決める分。memory.sortStatus の返り。ADR 0363 の 2026-11-26 の改訂）。
+ * 設定 › bot の「渡す場面が決まっていない記憶」の 2 行（毎晩の整理が少しずつ決める分。memory.sortStatus の返り）。
  * 数だけで、記憶の本文は持たない。読めていなければ null（欄を出さない）。
  *   mode … none（まだ決めていない）・running（いま決めている）・going（毎晩続けている）・done（その回は決めきった）・failed（前の晩はうまくいかなかった）・undone（取り消した）
  *   untiered … 渡す場面が決まっていない件数。nights・perNight … あと何晩ほど・1 晩に決める件数

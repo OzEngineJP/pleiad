@@ -1,8 +1,8 @@
 // 段 1（issue #143）: 「途中でサーバーを止めて起こし直す」試験の仕掛け（tests/lib/restart.mjs）を、既存の土台に被せて確かめる。
-// サーバーを普通に止めて起こす（SIGTERM → 5 秒で SIGKILL。ADR 0270 の規則 ③）。保持役（core/holder/）は生かし、通常の起動で子を復元する。
+// サーバーを普通に止めて起こす（SIGTERM → 5 秒で SIGKILL）。保持役（core/holder/）は生かし、通常の起動で子を復元する。
 //   1. Claude のターン（fake の held: で代用）: ツールの実行中に止めて起こし直すと、ターンは最後まで流れ、turnEnd・完了時刻・使用量が 1 回。
 //      履歴の本文とツールの結果も 1 回ずつ（記録の再生と続きが重ならない）
-//   2. ply_shell の start のジョブ: ジョブを始め、止めて起こし直した後に list と output で読む。保持役の子に載っているので残る（ADR 0270 段 2a）
+//   2. ply_shell の start のジョブ: ジョブを始め、止めて起こし直した後に list と output で読む。保持役の子に載っているので残る
 // サーバーは試験用のデータ置き場で起こす（利用者の ~/.agent-host には触れない）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -130,7 +130,7 @@ export default async function (t) {
     const listText = c.since(listFrom).filter(event => event.type === 'tool.result').at(-1)?.text ?? '';
     const jobs = JSON.parse(listText).jobs ?? [];
     const survived = jobs.some(job => job.jobId === jobId);
-    // ジョブのプロセスと出力は保持役の子に載っている（ADR 0270 段 2a）。起こし直したサーバーが起動で拾う
+    // ジョブのプロセスと出力は保持役の子に載っている。起こし直したサーバーが起動で拾う
     t.ok('ply_shell の start のジョブは、サーバーを止めて起こし直しても残る（list に出る）', survived, JSON.stringify({ jobId, jobs, listText }));
     t.ok('起こし直したサーバーでも、同じ会話のターンは始められる（会話の記録は DB から戻る）', listed.outcome === 'ok' && listed.sessionId === sessionId, JSON.stringify(listed.sessionId));
     // 出力も読める（起こし直す前の分と、後の分が続いている）

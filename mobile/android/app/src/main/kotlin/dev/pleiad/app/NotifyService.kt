@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat
 
 /**
  * Keeps the notification lines (one light WebSocket per paired host, see remote-core NotifyHub) alive while notifications
- * are on, so approvals, failures and completions reach the phone when Pleiad is closed (ADR 0086). A foreground service of
+ * are on, so approvals, failures and completions reach the phone when Pleiad is closed. A foreground service of
  * type remoteMessaging (Android stops dataSync after 6 hours). Its own notification is the smallest possible: one quiet
  * line. The WebView is never woken; texts are built natively by [NotifyPresenter].
  *

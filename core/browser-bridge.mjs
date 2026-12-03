@@ -1,5 +1,5 @@
 // ply_browser: エージェントのブラウザー操作のための MCP の口（core/agent-bridge.mjs と同じ型。会話ごとに Bearer の付いた HTTP）。
-// エージェントのブラウザー（PC の Chrome の専用の窓。ADR 0148）を渡すターン（デスクトップ版で中継がある）にだけ渡す。
+// エージェントのブラウザー（PC の Chrome の専用の窓）を渡すターン（デスクトップ版で中継がある）にだけ渡す。
 // hand_to_user・close_browser_window と、useProfiles で登録するプロフィールの一覧・切り替え、useDownloads で登録するダウンロードの一覧を載せる。
 import { claimToken } from './mcp-token.mjs';
 import { agentT } from './i18n.mjs';
@@ -28,7 +28,7 @@ export const browserTools = locale => [{
 }];
 
 /**
- * 登録したログイン情報をサイトの入力欄に入れる（ADR 0217「サイトで入力する」）。値はエージェントに返さない。
+ * 登録したログイン情報をサイトの入力欄に入れる（「サイトで入力する」）。値はエージェントに返さない。
  * Pleiad が会話のタブの origin を確かめ、ログイン情報のサイトに合うときだけ入れる。秘密情報の本体があるホストだけに載せる（createBrowserBridge の fillSecret）
  */
 export const fillSecretTool = locale => ({
@@ -65,7 +65,7 @@ export const profileTools = locale => [{
   },
 }];
 
-/** 会話の Chrome のウィンドウで始まったダウンロードの一覧（docs/inapp-browser.md「ダウンロード」、ADR 0328）。中継のあるホストだけに載せる（createBrowserBridge の useDownloads） */
+/** 会話の Chrome のウィンドウで始まったダウンロードの一覧（docs/inapp-browser.md「ダウンロード」）。中継のあるホストだけに載せる（createBrowserBridge の useDownloads） */
 export const DOWNLOAD_TOOLS = ['list_downloads'];
 export const downloadTools = locale => [{
   name: 'list_downloads',

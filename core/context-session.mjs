@@ -129,7 +129,7 @@ export function createContextSession({ store, snapshots, plyServers = async () =
       if (e.kind !== 'mcp') continue;
       for (const source of new Set(e.origins.map(o => o.source))) for (const [id, sources] of owners) {
         if (!sources.includes(source)) continue;
-        // 同じ名前は最初の定義を出し、scopes に有効な定義のある範囲を集める（作業場所にもある名前を止められないエージェントの鍵。ADR 0336）
+        // 同じ名前は最初の定義を出し、scopes に有効な定義のある範囲を集める（作業場所にもある名前を止められないエージェントの鍵）
         const seen = agents[id].find(s => s.name === e.name);
         if (seen) { if (e.status !== 'disabled' && !seen.scopes.includes(e.scope)) seen.scopes.push(e.scope); seen.own ||= ownIn(e, id); continue; }
         agents[id].push({ name: e.name, transport: e.transport, endpoint: e.endpoint ?? null, command: e.command ?? null, path: e.path, scope: e.scope,
@@ -145,7 +145,7 @@ export function createContextSession({ store, snapshots, plyServers = async () =
   }
 
   /**
-   * エージェント任せの指示の見積もり（右パネルの「指示の量」の「推定」。ADR 0056）。Pleiad は中身を渡していないので、
+   * エージェント任せの指示の見積もり（右パネルの「指示の量」の「推定」）。Pleiad は中身を渡していないので、
    * そのエージェントが読む規則（Claude は CLAUDE.md・rules、Codex は AGENTS.md）で探した結果を数える。
    * 探索の設定（探す形式・除外・足した場所）には従わない。paths 付きの rules（開始時には読まれない）と、override に隠れたものは数えない。
    * 規則を知らないエージェント（antigravity など）は entries: null
@@ -158,7 +158,7 @@ export function createContextSession({ store, snapshots, plyServers = async () =
   const nativeScan = (cwd, agent) => nativeInstructionEntries(cwd, agent, scanOptions);
 
   /**
-   * 指示の量の面の「気になる所」（ADR 0056「② 気になる所を知らせる」）。数えている指示ファイルと同じものを対象にする:
+   * 指示の量の面の「気になる所」（「② 気になる所を知らせる」）。数えている指示ファイルと同じものを対象にする:
    * Pleiad がそろえる会話は記録の行のうち渡したもの（supplied。今のファイルを読む）、エージェント任せの会話は nativeInstructions と同じ探索。
    * 規則を知らないエージェントは null。保存しない
    */

@@ -1,6 +1,6 @@
 // 編集・書き込みのツールが変えた量（行の右端の「−2 +3」・まとまりの見出しの「N ファイルを変更」）の計算。
 // 画面（web/render.mjs の toolChange・差分の枠）とサーバー（web/history-sync.mjs が大きい入力を印にするとき、
-// 印に量を添える。ADR 0335）で同じ計算を使うので、DOM を持たない 1 ファイルに置く
+// 印に量を添える）で同じ計算を使うので、DOM を持たない 1 ファイルに置く
 import { FILE_KEYS } from './file-keys.mjs';
 
 export const lineCount = (s) => (String(s ?? "") ? String(s).split("\n").length : 0);

@@ -1,4 +1,4 @@
-// Hooks を「Hook × エージェント」の一覧にする（ADR 0338）。保存・行 ID・元の集合・セルの規則・移行の式・ターンで動く Hook。
+// Hooks を「Hook × エージェント」の一覧にする。保存・行 ID・元の集合・セルの規則・移行の式・ターンで動く Hook。
 //   - 保存は <data>/hooks-agents.json（在れば移行済み。無ければ hooks.json の担当の 2 択のまま動く）
 //   - 一覧（matrix）と実行時（prepareHooksTurn の移行済みの枝の forTurn）は、同じ cellsFor で決める
 //   - 止め方は「Pleiad がそろえる」と同じ（Claude はまとめて止めて渡し直す・Codex は key・Antigravity は名前・Grok は互換の環境変数・Devin は --config）
@@ -18,12 +18,12 @@ import { parseToml } from './toml.mjs';
 import { resolveOwner, hooksWriteFailed } from './ply-hooks.mjs';
 import { agentPresentation, agentShortName } from './backends/agents.mjs';
 
-// backend-allow: 元の集合と止め方がエージェントごとに違う（ADR 0338「元の集合」「実行時」）
+// backend-allow: 元の集合と止め方がエージェントごとに違う（「元の集合」「実行時」）
 const CLAUDE = 'claude', CODEX = 'codex', AGY = 'antigravity', GROK = 'grok', DEVIN = 'devin';
 
 export const FILE_NAME = 'hooks-agents.json';
 export const WS_KEY = 'ws:hooks';
-// 形式 2: 場所（フォルダー）は、受け継ぐ値（全体 → 祖先の場所）と違う行だけを持つ（行ごとの差分。ADR 0338・0348）。形式 1 は場所に丸ごとの写し
+// 形式 2: 場所（フォルダー）は、受け継ぐ値（全体 → 祖先の場所）と違う行だけを持つ（行ごとの差分）。形式 1 は場所に丸ごとの写し
 export const VERSION = 2;
 export const BACKUP_V1 = 'hooks-agents.v1-backup.json';
 export const LOCK_REASONS = Object.freeze(['own', 'workspace', 'relay', 'admin']);
@@ -129,7 +129,7 @@ const plainState = s => ({ version: VERSION, off: s.off, spread: s.spread, unuse
 export const stateRevision = s => sha(JSON.stringify({ version: VERSION, off: s.off, spread: s.spread, unused: s.unused, compat: s.compat, places: s.places,
   adoptedFrom: s.adoptedFrom ? { owner: s.adoptedFrom.owner } : null })).slice(0, 16);
 
-// ---------- 書き換えた定義へ選択を引き継ぐ（seen。ADR 0338「書き換えた定義」） ----------
+// ---------- 書き換えた定義へ選択を引き継ぐ（seen。「書き換えた定義」） ----------
 // 行 ID はコマンドと matcher を含むので、利用者が設定ファイルでそれを直すと ID が変わり、外した選択が付かなくなる（黙ってオンに戻る）。
 // 選択の付いた定義があるファイル・イベントの組（エージェント・scope・ファイル・イベント）ごとに、そこにあった行 ID と数を覚えておき、
 // 読むときに、消えた 1 つと現れた 1 つが対応すると言えるときだけ選択を移す。言えなければ移さず、行き先の無い選択（orphans）として返す
@@ -488,7 +488,7 @@ export function cellsFor(inv, s, skip, A) {
 /**
  * その選択で、Devin のターンの取り込み（read_config_from）が止まるか: compat.devin が 'off' で、Devin へ渡すものがある。
  * 実行時（turnPlan → devinImportsStopped・forTurn の stopImports）と同じ物差し。止まっていない選択から止まる選択へ変える操作は、
- * どの入口（マス・行・まとまり・この場所で使う・場所の上書きを戻す）でも保存の前に知らせる（devinImportsStop。ADR 0338）
+ * どの入口（マス・行・まとまり・この場所で使う・場所の上書きを戻す）でも保存の前に知らせる（devinImportsStop）
  */
 export function devinStopsAt(inv, s, skip) {
   if (s.compat?.devin !== 'off') return false;
@@ -655,9 +655,9 @@ function lockUnit(c, A) {
   c.detail = A === CLAUDE ? 'claudeAllOrNothing' : A === GROK ? 'grokAllOrNothing' : A === AGY ? 'agySameName' : 'stoppedWithOthers';
 }
 /**
- * 行のスイッチを押したときの選択（純粋。指示・Skills の行のスイッチと同じ決まり。ADR 0337・0338）。
+ * 行のスイッチを押したときの選択（純粋。指示・Skills の行のスイッチと同じ決まり）。
  *   切る: 行を unused にする（エージェントごとの選択は off・spread に覚えたまま = 戻す選択）。切っても動き続ける鍵つきのオンのマス
- *         （Devin の取り込み・写し・作業場所の定義など）はそのまま残し、切れるオンだけを一緒に止める（ADR 0337 §決定 4・A′）。
+ *         （Devin の取り込み・写し・作業場所の定義など）はそのまま残し、切れるオンだけを一緒に止める。
  *   入れる: unused から外して覚えた選択に戻す。切れるオンが動かないなら（鍵つきのオンだけが残っていても同じ）、覚えた選択を消して元の集合
  *           （登録は targets、定義はそれを自分で動かすエージェント）に戻す。ほかのエージェントへは広げない（広げるのはマスの確認だけ）。
  *   すでに切れるオンがある行を入れても変えない。
@@ -738,7 +738,7 @@ export const publicCell = c => Object.fromEntries(Object.entries(c).filter(([k])
 
 // ---------- 移行の式 ----------
 /**
- * 旧の担当（hooks.json の defaults・places）から、そのときの実効の状態を写した選択を作る（純粋。ADR 0338「移行」）。
+ * 旧の担当（hooks.json の defaults・places）から、そのときの実効の状態を写した選択を作る（純粋。「移行」）。
  *   任せる: 定義は元の集合のまま。登録は off = targets（動いていなかった）。互換は native
  *   そろえる: Pleiad が止めていた定義（nativeFate が stopped）は元のエージェントを off、作業場所も off、登録は targets のまま（defaults の disabled は unused）。
  *            ただし Devin へは届いていなかったので、Devin へ向けた登録は Devin を off。Grok の互換は off、
@@ -806,7 +806,7 @@ export function createHooksAgents({ dataDir, hooksConfig, plyHooks, platform = p
     }
   }
   /**
-   * 形式 1 → 2（ADR 0115 と同じ手順。core/context-settings.mjs の migrate）: バックアップ（hooks-agents.v1-backup.json。既にあれば残す）→ 移す →
+   * 形式 1 → 2（と同じ手順。core/context-settings.mjs の migrate）: バックアップ（hooks-agents.v1-backup.json。既にあれば残す）→ 移す →
    * 全体とどの場所でも、どの行でも同じ選択かを確かめる → 一時ファイルに書いて読み直して確かめる → 元が変わっていなければ置き換える。
    * 確かめられなければ何も書かず、読めない扱い（UNREADABLE・migration: true）。ターンは断り、一覧は直す操作を出す
    */
@@ -1323,7 +1323,7 @@ export function createHooksAgents({ dataDir, hooksConfig, plyHooks, platform = p
       const byAgent = Object.fromEntries(UNIFY_TARGETS.map(A => [A, publicCell(cells[A].get(row.key) ?? { state: 'off', mode: 'none' })]));
       const pressable = !(row.scope === 'managed' || row.kind === 'grokOwn');
       const rowOn = Object.values(byAgent).some(c => c.state === 'on');
-      // 行のスイッチの向きは「切れるオンがあるか」で決める（鍵つきでオンのマスが残っていても押せる。ADR 0337 §決定 4）
+      // 行のスイッチの向きは「切れるオンがあるか」で決める（鍵つきでオンのマスが残っていても押せる）
       const view = rowSwitchView(inv, s, eff.skip, row, before);
       const plan = rowSwitchPlan(inv, s, eff.skip, row, view.nextOn, before);
       const lock = plan.lock ?? null;

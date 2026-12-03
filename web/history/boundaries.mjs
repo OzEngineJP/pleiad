@@ -17,7 +17,7 @@ export function createHistoryBoundaries(dependencies) {
   }
 
   /**
-   * 「記録から組み立て直しました」の区切り（ADR 0287）。畳んだときは 1 行、開くと渡した内訳（発言・索引・直近のやりとりの数と
+   * 「記録から組み立て直しました」の区切り。畳んだときは 1 行、開くと渡した内訳（発言・索引・直近のやりとりの数と
    * ファイル・コマンドの先頭のいくつか）と、「渡した全文を開く」（handoff-<sha>.json。Pleiad の記録の写し）を出す。
    * エージェントが前の会話を受け付けず、記録を新しい会話へ引き継いで送り直した区切り（kind: recover。docs/multi-backend.md §2.8）は、その旨の 1 行にする
    */
@@ -27,7 +27,7 @@ export function createHistoryBoundaries(dependencies) {
     return m;
   }
 
-  /** 画面に描く提示。本文が印のままの提示（ADR 0182）には、本文を取る URL が使う会話の id を足す */
+  /** 画面に描く提示。本文が印のままの提示には、本文を取る URL が使う会話の id を足す */
   function paintable(p) {
     const e = savedEvent(p);
     return p?.lazy ? { ...e, lazy: { ...p.lazy, sessionId: state.current } } : e;
@@ -58,7 +58,7 @@ export function createHistoryBoundaries(dependencies) {
     paintContextStrip();
   }
 
-  /** 記録からの組み立て直しの区切り（contextRebuild イベント。ADR 0287）。ほかの会話の分は捨てる */
+  /** 記録からの組み立て直しの区切り（contextRebuild イベント）。ほかの会話の分は捨てる */
   function acceptRebuild(event) {
     if (event.sessionId !== state.current) return;
     if (event.phase === 'start') state.rebuildPhase = event;

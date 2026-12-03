@@ -1,7 +1,7 @@
-// 委譲の子の再試行の待ちと上限（ADR 0229）を、fake バックエンドでサーバー全体を通して確かめる（LLM は呼ばない）。
+// 委譲の子の再試行の待ちと上限を、fake バックエンドでサーバー全体を通して確かめる（LLM は呼ばない）。
 //   - "retry-wait limit <秒> gate:<名前>": OpenCode が上限のあと再試行を待っている形（activity retrying）。タスクは waiting、依頼元へ 1 回知らせ、明ければ完了
 //   - "retry-wait error <秒> gate:<名前>": 一時的な失敗の短い待ち。running のままで、依頼元を起こさない
-//   - "limit <resetsAt>": 上限で止まった子。failed に limit を残し、完了通知に解除の見込み。ply_task_send は解除の前でもふつうに走る（ADR 0352）
+//   - "limit <resetsAt>": 上限で止まった子。failed に limit を残し、完了通知に解除の見込み。ply_task_send は解除の前でもふつうに走る
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

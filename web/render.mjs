@@ -327,7 +327,7 @@ const TOOL_LABEL = {
   mcp__ply_browser__fill_secret: t("timeline.tool.label.fillSecret"),
 };
 
-/** ログイン情報の入力（ply_browser の fill_secret。ADR 0217）。値は入力にも結果にも無い。何を入れたかと、結果の文（項目の名前とサイト）だけ */
+/** ログイン情報の入力（ply_browser の fill_secret）。値は入力にも結果にも無い。何を入れたかと、結果の文（項目の名前とサイト）だけ */
 function drawFillSecret(head, inp) {
   head.append(textMain(inp.field === "username" ? t("timeline.tool.fillSecret.username") : t("timeline.tool.fillSecret.password")));
   if (inp.selector) head.append(noteSpan(clip(String(inp.selector), 40), String(inp.selector)));
@@ -522,7 +522,7 @@ function updateWhen(card) {
  *        id: tool_use_id を data 属性に持たせる（後から結果を突き合わせるため）
  *        open: 折りたたみを開いた状態で作る / compact: 余白を詰める
  *        at・startedAt: 始まりの時刻（サーバーの時計か ISO）/ endAt: 終わりの時刻
- *        lazyInput: input が頭だけのとき（ADR 0335）の { sessionId, id, sig, size?, change? }（web/tool-input-lazy.mjs の lazyInputOf）。
+ *        lazyInput: input が頭だけのときの { sessionId, id, sig, size?, change? }（web/tool-input-lazy.mjs の lazyInputOf）。
  *          行は頭だけの input で描き、開かれたら全文を取って開いた中身を描き直す。change は行の右端の量をサーバーが全文から数えたもの
  * @returns {HTMLElement}
  */
@@ -832,7 +832,7 @@ export function applyToolResult(node, result, deferred = false) {
   node.toolResultText = body;
   // 人が承認を拒否したツールは失敗ではない（✕ にせず、見出しの「✕ n」にも数えない。web/client.mjs の rowApprovalCard が印を付ける）
   const denied = node.dataset?.denied === "1";
-  // コンピューターの操作は、止めた・断った・待っているを失敗に数えない（印の行の state。ADR 0073）
+  // コンピューターの操作は、止めた・断った・待っているを失敗に数えない（印の行の state）
   const computer = isComputerTool(tool) ? computerInfo(result) : null;
   const isError = (computer ? computer.state === "failed" : Boolean(result?.isError ?? result?.is_error)) && !denied;
   const cut = Boolean(result?.truncated);

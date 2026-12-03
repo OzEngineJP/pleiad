@@ -1,4 +1,4 @@
-// 座標（ADR 0173 §8）。単位は CoreGraphics のグローバル座標の point（主ディスプレイの左上が原点、y は下向き）。
+// 座標。単位は CoreGraphics のグローバル座標の point（主ディスプレイの左上が原点、y は下向き）。
 // 撮る範囲と出力の大きさは main（desktop/computer/mac.cjs）が決めて渡す。ここは受け取った値の検査と、ディスプレイの中の座標への変換だけ。
 import Foundation
 

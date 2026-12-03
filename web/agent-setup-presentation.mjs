@@ -46,7 +46,7 @@ export function createAgentSetupPresentation({
         // 行は初回の案内・会話の中の一覧と同じ部品（web/agent-row.mjs）。ここだけが持つ操作（ログアウト・状態を確認・接続）は行の右の列へ足す
         const rowEl = agentRows.build(rowAgent(b), { near: plan.near });
         const actions = rowEl.querySelector(".ar2-a");
-        // 接続先の一覧を持つエージェント（アカウント・互換）。持たない Devin の頭の行は今のまま（ADR 0359。Antigravity は 2 つ目以降のアカウントを持つので Claude・Codex と同じ）
+        // 接続先の一覧を持つエージェント（アカウント・互換）。持たない Devin の頭の行は今のまま（Antigravity は 2 つ目以降のアカウントを持つので Claude・Codex と同じ）
         const accounts = b.capabilities?.accounts && st.installed !== false;
         const endpoints = b.capabilities?.compatEndpoints && st.installed !== false;
         const conns = st.installed !== false && Boolean(accounts || endpoints || b.defaultConnectionLabel);
@@ -91,7 +91,7 @@ export function createAgentSetupPresentation({
           actions.append(connect);
         }
         card.append(rowEl);
-        // 使っているアカウントと CLI の在り処（あるものだけ。版は説明の title に出す。ADR 0212）。接続先の一覧を持つエージェントのメールは CLI のログインのカードへ
+        // 使っているアカウントと CLI の在り処（あるものだけ。版は説明の title に出す）。接続先の一覧を持つエージェントのメールは CLI のログインのカードへ
         const meta = el("div", "agent-meta");
         if (!conns && st.loggedIn && st.account) meta.append(el("span", "acct", st.account));
         if (st.cliPath) {

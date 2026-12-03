@@ -22,7 +22,7 @@ class PleiadApp : Application() {
     /** Pleiad Plus sign-in. */
     val plus: PlusManager by lazy { PlusManager(this, log = { Log.i("Pleiad", it) }) }
 
-    /** The notification lines and what arrives on them (ADR 0086). Started by [NotifyService]; idle until notifications are on. */
+    /** The notification lines and what arrives on them. Started by [NotifyService]; idle until notifications are on. */
     val notifyHub: NotifyHub by lazy {
         NotifyHub(device.store, device.loop, BuildConfig.VERSION_NAME, deviceName(), NotifyPresenter(this), log = { Log.i("Pleiad", it) },
             plusIdToken = { plus.currentIdToken() }, plusTicket = ::relayTicket)

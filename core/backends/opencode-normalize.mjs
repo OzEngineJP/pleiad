@@ -78,7 +78,7 @@ export function errorOf(error, now = Date.now()) {
   return { name, message, aborted: ['MessageAbortedError','aborted'].includes(name), auth: ['ProviderAuthError','provider.auth'].includes(name), limited, ...(resetsAt ? { resetsAt } : {}) };
 }
 
-// 再試行の待ちのうち、待っても今は通らない上限（ADR 0229）。action.reason は OpenCode が付ける理由
+// 再試行の待ちのうち、待っても今は通らない上限。action.reason は OpenCode が付ける理由
 // （free_tier_limit = Zen の無料枠、account_rate_limit = Go の枠。next がその枠の解ける時刻）
 const DEFINITE_REASONS = new Set(['free_tier_limit', 'account_rate_limit']);
 // action の無い再試行でも、文言が枠の使い切り・残高不足を言うものは同じ扱い。"Rate limit exceeded"・"Too Many Requests" は含めない
@@ -227,7 +227,7 @@ export function createTurnMapper({ sessionId, emit, onUserMessage = () => {}, on
           return false;
         }
         case 'session.status':
-          // 再試行の待ち（ADR 0229）。人の応答を待つ waiting とは別の状態で、次の再試行の時刻と回数を添える。
+          // 再試行の待ち。人の応答を待つ waiting とは別の状態で、次の再試行の時刻と回数を添える。
           // 待っても通らない上限なら覚えておき、呼ぶ側がターンを止める
           if (p.status?.type === 'retry') {
             retrying = retryOf(p.status);

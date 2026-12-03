@@ -1,4 +1,4 @@
-// Claude のログインの期限切れ（401。#53・ADR 0212）。
+// Claude のログインの期限切れ（401。#53）。
 //   - normalize: assistant の error: 'authentication_failed' と、result の is_error・api_error_status: 401 から印（authFailed）を作る
 //   - claude バックエンド: 失敗の turnResult に kind: 'auth' と pristine（ツールも本文もまだ出ていない）を付ける。印が無くても文面で拾う
 //   - server（fake の台本 "fail-auth"）: auth（cli / connectorsLogin）と backend を添える。設定の行の expired・cliPath・cliVersion、印の消え方
@@ -111,7 +111,7 @@ export default async function (t) {
     t.ok('取り消した後は次のログインを始められる（待ちが残らない）', (await auth.status()).pending !== true);
   }
 
-  // ---- 1d. Claude のアカウント（Pro・Max）の認可の URL（claude.com）も画面へ出す（CLI 2.1.303 の CLAUDE_AI_AUTHORIZE_URL。ADR 0243）
+  // ---- 1d. Claude のアカウント（Pro・Max）の認可の URL（claude.com）も画面へ出す（CLI 2.1.303 の CLAUDE_AI_AUTHORIZE_URL）
   {
     let loginChild = null;
     const auth = createClaudeAuth((args) => {
@@ -167,7 +167,7 @@ export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-auth-expired-'));
   const cliDir = path.join(scratch, 'cli-config');
   await fs.mkdir(cliDir, { recursive: true });
-  // 登録したアカウント（専用フォルダでログイン済み。ADR 0353）
+  // 登録したアカウント（専用フォルダでログイン済み）
   const accountId = await seedClaudeAccount(path.join(scratch, 'data'), '仕事用');
   const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', CLAUDE_CONFIG_DIR: cliDir, ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')) },
     dataDir: path.join(scratch, 'data') });
@@ -213,7 +213,7 @@ export default async function (t) {
     t.ok('ほかの失敗には auth を添えず、期限切れにもしない', plain?.outcome === 'error' && !plain.kind && !plain.auth && !(await status()).expired, JSON.stringify(plain));
     t.ok('ほかの失敗は中断にしない（今のまま）', ends.get(sessionId)?.interrupted == null && (await loaded(sessionId)) === null, JSON.stringify(ends.get(sessionId)));
 
-    // Pleiad の Claude のアカウント（専用フォルダのログイン）を使う会話（ADR 0353）
+    // Pleiad の Claude のアカウント（専用フォルダのログイン）を使う会話
     const { sessionId: tokenSession } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
     await c.cmd('setTurnSettings', { sessionId: tokenSession, account: accountId });
     const tokenFailed = await failure(tokenSession, 'fail-auth');
@@ -263,7 +263,7 @@ export default async function (t) {
     }
   }
 
-  // ---- 4. 待っているログインをやめる（fake のログインを遅らせる）。ほかの窓は cancelled のイベントで待ちを畳む（ADR 0243）
+  // ---- 4. 待っているログインをやめる（fake のログインを遅らせる）。ほかの窓は cancelled のイベントで待ちを畳む
   {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-auth-cancel-'));
     const slow = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_LOGIN_MS: '20000' }, dataDir: dir });
@@ -288,7 +288,7 @@ export default async function (t) {
     }
   }
 
-  // ---- 5. 時間切れ・失敗は、どの窓にも error のイベントで届く（時間切れは code: TIMEOUT。カードの中に一文を出す。ADR 0243）
+  // ---- 5. 時間切れ・失敗は、どの窓にも error のイベントで届く（時間切れは code: TIMEOUT。カードの中に一文を出す）
   for (const [fail, code] of [['timeout', 'TIMEOUT'], ['fake: boom', undefined]]) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-auth-fail-'));
     const srv = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_LOGIN_FAIL: fail }, dataDir: dir });

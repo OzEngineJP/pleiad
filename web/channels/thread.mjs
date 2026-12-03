@@ -1,4 +1,4 @@
-// スレッド（W3。docs/design-system.md「スレッドの空間モデル」、ADR 0111）。
+// スレッド（W3。docs/design-system.md「スレッドの空間モデル」）。
 // 実体は bot の作業の会話なので、Chats の会話と同じ画面の形にする: 見出し（入口は目次・git・内蔵ブラウザー）・投稿の列・入力欄。
 //   根の投稿 → 返信。bot の返事は進捗のチェックリストを同じ投稿の編集で更新（S4 が畳んだターンの投稿）、道具は「道具 n 件」の折りたたみ
 //   （Chats と同じ Bundle）、可視化は投稿の中にインライン、ファイルのリンク・HTML・ブラウザーは右パネル（host.filePreview）。
@@ -44,7 +44,7 @@ const NEAR_BOTTOM = 80;
 const LIVE = new Set(['working', 'waiting']);
 // 選択肢への返事に使う英数字 1 字を拾う。全角と末尾の句点も受け付ける。
 const isShortChoice = (text) => /^[a-z0-9][.。]?$/i.test(text.trim().normalize('NFKC'));
-/** 書きかけの流し（ADR 0367）に使う出来事。replay のときは使わない */
+/** 書きかけの流しに使う出来事。replay のときは使わない */
 const STREAM_TYPES = new Set(['text.delta', 'text.end', 'tool.start', 'turnEnd']);
 
 /** スレッドの題: 根の投稿の最初の行（先頭の @ の呼びかけは外す） */
@@ -146,7 +146,7 @@ export function createThread(host) {
     questionBox.querySelector('button')?.focus();
     return null;
   }
-  // 入力欄は Chats の会話と同じ部品（web/channels/thread-composer.mjs。ADR 0157）。宛先は本文の @ だけ（ADR 0362）
+  // 入力欄は Chats の会話と同じ部品（web/channels/thread-composer.mjs）。宛先は本文の @ だけ
   let voiceView = null;
   const composer = createThreadComposer({
     host,
@@ -371,7 +371,7 @@ export function createThread(host) {
   }
   document.addEventListener('visibilitychange', () => { syncWatch(); if (watching()) markRead(); });
 
-  // ---------------------------------------------------------------- 書きかけの流し（ADR 0367）
+  // ---------------------------------------------------------------- 書きかけの流し
   // 開いているスレッドの bot の返事の書きかけを、保存より先に流してもらう。サーバーの接続の「スレッド」の枠（watchSession の slot: 'thread'）。
   // 見ている間だけ宣言し、閉じた・別のスレッドを開いた・Chats へ移った・隠れたら外す。宣言の返事に、いま書いている途中の分の写しが入っている
   let watched = '';     // 宣言しているスレッド（`channelId\nthreadId`）。空は宣言なし
@@ -447,7 +447,7 @@ export function createThread(host) {
   function threadReadOnly() {
     return Boolean(S.thread?.deletedBot && !Object.keys(S.thread.sessions ?? {}).some(id => S.bots.has(id)));
   }
-  /** 入力欄の `@名前` を顔＋名前の塊にする bot（今ある bot の全員。メンバーでない bot も、書けば投稿のときメンバーに足される。ADR 0362） */
+  /** 入力欄の `@名前` を顔＋名前の塊にする bot（今ある bot の全員。メンバーでない bot も、書けば投稿のときメンバーに足される） */
   const allBots = () => [...S.bots.values()].filter((b) => !b.plain);
   /** @ の一覧に出す bot: チャンネルのメンバー。メンバーがまだいないチャンネルは、いる bot の全員（選べば投稿のときメンバーに足される） */
   const callableBots = () => (memberBots().length || S.channel?.kind !== 'channel' ? memberBots() : allBots());
@@ -515,7 +515,7 @@ export function createThread(host) {
   }
 
   /**
-   * @ の無い返信を受ける bot（サーバーの宛先の決まりと同じ。ADR 0117・0362）。DM はその bot、スレッドは作業中の 1 体 →
+   * @ の無い返信を受ける bot（サーバーの宛先の決まりと同じ）。DM はその bot、スレッドは作業中の 1 体 →
    * 最後に答えた bot → 会話を持つ bot。いなければ null（チャンネルでまだ bot が答えていないスレッドは、誰も起きない）
    */
   function receiver() {
@@ -616,7 +616,7 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 投稿 1 件
   /**
-   * ターンの投稿の作業ログ（ADR 0117）: 返事の下に畳んで残す、独り言・終わりの報告の文と道具の行。会話の履歴から（まだ読んでいなければ無し）。
+   * ターンの投稿の作業ログ: 返事の下に畳んで残す、独り言・終わりの報告の文と道具の行。会話の履歴から（まだ読んでいなければ無し）。
    * 開いている・閉じているは、作り直しても同じ要素を使って保つ
    */
   function logSlot(p) {
@@ -971,7 +971,7 @@ export function createThread(host) {
       node?.classList.remove('menu-open');
     });
   }
-  // ---------------------------------------------------------------- 送り直し（ADR 0157 の 4.5、ADR 0178。Chats と同じ「編集中」の入力欄。web/composer/edit-mode.mjs）
+  // ---------------------------------------------------------------- 送り直し（Chats と同じ「編集中」の入力欄。web/composer/edit-mode.mjs）
   const resendId = () => `rs-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
   /** 元の返信と、送り直すと消えるものの見立て。根（先頭）と、無い投稿は null */
   function resendTarget(id) {
@@ -1039,7 +1039,7 @@ export function createThread(host) {
       return true;
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
-  // ---------------------------------------------------------------- 送信待ち（ADR 0157 の F12）
+  // ---------------------------------------------------------------- 送信待ち
   let pendingTimer = 0;
   async function refreshPending() {
     clearTimeout(pendingTimer);
@@ -1084,7 +1084,7 @@ export function createThread(host) {
     afterPosts();
   }
 
-  // ---------------------------------------------------------------- 分岐（ADR 0157 の 4.4）
+  // ---------------------------------------------------------------- 分岐
   async function branchFrom(p) {
     if (threadReadOnly()) return;
     try {
@@ -1157,7 +1157,7 @@ export function createThread(host) {
   function goTo(p) {
     flashPost(postElement(p.id));
   }
-  /** 通知の一覧（ADR 0149）から開いたとき、着いたら送って輪を付ける投稿。読み込みが済んでから flushReveal が使う */
+  /** 通知の一覧から開いたとき、着いたら送って輪を付ける投稿。読み込みが済んでから flushReveal が使う */
   let pendingReveal = null;
   async function flushReveal() {
     if (!pendingReveal || !S.ready) return;
@@ -1312,7 +1312,7 @@ export function createThread(host) {
       paintPendingPerms();
       paintStop();
     },
-    // 書きかけの流し（ADR 0367）。スレッドの枠を宣言している間だけサーバーから届く。replay（会話を読み直した流し直し）は使わない（宣言の返事の写しがある）
+    // 書きかけの流し。スレッドの枠を宣言している間だけサーバーから届く。replay（会話を読み直した流し直し）は使わない（宣言の返事の写しがある）
     'text.delta': (ev) => streams.event(ev),
     'text.end': (ev) => streams.event(ev),
     'tool.start': (ev) => streams.event(ev),

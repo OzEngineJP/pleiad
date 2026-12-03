@@ -312,7 +312,7 @@
     } catch {}
   }
 
-  // ── notifications while away (ADR 0086) ──
+  // ── notifications while away ──
   // Settings are per device and live natively (the notification service reads them); the host is told by the service.
   // Turning on asks for the notification permission then (never at install) and starts the service.
 

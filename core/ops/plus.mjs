@@ -63,7 +63,7 @@ export const plusOps = [
   defineOp({
     id: 'plus.syncReset', summary: 'agent:ops.plus.syncReset.summary', risk: 'write',
     riskReason: 'At the storage limit only, deletes the synced content on the server and starts over from this PC (other PCs follow automatically); only the settings screen on the host PC can call it, behind its own confirm (not on MCP or the CLI)',
-    // 容量の上限のときだけ通す（ADR 0346）。ほかのときは 409 NOT_QUOTA
+    // 容量の上限のときだけ通す。ほかのときは 409 NOT_QUOTA
     input: z.object({}),
     surfaces: { ui: true, mcp: false, cli: false },
     hostScreenOnly: true,
@@ -73,7 +73,7 @@ export const plusOps = [
       return ctx.plus.syncReset();
     }),
   }),
-  // 受け入れ待ち（ADR 0250）: ほかの PC から届いた skill・指示ファイル。中身を見せるので画面だけの口にする（MCP・CLI に出さない）。
+  // 受け入れ待ち: ほかの PC から届いた skill・指示ファイル。中身を見せるので画面だけの口にする（MCP・CLI に出さない）。
   // 取り込む・捨てるは ~/.claude などに書くので、この PC の画面だけ（つないだ端末からは呼べない）
   defineOp({
     id: 'plus.syncInbox', summary: 'agent:ops.plus.syncInbox.summary', risk: 'read',

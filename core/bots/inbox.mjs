@@ -1,4 +1,4 @@
-// bot へ届ける前の出来事の保存（S4。ADR 0109）。<data>/channels/inbox.json = { version: 1, items: InboxItem[] }。
+// bot へ届ける前の出来事の保存（S4）。<data>/channels/inbox.json = { version: 1, items: InboxItem[] }。
 // 投稿から bot を起こすとき、まずここへ `pending` で保存してから会話へ渡す（保存できなければ受け付けない。委譲のタスクと同じ）。
 // 状態: pending（未送）→ delivering（渡している最中）→ sent（渡った）/ unknown（結果が分からない。自動では送り直さない）。
 // 起動時は、引き継いだターンに属さない delivering を unknown にして、pending を配り直す（recover）。
@@ -6,11 +6,11 @@
 //   createInboxStore({ dir, now }) → { load, add, list, mark, remove, recover }
 //     add({ sessionId, botId, channelId, threadId, postId, caller?, reply?, inner?, heard?, heardTo?, reaction?, nextAction? }): Promise<InboxItem>
 //       nextAction は、人の投稿を名前指定または DM の直接の依頼として届けた印
-//       heard = @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける（包みに heard="true"。返事をするかは bot が決める。ADR 0128）
-//       heardTo = 聞こえた投稿が誰との話の続きか（bot の id。包みに to="<bot の名前>"。heard のときだけ。ADR 0128 の追記）
-//       reaction = bot の投稿（postId）に付いたリアクション { emoji, by: Author, byKey, at, quiet? }。quiet なら配らず、次に起きたときに一緒に渡す（ADR 0109 の追記）
+//       heard = @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける（包みに heard="true"。返事をするかは bot が決める）
+//       heardTo = 聞こえた投稿が誰との話の続きか（bot の id。包みに to="<bot の名前>"。heard のときだけ）
+//       reaction = bot の投稿（postId）に付いたリアクション { emoji, by: Author, byKey, at, quiet? }。quiet なら配らず、次に起きたときに一緒に渡す
 //       caller = 起こした投稿を書いた bot の id（その会話のターンが終わったとき返事を返す相手）、reply = 呼んだ bot への返事として届ける投稿を書いた bot の id、
-//       inner = 自分の心拍から起きた出来事（postId は null。{ why, text, actSeq?, taint? }。途中送信せず、新しいターンで <pleiad-inner> として渡す。ADR 0126）
+//       inner = 自分の心拍から起きた出来事（postId は null。{ why, text, actSeq?, taint? }。途中送信せず、新しいターンで <pleiad-inner> として渡す）
 //     list({ sessionId?, status?, channelId?, threadId? }): Promise<InboxItem[]>      … 保存順
 //     mark(ids, status, extra?): Promise<InboxItem[]>                                  … 変わったもの
 //     remove(ids): Promise<number>

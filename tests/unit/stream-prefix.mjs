@@ -9,7 +9,7 @@ export const title = "閉じた発言の後もストリーミング本文の先�
 
 export default async function (t) {
   // 実際のクライアント関数を実行し、状態遷移による先頭断片の消失を検出する。
-  const source = readClientAndLiveTurn();   // 進行中のターンは web/live-turn.mjs（ADR 0319 段 6-3）
+  const source = readClientAndLiveTurn();   // 進行中のターンは web/live-turn.mjs（-3）
   const functions = ["appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl"].map(name => {
     const body = cutFunction(source, name);
     if (!body) throw new Error(`Missing client function: ${name}`);

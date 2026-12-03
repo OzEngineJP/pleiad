@@ -1,4 +1,4 @@
-// アプリごとの専用の出どころと、開いているファイルの変化の見張り（ADR 0295 の 3・6・7）。
+// アプリごとの専用の出どころと、開いているファイルの変化の見張り。
 //   - core/isolated-origins.mjs: page-secrets の作り直しと持続・束とフォルダーの印・Host の検査・port が替わった URL の付け替え
 //   - core/page-watch.mjs: ファイル・フォルダーの登録・直下の子の変化・まとめて 1 回・会話ごとの消去
 import fs from 'node:fs/promises';

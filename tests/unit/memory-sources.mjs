@@ -1,5 +1,5 @@
 // 記憶に書く内容と出どころの検査（core/memory/guard.mjs）と、memory.* の操作（core/ops/memory.mjs）: 人の発言・taint・AI だけの根拠・墓石・長さ・注入らしい文・
-// 主体（人・bot・ほかの会話の AI・束縛なし）・層の範囲・危険度（write は読み取りモードでも書ける・edit は読み取りモードで断る・forget は承認）。ADR 0110
+// 主体（人・bot・ほかの会話の AI・束縛なし）・層の範囲・危険度（write は読み取りモードでも書ける・edit は読み取りモードで断る・forget は承認）。
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -259,7 +259,7 @@ export default async function (t) {
     t.ok('特定の継続語を含まない実在の人の引用で write が通る', neutralWrite.sources.length === 1 && neutralWrite.sources[0].quote === Q_NEUTRAL);
     t.ok('実在しない発言の引用は write で引き続き拒否する', await code(() => svc.write({ layer: BOT, text: '引用が一致しない記憶', sources: [post('p_neutral01', '実際には書かれていない引用です')] }, owl, ctx)) === 'MEMORY_SOURCE:quote');
 
-    // (d) bot が 1 ターンに書く件数に上限は無い（全 bot 共通の記憶と一緒に、1 ターン 5 件の上限もなくなった。ADR 0385）
+    // (d) bot が 1 ターンに書く件数に上限は無い（全 bot 共通の記憶と一緒に、1 ターン 5 件の上限もなくなった）
     t.ok('S-1(d): bot は 1 ターンに自分の層へ何件でも書ける（7 件書いても断られない）', await (async () => {
       for (let i = 0; i < 7; i++) await svc.write({ layer: BOT, text: `bot の層のメモ その${i}`, sources: g }, owl, ctx);
       return svc.store.entries(BOT).filter((e) => e.text.startsWith('bot の層のメモ')).length === 7;
@@ -311,7 +311,7 @@ export default async function (t) {
       && (await edit({ by: 'human', via: 'ui', local: true }, { id: human, text: '人が自分で直す' })).ok === true && asked.length === 1);
     t.ok('S-1(e): 同じ本文のままの edit（変わらない）は承認なし', (await edit(agentP('sbot'), { id: human, text: '人が自分で直す', sources: g })).ok === true && asked.length === 1);
 
-    // ADR 0118: 種類・重み。AI の重み 3 は、やめたこと・約束・決めたこと、または人の強い合図（「〜ないでほしい」「覚えて」など）があるときだけ
+    // 種類・重み。AI の重み 3 は、やめたこと・約束・決めたこと、または人の強い合図（「〜ないでほしい」「覚えて」など）があるときだけ
     const plain = [message('u1', Q_TEST)];
     // 会話ごとに分けて書く
     const w = async (args, author = owl, c = { ...ctx, sessionId: `sw-${args.text}` }) => svc2.write({ layer: BOT, ...args }, author, c);

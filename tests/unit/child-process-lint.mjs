@@ -1,4 +1,4 @@
-// 子を起こす API の lint（ADR 0270 の規則 ①。tests/lint-child-process.mjs のラチェット）と、その自己診断。
+// 子を起こす API の lint（tests/lint-child-process.mjs のラチェット）と、その自己診断。
 // 長く生きる子は保持役でしか起こさない。直読みは口と lint 内の固定例外に限る。
 import { lintRepo, selftest, MOUTH, SPAWN_CHILD_EXCEPTIONS } from '../lint-child-process.mjs';
 

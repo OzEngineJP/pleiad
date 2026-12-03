@@ -1,9 +1,9 @@
-// 登録した Claude アカウントのコネクターの認証（ADR 0340・0350・0351。専用フォルダ方式だけ）。LLM も本物の CLI も本物の資格情報も使わない。トークン・メール・組織の id はすべて偽の値。
+// 登録した Claude アカウントのコネクターの認証（専用フォルダ方式だけ）。LLM も本物の CLI も本物の資格情報も使わない。トークン・メール・組織の id はすべて偽の値。
 //   1. 版の確認（supportedConnectorVersions）
 //   2. 設定の反映（projectProfile）: 許可した項目だけ・既存の値を上書きしない・冪等（変わらなければ書かない）・元の ~/.claude.json を変えない・認証や組織の情報を写さない
 //   3. 認証の解決: 成功の形（トークンを渡さない・CLAUDE_CONFIG_DIR だけ）・止める条件ごとの失敗（OS・ssh・別の認証の環境変数・履歴の場所・版・ログイン・準備）・
 //      止めた理由に秘密が出ない・process.env を変えない・親の認証の環境変数は子へ渡さない（claudeOwnDirEnv）
-//   4. 起動の記録（オン・オフ）: どちらも専用フォルダ（トークンなし）。差はオフの ENABLE_CLAUDEAI_MCP_SERVERS=false だけ。互換接続は同じ（ADR 0353）
+//   4. 起動の記録（オン・オフ）: どちらも専用フォルダ（トークンなし）。差はオフの ENABLE_CLAUDEAI_MCP_SERVERS=false だけ。互換接続は同じ
 //   5. 入口の設定: 未設定・オフ・別アカウント・壊れた設定はオフとして読み、書かない・保存済みの mode は読まない・キャッシュのキー
 //   6. server の配線（オン・オフとも専用フォルダの認証を付ける）・認証側はネットワークも更新用トークンも使わない
 //   7. 設定 › 外部 MCP のコネクターの一覧（connectorListProbe）: 会話と同じ組み立て・止める条件はログイン中へ戻らない
@@ -35,7 +35,7 @@ const EMAIL = 'fake.person@example.invalid';
 const ORG = 'fake-org-uuid-0000-1111-2222';
 const SECRETS = [ACCESS, EMAIL, ORG, FAKE.registered];
 const leaked = text => SECRETS.filter(s => String(text).includes(s));
-/** 401 のとき保存された資格情報・ホストのトークン・別の出どころへ乗り換える道を開く指定（CLI 2.1.322。ADR 0340）。確かめから外すと落ちることを 1 つずつ確かめる */
+/** 401 のとき保存された資格情報・ホストのトークン・別の出どころへ乗り換える道を開く指定（CLI 2.1.322）。確かめから外すと落ちることを 1 つずつ確かめる */
 const SWITCH_ON_401 = ['ANTHROPIC_UNIX_SOCKET', 'CLAUDE_CODE_REMOTE_SESSION_ID', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
   'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST', 'CLAUDE_CODE_HOST_AUTH_ENV_VAR', 'CLAUDE_CODE_HOST_CREDS_FILE', 'CLAUDE_BG_AUTH_SNAPSHOT_PATH'];
 const SWITCH_VALUE = 'fake-switch-value-SSSS-0011';
@@ -283,7 +283,7 @@ export default async function (t) {
         JSON.stringify(process.env) === savedProcessEnv && leaked(consoleLines.join('\n')).length === 0 && consoleLines.length === 0, consoleLines.slice(0, 2).join(' | ').slice(0, 120));
     }
 
-    // ---------------------------------------------------------------- 4. 起動の記録（オン・オフ）— どちらも専用フォルダ。差はオフの ENABLE_CLAUDEAI_MCP_SERVERS だけ（ADR 0353）
+    // ---------------------------------------------------------------- 4. 起動の記録（オン・オフ）— どちらも専用フォルダ。差はオフの ENABLE_CLAUDEAI_MCP_SERVERS だけ
     if (!canLink) t.skip('登録したアカウントの起動の記録（Windows でファイルのシンボリックリンクを作る権限が無い。専用フォルダの準備に要る）');
     else {
       const labels = ['plain/registered/none', 'parentOauth/registered/none', 'configDir/registered/none', 'emptyOauth/registered/none', 'undefinedOauth/registered/none', 'plain/registered/compat'];
@@ -523,7 +523,7 @@ export default async function (t) {
       try {
         const prepareCalls = [];
         const connectors = { identity: OWN_DIR, prepare: async o => { prepareCalls.push(o); return { env: { CLAUDE_CONFIG_DIR: 'FAKE_OWN' } }; } };
-        // 登録したアカウントは入口（配線）が専用フォルダの認証（ownDir）を付けて作る。トークンは持たない（ADR 0353）
+        // 登録したアカウントは入口（配線）が専用フォルダの認証（ownDir）を付けて作る。トークンは持たない
         const on = { id: ACCOUNT_ID, name: 'fake-account', ownDir: connectors, connectors };
         const args = { cwd: path.join(tmp, 'work'), card: { held: true }, source: { write() {} } };
         const r = await claudeBackend.forAccount(on).adoptTurn(args);
@@ -758,7 +758,7 @@ export default async function (t) {
         const late = await resolved.ownDir.prepare({ cwd: tmp }).then(() => null, x => x);
         t.ok('settings.json の確かめ: 解決のあとに別の認証が書かれても、起動の直前（prepare）で止める。メッセージに値を出さない', late?.code === 'connectors-env' && !late.message.includes(SETTING_SECRET) && leaked(late.message).length === 0, `late=${late?.code}`);
       } else t.skip('settings.json の確かめ: 起動の直前（prepare）の止め方（Windows でファイルのシンボリックリンクを作る権限が無い）');
-      // 401 で乗り換える道を開く指定（ADR 0340）: settings.json の env にあっても（小文字の名前でも）env で止める
+      // 401 で乗り換える道を開く指定: settings.json の env にあっても（小文字の名前でも）env で止める
       const switchBad = [];
       for (const name of SWITCH_ON_401) {
         for (const key of [name, name.toLowerCase()]) {

@@ -29,7 +29,7 @@ export default async function (t) {
     await fs.writeFile(path.join(src, 'remote', 'secrets.json'), 'SECRET');
     await fs.writeFile(path.join(src, 'mcp-secrets.json'), 'SECRET');
     await fs.writeFile(path.join(src, 'claude-account-secrets.json'), 'SECRET');
-    // 秘密情報と変数（ADR 0217）の値・その書きかけ・項目の一覧。`*-secrets.json` の形に当たらない名前
+    // 秘密情報と変数の値・その書きかけ・項目の一覧。`*-secrets.json` の形に当たらない名前
     await fs.writeFile(path.join(src, 'secret-values.json'), 'SECRET');
     await fs.writeFile(path.join(src, 'secret-values.json.0a1b.tmp'), 'SECRET');
     await fs.writeFile(path.join(src, 'secrets.json'), 'SECRET');
@@ -44,7 +44,7 @@ export default async function (t) {
     await fs.mkdir(path.join(src, 'conversations'));
     await fs.writeFile(path.join(src, 'conversations', 'a.json'), '{"messages":[]}');
     await fs.writeFile(path.join(src, 'handoff-abc.json'), '{}');
-    // Devin の写しの置き場の控え（ADR 0336）。名前に secret を含まない認証情報の控えが入る
+    // Devin の写しの置き場の控え。名前に secret を含まない認証情報の控えが入る
     await fs.mkdir(path.join(src, 'devin', 'mcp-off-kept'), { recursive: true });
     await fs.writeFile(path.join(src, 'devin', 'mcp-off-kept', '2026-11-15-ab-x-replaced-credentials.toml'), 'SECRET');
     await fs.mkdir(path.join(src, 'devin', 'sessions'), { recursive: true });

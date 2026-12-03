@@ -1,4 +1,4 @@
-// 外部 MCP の行のスイッチ: オフにする前に使っていたエージェントの組（<dataDir>/context-mcp-was.json）。ADR 0337 §決定 4。
+// 外部 MCP の行のスイッチ: オフにする前に使っていたエージェントの組（<dataDir>/context-mcp-was.json）。
 // 行のスイッチでオンに戻すとき、この組へ戻す。無ければ既定（Pleiad の登録はどのエージェントにも、エージェントの設定は持っているエージェントに）。
 //
 // 設定そのもの（context-scans.json の kinds.mcp.agents）には書かない。そこは strict の形で、知らない項目があると

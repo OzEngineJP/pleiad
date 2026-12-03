@@ -245,7 +245,7 @@ export default withReactHistory(async function (t) {
       && /computerStates\.get\(currentSession\(\)\)/.test(approvals) && /ev\.sessionId === currentSession\(\)/.test(approvals));
     t.ok("permission の computerApp は塊の最新の行か単独のカードに出す", /ev\.computerApp \? approvalApps\(ev\.computerApp\)/.test(approvals)
       && /computerApproval\(ev, computerApp, row\)/.test(approvals) && /computerApproval\(ev, computerApp, null\)/.test(approvals));
-    // 履歴の描画は web/history-pane.mjs へ移した（ADR 0319 段 6-4）。client.mjs と並べて同じ検査をする
+    // 履歴の描画は web/history-pane.mjs へ移した（-4）。client.mjs と並べて同じ検査をする
     const clientAndPane = `${client}\n${readHistoryPane()}`;
     t.ok("履歴を開いたときの塊も kind で分ける（1 件でも塊）", /isComputerTool\(card\.dataset\.tool\) \? "computer" : "tools"/.test(clientAndPane) && /seg\.kind !== "computer"/.test(clientAndPane));
   }

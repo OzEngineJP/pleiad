@@ -1,11 +1,11 @@
 import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
-// 画面のアカウントごとのモデル一覧・表示・選択（ADR 0329）:
+// 画面のアカウントごとのモデル一覧・表示・選択:
 //   - web/delegation-settings.mjs: modelsOf(backend, account) と候補追加メニューのアカウント絞り込み
 //   - web/delegation-routing-view.mjs: routingLine / skippedPhrase / routingFailureView / retryOptions が account を modelName へ渡す
 //   - web/channels/bot-page.mjs: 候補のアカウントごとの語彙とモデルの保存、接続先の再取得。
-//     作るのは 3 段（名前 → 色 → 人格）で bots.create を 1 回だけ呼び、DM へ移る（ADR 0362）
-//     互換の接続先（ADR 0359）: 候補と見出しに接続先の名前、消えた・使えない接続先は一文で知らせる
-//   - web/channels/thread-composer.mjs: 宛先・設定のチップを持たず、語彙を取りに行かない（ADR 0362）
+//     作るのは 3 段（名前 → 色 → 人格）で bots.create を 1 回だけ呼び、DM へ移る
+//     互換の接続先: 候補と見出しに接続先の名前、消えた・使えない接続先は一文で知らせる
+//   - web/channels/thread-composer.mjs: 宛先・設定のチップを持たず、語彙を取りに行かない
 //   - web/history-pane.mjs / web/client.mjs: 作業の詳細（読むだけの筋）の発言者のモデル名は、会話のアカウントの一覧で引く
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -298,7 +298,7 @@ export default async function (t) {
       t.ok('delegation-routing-view: 結果行・省略理由・失敗内訳・やり直し候補で model(b, m, account) へ account を渡す', true);
     }
 
-    // ---- 3. bot-page.mjs: bot のページで account を替えると語彙を引き直し、モデルは bots.update で保存する。作るのは 3 段（ADR 0362）
+    // ---- 3. bot-page.mjs: bot のページで account を替えると語彙を引き直し、モデルは bots.update で保存する。作るのは 3 段
     {
       const body = el('div');
       body.id = 'channelsBody';
@@ -444,7 +444,7 @@ export default async function (t) {
       t.ok('bot-page: 作る 3 段（名前 → 色 → 人格）で bots.create を 1 回呼び、DM へ移る。落ちたら 3 段目に留まる', true);
     }
 
-    // ---- 3b. bot-page.mjs: 互換の接続先（ADR 0359）
+    // ---- 3b. bot-page.mjs: 互換の接続先
     {
       const mount = () => {
         const body = el('div'); body.id = 'channelsBody';
@@ -527,7 +527,7 @@ export default async function (t) {
     }
 
     // ---- 4. thread-composer.mjs: vocab / efforts に account を渡し、invalidateVocab で引き直す
-    // ---- 4. thread-composer.mjs: 宛先と設定のチップを出さず、語彙もエフォートも取りに行かない（設定は bot のページだけ。ADR 0362）
+    // ---- 4. thread-composer.mjs: 宛先と設定のチップを出さず、語彙もエフォートも取りに行かない（設定は bot のページだけ）
     {
       const templateForm = el('form', 'composer');
       templateForm.id = 'composer';

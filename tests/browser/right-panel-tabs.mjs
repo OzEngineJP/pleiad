@@ -1,5 +1,5 @@
 // 右の欄のタブの列と開け閉めを、本物の画面（身代わりのバックエンドのサーバー）と本物のマウス・タッチで確かめる
-// （docs/design-system.md「会話の頭の行のアイコン」「PC のタブとアドレスバー」、ADR 0312）。
+// （docs/design-system.md「会話の頭の行のアイコン」「PC のタブとアドレスバー」）。
 // tests/unit/right-panel-tabs.mjs から B1_BROWSER_TEST=1 のときだけ呼ぶ。利用者のデータ置き場・本物の Chrome は使わない
 import fs from 'node:fs/promises';
 import os from 'node:os';

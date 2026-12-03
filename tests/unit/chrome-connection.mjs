@@ -341,7 +341,7 @@ export default async function (t) {
     await n.stop();
   }
 
-  // ===== 13b. つながっている接続は、OS の層が（更新の先で、まだ）付いていなくても渡す。層は待たない（ADR 0167）=====
+  // ===== 13b. つながっている接続は、OS の層が（更新の先で、まだ）付いていなくても渡す。層は待たない=====
   {
     const r = await rig({ permission: 'auto' });
     const cdp = await r.conn.demand();

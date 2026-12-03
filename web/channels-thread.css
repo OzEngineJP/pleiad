@@ -19,7 +19,7 @@
 .deck > .ch-thread{will-change:transform}
 @media (prefers-reduced-motion:reduce){.deck{--dur-deck:0ms}}
 /* 板の境目。線ではなく、面の階調の細い棒（上下は余白を空ける） */
-/* スレッドの入力欄（Chats の入力欄と同じ部品。web/channels/thread-composer.mjs）はチップを持たない（行は添付と送信だけ。ADR 0362）。
+/* スレッドの入力欄（Chats の入力欄と同じ部品。web/channels/thread-composer.mjs）はチップを持たない（行は添付と送信だけ）。
    委譲の子の入力欄（web/composer/work-controls.mjs）のチップは、既定と違えば「変更あり」の点（チップの右上） */
 .wk-composer .crow > .chip{position:relative}
 .wk-composer .chip > .entry-dot{position:absolute;top:3px;right:3px}
@@ -65,9 +65,9 @@
 .th-wand{flex:none;align-self:center}
 /* 設定のチップのアイコン（Chats の入力欄と同じ線画） */
 .th-composer .crow > .chip > svg.i,.wk-composer .crow > .chip > svg.i{width:14px;height:14px;flex:none}
-/* 送信待ち・`!` の行（ADR 0157）。`!` の行は Chats の .m.cmd をそのまま入れ、上に「〜の作業場所で実行」 */
+/* 送信待ち・`!` の行。`!` の行は Chats の .m.cmd をそのまま入れ、上に「〜の作業場所で実行」 */
 .th-shell-where{margin:8px 0 2px 46px;font-size:var(--fs-xs);color:var(--ink-weak)}
-/* 分岐（ADR 0157 の 4.4）: 枝の頭の「分岐元」の一行。分けた投稿の直後の行は Chats の .branch-row */
+/* 分岐: 枝の頭の「分岐元」の一行。分けた投稿の直後の行は Chats の .branch-row */
 .th-branch-from{margin:6px 0 2px 46px;font-size:var(--fs-xs);color:var(--ink-weak)}
 /* 投稿の列の入れ物（会話の移動の部品が重なる。web/conversation-nav.css の .log-frame）。地図の筋の分だけ右を空ける */
 .th-frame > .th-log{height:100%;padding-right:34px}
@@ -117,7 +117,7 @@
 
 /* bot の返事の中: 道具の行・チェックリスト・提示・［会話を開く →］ */
 .th-tools{margin:4px 0 2px}
-/* 作業ログ（ADR 0117）: 返事の下に畳む。独り言・終わりの報告の文と道具の行 */
+/* 作業ログ: 返事の下に畳む。独り言・終わりの報告の文と道具の行 */
 .th-worklog{margin:6px 0 2px;min-width:0}
 .th-worklog-head{display:inline-flex;align-items:center;gap:6px;margin-left:-8px;padding:2px 10px 2px 8px;border-radius:var(--r-pill);font-size:var(--fs-meta);color:var(--ink-weak);cursor:pointer;list-style:none;user-select:none}
 .th-worklog-head::-webkit-details-marker{display:none}
@@ -135,7 +135,7 @@
 .post-presents .present-image .present-body>img{width:100%;height:360px;object-fit:contain}
 :is(.post-body,.md-content) ul.ck{list-style:none;margin:8px 0 2px;padding:10px 12px;background:var(--surface-1);border-radius:var(--r-m);display:flex;flex-direction:column;gap:3px}
 @media (hover:hover){.post:hover .post-body ul.ck{background:var(--surface-paper)}}
-/* 書きかけの流し（ADR 0367）: 保存の前の分を本文の続きとして出す。届いた分は 120ms（--dur-fast）で浮かび上がる。動きを減らす設定では出すだけ */
+/* 書きかけの流し: 保存の前の分を本文の続きとして出す。届いた分は 120ms（--dur-fast）で浮かび上がる。動きを減らす設定では出すだけ */
 .post-tail{overflow-wrap:anywhere;line-height:1.6;font-size:var(--fs);white-space:pre-wrap;min-width:0}
 .post-tail[hidden]{display:none}
 .post-tail .chunk{animation:th-chunk-in var(--dur-fast) var(--ease-out) both}
@@ -161,7 +161,7 @@
 .th-jump{bottom:calc(var(--ch-composer-h,96px) + 56px)}
 
 /* ---- 狭い幅。スレッドだけが全画面（幅 900px 未満は solo）。見出しの入口は検索の虫眼鏡と ⋮ と ✕ だけ
-   （ToDo・通話・題の候補 ✦ は ⋮ のメニューへ。ブラウザーは Chats と同じく狭い幅では出さない。ADR 0358） */
+   （ToDo・通話・題の候補 ✦ は ⋮ のメニューへ。ブラウザーは Chats と同じく狭い幅では出さない） */
 @media (max-width:700px){
   /* 題は 2 行（Chats の狭い頭と同じ。1 行目がスレッドの題、2 行目が弱い字の「# チャンネル名」で押すと流れに戻る。承認済み（2026-11-26））。
      DOM の並び（チャンネル名 › 題）は広い画面のまま、ここで順を入れ替える */

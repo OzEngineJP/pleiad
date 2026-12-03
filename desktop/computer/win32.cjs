@@ -22,13 +22,13 @@ function defineTypes(koffi) {
   const HARDWAREINPUT = koffi.struct('CU_HARDWAREINPUT', { uMsg: 'uint32_t', wParamL: 'uint16_t', wParamH: 'uint16_t' });
   const INPUT = koffi.struct('CU_INPUT', { type: 'uint32_t', u: koffi.union({ mi: MOUSEINPUT, ki: KEYBDINPUT, hi: HARDWAREINPUT }) });
   const MonitorEnumProc = koffi.proto('bool __stdcall CU_MonitorEnumProc(intptr_t hMonitor, intptr_t hdc, CU_RECT *rc, intptr_t lParam)');
-  // 窓のプロパティ（プロフィールの見分け。ADR 0246）。SHGetPropertyStoreForWindow → IPropertyStore::GetValue
+  // 窓のプロパティ（プロフィールの見分け）。SHGetPropertyStoreForWindow → IPropertyStore::GetValue
   const GUID = koffi.struct('PLY_GUID', { Data1: 'uint32_t', Data2: 'uint16_t', Data3: 'uint16_t', Data4: koffi.array('uint8_t', 8) });
   const PROPERTYKEY = koffi.struct('PLY_PROPERTYKEY', { fmtid: GUID, pid: 'uint32_t' });
   const PROPVARIANT = koffi.struct('PLY_PROPVARIANT', { vt: 'uint16_t', r1: 'uint16_t', r2: 'uint16_t', r3: 'uint16_t', data: koffi.array('uint8_t', 16) });
   const GetValueProc = koffi.proto('int32_t __stdcall PLY_IPropertyStore_GetValue(intptr_t self, _In_ PLY_PROPERTYKEY *key, _Out_ PLY_PROPVARIANT *value)');
   const ReleaseProc = koffi.proto('uint32_t __stdcall PLY_IUnknown_Release(intptr_t self)');
-  // 最後に人が入力した時刻（GetLastInputInfo。ADR 0386）
+  // 最後に人が入力した時刻（GetLastInputInfo）
   const LASTINPUTINFO = koffi.struct('PLY_LASTINPUTINFO', { cbSize: 'uint32_t', dwTime: 'uint32_t' });
   const defined = { RECT, POINT, MONITORINFOEXW, MOUSEINPUT, KEYBDINPUT, INPUT, MonitorEnumProc, GUID, PROPERTYKEY, PROPVARIANT, GetValueProc, ReleaseProc, LASTINPUTINFO };
   types.set(koffi, defined);
@@ -53,7 +53,7 @@ const RRF_RT_REG_SZ_OR_EXPAND = 0x6;
 const text = (buf, chars) => buf.toString('utf16le', 0, Math.max(0, chars) * 2);
 
 // PKEY_AppUserModel_ID（{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5）と IID_IPropertyStore（{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}）。
-// 窓ごとの AppUserModelID で Chrome のプロフィールを見分ける（同じ User Data でも、プロフィールごとに別の値。ADR 0246）
+// 窓ごとの AppUserModelID で Chrome のプロフィールを見分ける（同じ User Data でも、プロフィールごとに別の値）
 const IID_IPROPERTYSTORE = { Data1: 0x886D8EEB, Data2: 0x8CF2, Data3: 0x4446, Data4: [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99] };
 const PKEY_APP_USER_MODEL_ID = {
   fmtid: { Data1: 0x9F4C2855, Data2: 0x9F79, Data3: 0x4B39, Data4: [0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3] },
@@ -293,7 +293,7 @@ function createWin32(koffi) {
     },
     /**
      * 窓ごとの AppUserModelID（PKEY_AppUserModel_ID）。Chrome はプロフィールごとに別の値を持つ（Default は "Chrome"、
-     * ほかのプロフィールは "Chrome.UserData.<フォルダー名から空白を除いたもの>" など。実機 2026-10-22。ADR 0246）。
+     * ほかのプロフィールは "Chrome.UserData.<フォルダー名から空白を除いたもの>" など。実機 2026-10-22）。
      * 読めない・空・文字列でないときは null（投げない）。窓のプロフィールを、core の記録が無い窓でも見分けるのに使う
      */
     windowAumid(hwnd) {
@@ -405,7 +405,7 @@ function createWin32(koffi) {
     ownerOf: hwnd => num(f.GetWindow(hwnd, 4)),
     dpiForWindow(hwnd) { try { return f.GetDpiForWindow(hwnd) || 96; } catch { return 96; } },
     postMessage: (hwnd, msg, wParam = 0, lParam = 0) => !!f.PostMessageW(hwnd, msg, wParam, lParam),
-    // ---- エージェントの Chrome の窓を画面の外の見えない窓に置く（desktop/chrome-os/win32.cjs が使う。ADR 0154）
+    // ---- エージェントの Chrome の窓を画面の外の見えない窓に置く（desktop/chrome-os/win32.cjs が使う）
     isWindow: hwnd => !!f.IsWindow(hwnd),
     /** 拡張スタイル全体を置き換える（付ける・外すは呼び出し側が現在値と合成する）。反映（タスクバーの札）は ShowWindow で隠して出し直す */
     setExStyle(hwnd, value) { f.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, Number(value) >>> 0); return true; },
@@ -415,12 +415,12 @@ function createWin32(koffi) {
     setTopmost: (hwnd, on) => !!f.SetWindowPos(hwnd, on ? -1 : -2, 0, 0, 0, 0, 0x2 | 0x1 | 0x10),
     /** WS_EX_LAYERED の窓の透明度（0 = 完全に透明、255 = 不透明） */
     setLayeredAlpha: (hwnd, alpha) => !!f.SetLayeredWindowAttributes(hwnd, 0, alpha, 2),
-    /** WS_EX_LAYERED の窓の今の透明度（0-255）。LWA_ALPHA（2）が設定されていない窓・LAYERED でない窓・読めないときは null（ADR 0386。隠した窓かどうかの見分けに使う） */
+    /** WS_EX_LAYERED の窓の今の透明度（0-255）。LWA_ALPHA（2）が設定されていない窓・LAYERED でない窓・読めないときは null（隠した窓かどうかの見分けに使う） */
     layeredAlpha(hwnd) {
       const key = [0], alpha = [0], flags = [0];
       try { return f.GetLayeredWindowAttributes(hwnd, key, alpha, flags) && (flags[0] & 2) ? Number(alpha[0]) : null; } catch { return null; }
     },
-    /** 最後に人（キーボード・マウス）が入力してから経った時間（ミリ秒）。読めないときは null。SendInput の合成入力も含む（ADR 0386） */
+    /** 最後に人（キーボード・マウス）が入力してから経った時間（ミリ秒）。読めないときは null。SendInput の合成入力も含む */
     lastInputAgeMs() {
       try {
         const info = { cbSize: koffi.sizeof(t.LASTINPUTINFO), dwTime: 0 };

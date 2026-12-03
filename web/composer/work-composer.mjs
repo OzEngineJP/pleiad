@@ -1,11 +1,11 @@
-// 子の会話のモーダルの入力欄（docs/design-system.md「バックグラウンド」、ADR 0315 段 4）。メインの会話の入力欄と同じ部品
+// 子の会話のモーダルの入力欄（docs/design-system.md「バックグラウンド」）。メインの会話の入力欄と同じ部品
 // （web/composer/composer.mjs。骨組みは Chats の欄の写しで、id の頭は wk: wkPrompt・wkSend…）を、モーダルの会話の面の下に置く。
 //   - 送る先は「いま詳細に出している子」。下書き・添付・送信中・送信待ちは子ごとに持ち、メインの下書きとも混ざらない
 //   - 送る核はメインと同じ（web/composer/sender.mjs）。受け取り（receipts）は会話の id で引くので、メインと共用できる
 //   - 出す部品: 字の欄・＋（メインと同じ「この端末から / ホストから」のメニュー）・モデル / effort / 作業場所 / 承認モードのチップ・/ のスキル・
 //     送信と ▾（日時の指定）・送信予定の行（今すぐ送る・編集・取り消す）・文脈の帯（メーター・圧縮）・使用量の札・中断・再開
 //   - 出さない部品: 通話・バックグラウンドの入口・編集して再送信・↑ の呼び出し（recall）・`!`（シェルの行）・予定の編集中の札・下書きの保存の札
-//     （差は docs/adr/0317-modal-child-composer-stop-name-tags.md「主との違い」）
+//     （差は 「主との違い」）
 // 入力欄は #workBody の外に置く。詳細の読み直し（refreshDetail）は #workBody の中身だけを作り直すので、打っている途中の文字・
 // カーソル・IME の変換・添付は、子が流れている間も消えない。
 import { buildComposer, composerEls, createComposer } from './composer.mjs';
@@ -388,7 +388,7 @@ export function createWorkComposer(h) {
       if (blocked) { h.notify(blocked); att.flash(); return; }
       c.slash?.close();
     }
-    // 送る先・中身・設定・下書きの版は押した時に決める（メインの入力欄と同じ受け付けの道。ADR 0347）。
+    // 送る先・中身・設定・下書きの版は押した時に決める（メインの入力欄と同じ受け付けの道）。
     // 応答を待つ間に別の子へ移っても、送り先と片付ける下書きはこの子のまま
     const text = retry ? '' : input.value;
     const ordered = retry ? [] : att.ordered();

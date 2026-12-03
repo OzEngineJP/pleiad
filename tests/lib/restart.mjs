@@ -1,4 +1,4 @@
-// 「途中でサーバーを止めて起こし直す」モード（issue #143 段 1。docs/adr/0270-server-may-die-anytime.md）。
+// 「途中でサーバーを止めて起こし直す」モード（issue #143 段 1）。
 //
 // 既存の試験の土台（tests/lib/server.mjs の startServer・tests/lib/ws-client.mjs の open）に被せる。試験は
 // 1 つのサーバー・1 つの接続を使っているつもりのまま、途中でサーバーを**普通に**止め（SIGTERM → 5 秒で SIGKILL）、

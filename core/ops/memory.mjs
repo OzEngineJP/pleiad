@@ -1,10 +1,10 @@
 import { threadTitle } from '../channels/threads.mjs';
-// bot の記憶（S3。ADR 0110）の操作（`memory.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。id・危険度・口・引数と返りの形の契約は docs/channels.md「操作」。
+// bot の記憶（S3）の操作（`memory.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。id・危険度・口・引数と返りの形の契約は docs/channels.md「操作」。
 // handler は `ctx.memory`（core/memory/service.mjs。core/bots-host.mjs の BotHost.opsDeps）を呼ぶ。直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。
 //
 // 誰がしたか: 人は { kind: 'human' }、bot の会話に束縛された AI は { kind: 'bot', botId }、それ以外の会話の AI は { kind: 'agent', sessionId }。
 // 束縛されない AI（外のターミナルの CLI・外の AI の MCP）は書き手にならない（NEEDS_UI）。
-// 記憶の層は bot ごとだけ（ADR 0385。全 bot 共通の層 'user' は廃した）。bot が触れるのは自分の層だけ。層に 'self' と書けば自分の層（bot に束縛された会話だけ）。
+// 記憶の層は bot ごとだけ（全 bot 共通の層 'user' は廃した）。bot が触れるのは自分の層だけ。層に 'self' と書けば自分の層（bot に束縛された会話だけ）。
 // i18n-dynamic: agent:memory.reason.
 import { z } from 'zod';
 import { OpError, defineOp } from './registry.mjs';
@@ -27,7 +27,7 @@ const sourceInput = z.object({
   quote: z.string().min(QUOTE_MIN).max(600).describe(D('write', 'source.quote')),
 }).strict();
 
-// 種類・重み・状態（ADR 0118。どれも任意）と、今の強さ strength・薄れたか faded（list・search が付ける。保存しない）
+// 種類・重み・状態（どれも任意）と、今の強さ strength・薄れたか faded（list・search が付ける。保存しない）
 const entryOut = z.object({
   id: z.string(), layer: z.string(), text: z.string(), why: z.string().optional(),
   sources: z.array(z.unknown()), at: z.number(), updatedAt: z.number(), by: z.unknown(), origBy: z.unknown().optional(),
@@ -237,7 +237,7 @@ export const memoryOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: false },
     handler: async (ctx, args) => {
       const who = await whoIs(ctx);
-      // 組み込みの bot（bot なし）は記憶を持たない（ADR 0157）
+      // 組み込みの bot（bot なし）は記憶を持たない
       if (who.botId && (await ctx.bots?.get({ botId: who.botId }).catch(() => null))?.plain) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'the built-in agent has no memory' }));
       const layer = layerOf(ctx, who, args.layer);
       const call = await callCtx(ctx, who);
@@ -266,7 +266,7 @@ export const memoryOps = [
     }),
     output: entryOut,
     // 人が書いた行の本文・種類・重み・状態・段・作業場所を AI が変えるときだけ承認（自分・ほかの AI が書いた行、理由だけの直しは write）。
-    // 重みと種類は、その記憶が会話の始まりに渡るか（薄れるか）を決めるので、本文と同じに扱う（ADR 0118）。段と作業場所も渡し先を決めるので同じ
+    // 重みと種類は、その記憶が会話の始まりに渡るか（薄れるか）を決めるので、本文と同じに扱う。段と作業場所も渡し先を決めるので同じ
     riskOf: async (ctx, args) => {
       if (ctx.principal?.by !== 'agent' || (args.text === undefined && TAG_KEYS.every((key) => args[key] === undefined))) return 'write';
       const who = await whoIs(ctx, { write: false });
@@ -311,7 +311,7 @@ export const memoryOps = [
     },
   }),
 
-  // 夜の記憶の整理の様子（最後に走った時刻・結果・次の予定・飛ばした回数と理由・失敗）。bot のページの記憶の見出しに出す（ADR 0118）
+  // 夜の記憶の整理の様子（最後に走った時刻・結果・次の予定・飛ばした回数と理由・失敗）。bot のページの記憶の見出しに出す
   defineOp({
     id: 'memory.learnStatus',
     summary: 'agent:ops.memory.learnStatus.summary',
@@ -344,9 +344,9 @@ export const memoryOps = [
     handler: async (ctx) => ctx.memoryLearner.learnNow(),
   }),
 
-  // 渡す場面の振り分け（ADR 0363 段階 2 の単位 4。2026-11-26 の改訂で、夜の整理の最後に 1 回 500 件までに入れた）。段の無い記憶を AI に「いつも / この作業場所で / 保存だけ」へ振り分けてもらう。
+  // 渡す場面の振り分け（2026-11-26 の改訂で、夜の整理の最後に 1 回 500 件までに入れた）。段の無い記憶を AI に「いつも / この作業場所で / 保存だけ」へ振り分けてもらう。
   // 始める・止める口は無い（止め方は夜の整理のスイッチ 1 つ）。取り消しは画面だけに出す（設定 › bot。surfaces が ui だけなので AI・CLI からは見つからない）。
-  // human-only は ADR 0094 の 5 つだけなので使わず、たくさんの記憶を書き換える取り消しは guarded にする。様子は AI・CLI も読める
+  // human-only は つだけなので使わず、たくさんの記憶を書き換える取り消しは guarded にする。様子は AI・CLI も読める
   defineOp({
     id: 'memory.sortStatus',
     summary: 'agent:ops.memory.sortStatus.summary',

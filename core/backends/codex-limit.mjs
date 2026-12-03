@@ -4,8 +4,8 @@ export function codexLimitError(error) {
 }
 
 /**
- * 知らない・使えないモデルを API が断った失敗か（`400 model_not_found` など。ADR 0309 の実測）。
- * 見分けは backend の中で行い、外へは turnResult の kind: 'model' で渡す（ADR 0311）
+ * 知らない・使えないモデルを API が断った失敗か（`400 model_not_found` など。の実測）。
+ * 見分けは backend の中で行い、外へは turnResult の kind: 'model' で渡す
  */
 export function codexModelError(error) {
   const message = String(error?.message ?? error?.type ?? error?.code ?? error ?? '');

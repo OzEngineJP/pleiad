@@ -1,7 +1,7 @@
-// スレッドの書きかけの組み立て（ADR 0367）。ブラウザもサーバーも要らない。
+// スレッドの書きかけの組み立て。ブラウザもサーバーも要らない。
 //   - core/bots/thread-stream.mjs: 走っているターンの写しから、流れの 3 種類だけを切り出す（道具の中身は運ばない・続く text.delta は 1 つに）
 //   - web/channels/stream-model.mjs: 出来事の取り込み（通し番号で重なりを落とす）・書きかけの畳み方（dispatch の finalizePost と同じ）・
-//     確定した投稿を先頭から外した「確定前の分」（途中送信で投稿が分かれた並びも含む。ADR 0117 の改め）
+//     確定した投稿を先頭から外した「確定前の分」（途中送信で投稿が分かれた並びも含む）
 //   - web/channels/thread-stream.mjs: 1 コマに 1 回だけ描く・本文の下に出す・吸収で縮む・動きを減らす設定・最後の投稿にだけ出す
 import { threadStreamSnapshot, THREAD_STREAM_EVENTS } from '../../core/bots/thread-stream.mjs';
 import { stripSilentMark, speakingParts } from '../../core/bots/silence.mjs';
@@ -95,7 +95,7 @@ export default async function (t) {
     t.ok('本文が伸びれば、その分は吸収されて残りが縮む', unsettledFor(stream, [], '一文目。二文目の途') === '中' && unsettledFor(stream, [], '一文目。二文目の途中') === '', JSON.stringify([unsettledFor(stream, [], '一文目。二文目の途'), unsettledFor(stream, [], '一文目。二文目の途中')]));
     t.ok('投稿に本文がまだ無い（…）なら全部が残り', unsettledFor(stream, [], '…') === '一文目。二文目の途中');
 
-    // 節 12: 途中送信で投稿が分かれる。前の投稿は確定した本文、続きは新しい投稿（ADR 0117 の改め）
+    // 節 12: 途中送信で投稿が分かれる。前の投稿は確定した本文、続きは新しい投稿
     const split = fold([delta('前半の文。', 1), end(2), delta('後半を書いている', 3)]);
     t.ok('分かれた最後の投稿には、前の投稿の本文を外した続きが出る', unsettledFor(split, ['前半の文。'], '…') === '後半を書いている', String(unsettledFor(split, ['前半の文。'], '…')));
     t.ok('分かれた最後の投稿の本文が伸びれば、その分だけ縮む', unsettledFor(split, ['前半の文。'], '後半を') === '書いている', String(unsettledFor(split, ['前半の文。'], '後半を')));

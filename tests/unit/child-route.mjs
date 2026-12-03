@@ -1,4 +1,4 @@
-// 会話を開くときの行き先（web/child-route.mjs。ADR 0318）。委譲の子（孫を含む）は依頼元の根をメインに、子はモーダルで開く。
+// 会話を開くときの行き先（web/child-route.mjs）。委譲の子（孫を含む）は依頼元の根をメインに、子はモーダルで開く。
 import { isRootRow, childRoute, restoredSession, createOpenGate } from '../../web/child-route.mjs';
 import { slimRow } from '../../core/session-list-delta.mjs';
 
@@ -13,7 +13,7 @@ export default async function (t) {
     row('grand', { parentSessionId: 'child', taskId: 'ply-task-2' }),
     row('great', { parentSessionId: 'grand', taskId: 'ply-task-3' }),
     row('old', { parentSessionId: 'root' }),                                                     // taskId が無い古い記録
-    row('orphan', { parentSessionId: 'deleted', taskId: 'ply-task-9' }),                         // 依頼元を消した子（ADR 0147）
+    row('orphan', { parentSessionId: 'deleted', taskId: 'ply-task-9' }),                         // 依頼元を消した子
     row('remote', { parentSessionId: 'root', taskId: 'ply-task-8', remote: { deviceId: 'd1' } }), // 端末の AI から任された子
     row('loopA', { parentSessionId: 'loopB', taskId: 'a' }),
     row('loopB', { parentSessionId: 'loopA', taskId: 'b' }),

@@ -51,7 +51,7 @@ export function urlLaunchPlan(url, { platform = process.platform, env = process.
 /**
  * OAuth の同意画面などを開く（claudeLogin・mcpOAuth の openExternal）。main が居れば main の shell に頼み（今のとおり）、
  * main の下の起動（hosted）で main が居ない間は、サーバーが OS の既定のブラウザーで開く。main の下でない起動（npm start）は何もしない
- * （画面の URL から人が開く）。spawnImpl は試験の差し替え（既定は core/process.mjs の detach。ADR 0270 の規則 ①）
+ * （画面の URL から人が開く）。spawnImpl は試験の差し替え（既定は core/process.mjs の detach）
  */
 export function createExternalOpener({ mainPort, spawnImpl = null, log = () => {} }) {
   return url => {

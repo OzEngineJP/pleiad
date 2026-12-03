@@ -1,4 +1,4 @@
-// 稼働表示（web/client.mjs の activity）は会話の筋の末尾の節。入力欄の上の帯（#contextStrip）には入れない（ADR 0265）。
+// 稼働表示（web/client.mjs の activity）は会話の筋の末尾の節。入力欄の上の帯（#contextStrip）には入れない。
 // 帯は作業ボタン・文脈・使用量だけで出し入れし、稼働表示の有無で変えない。
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
@@ -36,9 +36,9 @@ async function contextStripModule() {
 }
 
 export default async function(t) {
-  const viewSrc = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（ADR 0319 段 6-5）
+  const viewSrc = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（-5）
   const cutView = name => cutFunction(viewSrc, name);
-  const liveSrc = readLiveTurn();   // 稼働表示の本体は web/live-turn.mjs（ADR 0319 段 6-3）
+  const liveSrc = readLiveTurn();   // 稼働表示の本体は web/live-turn.mjs（-3）
   const actor = liveSrc.slice(liveSrc.indexOf('const activity = {'), liveSrc.indexOf('// ---------------------------------------------------------------- thinking'));
   const thread = new N('div');
   const dom = new JSDOM(`<div id="contextStrip"><div id="contextMeterWrap"><button id="contextMeter"></button></div>

@@ -1,4 +1,4 @@
-// バックエンドの契約（docs/multi-backend.md §2.3、ADR 0273・0274）。SDK にもネットワークにも依存しない。
+// バックエンドの契約（docs/multi-backend.md §2.3）。SDK にもネットワークにも依存しない。
 //
 // 能力の印と性質の定義・状態・利用者向けの説明は core/backends/capability-marks.mjs（公開文書の生成も読む軽いファイル）。
 // エージェントごとの状態は core/backends/agent-marks.mjs。ここは契約の検査（形・値・要るメソッド）とイベントの検査を持つ。
@@ -12,9 +12,9 @@
 //    impossible は cause（upstream / design / retired）を持ち、理由に「確かめていない」「#Issue の番号」を書けない
 //    （手段があるのに未確認・未実装は todo('#Issue')）。
 //    印を足すときは、capability-marks.mjs に 1 行足し、全バックエンドに状態を書く（agent-marks.mjs）。
-//    印の説明は capability-marks.mjs の CAPABILITY_DOCS 1 か所に書く（公開文書の表もここから作る。ADR 0364）。
+//    印の説明は capability-marks.mjs の CAPABILITY_DOCS 1 か所に書く（公開文書の表もここから作る）。
 //    server・画面へは、レジストリ（core/backends/index.mjs）が状態を今までの値へ引いて渡す（legacyCapabilities）。
-// 2. 性質（TRAITS）: 機能ではなくエージェントの特徴。true / false だけで書き、状態は持たない（ADR 0274）。
+// 2. 性質（TRAITS）: 機能ではなくエージェントの特徴。true / false だけで書き、状態は持たない。
 //    server・bot・委譲の振り分けが backend.traits から読み、画面へは出さない。
 // 3. バックエンドが出すイベント（BACKEND_EVENTS）: runTurn の emit・compact の emit・attachHost の host.event に渡してよい種類と、
 //    必ず付けるフィールド。試験のサーバーは PLEIAD_BACKEND_CONTRACT=strict で受け口ごとに確かめ、外れたら [backend-contract] の行を出す
@@ -166,7 +166,7 @@ export const BACKEND_EVENTS = {
   'thinking.delta': { text: optional(str), estimatedTokens: optional(num) },
   'tool.start': { id: str, name: str },
   'tool.result': { id: str, isError: optional(bool), truncated: optional(bool) },
-  // retrying はエージェントが API の失敗（上限・混雑）で再試行を待っている。retry: { attempt, next（epoch ms）, message, reason, limit }（ADR 0229）
+  // retrying はエージェントが API の失敗（上限・混雑）で再試行を待っている。retry: { attempt, next（epoch ms）, message, reason, limit }
   activity: { state: oneOf('thinking', 'writing', 'compacting', 'waiting', 'running', 'idle', 'preparing', 'retrying'),
     retry: optional((v) => typeof v === 'object' && optional(num)(v.next) && optional(num)(v.attempt)) },
   // resetsAt は limited の解ける時刻（epoch ms の数。文字列は server が読めず捨てる）
@@ -240,9 +240,9 @@ export const RUN_ARG_PLUMBING = Object.freeze(new Set([
   'prompt', 'sessionId', 'messageId', 'cwd', 'mode', 'model', 'effort', 'emit', 'onPromptDelivered', 'askPermission', 'hostInvoke', 'restoredSteers',
   'signal', 'control', 'locale', 'delegatedChild', 'notes', 'shellAppends', 'botInstructions', 'botFolders',
   'compact', 'account', 'endpoint', 'autoCompactWindow', 'promptSuggestions',
-  // connectors: 登録した Claude のアカウントの専用フォルダの起動の直前の準備（prepare）と認証失敗の判定（core/claude-connectors-auth.mjs。ADR 0353）。ターンが 401 に当たったときに使う
+  // connectors: 登録した Claude のアカウントの専用フォルダの起動の直前の準備（prepare）と認証失敗の判定（core/claude-connectors-auth.mjs）。ターンが 401 に当たったときに使う
   'connectors',
-  // onContextRebuild: 記録からの組み立て直し（ADR 0287）の区切りを会話へ記録する受け口。conversations.mjs の引き継ぎの包みが呼ぶ
+  // onContextRebuild: 記録からの組み立て直しの区切りを会話へ記録する受け口。conversations.mjs の引き継ぎの包みが呼ぶ
   'onContextRebuild',
   'hostSessionId', 'hostBackend', 'ephemeral', 'rewind', 'card', 'source', 'trigger', 'pendingDecision',
   'authorize', 'backend', 'isActive', 'origin', 'progress',

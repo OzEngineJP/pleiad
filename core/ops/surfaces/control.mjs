@@ -1,6 +1,6 @@
-// ply_control: Pleiad の中の会話に渡す HTTP の MCP（ADR 0081）。会話ごとに Bearer のトークンを開き、
+// ply_control: Pleiad の中の会話に渡す HTTP の MCP。会話ごとに Bearer のトークンを開き、
 // そのトークンは会話に束縛される（owner() がその会話の id を返す）。呼び出しは registry.invoke の主体 { by: 'agent', via: 'mcp', sessionId } で通り、
-// その会話の承認モードで権限が決まる（ADR 0082）。同じトークンは、会話のシェルへ渡す環境変数（PLEIAD_CONTROL_TOKEN）で CLI も同じ会話に束縛する。
+// その会話の承認モードで権限が決まる。同じトークンは、会話のシェルへ渡す環境変数（PLEIAD_CONTROL_TOKEN）で CLI も同じ会話に束縛する。
 import { agentT } from '../../i18n.mjs';
 import { createMcpBridge } from '../../mcp-bridge.mjs';
 import { CONTROL_SERVER, mcpTools, callMcpTool } from './mcp.mjs';

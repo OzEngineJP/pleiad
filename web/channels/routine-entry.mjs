@@ -72,7 +72,7 @@ export function headingButton(host, channel) {
 
 /**
  * bot のページ（bot-page.mjs が持つ #botView）の畳んだ行の 1 つ「ルーティン」。右に「なし」「n 件」、開くとその bot のルーティンの行（名前・読み・次の時刻）と［ルーティンを作る］。
- * 置き場は bot-page.mjs が用意した #botRoutinesSlot（畳んだ行の並びの 2 番目）。routine-sheet.mjs の show(view) が差し込む（ADR 0358）
+ * 置き場は bot-page.mjs が用意した #botRoutinesSlot（畳んだ行の並びの 2 番目）。routine-sheet.mjs の show(view) が差し込む
  */
 export function botBlock(host) {
   const store = getRoutineStore(host);

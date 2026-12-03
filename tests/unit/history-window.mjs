@@ -1,4 +1,4 @@
-// 会話を開く速さ（ADR 0182）の純粋な部分。
+// 会話を開く速さの純粋な部分。
 //   - 窓（末尾の発言だけ）の切り方・提示の本文の印・遡り（older）・窓の差分。つないだ結果は全量と同じ。古い相手とは今までの形でやりとりする
 //   - 画面の描き方: 末尾を先に描き、手前を idle に足す（splitFirstPaint・backfillChunk ほか。vm で client.mjs から切り出して動かす）
 // サーバーを起動して量と本文の取り方を確かめる試験は tests/unit/server-history-window.mjs。ブラウザーでの位置のずれは tests/browser/history-window.cjs
@@ -220,7 +220,7 @@ export default async function (t) {
   t.ok("窓の提示: 結び付き先が窓の手前の提示は、窓の中では結び付かない提示（anchorMi = -1）として出る", anchoredItems.filter(it => it.kind === "present" && it.p.by === "human").every(it => it.anchorMi === -1 || it.anchorMi >= 300));
 
   // ---------------------------------------------------------------- 画面の描き方（vm で client.mjs と history-pane.mjs から切り出す）
-  const source = readClientAndLiveTurn();   // 履歴の面は web/history-pane.mjs の createHistoryPane の中（ADR 0319 段 6-4）
+  const source = readClientAndLiveTurn();   // 履歴の面は web/history-pane.mjs の createHistoryPane の中（-4）
   const cut = name => {
     const body = cutFunction(source, name);
     if (!body) throw new Error(`client.mjs・history-pane.mjs に ${name} が無い`);

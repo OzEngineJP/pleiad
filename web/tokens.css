@@ -56,10 +56,10 @@
   --ink-blue:#3a499e;         /* リンク・今いる枝・既定から外れた設定 */
   --ink-unread:#5665cd;       /* 完了・未確認の静止した丸。明暗テーマ共通 */
   --ink-mark:#aa2678;         /* 差し色。「あなたを待っている」にだけ使う。他の意味に流用しない */
-  --ink-danger:#b2303e;       /* 消す・元に戻せない操作の確定（削除…・消す）。--diff-del-ink と同じ赤を ink の族へ（ADR 0291） */
+  --ink-danger:#b2303e;       /* 消す・元に戻せない操作の確定（削除…・消す）。--diff-del-ink と同じ赤を ink の族へ */
   --ink-qr:#0f1330;           /* ペアリングの QR の点。明暗テーマによらず濃い（白い地の上で読ませる） */
 
-  /* -- bot の顔の色（--bc1〜--bc8）。用途は bot の顔と @ の塊だけ。作った順に 1 から割り当て、9 体目から循環する（承認済み 2026-11-26、ADR 0362） -- */
+  /* -- bot の顔の色（--bc1〜--bc8）。用途は bot の顔と @ の塊だけ。作った順に 1 から割り当て、9 体目から循環する（承認済み 2026-11-26） -- */
   --bc1:#3a6fd8;--bc2:#e07a2e;--bc3:#2f9a6a;--bc4:#d0559a;--bc5:#8a55d0;--bc6:#c99a12;--bc7:#1f9aa8;--bc8:#d64550;
 
   /* -- データベースの選択肢の色（Notion と同じ 10 色の名前）。選択肢の札の中の小さな点（svg の fill）にだけ使う。札の面は無彩色のまま（提案 2026-12-01） -- */
@@ -81,7 +81,7 @@
   --ink-code-keyword:#3a499e;
   --ink-code-fn:#1c2247;
 
-  /* -- 差分の色（--diff-*）。git パネルの差分と、変更の一覧の状態の文字（M / A / D / U）と +a −d にだけ使う。面は彩度を持つので、他の面・文字に流用しない（docs/design-system.md §2.1、ADR 0135。tests/lint-design.mjs が web/git.css の外を落とす） -- */
+  /* -- 差分の色（--diff-*）。git パネルの差分と、変更の一覧の状態の文字（M / A / D / U）と +a −d にだけ使う。面は彩度を持つので、他の面・文字に流用しない（docs/design-system.md §2.1。tests/lint-design.mjs が web/git.css の外を落とす） -- */
   --diff-add-line:#e3f4e7;--diff-add-word:#b4e0c0;--diff-add-gutter:#d2ebd9;
   --diff-del-line:#fce8eb;--diff-del-word:#f4bdc5;--diff-del-gutter:#f6d5da;
   --diff-add-ink:#25773f;--diff-del-ink:#b2303e;--diff-mod-ink:#875900;
@@ -112,10 +112,10 @@
   --fs-xs:11px;--fs-s:12px;--fs:14px;--fs-l:15px;--fs-xl:18px;
   --lh:1.6;
   /* Markdown のリストと引用の字下げ。入力欄の行と履歴の <ul>/<ol>/<blockquote> が同じ値を同じ数え方で足す（web/md-structure.mjs の indentCss）。
-     リストは 1 段目 1.5em・2 段目から 1 段ごとに +1.2em、引用は 12px・入れ子 1 段ごとに +4px。承認済み（2026-11-06、ADR 0292） */
+     リストは 1 段目 1.5em・2 段目から 1 段ごとに +1.2em、引用は 12px・入れ子 1 段ごとに +4px。承認済み（2026-11-06） */
   --md-list-indent:1.5em;--md-list-step:1.2em;--md-quote-indent:12px;--md-quote-nest:4px;
   /* 役割の大きさ。部品は段（--fs-*）ではなく役割で指す。PC は上の段と同じ値で、700px 以下だけ下の @media で上げる。
-     ポップ・メニューは本文の子とは限らないので :root に置く。承認済み（2026-10-23、ADR 0256・docs/design-system.md「スマホの大きさの段階」） */
+     ポップ・メニューは本文の子とは限らないので :root に置く。承認済み（2026-10-23、・docs/design-system.md「スマホの大きさの段階」） */
   --fs-body:var(--fs);        /* 本文・入力欄 */
   --fs-title:var(--fs-l);     /* 上部の題 */
   --fs-ui:var(--fs-s);        /* 操作の字: メニュー・候補・ポップ・待ちの文言（PC のチップは --fs のまま） */

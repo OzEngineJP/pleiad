@@ -1,4 +1,4 @@
-// ホストの main frame 用の口。アプリがオリジン・受信関数名・端末情報を埋める（ADR 0174）。
+// ホストの main frame 用の口。アプリがオリジン・受信関数名・端末情報を埋める。
 (() => {
   const ORIGIN = __PLY_ORIGIN__;
   if (window.top !== window || window.opener || window.origin !== ORIGIN || window.plyRemote) return;

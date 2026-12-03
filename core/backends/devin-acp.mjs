@@ -31,7 +31,7 @@ export class DevinAcp extends AcpClient {
         const limit = acpTurnLimit(error);
         if (limit) reject.acpLimit = limit;
         // 設定の値を CLI が断った印（-32602 Invalid params）。どの設定か（configId）だけを載せ、
-        // モデル・思考の強さの断りを kind: 'model' の失敗として扱わせる（ADR 0356）
+        // モデル・思考の強さの断りを kind: 'model' の失敗として扱わせる
         if (error.code === -32602 && method === 'session/set_config_option' && typeof params?.configId === 'string') {
           reject.configRejected = { option: params.configId };
         }

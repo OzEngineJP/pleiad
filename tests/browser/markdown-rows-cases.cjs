@@ -1,4 +1,4 @@
-// Run on an isolated fake server (no real data). Types the keystroke cases of ADR 0301 with the real keyboard and IME,
+// Run on an isolated fake server (no real data). Types the keystroke cases of with the real keyboard and IME,
 // and pastes with ClipboardEvent (text/plain and text/html).
 async page => {
   const checks = [], evidence = [], K = page.keyboard;
@@ -56,7 +56,7 @@ async page => {
   await page.evaluate(() => { for (const b of document.querySelectorAll('dialog[open] button')) if (b.textContent === 'あとで') b.click(); });
   await page.click('#prompt');
 
-  // 報告 1 章: 引用の Shift+Enter の後の Backspace（ADR 0301: 空の引用の Shift+Enter は引用の行を足す）
+  // 報告 1 章: 引用の Shift+Enter の後の Backspace（空の引用の Shift+Enter は引用の行を足す）
   const q2 = ['>', ' ', 'a', 'shiftEnter', 'shiftEnter'];
   await run('user-bs1-b', [...q2, 'backspace', 'b'], { want: ['quote:1:0:a', 'quote:1:0:', 'p:0:0:b'], raw: '> a\n> \nb' });
   await run('user-bs2-b', [...q2, 'backspace', 'backspace', 'b'], { want: ['quote:1:0:a', 'quote:1:0:b'], raw: '> a\n> b' });

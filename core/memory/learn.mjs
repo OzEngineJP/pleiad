@@ -1,6 +1,6 @@
 // 夜の整理。人の新しい発言をカーソルから読み、隠れた learner 会話で候補を抽出する。
 //
-// いつ走るか（ADR 0118）: 予定の時刻（既定 02:00）を過ぎて、その日の分がまだなら走る。ほかの会話のターンが走っていても待たない
+// いつ走るか: 予定の時刻（既定 02:00）を過ぎて、その日の分がまだなら走る。ほかの会話のターンが走っていても待たない
 // （learner は自分の隠れた会話で走り、ターンの同時の数に上限は無い。以前は Chats を含む全部のターンが 0 になるまで待ち、ずっと走れなかった）。
 // 走っているターンの会話だけは読まずに次の回へ回す（deferred）。待つのは、learner 自身が走っている間・止めている間・失敗の後の間隔だけ。
 // 読む量の上限: 最後まで読んだ会話は、その時の更新時刻（cursor.seen）から変わるまで読み直さない。読むのは 14 日以内（最初の回は 3 日）の発言・投稿だけ。
@@ -11,12 +11,12 @@
 // runNow({ scope? }) … scope は { sessionIds?, channelIds? }。渡すとその会話・チャンネルだけを読む（スレッドが静かになった後の整理のため。
 //   予定の分の実行には数えず、lastRunAt を進めない）。省くと全部（予定の分の実行）。
 //
-// 夜の整理は「増やす」から「選び直す」へ（ADR 0363 段階 2 の単位 5。選び方は core/memory/nightly.mjs）。既存の記憶は全件ではなく、保存だけ・約束を除いた
+// 夜の整理は「増やす」から「選び直す」へ（選び方は core/memory/nightly.mjs）。既存の記憶は全件ではなく、保存だけ・約束を除いた
 //   「いつも」と、読む会話の作業場所の記憶・段の無い記憶だけを（記憶の分 12,000 トークン・1 回の入力は約 40,000 トークンまで）AI へ渡す。重みは選ぶにも段にも使わない。
 //   AI は新しい記憶に加えて、渡した記憶の段の付け直し候補（tiers）を返せる。段・作業場所を決めて付けるのはコード（1 回の実行で 20 件まで。人が書いた記憶・約束・人が選んだ段は付け直さない）。
 //   同じ文・忘れた記憶かどうかは、渡した分ではなく全件（保存だけ・忘れた記憶を含む）を見る memory.write がコードで調べる。付け直しは変更記録に migration（nightly:<日付>）と理由が残る。
 //
-// 渡す場面の振り分け（ADR 0363 段階 2 の単位 4 を、2026-11-26 の改訂で夜の整理に入れた。部品は core/memory/sort.mjs）:
+// 夜の整理で使う渡し場面の振り分け（core/memory/sort.mjs）:
 //   夜の整理（予定の回と「今すぐ整理」。会話ごとの scoped の回は除く）の最後に、段の無い記憶を 1 回につき 10 束（500 件）まで内部呼出し（kind = sort）へ渡す。
 //   止め方は夜の整理のスイッチ 1 つ（OFF・世代替わりで次の束へ進まない）。人が始める口・止める口は無い。夜の整理の停止（halted）・失敗の数には数えない
 //   （振り分けの失敗は、その晩の振り分けを打ち切るだけ。次の晩に続きから）。
@@ -44,7 +44,7 @@ import { estimateTokens } from '../../web/token-estimate.mjs';
 export const LEARNER_ID = 'b_learner';
 export const DEFAULT_LEARN_AT = '02:00';
 /**
- * 1 回の学習の呼び出し（隠れた会話 1 つ・1 ターン）にまとめる人の発言の数と、その本文の合計の上限（ADR 0127）。
+ * 1 回の学習の呼び出し（隠れた会話 1 つ・1 ターン）にまとめる人の発言の数と、その本文の合計の上限。
  * 以前は 5 件ずつで、取り戻しの最初の回に呼び出しと隠れた会話が 40 個でき、終わるたびに通知が出た。
  * 呼び出しごとに既存の記憶を全部入れるので、まとめるほど同じ記憶を何度も送らずに済む。上限は 1 回のプロンプトの長さを抑えるため
  */
@@ -146,8 +146,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   const knownRows = new Map();
   const locale = () => host.currentLocale?.() ?? 'ja';
 
-  // 進みは SQLite の memory_state（会話・チャンネルごとのカーソルを 1 件 1 行。core/db.mjs、ADR 0115）。以前は memory/learn-state.json で、
-  // 会話の数だけ増えるカーソルの全体を、束ごとに書き直していた。変わった行だけを書く
+  // 進みは SQLite の memory_state（会話・チャンネルごとのカーソルを 1 件 1 行。core/db.mjs）に保存する。
+  // カーソルのうち変わった行だけを書く。
   let handle = null;
   let table = null;
   let saved = new Map();   // 最後に DB へ書けた値（'kind\u0000id' -> JSON の文字列）。変わった行だけを書くための比べ元
@@ -378,10 +378,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const sources = [...refs.map((n) => sourceOf(items[n])), ...refs.flatMap((n) => items[n].aiContext ? [sourceOf(items[n].aiContext)] : [])].slice(0, 8);
       const layer = candidate.layer;
       if (onlyBot && layer !== onlyBot) continue;
-      // 学んだことは、その発言を受けた bot の層にだけ書く（引いた発言のどれも、その bot へのものでなければ捨てる。ADR 0385）
+      // 学んだことは、その発言を受けた bot の層にだけ書く（引いた発言のどれも、その bot へのものでなければ捨てる）
       if (!onlyBot && !refs.some((n) => items[n].botId === layer || items[n].botIds?.includes(layer))) continue;
 
-      // 組み込みの bot（bot なし）の層は作らない（ADR 0157）
+      // 組み込みの bot（bot なし）の層は作らない
       const layerBot = typeof layer === 'string' ? await bots.get({ botId: layer }).catch(() => null) : null;
       if (!layerBot || layerBot.plain) continue;
       // 候補の重みは memory.write / edit の capWeight が人の根拠に照らして最終決定する。
@@ -442,7 +442,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   }
 
   /**
-   * 夜の整理の 1 束（ADR 0363 段階 2 の単位 5。選び方は core/memory/nightly.mjs）。既存の記憶は全件ではなく、選んだ分だけを AI へ渡す
+   * 夜の整理の 1 束（選び方は core/memory/nightly.mjs）。既存の記憶は全件ではなく、選んだ分だけを AI へ渡す
    * （保存だけ・約束は渡さない。「いつも」と、読む会話の作業場所の記憶・段の無い記憶。1 回の入力が約 40,000 トークンに収まる分）。
    * 返りの memories は新しい記憶・書き換え（従来どおり）、tiers は渡した記憶の段の付け直し。同じ文・忘れた記憶かどうかは全件を見る memory.write が調べる。
    * 返りは { changed（書いた記憶の数）, retiered（段を付け直した数） }

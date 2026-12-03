@@ -1,4 +1,4 @@
-// Devin のモデル・思考の強さは ACP の選択肢だけに従う（ADR 0356）。CLI も資格情報も使わずに確かめる。
+// Devin のモデル・思考の強さは ACP の選択肢だけに従う。CLI も資格情報も使わずに確かめる。
 import assert from 'node:assert/strict';
 import { buildDevinModels, readDevinList, applyDevinSelection, devinModelChoices, devinThought } from '../../core/backends/devin-models.mjs';
 

@@ -1,4 +1,4 @@
-// TCC の権限（ADR 0173 §5）。画面収録は撮影の前、アクセシビリティは入力と点の下のアプリの前に確かめる。
+// TCC の権限。画面収録は撮影の前、アクセシビリティは入力と点の下のアプリの前に確かめる。
 // 無ければ code: permission と permission: screen | accessibility を返す。システム設定を開くのは main（mac.cjs）。
 // 一度拒まれた・許可した直後の結果はこのプロセスの中では古いままのことがあるので、main は permission の後にヘルパーを起こし直す。
 #if canImport(AppKit) && canImport(ScreenCaptureKit)
@@ -39,7 +39,7 @@ enum Permissions {
     }
 }
 
-/** ロック・ログイン窓・安全な入力（パスワード欄）の判定（ADR 0173 §10） */
+/** ロック・ログイン窓・安全な入力（パスワード欄）の判定 */
 enum Session {
     static func state() -> [String: Any] {
         var locked = true

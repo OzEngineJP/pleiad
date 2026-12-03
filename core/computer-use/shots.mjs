@@ -1,4 +1,4 @@
-// スクリーンショットの保存・配信・掃除（docs/computer-use.md「スクリーンショットの保存」、ADR 0075）。
+// スクリーンショットの保存・配信・掃除（docs/computer-use.md「スクリーンショットの保存」）。
 // 置き場: <データ置き場>/computer-use/shots/<id>.jpg（モデルに渡したものと同じ JPEG）と、索引 shots.json。
 import fs from 'node:fs/promises';
 import path from 'node:path';

@@ -61,7 +61,7 @@ export async function loadAgentsFromSource(source, tempDir) {
 }
 
 /**
- * 能力の印の状態を core/backends/agent-marks.mjs から import して取る（ADR 0274 で印の置き場がここに移った）。
+ * 能力の印の状態を core/backends/agent-marks.mjs から import して取る。
  * read(rel) はリポジトリの根からの相対パスの中身（今の作業ツリーでもタグの写しでもよい）。印のデータの閉包
  * （site/tools/docs-sources.mjs の DOCS_SOURCE_FILES）を tempDir に書いて import し、終わったら消す。
  * agent-marks.mjs が無い（古い版）なら null を返し、inventory() はバックエンドのファイルの capabilities ブロックを読む。

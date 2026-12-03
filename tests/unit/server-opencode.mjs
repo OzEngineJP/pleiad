@@ -64,7 +64,7 @@ export default async function (t) {
     const modes = await c.cmd('modes', { backend: 'opencode' });
     t.ok('承認モード: 都度確認が先頭で、全部自動・Bypass は聞かない', Object.keys(modes).join() === 'ask,edit,full,yolo,plan' && modes.full.autonomy === 'never' && modes.yolo.scope === 'full', JSON.stringify(Object.keys(modes)));
 
-    // ---- ログイン（端末の opencode auth login を案内して見張る）を［やめる］（ADR 0243）
+    // ---- ログイン（端末の opencode auth login を案内して見張る）を［やめる］
     const loginMark = c.mark();
     const abandoned = c.cmd('authLogin', { backend: 'opencode' }).then(() => null, (e) => e);
     const guide = await c.waitFor((e) => e.type === 'auth' && e.phase === 'url', { ms: 10_000, from: loginMark }).catch(() => null);
@@ -192,7 +192,7 @@ export default async function (t) {
     const liveMark = c.mark();
     const liveTurn = c.runTurn({ sessionId: sid, prompt: 'hold on', mode: 'full', model: 'fake/echo' });
     await c.waitFor((e) => e.type === 'activity' && e.sessionId === sid, { ms: 30_000, from: liveMark });
-    // 人の面からの作業中の変更は予約に入り、帯の［今すぐ変える］（applyTurnSettingsNow）でその場の口へ渡る（ADR 0341）
+    // 人の面からの作業中の変更は予約に入り、帯の［今すぐ変える］（applyTurnSettingsNow）でその場の口へ渡る
     const modelReserved = await c.cmd('setModel', { sessionId: sid, model: 'fake/tiny' });
     const modeReserved = await c.cmd('setMode', { sessionId: sid, mode: 'plan' });
     t.ok('作業中に選んだモデル・承認モードはまず予約に入る', modelReserved?.live === false && modeReserved?.live === false, JSON.stringify({ modelReserved, modeReserved }));

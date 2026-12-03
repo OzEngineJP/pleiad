@@ -1,4 +1,4 @@
-// 指示・Skills の名前 × エージェントの表（ADR 0337）が、旧い保存（context-scans.json）での動きを変えていないかを、
+// 指示・Skills の名前 × エージェントの表が、旧い保存（context-scans.json）での動きを変えていないかを、
 // main の実装で採った記録（tests/fixtures/context-doc-main-plans.json）と突き合わせるための共通部品。
 //
 // - makeFixture: ホーム・リポジトリ・追加の場所を持つ固定の木（Windows の Devin の置き場の形）を作る
@@ -225,7 +225,7 @@ export async function planTurn(tree, fx, { cwd, agent, codexSkillPaths, glue }) 
     outputs.antigravity = { customAgent: Boolean(rc), inheritCustomizations: owners.skill !== 'ply', skipInject };
   }
   if (agent === 'devin') {
-    // devinTurnConfig は指示・Skills を受けない（Devin の取り込みは表で止めない。ADR 0337 §決定 8）
+    // devinTurnConfig は指示・Skills を受けない（Devin の取り込みは表で止めない）
     outputs.devin = { turnConfig: tree.devinCfg.devinTurnConfig({ hooksRuntime: null, nativeShellOff: false }) };
   }
   if (agent === 'opencode') {

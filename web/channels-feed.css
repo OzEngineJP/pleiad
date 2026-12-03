@@ -23,7 +23,7 @@
 /* ---- 見出し（メインの頭 #channelsView > .top に出す）。# 名前・目的・メンバーのアイコン・⋯ */
 .top.ch-top h2{flex:none;max-width:45%}
 .ch-hash{margin-right:2px;color:var(--ink-weak);font-weight:600}
-/* DM の頭の名前は bot のページへの入口（押せる名前。ADR 0358）。顔の分だけ行を高くしない（頭の行はチャンネルと同じ 48px。上下の余白は外へはみ出させる） */
+/* DM の頭の名前は bot のページへの入口（押せる名前）。顔の分だけ行を高くしない（頭の行はチャンネルと同じ 48px。上下の余白は外へはみ出させる） */
 .ch-nm{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;margin:-2px 0 -2px -6px;padding:2px 6px;vertical-align:top;border:0;border-radius:var(--r-s);background:transparent;font:inherit;color:inherit;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
 .ch-nm:hover{background:var(--surface-hover)}
@@ -226,7 +226,7 @@ body.channels #cbox .recall-open{display:none}
 .mention-av.you{background:var(--surface-3);font-size:9px;font-weight:600}
 .mention-list .lbl{font-weight:600}
 .mention-list .hint{margin-left:auto;padding-left:12px;color:var(--ink-weak);font-size:var(--fs-xs)}
-/* ---- 宛先の塊（ADR 0362）。入力欄では .mb（mention-blocks.mjs。末尾の × で塊ごと外す）、送った投稿では .mt（post.mjs）。
+/* ---- 宛先の塊。入力欄では .mb（mention-blocks.mjs。末尾の × で塊ごと外す）、送った投稿では .mt（post.mjs）。
    bot の色（--c）の淡い面に、顔＋名前。文書は `@名前` のままなので、`@` は見えない字で残す（コピーすると `@名前`） */
 .md-b .mb,:is(.post-body,.md-content) .mention.mt{--bot-color:var(--bc1);display:inline-flex;align-items:center;gap:4px;height:22px;border-radius:6px;vertical-align:top;white-space:nowrap;font-weight:600;font-size:13px;color:var(--ink-strong);
   background:color-mix(in srgb,var(--bot-color) 16%,transparent)}

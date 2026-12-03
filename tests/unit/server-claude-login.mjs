@@ -1,6 +1,6 @@
 // Claude のアカウントの認可を server の配線で通す（claudeLoginStart / claudeLoginCode / claudeLoginCancel と claudeLogin イベント）。
 // Claude Code の代わりに偽の CLI（tests/lib/fake-claude-login.mjs）を AGENT_HOST_CLAUDE_BIN で渡す。本物のログインもネットワークも使わない。
-// ADR 0353: アカウントは名前と claude.ai のログインで作り、済んだときだけ載せる。前の版の会話用のトークンは起動時に消す。
+// アカウントは名前と claude.ai のログインで作り、済んだときだけ載せる。前の版の会話用のトークンは起動時に消す。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -106,7 +106,7 @@ export default async function (t) {
     t.ok('ログインし直してもログイン済みのまま', (await c.cmd('claudeAccounts')).accounts.find(x => x.id === work.id)?.usageLogin === true);
 
     // 偽の CLI は版の確かめ（--version）などでも呼ばれる。ここで見るのはログインだけ
-    // macOS は取り消した新しいアカウントを片付けるとき auth logout も回す（キーチェーンの項目を CLI に消させる。ADR 0351）
+    // macOS は取り消した新しいアカウントを片付けるとき auth logout も回す（キーチェーンの項目を CLI に消させる）
     const seen = (await fs.readFile(log, 'utf8')).trim().split('\n').map(l => JSON.parse(l)).filter(s => s.args[0] === 'auth');
     const loginRuns = seen.filter(s => s.args[1] === 'login');
     t.ok('CLI に会話用のトークンを渡さない', loginRuns.length >= 3 && seen.every(s => !s.hasOauthToken));

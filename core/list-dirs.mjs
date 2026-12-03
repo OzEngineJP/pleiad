@@ -43,7 +43,7 @@ function reason(err, dir) {
 /**
  * @param {string} [requested] 開くフォルダー。空なら fallback、それも空ならホーム
  * @param {{ fallback?: string, files?: boolean, confine?: string }} [o] files: ファイルも返す（件数の上限はフォルダーと合わせて MAX_ENTRIES）。
- *   confine: このフォルダーの中だけ開く（審査モード。ADR 0172）。外は断る。このフォルダーが一番上で、parent・roots は返さない
+ *   confine: このフォルダーの中だけ開く（審査モード）。外は断る。このフォルダーが一番上で、parent・roots は返さない
  * @returns {Promise<{ path: string, parent: string|null, dirs: string[], files?: Array<{ name: string, size: number, mtime: number }>, truncated: boolean, roots: string[] }>}
  */
 export async function listDirs(requested, { fallback, files: withFiles = false, confine = null } = {}) {

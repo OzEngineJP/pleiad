@@ -1,9 +1,9 @@
-// 入力欄の Markdown 文書モデル（DOM を触らない。ADR 0060）。
+// 入力欄の Markdown 文書モデル（DOM を触らない）。
 //
 // 入力欄（web/md-editor.mjs）は「編集上の 1 行 = 1 ブロック」の編集欄。正本は Markdown の文字列で、この文書モデルとの往復では
 // 文字が 1 つも変わらない（docToMarkdown(markdownToDoc(s)) === s）。往復を保つため、ブロックの記号（`## `・`- `・`> `）と、
 // インラインの区切り（`**`・`_`・`` ` ``・URL）は捨てずにモデルが持つ。行の入れ子（リスト・引用・項目の中の見出しやコード）は、
-// 履歴と同じ CommonMark の構造の解析（web/md-structure.mjs の parseStructure）で読む（ADR 0292）。入力欄で整えない構造（表・HTML・
+// 履歴と同じ CommonMark の構造の解析（web/md-structure.mjs の parseStructure）で読む。入力欄で整えない構造（表・HTML・
 // チェック欄・打ち消し線・setext の見出し・横線）は平文の行のまま残す。
 //
 // ブロック: { kind, marker, runs, raw?, path?, pid?, pad? }
@@ -238,7 +238,7 @@ const CODE_ROLES = new Set(['fence-open', 'code', 'fence-close', 'icode']);
 
 const codeBlock = (line, marker = '') => ({ kind: 'code', marker, runs: plainRun(line) });
 
-// ------------------------------------------------------------------ 行の文字と送る Markdown（ADR 0301。編集行だけが構造の正本）
+// ------------------------------------------------------------------ 行の文字と送る Markdown（編集行だけが構造の正本）
 // 行の文字（rowLine）は、行の記号と、頭の空白を除いてエスケープした中身（web/md-rows.mjs の escapeContent。記号の無い字は記号にしない）。
 // 送る Markdown は、行の文字を上から並べ、段落の続きとして読まれてしまうところにだけ区切りの空行（sepBetween）を足したもの。
 // 行の入れ物（描き方・番号・字下げの操作）も、同じ行の文字を読んだ木（rowTree）で決める。遅延の続きは使わない。
@@ -539,7 +539,7 @@ export function ensureShape(blocks) {
 }
 
 /**
- * 下書きの付属（行の種類と記号）。行は Markdown から読み直すので読まない（ADR 0301）が、前の版が読めるように、
+ * 下書きの付属（行の種類と記号）。行は Markdown から読み直すので読まないが、前の版が読めるように、
  * 記号が行の頭にそのまま書いてある行だけで作る（作れなければ null）
  */
 // 行の記号は、送る行に書いた記号（読み込んだまま送る行は、元の字の記号。`>` だけの行の記号は `> ` でなく `>`）
@@ -549,7 +549,7 @@ export function snapshotEditing(blocks) {
   return editingState(layout.text, layout.lines.map((l) => ({ at: l.start, kind: blocks[l.b].kind, marker: writtenMarker(blocks[l.b], l), ...(l.sep !== undefined ? { before: l.sep } : {}) })));
 }
 
-/** 下書きを読む。行は Markdown だけから読み直す（付属の行の情報は使わない。ADR 0301） */
+/** 下書きを読む。行は Markdown だけから読み直す（付属の行の情報は使わない） */
 export function restoreEditing(text, saved, opts = {}) {
   return markdownToDoc(text, opts);
 }
@@ -959,7 +959,7 @@ function takeOut(blocks, S, from, gone) {
   }
 }
 
-/** Enter と行頭 Backspace で現在行の構造を一段解除する（その場で。ADR 0300）。前後の行との区切りは、送るときに行から作る（ADR 0301） */
+/** Enter と行頭 Backspace で現在行の構造を一段解除する（その場で）。前後の行との区切りは、送るときに行から作る */
 function releaseStructure(next, b) {
   const blk = next.blocks[b], S = rowTree(next.blocks);
   const own = ownMarks(S.info[b], blk);
@@ -1043,7 +1043,7 @@ export function enter(st, { plain = false, soft = false } = {}) {
     // チェック欄（- [ ] ）は、次の項目も未チェックの [ ] から始める
     const check = blk.kind === 'ul' ? RE_CHECK.exec(runsText(blk.runs))?.[0] : null;
     const carry = check && v >= check.length ? '[ ] ' : '';
-    // 空の行の Enter は一段外す。空の引用の行の Shift+Enter は、ほかの引用の行と同じく次の引用の行を足す（ADR 0301）
+    // 空の行の Enter は一段外す。空の引用の行の Shift+Enter は、ほかの引用の行と同じく次の引用の行を足す
     if (!soft && (carry ? runsText(blk.runs).length === check.length : !blk.runs.length)) {
       blk.runs = [];
       const released = releaseStructure(next, b);
@@ -1254,7 +1254,7 @@ export function pasteRich(st, parts, { resolve = () => null } = {}) {
 }
 
 /**
- * 貼った行を、キャレットのあった行の入れ物（引用・項目）の中に入れる（ADR 0301）。pre はその入れ物の記号、kind は本文の行がなる種類。
+ * 貼った行を、キャレットのあった行の入れ物（引用・項目）の中に入れる。pre はその入れ物の記号、kind は本文の行がなる種類。
  * 本文の行は入れ物の行に、自分の記号を持つ行（引用・項目・見出し・コード）はその記号を入れ物の記号の後ろに足す。添付の行はそのまま
  */
 function intoContainer(rows, pre, kind) {
@@ -1290,7 +1290,7 @@ function spliceParsed(cur, parsed, { plain = false, resolve = () => null, rich =
     seq[0] = { ...seq[0], runs: plainRun(runsText(seq[0].runs) + runsText(seq[1].runs)) };
     seq.splice(1, 1);
   }
-  // 中身の無い項目の頭のすぐ下の空の行は、項目を閉じて下の行（子の項目など）を外へ出すので作らない（Shift+Enter と同じ。ADR 0301）
+  // 中身の無い項目の頭のすぐ下の空の行は、項目を閉じて下の行（子の項目など）を外へ出すので作らない（Shift+Enter と同じ）
   if (!plain && firstIdx === 1 && (seq[0].kind === 'ul' || seq[0].kind === 'ol') && !runsLength(seq[0].runs)) {
     while (seq.length > 1 && blankRow(seq[1])) seq.splice(1, 1);
   }
@@ -1385,7 +1385,7 @@ export function applyTriggers(st, ch, { plain = false } = {}) {
   if (!blk || blk.kind === 'att' || blk.kind === 'code') return null;
   const text = runsText(blk.runs);
   const lineStart = blk.kind === 'p' || blk.kind === 'cont' || blk.kind === 'quote';
-  // 項目の頭の行の中身の頭でも、`> `・`- `・`1. ` は Space で確定する（`- > a` の引用・`- - a` の入れ子の項目。ADR 0301）
+  // 項目の頭の行の中身の頭でも、`> `・`- `・`1. ` は Space で確定する（`- > a` の引用・`- - a` の入れ子の項目）
   const itemHead = blk.kind === 'ul' || blk.kind === 'ol';
   if ((lineStart || itemHead) && ch === ' ') {
     const head = text.slice(0, v);
@@ -1480,7 +1480,7 @@ export function selectionMarkdown(st) {
 }
 
 // ------------------------------------------------------------------ 元に戻す
-// 読み込んだ元の文字（src）は比べない（行が同じなら同じ状態。src は行を変えないうちの写しで、行の正ではない。ADR 0301）
+// 読み込んだ元の文字（src）は比べない（行が同じなら同じ状態。src は行を変えないうちの写しで、行の正ではない）
 const rowJson = (b) => JSON.stringify(b, (k, v) => (k === 'src' ? undefined : v));
 const sameBlock = (a, b) => a === b || rowJson(a) === rowJson(b);
 const sameBlocks = (a, b) => a.length === b.length && a.every((x, i) => sameBlock(x, b[i]));

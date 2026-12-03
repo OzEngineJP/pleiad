@@ -192,7 +192,7 @@
         <button type="button" class="usage-chip" id="usageChip" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="usagePop"></button>
         <div class="work-entry" id="workEntry" hidden><button type="button" class="strip-chip bg-chip" id="workEntryButton" aria-controls="workDialog"></button></div>
       </div>
-      <!-- エージェントの Chrome の窓を引き継いでいる間の帯（web/chrome-control.mjs。ADR 0154） -->
+      <!-- エージェントの Chrome の窓を引き継いでいる間の帯（web/chrome-control.mjs） -->
       <div id="chromeBanner"></div>
       <div id="outbox" class="outbox" aria-live="polite" hidden></div>
       <div class="next-settings" id="nextSettings" role="status" hidden><div><b data-i18n="chat.next.title"></b><div class="next-items" id="nextSettingsText"></div><div class="next-behind" id="nextSettingsBehind" hidden></div><details class="next-handoff" id="nextHandoff" hidden></details></div><button type="button" class="btn btn-quiet next-apply" id="applySettings" data-i18n="chat.next.applyNow" hidden></button><button type="button" class="btn next-cancel" id="cancelSettings" data-i18n="chat.next.cancel"></button></div>
@@ -203,14 +203,14 @@
       <div id="connNoteHost" class="support-host"></div>
       <!-- 入力の箱（docs/design-system.md「入力欄と上端」）。1 つの角丸の面に
            字の欄（1 行から伸びる）→ チップと送信の行 を入れる。デスクトップもスマホも同じ。
-           添付は字の欄の中の、置いた位置にある札だけで見せる（取り消し・外す・再試行も札の上。ADR 0252） -->
+           添付は字の欄の中の、置いた位置にある札だけで見せる（取り消し・外す・再試行も札の上） -->
       <div class="cbox" id="cbox">
         <!-- 入力欄の `!`（web/shell-composer.mjs）。シェルの形の間だけ、欄の上に「シェル · 作業ディレクトリ · 文として送る」。使えない会話では理由の一行 -->
         <div class="shell-head" id="shellHead" hidden></div>
         <!-- 入力欄の先頭が / の間だけ出るスキル候補（web/slash-skills.mjs）。面は .clist と同じ。
              入力欄の箱（.cbox）の中に置き、すぐ上に浮かせる（「次のターンから適用」の帯には重ねる） -->
         <ul class="clist" id="skillList" role="listbox" data-i18n-aria-label="chat.composer.skills" hidden></ul>
-        <!-- 字の欄。Markdown をその場で整える編集欄（web/md-editor.mjs、ADR 0060）。textarea と同じ窓口（value・selectionStart・placeholder など）を持つ -->
+        <!-- 字の欄。Markdown をその場で整える編集欄（web/md-editor.mjs）。textarea と同じ窓口（value・selectionStart・placeholder など）を持つ -->
         <div id="prompt" data-i18n-aria-label="chat.composer.editorLabel" data-i18n-placeholder="chat.composer.placeholder" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="skillList"></div>
         <!-- 書けない待ち（会話を開いている・初めて接続するまで）。150ms を越えたら字の欄の上に重ねる（web/composer-wait.mjs） -->
         <div class="composer-busy" id="composerBusy" hidden><span class="composer-busy-text" id="composerBusyText"></span></div>
@@ -224,7 +224,7 @@
           <input type="file" id="fileIn" multiple hidden>
           <!-- 入力欄の設定は 2 つのチップ（web/composer-controls.mjs、docs/design-system.md「入力欄の設定」）。
                誰が・どれだけ考えて・どこまで任せるか（エージェント・モデル・エフォート・アカウント・承認モード）と、どこで（作業ディレクトリ）。
-               承認モードはモデルの面の下端の切り替えで選び、既定でないときだけモデルのチップに印を出す（ADR 0252）。
+               承認モードはモデルの面の下端の切り替えで選び、既定でないときだけモデルのチップに印を出す。
                2 つとも同じ書体・大きさ・太さ・高さ・余白・アイコン・▾。チップは実際に使う値を出す。中身は押すと上に浮く面で選ぶ。
                1 行に並べ、折り返さない。足りなければ作業ディレクトリ → モデル名の順に … で詰める（送信は常に右端） -->
           <button type="button" class="chip model" id="modelChip" aria-controls="modelPop"></button>

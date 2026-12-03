@@ -1,14 +1,14 @@
-// bot の定義（S2。ADR 0109）の操作（`bots.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。id・危険度・口・引数と返りの形の契約は docs/channels.md「操作」。
+// bot の定義（S2）の操作（`bots.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。id・危険度・口・引数と返りの形の契約は docs/channels.md「操作」。
 // handler は `ctx.bots`（core/bots-host.mjs の BotHost.opsDeps → core/bots/service.mjs）を呼ぶ。直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。
 //
-// 危険度（ADR 0082。human-only は承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリングの 5 つだけ）:
+// 危険度（human-only は承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリングの 5 つだけ）:
 //   bots.list / get      read
 //   bots.create          write。agent（AI）が作るときは riskOf で guarded（承認カード。作られる承認モードの行つき。backend の既定が弱くなければ loosens）
 //   bots.update          write。権限を広げる向き（フォルダーを足す・rw にする・他の会話へ送るを ON にする・backend を変えて承認モードが強くなる）と、
 //                        agent が人格を変える（bot 自身の人格を含む。外から来た文に押された bot が人格を書き換える足場になる）のは riskOf で guarded。
 //                        名前・アイコン・人の人格の変更・モデル・エフォート・狭める向きは write
 //   bots.setMode         human-only。承認モード。AI には存在しないのと同じに見える
-//   bots.setAccount      human-only。bot の接続先（アカウント・互換の接続先。ADR 0224・0359）。bots.update では変えられない。AI には存在しないのと同じに見える
+//   bots.setAccount      human-only。bot の接続先（アカウント・互換の接続先）。bots.update では変えられない。AI には存在しないのと同じに見える
 //   bots.delete          guarded（消す操作）。bot の会話は残り（Chats の一覧に戻る）、DM のチャンネルは archive
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
@@ -40,7 +40,7 @@ const botShape = {
   pulse: z.object({ on: z.boolean(), everyMin: z.number(), backend: z.string(), model: z.string(), channelId: z.string() }),
   dmChannelId: z.string(), dmSessionId: z.string().nullable(),
   createdAt: z.number(), updatedAt: z.number(),
-  plain: z.boolean().optional(),   // 組み込みの bot（チャンネルのスレッドの「bot なし」。ADR 0157）
+  plain: z.boolean().optional(),   // 組み込みの bot（チャンネルのスレッドの「bot なし」）
   deletionPending: z.boolean().optional(),
 };
 const botRow = z.object({
@@ -156,7 +156,7 @@ export const botOps = [
     }),
   }),
 
-  // 候補と接続先の設定は人だけが扱う（ADR 0224）
+  // 候補と接続先の設定は人だけが扱う
   defineOp({
     id: 'bots.routing',
     summary: 'agent:ops.bots.routing.summary',
@@ -185,7 +185,7 @@ export const botOps = [
     }),
   }),
 
-  // 承認モードは人だけが決める（ADR 0082）
+  // 承認モードは人だけが決める
   defineOp({
     id: 'bots.setMode',
     summary: 'agent:ops.bots.setMode.summary',
@@ -201,7 +201,7 @@ export const botOps = [
     }),
   }),
 
-  // どの接続先（＝誰の使用枠・請求）で動くかも人だけが決める（ADR 0082 のアカウント・ADR 0224・0359）。account '' = CLI のログイン。endpoint は互換の接続先（'' = 公式）。
+  // どの接続先（＝誰の使用枠・請求）で動くかも人だけが決める。account '' = CLI のログイン。endpoint は互換の接続先（'' = 公式）。
   // bot のエージェントに登録の無い id・使えない（トークン・資格情報の無い）アカウント・登録の無い接続先は INVALID。アカウントを持てない backend の bot は '' だけ
   defineOp({
     id: 'bots.setAccount',

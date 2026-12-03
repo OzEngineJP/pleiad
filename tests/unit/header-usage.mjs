@@ -109,7 +109,7 @@ async function japaneseCases(t) {
   assert.deepEqual(windowsForModel(hq.windows, 'claude-opus-5-5-high').map(w => w.group), ['Claude and GPT models']);
   t.ok('Antigravity: gemini-4-hydrogen-* は Gemini 4 Argon の枠でなく Gemini Models の枠', true);
 
-  // ---- アカウントの行の週の使用量（入力欄と bot のページのアカウントの節。ADR 0224）
+  // ---- アカウントの行の週の使用量（入力欄と bot のページのアカウントの節）
   const later = new Date(Date.now() + 86400_000).toISOString();
   const weekly = (used, extra = {}) => ({ label: '週次（7日間）', minutes: 10080, usedPercent: used, resetsAt: later, ...extra });
   const accounts = { accounts: [
@@ -124,7 +124,7 @@ async function japaneseCases(t) {
   t.ok('週の使用量: 週の枠が無い・率が分からない・行が無いアカウントは null（先頭の行の値を借りない）',
     weekUsage(accounts, 'acc-5h') === null && weekUsage({ windows: [weekly(null)] }) === null && weekUsage(accounts, 'acc-gone') === null && weekUsage(null) === null);
   t.ok('週の使用量: 登録の無い使用量（accounts が無い）は、ログイン中だけが quota そのものの週次', weekUsage({ windows: [weekly(7)] }, '')?.used === 7 && weekUsage({ windows: [weekly(7)] }, 'acc-oz') === null);
-  // Codex など（資格情報のアカウント。ADR 0222）の使用枠: 全体の windows はログイン中、accounts の行に登録のアカウント
+  // Codex など（資格情報のアカウント）の使用枠: 全体の windows はログイン中、accounts の行に登録のアカウント
   const codex = { plan: 'plus', windows: [weekly(31)], accounts: [
     { accountId: null, label: 'Codex', ready: true, windows: [{ label: '5時間', minutes: 300, usedPercent: 3, resetsAt: later }, weekly(31)] },
     { accountId: 'acct-cx', label: 'Work', ready: true, windows: [weekly(64)] },

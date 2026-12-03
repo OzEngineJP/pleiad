@@ -1,4 +1,4 @@
-/* コンピューターの操作中のオーバーレイ（docs/computer-use.md、ADR 0073）。単位は DIP（窓が 1 倍で、倍率は Chromium が掛ける）。
+/* コンピューターの操作中のオーバーレイ（docs/computer-use.md）。単位は DIP（窓が 1 倍で、倍率は Chromium が掛ける）。
    PC 全体に重ねる面なので web/ の design-lint の対象にしない。色は Pleiad の操作色 #5665cd と、暗い壁紙でも縁が立つ明るい側 #8f9cf0。 */
 @property --d { syntax: '<number>'; inherits: false; initial-value: 0; }
 :root { --acc: 86 101 205; --acc-hi: 143 156 240; --pillbg: #3a499e; }
@@ -31,7 +31,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 .pill.stopped .p-run { display: none; }
 .pill.stopped .p-stop { display: inline; }
 .pill [hidden] { display: none; }
-/* 操作の合間（ADR 0129）: ピルは残すが一段薄くする */
+/* 操作の合間: ピルは残すが一段薄くする */
 .pill.in.held { opacity: .8; }
 
 /* カーソル: 直径 60 の霧に包まれた 17×22 の矢印。本物のカーソルは置き換えない */

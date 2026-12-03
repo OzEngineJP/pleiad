@@ -53,7 +53,7 @@ export default async function (t) {
     main.indexOf('keepFirstPageListeners()') > main.indexOf('super.onCreate(savedInstanceState)')
       && /bridge\.setWebViewClient\(object : BridgeWebViewClient\(bridge\) \{/.test(main)
       && /if \(first\) \{\s+first = false\s+return\s+\}\s+super\.onPageStarted\(view, url, favicon\)/.test(main));
-  // ランチャーの入口は透過のトランポリン（ADR 0237）: 既存のタスクのタップはそのまま前へ出し（ホストの窓を作り直さない）、
+  // ランチャーの入口は透過のトランポリン: 既存のタスクのタップはそのまま前へ出し（ホストの窓を作り直さない）、
   // 新しいタスクだけ殻へ渡す。殻は singleTask のままなのでリンクの intent の届け方は変わらない
   const launcherKt = read(`${APP}/kotlin/dev/pleiad/app/LauncherActivity.kt`);
   const manifestForLaunch = read(`${APP}/AndroidManifest.xml`);
@@ -84,7 +84,7 @@ export default async function (t) {
   const info = remoteInfo({ hostId: 'trleh4p5diok2b3hxpcck5nsba', hostName: 'desk', relay: 'https://relay.example', device: 'Pixel', shell: 'mobile' });
   t.ok('remoteInfo はモバイルの形を受ける（shell: mobile）', info?.shell === 'mobile' && info.host === 'desk');
   // モバイルの殻は OS で分けない。買い方の制限が要るのはストアの規則が求める所（購入への誘導）だけで、
-  // web は plyRemote.shell === 'mobile' で読む（inMobileShell。ADR 0263 決定 5）
+  // web は plyRemote.shell === 'mobile' で読む（inMobileShell）
   t.ok('Android の殻は OS の印（platform）を付けない', !script.includes('platform:') && info.platform === '');
   t.ok('モバイルの殻は OS を問わず inMobileShell が true。デスクトップの窓・plyRemote の無い画面では false',
     inMobileShell({ hostId: 'h', shell: 'mobile' }) && inMobileShell({ hostId: 'h', shell: 'mobile', platform: 'android' })

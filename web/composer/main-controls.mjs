@@ -263,7 +263,7 @@ export function createMainControls(ports) {
           accounts: ports.accountShown ? accountOptions(ports.usageSource.get(bid)?.quota) : null, account: ports.account,
           endpoint: endpointView(bid),
           modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady, mode: ports.mode,
-          // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から。ADR 0362）。エージェントの名前と「使用量」の口だけ
+          // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から）。エージェントの名前と「使用量」の口だけ
           destination: {
             sent: true, backendLabel: ports.labelOf,
             // エージェントの一覧の下の「使用量」（使用量の画面を開く）
@@ -288,7 +288,7 @@ export function createMainControls(ports) {
         endpoint: (v) => { ports.endpoint = v; ports.model = ""; ports.effort = ""; controls.paint(); ports.chooseSettings({ endpoint: v }); warmEfforts({ endpoint: v, model: "" }); },
         // Claude のアカウント。'' は CLI のログイン
         account: (v) => { ports.account = v; controls.paint(); ports.chooseSettings({ account: v }); warmEfforts({ account: v }); },
-        // 接続先の一覧で CLI のログイン・アカウントを選んだ（互換を選んでいれば公式に戻す。1 回の予約で両方を書く。ADR 0359）
+        // 接続先の一覧で CLI のログイン・アカウントを選んだ（互換を選んでいれば公式に戻す。1 回の予約で両方を書く）
         conn: ({ endpoint = "", account = "" }) => {
           const moved = endpoint !== (ports.endpoint ?? "");
           ports.endpoint = endpoint; ports.account = account;

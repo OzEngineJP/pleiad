@@ -1,5 +1,5 @@
-// チャンネルの保存と操作（S1。ADR 0108）。core/ops/channels.mjs の handler は `ctx.channels` としてこれを呼ぶ。
-// 形の正本は core/channels/types.mjs。保存は store.mjs（index.json・<channelId>.jsonl）と threads.mjs（SQLite の channel_threads。ADR 0115）。
+// チャンネルの保存と操作（S1）。core/ops/channels.mjs の handler は `ctx.channels` としてこれを呼ぶ。
+// 形の正本は core/channels/types.mjs。保存は store.mjs（index.json・<channelId>.jsonl）と threads.mjs（SQLite の channel_threads）。
 //
 // createChannelService({ dir, emit, hooks, now, listBots }) → ChannelService
 //   dir      … <data>/channels
@@ -35,11 +35,11 @@
 //   deleteChannel({ channelId }, author): Promise<{ channelId, deleted: true }>  … アーカイブ済みの通常チャンネルとその記録を消す
 //   post({ channelId, threadId?, text, new?, state?, presents?, attachments?, turn?, taint?, routine?, mentions?, hold?, origin?, bySession? }, author): Promise<Post>
 //        … attachments: 人（と AI）が付けたファイル { path, name?, kind?, mime?, size?, origin? }[]（上限 LIMITS.attachments）。実物の確かめは ops（core/ops/channels.mjs）が済ませる。
-//          本文の `[添付] パス` の行と対で、bot へは本文の印のまま渡る。印だけの本文でも投稿できる（ADR 0116）
+//          本文の `[添付] パス` の行と対で、bot へは本文の印のまま渡る。印だけの本文でも投稿できる
 //        … hold: 起こさない bot の id の配列（ops の channels.post が、動くモードが投稿の主体より強い宛先を入れる。空でも渡せば「確認済み」）。
 //          origin: { channelId, threadId }（bot が自分のスレッドからチャンネルの流れへ書いた投稿。起こして新しくできるスレッドの ThreadState.origin になる）。どちらも保存せず、posted の extra へ渡すだけ
 //          bySession: 操作を呼んだ会話の id（ops が渡す。保存しない）。hooks.botPost と posted の extra へ渡す（別のスレッドへ書いた自分への @ の判断）
-//        … mentions を渡さなければ text から解く。author が bot なら、hooks.botPost が返す投稿（その会話のターンの投稿。ターンで最初の 1 件だけ）の本文に入れる（ADR 0117）。
+//        … mentions を渡さなければ text から解く。author が bot なら、hooks.botPost が返す投稿（その会話のターンの投稿。ターンで最初の 1 件だけ）の本文に入れる。
 //          hooks.botPost が決めない（undefined）ときは、new が無く、同じスレッド・会話（bySession があれば一致）にその bot の作業中の投稿があれば置き換える。人の投稿は、そのスレッドの stopped を外す
 //   edit({ channelId, postId, text?, state?, presents?, mentions? }, author): Promise<Post>      … 自分の投稿だけ（検査は ops）。text を変えたら mentions も解き直す
 //   remove({ channelId, postId }, author): Promise<void>
@@ -76,7 +76,7 @@ function noticeOf(notice) {
   return NOTICE_KINDS.includes(notice?.kind) && from && to
     ? { kind: notice.kind, ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), from, to } : null;
 }
-/** 作業中の投稿の更新を全接続へ配る間隔（ms。ADR 0108。リモートの端末の通信量のため） */
+/** 作業中の投稿の更新を全接続へ配る間隔（ms。リモートの端末の通信量のため） */
 export const WORKING_EDIT_INTERVAL_MS = 1000;
 /** スレッドの索引（threads）の、チャンネルごとの既定の件数と上限（脇の「最近のスレッド」） */
 export const THREADS_PER_CHANNEL = 5;
@@ -152,7 +152,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   const timers = new Set();
 
   const bots = async () => { try { return (await listBots?.()) ?? []; } catch { return []; } };
-  // bot の投稿は、bot を呼ぶのが行頭の半角の @ だけ（strict。ADR 0117）。人は全角の ＠ も文中も数える
+  // bot の投稿は、bot を呼ぶのが行頭の半角の @ だけ（strict）。人は全角の ＠ も文中も数える
   const resolveMentions = async (text, author) => parseMentions(text, await bots(), { strict: author?.kind === 'bot' }).mentions;
 
   async function need(channelId) {
@@ -199,7 +199,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     const taken = (await store.channels()).some((c) => c.kind === 'channel' && !c.home && !c.archivedAt && c.id !== exceptId && foldName(c.name) === foldName(name));
     if (taken) throw new ChannelError('CHANNEL_NAME_TAKEN', { name });
   }
-  /** 外へ返すチャンネル: 予算の仕組みをやめる前に保存された `budget`（ADR 0357）が残っていても、返さない（読み込みは壊れない） */
+  /** 外へ返すチャンネル: 予算の仕組みをやめる前に保存された `budget`が残っていても、返さない（読み込みは壊れない） */
   function shown(channel) {
     if (!channel || !('budget' in channel)) return channel;
     const { budget: _stale, ...rest } = channel;
@@ -270,7 +270,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return out;
   };
 
-  // ---- 一時チャット（ADR 0157）: 今の Chats の会話の置き場。会話（session）はここに記録を持たず、bot に話しかけた投稿だけがここの投稿になる。
+  // ---- 一時チャット: 今の Chats の会話の置き場。会話（session）はここに記録を持たず、bot に話しかけた投稿だけがここの投稿になる。
   // 実体は home: true の普通のチャンネル（kind は channel）。最初に bot へ話しかけたとき（投稿のとき）に作る。op の channelId 'home' はこれの id へ解く
   const findHome = async () => (await store.channels()).find((c) => c.home) ?? null;
   async function ensureHome() {
@@ -609,7 +609,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const resolved = mentions ?? await resolveMentions(text, author);
       await hooks.requirePost?.({ turn }, author);
 
-      // bot がターンの中で書く: 返事をターンの投稿に入れるかは、その会話のターンを持つ dispatch が決める（最初の 1 件だけ。ADR 0117）。
+      // bot がターンの中で書く: 返事をターンの投稿に入れるかは、その会話のターンを持つ dispatch が決める（最初の 1 件だけ）。
       // hook が決めないときも、投稿元の会話が分かれば別の会話の作業中の投稿には触れない
       if (author.kind === 'bot' && !turn) {
         const claim = hooks.botPost?.({ channelId, threadId, botId: author.botId, sessionId: bySession ?? null });
@@ -656,7 +656,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     },
 
     /**
-     * スレッドを、ある投稿（atPostId）のところで分ける（channels.branchThread。ADR 0157）。根から atPostId までの投稿を新しい id で黙って写す
+     * スレッドを、ある投稿（atPostId）のところで分ける（channels.branchThread）。根から atPostId までの投稿を新しい id で黙って写す
      * （hooks.posted を呼ばない＝写した @ で bot を起こさない）。author・at・text・添付・提示・mentions・ターンは残し、ターンの会話は sessions で付け替える。
      * 新しい根に branchOf、写した投稿に copyOf（元の投稿の id）。作業中だった投稿は stopped で写す。返り: { root, idMap }
      */

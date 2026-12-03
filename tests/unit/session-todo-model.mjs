@@ -1,4 +1,4 @@
-// 会話の ToDo の面の計算（web/session-todo-model.mjs。ADR 0342）: リストとフローの切り替え・依存の正規化・輪の判定・
+// 会話の ToDo の面の計算（web/session-todo-model.mjs）: リストとフローの切り替え・依存の正規化・輪の判定・
 // todos.update の差分・リストとフローの配置（完了の束）・成果物のリンクの名前と場所
 import assert from 'node:assert/strict';
 import {

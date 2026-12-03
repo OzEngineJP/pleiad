@@ -1,4 +1,4 @@
-// macOS のパッケージを作る前に、同梱する Swift ヘルパーを作る（ADR 0173）。
+// macOS のパッケージを作る前に、同梱する Swift ヘルパーを作る。
 // 既定は両 CPU 向け（universal）。リリースの CPU ごとのジョブは PLY_MAC_ARCH（x64・arm64）でその CPU の分だけ作る（ビルドが半分で済む）。
 // Windows のパッケージでは Swift を呼ばない。開発時はこのファイルを node で直接実行する。
 const { execFileSync } = require('node:child_process');

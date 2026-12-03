@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/thread-deck.cjs
-// スレッドと空間モデル（docs/design-system.md「スレッドの空間モデル」、ADR 0111）: 3 つの幅・右パネルの開閉・✕・動き（と動きを減らす設定）・
+// スレッドと空間モデル（docs/design-system.md「スレッドの空間モデル」）: 3 つの幅・右パネルの開閉・✕・動き（と動きを減らす設定）・
 // スクロール位置と下書きの保持・ほかのスレッドへの切り替え・承認のカード・［止める］と書き足し・道具の行・可視化のインライン・見出しの出し分け。
 // Open an isolated AGENT_HOST_BACKENDS=fake server first (port 7436, token thread-deck-test):
 //   AGENT_HOST_BACKENDS=fake AGENT_HOST_FAKE_USAGE=1 AGENT_HOST_FAKE_SLOW_STEER=1 AGENT_HOST_WORKTREES=off AGENT_HOST_LOCALE=ja AGENT_HOST_TOKEN=thread-deck-test AGENT_HOST_PORT=7436 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs
@@ -89,7 +89,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
     { tool: 'Bash', input: { command: cmdline }, ask: true, result: 'done', ms: 40 },
     { text: '回しました。' },
   ] });
-  // A は、bot がまだ話していないうちに人の返信を足してログを長くし（@ の無い人の投稿は、そのスレッドで最後に話した bot を起こすので。ADR 0117）、最後の返信の @Owl で起こす
+  // A は、bot がまだ話していないうちに人の返信を足してログを長くし（@ の無い人の投稿は、そのスレッドで最後に話した bot を起こすので）、最後の返信の @Owl で起こす
   const A = await rpc('channels.post', { channelId: ch.id, text: ROOT.replace(/^@Owl /, '') });
   for (let i = 0; i < 28; i++) await rpc('channels.post', { channelId: ch.id, threadId: A.id, text: `追加の確認 ${i + 1}: 負荷試験の結果を見て、キャッシュの効き方も確かめたい。` });
   const askA = await rpc('channels.post', { channelId: ch.id, threadId: A.id, text: `@Owl steps:${JSON.stringify(DONE)}` });
@@ -160,7 +160,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
     open: [...document.querySelectorAll('#chThread .th-open')].length,
   }));
   check(body.posts[0] === A.id && body.rdiv === '30 件の返信' && body.open === 0, 'the thread shows the root post first, then the replies, with the reply count (no「会話を開く →」under the reply: the thread is the conversation)');
-  // 道具の行は返事の下の畳んだ「作業ログ」の中（ADR 0117）。最初は閉じていて、見出しに道具の数が出る
+  // 道具の行は返事の下の畳んだ「作業ログ」の中。最初は閉じていて、見出しに道具の数が出る
   await page.waitForFunction(() => document.querySelector('#chThread .th-worklog .th-tools .bundle'));
   const log = await page.evaluate(() => { const d = document.querySelector('#chThread .th-worklog'); const body = d.closest('.post-main').querySelector('.post-body'); return { open: d.open, head: d.querySelector('.th-worklog-head').textContent, below: !!(body.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
   check(!log.open && log.head === '作業ログ · ツール 4 件' && log.below, 'the tool rows sit in a folded「作業ログ」under the reply (closed at first, with the tool count)');

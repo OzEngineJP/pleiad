@@ -1,5 +1,5 @@
 // チャンネル・スレッドの入力欄（.ch-composer。流れは #chFeedComposer、スレッドは #chThreadComposer）。
-// Chats の入力欄と同じ操作を持つ（ADR 0116）: 字の欄は Chats と同じ編集欄（web/md-editor.mjs。要素を渡せば何個でも作れる）、
+// Chats の入力欄と同じ操作を持つ: 字の欄は Chats と同じ編集欄（web/md-editor.mjs。要素を渡せば何個でも作れる）、
 // 送信は Ctrl+Enter（Enter は改行）、行は 1 行から中身に合わせて伸びる（上限はマウス 10 行・タッチ 6 行。web/composer-layout.mjs）、
 // 添付はクリップ・貼り付け・ドロップ（ch-attachments.mjs）、書きかけは入力欄ごと（流れはチャンネル・スレッドはスレッド）に端末へ残す。
 // チップは無い（bot の動かし方は bot が持つ）。「@」で bot とメンバーを補完（mention-complete.mjs）、「/」でスキルを補完（slash-skills.mjs。options.skills）。
@@ -98,7 +98,7 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
   const editor = createMarkdownEditor(input, { resolve: () => null, ...attach.editorOptions });
   attach.bind(editor, input);
   const mention = setupMentionComplete({ input, list, candidates, idPrefix: `${idPrefix}-mention`, backendLabel, onChange: () => paintHint() });
-  // 本文の `@名前` を、顔＋名前の 1 つの塊に見せる（文書は `@名前` のまま。ADR 0362）
+  // 本文の `@名前` を、顔＋名前の 1 つの塊に見せる（文書は `@名前` のまま）
   const blocks = setupMentionBlocks({ input, bots: blockBots });
   // 「/」のスキル候補。候補は宛先の bot の動く場所から（@ した bot。誰も @ していなければ呼べるメンバー）。流れには圧縮する会話が無いので /compact は出さない
   const slash = skills

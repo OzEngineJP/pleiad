@@ -1,5 +1,5 @@
 'use strict';
-// Chrome 自身の画面（リモート デバッグの確認・chrome://inspect のトグル）を UI Automation で押す（ADR 0218）。
+// Chrome 自身の画面（リモート デバッグの確認・chrome://inspect のトグル）を UI Automation で押す。
 // UI Automation は .NET の UIAutomationClient を Windows PowerShell 5.1 から呼ぶ（koffi から COM を組むより小さく、どの Windows にもある）。
 // 中身は win32-uia.ps1。頼みは環境変数 PLEIAD_UIA（JSON）で渡し、答えは標準出力の最後の 1 行の JSON。マウス・キーボードの入力は使わない。
 // 呼ぶのは確認の窓を見つけたとき・人が「オンにしてつなぐ」を押したときだけなので、1 回ごとに PowerShell を起こす（0.5〜2 秒）。

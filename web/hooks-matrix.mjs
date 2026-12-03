@@ -1,4 +1,4 @@
-// ==================== 設定 › プラグイン › Hooks: Hook × エージェントの表（ADR 0338・フォルダー別の設定は ADR 0348） ====================
+// ==================== 設定 › プラグイン › Hooks: Hook × エージェントの表（フォルダー別の設定は ） ====================
 // docs/design-system.md「Hooks」。指示・Skills・外部 MCP と同じ一覧の部品（web/context-matrix.mjs）で、アイコンの意味だけを
 // 「そのエージェントのターンで実行する」と読み替える。表の中身はサーバーが組む（hooks.matrix。core/hooks-agents.mjs）。
 // 並びはほかのタブとそろえる（節の頭と印は web/context-scope-marks.mjs）:
@@ -83,7 +83,7 @@ export function hookCellView(row, agent) {
 }
 
 /**
- * 行のスイッチの見え方を、セルの今の状態から数え直す（core/hooks-agents.mjs の matrix と同じ数え方。ADR 0337 §決定 4・2026-11-17 の改訂）。
+ * 行のスイッチの見え方を、セルの今の状態から数え直す（core/hooks-agents.mjs の matrix と同じ数え方）。
  * 集計は、押せるマス + 鍵つきでオンのマス（鍵つきでオフ・対象外は数えない）。保存の後に読み直すので、ここは押した直後の見た目だけ
  */
 function recalcRowLocal(row) {

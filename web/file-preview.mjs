@@ -76,7 +76,7 @@ export function bindGitPanelShortcut(toggle, canOpen, signal) {
 /**
  * showMenu は web/client.mjs の右クリックメニュー（1 つを共有する）。
  * osActions() はサーバーのある PC の画面から見ているか（OS の操作を出してよいか。判定はサーバー）。
- * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify。ADR 0294）で開く。
+ * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
 export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews }) {
@@ -849,7 +849,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     activate(ref, anchor, base);
   });
   // 可視化のカードの「ページで開く」: 元の HTML をページタブで開く。無い・消えたものは保存した版（隔離オリジンの写し）。
-  // Chrome が無ければ右の欄へ（その場で広げるのは別の「広げる」ボタン。web/render.mjs・ADR 0295 の 4）
+  // Chrome が無ければ右の欄へ（その場で広げるのは別の「広げる」ボタン。web/render.mjs）
   listen('ply-visualize-browser', async event => {
     const d = event.detail;
     if (!d || !event.target?.isConnected) return;

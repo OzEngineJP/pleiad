@@ -1,9 +1,9 @@
-// スレッドの入力欄（docs/design-system.md「入力欄と上端」「スレッドの空間モデル」、ADR 0157）。Chats の会話の入力欄と同じ部品
+// スレッドの入力欄（docs/design-system.md「入力欄と上端」「スレッドの空間モデル」）。Chats の会話の入力欄と同じ部品
 // （web/composer/composer.mjs。骨組みは Chats の欄の写しで、id の頭は th: thPrompt・thSend…）に、スレッドの持ち物を足す:
-//   - 「@」の補完と宛先の塊（mention-complete.mjs・mention-blocks.mjs）・誰も @ していない文への提案・@here / @everyone の人数の確認（ADR 0121）
+//   - 「@」の補完と宛先の塊（mention-complete.mjs・mention-blocks.mjs）・誰も @ していない文への提案・@here / @everyone の人数の確認
 //   - 書きかけはスレッドごとに端末へ（流れの入力欄と同じ入れ物。ch-composer.mjs の draftStore）
 // 宛先のチップと、スレッドごとの設定のチップ（作業フォルダー・モデル・承認モード）は持たない。宛先は本文の @ だけで決まり、
-// @ が無ければ前に答えた bot が受ける。設定は bot のページでだけ変える（ADR 0362）。行は添付と送信だけ。
+// @ が無ければ前に答えた bot が受ける。設定は bot のページでだけ変える。行は添付と送信だけ。
 // 例外が 1 つ: 行にある「ロゴ + モデル」の札は、いま実際に動いているエージェント・モデルを読むだけの札（▾ なし・面は開かない）。
 // 押すと bot のページの「動かし方」へ移る＝設定を変える場所は今までどおり bot のページだけ（承認済み 2026-12-01。web/channels/agent-run.mjs）。
 // 上段はサブエージェントのボタンだけを使う。送信の日時、待ち行列、文脈のメーター、再開は隠す。
@@ -102,7 +102,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     persistDrafts();
     saveServerDraft();
   }
-  // 下書きのサーバーの写し（drafts.*。ADR 0157 の F35）。端末の写しが先で、ここは 1.5 秒まとめて追いかける。端末に無いスレッドを開いたら読む
+  // 下書きのサーバーの写し（drafts.*）。端末の写しが先で、ここは 1.5 秒まとめて追いかける。端末に無いスレッドを開いたら読む
   let serverTimer = 0;
   const saveServerDraft = () => {
     clearTimeout(serverTimer);
@@ -142,16 +142,16 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   });
   const att = c.attach;
   const mention = setupMentionComplete({ input, list, candidates, idPrefix: `${PREFIX}-mention`, backendLabel, onChange: () => paintHint() });
-  // 本文の `@名前` を、顔＋名前の 1 つの塊に見せる（文書は `@名前` のまま。ADR 0362）
+  // 本文の `@名前` を、顔＋名前の 1 つの塊に見せる（文書は `@名前` のまま）
   const blocks = setupMentionBlocks({ input, bots: blockBots });
-  // 送信の日時（▾・送信の円の右クリックと長押し・Ctrl+Shift+Enter。ADR 0103）。時刻が来たら人の投稿として 1 回だけ投稿する（channels.schedulePost）
+  // 送信の日時（▾・送信の円の右クリックと長押し・Ctrl+Shift+Enter）。時刻が来たら人の投稿として 1 回だけ投稿する（channels.schedulePost）
   c.useSchedule({
     context: () => ({ available: Boolean(input.value.trim() || att.items.length) && !disabled }),
     environment: async () => (await host.scheduleEnvironment?.().catch(() => null)) ?? { persistent: true, hostZone: null },
     onSchedule: (at) => submit({ at }),
     onSendNow: () => submit({ at: null }),
   });
-  // 発言の ⋯ › 「編集して再送信」「再送信」: いつもの入力欄を「編集中」にする（web/composer/edit-mode.mjs。ADR 0178）。
+  // 発言の ⋯ › 「編集して再送信」「再送信」: いつもの入力欄を「編集中」にする（web/composer/edit-mode.mjs）。
   // 何を送るか・元の投稿の見せ方は thread.mjs（options.edit）。投稿を読み込むまでは、保存した状態を持っておく（syncEdit）
   const edit = c.useEdit({
     kind: 'reply', texts: { running: t('channels:thread.resend.running') }, announce: (text) => announce(text),
@@ -172,7 +172,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     load: host.loadSkills,
     off: () => c.editor.inCode(),
   });
-  // 欄の `!`: 宛先の bot の、このスレッドの会話の作業場所で走らせる（結果は次の配達に付く。ADR 0157・0054）
+  // 欄の `!`: 宛先の bot の、このスレッドの会話の作業場所で走らせる（結果は次の配達に付く）
   c.useShell({
     availability: () => (destSession()?.sessionId ? { ok: true } : { ok: false, text: t('channels:thread.shellNoSession') }),
     where: () => ({ cwd: destSession()?.cwd ?? '' }),
@@ -219,7 +219,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     renderOutbox(els.outbox, schedules(), scheduleActions);
   }
 
-  // クリップ: この端末のファイルを選ぶ（出どころの面はチャンネルには無い。ADR 0116）
+  // クリップ: この端末のファイルを選ぶ（出どころの面はチャンネルには無い）
   els.attach.addEventListener('pointerdown', att.rememberAt, true);
   els.attach.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') att.rememberAt(); }, true);
   els.attach.addEventListener('click', () => { if (!disabled) els.fileIn.click(); });

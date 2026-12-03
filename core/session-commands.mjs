@@ -1,14 +1,14 @@
-// 普通の会話（委譲の子でない会話）の長いコマンドを、その会話自身へ知らせる（ADR 0227 §2）。止めない。
+// 普通の会話（委譲の子でない会話）の長いコマンドを、その会話自身へ知らせる。止めない。
 //
 // - 見るもの: ネイティブのシェルのツール（core/shell-tools.mjs の isShellToolCall）の tool.start〜tool.result と、
 //   Pleiad のシェルのツール（ply_shell）の run・start のジョブ（track / untrack）
-// - N 分（minutes）を超えたら、コマンドごとに 1 回 deliver する。承認待ちの時間は数えない。待つためのコマンド（ADR 0138）は数えない。
+// - N 分（minutes）を超えたら、コマンドごとに 1 回 deliver する。承認待ちの時間は数えない。待つためのコマンドは数えない。
 //   同じ会話の同じコマンドは、やり直しても繰り返し知らせない（commandKey。会話ごとに NOTICED_MAX まで覚える）
 // - deliver の答え: 'ok'（渡した。受け取りは accept で後から知らせる）・'requeue'（今は渡せない。次の見回りでやり直す）・'error'（やり直さない）
 // - 会話が知らせを受け取らない（最初に渡そうとしてから fallbackMs たっても accept が来ない）ときは、人へ知らせる（raise）。
 //   コマンドが終わったら、人への知らせを決着させる（settle）
 // - ターンの終わり（turnResult）で、そのターンのネイティブのコマンドは忘れる（ツールは終わったか、止められた）。ply_shell のジョブは忘れない
-// - 委譲の子は対象にしない（親へ知らせる。ADR 0048。core/agent-tasks.mjs）
+// - 委譲の子は対象にしない（親へ知らせる。core/agent-tasks.mjs）
 // 記録はメモリだけ（再起動で忘れる。走っていたツールは付け直しの再生で見直す）
 import { redactForPeer } from './redact.mjs';
 import { isShellToolCall } from './shell-tools.mjs';

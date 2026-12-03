@@ -1,4 +1,4 @@
-// Antigravity の使用量の上限のエラーを見分ける（ADR 0119）。agy は上限を普通の失敗（`result.status` が SUCCESS 以外・`result.error` に英語の文）で返す。
+// Antigravity の使用量の上限のエラーを見分ける。agy は上限を普通の失敗（`result.status` が SUCCESS 以外・`result.error` に英語の文）で返す。
 // 例（2026-10-04 の実物）: "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h14m6s."
 // これを Claude・Codex と同じ turnResult の limited（解除の時刻つき）にそろえる（core/backends/antigravity-acp.mjs の decorateError と antigravity.mjs のターンの終わり）。
 // 本文の 1 行で断って end_turn で締めることもある（2026-11-29 の実物: "\n⚠ Third-party quota reached. Please switch to Gemini models … Resets in 4h53m58s.\n"）。

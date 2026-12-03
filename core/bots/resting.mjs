@@ -1,4 +1,4 @@
-// 使用量の上限で休んでいる bot（「休憩中」。ADR 0119）。使うのは core/bots/dispatch.mjs、見せるのは bots.overview の restingUntil。
+// 使用量の上限で休んでいる bot（「休憩中」）。使うのは core/bots/dispatch.mjs、見せるのは bots.overview の restingUntil。
 // 上限は会話ではなくバックエンドとモデルの枠に当たるので、同じバックエンド・同じモデルの bot は一緒に休む。持つのはメモリだけ
 // （再起動で忘れる。忘れた後の最初の @ はまた上限に当たって、ここに戻る）。
 //
@@ -9,10 +9,10 @@
 //     key(bot): string                       … その bot の休憩の key（restKey に takesAccount を渡したもの）
 //     stop(): void
 //   onChange(key) … 休み始めた・休み終えた（key は `${backend}:${model}`。dispatch が botsChanged を出す）
-//   アカウントを選んだ bot（ADR 0224）は、枠がアカウントごとなので key に `:${account}` を足す（アカウントを替えれば休憩から出る）。
+//   アカウントを選んだ botは、枠がアカウントごとなので key に `:${account}` を足す（アカウントを替えれば休憩から出る）。
 //   足すのは、そのアカウントで動くバックエンド（takesAccount(backendId)。capabilities.accounts）の bot だけ（アカウントを持てない backend の
 //   bot に account があっても使われないので、同じ枠の bot と一緒に休む）
-//   互換の接続先を選んだ bot（ADR 0359）は、公式の枠ではなく接続先の枠なので、key に `@${endpoint}` を足す（アカウントは使わない）
+//   互換の接続先を選んだ botは、公式の枠ではなく接続先の枠なので、key に `@${endpoint}` を足す（アカウントは使わない）
 
 export const restKey = (bot, takesAccount = () => true) =>
   `${bot?.backend ?? ''}:${bot?.model ?? ''}${bot?.endpoint ? `@${bot.endpoint}` : bot?.account && takesAccount(bot.backend ?? '') ? `:${bot.account}` : ''}`;

@@ -23,7 +23,7 @@ const AWAY = 120;
  * @param {{ log:HTMLElement, thread:() => (HTMLElement|null), rows?:object, frame?:HTMLElement, keys?:EventTarget, skip?:string, isRunning?:() => boolean, generation?:() => unknown }} o
  *   log は筋を入れてスクロールする要素（#workBody）、thread はいまの筋を返す関数。
  *   generation は表示の世代（いま映している会話・項目）を返す関数。数フレームの合わせ直しの間に変わったら、合わせ直しをやめる
- *   （別の会話の中身へ移った後に、前の会話の位置へ送り続けない。ADR 0347 第 3 段）。省くと筋の要素そのもの
+ *   （別の会話の中身へ移った後に、前の会話の位置へ送り続けない）。省くと筋の要素そのもの
  *   frame は log を包む相対位置の入れ物（最新へを置く先。省くと最新へ・キーは持たない）。
  *   keys はキーを受ける先（ダイアログ。最前面で開いている間、前面の筋に効かせる）、skip はそのキーを奪わない所の selector（一覧・右の欄など）
  */

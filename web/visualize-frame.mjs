@@ -41,7 +41,7 @@ export function isolateFrame(frame) {
   return frame;
 }
 
-// 隔離の origin（ADR 0295 の 3）。画面の起動がサーバーの hostCapabilities から port と「一度だけ読み込む」の印の頼み方を渡す。
+// 隔離の origin。画面の起動がサーバーの hostCapabilities から port と「一度だけ読み込む」の印の頼み方を渡す。
 // 渡されるまでと、束の無い記録は srcdoc で描く（相対パスの画像・fetch は読めない）
 let isolated = null;
 /** @param {{ port: number, mintOnce?: (origins: string[]) => Promise<string|null> } | null} options */

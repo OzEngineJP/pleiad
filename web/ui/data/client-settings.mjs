@@ -255,12 +255,12 @@ export function createClientSettings(dependencies) {
       modelName: (backend, model, account = '') => routingNames.model(backend, model, account),
       openPage: name => settingsConnection.openSettings(name),
       workingDirectory: () => state.cwd || '',
-      // 使えないアカウントの候補の「ログインし直す」: エージェント設定のそのエージェントのアカウントを開き、その行へフォーカス（ADR 0264）
+      // 使えないアカウントの候補の「ログインし直す」: エージェント設定のそのエージェントのアカウントを開き、その行へフォーカス
       openAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
         : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
       // 候補に足せるのは有効なエージェント（試験用の fake は出さない）
       agents: () => state.backends.map((b) => b.id).filter((id) => id !== 'fake'),
-      // 候補の面の「接続先を管理…」: エージェント設定のそのエージェントの接続先の一覧（ADR 0361）
+      // 候補の面の「接続先を管理…」: エージェント設定のそのエージェントの接続先の一覧
       openConns: openAgentConns,
     };
     const setupSettings = {

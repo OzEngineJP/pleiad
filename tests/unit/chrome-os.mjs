@@ -301,7 +301,7 @@ export default async function (t) {
     t.ok('unsupported を受けたら、依頼を main へ送らず null・false を返す', await core2.findPermissionDialog({ since: [] }) === null && posts.every(m => m.type !== 'chrome-os'));
   }
   {
-    // ready が重なる（ADR 0167。更新の先で、main の起動時の ready と core の chrome-os-ready-request への返事が重なって届く）
+    // ready が重なる（更新の先で、main の起動時の ready と core の chrome-os-ready-request への返事が重なって届く）
     const posts = [];
     let handler;
     const port = { on: (type, fn) => { if (type === 'message') handler = fn; }, postMessage: m => posts.push(m) };
@@ -355,7 +355,7 @@ export default async function (t) {
     t.ok('別の main（入れ替わった attach）は別の epoch', other.epoch !== first.epoch);
   }
 
-  // ===== エージェントの窓（ADR 0154）: ブラウザーの場所・chrome.exe の起こし方 =====
+  // ===== エージェントの窓: ブラウザーの場所・chrome.exe の起こし方 =====
   const NONCE = '0123456789abcdef';
   const NONCE_URL = `data:text/html,<title>PLY-${NONCE}</title>`;
   const APP_PATHS = 'Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe';
@@ -838,7 +838,7 @@ export default async function (t) {
       t.ok('隠している窓が無ければ何もせず 0', createWin32ChromeOs({ win32: winWith() }).closeAllAgents() === 0);
     }
     {
-      // exportAgent / adoptAgent: main の入れ替わりを越えて隠した窓を渡す（ADR 0167）。窓は閉じない・戻さない
+      // exportAgent / adoptAgent: main の入れ替わりを越えて隠した窓を渡す。窓は閉じない・戻さない
       const w = winWith();
       const old = createWin32ChromeOs({ win32: w, timers: noTimers().timers });
       const ref = old.findWindowByNonce(NONCE);
@@ -937,7 +937,7 @@ export default async function (t) {
     }
   }
 
-  // ===== 引き継ぎの往復（ADR 0154。第 6 段）: 隠す → 戻して前に出す（見張りは返さない）→ 隠し直す（また見張る）=====
+  // ===== 引き継ぎの往復（第 6 段）: 隠す → 戻して前に出す（見張りは返さない）→ 隠し直す（また見張る）=====
   {
     const w = winWith();
     const os = createWin32ChromeOs({ win32: w, timers: { setInterval: () => 1, clearInterval: () => {} } });
@@ -1018,7 +1018,7 @@ export default async function (t) {
     t.ok('閉じた窓・知らない ref の矩形は返さない', os.bounds(ref) === null && os.bounds({ id: 'unknown' }) === null);
   }
 
-  // ===== 人がプロフィールを開こうとしたとき（ADR 0246）: 隠した窓が前面を取ったら、そのプロフィールの見える窓を開く =====
+  // ===== 人がプロフィールを開こうとしたとき: 隠した窓が前面を取ったら、そのプロフィールの見える窓を開く =====
   {
     const EXE = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
     const setup = ({ profile = 'Default', aumid = 'Chrome', others = [], hideAumid = false, readFile = undefined } = {}) => {
@@ -1137,7 +1137,7 @@ export default async function (t) {
       r.os.stopGuard();
     }
 
-    // ===== 人の入力の直後か（ADR 0386）: エージェントの操作を人と取り違えて、頼まれない見える窓を開かない =====
+    // ===== 人の入力の直後か: エージェントの操作を人と取り違えて、頼まれない見える窓を開かない =====
     const run = (label, fn) => { try { fn(); } catch (error) { t.ok(`${label}（例外で止まった）`, false, String(error?.stack ?? error).split('\n').slice(0, 3).join(' | ')); } };
     const SHELL_TRAY = { hwnd: 800, title: '', className: 'Shell_TrayWnd', pid: 50, aumid: null };
     for (const [label, inputAgeMs, expectOpen] of [
@@ -1158,7 +1158,7 @@ export default async function (t) {
         r.os.stopGuard();
       });
     }
-    // ===== 追跡していない隠した窓（ADR 0386）: 更新の再起動で記録が落ちた窓が前面を取ったときも、救済する =====
+    // ===== 追跡していない隠した窓: 更新の再起動で記録が落ちた窓が前面を取ったときも、救済する =====
     const HIDDEN_EX = (WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT) >>> 0;
     const hiddenWin = (hwnd, extra = {}) => ({ hwnd, title: '前の起動で残った隠した窓', aumid: 'Chrome', exStyle: HIDDEN_EX, alpha: 0, rect: { left: 5480, top: 0, right: 6520, bottom: 531 }, ...extra });
     const LOCAL_STATE = JSON.stringify({ profile: { info_cache: { Default: {}, 'Profile 1': {}, 'Profile 2': {} } } });
@@ -1344,7 +1344,7 @@ export default async function (t) {
       quitClean.os.closeAllAgents();
       t.ok('終了のとき、掃除する設定では取り込んだ窓も閉じる（見えない窓を誰にも戻せないまま残さない）', quitClean.closes().length === 1, JSON.stringify(quitClean.closes()));
     });
-    // ===== 開いた見える窓の置き場所（ADR 0386）: Chrome は新しい窓を最後にアクティブだった窓（隠した窓）の位置からずらして置く =====
+    // ===== 開いた見える窓の置き場所: Chrome は新しい窓を最後にアクティブだった窓（隠した窓）の位置からずらして置く =====
     // 実機（2026-12-01）: 隠した窓は x=2780,y=-1440。--new-window で開いた見える窓は x=2084,y=-1420 に出て、上のモニターの右の端から 29 画素しか見えなかった
     const NEW_WIN = { hwnd: 900, title: '新しい Chrome の窓', aumid: 'Chrome', rect: { left: 4380, top: 100, right: 5420, bottom: 631 } };   // 隠した窓の位置（5480）からずれて、2 枚目のモニター（右端 4480）に 100 画素だけかかる
     const within = (rect, d) => rect.left >= d.x && rect.top >= d.y && rect.right <= d.x + d.width && rect.bottom <= d.y + d.height;
@@ -1749,7 +1749,7 @@ export default async function (t) {
         JSON.stringify(res.diag));
     }
   }
-  // ===== Chrome の確認を押す・トグルを入れる（ADR 0218）。UI Automation（PowerShell）は偽の uia で置き換える =====
+  // ===== Chrome の確認を押す・トグルを入れる。UI Automation（PowerShell）は偽の uia で置き換える =====
   {
     const w = fakeWin32();
     w.add(900, { title: 'ふつうの Chrome の窓', rect: { left: 0, top: 0, right: 3840, bottom: 2160 } });

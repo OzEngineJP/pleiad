@@ -8,9 +8,9 @@ import { readSearchProvider, searchUrl } from './chrome/search-provider.mjs';
 
 // pageResult: 画面が確認と書き込みを終えた、ページからの頼み（worktree）の結果をページへ返す（core/page-requests.mjs の result）
 // pageEnv: 画面のテーマの変化をファイルのページへ知らせる（言語はサーバーの既定なので savePref が知らせる）
-// pageOpen: ページ・HTML・可視化の開く先をサーバーが決める（ADR 0295 の 7。画面は port や URL を組み立てない）
+// pageOpen: ページ・HTML・可視化の開く先をサーバーが決める（画面は port や URL を組み立てない）
 export const BROWSER_UNIFY_COMMANDS = new Set(['vizOnce', 'chromeAddress', 'pageResult', 'pageEnv', 'pageOpen', 'pageResolve', 'pageWatch']);
-/** ファイルの版の印（更新時刻:大きさ）。開いた時点と変化の知らせで同じ形にして、画面が見比べる（ADR 0320） */
+/** ファイルの版の印（更新時刻:大きさ）。開いた時点と変化の知らせで同じ形にして、画面が見比べる */
 const stampOfStat = stat => `${Math.round(stat.mtimeMs)}:${stat.size}`;
 export const isBrowserUnifyCommand = command => BROWSER_UNIFY_COMMANDS.has(command);
 
@@ -28,7 +28,7 @@ export function createBrowserUnifyWs(deps = {}) {
     client.send(deps.mask ? deps.mask(message) : message);
   };
   // タブ情報の届け先は「見ている会話とその子孫」（inapp-browser.md。親が子の Chrome を会話を移らずに見る）
-  // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）の 3 枠。届け先はその和（ADR 0024 の改訂）
+  // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）の 3 枠。届け先はその和
   const scopeOf = id => {
     if (typeof id !== 'string' || !id) return [];
     return [id, ...(deps.descendants?.(id) ?? []).filter(value => typeof value === 'string' && value && value !== id)];
@@ -73,7 +73,7 @@ export function createBrowserUnifyWs(deps = {}) {
   };
   const PAGE_KINDS = new Set(['file', 'dir', 'git', 'plugins', 'new', 'attachment']);
   /**
-   * ファイルの版（更新時刻:大きさ）。画面が見ていない間の変更を、戻ったときに見分ける（ADR 0320）。
+   * ファイルの版（更新時刻:大きさ）。画面が見ていない間の変更を、戻ったときに見分ける。
    * 中身を読む口（core/pages-routes.mjs）と同じ関所（inspectFile + access）を通ったパスにだけ返す。断られる・読めない・消えたパスは undefined
    * （版から、読めないファイルの更新時刻や大きさが漏れない）
    */
@@ -222,7 +222,7 @@ export function createBrowserUnifyWs(deps = {}) {
       return { targetId: id ?? null };
     }
     if (!relay.unify.tabInfo.list(sessionId).some(tab => tab.targetId === targetId)) fail('NO_WINDOW');
-    // 引き継ぐ前の AI のタブは見るだけ（ADR 0321）: 移動・戻る・進む・再読み込み・閉じる・表示の切り替えは 'view-only' で断り、持ち手も替えない（人の操作に数えない）。
+    // 引き継ぐ前の AI のタブは見るだけ: 移動・戻る・進む・再読み込み・閉じる・表示の切り替えは 'view-only' で断り、持ち手も替えない（人の操作に数えない）。
     // 引き継ぐのは [引き継ぐ]（chromeTakeOver）だけ。新しいタブ（上の new）は人のタブなので、ここを通らない
     if (relay.view.current(sessionId) === targetId && relay.unify.tabHolder.holder(sessionId, targetId)?.holder !== 'human') fail('view-only');
     relay.unify.tabHolder.touch({ sessionId, targetId, by });

@@ -1,5 +1,5 @@
 // 公開文書（site/docs）の生成に使う core/ のファイルの一覧が、依存を辿った閉包と一致するか。
-// site/tools/build-site.mjs は一覧のファイルだけをリリースのタグから取るので、足りないと公開のページが欠ける（ADR 0271・0274）。
+// site/tools/build-site.mjs は一覧のファイルだけをリリースのタグから取るので、足りないと公開のページが欠ける。
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { DOCS_INDEX_FILE, DOCS_SOURCE_FILES, REPO_ROOT, closureOf } from '../../site/tools/docs-sources.mjs';

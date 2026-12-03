@@ -1,4 +1,4 @@
-// git パネルの頭の PR の行（web/git-prs.mjs。ADR 0206）: 状態の順・3 件までと「ほか N 件」・番号だけの骨組み・gh が無いときの 1 行・
+// git パネルの頭の PR の行（web/git-prs.mjs）: 状態の順・3 件までと「ほか N 件」・番号だけの骨組み・gh が無いときの 1 行・
 // 子の会話で作成の名前・悪意のある題や URL で属性や要素を差し込めないこと。
 import { prsHTML, sortPrs, prLabel, PR_SHOWN } from '../../web/git-prs.mjs';
 

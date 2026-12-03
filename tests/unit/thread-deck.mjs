@@ -54,7 +54,7 @@ export default function (t) {
   t.ok('次のターンの窓は、そのターンの呼び出しだけ（結果がまだ無い呼び出しも数える）', second.map((c) => c.id).join() === 'c3,c4');
   t.ok('時刻の無い仮の発言（走っているターン）は、いちばん後ろの窓にだけ入る', callsInWindow([{ role: 'assistant', text: '', toolCalls: [call('c9', 'Bash')] }], w.get('p_a2')).length === 1
     && callsInWindow([{ role: 'assistant', text: '', toolCalls: [call('c9', 'Bash')] }], w.get('p_a1')).length === 0);
-  // ---- 作業ログ（ADR 0117）: 返事の本文以外の AI の文（独り言・終わりの報告）と道具の呼び出しを、発言の順に
+  // ---- 作業ログ: 返事の本文以外の AI の文（独り言・終わりの報告）と道具の呼び出しを、発言の順に
   const logHistory = [
     msg(new Date(2100).toISOString(), [call('c1', 'list_ops')], { text: 'Server name is empty. Let me check the call_op schema.' }),
     msg(new Date(2200).toISOString(), [call('c2', 'call_op')]),
@@ -84,12 +84,12 @@ export default function (t) {
   const css = read('web/channels-thread.css');
   t.ok('動きは transform（deck.mjs）。CSS は 200ms の値だけを持ち、動きを減らす設定では 0', /--dur-deck:200ms/.test(css) && /prefers-reduced-motion:reduce\)\{\.deck\{--dur-deck:0ms\}/.test(css));
 
-  // ---- サブエージェント（bot が委譲した子）: Chats の部品を使い回す（ADR 0139。確かめは tests/browser/thread-subagents.cjs）
+  // ---- サブエージェント（bot が委譲した子）: Chats の部品を使い回す（確かめは tests/browser/thread-subagents.cjs）
   t.ok('Channels の公開口が委譲の子の口（見る会話・項目・開く・カードの仕上げ・描き直し）を渡す', /background: \{[\s\S]*watch:[\s\S]*items:[\s\S]*subscribe:[\s\S]*open:[\s\S]*link:[\s\S]*mount:[\s\S]*paint:/.test(index));
   t.ok('スレッドの入口は Chats の入力欄の上と同じチップ（createBackgroundChip）で、押すと一覧を開く。子がいなければ出さない', thread.includes("from '../background-chip.mjs'")
     && thread.includes('createBackgroundChip(subsButton)') && thread.includes('host.background?.open(scope)') && /subsWrap\.hidden = !items\.length/.test(thread));
   t.ok('作業ログの委譲カードは、Chats の委譲カードと同じ仕上げ（link）を通す', thread.includes('link: (card, c) => host.background?.link(card, c.input, c.result')
     && /if \(isBoundary\(card\.dataset\.tool\)\) \{[^}]*if \(delegateData \|\| !link\)[^}]*else link\(card, c\)/.test(read('web/channels/thread-tools.mjs')));
   t.ok('Chats の一覧・カードは、範囲（scope）を渡したときだけスレッドの分を引く（既定は今開いている会話）', /function backgroundItems\(scope = null\)/.test(workSide) && /function openWork\(key, scope = null\)/.test(workSide)
-    && !/scope\.openSession/.test(client + workSide));   // 子を「会話として開く」口は無い（ADR 0318）
+    && !/scope\.openSession/.test(client + workSide));   // 子を「会話として開く」口は無い
 }

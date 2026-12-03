@@ -1,4 +1,4 @@
-// ply_computer: エージェントに PC の画面を撮らせ、マウスとキーボードで操作させる MCP サーバー（docs/computer-use.md、ADR 0070）。
+// ply_computer: エージェントに PC の画面を撮らせ、マウスとキーボードで操作させる MCP サーバー（docs/computer-use.md）。
 // core/agent-bridge.mjs（ply_agents）と同じ型で、会話ごとに Bearer の付いた HTTP の MCP を開く。
 // 撮影と入力は Electron の main（driver 越し）が行い、ここは MCP の面・アプリの承認・ロック・止めた印・スクショの保存だけを持つ。
 import { claimToken } from './mcp-token.mjs';
@@ -13,7 +13,7 @@ export const COMPUTER_MCP_PATH = '/mcp/computer';
 const DEFAULT_DELIVERY = Object.freeze({ images: 'inline', waitSliceMs: null });
 const TITLE_MAX = 80;
 
-/** ply_computer の instructions。画像をファイルでも渡すエージェント（images: path）には、ファイルを開いて見る指示を足す。macOS は別の文（ADR 0173 §4） */
+/** ply_computer の instructions。画像をファイルでも渡すエージェント（images: path）には、ファイルを開いて見る指示を足す。macOS は別の文 */
 export function computerInstructions(locale, delivery = DEFAULT_DELIVERY, platform = process.platform) {
   const base = platform === 'darwin' ? agentT(locale, 'computer.instructionsMac') : agentT(locale, 'computer.instructions');
   return [base, delivery.images === 'path' ? agentT(locale, 'computer.pathInstructions') : null].filter(Boolean).join('\n');
@@ -154,7 +154,7 @@ export function createComputerBridge({ driver, lock, shots, access, askPermissio
       if (m.id === undefined) return reply(202);
       const { locale } = binding;
       let result;
-      if (m.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'ply_computer', version: '1.0.0' } };  // instructions は systemPrompt の append だけで渡す（二重にしない。ADR 0169）
+      if (m.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'ply_computer', version: '1.0.0' } };  // instructions は systemPrompt の append だけで渡す（二重にしない）
       else if (m.method === 'ping') result = {};
       else if (m.method === 'tools/list') result = { tools: computerTools(locale, platform) };
       else if (m.method === 'tools/call') {

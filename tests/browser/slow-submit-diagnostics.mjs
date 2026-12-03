@@ -1,4 +1,4 @@
-// 「送信を押しても送られない」不具合の診断ログ（slow-commands.log）と、送信の受付の待ち・会話を移っても続く送信（ADR 0347）の実ブラウザー試験。
+// 「送信を押しても送られない」不具合の診断ログ（slow-commands.log）と、送信の受付の待ち・会話を移っても続く送信の実ブラウザー試験。
 // 本物のサーバー（fake バックエンド・一時のデータ置き場）を起動し、WebSocket の特定の命令だけをテスト側で遅らせて検証する。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -1,4 +1,4 @@
-// 入力欄の編集行の構造（ADR 0301）。編集行（web/md-doc.mjs のブロック）だけが構造の正本で、送る Markdown は行から一方向に作る。
+// 入力欄の編集行の構造。編集行（web/md-doc.mjs のブロック）だけが構造の正本で、送る Markdown は行から一方向に作る。
 //
 // createMatcher は、行の文字（rowText）を上から 1 行ずつ読み、行が「自分の記号で」どの入れ物（引用・項目）に入るかを決める。
 // 読み方は CommonMark の入れ物の続け方と始め方（web/md-structure.mjs）と同じだが、段落の遅延の続き（lazy continuation）は使わない。

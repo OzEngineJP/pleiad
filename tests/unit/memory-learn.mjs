@@ -13,7 +13,7 @@ import { clock } from '../../core/routines/clock.mjs';
 export const name = 'memory-learn';
 export const title = '夜の整理は人の発言だけを、その発言を受けた bot の記憶にし、出どころとカーソルを残す（bot に向けていない発言は記憶にしない）';
 
-const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ（ADR 0385）
+const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ
 const botsOf = { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) };
 
 export default async function (t) {
@@ -61,7 +61,7 @@ try {
   assert.equal((await memory.list()).length, 0);
   assert.deepEqual(kinds, []);
   assert.equal([...side.values()].filter((v) => v.bot?.kind === 'learner').length, oldLearners.length, '新しい内部呼出しは隠れた会話を作らず、古い行も消さない');
-  // 進みは DB の memory_state（会話・チャンネルごとのカーソルを 1 件 1 行。ADR 0115）。learn-state.json は作らない
+  // 進みは DB の memory_state（会話・チャンネルごとのカーソルを 1 件 1 行）。learn-state.json は作らない
   const reader = openReadOnly(dir);
   const cursor = (kind, id) => { const row = reader.prepare('SELECT value FROM memory_state WHERE kind = ? AND id = ?').get(kind, id); return row ? JSON.parse(row.value) : undefined; };
   assert.ok(cursor('cursor.sessions', chat) >= 2);

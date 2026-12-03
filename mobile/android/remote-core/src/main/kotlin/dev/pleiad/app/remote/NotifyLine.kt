@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// The notification line (docs/remote.md §5.6, §11-5, ADR 0086): one light WebSocket per host to the relay
+// The notification line (docs/remote.md §5.6, §11-5): one light WebSocket per host to the relay
 // (`/v1/device/notify`), separate from the Noise channel that carries the conversation. The relay pushes the host's
 // encrypted notices down this line (and keeps them for a few minutes while we are away); we decrypt, acknowledge
 // (`{"type":"ack","i":n}` so the relay can drop them), and hand them on. The relay cannot read them.

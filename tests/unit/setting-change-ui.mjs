@@ -1,4 +1,4 @@
-// 設定の変更の承認カードの中身（web/setting-change.mjs。ADR 0082、docs/design-system.md「設定の変更の承認カード」）と通知の見出し。
+// 設定の変更の承認カードの中身（web/setting-change.mjs。、docs/design-system.md「設定の変更の承認カード」）と通知の見出し。
 // 型は computer use の承認カードと同じ（承認を待っている・太字の一文・設定画面と同じ名前と値・理由・⚠・ボタンは「拒否」と「変更を許可」）。
 // 置き場と押したときの動き（受領証つきの resolvePermission・畳み方）は実ブラウザーで見る（tests/browser/setting-approval.cjs）。
 //
@@ -58,7 +58,7 @@ export default async function (t) {
   t.ok("読めない一覧は生の値で出す", text(unreadable.querySelector(".ap-was")) === "[1");
   t.ok("note(設定以外の操作)は弱い字で出す", text(changeBody({ ...c, rows: [], note: "probe" }).querySelectorAll(".sub")[0]) === "probe");
 
-  // 操作ごとの言葉（defineOp の approvalWords → payload の words。ADR 0088 追記）。組に無い欄・組の無い操作は共通の言葉
+  // 操作ごとの言葉（defineOp の approvalWords → payload の words）。組に無い欄・組の無い操作は共通の言葉
   const send = approvalChange({ op: "sessions.send", key: "sessions.send", words: "send", agent: { label: "Claude" }, rows: [], note: "会話「経費」にメッセージを送ります", loosens: true });
   const sendBody = changeBody(send);
   t.ok("送信: 見出し・項目名・許可・畳んだ 1 行・⚠・通知が送信の言葉", text(sendBody.querySelector(".lbl")) === "送信" && text(sendBody.querySelector(".q")) === "Claude が別の会話にメッセージを送ろうとしています"

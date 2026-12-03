@@ -1,5 +1,5 @@
-/* 会話の移動（docs/design-system.md「会話の移動」、ADR 0063）。
-   C 最新へ（web/conversation-nav-view.mjs）。B 地図（ADR 0064）・D 目次。
+/* 会話の移動（docs/design-system.md「会話の移動」）。
+   C 最新へ（web/conversation-nav-view.mjs）。B 地図・D 目次。
    浮く面（最新へ・地図の浮く面）は、ライトでは --surface-paper。ダークでは地（--surface-paper）と同じ面が沈むので、一段明るい --surface-1 にする */
 
 /* 会話（#log）を包む相対位置の入れ物。最新へ・地図は #log の外に重ねて、スクロールで動かない。
@@ -20,7 +20,7 @@
 /* 抜粋の中の ‹コード›・添付 の弱い字（地図の浮く面・目次の行で使う。web/conversation-nav.mjs の appendPieces） */
 .nav-token{color:var(--ink-weak)}
 
-/* ---- C 最新へ。直径 34px の丸。会話の右下（地図の左、入力欄の上）。入力欄は履歴の下端に重なるので、その高さ（--composer-h。ADR 0266）だけ上げる ---- */
+/* ---- C 最新へ。直径 34px の丸。会話の右下（地図の左、入力欄の上）。入力欄は履歴の下端に重なるので、その高さ（--composer-h）だけ上げる ---- */
 .nav-latest{position:absolute;z-index:7;right:44px;bottom:calc(14px + var(--composer-h,0px));height:34px;width:34px;padding:0;display:flex;align-items:center;justify-content:center;gap:6px;
   background:var(--surface-float);color:var(--ink);box-shadow:0 8px 28px var(--shadow);border-radius:var(--r-pill);cursor:pointer;
   transition:background var(--dur-fast) var(--ease-out),width var(--dur) var(--ease-out);animation:nav-rise var(--dur) var(--ease-out)}
@@ -35,7 +35,7 @@
 .nav-unread{position:absolute;top:0;right:0;width:9px;height:9px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:0 0 0 2px var(--surface-float)}
 @keyframes nav-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
-/* ---- B 会話の地図（ADR 0064）。#log の右端の細い筋。会話の筋と同じ 1px の縦線に、ターンを節として置く。帯の面は無い。
+/* ---- B 会話の地図。#log の右端の細い筋。会話の筋と同じ 1px の縦線に、ターンを節として置く。帯の面は無い。
    押せる領域は幅 23px（線を画素の中央に置くため奇数）。線・今見えている範囲・節の中心を一致させ、範囲は線の左右 5px ずつ（対称）。触れても幅は変えない。
    普段は淡く、地図に触れている間（ホバー・フォーカス・ドラッグ）だけ濃くする（120ms）。承認待ち ◆ と今のターンの輪は、普段から今の色のまま。
    出ている間は #log の細いスクロールバーのつまみを透明にする（幅は残す。消すと本文の幅が変わり、レールの出入りが振動する） ---- */

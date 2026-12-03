@@ -52,7 +52,7 @@ const fullRegistry = createRegistry({
   settings: [...settings],
 });
 
-// 審査モード（ADR 0172）では、許可の一覧にある操作だけ見せる・通す（core/review-mode.mjs）
+// 審査モードでは、許可の一覧にある操作だけ見せる・通す（core/review-mode.mjs）
 export const registry = isReviewMode() ? reviewRegistry(fullRegistry) : fullRegistry;
 
 export { createRegistry, defineOp, defineSetting, OpError } from './registry.mjs';

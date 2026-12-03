@@ -1,5 +1,5 @@
 // 会話の頭の行の、右の欄を開け閉めするアイコンボタン（#browserEntry。docs/design-system.md「会話の頭の行のアイコン」）。
-// 右の欄の入口はこの 1 つだけ（ADR 0294 の 5 の 5。目次の虫眼鏡は別の機能で、その左に並ぶ）。会話の右の欄（会話の Chrome のタブ）を開閉する。
+// 右の欄の入口はこの 1 つだけ（目次の虫眼鏡は別の機能で、その左に並ぶ）。会話の右の欄（会話の Chrome のタブ）を開閉する。
 // スマホ（600px 以下）は窓のアイコンでなく、タブの数の四角（.entry-tabn。アドレスバーの [N] と同じ形）を出す（承認済み 2026-11-08。
 // temporary/mockups/phone-browser-header.html）。押すと人の操作中のタブ・最後に見ていたタブを全画面で開き、開いた中の [N] が一覧を開く。
 // 近道は Ctrl+Shift+B（macOS は ⌘⇧B）
@@ -56,7 +56,7 @@ export function setupBrowserEntry({ button, chrome = () => null, windows = null,
     const id = activeId();
     if (!id || !chromeAvailable()) return '';
     return browserEntryMark({ requested: Boolean(waiting(id)),
-      // 人が触っているタブは一時停止と同じ印。会話に 1 枚でもあれば出す（どのタブを見ているかは聞かない。ADR 0296）
+      // 人が触っているタブは一時停止と同じ印。会話に 1 枚でもあれば出す（どのタブを見ているかは聞かない）
       paused: getChromeState(id) === 'paused' || Boolean(humanHeld(id)),
       working: Boolean(windows?.operating(id) || getChromeState(id) === 'running') });
   }
@@ -98,7 +98,7 @@ export function setupBrowserEntry({ button, chrome = () => null, windows = null,
     tabnValue.textContent = count > 99 ? '∞' : String(count);
     tabn.classList.toggle('two', count >= 10 && count <= 99);
     tabn.classList.toggle('sym', count > 99);
-    // Chrome が無い会話では Pleiad のページだけを出すので「ブラウザー」と呼ばない（ADR 0294 の 4 の 2）
+    // Chrome が無い会話では Pleiad のページだけを出すので「ブラウザー」と呼ばない
     button.title = title;
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-expanded', String(expanded));

@@ -204,7 +204,7 @@ export default async function (t) {
     t.ok('Antigravity: Skill 抑制無しのとき inheritCustomizations: true、抑制ありで false',
       agDefKeep.includes('inheritCustomizations: true') && agDefSuppressSkill.includes('inheritCustomizations: false'));
 
-    // Devin: 取り込みは表で止めない（ADR 0337 §決定 8）。Claude 形式の指示を off と書いても鍵付きでオンのまま、--config も MCP も main と同じ
+    // Devin: 取り込みは表で止めない。Claude 形式の指示を off と書いても鍵付きでオンのまま、--config も MCP も main と同じ
     const dvOffAgents = normalizeDocAgentsConfig({
       version: 1,
       defaults: { instruction: { agents: { [keyRepoClaude]: { off: ['devin'], spread: [] } } } },
@@ -321,7 +321,7 @@ export default async function (t) {
 
     // setDocRow で場所のまとめ切り替え + setContextSettings({ remove: true }) で同期削除。
     // AGENTS.md は Devin・Grok が自分で読む（鍵つきでオン）。行のスイッチは、鍵の無いオンだけをまとめてオフにし、鍵つきのオンは残す
-    // （押したのに変わらない、を作らず、全部止められない行でも変えられる分は止められる。ADR 0337 §決定 4 の 2026-11-17 改訂）。
+    // （押したのに変わらない、を作らず、全部止められない行でも変えられる分は止められる）。
     // その場所だけの設定を、GEMINI.md（鍵つきのオンが無い行）と AGENTS.md（鍵つきのオンが残る行）で確かめる
     await write(path.join(repo, 'GEMINI.md'), 'REPO_GEMINI_INST');
     const wsM = await client.cmd('docMatrix', { kind: 'instruction', cwd: repo, place: repo });

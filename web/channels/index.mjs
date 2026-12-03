@@ -8,7 +8,7 @@ import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
 import { renderAssistantMarkdown } from '../render.mjs';
-// bot・Channels・ルーティンの画面の入口（docs/channels.md「画面の口」、ADR 0106〜0114）。
+// bot・Channels・ルーティンの画面の入口（docs/channels.md「画面の口」）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
 // 下の「部品の一覧」へ 1 か所ずつ足す（client.mjs には触らない）。
 //
@@ -19,7 +19,7 @@ import { renderAssistantMarkdown } from '../render.mjs';
 //     state                         … client の state（読むだけ。current・sessions・runningIds・waitingIds など）
 //     filePreview                   … web/file-preview.mjs の返り。open(ref, element)・openPanel・close・panelOpen
 //     permissionCard(ev, into)      … 承認のカードを入れ物へ描く（client.mjs の permissionCard。質問は質問のカード。決着は resolvePermission と同じ）
-//     openSession(id)               … Chats の会話を開く（Chats のタブへ戻す。委譲の子なら依頼元をメインに、子はモーダルで開く。ADR 0318）
+//     openSession(id)               … Chats の会話を開く（Chats のタブへ戻す。委譲の子なら依頼元をメインに、子はモーダルで開く）
 //     openThread(channelId, threadId, { postId }?) … スレッドを開く（postId があれば着いたその投稿へ送って輪を付ける。通知の一覧の飛び先）。setupChannels が足す（部品の openThread へ配る）。呼ぶのは W2（要約の行・「スレッドで返信」）、受けるのは W3
 //     openSidebar()                 … 脇を開く（狭い画面は引き出し）
 //     showMenu(x, y, items, title)  … 右クリックのメニュー（web/ui/components/Menu.tsx と同じ見え方）
@@ -97,7 +97,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   parts.push(routines);
 
   const each = (name, ...args) => { for (const part of parts) part[name]?.(...args); };
-  // 面を切り替えたら、メインはその面で最後に開いたものへ戻る（ADR 0362）。bot の面で何も開いていなければ最初の bot の DM か初めての bot の段
+  // 面を切り替えたら、メインはその面で最後に開いたものへ戻る。bot の面で何も開いていなければ最初の bot の DM か初めての bot の段
   let showing = false;   // show() の中の切り替え（開く先はその show が決める）
   const body = document.getElementById('channelsBody');
   const list = document.getElementById('groups');
@@ -182,7 +182,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     async show(target, postId = null, { refreshDefault = false } = {}) {
       if (signal.aborted) return false;
       const { postId: ignored, ...view } = target ?? {};
-      // 一時チャットの流れは無い（ADR 0362）。前の回のアドレス・古いリンクの 'home' はチャットの面へ
+      // 一時チャットの流れは無い。前の回のアドレス・古いリンクの 'home' はチャットの面へ
       if (view?.kind === 'channel' && view.id === 'home' && !view.threadId) { tabs.set('chats'); return true; }
       if (!view.id && legacyEvents) {
         tabs.set('channels');

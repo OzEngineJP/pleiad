@@ -1,21 +1,21 @@
-// チャンネルと投稿・リアクション・スレッド（S1。ADR 0108）の操作（`channels.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。
+// チャンネルと投稿・リアクション・スレッド（S1）の操作（`channels.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。
 // id・危険度・口・引数と返りの形の契約は docs/channels.md「操作」。handler は `ctx.channels`（core/bots-host.mjs の BotHost.opsDeps）を呼ぶ。
 // 直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。bot の道具（投稿・リアクション）も list_ops / call_op から呼ぶ。
 //
-// 発言者（Author）は主体から決める（ADR 0007 の対称性）:
+// 発言者（Author）は主体から決める:
 //   人（画面）                          → { kind: 'human' }
 //   会話に束縛された AI                  → その会話が bot の会話なら { kind: 'bot', botId }、それ以外は { kind: 'agent', sessionId }
 //   会話に束縛されない CLI・外の MCP      → NEEDS_UI（人として書かせない。画面へ誘導）
 // post・react・stopThread は modeGate: false（読み取り・計画モードの bot も、自分のスレッド・DM への返事・リアクション・停止はできる）。post・react は、読み取り・計画のモードの会話からは
-// その会話自身の居場所（bot の会話のスレッド・DM）の外へは断る（refuseReadOnlyElsewhere。ADR 0137）。心拍・夜の整理の隠れた会話（sidecar の bot.kind が pulse・learner）からの書き込みは、
-// 全部 HIDDEN_CONVERSATION で断る（authorOf と markRead・wake の入口。独り言が投稿に漏れない。ADR 0126）。
+// その会話自身の居場所（bot の会話のスレッド・DM）の外へは断る（refuseReadOnlyElsewhere）。心拍・夜の整理の隠れた会話（sidecar の bot.kind が pulse・learner）からの書き込みは、
+// 全部 HIDDEN_CONVERSATION で断る（authorOf と markRead・wake の入口。独り言が投稿に漏れない）。
 // AI が作業場所（cwd）を決める・変えるのは riskOf で guarded（フォルダーを持たない bot の作業場所になるので、bots.update のフォルダーと同じ重さ）。
 // post は、投稿の主体が AI（bot を含む）で、@ の宛先の bot の承認モードが主体の会話より強い（範囲・自律のどちらかが上）ときは、投稿は残すが起こさず、
-// channels.wake（guarded。「<bot> は <モード> で動きます。起こしますか」の承認カード）を出す。人の投稿・同じか弱い bot への @ は確認なし。呼び合いの回数の上限は置かない（ADR 0109）。
+// channels.wake（guarded。「<bot> は <モード> で動きます。起こしますか」の承認カード）を出す。人の投稿・同じか弱い bot への @ は確認なし。呼び合いの回数の上限は置かない。
 // bot の会話に束縛された post は、threadId を省くとその会話のスレッド。チャンネルの流れへ書くのは threadId: null と new: true を一緒に渡したときだけ。
 // 置き換えられた会話（候補の切り替えで作り直された古い会話。#261）は、置き換えられたスレッド（threadId を省いて落ちる先を含む）へ書くと THREAD_SUPERSEDED で断る（今の会話の id を示す）。
 // ほかのチャンネル・スレッドへは書ける。判定は dispatch の supersededState（ターンの始まり・起動の付け直しと同じ。スレッドがこの会話を指していれば印は古いので外してふつうに書ける）。
-// bot が自分のスレッドへ書いた返事は、そのターンの最初の 1 件がターンの投稿に入り、2 件目からは新しい投稿（ADR 0117。決めるのは dispatch.claimPost）。
+// bot が自分のスレッドへ書いた返事は、そのターンの最初の 1 件がターンの投稿に入り、2 件目からは新しい投稿（決めるのは dispatch.claimPost）。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { authorKey, HIDDEN_BOT_KINDS } from '../channels/types.mjs';
@@ -42,7 +42,7 @@ async function run(ctx, fn) {
 
 /**
  * 隠れた会話からのチャンネルの書き込みを断る。`channels.post` などは modeGate: false（読み取りのモードの bot も返事・リアクションはできる）なので、
- * 読み取りのモードで動く隠れた会話が、そのまま投稿できてしまう。独り言が人に見える場所へ漏れないよう、書き込みの入口で会話の種類を見る（ADR 0126）
+ * 読み取りのモードで動く隠れた会話が、そのまま投稿できてしまう。独り言が人に見える場所へ漏れないよう、書き込みの入口で会話の種類を見る
  */
 async function refuseHidden(ctx) {
   const sb = ctx.actor?.sessionId ? await ctx.botOfSession?.(ctx.actor.sessionId) : null;
@@ -50,7 +50,7 @@ async function refuseHidden(ctx) {
 }
 
 /**
- * 読み取り・計画のモードの会話からの書き込み（post・react）は、その会話自身の居場所（bot の会話のスレッド・DM）にだけ許す（ADR 0137）。
+ * 読み取り・計画のモードの会話からの書き込み（post・react）は、その会話自身の居場所（bot の会話のスレッド・DM）にだけ許す。
  * modeGate: false のままだと、モードを見ずに通ってしまう（Chats の読み取りの AI も、bot の読み取りのモードも、どのチャンネルにも書けた）。
  * 居場所の外（別のスレッド・チャンネルの流れ・bot でない AI の会話）は READ_ONLY_MODE で断る。人・読み取りでないモードの会話は何もしない。
  * where = { channelId, threadId? }（threadId は書く先のスレッドの根の id。DM は見ない）。post は書く先、react は付ける投稿のあるスレッド
@@ -115,7 +115,7 @@ async function ownPost(ctx, args) {
 }
 
 /**
- * 一時チャットの呼び名（channelId: 'home'）を実体の id へ解く（ADR 0157）。make: 無ければ作る（人の投稿。最初に bot へ話しかけたとき）。
+ * 一時チャットの呼び名（channelId: 'home'）を実体の id へ解く。make: 無ければ作る（人の投稿。最初に bot へ話しかけたとき）。
  * 無いまま読むと、空の一時チャットとして返す（empty）か、見つからないで断る
  */
 async function homeArgs(ctx, args, { make = false } = {}) {
@@ -124,7 +124,7 @@ async function homeArgs(ctx, args, { make = false } = {}) {
   return home ? { ...args, channelId: home.id } : null;
 }
 const notFound = (ctx, id) => new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale, 'ops.errors.CHANNEL_NOT_FOUND', { id }));
-/** 組み込みの bot の呼び名（to・botId の 'plain'。チャンネルのスレッドの「bot なし」）。人だけが選べ、無ければ作る（ADR 0157） */
+/** 組み込みの bot の呼び名（to・botId の 'plain'。チャンネルのスレッドの「bot なし」）。人だけが選べ、無ければ作る */
 const PLAIN = 'plain';
 async function plainId(ctx, id) {
   if (id !== PLAIN) return id;
@@ -241,7 +241,7 @@ export const channelOps = [
     },
   }),
   defineOp({
-    // bot へ届く前の人の投稿（送信待ちの行。ADR 0157 の F12）。画面の道具
+    // bot へ届く前の人の投稿（送信待ちの行）。画面の道具
     id: 'channels.pending', summary: D('pending', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('pending'), threadId: postId('pending', 'threadId') }),
     output: z.object({ items: z.array(z.object({ postId: z.string(), botIds: z.array(z.string()) })) }),
@@ -263,7 +263,7 @@ export const channelOps = [
     },
   }),
   defineOp({
-    // スレッドのあなたの投稿を送り直す（編集して再送信・再送信。ADR 0157 の 4.5・ADR 0102）。その投稿と後ろを取り下げ、
+    // スレッドのあなたの投稿を送り直す（編集して再送信・再送信）。その投稿と後ろを取り下げ、
     // スレッドの bot の会話をその手前まで巻き戻してから、新しい本文を書く。画面の道具（人だけ）
     id: 'channels.resend', summary: D('resend', 'summary'), risk: 'write',
     riskReason: 'Withdraws your post and the posts after it in a thread, rewinds the bot conversations of the thread to before it, and posts the new text. Files changed by the bots and posts in other threads are not undone',
@@ -291,7 +291,7 @@ export const channelOps = [
     },
   }),
   defineOp({
-    // スレッドをある投稿のところで分ける（「ここから分岐」。ADR 0157 の 4.4）。根からその投稿までを写した新しいスレッドができ、
+    // スレッドをある投稿のところで分ける（「ここから分岐」）。根からその投稿までを写した新しいスレッドができ、
     // スレッドの bot の会話もその手前で分ける。写した投稿は bot を起こさない。画面の道具（人だけ）
     id: 'channels.branchThread', summary: D('branchThread', 'summary'), risk: 'write',
     riskReason: 'Copies the posts of a thread up to one post into a new thread and forks the bot conversations of the thread at that point. The copies wake no bot and the original thread is not changed',
@@ -305,7 +305,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
-    // エージェントに渡した原文（ADR 0157。Chats の「エージェントに渡した原文を見る」と同じ）: スレッドの各 bot の会話の履歴から、
+    // エージェントに渡した原文（Chats の「エージェントに渡した原文を見る」と同じ）: スレッドの各 bot の会話の履歴から、
     // その投稿を運んだ発言を、包み（<pleiad-channel post="P">・<pleiad-channel-thread>）を分ける前の生の本文で返す。人だけ（画面の道具）
     id: 'channels.deliveries', summary: D('deliveries', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('deliveries'), postId: postId('deliveries') }),
@@ -338,7 +338,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
-    // スレッドへの返信を日時を指定して送る（入力欄の送信の日時。ADR 0157・0103）。AI には作らせない（sessions.scheduleSend と同じ）
+    // スレッドへの返信を日時を指定して送る（入力欄の送信の日時）。AI には作らせない（sessions.scheduleSend と同じ）
     id: 'channels.schedulePost', summary: D('schedulePost', 'summary'), risk: 'guarded',
     approvalWords: 'schedule',
     confirm: (ctx, args) => agentT(ctx.locale, 'ops.channels.schedulePost.confirm', { thread: args.threadId, at: String(args.at), text: String(args.text ?? '').slice(0, 120) }),
@@ -492,7 +492,7 @@ export const channelOps = [
           if (targets.length && JSON.stringify(confirmedWake) !== JSON.stringify(targets)) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'wake targets changed; confirm again' }));
           groupMentions = expandGroups(mentions, group.botIds);
         }
-        // @ の一覧で選んだ（本文に @名前 と書いた）bot がチャンネルのメンバーでなければ、投稿の前にメンバーへ足す（ADR 0362）。DM・一時チャットには無い
+        // @ の一覧で選んだ（本文に @名前 と書いた）bot がチャンネルのメンバーでなければ、投稿の前にメンバーへ足す。DM・一時チャットには無い
         if (channel.kind === 'channel' && !channel.home) {
           const outside = [...new Set(mentions)].filter((id) => !['you', 'here', 'everyone'].includes(id) && !(channel.members ?? []).includes(id));
           if (outside.length) {
@@ -530,7 +530,7 @@ export const channelOps = [
         ...(author.kind === 'human' ? {} : { hold: held }), ...(origin ? { origin } : {}),
         ...(author.kind === 'bot' ? { bySession: ctx.actor.sessionId } : {}),
       }, author));
-      // 起こす宛先に強い bot がいれば承認を出す。ターンの投稿に入った返事（ADR 0117）も同じ
+      // 起こす宛先に強い bot がいれば承認を出す。ターンの投稿に入った返事も同じ
       if (!held.length) return addedMembers.length ? { ...saved, addedMembers } : saved;
       const wake = [];
       for (const botId of held) {

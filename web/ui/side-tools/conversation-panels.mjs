@@ -173,7 +173,7 @@ export function createConversationPanels(dependencies) {
   // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md §9）。
   // 出所はどちらも sessionContext の記録で、ターンの開始に届く contextUsage で更新する。
 
-  /** 設定のコンテキストのページを開く。place（フォルダーのパス）を渡すと、範囲をそのフォルダーにして開く（無ければ全体の設定。ADR 0348） */
+  /** 設定のコンテキストのページを開く。place（フォルダーのパス）を渡すと、範囲をそのフォルダーにして開く（無ければ全体の設定） */
   function openContextPage(place = null) {
     return dependencies.settingsConnection.openSettings('context', place ? [place] : []);
   }
@@ -293,7 +293,7 @@ export function createConversationPanels(dependencies) {
       compact: { label: t('compaction.short'), disabled: !supported,
         note: supported ? '' : t('compaction.agentManaged', { agent: labelOf(s.backend) }),
         hint: contextMetrics(conversationContext()).percent == null ? null : () => menuMeter(contextMetrics(conversationContext()).percent), onClick: openCompactionSheet },
-      // ADR 0254: 作業場所の面にコピーが無いため、この入口を残す。
+      // 作業場所の面にコピーが無いため、この入口を残す。
       copy: { label: t('session.menu.copyCwd'), onClick: () => dependencies.copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) },
     });
     showMenu(r.right, r.bottom + 4, items, null, { alignRight: true });
@@ -327,7 +327,7 @@ export function createConversationPanels(dependencies) {
     switch (ev.type) {
       // 開始時と指示・Skills が変わっていた、またはコンテキストの設定が変わったので、送信時に自動で読み込み直した（core/server.mjs の runTurn）
       case 'contextRefreshed': {
-        // 会話には行を出さない（タイトル行のプラグインの「変更あり」の点が消える。ADR 0067）。
+        // 会話には行を出さない（タイトル行のプラグインの「変更あり」の点が消える）。
         // 新しい記録はこの直後の contextUsage で届く。ここでは「変更あり」の印だけ先に消す
         if (state.contextInfo && state.contextInfoId === ev.sessionId) {
           state.contextInfo = { ...state.contextInfo, changed: { differs: false, paths: [], files: [] } };
@@ -459,7 +459,7 @@ export function createConversationPanels(dependencies) {
       dependencies.browserSettings.receiveHost(c?.chromeBrowser ?? null);
       runtime.receiveHostScreen(c, window.plyRemote);
       dependencies.remoteSettings.setHostScreen(runtime.osActions);
-      // 可視化を隔離の origin（ADR 0295 の 3）の localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
+      // 可視化を隔離の originの localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
       // （端末のアプリは端末の中のプロキシの port が来る）
       panels.capabilitiesChanged();
       panels.osChanged();

@@ -1,4 +1,4 @@
-// 作業中に設定を変えた跡の行（present kind: 'settingsChange'。docs/design-system.md「作業中の設定の変更」・ADR 0341）。
+// 作業中に設定を変えた跡の行（present kind: 'settingsChange'。docs/design-system.md「作業中の設定の変更」）。
 //   「Claude Code から OpenAI Codex に切り替えました」「エフォートを high から xhigh に変えました」
 //   「作業の途中でエフォートを medium から max に変えました」（止めずに切り替えたとき）
 // 止めたことは行にも開いた中身にも出さない。エージェントの切り替えだけ、開くと引き継ぐもの・引き継がないもの・変わるものが読める（chat.next.handoff.*）。

@@ -1,7 +1,7 @@
-// 隔離の origin の中身（ADR 0295 の 3）。資格を持たない（Cookie を見ない）。URL の中の推し量れない鍵だけで読ませる。
+// 隔離の origin の中身。資格を持たない（Cookie を見ない）。URL の中の推し量れない鍵だけで読ませる。
 //   - /viz/<束のハッシュ>/<相対パス>: 可視化の束（core/viz-bundle.mjs の viz-blobs/）。入口の HTML は ?embed= のとき会話の枠と同じ包み
 //     （基礎のスタイル・高さの知らせ）で返す。?once=<印> は「一度だけ読み込む」の出どころ（10 分。createOnceTokens）
-//   - /f/<鍵>/<相対パス>: HTML のファイル（core/html-keys.mjs）。鍵のフォルダーの下だけ。読むたびに ADR 0050 の検査をかける
+//   - /f/<鍵>/<相対パス>: HTML のファイル（core/html-keys.mjs）。鍵のフォルダーの下だけ。読むたびに の検査をかける
 // 応答のヘッダーの CSP（sandbox を含む）は応答ごとに設定から作る（core/preview-policy.mjs）。枠の中の HTML には、
 // 止めた出どころを親へ伝える橋とリンクの橋を、サーバーが頭に差し込む（枠の中で開いたときだけ。Sec-Fetch-Dest で見分ける）。
 // 出どころはアプリごとの <印>.localhost（core/isolated-origins.mjs）で、localStorage などはその origin の中で本物が効く
@@ -14,7 +14,7 @@ import { HTML_SANDBOX, VIZ_SANDBOX, createOnceTokens, isolatedHeaders, previewPo
 import { fileMark, vizMark } from './isolated-origins.mjs';
 import { ACTIVITY_BRIDGE, LINK_BRIDGE, VIOLATION_BRIDGE, visualizationDocument } from '../web/visualize-document.mjs';
 
-// 上限は Pleiad のページ（ADR 0295 の 2 の 1）と同じ: 文字は 8 MiB、ほかは 32 MiB
+// 上限は Pleiad のページと同じ: 文字は 8 MiB、ほかは 32 MiB
 const TEXT_LIMIT = 8 * 1024 * 1024;
 const FILE_LIMIT = 32 * 1024 * 1024;
 const MANIFEST_CACHE = 64;
@@ -203,8 +203,8 @@ export function createIsolatedRoutes(deps = {}) {
     async handle(req, res, { url }) {
       const [, area, key, ...rest] = url.pathname.split('/');
       // Host の印（<印>.localhost）と中身を結び付ける: /viz/<ハッシュ>/ は束の印、/f/<鍵>/ は鍵のフォルダーの印だけ。
-      // 違う印の出どころで中身を動かせないようにする（localStorage・Cookie は印ごとに分かれる。ADR 0295 の 3・6）。
-      // 印なしの localhost は端末（スマホ・リモートのプロキシ）の道として残す（ADR 0295 の 9。共有の origin であることは ADR に書く）
+      // 違う印の出どころで中身を動かせないようにする（localStorage・Cookie は印ごとに分かれる）。
+      // 印なしの localhost は端末（スマホ・リモートのプロキシ）の道として残す（共有の origin であることは ADR に書く）
       const name = String(req.headers.host ?? '').toLowerCase().replace(/:\d{1,5}$/, '');
       if (area === 'viz' && key && dataDir) {
         if (name !== 'localhost' && name !== `${vizMark(key)}.localhost`) return sendStatus(req, res, 404, 'not found');

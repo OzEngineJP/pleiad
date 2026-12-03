@@ -27,7 +27,7 @@ const sessionName = dir => `ply-${crypto.createHash('sha256').update(path.resolv
 
 /**
  * 暇なデーモンを落とすまでの時間（AGENT_BROWSER_IDLE_TIMEOUT_MS）。agent-browser の既定の 1 時間は、--cdp でつないだデーモンには効かない。
- * 明示して渡すと --cdp でも効き、落ちるときは Chrome にもタブにも何も送らない（実機、2026-10-09。ADR 0180）
+ * 明示して渡すと --cdp でも効き、落ちるときは Chrome にもタブにも何も送らない（実機、2026-10-09）
  */
 export const BROWSER_IDLE_TIMEOUT_MS = 24 * 60 * 60_000;
 
@@ -43,7 +43,7 @@ function inOrder(dir, fn) {
 
 /**
  * エージェントのブラウザーの道は PC の Chrome の中継（core/chrome/relay.mjs）だけ。Chrome の中継を browserEnvironment の bridge の形にする。endpoint は parentPort の往復なしで core の中継から取る。
- * pinTab: agent-browser を自分のタブに縛る（AGENT_BROWSER_PIN_TAB=1。無いと最初の open が「アクティブなタブ」を書き換えうる。ADR 0148）
+ * pinTab: agent-browser を自分のタブに縛る（AGENT_BROWSER_PIN_TAB=1。無いと最初の open が「アクティブなタブ」を書き換えうる）
  * 縛りはソケットの置き場の <セッション名>.target に残り、縛ったタブが消えると次の open からも tab_gone で断る。会話のタブがエージェントの外で全部無くなったら
  * （窓を閉じる操作・人が窓を閉じた・Chrome が切れた。relay.onTabsLost）この記録を消す。消したら true を返し、中継が接続を切るので、デーモンはつなぎ直して新しい専用窓を開く
  */
@@ -83,7 +83,7 @@ export async function browserEnvironment({ bridge, dataDir, sessionId, unlock = 
   await inOrder(dir, async () => {
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     // Windows のデーモンはソケットの置き場を自分で作る（無くても動く。実機、2026-10-09）。前もって作ると、ブラウザーを使わなかった会話の空の置き場が
-    // 一時領域に残るので作らない。Unix は確かめていないので今どおり作り、使わなかったターンの終わりに消す（settleBrowserEnvironment。ADR 0180）
+    // 一時領域に残るので作らない。Unix は確かめていないので今どおり作り、使わなかったターンの終わりに消す（settleBrowserEnvironment）
     if (process.platform !== 'win32') await fs.mkdir(socketDir, { recursive: true, mode: 0o700 });
     await fs.writeFile(file, JSON.stringify({ cdp: url }), { mode: 0o600 });
     if (daemon?.exe && (daemon.platform ?? process.platform) === 'win32') {
@@ -95,7 +95,7 @@ export async function browserEnvironment({ bridge, dataDir, sessionId, unlock = 
   return env;
 }
 
-// ---- デーモンを先に起こす（Windows。ADR 0285）
+// ---- デーモンを先に起こす（Windows）
 //
 // Windows の agent-browser の CLI は、デーモンを CreateProcess の bInheritHandles=TRUE で起こすので、CLI の標準出力・標準エラーが
 // パイプ（`agent-browser … | tail`・`$(agent-browser …)`）だと、デーモンがそのパイプの書き口を持ったまま残り、シェルのコマンドが返らない（Issue #156）。
@@ -234,7 +234,7 @@ async function prestartedIdle(dir) {
   return await read('target') === null;
 }
 
-// ---- デーモンと置き場の寿命（ADR 0180）
+// ---- デーモンと置き場の寿命
 //
 // デーモンは会話ごとに 1 つで、エージェントが最初に agent-browser を呼んだときに起き、Pleiad の子ではない（Pleiad が落ちても残る）。
 // 止めるのは「委譲の子が終わったとき」「会話を消したとき」「掃除（起動の後と 1 時間ごと）で持ち主が居ないと分かったとき」。
@@ -249,7 +249,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export async function listProcesses() {
   const win = process.platform === 'win32';
   const [command, args] = win ? [systemTool('tasklist'), ['/FO', 'CSV', '/NH']] : ['ps', ['-A', '-o', 'pid=,comm=']];
-  // 掃除（起動の後・1 時間ごと）の裏の作業。誰も結果を待たないので、止めても終わらない子は待たずに戻る（ADR 0354）
+  // 掃除（起動の後・1 時間ごと）の裏の作業。誰も結果を待たないので、止めても終わらない子は待たずに戻る
   const result = await runBackground(command, args, { windowsHide: true, timeoutMs: 10_000, maxOutputChars: 32 * 1024 * 1024 });
   if (result.startError || result.exitCode !== 0 || result.timedOut || result.stuck) return null;
   const map = new Map();
@@ -326,7 +326,7 @@ export async function discardBrowserEnvironment({ bridge, dataDir, sessionId, bu
   return done;
 }
 
-/** 会話を消したときに、その会話のデーモンを止め、agent-browser の設定とソケットの置き場を消す（sessions.delete。ADR 0147・0180） */
+/** 会話を消したときに、その会話のデーモンを止め、agent-browser の設定とソケットの置き場を消す（sessions.delete） */
 export async function forgetBrowserEnvironment({ bridge, dataDir, sessionId, ...options }) {
   if (!sessionId) return;
   await discardBrowserEnvironment({ bridge, dataDir, sessionId, ...options });
@@ -335,7 +335,7 @@ export async function forgetBrowserEnvironment({ bridge, dataDir, sessionId, ...
 
 /**
  * ターンの終わり: このターンでエージェントが agent-browser を呼ばなかった（デーモンが一度も起きていない）なら、ターンの初めに書いた設定の置き場を消す。
- * Pleiad が先に起こしたデーモン（ADR 0285）のうち、エージェントが一度もタブを使っていないものは、止めてから消す。
+ * Pleiad が先に起こしたデーモンのうち、エージェントが一度もタブを使っていないものは、止めてから消す。
  * ブラウザーを使わない会話の置き場とデーモンを残さない。使った会話は、縛りの記録（.target）を次のターンへ残すため消さない
  */
 export async function settleBrowserEnvironment({ bridge, dataDir, sessionId, busy = () => false, ...options }) {
@@ -385,7 +385,7 @@ export async function sweepBrowserEnvironments({ bridge, dataDir, sessions, fini
     }
     known.add(path.basename(browserSocketDirectory(dir)));
     if (await daemonUsed(dir)) {
-      // 先に起こしたまま使われなかったデーモン（ターンの終わりの片付けが届かなかった。ADR 0285）は止める
+      // 先に起こしたまま使われなかったデーモン（ターンの終わりの片付けが届かなかった）は止める
       const state = await prestartedIdle(dir) ? await discard(dir, { processes: once, busy: () => busy(id), ...options }) : null;
       if (state) { result.unused++; if (state === 'stopped') result.stopped++; } else result.kept++;
       continue;

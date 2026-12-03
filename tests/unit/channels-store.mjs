@@ -108,7 +108,7 @@ export default async function (t) {
     await fs.writeFile(path.join(dirB, 'index.json'), JSON.stringify({ version: 2, channels: [] }));
     t.ok('知らない版は読み込まない', (await createChannelStore({ dir: dirB }).channels().then(() => 'ok', (e) => e.message)).includes('version 2'));
 
-    // ---- ThreadStore（SQLite の channel_threads。ADR 0115）
+    // ---- ThreadStore（SQLite の channel_threads）
     const dirT = path.join(tmp, 't', 'channels');
     const threads = createThreadStore({ dir: dirT, now: () => 777 });
     threadStores.push(threads);
@@ -197,7 +197,7 @@ export default async function (t) {
     const afterDone = await svc.post({ channelId: general.id, threadId: root.id, text: '終わった後の発言' }, BOT);
     t.ok('ターンが終わった（working でない）後の bot の発言は新しい投稿', afterDone.id !== turn.id);
 
-    // ターンの会話が分かる書き込み（ADR 0117）: ターンの投稿に入れるかは hooks.botPost（dispatch.claimPost）が決める。入れた返事も posted へ渡す
+    // ターンの会話が分かる書き込み: ターンの投稿に入れるかは hooks.botPost（dispatch.claimPost）が決める。入れた返事も posted へ渡す
     {
       const asked = [], posted = [];
       let answer = undefined;
@@ -225,7 +225,7 @@ export default async function (t) {
       const softened = await claimSvc.edit({ channelId: ch.id, postId: cturn.id, state: 'failed', failedWithBody: true }, BOT);
       t.ok('本文のある failed の印は編集後も保存され、画面が区別できる', softened.failedWithBody === true
         && (await claimSvc.getPost({ channelId: ch.id, postId: cturn.id })).failedWithBody === true);
-      // ADR 0358: 返事の無い失敗の理由（failure）は、ターンの投稿にだけ付き、編集後も保存され、人の投稿には付かない。上限（300 字）で切る
+      // 返事の無い失敗の理由（failure）は、ターンの投稿にだけ付き、編集後も保存され、人の投稿には付かない。上限（300 字）で切る
       const lost = await claimSvc.post({ channelId: ch.id, threadId: croot.id, text: '失敗しました: x', state: 'failed', turn: { botId: 'b_owl', sessionId: 's_o' }, failure: 'a'.repeat(400), new: true }, BOT);
       const editedFail = await claimSvc.edit({ channelId: ch.id, postId: lost.id, failure: '理由を直した' }, BOT);
       const humanFail = await claimSvc.post({ channelId: ch.id, threadId: croot.id, text: '人の投稿', failure: '付かない' }, HUMAN);
@@ -404,7 +404,7 @@ export default async function (t) {
     console.error = origError;
     t.ok('posted が投げても投稿は保存されている', (await flaky.read({ channelId: flc.id })).posts[0].id === survived.id);
 
-    // 添付つきの投稿（ADR 0116）: 本文の印と対で保存・形をそろえる・印だけでも投稿できる・消すと外れる・開き直しで残る・@ の解析は印の行を見ない
+    // 添付つきの投稿: 本文の印と対で保存・形をそろえる・印だけでも投稿できる・消すと外れる・開き直しで残る・@ の解析は印の行を見ない
     const attSvc = makeService('att', { now: () => (clock += 10), listBots: async () => botList });
     await attSvc.start();
     const atc = await attSvc.create({ name: 'att' }, HUMAN);

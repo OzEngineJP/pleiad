@@ -1,4 +1,4 @@
-// 会話の ToDo（ADR 0342）: 足す・変える・消す・並べ替え・ref で枝分かれを 1 回で作る・輪を断る・ifRev の競合・待ち・リンクの整え方と有無の確かめ・
+// 会話の ToDo: 足す・変える・消す・並べ替え・ref で枝分かれを 1 回で作る・輪を断る・ifRev の競合・待ち・リンクの整え方と有無の確かめ・
 // 変更の知らせ（onChange）・再び開いても残る・会話を消すと消える・操作（todos.*）の AI と画面の扱い・形式 3 → 4 の移行（写し・失敗で番号を変えない・旧版の拒否）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -91,7 +91,7 @@ export default async function (t) {
     const r = store.remove(s1, { ids: [db.id], by: user });
     t.ok('消すと、ほかの項目の after からも外す', !r.items.some(x => x.id === db.id) && JSON.stringify(r.items.find(x => x.id === test.id).after) === JSON.stringify([ui.id]) && events.at(-1).changed[0].action === 'removed');
     t.ok('無い id を消すのは NOT_FOUND', throwsCode(() => store.remove(s1, { ids: ['todo_none'], by: user }), 'NOT_FOUND'));
-    // 消すのとつなぎ直しは同じ版の 1 回の書き込み（ADR 0347 第 3 段。つなぎ直しだけ済んで消せない、を作らない）
+    // 消すのとつなぎ直しは同じ版の 1 回の書き込み（つなぎ直しだけ済んで消せない、を作らない）
     const beforeRemove = store.list(s1), eventsBefore = events.length;
     t.ok('つなぎ直しが消す項目を指すと NOT_FOUND で、何も変えない', throwsCode(() => store.remove(s1, { ids: [ui.id], changes: [{ id: ui.id, after: [] }], by: user }), 'NOT_FOUND')
       && JSON.stringify(store.list(s1)) === JSON.stringify(beforeRemove) && events.length === eventsBefore);

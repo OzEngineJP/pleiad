@@ -177,7 +177,7 @@ export function createAddressBar({ navigate = async () => {}, suggest = async ()
       let text = tab?.page?.path ?? tab?.url ?? '';
       if (mobile() && !file) { try { text = new URL(text).host; } catch {} }
       if (mobile() && file) {
-        // The phone is narrow, so it shows "… › name". Tapping edits the full absolute path, the same as on PC (ADR 0294 2.5).
+        // The phone is narrow, so it shows "… › name". Tapping edits the full absolute path, the same as on PC (2.5).
         const name = text.split(/[\\/]/).filter(Boolean).at(-1) ?? text, label = document.createElement('span'); label.className = 'bu-phone-filename'; label.textContent = name;
         crumbs.append(document.createTextNode(text !== name ? '… › ' : ''), label);
       } else crumbs.textContent = text;

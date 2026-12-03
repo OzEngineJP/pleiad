@@ -26,7 +26,7 @@ export const name = 'memory-learn-gate';
 export const title = '自動整理: 既定 OFF・世代で古い結果を書かない・halted のラッチ・許可リスト再試行・エピソード共有停止';
 
 const DAY = 86_400_000;
-const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ（ADR 0385）。学ぶ発言は、この bot の会話のもの
+const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ。学ぶ発言は、この bot の会話のもの
 const botsOf = { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) };
 
 export default async function (t) {

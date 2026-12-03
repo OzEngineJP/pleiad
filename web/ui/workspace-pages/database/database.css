@@ -531,7 +531,7 @@ body.workspace-db-dragging { user-select: none; }
   font-size: .75rem;
   font-weight: 700;
 }
-/* 頭文字の丸は ID から決めた落ち着いた 6 色（選択肢の色を主色の塗りへ寄せたトークン。ADR 0362 の --bc* は会話の色なので使わない） */
+/* 頭文字の丸は ID から決めた落ち着いた 6 色（選択肢の色を主色の塗りへ寄せたトークン。の --bc* は会話の色なので使わない） */
 .workspace-db .workspace-db-avatar[data-color="2"] { background: var(--fill-avatar-2); color: var(--on-fill); }
 .workspace-db .workspace-db-avatar[data-color="3"] { background: var(--fill-avatar-3); color: var(--on-fill); }
 .workspace-db .workspace-db-avatar[data-color="4"] { background: var(--fill-avatar-4); color: var(--on-fill); }

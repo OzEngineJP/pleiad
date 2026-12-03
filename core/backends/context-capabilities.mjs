@@ -1,5 +1,5 @@
 /**
- * Per-agent capabilities and native readership rules for external instructions and skills (ADR 0337).
+ * Per-agent capabilities and native readership rules for external instructions and skills.
  * All agent-specific literals live under core/backends/ so core/ and web/ stay agent-agnostic.
  */
 import fsSync from 'node:fs';
@@ -197,7 +197,7 @@ const LOCK_CHECKS = definePerAgentMap('LOCK_CHECKS', {
     return lockedOrigins.length ? { lockedOn: true, reason: 'own' } : null;
   },
   // Devin の取り込みを止めると read_config_from が形式ごとに Hooks・MCP まで止める（2026-11-15 の本物の確かめ）。
-  // 指示と Skills の表では Devin の取り込みを止めないと決めた（ADR 0337 §決定 8）。Devin が自分で読む物は、まとめの行も含めて鍵付きでオン
+  // 指示と Skills の表では Devin の取り込みを止めないと決めた。Devin が自分で読む物は、まとめの行も含めて鍵付きでオン
   // Devin 自身の置き場（.devin・.cognition・設定の置き場）とユーザーの Devin の物は own、ほかの形式から取り込む物は bundled（止めると Hooks・MCP も止まる）
   // ctx.devinImportsStopped: その場所の Devin のターンで、Pleiad が Hook を渡すため取り込み（read_config_from）が全部止まる
   // （Hooks の旧「そろえる」から移った compat.devin: 'off'。core/hooks-agents.mjs の devinImportsStopped）。取り込む物は読まれないので鍵つきでオフ

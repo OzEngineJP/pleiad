@@ -1,6 +1,6 @@
 // Original renderer for comparing the history card's presentation.
 import { createHistoryActions } from '../../web/history-actions.mjs';
-// 端末の依頼元に出る、ホストの Chrome の操作待ちのカード（docs/remote.md §4.5・docs/design-system.md §4.5、ADR 0204）。
+// 端末の依頼元に出る、ホストの Chrome の操作待ちのカード（docs/remote.md §4.5・docs/design-system.md §4.5）。
 // ホストの子が Chrome の準備・許可・操作を待っている間、依頼元の会話に 1 会話 1 枚だけ出る。
 // 最初の 1 行で「どの PC の Chrome で何をするか」を言い、ホストの状態（setup → permission → denied）が変わると同じカードの中身を差し替える。
 // 「許可」は出さない（ここから許可しても、つながるのはホストの Chrome の側で、進まない）。押せるのは「Chrome を使わずに続けてもらう」だけ。

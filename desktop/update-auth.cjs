@@ -3,7 +3,7 @@ const path = require('node:path');
 const { run } = require('./process.cjs');
 const { parse } = require('yaml');
 
-/** execFile の形（失敗は投げる）。中は core/process.mjs の run()（ADR 0270 の規則 ①） */
+/** execFile の形（失敗は投げる）。中は core/process.mjs の run() */
 async function runFile(command, args, options) {
   const result = await run(command, args, options);
   if (result.startError) throw Object.assign(new Error(result.startError), { code: result.startCode ?? 'SPAWN', stdout: result.stdout, stderr: result.stderr });

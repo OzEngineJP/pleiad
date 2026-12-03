@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ==================== 子を起こす API の lint ====================
-   ADR 0270 の規則 ①: 長く生きる子プロセスは保持役でしか起こせない。
+   長く生きる子プロセスは保持役でしか起こせない。
    生の child_process API は口（core/process.mjs・core/spawn-pool.mjs・core/spawn-helper.mjs・desktop/process.cjs）と、固定例外の hook-adapter だけが読む。
    core/process.mjs の spawnChild は固定例外一覧にあるファイルだけが読む。例外は「移行中の基準」ではなく、
    ファイルと理由をこの lint に固定した決定事項。未登録の import は必ず失敗する。

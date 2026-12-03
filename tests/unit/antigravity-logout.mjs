@@ -1,4 +1,4 @@
-// Antigravity の 1 つ目のアカウント（CLI のログイン）の［ログアウト］と、ブラウザーでの入り直し（ADR 0365 の追記）。
+// Antigravity の 1 つ目のアカウント（CLI のログイン）の［ログアウト］と、ブラウザーでの入り直し。
 //   - ログアウトは ACP の `logout`。agy が initialize で agentCapabilities.auth.logout を返したときだけ送る
 //   - 口を返さない版では状態に logout: false が載り、画面は［ログアウト］を出さない
 //   - 入り直しは ACP の `authenticate`（oauth-personal）。ファイル保存の env を付けない既定の場所（OS の資格情報ストア）に入る

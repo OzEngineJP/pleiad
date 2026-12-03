@@ -1,4 +1,4 @@
-// 外部 MCP のツール一覧の写し（遅延起動）と、起こしたプロセスの台帳（孤児の掃除）。pleiad.db の行（core/db.mjs、ADR は docs/adr/）。
+// 外部 MCP のツール一覧の写し（遅延起動）と、起こしたプロセスの台帳（孤児の掃除）。pleiad.db の行（core/db.mjs）。
 //
 // 写し（mcp_tool_cache）: 起きていない MCP のツール一覧。最初の呼び出しまでプロセスを起こさない
 // 遅延起動（core/context-connections.mjs）が、起きたときに覚えた一覧を次の起動でも広告するために使う。

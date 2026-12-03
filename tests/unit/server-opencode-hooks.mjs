@@ -1,4 +1,4 @@
-// OpenCode の会話で、Pleiad がそろえる Hooks（ADR 0049）を Claude Code の形で走らせる（core/backends/opencode-hooks.mjs）:
+// OpenCode の会話で、Pleiad がそろえる Hooksを Claude Code の形で走らせる（core/backends/opencode-hooks.mjs）:
 // ツールの前（止める・入力を書き換える）・ツールの後（結果に足す）・発言の前（止める）・終わりの前（続けさせる）・発火の記録。
 // ツールの前後は身代わりの opencode serve（tests/lib/fake-opencode.mjs）が、Pleiad のプラグインと同じく中継の口の /hook を呼ぶ
 import fs from 'node:fs/promises';

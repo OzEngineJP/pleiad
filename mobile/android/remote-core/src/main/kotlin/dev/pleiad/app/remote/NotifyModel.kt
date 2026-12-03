@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Notifications while away (docs/remote.md §11-5, ADR 0086): the data shapes. The host encrypts a small, fixed-size
+// Notifications while away (docs/remote.md §11-5): the data shapes. The host encrypts a small, fixed-size
 // notice per device (core/notify/crypto.mjs); the device decrypts it here, decides what to show (NotifyPlanner) and the
 // app turns that into Android notifications in the app's language. Pure JVM: nothing here touches Android.
 
@@ -41,7 +41,7 @@ object NoticeKind {
     const val FAILED = "failed"
     const val SCHEDULE_MISSED = "scheduleMissed"
     const val DONE = "done"
-    /** A new device waits on the host's approval window (ADR 0248). A notice only: it is allowed on the host's screen. */
+    /** A new device waits on the host's approval window. A notice only: it is allowed on the host's screen. */
     const val DEVICE = "device"
     const val CANCEL = "cancel"
 }

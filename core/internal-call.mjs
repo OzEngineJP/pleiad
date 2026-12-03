@@ -97,7 +97,7 @@ export function createInternalCalls({ dataDir, usageStore, accountResolve, backe
       ...(usage && typeof usage === 'object' ? usage : {}), ...(nativeId ? { nativeSessionId: nativeId } : {}),
     });
     // 上限時間で打ち切った後、backend が遅れて返した分の使用量を、同じ usage_records の行（internalTask:<callId>）へ書き戻す。
-    // 行は増やさず、(1) 移行用の全件置換ではなく対象の 1 行だけを補正し、(2) at は元の記録のまま残す（ADR 0115）。
+    // 行は増やさず、(1) 移行用の全件置換ではなく対象の 1 行だけを補正し、(2) at は元の記録のまま残す。
     // amend を持たない場合も、成功にせず診断できる失敗として返す
     const updateLateUsage = (usage, nativeId) => {
       if (!usage || typeof usage !== 'object') return Promise.resolve(true);

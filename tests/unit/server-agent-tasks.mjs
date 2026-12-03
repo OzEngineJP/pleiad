@@ -23,7 +23,7 @@ export default async function(t) {
     escalations.push(ev);
     await api.cmd('resolvePermission', { id: ev.id, allow: true }).catch(() => {});
   } });
-  // 完了通知は、親の会話が受け取った時点で sent になる（通知で始まったターンの終わりは待たない。ADR 0151）。続けて発言するときは、そのターンが終わるのを待つ
+  // 完了通知は、親の会話が受け取った時点で sent になる（通知で始まったターンの終わりは待たない）。続けて発言するときは、そのターンが終わるのを待つ
   const idle = async id => { for (let i = 0; i < 200; i++) { if (!(await c.cmd('running')).turns.some(r => r.sessionId === id)) return; await sleep(50); } };
   const awaitTasks = async fn => {
     // A cold Windows worker has a 30s startup budget; include that in the wait.
@@ -93,7 +93,7 @@ export default async function(t) {
     await awaitTasks(rows => rows.find(r => r.taskId === slow.taskId)?.status === 'cancelled');
     await c.waitFor(e => e.type === 'completionReady' && e.sessionId === sid, { from: slowMark, ms: 10000 });
     t.ok('UI の停止コマンドが子の実行を止める', !(await c.cmd('running')).turns.some(r => r.sessionId === slow.sessionId));
-    // 人が止めた子の回も終了通知を 1 つ作り、止められていない依頼元へすぐ届けて起こす（ADR 0355）
+    // 人が止めた子の回も終了通知を 1 つ作り、止められていない依頼元へすぐ届けて起こす
     await awaitTasks(rows => rows.find(r => r.taskId === slow.taskId)?.notification === 'sent');
     const woken = await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === sid, { from: stopMark, ms: 20000 });
     // 起こされた依頼元のターンも、終わりを自分で 1 回知らせる。その知らせまで待ってから数える（待たないと、起こしたターンの終わりが

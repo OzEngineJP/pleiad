@@ -1,4 +1,4 @@
-// データ置き場をプロセス単位で排他する（ADR 0115）。
+// データ置き場をプロセス単位で排他する。
 //
 // 同じデータ置き場を 2 つのプロセスが開くと、片方がメモリに持った会話の記録が、もう片方の削除・更新と食い違い、
 // 消した会話が欠けた形で戻る。起動から終了まで 1 つのプロセスだけが持つようにする。
@@ -19,7 +19,7 @@ import { assertNotGuarded } from './test-guard.mjs';
 
 export const LOCK_FILE = 'pleiad.lock';       // 持ち主の表示用（PID）。判断には使わない
 export const LOCK_DB_FILE = 'pleiad.lock.db'; // OS のロックを持つ小さな SQLite
-/** 前のサーバーが放すのを待つ上限（更新・落ちた後の起こし直し。ADR 0270 決定 4） */
+/** 前のサーバーが放すのを待つ上限（更新・落ちた後の起こし直し） */
 export const LOCK_WAIT_MS = 30_000;
 const held = new Map();   // 解決した置き場 -> { count, token, info, db }
 

@@ -1,4 +1,4 @@
-// bot の定義の保存と操作（S2。ADR 0109）。core/ops/bots.mjs の handler は `ctx.bots` としてこれを呼ぶ。
+// bot の定義の保存と操作（S2）。core/ops/bots.mjs の handler は `ctx.bots` としてこれを呼ぶ。
 // 形の正本は core/channels/types.mjs の Bot。bot の会話を作る部分・人格の文・フォルダーの渡し方は core/bots/sessions.mjs。
 //
 // createBotService({ dataDir, channels, host, emit, now }) → BotService
@@ -16,20 +16,20 @@
 //   create({ name, icon?, persona?, backend?, model?, effort? }, author): Promise<Bot>
 //   update({ botId, name?, icon?, persona?, backend?, model?, effort?, folders?, sendToOthers?, pulse? }, author): Promise<Bot>
 //                                                 … フォルダー・送る先を広げる向き・心拍を入れる／間隔を縮める向きは ops が guarded にする（riskOf。planUpdate().loosens）。
-//                                                   pulse は渡した欄だけ変わる（{ on?, everyMin?, backend?, model?, channelId? }。ADR 0126）
+//                                                   pulse は渡した欄だけ変わる（{ on?, everyMin?, backend?, model?, channelId? }）
 //   planUpdate(input): Promise<{ bot, next, loosens, rows }>   … update の検査と、承認カードに出す前後。riskOf・confirm・update が同じ結果を使う
 //   setMode({ botId, mode }, author): Promise<Bot>                 … 承認モード。human-only の操作から（Antigravity は 'yolo' だけ）。既存の会話の承認モードも揃える
-//   setAccount({ botId, account, endpoint? }, author): Promise<Bot> … bot の接続先（'' = CLI のログイン。ADR 0224・0359）。human-only の操作から。
+//   setAccount({ botId, account, endpoint? }, author): Promise<Bot> … bot の接続先（'' = CLI のログイン）。human-only の操作から。
 //                                                   account は登録の無い id・使えないアカウントを断る（host.accountList）。endpoint は互換の接続先の id（'' = 公式。
 //                                                   渡さなければ今のまま）で、そのエージェントに登録の無い id・接続先を選べない backend は断る（host.endpointHas）。
 //                                                   接続先が変わるとモデルとエフォートは既定（''）に戻す（公式のモデル名を互換の先へ送らない）。既存の会話も揃える。
 //                                                   update で backend を替えると account・endpoint とも '' に戻る（接続先はエージェントごと）
-//   remove({ botId }, author): Promise<void>      … DM は archive。会話は閲覧用として Chats に残す。専用情報の片付け後に本体を消す（ADR 0293）
+//   remove({ botId }, author): Promise<void>      … DM は archive。会話は閲覧用として Chats に残す。専用情報の片付け後に本体を消す
 //   overview({ botId? }): Promise<(Bot & { state })[]>      … bots.list / get の返り。state は 'working' | 'waiting' | 'idle'
 //   --- S4（dispatch）・host が使う口
 //   ensureDm({ botId }): Promise<Bot>             … DM のチャンネルが無ければ作る
 //   ensurePlain(): Promise<Bot>                   … 組み込みの bot（plain: true。チャンネルのスレッドの「bot なし」）。無ければ Chats の既定の backend で作る。
-//                                                   人格・記憶・心拍・DM を持たず、名前で呼べない。update・setMode・remove は断る（ADR 0157）
+//                                                   人格・記憶・心拍・DM を持たず、名前で呼べない。update・setMode・remove は断る
 //   ensureDmSession({ botId }): Promise<{ sessionId: string, created: boolean }>   … DM の会話（最初のターンの前に呼ぶ）。backend を変えた bot は新しく作る
 //   createSession({ botId, channel, threadId, kind, routineId?, rootText? }): Promise<{ sessionId, backend, model, effort, cwd, mode }>
 //                                                 … スレッド・ルーティン・学習の会話。ThreadState.sessions への登録は呼び出し側
@@ -362,7 +362,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         next.backend = input.backend;
         // モデルとエフォートは backend ごとの語彙。明示がなければ既定に戻す。承認モードは同じ id があれば保ち、無ければ新しい backend の既定
         next.model = ''; next.effort = '';
-        // アカウントはエージェントごと（id はエージェントをまたいで重ならない。ADR 0222）。替えた先ではログイン中のアカウントに戻す
+        // アカウントはエージェントごと（id はエージェントをまたいで重ならない）。替えた先ではログイン中のアカウントに戻す
         if (bot.account) { next.account = ''; row('account', bot.account, ''); }
         if (bot.endpoint) { next.endpoint = ''; row('endpoint', bot.endpoint, ''); }
         const modes = backend?.modes?.();
@@ -499,7 +499,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         if (!row.ready) throw invalid(`account: not ready: ${id}`);
       }
       if (id === bot.account && !endpointChanged) return bot;
-      // 接続先が変わると、モデルとエフォートは前の接続先の語彙なので既定に戻す（アカウントだけの変更は今までどおり保つ。ADR 0329）
+      // 接続先が変わると、モデルとエフォートは前の接続先の語彙なので既定に戻す（アカウントだけの変更は今までどおり保つ）
       const next = await store.update(botId, (b) => updateBotRouting(b, { account: id, endpoint: wanted, ...(endpointChanged ? { model: '', effort: '' } : {}), updatedAt: now() }));
       send({ type: 'botsChanged', bot: next });
       await syncSessions(next);
@@ -540,7 +540,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
     async overview({ botId } = {}) {
       const bots = botId ? [getBot(botId)] : store.list();
       const states = host?.runtime ? await stateByBot() : new Map();
-      // restingUntil: 使用量の上限で休憩中なら解除の時刻（ms）。画面は作業中・あなた待ちを優先し、それ以外を「休憩中」と出す（ADR 0119）
+      // restingUntil: 使用量の上限で休憩中なら解除の時刻（ms）。画面は作業中・あなた待ちを優先し、それ以外を「休憩中」と出す
       return Promise.all(bots.map(async (bot) => ({ ...bot, state: states.get(bot.id) ?? 'idle', restingUntil: host?.restingUntil?.(bot) ?? null,
         ...(botId ? { deletion: await service.deletionInfo({ botId }) } : {}) })));
     },

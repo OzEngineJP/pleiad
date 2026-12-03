@@ -1,5 +1,5 @@
-// ply_control（Pleiad の操作の一覧。ADR 0081）を 3 つのエージェントへ渡す形。LLM も本物の CLI も呼ばない（tests/unit/computer-delivery.mjs と同じ作り）:
-//   - Claude: SDK の query を身代わりにして、--mcp-config のファイル（ADR 0284）・env（会話のシェルへ渡す PLEIAD_CONTROL_*）・指示文・ツールごとの承認を見る
+// ply_control（Pleiad の操作の一覧）を 3 つのエージェントへ渡す形。LLM も本物の CLI も呼ばない（tests/unit/computer-delivery.mjs と同じ作り）:
+//   - Claude: SDK の query を身代わりにして、--mcp-config のファイル・env（会話のシェルへ渡す PLEIAD_CONTROL_*）・指示文・ツールごとの承認を見る
 //   - Codex: app-server の rpc を身代わりにして、thread/start の config（mcp_servers.ply_control・shell_environment_policy.set・developerInstructions）を見る
 //   - Antigravity: ACP の mcpServers と環境変数（prepareAgent）と、4 本目の接続先として束ねる中継（agy は mcpServers の先頭の 1 本しか起こさない）を別プロセスで見る
 import http from 'node:http';
@@ -25,7 +25,7 @@ const runtime = {
 };
 const other = { ...runtime, url: 'http://127.0.0.1:2/mcp/control', headers: { Authorization: `Bearer ${'c'.repeat(64)}` }, env: { PLEIAD_CONTROL_URL: 'http://127.0.0.1:2', PLEIAD_CONTROL_TOKEN: 'c'.repeat(64) } };
 
-/** Claude の HTTP の MCP は --mcp-config に渡すファイルに載る（options.mcpServers は sdk 型だけ。ADR 0284）。ターンの中で読む */
+/** Claude の HTTP の MCP は --mcp-config に渡すファイルに載る（options.mcpServers は sdk 型だけ）。ターンの中で読む */
 const mcpConfOf = (options) => { const conf = options?.extraArgs?.['mcp-config']; return conf && fs.existsSync(conf) ? JSON.parse(fs.readFileSync(conf, 'utf8')).mcpServers ?? {} : {}; };
 
 function fakeClaudeSdk() {

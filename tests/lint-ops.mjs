@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ==================== 操作の一覧の載せ忘れの lint ====================
-   操作の一覧（core/ops/）に載せ忘れた機能を落とす（docs/design.md「操作の一覧」、ADR 0080）。i18n の lint と同じ「下がる一方の基準（ラチェット）」の形。
+   操作の一覧（core/ops/）に載せ忘れた機能を落とす（docs/design.md「操作の一覧」）。i18n の lint と同じ「下がる一方の基準（ラチェット）」の形。
 
      node tests/lint-ops.mjs [--update-baseline]
 
@@ -9,8 +9,8 @@
       (b) 基準の commands に「理由の種類」付きで載っている。
         ui-internal       画面の内部（下書き・既読・watch・ピッカー）。外へ出す意味が無い
         stream            断片の送信・screencast。1 回の呼び出しで済まない
-        human-only        core/ops/policy.mjs の HUMAN_ONLY の 5 つ（承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリング）だけ。agent には出さない（ADR 0094）
-        host-screen-only  サーバーのある PC の画面からだけ（OS で開く。ADR 0010）
+        human-only        core/ops/policy.mjs の HUMAN_ONLY の 5 つ（承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリング）だけ。agent には出さない
+        host-screen-only  サーバーのある PC の画面からだけ（OS で開く）
         gateway           操作の一覧への入口そのもの（invoke）
         todo              未移行。操作として定義する候補。**件数（todoMax）は増やせない**
       操作へ移したコマンドが基準に残っていたら失敗（消す）。COMMANDS に無い名前が基準にあっても失敗。
@@ -19,7 +19,7 @@
       画面の WS コマンド setPref は設定の一覧から作る（settings.set の legacyCommand）ので、キーの一覧を手で持たない。
    3. store.setPref を一覧の外から呼んでいない。prefs.json へ書く出口は core/server.mjs の savePref（設定の一覧の writes と、既定の記憶だけが通る）に
       絞り、それ以外の store.setPref( の呼び出しは、同じ行に `ops-allow-setpref: 理由` の印を付けたものだけ。印の数（setPrefAllowed）は増やせない。
-   4. human-only は 5 つに限る（ADR 0094）。基準の human-only・操作の risk: human-only（検査用の probe.* を除く）・設定の risk: human-only は、
+   4. human-only は 5 つに限る。基準の human-only・操作の risk: human-only（検査用の probe.* を除く）・設定の risk: human-only は、
       core/ops/policy.mjs の HUMAN_ONLY にあるもの（操作は legacyCommand か、WS のコマンドを持たない操作の id）だけ。逆に HUMAN_ONLY にあるものは human-only のまま（todo や write にしない）。
    5. 自己診断（npm test でも回す）。 */
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
@@ -104,7 +104,7 @@ export function checkCoverage({ baseline, commands, registry, prefKeys, setPrefC
   if (allowed > baseline.setPrefAllowed) add('setpref-allowed-grew', `ops-allow-setpref の印が ${allowed} か所で、上限 ${baseline.setPrefAllowed} を超えた。増やさず savePref を通す`);
   if (allowed < baseline.setPrefAllowed) add('setpref-allowed-shrank', `ops-allow-setpref の印が ${allowed} か所に減った。setPrefAllowed を ${allowed} に下げる（node tests/lint-ops.mjs --update-baseline）`);
 
-  // human-only は 5 つに限る（ADR 0094）
+  // human-only は 5 つに限る
   const outside = (what) => `${what} は human-only の 5 つ（core/ops/policy.mjs の HUMAN_ONLY）に当たらない。agent も使える操作として定義する（危険度は read・write・guarded から選ぶ）`;
   for (const [name, kind] of Object.entries(listed)) if (kind === 'human-only' && !legacy.has(name) && !humanOnly.commands.has(name)) add('human-only-outside', outside(`除外表の ${name}`));
   for (const op of registry.ops) {

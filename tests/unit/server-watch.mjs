@@ -1,4 +1,4 @@
-// 開いている会話の宣言（loadSession の watch・watchSession）と、会話の一覧の使い回し（ADR 0024・docs/multi-backend.md §2.1）。
+// 開いている会話の宣言（loadSession の watch・watchSession）と、会話の一覧の使い回し（docs/multi-backend.md §2.1）。
 // fake バックエンドでサーバーを立て、宣言した接続と宣言していない接続の 2 本で確かめる。LLM もネットワークも要らない。
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -53,7 +53,7 @@ export default async function (t) {
     t.ok("発言がある会話では履歴を読む必要がある", existing.empty === false);
 
     // ---- main の窓口だけを宣言した接続（modal を開いていない）でも、流れ以外の出来事は、宣言していない接続と同じだけ届く ----
-    // （スレッドの帯の「コンテキスト N%」・Channels の投稿・一覧の状態・通知は、開いていない会話の分も要る。ADR 0315 は絞りを広げるだけで、狭めない）
+    // （スレッドの帯の「コンテキスト N%」・Channels の投稿・一覧の状態・通知は、開いていない会話の分も要る。は絞りを広げるだけで、狭めない）
     {
       const nonStream = (c, f) => c.since(f).filter((e) => !streamEvents.has(e.type) && e.type !== "reply");
       const countsOf = (list) => list.reduce((m, e) => { const k = e.sessionId ? `${e.type}@${e.sessionId === x ? "x" : e.sessionId === y ? "y" : "?"}` : e.type; m[k] = (m[k] || 0) + 1; return m; }, {});
@@ -66,7 +66,7 @@ export default async function (t) {
       t.ok("main の窓口だけの接続にも、流れ以外の出来事が宣言していない接続と同じだけ届く", JSON.stringify(forPhone) === JSON.stringify(forRunner), JSON.stringify({ forPhone, forRunner }));
     }
 
-    // ---- 窓口は 2 つ（main と modal。ADR 0315）: 作業のダイアログが映す会話の流れも、メインの会話と並んで届く ----
+    // ---- 窓口は 2 つ（main と modal）: 作業のダイアログが映す会話の流れも、メインの会話と並んで届く ----
     await phone.cmd("watchSession", { sessionId: x, slot: "modal" });
     from = phone.mark();
     await runner.cmd("runTurn", { ...turn, prompt: "echo:メインの返答", sessionId: y });

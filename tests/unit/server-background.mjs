@@ -128,7 +128,7 @@ export default async function (t) {
     t.ok("予約があっても、裏だけを待つ間の送信は今のターンへ届く（ターンは分かれない）",
       !c.since(from4).some((e) => e.type === "turnEnd" && e.sessionId === rid));
     t.ok("途中送信しても予約は残る（次のターンから効く）", (await reservedOf())?.cwd === path.resolve(scratch));
-    // main が答えている間（phase: active）に送ったら、予約を効かせてから渡す（ADR 0341）。作業ディレクトリはその場で変えられないので、
+    // main が答えている間（phase: active）に送ったら、予約を効かせてから渡す。作業ディレクトリはその場で変えられないので、
     // ターンを止め、送った発言を新しい設定の最初のターンにする（docs/multi-backend.md §2.2）
     // （fake は途中送信を受けてから本文を返すまで phase: active。AGENT_HOST_FAKE_STEER_LATENCY_MS で長くしてある）
     await c.waitFor((e) => e.type === "running" && turnOf(e, rid)?.phase === "active", { from: from4, ms: 5000 });

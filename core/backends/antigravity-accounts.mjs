@@ -1,5 +1,5 @@
 // Antigravity（agy）の 2 つ目以降のアカウント。1 つ目は OS の鍵束のまま触らず、登録したアカウントだけ、Pleiad が所有する別の置き場
-// （<data>/accounts/antigravity/<id>）に、トークンをファイルとして保存させて分ける（ADR 0222。agy 1.5.17 の
+// （<data>/accounts/antigravity/<id>）に、トークンをファイルとして保存させて分ける（agy 1.5.17 の
 // AGY_CLI_FORCE_FILE_TOKEN_STORAGE と `agy acp --app-data-dir`）。トークンの中身は Pleiad は読まない（在るかどうかだけ確かめる）。
 // 置き場の形は grok-accounts.mjs と同じ（id の書式・親の確認・リンクの拒否・所有者だけが読める権限）。
 import fs from 'node:fs/promises';
@@ -42,7 +42,7 @@ export async function accountHome(account, dataDir, { create = false } = {}) {
   return dir;
 }
 
-/** 置き場を本人の Windows ユーザーだけが読めるようにする（ADR 0222。継承を切り、SID に絞る） */
+/** 置き場を本人の Windows ユーザーだけが読めるようにする（継承を切り、SID に絞る） */
 export async function protect(dir) {
   await fs.chmod(dir, 0o700).catch(() => {});
   if (process.platform !== 'win32') return;
@@ -71,7 +71,7 @@ export function visitUrl(text) {
 }
 
 /**
- * 起こした `agy acp` に authenticate を送り、agy にブラウザーを開かせて待つ（1 つ目も 2 つ目以降も同じ口。ADR 0365）。
+ * 起こした `agy acp` に authenticate を送り、agy にブラウザーを開かせて待つ（1 つ目も 2 つ目以降も同じ口）。
  * 待つ間は「ブラウザーでログインしてください」の文だけを出し、agy が stderr に "visit https://…" を出したら、その URL も渡す
  * （ブラウザーが開かなかったときに、利用者が自分で開けるように）。check はやめられていたら CANCELLED で投げる。
  * 時間切れ（-32001）は TIMEOUT、agy が断ったときは理由を 1 行にして AGY_LOGIN_REFUSED で投げる

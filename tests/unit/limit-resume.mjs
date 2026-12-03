@@ -16,7 +16,7 @@ export default async function (t) {
       rateLimitType: 'five_hour' }, message: { model: '<synthetic>', content: [{ type: 'text', text: '' }] } };
   const event = normalizeSdkMessage(transcript).find(e => e.type === 'limit');
   t.ok('実例の assistant error から解除時刻と枠が取れる', event?.resetsAt === 1790962200000 && event.window === 'five_hour');
-  // ADR 0352: rate_limit_event（rejected）だけでは上限にしない。ターンが実際に失敗したときだけ limit。
+  // rate_limit_event（rejected）だけでは上限にしない。ターンが実際に失敗したときだけ limit。
   const live = normalizeSdkMessage({ type: 'rate_limit_event', rate_limit_info: transcript.quotaLimits });
   t.ok('SDK の rate_limit_event（rejected）だけでは limit を出さない（情報の limitInfo だけ）',
     !live.some(e => e.type === 'limit') && live[0]?.type === 'limitInfo' && live[0].resetsAt === event.resetsAt && live[0].window === 'five_hour', JSON.stringify(live));
@@ -30,7 +30,7 @@ export default async function (t) {
   t.ok('Codex の上限の失敗文だけを拾う', codexLimitError({ message: "You've hit your usage limit" })
     && !codexLimitError({ message: 'Tool failed: invalid argument' }));
 
-  // ---- 予定: 自動再開の予定（kind: resume。ADR 0161 で廃止）は戻さない。送信予定は戻す
+  // ---- 予定: 自動再開の予定（kind: resume）は戻さない。送信予定は戻す。
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-limit-schedule-'));
   const file = path.join(scratch, 'schedule.json');
   let fired = 0;
@@ -52,7 +52,7 @@ export default async function (t) {
     if (path.resolve(scratch).startsWith(path.resolve(os.tmpdir()) + path.sep)) await fs.rm(scratch, { recursive: true, force: true });
   }
 
-  // ---- 解除時刻と枠の範囲（表示の情報だけ。送信待ちはしない。ADR 0352）
+  // ---- 解除時刻と枠の範囲（表示の情報だけ。送信待ちはしない）
   const base = Date.parse('2026-10-04T10:00:00Z');
   t.ok('Claude が Opus と Sonnet の週次枠をモデル単体の枠として返す（知らせは limitInfo、実際の失敗は limit）',
     ['seven_day_opus', 'seven_day_sonnet'].every(rateLimitType => normalizeSdkMessage({

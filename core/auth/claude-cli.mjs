@@ -3,7 +3,7 @@ import { t } from '../i18n.mjs';
 
 export function createClaudeAuth(launch = (args) => spawnCli(cliCommand('claude'), args, { stdio: ['ignore', 'pipe', 'pipe'] })) {
   let pending = null;
-  // 待っている `claude auth login` の子と、取り消しを頼まれたか（cancel。設定のカード・初回の案内・会話の失敗の行の［やめる］。ADR 0212・0243）
+  // 待っている `claude auth login` の子と、取り消しを頼まれたか（cancel。設定のカード・初回の案内・会話の失敗の行の［やめる］）
   let loginChild = null;
   let cancelled = false;
   function run(args, { emit, timeout = 15_000, onChild } = {}) {

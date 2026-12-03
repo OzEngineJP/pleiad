@@ -47,8 +47,8 @@ export const isAutoRouting = routing => routing?.mode === 'auto';
 
 /**
  * 候補の id（backend:model・backend@account:model）を分ける。model に : や @ が入っても最初の : で分ける。
- * account はアカウントを書いた候補だけ（書かない候補はログイン中のアカウントか、アカウントを持たないエージェント。ADR 0264）。
- * @ の後が ep- で始まる候補は互換の接続先の候補で、account ではなく endpoint に入れる（backend@ep-…:model。ADR 0361）
+ * account はアカウントを書いた候補だけ（書かない候補はログイン中のアカウントか、アカウントを持たないエージェント）。
+ * @ の後が ep- で始まる候補は互換の接続先の候補で、account ではなく endpoint に入れる（backend@ep-…:model）
  */
 export function splitCandidate(id) {
   const s = String(id ?? '');
@@ -91,7 +91,7 @@ function untilOf(skipped) {
 /** 飛ばした候補の一言（「Sonnet は週次 73% で飛ばした」） */
 export function skippedPhrase(skipped, names = defaultNames) {
   const { backend, model, account, endpoint } = splitCandidate(skipped.candidate);
-  // 互換の接続先の候補は「z-ai/glm-4.6 · OpenRouter」（ADR 0361）
+  // 互換の接続先の候補は「z-ai/glm-4.6 · OpenRouter」
   const where = endpoint || skipped.endpoint ? [skipped.endpointLabel || skipped.endpoint || endpoint] : skipped.account !== undefined ? [accountName(skipped)] : [];
   const name = [(endpoint ? model : names.model(backend, model, skipped.account ?? account ?? '')) || model, ...where].filter(Boolean).join(t('routing.line.join'));
   const w = skipped.window;
@@ -110,7 +110,7 @@ export function skippedPhrase(skipped, names = defaultNames) {
  */
 export function routingLine(routing, names = defaultNames) {
   if (!routing?.target) return '';
-  // 依頼元が子の設定を替えた（ADR 0134）。行き先は新しい委譲先、元の委譲先を添える
+  // 依頼元が子の設定を替えた。行き先は新しい委譲先、元の委譲先を添える
   const changed = routing.changed?.from ? [t('routing.line.changedByParent', { from: targetText(routing.changed.from, names) })] : [];
   if (!isAutoRouting(routing)) {
     const head = t('routing.line.pinned', { kind: kindText(routing.kind, routing.kindName), target: targetText(routing.target, names) });
@@ -192,7 +192,7 @@ export function effortLine(routing) {
 
 /**
  * 子の自動圧縮の閾値の一言（「171k（固定 71k + 空き 100k） · 固定は直近の子の値」。内訳の「圧縮の閾値」）。
- * compaction はタスクの記録の { threshold, base, source, headroom }（最後に走った子のターンで使ったもの。ADR 0166）。無ければ空
+ * compaction はタスクの記録の { threshold, base, source, headroom }（最後に走った子のターンで使ったもの）。無ければ空
  */
 // i18n-dynamic: routing.detail.compactionLine.
 export function compactionLine(compaction) {
@@ -205,7 +205,7 @@ export function compactionLine(compaction) {
 
 /**
  * やり直しに出す候補。今使えるもので、元の委譲先（エージェント・モデル・アカウント）を除く。元の段から上へ、次に下の段の順（段の中は設定の順）。
- * candidates は delegationRouting の candidates（候補はアカウント 1 つの単位。ADR 0264）、tiers は段の並び
+ * candidates は delegationRouting の candidates（候補はアカウント 1 つの単位）、tiers は段の並び
  */
 export function retryCandidates(candidates, routing, tiers = ['t1', 't2', 't3', 't4']) {
   const from = routing?.target ?? null;
@@ -247,7 +247,7 @@ export function parseRoutingFailure(text) {
     if (!m) continue;
     const [, candidate, scopeLabel, tier, reason, detail, label, used, pace, until] = m;
     const window = used != null || pace != null ? { label: label ?? '', ...(used != null ? { usedPercent: Number(used) } : {}), ...(pace != null ? { pace: Number(pace) } : {}) } : null;
-    // [ ] の中は、アカウントの候補ならアカウントの見出し、互換の接続先の候補なら接続先の名前（ADR 0361）
+    // [ ] の中は、アカウントの候補ならアカウントの見出し、互換の接続先の候補なら接続先の名前
     const endpoint = splitCandidate(candidate).endpoint;
     skipped.push({ candidate, ...(scopeLabel ? endpoint ? { endpoint, endpointLabel: scopeLabel } : { accountLabel: scopeLabel } : {}), tier, reason, ...(detail ? { detail } : {}), ...(window ? { window } : {}), ...(until ? { until } : {}) });
   }

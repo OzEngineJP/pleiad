@@ -1,4 +1,4 @@
-// Chrome の User Data の場所と、DevToolsActivePort の読み取り（docs/inapp-browser.md「Chrome への接続」、ADR 0148・0153）。
+// Chrome の User Data の場所と、DevToolsActivePort の読み取り（docs/inapp-browser.md「Chrome への接続」）。
 // OS で違うのは場所の表だけ。ほかの OS を足すときはここの表に 1 行足す（層の実装は desktop/chrome-os/<os>.cjs）。
 // Pleiad が読む Chrome のファイルは DevToolsActivePort と、Local State の profile.last_used（専用の窓を開くプロフィール。第 4 段）と
 // profile.info_cache の name（プロフィールの一覧。第 10 段、core/chrome/profiles.mjs）だけ。Cookie・履歴・パスワード・アカウントは読まない。

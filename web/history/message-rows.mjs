@@ -45,7 +45,7 @@ export function createMessageRows(dependencies) {
 
   /**
    * 自分の発言。本文は Markdown で描き、この発言に結び付いた添付（presents。human の present）は本文の印の位置に置く
-   * （web/user-message.mjs、ADR 0059）。markdown: false は今までの平文（委譲の子の会話を読む面）
+   * （web/user-message.mjs）。markdown: false は今までの平文（委譲の子の会話を読む面）
    */
   function userMsg(text, { uuid, at, presents = [], markdown = true, scheduledFor, sentBy = null, history = false } = {}) {
     const m = el("div", "m user");
@@ -77,7 +77,7 @@ export function createMessageRows(dependencies) {
   }
 
   /**
-   * 別の会話の AI が送った発言（sessions.send。ADR 0104）。見出しの「あなた」に「<送り手> があなたの代わりに送信」を添え、送った会話を開けるようにする
+   * 別の会話の AI が送った発言（sessions.send）。見出しの「あなた」に「<送り手> があなたの代わりに送信」を添え、送った会話を開けるようにする
    * （`!` の行の「{agent} に渡した」と同じ並び）。送り手は bot の名前（name）、無ければ送った会話の題
    */
   function markSentBy(m, sentBy) {
@@ -148,7 +148,7 @@ export function createMessageRows(dependencies) {
     ...(a.width > 0 && a.height > 0 ? { width: a.width, height: a.height } : {}) });
 
   function taskNoticeNode(text, at = '') {
-    // 設定と操作の承認結果（ADR 0088）は、開ける 1 行にする
+    // 設定と操作の承認結果は、開ける 1 行にする
     const settings = parseSettingNotices(text);
     if (settings.length > 1) return sysFold(settings.every((n) => n.kind === 'setting')
       ? t('chat.sys.settingResults', { count: settings.length }) : t('chat.sys.opResults', { count: settings.length }), text, at);
@@ -196,7 +196,7 @@ export function createMessageRows(dependencies) {
   }
 
   /**
-   * 履歴のシステム側のメッセージ（サーバーが kind を付けた発言。core/system-messages.mjs、ADR 0053）の行。
+   * 履歴のシステム側のメッセージ（サーバーが kind を付けた発言。core/system-messages.mjs）の行。
    * 落とすものは null、システム側のものでなければ undefined（呼び出し側が普通の発言として描く）
    */
   function systemHistoryNode(m, history = false) {
@@ -206,7 +206,7 @@ export function createMessageRows(dependencies) {
     if (m.kind === 'teammate') return teammateNode(m, hhmm(m.at));
     if (m.kind === 'command' || m.kind === 'shell') return commandMsg(m, history ? 'history' : null);
     // 中断で止めたものを Pleiad がエージェントへ伝えた文。開くと中身が読める
-    // 作業中の設定の変更で止めたとき（hidden）は、エージェントへは伝えるが画面には出さない（ADR 0341）
+    // 作業中の設定の変更で止めたとき（hidden）は、エージェントへは伝えるが画面には出さない
     if (m.kind === 'interruptionNote') return m.hidden ? null : sysFold((m.reason === 'auth' ? t('chat.sys.authRestartNote') : t('chat.sys.interruptionNote')), m.body ?? '');
     if (m.kind === 'modelSwitch') return dependencies.switchRow(m);
     // bot の会話の先頭の包み（core/system-messages.mjs の splitLeadingNotes）。チャンネルの出来事は「#チャンネル · 発言者」、記憶は渡した印。開くと中身が読める
@@ -229,8 +229,8 @@ export function createMessageRows(dependencies) {
     const deferred = presentation === 'history';
     const heading = m.kind === 'shell' ? historyBodies.shellHeading(who.firstChild, deferred) : null;
     const paint = historyBodies.command(node, deferred);
-    // 入力欄の `!`（ADR 0054）: 渡す前は「次の発言で {agent} に渡す」、渡した後は「{agent} に渡した」。
-    // ホストで走らせる会話は、渡す前なら行ごとに「渡さない」を選べる。渡さなかった行は「{agent} に渡していない」で残る（ADR 0055）
+    // 入力欄の `!`: 渡す前は「次の発言で {agent} に渡す」、渡した後は「{agent} に渡した」。
+    // ホストで走らせる会話は、渡す前なら行ごとに「渡さない」を選べる。渡さなかった行は「{agent} に渡していない」で残る
     const agent = labelOf(m.backend ?? activeBackendId()) || t('browser.agentFallback');
     // 操作は ⋯ のメニュー（コピー・`!` は「入力欄に写す」・ここから分岐）。走らせ直した行の内容は、その時点の行から読む
     node.commandText = () => (m.runId ? dependencies.shellHistory.message(m.runId) : null)?.command ?? m.command ?? '';

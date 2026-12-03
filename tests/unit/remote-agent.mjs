@@ -1,4 +1,4 @@
-// 端末の AI からの委譲の口 /agent（ホストの側。core/remote/agent-port.mjs、docs/remote.md §4.5、ADR 0146）。
+// 端末の AI からの委譲の口 /agent（ホストの側。core/remote/agent-port.mjs、docs/remote.md §4.5）。
 // 中継（relay/server.mjs）をこのプロセスで立て、fake バックエンドのサーバーを別プロセスで立て、試験用の端末（tests/lib/remote-device.mjs）から
 // /agent を開く。LLM もネットワークも使わない。許可（既定オフ・デスクトップ版の端末だけ・人だけが変える）・防火壁・委譲と状態と完了・
 // 承認モードの継承と引き上げの確かめ・上限・出どころ・承認の中継と人の答え（受領証・1 回だけ・ほかの端末は答えられない）・取り消しで止まる。
@@ -332,7 +332,7 @@ export default async function (t) {
     const laptop = await pair('laptop', 'desktop');
     const phone = await pair('Pixel 9', 'android');
 
-    // ---- 許可は「ほかの端末からの操作を許可する」の 1 つ（ADR 0239）。つないだデスクトップ版の端末は、AI からの依頼も受ける
+    // ---- 許可は「ほかの端末からの操作を許可する」の 1 つ。つないだデスクトップ版の端末は、AI からの依頼も受ける
     const list0 = await cmd('remoteDevices');
     const lap0 = list0.find(d => d.id === laptop.id), pho0 = list0.find(d => d.id === phone.id);
     t.ok('端末の行に agent が出る: デスクトップ版は available（受ける）、スマホは available でない', lap0.agent.available === true && lap0.agent.enabled === true && pho0.agent.available === false && pho0.agent.enabled === false, JSON.stringify([lap0.agent, pho0.agent]));
@@ -535,7 +535,7 @@ export default async function (t) {
     t.ok('子の質問のカード（kind: question）は端末へ中継しない', (await ax.none(e => e.t === 'relay' && e.relay.taskId === qId)) === true);
     await ax.call('cancel', { taskId: qId }, reqP);
 
-    // 裏待ちの子の telemetry に、裏の出力の大きさと最後に伸びてからの分が乗る。出力ファイルのパスは線を越えない（ADR 0285）
+    // 裏待ちの子の telemetry に、裏の出力の大きさと最後に伸びてからの分が乗る。出力ファイルのパスは線を越えない
     const bgOutput = path.join(scratch, 'remote-bg.output');
     await fs.writeFile(bgOutput, 'running 1/40\n');
     const bg = await ax.call('delegate', { kind: 'mechanical', backend: 'fake', task: `bg-shell gate:remote-bg output:${bgOutput} 子の報告: 裏で流している` }, reqP);

@@ -1,5 +1,5 @@
 // ==================== 設定 › コンテキスト（docs/design-system.md「コンテキスト」） ====================
-// エージェントへ何を渡すかを種類ごと（指示・Skills・外部 MCP・Hooks）に決める 1 画面。設定する範囲は上の帯で選ぶ（ADR 0348。ADR 0026 を改める）:
+// エージェントへ何を渡すかを種類ごと（指示・Skills・外部 MCP・Hooks）に決める 1 画面。設定する範囲は上の帯で選ぶ（を改める）:
 //   全体の設定（null）か、保存したフォルダー（scope。見つからないフォルダーは読むだけで、「設定を消す…」だけできる）。
 //   フォルダーでは受け継ぐ値からの差分だけを保存し、変えた行に「● 変更」＋「戻す」、上のフォルダーから受け継いだ行に「website の設定」を出す。
 //   全体の設定では、別の設定にしたフォルダーを行の下に「website で別の設定」と添える。会話の右パネルからは、そのフォルダーを選んで開く。
@@ -188,7 +188,7 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
   const toast = el('div', 'cx-toast', t('context.saved')); toast.setAttribute('role', 'status');
 
   let view = null, scan = null, scanning = false, scanVisible = false, ply = null, agents = null, adding = null;
-  // 設定する範囲（ADR 0348）。null = 全体の設定、{ id, path, missing, parent } = フォルダー。level はそのフォルダーの段（contextSettings の places の 1 つ）。
+  // 設定する範囲。null = 全体の設定、{ id, path, missing, parent } = フォルダー。level はそのフォルダーの段（contextSettings の places の 1 つ）。
   // scopes は保存したフォルダーの一覧（contextScopes。見つかるか・上のフォルダー・変えた数）
   let scope = null, scopes = [], level = null, hooksChanges = 0;
   const menu = { open: false, idx: 0, picking: false };
@@ -368,7 +368,7 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
   }
   const plyInstructions = createPlyInstructions({ request, work, saved: (fresh) => saved(savedText(fresh)), openDelegation, opened, showMenu, onCount: n => { plyCount = n; updateCounts(); }, scope: () => scope,
     dialogParent: root, schedule, cancelScheduled });
-  // 4 つ目の種類。Hook × エージェントの表（<data>/hooks-agents.json。ADR 0338）。各エージェントの元の設定を読み、書くのは利用者が明示した編集だけ（ADR 0045）
+  // 4 つ目の種類。Hook × エージェントの表（<data>/hooks-agents.json）。各エージェントの元の設定を読み、書くのは利用者が明示した編集だけ
   const hooks = createHooksMatrix({ request, work, saved, failed, status, opened,
     onCount: (n, { changes = 0 } = {}) => { hooksCount = n; hooksChanges = changes; updateCounts(); },
     scope: () => ({ place: scope?.path ?? null, parent: scope?.parent?.path ?? null, missing: readOnly() }),
@@ -633,7 +633,7 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
   }
   /** 行の分け方: スキャン場所（作業場所で見つかったもの・追加したスキャン場所で見つかったもの）とユーザースコープ */
   const isUserRow = r => r.scope === 'user' && !r.root;
-  /** 行の印（ADR 0348）。フォルダー: 「● 変更」＋「戻す」・受け継いだ場所。全体: 「website で別の設定」 */
+  /** 行の印。フォルダー: 「● 変更」＋「戻す」・受け継いだ場所。全体: 「website で別の設定」 */
   function docMarks(kind, row) {
     if (!scope) return { marks: [], sub: elsewhereText(row.elsewhere), revert: null };
     const marks = rowMarks(row, { place: scope.path, onGo: p => setScope(p) });
@@ -902,7 +902,7 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
   }
 
   /**
-   * 自分で書いた指示の目安（ADR 0056）。担当によらず、会話の右パネルの「指示の量」が自分で書いた分（ユーザー＋この場所）にだけ当てる。
+   * 自分で書いた指示の目安。担当によらず、会話の右パネルの「指示の量」が自分で書いた分（ユーザー＋この場所）にだけ当てる。
    * prefs.json の instructionBudget に保存し、既定と同じ値なら消す（既定が変わったときに追う）
    */
   function budgetRow({ withLabel = true } = {}) {
@@ -1013,7 +1013,7 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
     card.dataset.kind = kind;
     card.setAttribute('aria-label', KIND_TITLE[kind]());
     if (scanning && scanVisible) { const label = el('p', 'pending-label'); label.append(runMark(t('pending.searching')), t('pending.searching')); card.append(label); }
-    if (kind === 'mcp') {   // 外部 MCP は名前 × エージェントの一覧（web/mcp-matrix.mjs。ADR 0327）。節の並びは mcpContext の scanSection・sectionHead
+    if (kind === 'mcp') {   // 外部 MCP は名前 × エージェントの一覧（web/mcp-matrix.mjs）。節の並びは mcpContext の scanSection・sectionHead
       mcpMatrix.render(card, mcpContext());
       mcp.renderExtras(card, mcpContext());
       markReadOnly(card);
@@ -1374,7 +1374,7 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
     if (!view) return;
     const restoreTip = preserveLockTip(panel);
     // 未保存のフォーム（追加場所・指示の量・MCP の詳細設定と名前変更）は、値・エラー・操作を同じ要素のまま戻す。
-    // Hooks のタブもスキャン場所の追加の欄を持つ（4 タブ共通。ADR 0348）
+    // Hooks のタブもスキャン場所の追加の欄を持つ（4 タブ共通）
     const drafts = [...KINDS, 'hooks'].flatMap(kind => [...cardOf(kind).querySelectorAll('.cx-addbox, .cx-fold, .cx-peek .cx-inline')].map(box => {
       const route = [];
       for (let node = box.parentElement; node !== cardOf(kind); node = node.parentElement) route.unshift(Array.from(node.parentElement.children).indexOf(node));
@@ -1562,7 +1562,7 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
       reloadDocMatrix('skill');
     }).catch(() => {});
     if (keys.includes('plyInstructions')) plyInstructions.load();
-    // Hooks の表と、Hooks で変わる指示・Skills の表の Devin の取り込むマス（ADR 0338）
+    // Hooks の表と、Hooks で変わる指示・Skills の表の Devin の取り込むマス
     if (keys.includes('hooks')) { hooks.reload(); reloadDocMatrix('instruction'); reloadDocMatrix('skill'); loadScopes(); }
   }
   const unsubscribe = subscribe(event => {

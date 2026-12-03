@@ -1,4 +1,4 @@
-// ターンが終わっても残る承認の待ち（outlivesTurn）と、待ち一覧でのカードの差し替え。ADR 0168。fake バックエンドのサーバー越し。LLM は呼ばない。
+// ターンが終わっても残る承認の待ち（outlivesTurn）と、待ち一覧でのカードの差し替え。fake バックエンドのサーバー越し。LLM は呼ばない。
 //   - ターンが走っている間だけ、ターンを止める待ちとして数える（running の blocking・count）
 //   - ターンが終わっても取り下げない・実行中の数に入らない。host が戻らなくても（giveUp）断られない
 //   - 人の「止める」・巻き戻し・会話の削除では aborted で片付く
@@ -75,7 +75,7 @@ export default async function (t) {
     const snapshot2 = await c.waitFor(e => e.type === 'waitingCards' && e.cards.some(card => card.id === wait2.id && card.browserHandoff?.step === 2), { from: updFrom2 });
     const ev2 = snapshot2.cards.find(card => card.id === wait2.id);
     t.ok('続けた update は旧い中身に重なる', ev2.browserHandoff?.state === 'asking' && ev2.browserHandoff?.step === 2, JSON.stringify(ev2));
-    // 版（rev）: 画面は届いた順でなく版で当てる（遅れて届いた古い差し替えで新しい中身を戻さない。ADR 0347 第 3 段）
+    // 版（rev）: 画面は届いた順でなく版で当てる（遅れて届いた古い差し替えで新しい中身を戻さない）
     t.ok('一覧の番号は変更のたびに上がる', afterTurn.revision < snapshot1.revision && snapshot1.revision < snapshot2.revision);
 
     // ---- つなぎ直した画面に、新しい中身が届く

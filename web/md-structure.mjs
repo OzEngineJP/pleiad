@@ -1,10 +1,10 @@
-// Markdown のブロックの構造の解析と、字下げ・記号・番号の決まり（入力欄と履歴で共通。ADR 0292）。
+// Markdown のブロックの構造の解析と、字下げ・記号・番号の決まり（入力欄と履歴で共通）。
 //
 // CommonMark のブロックの読み方（commonmark.js の 3 段: 開いている入れ物を続ける → 新しいブロックを始める → 段落の遅延の続き）を
 // そのまま写した自前の部品（外部ライブラリは足さない。設計メモ §11）。行の並びを入れ子のブロックの木にし、行ごとに
 // 「どの入れ物の記号を、その行のどこからどこまで読んだか」を持つ。
 //   履歴（web/render.mjs）は木を HTML にし、入力欄（web/md-doc.mjs・web/md-editor.mjs）は行ごとの情報で 1 行の種類・字下げ・記号を決める。
-// 扱わないもの: setext 見出し・HTML ブロック（生の HTML は文字のまま）・リンクの参照定義・文字参照（ADR 0292）。表は GFM の形（tables）。
+// 扱わないもの: setext 見出し・HTML ブロック（生の HTML は文字のまま）・リンクの参照定義・文字参照。表は GFM の形（tables）。
 //
 // 節 { t, parent, children, open, start, end, depth, ... }（start・end は行の添字）
 //   root・bq（引用）・list { ordered, bullet, delim, startNum, tight }・item { markerOffset, padding }

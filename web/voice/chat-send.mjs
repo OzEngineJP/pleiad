@@ -3,7 +3,7 @@
 // 入力欄を通さない。入力欄に書いて submit() を呼ぶやり方は、送信中（submittingMessages）なら黙って return して 2 通目が入力欄に残り、
 // 1 通目は await のあとで入力欄を読むので 2 通目が混ざり、書きかけの文にも触れていた。ここでは本文を直に sendMessage へ渡し、
 // 受理された発言を会話の中の行に置く（状態は web/voice/delivery.mjs の 3 つの言い方）。呼ぶ側（index.mjs）が直列に呼ぶので、順番は守られる。
-// 送り先は呼ぶ側が発言の確定の時に決めた会話（話していた会話）。キューの順番を待つ間に画面が別の会話へ移っても、その会話へ送る（ADR 0347）。
+// 送り先は呼ぶ側が発言の確定の時に決めた会話（話していた会話）。キューの順番を待つ間に画面が別の会話へ移っても、その会話へ送る。
 import { t } from '../i18n.mjs';
 import { requestConversationMessage } from '../conversation-message-request.mjs';
 

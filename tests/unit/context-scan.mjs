@@ -59,7 +59,7 @@ export default async function(t) {
     t.ok('AGENTS.override.md の優先を可視化', scan.entries.some(e => e.path === path.join(repo, 'AGENTS.md') && e.status === 'shadowed'));
     t.ok('除外された参照先を展開しない', scan.entries.some(e => e.path === path.join(repo, 'shared.md') && e.status === 'excluded'));
     t.ok('子階層を全体へ混ぜない', !scan.entries.some(e => e.path.includes(`${path.sep}nested${path.sep}`)));
-    // 同じ名前の Skill は 1 つだけを使う（先に見つかったユーザーの方）。この場所の方は止めずに「使わなかった定義」として残す（ADR 0290）
+    // 同じ名前の Skill は 1 つだけを使う（先に見つかったユーザーの方）。この場所の方は止めずに「使わなかった定義」として残す
     t.ok('複数行 frontmatter を読み、同名 Skill はユーザーの方を使う', scan.entries.some(e => e.description === 'multiline description\n' && e.status === 'shadowed' && e.shadowedBy === 'choice') && scan.entries.some(e => e.kind === 'skill' && e.description === 'personal' && e.status === 'candidate'));
     t.ok('同じ Skill の別経路を実体パスでまとめる', scan.entries.filter(e => e.kind === 'skill' && e.scope === 'directory').length === 1 && scan.entries.find(e => e.kind === 'skill' && e.scope === 'directory').origins.length === 3);
     // 入力欄の「/」の候補。探索結果からスキルだけを、名前で 1 件にまとめて返す
@@ -147,7 +147,7 @@ export default async function(t) {
     t.ok('入力欄の候補を同じ探索結果から返す', slash.length === 1 && slash[0].name === 'example' && slash[0].from === 'プロジェクト', JSON.stringify(slash));
     await client.cmd('setContextSettings', { place: child, kind: 'skill', value: null });
 
-    // context-agents.json（ADR 0337）のオン・オフとエージェント別設定を入力欄の「/」候補に反映する
+    // context-agents.jsonのオン・オフとエージェント別設定を入力欄の「/」候補に反映する
     const docHome = path.join(tmp, 'doc-home');
     const docRepo = path.join(tmp, 'doc-repo');
     const docExtra = path.join(tmp, 'doc-extra');

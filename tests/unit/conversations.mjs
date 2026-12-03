@@ -228,7 +228,7 @@ export async function botContextContracts() {
   assert.equal(turns.at(-1).sessionId, 'user-native', 'User conversations keep their execution context');
 }
 
-// 「会話の区切りで、記録から組み立て直す」（ADR 0287）は、記憶の受け渡しに頼らない（全 bot 共通の記憶を廃したあとも bot でないふつうの会話で動く。ADR 0385）。
+// 「会話の区切りで、記録から組み立て直す」は、記憶の受け渡しに頼らない（全 bot 共通の記憶を廃したあとも bot でないふつうの会話で動く）。
 // 区切りの印（rebuild）が立ち、設定が ON なら、次の送信の引き継ぎは記録から組み立てた文になり、新しい会話を採用した区切りで印を使い切る。OFF なら今の JSON の写しのまま
 export async function rebuildContracts() {
   const store = await import('../../core/store.mjs');
@@ -275,7 +275,7 @@ export async function rebuildContracts() {
   assert.deepEqual(reports, []);
 }
 
-// 隠れた会話（夜の整理・心拍）の片付け（ADR 0127）。ネイティブの会話を消せるときだけ host の記録ごと消す。
+// 隠れた会話（夜の整理・心拍）の片付け。ネイティブの会話を消せるときだけ host の記録ごと消す。
 // host の記録だけを消すと、隠していたネイティブの会話が一覧に出てくる（wrapBackend の listSessions は記録が持つネイティブの id だけを隠す）
 export async function hiddenDeleteContracts() {
   const { deleteHiddenConversation } = await import('../../core/conversations.mjs');
@@ -313,7 +313,7 @@ export async function hiddenDeleteContracts() {
   assert.equal(await conversation(unsent), null);
 }
 
-// 送った会話の削除（sessions.delete。ADR 0147）。Pleiad の記録（索引・本文のファイル）だけを消し、ネイティブの会話は消さない（deleteSession を呼ばない）。
+// 送った会話の削除（sessions.delete）。Pleiad の記録（索引・本文のファイル）だけを消し、ネイティブの会話は消さない（deleteSession を呼ばない）。
 // 残したネイティブの会話は、消した印（DB の deleted_natives）で一覧から隠す。再起動（接続の開き直し）の後も隠れたまま
 export async function deleteContracts() {
   const fs = await import('node:fs/promises');
@@ -539,7 +539,7 @@ export async function nativeForkPresentContracts() {
   await fs.writeFile(shot, 'SHOT');
   await recordPresent('sdk-source', { kind: 'file', by: 'human', path: 'C:/work/a.png', turnKey: 'k1' });
   await anchorAttachments('sdk-source', 'k1', 'u1');
-  // 時刻を渡せる種類（worktree の印の行）で、切り口の前後に並ぶ提示を作る（kind: 'git' は ADR 0354 で記録をやめた）
+  // 時刻を渡せる種類（worktree の印の行）で、切り口の前後に並ぶ提示を作る（kind: 'git' は で記録をやめた）
   await recordPresent('sdk-source', { kind: 'worktree', at: '2026-01-01T00:00:00.500Z', worktree: { id: 'w1', branch: 'pleiad/ply-1', origin: 'main', conflicts: [], count: 0 } });
   await recordPresent('sdk-source', { kind: 'chromeClosed', by: 'ai', path: shot, chromeClosed: { by: 'agent' } });
   const kinds = async id => (await wrapped.getPresents(id)).map(p => p.kind);
@@ -563,7 +563,7 @@ export async function nativeForkPresentContracts() {
   assert.deepEqual(await kinds('sdk-source'), ['file', 'worktree', 'chromeClosed']);
 }
 
-// 返答の下の変更の行（kind: 'git'。ADR 0085）は記録をやめた（ADR 0354）。古い会話のファイルに残った行は、
+// 返答の下の変更の行（kind: 'git'）は記録をやめた。古い会話のファイルに残った行は、
 // 書き換えずに残し、画面へ返すときと画面で並べるときに黙って省く（壊れた表示や「未知の種類」の表示にしない）
 export async function legacyGitPresentContracts() {
   const history = await import('../../core/history.mjs');

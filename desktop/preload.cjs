@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('plyDesktop', {
   // 設定 › リモート › ほかの PC へ を開かせる（前の版の名前。今は main が hosts.onOpen に合図を返すだけ）。この窓（ローカル）にだけ出す
   openRemoteHosts: () => ipcRenderer.invoke('ply:open-remote-hosts'),
   // ほかの PC へ（web/remote-hosts.mjs）: ペアリングしたホストの一覧と、貼り付けでのペアリング。手元のアプリの機能なので、この窓（ローカル）にだけ出す。
-  // ローカルのサーバーの設定・操作の一覧には置かない（端末の AI が set_setting で入れられないように。ADR 0146・0239）
+  // ローカルのサーバーの設定・操作の一覧には置かない（端末の AI が set_setting で入れられないように）
   hosts: {
     init: () => ipcRenderer.invoke('ply:hosts-init'),
     list: opts => ipcRenderer.invoke('ply:hosts-list', opts),

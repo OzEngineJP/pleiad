@@ -1,5 +1,5 @@
 // バックエンドが持たない差分を持つ sidecar ストア。**全バックエンド横断のインデックス**でもある。
-// 置き場は SQLite（pleiad.db。形式 1 では sessions.json。ADR 0005 の索引の正本の置き場が変わっただけで、考え方は ADR 0115）。
+// 置き場は SQLite（pleiad.db。形式 1 では sessions.json。の索引の正本の置き場が変わっただけで、考え方は ）。
 //
 // v1 では正本を全部 ~/.claude（SDK ネイティブ）に置いていたが、
 // codex には等価物が無い（docs/multi-backend.md §2.1 で改訂）。
@@ -22,10 +22,10 @@
 //   stops           … 中断（と再起動）で Pleiad が止めたもののうち、まだエージェントに伝えていないもの
 //                     { tasks: [{ key, taskId, title, status, unread, restart? }], background: [{ key, id, kind, label }],
 //                       approvals: [{ key, tool, target }], waits: [{ key, tool, target }], dropped, reason }。次のターンで 1 回だけ伝え、渡った分を消す（addStops / takeStops。
-//                     docs/design.md「中断と再開」）。waits はターンの外の待ち（Chrome の接続・ログイン。ADR 0168）を再起動で取り下げたもの
+//                     docs/design.md「中断と再開」）。waits はターンの外の待ち（Chrome の接続・ログイン）を再起動で取り下げたもの
 //   turnStartedAt   … 走っているターンの開始時刻。終わりで片付ける。起動時に残っていれば、落ちて終わりが記録されなかったターン（restart）
 //   compacting      … 走っている圧縮のターン { trigger, at }。終わりで片付ける。起動時に残っていれば、落ちて終わらなかった圧縮
-//                     （新しいサーバーが中断として残し、もう一度頼む。ADR 0270 段 4）
+//                     （新しいサーバーが中断として残し、もう一度頼む）
 //   agentLocale     … 会話の言語（ja|en）。エージェントに渡す文（指示・ツールの説明・通知）の言語。会話を始めたときに
 //                     画面の言語で決め、以後は変えない（core/server.mjs。docs/design.md「多言語対応」）
 import fs from "node:fs/promises";
@@ -50,7 +50,7 @@ const META_KEYS = new Set(["backend", "title", "status", "cwd", "createdAt", "la
  * 設定など、上限が決まっている小さな JSON ファイル（prefs.json・statuses.json）。読みは一度きりでキャッシュ、
  * 書きは一時ファイルへ書いてから置き換える（書き込み中に落ちても既存を壊さない）。
  * 壊れている・無い・オブジェクトでないときは空から始める。
- * 件数・会話の長さで増える記録をここへ置かない（SQLite の行へ。ADR 0115）。
+ * 件数・会話の長さで増える記録をここへ置かない（SQLite の行へ）。
  */
 function jsonFile(file) {
   let cache = null;
@@ -88,7 +88,7 @@ const statuses = jsonFile(STATUSES);
 // ---- 会話の記録（SQLite。sessions / session_fields。core/db.mjs） ---------------------------------------
 // 読みは最初の 1 回で全部をメモリへ組み、以後はメモリが答える。書きは変えた項目の行だけを、その場で書く
 // （変更のたびに全体を書き直していた sessions.json と違い、会話の数・大きさに 1 回の重さが比例しない）。
-// **DB を先に書き、書けたらメモリへ反映する。** 書けなければ例外を返し、メモリは書く前のまま。公開関数はどれも同じ（ADR 0115）。
+// **DB を先に書き、書けたらメモリへ反映する。** 書けなければ例外を返し、メモリは書く前のまま。公開関数はどれも同じ。
 // 置き場は 1 つのプロセスだけが持つ（core/data-lock.mjs）ので、メモリの記録（cache）と DB は食い違わない。
 // cache にある会話は、DB に行がある会話に限る。
 // 例外は ON_DEMAND_FIELD（compactions）。大きいので cache に載せず、DB だけが持つ（読むのは getCompactions）。
@@ -177,7 +177,7 @@ export function closeStore() {
   handle = null; table = null; cards = null; cache = null;
 }
 
-// ---- 承認・質問のカード（runtime.waiting の控え。ADR 0270 段 3 の ②） ----------------------------
+// ---- 承認・質問のカード（runtime.waiting の控え） ----------------------------
 // カードの一覧は、起動でこの行から拾う（答えを待つ約束は保持役の子の控えから作り直す）。
 // 書きは同期（node:sqlite）。store の直列化の外で 1 行ずつ書くが、transaction の中には割り込まない
 /** 起動で拾うカードの行（出した順） */
@@ -209,7 +209,7 @@ function exclusive(work) {
 // セッション個別の設定とは別に、「次に新しく始めるときの既定」を覚える。
 // 一度 auto を選んだ人に毎回選び直させない。
 
-// 前の版にあって無くした設定（linkOpen は内蔵ブラウザーと一緒に無くした。ADR 0294 の 5）。読むときは見せず、次に setPref で書くときに落とす
+// 前の版にあって無くした設定（linkOpen は内蔵ブラウザーと一緒に無くした）。読むときは見せず、次に setPref で書くときに落とす
 const RETIRED_PREFS = ["linkOpen"];
 
 /** 既定値。ユーザーが一度も選んでいなければこれが使われる。 */
@@ -226,7 +226,7 @@ export async function setPref(key, value, backendId) {
     for (const retired of RETIRED_PREFS) delete all[retired];
     if (value === null || value === undefined) delete all[key];
     else all[key] = value;
-    // account はエージェントごとの新しい会話の既定のアカウント（ADR 0222）
+    // account はエージェントごとの新しい会話の既定のアカウント
     if (backendId && (key === "mode" || key === "model" || key === "effort" || key === "account")) {
       const previous = all.backends ? all.backends[backendId] : { mode: all.mode, model: all.model };
       all.backends = { ...all.backends, [backendId]: { ...previous, [key]: value } };
@@ -432,7 +432,7 @@ async function resolveFrom(sessionId, entry, field, to, backend) {
  * メタ情報の変更を1件記録する。人間も AI も同じ経路を通る（設計メモ 2.2）。
  * `by` は可読性のためだけに残す。この値で権限を分岐させない。
  * 操作の一覧（core/ops/）から来た変更は by: 'agent' に、どの口から（via: mcp | cli | mcp-stdio）と
- * どの会話の AI か（bySession）を添える（ADR 0082）。
+ * どの会話の AI か（bySession）を添える。
  * `from` を渡さない（または null の）場合は直前の値をこちらで補う。
  * `backend` はバックエンドのオブジェクト。from の復元と、行がどこのものかの記録に使う。
  */

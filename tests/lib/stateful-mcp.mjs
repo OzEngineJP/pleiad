@@ -1,4 +1,4 @@
-// 試験用の、中の状態を持つ stdio の MCP（ADR 0270 段 2c の「途中でサーバーを止めて起こし直す」試験）。
+// サーバーを途中で再起動する試験に使う、内部に状態を持つ stdio の MCP。
 // 呼ばれた回数をプロセスの中で数え、tools/call のたびに `count:<n>` を返す。initialize を受けた回数も数え、
 // MCP_TEST_LOG のファイルへ 1 行ずつ残す（起こし直した後に 2 回目の initialize を送っていないことを確かめる）。
 import fs from 'node:fs';

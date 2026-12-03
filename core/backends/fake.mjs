@@ -13,7 +13,7 @@
 //   "ask"          … askPermission（kind:"tool"）を呼び、結果を本文にする
 //   "ask-slow"     … "ask" の後、中断されるまで走り続ける（承認の前後で状態が変わるのを測る）
 //   "ask-later"    … 約 20 秒（AGENT_HOST_FAKE_ASK_LATER_MS で変える）待ってから "ask" と同じ承認を求める。送ってすぐアプリを閉じ、通知（前面サービス）が来るのを試す台本
-//   "outlives:<json>" … ターンが終わっても残る承認（outlivesTurn。ADR 0168）を出す／その handle を操る（update・settle・result）。tests/unit/server-permission-update.mjs
+//   "outlives:<json>" … ターンが終わっても残る承認（outlivesTurn）を出す／その handle を操る（update・settle・result）。tests/unit/server-permission-update.mjs
 //   "question"     … askPermission（kind:"question"）を呼び、回答を本文にする
 //   "slow"         … 中断されるまで待つ
 //   "pre-hold:<ゲート>" … プロンプトを渡す前の接続・準備に当たる区間で、ゲートが開くまで待つ（Devin が session/prompt の前に待つ形）。
@@ -21,23 +21,23 @@
 //   "switch …" … 安全装置でモデルが切り替わった（modelSwitch: switched。Fable 5.2 → Opus 4.8）後、いつもの echo で返答する。
 //                    "switch-stop …" は切り替え先が無く応答が止まった形（modelSwitch: stopped）で、本文は返さずターンが終わる（switched は履歴にも切り替えの行として残る。stopped は残らない）
 //   "fail"         … 失敗で終わる（outcome: error。離れた端末への「失敗」の通知を測る）
-//   "fail-auth"    … ログインの期限切れ（401）で失敗する（Claude と同じ kind: 'auth'・pristine: true。ADR 0212）。
+//   "fail-auth"    … ログインの期限切れ（401）で失敗する（Claude と同じ kind: 'auth'・pristine: true）。
 //                    "fail-auth tool" はツールを 1 回動かしてから失敗する（pristine: false）
-//   "fail-model"   … 選んだモデルを断られて失敗する（kind: 'model'・pristine: true。ADR 0311）。モデル名が rejected- で始まるときは、台本によらずどのターンも同じ断り方をする
+//   "fail-model"   … 選んだモデルを断られて失敗する（kind: 'model'・pristine: true）。モデル名が rejected- で始まるときは、台本によらずどのターンも同じ断り方をする
 //   "limit <resetsAt>" … 指定時刻に解ける使用量の上限（ISO または Unix ミリ秒）。発言を受け取ってから断る（Claude が CLI に渡した発言を API が 429 で断る形）
 //                    本文のどこかの LIMIT_TURN:<Unix ミリ秒> も同じ上限で断る（echo:・ply:・steps: の台本には効かない。委譲の子の結果に入れると、その完了通知で始まる親のターンが断られる）
-//   "retry-wait <limit|error> <秒|none> gate:<名前> <本文>" … 再試行の待ち（OpenCode の session.status の retry を写した activity retrying と同じ形。ADR 0229）を出し、
+//   "retry-wait <limit|error> <秒|none> gate:<名前> <本文>" … 再試行の待ち（OpenCode の session.status の retry を写した activity retrying と同じ形）を出し、
 //                    ゲートが開いたら running に戻って本文を返す。<秒> は次の再試行までの秒（none は時刻が分からない待ち）。待ちの間に中断されたら aborted
 //   "whoami"       … 渡されたアカウント（account）の id の指紋を本文にする。無ければ account:none
 //   "deleted-natives" … このプロセスで deleteSession に渡されたネイティブの id と、今あるネイティブの会話の id を JSON（{ deleted, live }）で本文にする
-//                    （送った会話の削除がネイティブの会話を消さないことの検査。ADR 0147）
+//                    （送った会話の削除がネイティブの会話を消さないことの検査）
 //   "context:<json>" … ply_context（contextRuntime）のツールを { name, arguments } で 1 回呼び、返りを本文にする
 //   "computer:<json>" … ply_computer（computerRuntime）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。tool.result には印の行から作った images と computer を付ける
 //   "computer-hold:<json>" … "computer:" の後、中断されるまで走り続ける（ロックを持ったままのターン）。"computer-instructions" は ply_computer の指示文を返す
 //   "browser:<json>" … ply_browser（browserRuntime）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。
 //                     渡っていなければ "browser: unavailable"。"browser-instructions" は渡った内蔵ブラウザーの指示文を返す
 //   "control:<json>" … ply_control（controlRuntime。Pleiad の操作の一覧）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。渡っていなければ "control: unavailable"。
-//   "shell:<json>"   … ply_shell（shellRuntime。ADR 0227）のツールを同じ形で呼ぶ。渡っていなければ "shell: unavailable"。"shell-info" は渡った口（nativeOff・指示文）
+//   "shell:<json>"   … ply_shell（shellRuntime）のツールを同じ形で呼ぶ。渡っていなければ "shell: unavailable"。"shell-info" は渡った口（nativeOff・指示文）
 //                     "control-info" は渡った接続の url・指示文・会話のシェルへ渡す環境変数の名前とトークンを JSON で返す
 //   "compact"      … 文脈の圧縮（Claude の activity compacting と同じ形）を流す
 //   "bg-shell <本文>" … 本文で返答した後、終わらない裏のコマンド（Claude の local_bash）を抱えて phase: waiting で待つ。
@@ -57,7 +57,7 @@
 //                    新しいサーバーが記録を再生して続きを受ける（無停止の更新 2b-5。fake-held.mjs。AGENT_HOST_DATA と AGENT_HOST_RUNTIME_ROOT が要る）
 //   "notes:" / "instructions:" … Pleiad が足した notes（記憶・末尾）／ botInstructions（人格）を JSON で返す（bot の会話の検査用）
 //   それ以外        … prompt をそのまま echo
-// 審査モード（AGENT_HOST_REVIEW=1。ADR 0172）で通すのは echo:・ask・ask-later・question・fail だけ（core/review-mode.mjs の fakeScriptAllowed）。
+// 審査モード（AGENT_HOST_REVIEW=1）で通すのは echo:・ask・ask-later・question・fail だけ（core/review-mode.mjs の fakeScriptAllowed）。
 // ほかの台本（steps:・control:・computer:・browser:・context:・held:・bg-shell・term など）は台本として読まず、言葉をそのまま返す
 // 行頭の <pleiad-channel> などの包み（bot の会話。core/system-messages.mjs の splitLeadingNotes）は外してから台本を選ぶ（scriptOf）。
 // 環境変数: AGENT_HOST_FAKE_USAGE=1 … ターンの終わりに固定の usage を流す／AGENT_HOST_FAKE_SLOW_STEER=1 … "slow" が途中送信を受ける／
@@ -135,7 +135,7 @@ const announce = (name) => console.log(`  ${SIGNAL_PREFIX}${name}`);
 const MODES = {
   default: { label: "都度確認", short: "都度", note: "全部聞く",     scope: "workspace", autonomy: "ask",   enforced: false },
   auto:    { label: "auto",     note: "聞かずに進む", scope: "workspace", autonomy: "never", enforced: false },
-  // 操作の一覧の権限（ADR 0082）を会話の承認モードごとに確かめる。読み取り専用と、確認なし・制限なし（Claude の bypass 相当）
+  // 操作の一覧の権限を会話の承認モードごとに確かめる。読み取り専用と、確認なし・制限なし（Claude の bypass 相当）
   plan:    { label: "plan",     note: "読むだけ",     scope: "readonly",  autonomy: "ask",   enforced: false },
   bypass:  { label: "bypass",   note: "全部通す",     scope: "full",      autonomy: "never", enforced: false },
 };
@@ -260,7 +260,7 @@ function voiceReplyFor(text) {
 // bot の会話の user の行の先頭に付く包み（core/system-messages.mjs の LEADING_TAGS と同じ）。台本の接頭辞はこれを外してから判定する。
 // <pleiad-channel> は中身が発言なので、@名前 の呼びかけを除いて台本として読む（"@Owl echo:やった"）。記憶・スレッドの履歴・中断の文は台本ではない
 const LEADING_WRAPPER = /^\s*<(pleiad-interruption|pleiad-memory-core|pleiad-bot-recent|pleiad-turn-context|pleiad-inner|pleiad-channel-thread|pleiad-channel)(?=[\s>])[^>]*>([\s\S]*?)<\/\1>\s*/;
-// 聞こえただけの投稿（heard="true"。ADR 0128）は、台本が "chime:<文字>" なら echo のように話し、ほかは黙る（文章なしで終える）
+// 聞こえただけの投稿（heard="true"）は、台本が "chime:<文字>" なら echo のように話し、ほかは黙る（文章なしで終える）
 export function scriptOf(prompt) {
   let rest = String(prompt ?? "");
   let said = null;
@@ -268,8 +268,8 @@ export function scriptOf(prompt) {
   for (let hit; (hit = LEADING_WRAPPER.exec(rest));) {
     rest = rest.slice(hit[0].length);
     if (hit[1] === "pleiad-channel") { said = hit[2]; heard = /^<pleiad-channel\b[^>]*\sheard="true"/.test(hit[0]); }
-    // 心拍から自分で起きたターン（ADR 0126）: 本文の「理由: …」を台本にする（"echo:こんにちは" なら話す。何も無ければ黙る）
-    // 予約した時刻に起きたターン（kind="wake"。ADR 0140）: 最初の予約のメモを台本にする
+    // 心拍から自分で起きたターン: 本文の「理由: …」を台本にする（"echo:こんにちは" なら話す。何も無ければ黙る）
+    // 予約した時刻に起きたターン（kind="wake"）: 最初の予約のメモを台本にする
     else if (hit[1] === "pleiad-inner") { const why = /(?:理由|Reason|予約のメモ|Note of the reservation for [^:]*): (.*)/.exec(hit[2])?.[1]; if (why) said = why; }
   }
   const script = rest.trim() || (said ?? "").replace(/^\s*(?:@\S+\s+)+/, "").trim();
@@ -565,7 +565,7 @@ export const backend = {
     // 最初の発言と、裏の作業を待つ間の途中送信が同じシェル・環境変数を使う。
     const runtimeReply = async text => {
       if (text.startsWith('control:') || text.startsWith('shell:')) {
-        // ply_control（操作の一覧。ADR 0081）・ply_shell（ADR 0227）の呼び出し。ほかの MCP と同じく mcp__<サーバー>__<ツール> の行で残す。渡っていなければ "<名前>: unavailable"
+        // ply_control（操作の一覧）・ply_shellの呼び出し。ほかの MCP と同じく mcp__<サーバー>__<ツール> の行で残す。渡っていなければ "<名前>: unavailable"
         const kind = text.startsWith('shell:') ? 'shell' : 'control';
         const port = kind === 'shell' ? shellRuntime : controlRuntime;
         if (!port) out.text = `${kind}: unavailable`;
@@ -646,7 +646,7 @@ export const backend = {
     const out = { uuid: crypto.randomUUID(), role: "assistant", text: "", toolCalls: null };
     // 台本 "fail-auth" の失敗（turnResult に kind: 'auth' と pristine を付ける）
     let authFailure = null;
-    // モデルの断り（kind: 'model'・pristine: true。Claude の 404 と同じ形。ADR 0311）
+    // モデルの断り（kind: 'model'・pristine: true。Claude の 404 と同じ形）
     let modelFailure = false;
 
     try {
@@ -688,7 +688,7 @@ export const backend = {
         out.text = text;
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('<pleiad-pulse>')) {
-        // 心拍の安いモデル（ADR 0126）。台本は AGENT_HOST_FAKE_PULSE の JSON ファイル（返事の配列。1 回ごとに順に使い、尽きたら最後を繰り返す）。無ければ何もしない返事
+        // 心拍の安いモデル。台本は AGENT_HOST_FAKE_PULSE の JSON ファイル（返事の配列。1 回ごとに順に使い、尽きたら最後を繰り返す）。無ければ何もしない返事
         out.text = nextPulseAnswer();
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('<pleiad-memory-learn>')) {
@@ -738,7 +738,7 @@ export const backend = {
           return { sessionId: id };
         }
       } else if (text.startsWith('browser:')) {
-        // ply_browser の呼び出し（ADR 0148）。ほかの MCP と同じく mcp__ply_browser__<ツール> の行で残す
+        // ply_browser の呼び出し。ほかの MCP と同じく mcp__ply_browser__<ツール> の行で残す
         if (!browserRuntime) out.text = 'browser: unavailable';
         else {
           out.toolCalls = []; const texts = [];
@@ -900,7 +900,7 @@ export const backend = {
           return { sessionId: id };
         }
       } else if (text.startsWith("outlives:")) {
-        // ターンが終わっても残る承認（outlivesTurn。ADR 0168）。{ open: { hold?, signal?, key? } }（target の既定は会話の id。key があればそれ） で待ちを出し（答えを待たずに進む。hold ならターンを中断まで走らせる、
+        // ターンが終わっても残る承認（outlivesTurn）。{ open: { hold?, signal?, key? } }（target の既定は会話の id。key があればそれ） で待ちを出し（答えを待たずに進む。hold ならターンを中断まで走らせる、
         // signal ならターンの signal を渡す）、{ op: "update"|"settle"|"result", target, patch?, answer? } で target の会話が出した待ちを操る
         const spec = JSON.parse(text.slice("outlives:".length));
         if (spec.open) {
@@ -957,7 +957,7 @@ export const backend = {
         out.text = account?.id ? `account:${crypto.createHash("sha256").update(account.id).digest("hex").slice(0, 12)}` : "account:none";
         await say(emit, out.text, out.uuid);
       } else if (/(^|\n)compact-window(?: base:\d+)?$/.test(text)) {   // 子にだけ渡る自動圧縮の窓。渡っていなければ none
-        // base:N は Claude の新しい会話の最初の返答の usage（固定の部分。ADR 0166）の代わり。新しい会話のときだけ出す
+        // base:N は Claude の新しい会話の最初の返答の usage（固定の部分）の代わり。新しい会話のときだけ出す
         const base = /compact-window base:(\d+)$/.exec(text);
         if (base && !sessionId) emit({ type: "contextBase", tokens: Number(base[1]) });
         out.text = `compactWindow:${autoCompactWindow ?? "none"}`;

@@ -1,4 +1,4 @@
-// 審査の招待（ADR 0172 の決定 3、core/remote/review-invite.mjs・core/review-invite.mjs・core/remote/connector.mjs の admitInvite）。
+// 審査の招待（core/remote/review-invite.mjs・core/review-invite.mjs・core/remote/connector.mjs の admitInvite）。
 // 中継（relay/server.mjs）とホスト（createRemoteHost）をこのプロセスで立て、試験用の端末（tests/lib/remote-device.mjs）で往復する。
 // 時計と上限はホストへ注入して、期限と 1 時間の数え方を実時間を待たずに確かめる。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';

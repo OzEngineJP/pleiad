@@ -206,7 +206,7 @@ export function createTabBar({ tabs, active, idPrefix = 'cx', ariaLabel, onSelec
     const label = el('span', 'l', tab.label);
     const cnt = el('span', 'c');
     cnt.hidden = true;
-    // この範囲（フォルダー）で変えた数「変更 n」（ADR 0348）。全体の設定と変えていないタブでは出さない
+    // この範囲（フォルダー）で変えた数「変更 n」。全体の設定と変えていないタブでは出さない
     const chg = el('span', 'd');
     chg.hidden = true;
     btn.append(label, cnt, chg);

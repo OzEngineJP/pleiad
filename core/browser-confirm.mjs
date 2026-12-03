@@ -1,7 +1,7 @@
 // Site approvals share the ordinary permission wait lifecycle (including delegation).
 // 「このサイトは常に」の鍵はエージェント・プロフィール・origin（第 10 段）。プロフィールの無い行は、どのプロフィールにも効く。
 // プロフィールはタブのプロフィール（'chrome:<フォルダー名>'。中継が窓の記録から引く）。分からないタブでは「常に」を出さず（一度だけ）、プロフィールの無い行は作らない（作ると全プロフィールに効く）。昔の行は今も効く
-// カードに「ログイン済み」（アカウント名）は出さない: Chrome の Cookie を読まないため、内蔵ブラウザーの道でも同じ形にした（ADR 0153）
+// カードに「ログイン済み」（アカウント名）は出さない: Chrome の Cookie を読まないため、内蔵ブラウザーの道でも同じ形にした
 export function createBrowserSiteApprovals({ getPrefs, getAgent, askPermission, remember, translate: t }) {
   const pending = new Map();
   return async function authorize({ sessionId, url, profile = null }, signal) {

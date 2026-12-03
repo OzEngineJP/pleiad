@@ -1,12 +1,12 @@
-// エージェントのブラウザー（PC の Chrome）の「人を待つ」場面の台帳（ADR 0148・0153・0168、docs/inapp-browser.md）。
+// エージェントのブラウザー（PC の Chrome）の「人を待つ」場面の台帳（docs/inapp-browser.md）。
 //   - 接続の案内（connect）: Chrome の許可の確認を待つ。中継（core/chrome/relay.mjs）が、接続が無いまま 20 秒抱えるときに出す。
 //     Chrome の状態 A〜D（setup / consent / permission / denied）はカードの中身として写し、つながったら決着する。
-//     確認なしのモードの会話（autoConsent）は Pleiad の中の許可（consent）を飛ばす。トグル（setup）はどのモードでも人が「オンにしてつなぐ」を押す（ADR 0218）
+//     確認なしのモードの会話（autoConsent）は Pleiad の中の許可（consent）を飛ばす。トグル（setup）はどのモードでも人が「オンにしてつなぐ」を押す
 //   - 人への依頼（ask）: ログイン・CAPTCHA・2 段階認証・支払いなど。ply_browser の hand_to_user から出す。
 //     「PC で操作する」→「Claude に戻す」は core/chrome/control.mjs が持ち、ここは control の変化を見て決着させる。
-//     「この端末で操作する」・映像に触れた（ADR 0296 の 1）は、タブの持ち手（core/chrome/tab-holder.mjs）が人になる。
+//     「この端末で操作する」・映像に触れたは、タブの持ち手（core/chrome/tab-holder.mjs）が人になる。
 //     持ち手の変化（useHolders）も見て、人の操作のタブがあれば「あなたが操作中」、全部 AI に戻ったら（「Claude に戻す」の releaseAll）決着させる
-// 待ちは askPermission の outlivesTurn（ターンが終わっても残る。ADR 0168）で出す。カードの id は替えず、中身は onOpen の update で差し替える。
+// 待ちは askPermission の outlivesTurn（ターンが終わっても残る）で出す。カードの id は替えず、中身は onOpen の update で差し替える。
 // 会話ごとに開いている依頼は 1 つまで。決着したとき、待っている hand_to_user があればそこへ答え、無くてターンが走っていれば次の wait のために置き、
 // ターンが終わっていれば（かつ切り替え・分岐の最中でなければ）会話へ「続けてください」を 1 回だけ送る。
 //
@@ -49,7 +49,7 @@ const cleanMessage = value => {
  * @param [deps.turnSignal]   (sessionId) => 走っているターンの中断の合図（人の「止める」・子の取り消しで待ちを片付ける）。ターンの終わりでは abort されない
  * @param deps.continueTurn   (sessionId, { kind, messageId }) => Promise。会話へ「続けてください」を送る（outbox.accept）
  * @param [deps.titleFor]     ({ reason, message, sessionId }) => カードの題（通知の一覧・端末の通知に出る）
- * @param [deps.autoConsent]  (sessionId) => その会話が確認なし・制限なしのモードか（Chrome の確認に Pleiad の中の許可なしで答える。ADR 0218）
+ * @param [deps.autoConsent]  (sessionId) => その会話が確認なし・制限なしのモードか（Chrome の確認に Pleiad の中の許可なしで答える）
  * @param [deps.agentLabel]   (sessionId) => その会話のエージェントの名前（カードの「Claude に Chrome への接続を許可しますか？」）
  */
 export function createChromeHandoffs({ askPermission, connection, control: initialControl = null, sessionBusy, turnLive = sessionBusy, turnSignal = () => undefined, continueTurn, titleFor = () => '', autoConsent = () => false, agentLabel = () => null, now = () => new Date(), log = () => {} }) {

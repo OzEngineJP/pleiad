@@ -1,4 +1,4 @@
-// Hooks を Pleiad がそろえる（ADR 0049）のレビューの指摘ごとの確かめ（関数の単位。LLM もエージェントも呼ばない）。
+// Hooks を Pleiad がそろえるのレビューの指摘ごとの確かめ（関数の単位。LLM もエージェントも呼ばない）。
 // 番号は temporary/reports/hooks-stage3-review.md の必須 1〜9・推奨 10〜17・任意。入力 → 期待する結果の形で並べる。
 import fs from 'node:fs/promises';
 import os from 'node:os';

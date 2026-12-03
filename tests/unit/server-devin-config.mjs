@@ -25,7 +25,7 @@ export default async function (t) {
       const turn = await c.runTurn({ backend: 'devin', cwd, prompt: `[${marker}-drift]`, model: 'swe-2-high' });
       t.ok(`実行中の確認済み設定の変更を拒否する（${marker}）`, turn.outcome === 'error');
     }
-    // speed は Pleiad が選ばず確かめもしない（ADR 0356）。CLI 側で変わっても、欠けても止めない
+    // speed は Pleiad が選ばず確かめもしない。CLI 側で変わっても、欠けても止めない
     for (const marker of ['speed-drift', 'speed-missing', 'speed-renamed']) {
       const turn = await c.runTurn({ backend: 'devin', cwd, prompt: `[${marker}]`, model: 'swe-2-high' });
       t.ok(`確かめていない speed の変化では止めない（${marker}）`, turn.outcome === 'ok');
@@ -93,7 +93,7 @@ export default async function (t) {
     const recovered = await c.cmd('loadSession', { sessionId: limitTurn.sessionId });
     const userTexts = recovered.messages.filter(x => x.role === 'user').map(x => x.text);
     t.ok('次の指示を解除前でも一度だけ送り、失敗した最初の指示は送り直さない', userTexts.filter(x => x === 'after cooldown').length === 1 && userTexts.filter(x => x.endsWith('[rate-limit] pause')).length === 1 && userTexts.length === 2, JSON.stringify(userTexts.map(x => x.slice(-40))));
-    // 止まった枠の記録（slot-limits）は、実際に断られた枠だけ。同じ枠のターンが通れば外す（送信を止める仕組みではない。ADR 0302・0352）
+    // 止まった枠の記録（slot-limits）は、実際に断られた枠だけ。同じ枠のターンが通れば外す（送信を止める仕組みではない）
     const recoveredRouting = await c.cmd('delegationRouting');
     t.ok('次の指示が通った後は、同じモデルの制限による除外を外す', recoveredRouting.candidates.find(x => x.candidate === 'devin:swe-2-high')?.reason !== 'recently_limited');
 

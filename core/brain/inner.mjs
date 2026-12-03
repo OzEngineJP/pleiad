@@ -1,4 +1,4 @@
-// bot の頭の中の文の組み立て（ADR 0126）。思考の流れの末尾・気がかり・安いモデルへ聞く束・賢いモデルへの引き継ぎの本文。
+// bot の頭の中の文の組み立て。思考の流れの末尾・気がかり・安いモデルへ聞く束・賢いモデルへの引き継ぎの本文。
 // ファイルも DB も触らない（core/brain/store.mjs が材料を渡す）。文は辞書 agent:brain.*（会話の言語）。
 // i18n-dynamic: agent:brain.kind.
 // i18n-dynamic: agent:brain.turn.

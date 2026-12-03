@@ -7,10 +7,10 @@
 //                                via = 'own' | 'plus'（どのつながりで受け入れた端末か。無いものは 'own' とみなす。docs/remote.md §6.4）
 //                                plusUid = via:'plus' の端末を受け入れたときのアカウントの uid（'own' では書かない。状態には出さない）
 //                                notify = { settings, muted, registeredAt, lastSentAt }（離れた端末への通知。鍵は秘密の置き場の notify:<id>）
-//                                agentDelegation は前の版の「この端末の AI からの依頼を受ける」。今は読まない（デスクトップ版の端末なら受ける。ADR 0239）
-//                                invite = <招待の id>（審査の招待で入った端末の印。招待を取り消す・作り直す・期限が来ると、この印の端末をすべて外す。ADR 0172）
+//                                agentDelegation は前の版の「この端末の AI からの依頼を受ける」。今は読まない（デスクトップ版の端末なら受ける）
+//                                invite = <招待の id>（審査の招待で入った端末の印。招待を取り消す・作り直す・期限が来ると、この印の端末をすべて外す）
 //                                approvedBy = この端末の鍵を許可した機器（PC の画面なら 'host'。端末の id なら、その端末を取り消すと一緒に外れる）。
-//                                  via:'plus' で approvedBy の無い端末は、前の版で確認コードなしに入ったもの。もう一度の許可が済むまで通さない（ADR 0248）
+//                                  via:'plus' で approvedBy の無い端末は、前の版で確認コードなしに入ったもの。もう一度の許可が済むまで通さない
 //                                公開鍵は base64url、tokenHash は中継用トークン（生の 32 バイト）の SHA-256 の 16 進。トークンそのものは持たない
 //   <data>/remote/revoked.json   { version: 1, keys: [{ id, publicKey, revokedAt, by, name, platform?, via?, approvedBy?, createdAt?, hidden? }] }
 //                                取り消した端末の鍵。台帳や中継の資格に関係なく、この鍵はもう通さない。行は消さない

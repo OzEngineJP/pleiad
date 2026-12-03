@@ -99,7 +99,7 @@ export default async function(t) {
     s = await status(task.taskId);
     t.ok('上限で止まった子は failed で、limit（解除時刻）を残す', s.status === 'failed' && s.limit?.resetsAt === resetsAt && s.limit.window === null, JSON.stringify(s));
 
-    // 解除時刻の前でも、積まれた指示はふつうに次の回を始める（先回りして待たせない。ADR 0352）。まだ上限なら、その回がまた止まるだけ
+    // 解除時刻の前でも、積まれた指示はふつうに次の回を始める（先回りして待たせない）。まだ上限なら、その回がまた止まるだけ
     outcome = { outcome: 'ok', text: 'done again' };
     const sent = await manager.call('parent', 'ply_task_send', { taskId: task.taskId, message: 'continue' });
     await until(() => release);

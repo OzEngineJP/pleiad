@@ -1,4 +1,4 @@
-// 通知の一覧（ADR 0149）をサーバー越しに（fake バックエンド）: 完了・失敗・あなた待ち（承認の成立と決着）が行になり、会話の既読・見ている会話（presence）で既読になる・
+// 通知の一覧をサーバー越しに（fake バックエンド）: 完了・失敗・あなた待ち（承認の成立と決着）が行になり、会話の既読・見ている会話（presence）で既読になる・
 // bot の @あなた（チャンネルの投稿）が行になり、チャンネルの既読で既読になる・出来事 notificationsChanged が全接続へ・ops（notifications.list / count / markRead）・
 // 再起動しても残り、再起動で消えた承認は決着する・会話を消すと行も消える。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';
@@ -78,7 +78,7 @@ export default async function (t) {
     const failRow = await until(async () => (await list()).items.find((x) => x.kind === 'failed' && x.target.sessionId === failed.sessionId), { label: '失敗の行' });
     t.ok('失敗が行になる（未読）', failRow.unread === true);
 
-    // ---- 見ている会話: 描き終えた位置（presence の shownAt）までの通知（あなた待ち・完了・失敗）が既読になる（ADR 0347 第 3 段）
+    // ---- 見ている会話: 描き終えた位置（presence の shownAt）までの通知（あなた待ち・完了・失敗）が既読になる
     const before = (await call('notifications.count', {})).unread;
     const unreadOf = async (id) => (await list()).items.find((x) => x.id === id)?.unread;
     // 読み込み中・読み込みに失敗した画面（shownAt を付けない）の報告では既読にしない。プッシュの判定（server-push-notify）はこの報告のまま
@@ -125,7 +125,7 @@ export default async function (t) {
     await call('channels.markRead', { channelId: dev.id, threadId: root.id, at: Date.now() });
     t.ok('スレッドを既読にすると、その通知も既読になる', (await until(async () => (await list({ filter: 'mention' })).items.find((x) => x.id === mention.id && x.unread === false), { label: '既読' })) !== null);
 
-    // ---- bot の返事の失敗（ADR 0358）: 通知は、bot の中の会話でなく、失敗した返事のあるスレッドと返事の投稿を指す
+    // ---- bot の返事の失敗: 通知は、bot の中の会話でなく、失敗した返事のあるスレッドと返事の投稿を指す
     const rootFail = await call('channels.post', { channelId: dev.id, text: '@Owl fail' });
     const botFail = await until(async () => (await list()).items.find((x) => x.kind === 'failed' && x.target.channelId === dev.id), { ms: 20_000, label: 'bot の失敗の通知' });
     const failedPosts = (await call('channels.read', { channelId: dev.id, threadId: rootFail.id })).posts.filter((p) => p.state === 'failed' && p.turn);

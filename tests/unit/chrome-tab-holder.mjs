@@ -1,4 +1,4 @@
-// タブごとの持ち手（core/chrome/tab-holder.mjs、ADR 0296 の 1）と、中継の門への効き方（偽の Chrome）。
+// タブごとの持ち手（core/chrome/tab-holder.mjs）と、中継の門への効き方（偽の Chrome）。
 //   - 人がタブを触るとそのタブは人の操作: 読むだけのコマンド（HUMAN_TAB_READS）のほかは HUMAN_MESSAGE で断る。ほかのタブは通る
 //   - 最後に触ってから 60 秒で AI に戻す。hand_to_user の間と「PC で操作する」（pinned）の間は戻さない
 //   - 戻した直後の最初の操作のコマンドは 1 回だけ RESNAPSHOT_MESSAGE で断る（snapshot の撮り直し）

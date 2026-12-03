@@ -1,4 +1,4 @@
-// AVFoundation の QR 読み取りを、www が使う BarcodeScanner の API で公開する（ADR 0174）。
+// AVFoundation の QR 読み取りを、www が使う BarcodeScanner の API で公開する。
 import AVFoundation
 import UIKit
 import Capacitor

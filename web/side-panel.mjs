@@ -25,7 +25,7 @@ export function fileSlots({ file = null, osActions = false } = {}) {
 }
 
 /**
- * 会話の Chrome の窓の映像（web/chrome-panel.mjs。ADR 0294）。見出しの行は広げると閉じるだけ、道具の列は窓の側が渡す
+ * 会話の Chrome の窓の映像（web/chrome-panel.mjs）。見出しの行は広げると閉じるだけ、道具の列は窓の側が渡す
  */
 export function chromeSlots({ label = '', toolbar = [] } = {}) {
   return { mode: 'browser', label, kind: '', head: ['wide', 'close'], views: false, toolbar, aside: false, note: '', footer: null };
@@ -37,11 +37,11 @@ export function customSlots({ label = '' } = {}) {
 }
 
 /**
- * git（会話のブランチ・したこと・変更。ADR 0085）。見出し（git・ルートのパス）と本文、下の行（取得時刻・再読み込み・会話で使う）と閉じるだけ。
+ * git（会話のブランチ・したこと・変更）。見出し（git・ルートのパス）と本文、下の行（取得時刻・再読み込み・会話で使う）と閉じるだけ。
  * footer は下の行に並べるボタンの名前の列（web/file-preview.mjs の openPanel が作る）
  */
 export function gitSlots({ label = '', footer = null, head = null, toolbar = null, wide = false } = {}) {
-  // head・toolbar は部品の名前の列。git パネル（ADR 0135）は頭に再読み込みと広げる、道具の列にタブを置く。
+  // head・toolbar は部品の名前の列。git パネルは頭に再読み込みと広げる、道具の列にタブを置く。
   // wide は、頭にほかの部品が無くても「広げる」を出す（Chrome の窓の映像は広げると字が読みやすくなる）
   return { mode: 'custom', label, kind: '', head: head ? [...head, 'wide', 'close'] : wide ? ['wide', 'close'] : ['close'], views: false, toolbar: toolbar ?? [], aside: false, footer };
 }

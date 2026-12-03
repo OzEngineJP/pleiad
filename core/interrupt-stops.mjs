@@ -39,9 +39,9 @@ export function backgroundStop(x) {
 /** 承認待ちの対象の要約。コマンド・パス・URL を優先し、無ければ入力を JSON で（秘密は伏せる） */
 function approvalTarget(payload) {
   if (payload?.kind === 'question') return oneLine(payload.questions?.[0]?.question ?? '');
-  // ターンの外の待ち（Chrome の接続・ログイン。ADR 0168）は、人に何を頼んだかが対象
+  // ターンの外の待ち（Chrome の接続・ログイン）は、人に何を頼んだかが対象
   if (payload?.browserHandoff) return oneLine(payload.browserHandoff.message || payload.browserHandoff.reason || '');
-  // 設定の変更の承認（detached。ADR 0088）と秘密情報の入力のカード（ADR 0217）
+  // 設定の変更の承認（detached）と秘密情報の入力のカード
   if (payload?.settingChange) return oneLine(payload.settingChange.key ?? payload.settingChange.op ?? '');
   if (payload?.secretRequest) return oneLine(payload.secretRequest.name ?? payload.secretRequest.label ?? '');
   const input = payload?.input;
@@ -58,7 +58,7 @@ export function approvalStop(id, payload) {
   return { key: `ap:${id}`, tool: oneLine(payload?.toolName ?? '', 80), target: approvalTarget(payload) };
 }
 
-/** ターンの外で待っていたもの（outlivesTurn。Chrome の接続・ログイン。ADR 0168）。再起動で取り下げた分 */
+/** ターンの外で待っていたもの（outlivesTurn。Chrome の接続・ログイン）。再起動で取り下げた分 */
 export function waitStop(id, payload) {
   return { key: `wait:${id}`, tool: oneLine(payload?.toolName ?? '', 80), target: approvalTarget(payload) };
 }
@@ -77,7 +77,7 @@ export function authRestartNote(lng) {
  * 返り: { text, body, keys, dropped, hidden }。text はエージェントへ渡す文（印で囲む）、body は画面に出す中身。
  * keys は伝えた項目（渡ったら takeStops で消す）。
  * 作業中の設定の変更で止めた（reason: settings）ときは、印に reason="settings" を付け、画面には出さない（hidden）。
- * 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md「作業中の設定の変更」・ADR 0341）
+ * 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md「作業中の設定の変更」）
  */
 export function interruptionNote(lng, stops, reason = null) {
   if (!stops) return null;
@@ -117,7 +117,7 @@ export function interruptionNote(lng, stops, reason = null) {
 }
 
 /**
- * 依頼元の会話が止められている間に終わった、委譲した子の終了通知（ADR 0355）を、次のターンの始めに渡す文。
+ * 依頼元の会話が止められている間に終わった、委譲した子の終了通知を、次のターンの始めに渡す文。
  * 「止めたもの」と同じ印で囲む（履歴でも人の発言にならず、システムの 1 行になる）。notice は completionNotice の本文
  */
 export function heldNoticeNote(lng, notice) {

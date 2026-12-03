@@ -213,7 +213,7 @@ export function mountMainSessionSettings(ports) {
     $("nextSettings").querySelector('b').textContent = t(pendingWorktree ? 'worktree.pendingTitle' : 'chat.next.title');
     $("cancelSettings").title = t(pendingWorktree ? 'worktree.pendingCancel' : 'chat.next.cancel');
     $("cancelSettings").setAttribute('aria-label', $("cancelSettings").title);
-    // ［今すぐ変える］は走っているターンがあるときだけ（裏だけを待っている間は止めない。送ったメッセージは差し込み、予約は次のターンへ。ADR 0341）
+    // ［今すぐ変える］は走っているターンがあるときだけ（裏だけを待っている間は止めない。送ったメッセージは差し込み、予約は次のターンへ）
     const applyNow = !pendingWorktree && Boolean(next) && !behind && ports.isRunningHere();
     $("applySettings").hidden = !applyNow;
     // i18n-dynamic: chat.next.applyLive
@@ -254,7 +254,7 @@ export function mountMainSessionSettings(ports) {
       if (next.effort !== undefined && next.effort !== (s.effort ?? "")) item("effort", next.effort || t("chat.next.useDefault"));
       if (next.mode !== undefined && next.mode !== s.mode) item("mode", state.modes[next.mode]?.label ?? next.mode);
       if (next.cwd) item("cwd", worktreeNextText(next.cwd) ?? next.cwd);
-      // 接続先は 1 項目（互換ならその名前、公式ならアカウントの名前。'' は CLI のログイン。ADR 0359）
+      // 接続先は 1 項目（互換ならその名前、公式ならアカウントの名前。'' は CLI のログイン）
       const connChanged = next.endpoint !== undefined && next.endpoint !== (s.compatEndpoint ?? "")
         || !nextEndpoint && next.account !== undefined && next.account !== (s.claudeAccount ?? "");
       if (connChanged) item("endpoint", nextEndpoint ? ports.endpointLabel(nextEndpoint) : ports.accountLabel(next.account ?? s.claudeAccount ?? "", next.backend));
@@ -267,7 +267,7 @@ export function mountMainSessionSettings(ports) {
         paintHandoffNote(s, null);
         return;
       }
-      // 変えるのが worktree だけのときは、軽い 1 行（「次のターンから適用」＋枝分かれの印の札。ADR 0089）
+      // 変えるのが worktree だけのときは、軽い 1 行（「次のターンから適用」＋枝分かれの印の札）
       const compact = !behind && items.length === 1 && Boolean(next.cwd && worktreeNextText(next.cwd));
       $("nextSettings").classList.toggle("wt-compact", compact);
       if (compact) {
@@ -322,7 +322,7 @@ export function mountMainSessionSettings(ports) {
     }
     box.replaceChildren(summary, rows);
   }
-  // ［今すぐ変える］: 全部がその場で効けば止めずに切り替え、1 つでも効かなければ止めて新しい設定で続けさせる（サーバーが決める。ADR 0341）
+  // ［今すぐ変える］: 全部がその場で効けば止めずに切り替え、1 つでも効かなければ止めて新しい設定で続けさせる（サーバーが決める）
   $("applySettings").onclick = async () => {
     const sessionId = state.current;
     const button = $("applySettings");

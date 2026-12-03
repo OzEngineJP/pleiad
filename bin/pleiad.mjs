@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pleiad: 走っている Pleiad の操作の一覧（core/ops/）を、ターミナルから使う CLI（ADR 0083）。Node の組み込みだけで書く薄いクライアント。
+// pleiad: 走っている Pleiad の操作の一覧（core/ops/）を、ターミナルから使う CLI。Node の組み込みだけで書く薄いクライアント。
 //
 //   pleiad status                           つながり先の版・起動時刻・走っている作業の数
 //   pleiad sessions list|get|read|rename|status …   サブコマンドは操作の一覧を実行時にサーバーから取って作る（id の . が区切り）
@@ -11,7 +11,7 @@
 // つなぎ先: 環境変数 PLEIAD_CONTROL_URL / PLEIAD_CONTROL_TOKEN（Pleiad が会話のシェルに渡す。その会話に束縛される）→
 //           <AGENT_HOST_DATA か ~/.agent-host>/control.json（会話に束縛されない）。居なければ終了コード 3。
 // 終了コード: 0 成功 / 2 入力の誤り / 3 Pleiad が起動していない / 4 拒否または画面での操作が必要 / 5 その他 /
-//           6 受け付けて承認待ち（会話の承認カードを出した。まだ変わっていない。結果は後で会話に届く。ADR 0088）。--json で結果を JSON にする。
+//           6 受け付けて承認待ち（会話の承認カードを出した。まだ変わっていない。結果は後で会話に届く）。--json で結果を JSON にする。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,7 +68,7 @@ async function request(conn, method, pathAndQuery, { body, lang, via } = {}) {
       method,
       headers: { authorization: `Bearer ${conn.token}`, 'x-pleiad-locale': lang, ...(via ? { 'x-pleiad-via': via } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      // 操作は承認を待たずに返る（承認待ちは pending。ADR 0088）ので、ほかの Pleiad の MCP と同じ 60 秒で切る
+      // 操作は承認を待たずに返る（承認待ちは pending）ので、ほかの Pleiad の MCP と同じ 60 秒で切る
       signal: AbortSignal.timeout(method === 'GET' ? NOT_RUNNING_TIMEOUT_MS : 60_000),
     });
   } catch (e) { throw new Unreachable(String(e?.message ?? e)); }

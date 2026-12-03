@@ -44,7 +44,7 @@ export function nativeContextReport(policy, cwd, backend, at = new Date(), unsto
 /**
  * off にしたのにエージェント自身の側を止められなかった名前（行の nativeLock）を、名前ごとに 1 つ。
  * 中継も止める名前も無いのでエージェント任せの道にしたターンでも、記録（nativeContextReport の unstopped）に残し、
- * 右パネルのエージェント任せの一覧で、その名前に設定の一覧と同じ鍵を付ける（ADR 0336）
+ * 右パネルのエージェント任せの一覧で、その名前に設定の一覧と同じ鍵を付ける
  */
 export function unstoppedMcp(report) {
   const out = [];
@@ -55,7 +55,7 @@ export function unstoppedMcp(report) {
 }
 /**
  * 解いたコンテキストが、エージェント任せの道と同じ結果になるか（指示・Skills がエージェントそのまま、中継する MCP も止める名前も 0）。
- * true ならターンだけの口・中継を起こさず、エージェント任せの道で走らせる（core/server.mjs の runTurn。ADR 0327 / ADR 0337）。
+ * true ならターンだけの口・中継を起こさず、エージェント任せの道で走らせる（core/server.mjs の runTurn。/ ）。
  * 名前ごとのモデルに触れていない種類は、旧い担当（owners）が 'ply' でない限りそのまま。試験（tests/unit/context-doc-main-equivalence.mjs）も同じ関数を使う
  */
 export function nativeEquivalentTurn(policy, resolvedContext) {
@@ -157,7 +157,7 @@ export function followSettings(previous, settings, { keepNative = false } = {}) 
   return { policy, changed };
 }
 /** 会話の方針から探索設定を作る。Pleiad が担当する種類（または Stage 2 で対象の種類）を探す */
-/** 名前×エージェントの表で解く種類（表に触れた種類）。Devin の取り込みは表で止めないので、種類どうしは巻き込まない（ADR 0337 §決定 8） */
+/** 名前×エージェントの表で解く種類（表に触れた種類）。Devin の取り込みは表で止めないので、種類どうしは巻き込まない */
 function docActiveKinds(policy) {
   return {
     instruction: !policy.keepNative && Boolean(policy.docSourceState?.instruction?.touched),
@@ -270,7 +270,7 @@ export function agentMcpRules(plan, agent) {
   const spread = name => (rules.spread?.[name] ?? []).includes(agent);
   // そのエージェント自身の設定にあり、有効な定義。自身の設定で無効（status: 'disabled'）の定義は、そのエージェントが持っていないものとして扱う（画面と同じ規則）
   const isOwn = item => item.status !== 'disabled' && item.origins.some(o => own.includes(o.source));
-  // 止める手（能力の印 nativeMcpOff を、この PC で使えるかまで含めて読む。ADR 0336）:
+  // 止める手（能力の印 nativeMcpOff を、この PC で使えるかまで含めて読む）:
   //   true    どの定義も止められる。Pleiad が同じ名前を渡すときも、自分の側を止めて Pleiad の側を使う
   //   'user'  ユーザーの設定の定義だけ止められる（Devin。写しの置き場で止める）。止めるのは、利用者がそのエージェントで off にして保存した、
   //           自身のユーザーの設定にある名前だけ。この会話で外した（removedMcp）・名前が重なるだけ・Pleiad にだけある名前の off では止めず、今までと同じ起動にする
@@ -400,7 +400,7 @@ export async function resolveRuntime(policy, options = {}) {
     if (item.kind === 'instruction') {
       row.status = 'supplied';
       // Imports are already resolved, scoped and deduplicated by the scanner.
-      // 渡した本文の量（右パネルの行の「約 N」と「指示の量」。ADR 0056。数えるのは探索: core/context-scan.mjs）
+      // 渡した本文の量（右パネルの行の「約 N」と「指示の量」。数えるのは探索: core/context-scan.mjs）
       row.tokens = item.tokens;
       instructions.push({ ...item, content: instructionBody(item) });
     } else {
@@ -486,7 +486,7 @@ export function contextTools(runtime, userPrompt = '') {
   const skillList = req.needLoadSkill ? agentT(locale, 'context.prompt.skills', { catalog: catalog || agentT(locale, 'context.prompt.none') }) : '';
   const externalMcp = runtime.servers?.length ? agentT(locale, 'context.prompt.externalMcp') : '';
   const prompt = [runtime.prompt, descendants, rules, skillList, externalMcp].filter(Boolean).join('\n\n');
-  // 量を数えるための内訳（右パネルの「指示の量」。ADR 0056）。指示ファイルの本文は記録の行（tokens）で数えるので、
+  // 量を数えるための内訳（右パネルの「指示の量」）。指示ファイルの本文は記録の行（tokens）で数えるので、
   // ここはファイルを包む文（「〈パス〉の指示（適用範囲: …）:」）と案内、Skills の一覧だけ
   const wrappers = (runtime.instructions ?? []).map(i => agentT(locale, 'context.instructionsFrom', { path: i.path, scope: i.appliesTo ?? agentT(locale, 'context.allDirectories'), content: '' }));
   const sections = { guide: [...wrappers, descendants, rules, externalMcp].filter(Boolean).join('\n\n'), skills: skillList };

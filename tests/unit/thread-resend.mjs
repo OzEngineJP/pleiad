@@ -1,4 +1,4 @@
-// スレッドの送り直し（channels.resend。ADR 0157 の 4.5・ADR 0102）: あなたの返信 H を新しい本文で送り直すと、H と後ろを取り下げ、
+// スレッドの送り直し（channels.resend）: あなたの返信 H を新しい本文で送り直すと、H と後ろを取り下げ、
 // スレッドの bot の会話を H の手前まで巻き戻してから新しい本文を書く。H より後に会話が始まった bot はスレッドから外す。
 // 走っている bot は stopRunning が無ければ断る。根は送り直せない。取り下げた投稿は流れ・スレッド・要約の件数から消える。
 // fake バックエンドのサーバー越しに通す。
@@ -75,7 +75,7 @@ export default async function (t) {
     const stopped = await call('channels.resend', { channelId: dev.id, postId: h2.id, text: 'echo:E', stopRunning: true, clientId: 'resend-0002' });
     await until(async () => (await done(root.id, owl)).some((p) => p.text === 'E'), { label: 'E の返事' });
     t.ok('stopRunning で止めて送り直す', stopped.text === 'echo:E' && !(await read(root.id)).posts.some((p) => p.id === h2.id));
-    // ---- 添付つきで送り直す（入力欄の「編集中」から送る形。ADR 0178）
+    // ---- 添付つきで送り直す（入力欄の「編集中」から送る形）
     const file = path.join(tmp, 'note.txt');
     await fs.writeFile(file, 'memo');
     const h3 = await call('channels.post', { channelId: dev.id, threadId: root.id, text: 'echo:F' });

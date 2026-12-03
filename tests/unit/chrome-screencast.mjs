@@ -98,7 +98,7 @@ export default async function (t) {
     t.ok('state: 操作中の印・タブ数・撮影を断っていない・タブの並びと題（URL は載せない）', Number.isSafeInteger(watched.state.sequence) && JSON.stringify(watched.state) === JSON.stringify({ sequence: watched.state.sequence, tabId: first, agent: true, suspended: false, tabs: 1, pinnedWindowId: null, pinnedTabId: null,
       agentTabId: first, list: [{ tabId: first, windowId: windowOf(first), title: 'about:blank' }] }) && !JSON.stringify(watched.state).includes('url'), JSON.stringify(watched.state));
 
-    // ---- フレームと ack（ADR 0297: 撮影元へはすぐ返し、見る人ごとに返事ごとの 1 枚）----
+    // ---- フレームと ack（撮影元へはすぐ返し、見る人ごとに返事ごとの 1 枚）----
     const frameId = fake.screencastFrame(first);
     await until(() => messages.some(m => m.type === 'frame'));
     const frame = messages.find(m => m.type === 'frame');
@@ -217,7 +217,7 @@ export default async function (t) {
       await r.chrome.turnOff();
       t.ok('Chrome との接続が切れると、ended(closed) を端末へ送る', await until(() => messages.slice(n).some(m => m.type === 'ended' && m.reason === 'closed')));
     }
-    // ページの大きさは、見る・止める・付け替える・断つ・切れる、のどれでも触らない（ADR 0296: 変えると AI の snapshot・クリックの座標が古い画面のものになるため）
+    // ページの大きさは、見る・止める・付け替える・断つ・切れる、のどれでも触らない（変えると AI の snapshot・クリックの座標が古い画面のものになるため）
     t.ok('見る・止める・付け替える・断つ・切れる — ページの大きさを触る呼び出し（override・戻す口・中身の大きさ）は一度も無い',
       !r.chrome.calls.some(c => /^(Emulation\.(set|clear)DeviceMetricsOverride|Browser\.setContentsSize)$/.test(c.method)),
       JSON.stringify(r.chrome.calls.filter(c => /^(Emulation\.|Browser\.setContentsSize)/.test(c.method)).map(c => c.method)));
@@ -430,7 +430,7 @@ async function scenarios(t) {
       x.fake.navigateUser(shop, 'https://shop.example/cart');
       t.ok('タブの題が替わると、状態を送り直す', await until(() => x.messages.slice(n).some(m => m.type === 'state' && m.state.list.find(item => item.tabId === shop)?.title === 'shop.example/cart')));
 
-      // 人がタブに触る（ADR 0296）: そのタブでページが開いたタブへ移り、閉じたら開いた元へ戻る
+      // 人がタブに触る: そのタブでページが開いたタブへ移り、閉じたら開いた元へ戻る
       await x.bridge.request('pin', 's1', { windowId: null });
       await until(() => x.fake.screencasting(x.tab));
       x.r.relay.unify.tabHolder.touch({ sessionId: 's1', targetId: x.tab, by: 'device', viewport: { width: 400, height: 300, scale: 1 } });

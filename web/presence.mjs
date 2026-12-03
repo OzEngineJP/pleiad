@@ -1,6 +1,6 @@
 import { setupMobileNotify } from './mobile-notify.mjs';
 import { channelNoticeId } from './view-address.mjs';
-// 「いま見ている会話」をホストへ知らせる（presence。core/server.mjs の 'presence'、ADR 0086）。
+// 「いま見ている会話」をホストへ知らせる（presence。core/server.mjs の 'presence'）。
 // 画面が可視で、その会話を開いているときだけ見ていることになる。ホストはこれで、スマホへの通知を送らない・消す。
 //
 // 変わるたび（会話を移した・窓が隠れた/現れた・つなぎ直した）と、見ている間は 1 分ごとに送る
@@ -14,7 +14,7 @@ const TICK_MS = 1000;
  * @param current  () => 開いている会話の id（新規・未確定は null）
  * @param visible  () => 画面が見えているか
  * @param shown    (sessionId) => その会話を描き終えた履歴の時点（loadSession の返事の shownAt）| null。
- *                 読み込み中・失敗なら null。ホストは通知の一覧をここまでだけ既読にする（ADR 0347 第 3 段）
+ *                 読み込み中・失敗なら null。ホストは通知の一覧をここまでだけ既読にする
  */
 export function createPresenceReporter({ send, current, visible, shown = () => null, now = Date.now, setTimer = setInterval, clearTimer = clearInterval }) {
   let lastKey = null, lastAt = 0, timer = null, stopped = false;
@@ -59,7 +59,7 @@ export function mountConversationPresence(ports) {
   // 手元の窓の中継のカードの「子の会話を見る」で、このリモートの窓の会話を開く（desktop/remote-windows.cjs の openHost）
   window.plyRemote?.onOpenSession?.(id => { if (id) openNotificationTarget(id); });
   // 見ている会話をホストへ知らせる。スマホへの通知を送らない・消すのに使う
-  // shownAt（描き終えた履歴の時点）があるときだけ、ホストは通知の一覧を既読にする（ADR 0347 第 3 段）
+  // shownAt（描き終えた履歴の時点）があるときだけ、ホストは通知の一覧を既読にする
   const presenceReporter = createPresenceReporter({ send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt),
     current: () => state.current, visible: watchingNow, shown: displayed.shownUpTo });
   const channelPresence = createPresenceReporter({

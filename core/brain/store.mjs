@@ -1,4 +1,4 @@
-// bot の頭の中の保存（ADR 0126）。SQLite の行（core/db.mjs の brainTable・memoryStateTable。ADR 0115）。
+// bot の頭の中の保存。SQLite の行（core/db.mjs の brainTable・memoryStateTable）。
 //   brain_stream … 思考の流れ。心拍ごとに 1 行の追記。bot ごとに 30 日・3,000 行まで（それより古い行は追記のたびに落とす）
 //   brain_loops  … 気がかり。開いているものは 1 体 12 件まで。解決したものと手放したものも記憶の一覧に残す。
 //   memory_state … kind 'brain'（id = botId）= 心拍の状態（カーソル・次の時刻・通過済みの時刻条件・最後の引き継ぎ・止めた印）
@@ -156,7 +156,7 @@ export function createBrainStore({ dataDir, now = Date.now, emit = () => {} } = 
     purgeBot(botId) {
       service.clear(botId);
       const changes = [['brain', botId, undefined]];
-      // 使用量の仕組み（ADR 0119）をやめる前に書いた 'brain.spend' の行が残っていれば、bot を消すときに一緒に消す（読み込みには使わない）
+      // 使用量の仕組みをやめる前に書いた 'brain.spend' の行が残っていれば、bot を消すときに一緒に消す（読み込みには使わない）
       for (const key of Object.keys(states.ofKind('brain.spend'))) if (key.endsWith('/' + botId)) changes.push(['brain.spend', key, undefined]);
       states.save(changes);
     },

@@ -1,4 +1,4 @@
-// bot のページの、DOM に触れない決まりごと（テストから直接呼ぶ。ADR 0109・docs/channels.md）。
+// bot のページの、DOM に触れない決まりごと（テストから直接呼ぶ。・docs/channels.md）。
 // 画面の部品は bot-page.mjs・memory-list.mjs。
 
 /** 読み書きの範囲を限れないモードか。範囲 full（Claude の Bypass・Antigravity の yolo・Codex の sandbox なしの yolo）だけ。
@@ -35,7 +35,7 @@ export function shortTime(at, now = Date.now()) {
 }
 
 /**
- * 夜の記憶の整理の様子（memory.learnStatus の返り）を、記憶の見出しの下の 1 行の材料にする（ADR 0118）。
+ * 夜の記憶の整理の様子（memory.learnStatus の返り）を、記憶の見出しの下の 1 行の材料にする。
  * 返りは辞書の部品の並び [{ key, params }]（channels:memory.learn.<key>）と、目立たせるか（warn: 失敗・飛ばした）。null は出さない
  */
 export function learnStatusView(status, now = Date.now()) {
@@ -45,7 +45,7 @@ export function learnStatusView(status, now = Date.now()) {
   if (status.running) parts.push({ key: 'running' });
   else if (status.lastRunAt && result) parts.push({ key: result.changed ? 'ran' : 'ranNone', params: { when: shortTime(result.at ?? status.lastRunAt, now), n: result.changed } });
   else if (!status.lastRunAt) parts.push({ key: 'never' });
-  if (result?.retiered) parts.push({ key: 'retiered', params: { n: result.retiered } });   // 段を付け直した数（夜の整理は増やすだけでなく選び直す。ADR 0363）
+  if (result?.retiered) parts.push({ key: 'retiered', params: { n: result.retiered } });   // 段を付け直した数（夜の整理は増やすだけでなく選び直す）
   if (result?.more) parts.push({ key: 'more' });
   if (result?.deferred) parts.push({ key: 'deferred', params: { n: result.deferred } });
   if (status.failure) parts.push({ key: 'failed', params: { error: status.failure.message } });
@@ -91,7 +91,7 @@ export function nextColor(bots) {
   return first;
 }
 
-/** 作る 3 段（名前 → 色 → 人格）の下書きの初期値。エージェント・モデル・承認モードは既定のまま作る（ADR 0362） */
+/** 作る 3 段（名前 → 色 → 人格）の下書きの初期値。エージェント・モデル・承認モードは既定のまま作る */
 export function newDraft(bots) {
   return { step: 1, name: '', color: nextColor(bots), persona: '' };
 }

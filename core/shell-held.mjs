@@ -7,7 +7,7 @@
 //       （落ちたサーバーの後でも付け直せる）。サーバーの終わりで止める子は札を外す（次の起動が付け直さない）
 //   ack: 画面へ流し終えた出力の行。付け直したサーバーは、通番 1 から ack までを出力の組み立てだけに使い（流さない）、その先を流す。
 //       終わりの行（done）は、会話の記録（shellPending）に書き終えてから ack し、子の記録を捨てる（release）。ack 済みの終わりは付け直さずに捨てる
-// 載せるかの切り替え: AGENT_HOST_SHELL_HOLDER。既定は載せる（ADR 0270 段 2a）。実行場所の置き場（AGENT_HOST_RUNTIME_ROOT）が無ければ、
+// 載せるかの切り替え: AGENT_HOST_SHELL_HOLDER。既定は載せる。実行場所の置き場（AGENT_HOST_RUNTIME_ROOT）が無ければ、
 // データ置き場ごとの一時の置き場（core/process.mjs の defaultHolderRoot）で保持役を起こす。Electron の utilityProcess（off 経路）は段 4 まで今の流れ。
 // `off` で今の流れ（サーバーの子として走らせる）。保持役につなげない・起こせないときも今の流れ。
 import crypto from 'node:crypto';
@@ -129,7 +129,7 @@ export function createShellHolder({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_
         started = await startProcess({
           dataDir, root, key, appVersion,
           id, command: process.execPath, args: [CHILD], cwd: run.cwd || undefined,
-          // run.env は秘密情報と変数（ADR 0217。shell-runs の envFor）。札（label）には載せない
+          // run.env は秘密情報と変数（shell-runs の envFor）。札（label）には載せない
           env: { ...process.env, ...(run.env ?? {}) }, policy: 'none', label: card, marks: { [SHELL_MARK]: 1 }, log,
         });
       } catch (error) {

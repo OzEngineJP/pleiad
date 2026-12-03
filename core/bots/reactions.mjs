@@ -1,4 +1,4 @@
-// bot の投稿に付いたリアクションの読み方（S4。ADR 0136）。dispatch.onReacted が使う。SDK も DOM も import しない純粋な部品。
+// bot の投稿に付いたリアクションの読み方（S4）。dispatch.onReacted が使う。SDK も DOM も import しない純粋な部品。
 //
 //   answerOf(emoji)   … 問いへの答えに当たるリアクションか: 'yes'（👍 ✅ 👌 など）・'no'（👎 ❌ 🙅 など）・null（それ以外。🎉 😂 👀 など）。
 //                        肌の色・異体字の印・性別の ZWJ は外してから比べる（👍🏻 も 👍）

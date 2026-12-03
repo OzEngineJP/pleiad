@@ -1,4 +1,4 @@
-// Claude 以外のエージェントのアカウント（会話ごとに選ぶ。core/agent-accounts.mjs、ADR 0222）の設定。
+// Claude 以外のエージェントのアカウント（会話ごとに選ぶ。core/agent-accounts.mjs）の設定。
 // 一覧の追加・名前の変更・削除と、ログイン（エージェントの口 backend.accountLogin。ブラウザーで開く URL か、端末で打つコマンドを出す）。
 // 資格情報は画面に出さない（サーバーも返さない。ログインしたか・アカウントの見出しだけ）。
 // 面と部品は設定の管理の面（web/manage-panel.css の .mp-*）を使う。Claude のアカウントは web/claude-accounts.mjs。
@@ -48,7 +48,7 @@ export function composerAccount({ backend, session = null, draft = null, prefs =
   return prefs.backends?.[backend]?.account ?? (kind === 'token' ? prefs.claudeAccount : null) ?? '';
 }
 
-// isDefault(backend, id) / makeDefault(backend, id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ。ADR 0359）。
+// isDefault(backend, id) / makeDefault(backend, id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ）。
 // onAddEnd: 追加の欄を閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す）。見出し・説明・［＋ 追加］は持たない（接続先の一覧の面が持つ）
 export function setupAgentAccounts({ cmd, request = cmd, openSettings, requests, labelOf = (id) => id, onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
   const accountCmd = (operation, args) => request('invoke', { op: `accounts.${operation}`, args });
@@ -268,7 +268,7 @@ export function setupAgentAccounts({ cmd, request = cmd, openSettings, requests,
   };
   $('aaForm').onkeydown = (e) => { if (e.key !== 'Escape' || e.isComposing) return; e.preventDefault(); e.stopPropagation(); $('aaCancel').click(); };
 
-  // focus: そのアカウントの行の［ログインし直す］へフォーカスを置く（設定 › 委譲の「ログインし直す」。ADR 0264）
+  // focus: そのアカウントの行の［ログインし直す］へフォーカスを置く（設定 › 委譲の「ログインし直す」）
   async function open(id, { focus } = {}) {
     if (flow && flow.attempt.backend !== id) void cancelFlow();
     const capturedView = Object.freeze({ backend: id });

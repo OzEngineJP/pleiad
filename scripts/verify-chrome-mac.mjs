@@ -269,7 +269,7 @@ async function main() {
       stateHistory.push({ at: new Date().toISOString(), ...s });
     });
 
-    // 確認なし・制限なしのモードの会話と同じ流れ（ADR 0218）: Pleiad の中の許可（consent）を付けて接続を求め、
+    // 確認なし・制限なしのモードの会話と同じ流れ: Pleiad の中の許可（consent）を付けて接続を求め、
     // 出た確認は接続の部品（connection.mjs）が findPermissionDialog → allowPermission で押す。ここでは押さない
     const demandPromise = conn.demand({ consent: true });
     const cdp = await withTimeout(demandPromise, 30_000, 'conn.demand({ consent: true })');

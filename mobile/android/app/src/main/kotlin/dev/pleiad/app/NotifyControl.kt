@@ -16,7 +16,7 @@ import org.json.JSONObject
 
 /**
  * The app's notification settings and the "turn on" flow, shared by the host list (Capacitor plugin) and the host window
- * (the band that asks after the first finished work). ADR 0086: the permission is never asked at install time; it is
+ * (the band that asks after the first finished work). the permission is never asked at install time; it is
  * asked when the user turns notifications on, and the battery-optimization guidance is shown once at that moment.
  */
 object NotifyControl {

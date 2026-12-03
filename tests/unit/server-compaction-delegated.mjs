@@ -58,7 +58,7 @@ export default async function (t) {
   const elsewhere = path.join(scratch, 'elsewhere');
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(elsewhere, { recursive: true });
-  // 前の版の固定の閾値（delegatedTokens。ADR 0163）が prefs に残っている状態から始める。移行はせず、空きは既定に戻る
+  // 前の版の固定の閾値（delegatedTokens）が prefs に残っている状態から始める。移行はせず、空きは既定に戻る
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ autoCompaction: { enabled: true, minTokens: 150000, delegatedTokens: 180000,
     claude: { enabled: true, delayMinutes: 50 }, codex: { enabled: false, delayMinutes: 25 } } }));
   // 利用者の環境変数が漏れ込まないよう、空文字（= 無いもの）で上書きする

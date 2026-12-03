@@ -2,13 +2,13 @@
 // Pleiad hook adapter. Pleiad copies this file unchanged next to a copied hook's settings file
 // (<settings folder>/pleiad-hooks/hook-adapter-<hash>.mjs). Do not edit a written copy: the hooks that point at it expect this content.
 //
-// A hook copied to another agent runs through this script (docs/context-management.md "Hooks", ADR 0047):
+// A hook copied to another agent runs through this script (docs/context-management.md "Hooks"):
 //   node hook-adapter-<hash>.mjs <from> <to> <event> <timeoutSec> <command as base64url>
 // <to> is the agent that runs the hook now and writes its JSON on stdin. <from> is the agent the command was written for.
 // The script rewrites the input into the <from> shape, runs the original command with the <from> agent's working folder,
 // then rewrites the command's result into what <to> understands. It only uses Node's own modules, so it runs without Pleiad.
 //
-// Pleiad also runs hooks it registers itself through this script (ADR 0049, "Pleiad manages hooks"):
+// Pleiad also runs hooks it registers itself through this script ("Pleiad manages hooks"):
 //   - <from> may equal <to>. The command then gets the runner's input unchanged, in the runner's own working folder
 //     (Antigravity: <workspace>/.agents, not Pleiad's temporary folder), and its result goes back unchanged. The one change:
 //     an Antigravity PreToolUse that says nothing (exit 0 with no decision) becomes "allow", because Antigravity would deny it.
@@ -301,7 +301,7 @@ export function decodeCommand(text) {
 }
 
 /**
- * The same agent on both sides (Pleiad's own registrations, ADR 0049): the command gets the input unchanged in the runner's working folder,
+ * The same agent on both sides (Pleiad's own registrations): the command gets the input unchanged in the runner's working folder,
  * and its output and exit code go back unchanged. Antigravity: a PreToolUse with no decision becomes allow (Antigravity denies on "{}").
  */
 export function sameAgentRun({ to, event, input, processCwd = process.cwd(), exists = fs.existsSync }) {

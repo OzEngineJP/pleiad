@@ -1,9 +1,9 @@
-// 設定の変更の承認（ADR 0088）。承認を待たずに返した要求の台帳と、決着した結果を会話へ届ける待ち行列。
+// 設定の変更の承認。承認を待たずに返した要求の台帳と、決着した結果を会話へ届ける待ち行列。
 //
 // 承認カード（core/server.mjs の askPermission）はメモリだけで、再起動をまたがない。台帳は <データ置き場>/setting-approvals.json に置き、
 // 起動したとき前の起動で待っていた要求を「再起動で取り下げた」結果に変えて届ける（エージェントが待ち続けないように）。
-// 届ける本文と届け方（走っているターンへ途中送信か、空いてから新しいターンか）は deliver が決める（委譲の完了通知と同じ経路。ADR 0057）。
-// 届け先の会話は route が決める: 承認を求めた会話が、作業を終えた委譲の子なら、子ではなく依頼元の会話へ（ADR 0088「届け先」）。
+// 届ける本文と届け方（走っているターンへ途中送信か、空いてから新しいターンか）は deliver が決める（委譲の完了通知と同じ経路）。
+// 届け先の会話は route が決める: 承認を求めた会話が、作業を終えた委譲の子なら、子ではなく依頼元の会話へ（「届け先」）。
 // 決めるのは届けるたび（requeue で待っている間に、子が追加の指示で動き出したら子へ戻る）。台帳に残る sessionId は求めた会話のまま。
 //
 //   pending  [{ requestId, sessionId, key, op, askedAt }]                  人の答えを待っている要求
@@ -141,7 +141,7 @@ export async function createSettingApprovals({ dataDir, deliver, route = null, n
       await save();
       kick().catch(onError);
     },
-    /** 会話を消した（sessions.delete。ADR 0147）。その会話の待っている要求と届ける結果を捨てる（消した会話へ届けて記録を作り直さない） */
+    /** 会話を消した（sessions.delete）。その会話の待っている要求と届ける結果を捨てる（消した会話へ届けて記録を作り直さない） */
     forget(sessionId) {
       const before = pending.length + notices.length;
       pending = pending.filter((p) => p.sessionId !== sessionId);

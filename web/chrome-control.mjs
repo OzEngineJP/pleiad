@@ -1,4 +1,4 @@
-// エージェントの Chrome の窓を誰が操作しているかの表示（docs/design-system.md「Chrome の窓」、ADR 0148・0154・0296）。
+// エージェントの Chrome の窓を誰が操作しているかの表示（docs/design-system.md「Chrome の窓」）。
 //   - createControlBadge: アドレスバーのすぐ下に出す、人のタブがある間の「AI に戻す」（web/browser-unify.mjs が置く）
 //   - createChromeControlView: 一時停止中の帯（会話の中）と、映像の上に重ねる、エージェントが押した位置の輪。単体で描けて試せる。
 //     輪は web/chrome-panel.mjs の mountOverlay で映像の箱へ差し込む。撮影を断っている間の薄い幕は映像の側（web/chrome-panel.mjs の .cp-veil）が出す（二重にしない）
@@ -48,7 +48,7 @@ export function ensureBrowserControlStyles() {
 }
 
 /**
- * 映像の上の 1 行（アドレスバーのすぐ下）。2 つの形を、同じ高さで入れ替える（ADR 0321）:
+ * 映像の上の 1 行（アドレスバーのすぐ下）。2 つの形を、同じ高さで入れ替える:
  *  - mode 'ai': AI のタブを見ている間。「<名前> が Chrome を操作中 [引き継ぐ]」。映像は見るだけで、[引き継ぐ] を押すと触れる
  *  - mode 'human'（既定）: 人が操作している間。「あなたが操作中 [AI に戻す]」
  * 構成は「II か AI の印・文・押し広げ（.b2-grow）・ボタン」。PC は右寄せの小さな札、スマホはアドレスバーのすぐ下の 1 行（承認済み 2026-11-08・2026-11-12）。
@@ -245,7 +245,7 @@ export function renderChromeClosedLine(ev) {
 }
 
 /**
- * タブごとの持ち手（tab:holder イベント）の置き場。会話に「人が触っているタブ」があるかを会話単位で答える（ADR 0296）。
+ * タブごとの持ち手（tab:holder イベント）の置き場。会話に「人が触っているタブ」があるかを会話単位で答える。
  * 見ているタブの持ち手だけで判断すると、別のタブを開いたときに「AI に戻す」が消えるので、会話の全部のタブで持つ。
  * tab:info の棚と揃える: 棚から消えたタブ・棚の張り替え（reset）では、その会話の持ち手も捨てる
  */

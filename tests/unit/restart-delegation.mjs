@@ -1,4 +1,4 @@
-// 段 3（ADR 0270 の ②）: 委譲の子の実行の控え（taskExecutions・waitingSince・streamed）は、付け直したターンの記録から作り直し、
+// 段 3: 委譲の子の実行の控え（taskExecutions・waitingSince・streamed）は、付け直したターンの記録から作り直し、
 // 結果の確定を新しいサーバーが 1 回だけ行うことを、サーバーを普通に止めて起こし直して確かめる。
 // 子のターンは保持役に載る（fake の held:）。親は完了通知を 1 回だけ受け取り、台帳の行は completed になる。
 // 付け直さないタスクが interrupted になることは agent-tasks-adopt が見る（ここは本物のサーバーの通し）。

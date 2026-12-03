@@ -1,4 +1,4 @@
-// Pleiad 自身の Hooks の登録（正本）と、Hooks の担当（エージェントに任せる／Pleiad がそろえる）の保存（ADR 0049）。
+// Pleiad 自身の Hooks の登録（正本）と、Hooks の担当（エージェントに任せる／Pleiad がそろえる）の保存。
 // 各エージェントの設定ファイルは書き換えない。登録は「担当が Pleiad」の場所で、Pleiad から起動する会話にだけ渡す
 // （core/hooks-plan.mjs が組み立て、各バックエンドが渡す）。
 //
@@ -199,7 +199,7 @@ export function createPlyHooks(dataDir) {
     return { ...owner.value, from: owner.from ? config.places[owner.from].path : null, hooks: config.hooks, revision: revision(config) };
   }
   /**
-   * ターンを始める前の担当（ADR 0049）。担当が確かに分からないとき・担当が Pleiad なのに登録に壊れた部分があるときは投げる（ターンを始めない）。
+   * ターンを始める前の担当。担当が確かに分からないとき・担当が Pleiad なのに登録に壊れた部分があるときは投げる（ターンを始めない）。
    * ファイルが丸ごと読めなくなったときは、このプロセスで最後に読めた内容で確かにエージェント任せだった場所だけ続ける（stale）
    */
   async function resolveForTurn(cwd) {

@@ -44,7 +44,7 @@ export default async function (t, ctx) {
     const defCwd = (await c.cmd("listSessions")).find((s) => s.id === defSession.sessionId)?.cwd;
     t.ok("cwd 未指定の新規セッションはホームディレクトリになる", samePath(defCwd, os.homedir()), defCwd ?? "(一覧に無い)");
 
-    // 承認が要るツール（Write）を踏ませ、状態も変えさせる（AI から出す present のツールは廃止した。ADR 0008）。
+    // 承認が要るツール（Write）を踏ませ、状態も変えさせる（AI から出す present のツールは廃止した）。
     // 絶対パスで指示する。相対パスにするとモデルが勝手に絶対化して行き先がぶれ、
     // 「システムが cwd を守っているか」ではなく「モデルのパス推測」を測ることになる。
     const outFile = path.join(ctx.work, "smoke-out.md");

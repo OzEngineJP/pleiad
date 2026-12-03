@@ -10,7 +10,7 @@ const id = z.string().min(1).max(200);
 const uiCli = (path, positional) => ({ ui: true, mcp: false, cli: { path, ...(positional ? { positional } : {}) } });
 
 export const resumeOps = [
-  // 中断した会話を続ける（保留の送信待ちを送り直すか、「続けて」の文を送る）。続きは、その会話の承認モードで動く（ADR 0091 追記）
+  // 中断した会話を続ける（保留の送信待ちを送り直すか、「続けて」の文を送る）。続きは、その会話の承認モードで動く
   defineOp({ id: 'sessions.resume', summary: 'agent:ops.sessions.resume.summary', risk: 'write', scope: 'session',
     riskReason: 'Resuming sends only what the conversation already queued, or the fixed "continue" text, and the turn runs under that conversation\'s own approval mode, which this call cannot change. A human can resume any conversation, so an agent is treated the same',
     legacyCommand: 'resume', input: z.object({ sessionId: id.describe('agent:ops.sessions.resume.sessionId') }), output: z.object({ sent: z.enum(['outbox', 'text']), count: z.number() }),
@@ -25,7 +25,7 @@ export const resumeOps = [
     output: z.object({ cancelled: z.boolean(), entry: z.any().optional() }),
     surfaces: uiCli(['sessions', 'cancel-schedule'], ['id']),
     handler: (ctx, args) => ctx.limitResume.cancel(args.id) }),
-  // 送信予定は人が決める。MCP には出さず、エージェントが CLI から呼ぶなら承認カードを挟む（guarded。ADR 0103）
+  // 送信予定は人が決める。MCP には出さず、エージェントが CLI から呼ぶなら承認カードを挟む（guarded）
   defineOp({ id: 'sessions.scheduleSend', summary: 'agent:ops.sessions.scheduleSend.summary', risk: 'guarded',
     approvalWords: 'schedule',
     confirm: (ctx, args) => agentT(ctx.locale, 'ops.sessions.scheduleSend.confirm', { session: args.sessionId, at: Number.isFinite(parseAt(args.at)) ? new Date(parseAt(args.at)).toISOString() : String(args.at), prompt: args.prompt.slice(0, 120) }),

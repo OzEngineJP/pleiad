@@ -1,4 +1,4 @@
-// 次の発言の候補と、入力欄の ↑ の呼び出しの部品（core/prompt-suggestions.mjs・core/backends/antigravity-suggest.mjs・core/session-search.mjs。ADR 0211）。
+// 次の発言の候補と、入力欄の ↑ の呼び出しの部品（core/prompt-suggestions.mjs・core/backends/antigravity-suggest.mjs・core/session-search.mjs）。
 // LLM は呼ばない。agy は身代わり（tests/lib/fake-agy.mjs）。
 //   - 要約: 人と AI の本文だけ・最後が AI の返答でなければ作らない・件数と字数の上限
 //   - 返りの読み取り: 前後の字・``` を許す・1 行に畳む・引用符を落とす・空・null・上限超え・JSON でないものは null

@@ -1,6 +1,6 @@
-// 登録した Claude アカウントの認証（ADR 0340・ADR 0345・ADR 0350・ADR 0353。専用フォルダ方式だけ）。
+// 登録した Claude アカウントの認証（専用フォルダ方式だけ）。
 //
-// 登録したアカウントはすべてここへ来る（コネクターのオン・オフで分けない。ADR 0353）。ログイン中・互換接続はここを呼ばない。
+// 登録したアカウントはすべてここへ来る（コネクターのオン・オフで分けない）。ログイン中・互換接続はここを呼ばない。
 // 会話の CLI は、そのアカウントの専用フォルダ（claude-usage/<id>。設定 › アカウントのログインを置く場所）を CLAUDE_CONFIG_DIR にして起動する。
 // コネクター（入口 core/claude-connectors.mjs）がオフのアカウントは ENABLE_CLAUDEAI_MCP_SERVERS=false も渡し、claude.ai のコネクターを出さない。
 // トークンは env で渡さない。更新は CLI が自分で行う（同じフォルダの CLI どうしは .oauth_refresh.lock で直列になり、失効を検知したら
@@ -26,7 +26,7 @@ import { t } from './i18n.mjs';
 import { gitRootOf, canonicalRoot } from './git-root.mjs';
 import { claudeLoginPresent, ensureClaudeOwnDirLinks, macKeychainAuthFailure, OWN_DIR, sshSession, withClaudeUsageDir } from './claude-own-dir.mjs';
 
-/** CLI の下限と完全一致を要求する SDK の組（ADR 0340）。 */
+/** CLI の下限と完全一致を要求する SDK の組。 */
 export const VERIFIED_VERSIONS = [{ cli: '2.1.322', sdk: '0.3.288' }];
 /** CLI は下限以上、Pleiad が固定する SDK は完全一致。未知・先行版の文字列は許可しない。 */
 export function supportedConnectorVersions(found, verified = VERIFIED_VERSIONS) {
@@ -47,16 +47,16 @@ export function supportedConnectorVersions(found, verified = VERIFIED_VERSIONS) 
 export const READ_ATTEMPTS = 3;
 const READ_RETRY_MS = 100;
 const SETTINGS_FILE = 'settings.json';
-/** claude.ai のコネクターを出さない指定（Claude Code 2.1.328 は "0"・"false"・"no"・"off" で止める。ADR 0353） */
+/** claude.ai のコネクターを出さない指定（Claude Code 2.1.328 は "0"・"false"・"no"・"off" で止める） */
 export const NO_CONNECTORS_ENV = 'ENABLE_CLAUDEAI_MCP_SERVERS';
 /**
- * 専用フォルダ方式を使える OS。macOS はキーチェーンの項目の有無で判定する（ADR 0351。2026-11-24 の実機の確かめで通した）。
+ * 専用フォルダ方式を使える OS。macOS はキーチェーンの項目の有無で判定する（2026-11-24 の実機の確かめで通した）。
  * macOS でも ssh からの起動は止める（ssh。画面が無いと CLI が鍵束を開けない）
  */
 const OWN_DIR_PLATFORMS = ['win32', 'linux', 'darwin'];
 /**
  * 401 のとき、CLI が渡したトークンを捨てて、共有の .credentials.json・ホストが持つトークン・別の出どころのトークンへ
- * 乗り換える道を開く指定（CLI 2.1.322 のコードで確かめた。足さなかった候補と理由は ADR 0340）
+ * 乗り換える道を開く指定（CLI 2.1.322 のコードで確かめた。足さなかった候補と理由は ）
  */
 const SWITCH_ON_401_ENV = ['ANTHROPIC_UNIX_SOCKET', 'CLAUDE_CODE_REMOTE_SESSION_ID', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
   'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST', 'CLAUDE_CODE_HOST_AUTH_ENV_VAR', 'CLAUDE_CODE_HOST_CREDS_FILE', 'CLAUDE_BG_AUTH_SNAPSHOT_PATH'];
@@ -158,7 +158,7 @@ export function settingsFiles({ sharedDir, cwd = null, platform = process.platfo
   return out;
 }
 
-// ---------------------------------------------------------------- 作業場所のキー（CLI 2.1.322 と同じ作り方。ADR 0340）
+// ---------------------------------------------------------------- 作業場所のキー（CLI 2.1.322 と同じ作り方）
 //
 // CLI は作業場所ごとの設定を .claude.json の projects[<キー>] に置く。キーは
 //   1. 起動の作業場所を realpath（JS の実装。大文字小文字は直さず、/ は \ にする）したもの
@@ -405,7 +405,7 @@ export function createClaudeConnectorsAuth({ accounts, versions, env = process.e
     return found;
   }
 
-  /** 本人照合に使う、専用フォルダのログインの持ち主（組織・メールのハッシュ。ADR 0350 で残した） */
+  /** 本人照合に使う、専用フォルダのログインの持ち主（組織・メールのハッシュ。で残した） */
   async function usageAccountDigest(dir) {
     try {
       const parsed = JSON.parse(stripBom(await readFile(path.join(dir, '.claude.json'), 'utf8')));
@@ -454,7 +454,7 @@ export function createClaudeConnectorsAuth({ accounts, versions, env = process.e
     const name = account.name ?? account.id;
     const root = await fs.lstat(dir).catch(() => null);
     if (!root?.isDirectory() || !await accounts.hasUsageLogin(account.id)) throw new ConnectorsAuthError('ownDirLogin', { name });
-    // ログインの有無だけを見る（macOS はキーチェーンの項目の有無。中身は読まない。ADR 0351）
+    // ログインの有無だけを見る（macOS はキーチェーンの項目の有無。中身は読まない）
     const found = await loginPresent(dir, { platform });
     if (found === 'keychain') throw new ConnectorsAuthError('keychain', { name });
     if (found === 'platform') throw new ConnectorsAuthError('platform', { name, platform });
@@ -469,7 +469,7 @@ export function createClaudeConnectorsAuth({ accounts, versions, env = process.e
   async function ownDirChecks(account, cwd) {
     const name = account.name ?? account.id;
     if (!OWN_DIR_PLATFORMS.includes(platform)) throw new ConnectorsAuthError('platform', { name, platform });
-    // ssh で起動した Mac は、画面が無いので CLI が鍵束を開けない（M8 の実機で loggedIn:false のまま失敗した）。待たずに止める（ADR 0351）
+    // ssh で起動した Mac は、画面が無いので CLI が鍵束を開けない（M8 の実機で loggedIn:false のまま失敗した）。待たずに止める
     if (platform === 'darwin' && sshSession(env)) throw new ConnectorsAuthError('ssh', { name });
     const ver = await versionCheck(name);
     const dir = accounts.usageDir(account.id);
@@ -525,7 +525,7 @@ export function createClaudeConnectorsAuth({ accounts, versions, env = process.e
       },
       /**
        * 会話の CLI がこのフォルダのログインで断られたときに呼ぶ（core/backends/claude.mjs）。macOS で項目が有るなら鍵束を開けなかった
-       * （ロック中など。ADR 0351 の M7）とみて keychainAuth の connectorsError を返す。サーバー側でログインが取り消されたとき（M6）も
+       * （ロック中など）とみて keychainAuth の connectorsError を返す。サーバー側でログインが取り消されたとき（M6）も
        * 項目は残るので見分けられない。期限切れの印は付けず、ロックの解除と送り直しを先に、続くときのログインし直しも出す（reauth）。
        * それ以外は null（呼び手は期限切れとして扱う）
        */
@@ -540,7 +540,7 @@ export function createClaudeConnectorsAuth({ accounts, versions, env = process.e
 
 /**
  * server の組み立て: 入口の設定・認証を 1 つにつなぐ。戻りは { settings, resolve, inspect }。
- * resolve(id) は登録したアカウントを専用フォルダ方式で引く（コネクターのオン・オフで分けない。ADR 0353）。'' / 未指定は null
+ * resolve(id) は登録したアカウントを専用フォルダ方式で引く（コネクターのオン・オフで分けない）。'' / 未指定は null
  */
 export function createClaudeConnectorsWiring({ dataDir, accounts, versions, settings = createClaudeConnectorSettings({ dataDir }), ...options }) {
   const resolveAuth = createClaudeConnectorsAuth({ accounts, versions, ...options });

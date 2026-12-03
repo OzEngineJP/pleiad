@@ -1,6 +1,5 @@
 // git パネルの読み込み（core/git-history.mjs・git-activity.mjs）: 履歴のページ（limit と skip）・
 // 作業場所は一覧だけを先に返し、中身は同時に読む行の数を絞る。一時リポジトリで確かめる。
-// 会話の始まりの位置（startPosition）と「始まりまで読む」は、「この会話の間」とともに ADR 0354 でやめた。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
@@ -39,7 +38,7 @@ export default async function (t) {
     const activity = createGitActivity();
     for (let i = 1; i <= 7; i++) await commitN(i, 'new');
 
-    // ---- 履歴のページ（会話の始まりの位置・「始まりまで読む」は ADR 0354 でやめた。ページは limit と skip だけ）
+    // ---- 履歴のページ（ページは limit と skip だけ）
     const all = await history.readHistory(repo, { limit: 50 });
     const first = await activity.commits(repo, { limit: 3 });
     t.ok('commits: 1 ページ目は limit 件・next は次の位置・会話の始まり（session）は付けない',

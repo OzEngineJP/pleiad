@@ -1,4 +1,4 @@
-// OpenCode の上限と再試行の待ち（ADR 0229）を、バックエンドのターン・圧縮で通しで確かめる（偽の OpenCode。課金なし）:
+// OpenCode の上限と再試行の待ちを、バックエンドのターン・圧縮で通しで確かめる（偽の OpenCode。課金なし）:
 // 待っても通らない上限は limited で終える・曖昧な 429 は待ちを出して OpenCode に任せる・待ちが明ければ running に戻る・待ちの間の中断・圧縮の待ち
 import fs from 'node:fs/promises';
 import os from 'node:os';

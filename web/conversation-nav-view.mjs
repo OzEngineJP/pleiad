@@ -1,4 +1,4 @@
-// 会話の移動の画面（docs/design-system.md「会話の移動」、ADR 0063）。
+// 会話の移動の画面（docs/design-system.md「会話の移動」）。
 //   C 最新へ: 末尾から離れたときだけ出る丸いボタン。読んでいる間の新着は青い丸、走っている間は弧
 //   キーボード: 会話にフォーカスがあるとき Alt+↑ / Alt+↓ で前後の自分の発言、End で最新へ
 //   地図（web/conversation-rail.mjs）へ、発言の並び・位置・いまの発言を渡す
@@ -17,7 +17,7 @@ import { userPieces, piecesText } from './conversation-nav.mjs';
 /** 末尾からこの距離（px）以上離れたときだけ「最新へ」を出す（末尾の目印が、会話欄の下端からこの距離の内に見えなくなったとき） */
 const AWAY = 120;
 /** 目印から会話欄の下端までの余白（#log の下の余白。広い画面 24px・狭い画面 12px）。これを引いて、スクロール量の 120px にそろえる。
- *  会話欄の下端に重ねた入力欄の高さ（bottomInset。ADR 0266）は、余白に足されるので一緒に引く */
+ *  会話欄の下端に重ねた入力欄の高さ（bottomInset）は、余白に足されるので一緒に引く */
 const END_GAP_WIDE = 24;
 const END_GAP_NARROW = 12;
 /** 上端から見て、この位置より上に始まった発言を「いまの発言」とする */
@@ -300,7 +300,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
     },
     /** 走っているか（弧を出すか）が変わった */
     syncRunning() { const now = isRunning(); if (now !== running) { running = now; schedule(); } },
-    /** 会話欄の下端に重ねた入力欄の高さ（px。ADR 0266）。#log の下の余白に足した分だけ、末尾の判定をずらす */
+    /** 会話欄の下端に重ねた入力欄の高さ（px）。#log の下の余白に足した分だけ、末尾の判定をずらす */
     setBottomInset(px) { if (px !== bottomInset) { bottomInset = px; watchEnd(); } },
     goTo, neighbour, currentIndex, scrollToRow, schedule, invalidate,
     /** 発言の並びと、最後に測った位置（top）。地図の点用 */

@@ -15,7 +15,7 @@ import dev.pleiad.app.remote.NotifySettings
 import dev.pleiad.app.remote.NotifySink
 
 /**
- * Turns the planner's [NotifyAction]s into Android notifications (ADR 0086, docs/design.md「通知」).
+ * Turns the planner's [NotifyAction]s into Android notifications (docs/design.md「通知」).
  *
  * Texts are built here in the app's language from what the host sent (kind, host name, conversation name): the title
  * is the conversation name, the body says what happened (never message text), the sub-text is the host name — so a
@@ -23,7 +23,7 @@ import dev.pleiad.app.remote.NotifySink
  * allowed it (VISIBILITY_PRIVATE and a generic public version). Two channels: "needs attention" (high) for approvals,
  * questions and failures, and "finished" (default). All notifications of one host form one group; the bundle is the
  * group's summary. Tapping opens the conversation: pleiad://open?h=<hostId>&s=<sessionId> (a bundle opens the newest
- * one). A device waiting on the host's approval window (ADR 0248) keeps title=event / body="device x waits" and has no
+ * one). A device waiting on the host's approval window keeps title=event / body="device x waits" and has no
  * buttons; tapping opens the host list.
  */
 class NotifyPresenter(private val ctx: Context) : NotifySink {

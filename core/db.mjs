@@ -1,4 +1,4 @@
-// データ置き場の SQLite（pleiad.db）。件数・会話の長さとともに増える記録の置き場（ADR 0115）。
+// データ置き場の SQLite（pleiad.db）。件数・会話の長さとともに増える記録の置き場。
 //
 // 1 ファイル・WAL。書くのは変わった行だけで、記録の件数が増えても 1 回の書き込みは重くならない。
 // node:sqlite は同期 API。呼び出し側（store・usage・agent-tasks・conversations）は自分の直列化の中で呼ぶ。
@@ -177,9 +177,9 @@ CREATE TABLE IF NOT EXISTS waiting_cards (
 CREATE INDEX IF NOT EXISTS waiting_cards_origin ON waiting_cards (origin);
 `;
 /**
- * 会話の ToDo（ADR 0342）。持ち主は scope_kind・scope_id（今は 'session' と会話の ID だけ。後でプロジェクト・外のツールの
+ * 会話の ToDo。持ち主は scope_kind・scope_id（今は 'session' と会話の ID だけ。後でプロジェクト・外のツールの
  * 課題にも広げられるように、会話の列にはしない）。after は先に終える項目の ID の配列、links は成果物のリンクの配列（どちらも JSON）。
- * external は担当・人の返事待ち・委譲との結び付けの JSON（ADR 0344）。todo_scopes は持ち主ごとの版（rev。書くたびに 1 つ上げ、ifRev の照合に使う）
+ * external は担当・人の返事待ち・委譲との結び付けの JSON。todo_scopes は持ち主ごとの版（rev。書くたびに 1 つ上げ、ifRev の照合に使う）
  */
 export const TODOS_SQL = `
 CREATE TABLE IF NOT EXISTS todos (
@@ -222,7 +222,7 @@ export const REQUIRED_TABLES = ['sessions', 'session_fields', 'context_entries',
 /**
  * 開く。既にある DB を開くだけで、無ければ投げる（形式 2 の置き場で DB が消えているときに、空の DB を作って起動しない）。
  * 新しい DB を作るときだけ create: true（表と user_version を書く）。readOnly は別のプロセス（テスト・調査）から中身を読むとき。
- * 書き込みの接続は WAL・synchronous=NORMAL（アプリが落ちても確定した書き込みは残り、DB は壊れない。OS ごと落ちたときだけ直前の数件が戻りうる。ADR 0115）。
+ * 書き込みの接続は WAL・synchronous=NORMAL（アプリが落ちても確定した書き込みは残り、DB は壊れない。OS ごと落ちたときだけ直前の数件が戻りうる）。
  * busy_timeout は数百 ms: データ置き場はプロセス単位で排他する（core/data-lock.mjs）ので、待つ相手は調査・テストの短い接続だけ
  */
 export function openRaw(file, { readOnly = false, create = false } = {}) {
@@ -489,7 +489,7 @@ export function usageTable(db) {
     recent(backend, since) {
       return prepared(db, 'SELECT data FROM usage_records WHERE backend = ? AND at >= ? ORDER BY seq').all(backend, since).map(row => JSON.parse(row.data));
     },
-    /** 会話ごとの記録（bot ごと・スレッドごとの合計。ADR 0109）。sessionIds の会話の、at が since 以後のもの（作った順）。sessionId を持たない古い記録は載らない */
+    /** 会話ごとの記録（bot ごと・スレッドごとの合計）。sessionIds の会話の、at が since 以後のもの（作った順）。sessionId を持たない古い記録は載らない */
     forSessions(sessionIds, since = 0) {
       const out = [];
       for (let i = 0; i < sessionIds.length; i += 400) {
@@ -558,7 +558,7 @@ export function memoryStateTable(db) {
   };
 }
 
-// ---- bot の頭の中（思考の流れ・気がかり。ADR 0126）。思考の流れは心拍ごとに 1 行、気がかりは 1 件 1 行 ----------------
+// ---- bot の頭の中（思考の流れ・気がかり）。思考の流れは心拍ごとに 1 行、気がかりは 1 件 1 行 ----------------
 // 思考の流れ brain_stream: 書くのは追記だけ（読むのは bot ごとの末尾と画面の一覧）。bot ごとに古い行を落とす（prune）ので、件数が際限なく増えない。
 // 気がかり brain_loops: (bot_id, id) の 1 行。開いているものは 1 体 12 件までに抑える（core/brain/store.mjs）。
 export function brainTable(db) {
@@ -618,7 +618,7 @@ export function brainTable(db) {
   };
 }
 
-// ---- bot の予約（自分で予約した時刻に起きる。ADR 0140）。1 件 1 行。待っているものは 1 体 20 件まで、終わったものは 7 日で消す（core/brain/wakes.mjs） ----
+// ---- bot の予約（自分で予約した時刻に起きる）。1 件 1 行。待っているものは 1 体 20 件まで、終わったものは 7 日で消す（core/brain/wakes.mjs） ----
 export function wakeTable(db) {
   ensureLateTables(db);
   const row = (r) => ({ ...JSON.parse(r.data), id: r.id, botId: r.bot_id, status: r.status, at: r.at });
@@ -664,7 +664,7 @@ export function conversationTable(db) {
   };
 }
 
-// ---- 消した会話のネイティブの id（ADR 0147）。1 つのネイティブの会話 1 行 ------------------------------------
+// ---- 消した会話のネイティブの id。1 つのネイティブの会話 1 行 ------------------------------------
 // 送った会話を消しても、ネイティブの会話（Claude の transcript・Codex の rollout など）は残す。残ったものが一覧に
 // ネイティブだけの行として戻ってこないよう、消した会話が持っていたネイティブの id を覚えて一覧から隠す（core/conversations.mjs の wrapBackend）
 export function deletedNativeTable(db) {
@@ -681,13 +681,13 @@ export function deletedNativeTable(db) {
   };
 }
 
-// ---- 通知の一覧（受信箱。ADR 0149）。1 件 1 行。件数・日数の上限は core/notifications.mjs（NOTIFICATION_MAX・NOTIFICATION_KEEP_MS） ----
+// ---- 通知の一覧（受信箱）。1 件 1 行。件数・日数の上限は core/notifications.mjs（NOTIFICATION_MAX・NOTIFICATION_KEEP_MS） ----
 // 欠けても失った記録は無い（飛び先の会話・投稿の側が正本）ので後から足す表（LATE_TABLES_SQL）。形式番号は上げない
 const NOTIFICATION_COLUMNS = 'seq, id, dedupe_key, kind, at, session_id, channel_id, read_at, resolved_at, data';
 /** 続いている状態の行の dedupe_key の頭（core/notifications.mjs の standing） */
 export const STANDING_PREFIX = 'standing:';
 const notificationRow = (r) => ({ seq: Number(r.seq), id: r.id, dedupeKey: r.dedupe_key, kind: r.kind, at: r.at, sessionId: r.session_id, channelId: r.channel_id, readAt: r.read_at, resolvedAt: r.resolved_at, data: JSON.parse(r.data) });
-// ---- 入力欄の書きかけ（スレッドの欄。ADR 0157 の F35）。持ち主（スレッド）ごとに 1 行。ほかの端末でも続きを書ける ----
+// ---- 入力欄の書きかけ（スレッドの欄）。持ち主（スレッド）ごとに 1 行。ほかの端末でも続きを書ける ----
 export function draftTable(db) {
   ensureLateTables(db);
   return {
@@ -700,7 +700,7 @@ export function draftTable(db) {
   };
 }
 
-// ---- 会話の ToDo（ADR 0342）。1 項目 1 行。並び・依存・循環の検査は core/todos.mjs ----
+// ---- 会話の ToDo。1 項目 1 行。並び・依存・循環の検査は core/todos.mjs ----
 const parseJson = (text, fallback) => { try { return JSON.parse(text) ?? fallback; } catch { return fallback; } };
 const todoRow = r => ({ id: r.id, text: r.text, status: r.status, order: r.ord, after: parseJson(r.after, []), links: parseJson(r.links, []),
   external: r.external ? parseJson(r.external, null) : null, by: r.created_by ? parseJson(r.created_by, null) : null,
@@ -888,7 +888,7 @@ export function mcpProcessTable(db, { limit = 256 } = {}) {
   };
 }
 
-// ---- 承認・質問のカード（runtime.waiting の控え。ADR 0270 段 3 の ②）------------------------------------
+// ---- 承認・質問のカード（runtime.waiting の控え）------------------------------------
 // 続きに要る状態だけを持つ。答えを待つ約束は保持役の子の控え（jsonrpc・claude-control）から作り直す。
 // 件数は「答えていないカード」の数だけで、決着すると消える。カードの入力は大きくても切り詰める（core/server.mjs の compactWaitingPayload）。
 // 欠けても失った記録は無い（起動で拾えなかったカードは、取り下げとして会話へ届ける）ので後から足す表。形式番号は上げない

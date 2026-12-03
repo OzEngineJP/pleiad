@@ -1,4 +1,4 @@
-// 子の会話のモーダルの中断ボタン（web/work-stop.mjs。ADR 0317）: 出す条件・押せるか・押すと何を送るか。
+// 子の会話のモーダルの中断ボタン（web/work-stop.mjs）: 出す条件・押せるか・押すと何を送るか。
 //   見た目と、押して本当に止まるかは実ブラウザーの tests/browser/work-dialog-stop.mjs が見る
 import { workStop } from '../../web/work-stop.mjs';
 

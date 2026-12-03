@@ -42,7 +42,7 @@ const cwd = process.cwd();
 const configDir = process.env.CLAUDE_CONFIG_DIR;
 const transcript = configDir ? path.join(configDir, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), `${sessionId}.jsonl`) : null;
 const gateDir = process.env.AGENT_HOST_FAKE_GATE_DIR;
-// SDK が渡す MCP の設定（--mcp-config <JSON または ファイルのパス>。HTTP の Pleiad の口の URL とヘッダー。ADR 0284 でパス渡しになった）
+// SDK が渡す MCP の設定（--mcp-config <JSON または ファイルのパス>。HTTP の Pleiad の口の URL とヘッダー。でパス渡しになった）
 const mcpConfig = (() => {
   const i = argv.indexOf('--mcp-config');
   if (i < 0) return {};
@@ -319,7 +319,7 @@ function onControlRequest(m) {
         try {
           const cfg = JSON.parse(fs.readFileSync(process.env.FAKE_CLAUDE_MODELS_FILE, 'utf8'));
           const tok = process.env.CLAUDE_CODE_OAUTH_TOKEN || '';
-          // トークンが無ければ、専用フォルダ（CLAUDE_CONFIG_DIR）の資格情報の accessToken を 'cred:<accessToken>' の鍵にする（登録したアカウント。ADR 0353）
+          // トークンが無ければ、専用フォルダ（CLAUDE_CONFIG_DIR）の資格情報の accessToken を 'cred:<accessToken>' の鍵にする（登録したアカウント）
           const key = tok || ownDirKey();
           account = cfg.accounts?.[tok] ?? {};
           const picked = key ? (cfg.tokens?.[key] ?? (tok ? cfg.default : (cfg.login ?? cfg.default))) : (cfg.login ?? cfg.default);

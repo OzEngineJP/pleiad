@@ -1,4 +1,4 @@
-// attachments.*: 貼り付けた HTML の画像を、ホストが取りに行って添付の置き場へ置く（core/image-import.mjs、docs/adr/0141）。
+// attachments.*: 貼り付けた HTML の画像を、ホストが取りに行って添付の置き場へ置く（core/image-import.mjs）。
 // 画面（人の貼り付け）だけが呼ぶ。外へ取りに行く口なので MCP・CLI には出さない（AI に任意の URL を取りに行かせない）。
 // リモートの窓・モバイル・ブラウザー版の画面も同じ WS の口で使える（画面の fetch は CORS で読めず、Electron の main はリモートでは使えない）。
 import { z } from 'zod';

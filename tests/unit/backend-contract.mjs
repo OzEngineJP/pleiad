@@ -17,7 +17,7 @@ import { ROOT } from '../lib/server.mjs';
 // 現役のエージェント（試験用の fake を除く）
 const ACTIVE = REGISTERABLE_AGENT_IDS;
 
-// 性質（能力ではない。ADR 0274）ごとの契約の試験（tests/run.mjs の suite 名）。性質を足すときはここにも足す
+// 性質（能力ではない）ごとの契約の試験（tests/run.mjs の suite 名）。性質を足すときはここにも足す
 const TRAIT_CONTRACTS = {
   effortInModelId: ['effort', 'devin-models', 'server-devin'],
   instructionsAtStart: ['bot-dispatch'],

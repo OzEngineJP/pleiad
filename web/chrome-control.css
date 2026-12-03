@@ -1,5 +1,5 @@
 /* エージェントの Chrome の窓の一時停止中の帯・映像の上の押した位置の輪・会話の引き継ぎの行
-   （docs/design-system.md「Chrome の窓」、ADR 0148・0154）。色は面（surface）・文字（ink）・塗り・青の線（--line-blue）だけ。枠線は使わない。
+   （docs/design-system.md「Chrome の窓」）。色は面（surface）・文字（ink）・塗り・青の線（--line-blue）だけ。枠線は使わない。
    動きは --dur・--ease-out（動きを減らす設定では --dur が 0 で、入れ替えだけ） */
 
 .cc-btn{display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r-pill);white-space:nowrap;height:24px;padding:0 10px;font-size:var(--fs-xs)}

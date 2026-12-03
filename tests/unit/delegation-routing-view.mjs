@@ -76,7 +76,7 @@ async function japaneseCases(t) {
     { candidate: 'antigravity:gemini-3.8-flash-high', backend: 'antigravity', model: 'gemini-3.8-flash-high', tiers: ['t1', 't2'], usable: true, windows: [] },
     { candidate: 'codex:gpt-6-sol', backend: 'codex', model: 'gpt-6-sol', tiers: ['t3'], usable: true, windows: [] },
     { candidate: 'claude:sonnet', backend: 'claude', model: 'sonnet', tiers: ['t2', 't3'], usable: true, deferred: true, reason: 'quota_high', windows: [] },
-    // アカウントを登録したエージェントの候補は、アカウント 1 つの単位（ADR 0264）
+    // アカウントを登録したエージェントの候補は、アカウント 1 つの単位
     { candidate: 'claude:opus', backend: 'claude', model: 'opus', tiers: ['t4'], usable: true, deferred: true, reason: 'quota_high', scoped: true, account: '', accountLabel: 'main',
       windows: [{ label: '週次', usedPercent: 90 }] },
     { candidate: 'claude@work:opus', backend: 'claude', model: 'opus', tiers: ['t4'], usable: true, scoped: true, account: 'work', accountLabel: 'work',
@@ -114,7 +114,7 @@ async function japaneseCases(t) {
   const pinned = { mode: 'pinned', kind: 'implement', difficulty: null, tier: null, target: { backend: 'codex', model: null }, skipped: [] };
   assert.equal(routingLine(pinned, names), '実装 → Codex');
   assert.equal(routingLine({ ...pinned, target: { backend: 'codex', model: 'gpt-6-sol' } }, names), '実装 → Codex gpt-6-sol');
-  // 依頼元が子の設定を替えた（ADR 0134）: 行き先は新しい委譲先で、元の委譲先を添える。自動でも飛ばした候補の一言は出さない（替える前の選び方なので）
+  // 依頼元が子の設定を替えた: 行き先は新しい委譲先で、元の委譲先を添える。自動でも飛ばした候補の一言は出さない（替える前の選び方なので）
   const changed = { by: 'parent', at: '2026-10-04T00:00:00.000Z', from: { backend: 'claude', model: 'sonnet' }, count: 1 };
   assert.equal(routingLine({ ...pinned, target: { backend: 'codex', model: 'gpt-6-sol' }, changed }, names), '実装 → Codex gpt-6-sol · 依頼元が変更（元: Claude Code Sonnet）');
   assert.equal(routingLine({ ...routing, changed }, names), '実装・中 → Codex gpt-6-sol · 依頼元が変更（元: Claude Code Sonnet）');
@@ -126,7 +126,7 @@ async function japaneseCases(t) {
   assert.ok(pinnedView.facts.some(({ value }) => value.endsWith('pleiad')));
   t.ok('固定の委譲の内訳は委譲先・承認モード・作業場所を持つ', true);
 
-  // 委譲の子の自動圧縮の閾値と内訳（ADR 0166）。タスクの記録の compaction を内訳に 1 行で出す
+  // 委譲の子の自動圧縮の閾値と内訳。タスクの記録の compaction を内訳に 1 行で出す
   const compaction = { threshold: 171000, base: 71003, source: 'own', headroom: 100000 };
   assert.equal(compactionLine(compaction), '171k（固定 71k + 空き 100k） · 固定はこの子の最初のリクエストの大きさ');
   assert.equal(compactionLine({ ...compaction, source: 'default', base: 70000, threshold: 170000 }), '170k（固定 70k + 空き 100k） · 固定はまだ測った値が無いので見積もり');
@@ -150,7 +150,7 @@ async function japaneseCases(t) {
 }
 
 /**
- * 設定 › 委譲のレベルの候補のアカウント（ADR 0264）。候補の名前「Sonnet · personal」・そのアカウントだけの使用量・
+ * 設定 › 委譲のレベルの候補のアカウント。候補の名前「Sonnet · personal」・そのアカウントだけの使用量・
  * 使えないアカウントの「ログインし直す」と、入力欄と共通の面での候補の変更・追加。
  */
 async function accountPanel(t) {

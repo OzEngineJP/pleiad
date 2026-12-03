@@ -1,4 +1,4 @@
-// 会話の PR をサーバー越しに（fake + 偽の gh。ADR 0206）。
+// 会話の PR をサーバー越しに（fake + 偽の gh）。
 // 会話が gh pr create した PR を会話ごとに覚える・gitPrs（states: false は番号だけ・既定は gh の状態つき）・
 // 委譲した子の会話の PR が親の一覧に child: true で合流する・今から作る PR だけ（子の昔の PR は戻さない）・知らない会話は空、を確かめる。
 import fs from 'node:fs/promises';

@@ -1,6 +1,6 @@
 // i18n-dynamic: agent:brain.loop.
 // i18n-dynamic: agent:brain.reason.
-// 心拍（ADR 0126）。bot ごとのタイマーで小さく起き続け、ほとんどは「静か」の 1 行だけ残す。大事なときだけ安いモデルを呼び、賢いモデルへ引き継ぐ。
+// 心拍。bot ごとのタイマーで小さく起き続け、ほとんどは「静か」の 1 行だけ残す。大事なときだけ安いモデルを呼び、賢いモデルへ引き継ぐ。
 // ① コードのふるい → ② 安いモデル（内部呼出し・道具なし）→ ③ 賢いモデル（bot の会話で投稿・作業）。
 //
 // 守っていること（安全の制限。型は決めない: 何を考えるか・いつ話すかは bot が決める）:
@@ -147,7 +147,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     if (!base) throw new Error(`pulse backend unavailable: ${backendId}`);
     const cwd = os.homedir();
     const own = backendId === bot.backend;
-    // 互換の接続先を選んだ bot は、心拍も同じ接続先で動く（ADR 0359。アカウントは使わない）。引けない（消した・確認に失敗した等）ときは投げて止める（公式へ落とさない）
+    // 互換の接続先を選んだ bot は、心拍も同じ接続先で動く（アカウントは使わない）。引けない（消した・確認に失敗した等）ときは投げて止める（公式へ落とさない）
     const endpointId = own && base.capabilities?.compatEndpoints ? bot.endpoint ?? '' : '';
     const endpoint = endpointId && typeof host.endpointResolve === 'function' ? await host.endpointResolve(endpointId, backendId) : null;
     if (endpointId && !endpoint) throw new Error(`pulse endpoint unavailable: ${endpointId}`);
@@ -167,7 +167,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     if (typeof backend.internalTurn !== 'function' || !capabilityValue(backend.capabilities?.internalCall))
       throw Object.assign(new Error(`pulse backend cannot run isolated internal calls: ${backendId}`), { code: INTERNAL_UNAVAILABLE });
     // 内部呼出し（Issue #180。会話も接続先の履歴も作らない）。
-    // 心拍も bot のアカウントの枠で動く（ADR 0224）。bot 自身の backend（アカウントを選べるもの）で走るときだけ
+    // 心拍も bot のアカウントの枠で動く。bot 自身の backend（アカウントを選べるもの）で走るときだけ
     let out;
     try {
       out = await host.internalCall({ kind: 'pulse', backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}) });

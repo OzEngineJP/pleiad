@@ -1,6 +1,6 @@
 // playwright-cli run-code --filename=tests/browser/preferences.cjs
 // Use a fresh isolated fake,codex server with tests/lib/fake-codex.mjs. Open its authenticated URL first.
-// 入力欄の設定はチップ（web/composer-controls.mjs）。値は data-value / data-backend / data-mode に id で出る。モデルの面は 2 段（1 段目の行 data-key="nav:<段>" → 2 段目の一覧。ADR 0252）
+// 入力欄の設定はチップ（web/composer-controls.mjs）。値は data-value / data-backend / data-mode に id で出る。モデルの面は 2 段（1 段目の行 data-key="nav:<段>" → 2 段目の一覧）
 async page => {
  await page.locator('#settings').click();
  await page.locator('#setupTab').click();

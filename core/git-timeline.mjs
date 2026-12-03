@@ -1,4 +1,4 @@
-// 会話に流れたコマンドの結果から、git でしたことを拾う（ブランチの作成・コミット・PR の作成。docs/design.md「git の動き」、ADR 0085）。
+// 会話に流れたコマンドの結果から、git でしたことを拾う（ブランチの作成・コミット・PR の作成。docs/design.md「git の動き」）。
 // 純関数だけ。エージェントの種類には依らず、ツールの入力の command（Claude の Bash・PowerShell、Codex の commandExecution）か
 // CommandLine（Antigravity の run_command）と、結果の本文だけを見る。構造化されていないので文字列の読み取りになる:
 //   git checkout -b <名前> / git switch -c <名前>    → ブランチの作成（コマンドの引数から）

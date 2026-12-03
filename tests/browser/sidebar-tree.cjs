@@ -12,9 +12,9 @@ async (page, { url = page.url() } = {}) => {
   await page.locator('#backToChat').click({ timeout: 1000 }).catch(() => {});
   await page.locator('#groups [data-side-key^="group:"]').first().waitFor();
   check(await page.locator('#sideOrder').count() === 0, 'one tree without the order switch');
-  // The side has two faces (ADR 0362). The chat face shows only chats: no bots, no routines, no channels.
+  // The side has two faces. The chat face shows only chats: no bots, no routines, no channels.
   check(await page.locator('#faceChats').getAttribute('aria-pressed') === 'true', 'the chat face is shown first');
-  // 「チャット」の見出しは無い（ADR 0362・11）。状態ごとのフォルダーが一番上の段
+  // 「チャット」の見出しは無い（11）。状態ごとのフォルダーが一番上の段
   const groups = page.locator('#groups');
   check(await page.locator('#groups .chsec').count() === 0, 'the chat face has no チャット heading (11)');
   check(await page.locator('#groups .botsec, #groups [data-sec="routines"], #groups [data-sec="channels"]').count() === 0, 'the chat face has no bots, routines or channels');
@@ -22,7 +22,7 @@ async (page, { url = page.url() } = {}) => {
   check(await groups.locator(':scope > .grp .row[data-session]').count() > 0, 'status folders are the top level, rows inside them');
   check(await page.locator('#groups .bot-waits').count() === 0, 'waiting does not get a separate section');
 
-  // No section is trimmed by count (ADR 0260): there is no "N more" / "show less" row anywhere.
+  // No section is trimmed by count: there is no "N more" / "show less" row anywhere.
   check(await page.locator('#groups .row.more, #groups .cs-more').count() === 0, 'no section folds its rows into an N more row');
 
   const inProgress = page.locator('[data-side-key="group:進行中"]');

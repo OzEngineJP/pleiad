@@ -1,4 +1,4 @@
-// 発言の操作（web/message-actions.mjs）・長い発言の畳み（web/fold.mjs）・送った直後の画像の枠（web/attachment-frame.mjs）。ADR 0067
+// 発言の操作（web/message-actions.mjs）・長い発言の畳み（web/fold.mjs）・送った直後の画像の枠（web/attachment-frame.mjs）。
 import { messageMenuPlan, setupMessageMenu, COPIED_MS, aiReportUrl, CHILD_MENU } from "../../web/message-actions.mjs";
 import { frameSize, pendingImageHtml, SLOW_MS } from "../../web/attachment-frame.mjs";
 import { revealFold } from "../../web/fold.mjs";
@@ -41,7 +41,7 @@ export default async function (t) {
     && messageMenuPlan({ kind: "ai" }).find((p) => p.key === "fork").label === "ここから分岐");
   t.ok("分岐できない返答にも報告は出す", keys(messageMenuPlan({ kind: "ai", canFork: false })) === "copy,sep,report");
   t.ok("`!` の行は「入力欄に写す」を足し、編集・再送信は出さない", keys(messageMenuPlan({ kind: "cmd", shell: true })) === "copy,toComposer,fork");
-  // ---- 作業のダイアログの子の会話（ADR 0315 段 3）: 分岐・編集して再送信・再送信を出さず、残りは本体と同じ項目
+  // ---- 作業のダイアログの子の会話: 分岐・編集して再送信・再送信を出さず、残りは本体と同じ項目
   const child = (kind) => messageMenuPlan({ kind, source: kind === "user", ...CHILD_MENU });
   t.ok("子の会話の自分の発言: コピー・原文だけ（分岐・編集して再送信・再送信なし）", keys(child("user")) === "copy,sep,source"
     && child("user").map((p) => p.label).join("|").includes("エージェントに渡した原文を見る"));

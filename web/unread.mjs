@@ -129,7 +129,7 @@ export function createConversationReadState(ports) {
 
 export function watchDisplayedCompletions({ displayed, state }) {
   // 会話 → 描き終えた履歴の時点（loadSession の返事の shownAt。サーバーの時計）。閲覧状況の報告（presence）に載せ、
-  // ホストは通知の一覧をここまでだけ既読にする。読み込みを始めたら消し、描き終えたら付ける（読み込みに失敗した会話は既読にしない。ADR 0347 第 3 段）
+  // ホストは通知の一覧をここまでだけ既読にする。読み込みを始めたら消し、描き終えたら付ける（読み込みに失敗した会話は既読にしない）
   document.addEventListener("visibilitychange", () => {
     displayed.foregroundChanged({ sessionId: state.current, loading: state.loadingSession });
   });

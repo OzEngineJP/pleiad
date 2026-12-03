@@ -1,6 +1,6 @@
-// 作業のダイアログ（モーダル）の子の会話の履歴の読み方を、主の会話の画面にそろえる（ADR 0319 段 6-6 の追補）。
-//   1. 差分の読み直し: syncModalChildHistory は今持っている窓の続きだけを頼む（from・check。ADR 0062）。つないだ結果が画面に描かれる
-//   2. 大きい返事の圧縮（bulk。ADR 0179）: 読み込みを頼む前に取り置きを始めてあるので、返事が出来事より遅れても streamSeq で順に流し直せる（重複も欠けも無い）
+// 作業のダイアログ（モーダル）の子の会話の履歴の読み方を、主の会話の画面にそろえる（-6 の追補）。
+//   1. 差分の読み直し: syncModalChildHistory は今持っている窓の続きだけを頼む（from・check）。つないだ結果が画面に描かれる
+//   2. 大きい返事の圧縮（bulk）: 読み込みを頼む前に取り置きを始めてあるので、返事が出来事より遅れても streamSeq で順に流し直せる（重複も欠けも無い）
 //   3. 画面外の行を省く: style.css の content-visibility は、モーダルの子の実例の筋（.live-child）にも効く。読むだけの筋（readonlyThread）には付けない
 //   4. 目次: モーダルの目次も、開くと窓の手前を全部読む（onOpen）。閉じた実例は読み足さず、つながらないときは窓を読み直す
 // 作業詳細の公開口から読み直し、履歴の面の読み足しは vm で確かめる。
@@ -58,7 +58,7 @@ export default async function (t) {
       state: { waitingCards: new Map() },
       paintDelegateStates: () => {}, elapsedText: () => '',
       get modalToc() { return { refresh: () => order.push("toc") }; },
-      // 描き終えた位置の覚え（閲覧状況の報告の shownAt。ADR 0347 第 3 段）。ここでは順序だけを見るので受け流す
+      // 描き終えた位置の覚え（閲覧状況の報告の shownAt）。ここでは順序だけを見るので受け流す
       noteShown: () => {},
       cmd: async (command, args, opts = {}) => {
         order.push("cmd");

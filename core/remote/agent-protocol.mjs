@@ -1,4 +1,4 @@
-// 端末の AI からの委譲の口 /agent の取り決め（docs/remote.md §4.5、ADR 0146）。ホスト（agent-port.mjs）と端末（agent-link.mjs・
+// 端末の AI からの委譲の口 /agent の取り決め（docs/remote.md §4.5）。ホスト（agent-port.mjs）と端末（agent-link.mjs・
 // ローカルのサーバーの core/remote-delegation.mjs）が同じ定数と検査を使う。純粋な部品だけ。
 import crypto from 'node:crypto';
 
@@ -7,7 +7,7 @@ export const AGENT_PATH = '/agent';
 export const AGENT_PROTO = 1;
 /** AI の依頼として口に出す操作は、委譲の 6 つだけ（任意の操作を呼ぶ道は無い） */
 export const AGENT_OPS = Object.freeze(['delegate', 'status', 'wait', 'send', 'cancel', 'list']);
-/** 端末ごとの上限（ADR 0146）: 動いているタスク・delegate と send の頻度・1 つの便りの大きさ・同時の依頼 */
+/** 端末ごとの上限: 動いているタスク・delegate と send の頻度・1 つの便りの大きさ・同時の依頼 */
 export const AGENT_LIMITS = Object.freeze({ active: 8, perMinute: 20, messageBytes: 256 * 1024, pending: 32, portsPerDevice: 4, pendingPerDevice: 64, viewsPerConn: 4 });
 /** 完了した便りに載せる結果の長さ（ply_task_status の 1 ページと同じ） */
 export const RESULT_PAGE = 16_000;
@@ -54,7 +54,7 @@ export const REMOTE_TASK_FIELDS = Object.freeze([
   { wire: 'telemetry', mirror: ['hostTelemetry', 'hostLockWaiting', 'hostBackground', 'lastActivityAt', 'lastOutputAt', 'activeCommands'] },
 ]);
 
-/** 仮の親の ID。端末の会話の ID はホストに無いので、この形で「祖先」として扱う（ADR 0146） */
+/** 仮の親の ID。端末の会話の ID はホストに無いので、この形で「祖先」として扱う */
 export const REMOTE_OWNER_PREFIX = 'remote:';
 
 export const remoteOwnerId = (deviceId, sessionId) => `${REMOTE_OWNER_PREFIX}${deviceId}:${sessionId}`;
@@ -94,7 +94,7 @@ export function normalizeRequester(value) {
 }
 
 /**
- * 中継する承認の受領証。承認の ID・タスク・道具・入力（質問なら質問の中身も）に結んだ hash（ADR 0082 の受領証の考え）。
+ * 中継する承認の受領証。承認の ID・タスク・道具・入力（質問なら質問の中身も）に結んだ hash。
  * ホストが中継したときに作り、答えに添えて返させる
  */
 export function relayReceipt({ id, taskId, toolName, input, questions, salt }) {

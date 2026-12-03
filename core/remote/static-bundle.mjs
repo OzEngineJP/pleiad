@@ -1,4 +1,4 @@
-// 画面の殻（web/ の静的ファイル一式）を 1 本に束ねる形（docs/remote.md §8.6、ADR 0181）。
+// 画面の殻（web/ の静的ファイル一式）を 1 本に束ねる形（docs/remote.md §8.6）。
 // ホスト（core/static-bundle.mjs）が作り、端末のプロキシ（device-proxy.mjs・Android の DeviceProxy.kt・iOS の DeviceProxy.swift）が
 // 保存して、窓の静的ファイルの要求に自分で答える。版（key）が変わったときだけ取り直す。
 //
@@ -10,7 +10,7 @@
 //
 // 取り方: GET /static-bundle?have=<持っている key>（accept-encoding: gzip）
 //   have が今の key と同じ → 304（本文なし）。違う・無い → 200 と束。accept-encoding に gzip があれば content-encoding: gzip で縮める
-//   （/bulk/ の大きい返事と同じ決まり。core/bulk-replies.mjs、ADR 0179）。応答ヘッダー x-pleiad-bundle-key は今の key
+//   （/bulk/ の大きい返事と同じ決まり。core/bulk-replies.mjs）。応答ヘッダー x-pleiad-bundle-key は今の key
 //   この口が無い古いホストは 404 を返す。端末はそのとき今までどおり 1 本ずつホストへ流す
 import crypto from 'node:crypto';
 import { BUNDLE_FORMAT } from '../../web/remote/browser-wire.mjs';

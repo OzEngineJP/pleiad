@@ -1,4 +1,4 @@
-// 離れた端末への通知の暗号（docs/remote.md §11-5、ADR 0086）。
+// 離れた端末への通知の暗号（docs/remote.md §11-5）。
 //
 // ホストは通知の中身（種類・ホスト名・会話 ID・会話名・時刻・通し番号）を、端末ごとの通知鍵（端末が作った 32 バイト。
 // ペアリング済みの E2E の線でホストへ登録する）で暗号化し、中継へ渡す。中継は deviceId 宛てに流すだけで、中身は読めない。
@@ -19,7 +19,7 @@ export const BLOB_BYTES = NONCE_BYTES + PLAIN_BYTES + TAG_BYTES;
 export const KEY_BYTES = 32;
 const AAD_PREFIX = 'pleiad-notify/1\n';
 
-/** 通知の種類。device は新しい端末が PC の画面の承認を待っている（ADR 0248）。cancel は出ている通知を消す（取り消しも同じ線で送る）。 */
+/** 通知の種類。device は新しい端末が PC の画面の承認を待っている。cancel は出ている通知を消す（取り消しも同じ線で送る）。 */
 export const KINDS = Object.freeze(['approval', 'question', 'device', 'failed', 'done', 'scheduleMissed', 'cancel']);
 /** cancel の対象: approval = 承認・質問が決着した（id 指定可）、seen = 完了・失敗をどこかで見た、device = 端末の追加の申し込みが決着した（id）。 */
 export const CANCELS = Object.freeze(['approval', 'seen', 'device']);

@@ -1,4 +1,4 @@
-// pleiad CLI の起動口と配り方（ADR 0090）。LLM は呼ばない。
+// pleiad CLI の起動口と配り方。LLM は呼ばない。
 //   - PATH の先頭に bin/ を足す（Windows の Path のキー・重ねて足さない）
 //   - 外の AI に渡す MCP の設定の形（Electron なら ELECTRON_RUN_AS_NODE・既定でないデータ置き場なら AGENT_HOST_DATA・claude mcp add の形）
 //   - 起動口の改行（sh は LF、.cmd は CRLF）と、デスクトップ版の同梱（electron-builder.yml の files）

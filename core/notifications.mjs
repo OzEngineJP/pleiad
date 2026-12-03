@@ -1,4 +1,4 @@
-// 通知の一覧（受信箱。ADR 0149）。通知ボタンの面に出す「あなたに向けた出来事」を、サーバーの DB（notifications 表。core/db.mjs）に残す。
+// 通知の一覧（受信箱）。通知ボタンの面に出す「あなたに向けた出来事」を、サーバーの DB（notifications 表。core/db.mjs）に残す。
 //
 // 載せる種類は 4 つだけ:
 //   wait    … あなた待ち（承認・質問）。決着したら resolvedAt が付き、既読になる（「承認済み」と弱く出す）
@@ -10,11 +10,11 @@
 // 規則:
 //   - 書く側は同じ出来事を何度渡してもよい（dedupeKey が同じなら載せない）。完了は `done:<会話>:<completedAt>`・あなた待ちは `wait:<承認の id>`・メンションは `mention:<投稿の id>`
 //   - いま見ている会話で起きたものは、最初から既読で載せる（viewing。その会話を描き終えて見ている画面があるときだけ。core/notify/presence.mjs の showing）
-//   - 会話を見た既読（viewSession）は、画面が実際に表示した位置（upTo）までにする。読み込み中・読み込みに失敗した画面の報告では進めない（ADR 0347 第 3 段）
+//   - 会話を見た既読（viewSession）は、画面が実際に表示した位置（upTo）までにする。読み込み中・読み込みに失敗した画面の報告では進めない
 //   - 既読は通知ごと（readAt）。会話の既読（readAt・markRead）とチャンネルの既読（channels.markRead）が進むと、対応する通知も既読になる（markSession・markChannel）
 //   - 上限: 未解決の待ちを除き NOTIFICATION_MAX 件・NOTIFICATION_KEEP_MS（古い方から捨てる。既読を先に）。会話を消す・チャンネルをアーカイブすると、その行も消す
 //   - あなた待ちの承認はメモリにしか無く、再起動で消える。起動時に、決着していないあなた待ちを 'cancelled' で決着させる（settleAllWaiting）
-//   - 続いている状態のあなた待ち（standing。同期で届いた変更の受け入れ待ち（ADR 0250）・同期の鍵を待つ PC）は 1 つの名前に 1 行だけ。dedupeKey は `standing:<名前>:<版>`。
+//   - 続いている状態のあなた待ち（standing。同期で届いた変更の受け入れ待ち・同期の鍵を待つ PC）は 1 つの名前に 1 行だけ。dedupeKey は `standing:<名前>:<版>`。
 //     版（いちばん新しく届いた時刻）が進めば前の行を消して未読で載せ直し、件数だけ変われば同じ行の件数を直す。0 件になれば消す。起動時の決着から外す
 //
 //   createNotifications({ dataDir, emit, now }) → Notifications
@@ -33,7 +33,7 @@
 //                ask?: 'approval' | 'question' | 'device' | 'syncInbox' | 'syncApproval' | 'syncRecovery' | 'syncRestarted', count?, title?,
 //                channelName?, home?: true（一時チャット）, threadTitle? }
 //     target.settings: 開く設定の面（'plus' / 'remote'）
-//   ask: 'device' は新しい端末が PC の画面の承認を待っている（ADR 0248。dedupeKey は `wait:device:<申し込みの id>`、title は端末の名前、
+//   ask: 'device' は新しい端末が PC の画面の承認を待っている（dedupeKey は `wait:device:<申し込みの id>`、title は端末の名前、
 //   target.settings は 'remote'）
 import crypto from 'node:crypto';
 import { openData } from './data-schema.mjs';
@@ -176,7 +176,7 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
 }
 
 /**
- * ターンの終わりを会話の状態から作る材料。bot の会話は完了を載せず（失敗だけ）、隠れた会話・委譲の子は載せない（今の通知の規則。ADR 0109・0127）。
+ * ターンの終わりを会話の状態から作る材料。bot の会話は完了を載せず（失敗だけ）、隠れた会話・委譲の子は載せない（今の通知の規則）。
  * 載せるなら 'done' | 'failed'、載せないなら null
  */
 export function completionKind({ outcome, bot = null, delegation = null, hiddenKinds = new Set(), channelPost = null }) {

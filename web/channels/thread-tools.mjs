@@ -1,4 +1,4 @@
-// スレッドの bot の返事の下に畳んで付ける「作業ログ」（ADR 0117）。独り言・終わりの報告の文と、道具の行（Chats と同じ部品。web/tool-bundle.mjs の Bundle・web/render.mjs の renderToolCall）。
+// スレッドの bot の返事の下に畳んで付ける「作業ログ」。独り言・終わりの報告の文と、道具の行（Chats と同じ部品。web/tool-bundle.mjs の Bundle・web/render.mjs の renderToolCall）。
 // 材料は bot の会話の履歴（loadSession）。スレッドの投稿は進捗の文と提示だけを持つので、そのターンの道具の呼び出しは会話から引く:
 //   ターンの投稿（turn.sessionId）の at から、同じ会話の次のターンの投稿の at までの間の AI の発言の toolCalls。
 // 走っているターンは履歴にまだ無いので、出来事（loadSession の live が返す stream.events）を stream-messages.mjs で畳んで後ろに足す。
@@ -54,7 +54,7 @@ function inWindow(m, { from, to }) {
 }
 
 /**
- * 窓の中の作業ログ（ADR 0117。返事の下に畳んで残す）: 返事の本文（reply）以外の AI の文（道具の前の独り言・終わりの報告）と、道具の呼び出しを発言の順に。
+ * 窓の中の作業ログ（返事の下に畳んで残す）: 返事の本文（reply）以外の AI の文（道具の前の独り言・終わりの報告）と、道具の呼び出しを発言の順に。
  * 発言の文が返事で終わる（Antigravity は 1 ターンの文を 1 つの発言に続けて書く）なら、その前の部分だけを入れる。続く呼び出しは 1 つにまとめる。
  * @returns {({ kind: 'text', text: string } | { kind: 'calls', calls: object[] })[]}
  */

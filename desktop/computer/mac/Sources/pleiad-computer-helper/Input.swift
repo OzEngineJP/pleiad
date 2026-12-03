@@ -1,4 +1,4 @@
-// 入力（ADR 0173 §3）。CGEvent を HID の段（.cghidEventTap）へ送る。座標はグローバルの point。
+// 入力。CGEvent を HID の段（.cghidEventTap）へ送る。座標はグローバルの point。
 // 押したままのキー（コード）とボタンを覚え、releaseAll で押したものだけを離す。押している修飾キーは、送るすべての event の flags に載せる。
 // 文字は keyboardSetUnicodeString で送る。日本語の入力ソース（かな）が選ばれていると変換中の文字列に取り込まれるので、打つ間だけ ASCII の入力ソースへ切り替える。
 #if canImport(AppKit) && canImport(ScreenCaptureKit)

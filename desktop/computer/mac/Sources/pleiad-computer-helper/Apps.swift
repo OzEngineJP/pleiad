@@ -1,4 +1,4 @@
-// アプリの特定と起動（ADR 0173 §4）。ここは事実（pid・bundle id・.app のパス・名前）だけを返し、
+// アプリの特定と起動。ここは事実（pid・bundle id・.app のパス・名前）だけを返し、
 // AppInfo の id・Pleiad 自身の判定・名前の検索の点数は main（desktop/computer/mac-apps.cjs）が付ける。
 #if canImport(AppKit) && canImport(ScreenCaptureKit)
 import AppKit

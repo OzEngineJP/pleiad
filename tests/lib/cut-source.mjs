@@ -1,6 +1,6 @@
 // web/ のソースの文字列から、関数や塊を切り出して vm へ入れるテストの共通の道具。
 // 進行中のターンの部分は web/live-turn.mjs の createLiveTurn の中、履歴の面は web/history-pane.mjs の createHistoryPane の中、
-// 筋への置き方などは web/conversation-view.mjs の createConversationView の中にある（ADR 0319 段 6-3・6-4・6-5）。字下げされているので、閉じの `}` は関数の行と同じ字下げで探す。
+// 筋への置き方などは web/conversation-view.mjs の createConversationView の中にある（-3・6-4・6-5）。字下げされているので、閉じの `}` は関数の行と同じ字下げで探す。
 // 字下げが無い関数（client.mjs の最上位）では今までと同じ切り方になる。
 import fs from "node:fs";
 import vm from "node:vm";

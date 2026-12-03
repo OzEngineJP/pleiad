@@ -1,4 +1,4 @@
-// ply_shell の渡し方（ADR 0227 §1・§3）。LLM は呼ばない。
+// ply_shell の渡し方。LLM は呼ばない。
 //   - OpenCode: ply_shell は聞かない。エージェントのシェルを切る会話は bash を全面拒否（一覧から外れる）。規則の印も変わる
 //   - Claude: ply_shell を MCP に足し、聞かない。切る会話は Bash・PowerShell を disallowedTools に入れ、使い方の指示を足す
 //   - サーバー（fake）: 設定 shellTool で切り替わる・run が走る・start のジョブが裏の一覧に出て人が止められる・終わりを会話へ知らせる・
@@ -38,7 +38,7 @@ export default async function (t) {
     let options, mcpConf = {};
     const restore = setClaudeSdkForTest({ executable: () => 'fake-claude', query: ({ options: received }) => {
       options = received;
-      // HTTP の MCP は options.mcpServers に置かず、--mcp-config に渡す 0600 のファイルに載る（トークンを argv に出さない。ADR 0284）。
+      // HTTP の MCP は options.mcpServers に置かず、--mcp-config に渡す 0600 のファイルに載る（トークンを argv に出さない）。
       // ファイルはターンの終わりに消すので、走っている最中に読む
       const conf = received?.extraArgs?.['mcp-config'];
       mcpConf = conf ? JSON.parse(fss.readFileSync(conf, 'utf8')).mcpServers ?? {} : {};

@@ -1,4 +1,4 @@
-// 入力欄の `!`（シェルの行。core/shell-runs.mjs・core/host-shell.mjs、ADR 0054）。LLM は呼ばない。
+// 入力欄の `!`（シェルの行。core/shell-runs.mjs・core/host-shell.mjs）。LLM は呼ばない。
 //   - ホストで走らせる: 出力を流す・終了コード・止める・上限（短くして試す）・同じ runId は 2 度走らせない
 //   - 渡し方: 次のターンで CLI の `!` と同じ 2 行を渡す（Claude は shouldQuery: false）。渡したら終了コードを控え、開き直した履歴に付ける
 //   - エージェントが走らせる会話（Codex）: 履歴の userShell を kind: 'shell' に、最後の人の発言より後は「まだ渡していない」
@@ -150,7 +150,7 @@ export default async function (t) {
     t.ok('Codex: 止めた分は「止めました」（終了コード・定型の文を出さない）', messages[3].stopped === true && messages[3].exitCode === null && messages[3].stdout === null, JSON.stringify(messages[3]));
   }
 
-  // ---- 行ごとの「渡さない」（ADR 0055）: 走っている間・終わった後に切り替える・渡す行から外す・渡さないまま残す
+  // ---- 行ごとの「渡さない」: 走っている間・終わった後に切り替える・渡す行から外す・渡さないまま残す
   {
     const store = fakeStore();
     const events = [];
@@ -246,7 +246,7 @@ export default async function (t) {
         && frames[1].shouldQuery === false && frames[1].message.content === '<bash-stdout>abc</bash-stdout><bash-stderr></bash-stderr>'
         && frames[2].message.content === 'next' && frames[2].shouldQuery === undefined, JSON.stringify(frames.map(f => [f.message?.content, f.shouldQuery])));
 
-      // 「渡さない」の行（ADR 0055）は Claude に渡らない
+      // 「渡さない」の行は Claude に渡らない
       const store = fakeStore();
       store.data.c1 = { shellPending: [
         { runId: 'run-claude-skip', command: 'cat secret.txt', stdout: 'SECRET', stderr: '', exitCode: 0, at: new Date().toISOString(), backend: 'claude', skip: true },

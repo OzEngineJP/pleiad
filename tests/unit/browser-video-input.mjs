@@ -82,7 +82,7 @@ export default async function (t) {
     } finally { await hub.unwatch(pc, 's'); bridge.close(); holder.forget({ sessionId: 's' }); }
   }
 
-  // ---- AI のタブ（引き継ぐ前は見るだけ。ADR 0321）: 右クリックのメニュー・コピーも断り、カーソルだけ通す。引き継いだら届く
+  // ---- AI のタブ（引き継ぐ前は見るだけ）: 右クリックのメニュー・コピーも断り、カーソルだけ通す。引き継いだら届く
   {
     const calls = [];
     const holder = createTabHolder();

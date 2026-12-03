@@ -1,6 +1,6 @@
 // Session lineage and fork boundaries. Rendering and motion live in branch-view.mjs.
 // Claude forks reassign UUIDs, so shared history is compared by role, content and tools.
-// 家族のほかの枝は全文でなく概要（outline の digest。指紋と抜粋だけ。web/outline.mjs・ADR 0334）で持つ。
+// 家族のほかの枝は全文でなく概要（outline の digest。指紋と抜粋だけ。web/outline.mjs）で持つ。
 // 今開いている枝の窓は全文なので、照合は全文どうし・概要どうし・全文と概要のどれでも同じ結果になる。
 import { t } from "./i18n.mjs";
 import { excerptOf, promptExcerpt, sameContent } from "./outline.mjs";
@@ -51,7 +51,7 @@ export function createBranches({ request, lineageOf = sessionId => request('line
     if (hit && hit.lastModified === row.lastModified) return hit.messages;
     // 概要（outline の digest）は照合に要る分（uuid・役割・本文とツール名の指紋・人の発言の抜粋）だけを返す。家族に大きな会話があると全文は数十MBになる。
     // digest を知らない（古い）サーバーは outline を真偽として読み、全文の形（text・tools・toolCalls）で返す。照合はどちらの形でも同じ。
-    // 流れの出来事とは関わらない読み出しなので、返事が大きい中継越しは WS の外（bulk。ADR 0179）で受けてよい
+    // 流れの出来事とは関わらない読み出しなので、返事が大きい中継越しは WS の外（bulk）で受けてよい
     const data = await request("loadSession", { sessionId: row.id, outline: { digest: true } }, { bulk: true }).catch(() => null);
     if (!data) return hit?.messages ?? [];
     const messages = data?.messages ?? [];

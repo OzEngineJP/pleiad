@@ -1,7 +1,7 @@
 // 登録アカウントの操作とログインの寿命。資格情報を返すのはバックエンドから台帳への一方向だけ。
 import { t } from './i18n.mjs';
 
-// removed(id) は登録を消した後に呼ぶ（server が委譲の段ごとの候補からそのアカウントを外す。ADR 0264）
+// removed(id) は登録を消した後に呼ぶ（server が委譲の段ごとの候補からそのアカウントを外す）
 export function createAgentAccountManager({ accounts, getBackend, emit, invalidate = () => {}, openExternal = async () => {}, removed = async () => {} }) {
   const logins = new Map();
   const backendOf = (id) => {

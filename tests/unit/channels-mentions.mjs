@@ -36,13 +36,13 @@ export default async function (t) {
   t.ok('引用行（> ）の中は数えない。引用の外は数える', ids('> @Owl が言った\n@Lynx お願い') === 'b_lynx');
   t.ok('同じ長さを保って伏せる（位置が変わらない）', (() => { const s = '前 `@Owl` 後\n> 引用 @Lynx\nx'; return maskNonMentionable(s).length === s.length && !/@/.test(maskNonMentionable(s)); })());
 
-  // 括弧の中（ADR 0117）
+  // 括弧の中
   t.ok('括弧・引用符（（）()「」『』【】“”"…"）の中は数えない。括弧の外は数える', ['(@Owl)', '（@Owl に聞いた）', '「@Owl」', '『@Owl』', '【@Owl】', '“@Owl”', '"@Owl"'].every((x) => ids(x) === '')
     && ids('(@Owl) と @Lynx') === 'b_lynx');
   t.ok('閉じない括弧は伏せない（行をまたがない）', ids('(@Owl に聞いて') === 'b_owl' && ids('(前の行\n@Owl)') === 'b_owl');
   t.ok('人の全角の ＠ は今までどおり数える', ids('＠Owl お願い') === 'b_owl' && ids('お願い ＠Lynx') === 'b_lynx');
 
-  // bot の投稿（strict。ADR 0117）: bot を呼ぶのは行頭の半角の @名前 だけ
+  // bot の投稿（strict）: bot を呼ぶのは行頭の半角の @名前 だけ
   const sids = (text) => parseMentions(text, BOTS, { strict: true }).mentions.join(',');
   t.ok('strict: 行頭の半角 @名前 は数える（行頭に並べたものも・2 行目の行頭も・前の空白も）', sids('@Owl やって') === 'b_owl' && sids('@Owl @Lynx 見て') === 'b_owl,b_lynx'
     && sids('結果です。\n@Lynx 続きを') === 'b_lynx' && sids('  @Owl') === 'b_owl');

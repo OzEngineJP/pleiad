@@ -3,7 +3,7 @@
 //   - desktop/remote-windows.cjs の linkTarget: Web（既定のブラウザー）・localhost（知らせだけ）・それ以外（プロキシのページも開かない）
 //   - Android・iOS の殻（HostActivity・HostViewController・LinkPolicy）: 新しい窓を殻が受けて振り分ける取り決めを文字列で。規則そのものは
 //     mobile/android の LinkPolicyTest（Gradle）と mobile/ios の PolicyTests（swift test）が同じ表で確かめる
-//   - web/file-preview.mjs: 「ブラウザーで開く」は写しの口（/visualization-snapshot）を使わない（ADR 0294 の 6）
+//   - web/file-preview.mjs: 「ブラウザーで開く」は写しの口（/visualization-snapshot）を使わない
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -96,6 +96,6 @@ export default async function (t) {
     /createWebViewWith[\s\S]*?if let u = action\.request\.url, !u\.absoluteString\.isEmpty, u\.absoluteString != "about:blank" \{\s*openOutside\(u\)\s*return nil/.test(ios)
       && !/snapshot|showSheet|sheetClose/i.test(ios) && !/snapshot|SNAPSHOT_PATH/.test(policy) && !/sheetClose/.test(read('mobile/ios/App/App/ShellTexts.swift')));
 
-  // ---- 「ブラウザーで開く」は写しの口（/visualization-snapshot）を使わない（ADR 0294 の 6）
+  // ---- 「ブラウザーで開く」は写しの口（/visualization-snapshot）を使わない
   t.ok('画面は写しの URL を作らない', !/visualization-snapshot/.test(read('web/file-preview.mjs')));
 }

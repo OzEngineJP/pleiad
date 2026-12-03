@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// computer use の macOS のヘルパー（ADR 0173・docs/computer-use.md「macOS」）。Electron の main が子プロセスとして起こし、
+// computer use の macOS のヘルパー（docs/computer-use.md「macOS」）。Electron の main が子プロセスとして起こし、
 // 標準入出力の JSON Lines で撮影・入力・アプリの特定を頼む。
 //
 // ComputerProtocol は Foundation だけで書き、Windows の Swift でも `swift build` / `swift test` が通る（JSON Lines・座標・キーの表）。
