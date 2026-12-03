@@ -253,7 +253,7 @@ export function deliveryArgs(caps, overrides = {}) {
     locale: 'ja',
     hostSessionId: 'delivery-host',
     addedInstructions: !useAgents && text ? text : null,
-    agentRuntime: useAgents ? { ...runtime('agents'), instructions: text } : null,
+    agentRuntime: useAgents ? { ...runtime('agents'), instructions: text, delegateGuide: `${MARK.agents}-GUIDE` } : null,
     browserEnv: { ...MARK.browserEnv },
     browserInstructions: MARK.browserInstructions,
     browserRuntime: runtime('browser'),
@@ -457,7 +457,8 @@ async function probeAntigravity({ scratch, caps }) {
     seen,
     evidence: {
       plyInstructions: has(wires.first, MARK.instructions),
-      plyAgents: has(wires.first, MARK.agents) && has(relay, '--agents'),
+      // ply_delegate は説明を短くした口（?brief=1）で中継し、全文（delegateGuide）は発言の前に足す（core/agent-bridge.mjs の briefUrl）
+      plyAgents: has(wires.first, MARK.agents) && has(wires.first, `${MARK.agents}-GUIDE`) && has(relay, '--agents') && envOf(env, 'PLY_AGENTS_URL', `${runtime('agents').url}?brief=1`),
       browser: envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(relay, '--browser') && has(agentMd, MARK.browserInstructions),
       plyControl: envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(relay, '--control') && has(agentMd, instr('control')),
       secrets: envOf(env, MARK.secretName, MARK.secretValue) && has(agentMd, instr('secrets')),

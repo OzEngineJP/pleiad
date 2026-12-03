@@ -2419,12 +2419,12 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   return { task };
 }
 /**
- * このターンに渡す ply_agents の口（url・headers・instructions）。instructions は呼んだ時の設定の文（委譲先の自動選択の ON / OFF）で、
+ * このターンに渡す ply_agents の口（url・headers・instructions・delegateGuide）。instructions は呼んだ時の設定の文（委譲先の自動選択の ON / OFF）で、
  * 返した後は変わらない。ターンの中で 1 度だけ呼び、同じ文を使う
  */
 function agentConnection(turn) {
-  const { url, headers, instructions } = conversationConnection(turn).runtime;
-  return { url, headers, instructions };
+  const { url, headers, instructions, delegateGuide } = conversationConnection(turn).runtime;
+  return { url, headers, instructions, delegateGuide };
 }
 
 /**
@@ -2455,7 +2455,7 @@ function attachAgentsPort(entry, token) {
       return live.info.sessionId;
     } });
   // 橋は会話のあいだ開いたままなので、instructions は写さず読むたびに橋から引く（委譲先の自動選択を会話の途中で切り替えても、次のターンから文が合う）
-  entry.runtime = { url: binding.url, headers: binding.headers, get instructions() { return binding.instructions; } };
+  entry.runtime = { url: binding.url, headers: binding.headers, get instructions() { return binding.instructions; }, get delegateGuide() { return binding.delegateGuide; } };
   entry.close = binding.close;
 }
 

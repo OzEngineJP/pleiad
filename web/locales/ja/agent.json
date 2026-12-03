@@ -313,6 +313,7 @@
     "hosts": "host にホストの Pleiad の名前を書くと、そのホストに任せる（そこの AI が、そのホストの PC で作業する）。使えるホスト: {{hosts}}。cwd・isolate はホストのパスとホストの規則で解釈する（cwd を省けばホストのホーム）。backend を省けばホストが委譲先を選ぶ。ホストの子の承認は、この会話にも出る（利用者が答える。あなたは答えられない）。オフラインのホストへは、待たずに失敗する。ply_task_status・ply_task_wait・ply_task_send・ply_task_cancel は同じ taskId でホストのタスクにも使える（ホストのタスクへは message だけ送れる）。account はこの PC の登録アカウントなので、host とは一緒に書けない。host を省けばこの PC で動かす。",
     "invalidTool": "不正なツールまたは引数です",
     "kindsIntro": "kind（作業の種類）:",
+    "briefDelegate": "Pleiad が管理する子の会話を始める（ネイティブの invoke_subagent とは別物）。taskId をすぐに返し、完了は自動で届く。kind は必ず書く。kind の種類と、ほかの引数（backend・model・effort・account・endpoint・isolate・host など）の使い方は、発言の前に足した「ply_delegate の使い方」に従う。",
     "kinds": {
       "trivial": "1 手で、確かめることが無い（決まった文字列の置き換え、ファイルの移動）。",
       "mechanical": "決まった数手で、結果をコマンドや比較で確かめられる（テストを流して要約する、ログを集める、1 つの規則での一括置換、手順の決まったブラウザー操作）。",
@@ -552,6 +553,7 @@
   },
   "antigravity": {
     "delegationDelivery": "この Antigravity で Pleiad に作業を任せるときは、ネイティブの invoke_subagent ではなく ply_agents の ply_delegate を使います。Pleiad の MCP ツールは mcp_<サーバー名>_<ツール名> の名前の直接のツールとして出ます（例: mcp_ply_context_ply_delegate）。委譲の引数をそのまま渡して呼びます。古い Antigravity で <mcp_servers> の Lazy の一覧に載っているときだけ、call_mcp_tool の ServerName に見出しのサーバー名、ToolName に ply_delegate、Arguments に委譲の引数を渡します。Pleiad の委譲は親会話と作業一覧から追えます。",
+    "delegateGuide": "ply_delegate の使い方（ツールの説明は短くしてあるので、kind と引数はこれに従う）:\n{{guide}}",
     "controlDelivery": "この Antigravity で会話の ToDo を扱うときは、ply_control の操作を呼びます。Pleiad の MCP ツールは mcp_<サーバー名>_<ツール名> の名前の直接のツールとして出ます。例: mcp_ply_context_ply_control_call_op に { \"op\": \"todos.list\" } を渡します。操作の一覧は mcp_<サーバー名>_ply_control_list_ops で確かめます。古い Antigravity で <mcp_servers> の Lazy の一覧に載っているときだけ、call_mcp_tool の ServerName に見出しのサーバー名、ToolName に ply_control_call_op、Arguments に引数を渡します。",
     "description": "Pleiad がこの会話のために作ったエージェント。Pleiad が担当する指示・Skills・外部 MCP を ply_context から受け取る",
     "heading": "# Pleiad のコンテキスト",

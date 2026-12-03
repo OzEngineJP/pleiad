@@ -314,6 +314,7 @@
     "hosts": "Write a Pleiad host's name in host to hand the work to that host (its AI works on that host's PC). Available hosts: {{hosts}}. cwd and isolate are interpreted with the host's paths and rules (omit cwd for the host's home folder). Omit backend and the host chooses the agent. Approvals for the host's child also appear in this conversation (the user answers them; you cannot). A request to an offline host fails immediately. ply_task_status, ply_task_wait, ply_task_send and ply_task_cancel work on the host's task with the same taskId (send only a message to a host task). account is an agent account on this PC, so it cannot be combined with host. Omit host to run it on this PC.",
     "invalidTool": "Invalid tool or arguments.",
     "kindsIntro": "kind (type of task):",
+    "briefDelegate": "Start a Pleiad-managed child conversation (separate from native invoke_subagent). Returns taskId immediately; completion is delivered automatically. Always give kind. For the kinds and how to use the other arguments (backend, model, effort, account, endpoint, isolate, host, and so on), follow \"How to use ply_delegate\" added before the message.",
     "kinds": {
       "trivial": "one step, nothing to check (fixed text replacement, moving files).",
       "mechanical": "several fixed steps whose result is checked by commands or comparison (running tests and summarizing, collecting logs, bulk replacement by one rule, scripted browser steps).",
@@ -553,6 +554,7 @@
   },
   "antigravity": {
     "delegationDelivery": "To delegate through Pleiad in Antigravity, use ply_agents' ply_delegate instead of the native invoke_subagent. Pleiad's MCP tools appear as direct tools named mcp_<server>_<tool> (for example, mcp_ply_context_ply_delegate). Call it with the delegation arguments as they are. Only if an older Antigravity lists them under Lazy in <mcp_servers>, call call_mcp_tool with ServerName set to the server name in the heading, ToolName set to ply_delegate, and the delegation arguments in Arguments. Pleiad tasks appear in the parent conversation and the work list.",
+    "delegateGuide": "How to use ply_delegate (its tool description is kept short, so follow this for kind and the arguments):\n{{guide}}",
     "controlDelivery": "To manage conversation ToDos in Antigravity, call ply_control's operations. Pleiad's MCP tools appear as direct tools named mcp_<server>_<tool>. For example, pass { \"op\": \"todos.list\" } to mcp_ply_context_ply_control_call_op. To discover operations, use mcp_<server>_ply_control_list_ops. Only if an older Antigravity lists them under Lazy in <mcp_servers>, call call_mcp_tool with ServerName set to the server name in the heading, ToolName set to ply_control_call_op, and the arguments in Arguments.",
     "description": "An agent that Pleiad created for this conversation. It receives the instructions, Skills and external MCP servers that Pleiad manages from ply_context",
     "heading": "# Pleiad context",
