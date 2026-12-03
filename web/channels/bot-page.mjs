@@ -1,4 +1,4 @@
-// bot のページと作成（W4。・docs/channels.md「bot のページ」・承認済みのモック 05）。
+// bot のページと作成（W4。・docs/specs/host.md「bot のページ」・承認済みのモック 05）。
 // #channelsBody の中に section#botView.bot-page を作る。見せるのは show({ kind: 'bot', id }) のとき。
 // id が 'new' なら作る 3 段（名前 → 色 → 人格。エージェント・モデル・承認モードは既定。作ったら DM を開く）。
 //

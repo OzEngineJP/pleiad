@@ -1,4 +1,4 @@
-// computer.*: コンピューターの操作（docs/computer-use.md）のうち、止める側。画面の「止める」と AI が同じ本体を通る（core/server.mjs の opsComputer）。
+// computer.*: コンピューターの操作（docs/specs/desktop.md）のうち、止める側。画面の「止める」と AI が同じ本体を通る（core/server.mjs の opsComputer）。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';

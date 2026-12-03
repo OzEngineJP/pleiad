@@ -1,4 +1,4 @@
-// 長押しで右クリックのメニューを開く（docs/remote.md §8.4）。
+// 長押しで右クリックのメニューを開く（docs/specs/remote-relay.md）。
 // iOS の WebView は長押しで contextmenu を出さない。Android（Chromium）は出すので、先に届いた方だけを通す。
 // 指を置いたまま delay だけ動かなければ、置いた位置で contextmenu を起こす。受け手（行・見出し・ファイル）が
 // preventDefault したときだけ「長押しで開いた」とみなし、指を離したあとの click と、あとから来る OS の contextmenu を捨てる。

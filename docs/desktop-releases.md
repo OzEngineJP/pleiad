@@ -118,7 +118,7 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 今後のデータ形式変更では、全書き込みを停止してから対象ファイルをバックアップし、コピー上で移行と検証を行い、
 成功後に形式番号を更新する移行処理とテストを同じPRに追加する。失敗時に元データを維持することを公開条件とする。
 形を変えずに値だけを直す移行は、形式番号を上げない。写しを残し、済んだことを対象のファイルに記録する（例: `usage.json` の Claude の記録。[ADR 0052](adr/0052-claude-usage-delta.md)）。
-0.6.0 は Channels・bot・記憶・ルーティンのデータ（`channels/`・`bots.json`・`memory/`・`routines.json`・`webhook-secrets.json` と会話の記録の `bot` の欄）を足した（形式番号は 1 のまま）。0.7.0 でデータ置き場の形式番号を 2 に上げる（SQLite への移行。上の手順。[ADR 0115](adr/0115-records-in-sqlite.md)）。形式 2 を見た古い版は起動を止めるので、足したデータを古い版が読み違えて bot の会話が Chats の一覧に普通の会話として並ぶ、ということは起きない（0.6.0 の `channels/threads.json`・`memory/learn-state.json` も、移行で DB の行に取り込む。壊れている・知らない版なら、0.6.0 と同じく読み込まずに止める。古い版へ手で戻すなら、移行前の写し `backup-schema1-*` の JSON が元のデータで、移行後の記録は戻らない。[docs/channels.md](channels.md)「データ」）。
+0.6.0 は Channels・bot・記憶・ルーティンのデータ（`channels/`・`bots.json`・`memory/`・`routines.json`・`webhook-secrets.json` と会話の記録の `bot` の欄）を足した（形式番号は 1 のまま）。0.7.0 でデータ置き場の形式番号を 2 に上げる（SQLite への移行。上の手順。[ADR 0115](adr/0115-records-in-sqlite.md)）。形式 2 を見た古い版は起動を止めるので、足したデータを古い版が読み違えて bot の会話が Chats の一覧に普通の会話として並ぶ、ということは起きない（0.6.0 の `channels/threads.json`・`memory/learn-state.json` も、移行で DB の行に取り込む。壊れている・知らない版なら、0.6.0 と同じく読み込まずに止める。古い版へ手で戻すなら、移行前の写し `backup-schema1-*` の JSON が元のデータで、移行後の記録は戻らない。[docs/specs/host.md](specs/host.md#チャンネルボットルーティン記憶)「データ」）。
 形式 3 は記憶のログ（`memory/log.jsonl`）を DB の行へ移した形（移行前の写しは `backup-schema2-<日時>/`）。形式 4 は会話の ToDo の表（`todos`・`todo_scopes`）を足した形（[ADR 0342](adr/0342-session-todo.md)）。形式 3 の起動では、書き込みを始める前に DB 全体を `backup-schema3-<日時>/` へ写し（`VACUUM INTO`）、表を作って確かめてから番号を 4 にする。失敗したら番号は 3 のままで、次の起動でやり直す（表は `IF NOT EXISTS` なので同じ結果になる）。形式 4 を見た 0.42.6-beta.5 以前の版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema3-*` の DB が移行前のデータで、移行後の ToDo は戻らない。
 形式 5 はワークスペースのページとデータベースの表を足した形（[ADR 0382](adr/0382-workspace-pages-and-databases.md)。移行前の写しは `backup-schema4-<日時>/`）。形式 6 は全 bot で共通の記憶の層（`user` 層）を無くした形（[ADR 0385](adr/0385-remove-shared-memory-layer.md)）。形式 5 の起動では、書き込みを始める前に DB 全体と `memory/user.md`・旧ログ `memory/log.jsonl` を `backup-schema5-<日時>/` へ写し、`memory/user.md` と記憶の履歴の `user` 層の行を消してから番号を 6 にする（消す行が無ければ履歴には触れない。bot の層の記憶は変えない）。失敗したら番号は 5 のままで、次の起動でやり直す。形式 6 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema5-*` が移行前のデータで、共通の層の記憶はそこにだけ残る。
 アプリの自動ダウングレードは無効。問題があれば修正版の番号を上げて配る。
@@ -241,7 +241,7 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 配布物（インストーラー・Store 版・macOS・Linux）には、Anthropic のライセンス（OSI のライセンスではない）のコードを 1 バイトも入れない（[ADR 0208](adr/0208-fetch-claude-agent-sdk-at-runtime.md)。SignPath Foundation の無償の署名の条件）。
 
 - **SDK**（`@anthropic-ai/claude-agent-sdk`）は devDependencies に版を固定して置き、`electron-builder.yml` の `files` でも除く。peer の `@anthropic-ai/sdk`（MIT）も devDependencies 扱いになり、同梱されない。配布物は、Claude のバックエンドを初めて使うとき（または設定の「エージェント」のボタン）に、`core/claude-sdk-pin.json` の版を `registry.npmjs.org` から取り、`package-lock.json` と同じ sha512 で確かめて `<データ置き場>/claude-sdk/<版>/` に置く（`core/claude-sdk-install.mjs`）。取る前に、Anthropic の利用条件が適用される旨を画面に出して同意を取る。ただし、前の版（SDK を同梱していた版）から Claude を使っていた人（使用量の記録・送った Claude の会話・Claude のアカウントの登録のどれかが、データ置き場にある）は同意済みとみなし、案内なしに取る（更新の前後で Claude の会話が途切れない。`core/claude-sdk-legacy.mjs`、[ADR 0208](adr/0208-fetch-claude-agent-sdk-at-runtime.md) 8）。新しく入れた人には案内を出す
-- **SDK を上げるとき**は、`package.json`・`package-lock.json`・`core/claude-sdk-pin.json` を一緒に直す（`tests/unit/claude-sdk-pin.mjs` が食い違いを落とす）。更新で版が変わると、新しい main が切り替えの前に新しい版を取っておく（[設計](zero-downtime-update/design.md) §5.1）
+- **SDK を上げるとき**は、`package.json`・`package-lock.json`・`core/claude-sdk-pin.json` を一緒に直す（`tests/unit/claude-sdk-pin.mjs` が食い違いを落とす）。更新で版が変わると、新しい main が切り替えの前に新しい版を取っておく（[設計](specs/desktop.md#起動と更新) §5.1）
 - **Claude Code の実行ファイル**（SDK の optionalDependencies の `@anthropic-ai/claude-agent-sdk-<os>-<arch>`、win32-x64 で約 238MB）も `files` で除く。Pleiad は Claude の起動で必ず `pathToClaudeCodeExecutable` に利用者が入れた claude（`claudeExecutable()`）を渡すので、SDK 同梱の実行ファイルは読まれない（見つからなければ「未インストール」のエラー）。取得する SDK も tarball だけで、optionalDependencies は取らない
 - 確かめ方: `npm run desktop:pack` の `dist-desktop/win-unpacked/resources/app/node_modules/@anthropic-ai/` が無い（中身が空）。`dist-desktop/win-unpacked/` の全体を `claude-agent-sdk`・`@anthropic-ai/sdk`・`All rights reserved` で探して、アプリのコード（`core/claude-sdk*.mjs` の名前の参照）のほかに当たらない。取得の経路は、`AGENT_HOST_CLAUDE_SDK=download` と一時の `AGENT_HOST_DATA` で開発版を立てても試せる
 
@@ -272,7 +272,7 @@ release 設定を使わない未署名のパッケージ（`Desktop packages`）
 
 ## リリース手順
 
-リリースごとに [外部エージェントの版の表](multi-backend.md#外部エージェントの版) を見直し、検証した版と非公開形式の依存を更新する。検証した版は `core/backend-shape-diagnostics.mjs` の `VERIFIED` にもあるので、両方をそろえる。
+リリースごとに [接続先の検証](specs/host.md#接続先の検証) を見直し、検証した版と非公開形式の依存を更新する。検証した版は `core/backend-shape-diagnostics.mjs` の `VERIFIED` に記録する。
 Claude の CLI は既定で保持役に載るので（無停止の更新。[ADR 0151](adr/0151-zero-downtime-update.md)）、新しい CLI の版が出ていたら、`scripts/zero-downtime/claude/held-server.mjs` の実機の確かめ（承認待ちを A → B で付け直す）をその版でやり直す。
 載せる版の条件は `core/backends/claude-held.mjs` の `HELD_CLI_MIN_VERSION`（確かめた最も古い版。以上で同じ major を載せる）。付け直しに要る口（`pending_permission_requests` など）が無い版・合わなくなった版が出たときだけ、下限を上げるか上限を足す。
 
@@ -400,7 +400,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 | 更新通知 | 初回導入は通知なし、更新後1回、リロードで再表示なし |
 
 通常テストでは状態機械・保存・配布物照合・ロックを検証する。ブラウザーではIPCを模した画面状態を検証する。
-未署名Windowsパッケージ生成は署名済みのOS更新テストの代わりにはならない。無停止の更新の本物のインストーラー（NSIS・electron-updater）での確認は、署名なしで appId・製品名・インストール先・データ置き場・実行場所・ポートを別にした試験用のインストーラーで行える（`scripts/zero-downtime/stage1-7/`。手順と結果は [stage1-7.md](zero-downtime-update/stage1-7.md)）。署名・スマホ・利用者の操作が要るものは同じ文書の「利用者に頼む確認」。
+未署名Windowsパッケージ生成は署名済みのOS更新テストの代わりにはならない。無停止の更新の本物のインストーラー（NSIS・electron-updater）での確認は、署名なしで appId・製品名・インストール先・データ置き場・実行場所・ポートを別にした試験用のインストーラーで行える（`scripts/zero-downtime/stage1-7/`。手順と結果は [docs/specs/desktop.md](specs/desktop.md#起動と更新)）。署名・スマホ・利用者の操作が要るものは同じ文書の「利用者に頼む確認」。
 選んだOSで署名済み旧版から新版へのインストール試験が終わるまで一般公開しない。macOSを追加するときは実機・公証も確認する。
 自己署名版の更新（2026-09-18、beta.2）で未確認: GitHub Releases からの実際の配信での更新、Windows ARM64。
 無署名への移り方（ADR 0209）で未確認: 実際の配信での、自己署名の旧版 → 橋渡しの版 → 無署名の版の更新。無署名の NSIS のインストーラーが作れること（`NotSigned`・`app-update.yml` に `publisherName` が無い・`latest.yml` の sha512 と一致・方針で受け入れる）は 2026-10-14 に手元で確かめた。

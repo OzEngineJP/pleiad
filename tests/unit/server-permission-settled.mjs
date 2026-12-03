@@ -1,4 +1,4 @@
-// 片付いた承認を画面へ知らせる（permissionSettled。docs/agent-delegation.md「承認の中継と承認待ちの伝達」）。fake バックエンドのサーバー越し。LLM は呼ばない。
+// 片付いた承認を画面へ知らせる（permissionSettled。docs/specs/host.md「承認の中継と承認待ちの伝達」）。fake バックエンドのサーバー越し。LLM は呼ばない。
 //   - 子の承認に答えると、子のカードと依頼元への中継の複製のそれぞれの id で permissionSettled が出る（答えた画面を含む全接続へ）
 //   - 中断（子のタスクの取り消し）でも、複製の分まで出る（allow: false・reason: aborted）
 //   - 片付いた承認への resolvePermission は ALREADY_RESOLVED（画面は失敗にせず畳む）。知らない id も同じ

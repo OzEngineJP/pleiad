@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Decides what the notification shade should look like for each notice (docs/remote.md §11-5). Pure state
+// Decides what the notification shade should look like for each notice (docs/specs/remote-relay.md). Pure state
 // machine, no Android: the app turns [NotifyAction]s into notifications in its own language.
 //
 // Rules:

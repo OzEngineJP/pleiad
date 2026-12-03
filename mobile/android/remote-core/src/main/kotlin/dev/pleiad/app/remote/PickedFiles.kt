@@ -1,7 +1,7 @@
 package dev.pleiad.app.remote
 
 /**
- * The uris a host page's file input gets back from the system picker's answer (docs/remote.md §8.2, attachments).
+ * The uris a host page's file input gets back from the system picker's answer (docs/specs/remote-relay.md, attachments).
  * Pure: the activity passes the pieces of android.content.Intent / ClipData as [T], so no Android type leaks in
  * and the JVM tests use strings.
  *

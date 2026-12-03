@@ -1,4 +1,4 @@
-// agy の裏へ回ったコマンドを止める（docs/multi-backend.md §2.8「裏へ回ったコマンド」）。
+// agy の裏へ回ったコマンドを止める（docs/specs/host.md「裏へ回ったコマンド」）。
 //
 // agy（1.3.4）の run_command は、WaitMsBeforeAsync（20 秒）を過ぎても終わらないコマンドを裏のタスクへ回し、AI は wait で待ち続ける。
 // 待ちに上限は無く、Pleiad のエージェントには command_status / send_command_input を名指す口も無い。stream には ACTIVE が出たまま、

@@ -1,4 +1,4 @@
-// main の Job Object の制限の調べ方と、サーバーの起こし方の分岐（無停止の更新 1-4。desktop/job.cjs。docs/zero-downtime-update/design.md §3.2）。
+// main の Job Object の制限の調べ方と、サーバーの起こし方の分岐（無停止の更新 1-4。desktop/job.cjs。docs/specs/desktop.md）。
 //   - 分岐: KILL_ON_JOB_CLOSE の有無・SILENT_BREAKAWAY_OK・BREAKAWAY_OK の組み合わせ・Job に入っていない・調べられない・Windows 以外
 //   - 調べ方: 偽の koffi で Job の外・中・読めない場合・koffi が読めない場合
 //   - CreateProcessW の部品: コマンドラインの囲み・環境ブロック

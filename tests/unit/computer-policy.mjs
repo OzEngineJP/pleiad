@@ -20,7 +20,7 @@ const notepad = FAKE_APPS.notepad;
 const row = a => ({ id: a.id, name: a.name, kind: a.kind });
 
 export default async function(t) {
-  // ---- 判定の順（docs/computer-use.md「判定の順」）
+  // ---- 判定の順（docs/specs/desktop.md「判定の順」）
   const d = (over = {}) => decideApp({ app: notepad, prefs: {}, sessionApps: [], deniedThisTurn: new Set(), mode: ASK, ...over });
   t.ok('既定（何も許可していない）は聞く', d() === 'ask');
   t.ok('高リスク（エクスプローラー・設定・IDE・regedit）は警告付きで聞く', ['C:\\Windows\\explorer.exe', 'C:\\Windows\\regedit.exe', 'C:\\Windows\\System32\\taskmgr.exe', 'C:\\Program Files\\Microsoft VS Code\\Code.exe']

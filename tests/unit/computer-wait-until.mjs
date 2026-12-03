@@ -1,4 +1,4 @@
-// wait_until（docs/computer-use.md「wait_until の待ち方」）。
+// wait_until（docs/specs/desktop.md「wait_until の待ち方」）。
 // 待ち方（settle）は仮想の時計で、決定モデルへの問い（askDecider）は偽の OpenRouter（tests/lib/fake-openrouter.mjs）で、
 // 橋越しの動き（キーが無い・前面が禁止のアプリ・聞けなかった・キーが出ない）は偽の driver で確かめる。本物の OpenRouter・画面には触れない。
 import { createHarness, sleep } from '../lib/computer-harness.mjs';

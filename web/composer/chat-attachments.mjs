@@ -179,7 +179,7 @@ export function createChatAttachments(ports) {
 
   function initFolderUpload() {
     // 手元のフォルダーをホストへ送る（リモートの窓だけ。入口は添付のボタンのメニュー。web/folder-upload.mjs・web/attach-menu.mjs、
-    // docs/remote.md §8.1）。送り終えたら、「作業フォルダーにする」が入なら送り先を送り始めたときの会話の作業フォルダーにする。
+    // docs/specs/remote-relay.md）。送り終えたら、「作業フォルダーにする」が入なら送り先を送り始めたときの会話の作業フォルダーにする。
     // 切ってあれば作業フォルダーは変えず、送り先を会話に一行で知らせる
     folderUpload = canSendFolders() ? createFolderUpload({
       operations: ports.conversationRequests.attachments,

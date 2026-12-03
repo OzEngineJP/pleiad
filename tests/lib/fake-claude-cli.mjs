@@ -3,7 +3,7 @@
 // 標準出力へ system/init・stream_event・assistant・user・result と、SDK への依頼（can_use_tool・hook_callback・mcp_message）を出す。
 // transcript（<CLAUDE_CONFIG_DIR>/projects/<cwd>/<id>.jsonl。発言と cost-state）も書くので、Pleiad の履歴と使用量の差し引きが本物と同じ道を通る。
 // 保持役の子として走り、親（SDK）を付け直されても続く: 2 回目以降の initialize で、答えを待っている承認を pending_permission_requests で返し、
-// 走っている hooks のコールバックを control_cancel_request で取り消し、裏の作業の全量を background_tasks_changed で出し直す（stage0-claude.md・stage2-claude.md の実測の形）。
+// 走っている hooks のコールバックを control_cancel_request で取り消し、裏の作業の全量を background_tasks_changed で出し直す（docs/specs/host.md・docs/specs/host.md の実測の形）。
 //
 // 発言の台本: "script:" + JSON { steps: [...] }。それ以外の発言は "echo: <発言>" と答える。手順:
 //   { text }                    本文を書いて内部ターンを終える（result）。台本の最後に置く

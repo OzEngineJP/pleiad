@@ -1,4 +1,4 @@
-// 入力欄の `!`（シェルの行）を保持役（core/holder/）の子に載せる（無停止の更新 段階 3。docs/zero-downtime-update/plan.md「段階 3」の `!` の行の実装のメモ）。
+// 入力欄の `!`（シェルの行）を保持役（core/holder/）の子に載せる（無停止の更新 段階 3。docs/specs/desktop.md「段階 3」の `!` の行の実装のメモ）。
 // サーバーを入れ替えてもシェルは走り続け、新しいサーバーが記録から出力の続きと終わりを受ける（core/shell-runs.mjs の adopt）。
 //   子: core/shell-held-child.mjs（シェルを runHostShell で走らせ、stdout・stderr・終わりを 1 行 1 JSON の記録にする包み）。policy は 'none'
 //   印: 'shell' を通番 1 に置く（記録を捨てさせない。出力は runHostShell の上限で stdout・stderr それぞれ 256 KB まで）。ターンの印 'turn' は置かない

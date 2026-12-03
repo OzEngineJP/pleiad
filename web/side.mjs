@@ -489,7 +489,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         head.append(add);
       }
       if (st != null) ic.dataset.status = st;
-      // 右クリックと同じメニューを開く「…」。タッチでは右クリックもドラッグも届かない（docs/remote.md §8.4）
+      // 右クリックと同じメニューを開く「…」。タッチでは右クリックもドラッグも届かない（docs/specs/remote-relay.md）
       if (onGroupContext) head.append(menuButton("grp-more", t("session.groupMore", { status: st ?? t("session.status.none") }), (x, y) => onGroupContext(st, x, y)));
       head.oncontextmenu = (e) => { if (!onGroupContext) return; e.preventDefault(); onGroupContext(st, e.clientX, e.clientY); };
       head.setAttribute("aria-label", spoken([...head.children].filter((c) => c.tagName !== "BUTTON")));
@@ -1427,7 +1427,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       meta.push(why);
     }
     if (s.bot) { r.classList.add("botwait"); meta.push(botChannelMark(s)); }
-    // 端末の AI から任された会話の出どころ（⇄ 端末の AI。リモートのバッジと同じ差しの青。docs/remote.md §4.5）
+    // 端末の AI から任された会話の出どころ（⇄ 端末の AI。リモートのバッジと同じ差しの青。docs/specs/remote-relay.md）
     if (s.delegation?.remote) meta.push(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
     if (last.waitingIds.has(s.id)) meta.push(el("span", "wait", waitingLabel(s.id)));
     if (pendingRow?.visible) meta.push(pendingLabel(pendingRow.text, pendingRow.queued));

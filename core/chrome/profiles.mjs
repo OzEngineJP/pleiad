@@ -1,4 +1,4 @@
-// Chrome・Edge のプロフィールの一覧（docs/inapp-browser.md「プロフィール」、第 10 段）。
+// Chrome・Edge のプロフィールの一覧（docs/specs/web.md「プロフィール」、第 10 段）。
 // Local State の profile.info_cache から、フォルダー名（キー）と表示名（name）だけを取り出す。
 // アカウント・メールアドレス・アイコン・そのほかの項目は取り出さず、返り値にもログにも載せない。Cookie・履歴・パスワードも読まない。
 import fs from 'node:fs/promises';

@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/computer-use.cjs
-// コンピューターの操作の会話の表示（docs/computer-use.md、docs/design-system.md「コンピューターの操作」）を fake の `steps:` 台本で実ブラウザーに出して確かめる:
+// コンピューターの操作の会話の表示（docs/specs/desktop.md、docs/design-system.md「コンピューターの操作」）を fake の `steps:` 台本で実ブラウザーに出して確かめる:
 // 走っている塊（3 行・止める）・アプリの承認が塊の最新の行の場所に出る・終わった塊の 3 行と「ほか N 件」・サムネイルの拡大と ← →・消えた画面・
 // Esc で止めた塊（✕ にしない）・高リスクと拒否・止めるの送信・別の会話を待つ行と「その会話へ移る」・中継された承認の単独のカード。
 // 認証済みで、案内を閉じた fake の会話（新しいセッション）から始める。サーバー側（computer.state・computerStop・撮った画面の配信・waitingCards の computerApp）はまだ

@@ -1,4 +1,4 @@
-// classifyClose の振る舞いの試験（docs/remote.md §7.4、issue B6）。
+// classifyClose の振る舞いの試験（docs/specs/remote-relay.md、issue B6）。
 // own は今と同じ結果、plus は閉じ方の表のとおり。
 import { classifyClose } from '../../core/remote/device-link.mjs';
 

@@ -1,5 +1,5 @@
 // 人が書いていないのに user の行として履歴に残る「システム側のメッセージ」の見分けと、表示用の形
-// （docs/design-system.md「システム側のメッセージ」、docs/multi-backend.md「NormalizedMessage」）。
+// （docs/design-system.md「システム側のメッセージ」、docs/specs/host.md「NormalizedMessage」）。
 //
 // 見分けは行の形・フィールドを優先する。Claude は transcript から拾った印（claude-normalize.mjs の
 // transcriptSystemMarks: 要約の uuid・コマンドの行の子の出力の uuid）を marks で渡す。
@@ -174,7 +174,7 @@ export function parseTeammate(text) {
 /**
  * 発言の並び（NormalizedMessage[]）から、システム側のメッセージを落とす・表示用の形に置き換える。
  *
- * 置き換えた形（どれも kind を持つ。docs/multi-backend.md「NormalizedMessage」）:
+ * 置き換えた形（どれも kind を持つ。docs/specs/host.md「NormalizedMessage」）:
  * - `{ role:'user', kind:'command', text, command, output }` … スラッシュコマンドとその出力
  * - `{ role:'user', kind:'shell', text, command, stdout, stderr }` … `!` モードの入力と出力
  * - `{ role:'system', kind:'compactSummary', text:'', summary, boundary }` … 圧縮の要約（区切りに入れる。core/compaction-history.mjs）

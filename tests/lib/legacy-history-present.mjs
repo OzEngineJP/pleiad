@@ -69,7 +69,7 @@ export function renderPresent(ev) {
   // エージェントが Chrome のプロフィールを切り替えた行
   if (e.kind === 'chromeProfile') return renderChromeProfileLine(e);
   if (e.kind === 'chromeClosed') return renderChromeClosedLine(e);
-  // Chrome のウィンドウで終わったダウンロードの行（docs/inapp-browser.md「ダウンロード」）
+  // Chrome のウィンドウで終わったダウンロードの行（docs/specs/web.md「ダウンロード」）
   if (e.kind === 'chromeDownload') return renderChromeDownloadLine(e);
   // 作業中に設定を変えた跡の行（docs/design-system.md「作業中の設定の変更」）
   if (e.kind === 'settingsChange') return renderSettingsChangeLine(e);

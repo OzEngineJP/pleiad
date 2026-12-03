@@ -19,7 +19,7 @@ export function createHistoryBoundaries(dependencies) {
   /**
    * 「記録から組み立て直しました」の区切り。畳んだときは 1 行、開くと渡した内訳（発言・索引・直近のやりとりの数と
    * ファイル・コマンドの先頭のいくつか）と、「渡した全文を開く」（handoff-<sha>.json。Pleiad の記録の写し）を出す。
-   * エージェントが前の会話を受け付けず、記録を新しい会話へ引き継いで送り直した区切り（kind: recover。docs/multi-backend.md §2.8）は、その旨の 1 行にする
+   * エージェントが前の会話を受け付けず、記録を新しい会話へ引き継いで送り直した区切り（kind: recover。docs/specs/host.md）は、その旨の 1 行にする
    */
   function rebuildBoundary(entry) {
     const m = el('div', 'm compaction-boundary rebuild-boundary');

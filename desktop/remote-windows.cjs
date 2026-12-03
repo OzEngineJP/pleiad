@@ -1,4 +1,4 @@
-// デスクトップ版の端末（docs/remote.md §7。issue #14）。main プロセスで動く。
+// デスクトップ版の端末（docs/specs/remote-relay.md。issue #14）。main プロセスで動く。
 //   - ほかの PC へ（ローカルの窓の 設定 › リモート › ほかの PC へ。web/remote-hosts.mjs）: ペアリングしたホストの一覧と、貼り付けでのペアリング。
 //     口はローカルの窓（信頼の種類 local）の plyDesktop.hosts だけ。ジャンプリスト・Dock・--remote-hosts はローカルの窓のこのタブを開く
 //     （2026-10-21 に同梱の別の窓 desktop/remote-hosts.html から移した）
@@ -44,7 +44,7 @@ function relayLabel(url) {
   try { return new URL(url).host; } catch { return ''; }
 }
 
-/** 確認コード 482193 → 「482 193」（docs/remote.md §3.2） */
+/** 確認コード 482193 → 「482 193」（docs/specs/remote-relay.md） */
 function formatCode(code) {
   const s = String(code ?? '');
   return /^\d{6}$/.test(s) ? `${s.slice(0, 3)} ${s.slice(3)}` : s;
@@ -85,7 +85,7 @@ function hostRow(rec, { windowOpen = false } = {}) {
     via: rec.via ?? 'own',
     ...(rec.state === 'unpaired' ? { plusOnline: rec.plusOnline } : {}),
     platform: rec.platform ?? 'desktop',
-    // この PC の AI から任せられるか（docs/remote.md §4.5）: ホスト側の許可（線がつながっているときの ready の allowed）と線の状態。
+    // この PC の AI から任せられるか（docs/specs/remote-relay.md）: ホスト側の許可（線がつながっているときの ready の allowed）と線の状態。
     // つながっていて受けないのは、端末ごとの許可があった古い版のホスト（詳しい画面に「更新すると使えます」）
     agentAllowed: rec.agent?.allowed === true, agentState: rec.agent?.state ?? 'offline' };
 }
@@ -100,7 +100,7 @@ function isLoopbackHost(hostname) {
 }
 
 /**
- * リモートの窓で押したリンクの行き先（docs/remote.md §8.5。Android の LinkPolicy、web/host-only-links.mjs と同じ規則）。
+ * リモートの窓で押したリンクの行き先（docs/specs/remote-relay.md。Android の LinkPolicy、web/host-only-links.mjs と同じ規則）。
  *   'external'  Web のページ。この PC の既定のブラウザー
  *   'host-only' localhost。ホストの PC を指すが、ここで開くとこの PC を指してしまう（画面が知らせる）
  *   'blocked'   それ以外（ほかのスキーム・URL の中の資格情報・プロキシのページ）
@@ -229,7 +229,7 @@ function createRemoteWindows(deps) {
       const d = createRemoteDevice({
         dir: remoteDir,
         cipher: safeStorageCipher({ safeStorage, platform }), app: app.getVersion(), name: os.hostname(), platform: 'desktop',
-        // Plus 経由の PC への AI の線（docs/remote.md §4.5）。Plus を使わない設定の間は張らない（窓の一覧も Plus の PC を出さない）
+        // Plus 経由の PC への AI の線（docs/specs/remote-relay.md）。Plus を使わない設定の間は張らない（窓の一覧も Plus の PC を出さない）
         plusAuth: hostId => (readRemoteSettings(remoteDir).plus?.use !== false ? plusAuthFor(hostId) : null),
         // 線の記録（券の失敗は状態・status・code だけ。本文・秘密・トークンは出さない。device-link.mjs）
         log: line => desktopLog?.info(line),
@@ -445,7 +445,7 @@ function createRemoteWindows(deps) {
 
   function focus(win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 
-  /** sessionId を渡すと、その会話を開く（承認の中継のカードの「子の会話を見る」。docs/remote.md §4.5）。開いている窓へは IPC、新しい窓は URL の ?open= */
+  /** sessionId を渡すと、その会話を開く（承認の中継のカードの「子の会話を見る」。docs/specs/remote-relay.md）。開いている窓へは IPC、新しい窓は URL の ?open= */
   async function openHost(hostId, { sessionId = null } = {}) {
     if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
     const wanted = typeof sessionId === 'string' && sessionId && sessionId.length <= 200 ? sessionId : null;
@@ -666,7 +666,7 @@ function createRemoteWindows(deps) {
   function attach() {
     // ---- ローカルの窓から
     ipcMain.handle('ply:open-remote-hosts', event => { trust.check(event, ['local']); openHostsTab(); });
-    // 承認の中継のカードの「子の会話を見る」: そのホストのリモートの窓で、ホストの子の会話を開く（見るための補助。docs/remote.md §4.5）
+    // 承認の中継のカードの「子の会話を見る」: そのホストのリモートの窓で、ホストの子の会話を開く（見るための補助。docs/specs/remote-relay.md）
     ipcMain.handle('ply:open-remote-session', async (event, hostId, sessionId) => {
       trust.check(event, ['local']);
       try { await openHost(hostId, { sessionId }); return { ok: true }; } catch (e) { return fail(e); }
@@ -816,7 +816,7 @@ function createRemoteWindows(deps) {
     return true;
   }
 
-  /** ローカルのサーバー（utilityProcess）との橋。この PC の AI がホストへ任せる口（remote.md §4.5） */
+  /** ローカルのサーバー（utilityProcess）との橋。この PC の AI がホストへ任せる口（docs/specs/remote-relay.md） */
   function attachWorker(worker) {
     const { attachRemoteAgentBridge } = require('./remote-agent-bridge.cjs');
     agentBridge = attachRemoteAgentBridge(worker, {

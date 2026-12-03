@@ -2,7 +2,7 @@
 //
 // agy は組織の管理ポリシー（MCP サーバーを無効）でカスタムエージェントの MCP を起こさないことがあり、
 // そのことを stream-json に出さない。Pleiad は中継に渡したトークンで 1 度でも接続が来たかを見て気づく
-// （core/backends/antigravity.mjs。docs/multi-backend.md §2.8「組織の管理ポリシー」）。
+// （core/backends/antigravity.mjs。docs/specs/host.md「組織の管理ポリシー」）。
 // 値はトークンそのものではなく形だけを見て、上限の数を超えたら古いものから捨てる。
 // 口を持つサーバー（core/server.mjs）が watchMcpContacts で印を付けたプロセスだけが判定に使う。
 // バックエンドだけを読み込むプロセス（試験の worker など）は接続を見られないので、来ていないと決めつけない。

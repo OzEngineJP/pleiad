@@ -1,4 +1,4 @@
-// バックエンドの契約（docs/multi-backend.md §2.3）。SDK にもネットワークにも依存しない。
+// バックエンドの契約（docs/specs/host.md）。SDK にもネットワークにも依存しない。
 //
 // 能力の印と性質の定義・状態・利用者向けの説明は core/backends/capability-marks.mjs（公開文書の生成も読む軽いファイル）。
 // エージェントごとの状態は core/backends/agent-marks.mjs。ここは契約の検査（形・値・要るメソッド）とイベントの検査を持つ。
@@ -156,7 +156,7 @@ const optional = (check) => (v) => v === undefined || v === null || check(v);
 /**
  * バックエンドが emit してよいイベントと、フィールドの検査（必須は check をそのまま、無くてよいものは optional で包む）。
  * ここに無い種類はバックエンドから出さない。画面へ出すイベントの一覧（core/protocol.mjs の EVENTS）とは別で、server が作るもの
- * （permission・turnEnd など）は入れない。意味は docs/multi-backend.md §2.2
+ * （permission・turnEnd など）は入れない。意味は docs/specs/host.md
  */
 export const BACKEND_EVENTS = {
   session: { sessionId: str, first: optional(bool), model: optional(str) },

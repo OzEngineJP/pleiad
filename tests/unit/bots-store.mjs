@@ -1,5 +1,5 @@
 // bot の定義の保存（core/bots/store.mjs。bots.json）: 追加・更新・削除・名前の一意（NFKC・大小）・予約名・読めない版は上書きしない・
-// 同時の書き込みの直列化・保存に失敗したら巻き戻す・フォルダーの整え方。docs/channels.md
+// 同時の書き込みの直列化・保存に失敗したら巻き戻す・フォルダーの整え方。docs/specs/host.md
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';

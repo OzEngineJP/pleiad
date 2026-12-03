@@ -2,7 +2,7 @@ package dev.pleiad.app.remote
 
 /**
  * Which route (own relay or Pleiad Plus) a host is opened with, when the device has a pairing for it each way
- * (docs/remote.md §8.2). Pure, so the rules are unit-tested.
+ * (docs/specs/remote-relay.md). Pure, so the rules are unit-tested.
  *
  * - A host window that is already connected keeps its route (opening it again must not drop that connection).
  * - Otherwise Plus while the PC is online on the Plus ledger, the own relay when it is not (or the ledger is unknown).

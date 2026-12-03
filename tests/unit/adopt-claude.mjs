@@ -1,5 +1,5 @@
 // 段階 2 の 2c: 保持役に載せた Claude の CLI（stream-json を話す偽物 tests/lib/fake-claude-cli.mjs）を、サーバーの入れ替えをまたいで付け直す
-// （docs/zero-downtime-update/plan.md「2c」。載せ方は core/backends/claude-held.mjs、付け直しは claude.mjs の adoptTurn）。
+// （docs/specs/desktop.md「2c」。載せ方は core/backends/claude-held.mjs、付け直しは claude.mjs の adoptTurn）。
 //   1. 載せるかの切り替え: 実行場所の置き場が無い（開発・テストのサーバー）・AGENT_HOST_CLAUDE_HOLDER=off・確かめた下限より古い／major が違う CLI の版では、
 //      CLI は保持役の子にならない（今の流れ）。置き場があり、確かめた版なら既定で保持役の子になり、入れ替えなしの承認も通る
 //   2. 途中で落とす（A を普通に止める。札はターンの間に保持役の子へ置き直されている）。同じデータ置き場で B が起動で付け直す。

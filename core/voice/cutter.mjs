@@ -1,4 +1,4 @@
-// 発話の区切り（通話モード。docs/voice-call.md「区切りと片」）。
+// 発話の区切り（通話モード。docs/specs/web.md「区切りと片」）。
 // 出どころ: 運営者の別の製品の gateway/src/stt/utterance-cutter.ts を .mjs へ移した（型と長い経緯のコメントを外し、値の根拠だけ残した）。
 //
 // OpenRouter の音声認識（POST /audio/transcriptions）は同期で、送った音声の全文を返すだけ。ストリーミングも途中結果も無い。

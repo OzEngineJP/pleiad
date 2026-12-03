@@ -1,5 +1,5 @@
 // main が入っている Windows の Job Object の制限を調べ、サーバーを main と別の寿命で起こせるかを決める（段階 1 の 1-4。
-// docs/zero-downtime-update/design.md §3.2）。
+// docs/specs/desktop.md）。
 //   KILL_ON_JOB_CLOSE が無い・SILENT_BREAKAWAY_OK がある → Node の detached 起動で、Job を閉じても生き残る
 //   KILL_ON_JOB_CLOSE と BREAKAWAY_OK だけ            → CreateProcessW に CREATE_BREAKAWAY_FROM_JOB を付けて起こす（launchBreakaway）
 //   KILL_ON_JOB_CLOSE があり抜け道が無い                → 無停止の更新を使わず、今の utilityProcess に落とす（mode: 'unsupported'）

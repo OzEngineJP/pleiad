@@ -1,4 +1,4 @@
-// 試験の中継に差し込む「公式の中継」の認可（relay/server.mjs の authz。docs/remote.md §5.7）。
+// 試験の中継に差し込む「公式の中継」の認可（relay/server.mjs の authz。docs/specs/remote-relay.md）。
 // 本物の中継はデプロイされていないので、試験はこの差し込みで確かめる:
 //   host(ctx)   /v1/host と /v1/host/accept。
 //               X-Pleiad-Ticket（中継の券 role:host）があれば券だけで判定する（下の「券の道」）。

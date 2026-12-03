@@ -1,8 +1,8 @@
-// 端末（デスクトップ版）の main がホストへ張る、AI 用の線（docs/remote.md §4.5）。
+// 端末（デスクトップ版）の main がホストへ張る、AI 用の線（docs/specs/remote-relay.md）。
 //
 // DeviceLink（中継を通るチャネル。device-link.mjs）の上に /agent の WebSocket のストリームを 1 本開き、決まった便りを交わす:
 //   request(op, args, requester)  委譲の 6 つの操作（delegate・status・wait・send・cancel・list）。ホストの答えで解決する
-//   answer({ id, receipt, allow }) 承認の中継への人の答え（端末の画面の resolvePermission からだけ呼ばれる。remote.md §4.5）
+//   answer({ id, receipt, allow }) 承認の中継への人の答え（端末の画面の resolvePermission からだけ呼ばれる。docs/specs/remote-relay.md）
 //   view(taskId, cursor)           任せた子の会話の経過の読み出し（端末の画面の人の操作からだけ。端末の AI の道具には無い。ホストが対応しているときだけ）
 //   sync(taskIds)                  つなぎ直したとき、持っているタスクの今の状態を求める
 // ホストの便り（task・relays・relay・relayUpdate・relayEnd・allowed）は 'event' で出す。状態（state）は

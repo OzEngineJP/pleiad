@@ -158,6 +158,6 @@ export function defaultOpener({ env = process.env, mainPort = getMainPort(), lau
   if (!mainPort.hosted) return direct;
   const viaMain = parentPortOpener(mainPort);
   // main が付け直す口（名前付きパイプ）で main が居ない間（更新）は、本体の shell に頼めないので OS に直に頼む
-  // （explorer.exe などをサーバーが起こす。範囲の判定は呼び出し側が済ませている。docs/zero-downtime-update/design.md §7.2）
+  // （explorer.exe などをサーバーが起こす。範囲の判定は呼び出し側が済ませている。docs/specs/desktop.md）
   return mainPort.resumable ? (action, file, options) => (mainPort.connected ? viaMain(action, file, options) : direct(action, file, options)) : viaMain;
 }

@@ -1,4 +1,4 @@
-// OpenCode の会話で、Pleiad がそろえる Hooks を走らせる（docs/multi-backend.md §2.10「Hooks」）。
+// OpenCode の会話で、Pleiad がそろえる Hooks を走らせる（docs/specs/host.md「Hooks」）。
 //
 // OpenCode にはコマンドの Hooks の形が無い（フックは JS のプラグイン）。Pleiad は登録を Claude Code の形（core/hooks-config.mjs の HOOK_EMULATED）で受け取り、
 // Claude と同じコールバック（core/hooks-unify.mjs の claudeHookCallbacks）で走らせる。発火のきっかけ:

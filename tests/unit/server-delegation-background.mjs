@@ -1,12 +1,12 @@
 // 委譲の子に残った裏の作業は止めない。返答前のコマンドは時間の通知だけ、返答後の裏の作業は依頼元へ裏待ちの通知を周期で送り、
 // 終われば完了通知を届ける。fake バックエンドでサーバー全体を通す（LLM は呼ばない）。
 //   - "bg-shell": Claude で、裏へ回ったコマンドが終わらず main だけが止まった形（phase: waiting のままターンが続く）。
-//     2026-10-08 に、裏へ回った長い試験を 10 分で止め、途中の報告が完了として届いた（docs/agent-delegation.md「子に残った裏の作業」）。
+//     2026-10-08 に、裏へ回った長い試験を 10 分で止め、途中の報告が完了として届いた（docs/specs/host.md「子に残った裏の作業」）。
 //     "bg-shell gate:<名前>" はゲートを開くと裏のコマンドが終わり、main が再開して返答を終える
 //   - "active-shell": main が返答前で、コマンドの結果を待っている形。自動停止しない
 //   - "bg": 裏のサブエージェント。自分で終わるので止めない
 //   - "term": Codex のバックグラウンド端末（ターンの外に残る。終わっても main は再開しない）。子にも親にも残る形
-//   - "hook-follow": 報告の後に Stop フックが続けさせ、調べものだけして一言書いた形。結果と通知は報告（docs/agent-delegation.md「子の結果」）
+//   - "hook-follow": 報告の後に Stop フックが続けさせ、調べものだけして一言書いた形。結果と通知は報告（docs/specs/host.md「子の結果」）
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

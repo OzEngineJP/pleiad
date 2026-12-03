@@ -1,4 +1,4 @@
-// 委譲先の自動選択（docs/agent-delegation.md「委譲先の自動選択」。決定は ）。
+// 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」。決定は ）。
 //
 // ここはプロセスも HTTP も起こさない純粋な関数だけを置く。難しさを自動で決めるモデル（HTTP）は core/delegation-judges.mjs、
 // 使用量の取り置き（定期的な取得）は core/delegation-usage.mjs。「古い」の閾値（STALE_MS）はそちらの定数を使う。
@@ -459,7 +459,7 @@ const pressure = (a, b, now) =>
 /**
  * 2 つのアカウントが同じ人か（組織 organizationUuid とメールの両方が分かって一致する）。ログイン中のアカウントの中身が
  * 登録したアカウントと同じ人なら、設定画面は「ログイン中のアカウント（personal）」と添える。
- * どちらかが分からなければ同じとみなさない（docs/agent-delegation.md）
+ * どちらかが分からなければ同じとみなさない（docs/specs/host.md）
  */
 export function sameIdentity(a, b) {
   return Boolean(a?.org && b?.org && a?.email && b?.email && a.org === b.org && a.email.toLowerCase() === b.email.toLowerCase());

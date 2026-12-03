@@ -1,5 +1,5 @@
 {
-  "_comment": "リモート接続の試験ベクトル（docs/remote.md §2.1）。Node・Swift・Kotlin の 3 実装が同じものを読む。noise は cacophony の公式ベクトルから IK と IKpsk2 だけを抜いたもの（手を加えない）。frames と pleiad は Pleiad の取り決め（§3・§4.1）の例。",
+  "_comment": "リモート接続の試験ベクトル（docs/specs/remote-relay.md）。Node・Swift・Kotlin の 3 実装が同じものを読む。noise は cacophony の公式ベクトルから IK と IKpsk2 だけを抜いたもの（手を加えない）。frames と pleiad は Pleiad の取り決め（§3・§4.1）の例。",
   "noiseSource": {
     "url": "https://raw.githubusercontent.com/haskell-cryptography/cacophony/8ee9d41e34a1a596cfa3ab12aa4069ff87dc1247/vectors/cacophony.txt",
     "commit": "8ee9d41e34a1a596cfa3ab12aa4069ff87dc1247"

@@ -1,6 +1,6 @@
 import Foundation
 
-// Swift port of core/remote/channel.mjs and Channel.kt (docs/remote.md §4): streams multiplexed over the encrypted
+// Swift port of core/remote/channel.mjs and Channel.kt (docs/specs/remote-relay.md): streams multiplexed over the encrypted
 // channel with HTTP/2-style credit flow control. Everything here runs on one [Loop] (like Node's event loop in the JS
 // version). Callbacks (StreamListener / ChannelListener) are invoked on the loop and must not block; downstream writes
 // happen elsewhere and call `release()` when done (release may be called from any thread; it posts to the loop).

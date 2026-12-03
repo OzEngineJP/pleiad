@@ -1,4 +1,4 @@
-// Hooks を他のエージェントへ写すときの変換（docs/context-management.md「Hooks」の「他のエージェントへ写す」）。
+// Hooks を他のエージェントへ写すときの変換（docs/specs/host.md「Hooks」の「他のエージェントへ写す」）。
 // 純粋な関数だけを置く（ファイルは読まない）。書き込みは core/hooks-config.mjs の copy。
 //   イベント: Claude Code ↔ Codex は共通のイベントすべて、Antigravity とは PreToolUse・PostToolUse・Stop だけ。
 //            対応が無いイベントは写さない（SessionStart を PreInvocation に読み替えるような代わりのイベントは使わない）

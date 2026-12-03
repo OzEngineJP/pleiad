@@ -551,7 +551,7 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 :root.desktop dialog:modal{top:var(--bar-h)}
 :root.desktop #lightbox img{max-height:calc(92vh - 124px - var(--bar-h))}
 
-/* ==================== リモートの窓（docs/remote.md §7.2。web/remote-badge.mjs、desktop/remote-preload.cjs の plyRemote） ====================
+/* ==================== リモートの窓（docs/specs/remote-relay.md。web/remote-badge.mjs、desktop/remote-preload.cjs の plyRemote） ====================
    帯・脇の見出し・タイトル行はホストと同じ構造（リモート専用の配置ルールは無い。2026-11-09 承認）。リモートの印は
    脇のいちばん下の 1 行「⇄ リモート: ホスト名」（差しの青 --ink-blue、ホスト名は等幅）。
    押すと接続の情報の面が上向きに開く。つながっていない間だけ、行の右に弱い字で状態を添える。
@@ -1889,7 +1889,7 @@ button.prow:hover{background:var(--surface-hover)}
 .cmsg.hint .btn{color:var(--ink-blue);padding:1px 6px;font-size:inherit}
 /* 作業ディレクトリを保存している間のチップ（§4.6 の保存中は弱い字） */
 .chip.saving .v{color:var(--ink-weak)}
-/* ---- 手元のフォルダーを送る（web/folder-upload.mjs・web/attach-menu.mjs、docs/remote.md §8.1。リモートの窓の添付のボタンの面） ----
+/* ---- 手元のフォルダーを送る（web/folder-upload.mjs・web/attach-menu.mjs、docs/specs/remote-relay.md。リモートの窓の添付のボタンの面） ----
    押すとまず「ファイルを添付… / フォルダーを送る…」（.caction の 2 行）。送る前は件数と大きさ・除外の札・送り先（combo）・
    「作業フォルダーにする」、既にあるフォルダーへはその場の確認、送っている間はバーと件数・大きさ。色は塗りのバーと「送る」だけ */
 .fu-pop:focus{outline:none}
@@ -2359,7 +2359,7 @@ main.dropping #log{background:var(--surface-1)}
 .who-queued { display: inline-grid; place-items: center; color: var(--ink-weak); margin-left: -4px; }
 .who-queued svg.i { width: 12px; height: 12px; }
 
-/* ==================== 狭い画面・タッチ（docs/remote.md §8.4） ====================
+/* ==================== 狭い画面・タッチ（docs/specs/remote-relay.md） ====================
    plyRemote の有無ではなく、画面の幅（700px 以下）と入力の種類（hover:none / pointer:coarse）で効かせる。ブラウザー版の狭い窓にも効く。
    - 脇は会話の上に重ねる引き出し。開閉は client.mjs の setDrawer（:root.side-open）。会話を選ぶ・幕を押す・Esc で閉じる
    - 上下端は viewport-fit=cover の safe-area の内側。高さは 100dvh（アドレスバーの出入りで下端が隠れない）
@@ -2633,7 +2633,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .row{min-height:var(--hit)}
 }
 
-/* ==================== 端末の AI からホストへ任せる（docs/remote.md §4.5） ====================
+/* ==================== 端末の AI からホストへ任せる（docs/specs/remote-relay.md） ====================
    「⇄ ホスト名」「⇄ 端末の AI」の印は、リモートのバッジと同じ差しの青（--ink-blue）。枠・片側の線・色地の札は使わない。
    ホストがオフラインの間は、印の丸を中抜きにして字（title・読み上げ名）でも言う */
 .host-mark,.relay-host,.row-remote,.remote-origin{color:var(--ink-blue);font-size:var(--fs-s);font-weight:600;white-space:nowrap}

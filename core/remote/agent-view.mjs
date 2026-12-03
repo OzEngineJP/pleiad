@@ -1,4 +1,4 @@
-// 端末の画面が、ホストに任せた子の会話の経過を読むための部品（docs/remote.md §4.5「経過の読み出し」）。純粋な関数だけ。
+// 端末の画面が、ホストに任せた子の会話の経過を読むための部品（docs/specs/remote-relay.md「経過の読み出し」）。純粋な関数だけ。
 // ホスト（core/server.mjs の remoteAgentView）が、読んだ会話を「運ぶ前に絞る」ために使う。端末は messageSig（web/history-sync.mjs）で続きの位置を確かめる。
 import { messageSig } from '../../web/history-sync.mjs';
 import { RESEND, hostViewCursor } from '../../web/host-view.mjs';
@@ -6,7 +6,7 @@ import { instructionView } from '../../web/task-instructions.mjs';
 import { AGENT_LIMITS } from './agent-protocol.mjs';
 import { maskOutput } from '../ops/registry.mjs';
 
-/** 運ぶ量の上限（提案値ではなく、決めた値。docs/remote.md §4.5）。答え全体を口の上限（AGENT_LIMITS.messageBytes）の内側に収める */
+/** 運ぶ量の上限（提案値ではなく、決めた値。docs/specs/remote-relay.md）。答え全体を口の上限（AGENT_LIMITS.messageBytes）の内側に収める */
 export const VIEW_LIMITS = Object.freeze({
   tail: 40,                 // 初回に運ぶ末尾の発言数（これより古い分は省く）
   resend: RESEND,           // 続きの読み出しで、持っている末尾のうち取り直す発言数（末尾の発言は後から中身が変わる。端末の画面と同じ数）

@@ -1,4 +1,4 @@
-// リモートの端末側（Plus 経由。core/remote/device.mjs・device-link.mjs・device-proxy.mjs、docs/remote.md §6.4・§7、issue B6）。
+// リモートの端末側（Plus 経由。core/remote/device.mjs・device-link.mjs・device-proxy.mjs、docs/specs/remote-relay.md、issue B6）。
 // 偽の Plus（tests/lib/fake-plus.mjs）と認可付き公式中継（relay/server.mjs + tests/lib/plus-relay-authz.mjs）、
 // ホスト（core/remote/connector.mjs + core/plus/hosts.mjs）を立て、
 // 端末の createRemoteDevice で初回受け入れ（admit）、4ヘッダー接続、HTTP/WS疎通、鍵不一致拒否、Close制御を検証する。

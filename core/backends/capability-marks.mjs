@@ -1,4 +1,4 @@
-// 能力の印と性質の正本（docs/multi-backend.md §2.3）。SDK にもネットワークにも依存しない。
+// 能力の印と性質の正本（docs/specs/host.md）。SDK にもネットワークにも依存しない。
 //
 // 1. 能力の印（CAPABILITIES）: バックエンドは**全部のキーに状態を書く**。状態は 4 つ:
 //    対応（true・'host'・'native'・'turn' などの値）/ covered（Pleiad の共通処理が補う）/
@@ -117,7 +117,7 @@ export const CAPABILITIES = {
   plyAgents: { valid: yes, absent: false, probe: true, required: true, hint: 'true' },
   // Pleiad のコンテキスト（ply_context）の受け取り方（turn: ターンごと / conversation: 会話ごとの同じトークン）
   plyContext: { valid: oneOf('turn', 'conversation'), absent: false, probe: true, hint: "'turn' or 'conversation'" },
-  // ply_computer を受け取る（画像の渡し方と待ちの区切り。docs/computer-use.md）
+  // ply_computer を受け取る（画像の渡し方と待ちの区切り。docs/specs/desktop.md）
   computerUse: { valid: (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v) && ['inline', 'path'].includes(v.images) && (v.waitSliceMs === null || Number.isFinite(v.waitSliceMs)), absent: false, probe: true, hint: "{ images: 'inline' | 'path', waitSliceMs: number | null }" },
   // 入力欄の `!`（host: Pleiad が走らせて次のターンで渡す / native: エージェントが走らせる）
   shell: { valid: oneOf('host', 'native'), absent: false, hint: "'host' or 'native'", requires: (v) => (v === 'native' ? ['shell'] : []) },
@@ -131,9 +131,9 @@ export const CAPABILITIES = {
   // 走っているターンへ途中で入力を渡せる（runArgs.control.steer。委譲の追加指示・完了通知）。
   // 無いなら追加指示は待機のまま、次のターンの入力として渡す（server.mjs の childTarget。画面は「次のターンで届く」と出す）
   steer: { valid: yes, absent: false, hint: 'true' },
-  // 更新で走っているターンを止めない（無停止の更新。CLI・共有のサーバーを保持役に載せ、新しいサーバーが adoptTurn で付け直す。docs/zero-downtime-update/）
+  // 更新で走っているターンを止めない（無停止の更新。CLI・共有のサーバーを保持役に載せ、新しいサーバーが adoptTurn で付け直す。docs/specs/host.md「保持役と再起動」）
   handover: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['adoptTurn'] : []) },
-  // エージェントのブラウザー（会話の Chrome の窓。AGENT_BROWSER_* の環境変数と ply_browser と指示）を受け取る（docs/inapp-browser.md）
+  // エージェントのブラウザー（会話の Chrome の窓。AGENT_BROWSER_* の環境変数と ply_browser と指示）を受け取る（docs/specs/web.md）
   browser: { valid: yes, absent: false, probe: true, required: true, hint: 'true' },
   // ply_control（操作の一覧の MCP）と、会話に束縛した CLI の環境変数（PLEIAD_CONTROL_*）を受け取る
   plyControl: { valid: yes, absent: false, probe: true, required: true, hint: 'true' },

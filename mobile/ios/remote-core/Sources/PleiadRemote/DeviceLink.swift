@@ -1,7 +1,7 @@
 import Dispatch
 import Foundation
 
-// Swift port of core/remote/device-link.mjs and DeviceLink.kt (docs/remote.md §3.2・§4.4・§7.4): one line from the
+// Swift port of core/remote/device-link.mjs and DeviceLink.kt (docs/specs/remote-relay.md): one line from the
 // device through the relay to the host, with reconnects and states. Loop-confined; the blocking relay handshake runs on
 // a worker queue.
 //
@@ -83,7 +83,7 @@ public enum LinkRules {
         if via == "plus" && closeCode == 4429 && reason == "admit rate" { return "offline" }
         if goaway == "revoked" || closeCode == 4401 { return "revoked" }
         if goaway == "shutdown" || closeCode == 4404 || closeCode == 4408 { return "host-offline" }
-        // The relay's authz plugin failed transiently (docs/remote.md §5.7). Retry after a while.
+        // The relay's authz plugin failed transiently (docs/specs/remote-relay.md). Retry after a while.
         if closeCode == 1013 { return "offline" }
         return "offline"
     }

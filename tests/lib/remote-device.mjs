@@ -1,4 +1,4 @@
-// 試験用の端末（docs/remote.md §3.3・§4）。core/remote/ の Noise・チャネル・ペアリングの取り決めをそのまま使い、
+// 試験用の端末（docs/specs/remote-relay.md）。core/remote/ の Noise・チャネル・ペアリングの取り決めをそのまま使い、
 // 中継を通ってホストにつなぐ。デスクトップ版の端末内プロキシ（#14）の代わりに、試験から直接ストリームを開く。
 //
 //   const p = pairDevice({ payload, name: 'Pixel 9', platform: 'android' });
@@ -85,7 +85,7 @@ export function pairDevice({ payload, name = 'test device', platform = 'desktop'
 }
 
 /**
- * Pleiad Plus の受け入れ（docs/remote.md §3.4）。ID トークンを Noise IK の中で送る。
+ * Pleiad Plus の受け入れ（docs/specs/remote-relay.md）。ID トークンを Noise IK の中で送る。
  * mode 'admit' はホストが許可済みの鍵の取り直し（窓を出さない）、mode 'pair' は知らない鍵をホストの承認の窓へ回す
  * （waiting を受けたら onCode(確認コード) を呼んで答えを待つ）。
  * 承認されたら { hostId, hostPublicKey, relayUrl, deviceId, token, hostName, keyPair }、

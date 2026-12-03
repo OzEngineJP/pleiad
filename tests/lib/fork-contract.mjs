@@ -27,7 +27,7 @@ export async function checkFork(t, c, { id, cwd, laterText, firstText }) {
 }
 
 /**
- * 同じ会話の中で巻き戻して送り直す共通契約（sendMessage の rewind。docs/message-fork.md「同じ会話で巻き戻す」）。
+ * 同じ会話の中で巻き戻して送り直す共通契約（sendMessage の rewind。docs/specs/web.md「同じ会話で巻き戻す」）。
  * 2 つ目の自分の発言を起点にする。呼ぶ会話には自分の発言が 2 件以上ある前提。
  * 巻き戻した先のモデルが捨てた内容を見ないことは、引き継ぎ文をそのまま返すバックエンド（antigravity の身代わり）なら
  * sawPrefixOnly で確かめる（本物のモデルでの確認は tests/e2e/rewind.mjs）

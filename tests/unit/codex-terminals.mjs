@@ -59,7 +59,7 @@ export default async function (t) {
   process.env.AGENT_HOST_CODEX_RECONCILE_MS = "40";
   shared.stop();   // 他のテストが起こしていたら止める
 
-  // server が渡す口（docs/multi-backend.md §2.7）を身代わりで受ける
+  // server が渡す口（docs/specs/host.md）を身代わりで受ける
   const reported = [];   // [sessionId, tasks]
   const outside = [];    // [sessionId, event]
   backend.attachHost({

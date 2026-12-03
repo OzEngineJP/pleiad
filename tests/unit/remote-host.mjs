@@ -1,4 +1,4 @@
-// ホストの接続口とペアリング（core/remote/connector.mjs、docs/remote.md §3.3・§4.2・§6.1、issue #13）。
+// ホストの接続口とペアリング（core/remote/connector.mjs、docs/specs/remote-relay.md、issue #13）。
 // 中継（relay/server.mjs）をこのプロセスで立て、fake バックエンドのサーバーを別プロセスで立て、
 // 試験用の端末（tests/lib/remote-device.mjs）で 端末 → 中継 → ホスト を往復する。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';

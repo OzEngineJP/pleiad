@@ -2,7 +2,7 @@
 // 一時的な SQLite のエラーなら間を空けて読み直す。
 // Codex は止めたばかりのターン用の app-server と共有の app-server が同じ履歴の DB を開くので、Windows では
 // 縮める処理（WAL の切り詰め）がぶつかり、`(code: 1546) disk I/O error`（SQLITE_IOERR_TRUNCATE）で一時的に読めないことがある。
-// 少し後に読み直すと読める（2026-10-06。openai/codex #49605 も同じ形。docs/agent-delegation.md「子の結果」）。
+// 少し後に読み直すと読める（2026-10-06。openai/codex #49605 も同じ形。docs/specs/host.md「子の結果」）。
 
 import { LINE_OVERFLOW, RPC_TIMEOUT } from './backends/codex-history.mjs';
 

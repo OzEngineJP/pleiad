@@ -1,5 +1,5 @@
 'use strict';
-// core の parentPort のメッセージ（docs/computer-use.md「core と main」の computer-*）を受けて、撮影・入力・アプリの特定を行う。
+// core の parentPort のメッセージ（docs/specs/desktop.md「core と main」の computer-*）を受けて、撮影・入力・アプリの特定を行う。
 // 操作は 1 本の列で直列に流し、操作ごとに上限時間を付ける。押したままのキー・ボタンは releaseAll で離す
 // （Esc・computer-stop・computer-turn-ended・持ち主の変更・worker の終了・will-quit・番犬）。
 const { ComputerError } = require('./errors.cjs');

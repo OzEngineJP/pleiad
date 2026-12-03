@@ -1,4 +1,4 @@
-// 試験用の /agent の端末側（docs/remote.md §4.5）。tests/lib/remote-device.mjs の端末から /agent を開き、便りの送受信を包む。
+// 試験用の /agent の端末側（docs/specs/remote-relay.md）。tests/lib/remote-device.mjs の端末から /agent を開き、便りの送受信を包む。
 //
 //   const a = await openAgent(device);            // { accepted, ready, call(op, args, requester), answer(...), events, next(pred), close() }
 //   const r = await a.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:X' }, requester);   // { ok, result | code, error }

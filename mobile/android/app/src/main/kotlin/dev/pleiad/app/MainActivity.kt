@@ -10,7 +10,7 @@ import dev.pleiad.app.remote.ResumePolicy
 
 /**
  * The shell: the bundled host list (mobile/www) in Capacitor's WebView. Only this WebView has the Capacitor bridge;
- * host pages open in HostActivity's plain WebView (docs/remote.md §8.2).
+ * host pages open in HostActivity's plain WebView (docs/specs/remote-relay.md).
  */
 class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,7 +68,7 @@ class MainActivity : BridgeActivity() {
         super.onNewIntent(intent)
         // BridgeActivity's onCreate replays the launch intent through onNewIntent — onCreate already handled it, and
         // acting on it again would open a second host window. Only a genuinely new intent (an ACTION_MAIN that lands
-        // here on an existing task — the icon's tap is routed by LauncherActivity, docs/remote.md §8.2 — or a link)
+        // here on an existing task — the icon's tap is routed by LauncherActivity, docs/specs/remote-relay.md — or a link)
         // counts; by then the system has already finished whatever was on top, so treat it as a launcher start and
         // reopen the host the user was in (a system restore comes with FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY).
         if (intent === getIntent()) return

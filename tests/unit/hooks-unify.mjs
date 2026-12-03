@@ -237,7 +237,7 @@ export default async function (t) {
       kept.map(k => `${k.scope}:${k.name}:${k.event}`).sort().join() === 'project:app.json:SessionStart,project:root.json:PostToolUse,user:config.toml:Stop,user:user.json:PreToolUse', JSON.stringify(kept));
     t.ok('Grok: 止めない行のコマンドは伏せ字', !JSON.stringify(grec).includes('SECRET-GROK-'), JSON.stringify(kept.map(k => k.command)));
     // hooks.json のコマンドを shell で走らせ、Claude の名前（tool_name: Bash）の入力を渡す。実機の Grok は自分のツール名（run_terminal_command）を送り、
-    // アダプターはそれを写さないので、この試験が確かめるのは答えの形だけ（docs/context-runtime.md「Grok の確かめたこと」）
+    // アダプターはそれを写さないので、この試験が確かめるのは答えの形だけ（docs/specs/host.md「Grok の確かめたこと」）
     const grokInput = JSON.stringify({ hook_event_name: 'PreToolUse', hookEventName: 'pre_tool_use', session_id: 'g1', cwd: grokCwd, tool_name: 'Bash', tool_input: { command: 'echo hi' }, tool_use_id: 'u1' });
     const ran = await new Promise((resolve) => {
       const child = spawn(pre[1].hooks[0].command, { shell: true, cwd: grokCwd, stdio: ['pipe', 'pipe', 'pipe'] });

@@ -840,7 +840,7 @@ export function createAgentAuthentication(dependencies) {
       // ほかの窓が始めたログインでも、待っている間はカードに［やめる］を出す
       state.auth.set(ev.backend, { ...(state.auth.get(ev.backend) ?? {}), supported: true, pending: true });
       state.authNote.delete(ev.backend);
-      // URL はホストの窓にだけ出す（リモートの窓で開いても、ログインの戻り先はホストの PC。docs/remote.md §7.3）
+      // URL はホストの窓にだけ出す（リモートの窓で開いても、ログインの戻り先はホストの PC。docs/specs/remote-relay.md）
       if (window.plyRemote) { renderAuth(); dependencies.onboarding.paint(); return; }
       // URL はサーバ経由とはいえ外から来うる。http(s) だと確かめたものだけリンクにする（web/auth-links.mjs）
       state.authUrl.set(ev.backend, { url: String(ev.url ?? ""), message: ev.message ? String(ev.message) : "" });

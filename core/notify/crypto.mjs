@@ -1,4 +1,4 @@
-// 離れた端末への通知の暗号（docs/remote.md §11-5）。
+// 離れた端末への通知の暗号（docs/specs/remote-relay.md）。
 //
 // ホストは通知の中身（種類・ホスト名・会話 ID・会話名・時刻・通し番号）を、端末ごとの通知鍵（端末が作った 32 バイト。
 // ペアリング済みの E2E の線でホストへ登録する）で暗号化し、中継へ渡す。中継は deviceId 宛てに流すだけで、中身は読めない。
@@ -7,7 +7,7 @@
 //   平文 = u16(BE の JSON の長さ) || JSON(UTF-8) || 0 埋め          ← 種類によらず同じ大きさ（中継に種類を漏らさない）
 //   AAD  = "pleiad-notify/1\n" + hostId + "\n" + deviceId           ← 別のホスト・別の端末への付け替えを防ぐ
 //
-// 鍵と AEAD は Noise の線（docs/remote.md §3.2）と同じ系統（AES-256-GCM）。Android の `javax.crypto` で同じ形が開ける。
+// 鍵と AEAD は Noise の線（docs/specs/remote-relay.md）と同じ系統（AES-256-GCM）。Android の `javax.crypto` で同じ形が開ける。
 import crypto from 'node:crypto';
 
 export const NOTICE_VERSION = 1;

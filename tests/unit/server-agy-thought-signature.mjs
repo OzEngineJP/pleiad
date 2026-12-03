@@ -1,4 +1,4 @@
-// 思考の署名が通らなくなった Antigravity の会話（docs/multi-backend.md §2.8「思考の署名が通らない会話」）を server 越しに通す。
+// 思考の署名が通らなくなった Antigravity の会話（docs/specs/host.md「思考の署名が通らない会話」）を server 越しに通す。
 // **本物の agy は起動しない。** 身代わり（tests/lib/fake-agy.mjs）の poison-signature で、会話の id ごと（または全部）に
 // step を出さない INVALID_ARGUMENT の ERROR（ACP の JSON-RPC エラー）を返させる。
 //

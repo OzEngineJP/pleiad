@@ -1,10 +1,10 @@
-// 端末の main の側の橋（docs/remote.md §4.5）。ローカルのサーバー（utilityProcess）から parentPort で届く
+// 端末の main の側の橋（docs/specs/remote-relay.md）。ローカルのサーバー（utilityProcess）から parentPort で届く
 // { type: 'remote-agent', id, action, … } を、ホストへの共有の線の /agent ストリームへ渡し、
 // ホストの便りと線の状態を { type: 'remote-agent-event' | 'remote-agent-state' | 'remote-agent-hosts' } でサーバーへ返す。
 // デスクトップ版の main（desktop/remote-agent-bridge.cjs）とテスト（tests/lib/remote-agent-parent-port.mjs）が同じものを使う。
 //
 // 守り: 承認の答え（answer）・経過の読み出し（view）を線へ運ぶのは、サーバーが画面（human）の処理の中で出したときだけ（サーバー側の取り決め。
-// remote.md §4.5）。この橋は「どの経路から来たか」を見分けられないので、サーバーが human の経路の外から作らないことに頼る。
+// docs/specs/remote-relay.md）。この橋は「どの経路から来たか」を見分けられないので、サーバーが human の経路の外から作らないことに頼る。
 // AI が呼べる道具（MCP・CLI・ply_task_*）には、answer・view を作る道が無い。
 import { AgentError } from './agent-link.mjs';
 

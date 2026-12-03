@@ -1,4 +1,4 @@
-// ターンの保持役の本体（無停止の更新 段階 2 の 2a。docs/zero-downtime-update/design.md §4、plan.md「2a 保持役」）。
+// ターンの保持役の本体（無停止の更新 段階 2 の 2a。docs/specs/desktop.md、plan.md「2a 保持役」）。
 // エージェントの CLI を子として起こし、stdin・stdout・stderr と終了コードを持つ。サーバーが入れ替わっても子は止まらない。規約は core/holder/protocol.mjs。
 //   - 子の stdout・stderr は、親が居ても居なくても、親が読んでいなくても**常に読む**（読まないと CLI が止まる。stage0-claude §5）。行ごとに通番を振って記録する
 //   - 記録は、印（mark）と ack より前を捨てる。上限（maxRecordBytes）を超えたら古い行から捨てて truncated を立てる

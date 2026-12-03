@@ -230,7 +230,7 @@ export function mountMainSessionSettings(ports) {
       return;
     }
     if (!next) $("nextSettings").classList.remove("wt-compact");
-    // 予約は次のターンから効くので、そう書く（docs/multi-backend.md §2.2）
+    // 予約は次のターンから効くので、そう書く（docs/specs/host.md）
     $("nextSettingsBehind").hidden = !behind;
     if (behind) $("nextSettingsBehind").textContent = t("chat.next.behindNote");
     if (next) {
@@ -294,7 +294,7 @@ export function mountMainSessionSettings(ports) {
   }
   /**
    * エージェントを変える予約のときだけ、引き継がないものを 1 行で出し、残りは「詳しく」に畳む（既定は閉じる。デスクトップもスマホも）。
-   * 境界は docs/backend-handoff.md（発言・ツールの記録は渡す。過去の承認・考えた内容・元のエージェントの内部の状態は渡さない）
+   * 境界は docs/specs/host.md（発言・ツールの記録は渡す。過去の承認・考えた内容・元のエージェントの内部の状態は渡さない）
    */
   function paintHandoffNote(s, next) {
     const box = $("nextHandoff");

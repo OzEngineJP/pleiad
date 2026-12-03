@@ -27,7 +27,7 @@ export function createBrowserUnifyWs(deps = {}) {
     const message = JSON.stringify({ kind: 'event', event });
     client.send(deps.mask ? deps.mask(message) : message);
   };
-  // タブ情報の届け先は「見ている会話とその子孫」（inapp-browser.md。親が子の Chrome を会話を移らずに見る）
+  // タブ情報の届け先は「見ている会話とその子孫」（docs/specs/web.md。親が子の Chrome を会話を移らずに見る）
   // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）の 3 枠。届け先はその和
   const scopeOf = id => {
     if (typeof id !== 'string' || !id) return [];

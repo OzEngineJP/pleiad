@@ -3,7 +3,7 @@ package dev.pleiad.app
 import android.content.Context
 
 /**
- * The host the user was in last, so a launcher start opens it instead of the host list (ResumePolicy, docs/remote.md §8.2).
+ * The host the user was in last, so a launcher start opens it instead of the host list (ResumePolicy, docs/specs/remote-relay.md).
  * Only the host id and the route it was open with (own / plus; no secret). Set when a host window opens; forgotten when
  * the user goes back to the list or removes the host.
  */

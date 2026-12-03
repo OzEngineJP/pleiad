@@ -5,7 +5,7 @@ import CryptoKit
 import Crypto
 #endif
 
-// Swift port of core/remote/noise.mjs and Noise.kt (docs/remote.md §3). Noise_IK_25519_AESGCM_SHA256 and
+// Swift port of core/remote/noise.mjs and Noise.kt (docs/specs/remote-relay.md). Noise_IK_25519_AESGCM_SHA256 and
 // Noise_IKpsk2_25519_AESGCM_SHA256, written as the spec's CipherState / SymmetricState / HandshakeState.
 // AESGCM nonce = 4 zero bytes + 64-bit BIG-endian counter (spec §12.4; ChaChaPoly would be little-endian).
 // Checked against the cacophony vectors and the Pleiad examples in tests/remote/vectors.json (VectorsTests).
@@ -16,7 +16,7 @@ public enum NoiseConst {
     public static let TAGLEN = 16
     public static let MAX_MESSAGE = 65535
     public static let MAX_PLAINTEXT = MAX_MESSAGE - TAGLEN
-    /// Per-direction message limit (docs/remote.md §3.2). Reached = error; the caller reconnects.
+    /// Per-direction message limit (docs/specs/remote-relay.md). Reached = error; the caller reconnects.
     public static let MAX_NONCE: UInt64 = 1 << 32
     public static let PROTOCOL_IK = "Noise_IK_25519_AESGCM_SHA256"
     public static let PROTOCOL_IKPSK2 = "Noise_IKpsk2_25519_AESGCM_SHA256"
@@ -275,7 +275,7 @@ public final class Transport {
     }
 }
 
-// ── Pleiad conventions (docs/remote.md §3) ──
+// ── Pleiad conventions (docs/specs/remote-relay.md) ──
 
 public enum Pleiad {
     public static func prologueFor(_ hostId: String) -> Bytes { Bytes(NoiseConst.PROLOGUE_PREFIX.utf8) + Bytes(hostId.utf8) }

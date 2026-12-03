@@ -215,7 +215,7 @@ export function updateInterrupted(sessions, dismissedAt = 0, { startedAt } = {})
 }
 
 /**
- * 版の違うサーバーにつながったとき（無停止の更新の切り替え。docs/zero-downtime-update/design.md §8）、画面を 1 回だけ読み直すか。
+ * 版の違うサーバーにつながったとき（無停止の更新の切り替え。docs/specs/desktop.md）、画面を 1 回だけ読み直すか。
  * served は画面を配ったサーバーの版（index.html の pleiad-build。サーバーが「<版>+<ビルド>」を埋める）。空なら
  * アプリに同梱した画面（スマホ）なので読み直さない（版ずれは今どおり protocolVersion で見る）。
  * done はこのタブで読み直した版の印（sessionStorage）。同じ版のためには 2 度読み直さない。

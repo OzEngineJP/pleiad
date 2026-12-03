@@ -1,5 +1,5 @@
 // サーバーの時計と、この画面の時計のずれ。サーバーが付けた時刻（tool.start の at・running のターン行の startedAt）から
-// 経過を数えるとき、この画面の Date.now() の目盛りに直す。同じ PC ではほぼ 0。リモートの端末（docs/remote.md）は時計がずれうるので、
+// 経過を数えるとき、この画面の Date.now() の目盛りに直す。同じ PC ではほぼ 0。リモートの端末（docs/specs/remote-relay.md）は時計がずれうるので、
 // 接続ごとの ready の now で合わせる（行き帰りの遅れの分だけ短く数えるが、秒の表示には効かない）。
 let offset = 0;
 

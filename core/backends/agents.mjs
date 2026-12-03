@@ -1,7 +1,7 @@
 // エージェントごとの記述（データだけ）。SDK にもネットワークにも依存せず、バックエンドを読み込まずに引ける。
 //
 // エージェントの一覧・CLI の探し方・画面のロゴ・短い名前・圧縮の既定など、core と画面のあちこちが id ごとに持っていた表は、
-// ここから作る（docs/multi-backend.md「エージェントを足す」）。エージェントを足すときは、ここに 1 つ足し、
+// ここから作る（docs/specs/host.md「エージェントを足す」）。エージェントを足すときは、ここに 1 つ足し、
 // core/backends/<id>.mjs を書く。記述のキー（DESCRIPTOR_KEYS）は全部書く（使わないものは null）。tests/unit/backend-contract.mjs が落とす。
 import path from 'node:path';
 

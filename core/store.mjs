@@ -2,7 +2,7 @@
 // 置き場は SQLite（pleiad.db。形式 1 では sessions.json。の索引の正本の置き場が変わっただけで、考え方は ）。
 //
 // v1 では正本を全部 ~/.claude（SDK ネイティブ）に置いていたが、
-// codex には等価物が無い（docs/multi-backend.md §2.1 で改訂）。
+// codex には等価物が無い（docs/specs/host.md で改訂）。
 //
 //   backend        … このセッションを回すバックエンドの id。これが無いと誰に聞けばよいか分からない
 //   title / status … バックエンドがネイティブに持てるなら**そちらが正本**、持てないならここが正本。
@@ -398,7 +398,7 @@ function lastValue(entry, field) {
 }
 
 // アプリの語彙（status / title）と、バックエンドのセッション行のキーの対応。
-// 行の形は docs/multi-backend.md §2.3 の listSessions / getSession が返すもの。
+// 行の形は docs/specs/host.md の listSessions / getSession が返すもの。
 const NATIVE_KEY = { status: "tag", title: "title", cwd: "cwd" };
 
 /**
@@ -450,7 +450,7 @@ export async function recordChange(sessionId, { by, via, bySession, byDevice, fi
         by,
         ...(via ? { via } : {}),
         ...(bySession ? { bySession } : {}),
-        // 端末の AI からの委譲・端末の人の答え（via: remote・remote-device。docs/remote.md §4.5）の端末
+        // 端末の AI からの委譲・端末の人の答え（via: remote・remote-device。docs/specs/remote-relay.md）の端末
         ...(byDevice ? { byDevice } : {}),
         field,
         from: resolved ?? null,

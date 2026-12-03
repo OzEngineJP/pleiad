@@ -1,5 +1,5 @@
 // main がサーバーを見つける・起こす・付け直す（無停止の更新 1-4。desktop/server-boot.cjs と core/server-log.mjs・core/orphan-guard.mjs。
-// docs/zero-downtime-update/plan.md 1-4）。
+// docs/specs/desktop.md 1-4）。
 //   - 見つける: main-link.json が無い・指すパイプが無い・秘密が違う・口の版の範囲が合わない・握手に答えない・生きている
 //   - 起こす: 古い main-link.json を掴まない（起こしたプロセスの pid のものだけ）・途中で終わる（ログの末尾・トークンを伏せる）・先に居たサーバーへ付け直す・時間切れ・起動口の失敗
 //   - 選ぶ（chooseServer）: Job が抜け道を許さない・実行場所を組めない → 今の utilityProcess、居れば起こさない、起こすなら env・ログの置き場

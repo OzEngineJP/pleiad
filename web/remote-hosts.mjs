@@ -1,4 +1,4 @@
-// 設定 › リモート › ほかの PC へ（docs/remote.md §4）。デスクトップ版のローカルの窓だけに出す（plyDesktop.hosts。desktop/remote-windows.cjs）。
+// 設定 › リモート › ほかの PC へ（docs/specs/remote-relay.md）。デスクトップ版のローカルの窓だけに出す（plyDesktop.hosts。desktop/remote-windows.cjs）。
 //
 // - 一覧: クラウドのホスト（Pleiad Agent。Plus にログインしていて見える人だけ。一番上）、Pleiad Plus のホスト、ペアリングしたホスト（自分の中継サーバー）。
 //   - Plus の行を押すとその PC の窓を開く。同じ hostId の窓は 1 枚で前面化。まだ許可されていない（もう一度の許可が要る）PC は、
@@ -64,7 +64,7 @@ export function hostLine(host, { plusState = null } = {}) {
 }
 
 /**
- * 詳しい画面の弱い字の 1 行（docs/remote.md §7.4）。この PC の AI から任せられるのは、ホストが許可を入れていればすべて。
+ * 詳しい画面の弱い字の 1 行（docs/specs/remote-relay.md）。この PC の AI から任せられるのは、ホストが許可を入れていればすべて。
  * つながっているのに受けないのは、ホストの Pleiad が古い（/agent の口が無い・端末ごとの許可があった版）ときだけ。ほかは何も出さない
  */
 export function agentLine(host) {

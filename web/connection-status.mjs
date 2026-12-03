@@ -287,7 +287,7 @@ export function createClientConnectionStatus({ token, remote, ...options }) {
   });
 }
 
-/** 版の違うサーバーにつながったら、入力欄の下書きを保存してから読み直す。読み直すなら true（docs/zero-downtime-update/design.md §8） */
+/** 版の違うサーバーにつながったら、入力欄の下書きを保存してから読み直す。読み直すなら true（docs/specs/desktop.md） */
 export function reloadForVersion(servedBuild, ready, saveDraft) {
   let done = null;
   try { done = sessionStorage.getItem("ply-version-reload"); } catch {}

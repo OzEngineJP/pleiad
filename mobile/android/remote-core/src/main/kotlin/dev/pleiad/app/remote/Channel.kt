@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Kotlin port of core/remote/channel.mjs (docs/remote.md §4): streams multiplexed over the encrypted channel with
+// Kotlin port of core/remote/channel.mjs (docs/specs/remote-relay.md): streams multiplexed over the encrypted channel with
 // HTTP/2-style credit flow control. Everything here runs on one [Loop] (like Node's event loop in the JS version).
 // Callbacks (StreamListener / ChannelListener) are invoked on the loop and must not block; downstream writes happen
 // elsewhere and call `release()` when done (release may be called from any thread; it posts to the loop).

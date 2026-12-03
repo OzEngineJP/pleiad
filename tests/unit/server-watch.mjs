@@ -1,4 +1,4 @@
-// 開いている会話の宣言（loadSession の watch・watchSession）と、会話の一覧の使い回し（docs/multi-backend.md §2.1）。
+// 開いている会話の宣言（loadSession の watch・watchSession）と、会話の一覧の使い回し（docs/specs/host.md）。
 // fake バックエンドでサーバーを立て、宣言した接続と宣言していない接続の 2 本で確かめる。LLM もネットワークも要らない。
 import fs from "node:fs/promises";
 import os from "node:os";

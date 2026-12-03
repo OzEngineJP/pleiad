@@ -113,7 +113,7 @@ export default async function (t) {
     await c.waitFor((e) => e.type === "turnEnd" && e.sessionId === sessionId, { from: from2, ms: 15000 });
 
     // 次のターンの設定の予約（setTurnSettings）があっても、裏だけを待つ間（phase: waiting）の送信は途中送信で届く。
-    // 予約は消えず次のターンから効く。main が動いている間に受けた送信は、waiting に戻った時点で流れる（docs/multi-backend.md §2.2）
+    // 予約は消えず次のターンから効く。main が動いている間に受けた送信は、waiting に戻った時点で流れる（docs/specs/host.md）
     const reserved = await c.cmd("newSession", { backend: "fake", cwd: ROOT });
     const rid = reserved.sessionId;
     const from3 = c.mark();
@@ -129,7 +129,7 @@ export default async function (t) {
       !c.since(from4).some((e) => e.type === "turnEnd" && e.sessionId === rid));
     t.ok("途中送信しても予約は残る（次のターンから効く）", (await reservedOf())?.cwd === path.resolve(scratch));
     // main が答えている間（phase: active）に送ったら、予約を効かせてから渡す。作業ディレクトリはその場で変えられないので、
-    // ターンを止め、送った発言を新しい設定の最初のターンにする（docs/multi-backend.md §2.2）
+    // ターンを止め、送った発言を新しい設定の最初のターンにする（docs/specs/host.md）
     // （fake は途中送信を受けてから本文を返すまで phase: active。AGENT_HOST_FAKE_STEER_LATENCY_MS で長くしてある）
     await c.waitFor((e) => e.type === "running" && turnOf(e, rid)?.phase === "active", { from: from4, ms: 5000 });
     const from5 = c.mark();

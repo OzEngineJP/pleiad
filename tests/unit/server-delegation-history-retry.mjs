@@ -1,6 +1,6 @@
 // 委譲の子のターンの後に、履歴の読み出しが一時的な SQLite のエラー（Codex の `(code: 1546) disk I/O error`）で失敗する形。
 // fake の台本 "history-ioerr <回数> <本文>" で、その後の getMessages を <回数> だけ失敗させる。サーバー全体を通す（LLM は呼ばない）。
-// 2026-09-27 以降、作業と報告を終えた Codex の子が、このエラーで「失敗」になっていた（docs/agent-delegation.md「子の結果」）
+// 2026-09-27 以降、作業と報告を終えた Codex の子が、このエラーで「失敗」になっていた（docs/specs/host.md「子の結果」）
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

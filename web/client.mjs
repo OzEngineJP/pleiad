@@ -217,7 +217,7 @@ function connect() {
 
 function onHostMessage(m) {
     if (m.kind === "ready") {
-      // 通話モード（/voice-ws）に対応した接続か（キーを持つこの PC の画面だけ。docs/voice-call.md）
+      // 通話モード（/voice-ws）に対応した接続か（キーを持つこの PC の画面だけ。docs/specs/web.md）
       app.runtime.receiveVoice(m); app.voiceUi.refresh();
       // protocolVersion は必ず gate する。想定外なら黙って誤動作させない
       if (m.protocolVersion !== PROTOCOL) {

@@ -46,7 +46,7 @@ import java.util.concurrent.Executors
 
 /**
  * One host's window: a plain WebView (no Capacitor bridge) on the in-app loopback proxy, http://127.0.0.1:<p>/?token=…
- * (docs/remote.md §8.2, §8.3 option A). Into the host page we inject only `window.plyRemote`
+ * (docs/specs/remote-relay.md, §8.3 option A). Into the host page we inject only `window.plyRemote`
  * ({ hostId, hostName, shell: 'mobile', status, onStatus, retry, backToHosts, closeWindow, setTheme }), and only for the proxy's
  * origin and main frame (plus `window.backToHosts`, the same function, which web/remote-badge.mjs also looks for):
  * a document-start script plus a WebMessageListener whose messages are accepted only from the
@@ -57,7 +57,7 @@ import java.util.concurrent.Executors
  * not go back to the host list (the host name under the title does that). Leaving the window drops its hold on the
  * host's proxy; the proxy closes when the last window holding it leaves (RemoteDevice's leases).
  *
- * Links (docs/remote.md §8.5): a new window the page asks for (target=_blank, window.open) becomes a bare WebView that is
+ * Links (docs/specs/remote-relay.md): a new window the page asks for (target=_blank, window.open) becomes a bare WebView that is
  * never shown; its first navigation decides where it goes (LinkPolicy): a web page goes to the device's browser; localhost
  * is the host's PC, so it only shows a short notice; anything else does not open. The page itself stays where it is.
  */
@@ -216,7 +216,7 @@ class HostActivity : ComponentActivity() {
         }
         // The page never scrolls as a whole (only #log and the like inside it). With a fractional density the layout viewport
         // rounds up to whole CSS px, so the WebView's own scroll range can exceed its size by a physical px or two: the View's
-        // native scroll bars showed on the right and bottom edges and the whole WebView could move. Turn those off (docs/remote.md §8.2).
+        // native scroll bars showed on the right and bottom edges and the whole WebView could move. Turn those off (docs/specs/remote-relay.md).
         w.isVerticalScrollBarEnabled = false
         w.isHorizontalScrollBarEnabled = false
         w.overScrollMode = View.OVER_SCROLL_NEVER

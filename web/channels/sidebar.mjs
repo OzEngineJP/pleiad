@@ -1,4 +1,4 @@
-// 脇の bot の面（docs/channels.md「画面」・docs/design-system.md「脇」）。脇の 2 か所を描き、Bots の行に要るものを渡す:
+// 脇の bot の面（docs/specs/host.md「画面」・docs/design-system.md「脇」）。脇の 2 か所を描き、Bots の行に要るものを渡す:
 //   Bots（bot の面の木。行は web/side.mjs の botSection）… 状態（作業中・あなた待ち）・右クリックのメニュー・選ばれた行を setDirectory で渡す
 //   ルーティン（木の一番上の畳める見出し）… 次に動く時刻の近い順に全部を 1 行ずつ（件数では絞らない）。一時停止中は薄く、直近の失敗は「✕ 失敗」。
 //                                       畳んだ間は見出しに走っている弧と「✕N」。押すと編集のシート（routine-sheet.mjs）、＋で新規

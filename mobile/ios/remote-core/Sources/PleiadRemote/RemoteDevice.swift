@@ -1,13 +1,13 @@
 import Foundation
 
-// Swift port of core/remote/device.mjs and RemoteDevice.kt (docs/remote.md §3.1・§3.3・§7): the device's key, the
+// Swift port of core/remote/device.mjs and RemoteDevice.kt (docs/specs/remote-relay.md): the device's key, the
 // paired hosts, pairing, and one loopback proxy per open host. No notifications on iOS.
 //
 //   SecretVault        device static key + per-host relay tokens (one JSON object). The iOS shell keeps it in the
 //                      Keychain (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly); tests use FileVault.
 //   <dir>/hosts.json   { version: 1, hosts: [{ hostId, hostName, label, relayUrl, hostPublicKey, deviceId, port,
 //                        pairedAt, lastConnectedAt, revokedAt }] }   (no secrets; same shape as the desktop's and Android's)
-//   <dir>/static/<hostId>.bin  the host's web/ shell as last confirmed (StaticCache.swift, docs/remote.md §8.6)
+//   <dir>/static/<hostId>.bin  the host's web/ shell as last confirmed (StaticCache.swift, docs/specs/remote-relay.md)
 
 /// Where the secrets live, as one opaque blob. The app's implementation is the Keychain (stage 2).
 public protocol SecretVault {
@@ -371,7 +371,7 @@ public final class RemoteDevice {
     }
 
     /**
-     * Get admitted by a Plus host and save (blocking; docs/remote.md §3.4). [run] does the admission with the given key.
+     * Get admitted by a Plus host and save (blocking; docs/specs/remote-relay.md). [run] does the admission with the given key.
      *   mode "admit": background reconnect of a key the host already allowed (no window on the host).
      *   mode "pair":  the person picked the host; an unknown key goes to the approval window on the host's screen.
      * Key order: the Plus record's key, then this host's QR record's key (already allowed: no window), then deviceKey.

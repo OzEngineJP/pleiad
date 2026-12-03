@@ -1,4 +1,4 @@
-// コンピューターの操作（docs/computer-use.md）の会話の中の表示。
+// コンピューターの操作（docs/specs/desktop.md）の会話の中の表示。
 // イベントの形（tool.start / tool.result の `images`・`computer`、`computer.state`、permission の `computerApp`）を読んで、
 // 行の右端（撮った画面のサムネイル・止めた理由）・拡大・承認カードの中身・別の会話を待つ行を作る。
 // 行の組み立ては web/render.mjs、塊は web/tool-bundle.mjs、承認の置き場は web/client.mjs。ここは DOM を少し持つが、数え方は純粋な関数に切ってある（単体テストの対象）。
@@ -52,7 +52,7 @@ export function computerInfo(result) {
 }
 
 /**
- * wait_until の問いを確かめられなかったか（印の wait。docs/computer-use.md「wait_until の待ち方」）。
+ * wait_until の問いを確かめられなかったか（印の wait。docs/specs/desktop.md「wait_until の待ち方」）。
  * error と、unverified のうち理由が no_key（使わない）・protected_app（保護されたアプリ）でないものが対象。
  * 失敗・止めたには数えない。戻り: { reason, via, resetAt, error } か null
  */

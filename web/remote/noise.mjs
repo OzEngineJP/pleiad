@@ -1,4 +1,4 @@
-// ブラウザーの Noise IK（docs/remote.md §3）。バイト列は Node 版 core/remote/noise.mjs と同じ。
+// ブラウザーの Noise IK（docs/specs/remote-relay.md）。バイト列は Node 版 core/remote/noise.mjs と同じ。
 const PROTOCOL = 'Noise_IK_25519_AESGCM_SHA256';
 const DH_BYTES = 32;
 const TAG_BYTES = 16;

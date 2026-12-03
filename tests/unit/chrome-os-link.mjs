@@ -1,4 +1,4 @@
-// Chrome の OS の層を、名前付きパイプの経路（無停止の更新。AGENT_HOST_HANDOVER=on）で作る（docs/zero-downtime-update/design.md §7.2）。
+// Chrome の OS の層を、名前付きパイプの経路（無停止の更新。AGENT_HOST_HANDOVER=on）で作る（docs/specs/desktop.md）。
 // 本物のサーバー（core/server.mjs）に偽の main（desktop/server-link.cjs）をつなぎ、偽の Chrome で確かめる。
 //   - process.parentPort が無くても OS の層が作られ、エージェントのブラウザーが使える（hostCapabilities.chromeBrowser）
 //   - つなぐと、chrome-os の依頼が main に届き、main の答えで進む

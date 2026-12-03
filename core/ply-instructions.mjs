@@ -1,4 +1,4 @@
-// Pleiad の指示（設定 › コンテキストの「指示」のカード。docs/context-runtime.md「Pleiad の指示」）。
+// Pleiad の指示（設定 › コンテキストの「指示」のカード。docs/specs/host.md「Pleiad の指示」）。
 // 指示ファイル・Skills・外部 MCP の担当によらず、能力の印 plyInstructions を持つ会話へ毎ターン入れる。
 // 入れる経路は のまま: core/server.mjs の runTurn が ply_agents の instructions の後ろに足す（印 plyAgents）、
 // 橋を持たないバックエンドには addedInstructions で渡す。Claude は append、Codex は developerInstructions、

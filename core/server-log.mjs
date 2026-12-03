@@ -1,5 +1,5 @@
 // main の子でない形で起こされたサーバー（desktop/server-boot.cjs。stdio を持たない）の標準出力・標準エラーを、ファイルへ書く
-// （無停止の更新 段階 1 の 1-4。docs/zero-downtime-update/design.md §3.2）。
+// （無停止の更新 段階 1 の 1-4。docs/specs/desktop.md）。
 // 起動の失敗の理由（import の失敗・データ置き場のロックなど）を、main が末尾から読んでエラーに出す。
 //   - 画面へ出る URL の行（?token=…）などの token=… は伏せて書く
 //   - 1 MB を超えたら .old へ回して新しく始める（1 世代。2 つで約 2 MB まで）

@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Decrypts the host's notice (core/notify/crypto.mjs), docs/remote.md §11-5.
+// Decrypts the host's notice (core/notify/crypto.mjs), docs/specs/remote-relay.md
 //
 //   blob = base64url( nonce(12) || AES-256-GCM(plain 512 bytes) || tag(16) )
 //   plain = u16(BE: JSON length) || JSON (UTF-8) || zero padding

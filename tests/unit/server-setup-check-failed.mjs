@@ -1,5 +1,5 @@
 // 初回の案内の「会話を始める」（completeSetup）は、画面が選ばせた「確かめたが確かめられなかった」行も通す。
-// 確かめたのに落ちた理由が分からない（未ログインとは断定できない）Antigravity だけの人が、先へ進めなくならないように（docs/desktop-onboarding.md「出さない場合」）。
+// 確かめたのに落ちた理由が分からない（未ログインとは断定できない）Antigravity だけの人が、先へ進めなくならないように（docs/specs/desktop.md「出さない場合」）。
 // 画面とサーバーは同じ判定の関数（web/agent-usable.mjs の canPick）を通る。
 import fs from "node:fs/promises";
 import os from "node:os";

@@ -46,7 +46,7 @@ const deliverable = r => !ACTIVE.has(r.status) || runEvents(r);
 const REROUTE_MAX = 2;
 // CLI/API がモデルを断った回は、断られた枠が断った理由付きで残るので、全部の候補を順に試せる上限を高くする
 const MODEL_REROUTE_MAX = 6;
-// 子が返答を終えて裏の作業だけを待つ間の、最初の知らせまでの猶予（docs/agent-delegation.md「子に残った裏の作業」）。
+// 子が返答を終えて裏の作業だけを待つ間の、最初の知らせまでの猶予（docs/specs/host.md「子に残った裏の作業」）。
 // すぐ終わる裏の作業（短いサブエージェントなど）のたびに、依頼元のターンを起こさない。知らせ直す周期がこれより短ければ周期に合わせる
 const BACKGROUND_FIRST_MS = 60_000;
 // 子の再試行の待ちを「待っている」（status: waiting・依頼元への知らせ）に数える長さ。上限による待ちは長さによらず数える。
@@ -64,7 +64,7 @@ const text = (locale, value, name, max = 60000) => {
 };
 
 /**
- * 子の会話の記録（getMessages）から、委譲の結果にする返答を選ぶ（docs/agent-delegation.md「子の結果」）。
+ * 子の会話の記録（getMessages）から、委譲の結果にする返答を選ぶ（docs/specs/host.md「子の結果」）。
  * この回（最後の user の発言より後）の assistant の本文のうち、最後のもの。ただし、バックエンドが
  * stopHookFollowUp を付けた発言（Stop フックに止められて書いた、中身の仕事をしていない続き。Claude の
  * claude-normalize.mjs の stopHookFollowUps）は飛ばす。飛ばすと何も残らないときは、今までどおり最後の本文
@@ -103,7 +103,7 @@ export function finalReply(messages) {
 
 // Pleiad owns these tasks, independently of each engine's native subagent registry.
 // Writes are serialized; only the scheduler starts work. No blind replay after a crash.
-// 保存の失敗（docs/agent-delegation.md「保存・画面・再起動」）:
+// 保存の失敗（docs/specs/host.md「保存・画面・再起動」）:
 // - 保存に失敗しても manager は閉じない。closed は close()（正常終了）だけが立てる。
 // - 先へ進む前に保存が要る書き換え（受け付け・子の実行の開始・通知を送る前の delivering）は、失敗したらメモリを戻して進まない（commit）。
 // - 起きたことの記録（結果・送った通知・止めたこと）は取り消せないので、メモリはそのままにして後で書き直す（record）。
@@ -128,9 +128,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 自動の振り分けの子が仕事を始める前に断られたとき、次の候補で新しい子の会話を作る口。
   // (task, failed: { outcome, error }) → prepare の戻り値と同じ形、次の候補が無ければ null
   reroute = async () => null,
-  // リモートのホストに任せたタスクの写し（row.host を持つ行。docs/agent-delegation.md「リモートのホストへ任せる」）: 今、依頼元の会話に中継された承認を待っているか・ホストのタスクを止める口
+  // リモートのホストに任せたタスクの写し（row.host を持つ行。docs/specs/host.md「リモートのホストへ任せる」）: 今、依頼元の会話に中継された承認を待っているか・ホストのタスクを止める口
   remoteWaiting = () => false, cancelHost = async () => {},
-  // コンピューターの操作のロックを待っているか（docs/computer-use.md「ロック・待ち・止めた印」）。承認待ちではないので status: waiting にはせず、沈黙の通知にだけ数えない
+  // コンピューターの操作のロックを待っているか（docs/specs/desktop.md「ロック・待ち・止めた印」）。承認待ちではないので status: waiting にはせず、沈黙の通知にだけ数えない
   lockWaiting = () => false,
   // 子の worktree の今の状態（core/worktree-host.mjs の taskState）。ply_task_status・ply_task_wait の workspaceSummary に使う
   workspaceState = async () => null,
@@ -140,7 +140,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 子が返答を終えて裏の作業だけを待っているか。待っていれば { since（待ち始めた時刻 ms）, tasks: [{ kind, label }] }、無ければ null。
   // 待っている間は止めず、依頼元へ deliverBackground で知らせ、backgroundMinutes ごとに知らせ直す
   backgroundWaiting = () => null, deliverBackground = async () => 'ok',
-  // 止まったタスクに残った裏のコマンド（state: background）が、まだ生きているか（docs/agent-delegation.md「子に残った裏の作業」）。
+  // 止まったタスクに残った裏のコマンド（state: background）が、まだ生きているか（docs/specs/host.md「子に残った裏の作業」）。
   // (sessionId, { toolCallId, nativeTaskId, processId }) で引き、true / false、分からなければ null。false なら記録から外す。
   // OS のプロセス ID を渡すバックエンドは無いので、server はバックエンドが挙げている裏の作業の一覧（findBackgroundTask）で答える
   commandAlive = () => null,
@@ -156,7 +156,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   commandMinutes = Number(process.env.AGENT_HOST_TASK_COMMAND_MINUTES ?? 5),
   backgroundMinutes = Number(process.env.AGENT_HOST_TASK_BACKGROUND_MINUTES ?? 30),
   io = fs, log = line => console.error(line), retryMax = RETRY_MAX, taskStorage = null, indexAuditEvery = INDEX_AUDIT_EVERY,
-  // 付け直すターン（無停止の更新 2b-7）の委譲の子のタスク id。起動の復元で interrupted にせず、adoptRun() が結果の確定を引き継ぐ（stage2-server-state.md S8）
+  // 付け直すターン（無停止の更新 2b-7）の委譲の子のタスク id。起動の復元で interrupted にせず、adoptRun() が結果の確定を引き継ぐ（docs/specs/host.md S8）
   adopting = [], stopUnconfirmed = () => false, reportUnconfirmedStop = async () => {},
   recoverNotice = async () => 'unknown',
   // 依頼元の会話が置き換えられているとき、通知を届ける今の会話の id（#261）。(sessionId) → 今の会話の id。置き換えられていなければ sessionId 自身。
@@ -218,7 +218,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 子の回が終わった（run.result・run.error）。前景のコマンド（running・承認待ち）は回と一緒に終わっている。
   // 終わりの合図（tool.result・task.command）が来ないまま回が終わった分（上限・バックエンドの異常終了で途中で止まった）を外す。
   // 裏へ回ったもの（background）と、再起動・app-server の入れ替わりで生存が分からないもの（unknown）は残す
-  // （docs/agent-delegation.md「子に残った裏の作業」）
+  // （docs/specs/host.md「子に残った裏の作業」）
   const endTurnCommands = r => {
     if (r.activeCommands?.length) r.activeCommands = r.activeCommands.filter(c => ['background', 'unknown'].includes(c.state));
   };
@@ -672,7 +672,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // eventWritten: この回の終わりの出来事（runEvent）を書いた（依存の ended・外の runEnded と名前を分ける）。取り消しの締め（run.cancelled）で二重に書かない
     let stalled = false, requeued = false, unstarted = false, eventWritten = false, activeInstructionIds, wake = null;
     // close()（正常終了）の abort。止めたことは書かず、走っていた状態のままファイルに残す（再起動で interrupted になる。
-    // docs/agent-delegation.md「保存・画面・再起動」）。利用者の取り消しは先に cancelling にするので、それは cancelled を書く
+    // docs/specs/host.md「保存・画面・再起動」）。利用者の取り消しは先に cancelling にするので、それは cancelled を書く
     const halted = () => quitStops.has(r.taskId) || (closed && r.status !== 'cancelling');
     // 子の worktree の片付けは、切り替えを含む回全体が終わるときに 1 回だけ行う。回の途中（上限・ログイン切れで次の委譲先へ続くとき）ではしない
     // 片付けたら workspaceSettled。次のターンを始めたら（片付けた後に指示が積まれた）戻す。
@@ -847,7 +847,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       // 外から起きたターンが始まらなかった: 起こす前の状態のまま手を離す（積まれた指示・前の回の通知は kick が拾う）
       if (unstarted && !controller.signal.aborted) { live.delete(r.taskId); settlingInstructions.delete(r.taskId); kick(); return; }
       // 止まった後（run.result / run.error で cancelled）に ply_task_send で積まれた指示は、止めた回の分ではない。
-      // cancelled に戻して捨てず、下の kick で次の実行にする（docs/agent-delegation.md「ツール」の ply_task_send）
+      // cancelled に戻して捨てず、下の kick で次の実行にする（docs/specs/host.md「ツール」の ply_task_send）
       // 結果を書かずに止まった回（取り直しの途中・始まる前に止めた）も、止めた側が分かれば回の終わりの出来事を残す
       if (r.status === 'cancelling' || controller.signal.aborted) {
         if (!(!requeued && r.status === 'queued' && r.queue.length)) await settleRunWorkspace(null);
@@ -1199,7 +1199,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     /** 索引を全件と照らして載せ漏れを直し、漏れた行の taskId を返す（定期の監査と同じもの。テストと診断用） */
     checkIndex() { return auditIndex(); },
     worktreeUsers() { return [...worktreeUsers].map(taskId => ({ taskId, cwd: records[taskId].cwd })); },
-    /** sessionIds の会話が作った行と、その子孫の行の view（ホストに任された子の下の孫を数える・止める。docs/remote.md §4.5） */
+    /** sessionIds の会話が作った行と、その子孫の行の view（ホストに任された子の下の孫を数える・止める。docs/specs/remote-relay.md） */
     descendants(sessionIds) {
       // 全件を記録に入った順に、増えなくなるまで何度もなめる手順と同じ順で返す。行を拾うたびに、その行の子の会話が親に加わる:
       // 同じ回で後ろにある行は同じ回で、前にある行は次の回で拾う。全件をなめる代わりに、親の会話ごとの表（索引）で子の行だけを引く
@@ -1230,7 +1230,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     /** 止まった（終わった・中断された）委譲の子の会話の id。エージェントのブラウザーの掃除に使う（core/agent-browser.mjs の sweepBrowserEnvironments） */
     finishedSessions() { return new Set(Object.values(records).filter(r => r.sessionId && !r.host && !ACTIVE.has(r.status)).map(r => r.sessionId)); },
     /**
-     * 全端末へ配る running に載せる行（docs/agent-delegation.md「保存・画面・再起動」）。終わっていないものと、完了通知がまだ依頼元に
+     * 全端末へ配る running に載せる行（docs/specs/host.md「保存・画面・再起動」）。終わっていないものと、完了通知がまだ依頼元に
      * 届いていないものだけ。依頼文・振り分けの記録・結果は載せない（過去のタスクは画面が会話ごとに delegation.tasks で読む）
      */
     running() {
@@ -1557,7 +1557,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     /** 最初の依頼（task と context）。やり直しで同じ依頼を渡す。context を持つ前に作ったタスクは task だけ */
     request(taskId) { const r = records[taskId]; return r ? { task: r.task, title: r.title ?? null, context: r.context ?? null } : null; },
     /**
-     * ホストに任せたタスクの写しの行を足す（docs/agent-delegation.md「リモートのホストへ任せる」）。ホストが正本で、走らせるのはホスト。
+     * ホストに任せたタスクの写しの行を足す（docs/specs/host.md「リモートのホストへ任せる」）。ホストが正本で、走らせるのはホスト。
      * row は { taskId（ホストのもの）, parentSessionId（依頼元の会話）, host: { hostId, name }, … }。同じ taskId が既にあれば何もしない。保存できなければ断る
      */
     async adopt(row, locale) {

@@ -176,7 +176,7 @@ export default async function (t) {
   t.ok('保存後のチェック状態は Plus の返事を使う', pcRow().querySelectorAll('input')[1].checked);
 
   // ---- 「この PC へ」の画面（setupRemote を DOM の代役で描く）
-  // 自分の中継サーバーを何も設定していなくても、まとまりと「未設定」の一行と「編集」を出す（承認 2026-10-21。docs/remote.md）
+  // 自分の中継サーバーを何も設定していなくても、まとまりと「未設定」の一行と「編集」を出す（承認 2026-10-21。docs/specs/remote-relay.md）
   const drawn = async (remote, plus = { available: false }, hostScreen = true) => {
     const saved = { getElementById: document.getElementById, createTextNode: document.createTextNode, body: document.body };
     const nodes = { remotePanel: new N('div'), remoteTab: new N('button') };

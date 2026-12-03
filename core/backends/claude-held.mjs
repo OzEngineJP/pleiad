@@ -1,4 +1,4 @@
-// Claude の CLI を保持役（core/holder/）の子に載せる（無停止の更新 段階 2 の 2c。docs/zero-downtime-update/plan.md「2c」・stage2-claude.md）。
+// Claude の CLI を保持役（core/holder/）の子に載せる（無停止の更新 段階 2 の 2c。docs/specs/desktop.md「2c」・docs/specs/host.md）。
 // SDK の spawnClaudeCodeProcess に偽の SpawnedProcess を渡し、CLI の起動と stdin・stdout を保持役のパイプへ回す。サーバーを入れ替えても CLI は走り続け、
 // 新しいサーバーが同じ CLI に query を作り直して付け直す（claude.mjs の adoptTurn。空の入力の流れで 2 回目の initialize を送り、
 // CLI が pending_permission_requests で承認待ちを canUseTool へ回し直す）。
@@ -8,7 +8,7 @@
 //   記録の読み: 子の stdout の行をそのまま SDK の stdout へ流す。ack は、ループで処理し終えた SDK のメッセージの uuid の行
 //     （uuid の無い制御の行は、その後の uuid の行の ack で覆われる。答えていない依頼は保持役の控えと CLI の送り直しで戻る）
 //   付け直し: 印から ack までは claude.mjs が読み直して状態を作り（再生）、続きを SDK へ流す。attach の答えの時点までの行のうち、
-//     答え済みの control_request（attach の答えの pendingRequests に無いもの）と、旧い親への control_response は流さない（stage2-claude.md「注意」）
+//     答え済みの control_request（attach の答えの pendingRequests に無いもの）と、旧い親への control_response は流さない（docs/specs/host.md「注意」）
 //   detach の後: write・end・kill を保持役へ転送しない（旧サーバーの query を閉じても、CLI の stdin は閉じず止めない）
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
@@ -33,7 +33,7 @@ export function preserveHeldProcessesForRestart() {
 /**
  * 付け直しを確かめた CLI の版の下限（backend-shape-diagnostics.mjs の VERIFIED とは別。あちらは記録の形を確かめた版）。
  * 2.1.284（ネイティブ・npm の包み）・2.1.288 で、承認待ち・サブエージェント・裏の作業・途中送信・圧縮・elicitation の最中の付け直しを
- * 確かめた（stage0-claude.md・stage2-claude.md）。頼っている CLI の口（2 回目の initialize の pending_permission_requests・付け直し直後の
+ * 確かめた（docs/specs/host.md・docs/specs/host.md）。頼っている CLI の口（2 回目の initialize の pending_permission_requests・付け直し直後の
  * background_tasks_changed・resume での cost-state の読み戻し）は、確かめた最も古い版 2.1.284 までに揃っている。
  * 既定で載せるので、利用者の CLI が更新されるたびに黙って外れないよう、完全一致ではなく「この版以上で同じ major」にする。
  * 外れる版（下限より古い・major が違う）のターンは保持役に載せない。リリースごとに新しい版で実機の確かめをやり直す（docs/desktop-releases.md）

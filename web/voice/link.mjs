@@ -1,4 +1,4 @@
-// 通話の接続（/voice-ws。docs/voice-call.md「プロトコル」）。上りは音声のバイナリと JSON の制御、下りは JSON とバイナリ（[1][文の id uint32 LE][PCM 24kHz s16le]）。
+// 通話の接続（/voice-ws。docs/specs/web.md「プロトコル」）。上りは音声のバイナリと JSON の制御、下りは JSON とバイナリ（[1][文の id uint32 LE][PCM 24kHz s16le]）。
 // 切れたら通話を終える（自動では繋ぎ直さない。マイクと再生の状態を、サーバー側の状態と食い違わせないため）。
 export const BINARY_AUDIO = 1;
 

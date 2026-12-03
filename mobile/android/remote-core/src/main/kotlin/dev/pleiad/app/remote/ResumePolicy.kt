@@ -1,7 +1,7 @@
 package dev.pleiad.app.remote
 
 /**
- * What the launcher start should do about the host the user was in last (docs/remote.md §8.2): open [hostId] with the
+ * What the launcher start should do about the host the user was in last (docs/specs/remote-relay.md): open [hostId] with the
  * route [via], or [forget] the saved one.
  */
 data class ResumeDecision(val hostId: String?, val forget: Boolean, val via: String? = null)
@@ -19,7 +19,7 @@ object ResumePolicy {
     enum class LauncherRoute { START_SHELL, REVEAL_TASK }
 
     /**
-     * The launcher entry is a trampoline that never stays (docs/remote.md §8.2). When the tap lands on a task that
+     * The launcher entry is a trampoline that never stays (docs/specs/remote-relay.md). When the tap lands on a task that
      * already exists, the entry is not the task's root: stepping aside leaves whatever was on top — the host window
      * or the list — in front, so the running host window is never recreated by an icon tap. Only when the entry is
      * the task's root (a fresh start, or a restore whose stack is gone) does the start go on to the shell.

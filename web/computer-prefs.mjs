@@ -1,4 +1,4 @@
-// prefs.json の computerUse（docs/computer-use.md「設定と会話のデータ」）。画面とサーバーで同じ検査と既定を使う。
+// prefs.json の computerUse（docs/specs/desktop.md「設定と会話のデータ」）。画面とサーバーで同じ検査と既定を使う。
 // 形を検査して作り直す（知らない項目は捨てる）ので、画面から来た値をそのまま保存しない。
 
 export const COMPUTER_APP_LIMIT = 500;

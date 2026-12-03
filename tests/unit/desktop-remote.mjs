@@ -1,4 +1,4 @@
-// デスクトップ版の端末（docs/remote.md §7。issue #14）の、Electron を起こさずに確かめられる部分。
+// デスクトップ版の端末（docs/specs/remote-relay.md。issue #14）の、Electron を起こさずに確かめられる部分。
 //   - 窓ごとのオリジンの表（desktop/window-trust.cjs）: 送り元の窓・本体フレーム・オリジン・窓の種類
 //   - リモートの窓の部品（desktop/remote-windows.cjs）: partition・名前・引数の往復（秘密を入れない）・帯の色・重ねアイコン
 //   - preload の出し分け: リモートの窓に同じ PC のブリッジ（chooseFolder・update・openRemoteHosts・hosts）を出さない
@@ -244,7 +244,7 @@ export default async function (t) {
       t.ok(`${state}: バッジに状態を添え、再試行は出さない`, v.state === state && v.suffix && !v.suffix.startsWith('remote.') && v.retry === false, JSON.stringify(v));
     }
 
-    // モバイル版の殻（docs/remote.md §8.2）: 上端のホスト名の帯。押すとホスト一覧へ（面は出さない）
+    // モバイル版の殻（docs/specs/remote-relay.md）: 上端のホスト名の帯。押すとホスト一覧へ（面は出さない）
     let backs = 0;
     const mdoc = mkDoc();
     const mobile = setupRemoteBadge({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'mobile' }, doc: mdoc, back: () => { backs++; } });

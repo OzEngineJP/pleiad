@@ -1,7 +1,7 @@
 package dev.pleiad.app.remote
 
 // Keeps this device's notification lines alive (one per paired host) and its key registered with each host, and feeds
-// what arrives to the planner (docs/remote.md §11-5). The Android service owns one NotifyHub; everything
+// what arrives to the planner (docs/specs/remote-relay.md). The Android service owns one NotifyHub; everything
 // here is plain JVM so the whole flow (relay + host + line + planner) is tested against the real Node relay.
 //
 // - Lines run only while notifications are on (settings.enabled) and for hosts that are not revoked.

@@ -46,7 +46,7 @@ export function browserTicketExtras(claims) {
   };
 }
 
-// What a browser connection may do on this host (docs/remote.md §8.7).
+// What a browser connection may do on this host (docs/specs/remote-relay.md).
 // 'remote': the same commands as a paired phone or PC, settings included. A personal workspace is always
 // its owner's own host. An organization's cloud host serves only that organization, so its owner or admin
 // gets the same. The role comes from the Plus ticket, and the host checks its own cloud identity, so a

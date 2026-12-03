@@ -1,4 +1,4 @@
-// 承認のカードの id（無停止の更新 段階 2 の 2b-6。docs/zero-downtime-update/stage2-server-state.md §3 の 5・A3）。
+// 承認のカードの id（無停止の更新 段階 2 の 2b-6。docs/specs/host.md の 5・A3）。
 // ツールの id（toolUseID・CLI の requestId）と会話の id から決まる値にする。サーバーを入れ替えて承認を出し直すとき（付け直し）、
 // 旧サーバーと新サーバーのカードが同じ id になり、画面のカード・スマホの通知・通知の一覧（wait:<id>）が二重にならない。
 // ツールの id が無い承認（設定の変更・ply_delegate の確認など）は、これまでどおり乱数。

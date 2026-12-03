@@ -1,5 +1,5 @@
 // 無停止の更新 段階 3 の `!` の行: 入力欄の `!`（シェルの行）を保持役の子に載せ、通常停止したサーバー A の後で
-// 起動したサーバー B が続きを読む（core/shell-held.mjs・core/shell-runs.mjs の restore。docs/zero-downtime-update/plan.md「段階 3」の `!` の行の実装のメモ）。
+// 起動したサーバー B が続きを読む（core/shell-held.mjs・core/shell-runs.mjs の restore。docs/specs/desktop.md「段階 3」の `!` の行の実装のメモ）。
 //   1. 切り替え: 実行場所の置き場（AGENT_HOST_RUNTIME_ROOT）があれば既定で載る（running の shells に held）。AGENT_HOST_SHELL_HOLDER=off なら今の流れ（サーバーの子）
 //   2. 載せた行も今の流れと同じ: 標準入力は閉じている（read は待たずに終わる）・終了コード・stdout と stderr を分ける・止めると stopped
 //   3. A で走らせたまま通常停止する。時点: 出力の途中（A が流した後、停止中に出た出力も B が流す）・終わった直後（A が離れた後、B が起きる前に終わった）・

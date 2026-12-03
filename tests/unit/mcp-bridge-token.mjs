@@ -1,4 +1,4 @@
-// 会話の MCP の口を、既存のトークンで開き直す open({ token })（無停止の更新 2b-3。docs/zero-downtime-update/stage2-server-state.md の M2・O9）。
+// 会話の MCP の口を、既存のトークンで開き直す open({ token })（無停止の更新 2b-3。docs/specs/host.md の M2・O9）。
 // ply_agents・ply_computer・ply_browser・ply_control・ply_context を、使い捨てのポートの HTTP で確かめる。サーバーは立てない。
 //   - 同じトークンで開き直すと、前と同じ URL・ヘッダーで呼べる（CLI が持つ値がそのまま通る）
 //   - 既定の open()（token なし）は今のまま、呼ぶたびに新しい値

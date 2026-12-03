@@ -1,7 +1,7 @@
 // 走っているツールの経過を、ツールが本当に始まった時刻から数える。
 // サーバーは tool.start に受けた時刻（at）を付け（core/server.mjs の makeEmit）、実行中のスナップショット（stream.events）にも同じ値が残る。
 // 画面はその時刻を起点にする（web/server-clock.mjs → markRunning・Bundle・activity）。開き直し・再接続の再生で 0 に戻らない。
-// 実ブラウザーで開き直したときの見え方は、fake の画面で撮って確かめた（docs/multi-backend.md §2.2）。
+// 実ブラウザーで開き直したときの見え方は、fake の画面で撮って確かめた（docs/specs/host.md）。
 //
 // DOM シムは tests/run.mjs が入口で入れている。
 import fs from 'node:fs/promises';

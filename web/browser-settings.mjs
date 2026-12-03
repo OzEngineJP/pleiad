@@ -1,4 +1,4 @@
-// Browser settings and confirmation preferences (docs/inapp-browser.md).
+// Browser settings and confirmation preferences (docs/specs/web.md).
 // External resources can be confirmed on every screen; agent access needs the desktop browser.
 import { t } from './i18n.mjs';
 import { el, svgEl } from './dom.mjs';
@@ -102,7 +102,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, request =
   }
   onBlockedPreviewOrigins(paintConfirmation);
 
-  // ---- エージェントのブラウザー（PC の Chrome）への接続。状態はサーバーの chromeBrowser イベントで替わる（docs/inapp-browser.md「Chrome への接続」）
+  // ---- エージェントのブラウザー（PC の Chrome）への接続。状態はサーバーの chromeBrowser イベントで替わる（docs/specs/web.md「Chrome への接続」）
   let chrome = null;   // { state, reason, dialog, product, assist, enable } | null（まだ分からない）
   let copied = false, copyFailed = false, copyTimer = null;
   const chromeError = el('p', 'browser-setting-note browser-chrome-error'); chromeError.setAttribute('role', 'status');
@@ -212,7 +212,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, request =
     return request('chromeStatus').then(status => { chrome = status; paintChrome(); }).catch(() => {});
   }
 
-  // ---- Chrome のプロフィール（docs/inapp-browser.md「プロフィール」）: 新しい会話の既定と、プロフィールごとのメモ（エージェントの一覧にも載る）。
+  // ---- Chrome のプロフィール（docs/specs/web.md「プロフィール」）: 新しい会話の既定と、プロフィールごとのメモ（エージェントの一覧にも載る）。
   // 会話ごとの切り替えは会話の側（ops の browser.useProfile・web/chrome-profile-menu.mjs）。一覧は ops の browser.listProfiles（表示名・フォルダー名・メモ）
   let profiles = null;   // [{ browser, dir, name, note }] | null（まだ読んでいない・読めない）
   function loadProfiles() {

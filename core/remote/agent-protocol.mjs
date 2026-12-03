@@ -1,4 +1,4 @@
-// 端末の AI からの委譲の口 /agent の取り決め（docs/remote.md §4.5）。ホスト（agent-port.mjs）と端末（agent-link.mjs・
+// 端末の AI からの委譲の口 /agent の取り決め（docs/specs/remote-relay.md）。ホスト（agent-port.mjs）と端末（agent-link.mjs・
 // ローカルのサーバーの core/remote-delegation.mjs）が同じ定数と検査を使う。純粋な部品だけ。
 import crypto from 'node:crypto';
 

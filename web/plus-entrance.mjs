@@ -1,5 +1,5 @@
 // Plus のブラウザー版（<meta name="pleiad-plus-startup"> がある起動）の、ログインの入口。通常の画面を組む前に走る。
-// Plus は、ログインしていない人にも固定版の入口の HTML を返す（rollout.json の retireLegacy。docs/app-frame.md「ログインの入口」）。
+// Plus は、ログインしていない人にも固定版の入口の HTML を返す（rollout.json の retireLegacy。docs/specs/web.md「ログインの入口」）。
 // GET /session が 401 のとき、行き先は次の 3 つ（旧画面 services/api/web/shell/app.mjs の入口と同じ順）:
 //   1. URL の # に code・state がある（ログインから戻った） → POST /session/exchange。X-Pleiad-Return があればそこへ置き換える
 //   2. それ以外 → 黙って（passive）ログインを 1 回試し、戻り先へ置き換える。アカウント側のログインが残っていれば画面が出ずに戻る

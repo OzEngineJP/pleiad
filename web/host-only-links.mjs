@@ -1,5 +1,5 @@
 // ホストの PC でしか意味を持たないリンク（localhost・ループバック）を、ほかの端末の画面で押したときに止めて知らせる
-// （docs/remote.md §8.5）。リモートの窓でも LAN のブラウザーでも、その URL は端末自身を指してしまう。
+// （docs/specs/remote-relay.md）。リモートの窓でも LAN のブラウザーでも、その URL は端末自身を指してしまう。
 // 同じ判定を殻も持つ（desktop/remote-windows.cjs の linkTarget、Android の LinkPolicy）。
 import { t } from './i18n.mjs';
 

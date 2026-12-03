@@ -19,12 +19,12 @@ const { savedPort, rememberPort } = require('./server-port.cjs');
 const { attachSecretBridge, warmSecretStorage } = require('./secret-bridge.cjs');
 const { t, setLocale, resolveLocale, initDesktopI18n } = require('./i18n.cjs');
 const { attachFileBridge } = require('./file-bridge.cjs');
-// ホストとして常駐する（リモートが有効な間、窓を閉じてもトレイに残す・スリープを防ぐ。docs/remote.md §6.3）
+// ホストとして常駐する（リモートが有効な間、窓を閉じてもトレイに残す・スリープを防ぐ。docs/specs/remote-relay.md）
 const { attachResident } = require('./resident.cjs');
 let resident;
 // OS にサインインしたら起動する設定（desktop/login-item.cjs）。OS の状態を読み書きし、--hidden の起動では窓を前面に出さない
 const { createLoginItem, attachLoginItem, launchedHidden } = require('./login-item.cjs');
-// 窓ごとのオリジンの表と、ほかのホストへつなぐ端末の窓（docs/remote.md §7。desktop/remote-windows.cjs）
+// 窓ごとのオリジンの表と、ほかのホストへつなぐ端末の窓（docs/specs/remote-relay.md。desktop/remote-windows.cjs）
 const { createWindowTrust } = require('./window-trust.cjs');
 const { createRemoteWindows } = require('./remote-windows.cjs');
 // 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs）
@@ -33,17 +33,17 @@ const { prepareAgentBrowserBin } = require('./agent-browser-bin.cjs');
 const { applyLoginShellEnv } = require('./shell-env.cjs');
 // pleiad://plus/enable|disable リンクの解析
 const { plusLinkAction, plusLinkArgv, isAppReturnLink } = require('./plus-link.cjs');
-// コンピューターの操作（Windows）の Win32 の層: 撮影・入力・アプリの特定（docs/computer-use.md、desktop/computer/service.cjs）
+// コンピューターの操作（Windows）の Win32 の層: 撮影・入力・アプリの特定（docs/specs/desktop.md、desktop/computer/service.cjs）
 const { attachComputerService, withPerMonitorDpi } = require('./computer/service.cjs');
 const { loadWin32 } = require('./computer/win32.cjs');
 // macOS の層（Swift のヘルパーに頼む）
 const { loadMac } = require('./computer/mac.cjs');
-// Chrome への接続（エージェントのブラウザー）の OS の層: 確認の窓を見つけて前に出す・閉じる（docs/inapp-browser.md「OS ごとの層」）
+// Chrome への接続（エージェントのブラウザー）の OS の層: 確認の窓を見つけて前に出す・閉じる（docs/specs/web.md「OS ごとの層」）
 const { createChromeOs, attachChromeOs } = require('./chrome-os/index.cjs');
 const { attachChromePill } = require('./chrome-pill.cjs');
 const { createWorkerMessages } = require('./worker-messages.cjs');
 let computerService;
-// コンピューターの操作中のオーバーレイと Esc（docs/computer-use.md）。画面を撮る・入力する側（desktop/computer）はこの overlay を受け取って使う
+// コンピューターの操作中のオーバーレイと Esc（docs/specs/desktop.md）。画面を撮る・入力する側（desktop/computer）はこの overlay を受け取って使う
 const { attachComputerOverlay } = require('./computer-overlay.cjs');
 let computerOverlay;
 const trust = createWindowTrust();
@@ -632,7 +632,7 @@ async function boot() {
   });
   // 権限は断るのが基本。navigator.clipboard.writeText も権限要求（clipboard-sanitized-write）を通るので、
   // これだけは Pleiad 自身の画面（埋め込みの枠ではなく本体）に限って通す。断るとコピーのボタンが効かない。
-  // 通話モード（docs/voice-call.md）のマイクも同じ決まり: 本体の画面（メインフレーム・同じ origin）の音声入力（media で audio だけ。映像は断る）に限って通す
+  // 通話モード（docs/specs/web.md）のマイクも同じ決まり: 本体の画面（メインフレーム・同じ origin）の音声入力（media で audio だけ。映像は断る）に限って通す
   window.webContents.session.setPermissionRequestHandler((_contents, permission, callback, details) => {
     let own = false;
     try { own = details.isMainFrame && new URL(details.requestingUrl).origin === origin; } catch {}

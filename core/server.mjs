@@ -325,7 +325,7 @@ const internalCalls = createInternalCalls({
 void internalCalls.sweep().catch(e => console.error(`  ${t('internal.sweepFailed')}:`, String(e?.message ?? e)));
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_VERSION = JSON.parse(await fs.readFile(path.join(HERE, '..', 'package.json'), 'utf8')).version;
-// 版を見分けるビルドの短いハッシュ（実行場所の木・配布物なら有る。開発のリポジトリは null）。ready に載せ、版が変わった画面を読み直させる（docs/zero-downtime-update/design.md §8）
+// 版を見分けるビルドの短いハッシュ（実行場所の木・配布物なら有る。開発のリポジトリは null）。ready に載せ、版が変わった画面を読み直させる（docs/specs/desktop.md）
 const BUILD = readBuildInfo(path.join(HERE, '..')).build;
 // main への口（core/main-port.mjs）。main の下でない起動（npm start）では、口を受け取る機能は null で無効になる。
 // AGENT_HOST_HANDOVER=on で utilityProcess の下でない起動は、名前付きパイプの口（core/main-link.mjs）を main への口にする
@@ -545,7 +545,7 @@ const PRESENT_TEXT_CHARS = 20000;
 // 断片で送る添付の置き場の途中のもの（<UPLOAD_DIR>/.partial）。手元のフォルダーを送る口と同じ仕組みを、1 ファイル・添付の置き場で使う
 const attachUploads = createFolderUploads({ root: UPLOAD_DIR, limits: { files: 1, fileBytes: ATTACH_MAX_BYTES, totalBytes: ATTACH_MAX_BYTES } });
 const attachPending = new Map();   // uploadId -> { file: 置き場の中の最終のパス, mime }
-// 手元のフォルダーを送る口（upload* コマンド、docs/remote.md §8.1）。置き場の既定は ~/Pleiad/uploads（作業フォルダーになるので見える場所）。
+// 手元のフォルダーを送る口（upload* コマンド、docs/specs/remote-relay.md）。置き場の既定は ~/Pleiad/uploads（作業フォルダーになるので見える場所）。
 // 7 日触られていない途中のものは起動時と 1 日ごとに捨てる
 const folderUploads = createFolderUploads({ root: process.env.AGENT_HOST_FOLDER_UPLOADS || undefined });
 folderUploads.sweep().catch(() => {});
@@ -830,7 +830,7 @@ secrets.init().then(refreshSecretMask).catch(() => {});
 // 古い置き場から API キーへの移行（冪等。暗号化された古いキーを読めない起動では保留して、古い置き場を読み続ける）。
 // 起動は待たない（暗号器は main がつながるまで答えないことがある。使う側は apiKeys の中で移行の終わりを待つ）
 apiKeys.init().catch(() => {});
-// 通話モード（core/voice/、docs/voice-call.md）。使う OpenRouter のキーは設定 › API キーで選んだもの（ホストだけが持つ。画面へは返さない）。
+// 通話モード（core/voice/、docs/specs/web.md）。使う OpenRouter のキーは設定 › API キーで選んだもの（ホストだけが持つ。画面へは返さない）。
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
 const voiceHost = createVoiceHost({
   dataDir: store.dataDir, endpoint: () => apiKeys.useEndpoint('voice'), keyStorage: () => apiKeySecrets.status(),
@@ -992,9 +992,9 @@ const contextBridge = createContextBridge({ plyMcp, oauth: mcpOAuth, ledger: mcp
   log: line => console.log(`  ${line}`) });
 // 前のサーバーが残した外部 MCP の孤児を木ごと片付ける（記録はログと台帳だけ。画面には出さない）
 try { await mcpLedger.sweep(); } catch (e) { console.error('  MCP の孤児の掃除に失敗:', String(e?.message ?? e)); }
-// リモートの接続口（docs/remote.md §4.2・§6.1）。既定は無効で、有効にするまで中継へはつながない。
+// リモートの接続口（docs/specs/remote-relay.md）。既定は無効で、有効にするまで中継へはつながない。
 // 端末からのストリームはこのサーバー自身（localOrigin）へ組み立て直し、UI トークンは接続口が差し込む
-// 端末の AI 用の口 /agent（docs/remote.md §4.5）。委譲の本体は remoteAgentInvoke（下の「端末の AI からの委譲」）
+// 端末の AI 用の口 /agent（docs/specs/remote-relay.md）。委譲の本体は remoteAgentInvoke（下の「端末の AI からの委譲」）
 const remoteAgentPort = createAgentPort({
   allowed: deviceId => remote.agentAllowed(deviceId),
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
@@ -1274,7 +1274,7 @@ plusSync.onChange(({ state, wait }) => {
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
-// ホストとして常駐する設定（docs/remote.md §6.3。core/remote/resident.mjs）。使うのはデスクトップ版のホストだけ（available）。
+// ホストとして常駐する設定（docs/specs/remote-relay.md。core/remote/resident.mjs）。使うのはデスクトップ版のホストだけ（available）。
 // トレイとスリープの抑止は main（desktop/resident.cjs）が持つ。リモート・実行中の作業・ルーティンの変更時に送る
 const residentPrefs = createResidentPrefs({ dataDir: store.dataDir });
 const withResident = status => ({ ...status, resident: { available: mainPort.hosted, ...residentPrefs.get() } });
@@ -1381,7 +1381,7 @@ const agentConnections = new Map();
 const taskExecutions = new Map();
 // ターンから ctx を引く（札を作るとき。無停止の更新 2b-4）
 const turnContexts = new WeakMap();
-// 実行前に拒否されたコマンド（Codex の core/backends/codex-rejections.mjs・Antigravity の組織の管理ポリシー）を依頼元へ返す形（docs/agent-delegation.md「実行前に拒否されたコマンド」）。
+// 実行前に拒否されたコマンド（Codex の core/backends/codex-rejections.mjs・Antigravity の組織の管理ポリシー）を依頼元へ返す形（docs/specs/host.md「実行前に拒否されたコマンド」）。
 // 依頼元は別のエージェント・別の提供元のモデルのこともあるので、command・reason・raw は形で秘密を伏せて切る
 const REJECTION_TEXT_MAX = 300;
 const pick = (v, max = 100) => (typeof v === 'string' && v ? v.slice(0, max) : null);
@@ -1444,7 +1444,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     accounts: async b => accountRows(b), held: b => heldSlots(b.id), inTiers: b => tierAccounts(routingSettingsCache, b.id), endpoints: usageEndpoints });
   const mutation = DELEGATING_TOOLS.includes(name);
   if (mutation && !canDelegate(turn.backend.modes()[turn.info.mode])) throw new Error(agentT(lng, 'delegation.readOnly'));
-  // リモートのホストへ任せる（ply_delegate の host と、写しの行があるタスクへの ply_task_*。docs/agent-delegation.md「リモートのホストへ任せる」）
+  // リモートのホストへ任せる（ply_delegate の host と、写しの行があるタスクへの ply_task_*。docs/specs/host.md「リモートのホストへ任せる」）
   // account はこの PC に登録した Claude のアカウント（ply_usage の名前）なので、ホストへは渡さない（ホストのアカウントは別）
   if (name === 'ply_delegate' && args.host !== undefined) {
     if (args.account !== undefined) throw new Error(agentT(lng, 'delegation.remote.accountUnsupported'));
@@ -1457,7 +1457,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   }
   // 一覧のホストのタスクの行は、ply_task_status と同じ形（host は名前）にする
   if (name === 'ply_task_list') return remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng));
-  // 委譲先の自動選択（docs/agent-delegation.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
+  // 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
   if (name === 'ply_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'));
   // ply_task_send の backend・model・effortと account。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
@@ -1527,7 +1527,7 @@ async function callRemoteDelegate(owner, turn, args, lng) {
   });
 }
 
-// ---- 委譲した子の設定を親が替える（ply_task_send の backend・model・effort・account。docs/agent-delegation.md「ツール」）
+// ---- 委譲した子の設定を親が替える（ply_task_send の backend・model・effort・account。docs/specs/host.md「ツール」）
 const TASK_SETTINGS = ['backend', 'model', 'effort', 'account'];
 
 /**
@@ -1699,7 +1699,7 @@ async function taskSettingsPlan(owner, args, lng, turn) {
 /**
  * 決めた内容を子の会話とタスクの記録に入れ、message があれば積む。書くのはここだけで、順に
  * 子の会話の予約（nextSettings）→ タスクの記録（retarget）→ 指示（ply_task_send）。途中で失敗したら、書いた分を前に戻して断る。
- * 予約は子の次のターンから効き、走っているターンは止めない（エージェントの切り替えは引き継ぎ〈docs/backend-handoff.md〉で履歴を渡す）。
+ * 予約は子の次のターンから効き、走っているターンは止めない（エージェントの切り替えは引き継ぎ〈docs/specs/host.md〉で履歴を渡す）。
  * 予約がある間は子の走っているターンへ指示を途中送信しない（canSteerNotice）ので、一緒に積んだ指示は替えた後のターンで読まれる。
  * 全部書けたら、変更の記録を残し、同じエージェントのモデルは走っているターンにも即時に伝える（sessions.setModel と同じ。できるエージェントだけ）
  */
@@ -1775,7 +1775,7 @@ async function accountLabelMap() {
   return { '': maskEmail(t('claude.usage.loginAccount')), ...Object.fromEntries(accounts.map(a => [a.id, maskEmail(a.name)])) };
 }
 
-// ---- 端末の AI からの委譲（ホストの側。docs/remote.md §4.5、docs/agent-delegation.md「リモートのホストへ任せる」）------------
+// ---- 端末の AI からの委譲（ホストの側。docs/specs/remote-relay.md、docs/specs/host.md「リモートのホストへ任せる」）------------
 // 端末（リモートでつないだデスクトップ版）の会話の AI が、ply_delegate の host と ply_task_* でこのホストの Pleiad に仕事を任せる。
 // 口は接続口の /agent（core/remote/agent-port.mjs。端末ごとの許可・上限はそこ）。ここは口から呼ばれる委譲の本体で、手元の callAgentOp と同じ規則を使う:
 // 子の承認モードは依頼元（端末の会話）の位置までを継ぎ（resolveDelegatedMode）、引き上げが要るときは子を作らずに計画を返して端末で確かめさせる。
@@ -1935,7 +1935,7 @@ function remoteViewRecorded(entry) {
 }
 /**
  * 子孫の要約（端末の一覧へ字下げの行で出す分）と、読み出しの答えの task。題・状態・親だけで、結果・作業場所は載せない。
- * 依頼文も載せないが、題の無い子は依頼文の最初の行（80 字）を題にする（一覧の行の名前。docs/remote.md §4.5）
+ * 依頼文も載せないが、題の無い子は依頼文の最初の行（80 字）を題にする（一覧の行の名前。docs/specs/remote-relay.md）
  */
 function remoteDescendantEvent(row, parentTaskId) {
   const ev = remoteTaskEvent(row);
@@ -1944,7 +1944,7 @@ function remoteDescendantEvent(row, parentTaskId) {
     backend: ev.backend, model: ev.model, effort: ev.effort, createdAt: ev.createdAt, updatedAt: ev.updatedAt, error: ev.error };
 }
 /**
- * 端末の画面の経過の読み出し（口の view。docs/remote.md §4.5「経過の読み出し」）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
+ * 端末の画面の経過の読み出し（口の view。docs/specs/remote-relay.md「経過の読み出し」）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
  * 読むだけ。末尾 40 発言・ツールの出力 1 つ 2 KB・考えた内容 4 KB・画像と添付は枠だけ・発言 1 件 48 KB・答え全体を口の上限の内側に絞って返す
  * （core/remote/agent-view.mjs）。task は子孫の要約と同じ形（結果・作業場所は運ばない。端末は一覧の行の状態を替えるだけに使う）。
  * 走っているターンは、手元の委譲の詳細と同じく履歴＋出来事の畳み込み（streamMessages）を 1 つの発言の並びにして返す。cursor は続きの位置（発言の位置と先頭の署名）
@@ -2371,7 +2371,7 @@ async function routingAccounts(usage) {
 const routingSettingsError = e => e instanceof RoutingSettingsError ? new Error(t(`routing.settings.${e.code}`, e.detail)) : e;
 
 /**
- * 委譲カードの「別の候補でやり直す」（docs/agent-delegation.md「別の候補でやり直す」）。人が選んだ候補で、同じ依頼を
+ * 委譲カードの「別の候補でやり直す」（docs/specs/host.md「別の候補でやり直す」）。人が選んだ候補で、同じ依頼を
  * 新しいタスクとして作る。元のタスクと「人が委譲先を変えた」ことは新しいタスクの routing.retry に残す（mode: manual）。
  * - 候補は今使えるものだけ（使用量の取り置きで確かめる）。元と同じ委譲先は断る
  * - 元のタスクが動いていれば、止めるかどうか（stop）を画面で確かめてから来る。stop が無ければ断る
@@ -2546,7 +2546,7 @@ function releaseAgentConnection(key) {
 }
 
 /**
- * 会話ごとの ply_computer の口（docs/computer-use.md「MCP サーバー」）。会話の橋（conversationConnection）と同じ入れ物に持つので、
+ * 会話ごとの ply_computer の口（docs/specs/desktop.md「MCP サーバー」）。会話の橋（conversationConnection）と同じ入れ物に持つので、
  * 会話の id が決まったときの付け替えも片付けも同じ。会話の途中でエージェントを替えたら、渡し方（delivery）が変わるので開き直す
  */
 function computerConnection(turn) {
@@ -2821,7 +2821,7 @@ function refreshRunningSecrets() {
 /** ターンを始めるときに秘密情報と変数を読む上限（ms） */
 const SECRETS_TURN_WAIT_MS = 10_000;
 
-/** このターンに渡す ply_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/computer-use.md「エージェントへの渡し方」） */
+/** このターンに渡す ply_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md「エージェントへの渡し方」） */
 async function computerRuntimeFor(turn) {
   if (!computerBridge || computerDriver.state()?.supported !== true) return null;
   if (!turn.backend.capabilities?.computerUse) return null;
@@ -2840,7 +2840,7 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
 };
 
-/** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/zero-downtime-update/design.md §8） */
+/** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/specs/desktop.md） */
 async function stampBuild(body) {
   const styles = await fs.readFile(path.join(WEB, 'generated', 'styles.links'), 'utf8');
   return Buffer.from(String(body)
@@ -3026,7 +3026,7 @@ const browserUnifyWs = createBrowserUnifyWs({ relay: chromeRelay ?? null, ports:
     return slot ? (botHost?.threadSessions?.(slot.channelId, slot.threadId) ?? []) : [];
   },
   access: fileAccessFor,
-  // タブ情報の届け先を「見ている会話とその直接の子」へ広げる（inapp-browser.md。子の確かめ方は delegatedChromeTarget と同じ）
+  // タブ情報の届け先を「見ている会話とその直接の子」へ広げる（docs/specs/web.md。子の確かめ方は delegatedChromeTarget と同じ）
   descendants: id => (agentTasks?.rowsWhere(row => row.parentSessionId === id && row.sessionId && !row.host
     && store.peek(row.sessionId)?.delegation?.taskId === row.taskId
     && store.peek(row.sessionId)?.delegation?.parentSessionId === id) ?? []).map(row => row.sessionId),
@@ -3168,7 +3168,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, { "cache-control": "no-store" });
     return res.end();
   }
-  // 画面の殻の束（端末のプロキシが版ごとに保存して自分で配る。docs/remote.md §8.6）
+  // 画面の殻の束（端末のプロキシが版ごとに保存して自分で配る。docs/specs/remote-relay.md）
   if (url.pathname === BUNDLE_PATH) return staticBundle.handle(req, res, url);
   // WS の外で渡す大きい返事（core/bulk-replies.mjs）。トークンの認証は上で済んでいる
   if (await bulkReplies.handle(req, res, url, browserPartition(browserScope))) return;
@@ -3603,7 +3603,7 @@ async function pickBackend(sessionId, given) {
   // 既定に覚えていたエージェントが無くなった（対応を終えた・無効にした）なら、有効なものの先頭へ落とす
   const only = listBackends();
   // 何も覚えていない（初回・設定を消した）ときも、新しい会話は先頭のエージェントで作る。起動しただけで
-  // 「エージェントの指定が要る」の失敗を出さない（使えるかは入力欄・案内が見せる。docs/desktop-onboarding.md）
+  // 「エージェントの指定が要る」の失敗を出さない（使えるかは入力欄・案内が見せる。docs/specs/desktop.md）
   if (only.length) return only[0];
   throw new Error(t('agents.required'));
 }
@@ -4279,11 +4279,11 @@ function savedHookLeaks(hooksRecord, startedAtMs) {
  */
 function makeEmit(turn) {
   // replay: 付け直しの再生（印から ack まで。core/adopt.mjs）。メモリの状態とスナップショットだけを作り、記録への書き込み・
-  // 途中送信の合図・画面への送信は走らせない（docs/zero-downtime-update/stage2-server-state.md §4.4）
+  // 途中送信の合図・画面への送信は走らせない（docs/specs/host.md）
   const emit = (event, { recorded = false, replay = false } = {}) => {
     // ツールの始まりに、サーバーが受けた時刻（epoch ms）を付ける。走っている行の経過は、画面がこれから数える
     // （画面が受けた瞬間から数えると、開き直し・再接続の再生のたびに 0 に戻る）。実行中のスナップショットにも同じ値が残る。
-    // バックエンドが付けた時刻は上書きしない（docs/multi-backend.md §2.2）
+    // バックエンドが付けた時刻は上書きしない（docs/specs/host.md）
     if (event?.type === 'tool.start' && !Number.isFinite(event.at)) event = { ...event, at: Date.now() };
     if (event?.type === 'tool.result' && !Number.isFinite(event.at)) event = { ...event, at: Date.now() };
     // 実行中のツール。中断したとき「止めたもの」としてエージェントへ伝える（captureStops。結果は戻らない）
@@ -4381,7 +4381,7 @@ function makeEmit(turn) {
       trimHookRuns(turn.hookRuns);
       return;
     }
-    // 途中送信の合図（userMessage.delivered / dropped）を待っている控えは 3 つ（札の steers。stage2-server-state.md §3 の 3）。
+    // 途中送信の合図（userMessage.delivered / dropped）を待っている控えは 3 つ（札の steers。docs/specs/host.md の 3）。
     // 付け直しの再生（印から ack まで）でも、札が控えていたものだけは処理する（手を離した後に旧サーバーが読み捨てた合図は、再生の側に来る）。
     // 控えが無い合図（旧サーバーが処理済み）は再生では何もしない
     const signal = event?.type === "userMessage.delivered" || event?.type === "userMessage.dropped";
@@ -4530,7 +4530,7 @@ function makeEmit(turn) {
         execution.streamed += String(event.text ?? "");
       }
     }
-    // main の状態と裏で動いているもの（docs/multi-backend.md §2.2）。一覧と稼働表示は running の
+    // main の状態と裏で動いているもの（docs/specs/host.md）。一覧と稼働表示は running の
     // ターン行から読むので、変わったらすぐ配る（4 秒ごとの定期便を待たない）
     if (event?.type === "phase" || event?.type === "background") {
       if (event.type === "phase") turn.info.phase = event.state === "waiting" ? "waiting" : "active";
@@ -6179,7 +6179,7 @@ const opsChrome = chromeConnection ? {
   },
 } : null;
 
-// コンピューターの操作を止める（computer.stop。docs/computer-use.md「computerStop」）。止める側なので、リモートの端末からも AI からも受ける
+// コンピューターの操作を止める（computer.stop。docs/specs/desktop.md「computerStop」）。止める側なので、リモートの端末からも AI からも受ける
 const opsComputer = {
   stop: (sessionId) => {
     const result = computerLock.stopSession(sessionId, 'stop');
@@ -7817,7 +7817,7 @@ function opsDeps(lng = currentLocale()) {
   };
 }
 
-/** ホストに任せたタスクの印に使う、つないでいるホストの名前とオンラインか（running に載せる。docs/remote.md §4.5） */
+/** ホストに任せたタスクの印に使う、つないでいるホストの名前とオンラインか（running に載せる。docs/specs/remote-relay.md） */
 function remoteHostsNow() {
   const out = {};
   for (const h of remoteAgentBridge?.hosts ?? []) {
@@ -7988,7 +7988,7 @@ async function runningWork() {
     sessionId: w.payload.sessionId ?? null,
     askedAt: w.askedAt ?? null,
     relay: Boolean(w.relay),   // 祖先の会話へ中継した複製。元のカードと同じ1件を指す
-    ...(w.remote ? { remote: { hostId: w.remote.hostId, hostName: w.remote.hostName, online: w.remote.online !== false } } : {}),   // ホストの子の承認の中継（docs/remote.md §4.5）
+    ...(w.remote ? { remote: { hostId: w.remote.hostId, hostName: w.remote.hostName, online: w.remote.online !== false } } : {}),   // ホストの子の承認の中継（docs/specs/remote-relay.md）
     ...(w.detached ? { detached: true } : {}),   // ターンを止めていない承認（設定の変更）
     ...(w.outlivesTurn ? { outlivesTurn: true } : {}),   // ターンが終わっても残る待ち
     // Chrome の準備・許可・操作を待っている承認。一覧の行は「承認待ち」ではなく「Chrome の操作待ち」と言う
@@ -8064,7 +8064,7 @@ async function runningWork() {
     background,
     // `!` の行。実行中の作業数には含めない。更新時は通常停止し、保持役に載った行は新しいサーバーが起動時に復元する。
     shells: shellRuns.list(),
-    // ホストに任せたタスクの印（⇄ ホスト名とオンラインか）。docs/remote.md §4.5
+    // ホストに任せたタスクの印（⇄ ホスト名とオンラインか）。docs/specs/remote-relay.md
     remoteHosts: remoteHostsNow(),
     // 中継の複製は数えない。1つの承認が会話の数だけ増えて見える
     // サブエージェントは走っている子だけを数える。終わった子はターンが終わるまで一覧に残るので、
@@ -8250,7 +8250,7 @@ async function delegationAncestors(sessionId) {
 /**
  * delegationAncestors に、鎖のいちばん上が端末の AI（仮の親 remote:<deviceId>:<会話>）かどうかを足したもの。
  * chain はホストの会話の祖先だけ（仮の親は含めない。画面に出す先が無い）。remote は端末の AI に任された子の鎖なら
- * { deviceId, sessionId（端末の会話）, taskId（端末が任せたタスク）, owner（仮の親の ID）, deviceName?, title? }（docs/remote.md §4.5）
+ * { deviceId, sessionId（端末の会話）, taskId（端末が任せたタスク）, owner（仮の親の ID）, deviceName?, title? }（docs/specs/remote-relay.md）
  */
 async function delegationRoot(sessionId) {
   const chain = [];
@@ -8346,7 +8346,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       ...(browserHandoff ? { browserHandoff } : {}),
       ...(questions ? { questions } : {}),
       ...(editableField ? { editableField } : {}),
-      // 端末の AI に任された子の承認。画面は「依頼元の会話（⇄ 端末）でも答えられます」を添える（docs/remote.md §4.5）
+      // 端末の AI に任された子の承認。画面は「依頼元の会話（⇄ 端末）でも答えられます」を添える（docs/specs/remote-relay.md）
       ...(remoteRoot ? { remoteOrigin: { deviceName: remoteRoot.deviceName || '' } } : {}),
     };
     // 祖先ごとに別の id の複製を作り、どれも同じ settle を指す。
@@ -8368,7 +8368,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
         parentCard.payload.browserHandoff = { ...parentCard.payload.browserHandoff, waitingTasks };
       }
     }
-    // 端末の AI に任された子の承認は、端末（依頼元の会話）へも中継する（docs/remote.md §4.5）。決着したら端末のカードも畳む
+    // 端末の AI に任された子の承認は、端末（依頼元の会話）へも中継する（docs/specs/remote-relay.md）。決着したら端末のカードも畳む
     let remoteRelay = null;
     let answeredByDevice = false;
     let opened = false;
@@ -8385,7 +8385,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
         changed = true;
       }
       if (changed && opened) waitingChanged();
-      // 端末の依頼元のカードも、同じ状態に替える（setup → permission → denied。docs/remote.md §4.5）
+      // 端末の依頼元のカードも、同じ状態に替える（setup → permission → denied。docs/specs/remote-relay.md）
       remoteRelay?.update(chromeWaitOf(cards[0].payload.browserHandoff));
       return true;
     };
@@ -8466,7 +8466,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
     if (runtime.waiting.has(cards[0].id)) waitingChanged();
     touchCard(runtime.turns.get(sessionId));   // 札の waits（出している承認の id）が変わった
     // 承認・質問は端末へ中継して、そこで答えられる。設定の変更の承認（受領証つきで、決着が別の台帳へ届く）など、ターンを止めない承認（detached）は、
-    // 端末の画面と AI に「ホストの画面で答えてください」と知らせるだけ（答えるボタンは無く、口からの答えも受けない。docs/remote.md §4.5）
+    // 端末の画面と AI に「ホストの画面で答えてください」と知らせるだけ（答えるボタンは無く、口からの答えも受けない。docs/specs/remote-relay.md）
     if (remoteRoot && remoteRoot.taskId) {
       const hostOnly = Boolean(settingChange) || detached;
       const asked = payload.kind === 'question' ? 'question' : 'tool';
@@ -8477,7 +8477,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
           : { kind: asked, toolName, input, ...(asked === 'question' ? { questions } : {}), title: title ?? null, childTitle, childSessionId: sessionId ?? null, canAlways: false,
               // Chrome の操作待ち（core/chrome/handoff.mjs）。端末のカードは「許可」を出さず、「Chrome を使わずに続けてもらう」だけにする
               ...(browserHandoff ? { chromeWait: chromeWaitOf(cards[0].payload.browserHandoff ?? browserHandoff) } : {}) },
-        // 端末の人の答え（remote.md §4.5）。ホストが中継した今待っている承認の ID・受領証・1 回だけを照合した後にだけ来る。常に許可は受けない
+        // 端末の人の答え（docs/specs/remote-relay.md）。ホストが中継した今待っている承認の ID・受領証・1 回だけを照合した後にだけ来る。常に許可は受けない
         answer: hostOnly ? null : ({ allow, message, answers, annotations, response }) => {
           if (!runtime.waiting.has(cards[0].id)) return false;
           // Chrome の操作待ちは「許可」では進まない（ホストの画面と同じ。resolvePermission の HANDOFF_ONLY）。端末の人が答えられるのは「Chrome を使わずに続ける」だけ
@@ -8522,7 +8522,7 @@ const browserSiteApprovals = createBrowserSiteApprovals({
 });
 chromeRelay?.setConfirm((await store.getPrefs()).confirmAgentSites === true);
 
-// ---- コンピューターの操作（docs/computer-use.md） ----------------------------
+// ---- コンピューターの操作（docs/specs/desktop.md） ----------------------------
 // driver は main（Electron）への口。Electron でない起動では null で、ply_computer は渡さない。
 // AGENT_HOST_COMPUTER_DRIVER=fake は偽の driver（実画面には何もしない。テスト用）。AGENT_HOST_COMPUTER_LOG にその呼び出しを 1 行ずつ残す
 const computerDriver = process.env.AGENT_HOST_COMPUTER_DRIVER === 'fake'
@@ -8701,7 +8701,7 @@ const outbox = createMessageQueue({
     }
   },
 });
-// 付け直すターン（無停止の更新 2b-4。stage2-server-state.md §5.1）。後片付け（送信待ちの戻し・中断の記録・worktree の整理）と、
+// 付け直すターン（無停止の更新 2b-4。docs/specs/host.md）。後片付け（送信待ちの戻し・中断の記録・worktree の整理）と、
 // ターンを始めうるもの（予定・上限の再開・bot）より前に runtime.turns に載せる。口を開き直して記録を流すのは待ち受けの後
 // 前の起動が残した承認・質問のカードの行も読む。付け直すターンが同じ id で出し直すまでは、まだ何も出さない
 const restoredCards = waitingCards.load();
@@ -8781,11 +8781,11 @@ bootStage('adopt');
 // 付け直しで出し直す承認が同じ行になる（決着の行が dedupeKey で居座って新しい行が載らない、を防ぐ）
 try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.ctx.card.stopping ? [] : a.ctx.card.waits),
     ...[...restoringAgentDecisions.values()].map(item => item.cardId)] }); } catch (e) { console.error('  通知の一覧: あなた待ちを決着させられなかった:', String(e?.message ?? e)); }
-// 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/agent-delegation.md「完了通知」）
+// 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/specs/host.md「完了通知」）
 const noticeBlocked = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
 
 /**
- * 完了通知を今すぐ渡せる、依頼元の走っているターン（無ければ null）。docs/agent-delegation.md「完了通知」。
+ * 完了通知を今すぐ渡せる、依頼元の走っているターン（無ければ null）。docs/specs/host.md「完了通知」。
  * 人間の送信待ちを優先する決まりは変えない（outbox に未送があれば渡さない）。
  * 渡してよい条件は completion-notices.mjs の canSteerNotice
  */
@@ -9004,7 +9004,7 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   // 履歴の読み出しが一時的な SQLite のエラーで失敗したら、間を空けて読み直す（core/history-retry.mjs）。
   // 読み直しても読めなければ、子の作業は終わっているので失敗にせず、流れてきた最後の返答を注意書き付きで結果にする。
   // Codex の履歴が大きすぎる・応答が無い（historyGaveUp）ときも読み直さずに同じく扱う。
-  // それ以外のエラーは今までどおり投げて失敗にする（docs/agent-delegation.md「子の結果」）
+  // それ以外のエラーは今までどおり投げて失敗にする（docs/specs/host.md「子の結果」）
   let last, historyNote = null;
   try {
     last = await readWithRetry(() => lastReply(task.sessionId), {
@@ -9043,7 +9043,7 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
 }
 
 /**
- * 付け直したターンが委譲の子のとき、結果の確定を agentTasks に引き継ぐ（adopt。stage2-server-state.md §3 の 2・S8）。turnPromise は adoptTurn の戻り値
+ * 付け直したターンが委譲の子のとき、結果の確定を agentTasks に引き継ぐ（adopt。docs/specs/host.md の 2・S8）。turnPromise は adoptTurn の戻り値
  * （通常のターンの runTurn と同じ。子のターンが終わると解決する）。引き継げなかった（タスクが終わっている・取り消し済みなど）ときは、
  * 子の実行の控えだけ外す（結果は書かず、そのターンだけを締める）。引き継げたら true
  */
@@ -9098,7 +9098,7 @@ async function settleWorktreesOf(sessionId) {
     if (e.purpose === 'conversation' && e.sessionId === sessionId && e.state === 'ready') await worktreeHost.worktrees.settle(e.id).catch(() => {});
   }
 }
-// この PC の AI からリモートのホストへ任せる（docs/agent-delegation.md「リモートのホストへ任せる」）。main との口は parentPort（デスクトップ版だけ）。
+// この PC の AI からリモートのホストへ任せる（docs/specs/host.md「リモートのホストへ任せる」）。main との口は parentPort（デスクトップ版だけ）。
 // ホストの子の承認は、依頼元の会話の中継のカードとして出す（手元の委譲の中継と同じ runtime.waiting。ただし答えはホストへ運ぶ）
 /** 端末へ中継する Chrome の操作待ちの印。端末のカードが「ホストの Chrome で何をするか」を書き分けるのに要る分だけ（core/chrome/handoff.mjs の状態） */
 const chromeWaitOf = bh => ({ reason: bh?.reason ?? null, state: bh?.state ?? null, dialog: bh?.dialog === true,
@@ -9183,7 +9183,7 @@ agentTasks = await createAgentTasks({
   resumeQueued: Boolean(hostedPort && BOOT_ENV.AGENT_HOST_QUEUED_RESUME_VERSION && BOOT_ENV.AGENT_HOST_QUEUED_RESUME_VERSION === APP_VERSION),
   canStart: () => delegatedQueueReady && !updateGate.locked,
   dataDir: store.dataDir,
-  // 付け直す委譲の子のタスクは、起動の復元で interrupted にしない（結果の確定は adoptChild が引き継ぐ。stage2-server-state.md S8）
+  // 付け直す委譲の子のタスクは、起動の復元で interrupted にしない（結果の確定は adoptChild が引き継ぐ。docs/specs/host.md S8）
   adopting: adopting.flatMap(a => a.ctx.taskId ? [a.ctx.taskId] : []),
   stopUnconfirmed: taskStopUnconfirmed,
   reportUnconfirmedStop: task => recordTaskStops([{ ...task, stopUnconfirmed: true }], 'restart'),
@@ -9220,7 +9220,7 @@ agentTasks = await createAgentTasks({
   },
   prepare: async (owner, args, taskId, signal) => {
     const parent = runtime.turns.get(owner);
-    // 端末の AI から任された委譲（remoteAgentInvoke が付ける。docs/remote.md §4.5）。依頼元の会話はホストに無く、言語と承認モードは端末が送ってきたもの
+    // 端末の AI から任された委譲（remoteAgentInvoke が付ける。docs/specs/remote-relay.md）。依頼元の会話はホストに無く、言語と承認モードは端末が送ってきたもの
     const remoteReq = args.remote ?? null;
     // エラーは ply_delegate の結果として依頼元のエージェントが読む。子の会話は依頼元の会話の言語を継ぐ
     const lng = parent?.agentLocale ?? remoteReq?.locale ?? await agentLocaleFor(owner);
@@ -9235,7 +9235,7 @@ agentTasks = await createAgentTasks({
     if (!(await fs.stat(cwd)).isDirectory()) throw new Error(agentT(lng, 'delegation.cwdNotDirectory'));
     // 自動の振り分けで選んだ委譲先（agentBridge の call の routeDelegation）と、人が使用量を見て選び直した委譲先。
     // 公式の候補は使用枠で選んでいるので、接続先は継がず公式で走らせ、アカウントも選んだものを使う。
-    // 互換の接続先の候補を選んだときは、その接続先で走らせる（docs/agent-delegation.md「委譲先の自動選択」）
+    // 互換の接続先の候補を選んだときは、その接続先で走らせる（docs/specs/host.md「委譲先の自動選択」）
     const auto = args.routing?.mode === 'auto' || manual;
     // 振り分け・依頼元の名指し（ply_delegate の endpoint）で決めた互換の接続先
     const routedEndpoint = endpointCapable(backend) ? String(args.routing?.target?.endpoint ?? args.endpoint ?? '') : '';
@@ -9573,7 +9573,7 @@ agentTasks = await createAgentTasks({
   },
   deliverCommand: async (task, command, { accepted } = {}) => {
     const owner = task.parentSessionId;
-    if (isRemoteOwner(owner)) return 'ok';   // 初版は、ホストの子の長いコマンド・無音を端末へ知らせない（docs/remote.md §4.5）
+    if (isRemoteOwner(owner)) return 'ok';   // 初版は、ホストの子の長いコマンド・無音を端末へ知らせない（docs/specs/remote-relay.md）
     if (await noticeBlocked(owner)) return 'requeue';
     const lng = await ensureAgentLocale(owner);
     const prompt = agentT(lng, 'delegation.commandNotice', { taskId: task.taskId, noticeId: command.noticeId,
@@ -9781,7 +9781,7 @@ function makeBotHost() {
     reserveAccount: (sessionId, account) => reserveTurnSettings({ sessionId, account, keepPrefs: true }),
   });
 }
-// ターンの外で起きたことをバックエンドから受け取る口（docs/multi-backend.md §2.7）。
+// ターンの外で起きたことをバックエンドから受け取る口（docs/specs/host.md）。
 // codex（バックグラウンド端末）が使う
 const pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
@@ -10665,7 +10665,7 @@ async function releaseTurn(sessionId, { adopted = false } = {}) {
   await kickQueued();
 }
 
-// ---- 付け直し（無停止の更新 2b-4。docs/zero-downtime-update/stage2-server-state.md §4.2・§5）----------------------
+// ---- 付け直し（無停止の更新 2b-4。docs/specs/host.md）----------------------
 
 /** 出している承認のカード（中継の複製・設定の変更の承認・ホストへ任せた子の承認を除く）の id。札の waits */
 const openWaitIds = sessionId => !sessionId ? [] : [...runtime.waiting]
@@ -10675,7 +10675,7 @@ const openWaitIds = sessionId => !sessionId ? [] : [...runtime.waiting]
 const NOTICE_CARD_CHARS = 4000;
 
 /**
- * 札の途中送信の欄（steers。stage2-server-state.md §3 の 3）: 渡った合図（userMessage.delivered / dropped）を待っている控えを、項目の id ごとに
+ * 札の途中送信の欄（steers。docs/specs/host.md の 3）: 渡った合図（userMessage.delivered / dropped）を待っている控えを、項目の id ごとに
  * 「誰が待っているか」（waiters）と一緒にまとめる。送信待ちの項目の受理（pendingSteers）・走っている依頼元へ渡した完了通知（liveNotices）・
  * 子のターンへ渡した追加指示（liveInstructions と、agentTasks の steers の claim）。bot の liveSteers は bot の会話を付け直さないので入れない。
  * Claude の pendingSteers（CLI の uuid との組）は 2c が backendCard に足す。付け直す側は restoreSteers で同じ控えを作り直す
@@ -11418,7 +11418,7 @@ async function kickQueued() {
   }
 }
 
-// ---- ターンの外（docs/multi-backend.md §2.7）----------------------------------
+// ---- ターンの外（docs/specs/host.md）----------------------------------
 //
 
 // 同じ会話のターン（準備中を含む）が終わるのを待つ
@@ -11556,7 +11556,7 @@ async function lastReply(sessionId) {
 /**
  * 委譲の子のターンで、main が返答を終えて裏の作業だけを待ち始めた時刻を控える（phase: waiting）。
  * 裏の作業は止めない。agentTasks が控えを見て依頼元へ知らせ（backgroundWaiting・deliverBackground）、終われば main が再開して完了になる。
- * 以前は 10 分で止めていたが、裏へ回った長い試験を止め、途中の報告が完了として届いた（2026-10-08。docs/agent-delegation.md「子に残った裏の作業」）
+ * 以前は 10 分で止めていたが、裏へ回った長い試験を止め、途中の報告が完了として届いた（2026-10-08。docs/specs/host.md「子に残った裏の作業」）
  */
 function watchChildBackground(turn) {
   const execution = taskExecutions.get(turn.info.sessionId);
@@ -11612,7 +11612,7 @@ function findBackgroundTask(sessionId, taskId) {
 }
 
 /**
- * ターンの外で起きた、会話に属する正規化イベント（docs/multi-backend.md §2.7）。
+ * ターンの外で起きた、会話に属する正規化イベント（docs/specs/host.md）。
  * Codex の端末の稼働・終了を委譲の台帳に伝える。端末がターンの後に終わったときは、
  * 走ったままに見えているツールカードへ結果を差し込む。
  * ターンを作らないので `running` にも使用量にも出ない。何でも流せる口にはしない
@@ -12059,7 +12059,7 @@ wss.on("connection", (ws, req) => {
     now: Date.now(),
     // 離れた端末への通知を受けられる。古いホストにはこの欄が無く、端末は鍵の登録を送らない
     notify: 1,
-    // 通話モード（/voice-ws）に対応している。キーを持つこの PC の画面だけ（中継越しの端末の画面には出さない。docs/voice-call.md）
+    // 通話モード（/voice-ws）に対応している。キーを持つこの PC の画面だけ（中継越しの端末の画面には出さない。docs/specs/web.md）
     voice: local ? 1 : 0,
     // 画面の言語。setting は設定値（auto|ja|en）、lang は実際に使う言語（ja|en）、explicit は利用者か環境変数で明示的に選ばれているか
     locale,
@@ -12461,7 +12461,7 @@ wss.on("connection", (ws, req) => {
           return reply(true, withResident(await remote.resumePlusRequests()));
         case 'plusHostRebind':
           return reply(true, withResident(await remote.plusHostRebind()));
-        // この端末から任された作業をすべて止める（人だけ。docs/remote.md §4.5）。端末ごとの許可は無くした
+        // この端末から任された作業をすべて止める（人だけ。docs/specs/remote-relay.md）。端末ごとの許可は無くした
         case 'setRemoteDeviceAgent': {
           const a = msg.args ?? {};
           return reply(true, await remote.setDeviceAgent(a.id, { ...(a.stopAll === true ? { stopAll: true } : {}) }));
@@ -12712,7 +12712,7 @@ wss.on("connection", (ws, req) => {
               return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
           }
           if (runtime.waiting.get(id) !== w) return reply(false, t('approval.alreadyResolved'), 'ALREADY_RESOLVED');
-          // ホストの子の承認の中継（この PC の会話のカード）。人の答えをホストへ運ぶ（受領証・1 回だけはホストが照合する。docs/remote.md §4.5）。
+          // ホストの子の承認の中継（この PC の会話のカード）。人の答えをホストへ運ぶ（受領証・1 回だけはホストが照合する。docs/specs/remote-relay.md）。
           // この道は画面（human）の WS のこの処理だけ。AI の道具（MCP・CLI・ply_task_*）からは作れない
           if (w.remote) {
             const r = await remoteDelegation.answerCard(id, { allow: allow === true, message: typeof message === 'string' ? message : null, answers, annotations, response });
@@ -12955,7 +12955,7 @@ wss.on("connection", (ws, req) => {
             computerUse: computerUseCapability({ hasParentPort: Boolean(computerDriver), platform: computerDriver?.kind === 'fake' ? 'win32' : undefined, ready: computerDriver?.state() ?? null }),
             // ファイルのページと隔離の port（リスナーが立つ前は null）
             browserUnify: { pages: pagePorts?.pages ?? null, isolated: pagePorts?.isolated ?? null } });
-        // コンピューターの操作を止める（docs/computer-use.md「computerStop」）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
+        // コンピューターの操作を止める（docs/specs/desktop.md「computerStop」）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
         case "computerStop":
           return await viaOp('computer.stop');
         // エージェントのブラウザー（PC の Chrome）への接続。つなぐ・切る・前に出すはホストの PC の画面だけ（browser.chrome*。ops が断る）
@@ -13659,7 +13659,7 @@ async function announce() {
 // `netsh interface ipv4 show excludedportrange protocol=tcp` で確認できる。範囲は再起動で動く。
 // 落ちるくらいなら空きポートへ逃がし、実際の URL を出す。
 // 付け直すターンがあるときは、固定のポートが塞がっていても空きポートへ移らず取れるまで待つ（上限 PORT_WAIT_MS。旧サーバーがポートを手放すのを待つ）:
-// 付け直したターンの MCP の口の URL はポートを含み、CLI が持っている URL は変えられない（stage2-server-state.md §3 の 9）。上限を過ぎたら付け直しをあきらめ
+// 付け直したターンの MCP の口の URL はポートを含み、CLI が持っている URL は変えられない（docs/specs/host.md の 9）。上限を過ぎたら付け直しをあきらめ
 // （そのターンは restart の中断。adoptTurn の abandon）、これまでどおり空きポートへ移る。main が起こしたサーバーは、同じポートを放すのを待つ
 const PORT_WAIT_MS = 10_000;
 const PORT_RETRY_MS = 40;

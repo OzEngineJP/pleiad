@@ -1,4 +1,4 @@
-// 中継への制御用の接続の張り直し（core/remote/connector.mjs、docs/remote.md §6.4）。
+// 中継への制御用の接続の張り直し（core/remote/connector.mjs、docs/specs/remote-relay.md）。
 // 張ってよい link は、どの失敗の仕方でも張り直しの予定が残り続けることを確かめる:
 //   ・中継が落ちている / 接続を拒む（接続の先が居ない）
 //   ・名前が引けない（DNS の失敗）

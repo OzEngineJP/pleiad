@@ -1,4 +1,4 @@
-// 通話の設定（prefs.json の voice。設定 › 通話）。値の検査と既定。キーは含めない（OpenRouter のキーはホストの秘密の置き場だけ。docs/voice-call.md「キー」）。
+// 通話の設定（prefs.json の voice。設定 › 通話）。値の検査と既定。キーは含めない（OpenRouter のキーはホストの秘密の置き場だけ。docs/specs/web.md「キー」）。
 // 設定の一覧（core/ops/settings.mjs の defineSetting）と、通話の開始（core/voice/host.mjs）が同じ normalize を通る。
 
 export const DEFAULTS = Object.freeze({
@@ -13,11 +13,11 @@ export const DEFAULTS = Object.freeze({
   turnHold: 'standard',                                 // 話の区切り（まとめ待ち）。最後の声から送るまでの待ち。short・standard・long（TURN_HOLD_MS）
   bargeIn: true,                                        // 話して読み上げを止める。エコー除去が効いているときだけ働く（効かなければ半二重のまま）
   sounds: 'off',                                        // 効果音。off・few（送った音と止めた音だけ）・all
-  ackPhrase: true,                                      // 受け取りの一言。声で送った 1 通が AI に渡って 1.5 秒たっても返事が始まらないとき、決まった一言を読む（docs/voice-call.md「待ちの声」）
+  ackPhrase: true,                                      // 受け取りの一言。声で送った 1 通が AI に渡って 1.5 秒たっても返事が始まらないとき、決まった一言を読む（docs/specs/web.md「待ちの声」）
   narration: true,                                      // 待ちの実況。ツールを使っている無音が続くとき、ツールの種類から決まった短い文を読む
 });
 
-/** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/voice-call.md「まとめ待ち」） */
+/** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/specs/web.md「まとめ待ち」） */
 export const TURN_HOLD_MS = Object.freeze({ short: 700, standard: 1200, long: 2000 });
 export const SOUND_LEVELS = Object.freeze(['off', 'few', 'all']);
 

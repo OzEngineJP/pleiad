@@ -1,4 +1,4 @@
-// ホストの接続口の「つながり（link）」（core/remote/connector.mjs、docs/remote.md §6.4）。
+// ホストの接続口の「つながり（link）」（core/remote/connector.mjs、docs/specs/remote-relay.md）。
 // 自分の中継（own）と差し込みの provider の中継（plus）の 2 本を、実物の中継（relay/server.mjs）2 台と、
 // incoming を試験から差し込む偽の中継で確かめる。LLM も外のネットワークも使わない。
 import fs from 'node:fs/promises';

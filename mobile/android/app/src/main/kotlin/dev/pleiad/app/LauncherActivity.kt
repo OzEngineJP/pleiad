@@ -6,7 +6,7 @@ import android.os.Bundle
 import dev.pleiad.app.remote.ResumePolicy
 
 /**
- * The launcher entry (docs/remote.md §8.2). It never stays: on a fresh task it passes the start on to
+ * The launcher entry (docs/specs/remote-relay.md). It never stays: on a fresh task it passes the start on to
  * the shell (MainActivity), which decides about the last host (ResumePolicy); on a task that already
  * exists it only steps aside, so whatever was on top — the host window or the list — comes forward
  * untouched, like returning from the recent apps list. This is what a singleTask shell cannot do:

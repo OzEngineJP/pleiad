@@ -5,7 +5,7 @@
 // つまり測っているのは JSON-RPC の張り方と、session/update -> 正規化イベントの写し替えと、
 // 控えの書き出しであって、agy そのものではない。
 //
-// 実機で踏んだ穴（docs/multi-backend.md §2.8）もここで塞いだままにする:
+// 実機で踏んだ穴（docs/specs/host.md）もここで塞いだままにする:
 // ツールの開始・終了を分けること、出力の打ち切りを成功と取り違えないこと、
 // 打ち切った agy を残さないこと。
 import fs from "node:fs/promises";
@@ -246,10 +246,10 @@ export default async function (t) {
     t.ok("ユーザー発言は送信の時刻で残る", askedAt >= sentBefore, `送信から ${askedAt - sentBefore}ms`);
     t.ok("AI の発言は完了の時刻で残る", repliedAt - askedAt >= 300, `${repliedAt - askedAt}ms 後`);
 
-    // ---- 分岐。**agy に分岐の口が無いので、ホストの写しで分ける**（docs/message-fork.md）。
+    // ---- 分岐。**agy に分岐の口が無いので、ホストの写しで分ける**（docs/specs/web.md）。
     // 汎用経路に相乗りしているだけなので、他のバックエンドと同じ契約で測る
     await checkFork(t, c, { id: sid, cwd: ROOT, firstText: "こんにちは", laterText: "つづき" });
-    // 同じ会話で巻き戻して送り直す。agy に巻き戻す口は無いので、Pleiad の履歴を切って次のターンで引き継ぐ（ホスト管理。docs/message-fork.md）
+    // 同じ会話で巻き戻して送り直す。agy に巻き戻す口は無いので、Pleiad の履歴を切って次のターンで引き継ぐ（ホスト管理。docs/specs/web.md）
     await checkRewind(t, c, { id: sid, firstText: "こんにちは", laterText: "つづき", sawPrefixOnly: true });
 
     // ---- 失敗

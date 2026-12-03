@@ -1,4 +1,4 @@
-// モバイル版の殻（mobile/、issue #16・docs/remote.md §8.2・§8.3）の取り決め。Android のビルドはしない（Gradle は
+// モバイル版の殻（mobile/、issue #16・docs/specs/remote-relay.md）の取り決め。Android のビルドはしない（Gradle は
 // mobile/android の JVM の試験が受け持つ）。ここでは web/ と殻の間の約束と、殻の設定の守りを文字列で確かめる。
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,4 +1,4 @@
-// 暗号化チャネルの上のストリームの多重化（docs/remote.md §4）。
+// 暗号化チャネルの上のストリームの多重化（docs/specs/remote-relay.md）。
 //
 // 運び方には依存しない。暗号文を送る関数 `send(bytes)` を受け取り、届いた暗号文は `channel.receive(bytes)` に渡す。
 // 端末内プロキシ（desktop/remote/、モバイル）とホストの接続口（core/remote/connector.mjs）が同じものを使う。

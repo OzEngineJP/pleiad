@@ -1,4 +1,4 @@
-// ホストの接続口の「端末の AI 用の口」/agent（docs/remote.md §4.5）。サーバーのプロセスの中で動く。
+// ホストの接続口の「端末の AI 用の口」/agent（docs/specs/remote-relay.md）。サーバーのプロセスの中で動く。
 //
 // 端末の AI（端末の会話の ply_delegate の host と ply_task_*）の依頼を受け、ホストのサーバーの委譲の本体（deps.invoke）へ渡す。
 // 主体は agent・via: 'remote'・deviceId。画面（human）の経路 /ws とは別の口で、口の上の便りは決まった種類だけ:
@@ -6,7 +6,7 @@
 //   ホスト → 端末   ready・allowed・res・task・relays・relay・relayUpdate・relayEnd・answered・viewed・pong
 // 許可は端末ごと（deps.allowed）。承認の答えは、ホストが中継した今待っている承認の ID・受領証・1 回だけを照合してから受ける。
 // 経過の読み出しは、この端末が任せた子とその子孫だけを返し（deps.view）、許可を切れば止まる。
-// 端末の AI が呼べる道具からは answer・view を作れない（端末側の守りと、口の種類の分離。docs/remote.md §4.5）。
+// 端末の AI が呼べる道具からは answer・view を作れない（端末側の守りと、口の種類の分離。docs/specs/remote-relay.md）。
 import crypto from 'node:crypto';
 import { RESET_CODE } from './frames.mjs';
 import { AGENT_OPS, AGENT_LIMITS, AGENT_PROTO, AGENT_FEATURES, AgentError, normalizeRequester, normalizeAnswerExtras, relayReceipt, sameReceipt } from './agent-protocol.mjs';

@@ -60,7 +60,7 @@ export const plainCipher = {
  * main 側は { type:'secret', id, op, value } を受けて { type:'secret', id, ok, value | error } を返す。
  * 名前付きパイプの口（core/main-link.mjs）で main がまだつながっていない間は、依頼を送らずに 'connect' まで待つ（上限 connectWaitMs。
  * 応答の待ち timeoutMs はつながって送ってから数える）。
- * 切れても次の main が付け直す口（resumable）では、main が居ない間の扱いを持つ（docs/zero-downtime-update/design.md §7.2）:
+ * 切れても次の main が付け直す口（resumable）では、main が居ない間の扱いを持つ（docs/specs/desktop.md）:
  *   - 送ったのに答えが来ないまま切れた依頼は、つながるまで待つ依頼に戻す（暗号化・復号は何度頼んでも同じ。上限は最初に待ち始めた時から数える）
  *   - 復号した値はメモリに持ち続け（上限 cacheMax 件）、同じ秘密の 2 回目からは main に頼まない。暗号化した値も同じ組を覚える
  * どちらの口でも、答えが来ないまま待ちの上限を過ぎた依頼は SECRET_LOCKED（pending: true）で失敗にし、失敗を覚えない。

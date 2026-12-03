@@ -151,7 +151,7 @@ export default async function (t) {
   }
   t.ok('更新の確認に実行作業の一覧や中断確認を持たない', !updates.includes('stopWork') && !updates.includes('workRows') && !html.includes('updatePromptWork'));
 
-  // ---- 版の違うサーバーにつながったときの読み直し（無停止の更新 1-6。docs/zero-downtime-update/design.md §8）
+  // ---- 版の違うサーバーにつながったときの読み直し（無停止の更新 1-6。docs/specs/desktop.md）
   t.ok('配った版と同じ版・ビルドなら読み直さない', versionReload('1.0.0+aaaaaaaaaaaa', { version: '1.0.0', build: 'aaaaaaaaaaaa' }) === null);
   t.ok('ビルドが違えば（版が同じでも）読み直す。印は新しい版', versionReload('1.0.0+aaaaaaaaaaaa', { version: '1.0.0', build: 'bbbbbbbbbbbb' }) === '1.0.0+bbbbbbbbbbbb');
   t.ok('版が違えば読み直す', versionReload('1.0.0+', { version: '1.0.1', build: null }) === '1.0.1+');

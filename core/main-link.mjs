@@ -1,4 +1,4 @@
-// main への口の、名前付きパイプの実装（段階 1 の 1-2。docs/zero-downtime-update/design.md §7.1、plan.md）。
+// main への口の、名前付きパイプの実装（段階 1 の 1-2。docs/specs/desktop.md、plan.md）。
 // サーバーがパイプを作って待ち受け、握手（hello の版・秘密）が合った main だけを、core/main-port.mjs の口につなぐ。
 // utilityProcess の parentPort の代わりに createMainPort({ parentPort: link.port }) へ渡す（setMainPortSource）。
 // main 側の対は desktop/server-link.cjs。符号化は core/link-codec.mjs。

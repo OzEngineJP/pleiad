@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 
 module.exports = async function browserUnifyTabs({ browser, check, screenshots, mockShots, unifySource, panelSource, hubSource }) {
   const repo = path.resolve(__dirname, '../..');
-  const sample = await fs.readFile(path.join(repo, 'docs/file-preview.md'), 'utf8');
+  const sample = await fs.readFile(path.join(repo, 'docs/specs/web.md'), 'utf8');
   const fixture = String.raw`<!doctype html><html lang="ja" data-theme="light"><meta charset="utf-8">
 <script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs"}}</script>
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/style.css"><link rel="stylesheet" href="/web/pages/pages.css"><link rel="stylesheet" href="/web/pages/content.css">
@@ -23,8 +23,8 @@ import { createTabHolderStore } from '/web/chrome-control.mjs';
 import { createWindowTable } from '/web/chrome-panel.mjs';
 import { markdownContent } from '/web/file-preview-content.mjs';
 window.sent=[]; window.notices=[]; window.pageRequests=[];
-window.filePath='D:/dev/pleiad/docs/file-preview.md';
-window.rows=[{sessionId:'one',targetId:'file',windowId:1,title:'file-preview.md',url:'http://localhost/_pleiad/s/one/file?path='+encodeURIComponent(filePath),page:{kind:'file',path:filePath},canGoBack:true},{sessionId:'one',targetId:'web',windowId:1,title:'GitHub · Pleiad',url:'https://github.com/tekalu1/pleiad',favicon:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="gray"/></svg>')}];
+window.filePath='D:/dev/pleiad/docs/specs/web.md';
+window.rows=[{sessionId:'one',targetId:'file',windowId:1,title:'web.md',url:'http://localhost/_pleiad/s/one/file?path='+encodeURIComponent(filePath),page:{kind:'file',path:filePath},canGoBack:true},{sessionId:'one',targetId:'web',windowId:1,title:'GitHub · Pleiad',url:'https://github.com/tekalu1/pleiad',favicon:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="gray"/></svg>')}];
 window.holderStore=createTabHolderStore();
 window.windowTable=createWindowTable();
 window.convRows=[];

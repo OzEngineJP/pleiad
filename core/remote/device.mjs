@@ -1,4 +1,4 @@
-// 端末の側（docs/remote.md §3.1・§3.3・§7）。端末の鍵と、ペアリングしたホストの資格情報の置き場、
+// 端末の側（docs/specs/remote-relay.md）。端末の鍵と、ペアリングしたホストの資格情報の置き場、
 // QR（pleiad://pair?...）でのペアリング、ホストごとの端末内プロキシ（device-proxy.mjs）の管理。
 // デスクトップ版の main プロセス（desktop/main.cjs から import()）と試験が同じものを使う。
 //
@@ -9,7 +9,7 @@
 //   <dir>/hosts.json    { version: 1, hosts: [{ hostId, hostName, label, relayUrl, hostPublicKey, deviceId, port,
 //                         pairedAt, lastConnectedAt, revokedAt, reapproveAt? }] }（秘密は入れない。port は §7.1 のホストごとに覚えるポート。
 //                         前の版が書いた agentUse は読まない。ホストの許可だけで任せられる）
-//   <dir>/static/<hostId>.bin  そのホストの画面の殻の束（core/remote/static-bundle.mjs。docs/remote.md §8.6）
+//   <dir>/static/<hostId>.bin  そのホストの画面の殻の束（core/remote/static-bundle.mjs。docs/specs/remote-relay.md）
 //
 //   const device = createRemoteDevice({ dir, cipher, app: '0.1.0', name: os.hostname() });
 //   const host = await device.pair(payload, { onCode: code => show(code) });   // ホストで承認されたら解決
@@ -42,7 +42,7 @@ const pendingKeyOf = hostId => `host-plus-pending:${hostId}`;
 const keyText = k => Buffer.from(k).toString('base64url');
 
 /**
- * 同じ hostId に自分の中継（own）と Pleiad Plus（plus）の両方の記録があるとき、どちらでつなぐか（docs/remote.md §4.5「端末の線」）。
+ * 同じ hostId に自分の中継（own）と Pleiad Plus（plus）の両方の記録があるとき、どちらでつなぐか（docs/specs/remote-relay.md「端末の線」）。
  * own を先にする: 自分の中継は Plus のサインイン・中継の券に頼らないので、Plus を使わない設定やサインインが切れた間もつながる。
  * 使えない記録（usable が false。取り消し済み・Plus を使えない間の plus など）は飛ばし、残った方を使う。
  * 選ぶのはここだけ（ensureLink）。窓も AI の口もその線を使う
@@ -284,7 +284,7 @@ export function ticketIssueError(e) {
 }
 
 /**
- * Pleiad Plus の同じアカウントのホストへの受け入れ（Noise IK。docs/remote.md §3.4）。
+ * Pleiad Plus の同じアカウントのホストへの受け入れ（Noise IK。docs/specs/remote-relay.md）。
  * 相手の静的鍵 publicKey と hostId を照合し、{ type: mode } を送る。
  * 券（ticket: { relay, admission }。keyPair の鍵で取ったもの）があれば中継に X-Pleiad-Ticket で relay を、msg1 に
  * plus:{ ticket: admission } を載せる。券の無い前の版の api の間は X-Pleiad-Account と plus:{ idToken }。
@@ -375,7 +375,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
   const links = new Map();
   const linkOpening = new Map();   // hostId -> Promise（同じホストへ二重に張らない）
 
-  /** ホストごとの画面の殻の束（docs/remote.md §8.6）。忘れたホストの分は remove で消す */
+  /** ホストごとの画面の殻の束（docs/specs/remote-relay.md）。忘れたホストの分は remove で消す */
   const staticCacheFile = hostId => path.join(dir, 'static', `${hostId}.bin`);
 
   async function list() {
@@ -426,7 +426,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     return run;
   }
 
-  // ---- ホストへの線（docs/remote.md §4.5）。窓の口と、この PC の AI からホストへ任せる口（端末の main が持ち、ローカルのサーバーとは parentPort の橋で話す）が同じ線を使う
+  // ---- ホストへの線（docs/specs/remote-relay.md）。窓の口と、この PC の AI からホストへ任せる口（端末の main が持ち、ローカルのサーバーとは parentPort の橋で話す）が同じ線を使う
 
   /** Plus 経由の線に要るもの（無ければ null。Plus を使えない間） */
   const plusAuthFor = hostId => (plusAuth ? plusAuth(hostId) ?? null : null);
@@ -642,7 +642,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       return store.removeHost(hostId, via);
     },
     /**
-     * Plus のホストに受け入れてもらい、保存する（docs/remote.md §3.4）。
+     * Plus のホストに受け入れてもらい、保存する（docs/specs/remote-relay.md）。
      *   mode 'admit': 許可済みの鍵のつなぎ直し（窓を出さない。中継のトークンの出し直し）
      *   mode 'pair':  人の操作。許可の無い鍵は PC の承認の窓へ回り、onCode(確認コード) のあと承認を待つ
      * 鍵は Plus の記録の鍵 → 同じホストの QR の記録の鍵（許可済みなら窓を出さずに通る）→ 端末の鍵の順に使う。

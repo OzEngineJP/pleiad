@@ -1,6 +1,6 @@
 // `codex app-server` と話す JSON-RPC 2.0 クライアント（stdio・改行区切り）。
 //
-// **アカウントごとに1プロセスをセッション間で共有する**（docs/multi-backend.md §2.5）。
+// **アカウントごとに1プロセスをセッション間で共有する**（docs/specs/host.md）。
 // セッションごとに codex を立てると、10 本並行で回したときにプロセスが 10 個増え、
 // それぞれが ~/.codex を読み書きする。app-server は threadId で多重化できるので、
 // 1 本に集約して threadId で振り分ける。
@@ -12,7 +12,7 @@
 // 実行ファイルは AGENT_HOST_CODEX_BIN。既定は `codex`。
 // テストのために `node tests/lib/fake-codex.mjs` のような**コマンド文字列**も受ける。
 //
-// 共有の app-server は、保持役（core/holder/）の子に載せられる（無停止の更新 段階 3。core/backends/codex-held.mjs。docs/zero-downtime-update/stage3-codex.md）。
+// 共有の app-server は、保持役（core/holder/）の子に載せられる（無停止の更新 段階 3。core/backends/codex-held.mjs。docs/specs/host.md）。
 // 載せたときの違い: 起動と stdin・stdout は保持役の口（held）を通る。付け直した app-server（adopted）には initialize を送らない。依頼の id は世代つきの文字列にして、
 // 前のサーバーの依頼の応答（記録に残る）を取り違えない。付け直すスレッドは expect → adoptThread で、記録の再生と預かった frame を順に渡す
 import { cliCommand, spawnCli } from "../cli-installation.mjs";

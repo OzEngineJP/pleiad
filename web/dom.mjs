@@ -51,7 +51,7 @@ export function dotsIcon() {
 }
 
 /**
- * 右クリックのメニューと同じ中身を開く「…」のボタン（docs/remote.md §8.4。タッチでは右クリックもドラッグも届かない）。
+ * 右クリックのメニューと同じ中身を開く「…」のボタン（docs/specs/remote-relay.md。タッチでは右クリックもドラッグも届かない）。
  * open(x, y) はボタンの左下を渡す。行の上の押下（選択・開閉・ドラッグ）には伝えない
  */
 export function moreButton(cls, label, open) {
@@ -70,7 +70,7 @@ export function moreButton(cls, label, open) {
 
 /**
  * UUID v4。crypto.randomUUID は secure context でしか使えない（WKWebView の 127.0.0.1・ブラウザー版の LAN の http。
- * docs/remote.md §8.3）。無ければ crypto.getRandomValues で同じ形を作る
+ * docs/specs/remote-relay.md）。無ければ crypto.getRandomValues で同じ形を作る
  */
 export function randomId(c = globalThis.crypto) {
   if (typeof c?.randomUUID === "function") {

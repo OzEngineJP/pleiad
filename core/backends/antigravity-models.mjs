@@ -1,6 +1,6 @@
 // Antigravity（`agy`）のモデル一覧とエフォートの対応。プロセスを起こさない純粋な関数だけを置く（テストから直接呼ぶ）。
 //
-// **agy のエフォートは「同じ基底モデルの段違いを選ぶ」だけ**（agy 1.2.8 の `--effort` で確認。ACP の `thought_level` が同じ規則かは確かめていない。docs/multi-backend.md §2.8 にも写した）:
+// **agy のエフォートは「同じ基底モデルの段違いを選ぶ」だけ**（agy 1.2.8 の `--effort` で確認。ACP の `thought_level` が同じ規則かは確かめていない。docs/specs/host.md にも写した）:
 //   - `agy models` は `id<TAB>表示名` を 1 行ずつ出す。段違いは別の id で並ぶ
 //     （gemini-3.8-flash-high「Gemini 3.8 Flash (High)」/ -medium / -low。gemini-3.1-pro は high / low だけ。gemini-4-hydrogen は xhigh もある）
 //   - `--effort` は「その基底モデルの段違いの id を選ぶ」フラグ（changelog 1.1.5: "select a model's reasoning-effort

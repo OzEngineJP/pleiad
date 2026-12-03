@@ -1,4 +1,4 @@
-// エージェントのブラウザー（PC の Chrome）の「人を待つ」場面の台帳（docs/inapp-browser.md）。
+// エージェントのブラウザー（PC の Chrome）の「人を待つ」場面の台帳（docs/specs/web.md）。
 //   - 接続の案内（connect）: Chrome の許可の確認を待つ。中継（core/chrome/relay.mjs）が、接続が無いまま 20 秒抱えるときに出す。
 //     Chrome の状態 A〜D（setup / consent / permission / denied）はカードの中身として写し、つながったら決着する。
 //     確認なしのモードの会話（autoConsent）は Pleiad の中の許可（consent）を飛ばす。トグル（setup）はどのモードでも人が「オンにしてつなぐ」を押す

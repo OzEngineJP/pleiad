@@ -1,4 +1,4 @@
-// Pleiad の中継サーバー（docs/remote.md §5、issue #12）。
+// Pleiad の中継サーバー（docs/specs/remote-relay.md、issue #12）。
 //
 // 端末とホストの WebSocket を照合してつなぎ、バイト列を右から左へ流すだけ。
 // 中身は端末とホストの間の Noise で暗号化されていて、ここでは読めない（読もうともしない）。
@@ -49,7 +49,7 @@ export const DEFAULTS = Object.freeze({
   authzTimeoutMs: 5_000,
   admitPerMinute: 10,
   admitWindowMs: 60_000,
-  // 通知の線（docs/remote.md §5.6）。通知の暗号文は読めないので、大きさと数と寿命だけで抑える
+  // 通知の線（docs/specs/remote-relay.md）。通知の暗号文は読めないので、大きさと数と寿命だけで抑える
   notifyMaxBlobChars: 2048,
   notifyQueueMax: 16,
   notifyMaxTtlMs: 15 * 60_000,
@@ -189,7 +189,7 @@ export function createRelay(opts = {}) {
   const hostConns = new Map();
   /** IP → 認証の失敗の記録。 */
   const failures = new Map();
-  /** hostId → deviceId → 通知の線（端末が張る軽い線。docs/remote.md §5.6）。制御用の接続の張り直しをまたいで残す。 */
+  /** hostId → deviceId → 通知の線（端末が張る軽い線。docs/specs/remote-relay.md）。制御用の接続の張り直しをまたいで残す。 */
   const notifyLines = new Map();
   /** hostId → deviceId → 溜めた通知 [{ i, blob, expiresAt }]。暗号文のまま持つだけで、ディスクには書かない。 */
   const notifyQueues = new Map();
@@ -569,7 +569,7 @@ export function createRelay(opts = {}) {
     if (queues && !queues.size) notifyQueues.delete(h.id);
   }
 
-  // ── 通知の線（docs/remote.md §5.6） ───────────────────────────────
+  // ── 通知の線（docs/specs/remote-relay.md） ───────────────────────────────
   // ホストが端末ごとの鍵で暗号化した通知を、deviceId 宛てに流すだけ。中身（種類・会話名）は読めないし、読もうともしない。
   // 端末が切れている間は暗号文のまま短く溜め（寿命と件数に上限）、つながったら渡す。端末が受け取りの印（ack）を返すまで残し、
   // 線が半開きで落ちたときも次の線で送り直す（端末は通し番号で重複を捨てる）。

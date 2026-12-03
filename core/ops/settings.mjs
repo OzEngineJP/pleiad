@@ -209,7 +209,7 @@ export const settings = [
     schema: z.array(site), default: [], read: fromPrefs(key),
     normalize: (ctx, v) => { if (!validBrowserPref(key, v)) throw invalid(ctx, `${key}: ${JSON.stringify(v)?.slice(0, 80)}`); return { after: v }; },
     write: (ctx, v) => ctx.writes.browserPref(key, v) })),
-  // Chrome・Edge のプロフィールのメモと、新しい会話のプロフィール（docs/inapp-browser.md「プロフィール」）。
+  // Chrome・Edge のプロフィールのメモと、新しい会話のプロフィール（docs/specs/web.md「プロフィール」）。
   // どちらも選ぶ・書き添えるだけで、サイトの許可には触らない（許可の鍵はプロフィールごと）
   defineSetting({ key: 'chromeProfileNotes', sync: false, summary: S('chromeProfileNotes'), risk: 'write', riskReason: `Notes shown next to the Chrome profiles. ${WRITE_ABOUT}`,
     schema: z.array(z.object({ browser: z.string(), dir: z.string(), note: z.string() })), default: [], read: fromPrefs('chromeProfileNotes'),
@@ -241,7 +241,7 @@ export const settings = [
       if (v !== null && current.computerUse && same(computerUsePrefs(current), v)) return;
       await ctx.writes.pref('computerUse', v);
     } }),
-  // 通話モード（設定 › 通話。docs/voice-call.md）。渡した項目だけを重ねる。OpenRouter のキーは human-only の別の口（setVoiceKey）で、ここには出ない。
+  // 通話モード（設定 › 通話。docs/specs/web.md）。渡した項目だけを重ねる。OpenRouter のキーは human-only の別の口（setVoiceKey）で、ここには出ない。
   // 費用の安全弁（1 回・1 日の長さの上限）を上げる向きは関所を緩めるので guarded（下げる向き・モデルと声の選びは write）
   defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}. Raising the call length limits loosens the cost gate and is raised to guarded by riskOf`,
     riskOf: (before, after) => (voiceLoosens(normalizeVoiceSettings(before), normalizeVoiceSettings(after)) ? 'guarded' : 'write'),

@@ -1,7 +1,7 @@
 @echo off
 rem pleiad CLI launcher. In the desktop app this file is resources\app\bin\pleiad.cmd and runs
 rem bin\pleiad.mjs with the Node built into Ply.exe. In a per-version runtime copy (%LOCALAPPDATA%\agent-host-runtime\app\<version>\bin,
-rem docs/zero-downtime-update/plan.md 1-3) it runs the pleiad-node.exe that ..\runtime-node.txt names. In the repository it runs node.
+rem docs/specs/desktop.md 1-3) it runs the pleiad-node.exe that ..\runtime-node.txt names. In the repository it runs node.
 setlocal
 set "PLEIAD_NODE="
 if exist "%~dp0..\runtime-node.txt" for /f "usebackq delims=" %%N in ("%~dp0..\runtime-node.txt") do set "PLEIAD_NODE=%~dp0..\..\..\node\%%N\pleiad-node.exe"

@@ -1,4 +1,4 @@
-// wait_until の問いに仮想のキー Pleiad Plus を使う（2026-11-13、docs/computer-use.md「wait_until の待ち方」）。
+// wait_until の問いに仮想のキー Pleiad Plus を使う（2026-11-13、docs/specs/desktop.md「wait_until の待ち方」）。
 // 偽の Plus（tests/lib/fake-plus.mjs）の中継の口 /v1/proxy/openrouter/alpha/decisions へ ID トークン付きで送る。
 // 使えない理由（上限・ログインしていない・Plus ではない・メンテナンス）は送る前に分かり、画面の差分だけで待って unverified を返す。
 import fs from 'node:fs/promises';

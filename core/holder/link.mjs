@@ -1,4 +1,4 @@
-// 保持役への接続を、プロセスに 1 本だけ持つ（無停止の更新 段階 2 の 2b-5。docs/zero-downtime-update/stage2-server-state.md §6）。
+// 保持役への接続を、プロセスに 1 本だけ持つ（無停止の更新 段階 2 の 2b-5。docs/specs/host.md）。
 // 保持役の親は常に 1 つで、後から合格した方が勝ち、古い方は切られる（core/holder/protocol.mjs）。起動の付け直しの元（core/adopt.mjs の readHolderSources）と
 // バックエンドが起こす子（fake の台本 held:。2c の Claude）が別々につなぐと取り合うので、同じ口を共有する。
 //   launch: true  居なければ保持役を起こしてつなぐ（ensureHolder。バックエンドが子を起こすとき）

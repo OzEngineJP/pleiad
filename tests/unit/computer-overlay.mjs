@@ -1,4 +1,4 @@
-// コンピューターの操作中のオーバーレイと Esc（docs/computer-use.md「core と main」）の、Electron を起こさずに確かめられる部分。
+// コンピューターの操作中のオーバーレイと Esc（docs/specs/desktop.md「core と main」）の、Electron を起こさずに確かめられる部分。
 //   - main（desktop/computer-overlay.cjs）を偽の electron で: 窓の作り・撮影から外す・6 秒で「使用中」へ・委譲の子から返ったら「使用中」・
 //     ターンの終わりですぐ消す・承認待ちで消す・
 //     Esc は出ている間だけ握る・登録に失敗したらヒントを出さない・注入の前後で外して戻す・止めました 1.2 秒・倍率の違うモニターの座標

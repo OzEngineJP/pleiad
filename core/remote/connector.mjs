@@ -1,4 +1,4 @@
-// ホストの接続口（docs/remote.md §3.3・§4.2・§4.4・§6.1・§6.4、issue #13）。サーバーのプロセスの中で動く。
+// ホストの接続口（docs/specs/remote-relay.md、issue #13）。サーバーのプロセスの中で動く。
 //
 // - 中継への制御用の接続は「つながり（link）」の単位で持つ（§6.4）。自分の中継（own）と、差し込まれた provider の
 //   中継（plus）を同時に張れ、link ごとに状態・張り直し・ping・accept を持つ。片方が落ちてももう片方は動き続ける
@@ -65,7 +65,7 @@ function publicNotify(d, registered) {
 }
 
 /**
- * 端末の AI からの委譲（docs/remote.md §4.5）。デスクトップ版の端末だけが対象（スマホには AI が無い）。stats は { active, waiting }（任された作業の数）。
+ * 端末の AI からの委譲（docs/specs/remote-relay.md）。デスクトップ版の端末だけが対象（スマホには AI が無い）。stats は { active, waiting }（任された作業の数）。
  * 許可は「ほかの端末からの操作を許可する」の 1 つにまとめた。enabled は available と同じ（前の版の画面のために残す）
  */
 function publicAgent(d, stats) {
@@ -617,7 +617,7 @@ export function createRemoteHost({
         void serveTaskLink(s, scope, taskLink).catch(() => s.reset());
         return;
       }
-      // 端末の AI 用の口は接続口が自分で受ける（ローカルのサーバーへは転送しない。docs/remote.md §4.5）
+      // 端末の AI 用の口は接続口が自分で受ける（ローカルのサーバーへは転送しない。docs/specs/remote-relay.md）
       if (s.kind === 'ws' && checkPath(s.request?.path)?.pathname === AGENT_PATH) {
         const current = deviceCache.get(deviceId);
         if (scope || !agent || !current) return s.reset(RESET_CODE.FORBIDDEN);
@@ -1176,7 +1176,7 @@ export function createRemoteHost({
 
     async devices() { return (await status()).devices; },
 
-    // ── 端末の AI からの委譲（docs/remote.md §4.5） ────────
+    // ── 端末の AI からの委譲（docs/specs/remote-relay.md） ────────
 
     /** 設定 › リモートの端末の行の材料（任された作業の数など）が変わった。状態を配り直す */
     touchStatus: () => queueStatus(),

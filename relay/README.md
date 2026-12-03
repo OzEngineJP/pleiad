@@ -1,10 +1,10 @@
 # Pleiad の中継
 
-端末（デスクトップ版・モバイル版）とホストの Pleiad をつなぐ中継サーバー。設計は [docs/remote.md](../docs/remote.md) §5。
+端末（デスクトップ版・モバイル版）とホストの Pleiad をつなぐ中継サーバー。設計は [リモート接続と中継](../docs/specs/remote-relay.md)。
 
 - 中身は端末とホストの間で暗号化されていて、中継は読めない。照合してバイト列を流すだけ
 - ディスクに何も書かない。ホストがつなぐたびに端末一覧（トークンのハッシュ）を送り直す
-- スマホへの通知も同じ中継で運ぶ（通知の線 `/v1/device/notify`。docs/remote.md §5.6）。ホストが端末ごとの鍵で暗号化した固定長の暗号文を deviceId 宛てに流し、端末が切れている間はメモリに短く（端末あたり 16 件・最大 15 分）溜めるだけ。中身は読めない
+- スマホへの通知も同じ中継で運ぶ（通知の線 `/v1/device/notify`。docs/specs/remote-relay.md）。ホストが端末ごとの鍵で暗号化した固定長の暗号文を deviceId 宛てに流し、端末が切れている間はメモリに短く（端末あたり 16 件・最大 15 分）溜めるだけ。中身は読めない
 - 依存は `ws` だけ。`server.mjs` 1 ファイル
 - 1 人（ホストの持ち主）の持ち物として動かす。開発者が運営し、アカウントで認可する公式の中継は [ADR 0263](../docs/adr/0263-accounts-and-hosted-relay.md)（提案）
 
@@ -16,7 +16,7 @@ RELAY_ENROLL_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toS
 curl http://127.0.0.1:8080/healthz   # ok
 ```
 
-環境変数は docs/remote.md §5.4 の表のとおり。`RELAY_ENROLL_SECRET`（32 字以上）が無ければ起動しない。
+環境変数は [自前の中継の設定](../docs/specs/remote-relay.md#自前の中継の設定)のとおり。`RELAY_ENROLL_SECRET`（32 字以上）が無ければ起動しない。
 
 ## Docker で置く
 

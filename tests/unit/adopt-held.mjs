@@ -1,5 +1,5 @@
 // 段階 2 の 2b-5: 保持役の子に載せた台本（fake の held:）を、サーバーの入れ替えをまたいで付け直す
-// （docs/zero-downtime-update/stage2-server-state.md §6・§6.1。保持役は core/holder/、偽の CLI は core/backends/fake-agent.mjs）。
+// （docs/specs/host.md。保持役は core/holder/、偽の CLI は core/backends/fake-agent.mjs）。
 //   1. 入れ替えなしの held:（旧サーバー A だけ）: 承認待ち → 答えて続く・途中送信が偽の CLI へ届く・終わった子は保持役から捨てる
 //   2. A を通常停止して B を普通に起こす: ターンは保持役の子と記録から復元する。ターンが最後まで流れ、turnEnd・completedAt・使用量が 1 回だけ。
 //      時点: ツールの実行中・承認待ち・A 不在中に偽の CLI が終わった後。承認は A と B で同じ id（ツールの id から決まる。core/approval-id.mjs）で

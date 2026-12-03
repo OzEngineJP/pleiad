@@ -1,4 +1,4 @@
-// CDP の薄い口（docs/inapp-browser.md「Chrome への接続」）。id を振り、応答を Promise で返し、イベントを配る。
+// CDP の薄い口（docs/specs/web.md「Chrome への接続」）。id を振り、応答を Promise で返し、イベントを配る。
 // 第 3 段の中継は、この上に「エージェントの接続ごとの id の振り直し」を載せる。
 // ws は `send(string)`・`on('message'|'close'|'error')`・`close()` を持つもの（ws パッケージの WebSocket と偽物）。
 

@@ -1,5 +1,5 @@
 'use strict';
-// Chrome への接続の OS の層（docs/inapp-browser.md「OS ごとの層」）を選び、core の parentPort の依頼につなぐ。
+// Chrome への接続の OS の層（docs/specs/web.md「OS ごとの層」）を選び、core の parentPort の依頼につなぐ。
 // 実装があるのは Windows（win32.cjs）と macOS（mac.cjs）。ほかの OS・ネイティブ層を読めないときは「使えない」を返す層（どの口も null / false）。
 // core は main の `chrome-os-ready { supported, reason, features, epoch }` を見て、エージェントのブラウザーを出すか決める。epoch は main の起動ごとの印
 // （起動時の ready と chrome-os-ready-request への返事は重なって届く。core は epoch が替わったときだけ「main が入れ替わった」と見る）。

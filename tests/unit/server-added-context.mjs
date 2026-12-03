@@ -1,4 +1,4 @@
-// Pleiad の指示（core/ply-instructions.mjs、docs/context-runtime.md「Pleiad の指示」）をサーバー全体で確かめる。
+// Pleiad の指示（core/ply-instructions.mjs、docs/specs/host.md「Pleiad の指示」）をサーバー全体で確かめる。
 // fake の台本「instructions」は実際に渡った ply_agents の instructions をそのまま返すので、依頼元と子で中身が違うことを
 // 渡った文面で見る。Codex は身代わり（tests/lib/fake-codex.mjs）の記録で developerInstructions を見る。LLM は呼ばない
 //   - 前の版の委譲の指示のスイッチ（prefs.json の addedContext）を引き継ぐ

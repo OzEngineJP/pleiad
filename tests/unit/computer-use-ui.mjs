@@ -1,4 +1,4 @@
-// コンピューターの操作の会話の表示（docs/computer-use.md、docs/design-system.md「コンピューターの操作」）。
+// コンピューターの操作の会話の表示（docs/specs/desktop.md、docs/design-system.md「コンピューターの操作」）。
 // 行（題・動詞・アプリ・サムネイル・止めた理由）・終わった塊の見せ方（3 行と「ほか N 件」）・承認の中身・通知の見出し・種類で切れる塊。
 // 承認カードを塊の最新の行に置く動き・止める・別の会話を待つ行・拡大は実ブラウザーで見る（tests/browser/computer-use.cjs）。
 //
@@ -62,7 +62,7 @@ export default withReactHistory(async function (t) {
     t.ok("止めたものが無ければ理由は null", computerSummary([it(), it({ failed: true })]).stopped === null);
   }
 
-  // ---- wait_until の「未確認」（2026-11-13、docs/computer-use.md「wait_until の待ち方」）
+  // ---- wait_until の「未確認」（2026-11-13、docs/specs/desktop.md「wait_until の待ち方」）
   {
     const wait = (w) => ({ text: "待ちました", isError: false, computer: { tool: "wait_until", state: "ok", title: "終わるまで待つ", wait: w } });
     const u = (w) => computerInfo(wait(w)).unverified;

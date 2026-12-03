@@ -1,7 +1,7 @@
 // 別のエージェント（別の提供元のモデルのこともある）へ渡す文から、秘密になりやすい形を伏せて長さを切る。
 // 特定の値を伏せる redactSecret（compat-endpoints.mjs）とは別で、値を知らなくても形で伏せる汎用のもの。
 // 伏せ漏れはありうる（形を知らない秘密は残る）。だから長さも切り、渡すのは要約に留める。
-// 使う所: Codex の実行前の拒否を依頼元へ返すとき（core/server.mjs の execute、docs/agent-delegation.md）。
+// 使う所: Codex の実行前の拒否を依頼元へ返すとき（core/server.mjs の execute、docs/specs/host.md）。
 const MASK = '***';
 
 // URL（scheme://…）。userinfo とクエリの値を伏せる

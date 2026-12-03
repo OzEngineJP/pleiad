@@ -1,4 +1,4 @@
-// The shell's host list and pairing (docs/remote.md §8.2). Talks only to the native PleiadRemote plugin
+// The shell's host list and pairing (docs/specs/remote-relay.md). Talks only to the native PleiadRemote plugin
 // (mobile/android/.../PleiadRemotePlugin.kt) and the ML Kit barcode plugin. Plugins come from Capacitor's global proxy
 // (no bundler): window.Capacitor.Plugins.X.
 (function () {

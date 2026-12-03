@@ -1,4 +1,4 @@
-// Pleiad remote device side (docs/remote.md §3・§4・§7・§8.2). Pure JVM so the protocol can be unit-tested with Gradle
+// Pleiad remote device side (docs/specs/remote-relay.md). Pure JVM so the protocol can be unit-tested with Gradle
 // on the desktop against tests/remote/vectors.json and a real Node relay + host (interop test). The Android app depends on it.
 plugins {
     id 'org.jetbrains.kotlin.jvm'

@@ -83,7 +83,7 @@ final class ResumePolicyTests: XCTestCase {
     }
 }
 
-/// The notice page the proxy shows while the host is unreachable (docs/remote.md §8.2), like UnavailablePageTest.kt.
+/// The notice page the proxy shows while the host is unreachable (docs/specs/remote-relay.md), like UnavailablePageTest.kt.
 final class UnavailablePageTests: XCTestCase {
     private let loop = Loop(name: "test-loop")
     private let creds = HostCreds(hostId: "h", hostPublicKey: Bytes(repeating: 0, count: 32), relayUrl: "https://relay.example",

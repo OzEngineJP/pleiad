@@ -61,7 +61,7 @@ private final class PageIPv6Listener {
 }
 #endif
 
-// Swift port of core/remote/device-proxy.mjs and DeviceProxy.kt (docs/remote.md §7.1・§7.4・§8.3 option A):
+// Swift port of core/remote/device-proxy.mjs and DeviceProxy.kt (docs/specs/remote-relay.md option A):
 // one per host, listening on 127.0.0.1, carrying the WebView's HTTP and /ws over the DeviceLink channel. The UI is the
 // host's web/ unchanged.
 //
@@ -78,7 +78,7 @@ private final class PageIPv6Listener {
 // stream is opened, so nothing is lost before the 101 is written (the ordering race from the desktop work).
 // Every HTTP response is `Connection: close` (no keep-alive bookkeeping; loopback connections are cheap).
 // With a staticCacheFile, the web/ shell is answered from the device's saved bundle once the host confirmed it on the
-// page load (StaticCache.swift, docs/remote.md §8.6); auth, Host and method checks come first, as for any request.
+// page load (StaticCache.swift, docs/specs/remote-relay.md); auth, Host and method checks come first, as for any request.
 //
 // iOS: the system reclaims the listening socket while the app is suspended. The shell calls resumeForeground() when
 // the app becomes active again: it listens on the same port (same origin, so web/'s localStorage and the cookie stay)

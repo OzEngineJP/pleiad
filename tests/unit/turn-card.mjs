@@ -1,4 +1,4 @@
-// ターンの札（無停止の更新 2b-2。docs/zero-downtime-update/stage2-server-state.md の §3 の 3・表の札の行・T1・§4.3・§6 の 2b-2、design.md §4）。
+// ターンの札（無停止の更新 2b-2。docs/specs/host.md の 3・表の札の行・T1・§4.3・§6 の 2b-2、design.md §4）。
 // 純関数 cardOf(ctx) と restoreFields(card) の検証:
 //   - ctx → 札 → 戻した値が一致する（往復）
 //   - 秘密（account.token・endpoint.key 等）が札の本体に入らず、secrets に隔離される

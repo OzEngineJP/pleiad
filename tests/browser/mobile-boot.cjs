@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/mobile-boot.cjs
-// スマホ版の殻（window.plyRemote の shell: mobile）の起動と脇のパネル（docs/remote.md §8.4・docs/design-system.md「スマホの起動と脇のパネル」）。
+// スマホ版の殻（window.plyRemote の shell: mobile）の起動と脇のパネル（docs/specs/remote-relay.md・docs/design-system.md「スマホの起動と脇のパネル」）。
 // tests/lib/search-seed.mjs のデータを使う隔離した fake サーバー（port 7496、token mobile-boot-test）で流す。本物のデータでは流さない。
 //   - 前の会話（localStorage）を、一覧の返事より先に読み始める。一覧の件数の外にある会話も開く。殻だけ、無いときは最近の会話を開く
 //   - 接続する間は、覚えていた前の題と骨組みを出す（殻だけ）

@@ -1,6 +1,6 @@
 import Foundation
 
-// Swift port of core/remote/pairing.mjs, pairWithHost() in core/remote/device.mjs and Pairing.kt (docs/remote.md §3.3).
+// Swift port of core/remote/pairing.mjs, pairWithHost() in core/remote/device.mjs and Pairing.kt (docs/specs/remote-relay.md).
 // QR: pleiad://pair?v=1&r=<relay URL>&h=<hostId>&k=<host public key b64url>&s=<pairing secret b64url>&n=<host name>
 
 public let PAIR_SCHEME = "pleiad://pair"

@@ -1,4 +1,4 @@
-// ply_computer: エージェントに PC の画面を撮らせ、マウスとキーボードで操作させる MCP サーバー（docs/computer-use.md）。
+// ply_computer: エージェントに PC の画面を撮らせ、マウスとキーボードで操作させる MCP サーバー（docs/specs/desktop.md）。
 // core/agent-bridge.mjs（ply_agents）と同じ型で、会話ごとに Bearer の付いた HTTP の MCP を開く。
 // 撮影と入力は Electron の main（driver 越し）が行い、ここは MCP の面・アプリの承認・ロック・止めた印・スクショの保存だけを持つ。
 import { claimToken } from './mcp-token.mjs';

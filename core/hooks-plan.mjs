@@ -1,4 +1,4 @@
-// 「Pleiad がそろえる」の組み立て（docs/context-runtime.md「Hooks」）。純粋な関数だけを置く（ファイルもプロセスも触らない）。
+// 「Pleiad がそろえる」の組み立て（docs/specs/host.md「Hooks」）。純粋な関数だけを置く（ファイルもプロセスも触らない）。
 //   Claude Code: query() の hooks コールバックで Pleiad の登録を渡し、ネイティブはフラグ設定の disableAllHooks で止める
 //   Codex:       thread/start・thread/resume の config に hooks（登録）と hooks.state（自分の定義に trusted_hash、ユーザー・プロジェクトの key に enabled:false）
 //   Antigravity: Pleiad の一時の置き場（--add-dir）の .agents/hooks.json に、登録（pleiad-<id>、アダプター越し）と、ネイティブの名前ごとの { enabled: false }

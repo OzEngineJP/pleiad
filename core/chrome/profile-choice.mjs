@@ -1,4 +1,4 @@
-// 会話の Chrome のプロフィール（docs/inapp-browser.md「プロフィール」、第 10 段）。
+// 会話の Chrome のプロフィール（docs/specs/web.md「プロフィール」、第 10 段）。
 // 会話のメタの chromeProfile（{ browser, dir }）に持ち、窓を開くとき（core/chrome/windows.mjs の profileFor）に引く。
 //   - 新しい会話は、設定の chromeNewProfile（一覧にまだあるもの）で始まる。id が決まるまでは仮の id（ターンの key）で持ち、rebind で本物へ移す
 //   - 選んでいない会話は今まで通り Chrome の最後に使ったプロフィールで最初の窓を開き、そのプロフィールを used で会話に覚える

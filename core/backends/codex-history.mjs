@@ -13,7 +13,7 @@
 // 1 回の応答は HISTORY_TIMEOUT_MS で打ち切る（他の thread/read と同じ 30 秒）。
 //
 // codex の thread_history_1.sqlite（thread_items）を直に読む手もあるが、codex の内部の形で、legacy のスレッドが載らず、
-// CODEX_HOME ごとに場所が変わるので使わない（docs/multi-backend.md「Codex の履歴の読み出し」）。
+// CODEX_HOME ごとに場所が変わるので使わない（docs/specs/host.md「Codex の履歴の読み出し」）。
 
 import { t } from "../i18n.mjs";
 

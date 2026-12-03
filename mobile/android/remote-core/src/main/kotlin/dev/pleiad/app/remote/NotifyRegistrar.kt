@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Registers this device's notification key and settings with a host (docs/remote.md §11-5).
+// Registers this device's notification key and settings with a host (docs/specs/remote-relay.md).
 //
 // The key (the device makes it) must reach the host through the end-to-end channel, never through the relay's notify
 // line. So this opens a short-lived Noise channel to the host (a DeviceLink, like the host window uses), opens `/ws`

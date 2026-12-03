@@ -40,12 +40,12 @@ Download from [pleiad.dev/download](https://pleiad.dev/download/) or [Releases](
 - **Windows** 10 / 11 (x64 or ARM64). Beta builds are not signed by a trusted publisher, so Windows SmartScreen shows a warning on first launch. Choose More info → Run anyway.
 - **macOS** 13 or later (Apple Silicon or Intel). Signed and notarized.
 - **Linux**: run the browser version from source (see below).
-- **Android** 13 or later: the remote app ships as an APK in pre-releases. It connects to Pleiad on your PC through your own relay server ([docs/remote.md](docs/remote.md)).
+- **Android** 13 or later: the remote app ships as an APK in pre-releases. It connects to Pleiad on your PC through your own relay server ([docs/specs/remote-relay.md](docs/specs/remote-relay.md)).
 
 See [docs/desktop-releases.md](docs/desktop-releases.md) for how releases are built, signed, and updated.
 
 Pleiad uses the agents' own CLIs and sign-ins. Install and sign in to the agents you want to use; Pleiad does not issue credentials for them.
-See [docs/backends.md](docs/backends.md) for per-agent setup.
+See [agent setup](docs/specs/host.md#エージェントの設定).
 
 ## Run from source
 
@@ -84,7 +84,7 @@ Details: [Design](docs/design.md) ("操作の一覧").
 Detailed documentation is currently in Japanese.
 
 - [Design](docs/design.md)
-- [Agent setup](docs/backends.md)
+- [Agent setup](docs/specs/host.md#エージェントの設定)
 - [Releases](docs/desktop-releases.md)
 - [Pleiad Plus](https://pleiad.dev/plus/)
 - [Architecture decision records](docs/adr/)

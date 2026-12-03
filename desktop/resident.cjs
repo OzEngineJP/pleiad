@@ -1,4 +1,4 @@
-// ホストとして常駐する（docs/remote.md §6.3）。リモートの常駐がオン、または有効なルーティンがあれば、窓を閉じてもトレイに残し、
+// ホストとして常駐する（docs/specs/remote-relay.md）。リモートの常駐がオン、または有効なルーティンがあれば、窓を閉じてもトレイに残し、
 // 選んだ規則でスリープを防ぐ。設定と状態はサーバーが持ち、parentPort の { type: 'resident', state } で届く
 // （core/remote/resident.mjs の residentSignal）。main.cjs からは createResident と、窓の close での keepOnClose() だけを使う。
 //

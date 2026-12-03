@@ -221,9 +221,9 @@ const SUITES = [
   './unit/mcp-bridge-token.mjs',
   // ターンの札（無停止の更新 2b-2）: ctx → 札 → 復元の往復・秘密の隔離・上限・知らない版の拒否・途中送信の形
   './unit/turn-card.mjs',
-  // 設定 › コンピューターの操作: prefs の検査と既定・store の remember/forget・hostCapabilities.computerUse の判定・節の動き・setPref（docs/computer-use.md）
+  // 設定 › コンピューターの操作: prefs の検査と既定・store の remember/forget・hostCapabilities.computerUse の判定・節の動き・setPref（docs/specs/desktop.md）
   './unit/computer-settings.mjs',
-  // コンピューターの操作（ply_computer。docs/computer-use.md）: アプリの判定の順・禁止の一覧・印の行・座標・スクショの保存
+  // コンピューターの操作（ply_computer。docs/specs/desktop.md）: アプリの判定の順・禁止の一覧・印の行・座標・スクショの保存
   './unit/computer-policy.mjs',
   // ロック: 1 つだけ・FIFO・待ちの上限・待ちを分ける・中断で抜ける・委譲の子へ貸す・止めた印
   './unit/computer-lock.mjs',
@@ -836,7 +836,7 @@ const SUITES = [
   './unit/desktop-remote.mjs',
   // renderer 落ちからの復帰・連続クラッシュ打ち切り・desktop.log・ローカル crashDumps の上限（Electron は起こさない）
   './unit/desktop-renderer-recovery.mjs',
-  // スマホの画面（docs/remote.md §8.3・§8.4）: UUID の代わり・長押し・「…」・狭い画面の規則
+  // スマホの画面（docs/specs/remote-relay.md）: UUID の代わり・長押し・「…」・狭い画面の規則
   './unit/mobile-web.mjs',
   './unit/stream-routing.mjs',
   './unit/stream-prefix.mjs',
@@ -1082,7 +1082,7 @@ const SUITES = [
   './unit/server-antigravity.mjs',
   './unit/server-antigravity-admin-policy.mjs',
   './unit/server-agy-default-model.mjs',
-  // 思考の署名が通らなくなった会話: 記録を新しい会話へ引き継いで一度だけ送り直す・また断られたら「失敗」で止まる（docs/multi-backend.md §2.8）
+  // 思考の署名が通らなくなった会話: 記録を新しい会話へ引き継いで一度だけ送り直す・また断られたら「失敗」で止まる（docs/specs/host.md）
   './unit/server-agy-thought-signature.mjs',
   // 控えはターンの途中から書く: 途中の書き込み・失敗／中断で残る・uuid が変わらない・forget した控えを作り直さない・書き込みは 1 本ずつ
   './unit/antigravity-partial-transcript.mjs',
@@ -1103,7 +1103,7 @@ const SUITES = [
   // 同じ身代わりで、ターン途中の送信をその区切りへ差し込む（serve の steer）
   // リモートの中継（relay/server.mjs）。空きポートで立て、素の WebSocket で照合・行き先・上限を叩く
   './unit/relay.mjs',
-  // 中継の認可の差し込み（docs/remote.md §5.7）: 判定・admit・タグ・出来事・RELAY_AUTHZ_MODULE
+  // 中継の認可の差し込み（docs/specs/remote-relay.md）: 判定・admit・タグ・出来事・RELAY_AUTHZ_MODULE
   './unit/relay-authz.mjs',
   // リモートのホスト側（core/remote/connector.mjs）。中継をこのプロセスで、fake のサーバーを別プロセスで立て、試験用の端末で往復する
   './unit/remote-host.mjs',
@@ -1250,7 +1250,7 @@ const SUITES = [
   './unit/browser-video-input.mjs',
   './unit/browser-handoff-ai-tab.mjs',
 
-  // ==== bot・Channels・ルーティン（docs/channels.md）。パッケージごとの区画。各パッケージは自分の区画の下にだけ足す（並列の衝突を避ける）====
+  // ==== bot・Channels・ルーティン（docs/specs/host.md）。パッケージごとの区画。各パッケージは自分の区画の下にだけ足す（並列の衝突を避ける）====
   // つなぎ目（core/bots-host.mjs）と土台: 空のままでは何も変えない・例外を出さない・使用量の sessionId・fake の台本の包み外し
   './unit/bots-host.mjs',
   // --- channels (S1) ---
@@ -1395,7 +1395,7 @@ const SUITES = [
   './unit/ios-testflight-workflow.mjs',
   // モバイルのリリースノート（scripts/mobile-release-notes.mjs）: 前の <os>-v* のタグからのその OS の変更の題を、3 つの出し先の形にする（偽の git リポジトリ）
   './unit/mobile-release-notes.mjs',
-  // --- 通話モード (core/voice/、web/voice/。docs/voice-call.md) ---
+  // --- 通話モード (core/voice/、web/voice/。docs/specs/web.md) ---
   // 中核: PCM・WAV・先頭の無音・発話の区切り（無音・短い声・最長・投機・片）・片の重なりの除去・設定の検査・使用量の台帳
   './unit/voice-core.mjs',
   // 読み上げる文の切り出し: 文の切れ目・1 文目は読点で早く・コード/表/ログは読まず言い添える・1 ターンの上限・差分を 1 字ずつ入れても同じ

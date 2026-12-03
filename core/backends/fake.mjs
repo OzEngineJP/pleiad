@@ -278,7 +278,7 @@ export function scriptOf(prompt) {
 }
 
 /**
- * 台本 "bg [本数] [秒]"。Claude のバックグラウンド subagent と同じ形のイベントを流す（docs/multi-backend.md §2.2）。
+ * 台本 "bg [本数] [秒]"。Claude のバックグラウンド subagent と同じ形のイベントを流す（docs/specs/host.md）。
  * main は先に返答し、phase: waiting で裏の完了を待つ。完了ごとに main が再開して一言返す。
  * 秒の代わりに "gate:<名前>" を書くと、時間でなくゲートが開いたときに（開くまでの間の途中送信には答えながら）本数ぶんが順に終わる。
  * 待っている間の途中送信（control.steer）には、main がその場で答える。
@@ -621,7 +621,7 @@ export const backend = {
     if (plain || !scriptOf(prompt).startsWith("silent:")) onPromptDelivered?.();
     emit({ type: "activity", state: "thinking" });
 
-    // AGENT_HOST_FAKE_VOICE_REPLY=<JSON ファイル>: { when, steps } の when と同じ本文の発言には steps の台本で返す（通話の確認用。声で話した言葉は台本の接頭辞を持てないため。docs/voice-call.md）
+    // AGENT_HOST_FAKE_VOICE_REPLY=<JSON ファイル>: { when, steps } の when と同じ本文の発言には steps の台本で返す（通話の確認用。声で話した言葉は台本の接頭辞を持てないため。docs/specs/web.md）
     const text = plain ? scriptOf(prompt) : voiceReplyFor(scriptOf(prompt)) ?? scriptOf(prompt);
     // 本文の HOLD_TURN:<ゲート> は、受け取った後、ゲートが開くまでターンを進めない（受理からターンの終わりまでの間を、テストが好きなだけ見られる。
     // 委譲の子の結果に入れると、その完了通知で始まる親のターンが止まる）。echo:・ply: の台本には効かない（委譲の依頼のターンと子のターン自体は止めない）
@@ -713,7 +713,7 @@ export const backend = {
         out.toolCalls = [{ id: callId, name: `mcp__ply_agents__${params.name}`, input: params.arguments, result: { text: out.text, isError: Boolean(result.isError) } }];
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('computer:') || text.startsWith('computer-hold:')) {
-        // ply_computer の呼び出し。表示は他のエージェントの正規化と同じく、印の行から images と computer を作る（docs/computer-use.md「正規化イベントと履歴」）
+        // ply_computer の呼び出し。表示は他のエージェントの正規化と同じく、印の行から images と computer を作る（docs/specs/desktop.md「正規化イベントと履歴」）
         if (!computerRuntime) out.text = 'computer: unavailable';
         else {
           out.toolCalls = []; const texts = [];
@@ -853,7 +853,7 @@ export const backend = {
             }
           }
           await wait(step.ms ?? 300);
-          // images / computer は ply_computer の結果（tool.result の images と computer。docs/computer-use.md）。画面の確認用に台本から渡せる
+          // images / computer は ply_computer の結果（tool.result の images と computer。docs/specs/desktop.md）。画面の確認用に台本から渡せる
           const result = { text: String(step.result ?? ""), isError: Boolean(step.error), truncated: false,
             ...(step.images ? { images: step.images } : {}), ...(step.computer ? { computer: step.computer } : {}) };
           emit({ type: "tool.result", id: callId, ...result });
@@ -1039,7 +1039,7 @@ export const backend = {
     return { sessionId: id };
   },
 
-  // 付け直し（無停止の更新 2b-4・2b-5。docs/zero-downtime-update/stage2-server-state.md §4.3）。記録の 1 行は fake の出来事そのもの（1 行 1 JSON）。
+  // 付け直し（無停止の更新 2b-4・2b-5。docs/specs/host.md）。記録の 1 行は fake の出来事そのもの（1 行 1 JSON）。
   // 印から ack までは再生、続きは普通に流す（core/adopt.mjs の replayRecord）。返答は履歴に積む。保持役の子（台本 "held:"）なら、承認の答え・途中送信・中断を
   // 偽の CLI へ返し、承認待ちは記録から出し直す（fake-held.mjs の driveHeld）。札（backendCard）は持たない: 台本の位置は CLI のプロセスと記録が持つ
   async adoptTurn({ sessionId, cwd, source, emit, askPermission, signal, control }) {
