@@ -133,6 +133,22 @@ export default async function (t) {
       botFail.target.threadId === rootFail.id && failedPosts.length === 1 && botFail.target.postId === failedPosts[0].id && botFail.actor?.name === 'Owl' && botFail.unread === true,
       JSON.stringify([botFail, failedPosts.map((p) => p.id)]));
 
+    // ---- bot のスレッドで、ターンが始まる前に失敗（contextBridge.open が断る）: 返事の投稿の保存を待たず、失敗の通知が出る
+    const overflow = path.join(tmp, 'mcp-overflow');
+    await fs.mkdir(path.join(overflow, '.git'), { recursive: true });
+    await fs.writeFile(path.join(overflow, '.mcp.json'), JSON.stringify({ mcpServers: Object.fromEntries(
+      Array.from({ length: 33 }, (_, i) => [`fixture${i}`, { command: process.execPath, args: ['--version'] }])) }));
+    await host.cmd('setContextSettings', { cwd: overflow, place: overflow, kind: 'mcp', value: {
+      owner: 'ply', user: { sources: [], excludePaths: [] }, directory: { sources: ['claude'], excludePaths: [] },
+    } });
+    const mole = await call('bots.create', { name: 'Mole', icon: '🐹', backend: 'fake' });
+    await call('bots.update', { botId: mole.id, folders: [{ path: overflow, access: 'rw' }] });
+    const broken = await call('channels.create', { name: 'broken-ci', members: [mole.id] });
+    const rootStartFail = await call('channels.post', { channelId: broken.id, text: '@Mole echo:始まらない' });
+    const startFail = await until(async () => (await list()).items.find((x) => x.kind === 'failed' && x.target.channelId === broken.id && x.target.threadId === rootStartFail.id), { ms: 20_000, label: '始まる前の失敗の通知' });
+    t.ok('bot のスレッドで始まる前に失敗しても、失敗の通知はスレッドを指す（投稿の保存を待たない）',
+      startFail.actor?.name === 'Mole' && startFail.unread === true && typeof startFail.target.sessionId === 'string', JSON.stringify(startFail));
+
     // ---- 作業中に見たスレッドは、離れていれば完了時に未読に戻る
     for (const visible of [false, true]) {
       const gate = visible ? 'stay' : 'leave';

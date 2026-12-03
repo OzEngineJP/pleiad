@@ -152,8 +152,8 @@ export default async function (t) {
     t.ok('委譲の子・隠れた bot の会話・bot の完了は載せない', inbox.list({ limit: 100 }).items.length === beforeCount);
     await sources.completion({ sessionId: 'bot', outcome: 'error', completedAt: clock + 9, uuid: 'uu-bot' });
     const botFail = inbox.list().items.find((x) => x.kind === 'failed' && x.at === clock + 9);
-    t.ok('bot の会話の失敗は、チャンネル・スレッドへ飛ぶ（会話の uuid は持たない）。bot の名前・チャンネル名・スレッドの題（根の投稿の最初の行）を控える',
-      botFail && botFail.target.channelId === 'c_dev' && botFail.target.threadId === 'p_root' && !botFail.target.uuid && botFail.actor?.name === 'Kit' && botFail.channelName === 'dev' && botFail.threadTitle === 'ヘッダーの余白を揃える');
+    t.ok('bot の会話の失敗は、返事の投稿を引けなくてもチャンネル・スレッドへ飛ぶ（会話の uuid は持たない）。bot の名前・チャンネル名・スレッドの題（根の投稿の最初の行）を控える',
+      botFail && botFail.target.channelId === 'c_dev' && botFail.target.threadId === 'p_root' && !botFail.target.postId && !botFail.target.uuid && botFail.actor?.name === 'Kit' && botFail.channelName === 'dev' && botFail.threadTitle === 'ヘッダーの余白を揃える');
 
     lookups.views.delete('chat');
     await sources.permissionOpened({ id: 'card-9', sessionId: 'child', kind: 'tool', via: 'chat' });

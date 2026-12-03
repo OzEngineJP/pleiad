@@ -11335,7 +11335,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // 空いている間の自動圧縮（idle）は利用者の作業ではないので、完了として知らせない
   // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える。ADR 0127）
   const notifyCompletion = !delegated && !HIDDEN_BOT_KINDS.has(botKind) && turn.compactTrigger !== 'idle';
-  const notifyChannelPost = botKind === 'thread' || botKind === 'dm';
+  const notifyChannelPost = turn.outcome === 'ok' && (botKind === 'thread' || botKind === 'dm');
   const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
     { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
   if (notifyCompletion && !notifyChannelPost) finishNotice();
