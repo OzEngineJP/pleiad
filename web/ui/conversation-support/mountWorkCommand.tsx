@@ -14,25 +14,25 @@ export type CommandItem = {
 };
 
 export function mountWorkCommand(host: HTMLElement, initial: CommandItem, {
-  createRoot, read, canRead, changed, note, autoRefresh = true,
+  createRoot, read, canRead, changed, autoRefresh = true,
 }: {
   createRoot: WorkRootFactory;
   read: (sessionId: string, taskId: string) => Promise<{ task: CommandTask | null }>;
   canRead: (item: CommandItem) => boolean;
   changed: (state: { live: false; status: string; endedAt?: number }) => void;
-  note: (message: string) => void;
   autoRefresh?: boolean;
 }) {
   const root = createRoot(host);
   let item = initial, busy = false, disposed = false, timer: ReturnType<typeof setTimeout> | undefined;
-  let location = '';
+  let location = '', status = '';
   let output: TerminalProps | undefined;
-  function render(status: string) { root.render(<WorkCommandDetail status={status} location={location} output={output} />); }
-  render('');
+  function render(notice?: string) { root.render(<WorkCommandDetail status={status} location={location} output={output} notice={notice} />); }
+  render();
   async function refresh() {
     if (busy || disposed) return;
     busy = true;
     clearTimeout(timer);
+    render();
     let keepReading = item.live;
     try {
       const result = canRead(item) ? await read(item.entry.sessionId, item.task.id) : { task: item.live ? { ...item.task, output: null } : null };
@@ -48,13 +48,14 @@ export function mountWorkCommand(host: HTMLElement, initial: CommandItem, {
       const started = task?.startedAtMs ? t('dialog.work.startedAt', { time: fmt.dateTime(task.startedAtMs) }) : '';
       const truncated = !task?.outputTruncated ? '' : task.outputTotalBytes == null ? t('dialog.work.truncated')
         : t('dialog.work.truncatedOf', { size: formatBytes(task.outputTotalBytes) });
-      render([done ? t('dialog.work.ended') : t('dialog.work.live'), started, truncated].filter(Boolean).join(' · '));
+      status = [done ? t('dialog.work.ended') : t('dialog.work.live'), started, truncated].filter(Boolean).join(' · ');
+      render();
       if (done) {
         item = { ...item, live: false };
         changed({ live: false, status: task?.stopped ? 'stopped' : task?.failed || task?.exitCode ? 'failed' : 'completed', endedAt: task?.endedAt });
       }
     } catch (error) {
-      if (!disposed) note(t('dialog.work.readFailed', { error: error instanceof Error ? error.message : String(error) }));
+      if (!disposed) render(t('dialog.work.readFailed', { error: error instanceof Error ? error.message : String(error) }));
     } finally {
       busy = false;
       if (autoRefresh && !disposed && keepReading) timer = setTimeout(refresh, 2_500);

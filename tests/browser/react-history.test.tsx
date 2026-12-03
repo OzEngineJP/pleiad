@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
 import { WorkCommandDetail } from '../../web/ui/conversation-support/WorkCommandDetail';
+import { mountWorkCommand } from '../../web/ui/conversation-support/mountWorkCommand';
 import { CompactionBoundary, CompactionControls, ContextStripStatus, ContextUsage } from '../../web/ui/history/ContextUsage';
 import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
@@ -191,6 +192,30 @@ test('a worktree update preserves the open request and its keyboard focus', () =
   expect(view.getByText('review')).toBeTruthy();
   expect(button.getAttribute('aria-expanded')).toBe('true');
   expect(document.activeElement).toBe(button);
+});
+
+test('work command shows a read failure alongside the last output and clears it on the next refresh', async () => {
+  const { container } = render(<div />);
+  const host = container.firstElementChild as HTMLElement;
+  const task = { id: 'task', command: 'git status' };
+  const read = vi.fn()
+    .mockResolvedValueOnce({ task: { ...task, output: 'first output' } })
+    .mockRejectedValueOnce(new Error('temporary read failure'))
+    .mockResolvedValueOnce({ task: { ...task, output: 'fresh output' } });
+  const command = mountWorkCommand(host, { key: 'task', live: true, task, entry: { sessionId: 'session' } }, {
+    createRoot, read, canRead: () => true, changed: vi.fn(), autoRefresh: false,
+  });
+  try {
+    await act(() => command.refresh());
+    await act(() => command.refresh());
+    expect(host.textContent).toContain('first output');
+    expect(host.textContent).toContain('temporary read failure');
+    await act(() => command.refresh());
+    expect(host.textContent).toContain('fresh output');
+    expect(host.textContent).not.toContain('temporary read failure');
+  } finally {
+    act(() => command.dispose());
+  }
 });
 
 test('computer wait shows the current holder and opens that conversation', () => {

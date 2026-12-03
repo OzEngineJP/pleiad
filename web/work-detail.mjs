@@ -1053,7 +1053,6 @@ export function createClientWorkDetail(dependencies) {
   /** 裏のコマンドの詳細。表示中は定期的に出力を取り直す。 */
   async function paintCommandDetail(view) {
     const body = dependencies.$('workBody');
-    view.commandNote?.remove();
     if (!view.command) {
       const host = el('div', 'work-command-presentation');
       body.replaceChildren(host);
@@ -1065,10 +1064,6 @@ export function createClientWorkDetail(dependencies) {
           Object.assign(view.item, patch);
           dependencies.paintDetailHead(view.item);
           dependencies.syncWorkStop();
-        },
-        note: message => {
-          view.commandNote = el('div', 'work-head', message);
-          body.append(view.commandNote);
         },
         autoRefresh: false,
       });
