@@ -6,6 +6,23 @@ export function mountAddressLocation(element, initial) {
   update(initial);
   return { update, dispose() {} };
 }
+
+export function mountBrowserPageStatus({ bar, page, reload }) {
+  const update = document.createElement('button'); update.className = 'bu-page-update'; update.hidden = true;
+  update.onclick = reload; bar.append(update);
+  const loading = document.createElement('div'); loading.className = 'bu-page-sk'; loading.hidden = true;
+  const failed = document.createElement('p'); failed.className = 'bu-page-failed'; failed.hidden = true;
+  page.append(loading, failed);
+  return {
+    updatePending(pending) { update.hidden = !pending; },
+    updatePlane(state) {
+      loading.hidden = !state.loading;
+      failed.hidden = !state.failed;
+      failed.textContent = state.failed ? t('pages:errors.read-failed') : '';
+    },
+    dispose() {},
+  };
+}
 export function createBrowserTabPresentation() {
   return {
     render(entries) {

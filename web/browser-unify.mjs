@@ -654,15 +654,13 @@ export function createBrowserUnify(deps = {}) {
   }
   const pageHost = document.createElement('div'); pageHost.className = 'bu-page-host';
   const frames = new Map(); let local = null, explorer = null;
-  const update = document.createElement('button'); update.type = 'button'; update.className = 'bu-page-update'; update.hidden = true;
-  update.textContent = t('tabs:display.update');
   // 「更新を表示」: 画面の中のページを読み直す。映像の中に居る HTML のタブは、そちらの Chrome のタブも読み直す（P10）
-  update.onclick = () => { const tab = current(); if (!discard(tab)) return;
+  function reloadPage() { const tab = current(); if (!discard(tab)) return;
     if (tab?.mode === 'chrome' && tab.chromeId && !viewOnlyTab(tab.sessionId, tab.chromeId)) chromeNavigate({ sessionId:tab.sessionId, targetId:tab.chromeId, action:'reload' }).catch(failed);
-    pages.reload(tab); };
+    pages.reload(tab); }
   const updateBar = document.createElement('div'); updateBar.className = 'bu-page-update-bar'; updateBar.hidden = true;
-  const updateNotice = document.createElement('span'); updateNotice.setAttribute('role', 'status');
-  updateBar.append(updateNotice, update); root.append(updateBar);
+  root.append(updateBar);
+  const pageStatus = deps.mountBrowserPageStatus({ bar: updateBar, page: pageHost, reload: reloadPage });
   /** 題（?title）は表示だけで文書の違いではない */
   const sameDoc = (a, b) => { if (a === b) return true; try { const x = new URL(a), y = new URL(b); x.searchParams.delete('title'); y.searchParams.delete('title'); return x.href === y.href; } catch { return false; } };
   function paintLocal() {
@@ -675,8 +673,8 @@ export function createBrowserUnify(deps = {}) {
         showMenu(x, y, [{ label:t('tabs:tree.new'), onClick:() => navigate('new', { input:item.id }).catch(failed) }, ...tabMenu(target)]); } });
     explorer?.show(tab, sessionId);
     // 映像の中のファイル・フォルダーのページは、映像の中のバーが受け持つ（HTML は中にバーを出せないので、ここに出す。P10）
-    update.hidden = updateBar.hidden = !tab?.local || !tab.pending || (tab.mode === 'chrome' && tab.page?.kind !== 'html');
-    updateNotice.textContent = update.hidden ? '' : t('tabs:display.updated');
+    updateBar.hidden = !tab?.local || !tab.pending || (tab.mode === 'chrome' && tab.page?.kind !== 'html');
+    pageStatus.updatePending(!updateBar.hidden);
     for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
     if (!tab?.local) { local = null; chrome()?.mountPage?.(null); return; }
     let entry = frames.get(tab.targetId), began = false;   // began: この描き直しで読み直しを始めた（始めた待ちを下で下ろさない）
@@ -726,16 +724,11 @@ export function createBrowserUnify(deps = {}) {
   /** 待ちが終わっているか（隔離のページは文書が届いたとき、Pleiad のページは描き終え・失敗の知らせが来たとき） */
   const settled = entry => !!entry && (isolated(entry) ? entry.loaded === true && entry.rereading !== true : entry.done === true);
   /** 最初の読み込みの間の面（隔離のページは中を描けないので、枠の上へ 1 枚。読み直しは前の中身を残す）と、失敗の文 */
-  const planeSk = document.createElement('div'); planeSk.className = 'bu-page-sk'; planeSk.hidden = true; planeSk.setAttribute('aria-hidden', 'true');
-  const planeLine = document.createElement('span'); planeLine.className = 'history-line'; planeSk.append(planeLine);
-  const planeFailed = document.createElement('p'); planeFailed.className = 'bu-page-failed'; planeFailed.hidden = true; planeFailed.setAttribute('role', 'alert');
-  pageHost.append(planeSk, planeFailed);
   function paintPlane(entry) {
     const waiting = loadShown && loadTicket?.local && loadTicket.targetId === entry.targetId;
     pageHost.setAttribute('aria-busy', waiting ? 'true' : 'false');
-    planeSk.hidden = !(waiting && isolated(entry) && entry.loaded !== true);
-    planeFailed.hidden = entry.failed !== true || entry.tab.mode === 'chrome';
-    if (!planeFailed.hidden && !planeFailed.textContent) planeFailed.textContent = t('pages:errors.read-failed');
+    pageStatus.updatePlane({ loading: waiting && isolated(entry) && entry.loaded !== true,
+      failed: entry.failed === true && entry.tab.mode !== 'chrome' });
   }
   let pageEnv = null;
   function followLocal(entry) {
@@ -908,6 +901,7 @@ export function createBrowserUnify(deps = {}) {
       explorer?.dispose();
       badge?.destroy();
       address.destroy();
+      pageStatus.dispose();
       strip.destroy();
       root.remove();
       style?.remove();
