@@ -1,7 +1,7 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 入力欄・送信・メッセージの編集・声・シェル・添付の部品を、共有の口（composerPorts）つきで作る。
 // 元の client.mjs（分ける前）の L98–349 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { notify } from '../file-actions.mjs';
-import { mountContextMeterMenu } from '../generated/react.mjs';
+import { mountContextMeterMenu, renderOutbox } from '../generated/react.mjs';
 import { createChatOutbox } from '../outbox.mjs';
 import { createMainComposer } from '../composer/main-composer.mjs';
 import { createMessageEditing } from '../composer/message-editing.mjs';
@@ -245,7 +245,7 @@ export function wireComposer() {
     get switched() { return app.state.switched; }, set switched(value) { app.state.switched = value; },
     get vocabKey() { return app.state.vocabKey; }, set vocabKey(value) { app.state.vocabKey = value; },
   };
-  app.chatOutbox = createChatOutbox(app.composerPorts);
+  app.chatOutbox = createChatOutbox(app.composerPorts, renderOutbox);
   ({ paintOutbox: app.paintOutbox, paintReceiptRow: app.paintReceiptRow, paintArmed: app.paintArmed, syncSendMore: app.syncSendMore } = app.chatOutbox);
   app.mainComposer = createMainComposer(app.composerPorts);
   ({ noteSent: app.noteSent, suggestions: app.suggestions, dropSuggestion: app.dropSuggestion, syncRunState: app.syncRunState } = app.mainComposer);

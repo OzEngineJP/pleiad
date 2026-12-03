@@ -59,12 +59,14 @@ export default async function (t) {
         return () => sheets.delete(scope);
       };
     }
+    let disposed = 0;
+    const createRows = () => Object.assign(() => {}, { dispose: () => { disposed++; } });
     const opener = new TN('button');
     let dialogThread = new TN('div');
     const mainToc = createConversationToc({ thread: new TN('div'), log: new TN('div'), nav, preview, narrow,
-      openSheet: openSheetFor('main') });
+      openSheet: openSheetFor('main'), createRows });
     const dialogToc = createConversationToc({ thread: () => dialogThread, log: new TN('div'), nav, preview, narrow,
-      openSheet: openSheetFor('work') });
+      openSheet: openSheetFor('work'), createRows });
 
     mainToc.open(opener);
     dialogToc.open();
@@ -89,6 +91,7 @@ export default async function (t) {
     mainToc.dispose();
     dialogToc.dispose();
     t.ok('Disposing both tables of contents releases their media listeners', listeners.size === 0);
+    t.ok('Disposing both tables of contents releases their row presentations', disposed === 2);
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
   }

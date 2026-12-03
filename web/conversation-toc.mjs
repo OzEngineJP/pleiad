@@ -47,7 +47,7 @@ const usable = (node) => !node.parentElement?.closest('button,summary,.code-copy
  *
  *   openSheet は狭幅の共通ダイアログを開き、閉じる関数を返す。
  */
-export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, openSheet, presentEntry = null, createRows = null }) {
+export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, openSheet, presentEntry = null, createRows }) {
   const threadOf = typeof threadSource === 'function' ? threadSource : () => threadSource;
   // ---- 状態（会話を開いている間は保つ。会話を替えたら reset）
   let query = '', scope = 'user', newestFirst = false, hitIndex = -1, total = 0;
@@ -110,7 +110,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   const scopeRow = el('div', 'toc-scope-row');
   scopeRow.append(seg, sortButton);
   const list = el('div', 'toc-list');
-  const paintRows = createRows?.(list);
+  const paintRows = createRows(list);
   const searchbox = el('div', 'toc-searchbox');
   searchbox.append(combo);
   root.append(searchbox, scopeRow, list);
@@ -329,29 +329,12 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     });
     const empty = query ? t('nav.toc.noMatch') : t('nav.toc.noItems');
     turnRows.get(active)?.removeAttribute('aria-current');
-    if (paintRows) paintRows(rows, empty);
-    else paintLegacyRows(rows, empty);
+    paintRows(rows, empty);
     turnRows = new Map([...list.querySelectorAll('.toc-row[data-turn]')].map(row => [Number(row.dataset.turn), row]));
     active = -1;
     paintCurrent();
   }
 
-  function paintLegacyRows(rows, empty) {
-    const frag = document.createDocumentFragment();
-    for (const row of rows) {
-      const b = el('button', `toc-row k-${row.kind}`);
-      b.type = 'button';
-      b.dataset.id = String(row.id);
-      const excerpt = el('span', 'toc-excerpt');
-      excerpt.append(...row.pieces.map(part => typeof part === 'string' ? part : el(part.className === 'searchhit' ? 'b' : 'span', part.className, part.text)));
-      b.append(excerpt, el('small', null, row.at));
-      b.title = row.title;
-      if (row.kind === 'user') b.dataset.turn = String(row.turn);
-      frag.append(b);
-    }
-    if (!rows.length) frag.append(el('p', 'toc-empty', empty));
-    list.replaceChildren(frag);
-  }
   function paintCurrent() {
     const current = nav.currentIndex();
     if (current === active) return;
@@ -550,7 +533,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
       unwatchNav?.();
       narrow.removeEventListener('change', onNarrow);
       if (!presentEntry) button?.removeEventListener('click', onEntry);
-      paintRows?.dispose?.();
+      paintRows.dispose?.();
     },
   };
 }

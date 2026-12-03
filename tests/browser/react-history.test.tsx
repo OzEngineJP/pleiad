@@ -19,6 +19,8 @@ import { createHistoryApprovals, mountSecretRequest } from '../../web/history-ap
 import { toolNodes } from '../../web/channels/thread-tools.mjs';
 import { terminalView, updateTerminal } from '../../web/terminal.mjs';
 import { SystemMessage } from '../../web/ui/history/SystemMessage';
+import { ScheduledOutbox } from '../../web/ui/history/ScheduledOutbox';
+import { makeBranchRow } from '../../web/branch-view.mjs';
 import { renderContextUsage } from '../../web/conversation-usage.mjs';
 import { el } from '../../web/dom.mjs';
 import { t } from '../../web/ui/history/history-text';
@@ -45,6 +47,52 @@ vi.mock('../../web/i18n.mjs', async () => {
 });
 
 afterEach(cleanup);
+
+test('scheduled messages preserve their actions and errors on time refresh', async () => {
+  const now = Date.now();
+  const entry = { id: 'scheduled', at: now + 60_000, args: { prompt: 'hello' } };
+  const actions = { now: vi.fn().mockRejectedValue(new Error('send failed')), edit: vi.fn(), cancel: vi.fn() };
+  const view = render(<ScheduledOutbox entries={[entry]} actions={actions} now={now} />);
+  const more = view.getByRole('button', { name: t('schedule.rowMore') });
+  fireEvent.click(more);
+  expect(more.getAttribute('aria-expanded')).toBe('true');
+  const send = view.getByRole('button', { name: t('schedule.sendNow') }) as HTMLButtonElement;
+  fireEvent.click(send);
+  expect(send.disabled).toBe(true);
+  await view.findByText('send failed');
+  expect(send.disabled).toBe(false);
+  expect(actions.now).toHaveBeenCalledWith(entry);
+  view.rerender(<ScheduledOutbox entries={[entry]} actions={actions} now={now + 1000} />);
+  expect(more.getAttribute('aria-expanded')).toBe('true');
+  expect(view.getByText('send failed')).toBeTruthy();
+  view.rerender(<ScheduledOutbox entries={[{ ...entry, held: true }]} actions={actions} now={now} />);
+  expect(view.queryByRole('button', { name: t('schedule.rowEdit') })).toBeNull();
+  expect(view.getByRole('button', { name: t('schedule.rowCancel') })).toBeTruthy();
+});
+
+test('branch tips keep their order, keyboard navigation and selection guard', () => {
+  const { container } = render(<div />);
+  const history = createHistoryBodies(container, () => createRoot(document.createDocumentFragment()));
+  const pick = vi.fn();
+  const entries = ['A', 'B', 'C'].map(id => ({ id, name: id, n: 1 }));
+  const branch = makeBranchRow('branch', entries, 'B', pick, { order: ['A', 'B', 'C'] }, history.tips);
+  container.append(branch);
+  try {
+    const [selected, first, last] = Array.from(container.getElementsByTagName('button'));
+    expect([selected, first, last].map(button => button.dataset.session)).toEqual(['B', 'A', 'C']);
+    expect(selected.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(selected);
+    expect(pick).not.toHaveBeenCalled();
+    fireEvent.keyDown(selected, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: 'End' });
+    expect(document.activeElement).toBe(last);
+    fireEvent.click(last);
+    expect(pick).toHaveBeenCalledWith('C', branch);
+  } finally {
+    history.dispose();
+  }
+});
 
 test.each([true, false])('terminal matches the old surface (running=%s)', running => {
   const output = { command: 'git status', output: '<output>', running, exitCode: 1, note: 'note' };

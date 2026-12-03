@@ -9,7 +9,6 @@
 // 上段はサブエージェントのボタンだけを使う。送信の日時、待ち行列、文脈のメーター、再開は隠す。
 // 口は流れの入力欄（createChComposer）と同じ形にしてある（thread.mjs がそのまま使う）。
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
-import { renderOutbox } from '../outbox.mjs';
 import { setupMentionComplete } from './mention-complete.mjs';
 import { setupMentionBlocks } from './mention-blocks.mjs';
 import { draftStore, persistDrafts } from './ch-composer.mjs';
@@ -216,7 +215,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   };
   /** 入力欄の上は送信予定だけ */
   function paintSchedules() {
-    renderOutbox(els.outbox, schedules(), scheduleActions);
+    host.renderOutbox?.(els.outbox, schedules(), scheduleActions);
   }
 
   // クリップ: この端末のファイルを選ぶ（出どころの面はチャンネルには無い）

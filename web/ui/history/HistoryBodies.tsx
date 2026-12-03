@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { AttachmentListControl, MarkdownBody, UserMessageBody } from './MessageBody';
 import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
 import { SystemMessage } from './SystemMessage';
+import { BranchTips, type BranchTip } from './BranchTips';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { AuthFailureContents } from './AuthFailure';
 import { SecretRequestContents } from './SecretRequestCard';
@@ -115,6 +116,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
+    tips(target: HTMLElement, tips: BranchTip[], selected: string, pick: (id: string) => void,
+      navigate: (event: KeyboardEvent, id: string) => void) {
+      projector(target)(<BranchTips tips={tips} selected={selected} pick={pick} navigate={navigate} />);
+    },
     isActive: () => active,
     systemMessage(target: HTMLElement, props: ComponentProps<typeof SystemMessage>, deferred: boolean) {
       bind(target, deferred)(<SystemMessage {...props} />);

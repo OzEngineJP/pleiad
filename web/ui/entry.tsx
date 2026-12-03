@@ -8,7 +8,7 @@ import { HistoryWait, type Translations } from './history/HistoryWait';
 import { PageLoading } from './workspace-pages/PageLoading';
 import { t } from '../i18n.mjs';
 import { createHistoryBodies } from './history/HistoryBodies';
-import { BranchTips, type BranchTip } from './history/BranchTips';
+import { ScheduledOutbox } from './history/ScheduledOutbox';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
@@ -108,7 +108,8 @@ export function createUpdateNoticesPresentation(host: HTMLElement) {
 
 export function createTocRowsPresentation(host: HTMLElement) {
   const root = createRoot(host);
-  return (rows: TocRow[], empty: string) => flushSync(() => root.render(<TocRows rows={rows} empty={empty} />));
+  const paint = (rows: TocRow[], empty: string) => flushSync(() => root.render(<TocRows rows={rows} empty={empty} />));
+  return Object.assign(paint, { dispose: () => root.unmount() });
 }
 
 export function mountResumeStrip(host: HTMLElement, props: ResumeStripProps) {
@@ -178,6 +179,19 @@ export function createMessageOverlays() {
 export { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites } from './data/conversation-writes.mjs';
 export { mountConversationSideTools } from './side-tools/entry';
 export { createRoot };
+
+const outboxRoots = new WeakMap<HTMLElement, ReturnType<typeof createRoot>>();
+
+export function renderOutbox(target: HTMLElement, entries: ComponentProps<typeof ScheduledOutbox>['entries'], actions: ComponentProps<typeof ScheduledOutbox>['actions']) {
+  let root = outboxRoots.get(target);
+  if (!root) {
+    root = createRoot(target);
+    outboxRoots.set(target, root);
+  }
+  const now = Date.now();
+  flushSync(() => root.render(<ScheduledOutbox entries={entries} actions={actions} now={now} />));
+  target.hidden = !actions || entries.length === 0;
+}
 export { createSideToolOperations } from './data/side-tools.mjs';
 
 export function mountCompactionControls(target: HTMLElement) {
@@ -229,14 +243,7 @@ export function mountConversation(title: HTMLElement, wait: HTMLElement, header:
 }
 
 export function createThreadPresentation(thread: HTMLElement, workDialog?: HTMLElement) {
-  const bodies = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()), workDialog);
-  return {
-    ...bodies,
-    tips(target: HTMLElement, tips: BranchTip[], selected: string, pick: (id: string) => void,
-      navigate: (event: KeyboardEvent, id: string) => void) {
-      bodies.project(target, <BranchTips tips={tips} selected={selected} pick={pick} navigate={navigate} />);
-    },
-  };
+  return createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()), workDialog);
 }
 
 function mountContent<Props extends object>(container: HTMLElement, View: ComponentType<Props>, props: Props, synchronous = false) {

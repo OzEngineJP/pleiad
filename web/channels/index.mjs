@@ -285,7 +285,7 @@ export function mountClientChannels(ports) {
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
     mountTodoMap, mountTodoStack,
     transport, $, sessionStore, initialNativeRoute, nativeNavigation,
-    voiceUi, channelActions, narrowView, setDrawer, state,
+    voiceUi, channelActions, renderOutbox, narrowView, setDrawer, state,
     filePreview, side, whenOnline, traceWaitingDraw, questionCard,
     permissionCard, watchingNow, noteNativeAddress, renderSessions, usageSource,
     agentRows, rowAgent, cwdOptions, openMemorySettings, runtime,
@@ -300,7 +300,7 @@ export function mountClientChannels(ports) {
   const channelHistory = mountChannelHistory($('channelsView'));
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
   const channelsUi = setupChannels({
-    openTocSheet, createTocRowsPresentation,
+    openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: initialNativeRoute?.area,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     voice: voiceUi,

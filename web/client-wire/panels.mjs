@@ -1,6 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
-import { createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet } from '../generated/react.mjs';
+import { createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
 import { createPresenceReporter } from '../presence.mjs';
 import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
 import { mountClientSidebarDrawer } from '../sidebar-drawer.mjs';
@@ -85,7 +85,7 @@ export function wirePanels() {
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
     mountTodoMap, mountTodoStack,
     transport: app.transport, $: app.$, sessionStore: app.sessionStore, initialNativeRoute: app.initialNativeRoute, nativeNavigation: app.nativeNavigation,
-    voiceUi: app.voiceUi, channelActions: app.channelActions, narrowView: app.narrowView, setDrawer: app.setDrawer, state: app.state,
+    voiceUi: app.voiceUi, channelActions: app.channelActions, renderOutbox, narrowView: app.narrowView, setDrawer: app.setDrawer, state: app.state,
     filePreview: app.filePreview, side: app.side, whenOnline: app.whenOnline, traceWaitingDraw: app.traceWaitingDraw, questionCard: app.questionCard,
     permissionCard: app.permissionCard, watchingNow: app.watchingNow, noteNativeAddress: app.noteNativeAddress, renderSessions: app.renderSessions, usageSource: app.usageSource,
     agentRows: app.agentRows, rowAgent: app.rowAgent, cwdOptions: app.cwdOptions, openMemorySettings: app.openMemorySettings, runtime: app.runtime,

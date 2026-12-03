@@ -1,7 +1,7 @@
 import { shortPath } from './worktree-ui.mjs';
 import { t } from './i18n.mjs';
-import { el, svgEl, dotsIcon } from './dom.mjs';
-import { whenText, leftText } from './schedule-times.mjs';
+import { el } from './dom.mjs';
+import { whenText } from './schedule-times.mjs';
 
 // 送信待ちが何を待っているか（core/message-queue.mjs の waiting）。待ちの理由が無い送信待ち（受け付けたばかり）は「送信中」
 function queuedLabel(wait) {
@@ -52,64 +52,7 @@ export function unsentActions(status, names, act) {
   }
 }
 
-// 画面に出した送信予定の id。新しく増えた行だけ、下から滑り込ませる
-const seenSchedules = new Set();
-
-/**
- * 送信予定の 1 行（docs/design-system.md「送信日時の指定」）。時刻を強い字、「あと 7 時間」と本文を弱い字にして 1 行に畳む。
- * 操作は［今すぐ送る］［編集］［取り消す］。枠が 540px より狭ければ ⋯ にまとめる。
- * 時刻を過ぎても送らなかった予定（entry.held）は「9:00 を過ぎました」と理由を出し、［今すぐ送る］［取り消す］で確かめさせる。
- */
-function scheduleRow(entry, actions, now) {
-  const missed = Boolean(entry.held);
-  const row = el('div', `sched${missed ? ' missed' : ''}`);
-  row.dataset.scheduleId = entry.id;
-  const when = el('span', 'when');
-  const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  svg.append(svgEl('circle', { cx: 12, cy: 12, r: 8 }), svgEl('path', { d: 'M12 7v5l3 2' }));
-  when.append(svg, document.createTextNode(missed ? t('schedule.rowMissed', { when: whenText(entry.at, now) }) : whenText(entry.at, now)));
-  if (!missed) when.append(el('span', 'left', `· ${leftText(entry.at, now)}`));
-  const text = el('span', 'txt', missed ? `${t('schedule.rowMissedWhy')} ${entry.args?.prompt ?? ''}` : entry.args?.prompt ?? '');
-  text.title = entry.args?.prompt ?? '';
-  const acts = el('span', 'acts');
-  const button = (name, label, cls) => {
-    const b = el('button', `btn${cls ? ` ${cls}` : ''}`, label); b.type = 'button';
-    b.onclick = async () => {
-      b.disabled = true;
-      try { await actions[name](entry); }
-      catch (e) { text.textContent = e.message; b.disabled = false; }
-    };
-    return b;
-  };
-  acts.append(button('now', t('schedule.sendNow'), 'btn-blue'), ...(missed ? [] : [button('edit', t('schedule.rowEdit'))]), button('cancel', t('schedule.rowCancel')));
-  const more = el('button', 'btn more'); more.type = 'button';
-  more.setAttribute('aria-label', t('schedule.rowMore')); more.setAttribute('aria-expanded', 'false');
-  more.append(dotsIcon());
-  more.onclick = () => { const open = row.classList.toggle('open'); more.setAttribute('aria-expanded', String(open)); };
-  row.append(when, text, acts, more);
-  if (!seenSchedules.has(entry.id)) {
-    seenSchedules.add(entry.id);
-    row.classList.add('enter');
-    requestAnimationFrame(() => requestAnimationFrame(() => row.classList.remove('enter')));
-  }
-  return row;
-}
-
-/**
- * 入力欄の上の送信予定の行（送信待ちのメッセージは会話の中の吹き出しへ出す。paintUnsent）。
- * @param {object[]} schedules この会話の送信予定（schedule.json の kind: 'send'。時刻順）
- * @param {{ now: Function, edit: Function, cancel: Function }|null} scheduleActions
- */
-export function renderOutbox(root, schedules = [], scheduleActions = null) {
-  root.replaceChildren();
-  if (scheduleActions) {
-    const now = Date.now();
-    for (const entry of schedules) root.append(scheduleRow(entry, scheduleActions, now));
-  }
-  root.hidden = !root.children.length;
-}
-
-export function createChatOutbox(ports) {
+export function createChatOutbox(ports, renderOutbox) {
   let scheduleActions, limitOp, schedules;
 
   /** 入力欄の上は送信予定だけ。送った発言は会話の中の吹き出しに出す（送信待ち・保留は conversation-view.mjs の syncOutboxRows、送りかけは paintReceiptRow） */

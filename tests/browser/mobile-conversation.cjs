@@ -12,13 +12,16 @@ async page => page.evaluate(async () => {
   const fixture = document.createElement('div'); fixture.className = 'thread';
   Object.assign(fixture.style, { position: 'fixed', width: '300px', top: '0', left: '0', opacity: '0', pointerEvents: 'none' });
   const spine = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); spine.classList.add('spine');
-  const branch = makeBranchRow('test', [{ id: 'a', name: 'A', n: 1 }, { id: 'b', name: 'B', n: 1 }], 'a', () => {});
+  const { createThreadPresentation } = await import('/generated/react.mjs');
+  const history = createThreadPresentation(fixture);
+  const branch = makeBranchRow('test', [{ id: 'a', name: 'A', n: 1 }, { id: 'b', name: 'B', n: 1 }], 'a', () => {}, undefined, history.tips);
   fixture.append(spine, branch); document.body.append(fixture);
   branch.layout(); layoutBranchSpine(fixture);
   const ring = branch.querySelector('.branch-ring').getBoundingClientRect(), box = branch.getBoundingClientRect();
   const origin = mobile ? 12 : 20;
   check(Math.abs(ring.x + ring.width / 2 - box.x - origin) < 1, 'Branch ring aligns with gutter center');
   check(spine.querySelector('path')?.getAttribute('d').startsWith(`M${origin},`), 'Branch spine uses the same center');
+  history.dispose();
   fixture.remove();
   if (!mobile) {
     check(getComputedStyle(document.querySelector('#usageChip')).display !== 'none', 'PC keeps the usage chip');

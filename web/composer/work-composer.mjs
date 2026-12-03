@@ -10,7 +10,7 @@
 // カーソル・IME の変換・添付は、子が流れている間も消えない。
 import { buildComposer, composerEls, createComposer } from './composer.mjs';
 import { createSender, sendAttachments } from './sender.mjs';
-import { renderOutbox } from '../outbox.mjs';
+import { renderOutbox } from '../generated/react.mjs';
 import { runMark } from '../arc.mjs';
 import { t } from '../i18n.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
@@ -339,7 +339,7 @@ export function createWorkComposer(h) {
    * 送りかけは h.send.paintRow。メインと同じ表示）
    */
   function paintOutbox() {
-    if (!childId) { els.outbox.replaceChildren(); return; }
+    if (!childId) { renderOutbox(els.outbox, [], null); return; }
     const id = childId;
     renderOutbox(els.outbox, h.outbox.schedules(id), scheduleActions);
     h.send.paintRow(id, () => submit({ retry: true }));

@@ -69,7 +69,7 @@ function revealBranch(row) {
   else if (box.top + height > bottom) log.scrollTop += box.top + height - bottom;
 }
 
-export function makeBranchRow(key, entries, selected, onPick, previous, renderTips = null) {
+export function makeBranchRow(key, entries, selected, onPick, previous, renderTips) {
   const row = el("div", "branch-row");
   row.dataset.key = key;
   row.setAttribute("role", "group");
@@ -97,7 +97,7 @@ export function makeBranchRow(key, entries, selected, onPick, previous, renderTi
     const i = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
     nodes[i].tip.focus();
   };
-  (renderTips ?? renderLegacyTips)(track, tips, selected, pick, navigate);
+  renderTips(track, tips, selected, pick, navigate);
   const nodes = order.map((id, index) => ({ id, tip: track.children[index + 1], x: 0, growth: null }));
   const step = () => Math.min(BRANCH.STEP, Math.max(64, (row.clientWidth - 48) / Math.max(1, nodes.length - 1)));
   const target = n => originX(row) + order.indexOf(n.id) * step();
@@ -159,23 +159,6 @@ export function makeBranchRow(key, entries, selected, onPick, previous, renderTi
   };
   row.layout();
   return row;
-}
-
-function renderLegacyTips(track, tips, selected, pick, navigate) {
-  for (const { id, name, label, note, excerpt } of tips) {
-    const tip = el("button", "branch-tip");
-    tip.type = "button";
-    tip.dataset.session = id;
-    tip.setAttribute("aria-pressed", String(id === selected));
-    tip.setAttribute("aria-label", label);
-    tip.title = name;
-    const ring = svgEl("svg", { class: "branch-ring", viewBox: "0 0 16 16", "aria-hidden": "true" });
-    ring.append(svgEl("circle", { cx: 8, cy: 8, r: 5 }));
-    tip.append(ring, el("span", "branch-name" + (excerpt ? " ex" : ""), name), el("span", "branch-note", note));
-    tip.onclick = () => pick(id);
-    tip.onkeydown = event => navigate(event, id);
-    track.append(tip);
-  }
 }
 
 // The spine is segmented around each group; no straight line runs behind a moving node.
