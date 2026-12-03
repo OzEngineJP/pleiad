@@ -78,6 +78,7 @@ import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurfa
 import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
 import { ContextChanges, type ContextChangesProps } from './side-tools/ContextChanges';
+import { LineDifferenceRows, type LineDifferenceProps } from './patterns/LineDifference';
 import { ContextAmount, type ContextAmountProps } from './side-tools/ContextAmount';
 import { ContextPlace, type ContextPlaceProps } from './side-tools/ContextPlace';
 import { BrowserTab, type BrowserTabProps } from './side-tools/BrowserTab';
@@ -362,6 +363,9 @@ export const mountBrowserControlBadge = (container: HTMLElement, props: BrowserC
 
 export const mountContextChanges = (container: HTMLElement, props: ContextChangesProps) =>
   mountContent(container, ContextChanges, props);
+
+export const mountLineDifference = (container: HTMLElement, props: LineDifferenceProps) =>
+  mountContent(container, LineDifferenceRows, props, true);
 
 export const mountContextAmount = (container: HTMLElement, props: ContextAmountProps) =>
   mountContent(container, ContextAmount, props);

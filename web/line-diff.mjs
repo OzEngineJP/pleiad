@@ -5,8 +5,12 @@ import { t } from './i18n.mjs';
 import { visibleDiffLines } from './line-diff-model.mjs';
 export { lineDiff } from './line-diff-model.mjs';
 
-export function diffView(ops) {
+export function diffView(ops, present) {
   const box = el('div', 'scx-lines');
+  if (present) {
+    present(box, ops);
+    return box;
+  }
   for (const o of visibleDiffLines(ops)) {
     if ('skip' in o) {
       box.append(el('div', 'skip', t('sessionContext.diff.same', { count: o.skip })));

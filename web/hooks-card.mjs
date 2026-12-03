@@ -328,9 +328,21 @@ export async function openHookSheet(ctx, opts = {}) {
     form.replaceChildren(heading, box);
     if (!dialog.open) dialog.showModal();
     box.append(el('p', 'cx-sub', t('hooks.confirm.loading')));
+    const differences = [];
+    const disposeDifferences = () => {
+      dialog.removeEventListener('close', disposeDifferences);
+      for (const difference of differences) difference.dispose();
+    };
     let dry;
-    try { dry = await ctx.cmd('saveHooks', { items, dryRun: true }); }
+    let mountLineDifference;
+    try {
+      [dry, { mountLineDifference }] = await Promise.all([
+        ctx.cmd('saveHooks', { items, dryRun: true }), import('./generated/react.mjs'),
+      ]);
+    }
     catch (e) { box.replaceChildren(el('p', 'mcp-error', e.message), actsOf()); return; }
+    if (!dialog.open || box.parentNode !== form) return;
+    dialog.addEventListener('close', disposeDifferences, { once: true });
     box.replaceChildren();
     const userScope = items.some(i => i.scope === 'user');
     const q = el('p', 'hk-q', items[0].op === 'delete' ? t('hooks.confirm.deleteLead') : t('hooks.confirm.lead'));
@@ -343,7 +355,10 @@ export async function openHookSheet(ctx, opts = {}) {
       card.append(h);
       if (!r.ok) { card.append(el('p', 'cx-strong', t('hooks.confirm.cannot', { error: r.error }))); return { card, ok: false }; }
       // 実際に書く本文（伏せ字済み）の行の差分。形式（TOML / JSON）の札を付ける
-      card.append(el('span', 'hk-lang', String(r.format ?? '').toUpperCase()), diffView(lineDiff(r.before ?? '', r.after ?? '')));
+      const difference = diffView(lineDiff(r.before ?? '', r.after ?? ''), (host, operations) => {
+        differences.push(mountLineDifference(host, { operations }));
+      });
+      card.append(el('span', 'hk-lang', String(r.format ?? '').toUpperCase()), difference);
       if (r.hiddenChange) card.append(el('p', 'mcp-note cx-strong', t('hooks.confirm.hiddenChange')));
       if (items[i].agent === 'codex' && items[i].op !== 'delete') card.append(el('p', 'mcp-note', t('hooks.confirm.codexTrust')));
       let allow = null;
@@ -384,7 +399,7 @@ export async function openHookSheet(ctx, opts = {}) {
     box.append(ackLabel, status, actsOf(go));
     function actsOf(primary) {
       const a = el('div', 'mcp-acts');
-      if (back) a.append(button(t('hooks.confirm.back'), 'btn', () => back()));
+      if (back) a.append(button(t('hooks.confirm.back'), 'btn', () => { disposeDifferences(); back(); }));
       a.append(button(t('mcp.cancel'), 'btn', () => dialog.close()));
       if (primary) a.append(primary);
       return a;

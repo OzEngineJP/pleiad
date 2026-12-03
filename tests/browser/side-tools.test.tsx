@@ -30,6 +30,8 @@ import { setupLinkMenu } from '../../web/link-menu.mjs';
 import { createPageRequestHandler, createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 import { fileMenuItems } from '../../web/file-actions.mjs';
 import { Menu } from '../../web/ui/components/Menu';
+import { LineDifference } from '../../web/ui/patterns/LineDifference';
+import { lineDiff } from '../../web/line-diff-model.mjs';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
@@ -43,6 +45,18 @@ test('file actions use the shared menu icons and activate the chosen file action
   expect(save.querySelector('svg')).not.toBeNull();
   fireEvent.click(save);
   expect(run).toHaveBeenCalledWith('save');
+});
+
+test('the shared difference shows signs, folds unchanged lines, and displays file text literally', () => {
+  const leading = 'one\ntwo\nthree\nfour\nfive\n';
+  const translate = vi.fn(() => '3 lines unchanged');
+  const { container } = render(<LineDifference
+    operations={lineDiff(`${leading}old`, `${leading}<img src=x>`)} translate={translate} />);
+  expect(container.querySelector('.skip')?.textContent).toBe('3 lines unchanged');
+  expect(translate).toHaveBeenCalledWith('sessionContext.diff.same', { count: 3 });
+  expect(container.querySelector('.del')?.textContent).toBe('−old');
+  expect(container.querySelector('.add')?.textContent).toBe('+<img src=x>');
+  expect(container.querySelector('img')).toBeNull();
 });
 
 test('address suggestions keep input focus and open the keyboard selection', async () => {
