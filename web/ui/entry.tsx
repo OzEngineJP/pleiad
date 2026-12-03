@@ -76,6 +76,7 @@ import { ImageLightbox, type ImageLightboxProps } from './side-tools/ImageLightb
 import { WorktreeList, type WorktreeListProps } from './side-tools/WorktreeList';
 import { PhoneInputSheet, type PhoneInputSheetProps } from './side-tools/PhoneInputSheet';
 import { PendingAttachment } from './side-tools/PendingAttachment';
+import { ComputerCaptureDialog } from './side-tools/ComputerCaptureDialog';
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
 import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
@@ -355,6 +356,11 @@ export const mountPhoneInputSheet = (container: HTMLElement, props: PhoneInputSh
 
 export const mountPendingAttachment = (frame: HTMLElement) =>
   mountContent(frame, PendingAttachment, { frame });
+
+export const mountComputerCaptureDialog = mountDetached((root, props: ComponentProps<typeof ComputerCaptureDialog>) => {
+  root.render(<ComputerCaptureDialog {...props} />);
+  return { dispose: () => root.unmount() };
+});
 
 export const mountChromeSurface = (container: HTMLElement, props: ChromeSurfaceProps) =>
   mountContent(container, ChromeSurface, props, true);

@@ -201,70 +201,25 @@ export function shotsOf(result) {
 export function openShotFrom(button) {
   const root = button.closest?.(".bundle") ?? button.closest?.(".m") ?? document.body;
   const list = [...root.querySelectorAll(".tc-shot")].filter((x) => x.shot && !x.shot.gone);
-  openShots(list.map((x) => x.shot), Math.max(0, list.indexOf(button)));
+  openShots(list.map((x) => x.shot), Math.max(0, list.indexOf(button)), button);
 }
 
-let dialog = null;
-let shots = [];
-let at = 0;
+let closeCapture = null;
+let captureRequest = 0;
 
-function shotDialog() {
-  if (dialog?.isConnected) return dialog;
-  dialog = el("dialog", "tc-shot-dlg");
-  dialog.setAttribute("aria-label", t("timeline.computer.shot.dialog"));
-  const head = el("div", "dh");
-  head.append(el("span", "ttl"));
-  const prev = el("button", "btn", "←"), next = el("button", "btn", "→"), close = el("button", "btn", "✕");
-  prev.type = next.type = close.type = "button";
-  prev.setAttribute("aria-label", t("timeline.computer.shot.prev"));
-  next.setAttribute("aria-label", t("timeline.computer.shot.next"));
-  close.setAttribute("aria-label", t("timeline.computer.shot.close"));
-  prev.dataset.act = "prev"; next.dataset.act = "next";
-  head.append(prev, next, close);
-  const body = el("div", "img");
-  dialog.append(head, body);
-  prev.onclick = () => go(-1);
-  next.onclick = () => go(1);
-  close.onclick = () => dialog.close();
-  dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
-  dialog.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
-    else if (e.key === "ArrowRight") { e.preventDefault(); go(1); }
-  });
-  document.body.append(dialog);
-  return dialog;
-}
-
-function go(d) {
-  const to = Math.max(0, Math.min(shots.length - 1, at + d));
-  if (to === at) return;
-  at = to;
-  paintShot();
-}
-
-function paintShot() {
-  const s = shots[at];
-  if (!s || !dialog) return;
-  const bits = [s.title, t("timeline.computer.shot.position", { at: at + 1, total: shots.length })];
-  if (s.width && s.height) bits.push(t("timeline.computer.shot.size", { w: s.width, h: s.height }));
-  dialog.querySelector(".ttl").replaceChildren(...(s.app ? [el("b", null, s.app), el("span", null, " · ")] : []), el("span", null, bits.join(" · ")));
-  const img = document.createElement("img");
-  img.setAttribute("src", s.url);
-  img.setAttribute("alt", s.title);
-  img.onerror = () => dialog.querySelector(".img").replaceChildren(el("div", "tc-shot-gone", t("timeline.computer.shot.gone")));
-  dialog.querySelector(".img").replaceChildren(img);
-  dialog.querySelector('[data-act="prev"]').disabled = at === 0;
-  dialog.querySelector('[data-act="next"]').disabled = at === shots.length - 1;
-}
-
-/** 拡大を開く。list は { url, width, height, title, app } の並び（同じ塊の画面）。at はそのうちの 1 枚 */
-export function openShots(list, index = 0) {
-  if (!list.length) return;
-  shots = list;
-  at = Math.max(0, Math.min(list.length - 1, index));
-  const d = shotDialog();
-  paintShot();
-  if (!d.open) { if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", ""); }
+/** Open the selected capture and the other captures in its conversation group. */
+export async function openShots(captures, index = 0, opener = document.activeElement) {
+  if (!captures.length) return;
+  const request = ++captureRequest;
+  const { mountComputerCaptureDialog } = await import('./generated/react.mjs');
+  if (request !== captureRequest) return;
+  closeCapture?.();
+  const close = () => {
+    view.dispose();
+    closeCapture = null;
+  };
+  const view = mountComputerCaptureDialog({ captures, initialIndex: index, opener, close });
+  closeCapture = close;
 }
 
 // ---------------------------------------------------------------- 別の会話が操作中（ロックの待ち）

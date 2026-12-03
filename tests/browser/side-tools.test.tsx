@@ -33,7 +33,32 @@ import { fileMenuItems } from '../../web/file-actions.mjs';
 import { Menu } from '../../web/ui/components/Menu';
 import { LineDifference } from '../../web/ui/patterns/LineDifference';
 import { PendingAttachment } from '../../web/ui/side-tools/PendingAttachment';
+import { ComputerCaptureDialog } from '../../web/ui/side-tools/ComputerCaptureDialog';
 import { lineDiff } from '../../web/line-diff-model.mjs';
+
+test('computer captures advance by keyboard and replace a failed image', () => {
+  const { showModal, close } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  try {
+    const view = render(<ComputerCaptureDialog captures={[
+      { url: '/capture/1', width: 700, height: 400, title: 'First capture' },
+      { url: '/capture/2', width: 0, height: 0, title: 'Second capture' },
+    ]} initialIndex={0} opener={null} close={vi.fn()} />);
+    const dialog = screen.getByRole('dialog');
+    const first = within(dialog).getByRole('img', { name: 'First capture' });
+    fireEvent.error(first);
+    expect(dialog.querySelector('.tc-shot-gone')).not.toBeNull();
+    const next = dialog.querySelector<HTMLButtonElement>('[data-act=next]')!;
+    fireEvent.keyDown(next, { key: 'ArrowRight' });
+    expect(within(dialog).getByRole('img', { name: 'Second capture' }).getAttribute('src')).toBe('/capture/2');
+    expect(next.disabled).toBe(true);
+    view.unmount();
+  } finally {
+    HTMLDialogElement.prototype.showModal = showModal;
+    HTMLDialogElement.prototype.close = close;
+  }
+});
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
