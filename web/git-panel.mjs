@@ -86,7 +86,8 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   reloadBtn.type = 'button'; reloadBtn.className = 'btn btn-icon'; reloadBtn.innerHTML = refreshIcon;
   reloadBtn.onclick = () => load({ force: true });
   root.setAttribute('role', 'tabpanel');
-  const title = document.createElement('div'); title.className = 'gp-br';
+  const title = presentation?.onHeader ? null : document.createElement('div');
+  if (title) title.className = 'gp-br';
   const tabs = document.createElement('div'); tabs.className = 'gp-tabs';
   tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', t('git.tabs'));
   const toast = document.createElement('div'); toast.className = 'gp-toast on'; toast.setAttribute('role', 'status');
@@ -158,18 +159,21 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   }
 
   function drawHeader() {
-    if (branchView) { branchView.update(branchProps()); tabView.update(tabsProps()); return; }
+    if (tabView) { branchView?.update(branchProps()); tabView.update(tabsProps()); return; }
     headerEntry ??= viewsReady().then(({ mountGitBranch, mountGitTabs, mountGitPullRequests }) => {
       if (signal?.aborted) return;
       prsView = mountGitPullRequests(prs.element, prs.model());
-      branchView = mountGitBranch(title, branchProps());
+      if (title) branchView = mountGitBranch(title, branchProps());
       tabView = mountGitTabs(tabs, tabsProps());
       if (isOpen()) paintHead();
     }).catch(error => { headerEntry = null; console.warn('Git header', error); });
   }
 
   function paintHead() {
-    preview.updatePanel(KEY, { title: branchView ? title : branchProps().label, subtitle: st.base?.git?.root ?? '', at: st.at });
+    const branch = branchProps();
+    const subtitle = st.base?.git?.root ?? '';
+    if (presentation?.onHeader) presentation.onHeader({ branch, subtitle, at: st.at });
+    else preview.updatePanel(KEY, { title: branchView ? title : branch.label, subtitle, at: st.at });
     const when = st.at ? t('git.reloadAt', { time: fmt.time(st.at) }) : t('git.reload');
     reloadBtn.title = when; reloadBtn.setAttribute('aria-label', t('git.reload'));
   }

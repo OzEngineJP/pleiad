@@ -33,6 +33,9 @@ module.exports = async (page, { shots = '' } = {}) => {
   check(await page.locator('.directory .file-name').count() >= 8, 'Folder lists file names and metadata');
   await shot('folder-1280');
   await open('git');
+  await page.locator('.git-page-branch').getByText('feat/browser-unify', { exact:true }).waitFor();
+  check(await page.locator('.git-page-branch .bn').count() === 1 && !await page.locator('.git-page-foot').isHidden(),
+    'Git displays the branch and fetch time from the same page response');
   await page.locator('.cg-row:not(.wt)').first().waitFor();
   check(await page.locator('.gp-tabs [data-t]').count() === 2, 'Git keeps the existing graph and Worktree tabs');
   await page.locator('.fr').first().click();

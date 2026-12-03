@@ -4,7 +4,7 @@ import { api, pageUrl, request, requestResult, sessionId, text } from './bridge.
 const reads = { gitPanel:'changes', gitDiff:'diff', gitCommit:'commit', gitHistory:'history',
   gitWorktrees:'worktrees', gitWorktree:'worktree', gitPrs:'prs' };
 
-export function connectGit({ bodySlot, toolbarSlot, branchSlot, onHeader, onRead, views }) {
+export function connectGit({ bodySlot, toolbarSlot, onHeader, onRead, views }) {
   const lifetime = new AbortController();
   const read = (command, args) => {
     const kind = reads[command];
@@ -16,7 +16,15 @@ export function connectGit({ bodySlot, toolbarSlot, branchSlot, onHeader, onRead
   const panel = setupGitPanel({
     read,
     session:() => ({ id:sessionId }),
-    presentation:{ views, signal:lifetime.signal, onRead:error => { if (!lifetime.signal.aborted) onRead(error); } },
+    presentation:{
+      views, signal:lifetime.signal,
+      onRead:error => { if (!lifetime.signal.aborted) onRead(error); },
+      onHeader:({ branch, subtitle, at }) => {
+        const folder = String(subtitle ?? '').split(/[\\/]/).filter(Boolean).at(-1);
+        document.title = `${folder ? text('gitTitle', { folder }) : text('new.git')} · Pleiad`;
+        onHeader({ branch, at });
+      },
+    },
     jump:event => { request('jump', { event }); return true; },
     use:value => request('use-text', { text:value }),
     worktrees:{
@@ -35,12 +43,6 @@ export function connectGit({ bodySlot, toolbarSlot, branchSlot, onHeader, onRead
     preview:{
       panelOpen:() => !lifetime.signal.aborted,
       openPanel:({ body, toolbar }) => { toolbarSlot.replaceChildren(...toolbar); bodySlot.replaceChildren(body); },
-      updatePanel:(_key, { title, subtitle, at }) => {
-        branchSlot.replaceChildren(title);
-        const folder = String(subtitle ?? '').split(/[\\/]/).filter(Boolean).at(-1);
-        document.title = `${folder ? text('gitTitle', { folder }) : text('new.git')} · Pleiad`;
-        onHeader(at);
-      },
       close:() => { location.href = pageUrl('new'); },
     },
   });
