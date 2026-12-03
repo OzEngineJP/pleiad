@@ -139,9 +139,9 @@
 .post.flash{border-radius:var(--r-s);animation:note-flash 1.2s var(--ease-out)}
 @media (prefers-reduced-motion:reduce){.post.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
 /* コピーの ✓（Chats の発言のコピーと同じ） */
-.post-tool.copy .ok{display:none}
-.post-tool.copy.done .cp{display:none}
-.post-tool.copy.done .ok{display:block}
+.post-tool.copy .copied-glyph{display:none}
+.post-tool.copy.done .copy-glyph{display:none}
+.post-tool.copy.done .copied-glyph{display:block}
 .post-tool.copy svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .post-tool.copy.done{color:var(--ink)}
 /* タッチ（ホバーが無い）: ⋯ だけを薄く常に出す（36px）。ほかの道具は長押しのメニューから */

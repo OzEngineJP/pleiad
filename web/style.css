@@ -815,9 +815,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .who-btn:hover{background:var(--surface-1);color:var(--ink)}
 .who-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .who-more circle{fill:currentColor;stroke:none}
-.who-btn .ok{display:none}
-.who-btn.done .cp{display:none}
-.who-btn.done .ok{display:block}
+.who-btn .copied-glyph{display:none}
+.who-btn.done .copy-glyph{display:none}
+.who-btn.done .copied-glyph{display:block}
 .who-copy{margin-left:auto}
 .who-copy+.when{margin-left:2px}
 .m:is(:has(:focus-visible),.menu-open,.peek)>.who :is(.when,.who-btn),.who-btn.done{opacity:1}
@@ -907,9 +907,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .src-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 8px}
 .src-tab{padding:4px 10px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);font-size:12px;cursor:pointer}
 .src-tab[aria-pressed=true]{background:var(--surface-2);color:var(--ink)}
-.src-btn .ok{display:none}
-.src-btn.done .cp{display:none}
-.src-btn.done .ok{display:block}
+.src-btn .copied-glyph{display:none}
+.src-btn.done .copy-glyph{display:none}
+.src-btn.done .copied-glyph{display:block}
 .src-body{margin:12px 0 0;padding:10px 14px;background:var(--surface-1);border-radius:var(--r-s);font:var(--fs-s)/1.7 var(--font-mono);color:var(--ink);
   white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;min-height:0}
 @media (max-width:700px){
