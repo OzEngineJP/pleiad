@@ -1,6 +1,3 @@
-import { esc } from './md-render.mjs';
-import { closeIcon, expandIcon } from './icons.mjs';
-
 // Serialized into the sandbox. Keep the drawing dependencies in the arguments.
 export async function renderMermaidDiagram(source, palette, draw, doc, serialize) {
   // Diagram-supplied configuration could change the app's labels, styling and limits.
@@ -40,22 +37,10 @@ export async function renderMermaidDiagram(source, palette, draw, doc, serialize
   }
 }
 
-export function mermaidImageHtml({ svg, width, height }, alt, scale = 1) {
-  const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-  return `<img class="md-mermaid-image" alt="${esc(alt)}" width="${Math.ceil(width * scale)}" height="${Math.ceil(height * scale)}" src="${esc(src)}">`;
-}
-
-export function mermaidErrorHtml(reason) {
-  return `<div class="md-mermaid-error" role="status">${esc(reason)}</div>`;
-}
-
-export function mermaidControlsHtml({ code, expand }) {
-  return `<button type="button" class="btn md-mermaid-switch" title="${esc(code)}" aria-label="${esc(code)}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/></svg><span>${esc(code)}</span></button>` +
-    `<button type="button" class="btn btn-icon md-mermaid-expand" title="${esc(expand)}" aria-label="${esc(expand)}">${expandIcon}</button>`;
-}
-
-export function mermaidDialogHtml(result, { label, close }) {
-  return `<dialog class="md-mermaid-dialog" aria-label="${esc(label)}">` +
-    `<div class="md-mermaid-dialog-bar"><button type="button" class="btn btn-icon" autofocus title="${esc(close)}" aria-label="${esc(close)}">${closeIcon}</button></div>` +
-    `<div class="md-mermaid-dialog-scroll" tabindex="0">${mermaidImageHtml(result, label, 1.5)}</div></dialog>`;
+export function mermaidImage({ svg, width, height }, scale = 1) {
+  return {
+    src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg),
+    width: Math.ceil(width * scale),
+    height: Math.ceil(height * scale),
+  };
 }

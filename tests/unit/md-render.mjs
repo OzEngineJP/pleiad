@@ -1,5 +1,5 @@
 import { renderMarkdown, renderMarkdownBlocks } from '../../web/md-render.mjs';
-import { mermaidImageHtml, renderMermaidDiagram } from '../../web/md-mermaid.mjs';
+import { mermaidImage, renderMermaidDiagram } from '../../web/md-mermaid.mjs';
 import { renderAssistantMarkdown } from '../../web/render.mjs';
 import { t as translate } from '../../web/i18n.mjs';
 
@@ -31,7 +31,9 @@ export default async function (t) {
     (await renderMermaidDiagram('---\nconfig: {}\n---', {})).reason === 'config');
   t.ok('ライブラリがないときは短い理由に切り替える',
     (await renderMermaidDiagram('flowchart TD\nA --> B', {})).reason === 'unavailable');
-  t.ok('図の HTML には SVG を画像として埋め込み、代替文をエスケープする',
-    /alt="&lt;図&gt;" width="15" height="30" src="data:image\/svg\+xml;charset=utf-8,%3Csvg%2F%3E"/.test(
-      mermaidImageHtml({ svg: '<svg/>', width: 10, height: 20 }, '<図>', 1.5)));
+  t.ok('拡大図の SVG は画像データとして符号化し、表示寸法を拡大する',
+    (() => {
+      const { src, width, height } = mermaidImage({ svg: '<svg/>', width: 10, height: 20 }, 1.5);
+      return src === 'data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E' && width === 15 && height === 30;
+    })());
 }

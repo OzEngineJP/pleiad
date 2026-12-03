@@ -2,7 +2,6 @@ import { withoutVisualizeReferences } from './visualize-reference.mjs';
 import { fileReference, looksLikePath } from './file-reference.mjs';
 import * as markdown from './md-render.mjs';
 import { safeUrl } from './md-render.mjs';
-import { installMarkdownMermaid } from './md-mermaid-browser.mjs';
 export { codeFenceMask, langFromPath, plainTextHtml, visualLines } from './md-render.mjs';
 
 import { el, chevron } from "./dom.mjs";
@@ -17,8 +16,6 @@ import { resetDateText } from './plus-key-row.mjs';
 import { FILE_KEYS } from './file-keys.mjs';
 import { lineCount, changeOf } from './tool-change.mjs';
 import { isLazyInput, fetchToolInput } from './tool-input-lazy.mjs';
-
-installMarkdownMermaid(t);
 
 export const renderMarkdown = (source) => markdown.renderMarkdown(source, { t });
 export const renderMarkdownBlocks = (source) => markdown.renderMarkdownBlocks(source, { t });

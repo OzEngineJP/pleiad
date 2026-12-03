@@ -30,6 +30,7 @@ import { WorkList, type WorkListProps } from './conversation-support/WorkList';
 import { ResumeStrip, type ResumeStripProps } from './conversation-support/ResumeStrip';
 import { OpenDelegate } from './history/DelegateCard';
 import { presentResendBand } from './history/ResendBand';
+import { presentMermaid } from './history/MermaidDiagram';
 import { presentLatestButton } from './conversation-support/LatestButton';
 import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
@@ -387,6 +388,7 @@ export const mountPlusInbox = mountAt(root => ({
 
 export const mountLatestButton = mountDetached(presentLatestButton);
 export const mountResendBand = mountDetached(presentResendBand);
+export const mountMermaid = mountDetached(presentMermaid);
 export const mountOpenDelegate = mountAt((root, props: ComponentProps<typeof OpenDelegate>) => {
   flushSync(() => root.render(<OpenDelegate {...props} />));
 });

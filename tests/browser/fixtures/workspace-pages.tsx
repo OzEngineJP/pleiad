@@ -7,8 +7,9 @@ import { Icon } from '../../../web/ui/workspace-pages/Icon';
 import '../../../web/tokens.css';
 import { installMarkdownMermaid } from '../../../web/md-mermaid-browser.mjs';
 import { t } from '../../../web/i18n.mjs';
+import { presentMermaid } from '../../../web/ui/history/MermaidDiagram';
 
-installMarkdownMermaid(t);
+installMarkdownMermaid(t, (targets, labels) => presentMermaid(createRoot(document.createDocumentFragment()), targets, labels));
 
 const search = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = search.get('theme') ?? 'light';

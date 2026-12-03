@@ -1,6 +1,6 @@
 import { el } from './dom.mjs';
 import { startMermaidSandbox } from './md-mermaid-sandbox.mjs';
-import { renderMermaidDiagram, mermaidImageHtml, mermaidErrorHtml, mermaidControlsHtml, mermaidDialogHtml } from './md-mermaid.mjs';
+import { renderMermaidDiagram } from './md-mermaid.mjs';
 
 // i18n-dynamic: timeline.md.mermaid.
 const MESSAGE = 'ply-md-mermaid';
@@ -80,29 +80,12 @@ function palette() {
   };
 }
 
-function enlarged(result, t) {
-  const template = document.createElement('template');
-  template.innerHTML = mermaidDialogHtml(result, {
-    label: t('timeline.md.mermaid.diagram'), close: t('timeline.md.mermaid.close'),
-  });
-  const dialog = template.content.firstElementChild;
-  dialog.querySelector('button').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  document.body.append(dialog);
-  dialog.showModal();
-  return dialog;
-}
-
-// 入力の挿入後に図を読み、操作を結線する。起動時に一度呼ぶ。
-export function installMarkdownMermaid(t) {
+export function installMarkdownMermaid(t, mountMermaid) {
   if (!globalThis.customElements || customElements.get('md-mermaid')) return;
   class MarkdownMermaid extends HTMLElement {
     #request;
     #result;
-    #preview;
-    #error;
-    #sourceMode = false;
-    #dialog;
+    #view;
 
     connectedCallback() {
       if (globalThis.IntersectionObserver) {
@@ -121,8 +104,13 @@ export function installMarkdownMermaid(t) {
 
     disconnectedCallback() {
       observer?.unobserve(this);
-      this.#dialog?.close();
       this.#request = undefined;
+      queueMicrotask(() => {
+        if (this.isConnected) return;
+        this.#view?.destroy();
+        this.#view = undefined;
+        this.#result = undefined;
+      });
     }
 
     async refreshDiagram(activeOnly = false) {
@@ -135,54 +123,18 @@ export function installMarkdownMermaid(t) {
       if (this.#request !== request || !this.isConnected) return;
       if (result === this.#result) return;
       this.#result = result;
-      if (!this.#preview && result.svg) this.#setupPreview();
-      if (this.#preview) this.#preview.innerHTML = result.svg ? mermaidImageHtml(result, t('timeline.md.mermaid.diagram')) : '';
-      if (this.#dialog?.open) {
-        if (result.svg) {
-          const scroller = this.#dialog.querySelector('.md-mermaid-dialog-scroll');
-          scroller.innerHTML = mermaidImageHtml(result, t('timeline.md.mermaid.diagram'), 1.5);
-        } else this.#dialog.close();
+      if (!this.#view) {
+        const block = this.querySelector('.code-block');
+        this.#view = mountMermaid({
+          host: this, block, actions: block.querySelector('.code-actions'),
+          pre: code.parentElement, copy: block.querySelector('.code-copy'),
+        }, {
+          diagram: t('timeline.md.mermaid.diagram'), code: t('timeline.md.mermaid.code'),
+          showDiagram: t('timeline.md.mermaid.showDiagram'), expand: t('timeline.md.mermaid.expand'),
+          close: t('timeline.md.mermaid.close'),
+        });
       }
-      this.#error?.remove();
-      if (!result.svg) {
-        this.insertAdjacentHTML('beforeend', mermaidErrorHtml(t(`timeline.md.mermaid.${result.reason}`)));
-        this.#error = this.lastElementChild;
-      }
-      this.#updateView();
-    }
-
-    #setupPreview() {
-      const block = this.querySelector('.code-block');
-      const actions = block.querySelector('.code-actions');
-      actions.insertAdjacentHTML('beforeend', mermaidControlsHtml({
-        code: t('timeline.md.mermaid.code'), expand: t('timeline.md.mermaid.expand'),
-      }));
-      actions.querySelector('.md-mermaid-switch').addEventListener('click', () => {
-        this.#sourceMode = !this.#sourceMode;
-        this.#updateView();
-      });
-      actions.querySelector('.md-mermaid-expand').addEventListener('click', () => {
-        this.#dialog = enlarged(this.#result, t);
-      });
-      this.#preview = el('div', 'md-mermaid-preview');
-      block.append(this.#preview);
-    }
-
-    #updateView() {
-      if (!this.#preview) return;
-      const available = Boolean(this.#result.svg);
-      const code = !available || this.#sourceMode;
-      const block = this.querySelector('.code-block');
-      block.classList.toggle('md-mermaid-ready', available);
-      this.#preview.hidden = code;
-      block.querySelector('pre').hidden = !code;
-      block.querySelector('.code-copy').hidden = !code;
-      block.querySelector('.md-mermaid-expand').hidden = !available;
-      const toggle = block.querySelector('.md-mermaid-switch');
-      toggle.hidden = !available;
-      toggle.title = t(code ? 'timeline.md.mermaid.showDiagram' : 'timeline.md.mermaid.code');
-      toggle.querySelector('span').textContent = toggle.title;
-      toggle.setAttribute('aria-label', toggle.title);
+      this.#view.update(result, result.reason ? t(`timeline.md.mermaid.${result.reason}`) : '');
     }
   }
 
