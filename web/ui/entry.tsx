@@ -24,6 +24,7 @@ import { ChangeLog, type ChangeLogProps } from './conversation-support/ChangeLog
 import { NoAgent, type NoAgentView } from './conversation-support/NoAgent';
 import { WorkList, type WorkListProps } from './conversation-support/WorkList';
 import { ResumeStrip, type ResumeStripProps } from './conversation-support/ResumeStrip';
+import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
 import { ConnectionNotice, type ConnectionNoticeProps } from './conversation-support/ConnectionNotice';
 import { WorkDialog, type WorkDialogLabels } from './conversation-support/WorkDialog';
@@ -104,6 +105,11 @@ export function mountConnectionNotice(props: ConnectionNoticeProps) {
 export function createUpdateNoticesPresentation(host: HTMLElement) {
   const root = createRoot(host);
   return (props: UpdateNoticesProps) => root.render(<UpdateNotices {...props} />);
+}
+
+export function createRailTipPresentation(host: HTMLElement) {
+  const root = createRoot(host);
+  return (props: ComponentProps<typeof RailTip>) => flushSync(() => root.render(<RailTip {...props} />));
 }
 
 export function createTocRowsPresentation(host: HTMLElement) {

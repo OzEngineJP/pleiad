@@ -4,18 +4,12 @@
 // 位置は web/conversation-nav-view.mjs が持つ測定結果を使い、ここでは測らない（強制レイアウトを起こさない）。
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { appendPieces } from './conversation-nav.mjs';
+import { excerptPieces, railMarker } from './conversation-nav.mjs';
 
-/** 印の箱は 13px（中心 6.5）。線幅 1.6・端は丸は CSS（.nav-g） */
-const C = 6.5;
 /** 区別する印。ふつうの発言は 5px の丸（fillc）で、今のターンだけ 7px の輪（ring）。輪の内側は下の面の色で塗り、線を通さない */
 function glyph(kind) {
   const svg = svgEl('svg', { class: 'nav-g', width: 13, height: 13, viewBox: '0 0 13 13', 'aria-hidden': 'true' });
-  const path = (d, cls) => svg.append(svgEl('path', { d, class: cls }));
-  if (kind === 'pending') path(`M${C} ${C - 4.6}L${C + 4.6} ${C}L${C} ${C + 4.6}L${C - 4.6} ${C}Z`, 'solid');
-  else if (kind === 'compact') path(`M${C - 5} ${C}H${C + 5}`);
-  else if (kind === 'branch') path(`M${C} ${C + 5.2}V${C - 5.2}M${C} ${C + 2}C${C} ${C - 1.4} ${C + 4.4} ${C - 0.6} ${C + 4.4} ${C - 4.6}`);
-  else svg.append(svgEl('circle', { class: 'fillc', cx: C, cy: C, r: 2.5 }), svgEl('circle', { class: 'ring', cx: C, cy: C, r: 3.5 }));
+  svg.append(...railMarker(kind).map(([tag, attrs]) => svgEl(tag, attrs)));
   return svg;
 }
 /** 点の高さ（当たり判定）の半分。端で切れないよう、点の中心はこの分だけ内側に寄せる */
@@ -54,9 +48,9 @@ export function turnKinds(thread, turns) {
 }
 
 /**
- * @param {{ frame:HTMLElement, log:HTMLElement, thread:HTMLElement, nav:object, narrow:MediaQueryList }} o
+ * @param {{ frame:HTMLElement, log:HTMLElement, thread:HTMLElement, nav:object, narrow:MediaQueryList, createTip:Function }} o
  */
-export function createConversationRail({ frame, log, thread, nav, narrow }) {
+export function createConversationRail({ frame, log, thread, nav, narrow, createTip }) {
   const rail = el('div', 'nav-rail');
   rail.hidden = true;
   rail.setAttribute('role', 'group');
@@ -66,6 +60,7 @@ export function createConversationRail({ frame, log, thread, nav, narrow }) {
   const tip = el('div', 'nav-tip');
   tip.setAttribute('role', 'tooltip');
   tip.hidden = true;
+  const paintTip = createTip(tip);
   rail.append(line, range, tip);
   frame.append(rail);
 
@@ -171,27 +166,19 @@ export function createConversationRail({ frame, log, thread, nav, narrow }) {
     const turn = nav.turns()[i];
     if (!turn) return;
     const info = nav.turnInfo(turn);
-    const text = el('span', 'nav-tip-text');
-    appendPieces(text, info.pieces);
-    tip.replaceChildren(el('span', 'nav-tip-time', info.at), text, legend(i));
+    paintTip({ at: info.at, pieces: excerptPieces(info.pieces), legend: legend(i) });
     tip.hidden = false;
     const top = tops[i] - 22;
     tip.style.top = `${Math.max(0, Math.min(height - tip.offsetHeight, top))}px`;
   }
   /** 触れている間だけ、浮く面の下端に 1 行。その会話にある印と「今」だけ。触れている点の語だけ濃くする（読み上げには出さない） */
   function legend(i) {
-    const row = el('div', 'nav-tip-legend');
-    row.setAttribute('aria-hidden', 'true');
-    for (const key of LEGEND) {
-      if (key !== 'now' && !present.has(key)) continue;
-      const item = el('span', (key === 'now' ? i === active : key === kinds[i]) ? 'on' : '');
+    return LEGEND.filter(key => key === 'now' || present.has(key)).map(key => ({
+      key,
       // i18n-dynamic: nav.rail.kind.
-      item.append(glyph(key === 'now' ? '' : key), key === 'now' ? t('nav.rail.now') : t(`nav.rail.kind.${key}`));
-      if (key === 'now') item.classList.add('now');
-      if (key === 'pending') item.classList.add('pending');
-      row.append(item);
-    }
-    return row;
+      label: key === 'now' ? t('nav.rail.now') : t(`nav.rail.kind.${key}`),
+      active: key === 'now' ? i === active : key === kinds[i],
+    }));
   }
   function hideTip() { tip.hidden = true; }
   /** 今のターンが範囲の中にあるか（輪の内側の色を決める）。変わったときだけ書く */

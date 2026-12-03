@@ -2,7 +2,7 @@ import { createConversationNav } from '../conversation-nav-view.mjs';
 import { createConversationRail } from '../conversation-rail.mjs';
 import { el } from '../dom.mjs';
 import { createConversationToc } from '../conversation-toc.mjs';
-import { openTocSheet, createTocRowsPresentation } from '../generated/react.mjs';
+import { openTocSheet, createTocRowsPresentation, createRailTipPresentation } from '../generated/react.mjs';
 
 export function createHistoryNavigation(dependencies) {
   const {
@@ -20,7 +20,7 @@ export function createHistoryNavigation(dependencies) {
 
   const nav = createConversationNav({ frame: $("logFrame"), log, thread, scrollToEnd, isRunning: () => isRunningHere(), narrow: navNarrow });
 
-  createConversationRail({ frame: $("logFrame"), log, thread, nav, narrow: navNarrow });
+  createConversationRail({ frame: $("logFrame"), log, thread, nav, narrow: navNarrow, createTip: createRailTipPresentation });
 
   // 入力欄は履歴の下端に重ねる。その高さを --composer-h に入れて、#log の末尾の余白・最新へ・末尾の判定を上げる。
   // 字の欄が伸びる・添付の札・帯の出入りで高さが変わる。末尾にいたら、伸びた分だけ末尾に合わせ直す（最後の行を入力欄の後ろに隠さない）

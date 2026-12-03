@@ -17,7 +17,7 @@
 /* 会話の末尾の目印（web/conversation-nav-view.mjs）。「最新へ」を出すかを、スクロール量を読まずに決める */
 .nav-end{height:1px;pointer-events:none}
 
-/* 抜粋の中の ‹コード›・添付 の弱い字（地図の浮く面・目次の行で使う。web/conversation-nav.mjs の appendPieces） */
+/* 抜粋の中の ‹コード›・添付 の弱い字（地図の浮く面・目次の行で使う。web/conversation-nav.mjs の excerptPieces） */
 .nav-token{color:var(--ink-weak)}
 
 /* ---- C 最新へ。直径 34px の丸。会話の右下（地図の左、入力欄の上）。入力欄は履歴の下端に重なるので、その高さ（--composer-h）だけ上げる ---- */

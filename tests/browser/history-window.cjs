@@ -52,6 +52,15 @@ async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const key0 = await firstKey();
   check(/^m:\d+$/.test(key0) && Number(key0.slice(2)) > 100, `the first painted row is an absolute index in the window (${key0})`);
   check((await gap()) < 40, `opens at the end (gap ${await gap()})`);
+  const activeRail = page.locator('#logFrame .nav-rail');
+  const currentDot = activeRail.locator('.nav-dot[aria-current="true"]');
+  await currentDot.waitFor({ state: 'visible' });
+  await currentDot.focus();
+  const mapTip = activeRail.locator('[role="tooltip"]');
+  await mapTip.waitFor({ state: 'visible' });
+  check((await mapTip.locator('.nav-tip-text').textContent())?.trim(), 'the focused history map point shows its excerpt');
+  await currentDot.blur();
+  await mapTip.waitFor({ state: 'hidden' });
   const windowKeys = await page.evaluate(() => [...document.querySelectorAll('#thread > .mw[data-key]')].map(r => r.dataset.key));
   check(!windowKeys.includes('m:1') && !windowKeys.includes('m:21'), 'the first assistant message and the message the late present belongs after are outside the window');
   check(windowKeys.indexOf('p:3') >= 0 && windowKeys.indexOf('p:3') < windowKeys.findIndex(k => k.startsWith('m:')), 'the late present, which has a time before the window, is drawn at the head of the window');

@@ -36,19 +36,28 @@ export function userPieces(text) {
 export const piecesText = (pieces) => pieces.map((p) => [p.token, p.text].filter(Boolean).join(' ')).join(' ');
 export const summaryOf = (text) => piecesText(userPieces(text));
 
-/** 抜粋を HTML 要素の列にする（token は弱い字の span、text は textContent）。差し込み先の要素に append する */
-export function appendPieces(target, pieces) {
-  pieces.forEach((p, i) => {
-    if (i) target.append(' ');
-    if (p.token) {
-      const span = document.createElement('span');
-      span.className = 'nav-token';
-      span.textContent = p.token;
-      target.append(span);
-      if (p.text) target.append(' ');
-    }
-    if (p.text) target.append(p.text);
+/** コードと添付の印を、地図と目次で共通の抜粋として並べる。 */
+export function excerptPieces(pieces) {
+  const parts = [];
+  pieces.forEach(({ token, text }, index) => {
+    if (index) parts.push(' ');
+    if (token) parts.push({ className: 'nav-token', text: token });
+    if (text) parts.push(token ? ` ${text}` : text);
   });
+  return parts;
+}
+
+/** 印の箱は 13px。地図の点と凡例で同じパスを使う。 */
+const markerPaths = {
+  pending: 'M6.5 1.9L11.1 6.5L6.5 11.1L1.9 6.5Z',
+  compact: 'M1.5 6.5H11.5',
+  branch: 'M6.5 11.7V1.3M6.5 8.5C6.5 5.1 10.9 5.9 10.9 1.9',
+};
+/** @returns {Array<['path' | 'circle', Record<string, string | number>]>} */
+export function railMarker(kind) {
+  const path = markerPaths[kind];
+  return path ? [['path', { d: path, ...(kind === 'pending' ? { class: 'solid' } : {}) }]]
+    : [['circle', { class: 'fillc', cx: 6.5, cy: 6.5, r: 2.5 }], ['circle', { class: 'ring', cx: 6.5, cy: 6.5, r: 3.5 }]];
 }
 
 /** 件数の札。100 以上は 99+（全数は title で見せる） */

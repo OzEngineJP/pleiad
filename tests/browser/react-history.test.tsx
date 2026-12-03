@@ -19,6 +19,8 @@ import { createHistoryApprovals, mountSecretRequest } from '../../web/history-ap
 import { toolNodes } from '../../web/channels/thread-tools.mjs';
 import { terminalView, updateTerminal } from '../../web/terminal.mjs';
 import { SystemMessage } from '../../web/ui/history/SystemMessage';
+import { RailTip } from '../../web/ui/conversation-support/RailTip';
+import { excerptPieces } from '../../web/conversation-nav.mjs';
 import { OlderHistory } from '../../web/ui/history/HistoryWait';
 import { ScheduledOutbox } from '../../web/ui/history/ScheduledOutbox';
 import { makeBranchRow } from '../../web/branch-view.mjs';
@@ -131,6 +133,19 @@ test('saved commands fold their output and empty shell results omit exit codes',
   expect(view.getByText('出力なし')).toBeTruthy();
   expect(view.container.querySelector('details')).toBeNull();
   expect(view.container.textContent).not.toContain('exit');
+});
+
+test('the history map tooltip shows the same excerpt tokens as the contents list', () => {
+  const pieces = excerptPieces([{ text: 'Prompt' }, { token: 'Code' }, { token: 'Attachment', text: 'notes.md' }]);
+  const view = render(<RailTip at="16:18" pieces={pieces} legend={[
+    { key: 'now', label: 'Current', active: false },
+    { key: 'branch', label: 'Branch', active: true },
+  ]} />);
+  expect(view.getByText('16:18')).toBeTruthy();
+  expect(view.container.querySelector('.nav-tip-text')?.textContent).toBe('Prompt Code Attachment notes.md');
+  expect(Array.from(view.container.querySelectorAll('.nav-token'), item => item.textContent)).toEqual(['Code', 'Attachment']);
+  expect(view.getByText('Branch').classList.contains('on')).toBe(true);
+  expect(view.getByText('Current').querySelector('circle.ring')).toBeTruthy();
 });
 
 test('older history keeps its loading, retry and beginning states', () => {

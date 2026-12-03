@@ -29,6 +29,7 @@ import { conversationIcon } from '../conversation-usage.mjs';
 import { isComposingKey, isMac } from '../keyboard.mjs';
 import { createConversationNav } from '../conversation-nav-view.mjs';
 import { createConversationRail } from '../conversation-rail.mjs';
+import { createRailTipPresentation } from '../generated/react.mjs';
 import { createConversationToc } from '../conversation-toc.mjs';
 import { createBackgroundChip } from '../background-chip.mjs';
 import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } from './thread-tools.mjs';
@@ -232,7 +233,7 @@ export function createThread(host) {
       subtree: true,
     },
   });
-  createConversationRail({ frame, log, thread: log, nav, narrow });
+  createConversationRail({ frame, log, thread: log, nav, narrow, createTip: createRailTipPresentation });
   narrow.addEventListener('change', () => paintPlaceholder());
   const toc = createConversationToc({
     thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton,

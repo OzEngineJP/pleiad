@@ -10,7 +10,7 @@ import { t } from './i18n.mjs';
 import { turnKinds } from './conversation-rail.mjs';
 import { bundleOf } from './tool-bundle.mjs';
 import { revealFold } from './fold.mjs';
-import { SCOPES, inScope, matchRanges, countMatches, scopeTallies, assignHits, entryOfHit, listRows, excerptAround, toolTarget, badge } from './conversation-nav.mjs';
+import { SCOPES, inScope, matchRanges, countMatches, scopeTallies, assignHits, entryOfHit, listRows, excerptAround, excerptPieces, toolTarget, badge } from './conversation-nav.mjs';
 
 const KEY = 'conversation-toc';
 /** 右パネルの幅（px）。モックの 340px */
@@ -303,11 +303,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     }
     if (entry.pending) parts.push({ className: 'toc-pending', text: '◆' }, ' ');
     if (searching) parts.push(...windowParts(entryText(entry), entry.kind === 'user' ? 14 : 8));
-    else if (entry.kind === 'user') nav.turnInfo(entry.turnObj).pieces.forEach(({ token, text }, index) => {
-      if (index) parts.push(' ');
-      if (token) parts.push({ className: 'nav-token', text: token });
-      if (text) parts.push(token ? ` ${text}` : text);
-    });
+    else if (entry.kind === 'user') parts.push(...excerptPieces(nav.turnInfo(entry.turnObj).pieces));
     else parts.push(entryText(entry).slice(0, 200));
     return parts;
   }
