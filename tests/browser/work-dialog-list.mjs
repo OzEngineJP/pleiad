@@ -11,6 +11,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { frameHash, routeForNativeView } from '../../web/frame-routes.mjs';
 
 fs.mkdirSync(path.join(ROOT, 'temporary'), { recursive: true });
 const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'work-dialog-list-'));
@@ -97,9 +98,10 @@ try {
     await wait(() => evaluate(() => !document.getElementById('workDialog').open), 'dialog closed');
   };
   const pageUrl = `http://127.0.0.1:${server.port}/?token=${server.token}`;
-  const reload = async (vw, { store = 'open' } = {}) => {
+  const reload = async (vw, { store = 'open', conversation = null } = {}) => {
     ab('set', 'viewport', String(vw), '800');
-    ab('open', pageUrl);
+    const destination = conversation ? frameHash(routeForNativeView({ sessionId: conversation }, 'chats')) : '';
+    ab('open', pageUrl + destination);
     await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]') || !!document.querySelector('.tc-go')), `page at ${vw}`);
     evaluate(({ k, v }) => { document.getElementById('onboardingDialog')?.close(); if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); }, { k: STORE, v: store === 'open' ? '' : store });
   };
@@ -364,7 +366,7 @@ try {
   }
 
   // ======== 9. 360px: 3 段のまま（開閉ボタンは出ない） ========
-  await reload(360);
+  await reload(360, { conversation: parent });
   g = await openChild('360');
   assert.equal(g.openBtn.visible, false, '360px: no open button (3 steps)');
   assert.equal(g.closeBtn.visible, false, '360px: no close button');
