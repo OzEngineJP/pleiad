@@ -65,6 +65,7 @@ import { mountBrowserTreeFrame as presentBrowserTreeFrame } from './side-tools/B
 import { AddressSuggestions, type AddressSuggestionsProps } from './side-tools/AddressSuggestions';
 import { AddressLocation, type AddressLocationProps } from './side-tools/AddressLocation';
 import { mountBrowserPageStatus as presentBrowserPageStatus } from './side-tools/BrowserPageStatus';
+import { mountAddressToolbar as presentAddressToolbar } from './side-tools/AddressToolbar';
 import { PdfPreview, type PdfPreviewProps } from './side-tools/PdfPreview';
 import { GitDiffContent } from './side-tools/GitDiffContent';
 import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
@@ -409,6 +410,7 @@ export const mountAddressLocation = (container: HTMLElement, props: AddressLocat
   mountContent(container, AddressLocation, props, true);
 export const mountBrowserPageStatus = (options: Parameters<typeof presentBrowserPageStatus>[1]) =>
   presentBrowserPageStatus(createRoot, options);
+export const mountAddressToolbar = (container: HTMLElement) => presentAddressToolbar(createRoot, container);
 
 export function createFileTreePresentation() {
   let root: ReturnType<typeof createRoot> | undefined;

@@ -6,3 +6,7 @@ export function BrowserIcon({ name, className, closeTab }: { name: string; class
   return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth}
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] ?? paths.file} /></svg>;
 }
+
+export function TabCountOutline() {
+  return <svg viewBox="0 0 20 20" aria-hidden="true"><rect x=".85" y=".85" width="18.3" height="18.3" rx="4" fill="none" stroke="currentColor" strokeWidth="1.7" /></svg>;
+}

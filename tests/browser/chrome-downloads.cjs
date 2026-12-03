@@ -14,7 +14,7 @@ module.exports = async function chromeDownloads({ browser, check, screenshots })
 <section id="conversation"><p>レポートを落としてください。</p><div id="log"></div><button type="button" id="outside">外</button></section>
 <aside id="panel"></aside>
 <script type="module">
-import { createBrowserTabPresentation, createFileTreePresentation, createMenuPresentation, createSideToolOperations, createThreadPresentation, mountBrowserControlBadge, mountBrowserOverview, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountBrowserPageStatus, mountDownloadRows } from '/web/generated/react.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, createMenuPresentation, createSideToolOperations, createThreadPresentation, mountBrowserControlBadge, mountBrowserOverview, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountDownloadRows } from '/web/generated/react.mjs';
 import { createBrowserUnify } from '/web/browser-unify.mjs';
 import { createTabHolderStore } from '/web/chrome-control.mjs';
 import { createWindowTable } from '/web/chrome-panel.mjs';
@@ -27,7 +27,7 @@ window.chromeFixture={sessionId:'one',tabId:'web',opened:false,isOpen(){return t
 window.st={current:'one',cwd:'D:/work'};
 const contextMenu=createMenuPresentation();
 window.cancelReply={stopped:true};
-window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountBrowserPageStatus, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, state:window.st,chrome:()=>chromeFixture,controlStore:{get:()=>({state:'idle',by:null})},holderStore,osActions:()=>false,notify:text=>notices.push(text),
+window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, state:window.st,chrome:()=>chromeFixture,controlStore:{get:()=>({state:'idle',by:null})},holderStore,osActions:()=>false,notify:text=>notices.push(text),
   windows:createWindowTable(),conversations:()=>[],waiting:()=>false,deviceOperating:()=>false,agentName:()=>'Claude',
   // ファイルの入口の代役: 何で呼ばれたかを覚える。⋯ のメニューは本物のメニューで 1 項目だけ出す
   preview:{open:(ref,element)=>opened.push({ref,from:element?.className??''}),menu:(x,y,target)=>{menus.push({path:target.path,kind:target.kind,sessionId:target.sessionId??null});contextMenu.open(x,y,[{label:'パスをコピー',onClick(){}}],undefined,{opener:target.element})}},

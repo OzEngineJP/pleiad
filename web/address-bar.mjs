@@ -1,6 +1,4 @@
 import { t } from './i18n.mjs';
-import { tabCountBadge } from './tab-count-badge.mjs';
-import { browserButton } from './tab-strip.mjs';
 
 // i18n-dynamic: tabs:address.reasons.
 // i18n-dynamic: tabs:address.locations.
@@ -17,35 +15,23 @@ export function addressCrumbs(file) {
 
 export const hasFileViews = tab => (tab?.page?.kind === 'file' && /\.(?:md|markdown|html?|csv|tsv|svg)$/i.test(tab.page.path ?? '')) || tab?.page?.kind === 'html';
 
-export function createAddressBar({ mountSuggestions, mountLocation, navigate = async () => {}, suggest = async () => ({}), cwd = () => '', onMenu = () => {}, onTabs = () => {}, onClose = () => {}, onDisplay = null, externalFor = null, extra = [], mobile = () => matchMedia('(max-width: 600px)').matches } = {}) {
+export function createAddressBar({ mountToolbar, mountSuggestions, mountLocation, navigate = async () => {}, suggest = async () => ({}), cwd = () => '', onMenu = () => {}, onTabs = () => {}, onClose = () => {}, onDisplay = null, externalFor = null, extra = [], mobile = () => matchMedia('(max-width: 600px)').matches } = {}) {
   const root = document.createElement('div'); root.className = 'bu-toolbar';
-  const back = browserButton('back', t('tabs:address.back'), () => run('back'));
-  const forward = browserButton('forward', t('tabs:address.forward'), () => run('forward'));
-  forward.classList.add('bu-forward');
-  const reload = browserButton('reload', t('tabs:address.reload'), () => run('reload'));
-  const conversation = browserButton('back', t('tabs:address.conversation'), onClose); conversation.classList.add('bu-conversation');
-  const omni = document.createElement('div'); omni.className = 'bu-omni';
-  const tree = browserButton('tree', t('tabs:address.tree'), () => run('tree')); tree.classList.add('bu-tree');
-  const crumbs = document.createElement('div'); crumbs.className = 'bu-crumbs'; crumbs.tabIndex = 0; crumbs.setAttribute('role', 'button'); crumbs.setAttribute('aria-label', t('tabs:address.edit'));
-  const views = document.createElement('div'); views.className = 'bu-views'; views.setAttribute('role', 'group'); views.setAttribute('aria-label', t('tabs:address.view'));
-  const preview = browserButton('preview', t('tabs:address.preview'), () => setView('preview'));
-  const source = browserButton('source', t('tabs:address.source'), () => setView('source'));
-  for (const [button, key] of [[preview, 'preview'], [source, 'source']]) {
-    const label = document.createElement('span'); label.textContent = t(`tabs:address.${key}`); button.append(label); views.append(button);
-  }
-  const input = document.createElement('input'); input.className = 'bu-address-input'; input.type = 'text'; input.autocomplete = 'off'; input.spellcheck = false;
-  input.setAttribute('aria-label', t('tabs:address.edit')); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('enterkeyhint', 'go'); input.hidden = true;
-  const list = document.createElement('div'); list.className = 'bu-suggestions'; list.hidden = true; list.setAttribute('role', 'listbox');
-  const error = document.createElement('div'); error.className = 'bu-address-error'; error.setAttribute('role', 'status'); error.hidden = true;
-  const count = tabCountBadge('bu-count', 'button'); count.onclick = onTabs;
-  const countValue = count.querySelector('.tabn-value');
-  const menu = browserButton('more', t('tabs:address.more'), () => onMenu(menu, { viewHidden: views.hidden, view, tab }));
-  menu.classList.add('bu-more');
-  const display = document.createElement('button'); display.type = 'button'; display.className = 'bu-display';
-  display.setAttribute('aria-haspopup', 'menu'); display.onclick = () => onDisplay?.(display, tab);
+  const { back, forward, reload, conversation, omni, tree, crumbs, views, preview, source,
+    input, list, error, count, countValue, menu, display, external, dispose } = mountToolbar(root);
+  back.onclick = () => run('back');
+  forward.onclick = () => run('forward');
+  reload.onclick = () => run('reload');
+  conversation.onclick = onClose;
+  tree.onclick = () => run('tree');
+  preview.onclick = () => setView('preview');
+  source.onclick = () => setView('source');
+  count.onclick = onTabs;
+  menu.onclick = () => onMenu(menu, { viewHidden: views.hidden, view, tab });
+  display.onclick = () => onDisplay?.(display, tab);
   // 元の HTML のタブの右端の「外で開く」（既定のブラウザー）。出せるときだけ externalFor が動作を返す
-  const external = browserButton('external', t('browser.openExternal'), () => externalFor?.(tab)?.()); external.classList.add('bu-external'); external.hidden = true;
-  omni.append(tree, crumbs, views, external, input); root.append(conversation, back, forward, reload, omni, display, count, ...extra, menu, list, error);
+  external.onclick = () => externalFor?.(tab)?.();
+  if (extra.length) menu.before(...extra);
   let tab = null, view = 'preview', ticket = 0, timer = 0, active = -1, suggestions = [], blockedInput = null, lastTotal = 0;
   let suggestionPrefix = '', suggestionView, locationView, disposed = false;
   function renderSuggestions() {
@@ -176,5 +162,5 @@ export function createAddressBar({ mountSuggestions, mountLocation, navigate = a
     preview.setAttribute('aria-pressed', String(view === 'preview')); source.setAttribute('aria-pressed', String(view === 'source')); fit();
   }
   const observer = new ResizeObserver(() => { if (input.hidden) show(tab); }); observer.observe(root);
-  return { root, show, edit, setView, destroy() { disposed = true; observer.disconnect(); clearTimeout(timer); ++ticket; suggestionView?.dispose(); locationView?.dispose(); } };
+  return { root, show, edit, setView, destroy() { disposed = true; observer.disconnect(); clearTimeout(timer); ++ticket; suggestionView?.dispose(); locationView?.dispose(); dispose(); } };
 }

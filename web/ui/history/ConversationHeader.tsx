@@ -6,6 +6,7 @@ import type { createUiStore } from '../data/ui-store.mjs';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
 import type { SurfaceRoot } from '../components/MessageOverlays';
+import { TabCountOutline } from '../side-tools/BrowserIcon';
 
 export interface HeaderActions {
   todo: () => void;
@@ -33,7 +34,7 @@ function BrowserEntryContents({ count, mark, expanded }: BrowserVisual) {
   return <>
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4ZM3 9.5h18M10.5 4v5.5" /></svg>
     <span className={`entry-tabn tabn-badge${count > 99 ? ' sym' : count >= 10 ? ' two' : ''}`} aria-hidden="true">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x=".85" y=".85" width="18.3" height="18.3" rx="4" fill="none" stroke="currentColor" strokeWidth="1.7" /></svg>
+      <TabCountOutline />
       <span className="tabn-value">{count > 99 ? '∞' : count}</span>
     </span>
     {mark && <span key={mark} className={`entry-browser-mark ${mark === 'working' ? 'entry-run run' : `entry-${mark}`}`}

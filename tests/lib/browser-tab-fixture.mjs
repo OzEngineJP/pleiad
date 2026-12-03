@@ -1,6 +1,38 @@
 // The Node protocol tests drive the tab controller without mounting React.
 import { t } from '../../web/i18n.mjs';
 
+export function mountAddressToolbar(root) {
+  const element = (tag, className) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    return node;
+  };
+  const conversation = element('button', 'bu-conversation');
+  const back = element('button', 'bu-icon');
+  const forward = element('button', 'bu-forward');
+  const reload = element('button', 'bu-icon');
+  const omni = element('div', 'bu-omni');
+  const tree = element('button', 'bu-tree');
+  const crumbs = element('div', 'bu-crumbs');
+  const views = element('div', 'bu-views');
+  const preview = element('button', 'bu-icon');
+  const source = element('button', 'bu-icon');
+  const input = element('input', 'bu-address-input'); input.hidden = true;
+  const external = element('button', 'bu-external'); external.hidden = true;
+  const display = element('button', 'bu-display');
+  const count = element('button', 'bu-count tabn-badge');
+  const countValue = element('span', 'tabn-value');
+  const menu = element('button', 'bu-more');
+  const list = element('div', 'bu-suggestions'); list.hidden = true;
+  const error = element('div', 'bu-address-error'); error.hidden = true;
+  root.append(conversation, back, forward, reload, omni, display, count, menu, list, error);
+  omni.append(tree, crumbs, views, external, input);
+  views.append(preview, source);
+  count.append(countValue);
+  return { conversation, back, forward, reload, omni, tree, crumbs, views, preview, source, input, external, display,
+    count, countValue, menu, list, error, dispose() {} };
+}
+
 export function mountAddressLocation(element, initial) {
   const update = ({ location }) => { element.textContent = location.label; };
   update(initial);

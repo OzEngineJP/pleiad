@@ -119,6 +119,7 @@ export function mountConversationSideTools({
         mountBrowserTreeFrame: views.mountBrowserTreeFrame,
         mountAddressSuggestions: views.mountAddressSuggestions,
         mountAddressLocation: views.mountAddressLocation,
+        mountAddressToolbar: views.mountAddressToolbar,
         mountBrowserPageStatus: views.mountBrowserPageStatus,
         mountBrowserOverview: views.mountBrowserOverview, mountBrowserControlBadge: views.mountBrowserControlBadge,
         mountDownloadRows: views.mountDownloadRows,

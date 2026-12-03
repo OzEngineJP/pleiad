@@ -12,6 +12,7 @@ import { mountBrowserTreeFrame } from './BrowserTreeFrame';
 import { AddressSuggestions, type AddressSuggestionsProps } from './AddressSuggestions';
 import { AddressLocation, type AddressLocationProps } from './AddressLocation';
 import { mountBrowserPageStatus } from './BrowserPageStatus';
+import { mountAddressToolbar } from './AddressToolbar';
 
 function createBrowserTabPresentation(createRoot: CreateRoot) {
   let root: ReturnType<CreateRoot> | undefined;
@@ -28,6 +29,7 @@ function createBrowserTabPresentation(createRoot: CreateRoot) {
 export function createBrowserViews(createRoot: CreateRoot) {
   return {
     mountBrowserPageStatus: (options: Parameters<typeof mountBrowserPageStatus>[1]) => mountBrowserPageStatus(createRoot, options),
+    mountAddressToolbar: (container: HTMLElement) => mountAddressToolbar(createRoot, container),
     mountAddressSuggestions: (container: HTMLElement, props: AddressSuggestionsProps) =>
       mountContent(createRoot, container, AddressSuggestions, props, true),
     mountAddressLocation: (container: HTMLElement, props: AddressLocationProps) =>

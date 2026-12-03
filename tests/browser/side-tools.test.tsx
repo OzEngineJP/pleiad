@@ -136,9 +136,9 @@ test('address suggestions keep input focus and open the keyboard selection', asy
   const first = '/work/readme.md';
   const second = '/work/report.md';
   const suggest = vi.fn().mockResolvedValue({ suggestions: [{ path: first }, { path: second }] });
-  const { mountAddressSuggestions, mountAddressLocation } = createBrowserViews(createRoot);
+  const { mountAddressToolbar, mountAddressSuggestions, mountAddressLocation } = createBrowserViews(createRoot);
   const { container } = render(<div />);
-  const address = createAddressBar({ mountSuggestions: mountAddressSuggestions, mountLocation: mountAddressLocation, navigate, suggest, mobile: () => false });
+  const address = createAddressBar({ mountToolbar: mountAddressToolbar, mountSuggestions: mountAddressSuggestions, mountLocation: mountAddressLocation, navigate, suggest, mobile: () => false });
   container.firstElementChild!.append(address.root);
   try {
     act(() => address.show({ targetId: 'file', page: { kind: 'file', path: first } }));
