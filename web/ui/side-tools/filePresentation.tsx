@@ -4,6 +4,16 @@ import { FilePreviewPane, type FilePreviewPaneActions } from './FilePreviewPane'
 import { FileTreeRow, type FileTreeRowProps } from './FileTreeRow';
 import { PreviewConfirmationNotice, type PreviewConfirmationNoticeProps } from './PreviewConfirmationNotice';
 
+type FilePreviewStateProps = { title: string; description?: string };
+
+function FilePreviewState({ title, description }: FilePreviewStateProps) {
+  return <div className="file-preview-state"><h3>{title}</h3>{description && <p>{description}</p>}</div>;
+}
+
+export function mountFilePreviewState(createRoot: CreateRoot, element: HTMLElement, props: FilePreviewStateProps) {
+  return mountContent(createRoot, element, FilePreviewState, props);
+}
+
 export function mountPreviewConfirmationNotice(createRoot: CreateRoot, element: HTMLElement, props: PreviewConfirmationNoticeProps) {
   return mountContent(createRoot, element, PreviewConfirmationNotice, props);
 }

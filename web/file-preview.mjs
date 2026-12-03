@@ -81,7 +81,7 @@ export function bindGitPanelShortcut(toggle, canOpen, signal) {
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const listen = (type, handler, capture = false) => document.addEventListener(type, handler, { signal, capture });
@@ -391,8 +391,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   function setNote(text) { note.textContent = text; note.hidden = !text; }
   function stateMessage(title, description) {
-    disposePreviewContent();
-    const box = el('div', 'file-preview-state'); box.append(el('h3', null, title)); if (description) box.append(el('p', null, description)); content.replaceChildren(box);
+    renderPreview('state', mountPreviewState, { title, description });
   }
   async function request(raw, base, signal = abort?.signal, resource = false) {
     const params = new URLSearchParams({ path:raw, ...(context.sessionId ? { sessionId:context.sessionId } : {}), ...(context.at ? { at:context.at } : {}), ...(base ? { base } : {}), ...(resource ? { resource:'1' } : {}) });

@@ -83,6 +83,8 @@ test('a late page reply cannot write to another conversation', async () => {
 
 test('the shared panel targets the selected child and releases its mount', async () => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  let finishFile!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finishFile = resolve; })));
   const dialog = document.createElement('dialog');
   dialog.open = true;
   const main = document.createElement('main');
@@ -116,8 +118,12 @@ test('the shared panel targets the selected child and releases its mount', async
     await panel.handlePageRequest({ type: 'use-text', text: 'foreign text' }, { sessionId: 'main' });
     expect(useText.mock.calls).toEqual([['child text', 'child']]);
     expect(document.querySelectorAll('#filePreview')).toHaveLength(1);
-    await panel.openFile({ path: '/work/note.md' }, opener);
+    await act(async () => { await panel.openFile({ path: '/work/note.md' }, opener); });
     expect(slot.querySelector('#filePreview')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: 'filePreview.loading' })).toBeTruthy();
+    await act(async () => { finishFile(new Response(JSON.stringify({ error: { message: 'File is unavailable' } }), { status: 404 })); });
+    expect(screen.getByRole('heading', { name: 'filePreview.error.open' })).toBeTruthy();
+    expect(screen.getByText('File is unavailable')).toBeTruthy();
     act(() => disposeChild());
     expect(slot.querySelector('#filePreview')).toBeNull();
     expect(document.activeElement).toBe(opener);

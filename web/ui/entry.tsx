@@ -60,6 +60,7 @@ import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripSt
 import type { ComponentProps, ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { FilePreviewPane, type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
+import { mountFilePreviewState as presentFilePreviewState } from './side-tools/filePresentation';
 import { PdfPreview, type PdfPreviewProps } from './side-tools/PdfPreview';
 import { GitDiffContent } from './side-tools/GitDiffContent';
 import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
@@ -311,6 +312,8 @@ export const mountPdfPreview = (container: HTMLElement, props: PdfPreviewProps) 
 
 export const mountGitDiffContent = (container: HTMLElement, props: Parameters<typeof GitDiffContent>[0]) =>
   mountContent(container, GitDiffContent, props);
+export const mountFilePreviewState = (element: HTMLElement, props: Parameters<typeof presentFilePreviewState>[2]) =>
+  presentFilePreviewState(createRoot, element, props);
 
 export const mountGitDiffView = (container: HTMLElement, props: GitDiffViewProps) =>
   mountContent(container, GitDiffView, props, true);
