@@ -185,6 +185,18 @@ export default async function (t) {
         await ag2.cmd('Page.enable', {}, s); await ag2.cmd('Page.getFrameTree', {}, s);
       }
       t.ok('更新の後につなぎ直したエージェントが全部のタブにつないで準備しても、人のタブは AI のタブにならない（人の印も持ち越す）', b.relay.view.current('conv-1c') === aiTab, String(b.relay.view.current('conv-1c')));
+      const visited = [aiTab];
+      for (let i = 0; i < 20; i++) {
+        visited.push((await ag2.cmd('Target.createTarget', { url: 'about:blank' })).result?.targetId);
+      }
+      const recent = visited.slice(1).reverse();
+      const aiHistory = () => b.relay.snapshot().entries.find(entry => entry.id === 'conv-1c')?.ai;
+      t.ok('エージェントのタブの履歴は新しい 20 件だけを保持する',
+        visited.every(Boolean) && JSON.stringify(aiHistory()) === JSON.stringify(recent), JSON.stringify(aiHistory()));
+      chrome.browser.closeTab(recent[0]);
+      t.ok('エージェントのタブを閉じると、直前に使ったエージェントのタブに戻る',
+        await until(() => b.relay.view.current('conv-1c') === recent[1], 3000).catch(() => false), String(b.relay.view.current('conv-1c')));
+
       ag.close(); ag2.close();
       await b.relay.close(); await b.conn.close(); await b.link.quit();
     }

@@ -768,6 +768,50 @@ function subItemTests(t, s) {
   t.ok('ビューを全部は消せず、サブアイテムに使っている列は設定を外さずには消せない', true);
 }
 
+function attachmentPublicationTests(t, s, { dir, restoreDir, pageId, previousId }) {
+  const files = path.join(dir, 'workspace-attachments');
+  const input = { id: uuid(), pageId, name: 'pending.bin', bytes: 'AgME' };
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (path.dirname(from) === files) throw new Error('attachment publication interrupted');
+    return rename(from, to);
+  };
+  try {
+    assert.throws(() => s.addAttachment(input), /attachment publication interrupted/);
+  } finally {
+    fs.renameSync = rename;
+  }
+  assert.ok(!s.getPage({ id: pageId }).attachments.some(({ id }) => id === input.id));
+  assert.throws(() => s.getAttachment({ id: input.id }), code('NOT_FOUND'));
+  assert.ok(fs.readdirSync(files).every((name) => !name.endsWith('.tmp')));
+
+  let backup;
+  fs.renameSync = (from, to) => {
+    rename(from, to);
+    if (path.dirname(from) !== files) return;
+    // 実体を保存してから目録を確定するまでの間に、別プロセスで控えを取る。
+    backup = spawnSync(process.execPath, [fileURLToPath(new URL('../../scripts/copy-data-dir.mjs', import.meta.url)),
+      restoreDir, '--source', dir, '--light'], { encoding: 'utf8' });
+  };
+  let published;
+  try {
+    published = s.addAttachment(input);
+  } finally {
+    fs.renameSync = rename;
+  }
+  assert.equal(s.getAttachment({ id: input.id }).bytes, input.bytes);
+  assert.equal(backup?.status, 0, backup?.stderr);
+  const restored = openWorkspaceData(restoreDir);
+  try {
+    assert.equal(restored.getAttachment({ id: previousId }).bytes, 'AAE=');
+    assert.throws(() => restored.getAttachment({ id: input.id }), code('NOT_FOUND'));
+    assert.equal(fs.existsSync(path.join(restoreDir, 'workspace-attachments', published.digest)), false);
+  } finally {
+    restored.close();
+  }
+  t.ok('添付は実体を保存してから目録に載せ、更新中の控えには確定済みの添付だけが入る', true);
+}
+
 export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-data-'));
   const dir = path.join(root, 'original'), copyDir = path.join(root, 'copy'), restoreDir = path.join(root, 'restore');
@@ -797,6 +841,7 @@ export default async function (t) {
     try { assert.equal(restored.getAttachment({ id: attachmentId }).bytes, 'AAE='); }
     finally { restored.close(); }
     t.ok('データの置き場を開き直し、既存の控え作成コマンドで本文・添付を復元できる', true);
+    attachmentPublicationTests(t, s, { dir, restoreDir: path.join(root, 'overlap'), pageId: page.id, previousId: attachmentId });
     const legacyDir = path.join(root, 'legacy');
     fs.mkdirSync(legacyDir);
     const db = createDb(dbPath(legacyDir));

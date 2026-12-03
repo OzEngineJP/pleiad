@@ -187,6 +187,21 @@ export default async function (t) {
     t.ok('書きかけの途中送信の形も全部読み直しと同じ', (await growing(APP)).invalidQueued === parseSessionTranscript(await fs.readFile(appFile, 'utf8')).invalidQueued);
     await fs.appendFile(appFile, 'bad"}\n');
     t.ok('書きかけのまま壊れて完結した行も全部読み直しと同じ', (await growing(APP)).invalidQueued === parseSessionTranscript(await fs.readFile(appFile, 'utf8')).invalidQueued);
+    // 以前の枝から続く圧縮後の発言を、UTF-8 の文字の途中で分割して保存する。
+    const compacted = Buffer.from(jsonl([
+      user('gcompact', 'g2', '圧縮後', { isCompactSummary: true }),
+      assistant('gnew', 'gcompact', [{ type: 'text', text: '再開' }]),
+    ]));
+    const split = compacted.indexOf(Buffer.from('圧')) + 1;
+    const beforeCompaction = await growing(APP);
+    await fs.appendFile(appFile, compacted.subarray(0, split));
+    assert.deepEqual((await growing(APP)).entries, beforeCompaction.entries);
+    await fs.appendFile(appFile, compacted.subarray(split));
+    const afterCompaction = await growing(APP);
+    await sameAs(afterCompaction, 'UTF-8 の文字と圧縮後の枝が揃えば、追記読みでも履歴を正しく選び直す');
+    t.ok('圧縮後の履歴には新しい枝の発言が入り、古い枝の発言が外れる',
+      afterCompaction.entries.some(e => e.uuid === 'gnew') && !afterCompaction.entries.some(e => e.uuid === 'g5'));
+
     // 縮んだ版は差分にせず全部読み直す
     await fs.writeFile(appFile, jsonl(grownRows));
     const shrunk = await growing(APP);
