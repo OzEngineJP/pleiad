@@ -62,6 +62,7 @@ import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { FilePreviewPane, type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
 import { mountFilePreviewState as presentFilePreviewState } from './side-tools/filePresentation';
 import { mountBrowserTreeFrame as presentBrowserTreeFrame } from './side-tools/BrowserTreeFrame';
+import { AddressSuggestions, type AddressSuggestionsProps } from './side-tools/AddressSuggestions';
 import { PdfPreview, type PdfPreviewProps } from './side-tools/PdfPreview';
 import { GitDiffContent } from './side-tools/GitDiffContent';
 import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
@@ -381,6 +382,9 @@ export function createBrowserTabPresentation() {
 
 export const mountBrowserTreeFrame = (container: HTMLElement, props: Parameters<typeof presentBrowserTreeFrame>[2]) =>
   presentBrowserTreeFrame(createRoot, container, props);
+
+export const mountAddressSuggestions = (container: HTMLElement, props: AddressSuggestionsProps) =>
+  mountContent(container, AddressSuggestions, props, true);
 
 export function createFileTreePresentation() {
   let root: ReturnType<typeof createRoot> | undefined;

@@ -22,6 +22,8 @@ import { instructionAmount } from '../../web/instruction-amount.mjs';
 import { createFileTreePresentation } from '../../web/ui/side-tools/filePresentation';
 import { mountBrowserTreeFrame } from '../../web/ui/side-tools/BrowserTreeFrame';
 import { createBrowserTree } from '../../web/browser-tree.mjs';
+import { createAddressBar } from '../../web/address-bar.mjs';
+import { createBrowserViews } from '../../web/ui/side-tools/browserPresentation';
 import { mountConversationSideTools } from '../../web/ui/side-tools/panel.mjs';
 import { mountLinkStatus } from '../../web/ui/side-tools/LinkStatus';
 import { setupLinkMenu } from '../../web/link-menu.mjs';
@@ -30,6 +32,44 @@ import { createPageRequestHandler, createSideToolOperations } from '../../web/ui
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 afterEach(cleanup);
+
+test('address suggestions keep input focus and open the keyboard selection', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const navigate = vi.fn();
+  const first = '/work/readme.md';
+  const second = '/work/report.md';
+  const suggest = vi.fn().mockResolvedValue({ suggestions: [{ path: first }, { path: second }] });
+  const { mountAddressSuggestions } = createBrowserViews(createRoot);
+  const { container } = render(<div />);
+  const address = createAddressBar({ mountSuggestions: mountAddressSuggestions, navigate, suggest, mobile: () => false });
+  container.firstElementChild!.append(address.root);
+  try {
+    address.edit();
+    const input = screen.getByRole('textbox', { name: 'tabs:address.edit' }) as HTMLInputElement;
+    fireEvent.input(input, { target: { value: '/work/re' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120); });
+    const [one, two] = screen.getAllByRole('option');
+    expect(one.textContent).toBe(first);
+    expect(one.querySelector('strong')?.textContent).toBe('/work/re');
+    expect(input.value).toBe(first);
+    expect(input.selectionStart).toBe('/work/re'.length);
+    expect(fireEvent.pointerDown(two)).toBe(false);
+    expect(document.activeElement).toBe(input);
+    act(() => {
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+    });
+    expect(two.getAttribute('aria-selected')).toBe('true');
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(navigate).toHaveBeenCalledWith('navigate', { input: second });
+    expect(screen.queryByRole('listbox')).toBeNull();
+  } finally {
+    act(() => address.destroy());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 test('the browser tree shows a failed request and restores focus after retry', async () => {
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('prefers-reduced-motion') })));

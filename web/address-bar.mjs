@@ -17,7 +17,7 @@ export function addressCrumbs(file) {
 
 export const hasFileViews = tab => (tab?.page?.kind === 'file' && /\.(?:md|markdown|html?|csv|tsv|svg)$/i.test(tab.page.path ?? '')) || tab?.page?.kind === 'html';
 
-export function createAddressBar({ navigate = async () => {}, suggest = async () => ({}), cwd = () => '', onMenu = () => {}, onTabs = () => {}, onClose = () => {}, onDisplay = null, externalFor = null, extra = [], mobile = () => matchMedia('(max-width: 600px)').matches } = {}) {
+export function createAddressBar({ mountSuggestions, navigate = async () => {}, suggest = async () => ({}), cwd = () => '', onMenu = () => {}, onTabs = () => {}, onClose = () => {}, onDisplay = null, externalFor = null, extra = [], mobile = () => matchMedia('(max-width: 600px)').matches } = {}) {
   const root = document.createElement('div'); root.className = 'bu-toolbar';
   const back = browserButton('back', t('tabs:address.back'), () => run('back'));
   const forward = browserButton('forward', t('tabs:address.forward'), () => run('forward'));
@@ -47,6 +47,12 @@ export function createAddressBar({ navigate = async () => {}, suggest = async ()
   const external = browserButton('external', t('browser.openExternal'), () => externalFor?.(tab)?.()); external.classList.add('bu-external'); external.hidden = true;
   omni.append(tree, crumbs, views, external, input); root.append(conversation, back, forward, reload, omni, display, count, ...extra, menu, list, error);
   let tab = null, view = 'preview', ticket = 0, timer = 0, active = -1, suggestions = [], blockedInput = null, lastTotal = 0;
+  let suggestionPrefix = '', suggestionView, disposed = false;
+  function renderSuggestions() {
+    const props = { suggestions, prefix: suggestionPrefix, active, onPick: value => { void submit(value); } };
+    if (suggestionView) suggestionView.update(props);
+    else suggestionView = mountSuggestions(list, props);
+  }
   const savedViews = new Map();
   const reason = code => t(`tabs:address.reasons.${code}`, { defaultValue: t('tabs:address.failed') });
   function failed(e) { error.textContent = reason(e?.code ?? e?.message); error.hidden = false; }
@@ -76,14 +82,8 @@ export function createAddressBar({ navigate = async () => {}, suggest = async ()
     try {
       const result = await suggest(value);
       if (request !== ticket || input.hidden || input.value !== value) return;
-      suggestions = result.suggestions ?? []; active = -1;
-      list.replaceChildren(...suggestions.map((suggestion, index) => {
-        const row = document.createElement('button'); row.type = 'button'; row.className = 'bu-suggestion'; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', 'false');
-        if (suggestion.path.toLowerCase().startsWith(value.toLowerCase())) {
-          const match = document.createElement('strong'); match.textContent = suggestion.path.slice(0, value.length); row.append(match, document.createTextNode(suggestion.path.slice(value.length)));
-        } else row.textContent = suggestion.path;
-        row.onpointerdown = event => event.preventDefault(); row.onclick = () => submit(suggestion.path); row.dataset.index = index; return row;
-      }));
+      suggestions = result.suggestions ?? []; active = -1; suggestionPrefix = value;
+      renderSuggestions();
       list.hidden = !suggestions.length; error.hidden = !result.reason; if (result.reason) error.textContent = reason(result.reason);
       blockedInput = result.reason ? value : null;
       const first = suggestions[0]?.path;
@@ -99,10 +99,10 @@ export function createAddressBar({ navigate = async () => {}, suggest = async ()
     if (event.key === 'Enter') { event.preventDefault(); submit(active >= 0 && !list.hidden ? suggestions[active].path : input.value); }
     if (['ArrowDown', 'ArrowUp'].includes(event.key) && suggestions.length && !list.hidden) {
       event.preventDefault(); active = (active + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length;
-      [...list.children].forEach((row, i) => row.setAttribute('aria-selected', String(i === active)));
+      renderSuggestions();
     }
   };
-  root.addEventListener('focusout', () => setTimeout(() => { if (!input.hidden && !root.contains(document.activeElement)) cancel(); }, 0));
+  root.addEventListener('focusout', () => setTimeout(() => { if (!disposed && !input.hidden && !root.contains(document.activeElement)) cancel(); }, 0));
   omni.onclick = event => { if (event.target === omni || event.target === crumbs || event.target.closest('.bu-separator,.bu-ellipsis') || (mobile() && !tree.contains(event.target))) edit(); };
   crumbs.onkeydown = event => { if (event.target === crumbs && ['Enter', ' '].includes(event.key)) { event.preventDefault(); edit(); } };
   function fit() {
@@ -187,5 +187,5 @@ export function createAddressBar({ navigate = async () => {}, suggest = async ()
     preview.setAttribute('aria-pressed', String(view === 'preview')); source.setAttribute('aria-pressed', String(view === 'source')); fit();
   }
   const observer = new ResizeObserver(() => { if (input.hidden) show(tab); }); observer.observe(root);
-  return { root, show, edit, setView, destroy() { observer.disconnect(); clearTimeout(timer); ++ticket; } };
+  return { root, show, edit, setView, destroy() { disposed = true; observer.disconnect(); clearTimeout(timer); ++ticket; suggestionView?.dispose(); } };
 }

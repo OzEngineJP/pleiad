@@ -8,6 +8,7 @@ import { ChromeProfilePill, type ChromeProfilePillProps } from './ChromeProfileP
 import { ChromeControlBanner, ChromeTapRings, type ChromeControlBannerProps, type ChromeTapRingsProps } from './ChromeControlFeedback';
 import { mountContent, type CreateRoot } from './mountContent';
 import { mountBrowserTreeFrame } from './BrowserTreeFrame';
+import { AddressSuggestions, type AddressSuggestionsProps } from './AddressSuggestions';
 
 function createBrowserTabPresentation(createRoot: CreateRoot) {
   let root: ReturnType<CreateRoot> | undefined;
@@ -23,6 +24,8 @@ function createBrowserTabPresentation(createRoot: CreateRoot) {
 
 export function createBrowserViews(createRoot: CreateRoot) {
   return {
+    mountAddressSuggestions: (container: HTMLElement, props: AddressSuggestionsProps) =>
+      mountContent(createRoot, container, AddressSuggestions, props, true),
     mountBrowserTreeFrame: (container: HTMLElement, props: Parameters<typeof mountBrowserTreeFrame>[2]) =>
       mountBrowserTreeFrame(createRoot, container, props),
     mountChromeSurface: (container: HTMLElement, props: ChromeSurfaceProps) =>
