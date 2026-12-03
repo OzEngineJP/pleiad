@@ -27,8 +27,8 @@ import { makeBranchRow } from '../../web/branch-view.mjs';
 import { createClientInterrupt, interruptLineText } from '../../web/interrupt.mjs';
 import { ACTIVITY_LABEL, createLiveTurn } from '../../web/live-turn.mjs';
 import { createMessageRows } from '../../web/history/message-rows.mjs';
-import { renderContextUsage } from '../../web/conversation-usage.mjs';
 import { el } from '../../web/dom.mjs';
+import { fmt } from '../../web/i18n.mjs';
 import { t } from '../../web/ui/history/history-text';
 import { paintAuthFailure } from '../../web/auth-expired.mjs';
 import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
@@ -175,11 +175,44 @@ test('system notices preserve closed details, timestamps and URL-only links', ()
   expect(view.container.querySelector('.sys-body')?.textContent).toBe(body);
 });
 
-test.each([{}, { usage: { usedTokens: 51, windowTokens: 110 }, auto: { enabled: true, minTokens: 50 }, compact: true, scheduled: '12:34' }])(
-  'context usage matches the old graphs and notes (%j)', info => {
-    expect(render(<ContextUsage info={info} />).container.firstChild).toEqual(renderContextUsage(info));
-  },
-);
+const contextInfo = {
+  usage: { usedTokens: 60000, windowTokens: 200000 },
+  auto: { enabled: true, minTokens: 150000 },
+  compact: true,
+};
+
+test('context usage shows known graphs, thresholds and scheduled compaction', () => {
+  const view = render(<ContextUsage info={{ ...contextInfo, scheduled: '12:34' }} />);
+  const bars = () => view.queryAllByRole('img');
+  expect(bars()).toHaveLength(2);
+  expect(bars()[0].querySelector('i')?.style.width).toBe('30%');
+  expect(view.getByText(t('compaction.scheduled', { time: '12:34' }))).toBeTruthy();
+  view.rerender(<ContextUsage info={{ ...contextInfo, usage: null }} />);
+  expect(bars()).toHaveLength(0);
+  expect(view.getAllByText(t('usage.unknown'))).toHaveLength(2);
+  view.rerender(<ContextUsage info={{ ...contextInfo, session: { autoCompactionOff: true } }} />);
+  expect(bars()).toHaveLength(1);
+  expect(view.getByText(t('compaction.autoOff'))).toBeTruthy();
+});
+
+test.each([150000, 164000, 220000])('compaction graph caps the rate at 100%% with %i used tokens', usedTokens => {
+  const info = { ...contextInfo, usage: { ...contextInfo.usage, usedTokens } };
+  const view = render(<ContextUsage info={info} />);
+  const graph = view.getByText(t('compaction.automatic')).parentElement!;
+  const bar = graph.querySelector('[role="img"]')!;
+  expect(graph.querySelector('.value')?.textContent).toBe('100%');
+  expect(bar.querySelector('i')?.style.width).toBe('100%');
+  expect(bar.getAttribute('aria-label')).toBe(t('compaction.meterLabel', {
+    rate: 100, used: fmt.number(usedTokens), window: fmt.number(150000),
+  }));
+  expect(graph.querySelectorAll('small')).toHaveLength(1);
+});
+
+test('compaction graph shows the remaining token even when the rate rounds to 100%', () => {
+  const info = { ...contextInfo, usage: { ...contextInfo.usage, usedTokens: 149999 } };
+  const view = render(<ContextUsage info={info} />);
+  expect(view.getByText(t('compaction.remaining', { tokens: fmt.number(1) }))).toBeTruthy();
+});
 
 test('shell skip and compaction decisions are passed to their owner', () => {
   const skip = vi.fn(), compact = vi.fn(), setOff = vi.fn(), cancel = vi.fn();

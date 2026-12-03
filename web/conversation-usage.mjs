@@ -1,6 +1,6 @@
 import { dismissPopup } from './dismiss-popup.mjs';
 import { el, svgEl } from './dom.mjs';
-import { fmt, t } from './i18n.mjs';
+import { t } from './i18n.mjs';
 
 /** Unknown context values never become an empty (0%) bar. */
 export function contextMetrics({ usage, auto, session, compact } = {}) {
@@ -62,27 +62,4 @@ export function createConversationSheet(title, opener) {
   dialog.addEventListener('close', () => { dialog.remove(); opener?.focus({ preventScroll: true }); }, { once: true });
   document.body.append(dialog);
   return { dialog, body, open: () => dialog.showModal() };
-}
-
-export function renderContextUsage(info = {}) {
-  const metrics = contextMetrics(info), section = el('section', 'conversation-context');
-  const number = value => fmt.number(Math.round(value));
-  function graph(label, value, maximum, note) {
-    const row = el('div', 'conversation-graph');
-    const rate = Math.min(100, Math.round(100 * value / maximum));
-    row.append(el('span', null, label), el('span', 'value', `${rate}%`));
-    const bar = el('div', 'usage-bar');
-    bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', t('compaction.meterLabel', { rate, used: number(value), window: number(maximum) }));
-    const fill = el('i'); fill.style.width = `${Math.min(100, 100 * value / maximum)}%`; bar.append(fill);
-    row.append(bar);
-    row.append(el('small', null, t('compaction.graphTokens', { used: fmt.number(value), window: fmt.number(maximum) })));
-    if (note) row.append(el('small', null, note));
-    section.append(row);
-  }
-  if (metrics.percent != null) graph(t('compaction.contextUsage'), metrics.used, metrics.window);
-  else section.append(el('p', 'usage-note', t('usage.unknown')));
-  if (metrics.remaining != null) graph(t('compaction.automatic'), metrics.used, metrics.threshold, metrics.remaining > 0 ? t('compaction.remaining', { tokens: number(metrics.remaining) }) : null);
-  else section.append(el('p', 'usage-note', !info.compact ? t('compaction.agentManaged', { agent: info.agent }) : metrics.automatic ? t('usage.unknown') : t('compaction.autoOff')));
-  if (info.scheduled) section.append(el('p', 'usage-note', t('compaction.scheduled', { time: info.scheduled })));
-  return section;
 }
