@@ -17,7 +17,6 @@ import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
 import { TimelineRow } from '../../web/ui/history/TimelineRow';
 import { PresentContents } from '../../web/ui/history/PresentCard';
 import { TimelineEvent, type TimelineEventData } from '../../web/ui/history/TimelineEvent';
-import { PresentContents } from '../../web/ui/history/PresentCard';
 import { ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
 import { createHistoryActions } from '../../web/history-actions.mjs';
 import { createHistoryApprovals, mountSecretRequest } from '../../web/history-approvals.mjs';
