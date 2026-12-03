@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
@@ -44,6 +44,8 @@ import { sendFailureRecovery } from '../../web/send-fail.mjs';
 import { createEditMode } from '../../web/composer/edit-mode.mjs';
 import { presentResendBand } from '../../web/ui/history/ResendBand';
 import { DelegateRouting } from '../../web/ui/history/DelegateCard';
+import { registerFoldControls } from '../../web/ui/history/FoldControls';
+import { revealFold } from '../../web/fold.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
@@ -434,6 +436,24 @@ test('message Markdown and inline attachments use the existing rendering', () =>
   oldUser.classList.add('md-content');
   expect(view.container.firstChild).toEqual(oldUser);
   expect(view.container.lastElementChild?.innerHTML).toBe(renderAssistantMarkdown(text, undefined));
+});
+
+test('a long message can reveal hidden text and replace its fold controls when the body changes', async () => {
+  registerFoldControls(createRoot);
+  const long = Array.from({ length: 15 }, (_, i) => `Paragraph ${i + 1}`).join('\n\n');
+  const view = render(<UserMessageBody text={long} />);
+  const toggle = await view.findByRole('button', { name: t('chat.message.showMore') });
+  const rest = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+  expect(rest.inert).toBe(true);
+  act(() => { expect(revealFold(rest.querySelector('p'))).toBe(true); });
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(rest.inert).toBe(false);
+  fireEvent.click(toggle);
+  expect(rest.inert).toBe(true);
+
+  await act(async () => { view.rerender(<UserMessageBody text="Short message" />); });
+  expect(view.queryByRole('button')).toBeNull();
+  expect(view.getByText('Short message').closest('.fold')).toBeNull();
 });
 
 test('live thinking flushes its latest text on close and stays expanded', () => {

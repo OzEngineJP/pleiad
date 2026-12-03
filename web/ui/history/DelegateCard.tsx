@@ -5,6 +5,7 @@ import { plainTextHtml } from '../../md-render.mjs';
 import { mountRenderedMarkdown } from '../../render.mjs';
 import { branchIcon } from '../../icons.mjs';
 import { mountFold } from '../../fold.mjs';
+import { FoldControls } from './FoldControls';
 import { RoutingIcon } from '../conversation-support/RoutingRetry';
 
 interface Candidate {
@@ -49,17 +50,19 @@ export function DelegateOpen({ data }: { data: DelegateCardData }) {
 }
 
 export function DelegateRequest({ request }: { request: string }) {
+  const [fold, setFold] = useState<ReturnType<typeof mountFold> | null>(null);
   const mount = useCallback((text: HTMLDivElement | null) => {
     const host = text?.parentElement;
     if (!text || !host) return;
     mountRenderedMarkdown(text, plainTextHtml(request, { paths: false }));
-    const fold = mountFold(host, text, { measure: true,
-      labels: { open: t('dialog.work.showFull'), close: t('dialog.work.collapse') } });
+    const fold = mountFold(host, text, { measure: true });
+    setFold(fold);
     return () => fold.destroy();
   }, [request]);
   return <div className="rt-request">
     <div className="rt-request-label">{t('dialog.work.request')}</div>
     <div className="rt-request-text" ref={mount} />
+    {fold && <div className="fold-controls"><FoldControls fold={fold} more={t('dialog.work.showFull')} less={t('dialog.work.collapse')} /></div>}
   </div>;
 }
 
