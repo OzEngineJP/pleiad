@@ -929,9 +929,30 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     if (!replay) host.emitSession?.(sessionId, { type: 'channelEvent', rows: channelEventRows(text) });
   }
 
+  /** 心拍から積まれた引き継ぎを実行する直前に、その後 bot が返事を出していれば捨てる（捨てたことは思考の流れに残す） */
+  async function discardAnsweredPulseHandoffs(items) {
+    const pulseItems = items.filter((item) => item.inner && item.inner.kind !== 'wake');
+    if (!pulseItems.length) return items;
+    const dropped = new Set();
+    for (const item of pulseItems) {
+      const page = await channels.read({ channelId: item.channelId, ...(item.threadId ? { threadId: item.threadId } : {}), limit: 100 }).catch(() => null);
+      const answered = (page?.posts ?? []).some((post) => (post.completedAt ?? post.at) > (item.inner.createdAt ?? item.at)
+        && !post.deletedAt && !post.withdrawnAt && !['working', 'waiting', 'failed'].includes(post.state)
+        && post.author?.kind === 'bot' && post.author.botId === item.botId && post.text?.trim());
+      if (!answered) continue;
+      dropped.add(item.id);
+      brain?.append(item.botId, { kind: 'quiet', refs: item.inner.actSeq ? [String(item.inner.actSeq)] : [], taint: item.inner.taint ?? null,
+        meta: { reason: 'handoffAnswered', channelId: item.channelId, threadId: item.threadId ?? null, workNotesVersion: WORK_NOTES_VERSION } });
+    }
+    if (dropped.size) await inbox.remove([...dropped]);
+    return items.filter((item) => !dropped.has(item.id));
+  }
+
   /** 新しいターンで渡す */
   async function startTurn(sessionId, items) {
     if (!await allowed()) return;
+    items = await discardAnsweredPulseHandoffs(items);
+    if (!items.some((item) => !item.reaction?.quiet)) { updateDeferred.delete(sessionId); return; }
     const generation = enablement?.generation();
     const sb = await sidecarOf(sessionId);
     const channel = sb ? await channels.get({ channelId: items[0].channelId }).catch(() => null) : null;
@@ -1695,7 +1716,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
    * 承認・強い bot の確認・［止める］はそのまま効く。投稿するかしないかは賢いモデルが決める（黙って終えてもよい）。
    * 休憩中・止めたスレッド・DM が引けないときは断る（お知らせは出さない）。返りは { ok: true, sessionId, channelId, threadId } | { ok: false, reason }
    */
-  async function handoff({ botId, why = '', where = null, text, actSeq = null, taint = null } = {}) {
+  async function handoff({ botId, why = '', where = null, text, actSeq = null, taint = null, createdAt = now() } = {}) {
     if (!await allowed()) return { woken: false, reason: 'botDisabled' };
     if (closed) return { ok: false, reason: 'closed' };
     const bot = await getBot(botId);
@@ -1716,7 +1737,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       if (!fresh?.dmChannelId) return { ok: false, reason: 'no DM' };
       target = { sessionId: dm.sessionId, channelId: fresh.dmChannelId, threadId: null };
     }
-    await inbox.add({ ...target, botId, postId: null, inner: { workNotesVersion: WORK_NOTES_VERSION, why: oneLine(why, 300), text: String(text ?? '').slice(0, 6000), actSeq, taint } });
+    if (threadBusy({ botId, ...target })) return { ok: false, reason: 'handoffBusy' };
+    await inbox.add({ ...target, botId, postId: null, inner: { workNotesVersion: WORK_NOTES_VERSION, why: oneLine(why, 300), text: String(text ?? '').slice(0, 6000), actSeq, taint, createdAt } });
     await pump(target.sessionId);
     return { ok: true, ...target };
   }
@@ -1910,6 +1932,13 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     resting.stop();
   }
 
+  function threadBusy({ botId, channelId = null, threadId = null }) {
+    const hit = (rec) => rec?.botId === botId && (threadId
+      ? rec.threadId === threadId && (!channelId || rec.channelId === channelId)
+      : Boolean(channelId) && rec.channelId === channelId && !rec.threadId);
+    return [...active.values()].some((rec) => !rec.ended && hit(rec)) || [...starting.values()].some(hit);
+  }
+
   return {
     async deletionBlocked(botId) {
       if ([...starting.values()].some(x => x.botId === botId)) return true;
@@ -1947,6 +1976,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       const state = await supersededState(sessionId, sb, sb.botId);
       return state.superseded ? { channelId: sb.channelId, threadId: sb.threadId, current: state.current } : null;
     },
+    /** 同じ bot がそのスレッド（threadId。無ければ channelId の DM）でターンを始めている・走らせているか */
+    threadBusy,
     /** テスト・診断用: 走っている bot のターンの数 */
     activeCount: () => active.size,
     /** 使用量の上限で休んでいれば解除の時刻（ms）。bots.overview の restingUntil（ADR 0119） */

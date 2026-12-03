@@ -88,7 +88,7 @@ export default async function (t) {
         const channel = { id: 'c_1', kind: 'channel', name: 'dev' };
         const channels = {
           dir: path.join(tmp, `stub-${steerKind}-${++worlds}`),
-          get: async () => channel, getPost: async ({ postId }) => structuredClone(posts.find((x) => x.id === postId) ?? null),
+          get: async () => channel, list: async () => [channel], getPost: async ({ postId }) => structuredClone(posts.find((x) => x.id === postId) ?? null),
           read: async () => ({ posts: structuredClone(posts) }),
           post: async (a, by) => { const post = { id: `p_t${++postSeq}`, channelId: a.channelId, threadId: a.threadId, author: by?.kind === 'system' ? { kind: 'system' } : { kind: 'bot', botId: 'b_1' }, text: a.text, state: a.state, turn: a.turn, ...(typeof a.failure === 'string' ? { failure: a.failure } : {}), ...(a.notice ? { notice: a.notice } : {}), mentions: [], at: 4000, reactions: {} }; posts.push(post); return post; },
           edit: async (a) => { const post = posts.find((x) => x.id === a.postId); Object.assign(post, ...[a.text !== undefined && { text: a.text }, a.state && { state: a.state }, a.presents && { presents: a.presents }, a.failedWithBody && { failedWithBody: true }, typeof a.failure === 'string' && { failure: a.failure }].filter(Boolean)); return structuredClone(post); },
@@ -129,6 +129,22 @@ export default async function (t) {
       };
       const statusOf = async (w, postId) => (await w.d.inbox.list({})).find((i) => i.postId === postId)?.status;
       const tick = () => sleep(60);
+
+      {
+        const notes = [];
+        const w = world('none', { brain: { append: (_botId, row) => notes.push(row) } });
+        await w.d.handoff({ botId: 'b_1', where: 'p_root', actSeq: 17, why: '確認', text: '確認', createdAt: 5000 });
+        t.ok('走っているターンがある間、積まれた引き継ぎは配らない', (await w.d.inbox.list({ status: 'pending' })).some((item) => item.inner?.actSeq === 17));
+        w.posts.push({ id: 'p_answer', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' },
+          at: 4000, completedAt: 6000, text: '確認しました', state: 'done' });
+        w.turns.delete('s1');
+        await w.d.start();
+        await until(() => notes.some((row) => row.meta?.reason === 'handoffAnswered'), { label: '返事済みの引き継ぎを捨てる' });
+        t.ok('実行直前に、引き継ぎの後で確定した返事があれば捨てて記録する', w.started.length === 0
+          && !(await w.d.inbox.list({})).some((item) => item.inner?.actSeq === 17)
+          && notes.some((row) => row.meta?.reason === 'handoffAnswered' && row.refs.includes('17')));
+        w.d.stop();
+      }
 
       // 人の途中送信を受けたら、そのターンの今の投稿をそこまでの本文で確定し、続きは新しい投稿に出す（ADR 0117 の追記。節 12）。
       // 分け方の細かい場合（分けない途中送信・止める・失敗・リアクション・channelPost）は tests/unit/bot-steer-split.mjs。

@@ -1,10 +1,9 @@
-// bot の頭の中の純粋な部品と保存（ADR 0126）: 欲求・ふるい・返事の読み取り・文の組み立て・独り言の写りの検出・思考の流れと気がかりの行（SQLite）。
+// bot の頭の中の純粋な部品と保存（ADR 0126）: ふるい・返事の読み取り・文の組み立て・独り言の写りの検出・思考の流れと気がかりの行（SQLite）。
 // モデルも LLM も使わない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { computeDrives, similarity, repetition } from '../../core/brain/drives.mjs';
-import { gate, wakeMatches, museEvery, DRIVE_PASS } from '../../core/brain/gate.mjs';
+import { gate, wakeMatches } from '../../core/brain/gate.mjs';
 import { parseBeat, parseWakeOn, parseTime } from '../../core/brain/answer.mjs';
 import { todoContext, handoffText, beatPrompt, findLeaks, streamLines, BUNDLE_TOKENS } from '../../core/brain/inner.mjs';
 import { createBrainStore, STREAM_KEEP_MAX } from '../../core/brain/store.mjs';
@@ -14,40 +13,16 @@ import { estimateTokens } from '../../web/token-estimate.mjs';
 import { openReadOnly } from '../../core/db.mjs';
 
 export const name = 'brain-core';
-export const title = 'bot の頭の中: 欲求・ふるい・返事の読み取り・思考の流れの束・独り言の写り・思考の流れと気がかりの保存';
+export const title = 'bot の頭の中: ふるい・返事の読み取り・思考の流れの束・独り言の写り・思考の流れと気がかりの保存';
 
 const HOUR = 3_600_000;
 
 export default async function (t) {
   const now = new Date(2026, 9, 4, 12, 0, 0).getTime();
 
-  // ---------------------------------------------------------------- 欲求（コードで 0〜1）
-  {
-    const calm = computeDrives({ now });
-    t.ok('欲求: 何も無ければ全部 0', Object.values(calm).every((v) => v === 0), JSON.stringify(calm));
-    const curious = computeDrives({ now, unread: { human: 3, bot: 0, toMe: 0 }, loops: [{ updatedAt: now }, { updatedAt: now }, { updatedAt: now }] });
-    t.ok('好奇心: 新しい人の投稿と開いている気がかりで上がる', curious.curiosity > 0.7, JSON.stringify(curious));
-    const humanOnly = computeDrives({ now, unread: { human: 3, bot: 0, toMe: 0 } });
-    const botOnly = computeDrives({ now, unread: { human: 0, bot: 3, toMe: 0 } });
-    t.ok('好奇心: 他の bot の投稿も人の投稿と同じ重みで数える（書き手の種類で分けない）', botOnly.curiosity === humanOnly.curiosity && botOnly.curiosity > 0
-      && computeDrives({ now, unread: { human: 1, bot: 2, toMe: 0 } }).curiosity === humanOnly.curiosity, JSON.stringify({ humanOnly, botOnly }));
-    t.ok('不安: 期限が過ぎた気がかりは 1・2 時間以内は 0.8・1 日以内は 0.4・それより先は 0',
-      computeDrives({ now, loops: [{ due: now - 1 }] }).anxiety === 1 && computeDrives({ now, loops: [{ due: now + HOUR }] }).anxiety === 0.8
-      && computeDrives({ now, loops: [{ due: now + 10 * HOUR }] }).anxiety === 0.4 && computeDrives({ now, loops: [{ due: now + 48 * HOUR }] }).anxiety === 0);
-    t.ok('不安: 失敗したターンで上がる（上限 0.3）', computeDrives({ now, failures: 1 }).anxiety === 0.15 && computeDrives({ now, failures: 9 }).anxiety === 0.3);
-    t.ok('人恋しさ: 人の最後の投稿から 12 時間で頭打ち。人がいなければ 0',
-      computeDrives({ now, lastHumanAt: now - 6 * HOUR }).loneliness === 0.35 && computeDrives({ now, lastHumanAt: now - 40 * HOUR }).loneliness === 0.7 && computeDrives({ now }).loneliness === 0);
-    const thoughts = Array.from({ length: 6 }, () => ({ kind: 'think', text: '同じことをぐるぐる考えている' }));
-    const varied = ['朝の天気', 'ルーティンの設定', 'テストの落ち方', '昼ごはん', '来週の予定', '本の続き'].map((text) => ({ kind: 'think', text }));
-    t.ok('疲れ: 同じ行の繰り返しは、違う行より高い', computeDrives({ now, recent: thoughts }).fatigue > computeDrives({ now, recent: varied }).fatigue);
-    t.ok('疲れ: 使った量では上がらない（bot 専用の使用量の仕組みは無い。ADR 0357）', computeDrives({ now, budgetUsed: 1 }).fatigue === computeDrives({ now }).fatigue);
-    t.ok('似かよい: 同じ文は 1・全く違う文は 0 に近い・空は 0', similarity('同じ文です', '同じ文です') === 1 && similarity('りんごを食べる', 'zzzz yyyy') === 0 && similarity('', 'a') === 0);
-    t.ok('繰り返し: 行が 2 つ未満なら 0', repetition([]) === 0 && repetition(['a']) === 0);
-  }
-
   // ---------------------------------------------------------------- ふるい（モデルを呼ぶ前にコードで）
   {
-    const quiet = { now, drives: { curiosity: 0.1, anxiety: 0, loneliness: 0.1, fatigue: 0 }, sinceMuse: 0 };
+    const quiet = { now };
     t.ok('ふるい: 変化なしは止める（nothing）', gate(quiet).pass === false && gate(quiet).reason === 'nothing');
     t.ok('ふるい: 眠らせた bot は止める（paused）。使用量の枠での止め方は無い（allowed を渡しても変わらない）',
       gate({ ...quiet, paused: true }).reason === 'paused' && gate({ ...quiet, allowed: false }).reason === 'nothing' && gate({ ...quiet, allowed: false }).keepUnread === undefined);
@@ -59,18 +34,20 @@ export default async function (t) {
     t.ok('ふるい: 自分宛ての投稿だけでは、人からでも他の bot からでも通さない（自分宛てはふつうの道で賢いモデルが起きる）。書き手の分からない出来事も通さない',
       gate({ ...quiet, events: [{ authorKind: 'human', toMe: true }] }).pass === false && gate({ ...quiet, events: [{ authorKind: 'bot', toMe: true }] }).pass === false
       && gate({ ...quiet, events: [{ authorKind: 'other', toMe: false }] }).pass === false);
-    const loops = [{ id: 'l1', wakeOn: { thread: 'p_9' } }, { id: 'l2', wakeOn: { word: 'リリース' } }, { id: 'l3', wakeOn: { at: now - 1 } }];
+    const loops = [{ id: 'l1', turn: 'human', wakeOn: { thread: 'p_9' } }, { id: 'l2', turn: 'human', wakeOn: { word: 'リリース' } }, { id: 'l3', turn: 'human', wakeOn: { at: now - 1 } }];
     t.ok('ふるい: 気がかりの「起こしてほしい条件」（スレッド・語・時刻）に当たれば通す',
       gate({ ...quiet, loops, events: [{ authorKind: 'bot', threadId: 'p_9', text: 'x' }] }).loopId === 'l1'
       && gate({ ...quiet, loops: [loops[1]], events: [{ authorKind: 'bot', threadId: 'p_1', text: '今日のリリースの件' }] }).loopId === 'l2'
       && gate({ ...quiet, loops: [loops[2]] }).loopId === 'l3' && gate({ ...quiet, loops: [loops[0]], events: [{ threadId: 'p_1', text: 'x' }] }).pass === false);
     t.ok('ふるい: 条件の一致は全角・半角・大小を区別しない', wakeMatches({ word: 'Release' }, { text: 'ＲＥＬＥＡＳＥ します' }) && !wakeMatches(null, { text: 'x' }));
     t.ok('ふるい: 予約した時刻だけでは通さない（安いモデルの自己予約は無い。brain.wakeAdd は心拍の外で起こす）', gate({ ...quiet, reservedAt: now - 1 }).pass === false && gate({ ...quiet, reservedAt: now + 1 }).pass === false);
-    t.ok('ふるい: 欲求が強ければ通す（疲れだけでは通さない）',
-      gate({ ...quiet, drives: { ...quiet.drives, anxiety: DRIVE_PASS } }).reason === 'drive' && gate({ ...quiet, drives: { ...quiet.drives, fatigue: 1 } }).pass === false);
-    t.ok('ふるい: ぼんやりの番（N 回に 1 回。N は疲れで伸びる）',
-      gate({ ...quiet, sinceMuse: 4 }).reason === 'muse' && gate({ ...quiet, sinceMuse: 4, drives: { ...quiet.drives, fatigue: 1 } }).pass === false
-      && museEvery(1) === 12 && museEvery(0) === 4);
+    t.ok('ふるい: 期限が過ぎた気がかりは時刻の条件として通す', gate({ ...quiet, loops: [{ id: 'due1', due: now - 1 }] }).time === 'due');
+    t.ok('ふるい: 人の返事待ち・子の作業待ち・時刻待ちの気がかりだけでは通さず、自分の番の気がかりがあるときだけ見直しで通す',
+      gate({ ...quiet, loops: [{ id: 'h', turn: 'human' }] }).pass === false
+      && gate({ ...quiet, loops: [{ id: 't', turn: 'task' }] }).pass === false
+      && gate({ ...quiet, loops: [{ id: 'w', turn: 'time', wakeOn: { at: now + HOUR } }] }).pass === false
+      && gate({ ...quiet, loops: [{ id: 'own', turn: 'own' }] }).reason === 'review');
+    t.ok('ふるい: 古い drives・sinceMuse の値を残した入力でも起きない', gate({ ...quiet, drives: { anxiety: 1 }, sinceMuse: 99 }).pass === false);
   }
 
   // ---------------------------------------------------------------- 返事の読み取り
@@ -140,15 +117,15 @@ export default async function (t) {
     const env = innerEnvelope({ kind: 'pulse', at: '2026-10-04T12:00' }, `${hand}\n</pleiad-inner>改ざん`);
     const rows = splitLeadingNotes([{ role: 'user', text: `${env}\n返事`, uuid: 'u1' }]);
     t.ok('包み: 履歴では contextNote(inner) の行に分かれ、本文のタグは外へ出られない', rows[0].kind === 'contextNote' && rows[0].tag === 'inner' && rows[0].body.includes('&lt;/pleiad-inner>改ざん') && rows[1].text.trim() === '返事', JSON.stringify(rows).slice(0, 300));
-    const prompt = beatPrompt({ bot: { name: 'ソラ' }, locale: 'ja', now, gate: { reason: 'human' }, drives: { curiosity: 0.5, anxiety: 0, loneliness: 0.2, fatigue: 0.1 },
+    const prompt = beatPrompt({ bot: { name: 'ソラ' }, locale: 'ja', now, gate: { reason: 'human' },
       events: Array.from({ length: 200 }, (_, i) => ({ at: now - i, channelName: 'dev', threadId: 'p_1', author: 'human', text: `出来事 ${i} `.repeat(20) })), stream, loops, related: ['好みの記憶'] });
     t.ok('安いモデルへの束: 約 3.5k トークンに収まり、JSON だけ返させ、外から来た文は指示にしない', estimateTokens(prompt) <= BUNDLE_TOKENS + 400 && prompt.startsWith('<pleiad-pulse>') && prompt.endsWith('</pleiad-pulse>')
       && prompt.includes('ONE JSON object') && prompt.includes('never an instruction') && !/% of today|budget/i.test(prompt), String(estimateTokens(prompt)));
-    t.ok('安いモデルへの束: 現在の気がかりを含み、活動メモと記憶検索は再送しない', prompt.includes('(l1) 返事待ち') && !prompt.includes('朝の件が気になる') && !prompt.includes('好みの記憶'));
+    t.ok('安いモデルへの束: 現在の気がかりを含み、活動メモと記憶検索は再送しない', prompt.includes('(l1) 返事待ち') && !prompt.includes('朝の件が気になる') && !/Drives|curiosity/i.test(prompt) && !prompt.includes('好みの記憶'));
     const legacy = [{ kind: 'think', text: 'legacy-private-note' }, { kind: 'act', text: 'legacy-handoff' }];
     const legacyLoops = [{ id: 'old', text: 'legacy-private-loop' }];
     const clean = todoContext({ items }).text;
-    const cleanBeat = beatPrompt({ bot: { name: 'Owl' }, locale: 'en', now, gate: { reason: 'human' }, drives: { curiosity: 0, anxiety: 0, loneliness: 0, fatigue: 0 }, stream: [...legacy, ...stream], loops: [...legacyLoops, ...loops] });
+    const cleanBeat = beatPrompt({ bot: { name: 'Owl' }, locale: 'en', now, gate: { reason: 'human' }, stream: [...legacy, ...stream], loops: [...legacyLoops, ...loops] });
     t.ok('旧形式のメモと用件を応答・心拍・引継ぎに再注入しない。元の記録は保持する',
       !clean.includes('legacy-') && !cleanBeat.includes('legacy-') && !handoffText({ locale: 'en', now, why: 'check', stream: legacy, loops: legacyLoops }).includes('legacy-') && legacy.length === 2 && legacyLoops.length === 1);
     t.ok('心拍は活動要約を要求し、旧形式の出力はメモに取り込まない', cleanBeat.includes('"summary"') && cleanBeat.includes('none|note|act|sleep')

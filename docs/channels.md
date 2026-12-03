@@ -40,7 +40,7 @@ bot（名前・人格・記憶・権限を持つ定義）と、人と bot が集
 | `core/bots/service.mjs`（`createBotService`）・`store.mjs`・`sessions.mjs` | bot の定義・bot の会話の作り方・人格の文 | S2 |
 | `core/memory/service.mjs`（`createMemoryService`）・`store.mjs`・`index.mjs`・`tail.mjs` | 記憶・索引・ターンの末尾 | S3 |
 | `core/memory/learn.mjs`（`createMemoryLearner`） | 新しい人の発言を夜に整理。利用者のルーティン一覧には出さない | L1 |
-| `core/brain/`（`store.mjs`・`pulse.mjs`・`gate.mjs`・`drives.mjs`・`inner.mjs`・`answer.mjs`） | bot の頭の中: 活動メモ・気がかりの保存、心拍（ふるい・安いモデル・引き継ぎ）、欲求、`<pleiad-inner>` の文、安いモデルの返事の読み取り | B1（ADR 0126） |
+| `core/brain/`（`store.mjs`・`pulse.mjs`・`gate.mjs`・`inner.mjs`・`answer.mjs`） | bot の頭の中: 活動メモ・気がかりの保存、心拍（ふるい・安いモデル・引き継ぎ）、`<pleiad-inner>` の文、安いモデルの返事の読み取り | B1（ADR 0126） |
 | `core/bots/dispatch.mjs`（`createDispatcher`） | @ から起こす・途中送信・ターンの投稿・止める・トークンの集計 | S4 |
 | `core/internal-call.mjs`・`core/internal-conversation.mjs` | 内部呼出しの共通経路（会話も接続先の履歴も作らない。journal・使用量・分離できない印）と、確かな旧内部会話の判定・除外 | 共通（ADR 0306） |
 | `core/routines/service.mjs`（`createRoutineService`）・`cron.mjs`・`schedule.mjs`・`runner.mjs`・`events.mjs` | ルーティン | R1（P2） |
@@ -105,7 +105,7 @@ id は `<領域>.<動詞>`（ドットは 1 つ）。human-only は承認モー�
 | `bots.setMode` | human-only | 承認モード（`mode`）だけ |
 | `bots.setAccount` | human-only・画面だけ（MCP・CLI の口なし） | `{ botId, account, endpoint? }` → `bots.get` と同じ形。bot の接続先（アカウントは `account`、`''` = CLI のログイン。互換の接続先は `endpoint`、`''` = 公式）だけ。`endpoint` を渡さなければ今のまま。そのエージェントに登録の無い id・使えない（ログインの無い）アカウント・互換を持てないエージェントへの `endpoint` は `INVALID`。接続先を変えるとモデルとエフォートは既定（`''`）へ戻る。`bots.update` では変わらない。[ADR 0224](adr/0224-bot-account.md)・[ADR 0359](adr/0359-connections-unify.md) |
 | `bots.delete` | guarded | 専用記憶・活動メモ・予約を消し、ルーティンは一時停止。会話本文は閲覧用として一時チャットに保持し、DM は archive。実行・承認待ち・通常投稿の配送待ちは拒否（承認済み 2026-11-06、[ADR 0293](adr/0293-bot-deletion-readonly.md)） |
-| `brain.view` | read | `{ botId?, limit?, before? }` → `{ botId, pulse, status, stream, loops, closed, total }`。`status` は心拍の状態（`on`・`paused`・`running`・`nextAt`・`lastBeatAt`・`drives`・家のチャンネル）、`stream` は活動メモ（新しい順）、`loops` は開いている気がかり。bot に束縛された主体は自分の bot だけ（`botId` を省くと自分） |
+| `brain.view` | read | `{ botId?, limit?, before? }` → `{ botId, pulse, status, stream, loops, closed, total }`。`status` は心拍の状態（`on`・`paused`・`running`・`nextAt`・`lastBeatAt`・家のチャンネル）、`stream` は活動メモ（新しい順）、`loops` は開いている気がかり（自分の番・人の返事待ち・子の作業待ち・時刻待ちを含む）。bot に束縛された主体は自分の bot だけ（`botId` を省くと自分） |
 | `brain.loopAdd` / `loopResolve` | write | 気がかり（200 字まで・起こす条件 `wakeOn`・期限 `due`）を足す・解決（`resolved`）か手放す（`dropped`）。自分の分だけ。外から来た会話（`taint`）で足した気がかりには印が付く |
 | `brain.pause` | write（AI が `paused: false` で起こすのは `riskOf` で guarded） | 自発的な活動を止める・再開する |
 | `brain.beat` | write（AI が頼むと guarded） | 心拍を今すぐ 1 回流す。ふるいは通すが、停止中の bot は越えない |
@@ -359,13 +359,13 @@ Chats が `tool.result.images` に描く生成画像は、bot のターンでは
 
 bot が呼ばれないときも小さく起き続け、考えたことの続きから話し始める仕組み。未設定の bot は既定で ON（`Bot.pulse.on`）。保存済みの OFF と停止状態を尊重する。
 
-- **3 段**: ① コードのふるい（`core/brain/gate.mjs`。モデルを呼ばない）→ ② 安いモデル（内部呼出し・読み取りのモード・JSON だけ。[design.md](design.md)「内部呼び出し」）→ ③ 賢いモデル（bot の本物の会話。投稿・作業はここだけ）。欲求（好奇心・不安・人恋しさ・疲れ。0〜1）は `drives.mjs` がコードで計算する。
-- **心拍**（`core/brain/pulse.mjs`）: bot ごとのタイマー。既定 10 分、間隔の下限はコードで 5 分。止まっていた間の取りこぼしは最新の 1 回だけ。1 回の流れ: 未読（入っているチャンネルの投稿。返信のあったスレッドは投稿から数えた最後の返信の時刻で選ぶ）→ 欲求 → ふるい → 通れば安いモデル（約 3.5k トークンの束）→ 返事を当てはめる → `do: act` なら引き継ぎ。通らなければ `quiet` の 1 行（理由・欲求）だけ。安いモデルは `Bot.pulse.backend/model`、無ければ夜の整理と同じ。内部呼出しを分離できないエージェントでは、理由 `internalUnavailable` の `quiet` の行を付けて paused にする（［起こす］でやり直せる）。内部呼出しの消費は使用量の `internalTask` 欄に記録する。
-- **自分の投稿も束に入れる**: 安いモデルの束には、前回から後の自分の投稿も `you`（失敗した返事は `you (failed)`）として並べ、人・他の bot の投稿の後に同じスレッドで自分が失敗せずに投稿していれば、その投稿に `answered by you at <時刻>` の印を付ける。答え済みの質問を「まだ答えていない」と気がかりにしないため（返事が一度失敗し、5 分後に答え直したのが見えていなかった）。ふるい・欲求の未読には、自分の投稿を数えない（自分の出来事で自分が起きない）。
-- **ふるいの通し方**: 気がかりの `wakeOn`（`thread:<id>`・`word:<語>`・時刻）に当たる出来事、自分宛てでない新しい投稿（人・他の bot のどちらでも）、強い欲求（疲れは数えない）、ぼんやりの番（4 回に 1 回。疲れで伸びる）。安いモデルは次の起床を予約せず、`do: sleep` は次の心拍の予定を遅らせるだけで、その時刻だけではふるいを通さない。決まった時刻に起きる予約は、賢いモデルの会話からの `brain.wakeAdd`（後述）が持つ。好奇心の新しい出来事も、人の投稿と他の bot の投稿を同じ重みで数え、自分宛て（`toMe`）は人・他の bot のどちらからの @ でも立つ。外から来た文（`taint`）を読んだ心拍が「確かめる」を越えてよいのは、きっかけに taint の無い投稿（人・他の bot）か、taint の無い気がかりがあるとき（bot が外から来た文を読んで書いた投稿には taint が載る）。止めた bot（`brain.pause`）は必ず止める（未読のカーソルは進めず残す）。
+- **3 段**: ① コードのふるい（`core/brain/gate.mjs`。モデルを呼ばない）→ ② 安いモデル（内部呼出し・読み取りのモード・JSON だけ。[design.md](design.md)「内部呼び出し」）→ ③ 賢いモデル（bot の本物の会話。投稿・作業はここだけ）。
+- **心拍**（`core/brain/pulse.mjs`）: bot ごとのタイマー。既定 10 分、間隔の下限はコードで 5 分。止まっていた間の取りこぼしは最新の 1 回だけ。1 回の流れ: 未読（入っているチャンネルの投稿。返信のあったスレッドは投稿から数えた最後の返信の時刻で選ぶ）→ ふるい → 通れば安いモデル（約 3.5k トークンの束）→ 返事を当てはめる → `do: act` なら引き継ぎ。通らなければ `quiet` の 1 行（理由）だけ。安いモデルは `Bot.pulse.backend/model`、無ければ夜の整理と同じ。内部呼出しを分離できないエージェントでは、理由 `internalUnavailable` の `quiet` の行を付けて paused にする（［起こす］でやり直せる）。内部呼出しの消費は使用量の `internalTask` 欄に記録する。
+- **判断材料**は、未読と気がかりに加え、対象スレッドの最近の自分の返信と賢いモデルのターン結果（「話しかけた」「黙った」など）。自分の投稿は起床には数えず、質問の後に同じスレッドで返信していれば答え済みと示す。生成中のスレッドは判断材料と引き継ぎから外す。
+- **ふるいの通し方**は 3 種類。新しい投稿（人・他の bot による自分宛て以外の投稿、または気がかりの `wakeOn` に合う投稿）、時刻・期限（気がかりの各時刻条件につき到来後に 1 回。会話を起こす予約は `brain.wakeAdd`）、自分の番の気がかりの定期見直し。人の返事待ち・子の作業待ち・時刻待ちの気がかりは定期見直しから外す。子の完了通知は既存の経路で届く。安いモデルの `do: sleep` は次の確認を遅らせる。［眠らせる］間はカーソルを残す。外から来た文だけを理由にした引き継ぎは確かめるところまでとする。
 - **活動メモ・気がかり**（DB の行。`core/brain/store.mjs`）: 流れは 1 心拍 1 行（`think`・`quiet`・`act`・`result`・`loop`）、bot ごとに 30 日・3,000 行まで。気がかりは開いているものが 12 件まで。外から来た文（`taint`）を材料にした行・気がかりには印が付き、引き継ぎの本文にも「確かめるまで」と書く。
 - **呼ばれたターン**: 心拍を入れた bot だけ、`turnExtras` の notes の最後に `<pleiad-inner kind="tail">`（流れの末尾 約 1.2k トークンと開いている気がかり。過去の活動と未完了の気がかりの要約）が付く。ターンが終わると結果の 1 行（呼ばれて答えた・黙った・失敗・止められた）が流れに足される。履歴では `contextNote`（`tag: 'inner'`）の行。
-- **引き継ぎ**（`dispatch.handoff`）: `where` のスレッドにその bot の会話があればそこ、無ければ DM の会話へ、投稿を持たない出来事（`inbox` の `inner`）を積み、ふつうの道に乗せる。本文は `<pleiad-inner kind="pulse">`。走っているターンには途中送信せず、終わってから新しいターンで渡す。旧形式で待っていた心拍の引き継ぎは再利用せず取り消す。承認・強い bot の確認・［止める］（待っている引き継ぎも取り消す）・休憩中はそのまま効く。投稿するかは賢いモデルが決め、黙って終えてよい（投稿は残らない）。引き継ぎのターンは、結果の行を頼んだ行（`act`）につなぐ。
+- **引き継ぎ**（`dispatch.handoff`）: 行き先のスレッドに bot の会話があればそこで、無ければ DM の会話で、投稿を持たない出来事（`inbox` の `inner`）を積む。同じ気がかりは、最後の引き継ぎの後に同じスレッドで人・他の bot が投稿するまで再び引き継ぐのを控える。実行直前に引き継ぎの作成後の bot の返信を確かめ、返信済みなら捨てて思考の流れに理由を残す。本文（`<pleiad-inner kind="pulse">`）は用件の ToDo を更新するよう案内する。投稿するかは賢いモデルが決め、結果の行を頼んだ行（`act`）につなぐ。承認・スレッドの停止・休憩中は既存の規則に従う。
 - **自発の分に専用の上限は無い**（[ADR 0357](adr/0357-remove-bot-usage-mechanism.md)）。歯止めは、間隔の下限（5 分）・「自発的な活動」のスイッチ・ふるい・サービス側の使用量の上限（休憩中）。bot の家のチャンネル（`Bot.pulse.channelId`、無ければ入っている最初のチャンネル。`pickHome`）は、心拍の行き先として残る（無ければ `quiet` の理由 `noHome`）。
 - **書き込みの断り**: 隠れた会話（`bot.kind` が `pulse`・`learner`）からの `channels.*` の書き込みは `HIDDEN_CONVERSATION`（`core/ops/channels.mjs` の `authorOf`・`markRead`・`wake`）。`channels.post`・`react`・`stopThread` は `modeGate: false` で読み取りのモードでも通るので、入口で会話の種類を見る。**読み取り・計画のモードの会話**の `post`・`react` は、その会話自身の居場所（bot の会話のスレッド、bot の DM）の中だけに許し、外（別のスレッド・チャンネルの流れ・別のチャンネル・bot でない会話）は `READ_ONLY_MODE`（辞書 `ops.errors.READ_ONLY_CHANNEL`。`core/ops/channels.mjs` の `refuseReadOnlyElsewhere`。[ADR 0137](adr/0137-channel-memo-and-readonly-writes.md)）。`stopThread` は狭める向きなので読み取りのモードでも通す。心拍は `memory.*` を書かない（活動の要約は意味記憶にならない）。心拍の隠れた会話は bot ごとに新しい 60 個を残し、古いものはネイティブの会話ごと消す（`host.deleteHidden`。消せないバックエンドでは残す。[ADR 0127](adr/0127-hidden-conversations-quiet.md)。以前は sidecar だけを消していて、bot の印を失った会話が Chats の一覧に出た）。
 - **画面**は bot の設定に「自発的な活動」と「活動の確認間隔」を表示する。停止状態はスイッチに反映し、気がかりは記憶の「やりかけ」に表示する。更新は WebSocket の `brainChanged { botId }` で伝える。

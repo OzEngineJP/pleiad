@@ -174,7 +174,7 @@ export default async function (t) {
     t.ok('呼ばれたターンの後も、結果の 1 行が流れにつながる（呼ばれて答えた：#dev — …）', answered.text.includes('#dev') && answered.meta.threadId === asked.id);
     t.ok('心拍を入れていない bot の流れには何も足さない', (await view(lynx.id)).stream.length === 0);
 
-    // ---- 行き先のスレッドへの引き継ぎ・走っているターンには途中送信しない・［止める］で取り消す
+    // ---- 行き先のスレッドへの引き継ぎ・走っているターンの除外
     const answers = JSON.parse(await fs.readFile(script, 'utf8'));
     const turnsOf = (sessionId) => c.since(0).filter((e) => e.type === 'turnEnd' && e.sessionId === sessionId).length;
     await fs.writeFile(script, JSON.stringify([...answers, { do: 'act', summary: 'スレッドで続けよう', handoff: { why: 'echo:スレッドの続きです', where: asked.id } }]));
@@ -189,12 +189,10 @@ export default async function (t) {
     await fs.writeFile(script, JSON.stringify([...answers, { do: 'act', summary: 'スレッドで続けよう', handoff: { why: 'echo:スレッドの続きです', where: asked.id } }, { do: 'act', summary: '走っている最中のスレッドへ', handoff: { why: 'echo:止められるはず', where: slow.id } }]));
     await call('brain.beat', { botId: lynx.id });
     const items = async () => JSON.parse(await fs.readFile(path.join(dataDir, 'channels', 'inbox.json'), 'utf8')).items.filter((i) => i.inner && i.botId === lynx.id);
-    const pending = await until(async () => { const list = await items(); return list.length ? list : null; }, { label: '引き継ぎの出来事' });
-    t.ok('走っているターンには途中送信せず、pending のまま待つ（inner は新しいターンで渡す）', pending[0].status === 'pending' && pending[0].threadId === slow.id && pending[0].postId === null);
+    t.ok('走っているターンへの心拍の引き継ぎは積まない', !(await items()).length
+      && (await view(lynx.id)).stream.some((row) => row.meta?.reason === 'handoffBusy'));
     await call('channels.stopThread', { channelId: dev.id, threadId: slow.id });
     await until(async () => (await read(dev.id, slow.id)).threads[0].state === 'idle' ? true : null, { label: 'スレッドが止まる' });
-    await sleep(300);
-    t.ok('［止める］で、待っていた引き継ぎの出来事も取り消され、新しいターンは走らない', (await items()).length === 0 && !(await read(dev.id, slow.id)).posts.some((p) => p.text === '止められるはず'));
 
     // ---- 人が気がかりを足す・手放す・眠らせる・消す
     const added = await call('brain.loopAdd', { botId: owl.id, text: '金曜までに確認', wakeOn: 'thread:p_9', due: '2099-12-31T10:00' });
