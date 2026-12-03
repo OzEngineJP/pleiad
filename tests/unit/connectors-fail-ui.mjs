@@ -5,69 +5,25 @@
 //   - 直す入口が無い理由（版・OS・環境変数・settings.json・履歴の置き場）は一文で直し方を書き、［取り消す］だけ
 //   - ログインする → 済んだら自動でもう一度送る。取り消し・失敗なら元の行へ戻し、押したボタンへ焦点を戻す
 //   - ［コネクターをオフにして送る］は出さない（オフのアカウントも同じ専用フォルダのログインで動き、同じ条件で止まる）
-// 描画は本物の web/connectors-fail.mjs と web/i18n.mjs（辞書）。下に小さな DOM を置く（依存を足さない）
+// 制御は web/connectors-fail.mjs、描画は実際の React 部品を使う。
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { makeEnv } from '../lib/window-env.mjs';
+import { loadReactView } from '../lib/load-react-view.mjs';
 export const name = 'connectors-fail-ui';
 export const title = 'コネクターで止まった発言の失敗の行: 理由ごとの一文・直す入口・ログインの後の自動の送り直し・焦点';
-
-// ---------------------------------------------------------------- 小さな DOM（この行が使う分だけ）
-let doc;
-class Text {
-  constructor(data) { this.nodeType = 3; this.data = String(data); this.parentNode = null; }
-  get textContent() { return this.data; }
-}
-class El {
-  constructor(tag) {
-    this.nodeType = 1; this.tagName = tag.toUpperCase(); this.attrs = new Map(); this.childNodes = []; this.parentNode = null;
-    this.className = ''; this.type = ''; this.disabled = false; this.onclick = null;
-    this.dataset = {};
-  }
-  get classList() {
-    const self = this;
-    const list = () => self.className.split(/\s+/).filter(Boolean);
-    return {
-      add: (...c) => { self.className = [...new Set([...list(), ...c])].join(' '); },
-      remove: (...c) => { self.className = list().filter(x => !c.includes(x)).join(' '); },
-      contains: c => list().includes(c),
-    };
-  }
-  setAttribute(k, v) { this.attrs.set(k, String(v)); }
-  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
-  set textContent(v) { this.childNodes = []; if (v !== '') this.append(new Text(v)); }
-  get textContent() { return this.childNodes.map(n => n.textContent).join(''); }
-  append(...nodes) {
-    for (const n of nodes) {
-      const node = typeof n === 'string' ? new Text(n) : n;
-      if (node.parentNode) node.parentNode.childNodes.splice(node.parentNode.childNodes.indexOf(node), 1);
-      node.parentNode = this; this.childNodes.push(node);
-    }
-  }
-  replaceChildren(...nodes) { for (const n of this.childNodes) n.parentNode = null; this.childNodes = []; this.append(...nodes); }
-  get children() { return this.childNodes.filter(n => n.nodeType === 1); }
-  *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
-  contains(n) { for (let p = n; p; p = p.parentNode) if (p === this) return true; return false; }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
-  querySelectorAll(sel) {
-    const m = /^\[data-fix="([^"]+)"\]$/.exec(sel);
-    if (m) return [...this.walk()].filter(e => e.dataset.fix === m[1]);
-    const cls = /^\.([\w-]+)$/.exec(sel);
-    if (cls) return [...this.walk()].filter(e => e.classList.contains(cls[1]));
-    if (sel === 'button') return [...this.walk()].filter(e => e.tagName === 'BUTTON');
-    throw new Error(`この小さな DOM は ${sel} を引けない`);
-  }
-  get isConnected() { for (let p = this; p; p = p.parentNode) if (p === doc.body) return true; return false; }
-  focus() { doc.activeElement = this; }
-  click() { if (!this.disabled) this.onclick?.({ stopPropagation() {} }); }
-}
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
 const deferred = () => { let resolve, reject; const p = new Promise((a, b) => { resolve = a; reject = b; }); return { p, resolve, reject }; };
 
 export default async function (t) {
-  const saved = { document: globalThis.document, CSS: globalThis.CSS };
-  doc = { createElement: tag => new El(tag), createElementNS: (_ns, tag) => new El(tag), createTextNode: s => new Text(s), body: new El('body'), activeElement: null };
-  doc.activeElement = doc.body;
-  globalThis.document = doc;
+  const { ConnectorsFailure } = await loadReactView(new URL('../../web/ui/history/ConnectorsFailure.tsx', import.meta.url));
+  const env = makeEnv();
+  const doc = env.document;
+  const roots = [];
+  const savedCss = globalThis.CSS;
   globalThis.CSS = { escape: value => value };
   try {
     const { paintConnectorsFailure, connectorsFailKey, connectorsFailMessage } = await import('../../web/connectors-fail.mjs');
@@ -84,10 +40,15 @@ export default async function (t) {
         // 本物（web/client.mjs の connectorsLoginEvent）は、同じアカウントのログインが済んだ知らせで待っている全部を解く。開き直しも同じ約束を待つ
         login: () => { calls.login += 1; ctl.login ??= deferred(); return ctl.login.p; },
         resend: (o) => { calls.resend.push(o); ctl.resend = deferred(); return ctl.resend.p; },
-        spinner: () => doc.createElement('span'),
+
         ...(cancel ? { cancel: () => { calls.cancel += 1; } } : {}),
       };
-      const view = paintConnectorsFailure(node, { ce: ce(kind, extra), name: NAME, layout, on });
+      const present = host => {
+        const root = createRoot(host);
+        roots.push(root);
+        return props => flushSync(() => root.render(createElement(ConnectorsFailure, props)));
+      };
+      const view = paintConnectorsFailure(node, { ce: ce(kind, extra), name: NAME, layout, on, present });
       const btn = k => node.querySelector(`[data-fix="${k}"]`);
       const text = () => node.textContent;
       return { node, view, calls, ctl, btn, text };
@@ -117,14 +78,14 @@ export default async function (t) {
     // 2. 専用フォルダのログインが無い・切れた（ownDirLogin）: 発言の下の行
     {
       const v = mount('ownDirLogin');
-      const names = v.node.querySelectorAll('button').map(b => b.dataset.fix);
+      const names = [...v.node.querySelectorAll('button')].map(b => b.dataset.fix);
       t.ok('ログインが無い・切れた: 発言の下の行（outbox-fix conn-fail）に「送れませんでした」と理由・直す入口・取り消す（オフにして送るは無い）',
         v.node.classList.contains('outbox-fix') && v.node.classList.contains('conn-fail') && v.text().includes(tr('chat.delivery.failed'))
           && v.text().includes(connectorsFailMessage(ce('ownDirLogin'), NAME)) && JSON.stringify(names) === JSON.stringify(['fix', 'cancel']),
         JSON.stringify(names));
       t.ok('ログインが無い・切れた: 直す入口は［claude.ai にログイン］で主（btn-primary）・どれも type=button・補足の一文は出さない',
         v.btn('fix').textContent === tr('chat.connectorsFail.fix.login') && v.btn('fix').classList.contains('btn-primary')
-          && v.node.querySelectorAll('button').every(b => b.type === 'button') && v.node.querySelector('.auth-fail-note') === null);
+          && [...v.node.querySelectorAll('button')].every(b => b.type === 'button') && v.node.querySelector('.auth-fail-note') === null);
       t.ok('動きを伝える箇所は role=status（読み上げ）', v.node.querySelector('.acts')?.getAttribute('role') === 'status');
       // ログインし直す → 待つ → 済んだら自動で送る
       v.btn('fix').focus();
@@ -175,7 +136,7 @@ export default async function (t) {
     // 6. 直す入口が無い理由は、［取り消す］だけ（直し方は一文に書く）
     {
       const bad = [];
-      const only = v => JSON.stringify(v.node.querySelectorAll('button').map(b => b.dataset.fix)) === JSON.stringify(['cancel']);
+      const only = v => JSON.stringify([...v.node.querySelectorAll('button')].map(b => b.dataset.fix)) === JSON.stringify(['cancel']);
       for (const k of ['version', 'platform', 'env', 'history', 'ssh', 'ownDirLinks', 'ownDirLinksWindows']) {
         if (!only(mount(k))) bad.push(k);
       }
@@ -185,7 +146,7 @@ export default async function (t) {
     // 6b. Mac でログインが断られた（keychainAuth。キーチェーンのロックか取り消しかを見分けられない）: ［再送する］が主、横に［claude.ai にログインし直す］
     {
       const v = mount('keychainAuth');
-      const names = v.node.querySelectorAll('button').map(b => b.dataset.fix);
+      const names = [...v.node.querySelectorAll('button')].map(b => b.dataset.fix);
       t.ok('Mac でログインが断られた: ［再送する］（主）・［claude.ai にログインし直す］（主でない）・取り消すの順',
         JSON.stringify(names) === JSON.stringify(['fix', 'also', 'cancel']) && v.btn('fix').textContent === tr('chat.connectorsFail.fix.resend')
           && v.btn('fix').classList.contains('btn-primary') && v.btn('also').textContent === tr('chat.connectorsFail.fix.relogin')
@@ -245,8 +206,7 @@ export default async function (t) {
       const v = mount('ownDirLogin');
       v.btn('fix').click();
       await settle();
-      v.node.parentNode.childNodes.splice(v.node.parentNode.childNodes.indexOf(v.node), 1);
-      v.node.parentNode = null;
+      v.node.remove();
       v.ctl.login.resolve('done');
       await settle();
       t.ok('行が画面から外れた後にログインが済んでも、送り直さない（別の描画が受け持つ）', v.calls.resend.length === 0);
@@ -285,7 +245,9 @@ export default async function (t) {
       t.ok('移した項目が無ければ何も出さない', !quiet.includes('projects') && !quiet.includes('claude-usage'), quiet);
     }
   } finally {
-    globalThis.document = saved.document;
-    globalThis.CSS = saved.CSS;
+    for (const root of roots) flushSync(() => root.unmount());
+    await new Promise(resolve => setImmediate(resolve));
+    env.restore();
+    if (savedCss === undefined) delete globalThis.CSS; else globalThis.CSS = savedCss;
   }
 }

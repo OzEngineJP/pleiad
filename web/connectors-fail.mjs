@@ -31,57 +31,50 @@ export function connectorsFailMessage(ce, name = '') {
 
 /**
  * 失敗の行を描く。node は layout が 'outbox' なら発言の下の .outbox-status、'sys' なら会話の失敗の行（.m.sys）。
- * on: { login() → Promise<'done'|'error'|'cancelled'>, resend({ auto }) → Promise<boolean>, cancel()? , spinner() }
+ * on: { login() → Promise<'done'|'error'|'cancelled'>, resend({ auto }) → Promise<boolean>, cancel()? }
  */
 // i18n-dynamic: chat.connectorsFail.fix.
 // i18n-dynamic: chat.connectorsFail.done.
-export function paintConnectorsFailure(node, { ce, name = '', layout = 'outbox', on = {} }) {
+export function paintConnectorsFailure(node, { ce, name = '', layout = 'outbox', present, on = {} }) {
   const key = connectorsFailKey(ce);
   const fix = FIX[key] ?? null;
   const also = FIX_ALSO[key] ?? null;
   const who = name || ce?.accountName || '';
   const cause = connectorsFailMessage(ce, who);
-  const acts = el('div', 'acts');
-  acts.setAttribute('role', 'status');
-  if (layout === 'sys') {
-    node.classList.add('turn-failed', 'auth-fail');
-    const head = el('div');
-    head.append(el('b', null, t('timeline.result.failed')), document.createTextNode(` ${cause}`));
-    node.replaceChildren(head, acts);
-  } else {
-    node.classList.add('outbox-fix', 'conn-fail');
-    node.replaceChildren(el('div', 'fail-head', t('chat.delivery.failed')), el('div', 'fail-cause', cause), acts);
-  }
+  node.classList.add(...(layout === 'sys' ? ['turn-failed', 'auth-fail'] : ['outbox-fix', 'conn-fail']));
+  const host = el('div');
+  host.style.display = 'contents';
+  node.replaceChildren(host);
+  const show = present(host);
   let phase = 'failed';
-  const button = (label, onClick, primary = false, data = '') => {
-    const b = el('button', primary ? 'btn btn-primary' : 'btn', label);
-    b.type = 'button';
-    if (data) b.dataset.fix = data;
-    b.onclick = (e) => { e.stopPropagation(); onClick(b); };
-    return b;
-  };
-  const focusOn = (data) => acts.querySelector(`[data-fix="${data}"]`)?.focus();
-  const hadFocus = () => acts.contains(document.activeElement) || document.activeElement === document.body;
+  let cancelRequested = false;
+  const hadFocus = () => host.contains(document.activeElement) || document.activeElement === document.body;
 
   const paint = (next, { error = '', done = '', focus = '' } = {}) => {
     phase = next;
-    if (next === 'done') { acts.replaceChildren(el('span', 'done', t(`chat.connectorsFail.done.${done}`, { name: who }))); return; }
-    if (next === 'sending') { const s = el('span', 'wait'); s.append(on.spinner?.() ?? el('span'), el('span', null, t('chat.connectorsFail.sending'))); acts.replaceChildren(s); return; }
-    const items = [];
-    if (next === 'waiting') { const s = el('span', 'wait'); s.append(on.spinner?.() ?? el('span'), el('span', null, t('chat.connectorsFail.waiting'))); items.push(s); }
-    if (fix) items.push(button(t(`chat.connectorsFail.fix.${fix}`), () => runFix(), next !== 'waiting', 'fix'));
-    if (also) items.push(button(t(`chat.connectorsFail.fix.${also}`), () => runFix(also, 'also'), false, 'also'));
-    if (on.cancel) items.push(button(t('chat.connectorsFail.cancel'), (b) => { b.disabled = true; on.cancel(); }, false, 'cancel'));
-    acts.replaceChildren(...items);
-    if (error) acts.append(el('span', 'auth-fail-note', error));
-    if (focus) focusOn(focus);
+    cancelRequested = false;
+    render(error, done, focus);
   };
+
+  function render(error, done, focus) {
+    show({ layout, cause, phase, error, focus, cancelled: cancelRequested,
+      done: done ? t(`chat.connectorsFail.done.${done}`, { name: who }) : '',
+      fix: fix && t(`chat.connectorsFail.fix.${fix}`), also: also && t(`chat.connectorsFail.fix.${also}`),
+      onFix: action => void runFix(action === 'also' ? also : fix, action),
+      cancel: on.cancel && (() => {
+        if (cancelRequested) return;
+        cancelRequested = true;
+        render(error, done, '');
+        on.cancel();
+      }),
+    });
+  }
 
   async function resendAfter(done, focusBack) {
     paint('sending');
     let sent = false, error = '';
     try { sent = await on.resend?.({ auto: true }); } catch (e) { error = e?.message ?? ''; }
-    if (!node.isConnected) return;
+    if (!host.isConnected) return;
     if (sent) paint('done', { done });
     else paint('failed', { error: error ? t('chat.connectorsFail.resendFailed', { error }) : '', focus: focusBack });
   }
@@ -92,7 +85,7 @@ export function paintConnectorsFailure(node, { ce, name = '', layout = 'outbox',
     paint('waiting');
     let r;
     try { r = await on.login?.(); } catch { r = 'error'; }
-    if (!node.isConnected || phase !== 'waiting') return;
+    if (!host.isConnected || phase !== 'waiting') return;
     if (r === 'done') await resendAfter(which, back);
     else paint('failed', { error: r === 'error' ? t('chat.connectorsFail.loginFailed') : '', focus: back });
   }

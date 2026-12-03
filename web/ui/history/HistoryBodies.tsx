@@ -6,6 +6,7 @@ import { InterruptionContents, SystemMessage } from './SystemMessage';
 import { BranchTips, type BranchTip } from './BranchTips';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { AuthFailureContents } from './AuthFailure';
+import { ConnectorsFailure, type ConnectorsFailureProps } from './ConnectorsFailure';
 import { SecretRequestContents } from './SecretRequestCard';
 import { TimelineEvent, type TimelineEventData } from './TimelineEvent';
 import { QuestionCardContents } from './QuestionCard';
@@ -345,6 +346,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     auth(target: HTMLElement) {
       const paint = projector(target);
       return (props: ComponentProps<typeof AuthFailureContents>) => paint(<AuthFailureContents {...props} />);
+    },
+    connectorsFailure(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ConnectorsFailureProps) => paint(<ConnectorsFailure {...props} />);
     },
     secretRequest(target: HTMLElement) {
       const paint = projector(target);

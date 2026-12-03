@@ -152,6 +152,7 @@ export function wireHistory() {
   app.connectorLogin = createConnectorLogin({
     get claudeAccounts() { return app.claudeAccounts; }, state: app.state, conversationRequests: app.conversationRequests, resendFailedTurn: app.resendFailedTurn,
     composerError: app.composerError,
+    present: app.historyBodies.connectorsFailure,
   });
 }
 /** 会話の下端に付いていく（本体は web/conversation-view.mjs） */

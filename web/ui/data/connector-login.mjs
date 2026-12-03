@@ -1,5 +1,4 @@
 import { paintConnectorsFailure } from '../../connectors-fail.mjs';
-import { runMark } from '../../arc.mjs';
 
 export function createConnectorLogin(dependencies) {
   const {
@@ -19,7 +18,7 @@ export function createConnectorLogin(dependencies) {
     const name = (accountId && dependencies.claudeAccounts.list().find((a) => a.id === accountId)?.name) || ce?.accountName || '';
     const outbox = layout === 'outbox' || ev?.undelivered === true;
     const b = ev ? state.backends.find((x) => x.id === ev.backend) : null;
-    return paintConnectorsFailure(node, { ce, name, layout, on: {
+    return paintConnectorsFailure(node, { ce, name, layout, present: dependencies.present, on: {
       login: () => new Promise((resolve) => {
         const set = connectorsLogins.get(accountId) ?? new Set();
         set.add(resolve);
@@ -31,7 +30,6 @@ export function createConnectorLogin(dependencies) {
         return resendFailedTurn({ sessionId, messageId, node, auto, pristine, auth: ev?.auth, agent: b?.label ?? '' });
       },
       cancel: outbox ? () => conversationRequests.messageAction(sessionId, messageId, 'cancel').catch((e) => composerError(e.message)) : null,
-      spinner: () => runMark(),
     } });
   }
 
