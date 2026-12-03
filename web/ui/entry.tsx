@@ -66,6 +66,7 @@ import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
 import { GitCommitGraph, type GitCommitGraphProps } from './side-tools/GitCommitGraph';
 import { GitChangeBox, type GitChangeBoxProps } from './side-tools/GitChangeBox';
 import { GitBranch, GitTabs, type GitBranchProps, type GitTabsProps } from './side-tools/GitPanelHeader';
+import { GitPullRequests, type GitPullRequestsProps } from './side-tools/GitPullRequests';
 import { ImageLightbox, type ImageLightboxProps } from './side-tools/ImageLightbox';
 import { WorktreeList, type WorktreeListProps } from './side-tools/WorktreeList';
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
@@ -311,12 +312,14 @@ export const mountGitBranch = (container: HTMLElement, props: GitBranchProps) =>
   mountContent(container, GitBranch, props, true);
 export const mountGitTabs = (container: HTMLElement, props: GitTabsProps) =>
   mountContent(container, GitTabs, props, true);
+export const mountGitPullRequests = (container: HTMLElement, props: GitPullRequestsProps) =>
+  mountContent(container, GitPullRequests, props, true);
 
 export const mountWorktreeList = (container: HTMLElement, props: WorktreeListProps) =>
   mountContent(container, WorktreeList, props);
 
 export const gitPanelViews = {
-  mountGitBranch, mountGitTabs, mountGitCommitGraph, mountGitChangeBox, mountGitDiffView, mountWorktreeList,
+  mountGitBranch, mountGitTabs, mountGitPullRequests, mountGitCommitGraph, mountGitChangeBox, mountGitDiffView, mountWorktreeList,
 };
 
 export const mountContextPlace = (container: HTMLElement, props: ContextPlaceProps) =>

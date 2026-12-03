@@ -3,7 +3,7 @@
   display: contents;
 }
 
-.git-page-tools-slot > .gp-prs {
+.git-page-tools-slot .gp-prs {
   flex-basis: 100%;
 }
 

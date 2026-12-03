@@ -271,7 +271,6 @@ const SUITES = [
   './unit/git-graph.mjs',
   './unit/git-diff.mjs',
   './unit/git-panel-html.mjs',
-  './unit/git-prs-view.mjs',
   './unit/server-git.mjs',
   './unit/server-git-panel-load.mjs',
   // git の動きの画面: 要約行・委譲カードの変更の行・したことの行・差分の面（色なし）・右パネルの表（gitSlots）

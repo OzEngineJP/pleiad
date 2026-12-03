@@ -1,7 +1,8 @@
 export function Glyph({ markup, className }: { markup: string; className?: string }) {
-  // Shared fixed icons contain only paths.
-  return <svg className={`i ${className ?? ''}`} viewBox="0 0 24 24" aria-hidden="true">
-    {Array.from(markup.matchAll(/<path d="([^"]+)"(?: stroke-width="([^"]+)")?/g), ([, path, width]) =>
-      <path key={path} d={path} strokeWidth={width} />)}
+  return <svg className={className ? `i ${className}` : 'i'} viewBox="0 0 24 24" aria-hidden="true">
+    {Array.from(markup.matchAll(/<path d="([^"]+)"(?: stroke-width="([^"]+)")?|<circle cx="([^"]+)" cy="([^"]+)" r="([^"]+)"(?: stroke-dasharray="([^"]+)")?/g),
+      ([, path, width, cx, cy, radius, dash], index) => path
+        ? <path key={index} d={path} strokeWidth={width} />
+        : <circle key={index} cx={cx} cy={cy} r={radius} strokeDasharray={dash} />)}
   </svg>;
 }

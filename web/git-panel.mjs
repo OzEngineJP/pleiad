@@ -100,7 +100,8 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     if (to) { e.preventDefault(); selectTab(to, true); }
   });
   // 頭の PR の行（この会話と、委譲した子の会話の PR）。道具の列のタブの上に置く
-  const prs = createPrsRow({ ask });
+  let prsView;
+  const prs = createPrsRow({ ask, onChange: model => prsView?.update(model) });
   const resize = new ResizeObserver(() => { const w = root.clientWidth >= WIDE_PX; if (w !== wide) { wide = w; if (st.diff) paint(); } });
   resize.observe(root);
 
@@ -158,8 +159,9 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
 
   function drawHeader() {
     if (branchView) { branchView.update(branchProps()); tabView.update(tabsProps()); return; }
-    headerEntry ??= viewsReady().then(({ mountGitBranch, mountGitTabs }) => {
+    headerEntry ??= viewsReady().then(({ mountGitBranch, mountGitTabs, mountGitPullRequests }) => {
       if (signal?.aborted) return;
+      prsView = mountGitPullRequests(prs.element, prs.model());
       branchView = mountGitBranch(title, branchProps());
       tabView = mountGitTabs(tabs, tabsProps());
       if (isOpen()) paintHead();
@@ -758,7 +760,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     opener = element ?? null;
     preview.openPanel({
       key: KEY, title: t('git.panel'), subtitle: '', label: t('git.panel'), element: opener, body: root,
-      head: [{ node: reloadBtn }], toolbar: [prs.el, tabs],
+      head: [{ node: reloadBtn }], toolbar: [prs.element, tabs],
       onClose: () => { disposeContent(); opener?.setAttribute?.('aria-expanded', 'false'); },
     });
     paint();
@@ -794,7 +796,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     disposeContent();
     branchView?.dispose(); tabView?.dispose();
     clearTimeout(noteTimer);
-    leftovers.reset(); prs.reset();
+    leftovers.reset(); prsView?.dispose(); prsView = null; prs.reset();
   }, { once: true });
 
   return {

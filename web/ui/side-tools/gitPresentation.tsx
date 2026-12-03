@@ -3,6 +3,7 @@ import { GitCommitGraph, type GitCommitGraphProps } from './GitCommitGraph';
 import { GitChangeBox, type GitChangeBoxProps } from './GitChangeBox';
 import { GitBranch, GitTabs, type GitBranchProps, type GitTabsProps } from './GitPanelHeader';
 import { WorktreeList, type WorktreeListProps } from './WorktreeList';
+import { GitPullRequests, type GitPullRequestsProps } from './GitPullRequests';
 import { mountContent, type CreateRoot } from './mountContent';
 
 export function createGitPanelViews(createRoot: CreateRoot) {
@@ -16,11 +17,13 @@ export function createGitPanelViews(createRoot: CreateRoot) {
     mountContent(createRoot, container, GitBranch, props, true);
   const mountGitTabs = (container: HTMLElement, props: GitTabsProps) =>
     mountContent(createRoot, container, GitTabs, props, true);
+  const mountGitPullRequests = (container: HTMLElement, props: GitPullRequestsProps) =>
+    mountContent(createRoot, container, GitPullRequests, props, true);
 
   const mountWorktreeList = (container: HTMLElement, props: WorktreeListProps) =>
     mountContent(createRoot, container, WorktreeList, props);
 
   return {
-    mountGitBranch, mountGitTabs, mountGitCommitGraph, mountGitChangeBox, mountGitDiffView, mountWorktreeList,
+    mountGitBranch, mountGitTabs, mountGitPullRequests, mountGitCommitGraph, mountGitChangeBox, mountGitDiffView, mountWorktreeList,
   };
 }
