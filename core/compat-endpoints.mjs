@@ -253,6 +253,20 @@ function storedModels(e) {
 const looksLikeModelError = text => /model/i.test(text);
 
 /**
+ * 応答が「キーではなくモデル」を拒否しているか。error.code が model_not_allowed・model_not_found のような
+ * モデル系、またはモデルが使えない旨の文のとき true。401/403/404 を一律にキー違い・経路違いにしないための判定
+ */
+function rejectsModel(body) {
+  try {
+    const j = JSON.parse(body);
+    const code = String(j?.error?.code ?? j?.error?.type ?? j?.code ?? '');
+    const msg = j?.error?.message ?? j?.message ?? (typeof j?.error === 'string' ? j.error : '') ?? '';
+    if (/model/i.test(code)) return true;
+    return /model/i.test(String(msg)) && /not|unavailable|unknown|invalid|allow|exist|support|denied|found/i.test(String(msg));
+  } catch { return false; }
+}
+
+/**
  * 接続を確かめる。成功は { auth, latencyMs, models, lines }、失敗は CheckError。
  * probeModel は確認のリクエストに入れるモデル（無ければ仮の名前。モデルが無いというエラーでも URL とキーは確かめられる）
  */
@@ -261,28 +275,39 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
   const lines = [];
   const kind = kindOf(agent, preset);
   if (kind === 'anthropic-messages') {
-    const model = probeModel || 'claude-haiku-4-5';
-    const body = { model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] };
     const common = { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' };
     const modes = !key ? ['none'] : authMode === 'auto' ? ['bearer', 'x-api-key'] : [authMode];
+    const modelsHeaders = mode => ({ 'anthropic-version': '2023-06-01', ...authHeaders(mode === 'none' ? 'bearer' : mode, key) });
+    // モデルが決まっていなければ、先に一覧の先頭で確かめる（取れなければ仮の名前）
+    let listed = null;
+    let model = probeModel || '';
+    if (!model) {
+      for (const mode of modes) {
+        listed = await fetchModels(fetchImpl, `${baseUrl}/v1/models?limit=1000`, modelsHeaders(mode), key);
+        if (listed?.ids.length) { model = listed.ids[0]; break; }
+      }
+      model ||= 'claude-haiku-4-5';
+    }
+    const body = { model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] };
     const tried = [];
     for (const mode of modes) {
       const r = await send(fetchImpl, `${baseUrl}/v1/messages`, { headers: { ...common, ...authHeaders(mode === 'none' ? 'bearer' : mode, key) }, body, key });
       tried.push({ mode, r });
-      if (r.status === 401 || r.status === 403) continue;
-      if (r.status === 404 || r.status === 405) {
+      const modelRejected = rejectsModel(r.text);
+      if ((r.status === 401 || r.status === 403) && !modelRejected) continue;
+      if ((r.status === 404 || r.status === 405) && !modelRejected) {
         throw new CheckError(t('compat.check.claudeNotFound', { url: `${baseUrl}/v1/messages`, status: r.status }), { code: 'not-found',
           lines: [t('compat.check.claudeNotFoundHint')] });
       }
       if (r.status >= 500) throw new CheckError(t('compat.check.serverError', { status: r.status }), { lines: [errorText(r.text, key)].filter(Boolean), code: 'server' });
       if (!r.ok) {
         const why = errorText(r.text, key);
-        lines.push(looksLikeModelError(why) && r.status !== 429
+        lines.push((modelRejected || looksLikeModelError(why)) && r.status !== 429
           ? t('compat.check.claudeModelRejected', { model, status: r.status, reason: why ? ': ' + why : '' })
           : why ? t('compat.check.probeStatusWithReason', { status: r.status, reason: why }) : t('compat.check.probeStatus', { status: r.status }));
       }
       const auth = mode;
-      const models = await fetchModels(fetchImpl, `${baseUrl}/v1/models?limit=1000`, { 'anthropic-version': '2023-06-01', ...authHeaders(auth === 'none' ? 'bearer' : auth, key) }, key);
+      const models = listed ?? await fetchModels(fetchImpl, `${baseUrl}/v1/models?limit=1000`, modelsHeaders(auth), key);
       if (!models?.ids.length) lines.push(t('compat.check.noModels'));
       return { auth, latencyMs: r.ms, models: models?.ids ?? [], modelInfo: models?.info ?? {}, lines };
     }
@@ -298,23 +323,32 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
     const auth = !key ? 'none' : authMode;
     const headers = { 'content-type': 'application/json', ...authHeaders(auth, key) };
     const r = await send(fetchImpl, `${baseUrl}/chat/completions`, { headers, body: { model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false }, key });
-    if (r.status === 401 || r.status === 403) throw new CheckError(t('compat.check.badKey'), { code: 'auth', lines: [t('compat.check.reached')] });
-    if (r.status === 404 || r.status === 405) throw new CheckError(t('compat.check.probeStatus', { status: r.status }), { code: 'not-found' });
+    const modelRejected = rejectsModel(r.text);
+    if ((r.status === 401 || r.status === 403) && !modelRejected) throw new CheckError(t('compat.check.badKey'), { code: 'auth', lines: [t('compat.check.reached')] });
+    if ((r.status === 404 || r.status === 405) && !modelRejected) throw new CheckError(t('compat.check.probeStatus', { status: r.status }), { code: 'not-found' });
     if (r.status >= 500) throw new CheckError(t('compat.check.serverError', { status: r.status }), { lines: [errorText(r.text, key)].filter(Boolean), code: 'server' });
-    if (!r.ok) { const why = errorText(r.text, key); lines.push(why ? t('compat.check.probeStatusWithReason', { status: r.status, reason: why }) : t('compat.check.probeStatus', { status: r.status })); }
+    if (!r.ok) {
+      const why = errorText(r.text, key);
+      lines.push((modelRejected || looksLikeModelError(why)) && r.status !== 429
+        ? t('compat.check.codexModelRejected', { model, status: r.status, reason: why ? ': ' + why : '' })
+        : why ? t('compat.check.probeStatusWithReason', { status: r.status, reason: why }) : t('compat.check.probeStatus', { status: r.status }));
+    }
     if (!models?.ids.length) lines.push(t('compat.check.noModels'));
     return { auth, latencyMs: r.ms, models: models?.ids ?? [], modelInfo: models?.info ?? {}, lines };
   }
   // Codex: Responses API
-  const model = probeModel || 'gpt-probe';
   const auth = !key ? 'none' : authMode;
   const headers = { 'content-type': 'application/json', ...authHeaders(auth, key) };
+  // モデルが決まっていなければ、先に一覧の先頭で確かめる（取れなければ仮の名前）
+  const listed = probeModel ? null : await fetchModels(fetchImpl, `${baseUrl}/models`, authHeaders(auth, key), key);
+  const model = probeModel || listed?.ids[0] || 'gpt-probe';
   const r = await send(fetchImpl, `${baseUrl}/responses`, { headers, body: { model, input: 'ping', max_output_tokens: 16, stream: false, store: false }, key });
-  if (r.status === 401 || r.status === 403) {
+  const modelRejected = rejectsModel(r.text);
+  if ((r.status === 401 || r.status === 403) && !modelRejected) {
     // i18n-dynamic: compat.check.codexAuthFailed
     throw new CheckError(t('compat.check.badKey'), { code: 'auth', lines: [t(key ? 'compat.check.codexAuthFailed' : 'compat.check.authFailedNoKey', { status: r.status }), t('compat.check.reached')] });
   }
-  if (r.status === 404 || r.status === 405) {
+  if ((r.status === 404 || r.status === 405) && !modelRejected) {
     // Chat Completions だけの先か見分ける。本文の無い要求なので生成はしない（400 が返れば道はある）
     const chat = await send(fetchImpl, `${baseUrl}/chat/completions`, { headers, body: {}, key }).catch(() => null);
     if (chat && chat.status !== 404 && chat.status !== 405) {
@@ -328,11 +362,11 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
   if (r.status >= 500) throw new CheckError(t('compat.check.serverError', { status: r.status }), { lines: [errorText(r.text, key)].filter(Boolean), code: 'server' });
   if (!r.ok) {
     const why = errorText(r.text, key);
-    lines.push(looksLikeModelError(why) && r.status !== 429
+    lines.push((modelRejected || looksLikeModelError(why)) && r.status !== 429
       ? t('compat.check.codexModelRejected', { model, status: r.status, reason: why ? ': ' + why : '' })
       : why ? t('compat.check.probeStatusWithReason', { status: r.status, reason: why }) : t('compat.check.probeStatus', { status: r.status }));
   }
-  const models = await fetchModels(fetchImpl, `${baseUrl}/models`, authHeaders(auth, key), key);
+  const models = listed ?? await fetchModels(fetchImpl, `${baseUrl}/models`, authHeaders(auth, key), key);
   if (!models?.ids.length) lines.push(t('compat.check.noModels'));
   return { auth, latencyMs: r.ms, models: models?.ids ?? [], modelInfo: models?.info ?? {}, lines };
 }

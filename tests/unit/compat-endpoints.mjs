@@ -4,7 +4,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createCompatEndpoints, claudeCompatEnv, claudeCompatVars, codexCompatThread, codexProviderId, writeClaudeFlagSettings,
+import { createCompatEndpoints, checkEndpoint, claudeCompatEnv, claudeCompatVars, codexCompatThread, codexProviderId, writeClaudeFlagSettings,
   sweepClaudeFlagSettings, normalizeUrl, EndpointError, CheckError, NO_KEY, delegatedEndpoint } from '../../core/compat-endpoints.mjs';
 import { createChatGptConnections, chatGptEndpoint } from '../../core/backends/pleiad-agent-chatgpt.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
@@ -17,6 +17,28 @@ const KEY = 'sk-compat-' + 'k'.repeat(24);
 const OTHER = 'sk-compat-' + 'o'.repeat(24);
 
 async function rejects(fn) { try { await fn(); return null; } catch (e) { return e; } }
+
+// SubQ のような返事をする偽の fetch: GET /models は通るが、知らないモデルの推論の要求は model_not_allowed（既定 403）を返す。
+// accept に無いモデルは postStatus・postBody の返事になる（素の 401 のときは postBody にモデルと無関係なエラーを渡す）
+function fakeCompatFetch(calls, { models = ['subq-savant-1.4', 'subq-savant-latest'], accept = [], postStatus = 403,
+  postBody = m => ({ error: { message: `Model '${m}' is not available.`, type: 'invalid_request_error', code: 'model_not_allowed' } }) } = {}) {
+  return async (url, opts = {}) => {
+    const u = new URL(url);
+    let body = null; try { body = JSON.parse(opts.body); } catch {}
+    const method = opts.method ?? 'GET';
+    calls.push({ method, path: u.pathname + u.search, headers: opts.headers ?? {}, body });
+    const json = (o, s) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json' } });
+    if (method === 'GET' && /\/models$/.test(u.pathname)) {
+      if (!models) return json({ error: { message: 'not found' } }, 404);
+      return json({ object: 'list', data: models.map(id => ({ id, object: 'model' })) });
+    }
+    if (method === 'POST') {
+      if (accept.includes(body?.model)) return json({ id: 'ok' });
+      return json(postBody(body?.model), postStatus);
+    }
+    return json({ error: { message: 'not found' } }, 404);
+  };
+}
 
 export default async function (t) {
   const account = { id: 'fixture-registration', connected: false, planEnabled: true, limited: false, models: [] };
@@ -144,6 +166,33 @@ export default async function (t) {
     api.set({ responses: true, chat: true });
     const codexBad = await rejects(() => eps.check({ ...codexInput, key: OTHER }));
     t.ok('Codex のキー違い', codexBad?.code === 'auth' && !codexBad.lines.join('').includes(OTHER));
+
+    // ---- モデルの拒否と認証の失敗の見分け（SubQ のように知らないモデルに 403 model_not_allowed を返す先）
+    const subqCalls = [];
+    const subq = await checkEndpoint({ agent: 'codex', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
+      { fetchImpl: fakeCompatFetch(subqCalls, { accept: ['subq-savant-1.4'] }) });
+    const subqPost = subqCalls.find(r => r.method === 'POST' && r.path === '/v1/responses');
+    t.ok('Codex はモデルが無ければ一覧の先頭で確かめる', subqPost?.body?.model === 'subq-savant-1.4'
+      && subqCalls[0]?.method === 'GET' && subq.models.includes('subq-savant-latest'));
+    const fbCalls = [];
+    const fb = await checkEndpoint({ agent: 'codex', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
+      { fetchImpl: fakeCompatFetch(fbCalls, { models: null }) });
+    t.ok('仮の名前への 403 model_not_allowed はキー違いにしない', fb.models.length === 0
+      && fb.lines.some(l => l.includes('gpt-probe') && l.includes('受け付けられませんでした')));
+    const e401 = await rejects(() => checkEndpoint({ agent: 'codex', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
+      { fetchImpl: fakeCompatFetch([], { postStatus: 401, postBody: () => ({ error: { message: 'invalid api key' } }) }) }));
+    t.ok('素の 401 は今までどおりキー違い', e401?.code === 'auth');
+    const claudeCalls = [];
+    const cl = await checkEndpoint({ agent: 'claude', preset: 'custom', baseUrl: 'https://subq.example', authMode: 'auto', key: KEY },
+      { fetchImpl: fakeCompatFetch(claudeCalls) });
+    const claudePosts = claudeCalls.filter(r => r.method === 'POST' && r.path === '/v1/messages');
+    t.ok('Claude でモデルを拒否する 403 は別の送り方を試さず成功側', cl.auth === 'bearer' && claudePosts.length === 1
+      && cl.lines.some(l => l.includes('受け付けられませんでした')));
+    const grokCalls2 = [];
+    const gx2 = await checkEndpoint({ agent: 'grok', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
+      { fetchImpl: fakeCompatFetch(grokCalls2) });
+    t.ok('Chat Completions でモデルを拒否する 403 も成功側', gx2.models.includes('subq-savant-1.4')
+      && gx2.lines.some(l => l.includes('受け付けられませんでした')));
 
     // ---- Grok: OpenAI Chat Completions だけ（Anthropic / Responses は選べない）
     const grokInput = { agent: 'grok', name: 'Chat Completions の Grok', preset: 'custom', baseUrl: api.url + '/v1', authMode: 'bearer', key: KEY, roles: { main: 'fake-large' } };
