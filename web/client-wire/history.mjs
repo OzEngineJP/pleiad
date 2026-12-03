@@ -58,7 +58,7 @@ export function wireHistory() {
     taskNoticeNode: app.taskNoticeNode, systemHistoryNode: app.systemHistoryNode, commandMsg: app.commandMsg, paintHeaderUsage: app.paintHeaderUsage, aiMsg: app.aiMsg, isBoundaryTool: app.isBoundaryTool,
   } = createMessageRows({
     activeBackendId: app.activeBackendId, cachedVocabFor: app.cachedVocabFor, capsOf: app.capsOf, changeShellSkip: app.changeShellSkip, get controls() { return app.controls; },
-    get filePreview() { return app.filePreview; }, get goButton() { return app.goButton; }, historyActions: app.historyActions,
+    get filePreview() { return app.filePreview; }, historyActions: app.historyActions,
     historyBodies: app.historyBodies, get isDelegateTool() { return app.isDelegateTool; }, labelOf: app.labelOf,
     openConversation: app.openConversation, openLightbox: app.openLightbox, openWork: app.openWork, retiredHere: app.retiredHere, get routingLogo() { return app.routingLogo; }, setUuid: app.setUuid,
     get shellHistory() { return app.shellHistory; }, state: app.state, get switchRow() { return app.switchRow; }, syncTopbar: app.syncTopbar,

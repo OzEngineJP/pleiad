@@ -2,7 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { ComponentProps, ReactNode } from 'react';
 import { AttachmentListControl, MarkdownBody, ThinkingContents, UserMessageBody } from './MessageBody';
 import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
-import { InterruptionContents, SystemMessage } from './SystemMessage';
+import { InterruptionContents, SystemMessage, TaskResult } from './SystemMessage';
 import { BranchTips, type BranchTip } from './BranchTips';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { AuthFailureContents, AuthResentContents } from './AuthFailure';
@@ -182,6 +182,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
         interruptions.set(target, paint);
       }
       paint(<InterruptionContents {...props} />);
+    },
+    taskResult(target: HTMLElement, props: ComponentProps<typeof TaskResult>, deferred: boolean) {
+      bind(target, deferred)(<TaskResult {...props} />);
     },
     systemMessage(target: HTMLElement, props: ComponentProps<typeof SystemMessage>, deferred: boolean) {
       bind(target, deferred)(<SystemMessage {...props} />);

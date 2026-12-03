@@ -44,7 +44,11 @@ export function createDelegateCards(dependencies) {
   }) : null;
 
   /** 行の右端の値の列（.tc-res / .tn-res）の幅を、重ねた矢印の位置のために宿主へ伝える */
-  const watchValueWidth = (res) => valueWidths?.observe(res);
+  const watchValueWidth = (res) => {
+    if (!valueWidths) return;
+    valueWidths.observe(res);
+    return () => valueWidths.unobserve(res);
+  };
 
   /**
    * 委譲のカードに、子の会話へ移る矢印を足す。押すとバックグラウンドのダイアログでその子を選んだ状態になる。

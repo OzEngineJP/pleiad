@@ -284,7 +284,7 @@
 .m.sys.task-notice .sys-fold>summary:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
 .m.sys.task-notice .state-mark{align-self:center}
 .tn-verb{flex:none;min-width:3.4em;display:inline-flex;align-items:center;font-size:var(--fs-xs)}
-.m.sys.task-notice .row-be{align-self:center}
+.m.sys.task-notice .support-host{display:inline-flex;flex:none;align-self:center}
 .tn-title{flex:0 1 auto;min-width:0;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tn-res{flex:none;margin-left:auto;display:inline-flex;align-items:center;gap:6px;align-self:center;font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
 .tn-res .t{margin-left:0}

@@ -1,7 +1,7 @@
 // 走っている印（docs/design-system.md §6）。形はここで作り、動きは CSS に任せる。
 // display:none の祖先の中では描画されず、document.hidden の間はアニメーションを一時停止する。
 import { svgEl } from "./dom.mjs";
-import { ARC_CENTER, ARC_PATH } from './run-arc-path.mjs';
+import { ARC_CENTER, ARC_PATH, STILL_PATHS } from './run-arc-path.mjs';
 export { ARC_PATH };
 
 // 裏で待っている印。点は最大 3 個、半径 4.6 の軌道を回る。
@@ -54,12 +54,6 @@ export function satMark(n, title) {
 //   fail: ✕。ツールカードの「✕ 失敗」と同じ語彙。弧の半径 5 に収まる 3.5〜10.5
 //   stop: 短い横線。止めた・途中で終わった
 // 動かないので「走っているときだけ DOM に置く」（§6）の対象ではない。
-const STILL_PATHS = {
-  done: "M2.8 7.6 5.2 10 11.2 4",
-  fail: "M3.5 3.5 10.5 10.5M10.5 3.5 3.5 10.5",
-  stop: "M4 7h6",
-};
-
 /** 静止した状態の印を 1 つ作る。shape は done / fail / stop。label は読み上げと title に使う */
 export function stillMark(shape, label) {
   const span = document.createElement("span");

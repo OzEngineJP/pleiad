@@ -1,4 +1,4 @@
-import { el, chevron } from '../dom.mjs';
+import { el } from '../dom.mjs';
 import { backendLogo } from '../side.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { interruptLineText } from '../interrupt.mjs';
@@ -10,8 +10,6 @@ import { copyPathText } from '../file-actions.mjs';
 import { parseSettingNotices, parseTaskNotice } from '../task-notice.mjs';
 import { shellFailed } from '../system-messages.mjs';
 import { backgroundTitle } from '../background-model.mjs';
-import { stillMark } from '../arc.mjs';
-import { plainTextHtml } from '../render.mjs';
 
 export function createMessageRows(dependencies) {
   const {
@@ -173,28 +171,15 @@ export function createMessageRows(dependencies) {
     const backend = task?.backend || notice.backend;
     const failed = notice.status === 'failed';
     const resultName = t('chat.sys.taskResultState', { state: dependencies.TASK_STATUS[notice.status] ?? notice.status });
-    const mark = stillMark(notice.status === 'completed' ? 'done' : failed ? 'fail' : 'stop', resultName);
     const m = el('div', 'm sys task-notice' + (failed ? ' failed' : ''));
-    const d = el('details', 'sys-fold');
-    const s = el('summary');
-    s.setAttribute('aria-label', `${resultName}: ${title}`);
-    const verb = el('span', 'tn-verb');
-    verb.append(mark);
-    const res = el('span', 'tn-res');
-    res.append(el('span', 'tc-go-slot'));   // 行の外に重ねた矢印（.tc-go）の場所
-    if (at) res.append(el('span', 't', at));
     const logo = backend ? dependencies.routingLogo(backend) : null;
     logo?.setAttribute('aria-hidden', 'true');
-    s.append(verb, ...(logo ? [logo] : []), el('span', 'tn-title', title), res, chevron());
-    dependencies.watchValueWidth(res);
-    // 字は書いたとおり。URL だけリンクにする（sysFold と同じ。パスは字のまま）
-    const linked = (source) => { const box = el('div', 'sys-body'); box.innerHTML = plainTextHtml(source, { paths: false }); return box; };
-    const body = linked(notice.result || text);
-    const full = el('details', 'tc-fold tc-json');
-    full.append(el('summary', null, t('chat.sys.taskFull')), linked(text));
-    d.append(s, body, full);
-    m.append(d);
-    if (task) m.append(dependencies.goButton(t('timeline.delegate.openChild'), () => openWork(`t:${task.taskId}`)));
+    historyBodies.taskResult(m, {
+      shape: notice.status === 'completed' ? 'done' : failed ? 'fail' : 'stop',
+      label: resultName, title, logo, at, result: notice.result || text, full: text,
+      observe: dependencies.watchValueWidth,
+      open: task ? () => openWork(`t:${task.taskId}`) : undefined,
+    }, deferred);
     return m;
   }
 

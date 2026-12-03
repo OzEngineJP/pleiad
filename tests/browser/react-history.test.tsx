@@ -50,6 +50,46 @@ import { revealFold } from '../../web/fold.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
+test('a task notice projects the result, full notice, and child action into the history row', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const history = createHistoryBodies(host, () => createRoot(document.createDocumentFragment()));
+  const open = vi.fn();
+  const unobserve = vi.fn();
+  const observe = vi.fn(() => unobserve);
+  const logo = document.createElement('span');
+  logo.textContent = 'Claude';
+  const { systemHistoryNode } = createMessageRows({
+    historyBodies: history, taskById: () => ({ taskId: 'ply-task-aaaa', title: 'Shared task' }),
+    TASK_STATUS: { failed: 'Failed' }, routingLogo: () => logo, watchValueWidth: observe, openWork: open,
+  });
+  const full = [
+    '[Pleiad task completion notice / ply-task-aaaa]', 'Backend: claude', 'Status: failed', 'Task: Diagnose it',
+    "Result (the child agent's report):", 'See https://example.test/notes.',
+    'Continue the work needed for the original request.',
+  ].join('\n');
+  const row = systemHistoryNode({ internalTaskNotice: true, text: full, at: new Date().toISOString() }, true);
+  act(() => {
+    host.append(row);
+    history.commit();
+  });
+  expect(row.classList.contains('failed')).toBe(true);
+  expect(logo.getAttribute('aria-hidden')).toBe('true');
+  const summary = row.querySelector('summary');
+  expect(summary.getAttribute('aria-label')).toContain('Shared task');
+  fireEvent.click(summary);
+  expect(summary.parentElement.open).toBe(true);
+  expect(within(row.querySelector('.sys-fold > .sys-body')).getByRole('link').getAttribute('href')).toBe('https://example.test/notes');
+  expect(row.querySelector('.tc-json .sys-body').textContent).toContain('Diagnose it');
+  fireEvent.click(within(row).getByRole('button', { name: t('timeline.delegate.openChild') }));
+  expect(open).toHaveBeenCalledWith('t:ply-task-aaaa');
+  expect(observe).toHaveBeenCalledWith(row.querySelector('.tn-res'));
+  await act(async () => row.remove());
+  expect(unobserve).toHaveBeenCalledTimes(1);
+  history.dispose();
+  host.remove();
+});
+
 test('the editing band keeps focus during draft changes and restores the original draft after cancellation', async () => {
   const view = render(<form><div className="cbox"><div className="crow">
     <textarea /><button type="button">Send</button>
