@@ -40,7 +40,7 @@ export default function (t) {
   if (missing.length) return;
 
   const V = lint(readFiles([...FILES, ...sourceFiles(WEB(""), p => /\.(mjs|ts|tsx)$/.test(p)),
-    ...sourceFiles(WEB("ui"), p => p.endsWith('.css'))]), { strict: true });
+    ...["ui", "controls"].flatMap(dir => sourceFiles(WEB(dir), p => p.endsWith('.css')))]), { strict: true });
   const byRule = {};
   for (const v of V) byRule[v.rule] = (byRule[v.rule] ?? 0) + 1;
   for (const v of V.slice(0, 30)) t.note(`${path.relative(ROOT, v.file)}:${v.line}  [${v.rule}]  ${v.message}`);

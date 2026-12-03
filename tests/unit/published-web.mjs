@@ -52,18 +52,22 @@ export default async function (t) {
 
   // 生の web/*.mjs が ./ui/… で読むものは、全部が例外の中（無ければ、普通のホストで 404 になって画面が起動しない）
   const unlisted = [];
+  const outsideWeb = [];
   const reads = [];
   for (const rel of rawServedModules()) {
     // 型だけの参照（JSDoc の import('./ui/…')）は実行時に読まないので、コメントを外して数える
     const source = fs.readFileSync(path.join(WEB, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     for (const m of source.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]*)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)/g)) {
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1] ?? m[2]));
+      if (target.startsWith('../')) outsideWeb.push(`${rel} → ${target}`);
       if (!/^ui\//.test(target)) continue;
       reads.push(`${rel} → ${target}`);
       if (!publishedWebFile(target)) unlisted.push(`${rel} → ${target}`);
     }
   }
   t.ok('web/ の生の .mjs が ui/ から読むものは、全部配る範囲の中', reads.length >= SERVED_UI_MODULES.length && unlisted.length === 0, unlisted.join('\n') || String(reads.length));
+
+  t.ok('web/ の生の .mjs が web/ の外を実行時に読まない', outsideWeb.length === 0, outsideWeb.join('\n'));
 
   // サーバー側（core・desktop・bin）が web/ui/ の生のファイルを直接 import するなら、それも例外の中（無ければ、配布物でサーバーが起動前に落ちる）
   const serverReads = [];

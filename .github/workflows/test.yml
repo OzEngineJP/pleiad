@@ -137,6 +137,7 @@ jobs:
           PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: npm run build:web
       - run: node tests/browser/react-stage1-drafts.mjs
+      - run: node tests/browser/checkbox.mjs
       - run: node tests/browser/sidebar-rail.mjs
       - run: node tests/browser/plus-host-language.mjs
       - name: Open a conversation

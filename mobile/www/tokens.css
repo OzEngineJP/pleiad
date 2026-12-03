@@ -11,7 +11,7 @@
 
    色の族は 4 つだけ。族の名前が用途を縛る（lint-design.mjs が機械的に見る）。
      --surface-*  面。無彩色〜青みグレーの階調のみ。彩度（OKLCH の C）が 0.015 未満であること
-     --fill-*     有彩色の面。主要操作（送信・許可・回答）のボタン専用。文字は必ず --on-fill
+     --fill-*     有彩色の面。主要操作（送信・許可・回答）と選択操作の印に使う。文字は必ず --on-fill
      --ink-*      文字。本文・強い・弱い・青 の 4 種と、差し色の --ink-mark
      --line-*     線。会話の筋・枝・フォーカスの輪・光の走り。枠線には使わない
    「薄い色地 + 同系の濃い文字」の札は、面が無彩色しか無いので作れない。
@@ -43,10 +43,12 @@
   --ink-console:#dfe1ee;      /* 端末面の上の本文。明暗テーマ共通 */
   --ink-console-weak:#8f95b0; /* 端末面の上のプロンプト・補足。明暗テーマ共通 */
 
-  /* -- 塗り（fill）。唯一の有彩色の面。主要操作にだけ使う。文字は --on-fill 固定 -- */
+  /* -- 塗り（fill）。主要操作と選択操作の印に使う。文字と記号は --on-fill 固定 -- */
   --fill-primary:#3a499e;     /* 送信・許可・回答する */
   --fill-primary-hover:#2f3c86;
   --fill-off:#8189b3;         /* スイッチのオフのトラック。面（--surface-1・--surface-paper）に対して明暗どちらでも 3:1 以上で、オン（--fill-primary）より明るい */
+  --fill-checkbox-off:#7079a5; /* 未選択の四角 */
+  --fill-checkbox-on:var(--fill-primary); /* 選択と一部選択の四角 */
   --on-fill:#f4f5ff;          /* 塗りの上に乗る文字・アイコン。ほぼ白 */
 
   /* -- 文字（ink）。濃い青が本文。「青い線と文字」を地に置く -- */
@@ -159,6 +161,7 @@
     --surface-veil:rgba(0,0,0,.55);
     --surface-thumb:#35373f;--surface-thumb-hover:#4a4c54;
     --fill-primary:#5665cd;--fill-primary-hover:#6573d6;--fill-off:#8a91b8;--on-fill:#f4f5ff;
+    --fill-checkbox-off:var(--fill-off);--fill-checkbox-on:var(--fill-primary-hover);
     --ink:#dfe3f2;--ink-strong:#f4f6ff;--ink-weak:#8a91b8;--ink-blue:#9eabde;--ink-mark:#e07ab8;--ink-danger:#f28b98;
     --bc1:#6f9bf0;--bc2:#f0a060;--bc3:#5cc495;--bc4:#ec8cc0;--bc5:#b08cf0;--bc6:#e8c04a;--bc7:#52c4d0;--bc8:#f07c84;
     --tag-default:#5a5e70;--tag-gray:#8a91a8;--tag-brown:#b8906f;--tag-orange:#e89a52;--tag-yellow:#dcbb4a;--tag-green:#5cc08e;--tag-blue:#6fa0e8;--tag-purple:#a985e6;--tag-pink:#e48bbd;--tag-red:#ec7b7b;
@@ -182,6 +185,7 @@
   --surface-veil:rgba(0,0,0,.55);
   --surface-thumb:#35373f;--surface-thumb-hover:#4a4c54;
   --fill-primary:#5665cd;--fill-primary-hover:#6573d6;--fill-off:#8a91b8;--on-fill:#f4f5ff;
+  --fill-checkbox-off:var(--fill-off);--fill-checkbox-on:var(--fill-primary-hover);
   --ink:#dfe3f2;--ink-strong:#f4f6ff;--ink-weak:#8a91b8;--ink-blue:#9eabde;--ink-mark:#e07ab8;--ink-danger:#f28b98;
   --bc1:#6f9bf0;--bc2:#f0a060;--bc3:#5cc495;--bc4:#ec8cc0;--bc5:#b08cf0;--bc6:#e8c04a;--bc7:#52c4d0;--bc8:#f07c84;
   --tag-default:#5a5e70;--tag-gray:#8a91a8;--tag-brown:#b8906f;--tag-orange:#e89a52;--tag-yellow:#dcbb4a;--tag-green:#5cc08e;--tag-blue:#6fa0e8;--tag-purple:#a985e6;--tag-pink:#e48bbd;--tag-red:#ec7b7b;

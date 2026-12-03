@@ -6,11 +6,15 @@ import { Linter } from 'eslint';
 import react from 'eslint-plugin-react';
 import ts from 'typescript';
 import parser from '@typescript-eslint/parser';
+import { webUiFindings } from '../lib/react-ui-inventory.mjs';
 
 export const name = 'react-ui-lint';
 export const title = 'React の部品は共通部品と画面のデータ層を使う';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const baselinePath = 'tests/fixtures/react-ui-baseline.json';
+const inventoryPath = 'docs/migrations/react/legacy-dom-inventory.md';
+const authored = file => /\.(?:[cm]?[jt]sx?|html)$/.test(file) &&
+  !/^web\/(generated|vendor|locales)\//.test(file);
 const controls = ['button', 'input', 'select', 'textarea', 'dialog'];
 const sharedRoles = ['menu', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'tablist', 'tab', 'tabpanel', 'dialog', 'alertdialog'];
 const transport = /(^|\/)(transport|client|browser-view|browser-wire|bulk-replies)(\.[cm]?[jt]sx?)?(?:[?#].*)?$/;
@@ -58,9 +62,9 @@ const screenRules = {
 
 function webSources(directory) {
   return readdirSync(path.join(directory, 'web'), { recursive: true, withFileTypes: true })
-    .filter(item => item.isFile() && /\.(mjs|cjs|js|tsx?|jsx)$/.test(item.name))
+    .filter(item => item.isFile())
     .map(item => path.relative(directory, path.join(item.parentPath, item.name)).replaceAll('\\', '/'))
-    .filter(file => !/^web\/(generated|vendor)\//.test(file)).sort();
+    .filter(authored).sort();
 }
 
 function inventory(files, read) {
@@ -86,13 +90,76 @@ function inventory(files, read) {
   return { counts: Object.fromEntries(Object.entries(counts).sort()), callSites, callFiles };
 }
 
-function metric(files, read) {
-  return { clientLines: read('web/client.mjs').trimEnd().split(/\r?\n/).length, ...inventory(files, read) };
+function metric(files, read, retained) {
+  return {
+    clientLines: read('web/client.mjs').trimEnd().split(/\r?\n/).length,
+    ...inventory(files.filter(file => !file.endsWith('.html')), read),
+    webCounts: webInventory(files, read, retained),
+  };
 }
 const read = file => readFileSync(path.join(root, file), 'utf8');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 
+
+function retainedPaths(document) {
+  const section = /^## 残す\r?\n([\s\S]*?)(?=^## )/m.exec(document)?.[1];
+  if (!section) throw new Error('Missing retained DOM inventory section');
+  return new Set([...section.matchAll(/^\| \x60(web\/[^\x60]+)\x60 \| \S.* \|\r?$/gm)].map(row => row[1]));
+}
+
+function webInventory(files, read, retained) {
+  const counts = {};
+  for (const file of files) {
+    for (const [kind, count] of Object.entries(webUiFindings(file, read(file), retained.has(file)))) {
+      counts[file + ' ' + kind] = count;
+    }
+  }
+  return Object.fromEntries(Object.entries(counts).sort());
+}
+
+// Measure the comparison revision with this detector when introducing the inventory.
+function comparisonInventory(ref, retained) {
+  const files = git('ls-tree', '-r', '--name-only', ref, 'web').trim().split(/\r?\n/).filter(authored);
+  const blobs = execFileSync('git', ['cat-file', '--batch'], {
+    cwd: root, input: files.map(file => ref + ':' + file + '\n').join(''), maxBuffer: 32 * 1024 * 1024,
+  });
+  let offset = 0;
+  return webInventory(files, file => {
+    const end = blobs.indexOf(10, offset);
+    const header = /^[a-f\d]+ blob (\d+)$/.exec(blobs.toString('ascii', offset, end));
+    if (!header) throw new Error('Missing source at ' + ref + ': ' + file);
+    offset = end + 1 + Number(header[1]) + 1;
+    return blobs.toString('utf8', end + 1, offset - 1);
+  }, retained);
+}
+
+function checkDetector(t) {
+  const cases = [
+    ['good.tsx', "// document.querySelector('x');\nconst el = value => value; el('button'); <Checkbox checked />;", {}],
+    ['bad.tsx', '<><input type="checkbox"/><Button role="switch"/><textarea/></>;',
+      { 'control input': 1, 'control checkbox': 1, 'control switch': 1, 'control textarea': 1 }],
+    ['aliases.tsx', "import { el as make } from './dom.mjs'; import { Input as Field } from './Controls';" +
+        "const build = make; build('button'); <Field type={multi ? 'checkbox' : 'radio'}/>;" +
+        "const run = ctx['cmd']; const { cmd: send } = deps; node.querySelector('div');",
+      { 'dom el': 1, 'control button': 1, 'control checkbox': 1, 'control radio': 1, 'command injected': 2, 'dom querySelector': 1 }],
+    ['template.mjs', 'const html = \x60<template><input type="$' + "{multi ? 'checkbox' : 'radio'}" + '"><select></select></template>\x60;',
+      { 'control input': 1, 'control checkbox': 1, 'control radio': 1, 'control select': 1 }],
+    ['page.html', '<!-- <input> --><button role="switch">Go</button><script>document.body.replaceChildren()</script>',
+      { 'control button': 1, 'control switch': 1, 'dom replaceChildren': 1, 'dom document.body': 1 }],
+    ['input.mjs', "const input = doc['createElement']('input'); input.type = 'checkbox';",
+      { 'dom createElement': 1, 'control input': 1, 'control checkbox': 1 }],
+    ['retained.mjs', "document.body.innerHTML = '<input>'; ctx.cmd();",
+      { 'control input': 1, 'command injected': 1 }, true],
+  ];
+  const sorted = value => JSON.stringify(Object.entries(value).sort());
+  for (const [file, source, expected, retained] of cases) {
+    const actual = webUiFindings('web/' + file, source, retained);
+    t.ok('検出器の試験 ' + file, sorted(actual) === sorted(expected), JSON.stringify(actual));
+  }
+}
+
 export default function (t) {
+  checkDetector(t);
   const files = webSources(root);
   const linter = new Linter({ cwd: root });
   const problems = [];
@@ -120,7 +187,12 @@ export default function (t) {
   t.ok('共通の Select は ui-select の面を付ける', /'ui-select'/.test(read('web/ui/components/Input.tsx')) &&
     /\.ui-select::picker\(select\)/.test(read('web/style.css')));
   const before = JSON.parse(read(baselinePath));
-  const after = metric(files, read);
+  const retained = retainedPaths(read(inventoryPath));
+  const after = metric(files, read, retained);
+  const webDifferences = [...new Set([...Object.keys(before.webCounts), ...Object.keys(after.webCounts)])]
+    .filter(key => before.webCounts[key] !== after.webCounts[key])
+    .map(key => key + ' (' + (before.webCounts[key] ?? 0) + ' → ' + (after.webCounts[key] ?? 0) + ')');
+  t.ok('web 全体の基準に現存する箇所だけを記録する', webDifferences.length === 0, webDifferences.join('\n'));
   const differences = [...new Set([...Object.keys(before.counts), ...Object.keys(after.counts)])]
     .filter(key => before.counts[key] !== after.counts[key])
     .map(key => `${key} (${before.counts[key] ?? 0} → ${after.counts[key] ?? 0})`);
@@ -134,6 +206,13 @@ export default function (t) {
     const comparison = git('ls-tree', '--name-only', ref, baselinePath).trim();
     if (comparison) {
       const previous = JSON.parse(git('show', `${ref}:${baselinePath}`));
+      const previousRetained = git('ls-tree', '--name-only', ref, inventoryPath).trim()
+        ? retainedPaths(git('show', `${ref}:${inventoryPath}`)) : retained;
+      const previousWeb = previous.webCounts ?? comparisonInventory(ref, previousRetained);
+      const grewWeb = Object.keys(before.webCounts).filter(key => before.webCounts[key] > (previousWeb[key] ?? 0));
+      const addedRetained = [...retained].filter(file => !previousRetained.has(file));
+      t.ok('web 全体の違反と DOM 操作の許可一覧は削減だけ',
+        grewWeb.length === 0 && addedRetained.length === 0, [...grewWeb, ...addedRetained].join('\n'));
       const grew = Object.keys(before.counts).filter(key => before.counts[key] > (previous.counts[key] ?? 0));
       const raisedCaps = ['clientLines', 'callSites', 'callFiles'].filter(key => before[key] > previous[key]);
       t.ok('既存違反の基準は削減のみ', grew.length === 0 && raisedCaps.length === 0, [...grew, ...raisedCaps].join('\n'));
@@ -143,11 +222,11 @@ export default function (t) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const ref = process.argv[2];
-  const current = metric(webSources(root), read);
+  const current = metric(webSources(root), read, retainedPaths(read(inventoryPath)));
   if (!ref) console.log(JSON.stringify(current, null, 2));
   else {
     // Keep the original caps while recording precisely the remaining exceptions.
     const caps = JSON.parse(read(baselinePath));
-    console.log(JSON.stringify({ ...caps, counts: current.counts }, null, 2));
+    console.log(JSON.stringify({ ...caps, counts: current.counts, webCounts: current.webCounts }, null, 2));
   }
 }
