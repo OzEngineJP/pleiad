@@ -4,11 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { lang, setLanguage, t as tr, fmt } from '../../web/i18n.mjs';
 import { currentLocale, setLocale, t as serverT } from '../../core/i18n.mjs';
-import { N } from '../lib/dom-stub.mjs';
+import { withUsageSettings } from '../lib/usage-settings-view.mjs';
 // 名前空間で読む（直す前の版で 1 つの名前が無くても、ほかの場面の判定を出す）
 import * as usage from '../../core/usage.mjs';
 import * as claudeUsage from '../../core/backends/claude-usage.mjs';
-import * as webUsage from '../../web/usage.mjs';
 import * as headerUsage from '../../web/header-usage.mjs';
 
 export const name = 'usage-failures';
@@ -162,19 +161,15 @@ async function japaneseCases(t, tmp) {
 
   await check(t, '設定の「使用量」に再ログインの文と「claude.ai にログインし直す」のボタンが出る。ヘッダーの札は認可待ち', async () => {
     assert.ok(quota?.accounts, '前の場面の結果');
-    const els = new Map();
-    const $ = id => els.get(id) ?? (els.set(id, new N('div')), els.get(id));
     const logins = [];
-    webUsage.setupUsage({ $, cmd: async () => ({ label: 'Claude', quota, local: { error: 'なし' } }),
-      getBackends: () => [{ id: 'claude', label: 'Claude' }], page: () => {}, isOpen: () => true, onUsageLogin: id => logins.push(id) });
-    $('usageTab').onclick();
-    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
-    const root = $('usageCards');
-    assert.ok(root.shown.includes(relogin), root.shown);
-    assert.ok(root.shown.includes(reauthNeeded));
-    const buttons = root.querySelectorAll('button').filter(b => b.textContent === tr('accounts.redoUsage'));
-    assert.equal(buttons.length, 2, '登録した 2 つのアカウントにだけボタン');
-    buttons[0].onclick();
+    await withUsageSettings({ backend: 'claude', label: 'Claude', cmd: async () => ({ label: 'Claude', quota, local: { error: 'なし' } }),
+      onUsageLogin: id => logins.push(id) }, ({ cards }) => {
+      assert.ok(cards.textContent.includes(relogin), cards.textContent);
+      assert.ok(cards.textContent.includes(reauthNeeded));
+      const buttons = [...cards.querySelectorAll('button')].filter(b => b.textContent === tr('accounts.redoUsage'));
+      assert.equal(buttons.length, 2, '登録した 2 つのアカウントにだけボタン');
+      buttons[0].click();
+    });
     assert.deepEqual(logins, ['acct-aaaaaaaaaaaa']);
     assert.equal(headerUsage.needsAuth(quota.accounts[0]), true);
     assert.equal(headerUsage.chipState(headerUsage.quotaOf(quota, '')).kind, 'auth');
@@ -196,19 +191,15 @@ async function japaneseCases(t, tmp) {
     const note = tr('usage.staleValue', { when: fmt.relative(failed.staleSince) });
     assert.match(note, /5分前/);
     // 設定の「使用量」に出る
-    const els = new Map();
-    const $ = id => els.get(id) ?? (els.set(id, new N('div')), els.get(id));
-    webUsage.setupUsage({ $, cmd: async () => ({ label: 'Codex', quota: failed, local: { error: 'なし' } }),
-      getBackends: () => [{ id: 'codex', label: 'Codex' }], page: () => {}, isOpen: () => true });
-    $('usageTab').onclick();
-    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
-    const shown = $('usageCards').shown;
+    const showQuota = quota => withUsageSettings({ backend: 'codex', label: 'Codex',
+      cmd: async () => ({ label: 'Codex', quota, local: { error: 'なし' } }) }, ({ cards }) => cards.textContent);
+    const shown = await showQuota(failed);
     assert.match(shown, /40%/);
     assert.ok(!shown.includes(note) && !shown.includes(failed.message), shown);
-    const old = new N('div'), staleSince = Date.now() - 16 * MIN;
-    webUsage.renderQuota(old, { ...failed, staleSince });
-    assert.ok(old.shown.includes(tr('usage.staleValue', { when: fmt.relative(staleSince) })), old.shown);
-    assert.ok(old.shown.includes(failed.message), old.shown);
+    const staleSince = Date.now() - 16 * MIN;
+    const old = await showQuota({ ...failed, staleSince });
+    assert.ok(old.includes(tr('usage.staleValue', { when: fmt.relative(staleSince) })), old);
+    assert.ok(old.includes(failed.message), old);
     // ply_usage にも理由と何分前か
     const compact = usage.compactQuota(failed, now);
     assert.equal(compact.reason, 'rate-limited'); assert.equal(compact.staleMinutes, 5);
@@ -218,9 +209,7 @@ async function japaneseCases(t, tmp) {
     const none = await fresh.refresh('codex', async () => { throw new Error('boom'); });
     assert.deepEqual(none.windows, []); assert.equal(none.staleSince, undefined); assert.equal(none.reason, 'error');
     assert.ok(none.message);
-    const firstFailure = new N('div');
-    webUsage.renderQuota(firstFailure, none);
-    assert.ok(firstFailure.shown.includes(none.message));
+    assert.ok((await showQuota(none)).includes(none.message));
   });
 
   await check(t, 'アカウントの行ごと: 読めなかった行だけ前回の値を残し、ほかの行は新しい値。ply_usage の行に reason と staleSince', async () => {
@@ -321,13 +310,10 @@ async function japaneseCases(t, tmp) {
 
   await check(t, '設定の「使用量」の読み直しボタンは間隔を待たずに読み直す（delegation.usageRefresh）。タブを開くのは今までどおり', async () => {
     const sent = [];
-    const els = new Map();
-    const $ = id => els.get(id) ?? (els.set(id, new N('div')), els.get(id));
     const cmd = async (command, args) => { sent.push([command, args]); return { label: 'Codex', quota: { windows: [week(1)] }, local: { error: 'なし' } }; };
-    webUsage.setupUsage({ $, cmd, getBackends: () => [{ id: 'codex', label: 'Codex' }], page: () => {}, isOpen: () => true });
-    const tick = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
-    $('usageTab').onclick(); await tick();
-    $('refreshUsage').onclick(); await tick();
+    await withUsageSettings({ backend: 'codex', label: 'Codex', cmd }, async ({ refresh, tick }) => {
+      refresh.click(); await tick();
+    });
     assert.deepEqual(sent, [['providerUsage', { backend: 'codex' }], ['invoke', { op: 'delegation.usageRefresh', args: { backend: 'codex' } }]]);
   });
 }

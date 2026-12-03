@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { lang, setLanguage } from '../../web/i18n.mjs';
-import { N } from '../lib/dom-stub.mjs';
-import { carryQuota, createUsageSource, setupUsage } from '../../web/usage.mjs';
+import { withUsageSettings } from '../lib/usage-settings-view.mjs';
+import { carryQuota, createUsageSource } from '../../web/usage.mjs';
 import { chipState, quotaOf } from '../../web/header-usage.mjs';
 
 export const name = 'usage-carry';
@@ -89,33 +89,19 @@ async function japaneseCases(t) {
   t.ok('createUsageSource が引き継ぎ、onResult と load の両方に同じ値を返す', true);
 
   // 設定の「使用量」: 取り直しの間も前の表示を残し、取れてから差し替える
-  const els = new Map();
-  const $ = id => els.get(id) ?? (els.set(id, new N('div')), els.get(id));
-  $('usagePanel').hidden = false;
-  const handlers = {};
-  const savedWindow = globalThis.window;
-  globalThis.window = {
-    addEventListener: (type, fn) => { handlers[type] = fn; },
-    removeEventListener: (type, fn) => { if (handlers[type] === fn) delete handlers[type]; },
-  };
-  try {
-    let release, calls = 0, mode = 'ok';
-    const result = used => ({ label: 'Codex', quota: { plan: 'plus', windows: [win('5時間', used)], checkedAt: new Date().toISOString() },
-      local: { error: 'なし' } });
-    const cmd = () => { calls++; return new Promise((resolve, reject) => { release = () => mode === 'ok' ? resolve(result(40 + calls)) : reject(new Error('down')); }); };
-    setupUsage({ $, cmd, getBackends: () => [{ id: 'codex', label: 'Codex' }], page: () => {}, isOpen: () => true });
-    const tick = () => new Promise(resolve => setImmediate(resolve));
-    const root = $('usageCards');
-    const text = () => root.shown;
-
-    $('usageTab').onclick(); await tick();
+  let release, calls = 0, mode = 'ok';
+  const result = used => ({ label: 'Codex', quota: { plan: 'plus', windows: [win('5時間', used)], checkedAt: new Date().toISOString() },
+    local: { error: 'なし' } });
+  const cmd = () => { calls++; return new Promise((resolve, reject) => { release = () => mode === 'ok' ? resolve(result(40 + calls)) : reject(new Error('down')); }); };
+  await withUsageSettings({ cmd, backend: 'codex', label: 'Codex' }, async ({ cards: root, refresh, tick }) => {
+    const text = () => root.textContent;
     assert.match(text(), /取得中/, '初回だけ「取得中…」');
     release(); await tick(); await tick();
     const card = root.children[0];
     assert.match(text(), /41/);
     assert.equal(root.querySelectorAll('.usage-window').length, 1);
 
-    $('refreshUsage').onclick(); await tick();
+    refresh.click(); await tick();
     assert.equal(root.children[0], card, '同じカードのまま');
     assert.equal(root.querySelectorAll('.usage-window').length, 1, '取り直しの間も前の表示を残す');
     assert.doesNotMatch(text(), /取得中/);
@@ -124,12 +110,11 @@ async function japaneseCases(t) {
     assert.equal(root.children.length, 1);
 
     mode = 'fail';
-    $('refreshUsage').onclick(); await tick();
+    refresh.click(); await tick();
     release(); await tick(); await tick();
     assert.equal(root.querySelectorAll('.usage-window').length, 1, '取れなかったときも前の表示を残す');
     assert.match(text(), /42/);
-    assert.equal($('refreshUsage').disabled, false);
-    handlers.pagehide?.();
+    assert.equal(refresh.disabled, false);
     t.ok('設定の「使用量」は取り直しの間も前の表示を残し、取れてから差し替える（失敗でも残す）', true);
-  } finally { globalThis.window = savedWindow; if (savedWindow === undefined) delete globalThis.window; }
+  });
 }

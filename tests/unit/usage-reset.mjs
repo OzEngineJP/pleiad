@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createQuotaStore, readProviderUsage } from '../../core/usage.mjs';
-import { createUsageSource, quotaFetchState, setupUsage } from '../../web/usage.mjs';
-import { N } from '../lib/dom-stub.mjs';
+import { createUsageSource, quotaFetchState } from '../../web/usage.mjs';
+import { withUsageSettings } from '../lib/usage-settings-view.mjs';
 
 export const name = 'usage-reset';
 export const title = '使用量のリセット境界と更新通知・応答の競合';
@@ -200,23 +200,29 @@ export default async function(t) {
     assert.equal(source.get('agent').quota.accounts[0].windows[0].usedPercent, 4); source.dispose();
   });
   await check('設定の使用量は表示中に 5 分ごとに更新し、非表示・別ページでは取らず復帰時に同期', async () => {
-    const saved = { document: globalThis.document, window: globalThis.window, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
-    let periodic, delay, opened = true, reads = 0;
-    const events = {}, els = new Map(), $ = id => els.get(id) ?? (els.set(id, new N('div')), els.get(id));
-    const source = createUsageSource(async () => { reads++; return { label: 'Agent', quota: { windows: [] }, local: { error: 'fixture' } }; });
+    const saved = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+    let periodic, delay, reads = 0;
+    const timer = {};
+    const cmd = async () => { reads++; return { label: 'Agent', quota: { windows: [] }, local: { error: 'fixture' } }; };
     try {
-      globalThis.setInterval = (fn, ms) => { periodic = fn; delay = ms; return { unref() {} }; };
-      globalThis.clearInterval = () => {};
-      globalThis.document = { hidden: false, createElement: tag => new N(tag), addEventListener: (type, fn) => { events[type] = fn; } };
-      globalThis.window = { addEventListener() {} };
-      $('usagePanel').hidden = false;
-      setupUsage({ $, source, getBackends: () => [{ id: 'agent' }], page() {}, isOpen: () => opened });
-      assert.equal(delay, 5 * 60_000);
-      periodic(); await tick(); assert.equal(reads, 1);
-      document.hidden = true; periodic(); await tick(); assert.equal(reads, 1);
-      document.hidden = false; $('usagePanel').hidden = true; periodic(); await tick(); assert.equal(reads, 1);
-      $('usagePanel').hidden = false; opened = false; periodic(); await tick(); assert.equal(reads, 1);
-      opened = true; events.visibilitychange(); await tick(); assert.equal(reads, 2);
-    } finally { source.dispose(); Object.assign(globalThis, saved); }
+      globalThis.setInterval = (fn, ms) => { periodic = fn; delay = ms; return timer; };
+      globalThis.clearInterval = handle => { if (handle === timer) periodic = null; };
+      await withUsageSettings({ backend: 'agent', label: 'Agent', cmd }, async ({ document, window, show, tick }) => {
+        assert.equal(delay, 5 * 60_000);
+        assert.equal(reads, 1);
+        periodic(); await tick(); assert.equal(reads, 2);
+        let hidden = true;
+        Object.defineProperty(document, 'hidden', { get: () => hidden });
+        periodic(); await tick(); assert.equal(reads, 2);
+        hidden = false;
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        await tick(); assert.equal(reads, 3);
+        show(false);
+        assert.equal(periodic, null);
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        await tick(); assert.equal(reads, 3);
+        show(); await tick(); assert.equal(reads, 4);
+      });
+    } finally { Object.assign(globalThis, saved); }
   });
 }

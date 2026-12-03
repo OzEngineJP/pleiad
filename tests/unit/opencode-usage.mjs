@@ -9,8 +9,8 @@ import { accountQuota, opencodeUsage } from '../../core/backends/opencode-usage.
 import { createQuotaStore, compactQuota } from '../../core/usage.mjs';
 import { windowsFor, checkCandidate, normalizeSettings, elapsedPercent } from '../../core/delegation-routing.mjs';
 import { windowsForModel } from '../../web/header-usage.mjs';
-import { carryQuota, renderQuota } from '../../web/usage.mjs';
-import { N } from '../lib/dom-stub.mjs';
+import { carryQuota } from '../../web/usage.mjs';
+import { withUsageSettings } from '../lib/usage-settings-view.mjs';
 import { errorOf } from '../../core/backends/opencode-normalize.mjs';
 import { loadSqlite } from '../../core/db.mjs';
 
@@ -178,12 +178,11 @@ export default async function testOpencodeUsage(t) {
     scenario = 'normal';
     t.ok('Server and browser retain failed reads only per connection and credential generation', true);
 
-    {
-      const root = new N('div');
-      renderQuota(root, snapshot(api), null, {}, { model: 'opencode-go/kimi-k2.5', retry() {} });
-      assert.equal(root.querySelectorAll('.usage-window').length, 3);
-      assert.equal(root.querySelectorAll('.usage-provider').length, 1);
-    }
+    await withUsageSettings({ backend: 'opencode', label: 'OpenCode', current: { backend: 'opencode', model: 'opencode-go/kimi-k2.5' },
+      cmd: async () => ({ label: 'OpenCode', quota: snapshot(api), local: { error: 'fixture' } }) }, ({ cards }) => {
+      assert.equal(cards.querySelectorAll('.usage-window').length, 3);
+      assert.equal(cards.querySelectorAll('.usage-provider').length, 1);
+    });
     t.ok('Settings render account → connection → three periods once, without the top-level copy', true);
 
     for (scenario of ['unauthorized', 'malformed', 'empty', 'redirect']) {
