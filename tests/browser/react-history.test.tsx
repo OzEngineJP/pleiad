@@ -43,6 +43,7 @@ import { DeliveryFailure } from '../../web/ui/history/DeliveryFailure';
 import { sendFailureRecovery } from '../../web/send-fail.mjs';
 import { createEditMode } from '../../web/composer/edit-mode.mjs';
 import { presentResendBand } from '../../web/ui/history/ResendBand';
+import { DelegateRouting } from '../../web/ui/history/DelegateCard';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
@@ -111,6 +112,21 @@ test('the compact context strip announces the current phase and keeps its action
   view.rerender(<ContextStripStatus id="contextStripText" />);
   expect(view.getByRole('status').getAttribute('title')).toBeNull();
   expect(view.queryByRole('button')).toBeNull();
+});
+
+test('a worktree update preserves the open request and its keyboard focus', () => {
+  const logo = document.createElement('span');
+  const target = { label: 'Agent', automatic: true, logo };
+  const view = render(<DelegateRouting request="Review https://example.com/report" target={target} />);
+  const button = view.getByRole('button', { name: t('dialog.work.showFull') });
+  button.focus();
+  fireEvent.click(button);
+  view.rerender(<DelegateRouting request="Review https://example.com/report" target={target}
+    worktree={{ path: 'D:/work', branch: 'review' }} />);
+  expect(view.getByRole('link').getAttribute('href')).toBe('https://example.com/report');
+  expect(view.getByText('review')).toBeTruthy();
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(document.activeElement).toBe(button);
 });
 
 vi.mock('../../web/i18n.mjs', async () => {

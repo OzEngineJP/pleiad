@@ -1,13 +1,10 @@
 import { isPlyDelegateToolName, delegateTaskId, delegateResult } from '../delegate-result.mjs';
-import { svgEl, el, icon } from '../dom.mjs';
+import { svgEl, el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { fallbackName, isAutoRouting, routingDetail, pinnedDetail, splitCandidate, parseRoutingFailure, kindText, difficultyText, routingFailureView, routingLine, retryOptions, retryCandidates } from '../delegation-routing-view.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { backendLogo } from '../side.mjs';
-import { showRoutingCandidates, mountRetryEntry, mountRoutingFailure, showRetriedTasks, createTaskChromePresentation, openRoutingRetry } from '../generated/react.mjs';
-import { plainTextHtml } from '../render.mjs';
-import { mountFold } from '../fold.mjs';
-import { branchIcon } from '../icons.mjs';
+import { showRoutingCandidates, mountRetryEntry, mountRoutingFailure, showRetriedTasks, createTaskChromePresentation, openRoutingRetry, mountOpenDelegate } from '../generated/react.mjs';
 
 export function createDelegateCards(dependencies) {
   const {
@@ -18,7 +15,7 @@ export function createDelegateCards(dependencies) {
   } = dependencies;
   const isDelegateTool = isPlyDelegateToolName;
 
-  const GO_PATH = 'M9 5h10v10M19 5L6 18';
+  const routingViews = new WeakMap();
 
   function clockIcon() {
     const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
@@ -31,13 +28,9 @@ export function createDelegateCards(dependencies) {
    * 位置は「値の列」のすぐ左。値の列の幅は watchValueWidth が --res-w に入れる（web/tools.css）
    */
   function goButton(label, onclick) {
-    const b = el('button', 'btn btn-icon tc-go');
-    b.type = 'button';
-    b.title = label;
-    b.setAttribute('aria-label', label);
-    b.append(icon(GO_PATH));
-    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); onclick(b); };
-    return b;
+    const slot = el('span', 'tc-delegate-action tc-slot');
+    mountOpenDelegate(slot, { label, open: onclick });
+    return slot;
   }
 
   const valueWidths = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
@@ -71,7 +64,9 @@ export function createDelegateCards(dependencies) {
       if (!id) { decorateFailedDelegate(card, result); return; }
       if (card.dataset.taskId && card.dataset.taskId !== id) {
         // 結果を読み直したら、前のタスクの内訳や操作を残さない。
-        for (const node of card.querySelectorAll('.rt-target-logo, .host-mark, .rt-request, .rt-where, .rt-detail, .wt-delegate')) node.remove();
+        routingViews.get(card)?.slot.remove();
+        routingViews.delete(card);
+        for (const node of card.querySelectorAll('.tc-head .rt-target-logo, .host-mark, .rt-detail')) node.remove();
         for (const key of ['routed', 'routeSig', 'hostId', 'dstate']) delete card.dataset[key];
         cardRouting.delete(card);
         const res = card.querySelector('.tc-res');
@@ -81,9 +76,9 @@ export function createDelegateCards(dependencies) {
       // 振り分けの記録。ply_delegate の結果（JSON）にある。タスクの一覧（running）にあればそちらを使う
       const routing = delegateResult(result)?.routing;
       if (routing) cardRouting.set(card, routing);
-    } else if (card.querySelector(':scope > .tc-go') || !subagentToolsOf(ctx?.backend ?? activeBackendId()).has(name) || !card.dataset.id || capsOf(ctx?.backend ?? activeBackendId()).subagents === false) return;
+    } else if (card.querySelector(':scope > .tc-delegate-action') || !subagentToolsOf(ctx?.backend ?? activeBackendId()).has(name) || !card.dataset.id || capsOf(ctx?.backend ?? activeBackendId()).subagents === false) return;
     card.classList.add('tc-delegate');
-    if (!card.querySelector(':scope > .tc-go')) card.append(goButton(t('timeline.delegate.openChild'), (b) => openFromCard(card, b)));
+    if (!card.querySelector(':scope > .tc-delegate-action')) card.append(goButton(t('timeline.delegate.openChild'), (b) => openFromCard(card, b)));
     const res = card.querySelector('.tc-res');
     if (res) watchValueWidth(res);
     if (card.dataset.taskId) {
@@ -156,27 +151,11 @@ export function createDelegateCards(dependencies) {
       : pinnedDetail(routing, { ...pinnedFacts(card, routing), onRetry: host => mountRetryEntry(host, t('routing.retry.open'), button => toggleRetry(card, button)) });
   }
 
-  const foldLabels = () => ({ open: t('dialog.work.showFull'), close: t('dialog.work.collapse') });
-
-  /** 開いた内訳の先頭の「依頼」。4 行で畳み、はみ出すときだけシェブロン（自分の長い発言・バックグラウンドの詳細と同じ部品。web/fold.mjs） */
-  function delegateRequest(card) {
-    const task = card.toolInput?.task;
-    if (typeof task !== 'string' || !task.trim()) return null;
-    const box = el('div', 'rt-request');
-    const text = el('div', 'rt-request-text');
-    text.innerHTML = plainTextHtml(task.trim(), { paths: false });   // 字は書いたとおり。URL だけリンクにする
-    box.append(el('div', 'rt-request-label', t('dialog.work.request')), text);
-    // 閉じたカードでは高さが取れないので、開いて見えるようになってから測る（mountFold の measure）
-    mountFold(box, text, { measure: true, labels: foldLabels() });
-    return box;
-  }
-
   function decorateDelegateCard(card) {
     const taskId = card.dataset.taskId;
     const routing = taskById(taskId)?.routing ?? cardRouting.get(card) ?? inputRouting(card);
     if (!routing?.target || card.dataset.routed) return;
     card.dataset.routed = '1';
-    const auto = isAutoRouting(routing);
     // モデル・承認モードの表示名は語彙から。まだ無ければ取りに行き、届いたら理由の行を書き直す
     const missing = missingVocabTargets([routing.target, ...(routing.skipped ?? []).map(s => splitCandidate(s.candidate))]);
     for (const [b, acct] of missing) loadVocab(b, acct, taskById(taskId)?.cwd ?? '').then(() => { if (card.dataset.taskId === taskId) paintRouteLine(card, routing); }).catch(() => {});
@@ -193,21 +172,13 @@ export function createDelegateCards(dependencies) {
     if (hostRow) { logo.after(hostMark(hostRow)); card.dataset.hostId = hostRow.hostId; }
     card.dataset.routeSig = routeSig(routing);
     // 委譲先の行（自動の印・種類・難しさ → 行き先・飛ばした候補）は開いた中へ
-    const route = el('span', 'rt-route');
-    if (auto) {
-      const mark = el('span', 'tc-auto', t('routing.auto'));
-      mark.title = t('routing.autoTitle');
-      route.append(mark);
-    }
-    const routeLogo = routingLogo(routing.target.backend);
-    routeLogo.setAttribute('aria-hidden', 'true');
-    routeLogo.classList.add('rt-target-logo');
-    route.append(routeLogo, el('span', 'rt-route-text'));
-    const where = el('div', 'rt-where');
-    where.append(el('div', 'rt-request-label', t('routing.detail.target')), route);
-    const request = delegateRequest(card);
-    // 委譲の中身（依頼・委譲先・内訳）は主タブの面へ。タブの外に置くと「結果」タブが空の面になる
-    (card.querySelector('.tc-pane-main') ?? card.querySelector('.tc-details-body'))?.prepend(...(request ? [request] : []), where, delegateDetail(card, routing));
+    const slot = el('div', 'tc-slot');
+    const request = card.toolInput?.task;
+    const view = { slot, paint: card.projectTool.delegateRouting(slot),
+      request: typeof request === 'string' ? request.trim() : '', target: null, worktree: null };
+    routingViews.set(card, view);
+    // 主タブの面だけに置く。結果タブには本文を出さない。
+    (card.querySelector('.tc-pane-main') ?? card.querySelector('.tc-details-body'))?.prepend(slot, delegateDetail(card, routing));
     paintRouteLine(card, routing);
     paintRetried(card);
     // 開いたとき、子の作業場所（worktree のブランチ）の行を出す。
@@ -221,17 +192,12 @@ export function createDelegateCards(dependencies) {
 
   /** 委譲カードの「作業場所」の行（worktree のとき。ブランチと「worktree」）。開いたときに出す */
   function paintDelegateWorkspace(card) {
-    const task = taskById(card.dataset.taskId);
-    card.querySelector('.wt-delegate')?.remove();
-    if (!task?.worktree) return;
-    const row = el('div', 'wt-delegate');
-    const value = el('div', 'wt-delegate-value');
-    const ic = el('span', 'wt-ic');
-    ic.innerHTML = branchIcon;
-    value.append(ic, el('span', null, t('worktree.label')), el('code', null, task.worktree.branch));
-    value.title = task.worktree.path;
-    row.append(el('div', 'wt-delegate-label', t('routing.detail.cwd')), value);
-    card.querySelector('.rt-where')?.after(row);
+    const view = routingViews.get(card);
+    if (!view?.target) return;
+    const next = taskById(card.dataset.taskId)?.worktree ?? null;
+    if (view.worktree?.path === next?.path && view.worktree?.branch === next?.branch) return;
+    view.worktree = next;
+    view.paint(view);
   }
 
   /**
@@ -248,13 +214,10 @@ export function createDelegateCards(dependencies) {
     const head = card.querySelector('.tc-head');
     const label = head.querySelector('.tc-label');
     label.textContent = t('timeline.tool.label.delegate');
-    const auto = el('span', 'tc-auto', t('routing.auto'));
-    auto.title = t('routing.autoTitle');
-    const line = el('span', 'tc-route');
-    const text = el('span', 'tc-route-text', t('routing.line.head', { kind: kindText(failure.kind), difficulty: difficultyText(failure.difficulty), target: t('routing.failure.none') }));
-    line.title = text.textContent;
-    line.append(auto, text);
-    head.append(line);
+    const slot = el('span', 'tc-slot');
+    head.append(slot);
+    const routeLabel = t('routing.line.head', { kind: kindText(failure.kind), difficulty: difficultyText(failure.difficulty), target: t('routing.failure.none') });
+    card.projectTool.delegateRouteLine(slot, { label: routeLabel, automatic: true, failed: true });
     // 入力と返り値（エージェント向けのエラー文）は、成功・固定のカードと同じ「入力・出力（JSON）」の折りたたみの奥へ
     const open = (reason) => {
       if (reason === 'unavailable') return { label: t('routing.failure.openAgents'), run: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); dependencies.onboarding.open('setup'); } };
@@ -280,7 +243,7 @@ export function createDelegateCards(dependencies) {
     const routing = taskById(card.dataset.taskId)?.routing;
     if (!routing?.target || card.dataset.routeSig === routeSig(routing)) return;
     card.dataset.routeSig = routeSig(routing);
-    for (const old of card.querySelectorAll('.rt-target-logo')) {
+    for (const old of card.querySelectorAll('.tc-head .rt-target-logo')) {
       const logo = routingLogo(routing.target.backend);
       logo.setAttribute('aria-hidden', 'true');
       logo.classList.add('rt-target-logo');
@@ -290,10 +253,18 @@ export function createDelegateCards(dependencies) {
   }
 
   function paintRouteLine(card, routing) {
-    const line = card.querySelector('.rt-route');
-    if (!line) return;
-    line.lastChild.textContent = routingLine(routing, routingNames);
-    line.title = line.lastChild.textContent;
+    const view = routingViews.get(card);
+    if (!view) return;
+    const label = routingLine(routing, routingNames);
+    const backend = routing.target.backend;
+    const automatic = isAutoRouting(routing);
+    if (view.target?.label !== label || view.target.backend !== backend || view.target.automatic !== automatic) {
+      const logo = routingLogo(backend);
+      logo.setAttribute('aria-hidden', 'true');
+      logo.classList.add('rt-target-logo');
+      view.target = { backend, label, automatic, logo };
+      view.paint(view);
+    }
     // 内訳の候補の名前も語彙が届いてから書き直す（開いていないので作り直してよい。やり直しの面を開いていたら触らない）
     const detail = card.querySelector('.rt-detail');
     if (detail && !detail.querySelector('.rt-retry-open[aria-expanded="true"], .rt-retry-open:disabled')) {
@@ -384,7 +355,7 @@ export function createDelegateCards(dependencies) {
   }
 
   function paintDelegateStates(root = thread, scope = null) {
-    const cards = [...root.querySelectorAll('.tc[data-tool]')].filter(c => c.querySelector(':scope > .tc-go'));
+    const cards = [...root.querySelectorAll('.tc[data-tool]')].filter(c => c.querySelector(':scope > .tc-delegate-action'));
     if (!cards.length) return;
     const items = backgroundItems(scope).filter(i => i.group === 'agent');
     for (const card of cards) {

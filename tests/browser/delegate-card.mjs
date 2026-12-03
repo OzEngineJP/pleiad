@@ -67,7 +67,7 @@ try {
   const ids = [A.taskId, B.taskId, C.taskId];
   const readCards = () => evaluate(sel => [...document.querySelectorAll(sel)].map(card => ({
     id: card.dataset.taskId, result: JSON.parse(card.querySelector('.tc-output pre').textContent).taskId,
-    arrows: card.querySelectorAll(':scope > .tc-go').length,
+    arrows: card.querySelectorAll(':scope > .tc-delegate-action > button[aria-label]').length,
     state: card.querySelector('.tc-head').getAttribute('aria-label'),
   })), selector);
   await wait(() => evaluate(sel => document.querySelectorAll(`${sel}[data-task-id]`).length === 3, selector), 'three linked cards');

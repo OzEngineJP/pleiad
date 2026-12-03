@@ -3,6 +3,9 @@ import { Button } from '../components/Button';
 import { t } from './history-text';
 import { plainTextHtml } from '../../md-render.mjs';
 import { mountRenderedMarkdown } from '../../render.mjs';
+import { branchIcon } from '../../icons.mjs';
+import { mountFold } from '../../fold.mjs';
+import { RoutingIcon } from '../conversation-support/RoutingRetry';
 
 interface Candidate {
   index: number;
@@ -33,37 +36,79 @@ export interface DelegateCardData {
   retry?: (taskId: string, button: HTMLButtonElement, close: () => void) => void;
 }
 
-export function DelegateOpen({ data }: { data: DelegateCardData }) {
-  return data.open && <Button className="tc-go btn-icon" aria-label={t('timeline.delegate.openChild')}
-    title={t('timeline.delegate.openChild')} onClick={event => {
+export function OpenDelegate({ label, open }: { label: string; open: (button: HTMLButtonElement) => void }) {
+  return <Button className="btn btn-icon tc-go" aria-label={label} title={label} onClick={event => {
+      event.preventDefault();
       event.stopPropagation();
-      data.open?.(data.taskId, event.currentTarget);
-    }}><svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 5 5-5 5" fill="none" stroke="currentColor" /></svg></Button>;
+      open(event.currentTarget);
+    }}><svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h10v10M19 5L6 18" /></svg></Button>;
+}
+
+export function DelegateOpen({ data }: { data: DelegateCardData }) {
+  return data.open && <OpenDelegate label={t('timeline.delegate.openChild')} open={button => data.open?.(data.taskId, button)} />;
+}
+
+export function DelegateRequest({ request }: { request: string }) {
+  const mount = useCallback((text: HTMLDivElement | null) => {
+    const host = text?.parentElement;
+    if (!text || !host) return;
+    mountRenderedMarkdown(text, plainTextHtml(request, { paths: false }));
+    const fold = mountFold(host, text, { measure: true,
+      labels: { open: t('dialog.work.showFull'), close: t('dialog.work.collapse') } });
+    return () => fold.destroy();
+  }, [request]);
+  return <div className="rt-request">
+    <div className="rt-request-label">{t('dialog.work.request')}</div>
+    <div className="rt-request-text" ref={mount} />
+  </div>;
+}
+
+export function DelegateRouteLine({ label, automatic, icon, failed }: {
+  label: string; automatic?: boolean; icon?: ReactNode; failed?: boolean;
+}) {
+  return <span className={failed ? 'tc-route' : 'rt-route'} title={label}>
+    {automatic && <span className="tc-auto" title={t('routing.autoTitle')}>{t('routing.auto')}</span>}
+    {icon}<span className={failed ? 'tc-route-text' : 'rt-route-text'}>{label}</span>
+  </span>;
+}
+
+export function DelegateRoute({ label, automatic, icon }: NonNullable<DelegateCardData['target']>) {
+  return <div className="rt-where">
+    <div className="rt-request-label">{t('routing.detail.target')}</div>
+    <DelegateRouteLine label={label} automatic={automatic} icon={icon} />
+  </div>;
+}
+
+export function DelegateWorkspace({ path, branch }: NonNullable<DelegateCardData['worktree']>) {
+  const mountIcon = useCallback((node: HTMLSpanElement | null) => {
+    if (node) mountRenderedMarkdown(node, branchIcon);
+  }, []);
+  return <div className="wt-delegate">
+    <div className="wt-delegate-label">{t('routing.detail.cwd')}</div>
+    <div className="wt-delegate-value" title={path}>
+      <span className="wt-ic" ref={mountIcon} />
+      <span>{t('worktree.label')}</span><code>{branch}</code>
+    </div>
+  </div>;
+}
+
+export function DelegateRouting({ request, target, worktree }: {
+  request?: string; target: { label: string; automatic: boolean; logo: HTMLElement };
+  worktree?: DelegateCardData['worktree'];
+}) {
+  return <>
+    {request && <DelegateRequest request={request} />}
+    <DelegateRoute {...target} icon={<RoutingIcon node={target.logo} />} />
+    {worktree && <DelegateWorkspace {...worktree} />}
+  </>;
 }
 
 export function DelegateDetails({ data }: { data: DelegateCardData }) {
   const [retryOpen, setRetryOpen] = useState(false);
-  const mountRequest = useCallback((node: HTMLDivElement | null) => {
-    if (node && data.request) mountRenderedMarkdown(node, plainTextHtml(data.request));
-  }, [data.request]);
   return <>
-    {data.request && <div className="rt-request">
-      <div className="rt-request-label">{t('dialog.work.request')}</div>
-      <div className="rt-request-text" ref={mountRequest} />
-    </div>}
-    {data.target && <div className="rt-where">
-      <div className="rt-request-label">{t('routing.detail.target')}</div>
-      <span className="rt-route" title={data.target.label}>
-        {data.target.automatic && <span className="tc-auto" title={t('routing.autoTitle')}>{t('routing.auto')}</span>}
-        {data.target.icon}<span className="rt-route-text">{data.target.label}</span>
-      </span>
-    </div>}
-    {data.worktree && <div className="wt-delegate">
-      <div className="wt-delegate-label">{t('routing.detail.cwd')}</div>
-      <div className="wt-delegate-value" title={data.worktree.path}>
-        <span>{t('worktree.label')}</span><code>{data.worktree.branch}</code>
-      </div>
-    </div>}
+    {data.request && <DelegateRequest request={data.request} />}
+    {data.target && <DelegateRoute {...data.target} />}
+    {data.worktree && <DelegateWorkspace {...data.worktree} />}
     <div className="rt-detail" role="group" aria-label={t('routing.detail.label')}>
       {Boolean(data.facts?.length) && <dl className="rt-facts">
         {data.facts?.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}

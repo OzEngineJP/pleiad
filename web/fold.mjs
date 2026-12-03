@@ -30,7 +30,7 @@ function chevronDown() {
  * @param {{ measure?: boolean, labels?: { open: string, close: string } }} opts
  *   measure: 畳まなくても収まるときは手がかりを出さない（見えるようになった後に測る）。
  *   labels: ボタンの名前（aria-label・title）。開く前の名前と、開いた後の名前
- * @returns {{ open(animate?: boolean): void, close(): void, toggle(): void, isOpen(): boolean }}
+ * @returns {{ open(animate?: boolean): void, close(): void, toggle(): void, isOpen(): boolean, destroy(): void }}
  */
 export function mountFold(host, rest, { measure = false, labels = { open: t('chat.message.showMore'), close: t('chat.message.showLess') } } = {}) {
   host.classList.add('fold');
@@ -49,7 +49,7 @@ export function mountFold(host, rest, { measure = false, labels = { open: t('cha
   row.append(button);
   host.append(row);
 
-  let opened = false, done = null;
+  let opened = false, done = null, observer;
   const label = () => {
     const name = opened ? labels.close : labels.open;
     button.setAttribute('aria-label', name);
@@ -99,6 +99,16 @@ export function mountFold(host, rest, { measure = false, labels = { open: t('cha
     close: () => apply(false, true),
     toggle: () => apply(!opened, true),
     isOpen: () => opened,
+    destroy() {
+      observer?.disconnect();
+      if (done) rest.removeEventListener('transitionend', done);
+      fade.remove();
+      row.remove();
+      rest.style.maxHeight = '';
+      rest.inert = false;
+      host.classList.remove('fold', 'expanded', 'fold-fit');
+      if (host.fold === control) delete host.fold;
+    },
   };
   button.onclick = control.toggle;
   fade.onclick = control.toggle;
@@ -112,7 +122,8 @@ export function mountFold(host, rest, { measure = false, labels = { open: t('cha
       host.classList.toggle('fold-fit', !needed);
       rest.inert = needed;
     };
-    new ResizeObserver(fits).observe(rest);
+    observer = new ResizeObserver(fits);
+    observer.observe(rest);
   }
   return control;
 }

@@ -268,7 +268,8 @@
 .tc-go:hover{background:var(--surface-2);color:var(--ink)}
 .tc-go:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
 .tc:hover>.tc-go,.tc:focus-within>.tc-go,.task-notice:hover>.tc-go,.task-notice:focus-within>.tc-go,.tc-go:focus-visible,
-.tc:has(>.tc-details[open])>.tc-go,.task-notice:has(details[open])>.tc-go{opacity:1}
+.tc:has(>.tc-details[open])>.tc-go,.task-notice:has(details[open])>.tc-go,
+.task-notice:is(:hover,:focus-within,:has(details[open]))>.tc-delegate-action>.tc-go{opacity:1}
 /* タッチには触れる前の状態が無いので、薄く常に出す。押す範囲は指の幅（見た目は 20px のまま） */
 @media (hover:none){.tc-go.btn-icon{opacity:.55}}
 @media (pointer:coarse){.tc-go::before{content:"";position:absolute;inset:-8px}}

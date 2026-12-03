@@ -120,7 +120,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   const card = await page.evaluate(() => {
     const c = document.querySelector('#chThread .tc[data-tool$="ply_delegate"]');
     return c && { delegate: c.classList.contains('tc-delegate'), label: c.querySelector('.tc-label')?.textContent, main: c.querySelector('.tc-main')?.textContent,
-      go: Boolean(c.querySelector(':scope > .tc-go')), logo: Boolean(c.querySelector('.rt-target-logo')), state: Boolean(c.querySelector('.tc-res .run, .tc-res svg, .tc-res .tc-el, .tc-res .tc-when')),
+      go: Boolean(c.querySelector(':scope > .tc-delegate-action > button[aria-label]')), logo: Boolean(c.querySelector('.rt-target-logo')), state: Boolean(c.querySelector('.tc-res .run, .tc-res svg, .tc-res .tc-el, .tc-res .tc-when')),
       server: Boolean(c.querySelector('.tc-server')) };
   });
   check(card && card.delegate && card.label === '委譲' && card.main && card.go && card.logo && !card.server, 'a delegate tool card in the thread is drawn like the Chats delegate card', card);
@@ -154,7 +154,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   await page.locator('#chThread .post').first().waitFor();
   await sleep(1500);
   for (const d of await page.locator('#chThread details.th-worklog').all()) await d.evaluate((n) => { n.open = true; });
-  const go = page.locator('#chThread .tc-delegate > .tc-go').first();
+  const go = page.locator('#chThread .tc-delegate > .tc-delegate-action > button[aria-label]').first();
   await go.scrollIntoViewIfNeeded();
   await go.click({ force: true });
   await until(async () => page.evaluate(() => document.getElementById('workDialog').open), 'dialog from the card arrow');

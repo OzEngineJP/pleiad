@@ -17,7 +17,7 @@ import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLo
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 import { HistoryIcon, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
 import { ToolBundle } from './ToolBundle';
-import { DelegateDetails, DelegateOpen, type DelegateCardData } from './DelegateCard';
+import { DelegateDetails, DelegateOpen, DelegateRouting, DelegateRouteLine, type DelegateCardData } from './DelegateCard';
 import { OlderHistory } from './HistoryWait';
 import { MessageHeader } from './MessageHeader';
 import { DeliveryFailure } from './DeliveryFailure';
@@ -177,6 +177,13 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
         liveTool = previous;
         if (placements.length) mount(placements);
       }
+    },
+    delegateRouting(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ComponentProps<typeof DelegateRouting>) => paint(<DelegateRouting {...props} />);
+    },
+    delegateRouteLine(target: HTMLElement, props: ComponentProps<typeof DelegateRouteLine>) {
+      projector(target)(<DelegateRouteLine {...props} />);
     },
     toolBundle(target: HTMLElement) {
       const paint = projector(target);
