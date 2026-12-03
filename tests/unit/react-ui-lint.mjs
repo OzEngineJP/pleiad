@@ -12,7 +12,9 @@ export const name = 'react-ui-lint';
 export const title = 'React の部品は共通部品と画面のデータ層を使う';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const baselinePath = 'tests/fixtures/react-ui-baseline.json';
-const inventoryPath = 'docs/migrations/react/legacy-dom-inventory.md';
+const inventoryPath = 'tests/fixtures/react-legacy-dom-inventory.md';
+// 0.47.0-beta.6 より前の比較元は、仕分け表を docs/migrations/react/ に置いていた。
+const formerInventoryPaths = ['docs/migrations/react/legacy-dom-inventory.md'];
 const authored = file => /\.(?:[cm]?[jt]sx?|html)$/.test(file) &&
   !/^web\/(generated|vendor|locales)\//.test(file);
 const controls = ['button', 'input', 'select', 'textarea', 'dialog'];
@@ -206,8 +208,9 @@ export default function (t) {
     const comparison = git('ls-tree', '--name-only', ref, baselinePath).trim();
     if (comparison) {
       const previous = JSON.parse(git('show', `${ref}:${baselinePath}`));
-      const previousRetained = git('ls-tree', '--name-only', ref, inventoryPath).trim()
-        ? retainedPaths(git('show', `${ref}:${inventoryPath}`)) : retained;
+      const previousInventory = [inventoryPath, ...formerInventoryPaths]
+        .find(file => git('ls-tree', '--name-only', ref, file).trim());
+      const previousRetained = previousInventory ? retainedPaths(git('show', `${ref}:${previousInventory}`)) : retained;
       const previousWeb = previous.webCounts ?? comparisonInventory(ref, previousRetained);
       const grewWeb = Object.keys(before.webCounts).filter(key => before.webCounts[key] > (previousWeb[key] ?? 0));
       const addedRetained = [...retained].filter(file => !previousRetained.has(file));

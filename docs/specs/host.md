@@ -117,3 +117,7 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 ## ワークスペースのページとデータベース
 
 会話に割り当てたワークスペースの範囲で、ページの検索と読み取り、段落の追加や置換、データベースへの問い合わせ、タスク作成を行う。ページ、ブロック、行、データベースは識別子で参照する。変更には読み取った版と要求の識別子を渡す。競合時は読み直してから新しい要求を作り、応答が失われた場合は同じ要求の識別子と内容で再試行する。会話の承認モードと利用者のアクセス権を適用する。
+
+- ボットやデスクトップの会話は `workspace.listWorkspaces` で使える組織と個人用を確かめ、各操作の `workspaceId` に `items[].id` か `personal` を渡す。省略時は会話に割り当てた組織、無ければ個人用を使う。組織に割り当てたブラウザーの会話には、その組織だけを見せる。
+- `workspace.get` と `workspace.edit` は `action.operation` と引数を受け、画面と同じ操作（ページ、データベース、コメント、共有、添付と保存容量）を行う。`workspace.get` の `capabilities` で、接続中の Plus が受け付けるブロック、列、ビューの機能を返す。承認後も、画面と同じ対象と権限を Plus が検査する。
+- 本文は `getPage` の `blocks` と `revision` を読んでから `editBlocks` で変える。データベースの列とビューは `getDatabase` で読み、変更後の `properties` と `views` をまとめて `saveDatabase` に渡す。行はページとして `deletePage`、`restorePage` で消し、戻す。

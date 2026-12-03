@@ -101,6 +101,7 @@
     "site/docs/src/content/docs/troubleshooting.md",
     "skills/visualize/SKILL.ja.md",
     "skills/visualize/SKILL.md",
+    "tests/fixtures/react-legacy-dom-inventory.md",
     "web/brand/README.md",
     "web/pages/README.md"
   ]
