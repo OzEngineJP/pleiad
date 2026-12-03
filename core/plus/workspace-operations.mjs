@@ -10,7 +10,21 @@
 import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data-core/validation.mjs';
-import { creatableKinds, offeredKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
+import { creatableKinds, offeredKinds, saveLegacyDatabase } from './workspace-definition.mjs';
+
+const missingRoute = error => error?.status === 404 && (error.reason ?? error.code) === 'not_found';
+
+export async function requestWorkspaceData(post, operation, input, scope, legacy = false) {
+  const body = { ...input, version: 1, scope };
+  if (!legacy) {
+    try {
+      return await post('/workspace-data-v2/' + operation, body);
+    } catch (error) {
+      if (!missingRoute(error) || operation === 'saveDefinition') throw error;
+    }
+  }
+  return post('/workspace-data/' + operation, { ...body, propertyKinds: 3 });
+}
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
   ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
@@ -164,6 +178,9 @@ export async function capabilitiesWithPlus(tenant, ask) {
   const base = capabilitiesFor(tenant);
   let answer;
   try { answer = await ask(); } catch { return base; }
+  if (answer?.definitionSave === true) return { ...base, propertyKinds: [...creatableKinds, ...offeredKinds],
+    propertyChange: true, propertyRename: true, propertyOptions: true, propertyOptionIcons: true,
+    groupBy: true, subItems: true, viewDelete: true };
   const offered = answer?.propertyKinds;
   if (!Array.isArray(offered)) return base;
   // 種類を答える Plus は、列の種類の変更・数式や関係や集計の編集（changeProperty）も持つ。答えない Plus では出さない。
@@ -473,81 +490,15 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     return await app.sharingRequest('POST', '/tenants/' + encodeURIComponent(scope.tenantId) + '/storage/restore', { ids }, options) ?? {};
   }
 
-  // 定義の保存。画面は定義まるごとを送るので、今の定義との差を Plus の個別の操作に分けて順に出す。
-  // 順は 列の名前を変える → 選択肢の一覧を置き換える → 列を足す → 列の種類を変える → ビューを足す／直す（ビューが新しい列を使うため）→ ビューを消す。
-  // Plus の操作は 1 回ごとに ifRevision を要り、1 回ごとに revision が進むので、毎回読み直して次へ渡す。
-  // Plus が決める新しい列・ビューの id は、画面の id との対応 ids にして返す（画面が開き直すのに使う）。
-  async function saveDatabase({ id, properties, views, ifRevision }, { send }) {
+  async function saveDatabase({ id, properties, views, ifRevision, requestId }, context) {
     requireValue(typeof id === 'string' && id && Array.isArray(properties) && Array.isArray(views)
       && Number.isSafeInteger(ifRevision) && ifRevision >= 1, 'Invalid database definition');
-    const current = await send('getDatabase', { id });
-    if (current.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Database definition changed');
-    const plan = planDefinition(current, { properties, views }, fail, { rename: true, options: true, groupBy: true, subItems: true, viewDelete: true });
-    if (!plan.renames.length && !plan.options.length && !plan.adds.length && !plan.kinds.length && !plan.views.length && !plan.deletes.length) {
-      return { ...current, ids: {} };
-    }
-    // 列の名前の変更は renameProperty、選択肢の編集は changeOptions を持つと答える Plus だけ（古い Plus には 1 つも書く前に断る）。
-    // 新しい選択の列の選択肢の色も、changeOptions を持つ Plus にだけ送る（古い Plus は名前だけを受け取る）。
-    // 選択肢のアイコンは propertyOptionIcons: true と答える Plus だけ（それ以前の Plus は icon の項目を 400 で断るため）
-    const choosing = [...plan.adds, ...plan.kinds].some(change => change.choices.some(choice => choice.color !== 'default'));
-    const iconChange = plan.options.some(change => {
-      const before = current.properties.find(property => property.id === change.id)?.options ?? [];
-      return change.options.some(option => option.icon) || before.some(option => option.icon);
-    }) || [...plan.adds, ...plan.kinds].some(change => change.choices.some(choice => choice.icon));
-    // ビューのグループ分け・サブアイテム・削除は、groupBy・subItems・viewDelete: true と答える Plus だけ（古い Plus は設定を捨て、消す口が無い）
-    const grouping = plan.views.some(view => view.settings.groupBy !== undefined);
-    const nesting = plan.views.some(view => view.settings.subItems !== undefined);
-    const answer = plan.renames.length || plan.options.length || choosing || iconChange || grouping || nesting || plan.deletes.length
-      ? await send('capabilities', {}).catch(() => null) : null;
-    if (grouping && answer?.groupBy !== true) fail('UNSUPPORTED', 'The groupBy view setting is not available with this Pleiad Plus');
-    if (nesting && answer?.subItems !== true) fail('UNSUPPORTED', 'The subItems view setting is not available with this Pleiad Plus');
-    if (plan.deletes.length && answer?.viewDelete !== true) fail('UNSUPPORTED', 'Deleting a view is not available with this Pleiad Plus');
-    if (plan.renames.length && answer?.propertyRename !== true) fail('UNSUPPORTED', 'Renaming a column is not available with this Pleiad Plus');
-    if (plan.options.length && answer?.propertyOptions !== true) {
-      fail('UNSUPPORTED', 'Editing select options is not available with Pleiad Plus pages yet');
-    }
-    if (iconChange && answer?.propertyOptionIcons !== true) {
-      fail('UNSUPPORTED', 'Editing select option icons is not available with this Pleiad Plus');
-    }
-    const optionsOf = change => answer?.propertyOptions === true ? change.choices : change.labels;
-    const ids = {};
-    let revision = ifRevision;
-    let latest = current;
-    let applied = 0;
-    const write = async (operation, body) => {
-      const result = await send(operation, { ...body, databaseId: id, ifRevision: revision });
-      applied += 1;
-      latest = await send('getDatabase', { id });
-      revision = latest.revision;
-      return result;
-    };
-    // 同じ保存で足した関係の列（と、自分のデータベースへの関係で集める列）を読む集計は、Plus が付けた列の id で送る
-    const withIds = fields => fields.relationId === undefined ? fields : { ...fields, relationId: ids[fields.relationId] ?? fields.relationId,
-      ...(fields.targetPropertyId !== undefined && { targetPropertyId: ids[fields.targetPropertyId] ?? fields.targetPropertyId }) };
     try {
-      for (const rename of plan.renames) await write('renameProperty', { propertyId: rename.id, name: rename.name });
-      for (const change of plan.options) await write('changeOptions', { propertyId: change.id, options: change.options });
-      for (const add of plan.adds) {
-        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: optionsOf(add) }),
-          ...withIds(add.fields) });
-        ids[add.id] = created.id;
-      }
-      for (const change of plan.kinds) {
-        await write('changeProperty', { kind: change.kind, ...(change.labels.length && { options: optionsOf(change) }),
-          ...withIds(change.fields), propertyId: change.id });
-      }
-      for (const view of plan.views) {
-        const saved = await write('saveView', { ...(view.id && { viewId: view.id }), name: view.name, kind: view.kind,
-          settings: settingsWithIds(view.settings, ids) });
-        ids[view.screenId] = saved.id;
-      }
-      // ビューを消すのは、残すビューを保存した後（最後の 1 つを消さないよう、足すビューが先に入る）
-      for (const viewId of plan.deletes) await write('deleteView', { viewId });
-      return { ...latest, ids };
+      return await context.send('saveDefinition', { id, properties, views, ifRevision, requestId: requestId ?? crypto.randomUUID() });
     } catch (error) {
-      if (!applied) throw error;
-      // 1 つ以上は保存済み。残りは保存されていない。画面は読み直して今の定義を見せる（「別の変更が保存されました」）
-      throw new WorkspaceRelayError('CONFLICT', 'Database definition partly saved');
+      if (!missingRoute(error)) throw error;
+      const legacy = (operation, input) => app.workspaceRequest(operation, input, { ...context.options, legacy: true });
+      return saveLegacyDatabase({ id, properties, views, ifRevision }, legacy, fail);
     }
   }
 

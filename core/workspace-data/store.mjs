@@ -763,8 +763,8 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     listDatabases() {
       return query('SELECT p.id, p.title FROM workspace_databases d JOIN workspace_pages p USING(id) ORDER BY p.title, p.id').all();
     },
-    saveDatabase({ id, properties, views, ifRevision }) {
-      return transaction(db, () => saveDefinition(id, properties, views, ifRevision));
+    saveDatabase({ requestId, ...input }) {
+      return once(requestId, 'saveDatabase', input, () => saveDefinition(input.id, input.properties, input.views, input.ifRevision));
     },
     parseFormula({ databaseId, source }) {
       const definition = needDatabase(databaseId);

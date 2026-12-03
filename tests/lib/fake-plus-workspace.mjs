@@ -165,7 +165,7 @@ function plusSnapshotReferences(store, snapshot, workspace, hidden) {
  * @param {boolean} [o.honorIds] 画面が決めた id を使うか（既定 true。使わない古い Plus を真似るなら false）
  * @param {string} [o.tenantId] 個人のワークスペースの tenant id（既定は乱数。本物の Plus の API が /session で返す所属に合わせるときに渡す）
  */
-export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId = crypto.randomUUID(), pageAccess } = {}) {
+export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId = crypto.randomUUID(), pageAccess, atomicDefinition = false } = {}) {
   const dataDir = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fake-plus-workspace-'));
   fs.mkdirSync(dataDir, { recursive: true });
   const workspaceId = crypto.randomUUID();
@@ -175,7 +175,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   const workspaces = new Map([[tenantId, primary]]);
   const extraDirs = [];
   const state = {
-    dataDir, tenantId, workspaceId,
+    dataDir, tenantId, workspaceId, atomicDefinition,
     workspaces,
     operations: [],      // 中継からの /v1/workspace-data/<op> と page-sync の呼び出し
     people: peopleCatalog, // listPeople が返す組織の候補（識別子と表示名だけ）
@@ -224,7 +224,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   }
   /** 所属が外れた（組織から抜けた・ゲストの共有が解かれた）ことにする。中身は残す */
   const removeWorkspace = id => workspaces.delete(id);
-  const structural = new Set(['createPage', 'createDatabase', 'deletePage', 'movePage', 'restorePage']);
+  const structural = new Set(['createPage', 'createDatabase', 'deletePage', 'movePage', 'restorePage', 'saveDefinition']);
   const bearer = req => /^Bearer .+/.test(req.headers.authorization ?? '');
   // /session/… はブラウザー版（クッキー + CSRF）、/v1/… はデスクトップのホスト（Bearer）。取り違えは通さない
   const viaSession = req => (req.url ?? '').startsWith('/session');
@@ -233,7 +233,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   const via = req => viaSession(req) ? { session: true } : {};
   const reject = (res, status, code, extra = {}, headers = {}) => send(res, status, { version: 1, code, ...extra }, headers);
   const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'createDatabase', 'createRow',
-    'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions', 'deleteView']);
+    'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions', 'deleteView', 'saveDefinition']);
   // Plus の定義の操作は、1 回ごとに ifRevision（今の revision と同じ整数）を要る。違えば 409
   const atRevision = (store, body) => {
     const current = store.getDatabase({ id: body.databaseId });
@@ -523,14 +523,26 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     const found = workspaces.get(decodeURIComponent(url.pathname.split('/')[3]));
     return found ? send(res, 200, { workspace_id: found.workspaceId }) : send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
   });
-  plus.route('POST', new RegExp('^/(?:v1|session)/workspace-data/[A-Za-z]+$'), async (req, res, url) => {
+  plus.route('POST', new RegExp('^/(?:v1|session)/workspace-data(?:-v2)?/[A-Za-z]+$'), async (req, res, url) => {
+    const modern = url.pathname.split('/')[2] === 'workspace-data-v2';
     const operation = url.pathname.split('/').at(-1);
+    if ((!state.atomicDefinition && modern) || (operation === 'saveDefinition' && !modern)) {
+      return send(res, 404, { error: { code: 'not_found', message: 'not found' } });
+    }
     return handle(req, res, (store, body, workspace) => {
       state.operations.push({ operation, body, authorization: req.headers.authorization, ...via(req) });
       if (body.scope?.tenantId !== workspace.tenantId || body.scope?.workspaceId !== workspace.workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
       if (writes.has(operation) && workspace.deleteAt) throw new WorkspaceError('READ_ONLY', 'workspace_read_only');
       if (writes.has(operation) && workspace.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (structural.has(operation) && workspace.role === 'guest') throw new WorkspaceError('FORBIDDEN', 'role');
+      if (modern && operation === 'capabilities') return { definitionSave: true };
+      if (operation === 'saveDefinition') {
+        const before = store.getDatabase({ id: body.id }).revision;
+        const saved = store.saveDatabase({ id: body.id, ifRevision: body.ifRevision,
+          properties: body.properties, views: body.views, requestId: body.requestId });
+        if (saved.revision !== before) tellDatabase(store, workspace, 'saveView', { databaseId: body.id }, saved);
+        return saved;
+      }
       if (!operations[operation]) throw new WorkspaceError('INVALID', 'operation');
       const result = operations[operation](store, body, workspace);
       tellDatabase(store, workspace, operation, body, result);

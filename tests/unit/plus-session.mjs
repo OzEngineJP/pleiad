@@ -296,12 +296,19 @@ export default async function (t) {
     await plus.close();
   }
   {
-    const { plus, session } = await setup({ appVersion: '0.1.0' });
-    plus.state.minClient = { desktop: '9.9.9', android: '9.9.9' };
+    const { plus, session } = await setup({ appVersion: '0.46.0-beta.26' });
+    plus.state.minClient = { desktop: '0.47.0-beta.1', android: '9.9.9' };
     await session.init();
     const st = await session.status();
     const err = await session.login().then(() => null, e => e);
     t.ok('minClient より古い → needsUpdate で login() は始まらない', st.needsUpdate === true && err?.code === 'update', `needsUpdate=${st.needsUpdate} code=${err?.code}`);
+    await plus.close();
+  }
+  {
+    const { plus, session } = await setup({ appVersion: '0.47.0-beta.1' });
+    plus.state.minClient = { desktop: '0.47.0-beta.1' };
+    await session.init();
+    t.ok('最小版と同じ先行版には更新案内を出さない', (await session.status()).needsUpdate === false);
     await plus.close();
   }
 

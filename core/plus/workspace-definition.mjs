@@ -263,3 +263,76 @@ export function settingsWithIds(settings, ids) {
     ...(settings.groupBy !== undefined && { groupBy: swap(settings.groupBy) }),
     ...(settings.subItems !== undefined && { subItems: swap(settings.subItems) }) };
 }
+
+// Only used while this client can still reach a Plus without the atomic endpoint.
+export async function saveLegacyDatabase({ id, properties, views, ifRevision }, send, fail) {
+  const current = await send('getDatabase', { id });
+  if (current.revision !== ifRevision) fail('CONFLICT', 'Database definition changed');
+  const plan = planDefinition(current, { properties, views }, fail, { rename: true, options: true, groupBy: true, subItems: true, viewDelete: true });
+  if (!plan.renames.length && !plan.options.length && !plan.adds.length && !plan.kinds.length && !plan.views.length && !plan.deletes.length) {
+    return { ...current, ids: {} };
+  }
+  // 列の名前の変更は renameProperty、選択肢の編集は changeOptions を持つと答える Plus だけ（古い Plus には 1 つも書く前に断る）。
+  // 新しい選択の列の選択肢の色も、changeOptions を持つ Plus にだけ送る（古い Plus は名前だけを受け取る）。
+  // 選択肢のアイコンは propertyOptionIcons: true と答える Plus だけ（それ以前の Plus は icon の項目を 400 で断るため）
+  const choosing = [...plan.adds, ...plan.kinds].some(change => change.choices.some(choice => choice.color !== 'default'));
+  const iconChange = plan.options.some(change => {
+    const before = current.properties.find(property => property.id === change.id)?.options ?? [];
+    return change.options.some(option => option.icon) || before.some(option => option.icon);
+  }) || [...plan.adds, ...plan.kinds].some(change => change.choices.some(choice => choice.icon));
+  // ビューのグループ分け・サブアイテム・削除は、groupBy・subItems・viewDelete: true と答える Plus だけ（古い Plus は設定を捨て、消す口が無い）
+  const grouping = plan.views.some(view => view.settings.groupBy !== undefined);
+  const nesting = plan.views.some(view => view.settings.subItems !== undefined);
+  const answer = plan.renames.length || plan.options.length || choosing || iconChange || grouping || nesting || plan.deletes.length
+    ? await send('capabilities', {}).catch(() => null) : null;
+  if (grouping && answer?.groupBy !== true) fail('UNSUPPORTED', 'The groupBy view setting is not available with this Pleiad Plus');
+  if (nesting && answer?.subItems !== true) fail('UNSUPPORTED', 'The subItems view setting is not available with this Pleiad Plus');
+  if (plan.deletes.length && answer?.viewDelete !== true) fail('UNSUPPORTED', 'Deleting a view is not available with this Pleiad Plus');
+  if (plan.renames.length && answer?.propertyRename !== true) fail('UNSUPPORTED', 'Renaming a column is not available with this Pleiad Plus');
+  if (plan.options.length && answer?.propertyOptions !== true) {
+    fail('UNSUPPORTED', 'Editing select options is not available with Pleiad Plus pages yet');
+  }
+  if (iconChange && answer?.propertyOptionIcons !== true) {
+    fail('UNSUPPORTED', 'Editing select option icons is not available with this Pleiad Plus');
+  }
+  const optionsOf = change => answer?.propertyOptions === true ? change.choices : change.labels;
+  const ids = {};
+  let revision = ifRevision;
+  let latest = current;
+  let applied = 0;
+  const write = async (operation, body) => {
+    const result = await send(operation, { ...body, databaseId: id, ifRevision: revision });
+    applied += 1;
+    latest = await send('getDatabase', { id });
+    revision = latest.revision;
+    return result;
+  };
+  // 同じ保存で足した関係の列（と、自分のデータベースへの関係で集める列）を読む集計は、Plus が付けた列の id で送る
+  const withIds = fields => fields.relationId === undefined ? fields : { ...fields, relationId: ids[fields.relationId] ?? fields.relationId,
+    ...(fields.targetPropertyId !== undefined && { targetPropertyId: ids[fields.targetPropertyId] ?? fields.targetPropertyId }) };
+  try {
+    for (const rename of plan.renames) await write('renameProperty', { propertyId: rename.id, name: rename.name });
+    for (const change of plan.options) await write('changeOptions', { propertyId: change.id, options: change.options });
+    for (const add of plan.adds) {
+      const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: optionsOf(add) }),
+        ...withIds(add.fields) });
+      ids[add.id] = created.id;
+    }
+    for (const change of plan.kinds) {
+      await write('changeProperty', { kind: change.kind, ...(change.labels.length && { options: optionsOf(change) }),
+        ...withIds(change.fields), propertyId: change.id });
+    }
+    for (const view of plan.views) {
+      const saved = await write('saveView', { ...(view.id && { viewId: view.id }), name: view.name, kind: view.kind,
+        settings: settingsWithIds(view.settings, ids) });
+      ids[view.screenId] = saved.id;
+    }
+    // ビューを消すのは、残すビューを保存した後（最後の 1 つを消さないよう、足すビューが先に入る）
+    for (const viewId of plan.deletes) await write('deleteView', { viewId });
+    return { ...latest, ids };
+  } catch (error) {
+    if (!applied) throw error;
+    // 1 つ以上は保存済み。残りは保存されていない。画面は読み直して今の定義を見せる（「別の変更が保存されました」）
+    fail('CONFLICT', 'Database definition partly saved');
+  }
+}

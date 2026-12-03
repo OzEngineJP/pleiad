@@ -827,6 +827,23 @@ export default async function (t) {
     t.ok('先の無い関係・集める列の無い集計は、何も書かずに 400 INVALID',
       noTarget.status === 400 && noTarget.body.code === 'INVALID' && noField.status === 400 && noField.body.code === 'INVALID'
       && !writesSince(badMark).length);
+    fake.state.atomicDefinition = true;
+    const atomicBase = await ok('getDatabase', { id: databaseId });
+    const atomicColumn = randomUUID();
+    const atomicDraft = { id: databaseId, ifRevision: atomicBase.revision, requestId: randomUUID(), views: atomicBase.views,
+      properties: [...atomicBase.properties, { id: atomicColumn, name: '一括保存', kind: 'text' }] };
+    const atomicMark = marker();
+    const atomicSaved = await ok('saveDatabase', atomicDraft);
+    const atomicWrites = fake.state.operations.slice(atomicMark);
+    t.ok('新しい Plus には識別子と版を保って定義を 1 回送る',
+      atomicSaved.properties.some(property => property.id === atomicColumn) && atomicWrites.length === 1
+      && atomicWrites[0].operation === 'saveDefinition' && atomicWrites[0].body.requestId === atomicDraft.requestId
+      && atomicWrites[0].body.propertyKinds === undefined);
+    const atomicConflictMark = marker();
+    const atomicConflict = await call('saveDatabase', { ...atomicDraft, requestId: randomUUID() });
+    t.ok('定義の版が競合しても旧経路へ切り替えない',
+      atomicConflict.status === 409 && fake.state.operations.slice(atomicConflictMark).map(item => item.operation).join() === 'saveDefinition');
+    fake.state.atomicDefinition = false;
     const bytes = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('png body')]).toString('base64');
     const attachmentRequest = randomUUID();
     const uploaded = await ok('addAttachment', { id: attachmentRequest, requestId: attachmentRequest, pageId: id, name: '図.png',

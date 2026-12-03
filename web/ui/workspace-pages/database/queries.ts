@@ -81,7 +81,8 @@ export async function writeDatabase<T>(client: DatabaseClient, operation: string
     state.invalidate();
     return result as T;
   } catch (error) {
-    const rejected = error instanceof Error && 'code' in error;
+    const rejected = error instanceof Error && 'code' in error
+      && (!('status' in error) || (Number(error.status) >= 400 && Number(error.status) < 500));
     if (requestId && !rejected) state.uncertain.set(key, requestId);
     else state.uncertain.delete(key);
     if (rejected && ['CONFLICT', 'FORBIDDEN', 'NOT_FOUND', 'UNAUTHORIZED'].includes(String(error.code))) state.invalidate();

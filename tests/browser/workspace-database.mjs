@@ -123,7 +123,7 @@ let server, browser, plus, fake;
 try {
   const fixture = seed(dir);
   plus = await startFakePlus();
-  fake = installFakePlusWorkspace(plus, { dir: path.join(dir, 'plus') });
+  fake = installFakePlusWorkspace(plus, { dir: path.join(dir, 'plus'), atomicDefinition: true });
   const organization = fake.addWorkspace({ name: '制作チーム', dir: path.join(dir, 'organization') });
   const plusFixture = fake.withStore(seedPlus, organization);
   const client = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });

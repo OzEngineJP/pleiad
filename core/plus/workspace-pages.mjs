@@ -14,7 +14,7 @@ import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
-  isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
+  isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, requestWorkspaceData, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
@@ -127,11 +127,9 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   // ブラウザー版の読み手・書き手が呼ぶ口（web/transport.mjs の createPlusBrowserTransport と同じ名前・同じ形）
   const app = {
     loadScope: async () => ({ scope: await loadScope() }),
-    async workspaceRequest(operation, input, { signal } = {}) {
+    async workspaceRequest(operation, input, { signal, legacy = false } = {}) {
       const scope = await loadScope();
-      // propertyKinds: 3 = this screen knows every kind of the local store (formula, relation to any database, rollup, url, email,
-      // phone, file, created/updated time and person). Plus hides the kinds a request does not name (and an older Plus ignores it)
-      return post('/v1/workspace-data/' + operation, { ...input, version: 1, scope, propertyKinds: 3 }, signal);
+      return requestWorkspaceData((path, body) => post('/v1' + path, body, signal), operation, input, scope, legacy);
     },
     async syncRequest(operation, body, { signal } = {}) {
       await signedInUid();

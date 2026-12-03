@@ -254,7 +254,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   function saveDefinition(properties: Property[], views: View[]) {
     const sending = views.map(item => ({ ...item, settings: settingsForSave(item.settings) }));
     return writeDatabase<{ ids?: Record<string, string> }>(client, 'saveDatabase',
-      { id: database.id, properties, views: sending, ifRevision: database.revision });
+      { id: database.id, properties, views: sending, ifRevision: database.revision }, { idempotent: true });
   }
   async function saveView(next: View) {
     await saveDefinition(database.properties, database.views.map(item => item.id === next.id ? next : item));

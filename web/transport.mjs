@@ -1,5 +1,6 @@
 import { createSlowClient } from './slow-client.mjs';
 import { createPlusHostTransport } from './plus-host-transport.mjs';
+import { requestWorkspaceData } from '../core/plus/workspace-operations.mjs';
 
 /**
  * Workspace data uses the host's authenticated HTTP channel.
@@ -128,13 +129,11 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     return workspace;
   }
 
-  async function workspaceRequest(operation, input, { signal } = {}) {
+  async function workspaceRequest(operation, input, { signal, legacy = false } = {}) {
     if (!/^[a-z][a-zA-Z]+$/.test(operation)) throw new TypeError('Invalid workspace operation');
     const { scope, csrf } = await loadScope();
     signal?.throwIfAborted();
-    // propertyKinds: 3 = this screen knows every kind of the local store (formula, relation to any database, rollup, url, email,
-    // phone, file, created/updated time and person). Plus hides the kinds a request does not name
-    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope, propertyKinds: 3 } });
+    return requestWorkspaceData((path, body) => request('/session' + path, { csrf, signal, body }), operation, input, scope, legacy);
   }
 
   async function syncRequest(operation, body, { signal } = {}) {

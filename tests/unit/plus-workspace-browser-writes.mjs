@@ -317,6 +317,22 @@ async function browserTests(t) {
       partial?.code === 'CONFLICT' && writesSince(partMark).map(item => item.operation).join() === 'addProperty,saveView'
       && definitionOf().properties.some(property => property.name === '補足') && !definitionOf().views.some(view => view.name === '一覧'));
 
+    fake.state.atomicDefinition = true;
+    const atomicBase = await personal.run('getDatabase', { id: databaseId });
+    const atomicColumn = randomUUID();
+    const atomicDraft = { id: databaseId, ifRevision: atomicBase.revision, requestId: randomUUID(), views: atomicBase.views,
+      properties: [...atomicBase.properties, { id: atomicColumn, name: '一括保存', kind: 'text' }] };
+    const atomicMark = marker();
+    const atomicSaved = await personal.run('saveDatabase', atomicDraft);
+    const atomicWrites = fake.state.operations.slice(atomicMark);
+    t.ok('ブラウザー版は定義を 1 回で保存し、列の識別子と再送用の識別子を保つ',
+      atomicSaved.properties.some(property => property.id === atomicColumn) && atomicWrites.length === 1
+      && atomicWrites[0].operation === 'saveDefinition' && atomicWrites[0].session
+      && atomicWrites[0].body.requestId === atomicDraft.requestId && atomicWrites[0].body.propertyKinds === undefined);
+    t.ok('同じ要求を再送しても版は進まない',
+      (await personal.run('saveDatabase', atomicDraft)).revision === atomicSaved.revision);
+    fake.state.atomicDefinition = false;
+
     // コメント: 選んだ文字への範囲つきコメントは、同期した本文で相対位置を作って Plus に渡す。一覧は選択範囲と自分の名前をつける
     const commentBlock = block.attrs.blockId;
     const selection = { start: { blockId: commentBlock, leaf: 0, offset: 0 }, end: { blockId: commentBlock, leaf: 0, offset: 2 } };
