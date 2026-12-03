@@ -39,8 +39,8 @@ export function mountFilePreviewPane(createRoot: CreateRoot, element: HTMLElemen
   let text: FilePreviewPaneText = {};
   const props = () => ({ actions, translate, layout, size, text });
   const view = mountContent(createRoot, element, FilePreviewPane, props(), true);
-  const updateText = ({ title = text.title, subtitle = text.subtitle, note = text.note, status = text.status, statusTitle = text.statusTitle }: FilePreviewPaneText) => {
-    text = { title, subtitle, note, status, statusTitle };
+  const updateText = ({ title = text.title, subtitle = text.subtitle, note = text.note, status = text.status, statusTitle = text.statusTitle, reloadTitle = text.reloadTitle }: FilePreviewPaneText) => {
+    text = { title, subtitle, note, status, statusTitle, reloadTitle };
     view.update(props());
   };
   return {

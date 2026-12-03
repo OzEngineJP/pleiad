@@ -6,7 +6,6 @@
 // 右パネルの枠は web/file-preview.mjs の openPanel（頭の再読み込み・広げる・閉じる、道具の列にタブ）。ここは中身だけを作る。
 import { t, fmt } from './i18n.mjs';
 import { bindGitPanelShortcut } from './file-preview.mjs';
-import { refreshIcon } from './git-icons.mjs';
 import { branchLabel, changeText, filesText } from './git-view.mjs';
 import { createLeftovers } from './worktree-ui.mjs';
 import { createPrsRow } from './git-prs.mjs';
@@ -82,9 +81,6 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   root.addEventListener('click', onClick);
   root.addEventListener('keydown', onKeydown);
 
-  const reloadBtn = document.createElement('button');
-  reloadBtn.type = 'button'; reloadBtn.className = 'btn btn-icon'; reloadBtn.innerHTML = refreshIcon;
-  reloadBtn.onclick = () => load({ force: true });
   root.setAttribute('role', 'tabpanel');
   const title = presentation?.onHeader ? null : document.createElement('div');
   if (title) title.className = 'gp-br';
@@ -173,9 +169,8 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     const branch = branchProps();
     const subtitle = st.base?.git?.root ?? '';
     if (presentation?.onHeader) presentation.onHeader({ branch, subtitle, at: st.at });
-    else preview.updatePanel(KEY, { title: branchView ? title : branch.label, subtitle, at: st.at });
-    const when = st.at ? t('git.reloadAt', { time: fmt.time(st.at) }) : t('git.reload');
-    reloadBtn.title = when; reloadBtn.setAttribute('aria-label', t('git.reload'));
+    else preview.updatePanel(KEY, { title: branchView ? title : branch.label, subtitle,
+      reloadTitle: st.at ? t('git.reloadAt', { time: fmt.time(st.at) }) : t('git.reload') });
   }
 
   function paintTabs() {
@@ -764,7 +759,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     opener = element ?? null;
     preview.openPanel({
       key: KEY, title: t('git.panel'), subtitle: '', label: t('git.panel'), element: opener, body: root,
-      head: [{ node: reloadBtn }], toolbar: [prs.element, tabs],
+      reloadGit: () => load({ force: true }), toolbar: [prs.element, tabs],
       onClose: () => { disposeContent(); opener?.setAttribute?.('aria-expanded', 'false'); },
     });
     paint();

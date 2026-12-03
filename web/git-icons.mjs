@@ -1,6 +1,5 @@
 // git パネルの線画アイコン（24×24 の共通線画。web/icons.mjs と同じ作り）。
 const make = (paths) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
-export const refreshIcon = make('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.8h-4.8"/>');
 export const chatIcon = make('<path d="M4.5 5.5h15v10.5H10l-5.5 4z"/><path d="M12 8.2v5M9.5 10.7h5"/>');
 export const listIcon = make('<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r=".9"/><circle cx="4.8" cy="12" r=".9"/><circle cx="4.8" cy="17.5" r=".9"/>');
 export const treeIcon = make('<path d="M4 5h7M7 5v13.5h4M7 12h4"/><path d="M14 12h6M14 18.5h6M14 5h6"/>');

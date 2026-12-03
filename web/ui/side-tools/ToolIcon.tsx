@@ -8,6 +8,7 @@ const paths = {
   back: ['M15 5l-7 7 7 7'],
   expand: ['M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7'],
   collapse: ['M20 10h-6V4M4 14h6v6M14 10l6-6M10 14l-6 6'],
+  refresh: ['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'M19.5 4.5v4.8h-4.8'],
   collapseAll: ['M7 4l5 5 5-5M7 20l5-5 5 5'],
   locate: ['M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3'],
   graphTab: ['M7 7.7v8.6M14.8 12H12a5 5 0 0 1-5-5'],

@@ -120,6 +120,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       if (!location.hidden) { fullPath.focus(); fullPath.select(); }
     },
     reload: () => load(),
+    reloadGit: () => custom?.reloadGit?.(),
     copyPath: () => copyText(copyPath, fullPath.value, t('filePreview.copyPath')),
     locate: () => revealCurrent({ force:true }),
     collapse: () => tree.collapseAll(),
@@ -228,7 +229,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   // 枠の部品。どれを出すかはモードの設定（web/side-panel.mjs）が決め、show() だけが当てる
   const parts = { panel, actions, tools, location, footActions, content,
-    buttons: { tree:treeToggle, more, wide, close:closeButton, path:locationButton, reload, reveal, save, use } };
+    buttons: { tree:treeToggle, more, wide, close:closeButton, path:locationButton, reload, reloadGit:control('reloadGit'), reveal, save, use } };
   document.body.append(panel);
   const main = document.querySelector('body > main'), sidebar = document.getElementById('sidebar');
   const mobile = matchMedia('(max-width:760px)');
@@ -521,7 +522,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
    * ファイル以外の中身を同じパネルに出す（会話の右パネル「この会話のコンテキスト」）。
    * 幅・Esc・狭い画面の全面表示はファイルと共有する。出す部品は customSlots（見出しと本文と閉じるだけ）
    */
-  function openPanel({ key, title, subtitle = '', body, label, element, onClose, width = 0, footer = null, head = null, toolbar = null, wide = false, status: statusText }) {
+  function openPanel({ key, title, subtitle = '', body, label, element, onClose, width = 0, footer = null, head = null, toolbar = null, wide = false, status: statusText, reloadGit }) {
     // 閉じる動きの途中に同じ中身を開き直したら、今の位置から開く向きへ戻す。別の中身なら先に片付ける
     const resume = !!leaving && leaving.key === key;
     if (leaving && !resume) finishLeave();
@@ -535,13 +536,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const footerIds = (footer ?? []).map((f, i) => { parts.buttons[`custom${i}`] = button(f.label, f.onClick); return `custom${i}`; });
     // 頭の右のアイコンの列（head: [{ icon, label, onClick }]）と、道具の列に置く要素（toolbar: [Node]）。git パネルが使う
     const headIds = (head ?? []).map((h, i) => { parts.buttons[`customHead${i}`] = h.node ?? iconButton(h.icon, h.label, h.onClick); return `customHead${i}`; });
+    if (reloadGit) headIds.unshift('reloadGit');
     const toolIds = (toolbar ?? []).map((node, i) => { parts.buttons[`customTool${i}`] = node; return `customTool${i}`; });
-    custom = { key, label, onClose, opener: element ?? null, width, footer: footerIds.length ? footerIds : null, head: headIds.length ? headIds : null, toolbar: toolIds.length ? toolIds : null, wide };
+    custom = { key, label, onClose, opener: element ?? null, width, footer: footerIds.length ? footerIds : null, head: headIds.length ? headIds : null, toolbar: toolIds.length ? toolIds : null, wide, reloadGit };
     context = getContext(element);
     panel.hidden = false; panel.dataset.panel = key; hostNode().classList.add('file-preview-open');
     hostNode().classList.remove('file-preview-wide');
     content.setAttribute('aria-label', label); content.tabIndex = -1; content.scrollTop = 0;
-    show({ title, subtitle, note:'', body, ...(statusText !== undefined ? { status:statusText, statusTitle:'' } : {}) });
+    show({ title, subtitle, note:'', reloadTitle:'', body, ...(statusText !== undefined ? { status:statusText, statusTitle:'' } : {}) });
     clearCurrent();
     if (element) element.setAttribute('aria-expanded', 'true');
     // パネルの中（ブラウザーのタブの列）から切り替えたときは、押したタブのフォーカスを奪わない
@@ -552,11 +554,11 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
   }
   /** 開いている自前の中身を差し替える（スクロール位置は保つ）。別の中身・閉じているときは何もしない */
-  function updatePanel(key, { title, subtitle, body, status: statusText } = {}) {
+  function updatePanel(key, { title, subtitle, body, status: statusText, reloadTitle } = {}) {
     if (panel.hidden || custom?.key !== key) return false;
     const target = key === 'chrome-window' ? browserContent : content;
     const top = target.scrollTop;
-    mountedPane.updateText({ title, subtitle, status:statusText });
+    mountedPane.updateText({ title, subtitle, status:statusText, reloadTitle });
     if (body && target.firstChild !== body) target.replaceChildren(body);
     target.scrollTop = top;
     return true;

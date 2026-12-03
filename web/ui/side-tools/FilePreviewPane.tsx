@@ -11,6 +11,7 @@ export type FilePreviewPaneActions = {
   view: (source: boolean) => void;
   location: () => void;
   reload: () => void;
+  reloadGit: () => void;
   copyPath: () => void;
   locate: () => void;
   collapse: () => void;
@@ -34,6 +35,7 @@ export type FilePreviewPaneText = {
   note?: string;
   status?: string;
   statusTitle?: string;
+  reloadTitle?: string;
 };
 
 function PreviewTitle({ title }: { title?: string | Node }) {
@@ -108,6 +110,8 @@ export function FilePreviewPane({ actions, translate: t, layout, size, text }: {
       <PreviewIconButton icon={size?.narrow ? 'back' : 'close'}
         label={size?.narrow ? t('filePreview.backToChat') : size ? t('filePreview.closePreview') : t('filePreview.close')}
         data-file-control="close" onClick={actions.close} />
+      <PreviewIconButton icon="refresh" label={t('git.reload')} title={text?.reloadTitle || t('git.reload')}
+        data-file-control="reloadGit" onClick={actions.reloadGit} />
       <Button className="btn" data-file-control="path" aria-expanded={false} onClick={actions.location}>{t('filePreview.path')}</Button>
       <Button className="btn" data-file-control="reload" onClick={actions.reload}>{t('filePreview.reload')}</Button>
       <Button className="btn" data-file-control="reveal" onClick={actions.reveal}>{t('files.menu.revealFile')}</Button>

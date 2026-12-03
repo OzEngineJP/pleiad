@@ -331,14 +331,14 @@ test('the shared panel targets the selected child and releases its mount', async
 });
 
 test('shared side panel actions still work when the panel changes mode', () => {
-  const close = vi.fn(), reload = vi.fn(), view = vi.fn(), widen = vi.fn();
+  const close = vi.fn(), reload = vi.fn(), view = vi.fn(), widen = vi.fn(), reloadGit = vi.fn();
   const noop = () => {};
   const branch = document.createElement('strong');
   branch.textContent = 'main';
   const pane = <FilePreviewPane translate={key => key} layout={{
     kind: 'File', views: true, toolbarVisible: true, treeVisible: true, footerVisible: true, browser: false,
-  }} text={{ title: branch, subtitle: 'D:/dev/pleiad', note: '200 × 100', status: '12:40 に取得', statusTitle: '2026-12-04 12:40' }} actions={{
-    toggleTree: noop, more: noop, widen, close, view, location: noop, reload,
+  }} text={{ title: branch, subtitle: 'D:/dev/pleiad', note: '200 × 100', status: '12:40 に取得', statusTitle: '2026-12-04 12:40', reloadTitle: '12:40' }} actions={{
+    toggleTree: noop, more: noop, widen, close, view, location: noop, reload, reloadGit,
     copyPath: noop, locate: noop, collapse: noop, reveal: noop, use: noop,
   }} />;
   const { container, rerender } = render(pane);
@@ -349,12 +349,17 @@ test('shared side panel actions still work when the panel changes mode', () => {
   const closeButton = container.querySelector('[data-file-control="close"]')!;
   const widenButton = container.querySelector('[data-file-control="wide"]')!;
   const reloadButton = container.querySelector('[data-file-control="reload"]')!;
+  const reloadGitButton = container.querySelector('[data-file-control="reloadGit"]')!;
   const headerActions = container.querySelector('.file-preview-actions')!;
   const toolbarActions = container.querySelector('.file-preview-tools')!;
-  headerActions.replaceChildren(widenButton, closeButton);
+  headerActions.replaceChildren(reloadGitButton, widenButton, closeButton);
   toolbarActions.replaceChildren(reloadButton);
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.close' }));
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.reload' }));
+  const gitAction = screen.getByRole('button', { name: 'git.reload' });
+  expect(gitAction.title).toBe('12:40');
+  fireEvent.click(gitAction);
+  expect(reloadGit).toHaveBeenCalledOnce();
   toolbarActions.replaceChildren();
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.original' }));
   const browserContent = container.querySelector<HTMLElement>('.file-preview-browser-content')!;
