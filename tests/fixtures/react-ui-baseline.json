@@ -713,8 +713,6 @@
     "web/remote.mjs dom replaceChildren": 2,
     "web/remote/browser-shell.mjs dom createElement": 1,
     "web/remote/browser-shell.mjs dom document.body": 1,
-    "web/remote/browser-view.mjs dom createElement": 1,
-    "web/remote/browser-view.mjs dom document.body": 1,
     "web/render.mjs dom el": 16,
     "web/render.mjs dom innerHTML": 1,
     "web/render.mjs dom querySelector": 17,

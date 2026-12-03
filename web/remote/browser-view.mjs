@@ -1,5 +1,6 @@
 import { TAB_PARAM } from './browser-wire.mjs';
 import { t } from '../i18n.mjs';
+import { download } from '../file-actions.mjs';
 
 const embeddedRoot = view => view.parent !== view && new URL(view.location.href).searchParams.has(TAB_PARAM);
 export const browserEmbedded = typeof window !== 'undefined' && (() => {
@@ -100,14 +101,9 @@ export function installHostDownloads(onError) {
       const disposition = response.headers.get('content-disposition') ?? '';
       const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
       const plain = /filename="([^"]+)"/i.exec(disposition)?.[1];
-      const save = document.createElement('a');
-      save.hidden = true;
-      save.download = anchor.download || (encoded ? decodeURIComponent(encoded) : plain) || url.pathname.split('/').pop();
+      const name = anchor.download || (encoded ? decodeURIComponent(encoded) : plain) || url.pathname.split('/').pop();
       const objectUrl = URL.createObjectURL(await response.blob());
-      save.href = objectUrl;
-      document.body.append(save);
-      save.click();
-      save.remove();
+      download(objectUrl, name);
       setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
     } catch (error) { onError(t('settings.remote.browser.downloadFailed', { error: error.message })); }
   });
