@@ -14,8 +14,16 @@ export function mountTodoRow(root: SurfaceRoot, labels: Labels) {
       <span className="td-text" />
       <div className="td-meta">
         <span className="td-owner" /><span className="td-human">{labels.human}</span>
-        <Button className="td-child">{labels.child}</Button><span className="td-task-issue" />
-        <span className="td-wake" hidden /><Button className="td-wake-cancel" hidden />
+        <Button className="td-child">{labels.child}</Button><span className="td-task-issue" /><span className="td-turn" hidden />
+        <span className="td-wake" hidden>
+          <span className="td-wake-icon" hidden /><time hidden /><span className="td-wake-text" />
+        </span>
+        <Button className="td-wake-actions" hidden aria-expanded={false}>
+          <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.01M12 12v.01M12 19v.01" strokeWidth="2.6" /></svg>
+        </Button>
+        <span className="td-wake-menu" hidden>
+          <Button className="td-wake-cancel" hidden /><span className="td-wake-confirm" hidden />
+        </span>
       </div>
     </div>
     <span className="td-foot" hidden>

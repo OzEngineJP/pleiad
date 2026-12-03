@@ -159,6 +159,26 @@ export default async function (t) {
     t.ok('画面は sessionId を渡して読む（waiting 付き）', read.ok && read.result.items.length === 2 && typeof read.result.items[0].waiting === 'boolean');
     const ro = await registry.invoke(agent('me'), 'todos.add', { items: [{ text: 'x' }] }, { ...deps, modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }) });
     t.ok('読むだけの AI は書けない', !ro.ok);
+    {
+      const botDeps = { ...deps, bots: { get: async ({ botId }) => botId === 'me' ? { id: botId } : null } };
+      const scope = { botId: 'me' };
+      const botList = (op, args) => registry.invoke(human, `todos.${op}`, { ...scope, ...args }, botDeps);
+      const created = await botList('add', { items: [{ text: 'bot の ToDo' }] });
+      const { id } = created.result.items[0];
+      const listed = await botList('list', {});
+      t.ok('同じ ID でも bot と会話の ToDo は別々に読む', listed.result.scopeKind === 'bot' && listed.result.items.length === 1
+        && listed.result.items[0].id === id && ops.list({ kind: 'session', id: 'me' }).items.length === 2);
+      const updated = await botList('update', { items: [{ id, status: 'done' }], ifRev: listed.result.rev });
+      const conflict = await botList('remove', { ids: [id], ifRev: listed.result.rev });
+      const removed = await botList('remove', { ids: [id], ifRev: updated.result.rev });
+      t.ok('bot の更新・削除でも会話と同じように版を確かめる', conflict.code === 'TODO_CONFLICT' && removed.result.items.length === 0);
+      const missingBot = await botList('add', { botId: 'ghost', items: [{ text: 'x' }] });
+      const twoScopes = await botList('list', { sessionId: 'me' });
+      const readOnly = await registry.invoke(agent('me'), 'todos.add', { ...scope, items: [{ text: 'x' }] },
+        { ...botDeps, modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }) });
+      t.ok('無い bot・会話との同時指定・読み取りモードの書き込みは断る',
+        missingBot.code === 'BOT_NOT_FOUND' && twoScopes.code === 'INVALID' && !readOnly.ok);
+    }
     t.ok('checkLinks は画面だけ（AI の目録に載らない）', registry.get('todos.checkLinks').surfaces.mcp === false && registry.get('todos.add').surfaces.mcp === 'catalog');
     {
       // ---- 項目の数に上限は無い（終わった項目を残す長い会話で 200 件を超えても足せる）。AI への書く操作の返り値は変わった項目だけ

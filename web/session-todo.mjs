@@ -10,7 +10,7 @@ import { createTodoTabs } from './session-todo-tabs.mjs';
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { reducedMotion, solveSpring, springPreset } from './motion.mjs';
-import { expandIcon, collapseIcon } from './icons.mjs';
+import { expandIcon, collapseIcon, historyIcon } from './icons.mjs';
 import {
   isFlowGraph, hasFlowDependencies, materialize, normalizeAfter, reaches, kindOf, leaves, changesFor,
   layoutList, layoutFlow, flowViewport, linkParts, linkInput, afterMap,
@@ -132,8 +132,9 @@ export function createSessionTodo(o) {
     const response = await o.invoke(op, args);
     return response?.result ?? response;
   };
+  let directBotOwner = null;
   const tabs = createTodoTabs({ invoke, stage, addWrap, showNative,
-    openLink: o.openLink, login: o.login, mountTabs: o.mountTabs, botRef: () => o.botForSession?.(conversationId) });
+    openLink: o.openLink, login: o.login, mountTabs: o.mountTabs, botRef: () => o.botForSession?.(conversationId) ?? directBotOwner });
   root.append(grab, head, tabs.bar, tabs.panel, tabs.chooser);
   root.dataset.mode = 'view';
 
@@ -191,10 +192,14 @@ export function createSessionTodo(o) {
     node._p = {
       mark: part('.td-mark'), text: part('.td-text'), meta: part('.td-meta'),
       owner: part('.td-owner'), human: part('.td-human'), task: part('.td-child'), issue: part('.td-task-issue'),
-      wake: part('.td-wake'), wakeCancel: part('.td-wake-cancel'),
+      turn: part('.td-turn'), wake: part('.td-wake'), wakeIcon: part('.td-wake-icon'),
+      wakeTime: part('.td-wake time'), wakeText: part('.td-wake-text'),
+      wakeActions: part('.td-wake-actions'),
+      wakeMenu: part('.td-wake-menu'), wakeCancel: part('.td-wake-cancel'), wakeConfirm: part('.td-wake-confirm'),
       foot: part('.td-foot'), by: part('.td-by'), byLogo: part('.td-logo'), byText: part('.td-by > span:last-child'),
       badge: part('.td-badge'), badgeN: part('.td-badge > span'), more: part('.td-more'),
     };
+    node._p.wakeIcon.innerHTML = historyIcon;
     return node;
   }
   const meas = itemEl('td-item td-meas');
@@ -202,37 +207,92 @@ export function createSessionTodo(o) {
   // 高さ 0 の箱で包む（1 件も無いとき、見えない測り役が面の下にはみ出してスクロールバーを出さない。offsetHeight は切られても測れる）
   const measBox = el('div', 'td-meas-box'); measBox.append(meas); canvas.append(measBox);
   const byText = (id) => badges.get(id)?.text ?? '';
+  let wakeAction = null;
+  const wakeRequests = new Set();
+  function showWakeAction(id, step) {
+    wakeAction = step ? { id, step } : null;
+    refresh();
+    const row = els.get(id)?._p;
+    const focus = step === 'confirm' ? row?.wakeConfirm.querySelector('.td-wake-back')
+      : step === 'menu' ? row?.wakeCancel : row?.wakeActions;
+    focus?.focus({ preventScroll: true });
+  }
   async function cancelWake(it, wake) {
     const bot = typeof o.botForSession === 'function' ? o.botForSession(conversationId) : null;
-    const botId = S.session?.startsWith('bot:') ? S.session.slice(4) : bot?.id;
-    if (!botId) return;
-    if (!window.confirm(t('todo.wake.confirm'))) return;
+    const scope = S.session;
+    const botId = wake.botId ?? (botScope(scope) ? scope.slice(4) : bot?.id);
+    if (!botId || wakeRequests.has(wake.id)) return;
+    wakeRequests.add(wake.id);
     try {
       await invoke('brain.wakeCancel', { botId, id: wake.id });
-      it.followUp = { ...wake, status: 'cancelled' };
-      for (const node of els.values()) if (node.dataset.id === it.id) paint(it);
-      void reload();
-    } catch { o.notify?.(t('todo.failed')); }
+    } catch {
+      if (S.session === scope && byId(it.id)?.followUp?.status === 'pending') o.notify?.(t('todo.failed'));
+    } finally {
+      wakeRequests.delete(wake.id);
+      if (S.session === scope) {
+        await reload();
+        if (isOpen && document.activeElement === document.body) closeBtn.focus({ preventScroll: true });
+      }
+    }
+  }
+  function paintWakeConfirm(p, it, wake, confirming) {
+    p.wakeConfirm.hidden = !confirming;
+    if (!confirming) { p.wakeConfirm.replaceChildren(); return; }
+    if (p.wakeConfirm.firstChild) return;
+    const back = el('button', 'btn td-wake-back', t('todo.wake.back'));
+    back.type = 'button';
+    back.onclick = (event) => { event.stopPropagation(); showWakeAction(it.id, 'menu'); };
+    const cancel = el('button', 'btn btn-primary td-wake-do', t('todo.wake.doCancel'));
+    cancel.type = 'button';
+    cancel.onclick = (event) => { event.stopPropagation(); void cancelWake(it, wake); };
+    p.wakeConfirm.replaceChildren(el('strong', null, t('todo.wake.confirm')), back, cancel);
   }
   function fillFoot(p, it) {
     p.owner.hidden = !it.assignee;
     p.owner.textContent = it.assignee ?? '';
     p.owner.title = it.assignee ?? '';
-    p.human.hidden = !it.humanWaiting;
-    p.task.hidden = !it.taskId;
     p.issue.hidden = !it.taskIssue;
     // i18n-dynamic: todo.taskIssue.
     p.issue.textContent = it.taskIssue ? t(`todo.taskIssue.${it.taskIssue}`) : '';
     const wake = it.followUp?.type === 'wake' ? it.followUp : null;
+    const pending = wake?.status === 'pending';
+    const botScopeNow = botScope(S.session);
+    const showBotTurn = botScopeNow && it.status !== 'done' && !pending;
+    p.human.hidden = !it.humanWaiting || (botScopeNow && !showBotTurn);
+    p.task.hidden = !it.taskId || (botScopeNow && (!showBotTurn || it.humanWaiting));
+    p.task.textContent = botScopeNow ? t('todo.turn.child') : t('todo.child');
+    const ownTurn = showBotTurn && !it.humanWaiting && !it.taskId;
+    p.turn.hidden = !ownTurn;
+    p.turn.textContent = ownTurn ? t('todo.turn.self') : '';
     p.wake.hidden = !wake;
-    p.wakeCancel.hidden = !wake || wake.status !== 'pending';
+    const opened = pending && wakeAction?.id === it.id;
+    const confirming = opened && wakeAction.step === 'confirm';
+    p.wakeActions.hidden = !pending;
+    p.wakeActions.setAttribute('aria-expanded', String(opened));
+    p.wakeMenu.hidden = !opened;
+    p.wakeCancel.hidden = !opened || confirming;
     if (wake) {
-      const when = new Date(wake.at).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-      p.wake.textContent = wake.status === 'cancelled' ? t('todo.wake.cancelled') : wake.status === 'fired' ? t('todo.wake.fired', { time: when }) : t('todo.wake.at', { time: when });
+      const date = new Date(wake.firedAt ?? wake.at);
+      const when = date.toLocaleString(document.documentElement.lang || undefined,
+        { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      p.wakeTime.hidden = p.wakeIcon.hidden = !pending;
+      p.wakeText.hidden = pending && !botScopeNow;
+      if (pending) {
+        p.wakeTime.dateTime = date.toISOString();
+        p.wakeTime.textContent = when;
+      }
+      if (wake.status === 'cancelled') p.wakeText.textContent = t('todo.wake.cancelled');
+      else if (wake.status === 'fired') p.wakeText.textContent = t('todo.wake.fired', { time: when });
+      else if (wake.status === 'dropped') p.wakeText.textContent = t('todo.wake.dropped');
+      else p.wakeText.textContent = t('todo.wake.waiting');
+      p.wakeActions.setAttribute('aria-label', t('todo.wake.actions'));
+      p.wakeActions.title = t('todo.wake.actions');
+      p.wakeActions.onclick = (event) => { event.stopPropagation(); showWakeAction(it.id, opened ? null : 'menu'); };
       p.wakeCancel.textContent = t('todo.wake.cancel');
-      p.wakeCancel.onclick = (event) => { event.stopPropagation(); cancelWake(it, wake); };
+      p.wakeCancel.onclick = (event) => { event.stopPropagation(); showWakeAction(it.id, 'confirm'); };
     }
-    p.meta.hidden = !(it.assignee || it.humanWaiting || it.taskId || it.taskIssue || wake);
+    paintWakeConfirm(p, it, wake, confirming);
+    p.meta.hidden = !(it.assignee || !p.human.hidden || !p.task.hidden || it.taskIssue || wake || ownTurn);
     const n = it.links.length, b = badges.get(it.id), bt = b?.text ?? '';
     p.by.hidden = !bt; p.byText.textContent = bt;
     if (b && p.byLogo._be !== b.backend) { p.byLogo._be = b.backend; p.byLogo.replaceChildren(...(b.backend && o.logo ? [o.logo(b.backend)] : [])); }
@@ -643,6 +703,11 @@ export function createSessionTodo(o) {
   function setItems(list, rev) {
     cancelReorder?.(false);
     cancelLink?.();
+    if (wakeAction && !list.some(it => it.id === wakeAction.id && it.followUp?.status === 'pending')) {
+      const row = els.get(wakeAction.id)?._p;
+      if (row?.wakeMenu.contains(document.activeElement) || row?.wakeActions === document.activeElement) closeBtn.focus({ preventScroll: true });
+      wakeAction = null;
+    }
     S.items = [...list].sort((a, b) => a.order - b.order);
     S.rev = rev;
     if (S.session === conversationId) updateConversationStats(S.items, rev);
@@ -998,6 +1063,7 @@ export function createSessionTodo(o) {
     close, outside: () => !isMax,
     escape: () => {
       if (tabs.closeChooser()) return false;
+      if (wakeAction) { showWakeAction(wakeAction.id, wakeAction.step === 'confirm' ? 'menu' : null); return false; }
       if (rename) rename(false);
       else if (edit) { setEdit(false); editBtn.focus({ preventScroll: true }); }
       else if (isMax) toggleMax();
@@ -1114,7 +1180,7 @@ export function createSessionTodo(o) {
   function paintDot() {
     const label = entryLabel();
     const unread = Boolean(entryUnseen()) && !isOpen;
-    if (o.presentEntry) o.presentEntry({ label, unread, hidden: !conversationId, expanded: isOpen });
+    if (o.presentEntry) o.presentEntry({ label, unread, hidden: !conversationId && !directBotOwner, expanded: isOpen });
     else {
       const dot = entry.querySelector('.entry-dot');
       if (dot) dot.hidden = !unread;
@@ -1124,7 +1190,7 @@ export function createSessionTodo(o) {
     o.onChange?.();
   }
   function open() {
-    if (isOpen || !conversationId) return;
+    if (isOpen || (!conversationId && !S.session)) return;
     isOpen = true;
     placeTop();
     root.hidden = false; root.classList.remove('out'); root.classList.add('in');
@@ -1135,6 +1201,7 @@ export function createSessionTodo(o) {
   }
   function close() {
     if (!isOpen) return;
+    wakeAction = null;
     cancelReorder?.(); cancelLink?.();
     isOpen = false; expandedText = null; closeMenu(); tabs.closeChooser(false);
     if (rename) rename(true);
@@ -1205,6 +1272,7 @@ export function createSessionTodo(o) {
 
   /* ---- 会話の切り替えと、届いた変更 ---- */
   function clearView() {
+    wakeAction = null;
     closeMenu();
     cancelReorder?.(false); cancelLink?.();
     if (rename) rename(false);
@@ -1224,13 +1292,13 @@ export function createSessionTodo(o) {
     conversationRev = rev;
     conversationStats = stats(items);
   }
-  function showNative(id, board) {
+  function showNative(scope, board) {
     closeMenu();
     if (edit) setEdit(false, false, false);
     boardActive = board;
     stage.hidden = addWrap.hidden = board;
     if (board) { refresh(false); return; }
-    return loadScope(id ? `list:${id}` : conversationId);
+    return loadScope(scope ?? conversationId);
   }
   async function loadScope(sessionId) {
     if (S.session === sessionId) { refresh(false); return sessionId ? reload() : false; }
@@ -1249,7 +1317,8 @@ export function createSessionTodo(o) {
     return ok;
   }
   function load(id) {
-    if (conversationId === id) return;
+    if (conversationId === id && !directBotOwner) return;
+    directBotOwner = null;
     conversationId = id;
     conversationRev = -1;
     conversationStats = stats([]);
@@ -1257,6 +1326,18 @@ export function createSessionTodo(o) {
     else entry.hidden = !id;
     if (!id) close();
     return tabs.load(id, isOpen);
+  }
+  /** bot の設定画面から、その bot の ToDo を開く */
+  function openBot(owner) {
+    if (!owner?.id) return false;
+    directBotOwner = owner;
+    conversationId = null;
+    conversationRev = -1;
+    conversationStats = stats([]);
+    tabs.loadBot(owner);
+    open();
+    paintDot();
+    return true;
   }
   function reconnected() {
     if (isOpen) tabs.refresh();
@@ -1293,6 +1374,11 @@ export function createSessionTodo(o) {
   }
   function onEvent(ev) {
     if (ev?.type === 'plusStatus') { tabs.plusStatus(ev.status, isOpen); return; }
+    if (ev?.type === 'brainChanged') {
+      const botId = botScope(S.session) ? S.session.slice(4) : o.botForSession?.(conversationId)?.id;
+      if (ev.botId && (botId === ev.botId || S.items.some(it => it.followUp?.botId === ev.botId))) void reload();
+      return;
+    }
     if (ev?.type === 'todoListChanged') {
       if (S.session === `list:${ev.listId}` && ev.rev > S.rev) void reload();
       return;
@@ -1331,7 +1417,7 @@ export function createSessionTodo(o) {
   }
 
   return {
-    load, reset, reconnected, onEvent, open, close, isOpen: () => isOpen,
+    load, reset, reconnected, onEvent, open, openBot, close, isOpen: () => isOpen,
     toggle: () => (isOpen ? close() : open()),
     stats: () => conversationStats, label: entryLabel,
     hasUnseen: () => entryUnseen() > 0 && !isOpen,

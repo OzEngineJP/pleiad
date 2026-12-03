@@ -2857,7 +2857,12 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-owner{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .td-human::before{content:"◆";margin-inline-end:4px}
 .td-child{color:inherit;background:transparent;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
-.td-wake{display:inline-flex;align-items:center;gap:4px}.td-wake::before{content:"";width:12px;height:12px;border:1.6px solid currentColor;border-radius:50%;background:linear-gradient(currentColor,currentColor) center/1.5px 4px no-repeat}.td-wake[hidden]{display:none}.td-wake-cancel{padding:0;border:0;background:transparent;color:inherit;text-decoration:underline;text-underline-offset:2px;font:inherit;cursor:pointer}.td-wake-cancel[hidden]{display:none}
+.td-turn{color:var(--ink-weak)}.td-turn[hidden]{display:none}
+.td-wake{display:inline-flex;align-items:center;gap:4px}.td-wake-icon{display:inline-flex}.td-wake-icon .i{width:14px;height:14px}.td-wake[hidden],.td-wake-icon[hidden]{display:none}.td-wake-cancel{padding:0;border:0;background:transparent;color:inherit;text-decoration:underline;text-underline-offset:2px;font:inherit;cursor:pointer}.td-wake-cancel[hidden]{display:none}
+.td-wake-confirm{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:var(--fs-xs)}.td-wake-confirm[hidden]{display:none}.td-wake-confirm strong{font-weight:600;color:var(--ink)}.td-wake-confirm .btn{min-height:24px;padding:2px 8px;font-size:var(--fs-xs)}
+.td-wake-actions{display:grid;place-items:center;width:26px;height:26px;padding:0;color:inherit;background:transparent}.td-wake-actions .i{width:15px;height:15px}
+.td-wake-actions:is(:hover,[aria-expanded=true]){background:var(--surface-2)}.td-wake-actions[hidden],.td-wake-menu[hidden]{display:none}
+.td-wake-menu{flex-basis:100%;padding-block:4px}.td-wake-cancel{min-height:24px}
 .td-item.td-indented::before{content:"";position:absolute;inset-block:2px;inset-inline-start:-8px;width:1px;background:var(--surface-3)}
 .td-text[aria-expanded]{cursor:pointer}
 .td-item.td-reading .td-text{-webkit-line-clamp:unset}

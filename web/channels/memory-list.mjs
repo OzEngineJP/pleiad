@@ -192,46 +192,6 @@ export function createMemoryList(host, { lookup, openSource }) {
         return row;
       }
       tx.append(sourceNode(entry));
-      if (entry.todo) {
-        const { sessionId, scheduledAt } = entry.todo;
-        if (scheduledAt) tx.append(el('span', 'mem-origin', t('channels:bot.brain.loops.wake', { wake: new Date(scheduledAt).toLocaleString() })));
-        if (sessionId) {
-          const link = el('button', 'btn', t('channels:memory.openConversation'));
-          link.type = 'button';
-          link.onclick = () => openSource({ sessionId });
-          tx.append(link);
-        }
-        row.append(tx);
-        return row;
-      }
-      if (entry.concern) {
-        const { id, due, wakeOn } = entry.concern;
-        const date = (at) => new Date(at).toLocaleString();
-        const wake = [wakeOn?.thread, wakeOn?.word, wakeOn?.at ? date(wakeOn.at) : null].filter(Boolean).join(' · ');
-        if (wake) tx.append(el('span', 'mem-origin', t('channels:bot.brain.loops.wake', { wake })));
-        if (due) tx.append(el('span', 'mem-origin', t('channels:bot.brain.loops.due', { due: date(due) })));
-        if (entry.status === 'open') {
-          const stop = el('button', 'btn', t('channels:memory.stopTracking'));
-          stop.type = 'button';
-          stop.onclick = async () => {
-            stop.disabled = true;
-            try {
-              await host.invoke('brain.loopResolve', { botId: entry.layer, id, status: 'dropped' });
-              if (S.bot?.id === entry.layer) {
-                opened.add('stop');
-                await load();
-                paint({ row: entry.id });
-              }
-            } catch (error) {
-              stop.disabled = false;
-              showError(message(error));
-            }
-          };
-          tx.append(stop);
-        }
-        row.append(tx);
-        return row;
-      }
       tx.append(tierNode(entry));
       const fix = el('button', 'btn forget', t('channels:memory.edit'));
       fix.type = 'button';
@@ -243,23 +203,6 @@ export function createMemoryList(host, { lookup, openSource }) {
       gone.dataset.act = 'forget';
       gone.setAttribute('aria-label', t('channels:memory.forgetAria', { text: entry.text }));
       gone.onclick = () => forget(entry, row);
-      if (entry.kind === 'promise' && entry.status === 'open') {
-        const stop = el('button', 'btn', t('channels:memory.stopTracking'));
-        stop.type = 'button';
-        stop.onclick = async () => {
-          stop.disabled = true;
-          try {
-            await host.invoke('memory.edit', { id: entry.id, status: 'dropped' });
-            opened.add('stop');
-            await load();
-            paint({ row: entry.id });
-          } catch (error) {
-            stop.disabled = false;
-            showError(message(error));
-          }
-        };
-        tx.append(stop);
-      }
       acts.append(fix, gone);
     }
     row.append(tx, acts);
@@ -318,7 +261,6 @@ export function createMemoryList(host, { lookup, openSource }) {
       if (expanded) {
         const limit = limits.get(key) ?? PAGE_SIZE;
         records.append(...entries.slice(0, limit).map((entry) => rowNode(entry)));
-        if (!entries.length) records.append(el('p', 'mem-empty', t('channels:memory.empty')));
         if (entries.length > limit) {
           const more = el('button', 'btn link mem-more', t('channels:memory.more', { n: entries.length - limit }));
           more.type = 'button';

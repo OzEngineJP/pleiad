@@ -33,8 +33,6 @@ const entryOut = z.object({
   sources: z.array(z.unknown()), at: z.number(), updatedAt: z.number(), by: z.unknown(), origBy: z.unknown().optional(),
   kind: z.enum(MEMORY_KINDS).optional(), weight: z.number().int().optional(), status: z.enum([...MEMORY_STATUSES, 'expired']).optional(),
   tier: z.enum(MEMORY_TIERS).optional(), workspace: z.string().optional(),
-  concern: z.object({ id: z.string(), wakeOn: z.unknown(), due: z.number().nullable() }).optional(),
-  todo: z.object({ sessionId: z.string().nullable(), scheduledAt: z.number().optional() }).optional(),
   strength: z.number().optional(), faded: z.boolean().optional(),
 });
 const tagInputs = (id) => ({

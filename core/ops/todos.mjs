@@ -69,6 +69,11 @@ const scopeOut = scope => scope.kind === 'bot'
   ? { botId: scope.id, scopeKind: 'bot', scopeId: scope.id }
   : { sessionId: scope.id, scopeKind: 'session', scopeId: scope.id };
 const missing = (ctx, id) => new OpError('SESSION_NOT_FOUND', agentT(ctx.locale, 'ops.errors.SESSION_NOT_FOUND', { id }));
+async function requireScope(ctx, { kind, id }) {
+  if (kind === 'bot') {
+    if (!(await ctx.bots.get({ botId: id }))) throw new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id }));
+  } else if (!(await ctx.sessions.get(id))) throw missing(ctx, id);
+}
 /** 書いた人。AI は自分の会話のエージェント（画面の「Claude が完了」の名前に使う） */
 async function byOf(ctx) {
   if (!byAgent(ctx)) return { kind: 'user' };
@@ -96,10 +101,10 @@ export function writeResult(ctx, mode, { touched = [], removed = [], ...out }) {
   const { items, ...rest } = out;
   return { ...rest, returned, items: items.filter(t => keep.has(t.id)), removed, counts };
 }
-/** 書く前に会話があるか確かめ、書いて、決まった形で返す */
+/** 書く前に会話または bot があるか確かめ、決まった形で返す */
 async function write(ctx, given, mode, fn, bot) {
   const scope = targetScope(ctx, given, bot);
-  if (scope.kind === 'session' && !(await ctx.sessions.get(scope.id))) throw missing(ctx, scope.id);
+  await requireScope(ctx, scope);
   const by = await byOf(ctx);
   try { return writeResult(ctx, mode, { ...scopeOut(scope), ...fn(scope, by) }); }
   catch (e) { throw opError(ctx, e); }
@@ -124,8 +129,8 @@ export const todoOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['todos', 'list'], positional: ['sessionId'] } },
     handler: async (ctx, { sessionId: given, botId: bot, ...filters }) => {
       const scope = targetScope(ctx, given, bot);
-      // 画面は開いている会話を読むだけ（会話の確かめは一覧ごとに重いので、AI のときだけ）
-      if (scope.kind === 'session' && byAgent(ctx) && !(await ctx.sessions.get(scope.id))) throw missing(ctx, scope.id);
+      // 画面は開いている会話や bot を読む。対象の存在は AI のときだけ確かめる。
+      if (byAgent(ctx)) await requireScope(ctx, scope);
       try { return { ...scopeOut(scope), ...ctx.todos.list(scope, filtersOf(filters)) }; }
       catch (e) { throw opError(ctx, e); }
     },

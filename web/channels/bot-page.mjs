@@ -224,11 +224,31 @@ export function createBotPage(host) {
   openMemory.onclick = () => { memHead.focus({ preventScroll: true }); memHead.scrollIntoView({ block: 'start' }); };
   const openTodo = el('button', 'btn link', t('channels:bot.todo.open'));
   openTodo.type = 'button';
-  openTodo.onclick = () => {
-    if (!S.bot?.dmChannelId) return;
-    host.botFocus = { botId: S.bot.id, section: 'todos' };
-    navigate({ kind: 'channel', id: S.bot.dmChannelId });
+  let directTodo = null, directTodoBot = null;
+  /** 設定からは会話を作らず、bot の一覧をここで開く */
+  const openDirectTodo = (bot) => {
+    if (!host.todo || !bot?.id) return false;
+    if (!directTodo) {
+      const entry = el('button', 'btn btn-icon ch-todo');
+      entry.type = 'button';
+      entry.hidden = true;
+      entry.append(el('span', 'entry-dot'));
+      directTodo = host.todo({
+        host: document.getElementById('channelsView'), header: topEl(), entry, moreButton: openTodo,
+        narrow: window.matchMedia('(max-width: 700px)'),
+        openTask: (taskId) => {
+          const sid = directTodoBot?.dmSessionId;
+          if (!sid) return;
+          directTodo?.close();
+          host.background?.open({ sessions: () => [sid], group: () => ({ name: directTodoBot.name, icon: () => botIcon(directTodoBot, 'th-band-icon') }) }, `t:${taskId}`);
+        },
+        botForSession: () => directTodoBot,
+      });
+    }
+    directTodoBot = bot;
+    return Boolean(directTodo?.openBot(bot));
   };
+  openTodo.onclick = () => openDirectTodo(S.bot);
   const foldBlk = el('div', 'bp-blk bp-folds');
   foldBlk.append(sendRow, activityRow, intervalRow, openTodo, openMemory, routinesSlot);
   let activitySeq = 0;
@@ -312,7 +332,7 @@ export function createBotPage(host) {
     av.setAttribute('aria-expanded', 'false');
     showColors(null);
   };
-  const closePanels = () => { modePanel.hide(false); closeFolderPicker(); closeColors(); };
+  const closePanels = () => { modePanel.hide(false); closeFolderPicker(); closeColors(); directTodo?.close(); };
   av.setAttribute('aria-expanded', 'false');
   const toggleColors = () => {
     if (!S.bot) return;
@@ -883,12 +903,14 @@ export function createBotPage(host) {
           if (!root.hidden) memory.refresh(ev.layer);
           return;
         case 'todosChanged':
-          if (!root.hidden) memory.refresh();
+        case 'todoListChanged':
+        case 'plusStatus':
+          directTodo?.onEvent(ev);
           return;
         case 'brainChanged':
+          directTodo?.onEvent(ev);
           if (!root.hidden && ev.botId === S.id) {
             loadActivity();
-            memory.refresh(ev.botId);
           }
           return;
         case 'channelsChanged':

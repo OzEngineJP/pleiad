@@ -188,10 +188,6 @@ export function createFeed(host) {
   const syncTodo = () => {
     const bot = S.channel?.kind === 'dm' && !root.hidden ? S.bots.get(S.channel.botId) : null;
     todo?.load(bot?.dmSessionId ?? null);
-    if (bot && host.botFocus?.botId === bot.id && host.botFocus.section === 'todos') {
-      host.botFocus = null;
-      queueMicrotask(() => todo?.open());
-    }
   };
 
   function paintPlaceholder() {
@@ -622,6 +618,7 @@ export function createFeed(host) {
       void composer.nextActions.load();
     },
     todosChanged: (ev) => todo?.onEvent(ev),
+    brainChanged: (ev) => todo?.onEvent(ev),
     todoListChanged: (ev) => todo?.onEvent(ev),
     plusStatus: (ev) => todo?.onEvent(ev),
   };

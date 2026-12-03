@@ -87,9 +87,8 @@ if (app.plusBrowser) {
 } else {
   connect();
 }
-/** 送れなかった発言が会話に残っている（発言のある会話には一覧を出さず、送れなかった行で知らせる） */
-
 function onEvent(ev, replay = false) {
+  if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
   if (app.conversationPanels.browserEvent(ev)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay)) return;
   if (app.notificationEvents.inboxChanged(ev)) return;

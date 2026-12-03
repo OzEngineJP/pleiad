@@ -274,8 +274,7 @@
     "brain": {
       "activity": "Proactive activity",
       "activityInterval": "Activity check interval",
-      "intervalMin": "{{n}} min",
-      "loops": { "wake": "Check again when {{wake}}", "due": "Due {{due}}" }
+      "intervalMin": "{{n}} min"
     },
     "state": {
       "working": "Working",
@@ -294,10 +293,8 @@
     "search": "Search memories",
     "count": "{{n}}",
     "more": "Show more ({{n}} remaining)",
-    "stopTracking": "Stop tracking this item",
-    "openConversation": "Open conversation",
     "folder": {
-      "expired": "Expired concerns","open": "In progress", "decision": "Decisions", "pref": "Preferences", "share": "Responsibilities", "note": "Notes", "done": "Completed", "stop": "Dropped"},
+      "decision": "Decisions", "pref": "Preferences", "share": "Responsibilities", "note": "Notes", "stop": "Dropped"},
     "tier": {
       "none": "Not decided yet",
       "standard": "Other",
@@ -309,7 +306,6 @@
     "workspaceLabel": "Workspace",
     "workspacePlaceholder": "Slash-separated place (e.g. D:/dev/app)",
     "loading": "Loading…",
-    "empty": "Nothing yet",
     "loadFailed": "Couldn’t load memory: {{error}}",
     "source": {
       "today": "today",
