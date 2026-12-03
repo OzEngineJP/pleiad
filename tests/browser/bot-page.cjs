@@ -109,10 +109,7 @@ async page => {
   await waitBot('Owl', b => b.sendToOthers === true, '入れ直すと戻る');
   await page.waitForFunction(() => document.querySelector('#botSendSwitch')?.getAttribute('aria-checked') === 'true');
   const folders = page.locator('#botView .mem-folder-toggle');
-  // フォルダーは web/channels/memory-list.mjs の FOLDERS（やりかけ・決めたこと・好み・共有・メモ・できた・期限切れ・やめた）の 8 つ（期限切れは 88ac60846 で足された）
-  check(await folders.count() === 8 && await folders.first().getAttribute('aria-expanded') === 'true', '記憶は 8 フォルダーで、やりかけが初めから開いている');
-  await folders.nth(1).press('Space');
-  check(await folders.nth(1).getAttribute('aria-expanded') === 'true', 'Space で決めたことを開く');
+  check(await folders.count() === 0, '記憶がまだ無い bot には空のフォルダーを出さない');
   await shot('02-created');
 
   // ---- 設定の変更: 名前・人格・アイコン・モデル・エフォート・他の会話に送る

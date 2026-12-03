@@ -260,6 +260,9 @@
       "none": "なし",
       "count": "{{n}} 件"
     },
+    "todo": {
+      "open": "ToDo を見る"
+    },
     "memory": {
       "open": "記憶を見る",
       "title": "記憶"
@@ -267,8 +270,7 @@
     "brain": {
       "activity": "自発的な活動",
       "activityInterval": "活動の確認間隔",
-      "intervalMin": "{{n}} 分",
-      "loops": { "wake": "再確認条件 {{wake}}", "due": "期限 {{due}}" }
+      "intervalMin": "{{n}} 分"
     },
     "state": {
       "working": "作業中",
@@ -287,10 +289,8 @@
     "search": "記憶を検索",
     "count": "{{n}} 件",
     "more": "さらに表示（残り {{n}} 件）",
-    "stopTracking": "この件を追うのをやめる",
-    "openConversation": "元の会話を開く",
     "folder": {
-      "expired": "期限を過ぎた気がかり","open": "やりかけ", "decision": "決めたこと", "pref": "好み", "share": "分担", "note": "メモ", "done": "完了", "stop": "やめたこと"},
+      "decision": "決めたこと", "pref": "好み", "share": "分担", "note": "メモ", "stop": "やめたこと"},
     "tier": {
       "none": "渡す場面は未定",
       "standard": "それ以外",
@@ -302,7 +302,6 @@
     "workspaceLabel": "作業場所",
     "workspacePlaceholder": "/ 区切りの場所（例: D:/dev/app）",
     "loading": "読み込んでいます…",
-    "empty": "まだ無い",
     "loadFailed": "記憶を読み込めませんでした: {{error}}",
     "source": {
       "today": "今日",

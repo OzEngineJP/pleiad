@@ -30,7 +30,7 @@ function button(className, content, fn) {
 const boardInfo = board => [board.workspaceName, board.viewName].filter(Boolean).join(' · ');
 let nextPanel = 0;
 
-export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, login, mountTabs }) {
+export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, login, mountTabs, botRef }) {
   const panelId = `todo-tab-panel-${++nextPanel}`;
   const bar = el('div', 'td-tabs');
   const rail = el('div', 'td-tabrail-host');
@@ -55,7 +55,8 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
   bar.append(rail, all, add);
   panel.append(stage, addWrap, alternate);
 
-  let sessionId, tabRefs = [], active = conversation, mode = '', opener = null;
+  let sessionId, tabRefs = [], active = conversation, mode = '', opener = null, directBotMode = false;
+  let bot = null;
   let chooserEpoch = 0, boardEpoch = 0, boardData, plusIdentity = null;
   let plusAccount = null;
   let rememberBoard = false;
@@ -63,13 +64,14 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
   let requestFocus = false;
   function nameOf(ref) {
     if (ref.type === 'conversation') return label('conversation');
+    if (ref.type === 'bot') return ref.name;
     if (ref.type === 'list') return ref.name;
     const info = titles.get(ref.key);
     if (!info) return label('board');
     const samePage = tabRefs.some(tab => tab.key !== ref.key && tab.tenantId === ref.tenantId && tab.databaseId === ref.databaseId);
     return samePage && info.viewName ? `${info.title} · ${info.viewName}` : info.title;
   }
-  const tabs = () => [conversation, ...tabRefs];
+  const tabs = () => directBotMode ? [bot] : [conversation, ...(bot ? [bot] : []), ...tabRefs];
   const activeButton = () => rail.querySelector('[aria-selected="true"]');
   const status = message => {
     const node = el('p', 'td-tab-state', label(message));
@@ -84,9 +86,10 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     drawTabRail(tabs().map(ref => {
       const name = nameOf(ref), info = titles.get(ref.key);
       return { id: ref.key, label: name, title: info ? [info.title, boardInfo(info)].filter(Boolean).join(' · ') : name,
-        closeLabel: ref === conversation ? undefined : t('todoTabs.closeNamed', { name }) };
+        closeLabel: ref === conversation || ref.type === 'bot' ? undefined : t('todoTabs.closeNamed', { name }) };
     }), active.key, requestFocus);
-    all.hidden = tabRefs.length === 0;
+    all.hidden = directBotMode || tabRefs.length === 0;
+    add.hidden = directBotMode;
     requestFocus = false;
   }
 
@@ -106,7 +109,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
   function activate(ref, { focus = false, record = true } = {}) {
     closeChooser(false);
     active = ref;
-    if (ref !== conversation && !tabRefs.some(tab => tab.key === ref.key)) {
+    if (ref !== conversation && ref.type !== 'bot' && !tabRefs.some(tab => tab.key === ref.key)) {
       tabRefs.push(ref);
       persistTabs();
     }
@@ -122,7 +125,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
       boardEpoch++;
       boardData = null;
       alternate.replaceChildren();
-      const opened = showNative(ref.type === 'list' ? ref.id : null, false);
+      const opened = showNative(ref === conversation ? null : ref.key, false);
       if (ref.type === 'list' && record) {
         void opened.then(ok => { if (ok && active.key === ref.key) remember(ref); });
       }
@@ -137,11 +140,23 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     else { requestFocus = true; drawTabs(); }
   }
   function load(id, visible) {
-    if (sessionId === id) return;
+    if (sessionId === id && !directBotMode) return;
+    directBotMode = false;
     sessionId = id;
+    const owner = id ? botRef?.() : null;
+    bot = owner?.id ? { type: 'bot', key: `bot:${owner.id}`, id: owner.id, name: owner.name ?? owner.id } : null;
     tabRefs = id ? (saved().conversations[id] ?? []) : [];
     activate(conversation, { record: false });
     if (visible) refresh();
+  }
+  /** bot の設定からは、その bot のタブだけを開く */
+  function loadBot(owner) {
+    if (!owner?.id) return;
+    directBotMode = true;
+    sessionId = null;
+    bot = { type: 'bot', key: `bot:${owner.id}`, id: owner.id, name: owner.name ?? owner.id };
+    tabRefs = [];
+    activate(bot, { record: false });
   }
 
   function closeChooser(focus = true) {
@@ -492,5 +507,5 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     if (mode === 'board' || mode === 'add') showChooser(mode);
   }
 
-  return { bar, panel, chooser, load, closeChooser, refresh, plusStatus };
+  return { bar, panel, chooser, load, loadBot, closeChooser, refresh, plusStatus };
 }

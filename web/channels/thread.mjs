@@ -214,6 +214,7 @@ export function createThread(host) {
   const todo = host.todo?.({
     host: root, header: head.el, entry: head.todoButton, narrow, moreButton: head.moreButton, onChange: () => paintMore(),
     openTask: (taskId) => { todo.close(); host.background?.open(scope, `t:${taskId}`); },
+    botForSession: (sessionId) => botOfSession(sessionId),
   });
   const syncTodo = () => todo?.load(S.threadId && S.ready ? activeSession() : null);
 
@@ -1148,6 +1149,7 @@ export function createThread(host) {
     sessionsChanged: () => queueMicrotask(() => { if (S.ready && S.threadId) syncUsage(); }),
     nextSettings: () => queueMicrotask(() => { if (S.ready && S.threadId) syncUsage(); }),
     todosChanged: (ev) => todo?.onEvent(ev),
+    brainChanged: (ev) => todo?.onEvent(ev),
     todoListChanged: (ev) => todo?.onEvent(ev),
     plusStatus: (ev) => todo?.onEvent(ev),
     channelsChanged(ev) {

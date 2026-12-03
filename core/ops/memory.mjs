@@ -33,8 +33,6 @@ const entryOut = z.object({
   sources: z.array(z.unknown()), at: z.number(), updatedAt: z.number(), by: z.unknown(), origBy: z.unknown().optional(),
   kind: z.enum(MEMORY_KINDS).optional(), weight: z.number().int().optional(), status: z.enum([...MEMORY_STATUSES, 'expired']).optional(),
   tier: z.enum(MEMORY_TIERS).optional(), workspace: z.string().optional(),
-  concern: z.object({ id: z.string(), wakeOn: z.unknown(), due: z.number().nullable() }).optional(),
-  todo: z.object({ sessionId: z.string().nullable(), scheduledAt: z.number().optional() }).optional(),
   strength: z.number().optional(), faded: z.boolean().optional(),
 });
 const tagInputs = (id) => ({
@@ -160,29 +158,7 @@ export const memoryOps = [
       const name = layerOf(ctx, who, layer);
       const entries = await ctx.memory.list({ layer: name });
       if (who.author?.kind !== 'human') return entries.filter(entry => entry.tier !== 'archive' && entry.kind !== 'promise');
-      const concerns = (ctx.brain?.loops(name, null) ?? []).map((loop) => ({
-        id: loop.todoId ?? 'concern:' + loop.id, layer: name, text: loop.text, sources: loop.sources ?? [],
-        at: loop.createdAt ?? loop.updatedAt, updatedAt: loop.updatedAt, by: loop.author ?? { kind: 'bot', botId: name },
-        status: ({ open: 'open', resolved: 'done', dropped: 'dropped', expired: 'expired' })[loop.status],
-        concern: { id: loop.id, wakeOn: loop.wakeOn ?? null, due: loop.due ?? null },
-      }));
-      const work = [];
-      if (ctx.principal.local && ctx.memoryTodoSessions && ctx.todos) {
-        for (const sessionId of await ctx.memoryTodoSessions(name)) {
-          for (const item of ctx.todos.list({ id: sessionId }).items) {
-            if (['concern', 'wake'].includes(item.followUp?.type)) continue;
-            work.push({ id: item.id, layer: name, text: item.text, sources: item.followUp?.sources ?? [],
-              at: item.createdAt ?? 0, updatedAt: item.updatedAt ?? 0, by: item.by?.kind === 'user' ? { kind: 'human' } : item.by,
-              status: item.status === 'done' ? 'done' : 'open', todo: { sessionId } });
-          }
-        }
-        for (const wake of ctx.wakes?.list(name) ?? []) {
-          work.push({ id: wake.todoId, layer: name, text: wake.note || new Date(wake.at).toLocaleString(ctx.locale), sources: [],
-            at: wake.createdAt ?? wake.at, updatedAt: wake.updatedAt ?? wake.createdAt ?? wake.at,
-            by: { kind: 'bot', botId: name }, status: wake.status === 'pending' ? 'open' : wake.status === 'fired' ? 'done' : 'dropped',
-            todo: { sessionId: wake.sessionId ?? null, scheduledAt: wake.at } });
-        }
-      }
+      // 画面の一覧は本物の記憶だけ。やりかけ・完了・期限を過ぎた気がかりと時刻の予約は ToDo の側で見せる（2026-12-03 承認）
       const titles = new Map();
       async function withTitle(source) {
         if (!ctx.channels || !source?.channelId || !(source.threadId || source.postId)) return source;
@@ -200,7 +176,7 @@ export const memoryOps = [
         const title = await titles.get(key);
         return title ? { ...source, threadId, threadTitle: title } : source;
       }
-      return Promise.all([...entries, ...concerns, ...work].map(async (entry) => ({
+      return Promise.all(entries.map(async (entry) => ({
         ...entry, sources: await Promise.all(entry.sources.map(withTitle)),
       })));
     },

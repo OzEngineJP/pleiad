@@ -5,14 +5,11 @@ import { sourceView } from './bot-model.mjs';
 import { botIcon } from './bot-icon.mjs';
 // i18n-dynamic: channels:memory.tier.
 // i18n-dynamic: channels:memory.folder.
-const FOLDERS = ['open', 'decision', 'pref', 'share', 'note', 'done', 'expired', 'stop'];
+const FOLDERS = ['decision', 'pref', 'share', 'note', 'stop'];
 const PAGE_SIZE = 4;
 const folderOf = (entry) => {
   if (entry.kind === 'stop' || entry.status === 'dropped') return 'stop';
-  if (entry.status === 'expired') return 'expired';
-  if (entry.status === 'done') return 'done';
-  if (entry.status === 'open') return 'open';
-  return FOLDERS.includes(entry.kind) ? entry.kind : 'note';
+  return ['decision', 'pref', 'share'].includes(entry.kind) ? entry.kind : 'note';
 };
 const searchText = (text) => text.normalize('NFKC').toLocaleLowerCase();
 let nextListId = 0;
@@ -41,7 +38,7 @@ export function createMemoryList(host, { lookup, openSource }) {
   };
   let detail = null;
   let query = '';
-  let opened = new Set(['open']);
+  let opened = new Set(['decision']);
   const limits = new Map();
   const listId = ++nextListId;
   const core = el('div', 'memcore');
@@ -195,46 +192,6 @@ export function createMemoryList(host, { lookup, openSource }) {
         return row;
       }
       tx.append(sourceNode(entry));
-      if (entry.todo) {
-        const { sessionId, scheduledAt } = entry.todo;
-        if (scheduledAt) tx.append(el('span', 'mem-origin', t('channels:bot.brain.loops.wake', { wake: new Date(scheduledAt).toLocaleString() })));
-        if (sessionId) {
-          const link = el('button', 'btn', t('channels:memory.openConversation'));
-          link.type = 'button';
-          link.onclick = () => openSource({ sessionId });
-          tx.append(link);
-        }
-        row.append(tx);
-        return row;
-      }
-      if (entry.concern) {
-        const { id, due, wakeOn } = entry.concern;
-        const date = (at) => new Date(at).toLocaleString();
-        const wake = [wakeOn?.thread, wakeOn?.word, wakeOn?.at ? date(wakeOn.at) : null].filter(Boolean).join(' · ');
-        if (wake) tx.append(el('span', 'mem-origin', t('channels:bot.brain.loops.wake', { wake })));
-        if (due) tx.append(el('span', 'mem-origin', t('channels:bot.brain.loops.due', { due: date(due) })));
-        if (entry.status === 'open') {
-          const stop = el('button', 'btn', t('channels:memory.stopTracking'));
-          stop.type = 'button';
-          stop.onclick = async () => {
-            stop.disabled = true;
-            try {
-              await host.invoke('brain.loopResolve', { botId: entry.layer, id, status: 'dropped' });
-              if (S.bot?.id === entry.layer) {
-                opened.add('stop');
-                await load();
-                paint({ row: entry.id });
-              }
-            } catch (error) {
-              stop.disabled = false;
-              showError(message(error));
-            }
-          };
-          tx.append(stop);
-        }
-        row.append(tx);
-        return row;
-      }
       tx.append(tierNode(entry));
       const fix = el('button', 'btn forget', t('channels:memory.edit'));
       fix.type = 'button';
@@ -246,23 +203,6 @@ export function createMemoryList(host, { lookup, openSource }) {
       gone.dataset.act = 'forget';
       gone.setAttribute('aria-label', t('channels:memory.forgetAria', { text: entry.text }));
       gone.onclick = () => forget(entry, row);
-      if (entry.kind === 'promise' && entry.status === 'open') {
-        const stop = el('button', 'btn', t('channels:memory.stopTracking'));
-        stop.type = 'button';
-        stop.onclick = async () => {
-          stop.disabled = true;
-          try {
-            await host.invoke('memory.edit', { id: entry.id, status: 'dropped' });
-            opened.add('stop');
-            await load();
-            paint({ row: entry.id });
-          } catch (error) {
-            stop.disabled = false;
-            showError(message(error));
-          }
-        };
-        tx.append(stop);
-      }
       acts.append(fix, gone);
     }
     row.append(tx, acts);
@@ -286,6 +226,7 @@ export function createMemoryList(host, { lookup, openSource }) {
     const sorted = [...state.entries].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     let count = 0;
     for (const entry of sorted) {
+      if (entry.kind === 'promise') continue;
       const key = folderOf(entry);
       const sourceNames = (entry.sources ?? []).map((source) => sourceLabel(source, sourceView(source, lookup())));
       if (query && !searchText([entry.text, ...sourceNames, t(`channels:memory.folder.${key}`)].join(' ')).includes(query)) continue;
@@ -295,7 +236,7 @@ export function createMemoryList(host, { lookup, openSource }) {
     results.textContent = t('channels:memory.count', { n: count });
     const nodes = [];
     for (const [key, entries] of buckets) {
-      if (query && !entries.length) continue;
+      if (!entries.length) continue;
       const section = el('section', 'mem-folder');
       const button = el('button', 'mem-folder-toggle');
       button.type = 'button';
@@ -320,7 +261,6 @@ export function createMemoryList(host, { lookup, openSource }) {
       if (expanded) {
         const limit = limits.get(key) ?? PAGE_SIZE;
         records.append(...entries.slice(0, limit).map((entry) => rowNode(entry)));
-        if (!entries.length) records.append(el('p', 'mem-empty', t('channels:memory.empty')));
         if (entries.length > limit) {
           const more = el('button', 'btn link mem-more', t('channels:memory.more', { n: entries.length - limit }));
           more.type = 'button';
@@ -443,7 +383,7 @@ export function createMemoryList(host, { lookup, openSource }) {
       S.bot = bot ?? null;
       detail = null;
       search.value = query = '';
-      opened = new Set(['open']);
+      opened = new Set(['decision']);
       limits.clear();
       S.own = { entries: null, error: '' };
       S.editing = null;

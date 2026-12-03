@@ -179,9 +179,16 @@ export function createFeed(host) {
       if (!sid) return;
       host.background?.open({ sessions: () => [sid], group: () => ({ name: bot.name, icon: () => botIcon(bot, 'th-band-icon') }) }, `t:${taskId}`);
     },
+    botForSession: (sessionId) => {
+      const bot = S.bots.get(S.channel?.botId);
+      return bot?.dmSessionId === sessionId ? bot : null;
+    },
   });
   /** DM を見ている間だけ、その bot の DM の会話の ToDo を出す。ほかの面・チャンネルでは持たない */
-  const syncTodo = () => todo?.load(S.channel?.kind === 'dm' && !root.hidden ? S.bots.get(S.channel.botId)?.dmSessionId ?? null : null);
+  const syncTodo = () => {
+    const bot = S.channel?.kind === 'dm' && !root.hidden ? S.bots.get(S.channel.botId) : null;
+    todo?.load(bot?.dmSessionId ?? null);
+  };
 
   function paintPlaceholder() {
     const ch = S.channel;
@@ -611,6 +618,7 @@ export function createFeed(host) {
       void composer.nextActions.load();
     },
     todosChanged: (ev) => todo?.onEvent(ev),
+    brainChanged: (ev) => todo?.onEvent(ev),
     todoListChanged: (ev) => todo?.onEvent(ev),
     plusStatus: (ev) => todo?.onEvent(ev),
   };

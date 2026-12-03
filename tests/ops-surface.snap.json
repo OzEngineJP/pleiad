@@ -5672,7 +5672,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "5b11c1b2ef23"
+      "input": "5a113faa91d1"
     },
     {
       "id": "todos.checkLinks",
@@ -5687,7 +5687,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "881f3a96c0f5"
+      "input": "93d955b493ff"
     },
     {
       "id": "todos.list",
@@ -5710,7 +5710,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "94698248ac92"
+      "input": "e8cd7c597183"
     },
     {
       "id": "todos.remove",
@@ -5725,7 +5725,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "736826e753e3"
+      "input": "a6e8a8e99c98"
     },
     {
       "id": "todos.update",
@@ -5740,7 +5740,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "5d81c9f62b42"
+      "input": "3b3a69312e59"
     },
     {
       "id": "voice.status",

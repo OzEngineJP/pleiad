@@ -113,9 +113,8 @@ export default async function (t) {
     const think = v1.stream.find((r) => r.kind === 'quiet' && r.tokens);
     t.ok('思考の流れに 1 行（独り言・使ったトークン・内部呼出しの id）。気がかりが開く（起こす条件つき）', think.text === '' && think.tokens.input > 0 && typeof think.meta.call === 'string' && v1.loops.length === 1 && v1.loops[0].id === 'doc' && v1.loops[0].wakeOn.word === '資料');
     t.ok('画面へ brainChanged が出る', c.since(m1).some((e) => e.type === 'brainChanged' && e.botId === owl.id));
-    const memories = () => call('memory.list', { layer: owl.id });
-    const active = (await memories()).find((entry) => entry.concern?.id === 'doc');
-    t.ok('記憶の一覧に再確認条件を保った気がかりがある', active?.status === 'open' && active.concern.wakeOn?.word === '資料');
+    const memories = await call('memory.list', { layer: owl.id });
+    t.ok('心拍で開いた気がかりは記憶の一覧に含めない', memories.length === 0, JSON.stringify(memories));
     // 新経路は host 会話を作らない。会話一覧に pulse の行は無く、journal（internal.calls）と usage（internalTask）に残る
     const hidden = (await c.cmd('listSessions')).filter((s) => s.bot?.kind === 'pulse');
     t.ok('安いモデルのために host の隠れた会話を作らない（一覧に pulse が無い）', hidden.length === 0, JSON.stringify(hidden.map((s) => s.id)));
