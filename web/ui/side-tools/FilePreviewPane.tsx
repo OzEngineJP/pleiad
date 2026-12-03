@@ -18,6 +18,15 @@ export type FilePreviewPaneActions = {
   use: () => void;
 };
 
+export type FilePreviewPaneLayout = {
+  kind: string;
+  views: boolean;
+  toolbarVisible: boolean;
+  treeVisible: boolean;
+  footerVisible: boolean;
+  browser: boolean;
+};
+
 function PreviewIconButton({ icon, label, ...props }: ComponentProps<typeof Button> & {
   icon: ComponentProps<typeof ToolIcon>['name'];
   label: string;
@@ -26,19 +35,23 @@ function PreviewIconButton({ icon, label, ...props }: ComponentProps<typeof Butt
 }
 
 // The slot controller moves action nodes between these stable hosts. Mount this frame once.
-export function FilePreviewPane({ actions, translate: t }: { actions: FilePreviewPaneActions; translate: (key: string) => string }) {
+export function FilePreviewPane({ actions, translate: t, layout }: {
+  actions: FilePreviewPaneActions;
+  translate: (key: string) => string;
+  layout?: FilePreviewPaneLayout;
+}) {
   return <>
     <div className="file-preview-resize" tabIndex={0} role="separator" aria-label={t('filePreview.width')}
       aria-orientation="vertical" aria-valuemin={30} aria-valuemax={65} />
     <header className="file-preview-head">
       <div className="file-preview-title">
-        <h2><span className="file-preview-name" /><span className="file-preview-kind" /></h2>
+        <h2><span className="file-preview-name" /><span className="file-preview-kind" hidden={!layout?.kind}>{layout?.kind}</span></h2>
         <div className="file-preview-path" />
       </div>
       <div className="file-preview-actions" />
     </header>
-    <div className="file-preview-toolbar">
-      <div className="file-preview-switch" aria-label={t('filePreview.viewMode')}>
+    <div className="file-preview-toolbar" hidden={!layout?.toolbarVisible}>
+      <div className="file-preview-switch" aria-label={t('filePreview.viewMode')} hidden={!layout?.views}>
         <Button className="btn" data-file-control="rendered" onClick={() => actions.view(false)}>{t('filePreview.preview')}</Button>
         <Button className="btn" data-file-control="original" onClick={() => actions.view(true)}>{t('filePreview.original')}</Button>
       </div>
@@ -50,7 +63,7 @@ export function FilePreviewPane({ actions, translate: t }: { actions: FilePrevie
     </div>
     <div className="file-preview-note" role="status" hidden />
     <div className="file-preview-body-layout">
-      <div className="file-preview-tree-pane collapsed">
+      <div className="file-preview-tree-pane collapsed" hidden={!layout?.treeVisible}>
         <div className="file-preview-tree-header">
           <span>{t('filePreview.explorer')}</span>
           <div className="file-preview-tree-tools">
@@ -60,10 +73,10 @@ export function FilePreviewPane({ actions, translate: t }: { actions: FilePrevie
         </div>
         <div className="tree file-preview-tree" />
       </div>
-      <div className="file-preview-content" aria-label={t('filePreview.contents')} tabIndex={0} />
-      <div className="file-preview-content file-preview-browser-content" hidden />
+      <div className="file-preview-content" aria-label={t('filePreview.contents')} tabIndex={0} hidden={layout?.browser} />
+      <div className="file-preview-content file-preview-browser-content" hidden={!layout?.browser} />
     </div>
-    <footer className="file-preview-foot"><span role="status" /><div className="file-preview-foot-actions" /></footer>
+    <footer className="file-preview-foot" hidden={!layout?.footerVisible}><span role="status" /><div className="file-preview-foot-actions" /></footer>
     <div hidden>
       <PreviewIconButton icon="folder" label={t('filePreview.tree')} data-file-control="tree" aria-expanded={false} onClick={actions.toggleTree} />
       <PreviewIconButton icon="more" label={t('files.currentActions')} data-file-control="more" aria-haspopup="menu" onClick={actions.more} />

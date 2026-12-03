@@ -132,17 +132,17 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       useFile(selectedFile, panel);
     },
   };
-  const mountedPane = createPane?.(actionsForPane, t);
+  let mountedPane = createPane?.(actionsForPane, t);
   const panel = mountedPane?.element ?? el('aside', 'file-preview');
   if (!mountedPane) {
     panel.id = 'filePreview'; panel.hidden = true;
     panel.setAttribute('aria-label', t('filePreview.panel')); panel.tabIndex = -1;
-    mountPane(panel, actionsForPane, t);
+    mountedPane = mountPane(panel, actionsForPane, t);
   }
   const part = name => panel.querySelector(`.file-preview-${name}`);
   const control = name => panel.querySelector(`[data-file-control="${name}"]`);
-  const name = part('name'), kind = part('kind'), path = part('path'), actions = part('actions');
-  const toolbar = part('toolbar'), switcher = part('switch'), tools = part('tools');
+  const name = part('name'), path = part('path'), actions = part('actions');
+  const tools = part('tools');
   const location = part('location'), fullPath = location.querySelector('input'), note = part('note');
   const treePane = part('tree-pane'), treeRoot = part('tree');
   const content = part('content'), browserContent = part('browser-content');
@@ -227,7 +227,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     menu(x, y, { path:node.id, kind:node.kind === 'directory' ? 'directory' : 'file', cwd:file?.cwd, current:samePath(node.id, file?.path) });
   }
   // 枠の部品。どれを出すかはモードの設定（web/side-panel.mjs）が決め、show() だけが当てる
-  const parts = { panel, name, kind, path, actions, toolbar, switcher, tools, location, note, treePane, footer, footActions, status, content,
+  const parts = { panel, name, path, actions, tools, location, note, footActions, status, content,
     buttons: { tree:treeToggle, more, wide, close:closeButton, path:locationButton, reload, reveal, save, use } };
   document.body.append(panel);
   const main = document.querySelector('body > main'), sidebar = document.getElementById('sidebar');
@@ -362,8 +362,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
    */
   function show(extra = {}) {
     const browser = custom?.key === 'chrome-window';
-    content.hidden = browser; browserContent.hidden = !browser;
-    applySlots({ ...parts, content:browser ? browserContent : content }, { ...slots(), ...extra });
+    mountedPane.updateLayout(applySlots({ ...parts, content:browser ? browserContent : content }, { ...slots(), ...extra }));
     if (file) reveal.textContent = file.kind === 'directory' ? t('files.menu.revealFolder') : t('files.menu.revealFile');
   }
   const clearCurrent = () => document.querySelectorAll('.file-link[aria-current]').forEach(node => node.removeAttribute('aria-current'));

@@ -73,19 +73,19 @@ export function applySlots(parts, config) {
   parts.panel.setAttribute('aria-label', config.label ?? '');
   if (config.title !== undefined) { if (config.title && typeof config.title === 'object') parts.name.replaceChildren(config.title); else parts.name.textContent = config.title; }
   if (config.subtitle !== undefined) parts.path.textContent = config.subtitle;
-  parts.kind.textContent = config.kind ?? '';
-  parts.kind.hidden = !config.kind;
   parts.actions.replaceChildren(...pick(config.head));
-  parts.switcher.hidden = !config.views;
   parts.tools.replaceChildren(...pick(config.toolbar));
-  parts.toolbar.hidden = !config.views && !config.toolbar?.length;
   // パスの行は「パス」を押したときだけ開く。「パス」が無いモードでは必ず閉じる
   if (!config.toolbar?.includes('path')) parts.location.hidden = true;
   if (config.note !== undefined) { parts.note.textContent = config.note; parts.note.hidden = !config.note; }
-  parts.treePane.hidden = !config.aside;
-  parts.footer.hidden = !config.footer;
   parts.footActions.replaceChildren(...pick(config.footer));
   if (config.status !== undefined) parts.status.textContent = config.status;
   if (config.statusTitle !== undefined) parts.status.title = config.statusTitle;
   if (config.body && parts.content.firstChild !== config.body) parts.content.replaceChildren(config.body);
+  return {
+    kind: config.kind ?? '', views: Boolean(config.views),
+    toolbarVisible: Boolean(config.views || config.toolbar?.length),
+    treeVisible: Boolean(config.aside), footerVisible: Boolean(config.footer),
+    browser: config.mode === 'browser',
+  };
 }

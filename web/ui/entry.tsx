@@ -59,8 +59,8 @@ import * as routingRetry from './conversation-support/RoutingRetry';
 import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus } from './history/ContextUsage';
 import type { ComponentProps, ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
-import { FilePreviewPane, type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
-import { mountFilePreviewState as presentFilePreviewState } from './side-tools/filePresentation';
+import { type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
+import { mountFilePreviewPane as presentFilePreviewPane, mountFilePreviewState as presentFilePreviewState } from './side-tools/filePresentation';
 import { mountBrowserTreeFrame as presentBrowserTreeFrame } from './side-tools/BrowserTreeFrame';
 import { AddressSuggestions, type AddressSuggestionsProps } from './side-tools/AddressSuggestions';
 import { PdfPreview, type PdfPreviewProps } from './side-tools/PdfPreview';
@@ -309,8 +309,7 @@ export const mountFilePreviewContent = (container: HTMLElement, props: Parameter
   mountContent(container, FilePreviewContent, props);
 
 export function mountFilePreviewPane(container: HTMLElement, actions: FilePreviewPaneActions, translate: (key: string) => string) {
-  const root = createRoot(container);
-  flushSync(() => root.render(<FilePreviewPane actions={actions} translate={translate} />));
+  return presentFilePreviewPane(createRoot, container, actions, translate);
 }
 
 export const mountPdfPreview = (container: HTMLElement, props: PdfPreviewProps) =>

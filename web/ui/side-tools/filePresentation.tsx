@@ -1,6 +1,6 @@
 import { createPortal, flushSync } from 'react-dom';
 import { mountContent, type CreateRoot } from './mountContent';
-import { FilePreviewPane, type FilePreviewPaneActions } from './FilePreviewPane';
+import { FilePreviewPane, type FilePreviewPaneActions, type FilePreviewPaneLayout } from './FilePreviewPane';
 import { FileTreeRow, type FileTreeRowProps } from './FileTreeRow';
 import { PreviewConfirmationNotice, type PreviewConfirmationNoticeProps } from './PreviewConfirmationNotice';
 import { VisualizationFrame, type VisualizationFrameProps } from './VisualizationFrame';
@@ -30,9 +30,12 @@ export function createFilePreviewPane(createRoot: CreateRoot, actions: FilePrevi
   element.hidden = true;
   element.tabIndex = -1;
   element.setAttribute('aria-label', translate('filePreview.panel'));
-  const root = createRoot(element);
-  flushSync(() => root.render(<FilePreviewPane actions={actions} translate={translate} />));
-  return { element, dispose: () => root.unmount() };
+  return { element, ...mountFilePreviewPane(createRoot, element, actions, translate) };
+}
+
+export function mountFilePreviewPane(createRoot: CreateRoot, element: HTMLElement, actions: FilePreviewPaneActions, translate: (key: string) => string) {
+  const view = mountContent(createRoot, element, FilePreviewPane, { actions, translate, layout: undefined as FilePreviewPaneLayout | undefined }, true);
+  return { updateLayout: (layout: FilePreviewPaneLayout) => view.update({ actions, translate, layout }), dispose: view.dispose };
 }
 
 export function createFileTreePresentation(createRoot: CreateRoot) {

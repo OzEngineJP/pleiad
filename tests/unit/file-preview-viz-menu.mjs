@@ -47,7 +47,7 @@ export default async function (t) {
       resolve: async where => ({ path: where.path, kind: 'file' }),
       open: async (command, target) => { opened.push({ command, target }); },
     },
-    createPane: () => ({ element: Object.assign(new Part('aside'), { hidden: true }), dispose() {} }),
+    createPane: () => ({ element: Object.assign(new Part('aside'), { hidden: true }), updateLayout() {}, dispose() {} }),
     createFileTreePresentation: () => () => {}, osActions: () => osOpen,
   });
   const items = list => list.filter(item => !item.sep);

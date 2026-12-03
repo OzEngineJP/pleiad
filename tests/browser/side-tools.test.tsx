@@ -305,10 +305,13 @@ test('the shared panel targets the selected child and releases its mount', async
 test('shared side panel actions still work when the panel changes mode', () => {
   const close = vi.fn(), reload = vi.fn(), view = vi.fn();
   const noop = () => {};
-  const { container } = render(<FilePreviewPane translate={key => key} actions={{
+  const pane = <FilePreviewPane translate={key => key} layout={{
+    kind: 'File', views: true, toolbarVisible: true, treeVisible: true, footerVisible: true, browser: false,
+  }} actions={{
     toggleTree: noop, more: noop, widen: noop, close, view, location: noop, reload,
     copyPath: noop, locate: noop, collapse: noop, reveal: noop, use: noop,
-  }} />);
+  }} />;
+  const { container, rerender } = render(pane);
   const closeButton = container.querySelector('[data-file-control="close"]')!;
   const reloadButton = container.querySelector('[data-file-control="reload"]')!;
   const headerActions = container.querySelector('.file-preview-actions')!;
@@ -319,6 +322,14 @@ test('shared side panel actions still work when the panel changes mode', () => {
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.reload' }));
   toolbarActions.replaceChildren();
   fireEvent.click(screen.getByRole('button', { name: 'filePreview.original' }));
+  const browserContent = container.querySelector<HTMLElement>('.file-preview-browser-content')!;
+  const frame = browserContent.appendChild(document.createElement('iframe'));
+  rerender(<FilePreviewPane {...pane.props} layout={{
+    kind: '', views: false, toolbarVisible: false, treeVisible: false, footerVisible: false, browser: true,
+  }} />);
+  expect(browserContent.hidden).toBe(false);
+  expect(browserContent.firstChild).toBe(frame);
+  expect(screen.queryByRole('button', { name: 'filePreview.original' })).toBeNull();
   expect(close).toHaveBeenCalledOnce();
   expect(reload).toHaveBeenCalledOnce();
   expect(view).toHaveBeenCalledWith(true);
