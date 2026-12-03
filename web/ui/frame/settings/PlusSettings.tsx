@@ -3,7 +3,7 @@ import { inMobileShell } from '../../../remote-badge.mjs';
 import { paintInto, focusRemoteControl } from '../../../remote-parts.mjs';
 import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from '../../../plus-billing.mjs';
 import { resetDateText } from '../../../plus-key-row.mjs';
-import { renderInbox } from '../../../plus-inbox.mjs';
+import { PlusInbox } from './PlusInbox';
 import { renderSync } from '../../../plus-sync.mjs';
 import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
@@ -37,13 +37,6 @@ function PlusSync({ view }: { view: ReturnType<Source['getSnapshot']>['sync'] })
   return <div ref={ref} id="plusSyncSection" />;
 }
 
-function PlusInbox({ view, onBack }: { view: NonNullable<ReturnType<Source['getSnapshot']>['inbox']>; onBack: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (ref.current) paintInto(ref.current, JSON.stringify(view), () => renderInbox({ ...view, onBack }));
-  }, [view, onBack]);
-  return <div ref={ref} />;
-}
 
 function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions & {
   t: Translate; state: ReturnType<Source['getSnapshot']>;
@@ -189,7 +182,7 @@ export function PlusSettings({ source, openExternal, t, inbox, navigate }: PlusS
     focusRemoteControl(root.current, request);
   }, [state.focusRequest]);
   return <div ref={root} style={{ display: 'contents' }}>
-    {state.inbox ? <PlusInbox view={state.inbox} onBack={() => { source.closeInbox(); if (inbox) navigate([]); }} /> : <>
+    {state.inbox ? <PlusInbox {...state.inbox} onBack={() => { source.closeInbox(); if (inbox) navigate([]); }} /> : <>
       {state.autoNotice && <div className="mp-card"><div className="mp-row">
         <div className="mp-card-info"><small>{t('settings.plus.autoNotice')}</small></div>
         <div className="mp-card-actions"><Button className="btn btn-quiet" onClick={source.dismissAutoNotice}>{t('voice.note.close')}</Button></div>

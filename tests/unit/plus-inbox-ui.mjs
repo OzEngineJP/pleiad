@@ -1,21 +1,19 @@
-// 設定 › Pleiad Plus › 同期の「届いた変更」（web/plus-inbox.mjs）: 1 件ずつ開く・差分の行・取り込む／捨てる・押した後の 1 行（DOM の代役）
+// 設定 › Pleiad Plus › 同期の「届いた変更」: 実際の React 画面の表示と操作。
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { makeEnv } from '../lib/window-env.mjs';
+import { loadReactView } from '../lib/load-react-view.mjs';
 import { t as tr, setLanguage } from '../../web/i18n.mjs';
-import { renderInbox, inboxDiffOps, inboxSub, inboxRow, inboxHiddenNotes, sizeText } from '../../web/plus-inbox.mjs';
+import { inboxDiffOps, inboxSub, inboxRow, inboxHiddenNotes, sizeText } from '../../web/plus-inbox.mjs';
 
 export const name = 'plus-inbox-ui';
-export const title = '同期の届いた変更: 1 件ずつ開く・差分（変更・新しいファイル・削除）・取り込む／捨てる・押した後の 1 行・手元が変わったときは取り込めない・新しい版が届いた・文字でない中身は大きさと sha256 ともう一度の確かめ・見えない文字・「すべて取り込む」は無い（DOM の代役）';
+export const title = '同期の届いた変更: 1 件ずつ開く・差分（変更・新しいファイル・削除）・取り込む／捨てる・押した後の 1 行・手元が変わったときは取り込めない・新しい版が届いた・文字でない中身は大きさと sha256 ともう一度の確かめ・見えない文字・「すべて取り込む」は無い';
 
-// 子を足したボタン（button('') の後に append）は、代役では textContent が空のままなので葉を集める
-const deepText = n => (n.children?.length ? n.children.map(deepText).join('') : (n.textContent ?? ''));
-const text = nodes => nodes.map(deepText).join(' ');
-function all(nodes, pred) {
-  const out = [];
-  const walk = n => { if (pred(n)) out.push(n); for (const c of n.children ?? []) walk(c); };
-  for (const n of nodes) walk(n);
-  return out;
-}
-const byFk = (nodes, fk) => all(nodes, n => n.dataset?.fk === fk)[0] ?? null;
-const byClass = (nodes, cls) => all(nodes, n => String(n.className ?? '').split(/\s+/).includes(cls));
+const deepText = node => node.textContent;
+const text = node => node.textContent;
+const byFk = (node, fk) => node.querySelector(`[data-fk="${fk}"]`);
+const byClass = (node, cls) => [...node.querySelectorAll(`.${cls}`)];
 
 const ITEMS = [
   { id: 'a', path: '~/.claude/skills/release/SKILL.md', kind: 'change', at: '2026-10-22T05:00:00Z', fromName: 'LAPTOP-7' },
@@ -30,6 +28,15 @@ const DETAILS = {
 
 export default async function (t) {
   const before = (await import('../../web/i18n.mjs')).lang;
+  const { PlusInbox } = await loadReactView(new URL('../../web/ui/frame/settings/PlusInbox.tsx', import.meta.url));
+  const env = makeEnv();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const renderInbox = props => {
+    flushSync(() => root.render(createElement(PlusInbox, props)));
+    return host;
+  };
   try {
     await setLanguage('ja');
     const calls = [];
@@ -49,7 +56,7 @@ export default async function (t) {
     // 面: 戻る・題・一覧
     let nodes = renderInbox({ items: ITEMS, open: 'a', details: { a: DETAILS.a }, ...deps });
     t.ok('戻るは「Pleiad Plus」・題は「届いた変更」', byFk(nodes, 'back')?.className.includes('rm-back') && deepText(byFk(nodes, 'back')).includes('Pleiad Plus') && text(nodes).includes('届いた変更'));
-    byFk(nodes, 'back').onclick();
+    byFk(nodes, 'back').click();
     t.ok('戻るは onBack', calls.at(-1)[0] === 'back');
     const heads = byClass(nodes, 'inx-h');
     t.ok('1 件ごとに見出しの行（パス・aria-expanded）。開いているのは 1 件だけ', heads.length === 3 && heads.map(h => h.getAttribute('aria-expanded')).join() === 'true,false,false' && byClass(nodes, 'inx-b').length === 1);
@@ -57,11 +64,11 @@ export default async function (t) {
     t.ok('開いた 1 件に差分（.scx-lines）と「捨てる」「取り込む」', byClass(nodes, 'scx-lines').length === 1 && byFk(nodes, 'drop:a')?.textContent === '捨てる' && byFk(nodes, 'take:a')?.textContent === '取り込む'
       && byFk(nodes, 'take:a').className.includes('btn-primary') && byFk(nodes, 'drop:a').className.includes('btn-quiet'));
     t.ok('「すべて取り込む」は置かない', !text(nodes).includes('すべて'));
-    heads[1].onclick();
+    heads[1].click();
     t.ok('ほかの見出しを押すと onToggle(id)', calls.at(-1)[0] === 'toggle' && calls.at(-1)[1] === 'b');
-    byFk(nodes, 'take:a').onclick();
+    byFk(nodes, 'take:a').click();
     t.ok('「取り込む」は onTake(id)', calls.at(-1)[0] === 'take' && calls.at(-1)[1] === 'a');
-    byFk(nodes, 'drop:a').onclick();
+    byFk(nodes, 'drop:a').click();
     t.ok('「捨てる」は onDrop(id)', calls.at(-1)[0] === 'drop' && calls.at(-1)[1] === 'a');
 
     // 中身を読み込む前は押せない
@@ -89,14 +96,14 @@ export default async function (t) {
     t.ok('文字でない中身は届いた版の大きさと sha256、手元の大きさを出す', text(nodes).includes(tr('settings.plus.inboxBinaryIncoming', { size: '2.0 KB' }))
       && byClass(nodes, 'inx-sha')[0]?.textContent === `sha256 ${SHA}` && text(nodes).includes(tr('settings.plus.inboxBinaryLocal', { size: tr('settings.plus.inboxBytes', { count: 10 }) })));
     t.ok('大きさの見せ方（バイト・KB・MB）', sizeText(10) === tr('settings.plus.inboxBytes', { count: 10 }) && sizeText(2048) === '2.0 KB' && sizeText(3 * 1024 * 1024) === '3.0 MB' && sizeText(undefined) === '');
-    byFk(nodes, 'take:a').onclick();
+    byFk(nodes, 'take:a').click();
     t.ok('文字でない中身の「取り込む」は、すぐ取り込まずに確かめを開く（onAskTake）', calls.at(-1)[0] === 'ask' && calls.at(-1)[1] === 'a');
     nodes = renderInbox({ items: ITEMS, open: 'a', details: { a: BIN }, confirming: 'a', ...deps });
     t.ok('確かめの間は「取り込む」「捨てる」の代わりに、問いと「やめる」「確かめたので取り込む」', byFk(nodes, 'take:a') === null && byFk(nodes, 'drop:a') === null
       && text(nodes).includes(tr('settings.plus.inboxBinaryConfirm')) && byFk(nodes, 'takeYes:a')?.textContent === tr('settings.plus.inboxBinaryConfirmYes'));
-    byFk(nodes, 'takeNo:a').onclick();
+    byFk(nodes, 'takeNo:a').click();
     t.ok('「やめる」は onCancelTake', calls.at(-1)[0] === 'cancel');
-    byFk(nodes, 'takeYes:a').onclick();
+    byFk(nodes, 'takeYes:a').click();
     t.ok('「確かめたので取り込む」で onTake(id)', calls.at(-1)[0] === 'take' && calls.at(-1)[1] === 'a');
     nodes = renderInbox({ items: ITEMS, open: 'a', details: { a: BIN }, confirming: 'a', busy: true, ...deps });
     t.ok('送っている間は確かめのボタンも押せない', byFk(nodes, 'takeYes:a').disabled === true && byFk(nodes, 'takeNo:a').disabled === true);
@@ -124,7 +131,7 @@ export default async function (t) {
 
     // 同期の行（plus-sync から使う）
     const row = inboxRow(5, () => calls.push(['open']));
-    row.onclick();
+    row.click();
     t.ok('「届いた変更 5 件」の行は押すと開く', deepText(row).includes('届いた変更 5 件') && calls.at(-1)[0] === 'open');
 
     await setLanguage('en');
@@ -132,6 +139,9 @@ export default async function (t) {
     nodes = renderInbox({ items: ITEMS, open: 'a', details: { a: DETAILS.a }, ...deps });
     t.ok('英語: ボタンと題', byFk(nodes, 'take:a').textContent !== '取り込む' && !/[ぁ-ん]/.test(text(nodes).replace(/~\/\.claude\S*/g, '')));
   } finally {
+    flushSync(() => root.unmount());
+    await new Promise(resolve => setImmediate(resolve));
+    env.restore();
     await setLanguage(before);
   }
 }

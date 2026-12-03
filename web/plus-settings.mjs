@@ -16,7 +16,6 @@ import { billingText, plansLink, managementLink, billingContracts, contractRows,
 import { inMobileShell } from './remote-badge.mjs';
 import { renderSync } from './plus-sync.mjs';
 import { mountPlusApproval } from './plus-approval.mjs';
-import { renderInbox } from './plus-inbox.mjs';
 import { loadingMark } from './plus-key-row.mjs';
 
 /** ボタン。外のブラウザーで開くものは外へのリンクの印を付ける */
@@ -228,12 +227,27 @@ export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => (
   const source = createPlusSettings({ request, getPrefs, refreshBilling });
   mountPlusApproval(source);
   let lastFocus;
+  let inboxSurface;
   function paint() {
     const state = source.getSnapshot();
     const { status, inbox, focusRequest, sync, confirming, retrying, message, autoNotice } = state;
     if (status) tab.hidden = status.available === false;
-    if (inbox) paintInto(root, JSON.stringify(['inbox', inbox]), () => renderInbox(inbox));
-    else paintInto(root, JSON.stringify([status, confirming, retrying, message, autoNotice, sync]), () => {
+    if (inbox) {
+      void import('./generated/react.mjs').then(({ mountPlusInbox }) => {
+        const view = source.getSnapshot().inbox;
+        if (!view) return;
+        if (!inboxSurface) {
+          inboxSurface = mountPlusInbox(root);
+          delete root.dataset.sig;
+        }
+        inboxSurface.render(view);
+        if (focusRequest && source.getSnapshot().focusRequest === focusRequest) focusRemoteControl(root, focusRequest);
+      });
+      return;
+    }
+    inboxSurface?.dispose();
+    inboxSurface = null;
+    paintInto(root, JSON.stringify([status, confirming, retrying, message, autoNotice, sync]), () => {
       const nodes = renderPlus(status, { send: source.send, openExternal: openExternalLink, askRebind: source.askRebind,
         cancelRebind: source.cancelRebind, confirming, syncView: sync, retrying, onRetry: source.retryPlan, reregister: source.hostReregister,
         openBilling: source.openBilling, onBillingRefresh: () => source.billingRefresh(true) });
