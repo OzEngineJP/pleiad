@@ -12,6 +12,7 @@
 //     channels(): Promise<Channel[]>・channel(id): Promise<Channel|null>
 //     saveChannel(channel): Promise<Channel>                 … 追加か置き換え（id が同じ）
 //     updateChannel(id, fn): Promise<Channel|null>           … 定義を 1 か所だけ直す（直列化の中で読んで書く。fn は写しを受け取って新しい定義を返す）
+//     removeChannel(id): Promise<void>                       … 定義・既読・投稿の記録を消す（チャンネルの削除）
 //     readState(channelId): Promise<{ readAt, mentionAt }>・allReadStates(): Promise<{ [channelId]: {...} }>
 //     setReadState(channelId, { readAt, mentionAt }): Promise<{ readAt, mentionAt }>   … 進める向きにだけ動く
 //     append(channelId, op): Promise<Post|null>              … 追記して畳み込みへ反映し、その操作の対象の投稿（写し）を返す
@@ -181,6 +182,17 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
       });
       return result ? structuredClone(result) : null;
     },
+    /** 投稿の記録を先に消し、失敗したときはチャンネルを再度削除できるようにする */
+    removeChannel: (id) => serial(`log:${id}`, async () => {
+      await fs.rm(logFile(id), { force: true });
+      folded.delete(id);
+      await mutateIndex((idx) => {
+        const at = idx.channels.findIndex((c) => c.id === id);
+        if (at >= 0) idx.channels.splice(at, 1);
+        delete idx.reads[id];
+        return idx;
+      });
+    }),
     allReadStates: () => serial('index', async () => structuredClone((await loadIndex()).reads)),
     readState: (channelId) => serial('index', async () => ({ ...emptyRead(), ...(await loadIndex()).reads[channelId] })),
     async setReadState(channelId, { readAt, mentionAt }) {
@@ -190,15 +202,18 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
         // 以前のチャンネル共通の既読は引き継ぎ、以後の投稿一覧の既読から切り離す。
         result = { readAt: Math.max(cur.readAt, readAt ?? 0), mentionAt: Math.max(cur.mentionAt, mentionAt ?? 0),
           legacyThreadReadAt: cur.legacyThreadReadAt ?? cur.readAt };
-        idx.reads[channelId] = result;
+        if (idx.channels.some(c => c.id === channelId)) idx.reads[channelId] = result;
         return idx;
       });
       return result;
     },
 
     append: (channelId, op) => serial(`log:${channelId}`, async () => {
-      const entry = await loadLog(channelId);
       const file = logFile(channelId);
+      if (!await serial('index', async () => (await loadIndex()).channels.some(c => c.id === channelId))) {
+        throw new Error(`channel is missing: ${channelId}`);
+      }
+      const entry = await loadLog(channelId);
       await fs.mkdir(dir, { recursive: true });
       const prefix = (await endsWithNewline(file)) ? '' : '\n';
       await fs.appendFile(file, `${prefix}${JSON.stringify(op)}\n`, 'utf8');

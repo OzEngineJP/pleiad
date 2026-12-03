@@ -105,7 +105,7 @@ export function applyThreadPatch(current, patch, now) {
   return next;
 }
 
-export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date.now } = {}) {
+export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date.now, beforeWrite } = {}) {
   // 保存は SQLite の channel_threads（1 スレッド 1 行。core/db.mjs、ADR 0115）。更新したスレッドの行だけを書き、DB を先に書いてからメモリへ反映する
   // （書けなければ投げて、メモリは変えない）。読みは最初の 1 回で全部をメモリへ持つ。dataDir は DB のあるデータ置き場（既定は dir の 1 つ上）
   let handle = null;
@@ -128,6 +128,7 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
     get: (channelId, threadId) => serial(async () => { const t = load()[threadKey(channelId, threadId)]; return t ? structuredClone(t) : null; }),
     list: (channelId) => serial(async () => Object.values(load()).filter((t) => !channelId || t.channelId === channelId).map((t) => structuredClone(t))),
     update: (channelId, threadId, patch) => serial(async () => {
+      if (beforeWrite) await beforeWrite(channelId);
       const data = load();
       const key = threadKey(channelId, threadId);
       const current = data[key] ?? emptyThread(channelId, threadId, now());
@@ -136,6 +137,11 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
       table.put(key, channelId, JSON.stringify(next));
       data[key] = next;
       return structuredClone(next);
+    }),
+    removeChannel: (channelId) => serial(async () => {
+      const data = load();
+      table.removeChannel(channelId);
+      for (const [key, thread] of Object.entries(data)) if (thread.channelId === channelId) delete data[key];
     }),
     /** DB の接続を離す（データ置き場を消す前。以後に呼べば開き直す） */
     close: () => serial(async () => { handle?.release(); handle = null; table = null; cache = null; }),

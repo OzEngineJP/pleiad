@@ -23,6 +23,11 @@ export function createDrafts({ dataDir, now = Date.now } = {}) {
       return { saved: true, at };
     },
     load({ key }) { return open().get(key); },
+    removeChannel(channelId) {
+      const t = open();
+      t.remove(`ch:${channelId}`);
+      t.removePrefix(`th:${channelId}:`);
+    },
     /** DB の接続を離す（データ置き場を消す前。テストの後片付け） */
     close() { handle?.release(); handle = null; table = null; },
   };

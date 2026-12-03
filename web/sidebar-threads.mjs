@@ -34,6 +34,7 @@ export function createSidebarThreads({
       ...context,
       onOpenSettings: (channel) => channelMenu.openSettings(channel, opener)
         .catch(error => sideNote(t('channels:side.settingsFailed', { error: error.message }))),
+      onDelete: (channel) => channelMenu.delete(channel, opener),
       onToggleArchive: (channel) => channelMenu.toggleArchive(channel)
         .catch(error => sideNote(t('channels:side.archiveFailed', { error: error.message }))),
     };

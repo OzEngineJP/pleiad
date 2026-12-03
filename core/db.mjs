@@ -518,6 +518,9 @@ export function threadTable(db) {
     put(key, channelId, json) {
       prepared(db, 'INSERT INTO channel_threads (thread_key, channel_id, data) VALUES (?, ?, ?) ON CONFLICT (thread_key) DO UPDATE SET channel_id = excluded.channel_id, data = excluded.data').run(key, channelId, json);
     },
+    removeChannel(channelId) {
+      return Number(prepared(db, 'DELETE FROM channel_threads WHERE channel_id = ?').run(channelId).changes);
+    },
   };
 }
 
@@ -691,6 +694,9 @@ export function draftTable(db) {
     get(key) { const row = prepared(db, 'SELECT data, at FROM drafts WHERE owner_key = ?').get(key); return row ? { ...JSON.parse(row.data), at: row.at } : null; },
     put(key, data, at) { prepared(db, 'INSERT INTO drafts (owner_key, data, at) VALUES (?, ?, ?) ON CONFLICT(owner_key) DO UPDATE SET data = excluded.data, at = excluded.at').run(key, jsonOf(data), at); },
     remove(key) { prepared(db, 'DELETE FROM drafts WHERE owner_key = ?').run(key); },
+    removePrefix(prefix) {
+      prepared(db, 'DELETE FROM drafts WHERE substr(owner_key, 1, length(?)) = ?').run(prefix, prefix);
+    },
   };
 }
 
@@ -720,6 +726,12 @@ export function todoTable(db) {
     },
     /** 持ち主の項目を並び順に */
     list(kind, id) { return prepared(db, 'SELECT * FROM todos WHERE scope_kind = ? AND scope_id = ? ORDER BY ord, created_at').all(kind, id).map(todoRow); },
+    removeScope(kind, id) {
+      transaction(db, () => {
+        prepared(db, 'DELETE FROM todos WHERE scope_kind = ? AND scope_id = ?').run(kind, id);
+        prepared(db, 'DELETE FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').run(kind, id);
+      });
+    },
     linkedSessions() {
       return prepared(db, "SELECT DISTINCT scope_id FROM todos WHERE scope_kind = 'session' AND json_extract(external, '$.taskId') IS NOT NULL").all().map(r => r.scope_id);
     },

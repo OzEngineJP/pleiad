@@ -108,7 +108,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
         return inbox.add({ kind: 'mention', dedupeKey: `mention:${post.id}`, at: post.at, channelId: post.channelId, data: { threadId, postId: post.id, actor, ...place } });
       }
       if (event?.type === 'channelRead') return inbox.markChannel(event.channelId, event.readAt, event.threadId);
-      if (event?.type === 'channelsChanged' && event.channel?.archivedAt && event.channel.id) return inbox.removeChannel(event.channel.id);
+      if (event?.type === 'channelsChanged' && (event.removed || (event.channel?.archivedAt && event.channel.id))) return inbox.removeChannel(event.removed ?? event.channel.id);
       return null;
     }),
 

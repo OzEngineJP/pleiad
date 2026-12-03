@@ -32,6 +32,7 @@
 //   createDm({ bot }): Promise<Channel>                         … bot を作ったとき（S2 の bots.create が呼ぶ）。同じ bot の DM があればそれを返す
 //   update({ channelId, name?, purpose?, cwd?, members?, memo? }, author): Promise<Channel>
 //   archive({ channelId, on }, author): Promise<Channel>
+//   deleteChannel({ channelId }, author): Promise<{ channelId, deleted: true }>  … アーカイブ済みの通常チャンネルとその記録を消す
 //   post({ channelId, threadId?, text, new?, state?, presents?, attachments?, turn?, taint?, routine?, mentions?, hold?, origin?, bySession? }, author): Promise<Post>
 //        … attachments: 人（と AI）が付けたファイル { path, name?, kind?, mime?, size?, origin? }[]（上限 LIMITS.attachments）。実物の確かめは ops（core/ops/channels.mjs）が済ませる。
 //          本文の `[添付] パス` の行と対で、bot へは本文の印のまま渡る。印だけの本文でも投稿できる（ADR 0116）
@@ -145,7 +146,8 @@ function checkText(text, { allowEmpty = false } = {}) {
 
 export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null } = {}) {
   const store = createChannelStore({ dir, now });
-  const threadStore = createThreadStore({ dir, now });
+  const deleting = new Set();
+  const threadStore = createThreadStore({ dir, now, beforeWrite: requireWritableChannel });
   const timers = new Set();
 
   const bots = async () => { try { return (await listBots?.()) ?? []; } catch { return []; } };
@@ -156,6 +158,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     const channel = typeof channelId === 'string' ? await store.channel(channelId) : null;
     if (!channel) throw new ChannelError('CHANNEL_NOT_FOUND', { id: String(channelId) });
     return channel;
+  }
+  function refuseDeleting(channelId) {
+    if (deleting.has(channelId)) throw new ChannelError('CHANNEL_NOT_FOUND', { id: channelId });
+  }
+  async function requireWritableChannel(channelId) {
+    await need(channelId);
+    refuseDeleting(channelId);
   }
   async function needPost(channelId, postId) {
     await need(channelId);
@@ -201,7 +210,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return saved;
   }
   async function patchChannel(channelId, fn) {
-    const raw = await store.updateChannel(channelId, fn);
+    const raw = await store.updateChannel(channelId, channel => {
+      refuseDeleting(channelId);
+      return fn(channel);
+    });
     if (!raw) throw new ChannelError('CHANNEL_NOT_FOUND', { id: String(channelId) });
     const saved = shown(raw);
     emit({ type: 'channelsChanged', channel: saved });
@@ -310,6 +322,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return false;
     },
     get: async ({ channelId }) => shown(await need(channelId)),
+    async saveDraft(channelId, save) {
+      const channel = await store.channel(channelId);
+      return channel && !deleting.has(channelId) ? save() : null;
+    },
     async getPost({ channelId, postId }) {
       await need(channelId);
       return clone((await store.snapshot(channelId)).find((p) => p.id === postId) ?? null);
@@ -538,6 +554,25 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         if (on) next.archivedAt = c.archivedAt ?? now(); else delete next.archivedAt;
         return next;
       });
+    },
+
+    async deleteChannel({ channelId }, author) {
+      if (!isAuthor(author)) throw invalid('author is invalid');
+      refuseDeleting(channelId);
+      deleting.add(channelId);
+      try {
+        const channel = await need(channelId);
+        if (channel.kind !== 'channel' || channel.home || !channel.archivedAt) {
+          throw new ChannelError('CHANNEL_DELETE_REQUIRES_ARCHIVE', { id: channelId });
+        }
+        await hooks.deletingChannel?.(channelId);
+        await threadStore.removeChannel(channelId);
+        await store.removeChannel(channelId);
+        emit({ type: 'channelsChanged', removed: channelId });
+        return { channelId, deleted: true };
+      } finally {
+        deleting.delete(channelId);
+      }
     },
 
     async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice }, author) {

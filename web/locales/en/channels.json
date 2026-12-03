@@ -11,6 +11,7 @@
     "more": "{{count}} more",
     "described": "Suggested message for {{name}}. {{text}}"
   },
+  "channelDelete": { "menu": "Delete channel", "title": "Delete channel “{{name}}”", "remove": "Deletes the channel, its posts, threads, conversations, and any routines configured for it." },
   "botDelete": {
     "menu": "Delete bot…",
     "more": "Bot menu",

@@ -21,8 +21,11 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ops-channels-'));
   try {
     // ---- 定義
-    t.ok('操作はスレッドの整理と次の行動の提案を含めて 26 個', IDS.every((id) => registry.get(id))
-      && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 26 && !registry.get('channels.threadBudget'));
+    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除を含めて 27 個', IDS.every((id) => registry.get(id))
+      && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 27 && !registry.get('channels.threadBudget'));
+    const deletion = registry.get('channels.deleteChannel');
+    t.ok('完全な削除は guarded で画面からだけ使える', deletion.risk === 'guarded'
+      && deletion.surfaces.ui && !deletion.surfaces.mcp && !deletion.surfaces.cli);
     const nextActions = registry.get('channels.nextActions');
     t.ok('次の行動の候補は画面から確認・採用する', nextActions.risk === 'write'
       && nextActions.surfaces.ui && !nextActions.surfaces.mcp && !nextActions.surfaces.cli);
@@ -177,6 +180,15 @@ export default async function (t) {
     t.ok('アーカイブしたチャンネルへの投稿は CHANNEL_ARCHIVED（戻し方を文で）', !arch.ok && arch.code === 'CHANNEL_ARCHIVED' && /channels\.archive/.test(arch.error), arch.error);
     t.ok('未知の引数・空の本文は INVALID', (await run(HUMAN, 'channels.post', { channelId: cid, text: '' })).code === 'INVALID' && (await run(HUMAN, 'channels.post', { channelId: cid, text: 'x', bogus: 1 })).code === 'INVALID');
     t.ok('英語の文でも出る', (await registry.invoke(HUMAN, 'channels.get', { channelId: 'c_nope0000' }, { ...deps, locale: 'en' })).error.includes('was not found'));
+    const activeDelete = await run(HUMAN, 'channels.deleteChannel', { channelId: gid });
+    t.ok('アーカイブ前のチャンネルは削除できない', !activeDelete.ok && activeDelete.code === 'CHANNEL_DELETE_REQUIRES_ARCHIVE', activeDelete.error);
+    const removed = await run(HUMAN, 'channels.deleteChannel', { channelId: cid });
+    const index = JSON.parse(await fs.readFile(path.join(tmp, 'channels', 'index.json'), 'utf8'));
+    const removedLog = await fs.stat(path.join(tmp, 'channels', `${cid}.jsonl`)).then(() => false, err => err.code === 'ENOENT');
+    t.ok('完全な削除で定義・既読・投稿ファイル・スレッドが消え、別のチャンネルとその投稿は残る', removed.ok && removed.result.deleted
+      && !index.channels.some(row => row.id === cid) && !Object.hasOwn(index.reads, cid) && removedLog
+      && (await channels.threads.list(cid)).length === 0
+      && (await channels.read({ channelId: gid })).posts.some(row => row.id === root.result.id), JSON.stringify(removed));
     await channels.close();   // DB の接続（スレッドの状態）を離す
 
     // ================================================================ 独立レビューの指摘（S-2・S-3・S-4）: 強い bot を起こす確認・スレッドの落ち・作業場所の変更

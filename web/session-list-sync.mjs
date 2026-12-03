@@ -300,6 +300,7 @@ export function mountSessionSidebar(ports) {
     channelMenu: {
       openSettings: (channel, opener) => ports.channelsUi.openChannelSettings(channel, opener),
       toggleArchive: channel => ports.channelsUi.toggleArchiveChannel(channel),
+      delete: (channel, opener) => ports.channelsUi.deleteChannel(channel, opener),
     },
   });
   const { setThreadStatusOf, threadMenu } = threads;

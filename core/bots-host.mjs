@@ -139,7 +139,17 @@ export function createBotHost(deps) {
         if (!await enablement.allowed()) return;
         noteBrain(args[0], args[1]); return dispatch.onPosted(...args);
       }),
-      reacted: lazy(() => dispatch.onReacted), stopThread: lazy(() => dispatch.stopThread), botPost: lazy(() => dispatch.claimPost) },
+      reacted: lazy(() => dispatch.onReacted), stopThread: lazy(() => dispatch.stopThread), botPost: lazy(() => dispatch.claimPost),
+      async deletingChannel(channelId) {
+        await host.deleteChannelSessions(channelId);
+        for (const routine of await routines.list()) {
+          if (routine.channelId === channelId) await routines.remove({ routineId: routine.id });
+        }
+        const items = await dispatch.inbox.list({ channelId });
+        if (items.length) await dispatch.inbox.remove(items.map(item => item.id));
+        await wakes.removeChannel(channelId);
+      },
+    },
   });
   // ---- 頭の中（思考の流れ・気がかり。ADR 0126）
   const brain = createBrainStore({ dataDir, emit });

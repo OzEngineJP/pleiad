@@ -112,6 +112,7 @@ export function followUpTable(db, now) {
     countPending: botId => list('wake', botId, 'pending').length,
     prune: olderThan => remove('wake', null, wake => wake.status !== 'pending' && wake.at < olderThan),
     clear: botId => remove('wake', botId),
+    removeChannel: channelId => remove('wake', null, wake => wake.channelId === channelId),
     transaction: fn => transaction(db, fn),
   };
 }

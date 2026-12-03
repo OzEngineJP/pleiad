@@ -250,6 +250,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       open().createList(id, name);
       return { id, name };
     },
+    removeSession(id) { open().removeScope('session', id); },
     syncTasks() {
       for (const id of open().linkedSessions()) {
         const scope = { kind: 'session', id };

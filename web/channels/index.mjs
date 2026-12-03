@@ -2,6 +2,7 @@ import { createBotEnablement } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
 import { el } from '../dom.mjs';
+import { removeChannelDrafts } from './ch-composer.mjs';
 import { createSessionTodo } from '../session-todo.mjs';
 import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
@@ -38,7 +39,7 @@ import { createSideTabs } from './side-tabs.mjs';
 import { createFeed } from './feed.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
-import { createBotDelete } from './bot-delete.mjs';
+import { createDeleteConfirmation } from './bot-delete.mjs';
 import { openChannelSettings } from './feed-settings.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */
@@ -54,7 +55,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const controller = new AbortController();
   const { signal } = controller;
   const parts = [];
-  parts.push(createBotDelete(host));
+  parts.push(createDeleteConfirmation(host));
   host.openChannelSettings = async (channel, returnTo) => {
     const got = channel.kind === 'dm' ? null : await host.invoke('bots.list', {});
     return openChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
@@ -173,6 +174,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     onEvent(ev, replay = false) {
       if (signal.aborted) return false;
       each('onEvent', ev, replay);
+      if (ev?.type === 'channelsChanged' && ev.removed) removeChannelDrafts(ev.removed);
       return CHANNEL_EVENTS.has(ev?.type);
     },
     async show(target, postId = null, { refreshDefault = false } = {}) {
@@ -240,6 +242,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     openRoutines() { each('openRoutines'); },
     openRoutine: detail => host.openRoutine(detail),
     openChannelSettings: (channel, returnTo) => host.openChannelSettings(channel, returnTo),
+    deleteChannel: (channel, opener) => host.deleteChannel(channel, opener),
     toggleArchiveChannel: channel => host.invoke('channels.archive', { channelId: channel.id, on: !channel.archivedAt }),
     /** 右パネルの作業場所の基準。Channels の中の要素でなければ null */
     contextForPanel(anchor) {

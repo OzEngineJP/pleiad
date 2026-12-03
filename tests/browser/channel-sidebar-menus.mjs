@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs/promises';
 import { makeRoot, startRig } from '../lib/child-modal-rig.mjs';
 
 const rig = await startRig({ tag: 'channel-sidebar-menus' });
@@ -22,7 +23,13 @@ try {
   const chatId = await makeRoot(rig);
   const bot = await invoke('bots.create', { name: 'MenuBot', backend: 'fake' });
   const channel = await invoke('channels.create', { name: 'メニュー確認', purpose: '動作確認用', cwd: rig.work, members: [bot.id] });
+  const mark = rig.client.mark();
   const post = await invoke('channels.post', { channelId: channel.id, text: 'echo:メニュー確認', to: bot.id });
+  const botTurn = await rig.client.waitFor(event => event.type === 'turnEnd' && event.sessionId !== chatId, { from: mark, ms: 30_000 });
+  const draftKey = `th:${channel.id}:${post.id}`;
+  assert.equal((await invoke('drafts.save', { key: draftKey, text: '削除対象の下書き' })).saved, true);
+  await invoke('todos.add', { sessionId: botTurn.sessionId, items: [{ text: '削除対象の ToDo' }] });
+  await invoke('todos.add', { sessionId: chatId, items: [{ text: '残す ToDo' }] });
   const channelRow = row(`c:${channel.id}`);
   const threadRow = row(`s:thread:${channel.id}:${post.id}`);
   await page.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(channel.id));
@@ -78,6 +85,39 @@ try {
   await item('アーカイブを解除').click();
   await archivedGroup.waitFor({ state: 'hidden' });
   assert.ok(!(await invoke('channels.get', { channelId: channel.id })).archivedAt);
+  await openDots(channelRow);
+  await item('アーカイブ').click();
+  await archivedGroup.waitFor();
+  if (!(await channelRow.isVisible())) await archivedGroup.click();
+
+  const archivedLabels = ['チャンネルの設定', 'アーカイブを解除', 'チャンネルを削除'];
+  await openDots(channelRow);
+  await item('チャンネルを削除').waitFor();
+  assert.deepEqual(await labels(), archivedLabels);
+  await capture('archived-delete-menu');
+  await item('チャンネルを削除').click();
+  const deletion = page.getByRole('dialog', { name: 'チャンネル「メニュー確認」を削除' });
+  await deletion.waitFor();
+  assert.match(await deletion.innerText(), /元に戻せません。.*チャンネル、投稿、スレッド、その会話/s);
+  await capture('delete-confirmation');
+  await deletion.getByRole('button', { name: 'やめる' }).click();
+  await deletion.waitFor({ state: 'hidden' });
+  assert.ok((await invoke('channels.get', { channelId: channel.id })).archivedAt);
+  await channelRow.click({ button: 'right' });
+  await item('チャンネルを削除').waitFor();
+  assert.deepEqual(await labels(), archivedLabels);
+  await item('チャンネルを削除').click();
+  await deletion.getByRole('button', { name: '削除する' }).click();
+  await deletion.waitFor({ state: 'hidden' });
+  await channelRow.waitFor({ state: 'detached' });
+  await assert.rejects(invoke('channels.get', { channelId: channel.id }));
+  await assert.rejects(fs.stat(path.join(rig.base, 'data', 'channels', `${channel.id}.jsonl`)), { code: 'ENOENT' });
+  await assert.rejects(invoke('sessions.get', { sessionId: botTurn.sessionId }));
+  assert.equal(await invoke('drafts.load', { key: draftKey }), null);
+  assert.equal((await invoke('drafts.save', { key: draftKey, text: '削除後に届いた下書き' })).saved, false);
+  assert.deepEqual((await invoke('todos.list', { sessionId: botTurn.sessionId })).items, []);
+  assert.deepEqual((await invoke('todos.list', { sessionId: chatId })).items.map(item => item.text), ['残す ToDo']);
+  assert.equal((await invoke('sessions.get', { sessionId: chatId })).id, chatId);
 
   await openDots(row(`b:${bot.id}`));
   await item('ダイレクトメッセージの設定').click();
@@ -90,7 +130,7 @@ try {
   await openDots(row(`s:${chatId}`));
   await item('状態を変更').waitFor();
   assert.deepEqual(rig.pageErrors, []);
-  console.log('Channel settings, folder creation, archive/restore, DM settings, sidebar menu parity, and Chat status menu passed.');
+  console.log('Channel settings, folder creation, archive/restore, permanent deletion, DM settings, sidebar menu parity, and Chat status menu passed.');
 } finally {
   await rig.close();
   console.log(`Test server stopped (port ${rig.server.port}).`);

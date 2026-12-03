@@ -417,6 +417,19 @@ export const channelOps = [
   }),
 
   defineOp({
+    id: 'channels.deleteChannel', summary: D('deleteChannel', 'summary'), risk: 'guarded',
+    riskReason: 'Permanently removes an archived channel, its threads, posts, and conversations',
+    input: z.object({ channelId: channelId('deleteChannel') }),
+    output: z.object({ channelId: z.string(), deleted: z.boolean() }),
+    confirm: async (ctx, args) => {
+      const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
+      return { before: channel ? { id: channel.id, name: channel.name } : null, loosens: false, rows: [{ path: 'channel', before: channel ? `#${channel.name}` : args.channelId, after: null }] };
+    },
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx, args) => run(ctx, async () => ctx.channels.deleteChannel(args, await authorOf(ctx))),
+  }),
+
+  defineOp({
     id: 'channels.wakePreview', summary: D('wakePreview', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('wakePreview'), threadId: z.string().min(1).nullable().optional().describe(D('wakePreview', 'threadId')), text: z.string().max(LIMITS.text).describe(D('wakePreview', 'text')) }),
     output: z.object({ required: z.boolean(), botIds: z.array(z.string()) }),

@@ -1196,6 +1196,21 @@
       "input": "df30662261e2"
     },
     {
+      "id": "channels.deleteChannel",
+      "risk": "guarded",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "1ef015030b80"
+    },
+    {
       "id": "channels.deliveries",
       "risk": "read",
       "riskOf": false,

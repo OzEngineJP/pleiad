@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 
-export function threadFolderItems({ channel, folder, index, onOpenSettings, onToggleArchive }, organizeThreads) {
+export function threadFolderItems({ channel, folder, index, onOpenSettings, onToggleArchive, onDelete }, organizeThreads) {
   const channelId = channel.id;
   const folders = channel.threadFolders?.folders ?? [];
   const move = (beforeId) => organizeThreads({ channelId, action: 'moveFolder', folderId: folder.id, beforeId });
@@ -13,8 +13,10 @@ export function threadFolderItems({ channel, folder, index, onOpenSettings, onTo
   ] : [
     { label: t('channels:side.channelSettings'), onClick: () => onOpenSettings?.(channel) },
     { label: channel.archivedAt ? t('channels:side.unarchiveChannel') : t('channels:side.archiveChannel'), onClick: () => onToggleArchive?.(channel) },
-    ...(!channel.archivedAt ? [{ label: t('channels:side.createFolder'), sub: () => [
-      { input: { placeholder: t('channels:side.folderName'), onCommit: name => organizeThreads({ channelId, action: 'createFolder', name }) } },
-    ] }] : []),
+    ...(channel.archivedAt
+      ? [{ label: t('channels:channelDelete.menu'), danger: true, onClick: () => onDelete?.(channel) }]
+      : [{ label: t('channels:side.createFolder'), sub: () => [
+        { input: { placeholder: t('channels:side.folderName'), onCommit: name => organizeThreads({ channelId, action: 'createFolder', name }) } },
+      ] }]),
   ];
 }

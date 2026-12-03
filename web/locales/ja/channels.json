@@ -11,6 +11,7 @@
     "more": "ほか {{count}} 件",
     "described": "{{name}}へのメッセージ候補。{{text}}"
   },
+  "channelDelete": { "menu": "チャンネルを削除", "title": "チャンネル「{{name}}」を削除", "remove": "チャンネル、投稿、スレッド、その会話、チャンネルに設定されたルーティンを削除します。" },
   "botDelete": {
     "menu": "bot を削除…",
     "more": "bot のメニュー",

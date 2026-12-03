@@ -207,6 +207,15 @@ export function createWakes({ dataDir, channels, bots, dispatch, enablement, clo
     get: (id) => open().get(id),
     list: (botId, { status = null } = {}) => open().list(botId, status),
     clear(botId) { const n = open().clear(botId); changed(botId); return n; },
+    async removeChannel(channelId) {
+      // A tick already in progress may still be closing wake rows for this channel.
+      await running;
+      const t = open();
+      const botIds = new Set(t.list(null).filter(wake => wake.channelId === channelId).map(wake => wake.botId));
+      t.removeChannel(channelId);
+      for (const botId of botIds) changed(botId);
+      arm();
+    },
     // 起動: 止まっていた間に過ぎた予約は、すぐに 1 回だけ起こす（tick が同じ会話の分をまとめる）。dispatch の配り直し（start の setTimeout 0）の後に回す
     async start() {
       closed = false;

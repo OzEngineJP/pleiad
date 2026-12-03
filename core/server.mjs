@@ -5562,7 +5562,7 @@ async function deleteUnsentSessionOf(args) {
  * 委譲の子として終わっていない・委譲した子が終わっていない（完了の通知がまだ届いていないものを含む）・送信待ちや送信予定がある会話と、bot の会話
  */
 const deleteRefusal = (message) => Object.assign(new Error(message), { code: 'CANNOT_DELETE' });
-async function refuseDelete(sessionId, { bot = false } = {}) {
+async function refuseDelete(sessionId, { bot = false, discardQueued = false } = {}) {
   if (!sessionId) throw new Error(t('session.required'));
   const meta = await store.get(sessionId);
   // bot の会話は Channels のスレッド・DM・ルーティンが持つ（一覧にも出ない）。隠れた会話は host.deleteHidden が片付ける（ADR 0127）
@@ -5571,8 +5571,8 @@ async function refuseDelete(sessionId, { bot = false } = {}) {
       || runtime.background.get(sessionId)?.tasks?.length || shellRuns.runningIn(sessionId) || shellBridge.running(sessionId)
       || (agentTasks?.running() ?? []).some(r => r.sessionId === sessionId)) throw deleteRefusal(t('session.deleteBusy'));
   if ((agentTasks?.running() ?? []).some(r => r.parentSessionId === sessionId)) throw deleteRefusal(t('session.deleteChildren'));
-  if ((await outbox.list(sessionId)).some(m => !['sent', 'cancelled'].includes(m.status))
-      || schedule.list().some(row => (row.sessionId === sessionId && row.kind === 'send') || (meta.bot && row.kind === 'post' && row.channelId === meta.bot.channelId && row.threadId === meta.bot.threadId))) throw deleteRefusal(t('session.deleteQueued'));
+  if (!discardQueued && ((await outbox.list(sessionId)).some(m => !['sent', 'cancelled'].includes(m.status))
+      || schedule.list().some(row => (row.sessionId === sessionId && row.kind === 'send') || (meta.bot && row.kind === 'post' && row.channelId === meta.bot.channelId && row.threadId === meta.bot.threadId)))) throw deleteRefusal(t('session.deleteQueued'));
 }
 
 /**
@@ -5583,10 +5583,10 @@ async function refuseDelete(sessionId, { bot = false } = {}) {
  * 残す: 会話に結び付いた worktree（ユーザーの変更が入っている。worktree の画面から扱う）・使用量の記録・委譲のタスクの記録（履歴）・
  * 添付のファイル（uploads。ネイティブの会話と分岐した会話がパスで指している）
  */
-async function deleteSessionOf(sessionId) {
-  await refuseDelete(sessionId);
+async function deleteSessionOf(sessionId, options) {
+  await refuseDelete(sessionId, options);
   const backend = await resolveBackendForSession(sessionId);
-  if (!backend) throw new Error(t('session.notFound'));
+  if (!backend && !options?.bot) throw new Error(t('session.notFound'));
   // 上の確かめの間（await）に始まったターン・準備は、ここで同期に見直してから押さえる（switching の間は送信も準備も始まらない）
   if (sessionBusy(sessionId)) throw deleteRefusal(t('session.deleteBusy'));
   switching.add(sessionId);
@@ -5598,7 +5598,8 @@ async function deleteSessionOf(sessionId) {
     shellRuns.stopSession(sessionId);
     try { await chromeWindowCloser?.forget(sessionId); } // 保存中の静止画も待ち、会話の記録を消した後に増やさない
     catch (error) { console.error('  消す会話の Chrome のウィンドウを閉じられない:', String(error?.message ?? error)); }
-    await deleteConversation(sessionId, backend.id);
+    await deleteConversation(sessionId, backend?.id);
+    if (options?.bot) sessionTodos.removeSession(sessionId);
     await store.removeSession(sessionId);
     deleted = true;
     completionNotices.forget(sessionId);
@@ -7648,7 +7649,15 @@ function opsDeps(lng = currentLocale()) {
     notify: opsNotify,
     notifications: inbox,
     // 入力欄の書きかけのサーバーの写し（drafts.*。ADR 0157 の F35）
-    drafts: threadDrafts,
+    drafts: {
+      load: args => threadDrafts.load(args),
+      async save(args) {
+        const channelId = /^(?:th|ch):([^:]+)/.exec(args.key)?.[1];
+        if (!channelId) return threadDrafts.save(args);
+        return (await botHost.opsDeps().channels.saveDraft(channelId, () => threadDrafts.save(args)))
+          ?? { saved: false, at: args.at ?? Date.now() };
+      },
+    },
     todos: sessionTodos,
     todoBoards,
     memoryTodoSessions: async botId => Object.entries(await store.getAll())
@@ -9710,6 +9719,17 @@ function makeBotHost() {
     accountBackend: (backend, accountId) => scopedOrUnavailable(backend, accountId),
     sessionBusy: id => sessionBusy(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
+    async deleteChannelSessions(channelId) {
+      const ids = new Set(Object.entries(await store.getAll())
+        .filter(([, meta]) => meta.bot?.channelId === channelId).map(([id]) => id));
+      const options = { bot: true, discardQueued: true };
+      for (const id of ids) await refuseDelete(id, options);
+      for (const row of schedule.list()) {
+        if (row.channelId === channelId || ids.has(row.sessionId)) await schedule.cancel(row.id);
+      }
+      for (const id of ids) await deleteSessionOf(id, options);
+      threadDrafts.removeChannel(channelId);
+    },
     // スレッドを分ける（channels.branchThread）: bot の会話の発言（分けた行）を読み、切り口で会話を分ける
     readMessages: async (id) => { const backend = await resolveBackendForSession(id); return backend?.getMessages ? backend.getMessages(id) : []; },
     forkSession: ({ sessionId, beforeMessageId }) => forkConversation({ sessionId, ...(beforeMessageId ? { beforeMessageId } : {}), reason: 'branch' }, { by: 'human' }),
