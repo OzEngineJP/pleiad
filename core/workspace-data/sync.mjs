@@ -48,7 +48,7 @@ export function pageSync({ doc, scope, transport, onState = () => {}, newRequest
   }
   doc.on('update', changed);
 
-  async function exchange(connect) {
+  async function exchange(connect, retryForbidden = true) {
     if (connect || !grant) {
       const received = await transport.authorize({ version: PAGE_SYNC_VERSION, scope: target });
       if (stopped) return;
@@ -70,7 +70,15 @@ export function pageSync({ doc, scope, transport, onState = () => {}, newRequest
       pending = [];
     }
     report('syncing');
-    const response = await transport.exchange({ version: PAGE_SYNC_VERSION, scope: target, ticket: grant.ticket, ...inFlight });
+    let response;
+    try {
+      response = await transport.exchange({ version: PAGE_SYNC_VERSION, scope: target, ticket: grant.ticket, ...inFlight });
+    } catch (error) {
+      // Moving a page invalidates the ticket even when the person's access stays the same.
+      // Ask for current access once and keep the request intact until it is acknowledged.
+      if (!stopped && retryForbidden && error.code === 'FORBIDDEN') return exchange(true, false);
+      throw error;
+    }
     if (stopped) return;
     checkScope(response);
     requireValue(response.ack?.requestId === inFlight.requestId && response.ack.durable === true,

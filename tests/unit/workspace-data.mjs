@@ -340,6 +340,56 @@ async function syncTests(t, s) {
   legacy.destroy();
   const another = s.createPage({ title: 'Concurrent edits' });
   await retryTests(t, s, another);
+  await moveSyncTests(t, s);
+}
+
+async function moveSyncTests(t, s) {
+  const { id, generation } = s.createPage({ title: 'Open page' });
+  const parent = s.createPage({ title: 'Destination' });
+  const scope = { tenantId: 't', workspaceId: uuid(), pageId: id, generation };
+  const doc = createPageDocument();
+  let epoch = 1;
+  let access = 'edit';
+  const requests = [];
+  const states = [];
+  const sync = pageSync({ doc, scope, onState: state => states.push(state), transport: {
+    authorize: async () => ({ version: 1, scope, access, ticket: String(epoch) }),
+    exchange: async request => {
+      requests.push(request);
+      if (request.ticket !== String(epoch) || (request.update && access !== 'edit')) {
+        throw Object.assign(new Error('Forbidden'), { code: 'FORBIDDEN' });
+      }
+      const { update } = s.exchange({ id, generation, update: request.update, vector: request.vector });
+      return { version: 1, scope, update, ack: { requestId: request.requestId, durable: true } };
+    },
+  } });
+  try {
+    await sync.sync();
+    const blockId = insertBlock(doc, paragraph('still editing'));
+    s.updatePage({ id, parentId: parent.id, position: 0 });
+    epoch++;
+    await sync.sync();
+    assert.equal(s.getPage({ id }).parentId, parent.id);
+    assert.equal(s.getPage({ id }).blocks[0].content[0].text, 'still editing');
+    assert.equal(requests[1].requestId, requests[2].requestId);
+    assert.equal(requests[1].update, requests[2].update);
+    assert.ok(!states.some(state => state.status === 'blocked'));
+    assert.deepEqual(sync.status(), { status: 'connected', dirty: false });
+    t.ok('移動後も編集できる人は新しい券で同じ未送信の差分を保存できる', true);
+
+    editText(doc, blockId, { at: 0, insert: 'unsent ' });
+    s.updatePage({ id, parentId: null, position: 0 });
+    epoch++;
+    access = 'read';
+    await assert.rejects(sync.sync(), code('FORBIDDEN'));
+    assert.deepEqual(sync.status(), { status: 'blocked', code: 'FORBIDDEN', dirty: true });
+    assert.equal(requests.length, 4);
+    assert.equal(s.getPage({ id }).blocks[0].content[0].text, 'still editing');
+    t.ok('移動後に閲覧権限だけになった人の差分は新しい券で送らない', true);
+  } finally {
+    sync.close({ discard: true });
+    doc.destroy();
+  }
 }
 
 async function retryTests(t, s, { id, generation }) {
