@@ -1,6 +1,6 @@
 import { formatBytes } from '../../folder-upload.mjs';
 import { fmt, t } from '../../i18n.mjs';
-import { terminalView, updateTerminal } from '../../terminal.mjs';
+import type { TerminalProps } from '../history/TerminalOutput';
 import { WorkCommandDetail } from './WorkCommandDetail';
 import type { WorkRootFactory } from './mountWorkSupport';
 
@@ -24,12 +24,10 @@ export function mountWorkCommand(host: HTMLElement, initial: CommandItem, {
   autoRefresh?: boolean;
 }) {
   const root = createRoot(host);
-  const terminal = terminalView();
-  terminal.setAttribute('aria-label', t('dialog.work.outputLabel'));
   let item = initial, busy = false, disposed = false, timer: ReturnType<typeof setTimeout> | undefined;
   let location = '';
-  let output = { command: item.task.label || item.task.id, output: '', running: item.live, exitCode: null as number | null, note: '' };
-  function render(status: string) { root.render(<WorkCommandDetail status={status} location={location} terminal={terminal} />); }
+  let output: TerminalProps | undefined;
+  function render(status: string) { root.render(<WorkCommandDetail status={status} location={location} output={output} />); }
   render('');
   async function refresh() {
     if (busy || disposed) return;
@@ -46,12 +44,11 @@ export function mountWorkCommand(host: HTMLElement, initial: CommandItem, {
         location = task.cwd ? t('dialog.work.cwd', { cwd: task.cwd }) : '';
         output = { command: task.command || task.label || item.task.label || item.task.id, output: task.output ?? '', running: !done && task.output !== null,
           exitCode: task.exitCode ?? null, note: task.output === null ? t('dialog.work.outputUnsupported') : task.stopped ? t('dialog.work.state.stopped') : '' };
-      } else Object.assign(output, { running: false, note: t('dialog.work.ended') });
+      } else output = { command: item.task.label || item.task.id, ...output, running: false, note: t('dialog.work.ended') };
       const started = task?.startedAtMs ? t('dialog.work.startedAt', { time: fmt.dateTime(task.startedAtMs) }) : '';
       const truncated = !task?.outputTruncated ? '' : task.outputTotalBytes == null ? t('dialog.work.truncated')
         : t('dialog.work.truncatedOf', { size: formatBytes(task.outputTotalBytes) });
       render([done ? t('dialog.work.ended') : t('dialog.work.live'), started, truncated].filter(Boolean).join(' · '));
-      updateTerminal(terminal, output);
       if (done) {
         item = { ...item, live: false };
         changed({ live: false, status: task?.stopped ? 'stopped' : task?.failed || task?.exitCode ? 'failed' : 'completed', endedAt: task?.endedAt });

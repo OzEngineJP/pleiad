@@ -3,7 +3,7 @@ import { elapsedText, shellFailed } from '../../system-messages.mjs';
 import { t } from './history-text';
 import { Button } from '../components/Button';
 
-interface TerminalProps {
+export interface TerminalProps {
   command?: string;
   prompt?: string;
   output?: string;
@@ -21,20 +21,20 @@ export function TerminalContents({ command = '', prompt = '$ ', output, running,
   </>;
 }
 
-export function TerminalOutput(props: TerminalProps) {
+export function TerminalOutput({ output, label }: { output?: TerminalProps; label?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const position = useRef({ follow: true, top: 0 });
   useLayoutEffect(() => {
     const terminal = box.current!;
     terminal.scrollTop = position.current.follow ? terminal.scrollHeight : position.current.top;
-  }, [props.command, props.prompt, props.output, props.running, props.exitCode, props.note]);
-  return <div className="tc-term" tabIndex={0} ref={box} onScroll={({ currentTarget: terminal }) => {
+  }, [output]);
+  return <div className="tc-term" tabIndex={0} aria-label={label} ref={box} onScroll={({ currentTarget: terminal }) => {
     position.current = {
       follow: terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 30,
       top: terminal.scrollTop,
     };
   }}>
-    <TerminalContents {...props} />
+    {output && <TerminalContents {...output} />}
   </div>;
 }
 

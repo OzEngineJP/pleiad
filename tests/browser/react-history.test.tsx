@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
+import { WorkCommandDetail } from '../../web/ui/conversation-support/WorkCommandDetail';
 import { CompactionBoundary, CompactionControls, ContextStripStatus, ContextUsage } from '../../web/ui/history/ContextUsage';
 import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
@@ -19,7 +20,6 @@ import { ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
 import { createHistoryActions } from '../../web/history-actions.mjs';
 import { createHistoryApprovals, mountSecretRequest } from '../../web/history-approvals.mjs';
 import { toolNodes } from '../../web/channels/thread-tools.mjs';
-import { terminalView, updateTerminal } from '../../web/terminal.mjs';
 import { SystemMessage } from '../../web/ui/history/SystemMessage';
 import { RailTip } from '../../web/ui/conversation-support/RailTip';
 import { excerptPieces } from '../../web/conversation-nav.mjs';
@@ -356,10 +356,39 @@ test('branch tips keep their order, keyboard navigation and selection guard', ()
   }
 });
 
-test.each([true, false])('terminal matches the old surface (running=%s)', running => {
+test.each([true, false])('terminal preserves escaped text, focus and status (running=%s)', running => {
   const output = { command: 'git status', output: '<output>', running, exitCode: 1, note: 'note' };
-  const old = updateTerminal(terminalView(), output);
-  expect(render(<TerminalOutput {...output} />).container.firstChild).toEqual(old);
+  const { container } = render(<TerminalOutput output={output} />);
+  const terminal = container.querySelector<HTMLElement>('.tc-term')!;
+  expect(terminal.tabIndex).toBe(0);
+  expect(terminal.querySelector('.tc-term-command')?.textContent).toBe('$ git status');
+  expect(terminal.querySelector('output')).toBeNull();
+  expect(terminal.textContent).toBe('$ git status\n<output>\nnote\n' + (running ? '' : 'exit 1'));
+  expect(Boolean(terminal.querySelector('.tc-term-cursor'))).toBe(running);
+});
+
+test('work command keeps the same terminal as output arrives and preserves scrollback', () => {
+  const view = render(<WorkCommandDetail status="" location="" />);
+  const terminal = view.getByLabelText(t('dialog.work.outputLabel'));
+  expect(terminal.textContent).toBe('');
+  let height = 1000;
+  Object.defineProperties(terminal, {
+    clientHeight: { value: 100 },
+    scrollHeight: { get: () => height },
+  });
+  terminal.scrollTop = 30;
+  fireEvent.scroll(terminal);
+  height = 1200;
+  view.rerender(<WorkCommandDetail status="running" location="d:/repo" output={{ command: 'git status', output: 'first' }} />);
+  expect(view.getByLabelText(t('dialog.work.outputLabel'))).toBe(terminal);
+  expect(terminal.scrollTop).toBe(30);
+  expect(terminal.textContent).toContain('first');
+  terminal.scrollTop = 1100;
+  fireEvent.scroll(terminal);
+  height = 1500;
+  view.rerender(<WorkCommandDetail status="done" location="d:/repo" output={{ command: 'git status', output: 'second' }} />);
+  expect(terminal.scrollTop).toBe(1500);
+  expect(terminal.textContent).toContain('second');
 });
 
 test('shell output preserves folding and stop', () => {

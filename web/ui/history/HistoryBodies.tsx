@@ -4,6 +4,7 @@ import { AttachmentListControl, MarkdownBody, ThinkingContents, UserMessageBody 
 import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
 import { InterruptionContents, SystemMessage, TaskResult } from './SystemMessage';
 import { BranchTips, type BranchTip } from './BranchTips';
+import { paintTerminalPreservingScroll } from '../../terminal.mjs';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { AuthFailureContents, AuthResentContents } from './AuthFailure';
 import { ConnectorsFailure, type ConnectorsFailureProps } from './ConnectorsFailure';
@@ -345,11 +346,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       }
       return (props: ComponentProps<typeof TerminalContents>) => {
         const content = <TerminalContents {...props} />;
-        if (!paint) { placement.content = content; return; }
-        const position = target.scrollTop;
-        const follow = target.scrollHeight - position - target.clientHeight < 30;
-        paint(content);
-        target.scrollTop = follow ? target.scrollHeight : position;
+        const current = paint;
+        if (!current) { placement.content = content; return; }
+        paintTerminalPreservingScroll(target, () => current(content));
       };
     },
     toolInput(target: HTMLElement, outputSlot: HTMLElement, delegated: boolean, tabbed: boolean, deferred: boolean) {

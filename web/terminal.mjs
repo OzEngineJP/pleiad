@@ -17,29 +17,18 @@ export function batchTerminalUpdates(fn) {
   try { return fn(); }
   finally {
     if (!--terminalBatch) {
-      const updates = [...terminalUpdates].map(([box, options]) => ({ box, options, ...positionOf(box) }));
+      const updates = [...terminalUpdates].map(([box, paint]) => ({ box, paint, ...positionOf(box) }));
       terminalUpdates.clear();
-      for (const { box, options } of updates) paintTerminal(box, options);
+      for (const { paint } of updates) paint();
       const positions = updates.map(({ box, follow, position }) => [box, follow ? box.scrollHeight : position]);
       for (const [box, position] of positions) box.scrollTop = position;
     }
   }
 }
 
-export function updateTerminal(box, options = {}) {
-  if (terminalBatch) { terminalUpdates.set(box, options); return box; }
+export function paintTerminalPreservingScroll(box, paint) {
+  if (terminalBatch) { terminalUpdates.set(box, paint); return; }
   const { follow, position } = positionOf(box);
-  paintTerminal(box, options);
+  paint();
   box.scrollTop = follow ? box.scrollHeight : position;
-  return box;
-}
-
-function paintTerminal(box, { command = '', prompt = '$ ', output = '', running = false, exitCode = null, note = '' } = {}) {
-  const cmd = el('span', 'tc-term-command');
-  cmd.append(el('span', 'prompt', prompt), String(command));
-  box.replaceChildren(cmd);
-  if (output) box.append('\n' + String(output));
-  if (note) box.append(el('span', 'prompt', '\n' + note));
-  if (running) box.append('\n', el('span', 'tc-term-cursor'));
-  else if (exitCode != null) box.append(el('span', 'prompt', `\nexit ${exitCode}`));
 }
