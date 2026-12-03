@@ -56,7 +56,13 @@ async page => {
   };
   await probe();
   const cmd = (command, args) => page.evaluate(({ command, args }) => window.messageActionsProbe(command, args), { command, args });
-  const current = () => page.evaluate(() => localStorage.getItem('agent-host-current'));
+  const chatPrefix = '#pleiad/chats/';
+  const chatSession = url => url.hash.startsWith(chatPrefix) ? decodeURIComponent(url.hash.slice(chatPrefix.length)) : null;
+  const current = () => chatSession(new URL(page.url()));
+  const waitForSession = (id, equal = true) => page.waitForURL(url => {
+    const sessionId = chatSession(url);
+    return equal ? sessionId === id : sessionId !== null && sessionId !== id;
+  });
   const history = async (id, matches) => {
     for (let attempt = 0; attempt < 150; attempt++) {
       const data = await cmd('loadSession', { sessionId: id });
@@ -66,19 +72,24 @@ async page => {
     throw Error('履歴の更新を待機中にタイムアウト');
   };
   const ready = async () => {
-    await page.waitForFunction(async () => {
-      const work = await window.messageActionsProbe('running');
-      // ターンの終わりの履歴の読み直しが済んで、自分の発言（⋯ の編集・再送信の元）に uuid が付くまで待つ
-      return !work.turns.length && !document.querySelector('.branch-transition') && !document.querySelector('#send').disabled
-        && [...document.querySelectorAll('.m.user:not(.cmd)')].every(m => m.dataset.uuid);
-    });
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      // waitForFunction の判定は同期で行い、分岐の動きと発言に UUID が付くのを待つ。
+      await page.waitForFunction(() => !document.querySelector('.branch-transition') && !document.querySelector('#send').disabled
+        && [...document.querySelectorAll('.m.user:not(.cmd)')].every(m => m.dataset.uuid),
+      null, { timeout: Math.max(1, deadline - Date.now()) });
+      if (!(await cmd('running')).turns.length) return;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+    }
+    throw Error('実行中のターンが終わるまで待機中にタイムアウト');
   };
   const send = async text => {
     const id = await current();
-    const before = (await cmd('loadSession', { sessionId: id })).messages.length;
+    const before = id ? (await cmd('loadSession', { sessionId: id })).messages.length : 0;
     await page.locator('#prompt').fill(text); await page.locator('#send').click();
+    if (!id) await waitForSession(null, false);
     await page.waitForFunction(() => document.querySelector('#prompt').value === '');
-    await history(id, d => d.messages.length >= before + 2 && d.messages.at(-1)?.role === 'assistant');
+    await history(id ?? await current(), d => d.messages.length >= before + 2 && d.messages.at(-1)?.role === 'assistant');
     await ready();
   };
   const userTexts = () => page.$$eval('.m.user:not(.cmd) > .body', els => els.map(e => e.dataset.raw ?? e.textContent));
@@ -95,9 +106,8 @@ async page => {
     await page.keyboard.insertText(text);
   };
   try {
-  const old = await current();
-  await page.getByRole('button', { name: '新しいチャット', exact: true }).click();
-  await page.waitForFunction(old => localStorage.getItem('agent-host-current') !== old, old);
+  await page.locator('#newSession').click();
+  await waitForSession(null);
   await send('echo:前提のコード\n```js\nconst greeting = "<こんにちは>";\nconsole.log(greeting);\n```');
   const source = await current();
   const code = page.locator('#thread .code-block').first();
@@ -284,7 +294,7 @@ async page => {
   await menu(page.locator('.m.user').nth(1), '編集して再送信'); await note.waitFor();
   await retype('echo:分岐で試す本文');
   await page.locator('.erow').getByRole('button', { name: '分岐して送る' }).click();
-  await page.waitForFunction(source => localStorage.getItem('agent-host-current') !== source, source);
+  await waitForSession(source, false);
   await ready();
   const child = await current();
   const branched = await history(child, d => d.messages.length === 4 && d.messages.at(-1)?.role === 'assistant');
@@ -297,23 +307,26 @@ async page => {
   await menu(page.locator('.m.user').nth(1), '編集して再送信'); await note.waitFor();
   await retype('echo:近道で分岐');
   await page.keyboard.press('Control+Shift+Enter');
-  await page.waitForFunction(child => localStorage.getItem('agent-host-current') !== child, child);
+  await waitForSession(child, false);
   await ready();
   const grand = await current();
   check((await history(grand, d => d.messages.length === 4 && d.messages.at(-1)?.role === 'assistant')).messages[2].text.startsWith('echo:近道で分岐'), 'Ctrl+Shift+Enter で分岐して送る');
 
   // ---- 会話を切り替えても編集中は持ち主の会話に残る
   await menu(page.locator('.m.user').nth(1), '編集して再送信'); await note.waitFor();
-  // 一覧の行は playwright の click では選ばれないことがあるので、画面の中で押す（docs/dev-verification.md）
-  await page.evaluate(() => document.querySelector('.row[data-session]:not(.sel)').click());
-  await page.waitForFunction(id => localStorage.getItem('agent-host-current') !== id, grand);
+  // 分岐した会話は一覧で閉じたグループに入るため、会話内の分岐の選択肢を使う
+  await page.locator(`.branch-tip[data-session="${child}"]`).first().click();
+  await waitForSession(child);
   check(await note.count() === 0 && await page.locator('#thread .editing-tag').count() === 0, '別の会話を開くと編集中の帯・札は持ち越さない');
   await ready();
-  await page.evaluate(id => document.querySelector(`.row[data-session="${id}"]`).click(), grand);
-  await page.waitForFunction(id => localStorage.getItem('agent-host-current') === id, grand);
+  await page.locator(`.branch-tip[data-session="${grand}"]`).first().click();
+  await waitForSession(grand);
   await note.waitFor();
   check(/の発言を編集中/.test(await note.innerText()) && (await value()).startsWith('echo:近道で分岐'), '元の会話へ戻ると編集中が続いている');
+  await ready();
+  await prompt.click();
   await page.keyboard.press('Escape');
+  await note.waitFor({ state: 'detached' });
   await ready();
 
   // ---- 巻き戻しは済んだのに応答が失敗で返る: 本文を失わず、巻き戻さずに同じ messageId で送り直す
