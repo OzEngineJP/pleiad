@@ -123,7 +123,7 @@ export function wireLists() {
    */
 
   app.notificationNavigationController = mountNotificationNavigation({
-    openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$,
+    openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
     get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
   });
   ({ notificationNavigation: app.notificationNavigation } = app.notificationNavigationController);
