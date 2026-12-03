@@ -5,6 +5,7 @@ import { isComposingKey } from './keyboard.mjs';
 import { fileReference, fileDownloadUrl } from './file-reference.mjs';
 import { markdownContent, parseTable } from './file-preview-content.mjs';
 import { visualizationFrame, configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
+import { releaseConfirmedPreview } from './preview-confirm.mjs';
 import { createFilePageRouter } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
 import { closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
@@ -515,6 +516,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   function leaveCustom() {
     if (!custom) return;
     const was = custom; custom = null;
+    if (was.key === 'visualization') releaseConfirmedPreview(content.firstChild);
     delete panel.dataset.panel; content.tabIndex = 0;
     if (was.opener?.isConnected) was.opener.setAttribute('aria-expanded', 'false');
   }
@@ -531,6 +533,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const previous = custom;
     abort?.abort(); generation++; paintId++; disposePdf(); disposePreviewContent();
     if (previous && previous.key !== key && !resume) { leaveCustom(); previous.onClose?.(); }
+    if (key === 'visualization' && body && content.firstChild !== body) releaseConfirmedPreview(content.firstChild);
     opener = element ?? null; file = null; reference = null;
     // 下の行のボタン（git の「再読み込み」「会話で使う」など）。枠の部品の表（parts.buttons）へ名前を付けて足し、モードの設定が並べる
     const footerIds = (footer ?? []).map((f, i) => { parts.buttons[`custom${i}`] = button(f.label, f.onClick); return `custom${i}`; });
@@ -560,7 +563,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (title !== undefined) { if (title && typeof title === 'object') name.replaceChildren(title); else name.textContent = title; }
     if (subtitle !== undefined) path.textContent = subtitle;
     if (statusText !== undefined) status.textContent = statusText;
-    if (body && target.firstChild !== body) target.replaceChildren(body);
+    if (body && target.firstChild !== body) {
+      if (key === 'visualization') releaseConfirmedPreview(target.firstChild);
+      target.replaceChildren(body);
+    }
     target.scrollTop = top;
     return true;
   }

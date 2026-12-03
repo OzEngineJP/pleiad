@@ -5,6 +5,7 @@ import { fetchPresentBody, isLazy, presentBodyUrl, whenNear } from '../../presen
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, withCsp } from '../../render.mjs';
 import { moreIcon, openInBrowserIcon, panelIcon } from '../../icons.mjs';
 import { openVisualizationTab, visualizationBundleNotice, visualizationFrame, visualizationOsAllowed } from '../../visualize-frame.mjs';
+import { releaseConfirmedPreview } from '../../preview-confirm.mjs';
 import { observeWideCard } from '../../visualize-widen.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
@@ -66,7 +67,7 @@ function VisualizationImage({ content, event, body }: { content: string; event: 
   useEffect(() => {
     const iframe = visualizationFrame(content, event.caption, { conversation: true, bundle: event.bundle });
     body.current?.prepend(iframe);
-    return () => iframe.remove();
+    return () => { releaseConfirmedPreview(iframe); iframe.remove(); };
   }, [body, content, event]);
   return null;
 }

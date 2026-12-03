@@ -6,7 +6,7 @@ import { setupLinkMenu } from '../../link-menu.mjs';
 import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../preview-confirm.mjs';
 import { createWindowTable } from '../../browser-windows.mjs';
 import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
-import { createFilePreviewPane, createFileTreePresentation } from './filePresentation';
+import { createFilePreviewPane, createFileTreePresentation, mountPreviewConfirmationNotice } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 
 /**
@@ -56,7 +56,10 @@ export function mountConversationSideTools({
     if (git?.isOpen()) preview.close(true);
     else void openGit(currentSession()).catch(fail);
   }, () => Boolean(currentSession()) && (gitOptions?.canOpen?.() ?? true), signal);
-  const resetPreviewConfirmation = previewConfirmation && configurePreviewConfirmation(previewConfirmation);
+  const resetPreviewConfirmation = previewConfirmation && configurePreviewConfirmation({
+    ...previewConfirmation,
+    mountNotice: (element, props) => mountPreviewConfirmationNotice(createRoot, element, props),
+  });
   const dispatchPageRequest = createPageRequestHandler({
     operations, currentSession: () => child?.sessionId ?? currentSession(), currentRevision: () => revision,
     knownSession, useFile, useText, jump, worktrees: worktreeActions,

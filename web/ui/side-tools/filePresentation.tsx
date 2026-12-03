@@ -1,7 +1,12 @@
 import { createPortal, flushSync } from 'react-dom';
-import type { CreateRoot } from './mountContent';
+import { mountContent, type CreateRoot } from './mountContent';
 import { FilePreviewPane, type FilePreviewPaneActions } from './FilePreviewPane';
 import { FileTreeRow, type FileTreeRowProps } from './FileTreeRow';
+import { PreviewConfirmationNotice, type PreviewConfirmationNoticeProps } from './PreviewConfirmationNotice';
+
+export function mountPreviewConfirmationNotice(createRoot: CreateRoot, element: HTMLElement, props: PreviewConfirmationNoticeProps) {
+  return mountContent(createRoot, element, PreviewConfirmationNotice, props);
+}
 
 export function createFilePreviewPane(createRoot: CreateRoot, actions: FilePreviewPaneActions, translate: (key: string) => string) {
   const element = document.createElement('aside');

@@ -1,39 +1,54 @@
 import { t } from './i18n.mjs';
 import { externalOrigin, blockedOrigin, previewPolicy } from './browser-confirm-policy.mjs';
 
-let getPrefs = () => ({}), openSettings = () => {};
+let configuration = { getPrefs: () => ({}), openSettings: () => {}, mountNotice: null };
 const records = new WeakMap();
 const blocked = new Set();
 const listeners = new Set();
 export const blockedPreviewOrigins = () => [...blocked];
 export function onBlockedPreviewOrigins(listener) { listeners.add(listener); return () => listeners.delete(listener); }
 export function configurePreviewConfirmation(options) {
-  const previous = { getPrefs, openSettings };
-  getPrefs = options.getPrefs;
-  openSettings = options.openSettings;
+  const previous = configuration;
+  configuration = options;
   return () => {
-    if (getPrefs !== options.getPrefs || openSettings !== options.openSettings) return;
-    ({ getPrefs, openSettings } = previous);
+    if (configuration === options) configuration = previous;
   };
 }
-export const openPreviewSettings = () => openSettings();
+export const openPreviewSettings = () => configuration.openSettings();
+const getPrefs = () => configuration.getPrefs();
 export const currentPreviewPolicy = () => previewPolicy(getPrefs());
 
 export function confirmedPreview(frame, render) {
-  const record = { render, once: new Set(), violations: new Map(), bar: null, policy: '' };
+  const record = { render, once: new Set(), violations: new Map(), notice: null, policy: '', turn: 0 };
   records.set(frame, record);
   draw(frame, record);
   return frame;
+}
+function removeNotice(record) {
+  const notice = record.notice;
+  if (!notice) return;
+  notice.element.remove();
+  record.notice = null;
+  // A conversation card can release its iframe during React's own cleanup.
+  queueMicrotask(() => notice.view.dispose());
+}
+
+export function releaseConfirmedPreview(frame) {
+  const record = records.get(frame);
+  if (!record) return;
+  records.delete(frame);
+  record.turn++;
+  removeNotice(record);
 }
 // render は文字列（srcdoc に入れる文書）か、{ src }（隔離の origin の URL。web/visualize-frame.mjs）か、そのどちらかの Promise を返す。
 // 2 つ目の引数は「一度だけ読み込む」で足した出どころ（隔離の origin は URL の ?once= の印にして渡す）
 function draw(frame, record) {
   const policy = previewPolicy(getPrefs(), [...record.once]);
   record.policy = JSON.stringify(policy);
-  record.violations.clear(); record.bar?.remove(); record.bar = null;
+  record.violations.clear(); removeNotice(record);
+  const turn = ++record.turn;
   const drawn = record.render(policy, [...record.once]);
   if (typeof drawn === 'string') { frame.srcdoc = drawn; return; }
-  const turn = record.turn = (record.turn ?? 0) + 1;
   Promise.resolve(drawn).then(result => {
     if (record.turn !== turn) return;
     if (typeof result === 'string') { frame.srcdoc = result; return; }
@@ -70,17 +85,22 @@ export function receivePreviewViolation(event) {
   return false;
 }
 function paintBar(frame, record) {
-  if (!record.bar) {
-    const bar = document.createElement('div'); bar.className = 'preview-blocked';
-    const label = document.createElement('span'); label.setAttribute('role', 'status');
-    const load = document.createElement('button'); load.type = 'button'; load.textContent = t('settings.browser.confirm.load');
-    load.onclick = () => { for (const origin of record.violations.values()) if (externalOrigin(origin)) record.once.add(origin); draw(frame, record); };
-    const settings = document.createElement('button'); settings.type = 'button'; settings.textContent = t('settings.browser.confirm.settings');
-    settings.onclick = () => openSettings();
-    bar.append(label, load, settings); frame.after(bar); record.bar = bar; record.load = load;
-  }
-  record.bar.firstChild.textContent = t('settings.browser.confirm.blocked', { count: record.violations.size });
-  // 読み込めるのは https だけ。http だけのときは件数と設定だけを出す
-  record.load.hidden = ![...record.violations.values()].some(externalOrigin);
+  const { mountNotice } = configuration;
+  if (!mountNotice) return;
+  const props = {
+    summary: t('settings.browser.confirm.blocked', { count: record.violations.size }),
+    loadLabel: t('settings.browser.confirm.load'),
+    settingsLabel: t('settings.browser.confirm.settings'),
+    canLoad: [...record.violations.values()].some(externalOrigin),
+    onLoad: () => {
+      for (const origin of record.violations.values()) if (externalOrigin(origin)) record.once.add(origin);
+      draw(frame, record);
+    },
+    onSettings: openPreviewSettings,
+  };
+  if (record.notice) { record.notice.view.update(props); return; }
+  const element = document.createElement('div'); element.className = 'preview-blocked';
+  frame.after(element);
+  record.notice = { element, view: mountNotice(element, props) };
 }
 if (typeof window !== 'undefined') window.addEventListener?.('message', receivePreviewViolation);

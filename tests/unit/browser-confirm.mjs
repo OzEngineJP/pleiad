@@ -22,8 +22,12 @@ export default async function(t) {
   assert(visualizationDocument(record.content, { policy: previewPolicy(prefs) }).indexOf('securitypolicyviolation') < visualizationDocument(record.content).indexOf('<img'));
   t.ok('OFF preserves HTTPS; ON limits every frame to exact allowed origins', true);
 
-  let currentPrefs = { confirmExternalLoads: true }, opened = 0;
-  configurePreviewConfirmation({ getPrefs: () => currentPrefs, openSettings: () => opened++ });
+  let currentPrefs = { confirmExternalLoads: true }, opened = 0, notice;
+  const mountNotice = (_element, props) => {
+    notice = props;
+    return { update(next) { notice = next; }, dispose() {} };
+  };
+  const restore = configurePreviewConfirmation({ getPrefs: () => currentPrefs, openSettings: () => opened++, mountNotice });
   const host = new N('div'), frames = [new N('iframe'), new N('iframe')];
   for (const frame of frames) {
     frame.contentWindow = {}; frame.after = bar => host.append(bar);
@@ -36,14 +40,15 @@ export default async function(t) {
     assert.equal(receivePreviewViolation({ source: {}, data }), false);
     assert.equal(receivePreviewViolation({ source: frames[0].contentWindow, data }), true);
     receivePreviewViolation({ source: frames[0].contentWindow, data });
-    const bar = host.querySelector('.preview-blocked'); assert(bar.textContent.includes('1'));
-    bar.children[2].onclick(); assert.equal(opened, 1);
-    bar.children[1].onclick(); assert(frames[0].srcdoc.includes('connect-src https://assets.example;')); assert(!frames[1].srcdoc.includes('connect-src https://assets.example;'));
+    assert(host.querySelector('.preview-blocked')); assert(notice.summary.includes('1'));
+    notice.onSettings(); assert.equal(opened, 1);
+    notice.onLoad(); assert(frames[0].srcdoc.includes('connect-src https://assets.example;')); assert(!frames[1].srcdoc.includes('connect-src https://assets.example;'));
+    assert.equal(host.querySelector('.preview-blocked'), null);
     currentPrefs = { ...currentPrefs, externalSitePermissions: [{ origin: 'https://persist.example', mode: 'always' }] };
     refreshPreviewConfirmation(); assert(frames.every(frame => frame.srcdoc.includes('https://persist.example')));
     assert(frames[0].srcdoc.includes('https://assets.example')); assert(!frames[1].srcdoc.includes('https://assets.example'));
     currentPrefs = {}; refreshPreviewConfirmation(); assert(frames.every(frame => frame.srcdoc.includes('connect-src https:;')));
-  } finally { document.querySelectorAll = originalQuery; configurePreviewConfirmation({ getPrefs: () => ({}), openSettings() {} }); }
+  } finally { document.querySelectorAll = originalQuery; restore(); }
   t.ok('Only mounted sender accepted; deduplicated count; Load affects its own display; prefs repaint', true);
 
   // http も数える（止めた件数）。許可に加えられる・読み込めるのは https だけ
@@ -53,7 +58,7 @@ export default async function(t) {
   assert(!visualizationDocument('x', { resize: false }).includes('console.debug') && !visualizationDocument('x').includes('console.debug'), 'console の橋は無い');
   {
     currentPrefs = { confirmExternalLoads: true };
-    configurePreviewConfirmation({ getPrefs: () => currentPrefs, openSettings() {} });
+    const restore = configurePreviewConfirmation({ getPrefs: () => currentPrefs, openSettings() {}, mountNotice });
     const host2 = new N('div'), frame = new N('iframe');
     frame.contentWindow = {}; frame.after = bar => host2.append(bar);
     confirmedPreview(frame, policy => visualizationDocument(record.content, { policy })); host2.append(frame);
@@ -62,14 +67,14 @@ export default async function(t) {
       const send = url => receivePreviewViolation({ source: frame.contentWindow, data: { type: 'ply-preview-blocked', url } });
       assert.equal(send('http://127.0.0.1:8080/a.png'), true);
       const bar = host2.querySelector('.preview-blocked');
-      assert(bar.textContent.includes('1')); assert.equal(bar.children[1].hidden, true, 'http だけなら「読み込む」を出さない');
+      assert(bar); assert(notice.summary.includes('1')); assert.equal(notice.canLoad, false, 'http だけなら「読み込む」を出さない');
       assert(!blockedPreviewOrigins().some(origin => origin.startsWith('http:')), '設定の止めた出どころに http は載せない');
       assert.equal(send('https://s.example/a.png'), true);
-      assert(bar.textContent.includes('2'), 'http も数える'); assert.equal(bar.children[1].hidden, false);
+      assert(notice.summary.includes('2'), 'http も数える'); assert.equal(notice.canLoad, true);
       assert(blockedPreviewOrigins().includes('https://s.example'));
-      bar.children[1].onclick();
+      notice.onLoad();
       assert(frame.srcdoc.includes('connect-src https://s.example;') && !frame.srcdoc.includes('127.0.0.1'), '読み込むは https だけを通す');
-    } finally { document.querySelectorAll = saved; currentPrefs = {}; configurePreviewConfirmation({ getPrefs: () => ({}), openSettings() {} }); }
+    } finally { document.querySelectorAll = saved; currentPrefs = {}; restore(); }
   }
   t.ok('Blocked count includes http, Load and the allow list take https only', true);
 
