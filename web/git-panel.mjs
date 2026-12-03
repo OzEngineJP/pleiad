@@ -86,16 +86,8 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   if (title) title.className = 'gp-br';
   const tabs = document.createElement('div'); tabs.className = 'gp-tabs';
   tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', t('git.tabs'));
-  const toast = document.createElement('div'); toast.className = 'gp-toast on'; toast.setAttribute('role', 'status');
-  let branchView, tabView, headerEntry;
-  tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (b) selectTab(b.dataset.t); });
-  tabs.addEventListener('keydown', (e) => {
-    const keys = ['changes', 'worktrees'];
-    const k = keys.indexOf(document.activeElement?.dataset?.t);
-    if (k < 0) return;
-    const to = e.key === 'ArrowRight' ? keys[(k + 1) % keys.length] : e.key === 'ArrowLeft' ? keys[(k + keys.length - 1) % keys.length] : e.key === 'Home' ? keys[0] : e.key === 'End' ? keys.at(-1) : null;
-    if (to) { e.preventDefault(); selectTab(to, true); }
-  });
+  const toastHost = document.createElement('div'); toastHost.style.display = 'contents';
+  let branchView, tabView, headerEntry, noticeView;
   // 頭の PR の行（この会話と、委譲した子の会話の PR）。道具の列のタブの上に置く
   let prsView;
   const prs = createPrsRow({ ask, onChange: model => prsView?.update(model) });
@@ -148,7 +140,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
 
   function tabsProps() {
     const item = (id, label, count) => ({ id, label, name: count == null ? label : t('git.tabLabel', { label, count }) });
-    return { selected: st.tab, tabs: [
+    return { selected: st.tab, onSelect: selectTab, tabs: [
       item('changes', t('git.tabChanges'), countOf()),
       item('worktrees', t('git.tabWorktrees'), st.wt?.total),
     ] };
@@ -592,15 +584,23 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     root.replaceChildren(view);
     if (graphContent) applySelection();
     refillBox();
-    if (st.note) root.append(toast);
+    if (st.note) paintNotice();
     if (keepScroll && scrollEl) scrollEl.scrollTop = top;
     for (const f of root.querySelectorAll('.fold.shut')) f.inert = true;
   }
+  function paintNotice() {
+    if (!st.note) { toastHost.remove(); return; }
+    if (!root.contains(toastHost)) root.append(toastHost);
+    if (noticeView) noticeView.update({ text: st.note });
+    else void viewsReady().then(({ mountGitNotice }) => {
+      if (!st.note || noticeView) return;
+      noticeView = mountGitNotice(toastHost, { text: st.note });
+    });
+  }
   function setNote(text) {
     st.note = text; clearTimeout(noteTimer);
-    toast.textContent = text;
-    if (text && !root.contains(toast)) root.append(toast);
-    noteTimer = setTimeout(() => { st.note = ''; toast.remove(); }, 1800);
+    paintNotice();
+    noteTimer = setTimeout(() => { st.note = ''; toastHost.remove(); }, 1800);
   }
 
   // ---------------------------------------------------------------- 段ごとの描き足し
@@ -793,7 +793,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
     resize.disconnect();
     st = fresh(null);
     disposeContent();
-    branchView?.dispose(); tabView?.dispose();
+    branchView?.dispose(); tabView?.dispose(); noticeView?.dispose(); noticeView = null;
     clearTimeout(noteTimer);
     leftovers.reset(); prsView?.dispose(); prsView = null; prs.reset();
   }, { once: true });

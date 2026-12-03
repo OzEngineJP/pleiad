@@ -8,7 +8,7 @@ import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
 import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
 import { GitChangeBox } from '../../web/ui/side-tools/GitChangeBox';
 import { GitCommitGraph } from '../../web/ui/side-tools/GitCommitGraph';
-import { GitBranch, GitTabs } from '../../web/ui/side-tools/GitPanelHeader';
+import { GitBranch, GitNotice, GitTabs } from '../../web/ui/side-tools/GitPanelHeader';
 import { layoutGraph, WT_KEY } from '../../web/git-graph.mjs';
 import { refModel } from '../../web/git-panel.mjs';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
@@ -444,12 +444,19 @@ test('Git panel tabs preserve their button and focus as change counts arrive', (
   expect(container.querySelector('.meta [title]')?.getAttribute('title')).toBe(hostile);
   const tabs = [{ id: 'changes' as const, label: 'Graph', name: 'Graph' },
     { id: 'worktrees' as const, label: 'Worktree', name: 'Worktree' }];
-  rerender(<GitTabs selected="changes" tabs={tabs} />);
+  const select = vi.fn();
+  rerender(<GitTabs selected="changes" tabs={tabs} onSelect={select} />);
   const graph = screen.getByRole('tab', { name: 'Graph' });
   graph.focus();
-  rerender(<GitTabs selected="changes" tabs={[{ ...tabs[0], name: 'Graph, 2 changes' }, tabs[1]]} />);
+  fireEvent.click(graph);
+  expect(select).toHaveBeenLastCalledWith('changes');
+  fireEvent.keyDown(graph, { key: 'ArrowRight' });
+  expect(select).toHaveBeenLastCalledWith('worktrees', true);
+  rerender(<GitTabs selected="changes" tabs={[{ ...tabs[0], name: 'Graph, 2 changes' }, tabs[1]]} onSelect={select} />);
   expect(screen.getByRole('tab', { name: 'Graph, 2 changes' })).toBe(graph);
   expect(document.activeElement).toBe(graph);
+  render(<GitNotice text="Used in the conversation" />);
+  expect(screen.getByRole('status').textContent).toBe('Used in the conversation');
 });
 
 test('the context budget measures the user instructions and the details show the Pleiad portion', () => {

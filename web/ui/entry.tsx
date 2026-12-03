@@ -71,7 +71,7 @@ import { GitDiffContent } from './side-tools/GitDiffContent';
 import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
 import { GitCommitGraph, type GitCommitGraphProps } from './side-tools/GitCommitGraph';
 import { GitChangeBox, type GitChangeBoxProps } from './side-tools/GitChangeBox';
-import { GitBranch, GitTabs, type GitBranchProps, type GitTabsProps } from './side-tools/GitPanelHeader';
+import { GitBranch, GitNotice, GitTabs, type GitBranchProps, type GitTabsProps } from './side-tools/GitPanelHeader';
 import { GitPullRequests, type GitPullRequestsProps } from './side-tools/GitPullRequests';
 import { mountLinkStatus as presentLinkStatus } from './side-tools/LinkStatus';
 import { mountPanelHandoff as presentPanelHandoff } from './side-tools/PanelHandoff';
@@ -334,6 +334,8 @@ export const mountGitBranch = (container: HTMLElement, props: GitBranchProps) =>
   mountContent(container, GitBranch, props, true);
 export const mountGitTabs = (container: HTMLElement, props: GitTabsProps) =>
   mountContent(container, GitTabs, props, true);
+export const mountGitNotice = (container: HTMLElement, props: { text: string }) =>
+  mountContent(container, GitNotice, props, true);
 export const mountGitPullRequests = (container: HTMLElement, props: GitPullRequestsProps) =>
   mountContent(container, GitPullRequests, props, true);
 
@@ -341,7 +343,7 @@ export const mountWorktreeList = (container: HTMLElement, props: WorktreeListPro
   mountContent(container, WorktreeList, props);
 
 export const gitPanelViews = {
-  mountGitBranch, mountGitTabs, mountGitPullRequests, mountGitCommitGraph, mountGitChangeBox, mountGitDiffView, mountWorktreeList,
+  mountGitBranch, mountGitTabs, mountGitNotice, mountGitPullRequests, mountGitCommitGraph, mountGitChangeBox, mountGitDiffView, mountWorktreeList,
 };
 
 export const mountContextPlace = (container: HTMLElement, props: ContextPlaceProps) =>
