@@ -85,4 +85,25 @@ export default async function (t) {
   const unnamed = await reader({}).requestWorkspace('workspaces', {});
   t.ok('名前が無い・不正なら workspaces の答えに displayName を載せない',
     !('displayName' in unnamed) && !('displayName' in await reader({ displayName: '   ' }).requestWorkspace('workspaces', {})));
+
+  // データベースのユーザーの列: Plus が名前を返さない人（退会・未解決）は '' にして、画面は生の識別子でなく「メンバー」と出す
+  const database = { id: 'db-1', properties: [{ id: 'owner', name: '担当', kind: 'person' }, { id: 'note', name: 'メモ', kind: 'text' }], views: [] };
+  const viewRows = [{ id: 'r1', title: 'a', cells: { owner: 'user-1', note: 'メモ' } }, { id: 'r2', title: 'b', cells: { owner: 'user-9' } },
+    { id: 'r3', title: 'c', cells: { owner: 'user-2' } }, { id: 'r4', title: 'd', cells: { owner: 'user-8' } }];
+  const peopleApp = { loadSession: async () => ({ account: { uid: UID, tenants: [tenant] }, tenant }),
+    workspaceRequest: async (operation, input) => {
+      if (operation === 'getView') return { view: { id: 'v', kind: 'table', name: 'v', settings: {} }, rows: structuredClone(viewRows), nextOffset: null,
+        people: { 'user-1': { id: 'user-1', displayName: 'Hanako Yamada' }, 'user-2': { id: 'user-2' }, 'user-8': { id: 'user-8', displayName: 'user-8' } } };
+      if (operation === 'getDatabase') return database;
+      if (operation === 'getRow') return { ...structuredClone(viewRows.find(row => row.id === input.id)), databaseId: 'db-1', people: {} };
+      throw new Error('unexpected ' + operation);
+    } };
+  const peopleReader = createPlusWorkspaceReader(peopleApp, { location: undefined });
+  const view = await peopleReader.requestWorkspace('getView', { databaseId: 'db-1', viewId: 'v' });
+  t.ok('ユーザーの列: 名前のある人は名前、名前の無い人と Plus が返さない人は空、名前が値そのままの人は載せない（画面が手入力の名前か識別子かを見分ける）（画面は「メンバー」）。ほかの列の値は名前に混ぜない',
+    view.relatedTitles['user-1'] === 'Hanako Yamada' && view.relatedTitles['user-2'] === '' && view.relatedTitles['user-9'] === ''
+    && !Object.hasOwn(view.relatedTitles, 'user-8')
+    && !Object.hasOwn(view.relatedTitles, 'メモ'));
+  const row = await peopleReader.requestWorkspace('getRow', { id: 'r2', includeValues: true });
+  t.ok('1 行だけ読んでも（行の詳細）、名前の分からない人は空', row.relatedTitles['user-9'] === '');
 }

@@ -23,6 +23,23 @@ function rowValues({ cells, errors = {}, ...row }) {
 }
 
 /**
+ * The names of the people in the rows' user columns. A member Plus names no display name for (left the workspace, or
+ * not resolved) maps to '' so the screen shows "メンバー" rather than their raw id
+ */
+function peopleNames(database, rows, people) {
+  // A name that is only the value again (the host's fallback for someone it cannot name, or a name typed into the
+  // column before it held ids) is left out: the screen keeps a typed name and shows "メンバー" for an id
+  const echoed = new Set(Object.entries(people).filter(([id, person]) => person.displayName?.trim() === id).map(([id]) => id));
+  const names = Object.fromEntries(Object.entries(people).filter(([id]) => !echoed.has(id)).map(([id, person]) => [id, person.displayName?.trim() ?? '']));
+  const columns = (database?.properties ?? []).filter(property => ['person', 'created_by', 'updated_by'].includes(property.kind));
+  for (const row of rows) for (const property of columns) {
+    const value = row.values?.[property.id]?.value;
+    if (typeof value === 'string' && value && !echoed.has(value) && !Object.hasOwn(names, value)) names[value] = '';
+  }
+  return names;
+}
+
+/**
  * relatedTitles: the titles Plus returns for the related rows the reader can read (rows of other databases too), with the rows'
  * own titles (a relation to the same database). files: the file cells' attachments, {id: {id, name, mediaType, size}}
  */
@@ -31,7 +48,7 @@ function projectDatabaseView(database, view, rows, { relatedTitles: titles = {},
   // A board's columns follow its column setting (its groupBy makes lanes, which the screen draws from the rows), as in projectView
   const groupBy = view.kind === 'board' ? view.settings.propertyId : view.settings.groupBy;
   const groups = new Map();
-  const names = Object.fromEntries(Object.entries(people).map(([id, person]) => [id, person.displayName ?? id]));
+  const names = peopleNames(database, rows.map(rowValues), people);
   const relatedTitles = { ...names, ...titles, ...Object.fromEntries(rows.map(row => [row.id, row.title])) };
   const projected = rows.map(raw => {
     const row = rowValues(raw);
@@ -60,6 +77,8 @@ function projectDatabaseView(database, view, rows, { relatedTitles: titles = {},
 export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args),
   readOnly = false, WebSocket: Socket = globalThis.WebSocket } = {}) {
   const writable = app.writable === true && !readOnly;
+  // The databases the views read, by id: a row read alone (getRow) finds its user columns here
+  const columnsOf = new Map();
 
   /** The same list as /session: what the browser already knows about the account, so no extra request. */
   async function loadAccount() {
@@ -200,6 +219,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       const first = await send(operation, input);
       const { view, rows, nextOffset } = first;
       const database = await send('getDatabase', { id: input.databaseId ?? rows[0]?.databaseId ?? first.databaseId });
+      columnsOf.set(database.id, database);
       const extras = { relatedTitles: { ...first.relatedTitles }, files: { ...first.files }, people: { ...first.people } };
       let offset = nextOffset;
       while (offset !== null && offset !== undefined) {
@@ -216,8 +236,8 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     if (operation === 'getPage') return pageDocument(result, options);
     if (operation === 'getRow') {
       const { relatedTitles = {}, files = {}, people = {}, ...row } = result;
-      const names = Object.fromEntries(Object.entries(people).map(([id, person]) => [id, person.displayName ?? id]));
-      return { ...rowValues(row), relatedTitles: { ...names, ...relatedTitles }, files };
+      const values = rowValues(row);
+      return { ...values, relatedTitles: { ...peopleNames(columnsOf.get(row.databaseId), [values], people), ...relatedTitles }, files };
     }
     if (operation === 'getAttachment') return { ...result, bytes: result.content };
     return result;

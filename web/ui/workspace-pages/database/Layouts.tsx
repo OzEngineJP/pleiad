@@ -1,6 +1,6 @@
 import { t } from '../../../i18n.mjs';
 import { isComposingKey } from '../../../keyboard.mjs';
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { below, type PageMenuState } from '../tree/PageMenu';
 import { PageTitleField } from '../PageTitleField';
@@ -172,6 +172,15 @@ function RowMore({ row, menu }: { row: ViewRow; menu?: RowMenu }) {
     onClick={event => menu.open(row, below(event.currentTarget), event.currentTarget)} />;
 }
 
+// A screen without hover (touch) has no "pointed at" row to show "開く" on, so there the title opens the row
+const touchQuery = '(hover: none)';
+function subscribeTouch(listener: () => void) {
+  const media = matchMedia(touchQuery);
+  media.addEventListener('change', listener);
+  return () => media.removeEventListener('change', listener);
+}
+const touchSnapshot = () => matchMedia(touchQuery).matches;
+
 function RowTitle({ edit, finish, inTable = false, readOnly = false, tree, ...link }: Parameters<typeof RowLink>[0] & {
   edit?: string; finish: LayoutProps['finishTitle']; inTable?: boolean; readOnly?: boolean; tree?: TreeInfo;
 }) {
@@ -180,12 +189,14 @@ function RowTitle({ edit, finish, inTable = false, readOnly = false, tree, ...li
     placeholder={t('workspacePages.actions.untitled')} autoFocus={autoFocus} readOnly={readOnly}
     inputRef={autoFocus ? node => node?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) : undefined}
     onCommit={(title, end) => finish(row, title, end)} onCancel={() => finish(row, null, 'escape')} />;
-  // In the table the title itself is always the place to type; "開く", shown while the row is pointed at, opens the detail.
+  const touch = useSyncExternalStore(subscribeTouch, touchSnapshot);
+  // In the table the title itself is the place to type; "開く", shown while the row is pointed at, opens the detail.
+  // On touch the title opens the detail instead (its title is typed there), and a new row's title is still typed in place.
   if (inTable) return <div className="workspace-db-title-cell">
     {tree && <TreeLead tree={tree} title={row.title} />}
-    {input(edit === row.id)}
+    {touch && edit !== row.id ? <RowLink {...link} /> : input(edit === row.id)}
     {tree?.progress && <ProgressCount progress={tree.progress} />}
-    {edit !== row.id && <RowActions row={row} tree={tree} open={link.open} selected={link.selected} />}
+    {!touch && edit !== row.id && <RowActions row={row} tree={tree} open={link.open} selected={link.selected} />}
   </div>;
   return edit === row.id ? input(true) : <RowLink {...link} />;
 }

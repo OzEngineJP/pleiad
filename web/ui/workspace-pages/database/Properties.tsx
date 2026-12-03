@@ -61,8 +61,8 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   </span>;
   const value = cell?.value ?? null;
   const text = displayValue(property, value, titles, compact);
-  // An empty number says nothing (the column stays a column of figures)
-  if (!text && valueType(property) === 'number') return <span className="workspace-db-visually-hidden">{t('workspacePages.properties.empty')}</span>;
+  // An empty number or user says nothing (the column stays a column of figures, of faces)
+  if (!text && (valueType(property) === 'number' || property.kind === 'person')) return <span className="workspace-db-visually-hidden">{t('workspacePages.properties.empty')}</span>;
   if (!text) return <span className="workspace-db-muted"><span aria-hidden="true">—</span>
     <span className="workspace-db-visually-hidden">{t('workspacePages.properties.empty')}</span>
   </span>;

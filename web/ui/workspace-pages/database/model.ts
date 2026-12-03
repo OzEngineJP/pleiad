@@ -240,7 +240,9 @@ export function displayValue(property: Property, value: Value, titles: Record<st
   if (property.kind === 'file') return (Array.isArray(value) ? value : []).flatMap(id =>
     Object.hasOwn(titles, id) ? [titles[id]] : []).join('、');
   if (['person', 'created_by', 'updated_by'].includes(property.kind) && typeof value === 'string') {
-    return titles[value] || (looksLikeId(value) ? t('workspacePages.properties.member') : value);
+    // The host names its members through the titles ('' when it has no name for one); a local user column holds the name itself
+    if (Object.hasOwn(titles, value)) return titles[value] || t('workspacePages.properties.member');
+    return looksLikeId(value) ? t('workspacePages.properties.member') : value;
   }
   // A rollup's percentages are fractions (0.25 for a quarter), shown as Notion shows them
   if (property.kind === 'rollup' && property.operation.startsWith('percent_') && typeof value === 'number') {

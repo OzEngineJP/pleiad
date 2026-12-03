@@ -431,7 +431,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
                 }}
                 onKeyDown={event => keyOnTab(event, index)}>{item.name}</Action>)}
             </TabList>
-            {!client.readOnly && <><Action icon="plus" label={t('workspacePages.views.add')} aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
+            {!client.readOnly && <><Action icon="plus" className="workspace-db-add-view" label={t('workspacePages.views.add')} aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
               onClick={launchEditor('newView')} />
             <div className="workspace-db-tools" role="group" aria-label={t('workspacePages.views.settings')}>
               <Action icon="filter" label={t('workspacePages.views.filter')} disabled={!data} data-active={!!view?.settings.filters.length || undefined}

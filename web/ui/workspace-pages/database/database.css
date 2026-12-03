@@ -608,9 +608,11 @@ body.workspace-db-dragging { user-select: none; }
 
 @media (max-width: 700px) {
   .workspace-db-toolbar { flex-wrap: wrap; }
-  .workspace-db-view-tabs { flex-basis: calc(100% + var(--sp-2)); }
+  /* 1 段目はタブと、その右端に付くビューの追加。ツールだけが 2 段目の右に寄る */
+  .workspace-db-view-tabs { flex: 1 1 0; }
   .workspace-db-view-tabs .workspace-db-action { padding-inline: var(--sp-2); }
-  .workspace-db-tools { gap: 0; }
+  .workspace-db-add-view { flex: none; }
+  .workspace-db-tools { gap: 0; flex-basis: 100%; justify-content: flex-end; }
   .workspace-db[data-display="full"] .workspace-db-content { padding-inline: var(--sp-4); }
   .workspace-db-split[data-split] { display: block; }
   .workspace-db .workspace-db-resize { display: none; }
@@ -699,14 +701,9 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
 .workspace-db .workspace-db-row-actions .workspace-db-action:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
 .workspace-db .workspace-db-row-actions .workspace-db-action[aria-current] { color: var(--ink); }
 .workspace-db-list li > .workspace-db-chevron, .workspace-db-list li > .workspace-db-chevron-space { margin-inline-start: var(--sp-1); }
-/* タッチでは触れている間が無いので、行を開く手段の「開く」だけは常に見せ、子を足す「＋」は詳細から。
-   題名に被さらないよう、題名の後ろに並べて印だけにする（読み上げの名前は aria-label） */
+/* タッチでは触れている間が無いので、行ごとの「＋」「開く」は出さない。表は題名を押すと行を開き、子を足すのは詳細から */
 @media (hover: none) {
-  .workspace-db .workspace-db-row-actions { opacity: 1; }
-  .workspace-db .workspace-db-row-actions .workspace-db-icon-action { display: none; }
-  .workspace-db .workspace-db-row-actions .workspace-db-row-action-text { display: none; }
-  .workspace-db .workspace-db-row-actions .workspace-db-action { min-inline-size: 24px; padding: 0; background: transparent; }
-  .workspace-db .workspace-db-title-cell > .workspace-db-row-actions { position: static; flex: none; padding-inline: 0 var(--sp-1); background: none; }
+  .workspace-db .workspace-db-row-actions { display: none; }
 }
 
 /* ボードの横の帯（ToBe-A）: 列の見出しは上に貼り付け、帯ごとに 1 段の格子。親は帯の見出しになり、カードには出さない */
