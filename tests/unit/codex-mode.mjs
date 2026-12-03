@@ -13,6 +13,7 @@ export default async function (t) {
   let sequence = 0;
   let lastTurn;
   let lastThread;
+  const threadCalls = [];
   let asked = 0;
   let lastAsk = null;
   const sandbox = { type: "workspaceWrite", writableRoots: [process.cwd()], networkAccess: false, excludeSlashTmp: true };
@@ -20,6 +21,7 @@ export default async function (t) {
   rpc.attach = (_id, h) => { handlers = h; return () => {}; };
   rpc.claimOrphan = (h) => { handlers = h; return () => {}; };
   rpc.request = async (method, params) => {
+    if (method.startsWith("thread/")) threadCalls.push({ method, params });
     if (method === "config/read") return { config: { model_reasoning_effort: "medium", model: "gpt-config" } };
     if (method === "model/list") return { data: [] };
     if (method === "thread/start") {
@@ -34,6 +36,7 @@ export default async function (t) {
     const state = threads.get(params.threadId);
     // 既存会話の設定を保持する。resume の引数を反射するだけの fake では回帰を見逃す。
     if (method === "thread/resume") { lastThread = params; return state; }
+    if (method === "thread/unsubscribe") return { status: "unsubscribed" };
     if (method !== "turn/start") throw new Error(`unexpected RPC: ${method}`);
     if (params.approvalPolicy != null) state.approvalPolicy = params.approvalPolicy;
     if (params.sandboxPolicy != null) state.sandbox = params.sandboxPolicy;
@@ -56,11 +59,11 @@ export default async function (t) {
     return { turn: { id: turnId } };
   };
 
-  const run = async (mode, sessionId, prompt = "normal", effort, model) => {
+  const run = async (mode, sessionId, prompt = "normal", effort, model, autoCompactWindow) => {
     const before = asked;
     const events = [];
     const result = await backend.runTurn({
-      mode, sessionId, effort, model, cwd: process.cwd(), prompt,
+      mode, sessionId, effort, model, autoCompactWindow, cwd: process.cwd(), prompt,
       emit: (e) => events.push(e),
       askPermission: async (request) => { asked++; lastAsk = request; return { allow: true }; },
     });
@@ -127,6 +130,23 @@ export default async function (t) {
     t.ok("新規 Bypass も両方の設定を送る", lastThread.sandbox === "danger-full-access"
       && lastThread.approvalPolicy === "never" && lastTurn.sandboxPolicy.type === "dangerFullAccess"
       && freshYolo.policy === "never");
+
+    const compactRun = (id, window) => run("ask", id, "normal", undefined, undefined, window);
+    const limit = call => call?.params.config?.model_auto_compact_token_limit;
+    const newThread = await compactRun(undefined, "203000");
+    t.ok("Codex の新規スレッドに自動圧縮の閾値を渡す",
+      threadCalls.at(-1)?.method === "thread/start" && limit(threadCalls.at(-1)) === 170000);
+    let mark = threadCalls.length;
+    await compactRun(newThread.id, "203000");
+    const unchanged = threadCalls.slice(mark);
+    t.ok("Codex の再開にも同じ閾値を渡し、設定が同じなら読み直さない",
+      unchanged.length === 1 && unchanged[0].method === "thread/resume" && limit(unchanged[0]) === 170000);
+    mark = threadCalls.length;
+    await compactRun(newThread.id, "253000");
+    const changed = threadCalls.slice(mark);
+    t.ok("Codex の閾値変更時は同じスレッドを外してから新しい閾値で読み直す",
+      changed.map(call => call.method).join(",") === "thread/unsubscribe,thread/resume"
+      && changed.every(call => call.params.threadId === newThread.id) && limit(changed[1]) === 220000);
   } finally {
     Object.assign(rpc, originals);
   }

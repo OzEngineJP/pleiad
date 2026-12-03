@@ -42,7 +42,9 @@ export default async function (t) {
     await write(path.join(cwd, '.opencode', 'skills', 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Demo skill for the opencode test\n---\n\nDEMO-SKILL-BODY\n');
     // 全体の設定の置き場（XDG_CONFIG_HOME/opencode）: 指示・Skills・MCP と、残すべき接続先の設定・エージェントのフォルダー
     await write(path.join(cfg, 'opencode', 'AGENTS.md'), 'GLOBAL-RULE\n');
-    await write(path.join(cfg, 'opencode', 'opencode.jsonc'), '{\n  // the user config\n  "mcp": { "globalmcp": { "type": "remote", "url": "http://127.0.0.1:1/x" } },\n  "provider": { "myprov": { "name": "Mine" } },\n}\n');
+    const userConfigFile = path.join(cfg, 'opencode', 'opencode.jsonc');
+    const userConfig = '{\n  // the user config\n  "mcp": { "globalmcp": { "type": "remote", "url": "http://127.0.0.1:1/x" } },\n  "provider": { "myprov": { "name": "Mine" } },\n  "update": "notify",\n}\n';
+    await write(userConfigFile, userConfig);
     await write(path.join(cfg, 'opencode', 'skills', 'gs', 'SKILL.md'), '---\nname: gs\ndescription: global skill\n---\nGS\n');
     await write(path.join(cfg, 'opencode', 'agent', 'reviewer.md'), 'REVIEWER\n');
 
@@ -69,6 +71,9 @@ export default async function (t) {
     const body = text(managed);
     t.ok('Pleiad の担当: 指示と Skills の一覧が system に入る', managed.outcome === 'ok' && body.includes('PROJECT-RULE-OC') && /demo: Demo skill for the opencode test/.test(body), body || JSON.stringify({errors:managed.events.filter(e=>e.type==='turnResult'),log:host.tail(30)}));
     const dedicated = (await launches()).at(-1);
+    t.ok('OpenCode の自動更新は起動時の設定で止め、利用者の設定ファイルは変更しない',
+      [shared, dedicated].every(launch => launch.disableAutoupdate === '1' && launch.config.update === 'disable')
+      && await fs.readFile(userConfigFile, 'utf8') === userConfig);
     for (let n = 0; n < 200 && alive(dedicated.pid); n++) await new Promise((r) => setTimeout(r, 50));
     t.ok('Pleiad の担当: そのターンだけ専用のサーバーを起こし、終わったら止める（共有のサーバーは残る）', (await launches()).length === 2 && dedicated.pid !== shared.pid && !alive(dedicated.pid) && alive(shared.pid), JSON.stringify({ dedicated: dedicated.pid, shared: shared.pid }));
     t.ok('専用のサーバー: 作業場所の設定と Claude の指示・外の Skills を止める', dedicated.flags.OPENCODE_DISABLE_PROJECT_CONFIG === '1' && dedicated.flags.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS === '1', JSON.stringify(dedicated.flags));

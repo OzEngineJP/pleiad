@@ -295,6 +295,21 @@ async function run(t, tmp) {
     } finally { await reg.close(); }
   }
 
+  {
+    let requests = 0;
+    const reg = await fakeRegistry((_req, res) => {
+      requests++;
+      if (requests === 8) { res.writeHead(200); return res.end(goodGz); }
+      res.writeHead(302, { location: '/loop.tgz' }); res.end();
+    });
+    const root = freshRoot();
+    try {
+      const kind = await kindOf(() => installSdk({ root, pin: pinA, registry: reg.base, env: {} }));
+      t.ok('SDK のダウンロードは転送の上限で打ち切り、利用可能な版を残さない',
+        kind === 'http' && requests < 8 && installedSdk(root, pinA) === null, `${kind}, requests=${requests}`);
+    } finally { await reg.close(); }
+  }
+
   // ---------------------------------------------------------------- 版の切り替え・片付け
   {
     const root = freshRoot();
