@@ -1156,11 +1156,7 @@ OpenCode はアカウント → 接続先 → 期間の順で一度だけ表示�
 - **持ち主**: サーバーの `outbox` に載るまでの発言は、画面が持つ受け取り（`receipts`）が吹き出しを出す。`outbox` に載ったらサーバーの状態が表示を持つ。リロードしても受け取りが残っていれば「送信結果を確認できません」として出す。
 
 作成 2026-09-11（issue #2）。`web/` の見た目の正本。
-デザイントークンは [`packages/design-tokens/tokens.css`](../packages/design-tokens/tokens.css) で編集する。変更したらリポジトリの根で `node scripts/generate-design-tokens.mjs` を実行し、生成ファイルも一緒にコミットする。`npm test` は生成ファイルの一致とデザインの規則（`tests/lint-design.mjs`）を検査する。
-
-- Web はホスト自身の版を `/tokens.css` で配る。モバイルの接続先一覧と公開サイトも、同じ正本から生成した CSS をそれぞれの静的ファイルに含める。公開サイトにはライトの配色を配る。
-- `@pleiad/design-tokens` は `./tokens.css` と `./tokens.json` を提供する。JSON は通常幅・通常の動きでの `default`（ライト）と `dark` の全トークンを持つ。キーは `--` から始まる CSS 変数名、値は別名を解決した CSS の文字列で、色の形式と単位を保つ。画面幅と動きを減らす設定への追従には CSS を使う。
-- 別リポジトリから使うときは、公開リポジトリのコミット SHA を固定し、その版のパッケージを取得してローカル依存として取り込むことを推奨する。npm レジストリへの公開は行わない（[ADR 0374](adr/0374-design-token-package.md)）。
+編集元・生成・配布は [デザイントークンの仕様](specs/design-tokens.md) に記す。
 `docs/design.md` が「何を作るか」なら、ここは「どう見せるか」を決める。
 
 ---

@@ -24,7 +24,7 @@ function run(over = {}) {
     repository: { full_name: REPO }, head_repository: { full_name: REPO }, ...over };
 }
 // test.yml が main の push で回すジョブの形（shard に分けた test と safe-storage。実物は test.yml）。ci-gate が必須とするのは test-summary だけで、ほかは「必須でないジョブ」として見る
-const PUSH_JOBS = ['test (ubuntu-latest, 22.16, 1/2)', 'test (windows-latest, 22.16, 1/6)', 'safe-storage (linux-no-keyring)', 'ui'];
+const PUSH_JOBS = ['decision-ledger', 'test (ubuntu-latest, 22.16, 1/2)', 'test (windows-latest, 22.16, 1/6)', 'safe-storage (linux-no-keyring)', 'ui'];
 function jobs(r = run(), over = {}) {
   const names = [...REQUIRED_JOBS, ...PUSH_JOBS, ...SKIPPED_ON_PUSH];
   return names.map((name, i) => ({ id: 111391832999 + i, run_id: r.id, run_attempt: r.run_attempt, head_sha: r.head_sha, name, status: 'completed',
@@ -405,6 +405,13 @@ export default async function (t) {
       return cron ? job.if !== scheduledOrManual(cron) : !onPush(job);
     }).map(([id]) => id);
     t.ok('test.yml の各ジョブの if は、push で走るかを判定できる形', unknown.length === 0, unknown.join(', '));
+    const ledger = testYml.jobs['decision-ledger'];
+    t.ok('文書と履歴の検査は全イベントで他のジョブを待たずに走る', ledger?.if == null && ledger?.needs == null &&
+      ledger?.steps.some(step => step.run?.includes('lint:decisions -- --range')));
+    const testJobs = Object.entries(testYml.jobs).filter(([id]) => id !== 'decision-ledger' && id !== 'test-summary');
+    t.ok('全ての試験ジョブは文書と履歴の検査が通ってから走る', testJobs.length > 0 &&
+      testJobs.every(([, job]) => job.needs === 'decision-ledger' || job.needs?.includes('decision-ledger')),
+    JSON.stringify(testJobs.map(([id, job]) => [id, job.needs])));
     const triggers = testYml.on.schedule.map(entry => entry.cron).sort();
     t.ok('週次の鍵束検査と毎晩の画面計測は別々に起動する', JSON.stringify(triggers) === JSON.stringify([...schedules.values()].sort()), triggers.join(' | '));
     // ci-gate が必須とするのは test-summary 1 つ。test-summary は push で回るほかのジョブ全部を needs に持ち、全部 success のときだけ走る（if なし）。

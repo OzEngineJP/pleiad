@@ -1,0 +1,226 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const name = 'decision-ledger';
+export const title = '決定と仕様の台帳を現在のツリーと Git の履歴で検査する';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const lint = join(root, 'scripts/lint-decisions.mjs');
+const policyFile = 'docs/decision-areas.json';
+const limitFile = 'docs/decision-limits.json';
+const schemaFile = 'docs/decision-frontmatter.schema.json';
+const record = 'docs/decisions/source.md';
+const spec = 'docs/specs/host.md';
+const decision = [
+  '---', 'title: 編集元を一つにする', 'area: host', 'paths: [core/main.mjs]',
+  'enforced_by: {reason: "別々に管理する必要があるかは運用担当が判断する。"}', '---', '## 決定', '', '編集元を一つにする。',
+  '', '## 理由', '', '更新を配布先に届ける。', '', '## 守り方', '',
+  '[編集元](../../core/main.mjs) を変更するときは運用担当が確認する。', '',
+].join('\n');
+const specification = '---\ntitle: ホストの仕様\npaths: [core/]\n---\n## 動作\n\n' +
+  'ホストは `core/main.mjs` を起動する。\n';
+
+export default function (t) {
+  const temporary = join(root, 'temporary');
+  mkdirSync(temporary, { recursive: true });
+  const cwd = mkdtempSync(join(temporary, 'decision-ledger-'));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  function write(file, contents) {
+    const path = join(cwd, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, contents);
+  }
+  function commit(message) {
+    git('add', '-A');
+    git('commit', '-m', message);
+    return git('rev-parse', 'HEAD');
+  }
+  const policy = { areas: { host: ['core/'], repository: ['tests/', 'docs/', 'scripts/'] }, allowedMarkdown: [] };
+  const limits = {
+    host: { decisions: 0, specBytes: 0 },
+    repository: { decisions: 0, specBytes: 0 },
+  };
+  const writePolicy = () => write(policyFile, JSON.stringify(policy));
+  const writeLimits = () => write(limitFile, JSON.stringify(limits));
+  const updateLimits = (decisions, specSource) => {
+    limits.host = { decisions, specBytes: Buffer.byteLength(specSource) };
+    writeLimits();
+  };
+  function expect(label, problem, ...args) {
+    const result = spawnSync(process.execPath, [lint, ...args], { cwd, encoding: 'utf8' });
+    const diagnostic = result.stderr || result.stdout || String(result.error);
+    const expected = Array.isArray(problem) ? problem : [problem];
+    t.ok(label, problem ? result.status === 1 && expected.every(text => diagnostic.includes(text)) : result.status === 0, diagnostic);
+  }
+
+  try {
+    git('init', '-b', 'main');
+    git('config', 'user.name', 'Ledger Fixture');
+    git('config', 'user.email', 'ledger@localhost');
+    git('config', 'core.hooksPath', '.git/no-hooks');
+    git('config', 'commit.gpgsign', 'false');
+    writePolicy();
+    writeLimits();
+    copyFileSync(join(root, schemaFile), join(cwd, schemaFile));
+    write('core/main.mjs', 'export {};\n');
+    write('tests/unit/check.mjs', 'export {};\n');
+    write('docs/adr/0001-old.md', '# 旧記録\n');
+    const base = commit('Before the ledger');
+    write(record, decision);
+    write(spec, specification);
+    updateLimits(1, specification);
+    expect('整った決定と分野ごとの仕様を受理する', null);
+    for (const [label, text, message] of [
+      ['前置き無し', decision.replace(/^---\n/, ''), 'expected YAML frontmatter'],
+      ['重複した項目', decision.replace('area: host', 'area: host\narea: host'), 'Map keys must be unique'],
+      ['廃止した状態項目', decision.replace('area: host', 'area: host\nstatus: active'), 'additional properties'],
+      ['空の人手確認理由', decision.replace(/enforced_by:.*/, 'enforced_by: {reason: " "}'), 'frontmatter'],
+      ['試験のパスの配列', decision.replace(/enforced_by:.*/, 'enforced_by: [tests/unit/check.mjs]'), 'frontmatter: data/enforced_by must be object'],
+      ['人手確認理由以外の項目', decision.replace(/enforced_by:.*/, 'enforced_by: {reason: "目視が要る。", test: tests/unit/check.mjs}'), 'additional properties'],
+      ['別分野の範囲', decision.replace('core/main.mjs', 'tests/unit/check.mjs'), 'include a path in area'],
+      ['無いコード', decision.replace('core/main.mjs', 'core/missing.mjs'), 'missing or invalid paths'],
+      ['空の節', decision.replace('更新を配布先に届ける。', ''), 'non-empty sections'],
+      ['余分な節', decision + '\n### 追加\n本文\n', 'non-empty sections'],
+      ['引用内の余分な節', decision + '\n> ### 追加\n> 本文\n', 'non-empty sections'],
+      ['余分な行', decision + '追加\n'.repeat(35), 'decision exceeds 35 lines'],
+      ['末尾の余分な空行', decision + '\n'.repeat(35), 'decision exceeds 35 lines'],
+      ['長さ超過', decision + '長'.repeat(600), '1600 UTF-8 bytes'],
+      ['リンク先の消失', decision.replace('../../core/main.mjs', '../../core/gone.mjs'), 'missing local link'],
+      ['リポジトリ内のパスの消失', decision + '\ncore/gone.mjs を使う。\n', 'missing repository path'],
+      ['参照リンク先の消失', decision + '\n[試験]: ../../tests/gone.mjs\n', 'missing local link'],
+      ['旧番号への参照', decision + '\nADR 0001 を参照。\n', 'legacy ADR references'],
+      ['旧文書へのリンク', decision + '\n[以前の経緯](../adr/0001-old.md) を参照。\n', 'legacy ADR references'],
+    ]) {
+      write(record, text);
+      expect(label + 'を拒否する', message);
+    }
+    write(record, decision);
+    expect('人の判断を要する理由を受理する', null);
+    write('docs/decisions/another.md', decision);
+    expect('同じ分野の件数超過には差し替え行と trailer を出す', [
+      'decisions 2 exceeds the limit 1',
+      `  "host": { "decisions": 2, "specBytes": ${Buffer.byteLength(specification)} },`,
+      '\nDecision: policy/limits edit\nWhy: <reason for this change>',
+    ]);
+    rmSync(join(cwd, 'docs/decisions/another.md'));
+    const addedPaths = Array.from({ length: 5 }, (_, i) => 'docs/decisions/new-' + i + '.md');
+    for (const path of addedPaths) write(path, decision);
+    expect('余白を残して決定を5件増やせない', 'decisions 6 exceeds the limit 1');
+    for (const path of addedPaths) rmSync(join(cwd, path));
+    rmSync(join(cwd, record));
+    expect('決定を削除したらぴったりまで上限を下げる', 'decisions 0 is below the limit 1');
+    write(record, decision);
+    write(spec, specification + '長'.repeat(200));
+    expect('仕様が長くなったら落ちる', 'specBytes ' + (Buffer.byteLength(specification) + 600) + ' exceeds');
+    write(spec, specification.replace('ホストは ', ''));
+    expect('仕様が短くなったら落ちる', 'is below the limit ' + Buffer.byteLength(specification));
+    rmSync(join(cwd, spec));
+    expect('仕様を消したら上限をゼロに合わせる', 'specBytes 0 is below the limit');
+    write(spec, specification);
+    write('docs/specs/host/extra.md', specification);
+    expect('分野名の一ファイル以外に仕様を置くと落ちる', 'one level');
+    rmSync(join(cwd, 'docs/specs/host/extra.md'));
+    write('docs/notes.MDX', '# Memo\n');
+    expect('許可されない Markdown の追加は落ちる', 'Markdown location is not allowed');
+    rmSync(join(cwd, 'docs/notes.MDX'));
+    write('docs/adr/0002-more.md', '# Legacy addition\n');
+    expect('旧記録には新規追加できない', 'Markdown location is not allowed');
+    rmSync(join(cwd, 'docs/adr/0002-more.md'));
+    write('unassigned/nested/file.mjs', 'export {};\n');
+    expect('未割り当てのコードフォルダーで落ちる', 'unassigned code folder: unassigned/nested');
+    policy.areas.repository.push('core/');
+    writePolicy();
+    expect('フォルダーの範囲が重複すると落ちる', 'overlapping or repeated area path');
+    policy.areas.repository.pop();
+    writePolicy();
+    rmSync(join(cwd, 'unassigned/nested/file.mjs'));
+    rmSync(join(cwd, 'core/main.mjs'));
+    expect('追跡済みの参照先を作業場所から削除すると落ちる', 'missing or invalid paths');
+    write('core/main.mjs', 'export {};\n');
+    const added = commit('Add ledger examples\n\nDecision: source add\nDecision: spec/host add\nDecision: policy/limits edit\nWhy: Record the source and present behavior.');
+    expect('実際の Git trailer で追加を受理する', null, '--range', base, added);
+
+    const editedSpec = specification + '\n現在の動きを補足する。\n';
+    write(spec, editedSpec);
+    updateLimits(1, editedSpec);
+    let tip = commit('Edit spec\n\nDecision: spec/host edit\n\nThis is a paragraph, not a trailer block.');
+    expect('本文中の文字列は Git trailer の扱いにならない', '\nDecision: spec/host edit\n', '--range', added, tip);
+    write(spec, specification);
+    updateLimits(1, specification);
+    tip = commit('Restore spec\n\nDecision: spec/host edit\nDecision: policy/limits edit\nWhy: Restore the tested wording.');
+    expect('最終差分が相殺しても途中のコミットを落とす', '\nDecision: spec/host edit\n', '--range', added, tip);
+
+    const another = 'docs/decisions/another.md';
+    write(another, decision);
+    updateLimits(2, specification);
+    const raised = commit('Raise budget');
+    expect('上限の引き上げに trailer を要求する', '\nDecision: policy/limits edit\n', '--range', tip, raised);
+    rmSync(join(cwd, another));
+    updateLimits(1, specification);
+    const lowered = commit('Lower budget\n\nDecision: another remove\nDecision: policy/limits edit');
+    expect('上限の引き下げにも理由を要求する', '\nWhy: <reason for this change>', '--range', raised, lowered);
+
+    mkdirSync(join(cwd, 'scripts'));
+    copyFileSync(lint, join(cwd, 'scripts/lint-decisions.mjs'));
+    const hookPath = join(cwd, '.git/hooks/commit-msg');
+    copyFileSync(join(root, '.githooks/commit-msg'), hookPath);
+    chmodSync(hookPath, 0o755);
+    const preCommitPath = join(cwd, '.git/hooks/pre-commit');
+    copyFileSync(join(root, '.githooks/pre-commit'), preCommitPath);
+    chmodSync(preCommitPath, 0o755);
+    write('tests/lint-design.mjs', 'export {};\n');
+    git('config', 'core.hooksPath', '.git/hooks');
+
+    write(spec, editedSpec);
+    git('add', spec);
+    write(spec, specification);
+    const invalidIndex = spawnSync('git', ['commit', '-m', 'Staged spec exceeds its limit'], { cwd, encoding: 'utf8' });
+    t.ok('フックは作業場所の文書が正しくてもステージ済みの超過を先に拒否し、修正行を示す',
+      invalidIndex.status === 1 && git('rev-parse', 'HEAD') === lowered &&
+      invalidIndex.stderr.includes(`  "host": { "decisions": 1, "specBytes": ${Buffer.byteLength(editedSpec)} },`) &&
+      invalidIndex.stderr.includes('\nDecision: spec/host edit\nDecision: policy/limits edit\nWhy: <reason for this change>'), invalidIndex.stderr);
+    git('add', spec);
+
+    write(another, decision);
+    updateLimits(2, specification);
+    git('add', '-A');
+    const refused = spawnSync('git', ['commit', '-m', 'Missing trailers'], { cwd, encoding: 'utf8' });
+    t.ok('実際の commit-msg フックで trailer のないコミットを拒否する',
+      refused.status === 1 && refused.stderr.includes('\nDecision: another add\n') && git('rev-parse', 'HEAD') === lowered, refused.stderr);
+    const placeholder = spawnSync('git', ['commit', '-m', 'Placeholder reason\n\nDecision: another add\nDecision: policy/limits edit\nWhy: <reason for this change>'], { cwd, encoding: 'utf8' });
+    t.ok('表示された Why の記入欄を理由のまま使うとフックが拒否する',
+      placeholder.status === 1 && placeholder.stderr.includes('\nWhy: <reason for this change>'), placeholder.stderr);
+    write(spec, 'invalid unstaged contents\n');
+    write(limitFile, 'invalid unstaged limits\n');
+    write('docs/unstaged.md', '# Unstaged\n');
+    git('commit', '-m', 'Raise budget again\n\nDecision: another add\nDecision: policy/limits edit\nWhy: The new storage invariant requires its own decision.');
+    const explained = git('rev-parse', 'HEAD');
+    t.ok('実際の pre-commit フックはステージ済みの文書だけを使う', explained !== lowered);
+    write(spec, specification);
+    writeLimits();
+    rmSync(join(cwd, 'docs/unstaged.md'));
+    expect('フックと範囲の両方が上限増加を受理する', null, '--range', lowered, explained);
+
+    git('checkout', '-b', 'change');
+    rmSync(join(cwd, record));
+    updateLimits(1, specification);
+    const deleted = commit('Drop a superseded decision\n\nDecision: source remove\nDecision: policy/limits edit\nWhy: The implementation uses a single source by construction.');
+    expect('削除と引き下げの理由を受理する', null, '--range', explained, deleted);
+    git('checkout', 'main');
+    write('core/other.mjs', 'export {};\n');
+    const main = commit('Unrelated source update');
+    git('merge', '--no-ff', 'change', '-m', 'Merge branch change');
+    expect('別の親の決定削除は元コミットだけで検査する', null, '--range', main, 'HEAD');
+
+    policy.allowedMarkdown.push('docs/notes.md');
+    writePolicy();
+    write('docs/notes.md', '# New documentation\n');
+    git('config', 'core.hooksPath', '.git/no-hooks');
+    const expanded = commit('Allow a document\n\nDecision: policy/allowlist expand');
+    expect('文書の許可パスを広げる理由を要求する', '\nWhy: <reason for this change>', '--range', expanded + '^', expanded);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
