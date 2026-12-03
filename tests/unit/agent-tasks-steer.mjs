@@ -403,6 +403,24 @@ export default async function(t) {
       t.ok('完了後の指示は今までどおり新しいターンで走らせる', steered.length === 0 && JSON.stringify(runsOf(job.taskId)) === '["quick-l","after-l"]');
     }
 
+    // ---- 旧版の文字列キューを、順序付きの配送記録として読み戻す
+    {
+      const taskId = 'ply-task-legacy';
+      const stored = { taskId, parentSessionId: 'p', sessionId: 'legacy-child', backend: 'fake',
+        status: 'running', queue: ['first', 'second'], notification: 'none', createdAt: 10, updatedAt: 20 };
+      const legacy = await createAgentTasks({
+        dataDir: dir, log: () => {}, silenceMinutes: 0, commandMinutes: 0,
+        taskStorage: { loadRows: () => [[taskId, JSON.stringify(stored)]], save: () => {} },
+      });
+      try {
+        const { instructions } = legacy.instructions(taskId);
+        t.ok('旧版の文字列キューを別々の ID と元の順序で復元し、未配送として残す',
+          instructions.map(i => i.text).join() === 'first,second'
+          && new Set(instructions.map(i => i.id)).size === 2
+          && instructions.every(i => i.id && i.state === 'dropped'));
+      } finally { await legacy.close(); }
+    }
+
     // ---- 再起動: 合図待ちの指示（sending）は配送済みとして残り、再実行しない
     {
       outcome = 'pending'; steered.length = 0;

@@ -46,12 +46,12 @@ async function reconcileRows(t) {
     b: { backend: 'cli', cwd: 'shared' },
     cli: { backend: 'cli', title: 'older index title' },
   }, async () => {});
+  t.ok('同じ作業場所を参照する行で確認結果を共有する', placeChecks === 1 && view.get('a').place === 'shared' && view.get('b').place === 'shared');
+  await view.reconcile();
   t.ok('切り替えていない会話はバックエンドの ID と種別で一覧に出す',
     view.list().some(row => row.id === 'other' && row.backend === 'cli'));
   t.ok('外部の会話タイトルは索引に残った古いタイトルより優先する',
     view.get('cli')?.title === 'original');
-  t.ok('同じ作業場所を参照する行で確認結果を共有する', placeChecks === 1 && view.get('a').place === 'shared' && view.get('b').place === 'shared');
-  await view.reconcile();
   const before = compositions;
   for (let i = 0; i < 10; i++) view.list();
   await view.reconcile();
@@ -110,6 +110,9 @@ function seed(dir) {
     s1.run(id);
     const put = (f, v) => s2.run(id, f, JSON.stringify(v));
     put('backend', 'fake'); put('title', `会話 ${i}`); put('cwd', 'D:/dev/x'); put('lastModified', now - i * 60_000);
+    if (i === 1) {
+      put('parent', ids[0]); put('mode', 'plan'); put('model', 'fixture-model');
+    }
     if (i % 2) {
       put('delegation', { taskId: `ply-task-${i}`, parentSessionId: ids[0], manager: 'ply' });
       put('routing', { mode: 'auto', kind: 'code', difficulty: 'hard', target: { backend: 'codex', model: 'gpt-5.5-codex', account: 'a', effort: 'high' },
@@ -196,6 +199,7 @@ export default async function (t) {
     const switched = (await local.cmd('listSessions')).filter(row => row.id === sessionId);
     t.ok('バックエンドを切り替えても同じ ID の行が 1 つだけ出る', switched.length === 1 && switched[0].backend === 'antigravity');
     await local.cmd('setTitle', { sessionId, title: '停止直前に保存' });
+    await local.cmd('setStatus', { sessionId: ids[1], status: '待機中' });
     await server.kill();
     server = await startServer({ env: ENV, dataDir: dir });
     const restarted = await open({ port: server.port, token: server.token });
@@ -204,6 +208,12 @@ export default async function (t) {
       t.ok('保存直後に強制終了しても切り替え・名前変更・削除を復元する',
         restored.some(row => row.id === sessionId && row.backend === 'antigravity' && row.title === '停止直前に保存')
         && !restored.some(row => row.id === ids[300]));
+      const restoredChild = restored.find(row => row.id === ids[1]);
+      const { changes } = await restarted.cmd('sessionChanges', { sessionId: ids[1] });
+      t.ok('ホストが持つ状態・変更履歴・親・承認モード・モデルを再起動後に復元する',
+        restoredChild?.status === '待機中' && restoredChild.parent === ids[0]
+        && restoredChild.mode === 'plan' && restoredChild.model === 'fixture-model'
+        && changes.some(change => change.field === 'status' && change.to === '待機中'));
     } finally { restarted.close(); }
   } finally {
     remote.close();
