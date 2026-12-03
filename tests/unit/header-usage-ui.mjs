@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { N } from '../lib/dom-stub.mjs';
+import { makeEnv } from '../lib/window-env.mjs';
+import { loadReactView } from '../lib/load-react-view.mjs';
+import { createRoot } from 'react-dom/client';
 import { setupHeaderUsage, usagePopBounds } from '../../web/header-usage.mjs';
 import { createUsageSource } from '../../web/usage.mjs';
 import { fmt, t as tr } from '../../web/i18n.mjs';
@@ -36,21 +38,15 @@ export default async function(t) {
   events.keydown({ key: 'Escape' }); assert.equal(opened, false); assert.equal(focused, entry);
   popupDocument.body = entry; opened = true; press([entry]); assert.equal(opened, false);
   t.ok('共通の閉じ方: 面と入口は除外・大きく表示は外押しを無視・編集と IME を優先・Esc は入口へ戻す', true);
-  const globals = { document: globalThis.document, window: globalThis.window };
-  const documentEvents = {}, pagehide = [];
-  const chip = new N('button'), pop = new N('div');
+  const { mountHeaderUsage } = await loadReactView(new URL('../../web/ui/composer/HeaderUsage.tsx', import.meta.url));
+  const env = makeEnv({ height: 900 });
+  const { document, window } = env;
+  const chip = document.createElement('button'), pop = document.createElement('div');
+  document.body.append(chip, pop);
   chip.hidden = true; pop.hidden = true;
   chip.getBoundingClientRect = () => ({ left: 12, top: 600 });
-  chip.focus = () => { document.activeElement = chip; };
-  globalThis.document = {
-    hidden: false, documentElement: { clientWidth: 1280 },
-    createElement: tag => { const node = new N(tag); node.focus = () => { document.activeElement = node; }; return node; },
-    createElementNS: (_ns, tag) => new N(tag),
-    addEventListener: (type, fn) => { documentEvents[type] = fn; },
-    removeEventListener: (type, fn) => { if (documentEvents[type] === fn) delete documentEvents[type]; },
-  };
-  globalThis.window = { innerHeight: 900, addEventListener: (type, fn) => { if (type === 'pagehide') pagehide.push(fn); },
-    removeEventListener: (type, fn) => { if (type === 'pagehide' && pagehide.includes(fn)) pagehide.splice(pagehide.indexOf(fn), 1); } };
+  Object.defineProperty(document.documentElement, 'clientWidth', { value: 1280 });
+  const escape = () => document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
   const initial = { current: deferred(), other: deferred() };
   const replies = new Map(Object.entries(initial).map(([id, task]) => [id, () => task.promise]));
   const source = createUsageSource((_command, args) => replies.get(args.backend ?? args.args.backend)());
@@ -58,9 +54,9 @@ export default async function(t) {
   const quota = used => ({ windows: [{ label: '5h', usedPercent: used,
     resetsAt: new Date(Date.now() + 3600_000).toISOString() }], checkedAt: Date.now() });
   const logins = [];
-  const ui = setupHeaderUsage({ $: id => id === 'usageChip' ? chip : pop, source,
+  const ui = setupHeaderUsage({ $: id => id === 'usageChip' ? chip : pop, source, mount: (...hosts) => mountHeaderUsage(createRoot, ...hosts),
     getBackends: () => backends, onUsageLogin: id => logins.push(id), openSettings() {} });
-  const open = () => chip.onclick({ stopPropagation() {} });
+  const open = () => chip.click();
   const sections = () => pop.querySelectorAll('.usage-agent');
   const unknownChip = () => {
     assert.equal(chip.hidden, false);
@@ -111,23 +107,25 @@ export default async function(t) {
     ui.show({ backend: 'current', endpoint: 'gateway' }); unknownChip();
     assert.ok(sections()[0].textContent.includes(tr('usage.header.endpointUnavailable')));
     assert.doesNotMatch(sections()[0].textContent, /91%/);
-    assert.deepEqual(sections()[0].querySelectorAll('.usage-note').map(node => node.textContent), [tr('usage.header.endpointUnavailable')]);
+    assert.deepEqual([...sections()[0].querySelectorAll('.usage-note')].map(node => node.textContent), [tr('usage.header.endpointUnavailable')]);
     assert.equal(chip.getAttribute('title'), tr('usage.header.endpointUnavailable'));
     assert.match(sections()[1].textContent, /38%/);
-    documentEvents.keydown({ key: 'Escape', isComposing: false });
+    escape();
     assert.equal(pop.hidden, true);
     assert.equal(document.activeElement, chip);
     open(); assert.equal(pop.hidden, false);
-    let prevented = false, stopped = false;
-    documentEvents.pointerdown({ composedPath: () => [], preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; } });
+    let stopped = true;
+    const outside = new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+    document.body.addEventListener('pointerdown', () => { stopped = false; }, { once: true });
+    document.body.dispatchEvent(outside);
     assert.equal(pop.hidden, true); assert.equal(document.activeElement, chip);
-    assert.equal(prevented, true); assert.equal(stopped, true);
-    let clickBlocked = false;
-    documentEvents.click({ preventDefault() { clickBlocked = true; }, stopImmediatePropagation() {} });
-    assert.equal(clickBlocked, true); await tick();
+    assert.equal(outside.defaultPrevented, true); assert.equal(stopped, true);
+    const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+    document.body.dispatchEvent(click);
+    assert.equal(click.defaultPrevented, true); await tick();
     t.ok('互換の接続先にはサブスクの率を出さず、一覧を開いて Esc・外側で閉じられる', true);
 
-    const otherAgents = () => pop.querySelectorAll('.usage-other-agents').find(node => node.dataset.usageSection === 'agents');
+    const otherAgents = () => pop.querySelector('[data-usage-section="agents"]');
     open(); await tick(); otherAgents().querySelector('summary').focus();
     replies.set('current', () => Promise.resolve({ quota: { windows: [], accounts: [
       { label: 'Default', ...quota(63) },
@@ -142,7 +140,7 @@ export default async function(t) {
     ui.show({ backend: 'current' });
     assert.equal(document.activeElement, pop.querySelector('.usage-pop-body'));
     ui.show({ backend: 'current', account: 'work' });
-    sections()[0].querySelector('button').onclick();
+    sections()[0].querySelector('button').click();
     assert.deepEqual(logins, ['work']); assert.equal(pop.hidden, true);
     await tick();
     ui.show({ backend: 'current' });
@@ -162,7 +160,7 @@ export default async function(t) {
     open();
     const heldBox = sections()[0].querySelector('.usage-held');
     assert.ok(heldBox && heldBox.textContent.startsWith('swe-2-high'), sections()[0].textContent);
-    documentEvents.keydown({ key: 'Escape', isComposing: false });
+    escape();
     ui.show({ backend: 'current', model: 'swe-1-6' });
     assert.notEqual(chip.querySelector('.lb').textContent, tr('usage.header.heldLabel'));
     assert.match(chip.textContent, /0%/);
@@ -184,7 +182,7 @@ export default async function(t) {
     const fiveBox = sections()[0].querySelector('.usage-held');
     assert.equal(fiveBox.querySelectorAll('p').length, 1, fiveBox.textContent);
     assert.ok(fiveBox.textContent.startsWith(tr('usage.held.allModels')), fiveBox.textContent);
-    documentEvents.keydown({ key: 'Escape', isComposing: false });
+    escape();
     t.ok('5 時間・週の枠の上限は札に枠の名前で出し、「この会話」の一覧には会話のアカウントの枠だけを 1 行で出す', true);
     await tick();
     const cached = { ...quota(91), accountId: 'private', reason: 'timeout', staleSince: Date.now() - 60_000 };
@@ -202,7 +200,7 @@ export default async function(t) {
     open();
     assert.match(sections()[0].textContent, /91%/);
     assert.ok(!sections()[0].textContent.includes(freshNote));
-    documentEvents.keydown({ key: 'Escape', isComposing: false });
+    escape();
     await tick();
     cached.staleSince = Date.now() - 16 * 60_000;
     ui.turnEnded('current'); await tick();
@@ -210,7 +208,7 @@ export default async function(t) {
     assert.ok(chip.getAttribute('title').includes(staleNote), chip.getAttribute('title'));
     open();
     assert.ok(sections()[0].textContent.includes(staleNote), sections()[0].textContent);
-    documentEvents.keydown({ key: 'Escape', isComposing: false });
+    escape();
     ui.show({ backend: 'current', account: 'work' });
     assert.equal(chip.querySelector('.lb').textContent, tr('usage.held.windows.five_hour'));
     ui.show({ backend: 'current', account: 'missing' }); unknownChip();
@@ -241,10 +239,10 @@ export default async function(t) {
     assert.match(chip.textContent, /27%/);
     const fresh = deferred(); replies.set('current', () => fresh.promise);
     const refreshButton = pop.querySelector('.rf');
-    document.activeElement = refreshButton;
+    refreshButton.focus();
     pop.querySelector('.usage-other-agents').open = true;
     pop.querySelector('.usage-pop-body').scrollTop = 45;
-    pop.querySelector('.rf').onclick(); await tick();
+    pop.querySelector('.rf').click(); await tick();
     assert.ok(sections()[0].textContent.includes(tr('usage.refreshing')));
     fresh.resolve({ label: 'Current', quota: { windows: [quota(4).windows[0], weekly] }, held: [] }); await tick();
     assert.equal(sections()[0].querySelector('.v').textContent, '4%');
@@ -310,8 +308,8 @@ export default async function(t) {
     assert.equal(usagePopBounds({ left: 400, top: 300 }, { left: 292, right: 806, top: 0 }, { ...view, top: 100, bottom: 450 }).maxHeight, 186);
     t.ok('会話列・上端の帯・表示ビューポートの内側に幅と高さを収める', true);
   } finally {
-    for (const stop of [...pagehide]) stop();
-    globalThis.document = globals.document;
-    globalThis.window = globals.window;
+    ui.dispose();
+    await tick();
+    env.restore();
   }
 }

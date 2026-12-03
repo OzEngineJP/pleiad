@@ -9,7 +9,7 @@ import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs
 import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
-import { mountOnboardingCwd, mountPlusApproval } from '../../generated/react.mjs';
+import { mountHeaderUsage, mountOnboardingCwd, mountPlusApproval } from '../../generated/react.mjs';
 import { authLinks } from '../../auth-links.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 
@@ -32,7 +32,7 @@ export function createComposerUsage({ $, source, getBackends, claudeAccounts, ac
 
   function setupComposerUsage(options) {
     return setupHeaderUsage({ $, source, getBackends, onUsageLogin: usageLogin, accountName: usageAccountName,
-      openSettings, ...options });
+      openSettings, mount: mountHeaderUsage, ...options });
   }
 
   return { setupComposerUsage, usageLogin };

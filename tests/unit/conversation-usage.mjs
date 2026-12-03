@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
+import { makeEnv } from '../lib/window-env.mjs';
+import { loadReactView } from '../lib/load-react-view.mjs';
+import { createRoot } from 'react-dom/client';
 import { contextMetrics, conversationMenuItems, menuMeter } from '../../web/conversation-usage.mjs';
 import { setupHeaderUsage } from '../../web/header-usage.mjs';
 
@@ -7,7 +10,7 @@ export const name = 'conversation-usage';
 export const title = 'スマホの会話: メニューの入口・アイコン・バーと圧縮の情報';
 export default async function(t) {
   const previous = globalThis.document, previousWindow = globalThis.window, previousMedia = globalThis.matchMedia;
-  const pagehide = [];
+  let env, ui;
   globalThis.document = { createElement: tag => new N(tag), createElementNS: (_ns, tag) => new N(tag) };
   try {
     const options = Object.fromEntries(['todo', 'plugins', 'git', 'browser', 'usage', 'compact', 'copy'].map(label => [label, { label }]));
@@ -35,25 +38,14 @@ export default async function(t) {
     assert.equal(contextMetrics({ ...info, usage: null }).percent, null);
     assert.equal(contextMetrics({ ...info, usage: { usedTokens: 170000, windowTokens: 200000 } }).remaining, 0);
     t.ok('文脈の率と自動圧縮までの残りを分け、値が不明な棒は出さない', true);
-    const doc = globalThis.document;
-    const events = new EventTarget();
-    doc.body = new N('body'); doc.documentElement = { clientWidth: 390 };
-    doc.addEventListener = events.addEventListener.bind(events);
-    doc.removeEventListener = events.removeEventListener.bind(events);
-    doc.removeEventListener = events.removeEventListener.bind(events);
-    doc.createElement = tag => {
-      const node = new N(tag);
-      if (tag === 'dialog') {
-        Object.defineProperty(node, 'open', { value: false, writable: true });
-        node.showModal = () => { node.open = true; };
-        node.close = () => { node.open = false; node.dispatchEvent(new Event('close')); };
-      }
-      return node;
-    };
+    const { mountHeaderUsage } = await loadReactView(new URL('../../web/ui/composer/HeaderUsage.tsx', import.meta.url));
+    env = makeEnv({ width: 390 });
+    const { window, document: doc } = env;
+    window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
     globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
-    globalThis.window = { addEventListener: (name, fn) => { if (name === 'pagehide') pagehide.push(fn); },
-      removeEventListener: (name, fn) => { if (name === 'pagehide' && pagehide.includes(fn)) pagehide.splice(pagehide.indexOf(fn), 1); } };
-    const chip = new N('button'), pop = new N('div'); pop.hidden = true;
+    const chip = doc.createElement('button'), pop = doc.createElement('div'); pop.hidden = true;
+    doc.body.append(chip, pop);
     const callbacks = [];
     const source = { onResult: fn => callbacks.push(fn), onState() {}, state: () => ({}),
       async load(backend) {
@@ -61,7 +53,7 @@ export default async function(t) {
         callbacks.forEach(fn => fn(backend, result)); return result;
       } };
     source.ensure = source.load;
-    const ui = setupHeaderUsage({ $: id => id === 'usageChip' ? chip : pop, source,
+    ui = setupHeaderUsage({ $: id => id === 'usageChip' ? chip : pop, source, mount: (...hosts) => mountHeaderUsage(createRoot, ...hosts),
       getBackends: () => [{ id: 'current' }, { id: 'other' }], openSettings() {} });
     ui.show({ backend: 'current' }); await new Promise(resolve => setImmediate(resolve));
     assert.equal(ui.currentPercent(), 38, 'other agent usage must not replace current usage');
@@ -72,14 +64,16 @@ export default async function(t) {
     assert.equal(pop.querySelector('.usage-other-agents').querySelectorAll('.usage-agent').length, 1);
     assert.equal(pop.querySelectorAll('.conversation-graph').length, 0);
     assert.ok(pop.querySelector('.usage-other-agents').textContent.includes('81%'));
-    const outside = new Event('pointerdown', { cancelable: true });
-    events.dispatchEvent(outside);
+    const outside = new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+    doc.body.dispatchEvent(outside);
     assert.equal(outside.defaultPrevented, true);
     assert.equal(pop.hidden, true);
     assert.equal(pop.getAttribute('role'), 'dialog');
     t.ok('スマホの使用量シートは使用枠だけを出し（コンテキストは別のシート）、他のエージェントを畳む。PC用の役割に戻して閉じる', true);
   } finally {
-    [...pagehide].forEach(stop => stop());
+    ui?.dispose();
+    if (env) await new Promise(resolve => setImmediate(resolve));
+    env?.restore();
     globalThis.document = previous; globalThis.window = previousWindow; globalThis.matchMedia = previousMedia;
   }
 }

@@ -12,6 +12,7 @@ import { ScheduledOutbox } from './history/ScheduledOutbox';
 import { ConversationHeader, presentBrowserEntry, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { AuthLinkContents } from './components/AuthLinkContents';
 import { ContextInstructions } from './side-tools/ContextInstructions';
+import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
 import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
@@ -600,3 +601,5 @@ export function registerPlusBrowserSettings(open: NonNullable<FrameState['plusSe
     ? { frame: { ...frame, plusSections: undefined } }
     : { frame });
 }
+
+export const mountHeaderUsage = (chip: HTMLElement, title: HTMLElement, body: HTMLElement) => presentHeaderUsage(createRoot, chip, title, body);

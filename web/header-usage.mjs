@@ -10,7 +10,7 @@ import { dismissPopup } from './dismiss-popup.mjs';
 import { el } from './dom.mjs';
 import { createConversationSheet } from './conversation-usage.mjs';
 import { fmt, t } from './i18n.mjs';
-import { isExpired, isStaleUsage, heldTexts, heldSlotName, heldTime, heldWindowName, heldGuess, quotaFetchState, expiredText, connectionOf, connectionName, connectionLabel, renderConnections } from './usage.mjs';
+import { isExpired, isStaleUsage, heldTexts, heldSlotName, heldTime, heldWindowName, heldGuess, quotaFetchState, expiredText, connectionOf, connectionName, connectionLabel } from './usage.mjs';
 import { REFRESH_MS } from './usage-timing.mjs';
 
 /** これ以上の使用率は強い見た目にする（帯の札・入力欄と bot のページのアカウントの行） */
@@ -211,7 +211,7 @@ export function usagePopBounds(chip, column, viewport, titleBottom = 0) {
  * chip / pop で渡し、ポップを置く先（モーダルの最前面の中。body に置くとダイアログの下に隠れる）を host、
  * 吹き出しを収める枠を column で渡して、もう 1 つ作る
  */
-export function setupHeaderUsage({ $, source, managedLifecycle = false, getBackends, accountName = () => '', onUsageLogin, openSettings, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main'), hideWithoutBackend = false }) {
+export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, getBackends, accountName = () => '', onUsageLogin, openSettings, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main'), hideWithoutBackend = false }) {
   const mobile = globalThis.matchMedia?.('(max-width:700px)') ?? { matches: false, addEventListener() {} };
   let sheet = null, anchor = chip;
   host?.append(pop);
@@ -219,21 +219,15 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
   pop.setAttribute('aria-label', t('usage.header.title'));
   chip.setAttribute('aria-controls', pop.id || 'usagePop');
   const head = el('div', 'usage-pop-head');
-  const heading = el('b', null, t('usage.header.title'));
-  const when = el('span', 'when');
-  const again = el('button', 'rf', '↻'); again.type = 'button';
-  const dismiss = el('button', 'usage-pop-close', '×'); dismiss.type = 'button';
-  dismiss.setAttribute('aria-label', t('usage.header.close'));
-  dismiss.onclick = () => close(true);
-  again.onclick = () => { if (again.getAttribute('aria-disabled') !== 'true') refresh(ids(), { force: true }); };
-  head.append(heading, when, again, dismiss);
   const body = el('div', 'usage-pop-body'); body.tabIndex = 0;
   pop.append(head, body);
+  const view = mount(chip, head, body);
   const mediaChanged = () => { close(); onVisibility(); };
   mobile.addEventListener('change', mediaChanged);
   // エージェントごとの最後の値。{ label, quota, failed }。failed は直前の取得に失敗した（quota はその前の値）
   const data = new Map();
   const refreshedAt = new Map();
+  let disposed = false;
   let shown = { backend: null, account: '', endpoint: '', model: '' };
   // リセットと held の解除は共通 source が一度だけ取り直し、表示も同期する。
 
@@ -267,18 +261,6 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
   }
 
   // ---- チップ ----
-  const mini = used => {
-    const bar = el('span', 'usage-mini'); bar.setAttribute('aria-hidden', 'true');
-    const fill = el('i'); fill.style.width = `${Math.max(0, Math.min(100, used ?? 0))}%`;
-    bar.append(fill); return bar;
-  };
-  // 文脈のメーターと同じ ▾（480px 以下は usage.css が隠す）
-  const caret = () => {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'i caret'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', 'M7 10l5 5 5-5');
-    svg.append(path); return svg;
-  };
   // 取得そのものが失敗した（前の値を薄く出す）か、アカウントの行だけ読めずサーバーが前回の値を残した（行の staleSince）
   const staleNote = (entry, row) => {
     const at = row?.staleSince ?? (entry?.failed || entry?.quota?.stale ? row?.checkedAt ?? entry.quota?.checkedAt : null);
@@ -309,10 +291,9 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
       // 5 時間・週の枠（window）で止まったものは、枠の上限の札と同じ言い方にする（短い間隔の上限とは言わない）
       const window = held.window ? heldWindowName(held.window) : null;
       const text = !time ? t('usage.header.heldUnknown') : window ? t('usage.header.limitUntil', { time }) : t('usage.header.heldUntil', { time });
-      const pc = el('span', 'pc');
-      pc.append(el('span', 'long', text), el('span', 'short', !time ? text : window ? t('usage.header.limitShort', { time }) : t('usage.header.heldShort', { time })));
+      const short = !time ? text : window ? t('usage.header.limitShort', { time }) : t('usage.header.heldShort', { time });
       chip.className = 'usage-chip high';
-      chip.replaceChildren(el('span', 'lb', window ?? t('usage.header.heldLabel')), mini(100), pc, caret());
+      view.chip({ label: window ?? t('usage.header.heldLabel'), used: 100, text, short });
       chip.setAttribute('aria-label', t('usage.header.chipLabel', { agent, text }));
       const when = !time ? t('usage.held.whenUnknown') : heldGuess(held) ? t('usage.held.whenGuess', { time }) : t('usage.held.whenUntil', { time });
       chip.title = window ? t('usage.header.heldWindowTitle', { agent, slot: heldSlotName(held, entry?.quota), window, when })
@@ -325,72 +306,47 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
         : !entry ? t('usage.loading')
         : state.kind === 'auth' ? t('usage.header.unauthorized')
         : row?.windows?.length ? t('usage.unknown') : t('usage.header.unavailable');
-      chip.replaceChildren(el('span', 'lb', t('usage.header.title')), mini(0), el('span', 'pc', '—'), caret());
+      view.chip({ label: t('usage.header.title'), used: 0, text: '—' });
       chip.setAttribute('aria-label', shown.backend ? t('usage.header.chipLabel', { agent, text }) : t('usage.header.title'));
       chip.title = [!shown.endpoint && row?.message || text, stale].filter(Boolean).join(' · ');
       return;
     }
     const w = state.window, label = shortLabel(w);
-    let text;
-    if (state.limit) {
-      const time = resetTime(w.resetsAt, Date.now());
-      text = t('usage.header.limitUntil', { time });
-      const pc = el('span', 'pc');
-      pc.append(el('span', 'long', text), el('span', 'short', t('usage.header.limitShort', { time })));
-      chip.replaceChildren(el('span', 'lb', label), mini(state.used), pc, caret());
-    } else {
-      text = percentText(state.used);
-      chip.replaceChildren(el('span', 'lb', label), mini(state.used), el('span', 'pc', text), caret());
-    }
+    const time = state.limit ? resetTime(w.resetsAt, Date.now()) : null;
+    const text = time ? t('usage.header.limitUntil', { time }) : percentText(state.used);
+    view.chip({ label, used: state.used, text, short: time ? t('usage.header.limitShort', { time }) : undefined });
     chip.setAttribute('aria-label', [t('usage.header.chipLabel', { agent, text: state.limit ? text : `${label} ${text}` }), stale, base?.state === 'failed' && t('usage.connection.failed')].filter(Boolean).join(' · '));
     chip.title = [t('usage.header.chipTitle', { agent, label: w.label, percent: percentText(state.used), reset: resetText(w) }), stale, base?.state === 'failed' && t('usage.connection.failed')].filter(Boolean).join(' · ');
   }
 
   // ---- 一覧（浮く面） ----
   function rows(windows, row, request) {
-    const grid = el('div', 'usage-rows'), now = Date.now();
-    for (const w of windows) {
-      const used = usedOf(w, now), high = used != null && used >= HIGH ? ' high' : '';
-      const name = el('span', 'wl', w.label); name.title = w.label;
-      const bar = el('span', 'usage-bar' + high);
-      name.setAttribute('aria-hidden', 'true');
-      if (used != null) {
-        bar.setAttribute('role', 'meter'); bar.setAttribute('aria-label', w.label);
-        bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100');
-        bar.setAttribute('aria-valuenow', String(Math.max(0, Math.min(100, used))));
-        bar.setAttribute('aria-valuetext', percentText(used));
-      } else {
-        bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `${w.label} ${t('usage.unknown')}`);
-      }
-      const fill = el('i'); fill.style.width = `${Math.max(0, Math.min(100, used ?? 0))}%`; bar.append(fill);
-      const note = el('span', 'rs' + high, resetText(w, now, row, request));
-      bar.setAttribute('aria-description', note.textContent);
-      if (isExpired(w, now)) note.setAttribute('role', 'status');
-      const value = el('span', 'v' + high, percentText(used)); value.setAttribute('aria-hidden', 'true');
-      grid.append(name, value, bar, note);
-    }
-    return grid;
+    const now = Date.now();
+    return windows.map(w => {
+      const used = usedOf(w, now);
+      return { label: w.label, used, percent: percentText(used), note: resetText(w, now, row, request),
+        expired: isExpired(w, now), high: used != null && used >= HIGH };
+    });
   }
   function agentSection(id, entry, current) {
     const endpoint = current && shown.endpoint;
     const row = endpoint ? null : quotaOf(entry?.quota, current ? shown.account : '');
     const accountLabel = !endpoint && (current && accountName(id, shown.account)
       || entry?.quota?.accounts?.length && row?.label);
-    const section = el('section', 'usage-agent' + (entry?.failed ? ' usage-old' : ''));
     const request = { ...source.state?.(id) };
     if (entry?.failed && !request.pending) request.failed = true;
     const pending = !endpoint && quotaFetchState(row, request) === 'pending';
-    section.setAttribute('aria-busy', String(pending));
+    const section = { id, label: labelOf(id), failed: entry?.failed, pending };
     if (!endpoint && Array.isArray(row?.connections)) {
-      const head = el('div', 'an', labelOf(id));
       const notes = [current && t('usage.header.thisConversation'), accountLabel].filter(Boolean);
-      if (notes.length) head.append(el('small', null, notes.join(' · ')));
-      section.append(head);
-      renderConnections(section, row, { model: current ? shown.model : '', request,
-        retry: () => refresh([id], { force: true }),
-        renderWindows: (target, c) => { if (c.windows.length) target.append(rows(c.windows, { ...c, reason: c.state === 'failed' ? 'error' : null }, request)); },
-      });
-      return section;
+      const summarize = value => ({ value, meters: rows((value.windows ?? []).map(w => ({ ...w, label: connectionLabel(w) })),
+        { ...value, reason: value.state === 'failed' ? 'error' : null }, request) });
+      const selected = connectionOf(row, current ? shown.model : '');
+      return { ...section, notes: notes.join(' · '), connections: {
+        selected: selected ? summarize(selected) : undefined,
+        others: row.connections.filter(c => c !== selected).map(summarize),
+        retry: () => refresh([id], { force: true }), pending: request.pending,
+      } };
     }
     // 「この会話」の節はモデルに合う枠だけに絞り、残ったグループ・接続先は「ほか N グループ」にまとめる
     const all = current && needsAuth(row) ? [] : row?.windows ?? [];
@@ -408,33 +364,23 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
     const mergedBelow = below == null ? restBelow : restBelow == null ? below : Math.min(below, restBelow);
     const notes = [current && t('usage.header.thisConversation'), accountLabel,
       groupName && t('usage.header.group', { name: groupName })].filter(Boolean);
-    const head = el('div', 'an', labelOf(id));
-    if (notes.length) head.append(el('small', null, notes.join(' · ')));
-    section.append(head);
-    const stale = endpoint || row?.windows?.some(w => isExpired(w)) ? '' : staleNote(entry, row);
-    if (stale) section.append(el('p', 'usage-note', stale));
+    section.notes = notes.join(' · ');
+    section.stale = endpoint || row?.windows?.some(w => isExpired(w)) ? '' : staleNote(entry, row);
     // 上限で止まっている枠（設定の「使用量」と同じ文。web/usage.mjs の heldTexts）。「この会話」の節は会話のアカウント・モデルに当たる枠だけ
-    const heldLines = endpoint ? [] : heldTexts(current ? heldSlotsFor(entry?.held, shown) : entry?.held, entry?.quota);
-    if (heldLines.length) {
-      const box = el('div', 'usage-held'); box.setAttribute('role', 'status');
-      for (const text of heldLines) box.append(el('p', null, text));
-      section.append(box);
-    }
-    if (windows.length) section.append(rows(windows, row, request));
-    if (totalOthers) section.append(el('p', 'more', mergedBelow == null ? t('usage.header.otherGroups', { count: totalOthers })
-      : t('usage.header.otherGroupsBelow', { count: totalOthers, percent: mergedBelow })));
+    section.held = endpoint ? [] : heldTexts(current ? heldSlotsFor(entry?.held, shown) : entry?.held, entry?.quota);
+    section.meters = rows(windows, row, request);
+    if (totalOthers) section.more = mergedBelow == null ? t('usage.header.otherGroups', { count: totalOthers })
+      : t('usage.header.otherGroupsBelow', { count: totalOthers, percent: mergedBelow });
     if (needsAuth(row)) {
-      section.append(el('p', 'usage-note', row.message || t('usage.header.unauthorized')));
+      section.message = row.message || t('usage.header.unauthorized');
       // 登録したアカウントの使用量は、アカウントごとに「使用量の表示を認可」が済んでから読める（web/usage.mjs と同じ口）
       if (row.accountId && onUsageLogin && (row.needsUsageLogin || row.reauth)) {
-        const button = el('button', 'btn btn-quiet', row.needsUsageLogin ? t('accounts.authorizeUsage') : t('accounts.redoUsage'));
-        button.type = 'button'; button.onclick = () => { close(); onUsageLogin(row.accountId); };
-        section.append(button);
+        section.loginLabel = row.needsUsageLogin ? t('accounts.authorizeUsage') : t('accounts.redoUsage');
+        section.login = () => { close(); onUsageLogin(row.accountId); };
       }
     } else if (!windows.length) {
-      const text = endpoint ? t('usage.header.endpointUnavailable') : !entry ? t('usage.loading')
+      section.message = endpoint ? t('usage.header.endpointUnavailable') : !entry ? t('usage.loading')
         : row?.message || t('usage.header.unavailable');
-      section.append(el('p', 'usage-note', text));
     }
     return section;
   }
@@ -451,57 +397,31 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
       return rows.some(row => quotaFetchState(row, request) === 'pending');
     });
     pop.setAttribute('aria-busy', String(busy));
-    again.setAttribute('aria-disabled', String(busy));
-    again.setAttribute('aria-label', busy ? t('usage.header.refreshing') : t('usage.header.refresh')); again.title = t('usage.header.refresh');
-    again.replaceChildren('↻');
-    if (busy) {
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('class', 'usage-refresh-icon'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
-      const arc = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      arc.setAttribute('d', 'M20 12a8 8 0 1 1-4-6.9'); svg.append(arc); again.replaceChildren(svg);
-    }
-    when.textContent = checked ? fmt.relative(checked) : '';
-    const order = [shown.backend, ...ids().filter(id => id !== shown.backend)].filter(Boolean);
-    const sections = order.map(id => agentSection(id, data.get(id), id === shown.backend));
+    view.title({ busy, when: checked ? fmt.relative(checked) : '', sheet: Boolean(sheet), close: () => close(true),
+      refresh: () => { if (!busy) refresh(ids(), { force: true }); } });
+    const current = shown.backend ? agentSection(shown.backend, data.get(shown.backend), true) : undefined;
+    const agents = ids().filter(id => id !== shown.backend).map(id => agentSection(id, data.get(id), false));
     const focusable = 'button, summary, a';
-    sections.forEach((section, index) => {
-      for (const node of section.querySelectorAll(focusable)) {
-        node.dataset.usageFocus = JSON.stringify([order[index], order[index] === shown.backend ? shown.account : '', node.tagName, node.className, node.textContent]);
-      }
-    });
-    const foot = el('div', 'foot');
-    const more = el('button', null, t('usage.header.openSettings'));
-    more.dataset.usageFocus = 'settings';
-    more.type = 'button'; more.onclick = () => { close(); openSettings(); };
-    foot.append(more);
     const focusKey = document.activeElement?.getAttribute('data-usage-focus');
     const focusedInside = body.contains(document.activeElement);
     const scroll = body.scrollTop;
-    const opened = [...pop.querySelectorAll('details')].map(d => d.hasAttribute('open'));
-    const compare = el('details', 'usage-other-agents');
-    compare.dataset.usageSection = 'accounts';
-    const compareSummary = el('summary', null, t('usage.header.otherAccounts')); compareSummary.dataset.usageFocus = 'other-accounts';
-    compare.append(compareSummary);
+    const accounts = [];
     for (const row of shown.endpoint ? [] : quota?.accounts ?? []) {
       if ((row.accountId ?? '') === shown.account) continue;
-      const section = el('section', 'usage-agent');
-      section.append(el('div', 'an', row.label));
       const connection = Array.isArray(row.connections) ? connectionOf(row, shown.model) : row;
       const windows = row.reason || needsAuth(row) ? [] : windowsForModel(connection?.windows, shown.model);
       const summaryWindows = groupsOf(windows).windows;
-      if (summaryWindows.length) section.append(rows(summaryWindows, row, source.state?.(shown.backend)));
-      else section.append(el('p', 'usage-note', row.message || t('usage.header.unavailable')));
-      compare.append(section);
+      accounts.push({ id: row.accountId ?? '', label: row.label,
+        meters: rows(summaryWindows, row, source.state?.(shown.backend)),
+        message: summaryWindows.length ? '' : row.message || t('usage.header.unavailable') });
     }
-    const others = el('details', 'usage-other-agents');
-    others.dataset.usageSection = 'agents';
-    const summary = el('summary', null, t('usage.header.otherAgents')); summary.dataset.usageFocus = 'other-agents';
-    others.append(summary, ...sections.slice(shown.backend ? 1 : 0));
-    const expanded = new Map([...body.querySelectorAll('.usage-other-agents')].map(d => [d.dataset.usageSection, d.hasAttribute('open')]));
-    body.replaceChildren(...(shown.backend ? [sections[0]] : []), ...(compare.children.length > 1 ? [compare] : []),
-      ...(others.children.length > 1 ? [others] : []), foot);
-    [...pop.querySelectorAll('details')].forEach((d, i) => { d.open = opened[i] ?? false; });
-    for (const d of [compare, others]) d.open = expanded.get(d.dataset.usageSection) ?? false;
+    view.body({ current, accounts, agents, openSettings: () => { close(); openSettings(); } });
+    for (const section of body.querySelectorAll('[data-usage-agent]')) {
+      const id = section.dataset.usageAgent;
+      for (const node of section.querySelectorAll(focusable)) {
+        node.dataset.usageFocus = JSON.stringify([id, id === shown.backend ? shown.account : '', node.tagName, node.className, node.textContent]);
+      }
+    }
     if (focusedInside) {
       const matches = [...body.querySelectorAll(focusable)].filter(node => focusKey && node.getAttribute('data-usage-focus') === focusKey);
       (matches.length === 1 ? matches[0] : body).focus({ preventScroll: true });
@@ -509,6 +429,7 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
     body.scrollTop = scroll;
   }
   function paint() {
+    if (disposed) return;
     if (hideWithoutBackend && !shown.backend) {
       close();
       if (!chip.hidden) { chip.hidden = true; onVisibility(); }
@@ -540,16 +461,16 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
       sheet.dialog.classList.add('usage-sheet');
       pop.removeAttribute('role');
       sheet.body.append(pop);
-      heading.hidden = true; dismiss.hidden = true;
       sheet.dialog.querySelector('.conversation-sheet-head').insertBefore(head, sheet.dialog.querySelector('.conversation-sheet-close'));
       sheet.dialog.addEventListener('close', () => {
         stopFollowing();
         pop.hidden = true; host.append(pop); sheet = null;
-        pop.prepend(head); heading.hidden = false; dismiss.hidden = false;
+        pop.prepend(head);
         pop.setAttribute('role', 'dialog');
         expanded(false);
       }, { once: true });
       pop.style.cssText = '';
+      paintPop();
       sheet.open();
       sheet.dialog.tabIndex = -1; sheet.dialog.focus({ preventScroll: true });
     }
@@ -610,12 +531,15 @@ export function setupHeaderUsage({ $, source, managedLifecycle = false, getBacke
   function foreground() { paint(); refreshVisible(); }
   function visibilityChanged() { source.resume?.(); foreground(); }
   function dispose() {
+    if (disposed) return;
+    disposed = true;
     close();
     stopFollowing();
     clearInterval(timer);
     detachDismiss();
     chip.onclick = null;
-    pop.replaceChildren();
+    view.dispose();
+    head.remove(); body.remove();
     mobile.removeEventListener?.('change', mediaChanged);
     window.removeEventListener('resize', resize);
     document.removeEventListener('ply-context-usage', contextChanged);

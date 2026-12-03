@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/Button';
+import { UsageConnection, type UsageConnectionData } from '../../components/UsageConnection';
 import { fmt } from '../../../i18n.mjs';
-import { connectionLabel, connectionName, connectionOf, expiredText, heldTexts, isExpired, isStaleUsage, quotaText } from '../../../usage.mjs';
+import { connectionLabel, connectionOf, expiredText, heldTexts, isExpired, isStaleUsage, quotaText } from '../../../usage.mjs';
 import { REFRESH_MS } from '../../../usage-timing.mjs';
 import type { createUsageSource } from '../../../usage-source.mjs';
 import type { Translate } from '../types';
@@ -11,9 +12,8 @@ type RequestState = ReturnType<Source['state']>;
 type Endpoint = { id: string; name: string; baseUrl: string };
 type Backend = { id: string; label: string };
 type Window = { label: string; resetsAt?: string; usedPercent?: number; remainingPercent?: number; provider?: string };
-type Connection = { provider: string; identity?: string; plan?: string; windows?: Window[]; checkedAt?: string; staleSince?: string; state: string };
 type Quota = {
-  accounts?: Quota[]; connections?: Connection[]; windows?: Window[]; plan?: string; label?: string; accountId?: string;
+  accounts?: Quota[]; connections?: UsageConnectionData[]; windows?: Window[]; plan?: string; label?: string; accountId?: string;
   message?: string; reason?: string; needsUsageLogin?: boolean; reauth?: boolean; staleSince?: string; checkedAt?: string;
 };
 const metrics = ['inputTokens', 'outputTokens', 'costUsd'] as const;
@@ -37,25 +37,12 @@ type QuotaProps = {
 };
 
 function ConnectionUsage({ connection: c, request, retry, t }: {
-  connection: Connection; request: RequestState; retry?: () => void; t: Translate;
+  connection: UsageConnectionData; request: RequestState; retry?: () => void; t: Translate;
 }) {
-  return <>
-    <h4 className="usage-provider">{connectionName(c.provider)}{c.plan &&
-      <small className="usage-note"> {c.plan.replace(/^[a-z]/, letter => letter.toUpperCase())}</small>}</h4>
+  return <UsageConnection connection={c} pending={request.pending} retry={retry} showPlan t={t}>
     <QuotaUsage quota={{ windows: (c.windows ?? []).map(w => ({ ...w, label: connectionLabel(w) })), reason: c.state === 'failed' ? 'error' : undefined }}
       request={request} t={t} />
-    {c.staleSince && <p className="usage-note">{[t('usage.checkedAt', { when: fmt.dateTime(c.checkedAt ?? c.staleSince) }),
-      t('usage.connection.stale', { when: fmt.relative(c.staleSince) })].join(' · ')}</p>}
-    {request.pending && (!c.windows?.length || c.state === 'failed') ? <p className="usage-note" role="status">{t('usage.loading')}</p>
-      : (c.state === 'expired' || c.state === 'no-login') ? <>
-        <p className="usage-note">{t(c.state === 'expired' ? 'usage.connection.expired' : 'usage.connection.noLogin')}</p>
-        <details className="usage-other"><summary>{t('usage.connection.loginHelp')}</summary><code>opencode auth login</code></details>
-      </> : c.state === 'not-subscribed' ? <p className="usage-status usage-note">{t('usage.connection.notSubscribed')}
-        <a href="https://opencode.ai/go" target="_blank" rel="noopener">{t('usage.connection.goLink')}</a></p>
-        : c.state === 'failed' ? <p className="usage-status usage-note" role="status">{t('usage.connection.failed')}
-          <Button className="usage-retry" onClick={retry}>{t('usage.connection.retry')}</Button></p>
-          : !c.windows?.length && <p className="usage-note">{t('usage.connection.unavailable')}</p>}
-  </>;
+  </UsageConnection>;
 }
 
 function QuotaUsage({ quota, request, model, retry, usageLogin, accountLogin, t }: QuotaProps) {
