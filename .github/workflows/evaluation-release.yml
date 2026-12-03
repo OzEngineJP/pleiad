@@ -458,6 +458,27 @@ jobs:
           # BUILD-INFO.json の signing と、無署名のときの確かめ（windows のジョブの配布物と食い違えば止まる）
           PLY_WINDOWS_SIGNING: ${{ vars.PLY_WINDOWS_SIGNING == 'none' && 'none' || '' }}
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG
+  # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。
+  # 版は名指ししない: 古いタグのやり直しで本番が後戻りしないよう、Plus 側が公開済みの最新を選ぶ。
+  # トークンは Plus の Actions の起動だけができるもの（docs/desktop-releases.md「Plus への通知」）。
+  plus-app-release:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Start Plus app-release
+        env:
+          GH_TOKEN: ${{ secrets.PLUS_ACTIONS_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::PLUS_ACTIONS_TOKEN is not set. Create a token that can only run Actions in OzEngineJP/pleiad-plus (docs/desktop-releases.md「Plus への通知」)."
+            exit 1
+          fi
+          gh workflow run app-release.yml --repo OzEngineJP/pleiad-plus --ref main -f action=deploy
+          echo "Plus の app-release を起こした（Pleiad $RELEASE_TAG の公開後。出す版は Plus 側が公開済みの最新から選ぶ）" >> "$GITHUB_STEP_SUMMARY"
   # サイト（/download）は組んだ時点の最新の Release を焼くので、公開の後に Cloudflare のデプロイフックで組み直す
   # （site/README.md）。秘密を使うので、書く権限を持つ publish から分け、権限も checkout も持たない。
   # 呼べなくても公開は済んでいるので、警告だけにする

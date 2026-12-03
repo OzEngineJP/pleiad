@@ -39,6 +39,14 @@ CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通�
 公開前に原稿の日付と検証結果を確定する。コミットの羅列はリリースノートの本文にしない。
 リリースノートは利用者が使える機能・操作の変更に絞り、リポジトリ移行などの運用経緯は載せない。
 
+## Plus への通知
+
+`Evaluation release` の `publish` が正式版・先行版を公開すると、`plus-app-release` のジョブが Plus の `app-release.yml` をすぐ起こす。版は名指しせず、Plus 側が公開済みの最新を `APP_RELEASE_CHANNEL` の範囲で選ぶ。古いタグのやり直しで本番が後戻りしないようにするためと、ベータを拾うかどうかの判断を Plus 側の 1 か所に残すため。Plus の毎時の定時は、通知が取りこぼされたときの予備として残す。
+
+`core/workspace-data/database.mjs`・`formula.mjs`・`validation.mjs` が main で変わると、`plus-workspace-data-sync.yml` が Plus の `vendor-sync.yml` を起こす。Plus 側は起動時点の Pleiad main から 3 ファイルとハッシュ表を作り、`services/api/test/database-calc.test.mjs` を通してからプルリクエストを作る。連続した push があっても古い版で上書きしないよう、写しは起動元のコミットではなく起動時点の main から作る。
+
+通知に使う秘密は 1 つだけ。GitHub の fine-grained personal access token を、resource owner `OzEngineJP`、repository access は `OzEngineJP/pleiad-plus` の 1 件だけ、repository permissions は **Actions: Read and write** のみ（Contents・Pull requests なし）で作り、Pleiad リポジトリの Actions secret `PLUS_ACTIONS_TOKEN` に入れる。トークンの値はワークフロー・ログ・報告に書かない。期限が切れたら同じ権限で作り直して secret を更新する。secret が無い間は通知のジョブだけが失敗する（リリース自体は公開済み）。登録後は、その実行の失敗したジョブだけを再実行すればよい。
+
 ## 利用者の操作
 
 設定の左メニュー「アプリ情報・更新」にバージョン、更新の状態と操作、更新の設定、リリースノートをまとめる（見え方は [design-system.md](design-system.md)「アプリの更新」）。
