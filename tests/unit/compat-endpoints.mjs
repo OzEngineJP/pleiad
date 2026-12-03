@@ -182,6 +182,9 @@ export default async function (t) {
     const e401 = await rejects(() => checkEndpoint({ agent: 'codex', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
       { fetchImpl: fakeCompatFetch([], { postStatus: 401, postBody: () => ({ error: { message: 'invalid api key' } }) }) }));
     t.ok('素の 401 は今までどおりキー違い', e401?.code === 'auth');
+    const e401m = await rejects(() => checkEndpoint({ agent: 'codex', preset: 'custom', baseUrl: 'https://subq.example/v1', authMode: 'bearer', key: KEY },
+      { fetchImpl: fakeCompatFetch([], { postStatus: 401, postBody: () => ({ error: { message: 'Model access is not allowed for this key', code: 'model_not_allowed' } }) }) }));
+    t.ok('401 は本文がモデルの話でもキー違い（認証されていない）', e401m?.code === 'auth');
     const claudeCalls = [];
     const cl = await checkEndpoint({ agent: 'claude', preset: 'custom', baseUrl: 'https://subq.example', authMode: 'auto', key: KEY },
       { fetchImpl: fakeCompatFetch(claudeCalls) });

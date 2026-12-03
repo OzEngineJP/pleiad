@@ -254,7 +254,8 @@ const looksLikeModelError = text => /model/i.test(text);
 
 /**
  * 応答が「キーではなくモデル」を拒否しているか。error.code が model_not_allowed・model_not_found のような
- * モデル系、またはモデルが使えない旨の文のとき true。401/403/404 を一律にキー違い・経路違いにしないための判定
+ * モデル系、またはモデルが使えない旨の文のとき true。403/404 を一律にキー違い・経路違いにしないための判定
+ * （401 は認証されていないので、呼ぶ側で本文に関わらずキー違いのままにする）
  */
 function rejectsModel(body) {
   try {
@@ -293,7 +294,7 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
     for (const mode of modes) {
       const r = await send(fetchImpl, `${baseUrl}/v1/messages`, { headers: { ...common, ...authHeaders(mode === 'none' ? 'bearer' : mode, key) }, body, key });
       tried.push({ mode, r });
-      const modelRejected = rejectsModel(r.text);
+      const modelRejected = r.status !== 401 && rejectsModel(r.text);
       if ((r.status === 401 || r.status === 403) && !modelRejected) continue;
       if ((r.status === 404 || r.status === 405) && !modelRejected) {
         throw new CheckError(t('compat.check.claudeNotFound', { url: `${baseUrl}/v1/messages`, status: r.status }), { code: 'not-found',
@@ -323,7 +324,7 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
     const auth = !key ? 'none' : authMode;
     const headers = { 'content-type': 'application/json', ...authHeaders(auth, key) };
     const r = await send(fetchImpl, `${baseUrl}/chat/completions`, { headers, body: { model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false }, key });
-    const modelRejected = rejectsModel(r.text);
+    const modelRejected = r.status !== 401 && rejectsModel(r.text);
     if ((r.status === 401 || r.status === 403) && !modelRejected) throw new CheckError(t('compat.check.badKey'), { code: 'auth', lines: [t('compat.check.reached')] });
     if ((r.status === 404 || r.status === 405) && !modelRejected) throw new CheckError(t('compat.check.probeStatus', { status: r.status }), { code: 'not-found' });
     if (r.status >= 500) throw new CheckError(t('compat.check.serverError', { status: r.status }), { lines: [errorText(r.text, key)].filter(Boolean), code: 'server' });
@@ -343,7 +344,7 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
   const listed = probeModel ? null : await fetchModels(fetchImpl, `${baseUrl}/models`, authHeaders(auth, key), key);
   const model = probeModel || listed?.ids[0] || 'gpt-probe';
   const r = await send(fetchImpl, `${baseUrl}/responses`, { headers, body: { model, input: 'ping', max_output_tokens: 16, stream: false, store: false }, key });
-  const modelRejected = rejectsModel(r.text);
+  const modelRejected = r.status !== 401 && rejectsModel(r.text);
   if ((r.status === 401 || r.status === 403) && !modelRejected) {
     // i18n-dynamic: compat.check.codexAuthFailed
     throw new CheckError(t('compat.check.badKey'), { code: 'auth', lines: [t(key ? 'compat.check.codexAuthFailed' : 'compat.check.authFailedNoKey', { status: r.status }), t('compat.check.reached')] });
