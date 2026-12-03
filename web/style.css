@@ -1155,6 +1155,8 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* 許可していないスキームのリンク。押せない字として残す */
 .md-link-blocked{color:var(--ink-weak);text-decoration:line-through dotted;cursor:help}
 .md-img{display:block;max-width:100%;border-radius:var(--r-s);margin:.4em 0}
+:is(#log,#workBody,.ch-log,.th-log) .md-img{cursor:zoom-in}
+:is(#log,#workBody,.ch-log,.th-log) a .md-img{cursor:pointer}
 /* 画像の下の所在の一行（docs/design-system.md「ファイルの操作」）。ファイル名はファイルリンク、フォルダーは弱い字、⋯ で操作 */
 .md-figure{display:block;margin:.4em 0}
 .md-figure>.md-img{margin:0}

@@ -116,6 +116,16 @@ async page => {
   check(true, 'clicking the image opens the lightbox');
   await page.keyboard.press('Escape');
 
+  // ---- 本文の Markdown の画像も大きく見る
+  const mdImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  await rpc('channels.post', { channelId: ch.id, text: `本文の画像
+![図](${mdImage})` });
+  await page.locator('#chFeed .post-body .md-img').last().waitFor();
+  await page.locator('#chFeed .post-body .md-img').last().click();
+  await page.getByRole('dialog').filter({ has: page.locator('img') }).waitFor();
+  check(true, 'clicking a markdown image in the post body opens the lightbox');
+  await page.keyboard.press('Escape');
+
   // ---- ドロップ（板に落とす。Chats の入力欄へは入らない）
   await makeImage('drop1.png', '#a53');
   await page.evaluate(() => {

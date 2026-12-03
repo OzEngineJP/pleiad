@@ -15,6 +15,7 @@ import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { stripQuestionMarks } from './thread-marks.mjs';
+import { wireImageZoom } from '../image-zoom.mjs';
 
 export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
@@ -89,12 +90,9 @@ export function attachedBodyHtml(text, attachments, renderMarkdown) {
   return html;
 }
 
-/** 添付の画像を押すと大きく見る（Chats の会話と同じライトボックス。host.openImage）。log は投稿の列 */
+/** 添付や本文の画像を押すと大きく見る（Chats の会話と同じライトボックス。host.openImage）。log は投稿の列 */
 export function wireAttachmentZoom(log, host) {
-  log.addEventListener('click', (e) => {
-    const img = e.target.closest?.('.msg-att-zoom')?.querySelector('img');
-    if (img) host.openImage?.(img.src, img.alt, img.dataset.filePath, img);
-  });
+  wireImageZoom(log, (src, caption, path, origin) => host.openImage?.(src, caption, path, origin));
 }
 
 const replyIcon = () => {

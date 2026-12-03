@@ -2,8 +2,9 @@
 // 送る本文（文中の添付の印・文末に付く添付・順番）・書きかけの保存の形と上限・添付つきの投稿の本文の描き方・配線。
 // 画面の打鍵（貼り付け・ドロップ・一覧・下書きの復元・スレッド）は tests/browser/channels-composer.cjs（実ブラウザー）。
 import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
 import { attachedKey, orderAttachments, composeBody, parseDrafts, pruneDrafts, serializeDrafts, DRAFT_LIMIT, feedDraftKey, threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
-import { attachedBodyHtml } from '../../web/channels/post.mjs';
+import { attachedBodyHtml, wireAttachmentZoom } from '../../web/channels/post.mjs';
 
 export const name = 'channels-composer-ui';
 export const title = 'チャンネルの入力欄（Chats に揃えた分）: 送る本文と添付の印・書きかけの保存・添付つきの投稿の描き方・配線';
@@ -60,6 +61,20 @@ export default function (t) {
   t.ok('コードブロックの中の印は置き換えない（添付は後ろに並ぶ）', fenced.indexOf('[添付] /up/b.txt') >= 0 && fenced.indexOf('[添付] /up/b.txt') < fenced.indexOf('msg-att-file'));
   t.ok('一致しない印は本文のまま残す（消さない）', attachedBodyHtml('[添付] /elsewhere.txt', [file], md).includes('[添付] /elsewhere.txt'));
 
+  // ---- 投稿の本文の画像を押す
+  const dom = new JSDOM(`<div class="ch-log"><div class="post-body"><p><img class="md-img" src="/local-file?path=x" alt="図" data-file-path="D:/work/logo.png"></p><figure><button class="msg-att-zoom"><img src="/att.png" alt="添付" data-file-path="D:/work/att.png"></button></figure><a class="md-link" href="#linked"><img class="md-img" src="/linked.png" alt="リンク画像"></a></div></div>`, { url: 'http://127.0.0.1/' });
+  const log = dom.window.document.querySelector('.ch-log');
+  const calls = [];
+  wireAttachmentZoom(log, { openImage: (...args) => calls.push(args) });
+  const mdImg = dom.window.document.querySelector('.md-img');
+  mdImg.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  t.ok('Channels の投稿の本文の画像を押すと openImage が呼ばれる', calls.length === 1 && calls[0][0] === mdImg.src && calls[0][1] === '図' && calls[0][2] === 'D:/work/logo.png' && calls[0][3] === mdImg, JSON.stringify(calls.map((c) => c.slice(0, 3))));
+  dom.window.document.querySelector('.msg-att-zoom img').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  t.ok('添付の画像も今までどおり openImage が呼ばれる', calls.length === 2 && calls[1][1] === '添付' && calls[1][2] === 'D:/work/att.png');
+  const linkedImg = dom.window.document.querySelector('a .md-img');
+  linkedImg.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  t.ok('リンクの中の画像の扱いは Chats の今の動きに合わせる', calls.length === 3 && calls[2][3] === linkedImg);
+
   // ---- 配線（文字列で）
   const composer = read('web/channels/ch-composer.mjs'), feed = read('web/channels/feed.mjs'), thread = read('web/channels/thread.mjs'), channelsIndex = read('web/channels/index.mjs'), att = read('web/channels/ch-attachments.mjs') + read('web/composer/attachments.mjs');
   t.ok('字の欄は Chats と同じ編集欄。送信は Ctrl/⌘+Enter（Enter は改行）。伸びる上限は composer-layout の promptMaxHeight', /createMarkdownEditor\(input/.test(composer) && /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(composer) && /promptMaxHeight\(/.test(composer));
@@ -70,5 +85,8 @@ export default function (t) {
   t.ok('書きかけは持ち主（チャンネル・スレッド）ごと。開くと切り替わり、閉じると残して空に戻す', /setDraftKey\(feedDraftKey\(view\.id\)\)/.test(feed) && /setDraftKey\(threadDraftKey\(channelId, threadId\)\)/.test(thread) && /composer\.setDraftKey\(null\)/.test(thread));
   t.ok('流れもスレッドも、板にファイルを落とせる（落とした先がその入力欄）', /composer\.bindDropZone\(root\)/.test(feed) && /composer\.bindDropZone\(root\)/.test(thread));
   t.ok('Channels と添付の配線: host に whenOnline・openImage を渡す。Chats の受け口は Channels の画面に落としたファイルを取らない', /whenOnline,/.test(channelsIndex) && /openImage: \(src, caption, path, origin\) => (?:ports\.)?openLightbox/.test(channelsIndex) && /closest\?\.\("#channelsView"\)/.test(read('web/composer/chat-attachments.mjs')));
+  const chatAttach = read('web/composer/chat-attachments.mjs'), post = read('web/channels/post.mjs'), css = read('web/style.css');
+  t.ok('画像を拡大する判定とクリックの受け口は Chats と Channels で共有する', /from '\.\.\/image-zoom\.mjs'/.test(chatAttach) && /from '\.\.\/image-zoom\.mjs'/.test(post) && /wireImageZoom\(ports\.log, openImage\)/.test(chatAttach) && /wireImageZoom\(ports\.\$\("workBody"\), openImage\)/.test(chatAttach) && /wireImageZoom\(log/.test(post));
+  t.ok('拡大できる本文画像には zoom-in、リンクの中の画像にはリンクのカーソル', /:is\(#log,#workBody,\.ch-log,\.th-log\) \.md-img\{cursor:zoom-in\}/.test(css) && /:is\(#log,#workBody,\.ch-log,\.th-log\) a \.md-img\{cursor:pointer\}/.test(css));
   t.ok('置き場の分け先はチャンネル（uploads/<チャンネルの id>/）。会話の id は使わない', /const bucketOf = \(u\) => \(bucket \? u\.bucket : u\.owner\)/.test(att) && /sessionId: bucketOf\(u\)/.test(att) && /bucket: \(\) => S\.id/.test(feed) && /bucket: \(\) => S\.channelId/.test(thread));
 }

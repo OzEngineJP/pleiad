@@ -4,6 +4,7 @@ import { attachSources } from '../composer-layout.mjs';
 import { normalizeAttachmentPath } from '../timeline.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
 import { remoteInfo } from '../remote-badge.mjs';
+import { wireImageZoom } from '../image-zoom.mjs';
 
 export function createChatAttachments(ports) {
   let folderUpload, currentAttachSources;
@@ -107,14 +108,10 @@ export function createChatAttachments(ports) {
     syncAttachButton();
     ports.$("fileIn").onchange = () => { attachFiles([...ports.$("fileIn").files]); ports.$("fileIn").value = ""; };
     // 会話に載った画像も同じライトボックスで大きく見る
-    const zoomImage = (e) => {
-      const zoom = e.target.closest(".msg-att-zoom");
-      const img = zoom ? zoom.querySelector("img") : e.target.closest(".present-body > img, .tc-preview > img, .md-img");
-      if (img) ports.openLightbox(img.src, img.alt, img.dataset.filePath, img);
-    };
-    ports.log.addEventListener("click", zoomImage);
+    const openImage = (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin);
+    wireImageZoom(ports.log, openImage);
     // サブエージェントの会話（作業のダイアログ）の画像も。ライトボックスはダイアログの上に重なる
-    ports.$("workBody").addEventListener("click", zoomImage);
+    wireImageZoom(ports.$("workBody"), openImage);
     const zone = document.querySelector("main");
     let depth = 0;
     const show = (on) => zone.classList.toggle("dropping", on);
