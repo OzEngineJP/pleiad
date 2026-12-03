@@ -175,6 +175,8 @@ export default async function(t) {
     const file = path.join(dir, 'updates.json');
     const make = version => new Updates({ updater, version, file, enabled: true, install: async () => { if (blocked) throw new Error('Busy'); installed++; } });
     const controller = make('0.1.0'); await controller.init();
+    t.ok('更新チャンネルの設定がない正式版は安定版を使う',
+      controller.snapshot().channel === 'stable' && updater.channel === 'latest');
     t.ok('First install does not announce an upgrade', !controller.snapshot().notice);
     t.ok('New installs prepare updates automatically but never auto-install', controller.snapshot().autoDownload && !updater.autoInstallOnAppQuit);
     await controller.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: true });
@@ -206,6 +208,9 @@ export default async function(t) {
     t.ok('Same version next launch has no notice', !reloaded.snapshot().notice);
     await reloaded.command('preferences', { channel: 'beta', autoDownload: true, autoCheck: false });
     t.ok('Beta opt-in never enables downgrade', updater.channel === 'beta' && updater.allowPrerelease && !updater.allowDowngrade);
+    const regularVersion = make('0.2.1'); await regularVersion.init();
+    t.ok('正式版の版番号でも保存済みのベータ更新チャンネルを維持する',
+      regularVersion.snapshot().channel === 'beta' && updater.channel === 'beta' && updater.allowPrerelease);
     class QuietUpdater extends EventEmitter { checks = 0; async checkForUpdates() { this.checks++; this.emit(this.latest ? 'update-available' : 'update-not-available', { version: this.latest }); } async downloadUpdate() {} }
     const quiet = new QuietUpdater();
     const timed = new Updates({ updater: quiet, version: '0.1.0', file: path.join(dir, 'auto.json'), enabled: true, install: async () => {} });

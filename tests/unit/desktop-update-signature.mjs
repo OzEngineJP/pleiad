@@ -234,6 +234,16 @@ export default async function (t) {
     sig.installUpdateSignatureVerifier(noPublisher, { platform: 'win32', defaultVerify, koffi: fakeKoffi({ hresult: NO_SIGNATURE }), trust: policy(), hashFile: async () => SHA, sha512Of: () => SHA });
     t.ok('差し込み: app-update.yml に publisherName が無くても（無署名の版）確かめる', await noPublisher.verifySignature('x') === null);
     const wrongSha = new Win();
+    for (const [label, hresult] of [['改ざんされた署名', BAD_DIGEST], ['未知の検証結果', 0x800B010A]]) {
+      const updater = new Win();
+      sig.installUpdateSignatureVerifier(updater, {
+        platform: 'win32', defaultVerify, koffi: fakeKoffi({ hresult }),
+        trust: policy(), hashFile: async () => SHA, sha512Of: () => SHA,
+      });
+      const reason = await updater.verifySignature('C:\\u.exe');
+      const status = `0x${hresult.toString(16).toUpperCase()}`;
+      t.ok(`無署名を許す設定でも ${label} の更新は拒否する`, reason?.includes(status), String(reason));
+    }
     sig.installUpdateSignatureVerifier(wrongSha, { platform: 'win32', defaultVerify, koffi: fakeKoffi({ hresult: NO_SIGNATURE }), trust: policy(), hashFile: async () => SHA, sha512Of: () => 'b3RoZXI=' });
     t.ok('差し込み: latest.yml の sha512 と違えば不合格', String(await wrongSha.verifySignature('x')).includes('sha512 mismatch'));
     const shaThrows = new Win();
