@@ -1,8 +1,8 @@
 # Android 版の配布
 
-Android 版（`mobile/`、Capacitor 8）の署名済み APK は、`main` への push で Android に効く変更があったときに GitHub Release へ自動で出る。デスクトップのリリース（[desktop-releases.md](desktop-releases.md)）とは別の流れで、別のタグを使う（[ADR 0066](adr/0066-android-release-on-main-push.md)）。ワークフローは `.github/workflows/android-release.yml`。
+Android 版（`mobile/`、Capacitor 8）の署名済み APK は、`main` への push で Android に効く変更があったときに GitHub Release へ自動で出る。デスクトップのリリース（[desktop-releases.md](desktop-releases.md)）とは別の流れで、別のタグを使う。ワークフローは `.github/workflows/android-release.yml`。
 
-Google Play へは、同じ鍵・同じ版の決め方の AAB を `.github/workflows/android-play.yml` で上げる。新しい APK を出したら、同じコミットの AAB を内部テストへ自動で上げてすぐ公開し、ほかのトラック・状態へは手動で上げる（下の「[Google Play](#google-play)」、[ADR 0142](adr/0142-android-play-distribution.md)・[ADR 0258](adr/0258-mobile-store-upload-on-main.md)）。
+Google Play へは、同じ鍵・同じ版の決め方の AAB を `.github/workflows/android-play.yml` で上げる。新しい APK を出したら、同じコミットの AAB を内部テストへ自動で上げてすぐ公開し、ほかのトラック・状態へは手動で上げる（下の「[Google Play](#google-play)」）。
 
 ## いつ出るか
 
@@ -24,7 +24,7 @@ Google Play へは、同じ鍵・同じ版の決め方の AAB を `.github/workf
 - `versionName` = `<mobile/package.json の version>-<versionCode>`（例 `0.2.0-1234`）。
 - タグ = `android-v<versionName>`。そのタグ（またはリリース）が既にあるときは、リリースを作らずに正常終了する。
 
-リリースは prerelease で、`--latest=false` で作る。成果物は `Pleiad-Android-<versionName>.apk` と `SHA256SUMS.txt`。本文は、頭に「変更」の節（前の `android-v*` のタグから今のコミットまでの、Android に効く変更のコミットの題。`scripts/mobile-release-notes.mjs` が上の paths と同じ範囲から作り、マージは除く。20 件で切って残りは「ほか N 件」。前のタグが無い・変更が無いときは節を出さない）と、Android 版であること・インストールの仕方・提供元不明のアプリの許可・上書き更新・対応 Android 13 以上（`minSdk` 33）の短い定型（[ADR 0272](adr/0272-mobile-release-notes-from-tags.md)）。同じ作り方の一覧を Play の「新機能」と iOS の TestFlight の「テスト内容」にも使う。
+リリースは prerelease で、`--latest=false` で作る。成果物は `Pleiad-Android-<versionName>.apk` と `SHA256SUMS.txt`。本文は、頭に「変更」の節（前の `android-v*` のタグから今のコミットまでの、Android に効く変更のコミットの題。`scripts/mobile-release-notes.mjs` が上の paths と同じ範囲から作り、マージは除く。20 件で切って残りは「ほか N 件」。前のタグが無い・変更が無いときは節を出さない）と、Android 版であること・インストールの仕方・提供元不明のアプリの許可・上書き更新・対応 Android 13 以上（`minSdk` 33）の短い定型。同じ作り方の一覧を Play の「新機能」と iOS の TestFlight の「テスト内容」にも使う。
 
 `mobile/package.json` の `version` を上げると、次の版の頭が変わる。`versionCode` は頭の番号に関わらず増え続けるので、上げても下げても上書き更新はできる。
 
@@ -40,7 +40,7 @@ Google Play へは、同じ鍵・同じ版の決め方の AAB を `.github/workf
 | Secret | `PLY_ANDROID_KEY_PASSWORD` | 鍵のパスワード |
 | 変数 | `PLY_ANDROID_CERT_SHA256` | 署名証明書の SHA-256（大文字 16 進・コロン無し。比較は大小文字と区切りを正規化する） |
 
-Secret は Repository Secrets ではなく Environment `release`（`main` と `v*` のタグからしか使えない）に置く（[ADR 0214](adr/0214-release-environment-secrets.md)）。この節と下の Play の表の Secret も同じ。どれかが空なら、ワークフローは署名の手順で明確なエラーを出して落ちる。keystore は実行の間だけ `$RUNNER_TEMP` に復元し、成否にかかわらず最後に消す。
+Secret は Repository Secrets ではなく Environment `release`（`main` と `v*` のタグからしか使えない）に置く。この節と下の Play の表の Secret も同じ。どれかが空なら、ワークフローは署名の手順で明確なエラーを出して落ちる。keystore は実行の間だけ `$RUNNER_TEMP` に復元し、成否にかかわらず最後に消す。
 
 署名の後、最新の build-tools の `apksigner verify --print-certs` で、署名証明書の SHA-256 が `PLY_ANDROID_CERT_SHA256` と一致することを確かめる。一致しない（別の鍵で署名された・変数が空）ときはリリースを作らない。
 
@@ -63,7 +63,7 @@ PLY_ANDROID_KEY_PASSWORD=…
 
 ## 通知に要る権限（2026-10-03）
 
-離れていても届く通知（[ADR 0086](adr/0086-notifications-through-relay.md)）のため、APK は `POST_NOTIFICATIONS`・`FOREGROUND_SERVICE`・`FOREGROUND_SERVICE_REMOTE_MESSAGING`・`RECEIVE_BOOT_COMPLETED` を宣言する。通知の許可はインストール時には尋ねず、利用者が通知をオンにしたときに尋ねる。前面サービス（`NotifyService`、`remoteMessaging`）は通知がオンの間だけ動き、端末の再起動・アプリの更新の後は `BootReceiver` が戻す。Google Play 開発者サービス（FCM）には依存しない。
+離れていても届く通知のため、APK は `POST_NOTIFICATIONS`・`FOREGROUND_SERVICE`・`FOREGROUND_SERVICE_REMOTE_MESSAGING`・`RECEIVE_BOOT_COMPLETED` を宣言する。通知の許可はインストール時には尋ねず、利用者が通知をオンにしたときに尋ねる。前面サービス（`NotifyService`、`remoteMessaging`）は通知がオンの間だけ動き、端末の再起動・アプリの更新の後は `BootReceiver` が戻す。Google Play 開発者サービス（FCM）には依存しない。
 
 `./gradlew :remote-core:test` には通知の試験（`NotifyCryptoTest`: 暗号と Node との突き合わせ、`NotifyPlannerTest`: 束ね方・上書き・取り消し、`NotifyInteropTest`: Node の中継と fake のホストを相手にした登録・受信・溜めて渡す）が入る。`NotifyInteropTest` は `node` が PATH に無いとき（または `-Dpleiad.interop=off`）は飛ばす。
 
@@ -91,11 +91,11 @@ npm run icons:check    # コミット済みの PNG が今の SVG と一致する
 
 ## Google Play
 
-GitHub Release の APK の流れはそのまま残し、Google Play へは同じ鍵（Play App Signing のアプリ署名鍵に今の鍵を登録する）・同じ `versionCode` の決め方の AAB を上げる（[ADR 0142](adr/0142-android-play-distribution.md)）。内部テストへは APK の流れから自動で、ほかのトラックへは人が決めたときに手動で上げる（[ADR 0258](adr/0258-mobile-store-upload-on-main.md)）。同じ鍵なので、GitHub の APK を入れた端末は入れ直さずに Play の版へ移れる（逆も同じ）。端末は、入っているものより `versionCode` が大きい方から更新を受け取る。
+GitHub Release の APK の流れはそのまま残し、Google Play へは同じ鍵（Play App Signing のアプリ署名鍵に今の鍵を登録する）・同じ `versionCode` の決め方の AAB を上げる。内部テストへは APK の流れから自動で、ほかのトラックへは人が決めたときに手動で上げる。同じ鍵なので、GitHub の APK を入れた端末は入れ直さずに Play の版へ移れる（逆も同じ）。端末は、入っているものより `versionCode` が大きい方から更新を受け取る。
 
 **アプリ ID（2026-10-09 に変えた）。** Play Console でアプリを作る前に、アプリ ID（パッケージ名）を `com.procway.pleiad` から `dev.pleiad.app` に替えた（パッケージ名は作ったあとで変えられないため。iOS の Bundle ID も同じ値）。`com.procway.pleiad` の GitHub の APK を入れた端末は別のアプリ扱いになり、`dev.pleiad.app` の APK は上書きにならない。旧版を消して入れ直し、ペアリングを 1 回やり直す。
 
-**アプリ ID と署名鍵（2026-10-23 に Android だけ変えた）。** Android のアプリ ID を `dev.pleiad.app` から `dev.pleiad.android` に替え、APK と Play のアプリ署名鍵も新しい鍵（SHA-256 `7F:BC:3F:2A:…:E1:F8:C8`）にした（[ADR 0259](adr/0259-android-package-dev-pleiad-android.md)）。前の鍵（`70:4C:…`）が Android デベロッパーの確認で別のデベロッパーの名義に `dev.pleiad.app` と登録されていて外せず、Play が `dev.pleiad.app` の AAB を受け付けなかったため。iOS の Bundle ID は `dev.pleiad.app` のまま（`mobile/capacitor.config.json` の `appId` は iOS の値で、Android は `mobile/android/app/build.gradle` の `applicationId`）。`dev.pleiad.app` の APK を入れた端末は別のアプリ扱いになり、`dev.pleiad.android` の APK は上書きにならない。旧版を消して入れ直し、ペアリングを 1 回やり直す。Play の `dev.pleiad.app` のアプリと、そのパッケージ名の登録は消さずに未公開のまま残す（同じ名前を第三者に使わせないため）。「同じ鍵なので GitHub の APK から Play へ移れる」は、`dev.pleiad.android` の APK 以降の話である。
+**アプリ ID と署名鍵（2026-10-23 に Android だけ変えた）。** Android のアプリ ID を `dev.pleiad.app` から `dev.pleiad.android` に替え、APK と Play のアプリ署名鍵も新しい鍵（SHA-256 `7F:BC:3F:2A:…:E1:F8:C8`）にした。前の鍵（`70:4C:…`）が Android デベロッパーの確認で別のデベロッパーの名義に `dev.pleiad.app` と登録されていて外せず、Play が `dev.pleiad.app` の AAB を受け付けなかったため。iOS の Bundle ID は `dev.pleiad.app` のまま（`mobile/capacitor.config.json` の `appId` は iOS の値で、Android は `mobile/android/app/build.gradle` の `applicationId`）。`dev.pleiad.app` の APK を入れた端末は別のアプリ扱いになり、`dev.pleiad.android` の APK は上書きにならない。旧版を消して入れ直し、ペアリングを 1 回やり直す。Play の `dev.pleiad.app` のアプリと、そのパッケージ名の登録は消さずに未公開のまま残す（同じ名前を第三者に使わせないため）。「同じ鍵なので GitHub の APK から Play へ移れる」は、`dev.pleiad.android` の APK 以降の話である。
 
 申請に要る資料の下書きは [play-store/](play-store/) にある（掲載文・前面サービスの申告・コンテンツのレーティング）。プライバシーポリシーはサイトの `site/privacy/`（https://pleiad.dev/privacy/ ）で、アプリのホスト一覧の下からも開ける。
 

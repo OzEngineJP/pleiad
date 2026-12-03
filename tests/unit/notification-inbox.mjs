@@ -53,7 +53,7 @@ export default async function (t) {
       && inbox.list().items.find((x) => x.id && x.target.sessionId === 's4' && x.kind === 'failed').unread === true);
     inbox.add({ kind: 'wait', dedupeKey: 'wait:card-2', sessionId: 's5', data: { ask: 'question' } });
     t.ok('markSession は既定で完了・失敗だけ。あなた待ちには効かない', inbox.markSession('s5', Number.MAX_SAFE_INTEGER) === 0 && inbox.counts().waiting === 1);
-    t.ok('表示した位置（upTo）が無い viewSession は何も既読にしない（ADR 0347 第 3 段）', inbox.viewSession('s5') === 0 && inbox.viewSession('s5', null) === 0);
+    t.ok('表示した位置（upTo）が無い viewSession は何も既読にしない', inbox.viewSession('s5') === 0 && inbox.viewSession('s5', null) === 0);
     inbox.add({ kind: 'done', dedupeKey: 'done:s5:later', at: clock + 1000, sessionId: 's5', data: { title: 'B' } });
     t.ok('その会話を upTo まで見たら（viewSession）、あなた待ちも含めて upTo までを既読にする（後の分は未読のまま）', inbox.viewSession('s5', clock + 500) === 1 && inbox.counts().waiting === 1
       && inbox.list().items.find((x) => x.target.sessionId === 's5' && x.kind === 'done').unread === true);

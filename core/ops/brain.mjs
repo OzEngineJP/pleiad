@@ -78,7 +78,7 @@ export const brainOps = [
     id: 'brain.loopAdd',
     summary: D('loopAdd', 'summary'),
     risk: 'write',
-    riskReason: 'Adds one unfinished concern (a short note of at most 200 characters, with an optional wake condition and due time) to the bot\'s own list. It runs nothing by itself; the bot reads it again when it wakes. A bot can only change its own list, and a human can do the same, so an agent is treated the same (ADR 0126)',
+    riskReason: 'Adds one unfinished concern (a short note of at most 200 characters, with an optional wake condition and due time) to the bot\'s own list. It runs nothing by itself; the bot reads it again when it wakes. A bot can only change its own list, and a human can do the same, so an agent is treated the same',
     input: z.object({
       botId: botIdArg('loopAdd', true),
       text: z.string().trim().min(1).max(LOOP_TEXT_MAX).describe(D('loopAdd', 'text')),
@@ -102,7 +102,7 @@ export const brainOps = [
     id: 'brain.loopResolve',
     summary: D('loopResolve', 'summary'),
     risk: 'write',
-    riskReason: 'Marks one of the bot\'s own concerns as resolved or dropped. It only changes a note in the bot\'s list, and a human can do the same, so an agent is treated the same (ADR 0126)',
+    riskReason: 'Marks one of the bot\'s own concerns as resolved or dropped. It only changes a note in the bot\'s list, and a human can do the same, so an agent is treated the same',
     input: z.object({
       botId: botIdArg('loopResolve', true),
       id: z.string().min(1).max(40).describe(D('loopResolve', 'id')),
@@ -122,7 +122,7 @@ export const brainOps = [
     id: 'brain.wakeAdd',
     summary: D('wakeAdd', 'summary'),
     risk: 'write',
-    riskReason: 'Reserves one wake-up of the bot in its own thread or DM conversation at a time it chooses (at least a minute ahead, at most 30 days, up to 20 waiting per bot). It runs nothing now. The woken turn runs in the same conversation with its own mode and approvals, waits while the bot is resting at the service usage limit, and is dropped if the thread is stopped (ADR 0140). It is the same as the bot continuing its own conversation later, so it is not guarded',
+    riskReason: 'Reserves one wake-up of the bot in its own thread or DM conversation at a time it chooses (at least a minute ahead, at most 30 days, up to 20 waiting per bot). It runs nothing now. The woken turn runs in the same conversation with its own mode and approvals, waits while the bot is resting at the service usage limit, and is dropped if the thread is stopped. It is the same as the bot continuing its own conversation later, so it is not guarded',
     modeGate: false,
     input: z.object({
       at: z.union([z.number(), z.string().max(40)]).optional().describe(D('wakeAdd', 'at')),
@@ -169,7 +169,7 @@ export const brainOps = [
     id: 'brain.wakeCancel',
     summary: D('wakeCancel', 'summary'),
     risk: 'write',
-    riskReason: 'Cancels one waiting wake-up reservation of the bot. It only narrows what will run later, and a human can do the same, so an agent is treated the same (ADR 0140)',
+    riskReason: 'Cancels one waiting wake-up reservation of the bot. It only narrows what will run later, and a human can do the same, so an agent is treated the same',
     modeGate: false,
     input: z.object({
       botId: botIdArg('wakeCancel', true),
@@ -209,7 +209,7 @@ export const brainOps = [
     id: 'brain.beat',
     summary: D('beat', 'summary'),
     risk: 'write',
-    riskReason: 'Runs one heartbeat of a bot now (the sieve, and maybe one call to the cheap model). It cannot pass a paused bot. A human can press it; an AI calling it makes the bot act by itself, so riskOf raises that to guarded (ADR 0126)',
+    riskReason: 'Runs one heartbeat of a bot now (the sieve, and maybe one call to the cheap model). It cannot pass a paused bot. A human can press it; an AI calling it makes the bot act by itself, so riskOf raises that to guarded',
     input: z.object({ botId: botIdArg('beat'), reason: z.string().max(500).optional().describe(D('beat', 'reason')) }),
     output: z.unknown(),
     riskOf: (ctx) => (ctx.principal?.by === 'agent' ? 'guarded' : 'write'),

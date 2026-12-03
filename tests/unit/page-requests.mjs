@@ -11,7 +11,7 @@ import { createPageBridge, BINDING, WORLD, RATE_LIMIT, PAYLOAD_LIMIT } from '../
 import { checkShape, createPageRequests, TEXT_LIMIT } from '../../core/page-requests.mjs';
 
 export const name = 'page-requests';
-export const title = 'ページから Pleiad への頼み（ADR 0295 の 2 の 6）: 形とパスの検査・人の操作のタブだけ・主フレームのページだけ・結果と env の知らせ（偽の Chrome）';
+export const title = 'ページから Pleiad への頼み: 形とパスの検査・人の操作のタブだけ・主フレームのページだけ・結果と env の知らせ（偽の Chrome）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 3000) {

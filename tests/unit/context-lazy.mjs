@@ -147,7 +147,7 @@ export default async function (t) {
       assert(!r2.error && r2.result?.content?.[0]?.text === 'again' && starts === 3, JSON.stringify({ r2, starts }));
       assert(b.runtime.report.entries[0].status === 'connected');
       await b.port.close();
-      t.ok('起動に失敗した呼び出しはエラーの返り、行は失敗へ。次の呼び出しで起こし直す（ADR 0368）', true);
+      t.ok('起動に失敗した呼び出しはエラーの返り、行は失敗へ。次の呼び出しで起こし直す', true);
     }
     {
       const store = memStore(); let v = 1;

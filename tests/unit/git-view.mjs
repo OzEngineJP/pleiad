@@ -15,8 +15,8 @@ export default async function (t) {
   assert.equal(filesText({ files: 2, add: 6, del: 2 }), '2 ファイル +6 −2');
   t.ok('文: +a −d・ブランチ名（分離した HEAD・コミット前）・N ファイル', true);
 
-  assert.deepEqual(Object.keys(view).sort(), ['branchLabel', 'changeText', 'filesText'], '返答の下の要約行・委譲カードの「変更」の行の部品（ADR 0354 で削除）は残っていない');
-  t.ok('要約行・委譲の「変更」の行の部品は無い（ADR 0354）', true);
+  assert.deepEqual(Object.keys(view).sort(), ['branchLabel', 'changeText', 'filesText'], '返答の下の要約行・委譲カードの「変更」の行の部品（削除）は残っていない');
+  t.ok('要約行・委譲の「変更」の行の部品は無い', true);
 
   // ---- 右パネルの表（gitSlots）
   const slots = gitSlots({ label: 'git', footer: ['custom0', 'custom1'] });

@@ -346,7 +346,7 @@ try {
   buttons = headButtons();
   const ids = buttons.map(b => b.id);
   assert.deepEqual(ids.slice(0, 2), ['workTocEntry', 'workBrowserEntry'], `order: toc, pane first: ${JSON.stringify(buttons)}`);
-  assert.ok(!ids.includes('bg-open'), `no open-as-conversation arrow on a delegated child (ADR 0318): ${JSON.stringify(ids)}`);
+  assert.ok(!ids.includes('bg-open'), `no open-as-conversation arrow on a delegated child: ${JSON.stringify(ids)}`);
   assert.equal(buttons[0].label, mainLabel('tocEntry'), 'search button wording is the main one');
   assert.equal(buttons[1].label, mainLabel('browserEntry'), 'pane button wording is the main one');
   ab('press', 'Control+Shift+b');

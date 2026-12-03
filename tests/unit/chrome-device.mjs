@@ -18,7 +18,7 @@ import { inputCommands, deviceViewport } from '../../core/chrome/input.mjs';
 import { browserOps } from '../../core/ops/browser.mjs';
 
 export const name = 'chrome-device';
-export const title = '端末から Chrome の窓を操作する（ADR 0296）: 入力の変換・この端末で操作するは見ているタブだけを端末の人の操作にする・窓は見せず映像も会話も止めない・ページの大きさは見る・操作するのどれでも変えない・PC の窓を出している所へ後から押したほうは今の状態を返す・Chrome で開く（偽の Chrome・偽の OS の層）';
+export const title = '端末から Chrome の窓を操作する: 入力の変換・この端末で操作するは見ているタブだけを端末の人の操作にする・窓は見せず映像も会話も止めない・ページの大きさは見る・操作するのどれでも変えない・PC の窓を出している所へ後から押したほうは今の状態を返す・Chrome で開く（偽の Chrome・偽の OS の層）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 3000) {
@@ -276,7 +276,7 @@ export default async function (t) {
       const { targetId } = await opening;
       const target = r.fake.targets().find(x => x.targetId === targetId);
       t.ok('許可されると会話の窓に URL を開く', target?.url === 'https://a.example/', JSON.stringify(target));
-      t.ok('開いたタブを会話の範囲に入れる（映像が追う）。人が開いたタブは AI のタブにはしない（ADR 0321）', r.relay.view.tabs('fresh').some(x => x.targetId === targetId) && r.relay.view.shown('fresh') === targetId && r.relay.view.current('fresh') === null);
+      t.ok('開いたタブを会話の範囲に入れる（映像が追う）。人が開いたタブは AI のタブにはしない', r.relay.view.tabs('fresh').some(x => x.targetId === targetId) && r.relay.view.shown('fresh') === targetId && r.relay.view.current('fresh') === null);
       t.ok('窓は画面の外に隠す（エージェントの窓と同じ）', await until(() => concealed(r, targetId)));
       t.ok('ターンは始めない（エージェントには知らせない。状態は idle）', r.control.state('fresh').state === 'idle');
       const second = await r.relay.openForConversation('fresh', 'https://b.example/');

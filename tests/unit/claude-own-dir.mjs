@@ -141,7 +141,7 @@ async function macKeychain(t, root) {
     const r = await lifted.inspect(account);
     kinds[a] = `${r.kind}:${r.reauth ?? ''}`;
   }
-  t.ok('macOS（既定で使える。ADR 0351）: 0 → 使える・44 → ownDirLogin（ログインし直す）・36 → keychain（ログインし直しは出さない）・50 → platform',
+  t.ok('macOS（既定で使える）: 0 → 使える・44 → ownDirLogin（ログインし直す）・36 → keychain（ログインし直しは出さない）・50 → platform',
     kinds.present === 'ok:' && kinds.missing === 'ownDirLogin:true' && kinds.keychain === 'keychain:false' && kinds.platform === 'platform:false', JSON.stringify(kinds));
   answer = 'keychain';
   await assert.rejects(lifted.resolve(id), e => e.code === 'connectors-keychain' && e.connectorsError?.reauth === false);
@@ -205,7 +205,7 @@ async function macKeychain(t, root) {
   // 8. どの呼び方でも中身を読まない（ダイアログを出さない）。b1 の読み取り経路は消えた
   t.ok('macOS: security は find-generic-password だけで、-w・-g・書き換えは一度も使わない',
     all.length > 20 && !readsSecret(all) && all.every(c => c.args[0] === 'find-generic-password'), String(all.length));
-  t.ok('ADR 0340 の準備経路 readMacAccessCredentials は無い', !('readMacAccessCredentials' in connectorsAuth));
+  t.ok('の準備経路 readMacAccessCredentials は無い', !('readMacAccessCredentials' in connectorsAuth));
 }
 
 /**

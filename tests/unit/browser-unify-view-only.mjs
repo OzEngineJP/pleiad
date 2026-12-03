@@ -8,7 +8,7 @@ import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserC
 import { createChromeControlStore, createTabHolderStore } from '../../web/chrome-control.mjs';
 
 export const name = 'browser-unify-view-only';
-export const title = '画面の「見るだけ」の関所: AI のタブへアドレスバーの移動・戻る・進む・再読み込み・閉じるを送らない・打った URL は新しいタブ・サーバーの断りで描き直す・[引き継ぐ] は映しているタブを添える（ADR 0321）';
+export const title = '画面の「見るだけ」の関所: AI のタブへアドレスバーの移動・戻る・進む・再読み込み・閉じるを送らない・打った URL は新しいタブ・サーバーの断りで描き直す・[引き継ぐ] は映しているタブを添える';
 
 /** web/browser-unify.mjs が触る面を dom-stub へ足す（server-browser-handback-row.mjs と同じ）。同じ worker のほかの suite へ残さないよう元に戻す */
 function browserEnv() {

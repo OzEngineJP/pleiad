@@ -29,15 +29,15 @@ export const DATA_WRITES = [
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
     { name: 'backup-schema1-<日時>/（移行前の JSON と形式番号の写し）', limit: '移行 1 回につき JSON 5 つまで。移行前の大きさのまま増えない', reason: '移行前のデータの写し（docs/desktop-releases.md「適用とデータ保護」）。書き換えない。自動では消さない' },
     { name: 'backup-schema2-<日時>/（pleiad.db・data-schema.json・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大3ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式2→3の照合・復旧用の写し。追加した2箇所は形式番号のコピーと旧記憶履歴の保存。DBはVACUUM INTOで写し、以後の履歴更新はmemory_stateの行で行う（docs/specs/host.md）' },
-    { name: 'backup-schema3-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式3→4（会話の ToDo の表を足す。ADR 0342）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
-    { name: 'backup-schema4-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式4→5（ページとデータベースの表を足す。ADR 0382）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
-    { name: 'backup-schema5-<日時>/（pleiad.db・data-schema.json・memory/user.md・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大 4 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式5→6（全 bot 共通の記憶の層を無くす。ADR 0385）の復旧用の写し。写しを書く箇所は 1 つの部品（無ければ何もしない）にまとめた。DB は VACUUM INTO で写す。自動では消さない' },
+    { name: 'backup-schema3-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式3→4（会話の ToDo の表を足す）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
+    { name: 'backup-schema4-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式4→5（ページとデータベースの表を足す）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
+    { name: 'backup-schema5-<日時>/（pleiad.db・data-schema.json・memory/user.md・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大 4 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式5→6（全 bot 共通の記憶の層を無くす）の復旧用の写し。写しを書く箇所は 1 つの部品（無ければ何もしない）にまとめた。DB は VACUUM INTO で写す。自動では消さない' },
   ] },
   { file: 'core/workspace-data/store.mjs', sites: 2, targets: [
     { name: 'workspace-attachments/<SHA-256>（保存中は同じ場所の .<UUID>.tmp）', limit: '同じ内容の添付ファイルは 1 ファイル。添付元と同じ大きさで保存後は書き換えない', reason: '元のバイト列を保存し、ページとの対応は DB の行に置く。一時ファイルへの書き込みを終えてから名前を変える' },
   ] },
   { file: 'core/review-mode.mjs', sites: 1, targets: [
-    { name: 'review-data.json', limit: '固定（{ review, createdAt }）', reason: '審査モード（ADR 0172）の置き場の印。空の置き場に起動のとき 1 回だけ書く' },
+    { name: 'review-data.json', limit: '固定（{ review, createdAt }）', reason: '審査モードの置き場の印。空の置き場に起動のとき 1 回だけ書く' },
   ] },
   { file: 'core/data-lock.mjs', sites: 1, targets: [
     { name: 'pleiad.lock', limit: '固定の小ささ（PID・トークン・時刻）', reason: 'データ置き場をプロセス単位で排他するロックファイル。終了で消す' },
@@ -46,7 +46,7 @@ export const DATA_WRITES = [
     { name: 'agent-tasks-errors.log', limit: 'LOG_MAX=64KiB。超えたら新しい半分だけ残す', reason: '保存障害の記録。DB に書けないときの記録なので DB には置けない' },
   ] },
   { file: 'core/usage-migrations.mjs', sites: 1, targets: [
-    { name: 'usage.v1-backup.json', limit: '移行の前に 1 回だけ（flag wx。既にあれば書かない）', reason: '直す前の記録の写し（ADR 0052）。増えない' },
+    { name: 'usage.v1-backup.json', limit: '移行の前に 1 回だけ（flag wx。既にあれば書かない）', reason: '直す前の記録の写し。増えない' },
   ] },
   { file: 'core/usage.mjs', sites: 1, targets: [
     { name: 'usage-quota.json', limit: 'エージェントごとに 1 つ（QUOTA_SNAPSHOTS_MAX=20）。固定の小ささ', reason: '使用枠の正本（quotaStore）の最後の値。再起動直後に stale 付きで出すための写し。取れたときだけ書く' },
@@ -93,7 +93,7 @@ export const DATA_WRITES = [
   { file: 'core/backends/mcp-off-home.mjs', sites: 9, targets: [
     { name: 'devin/mcp-off/<組み合わせ>/devin/{mcp_config.json,config.json}（とリンク）',
       limit: '本物の設定の置き場 × 止める名前の組ごとに 1 つ（使ったのが新しい 12 個まで。超えて 24 時間使っていないものは古い順に消す。MCP_OFF_KEEP）。中身は本物の設定ファイルの写し（数 KB）とリンクだけ',
-      reason: 'Devin 自身の MCP を名前で止めるターンに渡す設定の置き場（ADR 0336）。利用者の本物の設定ファイルを書き換えずに止めるため、止める名前を書いた写しだけを Pleiad が書く' },
+      reason: 'Devin 自身の MCP を名前で止めるターンに渡す設定の置き場。利用者の本物の設定ファイルを書き換えずに止めるため、止める名前を書いた写しだけを Pleiad が書く' },
     { name: 'devin/mcp-off/<組み合わせ>/devin.pleiad.json',
       limit: '写し 1 つにつき 1 ファイル。本物の置き場と kept のパス、Pleiad が書くファイルの名前と指紋、本物へ運んでよい新しい名前（1 KiB 未満）',
       reason: '写しの中で置き換わったファイルを本物へ運ぶとき（settle）に、運ぶ先と Pleiad が書いたファイルかを見分ける記録。写しと一緒に消す' },
@@ -105,7 +105,7 @@ export const DATA_WRITES = [
       reason: 'この PC でシンボリックリンク・ジャンクションを作れるか（写しの置き場を作れるか）を確かめる。作れない PC は Devin の名前の off を鍵にする' },
     { name: '(置き場の外) 利用者の Devin の設定の置き場（%APPDATA%\\devin など）の、写しの中で Devin が置き換えた・作ったファイル',
       limit: 'Devin が写しの中で書いた中身そのまま（1 ファイルずつ。Devin が自分で書く大きさ）。一時ファイルらしい名前・SQLite の DB・ロック・Pleiad が書くファイルは運ばない',
-      reason: '写しの中で Devin が rename で置き換えた認証情報・設定を本物へ運ぶ（写しを使わないターンなら Devin が本物に書く中身）。運ばないと、写しを消すときに失われる（ADR 0336 の再レビュー A）' },
+      reason: '写しの中で Devin が rename で置き換えた認証情報・設定を本物へ運ぶ（写しを使わないターンなら Devin が本物に書く中身）。運ばないと、写しを消すときに失われる' },
   ] },
   { file: 'core/backends/grok-accounts.mjs', sites: 1, targets: [
     { name: 'accounts/grok/<account-id>/auth.json', limit: '登録した Grok アカウントごとに 1 ファイル', reason: 'Grok CLI が読むアカウント別ホームの認証情報。Pleiad の保護されたデータ置き場に保存し、既定の ~/.grok は変更しない' },
@@ -140,11 +140,11 @@ export const DATA_WRITES = [
     { name: 'context-scans.v<N>-backup.json', limit: '形式の移行の前に 1 回だけ（flag wx）', reason: '形式移行前の写し。増えない' },
   ] },
   { file: 'core/context-agents.mjs', sites: 2, targets: [
-    { name: 'context-agents.json', limit: 'places 上限 MAX_PLACES=100、合計項目上限 MAX_AGENT_KEYS=2000（書くとき、もう無いフォルダーの場所を外す）', reason: '指示と Skills の名前ごと・エージェントごとの設定（ADR 0337）。旧版（beta.31）の strict スキーマが読む context-scans.json と分けてダウングレード互換を守る' },
+    { name: 'context-agents.json', limit: 'places 上限 MAX_PLACES=100、合計項目上限 MAX_AGENT_KEYS=2000（書くとき、もう無いフォルダーの場所を外す）', reason: '指示と Skills の名前ごと・エージェントごとの設定。旧版（beta.31）の strict スキーマが読む context-scans.json と分けてダウングレード互換を守る' },
     { name: 'context-agents.broken-<時刻>.json', limit: 'MAX_BROKEN_BACKUPS=5（利用者が「壊れたファイルを退避して直す」（context.repairDocAgents）を押したときの rename。超えたら古い物から消す）', reason: '読めなかった設定ファイルを消さずに残す（調べる・手で戻すため）' },
   ] },
   { file: 'core/context-mcp-was.mjs', sites: 2, targets: [
-    { name: 'context-mcp-was.json', limit: 'MCP_WAS_MAX_PLACES=200・場所ごとに MCP_WAS_MAX_NAMES=500・名前ごとにエージェント 24（超えたら先に入れた物から外す）', reason: '外部 MCP の行のスイッチを「オフにする前に使っていたエージェントの組」へ戻すための覚え（ADR 0337 §決定 4）。設定（context-scans.json）の strict スキーマに足さず別に置くので、旧い版は存在を知らず、無い・壊れている・形が違うときは空として既定へ戻る（読めない失敗は投げ、空で上書きしない）' },
+    { name: 'context-mcp-was.json', limit: 'MCP_WAS_MAX_PLACES=200・場所ごとに MCP_WAS_MAX_NAMES=500・名前ごとにエージェント 24（超えたら先に入れた物から外す）', reason: '外部 MCP の行のスイッチを「オフにする前に使っていたエージェントの組」へ戻すための覚え。設定（context-scans.json）の strict スキーマに足さず別に置くので、旧い版は存在を知らず、無い・壊れている・形が違うときは空として既定へ戻る（読めない失敗は投げ、空で上書きしない）' },
     { name: 'context-mcp-was.broken-<時刻>.json', limit: 'MCP_WAS_MAX_BROKEN=5（壊れた覚えを次に書くときの rename。超えたら古い物から消す）', reason: '壊れた覚えのファイルを消さずに残す（調べる・手で戻すため。context-agents.json と同じ）' },
   ] },
   { file: 'core/context-claude-extras.mjs', sites: 1, targets: [
@@ -167,42 +167,42 @@ export const DATA_WRITES = [
     { name: 'claude-usage/<id>/<印>', limit: 'アカウントごとに 1 つ。固定の小ささ', reason: '使用量ログイン済みの印' },
   ] },
   { file: 'core/claude-own-dir.mjs', sites: 5, targets: [
-    { name: 'claude-usage/<id>/<共有リンク>（projects・skills・plugins・settings.json）', limit: 'entries の固定の 4 つ。リンクだけでリンク先の中身は書かない', reason: '専用フォルダ方式（ADR 0345）で、アカウントの設定フォルダから共有の設定フォルダへの履歴・Skills・プラグイン・設定の共有' },
+    { name: 'claude-usage/<id>/<共有リンク>（projects・skills・plugins・settings.json）', limit: 'entries の固定の 4 つ。リンクだけでリンク先の中身は書かない', reason: '専用フォルダ方式で、アカウントの設定フォルダから共有の設定フォルダへの履歴・Skills・プラグイン・設定の共有' },
     { name: '(置き場の外) 共有の設定フォルダ（~/.claude）の projects・skills・plugins の下と settings.json', limit: 'アカウントのフォルダに元からあった分を 1 回だけ移す（link・copyFile は既存を上書きしない）。足すのは中身の無い settings.json（{}）だけ', reason: '切り替えのとき、アカウントのフォルダにあった履歴・Skills・設定を共有先へ移す。同じ名前があれば上書きせず退避へ' },
     { name: 'claude-usage/<id>/../<元の名前>.pleiad-moved-<時刻>-<uuid>', limit: '共有先と同じ名前のときだけの rename（entries の 4 つの中の、元からあった物の数まで）', reason: '共有先と名前が重なった分を消さずに脇へ退避する（設定を切り替えたときに何をしたかを表示する）' },
   ] },
   { file: 'core/claude-connectors.mjs', sites: 1, targets: [
-    { name: 'claude-account-connectors.json', limit: '登録した Claude アカウントの数（有効化フラグだけ）', reason: 'アカウントごとの claude.ai コネクター有効化設定（ADR 0340 段 3）。秘密・トークン・メールを含まない' },
+    { name: 'claude-account-connectors.json', limit: '登録した Claude アカウントの数（有効化フラグだけ）', reason: 'アカウントごとの claude.ai コネクター有効化設定。秘密・トークン・メールを含まない' },
     { name: 'claude-account-connectors-cache.json', limit: 'maxAccounts=50・各 maxConnectors=200（超えたら古い順に捨てる）', reason: 'アカウントごとの claude.ai コネクター一覧と要認可状態の覚え（設定 › 外部 MCP で起動を待たず表示）。認証・メール・組織 id は sha256 の短いハッシュだけで持ち、平文を残さない' },
   ] },
   { file: 'core/claude-connectors-auth.mjs', sites: 2, targets: [
-    { name: '(置き場の外) 共有の設定フォルダ（~/.claude）の .claude.json', limit: 'CLI 自身が丸ごと書く設定のファイル。足すのは許可した項目（mcpServers・作業場所ごとの数項目）だけで、足りない分だけ。数 KB', reason: 'コネクターを使う会話の CLI に、ホームの設定の許可した項目を渡す（ADR 0340 段 2）。足す物が無ければ書かない。CLI と同じ印（<ファイル>.lock のフォルダ）を取り、印の中で読み直して足りない分だけ足し、一時ファイルに書いて名前を付け替える（途中の状態を CLI に読ませない。付け替えの直前に変わっていたらやり直し、書いた後に読み直して確かめる）。壊れている・オブジェクトでなければ書かない' },
+    { name: '(置き場の外) 共有の設定フォルダ（~/.claude）の .claude.json', limit: 'CLI 自身が丸ごと書く設定のファイル。足すのは許可した項目（mcpServers・作業場所ごとの数項目）だけで、足りない分だけ。数 KB', reason: 'コネクターを使う会話の CLI に、ホームの設定の許可した項目を渡す。足す物が無ければ書かない。CLI と同じ印（<ファイル>.lock のフォルダ）を取り、印の中で読み直して足りない分だけ足し、一時ファイルに書いて名前を付け替える（途中の状態を CLI に読ませない。付け替えの直前に変わっていたらやり直し、書いた後に読み直して確かめる）。壊れている・オブジェクトでなければ書かない' },
   ] },
   { file: 'core/claude-sdk.mjs', sites: 1, targets: [
-    { name: 'claude-sdk/consent.json', limit: '固定（{ acceptedAt, reason?, evidence? }）', reason: 'Claude Agent SDK の取得への同意の印（ADR 0208）。「取得する」を押したときと、前の版から Claude を使っていた人をみなしたときだけ書く' },
+    { name: 'claude-sdk/consent.json', limit: '固定（{ acceptedAt, reason?, evidence? }）', reason: 'Claude Agent SDK の取得への同意の印。「取得する」を押したときと、前の版から Claude を使っていた人をみなしたときだけ書く' },
   ] },
   { file: 'core/claude-sdk-legacy.mjs', sites: 1, targets: [
-    { name: 'claude-sdk/legacy-check.json', limit: '固定（{ checkedAt, existingClaudeUser }）', reason: '前の版から Claude を使っていた形跡を見た結果（無かった）の印。一度だけ書き、以後は見直さない（ADR 0208）' },
+    { name: 'claude-sdk/legacy-check.json', limit: '固定（{ checkedAt, existingClaudeUser }）', reason: '前の版から Claude を使っていた形跡を見た結果（無かった）の印。一度だけ書き、以後は見直さない' },
   ] },
   { file: 'core/claude-sdk-install.mjs', sites: 4, targets: [
     { name: 'claude-sdk/<版>/（npm の tarball の中身）', limit: 'MAX_UNPACKED=256MiB（実物は 0.3.288 で 5 MB ほど）。固定の版と、最後に使った 1 つ前の版だけ残す（cleanupSdk）', reason: '取ってきた SDK。一時フォルダーに展開して確かめてから名前を替えて置き、書き換えない' },
     { name: 'claude-sdk/<版>/.pleiad-sdk.json・.pleiad-used', limit: '固定の小ささ（名前・版・integrity・時刻）', reason: '取り終えた印と、最後に読んだ時刻（片付けが古い版を選ぶ）' },
   ] },
   { file: 'core/api-keys.mjs', sites: 1, targets: [
-    { name: 'api-keys.json', limit: 'API キーの台帳。MAX_KEYS=200 件（キーの値は持たない。値は api-key-secrets.json）', reason: '設定の台帳（ADR 0155）。名前・プロバイダー・確認の結果・割り当てだけ。固定の小ささ' },
+    { name: 'api-keys.json', limit: 'API キーの台帳。MAX_KEYS=200 件（キーの値は持たない。値は api-key-secrets.json）', reason: '設定の台帳。名前・プロバイダー・確認の結果・割り当てだけ。固定の小ささ' },
   ] },
   { file: 'core/secrets.mjs', sites: 1, targets: [
-    { name: 'secrets.json', limit: '秘密情報と変数の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json）。最後の入力（lastUse）は項目ごとに 1 つを上書き', reason: '設定の台帳（ADR 0217）。名前・種類・使い道・メモ・変数の値だけ。固定の小ささ' },
+    { name: 'secrets.json', limit: '秘密情報と変数の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json）。最後の入力（lastUse）は項目ごとに 1 つを上書き', reason: '設定の台帳。名前・種類・使い道・メモ・変数の値だけ。固定の小ささ' },
   ] },
   { file: 'core/compat-endpoints.mjs', sites: 3, targets: [
     { name: 'compat-endpoints.json', limit: '互換の接続先。ユーザーが数個作る', reason: '設定の台帳' },
     { name: 'run/claude-compat-<uuid>.json', limit: 'ターンごとに 1 つ。dispose で消す', reason: 'ターン中だけの一時ファイル' },
   ] },
   { file: 'core/claude-env-file.mjs', sites: 3, targets: [
-    { name: 'run/claude-env-<uuid>.sh・run/claude-env-<uuid>.vals（更新中は .vals.<uuid>.tmp）', limit: 'ターンごとに 1 組。dispose で消す（消し損ねは起動時に片付ける）', reason: 'Claude のシェルへ渡す秘密情報と変数（権限 0600）。値は .vals にだけ書き、CLAUDE_ENV_FILE の .sh は読む行だけ（値が bash.exe -c の引数に載らないように。ADR 0284）' },
+    { name: 'run/claude-env-<uuid>.sh・run/claude-env-<uuid>.vals（更新中は .vals.<uuid>.tmp）', limit: 'ターンごとに 1 組。dispose で消す（消し損ねは起動時に片付ける）', reason: 'Claude のシェルへ渡す秘密情報と変数（権限 0600）。値は .vals にだけ書き、CLAUDE_ENV_FILE の .sh は読む行だけ（値が bash.exe -c の引数に載らないように）' },
   ] },
   { file: 'core/claude-mcp-file.mjs', sites: 1, targets: [
-    { name: 'run/claude-mcp-<uuid>.json', limit: 'ターンごとに 1 つ。dispose で消す（消し損ねは起動時に片付ける）', reason: 'Claude へ渡す HTTP の MCP の設定（トークンを含む、権限 0600）。--mcp-config にはパスだけを渡し、トークンが argv に載らないようにする（ADR 0284）。ターン中だけの一時ファイル' },
+    { name: 'run/claude-mcp-<uuid>.json', limit: 'ターンごとに 1 つ。dispose で消す（消し損ねは起動時に片付ける）', reason: 'Claude へ渡す HTTP の MCP の設定（トークンを含む、権限 0600）。--mcp-config にはパスだけを渡し、トークンが argv に載らないようにする。ターン中だけの一時ファイル' },
   ] },
   { file: 'core/ply-mcp.mjs', sites: 2, targets: [
     { name: 'mcp-servers.json', limit: 'Pleiad に登録した MCP サーバー。ユーザーが数個作る', reason: '設定の台帳' },
@@ -212,10 +212,10 @@ export const DATA_WRITES = [
     { name: 'hooks.broken-<日時>.json', limit: '修復ボタンを押すたびに 1 個', reason: '壊れた設定の退避' },
   ] },
   { file: 'core/hooks-agents.mjs', sites: 5, targets: [
-    { name: 'hooks-agents.v1-backup.json', limit: '形式 1 から形式 2 へ移すときに 1 回だけ（flag wx。既にあれば残す）', reason: '移行の前の形式 1 の写し（ADR 0115）' },
-    { name: 'hooks-agents.json.migrate.<pid>.<乱数>.tmp', limit: '移行のあいだだけ 1 つ。確かめてから hooks-agents.json へ名前を変える（失敗したら消す）', reason: '移行の書きかけ（ADR 0115）' },
-    { name: 'hooks-agents.json', limit: 'Hook × エージェントの選択。行（登録・エージェントの設定の定義）と場所の数まで。ユーザーが数十個まで。seen（書き換えた定義の突き合わせ）はエージェント・scope・ファイル・イベントの組の数まで', reason: '設定の台帳（ADR 0338）' },
-    { name: 'hooks-agents.broken-<日時>.json', limit: '読めないファイルを修復・戻すの操作で直すたびに 1 個（名前を変えるだけで中身は書かない）', reason: '読めない選択のファイルの退避（ADR 0338「保存」）' },
+    { name: 'hooks-agents.v1-backup.json', limit: '形式 1 から形式 2 へ移すときに 1 回だけ（flag wx。既にあれば残す）', reason: '移行の前の形式 1 の写し' },
+    { name: 'hooks-agents.json.migrate.<pid>.<乱数>.tmp', limit: '移行のあいだだけ 1 つ。確かめてから hooks-agents.json へ名前を変える（失敗したら消す）', reason: '移行の書きかけ' },
+    { name: 'hooks-agents.json', limit: 'Hook × エージェントの選択。行（登録・エージェントの設定の定義）と場所の数まで。ユーザーが数十個まで。seen（書き換えた定義の突き合わせ）はエージェント・scope・ファイル・イベントの組の数まで', reason: '設定の台帳' },
+    { name: 'hooks-agents.broken-<日時>.json', limit: '読めないファイルを修復・戻すの操作で直すたびに 1 個（名前を変えるだけで中身は書かない）', reason: '読めない選択のファイルの退避（「保存」）' },
   ] },
   { file: 'core/notify/settings.mjs', sites: 1, targets: [
     { name: 'notify.json', limit: '固定', reason: 'この PC の通知設定' },
@@ -230,7 +230,7 @@ export const DATA_WRITES = [
     { name: 'remote/plus-requests.json', limit: 'Plus のアカウント 1 つにつき、直近 1 時間に断った時刻（3 つまで）と止めている期限', reason: '公式の中継からの申し込みを続けて断ったときに止める数。再起動しても続ける' },
   ] },
   { file: 'core/remote/static-cache.mjs', sites: 2, targets: [
-    { name: '(置き場の外) デスクトップ版の端末の置き場（userData の remote-hosts）の static/<hostId>.bin と書きかけの .tmp', limit: 'ホスト 1 つにつき 1 ファイル。BUNDLE_MAX_BYTES=64MiB（今の web/ で約 5 MB）', reason: 'ホストの画面の殻の束（docs/specs/remote-relay.md、ADR 0181）。版が変わったときだけ別名に書いてから置き換える。ホストを削除すると消す' },
+    { name: '(置き場の外) デスクトップ版の端末の置き場（userData の remote-hosts）の static/<hostId>.bin と書きかけの .tmp', limit: 'ホスト 1 つにつき 1 ファイル。BUNDLE_MAX_BYTES=64MiB（今の web/ で約 5 MB）', reason: 'ホストの画面の殻の束（docs/specs/remote-relay.md）。版が変わったときだけ別名に書いてから置き換える。ホストを削除すると消す' },
   ] },
   { file: 'core/plus/config.mjs', sites: 1, targets: [
     { name: 'plus-config.json', limit: '固定（/v1/auth/config の応答の写し。秘密を含まない）', reason: 'Pleiad Plus の設定の写し。api に届かないときに使う。読めたときだけ書き直す' },
@@ -272,33 +272,33 @@ export const DATA_WRITES = [
     { name: 'computer-use/shots/<id>.jpg', limit: '1 枚 1 ファイル', reason: '成果物（書き換えない）' },
   ] },
   { file: 'core/chrome/close-window.mjs', sites: 1, targets: [
-    { name: 'uploads/chrome-window/<会話の SHA-256>/<時刻>-<UUID>.(png|jpg)', limit: '1 枚 MAX_IMAGE=10MiB。窓を閉じるたびに 1 枚を追加し、会話の削除で消す', reason: '閉じた窓の静止画。会話の present にはパスだけを記録する（ADR 0115）' },
+    { name: 'uploads/chrome-window/<会話の SHA-256>/<時刻>-<UUID>.(png|jpg)', limit: '1 枚 MAX_IMAGE=10MiB。窓を閉じるたびに 1 枚を追加し、会話の削除で消す', reason: '閉じた窓の静止画。会話の present にはパスだけを記録する' },
   ] },
   { file: 'core/chrome/window-shots.mjs', sites: 1, targets: [
-    { name: 'uploads/chrome-window/<会話の SHA-256>/<元のファイル名>', limit: '分岐した会話へ 1 枚ずつ複製（元の 1 枚は close-window.mjs の MAX_IMAGE=10MiB 以下）。会話の削除で消す', reason: '分岐した会話の閉じた窓の静止画。元の会話を消してもパスが残るよう、複製を持たせる（ADR 0115）' },
+    { name: 'uploads/chrome-window/<会話の SHA-256>/<元のファイル名>', limit: '分岐した会話へ 1 枚ずつ複製（元の 1 枚は close-window.mjs の MAX_IMAGE=10MiB 以下）。会話の削除で消す', reason: '分岐した会話の閉じた窓の静止画。元の会話を消してもパスが残るよう、複製を持たせる' },
   ] },
   { file: 'core/chrome/input.mjs', sites: 1, targets: [
     { name: '(置き場の外) os.tmpdir() の pleiad-browser-input-*/<ファイル名>', limit: '1 回の選択で合計 8 MiB まで。失敗したらすぐ、入力を閉じたら消す', reason: 'スマホの映像からファイルの選択に渡すファイル（DOM.setFileInputFiles はパスしか受けない）。データ置き場には書かない' },
   ] },
   { file: 'core/browser-unify-listeners.mjs', sites: 1, targets: [
-    { name: 'page-ports.json', limit: '固定（{ pages, isolated }）', reason: 'ファイルのページと隔離のリスナーの port（ADR 0295）。次の起動でも同じ port を試し、開いたページのタブの URL を変えないための控え。port が変わったときだけ書く' },
+    { name: 'page-ports.json', limit: '固定（{ pages, isolated }）', reason: 'ファイルのページと隔離のリスナーの port。次の起動でも同じ port を試し、開いたページのタブの URL を変えないための控え。port が変わったときだけ書く' },
   ] },
   { file: 'core/isolated-origins.mjs', sites: 1, targets: [
-    { name: 'page-secrets.json', limit: '固定（32 バイトの key 1 つ）', reason: 'アプリの出どころの印と HTML の鍵を閉じる秘密（ADR 0295 の 3）。無い・壊れているときに作り直すだけで、通常は読むだけ' },
+    { name: 'page-secrets.json', limit: '固定（32 バイトの key 1 つ）', reason: 'アプリの出どころの印と HTML の鍵を閉じる秘密。無い・壊れているときに作り直すだけで、通常は読むだけ' },
   ] },
   { file: 'core/context-bases.mjs', sites: 1, targets: [
-    { name: 'context-bases.json', limit: 'CONTEXT_BASES_LIMIT=50 件（作業場所 × モデル）', reason: '委譲の子の固定の部分（最初のリクエストの文脈）の直近の値。自動圧縮の閾値の見積もり（ADR 0166）' },
+    { name: 'context-bases.json', limit: 'CONTEXT_BASES_LIMIT=50 件（作業場所 × モデル）', reason: '委譲の子の固定の部分（最初のリクエストの文脈）の直近の値。自動圧縮の閾値の見積もり' },
   ] },
   { file: 'core/context-runtime.mjs', sites: 1, targets: [
     { name: 'context-snapshots/<hash>.txt', limit: '内容アドレス。同じ中身は 1 つ（flag wx）', reason: '会話に固定した指示の本文。書き換えない' },
   ] },
   { file: 'core/viz-bundle.mjs', sites: 3, targets: [
     { name: 'viz-blobs/.swept', limit: '固定（時刻のミリ秒 1 つ。片付けのたびに上書き）', reason: '起動の片付けを終えた時刻。前の片付けから 7 日は、記録のファイルを全部読む片付けをしないために読む。無い・壊れていれば毎回片付ける' },
-    { name: 'viz-blobs/<sha256>（一時ファイル <sha256>.<乱数>.tmp から名前を変える）', limit: '内容アドレス。束は 200 ファイル・32 MiB・1 ファイル 8 MiB まで。同じ中身は 1 つ', reason: '可視化の束の中身と目録（ADR 0295 の 3 の 4）。書き換えない。記録に名前が出ないものは起動の片付けで消す' },
+    { name: 'viz-blobs/<sha256>（一時ファイル <sha256>.<乱数>.tmp から名前を変える）', limit: '内容アドレス。束は 200 ファイル・32 MiB・1 ファイル 8 MiB まで。同じ中身は 1 つ', reason: '可視化の束の中身と目録。書き換えない。記録に名前が出ないものは起動の片付けで消す' },
   ] },
   { file: 'core/agent-browser.mjs', sites: 3, targets: [
     { name: 'agent-browser/<hash>/agent-browser.json', limit: '固定（{ cdp }）', reason: 'エージェントのブラウザー（Chrome の中継）の接続先。ターンごとに上書き' },
-    { name: '(置き場の外) %TEMP%/ply-ab-<hash> の <セッション名>.config・<セッション名>.ply-prestart', limit: '固定（16 桁の指紋・pid）', reason: 'Windows で agent-browser のデーモンを先に起こすとき（ADR 0285）の、CLI が見る設定の指紋と、先に起こした印。デーモンを起こすたびに上書き' },
+    { name: '(置き場の外) %TEMP%/ply-ab-<hash> の <セッション名>.config・<セッション名>.ply-prestart', limit: '固定（16 桁の指紋・pid）', reason: 'Windows で agent-browser のデーモンを先に起こすときの、CLI が見る設定の指紋と、先に起こした印。デーモンを起こすたびに上書き' },
   ] },
   { file: 'core/hooks-unify.mjs', sites: 2, targets: [
     { name: 'hooks-runtime/hook-adapter-<hash>.mjs', limit: 'アダプターごとに 1 つ。コードの複製', reason: '生成したコード' },
@@ -317,7 +317,7 @@ export const DATA_WRITES = [
     { name: 'agent-browser-bin/agent-browser(.exe)', limit: '同梱の実行ファイル 1 つ。大きさが違うときだけ写し直す', reason: '開発時（未パッケージ）に実行ファイルを置き場へ写す。書き換えない成果物' },
   ] },
   { file: 'desktop/runtime.cjs', sites: 13, targets: [
-    { name: '(置き場の外) %LOCALAPPDATA%/agent-host-runtime の store/<sha256>・app/<版>（store へのハードリンク）・node/<版>/pleiad-node.exe・agent-browser/<版>', limit: '今の版を含む 3 版（KEEP_TREES）。2 版目からは変わった分だけ増える（約 107 MB・4,000 ファイルが 1 版目、変わった分は数 MB）。使われなくなった版・どの木にもリンクされない実体は掃除（cleanup）が消す', reason: '無停止の更新（ADR 0151）で、更新に止められない版ごとの実行場所を組む。中身のハッシュで 1 度だけ置き、書き換えない成果物（置いてから rename）。データ置き場には書かない' },
+    { name: '(置き場の外) %LOCALAPPDATA%/agent-host-runtime の store/<sha256>・app/<版>（store へのハードリンク）・node/<版>/pleiad-node.exe・agent-browser/<版>', limit: '今の版を含む 3 版（KEEP_TREES）。2 版目からは変わった分だけ増える（約 107 MB・4,000 ファイルが 1 版目、変わった分は数 MB）。使われなくなった版・どの木にもリンクされない実体は掃除（cleanup）が消す', reason: '無停止の更新で、更新に止められない版ごとの実行場所を組む。中身のハッシュで 1 度だけ置き、書き換えない成果物（置いてから rename）。データ置き場には書かない' },
     { name: '(置き場の外) 実行場所の app/<版>/.runtime.json・runtime-node.txt', limit: '固定の小ささ（版・ビルド・組んだ時刻・Node の置き場の名前）。版ごとに 1 組', reason: '組み終えた木の印と、起動口（bin/pleiad.cmd）が読む Node の置き場の名前。組み立ての最後に書く' },
     { name: '(置き場の外) 実行場所の cli/pleiad-node.exe・pleiad-cli.mjs・cli-current.txt', limit: '固定 Node と起動スクリプト 1 組・1 行の版ポインター', reason: '外の AI の MCP・CLI 設定が更新で止まらない固定起動口を参照する。起動口は中身が変わった時だけ一時ファイルから置き換え、pointer はサーバー起動後に置き換える' },
   ] },
@@ -335,7 +335,7 @@ export const DATA_WRITES = [
     { name: 'desktop-lifecycle/<uuid>.json.invalid', limit: '壊れた記録ごとに 1 ファイルを移動。30 日で削除', reason: '壊れた記録を照合から外し、同じ依頼番号で停止が再実行されるのを防ぐ' },
   ] },
   { file: 'desktop/browser-partition-cleanup.cjs', sites: 1, targets: [
-    { name: '(置き場の外) Electron の userData/browser-partition-cleared', limit: '固定の小ささ（{ done, attempts }）', reason: '前の版の内蔵ブラウザーの保存領域を消した印。2 回目の起動から何もしないため（ADR 0294 の 6）' },
+    { name: '(置き場の外) Electron の userData/browser-partition-cleared', limit: '固定の小ささ（{ done, attempts }）', reason: '前の版の内蔵ブラウザーの保存領域を消した印。2 回目の起動から何もしないため' },
   ] },
   { file: 'desktop/update-log.cjs', sites: 2, targets: [
     { name: '(置き場の外) Electron の userData の logs/updater.log と、1 世代前の updater.log.old', limit: 'MAX_BYTES=1MB を超えたら .old へ回す（2 つで約 2MB まで）', reason: '更新ライブラリーの記録。1 行ずつ追記し、回すときは名前を替えるだけ', appendOnly: true },
@@ -360,10 +360,10 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/channels/store.mjs', sites: 2, targets: [
     { name: 'channels/index.json', limit: 'チャンネル・DM の定義と既読の印（channels と reads）。チャンネルを作るのは人と AI で、件数の上限はコードに無いが、通常は数個から数十', reason: '設定の台帳。投稿は入れない（投稿は下の追記ログ）' },
-    { name: 'channels/<channelId>.jsonl', limit: '投稿・編集・削除・リアクションの操作の数（1 行 1 操作）', reason: 'チャンネルの正本（ADR 0108）。追記だけで、1 投稿の保存が 1 行の追記。読むときに畳む', appendOnly: true },
+    { name: 'channels/<channelId>.jsonl', limit: '投稿・編集・削除・リアクションの操作の数（1 行 1 操作）', reason: 'チャンネルの正本。追記だけで、1 投稿の保存が 1 行の追記。読むときに畳む', appendOnly: true },
   ] },
   { file: 'core/memory/store.mjs', sites: 2, targets: [
-    { name: 'memory/bots/<botId>.md', limit: '層ごとの記憶の件数（1 件は MEMORY_TEXT_MAX=300 字。層の件数の上限はコードに無い）', reason: '記憶の正本は人が読んで直せる markdown（ADR 0110。全 bot 共通の層は ADR 0385 で無くした）。変更のたびに 1 層を丸ごと書く。DB の行へ移すと、人が直せる形をやめることになるので、別の決定（ADR 0110 の置き換え）が要る', unbounded: true },
+    { name: 'memory/bots/<botId>.md', limit: '層ごとの記憶の件数（1 件は MEMORY_TEXT_MAX=300 字。層の件数の上限はコードに無い）', reason: '記憶の正本は人が読んで直せる markdown（全 bot 共通の層は無くした）。変更のたびに 1 層を丸ごと書く。DB の行へ移すと、人が直せる形をやめることになるので、別の決定が要る', unbounded: true },
     { name: 'memory/log.jsonl', limit: '記憶の変更（add・edit・forget・unforget）の数', reason: '変更の記録（rev・墓石）。追記だけで、1 変更が 1 行', appendOnly: true },
   ] },
   { file: 'core/hooks-config.mjs', sites: 2, targets: [
@@ -373,7 +373,7 @@ export const DATA_WRITES = [
     { name: '(置き場の外) .mcp.json・~/.claude.json・~/.codex/config.toml', limit: '利用者の設定ファイル', reason: 'データ置き場ではない' },
   ] },
   { file: 'core/image-import.mjs', sites: 1, targets: [
-    { name: 'uploads/<会話>/<時刻>_<名前>.(png|jpg|gif|webp|avif)', limit: '1 枚 IMPORT_MAX_BYTES=10MiB・同時 IMPORT_MAX_ACTIVE=6 件・1 回の貼り付けで 20 枚（貼る側）。先頭のバイトを確かめた画像だけ', reason: '貼り付けた HTML の画像の写し（ADR 0141）。添付と同じ置き場で、書き換えない（同名は枝番）' },
+    { name: 'uploads/<会話>/<時刻>_<名前>.(png|jpg|gif|webp|avif)', limit: '1 枚 IMPORT_MAX_BYTES=10MiB・同時 IMPORT_MAX_ACTIVE=6 件・1 回の貼り付けで 20 枚（貼る側）。先頭のバイトを確かめた画像だけ', reason: '貼り付けた HTML の画像の写し。添付と同じ置き場で、書き換えない（同名は枝番）' },
   ] },
   { file: 'core/server.mjs', sites: 5, targets: [
     { name: 'compaction-schedule.json', limit: '予約中の会話の数。猶予 8 分で捨てる一時のもの', reason: '自動圧縮の予約の台帳' },

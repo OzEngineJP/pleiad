@@ -48,7 +48,7 @@ export default async function (t) {
     const unknown = iconOf(chipOf({ backend: 'not-listed' }));
     t.ok('一覧に無いエージェントは ◇', unknown.textContent === '◇', unknown.outerHTML);
     const compat = iconOf(chipOf({ backend: 'claude', endpoint: true }));
-    t.ok('互換の接続先の候補は、エージェントにロゴがあっても ◇（ADR 0361）', compat.classList.contains('compat-mark') && compat.textContent === '◇', compat.outerHTML);
+    t.ok('互換の接続先の候補は、エージェントにロゴがあっても ◇', compat.classList.contains('compat-mark') && compat.textContent === '◇', compat.outerHTML);
 
     // Pleiad Agent: 一覧に未登録のホスト（試験提供オフの PC）でも Pleiad のロゴになり ◇ にならない
     const specBrand = AGENTS[PLEIAD_AGENT].brand;

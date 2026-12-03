@@ -9,7 +9,7 @@ import { createChromeScreencast, chromeScreencastSettings } from '../../core/chr
 import { createScreencastHub, screencastCommand } from '../../core/browser-screencast.mjs';
 
 export const name = 'chrome-screencast';
-export const title = 'Chrome の窓の映像: 今のタブへの付け外し・ack の間引き・見る人がいなくなったら止めて focus emulation を外す（ターンの分は残す）・タブが替わったら付け替える・撮影を断つ間は流さない・固定とタブの列（ADR 0294・0296）';
+export const title = 'Chrome の窓の映像: 今のタブへの付け外し・ack の間引き・見る人がいなくなったら止めて focus emulation を外す（ターンの分は残す）・タブが替わったら付け替える・撮影を断つ間は流さない・固定とタブの列';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 3000) {

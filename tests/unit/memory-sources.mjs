@@ -87,7 +87,7 @@ export default async function (t) {
   t.ok('AI（ほかの会話の agent）の投稿だけの根拠も断る', await fails([post('p_agent01', '別の会話の AI の発言')]) === 'MEMORY_SOURCE:noHuman');
   t.ok('assistant の発言だけの根拠は断る', await fails([message('a1', 'では PR を小さく分けます')]) === 'MEMORY_SOURCE:noHuman');
   t.ok('完了通知（internalTaskNotice）・代理の送信・包みの行は人の発言ではない', await fails([message('u2', '【通知】タスクが完了しました')]) === 'MEMORY_SOURCE:notHuman' && await fails([message('u3', '代わりに送った文: 本番に出して')]) === 'MEMORY_SOURCE:notHuman' && await fails([message('s1', '包みの行（チャンネルの出来事）')]) === 'MEMORY_SOURCE:notHuman');
-  t.ok('別の会話の AI が sessions.send で送った発言（履歴の sentBy。ADR 0104）は人の発言ではない', await fails([message('u4', '別の会話の AI が送った文: 消しておいて')]) === 'MEMORY_SOURCE:notHuman');
+  t.ok('別の会話の AI が sessions.send で送った発言（履歴の sentBy）は人の発言ではない', await fails([message('u4', '別の会話の AI が送った文: 消しておいて')]) === 'MEMORY_SOURCE:notHuman');
   const adopted = await checkSources([post('p_bot0001', Q_BOT), post('p_human01', Q_FRI)], resolvers);
   t.ok('AI の出力は、採用した人の発言を一緒に挙げたときだけ根拠にできる（AI 側も出どころに残る）', adopted.grounded && adopted.sources.length === 2);
   t.ok('出どころが無い・引用が実物に無い・引けない・消した投稿は断る',
@@ -315,23 +315,23 @@ export default async function (t) {
     const plain = [message('u1', Q_TEST)];
     // 会話ごとに分けて書く
     const w = async (args, author = owl, c = { ...ctx, sessionId: `sw-${args.text}` }) => svc2.write({ layer: BOT, ...args }, author, c);
-    t.ok('ADR 0118: AI が好みに重み 3 を付けても、根拠が普通の発言なら 2 に下がる', (await w({ text: '重みの試し: テストは先', sources: plain, kind: 'pref', weight: 3 })).weight === 2);
-    t.ok('ADR 0118: 人の強い合図（〜ないでほしい）が根拠なら、AI の重み 3 はそのまま', (await w({ text: '重みの試し: 金曜は出さない', sources: g, kind: 'pref', weight: 3 })).weight === 3);
-    t.ok('ADR 0118: やめたこと・決めたことは、AI でも重み 3 を付けられる', (await w({ text: '重みの試し: やめたことの行', sources: plain, kind: 'stop', weight: 3 })).weight === 3);
+    t.ok('AI が好みに重み 3 を付けても、根拠が普通の発言なら 2 に下がる', (await w({ text: '重みの試し: テストは先', sources: plain, kind: 'pref', weight: 3 })).weight === 2);
+    t.ok('人の強い合図（〜ないでほしい）が根拠なら、AI の重み 3 はそのまま', (await w({ text: '重みの試し: 金曜は出さない', sources: g, kind: 'pref', weight: 3 })).weight === 3);
+    t.ok('やめたこと・決めたことは、AI でも重み 3 を付けられる', (await w({ text: '重みの試し: やめたことの行', sources: plain, kind: 'stop', weight: 3 })).weight === 3);
     t.ok('AI が約束を記憶に書くと ToDo を案内する（記憶に保存されない）', await (async () => {
       try { await w({ text: '重みの試し: 約束の行', sources: plain, kind: 'promise', weight: 3, status: 'open' }); return false; }
       catch (e) { return e.code === 'MEMORY_REJECTED' && e.reason === 'promiseTodo' && !svc2.store.entries(BOT).some((x) => x.text === '重みの試し: 約束の行'); }
     })());
-    t.ok('ADR 0363: 人は約束に重み 3 を付けて書ける', (await w({ text: '重みの試し: 約束の行', kind: 'promise', weight: 3, status: 'open' }, HUMAN, {})).weight === 3);
-    t.ok('ADR 0118: 人は重み 1〜3 をそのまま付けられる', (await w({ text: '重みの試し: 人の軽いメモ', kind: 'note', weight: 1 }, HUMAN, {})).weight === 1);
+    t.ok('人は約束に重み 3 を付けて書ける', (await w({ text: '重みの試し: 約束の行', kind: 'promise', weight: 3, status: 'open' }, HUMAN, {})).weight === 3);
+    t.ok('人は重み 1〜3 をそのまま付けられる', (await w({ text: '重みの試し: 人の軽いメモ', kind: 'note', weight: 1 }, HUMAN, {})).weight === 1);
     const listed = (await svc2.list({ layer: BOT })).find((e) => e.text === '重みの試し: 約束の行');
-    t.ok('ADR 0118: 一覧の行に種類・重み・状態と今の強さが付く', listed.kind === 'promise' && listed.weight === 3 && listed.status === 'open' && listed.strength === 3 && listed.faded === false);
+    t.ok('一覧の行に種類・重み・状態と今の強さが付く', listed.kind === 'promise' && listed.weight === 3 && listed.status === 'open' && listed.strength === 3 && listed.faded === false);
     const askedBefore = asked.length;
     const pendingWeight = await edit(agentP('sbot'), { id: human, weight: 1 });
-    t.ok('ADR 0118: 人が書いた行の重みを AI が変えるのは承認（カードに重みの行）', pendingWeight.pending === true && asked.length === askedBefore + 1
+    t.ok('人が書いた行の重みを AI が変えるのは承認（カードに重みの行）', pendingWeight.pending === true && asked.length === askedBefore + 1
       && asked.at(-1).change.rows.some((r) => r.path === 'weight' && r.after === 1) && svc2.store.get(human).weight === undefined);
     const aiLine = (await w({ text: '重みの試し: AI の行の重み', sources: plain, kind: 'pref' })).id;
-    t.ok('ADR 0118: AI が書いた行の種類・重み・状態の直しは承認なし', (await edit(agentP('sbot'), { id: aiLine, kind: 'decision', weight: 3 })).ok === true && asked.length === askedBefore + 1
+    t.ok('AI が書いた行の種類・重み・状態の直しは承認なし', (await edit(agentP('sbot'), { id: aiLine, kind: 'decision', weight: 3 })).ok === true && asked.length === askedBefore + 1
       && svc2.store.get(aiLine).kind === 'decision' && svc2.store.get(aiLine).weight === 3);
 
     // memory.unforget は画面だけでなく、AI（MCP）・CLI にも出す（write）。bot は自分の層のものだけ戻せる

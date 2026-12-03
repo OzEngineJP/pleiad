@@ -328,7 +328,7 @@ export default async function (t) {
     const back = restoreFields(JSON.parse(JSON.stringify(full)));
     assert.deepEqual(back.steers, normalizeSteers(steers));
     assert.deepEqual(back.steers['task-send-1'].instructionIds, ['i1', 'i2']);
-    assert.deepEqual(back.delegation, { waitingSince: 1_700_000_000_000 }, '裏の作業だけを待ち始めた時刻が往復する（ADR 0170）');
+    assert.deepEqual(back.delegation, { waitingSince: 1_700_000_000_000 }, '裏の作業だけを待ち始めた時刻が往復する');
     assert.equal('rejections' in back.delegation, false, '拒否されたコマンドは札に入れない（再生の出来事から作り直る）');
     assert.equal(restoreFields(cardOf({ sessionId: 's-2b7', backend: 'fake', execution: {} }).card).delegation.waitingSince, null, '待っていなければ waitingSince は null');
     assert.equal(restoreFields(cardOf({ sessionId: 's-2b7', backend: 'fake' }).card).delegation, null, '委譲の子でなければ delegation は null');

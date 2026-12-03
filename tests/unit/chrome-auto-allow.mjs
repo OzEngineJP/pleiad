@@ -12,7 +12,7 @@ import { createChromeHandoffs } from '../../core/chrome/handoff.mjs';
 import { unsupportedChromeOs } from '../../core/chrome/os.mjs';
 
 export const name = 'chrome-auto-allow';
-export const title = 'Chrome の確認に Pleiad が答える: consent で止める・許可で押す・押せなければ人の案内へ・トグルは押したときだけ・確認なしのモード（偽の Chrome と OS の層。ADR 0218）';
+export const title = 'Chrome の確認に Pleiad が答える: consent で止める・許可で押す・押せなければ人の案内へ・トグルは押したときだけ・確認なしのモード（偽の Chrome と OS の層）';
 
 const FEATURES = { dialog: true, raise: true, launch: true, conceal: true, watch: true, bounds: true, allow: true, enable: true };
 const until = async (cond, ms = 5000, what = '') => {

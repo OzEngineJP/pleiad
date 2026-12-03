@@ -144,7 +144,7 @@ export const conversationOps = [
     id: 'sessions.new',
     summary: 'agent:ops.sessions.new.summary',
     risk: 'write',
-    riskReason: 'Only creates an empty draft conversation; nothing runs until a person sends a message in it. The approval mode and the endpoint are inherited or the defaults: an agent cannot choose them (NEEDS_UI), and an account cannot be chosen at all here. A human can create one too, so an agent is treated the same (ADR 0082)',
+    riskReason: 'Only creates an empty draft conversation; nothing runs until a person sends a message in it. The approval mode and the endpoint are inherited or the defaults: an agent cannot choose them (NEEDS_UI), and an account cannot be chosen at all here. A human can create one too, so an agent is treated the same',
     input: z.object({
       sourceSessionId: z.string().min(1).max(200).optional().describe(D('new', 'sourceSessionId')),
       backend: z.string().max(40).optional().describe(D('new', 'backend')),

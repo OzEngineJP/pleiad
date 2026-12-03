@@ -18,7 +18,7 @@ import { open } from '../lib/ws-client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 
 export const name = 'server-chrome-downloads';
-export const title = '会話の Chrome のウィンドウのダウンロード（サーバー側）: 操作・ply_browser の list_downloads・会話の行・画面の一覧と「止める」（偽の Chrome・parentPort の身代わり。ADR 0328）';
+export const title = '会話の Chrome のウィンドウのダウンロード（サーバー側）: 操作・ply_browser の list_downloads・会話の行・画面の一覧と「止める」（偽の Chrome・parentPort の身代わり）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 8000) {

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 export const name = 'hooks-matrix-browser';
-export const title = '設定 › プラグイン › Hooks の Hook × エージェントの表と、右の欄の「この場所で使うか」（ADR 0338）を本物の画面で';
+export const title = '設定 › プラグイン › Hooks の Hook × エージェントの表と、右の欄の「この場所で使うか」を本物の画面で';
 // B1_BROWSER_TEST=1 のときだけ、本物の Chrome でつなぐ（tests/browser/hooks-matrix.mjs を別のプロセスで走らせる）
 export default async function (t) {
   if (process.env.B1_BROWSER_TEST !== '1') { t.note('Set B1_BROWSER_TEST=1 for the real-page Playwright checks.'); return; }

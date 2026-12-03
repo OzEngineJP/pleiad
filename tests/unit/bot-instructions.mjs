@@ -57,15 +57,15 @@ export default async function (t) {
   // ---- 人格の文: 決定的で、並びは固定
   const ja = botInstructions(owl, 'ja'), en = botInstructions(owl, 'en');
   ok('同じ bot・同じ言語なら毎回同じバイト列', botInstructions({ ...owl }, 'ja') === ja && botInstructions(JSON.parse(JSON.stringify(owl)), 'ja') === ja);
-  ok('名前 → 人格 → 操作の要点 → 聞こえた投稿の扱い → 黙り方 → リアクションの届き方 → 後で起きる予約。人格に定型のラベルを付けない。使用量・予算の節は無い（ADR 0357・0128・0109・0140）', ja.split('\n\n').length === 7 && ja.startsWith('あなたは 🦉 Owl') && ja.split('\n\n')[1] === owl.persona && ja.split('\n\n')[3].includes('heard="true"') && ja.split('\n\n')[4].includes(SILENT_MARK) && ja.split('\n\n')[5].includes('reaction="👍"') && ja.split('\n\n')[6].includes('brain.wakeAdd') && !ja.includes('予算') && !en.includes('budget') && !ja.endsWith('\n'), ja);
-  ok('ADR 0119 の追記: 黙るときは文章なしか、決まった印だけにする。「（なし）」のような文で黙ったことを書かない（ja・en）', ja.includes(`本文を \`${SILENT_MARK}\` だけにする`) && ja.includes('「（なし）」「(no reply)」などの文で書かない')
+  ok('名前 → 人格 → 操作の要点 → 聞こえた投稿の扱い → 黙り方 → リアクションの届き方 → 後で起きる予約。人格に定型のラベルを付けない。使用量・予算の節は無い', ja.split('\n\n').length === 7 && ja.startsWith('あなたは 🦉 Owl') && ja.split('\n\n')[1] === owl.persona && ja.split('\n\n')[3].includes('heard="true"') && ja.split('\n\n')[4].includes(SILENT_MARK) && ja.split('\n\n')[5].includes('reaction="👍"') && ja.split('\n\n')[6].includes('brain.wakeAdd') && !ja.includes('予算') && !en.includes('budget') && !ja.endsWith('\n'), ja);
+  ok('黙るときは文章なしか、決まった印だけにする。「（なし）」のような文で黙ったことを書かない（ja・en）', ja.includes(`本文を \`${SILENT_MARK}\` だけにする`) && ja.includes('「（なし）」「(no reply)」などの文で書かない')
     && en.includes(`make the whole text \`${SILENT_MARK}\``) && en.includes('Do not announce your silence'), ja);
-  ok('ADR 0109 の追記: 自分の投稿へのリアクションは reaction の包みで届き、問いへの答えのリアクションは人・bot・AI のどれが付けても起こす（DM では起こさない。ja・en）', ja.includes('人が付けてもほかの bot・AI が付けてもあなたを起こす') && ja.includes('DM では起こさない')
+  ok('自分の投稿へのリアクションは reaction の包みで届き、問いへの答えのリアクションは人・bot・AI のどれが付けても起こす（DM では起こさない。ja・en）', ja.includes('人が付けてもほかの bot・AI が付けてもあなたを起こす') && ja.includes('DM では起こさない')
     && en.includes('whether a person, another bot or an AI put it') && en.includes('does not wake you in a DM'), ja);
-  ok('ADR 0140: 後で起きるのは会話の中のタイマーではなく brain.wakeAdd の予約（一覧・取り消しも）（ja・en）', ['brain.wakeAdd', 'brain.wakeList', 'brain.wakeCancel', 'Cron'].every((s) => ja.includes(s) && en.includes(s)), ja);
-  ok('ADR 0128: 聞こえた投稿（@ の無い人の投稿）は、ほかの bot がもう答えている・自分に向いていないなら黙ってよい（ja・en）', ja.includes('文章を書かずに終えてよい') && ja.includes('ほかの bot がもう答えている')
+  ok('後で起きるのは会話の中のタイマーではなく brain.wakeAdd の予約（一覧・取り消しも）（ja・en）', ['brain.wakeAdd', 'brain.wakeList', 'brain.wakeCancel', 'Cron'].every((s) => ja.includes(s) && en.includes(s)), ja);
+  ok('聞こえた投稿（@ の無い人の投稿）は、ほかの bot がもう答えている・自分に向いていないなら黙ってよい（ja・en）', ja.includes('文章を書かずに終えてよい') && ja.includes('ほかの bot がもう答えている')
     && en.includes('If another bot has already answered or it is not for you, you may finish without writing anything.'), ja);
-  ok('ADR 0128 の追記: 包みの to はその bot との話の続き。名指しか欠かせない訂正のほかは、黙る仕組み（文章なし・印）で何も書かずに終える（ja・en。聞こえた投稿の段落）',
+  ok('包みの to はその bot との話の続き。名指しか欠かせない訂正のほかは、黙る仕組み（文章なし・印）で何も書かずに終える（ja・en。聞こえた投稿の段落）',
     ja.split('\n\n')[3].includes('包みに `to` があれば、その投稿は to の bot との話の続き') && ja.split('\n\n')[3].includes('名指しされているか、欠かせない訂正があるときのほかは') && ja.split('\n\n')[3].includes(SILENT_MARK)
     && en.includes('If the wrapper has `to`, the post continues the conversation with that bot') && en.includes('unless you are named in it or have an essential correction'), ja);
   ok('使い方に list_ops・call_op と、よく使う op の id', ['list_ops', 'call_op', 'channels.post', 'channels.react', 'memory.search', 'memory.write', 'channels.read', 'search_sessions'].every((s) => ja.includes(s)), ja);
@@ -111,7 +111,7 @@ export default async function (t) {
   ok('フォルダーがなければホーム', pickCwd({ folders: [] }, null, ask) === os.homedir());
   ok('新しい bot の既定のモード: 作業場所に書けて毎回聞くもの（無ければ先頭）', defaultMode({ plan: { scope: 'readonly', autonomy: 'ask' }, default: ask, bypass: yolo }) === 'default'
     && defaultMode({ yolo }) === 'yolo' && defaultMode({}) === 'default');
-  ok('新しい bot の既定のモード: Antigravity（ACP で 5 つ。ADR 0365）は作業場所に限るモードが無いので先頭の default（yolo ではない）', defaultMode(antigravity.modes()) === 'default'
+  ok('新しい bot の既定のモード: Antigravity（ACP で 5 つ）は作業場所に限るモードが無いので先頭の default（yolo ではない）', defaultMode(antigravity.modes()) === 'default'
     && defaultMode(claude.modes()) === 'default' && defaultMode(codex.modes()) === 'ask', JSON.stringify([defaultMode(antigravity.modes()), defaultMode(claude.modes()), defaultMode(codex.modes())]));
   ok('会話の題', sessionTitle(owl, { kind: 'channel', name: 'checkout-perf' }, '遅い\n\nなぜ') === '🦉 Owl · #checkout-perf › 遅い なぜ' && sessionTitle(owl, { kind: 'dm', name: 'Owl' }) === '🦉 Owl' && sessionTitle(owl, { kind: 'dm', name: 'Owl' }, 'x') === '🦉 Owl › x'   // DM の会話は bot の名前だけ。DM のスレッドの会話は根の投稿の頭を付けて見分ける
     && sessionTitle(owl, { kind: 'channel', name: 'c' }, 'あ'.repeat(60)).endsWith('…'));

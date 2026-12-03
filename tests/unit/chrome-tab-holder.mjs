@@ -7,7 +7,7 @@ import { agent, rig } from '../lib/chrome-relay-rig.mjs';
 import { createTabHolder, PAUSED_MESSAGE, HUMAN_MESSAGE, RESNAPSHOT_MESSAGE } from '../../core/chrome/tab-holder.mjs';
 
 export const name = 'chrome-tab-holder';
-export const title = 'タブごとの持ち手（ADR 0296 の 1）: 人の操作・60 秒・戻した後の 1 回の断り・hand_to_user の間は戻さない・止めるとの重なり（偽の時計・偽の Chrome）';
+export const title = 'タブごとの持ち手: 人の操作・60 秒・戻した後の 1 回の断り・hand_to_user の間は戻さない・止めるとの重なり（偽の時計・偽の Chrome）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 3000) {

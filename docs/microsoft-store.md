@@ -1,7 +1,7 @@
 # Microsoft Store 版（MSIX）
 
 Windows 版を Microsoft Store から MSIX で配るための設定と、MSIX で動かしたときの違い。GitHub Releases の NSIS の配布（[desktop-releases.md](desktop-releases.md)）はそのまま残す。
-Store は提出された MSIX に自分で署名して配るので、自己署名の証明書による SmartScreen の警告は出ない。まだ Store には出していない（2026-10-06 時点で試作と互換性の確認まで）。方式の決定は [ADR 0145](adr/0145-microsoft-store-msix.md)（提案）。
+Store は提出された MSIX に自分で署名して配るので、自己署名の証明書による SmartScreen の警告は出ない。まだ Store には出していない（2026-10-06 時点で試作と互換性の確認まで）。方式の決定は （提案）。
 
 ## 作り方
 
@@ -10,7 +10,7 @@ PLY_STORE_IDENTITY_NAME=<Package/Identity/Name> PLY_STORE_PUBLISHER=<Package/Ide
 ```
 
 - 設定は `electron-builder.store.cjs`。`electron-builder.yml` を読み、Windows の対象だけを `appx`（x64・arm64）に替える。出力は `dist-desktop/Pleiad-<版>-store-<arch>.msix`。署名はしない（Store が署名する）。
-- `appId: jp.ply.desktop`・実行ファイル名 `Ply.exe`・package.json の `name: agent-host` は NSIS と同じ（[ADR 0019](adr/0019-rename-ply-to-pleiad-keep-identifiers.md)）。MSIX の識別子（Identity の Name・Publisher）はこれとは別に Store が割り当てる。
+- `appId: jp.ply.desktop`・実行ファイル名 `Ply.exe`・package.json の `name: agent-host` は NSIS と同じ。MSIX の識別子（Identity の Name・Publisher）はこれとは別に Store が割り当てる。
 - Store が割り当てる 3 つの値は環境変数で渡す。Partner Center の「製品の管理」→「製品 ID」にある値をそのまま使う。
 
   | 環境変数 | manifest の場所 | 無いとき |
@@ -87,7 +87,7 @@ Store の版は Store が更新する。electron-updater の確認もダウン�
   アプリ・子プロセスの書き込みも userData も本物の場所になった（実測。userData は `%APPDATA%\agent-host` で NSIS 版と同じ）。
 - `Application` を `uap10:RuntimeBehavior="win32App" uap10:TrustLevel="mediumIL"` にする。識別子は付いたまま仮想化が無くなり、子プロセスはパッケージの外で走った（実測）。開発者モードでは `unvirtualizedResources` 無しで登録できたが、Microsoft のメンテナーは要ると述べている（WindowsAppSDK の議論 #410、2021-02）。
 
-capability を使わずに子プロセスだけを外に出す方法として、`CreateProcessW` の `PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY` に `PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE` を付ける API がある。パッケージの外の実行ファイル（`node.exe`）に付けると、その子も孫もパッケージの外で走り、書き込みは本物の場所に行った（実測）。パッケージの中の実行ファイル（`Ply.exe`）に付けても、その子は中のままだった（実測）。Node の `child_process` と node-pty はこの属性を渡せないので、使うなら起動の部分を作り直す（[ADR 0145](adr/0145-microsoft-store-msix.md)）。
+capability を使わずに子プロセスだけを外に出す方法として、`CreateProcessW` の `PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY` に `PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE` を付ける API がある。パッケージの外の実行ファイル（`node.exe`）に付けると、その子も孫もパッケージの外で走り、書き込みは本物の場所に行った（実測）。パッケージの中の実行ファイル（`Ply.exe`）に付けても、その子は中のままだった（実測）。Node の `child_process` と node-pty はこの属性を渡せないので、使うなら起動の部分を作り直す。
 
 ### 実行ファイルのパス
 
@@ -105,7 +105,7 @@ Store 版の MCP 設定は `command` をこのエイリアスにし、`args` の
 |---|---|---|
 | 外部ソフトへの依存（10.2.4） | 主な機能が別のソフト・サービスに依るなら、説明の冒頭に書く | Claude Code・Codex・Antigravity の CLI とそのアカウントが要ることを、掲載情報の説明の冒頭に書く |
 | 動的なコード（10.2.2） | 説明した機能から外れるコードを、後から取り込んで動かしてはいけない | エージェントが利用者の指示でコマンド・スクリプトを走らせることを、説明した機能として掲載情報に書く |
-| Windows の設定の変更（10.2.8） | 支持された方法と利用者の同意が要る。アクセシビリティ API などで変えてはいけない | computer use が設定の画面を操作しうる。操作の前に承認を取ること（[ADR 0071](adr/0071-computer-use-approval-and-safety.md)）を審査メモに書く |
+| Windows の設定の変更（10.2.8） | 支持された方法と利用者の同意が要る。アクセシビリティ API などで変えてはいけない | computer use が設定の画面を操作しうる。操作の前に承認を取ることを審査メモに書く |
 | 試せること（10.3・10.3.1） | 審査で試せなければ落ちる。ログインが要るなら試用のアカウントを審査メモに | 外部の CLI とアカウントが無いと会話できない。審査メモに入れ方と試し方を書く |
 | プライバシーポリシー（10.5.1） | Desktop Bridge・Win32 の製品は常に要る | プライバシーポリシーの URL を用意する |
 | 生成 AI（11.16） | 掲載情報と Partner Center で生成 AI の使用を申告し、不適切な内容を開発者へ報告する手段を製品に置き、報告に応じて対処する | Chats と Channels の AI 返答のメニューから Pleiad の GitHub Issue 作成画面を開く。返答本文は自動送信しない |

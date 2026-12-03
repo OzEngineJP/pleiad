@@ -21,7 +21,7 @@ export function ensureBrowserControlStyles() {
 .b2-action:hover{background:var(--surface-2)}
 .b2-pause,.b2-grow,.b2-control .run{display:none}
 .b2-control[data-mode="ai"] .run{display:inline-grid;flex:none}
-/* Row while the AI tab is shown (ADR 0321): same height as the human row; the video stays view-only until the button is pressed */
+/* Row while the AI tab is shown: same height as the human row; the video stays view-only until the button is pressed */
 .b2-action.primary{font-weight:600}
 .b2-action:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
 .b2-action.nudge{animation:b2-nudge .9s ease-out}

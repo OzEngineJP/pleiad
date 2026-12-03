@@ -28,7 +28,7 @@ export const notifyOps = [
     id: 'notify.setPc',
     summary: 'agent:ops.notify.setPc.summary',
     risk: 'write',
-    riskReason: 'Turns the desktop notifications of this PC on or off per kind (done, needs a reply, failed). It only changes what is shown to the user; approval cards still wait in the conversation (ADR 0094)',
+    riskReason: 'Turns the desktop notifications of this PC on or off per kind (done, needs a reply, failed). It only changes what is shown to the user; approval cards still wait in the conversation',
     input: z.object({
       done: z.boolean().optional().describe(D('setPc', 'done')),
       reply: z.boolean().optional().describe(D('setPc', 'reply')),
@@ -44,7 +44,7 @@ export const notifyOps = [
     id: 'notify.setDevice',
     summary: 'agent:ops.notify.setDevice.summary',
     risk: 'write',
-    riskReason: 'Mutes or unmutes notifications to one paired phone. It neither pairs nor revokes a device and does not reveal the device list (that stays human-only, ADR 0094)',
+    riskReason: 'Mutes or unmutes notifications to one paired phone. It neither pairs nor revokes a device and does not reveal the device list (that stays human-only)',
     input: z.object({
       id: z.string().min(1).max(200).describe(D('setDevice', 'id')),
       muted: z.boolean().describe(D('setDevice', 'muted')),

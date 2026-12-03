@@ -351,11 +351,11 @@ export default async function (t) {
         assert.equal(calls[0], 'count=1', 'R: S1 での呼び出し');
         assert.equal(calls[1], 'count=2', `R: S2 は ply_context の口を同じトークンで開き直し、外部の stdio MCP は保持役の子のまま（中の状態が残り、呼び出しの回数が続く）: ${calls[1]}
 ${b.tail(40)}`);
-        assert.equal(await launchCount(), launchesBefore, 'R: 外部の MCP は S2 で起こし直さない（保持役の子がそのまま。ADR 0270 段 2c）');
+        assert.equal(await launchCount(), launchesBefore, 'R: 外部の MCP は S2 で起こし直さない（保持役の子がそのまま）');
       }
       assert.ok(!b.tail(300).includes('[unhandledRejection]'), b.tail(20));
       t.ok('main が起こした起動: A を普通に止めて B を同じトークン・ポートで起こすと、保持役の Claude のターン（承認待ち・ツールの実行中）を起動で付け直す。承認は同じ id で 1 つ、turnEnd・completedAt・使用量は 1 回', true);
-      t.ok('R15: Pleiad がコンテキストを担当する会話は、S2 が ply_context の口を札のトークンで開き直す。外部の stdio MCP は保持役の子のまま（同じツールの名前。中の状態が残り、起こし直さない。ADR 0270 段 2c）', true);
+      t.ok('R15: Pleiad がコンテキストを担当する会話は、S2 が ply_context の口を札のトークンで開き直す。外部の stdio MCP は保持役の子のまま（同じツールの名前。中の状態が残り、起こし直さない）', true);
 
       const beforeRestart = cb.mark();
       const children = {};

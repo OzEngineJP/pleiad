@@ -13,6 +13,8 @@ const limitFile = 'docs/decision-limits.json';
 const schemaFile = 'docs/decision-frontmatter.schema.json';
 const record = 'docs/decisions/source.md';
 const spec = 'docs/specs/host.md';
+const legacyDir = ['docs', 'adr'].join('/');
+const legacyNumber = 'ADR ' + '0001';
 const decision = [
   '---', 'title: 編集元を一つにする', 'area: host', 'paths: [core/main.mjs]',
   'enforced_by: {reason: "別々に管理する必要があるかは運用担当が判断する。"}', '---', '## 決定', '', '編集元を一つにする。',
@@ -66,12 +68,16 @@ export default function (t) {
     copyFileSync(join(root, schemaFile), join(cwd, schemaFile));
     write('core/main.mjs', 'export {};\n');
     write('tests/unit/check.mjs', 'export {};\n');
-    write('docs/adr/0001-old.md', '# 旧記録\n');
+    write(legacyDir + '/0001-old.md', '# 旧記録\n');
     const base = commit('Before the ledger');
     write(record, decision);
     write(spec, specification);
     updateLimits(1, specification);
     expect('整った決定と分野ごとの仕様を受理する', null);
+    write('tests/unit/check.mjs', 'export const note = "' + legacyNumber + '";\n');
+    expect('コードに旧番号が入るとファイルと行を出して落ちる', 'tests/unit/check.mjs:1: legacy ADR reference is banned');
+    write('tests/unit/check.mjs', 'export {};\n');
+    expect('コードに旧番号が無ければ通る', null);
     for (const [label, text, message] of [
       ['前置き無し', decision.replace(/^---\n/, ''), 'expected YAML frontmatter'],
       ['重複した項目', decision.replace('area: host', 'area: host\narea: host'), 'Map keys must be unique'],
@@ -90,7 +96,7 @@ export default function (t) {
       ['リンク先の消失', decision.replace('../../core/main.mjs', '../../core/gone.mjs'), 'missing local link'],
       ['リポジトリ内のパスの消失', decision + '\ncore/gone.mjs を使う。\n', 'missing repository path'],
       ['参照リンク先の消失', decision + '\n[試験]: ../../tests/gone.mjs\n', 'missing local link'],
-      ['旧番号への参照', decision + '\nADR 0001 を参照。\n', 'legacy ADR references'],
+      ['旧番号への参照', decision + '\n' + legacyNumber + ' を参照。\n', 'legacy ADR references'],
       ['旧文書へのリンク', decision + '\n[以前の経緯](../adr/0001-old.md) を参照。\n', 'legacy ADR references'],
     ]) {
       write(record, text);
@@ -125,9 +131,9 @@ export default function (t) {
     write('docs/notes.MDX', '# Memo\n');
     expect('許可されない Markdown の追加は落ちる', 'Markdown location is not allowed');
     rmSync(join(cwd, 'docs/notes.MDX'));
-    write('docs/adr/0002-more.md', '# Legacy addition\n');
+    write(legacyDir + '/0002-more.md', '# Legacy addition\n');
     expect('旧記録には新規追加できない', 'Markdown location is not allowed');
-    rmSync(join(cwd, 'docs/adr/0002-more.md'));
+    rmSync(join(cwd, legacyDir + '/0002-more.md'));
     write('unassigned/nested/file.mjs', 'export {};\n');
     expect('未割り当てのコードフォルダーで落ちる', 'unassigned code folder: unassigned/nested');
     policy.areas.repository.push('core/');

@@ -584,7 +584,7 @@ export default async function (t) {
         t.ok('F-1: 始められなかった後、たまっていた出来事は配り直される（次の @ まで取り残さない）。失敗した 1 通目は結果不明のまま送り直さない', calls.length === 2 && calls[1].prompt.includes('post="p_3"')
           && (await w.d.inbox.list({})).find((i) => i.postId === 'p_2')?.status === 'unknown', JSON.stringify([calls.length, await w.d.inbox.list({})]));
         const notStartedPost = w.posts.find((p) => p.state === 'failed' && p.turn);
-        t.ok('ADR 0358: 始められなかった失敗も、返事の場所に「失敗」の投稿（理由 failure つき・本文なし）で出る', notStartedPost?.failure === 'cwd missing' && !notStartedPost.failedWithBody && notStartedPost.threadId === 'p_root', JSON.stringify(w.posts.filter((p) => p.turn)));
+        t.ok('始められなかった失敗も、返事の場所に「失敗」の投稿（理由 failure つき・本文なし）で出る', notStartedPost?.failure === 'cwd missing' && !notStartedPost.failedWithBody && notStartedPost.threadId === 'p_root', JSON.stringify(w.posts.filter((p) => p.turn)));
       }
 
       // F-2: ターンの記録ができた後に始まらず戻された（requeue）とき、delivering のまま固まらず、記録を片付けて配り直す
@@ -764,7 +764,7 @@ export default async function (t) {
         w.posts.push(human);
         await w.d.onPosted(human, w.channel);
         const items = await w.d.inbox.list({});
-        t.ok('ADR 0117: @ の無い人の投稿は、作業中の bot（Owl）が 1 体ならその会話へ。後から話した Lynx は起こさない', items.some((i) => i.postId === 'p_h' && i.sessionId === 's1') && !items.some((i) => i.botId === 'b_2'), JSON.stringify(items));
+        t.ok('@ の無い人の投稿は、作業中の bot（Owl）が 1 体ならその会話へ。後から話した Lynx は起こさない', items.some((i) => i.postId === 'p_h' && i.sessionId === 's1') && !items.some((i) => i.botId === 'b_2'), JSON.stringify(items));
       }
 
       // channels.post の明示的な本文と assistant の文章を両方残す。
@@ -879,7 +879,7 @@ export default async function (t) {
         await finish(failedEmpty, 's_new_b_2', '', 'error');
         t.ok('本文のない failed は失敗表示のままで、呼び元へ返さない', !(await itemsOf(failedEmpty, 's1')).length
           && !failedEmpty.posts.find((p) => p.turn?.sessionId === 's_new_b_2')?.failedWithBody);
-        t.ok('ADR 0358: 本文のない failed には失敗の理由（failure）が付く。本文のある failed には付けない（本文を返事として残す）', typeof failedEmpty.posts.find((p) => p.turn?.sessionId === 's_new_b_2')?.failure === 'string'
+        t.ok('本文のない failed には失敗の理由（failure）が付く。本文のある failed には付けない（本文を返事として残す）', typeof failedEmpty.posts.find((p) => p.turn?.sessionId === 's_new_b_2')?.failure === 'string'
           && failed.posts.find((p) => p.turn?.sessionId === 's_new_b_2')?.failure === undefined, JSON.stringify([failedEmpty.posts.filter((p) => p.turn), failed.posts.filter((p) => p.turn)]));
         for (const outcome of ['cancelled', 'limited']) {
           const blocked = mkWorld();
@@ -920,8 +920,8 @@ export default async function (t) {
           await finish(loop, 's1', '@Lynx もう 1 回', 'ok');                // Owl が答えて、また Lynx を呼ぶ → Lynx が起きる
         }
         const owlStarts = loop.started.filter((s) => s.args.sessionId === 's1').length, lynxStarts = loop.started.filter((s) => s.args.sessionId === 's_new_b_2').length;
-        t.ok('ADR 0119: 回数の上限は無い（数えられないときは止めない。8 回呼び合っても 9 回目が起きる）', owlStarts === 4 && lynxStarts === 5 && loop.threads['c_1/p_root'].calls === 9 && !('chain' in loop.threads['c_1/p_root']), JSON.stringify([owlStarts, lynxStarts, loop.threads['c_1/p_root']]));
-        t.ok('ADR 0119: 回数で止めた知らせ（「あなたが書けば続けます」）は出さない', !loop.posts.some((p) => String(p.text).includes('あなたが書けば続けます')));
+        t.ok('回数の上限は無い（数えられないときは止めない。8 回呼び合っても 9 回目が起きる）', owlStarts === 4 && lynxStarts === 5 && loop.threads['c_1/p_root'].calls === 9 && !('chain' in loop.threads['c_1/p_root']), JSON.stringify([owlStarts, lynxStarts, loop.threads['c_1/p_root']]));
+        t.ok('回数で止めた知らせ（「あなたが書けば続けます」）は出さない', !loop.posts.some((p) => String(p.text).includes('あなたが書けば続けます')));
         await loop.d.stopThread({ channelId: 'c_1', threadId: 'p_root' }, { kind: 'human' });
         const before = loop.started.length;
         await finish(loop, 's_new_b_2', '止めた後の Lynx の返事');
@@ -954,23 +954,23 @@ export default async function (t) {
           await callOwl(b);
           await tick();
           await spend('s_new_b_2', '返事 1', 400_000);
-          t.ok('ADR 0357: 使ったトークンが多くても、呼んだ bot へ返事を返して起こす', owlRuns() === 1, String(owlRuns()));
+          t.ok('使ったトークンが多くても、呼んだ bot へ返事を返して起こす', owlRuns() === 1, String(owlRuns()));
           await spend('s1', '@Lynx もう 1 回', 400_000);
-          t.ok('ADR 0357: bot の @ で相手が起きる', lynxRuns() === 2, String(lynxRuns()));
+          t.ok('bot の @ で相手が起きる', lynxRuns() === 2, String(lynxRuns()));
           await spend('s_new_b_2', '返事 2', 400_000);
           const root = b.threads['c_1/p_root'];
-          t.ok('ADR 0357: 使った分をスレッドに足さない（前の版の spend は触らず、新しく書かない）', root.spend?.percent === 99, JSON.stringify(root.spend));
-          t.ok('ADR 0357: 続けて返事を返し、呼んだ bot を起こす', owlRuns() === 2, String(owlRuns()));
-          t.ok('ADR 0357: Pleiad はスレッドにお知らせを出さない', !b.posts.some((p) => p.author?.kind === 'system' || /予算/.test(String(p.text))), JSON.stringify(b.posts.map((p) => p.text)));
+          t.ok('使った分をスレッドに足さない（前の版の spend は触らず、新しく書かない）', root.spend?.percent === 99, JSON.stringify(root.spend));
+          t.ok('続けて返事を返し、呼んだ bot を起こす', owlRuns() === 2, String(owlRuns()));
+          t.ok('Pleiad はスレッドにお知らせを出さない', !b.posts.some((p) => p.author?.kind === 'system' || /予算/.test(String(p.text))), JSON.stringify(b.posts.map((p) => p.text)));
           const plain = botPost('p_plain_human', [], { author: { kind: 'human' }, text: 'みんなはどう思う？' });
           b.posts.push(plain);
           await b.d.onPosted(plain, b.channel);
           await tick();
           await spend('s1', 'どう思うかへの返事', 400_000);                    // 宛先（最後に話した Owl）のターンが終わると、ほかの bot に聞こえた投稿が届く
           const plainItems = (await b.d.inbox.list({})).filter((i) => i.postId === 'p_plain_human');
-          t.ok('ADR 0128: @ の無い人の投稿は、宛先の 1 体のターンの後、スレッドのほかの bot（聞こえた投稿）にも届く', plainItems.some((i) => i.botId === 'b_2' && i.heard), JSON.stringify(plainItems));
+          t.ok('@ の無い人の投稿は、宛先の 1 体のターンの後、スレッドのほかの bot（聞こえた投稿）にも届く', plainItems.some((i) => i.botId === 'b_2' && i.heard), JSON.stringify(plainItems));
           const notes = (await b.d.turnExtras({ info: { sessionId: 's1', backend: 'fake', model: '' }, agentLocale: 'ja', stream: {} })).notes;
-          t.ok('ADR 0357: 毎ターンの末尾の文脈に、予算・使用量の残りを渡さない', !notes.some((n) => /予算|今日の残り|budget/.test(n)), JSON.stringify(notes));
+          t.ok('毎ターンの末尾の文脈に、予算・使用量の残りを渡さない', !notes.some((n) => /予算|今日の残り|budget/.test(n)), JSON.stringify(notes));
         }
 
         // 黙る自由: 文章を書かずに（リアクションだけで）終えたターンは投稿を残さず、呼んだ bot へも返さない
@@ -986,8 +986,8 @@ export default async function (t) {
           q.d.onTurnEvent(turn, { type: 'tool.start', id: 'r1', name: 'call_op' });   // channels.react だけ
           await q.d.onTurnEnd(turn, { outcome: 'ok' });
           await tick();
-          t.ok('ADR 0119: 文章なしで正常に終えたターンは、作業中の投稿（…）を消す', removed.includes(lynxPost?.id), JSON.stringify(removed));
-          t.ok('ADR 0119: 黙って終えたら、呼んだ bot へ返事を返さない（呼び合いが自然に終わる）', !q.started.some((s) => s.args.sessionId === 's1') && !(await itemsOf(q, 's1')).length);
+          t.ok('文章なしで正常に終えたターンは、作業中の投稿（…）を消す', removed.includes(lynxPost?.id), JSON.stringify(removed));
+          t.ok('黙って終えたら、呼んだ bot へ返事を返さない（呼び合いが自然に終わる）', !q.started.some((s) => s.args.sessionId === 's1') && !(await itemsOf(q, 's1')).length);
         }
       }
 
@@ -1314,7 +1314,7 @@ export default async function (t) {
       await settled(rootG);
       await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: 'echo:どこで作業してるの' });
       const g1 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, owl, 'done').length === 2 ? r : null; }, { label: 'G @ なしで Owl が返事' });
-      t.ok('ADR 0117: @ の無い人の投稿に、そのスレッドで最後に話した bot（作業中でない）が新しいターンで返事をする', botPost(g1, owl, 'done').at(-1).text === 'どこで作業してるの' && botPost(g1, lynx).length === 0, JSON.stringify(g1.posts.map((p) => [p.author.kind, p.text.slice(0, 30)])));
+      t.ok('@ の無い人の投稿に、そのスレッドで最後に話した bot（作業中でない）が新しいターンで返事をする', botPost(g1, owl, 'done').at(-1).text === 'どこで作業してるの' && botPost(g1, lynx).length === 0, JSON.stringify(g1.posts.map((p) => [p.author.kind, p.text.slice(0, 30)])));
       await settled(rootG);
       // Lynx に @ で聞く → 最後に話したのは Lynx になる → @ なしの投稿は Lynx だけが受ける（Owl は起きない）
       await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx echo:G2' });
@@ -1331,30 +1331,30 @@ export default async function (t) {
       await until(async () => turnEnds(owlSession, mG).length === 1, { label: 'G Owl が聞こえた投稿で 1 ターン' });
       const ends = c.since(mG).filter((e) => e.type === 'turnEnd');
       const lynxReply = botPost(g3, lynx, 'done').at(-1);
-      t.ok('ADR 0128: @ の無い人の投稿は最後に話した Lynx が返事をし、スレッドにいる Owl にも、Lynx のターンが終わってから聞こえた投稿として届く',
+      t.ok('@ の無い人の投稿は最後に話した Lynx が返事をし、スレッドにいる Owl にも、Lynx のターンが終わってから聞こえた投稿として届く',
         lynxReply.text === 'G3' && ends.findIndex((e) => e.sessionId === lynxSession) >= 0 && ends.findIndex((e) => e.sessionId === lynxSession) < ends.findIndex((e) => e.sessionId === owlSession),
         JSON.stringify(ends.map((e) => e.sessionId)));
       const heardRows = (await history(owlSession)).filter((m) => m.kind === 'channelEvent');
-      t.ok('ADR 0128: 聞こえた投稿の後ろに、宛先の Lynx の返事も渡る（それを見て、言うことがあるかを決める）', heardRows.findIndex((m) => String(m.body ?? '').includes(`post="${lynxReply.id}"`)) > heardRows.findIndex((m) => m.body === 'echo:G3'), JSON.stringify(heardRows.map((m) => [m.postId, m.body?.slice(0, 20)])));
+      t.ok('聞こえた投稿の後ろに、宛先の Lynx の返事も渡る（それを見て、言うことがあるかを決める）', heardRows.findIndex((m) => String(m.body ?? '').includes(`post="${lynxReply.id}"`)) > heardRows.findIndex((m) => m.body === 'echo:G3'), JSON.stringify(heardRows.map((m) => [m.postId, m.body?.slice(0, 20)])));
       await settled(rootG);
       const g3b = await read(dev.id, rootG.id);
-      t.ok('ADR 0128: 文章を書かずに終えた Owl の投稿は残らない（聞こえただけのターンは「…」も作らない）', botPost(g3b, owl).length === 2
+      t.ok('文章を書かずに終えた Owl の投稿は残らない（聞こえただけのターンは「…」も作らない）', botPost(g3b, owl).length === 2
         && !c.since(mG).some((e) => e.type === 'channelPost' && e.op === 'add' && e.post?.turn?.sessionId === owlSession), JSON.stringify(g3b.posts.map((p) => [p.author.kind, p.text.slice(0, 30)])));
-      t.ok('ADR 0117: bot の @ の無い返事は誰も起こさない（Lynx・Owl の返事で起こし合わない。数えるのは人の投稿で起きた 4 回と、聞こえた Owl の 1 回）', g3b.threads[0].calls === 5, String(g3b.threads[0].calls));
+      t.ok('bot の @ の無い返事は誰も起こさない（Lynx・Owl の返事で起こし合わない。数えるのは人の投稿で起きた 4 回と、聞こえた Owl の 1 回）', g3b.threads[0].calls === 5, String(g3b.threads[0].calls));
       // 聞こえた投稿に、言うことがあれば Owl も答える（fake の台本 chime: は、聞こえた bot だけが話す）
       const mH = c.mark();
       await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: 'chime:わたしも気になる' });
       const g4 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, owl, 'done').length === 3 && botPost(r, lynx, 'done').length === 3 ? r : null; }, { label: 'G chime で Owl も話す' });
       const owlChime = botPost(g4, owl, 'done').at(-1), lynxChime = botPost(g4, lynx, 'done').at(-1);
-      t.ok('ADR 0128: 聞こえた投稿に言うことがあれば、宛先の返事の後に答える（返事の投稿は宛先の後ろ）', owlChime.text === 'わたしも気になる' && lynxChime.text === 'chime:わたしも気になる'
+      t.ok('聞こえた投稿に言うことがあれば、宛先の返事の後に答える（返事の投稿は宛先の後ろ）', owlChime.text === 'わたしも気になる' && lynxChime.text === 'chime:わたしも気になる'
         && g4.posts.indexOf(g4.posts.find((p) => p.id === lynxChime.id)) < g4.posts.indexOf(g4.posts.find((p) => p.id === owlChime.id)), JSON.stringify(g4.posts.slice(-3).map((p) => [p.author.botId, p.text])));
-      t.ok('ADR 0128: 聞こえた bot の返事は誰も起こさない', await (async () => { await settled(rootG); await sleep(300); return turnEnds(lynxSession, mH).length === 1 && turnEnds(owlSession, mH).length === 1; })());
+      t.ok('聞こえた bot の返事は誰も起こさない', await (async () => { await settled(rootG); await sleep(300); return turnEnds(lynxSession, mH).length === 1 && turnEnds(owlSession, mH).length === 1; })());
       await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx echo:準備' });
       await until(async () => botPost(await read(dev.id, rootG.id), lynx, 'done').length === 4, { label: 'G Lynx を最後の話し手に戻す' });
       await call('channels.post', { channelId: dev.id, threadId: rootG.id,
         text: `chime-steps:${JSON.stringify({ steps: [{ text: '先に一言' }, { tool: 'fake_shell', ms: 1 }] })}` });
       const g5 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, owl, 'done').length === 4 ? r : null; }, { label: 'G 聞こえたターンの道具前の文章' });
-      t.ok('ADR 0128: 聞こえたターンも道具前の短い文章を投稿に残す', botPost(g5, owl, 'done').at(-1).text === '先に一言', JSON.stringify(g5.posts.slice(-3).map((p) => [p.author.botId, p.text])));
+      t.ok('聞こえたターンも道具前の短い文章を投稿に残す', botPost(g5, owl, 'done').at(-1).text === '先に一言', JSON.stringify(g5.posts.slice(-3).map((p) => [p.author.botId, p.text])));
     }
     // 自分への @ は数えない・bot の返事の @ は同じ規則（Owl が自分に @Owl と書いても起きない）
     const rootSelf = await call('channels.post', { channelId: dev.id, text: '@Owl echo:自分に @Owl と書く' });
@@ -1494,7 +1494,7 @@ export default async function (t) {
     const rootI = await call('channels.post', { channelId: dev.id, text: '@Owl fail' });
     const i1 = await until(async () => { const r = await read(dev.id, rootI.id); return botPost(r, owl, 'failed').length && r.threads[0].state === 'failed' ? r : null; }, { label: '失敗' });
     t.ok('ターンが失敗すると、投稿は failed（理由つき）・スレッドは failed', botPost(i1, owl, 'failed')[0].text.includes('fake: failure') && i1.threads[0].state === 'failed', JSON.stringify(botPost(i1, owl)));
-    t.ok('ADR 0358: 失敗の投稿には失敗の理由（failure・1 行）が付く', typeof botPost(i1, owl, 'failed')[0].failure === 'string' && botPost(i1, owl, 'failed')[0].failure.includes('fake: failure') && !botPost(i1, owl, 'failed')[0].failure.includes('\n'), JSON.stringify(botPost(i1, owl, 'failed')[0]));
+    t.ok('失敗の投稿には失敗の理由（failure・1 行）が付く', typeof botPost(i1, owl, 'failed')[0].failure === 'string' && botPost(i1, owl, 'failed')[0].failure.includes('fake: failure') && !botPost(i1, owl, 'failed')[0].failure.includes('\n'), JSON.stringify(botPost(i1, owl, 'failed')[0]));
 
 
     // ---- K: 独立レビューの指摘をサーバー越しに（S-3・S-2）。bot の会話の AI が ply_control から channels.post を呼ぶ
@@ -1518,7 +1518,7 @@ export default async function (t) {
       const turnP = botPost(p1, owl, 'done')[0];
       const secondP = p1.posts.find((p) => p.text === '返事の 2 件目');
       t.ok('最初の channels.post を残し、その後ろに assistant の文章を足す', turnP.text.startsWith('返事の 1 件目\n\n'), JSON.stringify(p1.posts.map((p) => [p.author.kind, p.state, p.text.slice(0, 40)])));
-      t.ok('ADR 0117: 2 件目は新しい投稿（同じ id で 1 件目を消さない）。スレッドの bot の投稿はこの 2 件だけ', secondP.id !== turnP.id && !secondP.turn && secondP.threadId === rootP.id
+      t.ok('2 件目は新しい投稿（同じ id で 1 件目を消さない）。スレッドの bot の投稿はこの 2 件だけ', secondP.id !== turnP.id && !secondP.turn && secondP.threadId === rootP.id
         && p1.posts.filter((p) => p.author.kind === 'bot').length === 2);
       await settled(rootP);
 

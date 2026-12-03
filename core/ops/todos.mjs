@@ -12,7 +12,7 @@ import { byAgent } from './redact.mjs';
 import { TODO_LINKS_MAX, TODO_PATH_MAX, TODO_STATUSES, TODO_TITLE_MAX, TODO_URL_MAX, LINK_KINDS, todoCounts } from '../todos.mjs';
 
 const D = (id, key) => `agent:ops.todos.${id}.${key}`;
-const RISK_REASON = "A to-do item is a note inside one conversation. Writing it sends nothing, deletes no work and widens no permission; it is removed together with the conversation. A human can edit another conversation's to-dos too, so an agent is treated the same (ADR 0082)";
+const RISK_REASON = "A to-do item is a note inside one conversation. Writing it sends nothing, deletes no work and widens no permission; it is removed together with the conversation. A human can edit another conversation's to-dos too, so an agent is treated the same";
 
 const sessionId = id => z.string().min(1).max(200).optional().describe(D(id, 'sessionId'));
 const botId = id => z.string().min(1).max(200).optional().describe(D(id, 'botId'));

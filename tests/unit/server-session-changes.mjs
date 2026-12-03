@@ -5,7 +5,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 export const name = 'server-session-changes';
-export const title = '変更の記録（sessionChanges）: 時刻・誰が・前 → 後・理由を古い順に返す。一覧に現在の状態を返す（ADR 0067）';
+export const title = '変更の記録（sessionChanges）: 時刻・誰が・前 → 後・理由を古い順に返す。一覧に現在の状態を返す';
 
 export default async function (t) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-changes-'));

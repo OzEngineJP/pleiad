@@ -382,7 +382,7 @@ function toolInput(item) {
 function checkBundledComputerUse(rpc, threadId) {
   rpc.request("mcpServerStatus/list", { threadId }, 15_000).then((out) => {
     const left = (out?.data ?? []).filter((s) => s?.name === "cua_repl" || /computer-use/i.test(String(s?.pluginId ?? ""))).map((s) => s.name);
-    if (left.length) console.error(`  codex: 同梱の computer use が切れていない（${left.join(", ")}）。ADR 0074 の上書きのキーを確かめる`);
+    if (left.length) console.error(`  codex: 同梱の computer use が切れていない（${left.join(", ")}）。上書きのキーを確かめる`);
   }).catch(() => {});
 }
 

@@ -8,7 +8,7 @@ const { createMacChromeOs } = require('../../desktop/chrome-os/mac.cjs');
 const { createChromeOs, attachChromeOs } = require('../../desktop/chrome-os/index.cjs');
 
 export const name = 'chrome-os';
-export const title = 'Chrome への接続の OS の層（Windows）: 確認の窓の見つけ方・前面化・返す・閉じる・使えない OS、エージェントの窓（ブラウザーの場所・chrome.exe の起こし方・窓の見つけ方・隠す／戻す・前面の見張り。偽の Win32 の表と偽の spawn。本物の窓には触らない。ADR 0153・0154）';
+export const title = 'Chrome への接続の OS の層（Windows）: 確認の窓の見つけ方・前面化・返す・閉じる・使えない OS、エージェントの窓（ブラウザーの場所・chrome.exe の起こし方・窓の見つけ方・隠す／戻す・前面の見張り。偽の Win32 の表と偽の spawn。本物の窓には触らない）';
 
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';

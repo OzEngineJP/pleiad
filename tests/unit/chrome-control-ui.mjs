@@ -5,7 +5,7 @@ import { renderPresent } from '../lib/legacy-history-present.mjs';
 import * as history from '../../core/history.mjs';
 
 export const name = 'chrome-control-ui';
-export const title = 'エージェントの Chrome の窓の状態（web/chrome-control.mjs）: 一時停止中の帯と「AI に戻す」・押した位置の輪・状態の置き場・タブの持ち手の置き場（会話ごと）・会話の引き継ぎの行・記録（DOM の代役。ADR 0148・0154・0294・0296）';
+export const title = 'エージェントの Chrome の窓の状態（web/chrome-control.mjs）: 一時停止中の帯と「AI に戻す」・押した位置の輪・状態の置き場・タブの持ち手の置き場（会話ごと）・会話の引き継ぎの行・記録（DOM の代役）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 

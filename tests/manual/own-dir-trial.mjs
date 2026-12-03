@@ -854,7 +854,7 @@ async function main() {
   if (cmd === 'status') return status(ctx);
   const live = ['t1', 't2', 't4', 't7'];
   if (live.includes(cmd) || cmd === 'all') {
-    if (process.platform === 'darwin') { await blocked(ctx, cmd, 'macOS は専用フォルダ方式を止める方針（ADR 0350）。試験しない', []); return finish(ctx); }
+    if (process.platform === 'darwin') { await blocked(ctx, cmd, 'macOS は専用フォルダ方式を止める方針。試験しない', []); return finish(ctx); }
     if (!claudeSdkVersion()) { await blocked(ctx, cmd, 'Claude Agent SDK が読めない（npm ci）', []); return finish(ctx); }
     if (!cliVersion()) { await blocked(ctx, cmd, 'claude CLI が見つからない', []); return finish(ctx); }
   }

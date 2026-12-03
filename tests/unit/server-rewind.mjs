@@ -9,7 +9,7 @@ import { open } from "../lib/ws-client.mjs";
 import { readSessions } from '../lib/data-store.mjs';
 
 export const name = "server-rewind";
-export const title = "同じ会話で巻き戻して送り直す（sendMessage の rewind。ADR 0102）";
+export const title = "同じ会話で巻き戻して送り直す（sendMessage の rewind）";
 
 // 巻き戻しの契約（保留の印・提示・ホスト管理への落とし先）は、自分のデータ置き場を持つ子プロセスで（tests/lib/rewind-storage-worker.mjs）
 async function worker(t) {

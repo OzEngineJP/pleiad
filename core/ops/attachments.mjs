@@ -11,7 +11,7 @@ export const attachmentOps = [
     id: 'attachments.importImage',
     summary: 'agent:ops.attachments.importImage.summary',
     risk: 'write',
-    riskReason: 'Only the paste in the screen calls it (not on MCP or the CLI). It puts one image from a public https address into the attachment folder and touches no conversation, setting or working folder. The guards are in core/image-import.mjs (ADR 0141)',
+    riskReason: 'Only the paste in the screen calls it (not on MCP or the CLI). It puts one image from a public https address into the attachment folder and touches no conversation, setting or working folder. The guards are in core/image-import.mjs',
     input: z.object({
       url: z.string().min(1).max(8192).describe(D('importImage', 'url')),
       sessionId: z.string().max(200).nullable().optional().describe(D('importImage', 'sessionId')),

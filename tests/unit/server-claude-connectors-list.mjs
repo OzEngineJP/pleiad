@@ -105,7 +105,7 @@ export default async function (t) {
     try {
       const r = await s.read();
       const lines = s.envLines();
-      t.ok('オフ: 一覧はアカウントの専用フォルダで、claude.ai のコネクターを切って 1 回読む（トークン・権限の環境変数なし）・覚えの一覧を書く（ADR 0353）',
+      t.ok('オフ: 一覧はアカウントの専用フォルダで、claude.ai のコネクターを切って 1 回読む（トークン・権限の環境変数なし）・覚えの一覧を書く',
         r.saw && lines.length === 1 && lines[0].who === 'login' && lines[0].scopes === null && lines[0].configDir === path.dirname(s.credFile)
           && lines[0].claudeAi === 'false' && fss.existsSync(s.savedList),
         JSON.stringify({ saw: r.saw, lines, saved: fss.existsSync(s.savedList) }));
@@ -264,7 +264,7 @@ export default async function (t) {
       t.ok('専用フォルダ方式: 入れるとき、専用フォルダの projects・skills・plugins・settings.json が共有の ~/.claude へのリンクになる', linked);
       const models = () => c.cmd('invoke', { op: 'agents.models', args: { backend: 'claude', cwd: s.work, account: s.id } });
       const onModels = await models().then(r => r, e => ({ error: e.message }));
-      t.ok('専用フォルダ方式: モデル一覧も専用フォルダのログインで読める（会話用のトークンは要らない。ADR 0353）', !onModels.error, JSON.stringify(onModels).slice(0, 300));
+      t.ok('専用フォルダ方式: モデル一覧も専用フォルダのログインで読める（会話用のトークンは要らない）', !onModels.error, JSON.stringify(onModels).slice(0, 300));
       let before = s.envLines().length;
       const list = await s.refreshRow();
       const checks = s.envLines().slice(before);
@@ -288,7 +288,7 @@ export default async function (t) {
         cleared = !fss.existsSync(expiredMarker) && (await c.cmd('claudeAccounts')).accounts.find(a => a.id === s.id)?.usageExpired === false;
         if (!cleared) await sleep(50);
       }
-      t.ok('専用フォルダ方式: そのアカウントのログインで会話が通ったら、前に付いた期限切れの印（ply-usage-expired.json）を外す（ADR 0351 の M7）',
+      t.ok('専用フォルダ方式: そのアカウントのログインで会話が通ったら、前に付いた期限切れの印（ply-usage-expired.json）を外す',
         markedBefore && cleared, JSON.stringify({ markedBefore, cleared }));
       await set(false);
       const offModels = await models().then(r => r, e => ({ error: e.message }));

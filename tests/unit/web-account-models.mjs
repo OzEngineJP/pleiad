@@ -581,7 +581,7 @@ export default async function (t) {
         const shown = [...tc.el.querySelectorAll('.crow > *')].filter((n) => !n.hidden).map((n) => n.id);
         assert.ok(!shown.some((id) => /cwdChip|modelChip|modeChip/.test(id)), JSON.stringify(shown));
         assert.ok(!asked.some(([name]) => ['vocab', 'efforts', 'agentModes', 'agentModels'].includes(name)), JSON.stringify(asked));
-        t.ok('thread-composer: 宛先・設定のチップを出さず、語彙もエフォートも取りに行かない（ADR 0362）', true);
+        t.ok('thread-composer: 宛先・設定のチップを出さず、語彙もエフォートも取りに行かない', true);
       } finally {
         tc.destroy();
       }

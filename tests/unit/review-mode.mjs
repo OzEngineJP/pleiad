@@ -16,7 +16,7 @@ import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'review-mode';
-export const title = '審査モード（ADR 0172）: 全命令の通す/断る表・操作の一覧の許可・起動の条件・作業フォルダーへの閉じ込め・fake の台本の絞り込み';
+export const title = '審査モード: 全命令の通す/断る表・操作の一覧の許可・起動の条件・作業フォルダーへの閉じ込め・fake の台本の絞り込み';
 
 const human = { by: 'human', via: 'ui', local: true };
 const refusedBy = (promise) => promise.then(() => null, (e) => e);

@@ -52,7 +52,7 @@ export default async function (t) {
     t.ok('登録していないアカウントの認可は始めない', refused?.message.includes('登録されていません'));
     refused = null;
     await c.cmd('claudeLoginStart', { kind: 'setup-token', name: '仕事用' }).catch(e => { refused = e; });
-    t.ok('setup-token の認可は始めない（ADR 0353）', Boolean(refused));
+    t.ok('setup-token の認可は始めない', Boolean(refused));
 
     // ---- 新しいアカウント（名前 → claude.ai のログイン）
     const m0 = c.mark();

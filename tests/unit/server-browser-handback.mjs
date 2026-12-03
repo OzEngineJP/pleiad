@@ -9,7 +9,7 @@ import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 
 export const name = 'server-browser-handback';
-export const title = 'hand_to_user → 人が触ったタブ → chromeResume（サーバー越し）: 依頼のカード・「あなたが操作中」・人のタブを全部 AI に戻す releaseAll・待ちの決着（偽の Chrome・fake バックエンド。ADR 0148・0296）';
+export const title = 'hand_to_user → 人が触ったタブ → chromeResume（サーバー越し）: 依頼のカード・「あなたが操作中」・人のタブを全部 AI に戻す releaseAll・待ちの決着（偽の Chrome・fake バックエンド）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const require = createRequire(import.meta.url);

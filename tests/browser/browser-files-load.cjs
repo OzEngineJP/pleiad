@@ -243,7 +243,7 @@ async (page) => {
   await settle(800);
   const w0 = await pos(live());
   await rewrite('page.html', htmlBody('c1', 3000, 3000));
-  await until(bannerShown, '利用者が触れたタブは「更新を表示」になる（ADR 0320 の決まり）');
+  await until(bannerShown, '利用者が触れたタブは「更新を表示」になる');
   await page.getByRole('button', { name: /更新を表示/ }).first().click();
   await until(seen(/c1/), '「更新を表示」で読み直した');
   await until(samePos(w0), `「更新を表示」の後も位置が保たれる（${w0.x}, ${w0.y}）`);

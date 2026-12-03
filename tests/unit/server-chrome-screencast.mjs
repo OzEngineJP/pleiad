@@ -8,7 +8,7 @@ import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 
 export const name = 'server-chrome-screencast';
-export const title = 'Chrome の窓の映像（サーバー越し）: chromeWindow イベントがホストの画面にもリモートの端末にも届く・接続の直後に今の分・hostCapabilities.chromeWindow・source: chrome の映像と入力（偽の Chrome・parentPort の身代わり。ADR 0294・0296）';
+export const title = 'Chrome の窓の映像（サーバー越し）: chromeWindow イベントがホストの画面にもリモートの端末にも届く・接続の直後に今の分・hostCapabilities.chromeWindow・source: chrome の映像と入力（偽の Chrome・parentPort の身代わり）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (cond, ms = 10000, what = '') => {

@@ -142,7 +142,7 @@ export default async function (t) {
     });
     const root = dom.els.get('groups');
     t.ok('状態ごとの節（A と B）が描かれる', Boolean(sectionOf(root, 'A') && sectionOf(root, 'B')));
-    t.ok('チャットの面: 会話は状態の節の中、チャンネルのスレッドは出さない（bot の面に出す。ADR 0362）',
+    t.ok('チャットの面: 会話は状態の節の中、チャンネルのスレッドは出さない（bot の面に出す）',
       Boolean(rowOf(sectionOf(root, 'A'), 's1')) && !rowOf(root, threadRow.id));
     side.setFace('channels');
     const threadEl = rowOf(root, threadRow.id);

@@ -492,7 +492,7 @@ class HostActivity : ComponentActivity() {
     post(type, { id });
     setTimeout(() => { if (waiting.delete(id)) resolve(null); }, 120000);
   });
-  // Notifications while away (ADR 0086): the page shows the band and asks the shell to turn them on
+  // Notifications while away: the page shows the band and asks the shell to turn them on
   const notify = Object.freeze({
     state: () => ask('notify.state'),
     enable: () => ask('notify.enable'),

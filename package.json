@@ -10,7 +10,7 @@
   "scripts": {
     "prestart": "npm run build:web",
     "start": "node core/server.mjs",
-    "postinstall": "node scripts/node-pty-mode.cjs",
+    "postinstall": "node scripts/postinstall.cjs",
     "pretest": "npm run lint:decisions",
     "test": "node tests/run.mjs",
     "build:web": "vite build",

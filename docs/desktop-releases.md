@@ -1,6 +1,6 @@
 # デスクトップのバージョンと更新
 
-> 現行の更新は [ADR 0270](adr/0270-server-may-die-anytime.md) 段 4b に従う。下の段階 1 の記録と一部の運用メモは旧 handover 方式の履歴であり、現在の手順ではない。
+> 現行の更新は無停止の切り替え手順に従う。下の段階 1 の記録と一部の運用メモは旧 handover 方式の履歴であり、現在の手順ではない。
 
 Android 版の配布（`main` への push で署名済み APK を別のリリースとして出す）は [android-releases.md](android-releases.md)。
 Microsoft Store から配る MSIX（Store が署名し、更新も Store が行う。試作の段階）は [microsoft-store.md](microsoft-store.md)。
@@ -10,7 +10,7 @@ Microsoft Store から配る MSIX（Store が署名し、更新も Store が行�
 Pleiad の画面・サーバー・Electron を一つの `package.json.version` で管理する。Windows/macOS も同じ番号。
 番号は semver の `MAJOR.MINOR.PATCH`。機能追加は MINOR、修正だけは PATCH、データ形式・設定の互換性が切れる変更は MAJOR を上げる。
 `0.1.0-beta.N` を通し番号として増やす運用は `0.1.0-beta.73` で終えた。次の版を `0.1.0`（beta 卒業）にし、以後は `0.MINOR.PATCH` で進める。
-`1.0.0` は、正式な認証局の署名で一般向けに配ると決めたときに上げる（[ADR 0087](adr/0087-stable-versioning.md)）。
+`1.0.0` は、正式な認証局の署名で一般向けに配ると決めたときに上げる。
 `-beta.N` の付いた版は、先に試してほしい版にだけ使う（例 `0.5.0-beta.1`）。GitHub では Pre-release として出し、正式な版（`0.5.0`）は Latest として出す。
 先行版の次に出す正式な版は、先行版と同じ `MAJOR.MINOR.PATCH` から `-beta.N` を外した番号にする（`0.5.0-beta.2` の次が `0.5.0`）。semver では `0.5.0-beta.N` は `0.5.0` より古いので、先行版の利用者にもそのまま届く。
 人が正式版と指示しない限り、先行版で出す。正式版は `release-bump.mjs` に `--stable` を付けたときだけ出せる。
@@ -18,7 +18,7 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
 `npm run release:prepare` はアプリ内の `web/release-info.json` と公開用 `temporary/release-notes.md` を生成する。
-版上げは **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う（[ADR 0162](adr/0162-ci-retry-failed-suites.md)）。版は人が決めて引数で渡す（スクリプトは決めない）。
+版上げは **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う。版は人が決めて引数で渡す（スクリプトは決めない）。
 番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。`npm test` も `web/release-info.json` を作り直すので、番号と原稿が食い違ったままでは落ちる。
 `0.12.0-beta.10` を出すときは、この順で行う。
 1. `releases/0.12.0-beta.10.json` の原稿を書く（直前の版の形に合わせる）。無ければ、スクリプトが雛形を置いて止まる（書いてから同じコマンドをもう一度）。別の場所で書いた原稿は `--notes <file>` で取り込む。
@@ -88,7 +88,7 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 | 署名・整合性の失敗 | 安全性を確認できず適用を中止したことを表示。生の認証エラーは表示しない |
 | 更新後 | 更新した版と「変更内容を見る」を一度だけ表示 |
 
-自動再起動、終了時の自動適用、作業完了直後の強制適用はしない。「終わったら更新する」予約もしない（[ADR 0036](adr/0036-interrupt-and-update-while-running.md)）。
+自動再起動、終了時の自動適用、作業完了直後の強制適用はしない。「終わったら更新する」予約もしない。
 更新直前には画面の作業確認・保存に加え、サーバーのロックで新しい処理との競合を防ぐ（無停止の更新では、このロックは切り替えのときに取る）。
 
 ## 適用とデータ保護
@@ -100,7 +100,7 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 独立サーバーを使うデスクトップ配布版では、会話からも更新の状態照会・ダウンロード・適用・同じ版での再起動を依頼できる。適用と再起動では、会話の承認設定に従い、設定画面と同じ下書きの保存と更新ロックを通る。呼び出し元が指定した依頼番号を停止前に記録するため、元の会話は再接続後に同じ番号で結果を確認できる。
 
 デスクトップの終了も同じ形にする。実行中の作業があれば「作業に戻る」と「中断して終了」を選ばせ、中断して終了は worker に全部の中断（理由 `quit`）を頼み、実行中が 0 になるのを待ってから（上限 30 秒。超えたら残っている件数を出して終了しない）終了する（`desktop/main.cjs` の closeSafely）。
-データ置き場の形式番号（`data-schema.json`）は 6（形式 3〜6 への移行は下の段落）。形式 1 は記録ごとの JSON（`sessions.json`・`agent-tasks.json`・`usage.json`・`conversations.json`と、0.6.0 が書く `channels/threads.json`・`memory/learn-state.json`）、形式 2 は SQLite（`pleiad.db`）で、件数とともに増える記録は行に置く（[ADR 0115](adr/0115-records-in-sqlite.md)）。
+データ置き場の形式番号（`data-schema.json`）は 6（形式 3〜6 への移行は下の段落）。形式 1 は記録ごとの JSON（`sessions.json`・`agent-tasks.json`・`usage.json`・`conversations.json`と、0.6.0 が書く `channels/threads.json`・`memory/learn-state.json`）、形式 2 は SQLite（`pleiad.db`）で、件数とともに増える記録は行に置く。
 形式 1（または形式番号が無い置き場）の起動では、書き込みを始める前に 1 回だけ移行する（`core/schema-migration.mjs`）:
 
 0. データ置き場のロック（`pleiad.lock.db` の SQLite の排他ロック。OS がプロセスの終了で外す）を取る。別のプロセスが持っていれば、移行を始めずに起動を止める
@@ -111,23 +111,23 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 
 3 の突き合わせは元の JSON の全体と読み戻した値を比べ、保存できない項目があれば失敗にする。失敗したら作りかけの DB と写しを消し、元の JSON にも形式番号にも触れず、理由を出して起動を止める（直せば次の起動でやり直す）。
 形式 2 の起動では、`pleiad.db` の存在・`user_version`・必要な表を確かめ、合わなければ空の DB を作らずに起動を止める。新しい置き場（JSON も DB も無い）だけが DB を新しく作る。形式番号 2 の置き場を見た古い版は、未知の形式として起動を止める（既存の検査。次の行）。
-会話の本文の検索の索引（`search-index.db`。[ADR 0349](adr/0349-session-search-disk-index.md)）は、会話から作り直せる写しで、形式番号に含めない。開けない・形式が違うときは起動の中で消して作り直し、更新の前後でデータを失わない。データの写しには入れない。
+会話の本文の検索の索引（`search-index.db`）は、会話から作り直せる写しで、形式番号に含めない。開けない・形式が違うときは起動の中で消して作り直し、更新の前後でデータを失わない。データの写しには入れない。
 未知の形式や壊れた形式番号では起動を止め、データを上書きしない。
 形式番号を導入する以前の0.0.0はこの検査を持たないため、古い実行ファイルへの手動切り戻しは対象外。
 
 今後のデータ形式変更では、全書き込みを停止してから対象ファイルをバックアップし、コピー上で移行と検証を行い、
 成功後に形式番号を更新する移行処理とテストを同じPRに追加する。失敗時に元データを維持することを公開条件とする。
-形を変えずに値だけを直す移行は、形式番号を上げない。写しを残し、済んだことを対象のファイルに記録する（例: `usage.json` の Claude の記録。[ADR 0052](adr/0052-claude-usage-delta.md)）。
-0.6.0 は Channels・bot・記憶・ルーティンのデータ（`channels/`・`bots.json`・`memory/`・`routines.json`・`webhook-secrets.json` と会話の記録の `bot` の欄）を足した（形式番号は 1 のまま）。0.7.0 でデータ置き場の形式番号を 2 に上げる（SQLite への移行。上の手順。[ADR 0115](adr/0115-records-in-sqlite.md)）。形式 2 を見た古い版は起動を止めるので、足したデータを古い版が読み違えて bot の会話が Chats の一覧に普通の会話として並ぶ、ということは起きない（0.6.0 の `channels/threads.json`・`memory/learn-state.json` も、移行で DB の行に取り込む。壊れている・知らない版なら、0.6.0 と同じく読み込まずに止める。古い版へ手で戻すなら、移行前の写し `backup-schema1-*` の JSON が元のデータで、移行後の記録は戻らない。[docs/specs/host.md](specs/host.md#チャンネルボットルーティン記憶)「データ」）。
-形式 3 は記憶のログ（`memory/log.jsonl`）を DB の行へ移した形（移行前の写しは `backup-schema2-<日時>/`）。形式 4 は会話の ToDo の表（`todos`・`todo_scopes`）を足した形（[ADR 0342](adr/0342-session-todo.md)）。形式 3 の起動では、書き込みを始める前に DB 全体を `backup-schema3-<日時>/` へ写し（`VACUUM INTO`）、表を作って確かめてから番号を 4 にする。失敗したら番号は 3 のままで、次の起動でやり直す（表は `IF NOT EXISTS` なので同じ結果になる）。形式 4 を見た 0.42.6-beta.5 以前の版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema3-*` の DB が移行前のデータで、移行後の ToDo は戻らない。
-形式 5 はワークスペースのページとデータベースの表を足した形（[ADR 0382](adr/0382-workspace-pages-and-databases.md)。移行前の写しは `backup-schema4-<日時>/`）。形式 6 は全 bot で共通の記憶の層（`user` 層）を無くした形（[ADR 0385](adr/0385-remove-shared-memory-layer.md)）。形式 5 の起動では、書き込みを始める前に DB 全体と `memory/user.md`・旧ログ `memory/log.jsonl` を `backup-schema5-<日時>/` へ写し、`memory/user.md` と記憶の履歴の `user` 層の行を消してから番号を 6 にする（消す行が無ければ履歴には触れない。bot の層の記憶は変えない）。失敗したら番号は 5 のままで、次の起動でやり直す。形式 6 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema5-*` が移行前のデータで、共通の層の記憶はそこにだけ残る。
+形を変えずに値だけを直す移行は、形式番号を上げない。写しを残し、済んだことを対象のファイルに記録する（例: `usage.json` の Claude の記録）。
+0.6.0 は Channels・bot・記憶・ルーティンのデータ（`channels/`・`bots.json`・`memory/`・`routines.json`・`webhook-secrets.json` と会話の記録の `bot` の欄）を足した（形式番号は 1 のまま）。0.7.0 でデータ置き場の形式番号を 2 に上げる（SQLite への移行。上の手順）。形式 2 を見た古い版は起動を止めるので、足したデータを古い版が読み違えて bot の会話が Chats の一覧に普通の会話として並ぶ、ということは起きない（0.6.0 の `channels/threads.json`・`memory/learn-state.json` も、移行で DB の行に取り込む。壊れている・知らない版なら、0.6.0 と同じく読み込まずに止める。古い版へ手で戻すなら、移行前の写し `backup-schema1-*` の JSON が元のデータで、移行後の記録は戻らない。[docs/specs/host.md](specs/host.md#チャンネルボットルーティン記憶)「データ」）。
+形式 3 は記憶のログ（`memory/log.jsonl`）を DB の行へ移した形（移行前の写しは `backup-schema2-<日時>/`）。形式 4 は会話の ToDo の表（`todos`・`todo_scopes`）を足した形。形式 3 の起動では、書き込みを始める前に DB 全体を `backup-schema3-<日時>/` へ写し（`VACUUM INTO`）、表を作って確かめてから番号を 4 にする。失敗したら番号は 3 のままで、次の起動でやり直す（表は `IF NOT EXISTS` なので同じ結果になる）。形式 4 を見た 0.42.6-beta.5 以前の版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema3-*` の DB が移行前のデータで、移行後の ToDo は戻らない。
+形式 5 はワークスペースのページとデータベースの表を足した形（移行前の写しは `backup-schema4-<日時>/`）。形式 6 は全 bot で共通の記憶の層（`user` 層）を無くした形。形式 5 の起動では、書き込みを始める前に DB 全体と `memory/user.md`・旧ログ `memory/log.jsonl` を `backup-schema5-<日時>/` へ写し、`memory/user.md` と記憶の履歴の `user` 層の行を消してから番号を 6 にする（消す行が無ければ履歴には触れない。bot の層の記憶は変えない）。失敗したら番号は 5 のままで、次の起動でやり直す。形式 6 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema5-*` が移行前のデータで、共通の層の記憶はそこにだけ残る。
 アプリの自動ダウングレードは無効。問題があれば修正版の番号を上げて配る。
 
 ## 公開前の準備（管理者が一度設定）
 
 ### 更新の確かめ（Windows）
 
-[ADR 0209](adr/0209-unsigned-windows-release.md)。Windows のパッケージ版の自動更新は、インストールの前に `desktop/update-signature.cjs` が次の順で確かめる（electron-updater の `verifySignature` を差し替える。Store 版・開発起動・macOS は変えない）。受け入れなかった理由は `updater.log` に HRESULT と見つけた指紋つきで残る。
+Windows のパッケージ版の自動更新は、インストールの前に `desktop/update-signature.cjs` が次の順で確かめる（electron-updater の `verifySignature` を差し替える。Store 版・開発起動・macOS は変えない）。受け入れなかった理由は `updater.log` に HRESULT と見つけた指紋つきで残る。
 
 1. ダウンロードしたファイルの SHA-512 が、`latest.yml` の `sha512` と合う。無い・合わない・読めないなら受け入れない。electron-updater もダウンロードの時に同じ値で確かめる（`ERR_CHECKSUM_MISMATCH`）。
 2. `WinVerifyTrust`（koffi）の結果を、アプリに同梱した方針 `desktop/update-trust.json` で判断する。
@@ -152,7 +152,7 @@ koffi を読めないときは、electron-updater の既定の確かめ（発行
 
 `-Installer <exe>` を付けると実物も確かめる。
 
-**守りの違い（無署名にしたとき）**: 署名していたときは、GitHub の Release に書き込めても、署名の鍵が無ければ、利用者の PC で動く更新は出せなかった（鍵は同じリポジトリの Secrets にあるので、Actions を動かせる者は署名もさせられた）。無署名では、`latest.yml` と配布物を同じ Release から HTTPS で取る。その Release に書き込める者は両方を差し替えられる。sha512 が守るのは中身の正しさ（壊れていない・途中で差し替わっていない）で、出した人が本物かどうかは守らない。運用で足せる守りは、GitHub の不変のリリース（公開後の配布物の差し替えを防ぐ）・アカウントの 2 段階認証・リリースのワークフローの承認つき Environment。`latest.yml` に署名を付けて公開鍵をアプリに入れる形は、まだ決めていない（ADR 0209「影響」）。
+**守りの違い（無署名にしたとき）**: 署名していたときは、GitHub の Release に書き込めても、署名の鍵が無ければ、利用者の PC で動く更新は出せなかった（鍵は同じリポジトリの Secrets にあるので、Actions を動かせる者は署名もさせられた）。無署名では、`latest.yml` と配布物を同じ Release から HTTPS で取る。その Release に書き込める者は両方を差し替えられる。sha512 が守るのは中身の正しさ（壊れていない・途中で差し替わっていない）で、出した人が本物かどうかは守らない。運用で足せる守りは、GitHub の不変のリリース（公開後の配布物の差し替えを防ぐ）・アカウントの 2 段階認証・リリースのワークフローの承認つき Environment。`latest.yml` に署名を付けて公開鍵をアプリに入れる形は、まだ決めていない（「影響」）。
 
 ### 自己署名での評価
 
@@ -171,7 +171,7 @@ powershell -NoProfile -File scripts/build-evaluation.ps1
 ```
 
 ビルドは署名を必須とし、完成したインストーラーと実行ファイルの署名が `Valid` かつ指定の証明書であることを検証する（`PLY_WINDOWS_SIGNING=none` のときは署名せず、どれも `NotSigned` であることを確かめる）。
-更新の確かめは上記「更新の確かめ（Windows）」。自己署名は、署名者の証明書の指紋が `desktop/update-trust.json` の `signers` にあれば、証明書を信頼していないPCでも受け入れる（[ADR 0176](adr/0176-update-signature-pinned-signers.md)）。
+更新の確かめは上記「更新の確かめ（Windows）」。自己署名は、署名者の証明書の指紋が `desktop/update-trust.json` の `signers` にあれば、証明書を信頼していないPCでも受け入れる。
 Windows の証明書ストア（`Root`）には何も入れない。このため、更新を受ける利用者に `Trust` は不要。
 未署名の beta.1 から最初の自己署名版へは手動インストールし、以降は同じ証明書で署名した新しい版を使う。
 この確かめを持たない古い版（beta.4 以前）から、持つ最初の版へ上げるときだけは、古い版の確かめが働くので、手動で入れ直すか、一度 `Trust` する。その版以降は不要。
@@ -214,7 +214,7 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 
 ## サインイン時の起動
 
-設定 › 全般 › 常駐の「サインイン時に Pleiad を起動する」（既定オフ。[ADR 0175](adr/0175-launch-at-login.md)）。委譲のホストの PC が再起動したあとも Pleiad が上がるようにする。
+設定 › 全般 › 常駐の「サインイン時に Pleiad を起動する」（既定オフ）。委譲のホストの PC が再起動したあとも Pleiad が上がるようにする。
 
 - 登録: Windows は `HKCU\...\Run` に `process.execPath`（インストーラーが置く `$INSTDIR\Ply.exe`）と `--hidden`。版ごとの実行場所ではなく main の exe なので、更新（無停止の更新を含む）をまたいでも有効で、古い版のパスは残らない。入れ先が変わった再インストールで古いパスが残ったときは、起動のたびに今の exe へ直す
 - 状態: 画面は毎回 OS から読む。ほかの道で外されればオフに見える。タスクマネージャー・Windows の設定で無効にされた登録は、オフのまま「無効になっている」と出す
@@ -225,22 +225,22 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 ## 製品名と識別子
 
 表示名と配布物の名前は Pleiad。改名前の版からの更新とデータを保つため、`appId: jp.ply.desktop`・package.json の `name: agent-host`・実行ファイル名 `Ply.exe`・署名証明書の発行元名（`CN=Ply Evaluation …`）・`PLY_*` と `AGENT_HOST_*`・データ置き場（`~/.agent-host`）・MCP のサーバー名とツール名は変えない。
-認証局の署名へ移るときは、その発行元名を先に `desktop/update-trust.json` の `publishers` に足した版を配る（「更新の確かめ（Windows）」）。旧リポジトリ（非公開）からは橋渡し版を一度だけ配り、以後は `tekalu1/pleiad` から更新する（[ADR 0019](adr/0019-rename-ply-to-pleiad-keep-identifiers.md)）。
+認証局の署名へ移るときは、その発行元名を先に `desktop/update-trust.json` の `publishers` に足した版を配る（「更新の確かめ（Windows）」）。旧リポジトリ（非公開）からは橋渡し版を一度だけ配り、以後は `tekalu1/pleiad` から更新する。
 
 ## 同梱する CLI
 
-`pleiad` CLI（`bin/pleiad.mjs`）と起動口（`bin/pleiad.cmd`・`bin/pleiad`）を `resources/app/bin/` に同梱する（electron-builder.yml の `files`）。起動口は Ply の内蔵 Node（`ELECTRON_RUN_AS_NODE=1`）で走らせるので、利用者の PC に Node は要らない。インストーラーは OS の PATH を書き換えない（[ADR 0090](adr/0090-cli-in-desktop-app.md)）。
+`pleiad` CLI（`bin/pleiad.mjs`）と起動口（`bin/pleiad.cmd`・`bin/pleiad`）を `resources/app/bin/` に同梱する（electron-builder.yml の `files`）。起動口は Ply の内蔵 Node（`ELECTRON_RUN_AS_NODE=1`）で走らせるので、利用者の PC に Node は要らない。インストーラーは OS の PATH を書き換えない。
 確かめ方: `npm run desktop:pack` の `dist-desktop/win-unpacked/resources/app/bin/pleiad.cmd status` が、Pleiad が起動していなければ「起動していません」と終了コード 3 で終わる。
 
 ## 同梱する Node と版ごとの実行場所
 
-パッケージ版のサーバーは版ごとの実行場所にある公式 Node で動き、開発版のサーバーは Electron の utilityProcess で動く。両方が同じ保持役を使い、通常起動でデータベースと保持役の子一覧から復元する。更新は新しい main が旧サーバーを通常停止してから新しい版を通常起動する（[ADR 0270](adr/0270-server-may-die-anytime.md)）。
+パッケージ版のサーバーは版ごとの実行場所にある公式 Node で動き、開発版のサーバーは Electron の utilityProcess で動く。両方が同じ保持役を使い、通常起動でデータベースと保持役の子一覧から復元する。更新は新しい main が旧サーバーを通常停止してから新しい版を通常起動する。
 
 ## Claude Agent SDK と Claude Code の実行ファイルは同梱しない
 
-配布物（インストーラー・Store 版・macOS・Linux）には、Anthropic のライセンス（OSI のライセンスではない）のコードを 1 バイトも入れない（[ADR 0208](adr/0208-fetch-claude-agent-sdk-at-runtime.md)。SignPath Foundation の無償の署名の条件）。
+配布物（インストーラー・Store 版・macOS・Linux）には、Anthropic のライセンス（OSI のライセンスではない）のコードを 1 バイトも入れない（SignPath Foundation の無償の署名の条件）。
 
-- **SDK**（`@anthropic-ai/claude-agent-sdk`）は devDependencies に版を固定して置き、`electron-builder.yml` の `files` でも除く。peer の `@anthropic-ai/sdk`（MIT）も devDependencies 扱いになり、同梱されない。配布物は、Claude のバックエンドを初めて使うとき（または設定の「エージェント」のボタン）に、`core/claude-sdk-pin.json` の版を `registry.npmjs.org` から取り、`package-lock.json` と同じ sha512 で確かめて `<データ置き場>/claude-sdk/<版>/` に置く（`core/claude-sdk-install.mjs`）。取る前に、Anthropic の利用条件が適用される旨を画面に出して同意を取る。ただし、前の版（SDK を同梱していた版）から Claude を使っていた人（使用量の記録・送った Claude の会話・Claude のアカウントの登録のどれかが、データ置き場にある）は同意済みとみなし、案内なしに取る（更新の前後で Claude の会話が途切れない。`core/claude-sdk-legacy.mjs`、[ADR 0208](adr/0208-fetch-claude-agent-sdk-at-runtime.md) 8）。新しく入れた人には案内を出す
+- **SDK**（`@anthropic-ai/claude-agent-sdk`）は devDependencies に版を固定して置き、`electron-builder.yml` の `files` でも除く。peer の `@anthropic-ai/sdk`（MIT）も devDependencies 扱いになり、同梱されない。配布物は、Claude のバックエンドを初めて使うとき（または設定の「エージェント」のボタン）に、`core/claude-sdk-pin.json` の版を `registry.npmjs.org` から取り、`package-lock.json` と同じ sha512 で確かめて `<データ置き場>/claude-sdk/<版>/` に置く（`core/claude-sdk-install.mjs`）。取る前に、Anthropic の利用条件が適用される旨を画面に出して同意を取る。ただし、前の版（SDK を同梱していた版）から Claude を使っていた人（使用量の記録・送った Claude の会話・Claude のアカウントの登録のどれかが、データ置き場にある）は同意済みとみなし、案内なしに取る（更新の前後で Claude の会話が途切れない。`core/claude-sdk-legacy.mjs`、 8）。新しく入れた人には案内を出す
 - **SDK を上げるとき**は、`package.json`・`package-lock.json`・`core/claude-sdk-pin.json` を一緒に直す（`tests/unit/claude-sdk-pin.mjs` が食い違いを落とす）。更新で版が変わると、新しい main が切り替えの前に新しい版を取っておく（[設計](specs/desktop.md#起動と更新) §5.1）
 - **Claude Code の実行ファイル**（SDK の optionalDependencies の `@anthropic-ai/claude-agent-sdk-<os>-<arch>`、win32-x64 で約 238MB）も `files` で除く。Pleiad は Claude の起動で必ず `pathToClaudeCodeExecutable` に利用者が入れた claude（`claudeExecutable()`）を渡すので、SDK 同梱の実行ファイルは読まれない（見つからなければ「未インストール」のエラー）。取得する SDK も tarball だけで、optionalDependencies は取らない
 - 確かめ方: `npm run desktop:pack` の `dist-desktop/win-unpacked/resources/app/node_modules/@anthropic-ai/` が無い（中身が空）。`dist-desktop/win-unpacked/` の全体を `claude-agent-sdk`・`@anthropic-ai/sdk`・`All rights reserved` で探して、アプリのコード（`core/claude-sdk*.mjs` の名前の参照）のほかに当たらない。取得の経路は、`AGENT_HOST_CLAUDE_SDK=download` と一時の `AGENT_HOST_DATA` で開発版を立てても試せる
@@ -273,7 +273,7 @@ release 設定を使わない未署名のパッケージ（`Desktop packages`）
 ## リリース手順
 
 リリースごとに [接続先の検証](specs/host.md#接続先の検証) を見直し、検証した版と非公開形式の依存を更新する。検証した版は `core/backend-shape-diagnostics.mjs` の `VERIFIED` に記録する。
-Claude の CLI は既定で保持役に載るので（無停止の更新。[ADR 0151](adr/0151-zero-downtime-update.md)）、新しい CLI の版が出ていたら、`scripts/zero-downtime/claude/held-server.mjs` の実機の確かめ（承認待ちを A → B で付け直す）をその版でやり直す。
+Claude の CLI は既定で保持役に載るので（無停止の更新）、新しい CLI の版が出ていたら、`scripts/zero-downtime/claude/held-server.mjs` の実機の確かめ（承認待ちを A → B で付け直す）をその版でやり直す。
 載せる版の条件は `core/backends/claude-held.mjs` の `HELD_CLI_MIN_VERSION`（確かめた最も古い版。以上で同じ major を載せる）。付け直しに要る口（`pending_permission_requests` など）が無い版・合わなくなった版が出たときだけ、下限を上げるか上限を足す。
 
 ### 自己署名の配布（現在の運用。無署名へ移るまで）
@@ -284,7 +284,7 @@ Claude の CLI は既定で保持役に載るので（無停止の更新。[ADR 
 下書きへアップロードした全ファイルを再取得してSHA-256を照合した後、100%配信で公開する。失敗時は公開へ進まない。既存リリースのバイナリは上書きしない。
 
 初回設定は `powershell -File scripts/setup-evaluation-secrets.ps1`。GitHub CLIで認証済みの管理者が実行する。
-GitHub用の自己署名証明書を作成し、暗号化PFXのBase64を `WIN_CSC_LINK`、ランダムなパスワードを `WIN_CSC_KEY_PASSWORD` として、Environment `release` の Secrets へ標準入力で登録する。署名・ストアの Secrets は Repository Secrets に置かず、`main` と `v*` のタグからしか使えない Environment `release` にだけ置く（[ADR 0214](adr/0214-release-environment-secrets.md)）。
+GitHub用の自己署名証明書を作成し、暗号化PFXのBase64を `WIN_CSC_LINK`、ランダムなパスワードを `WIN_CSC_KEY_PASSWORD` として、Environment `release` の Secrets へ標準入力で登録する。署名・ストアの Secrets は Repository Secrets に置かず、`main` と `v*` のタグからしか使えない Environment `release` にだけ置く。
 発行元と公開指紋は `PLY_WIN_PUBLISHER` / `PLY_WIN_CERTIFICATE_SHA1` Repository Variablesに登録する。
 `PLY_WIN_CERTIFICATE_SHA1` を登録してあれば、ビルドは署名の準備で `desktop/update-trust.json` の `signers` にその指紋があるかを確かめ、無ければ止まる（`scripts/release-signing.cjs`。ストアの証明書は常に確かめる）。Azure（認証局）の署名は、発行元が `publishers` にあるかを確かめる。macOS は対象外。新しい鍵へ替えるときは、先に一覧へ足す。
 秘密鍵・パスワードはソース、ログ、Releaseアセットに含めない。署名ステップだけがSecretsを参照し、runnerの一時PFXと証明書ストアは処理後に掃除する。
@@ -299,7 +299,7 @@ GitHub用の自己署名証明書を作成し、暗号化PFXのBase64を `WIN_CS
 
 #### macOS の配布
 
-[ADR 0215](adr/0215-macos-evaluation-release.md)。Repository Variable `PLY_MAC_RELEASE` が `on` のとき、`Evaluation release` は macOS 版も作る。`on` でなければ今までどおり Windows だけ。
+Repository Variable `PLY_MAC_RELEASE` が `on` のとき、`Evaluation release` は macOS 版も作る。`on` でなければ今までどおり Windows だけ。
 - ジョブは `ci-gate` を待たずに並んで走る: `windows`（ビルド・署名。配布物を artifact `windows-release` に置く）と、`mac (x64)`（`macos-15-intel`）・`mac (arm64)`（`macos-15`。CPU ごとに 1 つ）、macOS の検査の `mac-smoke (x64)`・`mac-smoke (arm64)`（実行環境の確かめと Keychain。署名・公証のビルドを遅らせないよう別のジョブにした）。`ci-gate` の判定が `reuse` 以外のときだけ、全部のテストを回す `release-tests`（Windows）が `ci-gate` の後に走る。最後に `publish` が、`ci-gate`・`release-tests`・`windows`・`mac`・`mac-smoke` の結果を待ち、全部を 1 つの下書きに入れて公開する。赤い commit はビルド・公証まで進むことがあるが、`publish` が走らないので公開はされない（[release-ci-reuse.md](release-ci-reuse.md)）。書く権限（`contents: write`）は `publish` だけが持ち、秘密は使わない。公開が通ったら、`site-rebuild`（権限も checkout も持たない）がサイトを組み直す（秘密 `CF_SITE_DEPLOY_HOOK` だけを使う。`site/README.md`）。
 - `mac` のジョブは CPU ごとに分け、署名と公証の待ちを重ねる。`PLY_MAC_ARCH`（`x64`・`arm64`）で `electron-builder.release.cjs` の target を 1 つの CPU に絞る（`scripts/release-signing.cjs` の `macArchTargets`）。同梱する Swift のヘルパー（`scripts/build-computer-mac.cjs`）も同じ変数で、その CPU の分だけを 1 回作る（`swift build --arch`。変数が無いときは今までどおり両 CPU 向けの universal）。署名は Mach-O だけを 1 つずつ行う（`electron-builder.yml` の `mac.signIgnore`）。@electron/osx-sign は `.pak`・`.bcmap` などのデータも 1 つずつ署名してタイムスタンプを取りに行き、921 個で約 6.7 分かかっていた。データは `.app` の署名（CodeResources）の封に入る。2026-10-17 の手元（Apple Silicon）の測定で、1 つの CPU の署名・公証・dmg・zip が約 10 分から約 4.5 分になり、2 つの CPU を並べても約 4.5 分。
 - `mac` のジョブは Developer ID Application の証明書で署名し（hardened runtime）、App Store Connect の API キーで公証する。公証は electron-builder 任せにせず `afterSign`（`scripts/notarize-mac.cjs`）で行う（`mac.notarize: false`）。@electron/notarize の既定の再試行は合計数秒しか待たず、Apple 側の一時的な接続断（`xcrun stapler staple` が NSURLError -1005 などで落ちる）を拾えずジョブごと失敗したため。提出から数回・長い間隔でやり直す（`PLY_NOTARIZE_ATTEMPTS`・`PLY_NOTARIZE_DELAY_MS` で変えられる。既定 5 回・90 秒間隔）。`.app` を `codesign --verify --deep --strict`・`xcrun stapler validate`・`spctl --assess` と `lipo`（CPU）で確かめる。`stapler`・`spctl` は Apple のサーバーへ出るので、一時的な切れ（`NSURLErrorDomain`・終了コード 68・`CloudKit query` の失敗など）だけを `verify_apple` が試し直す（最大 5 回。待ちは 30・60・120・240 秒で、試し直すたびに `::warning::` を残す。署名が無い・公証が無い失敗は試し直さない）。1 つの呼び出しの最悪の待ちは 450 秒で、`stapler` と `spctl` の 2 つで 900 秒（15 分）。ビルドのやり直しの待ち（下）の 360 秒と合わせても、ジョブの上限（45 分）に収まる。
@@ -311,7 +311,7 @@ GitHub用の自己署名証明書を作成し、暗号化PFXのBase64を `WIN_CS
 - macOS の自動更新は electron-updater（Squirrel.Mac）で、zip と `latest-mac.yml` を使う。macOS には `LOCALAPPDATA` が無く、版ごとの実行場所を決められないので、無停止の更新は使わず `utilityProcess` の流れ（作業が無いのを確かめてから入れ替えて起動し直す）になる。Squirrel.Mac は更新後のアプリの署名が今のアプリと同じ Developer ID であることを求めるので、署名の無い macOS 版は自動更新できない。
 
 初回設定（Apple Developer Program の管理者）:
-1. 「Developer ID Application」の証明書を作り、秘密鍵ごと `.p12` に書き出す。Base64 を `MAC_CSC_LINK`、書き出しのパスワードを `MAC_CSC_KEY_PASSWORD` として Environment `release` の Secrets に登録する（`gh secret set <名前> --env release`。[ADR 0214](adr/0214-release-environment-secrets.md)）。
+1. 「Developer ID Application」の証明書を作り、秘密鍵ごと `.p12` に書き出す。Base64 を `MAC_CSC_LINK`、書き出しのパスワードを `MAC_CSC_KEY_PASSWORD` として Environment `release` の Secrets に登録する（`gh secret set <名前> --env release`）。
 2. App Store Connect の「ユーザーとアクセス → 統合 → App Store Connect API」でチームのキー（役割は Developer）を作る。`.p8` の中身を `APPLE_API_KEY`、キー ID を `APPLE_API_KEY_ID`、Issuer ID を `APPLE_API_ISSUER` として同じく Environment `release` の Secrets に登録する（`.p8` は 1 度しか取れない）。
 3. Repository Variable `PLY_MAC_RELEASE` を `on` にする。
 
@@ -321,9 +321,9 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
 
 ### 無署名への移り方
 
-[ADR 0209](adr/0209-unsigned-windows-release.md)。今の利用者の版（0.13.18 まで）の更新の確かめは ADR 0176 のもので、無署名（`TRUST_E_NOSIGNATURE`）を受け入れない。無署名の版をいきなり出すと、利用者の更新は「署名が無効」で止まり、手動での入れ直しが要る。そのため、署名した橋渡しの版を 1 つ挟む。
+今の利用者の版（0.13.18 まで）の更新の確かめは のもので、無署名（`TRUST_E_NOSIGNATURE`）を受け入れない。無署名の版をいきなり出すと、利用者の更新は「署名が無効」で止まり、手動での入れ直しが要る。そのため、署名した橋渡しの版を 1 つ挟む。
 
-1. **橋渡しの版を、今の形（自己署名）で出す。** `desktop/update-trust.json` が `unsigned: "accept"` の版（ADR 0209 を含む版）を、今の Variables のまま `Evaluation release` で正式の版（Latest）として出す。今の利用者は、指紋の固定（ADR 0176）で受け入れる。この版の `BUILD-INFO.json` には `updateAcceptsUnsigned: true` が載る。先行版を受け取る利用者は、正式の版を含めて一番新しい版を取るので、橋渡しの版が一番新しければ 1 つで済む。
+1. **橋渡しの版を、今の形（自己署名）で出す。** `desktop/update-trust.json` が `unsigned: "accept"` の版（を含む版）を、今の Variables のまま `Evaluation release` で正式の版（Latest）として出す。今の利用者は、指紋の固定で受け入れる。この版の `BUILD-INFO.json` には `updateAcceptsUnsigned: true` が載る。先行版を受け取る利用者は、正式の版を含めて一番新しい版を取るので、橋渡しの版が一番新しければ 1 つで済む。
 2. **利用者に届くのを待つ。** 起動中の PC は 30 分ごとに確かめてダウンロードし、再起動で入る。届いたかはこちらから見えないので、待つ長さは利用者の数と使い方で決める。
 3. **Repository Variable `PLY_WINDOWS_SIGNING` を `none` にして、次の版を出す。** `Evaluation release` は自己署名の手順を飛ばし、「Verify and publish unsigned」で、署名の Secrets を 1 つも渡さずに作る。公開の前に `scripts/release-unsigned-guard.mjs` が、Latest と一番新しい版の `BUILD-INFO.json` の `updateAcceptsUnsigned` を確かめ、`true` でなければ止める（橋渡しの版を飛ばしたまま出さないため）。配布物がどれも `NotSigned` であることも確かめる。`Pleiad-Evaluation.cer`・`SIGNING-INFO.json` は添付しない。`Desktop signed release` でも、`none` のときは同じ確かめをしてから無署名で作る。
 4. **無署名の版が出て、戻す必要が無いと決めたら、署名の設定を消す。** Environment `release` の Secrets の `WIN_CSC_LINK`・`WIN_CSC_KEY_PASSWORD`、Repository Variables の `PLY_WIN_PUBLISHER`・`PLY_WIN_CERTIFICATE_SHA1`。`PLY_WINDOWS_SIGNING=none` は残す。手元の自己署名の鍵（`%LOCALAPPDATA%/Ply/signing/`）も、署名の版を出し直す必要が無くなってから消す。
@@ -357,7 +357,7 @@ CIは無断でバージョンを決めたりコミット・タグを作ったり
 
 ## 配信停止と先行版
 
-公開済みの配布物は immutable なので、配信率を 0 にするメタデータの差し替えでは停止できない。重大な不具合のある版は、`scripts/release-withdrawn.json` に理由とタグを登録し、Release と添付ダウンロードを取り下げる。ソースのタグは残す。同じ版は再公開せず、障害版より高い版で修正する（[ADR 0233](adr/0233-release-startup-gate-and-withdrawal.md)）。
+公開済みの配布物は immutable なので、配信率を 0 にするメタデータの差し替えでは停止できない。重大な不具合のある版は、`scripts/release-withdrawn.json` に理由とタグを登録し、Release と添付ダウンロードを取り下げる。ソースのタグは残す。同じ版は再公開せず、障害版より高い版で修正する。
 
 1. `GH_REPO=OzEngineJP/pleiad` を環境に設定し、`node scripts/release-withdraw.mjs plan` で対象を確認する。既定は読み取りだけ。
 2. `node scripts/release-withdraw.mjs apply <新しい監査用ディレクトリ>` で、対象 Release の API 情報を保存してから、その ID の Release だけを削除する。配布物そのもののバックアップではない。immutable release を削除した版は再利用できない。
@@ -377,7 +377,7 @@ CIは無断でバージョンを決めたりコミット・タグを作ったり
 
 安定版の利用者へbetaは配らない。先行版は、設定の「先行版も受け取る」を選んだ利用者と、先行版（版に `-` が付いている）をインストールして選択を変えていない利用者が対象。
 受信先（`updates.json` の `channel`）の既定は版で決まり（`-` が無ければ stable、あれば beta）、起動時に保存される。保存後は版が変わっても保存した値を使う。
-そのため先行版を入れたことのある利用者は、正式な版に上がっても先行版を受け取り続ける。stable だけにするには「先行版も受け取る」を外す（[ADR 0087](adr/0087-stable-versioning.md)）。
+そのため先行版を入れたことのある利用者は、正式な版に上がっても先行版を受け取り続ける。stable だけにするには「先行版も受け取る」を外す。
 betaから安定版へ戻しても古い版へ戻さず、現在より新しい安定版を待つ。
 各OS/CPUに適合した配布物をupdaterが選ぶ。公開前に実機で選択結果を確認する。
 
@@ -403,7 +403,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 未署名Windowsパッケージ生成は署名済みのOS更新テストの代わりにはならない。無停止の更新の本物のインストーラー（NSIS・electron-updater）での確認は、署名なしで appId・製品名・インストール先・データ置き場・実行場所・ポートを別にした試験用のインストーラーで行える（`scripts/zero-downtime/stage1-7/`。手順と結果は [docs/specs/desktop.md](specs/desktop.md#起動と更新)）。署名・スマホ・利用者の操作が要るものは同じ文書の「利用者に頼む確認」。
 選んだOSで署名済み旧版から新版へのインストール試験が終わるまで一般公開しない。macOSを追加するときは実機・公証も確認する。
 自己署名版の更新（2026-09-18、beta.2）で未確認: GitHub Releases からの実際の配信での更新、Windows ARM64。
-無署名への移り方（ADR 0209）で未確認: 実際の配信での、自己署名の旧版 → 橋渡しの版 → 無署名の版の更新。無署名の NSIS のインストーラーが作れること（`NotSigned`・`app-update.yml` に `publisherName` が無い・`latest.yml` の sha512 と一致・方針で受け入れる）は 2026-10-14 に手元で確かめた。
+無署名への移り方で未確認: 実際の配信での、自己署名の旧版 → 橋渡しの版 → 無署名の版の更新。無署名の NSIS のインストーラーが作れること（`NotSigned`・`app-update.yml` に `publisherName` が無い・`latest.yml` の sha512 と一致・方針で受け入れる）は 2026-10-14 に手元で確かめた。
 
 ### インストーラー画面の手元確認（Windows）
 

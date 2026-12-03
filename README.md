@@ -58,6 +58,8 @@ npm run desktop    # desktop version
 npm test           # tests that do not call any LLM
 ```
 
+`npm ci` (or `npm install`) also points `core.hooksPath` at `.githooks` in a Git checkout, so the commit checks run without extra setup.
+
 The browser version runs on Windows, macOS, and Linux. The desktop version runs on Windows and macOS.
 
 ## Command line
@@ -87,7 +89,7 @@ Detailed documentation is currently in Japanese.
 - [Agent setup](docs/specs/host.md#エージェントの設定)
 - [Releases](docs/desktop-releases.md)
 - [Pleiad Plus](https://pleiad.dev/plus/)
-- [Architecture decision records](docs/adr/)
+- [Decision ledger](docs/decisions/)
 
 ## Security
 

@@ -126,7 +126,7 @@ export default async function (t) {
     JSON.stringify(Object.keys(APP.jobs)));
   t.ok('ios-app.yml の並びの組は呼び出し元で分かれる（単独の実行と待ち合って取り消されない）', APP.concurrency?.group?.includes('${{ github.workflow }}'), APP.concurrency?.group);
   t.ok('上げるのは試験の後', FLIGHT.jobs.upload.needs === 'test');
-  t.ok('Secrets は Environment「release」から読む（ADR 0214）', FLIGHT.jobs.upload.environment === 'release');
+  t.ok('Secrets は Environment「release」から読む', FLIGHT.jobs.upload.environment === 'release');
   t.ok('Xcode は ios-app.yml と同じ', FLIGHT.env?.DEVELOPER_DIR === APP.env?.DEVELOPER_DIR && FLIGHT.jobs.upload['runs-on'] === APP.jobs.simulator['runs-on'],
     `${FLIGHT.env?.DEVELOPER_DIR} / ${APP.env?.DEVELOPER_DIR}`);
 

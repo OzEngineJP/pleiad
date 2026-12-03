@@ -32,7 +32,7 @@ const shPath = file => String(file).replace(/\\/g, '/');
  * valuesFile は値ファイルのフルパス。inherit は利用者が元から付けていた CLAUDE_ENV_FILE（無ければ null。先に読み、Pleiad の値が後で勝つ）
  */
 export function envScript({ valuesFile, inherit = null }) {
-  const lines = ['# Pleiad: environment variables for this conversation (ADR 0284). Deleted when the turn ends.'];
+  const lines = ['# Pleiad: environment variables for this conversation. Deleted when the turn ends.'];
   if (inherit) lines.push(`[ -f ${shQuote(shPath(inherit))} ] && . ${shQuote(shPath(inherit))}`);
   lines.push(`[ -f ${shQuote(shPath(valuesFile))} ] && . ${shQuote(shPath(valuesFile))}`);
   return lines.join('\n') + '\n';

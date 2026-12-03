@@ -110,7 +110,7 @@ export const secretOps = [
     id: 'secrets.setVariable',
     summary: 'agent:ops.secrets.setVariable.summary',
     risk: 'write',
-    riskReason: 'A variable is a non-secret value that is shown on screen as is (NODE_ENV=development); conversations in its folders receive it immediately in ply_shell and agents that support live environment updates, and otherwise in their next turn. It cannot touch a secret value, a password or an API key (secrets.save / secrets.create), and turning a secret back into a variable is refused (ADR 0217)',
+    riskReason: 'A variable is a non-secret value that is shown on screen as is (NODE_ENV=development); conversations in its folders receive it immediately in ply_shell and agents that support live environment updates, and otherwise in their next turn. It cannot touch a secret value, a password or an API key (secrets.save / secrets.create), and turning a secret back into a variable is refused',
     input: z.object({
       id: z.string().max(40).optional().describe(D('setVariable', 'id')),
       name: z.string().min(1).max(128).describe(D('setVariable', 'name')),
@@ -138,7 +138,7 @@ export const secretOps = [
     id: 'secrets.setUses',
     summary: 'agent:ops.secrets.setUses.summary',
     risk: 'write',
-    riskReason: 'Narrowing how a saved value is used (no longer passing it as an environment variable, fewer folders, removing a site) only reduces what the agent can use, and renaming the variable changes nothing about who can read it. Widening it (passing a secret as an environment variable, to more folders or everywhere, or to a new site) is raised to guarded by riskOf (ADR 0217)',
+    riskReason: 'Narrowing how a saved value is used (no longer passing it as an environment variable, fewer folders, removing a site) only reduces what the agent can use, and renaming the variable changes nothing about who can read it. Widening it (passing a secret as an environment variable, to more folders or everywhere, or to a new site) is raised to guarded by riskOf',
     input: z.object({
       id: z.string().min(1).max(40).describe(D('setUses', 'id')),
       env: env.nullable().optional().describe(D('setUses', 'env')),
@@ -171,7 +171,7 @@ export const secretOps = [
     id: 'secrets.delete',
     summary: 'agent:ops.secrets.delete.summary',
     risk: 'write',
-    riskReason: 'Deleting a variable (a non-secret value shown on screen) can be undone by setting it again. Deleting a secret, a password or a login cannot be undone without a person entering the value again, so riskOf raises it to guarded (ADR 0217)',
+    riskReason: 'Deleting a variable (a non-secret value shown on screen) can be undone by setting it again. Deleting a secret, a password or a login cannot be undone without a person entering the value again, so riskOf raises it to guarded',
     input: z.object({ id: z.string().min(1).max(40).describe(D('delete', 'id')), reason: z.string().max(500).optional().describe(D('delete', 'reason')) }),
     riskOf: (ctx, { id }) => (agentOf(ctx) && ctx.secrets.store.known(id)?.kind !== 'var' ? 'guarded' : 'write'),
     confirm: (ctx, { id }) => {
@@ -230,7 +230,7 @@ export const secretOps = [
     id: 'secrets.request',
     summary: 'agent:ops.secrets.request.summary',
     risk: 'write',
-    riskReason: 'Only shows a card in the calling conversation asking a person to enter a value; nothing is saved or passed unless the person enters it and presses save, and the value never comes back to the agent (only the saved name does, ADR 0217)',
+    riskReason: 'Only shows a card in the calling conversation asking a person to enter a value; nothing is saved or passed unless the person enters it and presses save, and the value never comes back to the agent (only the saved name does)',
     modeGate: false,
     scope: 'session',
     input: z.object({

@@ -11,7 +11,7 @@ export const statusOps = [
     id: 'statuses.setIcon',
     summary: 'agent:ops.statuses.setIcon.summary',
     risk: 'write',
-    riskReason: 'The icon is cosmetic: it only changes how a status group is drawn in the sidebar, and an empty icon puts it back. A human can set any group\'s icon, so an agent is treated the same (ADR 0082)',
+    riskReason: 'The icon is cosmetic: it only changes how a status group is drawn in the sidebar, and an empty icon puts it back. A human can set any group\'s icon, so an agent is treated the same',
     input: z.object({
       status: z.string().trim().min(1).max(60).describe(D('setIcon', 'status')),
       icon: z.string().max(16).describe(D('setIcon', 'icon')),
@@ -26,7 +26,7 @@ export const statusOps = [
     id: 'statuses.create',
     summary: 'agent:ops.statuses.create.summary',
     risk: 'write',
-    riskReason: 'Creates an empty status group (a name only). A human can create one too, so an agent is treated the same (ADR 0082)',
+    riskReason: 'Creates an empty status group (a name only). A human can create one too, so an agent is treated the same',
     input: z.object({ status: z.string().trim().min(1).max(60).describe(D('create', 'status')) }),
     output: z.object({ status: z.string() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['statuses', 'create'], positional: ['status'] } },
@@ -59,7 +59,7 @@ export const statusOps = [
     id: 'statuses.rename',
     summary: 'agent:ops.statuses.rename.summary',
     risk: 'write',
-    riskReason: 'Renames a status group: every conversation in it gets a change-log row (previous status, who, from where), and renaming back restores it. Emptying the name only removes the status label, no conversation is deleted. A human can do the same, so an agent is treated the same (ADR 0082)',
+    riskReason: 'Renames a status group: every conversation in it gets a change-log row (previous status, who, from where), and renaming back restores it. Emptying the name only removes the status label, no conversation is deleted. A human can do the same, so an agent is treated the same',
     input: z.object({
       from: z.string().trim().min(1).max(60).describe(D('rename', 'from')),
       to: z.string().trim().max(60).optional().describe(D('rename', 'to')),

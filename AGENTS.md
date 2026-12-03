@@ -8,7 +8,7 @@
 - 遅さ・不安定さは、先に測ってボトルネックを特定してから直す（`docs/dev-verification.md`「重さと動きを測る」）。
 - lint・試験で止められる決まりはここに書かず、機械で止める。止まったら失敗の文言に従う。
 
-## 作業の流れ（ADR 0003）
+## 作業の流れ
 
 - 始める前に `git status --short --branch` と `git worktree list` を見る。既存の未コミット変更・他のブランチと worktree には触れない（stash・破棄・上書きしない）。
 - 最新の `main` から作業ごとにブランチと worktree を作る: `git worktree add -b fix/<作業名> <メインの作業ディレクトリ>/temporary/worktrees/<作業名> main`。実装・試験・コミットは worktree の中で行い、依頼に要る変更だけを、対象を明示してステージする。
@@ -38,20 +38,20 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 ## 設計の決まり
 
 - 設計は `docs/design.md`、画面は `docs/design-system.md`、訳語は `docs/i18n-glossary.md`。
-- サーバーはいつ落ちてもよい作りにする: 続きに要る状態は DB か保持役の記録に置き、通常の起動で復元する（ADR 0270）。
-- データ置き場の保存は ADR 0115。DB の形を変えるときは形式番号を上げ、`core/schema-migration.mjs` の形で移行を足す（`docs/desktop-releases.md`「適用とデータ保護」）。
+- サーバーはいつ落ちてもよい作りにする: 続きに要る状態は DB か保持役の記録に置き、通常の起動で復元する。
+- データ置き場の保存は決定台帳に従う。DB の形を変えるときは形式番号を上げ、`core/schema-migration.mjs` の形で移行を足す（`docs/desktop-releases.md`「適用とデータ保護」）。
 - リリースは `docs/desktop-releases.md`。
 
-## 使い捨てのもの（ADR 0002）
+## 使い捨てのもの
 
 - モック・メモ・スクリーンショット・一回きりのスクリプトは、メインの作業ディレクトリの `temporary/` に絶対パスで書く（worktree の中のものは worktree と一緒に消える）。コミットしない。
 - コミットするのはコード・試験・今の動きを書いた仕様と決定台帳だけ。承認された形は、モックへのリンクでなく形と日付を文書の本文に書く。
 
 ## 決定台帳と分野の仕様
 
-- 人の判断が要る決定だけを `docs/decisions/` に 1 ファイル 1 件で書き、前置きの `enforced_by.reason` に機械で守れない理由を示す。機械で守れる決まりは試験や lint に置く。覆った決定は削除する。旧記録の `docs/adr/` は移行対象。
+- 人の判断が要る決定だけを `docs/decisions/` に 1 ファイル 1 件で書き、前置きの `enforced_by.reason` に機械で守れない理由を示す。機械で守れる決まりは試験や lint に置く。覆った決定は削除する。
 - 現在の仕様は分野ごとに `docs/specs/<分野>.md` 1 本に書く。分野は `docs/decision-areas.json` を参照する。`docs/decision-limits.json` の決定件数と仕様の UTF-8 バイト数は現在値に合わせる。検査で差が出たら表示された値に更新する。
-- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する。取り込みは個々のコミットを残し、squash は使わない。
+- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧 ADR の番号参照は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
 
 ## サーバーの起動と確認
 

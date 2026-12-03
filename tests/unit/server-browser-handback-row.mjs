@@ -19,7 +19,7 @@ import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserC
 import { createChromeControlStore } from '../../web/chrome-control.mjs';
 
 export const name = 'server-browser-handback-row';
-export const title = 'hand_to_user → 人が触ったタブ → ブラウザーの枠の「AI に戻す」（サーバー越し・実の browser-unify）: PC の右の欄の札・スマホのアドレスバーの下の 1 行 → chromeResume → 待ちの決着（偽の Chrome・fake バックエンド。ADR 0296）';
+export const title = 'hand_to_user → 人が触ったタブ → ブラウザーの枠の「AI に戻す」（サーバー越し・実の browser-unify）: PC の右の欄の札・スマホのアドレスバーの下の 1 行 → chromeResume → 待ちの決着（偽の Chrome・fake バックエンド）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (cond, ms = 10000, what = '') => {

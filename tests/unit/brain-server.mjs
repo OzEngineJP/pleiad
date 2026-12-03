@@ -102,7 +102,7 @@ export default async function (t) {
     const onBot = await call('bots.update', { botId: owl.id, pulse: { on: true } });
     t.ok('画面（人）から心拍を入れる。Lynx は止めたまま', onBot.pulse.on === true && (await call('bots.get', { botId: lynx.id })).pulse.on === false);
     const v0 = await view(owl.id);
-    t.ok('brain.view: 流れ・気がかりは空。状態に家のチャンネル（入っている最初のチャンネル）が出る。予算の欄は無い（ADR 0357）', v0.stream.length === 0 && v0.loops.length === 0 && v0.status.on === true && v0.status.home.id === dev.id && v0.status.budget === undefined);
+    t.ok('brain.view: 流れ・気がかりは空。状態に家のチャンネル（入っている最初のチャンネル）が出る。予算の欄は無い', v0.stream.length === 0 && v0.loops.length === 0 && v0.status.on === true && v0.status.home.id === dev.id && v0.status.budget === undefined);
 
     // ---- ② ［今すぐ］の心拍 → 思考の流れ・気がかり
     const human1 = await call('channels.post', { channelId: dev.id, text: '来週の発表の資料、まだ決まっていないんだよね' });

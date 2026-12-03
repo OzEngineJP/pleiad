@@ -231,7 +231,7 @@ export default async function (t) {
     await setLanguage('ja');
 
     // 1. 鍵の理由コードと文言（5 種類 + cell.reason 優先 + mode フォールバック）
-    t.ok('LOCK_REASONS は 8 種類の理由コードを持つ（nolinks は ADR 0336、bundled は ADR 0337 の Antigravity の Skill、devinHooks は ADR 0338 の Hook を渡す場所の Devin）',
+    t.ok('LOCK_REASONS は 8 種類の理由コードを持つ（nolinks・bundled は Antigravity の Skill、devinHooks は Hook を渡す場所の Devin）',
       ['own', 'workspace', 'relay', 'admin', 'linked', 'nolinks', 'bundled', 'devinHooks'].every(k => LOCK_REASONS.has(k)) && LOCK_REASONS.size === 8
       && !lockReasonText('Antigravity', { reason: 'bundled' }).includes('context.lockReason')
       && lockReasonText('Devin', { reason: 'devinHooks' }).includes('Devin') && !lockReasonText('Devin', { reason: 'devinHooks' }).includes('context.lockReason'));

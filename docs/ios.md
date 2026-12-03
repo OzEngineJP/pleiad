@@ -1,17 +1,17 @@
 # iOS の殻と TestFlight
 
-iPhone・iPad（iOS / iPadOS 16 以上）向けの Capacitor の殻は `mobile/ios/App/`。ホスト一覧は Android と同じ `mobile/www`、暗号とループバックの中継は `mobile/ios/remote-core/` を使う（[ADR 0174](adr/0174-ios-capacitor-shell.md)）。通知は対象外（ADR 0086）。
+iPhone・iPad（iOS / iPadOS 16 以上）向けの Capacitor の殻は `mobile/ios/App/`。ホスト一覧は Android と同じ `mobile/www`、暗号とループバックの中継は `mobile/ios/remote-core/` を使う。通知は対象外。
 
 Pleiad Plus のログインと Plus のホストへの接続は Android と同じだけ入っている（`pleiad://auth` + `ASWebAuthenticationSession` + PKCE。`mobile/ios/App/App/` の `PlusStore`・`PlusManager`・`PleiadPlusPlugin`）。
 
 ## モバイルの購入と契約管理
 
-Android と iOS のホスト一覧から開く「Pleiad Plus」では、各ストアでの購入・復元と、購入元ごとの契約管理ができる。[ADR 0380](adr/0380-plus-in-app-billing.md) に従う。
+Android と iOS のホスト一覧から開く「Pleiad Plus」では、各ストアでの購入・復元と、購入元ごとの契約管理ができる。
 
 - **Plus へのログイン・ホストの一覧からの Plus の行・ホストの窓**: Android と同じ。Plus のホストは QR 無しで一覧に並び、初回に開いても確認コードやホスト側の承認は要らない。自分の中継で追加したホストと `hostId` ごとに 1 行にまとめ、経路は `HostRoute` の規則（docs/specs/remote-relay.md）
 - **ホストの窓の中**: PC が Plus にログインしているとホストの画面に Plus のまとまりが並ぶが、モバイルの殻（`shell: 'mobile'`。`web/remote-badge.mjs` の `inMobileShell()`）の中では購入・支払い・アップグレードへの誘導を出さない（Android でも同じ）
 - **アカウントと契約の管理**: アカウントの削除はプロフィールのページから行う。Web で購入済みの契約はアカウントサイトの管理ページを開く。新規購入の入口は各ストアに限る
-- **通知**: iOS は通知の対象外（ADR 0086）なので、通知の線・通知からの `pleiad://open`・通知の入口は Android だけ。Plus の回線と通知の回線を分ける Android の取り決めのうち、通知の側は iOS に無い
+- **通知**: iOS は通知の対象外なので、通知の線・通知からの `pleiad://open`・通知の入口は Android だけ。Plus の回線と通知の回線を分ける Android の取り決めのうち、通知の側は iOS に無い
 
 Windows で確かめられるのは下の `swift test` と `node tests/run.mjs ios-shell`・`mobile-shell`・`mobile-web`（殻と JS の取り決め・画面の分岐の単体試験）。Xcode の型検査・全体のビルド・実機での見え方は macOS CI と TestFlight の確認に委ねる。
 
@@ -50,18 +50,18 @@ node tests/run.mjs mobile-web
 
 ## TestFlight への自動の配布
 
-`main` に iOS に効く変更が入ると、`.github/workflows/ios-testflight.yml`（Actions の **iOS TestFlight**）が署名した archive を TestFlight へ上げる。Actions の画面から手動でも起こせる（`main` の上だけ）。Android の Play の内部テストへの自動の配布と同じ考え方（[ADR 0258](adr/0258-mobile-store-upload-on-main.md)）。
+`main` に iOS に効く変更が入ると、`.github/workflows/ios-testflight.yml`（Actions の **iOS TestFlight**）が署名した archive を TestFlight へ上げる。Actions の画面から手動でも起こせる（`main` の上だけ）。Android の Play の内部テストへの自動の配布と同じ考え方。
 
 - **いつ動くか**: `main` への push のうち、`mobile/ios/**`（`App/AppTests/**`・`remote-core/Tests/**` の試験だけの変更は除く）・`mobile/www/**`・`mobile/capacitor.config.json`・`mobile/package.json`・`mobile/package-lock.json`・上げる道具（`mobile/scripts/ios-testflight.sh`・`mobile/scripts/asc-build.mjs`・ワークフロー自身）に変更があるとき。PR からは上げない。
 - **流れ**: `ios-app.yml` の試験（シミュレーターのビルドと Keychain の試験。`workflow_call` で呼ぶ）→ Secrets の確かめ（足りなければ名前を出して止まる）→ 版の決定 → App Store Connect の確かめ（`asc-build.mjs`。アプリがあり、同じビルド番号がまだ無いこと）→ `npm ci`・`cap sync ios` → 署名した archive を `xcodebuild -exportArchive` で上げる（`ios-testflight.sh`）→ 「テスト内容」を書き（`asc-build.mjs --whats-new`）、上げたコミットに `ios-v<版>-<ビルド>` のタグを付けて push する。実行は 1 つずつ順に走る。
 - **版**: ビルド番号（`CFBundleVersion`）は Android の `versionCode` と同じ `git rev-list --count HEAD`、版（`CFBundleShortVersionString`）は `mobile/package.json` の `version`（Android の `versionName` の頭と同じ）。同じビルド番号が App Store Connect にもうあれば、ビルドせずに正常終了する（同じコミットのやり直しで二重に上げない。その場合「テスト内容」とタグも書かない）。
-- **`ios-v*` のタグ**: 上げたコミットには `ios-v<版>-<ビルド>`（例 `ios-v0.2.0-2663`）の軽いタグを付けて push する（upload ジョブにだけ `contents: write`）。次のビルドの「テスト内容」に載せる変更の基点（前に出した版の印）に使う（[ADR 0272](adr/0272-mobile-release-notes-from-tags.md)）。Android の `android-v*` やデスクトップの `v*` のタグとは別の接頭辞なので、どちらの検索にも当たらない。push に失敗してもビルド自体は上がっているので、止めずに警告だけ出す。
+- **`ios-v*` のタグ**: 上げたコミットには `ios-v<版>-<ビルド>`（例 `ios-v0.2.0-2663`）の軽いタグを付けて push する（upload ジョブにだけ `contents: write`）。次のビルドの「テスト内容」に載せる変更の基点（前に出した版の印）に使う。Android の `android-v*` やデスクトップの `v*` のタグとは別の接頭辞なので、どちらの検索にも当たらない。push に失敗してもビルド自体は上がっているので、止めずに警告だけ出す。
 - **「テスト内容」（What to Test）**: `scripts/mobile-release-notes.mjs` が、前の `ios-v*` のタグから今のコミットまでの iOS に効く変更（上の paths と同じ範囲・マージは除く）のコミットの題を並べたものを、`asc-build.mjs --whats-new` が App Store Connect の `betaBuildLocalizations`（locale `ja`、4000 文字まで）へ書く。ビルドが API に見えるまで待ってから書く。前のタグが無い・変更が無いときは書かない。書き込みに失敗（API に届かない・ビルドが見えない）しても警告だけでリリースを止めない。
 - **版を上げるとき**: App Store で公開した版（例 `0.1.0`）には、後からビルドを足せない（Apple が拒む）。審査に出した版が公開されたら、次の変更の前に `mobile/package.json` の `version` を上げる（Android の `versionName` の頭も一緒に変わる）。
 - **秘密の扱い**: 証明書・プロファイル・API キーは実行の間だけ一時の Keychain とランナーの一時領域に復元し、成否にかかわらず消す。Keychain の検索リストは終わったら元に戻す（手元の Mac で流しても利用者の設定を残さない）。プロファイルの Bundle ID が `capacitor.config.json` の `appId` と違えば止まる。
 - **上がった後**: App Store Connect の処理が終わると TestFlight に出る。暗号の輸出コンプライアンスは Info.plist の `ITSAppUsesNonExemptEncryption` = NO で宣言し、ビルドごとの質問を出さない（暗号は HTTPS と、リモートの Noise の計算に使う iOS の CryptoKit の標準の方式〈AES-GCM・ChaChaPoly・Curve25519・SHA-256〉だけで、独自の暗号は使わない。2026-10-23 に利用者が決めた）。独自の暗号や iOS に無い暗号のライブラリを足すときは、この宣言を見直す。内部テスターのグループに自動で配るかは、TestFlight のグループの設定で決める。
 
-Secrets は Environment `release` に置く（[ADR 0214](adr/0214-release-environment-secrets.md)）。秘密ファイルはリポジトリに置かない。
+Secrets は Environment `release` に置く。秘密ファイルはリポジトリに置かない。
 
 ### 作り直すとき
 

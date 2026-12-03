@@ -88,7 +88,7 @@ export default async function (t) {
     const followFrom = c.mark(), followId = 'devin-limit-followup';
     await c.cmd('sendMessage', { sessionId: limitTurn.sessionId, messageId: followId, prompt: 'after cooldown' });
     const queued = (await c.cmd('listMessages', { sessionId: limitTurn.sessionId })).find(x => x.id === followId);
-    t.ok('解除前の次の指示も先回りして止めず、送信待ちの「上限」で保持しない（ADR 0352）', queued?.waiting?.reason !== 'limit', JSON.stringify(queued));
+    t.ok('解除前の次の指示も先回りして止めず、送信待ちの「上限」で保持しない', queued?.waiting?.reason !== 'limit', JSON.stringify(queued));
     await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === limitTurn.sessionId && e.outcome === 'ok', { from: followFrom, ms: 15000 });
     const recovered = await c.cmd('loadSession', { sessionId: limitTurn.sessionId });
     const userTexts = recovered.messages.filter(x => x.role === 'user').map(x => x.text);

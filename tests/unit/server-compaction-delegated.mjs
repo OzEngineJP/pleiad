@@ -5,7 +5,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'server-compaction-delegated';
-export const title = '委譲の子の Claude だけ自動圧縮の窓（固定の部分 + 空き + 33000）を渡す。固定の部分は子自身 → 同じ作業場所・モデル → 直近 → 7 万（ADR 0166）';
+export const title = '委譲の子の Claude だけ自動圧縮の窓（固定の部分 + 空き + 33000）を渡す。固定の部分は子自身 → 同じ作業場所・モデル → 直近 → 7 万';
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 const VARIABLE = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
 

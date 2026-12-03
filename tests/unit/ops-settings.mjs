@@ -77,7 +77,7 @@ export default async function (t) {
   for (const s of settings) {
     for (const risk of s.riskOf ? [s.risk, 'guarded'] : [s.risk]) {
       const got = Object.fromEntries(Object.entries(principals).map(([who, p]) => [who, decide({ by: p.by, sessionId: p.sessionId, mode: p.mode }, risk).decision]));
-      t.ok(`判定表 ${s.key}（${risk}）: 主体ごとの判定が ADR 0082 の表どおり`, JSON.stringify(got) === JSON.stringify(expected[risk]), JSON.stringify(got));
+      t.ok(`判定表 ${s.key}（${risk}）: 主体ごとの判定が の表どおり`, JSON.stringify(got) === JSON.stringify(expected[risk]), JSON.stringify(got));
     }
   }
   t.ok('危険度の内訳: human-only は承認モードの既定、既定のアカウント、bot の全体スイッチ。guarded は許可の一覧以外の「全体の構成」',

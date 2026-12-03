@@ -282,7 +282,7 @@ export default async function (t) {
   {
     const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'off' }, packaged: true });
     calls.screen.emit('display-added'); calls.screen.emit('display-removed'); calls.screen.emit('display-metrics-changed');
-    t.ok('画面の構成が変わったら（display-added・display-removed・display-metrics-changed）、隠しているエージェントの Chrome の窓を置き直す（chromeOs.reconceal。ADR 0154）', calls.reconceals === 3, String(calls.reconceals));
+    t.ok('画面の構成が変わったら（display-added・display-removed・display-metrics-changed）、隠しているエージェントの Chrome の窓を置き直す（chromeOs.reconceal）', calls.reconceals === 3, String(calls.reconceals));
     // ピルはモニターの上端より上に出さない（最大化した窓の上端は見えない枠の分だけ画面の外）。その判定に electron の screen が要る
     t.ok('Chrome のピルに electron の screen を渡す（無いと最大化した窓でピルが画面の上にはみ出る）', calls.chromePillOptions?.electron?.screen === calls.screen);
   }
@@ -291,7 +291,7 @@ export default async function (t) {
     const { app, calls } = await start({ env: { AGENT_HOST_HANDOVER: 'off' }, packaged: true });
     t.ok('前提: 起動しただけでは片付けない', calls.closeAlls === undefined);
     app.emit('will-quit');
-    t.ok('will-quit で、隠しているエージェントの Chrome の窓を片付ける（chromeOs.closeAllAgents。ADR 0154）', calls.closeAlls === 1, String(calls.closeAlls));
+    t.ok('will-quit で、隠しているエージェントの Chrome の窓を片付ける（chromeOs.closeAllAgents）', calls.closeAlls === 1, String(calls.closeAlls));
     app.exit(0);
     t.ok('will-quit を通らない app.exit（再起動・致命的な終了）でも片付ける', calls.closeAlls === 2, String(calls.closeAlls));
     calls.failCloseAll = true;
