@@ -1,9 +1,10 @@
 import { createPortal } from 'react-dom';
-import type { createRoot as createReactRoot } from 'react-dom/client';
+import type { ReactNode } from 'react';
 
 type LinkStatusData = { label: string; url: string; bottom?: number };
+type LinkStatusRoot = { render: (node: ReactNode) => void; unmount: () => void };
 
-export function mountLinkStatus(root: ReturnType<typeof createReactRoot>, host: HTMLElement) {
+export function mountLinkStatus(root: LinkStatusRoot, host: HTMLElement) {
   let current: LinkStatusData | null = null;
   let visible = false;
 
