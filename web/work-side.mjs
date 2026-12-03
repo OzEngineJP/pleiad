@@ -177,16 +177,34 @@ export function createClientWorkSupport(dependencies) {
    * 走っているターンが抱えているもの（Claude のバックグラウンドのコマンド）。
    * ターンの中のサブエージェントは会話を読む専用の行が別にあるので、ここでは重ねない。
    */
-  function backgroundHere() {
-    const rows = (dependencies.state.work.background ?? []).filter(dependencies.belongsHere)
-      .flatMap((entry) => (entry.tasks ?? []).map((task) => ({ task, entry })));
-    for (const turn of (dependencies.state.work.turns ?? []).filter(dependencies.belongsHere)) {
+  /**
+   * scope なしは今の Chats の会話の分。scope 付き（Channels のスレッド）は、scope の会話（bot の会話）と、そこから委譲した子の会話の分。
+   * scope 付きの行には owner（根の会話 = bot）を付け、一覧はその bot の見出しの下に出す。
+   */
+  function backgroundHere(scope = null) {
+    const ownerOf = scope ? sessionOwners(scope) : null;
+    const mine = scope ? (x) => ownerOf.has(x.sessionId) : dependencies.belongsHere;
+    const ownerFor = (sessionId) => (scope ? { owner: ownerOf.get(sessionId) } : {});
+    const rows = (dependencies.state.work.background ?? []).filter(mine)
+      .flatMap((entry) => (entry.tasks ?? []).map((task) => ({ task, entry, ...ownerFor(entry.sessionId) })));
+    for (const turn of (dependencies.state.work.turns ?? []).filter(mine)) {
       for (const task of turn.background ?? []) {
         if (task.kind === "agent") continue;
-        rows.push({ task, entry: { sessionId: turn.sessionId, backend: turn.backend } });
+        rows.push({ task, entry: { sessionId: turn.sessionId, backend: turn.backend }, ...ownerFor(turn.sessionId) });
       }
     }
     return rows;
+  }
+
+  /** scope の会話（根）と、そこから委譲した子孫の会話 → 根の会話。子の会話の裏のコマンドも、根の bot に寄せるため */
+  function sessionOwners(scope) {
+    const owners = new Map();
+    const roots = [...scope.sessions()];
+    for (const root of roots) owners.set(root, root);
+    for (const root of roots) {
+      for (const { task } of taskTree(dependencies.allTasks(), root)) if (task.sessionId && !owners.has(task.sessionId)) owners.set(task.sessionId, root);
+    }
+    return owners;
   }
 
   const timeOf = (v) => (v ? new Date(v).getTime() || 0 : 0);
@@ -245,7 +263,7 @@ export function createClientWorkSupport(dependencies) {
       tasks: dependencies.allTasks(),
       subagents: (dependencies.state.work.subagents ?? []).filter(agent => agent.sessionId || (!scope && dependencies.belongsHere(agent))),
       past: [...bg.history.values()],
-      commands: scope ? [] : backgroundHere().map(({ task, entry }) => ({ task, entry, kindLabel: KIND_SUB[task.kind] ?? KIND_SUB.other })),
+      commands: backgroundHere(scope).map(({ task, entry, owner }) => ({ task, entry, owner, kindLabel: KIND_SUB[task.kind] ?? KIND_SUB.other })),
       extra: bg.extra.values(),
       scoped: Boolean(scope),
       backend: dependencies.activeBackendId(),

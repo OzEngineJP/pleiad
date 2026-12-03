@@ -92,14 +92,13 @@ export function backgroundSummary(items, maxVisible = 3) {
 }
 
 /**
- * Channels のスレッドの一覧: エージェントの項目を、親（根）の会話ごと（= bot ごと）に分ける。会話の出てくる順・中の順は items のまま。
- * 子孫は根と同じグループ（item.owner は client.mjs の backgroundItems が根の会話を入れる）
+ * Channels のスレッドの一覧: 項目を、親（根）の会話ごと（= bot ごと）に分ける。種類（エージェント・裏のコマンド）では選ばない。
+ * 会話の出てくる順・中の順は items のまま。子孫は根と同じグループ（item.owner は workItems が根の会話を入れる）
  * @returns {Map<string|null, object[]>}
  */
 export function groupByOwner(items) {
   const groups = new Map();
   for (const item of items) {
-    if (item.group !== 'agent') continue;
     (groups.get(item.owner ?? null) ?? groups.set(item.owner ?? null, []).get(item.owner ?? null)).push(item);
   }
   return groups;
@@ -246,9 +245,10 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
       }
     }
   }
-  if (!scoped) for (const { task, entry, kindLabel } of commands) items.push({
+  // 裏のコマンドは、呼び手が対象の会話の分だけを渡す（scoped かどうかでは捨てない）。owner はその根（bot）の会話
+  for (const { task, entry, kindLabel, owner } of commands) items.push({
     key: `c:${entry.sessionId}:${task.id}`, group: 'command', title: task.label || task.id,
-    kindLabel, status: 'running', live: true, startedAt: task.startedAtMs, task, entry,
+    kindLabel, status: 'running', live: true, startedAt: task.startedAtMs, task, entry, ...(owner ? { owner } : {}),
   });
   for (const item of extra) if (!scoped || roots.includes(item.parentId)) items.push(item);
   const top = [], children = new Map(), ordered = [], seen = new Set();
@@ -266,6 +266,6 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
     for (const child of children.get(item.childId) ?? []) add(child, owner);
   }
   top.sort((a, b) => Number(!a.live) - Number(!b.live) || timeValue(b.startedAt) - timeValue(a.startedAt));
-  for (const item of top) add(item, item.parentSessionId ?? item.parentId ?? null);
+  for (const item of top) add(item, item.group === 'command' ? item.owner ?? null : item.parentSessionId ?? item.parentId ?? null);
   return ordered;
 }
