@@ -38,7 +38,15 @@ function oracle(entry) {
     const targets = [baseTip?.ok ? baseTip.out : null, rootHead.ok ? rootHead.out : null].filter(Boolean);
     const ancestors = targets.map(target => probe(entry.root, 'merge-base', '--is-ancestor', tip, target).code);   // 0 祖先 / 1 違う / それ以外は失敗
     merged = ancestors.some(code => code === 0);
-    verified = Boolean(rootHead.ok && (!entry.baseBranch || baseTip?.ok)) && ancestors.every(code => code === 1);
+    if (!merged) {
+      // 今の本体は、祖先でなくても同じパッチが取り込み先にあれば取り込み済みにする（cherry-pick・rebase）
+      merged = targets.some(target => {
+        const cherry = probe(entry.root, 'cherry', target, tip, entry.base);
+        return cherry.ok && cherry.out.split('\n').filter(Boolean).every(line => line.startsWith('- '));
+      });
+    }
+    verified = !merged && targets.length > 0 && ancestors.every(code => code === 1)
+      && targets.every(target => probe(entry.root, 'cherry', target, tip, entry.base).ok);
   }
   const kind = dirty === 0 && ahead === 0 ? 'empty' : dirty === 0 && merged ? 'merged' : 'unmerged';
   return { dirty, ahead, merged, verified, kind };
@@ -130,7 +138,7 @@ export default async function (t) {
     const spawns = () => git.gitSpawnCount();
     let mark = spawns(), stat = wts.stats();
     const r1 = await wts.settle(u.id, { auto: true });
-    t.ok('未取り込みの最初の回: 1 本の rev-list で残す', r1.action === 'kept' && wts.stats().leanKept - stat.leanKept === 1 && spawns() - mark === 1, JSON.stringify({ r1, spawns: spawns() - mark, stats: wts.stats() }));
+    t.ok('未取り込みの最初の回: rev-list と cherry の 2 本で残す', r1.action === 'kept' && wts.stats().leanKept - stat.leanKept === 1 && spawns() - mark === 2, JSON.stringify({ r1, spawns: spawns() - mark, stats: wts.stats() }));
     mark = spawns(); stat = wts.stats();
     const r2 = await wts.settle(u.id, { auto: true });
     t.ok('次の回: 何も変わっていなければ git を起こさない（retainedHit）', r2.action === 'kept' && spawns() - mark === 0 && wts.stats().retainedHit - stat.retainedHit === 1, JSON.stringify({ spawns: spawns() - mark, stats: wts.stats() }));
@@ -141,11 +149,11 @@ export default async function (t) {
     mark = spawns(); stat = wts.stats();
     const r3 = await wts.settle(u.id, { auto: true });
     t.ok('エージェントの git add・git status（index の書き換え）で省略は外れない', r3.action === 'kept' && spawns() - mark === 0 && wts.stats().retainedHit - stat.retainedHit === 1, JSON.stringify({ spawns: spawns() - mark, stats: wts.stats() }));
-    // 取り込み先が進んだ → 1 本の rev-list で済ませ、その次はまた 0 本
+    // 取り込み先が進んだ → rev-list と cherry の 2 本で済ませ、その次はまた 0 本
     await mainCommit('moved-u.txt');
     mark = spawns(); stat = wts.stats();
     const r4 = await wts.settle(u.id, { auto: true });
-    t.ok('取り込み先のブランチが進んだ回: 全部の点検に進まず 1 本で残す', r4.action === 'kept' && spawns() - mark === 1 && wts.stats().leanKept - stat.leanKept === 1 && wts.stats().inspected === stat.inspected, JSON.stringify({ spawns: spawns() - mark, stats: wts.stats() }));
+    t.ok('取り込み先のブランチが進んだ回: 全部の点検に進まず 2 本で残す', r4.action === 'kept' && spawns() - mark === 2 && wts.stats().leanKept - stat.leanKept === 1 && wts.stats().inspected === stat.inspected, JSON.stringify({ spawns: spawns() - mark, stats: wts.stats() }));
     mark = spawns();
     await wts.settle(u.id, { auto: true });
     t.ok('その次の回は 0 本', spawns() - mark === 0);
@@ -242,7 +250,7 @@ export default async function (t) {
       const STATUS_ALL = [{ sub: 'status', exit: 1 }];
       const REVLIST_ALL = [{ sub: 'rev-list', exit: 1 }];
       const REVLIST_NOT = [{ sub: 'rev-list', re: ' --not ', exit: 1 }];
-      const REVLIST_NOT_AND_MERGEBASE = [...REVLIST_NOT, { sub: 'merge-base', exit: 128 }];
+      const REVLIST_NOT_AND_MERGEBASE = [...REVLIST_NOT, { sub: 'merge-base', exit: 128 }, { sub: 'cherry', exit: 128 }];
 
       // status（未追跡あり）だけが失敗: 未追跡なしの status に落ちる → degraded → unknown
       const f1 = await mergedEntry('lean-fail-status-normal');

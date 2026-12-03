@@ -382,7 +382,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
         group(t('git.uncommitted'), detail.uncommitted.files, 'u')].filter(g => g.files.length > 0) : [];
       const restriction = w.kind === 'busy' ? (w.who ? t('git.wtBusyBy', { who:w.who }) : t('git.wtBusyAnon')) : w.kind === 'plain' ? t('git.wtReadOnly') : '';
       return { ...row, note, groups, clean:Boolean(hasChanges && !groups.length), restriction,
-        actions:w.kind === 'left' && w.leftover ? leftovers.actions(w.leftover) : undefined };
+        actions:w.leftover ? leftovers.actions(w.leftover) : undefined };
     });
     return { rows, failed:Boolean(!rows && st.wtFailed), partial:st.wt?.partial === true, onToggle:toggleWorktree, translate:t };
   }

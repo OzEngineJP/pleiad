@@ -1,0 +1,109 @@
+// 委譲 worktree の片付けの改修（core/worktrees.mjs。ADR 0089 改訂）:
+// cherry-pick・rebase で同じパッチが取り込まれたものを消す・`+` があれば残す・無視された生成物を守る・リンクを外せなければ消さない。
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createWorktrees } from '../../core/worktrees.mjs';
+import { branchTip } from '../../core/git-worktree.mjs';
+
+export const name = 'worktrees-cleanup';
+export const title = 'worktree の片付け: cherry の取り込み判定・生成物を残す・リンクを外せなければ消さない（一時リポジトリ）';
+
+const sh = (cwd, ...args) => {
+  try { return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
+  catch (e) { throw new Error(`git ${args.join(' ')}: ${e.stderr || e.message}`); }
+};
+const exists = (p) => fs.stat(p).then(() => true, () => false);
+const slash = (p) => p.replaceAll('\\', '/');
+
+export default async function (t) {
+  const scratch = slash(await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-wtc-'))));
+  try {
+    const repo = `${scratch}/repo`;
+    await fs.mkdir(repo, { recursive: true });
+    sh(repo, 'init', '-q', '-b', 'main');
+    await fs.writeFile(`${repo}/.gitignore`, 'node_modules/\ndist/\n.vite/\ntemporary/\n');
+    await fs.writeFile(`${repo}/a.txt`, 'a\n');
+    sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'init');
+
+    let failUnlink = false;
+    const io = { ...fs,
+      unlink: async (p) => { if (failUnlink) throw Object.assign(new Error('injected unlink'), { code: 'EPERM' }); return fs.unlink(p); },
+      rmdir: async (p) => { if (failUnlink) throw Object.assign(new Error('injected rmdir'), { code: 'EPERM' }); return fs.rmdir(p); },
+    };
+    const wts = createWorktrees({ dataDir: `${scratch}/data`, graceMs: 0, retryMs: [1], backoffMs: [1, 1], sleep: async () => {}, io });
+    const made = async (id) => (await wts.create({ cwd: repo, sessionId: id })).entry;
+    const commitIn = async (entry, file, text = `${file}\n`) => {
+      await fs.writeFile(`${entry.path}/${file}`, text);
+      sh(entry.path, 'add', '-A'); sh(entry.path, 'commit', '-q', '-m', file);
+      return sh(entry.path, 'rev-parse', 'HEAD');
+    };
+
+    // ---- cherry: 同じパッチが取り込み先にあれば消す
+    const picked = await made('picked');
+    const pickedTip = await commitIn(picked, 'picked.txt');
+    await fs.writeFile(`${repo}/main-before-pick.txt`, 'main\n');
+    sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'main-before-pick');
+    sh(repo, 'cherry-pick', pickedTip);
+    const beforePicked = await wts.inspect(await wts.get(picked.id));
+    const rp = await wts.settle(picked.id);
+    t.ok('cherry ですべて `-`: 同じパッチは取り込み済みとして消える（フォルダー・ブランチ・台帳）',
+      rp.action === 'removed' && rp.kind === 'merged' && !(await exists(picked.path)) && !(await wts.get(picked.id)) && !(await branchTip(repo, picked.branch)), JSON.stringify(rp));
+    t.ok('cherry で確かめた先頭は、照合の記録に残る先頭と同じ', beforePicked.patch?.tip === pickedTip && beforePicked.patch?.base === picked.base, JSON.stringify(beforePicked.patch));
+
+    // ---- cherry: `+` があれば残す
+    const plus = await made('plus');
+    await commitIn(plus, 'plus.txt');
+    const rplus = await wts.settle(plus.id);
+    t.ok('cherry に `+` がある: 未取り込みのまま残す', rplus.action === 'kept' && rplus.kind === 'unmerged' && await exists(plus.path), JSON.stringify(rplus));
+    sh(repo, 'cherry-pick', sh(plus.path, 'rev-parse', 'HEAD'));
+    const rplus2 = await wts.settle(plus.id);
+    t.ok('あとから同じパッチが入れば消える（lean の残す判定でも cherry を確かめる）', rplus2.action === 'removed' && !(await exists(plus.path)), JSON.stringify(rplus2));
+
+    // ---- cherry: ベースが取り込み先から辿れなくても、パッチで判定する
+    const rebased = await made('rebased');
+    const rebasedTip = await commitIn(rebased, 'rebased.txt');
+    const baseTree = sh(repo, 'rev-parse', `${rebased.base}^{tree}`);
+    const newRoot = sh(repo, 'commit-tree', baseTree, '-m', 'recreated root');
+    sh(repo, 'checkout', '-q', '--orphan', 'recreated-main', newRoot);
+    sh(repo, 'reset', '-q', '--hard', newRoot);
+    sh(repo, 'cherry-pick', rebasedTip);
+    sh(repo, 'branch', '-q', '-f', 'main', 'HEAD');
+    sh(repo, 'checkout', '-q', 'main');
+    const rr = await wts.settle(rebased.id);
+    t.ok('cherry: ベースが取り込み先から辿れなくても、同じパッチなら消える', rr.action === 'removed' && rr.kind === 'merged' && !(await exists(rebased.path)), JSON.stringify(rr));
+
+    // ---- 無視された生成物: temporary/ の下は残し、release-notes.md だけは消してよい
+    const art = await made('artifacts');
+    await fs.mkdir(`${art.path}/temporary`, { recursive: true });
+    await fs.writeFile(`${art.path}/temporary/note.txt`, 'keep me\n');
+    const ra = await wts.settle(art.id);
+    const artEntry = await wts.get(art.id);
+    t.ok('生成物あり: 無視された temporary/ のファイルがあるものは残し、理由を台帳に残す',
+      ra.action === 'kept' && ra.kind === 'artifacts' && await exists(`${art.path}/temporary/note.txt`) && artEntry.holdReason === 'artifacts', JSON.stringify(ra));
+    await fs.rm(`${art.path}/temporary/note.txt`);
+    await fs.writeFile(`${art.path}/temporary/release-notes.md`, 'notes\n');
+    await fs.mkdir(`${art.path}/dist`, { recursive: true });
+    await fs.writeFile(`${art.path}/dist/out.js`, 'built\n');
+    const rrnotes = await wts.settle(art.id);
+    t.ok('release-notes.md とビルド生成物だけなら消える', rrnotes.action === 'removed' && !(await exists(art.path)), JSON.stringify(rrnotes));
+
+    // ---- リンクを外せない: 通常の削除ではフォルダー・ブランチ・台帳を残し、理由を残す。直ればやり直せる
+    const linked = await made('links');
+    const shared = `${scratch}/shared-node-modules`;
+    await fs.mkdir(shared, { recursive: true });
+    await fs.writeFile(`${shared}/keep.txt`, 'keep\n');
+    await fs.symlink(shared, `${linked.path}/node_modules`, 'junction');
+    failUnlink = true;
+    const rl = await wts.settle(linked.id);
+    const left = await wts.get(linked.id);
+    t.ok('リンクを外せない: 消さず、ブランチとフォルダーとリンク先が残り、理由が台帳に入る',
+      rl.action === 'failed' && rl.why === 'links' && await exists(linked.path) && await exists(`${shared}/keep.txt`) && (await branchTip(repo, linked.branch)) != null && left.removeWhy === 'links' && /unlink/.test(left.lastError ?? ''), JSON.stringify(rl));
+    failUnlink = false;
+    const retry = await wts.settle(linked.id);
+    t.ok('リンクの失敗は「もう一度試す」の本体（settle）で再開できる', retry.action === 'removed' && !(await exists(linked.path)) && await exists(`${shared}/keep.txt`), JSON.stringify(retry));
+  } finally {
+    await fs.rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
+  }
+}

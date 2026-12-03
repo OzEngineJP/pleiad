@@ -29,6 +29,7 @@ export function connectGit({ bodySlot, toolbarSlot, branchSlot, onHeader, onRead
       ask:row => hostAction('ask', { row }),
       unask:ask => hostAction('unask', { ask }),
       archive:row => hostAction('archive', { row }),
+      discard:row => hostAction('discard', { row }),
       restore:(row, ref) => hostAction('restore', { row, ref }),
     },
     preview:{

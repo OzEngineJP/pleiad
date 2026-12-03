@@ -64,6 +64,7 @@ export function createSideToolOperations({ request, deviceOperating }) {
       split: ({ sessionId, cwd }) => request('worktreeSplit', { ...(sessionId ? { sessionId } : {}), cwd }),
       keep: (id, kept) => request('worktreeKeep', { id, kept }),
       archive: (row) => request('worktreeArchive', { id: row.id }),
+      discard: (row) => request('worktreeDiscard', { id: row.id }),
       restore: (sessionId, ref) => request('worktreeRestore', { ...(sessionId ? { sessionId } : {}), ref }),
     },
   };
@@ -111,6 +112,7 @@ export function createPageRequestHandler({
         if (action === 'ask' && row && knownSession(row.mergeSessionId)) return worktrees.ask(row);
         if (action === 'unask' && knownSession(ask?.sessionId) && typeof ask.messageId === 'string') return worktrees.unask(ask);
         if (action === 'archive' && typeof row?.id === 'string') return worktrees.archive(row);
+        if (action === 'discard' && typeof row?.id === 'string') return worktrees.discard(row);
         if (action === 'restore' && row && (ref == null || typeof ref === 'string')) return worktrees.restore(row, ref, sessionId);
         throw new Error('unavailable');
       }

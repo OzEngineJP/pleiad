@@ -109,7 +109,7 @@ export function askText(row) {
  * @param {(row:object, ref:string) => Promise<boolean>} o.restore 退避から作業場所を作り直す
  * @param {() => void} o.changed 状態が変わったので、パネルを描き直してほしい
  */
-export function createLeftovers({ keep, ask, unask, archive, restore, changed }) {
+export function createLeftovers({ keep, ask, unask, archive, restore, discard, changed }) {
   const stateOf = new Map();
   const pending = new Map();
   async function run(row, operation) {
@@ -125,7 +125,9 @@ export function createLeftovers({ keep, ask, unask, archive, restore, changed })
   }
 
   // i18n-dynamic: worktree.left.fail.
-  const failText = (why) => t(`worktree.left.fail.${['busy', 'links', 'changed', 'archive', 'unowned', 'attached'].includes(why) ? why : 'other'}`);
+  const failText = (why) => t(`worktree.left.fail.${['busy', 'links', 'changed', 'archive', 'unowned', 'attached', 'artifacts', 'unknown'].includes(why) ? why : 'other'}`);
+  // i18n-dynamic: worktree.left.reason.
+  const reasonText = (row) => row.reason ? t(`worktree.left.reason.${row.reason}`) : '';
 
   const idle = { kind: 'idle', message: '' };
   const kept = () => ({ kind: 'keep', message: t('worktree.left.kept'), undo: t('worktree.left.keptUndo') });
@@ -134,7 +136,12 @@ export function createLeftovers({ keep, ask, unask, archive, restore, changed })
     const current = stateOf.get(row.id) ?? (row.kept ? kept() : idle);
     const busy = pending.has(row.id);
     if (current.kind === 'idle' || current.kind === 'fail') return {
-      ...current, busy, canAsk: Boolean(row.mergeSessionId),
+      ...current, busy, canAsk: Boolean(row.mergeSessionId), reason: reasonText(row), canRetry: Boolean(row.canRetry && discard),
+      retry: row.canRetry && discard ? () => run(row, async () => {
+        const result = await discard(row).catch(() => null);
+        if (result?.action === 'removed') return { kind: 'idle', message: t('worktree.left.retried') };
+        return failed(result?.why ?? result?.kind);
+      }) : undefined,
       ask: () => run(row, async () => {
         const sent = await ask(row).catch(error => ({ error: error?.message ?? String(error) }));
         if (sent?.title != null) return { kind: 'ask', message: t('worktree.left.asked', { title: sent.title || t('worktree.whoAnother') }), undo: t('worktree.left.askedUndo'), sent };
@@ -148,7 +155,7 @@ export function createLeftovers({ keep, ask, unask, archive, restore, changed })
       keep: () => run(row, async () => (await keep(row.id, true).catch(() => false)) === false ? failed() : kept()),
     };
     return {
-      ...current, busy,
+      ...current, busy, reason: reasonText(row),
       undoAction: current.undo ? () => run(row, async () => {
         if (current.kind === 'keep') {
           return (await keep(row.id, false).catch(() => false)) === false ? { ...current, error: failText() } : idle;

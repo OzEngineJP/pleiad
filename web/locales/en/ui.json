@@ -1182,6 +1182,18 @@
       "archived": "Archived and removed.",
       "archivedUndo": "Restore",
       "restoreFailed": "Could not restore it.",
+      "retry": "Try again",
+      "retried": "Removed.",
+      "reason": {
+        "unmerged": "Not merged yet.",
+        "busy": "Something is using it.",
+        "artifacts": "Non-disposable artifacts are present.",
+        "links": "The links inside cannot be unlinked.",
+        "failed": "Removal failed.",
+        "stopped": "Automatic retries have stopped.",
+        "kept": "Marked to keep.",
+        "unknown": "Its state cannot be checked."
+      },
       "fail": {
         "busy": "Something is using it, so it was not removed.",
         "links": "The links inside could not be unlinked, so it was not removed.",
@@ -1189,6 +1201,8 @@
         "archive": "The archive could not be made, so it was not removed.",
         "unowned": "Pleiad did not create it, so it was not removed.",
         "attached": "A conversation is using it, so it was not removed.",
+        "artifacts": "Non-disposable artifacts are present, so it was not removed.",
+        "unknown": "Its state cannot be checked, so it was not removed.",
         "other": "It could not be removed."
       }
     },

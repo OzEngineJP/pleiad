@@ -58,6 +58,22 @@ export const REMOVE_BACKOFF_MS = [5 * 60_000, 60 * 60_000, 6 * 60 * 60_000, 24 *
 export const archiveStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
 /**
+ * 無視されたファイルのうち、消しても利用者の成果物にならないものか。
+ * 依存（node_modules）とビルドの生成物だけ。temporary/ の下は利用者のメモや検証の出力が入るので残し、
+ * リリースの作業が毎回作り直す temporary/release-notes.md だけ例外にする（ADR 0089 改訂）。
+ */
+export const disposableIgnoredFile = (file) => {
+  const p = slash(file).replace(/^\/+/, '');
+  if (p === 'temporary/release-notes.md') return true;
+  const parts = p.split('/').filter(Boolean);
+  if (parts.includes('node_modules')) return true;
+  if (['dist', '.vite', 'out', 'dist-desktop', '_site', 'output', '.playwright-cli'].includes(parts[0])) return true;
+  return p === 'web/generated' || p.startsWith('web/generated/');
+};
+/** 自動で消せない無視された生成物（調べたパスをそのまま返す） */
+export const blockedIgnoredFiles = (files) => (files ?? []).filter((file) => !disposableIgnoredFile(file));
+
+/**
  * dir の中の ReparsePoint（Windows のジャンクション・シンボリックリンク。ほかは symlink）を全部列挙する。リンクの先は辿らない。
  * 列挙は dir の中だけ。読めないフォルダーがあれば ok: false（外せないまま消さない）
  */
@@ -241,7 +257,13 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    * フォルダーが残ったら（また掴まれた）台帳に leftover の印を付け、次の settle・sweep で消し直す
    */
   async function cleanupLeftovers(entry, container) {
-    await unlinkAll(entry.path, { io }).catch(() => {});
+    const links = await unlinkAll(entry.path, { io });
+    if (!links.ok) {
+      // リンクが残る再帰削除は、Windows のジャンクションの先まで消えうる。ブランチ・台帳も動かさず止める
+      await setState(entry.id, 'ready', { leftover: 'folder', removeWhy: 'links', lastError: String(links.error).slice(0, 300), ...failedMark(entry) });
+      await writeLog({ ev: 'remove-failed', id: entry.id, why: 'links', error: links.error });
+      return { action: 'failed', why: 'links', error: links.error };
+    }
     await io.rm(entry.path, { recursive: true, force: true }).catch(() => {});
     if (await exists(entry.path)) {
       await finishRemoval(entry, container, { keepEntry: true });
@@ -309,21 +331,26 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     } finally { busyIds.delete(id); }
   }
 
-  /** 作成の途中で落ちた・失敗したものを、何も残さず戻す（フォルダー・登録・ブランチ・台帳） */
+  /** 作成の途中で落ちた・失敗したものを、何も残さず戻す（フォルダー・登録・ブランチ・台帳）。リンクを外せなければ消さず、理由を台帳に残す */
   async function rollbackCreating(entry) {
     if (owned(entry)) {
-      const removed = await wt.worktreeRemove(entry.root, entry.path);
-      if (!removed.ok && await exists(entry.path)) {
-        // 作ったばかりのチェックアウトの途中。中は git が書いたものだけなので、リンクを外してから消す
+      if (await exists(entry.path)) {
         const links = await unlinkAll(entry.path, { io });
-        if (links.ok) await io.rm(entry.path, { recursive: true, force: true }).catch(() => {});
+        if (!links.ok) {
+          await setState(entry.id, 'ready', { removeWhy: 'links', lastError: String(links.error).slice(0, 300), ...failedMark(entry) });
+          await writeLog({ ev: 'remove-failed', id: entry.id, why: 'links', error: links.error, during: 'create-rollback' });
+          return { ok: false, why: 'links', error: links.error };
+        }
       }
+      const removed = await wt.worktreeRemove(entry.root, entry.path);
+      if (!removed.ok && await exists(entry.path)) await io.rm(entry.path, { recursive: true, force: true }).catch(() => {});
       await wt.worktreePrune(entry.root);
       const tip = await wt.branchTip(entry.root, entry.branch);
       if (tip === entry.base && !await wt.branchDelete(entry.root, entry.branch)) await wt.branchDeleteContained(entry.root, entry.branch, tip, tip);
     }
     await mutate((all) => { delete all[entry.id]; });
     await io.rmdir(path.dirname(entry.path)).catch(() => {});
+    return { ok: true };
   }
 
   // ---------------------------------------------------------------- 状態
@@ -370,12 +397,24 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       const tip = /^ref: (refs\/heads\/.+)$/.exec(head)?.[1] ?? (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head) ? head : null);
       // tip のコミット（ブランチの loose ref か、切り離しの hash）。packed-refs の中なら null（ここでは読まない）
       const tipCommit = (tip?.startsWith('refs/heads/') ? tips[refFiles.indexOf(tip)] : tip)?.trim() ?? null;
-      return { key: JSON.stringify([child, root, ...heads, ...tips, ...fileStamps]), tip, commit: tipCommit && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(tipCommit) ? tipCommit : null };
+      const rootHeadText = heads[1].trim();
+      return { key: JSON.stringify([child, root, ...heads, ...tips, ...fileStamps]), tip, commit: tipCommit && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(tipCommit) ? tipCommit : null,
+        rootHead: /^ref: (refs\/heads\/.+)$/.exec(rootHeadText)?.[1] ?? rootHeadText };
     } catch { return null; }
   }
 
   /** 未取り込みの確かめに使う、取り込み先のコミット・ブランチ（ベースのコミット・ベースのブランチの先頭・ルートの今の HEAD） */
   const mergeSources = (entry) => [entry.base, entry.baseBranch ? `refs/heads/${entry.baseBranch}` : null, 'HEAD'].filter(Boolean);
+  /** cherry で照合する取り込み先の名前。HEAD がベースのブランチに居ることが分かっていれば重複させない */
+  const mergeTargetRefs = (entry, rootHead = null) => {
+    const baseRef = entry.baseBranch ? `refs/heads/${entry.baseBranch}` : null;
+    return [baseRef, ...(rootHead !== baseRef ? ['HEAD'] : [])].filter(Boolean);
+  };
+  /** cherry で照合する取り込み先のコミット（ベースのブランチの先頭・ルートの HEAD。重複は除く） */
+  async function mergeTargets(entry, run = (checks) => Promise.all(checks.map(check => check()))) {
+    const [baseTip, rootHead] = await run([() => entry.baseBranch ? wt.branchTip(entry.root, entry.baseBranch) : null, () => git.headCommit(entry.root)]);
+    return [...new Set([baseTip, rootHead].filter(Boolean))];
+  }
 
   /**
    * 状態。{ exists, ok, dirty（未コミット・未追跡のファイル数）, ahead（ベースからの新しいコミット）, merged, tip, files（ベースとの差のファイル数。files: true のとき）, at }
@@ -404,20 +443,45 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     if (ahead == null) return { exists: true, ok: false };
     let merged = ahead === 0;
     let unmergedVerified = false;
+    let patch = null;
+    let targets = [];
     if (!merged) {
       const unreached = await wt.countUnreachable(entry.root, tip, mergeSources(entry));
       if (unreached != null) {
         merged = unreached === 0;
-        unmergedVerified = unreached > 0;
       } else {
-        const [baseTip, rootHead] = await run([() => entry.baseBranch ? wt.branchTip(entry.root, entry.baseBranch) : null, () => git.headCommit(entry.root)]);
-        const targets = [baseTip, rootHead].filter(Boolean);
+        targets = await mergeTargets(entry, run);
         const ancestors = await run(targets.map(target => () => wt.isAncestor(entry.root, tip, target)));
         merged = ancestors.some(r => r === true);
-        unmergedVerified = Boolean(rootHead && (!entry.baseBranch || baseTip)) && ancestors.every(r => r === false);
+      }
+      if (!merged) {
+        // チェリーピック・リベースでコミットが作り直された取り込み。ベースが取り込み先から辿れなくても、
+        // ベース以降のすべてのコミットが upstream に同じパッチであれば取り込み済み。`+` が 1 つでもあれば残す
+        if (!targets.length) targets = await mergeTargets(entry, run);
+        let allRejected = targets.length > 0;
+        for (const target of targets) {
+          const cherry = await wt.cherryMerged(entry.root, tip, entry.base, target);
+          if (cherry?.merged) {
+            merged = true;
+            patch = { tip, base: entry.base, upstream: target, at: now() };
+            break;
+          }
+          if (!cherry) allRejected = false;
+        }
+        if (!merged && allRejected) unmergedVerified = true;
       }
     }
-    const out = { exists: true, ok: true, dirty: status.dirty, ahead, merged, tip, branch: status.branch, at: entry.createdAt };
+    const out = { exists: true, ok: true, dirty: status.dirty, ahead, merged, tip, branch: status.branch, at: entry.createdAt, ...(patch ? { patch } : {}) };
+    // 無視された生成物は status に出ない。消してよい状態のときだけ調べ、temporary/ のメモや検証の出力があるものは消さない
+    if (out.dirty === 0 && merged) {
+      const ignored = await wt.ignoredFiles(entry.path);
+      if (ignored == null) out.artifactsUnknown = true;
+      else {
+        const artifacts = blockedIgnoredFiles(ignored);
+        if (artifacts.length) out.artifacts = artifacts.slice(0, 30);
+        out.artifactCount = artifacts.length;
+      }
+    }
     if (auto) out.unmergedVerified = unmergedVerified;
     // 未追跡を数えない形に落ちた status（時間切れのあとの --untracked-files=no）。dirty は未追跡を含まないので、消す根拠にしない（classify が unknown にする）
     if (status.degraded) out.degraded = true;
@@ -437,13 +501,14 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     return out;
   }
 
-  /** 'empty'（変更なし）/ 'merged'（取り込み済み）/ 'unmerged'（残す）/ 'unknown'（分からない）/ 'missing'（フォルダーが無い） */
+  /** 'empty'（変更なし）/ 'merged'（取り込み済み）/ 'unmerged'（残す）/ 'artifacts'（生成物あり）/ 'unknown'（分からない）/ 'missing'（フォルダーが無い） */
   function classify(info) {
     if (!info.exists) return 'missing';
     if (!info.ok) return 'unknown';
     if (info.degraded) return 'unknown';   // 未追跡の数が入っていない status は、変更なし・取り込み済みと読んで消さない（git が消すのを断る安全だけに頼らない）
-    if (info.dirty === 0 && info.ahead === 0) return 'empty';
-    if (info.dirty === 0 && info.merged) return 'merged';
+    if (info.artifactsUnknown) return 'unknown';
+    if (info.dirty === 0 && info.ahead === 0) return info.artifactCount ? 'artifacts' : 'empty';
+    if (info.dirty === 0 && info.merged) return info.artifactCount ? 'artifacts' : 'merged';
     return 'unmerged';
   }
 
@@ -483,7 +548,17 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     const tip = await wt.branchTip(entry.root, entry.branch);
     let branchLeft = false;
     if (tip) {
-      const ok = (await wt.branchDelete(entry.root, entry.branch)) || (container && await wt.branchDeleteContained(entry.root, entry.branch, tip, container));
+      let ok = (await wt.branchDelete(entry.root, entry.branch)) || (container && await wt.branchDeleteContained(entry.root, entry.branch, tip, container));
+      if (!ok && entry.patch?.tip === tip && entry.patch?.base === entry.base && entry.patch?.upstream) {
+        // リベース・チェリーピックで取り込まれたブランチは、branch -d も祖先判定も通らない。
+        // 台帳に残した cherry の先頭と今の先頭が同じで、今も同じパッチが取り込み先にあるときだけ参照を外す
+        const still = await wt.cherryMerged(entry.root, tip, entry.base, entry.patch.upstream);
+        if (still?.merged) {
+          await mutate((all) => { if (all[entry.id]) all[entry.id].branchRemoval = { tip, upstream: entry.patch.upstream, method: 'cherry', at: now() }; });
+          await writeLog({ ev: 'branch-unref', id: entry.id, branch: entry.branch, tip, upstream: entry.patch.upstream, method: 'cherry' });
+          ok = await wt.branchDeleteRef(entry.root, entry.branch, tip);
+        }
+      }
       branchLeft = !ok;
       if (branchLeft) await writeLog({ ev: 'branch-left', id: entry.id, branch: entry.branch, tip, container });
     }
@@ -502,7 +577,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     if (!owned(entry)) return { action: 'kept', why: 'unowned' };
     const attempts = [];
     const revert = async (why, error) => {
-      await setState(entry.id, 'ready', { ...(error ? { lastError: String(error).slice(0, 300) } : {}), ...(attempts.length ? { removeAttempts: attempts.slice(-ATTEMPTS_KEEP) } : {}), ...failedMark(entry) });
+      await setState(entry.id, 'ready', { removeWhy: why, ...(error ? { lastError: String(error).slice(0, 300) } : {}), ...(attempts.length ? { removeAttempts: attempts.slice(-ATTEMPTS_KEEP) } : {}), ...failedMark(entry) });
       if (error || attempts.length) await writeLog({ ev: 'remove-failed', id: entry.id, why, error: error ?? null, attempts });
       return { action: 'failed', why, ...(error ? { error } : {}) };
     };
@@ -578,14 +653,25 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if (stamp?.tip && stamp.commit !== entry.base) {
         const unreached = await wt.countUnreachable(entry.root, stamp.tip, mergeSources(entry));
         if (unreached != null && unreached > 0) {
-          stats.leanKept++;
-          if (stamp.key === (await retainedStamp(entry))?.key) retained.set(id, stamp.key);
-          return { action: 'kept', kind: 'unmerged' };
+          // 祖先ではなくても、チェリーピック・リベースで同じパッチが入っていることがある。
+          // lean の残す判定でも cherry を確かめ、同じパッチなら下の全部の点検（削除）へ進める
+          let patchMerged = false;
+          for (const target of mergeTargetRefs(entry, stamp.rootHead)) {
+            if ((await wt.cherryMerged(entry.root, stamp.tip, entry.base, target))?.merged) { patchMerged = true; break; }
+          }
+          if (!patchMerged) {
+            stats.leanKept++;
+            if (stamp.key === (await retainedStamp(entry))?.key) retained.set(id, stamp.key);
+            return { action: 'kept', kind: 'unmerged' };
+          }
         }
       }
       if (auto) stats.inspected++;
       const info = await inspect(entry, { auto });
       const kind = classify(info);
+      if (info.patch) await mutate((all) => { if (all[id]) all[id].patch = info.patch; });
+      if (kind === 'artifacts') await setState(id, 'ready', { holdReason: 'artifacts', artifactFiles: info.artifacts ?? [] });
+      else if (entry.holdReason === 'artifacts') await setState(id, 'ready', { holdReason: undefined, artifactFiles: undefined });
       // コミットが未取り込みなら、未ステージのファイルだけが変わっても削除対象にはならない。
       // 作業ファイルの差分だけで残したものや、判定できなかったものは次も点検する。
       if (stamp && info.unmergedVerified && stamp.key === (await retainedStamp(entry))?.key) retained.set(id, stamp.key);
@@ -620,6 +706,9 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       const g = await guard(entry, releasing);
       if (g) return { action: 'kept', why: g };
       if (!await exists(entry.path)) return { action: 'failed', why: 'missing' };
+      const ignored = await wt.ignoredFiles(entry.path);
+      const artifacts = blockedIgnoredFiles(ignored ?? []);
+      if (ignored == null || artifacts.length) return { action: 'kept', why: 'artifacts', artifacts };
       const shot = await wt.archiveWorktree(entry.path, entry.root, entry.id, archiveStamp(now()),
         { id: entry.id, base: entry.base, baseBranch: entry.baseBranch, origin: entry.origin, purpose: entry.purpose, sessionId: entry.sessionId, parentSessionId: entry.parentSessionId, taskId: entry.taskId });
       if (!shot) return { action: 'failed', why: 'archive' };

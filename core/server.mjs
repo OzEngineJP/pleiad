@@ -7161,14 +7161,19 @@ const opsGit = {
       if (row.here) return { ...row, kind: 'here' };
       if (!entry) return { ...row, kind: 'plain' };
       const leftover = left.find(l => l.id === entry.id);
-      if (leftover) return { ...row, kind: 'left', leftover };
       const users = await worktreeHost.users(entry, all).catch(() => ({ busy: [], attached: [] }));
-      if (users.busy.length || users.attached.length) {
-        const who = users.attached.map(a => all?.[a.sessionId]?.title).find(Boolean) ?? '';
-        return { ...row, kind: 'busy', who };
-      }
+      const busy = users.busy.length || users.attached.length;
+      const who = users.attached.map(a => all?.[a.sessionId]?.title).find(Boolean) ?? '';
+      if (busy) return { ...row, kind: 'busy', who, ...(leftover ? { leftover } : {}) };
+      if (leftover) return { ...row, kind: 'left', leftover };
       return { ...row, kind: 'clean' };
     }));
+    // Git の登録だけ先に外れて一覧に出ない残りも、消せなかった理由とやり直しの操作が見えるよう足す
+    for (const leftover of left) {
+      if (rows.some(row => sameDir(row.path, leftover.path))) continue;
+      rows.push({ path: leftover.path, branch: leftover.branch, head: null, detached: false, exists: true, dirty: 0, ahead: 0, at: leftover.at,
+        kind: 'left', leftover });
+    }
     return { worktrees: { base: view.base, total: view.total, rows } };
   },
   // 作業場所 1 つの中身（主の作業場所の HEAD との分岐点からのコミット済みの変更と、コミットしていない変更）

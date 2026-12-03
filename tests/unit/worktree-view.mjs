@@ -70,6 +70,7 @@ export default async function (t) {
     ask: async (row) => { log.push(['ask', row.id]); return row.mergeSessionId ? { title: '更新まわりの不具合をまとめて直す', messageId: 'm1', sessionId: row.mergeSessionId } : null; },
     unask: async (sent) => { log.push(['unask', sent.messageId]); return true; },
     archive: async (row) => { log.push(['archive', row.id]); return row.fail ? { action: 'failed', why: 'busy' } : { action: 'removed', ref: `refs/pleiad/archive/${row.id}/x` }; },
+    discard: async (row) => { log.push(['discard', row.id]); return row.retryFail ? { action: 'failed', why: 'links' } : { action: 'removed' }; },
     restore: async (row, ref) => { log.push(['restore', row.id, ref]); return true; },
     changed: () => { changed++; },
   };
@@ -95,8 +96,22 @@ export default async function (t) {
   const keepFailure = { ...row, id: 'keep-failed' };
   await left.actions(keepFailure).keep();
   assert.equal(left.actions(keepFailure).kind, 'fail');
+  // 消せなかったものは理由の 1 行と「もう一度試す」が出る。再試行は worktreeDiscard（手動の settle）へつなぐ
+  const retryRow = { ...row, id: 'retry', reason: 'links', canRetry: true };
+  const retryAction = left.actions(retryRow);
+  assert.equal(retryAction.reason, '中のリンクを外せません。');
+  assert.equal(typeof retryAction.retry, 'function');
+  await retryAction.retry();
+  assert(log.some((entry) => entry[0] === 'discard' && entry[1] === 'retry'));
+  assert.equal(left.actions(retryRow).kind, 'idle');
+  assert.equal(left.actions(retryRow).message, '消しました。');
+  const retryFailure = { ...retryRow, id: 'retry-failed', retryFail: true };
+  await left.actions(retryFailure).retry();
+  assert.equal(left.actions(retryFailure).kind, 'fail');
+  assert.equal(left.actions(retryFailure).message, '中のリンクを外せなかったので、消していません。');
+  assert.equal(left.actions({ ...retryRow, id: 'not-yet', canRetry: false }).retry, undefined);
   left.reset();
   assert.equal(left.actions(failing).kind, 'idle');
-  t.ok('git パネルの worktree 行: 取り込み・残す・退避と戻し・失敗・無効の状態', changed > 0 && log.length > 0);
+  t.ok('git パネルの worktree 行: 取り込み・残す・退避と戻し・失敗・理由とやり直し・無効の状態', changed > 0 && log.length > 0);
 
 }

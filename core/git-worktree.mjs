@@ -69,6 +69,12 @@ export async function branchDelete(root, branch) {
 export async function branchDeleteContained(root, branch, tip, container) {
   if (!isPleiadBranch(branch) || !tip || !container) return false;
   if ((await isAncestor(root, tip, container)) !== true) return false;
+  return branchDeleteRef(root, branch, tip);
+}
+
+/** 今の先頭が tip と同じときだけ、ブランチの参照を外す。cherry で取り込み済みと確かめた後の片付けに使う */
+export async function branchDeleteRef(root, branch, tip) {
+  if (!isPleiadBranch(branch) || !tip) return false;
   return (await execGit(root, ['update-ref', '-d', `refs/heads/${branch}`, tip])).ok;
 }
 
@@ -120,6 +126,30 @@ export async function countUnreachable(root, tip, from) {
   if (!r.ok) return null;
   const n = Number(r.stdout.trim());
   return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+/**
+ * `git cherry <upstream> <tip> <base>`。base 以降のコミットが upstream に同じパッチで入っているか。
+ * 戻り: { merged, marks }。merged は行がすべて '-'（または対象が無い）。upstream が無い・git が失敗したときは null。
+ */
+export async function cherryMerged(root, tip, base, upstream) {
+  const safe = (rev) => rev === 'HEAD' || isSafeRev(rev);
+  if (![tip, base, upstream].every(safe)) return null;
+  const r = await readGit(root, ['cherry', upstream, tip, base]);
+  if (!r.ok) return null;
+  const marks = r.stdout.split('\n').map(line => line.trim()).filter(Boolean);
+  return { merged: marks.every(line => line.startsWith('- ')), marks };
+}
+
+/** .gitignore で無視される、git に載っていないファイル・フォルダー（-z。読めなければ null）。temporary/ の中だけは release-notes.md の例外を見るため展開する */
+export async function ignoredFiles(dir) {
+  const r = await readGit(dir, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']);
+  if (!r.ok) return null;
+  const paths = r.stdout.split('\0').filter(Boolean);
+  if (!paths.includes('temporary/')) return paths;
+  const temporary = await readGit(dir, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', 'temporary']);
+  if (!temporary.ok) return null;
+  return [...paths.filter((p) => p !== 'temporary/'), ...temporary.stdout.split('\0').filter(Boolean)];
 }
 
 /** 退避の隠し ref を作る（作業ツリー全体の撮影。親は worktree の HEAD なので、ブランチを消してもコミットは辿れる）。失敗は null */

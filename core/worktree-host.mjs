@@ -169,7 +169,7 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
   }
 
   // ---------------------------------------------------------------- 画面（git パネル）
-  /** 右パネルの「残っている worktree」。使っているもの・今いる場所・自動で消えるものは出さない */
+  /** 右パネルの「残っている worktree」。取り込み待ちだけでなく、消せなかったもの・生成物で残しているもの・残す指定も理由と一緒に出す */
   async function leftovers({ cwd }) {
     const info = await repoOf(cwd);
     if (!info) return [];
@@ -179,14 +179,27 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
     // 1 つずつ数十 ms の git を何本も呼ぶので、作業場所ごとに並べて走らせる
     const rows = (await Promise.all(mine.map(async (e) => {
       const u = await users(e, snapshot);
-      if (u.busy.length || (e.purpose === 'conversation' && u.attached.length)) return null;
       const state = await worktrees.inspect(e, { files: true });
       const kind = worktrees.classify(state);
-      if (kind === 'empty' || kind === 'merged' || kind === 'missing') return null;
+      const failed = Boolean(e.removeFailures > 0 || e.lastError);
+      const stopped = failed && e.retryAt == null;
+      const busy = u.busy.length > 0 || (e.purpose === 'conversation' && u.attached.length > 0);
+      const visible = busy || failed || e.kept || e.leftover || !['empty', 'merged', 'missing'].includes(kind);
+      if (!visible) return null;
+      const reason = e.removeWhy === 'links' ? 'links'
+        : stopped ? 'stopped'
+        : failed ? 'failed'
+        : kind === 'artifacts' || e.holdReason === 'artifacts' ? 'artifacts'
+        : busy ? 'busy'
+        : e.kept ? 'kept'
+        : kind === 'unmerged' ? 'unmerged'
+        : kind === 'unknown' ? 'unknown' : null;
       // 取り込みを頼む会話。消した会話（sessions.delete。ADR 0147）は頼めない（画面は「取り込みを頼む」を押せなくする）
       const mergeSessionId = (e.purpose === 'task' ? e.parentSessionId : e.sessionId) ?? e.sessionId ?? e.parentSessionId ?? null;
       return { id: e.id, branch: e.branch, path: e.path, origin: e.origin, baseBranch: e.baseBranch ?? null, purpose: e.purpose, kept: e.kept,
-        files: state.files ?? null, fileNames: state.fileList ?? [], at: state.at ?? e.createdAt, kind, mergeSessionId: mergeSessionId && snapshot[mergeSessionId] ? mergeSessionId : null };
+        files: state.files ?? null, fileNames: state.fileList ?? [], at: state.at ?? e.createdAt, kind, mergeSessionId: mergeSessionId && snapshot[mergeSessionId] ? mergeSessionId : null,
+        reason, canRetry: failed && !busy, retryAt: e.retryAt ?? null, removeFailures: e.removeFailures ?? 0, lastError: e.lastError ?? null,
+        artifactFiles: state.artifacts ?? e.artifactFiles ?? [], leftover: e.leftover ?? null };
     }))).filter(Boolean);
     return rows.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   }

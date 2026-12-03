@@ -359,6 +359,17 @@ test('the worktree list preserves its row while a keep operation reports success
   expect(screen.getByRole('button', { name: /task/ })).toBe(button);
 });
 
+test('the worktree list shows the removal reason and retry action with the existing quiet button', () => {
+  const retry = vi.fn(async () => {});
+  const props = { failed: false, partial: false, onToggle: vi.fn(), translate: (key: string) => key };
+  const row = { path: '/work/repo/task', shortPath: 'repo/task', branch: 'task', badge: '', badgeClass: '', summary: '', date: '', open: true,
+    actions: { kind: 'idle', message: '', busy: false, reason: 'worktree.left.reason.links', canRetry: true, retry, keep: vi.fn(async () => {}) } };
+  render(<WorktreeList {...props} rows={[row]} />);
+  expect(screen.getByText('worktree.left.reason.links')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'worktree.left.retry' }));
+  expect(retry).toHaveBeenCalledOnce();
+});
+
 test('the enlarged image exposes the existing file actions', async () => {
   const { showModal, close } = HTMLDialogElement.prototype;
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };

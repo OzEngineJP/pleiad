@@ -137,7 +137,8 @@ export default async function (t) {
     t.ok('今いる場所は出さない', (await host.leftovers({ cwd: prepared.cwd })).length === 0);
     t.ok('別のリポジトリの分は出さない', (await host.leftovers({ cwd: other })).length === 0);
     taskRows = [{ taskId: 'task-1', status: 'running', cwd: prepared.cwd, sessionId: 'child-1', pendingMessages: 0 }];
-    t.ok('走っているものがあれば出さない', (await host.leftovers({ cwd: repo })).length === 0);
+    const busyLeft = await host.leftovers({ cwd: repo });
+    t.ok('走っているものは消せない理由（使用中）と一緒に出す', busyLeft.length === 1 && busyLeft[0].id === prepared.entry.id && busyLeft[0].reason === 'busy' && busyLeft[0].canRetry === false, JSON.stringify(busyLeft));
     taskRows = [{ taskId: 'task-1', status: 'completed', cwd: prepared.cwd, sessionId: 'child-1', pendingMessages: 0 }];
     const trace = `${scratch}/sweep-git.log`;
     const prevTrace = process.env.GIT_TRACE;

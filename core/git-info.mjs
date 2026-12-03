@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 /** 読み取りだけのサブコマンド */
-const READ = new Set(['rev-parse', 'status', 'log', 'diff', 'diff-tree', 'for-each-ref', 'ls-files', 'rev-list', 'cat-file', 'merge-base']);
+const READ = new Set(['rev-parse', 'status', 'log', 'diff', 'diff-tree', 'for-each-ref', 'ls-files', 'rev-list', 'cat-file', 'merge-base', 'cherry']);
 /** 隠し ref を作る側。read-tree・add・write-tree は GIT_INDEX_FILE が一時 index のときだけ、update-ref は refs/pleiad/ だけ */
 const WRITE = new Set(['read-tree', 'add', 'write-tree', 'commit-tree', 'update-ref']);
 

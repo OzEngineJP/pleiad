@@ -10,7 +10,7 @@ import { inspectFile as defaultInspect } from './file-preview.mjs';
 /** 受ける頼みの種類（web/pages/README.md の「ホストへの操作要求」。commit は今のページが送らないので受けない） */
 export const REQUEST_TYPES = Object.freeze(['file-menu', 'use-file', 'use-text', 'jump', 'worktree', 'open-viz']);
 /** 作業場所の書き込みの頼みの action */
-export const WORKTREE_ACTIONS = Object.freeze(['keep', 'ask', 'unask', 'archive', 'restore']);
+export const WORKTREE_ACTIONS = Object.freeze(['keep', 'ask', 'unask', 'archive', 'discard', 'restore']);
 /** 作成欄へ渡す文の上限（文字数） */
 export const TEXT_LIMIT = 20_000;
 /** パスの上限（ファイルのページの API と同じ） */
