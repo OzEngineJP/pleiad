@@ -133,7 +133,7 @@ export function createSessionTodo(o) {
     return response?.result ?? response;
   };
   const tabs = createTodoTabs({ invoke, stage, addWrap, showNative,
-    openLink: o.openLink, login: o.login, mountTabs: o.mountTabs });
+    openLink: o.openLink, login: o.login, mountTabs: o.mountTabs, botRef: () => o.botForSession?.(conversationId) });
   root.append(grab, head, tabs.bar, tabs.panel, tabs.chooser);
   root.dataset.mode = 'view';
 
@@ -145,8 +145,10 @@ export function createSessionTodo(o) {
   };
   let conversationId = null, conversationRev = -1, conversationStats = { done: 0, n: 0 }, boardActive = false;
   const listScope = key => key?.startsWith('list:');
+  const botScope = key => key?.startsWith('bot:');
   const nativeCall = (verb, key, args = {}) => listScope(key)
     ? invoke(`todoLists.${verb}`, { listId: key.slice(5), ...args })
+    : botScope(key) ? invoke(`todos.${verb}`, { botId: key.slice(4), ...args })
     : invoke(`todos.${verb}`, { sessionId: key, ...args });
   const badges = new Map();       // id → { text, backend }（AI が変えた印。パネルを閉じるまで）
   const unseen = new Set();       // 閉じている間に AI が変えた id（開いたときに光らせる）
@@ -189,6 +191,7 @@ export function createSessionTodo(o) {
     node._p = {
       mark: part('.td-mark'), text: part('.td-text'), meta: part('.td-meta'),
       owner: part('.td-owner'), human: part('.td-human'), task: part('.td-child'), issue: part('.td-task-issue'),
+      wake: part('.td-wake'), wakeCancel: part('.td-wake-cancel'),
       foot: part('.td-foot'), by: part('.td-by'), byLogo: part('.td-logo'), byText: part('.td-by > span:last-child'),
       badge: part('.td-badge'), badgeN: part('.td-badge > span'), more: part('.td-more'),
     };
@@ -199,6 +202,18 @@ export function createSessionTodo(o) {
   // 高さ 0 の箱で包む（1 件も無いとき、見えない測り役が面の下にはみ出してスクロールバーを出さない。offsetHeight は切られても測れる）
   const measBox = el('div', 'td-meas-box'); measBox.append(meas); canvas.append(measBox);
   const byText = (id) => badges.get(id)?.text ?? '';
+  async function cancelWake(it, wake) {
+    const bot = typeof o.botForSession === 'function' ? o.botForSession(conversationId) : null;
+    const botId = S.session?.startsWith('bot:') ? S.session.slice(4) : bot?.id;
+    if (!botId) return;
+    if (!window.confirm(t('todo.wake.confirm'))) return;
+    try {
+      await invoke('brain.wakeCancel', { botId, id: wake.id });
+      it.followUp = { ...wake, status: 'cancelled' };
+      for (const node of els.values()) if (node.dataset.id === it.id) paint(it);
+      void reload();
+    } catch { o.notify?.(t('todo.failed')); }
+  }
   function fillFoot(p, it) {
     p.owner.hidden = !it.assignee;
     p.owner.textContent = it.assignee ?? '';
@@ -208,7 +223,16 @@ export function createSessionTodo(o) {
     p.issue.hidden = !it.taskIssue;
     // i18n-dynamic: todo.taskIssue.
     p.issue.textContent = it.taskIssue ? t(`todo.taskIssue.${it.taskIssue}`) : '';
-    p.meta.hidden = !(it.assignee || it.humanWaiting || it.taskId || it.taskIssue);
+    const wake = it.followUp?.type === 'wake' ? it.followUp : null;
+    p.wake.hidden = !wake;
+    p.wakeCancel.hidden = !wake || wake.status !== 'pending';
+    if (wake) {
+      const when = new Date(wake.at).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      p.wake.textContent = wake.status === 'cancelled' ? t('todo.wake.cancelled') : wake.status === 'fired' ? t('todo.wake.fired', { time: when }) : t('todo.wake.at', { time: when });
+      p.wakeCancel.textContent = t('todo.wake.cancel');
+      p.wakeCancel.onclick = (event) => { event.stopPropagation(); cancelWake(it, wake); };
+    }
+    p.meta.hidden = !(it.assignee || it.humanWaiting || it.taskId || it.taskIssue || wake);
     const n = it.links.length, b = badges.get(it.id), bt = b?.text ?? '';
     p.by.hidden = !bt; p.byText.textContent = bt;
     if (b && p.byLogo._be !== b.backend) { p.byLogo._be = b.backend; p.byLogo.replaceChildren(...(b.backend && o.logo ? [o.logo(b.backend)] : [])); }
@@ -1274,7 +1298,9 @@ export function createSessionTodo(o) {
       return;
     }
     if (ev?.type !== 'todosChanged') return;
-    if (ev.sessionId !== S.session) {
+    const eventScope = ev.scopeKind === 'bot' ? `bot:${ev.botId}` : ev.sessionId;
+    if (eventScope !== S.session) {
+      if (ev.scopeKind === 'bot') return;
       keepHidden(ev);
       if (ev.sessionId === conversationId) { updateConversationStats(ev.items ?? [], ev.rev); paintDot(); }
       return;

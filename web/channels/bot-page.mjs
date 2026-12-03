@@ -222,8 +222,15 @@ export function createBotPage(host) {
   const openMemory = el('button', 'btn link', t('channels:bot.memory.open'));
   openMemory.type = 'button';
   openMemory.onclick = () => { memHead.focus({ preventScroll: true }); memHead.scrollIntoView({ block: 'start' }); };
+  const openTodo = el('button', 'btn link', t('channels:bot.todo.open'));
+  openTodo.type = 'button';
+  openTodo.onclick = () => {
+    if (!S.bot?.dmChannelId) return;
+    host.botFocus = { botId: S.bot.id, section: 'todos' };
+    navigate({ kind: 'channel', id: S.bot.dmChannelId });
+  };
   const foldBlk = el('div', 'bp-blk bp-folds');
-  foldBlk.append(sendRow, activityRow, intervalRow, openMemory, routinesSlot);
+  foldBlk.append(sendRow, activityRow, intervalRow, openTodo, openMemory, routinesSlot);
   let activitySeq = 0;
   let paused = null;
   function paintActivity() {

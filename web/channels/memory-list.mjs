@@ -5,14 +5,11 @@ import { sourceView } from './bot-model.mjs';
 import { botIcon } from './bot-icon.mjs';
 // i18n-dynamic: channels:memory.tier.
 // i18n-dynamic: channels:memory.folder.
-const FOLDERS = ['open', 'decision', 'pref', 'share', 'note', 'done', 'expired', 'stop'];
+const FOLDERS = ['decision', 'pref', 'share', 'note', 'stop'];
 const PAGE_SIZE = 4;
 const folderOf = (entry) => {
   if (entry.kind === 'stop' || entry.status === 'dropped') return 'stop';
-  if (entry.status === 'expired') return 'expired';
-  if (entry.status === 'done') return 'done';
-  if (entry.status === 'open') return 'open';
-  return FOLDERS.includes(entry.kind) ? entry.kind : 'note';
+  return ['decision', 'pref', 'share'].includes(entry.kind) ? entry.kind : 'note';
 };
 const searchText = (text) => text.normalize('NFKC').toLocaleLowerCase();
 let nextListId = 0;
@@ -41,7 +38,7 @@ export function createMemoryList(host, { lookup, openSource }) {
   };
   let detail = null;
   let query = '';
-  let opened = new Set(['open']);
+  let opened = new Set(['decision']);
   const limits = new Map();
   const listId = ++nextListId;
   const core = el('div', 'memcore');
@@ -286,6 +283,7 @@ export function createMemoryList(host, { lookup, openSource }) {
     const sorted = [...state.entries].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     let count = 0;
     for (const entry of sorted) {
+      if (entry.kind === 'promise') continue;
       const key = folderOf(entry);
       const sourceNames = (entry.sources ?? []).map((source) => sourceLabel(source, sourceView(source, lookup())));
       if (query && !searchText([entry.text, ...sourceNames, t(`channels:memory.folder.${key}`)].join(' ')).includes(query)) continue;
@@ -295,7 +293,7 @@ export function createMemoryList(host, { lookup, openSource }) {
     results.textContent = t('channels:memory.count', { n: count });
     const nodes = [];
     for (const [key, entries] of buckets) {
-      if (query && !entries.length) continue;
+      if (!entries.length) continue;
       const section = el('section', 'mem-folder');
       const button = el('button', 'mem-folder-toggle');
       button.type = 'button';
@@ -443,7 +441,7 @@ export function createMemoryList(host, { lookup, openSource }) {
       S.bot = bot ?? null;
       detail = null;
       search.value = query = '';
-      opened = new Set(['open']);
+      opened = new Set(['decision']);
       limits.clear();
       S.own = { entries: null, error: '' };
       S.editing = null;

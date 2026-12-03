@@ -260,6 +260,9 @@
       "none": "なし",
       "count": "{{n}} 件"
     },
+    "todo": {
+      "open": "ToDo を見る"
+    },
     "memory": {
       "open": "記憶を見る",
       "title": "記憶"

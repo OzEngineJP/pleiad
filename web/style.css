@@ -2857,6 +2857,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-owner{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .td-human::before{content:"◆";margin-inline-end:4px}
 .td-child{color:inherit;background:transparent;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.td-wake{display:inline-flex;align-items:center;gap:4px}.td-wake::before{content:"";width:12px;height:12px;border:1.6px solid currentColor;border-radius:50%;background:linear-gradient(currentColor,currentColor) center/1.5px 4px no-repeat}.td-wake[hidden]{display:none}.td-wake-cancel{padding:0;border:0;background:transparent;color:inherit;text-decoration:underline;text-underline-offset:2px;font:inherit;cursor:pointer}.td-wake-cancel[hidden]{display:none}
 .td-item.td-indented::before{content:"";position:absolute;inset-block:2px;inset-inline-start:-8px;width:1px;background:var(--surface-3)}
 .td-text[aria-expanded]{cursor:pointer}
 .td-item.td-reading .td-text{-webkit-line-clamp:unset}

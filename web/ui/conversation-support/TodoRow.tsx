@@ -15,6 +15,7 @@ export function mountTodoRow(root: SurfaceRoot, labels: Labels) {
       <div className="td-meta">
         <span className="td-owner" /><span className="td-human">{labels.human}</span>
         <Button className="td-child">{labels.child}</Button><span className="td-task-issue" />
+        <span className="td-wake" hidden /><Button className="td-wake-cancel" hidden />
       </div>
     </div>
     <span className="td-foot" hidden>

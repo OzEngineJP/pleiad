@@ -264,6 +264,9 @@
       "none": "None",
       "count": "{{n}}"
     },
+    "todo": {
+      "open": "View to-dos"
+    },
     "memory": {
       "open": "View memories",
       "title": "Memory"
