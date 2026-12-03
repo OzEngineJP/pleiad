@@ -3,7 +3,7 @@ import { usableReport } from './agent-usable.mjs';
 import { createRowKit } from './agent-row.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { html } from './client-format.mjs';
-import { paintAuthFailure, resentNote } from './auth-expired.mjs';
+import { paintAuthFailure } from './auth-expired.mjs';
 import { tailInfo } from './resend-band.mjs';
 import { setupClaudeAccounts } from './claude-accounts.mjs';
 import { setupAgentAccounts } from './agent-accounts.mjs';
@@ -828,7 +828,10 @@ export function createAgentAuthentication(dependencies) {
   function placeResentNote(auth, agent) {
     const users = thread.querySelectorAll('.m[data-role="user"]');
     const target = users[users.length - 1]?.closest('.mw');
-    const w = wrap(resentNote(auth, { agent }));
+    const node = sys('', { mount: false });
+    node.classList.add('turn-failed', 'auth-fail');
+    historyBodies.authResent(node, { auth, agent });
+    const w = wrap(node);
     if (target) target.before(w); else thread.append(w);
     relayoutBranches();
   }

@@ -8,6 +8,16 @@ export function AuthFailure(props: Parameters<typeof AuthFailureContents>[0]) {
   return <div className="m sys turn-failed auth-fail"><AuthFailureContents {...props} /></div>;
 }
 
+type AuthHeadingProps = { auth: Parameters<typeof authFailureMessage>[0]; agent?: string; accountName?: string };
+
+function AuthFailureHeading({ auth, agent, accountName }: AuthHeadingProps) {
+  return <div><b>{t('timeline.result.failed')}</b>{' ' + authFailureMessage(auth, { agent, accountName })}</div>;
+}
+
+export function AuthResentContents(props: AuthHeadingProps) {
+  return <><AuthFailureHeading {...props} /><div className="acts" role="status">{t('chat.authExpired.resent')}</div></>;
+}
+
 export function AuthFailureContents({ auth, agent = '', accountName = '', remote, phase, url, error,
   cancelPending, resendPending, copyLabel, focusAction, login, cancel, resend, reissue, copy }: {
   auth: Parameters<typeof authFailureMessage>[0]; agent?: string; accountName?: string; remote?: boolean;
@@ -41,7 +51,7 @@ export function AuthFailureContents({ auth, agent = '', accountName = '', remote
     if (focusAction) (focusAction === 'login' ? loginButton : cancelButton).current?.focus();
   }, [focusAction, phase]);
   return <>
-    <div><b>{t('timeline.result.failed')}</b>{' ' + authFailureMessage(auth, { agent, accountName })}</div>
+    <AuthFailureHeading auth={auth} agent={agent} accountName={accountName} />
     <div className={phase === 'expired' ? 'acts' : 'acts fade'} role="status">
       {reissueAccount || reissueToken
         ? <Button className="btn btn-primary" onClick={run(reissue)}>{reissueAccount ? t('chat.authExpired.openAccounts') : t('chat.authExpired.signInAgain')}</Button>

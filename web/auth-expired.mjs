@@ -9,7 +9,6 @@
 //     claude.ai のログインし直しを始める）。自動では送らない。いまの Claude のアカウントの失敗は mode: connectorsLogin（web/connectors-fail.mjs）
 //   - リモートの窓は CLI のログインを始めない（ログインの戻り先はホストの PC）。ボタンの代わりに remote.loginOnHost の一文
 // 行は会話の流れの中だけ（ほかの失敗の行と同じく、開き直すと出ない）。動き（ログイン・送り直し・面を開く）は呼び手（web/client.mjs）が渡す
-import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 
 /** 「✕ 失敗」に続く一文。agent はエージェントの名前（Claude Code）、accountName は名前が添えられていないときの控え（アカウントの一覧） */
@@ -103,15 +102,4 @@ export function paintAuthFailure(node, opts) {
       paint('waiting');
     },
   };
-}
-
-/** 自動で送り直したあと、送り直した発言の手前に置く一行（元の失敗の行は巻き戻した範囲と一緒に消える） */
-export function resentNote(auth, { agent = '' } = {}) {
-  const node = el('div', 'm sys turn-failed auth-fail');
-  const head = el('div');
-  head.append(el('b', null, t('timeline.result.failed')), document.createTextNode(` ${authFailureMessage(auth, { agent })}`));
-  const acts = el('div', 'acts', t('chat.authExpired.resent'));
-  acts.setAttribute('role', 'status');
-  node.append(head, acts);
-  return node;
 }
