@@ -3,8 +3,7 @@
 import { createRequire } from 'node:module';
 import { routeBrowserEvent } from '../../web/ui/side-tools/browser-windows.mjs';
 import { TAB_EVENTS } from '../../core/chrome/relay.mjs';
-import { createDownloadStore, downloadProgress, downloadSubText, renderChromeDownloadLine } from '../../web/chrome-downloads.mjs';
-import { renderPresent } from '../lib/legacy-history-present.mjs';
+import { createDownloadStore, downloadProgress, downloadSubText } from '../../web/chrome-downloads.mjs';
 
 export const name = 'chrome-downloads-ui';
 export const title = 'Chrome のウィンドウのダウンロードの画面: 会話ごとの一覧と未確認の印・進み具合・行の字・会話の 1 行（本物のブラウザーではボタン・一覧・止める・スマホの入口）';
@@ -50,22 +49,6 @@ export default async function (t) {
   t.ok('忘れた後に届く一覧は、最初のものとして受ける（印を付けない）', store.unseen('s') === false);
   store.set('s', null);
   t.ok('配列でないものは空として受ける', store.list('s').length === 0);
-
-  // ---- 会話の 1 行（present kind: chromeDownload）
-  const done = renderChromeDownloadLine({ kind: 'chromeDownload', chromeDownload: { name: 'report-2026-10.zip', state: 'completed', size: 48.2 * MB, path: 'D:\\work\\reports\\report-2026-10.zip' } });
-  t.ok('完了の行: 「名前 をダウンロードしました · 大きさ」', done.className === 'cc-line' && done.textContent === 'report-2026-10.zip をダウンロードしました · 48.2 MB', done.textContent);
-  const file = done.querySelector('.cc-file');
-  t.ok('完了の行のファイル名は、パスを持つボタン（押すと開く・右クリックでファイルの操作）', file?.tagName === 'BUTTON' && file.textContent === 'report-2026-10.zip' && file.getAttribute('data-file-path') === 'D:\\work\\reports\\report-2026-10.zip' && file.type === 'button', done.outerHTML);
-  t.ok('印は読み上げない', done.querySelector('.cc-line-ic').getAttribute('aria-hidden') === 'true');
-  const noPath = renderChromeDownloadLine({ chromeDownload: { name: 'a.zip', state: 'completed', size: 1024, path: null } });
-  t.ok('保存先の分からない完了は、名前を文字のまま出す', noPath.textContent === 'a.zip をダウンロードしました · 1 KB' && noPath.querySelector('.cc-file') === null, noPath.outerHTML);
-  const failed = renderChromeDownloadLine({ chromeDownload: { name: 'report-2026-08.zip', state: 'failed' } });
-  const stopped = renderChromeDownloadLine({ chromeDownload: { name: 'report-2026-10.zip', state: 'canceled' } });
-  t.ok('失敗の行と止めた行（押せるものは無い）', failed.textContent === 'report-2026-08.zip をダウンロードできませんでした' && stopped.textContent === 'report-2026-10.zip のダウンロードを止めました'
-    && failed.querySelector('.cc-file') === null && stopped.querySelector('.cc-file') === null, `${failed.textContent} / ${stopped.textContent}`);
-  const odd = renderChromeDownloadLine({ chromeDownload: { name: '<img src=x onerror=1>.zip', state: 'completed', size: 1, path: 'C:/x/<b>.zip' } });
-  t.ok('名前は文字として出す（HTML にしない）', odd.querySelector('.cc-file').textContent === '<img src=x onerror=1>.zip' && !odd.outerHTML.includes('<img src=x'), odd.outerHTML);
-  t.ok('renderPresent が行へ回す（カードにしない）', renderPresent({ kind: 'chromeDownload', chromeDownload: { name: 'a.zip', state: 'failed' } }).className === 'cc-line');
 
   // ---- 画面の入口の配線: サーバーが出すタブの出来事（TAB_EVENTS）は、どれも右の欄（browser-unify）へ回す。
   // ここから漏れた出来事は、サーバーに記録があっても画面に出ない（fixture の試験では見つからない）。

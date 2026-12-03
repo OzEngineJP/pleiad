@@ -4,13 +4,10 @@
 import { t } from './i18n.mjs';
 import { el, svgEl } from './dom.mjs';
 import { formatBytes } from './folder-upload.mjs';
-import { browserButton, browserIcon } from './tab-strip.mjs';
+import { browserButton } from './tab-strip.mjs';
 
 /** 輪（半径 15）の円周。進み具合は stroke-dashoffset で描く */
 const RING = 2 * Math.PI * 15;
-/** 訳文の中の名前の位置を探すための、見えない目印 */
-const MARK = '⁣';
-
 const running = records => records.filter(record => record.state === 'downloading');
 const folderOf = path => { const s = String(path ?? ''), at = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return at < 0 ? '' : s.slice(0, at); };
 const sizeOf = record => formatBytes(record.received || record.total);
@@ -75,10 +72,8 @@ export function createDownloadsUi({ cancelDownload, mountRows, session, store = 
   ring.style.display = 'none'; dot.hidden = true; moreDot.hidden = true; button.append(ring, dot);
   const pop = el('div', 'dl-pop'); pop.setAttribute('role', 'list'); pop.setAttribute('aria-label', t('tabs:downloads.title')); pop.hidden = true;
   const sheet = el('div', 'dl-sheet'); sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', t('tabs:downloads.title')); sheet.hidden = true;
-  const sheetClose = browserButton('close', t('tabs:downloads.close'), () => close(true));
-  const sheetHead = el('div', 'dl-sheet-head'); sheetHead.append(el('span', '', t('tabs:downloads.title')), sheetClose);
-  const sheetList = el('div', 'dl-sheet-list'); sheetList.setAttribute('role', 'list');
-  sheet.append(sheetHead, sheetList);
+  let sheetClose = null;
+  const sheetControls = { close: () => close(true), closeButton: button => { sheetClose = button; } };
   /** スマホの入口（アドレスバーの ⋮）。ボタンと同じ行に居る */
   const more = () => button.parentElement?.querySelector?.('.bu-more') ?? null;
   const inMenu = node => Boolean(node?.closest?.('.pop.menu'));
@@ -97,6 +92,7 @@ export function createDownloadsUi({ cancelDownload, mountRows, session, store = 
         preview()?.menu?.(bounds.left, bounds.bottom + 4, { path, kind: 'file', element });
       },
       onStop: stop,
+      sheet: box === sheet ? sheetControls : undefined,
     };
     if (content) content.update(props);
     else content = mountRows(box, props);
@@ -155,7 +151,7 @@ export function createDownloadsUi({ cancelDownload, mountRows, session, store = 
     const anchor = more();
     if (anchor && moreDot.parentElement !== anchor) anchor.append(moreDot);
     moreDot.hidden = !(small && !open && (active.length > 0 || unseen));
-    if (open) fill(open === 'pop' ? pop : sheetList, list);
+    if (open) fill(open === 'pop' ? pop : sheet, list);
   }
   return {
     button, pop, sheet, store, paint, close,
@@ -173,21 +169,4 @@ export function createDownloadsUi({ cancelDownload, mountRows, session, store = 
       return { label: t('tabs:downloads.title'), ...(progress == null ? {} : { hint: `${Math.round(progress * 100)}%` }), onClick: () => show() };
     },
   };
-}
-
-/** 会話の 1 行（present kind: chromeDownload）。終わったものだけが届く。完了の行のファイル名は押すと開ける（web/file-preview.mjs が受ける） */
-export function renderChromeDownloadLine(ev) {
-  const download = ev?.chromeDownload ?? {}, name = String(download.name ?? '');
-  const row = el('div', 'cc-line');
-  const mark = el('span', 'cc-line-ic'); mark.setAttribute('aria-hidden', 'true');
-  const svg = browserIcon('download'); svg.classList.add('i'); mark.append(svg);
-  const text = el('span', 'cc-line-t');
-  if (download.state === 'completed') {
-    const [head, tail = ''] = t('tabs:downloads.line.completed', { name: MARK, size: formatBytes(download.size) }).split(MARK);
-    let file = name;
-    if (download.path) { file = el('button', 'cc-file', name); file.type = 'button'; file.dataset.filePath = download.path; }
-    text.append(...[head, file, tail].filter(piece => piece !== ''));
-  } else text.textContent = download.state === 'canceled' ? t('tabs:downloads.line.canceled', { name }) : t('tabs:downloads.line.failed', { name });
-  row.append(mark, text);
-  return row;
 }

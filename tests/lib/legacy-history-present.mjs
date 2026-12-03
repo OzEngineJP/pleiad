@@ -8,7 +8,6 @@ import { t } from "../../web/i18n.mjs";
 import { moreIcon, panelIcon, openInBrowserIcon } from '../../web/icons.mjs';
 import { isLazy, presentBodyUrl, fetchPresentBody, whenNear } from '../../web/present-lazy.mjs';
 import { renderChromeHandoverLine, renderChromeClosedLine } from '../../web/chrome-control.mjs';
-import { renderChromeDownloadLine } from '../../web/chrome-downloads.mjs';
 import { renderSettingsChangeLine } from '../../web/settings-trace.mjs';
 
 // iframe の中身の高さは sandbox かつスクリプト無しでは測れない。
@@ -63,9 +62,7 @@ export function renderPresent(ev) {
   if (e.kind === 'chromeHandover') return renderChromeHandoverLine(e);
   // エージェントが Chrome のプロフィールを切り替えた行
   if (e.kind === 'chromeClosed') return renderChromeClosedLine(e);
-  // Chrome のウィンドウで終わったダウンロードの行（docs/specs/web.md「ダウンロード」）
-  if (e.kind === 'chromeDownload') return renderChromeDownloadLine(e);
-  // 作業中に設定を変えた跡の行（docs/design-system.md「作業中の設定の変更」）
+  // 作業中に設定を変えた跡の行（docs/design-system.md「作業中の設定の変更」・ADR 0341）
   if (e.kind === 'settingsChange') return renderSettingsChangeLine(e);
   const kind =["image", "html", "text", "file", "visualization"].includes(e.kind) ? e.kind : "text";
   const card = el("figure", `present present-${kind}`);

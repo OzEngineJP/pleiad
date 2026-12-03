@@ -929,26 +929,43 @@ test('the Chrome profile event names the agent and profile in the conversation',
   expect(view.container.textContent).toMatch(/Codex.*Profile 2/);
 });
 
+test('Chrome download events show the outcome and only open completed files with a path', () => {
+  const path = 'D:/docs/<b>.zip';
+  const name = '<img src=x onerror=1>.zip';
+  const openFile = vi.fn();
+  const view = render(<TimelineEvent event={{ kind: 'chromeDownload', chromeDownload: { state: 'completed', name, path, size: 1024 } }} openFile={openFile} />);
+  expect(view.container.firstElementChild?.className).toBe('cc-line');
+  expect(view.container.textContent).toBe(`${name} をダウンロードしました · 1 KB`);
+  expect(view.container.querySelector('img')).toBeNull();
+  expect(view.container.querySelector('.cc-line-ic')?.getAttribute('aria-hidden')).toBe('true');
+  const file = view.getByRole('button', { name });
+  expect(file.getAttribute('type')).toBe('button');
+  expect(file.getAttribute('data-file-path')).toBe(path);
+  fireEvent.click(file);
+  expect(openFile).toHaveBeenCalledWith(path);
+  view.rerender(<TimelineEvent event={{ kind: 'chromeDownload', chromeDownload: { state: 'completed', name, size: 1024 } }} />);
+  expect(view.container.textContent).toBe(`${name} をダウンロードしました · 1 KB`);
+  expect(view.queryByRole('button')).toBeNull();
+  view.rerender(<TimelineEvent event={{ kind: 'chromeDownload', chromeDownload: { state: 'failed', name } }} />);
+  expect(view.container.textContent).toBe(`${name} をダウンロードできませんでした`);
+  expect(view.queryByRole('button')).toBeNull();
+  view.rerender(<TimelineEvent event={{ kind: 'chromeDownload', chromeDownload: { state: 'canceled', name } }} />);
+  expect(view.container.textContent).toBe(`${name} のダウンロードを止めました`);
+  expect(view.queryByRole('button')).toBeNull();
+});
+
 test.each<TimelineEventData>([
   { kind: 'git' },
   { kind: 'chromeHandover', chromeHandover: { seconds: 72 } },
   { kind: 'chromeClosed', chromeClosed: { by: 'idle' }, path: 'D:/docs/last.png' },
-  { kind: 'chromeDownload', chromeDownload: { state: 'completed', name: 'report.pdf', size: 1024, path: 'D:/docs/report.pdf' } },
-  { kind: 'chromeDownload', chromeDownload: { state: 'canceled', name: 'report.pdf' } },
   { kind: 'settingsChange', settingsChange: { changes: [{ field: 'effort', from: 'medium', to: 'high' }] } },
   { kind: 'settingsChange', settingsChange: { changes: [{ field: 'backend', from: 'claude', to: 'codex' }] } },
 ])('timeline event matches the existing row (%j)', event => {
   const old = renderPresent(event);
   const screenshot = old.querySelector('img');
   if (screenshot) screenshot.setAttribute('loading', screenshot.loading);
-  const changeWorktree = vi.fn(), openFile = vi.fn();
-  const view = render(<TimelineEvent event={event} screenshotUrl={screenshot?.getAttribute('src') ?? undefined}
-    changeWorktree={changeWorktree} openFile={openFile} />);
+  const view = render(<TimelineEvent event={event} screenshotUrl={screenshot?.getAttribute('src') ?? undefined} />);
   expect(view.container.firstChild).toEqual(old);
-  if (event.kind === 'chromeDownload' && event.chromeDownload?.path) {
-    fireEvent.click(view.getByRole('button'));
-    expect(openFile).toHaveBeenCalledWith(event.chromeDownload.path);
-  }
 });
 
 test('history actions keep the existing transport payloads and request options', async () => {

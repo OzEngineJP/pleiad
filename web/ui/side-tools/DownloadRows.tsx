@@ -19,10 +19,11 @@ export type DownloadRowsProps = {
   onOpen: (path: string, button: HTMLButtonElement) => void;
   onMenu: (path: string, button: HTMLButtonElement) => void;
   onStop: (record: Download) => void;
+  sheet?: { close: () => void; closeButton: (button: HTMLButtonElement | null) => void };
 };
 
-export function DownloadRows({ records, subtext, translate: t, onOpen, onMenu, onStop }: DownloadRowsProps) {
-  return records.map(record => {
+export function DownloadRows({ records, subtext, translate: t, onOpen, onMenu, onStop, sheet }: DownloadRowsProps) {
+  const rows = records.map(record => {
     const running = record.state === 'downloading';
     const path = record.state === 'completed' ? record.path : undefined;
     const progress = record.total > 0 ? Math.min(100, Math.round((Number(record.received) || 0) / record.total * 100)) : 0;
@@ -43,4 +44,15 @@ export function DownloadRows({ records, subtext, translate: t, onOpen, onMenu, o
       {running && <div className="dl-bar"><i style={{ width: `${progress}%` }} /></div>}
     </div>;
   });
+  if (!sheet) return rows;
+  const close = t('tabs:downloads.close');
+  return <>
+    <div className="dl-sheet-head">
+      <span>{t('tabs:downloads.title')}</span>
+      <Button className="bu-icon" ref={sheet.closeButton} title={close} aria-label={close} onClick={sheet.close}>
+        <BrowserIcon name="close" />
+      </Button>
+    </div>
+    <div className="dl-sheet-list" role="list">{rows}</div>
+  </>;
 }
