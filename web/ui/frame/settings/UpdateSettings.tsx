@@ -1,15 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createReleaseNotes } from '../../../release-notes.mjs';
 import { fmt } from '../../../i18n.mjs';
 import { updateProgress, type createUpdateSettings } from '../../data/update-settings.mjs';
 import { Button } from '../../components/Button';
 import type { Translate } from '../types';
+import { createReleaseNotesState, ReleaseNotes, scrollToReleaseHeading } from './ReleaseNotes';
 
 type Source = ReturnType<typeof createUpdateSettings>;
 const phases = new Set(['idle', 'checking', 'current', 'available', 'downloading', 'downloaded', 'installing', 'error', 'unavailable']);
-const histories = new WeakMap<Source, { root: HTMLElement; notes: ReturnType<typeof createReleaseNotes> }>();
-const makeReleaseNotes: (root: HTMLElement, options: { reduceMotion: () => boolean }) => ReturnType<typeof createReleaseNotes> =
-  createReleaseNotes as (root: HTMLElement, options: { reduceMotion: () => boolean }) => ReturnType<typeof createReleaseNotes>;
+const histories = new WeakMap<Source, ReturnType<typeof createReleaseNotesState>>();
+const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function UpdateHistory({ source, info, state, notesRequest }: { source: Source } & Pick<
+  ReturnType<Source['getSnapshot']>, 'info' | 'state' | 'notesRequest'
+>) {
+  const history = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLDivElement>(null);
+  let retained = histories.get(source);
+  if (!retained) {
+    retained = createReleaseNotesState();
+    histories.set(source, retained);
+  }
+  useLayoutEffect(() => {
+    if ((info || state?.releases?.length) && source.consumeNotesRequest(notesRequest)) {
+      if (!scrollToReleaseHeading(heading.current, reduceMotion)) history.current?.scrollIntoView?.();
+    }
+  }, [source, info, state, notesRequest]);
+  return <div ref={history}>
+    <ReleaseNotes info={info} state={state} retained={retained} headingRef={heading} reduceMotion={reduceMotion} />
+  </div>;
+}
 
 export function UpdateSettings({ source, t }: { source: Source; t: Translate }) {
   const { state, info, busy, installing, failure, notesRequest } = useSyncExternalStore(source.subscribe, source.getSnapshot);
@@ -17,7 +36,6 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   const focus = useRef<'confirm' | 'install' | null>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const installButton = useRef<HTMLButtonElement>(null);
-  const history = useRef<HTMLDivElement>(null);
   useEffect(() => {
     source.setPageOpen(true);
     return () => source.setPageOpen(false);
@@ -30,28 +48,6 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     if (focus.current === 'install' && !confirm) installButton.current?.focus();
     focus.current = null;
   }, [confirm]);
-  useLayoutEffect(() => {
-    const host = history.current;
-    if (!host) return;
-    let retained = histories.get(source);
-    if (!retained) {
-      const root = document.createElement('div');
-      retained = { root, notes: makeReleaseNotes(root, {
-        reduceMotion: () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
-      }) };
-      histories.set(source, retained);
-    }
-    host.append(retained.root);
-    return () => retained.root.remove();
-  }, [source]);
-  useLayoutEffect(() => {
-    const retained = histories.get(source);
-    if (!retained) return;
-    retained.notes.update({ info, state });
-    if ((info || state?.releases?.length) && source.consumeNotesRequest(notesRequest)) {
-      if (!retained.notes.scrollToUpdate()) history.current?.scrollIntoView?.();
-    }
-  }, [source, info, state, notesRequest]);
 
   const phase = state?.phase ?? 'idle';
   const { applying, downloading, progressing, progress, stage } = updateProgress(state ?? { phase }, installing, t);
@@ -116,6 +112,8 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
             aria-checked={key === 'channel' ? preferences.channel === 'beta' : preferences[key]} onClick={() => toggle(key)} />
         </div>)}
     </div>
-    <div className="t-sec"><h3>{t('settings.updates.releaseNotes')}</h3><div ref={history} /></div>
+    <div className="t-sec"><h3>{t('settings.updates.releaseNotes')}</h3>
+      <UpdateHistory source={source} info={info} state={state} notesRequest={notesRequest} />
+    </div>
   </>;
 }

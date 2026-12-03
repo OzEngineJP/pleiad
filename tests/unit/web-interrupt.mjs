@@ -90,13 +90,13 @@ export default async function (t) {
   }
 
   // ---- 配線
-  const client = readClient(), side = read('web/side.mjs'), updates = read('web/updates.mjs');
+  const client = readClient(), side = read('web/side.mjs'), updates = read('web/ui/data/update-settings.mjs');
   const interrupt = read('web/interrupt.mjs'), status = read('web/work-status.mjs');
   const writes = read('web/ui/data/conversation-writes.mjs');   // 更新前の下書きの保存（mountUpdateDraftFlush）は入口の分割で client.mjs から移った
   const html = read('web/index.html'), css = read('web/style.css');
   const support = read('web/ui/data/conversation-support.mjs'), strip = read('web/ui/conversation-support/ResumeStrip.tsx');
   t.ok('再開は WS resume。更新はデスクトップが要求する共通処理で下書きを保存する',
-    interrupt.includes('conversationSupport.resume(sessionId)') && support.includes("request('resume', { sessionId })") && updates.includes("bridge.update(name, value)") &&
+    interrupt.includes('conversationSupport.resume(sessionId)') && support.includes("request('resume', { sessionId })") && updates.includes("desktop.update(name, name === 'install' ? state?.target : value)") &&
     writes.includes('onUpdateDrafts?.(') && writes.includes('await flushUpdateDrafts()'));
   t.ok('turnEnd の interrupted を会話に写し、ターンが始まれば消す', read('web/session-stream.mjs').includes("session.interrupted = ev.interrupted ?? null") && /running\.has\(s\.id\)\) \{ s\.interrupted = null/.test(status));
   t.ok('ライブの中断も保存された中断と同じ一行で描く（二重に出さない）', read('web/conversation-view.mjs').includes('paintInterruptLine({ at: ev.at ?? Date.now(),') && !client.includes('chat.sys.aborted'));
