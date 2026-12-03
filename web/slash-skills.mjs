@@ -66,16 +66,17 @@ export function filterSkills(skills, q) {
  * @param {HTMLElement} o.input 入力欄（textarea と同じ窓口を持つ編集欄。value・selectionStart / End・setRangeText）
  * @param {HTMLElement} o.list 候補の ul（.clist）
  * @param {HTMLElement} [o.hint] 引数の書き方を出す場所
- * @param {(cwd:string) => Promise<Array<object>>} o.load 候補を取りに行く（cwd は今の作業ディレクトリ）
+ * @param {(cwd:string, backend?:string) => Promise<Array<object>>} o.load 候補を取りに行く（cwd は今の作業ディレクトリ、backend は対象エージェント）
  * @param {() => string} [o.cwd] 今の作業ディレクトリ
+ * @param {() => string} [o.backend] 対象エージェント（省略時はエージェントを絞らない）
  * @param {() => number} [o.now] 取得した時刻の測り方（テストのためだけに差し替えられる）
  * @param {string} [o.idPrefix] 候補の行の id の頭（入力欄ごとに違える）
  * @param {boolean} [o.compact] 先頭に会話を圧縮する /compact の行を足すか（会話を持つ入力欄だけ。既定は足す）
  * @param {(key:string) => Node|string|null} [o.headLabel] 見出しの「スキル」の代わりに出すもの（取れた候補の元の key を渡す。例: 「Owl のスキル · パス」）
  * @param {(skill:object) => Node|null} [o.badge] 行の先頭（名前の前）に足すもの（例: そのスキルを持つ bot の顔）
  */
-export function setupSlashSkills({ input, list, hint, load, cwd = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null }) {
-  // 同じ作業ディレクトリなら使い回す。ただし古くなったら取り直す（編集中に足したスキルを拾う）
+export function setupSlashSkills({ input, list, hint, load, cwd = () => "", backend = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null }) {
+  // 同じ作業ディレクトリ・エージェントなら使い回す。ただし古くなったら取り直す（編集中に足したスキルを拾う）
   const FRESH_MS = 60_000;
   let skills = [], skillsKey = null, skillsAt = 0, loadingKey = null;
   let items = [], active = 0, chosen = null;
@@ -83,7 +84,9 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", canC
   const query = () => token()?.query ?? null;
 
   const isOpen = () => !list.hidden;
-  const cwdKey = () => String(cwd() ?? "").trim();
+  const cwdVal = () => String(cwd() ?? "").trim();
+  const backendVal = () => String(backend() ?? "").trim();
+  const cacheKey = () => { const c = cwdVal(), b = backendVal(); return b ? `${c}\0${b}` : c; };
 
   // 候補は入力欄のすぐ上（.cbox）に浮かせる。上に残っている高さまでにして、画面の外へ出さない
   // （「次のターンから適用」の帯が出ていても、その上に重ねる）
@@ -152,8 +155,8 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", canC
     paint(q);
   };
 
-  /** 候補を取りに行く。同じ作業ディレクトリの新しい結果があれば使う */
-  async function ensure(key) {
+  /** 候補を取りに行く。同じ作業ディレクトリ・エージェントの新しい結果があれば使う */
+  async function ensure(key, c, b) {
     if (loadingKey === key) return;
     if (skillsKey === key && now() - skillsAt < FRESH_MS) return;
     loadingKey = key;
@@ -163,7 +166,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", canC
     list.hidden = false;
     list.replaceChildren(el("li", "head"), el("li", "none", t("common.loading")));
     try {
-      const got = await load(key);
+      const got = await (b ? load(c, b) : load(c));
       if (loadingKey !== key) return;
       skillsKey = key;
       skillsAt = now();
@@ -209,8 +212,8 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", canC
     // 入力欄がシェルの形の間は出さない（web/shell-composer.mjs。`/` はパスの一部）
     const q = off() ? null : query();
     if (q === null) return close();
-    const key = cwdKey();
-    if (skillsKey !== key || now() - skillsAt >= FRESH_MS) return ensure(key);
+    const c = cwdVal(), b = backendVal(), key = cacheKey();
+    if (skillsKey !== key || now() - skillsAt >= FRESH_MS) return ensure(key, c, b);
     active = 0;
     render(q);
   };

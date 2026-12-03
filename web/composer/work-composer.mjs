@@ -268,6 +268,7 @@ export function createWorkComposer(h) {
   });
   c.useSlash({
     cwd: () => (childId ? h.cwdOf(childId) : ''),
+    backend: () => (childId ? h.backendOf?.(childId) ?? '' : ''),
     canCompact: () => false,
     compactNote: () => (childId ? h.compactNote(childId) : ''),
     load: h.slashSkills,

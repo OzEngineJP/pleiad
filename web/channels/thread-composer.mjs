@@ -166,6 +166,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   const destSession = () => session();
   c.useSlash({
     cwd: () => destSession()?.cwd ?? '',
+    backend: () => destSession()?.backend ?? '',
     canCompact: () => Boolean(destSession()?.sessionId),
     load: host.loadSkills,
     off: () => c.editor.inCode(),

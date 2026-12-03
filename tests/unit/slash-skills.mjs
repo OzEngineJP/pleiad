@@ -16,7 +16,7 @@ const SKILLS = [
   { name: "daily-report", description: "進捗報告の下書きを作る。レビュー観点も添える", hint: "<日付>", from: "プロジェクト" },
 ];
 
-function mount({ cwd = "D:/work", load, now, canCompact = () => true, compactNote, idPrefix, compact, headLabel, badge } = {}) {
+function mount({ cwd = "D:/work", backend, load, now, canCompact = () => true, compactNote, idPrefix, compact, headLabel, badge } = {}) {
   const input = el("textarea");
   input.value = "";
   input.setSelectionRange = (start, end) => { input.selectionStart = start; input.selectionEnd = end; };
@@ -25,8 +25,11 @@ function mount({ cwd = "D:/work", load, now, canCompact = () => true, compactNot
   const hint = el("div", "slash-hint");
   const calls = [];
   const slash = setupSlashSkills({
-    input, list, hint, cwd: typeof cwd === "function" ? cwd : () => cwd, now, canCompact, compactNote, idPrefix, compact, headLabel, badge,
-    load: async (key) => { calls.push(key); return load ? load(key) : SKILLS; },
+    input, list, hint,
+    cwd: typeof cwd === "function" ? cwd : () => cwd,
+    ...(backend !== undefined ? { backend: typeof backend === "function" ? backend : () => backend } : {}),
+    now, canCompact, compactNote, idPrefix, compact, headLabel, badge,
+    load: async (key, b) => { calls.push(b ? `${key}|${b}` : key); return load ? load(key, b) : SKILLS; },
   });
   const type = (value, caret = value.length) => { input.value = value; input.setSelectionRange(caret, caret); input.dispatchEvent({ type: "input" }); };
   const key = (k, mods = {}) => {
@@ -257,4 +260,15 @@ export default async function (t) {
   await keyed.settle();
   t.ok("印が変わると取り直し、新しい印の候補を出す", keyed.calls.join() === "a,b" && keyed.slash.isOpen() && keyed.options().some((o) => o.querySelector(".name").textContent.includes("skill-b")),
     keyed.calls.join());
+
+  // ---- エージェント（backend）が変わったら取り直す
+  let backendNow = "claude";
+  const byAgent = mount({ compact: false, cwd: "D:/work", backend: () => backendNow, load: async (c, b) => [{ name: `${b}-only`, description: c, hint: "", from: "" }] });
+  byAgent.type("/");
+  await byAgent.settle();
+  t.ok("backend を渡して候補を取りに行く", byAgent.calls.join() === "D:/work|claude" && byAgent.options().some((o) => o.querySelector(".name").textContent.includes("claude-only")), byAgent.calls.join());
+  backendNow = "codex";
+  byAgent.type("/c");
+  await byAgent.settle();
+  t.ok("backend が変わると取り直し、新しいエージェントの候補を出す", byAgent.calls.join() === "D:/work|claude,D:/work|codex" && byAgent.options().some((o) => o.querySelector(".name").textContent.includes("codex-only")), byAgent.calls.join());
 }

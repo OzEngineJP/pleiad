@@ -11,7 +11,7 @@ export function createChannelActions(request) {
     requestAttachment: request,
     loadModes: backend => request('modes', { backend }),
     loadModels: args => request('models', args),
-    loadSkills: cwd => request('slashSkills', { cwd: cwd || undefined }),
+    loadSkills: (cwd, backend) => request('slashSkills', { cwd: cwd || undefined, ...(backend ? { backend } : {}) }),
     runShell: args => request('runShell', args),
     suggestTitle: sessionId => request('suggestTitle', { sessionId }),
     watchSession: args => request('watchSession', { slot: 'thread', ...args }),

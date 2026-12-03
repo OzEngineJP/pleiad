@@ -146,6 +146,47 @@ export default async function(t) {
     const slash = await client.cmd('slashSkills', { cwd: child });
     t.ok('入力欄の候補を同じ探索結果から返す', slash.length === 1 && slash[0].name === 'example' && slash[0].from === 'プロジェクト', JSON.stringify(slash));
     await client.cmd('setContextSettings', { place: child, kind: 'skill', value: null });
+
+    // context-agents.json（ADR 0337）のオン・オフとエージェント別設定を入力欄の「/」候補に反映する
+    const docHome = path.join(tmp, 'doc-home');
+    const docRepo = path.join(tmp, 'doc-repo');
+    const docExtra = path.join(tmp, 'doc-extra');
+    await write(path.join(docHome, '.claude/skills/claude-only/SKILL.md'), '---\nname: claude-only\ndescription: claude skill\n---\n');
+    await write(path.join(docHome, '.codex/skills/codex-only/SKILL.md'), '---\nname: codex-only\ndescription: codex skill\n---\n');
+    await write(path.join(docExtra, '.claude/skills/extra-skill/SKILL.md'), '---\nname: extra-skill\ndescription: extra root skill\n---\n');
+    await fs.mkdir(docRepo, { recursive: true });
+    const docDataDir = path.join(tmp, 'doc-server-data');
+    const docServer = await startServer({ dataDir: docDataDir, env: { AGENT_HOST_BACKENDS: 'fake', PLEIAD_SCAN_HOME: docHome, CODEX_HOME: path.join(docHome, '.codex') } });
+    const docClient = await open(docServer);
+    try {
+      // 表を一度編集して context-agents.json を有効化（claude-only をオフ）
+      await docClient.cmd('setDocRow', { kind: 'skill', key: 'skill:claude-only', on: false, place: null });
+      const afterOff = await docClient.cmd('slashSkills', { cwd: docRepo, backend: 'claude' });
+      t.ok('設定でオフにした Skill は入力欄の / 候補に出ない', !afterOff.some((s) => s.name === 'claude-only'), JSON.stringify(afterOff));
+      // 追加フォルダーを足した直後（context-agents.json 未登録 = 全エージェントオフ）は / 候補に出ない
+      await docClient.cmd('setContextSettings', { place: null, kind: 'skill', roots: [docExtra] });
+      const beforeEnableExtra = await docClient.cmd('slashSkills', { cwd: docRepo, backend: 'claude' });
+      const beforeEnableExtraAny = await docClient.cmd('slashSkills', { cwd: docRepo });
+      t.ok('追加フォルダーの未有効化 Skill はオフのまま / 候補に出ない',
+        !beforeEnableExtra.some((s) => s.name === 'extra-skill') && !beforeEnableExtraAny.some((s) => s.name === 'extra-skill'),
+        JSON.stringify({ beforeEnableExtra, beforeEnableExtraAny }));
+      // 行スイッチでオンにしたら / 候補に出る
+      await docClient.cmd('setDocRow', { kind: 'skill', key: 'skill:extra-skill', on: true, place: null });
+      const afterEnableExtra = await docClient.cmd('slashSkills', { cwd: docRepo, backend: 'claude' });
+      t.ok('行スイッチでオンにした追加フォルダーの Skill は / 候補に出る', afterEnableExtra.some((s) => s.name === 'extra-skill'), JSON.stringify(afterEnableExtra));
+      // エージェント別のオン・オフ: codex-only は codex で出て claude で出ない → claude へ広げたら claude でも出る
+      const claudeBeforeSpread = await docClient.cmd('slashSkills', { cwd: docRepo, backend: 'claude' });
+      const codexNative = await docClient.cmd('slashSkills', { cwd: docRepo, backend: 'codex' });
+      t.ok('エージェント別のオン・オフに従って / 候補を絞る',
+        !claudeBeforeSpread.some((s) => s.name === 'codex-only') && codexNative.some((s) => s.name === 'codex-only'),
+        JSON.stringify({ claudeBeforeSpread, codexNative }));
+      await docClient.cmd('setDocAgent', { kind: 'skill', key: 'skill:codex-only', agent: 'claude', on: true, place: null });
+      const claudeAfterSpread = await docClient.cmd('slashSkills', { cwd: docRepo, backend: 'claude' });
+      t.ok('別エージェント置き場から広げた Skill は / 候補に出る', claudeAfterSpread.some((s) => s.name === 'codex-only'), JSON.stringify(claudeAfterSpread));
+    } finally {
+      docClient.close();
+      await docServer.stop();
+    }
     const turn = await client.cmd('newSession', { cwd: child, backend: 'fake' });
     await client.runTurn({ sessionId: turn.sessionId, prompt: 'echo:unchanged' });
     t.ok('スキャン設定で通常実行の本文は変わらない', (await client.cmd('loadSession', turn)).messages[0].text === 'echo:unchanged');

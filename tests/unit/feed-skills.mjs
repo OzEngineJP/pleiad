@@ -181,4 +181,27 @@ export default async function (t) {
   const after = fsLate.key('');                          // 範囲を限れないモード → チャンネルの場所
   t.ok('モードの表が取れる前後で印が変わる（取り直す）', parsePlan(before).groups[0].cwd === '/work/ant' && parsePlan(after).groups[0].cwd === '/work/shared', `${before} → ${after}`);
   t.ok('取れた後に引いた場所は、取れた後の判定', late.calls.filter(([op]) => op === 'slashSkills').map(([, a]) => a.cwd).join() === '/work/shared');
+
+  // --- 同じ場所でも backend が違う bot は分けて slashSkills に backend を渡す ---
+  const codexAnt = { id: 'b-codex', name: 'CodexAnt', backend: 'codex', mode: 'open', folders: [] };
+  const agentCalls = [];
+  const agentHost = {
+    state: { homeDir: '/home/me' },
+    ...createChannelActions(async (op, args) => {
+      if (op === 'modes') return MODES;
+      if (op === 'slashSkills') {
+        agentCalls.push(args);
+        if (args.backend === 'codex') return [{ name: 'codex-skill', description: 'codex', hint: '' }];
+        return [{ name: 'claude-skill', description: 'claude', hint: '' }];
+      }
+      return null;
+    }),
+  };
+  const fsAgents = createFeedSkills({ host: agentHost, allBots: () => [ant, codexAnt], fallback: () => [ant, codexAnt], channelCwd: () => '/work/shared' });
+  const gotAgents = await fsAgents.load(fsAgents.key(''));
+  t.ok('同じ場所でも backend が違う bot は別々に slashSkills を引き backend を渡す',
+    agentCalls.map((a) => `${a.cwd}:${a.backend}`).sort().join() === '/work/shared:claude,/work/shared:codex'
+    && gotAgents.find((s) => s.name === 'claude-skill')?.botIds.join() === 'b-ant'
+    && gotAgents.find((s) => s.name === 'codex-skill')?.botIds.join() === 'b-codex',
+    JSON.stringify({ agentCalls, gotAgents }));
 }

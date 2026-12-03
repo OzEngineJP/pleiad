@@ -113,6 +113,7 @@ import { DEFAULT_OWNERS, ROOT_KINDS, containsPath, normalizeKind, pathKey, prune
 import { DOC_KINDS, WORKSPACE_SUMMARY_KEY, createContextAgents, pathIsGone, resolveEffectiveDocSource } from './context-agents.mjs';
 import { createMcpWas } from './context-mcp-was.mjs';
 import { DocTouchError, applyDocTouch, buildDocMatrix, docScanPlan } from './context-doc-matrix.mjs';
+import { DOC_AGENT_IDS } from './backends/context-capabilities.mjs';
 import { createContextBridge, CONTEXT_MCP_PATH, connectServer } from './context-bridge.mjs';
 import { createMcpLedger } from './mcp-ledger.mjs';
 import { noteMcpContact, watchMcpContacts } from './mcp-contact.mjs';
@@ -7042,8 +7043,27 @@ const opsContext = {
   // place: 'default' なら場所ごとの上書きを使わず既定だけで探す（設定の「すべての場所」）。scope: 'user' ならユーザーの範囲（home と足した場所）だけ、'directory' なら作業場所の範囲だけ
   scan: async ({ cwd, place, scope } = {}) => scanContext(await contextSettings.get(cwd ?? process.cwd(), { level: place === 'default' ? 'default' : null }),
     { plyServers: await plyMcp.scanInput(), ...(scope === 'user' || scope === 'directory' ? { scopes: [scope] } : {}) }),
-  // 入力欄の「/」の候補。コンテキストの画面と同じ探索をそのまま使い、スキルだけを返す
-  skills: async (cwd) => skillList(await scanContext(await contextSettings.get(cwd ?? process.cwd()))),
+  // 入力欄の「/」の候補。コンテキストの画面と同じ探索・名前×エージェントの表（ADR 0337）に従い、有効なスキルだけを返す
+  skills: async (cwd, backend = null) => {
+    const target = cwd ?? process.cwd();
+    const [effective, rawConfig, docAgents] = await Promise.all([
+      contextSettings.get(target),
+      contextSettings.read(),
+      contextAgents.read(),
+    ]);
+    const sourceState = resolveEffectiveDocSource(rawConfig, docAgents, effective.cwd, 'skill');
+    const agent = backend && DOC_AGENT_IDS.includes(backend) ? backend : null;
+    if (!sourceState.touched && !agent) return skillList(await scanContext(effective, SCAN_OPTIONS));
+    const [scan, devinImportsStopped] = await Promise.all([
+      scanContext({ cwd: effective.cwd, plan: docScanPlan(effective.plan, 'skill') }, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput() }),
+      hooksAgents.devinImportsStopped(effective.cwd),
+    ]);
+    const matrix = buildDocMatrix({ kind: 'skill', entries: scan.entries, legacyConfig: rawConfig, docAgentsConfig: docAgents, cwd: effective.cwd, home: scan.home, devinImportsStopped });
+    const entries = matrix.rows
+      .filter((row) => (agent ? Boolean(row.cells[agent]?.on) : row.anyOn))
+      .map((row) => ({ ...row.chosen, status: 'candidate' }));
+    return skillList({ home: scan.home, entries });
+  },
 };
 
 /**

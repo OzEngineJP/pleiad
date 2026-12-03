@@ -69,6 +69,7 @@ export function createChildComposer(ports) {
     },
     environment: () => ports.channelActions.scheduleEnvironment(ports.runtime.hostTimeZone),
     cwdOf: (id) => workControls.selection(id).cwd || '',
+    backendOf: (id) => workControls.selection(id).backend || '',
     hostName: () => remoteInfo(window.plyRemote)?.host ?? ports.runtime.hostCaps?.hostName ?? '',
     compactNote: (id) => t('compaction.agentManaged', { agent: ports.labelOf(workControls.selection(id).backend) }),
     onStop: (item) => ports.stopFromDialog(item),

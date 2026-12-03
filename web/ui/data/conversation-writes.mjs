@@ -106,7 +106,7 @@ export function createConversationRequests(request) {
     applyTurnSettingsNow: args => request('applyTurnSettingsNow', args),
     runShell: args => request('runShell', args),
     backends: () => request('backends'),
-    slashSkills: cwd => request('slashSkills', { cwd: cwd || undefined }),
+    slashSkills: (cwd, backend) => request('slashSkills', { cwd: cwd || undefined, ...(backend ? { backend } : {}) }),
     abort: sessionId => request('abort', { sessionId }),
     draftReview: args => request('newSession', args),
   };

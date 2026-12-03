@@ -331,6 +331,7 @@ export function createMainControls(ports) {
     // 送信・下書きの後片付けからも触るので、入力欄と送信の配線より先に用意する
     const slashSkills = ports.chatComposer.useSlash({
       cwd: () => ports.cwd.trim() || ports.draft.cwd || "",
+      backend: () => selectedBackend() || "",
       canCompact: () => ports.canCompactHere(),
       compactNote: () => t('compaction.agentManaged', { agent: ports.labelOf(selectedBackend()) }),
       load: ports.conversationRequests.slashSkills,

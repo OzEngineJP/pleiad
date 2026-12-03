@@ -519,14 +519,15 @@ export const contextOps = [
   }),
   defineOp({
     id: 'context.skills', summary: 'agent:ops.context.skills.summary', risk: 'read',
-    input: z.object({ cwd: cwdArg, limit, cursor }),
+    input: z.object({ cwd: cwdArg, backend: backendArg, limit, cursor }),
     output: z.object({ skills: z.array(loose) }).passthrough(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'skills'] } },
     legacyCommand: 'slashSkills',
-    uiHandler: (ctx, { cwd }) => exclusive(ctx, () => ctx.context.skills(cwd)),
-    handler: (ctx, { cwd, limit: n, cursor: c }) => run(ctx, async () => {
+    uiHandler: (ctx, { cwd, backend }) => exclusive(ctx, () => ctx.context.skills(cwd, backend)),
+    handler: (ctx, { cwd, backend, limit: n, cursor: c }) => run(ctx, async () => {
       const dir = await cwdFor(ctx, cwd);
-      const page = pageOf(ctx, await exclusive(ctx, () => ctx.context.skills(dir)), { limit: n, cursor: c });
+      const agent = await backendFor(ctx, backend);
+      const page = pageOf(ctx, await exclusive(ctx, () => ctx.context.skills(dir, agent)), { limit: n, cursor: c });
       return maskTree({ total: page.total, skills: page.items, next: page.next });
     }),
   }),

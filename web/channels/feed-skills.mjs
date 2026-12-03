@@ -23,17 +23,19 @@ export function skillBots(text, { bots = [], fallback = [] } = {}) {
 }
 
 /**
- * bot を動く場所（作業ディレクトリ）ごとに束ねる。場所は places.of(bot, channelCwd).cwd（空は「既定の場所」）
- * @returns {{ from: string, groups: { cwd: string, botIds: string[] }[], key: string }}
+ * bot を動く場所（作業ディレクトリ）とエージェントごとに束ねる。場所は places.of(bot, channelCwd).cwd（空は「既定の場所」）
+ * @returns {{ from: string, groups: { cwd: string, backend?: string, botIds: string[] }[], key: string }}
  */
 export function skillPlan(bots, channelCwd, places, from = 'members') {
-  const byCwd = new Map();
+  const byGroup = new Map();
   for (const bot of bots ?? []) {
     const cwd = places.of(bot, channelCwd).cwd || '';
-    if (!byCwd.has(cwd)) byCwd.set(cwd, []);
-    byCwd.get(cwd).push(bot.id);
+    const backend = String(bot.backend ?? '').trim();
+    const k = `${cwd}\0${backend}`;
+    if (!byGroup.has(k)) byGroup.set(k, { cwd, ...(backend ? { backend } : {}), botIds: [] });
+    byGroup.get(k).botIds.push(bot.id);
   }
-  const groups = [...byCwd].map(([cwd, botIds]) => ({ cwd, botIds })).sort((a, b) => (a.cwd < b.cwd ? -1 : a.cwd > b.cwd ? 1 : 0));
+  const groups = [...byGroup.values()].sort((a, b) => (a.cwd < b.cwd ? -1 : a.cwd > b.cwd ? 1 : (a.backend ?? '').localeCompare(b.backend ?? '')));
   return { from, groups, key: JSON.stringify({ from, groups }) };
 }
 
@@ -41,7 +43,13 @@ export function skillPlan(bots, channelCwd, places, from = 'members') {
 export function parsePlan(key) {
   try {
     const p = JSON.parse(key);
-    const groups = Array.isArray(p?.groups) ? p.groups.filter((g) => g && Array.isArray(g.botIds)).map((g) => ({ cwd: String(g.cwd ?? ''), botIds: g.botIds.map(String) })) : [];
+    const groups = Array.isArray(p?.groups)
+      ? p.groups.filter((g) => g && Array.isArray(g.botIds)).map((g) => ({
+          cwd: String(g.cwd ?? ''),
+          ...(g.backend ? { backend: String(g.backend) } : {}),
+          botIds: g.botIds.map(String),
+        }))
+      : [];
     return { from: p?.from === 'mention' ? 'mention' : 'members', groups };
   } catch { return { from: 'members', groups: [] }; }
 }
@@ -67,10 +75,10 @@ export function mergeSkills(results) {
  * 1 つの場所のスキルを core の slashSkills で引く。ほかの画面（コンテキスト・スレッドの返信欄）の探索と重なって SCAN_BUSY が返ったら、
  * 少し待って引き直す（web/context.mjs の callDocRetry と同じ。待つのは 200ms × 15 回まで）
  */
-export async function scanSkills(host, cwd, { retries = 15, waitMs = 200 } = {}) {
+export async function scanSkills(host, cwd, { backend, retries = 15, waitMs = 200 } = {}) {
   for (let i = 0; ; i++) {
     try {
-      const got = await host.loadSkills(cwd);
+      const got = await (backend ? host.loadSkills(cwd, backend) : host.loadSkills(cwd));
       return Array.isArray(got) ? got : [];
     } catch (e) {
       if (e?.code !== 'SCAN_BUSY' || i >= retries) throw e;
@@ -118,7 +126,7 @@ export function createFeedSkills({ host, allBots, fallback, channelCwd }) {
       const ok = [];
       let failure = null;
       for (const g of [...plan.groups].sort((a, b) => first(a) - first(b))) {
-        try { ok.push({ botIds: g.botIds, skills: await scanSkills(host, g.cwd) }); }
+        try { ok.push({ botIds: g.botIds, skills: await scanSkills(host, g.cwd, { backend: g.backend }) }); }
         catch (e) { failure ??= e; }   // 1 か所が取れなくても、取れた場所の候補は出す
       }
       if (plan.groups.length && !ok.length) throw failure ?? new Error('slashSkills');
