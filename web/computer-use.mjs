@@ -1,8 +1,7 @@
 // コンピューターの操作（docs/specs/desktop.md）の会話の中の表示。
 // イベントの形（tool.start / tool.result の `images`・`computer`、`computer.state`、permission の `computerApp`）を読んで、
-// 行の右端（撮った画面のサムネイル・止めた理由）・拡大・承認カードの中身・別の会話を待つ行を作る。
-// 行の組み立ては web/render.mjs、塊は web/tool-bundle.mjs、承認の置き場は web/client.mjs。ここは DOM を少し持つが、数え方は純粋な関数に切ってある（単体テストの対象）。
-import { el, svgEl } from "./dom.mjs";
+// 履歴の React 部品へ表示データを渡し、撮った画面の拡大と、別の会話を待つ行を扱う。
+import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { runMark } from "./arc.mjs";
 
@@ -82,20 +81,6 @@ export function unverifiedText(u, date = "") {
   }
   if (u.error && (u.reason === "http_401" || u.reason === "http_403")) return k("keyRejected");
   return k("other");
-}
-
-/** 行の右端の弱い印「未確認」（失敗の ✕ でも止めた — でもない） */
-export function unverifiedMark() {
-  const s = el("span", "tc-unv", t("timeline.computer.unverified.mark"));
-  return s;
-}
-
-/** 設定 › コンピューターの操作 を開く小さなリンク（クリックで 設定のそのページへ） */
-export function unverifiedOpenLink() {
-  const b = el("button", "tc-unv-open", t("timeline.computer.unverified.open"));
-  b.type = "button";
-  b.onclick = (e) => { e.stopPropagation(); document.dispatchEvent(new CustomEvent("ply-open-settings", { detail: { page: "computer" } })); };
-  return b;
 }
 
 /** 止めた理由の短い字（右端・見出し） */
@@ -191,47 +176,10 @@ export function relayLabel(title) {
   return i > 0 ? s.slice(0, i) : "";
 }
 
-/** 承認カードの中身（見出しの文・所在・警告・初めての説明）。置き場（行の中・単独のカード）は呼び出し側。extra は見出しの下の 1 行（中継元の会話） */
-export function approvalBody(approval, extra = "") {
-  const box = el("div", "cu-ap");
-  const ln = el("div", "ln");
-  ln.append(el("span", "lbl", t("chat.computerApproval.label")));
-  const q = el("span", "q");
-  q.append(appIcon(), el("span", "qt", approvalHeading(approval)));
-  ln.append(q);
-  box.append(ln);
-  if (extra) box.append(el("div", "sub", extra));
-  for (const a of approval.apps) {
-    if (!a.where) continue;
-    const sub = el("div", "sub mono", approval.apps.length > 1 ? `${a.name} · ${a.where}` : a.where);
-    sub.title = a.where;
-    box.append(sub);
-  }
-  if (approval.reason) box.append(el("div", "sub", t("chat.computerApproval.reason", { reason: approval.reason })));
-  if (approval.high) box.append(el("div", "warn", t("chat.computerApproval.warn")));
-  if (approval.first) box.append(el("div", "expl", t("chat.computerApproval.explain")));
-  return box;
-}
-
 /** 決着の補足（行の補足・単独のカードの 1 行） */
 export function approvalSaid(scope, ok, approval) {
   if (!ok) return t("chat.approval.denied");
   return scope === "always" ? t("chat.approval.allowedAlways") : t("chat.computerApproval.allowedSession");
-}
-
-function appIcon() {
-  const svg = svgEl("svg", { class: "appic", viewBox: "0 0 16 16", "aria-hidden": "true" });
-  svg.append(svgEl("rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 2 }), svgEl("path", { d: "M1.5 5.5h13" }));
-  return svg;
-}
-
-// ---------------------------------------------------------------- 行の右端・サムネイル・拡大
-
-/** 止めたことの印（—）。失敗の ✕ とは違う */
-export function stopMark() {
-  const svg = svgEl("svg", { class: "stopmk", viewBox: "0 0 14 14", role: "img", "aria-label": t("timeline.computer.stoppedMark") });
-  svg.append(svgEl("path", { d: "M3.5 7h7" }));
-  return svg;
 }
 
 const SHOT_URL = /^\/computer-shot\/[0-9a-f]{32}\.jpg$/;
@@ -248,33 +196,6 @@ export function shotsOf(result) {
     const url = shotUrl(img?.url);
     return url ? { url, width: Number(img.width) || 0, height: Number(img.height) || 0 } : null;
   }).filter(Boolean);
-}
-
-/**
- * 行の右端のサムネイル。押すと拡大（同じ塊の画面を ← → で順に見る）。画像を読めなければ「画面は消去済み」に替える。
- * `meta` は拡大の見出しに使う（アプリ名・行の題）。行の開閉には伝えない
- */
-export function shotButton(shot, meta) {
-  const b = el("button", "tc-shot");
-  b.type = "button";
-  b.setAttribute("aria-label", t("timeline.computer.shot.open", { title: meta.title }));
-  b.shot = { ...shot, ...meta };
-  const img = document.createElement("img");
-  img.setAttribute("src", shot.url);
-  img.setAttribute("alt", "");
-  img.setAttribute("loading", "lazy");
-  img.setAttribute("decoding", "async");
-  img.onerror = () => {
-    const gone = el("span", "tc-shot-gone", t("timeline.computer.shot.gone"));
-    b.shot.gone = true;
-    b.replaceWith(gone);
-  };
-  b.append(img);
-  b.onclick = (e) => {
-    e.preventDefault(); e.stopPropagation();
-    openShotFrom(b);
-  };
-  return b;
 }
 
 export function openShotFrom(button) {

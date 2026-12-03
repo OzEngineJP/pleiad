@@ -11,7 +11,7 @@ import { applyToolResult } from "../../web/render.mjs";
 import { createCompletionNotifications } from "../../web/notifications.mjs";
 import { createHistoryActions } from "../../web/history-actions.mjs";
 import {
-  relayLabel, isComputerTool, computerInfo, reasonShort, reasonLong, pickRows, computerSummary, approvalApps, appWhere, approvalHeading, approvalNotice, approvalBody,
+  relayLabel, isComputerTool, computerInfo, reasonShort, reasonLong, pickRows, computerSummary, approvalApps, appWhere, approvalHeading, approvalNotice,
   shotUrl, shotsOf,
 } from "../../web/computer-use.mjs";
 
@@ -200,11 +200,6 @@ export default withReactHistory(async function (t) {
     t.ok("複数のアプリは「ほか N 件」・高リスクが 1 つでもあれば警告", approvalHeading(many) === "Claude に「メモ帳」ほか 1 件の操作を許可しますか？" && many.high === true);
     t.ok("アプリが無い・読めない payload は null（ふつうの承認として出す）", approvalApps({ apps: [] }) === null && approvalApps(null) === null && approvalApps({ apps: [{ id: "x" }] }) === null);
     t.ok("所在: exe はパス、AUMID はそのまま、それ以外は空", appWhere("aumid:Pkg!App") === "Pkg!App" && appWhere("exe:d:/x/a.exe") === "d:/x/a.exe" && appWhere("x") === "");
-    const first = approvalBody(a);
-    t.ok("初めての 1 回だけ説明文を出す・JSON は出さない", text(first).includes("Esc でいつでも止められます") && !text(approvalBody({ ...a, first: false })).includes("Esc でいつでも") && !text(first).includes("{"));
-    t.ok("所在は等幅の 1 行（モックの exe のパス）", text(first.querySelector(".sub")) === "c:/windows/system32/notepad.exe" && first.querySelector(".sub").classList.contains("mono"));
-    const risk = approvalBody({ ...a, first: false, high: true });
-    t.ok("高リスクは ⚠ と強い字の一言（許可はできる）", text(risk.querySelector(".warn")).startsWith("⚠"));
     t.ok("中継された承認の題は「委譲先」の部分だけ使う（直接の承認の題は見出しの繰り返しなので使わない）",
       relayLabel("委譲先「経費の入力」 / Claude に「Excel」の操作を許可しますか？") === "委譲先「経費の入力」" && relayLabel("Claude に「Excel」の操作を許可しますか？") === "" && relayLabel(null) === "");
     t.ok("エージェント名が無ければ「エージェント」", approvalApps({ ...payload, agent: {} }).agent === "エージェント");

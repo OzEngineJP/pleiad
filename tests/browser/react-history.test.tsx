@@ -8,7 +8,8 @@ import { CompactionBoundary, CompactionControls, ContextStripStatus, ContextUsag
 import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
 import { BrowserHandoffCard, ChromeWaitCard } from '../../web/ui/history/BrowserHandoffCard';
-import { PermissionCard } from '../../web/ui/history/PermissionCard';
+import { ComputerApprovalBody, PermissionCard } from '../../web/ui/history/PermissionCard';
+import { approvalApps, approvalHeading } from '../../web/computer-use.mjs';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
 import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
 import { TimelineRow } from '../../web/ui/history/TimelineRow';
@@ -31,6 +32,26 @@ import { createMessageRows } from '../../web/history/message-rows.mjs';
 import { el } from '../../web/dom.mjs';
 import { fmt } from '../../web/i18n.mjs';
 import { t } from '../../web/ui/history/history-text';
+
+test('computer approval shows the normalised executable location and the applicable explanation', () => {
+  const path = 'c:/windows/system32/notepad.exe';
+  const approval = approvalApps({
+    agent: { label: 'Claude' },
+    apps: [{ id: `exe:${path}`, name: 'メモ帳', risk: 'normal' }],
+    first: true,
+  })!;
+  const heading = approvalHeading(approval);
+  const view = render(<ComputerApprovalBody approval={approval} heading={heading} />);
+  expect(view.getByText('Claude に「メモ帳」の操作を許可しますか？')).toBeTruthy();
+  expect(view.getByText(path).classList.contains('mono')).toBe(true);
+  expect(view.getByText(path).title).toBe(path);
+  expect(view.getByText(/Esc でいつでも止められます/)).toBeTruthy();
+  expect(view.container.textContent).not.toContain('{');
+
+  view.rerender(<ComputerApprovalBody approval={{ ...approval, first: false, high: true }} heading={heading} />);
+  expect(view.queryByText(/Esc でいつでも止められます/)).toBeNull();
+  expect(view.getByText(/^⚠/)).toBeTruthy();
+});
 import { paintAuthFailure } from '../../web/auth-expired.mjs';
 import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
