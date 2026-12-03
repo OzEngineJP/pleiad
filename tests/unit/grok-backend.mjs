@@ -236,6 +236,23 @@ export default async function (t) {
     const shellOffResume = of('session/resume', mark)[0];
     t.ok('再開会話でも bash を外し、読み取り専用モードの ACP 設定を維持する',
       shellOffResume?.profileText?.includes('run_terminal_cmd') && of('session/set_mode', mark).some(c => c.params.modeId === 'plan'));
+    {
+      const blockedDataDir = path.join(root, 'blocked-shell-policy');
+      fs.mkdirSync(blockedDataDir);
+      fs.writeFileSync(path.join(blockedDataDir, 'grok-shell-policy'), '');
+      let launches = 0;
+      class BlockedAcp extends FakeAcp {
+        async start() {
+          launches++;
+          return super.start();
+        }
+      }
+      const blockedBackend = createGrokBackend({ Acp: BlockedAcp, command: () => ['grok-fixture'], dataDir: blockedDataDir });
+      const error = await blockedBackend.runTurn({ prompt: 'hello', cwd, mode: 'ask', shellRuntime: nativeOff, emit: () => {} })
+        .then(() => null, reason => reason);
+      t.ok('Grok の標準シェルを無効にする設定を書けなければエージェントを起動せずエラーを返す',
+        ['EEXIST', 'ENOTDIR'].includes(error?.code) && launches === 0, error?.code);
+    }
     mark = calls.length;
     await turn({ cwd: other });
     t.ok('別会話にネイティブ shell を外すプロファイルを持ち越さない', !of('session/new', mark)[0]?.profile);
