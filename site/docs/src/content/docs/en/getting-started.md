@@ -76,6 +76,12 @@ The switch at the top of the sidebar picks one of two lists.
 - **Chats**: ordinary conversations only.
 - **Bots**: routines, bots (with their DM threads underneath), and channels. Ask a bot to do something from a DM or a channel in this list.
 
+## Archive or delete a channel
+
+Choose "Archive" from the channel row's "⋯" menu to move the channel into "Archived channels" in the list. Archived channels cannot receive new posts. To bring one back, choose "Unarchive" from its "⋯" menu.
+
+An archived ordinary channel can be permanently deleted with "Delete channel" in its "⋯" menu. Pressing "Delete" in the confirmation removes the channel, its posts, threads, conversations, and any routines configured for it. Deletion cannot be undone.
+
 ## Create a bot
 
 In the Bots list, press "＋" on the "Bots" heading. If you have no bots yet, opening the Bots list starts at step 1.
