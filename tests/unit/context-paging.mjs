@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import path from 'node:path';
 import { connectServer, createContextBridge, listAllPages } from '../../core/context-bridge.mjs';
 import { hash } from '../../core/context-runtime.mjs';
 import { mcpHttpFixture } from './context-transports.mjs';
@@ -13,11 +14,11 @@ const NOT_ADVANCING = /先に進まない|not advancing/;
 
 export default async function (t) {
   const cleanup = [];
-  async function upstream(reply) {
+  async function upstream(reply, id = 'paging') {
     const fixture = mcpHttpFixture(m => m.method === 'initialize' ? init : reply(m));
     await new Promise(r => fixture.server.listen(0, '127.0.0.1', r));
     cleanup.push(async () => { fixture.end(); fixture.server.closeAllConnections(); await new Promise(r => fixture.server.close(r)); });
-    return { id: 'paging', name: 'paging', origins: [{ source: 'claude' }], definition: { url: `http://127.0.0.1:${fixture.server.address().port}/x`, headers: { Authorization: 'Bearer fixture' } } };
+    return { id, name: id, origins: [{ source: 'claude' }], definition: { url: `http://127.0.0.1:${fixture.server.address().port}/x`, headers: { Authorization: 'Bearer fixture' } } };
   }
   async function connect(reply, logs) {
     const result = await connectServer(await upstream(reply), { cwd: process.cwd(), log: m => logs?.push(m) });
@@ -71,18 +72,28 @@ export default async function (t) {
       t.ok('同名ツールは最初の 1 件だけ残り、捨てたログは更新しても 1 回だけ', true);
     }
     {
-      // bridge を通す: 同名ツールで tools と呼び出し先が一致し、resources/prompts の進まないページングは文言で失敗する
+      // bridge を通す: 一覧の一部が失敗しても、他の MCP は利用できる
       const item = await upstream(m => {
         if (m.method === 'tools/list') return { tools: [tool('dup', 'first'), tool('dup', 'second')] };
         if (m.method === 'resources/list') return { resources: [{ name: 'g', uri: 'fixture://g' }], nextCursor: 'same' };
         if (m.method === 'prompts/list') return { prompts: [{ name: 'p' }], nextCursor: 'same' };
         if (m.method === 'tools/call') return { content: [{ type: 'text', text: 'CALLED' }] };
         return {};
-      });
-      const bridge = createContextBridge(), host = http.createServer(bridge.handle);
+      }, 'a123');
+      const failing = await upstream(m => m.method === 'tools/list' ? { tools: [] } : {
+        error: { code: -32603, message: 'upstream-secret https://example.invalid/?token=secret' },
+      }, 'b456');
+      const healthy = await upstream(m => ({
+        'tools/list': { tools: [] },
+        'resources/list': { resources: [{ name: 'healthy', uri: 'fixture://healthy' }] },
+        'prompts/list': { prompts: [{ name: 'healthy' }] },
+      }[m.method] ?? {}), 'c789');
+      const logs = [];
+      const bridge = createContextBridge({ log: line => logs.push(line) }), host = http.createServer(bridge.handle);
       cleanup.push(async () => { await bridge.dispose(); host.closeAllConnections(); await new Promise(r => host.close(r)); });
       await new Promise(r => host.listen(0, '127.0.0.1', r));
-      const runtime = { owners: { mcp: 'ply' }, policy: { cwd: process.cwd() }, prompt: '', skills: [], servers: [item], report: { entries: [{ id: item.id }] } };
+      const servers = [item, failing, healthy];
+      const runtime = { owners: { mcp: 'ply', instruction: 'ply' }, policy: { cwd: path.join(process.cwd(), 'core') }, locale: 'en', prompt: '', skills: [], servers, report: { entries: servers.map(({ id }) => ({ id })) } };
       const port = await bridge.open({ runtime, origin: `http://127.0.0.1:${host.address().port}`, isActive: () => true });
       const rpc = async (method, params = {}) => (await (await fetch(port.url, { method: 'POST', headers: { ...port.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
       const listed = (await rpc('tools/list')).result.tools.filter(x => x.name.startsWith('m_'));
@@ -90,9 +101,30 @@ export default async function (t) {
       assert.deepEqual(listed.map(x => x.name), [expected]);
       assert.match(listed[0].description, /first/);
       assert.equal((await rpc('tools/call', { name: expected })).result.content[0].text, 'CALLED');
-      for (const method of ['resources/list', 'prompts/list']) assert.match(JSON.stringify(await rpc(method)), NOT_ADVANCING);
+      const [pagingRow, failedRow] = runtime.report.entries;
+      assert.equal(failedRow.status, 'connected');
+      const instruction = async id => (await rpc('tools/call', { name: 'instructions_for_path', arguments: { id } })).result;
+      for (const [id, expected] of [['relative/path', /absolute path/i], [process.cwd(), /outside/i]]) {
+        const result = await instruction(id);
+        t.ok('instructions_for_path: エージェントに検証エラーの理由が返る', result.isError && expected.test(result.content[0].text), result.content[0].text);
+      }
+      for (const kind of ['resources', 'prompts']) {
+        const response = await rpc(`${kind}/list`);
+        t.ok(`${kind}/list: 成功した MCP の一覧を返す`, response.result?.[kind]?.map(x => x.name).join() === (kind === 'prompts' ? 'ply-mcp:c789:healthy' : 'healthy'), JSON.stringify(response));
+        const toolResult = (await rpc('tools/call', { name: `mcp_${kind}`, arguments: {} })).result;
+        t.ok(`mcp_${kind}: 成功した MCP の一覧を返す`, !toolResult.isError && toolResult.content[0].text.includes('healthy'), JSON.stringify(toolResult));
+      }
+      t.ok('失敗した MCP の行に理由を残す', pagingRow.status === 'failed' && NOT_ADVANCING.test(pagingRow.reason) && failedRow.status === 'failed' && Boolean(failedRow.reason));
+      for (const [method, params] of [['resources/read', { uri: 'ply-mcp:b456:fixture%3A%2F%2Fhidden-argument' }], ['prompts/get', { name: 'ply-mcp:b456:hidden-argument' }]]) {
+        const { error } = await rpc(method, params);
+        t.ok(`${method}: 対象 MCP の名前つきでエラーを返す`, error?.code === -32602 && error.message.includes('b456') && !error.message.includes('upstream-secret'), JSON.stringify(error));
+      }
+      const log = logs.find(line => line.includes('resources/list') && line.includes('b456'));
+      t.ok('サーバーのログには診断情報があり、外部の文や引数は含まれない',
+        Boolean(log?.includes('-32603') && log.includes('stack') && log.includes('phase') && /\d{4}-\d{2}-\d{2}T/.test(log)
+          && !/upstream-secret|token=secret|hidden-argument/.test(logs.join('\n'))));
       await port.close();
-      t.ok('bridge を通しても、同名ツールは tools と呼び出し先が 1 件で一致し、resources/prompts の進まないページングは文言で失敗する', true);
+      t.ok('bridge を通しても、同名ツールは tools と呼び出し先が 1 件で一致する', true);
     }
   } finally { for (const close of cleanup.reverse()) await close(); }
 }

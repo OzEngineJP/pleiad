@@ -33,6 +33,35 @@ export default async function (t) {
   const call = (port, id, orig = 'echo') => rpc(port, 'tools/call', { name: `m_${hash([id, orig]).slice(0, 24)}`, arguments: {} });
   try {
     {
+      const store = memStore();
+      let failStart = false;
+      const f = await setup((m, req) => {
+        if (m.method === 'initialize') return failStart && req.url === '/a123'
+          ? { error: { code: -32603, message: 'start failed' } }
+          : { ...init, capabilities: { ...init.capabilities, resources: {} } };
+        if (m.method === 'tools/list') return { tools: [tool()] };
+        if (m.method === 'resources/list') return { resources: [{ name: req.url.slice(1), uri: 'fixture://guide' }] };
+        return {};
+      }, store);
+      const servers = [f.item('a123'), f.item('b456')];
+      const a = await f.open(servers);
+      await a.port.close(); await cool();
+      failStart = true;
+      const b = await f.open(servers);
+      const [row] = b.runtime.report.entries;
+      assert.equal(row.status, 'standby');
+      const response = await rpc(b.port, 'resources/list');
+      t.ok('standby の起動に失敗しても、他の MCP の資料と失敗した行の理由が残る',
+        response.result?.resources?.map(x => x.name).join() === 'b456' && row.status === 'failed' && Boolean(row.reason), JSON.stringify({ response, row }));
+      const { error } = await rpc(b.port, 'resources/read', { uri: 'ply-mcp:a123:fixture%3A%2F%2Fguide' });
+      t.ok('起動に失敗した MCP の資料を指定すると、MCP の名前つきでエラーになる', error?.message.includes('a123'), JSON.stringify(error));
+      failStart = false;
+      const recovered = await rpc(b.port, 'resources/list');
+      t.ok('再度一覧を求めると起動をやり直し、回復した MCP の資料を取得できる',
+        recovered.result?.resources?.map(x => x.name).join() === 'a123,b456' && row.status === 'connected', JSON.stringify({ recovered, row }));
+      await b.port.close();
+    }
+    {
       const store = memStore(); let starts = 0;
       const f = await setup(m => {
         if (m.method === 'initialize') { starts++; return init; }
