@@ -10,7 +10,7 @@ export default async function (t) {
   t.ok('会話の欄に 360px 残す範囲で上限を下げる（最小幅は保つ）', sidebarWidthLimit(1280) === 520 && sidebarWidthLimit(800) === 440 && sidebarWidthLimit(500) === 320);
   t.ok('保存した幅を読む。無ければ既定', readSidebarWidth({ getItem: () => '450' }, 1280) === 450 && readSidebarWidth({ getItem: () => null }, 1280) === 368);
 
-  const dom = new JSDOM('<!doctype html><html><body><aside id="sidebar"></aside></body></html>', { url: 'http://localhost/' });
+  const dom = new JSDOM('<!doctype html><html><body><aside id="sidebar"><div class="side-resize" role="separator"></div></aside></body></html>', { url: 'http://localhost/' });
   const { window } = dom;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
   window.HTMLElement.prototype.setPointerCapture ??= function () {};
@@ -18,10 +18,11 @@ export default async function (t) {
     matches: false,
     addEventListener() {}, removeEventListener() {},
   };
-  const mounted = mountSidebarWidth({ sidebar: window.document.getElementById('sidebar'), narrowView, storage: window.localStorage, win: window });
   const handle = window.document.querySelector('.side-resize');
+  const root = window.document.documentElement;
+  const mounted = mountSidebarWidth({ handle, root, narrowView, storage: window.localStorage, win: window });
   t.ok('境目は separator で、初期値 368px', handle?.getAttribute('role') === 'separator' && handle.getAttribute('aria-valuenow') === '368'
-    && window.document.body.style.getPropertyValue('--side-w-saved') === '368px');
+    && root.style.getPropertyValue('--side-w-saved') === '368px');
 
   handle.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, clientX: 368 }));
   handle.onpointermove?.(new window.MouseEvent('pointermove', { bubbles: true, clientX: 450 }));

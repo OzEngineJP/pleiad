@@ -26,7 +26,8 @@ export function createSidebarDrawer({
   const narrowView = matchMedia("(max-width:700px)");
   narrowView.addEventListener('change', syncStripVisible, { signal });
 
-  const drawerOpen = () => document.documentElement.classList.contains("side-open");
+  const pageRoot = document.documentElement;
+  const drawerOpen = () => pageRoot.classList.contains("side-open");
 
   // タップの中では開閉の印（side-open・aria-expanded）だけを付け、動き（--dur）を次のフレームから始める。
   // 一覧の描き直し・背後の inert・フォーカスは、開き始めた後（settleDrawer）へ回す。長い会話では main への inert の付け外しと
@@ -104,7 +105,7 @@ export function createSidebarDrawer({
   }
 
   function initSidebar() {
-    sidebarWidth = mountSidebarWidth({ sidebar: $("sidebar"), narrowView, label: t('sidebar.width'), onLayout });
+    sidebarWidth = mountSidebarWidth({ handle: $("sideResize"), root: pageRoot, narrowView, onLayout });
     drawerSwipe = setupDrawerSwipe({ sidebar: $("sidebar"), veil: $("sideVeil"), narrowView, isOpen: drawerOpen, setDrawer });
     $("openSidebar").addEventListener("click", () => setSidebar(true), { signal });
     $("sideVeil").addEventListener("click", () => setDrawer(false), { signal });

@@ -33,18 +33,10 @@ export function saveSidebarWidth(storage, width) {
 }
 
 /** 脇の右端の separator を付ける。広い画面だけ。幅を live に反映し、指を離したとき・キー操作のとき保存する */
-export function mountSidebarWidth({ sidebar, narrowView, label, onLayout = () => {}, storage = globalThis.localStorage, win = globalThis }) {
-  if (!sidebar || !win.document?.body) return { dispose() {} };
-  const document = win.document;
-  const handle = document.createElement('div');
-  handle.className = 'file-preview-resize side-resize';
-  handle.tabIndex = 0;
-  handle.setAttribute('role', 'separator');
-  handle.setAttribute('aria-orientation', 'vertical');
-  handle.setAttribute('aria-controls', sidebar.id);
-  if (label) handle.setAttribute('aria-label', label);
-  sidebar.append(handle);
+export function mountSidebarWidth({ handle, root, narrowView, onLayout = () => {}, storage = globalThis.localStorage, win = globalThis }) {
+  if (!handle) return { dispose() {} };
   let preferred = readSidebarWidth(storage, SIDEBAR_WIDTH_MAX + MAIN_MIN);
+  const listeners = new win.AbortController();
   let width;
   const persist = () => {
     preferred = width;
@@ -52,17 +44,16 @@ export function mountSidebarWidth({ sidebar, narrowView, label, onLayout = () =>
   };
   const apply = () => {
     width = clampSidebarWidth(preferred, win.innerWidth ?? 1280);
-    document.body.style.setProperty('--side-w-saved', `${width}px`);
+    root.style.setProperty('--side-w-saved', `${width}px`);
     handle.setAttribute('aria-valuemin', String(SIDEBAR_WIDTH_MIN));
     handle.setAttribute('aria-valuemax', String(sidebarWidthLimit(win.innerWidth ?? 1280)));
     handle.setAttribute('aria-valuenow', String(width));
   };
   apply();
-  bindPaneResize(handle, event => {
+  const unbind = bindPaneResize(handle, event => {
     if (narrowView?.matches) return;
     event.preventDefault();
     handle.classList.add('dragging');
-    document.body.classList.add('side-resizing');
     const startX = event.clientX, startWidth = width;
     return {
       move(move) {
@@ -72,7 +63,6 @@ export function mountSidebarWidth({ sidebar, narrowView, label, onLayout = () =>
       },
       end() {
         handle.classList.remove('dragging');
-        document.body.classList.remove('side-resizing');
         persist();
         onLayout();
       },
@@ -86,7 +76,7 @@ export function mountSidebarWidth({ sidebar, narrowView, label, onLayout = () =>
     apply();
     persist();
     onLayout();
-  });
+  }, { signal: listeners.signal });
   const resize = () => { apply(); onLayout(); };
   win.addEventListener?.('resize', resize);
   narrowView?.addEventListener?.('change', resize);
@@ -95,8 +85,9 @@ export function mountSidebarWidth({ sidebar, narrowView, label, onLayout = () =>
     dispose() {
       win.removeEventListener?.('resize', resize);
       narrowView?.removeEventListener?.('change', resize);
-      handle.remove();
-      document.body.classList.remove('side-resizing');
+      listeners.abort();
+      unbind();
+      handle.classList.remove('dragging');
     },
   };
 }

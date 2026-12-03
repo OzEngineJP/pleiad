@@ -18,6 +18,12 @@ export const title = '脇の木: 会話のドラッグ・スレッドのメニ�
 function createSide(options) {
   function partNode(part) {
     if (typeof part === 'string' || part instanceof N) return part;
+    if ('folderLabel' in part) {
+      const node = new N('span');
+      node.className = 'thread-work';
+      node.textContent = [part.folderLabel, part.when].filter(Boolean).join(' ');
+      return node;
+    }
     const node = new N(part.tag ?? 'button');
     node.className = part.className ?? 'row-more';
     if (part.menu) node.onclick = () => part.open(node);

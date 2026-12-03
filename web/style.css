@@ -52,7 +52,8 @@ html{overflow:hidden}
 html{-webkit-tap-highlight-color:transparent}
 /* 脇の列の幅。--side-w は脇そのものの幅で、閉じても変えない（脇の中身が開閉の途中で折り返し直さないため）。
    --rail-w は閉じている間に残る細いレールの幅 */
-body{--side-w:var(--side-w-saved,368px);--side-col:var(--side-w);--rail-w:52px}
+:root{--side-w-saved:368px}
+body{--side-w:var(--side-w-saved);--side-col:var(--side-w);--rail-w:52px}
 /* 開閉・設定で値が変わる変数は、使う要素（--side-col は body、--paper-* は main）の外へ受け継がない。
    受け継ぐ変数が変わると子孫すべてのスタイルを計算し直すので、長い会話を開いたまま脇を開閉すると止まっていた */
 @property --side-col{syntax:'*';inherits:false}
@@ -236,7 +237,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 /* 脇の右端の幅の境目。掴める幅と見える細い丸い棒はファイルプレビューの境目（file-preview.css）と同じ */
 #sidebar > .side-resize{inset:0 -4px 0 auto}
 .side-resize.dragging::before{background:var(--surface-3)}
-body.side-resizing{cursor:col-resize;user-select:none}
+body:has(.side-resize.dragging){cursor:col-resize;user-select:none}
 @media (max-width:700px){.side-resize{display:none}}
 /* 脇とデスクトップのタイトルバーは共通の面を使う */
 #sidebar,.titlebar{background:var(--surface-0);background-image:radial-gradient(var(--line-faint) 1px,transparent 1.2px);background-size:24px 24px}
