@@ -57,7 +57,7 @@ class FakeLink extends EventEmitter {
   }
 }
 
-async function start({ env = {}, packaged = false, choice = 'link', connectError = null, reattach = false, resourcesPath = 'C:\\inst\\resources', quitFails = false, hangInstall = false, restart = { ok: false, reason: 'failed' }, shellEnv = async () => false, onLoadURL = null, dialogResponse = null } = {}) {
+async function start({ env = {}, packaged = false, primaryInstance = true, choice = 'link', connectError = null, reattach = false, resourcesPath = 'C:\\inst\\resources', quitFails = false, hangInstall = false, restart = { ok: false, reason: 'failed' }, shellEnv = async () => false, onLoadURL = null, dialogResponse = null, beforeReady = null } = {}) {
   const calls = { dialogs: [], messages: [], quits: 0, forks: 0, connects: 0, loads: [], left: null, killed: false, chosen: null, reattaches: 0, logs: [], order: [], bootSteps: [], switches: [], updates: null, restarts: 0, restarterOptions: null, crashStarts: [], relaunches: [] };
   const link = new FakeLink(calls);
   link.connectError = connectError;
@@ -71,7 +71,11 @@ async function start({ env = {}, packaged = false, choice = 'link', connectError
   utility.kill = () => { calls.killed = true; };
   const app = new EventEmitter();
   Object.assign(app, {
-    isPackaged: packaged, exit: () => {}, quit: () => { calls.quits++; }, setName: name => { calls.appName = name; }, getName: () => calls.appName || 'agent-host', relaunch: opts => { calls.relaunches.push(opts); }, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
+    isPackaged: packaged, exit: () => {}, quit: () => { calls.quits++; }, setName: name => { calls.appName = name; }, getName: () => calls.appName || 'agent-host', relaunch: opts => { calls.relaunches.push(opts); }, whenReady: () => Promise.resolve(),
+    requestSingleInstanceLock: () => {
+      calls.lockName = app.getName();
+      return primaryInstance;
+    },
     setAsDefaultProtocolClient: scheme => { calls.protocolClient = scheme; return true; },
     getPath: name => name === 'crashDumps' ? path.join(os.tmpdir(), 'ply-nonexistent-crashdumps') : name === 'userData' ? 'test-user' : 'test-home', getPreferredSystemLanguages: () => ['ja-JP'], getVersion: () => '1.2.3',
   });
@@ -81,7 +85,7 @@ async function start({ env = {}, packaged = false, choice = 'link', connectError
       calls.window = this;
       this.webContents = new EventEmitter();
       this.webContents.setWindowOpenHandler = () => {};
-      this.webContents.session = { setPermissionRequestHandler: () => {} };
+      this.webContents.session = { setPermissionRequestHandler: handler => { calls.requestPermission = handler; } };
       this.webContents.send = () => {};
     }
     isDestroyed() { return false; }
@@ -160,11 +164,52 @@ async function start({ env = {}, packaged = false, choice = 'link', connectError
   };
   vm.runInNewContext(source, { require, __dirname: desktop, process: { platform: 'linux', argv: [], env, resourcesPath, execPath: 'C:\\inst\\Ply.exe' },
     console: { error: () => {}, warn: (...args) => calls.logs.push(args.join(' ')) }, setTimeout, clearTimeout, setInterval, queueMicrotask, URL });
+  beforeReady?.(app);
   for (let i = 0; i < 4; i++) await tick();
   return { app, link, utility, calls };
 }
 
 export default async function (t) {
+  {
+    const dev = await start();
+    const installed = await start({ packaged: true });
+    t.ok('単一起動のロックを取る前に開発版とインストール版でアプリの名前を分ける',
+      dev.calls.lockName === 'Pleiad Dev' && installed.calls.lockName === 'agent-host');
+    const duplicate = await start({ primaryInstance: false });
+    t.ok('開発版を二重に起動するとサーバーや画面を開く前に終了する',
+      duplicate.calls.lockName === 'Pleiad Dev' && duplicate.calls.quits === 1
+      && duplicate.calls.forks === 0 && duplicate.calls.loads.length === 0);
+  }
+  {
+    const { calls } = await start();
+    const requestingUrl = new URL('/conversation', calls.loads[0]).href;
+    const requestMedia = (details) => {
+      let allowed;
+      calls.requestPermission(null, 'media', value => { allowed = value; },
+        { requestingUrl, isMainFrame: true, mediaTypes: ['audio'], ...details });
+      return allowed;
+    };
+    t.ok('デスクトップでは本体と同じオリジンのメインフレームだけがマイクを使える',
+      requestMedia({}) === true
+      && requestMedia({ isMainFrame: false }) === false
+      && requestMedia({ requestingUrl: 'https://example.invalid/conversation' }) === false
+      && requestMedia({ mediaTypes: ['audio', 'video'] }) === false);
+  }
+  {
+    let prevented = false;
+    let sentBeforeLoad;
+    const { calls } = await start({
+      beforeReady: app => app.emit('open-url', { preventDefault: () => { prevented = true; } }, 'pleiad://plus/enable'),
+      onLoadURL: (_url, state) => { sentBeforeLoad = state.messages.some(message => message.type === 'plus-entrance'); },
+    });
+    t.ok('開発版は OS にプロトコルを登録しない', calls.protocolClient === undefined);
+    const packaged = await start({ packaged: true });
+    t.ok('インストール版は Pleiad のプロトコルを OS に登録する', packaged.calls.protocolClient === 'pleiad');
+    const entrances = calls.messages.filter(message => message.type === 'plus-entrance');
+    t.ok('起動前に届いたプロトコルのリンクは画面を読み込んでから一度だけ処理する',
+      prevented && sentBeforeLoad === false && calls.shown === 1
+      && entrances.length === 1 && entrances[0].action === 'enable');
+  }
   // サーバーへ渡す env はログインシェルの環境を読み込んだ後に作る（desktop/shell-env.cjs）
   {
     const shellEnv = async ({ env }) => { await tick(); env.PATH = '/opt/homebrew/bin:/usr/bin'; env.FROM_SHELL = '1'; return true; };

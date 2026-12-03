@@ -213,6 +213,10 @@ async function hostScenes(t, scene) {
       await remote.deny(req.id);
       const no = await within(pending, 15_000, '拒否の答え');
       t.ok('A: 窓で拒否すると denied rejected', no?.denied === true && no?.reason === 'rejected', JSON.stringify(no));
+      const repeat = await within(admit({ name: 'Stranger again', keyPair: stranger, mode: 'pair' }), 5_000, '同じ鍵の再申請の答え');
+      t.ok('拒否した鍵から待ち時間内に再申請しても承認待ちにならない',
+        repeat?.denied === true && repeat?.reason === 'rejected' && (await remote.status()).pairing.requests.length === 0,
+        JSON.stringify(repeat));
     });
 
     // ---- B. 取り消した鍵は、新しい ID トークンを持ってきても入れない

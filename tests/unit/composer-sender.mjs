@@ -10,7 +10,7 @@ export const title = '入力欄の配送の核（送る先の会話ごとの受�
 const attachedKey = (p) => `p:${p}`;
 const attachmentLine = (lang, p) => `[${lang}] ${p}`;
 
-function setup({ sendFails = false } = {}) {
+function setup({ sendFails = false, waitForAcceptance = async () => {} } = {}) {
   const calls = [], receipts = new Map(), saved = [], cleared = [], said = [], scheduledFor = [];
   const outbox = new Map();   // 会話 -> 送信待ち（sendMessage で入る）
   let n = 0;
@@ -19,6 +19,7 @@ function setup({ sendFails = false } = {}) {
     cmd: async (command, args) => {
       calls.push([command, args]);
       if (command === 'sendMessage') {
+        await waitForAcceptance();
         if (sendFails) throw new Error('lost');
         outbox.set(args.sessionId, [...(outbox.get(args.sessionId) ?? []), { id: args.messageId }]);
       }
@@ -28,7 +29,7 @@ function setup({ sendFails = false } = {}) {
     receipts, saveReceipts: () => saved.push([...receipts.keys()]),
     refreshOutbox: async (sessionId) => outbox.get(sessionId) ?? [],
     scheduled: (id) => scheduledFor.push(id),
-    clearSent: async (id, text, atts) => { cleared.push([id, text, atts.length]); },
+    clearSent: async (id, text, atts, revision) => { cleared.push([id, text, atts.length, revision]); },
     beforeSend: () => {}, afterSend: () => {},
     say: (text) => said.push(text),
   });
@@ -54,6 +55,21 @@ export default async function (t) {
     t.ok('送る先の会話へ sendMessage する', sent[1].sessionId === 'child-1' && sent[1].prompt === 'こんにちは' && sent[1].messageId === 'id1');
     t.ok('届いたら受け取りを消し、その会話の下書きを片付ける', !s.receipts.has('child-1') && s.cleared.length === 1 && s.cleared[0][0] === 'child-1');
     t.ok('成功したら理由の一行を空にする', s.said.at(-1) === '');
+  }
+  {
+    const { promise, resolve } = Promise.withResolvers();
+    const s = setup({ waitForAcceptance: () => promise });
+    const draft = { ...base, sessionId: 'child-1', text: '送信時の文', mode: 'ask', revision: 'initial', ordered: [{ path: 'first.txt', name: 'first' }] };
+    const pending = s.sender.send(draft);
+    const request = s.calls.find(([command]) => command === 'sendMessage')?.[1];
+    Object.assign(draft, { sessionId: 'child-2', text: '送信後に書いた文', mode: 'bypass', revision: 'edited', ordered: [{ path: 'later.txt' }] });
+    t.ok('送信受付を待つ間は下書きを消さない', s.cleared.length === 0);
+    resolve();
+    await pending;
+    t.ok('受付までに宛先や下書きを変更しても送信時の本文・添付・設定・下書きの版を使う',
+      request?.sessionId === 'child-1' && request.prompt === '送信時の文\n\n[ja] first.txt'
+      && request.mode === 'ask' && request.attachments[0]?.path === 'first.txt'
+      && JSON.stringify(s.cleared) === JSON.stringify([['child-1', '送信時の文', 1, 'initial']]));
   }
   {
     // 応答が失われた送信は、受け取りを残して投げる。同じ中身を送り直すと同じ messageId（二重に作らない）

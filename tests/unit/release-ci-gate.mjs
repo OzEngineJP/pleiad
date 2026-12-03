@@ -484,6 +484,21 @@ export default async function (t) {
     const macSmokeRuns = macSmoke.steps.map(s => s.run ?? '').join('\n');
     const macBuildRuns = mac.steps.map(s => s.run ?? '').join('\n');
     t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない', /require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
+    const signing = mac.steps.find(s => s.name === 'Build, sign and notarize');
+    const notarizationKey = mac.steps.find(s => s.name === 'Prepare notarization key');
+    const verifyMac = mac.steps.find(s => s.name === 'Verify macOS signature and notarization');
+    t.ok('通常試験を再利用しても macOS のネイティブ依存、署名、公証の検証を省かない',
+      macSmoke.steps.filter(s => /node-pty|test:safe-storage/.test(s.run ?? '')).every(s => s.if == null && !s['continue-on-error'])
+      && verifyMac != null && verifyMac.if == null && !verifyMac['continue-on-error']
+      && /codesign --verify/.test(verifyMac.run) && /stapler validate/.test(verifyMac.run));
+    t.ok('macOS の公開ビルドに署名証明書と App Store Connect の公証資格情報を渡す',
+      signing?.env?.CSC_LINK === '${{ secrets.MAC_CSC_LINK }}'
+      && signing.env.CSC_KEY_PASSWORD === '${{ secrets.MAC_CSC_KEY_PASSWORD }}'
+      && signing.env.APPLE_API_KEY_ID === '${{ secrets.APPLE_API_KEY_ID }}'
+      && signing.env.APPLE_API_ISSUER === '${{ secrets.APPLE_API_ISSUER }}'
+      && notarizationKey?.env?.APPLE_API_KEY_P8 === '${{ secrets.APPLE_API_KEY }}'
+      && /APPLE_API_KEY=\$key.*GITHUB_ENV/.test(notarizationKey.run)
+      && mac.steps.indexOf(notarizationKey) < mac.steps.indexOf(signing));
     // ビルドは照合を待たない。ビルド・検査・テストは同じ commit を使い、公開はそれが照合した commit だと確かめてからだけ。
     // タグの push は github.sha のタグの commit に、全部のテストは照合した commit に、publish は両方に合わせる
     const PIN = /GITHUB_EVENT_NAME.*push.*GITHUB_SHA.*\^\{commit\}/;

@@ -81,10 +81,17 @@ export default async function (t) {
       await s.end(`path=${s.request.path}`);
     });
     p.dc.start(); p.hc.start();
-    const r = get(p.dc, '/hello');
+    const privatePath = '/hello/fixture-kept-between-host-and-device';
+    const transit = [];
+    for (const direction of Object.values(p.wire)) {
+      direction.mutate = bytes => { transit.push(bytes); return bytes; };
+    }
+    const r = get(p.dc, privatePath);
     await until(() => r.finished);
+    t.ok('ホストと端末の間の転送フレームに平文は現れず、端末では元の内容を復号できる',
+      transit.length > 0 && !Buffer.concat(transit).includes(privatePath) && r.body().toString() === `path=${privatePath}`);
     t.ok('HTTP: 要求・応答・本文・半閉じが通り、両側のストリームが外れる',
-      hello?.shell === 'desktop' && r.head?.status === 200 && r.body().toString() === 'path=/hello' && r.ended &&
+      hello?.shell === 'desktop' && r.head?.status === 200 && r.body().toString() === `path=${privatePath}` && r.ended &&
       p.dc.streams.size === 0 && (await until(() => p.hc.streams.size === 0)));
     t.ok('端末のストリームは奇数', r.s.id === 1 && get(p.dc, '/b').s.id === 3);
     const rtt = await p.dc.ping();
