@@ -26,8 +26,8 @@ const path = (d) => svgEl('path', { d });
 
 /** コピーの絵（重なった 2 枚）と、コピーできたときの ✓ */
 export function copyGlyphs() {
-  const copy = svg([svgEl('rect', { x: 8, y: 8, width: 12, height: 12, rx: 2.5 }), path('M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2')], { class: 'cp' });
-  const ok = svg([path('M5 12.5l4.5 4.5L19 7.5')], { class: 'ok' });
+  const copy = svg([svgEl('rect', { x: 8, y: 8, width: 12, height: 12, rx: 2.5 }), path('M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2')], { class: 'copy-glyph' });
+  const ok = svg([path('M5 12.5l4.5 4.5L19 7.5')], { class: 'copied-glyph' });
   return [copy, ok];
 }
 
