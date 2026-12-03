@@ -1,5 +1,4 @@
 import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
-import { setChromeHandoverAgentName, setChromeClosedSession } from '../../chrome-control.mjs';
 import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
 import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus, mountPanelHandoff } from '../../generated/react.mjs';
@@ -29,7 +28,6 @@ export function createConversationPanels(dependencies) {
     worktreeOps;
   const frame = createPanelFrame(document, thread);
 
-  setChromeHandoverAgentName(() => labelOf(activeBackendId()));
   // 作業中に設定を変えた跡の行（web/settings-trace.mjs）の値の表示名。届くのは id なので、今の会話の一覧から引く（無ければ id のまま）
   setSettingsTraceLabels({
     backend: (id) => labelOf(id),
@@ -37,7 +35,6 @@ export function createConversationPanels(dependencies) {
     mode: (id) => state.modes[id]?.label ?? id,
     logo: (id) => backendLogo(id, ''),
   });
-  setChromeClosedSession(() => state.current);
   let modalEntry = null, browserEntry = null, chromeLink = null;
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
   const panels = mountConversationSideTools({

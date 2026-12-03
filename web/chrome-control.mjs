@@ -3,9 +3,8 @@
 //   - createChromeControlView: 一時停止中の帯（会話の中）と、映像の上に重ねる、エージェントが押した位置の輪。単体で描けて試せる。
 //     輪は web/chrome-panel.mjs の mountOverlay で映像の箱へ差し込む。撮影を断っている間の薄い幕は映像の側（web/chrome-panel.mjs の .cp-veil）が出す（二重にしない）
 //   - chromeControlStore: サーバーの chromeControl・chromeTap イベント（会話ごと）の置き場。右パネルが会話の状態を引く・聞く
-//   - renderChromeHandoverLine: 引き継いで戻したときの会話の行（present kind: 'chromeHandover'）
 // 状態は core/chrome/control.mjs の 4 つ（running・idle・stopped・paused）。色は既存のトークンだけ。動きは --dur・--ease-out（動きを減らす設定では入れ替えだけ）。
-import { el, svgEl } from './dom.mjs';
+import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { ARC_PATH } from './run-arc-path.mjs';
 
@@ -216,51 +215,12 @@ export function createChromeControlStore() {
   };
 }
 
-/** 今の会話のエージェント名（閉じた行に使う。web/client.mjs が入れる） */
-let agentName = () => '';
-export const setChromeHandoverAgentName = fn => { if (typeof fn === 'function') agentName = fn; };
 // 閉じた窓の静止画は、持ち主の会話を見ている要求にだけサーバーが見せる（core/chrome/window-shots.mjs）。今見ている会話の id を渡す
-let currentSession = () => null;
-export const setChromeClosedSession = fn => { if (typeof fn === 'function') currentSession = fn; };
-
-export function closedChromeShot(path, owner = currentSession()) {
+export function closedChromeShot(path, owner) {
   if (typeof path !== 'string' || !path) return undefined;
   return `/local-file?path=${encodeURIComponent(path)}${owner ? `&sessionId=${encodeURIComponent(owner)}` : ''}`;
 }
 
-
-const handIcon = () => {
-  const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  svg.append(svgEl('path', { d: 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-5l-2 3-2-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z' }));
-  return svg;
-};
-
-/** 引き継いで戻したときの会話の行（present kind: 'chromeHandover'。chromeHandover: { seconds }）。「あなたが引き継ぎ · AI に戻しました · 1 分 12 秒」 */
-export function renderChromeHandoverLine(ev) {
-  const row = el('div', 'cc-line');
-  const icon = el('span', 'cc-line-ic'); icon.setAttribute('aria-hidden', 'true'); icon.append(handIcon());
-  row.append(icon, el('span', 'cc-line-t', t('chromeControl.handover', { duration: durationText(ev?.chromeHandover?.seconds) })));
-  return row;
-}
-
-/** 窓を閉じた行と、最後の静止画。画像が無いときも行は残す。 */
-export function renderChromeClosedLine(ev) {
-  // i18n-dynamic: chromeControl.closed.
-  const box = el('div', 'cc-closed');
-  const by = ['agent', 'idle'].includes(ev?.chromeClosed?.by) ? ev.chromeClosed.by : 'human';
-  const row = el('div', 'cc-line');
-  row.append(el('span', 'cc-line-t', t(`chromeControl.closed.${by}`, { name: agentName() || t('browser.agentFallback') })));
-  box.append(row);
-  if (typeof ev?.path === 'string' && ev.path) {
-    const shot = el('img', 'cc-closed-shot');
-    shot.src = closedChromeShot(ev.path);
-    shot.alt = t('chromeControl.closed.image');
-    shot.loading = 'lazy';
-    shot.dataset.filePath = ev.path;
-    box.append(shot);
-  }
-  return box;
-}
 
 /**
  * タブごとの持ち手（tab:holder イベント）の置き場。会話に「人が触っているタブ」があるかを会話単位で答える。

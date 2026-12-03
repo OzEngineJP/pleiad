@@ -1020,8 +1020,6 @@ test('legacy HTML stays static and visualizations use an opaque sandbox', () => 
 
 test.each<TimelineEventData>([
   { kind: 'git' },
-  { kind: 'chromeHandover', chromeHandover: { seconds: 72 } },
-  { kind: 'chromeClosed', chromeClosed: { by: 'idle' }, path: 'D:/docs/last.png' },
   { kind: 'settingsChange', settingsChange: { changes: [{ field: 'effort', from: 'medium', to: 'high' }] } },
   { kind: 'settingsChange', settingsChange: { changes: [{ field: 'backend', from: 'claude', to: 'codex' }] } },
 ])('timeline event matches the existing row (%j)', event => {
@@ -1030,6 +1028,27 @@ test.each<TimelineEventData>([
   if (screenshot) screenshot.setAttribute('loading', screenshot.loading);
   const view = render(<TimelineEvent event={event} screenshotUrl={screenshot?.getAttribute('src') ?? undefined} />);
   expect(view.container.firstChild).toEqual(old);
+});
+
+test('browser handover displays a history line with the duration and a decorative icon', () => {
+  const view = render(<TimelineEvent agent="Codex" event={{ kind: 'chromeHandover', chromeHandover: { seconds: 72 } }} />);
+  const line = view.container.firstElementChild!;
+  expect(line.className).toBe('cc-line');
+  expect(line.textContent).toBe('あなたが引き継ぎ · AI に戻しました · 1 分 12 秒');
+  expect(line.querySelector('.cc-line-ic')?.getAttribute('aria-hidden')).toBe('true');
+  view.rerender(<TimelineEvent event={{ kind: 'chromeHandover' }} />);
+  expect(line.textContent).toBe('あなたが引き継ぎ · AI に戻しました · 0 秒');
+});
+
+test('browser closure displays the actor and the authorized screenshot when present', () => {
+  const path = 'D:/docs/last.png';
+  const url = '/local-file?path=D%3A%2Fdocs%2Flast.png&sessionId=work';
+  const view = render(<TimelineEvent agent="Codex" screenshotUrl={url} event={{ kind: 'chromeClosed', chromeClosed: { by: 'agent' }, path }} />);
+  expect(view.container.textContent).toBe('Codex がウィンドウを閉じました');
+  expect(view.getByRole('img').getAttribute('src')).toBe(url);
+  view.rerender(<TimelineEvent event={{ kind: 'chromeClosed', chromeClosed: { by: 'human' } }} />);
+  expect(view.container.textContent).toBe('Chrome のウィンドウが閉じました');
+  expect(view.queryByRole('img')).toBeNull();
 });
 
 test('history actions keep the existing transport payloads and request options', async () => {
