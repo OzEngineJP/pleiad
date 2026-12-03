@@ -161,7 +161,7 @@ export function bindHistoryState(state, context) {
   Object.assign(state, initial);
 }
 
-export const LIVE_STATE_KEYS = ["turnEl", "bundle", "pendingUuid", "endedWithText", "turnClosed", "streamEl", "thinkEl", "toolCards"];
+export const LIVE_STATE_KEYS = ["turnEl", "bundle", "pendingUuid", "endedWithText", "turnClosed", "streamEl", "toolCards"];
 
 /**
  * client の state の同名の項目（本物は createLiveTurn の実例へつながる）を、vm の中の宣言へつなぐ。

@@ -18,7 +18,7 @@ export const ACTIVITY_LABEL = {
 };
 
 /**
- * 進行中のターンの描画と、その状態（turnEl・bundle・streamEl・thinkEl・pendingUuid・endedWithText・turnClosed・toolCards）。
+ * 進行中のターンの描画と、その状態（turnEl・bundle・streamEl・thinking・pendingUuid・endedWithText・turnClosed・toolCards）。
  * 状態はこの中が持ち、外へは返す実例の getter / setter で出す（client は state の同名の項目をそこへつなぐ）。
  * この部品は主の会話の値（state.current など）を直に読まない。必要なものは次の hooks で受ける。
  *   thread, log                    会話の筋とその外枠（DOM）
@@ -38,7 +38,7 @@ export function createLiveTurn(hooks) {
   const {
     thread, log, isRunning, stopping, behind, backgroundCounts, turnStart,
     aiMsg, placeRow, atBottom, followBottom, relayout, onActivity, stopComputer,
-    replaying, painting, nextSeq,
+    replaying, painting, nextSeq, projectTool,
   } = hooks;
 
   // 状態
@@ -48,7 +48,8 @@ export function createLiveTurn(hooks) {
   let endedWithText = false;  // 直前に確定した発言（text.end）が本文を持っていたか
   let turnClosed = false;     // text.end が来た。続くツール呼び出しは同じ発言に入り、次の本文は新しい発言になる
   let streamEl = null;        // 追記中の本文
-  let thinkEl = null;         // 追記中の thinking 要素（平文が来たときだけ作る）
+  let thinking = null;        // 平文が届いた思考の本文と表示先
+  let thinkingFrame = 0;
   const toolCards = new Map();   // tool_use_id -> 描いたカード（結果を後から差し込む）
 
   // ---------------------------------------------------------------- 稼働表示
@@ -210,37 +211,47 @@ export function createLiveTurn(hooks) {
   // ---------------------------------------------------------------- thinking
   // 既定は閉じておく。読みたいときだけ開ける（畳んだままでも「考えた」ことは見える）。
 
-  function thinkBox() {
-    if (thinkEl) return thinkEl;
-    const d = document.createElement("details");
-    d.className = "think live";
-    const s = document.createElement("summary");
-    s.textContent = ACTIVITY_LABEL.thinking;
-    const body = el("div", "think-body");
-    d.append(s, body);
-    openTurnEl().append(d);
-    thinkEl = d;
-    return d;
+  function appendThinking(text) {
+    if (!thinking) {
+      const node = el('details', 'think live');
+      openTurnEl().append(node);
+      thinking = { node, paint: projectTool.thinking(node), text };
+      thinking.paint(ACTIVITY_LABEL.thinking, text);
+      return;
+    }
+    thinking.text += text;
+    thinkingFrame ||= requestAnimationFrame(() => {
+      thinkingFrame = 0;
+      thinking.paint(ACTIVITY_LABEL.thinking, thinking.text);
+      followThinking(thinking.node);
+    });
+  }
+
+  function followThinking(node) {
+    if (!node.open) return;
+    const body = node.querySelector('.think-body');
+    body.scrollTop = body.scrollHeight;
+  }
+
+  function resetThinking() {
+    if (thinkingFrame) cancelAnimationFrame(thinkingFrame);
+    thinkingFrame = 0;
+    thinking = null;
   }
 
   function closeThink() {
-    if (!thinkEl) return;
-    const d = thinkEl;
-    d.classList.remove("live");
-    const n = d.querySelector(".think-body").textContent.length;
-    d.querySelector("summary").textContent = t("chat.thought", { count: n, chars: fmt.number(n) });
-    thinkEl = null;
+    if (!thinking) return;
+    const { text, node, paint } = thinking;
+    node.classList.remove('live');
+    paint(t('chat.thought', { count: text.length, chars: fmt.number(text.length) }), text);
+    if (thinkingFrame) followThinking(node);
+    resetThinking();
   }
 
-  /** 履歴から復元するときの thinking。最初から閉じた状態で作る。 */
   function thinkFromText(text) {
-    const d = document.createElement("details");
-    d.className = "think";
-    const s = document.createElement("summary");
-    s.textContent = t("chat.thought", { count: text.length, chars: fmt.number(text.length) });
-    const body = el("div", "think-body", text);
-    d.append(s, body);
-    return d;
+    const node = el('details', 'think');
+    projectTool.thinking(node, true)(t('chat.thought', { count: text.length, chars: fmt.number(text.length) }), text);
+    return node;
   }
 
   // ---------------------------------------------------------------- ターンの流れ
@@ -372,7 +383,7 @@ export function createLiveTurn(hooks) {
     activity.hide();
     cancelStream();
     streamEl = null;
-    thinkEl = null;
+    resetThinking();
     turnEl = null;
     bundle = null;
     turnClosed = false;
@@ -381,7 +392,7 @@ export function createLiveTurn(hooks) {
   return {
     activity, runningTools, toolCards,
     ensureTurnEl, openTurnEl, closeBundle, liveBundle, closeTurnEl, settleStrays, resetLiveTurn,
-    thinkBox, closeThink, thinkFromText,
+    appendThinking, closeThink, thinkFromText,
     flushStream, cancelStream, endStream, appendText,
     // 状態の読み書き（client の state の同名の項目がここへつながる）
     get turnEl() { return turnEl; }, set turnEl(v) { turnEl = v; },
@@ -390,6 +401,6 @@ export function createLiveTurn(hooks) {
     get endedWithText() { return endedWithText; }, set endedWithText(v) { endedWithText = v; },
     get turnClosed() { return turnClosed; }, set turnClosed(v) { turnClosed = v; },
     get streamEl() { return streamEl; }, set streamEl(v) { streamEl = v; },
-    get thinkEl() { return thinkEl; }, set thinkEl(v) { thinkEl = v; },
+    get hasThinking() { return thinking !== null; },
   };
 }

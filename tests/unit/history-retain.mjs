@@ -114,7 +114,7 @@ export default async function (t) {
     "const pinned = new Set();",
     "const historyPane = { get painting() { return paintingHistory; }, get paintBefore() { return paintBefore; } };",
   ].join("\n");
-  const functions = ["firstPinned", "wrap", "place", "append", "resetLiveTurn", "rowRole", "retainThread", "paintHistory", "paintHistoryRows", "paintable", "itemsOf"].map(cut).join("\n");
+  const functions = ["firstPinned", "wrap", "place", "append", "resetLiveTurn", "resetThinking", "rowRole", "retainThread", "paintHistory", "paintHistoryRows", "paintable", "itemsOf"].map(cut).join("\n");
   const el = (tag, cls, text) => { const n = new Node(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   // 履歴の 1 行。本物の historyRow（web/client.mjs）は発言 1 件から行を作る。ここでは中身が決まる作りものにして、行の並びと続きの見出しだけを見る
   // 人の発言には、結び付いた添付（presents）を本文の位置に取り込み、AI の発言はツールをまとまり（.bundle）にして持つ（main の historyRow と同じ形）
@@ -132,7 +132,7 @@ export default async function (t) {
     const thread = el("div", "thread");
     thread.append(el("svg", "spine"));
     const state = { messages: [], presents: [], base: 0, presentBase: 0, busy: true };
-    let cancelled = 0, hidden = 0;
+    let cancelled = 0, hidden = 0, cancelledThinking = 0;
     const activity = { el: null, hide: () => { hidden++; activity.el?.closest?.(".mw")?.remove(); activity.el = null; } };
     // 本文の描画は HistoryBodies と同じく、行ごとの予約を塊の末尾で反映する。
     const pendingBodies = [];
@@ -152,7 +152,7 @@ export default async function (t) {
       thread, state, activity, el, buildItems, child: null, inlineAttachments, showsAsCard, historyBodies,
       historyRow: (message, options) => historyRow(message, options, historyBodies), log: { scrollTop: 0 }, atBottom: () => false, relayoutBranches() {}, paintDelegateStates() {},
       present: p => el("div", "m card", `提示 ${p.id ?? p.path}`), savedEvent: p => p,
-      cancelStream: () => { cancelled++; }, replaying: false, liveTurn: { activity },
+      cancelStream: () => { cancelled++; }, cancelAnimationFrame: id => { cancelledThinking = id; }, replaying: false, liveTurn: { activity },
       // createHistoryPane が主の会話から受ける値（hooks）
       currentSession: () => state.current, isBusy: () => state.busy, isLoadingSession: () => state.loadingSession, toolCardMap: () => state.toolCards,
     });
@@ -161,10 +161,11 @@ export default async function (t) {
     vm.runInContext(`${historyPaneStateDecl()}\n${liveTurnStateDecl()}`, context);
     bindHistoryState(state, context);
     vm.runInContext(`${functions}\n${PANE_BRIDGE}`, context);
-    Object.assign(state, { streamEl: "s", thinkEl: "t", turnEl: "u", turnClosed: true, bundle: { live: true } });
+    Object.assign(state, { streamEl: "s", turnEl: "u", turnClosed: true, bundle: { live: true } });
+    vm.runInContext("thinking = { text: 'pending' }; thinkingFrame = 42;", context);
     return {
       thread, state, activity, context,
-      counts: () => ({ cancelled, hidden }),
+      counts: () => ({ cancelled, hidden, cancelledThinking }),
       paint(messages, presents = []) {
         state.messages = messages; state.presents = presents;
         return context.paintHistory(0);
@@ -243,7 +244,8 @@ export default async function (t) {
   t.ok("ライブで描いて添字を付けた行は外し、履歴から 2 行描き直す（重複しない）", turnEnd.added.length === 2 && s.rows().length === 32 && liveRows.every(r => !s.rows().includes(r)), keys(s.rows()).slice(-20));
   t.ok("稼働表示の行も外れる", !s.thread.children.includes(activityRow));
   t.ok("描きかけの本文・発言の入れ物を捨て、外した行のツールカードの登録も消す",
-    s.state.streamEl === null && s.state.turnEl === null && s.state.thinkEl === null && s.counts().cancelled === 1
+    s.state.streamEl === null && s.state.turnEl === null && s.counts().cancelled === 1
+    && s.counts().cancelledThinking === 42 && vm.runInContext("thinking === null && thinkingFrame === 0", s.context)
     && !s.state.toolCards.has("gone") && s.state.toolCards.has("kept"));
   const afterTurnEnd = rowsHtml(s.rows());
   s = build(); s.paint(conversation(32));

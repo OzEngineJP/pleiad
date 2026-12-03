@@ -31,6 +31,10 @@ export function UserMessageBody({ text, attachments, markdown = true, onMounted 
   return <div className="body" ref={mount} />;
 }
 
+export function ThinkingContents({ label, text }: { label: string; text: string }) {
+  return <><summary>{label}</summary><div className="think-body">{text}</div></>;
+}
+
 export function AttachmentListControl({ attachments, openList }: {
   attachments: Attachment[];
   openList: (anchor: HTMLButtonElement, items: ReturnType<typeof attachmentListItem>[]) => void;

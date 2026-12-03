@@ -11,7 +11,7 @@ const seenSchedules = new Set<string>();
 
 function ScheduledMessage({ entry, actions, now }: { entry: Entry; actions: Actions; now: number }) {
   const [expanded, setExpanded] = useState(false);
-  const [pending, setPending] = useState<Action | null>(null);
+  const [pending, setPending] = useState<Partial<Record<Action, boolean>>>({});
   const [error, setError] = useState('');
   const [entering, setEntering] = useState(() => !seenSchedules.has(entry.id));
   const missed = Boolean(entry.held);
@@ -28,14 +28,14 @@ function ScheduledMessage({ entry, actions, now }: { entry: Entry; actions: Acti
   }, [entry.id, entering]);
 
   async function run(action: Action) {
-    if (pending) return;
-    setPending(action);
+    if (pending[action]) return;
+    setPending(current => ({ ...current, [action]: true }));
     try {
       await actions[action](entry);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
-      setPending(null);
+      setPending(current => ({ ...current, [action]: false }));
     }
   }
 
@@ -50,9 +50,9 @@ function ScheduledMessage({ entry, actions, now }: { entry: Entry; actions: Acti
     </span>
     <span className="txt" title={prompt}>{error || (missed ? `${t('schedule.rowMissedWhy')} ${prompt}` : prompt)}</span>
     <span className="acts">
-      <Button className="btn btn-blue" disabled={pending === 'now'} onClick={() => void run('now')}>{t('schedule.sendNow')}</Button>
-      {!missed && <Button className="btn" disabled={pending === 'edit'} onClick={() => void run('edit')}>{t('schedule.rowEdit')}</Button>}
-      <Button className="btn" disabled={pending === 'cancel'} onClick={() => void run('cancel')}>{t('schedule.rowCancel')}</Button>
+      <Button className="btn btn-blue" disabled={pending.now} onClick={() => void run('now')}>{t('schedule.sendNow')}</Button>
+      {!missed && <Button className="btn" disabled={pending.edit} onClick={() => void run('edit')}>{t('schedule.rowEdit')}</Button>}
+      <Button className="btn" disabled={pending.cancel} onClick={() => void run('cancel')}>{t('schedule.rowCancel')}</Button>
     </span>
     <Button className="btn more" aria-label={t('schedule.rowMore')} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <svg className="i" viewBox="0 0 24 24" aria-hidden="true">

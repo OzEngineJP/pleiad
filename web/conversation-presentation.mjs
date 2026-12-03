@@ -234,7 +234,7 @@ export function createMainHistory(dependencies) {
   // state の同名の項目は、部品の持つ状態へつなぐ（読む側は書き換えない）
   Object.defineProperty(state, "toolCards", { get: () => liveTurn.toolCards, enumerable: true });
 
-  for (const key of ["turnEl", "bundle", "pendingUuid", "endedWithText", "turnClosed", "streamEl", "thinkEl"]) {
+  for (const key of ["turnEl", "bundle", "pendingUuid", "endedWithText", "turnClosed", "streamEl"]) {
     Object.defineProperty(state, key, { get: () => liveTurn[key], set: (v) => { liveTurn[key] = v; }, enumerable: true });
   }
 

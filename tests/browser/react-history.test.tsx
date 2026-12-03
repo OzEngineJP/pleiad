@@ -22,6 +22,8 @@ import { SystemMessage } from '../../web/ui/history/SystemMessage';
 import { ScheduledOutbox } from '../../web/ui/history/ScheduledOutbox';
 import { makeBranchRow } from '../../web/branch-view.mjs';
 import { createClientInterrupt, interruptLineText } from '../../web/interrupt.mjs';
+import { ACTIVITY_LABEL, createLiveTurn } from '../../web/live-turn.mjs';
+import { createMessageRows } from '../../web/history/message-rows.mjs';
 import { renderContextUsage } from '../../web/conversation-usage.mjs';
 import { el } from '../../web/dom.mjs';
 import { t } from '../../web/ui/history/history-text';
@@ -60,6 +62,7 @@ test('scheduled messages preserve their actions and errors on time refresh', asy
   const send = view.getByRole('button', { name: t('schedule.sendNow') }) as HTMLButtonElement;
   fireEvent.click(send);
   expect(send.disabled).toBe(true);
+  expect((view.getByRole('button', { name: t('schedule.rowCancel') }) as HTMLButtonElement).disabled).toBe(false);
   await view.findByText('send failed');
   expect(send.disabled).toBe(false);
   expect(actions.now).toHaveBeenCalledWith(entry);
@@ -177,17 +180,48 @@ test('message Markdown and inline attachments use the existing rendering', () =>
   expect(view.container.lastElementChild?.innerHTML).toBe(renderAssistantMarkdown(text, undefined));
 });
 
-test('an interruption updates the last stored row and keeps limit details together', () => {
-  const { container: thread } = render(<><div className="m user" /><div className="m sys interrupted" data-interrupted="user" /></>);
+test('live thinking flushes its latest text on close and stays expanded', () => {
+  const { container: thread } = render(<div />);
   const history = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
-  const row = thread.querySelector<HTMLElement>('[data-interrupted]')!;
+  const turn = createLiveTurn({
+    thread, projectTool: history, aiMsg: () => document.createElement('div'),
+    placeRow: (node: HTMLElement) => thread.append(node), nextSeq: () => 1,
+  });
+  try {
+    turn.appendThinking('One');
+    const live = thread.querySelector('details')!;
+    expect(live.className).toBe('think live');
+    expect(live.open).toBe(false);
+    expect(live.querySelector('summary')?.textContent).toBe(ACTIVITY_LABEL.thinking);
+    live.open = true;
+    turn.appendThinking(' two');
+    turn.closeThink();
+    expect(turn.hasThinking).toBe(false);
+    expect(live.open).toBe(true);
+    expect(live.className).toBe('think');
+    expect(live.querySelector('.think-body')?.textContent).toBe('One two');
+    const stored = turn.thinkFromText('One two');
+    thread.append(stored);
+    history.commit();
+    expect(stored.open).toBe(false);
+    expect(stored.innerHTML).toBe(live.innerHTML);
+  } finally {
+    history.dispose();
+  }
+});
+
+test('an interruption updates the last stored row and keeps limit details together', () => {
+  const { container: thread } = render(<div className="m user" />);
+  const history = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+  const { systemHistoryNode } = createMessageRows({ historyBodies: history });
+  const row = systemHistoryNode({ kind: 'interrupt', at: new Date().toISOString() }, true);
+  thread.append(row);
   const interrupt = createClientInterrupt({
     thread, historyBodies: history, state: { current: null, sessions: [] },
     capsOf: () => ({ accounts: true }), accountLabel: () => 'Account A',
     append: (node: HTMLElement) => thread.append(node),
   });
   try {
-    history.interruption(row, { label: interruptLineText({ reason: 'user' }) }, true);
     interrupt.paintInterruptLine({ reason: 'limit', at: Date.now(), backend: 'fake', window: 'five_hour' });
     history.commit();
     expect(thread.querySelectorAll('[data-interrupted]')).toHaveLength(1);

@@ -84,7 +84,7 @@ export default withReactHistory(async function (t) {
   const plain = plainTextHtml('PR: https://github.com/x/pull/31 D:\\dev\\a.md', { paths: false });
   assert.deepEqual(hrefs(plain), ['https://github.com/x/pull/31']);
   assert.ok(!plain.includes('file-link'), 'paths:false ではパスは字のまま');
-  t.ok('自分の発言・完了通知・委譲の依頼: 字は書いたとおり、URL だけリンク（通知と依頼のパスは字のまま）', true);
+  t.ok('自分の発言と委譲の依頼は字を保ち、URL をリンクにする（委譲の依頼のパスは字のまま）', true);
 
   // ---- WebFetch の見出し ----
   const fetched = renderToolCall('WebFetch', { url: 'https://github.com/tekalu1/pleiad/issues/24', prompt: 'issue の要点' }).outerHTML;

@@ -146,8 +146,10 @@ export function createMessageRows(dependencies) {
     ...(a.from === 'host' || a.from === 'device' ? { origin: a.from } : {}), ...(Number.isFinite(a.size) ? { size: a.size } : {}),
     ...(a.width > 0 && a.height > 0 ? { width: a.width, height: a.height } : {}) });
 
+  const systemLine = () => el('div', 'm sys');
+
   function sysFold(label, body, at = '', deferred = false) {
-    const node = el('div', 'm sys');
+    const node = systemLine();
     if (body == null) node.textContent = label;
     else historyBodies.systemMessage(node, { label, body, at }, deferred);
     return node;
@@ -209,9 +211,10 @@ export function createMessageRows(dependencies) {
     if (m.kind === 'turnFailure') return dependencies.turnFailedRow(m, { mount: false });
     if (m.kind === 'compactSummary') return null;   // 区切りの「要約を表示」に入っている（サーバーが外す。念のため）
     if (m.kind === 'interrupt') {
-      const line = el('div', 'm sys interrupted');
+      const line = systemLine();
+      line.classList.add('interrupted');
       line.dataset.interrupted = 'user';
-      historyBodies.interruption(line, { label: interruptLineText({ reason: 'user' }), at: hhmm(m.at) }, deferred);
+      historyBodies.interruption(line, { label: interruptLineText({ reason: 'user' }), at: hhmm(m.at) }, history);
       return line;
     }
     if (m.kind === 'teammate') return sysFold(m.from ? t('chat.system.teammateFrom', { from: m.from }) : t('chat.system.teammate'), m.body ?? '', hhmm(m.at), history);

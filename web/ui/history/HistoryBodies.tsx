@@ -1,6 +1,6 @@
 import { createPortal, flushSync } from 'react-dom';
 import type { ComponentProps, ReactNode } from 'react';
-import { AttachmentListControl, MarkdownBody, UserMessageBody } from './MessageBody';
+import { AttachmentListControl, MarkdownBody, ThinkingContents, UserMessageBody } from './MessageBody';
 import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
 import { InterruptionContents, SystemMessage } from './SystemMessage';
 import { BranchTips, type BranchTip } from './BranchTips';
@@ -188,6 +188,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     },
     observe(container: HTMLElement) {
       observer.observe(container, { childList: true, subtree: true });
+    },
+    thinking(target: HTMLElement, deferred = false) {
+      const paint = bind(target, deferred);
+      return (label: string, text: string) => paint(<ThinkingContents label={label} text={text} />);
     },
     assistant(target: HTMLElement, text: string, references: ComponentProps<typeof MarkdownBody>['references']) {
       pending.push({ target, key: key++, content: <MarkdownBody text={text} references={references} raw /> });

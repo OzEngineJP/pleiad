@@ -12,7 +12,7 @@ export const title = "text.delta は 1 コマに 1 回だけ描く。流れの�
 export default async function (t) {
   // 本文まわりは web/live-turn.mjs（-3）、clearThread は client.mjs
   const source = readClientAndLiveTurn();
-  const functions = ["appendText", "flushStream", "cancelStream", "endStream", "closeTurnEl", "resetLiveTurn", "clearThread"].map(name => cutFunction(source, name));
+  const functions = ["appendText", "flushStream", "cancelStream", "endStream", "closeTurnEl", "resetLiveTurn", "resetThinking", "clearThread"].map(name => cutFunction(source, name));
   t.ok("client.mjs と live-turn.mjs から本文まわりの関数を切り出せる", functions.every(Boolean));
 
   const noop = () => {};

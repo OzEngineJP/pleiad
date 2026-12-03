@@ -534,7 +534,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   const {
     activity, runningTools, toolCards, ensureTurnEl, openTurnEl, closeBundle, liveBundle, closeTurnEl, settleStrays,
-    thinkBox, closeThink, endStream, appendText,
+    appendThinking, closeThink, endStream, appendText,
   } = liveTurn;
 
   /**
@@ -608,7 +608,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         // 本文の無い発言（ツールだけ）が、本文の無い発言に続くときは、発言もまとまりも閉じない。
         // 履歴は「本文も thinking も無く連続するツール呼び出し」を 1 つの発言に合成する（claude-normalize の transcriptToMessages）ので、ライブも同じにする。
         // Claude は本文の無い発言ごとに text.end を出す
-        const bodyless = !liveTurn.streamEl && !liveTurn.thinkEl;
+        const bodyless = !liveTurn.streamEl && !liveTurn.hasThinking;
         if (bodyless && liveTurn.turnClosed && !liveTurn.endedWithText) return;
         // 見せるものが無い発言（thinking が署名だけ）のために、空の発言の入れ物は作らない。id は次の入れ物に持たせる
         if (bodyless && !liveTurn.turnEl) { liveTurn.pendingUuid = ev.uuid ?? null; liveTurn.turnClosed = true; liveTurn.endedWithText = false; return; }
@@ -631,11 +631,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         // 平文が来ないエージェント（Claude の thinking は署名だけ）もある。
         // 中身が来たときだけ箱を作る。稼働表示は文言だけにする。
         activity.show(ACTIVITY_LABEL.thinking);
-        if (ev.text) {
-          const box = thinkBox().querySelector(".think-body");
-          box.textContent += ev.text;
-          if (liveTurn.thinkEl.open) box.scrollTop = box.scrollHeight;
-        }
+        if (ev.text) appendThinking(ev.text);
         return;
       }
 
