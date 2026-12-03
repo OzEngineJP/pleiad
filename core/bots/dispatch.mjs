@@ -76,6 +76,7 @@ import { LIMITS as CHANNEL_LIMITS } from '../channels/service.mjs';
 import { isSilentReply, speakingParts, stripSilentMark } from './silence.mjs';
 import { answerOf, asksQuestion, excerpt } from './reactions.mjs';
 import { quotedPost } from './quotes.mjs';
+import { questionMark, stripQuestionMarks } from '../../web/channels/thread-marks.mjs';
 import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
 
 /** ターンの投稿の本文を書き換える間隔の下限（ms）。全接続へ配る間隔と同じ */
@@ -299,7 +300,18 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     }
     picked.reverse();
     const common = { channel: channelLabel(channel), channelId: channel.id, thread: threadId ?? undefined };
-    const env = async (p) => ({ ...common, post: p.id, from: await nameOf(p.author, botList, lng), at: stamp(p.at), text: p.text });
+    const env = async (p) => {
+      let text = p.text;
+      if (p.answerTo) {
+        const target = posts.find((x) => x.id === p.answerTo) ?? await channels.getPost({ channelId: channel.id, postId: p.answerTo }).catch(() => null);
+        const quoted = target && !target.deletedAt ? excerpt(stripQuestionMarks(target.text), 500) : '';
+        // answerTo は画面の返信先の印。bot へは既存の引用の読み方（quotedPost）に乗るよう、元の質問の書き出しを引用行として渡す
+        if (quoted) text = `> ${quoted}
+
+${text}`;
+      }
+      return { ...common, post: p.id, from: await nameOf(p.author, botList, lng), at: stamp(p.at), text };
+    };
     const triggers = [];
     for (const item of postItems) {
       const p = posts.find((x) => x.id === item.postId) ?? await channels.getPost({ channelId: channel.id, postId: item.postId }).catch(() => null);
@@ -394,6 +406,11 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
    * @ の無い人の投稿の宛先の 1 体にし、聞こえた投稿の包みの to にもする。引用が無い・当たらなければ null（conversingBot に任せる）
    */
   async function quotedBot(channelId, threadId, post) {
+    if (post.answerTo) {
+      const target = await channels.getPost({ channelId, postId: post.answerTo }).catch(() => null);
+      const id = target?.author?.kind === 'bot' && !target.deletedAt ? target.author.botId : null;
+      if (id && await getBot(id)) return id;
+    }
     if (!String(post.text ?? '').includes('>')) return null;
     const page = await channels.read({ channelId, threadId, limit: 100 }).catch(() => null);
     const posts = page?.posts ?? [];
@@ -676,6 +693,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     } while (before);
     const at = all.findIndex((p) => p.id === postId);
     if (at <= 0) throw Object.assign(new Error(`not a reply in this thread: ${postId}`), { code: 'POST_NOT_FOUND' });
+    const target = all.slice(0, at).find((p) => p.id === all[at].answerTo);
+    const answerTo = target?.author?.kind === 'bot' && !target.deletedAt && questionMark(target.text) ? target.id : null;
     const order = new Map(all.map((p, i) => [p.id, i]));
     const th = await channels.threads.get(channelId, threadId).catch(() => null);
     const plans = [];   // { botId, sessionId, cut | null（外す） }
@@ -715,7 +734,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     }
     if (leave.length) await channels.threads.update(channelId, threadId, { sessions: Object.fromEntries(leave.map((botId) => [botId, null])) });
     await channels.withdraw({ channelId, postIds: all.slice(at).map((p) => p.id) });
-    return channels.post({ channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(clientId ? { clientId } : {}), ...(to ? { to } : {}) }, { kind: 'human' });
+    return channels.post({ channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(clientId ? { clientId } : {}), ...(to ? { to } : {}), ...(answerTo ? { answerTo } : {}) }, { kind: 'human' });
   }
 
   /**

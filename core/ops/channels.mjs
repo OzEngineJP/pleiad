@@ -159,7 +159,12 @@ export const channelOps = [
       channelFeed: z.boolean().optional().describe(D('read', 'channelFeed')),
       feedThrough: z.string().min(1).nullable().optional().describe(D('read', 'feedThrough')),
     }),
-    output: z.object({ posts: z.array(z.unknown()), threads: z.array(z.unknown()), summaries: z.unknown(), nextBefore: z.string().nullable() }),
+    output: z.object({
+      posts: z.array(z.unknown()), threads: z.array(z.unknown()), summaries: z.unknown(), nextBefore: z.string().nullable(),
+      questions: z.array(z.object({ id: z.string(), label: z.string(), at: z.number(), botId: z.string(), answerId: z.string().optional() })).optional(),
+      openQuestions: z.array(z.object({ id: z.string(), label: z.string(), at: z.number(), botId: z.string() })).optional(),
+      topics: z.array(z.object({ id: z.string(), label: z.string(), at: z.number() })).optional(),
+    }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'read'], positional: ['channelId'] } },
     handler: async (ctx, args) => {
       const where = await homeArgs(ctx, args);
@@ -344,6 +349,7 @@ export const channelOps = [
       clientId: z.string().min(8).max(100).describe(D('schedulePost', 'clientId')),
       attachments: z.array(z.object({ path: z.string().min(1), name: z.string().optional(), mime: z.string().optional() })).max(LIMITS.attachments).optional().describe(D('schedulePost', 'attachments')),
       to: z.string().min(1).max(80).optional().describe(D('schedulePost', 'to')),
+      answerTo: z.string().min(1).max(100).optional().describe(D('schedulePost', 'answerTo')),
     }),
     output: z.object({ id: z.string(), at: z.number() }),
     surfaces: { ui: true, mcp: false, cli: { path: ['channels', 'schedule-post'], positional: ['channelId', 'threadId', 'text'] } },
@@ -456,16 +462,21 @@ export const channelOps = [
       confirmedWake: z.array(z.string()).optional().describe(D('post', 'confirmedWake')),
       to: z.string().min(1).max(80).optional().describe(D('post', 'to')),
       clientId: z.string().min(8).max(100).optional().describe(D('post', 'clientId')),
+      answerTo: z.string().min(1).max(100).optional().describe(D('post', 'answerTo')),
     }),
     output: z.unknown(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'post'], positional: ['channelId', 'text'] } },
-    handler: async (ctx, { state, threadId, attachments, confirmedWake, to, clientId, ...input }) => {
+    handler: async (ctx, { state, threadId, attachments, confirmedWake, to, clientId, answerTo, ...input }) => {
       await ctx.botEnablement?.requireEnabled();
       const author = await authorOf(ctx);
       const args = await homeArgs(ctx, input, { make: author.kind === 'human' });
       if (!args) throw notFound(ctx, input.channelId);
       if (clientId && author.kind !== 'human') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'clientId is only for a human post' }));
       if (clientId) args.clientId = clientId;
+      if (answerTo) {
+        if (author.kind !== 'human') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'answerTo is only for a human post' }));
+        args.answerTo = answerTo;
+      }
       // 宛先のチップ（to）は人だけ。bot・AI は本文の @ で呼ぶ（強さの確認が @ を数える）
       if (to && author.kind !== 'human') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'to is only for a human post; write @name in the text instead' }));
       if (to) args.to = await plainId(ctx, to);

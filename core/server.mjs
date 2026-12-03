@@ -11976,7 +11976,7 @@ async function holdBotSchedule(row) {
   return !gate.enabled() || row.at < gate.workSince();
 }
 const postScheduled = (row) => botHost.opsDeps().channels.post({ channelId: row.channelId, threadId: row.threadId, text: row.args.prompt,
-  ...(row.args.attachments?.length ? { attachments: row.args.attachments } : {}), ...(row.args.to ? { to: row.args.to } : {}), clientId: row.clientId }, { kind: 'human' });
+  ...(row.args.attachments?.length ? { attachments: row.args.attachments } : {}), ...(row.args.to ? { to: row.args.to } : {}), ...(row.args.answerTo ? { answerTo: row.args.answerTo } : {}), clientId: row.clientId }, { kind: 'human' });
 
 async function scheduleSendMessage(input, by = 'human') { return withWritableSession(input.sessionId, () => scheduleWritableSendMessage(input, by)); }
 async function scheduleWritableSendMessage(input, by = 'human') {

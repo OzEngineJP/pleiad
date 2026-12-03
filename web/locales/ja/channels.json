@@ -208,6 +208,13 @@
     "entry": {
       "browser": "ブラウザー"
     },
+    "pendingQuestions": "返事待ちの質問（{{count}}）",
+    "topics": "話題",
+    "chooseQuestion": "どの質問への返事ですか？",
+    "replyTarget": "返信先: {{label}}",
+    "clearTarget": "返信先を外す",
+    "answerQuestion": "この質問に答える",
+    "answerTo": "「{{label}}」への返事",
     "composer": {
       "placeholder": "スレッドに返信",
       "working": "スレッドに返信 · 作業中でも {{name}} に届きます",

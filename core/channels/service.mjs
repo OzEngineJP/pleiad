@@ -22,7 +22,7 @@
 //        unread = 既読の後の、人以外の発言者の投稿。mentions = そのうち `@あなた` を含むもの。threadsWorking = state が working のスレッドの数
 //   get({ channelId }): Promise<Channel>
 //   getPost({ channelId, postId }): Promise<Post|null>
-//   read({ channelId, threadId?, before?, limit }): Promise<{ posts: Post[], threads: ThreadState[], summaries, nextBefore: string|null }>
+//   read({ channelId, threadId?, before?, limit }): Promise<{ posts: Post[], threads: ThreadState[], summaries, nextBefore: string|null, questions?, openQuestions?, topics? }>
 //        … 新しい方から limit 件（時間順に並べて返す）。before = その投稿より前。nextBefore = まだ前があるとき、返した先頭の投稿の id。
 //          threadId があれば、その根の投稿（最初のページ = before なしのとき先頭に付く）と返信。threads はそのスレッド 1 件（状態が無ければ空の状態）。
 //          無ければチャンネルの流れ（threadId が null の投稿）。threads はその根のうち状態を持つもの、summaries は返信のある根ごとの { count, lastAt, authors }
@@ -61,6 +61,7 @@ import { authorKey, isAuthor, isId, newId, POST_STATES } from './types.mjs';
 import { createChannelStore } from './store.mjs';
 import { createThreadStore, emptyThread, threadTitle } from './threads.mjs';
 import { parseMentions } from './mentions.mjs';
+import { questionMark, threadMarksView } from '../../web/channels/thread-marks.mjs';
 
 export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, cwd: 1000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
 /** 失敗した返事の理由（Post.failure）の長さの上限。返事の場所に 1 行で出す */
@@ -362,7 +363,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const start = Math.max(0, end - max);
         const page = replies.slice(start, end);
         const thread = (await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now());
-        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [thread], summaries: {}, nextBefore: start > 0 ? page[0].id : null };
+        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [thread], summaries: {}, nextBefore: start > 0 ? page[0].id : null, ...threadMarksView([root, ...replies]) };
       }
       const feed = all.filter((p) => p.threadId === null);
       const end = before === undefined ? feed.length : feed.findIndex((p) => p.id === before);
@@ -575,7 +576,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
     },
 
-    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice }, author) {
+    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
       const channel = await need(channelId);
@@ -585,6 +586,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (state !== undefined && !POST_STATES.includes(state)) throw invalid(`state must be one of ${POST_STATES.join(' / ')}`);
       // 宛先（入力欄の宛先のチップで選んだ bot。人の投稿だけ）。本文の @ が先に効き、@ が無いときの宛先になる
       if (to !== undefined && to !== null && !(author.kind === 'human' && typeof to === 'string' && to)) throw invalid('to must be a bot id on a human post');
+      if (answerTo !== undefined && !(author.kind === 'human' && typeof answerTo === 'string' && answerTo)) throw invalid('answerTo must be a post id on a human post');
       const all = await store.snapshot(channelId);
       // 同じ clientId（入力欄が送るたびに作る id。応答が届かず送り直した・予定が送った）の人の投稿はもうある: 二重に投稿しない
       if (clientId !== undefined) {
@@ -597,6 +599,12 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         if (!root) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
         if (root.taint) taint = root.taint;
         if (root.threadId !== null) throw invalid('threadId must be the id of a post in the channel flow (a thread root)');
+      }
+      if (answerTo) {
+        const targetPost = all.find((p) => p.id === answerTo && !p.deletedAt);
+        if (!threadId || targetPost?.threadId !== threadId || targetPost.author?.kind !== 'bot' || !questionMark(targetPost.text)) {
+          throw invalid('answerTo must be a question in this thread');
+        }
       }
       const resolved = mentions ?? await resolveMentions(text, author);
       await hooks.requirePost?.({ turn }, author);
@@ -631,7 +639,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         // 上限で別の候補へ替わった知らせの、ロゴ・モデル名を付けて描くための写し（Pleiad の投稿だけ。外から来る channels.post の入力には無い）
         ...(author.kind === 'system' && noticeOf(notice) ? { notice: noticeOf(notice) } : {}), ...(presents ? { presents: clone(presents) } : {}),
         ...(files.length ? { attachments: files } : {}), reactions: {}, ...(taint ? { taint } : {}), ...(routine ? { routine: clone(routine) } : {}), proxy: null,
-        ...(to ? { to } : {}), ...(clientId ? { clientId } : {}),
+        ...(to ? { to } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}),
       };
       await hooks.requirePost?.({ turn }, author);
       const saved = await store.append(channelId, { op: 'post', post });
@@ -673,6 +681,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           ...(p.attachments ? { attachments: clone(p.attachments) } : {}), ...(p.presents ? { presents: clone(p.presents) } : {}),
           ...(p.turn ? { turn: { ...clone(p.turn), ...(sessions[p.turn.sessionId] ? { sessionId: sessions[p.turn.sessionId] } : {}) } } : {}),
           ...(p.taint ? { taint: p.taint } : {}), ...(p.routine ? { routine: clone(p.routine) } : {}), ...(p.to ? { to: p.to } : {}),
+          ...(p.answerTo && idMap.has(p.answerTo) ? { answerTo: idMap.get(p.answerTo) } : {}),
           ...(root ? {} : { branchOf: { channelId, threadId, postId: atPostId } }),
         };
         const saved = await store.append(channelId, { op: 'post', post: copy });
