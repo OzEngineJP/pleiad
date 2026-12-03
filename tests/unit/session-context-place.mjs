@@ -25,7 +25,8 @@ export default async function (t) {
     createElement: tag => new N(tag), createElementNS: (_ns, tag) => new N(tag),
     createTextNode: text => { const node = new N('span'); node.textContent = text; return node; }, querySelector: () => null,
   };
-  globalThis.window = { addEventListener() {} };
+  const events = new Map();
+  globalThis.window = { addEventListener: (name, listener) => events.set(name, listener) };
   globalThis.requestAnimationFrame = fn => fn();
   try {
     await setLanguage('ja');
@@ -50,7 +51,9 @@ export default async function (t) {
 
     // ---------------- 右パネルの 1 行
     const opened = [];
-    let body, changes, placeView, open = false, scopesCalls = 0, failScopes = false, activeId = 'session';
+    let body, changes, placeView, contextView, open = false, scopesCalls = 0, failScopes = false, activeId = 'session';
+    const context = { changed: { differs: true, files: [] }, report: { status: 'native', cwd: SITE, entries: [] }, owners: { instruction: 'native', skill: 'native', mcp: 'native' } };
+    let authUrl = 'https://login.example.invalid/';
     const diffSessions = [];
     const pendingDiffs = [];
     let places = [scope(SITE, 2)];
@@ -61,6 +64,7 @@ export default async function (t) {
       if (command === 'contextScopes') { scopesCalls++; if (failScopes) throw new Error('offline'); return { places }; }
       if (command === 'backends') return [{ id: 'claude', capabilities: { plyContext: 'turn' } }];
       if (command === 'nativeInstructions' || command === 'scanContext') return { entries: [] };
+      if (command === 'mcpAuthStart') return { url: authUrl };
       if (command === 'contextDiff') {
         diffSessions.push(args.sessionId);
         if (args.sessionId === 'other') return { files: [{ path: 'other.txt', before: '', after: 'other' }] };
@@ -76,12 +80,16 @@ export default async function (t) {
       return { update: next => { changes = next; }, dispose: () => { changes = null; } };
     },
     mountAmount: () => ({ update() {}, dispose() {} }),
-    mountInstructions: () => ({ update() {}, dispose() {} }),
+    mountInstructions: (_host, props) => {
+      if (!props.sections.some(section => section.title === 'MCP')) return { update() {}, dispose() {} };
+      contextView = props;
+      return { update: next => { contextView = next; }, dispose: () => { contextView = null; } };
+    },
     mountPlace: (_host, props) => {
       placeView = props;
       return { update: next => { placeView = next; }, dispose: () => { placeView = null; } };
     },
-    info: () => ({ changed: { differs: true, files: [] }, report: { status: 'native', cwd: SITE, entries: [] }, owners: { instruction: 'native', skill: 'native', mcp: 'native' } }),
+    info: () => context,
     refreshInfo() {}, openSettings: (place) => opened.push(place ?? null) });
 
     panel.open();
@@ -124,6 +132,21 @@ export default async function (t) {
     pendingDiffs[0]({ files: [{ path: 'old.txt', before: '', after: 'old' }] });
     await previousDiff;
     t.ok('元の会話に戻っても、前に発行した差分は新しい結果を上書きしない', changes.difference?.files?.[0]?.path === 'new.txt');
+
+    context.report = { ...context.report, status: 'ready', entries: [
+      { kind: 'mcp', status: 'needs-auth', name: 'example', auth: 'oauth', origins: [{ source: 'ply' }] },
+    ] };
+    context.owners.mcp = 'ply';
+    panel.refresh();
+    const mcpRow = () => contextView.sections.find(section => section.title === 'MCP').groups[0].rows[0];
+    t.ok('認証が必要な外部 MCP にログインと切り替えの操作を渡す', mcpRow().name === 'example' && mcpRow().action?.run && mcpRow().toggle?.checked);
+    await mcpRow().action.run();
+    t.ok('外部 MCP のログインを始めると HTTPS のリンクを渡す', mcpRow().detail?.url === authUrl);
+    authUrl = 'javascript:void(0)';
+    await mcpRow().action.run();
+    t.ok('HTTP と HTTPS 以外は認証リンクとして渡さない', !mcpRow().detail?.url);
+    events.get('ply:mcp-auth')({ detail: { name: 'example', phase: 'done' } });
+    t.ok('認証完了を受け取ると完了を示し、ログインを開始するボタンを外す', mcpRow().detail?.done && !mcpRow().action);
 
     await setLanguage('en');
     t.ok('英語は数で単数・複数を分ける',

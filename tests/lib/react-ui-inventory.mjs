@@ -11,7 +11,7 @@ const domMembers = new Set([
 const domHelpers = new Set(['el', 'svgEl', 'icon', 'moreButton']);
 const nativeImplementations = {
   'web/ui/components/Button.tsx': ['button'],
-  'web/ui/components/Input.tsx': ['input', 'select', 'textarea'],
+  'web/ui/components/Input.tsx': ['input', 'radio', 'select', 'textarea'],
   'web/ui/components/Dialog.tsx': ['dialog'],
   'web/ui/components/Checkbox.tsx': ['input', 'checkbox'],
   'web/controls/checkbox.mjs': ['input', 'checkbox'],

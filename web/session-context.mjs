@@ -178,10 +178,12 @@ export function setupSessionContext({ operations, preview, session, info, refres
     placeContent?.view.dispose();
     placeContent = null;
   }
-  let instructionContent = null;
+  let instructionContent = null, hookContent = null;
   function disposeInstructions() {
     instructionContent?.view.dispose();
     instructionContent = null;
+    hookContent?.view.dispose();
+    hookContent = null;
   }
   function render() {
     // 別の会話へ移った。前の会話の差分・ログインの途中経過は持ち越さない
@@ -224,7 +226,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
     const sections = [instructions(data)];
     if (data.added?.length) sections.push(addedInstructions(data));
-    sections.push(skills(data));
+    sections.push(skills(data), mcp(data));
     const props = { sections, translate: t };
     if (instructionContent) instructionContent.view.update(props);
     else {
@@ -233,7 +235,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       instructionContent = { host, view: mountInstructions(host, props) };
     }
     box.append(instructionContent.host);
-    box.append(mcp(data), ...hookBoxes(data));
+    box.append(...hookBoxes(data));
     const toast = el('div', 'cx-toast scx-toast' + (toastOn ? ' on' : ''), savedText(toastFresh, toastPruned)); toast.setAttribute('role', 'status');
     box.append(toast);
     return box;
@@ -245,22 +247,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     k.append(head);
     return k;
   }
-  function item(mark, name, sub, { on = false, tokens = null } = {}) {
-    const row = el('div', 'scx-item');
-    const m = el('span', 'mark' + (on ? ' on' : ''), mark);
-    m.setAttribute('aria-hidden', 'true');
-    const body = el('div', 't');
-    body.append(el('div', 'nm', name));
-    if (sub) body.append(el('div', 'p', sub));
-    row.append(m, body);
-    // 指示の行の右端の量
-    if (Number.isFinite(tokens)) row.append(el('span', 'scx-tok', about(tokens)));
-    return { row, body };
-  }
   const about = n => t('sessionContext.amount.about', { n: fmt.number(n) });
-  function grouped(k, rows, make) {
-    for (const group of instructionGroups(rows, make)) k.append(el('p', 'scx-grp', group.label), ...group.rows);
-  }
 
   // ---------------------------------------------------------------- 指示の量の面（「① 量を見せる」）
   // 数えるのは毎ターン最初に読み込まれる指示だけ（条件付きの rules・Skills の本文・MCP のツール定義・履歴は数えない）。
@@ -523,10 +510,12 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (e.reason) return e.reason;
     return REASON[e.status]?.() ?? e.status;
   }
-  function fold(summary, rows) {
-    const d = el('details', 'cx-fold');
-    d.append(el('summary', null, summary), ...rows);
-    return d;
+  function lockChip(backend, reason, name) {
+    return host => {
+      if (!host) return;
+      host.firstChild?.remove();
+      host.append(lockedAgentChip(backend, { mode: 'locked', reason, state: 'on' }, name));
+    };
   }
   function mcp(data) {
     const ply = managed(data, 'mcp');
@@ -534,106 +523,92 @@ export function setupSessionContext({ operations, preview, session, info, refres
     // エージェントが自分でつなぐので「使う」側に置き、一覧と同じ鍵のアイコンと吹き出しで理由を出す
     const rows = data.report.entries.filter(e => e.kind === 'mcp' && (['connected', 'standby', 'starting', 'pending', 'needs-auth', 'failed', 'removed'].includes(e.status)
       || (e.status === 'excluded' && e.nativeLock)));
-    const k = kindBox('MCP', ply ? t('sessionContext.mcp.who', { count: rows.filter(e => e.status !== 'removed' && e.status !== 'excluded').length }) : t('sessionContext.native'), ply);
-    if (!ply) { nativeMcp(k, data); accountConnectors(k, data); return k; }
-    if (!rows.length) k.append(el('p', 'cx-sub', t('sessionContext.mcp.none')));
+    const section = { title: 'MCP', managed: ply, connectors: accountConnectors(data), owner: ply
+      ? t('sessionContext.mcp.who', { count: rows.filter(e => e.status !== 'removed' && e.status !== 'excluded').length })
+      : t('sessionContext.native') };
+    if (!ply) return { ...section, ...nativeMcp(data) };
+    if (!rows.length) section.lead = t('sessionContext.mcp.none');
     const primaryFree = !data.changed?.differs;
     let waiting = false;
-    grouped(k, rows, raw => {
+    section.groups = instructionGroups(rows, raw => {
       const pending = removedPending.get(raw.name);
       const e = pending ? { ...raw, status: pending.removed ? 'removed' : (raw.status === 'removed' ? 'connected' : raw.status) } : raw;
-      const row = el('div', 'scx-item');
       const unstopped = e.status === 'excluded' && Boolean(e.nativeLock);
-      const dot = el('span', 'cx-dot' + (e.status === 'connected' || unstopped ? ' on' : e.status === 'starting' ? ' up' : e.status === 'failed' ? '' : ' off'));
-      const body = el('div', 't');
-      body.append(el('div', 'nm', e.name));
-      const p = el('div', 'p');
+      const row = { name: e.name, description: '', dot: e.status === 'connected' || unstopped ? 'on' : e.status === 'starting' ? 'up' : e.status === 'failed' ? '' : 'off' };
       const login = logins.get(e.name);
       const where = e.origins?.[0]?.source === 'ply' ? '' : `${shortPath(e.path)} · `;
-      if (e.status === 'connected') p.textContent = where + t('sessionContext.mcp.connected', { tools: e.tools ?? 0, usage: e.calls ? t('sessionContext.mcp.calls', { count: e.calls }) : t('sessionContext.mcp.unused') });
-      else if (e.status === 'standby') p.textContent = where + t('sessionContext.mcp.standby', { tools: e.tools ?? 0 });
-      else if (e.status === 'starting') p.textContent = where + t('sessionContext.mcp.starting');
-      else if (e.status === 'pending') p.textContent = where + (e.reason ?? t('sessionContext.mcp.pending'));
-      else if (e.status === 'removed') p.textContent = t('sessionContext.mcp.removed');
-      else if (unstopped) p.textContent = where + (e.reason ?? '');
-      else if (e.status === 'failed') p.append(el('span', 'cx-fail', t('sessionContext.mcp.failed')), ` · ${e.reason ?? t('sessionContext.mcp.unknownReason')}`);
+      if (e.status === 'connected') row.description = where + t('sessionContext.mcp.connected', { tools: e.tools ?? 0, usage: e.calls ? t('sessionContext.mcp.calls', { count: e.calls }) : t('sessionContext.mcp.unused') });
+      else if (e.status === 'standby') row.description = where + t('sessionContext.mcp.standby', { tools: e.tools ?? 0 });
+      else if (e.status === 'starting') row.description = where + t('sessionContext.mcp.starting');
+      else if (e.status === 'pending') row.description = where + (e.reason ?? t('sessionContext.mcp.pending'));
+      else if (e.status === 'removed') row.description = t('sessionContext.mcp.removed');
+      else if (unstopped) row.description = where + (e.reason ?? '');
+      else if (e.status === 'failed') {
+        row.detail = { lead: t('sessionContext.mcp.failed'), className: 'cx-fail' };
+        row.description = ` · ${e.reason ?? t('sessionContext.mcp.unknownReason')}`;
+      }
       else {
         waiting = true;
         const oauth = e.auth === 'oauth';
-        if (login) p.append(login);
-        else p.append(el('span', 'cx-strong', oauth ? t('sessionContext.mcp.needsLogin') : t('sessionContext.mcp.authFailed')),
-          t('sessionContext.mcp.authRest', { reason: e.reason && e.reasonCode !== 'MCP_AUTH_REQUIRED' ? t('sessionContext.mcp.reasonParen', { reason: e.reason }) : '' }));
+        if (login) row.detail = login;
+        else {
+          row.detail = { lead: oauth ? t('sessionContext.mcp.needsLogin') : t('sessionContext.mcp.authFailed'), className: 'cx-strong' };
+          row.description = t('sessionContext.mcp.authRest', { reason: e.reason && e.reasonCode !== 'MCP_AUTH_REQUIRED' ? t('sessionContext.mcp.reasonParen', { reason: e.reason }) : '' });
+        }
       }
-      body.append(p);
       // 同じ名前の定義が複数あったとき、どれを使ったか（core/context-runtime.mjs の markChoices）
-      if (e.choice) body.append(el('div', 'p', t('sessionContext.mcp.choice', { n: e.choice.others + 1, source: SOURCE[e.choice.source] ?? e.choice.source ?? '',
-        by: e.choice.by === 'prefer' ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst') })));
-      const acts = el('div', 'acts');
+      if (e.choice) row.extra = t('sessionContext.mcp.choice', { n: e.choice.others + 1, source: SOURCE[e.choice.source] ?? e.choice.source ?? '',
+        by: e.choice.by === 'prefer' ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst') });
       const fromPly = e.origins?.[0]?.source === 'ply';
-      if (e.status === 'needs-auth' && fromPly && e.auth === 'oauth' && !login?.dataset?.done) acts.append(button(t('sessionContext.mcp.login'), primaryFree ? 'btn btn-primary' : 'btn btn-quiet', () => startLogin(e.name)));
-      if (e.status === 'needs-auth' && e.auth !== 'oauth') acts.append(button(t('sessionContext.mcp.openSettings'), 'btn', () => openSettings()));
-      if (unstopped && session()?.backend) acts.append(lockedAgentChip(session().backend, { mode: 'locked', reason: e.nativeLock, state: 'on' }, e.name));
+      if (e.status === 'needs-auth' && fromPly && e.auth === 'oauth' && !login?.done) row.action = { label: t('sessionContext.mcp.login'), className: primaryFree ? 'btn btn-primary' : 'btn btn-quiet', run: () => startLogin(e.name) };
+      if (e.status === 'needs-auth' && e.auth !== 'oauth') row.action = { label: t('sessionContext.mcp.openSettings'), className: 'btn', run: () => openSettings() };
+      if (unstopped && session()?.backend) row.lock = lockChip(session().backend, e.nativeLock, e.name);
       if (['needs-auth', 'failed', 'removed'].includes(raw.status) || pending) {
-        const sw = button('', 'cx-sw', () => setRemoved(e.name, e.status !== 'removed'));
-        sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(e.status !== 'removed'));
-        sw.setAttribute('aria-label', e.status === 'removed' ? t('sessionContext.mcp.restore') : t('sessionContext.mcp.remove'));
-        sw.disabled = Boolean(pending);
-        acts.append(sw);
-        if (pending?.visible) { const label = el('span', 'pending-label'); label.append(runMark(t('pending.saving')), t('pending.saving')); acts.append(label); }
+        row.toggle = { checked: e.status !== 'removed', busy: Boolean(pending), saving: Boolean(pending?.visible),
+          label: e.status === 'removed' ? t('sessionContext.mcp.restore') : t('sessionContext.mcp.remove'),
+          change: () => setRemoved(e.name, e.status !== 'removed') };
       }
-      if (acts.childNodes.length) body.append(acts);
-      row.append(dot, body);
       return row;
     });
     const unused = data.report.entries.filter(e => e.kind === 'mcp' && e.shadowedBy === 'choice');
-    if (unused.length) k.append(fold(t('sessionContext.mcp.unusedDefs', { count: unused.length }), unused.map(e => item('–', e.name, `${shortPath(e.path)} · ${reasonOf(e)}`).row)));
-    if (waiting) k.append(el('p', 'cx-sub', t('sessionContext.mcp.waiting')));
-    accountConnectors(k, data);
-    if (notice) k.append(el('p', 'cx-strong', notice));
-    return k;
+    if (unused.length) section.fold = { label: t('sessionContext.mcp.unusedDefs', { count: unused.length }),
+      rows: unused.map(e => ({ mark: '–', name: e.name, description: `${shortPath(e.path)} · ${reasonOf(e)}` })) };
+    if (waiting) section.note = t('sessionContext.mcp.waiting');
+    section.notice = notice;
+    return section;
   }
   /**
    * 会話の Claude のアカウント（登録したもの）の claude.ai のコネクター（サーバーの sessionConnectorsInfo）。
    * オンで使えるなら名前と状態、オフなら外部 MCP へ、止まっていれば理由と直す先。ログイン中のアカウント・互換の接続先では何も出さない
    */
   // i18n-dynamic: mcp.accounts.status.
-  function accountConnectors(k, data) {
+  function accountConnectors(data) {
     const c = data.claudeConnectors;
     if (!c?.accountId) return;
-    k.append(el('p', 'scx-grp', t('sessionContext.connectors.group', { name: c.accountName })));
-    const toSettings = (label, cls = 'btn lnk') => button(label, cls, () => openSettings());
+    const title = t('sessionContext.connectors.group', { name: c.accountName });
+    const toSettings = (label, className = 'btn lnk') => ({ label, className, run: () => openSettings() });
     if (c.status === 'off') {
-      const row = stateLine(t('sessionContext.connectors.off', { name: c.accountName }));
-      row.append(toSettings(t('sessionContext.connectors.turnOn')));
-      k.append(row);
-      return;
+      return { title, state: t('sessionContext.connectors.off', { name: c.accountName }), action: toSettings(t('sessionContext.connectors.turnOn')) };
     }
     if (c.status === 'stopped') {
       const key = c.blockKind === 'env' && c.blockScope === 'settings' ? 'settings' : (c.blockKind ?? 'login');
-      const text = t('sessionContext.connectors.stopped', { why: t(`mcp.accounts.status.${key}`) });
-      const row = stateLine(text);
-      if (['login', 'ownDirLogin', 'keychainAuth'].includes(key) && openAccount) row.append(button(t('sessionContext.connectors.relogin'), 'btn btn-quiet', () => openAccount({ usageLogin: c.accountId })));
-      else row.append(toSettings(t('sessionContext.connectors.change')));
-      k.append(row);
-      return;
+      const state = t('sessionContext.connectors.stopped', { why: t(`mcp.accounts.status.${key}`) });
+      const action = ['login', 'ownDirLogin', 'keychainAuth'].includes(key) && openAccount
+        ? { label: t('sessionContext.connectors.relogin'), className: 'btn btn-quiet', run: () => openAccount({ usageLogin: c.accountId }) }
+        : toSettings(t('sessionContext.connectors.change'));
+      return { title, state, action };
     }
-    if (!Array.isArray(c.connectors)) k.append(el('p', 'cx-sub', t('sessionContext.connectors.unread')));
-    else if (!c.connectors.length) k.append(el('p', 'cx-sub', t('sessionContext.connectors.none')));
+    const section = { title, foot: t('sessionContext.connectors.footLead'), link: toSettings(t('sessionContext.connectors.footLink'), 'cx-link') };
+    if (!Array.isArray(c.connectors)) section.note = t('sessionContext.connectors.unread');
+    else if (!c.connectors.length) section.note = t('sessionContext.connectors.none');
     else {
       const auth = new Set(c.needsAuth ?? []);
-      for (const name of c.connectors) {
-        const off = auth.has(name);
-        const row = el('div', 'scx-item' + (off ? ' off' : ''));
-        const body = el('div', 't');
-        body.append(el('div', 'nm', name));
-        if (off) body.append(el('div', 'p', t('sessionContext.connectors.needsAuth')));
-        row.append(el('span', 'cx-dot ' + (off ? 'off' : 'on')), body);
-        k.append(row);
-      }
+      section.rows = c.connectors.map(name => {
+        const dim = auth.has(name);
+        return { name, dim, dot: dim ? 'off' : 'on', description: dim ? t('sessionContext.connectors.needsAuth') : '' };
+      });
     }
-    const foot = el('p', 'scx-cx-foot');
-    foot.append(t('sessionContext.connectors.footLead'), toSettings(t('sessionContext.connectors.footLink'), 'cx-link'));
-    k.append(foot);
+    return section;
   }
   /** Pleiad の指示（core/ply-instructions.mjs）。直前のターンの記録。項目ごとに入れたか・入れなかった理由、入れた文は畳んで出す */
   function addedInstructions(data) {
@@ -656,31 +631,25 @@ export function setupSessionContext({ operations, preview, session, info, refres
       settings: () => openSettings() };
   }
   /** エージェント任せの MCP。そのエージェントの設定に登録されているもの（読むだけ） */
-  function nativeMcp(k, data) {
+  function nativeMcp(data) {
     const s = session(), label = backendLabel();
     const where = data.report.cwd ?? s?.cwd;
     const cached = agentCache.get(where);
     if (!cached) {
-      k.append(el('p', 'cx-sub', t('sessionContext.nativeMcp.reading', { agent: label })));
       operations.agentMcp({ cwd: where }).then(r => { agentCache.set(where, r); refresh(); }).catch(() => { agentCache.set(where, { agents: {} }); refresh(); });
-      return;
+      return { lead: t('sessionContext.nativeMcp.reading', { agent: label }) };
     }
     // 読み方を知っているエージェント（エージェントの記述の contextSources）だけが返りに載る
-    if (!Object.hasOwn(cached.agents ?? {}, s?.backend)) { k.append(el('p', 'cx-sub', t('sessionContext.nativeMcp.unreadable', { agent: label }))); return; }
+    if (!Object.hasOwn(cached.agents ?? {}, s?.backend)) return { lead: t('sessionContext.nativeMcp.unreadable', { agent: label }) };
     const list = cached.agents[s.backend] ?? [];
-    if (!list.length) { k.append(el('p', 'cx-sub', t('sessionContext.nativeMcp.none', { agent: label }))); return; }
-    k.append(el('p', 'cx-sub', t('sessionContext.nativeMcp.list', { agent: label, count: list.length })));
+    if (!list.length) return { lead: t('sessionContext.nativeMcp.none', { agent: label }) };
     // off にしたのに止められなかった名前（記録の unstopped）は、右端に設定の一覧と同じ鍵つきのアイコン
     const locks = new Map((data.report.unstopped ?? []).map(u => [u.name, u.nativeLock]));
-    const rowOf = x => {
-      const r = el('div', 'scx-item'); const body = el('div', 't');
-      body.append(el('div', null, x.name), el('div', 'p', x.disabled ? t('sessionContext.nativeMcp.disabled', { path: shortPath(x.path) }) : shortPath(x.path)));
-      r.append(el('span', 'cx-dot off'), body);
-      if (locks.has(x.name) && !x.disabled) { const acts = el('div', 'acts'); acts.append(lockedAgentChip(s.backend, { mode: 'locked', reason: locks.get(x.name), state: 'on' }, x.name)); r.append(acts); }
-      return r;
-    };
-    list.slice(0, 5).forEach(x => k.append(rowOf(x)));
-    if (list.length > 5) k.append(fold(t('sessionContext.more', { count: list.length - 5 }), list.slice(5).map(rowOf)));
+    const rowOf = x => ({ name: x.name, plainName: true,
+      description: x.disabled ? t('sessionContext.nativeMcp.disabled', { path: shortPath(x.path) }) : shortPath(x.path),
+      trailingLock: locks.has(x.name) && !x.disabled ? lockChip(s.backend, locks.get(x.name), x.name) : undefined });
+    return { lead: t('sessionContext.nativeMcp.list', { agent: label, count: list.length }), rows: list.slice(0, 5).map(rowOf),
+      fold: list.length > 5 ? { label: t('sessionContext.more', { count: list.length - 5 }), rows: list.slice(5).map(rowOf) } : undefined };
   }
 
   // ---------------------------------------------------------------- Hooks（エージェントの設定で見つかった定義と、受け取った発火の記録）
@@ -715,16 +684,30 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const h = hooks.data;
     // Hooks を Pleiad がそろえた会話: そのターンの記録（渡した・止めた・渡せなかった・漏れ）と発火の記録
     if (h?.unify?.owner === 'ply') {
-      return [unifySessionBox(h.unify, { kindBox, short: shortPath, agents: hookAgentNames() }), hookRuns(h)];
+      return [unifySessionBox(h.unify, { kindBox, short: shortPath, agents: hookAgentNames() }), hookView([hookRuns(h)])];
     }
-    const k = kindBox('Hooks', t('sessionContext.native'), false);
-    if (!h) { k.append(el('p', 'cx-sub', t('sessionContext.hooks.reading'))); return [k]; }
-    if (h.failed) { k.append(el('p', 'cx-sub', t('sessionContext.hooks.failed', { error: h.failed }))); return [k]; }
-    if (h.unify?.unsupportedAgent || (h.owner === 'ply' && !h.agent)) { k.append(el('p', 'cx-sub', unsupportedAgentText(hookAgentNames()))); return [k]; }
-    if (!h.agent || !h.report) { k.append(el('p', 'cx-sub', t('sessionContext.hooks.unknownAgent', { agent: backendLabel() }))); return [k]; }
-    k.append(el('p', 'cx-sub', h.observable ? t('sessionContext.hooks.lead') : t('sessionContext.hooks.leadUnobserved')));
+    const section = nativeHooks(h, data);
+    return [hookView(h?.agent && h.report && !section.hint ? [section, hookRuns(h)] : [section])];
+  }
+  function hookView(sections) {
+    const props = { sections, translate: t };
+    if (hookContent) hookContent.view.update(props);
+    else {
+      const host = el('div');
+      host.style.display = 'contents';
+      hookContent = { host, view: mountInstructions(host, props) };
+    }
+    return hookContent.host;
+  }
+  function nativeHooks(h, data) {
+    const section = { title: 'Hooks', owner: t('sessionContext.native'), managed: false };
+    if (!h) return { ...section, hint: t('sessionContext.hooks.reading') };
+    if (h.failed) return { ...section, hint: t('sessionContext.hooks.failed', { error: h.failed }) };
+    if (h.unify?.unsupportedAgent || (h.owner === 'ply' && !h.agent)) return { ...section, hint: unsupportedAgentText(hookAgentNames()) };
+    if (!h.agent || !h.report) return { ...section, hint: t('sessionContext.hooks.unknownAgent', { agent: backendLabel() }) };
     const ctx = { cmd: operations.hookRequest, scan: h.report, short: shortPath, onSaved: async () => { showToast(); loadHooks(info() ?? data, true); } };
-    for (const f of h.report.files.filter(f => f.status === 'error')) k.append(el('p', 'cx-strong', t('sessionContext.hooks.fileError', { path: shortPath(f.path), error: f.error ?? '' })));
+    const warnings = h.report.files.filter(f => f.status === 'error')
+      .map(f => t('sessionContext.hooks.fileError', { path: shortPath(f.path), error: f.error ?? '' }));
     const entries = h.report.entries.slice().sort((a, b) => order(h.report, a.event) - order(h.report, b.event));
     // 出どころの区切りは他の種類と同じ（ユーザー／この場所と親フォルダー）。Skill の hooks は Skill の置き場で分ける
     const mine = e => ['user', 'plugin', 'managed'].includes(e.scope) || e.skillScope === 'user' ? 'user' : 'directory';
@@ -734,38 +717,25 @@ export function setupSessionContext({ operations, preview, session, info, refres
         e.agent === 'codex' ? codexState(e) : null, e.agent === 'antigravity' && !e.enabled ? t('hooks.state.agyOff') : null,
         e.stoppedBySameName ? t('hooks.state.agySame') : null, ['plugin', 'managed'].includes(e.scope) ? scopeLabel(e) : null,
         e.scope === 'skill' ? t('sessionContext.hooks.skill', { name: e.skill ?? '' }) : null, t('sessionContext.hooks.registered')].filter(Boolean);
-      const row = el('div', 'scx-item');
-      const dot = el('span', 'cx-dot off'); dot.setAttribute('aria-hidden', 'true');
-      const body = el('div', 't');
-      body.append(el('div', 'nm', rowName(e)), el('div', 'p', bits.join(' · ')));
-      if (mine(e) !== 'user') body.append(el('div', 'p cx-mono', shortPath(e.path)));
-      if (e.editable && mine(e) !== 'user') {
-        const acts = el('div', 'acts');
-        const edit = button(t('hooks.edit'), 'btn', () => openHookSheet(ctx, { entry: e }));
-        edit.setAttribute('aria-label', t('sessionContext.hooks.editAria', { name: rowName(e) }));
-        acts.append(edit);
-        body.append(acts);
-      }
-      row.append(dot, body);
-      return row;
+      const name = rowName(e), inPlace = mine(e) !== 'user';
+      return { name, description: bits.join(' · '), path: inPlace ? shortPath(e.path) : '',
+        edit: inPlace && e.editable ? { label: t('hooks.edit'), title: t('sessionContext.hooks.editAria', { name }),
+          run: () => openHookSheet(ctx, { entry: e }) } : undefined };
     };
     const rows = entries.map(e => ({ root: null, scope: mine(e), hook: e }));
     const users = rows.filter(r => r.scope === 'user'), places = rows.filter(r => r.scope !== 'user');
-    grouped(k, users.slice(0, HOOKS_SHOWN), makeRow);
-    if (users.length > HOOKS_SHOWN) k.append(fold(t('sessionContext.more', { count: users.length - HOOKS_SHOWN }), users.slice(HOOKS_SHOWN).map(makeRow)));
-    grouped(k, places, makeRow);
-    if (!entries.length) k.append(el('p', 'cx-sub', t('sessionContext.hooks.none', { agent: agentLabel(h.agent) })));
-    const add = el('p', 'cx-sub');
-    add.append(button(t('sessionContext.hooks.add'), 'cx-link', () => openHookSheet(ctx, { agents: [h.agent], scope: 'project', base: h.cwd })));
-    k.append(add);
-    return [k, hookRuns(h)];
+    return { ...section, lead: h.observable ? t('sessionContext.hooks.lead') : t('sessionContext.hooks.leadUnobserved'), warnings,
+      groups: instructionGroups(users.slice(0, HOOKS_SHOWN), makeRow), followingGroups: instructionGroups(places, makeRow),
+      fold: users.length > HOOKS_SHOWN ? { label: t('sessionContext.more', { count: users.length - HOOKS_SHOWN }), rows: users.slice(HOOKS_SHOWN).map(makeRow) } : undefined,
+      note: entries.length ? '' : t('sessionContext.hooks.none', { agent: agentLabel(h.agent) }),
+      add: { label: t('sessionContext.hooks.add'), run: () => openHookSheet(ctx, { agents: [h.agent], scope: 'project', base: h.cwd }) } };
   }
   /** 発火の記録。開始と応答を hook_id で組にする。応答が無いものは「開始を受信 · 完了は未確認」のまま（推定で完了にしない） */
   function hookRuns(h) {
-    const k = kindBox(t('sessionContext.hooks.runsTitle'), h.observable ? t('sessionContext.hooks.runsWho') : t('sessionContext.hooks.unobservable'), false);
-    if (!h.observable) { k.append(el('p', 'cx-sub', t('sessionContext.hooks.unobservedNote', { agent: agentLabel(h.agent) }))); return k; }
+    const section = { title: t('sessionContext.hooks.runsTitle'), owner: h.observable ? t('sessionContext.hooks.runsWho') : t('sessionContext.hooks.unobservable'), managed: false };
+    if (!h.observable) return { ...section, hint: t('sessionContext.hooks.unobservedNote', { agent: agentLabel(h.agent) }) };
     // Antigravity は Pleiad が渡した分だけ（アダプターの記録）。止めたネイティブの定義が走ったかは分からない
-    if (h.observed === 'pleiad') k.append(el('p', 'cx-sub', t('hooks.unify.session.observedPleiad')));
+    const lead = h.observed === 'pleiad' ? t('hooks.unify.session.observedPleiad') : '';
     const runs = [], byId = new Map();
     for (const r of h.runs ?? []) {
       const known = r.hookId && byId.get(r.hookId);
@@ -774,7 +744,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       runs.push(run);
       if (r.hookId) byId.set(r.hookId, run);
     }
-    if (!runs.length) { k.append(el('p', 'cx-sub', t('sessionContext.hooks.noRuns'))); return k; }
+    if (!runs.length) return { ...section, lead, hint: t('sessionContext.hooks.noRuns') };
     // 通知の名前は「イベント:matcher」。同じイベント・matcher の定義が 1 つだけなら、その定義の名前で出す。結べなければイベントだけ
     const defs = (h.report?.entries ?? []).filter(e => e.agent === 'claude');
     const titleOf = r => {
@@ -795,13 +765,12 @@ export function setupSessionContext({ operations, preview, session, info, refres
         !r.pleiad && r.source && r.source !== 'unknown' ? t(`hooks.scope.${r.source === 'user' || r.source === 'project' || r.source === 'plugin' ? r.source : 'managed'}`) : null];
       if (Number.isInteger(done?.exitCode)) bits.push(t('sessionContext.hooks.exit', { code: done.exitCode }));
       if (done && run.started) bits.push(t('sessionContext.hooks.ms', { ms: Number.isInteger(done.ms) ? done.ms : Math.max(0, done.at - run.started.at) }));
-      return item(mark, titleOf(r), bits.filter(Boolean).join(' · '), { on: done?.outcome === 'success' }).row;
+      return { mark, name: titleOf(r), description: bits.filter(Boolean).join(' · '), on: done?.outcome === 'success' };
     };
     const recent = runs.slice(-8);
-    for (const run of recent) k.append(make(run));
-    if (runs.length > recent.length) k.append(fold(t('sessionContext.more', { count: runs.length - recent.length }), runs.slice(0, -8).map(make)));
-    k.append(el('p', 'cx-sub', t('sessionContext.hooks.runsNote')));
-    return k;
+    return { ...section, lead, rows: recent.map(make),
+      fold: runs.length > recent.length ? { label: t('sessionContext.more', { count: runs.length - recent.length }), rows: runs.slice(0, -8).map(make) } : undefined,
+      note: t('sessionContext.hooks.runsNote') };
   }
 
   function changedNotice(data) {
@@ -879,22 +848,16 @@ export function setupSessionContext({ operations, preview, session, info, refres
   async function startLogin(name) {
     try {
       const started = await operations.startMcpAuth({ name });
-      const span = el('span');
-      span.append(t('sessionContext.login.continue'));
-      if (/^https?:\/\//i.test(started.url ?? '')) {
-        const a = el('a', 'cx-link', t('sessionContext.login.link'));
-        a.href = started.url; a.target = '_blank'; a.rel = 'noreferrer';
-        span.append(a);
-      }
-      logins.set(name, span);
-    } catch (e) { logins.set(name, document.createTextNode(t('sessionContext.login.startFailed', { error: e.message }))); }
+      const url = /^https?:\/\//i.test(started.url ?? '') ? started.url : undefined;
+      logins.set(name, { lead: t('sessionContext.login.continue'), url, link: url ? t('sessionContext.login.link') : undefined });
+    } catch (e) { logins.set(name, { lead: t('sessionContext.login.startFailed', { error: e.message }) }); }
     refresh();
   }
   window.addEventListener('ply:mcp-auth', e => {
     const ev = e.detail ?? {};
     if (!logins.has(ev.name) && !info()?.report?.entries?.some(x => x.kind === 'mcp' && x.name === ev.name)) return;
-    if (ev.phase === 'done') { const done = el('span', null, t('sessionContext.login.done')); done.dataset.done = '1'; logins.set(ev.name, done); }
-    else if (ev.phase === 'error') logins.set(ev.name, document.createTextNode(ev.message ? t('sessionContext.login.failedWith', { error: ev.message }) : t('sessionContext.login.failed')));
+    if (ev.phase === 'done') logins.set(ev.name, { lead: t('sessionContext.login.done'), done: true });
+    else if (ev.phase === 'error') logins.set(ev.name, { lead: ev.message ? t('sessionContext.login.failedWith', { error: ev.message }) : t('sessionContext.login.failed') });
     else return;
     refresh();
   }, { signal });

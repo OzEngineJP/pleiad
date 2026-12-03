@@ -4,6 +4,10 @@ export function Input(props: ComponentPropsWithRef<'input'>) {
   return <input {...props} />;
 }
 
+export function Radio(props: Omit<ComponentPropsWithRef<'input'>, 'type'>) {
+  return <Input {...props} type="radio" />;
+}
+
 export function Textarea(props: ComponentPropsWithRef<'textarea'>) {
   return <textarea {...props} />;
 }
