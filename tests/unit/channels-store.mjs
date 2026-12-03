@@ -293,30 +293,29 @@ export default async function (t) {
     mutated.posts[0].text = '書き換え';
     t.ok('read の返りは写し（直しても保存の状態は変わらない）', (await feedSvc.read({ channelId: fc.id })).posts[0].text === '流れ 0');
 
-    // 返事待ちの質問・話題（thread-marks）: 1 ページに載らない古い質問も、read がスレッド全体から畳んで返す
-    const qroot = await feedSvc.post({ channelId: fc.id, text: '質問の検証' }, HUMAN);
-    const q1 = await feedSvc.post({ channelId: fc.id, threadId: qroot.id, text: '色を選んでください\n<!-- pleiad-question {"label":"色"} -->' }, BOT);
-    const q2 = await feedSvc.post({ channelId: fc.id, threadId: qroot.id, text: '## 形\n形を選んでください\n<!-- pleiad-question {"label":"形"} -->' }, BOT);
-    const ans = await feedSvc.post({ channelId: fc.id, threadId: qroot.id, text: 'A', answerTo: q1.id }, HUMAN);
-    t.ok('answerTo: 人の返事にだけ付き、同じスレッドの投稿でなければ INVALID', ans.answerTo === q1.id
-      && (await codeOf(() => feedSvc.post({ channelId: fc.id, threadId: qroot.id, text: 'x', answerTo: ids[0] }, HUMAN))) === 'INVALID'
-      && (await codeOf(() => feedSvc.post({ channelId: fc.id, threadId: qroot.id, text: 'x', answerTo: q2.id }, BOT))) === 'INVALID');
-    const qread = await feedSvc.read({ channelId: fc.id, threadId: qroot.id, limit: 1 });
-    t.ok('read(threadId): 質問と話題はページの外を含むスレッド全体から返る。answerTo で閉じた質問は openQuestions に残らない',
-      qread.openQuestions?.map((q) => q.id).join() === q2.id && qread.questions?.find((q) => q.id === q1.id)?.answerId === ans.id
-      && qread.topics?.map((x) => x.label).join() === '形' && qread.posts.length === 2, JSON.stringify({ q: qread.questions, topics: qread.topics }));
-    const branch = await feedSvc.branchCopy({ channelId: fc.id, threadId: qroot.id, atPostId: ans.id, sessions: {} });
-    const copiedAnswer = branch.idMap.get(ans.id) && (await feedSvc.getPost({ channelId: fc.id, postId: branch.idMap.get(ans.id) }));
-    t.ok('branchCopy: answerTo は写した投稿の id へ付け替える', copiedAnswer?.answerTo === branch.idMap.get(q1.id), JSON.stringify(copiedAnswer));
-    await feedSvc.threads.update(fc.id, qroot.id, { sessions: { [BOT.botId]: 'replacement' } });
-    t.ok('bot の会話が差し替わっても返信先と残った質問は同じ', (await feedSvc.read({ channelId: fc.id, threadId: qroot.id })).openQuestions.map((q) => q.id).join() === q2.id);
-    await feedSvc.withdraw({ channelId: fc.id, postIds: [ans.id] });
-    t.ok('返事を取り下げると元の質問が再び返事待ちになる', (await feedSvc.read({ channelId: fc.id, threadId: qroot.id })).openQuestions.map((q) => q.id).join() === [q1.id, q2.id].join());
-
     // 検索
     const hit = await feedSvc.search({ query: 'ＳＬＥＤ', channelId: fc.id });
     t.ok('search: 大文字小文字・全角半角を区別せず、新しい順。消した投稿は出ない', (await feedSvc.search({ query: 'スレッド' })).hits.map((h) => h.snippet).join() === 'スレッド 3,スレッド 2,スレッド 1' && hit.hits.length === 0
       && (await feedSvc.search({ query: '流れ' })).hits.length === 7 && (await svc.search({ query: '返信 1' })).hits.length === 0 && (await feedSvc.search({ query: '   ' })).hits.length === 0 && (await feedSvc.search({ query: '流れ', limit: 2 })).hits.length === 2);
+
+    const replyRoot = await feedSvc.post({ channelId: fc.id, text: '返信の確認', new: true }, HUMAN);
+    const sameThread = { channelId: fc.id, threadId: replyRoot.id };
+    const botPost = await feedSvc.post({ ...sameThread, text: '## 確認\n色を選んでください\n<!-- pleiad-question {"label":"旧機能専用の名前"} -->' }, BOT);
+    const replyToRoot = await feedSvc.post({ ...sameThread, text: '根への返信', answerTo: replyRoot.id }, HUMAN);
+    const replyToHuman = await feedSvc.post({ ...sameThread, text: '人への返信', answerTo: replyToRoot.id }, HUMAN);
+    t.ok('answerTo: 根を含む同じスレッドの投稿を人の返信先にできる', replyToRoot.answerTo === replyRoot.id && replyToHuman.answerTo === replyToRoot.id
+      && (await codeOf(() => feedSvc.post({ ...sameThread, text: 'x', answerTo: ids[0] }, HUMAN))) === 'INVALID'
+      && (await codeOf(() => feedSvc.post({ ...sameThread, text: 'x', answerTo: replyRoot.id }, BOT))) === 'INVALID');
+    const replyPage = await feedSvc.read(sameThread);
+    const markerSearch = await feedSvc.search({ query: '旧機能専用の名前', channelId: fc.id });
+    const textSearch = await feedSvc.search({ query: '色を選んで', channelId: fc.id });
+    t.ok('旧機能のコメントを本文・検索結果から除き、見出しは本文に残す', !markerSearch.hits.length
+      && textSearch.hits[0]?.snippet.trim() === '## 確認\n色を選んでください'
+      && replyPage.posts.find((p) => p.id === botPost.id)?.text.trim() === '## 確認\n色を選んでください'
+      && !['questions', 'openQuestions', 'topics'].some((key) => Object.hasOwn(replyPage, key)));
+    const branch = await feedSvc.branchCopy({ ...sameThread, atPostId: replyToHuman.id, sessions: {} });
+    const copiedAnswer = await feedSvc.getPost({ channelId: fc.id, postId: branch.idMap.get(replyToHuman.id) });
+    t.ok('branchCopy: answerTo は写した投稿の id へ付け替える', copiedAnswer?.answerTo === branch.idMap.get(replyToRoot.id));
 
     // 一覧・既読
     const clockBase = clock;

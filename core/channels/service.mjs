@@ -22,7 +22,7 @@
 //        unread = 既読の後の、人以外の発言者の投稿。mentions = そのうち `@あなた` を含むもの。threadsWorking = state が working のスレッドの数
 //   get({ channelId }): Promise<Channel>
 //   getPost({ channelId, postId }): Promise<Post|null>
-//   read({ channelId, threadId?, before?, limit }): Promise<{ posts: Post[], threads: ThreadState[], summaries, nextBefore: string|null, questions?, openQuestions?, topics? }>
+//   read({ channelId, threadId?, before?, limit }): Promise<{ posts: Post[], threads: ThreadState[], summaries, nextBefore: string|null }>
 //        … 新しい方から limit 件（時間順に並べて返す）。before = その投稿より前。nextBefore = まだ前があるとき、返した先頭の投稿の id。
 //          threadId があれば、その根の投稿（最初のページ = before なしのとき先頭に付く）と返信。threads はそのスレッド 1 件（状態が無ければ空の状態）。
 //          無ければチャンネルの流れ（threadId が null の投稿）。threads はその根のうち状態を持つもの、summaries は返信のある根ごとの { count, lastAt, authors }
@@ -61,7 +61,6 @@ import { authorKey, isAuthor, isId, newId, POST_STATES } from './types.mjs';
 import { createChannelStore } from './store.mjs';
 import { createThreadStore, emptyThread, threadTitle } from './threads.mjs';
 import { parseMentions } from './mentions.mjs';
-import { questionMark, threadMarksView } from '../../web/channels/thread-marks.mjs';
 
 export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, cwd: 1000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
 /** 失敗した返事の理由（Post.failure）の長さの上限。返事の場所に 1 行で出す */
@@ -363,7 +362,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const start = Math.max(0, end - max);
         const page = replies.slice(start, end);
         const thread = (await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now());
-        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [thread], summaries: {}, nextBefore: start > 0 ? page[0].id : null, ...threadMarksView([root, ...replies]) };
+        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [thread], summaries: {}, nextBefore: start > 0 ? page[0].id : null };
       }
       const feed = all.filter((p) => p.threadId === null);
       const end = before === undefined ? feed.length : feed.findIndex((p) => p.id === before);
@@ -602,8 +601,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
       if (answerTo) {
         const targetPost = all.find((p) => p.id === answerTo && !p.deletedAt);
-        if (!threadId || targetPost?.threadId !== threadId || targetPost.author?.kind !== 'bot' || !questionMark(targetPost.text)) {
-          throw invalid('answerTo must be a question in this thread');
+        if (!threadId || !targetPost || (targetPost.id !== threadId && targetPost.threadId !== threadId)) {
+          throw invalid('answerTo must be a post in this thread');
         }
       }
       const resolved = mentions ?? await resolveMentions(text, author);

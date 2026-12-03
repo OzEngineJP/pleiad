@@ -14,7 +14,6 @@ import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
-import { stripQuestionMarks } from './thread-marks.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 
 export function paintChecklist(body, working) {
@@ -391,8 +390,8 @@ export function fillPost(root, post, ctx) {
     // 通常の会話の Markdown（style.css の .body）に揃える（承認済み 2026-11-27）。システム行（.post.sys）は小さい字のまま
     if (info.kind !== 'system') body.classList.add('body');
     body.innerHTML = post.attachments?.length
-      ? attachedBodyHtml(stripQuestionMarks(post.text ?? ''), post.attachments, (s) => ctx.host.renderAssistantMarkdown(s))
-      : ctx.host.renderAssistantMarkdown(stripQuestionMarks(post.text ?? ''));
+      ? attachedBodyHtml(post.text ?? '', post.attachments, (s) => ctx.host.renderAssistantMarkdown(s))
+      : ctx.host.renderAssistantMarkdown(post.text ?? '');
     const names = (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name));
     if (post.mentions?.includes('you')) names.push('you');
     highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)));

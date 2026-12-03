@@ -132,11 +132,11 @@ export default async function (t) {
     const replies = async () => (await op('channels.read', { channelId: ch.id, threadId: root.id })).posts.filter((p) => p.threadId === root.id);
     t.ok('同じ clientId の投稿は 2 つ目を作らず、最初の投稿を返す', once.id === twice.id && (await replies()).length === 1);
     const postAt = Date.now() + 1500;
-    const placedPost = await op('channels.schedulePost', { channelId: ch.id, threadId: root.id, text: 'あとで送る返信', at: postAt, clientId: 'client-0000002' });
+    const placedPost = await op('channels.schedulePost', { channelId: ch.id, threadId: root.id, text: 'あとで送る返信', at: postAt, clientId: 'client-0000002', answerTo: once.id });
     t.ok('返信の予定を置くと id と時刻が返り、予定の一覧に kind post で載る', placedPost.id === 'post:client-0000002'
-      && (await op('sessions.schedules', {})).some((r) => r.kind === 'post' && r.threadId === root.id && r.args.prompt === 'あとで送る返信'));
+      && (await op('sessions.schedules', {})).some((r) => r.kind === 'post' && r.threadId === root.id && r.args.prompt === 'あとで送る返信' && r.args.answerTo === once.id));
     t.ok('時刻の前は投稿しない', (await replies()).length === 1);
-    t.ok('時刻が来ると人の投稿として 1 回だけ投稿される', await until(async () => (await replies()).some((p) => p.text === 'あとで送る返信' && p.author.kind === 'human' && p.clientId === 'client-0000002')));
+    t.ok('時刻が来ると返信先を保持して人の投稿として 1 回だけ投稿される', await until(async () => (await replies()).some((p) => p.text === 'あとで送る返信' && p.author.kind === 'human' && p.clientId === 'client-0000002' && p.answerTo === once.id)));
     t.ok('投稿したら予定の一覧から消える', await until(async () => !(await op('sessions.schedules', {})).some((r) => r.id === placedPost.id)));
     await op('channels.schedulePost', { channelId: ch.id, threadId: root.id, text: '取り消す返信', at: Date.now() + 5 * HOUR, clientId: 'client-0000003' });
     const takenPost = await op('sessions.cancelSchedule', { id: 'post:client-0000003' });

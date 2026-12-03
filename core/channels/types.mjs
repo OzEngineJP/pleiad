@@ -47,7 +47,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   branchOf?: { channelId, threadId, postId },          // 分けたスレッドの根（channels.branchThread）: 元のスレッドと、分けた投稿。
  *   copyOf?: string,                                     // 分けたスレッドへ写した投稿の、元の投稿の id
  *   clientId?: string,                                   // 入力欄が送るたびに作る id（人の投稿だけ）。同じ id の投稿はもう一度作らない（送り直し・予定の送信）
- *   answerTo?: string,                                   // 返信先の質問の投稿 id（人の返事だけ）。スレッドの「返事待ちの質問」を閉じ、bot へは元の質問の引用として渡る
+ *   answerTo?: string,                                   // 同じスレッドの返信先の投稿 id（人の投稿だけ）。bot には元の投稿の書き出しを引用して届ける
  *   attachments?: { path: string, name: string, kind: 'image'|'file', mime: string, size: number|null, origin: 'device'|'host' }[],  // 人（と AI）が付けたファイル。本文の `[添付] パス` の行と対（Chats の添付と同じ印）。bot へは本文の印のまま渡る
  *   reactions: { [emoji: string]: Author[] },
  *   taint?: 'webhook'|'web'|null,                         // 外から来た文を含む（記憶の根拠にしない）

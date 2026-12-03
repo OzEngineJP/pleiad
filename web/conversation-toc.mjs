@@ -47,7 +47,7 @@ const usable = (node) => !node.parentElement?.closest('button,summary,.code-copy
  *
  *   openSheet は狭幅の共通ダイアログを開き、閉じる関数を返す。
  */
-export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, openSheet, presentEntry = null, createRows = null, supplement = null }) {
+export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, openSheet, presentEntry = null, createRows = null }) {
   const threadOf = typeof threadSource === 'function' ? threadSource : () => threadSource;
   // ---- 状態（会話を開いている間は保つ。会話を替えたら reset）
   let query = '', scope = 'user', newestFirst = false, hitIndex = -1, total = 0;
@@ -113,9 +113,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   const paintRows = createRows?.(list);
   const searchbox = el('div', 'toc-searchbox');
   searchbox.append(combo);
-  const scroller = supplement ? el('div', 'toc-with-supplement') : list;
-  if (supplement) scroller.append(supplement.el, list);
-  root.append(searchbox, scopeRow, scroller);
+  root.append(searchbox, scopeRow, list);
 
   // ---- 発言の一覧（DOM から作る）
   /** 会話の筋を 1 度走査して、発言・返答・ツールの項目を文書の順に並べる */
@@ -325,7 +323,6 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   }
 
   function paintList() {
-    supplement?.update?.(query);
     const rows = listRows(entries, { scope, searching: Boolean(query), newestFirst }).map(entry => {
       const pieces = rowExcerpt(entry);
       return { id: entry.id, kind: entry.kind, turn: entry.turn, at: entry.at, pieces, title: fullLabel(entry, pieces) };
@@ -449,7 +446,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     setScope(scopeButtons[k].dataset.scope);
     scopeButtons[k].focus();
   });
-  sortButton.onclick = () => { newestFirst = !newestFirst; paintControls(); paintList(); scroller.scrollTop = 0; };
+  sortButton.onclick = () => { newestFirst = !newestFirst; paintControls(); paintList(); list.scrollTop = 0; };
   list.addEventListener('click', (event) => {
     const row = event.target.closest('.toc-row');
     if (row) go(entries[Number(row.dataset.id)]);
@@ -475,10 +472,10 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   }
   /** 検索を取り直す。一覧の読んでいる位置と、フォーカスのある行は今のまま（検索語を打ち直したときとは違い、跳ばさない） */
   const reapply = () => {
-    const top = scroller.scrollTop, row = list.contains(document.activeElement) ? document.activeElement.dataset?.id : null;
+    const top = list.scrollTop, row = list.contains(document.activeElement) ? document.activeElement.dataset?.id : null;
     entriesDirty = true;
     search({ select: false });
-    scroller.scrollTop = top;
+    list.scrollTop = top;
     if (row != null) list.querySelector(`.toc-row[data-id="${row}"]`)?.focus({ preventScroll: true });
   };
   const changed = (records, { now = false } = {}) => {

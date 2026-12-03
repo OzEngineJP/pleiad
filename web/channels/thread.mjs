@@ -37,13 +37,10 @@ import { shownReadPosition } from './read-position.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
 import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, postNoticeParts } from './agent-run.mjs';
 import { agentLogo } from '../side.mjs';
-import { questionMark, topicMark } from './thread-marks.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
 const LIVE = new Set(['working', 'waiting']);
-// 選択肢への返事に使う英数字 1 字を拾う。全角と末尾の句点も受け付ける。
-const isShortChoice = (text) => /^[a-z0-9][.。]?$/i.test(text.trim().normalize('NFKC'));
 /** 書きかけの流しに使う出来事。replay のときは使わない */
 const STREAM_TYPES = new Set(['text.delta', 'text.end', 'tool.start', 'turnEnd']);
 
@@ -63,7 +60,7 @@ export function createThread(host) {
   if (!body || !view || !feedRoot || !top) return {};
 
   const S = {
-    channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(), questions: [], openQuestions: [], topics: [],
+    channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
     nextBefore: null, ready: false, seq: 0, queue: [], loadingOlder: null,
     pending: [],   // bot へ届く前のあなたの投稿（channels.pending。送信待ちの行）
   };
@@ -96,56 +93,6 @@ export function createThread(host) {
   frame.append(log);
   // サブエージェントの入口（入力欄のすぐ上の右端。Chats の「バックグラウンド」と同じチップ。bot が委譲した子がいなければ出さない）。
   // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品。docs/design-system.md「バックグラウンド」）
-  // 返事待ちの質問（web/channels/thread-questions.mjs）。返信先のチップと、短い返事の選択肢は入力欄の上に出す
-  const questionBox = el('div', 'th-question-box');
-  let answerTarget = null, choosingQuestions = false, resumeScheduled = null;
-  const questionLabel = (id) => {
-    const post = S.index.get(id);
-    return post ? (!post.deletedAt && questionMark(post.text)?.label) : S.questions.find((q) => q.id === id)?.label;
-  };
-  function paintQuestionBox() {
-    questionBox.replaceChildren();
-    const label = answerTarget && questionLabel(answerTarget);
-    if (label) {
-      const row = el('div', 'th-reply-target');
-      const status = el('span', null, t('channels:thread.replyTarget', { label }));
-      status.setAttribute('role', 'status');
-      row.append(status);
-      const x = el('button', 'th-target-clear', '×');
-      x.type = 'button';
-      x.title = t('channels:thread.clearTarget');
-      x.setAttribute('aria-label', t('channels:thread.clearTarget'));
-      x.onclick = () => { answerTarget = null; paintQuestionBox(); composer.focus(); };
-      row.append(x); questionBox.append(row); return;
-    }
-    if (!choosingQuestions) return;
-    const pop = el('div', 'th-choice-pop');
-    pop.append(el('p', null, t('channels:thread.chooseQuestion')));
-    for (const q of S.openQuestions) {
-      const b = el('button', 'th-choice', `◆ ${q.label}`); b.type = 'button';
-      b.onclick = () => {
-        const resume = resumeScheduled;
-        answerTarget = q.id; choosingQuestions = false; resumeScheduled = null;
-        paintQuestionBox(); composer.focus();
-        resume?.();
-      };
-      pop.append(b);
-    }
-    questionBox.append(pop);
-  }
-  questionBox.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    answerTarget = null; choosingQuestions = false; resumeScheduled = null; paintQuestionBox(); composer.focus();
-  });
-  function prepareSend(body, resume) {
-    if (answerTarget && questionLabel(answerTarget)) return { ...body, answerTo: answerTarget };
-    if (!isShortChoice(body.text) || !S.openQuestions.length) return body;
-    if (S.openQuestions.length === 1) return { ...body, answerTo: S.openQuestions[0].id };
-    choosingQuestions = true; resumeScheduled = resume; paintQuestionBox();
-    questionBox.querySelector('button')?.focus();
-    return null;
-  }
   // 入力欄は Chats の会話と同じ部品（web/channels/thread-composer.mjs）。宛先は本文の @ だけ
   let voiceView = null;
   const composer = createThreadComposer({
@@ -160,7 +107,6 @@ export function createThread(host) {
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.channelId, threadId: S.threadId, text }),
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     onSend: (draft) => send(draft),
-    prepareSend,
     onStop: () => stopThread(),
     receiver: () => receiver(),
     session: () => receiverSession(),
@@ -187,7 +133,7 @@ export function createThread(host) {
   subsWrap.hidden = true;
   const syncComposerStrip = () => { subs.hidden = subsWrap.hidden && usageChip.hidden; };
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: syncComposerStrip });
-  root.append(head.el, frame, questionBox, composer.el);
+  root.append(head.el, frame, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   const deck = createDeck({ view, body, feed: feedRoot, thread: root, top });
@@ -241,46 +187,9 @@ export function createThread(host) {
   });
   createConversationRail({ frame, log, thread: log, nav, narrow });
   narrow.addEventListener('change', () => paintPlaceholder());
-  const tocSupplement = el('div', 'th-toc-supplement');
-  let shownMarks = '';
-  async function jumpToPost(id) {
-    const seq = S.seq;
-    const node = await findPostByPaging({ current: () => S.ready && S.seq === seq, find: () => postElement(id), cursor: () => S.nextBefore, loadOlder });
-    if (S.seq !== seq) return;
-    flashPost(node);
-  }
-  function paintTocSupplement(query) {
-    const needle = query.normalize('NFKC').toLowerCase();
-    const groups = S.ready ? [S.openQuestions, S.topics].map((rows) =>
-      rows.filter((row) => row.label.normalize('NFKC').toLowerCase().includes(needle))) : [[], []];
-    const signature = JSON.stringify([S.seq, groups, groups[0].map((q) => S.bots.get(q.botId)?.name)]);
-    if (signature === shownMarks) return;
-    shownMarks = signature;
-    tocSupplement.replaceChildren();
-    const group = (rows, pending) => {
-      if (!rows.length) return;
-      const g = el('section', 'th-toc-group');
-      g.append(el('h3', null, pending ? t('channels:thread.pendingQuestions', { count: rows.length }) : t('channels:thread.topics')));
-      for (const q of rows) {
-        const b = el('button', 'th-toc-item'); b.type = 'button';
-        const mark = el('span', pending ? 'th-toc-mark pending' : 'th-toc-mark', pending ? '◆' : '↗');
-        mark.setAttribute('aria-hidden', 'true');
-        const text = el('span', 'th-toc-label', q.label);
-        const bot = pending && S.bots.get(q.botId)?.name;
-        const time = whenText(q.at);
-        text.append(el('small', null, bot ? `${bot} · ${time}` : time));
-        b.append(mark, text);
-        b.title = q.label;
-        b.onclick = () => { if (narrow.matches) toc.close(); void jumpToPost(q.id); };
-        g.append(b);
-      }
-      tocSupplement.append(g);
-    };
-    group(groups[0], true); group(groups[1], false);
-  }
   const toc = createConversationToc({
     thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton,
-    openSheet: host.openTocSheet, createRows: host.createTocRowsPresentation, supplement: { el: tocSupplement, update: paintTocSupplement },
+    openSheet: host.openTocSheet, createRows: host.createTocRowsPresentation,
     // 項目: あなたの投稿 = 発言、bot・AI の投稿 = 返答、投稿の中のツールのカード = ツール
     entriesOf: ({ turns, kinds, turnInfo }) => {
       const turnOf = new Map(turns.map((x, i) => [x.row, i]));
@@ -683,21 +592,6 @@ export function createThread(host) {
     }
     // 確定前の書きかけは本文のすぐ下（提示・作業ログより上。本文の続きとして読める位置）
     if (p.turn?.sessionId) streams.attach(bodyEl, p);
-    const qmark = questionMark(p.text);
-    if (qmark && p.author?.kind === 'bot') {
-      const b = el('button', 'th-question-reply', t('channels:thread.answerQuestion'));
-      b.type = 'button';
-      b.onclick = () => { answerTarget = p.id; choosingQuestions = false; paintQuestionBox(); composer.focus(); };
-      main.append(b);
-    }
-    if (p.answerTo) {
-      const label = questionLabel(p.answerTo);
-      if (label) {
-        const b = el('button', 'th-answer-link', t('channels:thread.answerTo', { label }));
-        b.type = 'button'; b.onclick = () => void jumpToPost(p.answerTo);
-        main.append(b);
-      }
-    }
     if (p.turn?.sessionId) {
       const slot = logSlot(p);
       if (slot) below.after(slot);
@@ -761,7 +655,7 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 読み込み
   function reset() {
-    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], questions: [], openQuestions: [], topics: [] });
+    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [] });
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
     perms.replaceChildren();
     firstPost.show(); replyPosts.show();
@@ -770,7 +664,7 @@ export function createThread(host) {
     stopBusy = false; composer.setStop();
     nav.reset(); toc.reset();
     todo?.load(null);
-    readSent = 0; answerTarget = null; choosingQuestions = false; resumeScheduled = null; paintQuestionBox();
+    readSent = 0;
     usage?.show({});
     host.background?.watch([]);
     paintSubs();
@@ -795,9 +689,6 @@ export function createThread(host) {
       S.index = new Map(S.posts.map((p) => [p.id, p]));
       S.thread = (page.threads ?? []).find((th) => th.threadId === threadId) ?? null;
       S.nextBefore = page.nextBefore ?? null;
-      S.questions = page.questions ?? [];
-      S.openQuestions = page.openQuestions ?? [];
-      S.topics = page.topics ?? [];
       S.ready = true;
       void composer.nextActions.load();
       windows = turnWindows(S.posts);
@@ -820,7 +711,6 @@ export function createThread(host) {
       paintBranches();
     } catch (err) {
       if (seq !== S.seq) return;
-      S.questions = page.questions ?? [];
       firstPost.show({ error: { message: t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
         retryLabel: t('channels:feed.retry'), retry: load } });
     }
@@ -856,43 +746,18 @@ export function createThread(host) {
     } catch { /* 次のスクロールで取り直す */ }
   }
 
-  let threadMarksTimer = null, marksRevision = 0;
-  async function refreshThreadMarks() {
-    const seq = S.seq, rev = marksRevision, channelId = S.channelId, threadId = S.threadId;
-    if (!channelId || !threadId) return;
-    try {
-      const page = await host.invoke('channels.read', { channelId, threadId, limit: 1 });
-      if (seq !== S.seq || rev !== marksRevision) return;
-      S.openQuestions = page.openQuestions ?? [];
-      S.topics = page.topics ?? [];
-      paintQuestionBox();
-      toc.refresh();
-    } catch { /* 次の投稿の出来事で取り直す */ }
-  }
-  function refreshThreadMarksSoon() {
-    marksRevision++;
-    clearTimeout(threadMarksTimer);
-    threadMarksTimer = setTimeout(() => void refreshThreadMarks(), 120);
-  }
-  const hasThreadMark = (p) => p?.answerTo || (p?.author?.kind === 'bot' && (questionMark(p.text) || topicMark(p.text)));
-
   // ---------------------------------------------------------------- 操作
-  async function send({ text, attachments, confirmedWake, clientId, at, answerTo }) {
+  async function send({ text, attachments, confirmedWake, clientId, at }) {
     if (threadReadOnly()) { composer.edit.end({ restore: true }); throw new Error(t('ui:deletedBotReadOnly')); }
     // 送り先は押した時のスレッド。途中の待ち（会話を作る・投稿の応答）の間に別のスレッドへ移っても、送り先と載せる先は変えない
     const channelId = S.channelId, threadId = S.threadId;
     const here = () => S.channelId === channelId && S.threadId === threadId;
     // 日時を指定した返信は予定として置く（時刻が来たら人の投稿として投稿される。channels.schedulePost）
     if (at) {
-      await host.invoke('channels.schedulePost', { channelId, threadId, text, at, clientId, ...(attachments?.length ? { attachments } : {}), ...(answerTo ? { answerTo } : {}) });
-      if (here()) { answerTarget = null; choosingQuestions = false; paintQuestionBox(); }
+      await host.invoke('channels.schedulePost', { channelId, threadId, text, at, clientId, ...(attachments?.length ? { attachments } : {}) });
       return;
     }
-    const made = await host.invoke('channels.post', { channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}) });
-    if (here()) {
-      answerTarget = null; choosingQuestions = false; paintQuestionBox();
-      if (answerTo) { S.openQuestions = S.openQuestions.filter((q) => q.id !== answerTo); refreshThreadMarksSoon(); }
-    }
+    const made = await host.invoke('channels.post', { channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}) });
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
       const names = made.addedMembers.map((id) => S.bots.get(id)?.name).filter(Boolean);
@@ -1079,7 +944,6 @@ export function createThread(host) {
     const i = S.posts.findIndex((p) => p.id === id);
     if (i >= 0) S.posts.splice(i, 1);
     S.index.delete(id);
-    refreshThreadMarksSoon();
     paintAll();
     afterPosts();
   }
@@ -1208,7 +1072,6 @@ export function createThread(host) {
 
   function onReply(op, p) {
     const stick = nearBottom();
-    const marked = hasThreadMark(S.index.get(p.id));
     if (op === 'add') {
       if (S.index.has(p.id)) { Object.assign(S.index.get(p.id), p); repaint(p.id); } else addPost(p);
     } else {
@@ -1220,7 +1083,6 @@ export function createThread(host) {
       if (p.turn?.sessionId && was !== p.state && !LIVE.has(p.state)) { tools.refresh(p.turn.sessionId, { force: true }); streams.settled(p.turn.sessionId); }
     }
     paintRdiv();
-    if (marked || hasThreadMark(p)) refreshThreadMarksSoon();
     afterPosts();
     // 走っている間の道具の行は、投稿の更新（1 秒に 1 回まで）に合わせて取り直す（間隔は thread-tools の REFRESH_MS）
     if (p.turn?.sessionId && (LIVE.has(p.state) || op === 'add')) tools.refresh(p.turn.sessionId, { force: op === 'add' });

@@ -357,6 +357,15 @@ export default async function (t) {
         t.ok('新しいターンの包みにも、添付の印の行が入る', (w.started[0]?.args.prompt ?? '').includes(`>${mark}</pleiad-channel>`), w.started[0]?.args.prompt);
       }
 
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        w.posts[1].answerTo = w.posts[0].id;
+        await w.d.onPosted(w.posts[1], w.channel);
+        const prompt = w.steers[0]?.args.prompt ?? '';
+        t.ok('同じスレッドの投稿への返信は元の投稿の書き出しを引用して bot へ届く', prompt.includes('> 根\n\n追記 2</pleiad-channel>'), prompt);
+      }
+
       // 受理されない・結果不明
       {
         const w = world('plain');

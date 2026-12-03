@@ -154,17 +154,3 @@ mark.searchhit.active{text-decoration-color:var(--ink-strong);text-decoration-th
 .toc-sheet .toc-scope{min-height:38px}
 .toc-sheet .toc-sort{width:44px;height:44px}
 @keyframes nav-sheet{from{transform:translateY(16px);opacity:0}to{transform:none;opacity:1}}
-
-/* ---- スレッドの目次の補足（返事待ちの質問・話題）。通常の発言の一覧の上に、静かな小見出しで畳まず出す ---- */
-.toc-with-supplement{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
-.toc-with-supplement > .toc-list{overflow:visible}
-.th-toc-supplement{margin:0 0 10px}
-.th-toc-supplement:empty{display:none}
-.th-toc-group{margin-bottom:10px}
-.th-toc-group h3{margin:0 12px 4px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-weak)}
-.th-toc-item{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:7px 12px;border-radius:var(--r-s);background:transparent;color:var(--ink);font-size:var(--fs-s);text-align:left;cursor:pointer}
-.th-toc-label{min-width:0;overflow-wrap:anywhere}
-.th-toc-label small{display:block;font-size:var(--fs-xs);color:var(--ink-weak)}
-.th-toc-mark{color:var(--ink-blue)}
-.th-toc-mark.pending{color:var(--ink-mark)}
-.th-toc-item:hover,.th-toc-item:focus-visible{background:var(--surface-paper)}

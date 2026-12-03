@@ -24,6 +24,11 @@ import path from 'node:path';
 import { writeAtomic } from '../atomic-file.mjs';
 import { authorKey, isId } from './types.mjs';
 
+// 保存済みの bot 投稿から旧機能のコメントを除き、本文・引用・検索に出さない。
+const postText = (author, text) => author?.kind === 'bot' && typeof text === 'string'
+  ? text.replace(/<!--\s*pleiad-question\s+[\s\S]*?\s*-->/g, '')
+  : text;
+
 /** 畳み込みの 1 手。投稿の無い id への編集・削除・リアクションは何もしない（先の行が壊れて飛ばされたときも安全） */
 export function foldOp(posts, op) {
   if (!op || typeof op !== 'object') return null;
@@ -31,6 +36,7 @@ export function foldOp(posts, op) {
     const p = op.post;
     if (!p || typeof p.id !== 'string' || posts.has(p.id)) return null;
     const post = { ...p, reactions: p.reactions && typeof p.reactions === 'object' ? p.reactions : {}, mentions: Array.isArray(p.mentions) ? p.mentions : [] };
+    post.text = postText(post.author, post.text);
     posts.set(post.id, post);
     return post;
   }
@@ -40,8 +46,9 @@ export function foldOp(posts, op) {
     if (post.deletedAt) return null;
     if (op.text !== undefined) {
       // 「編集済み」は本文が実際に変わったときだけ。同じ本文での書き直し（付帯情報だけの更新）と、bot のターンの投稿が進捗や返答で埋まるのは数えない
-      if (op.text !== post.text && !post.turn) post.editedAt = op.at;
-      post.text = op.text;
+      const text = postText(post.author, op.text);
+      if (text !== post.text && !post.turn) post.editedAt = op.at;
+      post.text = text;
     }
     if (op.taint === 'webhook') post.taint = op.taint;
     if (op.state !== undefined) post.state = op.state;

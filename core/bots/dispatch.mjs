@@ -76,7 +76,6 @@ import { LIMITS as CHANNEL_LIMITS } from '../channels/service.mjs';
 import { isSilentReply, speakingParts, stripSilentMark } from './silence.mjs';
 import { answerOf, asksQuestion, excerpt } from './reactions.mjs';
 import { quotedPost } from './quotes.mjs';
-import { questionMark, stripQuestionMarks } from '../../web/channels/thread-marks.mjs';
 import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
 
 /** ターンの投稿の本文を書き換える間隔の下限（ms）。全接続へ配る間隔と同じ */
@@ -304,8 +303,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       let text = p.text;
       if (p.answerTo) {
         const target = posts.find((x) => x.id === p.answerTo) ?? await channels.getPost({ channelId: channel.id, postId: p.answerTo }).catch(() => null);
-        const quoted = target && !target.deletedAt ? excerpt(stripQuestionMarks(target.text), 500) : '';
-        // answerTo は画面の返信先の印。bot へは既存の引用の読み方（quotedPost）に乗るよう、元の質問の書き出しを引用行として渡す
+        const quoted = target && !target.deletedAt ? excerpt(target.text, 500) : '';
+        // 返信先の投稿の書き出しを、bot が読める既存の引用形式で渡す（quotedPost）
         if (quoted) text = `> ${quoted}
 
 ${text}`;
@@ -694,7 +693,7 @@ ${text}`;
     const at = all.findIndex((p) => p.id === postId);
     if (at <= 0) throw Object.assign(new Error(`not a reply in this thread: ${postId}`), { code: 'POST_NOT_FOUND' });
     const target = all.slice(0, at).find((p) => p.id === all[at].answerTo);
-    const answerTo = target?.author?.kind === 'bot' && !target.deletedAt && questionMark(target.text) ? target.id : null;
+    const answerTo = target && !target.deletedAt ? target.id : null;
     const order = new Map(all.map((p, i) => [p.id, i]));
     const th = await channels.threads.get(channelId, threadId).catch(() => null);
     const plans = [];   // { botId, sessionId, cut | null（外す） }

@@ -159,12 +159,7 @@ export const channelOps = [
       channelFeed: z.boolean().optional().describe(D('read', 'channelFeed')),
       feedThrough: z.string().min(1).nullable().optional().describe(D('read', 'feedThrough')),
     }),
-    output: z.object({
-      posts: z.array(z.unknown()), threads: z.array(z.unknown()), summaries: z.unknown(), nextBefore: z.string().nullable(),
-      questions: z.array(z.object({ id: z.string(), label: z.string(), at: z.number(), botId: z.string(), answerId: z.string().optional() })).optional(),
-      openQuestions: z.array(z.object({ id: z.string(), label: z.string(), at: z.number(), botId: z.string() })).optional(),
-      topics: z.array(z.object({ id: z.string(), label: z.string(), at: z.number() })).optional(),
-    }),
+    output: z.object({ posts: z.array(z.unknown()), threads: z.array(z.unknown()), summaries: z.unknown(), nextBefore: z.string().nullable() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'read'], positional: ['channelId'] } },
     handler: async (ctx, args) => {
       const where = await homeArgs(ctx, args);
