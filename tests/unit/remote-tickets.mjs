@@ -286,6 +286,12 @@ export default async function (t) {
       const expired = await admit({ ticket: { relay: real4.relay, admission: forged(real4.admission, { iat: past, exp: past + 300 }) }, keyPair: stranger, mode: 'pair', pairTimeoutMs: 3000 });
       t.ok('D: 期限の切れた受け入れの券は denied account', expired?.denied === true && expired?.reason === 'account', JSON.stringify(expired));
 
+      const signed = await deviceTicket(keyPair);
+      const [header, payload] = signed.admission.split('.');
+      const badSignature = await admit({ ticket: { relay: signed.relay, admission: `${header}.${payload}.AA` }, keyPair, name: 'Ticket Phone' });
+      t.ok('D: 署名が無効な受け入れの券は denied account（承認の窓を出さない）',
+        badSignature?.denied === true && badSignature.reason === 'account' && await noWindow(), JSON.stringify(badSignature));
+
       // 使い回し: 通った受け入れの券を、新しい中継の券と組んでもう一度
       const once = await deviceTicket(keyPair);
       const first = await admit({ ticket: once, keyPair, name: 'Ticket Phone' });

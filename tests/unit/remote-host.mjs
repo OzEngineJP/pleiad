@@ -95,6 +95,7 @@ export default async function (t) {
     t.ok('承認待ちに端末名と種類が出る', req.request.name === 'Pixel 9' && req.request.platform === 'android');
     t.ok('承認待ちは remoteStatus にも出る', (await cmd('remoteStatus')).pairing.requests.some(r => r.id === req.request.id));
     t.ok('ペアリングの入場券は使った時点で消える', (await cmd('remoteStatus')).pairing.offer === null);
+    t.ok('端末とホストに確認コードが表示されても、承認前は端末を登録しない', (await cmd('remoteDevices')).length === 0);
     const added = await cmd('remotePairingApprove', { id: req.request.id });
     const credsA = await within(pa.result, 15_000, 'ペアリングの結果');
     t.ok('承認すると deviceId と中継用トークンが端末に渡る', credsA.deviceId === added.id && /^[A-Za-z0-9_-]{43}$/.test(credsA.token ?? ''), added.id);
@@ -126,6 +127,10 @@ export default async function (t) {
     t.ok('/mcp/ は RESET 3 で通さない', mcp.every(r => r.reset === 3), JSON.stringify(mcp.map(r => r.reset ?? r.status)));
     const post = await dA.get('/', { method: 'POST', body: 'x' });
     t.ok('POST は RESET 3 で通さない', post.reset === 3, JSON.stringify(post.reset ?? post.status));
+    const webhook = await dA.get('/hooks/test-webhook', { method: 'POST', body: '{"sample":true}', headers: { 'content-type': 'application/json' } });
+    t.ok('Web フックへの POST は中継からホストに転送しない', webhook.reset === 3, String(webhook.reset ?? webhook.status));
+    const webhookGet = await dA.get('/hooks/test-webhook');
+    t.ok('通常は転送される GET でも Web フックへのパスは拒む', webhookGet.reset === 3, String(webhookGet.reset ?? webhookGet.status));
     const notFound = await dA.get('/no-such-file.txt');
     t.ok('無いファイルはホストの 404 がそのまま返る', notFound.status === 404);
     const w = await dA.ws('/ws');
