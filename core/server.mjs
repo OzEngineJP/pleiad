@@ -2758,6 +2758,7 @@ function shellJobsChanged(sessionId) {
  * start のジョブの終わりを会話へ知らせる。走っているターンへは途中送信、空いていれば新しいターン。
  * 渡せないときは、会話が空いた出来事（ターンの片付け・送信待ちの変化・裏の作業の変化。notifyFree）まで持ち、そのたびに渡し直す。
  * 時間では諦めない（以前は 15 秒ごとに見て 30 分で捨てた。長いターン・承認待ちで会話が塞がっていると、知らせが黙って消えた）。
+ * bot の会話が使用量の上限で休んでいる間も noticeBlocked が塞ぐので、ターンを始めず待ち、休みが明けたとき（restingChanged → wakeFreeWaiters）に渡し直す（Issue #329）。
  * 諦めるのは、受け取り済み（output・stop の戻りで終わりを渡した）か、会話が消えたときだけ
  */
 async function deliverJobEnd(sessionId, job, tail) {
@@ -8715,6 +8716,7 @@ function endpointHeld(backend, id) {
 }
 // 会話が空くのを待つ者の一覧。outbox の changed が起動中（recover）から notifyFree を呼ぶので、outbox より前に作る（後だと初期化前に触れて起動が落ちる）
 const freeWaiters = new Map();   // sessionId -> Set<() => void>
+const restingOutbox = new Set();   // 使用量の上限の休みで送信待ちにした会話（休みが明けたら kick する）
 const outbox = createMessageQueue({
   store,
   discard: discardQueuedBotMessage,
@@ -8722,10 +8724,12 @@ const outbox = createMessageQueue({
   applyReserved: (id, _turn, snapshot) => measureSendPhase('sendSettings', id,
     () => applyReservedNow(id, { via: 'send', snapshot })),
   prepare: prepareQueuedSend,
-  active: async id => {
+  active: async (id, item) => {
     const turn = runtime.turns.get(id);
     if (!turn) {
       if (switching.has(id) || forking.has(id)) return { blocked: true, wait: { reason: 'preparing' } };
+      // 別の会話の AI が送った発言（sessions.send）で bot の会話の新しいターンを始めると、休憩中は上限の 1 文で終わる。休みが明けるまで送信待ちにする（人の発言は止めない）
+      if (item?.args?.sentBy && await botHost?.restingSession(id)) { restingOutbox.add(id); return { blocked: true, wait: { reason: 'resting' } }; }
       return null;
     }
     const steer = turn.control.steer;
@@ -8866,7 +8870,10 @@ bootStage('adopt');
 try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.ctx.card.stopping ? [] : a.ctx.card.waits),
     ...[...restoringAgentDecisions.values()].map(item => item.cardId)] }); } catch (e) { console.error('  通知の一覧: あなた待ちを決着させられなかった:', String(e?.message ?? e)); }
 // 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/specs/host.md「完了通知」）
-const noticeBlocked = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
+const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
+// bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
+// 休みが明けたら botHost の restingChanged が配り直す（agentTasks.wake・outbox の kick）。通知を落とさず、明けるまで待たせる
+const noticeBlocked = async owner => (await noticeOccupied(owner)) || Boolean(await botHost?.restingSession(owner));
 
 /**
  * 完了通知を今すぐ渡せる、依頼元の走っているターン（無ければ null）。docs/specs/host.md「完了通知」。
@@ -9672,7 +9679,7 @@ agentTasks = await createAgentTasks({
     const lng = await ensureAgentLocale(owner);
     const name = [getBackend(target.backend)?.label ?? target.backend, target.model, target.endpointLabel ?? target.accountLabel].filter(Boolean).join(' · ');
     // i18n-dynamic: agent:delegation.notice
-    const prompt = agentT(lng, target.reason === 'auth' ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name });
+    const prompt = agentT(lng, target.reason === 'auth' ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
     const live = await noticeTarget(owner);
     if (live) return steerNotice(live, owner, prompt, [], null, { redeliver });
     if (await noticeBlocked(owner)) return 'requeue';
@@ -9813,7 +9820,14 @@ worktreeSweepSoon();
 function makeBotHost() {
   return createBotHost({
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos,
-    createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeBlocked(id), abortSessions, emitGlobal,
+    createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal,
+    // 使用量の上限の休みが始まった・明けた。明けたら、休みで待たせていた完了通知・sessions.send を配り直す
+    restingChanged: () => {
+      // 休みの始まり・明けは、会話の「空いた」出来事ではないので、待っている知らせ（ジョブの終わり・完了通知・設定の承認の結果）を個別に起こす（Issue #329）
+      wakeFreeWaiters(); completionNotices.changed(); agentTasks?.wake();
+      const ids = [...restingOutbox]; restingOutbox.clear();
+      for (const id of ids) outbox.kick(id).catch(() => {});
+    },
     updating: () => updateGate.locked,
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter(),
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
@@ -11626,6 +11640,10 @@ async function compactWritableConversation(sessionId, trigger = 'manual') {
 function notifyFree(id) {
   botHost?.onFree(id);
   for (const done of [...(freeWaiters.get(id) ?? [])]) done();
+}
+/** 待ち受け（watchFree）をすべて起こす。会話の空きではなく、使用量の上限の休みが変わったとき（restingChanged）に、休みで待っている知らせが渡し直す */
+function wakeFreeWaiters() {
+  for (const set of [...freeWaiters.values()]) for (const done of [...set]) done();
 }
 /**
  * 会話が空いた出来事（notifyFree）の待ち受け。置いた後に起きた出来事も woken が拾う（見る → 待つの間の取りこぼしが無い）。

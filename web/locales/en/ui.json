@@ -3951,6 +3951,7 @@
     "waitTurn": "Waiting to be sent — sends automatically when the current work finishes",
     "waitReply": "Waiting to be sent — sends automatically when the current reply finishes",
     "waitOrder": "Waiting to be sent — sends after the previous message is sent",
+    "waitResting": "Waiting to be sent — sends automatically when the usage-limit rest ends",
     "preparing": "Preparing to send",
     "unknownHint": "Check the conversation. Resending may deliver the same instruction twice.",
     "retry": "Resend",

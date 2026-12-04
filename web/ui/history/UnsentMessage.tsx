@@ -15,6 +15,7 @@ export type UnsentMessageProps = {
 function queuedLabel(wait?: Waiting | null) {
   if (wait?.reason === 'turn') return wait.detail === 'reserved' ? t('outbox.waitReply') : t('outbox.waitTurn');
   if (wait?.reason === 'order') return t('outbox.waitOrder');
+  if (wait?.reason === 'resting') return t('outbox.waitResting');
   if (wait?.reason === 'preparing') return t('outbox.preparing');
   return t('chat.delivery.sending');
 }

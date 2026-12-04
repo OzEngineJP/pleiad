@@ -617,6 +617,7 @@ const SUITES = [
   './unit/login-item-server.mjs',
   './unit/login-item-ui.mjs',
   './unit/message-queue.mjs',
+  './unit/server-shell-end-resting.mjs',
   // 送り終わった outbox は刈らない: 古い項目でも returned・undelivered・同じ ID の再試行が見つかる
   './unit/outbox-keep.mjs',
   './unit/message-steer.mjs',
