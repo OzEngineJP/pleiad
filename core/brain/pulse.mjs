@@ -1,12 +1,18 @@
 // i18n-dynamic: agent:brain.loop.
 // i18n-dynamic: agent:brain.reason.
-// 心拍。bot ごとのタイマーで小さく起き続け、ほとんどは「静か」の 1 行だけ残す。大事なときだけ安いモデルを呼び、賢いモデルへ引き継ぐ。
-// ① コードのふるい → ② 安いモデル（内部呼出し・道具なし）→ ③ 賢いモデル（bot の会話で投稿・作業）。
+// 心拍。bot ごとのタイマーで小さく起き、毎回、安いモデルに今の事実を渡して「何かするか」を決めさせる。大事なときだけ賢いモデルへ引き継ぐ。
+// ① 事実を集める（新しい投稿・条件や時刻の来た気がかり・自分の番の気がかり・待ちの気がかり・時刻と曜日・自分の最後の投稿と返事）
+// → ② 安いモデル（内部呼出し・道具なし）→ ③ 賢いモデル（bot の会話で投稿・作業）。
+// 「何も無いので安いモデルを呼ばない」とはコードで決めない。何もしないかは ② が決める（docs/decisions/bot-pulse-always-asks.md）。
 //
 // 守っていること（安全の制限。型は決めない: 何を考えるか・いつ話すかは bot が決める）:
-//   - 心拍は bot ごとの設定（Bot.pulse.on。既定 OFF）。ON にした bot だけ動く。止めた bot（paused）は動かない
+//   - 心拍は bot ごとの設定（Bot.pulse.on。既定 ON）。② を呼ばないのは、眠らせた（paused）・心拍 OFF・bot の無効・家のチャンネル無しの 4 つだけ
 //   - 間隔は既定 10 分、bot が決めても 5〜60 分（floorMs 未満にはしない）。PC が止まっていた間の取りこぼしは最新の 1 回だけ
+//   - 気がかりの時刻（wakeOn.at・due）が次の心拍より前なら、次の心拍をその時刻へ前倒しする（下限は守る）。安いモデルの理由の無い自己予約（wakeInMin・wakeAt）は無い
 //   - 安いモデルは道具なし（読み取りのモード・投稿の種類に入れない・channels.* の書き込みは ops が断る）。投稿は賢いモデルへの引き継ぎ経由だけ
+//   - 引き継ぎの歯止め: 返事を書いている途中のスレッドは除く・同じ気がかりは同じ場所に人・他の bot の新しい投稿が来るまで引き継ぎ直さない・
+//     自分から始めた引き継ぎ（条件や時刻の来た気がかりでも、自分の番の気がかりでも、関係する新しい投稿でもないもの）は、前の自分から始めた引き継ぎから
+//     SELF_HANDOFF_GAP_MS 空ける・古くなった引き継ぎは賢いモデルを起こす直前に捨てる（core/bots/dispatch.mjs）
 //   - 外から来た文（taint）は思考の行・気がかりに引き継ぐ。それだけを理由にした引き継ぎは「確かめる」まで（投稿するかは賢いモデルが通常の規則で決める）
 //   - 独り言を意味記憶には書かない（記憶の出どころ検査は緩めない。ここから memory.* は呼ばない）
 //
@@ -17,7 +23,8 @@
 //     floorMs・tickMs・everyMs … 間隔の下限・タイマーの確かめる間隔・既定の間隔の上書き（テストと開発中の確かめ用。bots-host が環境変数から渡す）
 //   Pulse:
 //     start()・stop()・close()   … タイマー（tickMs ごとに、時刻の来た bot の心拍を 1 本ずつ流す）
-//     beat(botId, { force }): Promise<Result>   … 1 回の心拍。Result = { botId, ran, gate?, did?, error?, skipped? }。force は人の［今すぐ］（ふるいは通すが、止めた bot は越えない）
+//     beat(botId, { force }): Promise<Result>   … 1 回の心拍。Result = { botId, ran, reason?, did?, error?, skipped? }。force は人の［今すぐ］（止めた bot は越えない）
+//       reason … 'noHome' | 'paused'（② を呼ばない）／ 'forced' | 'loop'（条件・時刻・期限の来た気がかり）| 'human'（新しい投稿。人・他の bot）| 'review'（自分の番の気がかり）| 'beat'（いつもの心拍）
 //     onPosted(post, channel): void   … 投稿の後。気がかりの「起こしてほしい条件」に当たれば、次の心拍を早める（間隔の下限は守る）
 //     status(botId): Promise<{ on, paused, running, nextAt, lastBeatAt, home }>
 //     pause(botId, paused): State   … ［眠らせる］・起こす
@@ -26,13 +33,17 @@ import { agentT } from '../i18n.mjs';
 import { narrowestMode } from '../modes.mjs';
 import { capabilityValue } from '../backends/capability-marks.mjs';
 import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
-import { gate as runGate, wakeMatches } from './gate.mjs';
 import { beatPrompt, handoffText, WORK_NOTES_VERSION, workNotesContext } from './inner.mjs';
 import { parseBeat } from './answer.mjs';
 
-/** 心拍の間隔の下限・上限（ms）。気がかりの条件で早めるときは下限を守り、sleep や失敗の繰り越しは上限に収める */
+/** 心拍の間隔の下限・上限（ms）。気がかりの条件・時刻で早めるときは下限を守り、sleep や失敗の繰り越しは上限に収める */
 export const PULSE_FLOOR_MS = 5 * 60_000;
 export const PULSE_CEIL_MS = 60 * 60_000;
+/**
+ * 自分から始めた引き継ぎ（条件・時刻の来た気がかりでも、自分の番の気がかりでも、関係する新しい投稿でもないもの）どうしの最短の間隔。
+ * 固い下限はこれ 1 つ。12/3 の暴走（約 15 時間で引き継ぎ 142 回・投稿 11 回）を、② の判断がどう転んでも 1 時間に 1 回までに抑える。値は間隔の上限と同じ
+ */
+export const SELF_HANDOFF_GAP_MS = PULSE_CEIL_MS;
 export const TICK_MS = 15_000;
 const SCAN_LIMIT = 100;
 const THREAD_LIMIT = 30;
@@ -44,8 +55,39 @@ const errText = (e) => String(e?.message ?? e);
 const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0, n).join('');
 const isWorking = (post, botId) => !post.deletedAt && post.author?.kind === 'bot'
   && post.author.botId === botId && post.state === 'working';
+/** 書き上がった自分の投稿（消した・取り下げた・書き途中・失敗・承認待ちは除く） */
+const isOwnDone = (post, botId) => post.author?.kind === 'bot' && post.author.botId === botId && !post.deletedAt && !post.withdrawnAt
+  && !['working', 'waiting', 'failed'].includes(post.state) && Boolean(post.text?.trim());
+/** 人・他の bot の、書き上がった投稿（返事・新しい出来事として数える） */
+const fromOthers = (post, botId) => !post.deletedAt && !post.withdrawnAt && !['working', 'failed', 'waiting'].includes(post.state)
+  && (post.author?.kind === 'human' || post.author?.kind === 'bot' && post.author.botId !== botId);
 const concernThread = (loop) => loop.wakeOn?.thread ?? loop.sources?.find((source) => source.threadId)?.threadId ?? null;
 const concernChannel = (loop, threadId) => loop.sources?.find((source) => source.threadId === threadId)?.channelId;
+/** 自分の番の気がかり（人の返事待ち・子の作業待ち・時刻待ちでないもの） */
+const isOwnTurn = (loop) => (loop.turn ?? 'own') === 'own';
+
+const fold = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
+/** 気がかりの「起こしてほしい条件」が、この出来事に当たるか。at（時刻）は出来事ではなく時計なので、ここでは見ない（wakeDue） */
+export function wakeMatches(wakeOn, event) {
+  if (!wakeOn || !event) return false;
+  if (wakeOn.thread && event.threadId === wakeOn.thread) return true;
+  if (wakeOn.word && fold(event.text).includes(fold(wakeOn.word))) return true;
+  return false;
+}
+/** 時刻の条件が来ているか */
+export const wakeDue = (wakeOn, now) => Number.isFinite(wakeOn?.at) && wakeOn.at <= now;
+/** 期限が来ているか */
+export const duePassed = (loop, now) => Number.isFinite(loop?.due) && loop.due <= now;
+/** 気がかりの、まだ数えていない時刻（wakeOn.at・due）のうち一番早いもの。fired は心拍の状態の timeFired（{ [loopId]: { wakeOn?, due? } }）。無ければ null */
+export function nextLoopTime(loops, fired = {}) {
+  let soonest = null;
+  for (const loop of loops) {
+    for (const [key, value] of [['wakeOn', loop.wakeOn?.at], ['due', loop.due]]) {
+      if (Number.isFinite(value) && fired?.[loop.id]?.[key] !== value && (soonest === null || value < soonest)) soonest = value;
+    }
+  }
+  return soonest;
+}
 
 /** 心拍の「家」のチャンネル: Bot.pulse.channelId（有効なチャンネルなら）、無ければ入っている最初のチャンネル。list は channels.list() の返り。予約（wakes.mjs）も使う */
 export function pickHome(bot, list) {
@@ -63,6 +105,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
   const locale = () => host?.currentLocale?.() ?? 'ja';
   /** 既定の間隔（ms）。Bot.pulse.everyMin（5〜60 分）。everyMs は開発中の確かめ用の上書き（AGENT_HOST_PULSE_EVERY_MS） */
   const everyOf = (bot) => everyMs ?? (bot.pulse?.everyMin ?? 10) * 60_000;
+  const openLoops = (botId) => workNotesContext({ loops: brain.loops(botId, 'open') }).loops;
 
   // ------------------------------------------------------------ 材料
 
@@ -71,7 +114,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
 
   /**
    * 前回の心拍から後の出来事（所属チャンネルの投稿だけ。Chats の会話・他の bot の DM は読まない）。system・消した投稿・書き途中の投稿は除く。
-   * 自分の投稿は authorKind 'self' で入れる（ふるいには数えない）。
+   * 自分の投稿は authorKind 'self' で入れる（新しい投稿には数えない）。
    * 人・他の bot の投稿の後に、同じスレッドで自分が失敗せずに投稿していれば answeredAt を付ける。
    * toMe は自分への @（人・他の bot のどちらからでも。system はここまでに除いている）
    * 返りの cursorTo は次のカーソル（書き途中の投稿があれば、その手前まで。後で書き上がった分を取りこぼさない）
@@ -84,6 +127,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     const seen = new Set();
     const busyThreads = new Set();
     const threadChannels = new Map();
+    const channelNames = new Map();
     const take = (channel, p) => {
       const kind = p.author?.kind;
       const self = kind === 'bot' && p.author.botId === bot.id;
@@ -104,6 +148,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     };
     const list = (await channels.list()).filter((c) => c.kind === 'channel' && !c.home && !c.archivedAt && c.members?.includes(bot.id));
     for (const channel of list) {
+      channelNames.set(channel.id, channel.name);
       const page = await channels.read({ channelId: channel.id, limit: SCAN_LIMIT }).catch(() => null);
       if (!page) continue;
       for (const post of page.posts) threadChannels.set(post.id, channel.id);
@@ -132,7 +177,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       cursorTo = Math.min(cursorTo, Math.max(since, e.at - 1));
       return false;
     });
-    return { events: openEvents.slice(-EVENTS_MAX), cursorTo, busyThreads, threadChannels };
+    return { events: openEvents.slice(-EVENTS_MAX), cursorTo, busyThreads, threadChannels, channelNames };
   }
 
   // ------------------------------------------------------------ 安いモデル（隠れた会話。夜の整理 core/memory/learn.mjs の askBackend と同じ手順）
@@ -180,7 +225,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     return { text: out.text, usage: out.usage ?? null, backend: backend.id, model, callId: out.callId };
   }
 
-  /** 対象スレッドに関係する、最近の自分の返事と賢いモデルの結果（束は小さく保つ） */
+  /** 対象スレッドに関係する、最近の自分の返事と賢いモデルの結果（束は小さく保つ）。DM への引き継ぎの結果も入れる */
   async function threadEvidence(bot, loops, seen, readThread) {
     const places = new Map();
     const add = (threadId, channelId) => { if (threadId && !places.has(threadId)) places.set(threadId, { threadId, channelId: channelId ?? null }); };
@@ -191,14 +236,46 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     for (const e of seen) if (e.authorKind !== 'self') add(e.threadId, e.channelId);
     const ownPosts = [];
     for (const place of [...places.values()].slice(0, 5)) {
-      const posts = (await readThread(place.threadId, place.channelId)).filter((p) => p.author?.kind === 'bot' && p.author.botId === bot.id
-        && !p.deletedAt && !p.withdrawnAt && !['working', 'waiting', 'failed'].includes(p.state) && p.text?.trim())
+      const posts = (await readThread(place.threadId, place.channelId)).filter((p) => isOwnDone(p, bot.id))
         .sort((a, b) => b.at - a.at).slice(0, 2).reverse();
       for (const p of posts) ownPosts.push({ at: p.at, threadId: place.threadId, postId: p.id, authorKind: 'self', author: 'you', taint: p.taint, text: p.text });
     }
     const threadIds = new Set(places.keys());
-    const results = brain.tail(bot.id, 40).filter((row) => row.kind === 'result' && threadIds.has(row.meta?.threadId)).slice(-8);
+    const inDm = (row) => Boolean(bot.dmChannelId) && row.meta?.channelId === bot.dmChannelId;
+    const results = brain.tail(bot.id, 40).filter((row) => row.kind === 'result' && (threadIds.has(row.meta?.threadId) || inDm(row))).slice(-8);
     return { ownPosts: ownPosts.sort((a, b) => a.at - b.at).slice(-8), results };
+  }
+
+  /**
+   * 自分の最後の投稿（所属チャンネルと DM の流れ）と、その後に人・他の bot の返事があったか。
+   * 場所は心拍の状態（lastPost）に持つので、前回より前のスレッドの投稿でも返事を確かめられる。返りの mark は次に覚える場所（消えていれば null）
+   */
+  async function lastPostOf(bot, { seen, state, readThread, channelNames }) {
+    const found = [];
+    if (state.lastPost?.postId) found.push(state.lastPost);
+    for (const e of seen) if (e.authorKind === 'self' && !e.failed) found.push({ at: e.at, channelId: e.channelId, rootId: e.threadId, postId: e.postId });
+    const dm = bot.dmChannelId ? await readThread(null, bot.dmChannelId) : [];
+    for (const p of dm) if (isOwnDone(p, bot.id)) found.push({ at: p.at, channelId: bot.dmChannelId, rootId: p.threadId ?? p.id, postId: p.id });
+    const mark = found.sort((a, b) => b.at - a.at)[0];
+    if (!mark) return { lastPost: null, mark: null };
+    const thread = await readThread(mark.rootId, mark.channelId);
+    const post = thread.find((p) => p.id === mark.postId);
+    if (!post || !isOwnDone(post, bot.id)) return { lastPost: null, mark: null };
+    const inDm = mark.channelId === bot.dmChannelId;
+    const reply = [...thread, ...(inDm ? dm : [])].filter((p) => p.at > post.at && fromOthers(p, bot.id)).sort((a, b) => a.at - b.at)[0];
+    const name = inDm ? 'DM' : `#${channelNames.get(mark.channelId) ?? mark.channelId}`;
+    return {
+      lastPost: { at: post.at, where: mark.rootId !== post.id ? `${name} > ${mark.rootId}` : name, text: post.text, repliedAt: reply?.at ?? null, taint: post.taint ?? null },
+      mark: { at: post.at, channelId: mark.channelId, rootId: mark.rootId, postId: post.id },
+    };
+  }
+
+  /** 前の自分から始めた引き継ぎと、その結果の行（賢いモデルが話した・黙った・失敗した） */
+  function lastSelfOf(bot, state) {
+    const self = state.selfHandoff;
+    if (!Number.isFinite(self?.at)) return null;
+    const result = brain.tail(bot.id, 60).findLast((row) => row.kind === 'result' && row.refs?.includes(String(self.actSeq))) ?? null;
+    return { at: self.at, why: self.why ?? '', result, taint: self.taint ?? result?.taint ?? null };
   }
 
   // ------------------------------------------------------------ 1 回の心拍
@@ -229,16 +306,28 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     if (!home) {
       brain.append(bot.id, { kind: 'quiet', meta: { reason: 'noHome' } });
       brain.setState(bot.id, { ...stamp, nextAt: at + every });
-      return { botId, ran: true, gate: { pass: false, reason: 'noHome' } };
+      return { botId, ran: true, did: 'quiet', reason: 'noHome' };
     }
     const since = Math.max(state.cursorAt ?? at - every, enablement?.since() ?? 0);
-    const { events: seen, cursorTo, busyThreads, threadChannels } = await collect(bot, since);
-    // ふるい・外から来た文の判定は、自分以外の出来事だけ（自分の投稿は束で「答え済みか」を見るための材料）
+    // 人が眠らせた bot: ［今すぐ］でも安いモデルを呼ばない。未読のカーソルは進めず残す（起こしたら読む）
+    if (state.paused) {
+      brain.append(bot.id, { kind: 'quiet', meta: { reason: 'paused' } });
+      brain.setState(bot.id, { ...stamp, cursorAt: state.cursorAt ?? since, nextAt: at + every });
+      return { botId, ran: true, did: 'quiet', reason: 'paused' };
+    }
+    const { events: seen, cursorTo, busyThreads, threadChannels, channelNames } = await collect(bot, since);
+    // 新しい投稿・外から来た文の判定は、自分以外の出来事だけ（自分の投稿は束で「答え済みか」を見るための材料）
     const events = seen.filter((e) => e.authorKind !== 'self');
-    const allLoops = workNotesContext({ loops: brain.loops(bot.id, 'open') }).loops;
+    const allLoops = openLoops(bot.id);
     const pages = new Map();
+    // スレッドの投稿（根と返信）。threadId が無ければ、チャンネルの流れ（DM への引き継ぎの場所・DM の最近の投稿）
     const readThread = async (threadId, channelId) => {
-      if (!threadId) return [];
+      if (!threadId) {
+        if (!channelId) return [];
+        const key = `channel:${channelId}`;
+        if (!pages.has(key)) pages.set(key, (await channels.read({ channelId, limit: SCAN_LIMIT }).catch(() => null))?.posts ?? []);
+        return pages.get(key);
+      }
       if (!pages.has(threadId)) {
         channelId ??= threadChannels.get(threadId);
         channelId ??= (await channels.threads.list().catch(() => [])).find((th) => th.threadId === threadId)?.channelId;
@@ -256,39 +345,36 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     }
     const prefs = await host.store.getPrefs().catch(() => ({}));
     if (!current()) return skipped;
-    // 時刻・期限は過ぎて最初の 1 回だけ通す。印は心拍の状態に持ち、気がかりを書き換えない
-    const firedBefore = state.timeFired ?? {};
-    const gateLoops = loops.map((loop) => {
-      const fired = firedBefore[loop.id] ?? {};
-      const out = { ...loop };
-      if (fired.wakeOn === loop.wakeOn?.at) out.wakeOn = { ...(out.wakeOn ?? {}), at: undefined };
-      if (fired.due === loop.due) out.due = null;
-      return out;
-    });
-    const verdict = runGate({ now: at, paused: state.paused, events, loops: gateLoops, force });
-    const meta = { reason: verdict.reason, ...(verdict.loopId ? { loop: verdict.loopId } : {}), unread: events.length };
-    let timeFired = null;
-    if (verdict.pass && verdict.time) {
-      const loop = loops.find((l) => l.id === verdict.loopId);
-      const value = verdict.time === 'wakeOn' ? loop?.wakeOn?.at : loop?.due;
-      if (Number.isFinite(value)) timeFired = { ...firedBefore, [verdict.loopId]: { ...(firedBefore[verdict.loopId] ?? {}), [verdict.time]: value } };
+    // 条件・時刻・期限の来た気がかり。時刻・期限は過ぎて最初の 1 回だけ数える（印は心拍の状態に持ち、気がかりを書き換えない。閉じた気がかりの印は捨てる）
+    const timeFired = Object.fromEntries(Object.entries(state.timeFired ?? {}).filter(([id]) => allLoops.some((loop) => loop.id === id)));
+    const woken = [];
+    for (const loop of loops) {
+      const fired = { ...(timeFired[loop.id] ?? {}) };
+      const why = [];
+      if (events.some((e) => wakeMatches(loop.wakeOn, e))) why.push('post');
+      if (wakeDue(loop.wakeOn, at) && fired.wakeOn !== loop.wakeOn.at) { why.push('time'); fired.wakeOn = loop.wakeOn.at; }
+      if (duePassed(loop, at) && fired.due !== loop.due) { why.push('due'); fired.due = loop.due; }
+      if (!why.length) continue;
+      woken.push({ id: loop.id, why });
+      timeFired[loop.id] = fired;
     }
-    const common = { ...stamp, ...(timeFired ? { timeFired } : {}) };
+    // 新しい投稿（人・他の bot。自分宛てでないもの。自分宛てはふつうの道で賢いモデルが起きる）。reason の名前 'human' は、人の投稿だけを数えていた頃のまま
+    const newPosts = events.filter((e) => (e.authorKind === 'human' || e.authorKind === 'bot') && !e.toMe);
+    const reason = force ? 'forced' : woken.length ? 'loop' : newPosts.length ? 'human' : loops.some(isOwnTurn) ? 'review' : 'beat';
+    const meta = { reason, ...(woken.length ? { loop: woken[0].id } : {}), unread: events.length };
 
-    if (!verdict.pass) {
-      brain.append(bot.id, { kind: 'quiet', meta });
-      // 止めた bot では、未読のカーソルを進めず残す（起こしたら読む）
-      brain.setState(bot.id, { ...common, cursorAt: verdict.reason === 'paused' ? state.cursorAt ?? since : cursorTo, nextAt: at + every });
-      return { botId, ran: true, gate: verdict, did: 'quiet' };
-    }
-
-    // ② 安いモデル
+    // ② 安いモデル。何も無くても毎回呼ぶ（何もしないかは安いモデルが決める）
     const evidence = await threadEvidence(bot, loops, seen, readThread);
-    const taint = [...seen, ...loops, ...evidence.ownPosts, ...evidence.results].find((row) => row.taint)?.taint ?? null;
+    const { lastPost, mark } = await lastPostOf(bot, { seen, state, readThread, channelNames });
+    const lastSelf = lastSelfOf(bot, state);
+    const common = { ...stamp, timeFired, lastPost: mark };
+    const taint = [...seen, ...loops, ...evidence.ownPosts, ...evidence.results, lastPost, lastSelf].find((row) => row?.taint)?.taint ?? null;
     // 起きた理由が、外から来た文だけか（きっかけの投稿・条件に当たった気がかりのどちらも、外から来た文でない場合だけ「確かめる」を越えてよい）。
     // 投稿は人・他の bot のどちらでもよい（bot が外から来た文を読んで書いた投稿には、その taint が載る）
-    const cleanTrigger = events.some((e) => !e.taint && (e.authorKind === 'human' || e.authorKind === 'bot')) || Boolean(verdict.loopId && !loops.find((l) => l.id === verdict.loopId)?.taint);
-    const prompt = beatPrompt({ bot, locale: locale(), now: at, gate: verdict, events: seen, loops, ownPosts: evidence.ownPosts, results: evidence.results });
+    const cleanTrigger = events.some((e) => !e.taint && (e.authorKind === 'human' || e.authorKind === 'bot'))
+      || woken.some((w) => !loops.find((l) => l.id === w.id)?.taint);
+    const prompt = beatPrompt({ bot, locale: locale(), now: at, manual: force, events: seen, loops, woken,
+      ownPosts: evidence.ownPosts, results: evidence.results, lastPost, lastSelf });
     let answered;
     if (!current()) return skipped;
     try {
@@ -327,12 +413,12 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
 
     // ⑧ 賢いモデルへの引き継ぎ（確かめる・話す）。この回に足した気がかりも、次回以降の引き継ぎ直しを抑える対象にする
     if (parsed.do === 'act' && parsed.handoff) {
-      const currentLoops = workNotesContext({ loops: brain.loops(bot.id, 'open') }).loops;
+      const currentLoops = openLoops(bot.id);
       pages.clear(); // モデルを待つ間にスレッドの状態が変わる
-      await handOff(bot, parsed, { taint, taintOnly: Boolean(taint) && !cleanTrigger, at,
-        loops: currentLoops, verdict, applied, events, readThread, isBusy });
+      await handOff(bot, parsed, { taint, taintOnly: Boolean(taint) && !cleanTrigger, at, force,
+        loops: currentLoops, woken, applied, events, readThread, isBusy });
     }
-    return { botId, ran: true, gate: verdict, did: parsed.do, seq };
+    return { botId, ran: true, reason, did: parsed.do, seq };
   }
 
   /** 失敗（安いモデルの失敗・読めない返事）。カーソルは進めず、間隔を伸ばして次へ（毎回の失敗でモデルを呼び続けない） */
@@ -340,7 +426,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     const failures = (state.failures ?? 0) + 1;
     brain.append(bot.id, { kind: 'quiet', tokens, meta: { ...meta, reason: 'error', error: clip(message, 160) } });
     brain.setState(bot.id, { ...common, cursorAt: cursor, nextAt: at + Math.min(PULSE_CEIL_MS, every * 2 ** Math.min(failures, FAIL_BACKOFF_MAX)), failures });
-    return { botId: bot.id, ran: true, did: 'error', error: message };
+    return { botId: bot.id, ran: true, reason: meta.reason, did: 'error', error: message };
   }
 
   /** 恒常的な理由（内部呼出しに対応できない backend 等。Issue #180）。再試行しても同じなので、理由を brain の流れに残して心拍を止める（再試行しない） */
@@ -348,42 +434,47 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     brain.append(bot.id, { kind: 'quiet', meta: { ...meta, reason: 'internalUnavailable', error: clip(message, 160) } });
     // paused で止める（［起こす］で人がやり直せる。眠らせると同じ停止の形なので、状態の表示・再開の口は既存のまま）
     brain.setState(bot.id, { ...common, cursorAt: cursor, paused: true, failures: state.failures ?? 0 });
-    return { botId: bot.id, ran: true, did: 'stopped', error: message };
+    return { botId: bot.id, ran: true, reason: 'internalUnavailable', did: 'stopped', error: message };
   }
 
-  async function handOff(bot, parsed, { taint, taintOnly, at, loops, verdict, applied, events, readThread, isBusy }) {
+  async function handOff(bot, parsed, { taint, taintOnly, at, force, loops, woken, applied, events, readThread, isBusy }) {
     const l = locale();
     const requestedThread = parsed.handoff.where ?? null;
     const referenced = new Set([...parsed.refs, ...applied.map((item) => item.id)]);
+    const wokenIds = new Set(woken.map((w) => w.id));
     const triggering = loops.filter((loop) => referenced.has(loop.id) || referenced.has(loop.todoId)
-      || (requestedThread ? concernThread(loop) === requestedThread : loop.id === verdict.loopId));
+      || (requestedThread ? concernThread(loop) === requestedThread : loop.id === woken[0]?.id));
     const where = requestedThread ?? (triggering.length === 1 ? concernThread(triggering[0]) : null);
-    const previous = brain.state(bot.id).loopHandoffs ?? {};
+    const state = brain.state(bot.id);
+    const previous = state.loopHandoffs ?? {};
     const skip = (reason, loop) => brain.append(bot.id, { kind: 'quiet', taint,
       meta: { reason, ...(loop ? { loop: loop.id } : {}), ...(where ? { where } : {}), workNotesVersion: WORK_NOTES_VERSION } });
+    // 同じ気がかりは、同じ場所（スレッド。DM への引き継ぎなら DM の流れ）に人・他の bot の新しい投稿が来るまで引き継ぎ直さない
     for (const loop of triggering) {
       const last = Object.hasOwn(previous, loop.id) ? previous[loop.id] : null;
       const threadId = concernThread(loop) ?? last?.threadId ?? where;
       const channelId = concernChannel(loop, threadId) ?? last?.channelId;
       if (await isBusy(threadId, channelId)) { skip('handoffBusy', loop); return; }
-      if (last) {
-        const posts = await readThread(threadId, channelId);
-        const fresh = posts.some((post) => post.at > last.at && !post.deletedAt && !post.withdrawnAt
-          && !['working', 'failed', 'waiting'].includes(post.state)
-          && (post.author?.kind === 'human' || post.author?.kind === 'bot' && post.author.botId !== bot.id));
-        if (!fresh) { skip('handoffSuppressed', loop); return; }
-      }
-      if (loop.turn !== 'own' && !(verdict.reason === 'loop' && loop.id === verdict.loopId)
-        && !events.some((event) => wakeMatches(loop.wakeOn, event) || event.threadId === threadId)) {
+      if (last && !(await readThread(threadId, channelId)).some((post) => post.at > last.at && fromOthers(post, bot.id))) {
         skip('handoffSuppressed', loop);
         return;
       }
+    }
+    // 自分から始めた引き継ぎ（人の［今すぐ］でも、条件・時刻の来た気がかりでも、自分の番の気がかりでも、この件に関係する新しい投稿でもない）は、
+    // 前の自分から始めた引き継ぎから SELF_HANDOFF_GAP_MS 空ける。返事の無い呼びかけの繰り返しを、② の判断に関わらず抑える固い下限（これ 1 つだけ）
+    // 自分宛ての投稿はふつうの返事の道で答えるので、関係する新しい投稿に数えない
+    const related = (e) => (e.authorKind === 'human' || e.authorKind === 'bot') && !e.toMe
+      && ((where && e.threadId === where) || triggering.some((loop) => e.threadId === concernThread(loop) || wakeMatches(loop.wakeOn, e)));
+    const selfStarted = !force && !triggering.some((loop) => wokenIds.has(loop.id) || isOwnTurn(loop)) && !events.some(related);
+    if (selfStarted && Number.isFinite(state.selfHandoff?.at) && now() - state.selfHandoff.at < SELF_HANDOFF_GAP_MS) {
+      skip('selfHandoffGap');
+      return;
     }
     if (await isBusy(where) || !where && dispatch.threadBusy?.({ botId: bot.id, channelId: bot.dmChannelId })) {
       skip('handoffBusy');
       return;
     }
-    const act = brain.append(bot.id, { kind: 'act', refs: parsed.refs, taint, meta: { workNotesVersion: WORK_NOTES_VERSION, where, ...(taintOnly ? { taintOnly: true } : {}) } });
+    const act = brain.append(bot.id, { kind: 'act', refs: parsed.refs, taint, meta: { workNotesVersion: WORK_NOTES_VERSION, where, ...(taintOnly ? { taintOnly: true } : {}), ...(selfStarted ? { selfStarted: true } : {}) } });
     const text = handoffText({ locale: l, now: at, why: parsed.handoff.why, loops: triggering, taintOnly });
     const result = await dispatch.handoff({ botId: bot.id, why: parsed.handoff.why, where, text, actSeq: act.seq, taint, createdAt: act.at })
       .catch((e) => ({ ok: false, reason: errText(e) }));
@@ -391,11 +482,14 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       brain.append(bot.id, { kind: 'result', text: agentT(l, 'brain.line.handoffFailed', { reason: result?.reason ?? '' }), refs: [String(act.seq)], taint });
       return;
     }
+    const patch = {};
     if (triggering.length) {
       const next = Object.fromEntries(loops.filter((loop) => Object.hasOwn(previous, loop.id)).map((loop) => [loop.id, previous[loop.id]]));
       for (const loop of triggering) next[loop.id] = { at: act.at, threadId: concernThread(loop) ?? result.threadId ?? where, channelId: result.channelId };
-      brain.setState(bot.id, { loopHandoffs: next });
+      patch.loopHandoffs = next;
     }
+    if (selfStarted) patch.selfHandoff = { at: act.at, actSeq: act.seq, why: clip(parsed.handoff.why, 160), ...(taint ? { taint } : {}) };
+    if (Object.keys(patch).length) brain.setState(bot.id, patch);
   }
 
   // ------------------------------------------------------------ タイマー・投稿の知らせ
@@ -414,8 +508,15 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       const state = brain.state(bot.id);
       if (state.paused) continue;
       if (state.nextAt == null) { brain.setState(bot.id, { nextAt: at + everyOf(bot), cursorAt: at }); continue; }
+      // 気がかりの時刻（wakeOn.at・due）が次の心拍より前なら、そこへ前倒しする（前の心拍から下限の後より早くはしない）
+      let nextAt = state.nextAt;
+      const loopAt = nextLoopTime(openLoops(bot.id), state.timeFired);
+      if (loopAt !== null) {
+        const soonest = Math.max(loopAt, (state.lastBeatAt ?? 0) + floorMs);
+        if (soonest < nextAt) { nextAt = soonest; brain.setState(bot.id, { nextAt }); }
+      }
       // PC が止まっていた間に溜まった心拍は、最新の 1 回だけ（nextAt を 1 回進めるだけで、溜まった分は走らない）
-      if (state.nextAt <= at && !running.has(bot.id)) await enqueue(() => beat(bot.id));
+      if (nextAt <= at && !running.has(bot.id)) await enqueue(() => beat(bot.id));
       } finally { release?.(); }
     }
   }
@@ -443,7 +544,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
         const state = brain.state(bot.id);
         if (state.paused) continue;
         const event = { threadId: post.threadId ?? post.id, text: post.text };
-        if (!workNotesContext({ loops: brain.loops(bot.id, 'open') }).loops.some((l) => wakeMatches(l.wakeOn, event))) continue;
+        if (!openLoops(bot.id).some((l) => wakeMatches(l.wakeOn, event))) continue;
         // 起こしてほしい条件に当たった: 次の心拍を早める。間隔の下限は守る（前の心拍から floorMs 後より早くはしない）
         const soonest = Math.max(now(), (state.lastBeatAt ?? 0) + floorMs);
         if (state.nextAt == null || state.nextAt > soonest) brain.setState(bot.id, { nextAt: soonest });
