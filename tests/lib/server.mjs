@@ -130,7 +130,7 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       AGENT_HOST_OPENCODE_DATA: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "opencode-data"),
       // コンテキスト探索の home（agy が発言の前に足すネイティブの指示ファイルなど）。利用者の本物（~/.gemini など）を読まない
       PLEIAD_SCAN_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "scan-home"),
-      ...(dataDir ? { AGENT_HOST_DATA: dataDir } : {}),
+      ...(dataDir ? { AGENT_HOST_DATA: dataDir, PLEIAD_DATA: dataDir } : {}),
       ...env,
   };
   const holderDataDir = childEnv.AGENT_HOST_DATA;

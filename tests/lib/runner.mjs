@@ -170,6 +170,7 @@ async function runPool({ entries, jobs, root, weights, parentDataDir, limitOf, p
   const env = { ...process.env };
   // 親の置き場は渡さない。worker は自分で一時ディレクトリを作る（tests/lib/test-env.mjs）
   delete env.AGENT_HOST_DATA;
+  delete env.PLEIAD_DATA;
 
   const runTag = Date.now().toString(36);
   let alive = 0;

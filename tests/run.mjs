@@ -812,6 +812,7 @@ const SUITES = [
   './unit/data-writes.mjs',
   // 再発防止: テストが本物の ~/.agent-host を開いて移行で書き換えない（置き場は一時ディレクトリ・本物を開こうとしたら例外）
   './unit/test-guard.mjs',
+  './unit/test-env.mjs',
   './unit/store-write-scale.mjs',
   './unit/server-read.mjs',
   // 開いている会話の宣言（流れの出来事を絞る）と、会話の一覧の使い回し

@@ -37,12 +37,12 @@ function dataDirFromEnv(env = process.env) {
 
 /**
  * データ置き場。環境変数があればそれ、無ければ <home>/.agent-host。
- * absolute: true なら環境変数の値を path.resolve した絶対パスにする（既定は値そのまま。サーバー本体の store は値そのままを使ってきた）
+ * absolute: true なら path.resolve した絶対パスにする（既定は値そのまま。サーバー本体の store は値そのままを使ってきた）
  */
 function dataDir({ env = process.env, home = os.homedir(), absolute = false } = {}) {
   const fromEnv = dataDirFromEnv(env);
   if (fromEnv) return absolute ? path.resolve(fromEnv) : fromEnv;
-  return path.join(home, DATA_DIR_NAME);
+  return absolute ? path.resolve(home, DATA_DIR_NAME) : path.join(home, DATA_DIR_NAME);
 }
 
 /** 開発版の既定のデータ置き場（<home>/.agent-host-dev） */

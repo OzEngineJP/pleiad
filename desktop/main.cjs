@@ -7,7 +7,7 @@ const { forkUtility } = require('./process.cjs');
 // 開発版はインストール版と別の名前・userData・データ置き場で起こす（desktop/dev-identity.cjs）。userData・safeStorage を使う前に決める
 require('./dev-identity.cjs').applyDevIdentity({ app, env: process.env });
 // データ置き場は main が 1 度だけ決め、子（サーバー・CLI・切り替え先）へ AGENT_HOST_DATA と PLEIAD_DATA の両方で渡す（core/paths.cjs）
-{ const paths = require('../core/paths.cjs'); paths.publishDataDir(paths.dataDir({ absolute: true })); }
+{ const paths = require('../core/paths.cjs'); paths.publishDataDir(paths.dataDir({ env: process.env, absolute: true }), process.env); }
 const processStartedAt = Date.now();
 const { createDesktopLog } = require('./desktop-log.cjs');
 const { startCrashReporting, attachChildProcessCrashLogging, attachWindowHealth, createLoopPrompter, pruneCrashDumps } = require('./renderer-recovery.cjs');

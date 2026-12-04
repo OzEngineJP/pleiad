@@ -22,6 +22,7 @@ const throws = fn => { try { fn(); return null; } catch (e) { return e; } };
 const inFakeHome = (home, script, extraEnv = {}) => {
   const env = { ...process.env, USERPROFILE: home, HOME: home, PLEIAD_TEST_GUARD_HOME: path.join(home, '.agent-host'), AGENT_HOST_LOCALE: 'ja', CORE: url('core'), ...extraEnv };
   if (!('AGENT_HOST_DATA' in extraEnv)) delete env.AGENT_HOST_DATA;   // 既定の置き場（偽の家の .agent-host）を使わせる
+  if (!('PLEIAD_DATA' in extraEnv)) delete env.PLEIAD_DATA;
   return new Promise(resolve => execFile(process.execPath, ['--input-type=module', '-e', script], { env, maxBuffer: 16 * 1024 * 1024 },
     (error, stdout, stderr) => resolve({ code: error ? error.code ?? 1 : 0, stdout, stderr })));
 };

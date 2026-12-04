@@ -22,6 +22,7 @@ export default async function (t) {
   t.ok('PLEIAD_DATA は旧名が無いとき', dataDir({ env: { PLEIAD_DATA: 'b' }, home }) === 'b');
   t.ok('空は未設定', dataDir({ env: { AGENT_HOST_DATA: '' }, home }) === path.join(home, '.agent-host'));
   t.ok('absolute は path.resolve', dataDir({ env: { AGENT_HOST_DATA: 'rel' }, home, absolute: true }) === path.resolve('rel'));
+  t.ok('absolute は env 未設定で相対の home でも path.resolve', dataDir({ env: {}, home: 'rel-home', absolute: true }) === path.resolve('rel-home', '.agent-host'));
   t.ok('開発版の既定は <home>/.agent-host-dev', devDataDir({ home }) === path.join(home, '.agent-host-dev'));
   t.ok('子へは両方の名前で渡す', (() => { const env = withDataDir({ X: '1' }, 'd'); return env.AGENT_HOST_DATA === 'd' && env.PLEIAD_DATA === 'd' && env.X === '1'; })());
   t.ok('既定の置き場か', isDefaultDataDir(path.join(home, '.agent-host'), { home }) && !isDefaultDataDir(path.join(home, 'other'), { home }));
