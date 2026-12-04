@@ -337,6 +337,7 @@ const SUITES = [
   './unit/devin-compaction.mjs',
   './unit/devin-subagents.mjs',
   './unit/acp-record-merge.mjs',
+  './unit/acp-bubble-split.mjs',
   './unit/devin-usage.mjs',
   './unit/devin-grok-auth.mjs',
   './unit/server-devin.mjs',
