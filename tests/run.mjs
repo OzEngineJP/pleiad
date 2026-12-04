@@ -579,6 +579,8 @@ const SUITES = [
   './unit/mcp-oauth.mjs',
   './unit/mcp-oauth-more.mjs',
   './unit/mcp-registry-more.mjs',
+  // MCP のツール名の長さ（バックエンドが見る名前は 64 字まで。ply_ → pleiad_ の付け替え後も）
+  './unit/mcp-tool-name-length.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する
   './unit/mcp-oauth-processes.mjs',
   './unit/desktop-updates.mjs',
