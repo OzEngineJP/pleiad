@@ -9664,6 +9664,7 @@ sessionCommands = createSessionCommands({
   deliver: async (sessionId, command, { accept, requeue }) => {
     if (isRemoteOwner(sessionId)) return 'ok';
     const lng = await ensureAgentLocale(sessionId);
+    // i18n-dynamic: agent:shell.command
     const prompt = agentT(lng, command.startUnconfirmed ? 'shell.commandStartNotice' : 'shell.commandNotice', { noticeId: `${command.source}:${command.id}`, command: redactForPeer(command.command, 200),
       minutes: command.elapsedMinutes, hint: plyShellOffered(sessionId) ? agentT(lng, 'shell.commandHint') : '' });
     const live = await noticeTarget(sessionId);
