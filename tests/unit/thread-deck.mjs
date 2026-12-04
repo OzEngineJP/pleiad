@@ -83,6 +83,6 @@ export default function (t) {
     && thread.includes('createBackgroundChip(subsButton)') && thread.includes('host.background?.open(scope)') && /subsWrap\.hidden = !items\.length/.test(thread));
   t.ok('作業ログの委譲カードは、Chats の委譲カードと同じ仕上げ（link）を通す', thread.includes('link: (card, c) => host.background?.link(card, c.input, c.result')
     && /if \(isBoundary\(card\.dataset\.tool\)\) \{[^}]*if \(delegateData \|\| !link\)[^}]*else link\(card, c\)/.test(read('web/channels/thread-tools.mjs')));
-  t.ok('Chats の一覧・カードは、範囲（scope）を渡したときだけスレッドの分を引く（既定は今開いている会話）', /function backgroundItems\(scope = null\)/.test(workSide) && /function openWork\(key, scope = null\)/.test(workSide)
+  t.ok('Chats の一覧・カードは、範囲（scope）を渡したときだけスレッドの分を引く（既定は今開いている会話）', /function backgroundItems\(scope = null\)/.test(workSide) && /function openWork\(key, scope = null[,)]/.test(workSide)
     && !/scope\.openSession/.test(client + workSide));   // 子を「会話として開く」口は無い
 }

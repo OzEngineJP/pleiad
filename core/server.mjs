@@ -7295,8 +7295,9 @@ const opsSessionWork = {
   },
   // サブエージェントの会話を読む。表示に要る最小形へ落とす
   readSubagent: async (sessionId, agentId) => {
+    const started = performance.now();   // serverMs: 画面の会話を開く印（history-open）が、要求から返事までの待ちと分けて残す
     const backend = await resolveBackendForSession(sessionId);
-    if (!backend?.getSubagentMessages) return { agentId, sessionId, messages: [] };
+    if (!backend?.getSubagentMessages) return { agentId, sessionId, messages: [], serverMs: Math.round(performance.now() - started) };
     const raw = await backend.getSubagentMessages(sessionId, agentId, { limit: 500 }).catch(() => []);
     const messages = [];
     for (const m of raw) {
@@ -7311,7 +7312,8 @@ const opsSessionWork = {
     // ターンが終わった後は web が親の会話のツール呼び出し（origin の id）から拾う
     const turn = runtime.turns.get(sessionId);
     const origin = turn?.subagentOrigins.get(agentId) ?? null;
-    return { agentId, sessionId, origin, prompt: origin ? turn.taskHints.get(origin)?.prompt ?? null : null, messages };
+    return { agentId, sessionId, origin, prompt: origin ? turn.taskHints.get(origin)?.prompt ?? null : null, messages,
+      serverMs: Math.round(performance.now() - started) };
   },
   // 会話の中の委譲ツールのカードから、それが生んだサブエージェントを引く（終わってターンの一覧から外れた子を開くため）
   findSubagent: async (sessionId, toolId) => {

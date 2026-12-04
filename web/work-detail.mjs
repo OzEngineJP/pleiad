@@ -16,6 +16,7 @@ import { createConversationToc } from "./conversation-toc.mjs";
 import { createThreadNav } from "./thread-nav.mjs";
 import { createDetailGate, createModalWatch, followMode, followsEvent, FOLLOW_INSURANCE_MS, gapFor, selectingIn, shouldHold, SUBAGENT_MIN_MS, typingIn } from './detail-follow.mjs';
 import { HOST_ROW_STALE_MS, hostRowRunning, hostViewCursor, joinHostView, mergeHostTree } from './host-view.mjs';
+import { startHistoryOpen } from './history-open.mjs';
 
 const childEvents = new Set([
   'userMessage', 'userMessage.delivered', 'userMessage.dropped', 'text.delta', 'text.end',
@@ -418,6 +419,26 @@ export function createClientWorkDetail(dependencies) {
     dependencies.$('workBody').append(el('div', 'work-head', text));
   }
 
+  /** ネイティブのサブエージェント（親の会話の記録を読む。subagentThread で描く） */
+  const subagentItem = (item) => item.source !== 'task' && item.group !== 'command' && Boolean(item.parentId) && Boolean(item.agentId);
+
+  /**
+   * 開いて最新が見えるまでの印（web/history-open.mjs）。委譲した子（実例で開く）とサブエージェントだけ。
+   * ホストの子・台帳だけの子・コマンドは、読み方が違うので測らない
+   */
+  function openProbe(view, press, phase = 'open') {
+    const item = view.item;
+    const pane = phase === 'open' && liveChildEligible(item) ? 'child' : subagentItem(item) ? 'subagent' : null;
+    if (!pane) return null;
+    return startHistoryOpen({
+      record: dependencies.recordHistoryOpen, pane, phase,
+      sessionId: pane === 'child' ? item.childId : item.parentId, agentId: pane === 'subagent' ? item.agentId : null,
+      ...(phase === 'open' ? { from: press?.from ?? 'other', at: press?.at } : {}),
+      running: item.live, backend: item.backend, log: dependencies.$('workBody'),
+      alive: () => dependencies.bg.view === view && dependencies.$('workDialog').open,
+    });
+  }
+
   /** 詳細を描く。項目の種類ごとに読み方が違うだけで、描く部品は会話と同じ */
   function openDetail(item) {
     const body = dependencies.$('workBody');
@@ -436,7 +457,11 @@ export function createClientWorkDetail(dependencies) {
     dependencies.paintDetailHead(item);
     dependencies.workComposer?.show(item);
     dependencies.syncWorkStop();
+    // 押した入口と時刻（work-side.mjs の openWork・selectBackground・openFromCard が描く前に置く）。押さずに開いた（外から・自動）は今の時刻
+    const press = dependencies.bg.press ?? null;
+    dependencies.bg.press = null;
     if (!item) return;
+    dependencies.bg.view.probe = openProbe(dependencies.bg.view, press);
     if (item.source === 'task' && item.childId && !item.host) dependencies.refreshOutbox(item.childId).then(() => dependencies.workComposer?.paintOutbox()).catch(() => {});
     // 最初の描画が終わる約束。外から開いた（openConversation）とき、描けた後に検索の発言へ送るために待つ
     if (liveChildEligible(item)) { dependencies.bg.view.liveChild = true; dependencies.bg.view.firstPaint = openLiveChild(dependencies.bg.view); return; }
@@ -515,12 +540,15 @@ export function createClientWorkDetail(dependencies) {
     view.follow?.note();
     const nearBottom = () => body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     let stick = first || nearBottom();
+    // 開いた 1 回目は openDetail の印。走っているサブエージェントの読み直しは、作り直しが 1 秒以上かかった回だけ残す
+    const probe = first ? view.probe : view.item.live && subagentItem(view.item) ? openProbe(view, null, 'reread') : null;
+    const marks = {};
     try {
       const item = view.item;
       if (item.group === 'command') await paintCommandDetail(view);
       else {
-        const content = item.source === 'task' ? await taskThread(item) : await subagentThread(item);
-        if (dependencies.bg.view !== view) return;
+        const content = item.source === 'task' ? await taskThread(item) : await subagentThread(item, probe, marks);
+        if (dependencies.bg.view !== view) { if (!first) probe?.cancel(); return; }
         // 読み込みの間に読む位置を上げていたら、底へ引き戻さない
         stick = first || (stick && nearBottom());
         // 作り直すと開いていたツールの詳細・まとまり・畳みが閉じるので、読み込みの間に開いたものまで控えて戻す。位置も今のまま。フォーカスも同じ場所へ戻す
@@ -536,10 +564,15 @@ export function createClientWorkDetail(dependencies) {
       view.wasLive = view.item.live;
       view.instructionRevision = view.item.instructionRevision;
       if (stick) body.scrollTop = body.scrollHeight;
+      if (probe) {
+        if (marks.readAt !== undefined) probe.build(performance.now() - marks.readAt);   // 読めてから行を作って差し替えるまで
+        probe.shown();
+      }
       // 最初の読み込みの間は、この会話の出来事の口がまだ開いていない。開く間に流れた分を、間隔を空けて 1 回だけ追いかける
       // 終わっている子は出来事が来ないので追いかけない（読み直すと、開いたばかりの画面の DOM が無駄に作り直される）
       if (first && driven && view.item.live) view.follow?.poke();
     } catch (e) {
+      probe?.cancel();
       if (dependencies.bg.view === view) body.replaceChildren(el('div', 'work-head', t('dialog.work.readFailed', { error: e.message })));
     } finally {
       view.busy = false;
@@ -556,8 +589,10 @@ export function createClientWorkDetail(dependencies) {
   }
 
   /** ネイティブのサブエージェントの会話。依頼文は記録に入らないエージェントがあるので、親の委譲ツールの入力から補う */
-  async function subagentThread(item) {
+  async function subagentThread(item, probe = null, marks = {}) {
     const data = await dependencies.conversationSupport.loadSubagent(item.parentId, item.agentId);
+    probe?.load(data);
+    marks.readAt = performance.now();
     dependencies.$('workBody').dataset.sessionId = item.parentId;
     dependencies.$('workBody').dataset.paneKind = 'subagent';
     syncModalWatch();
@@ -991,14 +1026,16 @@ export function createClientWorkDetail(dependencies) {
         dependencies.conversationSupport.instructions(item.taskId),
       ]);
       if (!alive()) return;
+      owner.probe?.load(data);
       view.setInstructions(instr.instructions ?? []);
       view.adopt(data);
       dependencies.workComposer?.offerDraft(id, data.draft);
       if (data.contextWindow) { childContext.set(id, data.contextWindow); syncWorkContext(); }
       loading.remove();
       const res = await view.paint(data, { id, load });
-      if (!res || !alive()) return;
+      if (!res || !alive()) { if (!res) owner.probe?.cancel(); return; }
       view.finish(res, {});
+      owner.probe?.shown();   // 末尾の窓を描いて底へ送った（finish）。次のコマの後を「見えた」にする
       const stopBottomPin = pinModalBottomOnResize(body);
       const baseDispose = view.dispose;
       view.dispose = () => { stopBottomPin(); return baseDispose.call(view); };
@@ -1011,6 +1048,7 @@ export function createClientWorkDetail(dependencies) {
       if (load.syncHistory) void syncModalChildHistory(view);   // 読み込みの間にターンが終わっていた（主の loadAndPaint の後と同じ）
       if (mc.instrStale) { mc.instrStale = false; refreshModalInstructions(); }
     } catch (e) {
+      owner.probe?.cancel();   // 読めなかったことは失敗の行（と client-rtt）が持つ
       if (alive()) { loading.remove(); body.replaceChildren(el('div', 'work-head', t('dialog.work.readFailed', { error: e.message }))); }
     } finally {
       flushDetailSettled(owner);

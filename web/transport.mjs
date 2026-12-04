@@ -168,15 +168,24 @@ export function createHostStartupOperations({ request, transport }) {
  * @param {{
  *   message: (key: string) => string,
  *   canSend: (command: string, args: Record<string, unknown>) => boolean,
- *   fetchBulk: (url: string) => Promise<unknown>
+ *   fetchBulk: (url: string, noteBytes?: (bytes: number) => void) => Promise<unknown>,
+ *   onReply?: (reply: { command: string, args: Record<string, any>, ms: number, bytes: number, bulk: boolean }) => void
  * }} options
  */
-export function createTransport({ message, canSend, fetchBulk }) {
+export function createTransport({ message, canSend, fetchBulk, onReply = null }) {
   let connection = null;
   let sequence = 0;
   let generation = 0;
   const pending = new Map();
   const listeners = new Set();
+  const clock = () => globalThis.performance?.now?.() ?? Date.now();
+
+  // 返事を待った時間と大きさ（文字数）を onReply へ渡す（会話を開く印 web/history-open.mjs が使う）。返事の中身は渡さない
+  function report(entry, bytes) {
+    if (!onReply) return;
+    try { onReply({ command: entry.command, args: entry.args, ms: clock() - entry.sentAt, bytes, bulk: entry.fetching }); }
+    catch { /* 印のための口。落ちても返事は渡す */ }
+  }
 
   function settle(id, entry, complete, value) {
     if (pending.get(id) !== entry) return;
@@ -206,11 +215,13 @@ export function createTransport({ message, canSend, fetchBulk }) {
       settle(frame.id, entry, entry.reject, error);
     } else if (typeof frame.bulk === 'string') {
       entry.fetching = true;
-      fetchBulk(frame.bulk).then(
-        value => settle(frame.id, entry, entry.resolve, value),
+      let bulkBytes = 0;
+      fetchBulk(frame.bulk, bytes => { bulkBytes = bytes; }).then(
+        value => { if (pending.get(frame.id) === entry) report(entry, bulkBytes || data.length); settle(frame.id, entry, entry.resolve, value); },
         error => settle(frame.id, entry, entry.reject, error),
       );
     } else {
+      report(entry, data.length);
       settle(frame.id, entry, entry.resolve, frame.result);
     }
   }
@@ -246,7 +257,7 @@ export function createTransport({ message, canSend, fetchBulk }) {
           return;
         }
         const id = String(++sequence);
-        const entry = { resolve, reject, timer: null, fetching: false };
+        const entry = { resolve, reject, timer: null, fetching: false, command, args, sentAt: onReply ? clock() : 0 };
         pending.set(id, entry);
         if (timeoutMs) entry.timer = setTimeout(() => {
           settle(id, entry, reject, Object.assign(new Error(message('noReply')), { noReply: true }));
@@ -261,12 +272,21 @@ export function createTransport({ message, canSend, fetchBulk }) {
   };
 }
 
-/** WS の外に置かれた返事を取る（同じ源なのでクッキーのトークンで通る） */
-async function fetchBulk(url) {
+/** WS の外に置かれた返事を取る（同じ源なのでクッキーのトークンで通る）。noteBytes には運んだ文字数を渡す */
+async function fetchBulk(url, noteBytes) {
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) throw new Error(`bulk ${res.status}`);
-  return res.json();
+  const text = await res.text();
+  noteBytes?.(text.length);
+  return JSON.parse(text);
 }
+
+/**
+ * 返事を見る口（会話を開く印 web/history-open.mjs が、開いている間だけ足す）。
+ * relay は中継越しの線か（Plus の土台・リモートの窓）。createClientTransport が決める
+ */
+export const replyWatch = { listeners: new Set(), relay: false };
+const notifyReply = (reply) => { for (const listener of replyWatch.listeners) listener(reply); };
 
 /** @param {Omit<Parameters<typeof createTransport>[0], 'fetchBulk'> & {
  *   protocolVersion?: number, document?: Document, location?: Location, fetch?: typeof fetch
@@ -275,8 +295,10 @@ export function createClientTransport({ document = globalThis.document, location
   protocolVersion, fetch: send, ...options }) {
   const startup = document?.querySelector('meta[name="pleiad-plus-startup"]');
   const plusBrowser = startup ? createPlusBrowserTransport(startup.content, location, send) : null;
-  const plusHost = plusBrowser ? createPlusHostTransport({ createTransport, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
-  const transport = plusHost ?? createTransport({ ...options, fetchBulk });
+  const watched = (opts) => createTransport({ ...opts, onReply: notifyReply });
+  const plusHost = plusBrowser ? createPlusHostTransport({ createTransport: watched, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
+  const transport = plusHost ?? watched({ ...options, fetchBulk });
+  replyWatch.relay = Boolean(plusHost) || Boolean(globalThis.window?.plyRemote);
   const slowClient = createSlowClient({
     isConnected: () => transport.connected,
     sendBatch: (entries) => {

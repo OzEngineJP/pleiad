@@ -448,11 +448,18 @@ export function createClientWorkSupport(dependencies) {
   function selectBackground(key) {
     bg.selected = key;
     bg.narrowDetail = true;
+    bg.press = { from: 'list', at: performance.now() };
     renderBackground();
+    bg.press = null;
   }
 
-  /** ダイアログを開く。key を渡すとその項目を選んだ状態で開く（会話の中のカードから） */
-  function openWork(key, scope = null) {
+  /**
+   * ダイアログを開く。key を渡すとその項目を選んだ状態で開く（会話の中のカードから）。
+   * press: 押した入口と時刻（{ from: card | tool, at }。開いて最新が見えるまでの印に載る。web/history-open.mjs）。
+   * 渡さなければ、スレッドの中（scope あり）・作業の一覧（key なし）・ほか（承認・ToDo・外から）
+   */
+  function openWork(key, scope = null, press = null) {
+    bg.press = { from: press?.from ?? (scope ? 'thread' : typeof key === 'string' ? 'other' : 'list'), at: press?.at ?? performance.now() };
     bg.scope = scope;
     bg.shownEnded = 10;
     if (typeof key === 'string') {
@@ -478,6 +485,7 @@ export function createClientWorkSupport(dependencies) {
     restorePastSubagents(dependencies.state.current);
     dependencies.refreshTaskChromeWindows();
     renderBackground();
+    bg.press = null;
     restoreChildSubagents();
     // 配信の間に始まって終わった子孫の委譲も一覧に出すため、会話の分を読み直す
     if (scope) dependencies.watchSessions([...scope.sessions()], { force: true });
@@ -547,7 +555,7 @@ export function createClientWorkSupport(dependencies) {
       other: t("dialog.work.kind.other"),
     };
     /** history は過去のツールカードから findSubagent で引き直した子。 */
-    bg = { scope: null, selected: null, extra: new Map(), history: new Map(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10 };
+    bg = { scope: null, selected: null, extra: new Map(), history: new Map(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10, press: null };
     childSubagents = createChildSubagentIndex({
       subagents: dependencies.conversationSupport.subagents,
       changed: () => {
@@ -566,10 +574,11 @@ export function createClientWorkSupport(dependencies) {
 
   async function openFromCard(card, button) {
     const ctx = dependencies.cardCtx.get(card) ?? null, scope = ctx?.scope ?? null;
-    if (card.dataset.taskId) return openWork(`t:${card.dataset.taskId}`, scope);
+    const at = performance.now();   // 押した時刻（道具のカードは子を探す往復の分も、開く待ちに入れる）
+    if (card.dataset.taskId) return openWork(`t:${card.dataset.taskId}`, scope, { from: 'card', at });
     const toolId = card.dataset.id;
     const live = backgroundItems(scope).find(x => x.origin === toolId);
-    if (live) return openWork(live.key, scope);
+    if (live) return openWork(live.key, scope, { from: 'tool', at });
     const sessionId = ctx?.sessionId ?? dependencies.state.current;
     button.disabled = true;
     try {
@@ -580,7 +589,7 @@ export function createClientWorkSupport(dependencies) {
       bg.extra.set(key, { key, group: 'agent', source: 'native', title: title || agentId, backend: ctx?.backend ?? dependencies.activeBackendId(), model: null, effort: null,
         status: status ?? (card.classList.contains('tc-fail') ? 'failed' : 'completed'), live: status === 'running', extra: true,
         startedAt: startedAt ?? null, endedAt: endedAt ?? null, origin: toolId, parentId: sessionId, agentId });
-      openWork(key, scope);
+      openWork(key, scope, { from: 'tool', at });
     } catch (e) { dependencies.cardNote(card, t('dialog.work.openFailed', { error: e.message })); }
     finally { button.disabled = false; }
   }

@@ -130,6 +130,8 @@ const SUITES = [
   './unit/pleiad-agent-hint.mjs',
   // 遅い命令・イベントループ・送信待ちの診断記録
   './unit/slow-log.mjs',
+  // 会話を開いてから最新が見えるまでの印（web/history-open.mjs）: 遅い・古い行が先に見えたときだけ残す
+  './unit/history-open.mjs',
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
   './unit/server-session-list-delta.mjs',

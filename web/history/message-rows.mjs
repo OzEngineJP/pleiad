@@ -178,7 +178,7 @@ export function createMessageRows(dependencies) {
       shape: notice.status === 'completed' ? 'done' : failed ? 'fail' : 'stop',
       label: resultName, title, logo, at, result: notice.result || text, full: text,
       observe: dependencies.watchValueWidth,
-      open: task ? () => openWork(`t:${task.taskId}`) : undefined,
+      open: task ? () => openWork(`t:${task.taskId}`, null, { from: 'card' }) : undefined,
     }, deferred);
     return m;
   }

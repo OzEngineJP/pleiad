@@ -289,7 +289,7 @@ export function createDelegateCards(dependencies) {
     showRetriedTasks(box, retries.map(task => ({
       id: task.taskId, icon: routingLogo(task.backend), state: TASK_STATUS[task.status] ?? task.status ?? '',
       name: routingNames.model(task.backend, task.model, task.account ?? '') || task.model || labelOf(task.backend),
-      open: () => openWork('t:' + task.taskId, cardCtx.get(card)?.scope ?? null),
+      open: () => openWork('t:' + task.taskId, cardCtx.get(card)?.scope ?? null, { from: 'card' }),
     })), t);
   }
 
