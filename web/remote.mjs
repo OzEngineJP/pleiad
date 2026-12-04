@@ -22,6 +22,7 @@ import {
 } from './remote-parts.mjs';
 import { setupRemoteHosts } from './remote-hosts.mjs';
 import { openExternalLink } from './link-open.mjs';
+import { notEncryptedNote } from './api-key-ui.mjs';
 import { inMobileShell } from './remote-badge.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
 
@@ -488,7 +489,7 @@ export function createRemoteSettings({ request, page = () => {}, open = () => {}
       field(t('settings.remote.relay.secret'), secret, note(status?.enrollSecretFromEnv ? t('settings.remote.relay.secretFromEnv') : '')),
       field(t('settings.remote.relay.hostName'), hostName));
     const out = [fields];
-    if (status?.storage?.encrypted === false) out.push(el('p', 'rm-strong', `⚠ ${t('settings.remote.relay.notEncrypted')}`));
+    const plainNote = notEncryptedNote(status?.storage); if (plainNote) out.push(plainNote);
     return out;
   }
 

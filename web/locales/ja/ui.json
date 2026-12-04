@@ -110,6 +110,7 @@
       "agents": "エージェント設定",
       "general": "全般",
       "apiKeys": "秘密情報と変数",
+      "apiKeysUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
       "usage": "使用量",
       "appearance": "外観",
       "input": "入力",
@@ -609,7 +610,6 @@
           "notAllowed": "{{host}} の Pleiad を更新すると使えます"
         },
         "loadFailed": "PC の一覧を読めません: {{error}}",
-        "storagePlain": "この PC では資格情報を暗号化できません（本人だけが読めるファイルに保存します）。",
         "reapprove": "もう一度の許可が要ります"
       },
       "relay": {
@@ -619,7 +619,6 @@
         "secretSaved": "保存済み（変えるときだけ入力）",
         "secretFromEnv": "環境変数 AGENT_HOST_RELAY_SECRET の値を使っています。",
         "hostName": "ホスト名",
-        "notEncrypted": "この起動では登録用の秘密を暗号化できません（本人だけが読めるファイルに保存します）。",
         "edit": "編集",
         "save": "保存",
         "remove": "中継の設定を消す",
@@ -1882,9 +1881,7 @@
     "empty": "つなぐ MCP はまだありません。「＋ MCP を追加」から登録するか、読み込む設定ファイルを選んでください",
     "add": "MCP を追加",
     "storage": {
-      "noEncryption": "暗号化できない起動",
-      "plainList": "この起動では鍵の保管庫を使えないため、トークンや鍵は所有者だけが読める権限の平文で保存します（{{reason}}）。Pleiad デスクトップで開き直すと暗号化し直します。",
-      "sheetPlain": "Pleiad の設定として保存し、どのエージェントにもつなぎます。Claude や Codex の設定ファイルは書き換えません。この起動では鍵の保管庫を使えないため、トークンや鍵は所有者だけが読める権限の平文で保存します（{{reason}}）。",
+      "sheetBase": "Pleiad の設定として保存し、どのエージェントにもつなぎます。Claude や Codex の設定ファイルは書き換えません。",
       "sheetEncrypted": "Pleiad の設定として保存し、どのエージェントにもつなぎます。Claude や Codex の設定ファイルは書き換えません。トークンや鍵は OS の鍵の保管庫（Windows の資格情報、macOS のキーチェーン、Linux の Secret Service）で暗号化して保存します。"
     },
     "describe": {
@@ -4057,7 +4054,14 @@
     "heading": "秘密情報",
     "empty": "秘密情報はまだありません",
     "broken": "秘密情報と変数の台帳（secrets.json）を読めません。ファイルを直すか退避してください。",
-    "encryptedNote": "秘密情報は OS の暗号化で保存し、画面には表示しません。",
+    "unencrypted": {
+      "heading": "秘密情報を暗号化せずに保存しています",
+      "noKeyring": "OS の鍵束が見つからないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
+      "noElectron": "Pleiad デスクトップで動いていないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
+      "unavailable": "OS の鍵の保管庫を使えないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
+      "fixKeyring": "GNOME Keyring か KWallet を入れて Pleiad を開き直すと、保存済みのものも暗号化します。",
+      "fixDesktop": "Pleiad デスクトップで開くと、保存済みのものも暗号化します。"
+    },
     "scope": {
       "all": "すべてのフォルダー",
       "more": "{{folder}} ほか {{count}}",
@@ -4185,7 +4189,8 @@
     "manage": "秘密情報と変数で管理",
     "checking": "確かめています…",
     "listSeparator": "・",
-    "notEncrypted": "この起動ではキーを暗号化できません（本人だけが読めるファイルに保存します）。",
+    "notEncrypted": "暗号化せずに保存します",
+    "howToFix": "直し方",
     "deferred": {
       "title": "API キーの移行を保留しています",
       "locked": "暗号化された古いキーを、この起動では読めません。暗号化できる起動（Pleiad デスクトップ）で開くと移行されます。それまでは、通話・委譲・接続先は今までのキーのまま使えます。",

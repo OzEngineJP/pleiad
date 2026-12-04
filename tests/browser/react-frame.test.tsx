@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { AppFrame, type AppFrameProps, type FrameOutlets, type FrameSectionProps } from '../../web/ui/frame/AppFrame';
 import { createInputSettings, createNotificationSettings } from '../../web/ui/data/desktop-settings.mjs';
 import { createSettingsConnection } from '../../web/ui/data/settings-connection.mjs';
+import { createSecretStorageWatch } from '../../web/ui/data/secret-storage-watch.mjs';
 import { createBrowserSettings } from '../../web/ui/data/browser-settings.mjs';
 import { createPlusSettings } from '../../web/plus-settings-source.mjs';
 import { createUsageSource } from '../../web/usage-source.mjs';
@@ -237,6 +238,63 @@ test('API keys are read on open and their event callback stops after leaving the
   expect(stop).toHaveBeenCalledOnce();
   notify({ type: 'secretsChanged' });
   expect(request).toHaveBeenCalledTimes(4);
+});
+
+// 暗号化できない起動の表示（承認済み 2026-12-04）: ページの先頭の警告・設定の一覧の ⚠・原因別の直し方。暗号化できているときは何も出さない
+async function renderApiKeys(storage: object | null) {
+  const request = vi.fn(async (_command: string, params: { op: string }) => params.op === 'apiKeys.list'
+    ? { keys: [], storage }
+    : { items: [], keyUses: {} });
+  const watch = createSecretStorageWatch({ request, subscribe: () => () => {} });
+  const { update } = renderFrame({ desktopSettings: { apiKeys: { request, subscribe: () => () => {}, storage: watch } } });
+  update({ route: { area: 'settings', path: ['apiKeys'] } });
+  await act(async () => { await Promise.resolve(); });
+}
+
+test.each([
+  ['noKeyring', 'secrets.unencrypted.noKeyring', 'secrets.unencrypted.fixKeyring', 'secrets.unencrypted.fixDesktop'],
+  ['noElectron', 'secrets.unencrypted.noElectron', 'secrets.unencrypted.fixDesktop', 'secrets.unencrypted.fixKeyring'],
+  ['unavailable', 'secrets.unencrypted.unavailable', null, 'secrets.unencrypted.fixKeyring'],
+  ['pending', 'secrets.unencrypted.unavailable', null, 'secrets.unencrypted.fixDesktop'],
+])('unencrypted storage (%s) shows the warning, the list mark and only its own fix', async (cause, why, fix, otherFix) => {
+  await renderApiKeys({ encrypted: false, backend: 'plain', reason: 'x', cause });
+  await waitFor(() => expect(document.querySelector('.ak-storage')).not.toBeNull());
+  const status = document.querySelector('.ak-storage') as HTMLElement;
+  expect(status.getAttribute('role')).toBe('status');
+  expect(status.textContent).toContain('secrets.unencrypted.heading');
+  expect(status.textContent).toContain(why);
+  if (fix) expect(status.textContent).toContain(fix);
+  expect(status.textContent).not.toContain(otherFix);
+  if (!fix) expect(status.querySelectorAll('p')).toHaveLength(2);
+  const nav = screen.getByRole('button', { name: 'settings.nav.apiKeysUnencrypted' });
+  expect(nav.textContent).toContain('⚠');
+});
+
+test('the storage watch reads again when the host connects after the first try failed', async () => {
+  let notify: (frame: object) => void = () => {};
+  const storage = { encrypted: false, backend: 'plain', cause: 'noKeyring' };
+  const request = vi.fn()
+    .mockRejectedValueOnce(new Error('not connected'))
+    .mockResolvedValue({ keys: [], storage });
+  const watch = createSecretStorageWatch({ request, subscribe: listener => { notify = listener; return () => {}; } });
+  const changed = vi.fn();
+  watch.subscribe(changed);
+  await act(async () => { await Promise.resolve(); });
+  expect(watch.getSnapshot()).toBeNull();
+  await act(async () => notify({ kind: 'ready' }));
+  expect(watch.getSnapshot()).toEqual(storage);
+  expect(changed).toHaveBeenCalledOnce();
+  await act(async () => notify({ kind: 'ready' }));
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+test('encrypted storage shows no warning and no list mark', async () => {
+  await renderApiKeys({ encrypted: true, backend: 'os', reason: '' });
+  await screen.findByRole('region', { name: 'settings.nav.apiKeys' });
+  expect(document.querySelector('.ak-storage')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'settings.nav.apiKeysUnencrypted' })).toBeNull();
+  expect(document.body.textContent).not.toContain('secrets.unencrypted.heading');
+  expect(document.body.textContent).not.toContain('⚠');
 });
 
 test('the registered list and body share the route and the list can close the narrow drawer', () => {

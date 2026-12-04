@@ -149,7 +149,7 @@ export function setupComputerSettings({ cmd, request = cmd, getPrefs, getHostCap
     // 3. 使わない
     rows.push(keyRadioRow({ name: t('apiKeys.computer.none'), sub: t('apiKeys.computer.noneSub'), checked: !viaPlus && !current, disabled: !keys, onChoose: chooseNone, focusKey: 'row:none' }));
     card.append(keyRadioGroup(t('apiKeys.computer.selectLabel'), rows));
-    if (registering && keys && !deferred) card.append(registerForm({ provider: 'openrouter', label: t('apiKeys.computer.title'), storage: keys.storage, focusKey: 'regin:decider', onSubmit: registerKey,
+    if (registering && keys && !deferred) card.append(registerForm({ provider: 'openrouter', label: t('apiKeys.computer.title'), storage: keys.storage, openPage, focusKey: 'regin:decider', onSubmit: registerKey,
       onCancel: () => { registering = false; focusKey = 'sel:decider'; paintKeys(); } }));
     sec.append(card);
     sec.append(el('p', 'mp-note', t('apiKeys.computer.note')));

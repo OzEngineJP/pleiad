@@ -70,6 +70,8 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   });
   if (apiKeys) entries.push({
     id: 'apiKeys', group: 'application', get label() { return t('settings.nav.apiKeys'); },
+    get warning() { return apiKeys.storage?.getSnapshot()?.encrypted === false; },
+    get warningLabel() { return t('settings.nav.apiKeysUnencrypted'); },
     loadBody: async () => {
       const { ApiKeysSettings } = await import('./settings/ApiKeysSettings');
       return () => <ApiKeysSettings options={apiKeys} t={t} />;

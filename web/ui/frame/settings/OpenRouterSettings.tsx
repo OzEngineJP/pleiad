@@ -125,7 +125,7 @@ export function OpenRouterSettings({ source, t, keys, voice, refresh, onMessage 
       checked: !viaPlus && !selected, disabled: !keys, onChoose: () => void choose(null), focusKey: 'row:none' }));
     box.append(group);
     const form = registering && keys && !deferred ? registerForm({
-      provider: 'openrouter', label: title, storage: keys.storage ?? voice?.storage, focusKey: registerFocus,
+      provider: 'openrouter', label: title, storage: keys.storage ?? voice?.storage, openPage: source.openKeys, focusKey: registerFocus,
       onSubmit: (key: string) => void change(async () => {
         await source.register(use, key);
         focus.current = pickerFocus;

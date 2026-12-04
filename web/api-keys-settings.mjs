@@ -924,8 +924,6 @@ export function mountApiKeysSettings({ root, request: send, openEndpoints = () =
     }
     const state = el('p', 'mp-state' + (ui.result?.done ? ' visually-hidden' : '')); state.setAttribute('role', 'status'); state.textContent = ui.message;
     panel.append(state);
-    const storage = sec?.storage ?? data.storage;
-    panel.append(storage?.encrypted === false ? el('p', 'mp-note mp-warn', `⚠ ${t('apiKeys.notEncrypted')}`) : el('p', 'mp-note', t('secrets.encryptedNote')));
     out.push(panel);
     root.replaceChildren(...out);
     // 変数の編集の欄に削除を足す（行の［編集］から開いたとき）

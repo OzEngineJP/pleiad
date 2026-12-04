@@ -92,7 +92,7 @@ function KeyChoices({ data, keyList, source, changed, failed, selectControl, t }
         onChoose: select.open, focusKey: 'row:openrouter' }));
       if (registering && keyList) registration.current ??= registerForm({
         provider: 'openrouter', label: t('routing.settings.keyInput', { service: name }),
-        storage: keyList.storage ?? data.storage, focusKey: 'regin:openrouter',
+        storage: keyList.storage ?? data.storage, openPage: source.openPage, focusKey: 'regin:openrouter',
         onCancel: () => { setRegistering(false); setFocus('sel:openrouter'); },
         onSubmit: async (value: string) => {
           try {

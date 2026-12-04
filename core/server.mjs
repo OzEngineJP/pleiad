@@ -2331,7 +2331,7 @@ async function delegationRoutingState(bot = null) {
     key: await keyChoiceInfo(JUDGE_USE),
     // 中継が credit_exhausted を返した月の状態（{ resetAt } か null。仮想のキー plus の判定を止めている間だけ値がある）
     limit: credit,
-    storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}) } : null,
+    storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}), ...(storage.cause ? { cause: storage.cause } : {}) } : null,
     warnings: settingsWarnings({ settings, usage }), candidates, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
 }
 /**

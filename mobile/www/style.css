@@ -72,6 +72,7 @@ textarea:focus { outline: 2px solid var(--lineb); outline-offset: 0; }
 .code { font: 600 32px var(--font); letter-spacing: .08em; text-align: center; margin: 12px 0 6px; font-variant-numeric: tabular-nums; min-height: 1.2em; }
 .error { color: var(--ink-mark); margin: 12px 4px 0; font-size: 14px; }
 .foot { margin-top: auto; padding: 16px 4px 0; font-size: 13px; }
+.foot.warn { color: var(--ink-strong); font-weight: 600; }
 .legal { padding: 0 4px; font-size: 13px; }
 .legal a { display: inline-block; padding: 12px 0; }
 

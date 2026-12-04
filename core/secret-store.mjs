@@ -50,7 +50,7 @@ export async function withFileLock(lockPath, fn, { timeoutMs = 5000, staleMs = 3
 
 /** 暗号化できないときの置き方。値はそのまま（ファイル権限 0600 だけで守る） */
 export const plainCipher = {
-  async status() { return { encrypted: false, backend: 'none', reason: t('secrets.plainReason') }; },
+  async status() { return { encrypted: false, backend: 'none', cause: 'noElectron', reason: t('secrets.plainReason') }; },
   async encrypt() { throw new Error('encryption unavailable'); },
   async decrypt() { throw new Error('encryption unavailable'); },
 };
@@ -77,7 +77,7 @@ export function parentPortCipher(port, { timeoutMs = 10000, connectWaitMs = 5 * 
   const available = new Set(); // onAvailable の待ち手
   let missed = false;          // 答えを得られずに失敗を返した。次に答えが届いたら待ち手に知らせる
   const pendingError = () => Object.assign(new Error(t('secrets.noResponse')), { code: 'SECRET_LOCKED', pending: true });
-  const toState = s => ({ encrypted: Boolean(s?.available), backend: s?.backend ?? 'unknown', ...(s?.available ? {} : { reason: s?.reason }) });
+  const toState = s => ({ encrypted: Boolean(s?.available), backend: s?.backend ?? 'unknown', ...(s?.available ? {} : { reason: s?.reason, ...(s?.cause ? { cause: s.cause } : {}) }) });
   const recovered = () => {
     if (!missed) return;
     missed = false;
@@ -240,11 +240,11 @@ export function createSecretStore({ file, cipher = plainCipher }) {
       // main が答えを返せない間（キーチェーンの確認を待っているなど）は、その理由を出す。可否が分からないので encrypted は false
       const state = await cipher.status().catch(e => {
         if (!e?.pending) throw e;
-        return { encrypted: false, backend: 'unknown', reason: e.message, pending: true };
+        return { encrypted: false, backend: 'unknown', cause: 'pending', reason: e.message, pending: true };
       });
       const data = await readFile().catch(() => ({ entries: {} }));
       const plain = Object.values(data.entries).filter(e => e?.enc === 'plain').length;
-      return { encrypted: state.encrypted, backend: state.backend, ...(state.reason ? { reason: state.reason } : {}), ...(state.pending ? { pending: true } : {}), file, plainEntries: plain };
+      return { encrypted: state.encrypted, backend: state.backend, ...(state.reason ? { reason: state.reason } : {}), ...(state.cause ? { cause: state.cause } : {}), ...(state.pending ? { pending: true } : {}), file, plainEntries: plain };
     },
     async get(key) {
       await queue.catch(() => {});

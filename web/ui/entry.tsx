@@ -555,6 +555,7 @@ export { createUpdateSettings } from './data/update-settings.mjs';
 export { createAutoCompactionSettings } from './data/auto-compaction-settings.mjs';
 export { createMemoryPageOperations } from './data/memory-page-settings.mjs';
 export { createDelegationPageOperations } from './data/delegation-page-settings.mjs';
+export { createSecretStorageWatch } from './data/secret-storage-watch.mjs';
 /** 入口の画面（Plus のブラウザー版でログインしていない人に出す）を body の上に重ねる。根はここで作る（frame/PlusEntrance.tsx） */
 export const mountPlusEntrance = ({ translate }: { translate: Translate }) => mountEntrance({ translate, createRoot });
 

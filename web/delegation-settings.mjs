@@ -291,7 +291,7 @@ export function setupDelegationSettings({ cmd, request = cmd, routingOperations,
       sel.element.addEventListener('click', e => e.stopPropagation());
       rows.push(orRow);
       if (registering && keyList) {
-        rows.push(registerForm({ provider: SERVICE, label: t('routing.settings.keyInput', { service: name }), storage: keyList.storage ?? data.storage, focusKey: `regin:${SERVICE}`,
+        rows.push(registerForm({ provider: SERVICE, label: t('routing.settings.keyInput', { service: name }), storage: keyList.storage ?? data.storage, openPage, focusKey: `regin:${SERVICE}`,
           onSubmit: value => registerKey(value), onCancel: () => { registering = false; paintKeys(); keys.querySelector(`[data-fk="sel:${SERVICE}"]`)?.focus(); } }));
       }
     }

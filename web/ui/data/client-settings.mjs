@@ -2,7 +2,7 @@ import { setupOnboarding } from '../../onboarding.mjs';
 import { folderBrowser } from '../../composer-controls.mjs';
 import { t } from '../../i18n.mjs';
 import { setupNoAgent } from '../../no-agent.mjs';
-import { createNoAgentPresentation, createSettingsConnection, createDeviceSettings, createAutoCompactionSettings, createMemoryPageOperations, createUpdateSettings, createUpdateNoticesPresentation, createBrowserSettings, createInputSettings, createNotificationSettings, createDelegationPageOperations, createRoutingCandidateUsage, registerDesktopSettings } from '../../generated/react.mjs';
+import { createNoAgentPresentation, createSettingsConnection, createDeviceSettings, createAutoCompactionSettings, createMemoryPageOperations, createUpdateSettings, createUpdateNoticesPresentation, createBrowserSettings, createInputSettings, createNotificationSettings, createDelegationPageOperations, createRoutingCandidateUsage, createSecretStorageWatch, registerDesktopSettings } from '../../generated/react.mjs';
 import { listKind } from '../../agent-usable.mjs';
 import { createRecheck } from '../../agent-recheck.mjs';
 import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs';
@@ -236,6 +236,7 @@ export function createClientSettings(dependencies) {
     notifySettings = createNotificationSettings(settingsConnection, pc => { dependencies.notifyPc = pc; });
     // 設定 › API キー。使っている所のリンクは、接続先は設定 › エージェント設定の接続先の面、通話・委譲はそのページへ
     apiKeysSettings = { request: requestHost, subscribe: settingsConnection.subscribe,
+      storage: createSecretStorageWatch({ request: requestHost, subscribe: transport.subscribe }),
       openEndpoints: openAgentConns, recentFolders: () => cwdOptions().map((o) => o.value) };
     contextSettings = {
       request: requestHost, subscribe: settingsConnection.subscribe, showMenu,
