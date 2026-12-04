@@ -519,7 +519,9 @@
       "load_skill": "選んだ Skill に従う前に読み込む。スクリプトや参照はその Skill のディレクトリから見た相対パスで解決する。Skill は追加のツール権限を与えない。この会話で渡し済みの本文は、ファイルが変わっていなければ繰り返さない。全文が必要なら full: true を渡す。",
       "instructions_for_path": "子孫のディレクトリで作業する前、またはパス指定の rule に当たるファイルを扱う前に、そこに適用される AGENTS.md / CLAUDE.md / .claude/rules の指示を取得する。id にはファイル（推奨）かディレクトリの絶対パスを渡す。この会話で渡し済みの本文は、ファイルが変わっていなければ繰り返さない。全文が必要なら full: true を渡す。",
       "mcp_resources": "接続中の MCP サーバーのリソースを一覧にする、または読む。uri を省くと一覧、一覧にある URI を渡すとその中身を読む。",
-      "mcp_prompts": "再利用できる MCP のプロンプトを一覧にする、または取得する。name を省くと一覧、一覧にある name と任意の文字列の arguments を渡すと取得する。"
+      "mcp_prompts": "再利用できる MCP のプロンプトを一覧にする、または取得する。name を省くと一覧、一覧にある name と任意の文字列の arguments を渡すと取得する。",
+      "mcp_search": "外部 MCP のツールを名前・サーバー・説明で検索し、入力スキーマ（inputSchema）を返す。省略すると対象サーバーと一覧の概要を返す。",
+      "mcp_call": "mcp_search で見つけた外部 MCP のツールを実行する。tool（m_...）または server と name、および arguments を渡す。"
     },
     "prompt": {
       "descendants": "子孫のディレクトリにあるファイルを読む・編集する前に、その絶対パスで ply_context の instructions_for_path ツールを呼ぶこと。返された指示は、示された適用範囲の中でだけ適用する。",
@@ -527,6 +529,7 @@
       "scopedLine": "- {{paths}}（{{base}} から見た相対パス）",
       "skills": "使える Skills（Skill に従う前に、ply_context の load_skill を id を付けて呼ぶ。関係するときだけ読み込む）:\n{{catalog}}",
       "externalMcp": "Pleiad に登録した外部 MCP のツールは ply_context の一覧に m_ で始まる名前で出ます。説明の先頭の [サーバー名 / ツール名] が元の名前です。",
+      "externalMcpDeferred": "外部 MCP のツールが上限を超えるため、{{deferred}} 件は一覧に出していません（対象サーバー: {{servers}}）。一覧に無い外部 MCP のツールは ply_context の mcp_search で名前・サーバー・説明から探し（入力スキーマも返ります）、mcp_call で実行してください。",
       "skillLine": "- {{name}}: {{description}}（id: {{id}}、ディレクトリ: {{dir}}）",
       "none": "（なし）"
     },
@@ -539,7 +542,11 @@
       "unknownTool": "不明なコンテキストのツールです",
       "callFailed": "コンテキストの読み込みまたは MCP 呼び出しに失敗しました。設定・ファイルの変更と接続先を確認してください。",
       "mcpDeclined": "MCP のツール呼び出しは断られました。",
-      "mcpRestarted": "この MCP サーバーは Pleiad の更新で起こし直したので、前の呼び出しで作った状態は残っていません。"
+      "mcpRestarted": "この MCP サーバーは Pleiad の更新で起こし直したので、前の呼び出しで作った状態は残っていません。",
+      "invalidSearchArgs": "mcp_search の引数が不正です。query（文字列）・server（文字列）・limit（1〜25 の整数）だけを指定できます。",
+      "invalidCallArgs": "mcp_call の引数が不正です。tool（m_...）または server と name、および任意の arguments（オブジェクト）を指定してください。",
+      "ambiguousMcpTool": "同名の外部 MCP ツール「{{name}}」が複数のサーバーにあります（{{servers}}）。server または mcp_search の tool（m_...）を指定してください。",
+      "unknownMcpTool": "外部 MCP ツール「{{tool}}」が見つかりません。mcp_search で利用可能なツールを確認してください。"
     }
   },
   "relay": {

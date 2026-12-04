@@ -567,6 +567,8 @@ const SUITES = [
   './unit/context-lazy.mjs',
   // 外部 MCP の中継の本文の上限: 読む間だけ効き、長い起動・ツールの答えを切らない
   './unit/context-bridge-timeouts.mjs',
+  // 外部 MCP のツール宣言予算・優先度選択・汎用ツール（mcp_search・mcp_call）
+  './unit/context-mcp-overflow.mjs',
   // 保持役の MCP の口（core/context-mcp-held.mjs）の閉じ方: 止める・記録を捨てる・手を離す
   './unit/context-mcp-held.mjs',
   // 起動で拾った MCP の子を、付けてから止める（本物の保持役と使い捨ての子。付けずに kill すると保持役が捨てて残り続けた）

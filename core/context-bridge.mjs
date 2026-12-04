@@ -11,6 +11,7 @@ import { bootEnv } from './boot-env.mjs';
 import { dataDirFromEnv } from './paths.cjs';
 import { holderSource } from './adopt.mjs';
 import { startHeldMcp, readHeldMcpChildren, initOfLabel, heldMcpPlan, holderRelink, HeldMcpTransport } from './context-mcp-held.mjs';
+import { planExternalTools, genericMcpTools, overflowGuideText, searchExternalTools, resolveGenericCall } from './context-mcp-tools.mjs';
 
 export const CONTEXT_MCP_PATH = '/mcp/context';
 const CONNECT_CONCURRENCY = 8;
@@ -162,7 +163,7 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
 /**
  * 外部 MCP の口。stdio の MCP を保持役の子として起こし、サーバーを起こし直しても付け直す。
  */
-export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, dataDir = null, appVersion = '', log = () => {}, bodyIdleMs = BODY_IDLE_MS } = {}) {
+export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, dataDir = null, appVersion = '', log = () => {}, bodyIdleMs = BODY_IDLE_MS, directToolBudget = null } = {}) {
   const holderDataDir = dataDir ?? dataDirFromEnv();
   const bindings = new Map();
   const opening = new Set();
@@ -250,6 +251,8 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     binding.dirty = false;
     binding.tools = [...binding.helpers.tools];
     binding.calls.clear(); binding.entries.clear();
+    const candidates = [];
+    let serverOrder = 0;
     for (const item of binding.runtime.servers) {
       const lease = binding.leases.get(item.id);
       if (!lease) continue;
@@ -264,16 +267,33 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
         continue;
       }
       const { caps } = result;
+      let toolOrder = 0;
       for (const tool of result.tools) {
         const name = `m_${hash([item.id, tool.name]).slice(0,24)}`;
-        binding.tools.push({ ...tool, name, description: `[${item.name} / ${tool.name}] ${tool.description ?? ''}` });
-        binding.calls.set(name, lazy ? { lazy: true, entry, item, name: tool.name, tool, lease } : { client: result.client, name: tool.name, item, entry, tool });
+        const declaration = { ...tool, name, description: `[${item.name} / ${tool.name}] ${tool.description ?? ''}` };
+        binding.calls.set(name, lazy
+          ? { lazy: true, entry, item, name: tool.name, tool, lease, serverOrder, toolOrder, direct: false }
+          : { client: result.client, name: tool.name, item, entry, tool, serverOrder, toolOrder, direct: false });
+        candidates.push({ key: name, serverId: item.id, serverName: item.name, serverOrder, toolOrder, tool, declaration });
+        toolOrder++;
       }
+      serverOrder++;
       row.status = lazy ? 'standby' : 'connected'; row.tools = result.tools.length; delete row.reason; delete row.reasonCode;
       row.capabilities = Object.keys(caps ?? {});
       const failures = binding.metadataFailures.get(item.id);
       if (failures?.size) { row.status = 'failed'; row.reason = [...failures.values()].join('\n'); }
       binding.entries.set(item.id, { item, caps, lease });
+    }
+    const plan = planExternalTools(candidates, directToolBudget);
+    for (const key of plan.directKeys) {
+      const callEntry = binding.calls.get(key);
+      if (callEntry) callEntry.direct = true;
+    }
+    binding.tools.push(...plan.direct);
+    binding.deferred = { count: plan.deferredCount, servers: plan.deferredServers };
+    binding.overflowGuide = overflowGuideText(binding.runtime.locale, binding.deferred);
+    if (plan.deferredCount > 0) {
+      binding.tools.push(...genericMcpTools(binding.runtime.locale));
     }
     if (binding.entries.size) {
       binding.tools.push({ name: 'mcp_resources', description: agentT(binding.runtime.locale, 'context.tools.mcp_resources'), inputSchema: { type:'object',properties:{uri:{type:'string'}},additionalProperties:false } });
@@ -417,7 +437,11 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
         }
         if (touched && !binding.closed) await changed();
       };
-      return { owners: runtime.owners, mcp: runtime.mcp ?? { named: false, suppress: [] }, docs: runtime.docs ?? null, prompt: helpers.prompt, sections: helpers.sections, locale: runtime.locale, url: `${origin}${CONTEXT_MCP_PATH}`, headers: { Authorization: `Bearer ${token}` }, shape, held: heldIds, close, markUnstopped };
+      const promptText = binding.overflowGuide ? [helpers.prompt, binding.overflowGuide].filter(Boolean).join('\n\n') : helpers.prompt;
+      const sections = binding.overflowGuide
+        ? { ...helpers.sections, guide: [helpers.sections.guide, binding.overflowGuide].filter(Boolean).join('\n\n') }
+        : helpers.sections;
+      return { owners: runtime.owners, mcp: runtime.mcp ?? { named: false, suppress: [] }, docs: runtime.docs ?? null, prompt: promptText, sections, locale: runtime.locale, url: `${origin}${CONTEXT_MCP_PATH}`, headers: { Authorization: `Bearer ${token}` }, shape, held: heldIds, close, markUnstopped };
     } catch (e) { binding.discard = true; await close(); throw e; }
     finally { opening.delete(binding); }
   }
@@ -548,9 +572,12 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     const reply = result => json(200, { jsonrpc: '2.0', id: m.id, result });
     const error = message => json(200, { jsonrpc: '2.0', id: m.id, error: { code: -32602, message } });
     if (!b.isActive() || b.closed) return error('Turn ended');
-    if (m.method === 'initialize') return reply({ protocolVersion: ['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18', capabilities: { tools: {}, resources: {}, prompts: {} }, serverInfo: { name: 'Pleiad Context', version: '1.0.0' }, ...(b.helpers.externalMcp ? { instructions: b.helpers.externalMcp } : {}) });
+    if (m.method === 'initialize') {
+      const instructions = [b.helpers.externalMcp, b.overflowGuide].filter(Boolean).join('\n');
+      return reply({ protocolVersion: ['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18', capabilities: { tools: {}, resources: {}, prompts: {} }, serverInfo: { name: 'Pleiad Context', version: '1.0.0' }, ...(instructions ? { instructions } : {}) });
+    }
     if (m.method === 'ping') return reply({});
-    if (m.method === 'ply/bootstrap') return reply({ prompt: b.helpers.prompt });
+    if (m.method === 'ply/bootstrap') return reply({ prompt: b.overflowGuide ? [b.helpers.prompt, b.overflowGuide].filter(Boolean).join('\n\n') : b.helpers.prompt });
     if (m.method === 'tools/list') return reply({ tools: b.tools });
     if (['resources/list','resources/read','prompts/list','prompts/get'].includes(m.method)) {
       const request = { method: m.method, tool: null, phase: 'metadata' };
@@ -558,16 +585,39 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       catch (e) { return error(failureMessage(b, request, e, metadataFallback(b, request))); }
     }
     if (m.method !== 'tools/call') return error('Method not supported');
-    const call = b.calls.get(m.params?.name);
-    if (!b.tools.some(t => t.name === m.params?.name)) return error('Unknown tool');
-    const request = { method: m.method, tool: m.params.name, ...(call && { server: call.item.name }), phase: 'authorize' };
+    const toolName = m.params?.name;
+    if (!b.tools.some(t => t.name === toolName)) return error('Unknown tool');
+    const directCall = b.calls.get(toolName);
+    const isGenericSearch = toolName === 'mcp_search';
+    const isGenericCall = toolName === 'mcp_call';
+    const request = { method: m.method, tool: toolName, ...(directCall && { server: directCall.item.name }), phase: isGenericCall ? 'resolve' : 'authorize' };
     const work = (async () => {
       try {
-        if (call && !await b.authorize(call.item.name, call.name, m.params.arguments ?? {})) return { isError: true, content: [{type:'text',text:agentT(b.runtime.locale, 'context.errors.mcpDeclined')}] };
+        if (isGenericSearch) {
+          request.phase = 'search';
+          const found = searchExternalTools(b.calls, m.params.arguments ?? {}, b.runtime.locale);
+          return { content: [{ type: 'text', text: JSON.stringify(found) }] };
+        }
+        let call = directCall;
+        let callArgs = m.params.arguments ?? {};
+        if (isGenericCall) {
+          const resolved = resolveGenericCall(b.calls, m.params.arguments, b.runtime.locale);
+          call = resolved.call;
+          callArgs = resolved.toolArgs;
+          request.tool = resolved.key;
+          request.server = call.item.name;
+          request.via = 'mcp_call';
+          request.phase = 'authorize';
+        }
+        if (call && !await b.authorize(call.item.name, call.name, callArgs)) return { isError: true, content: [{type:'text',text:agentT(b.runtime.locale, 'context.errors.mcpDeclined')}] };
         if (b.closed || !b.isActive()) throw new Error('Turn ended');
-        const isMetadata=['mcp_resources','mcp_prompts'].includes(m.params.name);
+        const isMetadata = ['mcp_resources', 'mcp_prompts'].includes(toolName);
         request.phase = isMetadata ? 'metadata' : 'call';
-        const result = call ? await callExternal(b, call, m.params.arguments ?? {}, request) : isMetadata ? {content:[{type:'text',text:JSON.stringify(await metadata(b, request, m.params.name==='mcp_resources'?'resources':'prompts',m.params.arguments))}]} : await b.helpers.call(m.params.name, m.params.arguments);
+        const result = call
+          ? await callExternal(b, call, callArgs, request)
+          : isMetadata
+            ? { content: [{ type: 'text', text: JSON.stringify(await metadata(b, request, toolName === 'mcp_resources' ? 'resources' : 'prompts', m.params.arguments)) }] }
+            : await b.helpers.call(toolName, m.params.arguments);
         request.phase = 'report';
         if (call) { const row = b.runtime.report.entries.find(e => e.id === call.item.id); row.calls = (row.calls ?? 0) + 1; }
         await b.changed();

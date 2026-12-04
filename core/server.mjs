@@ -115,6 +115,7 @@ import { createMcpWas } from './context-mcp-was.mjs';
 import { DocTouchError, applyDocTouch, buildDocMatrix, docScanPlan } from './context-doc-matrix.mjs';
 import { DOC_AGENT_IDS } from './backends/context-capabilities.mjs';
 import { createContextBridge, CONTEXT_MCP_PATH, connectServer } from './context-bridge.mjs';
+import { isContextGenericCall } from './context-mcp-tools.mjs';
 import { createMcpLedger } from './mcp-ledger.mjs';
 import { noteMcpContact, watchMcpContacts } from './mcp-contact.mjs';
 import { createContextSession } from './context-session.mjs';
@@ -8410,7 +8411,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       toolUseID,
       title,
       conversationTitle,
-      canAlways: Boolean(canAlways),
+      canAlways: Boolean(canAlways) && !isContextGenericCall(toolName, input),
       ...(browserSite ? { browserSite } : {}),
       ...(computerApp ? { computerApp } : {}),
       ...(settingChange ? { settingChange } : {}),
