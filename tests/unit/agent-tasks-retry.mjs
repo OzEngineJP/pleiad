@@ -16,7 +16,7 @@ export default async function(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-retry-'));
   const NOW = Date.parse('2026-10-18T11:00:00Z');
   let clock = NOW, retry = null, release, runs = 0;
-  let outcome = { outcome: 'ok', text: 'done' };
+  let outcome = { outcome: 'ok', text: 'done' }, retryOutcome = 'ok';
   const notices = [];
   const gate = createUpdateGate(), prompts = [];
   const receiptDir = path.join(dir, 'desktop-lifecycle'), requestId = randomUUID(), version = '1.0.0';
@@ -34,7 +34,7 @@ export default async function(t) {
       return outcome;
     },
     deliver: async () => 'ok',
-    retrying: () => retry, deliverRetry: async (task, rt) => { notices.push({ taskId: task.taskId, since: rt.since, limit: rt.limit }); return 'ok'; },
+    retrying: () => retry, deliverRetry: async (task, rt) => { notices.push({ taskId: task.taskId, since: rt.since, limit: rt.limit, result: retryOutcome }); return retryOutcome; },
     canStart: () => !gate.locked, resumeQueued,
   });
   let manager = await open();
@@ -89,6 +89,24 @@ export default async function(t) {
     await tick();
     await until(() => notices.length === 2);
     t.ok('次の時刻が分からない待ちも waiting で、新しい回として知らせる', (await status(task.taskId)).status === 'waiting' && notices[1].since === clock);
+
+    // 60 秒の境目は告げられた待ちの長さで決まる（59.999 秒は数えず、60 秒は数える）。依頼元が忙しくて渡せなかった知らせは、空いたときに送り直し、渡れたら 1 回で止まる
+    clock += 1_000;
+    retry = { attempt: 1, next: clock + 59_999, message: 'Provider is overloaded', reason: null, limit: false, since: clock, seenAt: clock };
+    await tick(); await tick();
+    s = await status(task.taskId);
+    t.ok('次まで 59.999 秒の待ちは数えない（running・知らせない）', s.status === 'running' && notices.length === 2, JSON.stringify({ s, notices }));
+    clock += 1_000;
+    retryOutcome = 'requeue';
+    retry = { attempt: 1, next: clock + 60_000, message: 'Provider is overloaded', reason: null, limit: false, since: clock, seenAt: clock };
+    await until(() => notices.length >= 4);
+    t.ok('次まで 60 秒の待ちは数え、渡れない（requeue）間は空くたびに送り直す', (await status(task.taskId)).status === 'waiting'
+      && notices.slice(2).every(n => n.since === clock), JSON.stringify(notices));
+    retryOutcome = 'ok';
+    await until(() => notices.at(-1).result === 'ok');
+    const delivered = notices.length;
+    await tick(); await tick(); await sleep(600);
+    t.ok('渡れたら同じ待ちの回は二重に知らせない', notices.length === delivered, JSON.stringify(notices));
 
     // 上限で止まった: failed のまま limit を残す
     retry = null;

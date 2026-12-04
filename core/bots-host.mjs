@@ -33,6 +33,7 @@
 //     onPermission(card, phase): void                … askPermission（phase: 'open' | 'settled'）。dispatch（作業中の印）と routines（承認待ちの期限・イベントのトリガ「あなた待ち」）の両方へ
 //     onSessionDone(sessionId, outcome): void        … 完了通知が落ち着いたとき（イベントのトリガ）
 //     onCompacted(sessionId): void                   … 圧縮の完了
+//     onFree(sessionId?): void                       … 会話が空いた・送信待ちが落ち着いた・更新のリースが解けた（sessionId を省くと全体）。bot の配りが、始められない理由が解けるのを待つ（時間では配り直さない）
 //     handleHttp(req, res): Promise<boolean>         … 認証の前。自分の要求（/hooks/）なら応答して true
 //     start(): Promise<void>・stop(): void・close(): Promise<void>（stop と DB の接続の解放）
 //
@@ -285,6 +286,7 @@ export function createBotHost(deps) {
     onPermission: guard('onPermission', (card, phase) => { dispatch.onPermission(card, phase); routines.onPermission(card, phase); }),
     onSessionDone: guard('onSessionDone', (sessionId, outcome) => routines.onSessionDone(sessionId, outcome)),
     onCompacted: guard('onCompacted', (sessionId) => dispatch.onCompacted(sessionId)),
+    onFree: guard('onFree', (sessionId) => dispatch.onFree(sessionId)),
     handleHttp: guard('handleHttp', (req, res) => webhook.handle(req, res), false),
     async start() {
       await guard('enablement', () => enablement.load())();

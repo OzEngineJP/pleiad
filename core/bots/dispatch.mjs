@@ -22,6 +22,7 @@
 //   onTurnEnd(turn, { outcome, interrupted, requeued }): Promise<void>   … ターンの投稿を確定し、返事の @ で次の bot を起こし、たまった出来事をまとめて渡す
 //   onPermission(card, phase): void                                 … 承認待ちの開始・決着（phase: 'open' | 'settled'）
 //   onCompacted(sessionId): Promise<void>                           … 圧縮が終わった → snapshotDue = true・delivered = []
+//   onFree(sessionId?): void                                        … 始められなかった理由（会話が塞がっていた・更新のリース）が解けた。持っていた配りを始める（時間・回数では配り直さない）。sessionId を省くと、持っているすべて
 //   currentSessionOf(sessionId): Promise<string>                    … 置き換えられた会話（sidecar `bot` の supersededBy）の、鎖の末尾（今の会話）。置き換えられていなければ自分（#261）
 //   supersededThread(sessionId): Promise<{ channelId, threadId, current } | null>   … 置き換えられた会話なら、置き換えられたスレッドとスレッドの今の会話。そうでなければ null。明示の channels.post が、そのスレッドへの書き込みを断るのに使う（#261。判定は turnExtras・restoreTurn と同じ supersededState）
 //
@@ -117,11 +118,8 @@ export function progressBody(rec) {
   }
   return '';
 }
-const RETRY_MS = 3000;
 /** 起こさずに次のターンへ回すリアクションの、会話ごとの上限（古いものから捨てる） */
 export const QUIET_REACTIONS = 20;
-/** 始められなかったターンの後に、たまった出来事を配り直す回数（失敗が続くなら止める。次の @ でまとめて渡る） */
-const START_RETRIES = 3;
 /** チャンネルの「ここでの決まり」を bot へ渡す長さの上限（字）。保存の上限（LIMITS.memo = 4000）より短く、超えたぶんは channels.get で読ませる */
 const MEMO_PROMPT_CHARS = 2000;
 const PRESENT_MAX = 8;
@@ -147,17 +145,17 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const addInbox = inbox.add;
   inbox.add = args => bots.withActivity ? bots.withActivity(args.botId, () => addInbox(args)) : addInbox(args);
   const active = new Map();        // sessionId → ターンの記録（begin から onTurnEnd まで）
+  let freed = 0;                   // 解けた出来事（onFree）の通し番号。配りを試している間に解けたものを取りこぼさない（hold）
   const updateDeferred = new Set(); // 更新のリースで開始を見送った会話
   const starting = new Map();      // sessionId → 自分が始めたターンのうち、まだ turnExtras に届いていないもの
   const liveSteers = new Map();    // 途中送信の item id → 「渡った」合図を待っているもの
   const pumps = new Map();         // sessionId → 配る処理の直列化
-  const retries = new Map();       // sessionId → 忙しいときの再試行のタイマー
+  const blocked = new Set();       // 始められない理由（会話が塞がっている・更新のリース）が解けるのを待つ会話。onFree で配る
   const sidecarChains = new Map(); // sessionId → sidecar `bot` の書き換えの直列化
   const threadChains = new Map();  // threadKey → スレッドの状態の書き換えの直列化
   const threadStates = new Map();  // threadKey → 最後に書いた ThreadState.state と live の印
   const creating = new Map();      // threadKey/botId → スレッドの会話を作っている最中
   const choosingCwd = new Map();   // threadKey → 同じスレッドの最初の問い合わせ
-  const startFailures = new Map(); // sessionId → 始められなかった回数（配り直しの上限用。始まったら消す）
   const stoppedKeys = new Set();   // 止めたスレッド（canStart の同期の判定用。人が書いたら外す）
   const failedKeys = new Set();    // 最後のターンが失敗で終わったスレッド
   const followers = new Map();     // sessionId → その会話のターンが終わったら、ほかの bot に聞かせる処理（@ の無い人の投稿）
@@ -912,19 +910,34 @@ ${text}`;
     return run;
   }
 
-  function retryLater(sessionId) {
-    if (closed || retries.has(sessionId)) return;
-    const timer = setTimeout(() => { retries.delete(sessionId); pump(sessionId); }, RETRY_MS);
-    timer.unref?.();
-    retries.set(sessionId, timer);
+  /**
+   * 始められない理由（会話が塞がっている・更新のリース）が解けるまで、この会話の配りを持っておく。時間や回数では配り直さない。
+   * 解けた出来事（onFree）で 1 回配る。seen は配りを試し始めたときの freed。試している間に解けていたら、持たずにすぐ配り直す
+   */
+  function hold(sessionId, seen) {
+    if (closed) return;
+    if (seen !== freed) { void pump(sessionId); return; }
+    blocked.add(sessionId);
   }
 
-  function deferForUpdate(sessionId) {
+  function deferForUpdate(sessionId, seen) {
     updateDeferred.add(sessionId);
-    retryLater(sessionId);
+    hold(sessionId, seen);
+  }
+
+  /**
+   * 会話が空いた・更新のリースが解けた・送信待ちが落ち着いたなどの出来事（core/server.mjs が呼ぶ）。
+   * 持っていた会話の配りを始める。sessionId を省くと、持っているすべて（更新のリースが解けたとき）
+   */
+  function onFree(sessionId) {
+    if (closed) return;
+    freed++;
+    if (sessionId === undefined) { for (const id of [...blocked]) { blocked.delete(id); void pump(id); } return; }
+    if (blocked.delete(sessionId)) void pump(sessionId);
   }
 
   async function pumpOnce(sessionId) {
+    const seen = freed;
     if (closed || active.get(sessionId)?.ended || !await allowed()) return;
     const pending = await inbox.list({ sessionId, status: 'pending' });
     if (!pending.length) { updateDeferred.delete(sessionId); return; }
@@ -935,12 +948,12 @@ ${text}`;
     if (dropped.length) await inbox.remove(dropped.map((i) => i.id));
     // 起こさないリアクション（reaction.quiet）だけなら配らない。次に起きたときに一緒に渡す
     if (!live.some((i) => !i.reaction?.quiet)) { updateDeferred.delete(sessionId); return; }
-    if (host.updating?.()) { deferForUpdate(sessionId); return; }
+    if (host.updating?.()) { deferForUpdate(sessionId, seen); return; }
     const turn = rt()?.turns?.get(sessionId);
     // 自分の心拍から起きた出来事（inner）は途中送信しない。走っているターンが終わってから、新しいターンで渡す
     if (turn || starting.has(sessionId)) { const steerable = live.filter((i) => !i.inner && !i.notice); return steerable.length ? steerAll(sessionId, steerable, turn) : undefined; }
-    if (await host.noticeBlocked?.(sessionId)) { updateDeferred.delete(sessionId); retryLater(sessionId); return; }
-    return startTurn(sessionId, live);
+    if (await host.noticeBlocked?.(sessionId)) { updateDeferred.delete(sessionId); hold(sessionId, seen); return; }
+    return startTurn(sessionId, live, seen);
   }
 
   /** 走っているターンへ書き足す（Claude・Codex）。渡せなければ pending のまま、ターンの終わりにまとめて渡す（Antigravity・圧縮・人の送信待ち） */
@@ -1039,7 +1052,7 @@ ${text}`;
   }
 
   /** 新しいターンで渡す */
-  async function startTurn(sessionId, items) {
+  async function startTurn(sessionId, items, seen = freed) {
     if (!await allowed()) return;
     items = await discardAnsweredPulseHandoffs(items);
     if (!items.some((item) => !item.reaction?.quiet)) { updateDeferred.delete(sessionId); return; }
@@ -1058,10 +1071,10 @@ ${text}`;
     if (!built.triggers.length && !built.inner && !built.reactions && !built.notices) { updateDeferred.delete(sessionId); await inbox.remove(ids); return; }
     // 配達中の印を保存してから、サーバーがターンを確保するまで更新のリースを取らせない
     const release = host.reserveBotStart ? host.reserveBotStart() : () => {};
-    if (!release) { deferForUpdate(sessionId); return; }
+    if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
       await inbox.mark(ids, 'delivering');
-      starting.set(sessionId, { inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
+      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
       // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける
@@ -1083,14 +1096,14 @@ ${text}`;
       // ターンの記録ができた（turnExtras が受け取った）後に、始まらずに戻された（canInvoke・requeue）。終わりは onTurnEnd へ届かないので、ここで片付ける
       const rec = active.get(sessionId);
       if (result === 'requeue' && rec && !rec.ended && !rec.committed && rec.itemIds === ids) {
-        try { await abandon(rec, { requeue: true }); retryLater(sessionId); } catch (e) { log('could not clean up a requeued turn:', errText(e)); }
+        try { await abandon(rec, { requeue: true }); hold(sessionId, rec.seen); } catch (e) { log('could not clean up a requeued turn:', errText(e)); }
       }
       return;
     }
     starting.delete(sessionId);
     updateDeferred.delete(sessionId);
     try {
-      if (result === 'requeue') { await inbox.mark(ids, 'pending'); retryLater(sessionId); }
+      if (result === 'requeue') { await inbox.mark(ids, 'pending'); hold(sessionId, pre.seen); }
       else if (result === 'cancelled') await inbox.remove(ids);
       else {
         const reason = pre.error ?? (err ? errText(err) : agentT(locale(), 'ui:chat.sys.unknownReason'));
@@ -1103,12 +1116,9 @@ ${text}`;
           turn: { botId: pre.botId, sessionId, ...(await runOf(sessionId)) }, failure: oneLine(reason, 300), mentions: [], new: true }, botAuthor(pre.botId)).catch((e) => { log('could not write the failed reply:', errText(e)); return null; });
         if (!failed) await systemPost(pre.channelId, pre.threadId, agentT(locale(), 'channel.turn.failed', { error: reason }), undefined, pre.taint);
       }
-      // 始められない間にたまった出来事（途中送信できず pending のまま）を取り残さない。止めた・失敗が続くときは配り直さない（次の @ でまとめて渡る）
-      if (result !== 'requeue' && (await inbox.list({ sessionId, status: 'pending' })).length) {
-        const failures = result === 'cancelled' ? 0 : (startFailures.get(sessionId) ?? 0) + 1;
-        if (failures) startFailures.set(sessionId, failures);
-        if (failures <= START_RETRIES) retryLater(sessionId);
-      }
+      // 始められない間にたまった出来事（途中送信できず pending のまま）を取り残さない。始められなかった出来事は結果不明（unknown）にして送り直さないので、
+      // 配るのはたまった分だけ。失敗が続いても、回数で諦めずに（失敗のたびにその分が消えるので、新しい出来事が来ない限り続かない）
+      if (result !== 'requeue' && (await inbox.list({ sessionId, status: 'pending' })).length) void pump(sessionId);
     } catch (e) { log('could not clean up a turn that did not start:', errText(e)); }
     await refreshThread(pre.channelId, pre.threadId);
     // 始まらなかった（戻して後で始めるときを除く）: 返事を待たせていた聞こえた投稿は、待たずに届ける
@@ -1204,7 +1214,6 @@ ${text}`;
     const { superseded } = await supersededState(sessionId, sb, bot.id);
     const pre = starting.get(sessionId);
     if (pre) starting.delete(sessionId);
-    startFailures.delete(sessionId);
     // 前のターンの記録が残っている（始まらずに戻された・終わりが届かなかった）。作業中の印を外す
     const old = active.get(sessionId);
     if (old && !old.ended) await abandon(old);
@@ -1217,7 +1226,7 @@ ${text}`;
       // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す）
       inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
       suggestionRequest: pre?.suggestionRequest ?? null, superseded,
-      itemIds: pre?.itemIds ?? [], cursor: pre?.cursor ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
+      seen: pre?.seen, itemIds: pre?.itemIds ?? [], cursor: pre?.cursor ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
       // 宛先の投稿で起きたのでないターンは、見せるもの（文・提示・承認待ち）ができるまでターンの投稿（「…」）を作らない。黙って終えたら何も残らない。
       // 聞こえた投稿だけ・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
@@ -2054,8 +2063,7 @@ ${text}`;
     closed = true;
     for (const entry of creating.values()) entry.controller.abort();
     for (const rec of active.values()) clearTimeout(rec.timer);
-    for (const timer of retries.values()) clearTimeout(timer);
-    retries.clear();
+    blocked.clear();
     updateDeferred.clear();
     followers.clear();
     resting.stop();
@@ -2089,7 +2097,7 @@ ${text}`;
       if (sb?.kind !== 'routine' || sb.routineId !== routineId || sb.threadId !== threadId) return null;
       return { sessionId: pending.sessionId, channelId: pending.channelId, started: false };
     },
-    start, stop, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending,
+    start, stop, onFree, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending,
     /**
      * 会話の「今の会話」（#261）。置き換えられた会話（sidecar `bot` の supersededBy）は、鎖をたどった末尾の会話を返す。置き換えられていなければ sessionId 自身。
      * sessions.send と子の完了の知らせが、宛先の会話が置き換えられていたときに今の会話へ届けるのに使う。輪・消えた引き継ぎ先は、転送せずその手前で止める
