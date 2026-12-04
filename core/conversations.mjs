@@ -32,7 +32,7 @@ const indexSaved = new Map();   // 索引に最後に書けた JSON（id -> 文�
 const deletedNatives = new Map();
 let deletedTable = null;
 const isDeletedNative = (backend, nativeId) => Boolean(deletedNatives.get(backend)?.has(nativeId));
-const indexOf = ({ messages, presents, _dirty, ...meta }) => JSON.stringify(meta);
+const indexOf = ({ messages, presents, nativeTail, _dirty, ...meta }) => JSON.stringify(meta);
 const indexListeners = new Set();
 
 // The persisted index has the conversation metadata without loading its transcript.
@@ -74,6 +74,7 @@ async function loadSessionFile(id, record) {
     const data = JSON.parse(raw);
     record.messages = Array.isArray(data.messages) ? data.messages : [];
     if (Array.isArray(data.presents)) record.presents = data.presents;
+    if (data.nativeTail && typeof data.nativeTail === "object") record.nativeTail = data.nativeTail;
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
     record.messages = [];
@@ -126,6 +127,8 @@ async function save(additions = {}) {
         const payload = {
           messages: r.messages ?? [],
           ...(r.presents ? { presents: r.presents } : {}),
+          // 末尾から読むための控え（wrapBackend の noteTail）。本文と一緒に読み書きする
+          ...(r.nativeTail ? { nativeTail: r.nativeTail } : {}),
         };
         // 一意な一時ファイル＋一時的に開けないときだけ rename をやり直す（core/atomic-file.mjs）
         await writeAtomic(sessionFilePath(id), JSON.stringify(payload));
@@ -364,9 +367,62 @@ function executionMessageIds(record, backend) {
   return uuid => nativeUuid(uuid, backend, record.nativeId) ?? inherited?.get(uuid) ?? null;
 }
 
+// 中身が同じか（JSON にしたときに同じになるか。値が undefined の鍵は無いものとみなし、鍵の順は見ない）。
+// 会話を開くたびの読み直しで、変わっていない記録を保存の対象にしない（mergeMessages）
+function sameJson(a, b) {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameJson(a[i], b[i])) return false;
+    return true;
+  }
+  let keys = 0;
+  for (const key in a) {
+    if (a[key] === undefined) continue;
+    keys++;
+    if (!sameJson(a[key], b[key])) return false;
+  }
+  for (const key in b) if (b[key] !== undefined) keys--;
+  return keys === 0;
+}
+
+// 記録の行の写し（配列と素のオブジェクトは作り直し、文字列は共有する。文字列は変えられないので共有しても記録は変わらない）。
+// structuredClone はツールの結果の本文まで写すので、6.7 MB の記録で開くたびに 10 ms かかっていた。
+// 記録は JSON の形だが、それ以外のもの（Date など）が混じっていたら structuredClone で写す
+function copyRows(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(copyRows);
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return structuredClone(value);
+  const out = {};
+  for (const key of Object.keys(value)) {
+    // ツールの入力などに "__proto__" という鍵があっても、代入で原型を差し替えず自分の鍵として写す
+    if (key === "__proto__") Object.defineProperty(out, key, { value: copyRows(value[key]), enumerable: true, writable: true, configurable: true });
+    else out[key] = copyRows(value[key]);
+  }
+  return out;
+}
+
+// 同じ発言の候補（前から順の通し番号）のうち、まだ使っていない最初の番号。無ければ -1。used は増えるだけなので、各候補の先頭は戻らない
+function firstUnused(used, ...lists) {
+  let best = -1;
+  for (const list of lists) {
+    if (!list) continue;
+    while (list.next < list.rows.length && used.has(list.rows[list.next])) list.next++;
+    const index = list.rows[list.next];
+    if (index !== undefined && (best < 0 || index < best)) best = index;
+  }
+  return best;
+}
+function addRow(map, key, index) {
+  const list = map.get(key);
+  if (list) list.rows.push(index); else map.set(key, { rows: [index], next: 0 });
+}
+
 // Preserve messages the native engine has compacted away; refresh matching messages in place.
+// 記録が変わったときだけ保存の印（_dirty）を付ける。開くたびの読み直しで、同じ履歴を書き直さない
 export function mergeMessages(record, recent, backend) {
-  record._dirty = true;
   const segment = record.messages.slice(record.base);
   const fork = record.forkIds;
   const inherited = fork && fork.nativeId === record.nativeId ? fork.messages : null;
@@ -396,17 +452,35 @@ export function mergeMessages(record, recent, backend) {
     return { m, raw };
   });
   if (rows.some(({ m }) => m.positional)) {
-    record.messages = [...record.messages.slice(0, record.base), ...alignPositional(segment, rows.map(({ m }) => m))];
+    const aligned = alignPositional(segment, rows.map(({ m }) => m));
+    if (aligned.length === segment.length && aligned.every((m, i) => sameJson(m, segment[i]))) return;
+    record.messages = [...record.messages.slice(0, record.base), ...aligned];
+    record._dirty = true;
     return;
   }
+  // 同じ発言は、uuid が有れば uuid（読み直した行の元の uuid でも）、無ければ uuid の無い記録の行から役割と本文で探す。
+  // 前から順に、まだ使っていない最初の行に当てる。足した行・当てた行は以後の候補にしない
+  const byUuid = new Map(), byText = new Map();
+  segment.forEach((old, index) => {
+    addRow(byUuid, old.uuid, index);
+    if (old.uuid) return;
+    let texts = byText.get(old.role);
+    if (!texts) byText.set(old.role, texts = new Map());
+    addRow(texts, old.text, index);
+  });
   const used = new Set();
+  let changed = false;
   for (const { m, raw } of rows) {
-    const at = segment.findIndex((old, index) => !used.has(index) && (m.uuid ? old.uuid === m.uuid || old.uuid === raw.uuid :
-      !old.uuid && old.role === m.role && old.text === m.text));
-    if (at < 0) { segment.push(m); used.add(segment.length - 1); }
-    else { m.uuid = segment[at].uuid; segment[at] = m; used.add(at); }
+    const at = m.uuid ? firstUnused(used, byUuid.get(m.uuid), raw.uuid !== m.uuid ? byUuid.get(raw.uuid) : null)
+      : firstUnused(used, byText.get(m.role)?.get(m.text));
+    if (at < 0) { segment.push(m); used.add(segment.length - 1); changed = true; continue; }
+    used.add(at);
+    m.uuid = segment[at].uuid;
+    if (!sameJson(m, segment[at])) { segment[at] = m; changed = true; }
   }
+  if (!changed) return;
   record.messages = [...record.messages.slice(0, record.base), ...segment];
+  record._dirty = true;
 }
 
 // 引き継ぎの文を人が書いた原文に戻す。先頭のメモや `!` の結果が前に付いた行（ACP の行。人が書いた分を "\n\n" でつなぐ）も、末尾の引き継ぎの文だけを戻す
@@ -579,6 +653,7 @@ export async function switchBackend(id, source, target, { restart = false } = {}
   entry.messages = messages;
   entry.backend = target.id;
   entry.nativeId = null;
+  delete entry.nativeTail;
   entry.base = messages.length;
   // 試験的な機能「会話の区切りで、記録から組み立て直す」が入っていれば、次の送信の引き継ぎを記録から組み立てる印
   if (rebuildEnabled(await store.getPrefs())) entry.rebuild = { kind: 'switch', beforeTokens: meta.contextWindow?.usedTokens ?? null };
@@ -643,23 +718,84 @@ export function wrapBackend(native) {
     await store.setSessionData(id, "rewind", null, { durable: true }).catch(() => {});
     return null;
   };
+  // ---- 末尾だけを読む（native.readTail。Codex）
+  // 会話を開くたび・ターンの終わりに、記録に写してある分をネイティブから読み直さない。記録の最後の返答を起点に、その後ろだけを読んで重ねる
+  // （mergeMessages は、前の行が変わらなければ、後ろだけを重ねても全体を重ねたのと同じ結果になる）。
+  // 起点は前の読みで覚えた返答（nativeTail.last。item id とターンの id）。読んだ起点が記録の行と id・ターン・本文・時刻で合い、
+  // 後ろの行に記録の起点までの行と同じ id が無い（id を使い回す版でない）ときだけ使う。合わなければ全体を読み直す。
+  // 圧縮の境目は全体を読んだときの一覧を記録の本文に持ち（nativeTail.compactions。ネイティブの id のまま）、末尾の読みで見つかった分を足す
+  const tailAnchor = (r) => {
+    const rawOf = executionMessageIds(r, native.id);
+    const segment = r.messages.slice(r.base ?? 0);
+    let anchor = null;
+    for (let i = 0; i < segment.length; i++) {
+      const m = segment[i];
+      // 終わっていない行（走っている `!`・結果の無いツール）は読み直して終わった形に直す。その後ろの返答は起点にしない
+      if (m.running || m.toolCalls?.some(c => !c?.result)) break;
+      // 返答の行だけ（ツールだけの行・ターンの終わりの思考の行・システム側の行は、ネイティブの返答の id を持たない）
+      if (m.role !== "assistant" || m.kind || (m.toolCalls?.length && !m.textAfterTools)) continue;
+      const raw = rawOf(m.uuid);
+      if (raw && !raw.endsWith("-thinking")) anchor = { index: i, raw };
+    }
+    return { anchor, segment, rawOf };
+  };
+  const tailFits = ({ anchor, segment, rawOf }, last, read) => {
+    const row = segment[anchor.index];
+    if (read.from.id !== last.id || read.from.turn !== last.turn || read.from.text !== row.text || read.from.at !== row.at) return false;
+    const seen = new Set();
+    for (const m of segment.slice(0, anchor.index + 1)) {
+      if (m.uuid) seen.add(rawOf(m.uuid) ?? m.uuid);
+      for (const call of m.toolCalls ?? []) if (call?.id) seen.add(call.id);
+    }
+    return !read.messages.some(m => seen.has(m.uuid) || m.toolCalls?.some(call => call?.id && seen.has(call.id)));
+  };
+  // ネイティブの行を読む。返り値 { messages, from }。from が null なら全体を読んだ。tail: false は全体を読む（保留の巻き戻しの印があるとき）
+  const readNativeRows = async (r, { tail = true, timing } = {}) => {
+    if (!native.readTail) return { messages: await native.getMessages(r.nativeId, { fullResults: true, timing }), from: null };
+    const last = tail && r.nativeTail?.nativeId === r.nativeId ? r.nativeTail.last : null;
+    const plan = last ? tailAnchor(r) : null;
+    const usable = Boolean(plan?.anchor && plan.anchor.raw === last.id);
+    const read = await native.readTail(r.nativeId, { anchors: usable ? [last.id] : [], fullResults: true, timing });
+    if (!read.from || (usable && tailFits(plan, last, read))) return read;
+    return native.readTail(r.nativeId, { anchors: [], fullResults: true, timing });
+  };
+  // 読んだ後（重ねた後）に、次の読みの起点と圧縮の境目を覚える。変わったときだけ保存の印を付ける
+  const noteTail = (r, read) => {
+    if (!native.readTail || !read?.replies || !r.nativeId) return;
+    const kept = r.nativeTail?.nativeId === r.nativeId ? r.nativeTail : null;
+    let compactions = read.compactions ?? [];
+    if (read.from && kept) {
+      const byId = new Map(kept.compactions.map(c => [c.id, c]));
+      for (const c of compactions) byId.set(c.id, c);
+      compactions = [...byId.values()];
+    }
+    const { anchor } = tailAnchor(r);
+    const turn = anchor ? read.replies.findLast(([itemId]) => itemId === anchor.raw)?.[1] : null;
+    const next = { nativeId: r.nativeId, compactions, last: anchor && turn ? { id: anchor.raw, turn } : null };
+    if (sameJson(next, r.nativeTail)) return;
+    r.nativeTail = next;
+    r._dirty = true;
+  };
   wrapped.getMessages = async (id, options) => {
     const reading = performance.now();
     const r = await conversation(id);
     options?.timing?.('conversation.read', performance.now() - reading);
     if (!r) return applyRewindMark(nativeView(await native.getMessages(id, options)), await pendingMark(id, id));
     if (r.nativeId) {
-      const recent = applyRewindMark(await native.getMessages(r.nativeId, { fullResults: true, timing: options?.timing }), await pendingMark(id, r.nativeId));
+      const mark = await pendingMark(id, r.nativeId);
+      const read = await readNativeRows(r, { tail: !mark, timing: options?.timing });
+      const recent = applyRewindMark(read.messages, mark);
       if (recent.length) {
         const start = performance.now();
         mergeMessages(r, recent, native.id);
         options?.timing?.('conversation.merge', performance.now() - start);
       }
+      noteTail(r, read);
     }
     // 保存分には、見分けを足す前に保存したシステム側の行（圧縮の要約・コマンドの行・中断など）が生のまま残っている。
     // 読むたびに文面で見分ける（core/system-messages.mjs。kind の付いた発言は触らない）
     const preparing = performance.now();
-    const messages = classifySystemMessages(structuredClone(r.messages));
+    const messages = classifySystemMessages(copyRows(r.messages));
     if (!options?.fullResults) for (const m of messages) for (const call of m.toolCalls ?? []) {
       if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated"));
     }
@@ -684,7 +820,9 @@ export function wrapBackend(native) {
     if (r.backend !== native.id) throw new Error(t('conversations.backendMismatch'));
     if (!r.nativeId) return [];
     const messageIds = new Set(r.messages.slice(r.base).map(m => m.uuid));
-    return (await native.getCompactions(r.nativeId)).map(entry => {
+    // 末尾から読むバックエンドは、直前の読み（getMessages）が覚えた一覧を使う（全体を読み直さない）
+    const kept = native.readTail && r.nativeTail?.nativeId === r.nativeId ? structuredClone(r.nativeTail.compactions) : null;
+    return (kept ?? await native.getCompactions(r.nativeId)).map(entry => {
       const boundary = { ...entry };
       for (const key of ['beforeMessageId', 'afterMessageId']) {
         if (!boundary[key]) continue;
@@ -944,6 +1082,8 @@ export function wrapBackend(native) {
       if (existing) {
         existing.messages = existing.messages.slice(0, existing.messages.findIndex(m => m.uuid === beforeMessageId));
         existing.presents = keptCopied;
+        // 末尾読みの起点と圧縮の境目は、切った後ろを指しうる。次の読みは全体を読み直して覚え直す
+        delete existing.nativeTail;
         if (changedNativeId) {
           // 差し替えた先のスレッドは、残す分の履歴を丸ごと持つ。今の区間の写しは捨て、読むたびに差し替え先から取り込む
           existing.messages = existing.messages.slice(0, existing.base);
@@ -999,6 +1139,7 @@ export function wrapBackend(native) {
     entry.messages = structuredClone(messages);
     entry.presents = structuredClone(presents);
     entry.nativeId = null;
+    delete entry.nativeTail;
     entry.base = entry.messages.length;
     if (titleReset && existing) entry.info = { ...entry.info, title: null };
     entry._dirty = true;
@@ -1254,7 +1395,8 @@ export function wrapBackend(native) {
       // ターンの後の取り込み。一時的な SQLite のエラー（Codex の `(code: 1546) disk I/O error`）なら間を空けて読み直し、
       // それでも読めなければ取り込みはこの回は見送る（ターンを失敗にしない。次に会話を読むとき getMessages が取り込む）。
       // 2026-09-27 以降、作業と報告を終えた Codex の委譲の子が、ここで投げたエラーで「失敗」になっていた（core/history-retry.mjs）
-      const nativeMessages = r.nativeId ? await readWithRetry(() => native.getMessages(r.nativeId, { fullResults: true }), {
+      // 末尾から読めるバックエンド（Codex）は、記録の最後の返答から後ろだけを読む（read.from が付く。付かなければ全体を読んだ）
+      const read = r.nativeId ? await readWithRetry(() => readNativeRows(r, { tail: !mark }), {
         // i18n-ignore: サーバーのログ
         onRetry: (e, n, ms) => console.error(`  conversations: ターンの後の履歴を読めなかったので ${ms}ms 後に読み直す（${n} 回目）:`, String(e?.message ?? e).slice(0, 300)),
       }).catch((e) => {
@@ -1269,7 +1411,9 @@ export function wrapBackend(native) {
       // その id を採用したままだと、次のターンが無い transcript を resume して毎回落ちる。
       // このターンで初めて採用した id の transcript が無いときは、採用をターン前に戻して保存する。
       // 失敗・中断で終わったターンは元の結果をそのまま返す（historyUnreadable で上書きしない）。成功したのに transcript が無いのだけが historyUnreadable
-      const unadopted = Boolean(nativeMessages && !nativeMessages.length && r.nativeId && !before.nativeId);
+      // 末尾だけを読んで新しい行が無いのは「空」ではない（起点の返答までは記録にある）
+      const nativeEmpty = Boolean(read && !read.from && !read.messages.length);
+      const unadopted = Boolean(nativeEmpty && r.nativeId && !before.nativeId);
       if (unadopted) {
         r.nativeId = null;
         r.segments.length = before.segments;
@@ -1283,11 +1427,12 @@ export function wrapBackend(native) {
         }
       }
       // 失敗したターンの後に transcript が空なのは、失敗の結果（例: 無い id の resume を断られた）。取り込まず、元の失敗を historyUnreadable で上書きしない
-      if (nativeMessages && !unadopted && !(turnFailed && !nativeMessages.length)) {
+      if (read && !unadopted && !(turnFailed && nativeEmpty)) {
         // 巻き戻しを拒否されたターンは、鎖がまだ古い葉のまま。切ってから取り込む（捨てた発言が戻らないように）
-        const messages = applyRewindMark(nativeMessages, mark);
-        if (!messages.length) throw new Error(t("conversations.historyUnreadable"));
-        mergeMessages(r, messages, native.id);
+        const messages = applyRewindMark(read.messages, mark);
+        if (!read.from && !messages.length) throw new Error(t("conversations.historyUnreadable"));
+        if (messages.length) mergeMessages(r, messages, native.id);
+        noteTail(r, read);
         // Preallocated conversations start with a placeholder in the sidecar.
         // Adopt the native initial title once, without renaming later turns or handoffs.
         if (r.base === 0) {
@@ -1297,7 +1442,7 @@ export function wrapBackend(native) {
             // 入力欄の `!` の結果は発言の前に渡る。その行（<bash-input>・CLI が題に使う `! コマンド`）は題にせず、最初の人の発言を使う
             const nativeTitle = info?.title?.trim();
             const title = (nativeTitle && !/^(<[a-z-]+>|! )/.test(nativeTitle) ? nativeTitle : '')
-              || promptTitle(classifySystemMessages(messages).find(m => m.role === "user" && !m.kind && m.text)?.text);
+              || promptTitle(classifySystemMessages(read.from ? structuredClone(r.messages.slice(r.base)) : messages).find(m => m.role === "user" && !m.kind && m.text)?.text);
             if (title) await store.setMeta(id, { title });
           }
         }

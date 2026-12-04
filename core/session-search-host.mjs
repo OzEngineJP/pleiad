@@ -11,9 +11,15 @@ const emptyStatus = { indexed: 0, pending: 0, updatedAt: null };
 const RETRY_MS = 1000;
 const STALL_MS = 60_000;
 
+// 会話を開いたときの読み直しは、開いた直後の読み込み（窓の手前・子の一覧）が済むまで待つ。
+// 同じ会話をこの間に読み直していれば頼まない（Pleiad で進んだ分はターンの終わりの refresh が写す）
+const OPEN_DELAY_MS = 2000;
+const OPEN_GAP_MS = 60_000;
+
 export function createHostSessionSearch({
   file = ':memory:', listSessions, resolveBackend, onError = () => {},
   responseMs = 1500, createWorker = options => new Worker(new URL('./session-search-worker.mjs', import.meta.url), options),
+  openDelayMs = OPEN_DELAY_MS, openGapMs = OPEN_GAP_MS, now = Date.now,
 }) {
   let active = null;
   let restart = null;
@@ -24,6 +30,9 @@ export function createHostSessionSearch({
   const deleted = new Set();
   // id -> { version, messages } read by loadSession, until the worker uses them.
   const opened = new Map();
+  // id -> { timer, messages }: 開いた会話の、後に回した読み直し（refreshOpened）。id -> 最後に読み直しを頼んだ時刻
+  const opening = new Map();
+  const refreshedAt = new Map();
 
   // Adapters that need a host connection can supply bounded pages. Omit tool
   // results, attachments, and other data the index will never use.
@@ -170,14 +179,49 @@ export function createHostSessionSearch({
     catch (error) { report(null, error); return fallback; }
   }
 
+  function cancelOpening(id) {
+    const pending = opening.get(id);
+    if (!pending) return null;
+    clearTimeout(pending.timer);
+    opening.delete(id);
+    return pending;
+  }
+
   function refresh(id, messages) {
     if (!id || stopped || deleted.has(id)) return;
+    cancelOpening(id);
+    refreshedAt.set(id, now());
     const version = ++sequence;
     refreshes.set(id, version);
     if (Array.isArray(messages)) opened.set(id, { version, messages });
     else opened.delete(id);
     if (active) setImmediate(() => { if (active && refreshes.get(id) === version) sendRefresh(active, id, version); });
     else open();
+  }
+
+  // 会話を開いた（loadSession）ときの読み直し。開いた直後の読み込みと重ねないよう openDelayMs 後に回し、その間に開き直しても 1 回にまとめる（最後に読んだ履歴を渡す）。
+  // openGapMs の間に読み直しを頼んでいれば頼まない。会話を開くたびに全量の写しを作り直さない
+  function refreshOpened(id, messages) {
+    if (!id || stopped || deleted.has(id)) return;
+    const pending = opening.get(id);
+    if (pending) { pending.messages = messages; return; }
+    if (now() - (refreshedAt.get(id) ?? -Infinity) < openGapMs) return;
+    const entry = { messages, timer: null };
+    entry.timer = setTimeout(() => {
+      if (opening.get(id) !== entry) return;
+      opening.delete(id);
+      refresh(id, entry.messages);
+    }, openDelayMs);
+    entry.timer.unref?.();
+    opening.set(id, entry);
+  }
+
+  // 後に回した読み直しを今すぐ頼む（idle を待つ人に、頼んだ分の写しを済ませて返す）
+  function flushOpening() {
+    for (const id of [...opening.keys()]) {
+      const pending = cancelOpening(id);
+      if (pending) refresh(id, pending.messages);
+    }
   }
 
   return {
@@ -190,10 +234,12 @@ export function createHostSessionSearch({
     start() { open(); return Promise.resolve(); },
     status: () => status,
     async idle() {
+      flushOpening();
       await new Promise(resolve => setImmediate(resolve));
       status = await read('idle', [], emptyStatus, 0);
     },
     refresh,
+    refreshOpened,
     ingest(id, messages) { refresh(id, messages); return !!id && !stopped && !deleted.has(id); },
     async outline(id) {
       if (deleted.has(id)) return null;
@@ -209,11 +255,14 @@ export function createHostSessionSearch({
       deleted.add(id);
       refreshes.delete(id);
       opened.delete(id);
+      cancelOpening(id);
+      refreshedAt.delete(id);
       if (active) rpc(active, 'remove', [id]).catch(error => report(id, error));
       else open();
     },
     async stop() {
       stopped = true;
+      for (const id of [...opening.keys()]) cancelOpening(id);
       clearTimeout(restart);
       if (active) await active.worker.terminate();
     },
