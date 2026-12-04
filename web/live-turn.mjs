@@ -316,7 +316,7 @@ export function createLiveTurn(hooks) {
   const lastIsAi = () => {
     let last = thread.lastElementChild;
     while (last?.classList.contains("activity")) last = last.previousElementSibling;
-    return last?.matches(".mw") && last.querySelector(".m")?.classList.contains("ai") === true;
+    return Boolean(last?.matches(".mw") && last.querySelector(".m")?.classList.contains("ai"));
   };
 
   /**

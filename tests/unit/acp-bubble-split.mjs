@@ -70,6 +70,27 @@ export default function (t) {
     assert.deepEqual(think.messages().slice(1).map(m => [m.thinking ?? null, m.text, (m.toolCalls ?? []).length]),
       [['先に考える', '', 1], ['結果を見て考える', '以上', 0]]);
     t.ok(`${label}: 道具の前の思考は道具と同じ行、道具の後の思考は次の行`, true);
+
+    // 道具の行でターンが終わるとき（finish()）、text.end が二重に出ないこと（文 → 道具 / 思考 → 道具）
+    const endAfterTextEvents = [], endAfterText = create('s', e => endAfterTextEvents.push(e));
+    endAfterText.beginTurn('実行して');
+    endAfterText.accept(chunk('agent', FIRST));
+    endAfterText.accept(call('t1'));
+    endAfterText.accept(done('t1'));
+    endAfterText.finish();
+    assert.deepEqual(endAfterTextEvents.filter(e => e.type === 'text.end').map(e => e.uuid),
+      [`s:${ns}assistant:1`, `s:${ns}assistant:1:2`]);
+    t.ok(`${label}: 文 → 道具で終了（finish）しても text.end が各行 1 回だけ`, true);
+
+    const endAfterThinkEvents = [], endAfterThink = create('s', e => endAfterThinkEvents.push(e));
+    endAfterThink.beginTurn('考えて実行');
+    endAfterThink.accept(thought('先に考える'));
+    endAfterThink.accept(call('t1'));
+    endAfterThink.accept(done('t1'));
+    endAfterThink.finish();
+    assert.deepEqual(endAfterThinkEvents.filter(e => e.type === 'text.end').map(e => e.uuid),
+      [`s:${ns}assistant:1`]);
+    t.ok(`${label}: 思考 → 道具で終了（finish）しても text.end が 1 回だけ`, true);
   }
 
   // ---- 流れている最中の画面: 直前の発言が AI なら見出しを繰り返さない。末尾の「書いている」の行は発言ではないので飛ばす
@@ -90,5 +111,5 @@ export default function (t) {
   thread.replaceChildren(); row('user'); row('activity', 'activity');
   t.ok('「書いている」の行の前が人の発言なら続きではない', lastIsAiOf(thread) === false);
   thread.replaceChildren(); row('activity', 'activity');
-  t.ok('「書いている」の行だけなら続きではない', !lastIsAiOf(thread));
+  t.ok('「書いている」の行だけなら続きではない', lastIsAiOf(thread) === false);
 }

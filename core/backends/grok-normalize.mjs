@@ -246,7 +246,7 @@ export function createGrokMapper(sessionId, emit = () => {}, { windowTokens = nu
       return nativeId;
     },
     finish() {
-      if (current?.role === 'assistant') send({ type: 'text.end', uuid: current.uuid, ...(current.liveUuid ? { liveUuid: current.liveUuid } : {}) });
+      closeRow();
       // 送ったのに回られず残った分（中断・既読不明）は、送った順に末尾へ置いて無くさない
       while (pendingUsers.length) {
         const entry = pendingUsers.shift();

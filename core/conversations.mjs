@@ -637,7 +637,7 @@ function alignPositional(segment, rows) {
       if (found) {
         if (run[0].at == null && m.at != null) run[0].at = m.at;
         // 外す行の id（分岐・しおりなどが指している）は、分けた 1 件目が引き継ぐ。当たった行は記録の id をすでに持っている
-        if (!hit.has(merged.indexOf(run[0])) && m.uuid) run[0].uuid = m.uuid;
+        if (!matchedRows.has(run[0]) && m.uuid) run[0].uuid = m.uuid;
         drop.add(m);
         break;
       }
