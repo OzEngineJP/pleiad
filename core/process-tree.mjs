@@ -120,10 +120,17 @@ export async function processTreeSnapshot(rootPid, { platform = process.platform
       rows = (Array.isArray(JSON.parse(result.stdout)) ? JSON.parse(result.stdout) : [JSON.parse(result.stdout)]).filter(Boolean)
         .map(p => ({ pid: Number(p.ProcessId), ppid: Number(p.ParentProcessId), name: String(p.Name ?? ''), startedAt: p.StartedAt ?? null, cpuMs: Number.isFinite(p.CpuMs) ? p.CpuMs : null, commandLine: String(p.CommandLine ?? '') }));
     } else {
-      const result = await runProcess('ps', ['-eo','pid=,ppid=,comm=,args=','-ww'], { timeoutMs: PROCESS_TREE_PROBE_MS, maxOutputChars: 1024 * 1024 });
+      const result = await runProcess('ps', ['-eo','pid=,ppid=,comm=,lstart=,cputime=,args=','-ww'], { timeoutMs: PROCESS_TREE_PROBE_MS, maxOutputChars: 1024 * 1024 });
       if (result.exitCode !== 0) throw new Error(result.stderr?.trim() || `exit ${result.exitCode}`);
-      rows = result.stdout.split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(\S+)\s?(.*)$/.exec(line)).filter(Boolean)
-        .map(([,pid,ppid,name,commandLine]) => ({ pid: Number(pid), ppid: Number(ppid), name, startedAt: null, cpuMs: null, commandLine }));
+      rows = result.stdout.split('\n').map(line => {
+        const parts = line.trim().split(/\s+/);
+        if (parts.length < 10) return null;
+        const [pid, ppid, name, wday, month, day, time, year, cpu, ...rest] = parts;
+        const started = Date.parse(`${wday} ${month} ${day} ${time} ${year}`);
+        const m = String(cpu).match(/^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/);
+        const cpuMs = m ? Math.round(((Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 3600 + Number(m[3]) * 60 + Number(m[4])) * 1000) : null;
+        return { pid: Number(pid), ppid: Number(ppid), name, startedAt: Number.isFinite(started) ? new Date(started).toISOString() : null, cpuMs, commandLine: rest.join(' ') };
+      }).filter(Boolean);
     }
     const tree = treeRows(rows, rootPid).map(p => ({ ...p, commandLine: redactForPeer(p.commandLine ?? '', 300) ?? '' }));
     const cut = tree.length > PROCESS_TREE_LOG_ROWS;
