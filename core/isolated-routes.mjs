@@ -264,7 +264,7 @@ export function createIsolatedRoutes(deps = {}) {
       const [, area, key, ...rest] = url.pathname.split('/');
       // Host の印（<印>.localhost）と中身を結び付ける: /viz/<ハッシュ>/ は束の印、/f/<鍵>/ は鍵のフォルダーの印だけ。
       // 違う印の出どころで中身を動かせないようにする（localStorage・Cookie は印ごとに分かれる）。
-      // 印なしの localhost は端末（スマホ・リモートのプロキシ）の道として残す（共有の origin であることは ADR に書く）
+      // 印なしの localhost は端末（スマホ・リモートのプロキシ）の道として残す（共有の origin であること: docs/decisions/isolate-page-origins.md）
       const name = String(req.headers.host ?? '').toLowerCase().replace(/:\d{1,5}$/, '');
       if (area === 'viz' && key && dataDir) {
         if (name !== 'localhost' && name !== `${vizMark(key)}.localhost`) return sendStatus(req, res, 404, 'not found');

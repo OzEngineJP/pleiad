@@ -82,7 +82,7 @@ export default async function (t) {
   t.ok('レベルと種類は利用者の並びで持ち、表の無い種類は 中1つ上・高2つ上', levelOrder(custom).join() === 'lite,strong' && custom.kinds[0].name === '自分の種類'
     && custom.table.my_kind.join() === 'strong,strong,strong' && custom.tiers.lite.join() === '' && custom.efforts.strong['*'] === undefined);
   t.ok('レベルを増やすと種類の表の行はそのレベルで読める', normalizeSettings({ levels: [{ id: 'a', name: '' }, { id: 'b', name: '' }, { id: 'c', name: '' }] }).table.review.join() === 'b,c,c');
-  // 前の版（種類ごとの判定・迷ったら Qwen・創作の段 tv）の保存済みの設定は、判定 1 つと最後のレベルへ畳む（ADR。元の値は変えない）
+  // 前の版（種類ごとの判定・迷ったら Qwen・創作の段 tv）の保存済みの設定は、判定 1 つと最後のレベルへ畳む（元の値は変えない）
   const legacy = { judgeByKind: { design: 'cerebras', review: 'none' }, escalateToCerebras: true, tiers: { tv: ['codex:gpt-6-astra'] }, table: { visual: ['tv', 'tv', 'tv'] }, efforts: { tv: { '*': '' } } };
   const migrated = migrateLegacySettings(legacy);
   t.ok('判定を使う種類があれば judge は既定のモデル、古い項目と tv は畳む', migrated.changed && migrated.raw.judge === DEFAULT_JUDGE
