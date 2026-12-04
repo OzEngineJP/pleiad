@@ -71,20 +71,40 @@ export function readDevinList(configOptions) {
 }
 
 /**
+ * `devin models list --format json` から、費用の区分が Free のモデルの id の集まりを作る。
+ * ACP の選択肢（configOptions）には費用が無く、費用を持つのはこの出力だけ（variants[].cost_tier）。読めなければ null（どれも無料と見なさない）。
+ * 無料は期間限定のことがある（SWE-2.1 は 2026-12-08 まで）ので、一覧と一緒に取り直す（覚えっぱなしにしない）
+ */
+export function readDevinFree(json) {
+  const families = json?.families;
+  if (!Array.isArray(families)) return null;
+  const free = new Set();
+  for (const family of families) {
+    for (const variant of Array.isArray(family?.variants) ? family.variants : []) {
+      if (variant?.cost_tier === 'Free' && typeof variant.model_uid === 'string' && variant.model_uid) free.add(variant.model_uid);
+    }
+  }
+  return free;
+}
+
+/**
  * Native backend models map. efforts は読み終えたモデルの思考の強さ（Map: id → { efforts, defaultEffort }）。
  * まだ読んでいないモデルは efforts を持たず（強さは選べない扱い）、読んでいる途中であることを理由に載せる。
+ * free は使用枠（日次・週次）を使わないモデルの id の集まり（readDevinFree）。該当するモデルに free: true を付ける
+ * （委譲の振り分けが、そのモデルにはアカウントの使用枠を当てないために読む）
  */
-export function buildDevinModels(list, efforts = new Map(), { probing = false } = {}) {
+export function buildDevinModels(list, efforts = new Map(), { probing = false, free = null } = {}) {
   const known = id => efforts.get(id) ?? null;
+  const freeOf = id => (free?.has(id) ? { free: true } : {});
   const shape = id => {
     const entry = known(id);
     if (entry) return { efforts: entry.efforts, defaultEffort: entry.defaultEffort };
     return probing ? { effortReason: t('devin.effortProbing') } : {};
   };
   const current = list.current ? list.models.find(m => m.id === list.current) : null;
-  const result = { '': { label: t('models.default'), note: current?.label ?? '', ...(current ? { resolvesTo: current.id, ...shape(current.id) } : {}) } };
+  const result = { '': { label: t('models.default'), note: current?.label ?? '', ...(current ? { resolvesTo: current.id, ...shape(current.id), ...freeOf(current.id) } : {}) } };
   for (const { id, label } of list.models) {
-    Object.defineProperty(result, id, { enumerable: true, configurable: true, writable: true, value: { label, note: label === id ? '' : id, ...shape(id) } });
+    Object.defineProperty(result, id, { enumerable: true, configurable: true, writable: true, value: { label, note: label === id ? '' : id, ...shape(id), ...freeOf(id) } });
   }
   return result;
 }
