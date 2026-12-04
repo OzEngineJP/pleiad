@@ -62,12 +62,21 @@ async function run(electron, extra, op) {
 function holdOpen(file) {
   const script = "$f=[IO.File]::Open($env:IM_HOLD,'Open','ReadWrite','ReadWrite'); [Console]::Out.WriteLine('ready'); [Console]::Out.Flush(); [void][Console]::In.ReadLine(); $f.Close()";
   const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, IM_HOLD: file }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  child.stdin.on('error', () => { /* 子が先に終わった */ });
   const exited = new Promise((resolve) => child.on('exit', resolve));
   const ready = new Promise((resolve, reject) => {
     child.stdout.on('data', (chunk) => { if (String(chunk).includes('ready')) resolve(); });
     child.on('exit', () => reject(new Error('the holder exited before opening the file')));
   });
-  return { ready, release: async () => { child.stdin.end('\n'); await exited; } };
+  return {
+    ready,
+    release: async () => {
+      if (child.exitCode === null) {
+        try { child.stdin.end('\n'); } catch { /* 終わっている */ }
+      }
+      await exited;
+    },
+  };
 }
 
 async function main() {
@@ -103,19 +112,26 @@ async function main() {
     // D: 旧い版が動いている間は何も移さない
     fs.renameSync(newDir, oldDir);
     const holder = launch(electron, { ...base, IM_ROLE: 'lock', IM_NAME: 'agent-host', IM_UD: oldDir });
-    const locked = await holder.waitFor((line) => line.op === 'lock');
-    check('D: the stand-in old instance holds the lock', locked.got === true);
-    const blocked = await run(electron, { ...base, IM_ROLE: 'move' }, 'move');
-    check('D: the new version moves nothing while the old one holds the lock', blocked.result.action === 'old-alive' && blocked.result.reason === 'lock' && fs.existsSync(path.join(oldDir, 'Local State')) && !fs.existsSync(newDir));
-    holder.child.kill(); await holder.exited;
+    try {
+      const locked = await holder.waitFor((line) => line.op === 'lock');
+      check('D: the stand-in old instance holds the lock', locked.got === true);
+      const blocked = await run(electron, { ...base, IM_ROLE: 'move' }, 'move');
+      check('D: the new version moves nothing while the old one holds the lock', blocked.result.action === 'old-alive' && blocked.result.reason === 'lock' && fs.existsSync(path.join(oldDir, 'Local State')) && !fs.existsSync(newDir));
+    } finally {
+      try { holder.child.kill(); } catch { /* 終わっている */ }
+      await holder.exited;
+    }
 
     // E: 中のファイルが開いている → EPERM（または EBUSY）。旧い場所のまま動き、秘密は読める。閉じたあとの起動で移る
     const hold = holdOpen(path.join(oldDir, 'Local State'));
-    await hold.ready;
-    const stuck = await run(electron, { ...base, IM_ROLE: 'move' }, 'move');
-    check('E: rename fails with EPERM/EBUSY while a file is open', stuck.result.action === 'retry-later' && ['EPERM', 'EBUSY'].includes(stuck.result.code));
-    check('E: it keeps using the old location and the key still decrypts', stuck.userData === oldDir && stuck.plain === 'secret-agent-host' && fs.existsSync(oldDir) && !fs.existsSync(newDir));
-    await hold.release();
+    try {
+      await hold.ready;
+      const stuck = await run(electron, { ...base, IM_ROLE: 'move' }, 'move');
+      check('E: rename fails with EPERM/EBUSY while a file is open', stuck.result.action === 'retry-later' && ['EPERM', 'EBUSY'].includes(stuck.result.code));
+      check('E: it keeps using the old location and the key still decrypts', stuck.userData === oldDir && stuck.plain === 'secret-agent-host' && fs.existsSync(oldDir) && !fs.existsSync(newDir));
+    } finally {
+      await hold.release();
+    }
     const retried = await run(electron, { ...base, IM_ROLE: 'move' }, 'move');
     check('E: the next start (file closed) moves it', retried.result.action === 'moved' && retried.plain === 'secret-agent-host' && !fs.existsSync(oldDir));
   } catch (error) {

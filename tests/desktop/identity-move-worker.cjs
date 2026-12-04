@@ -3,6 +3,11 @@
 //   lock  IM_UD でロックを取り、取れたら 1 行 {"op":"lock","got":true} を出して、親に kill されるまで持つ（旧い版が動いている状態の代わり）
 //   move  desktop/identity-move.cjs で userData を移し、新しい場所のロックを取り、IM_FILE を復号して結果を 1 行の JSON で出す
 // Pleiad 本体のデータ置き場には触らない（場所は全部、親が渡す一時のフォルダー）。
+if (process.platform !== 'win32' || !process.env.IM_APPDATA || !process.env.IM_APPDATA.trim()) {
+  process.stderr.write('identity-move-worker.cjs requires win32 and IM_APPDATA\n');
+  process.exit(1);
+}
+
 const { app, safeStorage } = require('electron');
 const fs = require('node:fs');
 const { moveUserData } = require('../../desktop/identity-move.cjs');
