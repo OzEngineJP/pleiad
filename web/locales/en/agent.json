@@ -1196,7 +1196,8 @@
       "WAKE_NOT_FOUND": "Waiting reservation \"{{id}}\" was not found. Look it up with brain.wakeList.",
       "TODO_NOT_FOUND": "To-do item \"{{id}}\" was not found. Check the current ids with todos.list.",
       "TODO_CONFLICT": "The to-dos changed after you read them (current rev {{rev}}). Read them again with todos.list and retry.",
-      "TODO_CYCLE": "The after links would make a loop (around {{id}}). Review which items should be finished first."
+      "TODO_CYCLE": "The after links would make a loop (around {{id}}). Review which items should be finished first.",
+      "TODO_TASK_OWNER": "taskId \"{{taskId}}\" was not delegated from this conversation ({{sessionId}}), so it cannot be linked to a to-do. Only tasks started with ply_delegate from this conversation can be linked. Check the current ids with ply_task_list, or omit taskId to link nothing (null unlinks)."
     },
     "pendingOp": "{{target}} is waiting for the user's approval (requestId: {{requestId}}). Pleiad {{notDone}}. The result (allowed or denied) will be delivered to this conversation later. You may continue other work or end your response without waiting. Do not request the same action again.",
     "approvalWords": {

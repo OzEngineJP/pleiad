@@ -255,6 +255,27 @@ export default async function (t) {
     task.status = 'completed';
     ops.syncTasks();
     t.ok('委譲が完了すると項目も完了にする', readLinked().status === 'done' && readLinked().taskIssue === null);
+    {
+      // 決まり: 同じ会話から出した委譲だけを ToDo に結ぶ（別の会話の委譲は保存のときに断る）
+      const foreignId = 'ply-task-11111111-1111-4111-8111-111111111111';
+      const plain = await registry.invoke(agent('me'), 'todos.add', { items: [{ text: '委譲を結ぶ項目' }] }, deps);
+      const plainId = plain.result.items[0].id;
+      const snapshot = () => JSON.stringify(ops.list({ id: 'me' }));
+      const before = snapshot();
+      task = { parentSessionId: 'other', status: 'running', humanWaiting: false };
+      const addForeign = await registry.invoke(agent('me'), 'todos.add', { items: [{ text: '別の会話の委譲', taskId: foreignId }] }, deps);
+      t.ok('別の会話の taskId を付けた todos.add は TODO_TASK_OWNER で断られ、一覧は変わらない（文にこの会話の ID）',
+        !addForeign.ok && addForeign.code === 'TODO_TASK_OWNER' && addForeign.error.includes('me') && addForeign.error.includes(foreignId) && snapshot() === before, JSON.stringify(addForeign).slice(0, 300));
+      const updateForeign = await registry.invoke(agent('me'), 'todos.update', { items: [{ id: plainId, text: '書き換えない', taskId: foreignId }] }, deps);
+      t.ok('別の会話の taskId を付けた todos.update は TODO_TASK_OWNER で断られ、項目は変わらない',
+        !updateForeign.ok && updateForeign.code === 'TODO_TASK_OWNER' && snapshot() === before, JSON.stringify(updateForeign).slice(0, 300));
+      task = { parentSessionId: 'me', status: 'running', humanWaiting: false };
+      const linkOwn = await registry.invoke(agent('me'), 'todos.update', { items: [{ id: plainId, taskId }] }, deps);
+      t.ok('同じ会話の taskId は今までどおり結べる', linkOwn.ok && ops.list({ id: 'me' }).items.find(x => x.id === plainId).taskId === taskId, JSON.stringify(linkOwn).slice(0, 300));
+      task = { parentSessionId: 'other', status: 'running', humanWaiting: false };
+      const unlink = await registry.invoke(agent('me'), 'todos.update', { items: [{ id: plainId, taskId: null }] }, deps);
+      t.ok('null での解除は今までどおり通る', unlink.ok && ops.list({ id: 'me' }).items.find(x => x.id === plainId).taskId === null, JSON.stringify(unlink).slice(0, 300));
+    }
     ops.close();
     t.ok('再び開いても 500 字を超える文と担当が残る', readLinked().text === long && readLinked().assignee === '山田');
     ops.close();

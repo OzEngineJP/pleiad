@@ -1195,7 +1195,8 @@
       "WAKE_NOT_FOUND": "待っている予約「{{id}}」が見つかりません。brain.wakeList で探してください。",
       "TODO_NOT_FOUND": "ToDo の項目「{{id}}」が見つかりません。todos.list で今の id を確かめてください。",
       "TODO_CONFLICT": "ToDo が読んだ後に変わりました（今の rev は {{rev}}）。todos.list で読み直してからやり直してください。",
-      "TODO_CYCLE": "after の指定が輪になります（{{id}} のあたり）。先に終える項目を見直してください。"
+      "TODO_CYCLE": "after の指定が輪になります（{{id}} のあたり）。先に終える項目を見直してください。",
+      "TODO_TASK_OWNER": "taskId「{{taskId}}」は、この会話（{{sessionId}}）から出した委譲ではないので、ToDo に結べません。結べるのは、この会話から ply_delegate したタスクの ID だけです。ply_task_list で今の ID を確かめるか、結ばないなら taskId を省く（外すときは null）にしてください。"
     },
     "pendingOp": "{{target}}は、ユーザーの承認を待っています（requestId: {{requestId}}）。まだ{{notDone}}。結果（許可・拒否）は後でこの会話に届きます。待たずにほかの作業を続けるか、応答を終えてかまいません。同じ操作を繰り返し求めないでください。",
     "approvalWords": {
