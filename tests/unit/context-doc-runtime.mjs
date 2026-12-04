@@ -190,6 +190,15 @@ export default async function (t) {
       && cxRpc.config['skills.config'][0].path.endsWith('SKILL.md')
       && cxRpc.config['features.plugins'] === undefined
       && !cxRpc.config.project_doc_max_bytes);
+    // MCP を Pleiad が担当する会話: mcp_servers は無効の置き換えだけでは codex_apps（features.apps が足す組み込みのコネクター用 MCP。
+    // config の mcp_servers に出ない）が残るので、features.apps も止める。ネイティブ担当のときは触らない
+    const mcpRpc = (owner) => ({ request: async () => ({ config: { mcp_servers: { notion: { url: 'https://example.invalid' } } } }), owner });
+    const plyMcp = await codexContextRpc({ owners: { instruction: 'native', skill: 'native', mcp: 'ply' } }, repo, mcpRpc());
+    const nativeMcp = await codexContextRpc({ owners: { instruction: 'native', skill: 'native', mcp: 'native' } }, repo, mcpRpc());
+    t.ok('Codex: MCP を Pleiad が担当するとき features.apps=false（codex_apps を残さない）と mcp_servers の無効化を両方渡す',
+      plyMcp.config['features.apps'] === false && plyMcp.config.mcp_servers?.notion?.enabled === false);
+    t.ok('Codex: MCP がネイティブ担当のときは features.apps に触らない',
+      nativeMcp.config['features.apps'] === undefined && nativeMcp.config.mcp_servers === undefined);
     t.ok('Codex: Claude 由来 s-claude が遅れて deliver に乗り、contextTools から load_skill できる',
       (await contextTools(cxRuntime).call('load_skill', { id: cxRuntime.skills.find((s) => s.name === 's-claude').id })).content[0].text.includes('CLAUDE_SKILL_BODY'));
 

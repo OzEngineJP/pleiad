@@ -85,8 +85,15 @@ export async function runEquivalence(t, { plans = false, touch = [] } = {}) {
         // #179 で意図して変えたのは、旧い「Pleiad がそろえる」での Grok の中継と配布物だけ。
         const expected = agent === 'grok' && !b.plyContext && (b.owners.instruction === 'ply' || b.owners.skill === 'ply');
         if (expected && !a.plyContext) diffs.push(`${combo}/${cwd}/${agent}: ply_context が無い`);
+        // #183: MCP を Pleiad が担当する Codex は、codex_apps（features.apps が足す組み込みの MCP）も止める。足したのはこの 1 欄だけ
+        let aa = a;
+        if (agent === 'codex' && b.owners.mcp === 'ply') {
+          const cx = a.outputs?.codex;
+          if (cx?.['features.apps'] !== false) diffs.push(`${combo}/${cwd}/${agent}: features.apps=false が無い`);
+          else { const { ['features.apps']: _, ...rest } = cx; aa = { ...a, outputs: { ...a.outputs, codex: rest } }; }
+        }
         const changed = Object.keys({ ...a, ...b })
-          .filter(k => !isDeepStrictEqual(a[k], b[k]) && !(expected && ['plyContext', 'delivered'].includes(k)));
+          .filter(k => !isDeepStrictEqual(aa[k], b[k]) && !(expected && ['plyContext', 'delivered'].includes(k)));
         if (changed.length) diffs.push(`${combo}/${cwd}/${agent}: ${changed.join(',')}`);
       }
       t.ok('A: 保存済み設定の計画に #179 で意図した変更だけが入る', diffs.length === 0, diffs.slice(0, MAX_DETAIL).join(' / '));
