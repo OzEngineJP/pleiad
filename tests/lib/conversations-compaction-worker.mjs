@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-compaction-contract-'));
-process.env.PLEIAD_DATA = scratch;
+process.env.AGENT_HOST_DATA = scratch;
 try {
   const { compactionContracts, readCopyContracts, hiddenDeleteContracts, botContextContracts, rebuildContracts, abandonedSessionContracts, missingTranscriptContracts, deleteContracts, windowShotForkContracts, nativeForkPresentContracts, legacyGitPresentContracts } = await import('../unit/conversations.mjs');
   await compactionContracts();

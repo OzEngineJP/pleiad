@@ -147,6 +147,21 @@ export default async function(t) {
   sent.at(-1).onclick();
   t.ok('投稿先の無い bot の失敗は、会話の bot 情報からスレッドへ向ける',
     opened.at(-1)?.channelId === 'c_bot' && opened.at(-1)?.threadId === 't_bot' && !opened.at(-1)?.postId);
+  // ルーティンの実行（bot.kind: routine）も、bot のスレッドと同じ規則: 投稿が残った成功は出す・黙った成功は出さない・失敗は出す
+  const routinePost = { channelId: 'c_ops', threadId: 'p_run', postId: 'p_summary', title: '今日のタスク' };
+  const routineSession = { title: 'マネージャー', bot: { kind: 'routine', channelId: 'c_ops', threadId: 'p_run' } };
+  const beforeRoutine = sent.length;
+  channelAlerts.completed({ type: 'completionReady', sessionId: 's_run1', outcome: 'ok', bot: 'routine', completedAt: 120, channelPost: routinePost }, routineSession);
+  sent.at(-1).onclick();
+  t.ok('ルーティンが投稿を残して成功したら、PC に出し、押すとその実行のスレッドの投稿を開く',
+    sent.length === beforeRoutine + 1 && sent.at(-1).options.body === routinePost.title
+    && opened.at(-1)?.channelId === 'c_ops' && opened.at(-1)?.threadId === 'p_run' && opened.at(-1)?.postId === 'p_summary');
+  channelAlerts.completed({ type: 'completionReady', sessionId: 's_run2', outcome: 'ok', bot: 'routine', completedAt: 130 },
+    { ...routineSession, bot: { ...routineSession.bot, threadId: 'p_run2' } });
+  t.ok('ルーティンが何も投稿せずに成功したら（投稿の行き先が無い）、PC に出さない', sent.length === beforeRoutine + 1);
+  channelAlerts.completed({ type: 'completionReady', sessionId: 's_run3', outcome: 'error', bot: 'routine', completedAt: 140 },
+    { ...routineSession, bot: { ...routineSession.bot, threadId: 'p_run3' } });
+  t.ok('ルーティンの失敗は今までどおり PC に出る', sent.length === beforeRoutine + 2 && sent.at(-1).title !== sent[0].title);
   channelAlerts.waiting({ type: 'permission', kind: 'tool', id: 'wait-bot', sessionId: 's_bot', notifyReply: true }, botSession);
   sent.at(-1).onclick();
   t.ok('bot の承認待ちも内部の会話でなくスレッドへ向ける', opened.at(-1)?.channelId === 'c_bot' && opened.at(-1)?.threadId === 't_bot');

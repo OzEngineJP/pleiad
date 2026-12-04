@@ -31,8 +31,11 @@
 //     → そのファイルは Pleiad が探索して発言の前に足して渡す（core/backends/antigravity.mjs。issue #107）
 //   - agy 1.5.23 は MCP のツールを、説明と引数の定義（inputSchema の JSON）の大きさが小さい順に、全部のサーバーを
 //     合わせて約 57〜59 KB まで宣言し、残りは直接のツールにも遅延の一覧にも出さずに落とす（制限の有無によらない。
-//     サーバーを分けても枠は共有。2026-12-04 に gateway を偽装して実測）。外部 MCP が多いと、説明の長い pleiad_delegate（約 6 KB）が最初に落ちる
-//     → 中継の pleiad_agents は説明を短くした口（core/agent-bridge.mjs の briefUrl）につなぎ、詳しい使い方（delegateGuide）は発言の前に足す
+//     サーバーを分けても枠は共有。2026-12-04 に gateway を偽装して実測）。外部 MCP が多いと、説明の長い pleiad_delegate（約 6 KB）や
+//     大きい外部 MCP ツールが落ちる
+//     → 中継の pleiad_agents は説明を短くした口（core/agent-bridge.mjs の briefUrl）につなぎ、詳しい使い方（delegateGuide）は発言の前に足す。
+//       外部 MCP は全 AI 共通で pleiad_context 側が直接公開の予算・優先度（core/context-mcp-tools.mjs）に収め、入りきらない分は小さな汎用ツール
+//       2 つ（mcp_search・mcp_call）で到達させる
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

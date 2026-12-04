@@ -149,6 +149,38 @@ export default async function (t) {
     t.ok('bot のスレッドで始まる前に失敗しても、失敗の通知はスレッドを指す（投稿の保存を待たない）',
       startFail.actor?.name === 'Mole' && startFail.unread === true && typeof startFail.target.sessionId === 'string', JSON.stringify(startFail));
 
+    // ---- ルーティンの実行: 投稿を残した成功は bot のスレッドと同じく行と completionReady（投稿の行き先つき）になる。黙った成功は出さない。失敗は今までどおり
+    // 名前は fake の台本（実行の本文は「名前\n指示」）。echo:… は返事を書く・"echo:" + [[no-reply]] は黙る印だけを返す・fail は失敗する
+    const ops = await call('channels.create', { name: 'ops' });
+    const routineRoots = async () => (await call('channels.read', { channelId: ops.id })).posts.filter((p) => p.author.kind === 'routine');
+    const runRoutine = async (name, prompt) => {
+      const routine = await call('routines.create', { name, botId: owl.id, channelId: ops.id, prompt, trigger: { kind: 'daily', at: '03:00', weekdaysOnly: false } });
+      const started = host.mark();
+      const ran = await call('routines.run', { routineId: routine.id });
+      const root = await until(async () => { const p = (await routineRoots()).find((x) => x.id === ran.postId); return p && p.state !== 'working' && p.state !== 'waiting' ? p : null; }, { ms: 20_000, label: `${name} の実行の終わり` });
+      return { root, started };
+    };
+    const posted = await runRoutine('echo:朝のまとめ', '今日のタスク');
+    const routineDone = await until(async () => (await list()).items.find((x) => x.kind === 'done' && x.target.threadId === posted.root.id), { ms: 20_000, label: 'ルーティンの完了の行' });
+    const routineReply = (await call('channels.read', { channelId: ops.id, threadId: posted.root.id })).posts.find((p) => p.turn?.botId === owl.id);
+    const routineEvent = await until(() => host.since(posted.started).find((e) => e.type === 'completionReady' && e.channelPost?.threadId === posted.root.id), { label: 'ルーティンの completionReady' });
+    t.ok('ルーティンが投稿を残して成功すると、一覧に完了の行（実行のスレッドと bot の投稿を指す・書いた bot つき・未読）が載る',
+      routineDone.unread === true && routineDone.target.channelId === ops.id && routineDone.target.postId === routineReply?.id && routineDone.actor?.name === 'Owl'
+      && routineReply.text.includes('今日のタスク'), JSON.stringify([routineDone, routineReply?.id]));
+    t.ok('PC の通知の元になる completionReady に、実行のスレッドの投稿（channelPost）が付く',
+      routineEvent.outcome === 'ok' && routineEvent.bot === 'routine' && routineEvent.channelPost.channelId === ops.id && routineEvent.channelPost.postId === routineReply.id, JSON.stringify(routineEvent));
+    const silent = await runRoutine('echo:', '[[no-reply]]');
+    await sleep(800);
+    const silentPosts = (await call('channels.read', { channelId: ops.id, threadId: silent.root.id })).posts.filter((p) => p.turn?.botId === owl.id && p.state !== 'withdrawn');
+    t.ok('ルーティンが何も投稿せずに成功すると、一覧にも completionReady（投稿つき）にも出ない',
+      silent.root.state === 'done' && silentPosts.length === 0
+      && !(await list()).items.some((x) => x.target.threadId === silent.root.id)
+      && !host.since(silent.started).some((e) => e.type === 'completionReady' && (e.channelPost?.threadId === silent.root.id || e.outcome === 'ok' && e.bot === 'routine')),
+      JSON.stringify([silent.root.state, silentPosts.map((p) => [p.state, p.text])]));
+    const failing = await runRoutine('fail', '調べて');
+    const routineFail = await until(async () => (await list()).items.find((x) => x.kind === 'failed' && x.target.threadId === failing.root.id), { ms: 20_000, label: 'ルーティンの失敗の行' });
+    t.ok('ルーティンの失敗は今までどおり失敗の行（実行のスレッドを指す・未読）になる', routineFail.unread === true && routineFail.target.channelId === ops.id, JSON.stringify(routineFail));
+
     // ---- 作業中に見たスレッドは、離れていれば完了時に未読に戻る
     for (const visible of [false, true]) {
       const gate = visible ? 'stay' : 'leave';

@@ -15,10 +15,10 @@ export const COGNITION_VENDOR_KINDS = Object.freeze({ 'cognition.ai/errorKind': 
  * adopt: 付け直し（{ promptId }。走っている session/prompt の応答を拾い直す）。initialize も session の作成も送らない
  */
 export class DevinAcp extends AcpClient {
-  constructor({ command = cliCommand('devin'), cwd, env, onUpdate = () => {}, onNotification = () => {}, onResponse = () => {}, onRequest, onGone = () => {}, onDrop = ({ bytes }) => console.error(`  devin: dropped an oversize ACP line (${bytes} bytes)`), timeoutMs = 30_000, held = null, adopt = null } = {}) {
+  constructor({ command = cliCommand('devin'), args = ['acp'], cwd, env, onUpdate = () => {}, onNotification = () => {}, onResponse = () => {}, onRequest, onGone = () => {}, onDrop = ({ bytes }) => console.error(`  devin: dropped an oversize ACP line (${bytes} bytes)`), timeoutMs = 30_000, held = null, adopt = null } = {}) {
     super({
       label: 'Devin',
-      args: ['acp'],
+      args,
       command, cwd, env, timeoutMs, held, adopt,
       onUpdate, onResponse, onRequest, onGone,
       onOverflow: onDrop,

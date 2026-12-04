@@ -15,7 +15,7 @@ export default async function (t) {
     const testEnv = pathToFileURL(path.join(ROOT, 'tests/lib/test-env.mjs')).href;
     const source = `await import(${JSON.stringify(testEnv)}); console.log(JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([key]) => /DEVIN|WINDSURF_API_KEY/i.test(key)))));`;
     const inherited = {
-      PLEIAD_DATA: path.join(root, 'data'), PLEIAD_DEVIN_BIN: 'should-never-run',
+      AGENT_HOST_DATA: path.join(root, 'data'), PLEIAD_DEVIN_BIN: 'should-never-run',
       DEVIN_API_KEY: 'fake-inherited-key', DEVIN_CONFIG_HOME: path.join(root, 'inherited-config'),
       DEVIN_SESSIONS_DIR: path.join(root, 'inherited-sessions'), DEVIN_MODEL: 'inherited-model',
       WINDSURF_API_KEY: 'fake-inherited-windsurf-key',
@@ -24,7 +24,7 @@ export default async function (t) {
       cwd: ROOT, env: { ...process.env, ...inherited }, timeout: 30_000,
     }, (error, stdout) => error ? reject(error) : resolve(JSON.parse(stdout.trim()))));
     t.ok('test-env は継承した実 CLI の指定・認証キー・モデルを外す', safe.PLEIAD_DEVIN_BIN === 'missing-pleiad-test-devin-cli' && !safe.DEVIN_API_KEY && !safe.WINDSURF_API_KEY && !safe.DEVIN_MODEL, JSON.stringify(Object.keys(safe)));
-    t.ok('test-env の設定と会話は試験のデータ置き場に向く', safe.DEVIN_CONFIG_HOME === path.join(inherited.PLEIAD_DATA, 'devin-config') && safe.DEVIN_SESSIONS_DIR === path.join(inherited.PLEIAD_DATA, 'devin-sessions'));
+    t.ok('test-env の設定と会話は試験のデータ置き場に向く', safe.DEVIN_CONFIG_HOME === path.join(inherited.AGENT_HOST_DATA, 'devin-config') && safe.DEVIN_SESSIONS_DIR === path.join(inherited.AGENT_HOST_DATA, 'devin-sessions'));
 
     // 本物のサーバーの代わりに、startServer の環境だけを報告する HTTP サーバー。
     const entry = path.join(root, 'env-server.mjs');

@@ -54,7 +54,7 @@ export default async function (t) {
   }
   t.ok('fixture の認証の値は偽物だけ', odd.length === 0, odd.slice(0, 5).join(' | '));
   // 子へ渡る env に旧名が混じらない（新名だけ。移行期間に併記する変数は、下の許可の一覧に名前を書いて足す）
-  const ALLOWED_LEGACY_TWINS = new Set(); // 今は無し
+  const ALLOWED_LEGACY_TWINS = new Set(['AGENT_HOST_DATA']); // データ置き場は core/paths.cjs が旧名で渡す（main の設計。旧名を先に読む）
   const legacyKeys = [];
   for (const platform of ['win32', 'linux']) {
     const fixture = JSON.parse(await fs.readFile(fixtureFile(platform), 'utf8'));

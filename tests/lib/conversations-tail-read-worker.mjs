@@ -1,14 +1,14 @@
 // 記録の層（core/conversations.mjs の wrapBackend）の、末尾だけを読むバックエンド（native.readTail。Codex）の約束。
 // 同じ作り物の 2 つ（A: readTail あり＝記録の最後の返答から後ろだけを読む、B: readTail なし＝毎回全体を読む）に同じ操作を重ね、
 // 記録・返す発言・圧縮の境目が毎回同じになるか（末尾だけを重ねても行が重複・欠落しないか）を比べる。A がどの読みを使ったかも見る。
-// tests/unit/conversations-tail-read.mjs が別のプロセスで走らせる（データ置き場を PLEIAD_DATA で作業用に向ける。core/store.mjs が読み込み時に決める）
+// tests/unit/conversations-tail-read.mjs が別のプロセスで走らせる（データ置き場を AGENT_HOST_DATA で作業用に向ける。core/store.mjs が読み込み時に決める）
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-tail-read-contract-'));
-process.env.PLEIAD_DATA = scratch;
+process.env.AGENT_HOST_DATA = scratch;
 const { createConversation, conversation, wrapBackend, closeConversations } = await import('../../core/conversations.mjs');
 const { t: translate } = await import('../../core/i18n.mjs');
 

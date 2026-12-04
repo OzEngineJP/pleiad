@@ -54,7 +54,7 @@ export async function writeJson(file, data) {
 export const DEFAULT_SETTINGS = Object.freeze({ enabled: false, relayUrl: '', hostName: '', plus: { connect: true, userSet: false } });
 
 /**
- * リモートの置き場。dataDir は store.dataDir（PLEIAD_DATA を尊重する）。
+ * リモートの置き場。dataDir は store.dataDir（AGENT_HOST_DATA を尊重する）。
  * cipher は server の暗号器（デスクトップは safeStorage に頼む）を渡す。
  */
 export function createRemoteStore({ dataDir, cipher = plainCipher }) {

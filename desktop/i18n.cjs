@@ -11,9 +11,9 @@
 // main の中ではリモートの端末側（core/remote/device.mjs など）も動き、それはサーバーと同じ core/i18n.mjs の t() を引く。
 // initDesktopI18n() で core/i18n.mjs を読み込み、以後 setLocale() は両方の言語を揃える。
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const i18next = require('i18next');
+const { dataDir } = require('../core/paths.cjs');
 
 const LOCALES = ['ja', 'en'];
 const FALLBACK = 'en';
@@ -29,7 +29,7 @@ function roundLocale(tag) {
 /** prefs.json の locale（auto|ja|en）。読めなければ null */
 function prefsLocale(env = process.env) {
   try {
-    const dir = env.PLEIAD_DATA ?? path.join(os.homedir(), '.agent-host');
+    const dir = dataDir({ env });
     const value = JSON.parse(fs.readFileSync(path.join(dir, 'prefs.json'), 'utf8'))?.locale;
     return LOCALES.includes(value) ? value : null;
   } catch { return null; }

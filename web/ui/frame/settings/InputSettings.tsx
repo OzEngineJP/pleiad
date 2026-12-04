@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { inputPrefs } from '../../../input-settings.mjs';
-import { SwitchRow } from './SwitchRow';
+import { SettingRow } from '../../patterns/SettingRow';
 import type { createInputSettings } from '../../data/desktop-settings.mjs';
 import type { Translate } from '../types';
 
@@ -25,9 +25,9 @@ export function InputSettings({ source, t }: { source: ReturnType<typeof createI
   return <>
     <section className="nf-section"><div className="nf-card">
       {rows.filter(([name]) => name !== 'suggestions' || suggestible.length || stopped).map(([name, key, label]) =>
-        <SwitchRow key={key} label={t(`${label}.title`)} checked={values[name]} disabled={saving}
+        <SettingRow key={key} className="nf-row" label={t(`${label}.title`)}
           description={name === 'suggestions' ? suggestionsDescription : t(`${label}.description`)}
-          change={() => { void source.change(key, !values[name]); }} />)}
+          toggle={{ checked: values[name], disabled: saving, onChange: () => { void source.change(key, !values[name]); } }} />)}
     </div></section>
     <p className="mp-state" role="status">{error && t('settings.input.saveFailed', { error })}</p>
   </>;

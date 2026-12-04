@@ -7,8 +7,8 @@ export default async function (t) {
   const probe = {
     pid: process.pid,
     inWorker: typeof process.send === "function",
-    data: process.env.PLEIAD_DATA ?? null,
-    dataExists: !!process.env.PLEIAD_DATA && fs.existsSync(process.env.PLEIAD_DATA),
+    data: process.env.AGENT_HOST_DATA ?? null,
+    dataExists: !!process.env.AGENT_HOST_DATA && fs.existsSync(process.env.AGENT_HOST_DATA),
     controlToken: process.env.PLEIAD_CONTROL_TOKEN ?? null,
     controlUrl: process.env.PLEIAD_CONTROL_URL ?? null,
     guard: process.env.PLEIAD_TEST_GUARD_HOME ?? null,

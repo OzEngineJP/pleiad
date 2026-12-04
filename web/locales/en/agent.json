@@ -520,7 +520,9 @@
       "load_skill": "Load a selected Skill before following it. Scripts and references resolve relative to its directory. Skills do not grant extra tool permissions. Text already delivered in this conversation is not repeated unless the file changed; pass full: true to force the full text.",
       "instructions_for_path": "Before working in a descendant directory or on a file matched by a path-scoped rule, get its scoped AGENTS.md / CLAUDE.md / .claude/rules instructions. Pass the file (preferred) or directory absolute path as id. Text already delivered in this conversation is not repeated unless the file changed; pass full: true to force the full text.",
       "mcp_resources": "List or read resources from connected MCP servers. Omit uri to list resources; pass a listed URI to read.",
-      "mcp_prompts": "List or fetch reusable MCP prompts. Omit name to list; pass a listed name and optional string arguments to fetch."
+      "mcp_prompts": "List or fetch reusable MCP prompts. Omit name to list; pass a listed name and optional string arguments to fetch.",
+      "mcp_search": "Search external MCP tools by keyword or server name and return their inputSchema for mcp_call. Omit filters to browse available servers and tools.",
+      "mcp_call": "Call an external MCP tool found via mcp_search. Pass tool (m_...) or server and name, along with arguments."
     },
     "prompt": {
       "descendants": "Before reading or editing a file under a descendant directory, call the pleiad_context instructions_for_path tool for its absolute path. Apply returned instructions only within their stated scope.",
@@ -528,6 +530,7 @@
       "scopedLine": "- {{paths}} (relative to {{base}})",
       "skills": "Available Skills (use pleiad_context load_skill with the id before following a skill; load only when relevant):\n{{catalog}}",
       "externalMcp": "External MCP tools registered in Pleiad appear in the pleiad_context tool list with names starting with m_. The [server name / tool name] prefix in each description identifies the original names.",
+      "externalMcpDeferred": "{{deferred}} additional external MCP tools are omitted from the direct tool list due to the declaration budget (servers: {{servers}}). Use pleiad_context mcp_search to find them by name, server, or description (including their inputSchema) and mcp_call to run them.",
       "skillLine": "- {{name}}: {{description}} (id: {{id}}, directory: {{dir}})",
       "none": "(none)"
     },
@@ -540,7 +543,11 @@
       "unknownTool": "Unknown context tool",
       "callFailed": "Loading the context or calling the MCP server failed. Check the settings, the file changes and the MCP server.",
       "mcpDeclined": "MCP tool call was declined.",
-      "mcpRestarted": "Pleiad restarted this MCP server during an update, so any state from earlier calls is gone."
+      "mcpRestarted": "Pleiad restarted this MCP server during an update, so any state from earlier calls is gone.",
+      "invalidSearchArgs": "Invalid arguments for mcp_search. Only query (string), server (string), and limit (integer 1-25) are allowed.",
+      "invalidCallArgs": "Invalid arguments for mcp_call. Specify tool (m_...) or server and name, with an optional arguments object.",
+      "ambiguousMcpTool": "Multiple external MCP servers expose a tool named \"{{name}}\" ({{servers}}). Specify server or the tool id (m_...) from mcp_search.",
+      "unknownMcpTool": "External MCP tool \"{{tool}}\" was not found. Use mcp_search to list available tools."
     }
   },
   "relay": {
@@ -702,7 +709,7 @@
     "boundYes": "bound to this conversation",
     "boundNo": "not bound to a conversation",
     "notRunning": "Pleiad is not running.",
-    "howToStart": "Open the desktop app, or run npm start in the repository. For another data folder, set PLEIAD_DATA when you call pleiad.",
+    "howToStart": "Open the desktop app, or run npm start in the repository. For another data folder, set AGENT_HOST_DATA when you call pleiad.",
     "listedWhenRunning": "the list appears while Pleiad is running",
     "callUsage": "Usage: pleiad call <operation id> [--args '{…}']",
     "unknownCommand": "There is no command \"{{command}}\". Run pleiad alone to list them.",
@@ -1991,8 +1998,8 @@
         "summary": "Add a concern (a short unfinished-business note, up to 200 characters). A wake condition (wakeOn) and a due time (due) are optional. Only your own concerns.",
         "botId": "The bot id. Omit it from a bot's own conversation to mean itself.",
         "text": "The concern text (up to 200 characters).",
-        "wakeOn": "The condition that should wake the bot: 'thread:<thread id>', 'word:<word>' or a time (ISO or HH:MM); a bare word counts as a word. A matching event brings the next heartbeat forward.",
-        "due": "The due time (ISO or HH:MM). The first heartbeat at or after it checks the concern."
+        "wakeOn": "The condition that should wake the bot: 'thread:<thread id>', 'word:<word>' or a time (ISO or HH:MM); a bare word counts as a word. A matching event, or the time, brings the next heartbeat forward (at least 5 minutes after the previous one).",
+        "due": "The due time (ISO or HH:MM). The next heartbeat is brought forward to it to check the concern (at least 5 minutes after the previous one)."
       },
       "loopResolve": {
         "summary": "Mark a concern as resolved or dropped.",
@@ -2023,7 +2030,7 @@
         "reason": "The reason (shown on the approval card)."
       },
       "beat": {
-        "summary": "Run one heartbeat of a bot right now. It passes the sieve but cannot pass a sleeping bot. An AI asking for it needs approval.",
+        "summary": "Run one heartbeat of a bot right now (one call to the cheap model, which may hand off to the smart model). It cannot pass a sleeping bot. An AI asking for it needs approval.",
         "botId": "The bot id.",
         "reason": "The reason (shown on the approval card)."
       },
@@ -2247,7 +2254,8 @@
     "kind": { "think": "Note", "quiet": "Quiet", "act": "Asked", "result": "Result", "loop": "Concern", "dream": "Dream", "summary": "Summary" },
     "reason": {
       "paused": "put to sleep", "nothing": "no change", "forced": "manual", "loop": "a concern's condition",
-      "reserved": "reserved time", "human": "new post", "review": "reviewing own-turn work", "handoffSuppressed": "kept from handing off again", "handoffBusy": "reply being written", "handoffAnswered": "dropped an answered handoff", "error": "failed", "noHome": "no home channel"
+      "reserved": "reserved time", "human": "new post", "review": "reviewing own-turn work", "handoffSuppressed": "kept from handing off again", "handoffBusy": "reply being written", "handoffAnswered": "dropped an answered handoff", "error": "failed", "noHome": "no home channel",
+      "beat": "regular heartbeat", "selfHandoffGap": "kept from checking in again too soon", "internalUnavailable": "this backend can't run the heartbeat"
     },
     "inner": {
       "recent": "These are excerpts from recent messages exchanged in this conversation. Use them as background for the current request.\n{{context}}",

@@ -650,7 +650,7 @@ ${emitSource}`, context);
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-desktop-i18n-'));
       try {
         fs.writeFileSync(path.join(tmp, 'prefs.json'), JSON.stringify({ locale: 'en' }));
-        t.ok('画面の言語の設定（prefs.json）を読む', desktopI18n.savedLocaleSetting({ PLEIAD_DATA: tmp }) === 'en' && desktopI18n.savedLocaleSetting({ PLEIAD_DATA: path.join(tmp, 'none') }) === 'auto');
+        t.ok('画面の言語の設定（prefs.json）を読む', desktopI18n.savedLocaleSetting({ AGENT_HOST_DATA: tmp }) === 'en' && desktopI18n.savedLocaleSetting({ AGENT_HOST_DATA: path.join(tmp, 'none') }) === 'auto');
       } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     } finally {
       // ほかの試験はサーバーの言語を日本語の前提で見る（tests/run.mjs）

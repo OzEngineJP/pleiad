@@ -27,14 +27,14 @@ export default async function (t) {
   const authFile = path.join(dir, 'auth.ok');
   const envFile = path.join(dir, 'env.json');
   const saved = {};
-  for (const key of ['PLEIAD_AGY_BIN', 'PLEIAD_DATA', 'PLEIAD_AGY_SUGGEST_HOME', 'PLEIAD_AGY_MODELS_TTL_MS',
+  for (const key of ['PLEIAD_AGY_BIN', 'AGENT_HOST_DATA', 'PLEIAD_AGY_SUGGEST_HOME', 'PLEIAD_AGY_MODELS_TTL_MS',
     'PLEIAD_AGY_MODELS_GATE_RETRY_MS', 'PLEIAD_AGY_EMPTY_SUCCESS_MS',
     'FAKE_AGY_NEEDS_AUTH', 'FAKE_AGY_AUTH_FILE', 'FAKE_AGY_ARGS_FILE', 'FAKE_AGY_ENV_FILE', 'FAKE_AGY_VERSION', 'FAKE_AGY_MODELS_FAIL', 'FAKE_AGY_DEFAULT_LABEL']) {
     saved[key] = process.env[key];
   }
   // node は PATH から解く（空白を含む実行ファイルのパスは parseCommand を崩す）
   process.env.PLEIAD_AGY_BIN = `node "${FAKE}"`;
-  process.env.PLEIAD_DATA = dir;   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
+  process.env.AGENT_HOST_DATA = dir;   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
   process.env.PLEIAD_AGY_SUGGEST_HOME = path.join(dir, 'pleiad-agy-suggest');   // 候補づくりの使い捨ての home も閉じ込める
   process.env.FAKE_AGY_NEEDS_AUTH = '1';
   process.env.FAKE_AGY_AUTH_FILE = authFile;
@@ -156,21 +156,21 @@ export default async function (t) {
     assert.equal((await calls()).length, spawnedAfter, '失効が確定したら以後の受動の照会は agy を起こさない');
     t.ok('cache あるまま資格情報が失効しても、受動は cache/未ログインを返して起こさない', true);
 
-    // ---- 内部呼出しを分離できないので、候補の口（suggestNext）は持たない。ログインの状態に関わらず agy を起こさない
+    // ---- 候補の口（suggestNext）は内部呼出し用にあるが、受動の照会では使わない。ログインの状態に関わらず勝手に agy を起こさない
     const sugOutBefore = (await envCalls()).length;
-    assert.equal(typeof backend.suggestNext, 'undefined', 'Antigravity は候補の内部呼出しを持たない');
-    assert.equal((await envCalls()).length, sugOutBefore, '候補のために agy を起こさない');
-    t.ok('Antigravity は内部呼出し（候補）を持たず、ログインの状態に関わらず agy を起こさない', true);
+    assert.equal(typeof backend.suggestNext, 'function', 'Antigravity は候補の内部呼出しを持つ');
+    assert.equal((await envCalls()).length, sugOutBefore, '受動の照会では候補のために agy を起こさない');
+    t.ok('Antigravity は内部呼出し（候補）を持つが、受動の照会では agy を起こさない', true);
 
     // ---- 古い CLI（/usage の print を持たない）: attempted:false で返し、認証の見通しを変えない
     process.env.FAKE_AGY_VERSION = '1.1.10';
     await fs.writeFile(authFile, 'ok');
     await backend.auth.status({ probe: true });   // 'in' に戻す（明示の文脈）
-    // ---- ログインしていても、候補の口は無い（内部呼出しの分離はログインと別の保証）
+    // ---- ログインしていても、受動の照会は候補の口を使わない（内部呼出しは明示の呼び出しだけ）
     const sugInBefore = (await envCalls()).length;
-    assert.equal(typeof backend.suggestNext, 'undefined');
-    assert.equal((await envCalls()).length, sugInBefore, 'ログイン中でも候補のために agy を起こさない');
-    t.ok('ログイン中でも Antigravity は候補の口を持たない', true);
+    assert.equal(typeof backend.suggestNext, 'function');
+    assert.equal((await envCalls()).length, sugInBefore, 'ログイン中の受動の照会でも候補のために agy を起こさない');
+    t.ok('ログイン中でも受動の照会は候補の口を使わない', true);
     const old = await backend.usage();
     assert.equal(old.attempted, false, '古い CLI は print を起こさない（needsUpdate）');
     const before2 = (await calls()).length;

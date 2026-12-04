@@ -12,7 +12,7 @@
 //   --rounds <回数>（t2 は既定 20、t7 は既定 3）・--minutes / --every <秒>（t3 drive。既定 30 分・20 秒おき）。
 //
 // 守ること:
-//   - 試験の場所（root）は、本物のデータ（~/.claude・~/.agent-host・CLAUDE_CONFIG_DIR・PLEIAD_DATA）と重ならない場所だけ許す（assertSafeRoot）。
+//   - 試験の場所（root）は、本物のデータ（~/.claude・~/.agent-host・CLAUDE_CONFIG_DIR・AGENT_HOST_DATA）と重ならない場所だけ許す（assertSafeRoot）。
 //     setup が置く印のファイル（.own-dir-trial-root）の無い場所には、setup 以外は何も書かない。
 //   - 使うログインは、人が使い捨てのアカウントで `claude auth login` したもの（setup が手順を出す）。本物のアカウントのログインを使わない・写さない。
 //   - 子の CLI の env には、親のトークン・設定フォルダー（ANTHROPIC_*・CLAUDE_*・AGENT_HOST_* など）を渡さない。渡すのは試験の CLAUDE_CONFIG_DIR だけ
@@ -39,7 +39,7 @@ import { installFakeClaude } from '../lib/fake-claude.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const ORIGINAL = { claudeConfigDir: process.env.CLAUDE_CONFIG_DIR, agentHostData: process.env.PLEIAD_DATA };
+const ORIGINAL = { claudeConfigDir: process.env.CLAUDE_CONFIG_DIR, agentHostData: process.env.AGENT_HOST_DATA };
 const KEEP_ENV = new Set(['PLEIAD_CLAUDE_BIN', 'PLEIAD_CLAUDE_SDK']);
 const SCRUB_ENV = /^(ANTHROPIC_|CLAUDE_|CLAUDECODE$|AGENT_HOST_|PLEIAD_|PLY_|AGENT_BROWSER_)/i;
 const PROMPT = 'Reply with exactly the single word OK.';
@@ -584,7 +584,7 @@ async function t3Start(ctx) {
   const token = crypto.randomBytes(12).toString('hex');
   const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !SCRUB_ENV.test(key) || KEEP_ENV.has(key)));
   const env = {
-    ...base, PLEIAD_DATA: l.pleiadData, PLEIAD_PORT: '0', PLEIAD_TOKEN: token, CLAUDE_CONFIG_DIR: l.t3Shared,
+    ...base, AGENT_HOST_DATA: l.pleiadData, PLEIAD_PORT: '0', PLEIAD_TOKEN: token, CLAUDE_CONFIG_DIR: l.t3Shared,
     PLEIAD_BACKENDS: 'claude', PLEIAD_WORKTREES: 'off',
     PLEIAD_AGENT_BROWSER_PRESTART: 'off', PLEIAD_HOLDER_BOOT_IDLE_MS: '5000', PLEIAD_LOCALE: 'ja', PLEIAD_SCAN_HOME: path.join(l.pleiadData, 'scan-home'),
   };
@@ -731,7 +731,7 @@ async function selftest() {
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ply-own-dir-trial-selftest-'));
   const original = { claudeConfigDir: path.join(tmp, 'real-config'), agentHostData: path.join(tmp, 'real-data') };
   const refuses = root => { try { assertSafeRoot(root, { home, original }); return false; } catch { return true; } };
-  check('守り: ホーム・~/.claude・~/.agent-host・CLAUDE_CONFIG_DIR・PLEIAD_DATA・ドライブの根・その下を断る',
+  check('守り: ホーム・~/.claude・~/.agent-host・CLAUDE_CONFIG_DIR・AGENT_HOST_DATA・ドライブの根・その下を断る',
     [home, path.dirname(home), path.join(home, '.claude'), path.join(home, '.claude', 'x'), path.join(home, '.agent-host'), original.claudeConfigDir,
       path.join(original.agentHostData, 'y'), path.parse(tmp).root].every(refuses));
   check('守り: 一時フォルダーの下の別の場所は通す', !refuses(path.join(tmp, 'trial')));
@@ -740,7 +740,7 @@ async function selftest() {
   check('伏せ字: sk-ant-…・読み込んだトークン・URL のトークンを出さない',
     !/sk-ant-|fake-access-token-1|abc123/.test(redact('a sk-ant-oat01-AbC_d-1 b fake-access-token-1 http://x/?token=abc123 c')));
 
-  const polluted = { PATH: 'p', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_CONFIG_DIR: '/real', CLAUDECODE: '1', PLEIAD_DATA: '/real', PLEIAD_X: '1', PLY_Y: '1', KEEP_ME: 'v' };
+  const polluted = { PATH: 'p', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_CONFIG_DIR: '/real', CLAUDECODE: '1', AGENT_HOST_DATA: '/real', PLEIAD_X: '1', PLY_Y: '1', KEEP_ME: 'v' };
   check('env: 親のトークン・設定フォルダー・Pleiad の変数を渡さず、試験の CLAUDE_CONFIG_DIR だけ渡す',
     JSON.stringify(childEnv('/own', null, polluted)) === JSON.stringify({ PATH: 'p', KEEP_ME: 'v', CLAUDE_CONFIG_DIR: '/own' })
     && childEnv('/own', 'tok', polluted).CLAUDE_CODE_OAUTH_TOKEN === 'tok');

@@ -12,6 +12,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
 import { openNotice, BLOB_BYTES } from '../../core/notify/crypto.mjs';
+import { channelNoticeId } from '../../web/view-address.mjs';
 
 export const name = 'server-push-notify';
 export const title = 'スマホへの通知: ホスト → 中継の通知の線 → 端末で復号。承認・質問・完了・失敗・取り消し・見ている会話・止めた端末・溜めて渡す';
@@ -172,6 +173,35 @@ export default async function (t) {
     t.ok('失敗すると端末へ failed が届く', failNotice.kind === 'failed');
     const ready = await host.waitFor((e) => e.type === 'completionReady' && e.sessionId === failed.sessionId, { from, ms: 5000 });
     t.ok('画面の完了の知らせにも失敗が出る（completionReady の outcome: error）', ready.outcome === 'error');
+
+    // ---- ルーティンの実行: 投稿を残した成功は bot のスレッドと同じく done（実行のスレッドを指す）。黙った成功は送らない。失敗は今までどおり failed
+    // 名前は fake の台本（実行の本文は「名前\n指示」）。echo:… は返事を書く・"echo:" + [[no-reply]] は黙る印だけを返す・fail は失敗する
+    const invoke = (op, args) => host.cmd('invoke', { op, args });
+    await invoke('settings.set', { key: 'botEnabled', value: true });
+    const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake' });
+    const ops = await invoke('channels.create', { name: 'ops' });
+    const runRoutine = async (name, prompt) => {
+      const routine = await invoke('routines.create', { name, botId: owl.id, channelId: ops.id, prompt, trigger: { kind: 'daily', at: '03:00', weekdaysOnly: false } });
+      const { postId } = await invoke('routines.run', { routineId: routine.id });
+      for (const end = Date.now() + 20_000; Date.now() < end; await sleep(50)) {
+        const root = (await invoke('channels.read', { channelId: ops.id })).posts.find((p) => p.id === postId);
+        if (root && root.state !== 'working' && root.state !== 'waiting') return root;
+      }
+      throw new Error(`${name} の実行が終わらない`);
+    };
+    const posted = await runRoutine('echo:朝のまとめ', '今日のタスク');
+    const reply = (await invoke('channels.read', { channelId: ops.id, threadId: posted.id })).posts.find((p) => p.turn?.botId === owl.id);
+    const routineDone = await phone.waitFor((n) => n.kind === 'done' && n.session === channelNoticeId({ channelId: ops.id, threadId: posted.id, postId: reply?.id }));
+    t.ok('ルーティンが投稿を残して成功すると、端末へ done が届く（押すと実行のスレッドの bot の投稿を開く）', routineDone.host === 'push-host', JSON.stringify(routineDone));
+    const silent = await runRoutine('echo:', '[[no-reply]]');
+    // 実行のスレッドを指す通知（channel:<チャンネル>:<スレッド>:…）も、中の会話を指す通知も、1 つも届かない
+    const silentSession = (await invoke('channels.read', { channelId: ops.id, threadId: silent.id })).threads[0]?.sessions?.[owl.id];
+    const aboutSilent = (n) => n.kind !== 'cancel' && (n.session.startsWith(channelNoticeId({ channelId: ops.id, threadId: silent.id })) || n.session === silentSession);
+    t.ok('ルーティンが何も投稿せずに成功すると、端末へ送らない', silent.state === 'done' && await phone.quiet(aboutSilent, 800) && !phone.got.some(aboutSilent));
+    const failing = await runRoutine('fail', '調べて');
+    const failSession = (await invoke('channels.read', { channelId: ops.id, threadId: failing.id })).threads[0]?.sessions?.[owl.id];
+    const routineFail = await phone.waitFor((n) => n.kind === 'failed' && n.session === failSession);
+    t.ok('ルーティンの失敗は今までどおり端末へ failed が届く', failing.state === 'failed' && routineFail.kind === 'failed');
 
     // ---- 見ている会話には送らない
     const watched = (await host.cmd('newSession', { backend: 'fake', cwd: ROOT })).sessionId;

@@ -1,5 +1,5 @@
 // 再発防止: テストが利用者の本物のデータ置き場（~/.agent-host）を開いて、形式の移行で書き換えてしまわないこと（2026-10-03 に起きた）。
-//   - tests/run.mjs（tests/lib/test-env.mjs）が、PLEIAD_DATA を一時ディレクトリにし、本物の置き場を PLEIAD_TEST_GUARD_HOME に入れる
+//   - tests/run.mjs（tests/lib/test-env.mjs）が、AGENT_HOST_DATA を一時ディレクトリにし、本物の置き場を PLEIAD_TEST_GUARD_HOME に入れる
 //   - 守っている置き場を DB・ロック・形式の移行・設定の JSON で開こうとすると例外（core/test-guard.mjs）。子プロセス・サーバーにも効く
 // 確かめるときも本物は開かない: 子プロセスは USERPROFILE を空の偽の家へ向け、その中の .agent-host を守らせる。
 import { execFile } from 'node:child_process';
@@ -21,7 +21,8 @@ const throws = fn => { try { fn(); return null; } catch (e) { return e; } };
 /** 偽の家（USERPROFILE・HOME）で子プロセスを走らせる。守る置き場は偽の家の .agent-host。本物には届かない */
 const inFakeHome = (home, script, extraEnv = {}) => {
   const env = { ...process.env, USERPROFILE: home, HOME: home, PLEIAD_TEST_GUARD_HOME: path.join(home, '.agent-host'), PLEIAD_LOCALE: 'ja', CORE: url('core'), ...extraEnv };
-  if (!('PLEIAD_DATA' in extraEnv)) delete env.PLEIAD_DATA;   // 既定の置き場（偽の家の .agent-host）を使わせる
+  if (!('AGENT_HOST_DATA' in extraEnv)) delete env.AGENT_HOST_DATA;   // 既定の置き場（偽の家の .agent-host）を使わせる
+  if (!('PLEIAD_DATA' in extraEnv)) delete env.PLEIAD_DATA;
   return new Promise(resolve => execFile(process.execPath, ['--input-type=module', '-e', script], { env, maxBuffer: 16 * 1024 * 1024 },
     (error, stdout, stderr) => resolve({ code: error ? error.code ?? 1 : 0, stdout, stderr })));
 };
@@ -38,17 +39,17 @@ export default async function (t) {
     t.ok('値が無ければ何もしない（普段の起動）', throws(() => assertNotGuarded(home, 'open', {})) === null && guardedDirectories({}).length === 0);
     t.ok('複数の置き場（path.delimiter 区切り）を守れる', throws(() => assertNotGuarded(path.join(root, 'b'), 'open', { PLEIAD_TEST_GUARD_HOME: [home, path.join(root, 'b')].join(path.delimiter) }))?.code === 'TEST_GUARD');
     if (process.platform === 'win32') t.ok('Windows は大小の違いも同じ置き場として守る', throws(() => assertNotGuarded(home.toUpperCase(), 'open', env))?.code === 'TEST_GUARD');
-    t.ok('例外のメッセージに、一時の置き場へ向ける対処がある', /PLEIAD_DATA/.test(throws(() => assertNotGuarded(home, 'open', env)).message));
+    t.ok('例外のメッセージに、一時の置き場へ向ける対処がある', /AGENT_HOST_DATA/.test(throws(() => assertNotGuarded(home, 'open', env)).message));
 
     // ---- このプロセス（tests/run.mjs 経由）の環境
     const real = path.join(os.homedir(), '.agent-host');
     t.ok('run.mjs は、本物の置き場を守る対象に入れている', String(process.env.PLEIAD_TEST_GUARD_HOME ?? '').split(path.delimiter).some(dir => path.resolve(dir).toLowerCase() === path.resolve(real).toLowerCase()), String(process.env.PLEIAD_TEST_GUARD_HOME));
-    t.ok('run.mjs は、PLEIAD_DATA を本物でない置き場（一時ディレクトリ）に向けている', !!process.env.PLEIAD_DATA && path.resolve(process.env.PLEIAD_DATA).toLowerCase() !== path.resolve(real).toLowerCase(), process.env.PLEIAD_DATA);
+    t.ok('run.mjs は、AGENT_HOST_DATA を本物でない置き場（一時ディレクトリ）に向けている', !!process.env.AGENT_HOST_DATA && path.resolve(process.env.AGENT_HOST_DATA).toLowerCase() !== path.resolve(real).toLowerCase(), process.env.AGENT_HOST_DATA);
     t.ok('本物の置き場を開こうとすると、このプロセスでも例外', throws(() => assertNotGuarded(real, 'open'))?.code === 'TEST_GUARD');
     const runSource = fs.readFileSync(path.join(ROOT, 'tests', 'run.mjs'), 'utf8');
     t.ok('tests/run.mjs の最初の import は tests/lib/test-env.mjs（どの import よりも前）', /^import [^\n]*from ["']\.\/lib\/test-env\.mjs["']/m.exec(runSource)?.index === runSource.search(/^import /m));
-    const inherited = await new Promise(resolve => execFile(process.execPath, ['-e', 'console.log(JSON.stringify([process.env.PLEIAD_DATA, process.env.PLEIAD_TEST_GUARD_HOME]))'], (error, stdout) => resolve(JSON.parse(stdout))));
-    t.ok('子プロセスは PLEIAD_DATA と守る置き場を引き継ぐ', inherited[0] === process.env.PLEIAD_DATA && inherited[1] === process.env.PLEIAD_TEST_GUARD_HOME);
+    const inherited = await new Promise(resolve => execFile(process.execPath, ['-e', 'console.log(JSON.stringify([process.env.AGENT_HOST_DATA, process.env.PLEIAD_TEST_GUARD_HOME]))'], (error, stdout) => resolve(JSON.parse(stdout))));
+    t.ok('子プロセスは AGENT_HOST_DATA と守る置き場を引き継ぐ', inherited[0] === process.env.AGENT_HOST_DATA && inherited[1] === process.env.PLEIAD_TEST_GUARD_HOME);
 
     // ---- 守っている置き場を開こうとすると、中身に触れずに例外（偽の家。形式 1 の JSON を置いておき、移行されないことを見る）
     const fakeHome = path.join(root, 'fake-home');
@@ -76,10 +77,10 @@ export default async function (t) {
       && fs.readFileSync(path.join(data, 'sessions.json'), 'utf8') === '{"keep":{"title":"本物の代わり"}}' && fs.readFileSync(path.join(data, 'data-schema.json'), 'utf8') === '{"schema":1}\n', tree(data).join(','));
 
     // 置き場を指定すれば（守っていない）、同じ操作が通る
-    const ok = await inFakeHome(fakeHome, "const store = await import(process.env.CORE + '/store.mjs'); await store.setMeta('x', { title: 'y' }); console.log('ok'); store.closeStore();", { PLEIAD_DATA: path.join(root, 'other-data') });
+    const ok = await inFakeHome(fakeHome, "const store = await import(process.env.CORE + '/store.mjs'); await store.setMeta('x', { title: 'y' }); console.log('ok'); store.closeStore();", { AGENT_HOST_DATA: path.join(root, 'other-data') });
     t.ok('別の置き場なら通る（守るのは本物だけ）', ok.code === 0 && /ok/.test(ok.stdout), ok.stderr.slice(0, 200));
-    const same = await inFakeHome(fakeHome, "const store = await import(process.env.CORE + '/store.mjs'); await store.get('x');", { PLEIAD_DATA: data });
-    t.ok('PLEIAD_DATA で本物に向けても、例外（置き場の指定では回避できない）', same.code !== 0 && /test guard/.test(same.stderr) && JSON.stringify(tree(data)) === JSON.stringify(before));
+    const same = await inFakeHome(fakeHome, "const store = await import(process.env.CORE + '/store.mjs'); await store.get('x');", { AGENT_HOST_DATA: data });
+    t.ok('AGENT_HOST_DATA で本物に向けても、例外（置き場の指定では回避できない）', same.code !== 0 && /test guard/.test(same.stderr) && JSON.stringify(tree(data)) === JSON.stringify(before));
     const off = await inFakeHome(fakeHome, "const store = await import(process.env.CORE + '/store.mjs'); await store.setMeta('x', { title: 'y' }); console.log('ok'); store.closeStore();", { PLEIAD_TEST_GUARD_HOME: '' });
     t.ok('守る置き場が空なら、これまでどおり開く（普段の起動は変わらない）。ただしこの確認は偽の家だけ', off.code === 0 && fs.existsSync(path.join(data, 'pleiad.db')));
 
@@ -95,7 +96,7 @@ export default async function (t) {
     t.ok('startServer は、守っている置き場を指されたら、何も書かずに例外', /test guard/.test(helper?.message ?? '') && JSON.stringify(tree(serverData)) === JSON.stringify(serverBefore), JSON.stringify({ after: tree(serverData), message: helper?.message?.slice(0, 100) }));
     // サーバー本体（core/server.mjs の子プロセス）も、守っている置き場なら起動しない（補助を通らずに起動した場合）
     const child = await new Promise(resolve => execFile(process.execPath, [path.join(ROOT, 'core', 'server.mjs')], { cwd: ROOT, timeout: 60_000,
-      env: { ...process.env, PLEIAD_PORT: '0', PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', USERPROFILE: serverHome, HOME: serverHome, PLEIAD_TEST_GUARD_HOME: serverData, PLEIAD_DATA: serverData } },
+      env: { ...process.env, PLEIAD_PORT: '0', PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', USERPROFILE: serverHome, HOME: serverHome, PLEIAD_TEST_GUARD_HOME: serverData, AGENT_HOST_DATA: serverData } },
       (error, stdout, stderr) => resolve({ code: error ? error.code ?? 1 : 0, stderr })));
     t.ok('サーバー本体も、守っている置き場なら起動せず（終了コード ≠ 0）、置き場に触れない（移行・DB・ロック・prefs.json が作られない）', child.code !== 0 && /test guard/.test(child.stderr) && JSON.stringify(tree(serverData)) === JSON.stringify(serverBefore)
       && fs.readFileSync(path.join(serverData, 'data-schema.json'), 'utf8') === '{"schema":1}\n', JSON.stringify({ code: child.code, after: tree(serverData) }));

@@ -494,12 +494,10 @@ export default async function (t) {
       if (previousHome === undefined) delete process.env.PLEIAD_GROK_HOME;
       else process.env.PLEIAD_GROK_HOME = previousHome;
     }
-    // 7. Grok は内部呼出しを分離できないので候補の口を持たない（通常会話の MCP/Hooks は上の試験のまま）
+    // 7. Grok の内部呼出しは使い捨てのホームで分離する（分離の中身は backend-internal-isolation。通常会話の MCP/Hooks は上の試験のまま）
     {
-      mark = calls.length;
-      assert.equal(typeof backend.suggestNext, 'undefined');
-      assert.equal(of('session/new', mark).length, 0, '候補のために新しいセッションを作らない');
-      t.ok('Grok は候補の内部呼出しを持たず、候補のためにセッションを作らない', true);
+      assert.equal(typeof backend.suggestNext, 'function');
+      t.ok('Grok は分離した内部呼出しで候補を作れる', true);
     }
     {
       const original = process.env.GROK_CONFIG;

@@ -328,11 +328,14 @@ export default async function (t) {
 
     // つなぎ直しは時間の見込みでなく出来事を待つ: プロセスが生きている間は main-link.json が現れる（パイプの待ち受け）まで待ち、居なくなれば待たずに諦める
     {
+      // つなぎ直しの待ちは、見張り（fs.watch）も確かめの間隔も unref で持つので、worker の無い単独実行では待つ間 event loop が空になり、
+      // 「unsettled top-level await」（終了コード 13）で終わる。試験が待つ間だけ、event loop を生かしておく（製品は main が生きているので持たせない）
+      const holdLoop = promise => { const keep = setInterval(() => {}, 1 << 30); return Promise.resolve(promise).finally(() => clearInterval(keep)); };
       const slowDir = tempDir();
       const slowServer = createMainLink({ dataDir: slowDir, appVersion: '9.9.9' });   // まだ待ち受けていない（起動の途中・重い PC）
       const slowLink = createServerLink({ appVersion: '1' });
       let slowAnswer = null;
-      const waiting = boot.reattachServer({ link: slowLink, dataDir: slowDir, pid: process.pid }).then(value => { slowAnswer = value; return value; });
+      const waiting = holdLoop(boot.reattachServer({ link: slowLink, dataDir: slowDir, pid: process.pid })).then(value => { slowAnswer = value; return value; });
       await sleep(1600);   // 以前の「0.5 秒おきに 3 回」の総時間（約 1 秒）より長い
       t.ok('つなぎ直し: サーバーのプロセスが生きていれば、待ち受けが遅れても諦めず、誤って「終了した」としない', slowAnswer === null);
       await slowServer.listen();
@@ -345,8 +348,19 @@ export default async function (t) {
       const gone = await boot.reattachServer({ link: createServerLink({ appVersion: '1' }), dataDir: goneDir, pid: 424242, alive: () => false });
       t.ok('つなぎ直し: プロセスが居ないと分かれば、待たずに false', gone === false && Date.now() - startedAt < 400, String(Date.now() - startedAt));
       const stuckDir = tempDir();
-      t.ok('つなぎ直し: 生きているのに付けられない（口を開かない）サーバーには、締め切りで false', await boot.reattachServer({ link: createServerLink({ appVersion: '1' }), dataDir: stuckDir, pid: process.pid, waitMs: 150 }) === false);
+      t.ok('つなぎ直し: 生きているのに付けられない（口を開かない）サーバーには、締め切りで false', await holdLoop(boot.reattachServer({ link: createServerLink({ appVersion: '1' }), dataDir: stuckDir, pid: process.pid, waitMs: 150 })) === false);
       rm(goneDir); rm(stuckDir);
+
+      // 口の版が合わない（LINK_REJECTED）サーバーは、待っても変わらないので、締め切りを待たずに false（締め切りは 1 時間にして、待てば終わらない形にする）
+      const rejectLogs = [];
+      const rejectDir = tempDir();
+      const rejectLink = { connect: async () => { throw Object.assign(new Error('server rejected the link (ipc)'), { code: 'LINK_REJECTED', server: { range: [2, 2], appVersion: '9.9.9', pid: process.pid } }); } };
+      const rejected = await holdLoop(Promise.race([
+        boot.reattachServer({ link: rejectLink, dataDir: rejectDir, pid: process.pid, waitMs: 3_600_000, readLink: () => ({ pipe: 'unused', secret: 'unused' }), log: line => rejectLogs.push(line) }),
+        sleep(5000).then(() => 'still waiting'),   // 直っていなければ、ここで負けて落ちる（本当の締め切りは 1 時間）
+      ]));
+      t.ok('つなぎ直し: 口の版が合わない（LINK_REJECTED）サーバーには、待たずにすぐ false', rejected === false && rejectLogs.some(line => line.includes('gave up')), String(rejected));
+      rm(rejectDir);
     }
   }
 
@@ -356,7 +370,7 @@ export default async function (t) {
     const root = tempDir();
     const logFile = boot.serverLogFile(root);
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ memoryLearnPaused: true }));
-    const baseEnv = { ...process.env, PLEIAD_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'off', PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9',
+    const baseEnv = { ...process.env, AGENT_HOST_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'off', PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9',
       PLEIAD_WORKTREES: 'off', PLEIAD_LOCALE: 'ja' };
     delete baseEnv.PLEIAD_TOKEN;
     let pid = null;

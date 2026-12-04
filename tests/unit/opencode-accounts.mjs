@@ -14,9 +14,9 @@ export const title = 'OpenCode accounts: private auth, conversations, context, l
 
 export default async function testOpencodeAccounts(t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'opencode-accounts-')));
-  const envKeys = ['PLEIAD_DATA', 'PLEIAD_OPENCODE_DATA', 'PLEIAD_OPENCODE_BIN', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_RUNTIME_ROOT', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENCODE_CONFIG', 'FAKE_OPENCODE_MODEL'];
+  const envKeys = ['AGENT_HOST_DATA', 'PLEIAD_OPENCODE_DATA', 'PLEIAD_OPENCODE_BIN', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_RUNTIME_ROOT', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENCODE_CONFIG', 'FAKE_OPENCODE_MODEL'];
   const before = Object.fromEntries(envKeys.map(k => [k, process.env[k]]));
-  Object.assign(process.env, { PLEIAD_DATA: path.join(scratch, 'pleiad'), PLEIAD_OPENCODE_DATA: path.join(scratch, 'cli'),
+  Object.assign(process.env, { AGENT_HOST_DATA: path.join(scratch, 'pleiad'), PLEIAD_OPENCODE_DATA: path.join(scratch, 'cli'),
     PLEIAD_OPENCODE_BIN: `"${process.execPath}" "${fileURLToPath(new URL('../lib/fake-opencode.mjs', import.meta.url))}"`,
     PLEIAD_OPENCODE_HOLDER: 'off', OPENAI_API_KEY: 'unrelated-cli-api-key', GEMINI_API_KEY: 'unrelated-gemini-key', OPENCODE_CONFIG: 'unrelated-config' });
   const auth = access => ({ auth: { openai: { type: 'oauth', access, refresh: `refresh-${access}`, expires: Date.now() + 3600000 } } });

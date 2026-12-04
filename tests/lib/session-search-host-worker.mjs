@@ -8,7 +8,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-search-"));
-process.env.PLEIAD_DATA = scratch;
+process.env.AGENT_HOST_DATA = scratch;
 await fs.mkdir(path.join(scratch, "conversations"), { recursive: true });
 
 const NOTICE = "[完了通知] 子の作業が終わりました: 秘密の通知語";

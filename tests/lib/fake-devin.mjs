@@ -14,6 +14,13 @@ const captureTurnConfig = () => {
   try { turnConfig = JSON.parse(fs.readFileSync(argv[configIndex + 1], 'utf8')); } catch { return; }
   fs.writeFileSync(process.env.FAKE_DEVIN_CONFIG_CAPTURE, JSON.stringify(turnConfig));
 };
+// `devin models list --format json`（費用の区分 cost_tier を持つ唯一の読み口。ACP の選択肢には費用が無い）。
+// FAKE_DEVIN_FREE（カンマ区切り）のモデルが Free、claude-opus-5-5-medium は Med cost。起動の回数には数えない（ACP の起動を数える試験が、費用の読み取りで狂わないように）
+if (argv[0] === 'models') {
+  const free = (process.env.FAKE_DEVIN_FREE ?? '').split(',').filter(Boolean);
+  console.log(JSON.stringify({ families: [{ family: 'fixture', variants: [...free.map(id => ({ model_uid: id, cost_tier: 'Free' })), { model_uid: 'claude-opus-5-5-medium', cost_tier: 'Med cost' }] }] }));
+  process.exit(0);
+}
 // 呼ばれた回数を試験が数える口（FAKE_DEVIN_LOG のファイルに 1 起動ごとにコマンド名を 1 行足す。fake-codex.mjs の FAKE_CODEX_LOG と同じ）
 if (process.env.FAKE_DEVIN_LOG) fs.appendFileSync(process.env.FAKE_DEVIN_LOG, `${command ?? argv.join(' ')}\n`);
 // 実機（3000.14.30821）の形: thought_level・speed の有無と選択肢は選んだ model で変わり、

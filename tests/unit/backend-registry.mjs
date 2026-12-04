@@ -36,7 +36,7 @@ export default async function (t) {
     const index = pathToFileURL(path.join(ROOT, 'core/backends/index.mjs')).href;
     const source = `const r = await import(${JSON.stringify(index)}); console.log(JSON.stringify(r.describeBackends()));`;
     const readRegistry = (ids) => new Promise((resolve, reject) => {
-      const env = { ...process.env, PLEIAD_DATA: path.join(scratch, 'data') };
+      const env = { ...process.env, AGENT_HOST_DATA: path.join(scratch, 'data') };
       if (ids === null) delete env.PLEIAD_BACKENDS; else env.PLEIAD_BACKENDS = ids.join(',');
       for (const a of Object.values(AGENTS)) if (a.cli) env[a.cli.binEnv] = `missing-pleiad-contract-${process.pid}`;
       execFile(process.execPath, ['--input-type=module', '-e', source], { cwd: ROOT, env, timeout: 30_000 }, (error, stdout, stderr) => {

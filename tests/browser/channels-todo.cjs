@@ -5,7 +5,7 @@
 //   - DM の頭の入口は、DM の会話（bot の dmSessionId）ができてから出る。bot ページ・ほかの面へ集計は出さない。
 //   - 狭い画面（360px）のスレッドの頭は、検索の虫眼鏡と ⋮ と ✕ だけ。ToDo は ⋮ のメニューの先頭「ToDo · n/m 完了」から、下からのシートで開く。入力欄の案内は「スレッドに返信」だけ。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7436, token thread-deck-test):
-//   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-deck-test PLEIAD_PORT=7436 PLEIAD_DATA=<一時の置き場> node core/server.mjs
+//   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-deck-test PLEIAD_PORT=7436 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs
 // Never run against live data（新しい置き場で。bot・チャンネル・スレッドは本物の操作で作る）。
 async page => {
   const URL = 'http://127.0.0.1:7436/?token=thread-deck-test';

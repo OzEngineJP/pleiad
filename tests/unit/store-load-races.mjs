@@ -32,7 +32,7 @@ const STORES = [
 
 export default async function (t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'store-load-races-'));
-  const savedData = process.env.PLEIAD_DATA;
+  const savedData = process.env.AGENT_HOST_DATA;
   try {
     for (const s of STORES) {
       // ---- 1. 保存の途中（mkdir を待っている間）に load が入る。ファイルが無い場合
@@ -115,7 +115,7 @@ export default async function (t) {
     }
 
     // ---- agy の控え: rename が一時的に EPERM でも最後の本文が残る
-    process.env.PLEIAD_DATA = path.join(root, 'data');
+    process.env.AGENT_HOST_DATA = path.join(root, 'data');
     const agy = await import('../../core/backends/antigravity-store.mjs');
     const id = 'conv-eperm';
     const msg = (uuid, text) => ({ uuid, role: 'assistant', text });
@@ -133,7 +133,7 @@ export default async function (t) {
     assert.deepEqual(left, [], 'agy の控え: 一時ファイルを残さない');
     t.ok('agy の控え: 置き換え先を開かれていて rename が EPERM でも、再試行して最後の本文を保存する（一時ファイルは残さない）', true);
   } finally {
-    if (savedData === undefined) delete process.env.PLEIAD_DATA; else process.env.PLEIAD_DATA = savedData;
+    if (savedData === undefined) delete process.env.AGENT_HOST_DATA; else process.env.AGENT_HOST_DATA = savedData;
     await fs.rm(root, { recursive: true, force: true, maxRetries: 10 }).catch(() => {});
   }
 }

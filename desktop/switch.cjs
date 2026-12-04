@@ -26,6 +26,7 @@
 const path = require('node:path');
 const { run } = require('./process.cjs');
 const { legacyBootEnv } = require('../core/legacy-names.mjs');
+const { withDataDir } = require('../core/paths.cjs');
 
 /** S1 が shutdown を受けてから終わるまでの上限（plan.md 1-6 の 3） */
 const STOP_TIMEOUT_MS = 30_000;
@@ -235,7 +236,7 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
 
 /** 組んだ実行場所で core/<script> を走らせ、標準出力の最後の行の JSON を返す（中は desktop/process.cjs の run） */
 async function runAppScript(script, { nodeExe, appDir, dataDir, env = process.env, runFile = run, timeoutMs }) {
-  const childEnv = legacyBootEnv({ ...env, PLEIAD_DATA: dataDir }, { includeData: true });
+  const childEnv = legacyBootEnv(withDataDir(env, dataDir));
   delete childEnv.ELECTRON_RUN_AS_NODE;
   const name = path.basename(script, '.mjs');
   const result = await runFile(nodeExe, [path.join(appDir, 'core', script)], { cwd: appDir, env: childEnv, timeoutMs, windowsHide: true, maxOutputChars: 1024 * 1024 });

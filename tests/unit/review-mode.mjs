@@ -144,7 +144,7 @@ export default async function (t) {
     const boot = async (name, env = {}) => {
       const dataDir = path.join(scratch, name);
       // dataDir は startServer に渡さない（渡すと prefs.json を先に置き、使用済みの置き場になる）。空の置き場から起動する
-      const server = await startServer({ env: { PLEIAD_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_REVIEW: '1', PLEIAD_FAKE_ASK_LATER_MS: '700', ...env } });
+      const server = await startServer({ env: { AGENT_HOST_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_REVIEW: '1', PLEIAD_FAKE_ASK_LATER_MS: '700', ...env } });
       servers.push(server);
       return { server, dataDir };
     };
@@ -154,10 +154,10 @@ export default async function (t) {
         if (pre) { await fs.mkdir(dataDir, { recursive: true }); await fs.writeFile(path.join(dataDir, 'prefs.json'), '{}'); }
         return refusedBy(startServer({ dataDir, timeoutMs: 20000, env: { PLEIAD_REVIEW: '1', ...env } }));
       };
-      const usedErr = await bad(path.join(scratch, 'boot-used'), { PLEIAD_BACKENDS: 'fake', PLEIAD_DATA: path.join(scratch, 'boot-used') }, true);
+      const usedErr = await bad(path.join(scratch, 'boot-used'), { PLEIAD_BACKENDS: 'fake', AGENT_HOST_DATA: path.join(scratch, 'boot-used') }, true);
       t.ok('印の無い使用済みの置き場では、サーバーが起動前に終わる', /起動前に終了/.test(String(usedErr?.message)), String(usedErr?.message).slice(0, 300));
       const notFakeDir = path.join(scratch, 'boot-notfake');
-      const notFake = await bad(notFakeDir, { PLEIAD_BACKENDS: 'fake,claude', PLEIAD_DATA: notFakeDir });
+      const notFake = await bad(notFakeDir, { PLEIAD_BACKENDS: 'fake,claude', AGENT_HOST_DATA: notFakeDir });
       t.ok('fake 以外のバックエンドがあると、サーバーが起動前に終わる', /起動前に終了/.test(String(notFake?.message)), String(notFake?.message).slice(0, 300));
     }
 

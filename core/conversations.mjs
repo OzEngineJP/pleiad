@@ -535,7 +535,11 @@ const ALIGN_LOOKBACK = 64;
  * - 例外: 記録の行が、連続する同じ役の再生の行（2 行以上）の連結と本文・思考・ツールがまったく同じときは外す。
  *   Devin は折り込んだ途中送信をライブの user_message_chunk で流さないので、途中送信の前後でネイティブが分けた
  *   発言がライブでは 1 行に連結され、再生の行と二重に並ぶ。その行は再生の並びを正とする（中身が全部再生側に残るので失わない）。
+ *   Grok・Devin が返答を「文・道具・文」に分けるようになる前の記録（1 行にまとまっている）も、この例外で 3 行に置き換わる。
+ *   外す行の uuid は、置き換わった最初の行が引き継ぐ。道具も考えた内容も無い行は、本文の断片が 2 つ以上のときだけ連結とみなす（「文・道具・文」の返答の末尾の文が、同じ本文の別ターンの行を外さないため）。
  *   1 行との一致は「OK」「続けて」のような正当な繰り返しと区別が付かないので、2 行以上の連結に限る
+ * - 例外 2: 当たらなかった記録の末尾の窓の user 行と、当たらなかった再生の user 行が同じ発言のときは、記録の行を外して再生の行に uuid を引き継ぐ
+ *   （折り込んだ途中送信の位置がライブと再生で違う。順序を保つ当て方では取りこぼす）
  */
 function alignPositional(segment, rows) {
   // 再生の user 行は送った全文。記録の同じハッシュの行の本文（人が書いた分）に戻す。全文が一致したときだけ
@@ -610,6 +614,7 @@ function alignPositional(segment, rows) {
   merged.forEach((m, j) => out.push(m, ...(after.get(j) ?? [])));
   // 連結されたライブの行を外す（上の docstring の例外）。当たらなかった記録の行だけを調べる
   const hit = new Set(match.filter(j => j >= 0)), drop = new Set();
+  const matchedRows = new Set(rows.filter((_, i) => match[i] >= 0));
   merged.forEach((m, j) => {
     if (hit.has(j)) return;
     const parts = out.filter(p => replayed.has(p) && p.role === m.role);
@@ -623,16 +628,34 @@ function alignPositional(segment, rows) {
         len += lf(parts[b].text).length;
         for (const c of parts[b].toolCalls ?? []) covered.add(String(c?.id ?? ''));
         if (len > text.length) break;
-        if (run.length >= 2 && tiledBy(text, run.map(p => lf(p.text)))
+        // 道具も考えた内容も持たず、本文の断片が 1 つしか無いなら、同じ本文の別ターンの返答と区別が付かない（道具だけの行は断片に数えない）
+        const solid = tools.size > 0 || thinking !== "" || run.filter(p => lf(p.text) !== "").length >= 2;
+        if (run.length >= 2 && solid && tiledBy(text, run.map(p => lf(p.text)))
           && tiledBy(thinking, run.map(p => lf(p.thinking ?? '')))
           && [...tools].every(id => covered.has(id))) { found = true; break; }
       }
       if (found) {
         if (run[0].at == null && m.at != null) run[0].at = m.at;
+        // 外す行の id（分岐・しおりなどが指している）は、分けた 1 件目が引き継ぐ。当たった行は記録の id をすでに持っている
+        if (!matchedRows.has(run[0]) && m.uuid) run[0].uuid = m.uuid;
         drop.add(m);
         break;
       }
     }
+  });
+  // 位置が入れ替わった発言: Devin の折り込んだ途中送信は、ライブでは回の末尾、再生では折り込みの位置に立つ。
+  // 順序を保った当て方（最長共通部分列）ではどちらも当たらず二重に並ぶので、記録の末尾の窓にある同じ発言（user）の行は外し、再生の行が uuid を引き継ぐ
+  const recent = new Set(window), claimed = new Set();
+  merged.forEach((m, j) => {
+    if (hit.has(j) || drop.has(m) || m.role !== "user" || !recent.has(j)) return;
+    const key = rowKey(m);
+    const twin = out.find(p => replayed.has(p) && p.role === "user" && !matchedRows.has(p) && !claimed.has(p) && rowKey(p) === key);
+    if (!twin) return;
+    claimed.add(twin);
+    if (m.uuid) twin.uuid = m.uuid;
+    if (twin.at == null && m.at != null) twin.at = m.at;
+    if (!twin.promptHash && m.promptHash) twin.promptHash = m.promptHash;
+    drop.add(m);
   });
   return drop.size ? out.filter(m => !drop.has(m)) : out;
 }

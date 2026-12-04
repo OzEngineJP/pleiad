@@ -519,7 +519,9 @@
       "load_skill": "選んだ Skill に従う前に読み込む。スクリプトや参照はその Skill のディレクトリから見た相対パスで解決する。Skill は追加のツール権限を与えない。この会話で渡し済みの本文は、ファイルが変わっていなければ繰り返さない。全文が必要なら full: true を渡す。",
       "instructions_for_path": "子孫のディレクトリで作業する前、またはパス指定の rule に当たるファイルを扱う前に、そこに適用される AGENTS.md / CLAUDE.md / .claude/rules の指示を取得する。id にはファイル（推奨）かディレクトリの絶対パスを渡す。この会話で渡し済みの本文は、ファイルが変わっていなければ繰り返さない。全文が必要なら full: true を渡す。",
       "mcp_resources": "接続中の MCP サーバーのリソースを一覧にする、または読む。uri を省くと一覧、一覧にある URI を渡すとその中身を読む。",
-      "mcp_prompts": "再利用できる MCP のプロンプトを一覧にする、または取得する。name を省くと一覧、一覧にある name と任意の文字列の arguments を渡すと取得する。"
+      "mcp_prompts": "再利用できる MCP のプロンプトを一覧にする、または取得する。name を省くと一覧、一覧にある name と任意の文字列の arguments を渡すと取得する。",
+      "mcp_search": "外部 MCP のツールを名前・サーバー・説明で検索し、入力スキーマ（inputSchema）を返す。省略すると対象サーバーと一覧の概要を返す。",
+      "mcp_call": "mcp_search で見つけた外部 MCP のツールを実行する。tool（m_...）または server と name、および arguments を渡す。"
     },
     "prompt": {
       "descendants": "子孫のディレクトリにあるファイルを読む・編集する前に、その絶対パスで pleiad_context の instructions_for_path ツールを呼ぶこと。返された指示は、示された適用範囲の中でだけ適用する。",
@@ -527,6 +529,7 @@
       "scopedLine": "- {{paths}}（{{base}} から見た相対パス）",
       "skills": "使える Skills（Skill に従う前に、pleiad_context の load_skill を id を付けて呼ぶ。関係するときだけ読み込む）:\n{{catalog}}",
       "externalMcp": "Pleiad に登録した外部 MCP のツールは pleiad_context の一覧に m_ で始まる名前で出ます。説明の先頭の [サーバー名 / ツール名] が元の名前です。",
+      "externalMcpDeferred": "外部 MCP のツールが上限を超えるため、{{deferred}} 件は一覧に出していません（対象サーバー: {{servers}}）。一覧に無い外部 MCP のツールは pleiad_context の mcp_search で名前・サーバー・説明から探し（入力スキーマも返ります）、mcp_call で実行してください。",
       "skillLine": "- {{name}}: {{description}}（id: {{id}}、ディレクトリ: {{dir}}）",
       "none": "（なし）"
     },
@@ -539,7 +542,11 @@
       "unknownTool": "不明なコンテキストのツールです",
       "callFailed": "コンテキストの読み込みまたは MCP 呼び出しに失敗しました。設定・ファイルの変更と接続先を確認してください。",
       "mcpDeclined": "MCP のツール呼び出しは断られました。",
-      "mcpRestarted": "この MCP サーバーは Pleiad の更新で起こし直したので、前の呼び出しで作った状態は残っていません。"
+      "mcpRestarted": "この MCP サーバーは Pleiad の更新で起こし直したので、前の呼び出しで作った状態は残っていません。",
+      "invalidSearchArgs": "mcp_search の引数が不正です。query（文字列）・server（文字列）・limit（1〜25 の整数）だけを指定できます。",
+      "invalidCallArgs": "mcp_call の引数が不正です。tool（m_...）または server と name、および任意の arguments（オブジェクト）を指定してください。",
+      "ambiguousMcpTool": "同名の外部 MCP ツール「{{name}}」が複数のサーバーにあります（{{servers}}）。server または mcp_search の tool（m_...）を指定してください。",
+      "unknownMcpTool": "外部 MCP ツール「{{tool}}」が見つかりません。mcp_search で利用可能なツールを確認してください。"
     }
   },
   "relay": {
@@ -701,7 +708,7 @@
     "boundYes": "この会話に束縛",
     "boundNo": "会話に束縛されない",
     "notRunning": "Pleiad が起動していません。",
-    "howToStart": "デスクトップ版を開くか、リポジトリで npm start を実行してください。別のデータ置き場なら PLEIAD_DATA を付けて pleiad を呼びます。",
+    "howToStart": "デスクトップ版を開くか、リポジトリで npm start を実行してください。別のデータ置き場なら AGENT_HOST_DATA を付けて pleiad を呼びます。",
     "listedWhenRunning": "起動していると一覧が出ます",
     "callUsage": "使い方: pleiad call <操作の id> [--args '{…}']",
     "unknownCommand": "「{{command}}」というコマンドはありません。pleiad だけで一覧が出ます。",
@@ -1990,8 +1997,8 @@
         "summary": "気がかり（やりかけのメモ。200 字まで）を足す。起こしてほしい条件（wakeOn）と期限（due）は任意。自分の気がかりだけ。",
         "botId": "bot の id。bot の会話からは省くと自分。",
         "text": "気がかりの本文（200 字まで）。",
-        "wakeOn": "起こしてほしい条件。'thread:<スレッドの id>'・'word:<語>'・時刻（ISO か HH:MM）のどれか（語だけ書いても語として扱う）。当たる出来事で心拍が早まる。",
-        "due": "期限（ISO か HH:MM）。期限以降の最初の心拍で用件を確認します。"
+        "wakeOn": "起こしてほしい条件。'thread:<スレッドの id>'・'word:<語>'・時刻（ISO か HH:MM）のどれか（語だけ書いても語として扱う）。当たる出来事か、その時刻で心拍が早まる（前の心拍から 5 分は空ける）。",
+        "due": "期限（ISO か HH:MM）。期限の時刻に心拍が早まり、用件を確認します（前の心拍から 5 分は空ける）。"
       },
       "loopResolve": {
         "summary": "気がかりを解決した（resolved）か、手放した（dropped）ことにする。",
@@ -2022,7 +2029,7 @@
         "reason": "理由（承認カードに出る）。"
       },
       "beat": {
-        "summary": "bot の心拍を今すぐ 1 回流す。ふるいは通すが、停止した bot は越えない。AI が頼むときは承認が要る。",
+        "summary": "bot の心拍を今すぐ 1 回流す（安いモデルを 1 回呼び、要れば賢いモデルへ引き継ぐ）。停止した bot は越えない。AI が頼むときは承認が要る。",
         "botId": "bot の id。",
         "reason": "理由（承認カードに出る）。"
       },
@@ -2246,7 +2253,8 @@
     "kind": { "think": "メモ", "quiet": "静か", "act": "頼んだ", "result": "結果", "loop": "気がかり", "dream": "夢", "summary": "要約" },
     "reason": {
       "paused": "自発的な活動を停止中", "nothing": "変化なし", "forced": "手動", "loop": "気がかりの条件",
-      "reserved": "予約した時刻", "human": "新しい投稿", "review": "自分の番の見直し", "handoffSuppressed": "引き継ぎを控えた", "handoffBusy": "返事の生成中", "handoffAnswered": "返事済みの引き継ぎを捨てた", "error": "失敗", "noHome": "家のチャンネルがない"
+      "reserved": "予約した時刻", "human": "新しい投稿", "review": "自分の番の見直し", "handoffSuppressed": "引き継ぎを控えた", "handoffBusy": "返事の生成中", "handoffAnswered": "返事済みの引き継ぎを捨てた", "error": "失敗", "noHome": "家のチャンネルがない",
+      "beat": "いつもの心拍", "selfHandoffGap": "自分からの確認を続けて出すのを控えた", "internalUnavailable": "この backend では心拍を動かせない"
     },
     "inner": {
       "recent": "直近の公開されたやり取りです。現在の依頼に関係する背景として参照してください。\n{{context}}",

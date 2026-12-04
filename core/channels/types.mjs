@@ -2,7 +2,7 @@
 // 正本は docs/specs/host.md（今の動き）と。SDK も DOM も import しない純粋な部品。
 // 各パッケージ（channels / bots / memory / routines）はこの形に従い、形を変えるときはここと docs を直す。
 //
-// 置き場（<data> = PLEIAD_DATA）:
+// 置き場（<data> = AGENT_HOST_DATA）:
 //   <data>/channels/index.json        チャンネル・DM の定義と既読
 //   <data>/channels/<channelId>.jsonl 投稿・編集・リアクション（追記だけの操作の記録）
 //   SQLite の channel_threads  スレッドの状態
@@ -134,6 +134,8 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
 
 /** bot の会話の sidecar の `bot.kind`（ThreadState.sessions・Bot.dmSessionId の会話がどれか） */
 export const BOT_SESSION_KINDS = Object.freeze(['thread', 'dm', 'routine', 'learner', 'pulse']);
+/** スレッド・DM に返事を投稿する bot の会話（ルーティンは実行のスレッドに書く）。正常完了の知らせは、そのターンの投稿が残ったときだけ投稿を付けて出す */
+export const POSTING_BOT_KINDS = new Set(['thread', 'dm', 'routine']);
 /** 人に見せない隠れた会話（心拍・夜の整理）。チャンネルへ書かせず、完了の知らせ・最近の場所の候補に出さない */
 export const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
 /**

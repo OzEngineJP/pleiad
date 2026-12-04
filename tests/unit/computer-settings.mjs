@@ -65,7 +65,7 @@ export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-computer-prefs-'));
   try {
     const stdout = await new Promise((res, rej) => execFile(process.execPath, ['--input-type=module', '-e', storeScript], {
-      env: { ...process.env, PLEIAD_DATA: dir, STORE_URL: pathToFileURL(path.join(ROOT, 'core', 'store.mjs')).href },
+      env: { ...process.env, AGENT_HOST_DATA: dir, STORE_URL: pathToFileURL(path.join(ROOT, 'core', 'store.mjs')).href },
     }, (err, out, errOut) => err ? rej(new Error(`${err.message}\n${errOut}`)) : res(out)));
     const r = JSON.parse(stdout.trim().split(/\r?\n/).pop());
     t.ok('rememberComputerApp: 追加・同じ id は新しくする・形が違えば足さない', JSON.stringify(r.rows) === JSON.stringify([['aumid:B!App', 'B'], ['exe:c:/a.exe', 'A2']]) && r.bad === 2, JSON.stringify(r));

@@ -90,6 +90,15 @@ export const DATA_WRITES = [
   { file: 'core/backends/antigravity-context.mjs', sites: 3, targets: [
     { name: 'antigravity/context/<pid>-<乱数>/…', limit: '1 ターン分の一時の home。数ファイル', reason: '終了時に消す一時ファイル' },
   ] },
+  { file: 'core/backends/antigravity-internal.mjs', sites: 2, targets: [
+    { name: '(置き場の外) os.tmpdir()/pleiad-agy-internal/<pid>-<乱数>/…', limit: '内部呼出し 1 回につき固定の agent.md 1 つと、2 つ目以降のアカウントでは token 写し 1 つ。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'agy に履歴を残さない内部呼出しの使い捨てホーム。利用者の ~/.gemini ではなく一時の場所へ書かせる' },
+  ] },
+  { file: 'core/backends/devin-internal.mjs', sites: 3, targets: [
+    { name: '(置き場の外) os.tmpdir()/pleiad-devin-internal/<pid>-<乱数>/…', limit: '内部呼出し 1 回につき固定 3 ファイル（deny-tool.cjs・config.json・mcp_config.json）。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'devin に履歴を残さない内部呼出しの使い捨て設定。道具と MCP を閉じ、sessions/config を利用者の置き場から分ける' },
+  ] },
+  { file: 'core/backends/grok-internal.mjs', sites: 3, targets: [
+    { name: '(置き場の外) os.tmpdir()/pleiad-grok-internal/<pid>-<乱数>/…', limit: '内部呼出し 1 回につき固定 3 ファイル（profile.md・config.toml・auth.json）。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'grok に履歴を残さない内部呼出しの使い捨てホーム。refresh_token を写さず、道具・memory・MCP を閉じる' },
+  ] },
   { file: 'core/backends/mcp-off-home.mjs', sites: 9, targets: [
     { name: 'devin/mcp-off/<組み合わせ>/devin/{mcp_config.json,config.json}（とリンク）',
       limit: '本物の設定の置き場 × 止める名前の組ごとに 1 つ（使ったのが新しい 12 個まで。超えて 24 時間使っていないものは古い順に消す。MCP_OFF_KEEP）。中身は本物の設定ファイルの写し（数 KB）とリンクだけ',
@@ -345,6 +354,11 @@ export const DATA_WRITES = [
   ] },
   { file: 'desktop/remote-windows.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use }, cloudHostId? }）', reason: '端末のリモート設定（公式の中継を使うか、開いたクラウドのホストの id）。変更時に丸ごと書く' },
+  ] },
+  { file: 'desktop/identity-move.cjs', sites: 4, targets: [
+    { name: '(置き場の外) Electron の appData/Pleiad（agent-host からの移動）と Pleiad.stray-<時刻>（中途半端なフォルダーの退避）', limit: '移行時に rename 1 回（退避は中途半端な新フォルダーがあったときだけ 1 回。元のフォルダーを動かすだけで増やさない）', reason: 'userData を旧い名前（agent-host）から新しい名前（Pleiad）へ移す。SQLite DB 起動前の冷えた起動時に実行するため DB の行にはできず、中途半端なフォルダーも壊さないよう退避する' },
+    { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
+    { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },
   ] },
   { file: 'core/bots/store.mjs', sites: 1, targets: [
     { name: 'bots.json', limit: 'bot の定義。人が 1 件ずつ作る（1 件の大きさは NAME_MAX=32 字・PERSONA_MAX_CHARS=6000 字・FOLDERS_MAX=20・SEND_TARGETS_MAX=100。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },

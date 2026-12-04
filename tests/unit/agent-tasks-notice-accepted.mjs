@@ -6,12 +6,12 @@ import { readAgentTasks, writeAgentTasks, readSessions, writeSessions } from '..
 import { interruptionNote, taskStop } from '../../core/interrupt-stops.mjs';
 
 async function openParentStore(dir, instance) {
-  const previous = process.env.PLEIAD_DATA;
-  process.env.PLEIAD_DATA = dir;
+  const previous = process.env.AGENT_HOST_DATA;
+  process.env.AGENT_HOST_DATA = dir;
   try { return await import(`../../core/store.mjs?notice-restart=${instance}`); }
   finally {
-    if (previous === undefined) delete process.env.PLEIAD_DATA;
-    else process.env.PLEIAD_DATA = previous;
+    if (previous === undefined) delete process.env.AGENT_HOST_DATA;
+    else process.env.AGENT_HOST_DATA = previous;
   }
 }
 const recover = store => task => store.recoverTaskNotice(task, taskStop(task, { noticeUnconfirmed: true }));

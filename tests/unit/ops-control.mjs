@@ -231,7 +231,7 @@ export default async function (t) {
     }
     let cliOutput = '';
     const cliExit = await runCli(['app', 'cpu-profile', '--profile-id', profileId, '--json'], {
-      env: { PLEIAD_DATA: dataDir },
+      env: { AGENT_HOST_DATA: dataDir },
       stdout: { write: (text) => { cliOutput += text; } },
       stderr: { write: (text) => t.note(text) },
     });

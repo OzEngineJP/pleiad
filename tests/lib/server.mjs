@@ -2,7 +2,7 @@
 //
 // ポートは 0 を渡して OS に空きを選ばせる。だから 7420 が塞がっていても、
 // 普段使いのサーバが動いたままでも衝突しない。実際のポートは起動メッセージから読む。
-// sidecar（PLEIAD_DATA）も使い捨ての場所へ逃がし、普段の ~/.agent-host を汚さない。
+// sidecar（AGENT_HOST_DATA）も使い捨ての場所へ逃がし、普段の ~/.agent-host を汚さない。
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -101,9 +101,9 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       // Devin・Grok の試験だけが env で身代わりを指定する。
       PLEIAD_DEVIN_BIN: 'missing-pleiad-test-devin-cli',
       PLEIAD_GROK_BIN: 'missing-pleiad-test-grok-cli',
-      GROK_HOME: path.join(dataDir ?? process.env.PLEIAD_DATA ?? os.tmpdir(), 'grok-home'),
-      DEVIN_CONFIG_HOME: path.join(dataDir ?? process.env.PLEIAD_DATA ?? os.tmpdir(), 'devin-config'),
-      DEVIN_SESSIONS_DIR: path.join(dataDir ?? process.env.PLEIAD_DATA ?? os.tmpdir(), 'devin-sessions'),
+      GROK_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'grok-home'),
+      DEVIN_CONFIG_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'devin-config'),
+      DEVIN_SESSIONS_DIR: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'devin-sessions'),
       PLEIAD_PORT: "0",
       PLEIAD_TOKEN: token,
       // 保持役（core/holder/）は、子も親も居なくなったら 5 秒で終わる。テストの後片付けで保持役のプロセスを残さない
@@ -121,19 +121,22 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       PLEIAD_AGENT_BROWSER_PRESTART: "off",
       // 言語は日本語に固定する。テストは日本語の文言に依存している（CI の OS の言語で変わらないように）
       PLEIAD_LOCALE: process.env.PLEIAD_LOCALE || "ja",
-      // Antigravity の次の発言の候補を作る agy の使い捨てのホーム（core/backends/antigravity-suggest.mjs）は、利用者の一時フォルダーでなくデータ置き場の下に
-      PLEIAD_AGY_SUGGEST_HOME: path.join(dataDir ?? process.env.PLEIAD_DATA ?? os.tmpdir(), "pleiad-agy-suggest"),
+      // Antigravity・Grok・Devin・OpenCode の内部呼出しの使い捨てホームは、利用者の一時フォルダーでなくデータ置き場の下に
+      PLEIAD_AGY_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-agy-internal"),
+      PLEIAD_GROK_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-grok-internal"),
+      PLEIAD_DEVIN_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-devin-internal"),
+      PLEIAD_OPENCODE_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-opencode-internal"),
       // バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らし、外れたら [backend-contract] の行を出させる。
       // 下の stop() がその行を見つけたら落とす（どの試験のサーバーでも、契約に外れたイベントを見逃さない）
       PLEIAD_BACKEND_CONTRACT: "strict",
       // OpenCode の会話の DB・資格情報の置き場（core/backends/opencode.mjs）。利用者の本物（~/.local/share/opencode）を読まない
-      PLEIAD_OPENCODE_DATA: path.join(dataDir ?? process.env.PLEIAD_DATA ?? os.tmpdir(), "opencode-data"),
+      PLEIAD_OPENCODE_DATA: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "opencode-data"),
       // コンテキスト探索の home（agy が発言の前に足すネイティブの指示ファイルなど）。利用者の本物（~/.gemini など）を読まない
-      PLEIAD_SCAN_HOME: path.join(dataDir ?? process.env.PLEIAD_DATA ?? os.tmpdir(), "scan-home"),
-      ...(dataDir ? { PLEIAD_DATA: dataDir } : {}),
+      PLEIAD_SCAN_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "scan-home"),
+      ...(dataDir ? { AGENT_HOST_DATA: dataDir, PLEIAD_DATA: dataDir } : {}),
       ...env,
   };
-  const holderDataDir = childEnv.PLEIAD_DATA;
+  const holderDataDir = childEnv.AGENT_HOST_DATA;
   if (holderDataDir) {
     const holderRoot = childEnv.PLEIAD_RUNTIME_ROOT || defaultHolderRoot(holderDataDir);
     testHolders.set(`${path.resolve(holderDataDir).toLowerCase()}\n${path.resolve(holderRoot).toLowerCase()}`, { dataDir: holderDataDir, root: holderRoot });

@@ -169,6 +169,7 @@ async function runPool({ entries, jobs, root, weights, parentDataDir, limitOf, p
   const workers = [];
   const env = { ...process.env };
   // 親の置き場は渡さない。worker は自分で一時ディレクトリを作る（tests/lib/test-env.mjs）
+  delete env.AGENT_HOST_DATA;
   delete env.PLEIAD_DATA;
 
   const runTag = Date.now().toString(36);
@@ -550,7 +551,7 @@ async function runMain({ suites: files, baseDir, unitDir = null, argv, root, wei
   if (args.jobs > 1 || args.shard) {
     const unweighted = selected.filter((e) => !isWeighted(weights, e.name)).length;
     console.log(`  ${args.shard ? `shard ${args.shard.index}/${args.shard.total}（重み ${(shardSumMs / 1000).toFixed(0)} 秒）` : "全体"}: ${selected.length} 本 / worker ${jobs} 本${jobs !== args.jobs ? `（--jobs ${args.jobs} は本数に合わせて減らした）` : ""}${unweighted ? ` / 重みの無い ${unweighted} 本は ${weights.defaultMs}ms で数えた` : ""}`);
-    if (jobs > 1 && testEnv.testDataOwned === false) console.log("  PLEIAD_DATA は worker へ渡さない（worker ごとに一時ディレクトリを作る）");
+    if (jobs > 1 && testEnv.testDataOwned === false) console.log("  AGENT_HOST_DATA は worker へ渡さない（worker ごとに一時ディレクトリを作る）");
   }
 
   const t0 = Date.now();

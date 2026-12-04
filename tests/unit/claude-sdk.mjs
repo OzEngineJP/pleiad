@@ -435,7 +435,7 @@ async function run(t, tmp) {
       t.ok('読む先: アプリの node_modules に SDK があれば local（開発・試験）', claudeSdkSource({}, ROOT) === 'local');
     }
     const data = path.join(tmp, 'data-download');
-    const env = { PLEIAD_CLAUDE_SDK: 'download', PLEIAD_DATA: data };
+    const env = { PLEIAD_CLAUDE_SDK: 'download', AGENT_HOST_DATA: data };
     const root = claudeSdkRoot(env);
     resetClaudeSdkForTest();
     t.ok('置き場: <データ置き場>/claude-sdk', root === path.join(path.resolve(data), 'claude-sdk'));

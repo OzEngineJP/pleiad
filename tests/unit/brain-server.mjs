@@ -108,7 +108,7 @@ export default async function (t) {
     const human1 = await call('channels.post', { channelId: dev.id, text: '来週の発表の資料、まだ決まっていないんだよね' });
     const m1 = c.mark();
     const beat1 = await call('brain.beat', { botId: owl.id });
-    t.ok('今すぐの心拍は、ふるいを通って安いモデルを 1 回呼ぶ（forced）', beat1.ran === true && beat1.gate.reason === 'forced' && beat1.did === 'think', JSON.stringify(beat1));
+    t.ok('今すぐの心拍は安いモデルを 1 回呼ぶ（forced）', beat1.ran === true && beat1.reason === 'forced' && beat1.did === 'think', JSON.stringify(beat1));
     const v1 = await view(owl.id);
     const think = v1.stream.find((r) => r.kind === 'quiet' && r.tokens);
     t.ok('思考の流れに 1 行（独り言・使ったトークン・内部呼出しの id）。気がかりが開く（起こす条件つき）', think.text === '' && think.tokens.input > 0 && typeof think.meta.call === 'string' && v1.loops.length === 1 && v1.loops[0].id === 'doc' && v1.loops[0].wakeOn.word === '資料');
@@ -200,7 +200,7 @@ export default async function (t) {
     const afterDrop = await view(owl.id);
     t.ok('手放すと開いている一覧から外れ、閉じたものに移る', !afterDrop.loops.some((l) => l.id === added.id) && afterDrop.closed.some((l) => l.id === added.id && l.status === 'dropped'));
     const paused = await call('brain.pause', { botId: owl.id, paused: true });
-    t.ok('眠らせると、状態に出て、［今すぐ］でも動かない（paused）', paused.paused === true && (await view(owl.id)).status.paused === true && (await call('brain.beat', { botId: owl.id })).gate.reason === 'paused');
+    t.ok('眠らせると、状態に出て、［今すぐ］でも動かない（paused）', paused.paused === true && (await view(owl.id)).status.paused === true && (await call('brain.beat', { botId: owl.id })).reason === 'paused');
     await call('brain.pause', { botId: owl.id, paused: false });
     const cleared = await call('brain.clear', { botId: owl.id });
     const v9 = await view(owl.id);

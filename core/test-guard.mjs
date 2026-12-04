@@ -26,7 +26,7 @@ export function assertNotGuarded(target, what = 'open', env = process.env) {
   const resolved = normalize(target);
   for (const home of guarded) {
     if (resolved === home || resolved.startsWith(home + path.sep)) {
-      throw Object.assign(new Error(`test guard: refusing to ${what} the real data directory during tests: ${target}. Set PLEIAD_DATA to a temporary directory.`), { code: 'TEST_GUARD' });
+      throw Object.assign(new Error(`test guard: refusing to ${what} the real data directory during tests: ${target}. Set AGENT_HOST_DATA to a temporary directory.`), { code: 'TEST_GUARD' });
     }
   }
 }

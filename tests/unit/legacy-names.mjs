@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import {
-  LEGACY_ENV_MAP, LEGACY_BOOT_ENV_MAP, LEGACY_SERVER_NAMES, LEGACY_TOOL_NAMES,
+  LEGACY_ENV_MAP, LEGACY_BOOT_ENV_MAP, BOOT_LEGACY_TO_NEW, LEGACY_SERVER_NAMES, LEGACY_TOOL_NAMES,
   RESERVED_MCP_NAMES, LEGACY_STORAGE_KEYS, LEGACY_STORAGE_PREFIXES, MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME,
   STARTUP_URL_RE, adoptLegacyEnv, legacyBootEnv, stripSecretsEnv,
   resolveLegacyToolName, normalizeLegacyToolName,
@@ -79,7 +79,8 @@ export default async function (t) {
   // 2. legacyBootEnv と stripSecretsEnv
   {
     const base = { PLEIAD_PORT: '3333', PLEIAD_TOKEN: 'secret-new', PLEIAD_TOOL_SHELL_HOLDER: 'on', PLEIAD_DATA: '/data/p' };
-    const dual = legacyBootEnv(base, { includeData: true });
+    const dual = legacyBootEnv(base);
+    t.ok('起動で外す旧名の一覧（BOOT_LEGACY_TO_NEW）に AGENT_HOST_DATA は入らない（子へ渡す値）', !('AGENT_HOST_DATA' in BOOT_LEGACY_TO_NEW) && BOOT_LEGACY_TO_NEW.AGENT_HOST_PORT === 'PLEIAD_PORT');
     t.ok('legacyBootEnv は元のオブジェクトを書き換えない', !('AGENT_HOST_PORT' in base));
     t.ok('legacyBootEnv は新旧両方を持ち、衝突回避名も正しく戻す',
       dual.PLEIAD_PORT === '3333' && dual.AGENT_HOST_PORT === '3333'

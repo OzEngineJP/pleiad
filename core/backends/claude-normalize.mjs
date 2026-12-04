@@ -554,7 +554,7 @@ export function transcriptToMessages(entries, { includeNested = false, fullResul
 const LOOKUP_TOOLS = new Set([
   "ToolSearch", "Skill", "Read", "Grep", "Glob", "LS", "TodoWrite", "WebSearch", "WebFetch",
   "ListMcpResourcesTool", "ReadMcpResourceTool",
-  "mcp__pleiad_context__load_skill", "mcp__pleiad_context__instructions_for_path", "mcp__pleiad_context__mcp_resources", "mcp__pleiad_context__mcp_prompts",
+  "mcp__pleiad_context__load_skill", "mcp__pleiad_context__instructions_for_path", "mcp__pleiad_context__mcp_resources", "mcp__pleiad_context__mcp_prompts", "mcp__pleiad_context__mcp_search",
 ]);
 
 /**

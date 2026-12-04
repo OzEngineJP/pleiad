@@ -247,7 +247,7 @@ export default async function (t) {
         t.ok('agent-tasks・usage は、形式 2 では残った元の JSON を読まない', ids.sort().join() === 'ply-task-1,ply-task-2' && snapshotNow.records.every(r => r.id !== 'ghost-usage') && snapshotNow.records.length === 2, ids.join());
       } finally { await manager.close(); await usageStore.close(); }
       const child = await new Promise(resolve => execFile(process.execPath, ['--input-type=module', '-e', CHILD_READ], {
-        env: { ...process.env, PLEIAD_DATA: dir, PLEIAD_LOCALE: 'ja', STORE_URL: pathToFileURL(path.join(ROOT, 'core/store.mjs')).href, CONV_URL: pathToFileURL(path.join(ROOT, 'core/conversations.mjs')).href } },
+        env: { ...process.env, AGENT_HOST_DATA: dir, PLEIAD_LOCALE: 'ja', STORE_URL: pathToFileURL(path.join(ROOT, 'core/store.mjs')).href, CONV_URL: pathToFileURL(path.join(ROOT, 'core/conversations.mjs')).href } },
         (error, stdout, stderr) => resolve({ error, stdout, stderr })));
       const got = JSON.parse(child.stdout.trim().split(/\r?\n/).pop() || '{}');
       t.ok('store・conversations も、形式 2 では残った元の JSON を読まない', child.error === null && !got.ids?.includes('ghost') && got.ids?.includes('a') && got.conv === null, child.stderr.slice(0, 300) + child.stdout);

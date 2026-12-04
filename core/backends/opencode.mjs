@@ -3,7 +3,6 @@
 // 共有プロセスは保持役が --stdio の stdin を維持する。コンテキストの担当が異なる
 // ターンは設定と HOME を隔離し、終了後に専用プロセスを止める（docs/specs/host.md）。
 import fs from 'node:fs';
-import os from 'node:os'; // eslint-disable-line no-unused-vars — internal 呼出しは分離（Issue #180）
 import path from 'node:path';
 import { t } from '../i18n.mjs';
 import { createLoginWatch, loginTimeoutError } from '../auth/login-watch.mjs';
@@ -23,11 +22,20 @@ import { accountKey, opencodeData, prepareAccount, readAccountAuth, loginAccount
 import { opencodeUsage } from './opencode-usage.mjs';
 import { v2Message, replayV2Messages } from './opencode-v2.mjs';
 import crypto from 'node:crypto';
-import {backupV1Database,verifyV1Conversation,v2MigrationComplete,opencodeDatabase} from './opencode-migration.mjs';
+import { backupV1Database, verifyV1Conversation, v2MigrationComplete, opencodeDatabase } from './opencode-migration.mjs';
+import { loadInternalCredentials, opencodeInternalUsage, prepareOpencodeInternalHome, removeHome as removeInternalHome, sweepInternal } from './opencode-internal.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const LOGIN_POLL_MS = 3_000;
+const INTERNAL_CANCEL_GRACE_MS = 2_000;
+let internalServerFactoryForTest = null;
+/** 試験用: 内部呼出しの一時 OpenCode サーバーの作り方を差し替える（返り値は復元関数） */
+export function setOpencodeInternalServerForTest(factory) {
+  const previous = internalServerFactoryForTest;
+  internalServerFactoryForTest = factory ?? null;
+  return () => { internalServerFactoryForTest = previous; };
+}
 /** 端末で打つ `opencode auth <sub>` の 1 行（ログイン・ログアウトの案内。空白を含む場所は引用符で囲む） */
 const terminalCommand = (argv, sub) => [...argv, 'auth', sub].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
 // 待っているログインの見張りをやめる口（authCancel）
@@ -84,7 +92,7 @@ const TOOL_HINTS = {
 const rule = (permission, action, pattern = '*') => ({ permission, pattern, action });
 // pleiad_context の指示・Skill・MCP の資源の読み出しは読むだけ（外部 MCP のツールは OpenCode が聞く）
 const READS = ['read', 'glob', 'grep', 'list', 'lsp', 'todoread', 'todowrite', 'skill', 'question', 'task', 'subagent',
-  'pleiad_context_instructions_for_path', 'pleiad_context_load_skill', 'pleiad_context_mcp_resources', 'pleiad_context_mcp_prompts'];
+  'pleiad_context_instructions_for_path', 'pleiad_context_load_skill', 'pleiad_context_mcp_resources', 'pleiad_context_mcp_prompts', 'pleiad_context_mcp_search'];
 const RULES = {
   ask: [rule('*', 'ask'), ...READS.map((p) => rule(p, 'allow'))],
   edit: [rule('*', 'ask'), ...READS.map((p) => rule(p, 'allow')), rule('edit', 'allow')],
@@ -498,7 +506,7 @@ export const backend = {
     // Pure methods still receive the bound receiver; every I/O method below
     // injects the account after caller options, including nested wrapper calls.
     for (const [key, value] of Object.entries(bound)) if (typeof value === 'function') bound[key] = value.bind(bound);
-    for (const key of ['runTurn', 'compact', 'adoptTurn', 'listSessions'])
+    for (const key of ['runTurn', 'compact', 'adoptTurn', 'listSessions', 'internalTurn', 'suggestNext'])
       bound[key] = call(key, ([args = {}]) => [{ ...args, account }]);
     for (const key of ['models', 'getSession', 'getMessages', 'fork', 'listSubagents'])
       bound[key] = call(key, ([first, options = {}]) => [first, { ...options, account }]);
@@ -1071,6 +1079,128 @@ export const backend = {
     await emitUsage();
     const text = (summary?.parts ?? []).filter((p) => p.type === 'text').map((p) => p.text).join('');
     emit({ type: 'compaction', phase: 'complete', trigger, ...(text ? { summary: text } : {}), ...(summary?.info?.id ? { nativeId: summary.info.id } : {}) });
+  },
+
+  /**
+   * 履歴に残さない 1 回きりの内部呼出し（Issue #180。core/internal-call.mjs → 題・次の発言の候補・bot の心拍・記憶の整理）。
+   * OPENCODE_DB・HOME・USERPROFILE・XDG_*・OPENCODE_CONFIG_DIR を呼出しごとの使い捨ての場所へ向け、
+   * 1 回きりの `opencode serve --stdio` で実行する（opencode-internal.mjs）。資格情報は refresh トークンを外して公式 API で投入し、
+   * 会話の権限は全拒否（* -> deny）・plugins 空・作業場所も空にして、本物の opencode.db には成功・失敗・中断・強制終了のどれでも残さない。
+   */
+  async internalTurn({ prompt, model, effort, signal, account = null } = {}) {
+    if (signal?.aborted) return null;
+    const key = accountKey(account);
+    if (removingAccounts.has(key)) throw new Error(t('accounts.backend.removing', { agent: 'OpenCode' }));
+    if (loggingInAccounts.has(key)) throw new Error(t('accounts.backend.loginRunning', { agent: 'OpenCode' }));
+    accountTurns.set(key, (accountTurns.get(key) ?? 0) + 1);
+    let prepared = null, srv = null, off = null, offGone = null, graceTimer = null;
+    let sessionId = null, text = '', aborted = false, limitStop = false, gone = null;
+    const stepsById = new Map();
+    const currentUsage = () => opencodeInternalUsage([...stepsById.values()]);
+    const done = (extra = {}) => ({ text, usage: currentUsage(), nativeId: sessionId, ...extra });
+    const onAbort = () => {
+      aborted = true;
+      if (!srv) return;
+      if (sessionId) void srv.request('POST', `/session/${sessionId}/abort`, { directory: prepared?.work }).catch(() => {});
+      graceTimer = setTimeout(() => { void srv?.stop?.().catch(() => {}); }, sessionId ? INTERNAL_CANCEL_GRACE_MS : 0);
+      graceTimer.unref?.();
+    };
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+    try {
+      await sweepInternal();
+      const auth = readAccountAuth(account);
+      prepared = await prepareOpencodeInternalHome({ account, auth, baseEnv: process.env });
+      if (aborted) return done({ aborted: true });
+      const makeServer = internalServerFactoryForTest ?? createOpencodeServer;
+      srv = makeServer({
+        command: () => cliCommand('opencode'),
+        afterStart: (request) => loadInternalCredentials(request, prepared.auth),
+        origin: async () => 'http://127.0.0.1:0',
+        currentOrigin: () => 'http://127.0.0.1:0',
+        env: async () => prepared.env,
+      });
+      await srv.ensure();
+      if (aborted) return done({ aborted: true });
+      const created = await srv.request('POST', '/session', { directory: prepared.work, body: { permission: [rule('*', 'deny')] } });
+      sessionId = typeof created?.id === 'string' && created.id ? created.id : null;
+      if (!sessionId) throw new Error('OpenCode internal session did not return an ID');
+      if (aborted) return done({ aborted: true });
+      const ref = modelRef(model)
+        ?? (prepared.smallModel ? modelRef(prepared.smallModel) : null)
+        ?? await defaultModelRef(prepared.work, srv).catch(() => null);
+      if (aborted) return done({ aborted: true });
+
+      let settle;
+      const finished = new Promise((resolve) => { settle = resolve; });
+      const mapper = createTurnMapper({
+        sessionId,
+        emit: (ev) => {
+          if (ev?.type === 'text.delta' && typeof ev.text === 'string') text += ev.text;
+        },
+      });
+      offGone = srv.onGone((err) => { gone ??= err; settle(); });
+      off = srv.subscribe((event) => {
+        const p = event?.properties ?? {};
+        if (event?.type === 'permission.asked') {
+          void srv.request('POST', `/permission/${p.id}/reply`, { directory: prepared.work, body: { reply: 'reject' } }).catch(() => {});
+          return;
+        }
+        if (event?.type === 'question.asked') {
+          void srv.request('POST', `/question/${p.id}/reject`, { directory: prepared.work }).catch(() => {});
+          return;
+        }
+        const sid = p.sessionID ?? p.info?.sessionID ?? p.part?.sessionID;
+        if (sid !== sessionId) return;
+        if (event?.type === 'message.part.updated' && p.part?.type === 'step-finish') {
+          stepsById.set(p.part.id ?? `step:${stepsById.size}`, p.part);
+        }
+        if (mapper.handle(event)) settle();
+        if (mapper.limit && !limitStop && !aborted) {
+          limitStop = true;
+          void srv.request('POST', `/session/${sessionId}/abort`, { directory: prepared.work }).catch(() => settle());
+        }
+      });
+
+      srv.begin(sessionId, Date.now());
+      await srv.request('POST', `/session/${sessionId}/prompt_async`, {
+        directory: prepared.work,
+        signal,
+        body: {
+          ...(ref ? { model: ref } : {}),
+          ...(effort ? { variant: String(effort) } : {}),
+          parts: [{ type: 'text', text: String(prompt ?? '') }],
+        },
+      });
+      if (aborted) { onAbort(); }
+      await finished;
+
+      if (aborted || signal?.aborted || mapper.error?.aborted) return done({ aborted: true });
+      if (limitStop) throw new Error(mapper.limit?.message || 'OpenCode usage limit reached');
+      if (gone) throw gone;
+      if (mapper.error) throw new Error(mapper.error.message || 'OpenCode internal turn failed');
+      return done();
+    } catch (error) {
+      if (aborted || signal?.aborted) return done({ aborted: true });
+      const failure = error instanceof Error ? error : new Error(String(error));
+      failure.usage ??= currentUsage();
+      failure.nativeId ??= sessionId;
+      throw failure;
+    } finally {
+      signal?.removeEventListener?.('abort', onAbort);
+      clearTimeout(graceTimer);
+      off?.();
+      offGone?.();
+      if (srv) await srv.stop().catch(() => {});
+      if (prepared?.home) await removeInternalHome(prepared.home);
+      const left = (accountTurns.get(key) ?? 1) - 1;
+      if (left) accountTurns.set(key, left); else accountTurns.delete(key);
+    }
+  },
+
+  /** 次の発言の候補（core/prompt-suggestions.mjs）。内部呼出しと同じ使い捨ての 1 回 */
+  async suggestNext({ prompt, signal, account = null } = {}) {
+    const out = await backend.internalTurn({ prompt, signal, account });
+    return out?.aborted ? null : (out?.text ?? null);
   },
 
   // ---- セッション管理 -----------------------------------------------------

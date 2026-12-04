@@ -8,10 +8,11 @@
 //                    steer { item }・interrupt {}
 // 承認待ちは記録から作る: 付け直したサーバーは、cli.ask のうち cli.settled が無いものだけ、承認の画面へ出し直す（ツールの id = requestId から決まる同じ承認の id。
 // core/approval-id.mjs）。札は子の label に置く: ターンの始まりと札の中身が変わるたび（サーバーの touchCard が control.holder.label を呼ぶ）。
-// 保持役の場所は PLEIAD_DATA（データ置き場）と PLEIAD_RUNTIME_ROOT（実行場所の置き場）。無ければ台本はエラーにする
+// 保持役の場所は AGENT_HOST_DATA（データ置き場）と PLEIAD_RUNTIME_ROOT（実行場所の置き場）。無ければ台本はエラーにする
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { bootEnv } from '../boot-env.mjs';
+import { dataDirFromEnv } from '../paths.cjs';
 import { holderLink } from '../holder/link.mjs';
 import { ADOPT_TURN_MARK, holderSource, replayRecord } from '../adopt.mjs';
 import { stripSecretsEnv } from '../legacy-names.mjs';
@@ -22,9 +23,9 @@ const parse = line => { try { const value = JSON.parse(line); return value && ty
 
 /** 偽の CLI を保持役の子として起こし、ターンの印を置いて start を書く。戻り値は付け直し元と同じ形の source */
 export async function spawnHeld({ sessionId, cwd, start }) {
-  const dataDir = process.env.PLEIAD_DATA;
+  const dataDir = dataDirFromEnv();
   const root = bootEnv('PLEIAD_RUNTIME_ROOT');
-  if (!dataDir || !root) throw new Error('fake: held: needs PLEIAD_DATA and PLEIAD_RUNTIME_ROOT');
+  if (!dataDir || !root) throw new Error('fake: held: needs AGENT_HOST_DATA and PLEIAD_RUNTIME_ROOT');
   const client = await holderLink({ dataDir, root, mode: 'detached' });
   const id = `fake-held-${crypto.randomUUID().slice(0, 8)}`;
   // 出来事の購読は spawn より前に始める。印と start は最初の書き込みより前（保持役の記録は印から再生する）

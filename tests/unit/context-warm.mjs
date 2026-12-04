@@ -182,8 +182,13 @@ export default async function(t) {
       const f = await setup((m, req) => m.method === 'initialize' ? init : m.method === 'tools/list' ? { tools: Array.from({ length: req.url === '/large' ? 499 : req.url === '/over' ? 2 : 1 }, (_, i) => tool(`t${i}`)) } : {});
       const opened = await f.open([f.item('large'), f.item('over'), f.item('last')]);
       assert.deepEqual(opened.runtime.report.entries.map(e => [e.status, e.tools]), [['connected',499],['connected',2],['connected',1]]);
-      assert.equal((await names(opened.port)).length, 502);
-      t.ok('全 MCP の合計が 500 件を超えても、どのサーバーも外さず全部登録する', true);
+      const listed = (await rpc(opened.port, 'tools/list')).tools;
+      assert(listed.some(t => t.name === 'mcp_search') && listed.some(t => t.name === 'mcp_call'));
+      assert(listed.filter(t => t.name.startsWith('m_')).length <= 32);
+      const search = JSON.parse((await rpc(opened.port, 'tools/call', { name: 'mcp_search', arguments: { limit: 1 } })).content[0].text);
+      assert.equal(search.total, 502);
+      assert.deepEqual(search.servers.map(s => [s.server, s.total]), [['large', 499], ['over', 2], ['last', 1]]);
+      t.ok('全 MCP の合計が 500 件を超えても、どのサーバーも外さず全部登録し、超過分は mcp_search / mcp_call で届く', true);
     }
     {
       let starts = 0, calls = 0;
@@ -313,7 +318,7 @@ export default async function(t) {
   } finally {
     await Promise.allSettled(ports.map(p => p.close()));
     for (const dispose of resources.reverse()) await dispose();
-    await cleanupTestHolder(process.env.PLEIAD_DATA);
+    await cleanupTestHolder(process.env.AGENT_HOST_DATA);
     await fs.rm(scratch, { recursive: true, force: true });
   }
 }

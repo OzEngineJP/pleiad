@@ -2,7 +2,7 @@
 // 脇の会話検索（docs/design-system.md §4.1「検索」）: 題・状態・場所は即座に、本文は 120ms 後の結果で。抜粋から発言へ飛ぶ・キーボード・絞り込み・最近の検索。
 // 種を入れた fake サーバーを別ポート・別のデータ置き場で立ててから流す（実データには向けない）:
 //   node tests/lib/search-seed.mjs <一時のデータ置き場> <一時の作業ディレクトリの親>
-//   PLEIAD_BACKENDS=fake PLEIAD_DATA=<一時のデータ置き場> PLEIAD_PORT=7433 PLEIAD_TOKEN=session-search-test PLEIAD_LOCALE=ja node core/server.mjs
+//   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<一時のデータ置き場> PLEIAD_PORT=7433 PLEIAD_TOKEN=session-search-test PLEIAD_LOCALE=ja node core/server.mjs
 async (page) => {
   const URL = 'http://127.0.0.1:7433/?token=session-search-test';
   const results = [];

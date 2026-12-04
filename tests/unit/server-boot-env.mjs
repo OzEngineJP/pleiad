@@ -1,6 +1,6 @@
 // main がサーバーを起こすときにだけ渡す変数（core/boot-env.mjs）を、サーバーが子（エージェントの CLI・`!` の行・外部の MCP）へ渡さない。LLM は呼ばない。
 //   - 一覧: desktop/server-boot.cjs の serverEnv と desktop/main.cjs の utilityProcess が渡すもののうち、子へ渡すためのもの（PLEIAD_CLI_*・PATH）以外を全部含む
-//   - takeBootEnv: 外して値を返す（大小を区別しない）。PLEIAD_CONTROL_*・PLEIAD_DATA・ELECTRON_RUN_AS_NODE は残す
+//   - takeBootEnv: 外して値を返す（大小を区別しない）。PLEIAD_CONTROL_*・AGENT_HOST_DATA・ELECTRON_RUN_AS_NODE は残す
 //   - env を組む所ごと: 外した後の process.env から組む Claude の env（会話・使用量・ログイン）・外部の MCP（stdio）・`!` の行のシェル
 //   - テストのサーバーの起動（tests/lib/server.mjs の serverBaseEnv）も、実行元のシェルの起動用の変数と PLEIAD_CLI_*・PLEIAD_CONTROL_* を継がない
 //   - サーバー越し: 起動用の変数を付けて起こしたサーバーの `!` の行と Codex の CLI に届かない。サーバー自身は読んでいる（使用中の印・main とのパイプ）
@@ -46,7 +46,7 @@ const bootValues = (scratch) => ({
   PLEIAD_QUEUED_RESUME_VERSION: '1.0.0',
   PLEIAD_SYSTEM_LOCALE: 'en', PLEIAD_SERVER_LOG: path.join(scratch, 'server.log'),
   PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'), PLEIAD_RUNTIME_KEY: 'test-key',
-  PLEIAD_RUNTIME_RESOURCES: path.join(scratch, 'resources'), PLEIAD_RUNTIME_DIR: path.join(scratch, 'runtime-dir'),
+  PLEIAD_RUNTIME_RESOURCES: path.join(scratch, 'resources'), AGENT_HOST_RUNTIME_DIR: path.join(scratch, 'runtime-dir'),
   PLEIAD_LINE_SHELL_HOLDER: 'on',
   PLEIAD_TOOL_SHELL_HOLDER: 'on', PLEIAD_HOLDER_BOOT_IDLE_MS: '5000',
 });
@@ -67,24 +67,24 @@ export default async function (t) {
   const forkEnv = /forkUtility\([\s\S]*?env: (?:legacyBootEnv\()?\{([^\n]*)\}/.exec(mainSource)?.[1] ?? '';
   const forkNames = [...forkEnv.matchAll(/\b([A-Z][A-Z0-9_]+):/g)].map(m => m[1]);
   t.ok('utilityProcess が渡すもの（PATH 以外）も全部一覧にある', forkNames.length >= 4 && forkNames.every(k => FOR_CHILDREN.has(k) || isBootEnvName(k)), JSON.stringify(forkNames));
-  t.ok('子へ渡すもの（PLEIAD_CONTROL_*・PLEIAD_CLI_*・PLEIAD_DATA・ELECTRON_RUN_AS_NODE）は一覧にない',
-    !['PLEIAD_CONTROL_URL', 'PLEIAD_CONTROL_TOKEN', 'PLEIAD_CLI_EXEC', 'PLEIAD_DATA', 'ELECTRON_RUN_AS_NODE', 'PATH'].some(isBootEnvName));
+  t.ok('子へ渡すもの（PLEIAD_CONTROL_*・PLEIAD_CLI_*・AGENT_HOST_DATA・ELECTRON_RUN_AS_NODE）は一覧にない',
+    !['PLEIAD_CONTROL_URL', 'PLEIAD_CONTROL_TOKEN', 'PLEIAD_CLI_EXEC', 'AGENT_HOST_DATA', 'ELECTRON_RUN_AS_NODE', 'PATH'].some(isBootEnvName));
 
   // ---- takeBootEnv・withoutBootEnv
-  const env = { ...bootValues(scratch), pleiad_port: '7421', PLEIAD_CONTROL_URL: 'http://127.0.0.1:1', PLEIAD_CLI_EXEC: 'x', PLEIAD_DATA: 'd', ELECTRON_RUN_AS_NODE: '1', Path: 'p' };
+  const env = { ...bootValues(scratch), pleiad_port: '7421', PLEIAD_CONTROL_URL: 'http://127.0.0.1:1', PLEIAD_CLI_EXEC: 'x', AGENT_HOST_DATA: 'd', ELECTRON_RUN_AS_NODE: '1', Path: 'p' };
   const copy = withoutBootEnv(env);
   t.ok('withoutBootEnv: 写しから除き、元は書き換えない', leaked(Object.keys(copy)).length === 0 && env.PLEIAD_HANDOVER === 'on' && copy.PLEIAD_CONTROL_URL === env.PLEIAD_CONTROL_URL);
   const taken = takeBootEnv(env);
   t.ok('takeBootEnv: 一覧の変数を全部外す（小文字の名前も）', leaked(Object.keys(env)).length === 0, JSON.stringify(Object.keys(env)));
   t.ok('takeBootEnv: 外した値を一覧の名前で返す', taken.PLEIAD_HANDOVER === 'on' && taken.PLEIAD_RUNTIME_KEY === 'test-key' && taken.PLEIAD_PORT !== undefined
     && Object.keys(taken).every(k => BOOT_ENV_NAMES.includes(k)) && Object.isFrozen(taken), JSON.stringify(taken));
-  t.ok('takeBootEnv: 子へ渡すものは残す', env.PLEIAD_CONTROL_URL && env.PLEIAD_CLI_EXEC && env.PLEIAD_DATA && env.ELECTRON_RUN_AS_NODE && env.Path);
+  t.ok('takeBootEnv: 子へ渡すものは残す', env.PLEIAD_CONTROL_URL && env.PLEIAD_CLI_EXEC && env.AGENT_HOST_DATA && env.ELECTRON_RUN_AS_NODE && env.Path);
 
   // ---- テストのサーバーの起動（tests/lib/server.mjs）は、実行元のシェルの起動用の変数と、会話のシェルへ渡す PLEIAD_CLI_*・PLEIAD_CONTROL_* を継がない
   const base = serverBaseEnv({ ...bootValues(scratch), PLEIAD_CLI_EXEC: 'Ply.exe', PLEIAD_CLI_SCRIPT: 's', PLEIAD_CLI_ELECTRON: '1', PLEIAD_CONTROL_URL: 'u',
-    PLEIAD_MCP_RELAY_CONTEXT_URL: 'c', AGENT_BROWSER_SESSION: 'b', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ANTIGRAVITY_AGENT: '1', PLEIAD_TEST_GUARD_HOME: 'g', PLEIAD_DATA: 'd', PLEIAD_CODEX_BIN: 'codex', Path: 'p' });
+    PLEIAD_MCP_RELAY_CONTEXT_URL: 'c', AGENT_BROWSER_SESSION: 'b', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ANTIGRAVITY_AGENT: '1', PLEIAD_TEST_GUARD_HOME: 'g', AGENT_HOST_DATA: 'd', PLEIAD_CODEX_BIN: 'codex', Path: 'p' });
   t.ok('serverBaseEnv: 起動用の変数・PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLEIAD_MCP_RELAY_*・PLY_*・AGENT_BROWSER_*・AGY_CLI_*・ANTIGRAVITY_* を除き、PLEIAD_TEST_*・テストが入れる PLEIAD_* は残す',
-    JSON.stringify(Object.keys(base).sort()) === JSON.stringify(['PLEIAD_CODEX_BIN', 'PLEIAD_DATA', 'PLEIAD_TEST_GUARD_HOME', 'Path']), JSON.stringify(Object.keys(base)));
+    JSON.stringify(Object.keys(base).sort()) === JSON.stringify(['AGENT_HOST_DATA', 'PLEIAD_CODEX_BIN', 'PLEIAD_TEST_GUARD_HOME', 'Path']), JSON.stringify(Object.keys(base)));
 
   // ---- env を組む所ごと（サーバーと同じく process.env から外した後に組む）
   const saved = Object.fromEntries(BOOT_ENV_NAMES.map(k => [k, process.env[k]]));

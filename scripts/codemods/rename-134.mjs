@@ -129,6 +129,9 @@ const COMPILED_EXACT_ENV = EXACT_ENV_REPLACEMENTS.map(([from, to]) => [
   to,
 ]);
 
+/** core/paths.cjs が新旧両方を扱う環境変数（AGENT_HOST_ の後ろの部分）。codemod は旧名を書き換えない */
+const PATHS_CJS_ENV = new Set(['DATA', 'RUNTIME_DIR']);
+
 function transformEnvLine(line, relPath) {
   if (SKIP_ENV_FILES.has(relPath)) return line;
   if (!line.includes('AGENT_HOST_') && !line.includes('PLY_') && !line.includes('agent_host_port')) return line;
@@ -137,8 +140,9 @@ function transformEnvLine(line, relPath) {
   // テスト専用プレフィックス
   out = out.replace(/\bAGENT_HOST_FAKE_([A-Z0-9_]+)\b/g, 'PLEIAD_FAKE_$1');
   out = out.replace(/\bAGENT_HOST_E2E_([A-Z0-9_]+)\b/g, 'PLEIAD_TEST_E2E_$1');
-  // 残りの AGENT_HOST_* → PLEIAD_*
-  out = out.replace(/\bAGENT_HOST_([A-Z0-9_]+)\b/g, 'PLEIAD_$1');
+  // 残りの AGENT_HOST_* → PLEIAD_*。データ置き場と実行場所の 2 つは core/paths.cjs が新旧両方を決めた順で読み・書く（#134 S1 PR-1。旧名が先）ので、
+  // 旧名の行は書き換えない（書き換えると、子へ渡した新名より継いだ旧名が優先されて、試験の一時の置き場が効かなくなる）
+  out = out.replace(/\bAGENT_HOST_([A-Z0-9_]+)\b/g, (whole, rest) => (PATHS_CJS_ENV.has(rest) ? whole : `PLEIAD_${rest}`));
   // 小文字のテスト用キー（例: agent_host_port）
   out = out.replace(/\bagent_host_port\b/g, 'pleiad_port');
   return out;

@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os'; // eslint-disable-line no-unused-vars — internal 呼出しは分離（Issue #180）
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { cliCommand, spawnCli } from '../cli-installation.mjs';
@@ -21,6 +20,7 @@ import { writeTurnPlugin, writeNativeShellOffProfile } from './grok-hooks.mjs';
 import { grokQuota } from './grok-usage.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { defaultGrokHome, prepareGrokAccount, readGrokCredential } from './grok-accounts.mjs';
+import { lightEffort, prepareGrokInternalHome, promptUsage, removeHome, sweepInternal } from './grok-internal.mjs';
 
 /** 札（backendCard）に入れる発言の本文の上限（バイト）。超えたら人に書いた分だけにして、写しは人に書いた分で組み立てる */
 const CARD_TEXT_MAX = 16 * 1024;
@@ -715,6 +715,100 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
     },
     async compact(args) {
       return this.runTurn({ ...args, prompt: '/compact' });
+    },
+    /**
+     * 履歴に残さない 1 回きりの内部呼出し（Issue #180。core/internal-call.mjs → 題・次の発言の候補・bot の心拍・記憶の整理）。
+     * USERPROFILE・HOME・GROK_HOME を呼出しごとの使い捨ての場所へ向け、全内蔵ツールを disallowedTools で外したプロファイルと
+     * 全停止の config.toml で 1 回だけ回す（grok-internal.mjs）。auth.json は refresh_token を外して写すため、利用者の本物の
+     * `~/.grok` には履歴が残らず、リフレッシュトークンも回転しない。
+     */
+    async internalTurn({ prompt, model, effort, signal, endpoint = null } = {}) {
+      if (signal?.aborted) return null;
+      if (endpoint && (endpoint.kind !== 'openai-chat-completions' || !endpoint.baseUrl || !endpoint.roles?.main)) {
+        throw new Error(t('accounts.badBackend'));
+      }
+      if (!endpoint && accountScope) await prepareGrokAccount(accountScope, dataPath());
+      if (signal?.aborted) return null;
+      await sweepInternal();
+      const targetModel = typeof model === 'string' && model ? model : '';
+      const targetEffort = typeof effort === 'string' && effort ? effort : '';
+      const prepared = await prepareGrokInternalHome({
+        sourceHome: endpoint ? null : homeForScope(),
+        endpoint,
+        baseEnv: envForScope(),
+        refreshAuth: endpoint ? null : () => runAuth(['models'], { timeoutMs: 10000 }),
+      });
+      let client = null, sessionId = null, text = '', usage = null, lastUsage = null, fatal = null, aborted = false, graceTimer = null;
+      const currentUsage = () => usage ?? promptUsage(lastUsage);
+      const cancel = () => {
+        aborted = true;
+        if (!client) return;
+        if (sessionId) { try { client.notify('session/cancel', { sessionId }); } catch {} }
+        graceTimer = setTimeout(() => { void client.close().catch(() => {}); }, sessionId ? cancelGraceMs : 0);
+        graceTimer.unref?.();
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
+      const done = (extra = {}) => ({ text, usage: currentUsage(), nativeId: sessionId, ...extra });
+      try {
+        const Client = Acp ?? (await import('./grok-acp.mjs')).GrokAcp;
+        client = new Client({
+          command: argv(),
+          args: [...prepared.args, ...spawnArgs(targetModel, targetEffort)],
+          cwd: prepared.work,
+          env: prepared.env,
+          onGone: (error) => { fatal ??= error; },
+          onUpdate: (params) => {
+            const u = params?.update;
+            if (sessionId && params.sessionId !== sessionId) return;
+            if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') text += String(u.content.text ?? '');
+            if (u?.sessionUpdate === 'usage_update' || u?._meta?.usage) lastUsage = u?._meta?.usage ?? u;
+          },
+          onRequest: async (method, params) => {
+            if (method !== 'session/request_permission') throw Object.assign(new Error('Unsupported ACP client request'), { code: -32601 });
+            const deny = params?.options?.find((o) => o.kind === 'reject_once');
+            return { outcome: typeof deny?.optionId === 'string' ? { outcome: 'selected', optionId: deny.optionId } : { outcome: 'cancelled' } };
+          },
+        });
+        if (aborted) return done({ aborted: true });
+        const init = await client.start();
+        if (aborted) return done({ aborted: true });
+        verifySelection(init, targetModel, targetEffort);
+        const state = await client.call('session/new', { cwd: prepared.work, mcpServers: [] });
+        sessionId = typeof state?.sessionId === 'string' && state.sessionId ? state.sessionId : null;
+        if (!sessionId) throw new Error(t('grok.errors.notConnected'));
+        if (aborted) return done({ aborted: true });
+        if (!targetEffort && !endpoint) {
+          const low = lightEffort(init, targetModel);
+          const opt = Array.isArray(state?.configOptions) ? state.configOptions.find((o) => o?.id === 'reasoning_effort' || o?.category === 'thought_level') : null;
+          if (low && opt && opt.currentValue !== low) {
+            await client.call('session/set_config_option', { sessionId, configId: opt.id, value: low }).catch(() => {});
+          }
+        }
+        if (fatal) throw fatal;
+        if (aborted) return done({ aborted: true });
+        const result = await client.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: String(prompt ?? '') }] }, { timeoutMs: 0 });
+        usage = promptUsage(result?.usage ?? result?._meta?.usage ?? lastUsage);
+        if (aborted || result?.stopReason === 'cancelled') return done({ aborted: true });
+        if (fatal) throw fatal;
+        if (result?.stopReason !== 'end_turn') throw new Error(t('grok.errors.promptFailed'));
+        return done();
+      } catch (error) {
+        if (aborted || signal?.aborted) return done({ aborted: true });
+        const failure = error instanceof Error ? error : new Error(String(error));
+        failure.usage ??= currentUsage();
+        failure.nativeId ??= sessionId;
+        throw failure;
+      } finally {
+        signal?.removeEventListener('abort', cancel);
+        clearTimeout(graceTimer);
+        if (client) await client.close().catch(() => {});
+        await removeHome(prepared.home);
+      }
+    },
+    /** 次の発言の候補（core/prompt-suggestions.mjs）。内部呼出しと同じ使い捨ての 1 回 */
+    async suggestNext({ prompt, endpoint = null, signal } = {}) {
+      const out = await api.internalTurn({ prompt, endpoint, signal });
+      return out?.aborted ? null : (out?.text ?? null);
     },
     async setModelLive(handle, model) {
       const client = active.get(handle?.sessionId);

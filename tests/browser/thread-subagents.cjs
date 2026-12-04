@@ -2,7 +2,7 @@
 // スレッドのサブエージェント（bot が委譲した子。docs/design-system.md「バックグラウンド」「委譲カード」）:
 // 入力欄の上のチップ（子がいなければ出さない）・押すと bot ごとに子を並べる一覧・子の会話を開ける・作業ログの委譲カードが Chats と同じ形。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7438, token thread-subagents-test):
-//   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-subagents-test PLEIAD_PORT=7438 PLEIAD_DATA=<一時の置き場> node core/server.mjs
+//   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-subagents-test PLEIAD_PORT=7438 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs
 // 起動後に authLogin { backend: 'fake' } と completeSetup { backend: 'fake' } を送る（child-open-routes.mjs と同じ準備）。
 // Never run against live data. bot・チャンネル・スレッドは本物の操作（bots.create・channels.post ほか）で作り、fake の bot が pleiad_delegate を呼び、fake の子が走る。
 async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', capture = async () => {} } = {}) => {

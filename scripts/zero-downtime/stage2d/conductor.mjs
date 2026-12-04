@@ -54,7 +54,7 @@ function startElectron(name) {
   fs.rmSync(path.join(DIRS.signal, 'leave'), { force: true });
   fs.rmSync(path.join(DIRS.signal, 'quit'), { force: true });
   const env = { ...cleanEnv(), H_APP: path.join(RES[name], 'app'), H_LOG: DIRS.log, H_SIGNAL: DIRS.signal, H_USERDATA: DIRS.user, H_NAME: name,
-    PLEIAD_HANDOVER: 'on', PLEIAD_RUNTIME_RESOURCES: RES[name], PLEIAD_RUNTIME_DIR: DIRS.runtime, PLEIAD_DATA: DIRS.data, PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1',
+    PLEIAD_HANDOVER: 'on', PLEIAD_RUNTIME_RESOURCES: RES[name], AGENT_HOST_RUNTIME_DIR: DIRS.runtime, AGENT_HOST_DATA: DIRS.data, PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1',
     PLEIAD_LOCALE: 'ja', PLEIAD_ROUTING_USAGE: 'off', PLEIAD_WORKTREES: 'off', PLEIAD_GRACE_MS: '600000',
     PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9', PLEIAD_VOICE_API: 'http://127.0.0.1:9' };
   const child = spawn(ELECTRON, [path.join(import.meta.dirname, 'entry.cjs')], { env, stdio: 'ignore', windowsHide: false });

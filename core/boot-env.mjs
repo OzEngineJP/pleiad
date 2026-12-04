@@ -14,7 +14,7 @@
  * - PLEIAD_QUEUED_RESUME_VERSION: main が確認した更新・再起動の対象版（委譲の待ち行列を引き継ぐ）
  * - PLEIAD_SERVER_LOG: 出力を書くファイル（core/server-log-boot.mjs）
  * - PLEIAD_RUNTIME_ROOT・PLEIAD_RUNTIME_KEY: 走っている版の実行場所と版の名前（core/runtime-use.mjs）
- * - PLEIAD_RUNTIME_RESOURCES・PLEIAD_RUNTIME_DIR: main が実行場所を組む元と置き場（desktop/runtime.cjs）。サーバーは読まず、継いでいるだけ
+ * - PLEIAD_RUNTIME_RESOURCES・AGENT_HOST_RUNTIME_DIR・PLEIAD_RUNTIME_DIR: main が実行場所を組む元と置き場（desktop/runtime.cjs）。サーバーは読まず、継いでいるだけ
  * - PLEIAD_CLAUDE_HOLDER: Claude の CLI を保持役に載せるか（無停止の更新 段階 2 の 2c。core/backends/claude-held.mjs）。会話のシェルで起こしたサーバーに継がせない
  * - PLEIAD_AGY_HOLDER: agy を保持役に載せるか（段階 3。core/backends/antigravity.mjs・acp-held.mjs）。同上
  * - PLEIAD_LINE_SHELL_HOLDER: `!` の行を保持役に載せるか（無停止の更新 段階 3。core/shell-held.mjs）。同じく継がせない
@@ -35,7 +35,7 @@ export const BOOT_ENV_NAMES = Object.freeze([
   'PLEIAD_PORT', 'PLEIAD_BIND', 'PLEIAD_TOKEN',
   'PLEIAD_SYSTEM_LOCALE', 'PLEIAD_SERVER_LOG', 'PLEIAD_QUEUED_RESUME_VERSION',
   'PLEIAD_RUNTIME_ROOT', 'PLEIAD_RUNTIME_KEY',
-  'PLEIAD_RUNTIME_RESOURCES', 'PLEIAD_RUNTIME_DIR',
+  'PLEIAD_RUNTIME_RESOURCES', 'AGENT_HOST_RUNTIME_DIR', 'PLEIAD_RUNTIME_DIR',
   'PLEIAD_CLAUDE_HOLDER', 'PLEIAD_CODEX_HOLDER', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_AGY_HOLDER', 'PLEIAD_LINE_SHELL_HOLDER',
   'PLEIAD_TOOL_SHELL_HOLDER', 'PLEIAD_HOLDER_BOOT_IDLE_MS', 'PLEIAD_MCP_HOLDER',
   'PLEIAD_CHROME_LINK',

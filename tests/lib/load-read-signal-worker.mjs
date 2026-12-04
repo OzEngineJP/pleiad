@@ -1,14 +1,14 @@
 // 会話を開いたときのサーバーの [loadSession] の行（core/load-timing.mjs）に、
 // 会話の id・バックエンド・読み方（tail / full / cache / cli / saved）・渡した件数が載る約束。
 // 偽のバックエンドを記録の層（wrapBackend）に重ね、サーバーと同じ口（history.loadTranscript に timing.add を渡す）で読んで、出た 1 行を調べる。
-// tests/unit/load-read-signal.mjs が別のプロセスで走らせる（データ置き場を PLEIAD_DATA で作業用に向ける。core/store.mjs が読み込み時に決める）
+// tests/unit/load-read-signal.mjs が別のプロセスで走らせる（データ置き場を AGENT_HOST_DATA で作業用に向ける。core/store.mjs が読み込み時に決める）
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-load-read-signal-'));
-process.env.PLEIAD_DATA = scratch;
+process.env.AGENT_HOST_DATA = scratch;
 const { createConversation, conversation, wrapBackend } = await import('../../core/conversations.mjs');
 const history = await import('../../core/history.mjs');
 const { createLoadTiming } = await import('../../core/load-timing.mjs');

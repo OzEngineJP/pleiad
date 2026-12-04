@@ -73,7 +73,7 @@ export default async function (t) {
   const outputs = [];
   const run = async (args, { env = {}, now } = {}) => {
     const lines = [];
-    const e = await rejects(cli(args, { env: { PLEIAD_DATA: dataDir, ...env }, out: l => lines.push(l), ...(now ? { now } : {}) }));
+    const e = await rejects(cli(args, { env: { AGENT_HOST_DATA: dataDir, ...env }, out: l => lines.push(l), ...(now ? { now } : {}) }));
     outputs.push(...lines);
     return { lines, error: e };
   };

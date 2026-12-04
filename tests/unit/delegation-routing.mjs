@@ -521,6 +521,64 @@ export default async function (t) {
     && scopedSnap.claude.accountModels['']?.opus === true, JSON.stringify(scopedSnap.claude.accountModels));
   await scopedMonitor.settle();
 
+  // ---- 使用枠を使わないモデル（freeModels）。Devin の枠はアカウント全体（モデルを持たない）なので、週次が 97% でも無料のモデルは飛ばさない。
+  // 費用が分からないモデル・有料のモデルは今までどおり枠で後回しにする（バックエンドの名前では分岐しない。freeModels が付いていればどのエージェントでも同じ）
+  {
+    const devinWindows = [{ label: '日次', usedPercent: 30, minutes: 1440, resetsAt: new Date(NOW + 6 * HOUR).toISOString() }, week(97, 50, { label: '週次（7日間）' })];
+    const devinUsage = (extra = {}) => ({ devin: { available: true, checkedAt: NOW - 60_000, windows: devinWindows,
+      models: models(['swe-2-1-medium', 'claude-opus-5-5-medium']), freeModels: { 'swe-2-1-medium': true }, ...extra } });
+    const freeCheck = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage(), settings, now: NOW });
+    t.ok('週次が 97% でも、使用枠を使わないモデルは後回しにも飛ばしもしない（使えて、枠は当てない）', freeCheck.ok === true && !freeCheck.deferred && freeCheck.reason === undefined
+      && freeCheck.free === true && freeCheck.windows.length === 0, JSON.stringify(freeCheck));
+    const paidCheck = checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage(), settings, now: NOW });
+    t.ok('同じ週次 97% でも、有料のモデルは今までどおり quota_high で後回し（その枠を記録する）', paidCheck.ok === true && paidCheck.deferred === true && paidCheck.reason === 'quota_high'
+      && paidCheck.window.usedPercent === 97 && paidCheck.window.minutes === 10080 && paidCheck.free === undefined, JSON.stringify(paidCheck));
+    const unknownCost = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage({ freeModels: {} }), settings, now: NOW });
+    t.ok('費用が読めなかった（freeModels に無い）モデルは有料と同じ扱い（無料と思い込まない）', unknownCost.deferred === true && unknownCost.reason === 'quota_high', JSON.stringify(unknownCost));
+    const staleFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage({ checkedAt: NOW - 7 * DAY }), settings, now: NOW });
+    const noWindowsFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage({ windows: [], checkedAt: null }), settings, now: NOW });
+    t.ok('使用量が古い・取れていなくても、使用枠を使わないモデルは使用量の不明で後回しにしない', staleFree.ok === true && !staleFree.deferred && noWindowsFree.ok === true && !noWindowsFree.deferred
+      && checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage({ checkedAt: NOW - 7 * DAY }), settings, now: NOW }).reason === 'usage_stale', JSON.stringify([staleFree, noWindowsFree]));
+    const heldFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage(), settings, now: NOW, blocked: () => ({ reason: 'recently_limited', until: NOW + HOUR }) });
+    t.ok('実際に上限で断られた枠（blocked）は、無料のモデルでも使わない', heldFree.ok === false && heldFree.reason === 'recently_limited', JSON.stringify(heldFree));
+    const devinSettings = normalizeSettings({ tiers: { t1: ['devin:claude-opus-5-5-medium', 'devin:swe-2-1-medium'] } });
+    const picked = routeAt('implement', 'low', devinUsage(), devinSettings);
+    t.ok('同じ段に有料と無料があれば、後回しにならない無料のモデルが選ばれ、有料は quota_high で飛ばした行に残る', picked.ok && picked.routing.target.model === 'swe-2-1-medium'
+      && picked.routing.skipped.filter(s => s.candidate.startsWith('devin:')).map(s => `${s.candidate} ${s.reason}`).join() === 'devin:claude-opus-5-5-medium quota_high', JSON.stringify(picked.routing ?? picked));
+    const states = candidateStates({ settings: devinSettings, usage: devinUsage(), now: NOW });
+    const freeState = states.find(s => s.candidate === 'devin:swe-2-1-medium'), paidState = states.find(s => s.candidate === 'devin:claude-opus-5-5-medium');
+    t.ok('候補の状態: 無料のモデルは free・枠なし・使える、有料は枠 2 つと後回しの理由', freeState.free === true && freeState.usable && !freeState.deferred && freeState.reason === null && freeState.windows.length === 0
+      && paidState.free === undefined && paidState.deferred === true && paidState.reason === 'quota_high' && paidState.windows.length === 2, JSON.stringify(states));
+    // アカウントを登録したエージェントの行でも同じ（assessRow・pickAccount）
+    const rowUsage = { claude: { available: true, checkedAt: NOW - 60_000, windows: [], freeModels: { haiku: true }, accounts: [
+      { account: '', label: 'login', runnable: true, windows: [h5(10), week(95, 50)] }, { account: 'a1', label: 'a1', runnable: true, windows: [h5(10), week(20, 50)] }] } };
+    const freeRow = checkCandidate('claude:haiku', { usage: rowUsage, settings, now: NOW }), paidRow = checkCandidate('claude:opus', { usage: rowUsage, settings, now: NOW });
+    t.ok('アカウントの行でも、無料のモデルは行の枠を当てず（後回しなし）、有料は quota_high', freeRow.ok === true && !freeRow.deferred && freeRow.free === true && paidRow.deferred === true && paidRow.reason === 'quota_high', JSON.stringify([freeRow, paidRow]));
+    const limitedFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true });
+    const limitedPaid = checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true });
+    t.ok('枠の上限だけを見る固定の委譲（limitsOnly）でも、無料のモデルは上限に当てない', limitedFree.ok === true && limitedPaid.ok === false && limitedPaid.reason === 'quota_high', JSON.stringify([limitedFree, limitedPaid]));
+
+    // 取り置き: 一覧の行の free: true を freeModels に写す。費用の分からない行・一覧を引けないときは載せない
+    const freeMonitor = createUsageMonitor({
+      backends: () => [{ id: 'devin', usage: true, models: async () => ({ '': { free: true, resolvesTo: 'swe-2-1-medium' }, 'swe-2-1-medium': { free: true }, 'claude-opus-5-5-medium': {}, 'no-cost': { free: false } }) }],
+      installed: () => true,
+      read: async () => ({ windows: devinWindows, checkedAt: NOW }),
+      candidates: () => ['devin:swe-2-1-medium', 'devin:claude-opus-5-5-medium', 'devin:no-cost', 'devin:'],
+      modelKnown: async () => true,
+    });
+    await freeMonitor.refresh();
+    const freeSnap = freeMonitor.snapshot();
+    t.ok('使用量の取り置き: 一覧の free: true のモデルだけが freeModels に載る（既定のモデル \'\' も）', JSON.stringify(Object.keys(freeSnap.devin.freeModels).sort()) === JSON.stringify(['', 'swe-2-1-medium'])
+      && freeSnap.devin.freeModels['swe-2-1-medium'] === true, JSON.stringify(freeSnap.devin));
+    const brokenMonitor = createUsageMonitor({
+      backends: () => [{ id: 'devin', usage: true, models: async () => { throw new Error('cost unreadable'); } }],
+      installed: () => true, read: async () => ({ windows: devinWindows, checkedAt: NOW }),
+      candidates: () => ['devin:swe-2-1-medium'], modelKnown: async () => true,
+    });
+    await brokenMonitor.refresh();
+    t.ok('一覧を引けないときは freeModels は空（有料と同じ扱いのまま）', JSON.stringify(brokenMonitor.snapshot().devin.freeModels) === '{}', JSON.stringify(brokenMonitor.snapshot().devin));
+  }
+
   // ---- 使用量の取り置き: アカウントごとに一覧を持つエージェント（capabilities.accounts が 'token'）は、一覧の確かめ直し（warm）を使用量の公開の後に回す。
   // 公開はアカウントの数に比例して遅れない・確かめ直しはバックエンドごとに 1 本ずつ順に走る・一覧が変わったときだけもう 1 回知らせる
   {

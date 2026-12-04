@@ -18,7 +18,7 @@ export const title = 'データ置き場のロック: 別プロセスが持っ�
 const url = file => pathToFileURL(path.join(ROOT, file)).href;
 const exists = file => fs.stat(file).then(() => true, () => false);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const env = dir => ({ ...process.env, PLEIAD_DATA: dir, PLEIAD_LOCALE: 'ja', LOCK_URL: url('core/data-lock.mjs'), STORE_URL: url('core/store.mjs'), DB_URL: url('core/db.mjs'), DIR: dir });
+const env = dir => ({ ...process.env, AGENT_HOST_DATA: dir, PLEIAD_LOCALE: 'ja', LOCK_URL: url('core/data-lock.mjs'), STORE_URL: url('core/store.mjs'), DB_URL: url('core/db.mjs'), DIR: dir });
 
 /** ロックを持ったまま待つ別プロセス。{ pid, kill() } */
 async function holder(dir, script = `const { acquireDataLock } = await import(process.env.LOCK_URL); acquireDataLock(process.env.DIR); console.log('held ' + process.pid); setInterval(() => {}, 1000);`) {

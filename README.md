@@ -76,7 +76,7 @@ node bin/pleiad.mjs call sessions.get --args '{"sessionId":"<id>"}'
 node bin/pleiad.mjs sessions list --json     # JSON output
 ```
 
-It finds Pleiad through `control.json` in the data folder (`PLEIAD_DATA`, default `~/.agent-host`). Exit codes: 0 success, 2 invalid input, 3 Pleiad is not running, 4 refused or needs the Pleiad screen, 5 other.
+It finds Pleiad through `control.json` in the data folder (`AGENT_HOST_DATA`, default `~/.agent-host`). Exit codes: 0 success, 2 invalid input, 3 Pleiad is not running, 4 refused or needs the Pleiad screen, 5 other.
 Inside a Pleiad conversation the shell already has `PLEIAD_CONTROL_URL` and `PLEIAD_CONTROL_TOKEN`, so the CLI acts on that conversation under its approval mode.
 `pleiad mcp` serves the same operations as a stdio MCP server for AI tools outside Pleiad: `claude mcp add pleiad -- node <repo>/bin/pleiad.mjs mcp`.
 Details: [Design](docs/design.md) ("操作の一覧").

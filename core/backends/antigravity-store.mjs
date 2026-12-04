@@ -10,13 +10,13 @@
 // gemini では本体が書いた記録を**読んだ**（gemini-sessions.mjs）。
 // agy では読めるものが無いので、**ターンの最中に見た正規化メッセージをそのまま控える**。
 // ターンの終わりを待たず、途中から書き足す（runTurn。失敗・中断・打ち切りのターンも残す）。
-// 置き場は Pleiad の sidecar と同じ `PLEIAD_DATA`（既定 `~/.agent-host`）。
+// 置き場は Pleiad の sidecar と同じ `AGENT_HOST_DATA`（既定 `~/.agent-host`）。
 //
 // 控えなので、`agy` 側で消えた会話が残ることはありうる。`--conversation <id>` が
 // 撥ねられた時点で分かるので、そのときに落とす（runTurn の責任）。
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { dataDir } from "../paths.cjs";
 import { writeAtomic } from "../atomic-file.mjs";
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { t } from "../i18n.mjs";
@@ -24,8 +24,7 @@ import { promptTitle } from "../prompt-title.mjs";
 
 /** 控えの置き場。**agy がらみの控えはすべてここに揃える**。 */
 export function dir() {
-  const base = process.env.PLEIAD_DATA ?? path.join(os.homedir(), ".agent-host");
-  return path.join(base, "antigravity");
+  return path.join(dataDir(), "antigravity");
 }
 
 /** conversation_id はサーバ生成の id。念のためファイル名に使える文字だけに落とす。 */

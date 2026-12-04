@@ -28,8 +28,8 @@ export default async function (t) {
     const liveResult = await liveRun;
     t.ok('実行中のターンへ承認モードとモデルを送り、設定応答で反映を確かめる', liveMode && liveModel && liveResult.sessionId === liveSessionId);
     const suggestionBackend = createDevinBackend({ command, dataDir: path.join(root, 'suggestions') });
-    // Devin は内部呼出しを分離できないので候補の口を持たない。通常会話の runTurn は server-devin の試験のまま
-    t.ok('Devin は候補の内部呼出しを持たない（分離できない）', typeof suggestionBackend.suggestNext === 'undefined');
+    // Devin の内部呼出しは使い捨ての置き場で分離する（分離の中身は backend-internal-isolation）。通常会話の runTurn は server-devin の試験のまま
+    t.ok('Devin は分離した内部呼出しで候補を作れる', typeof suggestionBackend.suggestNext === 'function');
     const deliveryCalls = [];
     class DeliveryClient extends DevinAcp {
       async call(method, params, options) { deliveryCalls.push({ method, params }); return super.call(method, params, options); }

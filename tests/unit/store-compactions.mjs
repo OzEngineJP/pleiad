@@ -14,7 +14,7 @@ const url = file => pathToFileURL(path.join(ROOT, file)).href;
 const SCRIPT = `
   const store = await import(process.env.STORE_URL);
   const { openRaw, openReadOnly, dbPath } = await import(process.env.DB_URL);
-  const dir = process.env.PLEIAD_DATA;
+  const dir = process.env.AGENT_HOST_DATA;
   await store.setMeta('a', { title: 't' });   // DB ができてから、別の接続（読み取り専用）で中を見る
   const reader = openReadOnly(dir);
   const row = id => { const v = reader.prepare('SELECT value FROM session_fields WHERE session_id = ? AND field = ?').get(id, 'compactions')?.value; return v === undefined ? undefined : JSON.parse(v); };
@@ -102,7 +102,7 @@ export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-store-compactions-'));
   try {
     const result = await new Promise((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', SCRIPT], {
-      env: { ...process.env, PLEIAD_DATA: dir, STORE_URL: url('core/store.mjs'), DB_URL: url('core/db.mjs') }, maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, AGENT_HOST_DATA: dir, STORE_URL: url('core/store.mjs'), DB_URL: url('core/db.mjs') }, maxBuffer: 16 * 1024 * 1024,
     }, (error, stdout, stderr) => error ? reject(new Error(`${error.message}\n${stderr}`)) : resolve(JSON.parse(stdout.trim().split(/\r?\n/).pop()))));
     const c1 = { id: 'c1', at: 100, summary: '最初の要約' }, c2 = { id: 'c2', at: 200, summary: '2 番目の要約' }, c3 = { id: 'c3', at: 300, summary: '3 番目の要約' };
     const j = JSON.stringify;

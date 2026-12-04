@@ -15,16 +15,20 @@ export default async function run(t) {
   const argsFile = path.join(dir, 'args.json');
   const env = {
     PLEIAD_AGY_BIN: `${JSON.stringify(process.execPath)} ${JSON.stringify(fake)}`,
-    PLEIAD_DATA: dir,   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
+    AGENT_HOST_DATA: dir,   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
     FAKE_AGY_ARGS_FILE: argsFile,
   };
+  // 置き場の根は store が最初に読まれたときの dataDir（全体の実行では別の suite が先に読む。CI の Windows では一時フォルダーが D:、ユーザーフォルダーが C:）
+  const root = (await import('../../core/store.mjs')).dataDir;
+  // agy の `~` も根と同じドライブに置く。本物のユーザーフォルダーのままだと、別のドライブでは相対パスが作れず断られる（製品の正しい判定）
+  const home = await fs.mkdtemp(path.join(root, 'agy-home-'));
+  Object.assign(env, { USERPROFILE: home, HOME: home });
   const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   try {
     Object.assign(process.env, env);
     // モジュールのキャッシュを別にして、他の試験が残した見通し（authGuess）・一覧 cache の影響を受けない
     const { backend } = await import(`../../core/backends/antigravity.mjs?re=accounts-${Date.now()}`);
     const { legacyCapabilities } = await import('../../core/backends/contract.mjs');
-    const root = (await import('../../core/store.mjs')).dataDir;
     const id = 'acct-0123456789ab';
     const account = { id, name: 'A', dir: path.join(root, 'accounts', 'antigravity', id),
       get credential() { throw new Error('secret-sentinel must never be read'); } };
@@ -80,7 +84,8 @@ export default async function run(t) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
     await fs.rm(dir, { recursive: true, force: true });
-    await fs.rm(path.join((await import('../../core/store.mjs')).dataDir, 'accounts', 'antigravity', 'acct-0123456789ab'), { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true });
+    await fs.rm(path.join(root, 'accounts', 'antigravity', 'acct-0123456789ab'), { recursive: true, force: true });
   }
 }
 

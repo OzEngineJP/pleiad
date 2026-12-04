@@ -1,5 +1,5 @@
 // 実物の Electron で本体の窓の renderer 落ち・復帰・連続打ち切り・desktop.log・crashDumps を確かめるスモーク試験。
-// 利用者の実データ (~/.agent-host・%APPDATA%\Pleiad) には一切触れないため、--user-data-dir と PLEIAD_DATA を一時領域へ逃がす。
+// 利用者の実データ (~/.agent-host・%APPDATA%\Pleiad) には一切触れないため、--user-data-dir と AGENT_HOST_DATA を一時領域へ逃がす。
 'use strict';
 
 const fs = require('node:fs');
@@ -47,7 +47,7 @@ for (const key of Object.keys(process.env)) {
     delete process.env[key];
   }
 }
-process.env.PLEIAD_DATA = dataDir;
+process.env.AGENT_HOST_DATA = dataDir;
 process.env.PLEIAD_RUNTIME_ROOT = holderDir;
 process.env.PLEIAD_SERVER_LOG = path.join(userDataDir, 'logs', 'server-dev.log');
 process.env.PLEIAD_BACKENDS = 'fake';

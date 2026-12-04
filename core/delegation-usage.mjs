@@ -6,6 +6,7 @@
 //   { [backend]: { available, checkedAt, windows, accounts?, models: { [model]: bool } } }
 //   accounts … アカウントを登録したエージェント。[{ account: ''（ログイン中）| アカウント id, label, windows, identity, runnable }]
 //   models   … 候補に挙がっているモデルが今の一覧にあるか（設定画面の「一覧に見当たらない」の注意だけに使う。振り分けは飛ばさない）
+//   freeModels … 使用枠を使わないモデル { [model]: true }（一覧の行の free: true。振り分けはその候補に枠を当てない）
 
 import { maskEmail } from './usage.mjs';
 
@@ -87,6 +88,7 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
     const shared = shareModels(b);
     const accountModels = {};
     const models = {};
+    const freeModels = {};
     await Promise.all([...byAccount.entries()].map(async ([acct, set]) => {
       let target = b;
       if (acct && scopeForAccount && perAccountList(b)) {
@@ -102,15 +104,20 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
       const entries = await Promise.all([...set].map(async m => [m, await modelKnown(backend, m, acct, { passive }).catch(() => false)]));
       accountModels[acct] = Object.fromEntries(entries);
       for (const [m, ok] of entries) models[m] = Boolean(models[m] || ok);
+      // 使用枠を使わないモデル（一覧の行の free: true）。手元の一覧だけで足りる（passive）エージェントは一覧を引かない
+      if (!passive && typeof backend.models === 'function') {
+        const catalog = await backend.models().catch(() => null);
+        for (const [m, info] of Object.entries(catalog ?? {})) if (info?.free === true) freeModels[m] = true;
+      }
     }));
-    return { models, accountModels };
+    return { models, accountModels, freeModels };
   }
 
   async function one(b, wanted, deferred) {
     // accountable: アカウントを持てるエージェント（登録が無ければ、選ぶのはログイン中のアカウント）
-    const entry = { available: installed(b.id), checkedAt: null, windows: [], models: {}, accountModels: {}, accountable: Boolean(b.capabilities?.accounts) };
+    const entry = { available: installed(b.id), checkedAt: null, windows: [], models: {}, accountModels: {}, freeModels: {}, accountable: Boolean(b.capabilities?.accounts) };
     if (!entry.available) return entry;
-    const applyKnown = k => { entry.models = k.models; entry.accountModels = k.accountModels; };
+    const applyKnown = k => { entry.models = k.models; entry.accountModels = k.accountModels; entry.freeModels = k.freeModels; };
     const first = await knownFor(b, wanted);
     applyKnown(first);
     if (anyMissing(first)) {
@@ -150,7 +157,7 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
     const list = backends();
     const next = {};
     const deferred = new Set();
-    await Promise.all(list.map(async b => { next[b.id] = await one(b, wanted, deferred).catch(() => ({ available: false, checkedAt: null, windows: [], models: {}, accountModels: {} })); }));
+    await Promise.all(list.map(async b => { next[b.id] = await one(b, wanted, deferred).catch(() => ({ available: false, checkedAt: null, windows: [], models: {}, accountModels: {}, freeModels: {} })); }));
     state = next;
     onChange();
     // 公開した後で、一覧の確かめ直し（アカウントごとに一覧を持つエージェント）を回す。公開の遅れは、アカウントの数に比例させない
@@ -165,8 +172,8 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
     const k = await knownFor(b, await parseWanted());
     const current = state[id];
     if (!current) return;
-    if (JSON.stringify([current.models, current.accountModels]) === JSON.stringify([k.models, k.accountModels])) return;
-    state = { ...state, [id]: { ...current, models: k.models, accountModels: k.accountModels } };
+    if (JSON.stringify([current.models, current.accountModels, current.freeModels]) === JSON.stringify([k.models, k.accountModels, k.freeModels])) return;
+    state = { ...state, [id]: { ...current, models: k.models, accountModels: k.accountModels, freeModels: k.freeModels } };
     onChange();
   }
   /** 確かめ直しは 1 本で、バックエンドごとに順に回す（同じ取り直しが続けて呼んでも重ならない。一覧の CLI を並べて起こさない） */

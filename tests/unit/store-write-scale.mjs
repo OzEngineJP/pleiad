@@ -37,7 +37,7 @@ const task = i => ({ taskId: `ply-task-${i}`, sessionId: `child-${i}`, parentSes
 
 const url = file => pathToFileURL(path.join(ROOT, file)).href;
 const run = (dir, script) => new Promise((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', script], {
-  env: { ...process.env, PLEIAD_DATA: dir, STORE_URL: url('core/store.mjs'), COUNTER_URL: url('tests/lib/sql-counter.mjs') },
+  env: { ...process.env, AGENT_HOST_DATA: dir, STORE_URL: url('core/store.mjs'), COUNTER_URL: url('tests/lib/sql-counter.mjs') },
   maxBuffer: 16 * 1024 * 1024,
 }, (error, stdout, stderr) => error ? reject(new Error(`${error.message}\n${stderr}`)) : resolve(JSON.parse(stdout.trim().split(/\r?\n/).pop()))));
 

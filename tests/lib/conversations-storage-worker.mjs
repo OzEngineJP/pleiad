@@ -5,7 +5,7 @@ import path from "node:path";
 import { readConversationIndex } from "./data-store.mjs";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-conv-storage-"));
-process.env.PLEIAD_DATA = scratch;
+process.env.AGENT_HOST_DATA = scratch;
 
 const convFile = path.join(scratch, "conversations.json");
 const oldData = {

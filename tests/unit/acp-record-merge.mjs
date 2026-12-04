@@ -96,7 +96,8 @@ export default function (t) {
     assert.equal(r.messages[1].toolCalls[0].result.text, 'a-result');
     mergeMessages(r, replay([second]).messages(), 'devin');
     assert.deepEqual(uuids(r), before);
-    assert.deepEqual(r.messages.filter(m => m.role === 'assistant').map(m => m.toolCalls[0].id), ['ta', 'tb']);
+    assert.deepEqual(r.messages.filter(m => m.toolCalls?.length).map(m => m.toolCalls[0].id), ['ta', 'tb']);
+    assert.equal(r.messages.length, 6);
     t.ok('ツールの結果は再生で埋まり、同じ本文でツールの違う返答は別の行のまま保つ', r.messages[1].toolCalls[0].result.text === 'a-result');
   }
 
@@ -267,22 +268,43 @@ export default function (t) {
     for (const u of t2) mapper.accept(u);
     mapper.accept(chunk('agent', 'part3'));
     mapper.finish();                       // steer1・steer2 は末尾に立つ
-    mergeMessages(r, mapper.messages(), 'devin');
-    assert.deepEqual(view(r), [['user', 'task'], ['assistant', 'part1\n\npart2\n\npart3'], ['user', 'steer1'], ['user', 'steer2']]);
-    const interleaved = [['user', 'task'], ['assistant', 'part1'], ['user', 'steer1'], ['assistant', 'part2'], ['user', 'steer2'], ['assistant', 'part3']];
+    // 返答は「文・道具・文」の行に分かれ、途中送信はライブでは回の末尾に立つ
+    const liveRows = mapper.messages();
+    const legacyRows = [
+      { ...liveRows[0] },
+      { uuid: 'nid:assistant:1', liveUuid: liveRows[1].liveUuid, role: 'assistant', text: 'part1\n\npart2\n\npart3', toolCalls: [{ id: 't1' }, { id: 't2' }], at: null },
+      ...liveRows.filter(m => m.role === 'user').slice(1),
+    ];
+    mergeMessages(r, liveRows, 'devin');
+    assert.deepEqual(view(r), [['user', 'task'], ['assistant', 'part1'], ['assistant', ''], ['assistant', 'part2'], ['assistant', ''], ['assistant', 'part3'], ['user', 'steer1'], ['user', 'steer2']]);
+    const interleaved = [['user', 'task'], ['assistant', 'part1'], ['assistant', ''], ['user', 'steer1'], ['assistant', 'part2'], ['user', 'steer2'], ['assistant', ''], ['assistant', 'part3']];
     const replayed = createDevinMapper('nid');
     for (const u of [chunk('user', sent), chunk('agent', 'part1'), ...t1, chunk('user', 'steer1'),
       chunk('agent', 'part2'), chunk('user', 'steer2'), ...t2, chunk('agent', 'part3')]) replayed.accept(u);
+    const kept = r.messages.map(m => m.uuid);
     mergeMessages(r, replayed.messages(), 'devin');
     assert.deepEqual(view(r), interleaved);
-    assert.equal(r.messages[1].toolCalls?.length, 1);
-    assert.equal(r.messages[3].toolCalls?.length ?? 0, 0);
-    assert.equal(r.messages[5].toolCalls?.length, 1);
-    t.ok('末尾に立った途中送信と連結の応答は、再生の並びに直り二重に出ない', true);
+    assert.equal(r.messages[2].toolCalls?.length, 1);
+    assert.equal(r.messages[6].toolCalls?.length, 1);
+    // 当たった行の uuid は記録のまま。末尾に立っていた途中送信の uuid は、折り込みの位置の行が引き継ぐ
+    assert.ok(kept.slice(0, 3).every((u, i) => r.messages[i].uuid === u));
+    assert.equal(r.messages[3].uuid, kept[6]); assert.equal(r.messages[5].uuid, kept[7]);
+    t.ok('末尾に立った途中送信は、再生の折り込みの位置に直り二重に出ない（uuid は引き継ぐ）', true);
     const before = uuids(r), shape = view(r);
     mergeMessages(r, replayed.messages(), 'devin');
     assert.deepEqual(view(r), shape); assert.deepEqual(uuids(r), before);
     t.ok('直ったあとの再生でも重ならない', true);
+
+    // 分ける前の記録（1 つの行に連結されている形）は、再生の 3 行以上に置き換わり、外れた行の uuid を最初の行が引き継ぐ
+    const old = record();
+    mergeMessages(old, legacyRows, 'devin');
+    const oldUuids = uuids(old);
+    assert.deepEqual(view(old), [['user', 'task'], ['assistant', 'part1\n\npart2\n\npart3'], ['user', 'steer1'], ['user', 'steer2']]);
+    mergeMessages(old, replayed.messages(), 'devin');
+    assert.deepEqual(view(old), interleaved);
+    assert.equal(old.messages[1].uuid, oldUuids[1]);
+    assert.deepEqual(old.messages.map(m => m.uuid).filter((u, i, all) => all.indexOf(u) !== i), []);
+    t.ok('分ける前の連結の行の記録は、再生の行に置き換わり、最初の行が元の uuid を引き継ぐ', true);
     // 修正前の併合で既に二重になった記録（連結の行と再生の行が並ぶ形）も、次の併合で連結の行だけ外れて落ち着く
     const broken = { ...r, messages: structuredClone(r.messages) };
     broken.messages.splice(2, 0, { uuid: 'devin:nid:nid:OLD:assistant:1', role: 'assistant',

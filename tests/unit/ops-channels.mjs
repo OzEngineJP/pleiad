@@ -395,7 +395,7 @@ export default async function (t) {
       t.ok('データ置き場の中のファイル・無いファイルは添付できない（INVALID。会話の添付と同じ読み取りの検査）', /cannot attach/.test(secret ?? '') && /cannot attach/.test(gone ?? ''), `${secret} / ${gone}`);
 
       const env = (extra = {}) => {
-        const e = { ...process.env, PLEIAD_DATA: dataDir, PLEIAD_LOCALE: 'ja', ...extra };
+        const e = { ...process.env, AGENT_HOST_DATA: dataDir, PLEIAD_LOCALE: 'ja', ...extra };
         for (const k of ['PLEIAD_CONTROL_URL', 'PLEIAD_CONTROL_TOKEN']) if (!(k in extra)) delete e[k];
         return e;
       };

@@ -867,12 +867,20 @@ export function codexProviderId(endpoint) {
   return `ply_${endpoint.id.replace(/[^A-Za-z0-9]/g, '_')}_${h}`;
 }
 
+/** 互換の接続先の provider id か（会話に記録された id を見分ける。今は ply_ で作り、pleiad_ の版が作った会話も受ける） */
+export function isCodexCompatProviderId(id) {
+  return typeof id === 'string' && /^(ply|pleiad)_[A-Za-z0-9_]+$/.test(id);
+}
+
 /**
  * Codex の thread/start・thread/resume に足す上書き（互換の接続先の会話）。
  * 鍵は experimental_bearer_token（JSON-RPC の stdin で渡る。argv・環境に出ない）か http_headers の api-key（Azure）。
+ * recordedProvider = 会話に記録された provider id。再開はこの名前で行い、定義の中身（URL・鍵）は今の接続先のものを入れる
+ * （Codex は記録と違う id での再開を断る）。providerKey = 中身が変わったかを見る印（計算した id。名前とは別に持つ）
  */
-export function codexCompatThread(endpoint) {
-  const id = codexProviderId(endpoint);
+export function codexCompatThread(endpoint, { recordedProvider } = {}) {
+  const providerKey = codexProviderId(endpoint);
+  const id = isCodexCompatProviderId(recordedProvider) ? recordedProvider : providerKey;
   const provider = {
     name: endpoint.name,
     base_url: endpoint.baseUrl,
@@ -884,6 +892,7 @@ export function codexCompatThread(endpoint) {
   };
   return {
     modelProvider: id,
+    providerKey,
     config: {
       [`model_providers.${id}`]: provider,
       // 互換の先は Responses のネイティブ web_search を持たないことが多い（送ると 400 になる先がある）

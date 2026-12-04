@@ -48,7 +48,7 @@ export default async function (t) {
   const emptyDir = path.join(scratch, 'empty');
   await fs.mkdir(emptyDir, { recursive: true });
   const baseEnv = (dir, extra = {}) => {
-    const env = { ...process.env, PLEIAD_DATA: dir, PLEIAD_LOCALE: 'ja', ...extra };
+    const env = { ...process.env, AGENT_HOST_DATA: dir, PLEIAD_LOCALE: 'ja', ...extra };
     for (const k of ['PLEIAD_CONTROL_URL', 'PLEIAD_CONTROL_TOKEN']) if (!(k in extra)) delete env[k];
     return env;
   };

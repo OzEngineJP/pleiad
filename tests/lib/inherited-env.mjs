@@ -15,8 +15,10 @@ import { isBootEnvName } from '../../core/boot-env.mjs';
 export const SCRUBBED_PREFIXES = ['AGENT_HOST_', 'PLEIAD_', 'PLY_', 'AGENT_BROWSER_', 'AGY_CLI_', 'ANTIGRAVITY_'];
 
 /**
- * 接頭辞に当たっても残す変数（テストの実行に要り、利用者が意図して付けるもの）。インストール版 Pleiad は、どれも会話のシェルへ渡さない。
- * - PLEIAD_DATA: テストのデータ置き場。無ければ test-env が一時ディレクトリにする（本物の置き場は core/test-guard.mjs が守る。run.mjs の worker は親の値を外してから起こす）
+ * 接頭辞に当たっても残す変数（テストの実行に要り、利用者が意図して付けるもの）。
+ * データ置き場（AGENT_HOST_DATA・PLEIAD_DATA）はインストール版 Pleiad も会話のシェルへ渡す（desktop/main.cjs）ため、
+ * 本物の既定置き場を指している場合は test-env.mjs が一時ディレクトリへ差し替える。ほかの変数はインストール版 Pleiad は会話のシェルへ渡さない。
+ * - AGENT_HOST_DATA・PLEIAD_DATA: テストのデータ置き場。未設定または守っている置き場（PLEIAD_TEST_GUARD_HOME）を指すときは test-env が一時ディレクトリにして両方を同期する（本物の置き場は core/test-guard.mjs が守る。run.mjs の worker は親の値を外してから起こす）
  * - PLEIAD_LOCALE: テストの言語（run.mjs が ja にそろえる。英語で確かめる利用者の上書き）
  * - PLEIAD_CLAUDE_BIN・PLEIAD_CODEX_BIN・PLEIAD_AGY_BIN・PLEIAD_GIT_BIN: 利用者が試験用に渡す実行ファイルの上書き（docs/dev-verification.md）
  * - PLEIAD_TASK_SILENCE_MINUTES・PLEIAD_TASK_COMMAND_MINUTES: 委譲のタスクの待ち時間の調整（core/agent-tasks.mjs）
@@ -24,7 +26,7 @@ export const SCRUBBED_PREFIXES = ['AGENT_HOST_', 'PLEIAD_', 'PLY_', 'AGENT_BROWS
  * - PLEIAD_TEST_*: テストの走らせ手が自分の worker へ渡す印（PLEIAD_TEST_GUARD_HOME・PLEIAD_TEST_WORKER_TAG）
  */
 export const KEPT_ENV = new Set([
-  'PLEIAD_DATA', 'PLEIAD_LOCALE',
+  'PLEIAD_DATA', 'PLEIAD_DATA', 'PLEIAD_LOCALE',
   'PLEIAD_CLAUDE_BIN', 'PLEIAD_CODEX_BIN', 'PLEIAD_AGY_BIN', 'PLEIAD_GIT_BIN',
   'PLEIAD_TASK_SILENCE_MINUTES', 'PLEIAD_TASK_COMMAND_MINUTES',
   'PLEIAD_CHROME_USER_DATA',

@@ -182,7 +182,7 @@ const permissionMode = () => process.env.FAKE_AGY_ADMIN_REVIEW === "1" ? "reques
 
 // usage は agy の会話ごとの累計で、本物は --conversation で起こし直した別のプロセスでも続きから数える（1.5.2 で実測）。
 // ここでも会話 id ごとにファイルでターンの数を持つ。会話の agy のホーム（HOME）は試験でも利用者の本物なので、置き場は試験のデータ置き場の下
-const usageFile = (id) => path.join(process.env.PLEIAD_DATA || os.tmpdir(), "fake-agy-usage", `${id}.json`);
+const usageFile = (id) => path.join(process.env.AGENT_HOST_DATA || os.tmpdir(), "fake-agy-usage", `${id}.json`);
 function usageTurns(id) {
   try { return JSON.parse(fs.readFileSync(usageFile(id), "utf8")).turns ?? 0; } catch { return 0; }
 }
@@ -386,7 +386,7 @@ function runPrintOnce() {
 //   - session/new: UUID の sessionId・models・modes（4 つ）・configOptions（model / thought_level / mode）、続けて available_commands_update と usage_update の通知
 //   - session/prompt: agent_message_chunk・tool_call・tool_call_update・usage_update、stopReason は end_turn / cancelled
 // **モードの id と認証方式の id は数（4 つずつ）しか測っていない**ので、名前は仮（Pleiad の側はこの名前に頼らない）。
-// 会話（session）はデータ置き場（PLEIAD_DATA）のファイルに残す。session/load は別のプロセスでも、残した会話を読み直して再生する。
+// 会話（session）はデータ置き場（AGENT_HOST_DATA）のファイルに残す。session/load は別のプロセスでも、残した会話を読み直して再生する。
 const ACP_MODES = [
   { id: "default", name: "Default", description: "Ask before running tools" },
   { id: "accept-edits", name: "Accept Edits", description: "Apply edits without asking" },
@@ -421,7 +421,7 @@ async function runAcp() {
   });
 
   // ---- 会話の置き場 ----
-  const dir = path.join(process.env.PLEIAD_DATA || os.tmpdir(), "fake-agy-acp");
+  const dir = path.join(process.env.AGENT_HOST_DATA || os.tmpdir(), "fake-agy-acp");
   const sessions = new Map();
   const save = (data) => {
     data.updatedAt = new Date().toISOString();

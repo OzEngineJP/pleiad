@@ -10,7 +10,7 @@ import { createDevinBackend } from '../../core/backends/devin.mjs';
 export const name = 'devin-metadata-sessions';
 export const title = 'Devin: 一覧と強さを読む会話を読むたびに消し（溜めない）、CLI の版が変わったら強さを読み直す';
 
-const ENV = ['FAKE_DEVIN_VERSION', 'FAKE_DEVIN_THOUGHT', 'FAKE_DEVIN_MODELS'];
+const ENV = ['FAKE_DEVIN_VERSION', 'FAKE_DEVIN_THOUGHT', 'FAKE_DEVIN_MODELS', 'FAKE_DEVIN_FREE'];
 
 async function walk(dir) {
   const entries = await fs.readdir(dir, { recursive: true }).catch(() => []);
@@ -91,6 +91,16 @@ export default async function (t) {
     await backend.requireModelCatalog(cwd, 'glm-5-2');
     t.ok('ターンの CLI の版が違えば、覚えた強さを忘れて読み直す', !(turn instanceof Error) && JSON.stringify(await efforts('glm-5-2')) === JSON.stringify(['max']),
       JSON.stringify({ error: turn?.message, glm: (await backend.models(cwd))['glm-5-2'] }));
+
+    // ---- 費用の区分（models list --format json）を一覧と一緒に読み、無料が終わったら取り直しで外れる
+    process.env.FAKE_DEVIN_FREE = 'swe-2-high';
+    const freeList = await backend.models(cwd, { refresh: true });
+    t.ok('models list で Free のモデル（および既定 \'\'）に free: true が付き、有料には付かない',
+      freeList['swe-2-high']?.free === true && freeList['']?.free === true && !('free' in (freeList['claude-opus-5-5-medium'] ?? {})),
+      JSON.stringify({ def: freeList[''], swe: freeList['swe-2-high'], opus: freeList['claude-opus-5-5-medium'] }));
+    delete process.env.FAKE_DEVIN_FREE;
+    const afterFreeList = await backend.models(cwd, { refresh: true });
+    t.ok('無料が外れた後の取り直しでは free: true を残さない', !('free' in (afterFreeList['swe-2-high'] ?? {})) && !('free' in (afterFreeList[''] ?? {})));
 
     const finalIdle = await idle() && await emptied();
     t.ok('版が変わって読み直した後も、一覧と強さの会話は残らない', finalIdle && (await fixtures()).length === 0,

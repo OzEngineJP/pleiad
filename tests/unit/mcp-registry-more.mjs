@@ -43,7 +43,7 @@ export default async function (t) {
     // ================= 予約名: Pleiad 自身の MCP と同じ名前では登録できない（会話に渡す橋と取り違えるため）
     {
       const ply = createPlyMcp({ dataDir: path.join(tmp, 'reserved'), secrets: createSecretStore({ file: path.join(tmp, 'reserved', 'mcp-secrets.json'), cipher: plainCipher }) });
-      for (const reserved of ['pleiad_context', 'pleiad_agents', 'pleiad_computer', 'pleiad_browser']) {
+      for (const reserved of ['pleiad_context', 'pleiad_agents', 'pleiad_computer', 'pleiad_browser', 'pleiad_control', 'pleiad_shell']) {
         let err = null;
         try { await ply.save({ name: reserved, mode: 'add', value: { transport: 'http', url: 'https://mcp.example/mcp', auth: 'none' } }); } catch (e) { err = e; }
         t.ok(`予約名 ${reserved} では登録できない`, err?.code === 'INVALID', String(err?.message ?? 'saved'));

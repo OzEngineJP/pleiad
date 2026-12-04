@@ -112,7 +112,7 @@ export async function recordAll({ root, accountFor = (accounts, id, ctx) => acco
   const savedEnv = { ...process.env };
   const dumpDir = process.env.LAUNCH_RECORD_DUMP || '';
   // core はデータ置き場を読み込み時に決めるので、読み込む前に一時の置き場へ向ける（利用者の ~/.agent-host に書かない）
-  process.env.PLEIAD_DATA = path.join(tmp, 'data');
+  process.env.AGENT_HOST_DATA = path.join(tmp, 'data');
   const imp = rel => import(pathToFileURL(path.join(root, 'core', rel)).href);
   const [{ backend: claude, setClaudeSdkForTest, probeClaudeCatalogForTest, probeClaudeConnectors }, { createClaudeAccounts }, usage, held, sdkMod] = await Promise.all([
     imp('backends/claude.mjs'), imp('claude-accounts.mjs'), imp('backends/claude-usage.mjs'), imp('backends/claude-held.mjs'), imp('claude-sdk.mjs')]);
@@ -137,7 +137,7 @@ export async function recordAll({ root, accountFor = (accounts, id, ctx) => acco
       const pick = name => Object.entries(savedEnv).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
       const base = {};
       for (const k of ['PATH', 'SystemRoot', 'windir', 'ComSpec', 'PATHEXT', 'SystemDrive']) { const v = pick(k); if (v !== undefined) base[k] = v; }
-      Object.assign(process.env, base, { TEMP: tmp, TMP: tmp, PLEIAD_DATA: data, PLEIAD_CLAUDE_BIN: installed.bin, PLEIAD_CLAUDE_HOLDER: 'off' });
+      Object.assign(process.env, base, { TEMP: tmp, TMP: tmp, AGENT_HOST_DATA: data, PLEIAD_CLAUDE_BIN: installed.bin, PLEIAD_CLAUDE_HOLDER: 'off' });
       for (const [k, v] of Object.entries(PARENTS[p])) if (v !== undefined) process.env[k] = v;
       const ctx = { data, platform: recordPlatform() };
       const account = a === 'registered' ? await accountFor(accounts, ACCOUNT_ID, ctx) : await accountFor(accounts, '', ctx);

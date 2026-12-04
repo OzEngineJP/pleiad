@@ -129,7 +129,7 @@ try {
     return { ok: doc.scrollWidth <= window.innerWidth + 1 && wide.length === 0, sw: doc.scrollWidth, w: window.innerWidth, wide };
   });
   const cli = args => {
-    const env = { ...process.env, PLEIAD_DATA: store, PLEIAD_LOCALE: 'ja' };
+    const env = { ...process.env, AGENT_HOST_DATA: store, PLEIAD_LOCALE: 'ja' };
     delete env.PLEIAD_CONTROL_URL; delete env.PLEIAD_CONTROL_TOKEN;
     const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/pleiad.mjs'), ...args], { env, encoding: 'utf8', timeout: 60_000 });
     return { code: r.status, err: r.stderr };

@@ -6,7 +6,7 @@
 // 設定のほかの guarded の操作も同じカードで、見出し・項目名・許可のボタン・畳んだ 1 行が操作の言葉になる: 送り手より確認の少ない会話への送信
 // （sessions.send。「送信」「…別の会話にメッセージを送ろうとしています」「送信を許可」）と、会話のシェルでのコマンド（shell.run。「コマンド」「…コマンドを実行しようとしています」「実行を許可」）。
 // 認証済みで、案内を閉じた fake の会話（新しいセッション）から始める。サーバーは prefs.json に confirmAgentSites: true を入れておく
-// （PLEIAD_BACKENDS=fake PLEIAD_DATA=<一時ディレクトリ> PLEIAD_PORT=<空きポート> PLEIAD_LOCALE=ja node core/server.mjs）。
+// （PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<一時ディレクトリ> PLEIAD_PORT=<空きポート> PLEIAD_LOCALE=ja node core/server.mjs）。
 async page => {
   const later = page.locator('#closeOnboarding');
   if (await later.isVisible()) await later.click();

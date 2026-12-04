@@ -14,9 +14,9 @@ export const title = 'OpenCode の上限と再試行の待ち: ターンと圧�
 export default async function testOpencodeRetryTurn(t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'opencode-retry-turn-')));
   const gates = await createFakeGates(scratch);
-  const envKeys = ['PLEIAD_DATA', 'PLEIAD_OPENCODE_DATA', 'PLEIAD_OPENCODE_BIN', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_FAKE_GATE_DIR'];
+  const envKeys = ['AGENT_HOST_DATA', 'PLEIAD_OPENCODE_DATA', 'PLEIAD_OPENCODE_BIN', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_FAKE_GATE_DIR'];
   const before = Object.fromEntries(envKeys.map(k => [k, process.env[k]]));
-  Object.assign(process.env, { PLEIAD_DATA: path.join(scratch, 'pleiad'), PLEIAD_OPENCODE_DATA: path.join(scratch, 'cli'),
+  Object.assign(process.env, { AGENT_HOST_DATA: path.join(scratch, 'pleiad'), PLEIAD_OPENCODE_DATA: path.join(scratch, 'cli'),
     PLEIAD_OPENCODE_BIN: `"${process.execPath}" "${fileURLToPath(new URL('../lib/fake-opencode.mjs', import.meta.url))}"`,
     PLEIAD_OPENCODE_HOLDER: 'off', ...gates.env });
   let stop;

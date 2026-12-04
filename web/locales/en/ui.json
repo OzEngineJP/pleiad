@@ -1,4 +1,38 @@
 {
+  "pattern": {
+    "settingRow": {
+      "default": "Default",
+      "inheritedFrom": "Inherited from {{scope}}",
+      "setIn": "Set in {{scope}}",
+      "resetToDefault": "Reset to default",
+      "resetToDefaultWithValue": "Reset to default ({{value}})",
+      "resetToScope": "Restore the {{scope}} value",
+      "resetToScopeWithValue": "Restore the {{scope}} value ({{value}})"
+    },
+    "scope": {
+      "workspace": "Workspace",
+      "account": "Account",
+      "host": "This PC",
+      "folder": "Folder",
+      "recentFolders": "Recent folders",
+      "folderButtonAria": "Folder: {{name}}",
+      "pathRequired": "Enter a folder path",
+      "browseFolder": "Choose folder…"
+    },
+    "hostPicker": {
+      "host": "Host",
+      "noAccess": "No access",
+      "childCount_one": "{{count}} child host",
+      "childCount_other": "{{count}} child hosts",
+      "backToSummaryAria": "Close the host list",
+      "groupLabel": "Host list",
+      "mainHeading": "Main host",
+      "childHeading": "Allow for children",
+      "selectMainAria": "Make {{name}} the main host",
+      "allowChildAria": "Allow {{name}} for children",
+      "allowChildDisabledAria": "{{name}} cannot be used by children"
+    }
+  },
   "todoTabs": {
     "newBoard": "Create a new board in Plus",
     "boardName": "Board name",

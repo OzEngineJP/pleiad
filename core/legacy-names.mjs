@@ -165,9 +165,12 @@ export const LEGACY_BOOT_ENV_MAP = Object.freeze({
   PLEIAD_WAITING_TRACE: 'AGENT_HOST_WAITING_TRACE',
 });
 
-/** 起動用の変数の旧名 → 新名（boot-env の isBootEnvName / takeBootEnv 用） */
+/**
+ * 起動用の変数の旧名 → 新名（boot-env の isBootEnvName / takeBootEnv 用）。
+ * データ置き場（AGENT_HOST_DATA）は含めない: 子へ渡す値で、サーバーが起動時に外さない（core/paths.cjs が新旧両方を子へ渡す）。
+ */
 export const BOOT_LEGACY_TO_NEW = Object.freeze(
-  Object.fromEntries(Object.entries(LEGACY_BOOT_ENV_MAP).map(([next, old]) => [old, next])),
+  Object.fromEntries(Object.entries(LEGACY_BOOT_ENV_MAP).filter(([next]) => next !== 'PLEIAD_DATA').map(([next, old]) => [old, next])),
 );
 
 /**
@@ -199,9 +202,9 @@ export function adoptLegacyEnv(env = process.env) {
 /**
  * サーバーへ渡す起動用の環境に、S1/S2 の間は旧名も足す（前の版のサーバー・startPrevious・CLI 用）。
  * 既に旧名が入っているときは上書きしない。渡されたオブジェクトを書き換えずに新しいオブジェクトを返す。
- * includeData が true のときは PLEIAD_DATA → AGENT_HOST_DATA も足す（runAppScript 用）。
+ * PLEIAD_DATA → AGENT_HOST_DATA も足す（LEGACY_BOOT_ENV_MAP に入っている）。
  */
-export function legacyBootEnv(env = {}, { includeData = false } = {}) {
+export function legacyBootEnv(env = {}) {
   const out = { ...env };
   const has = (name) => Object.keys(out).some(k => k.toUpperCase() === name && out[k] !== undefined);
   const get = (name) => {
@@ -211,10 +214,6 @@ export function legacyBootEnv(env = {}, { includeData = false } = {}) {
   for (const [newName, oldName] of Object.entries(LEGACY_BOOT_ENV_MAP)) {
     const val = get(newName);
     if (val !== undefined && !has(oldName)) out[oldName] = val;
-  }
-  if (includeData) {
-    const val = get('PLEIAD_DATA');
-    if (val !== undefined && !has('AGENT_HOST_DATA')) out.AGENT_HOST_DATA = val;
   }
   return out;
 }

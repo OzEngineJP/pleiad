@@ -4,7 +4,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createCompatEndpoints, checkEndpoint, claudeCompatEnv, claudeCompatVars, codexCompatThread, codexProviderId, writeClaudeFlagSettings,
+import { createCompatEndpoints, checkEndpoint, claudeCompatEnv, claudeCompatVars, codexCompatThread, codexProviderId, isCodexCompatProviderId, writeClaudeFlagSettings,
   sweepClaudeFlagSettings, normalizeUrl, EndpointError, CheckError, NO_KEY, delegatedEndpoint } from '../../core/compat-endpoints.mjs';
 import { createChatGptConnections, chatGptEndpoint } from '../../core/backends/pleiad-agent-chatgpt.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
@@ -294,6 +294,18 @@ export default async function (t) {
     t.ok('api-key の接続先は http_headers', Object.values(az).find(v => v?.http_headers)?.http_headers['api-key'] === KEY);
     t.ok('接続情報が変われば provider の id も変わる', codexProviderId(cep) !== codexProviderId({ ...cep, key: OTHER }) && codexProviderId(cep) === codexProviderId({ ...cep }));
     t.ok('provider の id にキーそのものは入らない', !codexProviderId(cep).includes('compat'));
+    // 記録された id で再開する: 名前は記録のもの、中身は今の接続先、変わったかの印（providerKey）は計算した id
+    t.ok('記録が無ければ計算した id が名前になり、印と同じ', thread.providerKey === codexProviderId(cep) && thread.modelProvider === thread.providerKey);
+    const keyChanged = { ...cep, key: OTHER };
+    const rec = codexCompatThread(keyChanged, { recordedProvider: thread.modelProvider });
+    const recDef = rec.config[`model_providers.${thread.modelProvider}`];
+    t.ok('記録された id を名前にし、定義の中身は今の鍵・URL', rec.modelProvider === thread.modelProvider && recDef.experimental_bearer_token === OTHER && recDef.base_url === cep.baseUrl
+      && Object.keys(rec.config).filter(k => k.startsWith('model_providers.')).length === 1);
+    t.ok('印は計算した id のまま（鍵が変われば変わる）', rec.providerKey === codexProviderId(keyChanged) && rec.providerKey !== thread.providerKey);
+    const pleiad = codexCompatThread(cep, { recordedProvider: 'pleiad_ep_bbbbbbbbbbbb_0123abcd' });
+    t.ok('pleiad_ の記録も受ける', pleiad.modelProvider === 'pleiad_ep_bbbbbbbbbbbb_0123abcd' && Boolean(pleiad.config['model_providers.pleiad_ep_bbbbbbbbbbbb_0123abcd']));
+    t.ok('互換の id でない記録（公式の openai・不正な値）は使わない', ['openai', '', null, 'x y', 'ply_', 'ply_a-b'].every(r => codexCompatThread(cep, { recordedProvider: r }).modelProvider === thread.modelProvider));
+    t.ok('isCodexCompatProviderId は ply_ と pleiad_ だけ', isCodexCompatProviderId('ply_ep_x_1') && isCodexCompatProviderId('pleiad_ep_x_1') && !isCodexCompatProviderId('openai') && !isCodexCompatProviderId('ply_'));
   } finally {
     await api.close();
     await fs.rm(dir, { recursive: true, force: true });

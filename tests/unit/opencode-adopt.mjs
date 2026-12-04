@@ -26,7 +26,7 @@ export default async function testOpencodeAdopt(t) {
   const keys = ['PLEIAD_OPENCODE_HOLDER', 'PLEIAD_RUNTIME_ROOT'];
   const before = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   process.env.PLEIAD_OPENCODE_HOLDER = 'on';
-  process.env.PLEIAD_RUNTIME_ROOT = path.join(process.env.PLEIAD_DATA, 'fake-opencode-adopt-runtime');
+  process.env.PLEIAD_RUNTIME_ROOT = path.join(process.env.AGENT_HOST_DATA, 'fake-opencode-adopt-runtime');
   const calls = { env: 0, origin: 0, spawn: 0, reads: 0, allowSpawn: [] };
   const pendingOrigin = new Promise(() => {});
   let currentOrigin = null;
@@ -66,7 +66,7 @@ export default async function testOpencodeAdopt(t) {
     await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${httpServer.address().port}`;
     const restore = async (suffix, dieOnAcquire = false) => {
-      const account = { id: `adopt-${suffix}`, dir: path.join(process.env.PLEIAD_DATA, `adopt-${suffix}`) };
+      const account = { id: `adopt-${suffix}`, dir: path.join(process.env.AGENT_HOST_DATA, `adopt-${suffix}`) };
       const restored = await expandHeldOpencode({ client, child: { id: opencodeChildId(account), alive: true,
         label: { v: 1, server: { protocol:2, base, auth, origin: 'http://previous-pleiad', account },
           turns: { [`ses_restore_${suffix}`]: { backendCard: { account } } } } } });
@@ -162,7 +162,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     if (process.argv.includes('--acquire-only')) {
       process.env.PLEIAD_OPENCODE_HOLDER = 'on';
-      process.env.PLEIAD_RUNTIME_ROOT = path.join(process.env.PLEIAD_DATA, 'unused-runtime');
+      process.env.PLEIAD_RUNTIME_ROOT = path.join(process.env.AGENT_HOST_DATA, 'unused-runtime');
       configureOpencodeHeld({ dataDir: () => { throw new Error('read-only acquisition reached holder discovery'); } });
       assert.equal(await bounded(acquireHeldOpencode({ argv: [process.execPath], allowSpawn: false })), null);
     } else process.exitCode = summarize([await runCase({ name, title, default: testOpencodeAdopt })]);

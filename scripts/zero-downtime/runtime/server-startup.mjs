@@ -35,7 +35,7 @@ function startServer() {
   const missing = path.join(os.tmpdir(), 'zdprobe-no-such-binary.exe');
   const child = spawn(process.execPath, [path.join(serverRoot, 'core', 'server.mjs')], {
     cwd: os.homedir(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-    env: { ...process.env, PLEIAD_DATA: dataDir, PLEIAD_PORT: String(port), PLEIAD_BIND: '127.0.0.1', PLEIAD_TOKEN: TOKEN,
+    env: { ...process.env, AGENT_HOST_DATA: dataDir, PLEIAD_PORT: String(port), PLEIAD_BIND: '127.0.0.1', PLEIAD_TOKEN: TOKEN,
       PLEIAD_CLAUDE_BIN: missing, PLEIAD_CODEX_BIN: missing, PLEIAD_AGY_BIN: missing, PLEIAD_WORKTREES: 'off', PLEIAD_LOCALE: 'ja' },
   });
   const server = { child, t0, out: '', exited: null, listenAt: null, listenPort: null };

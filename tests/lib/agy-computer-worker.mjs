@@ -1,6 +1,6 @@
 // antigravity に pleiad_computer を渡すこと（core/backends/antigravity.mjs の runTurn と core/agy-context-relay.mjs --computer）を、別プロセスで確かめる。
 // 橋の代わりに小さな HTTP の MCP を立て、偽の agy（tests/lib/fake-agy.mjs）が agent.md の 2 本目の中継を起こしてそこへ呼ぶ。
-// バックエンドを読み込むだけで置き場（PLEIAD_DATA）の孤児の掃除が走るので、置き場を一時ディレクトリにしてから読み込む。
+// バックエンドを読み込むだけで置き場（AGENT_HOST_DATA）の孤児の掃除が走るので、置き場を一時ディレクトリにしてから読み込む。
 // 判定は { label, pass, detail } の配列を JSON で stdout に出す（tests/unit/computer-delivery.mjs が t.ok にする）
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-agy-computer-")));
 const agentFile = path.join(scratch, "agent.json");
-process.env.PLEIAD_DATA = path.join(scratch, "data");
+process.env.AGENT_HOST_DATA = path.join(scratch, "data");
 process.env.PLEIAD_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
 process.env.FAKE_AGY_AGENT_FILE = agentFile;
 
@@ -94,7 +94,7 @@ try {
   const stopped = typeTurn.events.find((e) => e.type === "tool.result");
   ok("type の入力の秘密を伏せる（画面へ流す tool.start）", typed?.input?.text && !typed.input.text.includes("hunter2"), JSON.stringify(typed?.input));
   ok("止められた結果は isError で、理由は computer に残る", stopped?.isError === true && stopped?.computer?.state === "stopped" && stopped?.computer?.reason === "escape", JSON.stringify(stopped));
-  const record = JSON.parse(await fs.readFile(path.join(process.env.PLEIAD_DATA, "antigravity", `${sid}.json`), "utf8").catch(() => "null"));
+  const record = JSON.parse(await fs.readFile(path.join(process.env.AGENT_HOST_DATA, "antigravity", `${sid}.json`), "utf8").catch(() => "null"));
   const savedCalls = (record?.messages ?? []).flatMap((m) => m.toolCalls ?? []);
   const savedShot = savedCalls.find((c) => c.name === "mcp__pleiad_computer__screenshot");
   ok("控えに images と computer の付いた結果を残す（読み直しでも同じに出る）", savedShot?.result?.images?.[0]?.shot === shot && savedShot?.result?.computer?.state === "ok", JSON.stringify(savedShot ?? record ?? null).slice(0, 400));

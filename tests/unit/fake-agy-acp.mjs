@@ -33,7 +33,7 @@ export default async function test(t) {
     const seen = [];
     const client = new AcpClient({
       label: 'Agy', args, command: [process.execPath, fake], cwd: root, timeoutMs: 8000,
-      env: { ...base, PLEIAD_DATA: data('state'), ...env }, onUpdate: params => seen.push(params), ...options,
+      env: { ...base, AGENT_HOST_DATA: data('state'), ...env }, onUpdate: params => seen.push(params), ...options,
     });
     clients.push(client);
     const init = await client.start();
@@ -424,7 +424,7 @@ export default async function test(t) {
     const exitRun = await settle(prompt(exiting.client, exitingSession.sessionId, 'result-then-exit'));
     t.ok('result-then-exit は返事を返し切ってからプロセスが終わる', exitRun.value?.stopReason === 'end_turn' && chunksOf(exiting.seen, exitingSession.sessionId).join('') === '完了した返事' && await until(() => !alive(exitPid), 5000));
     // stdin を閉じるだけで（kill なしで）終わる。親が消えたら道連れになる約束
-    const closing = spawn(process.execPath, [fake, 'acp'], { env: { ...base, PLEIAD_DATA: data('state') }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    const closing = spawn(process.execPath, [fake, 'acp'], { env: { ...base, AGENT_HOST_DATA: data('state') }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
     const closed = new Promise(resolve => closing.once('exit', (code, signal) => resolve({ code, signal })));
     closing.stdin.end();
     const closedBy = await Promise.race([closed, sleep(8000).then(() => 'timeout')]);
