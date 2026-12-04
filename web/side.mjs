@@ -306,7 +306,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const chCollapsed = prefs.chCollapsed;        // 畳んだ置き場所（"bot:<id>" かチャンネルの id）
   const decided = new Set();                    // 人が開閉を決めた家族。決めるまで、今いる会話の器は開いたまま
   const made = new Set();                       // この画面で作った（まだ誰も付いていない）仮の状態
-  let last = { sessions: [], statuses: [], currentId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [] };
+  let last = { sessions: [], statuses: [], currentId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [], dmRows: [] };
   // エージェントの表示名。backendLabels は 2 つ以上あるときだけ届くので、無ければエージェントの記述の名前（内部の id は出さない）
   const agentTitle = (id) => last.backendLabels?.[id] ?? agentLabel(id) ?? agentName(id);
   // Channels（web/channels/sidebar.mjs）から借りるもの。bot の会話の行の印（アイコン・#チャンネル）と、検索の横断
@@ -977,8 +977,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!allByChannel.has(channelId)) allByChannel.set(channelId, []);
       allByChannel.get(channelId).push(thread);
     }
-    const matches = bots.map(b => [b, allByChannel.get(b.dmChannelId) ?? []])
-      .filter(([, rows]) => !filtered || rows.some(matchesFilter));
+    // bot の行がまとめるのは、DM のスレッド（索引に入る分）と DM の会話の裏の作業（last.dmRows）。絞り込みは前者だけで見る
+    const dmRowsOf = b => last.dmRows.filter(row => row.thread.channelId === b.dmChannelId);
+    const matches = bots.map(b => [b, [...(allByChannel.get(b.dmChannelId) ?? []), ...dmRowsOf(b)]])
+      .filter(([b]) => !filtered || (allByChannel.get(b.dmChannelId) ?? []).some(matchesFilter));
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
       : navigate({ kind: "bot", id: "new" });
@@ -2059,6 +2061,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         pendingStatuses: o.pendingStatuses ?? new Map(),
         // bot のスレッドの行（会話に似た形: id "thread:<チャンネル>:<根>"・thread・bot・title・status・lastModified）
         threads: o.threads ?? [],
+        // bot の DM の会話の行（索引に入らない。裏の作業の衛星だけを Bots の行へ渡す。web/sidebar-rows.mjs）
+        dmRows: o.dmRows ?? [],
         threadsPending: o.threadsPending ?? false,
       };
       // 使われなくなった仮のグループは捨てる。使われ始めたものは statuses 側に移る
