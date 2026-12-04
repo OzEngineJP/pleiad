@@ -979,12 +979,14 @@ export function createThread(host) {
     const idx = S.posts.findIndex((x) => x.id === id);
     if (idx <= 0) { composer.edit.targetLost(); return false; }
     const body = composer.attach.compose(text);
+    const viewAtSend = host.currentView?.() ?? null;
     try {
       const made = await host.invoke('channels.branchThread', { channelId: S.channelId, threadId: S.threadId, atPostId: S.posts[idx - 1].id });
       await host.invoke('channels.post', { channelId: made.channelId, threadId: made.threadId, text: body.text, clientId: resendId(), ...(body.attachments.length ? { attachments: body.attachments } : {}) });
       composer.edit.end({ restore: true });
       composer.saveDraft();
-      host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
+      // 待つ間に利用者が別の場所へ移っていたら、その画面を動かさない
+      if (!viewAtSend || host.isCurrentView?.(viewAtSend) === true) host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
       return true;
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
@@ -1035,9 +1037,11 @@ export function createThread(host) {
   // ---------------------------------------------------------------- 分岐
   async function branchFrom(p) {
     if (threadReadOnly()) return;
+    const viewAtSend = host.currentView?.() ?? null;
     try {
       const made = await host.invoke('channels.branchThread', { channelId: S.channelId, threadId: S.threadId, atPostId: p.id });
-      host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
+      // 待つ間に利用者が別の場所へ移っていたら、その画面を動かさない
+      if (!viewAtSend || host.isCurrentView?.(viewAtSend) === true) host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); }
   }
   /**
