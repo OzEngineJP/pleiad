@@ -484,6 +484,13 @@ export default async function (t) {
     const macSmokeRuns = macSmoke.steps.map(s => s.run ?? '').join('\n');
     const macBuildRuns = mac.steps.map(s => s.run ?? '').join('\n');
     t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない', /require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
+    // web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読むので、web/ を読む suite を回す前に作る（0.47.0-beta.8 の mac-smoke はこれが無く web-account-models が落ちた）
+    const buildsWebBeforeTests = job => {
+      const at = re => job.steps.findIndex(s => re.test(s.run ?? ''));
+      const build = at(/^npm run build:web$/);
+      return build >= 0 && build < at(/node tests\/run\.mjs/);
+    };
+    t.ok('tests/run.mjs で suite を選んで回す mac-smoke と、全部を回す release-tests は、先に npm run build:web をする', buildsWebBeforeTests(macSmoke) && buildsWebBeforeTests(releaseTests));
     const signing = mac.steps.find(s => s.name === 'Build, sign and notarize');
     const notarizationKey = mac.steps.find(s => s.name === 'Prepare notarization key');
     const verifyMac = mac.steps.find(s => s.name === 'Verify macOS signature and notarization');

@@ -132,6 +132,8 @@ jobs:
           node-version: "22.16"
           cache: npm
       - run: npm ci
+      # web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読む。下の検査の suite にも web/ を読むもの（account で選ばれる web-account-models）があるので、test.yml・release-tests と同じく先に作る
+      - run: npm run build:web
       # 準備スクリプトはワークフローの commit から取る。古いタグには scripts/prepare-electron.mjs が無い。検査するソースは上の checkout のまま
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
