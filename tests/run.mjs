@@ -576,6 +576,8 @@ const SUITES = [
   './unit/mcp-oauth.mjs',
   './unit/mcp-oauth-more.mjs',
   './unit/mcp-registry-more.mjs',
+  // userData の移動の手順（desktop/identity-move.cjs。#134 の S0。まだ main.cjs には配線していない）
+  './unit/identity-move.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する
   './unit/mcp-oauth-processes.mjs',
   './unit/desktop-updates.mjs',

@@ -1,0 +1,145 @@
+// userData の移動の手順（desktop/identity-move.cjs。#134 の計画 §4.1・§9）。Electron は起動しない。
+// app は身代わり（ロックは userData の場所ごとに 1 つ）。fs は一時のフォルダーの本物に、rename の失敗（EPERM）だけ差し込む。
+// 本物の Electron での確かめ（鍵が一緒に移る・開いたファイル）は tests/desktop/identity-move.cjs。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { moveUserData, isComplete, IDENTITY_FILE, RETRY_FILE } = require('../../desktop/identity-move.cjs');
+
+export const name = 'identity-move';
+export const title = 'userData の移動: 冷えた起動・旧い版が生きている・EPERM・出来上がっている・中途半端・両方ある・新しく入れた・印';
+
+/** Electron の app の身代わり。ロックは userData の場所ごとに 1 つで、heldBy に入れた場所は「ほかの起動が持っている」 */
+function fakeApp(held = []) {
+  const state = { userData: null, locks: new Set(held), mine: null, calls: [] };
+  return {
+    state,
+    setPath(kind, value) { state.calls.push(['setPath', kind, path.basename(value)]); state.userData = value; },
+    requestSingleInstanceLock() {
+      if (state.locks.has(state.userData)) return false;
+      state.locks.add(state.userData); state.mine = state.userData; return true;
+    },
+    releaseSingleInstanceLock() { state.locks.delete(state.mine); state.mine = null; },
+  };
+}
+
+/** rename だけ失敗させる fs（Windows で中のファイルが開いているときの EPERM） */
+const failingRename = (code) => ({ ...fs, renameSync() { throw Object.assign(new Error(code), { code }); } });
+
+export default async function (t) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-identity-move-'));
+  let n = 0;
+  /** 毎回新しい appData を作る。old があれば Local State と中身を置く */
+  const setup = ({ old = true, neu = null } = {}) => {
+    const appData = path.join(tmp, `case-${n++}`);
+    fs.mkdirSync(appData, { recursive: true });
+    if (old) { fs.mkdirSync(path.join(appData, 'agent-host', 'logs'), { recursive: true }); fs.writeFileSync(path.join(appData, 'agent-host', 'Local State'), 'OLD-KEY'); fs.writeFileSync(path.join(appData, 'agent-host', 'logs', 'a.log'), 'log'); }
+    if (neu === 'complete') { fs.mkdirSync(path.join(appData, 'Pleiad')); fs.writeFileSync(path.join(appData, 'Pleiad', 'Local State'), 'NEW-KEY'); }
+    if (neu === 'empty') fs.mkdirSync(path.join(appData, 'Pleiad'));
+    if (neu === 'half') { fs.mkdirSync(path.join(appData, 'Pleiad', 'Cache'), { recursive: true }); fs.writeFileSync(path.join(appData, 'Pleiad', 'Cache', 'x'), 'x'); }
+    return { appData, oldDir: path.join(appData, 'agent-host'), newDir: path.join(appData, 'Pleiad') };
+  };
+  const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+  const now = () => 1700000000000;
+
+  try {
+    // ---- 冷えた起動: 旧いだけがある → 移して、鍵の入った Local State も新しい場所にある
+    {
+      const c = setup(); const app = fakeApp();
+      const r = moveUserData({ app, appData: c.appData, now, version: '9.9.9' });
+      t.ok('冷えた起動: 移した', r.action === 'moved' && r.userData === c.newDir && app.state.userData === c.newDir);
+      t.ok('旧い場所は無くなり、中身（Local State・logs）は新しい場所へ', !fs.existsSync(c.oldDir) && read(c.newDir, 'Local State') === 'OLD-KEY' && read(c.newDir, 'logs', 'a.log') === 'log');
+      const mark = JSON.parse(read(c.newDir, IDENTITY_FILE));
+      t.ok('印（movedFrom・at・version）を新しい場所に書く', mark.movedFrom === 'agent-host' && mark.version === '9.9.9' && mark.at === '2023-11-14T22:13:20.000Z');
+      t.ok('移した後にロックを持っていない（最後のロックは呼び出し側が取る）', app.state.mine === null && app.state.locks.size === 0);
+
+      // 2 回目の起動: 新しい場所を使い、旧い場所に触れない（setPath も旧い場所へ向けない）
+      const second = fakeApp();
+      const r2 = moveUserData({ app: second, appData: c.appData, now });
+      t.ok('2 回目: 新しい場所を使う', r2.action === 'use-new' && r2.userData === c.newDir);
+      t.ok('2 回目: 旧い場所を作り直さず、旧い場所へ setPath もしない', !fs.existsSync(c.oldDir) && second.state.calls.every(([, , dir]) => dir === 'Pleiad') && second.state.locks.size === 0);
+    }
+
+    // ---- 旧い版が生きている: ロックが取れない → 何も移さない
+    {
+      const c = setup(); const app = fakeApp();
+      app.state.locks.add(c.oldDir); // 旧い版が持っている
+      const r = moveUserData({ app, appData: c.appData, now });
+      t.ok('旧い版が動いている（ロック）: 移さず、old-alive で返る', r.action === 'old-alive' && r.reason === 'lock');
+      t.ok('旧い場所はそのまま、新しい場所は作らない', read(c.oldDir, 'Local State') === 'OLD-KEY' && !fs.existsSync(c.newDir));
+      t.ok('相手のロックを解かない', app.state.locks.has(c.oldDir));
+    }
+    // ロックのほかの確かめ（main-link・保持役・lock.db など。呼び出し側が渡す）
+    {
+      const c = setup(); const app = fakeApp();
+      const r = moveUserData({ app, appData: c.appData, now, probes: [() => null, () => 'holder'] });
+      t.ok('確かめ（holder）が生きていれば移さない', r.action === 'old-alive' && r.reason === 'holder' && fs.existsSync(c.oldDir) && !fs.existsSync(c.newDir));
+      t.ok('確かめで止めたときも、取ったロックは外している', app.state.locks.size === 0);
+      const ok = moveUserData({ app: fakeApp(), appData: setup().appData, now, probes: [() => null] });
+      t.ok('確かめがどれも空なら移す', ok.action === 'moved');
+    }
+
+    // ---- EPERM: 旧い場所のまま動き、印を残し、次の起動でやり直して通る
+    {
+      const c = setup(); const app = fakeApp();
+      const r = moveUserData({ app, appData: c.appData, now, version: '1', fs: failingRename('EPERM') });
+      t.ok('EPERM: 旧い場所のまま動く', r.action === 'retry-later' && r.code === 'EPERM' && r.userData === c.oldDir && app.state.userData === c.oldDir);
+      t.ok('データは失わない（旧い場所が丸ごと残り、新しい場所は無い）', read(c.oldDir, 'Local State') === 'OLD-KEY' && !fs.existsSync(c.newDir));
+      t.ok('やり直しの印（code・版）を旧い場所に書く', JSON.parse(read(c.oldDir, RETRY_FILE)).code === 'EPERM');
+      const again = moveUserData({ app: fakeApp(), appData: c.appData, now, version: '2' });
+      t.ok('次の起動で移せる。やり直しの印は新しい場所に持ち越さない', again.action === 'moved' && !fs.existsSync(path.join(c.newDir, RETRY_FILE)) && fs.existsSync(path.join(c.newDir, IDENTITY_FILE)));
+      for (const code of ['EBUSY', 'EACCES']) {
+        const d = setup(); const r2 = moveUserData({ app: fakeApp(), appData: d.appData, now, fs: failingRename(code) });
+        t.ok(`${code} でも同じ（旧い場所で動き、次に回す）`, r2.action === 'retry-later' && r2.code === code && fs.existsSync(d.oldDir));
+      }
+    }
+
+    // ---- 新しい場所が出来上がっている / 両方ある → 新しい場所を使い、旧い場所は触らない
+    {
+      const c = setup({ neu: 'complete' }); const app = fakeApp(); app.state.locks.add(c.oldDir); // 旧い場所のロックを見に行けば失敗する形にして、見に行かないことを確かめる
+      const r = moveUserData({ app, appData: c.appData, now });
+      t.ok('両方ある（新しい場所が出来上がっている）: 新しい場所を使う', r.action === 'use-new' && read(c.newDir, 'Local State') === 'NEW-KEY');
+      t.ok('旧い場所は残す（触らない・ロックも見ない）', read(c.oldDir, 'Local State') === 'OLD-KEY' && app.state.calls.every(([, , dir]) => dir === 'Pleiad'));
+      const onlyMark = setup({ old: false }); fs.mkdirSync(onlyMark.newDir); fs.writeFileSync(path.join(onlyMark.newDir, IDENTITY_FILE), '{}');
+      t.ok('印だけでも出来上がりとみなす', isComplete(fs, onlyMark.newDir) && moveUserData({ app: fakeApp(), appData: onlyMark.appData, now }).action === 'use-new');
+    }
+
+    // ---- 新しい場所が中途半端（空・ほかの物が作った）→ 脇へ置いて、旧い場所から移す
+    for (const kind of ['empty', 'half']) {
+      const c = setup({ neu: kind }); const app = fakeApp();
+      const r = moveUserData({ app, appData: c.appData, now });
+      const stray = `${c.newDir}.stray-${now()}`;
+      t.ok(`新しい場所が中途半端（${kind}）: Pleiad.stray-<時刻> へ置き、旧い場所から移す`, r.action === 'moved' && r.stray === stray && fs.existsSync(stray) && read(c.newDir, 'Local State') === 'OLD-KEY');
+    }
+    {
+      // 中途半端な新しい場所があり、旧い場所が無い → 脇へ置いて新しく始める
+      const c = setup({ old: false, neu: 'half' });
+      const r = moveUserData({ app: fakeApp(), appData: c.appData, now });
+      t.ok('中途半端な新しい場所だけ: 脇へ置いて新しく始める', r.action === 'fresh' && fs.existsSync(`${c.newDir}.stray-${now()}`) && !fs.existsSync(c.newDir));
+      // 脇へ置けなかったら、旧い場所があればそこで動く（壊さない）
+      const d = setup({ neu: 'half' });
+      const r2 = moveUserData({ app: fakeApp(), appData: d.appData, now, fs: failingRename('EPERM') });
+      t.ok('脇へ置けなければ旧い場所で動く（何も壊さない）', r2.action === 'retry-later' && r2.userData === d.oldDir && fs.existsSync(path.join(d.newDir, 'Cache', 'x')));
+    }
+
+    // ---- 新しく入れた人: どちらも無い → 新しい場所で始める。旧い場所は作らない
+    {
+      const c = setup({ old: false }); const app = fakeApp();
+      const r = moveUserData({ app, appData: c.appData, now });
+      t.ok('どちらも無い: 新しい場所で始める（旧い場所は作らず、ロックにも触れない）', r.action === 'fresh' && r.userData === c.newDir && !fs.existsSync(c.oldDir) && app.state.locks.size === 0 && app.state.calls.every(([, , dir]) => dir === 'Pleiad'));
+    }
+
+    // ---- 印が書けなくても移しは成立する（Local State があれば出来上がり）
+    {
+      const c = setup(); let writes = 0;
+      const noWrite = { ...fs, writeFileSync() { writes++; throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); } };
+      const r = moveUserData({ app: fakeApp(), appData: c.appData, now, fs: noWrite });
+      t.ok('印が書けなくても移した扱い。次の起動は新しい場所を使う', r.action === 'moved' && writes >= 1 && moveUserData({ app: fakeApp(), appData: c.appData, now }).action === 'use-new');
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
