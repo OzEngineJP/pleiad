@@ -43,6 +43,31 @@ export default async function (t) {
     t.ok('空いたら、巡回を待たずに知らせが届く', delivered !== null && latency < DELIVERY_LIMIT_MS, `latency=${latency}ms`);
     await sleep(1500);
     t.ok('知らせは 1 回だけ', (await endNotices(sessionId)).length === 1);
+
+    // 塞がっている間に、ジョブが複数本終わる。空いたとき、待っていた知らせが同時に起きて 1 つのターンを奪い合っても、全部が 1 回ずつ届く
+    for (const count of [2, 3]) {
+      const gate = path.join(scratch, `gate-${count}`).replace(/\\/g, '/');
+      const waits = JSON.stringify(`const f = require('node:fs'); const timer = setInterval(() => { if (f.existsSync(${JSON.stringify(gate)})) { clearInterval(timer); } }, 50);`);
+      const started = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: 'ready' });
+      for (let i = 0; i < count; i++) {
+        await c.runTurn({ sessionId: started.sessionId, prompt: `shell:${JSON.stringify({ name: 'start', arguments: { command: `${node} -e ${waits}` } })}` });
+      }
+      await c.cmd('runTurn', { sessionId: started.sessionId, prompt: 'slow' });
+      for (let i = 0; i < 200 && !(await c.cmd('running')).turns?.some(x => x.sessionId === started.sessionId); i++) await sleep(50);
+      await fs.writeFile(gate, 'open');
+      await sleep(BLOCKED_MS);
+      t.ok(`ジョブ ${count} 本: 塞がっている間は、終わっても知らせは渡さない`, (await endNotices(started.sessionId)).length === 0);
+      await c.cmd('abort', { sessionId: started.sessionId });
+      let got = [];
+      const from = Date.now();
+      while (got.length < count && Date.now() - from < 20_000) {
+        got = await endNotices(started.sessionId);
+        if (got.length < count) await sleep(100);
+      }
+      await sleep(1500);
+      got = await endNotices(started.sessionId);
+      t.ok(`ジョブ ${count} 本: 空けた後に、全部が 1 回ずつ届く`, got.length === count && new Set(got.map(m => m.text)).size === count, `届いた数=${got.length}`);
+    }
   } finally {
     c.close();
     await server.stop();

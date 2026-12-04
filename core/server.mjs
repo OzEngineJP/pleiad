@@ -2708,17 +2708,30 @@ function plyShellOffered(sessionId) {
 const shellBackground = sessionId => shellBridge.jobs(sessionId).filter(j => j.running && j.listed)
   .map(j => ({ id: j.jobId, kind: 'shell', label: String(j.command).slice(0, 200), source: 'ply_shell', waitable: true, ...(j.held ? { held: true } : {}) }));
 /** 終わりの知らせを子（または会話）へ届けている最中のジョブ。委譲の結果を、届け終わる前に確定しないための印 */
-const shellEndPending = new Map();   // sessionId -> Set<jobId>
-const shellEndWaiting = sessionId => Boolean(shellEndPending.get(sessionId)?.size);
+// held: 人の送信待ち（保留・失敗・結果不明）が残っていて、人が決めるまで渡せない知らせ。委譲の子の完了は、これを待たない（待つと、人が触れるまで子が完了しない）
+const shellEndPending = new Map();   // sessionId -> Map<jobId, { held: boolean }>
+const shellEndWaiting = sessionId => [...(shellEndPending.get(sessionId)?.values() ?? [])].some(entry => !entry.held);
 function addShellEndPending(sessionId, jobId) {
-  if (!shellEndPending.has(sessionId)) shellEndPending.set(sessionId, new Set());
-  shellEndPending.get(sessionId).add(jobId);
+  if (!shellEndPending.has(sessionId)) shellEndPending.set(sessionId, new Map());
+  shellEndPending.get(sessionId).set(jobId, { held: false });
 }
 function dropShellEndPending(sessionId, jobId) {
-  const set = shellEndPending.get(sessionId);
-  if (!set) return;
-  set.delete(jobId);
-  if (!set.size) shellEndPending.delete(sessionId);
+  const map = shellEndPending.get(sessionId);
+  if (!map) return;
+  map.delete(jobId);
+  if (!map.size) shellEndPending.delete(sessionId);
+}
+/** 知らせが人の送信待ちを待っているかを控える。変わったときだけ、子の完了の待ち（finishChild）を起こす */
+function setShellEndHeld(sessionId, jobId, held) {
+  const entry = shellEndPending.get(sessionId)?.get(jobId);
+  if (!entry || entry.held === held) return;
+  entry.held = held;
+  notifyFree(sessionId);
+}
+/** 会話に、人が決めるまで動かない送信待ち（保留・失敗・結果不明）があり、ほかに塞ぐものが無い */
+async function heldByHuman(sessionId) {
+  if (sessionBusy(sessionId) || awaitedBackground(sessionId)) return false;
+  return (await outbox.list(sessionId)).some(m => ['paused', 'failed', 'unknown'].includes(m.status));
 }
 /** 裏の一覧の止める・読む口（findBackgroundTask が返す backend の形） */
 const SHELL_JOBS_HOST = {
@@ -2759,9 +2772,11 @@ async function deliverJobEnd(sessionId, job, tail) {
       if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
       if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
         await recordTaskNotice(sessionId, prompt).catch(() => {});
-        await runTurn({ sessionId, prompt }, () => {}, { internal: true }).catch(() => {});
-        return;
+        // 同じ会話で待っていた知らせが同時に起きると、先に始めた 1 本がターンを取り、残りは 'requeue'（受け取れていない）で戻る。
+        // 渡せていないので捨てず、待ち受けに戻る。始まったターンが途中送信を受けられるようになった出来事（control.onReady）か、その片付けで渡し直す
+        if ((await runTurn({ sessionId, prompt }, () => {}, { internal: true }).catch(() => 'error')) !== 'requeue') return;
       }
+      setShellEndHeld(sessionId, job.jobId, await heldByHuman(sessionId).catch(() => false));
       await watch.woken;
     } finally { watch.close(); }
   }
@@ -5047,7 +5062,7 @@ async function consumeSendReservation(sessionId, snapshot) {
   const consumed = await store.consumeNextSettings(sessionId, next => Object.entries(next).every(([key, value]) => (
     key === 'cwd' && snapshot.cwd ? path.resolve(value) === path.resolve(snapshot.cwd) : value === snapshot[key]
   )));
-  if (consumed) emitGlobal({ type: 'nextSettings', sessionId, nextSettings: null, applied: true });
+  if (consumed) { emitGlobal({ type: 'nextSettings', sessionId, nextSettings: null, applied: true }); notifyFree(sessionId); }
 }
 
 /** 今の設定と予約の違い。並びはエージェント → モデル → エフォート → 承認モード（帯と跡の行の並び） */
@@ -5140,6 +5155,7 @@ async function applyReservedNow(sessionId, { via = 'button', snapshot } = {}) {
       if (want.model !== undefined) emitGlobal({ type: 'model', sessionId, model: want.model, by: 'human', live: true });
       if (want.mode !== undefined) emitGlobal({ type: 'mode', sessionId, mode: want.mode, by: 'human', live: true });
       if (!snapshot) emitGlobal({ type: 'nextSettings', sessionId, nextSettings: null, applied: true });
+      notifyFree(sessionId);   // 予約が消えた（canSteerNotice が変わる）のを、渡せずに待っている知らせへ
       await recordSettingsChange(sessionId, changes, { live: true });
       return 'live';
     }
@@ -5552,6 +5568,7 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       // 接続先（アカウントも）の既定は設定のカードの［既定にする］だけで決まる。入力欄で選んだ接続先は覚えない
     }
     emitGlobal({ type: "nextSettings", sessionId, nextSettings: next, worktreePending: Boolean(current.unsent && pendingWorktree) });
+    notifyFree(sessionId);   // 予約を取り消した・替えた（canSteerNotice が変わる）のを、渡せずに待っている知らせへ
     return next;
   });
   settingsWrites.set(sessionId, work);
@@ -10180,6 +10197,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     control: { handle: null, touch: () => touchCard(turn), onReady: () => {
       outbox.kick(sessionId).catch(() => {});
       agentTasks?.sendQueued(sessionId).catch(() => {});
+      notifyFree(turn.info.sessionId ?? sessionId);   // 途中送信を受けられるようになった（立ち上がり中に渡せず待っていた知らせを渡し直す）
     } },
     outcome: null,
     compactTrigger: hooks.compact ?? null,
@@ -10934,6 +10952,7 @@ async function restoreTurn(card, source) {
     control: { handle: null, touch: () => touchCard(turn), onReady: () => {
       outbox.kick(sessionId).catch(() => {});
       agentTasks?.sendQueued(sessionId).catch(() => {});
+      notifyFree(turn.info.sessionId ?? sessionId);   // 途中送信を受けられるようになった（立ち上がり中に渡せず待っていた知らせを渡し直す）
     } },
     outcome: null,
     compactTrigger: fields.compactTrigger,
