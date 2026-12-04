@@ -1,5 +1,5 @@
 // 設定 › API キーの打鍵（実ブラウザー。承認済み 2026-10-07、docs/design-system.md「設定 › API キー」）:
-//   移行の案内（まとめる）→ 差し替えの確かめ直し → 削除の確認 → 通話・委譲の「使うキー」→ 接続先のフォームの「登録済みのキー」。
+//   追加のプロバイダー名 → 移行の案内（まとめる）→ 差し替えの確かめ直し → 削除の確認 → 通話・委譲の「使うキー」→ 接続先のフォームの「登録済みのキー」。
 //   ライト・ダーク・1280・360 で横にはみ出さない。キーの値が DOM に出ない。
 // 実行: node tests/browser/api-keys.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる。API_KEYS_SHOTS=<ディレクトリ> で場面ごとに撮る）
 // 本物のサーバー（fake と codex の身代わり・一時のデータ置き場・別ポート）、偽の OpenRouter・偽の互換 API だけと話す。実データには触れない。
@@ -103,6 +103,17 @@ try {
   const navTab = page.locator('#settingsNav #apiKeysTab');
   check((await navTab.innerText()).includes('⚠') && (await navTab.getAttribute('aria-label')) === '秘密情報と変数（暗号化せずに保存しています）', '未暗号: 設定の一覧の「秘密情報と変数」に ⚠ があり、読み上げる名前にも状態が入る');
   check(!(await text(page, panel)).includes('秘密情報は OS の暗号化で保存し'), '暗号化できているときの注記は無い');
+
+  // 追加: プロバイダーの選択肢は生の i18n キーではなく名前と説明
+  await page.locator(`${panel} [data-fk="add"]`).click();
+  await page.locator(`${panel} .ak-providers`).waitFor({ state: 'visible' });
+  const providers = await page.locator(`${panel} .ak-providers .mp-preset`).allInnerTexts();
+  check(['OpenRouter', 'OpenAI', 'Anthropic', 'その他'].every(name => providers.some(row => row.includes(name))), '追加: プロバイダー名は全部訳出される', providers);
+  check(providers.some(row => row.includes('api.openai.com')) && providers.some(row => row.includes('api.anthropic.com')), '追加: OpenAI と Anthropic の説明が出る', providers);
+  check(!providers.join('\n').includes('apiKeys.add.providers.'), '追加: 生の i18n キーが出ない', providers);
+  await shot(page, 'add-providers');
+  await page.locator(`${panel} [data-fk="add"]`).click();
+  await page.locator(`${panel} .ak-providers`).waitFor({ state: 'detached' });
 
   // まとめる
   await page.locator(`${panel} button:has-text("まとめる…")`).click();

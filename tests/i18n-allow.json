@@ -51,6 +51,8 @@
     "ui:routing.settings.addInput",
     "ui:routing.settings.service.openrouter",
     "ui:apiKeys.add.providers.openrouter.name",
+    "ui:apiKeys.add.providers.openai.name",
+    "ui:apiKeys.add.providers.anthropic.name",
     "ui:saved.reason.contextChanged",
     "ui:sessionContext.hooks.ms",
     "ui:settings.remote.platform.android",

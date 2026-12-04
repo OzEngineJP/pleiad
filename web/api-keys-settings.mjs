@@ -418,7 +418,6 @@ export function mountApiKeysSettings({ root, request: send, openEndpoints = () =
       for (const p of PROVIDER_CHOICES) {
         const taken = providerTaken(p);
         const b = el('button', 'mp-preset'); b.type = 'button'; b.setAttribute('aria-pressed', String(a.provider === p)); b.disabled = taken;
-        // i18n-dynamic: apiKeys.add.providers.
         b.append(el('span', null, t(`apiKeys.add.providers.${p}.name`)), el('small', null, taken ? t('apiKeys.add.taken') : t(`apiKeys.add.providers.${p}.hint`)));
         b.onclick = () => { a.provider = p; ui.focus = 'addin'; paint(); };
         pgrid.append(b);

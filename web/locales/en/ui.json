@@ -4336,6 +4336,14 @@
           "name": "OpenRouter",
           "hint": "openrouter.ai · many models"
         },
+        "openai": {
+          "name": "OpenAI",
+          "hint": "api.openai.com · GPT models"
+        },
+        "anthropic": {
+          "name": "Anthropic",
+          "hint": "api.anthropic.com · Claude models"
+        },
         "custom": {
           "name": "Other",
           "hint": "Register with a name"

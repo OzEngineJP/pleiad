@@ -21,6 +21,7 @@
       Pleiad の読み取りページは t('pages:…') を包んだ text('…') で引くので、そこでだけ text('…') もキーとして拾う。
       ほかの名前空間は 'agent:キー' のように書く。辞書にあってどこからも使われないキーも失敗。
       組み立てるキーは、同じファイルに `// i18n-dynamic: 接頭辞` の印を書けば、その接頭辞で始まるキーを使用済みとみなす。
+      const の文字列配列を `for (const x of 配列)` で回して組み立てるキーは、配列の値ごとに静的なキーとして辞書へ突き合わせる。
    6. 自己診断（--selftest。npm test でも回す）。
 
    npm test からは tests/unit/i18n-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
@@ -59,7 +60,7 @@ const REGEX_AFTER = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '
 const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
 
 export function scanJs(text, lineOffset = 0, { jsx = false } = {}) {
-  const literals = [], comments = [], calls = [];
+  const literals = [], comments = [], calls = [], dynamicCalls = [];
   const n = text.length;
   let i = 0, line = 1 + lineOffset;
   const stack = [];          // '(' { console } | '{' | '${' { rec }
@@ -83,10 +84,14 @@ export function scanJs(text, lineOffset = 0, { jsx = false } = {}) {
   const closeRec = (rec) => {
     for (const [ln, body] of rec.lines) literals.push({ line: ln, startLine: rec.startLine, text: body, console: rec.console, kind: rec.kind });
     if (!rec.lines.size) literals.push({ line: rec.startLine, startLine: rec.startLine, text: '', console: rec.console, kind: rec.kind });
-    if (pendingCall && pendingCall.first) {
+    const call = rec.pendingCall ?? pendingCall;
+    if (call?.first) {
       // bare = キーのすぐ後で閉じる（差し込みの値を渡していない）
-      if (!(rec.kind === 'template' && rec.hasExpr)) calls.push({ line: rec.startLine, callee: pendingCall.callee, arg: rec.raw, bare: /^\s*\)/.test(text.slice(i, i + 40)) });
+      const item = { line: rec.startLine, callee: call.callee, arg: rec.raw, at: call.at, bare: /^\s*\)/.test(text.slice(i, i + 40)) };
+      if (rec.kind === 'template' && rec.hasExpr) dynamicCalls.push(item);
+      else calls.push(item);
     }
+    rec.pendingCall = null;
     pendingCall = null;
     push('lit');
   };
@@ -97,7 +102,12 @@ export function scanJs(text, lineOffset = 0, { jsx = false } = {}) {
       const ch = text[i];
       if (ch === '\\') { addChar(rec, text.slice(i, i + 2)); if (text[i + 1] === '\n') line++; i += 2; continue; }
       if (ch === '`') { i++; closeRec(rec); return true; }
-      if (ch === '$' && text[i + 1] === '{') { i += 2; rec.hasExpr = true; stack.push({ k: '${', rec }); push('('); return false; }
+      if (ch === '$' && text[i + 1] === '{') {
+        const exprStart = i + 2;
+        i += 2; rec.hasExpr = true;
+        if (pendingCall) { rec.pendingCall = pendingCall; pendingCall = null; }
+        stack.push({ k: '${', rec, exprStart }); push('('); return false;
+      }
       if (ch === '\n') { line++; i++; continue; }
       addChar(rec, ch); i++;
     }
@@ -184,7 +194,7 @@ export function scanJs(text, lineOffset = 0, { jsx = false } = {}) {
       push('(');
       i++;
       // t('…') と i18n.t('…')。ほかの名前の t は数えない。text('…') は読み取りページでだけ使う（scanFile で絞る）
-      pendingCall = callee === 't' ? { callee: member ? '.t' : 't', first: true } : callee === 'text' && !member ? { callee: 'text', first: true } : null;
+      pendingCall = callee === 't' ? { callee: member ? '.t' : 't', first: true, at: i } : callee === 'text' && !member ? { callee: 'text', first: true, at: i } : null;
       continue;
     }
     if (ch === ')') {
@@ -196,17 +206,20 @@ export function scanJs(text, lineOffset = 0, { jsx = false } = {}) {
     if (ch === '}') {
       const top = stack.pop();
       i++;
-      if (top?.k === '${') { readTemplate(top.rec); continue; }
+      if (top?.k === '${') {
+        top.rec.raw += '${' + text.slice(top.exprStart, i - 1) + '}';
+        readTemplate(top.rec); continue;
+      }
       push('}'); pendingCall = null; continue;
     }
     // そのほかの記号。?.( は呼び出しとして読み飛ばし、?. は . と同じに扱う
     if (ch === '?' && nx === '.' && text[i + 2] === '(') { i += 2; continue; }
     if (ch === '?' && nx === '.' && !/[0-9]/.test(text[i + 2] ?? '')) { push('.'); i += 2; continue; }
     const top = stack[stack.length - 1];
-    if (ch === ',' && top?.agentT) { delete top.agentT; push(ch); i++; pendingCall = { callee: 'agentT', first: true }; continue; }
+    if (ch === ',' && top?.agentT) { delete top.agentT; push(ch); i++; pendingCall = { callee: 'agentT', first: true, at: i }; continue; }
     push(ch); i++; pendingCall = null;
   }
-  return { literals, comments, calls };
+  return { literals, comments, calls, dynamicCalls };
 }
 
 /* ==================== CSS ==================== */
@@ -226,14 +239,14 @@ export function scanCss(text, lineOffset = 0) {
     }
   }
   for (const l of literals) l.startLine = l.line;
-  return { literals, comments, calls: [] };
+  return { literals, comments, calls: [], dynamicCalls: [] };
 }
 
 /* ==================== HTML ==================== */
 const HTML_ATTRS = new Set(['title', 'aria-label', 'placeholder', 'alt']);
 
 export function scanHtml(text) {
-  const literals = [], comments = [], calls = [], keys = [];
+  const literals = [], comments = [], calls = [], dynamicCalls = [], keys = [];
   const lineAt = (pos) => 1 + (text.slice(0, pos).match(/\n/g)?.length ?? 0);
   const textRun = (from, to) => {
     const chunk = text.slice(from, to);
@@ -273,12 +286,105 @@ export function scanHtml(text) {
       const isJs = name === 'script' && !/type\s*=\s*["'](?!module|text\/javascript)/i.test(tag);
       if (name === 'style' || isJs) {
         const r = name === 'style' ? scanCss(body, lineAt(i) - 1) : scanJs(body, lineAt(i) - 1);
-        literals.push(...r.literals); comments.push(...r.comments); calls.push(...r.calls);
+        literals.push(...r.literals); comments.push(...r.comments); calls.push(...r.calls); dynamicCalls.push(...r.dynamicCalls);
       }
       i = end;
     }
   }
-  return { literals, comments, calls, keys };
+  return { literals, comments, calls, dynamicCalls, keys };
+}
+
+function simpleStringArrays(text) {
+  const out = new Map();
+  const re = /(?:^|[;\n])\s*const\s+([A-Za-z_$][\w$]*)\s*=\s*\[([\s\S]*?)\]\s*[;\n]/g;
+  for (const m of text.matchAll(re)) {
+    const body = m[2].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    if (/[\[\]{}]/.test(body)) continue;
+    const string = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g;
+    const values = [...body.matchAll(string)].map((s) => s[1] ?? s[2]);
+    const rest = body.replace(string, '').replace(/[\s,]/g, '');
+    if (values.length && !rest && values.every((v) => v && !v.includes('\\'))) out.set(m[1], values);
+  }
+  return out;
+}
+
+function matchingBrace(text, open) {
+  let depth = 0, i = open;
+  while (i < text.length) {
+    const ch = text[i], nx = text[i + 1];
+    if (ch === '/' && nx === '/') { const end = text.indexOf('\n', i + 2); i = end === -1 ? text.length : end; continue; }
+    if (ch === '/' && nx === '*') { const end = text.indexOf('*/', i + 2); i = end === -1 ? text.length : end + 2; continue; }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch;
+      i++;
+      while (i < text.length) {
+        if (text[i] === '\\') { i += 2; continue; }
+        if (text[i] === quote) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') { depth--; if (!depth) return i; }
+    i++;
+  }
+  return -1;
+}
+
+function arrayLoopScopes(text, arrays) {
+  const scopes = [];
+  const re = /\bfor\s*\(\s*const\s+([A-Za-z_$][\w$]*)\s+of\s+([A-Za-z_$][\w$]*)\s*\)\s*\{/g;
+  for (const m of text.matchAll(re)) {
+    const values = arrays.get(m[2]);
+    if (!values) continue;
+    const open = m.index + m[0].length - 1;
+    const end = matchingBrace(text, open);
+    if (end !== -1) scopes.push({ name: m[1], values, start: open, end });
+  }
+  return scopes;
+}
+
+function templateParts(raw) {
+  const parts = [];
+  let at = 0;
+  while (at < raw.length) {
+    const start = raw.indexOf('${', at);
+    if (start === -1) { parts.push({ fixed: raw.slice(at) }); return parts; }
+    parts.push({ fixed: raw.slice(at, start) });
+    let depth = 1, i = start + 2, quote = '', escape = false;
+    for (; i < raw.length; i++) {
+      const ch = raw[i];
+      if (quote) {
+        if (escape) escape = false;
+        else if (ch === '\\') escape = true;
+        else if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') { depth--; if (!depth) break; }
+    }
+    if (depth) return null;
+    parts.push({ expr: raw.slice(start + 2, i) });
+    at = i + 1;
+  }
+  return parts;
+}
+
+function assembledKeys(raw, at, scopes) {
+  const parts = templateParts(raw);
+  if (!parts?.some((p) => p.expr !== undefined)) return [];
+  if (!parts.every((p) => p.expr !== undefined || /^[\w.:-]*$/.test(p.fixed))) return [];
+  let keys = [''];
+  for (const part of parts) {
+    if (part.expr === undefined) { keys = keys.map((k) => k + part.fixed); continue; }
+    const name = part.expr.trim();
+    if (!/^[A-Za-z_$][\w$]*$/.test(name)) return [];
+    const scope = scopes.filter((s) => s.name === name && at > s.start && at < s.end).sort((a, b) => b.start - a.start)[0];
+    if (!scope || keys.length * scope.values.length > 200) return [];
+    keys = keys.flatMap((k) => scope.values.map((v) => k + v));
+  }
+  return keys;
 }
 
 /* ==================== 1 ファイル ==================== */
@@ -324,6 +430,18 @@ export function scanFile(name, text) {
     attrKeys.push({ line: 1 + (text.slice(0, m.index).match(/\n/g)?.length ?? 0), key: m[2], shortcut: /dataset\.shortcut\s*=/.test(text.slice(Math.max(0, m.index - 300), m.index + 300)) });
   }
   for (const k of attrKeys) used.push({ file: name, line: k.line, ...splitKey(k.key, 'ui'), args: k.shortcut ? 'key' : 'none' });
+  const scopes = ext === '.html' || ext === '.css' ? [] : arrayLoopScopes(text, simpleStringArrays(text));
+  const assembled = new Set();
+  for (const c of r.dynamicCalls ?? []) {
+    if (c.callee === 'text' && ns !== 'pages') continue;
+    for (const key of assembledKeys(c.arg, c.at, scopes)) {
+      const split = splitKey(key, c.callee === 'agentT' ? 'agent' : ns);
+      const id = `${split.ns}:${split.key}`;
+      if (assembled.has(id)) continue;
+      assembled.add(id);
+      used.push({ file: name, line: c.line, ...split, args: c.bare ? 'none' : 'some' });
+    }
+  }
   const dynamic = [];
   for (const c of r.comments) for (const m of c.text.matchAll(DYNAMIC_MARK)) dynamic.push(splitKey(m[1], ns));
   return { items, problems, used, dynamic };
@@ -661,6 +779,13 @@ export function selftest(log = console.log) {
       const dicts = { ja: { ui: { a: 'あ', b: 'い', dyn: { x: 'う' } } } };
       const p = checkUsage(dicts, [{ file: 'web/a.mjs', line: 1, ns: 'ui', key: 'a' }, { file: 'web/a.mjs', line: 2, ns: 'ui', key: 'zz' }], [{ ns: 'ui', key: 'dyn.' }]);
       return p.some((x) => x.rule === 'missing-key' && /ui:zz/.test(x.message)) && p.some((x) => x.rule === 'unused-key' && /ui:b/.test(x.message)) && p.length === 2;
+    }],
+    ['文字列の配列を回して組み立てるキーは、配列の値ごとに辞書へ突き合わせる', () => {
+      const source = "const PROVIDER_CHOICES = ['openrouter', 'openai'];\nfor (const p of PROVIDER_CHOICES) {\n  t(`apiKeys.add.providers.${p}.name`);\n}\n";
+      const used = scanFile('web/a.mjs', source).used;
+      const dicts = { ja: { ui: { apiKeys: { add: { providers: { openrouter: { name: 'OpenRouter' } } } } } } };
+      const p = checkUsage(dicts, used, []);
+      return used.some((u) => u.key === 'apiKeys.add.providers.openai.name') && p.some((x) => x.rule === 'missing-key' && /ui:apiKeys\.add\.providers\.openai\.name/.test(x.message));
     }],
     ['差し込みのあるキーを値なしで引くと落ち、値を渡す・既定の差し込み・data-shortcut の {{key}} は通る', () => {
       const dicts = { ja: { ui: { a: '検索（{{key}}）', b: '{{sendKeys}} で送る', c: '{{name}} さん', d: '閉じる' } } };
