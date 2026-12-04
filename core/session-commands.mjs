@@ -47,7 +47,8 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
     if (isWaitingCommand(row.command)) return;
     const k = key(sessionId, row.id);
     if (commands.has(k)) return;
-    commands.set(k, { sessionId, ...row, monitorAt: now(), processStarted: !row.watchStart, startNotified: false, pausedMs: 0, pausedAt: null, notified: false, attemptAt: null, acceptedAt: null, raised: false, delivering: false });
+    commands.set(k, { sessionId, ...row, monitorAt: now(), processStarted: !row.watchStart, startNotified: false, startAttemptAt: null, startAccepted: false, startDelivering: false,
+      pausedMs: 0, pausedAt: null, notified: false, attemptAt: null, acceptedAt: null, raised: false, delivering: false });
     arm();
   }
   function remove(sessionId, id) {
@@ -96,6 +97,28 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
   }
   const untrack = (sessionId, id) => remove(sessionId, id);
 
+  function raiseNow(c) {
+    if (c.raised) return;
+    c.raised = true;
+    raise(c.sessionId, view(c));
+  }
+
+  async function attemptStart(c) {
+    if (c.startDelivering) return;
+    c.startDelivering = true;
+    c.startAttemptAt ??= now();
+    const hooks = {
+      accept: () => { c.startAccepted = true; if (c.raised) { c.raised = false; settle(c.sessionId, view(c)); } },
+      requeue: () => {},
+    };
+    let result;
+    try { result = await deliver(c.sessionId, view(c), hooks); }
+    catch { result = 'error'; }
+    finally { c.startDelivering = false; }
+    // シェルの呼び出しの中で止まっていると、走っているターンへも入れられない。そのときは fallbackMs を待たず人へ知らせる
+    if (!c.processStarted && !c.startAccepted && result !== 'ok') raiseNow(c);
+  }
+
   async function attempt(c) {
     if (c.delivering) return;
     c.delivering = true;
@@ -122,9 +145,9 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
       // 5 分の長時間通知を待たずに人へ知らせる（agent はシェルの呼び出しの中で止まっていて受け取れないことがある）。
       if (c.watchStart && !c.processStarted && !c.startNotified && at - c.monitorAt >= startWatchMs) {
         c.startNotified = true;
-        c.raised = true;
-        raise(c.sessionId, view(c));
+        void attemptStart(c);
       }
+      if (c.startAttemptAt != null && !c.startAccepted && !c.raised && at - c.startAttemptAt >= fallbackMs) raiseNow(c);
       if (!c.notified && elapsed(c, at) >= limitMs) {
         if (c.attemptAt == null && wasNoticed(c.sessionId, c.command)) { c.notified = true; c.acceptedAt = at; continue; }
         c.notified = true;
