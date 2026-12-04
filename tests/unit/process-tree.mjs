@@ -115,6 +115,15 @@ export default async function (t) {
     ];
     for (const [line, secret] of secretForms) t.ok(`コマンドライン記録は伏せる: ${line.split(" ")[0]}`, !redactCommandLine(line).includes(secret), redactCommandLine(line));
     t.ok("コマンドライン記録でも mysql 以外の -p8080 は伏せない", redactCommandLine("node server.js -p8080").includes("-p8080"), redactCommandLine("node server.js -p8080"));
+    for (const [line, secret] of [["docker login -u me -p hunter2x registry.example.test", "hunter2x"], ["docker login -phunter2x", "hunter2x"], ["docker login -p 'pa ss' reg", "pa ss"], ["redis-cli -h host -a hunter2x ping", "hunter2x"], ["redis-cli -a hunter2x", "hunter2x"]]) {
+      const out = redactCommandLine(line);
+      t.ok(`コマンドライン記録は伏せる: ${line}`, !out.includes(secret), out);
+    }
+    t.ok("docker login の -p を伏せても、ほかの語は残す", /^docker login -u me -p \S+ registry\.example\.test$/.test(redactCommandLine("docker login -u me -p hunter2x registry.example.test")),redactCommandLine("docker login -u me -p hunter2x registry.example.test"));
+    for (const line of ["node server.js -p8080", "ssh -p 2222 host", "grep -p foo file", "docker run -p 8080:80 img", "docker login --password-stdin", "redis-cli -h host ping", "tool -a value"]) {
+      t.ok(`普通の使い方は伏せずに残す: ${line}`, redactCommandLine(line) === line, redactCommandLine(line));
+    }
+    t.ok("単独の x -p hunter2x は普通の -p と見分けられないので対象にしない", redactCommandLine("x -p hunter2x") === "x -p hunter2x", redactCommandLine("x -p hunter2x"));
     t.ok("外部へ渡す文の規則は広げない（--key の後の普通の名前を伏せすぎない）", redactForPeer("tool --key ordinary-name").includes("ordinary-name"), redactForPeer("tool --key ordinary-name"));
   }
 

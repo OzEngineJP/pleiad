@@ -61,6 +61,11 @@ const COMMAND_LINE_RULES = [
   [/(\bmysql(?:\.exe)?\s+[^\n;&|]*?-p)(?![-\s;&|])([^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
   // sshpass -p PASS
   [/(\bsshpass(?:\.exe)?\s+[^\n;&|]*?-p\s+)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
+  // docker login -p PASS（-p の後の値。-p8080 のような普通の使い方は login が付くものだけに限って触れない。
+  // 単独の `x -p PASS` は普通の -p と見分けられないので対象にしない）
+  [/(\bdocker(?:\.exe)?\s+(?:[^\n;&|]*?\s)?login\s+(?:[^\n;&|]*?\s)?-p\s*)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
+  // redis-cli -a PASS
+  [/(\bredis-cli(?:\.exe)?\s+(?:[^\n;&|]*?\s)?-a\s+)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
   // Cookie ヘッダー（名前は残さず、値の並びごと伏せる）
   [/(\bCookie\s*:\s*)[^\r\n]+/gi, (_, head) => `${head}${MASK}`],
   // --key X / --auth X。普通の名前でも伏せるが、この規則は外部へ渡さないプロセスの記録専用

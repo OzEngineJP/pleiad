@@ -155,7 +155,8 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
       const blocked = waiting(c.sessionId);
       if (blocked && c.pausedAt == null) c.pausedAt = at;
       if (!blocked && c.pausedAt != null) { c.pausedMs += at - c.pausedAt; c.pausedAt = null; }
-      if (blocked) continue;
+      // 承認の登録が tool_use より遅れると、承認の前の「いない」が残って承認後の 1 回で誤報になる。承認待ちの間は数え直す
+      if (blocked) { c.startAbsent = 0; continue; }
       // Claude はシェルを起こしたことを task_started で知らせる。その出来事が無い間は時間ではなく状態を見る:
       // 会話の CLI の木にシェルが起きていれば待ち、続けて 2 回の見回りで無いときだけ知らせる
       // （agent はシェルの呼び出しの中で止まっていて受け取れないことがある）。承認待ちの間は上で観測しない。
