@@ -552,7 +552,7 @@ export function transcriptToMessages(entries, { includeNested = false, fullResul
 const LOOKUP_TOOLS = new Set([
   "ToolSearch", "Skill", "Read", "Grep", "Glob", "LS", "TodoWrite", "WebSearch", "WebFetch",
   "ListMcpResourcesTool", "ReadMcpResourceTool",
-  "mcp__ply_context__load_skill", "mcp__ply_context__instructions_for_path", "mcp__ply_context__mcp_resources", "mcp__ply_context__mcp_prompts",
+  "mcp__ply_context__load_skill", "mcp__ply_context__instructions_for_path", "mcp__ply_context__mcp_resources", "mcp__ply_context__mcp_prompts", "mcp__ply_context__mcp_search",
 ]);
 
 /**
