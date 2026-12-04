@@ -18,7 +18,7 @@ export { EFFORT_LEVELS, fitEffort };
 // 有効な種類の一覧はここではなく設定の kinds を見る（normalizeSettings の out.kinds）
 export const KINDS = Object.freeze(['trivial', 'mechanical', 'investigate', 'implement', 'review', 'design', 'ux_change', 'ux_new', 'visual']);
 export const DIFFICULTIES = Object.freeze(['low', 'mid', 'high']);
-/** 既定のレベル（旧「段」の t1〜t4。上が強い順。name '' は画面が「レベル <順>」に直す。クリエイティブの段 tv は廃止（ADR。候補は最後のレベルへ）） */
+/** 既定のレベル（旧「段」の t1〜t4。上が強い順。name '' は画面が「レベル <順>」に直す。クリエイティブの段 tv は廃止（候補は最後のレベルへ）） */
 export const DEFAULT_LEVELS = Object.freeze(['t1', 't2', 't3', 't4'].map(id => Object.freeze({ id, name: '' })));
 /** 既定の作業の種類（name '' は辞書の表示名・desc '' は辞書の説明） */
 export const DEFAULT_KINDS = Object.freeze(KINDS.map(id => Object.freeze({ id, name: '', desc: '' })));

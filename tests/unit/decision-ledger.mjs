@@ -132,8 +132,32 @@ export default function (t) {
     expect('許可されない Markdown の追加は落ちる', 'Markdown location is not allowed');
     rmSync(join(cwd, 'docs/notes.MDX'));
     write(legacyDir + '/0002-more.md', '# Legacy addition\n');
-    expect('旧記録には新規追加できない', 'Markdown location is not allowed');
+    expect('旧記録には新規追加できない', 'closed to new files');
     rmSync(join(cwd, legacyDir + '/0002-more.md'));
+    write(legacyDir + '/9999-test.txt', 'x\n');
+    expect('旧記録の置き場へは拡張子を問わず追加できない', ['closed to new files', 'docs/decisions/', 'docs/specs/']);
+    git('add', '-A');
+    const staged = spawnSync(process.execPath, [lint, '--staged'], { cwd, encoding: 'utf8' });
+    t.ok('ステージした旧記録の置き場への追加（.txt）も落ちる', staged.status === 1 && staged.stderr.includes('closed to new files'), staged.stderr);
+    writeFileSync(join(cwd, 'msg.txt'), 'Add a legacy file\n');
+    const staging = spawnSync(process.execPath, [lint, '--commit-msg', join(cwd, 'msg.txt')], { cwd, encoding: 'utf8' });
+    t.ok('commit-msg の検査も旧記録の置き場への追加（.txt）を落とす', staging.status === 1 && staging.stderr.includes('new legacy ADR: ' + legacyDir + '/9999-test.txt'), staging.stderr);
+    rmSync(join(cwd, 'msg.txt'));
+    git('rm', '-q', '-f', '--cached', legacyDir + '/9999-test.txt');
+    rmSync(join(cwd, legacyDir + '/9999-test.txt'));
+    for (const [label, text, hit] of [
+      ['小文字の旧番号', 'export const note = "' + legacyNumber.toLowerCase() + '";\n', true],
+      ['ハイフンでつないだ旧番号', '// ' + legacyNumber.toLowerCase().replace(' ', '-') + '\n', true],
+      ['番号の無い呼び名（大文字）', '// 確かめたことは ' + 'ADR' + ' に書く\n', true],
+      ['番号の無い呼び名（小文字・文頭）', 'adr に書く\n', true],
+      ['語の中（HEADROOM・quadrant）','// HEADROOM and quadrant and Hadrian\n', false],
+      ['語の一部の識別子（adr_count・adrift）','export const adr_count = 1; // adrift\n', false],
+    ]) {
+      write('tests/unit/check.mjs', text);
+      if (hit) expect(label + 'をコードに書くと落ちる', ['tests/unit/check.mjs:1: legacy ADR reference is banned', 'docs/decisions/', 'docs/specs/']);
+      else expect(label + 'が当たらず通る', null);
+    }
+    write('tests/unit/check.mjs', 'export {};\n');
     write('unassigned/nested/file.mjs', 'export {};\n');
     expect('未割り当てのコードフォルダーで落ちる', 'unassigned code folder: unassigned/nested');
     policy.areas.repository.push('core/');

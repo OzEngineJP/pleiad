@@ -18,9 +18,9 @@
 
 ## 構成
 
-core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`adr/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md#本体の画面)。
+core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`decisions/`・`specs/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md#本体の画面)。
 
-環境変数: `AGENT_HOST_PORT`（既定 7420。使用中なら空きへ移る）・`AGENT_HOST_DATA`（既定 `~/.agent-host`）・`AGENT_HOST_BACKENDS`・各 CLI の実行ファイル（`AGENT_HOST_CLAUDE_BIN`・`AGENT_HOST_CODEX_BIN`・`AGENT_HOST_AGY_BIN`・`AGENT_HOST_OPENCODE_BIN`・`AGENT_HOST_DEVIN_BIN`・`AGENT_HOST_GROK_BIN`・`AGENT_HOST_PLEIAD_AGENT_BIN`）。ほかの `AGENT_HOST_*` は使う所のコードと ADR にある（`git grep <名前>`）。
+環境変数: `AGENT_HOST_PORT`（既定 7420。使用中なら空きへ移る）・`AGENT_HOST_DATA`（既定 `~/.agent-host`）・`AGENT_HOST_BACKENDS`・各 CLI の実行ファイル（`AGENT_HOST_CLAUDE_BIN`・`AGENT_HOST_CODEX_BIN`・`AGENT_HOST_AGY_BIN`・`AGENT_HOST_OPENCODE_BIN`・`AGENT_HOST_DEVIN_BIN`・`AGENT_HOST_GROK_BIN`・`AGENT_HOST_PLEIAD_AGENT_BIN`）。ほかの `AGENT_HOST_*` は使う所のコードにある（`git grep <名前>`）。
 
 ## 試験
 
@@ -51,7 +51,7 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 
 - 人の判断が要る決定だけを `docs/decisions/` に 1 ファイル 1 件で書き、前置きの `enforced_by.reason` に機械で守れない理由を示す。機械で守れる決まりは試験や lint に置く。覆った決定は削除する。
 - 現在の仕様は分野ごとに `docs/specs/<分野>.md` 1 本に書く。分野は `docs/decision-areas.json` を参照する。`docs/decision-limits.json` の決定件数と仕様の UTF-8 バイト数は現在値に合わせる。検査で差が出たら表示された値に更新する。
-- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧 ADR の番号参照は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
+- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧記録（番号付きの参照・旧置き場への追加・その呼び名）は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
 
 ## サーバーの起動と確認
 

@@ -7,7 +7,7 @@
 // 規則 ③: 起動の処理が復元の処理。MCP の子の札（label）に「鍵・サーバー id・名前・cwd」と、**initialize の結果**を置く。
 // 新しいサーバーは起動で保持役の子の札を読み（readHeldMcpChildren）、次の利用（core/context-connections.mjs の acquire）で
 // その子に付く。`initialize` は送り直さない: Client.connect() が出す initialize への答えを、札に残した結果で返す
-// （MCP の子に 2 回目の initialize を受けさせない。確かめたことは ADR に書く）。
+// （MCP の子に 2 回目の initialize を受けさせない）。
 //
 // 子の ID はサーバーごとに作る（`mcp-<鍵の頭>-<乱数>`）。付け直す側は ID ではなく札の key で見分ける。
 import crypto from 'node:crypto';

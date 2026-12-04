@@ -11,6 +11,7 @@ const LEGACY = ['docs', 'adr'].join('/') + '/';
 const SLUG = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*';
 const slug = new RegExp('^' + SLUG + '$');
 const markdown = /\.mdx?$/i;
+const SELF_EXEMPT = ['scripts/lint-decisions.mjs', 'tests/unit/decision-ledger.mjs'];
 const decisionHeadings = ['決定', '理由', '守り方'];
 const MAX_DECISION_LINES = 35;
 const MAX_DECISION_BYTES = 1600;
@@ -149,15 +150,17 @@ function checkReferences(body, file, exists, roots, fail) {
 
 function scanLegacyReferences(staged) {
   const legacy = LEGACY.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = '\\bADR[ \\t-]*[0-9]{4}\\b|' + legacy;
+  // The retired term itself, in any case, at word boundaries (HEADROOM and the like do not match).
+  const pattern = '\\badr\\b|' + legacy;
   const excluded = [
+    ...SELF_EXEMPT,
     'node_modules/**', '**/node_modules/**',
     'vendor/**', '**/vendor/**', 'vendored/**', '**/vendored/**',
     'third-party/**', '**/third-party/**',
     'package-lock.json', '**/package-lock.json', 'npm-shrinkwrap.json', '**/npm-shrinkwrap.json',
     'yarn.lock', '**/yarn.lock', 'pnpm-lock.yaml', '**/pnpm-lock.yaml', '*.lock', '**/*.lock',
   ].map(path => ':(exclude)' + path);
-  const args = ['grep', '-z', '-n', '-I', '-E', ...(staged ? ['--cached'] : []), '-e', pattern, '--', '.', ...excluded];
+  const args = ['grep', '-z', '-n', '-I', '-i', '-E', ...(staged ? ['--cached'] : []), '-e', pattern, '--', '.', ...excluded];
   const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   if (result.error) throw result.error;
   if (result.status !== 0 && result.status !== 1) throw new Error(result.stderr.trim() || 'git grep failed');
@@ -195,7 +198,8 @@ async function checkTree(files, legacyFiles, readFile) {
     const entry = managedPath(file);
     if (!roots.some(([root]) => owns(root, file))) uncovered.add(posix.dirname(file));
     if (!entry) {
-      if (markdown.test(file) && !allowed.has(file) && !legacyFiles.has(file)) fail('Markdown location is not allowed');
+      if (file.startsWith(LEGACY) && !legacyFiles.has(file)) fail('the retired legacy ADR folder is closed to new files; write decisions in ' + DECISIONS + ' and current behavior in ' + SPECS);
+      else if (markdown.test(file) && !allowed.has(file) && !legacyFiles.has(file)) fail('Markdown location is not allowed');
       continue;
     }
     const { kind, id } = entry;
@@ -283,7 +287,7 @@ function expectedTrailers(delta, parent, commit, fail) {
   const expected = new Set();
   for (const [file, status] of delta) {
     const entry = managedPath(file);
-    if (file.startsWith(LEGACY) && markdown.test(file) && status === 'A') fail('new legacy ADR: ' + file);
+    if (file.startsWith(LEGACY) && status === 'A') fail('new legacy ADR: ' + file);
     if (entry?.id) {
       const id = entry.kind === 'Spec' ? 'spec/' + entry.id : entry.id;
       const action = status === 'A' ? 'add' : status === 'D' ? 'remove' : 'edit';
@@ -368,7 +372,7 @@ async function main(args) {
   const legacy = new Set(nulList(git(['ls-tree', '-rz', '--name-only', 'HEAD', '--', LEGACY])));
   const { errors, limitUpdates, usage, uncovered } = await checkTree(files, legacy, readFile);
   for (const hit of scanLegacyReferences(staged)) {
-    errors.push(hit.file + ':' + hit.line + ': legacy ADR reference is banned');
+    errors.push(hit.file + ':' + hit.line + ': legacy ADR reference is banned (the retired term and numbers); write decisions in ' + DECISIONS + ' and current behavior in ' + SPECS);
   }
   if (limitUpdates.length) {
     const trailers = staged ? expectedTrailers(stagedChanges(), 'HEAD', null, () => {}) : new Set();
