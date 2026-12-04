@@ -5,7 +5,7 @@
 //   failed  … ターンの失敗
 //   done    … ターンの完了
 //   mention … 人以外の投稿の @あなた
-// チャンネルの新着・ルーティンの結果・委譲の完了は載せない（脇の印・投稿の状態で見える）。
+// チャンネルの新着・投稿を残さなかったルーティンの実行・委譲の完了は載せない（脇の印・投稿の状態で見える）。
 //
 // 規則:
 //   - 書く側は同じ出来事を何度渡してもよい（dedupeKey が同じなら載せない）。完了は `done:<会話>:<completedAt>`・あなた待ちは `wait:<承認の id>`・メンションは `mention:<投稿の id>`
@@ -38,6 +38,7 @@
 import crypto from 'node:crypto';
 import { openData } from './data-schema.mjs';
 import { notificationTable, STANDING_PREFIX } from './db.mjs';
+import { POSTING_BOT_KINDS } from './channels/types.mjs';
 
 const DAY = 86_400_000;
 export const NOTIFICATION_KINDS = Object.freeze(['wait', 'failed', 'done', 'mention']);
@@ -176,14 +177,14 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
 }
 
 /**
- * ターンの終わりを会話の状態から作る材料。bot の会話は完了を載せず（失敗だけ）、隠れた会話・委譲の子は載せない（今の通知の規則）。
- * 載せるなら 'done' | 'failed'、載せないなら null
+ * ターンの終わりを会話の状態から作る材料。bot の会話の完了は、スレッド・DM・ルーティンの実行で投稿が残ったとき（channelPost）だけ載せる。
+ * 隠れた会話・委譲の子は載せない（今の通知の規則）。載せるなら 'done' | 'failed'、載せないなら null
  */
 export function completionKind({ outcome, bot = null, delegation = null, hiddenKinds = new Set(), channelPost = null }) {
   if (delegation) return null;
   if (bot && hiddenKinds.has(bot.kind)) return null;
   if (outcome === 'error') return 'failed';
-  if (outcome === 'ok') return !bot || (channelPost && ['thread', 'dm'].includes(bot.kind)) ? 'done' : null;
+  if (outcome === 'ok') return !bot || (channelPost && POSTING_BOT_KINDS.has(bot.kind)) ? 'done' : null;
   return null;
 }
 

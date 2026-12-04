@@ -119,6 +119,13 @@ export default async function (t) {
     t.ok('completionKind: 通常の会話は完了=done・失敗=failed。中断は載せない', completionKind({ outcome: 'ok' }) === 'done' && completionKind({ outcome: 'error' }) === 'failed' && completionKind({ outcome: 'aborted' }) === null);
     t.ok('completionKind: bot の会話は失敗だけ。隠れた会話・委譲の子は載せない', completionKind({ outcome: 'ok', bot: { kind: 'thread' } }) === null && completionKind({ outcome: 'error', bot: { kind: 'thread' }, hiddenKinds: HIDDEN_BOT_KINDS }) === 'failed'
       && completionKind({ outcome: 'error', bot: { kind: 'pulse' }, hiddenKinds: HIDDEN_BOT_KINDS }) === null && completionKind({ outcome: 'error', delegation: { parentSessionId: 'p' } }) === null);
+    const routinePost = { channelId: 'c_ops', threadId: 'p_run', postId: 'p_summary' };
+    t.ok('completionKind: ルーティンの実行は、投稿が残った成功だけ done。黙った成功は載せず、失敗は failed',
+      completionKind({ outcome: 'ok', bot: { kind: 'routine' }, channelPost: routinePost }) === 'done'
+      && completionKind({ outcome: 'ok', bot: { kind: 'routine' } }) === null
+      && completionKind({ outcome: 'error', bot: { kind: 'routine' }, hiddenKinds: HIDDEN_BOT_KINDS }) === 'failed');
+    t.ok('completionKind: 投稿を書かない種類（pulse）は、投稿が付いても成功を載せない',
+      completionKind({ outcome: 'ok', bot: { kind: 'pulse' }, channelPost: routinePost }) === null);
     t.ok('permissionOutcome: 許可=allowed・質問に答えた=answered・拒否=denied・ターンの終了・中断=cancelled', permissionOutcome({ allow: true }) === 'allowed' && permissionOutcome({ allow: true }, { kind: 'question' }) === 'answered'
       && permissionOutcome({ allow: false }) === 'denied' && permissionOutcome({ allow: false, messageKey: 'aborted' }) === 'cancelled');
 

@@ -487,7 +487,7 @@ import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptio
 import { splitLeadingNotes } from './system-messages.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
-import { channelEventRows, HIDDEN_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
+import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
 import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
@@ -4045,7 +4045,7 @@ const completionNotices = createCompletionNotices({
     store.get(sessionId).then(async meta => {
       if (meta?.delegation) return;
       botHost?.onSessionDone(sessionId, outcome);
-      // スレッド・DM の完了は投稿の行き先を付けた上の経路で送る。
+      // スレッド・DM・ルーティンの完了は投稿の行き先を付けた上の経路で送る。
       // 隠れた会話（夜の整理・心拍）は失敗も送らない（endTurn が finished を呼ばないのでここへは来ないが、念のため）
       if (HIDDEN_BOT_KINDS.has(meta?.bot?.kind)) return;
       if (meta?.bot && outcome !== 'error') return;
@@ -11438,7 +11438,8 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // 空いている間の自動圧縮（idle）は利用者の作業ではないので、完了として知らせない
   // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える）
   const notifyCompletion = !delegated && !HIDDEN_BOT_KINDS.has(botKind) && turn.compactTrigger !== 'idle';
-  const notifyChannelPost = turn.outcome === 'ok' && (botKind === 'thread' || botKind === 'dm');
+  // スレッド・DM・ルーティンの実行の正常完了は、そのターンの投稿が残ったときだけ、投稿を付けて知らせる（黙って終えた・投稿が消えたなら知らせない）
+  const notifyChannelPost = turn.outcome === 'ok' && POSTING_BOT_KINDS.has(botKind);
   const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
     { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
   if (notifyCompletion && !notifyChannelPost) finishNotice();

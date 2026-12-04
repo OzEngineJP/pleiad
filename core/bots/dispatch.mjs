@@ -66,7 +66,7 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { agentT } from '../i18n.mjs';
-import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope } from '../channels/types.mjs';
+import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS } from '../channels/types.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
 import { createInboxStore } from './inbox.mjs';
@@ -126,7 +126,7 @@ const PRESENT_MAX = 8;
 const PRESENT_BYTES = 1_000_000;
 // バックエンドが入力を受け取ったあとにしか出せない出来事（core/server.mjs の ANSWER_EVENTS と同じ）。最初のものが「渡った」の目印
 const ANSWER_EVENTS = new Set(['text.delta', 'text.end', 'thinking.delta', 'tool.start']);
-const POST_KINDS = new Set(['thread', 'dm', 'routine']);
+const POST_KINDS = POSTING_BOT_KINDS;
 
 const pad = (n) => String(n).padStart(2, '0');
 /** 包みの at: 現地時刻の分まで */
