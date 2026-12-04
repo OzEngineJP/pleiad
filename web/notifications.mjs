@@ -54,7 +54,7 @@ export function createCompletionNotifications({ host = window, openSession, open
           || !event.sessionId || !Number.isFinite(event.completedAt)) return;
       if (session?.delegation) return;
       // bot の会話（server が completionReady の bot に種類を載せる。一覧にまだ無い会話もあるので、event を先に見る）。
-      // スレッド・DM の正常完了には、サーバーが投稿の行き先を添える。
+      // スレッド・DM・ルーティンの実行の正常完了には、投稿が残ったときだけサーバーが投稿の行き先を添える（無ければ出さない）。
       const bot = event.bot ?? session?.bot?.kind ?? null;
       const failed = event.outcome === 'error';
       const { channelId, threadId, title } = event.channelPost ?? {};
