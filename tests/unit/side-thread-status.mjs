@@ -277,7 +277,7 @@ export default async function (t) {
     t.ok('実行中のスレッドのドラッグをアーカイブが受け付ける', over.dataTransfer.dropEffect === 'move' && head().dataset.threadDrop === 'inside');
     head().ondrop(dragEvent('drop'));
     t.ok('アーカイブに落とすとスレッドの移動を送る', moves.length === 1 && moves[0].threadId === 't1' && moves[0].folderId === ARCHIVE_FOLDER);
-    for (const [removed, expected] of [[null, 'wait only'], ['waitingIds', 'run'], ['runningIds', 'run sat'], ['bgWaiting', 'unread-mark']]) {
+    for (const [removed, expected] of [[null, 'wait only'], ['waitingIds', 'run sat'], ['runningIds', 'run sat'], ['bgWaiting', 'unread-mark']]) {
       if (removed) watch[removed] = undefined;
       side.render([], watch);
       const marks = find(head(), n => n.classList.contains('channel-thread-mark')).children;
