@@ -232,6 +232,18 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 表示名と配布物の名前は Pleiad。改名前の版からの更新とデータを保つため、`appId: jp.ply.desktop`・package.json の `name: agent-host`・実行ファイル名 `Ply.exe`・署名証明書の発行元名（`CN=Ply Evaluation …`）・`PLY_*` と `AGENT_HOST_*`・データ置き場（`~/.agent-host`）・MCP のサーバー名とツール名は変えない。
 認証局の署名へ移るときは、その発行元名を先に `desktop/update-trust.json` の `publishers` に足した版を配る（「更新の確かめ（Windows）」）。旧リポジトリ（非公開）からは橋渡し版を一度だけ配り、以後は `tekalu1/pleiad` から更新する。
 
+## mac の橋（bundle id の付け替え）
+
+内部名の移行（Issue #134）で mac の bundle id を `jp.ply.desktop` から `dev.pleiad.desktop` へ替える。Squirrel.Mac は bundle id の違う更新を、署名の確かめより前に断る。そのため旧 id の版（N）が、新 id の版を自分で取り、確かめ、入れ替える。ここに書くのは N 側の仕組み（`desktop/mac-bridge.cjs`・`desktop/mac-bridge-swap.sh`）。新 id の版（N+1）を作って配るのは別の PR。
+
+- 入口: 最新の Release に `pleiad-mac.yml`（`bundleId` と zip の `sha512`）があり、その id が自分と違うときだけ橋に入る。無い間は今までどおり `latest-mac.yml` で更新する。自動確認・自動ダウンロード・「再起動して更新」の設定にそのまま従う
+- 取得と確かめ: zip を取って sha512 を照合し、`ditto -x -k` で一時の場所へ展開してから、次の 3 つが全部通ったときだけ入れ替える。1 つでも落ちたら止めて、今の版は何も変えない。(1) `codesign --verify --deep --strict` (2) `codesign -R=` で「id が期待どおり・Apple の署名・Team が `84HT58865U`」 (3) `spctl -a -t exec`。さらに展開した Info.plist の id と版が feed と合うことも見る。id と Team は package.json の `macBridge`（`bundleId`・`teamId`・`elevate`）で替えられる（試験は `dev.pleiad.migtest.new` のような試験用の id）
+- 入れ替え: 本体が終わるのを待つ切り離したスクリプト（`desktop/mac-bridge-swap.sh`）が、`/Applications/Pleiad.app` を `~/Library/Application Support/Pleiad/legacy-app/Pleiad.app` へ動かし、確かめ済みの `.app` を入れ先へ動かして `open -n` で起こす。入れ先が書けなければ管理者権限を 1 回だけ求め（`osascript`）、同じ実行で所有者を利用者へ直す（#222）
+- 失敗: どの段階でも旧い版を入れ先へ戻して起こし、失敗の印（`bridge-failed.json`）を残す。次の起動で DMG から入れ直す案内（配布先へのリンク付き）を 1 回だけ出す。起動時に `legacy-app` があって入れ先が無ければ、旧い版を戻す。`legacy-app` と `bridge` は userData の移動（`desktop/identity-move.cjs`）が中途半端なフォルダーと見なさない
+- `--pleiad-legacy-secrets`: N+1 が旧い userData の暗号化された秘密を読むための入口。N が、渡された暗号文を自分の safeStorage で復号し、標準出力へだけ 1 行の JSON で返す（ファイルには書かない）。入力は標準入力の `{"items":[{"id","ciphertext"(base64)}]}`、出力は `{"ok":true,"items":[{"id","value"}|{"id","error"}]}`。呼ぶ側は N+1 の移行（PR-6）
+- 署名つきの確かめ（計画 §6.1）: 署名・公証の鍵は `environment: release`（main と `v*` タグ）にだけあり、PR からは走らせられないので、この PR では仕組みだけを入れ、署名つきの通し試験は入れていない。単体試験は署名・展開・取得を身代わりにして、コマンドの組み立て・段階ごとの失敗・巻き戻し・`legacy-app` の扱いを確かめる。入れ替えのスクリプトは macOS・Linux・WSL で本物の `sh` で走らせる
+- 実機での確かめ（計画 §6.2 A）: (1) 旧 id で署名した版を `/Applications` に入れる (2) 試験用の id で署名した zip と `pleiad-mac.yml` を Release に載せ、`macBridge` で試験用の id・Team に向ける (3) 確認 → ダウンロード → 「再起動して更新」で入れ替わり、新しい版が起動し、旧い版が `legacy-app` に残る (4) 入れ先が root 所有のときは管理者権限の確認が 1 回出て、入れ替え後の所有者が利用者になる (5) 署名を壊した zip で、旧い版のまま案内が出る (6) 入れ替えの途中で止めて再起動すると旧い版が戻る
+
 ## 同梱する CLI
 
 `pleiad` CLI（`bin/pleiad.mjs`）と起動口（`bin/pleiad.cmd`・`bin/pleiad`）を `resources/app/bin/` に同梱する（electron-builder.yml の `files`）。起動口は Ply の内蔵 Node（`ELECTRON_RUN_AS_NODE=1`）で走らせるので、利用者の PC に Node は要らない。インストーラーは OS の PATH を書き換えない。

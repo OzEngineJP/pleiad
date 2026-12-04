@@ -589,6 +589,8 @@ const SUITES = [
   './unit/mcp-registry-more.mjs',
   // userData の移動の手順（desktop/identity-move.cjs。#134 の S0。まだ main.cjs には配線していない）
   './unit/identity-move.mjs',
+  // mac の橋（#134 の PR-4m）: pleiad-mac.yml・確かめ・入れ替え・巻き戻し・--pleiad-legacy-secrets
+  './unit/mac-bridge.mjs',
   // MCP のツール名の長さ（バックエンドが見る名前は 64 字まで。ply_ → pleiad_ の付け替え後も）
   './unit/mcp-tool-name-length.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する

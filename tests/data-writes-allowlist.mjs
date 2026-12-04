@@ -355,7 +355,13 @@ export const DATA_WRITES = [
   { file: 'desktop/remote-windows.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use }, cloudHostId? }）', reason: '端末のリモート設定（公式の中継を使うか、開いたクラウドのホストの id）。変更時に丸ごと書く' },
   ] },
-  { file: 'desktop/identity-move.cjs', sites: 4, targets: [
+  { file: 'desktop/mac-bridge.cjs', sites: 3, targets: [
+    { name: '(置き場の外) Electron の appData/Pleiad/bridge/update.zip と extracted/', limit: '更新の zip 1 つ（配布物の大きさ。同じ版は取り直さない）と、その展開 1 つ。確かめに落ちたら bridge/ ごと消し、入れ替えが終われば消える', reason: 'mac の橋（#134）。別の bundle id の新しい版を、electron-updater を通さずに取って署名を確かめるための作業場所。確かめた後だけ入れ替える' },
+    { name: '(置き場の外) Electron の appData/Pleiad/bridge/swap.sh', limit: '固定のスクリプト 1 つ（このファイルの写し）。入れ替えのたびに上書き', reason: '本体が終わった後に動く入れ替えの手順を、本体の .app の外に置くため（入れ替えで .app が動くので、中のファイルは使えない）' },
+    { name: '(置き場の外) Electron の appData/Pleiad/legacy-app/Pleiad.app → /Applications/Pleiad.app', limit: '入れ先が無いときだけ 1 回の rename（コピーせず動かすだけで増やさない）', reason: '入れ替えが途中で止まったとき、起動時に旧い版を入れ先へ戻す' },
+  ] },
+  { file: 'desktop/identity-move.cjs', sites: 6, targets: [
+    { name: '(置き場の外) Electron の appData/Pleiad の legacy-app・bridge（mac の橋の置き場）の退避と戻し', limit: '移行時に 2 回の rename（退避 1 回・戻し 1 回。中身は増やさない）', reason: '#134 mac の橋の旧い版・作業場所が、中途半端な新フォルダーの退避（.stray-）に巻き込まれないように、移動の間だけ脇に置く' },
     { name: '(置き場の外) Electron の appData/Pleiad（agent-host からの移動）と Pleiad.stray-<時刻>（中途半端なフォルダーの退避）', limit: '移行時に rename 1 回（退避は中途半端な新フォルダーがあったときだけ 1 回。元のフォルダーを動かすだけで増やさない）', reason: 'userData を旧い名前（agent-host）から新しい名前（Pleiad）へ移す。SQLite DB 起動前の冷えた起動時に実行するため DB の行にはできず、中途半端なフォルダーも壊さないよう退避する' },
     { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
     { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },

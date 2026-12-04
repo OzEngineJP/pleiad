@@ -221,6 +221,8 @@ function runMainForRecovery({
     './dev-identity.cjs': devIdentity,
     '../core/paths.cjs': paths,
     './secret-bridge.cjs': { attachSecretBridge: () => {}, warmSecretStorage: () => true },
+    './mac-bridge.cjs': { createMacBridge: () => null, appPathOf: () => null },
+    './legacy-secrets.cjs': { isLegacySecretsMode: () => false, runLegacySecrets: () => {} },
     './i18n.cjs': { t: key => key, setLocale: () => {}, resolveLocale: () => 'ja', initDesktopI18n: async () => {} },
     './file-bridge.cjs': { attachFileBridge: () => {} },
     './resident.cjs': { attachResident: options => { calls.residentOptions = options; return { keepOnClose: () => false }; } },

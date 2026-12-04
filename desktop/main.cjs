@@ -21,6 +21,8 @@ const { externalUrl } = require('./external-url.cjs');
 const { installUpdateSignatureVerifier } = require('./update-signature.cjs');
 const { savedPort, rememberPort } = require('./server-port.cjs');
 const { attachSecretBridge, warmSecretStorage } = require('./secret-bridge.cjs');
+const { createMacBridge, appPathOf } = require('./mac-bridge.cjs');
+const { isLegacySecretsMode, runLegacySecrets } = require('./legacy-secrets.cjs');
 const { t, setLocale, resolveLocale, initDesktopI18n } = require('./i18n.cjs');
 const { attachFileBridge } = require('./file-bridge.cjs');
 // ホストとして常駐する（リモートが有効な間、窓を閉じてもトレイに残す・スリープを防ぐ。docs/specs/remote-relay.md）
@@ -65,6 +67,8 @@ let serverSwitch = null;
 let serverReady = null;
 let updateRestartNotice = false;
 let updateRequest;
+// macOS の橋（別の製品 id の版への入れ替え。desktop/mac-bridge.cjs）。mac の配布版のときだけ boot が作る
+let macBridge = null;
 // サーバーの起こし方の記録。updater.log（desktop/update-log.cjs）が出来るまでは溜め、出来たら流す（Job が抜け道を許さず今の流れに落ちた理由などを残す）
 let bootLogger = null;
 let desktopLog = null, crashReporting = null;
@@ -198,6 +202,25 @@ async function flushLifecycleDrafts() {
   return release;
 }
 
+/**
+ * 起動時の橋の後始末。旧い版だけが残っていれば /Applications へ戻し、前回の入れ替えが失敗していたら
+ * 元の版へ戻した旨と、DMG から入れ直す案内（M2）を 1 回だけ出す。どちらも失敗しても起動は止めない。
+ */
+async function settleMacBridge(bridge) {
+  try {
+    const recovered = await bridge.recover();
+    if (recovered === 'failed') log('mac bridge: legacy app could not be restored');
+    const failure = bridge.takeFailure();
+    if (!failure) return;
+    const url = bridge.guidanceUrl();
+    const { response } = await dialog.showMessageBox(window && !window.isDestroyed() ? window : undefined, {
+      type: 'warning', title: 'Pleiad', message: t('update.bridgeRestoredTitle'), detail: t('update.bridgeRestored', { url }),
+      buttons: [t('update.bridgeOpenPage'), t('update.bridgeClose')], defaultId: 0, cancelId: 1,
+    });
+    if (response === 0 && /^https:\/\//.test(url)) await shell.openExternal(url);
+  } catch (error) { log(`mac bridge: ${error?.message ?? error}`); }
+}
+
 async function installUpdate(action = 'install', requestId) {
   // 更新でも通常の shutdown で旧サーバーを終え、新しい main が通常起動する。
   // サーバーの shutdown は保持役の子を残し、DB のロックを解放してから終了する。
@@ -228,6 +251,14 @@ async function installUpdate(action = 'install', requestId) {
     if (action === 'restart') {
       app.relaunch({ args: [...relaunchArgs(process.argv), `--lifecycle-restart=${requestId}`] });
       quitting = true;
+      app.quit();
+      return;
+    }
+    // 橋の版（別の製品 id の版）はダウンロードと確かめを済ませてある。ここで切り離した入れ替えの手順を起こし、終わる（desktop/mac-bridge.cjs）
+    if (updates?.bridged && macBridge) {
+      // 再起動の通知の印（update-restart-notice）は書かない。新しい版は別の保存領域を使い、失敗して元の版が戻ったときに「更新した」と出さないため
+      macBridge.launchSwap();
+      quitting = true; if (!linkedServer) worker.postMessage({ type: 'shutdown' });
       app.quit();
       return;
     }
@@ -726,8 +757,17 @@ async function boot() {
   // 更新のインストーラーを desktop/update-trust.json の方針で確かめる（desktop/update-signature.cjs）。中身は latest.yml の sha512 と
   // 突き合わせ、無署名・指紋で固定した自己署名・認めた発行元の署名を受け入れる。Store 版・開発起動は今のまま
   if (updaterOn) try { installUpdateSignatureVerifier(autoUpdater); } catch (e) { bootLogger.warn?.(`update signature verifier: ${e.message}`); }
+  // 別の製品 id の版への橋（pleiad-mac.yml が配られているときだけ働く。無ければ今までどおり。desktop/mac-bridge.cjs）
+  if (updaterOn && process.platform === 'darwin') {
+    try {
+      macBridge = createMacBridge({ pkg, version: app.getVersion(), appPath: appPathOf(process.execPath),
+        supportDir: path.join(app.getPath('appData'), 'Pleiad'), feedFile: path.join(process.resourcesPath, 'app-update.yml'), log: line => log(line) });
+      if (!macBridge.enabled) macBridge = null;
+    } catch (e) { bootLogger.warn?.(`mac bridge: ${e.message}`); macBridge = null; }
+  }
+  if (macBridge) void settleMacBridge(macBridge);
   updates = new Updates({ updater: autoUpdater, version: app.getVersion(), file: path.join(app.getPath('userData'), 'updates.json'),
-    store: isStoreBuild({ pkg, windowsStore: process.windowsStore }),
+    store: isStoreBuild({ pkg, windowsStore: process.windowsStore }), bridge: macBridge,
     enabled: updaterOn, install: requestId => installUpdate('install', requestId),
     prepareCheck: () => prepareUpdateCheck(autoUpdater, path.join(process.resourcesPath, 'app-update.yml')) });
   updates.on('state', state => { if (!window.isDestroyed()) window.webContents.send('pleiad:update-state', state); });
@@ -877,7 +917,9 @@ function closeAgentWindows() {
   if (updateInProgress || keepAgentWindows) { try { chromeOs?.stopGuard?.(); } catch { /* 見張りが無い層 */ } return; }
   try { chromeOs?.closeAllAgents?.(); } catch (error) { console.warn('[chrome-os]', `closeAllAgents failed: ${error.message}`); }
 }
-if (!app.requestSingleInstanceLock()) app.quit();
+// 橋が残した旧い版を、新しい版が子として起こす入口。窓も単一起動の鎖も持たず、暗号文を復号して返すだけ（desktop/legacy-secrets.cjs）
+if (isLegacySecretsMode(process.argv)) runLegacySecrets({ app, safeStorage });
+else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   desktopLog = createDesktopLog(path.join(app.getPath('userData'), 'logs', 'desktop.log'));
   crashReporting = startCrashReporting({ app, crashReporter, logger: desktopLog });

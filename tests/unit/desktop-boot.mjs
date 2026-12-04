@@ -128,6 +128,8 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './dev-identity.cjs': devIdentity,
     '../core/paths.cjs': paths,
     './secret-bridge.cjs': { attachSecretBridge: listens(calls, 'secretBridge'), warmSecretStorage: () => { calls.bootSteps.push('secret-warm'); return true; } },
+    './mac-bridge.cjs': { createMacBridge: () => null, appPathOf: () => null },
+    './legacy-secrets.cjs': { isLegacySecretsMode: () => false, runLegacySecrets: () => {} },
     './i18n.cjs': { t: key => key, setLocale: () => {}, resolveLocale: () => 'ja', initDesktopI18n: async () => {} },
     './file-bridge.cjs': { attachFileBridge: listens(calls) },
     './resident.cjs': { attachResident: ({ worker }) => listens(calls)(worker) },
