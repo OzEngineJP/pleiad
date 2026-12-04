@@ -278,7 +278,7 @@ export default async function (t) {
       const hadPost = start.posts.some(p => p.turn?.sessionId === sessionId);
       const activity = activityOf(start);
       t.ok(`${kind}: the working post or the activity row represents the bot exactly once`,
-        routed || internal ? !hadPost && activity[0]?.since === startedAtMs && activity[0].state === 'working' : hadPost && !activity.length);
+        internal ? !hadPost && activity[0]?.since === startedAtMs && activity[0].state === 'working' : hadPost && !activity.length);
       d.onTurnEvent(first.turn, { type: 'text.delta', text: 'First visible reply from the bot in this thread.' });
       d.onTurnEvent(first.turn, { type: 'text.end' });
       const writing = await until(async () => {
@@ -299,6 +299,7 @@ export default async function (t) {
     await checkActivity('single candidate');
     await checkActivity('multiple candidates', { routed: true });
     await checkActivity('internal start', { internal: true });
+    await checkActivity('multiple candidates internal start', { routed: true, internal: true });
     await checkActivity('DM', { routed: true, directMessage: true });
     await checkActivity('DM thread', { routed: true, dmThread: true });
 

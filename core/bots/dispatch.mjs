@@ -1219,9 +1219,10 @@ ${text}`;
       // 宛先の投稿で起きたのでないターンは、見せるもの（文・提示・承認待ち）ができるまでターンの投稿（「…」）を作らない。黙って終えたら何も残らない。
       // 聞こえた投稿だけ・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
-      // 人が会話の画面から書いたターン（userInitiated）と、呼び出しの印の無い古い呼び方は、これまでどおり始まりに作る
+      // 人が会話の画面から書いたターン（userInitiated）と、呼び出しの印の無い古い呼び方は、これまでどおり始まりに作る。
+      // routing の候補で動く会話も同じ（#246。@ で呼ばれたのに「考えている」が出なかった）。上限で本文を出さずに替えるときは onTurnEnd が仮投稿を取り下げる
       deferPost: !superseded && Boolean(channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || sb.threadId))
-        && (sb.routingCandidate || (pre ? !pre.addressed : turn.userInitiated === false)),
+        && (pre ? !pre.addressed : turn.userInitiated === false),
       cur: '', last: '', parts: [], sawText: false, presents: [],
       // bot が channels.post で自分のスレッドへ書いた（spoke）・そのうち最初の 1 件がターンの投稿に入った（filled）・2 件目からの新しい投稿の最後（explicit）
       spoke: false, filled: false, explicit: null, explicitMentions: new Set(), waiting: new Set(),
