@@ -1269,6 +1269,8 @@ const SUITES = [
   './unit/bot-delete-migration.mjs',
   // bot の人格の文（毎ターン同じバイト列）・フォルダーの渡し方・3 つのバックエンドへの渡し方・agy の起こし直しの判定
   './unit/bot-instructions.mjs',
+  // ほかのスレッド・DM で進めている自分の作業の一覧（行・作業中は全部・溢れは件数・差分）と todos.list { botId: 'self' }
+  './unit/bot-other-threads.mjs',
   // --- memory (S3) ---
   // 正本（markdown・log.jsonl・手で壊した行・墓石・rev）と、索引（FTS5 と、node:sqlite を読み込めないときの走査・壊れた索引の作り直し）
   './unit/memory-store.mjs',
@@ -1376,7 +1378,6 @@ const SUITES = [
   // --- memory-learn・sessions-send・webhook (L1・X1・H1、P3) ---
   './unit/webhook.mjs',
   './unit/memory-learn.mjs',
-  './unit/memory-episodes.mjs',
   './unit/memory-learn-gate.mjs',
   // 夜の整理の走り方: ほかのターンで止まらない・走っている会話は次へ・飛ばした回数と理由・失敗の間隔・対象を絞った実行
   './unit/memory-learn-schedule.mjs',

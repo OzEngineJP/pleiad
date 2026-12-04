@@ -67,6 +67,7 @@ import crypto from 'node:crypto';
 import { agentT } from '../i18n.mjs';
 import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope } from '../channels/types.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
+import { collectRows, otherThreadsContext } from './other-threads.mjs';
 import { createInboxStore } from './inbox.mjs';
 import { strongerMode } from './approval.mjs';
 import { createResting } from './resting.mjs';
@@ -1268,6 +1269,25 @@ ${text}`;
         rec.todoVersions = versions;
         if (text) notes = [...notes, text];
       } catch (e) { log('could not build the ToDo context:', errText(e)); }
+      // 同じ bot のほかのスレッド・DM の作業（自分の作業）と、bot の ToDo（全スレッド共通）。会話の ToDo と同じ差分で渡す
+      if (!bot.plain && (sb.kind === 'thread' || sb.kind === 'dm')) {
+        const lng = turn.agentLocale ?? locale();
+        const wrap = (body) => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body);
+        try {
+          const { items } = host.todos.list({ kind: 'bot', id: bot.id });
+          const { text, versions } = todoContext({ items, previous: sb.snapshotDue ? {} : sb.botTodoVersions, wrap, title: agentT(lng, 'channel.otherThreads.botTodo') });
+          rec.botTodoVersions = versions;
+          if (text) notes = [...notes, text];
+        } catch (e) { log('could not build the bot ToDo context:', errText(e)); }
+        try {
+          let cwd = turn.info?.cwd ?? null;
+          if (!cwd) { try { cwd = (await host.store.get(sessionId))?.cwd ?? null; } catch { /* 読めなければ作業場所なし */ } }
+          const rows = await collectRows({ bot, sessionId, cwd, channels, host, now: now(), runningOf: (sid) => { const r = active.get(sid); return Boolean(r && !r.ended); } });
+          const { text, versions } = otherThreadsContext({ rows, previous: sb.snapshotDue ? {} : sb.otherThreadsVersions, locale: lng, now: now(), wrap });
+          rec.otherThreadsVersions = versions;
+          if (text) notes = [...notes, text];
+        } catch (e) { log('could not build the other threads context:', errText(e)); }
+      }
     }
     // チャンネルの「ここでの決まり」（memo）。渡すのは会話の始まり・圧縮や巻き戻しの後（snapshotDue）と、決まりが変わったときだけ
     if (channelId && POST_KINDS.has(sb.kind)) {
@@ -1398,6 +1418,8 @@ ${text}`;
       ...(rec.personaKey ? { personaKey: rec.personaKey } : {}),
       ...(rec.memoKey !== undefined ? { memoKey: rec.memoKey } : {}),
       ...(rec.todoVersions ? { todoVersions: rec.compactedDuring ? {} : rec.todoVersions } : {}),
+      ...(rec.botTodoVersions ? { botTodoVersions: rec.compactedDuring ? {} : rec.botTodoVersions } : {}),
+      ...(rec.otherThreadsVersions ? { otherThreadsVersions: rec.compactedDuring ? {} : rec.otherThreadsVersions } : {}),
     }));
     const marked = rec.itemIds.length ? inbox.mark(rec.itemIds, 'sent').catch((e) => log('could not record a delivered event:', errText(e))) : Promise.resolve();
     rec.marked = marked;
@@ -1650,7 +1672,7 @@ ${text}`;
   async function onCompacted(sessionId) {
     const rec = active.get(sessionId);
     if (rec) rec.compactedDuring = true;
-    await updateSidecar(sessionId, (sb) => ({ ...sb, snapshotDue: true, delivered: [], todoVersions: {} }));
+    await updateSidecar(sessionId, (sb) => ({ ...sb, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {} }));
   }
 
   async function onTurnEnd(turn, { outcome, interrupted, onPostSaved } = {}) {

@@ -57,9 +57,17 @@ const writeOut = z.object({
   removed: z.array(z.string()).optional(), counts: countsOut,
 });
 
-/** AI は sessionId を省けば自分の会話。画面は sessionId か botId を渡す。botId なら scope kind 'bot' */
-function targetScope(ctx, given, bot) {
+/**
+ * AI は sessionId を省けば自分の会話。画面は sessionId か botId を渡す。botId なら scope kind 'bot'。
+ * botId: 'self' は、bot の会話から自分の bot（memory の layer: 'self' と同じ）。bot でない会話では断る
+ */
+async function targetScope(ctx, given, bot) {
   if (given && bot) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'sessionId and botId cannot be used together' }));
+  if (bot === 'self') {
+    const own = ctx.actor?.sessionId ? await ctx.botOfSession?.(ctx.actor.sessionId) : null;
+    if (!own?.botId) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: "botId 'self' is only for a bot's own conversation" }));
+    return { kind: 'bot', id: own.botId };
+  }
   if (bot) return { kind: 'bot', id: bot };
   const id = given ?? (byAgent(ctx) ? ctx.actor?.sessionId : null);
   if (!id) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.sessionRequired'));
@@ -104,7 +112,7 @@ export function writeResult(ctx, mode, { touched = [], removed = [], ...out }) {
 }
 /** 書く前に会話または bot があるか確かめ、決まった形で返す */
 async function write(ctx, given, mode, fn, bot) {
-  const scope = targetScope(ctx, given, bot);
+  const scope = await targetScope(ctx, given, bot);
   await requireScope(ctx, scope);
   const by = await byOf(ctx);
   try { return writeResult(ctx, mode, { ...scopeOut(scope), ...fn(scope, by) }); }
@@ -129,7 +137,7 @@ export const todoOps = [
     output: listOut,
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['todos', 'list'], positional: ['sessionId'] } },
     handler: async (ctx, { sessionId: given, botId: bot, ...filters }) => {
-      const scope = targetScope(ctx, given, bot);
+      const scope = await targetScope(ctx, given, bot);
       // 画面は開いている会話や bot を読む。対象の存在は AI のときだけ確かめる。
       if (byAgent(ctx)) await requireScope(ctx, scope);
       try { return { ...scopeOut(scope), ...ctx.todos.list(scope, filtersOf(filters)) }; }
@@ -203,7 +211,7 @@ export const todoOps = [
     output: z.object({ links: z.array(z.object({ id: z.string(), exists: z.boolean() })) }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx, { sessionId: given, botId: bot, id }) => {
-      const scope = targetScope(ctx, given, bot);
+      const scope = await targetScope(ctx, given, bot);
       try { return ctx.todos.checkLinks(scope, { id }); }
       catch (e) { throw opError(ctx, e); }
     },

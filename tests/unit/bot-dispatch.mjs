@@ -71,7 +71,7 @@ export default async function (t) {
     // ================================================================ 途中送信の形ごとの扱い（身代わりのサービス・バックエンド）
     {
       let worlds = 0;
-      const world = (steerKind, { realStart = false, more = false, modes = null, episodes = null, memoryNotes = [], brain = null } = {}) => {
+      const world = (steerKind, { realStart = false, more = false, modes = null, memoryNotes = [], brain = null } = {}) => {
         let dRef = null, postSeq = 0;
         const posts = [
           { id: 'p_root', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '根', mentions: ['b_1'], at: 1000, reactions: {} },
@@ -123,7 +123,7 @@ export default async function (t) {
         };
         const memoryCalls = [];   // memory.turnContext に渡った引数（作業場所 cwd の受け渡しを見る）
         const memory = { turnContext: async (args) => { memoryCalls.push(args); return { notes: [...memoryNotes], memRev: 0, delivered: [], snapshotDue: false }; } };
-        const d = createDispatcher({ channels, bots, memory, episodes, host, ...(brain ? { brain } : {}) });
+        const d = createDispatcher({ channels, bots, memory, host, ...(brain ? { brain } : {}) });
         dRef = d;
         return { d, memoryCalls, posts, threads, sessions, steers, emitted, started, aborted, turn, turns, control, channel, host, setAccept: (f) => { accept = f; } };
       };
@@ -230,18 +230,16 @@ export default async function (t) {
           && w.posts.filter((p) => p.turn && p !== empty).length === 1, JSON.stringify(w.posts));
       }
       {
-        let requested = 0;
-        const w = world('none', { episodes: { recent: async () => { requested++; return '<pleiad-bot-recent>前の話</pleiad-bot-recent>'; }, onTurnEnd: () => {} },
-          memoryNotes: ['<pleiad-memory-core>核</pleiad-memory-core>', '<pleiad-turn-context>末尾</pleiad-turn-context>'] });
+        const w = world('none', { memoryNotes: ['<pleiad-memory-core>核</pleiad-memory-core>', '<pleiad-turn-context>末尾</pleiad-turn-context>'] });
         const first = await w.d.turnExtras(w.turn);
-        t.ok('前のスレッドの申し送りを作らず、既存の記憶と今の文脈を渡す', requested === 0
-          && first.notes.length === 2 && first.notes[0].includes('核') && first.notes[1].includes('末尾'), JSON.stringify(first.notes));
+        t.ok('前のスレッドの申し送りを作らず、既存の記憶と今の文脈を渡す',
+          first.notes.length === 2 && first.notes[0].includes('核') && first.notes[1].includes('末尾'), JSON.stringify(first.notes));
         w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '返事' });
         await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
         await w.d.onCompacted('s1');
         const later = await w.d.turnExtras(w.turn);
-        t.ok('ターンの終了と圧縮の後も申し送りの取得・保存を行わない', requested === 0
-          && w.sessions.s1.bot.recentDelivered === undefined && !later.notes.some((n) => n.includes('<pleiad-bot-recent>')));
+        t.ok('ターンの終了と圧縮の後も申し送りを保存しない',
+          w.sessions.s1.bot.recentDelivered === undefined && !later.notes.some((n) => n.includes('<pleiad-bot-recent>')));
       }
       // 記憶の作業場所（段 2 単位 3）: ターンの cwd（無ければ保存済みの会話の cwd）を memory.turnContext へ渡す。どちらも無ければ null
       {
@@ -1418,12 +1416,14 @@ export default async function (t) {
     const rootG = await call('channels.post', { channelId: dev.id, text: '@Lynx notes:' });
     const g1 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, lynx, 'done')[0] ?? null; }, { label: 'G 1 回目' });
     const notes1 = JSON.parse(g1.text);
-    t.ok('最初のターンの notes は、核の記憶の写し（<pleiad-memory-core>）と今回の末尾（<pleiad-turn-context>）', notes1.length === 2 && notes1[0].startsWith('<pleiad-memory-core>') && notes1[0].includes('PR は小さく') && notes1[1].startsWith('<pleiad-turn-context>'), g1.text);
+    t.ok('最初のターンの notes は、核の記憶の写し（<pleiad-memory-core>）と今回の末尾（<pleiad-turn-context>）、ほかのスレッドで進めている作業（<pleiad-inner kind="tail">）',
+      notes1.length === 3 && notes1[0].startsWith('<pleiad-memory-core>') && notes1[0].includes('PR は小さく') && notes1[1].startsWith('<pleiad-turn-context>')
+      && notes1[2].startsWith('<pleiad-inner kind="tail"') && notes1[2].includes('あなたがほかのスレッドで進めている作業') && notes1[2].includes('threadId=p_') && !notes1[2].includes(`threadId=${rootG.id}`), g1.text);
     await settled(rootG);
     await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx notes:' });
     const g2 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, lynx, 'done')[1] ?? null; }, { label: 'G 2 回目' });
     const notes2 = JSON.parse(g2.text);
-    t.ok('2 回目は核の写しを繰り返さず、末尾（時刻）だけ。キャッシュの並び（人格・核・履歴・末尾）を壊さない', notes2.length === 1 && notes2[0].startsWith('<pleiad-turn-context>') && !notes2[0].includes('PR は小さく'), g2.text);
+    t.ok('2 回目は核の写しもほかのスレッドの一覧も繰り返さず、末尾（時刻）だけ。キャッシュの並び（人格・核・履歴・末尾）を壊さない', notes2.length === 1&& notes2[0].startsWith('<pleiad-turn-context>') && !notes2[0].includes('PR は小さく'), g2.text);
     await settled(rootG);
     await call('memory.write', { layer: lynx.id, text: '金曜に本番へ出さない', tier: 'always', sources: [] });
     await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx notes:' });
@@ -1438,7 +1438,8 @@ export default async function (t) {
       await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx notes:' });
       const g5 = await until(async () => botPost(await read(dev.id, rootG.id), lynx, 'done')[4] ?? null, { label: 'G 5 回目' });
       const n = JSON.parse(g5.text);
-      return n.length === 2 && n[0].startsWith('<pleiad-memory-core>') && n[0].includes('PR は小さく') && n[0].includes('金曜に本番へ出さない');
+      return n.length === 3 && n[0].startsWith('<pleiad-memory-core>') && n[0].includes('PR は小さく') && n[0].includes('金曜に本番へ出さない')
+        && n[2].startsWith('<pleiad-inner kind="tail"') && n[2].includes('あなたがほかのスレッドで進めている作業');   // ほかのスレッドの一覧も、始まり・圧縮の後は全部取り直す
     })());
     t.ok('人格は並びの最後に毎ターン同じ（変わるのは末尾だけ）', await (async () => {
       await settled(rootG);

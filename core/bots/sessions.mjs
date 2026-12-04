@@ -52,6 +52,8 @@ export function botInstructions(bot, locale) {
     agentT(locale, 'guide.bot.reaction'),
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
     bot?.plain ? null : agentT(locale, 'guide.bot.wake'),
+    // 同じ bot がほかのスレッドでも同じ共有リポジトリの main を使う。作業途中のコミットは main に積まず、worktree で進める
+    agentT(locale, 'guide.bot.mainWip'),
   ].filter(Boolean).join('\n\n');
 }
 

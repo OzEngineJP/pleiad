@@ -15,8 +15,7 @@ import { createRequire } from 'node:module';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
-import { createMemoryLearner, episodeSummaryAllowedAt } from '../../core/memory/learn.mjs';
-import { createEpisodes } from '../../core/memory/episodes.mjs';
+import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { DB_FILE } from '../../core/db.mjs';
 
 // 書き込み失敗の注入用（データ置き場のロック・接続の共有を回らない、別の素の接続）
@@ -368,64 +367,6 @@ export default async function (t) {
     prefs = {};
     assert.equal(await ep3.commit(), null, 'OFF にされた commit も中止（null）');
     t.ok('要約の commit は世代違い・OFF で null（呼び出し側は古い要約を保存しない）', true);
-
-    // ---- episodes 側: enabled() が落ちたら digest を保存しない（digestThread の再確認）
-    const botId = 'b_owl12345';
-    const thread = { sessions: { [botId]: 's' }, state: 'idle', digest: {}, updatedAt: at };
-    const posts = [{ id: 'p1', threadId: 'th', author: { kind: 'human' }, text: '依頼です', at }];
-    let allow = true;
-    const timers = [];
-    const episodes = createEpisodes({ now: () => at,
-      channels: {
-        threads: { list: async () => [], get: async () => thread, update: async (_c, _t, patch) => { Object.assign(thread, typeof patch === 'function' ? patch(thread) : patch); } },
-        get: async () => ({ id: 'c' }), read: async () => ({ posts }),
-      },
-      bots: { get: async () => ({ id: botId }) },
-      enabled: async () => allow,
-      summarize: async () => ({ text: '要約', commit: async () => (allow ? 0 : null) }),
-      setTimer: (fn) => { timers.push({ fn, live: true }); return timers.at(-1); },
-      clearTimer: (timer) => { timer.live = false; } });
-    await episodes.start();
-    episodes.onTurnEnd('c', 'th');
-    const timer = timers.at(-1);
-    timer.live = false; timer.fn();
-    await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
-    assert.equal(thread.digest[botId]?.text, '要約', 'ON では要約を保存する');
-    // OFF にしてもう一度: commit が null なら古い要約を保存しない
-    thread.digest = {};
-    allow = false;
-    episodes.onTurnEnd('c', 'th');
-    const timer2 = timers.filter((x) => x.live).at(-1);
-    timer2.live = false; timer2.fn();
-    await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
-    assert.equal(thread.digest[botId], undefined, 'OFF（enabled false）では digestThread が要約も記憶も書かない');
-    episodes.stop();
-
-    // ---- OFF→ON より前の静かなスレッドは自動要約しない（起動時の再予約・残ったタイマーの発火で古いスレッドを走らせない。
-    //       enabled(latestAt) は bots-host と同じ episodeSummaryAllowedAt を通す）
-    const ch = await channels.create({ name: 'gate-ep' }, { kind: 'human' });
-    const oldPost = await channels.post({ channelId: ch.id, text: 'OFF の間に静かになった話です' }, { kind: 'human' });
-    await channels.threads.update(ch.id, oldPost.id, { sessions: { b_x: 's_old' } });
-    await new Promise((r) => setTimeout(r, 10));
-    const newPost = await channels.post({ channelId: ch.id, text: 'ON にしてから来た話です' }, { kind: 'human' });
-    await channels.threads.update(ch.id, newPost.id, { sessions: { b_x: 's_new' } });
-    prefs = { memoryAutoLearn: true, memoryEpisodeSummary: true, memoryLearnFrom: newPost.at - 1 };   // ON は oldPost のあと・newPost の前
-    const called = [];
-    const timers2 = [];
-    const epGate = createEpisodes({ channels, bots: { get: async () => ({ id: 'b_x' }), acquire: () => {} },
-      summarize: async ({ threadId }) => { called.push(threadId); return { text: '要約です', commit: async () => 0 }; },
-      enabled: async (latestAt = null) => !learner.isHalted() && episodeSummaryAllowedAt(prefs, latestAt),
-      now: Date.now,
-      setTimer: (fn) => { const timer = { fn, live: true }; timers2.push(timer); return timer; },
-      clearTimer: (timer) => { timer.live = false; } });
-    cleanup.push(() => epGate.stop());
-    await epGate.start();
-    for (const timer of timers2) if (timer.live) { timer.live = false; timer.fn(); }
-    await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
-    assert.deepEqual(called, [newPost.id], 'memoryLearnFrom より前のスレッドは要約しない。ON の後の投稿だけ走る');
-    assert.ok(!(await channels.threads.get(ch.id, oldPost.id))?.digest?.b_x, '古いスレッドに要約を保存しない');
-    assert.equal((await channels.threads.get(ch.id, newPost.id))?.digest?.b_x?.text, '要約です', '新しいスレッドは要約を残す');
-    t.ok('再有効化より前の静かなスレッドは自動要約しない', true);
 
     // ---- 再起動: 停止は memory_state に残り、新しい learner でも同じ世代なら停止を引き継ぐ
     await learner.learnNow();   // いったん明示解除して残りを片づける

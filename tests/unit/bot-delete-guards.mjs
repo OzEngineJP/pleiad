@@ -9,7 +9,6 @@ import { createMemoryStore } from '../../core/memory/store.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createPulse } from '../../core/brain/pulse.mjs';
 import { createWakes } from '../../core/brain/wakes.mjs';
-import { createEpisodes } from '../../core/memory/episodes.mjs';
 import { createRegistry, defineOp, OpError } from '../../core/ops/registry.mjs';
 import { createShellBridge } from '../../core/shell-bridge.mjs';
 import { createRunner } from '../../core/routines/runner.mjs';
@@ -61,22 +60,6 @@ export default async function(t) {
     host.cleanupBot = async id => { brain.purgeBot(id); wakes.clear(id); };
     await bots.remove({ botId: wakeBot.id }); await wakes.tick();
     t.ok('削除後の tick が予約を復活させない', wakes.list(wakeBot.id).length === 0);
-
-    const episodeBot = await make('Episode'); entered = deferred(); unblock = deferred();
-    let runTimer, saved = 0;
-    const thread = { sessions: { [episodeBot.id]: 's' }, digest: {} };
-    const episodes = createEpisodes({ bots,
-      channels: { threads: { list: async () => [], get: async () => thread, update: async (_c, _t, patch) => { Object.assign(thread, typeof patch === 'function' ? patch(thread) : patch); saved++; } },
-        get: async () => ({ id: 'c' }), read: async () => ({ posts: [{ id: 'p', author: human, text: 'keep body' }] }) },
-      summarize: async () => { entered.resolve(); await unblock.promise; return { text: 'private digest', commit: async () => {} }; },
-      setTimer: fn => { runTimer = fn; return 1; }, clearTimer: () => {} });
-    closers.push(() => episodes.stop());
-    await episodes.start(); episodes.onTurnEnd('c', 'p'); runTimer(); await entered.promise;
-    t.ok('専用要約のモデル応答待ちでも削除を拒否', await fails(() => bots.remove({ botId: episodeBot.id })));
-    unblock.resolve(); for (let i = 0; i < 20 && !saved; i++) await flush();
-    await bots.remove({ botId: episodeBot.id });
-    const was = saved; episodes.onTurnEnd('c', 'p'); runTimer(); await flush(); await flush();
-    t.ok('削除後の古い予約から専用要約を再保存しない', saved === was);
 
     // 保存済みの inbox を新しい dispatcher から読み、復元直後も拒否する。
     const queuedBot = await make('Queue');
