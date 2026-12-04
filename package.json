@@ -2,7 +2,7 @@
   "name": "agent-host",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.48.0-beta.3",
+  "version": "0.48.0-beta.4",
   "type": "module",
   "engines": {
     "node": ">=22.16.0"
@@ -23,6 +23,7 @@
     "test:delivery": "node tests/delivery-cli.mjs",
     "lint:i18n": "node tests/lint-i18n.mjs",
     "lint:decisions": "node scripts/lint-decisions.mjs",
+    "lint:magic": "node tests/lint-magic-numbers.mjs",
     "test:safe-storage": "electron tests/desktop/safe-storage-smoke.cjs",
     "predesktop": "npm run build:web",
     "desktop": "electron .",
@@ -42,7 +43,7 @@
     "electron-updater": "6.8.9",
     "i18next": "26.5.2",
     "koffi": "3.3.3",
-    "pdfjs-dist": "5.5.207",
+    "pdfjs-dist": "6.5.438",
     "pleiad-agent": "github:OzEngineJP/pleiad-agent#ecec571e4177524d785156bc73cbe85c838c5b80",
     "smol-toml": "1.9.1",
     "ws": "^8.23.1",

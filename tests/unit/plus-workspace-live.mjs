@@ -1,4 +1,4 @@
-// Plus のページの共同編集（ADR なし・temporary/plus-realtime/plan.md）: 開いたページの本文を Yjs の複製で持ち、
+// Plus のページの共同編集（temporary/plus-realtime/plan.md）: 開いたページの本文を Yjs の複製で持ち、
 // 打った内容を HTTP のページ同期で送り、Plus の collab（Hocuspocus）の知らせで届いた差分をすぐ入れる。
 // デスクトップの道（画面の hostLivePages → ホストの /workspace-data/pageSync・pageEvents → 中継 → 偽の Plus の collab）を通して確かめる。
 import fs from 'node:fs';

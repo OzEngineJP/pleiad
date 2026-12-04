@@ -7,11 +7,11 @@
 // 規則 ③: 起動の処理が復元の処理。MCP の子の札（label）に「鍵・サーバー id・名前・cwd」と、**initialize の結果**を置く。
 // 新しいサーバーは起動で保持役の子の札を読み（readHeldMcpChildren）、次の利用（core/context-connections.mjs の acquire）で
 // その子に付く。`initialize` は送り直さない: Client.connect() が出す initialize への答えを、札に残した結果で返す
-// （MCP の子に 2 回目の initialize を受けさせない。確かめたことは ADR に書く）。
+// （MCP の子に 2 回目の initialize を受けさせない）。
 //
 // 子の ID はサーバーごとに作る（`mcp-<鍵の頭>-<乱数>`）。付け直す側は ID ではなく札の key で見分ける。
 import crypto from 'node:crypto';
-import { start } from './process.mjs';
+import { start, holderRootFor } from './process.mjs';
 import { bootEnv } from './boot-env.mjs';
 import { holderLink } from './holder/link.mjs';
 import { holderSource } from './adopt.mjs';
@@ -60,6 +60,18 @@ export async function readHeldMcpChildren({ dataDir, root = bootEnv('AGENT_HOST_
   return { client, children };
 }
 
+/**
+ * 今の保持役への口を取り直す関数（HeldMcpTransport の relink）。居る保持役にだけつなぐ（起こさない）。
+ * 保持役の親は 1 つで、後から合格した方が勝つ。起こした時の口が切れた後は、この口で付け直して止める
+ */
+export function holderRelink({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
+  return async () => {
+    const holderRoot = holderRootFor({ dataDir, root });
+    if (!dataDir || !holderRoot) return null;
+    return holderLink({ dataDir, root: holderRoot, appVersion, launch: false, log });
+  };
+}
+
 /** 札の initialize の結果（無ければ null） */
 export const initOfLabel = label => (label?.init && typeof label.init === 'object' && typeof label.init.protocolVersion === 'string' ? label.init : null);
 
@@ -76,9 +88,10 @@ const parse = line => { try { const value = JSON.parse(line); return value && ty
  * 前のサーバーの依頼への返事（この口が知らない id）は捨てる（別の依頼の返事として渡さない）。
  */
 export class HeldMcpTransport {
-  constructor({ id, source, adopted = false, init = null, label = null, log = () => {} } = {}) {
+  constructor({ id, source, adopted = false, init = null, label = null, relink = null, log = () => {} } = {}) {
     this.id = id;
     this.source = source;
+    this.relink = relink;            // 起こした時の口が切れていたとき、今の口を返す（holderRelink）
     this.adopted = adopted;
     this.init = init ?? null;
     this.label = label ?? null;
@@ -178,6 +191,22 @@ export class HeldMcpTransport {
     if (this.closed) return;
     this.closed = true;
     if (this.keepHeld) { this.source.stop(); this.source.dispose(); return; }
+    // 起こした時の口が切れていたら（後から合格した親に入れ替わった・つなぎ直し）、kill も release も切れた口へ出て捨てられ、
+    // 子は保持役に残り続ける（keepMs は親が居る間は働かない）。今の口を取り直し、付けてから止める（stopChild）
+    if (this.source.client?.connected === false) {
+      // 取り直した口がまた切れて止め損ねたときだけ（口が不安定）、もう 1 回取り直す。生きた口で止まらなかった（3 秒待っても残る）ときは繰り返さない
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const live = await this.relink?.().catch(() => null);
+        if (!live?.connected) break;
+        let stopped = false;
+        try { stopped = await live.stopChild(this.id, { waitMs: 3000, ...(Number.isInteger(this.from) && this.from >= 1 ? { from: this.from } : {}) }); }
+        catch (error) { this.log(`  external MCP: could not stop ${this.id} after the holder connection was replaced (${error?.message ?? error})`); }
+        if (stopped || live.connected) break;
+      }
+      this.source.stop();
+      this.source.dispose();
+      return;
+    }
     if (!this.exited) {
       // 止まったのを待ってから記録を捨てる（release は生きた子を断る）。読みの列が動いていなくても届くよう、口の exit を見る
       const client = this.source.client;

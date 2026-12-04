@@ -10,14 +10,14 @@ import { Button } from '../components/Button';
 import { TabList, TabPanel } from '../components/Tabs';
 import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SolidRailIcon } from './icons';
 import { settingsPages } from '../../frame-settings.mjs';
-import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry } from './types';
+import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry, Translate } from './types';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
 export type FrameOutlets = Record<'rail' | 'header' | 'list' | 'body' | 'settingsNav' | 'settingsHeader' | 'settingsBody', HTMLElement>;
 
 export interface AppFrameProps extends FrameState {
   outlets: FrameOutlets;
-  translate: (key: string, values?: Record<string, string>) => string;
+  translate: Translate;
   onNavigate: (route: AppRoute) => void;
   onListChange: (open: boolean) => void;
   onExternal: (url: string) => void;

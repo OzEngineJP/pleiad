@@ -815,4 +815,54 @@ export default async function (t) {
       t.ok('残った窓を閉じたことがログに出る', r.logs.includes('chrome-windows: closed a leftover window (its answer was lost)'), r.logs.join(' | '));
     } finally { await r.stop(); }
   }
+
+  // ===== 14. 隠す層の無い OS（macOS: conceal=false）でも、更新（snapshot → restore → readopt）で窓が落ちず、終了時に closeAllWindows で閉じられる =====
+  {
+    const chrome = await startFakeChrome({ permission: 'auto' });
+    const makeOs = () => fakeChromeOs({ chrome, features: { dialog: true, raise: true, launch: true, conceal: false, watch: false, bounds: true } });
+    const os1 = makeOs();
+    const conn = createChromeConnection({ locate: { browser: 'chrome', userDataDir: chrome.userDataDir }, os: os1, pollMs: 20 });
+    const locate = { browser: 'chrome', userDataDir: chrome.userDataDir, custom: true };
+    const scope1 = createChromeWindows({ os: os1, locate, timing: TIMING });
+    const relay1 = createChromeRelay({ connection: conn, os: os1, locate, scope: scope1 });
+    let relay2 = null;
+    try {
+      const first = await relay1.openForConversation('mac-keep', 'https://mac-keep.test/');
+      relay1.endTurn('mac-keep');
+      const second = await relay1.openForConversation('mac-gone', 'https://mac-gone.test/');
+      relay1.endTurn('mac-gone');
+      const carry = relay1.snapshot();
+      t.ok('conceal=false でも開いた窓の ID と unconcealed 印が snapshot に載る',
+        carry.windows.length === 2 && carry.windows.every(item => item.windows[0]?.unconcealed === true && item.windows[0]?.token === null), JSON.stringify(carry.windows));
+      relay1.releaseForRestart();
+
+      // サーバーが入れ替わる間に mac-gone の窓だけ人が閉じた想定
+      const goneWinId = carry.windows.find(item => item.id === 'mac-gone').windows[0].windowId;
+      chrome.browser.closeWindow(goneWinId);
+
+      const os2 = makeOs();
+      const scope2 = createChromeWindows({ os: os2, locate, timing: TIMING });
+      relay2 = createChromeRelay({ connection: conn, os: os2, locate, scope: scope2 });
+      await relay2.restore(carry);
+      await relay2.rejoin();
+      await relay2.readopt();
+
+      t.ok('更新の後も生きている macOS の窓は会話の範囲に残り、閉じた窓の記録は掃除される',
+        relay2.view.tabs('mac-keep').some(tab => tab.targetId === first.targetId)
+        && scope2.windows('mac-keep').length === 1 && scope2.windows('mac-gone').length === 0
+        && !chrome.browser.targets().some(tab => tab.targetId === second.targetId));
+
+      const held = await relay2.openForConversation('mac-held', 'https://mac-held.test/');
+      relay2.endTurn('mac-held');
+      await relay2.closeAllWindows({ skipSession: id => id === 'mac-held' });
+      t.ok('アプリ終了の closeAllWindows は、操作中でない窓（更新を越えた窓も含む）を CDP で閉じ、操作中の窓は残す',
+        !chrome.browser.targets().some(tab => tab.targetId === first.targetId)
+        && chrome.browser.targets().some(tab => tab.targetId === held.targetId));
+    } finally {
+      relay1.close();
+      relay2?.close();
+      await conn.close();
+      await chrome.stop();
+    }
+  }
 }

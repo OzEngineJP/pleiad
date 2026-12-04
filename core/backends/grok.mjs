@@ -566,6 +566,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
             held = createHeldAcp({ source: adopt.source });
             await historyCloses.wait(sessionId);
             client = await openClient(cwd, [], handlers, extraEnv, { held, adopt: { promptId } });
+            client.yoloMode = GROK_MODES[args.mode || 'ask'] === GROK_MODES.bypass;
             check();
             mapper = createGrokMapper(sessionId, mapEmit, { windowTokens: null });
             mapper.beginTurn(sentText, shownText);
@@ -605,7 +606,11 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
             // Pleiad がそろえる Hooks は、このターンだけのプラグイン（hooks/hooks.json）として _meta.pluginDirs で渡す。
             // 渡した置き場は trusted になり、保存されない（session/load でも毎回渡す）。ターンの終わりに消す（grok-hooks.mjs）
             if (args.hooksRuntime?.pluginHooks) plugin = await writeTurnPlugin(path.join(dataDir, 'grok-hooks'), args.hooksRuntime.pluginHooks);
-            const meta = plugin ? { _meta: { pluginDirs: [plugin.dir] } } : {};
+            // 全許可（bypass）は _meta.yoloMode: true で渡す。session/set_mode は Grok が何を受けても空で ACK するだけで yolo_mode を変えない
+            // （実機 1.0.62 で、set_mode だけだと events.jsonl の yolo_mode は false のまま）。保存もされないので、ターンごと・resume/load ごとに渡す
+            const yolo = GROK_MODES[args.mode || 'ask'] === GROK_MODES.bypass;
+            client.yoloMode = yolo;
+            const meta = plugin || yolo ? { _meta: { ...(plugin ? { pluginDirs: [plugin.dir] } : {}), ...(yolo ? { yoloMode: true } : {}) } } : {};
             let state;
             if (sessionId) {
               try {
@@ -723,6 +728,9 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
     async setModeLive(handle, mode) {
       const client = active.get(handle?.sessionId);
       if (!client || !GROK_MODES[mode]) return false;
+      // 全許可は起動のとき（session/new・resume・load の _meta.yoloMode）にしか決まらず、走っている最中には入れも外しもできない。
+      // 食い違うときは false を返し、止めて次のターンで入れ直す道へ回す
+      if ((mode === 'bypass') !== (client.yoloMode === true)) return false;
       try { await applyMode(client, handle.sessionId, null, mode); return true; } catch { return false; }
     },
     async releaseConversation(id) {

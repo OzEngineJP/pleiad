@@ -129,6 +129,7 @@ export class HolderClient extends EventEmitter {
   onFrame(frame) {
     switch (frame?.t) {
       case 'out': case 'err': case 'exit': case 'overflow': this.emit(frame.t, frame); break;
+      case 'spawned': this.emit('spawned', frame); break;
       case 'attached': this.settle(`attached:${frame.id}`, frame); break;
       case 'detached': this.settle(`detached:${frame.id ?? '*'}`, frame); break;
       case 'replay': this.onReplay(frame); break;

@@ -51,6 +51,35 @@ export function redactSecrets(text) {
   return out;
 }
 
+// コマンドラインの記録だけに使う規則。--key・-p は普通の引数にもあるので、別のエージェントへ渡す文章へは適用しない
+const COMMAND_LINE_RULES = [
+  // シェルの環境変数代入。KEY だけで終わる名前（MY_KEY）も、コマンドラインでは秘密として扱う
+  [/\b([A-Za-z_][A-Za-z0-9_]*(?:KEY|TOKEN|PASSWORD|PASS|SECRET)=)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/g, (_, head) => `${head}${MASK}`],
+  // curl -u user:pass（ほかのコマンドの -u でも、コロン付きなら資格情報の形）
+  [/((?:^|\s)(?:-u|--user)(?:\s+|=))(?:"[^"]*"|'[^']*'|[^\s;&|]*:[^\s;&|]*)/g, (_, head) => `${head}${MASK}`],
+  // mysql -pPASS（空白を挟むと mysql はパスワードを対話で聞くので、値はくっ付いた形だけ）
+  [/(\bmysql(?:\.exe)?\s+[^\n;&|]*?-p)(?![-\s;&|])([^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
+  // sshpass -p PASS
+  [/(\bsshpass(?:\.exe)?\s+[^\n;&|]*?-p\s+)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
+  // docker login -p PASS（-p の後の値。-p8080 のような普通の使い方は login が付くものだけに限って触れない。
+  // 単独の `x -p PASS` は普通の -p と見分けられないので対象にしない）
+  [/(\bdocker(?:\.exe)?\s+(?:[^\n;&|]*?\s)?login\s+(?:[^\n;&|]*?\s)?-p\s*)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
+  // redis-cli -a PASS
+  [/(\bredis-cli(?:\.exe)?\s+(?:[^\n;&|]*?\s)?-a\s+)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
+  // Cookie ヘッダー（名前は残さず、値の並びごと伏せる）
+  [/(\bCookie\s*:\s*)[^\r\n]+/gi, (_, head) => `${head}${MASK}`],
+  // --key X / --auth X。普通の名前でも伏せるが、この規則は外部へ渡さないプロセスの記録専用
+  [/((?:^|\s)--(?:key|auth)(?:\s+|=))(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi, (_, head) => `${head}${MASK}`],
+];
+
+/** プロセスのコマンドラインの記録用に伏せる。redactForPeer より強い規則を足す（外部へ渡す文には使わない） */
+export function redactCommandLine(text, max = 300) {
+  let out = redactSecrets(text);
+  if (out === null) return null;
+  for (const [rx, fn] of COMMAND_LINE_RULES) out = out.replace(rx, fn);
+  return out.length > max ? `${out.slice(0, max)}…` : out;
+}
+
 /** 伏せてから長さを切る（切った印に … を付ける）。伏せる前に切ると、途中で切れたトークンが伏せられずに残る */
 export function redactForPeer(text, max = 300) {
   const out = redactSecrets(text);

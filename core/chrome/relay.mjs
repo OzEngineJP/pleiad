@@ -1655,6 +1655,16 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       const failed = remaining > 0 || listed() || Boolean(osResult?.failed);
       return failed ? { closed: false, failed: true } : { closed: true };
     },
+    /** アプリの終了時: 人が操作していない会話の専用窓をすべて閉じる（更新で持ち越して OS の ref が無い窓も CDP で閉じる）。人が操作中の窓は OS の管理から外して残す */
+    async closeAllWindows({ skipSession = () => false } = {}) {
+      for (const [sessionId, entry] of [...entries]) {
+        if (entry.paused || tabHolder.held(sessionId).length > 0 || skipSession(sessionId)) {
+          scope.forget?.(sessionId, { releaseOs: true });
+          continue;
+        }
+        await this.closeConversationWindows(sessionId).catch(() => {});
+      }
+    },
     /** 会話を消した。接続を閉じて鍵を捨てる（窓は先に closeConversationWindows で閉じる） */
     forget(sessionId) {
       const entry = entries.get(sessionId);

@@ -98,6 +98,8 @@ const SUITES = [
   // 実際のサーバーの公開経路（一覧・get・read・changes・ネイティブ id）から返らないこと（再起動を含む）
   './unit/server-internal-isolation.mjs',
   './unit/file-preview.mjs',
+  // PDF.js（pdfjs-dist）: 画面と同じ入口・設定で PDF（日本語・複数ページ・画像だけ）を読み、資源の配信まで確かめる（メジャー更新の検知）
+  './unit/pdf-render.mjs',
   // プレビューの横のツリー: 経路の段は必ず返す・遅延読み込み・件数の枠と枠の外の経路・除外名も全部出す・roots の外は読めない
   './unit/file-preview-tree.mjs',
   // 可視化のメニュー（web/file-preview.mjs の vizMenuItems）: カード・新しいタブの行・保存版のタブが例外なく項目を組み立てる
@@ -351,6 +353,8 @@ const SUITES = [
   './unit/agents-lint.mjs',
   // 子を起こす API の lint: 口（core/process.mjs・desktop/process.cjs）の外で直に読むファイルを増やさない
   './unit/child-process-lint.mjs',
+  // 直書きの待ち時間の lint（tests/lint-magic-numbers.mjs）: ファイルごとの件数が基準より増えない（減るのは許す。#307）
+  './unit/magic-numbers-lint.mjs',
   // Windows の標準の道具（whoami・icacls・taskkill・tasklist・powershell・cmd）は System32 の絶対パスで呼ぶ（core/win-system.mjs）: システムのフォルダーの決め方・PATH の先頭の同名の道具に当たらない・core/ に名前だけの呼び出しを残さない
   './unit/win-system-tools.mjs',
   // OpenCode（身代わりの opencode serve）: 語彙・ツール・承認・質問・Pleiad の MCP の中継・シェルの環境変数・途中送信・中断・失敗・サブエージェント・圧縮
@@ -558,6 +562,8 @@ const SUITES = [
   './unit/context-mcp-held.mjs',
   // 起動で拾った MCP の子を、付けてから止める（本物の保持役と使い捨ての子。付けずに kill すると保持役が捨てて残り続けた）
   './unit/context-held-stop.mjs',
+  // 保持役の口が切れてつなぎ直された後も、会話の終わりで MCP の子と孫が止まる（#238）
+  './unit/context-held-relink.mjs',
   './unit/context-paging.mjs',
   './unit/mcp-orphans.mjs',
   './unit/worktree-mcp.mjs',
@@ -1001,6 +1007,8 @@ const SUITES = [
   './unit/restart-delegation.mjs',
   // 段階 3: 保持役に載せた、次の発言を待つ agy は起こし直しの起動で止める（ターン中の agy は付け直す）
   './unit/restart-agy-idle.mjs',
+  // 起こし直しで付け直した同じ agy から、古い URL・トークンのまま ply_control を呼べる
+  './unit/restart-agy-control.mjs',
   './unit/adopt-agy.mjs',
   './unit/adopt-claude.mjs',
   './unit/adopt-codex.mjs',
@@ -1407,6 +1415,8 @@ const SUITES = [
   './unit/release-bump.mjs',
   // 手元の main を動かさせない Git フック（.githooks/reference-transaction）: origin に無いコミットへの commit・merge・reset は断り、追いつき・PLEIAD_MAIN_UPDATE=1・ほかのブランチ・origin の無いリポジトリは通す（一時の git リポジトリ）
   './unit/main-guard-hook.mjs',
+  // push 前のフック（.githooks/pre-push）: global の core.hooksPath の pre-push があれば引数・標準入力ごと引き継いで終了コードを返し、往復せず、無ければ通す（一時の git リポジトリ・bare の push 先・偽の global pre-push）
+  './unit/pre-push-hook.mjs',
   // Google Play へ上げるワークフロー: APK の流れと同じ版・同じ鍵、入力と Secrets の確かめ（docs/android-releases.md「Google Play」）
   './unit/android-play-workflow.mjs',
   // TestFlight へ上げるワークフロー: main の iOS の変更と手動で動き、試験の後に Android と同じ版の決め方で上げる（docs/ios.md「TestFlight への自動の配布」）

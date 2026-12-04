@@ -33,10 +33,13 @@ import { modePosition, scopeRank, knownMode } from '../modes.mjs';
 import { workPlace } from '../../web/work-place.mjs';
 import { folderKey } from './store.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode } from './routing.mjs';
-import { WORK_NOTES_VERSION } from '../brain/inner.mjs';
+import { WORK_NOTES_VERSION, WAKE_CONVERSATION_KINDS } from '../brain/inner.mjs';
 
-/** bot の名前・本人の人格・操作の要点。区切りは空行 1 つ、末尾の改行なし */
-export function botInstructions(bot, locale) {
+/**
+ * bot の名前・本人の人格・操作の要点。区切りは空行 1 つ、末尾の改行なし。
+ * kind … 会話の種類（sidecar bot.kind）。予約（brain.wakeAdd）を作れない種類（ルーティンなど）には予約の案内を入れない（#237）。省くと案内を入れる
+ */
+export function botInstructions(bot, locale, { kind } = {}) {
   const persona = bot?.plain ? '' : String(bot?.persona ?? '').replace(/\r\n/g, '\n').trim();
   return [
     // 組み込みの bot（bot なし）は名前・人格を持たない。チャンネルのスレッドで人と直接話すエージェントとして書く
@@ -51,7 +54,7 @@ export function botInstructions(bot, locale) {
     // 自分の投稿へのリアクションは reaction の包みで届き、問いへの答えのリアクションは、付けたのが人でも bot・AI でも起こす
     agentT(locale, 'guide.bot.reaction'),
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
-    bot?.plain ? null : agentT(locale, 'guide.bot.wake'),
+    bot?.plain || (kind != null && !WAKE_CONVERSATION_KINDS.has(kind)) ? null : agentT(locale, 'guide.bot.wake'),
     // 同じ bot がほかのスレッドでも同じ共有リポジトリの main を使う。作業途中のコミットは main に積まず、worktree で進める
     agentT(locale, 'guide.bot.mainWip'),
   ].filter(Boolean).join('\n\n');
@@ -269,5 +272,5 @@ export async function botTurnSetup({ host, bots, turn }) {
     const realRoots = await Promise.all(folders.readOnlyRoots.map(realDirectory));
     folders.readOnlyRoots = [...new Set([...folders.readOnlyRoots, ...realRoots.filter(Boolean)])];
   }
-  return { botInstructions: botInstructions(bot, locale), folders };
+  return { botInstructions: botInstructions(bot, locale, { kind: meta.bot.kind }), folders };
 }

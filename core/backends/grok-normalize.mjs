@@ -29,7 +29,7 @@ function splitInterjections(text) {
 export function createGrokMapper(sessionId, emit = () => {}, { windowTokens = null, messageNamespace = null } = {}) {
   const messages = [], tools = new Map(), toolStates = new Map();
   let emitTurn = emit;
-  let current = null, expectedEcho = null, echo = '', live = false, turn = null, sepText = false, sepThink = false;
+  let current = null, expectedEcho = null, echo = '', live = false, turn = null, sepText = false, sepThink = false, textOpen = false;
   // uuid は位置から作る（ホスト記録の無いネイティブの会話は、この uuid のまま再開・再起動の後も同じ行を指す）。
   // ただし圧縮で位置がずれると別の発言に当たるので、ホスト記録に重ねるときは使わない（core/conversations.mjs の mergeMessages）。
   // 再生（session/load）の行には positional の印を付け、順序と中身で当てさせる。ライブの行には、ターンごとの乱数の入った liveUuid を付ける
@@ -88,10 +88,14 @@ export function createGrokMapper(sessionId, emit = () => {}, { windowTokens = nu
         ? { uuid, liveUuid: `${sessionId}:${turn}:${role}:${messages.length}`, role, text: '', at: null }
         : { uuid, role, text: '', at: null, positional: true };
       messages.push(current);
+      textOpen = false;
     }
     return current;
   }
   function send(event) { if (live) emitTurn({ ...event, sessionId }); }
+  // 道具の前の text.end は段落の区切りだけを知らせる。uuid は付けない（記録ではこの発言は道具の後ろまで 1 行なので、
+  // 途中の段落に uuid を付けると、同じ uuid の行が流れに 2 つ並び、分岐や重なりの見分けが記録とずれる）。uuid 付きの text.end は finish() で 1 回だけ出す
+  function endText() { textOpen = false; send({ type: 'text.end' }); }
   function accept(update) {
     const kind = update?.sessionUpdate;
     if (kind === 'usage_update') {
@@ -148,7 +152,7 @@ export function createGrokMapper(sessionId, emit = () => {}, { windowTokens = nu
       const message = row('assistant'), text = contentText(update.content);
       // ツールを挟んだあとの本文は別の段落（区切り無しに連結すると、断片同士がくっつく）
       message.text += (sepText && message.text ? '\n\n' : '') + text; sepText = false;
-      if (text) send({ type: 'text.delta', text });
+      if (text) { send({ type: 'text.delta', text }); textOpen = true; }
     } else if (kind === 'agent_thought_chunk') {
       expectedEcho = null;
       flushQueued();
@@ -170,6 +174,8 @@ export function createGrokMapper(sessionId, emit = () => {}, { windowTokens = nu
         const message = row('assistant');
         call = { id, name: String(state.title ?? state.name ?? state.kind ?? 'tool'), input: inputOf(state.rawInput), result: null };
         (message.toolCalls ??= []).push(call); tools.set(id, call); sepText = sepThink = true;
+        // 記録が道具の前で段落を分ける所に合わせて、流れでも文章を閉じる（bot の返事・書きかけと同じ区切り）
+        if (textOpen) endText();
         // ACP の kind: 'execute' はシェルのコマンド（名前は自由な題なので、名前では見分けられない。core/shell-tools.mjs）
         send({ type: 'tool.start', id, name: call.name, input: call.input, ...(state.kind === 'execute' ? { shell: true } : {}) });
       }

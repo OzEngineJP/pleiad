@@ -275,11 +275,13 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     // bot の投稿に付いたリアクション。投稿は文脈ではなく、リアクションの包みの本文に書き出しを入れる
     const reactionItems = items.filter((i) => i.postId && i.reaction);
     const innerItems = items.filter((i) => i.inner?.workNotesVersion === WORK_NOTES_VERSION);
+    // 上限で替える前の候補が始められなかった内部のターンの入力（#250）。送られた形のまま、ほかの出来事より前に渡す（先に届いていたもの）
+    const noticeItems = items.filter((i) => i.notice?.prompt);
     const triggerIds = new Set(postItems.map((i) => i.postId));
     // 聞こえただけの投稿（@ の無い人の投稿の、宛先でない bot）。包みに heard="true" を付ける。
     // 渡すのが聞こえた投稿だけなら、その後に書き上がった投稿（宛先の bot の返事など）も後ろに渡す（それを見て、言うことがあるかを決める）
     const heardIds = new Set(postItems.filter((i) => i.heard && !postItems.some((o) => o.postId === i.postId && !o.heard)).map((i) => i.postId));
-    const heardOnly = postItems.length > 0 && !innerItems.length && postItems.every((i) => heardIds.has(i.postId));
+    const heardOnly = postItems.length > 0 && !innerItems.length && !noticeItems.length && postItems.every((i) => heardIds.has(i.postId));
     // 聞こえた投稿が誰との話の続きか。自分なら付けない。消えた bot の名前は出さない
     const heardTo = new Map(postItems.filter((i) => heardIds.has(i.postId) && i.heardTo && i.heardTo !== sb?.botId && botList.some((b) => b.id === i.heardTo)).map((i) => [i.postId, i.heardTo]));
     const from = sb?.postCursor ? posts.findIndex((p) => p.id === sb.postCursor) : -1;
@@ -321,7 +323,7 @@ ${text}`;
       const p = posts.find((x) => x.id === item.postId) ?? await channels.getPost({ channelId: channel.id, postId: item.postId }).catch(() => null);
       if (p && !p.deletedAt) triggers.push(p);
     }
-    const parts = [];
+    const parts = noticeItems.map((i) => i.notice.prompt);
     if (picked.length) parts.push(channelThreadEnvelope({ ...common, posts: await Promise.all(picked.map(env)) }));
     for (const item of innerItems) parts.push(innerEnvelope({ kind: item.inner.kind === 'wake' ? 'wake' : 'pulse', at: stamp(item.at) }, item.inner.text));
     // 呼んだ bot の返事（reply）は、包みに reply="true" を付ける（固定文: 呼んだ bot の返事は reply の付いた包みで返ってくる）
@@ -348,7 +350,7 @@ ${text}`;
     // 宛先として届いた投稿があるか（聞こえただけ・リアクションだけ・引き継ぎだけのターンは false）。無ければターンの投稿を後で作る
     const addressed = triggers.some((p) => !heardIds.has(p.id));
     const suggestionRequest = nextActionRequest(items, posts, channel, sb?.botId);
-    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'), triggers, inner, heardOnly, addressed, reactions, suggestionRequest };
+    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'), triggers, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
   }
 
   // ------------------------------------------------------------ 起こす
@@ -936,7 +938,7 @@ ${text}`;
     if (host.updating?.()) { deferForUpdate(sessionId); return; }
     const turn = rt()?.turns?.get(sessionId);
     // 自分の心拍から起きた出来事（inner）は途中送信しない。走っているターンが終わってから、新しいターンで渡す
-    if (turn || starting.has(sessionId)) { const steerable = live.filter((i) => !i.inner); return steerable.length ? steerAll(sessionId, steerable, turn) : undefined; }
+    if (turn || starting.has(sessionId)) { const steerable = live.filter((i) => !i.inner && !i.notice); return steerable.length ? steerAll(sessionId, steerable, turn) : undefined; }
     if (await host.noticeBlocked?.(sessionId)) { updateDeferred.delete(sessionId); retryLater(sessionId); return; }
     return startTurn(sessionId, live);
   }
@@ -1053,7 +1055,7 @@ ${text}`;
     const lng = await lngOf(sessionId);
     const built = await buildPrompt({ sessionId, sb, channel, threadId, items, lng });
     const ids = items.map((i) => i.id);
-    if (!built.triggers.length && !built.inner && !built.reactions) { updateDeferred.delete(sessionId); await inbox.remove(ids); return; }
+    if (!built.triggers.length && !built.inner && !built.reactions && !built.notices) { updateDeferred.delete(sessionId); await inbox.remove(ids); return; }
     // 配達中の印を保存してから、サーバーがターンを確保するまで更新のリースを取らせない
     const release = host.reserveBotStart ? host.reserveBotStart() : () => {};
     if (!release) { deferForUpdate(sessionId); return; }
@@ -1219,9 +1221,10 @@ ${text}`;
       // 宛先の投稿で起きたのでないターンは、見せるもの（文・提示・承認待ち）ができるまでターンの投稿（「…」）を作らない。黙って終えたら何も残らない。
       // 聞こえた投稿だけ・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
-      // 人が会話の画面から書いたターン（userInitiated）と、呼び出しの印の無い古い呼び方は、これまでどおり始まりに作る
+      // 人が会話の画面から書いたターン（userInitiated）と、呼び出しの印の無い古い呼び方は、これまでどおり始まりに作る。
+      // routing の候補で動く会話も同じ（#246。@ で呼ばれたのに「考えている」が出なかった）。上限で本文を出さずに替えるときは onTurnEnd が仮投稿を取り下げる
       deferPost: !superseded && Boolean(channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || sb.threadId))
-        && (sb.routingCandidate || (pre ? !pre.addressed : turn.userInitiated === false)),
+        && (pre ? !pre.addressed : turn.userInitiated === false),
       cur: '', last: '', parts: [], sawText: false, presents: [],
       // bot が channels.post で自分のスレッドへ書いた（spoke）・そのうち最初の 1 件がターンの投稿に入った（filled）・2 件目からの新しい投稿の最後（explicit）
       spoke: false, filled: false, explicit: null, explicitMentions: new Set(), waiting: new Set(),
@@ -1449,7 +1452,7 @@ ${text}`;
           rec.cur = '';
           break;
         case 'tool.start':
-          if (rec.cur.trim()) { rec.last = rec.cur; rec.parts.push(rec.cur.trim()); rec.cur = ''; }
+          // 道具の開始は文章の区切りではない。同じ assistant 発言の続きが道具の後に来ることがある（ACP）ので、文字はそのままつなぐ
           break;
         case 'present':
           collectPresent(rec, event);
@@ -1491,8 +1494,7 @@ ${text}`;
         progress(rec);
         break;
       case 'tool.start':
-        // agy は道具の前後の文章を同じ assistant 発言で流す。境界で控え、どちらも投稿に残す。
-        if (rec.cur.trim()) { rec.last = rec.cur; rec.parts.push(rec.cur.trim()); rec.cur = ''; }
+        // agy は道具の前後の文章を同じ assistant 発言で流す。開始は区切りではないので、文字はそのままつなぐ
         progress(rec);
         break;
       case 'present':
@@ -1718,12 +1720,28 @@ ${text}`;
         }
       }
       const visible = rec.botControlled || rec.published || rec.lastWritten !== PLACEHOLDER;
-      retry = Boolean(nextSession && rec.itemIds.length && !visible && !rec.spoke && !rec.possibleEffect && !rec.receivedSteer && !rec.priorReply);
+      // 何も書かず・何もせずに上限で終わったターンだけ、次の候補でやり直す。
+      // 送信待ちの項目で始めたターンは項目を、Pleiad が内部で起こしたターン（子の完了の知らせなど。項目が無い）はその入力を、次の候補の inbox へ移す（#250）
+      const untouched = !visible && !rec.spoke && !rec.possibleEffect && !rec.receivedSteer && !rec.priorReply;
+      // 内部のターンの投稿は書き始めまで作らない（deferPost）ので、投稿の有無では書き始めたか分からない。
+      // 何か書いた（[[no-reply]] だけも、黙ると決めた結果）・出したものがあれば移さない。
+      // 完了の知らせは、エージェントが受け取る（promptAccepted）まで委譲の台帳が持ち主で、受け取られた後は台帳が送達済みにして手放す。bot が移すのは手放した後だけ（二重に入れない）
+      const noticePrompt = nextSession && !rec.itemIds.length && turn.userInitiated === false && typeof turn.internalPrompt === 'string' && turn.internalPrompt
+        && (!turn.ledgerNotice || turn.promptAccepted)
+        && !rec.presents.length && ![...rec.parts, rec.cur].some((part) => String(part ?? '').trim())
+        ? turn.internalPrompt : null;
+      retry = Boolean(nextSession && untouched && (rec.itemIds.length || noticePrompt));
       if (retry && rec.postId) {
         try { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); }
         catch (e) { retry = false; log('could not withdraw the pending bot post:', errText(e)); }
       }
-      if (retry) await inbox.mark(rec.itemIds, 'pending', { sessionId: nextSession });
+      if (retry && rec.itemIds.length) await inbox.mark(rec.itemIds, 'pending', { sessionId: nextSession });
+      // 次の候補の送信待ちに、人の投稿と同じ形で積む。次の候補が空き次第、pump が始める（決め打ちの回数・時間で諦めない）。
+      // 積めなければ、渡らないまま消えるので、移せなかったことを残す
+      if (retry && noticePrompt) {
+        try { await inbox.add({ sessionId: nextSession, botId: rec.botId, channelId: rec.channelId, threadId: rec.threadId, postId: null, notice: { prompt: noticePrompt } }); }
+        catch (e) { log('could not hand the notice to the next candidate:', errText(e)); }
+      }
       const ok = outcome === 'ok';
       const state = ok ? 'done' : outcome === 'error' && !interrupted ? 'failed' : 'stopped';
       if (state === 'failed' && !rec.committed && rec.error && POST_KINDS.has(rec.kind)) {

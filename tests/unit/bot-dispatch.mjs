@@ -9,6 +9,8 @@ import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createInboxStore } from '../../core/bots/inbox.mjs';
 import { createDispatcher, PLACEHOLDER, PROGRESS_MIN_CHARS, progressBody } from '../../core/bots/dispatch.mjs';
+import { createDevinMapper } from '../../core/backends/devin-normalize.mjs';
+import { createGrokMapper } from '../../core/backends/grok-normalize.mjs';
 
 export const name = 'bot-dispatch';
 export const title = 'bot を起こす・配る: @ で起こす・返事の @ で連鎖・止める・途中送信とたまった出来事・DM・暗黙では起こさない・再起動の戻し・inbox.json';
@@ -224,7 +226,7 @@ export default async function (t) {
         t.ok('返事より先に途中送信が届いたら、空の投稿は取り下げ、道具の前の返事は新しい投稿に表示される',
           removed.includes(empty.id) && second.id !== empty.id && second.text === visible, JSON.stringify({ removed, posts: w.posts }));
         w.d.onTurnEvent(w.turn, { type: 'tool.start', id: 't1', name: 'Read', input: {} });
-        w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '追加の投稿への返事' });
+        w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '\n\n追加の投稿への返事' });
         await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
         t.ok('新しい投稿の返事は、次の道具を呼んでも同じ投稿に残る', second.text === `${visible}\n\n追加の投稿への返事` && second.state === 'done'
           && w.posts.filter((p) => p.turn && p !== empty).length === 1, JSON.stringify(w.posts));
@@ -688,14 +690,14 @@ export default async function (t) {
         t.ok('E1-3: 書き始めの断片（a・abc・abc12）と、短い文章が終わった後も、投稿は「…」のまま', fragments.every((x) => x === PLACEHOLDER), JSON.stringify(fragments));
         const narration = 'まず README を開いて、最初の行がどう書かれているかを、周りの行の書き方と合わせて確かめます。';
         t.ok('長い文章は文の切れ目まで出し、前の短い文章も残す', await feed({ type: 'text.delta', text: `${narration}そして` }) === `abc12\n\n${narration}`);
-        t.ok('道具を呼んでも前の文章を投稿に残す', (await feed({ type: 'tool.start', id: 'x', name: 'Read', input: {} }))?.includes(`${narration}そして`));
-        t.ok('道具の後の短い断片は、書き終えるまで表示しない', (await feed({ type: 'text.delta', text: '12' }))?.includes(`${narration}そして`));
+        t.ok('道具を呼んでも前の文章を投稿に残す（道具は文の切れ目にしない）', (await feed({ type: 'tool.start', id: 'x', name: 'Read', input: {} })) === `abc12\n\n${narration}`);
+        t.ok('道具の後の短い断片は、書き終えるまで表示しない', (await feed({ type: 'text.delta', text: '12' })) === `abc12\n\n${narration}`);
         await feed({ type: 'text.end' });
         const answer = '一行目は中央寄せの画像タグで、そこから先にプロジェクトの紹介と使い方の説明が順に続いています。';
         t.ok('次の返事を流す間も前の文章と文の切れ目まで出す', (await feed({ type: 'text.delta', text: `${answer}詳しくは` }))?.includes(answer));
         w.turns.delete('s1');
         await d.onTurnEnd(turn, { outcome: 'ok' });
-        t.ok('終わりには短い文・独り言・最後の文を順番どおり全て残す', turnPost().text === `abc12\n\n${narration}そして\n\n12\n\n${answer}詳しくは` && turnPost().state === 'done', JSON.stringify(turnPost()));
+        t.ok('終わりには短い文・独り言・最後の文を順番どおり全て残す（道具の前後は文字どおりつなぐ）', turnPost().text === `abc12\n\n${narration}そして12\n\n${answer}詳しくは` && turnPost().state === 'done', JSON.stringify(turnPost()));
 
         // bot 自身が書いた本文（進捗のチェックリスト）は、独り言を引っ込めるときにも上書きしない
         const own = world('plain');
@@ -724,14 +726,38 @@ export default async function (t) {
         const narr = 'Server name is empty. Let me check the call_op schema.';
         const answer = 'いまは D:/dev/pleiad で作業しています。';
         const tool = { type: 'tool.start', id: 't1', name: 'call_op', input: {} };
-        const agy = await run([{ type: 'text.delta', text: narr }, tool, { type: 'text.delta', text: answer }, { type: 'text.end' }], `${narr}${answer}`);
-        t.ok('Antigravity の道具前後の文章を順番に残す', agy.text === `${narr}\n\n${answer}` && agy.state === 'done', JSON.stringify(agy));
+        const agy = await run([{ type: 'text.delta', text: narr }, tool, { type: 'text.delta', text: `\n\n${answer}` }, { type: 'text.end' }], `${narr}\n\n${answer}`);
+        t.ok('Antigravity の道具前後の文章を順番に残す（段落の空行は本文の文字から）', agy.text === `${narr}\n\n${answer}` && agy.state === 'done', JSON.stringify(agy));
         const claude = await run([{ type: 'text.delta', text: narr }, { type: 'text.end' }, tool, { type: 'text.delta', text: answer }, { type: 'text.end' }], answer);
         t.ok('Claude・Codex の道具前後で分かれた文章を順番に残す', claude.text === `${narr}\n\n${answer}`);
+        const normalized = async (createMapper) => {
+          const events = [];
+          const mapper = createMapper('s', (event) => events.push(event));
+          const chunk = (text) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+          mapper.beginTurn('確認して');
+          mapper.accept(chunk('確認します。'));
+          mapper.accept({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'call_op', rawInput: {}, status: 'running' });
+          mapper.accept({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'ok' });
+          mapper.accept(chunk('結果は…'));
+          mapper.finish();
+          return { events, post: await run(events, '結果は…') };
+        };
+        for (const [label, createMapper] of [['Devin', createDevinMapper], ['Grok', createGrokMapper]]) {
+          const { events, post } = await normalized(createMapper);
+          const endAt = events.findIndex((event) => event.type === 'text.end');
+          const toolAt = events.findIndex((event) => event.type === 'tool.start');
+          t.ok(`${label} の正規化は道具の前で文章を閉じ、bot の返事を段落で分ける`, endAt >= 0 && toolAt >= 0 && endAt < toolAt && post.text === '確認します。\n\n結果は…', JSON.stringify({ events: events.map((event) => event.type), text: post.text }));
+          const ends = events.filter((event) => event.type === 'text.end');
+          t.ok(`${label} の道具の前の text.end は uuid を持たず、uuid 付きはターンの終わりの 1 回だけ`, ends.length === 2 && !ends[0].uuid && !!ends[1].uuid, JSON.stringify(ends));
+        }
         const plain = await run([{ type: 'text.delta', text: `${narr}${answer}` }, { type: 'text.end' }], `${narr}${answer}`);
         t.ok('道具を呼ばなかったターンも文章を保つ', plain.text === `${narr}${answer}`);
         const tail = await run([{ type: 'text.delta', text: narr }, tool], narr);
         t.ok('道具の後に文が無くても、道具の前の文を残す', tail.text === narr);
+        const beforeTool = '先ほどは少しお休みに入ってしまっていましたが、無事お話し';
+        const afterTool = 'できるようになりました。';
+        const continuous = await run([{ type: 'text.delta', text: beforeTool }, tool, { type: 'text.delta', text: afterTool }, { type: 'text.end' }], `${beforeTool}${afterTool}`);
+        t.ok('文の途中をまたぐ道具で空行を入れない（Antigravity の assistant 発言の写しと同じ）', continuous.text === `${beforeTool}${afterTool}`, JSON.stringify(continuous));
         const long = await run([{ type: 'text.delta', text: '長'.repeat(20_100) }, { type: 'text.end' }], '使わない');
         t.ok('投稿の 20,000 文字上限を守って末尾を省略する', long.text.length === 20_000 && long.text.endsWith('…'));
       }
@@ -1110,6 +1136,111 @@ export default async function (t) {
           const redo = w.posts.find(p => p.turn?.sessionId === 's2');
           t.ok('bot: やり直した返答の投稿の turn に、替わった先の backend・model を書く', redo?.turn.backend === 'antigravity' && redo.turn.model === 'gemini-3.8-flash' && !('account' in redo.turn), JSON.stringify(redo));
         }
+      }
+      // 子の完了の知らせで起きたターン（内部のターン。送信待ちの項目が無い）が上限で終わったら、人の入力を待たずに同じ入力を次の候補へ渡す（#250）。
+      // 投稿・操作を始めた後は、二重に実行しないので渡し直さない
+      for (const begun of [null, 'thinking', 'tool', 'text']) {
+        const w = world('none', { realStart: true });
+        const bot = await w.d.bots.get({ botId: 'b_1' });
+        bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+        w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+        w.d.bots.createSession = async () => { w.sessions.s2 = { bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+        w.turns.delete('s1');
+        const notice = '<task-notice>子の作業が終わりました。結果は 3 件です。</task-notice>';
+        const turn = { info: { sessionId: 's1' }, agentLocale: 'ja', usage: {}, stream: {}, userInitiated: false, internalPrompt: notice };
+        await w.d.turnExtras(turn);
+        if (begun === 'tool') w.d.onTurnEvent(turn, { type: 'tool.start', name: 'shell' });
+        if (begun === 'text') { w.d.onTurnEvent(turn, { type: 'text.delta', text: '子が終わりました。' }); await tick(); }
+        if (begun === 'thinking') w.d.onTurnEvent(turn, { type: 'thinking.delta', text: '考え中' });
+        await w.d.onTurnEnd(turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const reruns = w.started.filter(({ args }) => args.sessionId === 's2');
+        const again = begun === null || begun === 'thinking';
+        const label = again ? `bot: 完了の知らせのターンが上限で${begun ? '考えただけで' : '何もせずに'}終わったら、人の入力なしで同じ知らせを次の候補へ渡す`
+          : `bot: 完了の知らせのターンが上限で終わっても、${begun} を始めた後は次の候補へ渡し直さない`;
+        t.ok(label, again
+          ? reruns.length === 1 && reruns[0].args.prompt === notice && reruns[0].hooks?.internal === true && w.threads['c_1/p_root'].sessions.b_1 === 's2'
+          : reruns.length === 0,
+        JSON.stringify({ started: w.started.map(({ args, hooks }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 40), hooks })), thread: w.threads['c_1/p_root'] }));
+      }
+      // #250: 人の投稿が重なったときは、通知を inbox に残して次の候補が空くまで待つ。時間で諦める再試行にしない
+      {
+        const mk = async () => {
+          const w = world('none', { realStart: true });
+          const bot = await w.d.bots.get({ botId: 'b_1' });
+          bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+          w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+          w.turns.delete('s1');
+          return w;
+        };
+        const notice = '<task-notice>子の作業が終わりました。結果は 3 件です。</task-notice>';
+        const noticeTurn = (sessionId) => ({ info: { sessionId }, agentLocale: 'ja', usage: {}, stream: {}, userInitiated: false, internalPrompt: notice, promptAccepted: true });
+
+        // 人のターンが先に走っている: 通知はそのターンへ割り込まず、inbox に残して、終わってから始める
+        const busy = await mk();
+        let busyTurn = null;
+        busy.d.bots.createSession = async () => {
+          busy.sessions.s2 = { bot: { ...busy.sessions.s1.bot, postCursor: null, delivered: [] } };
+          busyTurn = { info: { sessionId: 's2' }, agentLocale: 'ja', usage: {}, stream: {}, userInitiated: true };
+          await busy.d.turnExtras(busyTurn);
+          busy.turns.set('s2', busyTurn);   // 人のターンが走っている
+          return { sessionId: 's2' };
+        };
+        const firstTurn = noticeTurn('s1');
+        await busy.d.turnExtras(firstTurn);
+        await busy.d.onTurnEnd(firstTurn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const beforeOpen = busy.started.filter(({ args }) => args.sessionId === 's2' && args.prompt === notice);
+        const queued = await busy.d.inbox.list({ sessionId: 's2', status: 'pending' });
+        t.ok('bot: 次の候補が人のターンで空いていない間は、完了の知らせを始めずに inbox へ残す（時間で諦めない）',
+          beforeOpen.length === 0 && queued.some((i) => i.notice?.prompt === notice),
+          JSON.stringify({ started: busy.started.map(({ args }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 80) })), queued }));
+        busy.turns.delete('s2');
+        await busy.d.onTurnEnd(busyTurn, { outcome: 'ok' });
+        await tick();
+        const afterOpen = busy.started.filter(({ args }) => args.sessionId === 's2' && args.prompt === notice);
+        t.ok('bot: 人のターンが終わって次の候補が空くと、残していた完了の知らせを同じ入力で始める',
+          afterOpen.length === 1 && afterOpen[0].hooks?.internal === true,
+          JSON.stringify(busy.started.map(({ args, hooks }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 80), hooks }))));
+
+        // 人の投稿がまだ送られていない: 同じ入力の束にまとめる。通知は先に届いているので、人の投稿より前に置く
+        const queuedWorld = await mk();
+        queuedWorld.d.bots.createSession = async () => { queuedWorld.sessions.s2 = { bot: { ...queuedWorld.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+        const limitedTurn = noticeTurn('s1');
+        await queuedWorld.d.turnExtras(limitedTurn);
+        // 人の投稿は、次の候補の送信待ちに先に入っている（s2 がまだ始めていない）
+        await queuedWorld.d.inbox.add({ sessionId: 's2', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: queuedWorld.posts[1].id });
+        await queuedWorld.d.onTurnEnd(limitedTurn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const starts = queuedWorld.started.filter(({ args }) => args.sessionId === 's2');
+        const prompt = starts[0]?.args.prompt ?? '';
+        t.ok('bot: 人の投稿と完了の知らせが待っているときは 1 回にまとめ、先に届いた知らせを前に置く',
+          starts.length === 1 && prompt.includes(notice) && prompt.includes('追記 2') && prompt.indexOf(notice) < prompt.indexOf('追記 2'),
+          JSON.stringify(starts.map(({ args }) => args.prompt)));
+      }
+      // #250: エージェントが受け取る前に上限で終わった通知は委譲の台帳が送り直すので、bot は二重に渡し直さない。
+      // [[no-reply]] だけを出したターンは、黙ると決めたものとして渡し直さない
+      for (const kind of ['unaccepted', 'silent']) {
+        const w = world('none', { realStart: true });
+        const bot = await w.d.bots.get({ botId: 'b_1' });
+        bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+        w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+        w.d.bots.createSession = async () => { w.sessions.s2 = { bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+        w.turns.delete('s1');
+        const notice = '<task-notice>子の作業が終わりました。</task-notice>';
+        const turn = { info: { sessionId: 's1' }, agentLocale: 'ja', usage: {}, stream: {}, userInitiated: false, internalPrompt: notice, ledgerNotice: true, ...(kind === 'silent' ? { promptAccepted: true } : {}) };
+        await w.d.turnExtras(turn);
+        if (kind === 'silent') {
+          w.d.onTurnEvent(turn, { type: 'text.delta', text: '[[no-reply]]' });
+          w.d.onTurnEvent(turn, { type: 'text.end' });
+        }
+        await w.d.onTurnEnd(turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const reruns = w.started.filter(({ args }) => args.sessionId === 's2' && args.prompt === notice);
+        t.ok(kind === 'unaccepted'
+          ? 'bot: 完了の知らせがエージェントに受け取られる前に上限で終わったときは、bot からは渡し直さない（委譲の台帳に任せる）'
+          : 'bot: [[no-reply]] だけを出して上限で終わったときは、黙ると決めたものとして次の候補へ渡し直さない',
+        reruns.length === 0, JSON.stringify(w.started.map(({ args }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 80) }))));
       }
       // E1-2（Antigravity）: 会話を続けるときに人格（エージェント定義）を渡し直しても最初の指示のまま動くので、人格を直した後の最初のターンに、新しい人格を末尾の文脈として渡す
       {

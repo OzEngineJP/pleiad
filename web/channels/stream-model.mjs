@@ -1,7 +1,7 @@
 // スレッドの bot の返事の「書きかけ」の組み立て。純粋な部品（DOM に触れない。web/channels/thread-stream.mjs が使う）。
 // core/bots/dispatch.mjs が投稿の本文を組む畳み方と同じにする:
-//   - 文章の流れ（text.delta）は貯め、区切り（text.end・tool.start）で 1 つの段落に確定する
-//   - 段落は黙る印（[[no-reply]]）を外し、空になったものは落とし、「空行 1 つ」でつなぐ
+//   - 文章の流れ（text.delta）は貯め、文章の区切り（text.end）で 1 つの段落に確定する
+//   - 道具の開始は文章の区切りではない（同じ assistant 発言が道具の後に続く）。段落は黙る印（[[no-reply]]）を外し、空になったものは落とし、「空行 1 つ」でつなぐ
 // 画面に出す「確定前の分」は、書きかけの全体から、いま保存されている投稿の本文（と、その前に確定した投稿の本文）を先頭から外した残り。
 // 保存は 1 秒に 1 回・文の切れ目までなので、残りは「次の保存までに書かれた分」になる。
 
@@ -34,7 +34,6 @@ export function applyStreamEvent(stream, event) {
       stream.cur += String(event.text ?? '');
       return true;
     case 'text.end':
-    case 'tool.start':
       if (stream.cur.trim()) stream.parts.push(stream.cur.trim());
       stream.cur = '';
       return true;

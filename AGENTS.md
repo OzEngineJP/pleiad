@@ -18,9 +18,9 @@
 
 ## 構成
 
-core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`adr/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md#本体の画面)。
+core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`decisions/`・`specs/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md#本体の画面)。
 
-環境変数: `AGENT_HOST_PORT`（既定 7420。使用中なら空きへ移る）・`AGENT_HOST_DATA`（既定 `~/.agent-host`）・`AGENT_HOST_BACKENDS`・各 CLI の実行ファイル（`AGENT_HOST_CLAUDE_BIN`・`AGENT_HOST_CODEX_BIN`・`AGENT_HOST_AGY_BIN`・`AGENT_HOST_OPENCODE_BIN`・`AGENT_HOST_DEVIN_BIN`・`AGENT_HOST_GROK_BIN`・`AGENT_HOST_PLEIAD_AGENT_BIN`）。ほかの `AGENT_HOST_*` は使う所のコードと ADR にある（`git grep <名前>`）。
+環境変数: `AGENT_HOST_PORT`（既定 7420。使用中なら空きへ移る）・`AGENT_HOST_DATA`（既定 `~/.agent-host`）・`AGENT_HOST_BACKENDS`・各 CLI の実行ファイル（`AGENT_HOST_CLAUDE_BIN`・`AGENT_HOST_CODEX_BIN`・`AGENT_HOST_AGY_BIN`・`AGENT_HOST_OPENCODE_BIN`・`AGENT_HOST_DEVIN_BIN`・`AGENT_HOST_GROK_BIN`・`AGENT_HOST_PLEIAD_AGENT_BIN`）。ほかの `AGENT_HOST_*` は使う所のコードにある（`git grep <名前>`）。
 
 ## 試験
 
@@ -28,6 +28,8 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 - 手元の PC で全部（`npm test`）・`--shard` を流すと、重い処理の鍵（`scripts/heavy-lock.mjs`。共有の枠 3 つ）を自動で取り、空くまで待つ（待つ間は `[with-lock] waiting (shared): slot1: pid=… <コマンド> (waited N min)`）。並列の既定は手元 4・CI は従来どおり。1〜数本の絞り込み・`--list`・CI は取らない。逃げ道は `--no-lock`。`with-lock.mjs -- npm test` のように巻いて流しても二重には取らない。決まりは `docs/dev-verification.md`「並列と分割」。
 - `npm run test:e2e` は本物の LLM を呼ぶので、実サービスとの接続を確かめる変更でだけ流す。文書だけの変更は内容と `git diff --check` の確認でよい。
 - 試験・画面の確かめでつまずいたら、先に `docs/dev-verification.md`。
+
+- 待ちは出来事（終わり・応答・状態の変化）で待つ。裸の `setTimeout` の数・`Date.now() + 数`・`sleep(数)`・再試行の数を増やさない（`tests/lint-magic-numbers.mjs`。残す期限・上限は名前を付けるか行末に `// wait: <何を守るか>`。止まったら失敗の文言に従う）。
 
 ## 画面の確かめ
 
@@ -51,7 +53,7 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 
 - 人の判断が要る決定だけを `docs/decisions/` に 1 ファイル 1 件で書き、前置きの `enforced_by.reason` に機械で守れない理由を示す。機械で守れる決まりは試験や lint に置く。覆った決定は削除する。
 - 現在の仕様は分野ごとに `docs/specs/<分野>.md` 1 本に書く。分野は `docs/decision-areas.json` を参照する。`docs/decision-limits.json` の決定件数と仕様の UTF-8 バイト数は現在値に合わせる。検査で差が出たら表示された値に更新する。
-- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧 ADR の番号参照は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
+- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧記録（番号付きの参照・旧置き場への追加・その呼び名）は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
 
 ## サーバーの起動と確認
 

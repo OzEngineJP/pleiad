@@ -57,6 +57,9 @@ export default function (t) {
     assistant.map((e) => e.type).join(",") === "text.end,tool.start");
   t.ok("tool.start が id / name / input を運ぶ",
     assistant[1].id === "tu_1" && assistant[1].name === "Bash" && assistant[1].input.command === "ls");
+  t.ok("Claude のシェルは起動の出来事を持つ印を付け、task_started をプロセス起動として渡す",
+    assistant[1].shellStartEvents === true
+      && one({ type: "system", subtype: "task_started", task_id: "task1", tool_use_id: "tu_1", task_type: "local_bash" })[0].processStarted === true);
 
   t.ok("input が無いツールでも input は object になる",
     one({ type: "assistant", message: { content: [{ type: "tool_use", id: "x", name: "Foo" }] } })[1].input

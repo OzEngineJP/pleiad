@@ -70,7 +70,9 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     entry.transport?.setKeepHeld?.(keepOnClose);
     // connect が終わる前に dispose/abort されても、後から生まれた client を回収する。
     // exit イベントでも stdin を同期的に閉じ始める。通常の終了経路は完了まで await する。
-    const stopped = entry.client?.close().catch(() => {});
+    // 口が先に切れた（保持役の親の入れ替わりなど）と、SDK の client は transport を手放していて client.close() は transport を閉じない。
+    // 子の持ち主は entry なので、transport を直接も閉じる（閉じ済みなら何もしない）。さもないと子が保持役に残り続ける
+    const stopped = entry.client ? Promise.all([entry.client.close().catch(() => {}), Promise.resolve(entry.transport?.close?.()).catch(() => {})]) : undefined;
     return entry.closing = entry.started.then(async result => {
       await (stopped ?? result.client?.close().catch(() => {}));
     }).finally(() => { all.delete(entry); });

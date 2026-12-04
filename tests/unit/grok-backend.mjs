@@ -158,6 +158,31 @@ export default async function (t) {
     t.ok('渡さないターンの session/resume は mcpServers が空で _meta が無い', JSON.stringify(plain?.params?.mcpServers) === '[]' && !('_meta' in (plain?.params ?? {})), JSON.stringify(plain?.params));
     t.ok('渡さないターンは互換の Hooks の環境変数を変えない', compatUntouched(plain?.env));
 
+    // 3b. 全許可（bypass）: session/set_mode は Grok が何を受けても空で ACK するだけで yolo_mode を変えない（実機 1.0.62 で確認）。
+    //     全許可は _meta.yoloMode: true を session/new・resume・load へ、そのターンごとに渡す。ほかのモードには付けない
+    mark = calls.length;
+    const bypassed = await turn({ cwd, mode: 'bypass', hooksRuntime: { pluginHooks, compatHookEnv } });
+    const bypassNew = of('session/new', mark)[0];
+    t.ok('bypass の新しい会話は session/new に _meta.yoloMode: true を渡す（pluginDirs と並ぶ）',
+      bypassNew?.params?._meta?.yoloMode === true && bypassNew.params._meta.pluginDirs?.length === 1, JSON.stringify(bypassNew?.params?._meta));
+    mark = calls.length;
+    await turn({ sessionId: bypassed.sessionId, cwd, mode: 'bypass' });
+    t.ok('bypass の続きは session/resume に _meta.yoloMode: true を渡す', of('session/resume', mark)[0]?.params?._meta?.yoloMode === true, JSON.stringify(of('session/resume', mark)[0]?.params));
+    rejectResume = true;
+    mark = calls.length;
+    await turn({ sessionId: bypassed.sessionId, cwd, mode: 'bypass' });
+    t.ok('session/resume が未対応なら session/load にも _meta.yoloMode: true を渡す', of('session/load', mark)[0]?.params?._meta?.yoloMode === true);
+    rejectResume = false;
+    mark = calls.length;
+    await turn({ sessionId: bypassed.sessionId, cwd, mode: 'ask' });
+    t.ok('bypass の会話を ask で続けるターンは yoloMode を渡さない（全許可は保存されず、ターンごとに決まる）',
+      !('_meta' in (of('session/resume', mark)[0]?.params ?? {})), JSON.stringify(of('session/resume', mark)[0]?.params));
+    for (const mode of ['auto', 'accept-edits', 'plan']) {
+      mark = calls.length;
+      await turn({ cwd, mode });
+      t.ok(`${mode} は yoloMode を渡さない`, !('_meta' in (of('session/new', mark)[0]?.params ?? {})));
+    }
+
     // 4. 別の会話（別の場所）の新しいターン: 前の会話の分が混ざらない
     mark = calls.length;
     await turn({ cwd: other });
@@ -328,8 +353,46 @@ export default async function (t) {
     t.ok('モデルのACKが指定と異なるときは次ターンへ回す', !await backend.setModelLive(control.handle, MODEL));
     selectionMismatch = false;
     t.ok('未知の承認モードは送らない', !await backend.setModeLive(control.handle, 'unknown'));
+    t.ok('全許可でない稼働中のターンを bypass へは変えられない（set_mode は yolo_mode を変えない）。次のターンへ回す', !await backend.setModeLive(control.handle, 'bypass'));
     holdPrompt = false; releasePrompt(); await running;
     t.ok('終わったターンに設定変更を送らない', !await backend.setModelLive(control.handle, MODEL) && !await backend.setModeLive(control.handle, 'ask'));
+    {
+      let readyYolo;
+      const yoloControl = { onReady: new Promise(resolve => { readyYolo = resolve; }) };
+      const yoloControlArgs = { onReady: readyYolo };
+      holdPrompt = true;
+      const yoloRunning = turn({ cwd, mode: 'bypass', control: yoloControlArgs });
+      await yoloControl.onReady;
+      t.ok('全許可で走っているターンは、bypass のままなら変更なしで通り、全許可を外す変更は次のターンへ回す',
+        await backend.setModeLive(yoloControlArgs.handle, 'bypass') && !await backend.setModeLive(yoloControlArgs.handle, 'ask') && !await backend.setModeLive(yoloControlArgs.handle, 'plan'));
+      holdPrompt = false; releasePrompt(); await yoloRunning;
+    }
+    {
+      let adoptReady;
+      const adoptedReady = new Promise(resolve => { adoptReady = resolve; });
+      const adoptInstances = [];
+      class FakeAdoptAcp extends FakeAcp {
+        constructor(options) {
+          super(options);
+          adoptInstances.push(this);
+          this.running = new Promise(resolve => { this.finish = () => resolve({ stopReason: 'end_turn' }); });
+        }
+        async open() { return null; }
+        adoptTrailing(ids) { this.trailing = ids; }
+        begin() { adoptReady(this); }
+        async settleTrailing() {}
+      }
+      const adoptBackend = createGrokBackend({ Acp: FakeAdoptAcp, command: () => ['grok-fixture'], dataDir });
+      const source = { write() {}, client: { sendBatch() {}, label() {}, mark() {} } };
+      const adoptedId = 'grok-adopted-bypass';
+      const adopting = adoptBackend.adoptTurn({ sessionId: adoptedId, prompt: 'held prompt', cwd, mode: 'bypass', emit: () => {},
+        card: { held: true, grok: { promptId: 'prompt-1', sessionId: adoptedId, sent: 'held prompt', shown: 'held prompt', prompts: [] } }, source });
+      await adoptedReady;
+      t.ok('保持役から付け直した全許可の Grok も、稼働中に全許可を外す変更は次のターンへ回す',
+        await adoptBackend.setModeLive({ sessionId: adoptedId }, 'bypass') && !await adoptBackend.setModeLive({ sessionId: adoptedId }, 'ask'));
+      adoptInstances[0].finish();
+      await adopting;
+    }
 
     // 保存済みのモデル・effortが起動引数を上書きしても、プロンプトを送る前に今回の指定へ戻す。
     resumeSelection = { models: { currentModelId: 'saved-model' }, configOptions: [

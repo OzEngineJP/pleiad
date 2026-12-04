@@ -2253,5 +2253,22 @@ export default async function (t) {
       t.ok('mac: live port never opens a setup window or asks for TCC', spawned === 0 && helperCalls === 0);
     } finally { await chrome.stop(); }
   }
+  {
+    const closedIds = [];
+    const os = createMacChromeOs({
+      helper: {
+        call: async (op, args) => {
+          if (op === 'chromeWindows') return { windows: [{ id: 'ax-10-1', title: 'PLY-0123456789abcdef - Google Chrome' }, { id: 'ax-10-2', title: 'User tab - Google Chrome' }] };
+          if (op === 'foreground') return { app: { pid: 99, name: 'Pleiad', bundleId: 'jp.ply.desktop' } };
+          if (op === 'chromeClose') { closedIds.push(args.id); return { ok: true }; }
+          return null;
+        },
+      },
+    });
+    await os.foreground();
+    const agentRef = await os.findWindowByNonce('0123456789abcdef');
+    t.ok('mac: closeAllAgents closes tracked agent windows and leaves foreign windows untouched',
+      agentRef?.id === 'ax-10-1' && os.closeAllAgents() === 1 && JSON.stringify(closedIds) === '["ax-10-1"]' && os.closeAllAgents() === 0);
+  }
 
 }

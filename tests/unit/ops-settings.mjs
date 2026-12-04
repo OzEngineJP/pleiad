@@ -114,6 +114,7 @@ export default async function (t) {
     ['externalSitePermissions', false, 'riskOf（関所を緩める向きがある）'],
     ['chromeProfileNotes', false, 'この PC の Chrome のプロファイルに付けるメモ（機械に固有）'],
     ['chromeNewProfile', false, 'この PC の Chrome のプロファイルを指す（機械に固有）'],
+    ['chromeIdleCloseMinutes', true, '使われなくなった Chrome の窓を閉じるまでの待ち時間の好み'],
     ['childThreadRenderer', false, '子の会話のダイアログの描き方の切り替え（不具合時の逃げ道。端末ごとに決める）'],
     ['computerUse', false, 'riskOf（関所を緩める向きがある）。アプリの実行ファイルの path を含む'],
     ['voice', false, 'riskOf（費用の安全弁を緩める向きがある）'],
@@ -156,6 +157,12 @@ export default async function (t) {
       && (await registry.invoke(unbound, 'settings.set', { key: 'instructionBudget', value: null }, f.deps)).ok && !('instructionBudget' in f.prefs)
       && (await registry.invoke(unbound, 'settings.set', { key: 'locale', value: null }, f.deps)).code === 'INVALID');
     t.ok('範囲の検査（instructionBudget）', (await registry.invoke(unbound, 'settings.set', { key: 'instructionBudget', value: 5 }, f.deps)).code === 'INVALID');
+    t.ok('放置した Chrome 窓の自動クローズ分数（chromeIdleCloseMinutes）: 0（無効）と 1..10080 を受け付け、null で既定（1440）に戻し、範囲外は INVALID',
+      (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: 30 }, f.deps)).ok && f.prefs.chromeIdleCloseMinutes === 30
+      && (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: 0 }, f.deps)).ok && f.prefs.chromeIdleCloseMinutes === 0
+      && (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: null }, f.deps)).ok && !('chromeIdleCloseMinutes' in f.prefs)
+      && (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: -1 }, f.deps)).code === 'INVALID'
+      && (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: 10081 }, f.deps)).code === 'INVALID');
     const model = await registry.invoke(unbound, 'settings.set', { key: 'model', value: 'fast', backend: 'codex' }, f.deps);
     t.ok('model は backend つきで書ける（エージェントごとに覚える）。知らないモデル・エージェントは INVALID', model.ok && f.log.writes.at(-1).join() === 'pref,model,fast'
       && (await registry.invoke(unbound, 'settings.set', { key: 'model', value: 'nope' }, f.deps)).code === 'INVALID'
