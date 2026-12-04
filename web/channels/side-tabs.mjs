@@ -2,7 +2,7 @@
 // 起動時の面は web/view-address.mjs から受け取る。あなた待ちが残っている間は、今いる側でもアイコン右上の点と読み上げ名を保つ。
 import { t } from '../i18n.mjs';
 import { reducedMotion } from '../motion.mjs';
-import { unreadMark } from '../sidebar-marks.mjs';
+import { unreadMark } from '../side.mjs';
 
 const TABS = ['chats', 'channels'];
 // 読み上げの名前（キーは直書きで持つ。i18n-lint が使われているかを見るため）

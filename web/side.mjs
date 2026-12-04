@@ -21,14 +21,15 @@ import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
 // 一覧は置き場所の木（role=tree、フォーカスは #groups 1 つ）。置き場所・状態・グループの器・行が treeitem で、
 // 指している項目は aria-activedescendant で伝える。Tab 1 回で入って 1 回で抜ける（行が何百あっても）。
 // 矢印は指す項目を動かすだけで会話は開かない。Enter / Space で開く（docs/design-system.md §4.1「キーボード」）。
-import { runMark } from "./arc.mjs";
-import { rowMarkState, groupMarkState, markNode, activityMarkNode, approvalMark } from "./sidebar-marks.mjs";
+import { runMark, satMark } from "./arc.mjs";
+import { rowMarkState, groupMarkState } from "./sidebar-marks.mjs";
+import { timeText } from "./schedule-times.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from './channels/thread-folders.mjs';
 import { fmt, t } from "./i18n.mjs";
 import { familiesOf } from "./family.mjs";
-import { interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
+import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
 import { branchIcon } from "./icons.mjs";
 import { parseTerms, matchLocal, findRanges, localOrder, periodSince, pushRecentSearch, searchShortcutLabel, searchShortcutAria } from "./session-find.mjs";
 import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
@@ -81,6 +82,65 @@ export function agentLogo(id) {
     if (node.tagName === "IMG") node.alt = "";
   }
   return mark;
+}
+
+export function unreadMark() {
+  const mark = svgEl("svg", { viewBox: "0 0 14 14", class: "unread-mark", role: "img", "aria-label": t("sidebar.unread") });
+  const title = svgEl("title");
+  title.textContent = t("sidebar.unread");
+  mark.append(title, svgEl("circle", { cx: 7, cy: 7, r: 4.5, fill: "currentColor" }));
+  return mark;
+}
+
+/** 脇の行の時計の印と時刻の字（「◷ 14:20」「◷ 2:30 に再開」）。 */
+function scheduleMark(text, label = text) {
+  const mark = el("span", "row-sched");
+  const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  svg.append(svgEl("circle", { cx: 12, cy: 12, r: 8 }), svgEl("path", { d: "M12 7v5l3 2" }));
+  mark.append(svg, document.createTextNode(text));
+  mark.setAttribute("aria-label", label);
+  return mark;
+}
+
+/** 承認待ちの印。器の見出しでは文言を出さず ◆ だけ（2 件以上なら数を添える） */
+function approvalMark(n) {
+  const label = n > 1 ? t("sidebar.waitingCount", { count: n }) : t("sidebar.waiting");
+  const m = el("span", "wait only", n > 1 ? String(n) : "");
+  m.setAttribute("role", "img");
+  m.setAttribute("aria-label", label);
+  m.title = label;
+  return m;
+}
+
+/**
+ * 印の状態（web/sidebar-marks.mjs の rowMarkState・groupMarkState）から印を 1 つ作る。脇の行・見出し・器・bot の行はすべてこれを通す。
+ * waiting は場所に合わせて approval（◆）・dot（行の印）・text（行の字）を選ぶ。
+ * runningLabel は見出し・bot の行で変える。stopped は詳細のある会話では理由を引く。
+ */
+function markNode(state, { waiting = "approval", waitingLabel, runningLabel, stoppedLabel, stoppedRead } = {}) {
+  if (!state?.kind) return null;
+  if (state.kind === "waiting") {
+    if (waiting === "text") return el("span", "wait", waitingLabel ?? t("sidebar.waiting"));
+    if (waiting === "dot") {
+      const m = el("span", "wait only", "");
+      m.setAttribute("role", "img");
+      m.setAttribute("aria-label", waitingLabel ?? t("sidebar.waiting"));
+      return m;
+    }
+    return approvalMark(1);   // 見出しは ◆ だけ。数を添えるのは親の行の要約（famSummary）
+  }
+  if (state.kind === "running") return runMark(runningLabel ?? t("activity.turnRunning"));
+  if (state.kind === "behind") return satMark(state.behind ?? state.n ?? 1, t("activity.behindCount", { count: state.behind ?? state.n ?? 1 }));
+  if (state.kind === "stopped") return warnMark(stoppedLabel ?? (state.stopped && Object.keys(state.stopped).length ? interruptLabel(state.stopped) : interruptLabel(null)), { read: stoppedRead ?? state.stopped?.unread === false });
+  if (state.kind === "missed") return warnMark(t("schedule.sideMissed"));
+  if (state.kind === "scheduled") return scheduleMark(t("schedule.sideSend", { time: timeText(state.sendAt) }));
+  if (state.kind === "unread") return unreadMark();
+  return null;
+}
+
+/** 行に出す動きの印（あなた待ちの有無とは別）。 */
+function activityMarkNode(state, options) {
+  return markNode({ ...state, kind: state?.activityKind ?? null }, options);
 }
 
 /** 保存待ちの語（移動中・削除中・作成中）。回る弧は「動いている会話」の印なので置かず、語の上を光が通る（design-system.md §4.6） */
