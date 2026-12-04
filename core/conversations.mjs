@@ -387,6 +387,23 @@ function sameJson(a, b) {
   return keys === 0;
 }
 
+// 記録の行の写し（配列と素のオブジェクトは作り直し、文字列は共有する。文字列は変えられないので共有しても記録は変わらない）。
+// structuredClone はツールの結果の本文まで写すので、6.7 MB の記録で開くたびに 10 ms かかっていた。
+// 記録は JSON の形だが、それ以外のもの（Date など）が混じっていたら structuredClone で写す
+function copyRows(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(copyRows);
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return structuredClone(value);
+  const out = {};
+  for (const key of Object.keys(value)) {
+    // ツールの入力などに "__proto__" という鍵があっても、代入で原型を差し替えず自分の鍵として写す
+    if (key === "__proto__") Object.defineProperty(out, key, { value: copyRows(value[key]), enumerable: true, writable: true, configurable: true });
+    else out[key] = copyRows(value[key]);
+  }
+  return out;
+}
+
 // 同じ発言の候補（前から順の通し番号）のうち、まだ使っていない最初の番号。無ければ -1。used は増えるだけなので、各候補の先頭は戻らない
 function firstUnused(used, ...lists) {
   let best = -1;
@@ -778,7 +795,7 @@ export function wrapBackend(native) {
     // 保存分には、見分けを足す前に保存したシステム側の行（圧縮の要約・コマンドの行・中断など）が生のまま残っている。
     // 読むたびに文面で見分ける（core/system-messages.mjs。kind の付いた発言は触らない）
     const preparing = performance.now();
-    const messages = classifySystemMessages(structuredClone(r.messages));
+    const messages = classifySystemMessages(copyRows(r.messages));
     if (!options?.fullResults) for (const m of messages) for (const call of m.toolCalls ?? []) {
       if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated"));
     }

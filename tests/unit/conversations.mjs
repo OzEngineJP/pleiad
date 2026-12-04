@@ -35,6 +35,7 @@ export default async function(t) {
   const child = await promisify(execFile)(process.execPath,
     [fileURLToPath(new URL('../lib/conversations-compaction-worker.mjs', import.meta.url))], { timeout: 30000 });
   t.ok('圧縮の ID 変換・未送信・旧来会話・Claude の経路', child.stdout.includes('compaction contracts passed'));
+  t.ok('会話を開くたびの写しは前の structuredClone と同じ発言を返し、記録とオブジェクトを共有しない（返した発言を書き換えても記録は変わらない）', child.stdout.includes('read copy contracts passed'), child.stdout + child.stderr);
   t.ok('旧プロンプトの bot 会話は履歴を保持して文脈を切り替え、以後の引継ぎにも旧メモを混ぜない', child.stdout.includes('bot context contracts passed'), child.stdout + child.stderr);
   t.ok('記録から組み立て直す機能は、記憶の受け渡しに頼らずふつうの会話で動く（ON なら記録から組み立てた引き継ぎ・OFF なら JSON の写し）', child.stdout.includes('rebuild contracts passed'), child.stdout + child.stderr);
   t.ok('隠れた会話の片付けは、ネイティブの会話を消せるときだけ記録ごと消す（一覧に戻ってこない）', child.stdout.includes('hidden delete contracts passed'), child.stdout + child.stderr);
@@ -219,6 +220,77 @@ export async function compactionContracts() {
   assert.equal(shown[0]?.result.truncated, undefined);
   assert.equal(shown[1]?.result.truncated, true);
   assert.ok(shown[1].result.text.length < long.length);
+}
+
+// 会話を開くたびの写し（core/conversations.mjs の copyRows。文字列を共有する）: 前の structuredClone → 見分け → 切り詰めと同じ発言を返し、
+// 返した発言のどのオブジェクトも記録と共有しない（返した発言をどう書き換えても、記録と次に開いたときの発言は変わらない）
+export async function readCopyContracts() {
+  const { classifySystemMessages } = await import('../../core/system-messages.mjs');
+  const { cutToolResult } = await import('../../core/backends/shared.mjs');
+  const big = 'r'.repeat(20000);
+  // 見分けがまとめる行（コマンドとその出力・`!` の入力と出力）、圧縮の要約、大小の結果、入れ子の入力、undefined の値、"__proto__" の鍵、Date
+  const rows = () => [
+    { role: 'user', uuid: 'cmd', text: '<command-name>/model</command-name><command-args>opus</command-args>' },
+    { role: 'user', uuid: 'cmd-out', text: '<local-command-stdout>Set model to opus</local-command-stdout>' },
+    { role: 'user', uuid: 'sh', text: '<bash-input>ls</bash-input>' },
+    { role: 'user', uuid: 'sh-out', text: '<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>' },
+    { role: 'user', uuid: 'u1', text: 'go', attachments: [{ name: 'a.png', path: 'C:/shots/a.png' }], note: undefined },
+    { role: 'assistant', uuid: 'a1', text: '', at: new Date(Date.UTC(2026, 10, 1)), toolCalls: [
+      { id: 'big', name: 'Bash', input: { command: 'cat big', env: { A: ['1', { deep: [true, null, 2] }] } }, result: { text: big, isError: false } },
+      { id: 'small', name: 'Bash', input: JSON.parse('{"__proto__":{"polluted":true},"command":"echo"}'), result: { text: 'ok', isError: false } },
+      { id: 'pending', name: 'Read', input: { path: 'x' }, result: undefined }] },
+    { role: 'user', uuid: 'sum', text: 'This session is being continued from a previous conversation. Summary here.' },
+    { role: 'assistant', uuid: 'a2', text: 'done' },
+  ];
+  const wrapped = wrapBackend({ id: 'claude', capabilities: {},
+    async runTurn(a) { a.emit({ type: 'session', sessionId: 'copy-native' }); },
+    async getMessages() { return rows(); },
+    async getSession() { return { title: 'go' }; },
+  });
+  const id = await createConversation(wrapped, {});
+  await wrapped.runTurn({ sessionId: id, prompt: 'go', cwd: 'cwd', signal: new AbortController().signal, emit: () => {}, askPermission: async () => ({ allow: true }) });
+  const record = async () => (await conversation(id)).messages;
+  // 前の作り方（structuredClone の写しに見分けと切り詰めをかける）
+  const before = (list, cut) => {
+    const messages = classifySystemMessages(structuredClone(list));
+    if (cut) for (const m of messages) for (const call of m.toolCalls ?? []) {
+      if (call.result) call.result = cutToolResult(call.name, call.result, translate('conversations.truncated'));
+    }
+    return messages;
+  };
+  const objects = (value, into = new Set()) => {
+    if (value && typeof value === 'object' && !into.has(value)) { into.add(value); for (const v of Object.values(value)) objects(v, into); }
+    return into;
+  };
+  // 返した発言の中を全部書き換える（文字列・数は変え、配列には足し、オブジェクトには鍵を足す）
+  const scribble = (value, seen = new Set()) => {
+    if (!value || typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    for (const key of Object.keys(value)) {
+      scribble(value[key], seen);
+      if (typeof value[key] === 'string') value[key] += '!';
+      else if (typeof value[key] === 'number') value[key] += 1;
+    }
+    if (Array.isArray(value)) value.push('extra'); else value.scribbled = true;
+  };
+  for (const fullResults of [false, true]) {
+    const label = fullResults ? 'fullResults' : '切り詰め';
+    const shown = await wrapped.getMessages(id, fullResults ? { fullResults } : undefined);
+    const kept = await record();
+    assert.deepStrictEqual(shown, before(kept, !fullResults), `${label}: 前の写し方と同じ発言`);
+    assert.ok(shown.some(m => m.kind === 'command' && m.output) && shown.some(m => m.kind === 'shell' && m.stdout) && shown.some(m => m.kind === 'compactSummary'),
+      `${label}: 見分けがまとめた行がある（試験の前提）`);
+    const bigCall = shown.find(m => m.toolCalls)?.toolCalls.find(c => c.id === 'big');
+    assert.equal(Boolean(bigCall.result.truncated), !fullResults, `${label}: 大きい結果の切り詰め`);
+    const shared = objects(kept);
+    assert.ok([...objects(shown)].every(o => !shared.has(o)), `${label}: 返した発言のオブジェクトを記録と共有しない`);
+    const saved = JSON.stringify(kept);
+    scribble(shown);
+    assert.equal(JSON.stringify(await record()), saved, `${label}: 返した発言を書き換えても記録は変わらない`);
+    assert.equal(kept.find(m => m.toolCalls)?.toolCalls.find(c => c.id === 'big').result.text, big, `${label}: 記録の結果は切り詰めない`);
+    assert.deepStrictEqual(await wrapped.getMessages(id, fullResults ? { fullResults } : undefined), before(await record(), !fullResults), `${label}: 次に開いた発言も同じ`);
+  }
+  assert.equal({}.polluted, undefined, '"__proto__" の鍵で原型を汚さない');
 }
 
 export async function botContextContracts() {
