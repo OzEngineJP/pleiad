@@ -132,6 +132,21 @@ export default async function (t) {
     f.watch.close();
   }
   {
+    // 承認の登録が tool_use より遅れ、その間の見回りで「いない」と数えた分が、承認待ちをまたいで残らない
+    let probes = 0;
+    const f = fixture({ answer: 'requeue', shellProcess: async () => { probes += 1; return false; } });
+    f.start('s', 'a', 'Bash', 'echo hi', { shellStartEvents: true });
+    await f.at(0.01);
+    f.waiting.add('s');
+    await f.at(0.02);
+    f.waiting.delete('s');
+    await f.at(0.03);
+    t.ok('承認の前に数えた「いない」は承認待ちで消え、承認の後の 1 回では誤報にしない', probes === 2 && f.sent.length === 0 && f.raised.length === 0, JSON.stringify({ probes, sent: f.sent }));
+    await f.at(0.04);
+    t.ok('承認の後に続けて 2 回いなければ、誤報ではなく本当の知らせにする', f.sent.length === 1 && f.sent[0].command.startUnconfirmed === true, JSON.stringify(f.sent));
+    f.watch.close();
+  }
+  {
     const f = fixture({ delegated: (id) => id === 'child' });
     f.start('child', 'a', 'bash', 'npm test');
     f.start('s', 'acp', 'Run tests', 'npm test', { shell: true });
