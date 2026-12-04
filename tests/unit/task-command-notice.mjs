@@ -239,6 +239,22 @@ export default async function(t) {
     t.ok('依頼元が忙しくても途中送信できるなら無音を知らせる', steered.silent[0].minutes === 5);
   } finally { await steered.close(); }
 
+  // 無音通知の配送に失敗しても、続いている停滞なら無音の長さを置いてやり直す。
+  // 1 回の失敗で silenceNotifiedAt が残り、14 時間黙ったまま知らせない状態（issue #112）にしない
+  let silenceCalls = 0;
+  const retry = await fixture({ silenceMinutes: 5, deliverSilence: async (task, minutes) => {
+    silenceCalls += 1;
+    retry.silent.push({ task, minutes });
+    return silenceCalls === 1 ? 'error' : 'ok';
+  } });
+  try {
+    await retry.tick(5); await until(() => retry.silent.length === 1);
+    await retry.tick(9.99);
+    t.ok('無音通知の配送失敗を同じ見回りで繰り返さない', retry.silent.length === 1);
+    await retry.tick(10); await until(() => retry.silent.length === 2);
+    t.ok('無音通知の配送失敗は無音の長さを置いてやり直す', retry.silent.length === 2 && retry.silent[1].minutes === 10);
+  } finally { await retry.close(); }
+
   for (const locale of ['en', 'ja']) for (const supported of [true, false]) {
     const args = { list: normalizePlyInstructions(), locale, supported, routing: true, canDelegate: true, bridge: true };
     const child = withAdded('', turnInstructions({ ...args, child: true }));
