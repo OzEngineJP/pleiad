@@ -13,6 +13,7 @@ import {
   isReviewMode, createInviteStore, loadInvite, inviteDaysLeft, parseInviteDays, INVITE_MAX_DEVICES, INVITE_DEFAULT_DAYS, INVITE_MAX_DAYS,
 } from './remote/review-invite.mjs';
 import qrcode from '../web/vendor/qrcode-generator.mjs';
+import { adoptLegacyEnv } from './legacy-names.mjs';
 
 export const REVIEW_HOST_NAME = 'Pleiad Review';
 
@@ -160,6 +161,7 @@ export async function main(argv, { env = process.env, out = line => console.log(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  adoptLegacyEnv(process.env);
   main(process.argv.slice(2)).then(
     () => process.exit(0),
     e => { console.error(e instanceof UsageError ? e.message : `Error: ${e.message}`); process.exit(e instanceof UsageError ? 2 : 1); },

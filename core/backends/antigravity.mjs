@@ -431,7 +431,7 @@ const DENIED_RE = /permission check failed|denied permission/i;
 const REVIEW_MODES = new Set(["request-review"]);
 
 /** 中継に渡したトークン（mcpServers の env。antigravity-context.mjs の prepareAgent）。1 本でも口へ来れば、agy は Pleiad の MCP を起こしている */
-const RELAY_AUTH_KEYS = ["PLEIAD_RELAY_CONTEXT_AUTHORIZATION", "PLEIAD_RELAY_AGENTS_AUTHORIZATION", "PLEIAD_RELAY_COMPUTER_AUTHORIZATION", "PLEIAD_RELAY_BROWSER_AUTHORIZATION", "PLEIAD_RELAY_CONTROL_AUTHORIZATION"];
+const RELAY_AUTH_KEYS = ["PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION", "PLEIAD_MCP_RELAY_AGENTS_AUTHORIZATION", "PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION", "PLEIAD_MCP_RELAY_BROWSER_AUTHORIZATION", "PLEIAD_MCP_RELAY_CONTROL_AUTHORIZATION"];
 const relayTokens = (env) => RELAY_AUTH_KEYS.map((k) => env?.[k]).filter((v) => typeof v === "string" && /^Bearer [a-f0-9]{64}$/.test(v));
 
 /**

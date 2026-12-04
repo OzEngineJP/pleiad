@@ -194,7 +194,7 @@ export default async function (t) {
       const base = `http://127.0.0.1:${upstream.address().port}/mcp`;
       const auth = 'Bearer ' + 'a'.repeat(64);
       const child = spawn(process.execPath, [path.join(ROOT, 'core', 'agy-context-relay.mjs'), '--context', '--computer', '--browser'], {
-        env: { ...process.env, PLEIAD_RELAY_CONTEXT_URL: `${base}/context`, PLEIAD_RELAY_CONTEXT_AUTHORIZATION: auth, PLEIAD_RELAY_COMPUTER_URL: `${base}/computer`, PLEIAD_RELAY_COMPUTER_AUTHORIZATION: auth, PLEIAD_RELAY_BROWSER_URL: `${base}/browser`, PLEIAD_RELAY_BROWSER_AUTHORIZATION: auth },
+        env: { ...process.env, PLEIAD_MCP_RELAY_CONTEXT_URL: `${base}/context`, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: auth, PLEIAD_MCP_RELAY_COMPUTER_URL: `${base}/computer`, PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION: auth, PLEIAD_MCP_RELAY_BROWSER_URL: `${base}/browser`, PLEIAD_MCP_RELAY_BROWSER_AUTHORIZATION: auth },
         stdio: ['pipe', 'pipe', 'ignore'] });
       let out = '';
       child.stdout.on('data', d => { out += d; });
@@ -219,7 +219,7 @@ export default async function (t) {
         && replies[5]?.result?.content?.[0]?.text === 'context:instructions_for_path' && replies[6]?.result?.resources && seen.includes('browser tools/call hand_to_user Bearer a'), JSON.stringify([replies, seen]).slice(0, 600));
       // つながらない接続先（env 無し）は黙って外し、残りで動く
       const partial = spawn(process.execPath, [path.join(ROOT, 'core', 'agy-context-relay.mjs'), '--computer', '--browser'], {
-        env: { ...process.env, PLEIAD_RELAY_COMPUTER_URL: '', PLEIAD_RELAY_COMPUTER_AUTHORIZATION: '', PLEIAD_RELAY_BROWSER_URL: `${base}/browser`, PLEIAD_RELAY_BROWSER_AUTHORIZATION: auth }, stdio: ['pipe', 'pipe', 'ignore'] });
+        env: { ...process.env, PLEIAD_MCP_RELAY_COMPUTER_URL: '', PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION: '', PLEIAD_MCP_RELAY_BROWSER_URL: `${base}/browser`, PLEIAD_MCP_RELAY_BROWSER_AUTHORIZATION: auth }, stdio: ['pipe', 'pipe', 'ignore'] });
       let pout = '';
       partial.stdout.on('data', d => { pout += d; });
       partial.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');

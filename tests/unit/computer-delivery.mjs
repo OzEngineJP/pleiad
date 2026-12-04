@@ -32,7 +32,7 @@ const mcpConfOf = (options) => { const conf = options?.extraArgs?.['mcp-config']
 /** 中継を env なしで起こし（--computer）、JSON-RPC を流して返事を集める */
 async function relayAlone(messages) {
   const env = { ...process.env };
-  for (const k of ["PLEIAD_RELAY_COMPUTER_URL", "PLEIAD_RELAY_COMPUTER_AUTHORIZATION", "PLEIAD_RELAY_CONTEXT_URL", "PLEIAD_RELAY_CONTEXT_AUTHORIZATION"]) delete env[k];
+  for (const k of ["PLEIAD_MCP_RELAY_COMPUTER_URL", "PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION", "PLEIAD_MCP_RELAY_CONTEXT_URL", "PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION"]) delete env[k];
   const child = spawn(process.execPath, [path.join(ROOT, "core", "agy-context-relay.mjs"), "--computer"], { env, stdio: ["pipe", "pipe", "ignore"] });
   let out = "";
   child.stdout.setEncoding("utf8");

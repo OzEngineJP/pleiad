@@ -36,7 +36,7 @@ export const KEPT_ENV = new Set([
 ]);
 const KEPT_PREFIXES = ['PLEIAD_TEST_'];
 /** 会話のシェル・中継・保持役へ Pleiad が差し込む変数。serverBaseEnv でテストサーバーに継がない */
-const SERVER_SCRUBBED_PREFIXES = ['PLEIAD_CLI_', 'PLEIAD_CONTROL_', 'PLEIAD_RELAY_', 'PLEIAD_OPENCODE_', 'PLEIAD_LINK_', 'PLY_', 'AGENT_BROWSER_', 'AGY_CLI_', 'ANTIGRAVITY_']; // legacy-name-ok
+const SERVER_SCRUBBED_PREFIXES = ['PLEIAD_CLI_', 'PLEIAD_CONTROL_', 'PLEIAD_MCP_RELAY_', 'PLEIAD_OPENCODE_', 'PLEIAD_LINK_', 'PLY_', 'AGENT_BROWSER_', 'AGY_CLI_', 'ANTIGRAVITY_']; // legacy-name-ok
 
 /** この名前は、実行元から継いだものとして外すか（Windows は変数名の大小を区別しないので、大文字にそろえて見る） */
 export function isInheritedEnvName(name) {
@@ -54,7 +54,7 @@ export function scrubInheritedEnv(env = process.env) {
 
 /**
  * テストのサーバーの env の元（tests/lib/server.mjs）。env の写しから、main が起動の時にだけ渡す変数（core/boot-env.mjs）と、
- * Pleiad が会話のシェル・中継へ渡す変数（PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLEIAD_RELAY_*・PLY_*・AGENT_BROWSER_*。PLEIAD_TEST_* は残す）を除く。
+ * Pleiad が会話のシェル・中継へ渡す変数（PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLEIAD_MCP_RELAY_*（利用者が付ける PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET とは別）・PLY_*・AGENT_BROWSER_*。PLEIAD_TEST_* は残す）を除く。
  * 実行元から継いだ分は test-env が先に外しているが、test-env を読まない入口でも、サーバーと `!` の行の結果が実行元のシェルに左右されない
  * （PLEIAD_CLI_* が残ると cli-launcher の起動口の判定が実行元の Ply.exe を指す）。
  * ほかの PLEIAD_* / AGENT_HOST_* は残す（テストが process.env に入れてサーバーへ継がせるもの: PLEIAD_CODEX_BIN など）

@@ -28,7 +28,7 @@ await openServer();
 const opened = bridge.open({ origin: `http://127.0.0.1:${port}`, locale: 'en' });
 const startDown = process.argv[2] === 'startdown';   // 口が閉じたまま agy を起動する（中継の initialize が失敗する場合）
 if (startDown) { await closeServer(); log('--- MCP port CLOSED before agy starts'); }
-const mcpServers = relayMcpServers({ contextEnabled: true, env: { PLEIAD_RELAY_CONTEXT_URL: opened.url, PLEIAD_RELAY_CONTEXT_AUTHORIZATION: opened.headers.Authorization, PLEIAD_RELAY_CONTEXT_LOCALE: 'en' } });
+const mcpServers = relayMcpServers({ contextEnabled: true, env: { PLEIAD_MCP_RELAY_CONTEXT_URL: opened.url, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: opened.headers.Authorization, PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'en' } });
 const model = process.env.PROBE_AGY_MODEL ?? 'gemini-3.8-flash-low';
 const { command, args } = agyLaunch({ cwd: work, skipPermissions: true });
 const h = new HolderSim(command, args, { cwd: work, env: { ...process.env } });

@@ -1,6 +1,6 @@
 // agy の中継（core/agy-context-relay.mjs）の再試行（無停止の更新 段階 3）。サーバーが入れ替わる間（口が閉じて開き直すまで 1〜数秒）にツールを引く・呼ぶと、
 // 中継が「つながる前の失敗」だけ数秒やり直し、agy にはエラーを見せない。つながった後の切れ（ECONNRESET など）は呼び出しが二重に走りうるので、やり直さない。
-// 待つ上限は PLEIAD_RELAY_RETRY_MS（0 で再試行しない）。中継は本物のプロセス、口は本物の HTTP サーバー（閉じて、開き直す）
+// 待つ上限は PLEIAD_MCP_RELAY_RETRY_MS（0 で再試行しない）。中継は本物のプロセス、口は本物の HTTP サーバー（閉じて、開き直す）
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -25,7 +25,7 @@ async function freePort() {
 /** 中継を起こし、JSON-RPC を 1 つ流して、返事を待つ。{ reply, ms } */
 async function ask(port, message, { retryMs, env = {}, onSpawn } = {}) {
   const child = spawn(process.execPath, [path.join(ROOT, 'core', 'agy-context-relay.mjs')], {
-    env: { ...process.env, PLEIAD_RELAY_CONTEXT_URL: `http://127.0.0.1:${port}/mcp/context`, PLEIAD_RELAY_CONTEXT_AUTHORIZATION: AUTH, ...(retryMs !== undefined ? { PLEIAD_RELAY_RETRY_MS: String(retryMs) } : {}), ...env },
+    env: { ...process.env, PLEIAD_MCP_RELAY_CONTEXT_URL: `http://127.0.0.1:${port}/mcp/context`, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: AUTH, ...(retryMs !== undefined ? { PLEIAD_MCP_RELAY_RETRY_MS: String(retryMs) } : {}), ...env },
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   await new Promise((resolve, reject) => {
@@ -65,7 +65,7 @@ export default async function (t) {
     } finally { server?.close(); }
   }
 
-  // 開かないままなら、上限（PLEIAD_RELAY_RETRY_MS）でエラーにする
+  // 開かないままなら、上限（PLEIAD_MCP_RELAY_RETRY_MS）でエラーにする
   {
     const port = await freePort();
     const { reply, ms } = await ask(port, listed, { retryMs: 600 });
@@ -77,7 +77,7 @@ export default async function (t) {
   {
     const port = await freePort();
     const { reply, ms } = await ask(port, listed, { retryMs: 0 });
-    t.ok('PLEIAD_RELAY_RETRY_MS=0 は再試行しない（即エラー）', reply?.error?.code === -32603 && ms < 3000, `${ms} ms ${JSON.stringify(reply)}`);
+    t.ok('PLEIAD_MCP_RELAY_RETRY_MS=0 は再試行しない（即エラー）', reply?.error?.code === -32603 && ms < 3000, `${ms} ms ${JSON.stringify(reply)}`);
   }
 
   // つながった後の切れは、やり直さない（呼び出しが二重に走りうる）
@@ -122,7 +122,7 @@ export default async function (t) {
       "import { registerHooks } from 'node:module'; registerHooks({ load(url, ctx, next) { if (url.endsWith('/i18n.mjs')) process.stderr.write('LOADED_I18N\\n'); return next(url, ctx); } });",
     );
     const child = spawn(process.execPath, ['--import', probeHook, path.join(ROOT, 'core', 'agy-context-relay.mjs')], {
-      env: { ...process.env, PLEIAD_RELAY_CONTEXT_URL: `http://127.0.0.1:${port}/mcp/context`, PLEIAD_RELAY_CONTEXT_AUTHORIZATION: AUTH, PLEIAD_RELAY_CONTEXT_LOCALE: 'ja' },
+      env: { ...process.env, PLEIAD_MCP_RELAY_CONTEXT_URL: `http://127.0.0.1:${port}/mcp/context`, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: AUTH, PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'ja' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     try {
@@ -156,18 +156,18 @@ export default async function (t) {
     const s401 = await serve(port401, (req, res) => { req.resume(); req.on('end', () => { res.writeHead(401); res.end(); }); });
     const s500 = await serve(port500, (req, res) => { req.resume(); req.on('end', () => { res.writeHead(500); res.end(); }); });
     try {
-      const ja401 = (await ask(port401, listed, { env: { PLEIAD_RELAY_CONTEXT_LOCALE: 'ja' } })).reply;
-      const ja500 = (await ask(port500, listed, { env: { PLEIAD_RELAY_CONTEXT_LOCALE: 'ja' } })).reply;
-      const jaDown = (await ask(closedPort, listed, { retryMs: 0, env: { PLEIAD_RELAY_CONTEXT_LOCALE: 'ja' } })).reply;
+      const ja401 = (await ask(port401, listed, { env: { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'ja' } })).reply;
+      const ja500 = (await ask(port500, listed, { env: { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'ja' } })).reply;
+      const jaDown = (await ask(closedPort, listed, { retryMs: 0, env: { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'ja' } })).reply;
       t.ok('日本語ロケールで 401 / 500 / 接続不能のエラー文言を遅延読み込みで返す',
         ja401?.error?.code === -32001 && ja401.error.message.includes('このターンでは使えません')
         && ja500?.error?.code === -32603 && ja500.error.message.includes('HTTP 500') && ja500.error.message.includes('届きません')
         && jaDown?.error?.code === -32603 && jaDown.error.message.includes('届きません'),
         JSON.stringify({ ja401, ja500, jaDown }));
 
-      const en401 = (await ask(port401, listed, { env: { PLEIAD_RELAY_CONTEXT_LOCALE: 'en' } })).reply;
-      const en500 = (await ask(port500, listed, { env: { PLEIAD_RELAY_CONTEXT_LOCALE: 'en' } })).reply;
-      const enDown = (await ask(closedPort, listed, { retryMs: 0, env: { PLEIAD_RELAY_CONTEXT_LOCALE: 'en' } })).reply;
+      const en401 = (await ask(port401, listed, { env: { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'en' } })).reply;
+      const en500 = (await ask(port500, listed, { env: { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'en' } })).reply;
+      const enDown = (await ask(closedPort, listed, { retryMs: 0, env: { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'en' } })).reply;
       t.ok('英語ロケールで 401 / 500 / 接続不能のエラー文言を遅延読み込みで返す',
         en401?.error?.code === -32001 && en401.error.message.includes('not available in this turn')
         && en500?.error?.code === -32603 && en500.error.message.includes('HTTP 500') && en500.error.message.includes('Cannot reach Pleiad context')

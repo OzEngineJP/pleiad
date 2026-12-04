@@ -20,7 +20,7 @@ export const title = 'antigravity に Pleiad のコンテキスト（指示・Sk
 /** 中継を env なしで起こし、JSON-RPC を流して返事を集める */
 async function relayAlone(messages) {
   const env = { ...process.env };
-  delete env.PLEIAD_RELAY_CONTEXT_URL; delete env.PLEIAD_RELAY_CONTEXT_AUTHORIZATION;
+  delete env.PLEIAD_MCP_RELAY_CONTEXT_URL; delete env.PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION;
   const child = spawn(process.execPath, [path.join(ROOT, 'core', 'agy-context-relay.mjs')], { env, stdio: ['pipe', 'pipe', 'ignore'] });
   let out = '';
   child.stdout.setEncoding('utf8');

@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA_SCHEMA } from './data-schema.mjs';
+import { adoptLegacyEnv } from './legacy-names.mjs';
 import { IPC_RANGE } from './main-link.mjs';
 import { PROTOCOL_VERSION } from './protocol.mjs';
 
@@ -44,6 +45,7 @@ export function compatInfo({ appRoot = path.join(path.dirname(fileURLToPath(impo
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  adoptLegacyEnv(process.env);
   const dataDir = process.env.PLEIAD_DATA ? path.resolve(process.env.PLEIAD_DATA) : path.join(os.homedir(), '.agent-host');
   process.stdout.write(`${JSON.stringify(compatInfo({ dataDir }))}\n`);
 }

@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
+import { adoptLegacyEnv } from '../legacy-names.mjs';
 import { markRuntimeInUse } from '../runtime-use.mjs';
 import { LINK_VERSION, BIG_LINE_BYTES, CARRY_MAX_BYTES, HELLO_TIMEOUT_MS, ID_GAP, NEWLINE, LineReader, controlLine, parseControl, peekLine } from './link-wire.mjs';
 
@@ -239,7 +240,9 @@ export function startLinkChild({ pipe, secret, root = '', key = '', log = () => 
 }
 
 // 保持役の子として起こされたとき
-if (process.env.PLEIAD_LINK_PIPE && process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+const linkChildDirect = Boolean(process.argv[1]) && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (linkChildDirect) adoptLegacyEnv(process.env);
+if (linkChildDirect && process.env.PLEIAD_LINK_PIPE) {
   const child = startLinkChild({ pipe: process.env.PLEIAD_LINK_PIPE, secret: process.env.PLEIAD_LINK_SECRET, root: process.env.PLEIAD_LINK_ROOT, key: process.env.PLEIAD_LINK_KEY });
   child.listening.catch(() => process.exit(1));
   // 保持役が居なくなったら（stdin が閉じる）終わる

@@ -8,6 +8,9 @@
 //   - 固定するのはアカウントの指定なし（none）の行だけ。登録したアカウント（registered）の行は で意図して変えた（会話用のトークンをやめ、
 //     全アカウントを専用フォルダで起動する）ので fixture から外し、tests/unit/claude-connectors-auth.mjs の 4 節（オン・オフの記録の差は
 //     ENABLE_CLAUDEAI_MCP_SERVERS だけ・トークンを渡さない）で確かめる
+//   - 環境変数の名前は新しい名前（PLEIAD_*）のまま記録して比べる（旧名へ畳まない）。fixture は main の記録と、旧名 → 新名の置き換えと env のキーの並びの違いだけで同じ
+//     （main の core には旧名で、この版の core には新名で同じ組み合わせを流して、置き換え後に一致することを確かめて採り直した。#134）。
+//     子へ渡る env に旧名（AGENT_HOST_*・PLY_*）が混じらないことも下で確かめる（移行期間に旧名を併せて渡す変数が増えたら、この確認の許可の一覧に明示して足す） // legacy-name-ok
 //   - 落ちたとき: 失敗の行に、合わなかった組み合わせ × 経路と手がかり（argv の数・env のキーの増減・認証の値）が出る。中身を見るには
 //       LAUNCH_RECORD_DUMP=<フォルダー> node tests/run.mjs claude-launch-main-pinned     … <フォルダー>/records.json に比べる前の記録を丸ごと書き出す
 //     を、このブランチと main の worktree（下の LAUNCH_RECORD_ROOT）で 1 回ずつ流し、2 つの records.json を JSON の差分で見比べる
@@ -50,6 +53,17 @@ export default async function (t) {
     }
   }
   t.ok('fixture の認証の値は偽物だけ', odd.length === 0, odd.slice(0, 5).join(' | '));
+  // 子へ渡る env に旧名が混じらない（新名だけ。移行期間に併記する変数は、下の許可の一覧に名前を書いて足す）
+  const ALLOWED_LEGACY_TWINS = new Set(); // 今は無し
+  const legacyKeys = [];
+  for (const platform of ['win32', 'linux']) {
+    const fixture = JSON.parse(await fs.readFile(fixtureFile(platform), 'utf8'));
+    for (const [label, rec] of Object.entries(fixture)) for (const [route, r] of Object.entries(rec)) {
+      for (const k of (r.envKeys ?? '').split(',')) if (/^(AGENT_HOST_|PLY_)/.test(k) && !ALLOWED_LEGACY_TWINS.has(k)) legacyKeys.push(`${platform} ${label} ${route} ${k}`); // legacy-name-ok
+    }
+  }
+  t.ok('fixture の env に旧名が混じらない（新名だけを直接比べる）', legacyKeys.length === 0, legacyKeys.slice(0, 5).join(' | '));
+  t.ok('今回の記録の env に旧名が混じらない', Object.values(got).every(rec => Object.values(rec).every(r => !(r.envKeys ?? '').split(',').some(k => /^(AGENT_HOST_|PLY_)/.test(k) && !ALLOWED_LEGACY_TWINS.has(k))))); // legacy-name-ok
   // 起動の記録が取れていること（すべて null の空の fixture で通らない）
   const procs = Object.values(want).flatMap(rec => Object.entries(rec).filter(([k, r]) => k !== 'heldSpawn' && r.proc !== null));
   t.ok('起動の記録が取れている経路が十分にある', procs.length >= labels.length * 4, String(procs.length));

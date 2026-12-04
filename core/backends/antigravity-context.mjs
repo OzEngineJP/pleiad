@@ -181,14 +181,14 @@ export async function prepareAgent({ owners, prompt, cwd, url, authorization, lo
     runs = path.join(dir, 'runs.jsonl');
   }
   const env = {
-    ...(url ? { PLEIAD_RELAY_CONTEXT_URL: url, PLEIAD_RELAY_CONTEXT_AUTHORIZATION: authorization } : {}),
-    ...(agents?.url ? { PLEIAD_RELAY_AGENTS_URL: agents.url, PLEIAD_RELAY_AGENTS_AUTHORIZATION: agents.authorization } : {}),
-    ...(computer?.url ? { PLEIAD_RELAY_COMPUTER_URL: computer.url, PLEIAD_RELAY_COMPUTER_AUTHORIZATION: computer.authorization } : {}),
-    ...(browser?.url ? { PLEIAD_RELAY_BROWSER_URL: browser.url, PLEIAD_RELAY_BROWSER_AUTHORIZATION: browser.authorization } : {}),
-    // PLEIAD_RELAY_CONTROL_* は中継の接続先（MCP の URL）。PLEIAD_CONTROL_* は会話のシェルの pleiad CLI を同じ会話に束縛する接続情報
-    ...(control?.url ? { PLEIAD_RELAY_CONTROL_URL: control.url, PLEIAD_RELAY_CONTROL_AUTHORIZATION: control.authorization, ...control.env } : {}),
-    // PLEIAD_RELAY_CONTEXT_LOCALE は中継が agy へ返すエラーの言語（会話の言語。core/agy-context-relay.mjs）
-    ...(locale ? { PLEIAD_RELAY_CONTEXT_LOCALE: locale } : {}),
+    ...(url ? { PLEIAD_MCP_RELAY_CONTEXT_URL: url, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: authorization } : {}),
+    ...(agents?.url ? { PLEIAD_MCP_RELAY_AGENTS_URL: agents.url, PLEIAD_MCP_RELAY_AGENTS_AUTHORIZATION: agents.authorization } : {}),
+    ...(computer?.url ? { PLEIAD_MCP_RELAY_COMPUTER_URL: computer.url, PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION: computer.authorization } : {}),
+    ...(browser?.url ? { PLEIAD_MCP_RELAY_BROWSER_URL: browser.url, PLEIAD_MCP_RELAY_BROWSER_AUTHORIZATION: browser.authorization } : {}),
+    // PLEIAD_MCP_RELAY_CONTROL_* は中継の接続先（MCP の URL）。PLEIAD_CONTROL_* は会話のシェルの pleiad CLI を同じ会話に束縛する接続情報
+    ...(control?.url ? { PLEIAD_MCP_RELAY_CONTROL_URL: control.url, PLEIAD_MCP_RELAY_CONTROL_AUTHORIZATION: control.authorization, ...control.env } : {}),
+    // PLEIAD_MCP_RELAY_CONTEXT_LOCALE は中継が agy へ返すエラーの言語（会話の言語。core/agy-context-relay.mjs）
+    ...(locale ? { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: locale } : {}),
   };
   return {
     home,

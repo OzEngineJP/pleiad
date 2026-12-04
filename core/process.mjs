@@ -345,7 +345,7 @@ export async function start({
   const { holderSource } = await import('./adopt.mjs');
   const client = await holderLink({
     dataDir, root: holderRoot, key, appVersion, log,
-    ...(idleMs !== undefined ? { idleMs } : bootEnv('PLEIAD_HOLDER_IDLE_MS') ? { idleMs: Number(bootEnv('PLEIAD_HOLDER_IDLE_MS')) } : {}),
+    ...(idleMs !== undefined ? { idleMs } : bootEnv('PLEIAD_HOLDER_BOOT_IDLE_MS') ? { idleMs: Number(bootEnv('PLEIAD_HOLDER_BOOT_IDLE_MS')) } : {}),
   });
   // 出来事の購読は spawn より前に始める（spawn の直後の行を取りこぼさない。core/adopt.mjs の holderSource）
   const source = holderSource(client, { id, acked: 0, seq: 0, marks }, { spawned: true });

@@ -156,7 +156,7 @@ export default async function (t) {
   try {
     t.ok('agy: ACP の mcpServers に --control の中継が載る（agent.md には書かない）', prepared.mcpServers.some((s) => s.args.includes('--control'))
       && /\nmcpServers: \[\]\n/.test(fs.readFileSync(path.join(prepared.home, '.agents', 'agents', 'pleiad-context', 'agent.md'), 'utf8')), JSON.stringify(prepared.mcpServers));
-    t.ok('agy: env に中継の接続先（PLY_CONTROL_*）と、会話のシェルの CLI の接続情報（PLEIAD_CONTROL_*）', prepared.env.PLEIAD_RELAY_CONTROL_URL === runtime.url && prepared.env.PLEIAD_RELAY_CONTROL_AUTHORIZATION === runtime.headers.Authorization
+    t.ok('agy: env に中継の接続先（PLY_CONTROL_*）と、会話のシェルの CLI の接続情報（PLEIAD_CONTROL_*）', prepared.env.PLEIAD_MCP_RELAY_CONTROL_URL === runtime.url && prepared.env.PLEIAD_MCP_RELAY_CONTROL_AUTHORIZATION === runtime.headers.Authorization
       && prepared.env.PLEIAD_CONTROL_URL === runtime.env.PLEIAD_CONTROL_URL && prepared.env.PLEIAD_CONTROL_TOKEN === TOKEN, JSON.stringify(Object.keys(prepared.env)));
   } finally { prepared.cleanup(); }
   const without = await prepareAgent({ owners, prompt: 'P', cwd: process.cwd(), locale: 'ja', context: true });
@@ -173,7 +173,7 @@ export default async function (t) {
   const ctl = await mk('control', [{ name: 'list_ops' }, { name: 'call_op' }, { name: 'search_sessions' }]);
   const ctx = await mk('context', [{ name: 'load_skill' }]);
   try {
-    const env = { PLEIAD_RELAY_CONTROL_URL: ctl.url, PLEIAD_RELAY_CONTROL_AUTHORIZATION: runtime.headers.Authorization, PLEIAD_RELAY_CONTEXT_URL: ctx.url, PLEIAD_RELAY_CONTEXT_AUTHORIZATION: `Bearer ${'d'.repeat(64)}` };
+    const env = { PLEIAD_MCP_RELAY_CONTROL_URL: ctl.url, PLEIAD_MCP_RELAY_CONTROL_AUTHORIZATION: runtime.headers.Authorization, PLEIAD_MCP_RELAY_CONTEXT_URL: ctx.url, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: `Bearer ${'d'.repeat(64)}` };
     const alone = await relay(['--control'], env, [
       { jsonrpc: '2.0', id: 1, method: 'tools/list' },
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pleiad_control_call_op', arguments: { op: 'sessions.list' } } },

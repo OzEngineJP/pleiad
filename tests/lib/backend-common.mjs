@@ -458,7 +458,7 @@ async function probeAntigravity({ scratch, caps }) {
     evidence: {
       plyInstructions: has(wires.first, MARK.instructions),
       // pleiad_delegate は説明を短くした口（?brief=1）で中継し、全文（delegateGuide）は発言の前に足す（core/agent-bridge.mjs の briefUrl）
-      plyAgents: has(wires.first, MARK.agents) && has(wires.first, `${MARK.agents}-GUIDE`) && has(relay, '--agents') && envOf(env, 'PLEIAD_RELAY_AGENTS_URL', `${runtime('agents').url}?brief=1`),
+      plyAgents: has(wires.first, MARK.agents) && has(wires.first, `${MARK.agents}-GUIDE`) && has(relay, '--agents') && envOf(env, 'PLEIAD_MCP_RELAY_AGENTS_URL', `${runtime('agents').url}?brief=1`),
       browser: envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(relay, '--browser') && has(agentMd, MARK.browserInstructions),
       plyControl: envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(relay, '--control') && has(agentMd, instr('control')),
       secrets: envOf(env, MARK.secretName, MARK.secretValue) && has(agentMd, instr('secrets')),
@@ -470,8 +470,8 @@ async function probeAntigravity({ scratch, caps }) {
       instructionsStayOutOfHistory: firstMessages.some((message) => message.role === 'user')
         && !firstMessages.some((message) => message.role === 'user' && /PLY-DELIVERY-(?:INSTRUCTIONS|AGENTS|VISUALIZE)/.test(message.text ?? '')),
       hooks: has(String(seenEntry.hooksJson ?? ''), 'pleiad-delivery-hook'),
-      plyContext: envOf(env, 'PLEIAD_RELAY_CONTEXT_URL', runtime('context').url) && has(relay, '--context') && has(agentMd, instr('context')),
-      computerUse: envOf(env, 'PLEIAD_RELAY_COMPUTER_URL', runtime('computer').url) && has(relay, '--computer') && has(agentMd, instr('computer')),
+      plyContext: envOf(env, 'PLEIAD_MCP_RELAY_CONTEXT_URL', runtime('context').url) && has(relay, '--context') && has(agentMd, instr('context')),
+      computerUse: envOf(env, 'PLEIAD_MCP_RELAY_COMPUTER_URL', runtime('computer').url) && has(relay, '--computer') && has(agentMd, instr('computer')),
     },
   };
 }

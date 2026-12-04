@@ -586,7 +586,7 @@ async function t3Start(ctx) {
   const env = {
     ...base, PLEIAD_DATA: l.pleiadData, PLEIAD_PORT: '0', PLEIAD_TOKEN: token, CLAUDE_CONFIG_DIR: l.t3Shared,
     PLEIAD_BACKENDS: 'claude', PLEIAD_WORKTREES: 'off',
-    PLEIAD_AGENT_BROWSER_PRESTART: 'off', PLEIAD_HOLDER_IDLE_MS: '5000', PLEIAD_LOCALE: 'ja', PLEIAD_SCAN_HOME: path.join(l.pleiadData, 'scan-home'),
+    PLEIAD_AGENT_BROWSER_PRESTART: 'off', PLEIAD_HOLDER_BOOT_IDLE_MS: '5000', PLEIAD_LOCALE: 'ja', PLEIAD_SCAN_HOME: path.join(l.pleiadData, 'scan-home'),
   };
   const offset = fsSync.existsSync(l.t3Log) ? fsSync.statSync(l.t3Log).size : 0;
   const fd = fsSync.openSync(l.t3Log, 'a');

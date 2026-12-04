@@ -11,7 +11,6 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installFakeClaude } from './fake-claude.mjs';
-import { LEGACY_ENV_MAP } from '../../core/legacy-names.mjs';
 
 const CLI = fileURLToPath(new URL('./launch-record-cli.mjs', import.meta.url));
 export const ACCOUNT_ID = 'acct-fake000001';
@@ -82,21 +81,14 @@ function plain(v, norm, depth = 0) {
   if (depth > 6) return '<deep>';
   return Object.fromEntries(Object.keys(v).sort().map(k => [k, plain(v[k], norm, depth + 1)]));
 }
-const NEW_TO_LEGACY_ENV = new Map(Object.entries(LEGACY_ENV_MAP).map(([legacy, next]) => [next, legacy]));
 function envRecord(env, norm) {
-  // この試験は Claude の起動の形を固定するもので、#134 の環境変数の改名そのものは見ない。
-  // 新しい名前（PLEIAD_*）を旧い名前（AGENT_HOST_* など）へ畳んでから記録し、改名前の main の fixture と比べられる形にする。
-  const canonical = {};
-  for (const [key, value] of Object.entries(env)) {
-    const legacy = NEW_TO_LEGACY_ENV.get(key) ?? key;
-    if (!(legacy in canonical) || key === legacy) canonical[legacy] = value;
-  }
+  // 子へ渡った env を、名前のまま記録する（新しい名前 PLEIAD_* を旧い名前へ畳まない。fixture も新しい名前で採る）
   const out = {};
-  for (const k of Object.keys(canonical).sort()) {
+  for (const k of Object.keys(env).sort()) {
     if (k.startsWith('=') || k === 'LAUNCH_RECORD_OUT') continue;
     // macOS の sh が足す SHLVL と、OS が子へ足す __CF_USER_TEXT_ENCODING は、製品の env ではない
     if (process.platform === 'darwin' && (k === 'SHLVL' || k === '__CF_USER_TEXT_ENCODING')) continue;
-    out[k] = MACHINE.has(k.toLowerCase()) ? '<present>' : (canonical[k] === undefined ? '<undefined>' : norm(canonical[k]));
+    out[k] = MACHINE.has(k.toLowerCase()) ? '<present>' : (env[k] === undefined ? '<undefined>' : norm(env[k]));
   }
   return out;
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import {
   LEGACY_ENV_MAP, LEGACY_BOOT_ENV_MAP, LEGACY_SERVER_NAMES, LEGACY_TOOL_NAMES,
-  RESERVED_MCP_NAMES, LEGACY_STORAGE_KEYS, MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME,
+  RESERVED_MCP_NAMES, LEGACY_STORAGE_KEYS, LEGACY_STORAGE_PREFIXES, MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME,
   STARTUP_URL_RE, adoptLegacyEnv, legacyBootEnv, stripSecretsEnv,
   resolveLegacyToolName, normalizeLegacyToolName,
   isPleiadValue, readLegacyValue, acceptOwnerValueS1,
@@ -21,7 +21,8 @@ import { transcriptToMessages, stopHookFollowUps } from '../../core/backends/cla
 import { toolKindOf } from '../../core/voice/wait-voice.mjs';
 import { computerDisplay } from '../../core/computer-use/display.mjs';
 import { computerTools } from '../../core/computer-use/tools.mjs';
-import { migrateLegacyStorage, LEGACY_LOCAL_STORAGE_KEYS, LEGACY_SESSION_STORAGE_KEYS } from '../../web/legacy-storage.mjs';
+import { migrateLegacyStorage, LEGACY_LOCAL_STORAGE_KEYS, LEGACY_SESSION_STORAGE_KEYS, LEGACY_SESSION_STORAGE_PREFIXES } from '../../web/legacy-storage.mjs';
+import { createConversationDelivery } from '../../web/ui/data/conversation-writes.mjs';
 import { transformContent } from '../../scripts/codemods/rename-134.mjs';
 
 export const name = 'legacy-names';
@@ -32,6 +33,8 @@ function memoryStorage(initial = {}) {
   return {
     getItem: (k) => (map.has(k) ? map.get(k) : null),
     setItem: (k, v) => { map.set(k, String(v)); },
+    get length() { return map.size; },
+    key: (i) => [...map.keys()][i] ?? null,
     dump: () => Object.fromEntries(map.entries()),
   };
 }
@@ -52,7 +55,7 @@ export default async function (t) {
       AGENT_HOST_SHELL_HOLDER: 'off',
       AGENT_HOST_HOLDER_IDLE_MS: '5000',
       AGENT_HOST_PLEIAD_AGENT_MODEL: 'demo-model',
-      PLY_CONTROL_URL: 'http://127.0.0.1:9999/mcp/control',
+      PLY_CONTROL_URL: 'http://127.0.0.1:9999/mcp/control', // legacy-name-ok
       PLEIAD_CONTROL_URL: 'http://127.0.0.1:8888',
     };
     const adopted = adoptLegacyEnv(env);
@@ -60,10 +63,16 @@ export default async function (t) {
     t.ok('AGENT_HOST_DATA が PLEIAD_DATA に写る', env.PLEIAD_DATA === '/tmp/old-data');
     t.ok('AGENT_HOST_PLY_SHELL_HOLDER → PLEIAD_TOOL_SHELL_HOLDER', env.PLEIAD_TOOL_SHELL_HOLDER === 'on');
     t.ok('AGENT_HOST_SHELL_HOLDER → PLEIAD_LINE_SHELL_HOLDER', env.PLEIAD_LINE_SHELL_HOLDER === 'off');
-    t.ok('AGENT_HOST_HOLDER_IDLE_MS → PLEIAD_HOLDER_IDLE_MS', env.PLEIAD_HOLDER_IDLE_MS === '5000');
+    t.ok('AGENT_HOST_HOLDER_IDLE_MS → PLEIAD_HOLDER_BOOT_IDLE_MS', env.PLEIAD_HOLDER_BOOT_IDLE_MS === '5000');
     t.ok('AGENT_HOST_PLEIAD_AGENT_MODEL → PLEIAD_AGENT_MODEL', env.PLEIAD_AGENT_MODEL === 'demo-model');
-    t.ok('PLY_CONTROL_URL は PLEIAD_RELAY_CONTROL_URL に分かれ PLEIAD_CONTROL_URL とぶつからない',
-      env.PLEIAD_RELAY_CONTROL_URL === 'http://127.0.0.1:9999/mcp/control' && env.PLEIAD_CONTROL_URL === 'http://127.0.0.1:8888');
+    t.ok('agy 中継の子の変数（PLEIAD_MCP_RELAY_*）は旧名から写さず、PLEIAD_CONTROL_URL にも触らない',
+      !('PLEIAD_MCP_RELAY_CONTROL_URL' in env) && env.PLEIAD_CONTROL_URL === 'http://127.0.0.1:8888');
+    t.ok('LEGACY_ENV_MAP の新名に PLEIAD_MCP_RELAY_ が無い（利用者向けの PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET とも別の接頭辞）',
+      !Object.values(LEGACY_ENV_MAP).some(n => n.startsWith('PLEIAD_MCP_RELAY_')));
+    t.ok('AGENT_HOST_PLEIAD_AGENT・AGENT_HOST_PLEIAD_AGENT_VISION の行は無い（旧名の版には無かった）',
+      !('AGENT_HOST_PLEIAD_AGENT' in LEGACY_ENV_MAP) && !('AGENT_HOST_PLEIAD_AGENT_VISION' in LEGACY_ENV_MAP)); // legacy-name-ok
+    t.ok('保持役の起動の変数は別名に分かれる: 旧 AGENT_HOST_HOLDER_IDLE_MS の写し先は PLEIAD_HOLDER_BOOT_IDLE_MS（保持役の子へ渡す PLEIAD_HOLDER_IDLE_MS とは別）', // legacy-name-ok
+      LEGACY_ENV_MAP.AGENT_HOST_HOLDER_IDLE_MS === 'PLEIAD_HOLDER_BOOT_IDLE_MS' && !Object.values(LEGACY_ENV_MAP).includes('PLEIAD_HOLDER_IDLE_MS')); // legacy-name-ok
     t.ok('adopted に写した組が返る', adopted.some(a => a.from === 'AGENT_HOST_DATA' && a.to === 'PLEIAD_DATA') && !adopted.some(a => a.from === 'AGENT_HOST_PORT'));
   }
 
@@ -112,8 +121,48 @@ export default async function (t) {
       && local.getItem('pleiad-lang') === 'ja'
       && session.getItem('pleiad-version-reload') === '1');
     const allWebKeys = { ...LEGACY_LOCAL_STORAGE_KEYS, ...LEGACY_SESSION_STORAGE_KEYS };
-    t.ok('web/legacy-storage.mjs と core/legacy-names.mjs のストレージ表が一致する',
-      Object.keys(LEGACY_STORAGE_KEYS).every(k => allWebKeys[k] === LEGACY_STORAGE_KEYS[k]));
+    t.ok('web/legacy-storage.mjs と core/legacy-names.mjs のストレージ表が一致する（個別のキー・接頭辞の両方、過不足なし）',
+      Object.keys(LEGACY_STORAGE_KEYS).length === Object.keys(allWebKeys).length
+      && Object.keys(LEGACY_STORAGE_KEYS).every(k => allWebKeys[k] === LEGACY_STORAGE_KEYS[k])
+      && JSON.stringify(LEGACY_STORAGE_PREFIXES) === JSON.stringify(LEGACY_SESSION_STORAGE_PREFIXES));
+    t.ok('ストレージの表に ply-message-receipts（localStorage）と ply-update-notice（sessionStorage）がある',
+      LEGACY_LOCAL_STORAGE_KEYS['ply-message-receipts'] === 'pleiad-message-receipts'
+      && LEGACY_SESSION_STORAGE_KEYS['ply-update-notice'] === 'pleiad-update-notice');
+
+    // 旧版が書いた「届いたか未確認の送信の控え」を、新版が読める（写さないと再送の合図を失う）
+    {
+      const receipt = [['', { messageId: 'm-old-1', sessionId: 's-old-1', prompt: 'まだ確認前の送信' }]];
+      const oldLocal = memoryStorage({ 'ply-message-receipts': JSON.stringify(receipt) });
+      migrateLegacyStorage({ local: oldLocal, session: memoryStorage() });
+      const delivery = createConversationDelivery({ storage: oldLocal, commands: {}, generation: () => 0, settleSend: () => {}, changed: () => {} });
+      t.ok('旧版が書いた未確認の送信の控え（ply-message-receipts）を、新版の配送が読める',
+        delivery.getReceipt('')?.messageId === 'm-old-1' && delivery.getReceipt('s-old-1')?.messageId === 'm-old-1'
+        && oldLocal.getItem('ply-message-receipts') === JSON.stringify(receipt));
+      const fresh = memoryStorage({ 'ply-message-receipts': JSON.stringify(receipt), 'pleiad-message-receipts': '[]' });
+      migrateLegacyStorage({ local: fresh, session: memoryStorage() });
+      t.ok('新キーが既にあれば控えを上書きしない', fresh.getItem('pleiad-message-receipts') === '[]');
+    }
+
+    // sessionStorage: ply-update-notice と、接頭辞つきの ply-update-deferred:*
+    {
+      const session = memoryStorage({
+        'ply-update-notice': '0.48.0',
+        'ply-update-deferred:1.0.0:downloaded': 'yes',
+        'ply-update-deferred:1.1.0:available': 'yes',
+        'pleiad-update-deferred:1.1.0:available': 'kept',
+        'other-key': 'x',
+      });
+      const copiedSession = migrateLegacyStorage({ local: memoryStorage(), session });
+      t.ok('ply-update-notice と ply-update-deferred:* を新名へ写す（既にある新キーは残し、旧キーも消さない）',
+        copiedSession === 2
+        && session.getItem('pleiad-update-notice') === '0.48.0'
+        && session.getItem('pleiad-update-deferred:1.0.0:downloaded') === 'yes'
+        && session.getItem('pleiad-update-deferred:1.1.0:available') === 'kept'
+        && session.getItem('ply-update-deferred:1.0.0:downloaded') === 'yes'
+        && session.getItem('pleiad-other-key') === null);
+      const again = migrateLegacyStorage({ local: memoryStorage(), session });
+      t.ok('もう一度流しても写す件数は 0（一度だけ）', again === 0);
+    }
   }
 
   // 4. MCP ツール名解決・履歴 normalizer・64 字上限・予約名
@@ -250,7 +299,7 @@ export default async function (t) {
       once.changed
       && once.text.includes('PLEIAD_PORT')
       && once.text.includes('PLEIAD_TOOL_SHELL_HOLDER')
-      && once.text.includes('PLEIAD_RELAY_CONTROL_URL')
+      && once.text.includes('PLEIAD_MCP_RELAY_CONTROL_URL')
       && once.text.includes('mcp__pleiad_agents__pleiad_delegate')
       && once.text.includes('"agent_host_token"; // legacy-name-ok')
       && once.text.includes('./pleiad-mcp.mjs'));

@@ -232,8 +232,8 @@ if (process.env.FAKE_AGY_AGENT_FILE && argv[0] === "acp") {
   try {
     fs.writeFileSync(process.env.FAKE_AGY_AGENT_FILE, JSON.stringify({
       agent: agentName, found: Boolean(customAgent), file: customAgent?.file ?? null, front: customAgent?.front ?? null, body: customAgent?.body ?? null,
-      authorization: process.env.PLEIAD_RELAY_CONTEXT_AUTHORIZATION ?? null, url: process.env.PLEIAD_RELAY_CONTEXT_URL ?? null,
-      computerAuthorization: process.env.PLEIAD_RELAY_COMPUTER_AUTHORIZATION ?? null, computerUrl: process.env.PLEIAD_RELAY_COMPUTER_URL ?? null,
+      authorization: process.env.PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION ?? null, url: process.env.PLEIAD_MCP_RELAY_CONTEXT_URL ?? null,
+      computerAuthorization: process.env.PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION ?? null, computerUrl: process.env.PLEIAD_MCP_RELAY_COMPUTER_URL ?? null,
     }));
   } catch {}
 }
@@ -474,8 +474,8 @@ async function runAcp() {
         fs.writeFileSync(process.env.FAKE_AGY_AGENT_FILE, JSON.stringify({
           agent: agentName, found: Boolean(customAgent), file: customAgent?.file ?? null, front: customAgent?.front ?? { mcpServers: acp }, body: customAgent ? customAgent.body : data.systemPrompt ?? null,
           mcpServers: acp,
-          authorization: envOf("PLEIAD_RELAY_CONTEXT_AUTHORIZATION"), url: envOf("PLEIAD_RELAY_CONTEXT_URL"),
-          computerAuthorization: envOf("PLEIAD_RELAY_COMPUTER_AUTHORIZATION"), computerUrl: envOf("PLEIAD_RELAY_COMPUTER_URL"),
+          authorization: envOf("PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION"), url: envOf("PLEIAD_MCP_RELAY_CONTEXT_URL"),
+          computerAuthorization: envOf("PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION"), computerUrl: envOf("PLEIAD_MCP_RELAY_COMPUTER_URL"),
         }));
       } catch {}
     }
