@@ -64,6 +64,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   let lastView = null;
   const noteOuter = host.noteView;
   host.noteView = (view) => { lastView = view; noteOuter?.(view); };
+  const sameView = (a, b) => Boolean(a && b) && a.kind === b.kind && a.id === b.id && (a.threadId ?? null) === (b.threadId ?? null);
+  // 非同期の操作のあと画面を開く部品が、押した時から利用者が動いていないかを確かめる口。Chats へ移っていれば今の場所は無い
+  host.currentView = () => tabs.tab === 'channels' && lastView ? { ...lastView } : null;
+  host.isCurrentView = (view) => Boolean(view && tabs.tab === 'channels' && sameView(lastView, view));
   // スレッドを開く口。投稿の要約の行・「スレッドで返信」が呼ぶ（部品の openThread(channelId, threadId)。W3 が受ける。受ける部品が無ければ何も起きない）
   host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId });
 
@@ -105,7 +109,6 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   let requestedView;
   let tabSwitching = false;
   let keepDrawerFor = null;  // 切り替えのボタンが開く面（次の show がこれなら、狭い画面の脇を閉じずに開く）
-  const sameView = (a, b) => Boolean(a && b) && a.kind === b.kind && a.id === b.id && (a.threadId ?? null) === (b.threadId ?? null);
   let displayRevision = 0;
   let quietTabChange = false;
   function cancelRequestedView() {

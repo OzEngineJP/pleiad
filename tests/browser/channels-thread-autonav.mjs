@@ -88,6 +88,22 @@ try {
   const actualHash = await page.evaluate(() => location.hash);
   const navLog = await page.evaluate(() => window.__navLog);
   assert.equal(actualHash, otherHash, `the view must stay on the thread the user opened\nnavLog=${JSON.stringify(navLog, null, 2)}`);
+
+  // 送ったあと移っていなければ、今までどおり新しいスレッドを開く
+  await page.locator('#chThread .th-close').click();
+  await page.waitForURL((url) => url.hash === feedHash);
+  const quickText = '@Owl echo:すぐ開く';
+  await page.locator('#chFeedComposerInput').click();
+  await page.keyboard.press('Control+A');
+  await page.evaluate((text) => document.execCommand('insertText', false, text), quickText);
+  await page.keyboard.press('Control+Enter');
+  const quick = await waitUntil(async () => {
+    const pageData = await invoke('channels.read', { channelId: channel.id, limit: 100 });
+    return pageData.posts.find((post) => post.text === quickText && !post.threadId) ?? null;
+  }, 'the second thread root is stored');
+  const quickHash = feedHash + '/' + encodeURIComponent(quick.id);
+  await waitUntil(async () => await page.evaluate(() => location.hash) === quickHash, 'the new thread opens when the user has not moved', 5000);
+
   assert.deepEqual(rig.pageErrors, []);
-  console.log('the view stays on the manually opened thread after the new thread reply');
+  console.log('the view stays on the manually opened thread after the new thread reply; an unmoved sender still opens the new thread');
 } finally { await rig.close(); }
