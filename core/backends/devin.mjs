@@ -15,6 +15,7 @@ import { createDevinMapper } from './devin-normalize.mjs';
 import { COMPUTER_SERVER, computerPrompt } from './computer-delivery.mjs';
 import { createAcpSteer } from './acp-steer.mjs';
 import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
+import { createAcpCloseTracker } from './acp-close-tracker.mjs';
 import { devinCompactionsFromDb, devinCompactionFromNotification, devinSessionsDb } from './devin-compaction.mjs';
 import { getDevinSubagentMessages, getDevinSubagentOrigin, listDevinSubagents } from './devin-subagents.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
@@ -46,6 +47,7 @@ const modelRejection = error => ['model', 'thought_level'].includes(error?.rejec
 
 export function createDevinBackend({ Acp = null, command = () => cliCommand('devin'), dataDir = store.dataDir, cancelGraceMs = 2000 } = {}) {
   const cache = new Map(), rows = new Map(), active = new Map(), liveControls = new Map(), queues = new Map();
+  const historyCloses = createAcpCloseTracker({ label: 'devin' });
   const metadataQueue = Symbol('metadata');
   function remember(id, mapper) {
     cache.delete(id); cache.set(id, mapper);
@@ -239,20 +241,24 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
       const cwd = await cwdFor(id);
       return cwd ? { sessionId: id, cwd, title: null, createdAt: null, lastModified: null } : null;
     },
-    async getMessages(id) {
-      if (cache.has(id)) return cache.get(id).messages();
+    // options.timing: 読み方の印（core/load-timing.mjs。read.cache = メモリの写し、read.cli = CLI を起こして session/load）
+    async getMessages(id, options) {
+      if (cache.has(id)) { options?.timing?.('read.cache', 0); return cache.get(id).messages(); }
       const cwd = await cwdFor(id);
       if (!cwd || !command()) return [];
       return serial(id, async () => {
-        if (cache.has(id)) return cache.get(id).messages();
+        if (cache.has(id)) { options?.timing?.('read.cache', 0); return cache.get(id).messages(); }
         const mapper = createDevinMapper(id);
-        let client;
+        const reading = performance.now();
+        let client, finishClose;
         try {
+          await historyCloses.wait(id);
           client = await openClient(cwd, { onUpdate: p => { if (p.sessionId === id) mapper.accept(p.update); } });
+          finishClose = historyCloses.begin(id, client);
           await client.call('session/load', { sessionId: id, cwd, mcpServers: [] });
           remember(id, mapper); return mapper.messages();
         } catch { return []; } // The common conversation keeps its persisted transcript.
-        finally { if (client) await client.close(); }
+        finally { finishClose?.(); options?.timing?.('read.cli', performance.now() - reading); }
       });
     },
     async listSubagents(sessionId) {
@@ -322,6 +328,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
         try {
           if (args.account != null || args.endpoint) throw new Error(t('accounts.badBackend'));
           check();
+          await historyCloses.wait(sessionId);
           // モデル一覧・CLI の起動・履歴の再生・設定の適用は送る前に済ませるが、数秒黙る。
           // その間も画面が止まって見えないよう、準備中から稼働表示に出す
           // 付け直しは、記録の再生が稼働表示を作り直す（準備中から出し直さない）
@@ -600,6 +607,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
         const boundary = last?.uuid ? { afterMessageId: last.uuid } : {};
         const known = new Set(devinCompactionsFromDb({ dataDir, sessionId, dbFile }).map(e => e.nativeId));
         const newBoundary = () => devinCompactionsFromDb({ dataDir, sessionId, dbFile }).find(e => !known.has(e.nativeId)) ?? null;
+        await historyCloses.wait(sessionId);
         client = await openClient(dir, {
           onGone: error => { fatal = error; local.abort(); },
           onUpdate: params => {
@@ -678,6 +686,8 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
       return liveControls.get(handle?.sessionId)?.setMode(mode) ?? false;
     },
     async releaseConversation(id) { const client = active.get(id); if (client) await client.close(); cache.delete(id); },
+    /** サーバーの終了時に、履歴を読むためだけに起こした CLI を残さない。走っているターン（active）はここでは止めない。 */
+    async shutdown() { await historyCloses.shutdown(); },
 
     // ---- 認証 ---------------------------------------------------------------
     //

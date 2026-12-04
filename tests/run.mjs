@@ -69,6 +69,8 @@ const SUITES = [
   // 同期の鍵の受け渡しの承認（同期の券・確認コード・外した PC の締め出しと作り直し・リセット・前の版の K からの移行）
   './unit/plus-sync-admission.mjs',
   './unit/acp-error.mjs',
+  // 履歴読み込みの ACP CLI: 返事は終了を待たず、同じ会話の次の起動だけ前の終了を待つ（Devin/Grok）
+  './unit/acp-history-close.mjs',
   './unit/slot-limits.mjs',
   // CLI/API にモデルを断られた枠の記録と、エージェントごとの断りの検出
   './unit/model-rejects.mjs',
@@ -1070,6 +1072,8 @@ const SUITES = [
   './unit/conversations.mjs',
   // 末尾だけを読む会話（Codex）: 全体を読む作り物と同じ操作を重ね、ターン・途中の読み・圧縮・巻き戻し・分岐・読み込み直しの後も同じ行になる
   './unit/conversations-tail-read.mjs',
+  // 開いたときの [loadSession] の行: 会話の id・バックエンド・読み方（tail / full / cache / cli）・件数が載り、中身は出ない
+  './unit/load-read-signal.mjs',
   './unit/conversations-storage.mjs',
   // セッション検索（core/session-search.mjs）: 照合（AND・NFKC・"…"・場所はフォルダー名）・発言者・委譲・期間・関連度の順・抜粋の ranges・索引の更新と partial
   './unit/session-search.mjs',

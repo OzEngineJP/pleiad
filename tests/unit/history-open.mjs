@@ -157,4 +157,15 @@ export default async function (t) {
   const logged = lines.length === 1 ? JSON.parse(lines[0].slice(lines[0].indexOf('{'))) : null;
   t.ok('[loadSession] の行に sid・at・n（渡した件数と全体）が載る', logged?.sid === 's-load' && logged.at === '2026-12-04T01:02:03.000Z'
     && logged.n?.served === 50 && logged.n?.total === 900 && logged.totalMs === 450 && logged.mode === 'open', lines[0]);
+
+  // ---- 画面の history-open の sessionId と、サーバーの [loadSession] の sid は同じ id（loadSession の args.sessionId）。1 本の grep でつながる
+  const [slowEntry] = records.get('slow');
+  const serverLines = [];
+  const serverTiming = createLoadTiming({ sid: 's-slow', threshold: 0, log: (line) => serverLines.push(line) });
+  serverTiming.note({ backend: 'codex', served: 3, total: 10 });
+  serverTiming.finish('open');
+  const serverRow = JSON.parse(serverLines[0].slice(serverLines[0].indexOf('{')));
+  t.ok('画面の history-open と [loadSession] は、sessionId と sid・backend が同じ値で突き合わせられる',
+    slowEntry.sessionId === serverRow.sid && slowEntry.backend === serverRow.backend && slowEntry.served === serverRow.n.served && slowEntry.total === serverRow.n.total,
+    JSON.stringify({ slowEntry, serverRow }));
 }
