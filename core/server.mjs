@@ -10134,6 +10134,9 @@ async function prepareTurn(args, hooks, compactionRevision) {
     compactTrigger: hooks.compact ?? null,
     compactionRevision,
     userInitiated: !hooks.internal && !hooks.compact,
+    // Pleiad が起こした内部のターン（子の完了の知らせなど）の入力。人の発言と違い stream.user に残らないので、
+    // bot が使用量の上限で候補を替えたとき、同じ入力を次の候補へ渡し直すために控える（bots/dispatch.mjs onTurnEnd）
+    ...(hooks.internal && !hooks.quiet && !hooks.compact && prompt ? { internalPrompt: String(prompt) } : {}),
     compaction: null,
     compactionWrite: Promise.resolve(),
     contextWindow: null,

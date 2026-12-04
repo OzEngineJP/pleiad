@@ -118,6 +118,7 @@ export function progressBody(rec) {
   return '';
 }
 const RETRY_MS = 3000;
+const RESEND_ATTEMPTS = 5;   // 次の候補へ渡し直す内部の入力が requeue されたときの再試行の回数（resendInternal）
 /** 起こさずに次のターンへ回すリアクションの、会話ごとの上限（古いものから捨てる） */
 export const QUIET_REACTIONS = 20;
 /** 始められなかったターンの後に、たまった出来事を配り直す回数（失敗が続くなら止める。次の @ でまとめて渡る） */
@@ -917,6 +918,21 @@ ${text}`;
     retries.set(sessionId, timer);
   }
 
+  /**
+   * 使用量の上限で次の候補へ替えたとき、何も始めずに終えた内部のターン（子の完了の知らせ）の入力を、そのまま次の候補の会話へ渡す（#250）。
+   * 送信待ちの項目と違い pending に戻す先が無いので、相手が忙しい（requeue）ときは間をおいて数回だけ試す
+   */
+  function resendInternal(sessionId, prompt, attempt = 0) {
+    if (closed) return;
+    Promise.resolve(host.runTurn({ sessionId, prompt }, () => {}, { internal: true }))
+      .then((result) => {
+        if (result !== 'requeue') return;
+        if (attempt >= RESEND_ATTEMPTS) { log('could not hand the notice to the next candidate:', sessionId); return; }
+        const timer = setTimeout(() => resendInternal(sessionId, prompt, attempt + 1), RETRY_MS);
+        timer.unref?.();
+      }, (err) => log('could not hand the notice to the next candidate:', errText(err)));
+  }
+
   function deferForUpdate(sessionId) {
     updateDeferred.add(sessionId);
     retryLater(sessionId);
@@ -1689,7 +1705,7 @@ ${text}`;
       if (sessionId && turn.compactTrigger) await pump(sessionId);
       return;
     }
-    let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null;
+    let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null, resend = null;
     const limited = outcome === 'limited';
     try {
       rec.ended = true;
@@ -1719,12 +1735,20 @@ ${text}`;
         }
       }
       const visible = rec.botControlled || rec.published || rec.lastWritten !== PLACEHOLDER;
-      retry = Boolean(nextSession && rec.itemIds.length && !visible && !rec.spoke && !rec.possibleEffect && !rec.receivedSteer && !rec.priorReply);
+      // 何も書かず・何もせずに上限で終わったターンだけ、次の候補でやり直す。
+      // 送信待ちの項目で始めたターンは項目を、Pleiad が内部で起こしたターン（子の完了の知らせなど。項目が無い）はその入力を渡し直す（#250）
+      const untouched = !visible && !rec.spoke && !rec.possibleEffect && !rec.receivedSteer && !rec.priorReply;
+      // 内部のターンの投稿は書き始めまで作らない（deferPost）ので、投稿の有無では書き始めたか分からない。書いた本文・出したものがあれば渡し直さない
+      const noticePrompt = nextSession && !rec.itemIds.length && turn.userInitiated === false && typeof turn.internalPrompt === 'string' && turn.internalPrompt
+        && !rec.presents.length && !speakingParts([...rec.parts, rec.cur]).length
+        ? turn.internalPrompt : null;
+      retry = Boolean(nextSession && untouched && (rec.itemIds.length || noticePrompt));
       if (retry && rec.postId) {
         try { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); }
         catch (e) { retry = false; log('could not withdraw the pending bot post:', errText(e)); }
       }
-      if (retry) await inbox.mark(rec.itemIds, 'pending', { sessionId: nextSession });
+      if (retry && rec.itemIds.length) await inbox.mark(rec.itemIds, 'pending', { sessionId: nextSession });
+      if (retry && noticePrompt) resend = noticePrompt;
       const ok = outcome === 'ok';
       const state = ok ? 'done' : outcome === 'error' && !interrupted ? 'failed' : 'stopped';
       if (state === 'failed' && !rec.committed && rec.error && POST_KINDS.has(rec.kind)) {
@@ -1794,6 +1818,7 @@ ${text}`;
     await releaseFollowers(sessionId).catch((e) => log('could not deliver a heard post:', errText(e)));
     // 終わるまでにたまった出来事をまとめて渡す
     await pump(nextSession ?? sessionId);
+    if (resend) resendInternal(nextSession, resend);
   }
 
   // ------------------------------------------------------------ 頭の中

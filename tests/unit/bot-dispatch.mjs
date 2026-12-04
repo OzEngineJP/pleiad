@@ -1111,6 +1111,32 @@ export default async function (t) {
           t.ok('bot: やり直した返答の投稿の turn に、替わった先の backend・model を書く', redo?.turn.backend === 'antigravity' && redo.turn.model === 'gemini-3.8-flash' && !('account' in redo.turn), JSON.stringify(redo));
         }
       }
+      // 子の完了の知らせで起きたターン（内部のターン。送信待ちの項目が無い）が上限で終わったら、人の入力を待たずに同じ入力を次の候補へ渡す（#250）。
+      // 投稿・操作を始めた後は、二重に実行しないので渡し直さない
+      for (const begun of [null, 'thinking', 'tool', 'text']) {
+        const w = world('none', { realStart: true });
+        const bot = await w.d.bots.get({ botId: 'b_1' });
+        bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+        w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+        w.d.bots.createSession = async () => { w.sessions.s2 = { bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+        w.turns.delete('s1');
+        const notice = '<task-notice>子の作業が終わりました。結果は 3 件です。</task-notice>';
+        const turn = { info: { sessionId: 's1' }, agentLocale: 'ja', usage: {}, stream: {}, userInitiated: false, internalPrompt: notice };
+        await w.d.turnExtras(turn);
+        if (begun === 'tool') w.d.onTurnEvent(turn, { type: 'tool.start', name: 'shell' });
+        if (begun === 'text') { w.d.onTurnEvent(turn, { type: 'text.delta', text: '子が終わりました。' }); await tick(); }
+        if (begun === 'thinking') w.d.onTurnEvent(turn, { type: 'thinking.delta', text: '考え中' });
+        await w.d.onTurnEnd(turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const reruns = w.started.filter(({ args }) => args.sessionId === 's2');
+        const again = begun === null || begun === 'thinking';
+        const label = again ? `bot: 完了の知らせのターンが上限で${begun ? '考えただけで' : '何もせずに'}終わったら、人の入力なしで同じ知らせを次の候補へ渡す`
+          : `bot: 完了の知らせのターンが上限で終わっても、${begun} を始めた後は次の候補へ渡し直さない`;
+        t.ok(label, again
+          ? reruns.length === 1 && reruns[0].args.prompt === notice && reruns[0].hooks?.internal === true && w.threads['c_1/p_root'].sessions.b_1 === 's2'
+          : reruns.length === 0,
+        JSON.stringify({ started: w.started.map(({ args, hooks }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 40), hooks })), thread: w.threads['c_1/p_root'] }));
+      }
       // E1-2（Antigravity）: 会話を続けるときに人格（エージェント定義）を渡し直しても最初の指示のまま動くので、人格を直した後の最初のターンに、新しい人格を末尾の文脈として渡す
       {
         const mk = (backend) => {
