@@ -27,7 +27,8 @@ export default async function (t) {
     const a = parseArgs(['v0.12.0-beta.10', '--notes', 'n.json', '--trailer', 'A: 1', '--trailer', 'B: 2', '--push', '--offline', '--skip-checks', '--subject', 'S']);
     t.ok('引数: 版（先頭の v は外す）・--notes・--trailer（何回でも）・--push・--offline・--skip-checks・--subject', a.version === '0.12.0-beta.10' && a.notes === 'n.json' && a.trailers.join() === 'A: 1,B: 2' && a.push && a.offline && a.skipChecks && a.subject === 'S');
     const p = parseArgs(['1.0.0-beta.1']);
-    t.ok('既定は push しない・dry-run でない', p.version === '1.0.0-beta.1' && !p.stable && !p.push && !p.dryRun && !p.offline && !p.skipChecks);
+    t.ok('既定は push しない・dry-run でない・--from なし', p.version === '1.0.0-beta.1' && !p.stable && !p.push && !p.dryRun && !p.offline && !p.skipChecks && p.from === null);
+    t.ok('引数: --from <ブランチ>', parseArgs(['1.0.0-beta.1', '--from', 'integ/x']).from === 'integ/x');
     const bad = [[[], '版が無い'], [['abc'], '版の形'], [['1.0'], '版の形'], [['1.0.0-rc.1'], 'beta 以外'], [['1.0.0', '1.0.1'], '版が 2 つ'], [['1.0.0', '--wat'], '知らないオプション'], [['1.0.0', '--notes'], '値が無い'], [['1.0.0', '--notes', '--push'], '値が無い（次が別のオプション）'], [['1.0.0-beta.1', '--push', '--dry-run'], '同時に使えない']];
     for (const [argv, why] of bad) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
   }
@@ -196,6 +197,63 @@ export default async function (t) {
       t.ok('--stable 付きの正式版は版を更新し、正式版のタグを作る',
         r.code === 0 && untouched() && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG(version)
         && git(work, 'rev-parse', 'refs/tags/v0.2.0^{commit}') === git(work, 'rev-parse', 'HEAD'), r.out);
+    }
+
+    // --from: 統合したブランチを main に早送りしてから版上げする。手元の main を動かさせないフック（.githooks/reference-transaction）を入れた上で、
+    // スクリプトだけが main を動かせることを確かめる
+    {
+      git(work, 'push', '-q', 'origin', 'main');   // これまでの版上げ（未 push だった 0.2.0）を届けて、origin/main に追いつかせる
+      fs.mkdirSync(path.join(work, '.githooks'), { recursive: true });
+      fs.writeFileSync(path.join(work, '.githooks', 'reference-transaction'), fs.readFileSync(path.join(ROOT, '.githooks', 'reference-transaction'), 'utf8').replace(/\r\n/g, '\n'), { mode: 0o755 });
+      git(work, 'add', '-A');
+      git(work, 'commit', '-q', '-m', 'hook');   // フック自身の commit は、フックを有効にする前に入れて push する
+      git(work, 'push', '-q', 'origin', 'main');
+      git(work, 'config', 'core.hooksPath', '.githooks');
+      const mainBefore = git(work, 'rev-parse', 'HEAD');
+      const branchFrom = (nameOfBranch, startPoint, file) => {
+        git(work, 'checkout', '-q', '-b', nameOfBranch, startPoint);
+        fs.writeFileSync(path.join(work, file), `${file}\n`);
+        git(work, 'add', '--', file);
+        git(work, 'commit', '-q', '-m', `feature ${file}`);
+        const tip = git(work, 'rev-parse', 'HEAD');
+        git(work, 'checkout', '-q', 'main');
+        return tip;
+      };
+      const guard = sh('git', ['commit', '--allow-empty', '-q', '-m', 'direct'], work);
+      t.ok('（準備）フックが効いている: main への直接の commit は断られる', guard.code !== 0 && git(work, 'rev-parse', 'HEAD') === mainBefore, guard.out);
+
+      const integ = branchFrom('integ', 'main', 'integ.txt');
+      const dry = bump(['0.3.0-beta.1', '--from', 'integ', '--dry-run']);
+      t.ok('--from + --dry-run: main を動かさず、早送りの予定を出す（終了コード 0）', dry.code === 0 && git(work, 'rev-parse', 'HEAD') === mainBefore && dry.out.includes('integ') && dry.out.includes('早送りする') && untouched(), dry.out);
+
+      const tpl = bump(['0.3.0-beta.1', '--from', 'integ', '--skip-checks']);
+      t.ok('--from + 原稿が無い（雛形を置いて終了コード 3）: 早送りした main を元の位置へ戻す', tpl.code === 3 && git(work, 'rev-parse', 'HEAD') === mainBefore && tpl.out.includes('main を'), tpl.out);
+      fs.rmSync(path.join(work, 'releases', '0.3.0-beta.1.json'), { force: true });
+
+      // 前提が外れたら、main は動かさない
+      const stale = branchFrom('stale', 'main~1', 'stale.txt');
+      const rs = bump(['0.3.0-beta.1', '--from', 'stale', '--skip-checks']);
+      t.ok('--from のブランチが origin/main を含まないときは止まる（main は動かない）', rs.code === 1 && rs.out.includes('origin/main を含んでいない') && git(work, 'rev-parse', 'HEAD') === mainBefore && stale !== mainBefore, rs.out);
+      const none = bump(['0.3.0-beta.1', '--from', 'no-such-branch', '--skip-checks']);
+      t.ok('--from のブランチが無いときは止まる', none.code === 1 && none.out.includes('見つからない') && git(work, 'rev-parse', 'HEAD') === mainBefore, none.out);
+      t.ok('--from main は引数の検査で止まる', throws(() => parseArgs(['0.3.0-beta.1', '--from', 'main'])) instanceof UsageError && throws(() => parseArgs(['0.3.0-beta.1', '--from'])) instanceof UsageError);
+
+      // 通る: 早送り → 版の commit とタグ。push しないときは大きく警告する
+      fs.writeFileSync(path.join(work, 'releases', '0.3.0-beta.1.json'), notes('0.3.0-beta.1'));
+      const r = bump(['0.3.0-beta.1', '--from', 'integ', '--skip-checks']);
+      const head = git(work, 'rev-parse', 'HEAD');
+      t.ok('--from: integ を main に早送りし、その上に版の commit とタグを作る（フックの上でも通る）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integ && git(work, 'rev-parse', 'v0.3.0-beta.1^{commit}') === head && git(work, 'rev-parse', 'HEAD:integ.txt') !== '', r.out);
+      t.ok('push しないで終わるときは、main が origin/main より進んでいることを大きく警告し、送る命令とやめる手順を出す（origin は動かない）', r.out.includes('!!!! まだ push していない !!!!') && r.out.includes('2 commit 進んでいる') && r.out.includes('git push --atomic origin main v0.3.0-beta.1') && r.out.includes('git reset --hard origin/main') && r.out.includes('--from で入れた integ') && git(origin, 'rev-parse', 'main') === mainBefore, r.out);
+      const reset = sh('git', ['reset', '--hard', 'origin/main'], work);
+      t.ok('警告どおり、origin/main への reset --hard でやめられる（フックは追いつきを通す）', reset.code === 0 && git(work, 'rev-parse', 'HEAD') === mainBefore, reset.out);
+      git(work, 'tag', '-d', 'v0.3.0-beta.1');
+
+      // --from + --push: 早送り・版の commit・タグが一緒に届く
+      fs.writeFileSync(path.join(work, 'releases', '0.3.0-beta.1.json'), notes('0.3.0-beta.1'));
+      const pushed = bump(['0.3.0-beta.1', '--from', 'integ', '--skip-checks', '--push']);
+      const headAfter = git(work, 'rev-parse', 'HEAD');
+      t.ok('--from + --push: 早送りした commit も版の commit も、タグと一緒に origin に届く（警告は出ない）', pushed.code === 0 && git(origin, 'rev-parse', 'main') === headAfter && git(origin, 'rev-parse', 'v0.3.0-beta.1^{commit}') === headAfter && git(origin, 'rev-parse', 'main~1') === integ && !pushed.out.includes('まだ push していない'), pushed.out);
+      t.ok('（フックの上でも）スクリプトを使わない main への commit は、版上げのあとも断られる', sh('git', ['commit', '--allow-empty', '-q', '-m', 'direct'], work).code !== 0);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
