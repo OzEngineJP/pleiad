@@ -1102,6 +1102,12 @@ export default async function (t) {
         t.ok('上限: 同じスレッドに Pleiad のお知らせを 1 回出す（解除の時刻つき）', notes.length === 1 && notes[0].threadId === 'p_root' && notes[0].text.includes('休みます'), JSON.stringify(notes));
         const owl = await w.d.bots.get({ botId: 'b_1' });
         t.ok('上限: その bot は解除の時刻まで休憩中（bots.overview の restingUntil の元）', w.d.restingUntil(owl) === resetsAt);
+        // 完了通知・sessions.send を休みが明けるまで始めない判定（Issue #329）。会話の実際の動かし方で枠を見る（別の候補の会話は休んでいない）
+        t.ok('上限: 休憩中の枠に乗っている bot の会話は restingSession が解除の時刻を返す', (await w.d.restingSession('s1')) === resetsAt && (await w.d.restingSession('nobody')) === null);
+        const sessionOfS1 = { ...w.sessions.s1 };
+        Object.assign(w.sessions.s1, { backend: 'antigravity', model: 'other-model-not-resting' });
+        t.ok('上限: 別の枠（別のモデル）の会話は休んでいない', (await w.d.restingSession('s1')) === null);
+        Object.keys(w.sessions.s1).forEach((key) => delete w.sessions.s1[key]); Object.assign(w.sessions.s1, sessionOfS1);
         w.turns.delete('s1');
         const before = w.started.length;
         await w.d.onPosted({ ...w.posts[1], id: 'p_rest1', text: '@Owl まだ？', mentions: ['b_1'] }, w.channel);
@@ -1135,6 +1141,26 @@ export default async function (t) {
         const kept = k.posts.find((p) => p.turn);
         t.ok('上限: bot が書いた分は残し、解除の時刻が分からなければ時刻なしで知らせる（休憩中にはしない）', kept.text === '途中まで書いた返事です。' && kept.state === 'stopped'
           && k.posts.some((p) => String(p.text).includes('しばらく答えられません')) && k.d.restingUntil(await k.d.bots.get({ botId: 'b_1' })) === null, JSON.stringify(k.posts.map((p) => [p.text, p.state])));
+      }
+      // 本文が使用量の上限の 1 文だけのターン（Antigravity が上限を本文の 1 行で返す。Issue #329）は、その文を bot の返事として投稿しない。上限の知らせと休憩は出す
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        const line = 'Third-party quota reached. Please switch to Gemini models. Resets in 2h.';
+        w.d.onTurnEvent(w.turn, { type: 'text.delta', text: `\n⚠ ${line}\n` });
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: line });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 2 * 3600_000 } });
+        await tick();
+        t.ok('上限: 本文が上限の 1 文だけなら、その文は投稿に残さない（上限のお知らせは出す）',
+          !w.posts.some((p) => /quota/i.test(String(p.text))) && w.posts.some((p) => String(p.text).includes('使用量の上限')), JSON.stringify(w.posts.map((p) => [p.text, p.state])));
+        // 上限の文に触れただけの返事・上限の文の前に本文がある返事は残す
+        const k = world('plain');
+        await k.d.turnExtras(k.turn);
+        k.d.onTurnEvent(k.turn, { type: 'text.delta', text: `調べた結果、⚠ ${line} という表示が出ていました。` });
+        k.d.onTurnEvent(k.turn, { type: 'turnResult', outcome: 'limited', error: line });
+        await k.d.onTurnEnd(k.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: null } });
+        await tick();
+        t.ok('上限: 返事が上限の文に触れているだけなら、返事は消さない', k.posts.some((p) => p.turn && String(p.text).startsWith('調べた結果')), JSON.stringify(k.posts.map((p) => [p.text, p.state])));
       }
       // 承認済み（2026-12-01）: 返答の投稿の turn に、その返答を書いた会話の backend・model・account を書く（互換の接続先の会話は account を持たない）
       for (const endpoint of ['', 'ep_1']) {
@@ -1193,7 +1219,8 @@ export default async function (t) {
       }
       // 子の完了の知らせで起きたターン（内部のターン。送信待ちの項目が無い）が上限で終わったら、人の入力を待たずに同じ入力を次の候補へ渡す（#250）。
       // 投稿・操作を始めた後は、二重に実行しないので渡し直さない
-      for (const begun of [null, 'thinking', 'tool', 'text']) {
+      // quota: 本文が上限の 1 文だけ（Antigravity が上限を本文の 1 行で返した回。Issue #329）は、何も書かなかったものとして渡し直す
+for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
         const w = world('none', { realStart: true });
         const bot = await w.d.bots.get({ botId: 'b_1' });
         bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
@@ -1206,11 +1233,18 @@ export default async function (t) {
         if (begun === 'tool') w.d.onTurnEvent(turn, { type: 'tool.start', name: 'shell' });
         if (begun === 'text') { w.d.onTurnEvent(turn, { type: 'text.delta', text: '子が終わりました。' }); await tick(); }
         if (begun === 'thinking') w.d.onTurnEvent(turn, { type: 'thinking.delta', text: '考え中' });
+        if (begun === 'quota') {
+          w.d.onTurnEvent(turn, { type: 'text.delta', text: '\n⚠ Third-party quota reached. Please switch to Gemini models. Resets in 4h53m58s.\n' });
+          await tick();
+          w.d.onTurnEvent(turn, { type: 'turnResult', outcome: 'limited', error: 'Third-party quota reached. Please switch to Gemini models. Resets in 4h53m58s.' });
+        }
         await w.d.onTurnEnd(turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
         await tick();
         const reruns = w.started.filter(({ args }) => args.sessionId === 's2');
-        const again = begun === null || begun === 'thinking';
-        const label = again ? `bot: 完了の知らせのターンが上限で${begun ? '考えただけで' : '何もせずに'}終わったら、人の入力なしで同じ知らせを次の候補へ渡す`
+        const again = begun === null || begun === 'thinking' || begun === 'quota';
+        if (begun === 'quota') t.ok('bot: 上限の 1 文だけで終わったターンは、その文を bot の返事として投稿に残さない（Issue #329）',
+          !w.posts.some((p) => /quota/i.test(String(p.text))), JSON.stringify(w.posts.map((p) => p.text)));
+        const label = again ? `bot: 完了の知らせのターンが上限で${begun === 'quota' ? '上限の文だけを書いて' : begun ? '考えただけで' : '何もせずに'}終わったら、人の入力なしで同じ知らせを次の候補へ渡す`
           : `bot: 完了の知らせのターンが上限で終わっても、${begun} を始めた後は次の候補へ渡し直さない`;
         t.ok(label, again
           ? reruns.length === 1 && reruns[0].args.prompt === notice && reruns[0].hooks?.internal === true && w.threads['c_1/p_root'].sessions.b_1 === 's2'

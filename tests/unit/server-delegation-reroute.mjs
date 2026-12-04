@@ -105,8 +105,8 @@ export default async function (t) {
       JSON.stringify(done?.routing?.skipped));
     t.ok('子の会話は同じ id のまま新しい実行先に切り替わる', (await sessionMeta(oldChild))?.backend === 'fake');
     const notice = await noticeOf(sid, limited.data.taskId);
-    t.ok('上限での切り替えを一行だけ知らせる',
-      notice.split('\n').filter(line => /^使用量の上限のため .+ · fast に切り替えて続けています。$/.test(line)).length === 1, notice.slice(0, 500));
+    t.ok('上限での切り替えを一行だけ知らせる。どの子の作業が替わったかを書き、依頼元自身の切り替えと取り違えさせない（Issue #329）',
+      notice.split('\n').filter(line => new RegExp(`^委譲した作業 .+（${limited.data.taskId}）の子が、使用量の上限のため .+ · fast に切り替えて続けています。あなた自身の切り替えではありません。$`).test(line)).length === 1, notice.slice(0, 500));
 
     // ---- isolate の子が上限で切り替わっても、同じ worktree のまま続ける。終わったら決まりどおり片付く
     const isoParent = (await c.cmd('newSession', { backend: 'fake', cwd: repo })).sessionId;
