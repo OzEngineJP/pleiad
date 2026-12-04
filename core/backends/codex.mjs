@@ -2182,11 +2182,12 @@ const backend = {
         output += delta;
         onOutput("stdout", delta);
       } else if (method === "item/completed" && isUserShell(item) && (!itemId || item.id === itemId)) {
-        // 包んだターンが閉じてから終える。閉じる前に次の turn/start が来ると、Codex はその発言を `!` のターンに入れて返答しない
+        // 包んだターンが閉じてから終える。閉じる前に次の turn/start が来ると、Codex はその発言を `!` のターンに入れて返答しない。
+        // ターンの終わりは turn/completed で分かる（item/completed の後に来る。本物の codex-cli 0.169.0 で通常・中断とも確認）ので、時間では待たない
         finished = item;
-        if (!turnId) settle({ item }); else setTimeout(() => settle({ item }), 2000).unref?.();
+        if (!turnId) settle({ item });
       } else if (method === "turn/completed" && turnId && params?.turn?.id === turnId) {
-        if (finished) settle({ item: finished }); else setTimeout(() => settle({}), 500);
+        settle(finished ? { item: finished } : {});
       }
     });
     const stop = () => {
