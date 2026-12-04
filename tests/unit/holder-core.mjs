@@ -312,6 +312,8 @@ export default async function (t) {
     } finally { await h.stop(); }
     await waitFor(() => !echoPid || !isAlive(echoPid), 8000, 'child stopped with holder');
     t.ok('保持役を閉じると、残っていた子も木ごと止まる', !echoPid || !isAlive(echoPid));
+    t.ok('保持役を閉じる途中は木の記録を取らない（止めるのを遅らせず、3 秒の締め切りで子を残さない）',
+      !h.logs.some(line => line.includes('child k3: process tree before kill: ')));
   }
 
   // ---- idle: 子が 1 つも生きておらず、親が居ない間だけ数える

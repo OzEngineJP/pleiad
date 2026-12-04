@@ -240,6 +240,8 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     c.proc = proc;
     c.pid = proc.pid ?? null;
     log(`child ${id}: started (${c.command}, pid ${c.pid ?? '-'}, policy ${c.policy})`);
+    // spawn は火付け役なので、起きた子の pid を出来事で返す（プロセスの木の診断・シェルの起動確認が使う。古い親は読み捨てる）
+    send(conn, { t: 'spawned', ...snapshotOf(c) });
     const decoder = new StringDecoder('utf8');
     proc.stdout.on('data', chunk => { c.reader.push(chunk); pumpAll(c); });
     proc.stderr.on('data', chunk => {
@@ -263,10 +265,13 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     checkIdle();
   }
 
-  function killChild(c, tree) {
+  function killChild(c, tree, { diagnostics = true } = {}) {
     if (c.exit || !c.proc || !c.pid) return;
     log(`child ${c.id}: kill${tree ? ' (tree)' : ''}`);
+    let killed = false;
     const killNow = () => {
+      if (killed) return;
+      killed = true;
       try {
         if (!tree) c.proc.kill();
         else if (platform === 'win32') {
@@ -275,9 +280,10 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
         } else process.kill(-c.pid, 'SIGKILL');
       } catch { try { c.proc.kill('SIGKILL'); } catch { /* 既に終わっている */ } }
     };
-    if (!tree) { killNow(); return; }
-    // 止める前の木を残す。写しの取得が失敗しても止めない（診断のためだけに強制終了を残さない）
-    void processTreeSnapshot(c.pid, { platform }).then(snapshot => {
+    if (!tree || !diagnostics) { killNow(); return; }
+    // 写しを取り終えた時点ですぐ止め、JSON の組み立てと読み取りプロセスの終了を強制終了の前に挟まない。
+    // 写しの取得が失敗しても止めない（診断のためだけに強制終了を残さない）
+    void processTreeSnapshot(c.pid, { platform, onCaptured: killNow }).then(snapshot => {
       log(`child ${c.id}: process tree before kill: ${JSON.stringify(snapshot)}`);
     }).catch(error => {
       log(`child ${c.id}: process tree before kill: ${JSON.stringify({ rootPid: c.pid, processes: [], error: String(error?.message ?? error) })}`);
@@ -493,7 +499,8 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
       const stuck = setTimeout(() => { for (const conn of conns) conn.socket.destroy(); }, 1000);
       for (const conn of conns) conn.socket.end();
       if (killChildren) {
-        for (const c of children.values()) killChild(c, true);
+        // ホストの終了の途中では写しを取らない（取るほど止まるのが遅れ、3 秒の締め切りを超えて子を残す）
+        for (const c of children.values()) killChild(c, true, { diagnostics: false });
         let timer;
         await Promise.race([Promise.all([...children.values()].map(c => c.done)), new Promise(resolve => { timer = setTimeout(resolve, 3000); })]);
         clearTimeout(timer);

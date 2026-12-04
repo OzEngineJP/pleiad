@@ -3,7 +3,7 @@
 // OpenCode のサーバー（core/backends/opencode-server.mjs）が使う。
 import { run as runProcess } from "./process.mjs";
 import { systemTool } from "./win-system.mjs";
-import { redactForPeer } from "./redact.mjs";
+import { redactCommandLine } from "./redact.mjs";
 
 /** pid の子孫（自分は含まない）。親より先に子を並べない（幅優先） */
 export function descendantsOf(list, pid) {
@@ -44,6 +44,41 @@ export async function listProcesses({ parent, platform = process.platform, exec 
 
 /** pid のプロセスがまだあるか（権限が無くて触れないものも、あるとみなす） */
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err?.code === "EPERM"; } };
+
+const shellName = (command) => {
+  const text = String(command ?? "").trim();
+  const token = text.startsWith('"') ? /^"([^"]+)"/.exec(text)?.[1] : /^\S+/.exec(text)?.[0];
+  const base = String(token ?? "").split(/[\\/]/).pop()?.toLowerCase().replace(/\.exe$/, "");
+  return ["sh", "bash", "zsh", "dash", "fish", "cmd", "powershell", "pwsh"].includes(base);
+};
+
+/**
+ * rootPid とその子孫にシェルのプロセスが起きているか。失敗・rootPid 不明は null（分からない。無いと断言しない）。
+ * POSIX は 1 回の一覧から辿る。Windows は直下の子ごとに Win32_Process を絞って辿る
+ */
+export async function processTreeHasShell(rootPid, { platform = process.platform, exec = run } = {}) {
+  if (!Number.isInteger(rootPid) || rootPid <= 0) return null;
+  try {
+    if (platform !== "win32") {
+      const all = await listProcesses({ platform, exec });
+      const ids = new Set([rootPid, ...descendantsOf(all, rootPid)]);
+      for (const p of all) if (ids.has(p.pid) && shellName(p.command)) return true;
+      return false;
+    }
+    const seen = new Set([rootPid]);
+    const queue = [rootPid];
+    while (queue.length) {
+      const rows = await listProcesses({ parent: queue.shift(), platform, exec });
+      for (const p of rows) {
+        if (seen.has(p.pid)) continue;
+        if (shellName(p.command)) return true;
+        seen.add(p.pid);
+        queue.push(p.pid);
+      }
+    }
+    return false;
+  } catch { return null; }
+}
 
 /** from の祖先（自分は含まない）。親が一覧に無いところで止まる */
 export function ancestorsOf(list, from) {
@@ -106,21 +141,39 @@ function treeRows(processes, rootPid) {
   return out;
 }
 
-/** rootPid とその子孫の写し。失敗しても投げず error に入れる（診断が強制終了を妨げない） */
-export async function processTreeSnapshot(rootPid, { platform = process.platform } = {}) {
+const CAPTURED_MARK = '__PLEIAD_TREE_CAPTURED__';
+
+/**
+ * rootPid とその子孫の写し。失敗しても投げず error に入れる（診断が強制終了を妨げない）。
+ * onCaptured は、OS の写しを取り終えたことが分かった時点（JSON の組み立て・親プロセスの終了を待たない）に 1 回呼ぶ。
+ * 強制終了はその合図で始められる。POSIX の ps は出力を始めた時点で写しを取り終えている
+ */
+export async function processTreeSnapshot(rootPid, { platform = process.platform, onCaptured = null } = {}) {
   const at = new Date().toISOString();
   if (!Number.isInteger(rootPid) || rootPid <= 0) return { at, rootPid: rootPid ?? null, processes: [], error: 'no-pid' };
   try {
-    let rows;
+    let rows, captured = false, seen = '';
+    const captureNotice = (stream, piece) => {
+      if (stream !== 'stdout' || captured) return;
+      seen += piece;
+      if (platform === 'win32' ? seen.includes(CAPTURED_MARK) : seen.trim().length > 0) { captured = true; onCaptured?.(); }
+    };
     if (platform === 'win32') {
-      const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,'
-        + "@{n='StartedAt';e={$_.CreationDate.ToUniversalTime().ToString('o')}},@{n='CpuMs';e={[int64](($_.KernelModeTime+$_.UserModeTime)/10000)}} | ConvertTo-Json -Compress";
-      const result = await runProcess(systemTool('powershell'), ['-NoProfile','-NonInteractive','-Command',script], { timeoutMs: PROCESS_TREE_PROBE_MS, maxOutputChars: 1024 * 1024 });
+      // 1 回の問い合わせ（必要な列だけ）で一覧を取り、取れた時点で合図を出してから JSON にする。
+      // 強制終了は合図で始まるので、JSON の組み立てと powershell の終了を待たない（木ごとに問い合わせる形は、実測で 3 秒を超えた）
+      const script = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
+        + '$all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,CreationDate,KernelModeTime,UserModeTime; '
+        + `Write-Output '${CAPTURED_MARK}'; `
+        + "$all | Select-Object ProcessId,ParentProcessId,Name,CommandLine,@{n='StartedAt';e={$_.CreationDate.ToUniversalTime().ToString('o')}},@{n='CpuMs';e={[int64](($_.KernelModeTime+$_.UserModeTime)/10000)}} | ConvertTo-Json -Compress";
+      const result = await runProcess(systemTool('powershell'), ['-NoProfile','-NonInteractive','-Command',script], { timeoutMs: PROCESS_TREE_PROBE_MS, maxOutputChars: 1024 * 1024, onOutput: captureNotice });
+      if (!captured) { captured = true; onCaptured?.(); }
       if (result.exitCode !== 0) throw new Error(result.stderr?.trim() || `exit ${result.exitCode}`);
-      rows = (Array.isArray(JSON.parse(result.stdout)) ? JSON.parse(result.stdout) : [JSON.parse(result.stdout)]).filter(Boolean)
+      const json = result.stdout.replace(CAPTURED_MARK, '').trim() || '[]';
+      rows = (Array.isArray(JSON.parse(json)) ? JSON.parse(json) : [JSON.parse(json)]).filter(Boolean)
         .map(p => ({ pid: Number(p.ProcessId), ppid: Number(p.ParentProcessId), name: String(p.Name ?? ''), startedAt: p.StartedAt ?? null, cpuMs: Number.isFinite(p.CpuMs) ? p.CpuMs : null, commandLine: String(p.CommandLine ?? '') }));
     } else {
-      const result = await runProcess('ps', ['-eo','pid=,ppid=,comm=,lstart=,cputime=,args=','-ww'], { timeoutMs: PROCESS_TREE_PROBE_MS, maxOutputChars: 1024 * 1024 });
+      const result = await runProcess('ps', ['-eo','pid=,ppid=,comm=,lstart=,cputime=,args=','-ww'], { timeoutMs: PROCESS_TREE_PROBE_MS, maxOutputChars: 1024 * 1024, onOutput: captureNotice });
+      if (!captured) { captured = true; onCaptured?.(); }
       if (result.exitCode !== 0) throw new Error(result.stderr?.trim() || `exit ${result.exitCode}`);
       rows = result.stdout.split('\n').map(line => {
         const parts = line.trim().split(/\s+/);
@@ -132,7 +185,7 @@ export async function processTreeSnapshot(rootPid, { platform = process.platform
         return { pid: Number(pid), ppid: Number(ppid), name, startedAt: Number.isFinite(started) ? new Date(started).toISOString() : null, cpuMs, commandLine: rest.join(' ') };
       }).filter(Boolean);
     }
-    const tree = treeRows(rows, rootPid).map(p => ({ ...p, commandLine: redactForPeer(p.commandLine ?? '', 300) ?? '' }));
+    const tree = treeRows(rows, rootPid).map(p => ({ ...p, commandLine: redactCommandLine(p.commandLine ?? '', 300) ?? '' }));
     const cut = tree.length > PROCESS_TREE_LOG_ROWS;
     return { at, rootPid, processes: cut ? tree.slice(0, PROCESS_TREE_LOG_ROWS) : tree, ...(cut ? { truncated: tree.length - PROCESS_TREE_LOG_ROWS } : {}) };
   } catch (error) { return { at, rootPid, processes: [], error: String(error?.message ?? error) }; }
