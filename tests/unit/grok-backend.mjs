@@ -367,6 +367,32 @@ export default async function (t) {
         await backend.setModeLive(yoloControlArgs.handle, 'bypass') && !await backend.setModeLive(yoloControlArgs.handle, 'ask') && !await backend.setModeLive(yoloControlArgs.handle, 'plan'));
       holdPrompt = false; releasePrompt(); await yoloRunning;
     }
+    {
+      let adoptReady;
+      const adoptedReady = new Promise(resolve => { adoptReady = resolve; });
+      const adoptInstances = [];
+      class FakeAdoptAcp extends FakeAcp {
+        constructor(options) {
+          super(options);
+          adoptInstances.push(this);
+          this.running = new Promise(resolve => { this.finish = () => resolve({ stopReason: 'end_turn' }); });
+        }
+        async open() { return null; }
+        adoptTrailing(ids) { this.trailing = ids; }
+        begin() { adoptReady(this); }
+        async settleTrailing() {}
+      }
+      const adoptBackend = createGrokBackend({ Acp: FakeAdoptAcp, command: () => ['grok-fixture'], dataDir });
+      const source = { write() {}, client: { sendBatch() {}, label() {}, mark() {} } };
+      const adoptedId = 'grok-adopted-bypass';
+      const adopting = adoptBackend.adoptTurn({ sessionId: adoptedId, prompt: 'held prompt', cwd, mode: 'bypass', emit: () => {},
+        card: { held: true, grok: { promptId: 'prompt-1', sessionId: adoptedId, sent: 'held prompt', shown: 'held prompt', prompts: [] } }, source });
+      await adoptedReady;
+      t.ok('保持役から付け直した全許可の Grok も、稼働中に全許可を外す変更は次のターンへ回す',
+        await adoptBackend.setModeLive({ sessionId: adoptedId }, 'bypass') && !await adoptBackend.setModeLive({ sessionId: adoptedId }, 'ask'));
+      adoptInstances[0].finish();
+      await adopting;
+    }
 
     // 保存済みのモデル・effortが起動引数を上書きしても、プロンプトを送る前に今回の指定へ戻す。
     resumeSelection = { models: { currentModelId: 'saved-model' }, configOptions: [

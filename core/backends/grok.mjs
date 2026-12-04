@@ -552,6 +552,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
             shownText = typeof card.shown === 'string' ? card.shown : String(args.prompt ?? '');
             held = createHeldAcp({ source: adopt.source });
             client = await openClient(cwd, [], handlers, extraEnv, { held, adopt: { promptId } });
+            client.yoloMode = GROK_MODES[args.mode || 'ask'] === GROK_MODES.bypass;
             check();
             mapper = createGrokMapper(sessionId, mapEmit, { windowTokens: null });
             mapper.beginTurn(sentText, shownText);
