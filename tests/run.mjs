@@ -1064,6 +1064,8 @@ const SUITES = [
   './unit/conversations.mjs',
   // 末尾だけを読む会話（Codex）: 全体を読む作り物と同じ操作を重ね、ターン・途中の読み・圧縮・巻き戻し・分岐・読み込み直しの後も同じ行になる
   './unit/conversations-tail-read.mjs',
+  // 開いたときの [loadSession] の行: 会話の id・バックエンド・読み方（tail / full / cache / cli）・件数が載り、中身は出ない
+  './unit/load-read-signal.mjs',
   './unit/conversations-storage.mjs',
   // セッション検索（core/session-search.mjs）: 照合（AND・NFKC・"…"・場所はフォルダー名）・発言者・委譲・期間・関連度の順・抜粋の ranges・索引の更新と partial
   './unit/session-search.mjs',

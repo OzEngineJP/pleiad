@@ -294,10 +294,12 @@ export default async function (t) {
   const turn = { stream: { messages: [], presents: [], user: { role: "user", text: "input" }, initialMessageId: 'msg-initial', events: [event("先頭", 1)] } };
   const turns = new Map([["target", turn]]);
   // server.mjs の case "loadSession" の本文をここで走らせる。本文で新しい関数を呼んだら、ここにも渡す（無いと ReferenceError）
+  // 遅い読みの行（[loadSession]）は、しきい値 0 にして必ず出させ、server.mjs が載せる会話の id・バックエンド・件数を見る
+  const loadLines = [];
   const serverContext = vm.createContext({
-    createLoadTiming, performance, liveSnapshot,
+    createLoadTiming: (options) => createLoadTiming({ ...options, threshold: 0, log: line => loadLines.push(line) }), performance, liveSnapshot,
     msg: { args: { sessionId: "target", live: true } }, runtime: { turns, waiting: new Map() }, liveReads,
-    resolveBackendForSession: async () => ({}), store: { get: async () => ({}), getCompactions: async () => [] }, compactionScheduler: { get: () => null },
+    resolveBackendForSession: async () => ({ id: 'fixture' }), store: { get: async () => ({}), getCompactions: async () => [] }, compactionScheduler: { get: () => null },
     mergeCompactionHistory, attachCompactSummaries, serveFrom, serveHistory,
     // 入力欄の `!`（core/shell-runs.mjs）。このテストの対象外
     shellRuns: { decorate: m => m, rows: () => [], placeKept: m => m },
@@ -319,6 +321,10 @@ export default async function (t) {
   t.ok("サーバーの履歴取得中に終了しても保持したターンから末尾まで返す", completedDuringRead.stream.events.length === 3 && completedDuringRead.stream.events.at(-1).type === "turnEnd");
   t.ok('初回発言の ID は userMessage より前の履歴取得でも保つ', completedDuringRead.initialMessageId === 'msg-initial');
   t.ok("サーバーの読込待ち参照を解放する", liveReads.size === 0);
+  const loadRow = loadLines.length === 1 ? JSON.parse(loadLines[0].slice(loadLines[0].indexOf('{'))) : null;
+  t.ok("[loadSession] の行に会話の id（画面の history-open の sessionId と同じ引数）・バックエンド・渡した件数と全体の件数が載る",
+    loadRow?.sid === 'target' && loadRow.backend === 'fixture' && loadRow.mode === 'live'
+      && loadRow.n?.served === completedDuringRead.messages.length && Number.isFinite(loadRow.n?.total), loadLines.join('\n'));
 
   // Real server and a fresh socket: no browser-side cache can supply the prefix.
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-stream-"));

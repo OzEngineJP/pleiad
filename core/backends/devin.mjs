@@ -241,13 +241,15 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
       const cwd = await cwdFor(id);
       return cwd ? { sessionId: id, cwd, title: null, createdAt: null, lastModified: null } : null;
     },
-    async getMessages(id) {
-      if (cache.has(id)) return cache.get(id).messages();
+    // options.timing: 読み方の印（core/load-timing.mjs。read.cache = メモリの写し、read.cli = CLI を起こして session/load）
+    async getMessages(id, options) {
+      if (cache.has(id)) { options?.timing?.('read.cache', 0); return cache.get(id).messages(); }
       const cwd = await cwdFor(id);
       if (!cwd || !command()) return [];
       return serial(id, async () => {
-        if (cache.has(id)) return cache.get(id).messages();
+        if (cache.has(id)) { options?.timing?.('read.cache', 0); return cache.get(id).messages(); }
         const mapper = createDevinMapper(id);
+        const reading = performance.now();
         let client, finishClose;
         try {
           await historyCloses.wait(id);
@@ -256,7 +258,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
           await client.call('session/load', { sessionId: id, cwd, mcpServers: [] });
           remember(id, mapper); return mapper.messages();
         } catch { return []; } // The common conversation keeps its persisted transcript.
-        finally { finishClose?.(); }
+        finally { finishClose?.(); options?.timing?.('read.cli', performance.now() - reading); }
       });
     },
     async listSubagents(sessionId) {
