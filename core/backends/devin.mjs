@@ -1,5 +1,4 @@
 import path from 'node:path';
-import os from 'node:os'; // eslint-disable-line no-unused-vars — internal 呼出しは分離（Issue #180）
 import { cliCommand, spawnCli } from '../cli-installation.mjs';
 import { t, agentT } from '../i18n.mjs';
 import { createLoginWatch, loginTimeoutError } from '../auth/login-watch.mjs';
@@ -18,6 +17,7 @@ import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
 import { createAcpCloseTracker } from './acp-close-tracker.mjs';
 import { devinCompactionsFromDb, devinCompactionFromNotification, devinSessionsDb } from './devin-compaction.mjs';
 import { getDevinSubagentMessages, getDevinSubagentOrigin, listDevinSubagents } from './devin-subagents.mjs';
+import { lightEffort, prepareDevinInternalHome, promptUsage, removeHome, sweepInternal } from './devin-internal.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 
 /** 札（backendCard）に入れる発言の本文の上限（バイト）。超えたら人に書いた分だけにして、写しは人に書いた分で組み立てる */
@@ -572,6 +572,97 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
     async adoptTurn(args) {
       if (!args.card?.held || !args.card.devin || typeof args.source?.write !== 'function') throw new Error('devin: the turn was not on the holder');
       return this.runTurn(args, { source: args.source, card: args.card });
+    },
+    /**
+     * 履歴に残さない 1 回きりの内部呼出し（Issue #180。core/internal-call.mjs → 題・次の発言の候補・bot の心拍・記憶の整理）。
+     * DEVIN_SESSIONS_DIR・DEVIN_CONFIG_HOME・XDG_DATA_HOME を呼出しごとの使い捨ての場所へ向け、`--process-model in-process` で
+     * 1 回だけ回す（devin-internal.mjs）。`--config` で内蔵ツールを無効化・取り込みを停止し、残余ツールも PreToolUse フックで拒否する。
+     */
+    async internalTurn({ prompt, model, effort, signal } = {}) {
+      if (signal?.aborted) return null;
+      await sweepInternal();
+      const prepared = await prepareDevinInternalHome({ command: argv() });
+      let client = null, sessionId = null, text = '', usage = null, lastUsage = null, fatal = null, aborted = false, graceTimer = null;
+      const currentUsage = () => usage ?? promptUsage(lastUsage);
+      const cancel = () => {
+        aborted = true;
+        if (!client) return;
+        if (sessionId) { try { client.notify('session/cancel', { sessionId }); } catch {} }
+        graceTimer = setTimeout(() => { void client.close().catch(() => {}); }, sessionId ? cancelGraceMs : 0);
+        graceTimer.unref?.();
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
+      const done = (extra = {}) => ({ text, usage: currentUsage(), nativeId: sessionId, ...extra });
+      try {
+        const Client = Acp ?? (await import('./devin-acp.mjs')).DevinAcp;
+        client = new Client({
+          command: prepared.command,
+          args: prepared.args,
+          cwd: prepared.work,
+          env: prepared.env,
+          onGone: (error) => { fatal ??= error; },
+          onUpdate: (params) => {
+            const u = params?.update;
+            if (sessionId && params.sessionId !== sessionId) return;
+            if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') text += String(u.content.text ?? '');
+            if (u?.sessionUpdate === 'usage_update' && u?._meta) {
+              lastUsage = {
+                inputTokens: u._meta['cognition.ai/inputTokens'],
+                outputTokens: u._meta['cognition.ai/outputTokens'],
+                cachedReadTokens: u._meta['cognition.ai/cachedReadTokens'],
+                totalTokens: u.used,
+              };
+            }
+          },
+          onRequest: async (method, params) => {
+            if (method !== 'session/request_permission') throw Object.assign(new Error('Unsupported ACP client request'), { code: -32601 });
+            const deny = params?.options?.find((o) => o.kind === 'reject_once');
+            return { outcome: typeof deny?.optionId === 'string' ? { outcome: 'selected', optionId: deny.optionId } : { outcome: 'cancelled' } };
+          },
+        });
+        if (aborted) return done({ aborted: true });
+        const init = await client.start();
+        noteVersion(init?.agentInfo?.version);
+        if (aborted) return done({ aborted: true });
+        const state = await client.call('session/new', { cwd: prepared.work, mcpServers: [] });
+        sessionId = typeof state?.sessionId === 'string' && state.sessionId ? state.sessionId : null;
+        if (!sessionId) throw new Error(t('devin.errors.notConnected'));
+        if (aborted) return done({ aborted: true });
+        const requested = {
+          ...(typeof model === 'string' && model ? { model } : {}),
+          ...(typeof effort === 'string' && effort ? { effort } : {}),
+        };
+        if (requested.model || requested.effort) {
+          await applyDevinSelection(client.call.bind(client), sessionId, state?.configOptions, requested, { onModel: learn });
+        } else {
+          const low = lightEffort(state?.configOptions);
+          if (low) await applyDevinSelection(client.call.bind(client), sessionId, state?.configOptions, { effort: low }, { onModel: learn }).catch(() => {});
+        }
+        if (fatal) throw fatal;
+        if (aborted) return done({ aborted: true });
+        const result = await client.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: String(prompt ?? '') }] }, { timeoutMs: 0 });
+        usage = promptUsage(result?.usage ?? lastUsage);
+        if (aborted || result?.stopReason === 'cancelled') return done({ aborted: true });
+        if (fatal) throw fatal;
+        if (result?.stopReason !== 'end_turn') throw new Error(t('devin.errors.promptFailed'));
+        return done();
+      } catch (error) {
+        if (aborted || signal?.aborted) return done({ aborted: true });
+        const failure = error instanceof Error ? error : new Error(String(error));
+        failure.usage ??= currentUsage();
+        failure.nativeId ??= sessionId;
+        throw failure;
+      } finally {
+        signal?.removeEventListener('abort', cancel);
+        clearTimeout(graceTimer);
+        if (client) await client.close().catch(() => {});
+        await removeHome(prepared.home);
+      }
+    },
+    /** 次の発言の候補（core/prompt-suggestions.mjs）。内部呼出しと同じ使い捨ての 1 回 */
+    async suggestNext({ prompt, signal } = {}) {
+      const out = await this.internalTurn({ prompt, signal });
+      return out?.aborted ? null : (out?.text ?? null);
     },
     /**
      * 会話の圧縮（/compact）。ACP のスラッシュコマンドは、host が prompt の本文として送る。

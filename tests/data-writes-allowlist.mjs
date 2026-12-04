@@ -90,6 +90,15 @@ export const DATA_WRITES = [
   { file: 'core/backends/antigravity-context.mjs', sites: 3, targets: [
     { name: 'antigravity/context/<pid>-<乱数>/…', limit: '1 ターン分の一時の home。数ファイル', reason: '終了時に消す一時ファイル' },
   ] },
+  { file: 'core/backends/antigravity-internal.mjs', sites: 2, targets: [
+    { name: '(置き場の外) os.tmpdir()/pleiad-agy-internal/<pid>-<乱数>/…', limit: '内部呼出し 1 回につき固定の agent.md 1 つと、2 つ目以降のアカウントでは token 写し 1 つ。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'agy に履歴を残さない内部呼出しの使い捨てホーム。利用者の ~/.gemini ではなく一時の場所へ書かせる' },
+  ] },
+  { file: 'core/backends/devin-internal.mjs', sites: 3, targets: [
+    { name: '(置き場の外) os.tmpdir()/pleiad-devin-internal/<pid>-<乱数>/…', limit: '内部呼出し 1 回につき固定 3 ファイル（deny-tool.cjs・config.json・mcp_config.json）。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'devin に履歴を残さない内部呼出しの使い捨て設定。道具と MCP を閉じ、sessions/config を利用者の置き場から分ける' },
+  ] },
+  { file: 'core/backends/grok-internal.mjs', sites: 3, targets: [
+    { name: '(置き場の外) os.tmpdir()/pleiad-grok-internal/<pid>-<乱数>/…', limit: '内部呼出し 1 回につき固定 3 ファイル（profile.md・config.toml・auth.json）。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'grok に履歴を残さない内部呼出しの使い捨てホーム。refresh_token を写さず、道具・memory・MCP を閉じる' },
+  ] },
   { file: 'core/backends/mcp-off-home.mjs', sites: 9, targets: [
     { name: 'devin/mcp-off/<組み合わせ>/devin/{mcp_config.json,config.json}（とリンク）',
       limit: '本物の設定の置き場 × 止める名前の組ごとに 1 つ（使ったのが新しい 12 個まで。超えて 24 時間使っていないものは古い順に消す。MCP_OFF_KEEP）。中身は本物の設定ファイルの写し（数 KB）とリンクだけ',

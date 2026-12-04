@@ -156,21 +156,21 @@ export default async function (t) {
     assert.equal((await calls()).length, spawnedAfter, '失効が確定したら以後の受動の照会は agy を起こさない');
     t.ok('cache あるまま資格情報が失効しても、受動は cache/未ログインを返して起こさない', true);
 
-    // ---- 内部呼出しを分離できないので、候補の口（suggestNext）は持たない。ログインの状態に関わらず agy を起こさない
+    // ---- 候補の口（suggestNext）は内部呼出し用にあるが、受動の照会では使わない。ログインの状態に関わらず勝手に agy を起こさない
     const sugOutBefore = (await envCalls()).length;
-    assert.equal(typeof backend.suggestNext, 'undefined', 'Antigravity は候補の内部呼出しを持たない');
-    assert.equal((await envCalls()).length, sugOutBefore, '候補のために agy を起こさない');
-    t.ok('Antigravity は内部呼出し（候補）を持たず、ログインの状態に関わらず agy を起こさない', true);
+    assert.equal(typeof backend.suggestNext, 'function', 'Antigravity は候補の内部呼出しを持つ');
+    assert.equal((await envCalls()).length, sugOutBefore, '受動の照会では候補のために agy を起こさない');
+    t.ok('Antigravity は内部呼出し（候補）を持つが、受動の照会では agy を起こさない', true);
 
     // ---- 古い CLI（/usage の print を持たない）: attempted:false で返し、認証の見通しを変えない
     process.env.FAKE_AGY_VERSION = '1.1.10';
     await fs.writeFile(authFile, 'ok');
     await backend.auth.status({ probe: true });   // 'in' に戻す（明示の文脈）
-    // ---- ログインしていても、候補の口は無い（内部呼出しの分離はログインと別の保証）
+    // ---- ログインしていても、受動の照会は候補の口を使わない（内部呼出しは明示の呼び出しだけ）
     const sugInBefore = (await envCalls()).length;
-    assert.equal(typeof backend.suggestNext, 'undefined');
-    assert.equal((await envCalls()).length, sugInBefore, 'ログイン中でも候補のために agy を起こさない');
-    t.ok('ログイン中でも Antigravity は候補の口を持たない', true);
+    assert.equal(typeof backend.suggestNext, 'function');
+    assert.equal((await envCalls()).length, sugInBefore, 'ログイン中の受動の照会でも候補のために agy を起こさない');
+    t.ok('ログイン中でも受動の照会は候補の口を使わない', true);
     const old = await backend.usage();
     assert.equal(old.attempted, false, '古い CLI は print を起こさない（needsUpdate）');
     const before2 = (await calls()).length;

@@ -13,8 +13,7 @@ import { definePerAgentMap } from './agents.mjs';
 /**
  * 各エージェントの能力の印（CAPABILITY_KEYS の全部。値の意味は capability-marks.mjs）。
  * impossible の第 2 引数は原因（upstream: エージェント側に口が無い / design: Pleiad が意図して持たない）。
- * 手段があるのに確かめていない・未実装のものは todo('#Issue')（#108: 走っているターンへの切り替え・シェルを切る口の調査、
- * #180: 内部呼出しと次の発言の候補）。
+ * 手段があるのに確かめていない・未実装のものは todo('#Issue')（#108: 走っているターンへの切り替え・シェルを切る口の調査）。
  */
 export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
   'pleiad-agent': {
@@ -168,12 +167,10 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     compatEndpoints: impossible('agy 1.4.7 の customModelsConfig は Gemini API key 専用で、Google アカウントでは無視される', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     compact: true,          // /compact を session/prompt で送る
     autoCompactWindow: impossible('agy 1.4.7 は自動圧縮の閾値を設定する CLI 引数・設定を公開しない', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
-    // 次の発言の候補も内部呼出しで作る。agy の --print は会話を履歴に残し、道具・フックを止める保証も無いので、
-    // 分離できるか確かめるまで出さない（Issue #180。ACP の口に替えても、この呼び出しは --print のまま）
-    promptSuggestions: todo('#180'),
-    // 使い捨てのホームでも agy の --print は会話を履歴に残し、CLI 内蔵の道具・フックを止める保証が無いので、
-    // 分離できるか確かめるまで内部呼出しは持たない（Issue #180）
-    internalCall: todo('#180'),
+    promptSuggestions: covered, // ターンの後に suggestNext（内部呼出しと同じ使い捨てホームの 1 回）で作る
+    // 内部呼出し（Issue #180。core/backends/antigravity-internal.mjs）: 呼出しごとの使い捨てホーム（USERPROFILE・HOME）と
+    // 道具の無い主エージェント（ply-internal）で `agy acp` を 1 回だけ回す（利用者の ~/.gemini には残らない）
+    internalCall: 'isolated',
     // 委譲の橋（ply_agents）は、Pleiad のコンテキストと同じく session/new の mcpServers に束ねた中継で渡す。
     // 説明（instructions）と Pleiad の指示は発言の本文の前に毎ターン足す（継続した会話でもそのターンの設定が届き、記録と実際が一致する）。
     // 制限した会話（Pleiad が Skills・MCP の担当）はカスタムエージェントで走るので、それが読まない作業場所の
@@ -213,10 +210,10 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     compatEndpoints: impossible('OpenCode 自身の接続先としてつなぐので、Pleiad の互換の接続先は使わない', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     compact: true,          // POST /session/{id}/summarize
     autoCompactWindow: impossible('OpenCode 2.0.32 は compaction.buffer を全体設定でしか受けず、セッション別の自動圧縮閾値を設定する API が無い', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
-    // 別 session を作って消す従来形は、接続先の履歴に残らない保証が無いので、分離できるか確かめるまで出さない（Issue #180）
-    promptSuggestions: todo('#180'),
-    // 一時 session を作り削除しても接続先の履歴に残らない保証が無い（削除の口の検証が済んでいない。Issue #180）
-    internalCall: todo('#180'),
+    promptSuggestions: covered, // ターンの後に suggestNext（内部呼出しと同じ使い捨て DB の 1 回）で作る
+    // 内部呼出し（Issue #180。core/backends/opencode-internal.mjs）: 呼出しごとの使い捨て OPENCODE_DB・ホーム・空の作業場所と
+    // 全拒否権限（* -> deny）・plugins:[] で 1 回きりの `opencode serve --stdio` を回す（本物の opencode.db には残らない）
+    internalCall: 'isolated',
     plyAgents: true,        // ply_agents を中継の口で渡し、指示を system に入れる
     plyInstructions: true,  // Pleiad の指示は ply_agents の instructions の後ろに足されて同じ欄に届く
     plyContext: 'turn',     // そのターンだけ専用のサーバーを起こし、ply_context はターンごとの口を中継で渡す（opencode-context.mjs）
@@ -254,9 +251,10 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     compatEndpoints: impossible('通常版の CLI は Devin の接続先（windsurf）固定で、ACP_BACKEND=openai などの互換接続先は Unknown backend type で拒否される（エアギャップ専用ビルドのみ。CLI 3000.11.92 で確認）', 'upstream'), // i18n-ignore: CLI の機能確認に基づく開発者向けの理由
     compact: true,                    // /compact を prompt として送る（下の compact）
     autoCompactWindow: impossible('Devin CLI 3000.11.92 の公式設定項目・ACP configOptions に自動圧縮閾値が無い', 'upstream'), // i18n-ignore: CLI と公式資料の確認に基づく開発者向け理由
-    // ephemeral の ACP 会話が接続先の履歴に残らない保証が無いので、分離できるか確かめるまで内部呼出しは持たない（Issue #180）
-    promptSuggestions: todo('#180'),
-    internalCall: todo('#180'),
+    promptSuggestions: covered, // ターンの後に suggestNext（内部呼出しと同じ使い捨て置き場の 1 回）で作る
+    // 内部呼出し（Issue #180。core/backends/devin-internal.mjs）: 呼出しごとの使い捨て DEVIN_SESSIONS_DIR・DEVIN_CONFIG_HOME・
+    // XDG_DATA_HOME と `--config`（全取り込み停止・内蔵ツール無効化・PreToolUse 拒否フック）で `--process-model in-process` を回す
+    internalCall: 'isolated',
     plyInstructions: true,
     plyAgents: true,
     // ACP には指示の欄が無い。Pleiad 担当の指示・Skills の一覧は発言の前に注入文として足し、本文の読み出し
@@ -299,9 +297,10 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     compatEndpoints: true, // 会話専用の GROK_HOME/config.toml と XAI_API_KEY で OpenAI Chat Completions 互換へ接続
     compact: true,                    // compact() から /compact を送り、自動圧縮通知を履歴イベントへ写す
     autoCompactWindow: true,          // GROK_CONFIG.session.auto_compact_threshold_percent に換算
-    // ephemeral の ACP 会話が接続先の履歴に残らない保証が無いので、分離できるか確かめるまで内部呼出しは持たない（Issue #180）
-    promptSuggestions: todo('#180'),
-    internalCall: todo('#180'),
+    promptSuggestions: covered, // ターンの後に suggestNext（内部呼出しと同じ使い捨てホームの 1 回）で作る
+    // 内部呼出し（Issue #180。core/backends/grok-internal.mjs）: 呼出しごとの使い捨て GROK_HOME・ホームと
+    // 全内蔵ツール除外の agent-profile・全停止 config.toml・refresh_token 抜き auth.json で 1 回だけ回す
+    internalCall: 'isolated',
     plyInstructions: true,
     plyAgents: true,
     plyContext: 'turn',         // ply_context の HTTP MCP をターンごとに渡す
