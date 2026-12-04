@@ -210,7 +210,7 @@ export const brainOps = [
     id: 'brain.beat',
     summary: D('beat', 'summary'),
     risk: 'write',
-    riskReason: 'Runs one heartbeat of a bot now (the sieve, and maybe one call to the cheap model). It cannot pass a paused bot. A human can press it; an AI calling it makes the bot act by itself, so riskOf raises that to guarded',
+    riskReason: 'Runs one heartbeat of a bot now (one call to the cheap model, which may hand off to the smart model). It cannot pass a paused bot. A human can press it; an AI calling it makes the bot act by itself, so riskOf raises that to guarded',
     input: z.object({ botId: botIdArg('beat'), reason: z.string().max(500).optional().describe(D('beat', 'reason')) }),
     output: z.unknown(),
     riskOf: (ctx) => (ctx.principal?.by === 'agent' ? 'guarded' : 'write'),
@@ -222,7 +222,7 @@ export const brainOps = [
     handler: async (ctx, { botId }) => {
       const { bot } = await target(ctx, botId);
       const r = await ctx.pulse.beat(bot.id, { force: true });
-      return { botId: bot.id, ran: r.ran, gate: r.gate ?? null, did: r.did ?? null, skipped: r.skipped ?? null, error: r.error ?? null };
+      return { botId: bot.id, ran: r.ran, reason: r.reason ?? null, did: r.did ?? null, skipped: r.skipped ?? null, error: r.error ?? null };
     },
   }),
 

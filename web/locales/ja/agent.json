@@ -1990,8 +1990,8 @@
         "summary": "気がかり（やりかけのメモ。200 字まで）を足す。起こしてほしい条件（wakeOn）と期限（due）は任意。自分の気がかりだけ。",
         "botId": "bot の id。bot の会話からは省くと自分。",
         "text": "気がかりの本文（200 字まで）。",
-        "wakeOn": "起こしてほしい条件。'thread:<スレッドの id>'・'word:<語>'・時刻（ISO か HH:MM）のどれか（語だけ書いても語として扱う）。当たる出来事で心拍が早まる。",
-        "due": "期限（ISO か HH:MM）。期限以降の最初の心拍で用件を確認します。"
+        "wakeOn": "起こしてほしい条件。'thread:<スレッドの id>'・'word:<語>'・時刻（ISO か HH:MM）のどれか（語だけ書いても語として扱う）。当たる出来事か、その時刻で心拍が早まる（前の心拍から 5 分は空ける）。",
+        "due": "期限（ISO か HH:MM）。期限の時刻に心拍が早まり、用件を確認します（前の心拍から 5 分は空ける）。"
       },
       "loopResolve": {
         "summary": "気がかりを解決した（resolved）か、手放した（dropped）ことにする。",
@@ -2022,7 +2022,7 @@
         "reason": "理由（承認カードに出る）。"
       },
       "beat": {
-        "summary": "bot の心拍を今すぐ 1 回流す。ふるいは通すが、停止した bot は越えない。AI が頼むときは承認が要る。",
+        "summary": "bot の心拍を今すぐ 1 回流す（安いモデルを 1 回呼び、要れば賢いモデルへ引き継ぐ）。停止した bot は越えない。AI が頼むときは承認が要る。",
         "botId": "bot の id。",
         "reason": "理由（承認カードに出る）。"
       },
@@ -2246,7 +2246,8 @@
     "kind": { "think": "メモ", "quiet": "静か", "act": "頼んだ", "result": "結果", "loop": "気がかり", "dream": "夢", "summary": "要約" },
     "reason": {
       "paused": "自発的な活動を停止中", "nothing": "変化なし", "forced": "手動", "loop": "気がかりの条件",
-      "reserved": "予約した時刻", "human": "新しい投稿", "review": "自分の番の見直し", "handoffSuppressed": "引き継ぎを控えた", "handoffBusy": "返事の生成中", "handoffAnswered": "返事済みの引き継ぎを捨てた", "error": "失敗", "noHome": "家のチャンネルがない"
+      "reserved": "予約した時刻", "human": "新しい投稿", "review": "自分の番の見直し", "handoffSuppressed": "引き継ぎを控えた", "handoffBusy": "返事の生成中", "handoffAnswered": "返事済みの引き継ぎを捨てた", "error": "失敗", "noHome": "家のチャンネルがない",
+      "beat": "いつもの心拍", "selfHandoffGap": "自分からの確認を続けて出すのを控えた", "internalUnavailable": "この backend では心拍を動かせない"
     },
     "inner": {
       "recent": "直近の公開されたやり取りです。現在の依頼に関係する背景として参照してください。\n{{context}}",
