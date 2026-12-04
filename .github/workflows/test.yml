@@ -238,6 +238,10 @@ jobs:
         run: node scripts/prepare-electron.mjs
       - if: runner.os != 'Linux'
         run: npm run test:safe-storage
+      # userData の移動（agent-host → Pleiad。#134）で、鍵（Local State）が一緒に移る・開いたファイルで EPERM になる等を本物の Electron で見る。Windows だけ
+      - name: Identity move (userData rename)
+        if: runner.os == 'Windows'
+        run: npm run test:identity-move
       - name: Install xvfb and gnome-keyring
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0
