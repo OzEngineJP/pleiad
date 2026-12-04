@@ -287,6 +287,14 @@ export default async function (t) {
     t.ok("引数なしの childTimeline は従来の live 読み互換を保つ",
       calls[2][0] === "loadSession" && calls[2][1].sessionId === "c-plain" && calls[2][1].live === true && calls[2][1].tail === undefined);
 
+    // サブエージェントの面の読み込み（窓・続き・遡り）も、子のモーダルと同じく大きい返事を WS の外（bulk）で受ける
+    calls.length = 0;
+    await ops.loadSubagent("p-1", "a-1", { tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES });
+    await ops.loadSubagent("p-1", "a-1", { older: { before: 120, presentBefore: 0, count: 50, bytes: 262144 } });
+    t.ok("conversationSupport.loadSubagent は窓と遡りを bulk で頼む",
+      calls.length === 2 && calls.every(([cmd, args, opts]) => cmd === "loadSubagent" && args.sessionId === "p-1" && args.agentId === "a-1" && opts?.bulk === true)
+      && calls[0][1].window?.tail === WINDOW_MESSAGES && calls[1][1].window?.older?.before === 120, JSON.stringify(calls));
+
     const readCalls = [];
     let mountedTarget = null;
     const detailOps = {
