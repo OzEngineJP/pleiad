@@ -12,7 +12,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnDetached } = require('./process.cjs');
-const { createServerLink, readLinkInfo } = require('./server-link.cjs');
+const { createServerLink, readLinkInfo, LINK_FILE } = require('./server-link.cjs');
 
 // 起こしたサーバーを待つ上限。起動の速さは PC の混み具合と、拾うもの（付け直すターン・外部 MCP・ply_shell のジョブ）の数で大きく変わる
 // （更新の直後、重い PC で 63 秒掛かり、以前の 60 秒の上限を越えて開かなかった）。起こしたプロセスが生きている間はこの上限まで待ち、
@@ -21,6 +21,11 @@ const START_TIMEOUT_MS = 10 * 60_000;
 const POLL_MS = 100;
 /** 起こしたサーバーが、起動の途中で終わった後に、先に居たサーバーへ付け直せるかを待つ間（データ置き場のロックを取れなかった場合） */
 const LATE_ATTACH_MS = 5_000;
+/**
+ * つなぎ直しで、サーバーのプロセスが居るのに付けられない間の待ちの締め切り（ms）。守るもの: 口を開かないままのサーバーの前で、付け直しが止まったままにならないこと。
+ * 口が開けば（main-link.json が現れれば）この時間より前に付け直す
+ */
+const REATTACH_WAIT_MS = 15_000;
 const LOG_TAIL_CHARS = 2000;
 /** パイプが無い・誰も待っていない・切られた。古い main-link.json として扱い、新しく起こす */
 const STALE_CODES = new Set(['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'LINK_CLOSED']);
@@ -166,15 +171,33 @@ async function startAndConnect({ link, dataDir, launch, logFile, readLink = read
 
 /**
  * 付いていた main とのつながりだけが切れたとき（サーバーが落ちたのではなく、パイプが切れた・別の main に替わりかけた）、同じ包みでつなぎ直す。
- * つながれば true。居なければ（ENOENT など）false で、呼び出し側が「サーバーが終了しました」にする
+ * つながれば true。サーバーのプロセス（pid。既定は link が最後に握手した値）が居なくなったと分かれば、待たずに false（呼び出し側が「サーバーが終了しました」にする）。
+ * プロセスが居る間は、回数で諦めず、データ置き場の main-link.json が現れた・書き替わった（サーバーがパイプの待ち受けを始めた）出来事で付け直す。
+ * 待つのは waitMs まで（プロセスが居るのに口を開かないサーバーの前で、止まったままにならないため）
  */
-async function reattachServer({ link, dataDir, attempts = 3, delayMs = 500, readLink = readLinkInfo, log = () => {}, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    const result = await attachRunning({ link, dataDir, readLink, log }).catch(error => ({ attached: false, reason: error.message }));
-    if (result.attached) return true;
-    if (attempt < attempts) await sleep(delayMs);
-  }
-  return false;
+async function reattachServer({ link, dataDir, pid = link?.pid, alive = isAlive, waitMs = REATTACH_WAIT_MS, pollMs = POLL_MS, readLink = readLinkInfo, log = () => {}, watch = fs.watch,
+  now = () => Date.now() }) {
+  let wake = () => {};
+  let finalTried = false;
+  let changed = true;   // 最初は、出来事を待たずにすぐ 1 回つなぐ
+  const onLinkFile = (_event, file) => { if (file == null || String(file) === LINK_FILE) { changed = true; wake(); } };
+  let watcher = null;
+  try { watcher = watch(dataDir, { persistent: false }, onLinkFile); watcher.on?.('error', () => {}); } catch { /* 見張れなければ、pollMs ごとにつなぎ直して代わりにする */ }
+  const deadline = now() + waitMs;
+  try {
+    for (;;) {
+      if (changed || !watcher) {
+        changed = false;
+        const result = await attachRunning({ link, dataDir, readLink, log }).catch(error => ({ attached: false, reason: error.message }));
+        if (result.attached) return true;
+      }
+      // プロセスが居ない（pid が分からないときは、待つ相手が居ないので 1 回で諦める）
+      if (pid == null || !alive(pid)) return false;
+      if (now() >= deadline) { if (finalTried) return false; finalTried = true; changed = true; continue; }   // 締め切りの時に、もう 1 回だけつなぐ
+      // 出来事（main-link.json の変化）か、プロセスの生死を見る間隔（OS はプロセスの終わりを他人のプロセスに知らせない）まで待つ
+      await new Promise(resolve => { wake = resolve; const timer = setTimeout(resolve, pollMs); timer.unref?.(); });
+    }
+  } finally { try { watcher?.close(); } catch { /* 閉じていてもよい */ } }
 }
 
 /**
