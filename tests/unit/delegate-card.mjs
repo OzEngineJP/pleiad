@@ -17,7 +17,7 @@ export default withReactHistory(async function (t) {
   const result = { text: JSON.stringify({ taskId: B, routing, context: A }) };
   let opened;
   const open = id => { opened = id; };
-  const card = renderToolCall('mcp__ply_agents__ply_delegate', input);
+  const card = renderToolCall('mcp__pleiad_agents__pleiad_delegate', input);
   assert.equal(showDelegateCard(card, null, { taskId: A, open }), null);
   assert.equal(card.querySelector('.tc-go'), null);
   t.ok('結果前は入力のタスク id に結び付けず、矢印も出さない', true);
@@ -44,7 +44,7 @@ export default withReactHistory(async function (t) {
   t.ok('履歴も結果の id で結び付き、結果に taskId が無ければ推測しない', true);
 
   // 2000 文字を超える結果（振り分けの記録が長い。2026-10-23 の 87 件中 86 件）。taskId は 2000 文字より後ろ
-  const tool = 'mcp__ply_agents__ply_delegate';
+  const tool = 'mcp__pleiad_agents__pleiad_delegate';
   const longText = JSON.stringify({ backend: 'fake', routing: { mode: 'auto', skipped: 'r'.repeat(2500) }, taskId: B, status: 'queued', task: input.task });
   assert.ok(longText.length > shared.MAX_RESULT_CHARS && longText.indexOf(B) > shared.MAX_RESULT_CHARS);
   const live = liveSnapshot({ events: [
@@ -70,11 +70,11 @@ export default withReactHistory(async function (t) {
   assert.equal(typeof shared.cutToolResult, 'function');
   const kept = { text: longText, isError: false };
   assert.equal(shared.cutToolResult(tool, kept, '…'), kept);
-  assert.equal(shared.cutToolResult('codex.ply_delegate', kept, '…'), kept);
+  assert.equal(shared.cutToolResult('codex.pleiad_delegate', kept, '…'), kept);
   const cutOther = shared.cutToolResult('Bash', kept, '…');
   assert.equal(cutOther.truncated, true);
   assert.ok(cutOther.text.length < longText.length);
-  t.ok('履歴の経路（走っているターンの畳み・transcript・保存した会話）は ply_delegate の結果を切らず、ほかのツールは今までどおり切る', true);
+  t.ok('履歴の経路（走っているターンの畳み・transcript・保存した会話）は pleiad_delegate の結果を切らず、ほかのツールは今までどおり切る', true);
 
   const fromHistory = renderToolCall(tool, input);
   applyToolResult(fromHistory, readDelegate.result);

@@ -9,7 +9,7 @@ export const AGENT_PROTO = 1;
 export const AGENT_OPS = Object.freeze(['delegate', 'status', 'wait', 'send', 'cancel', 'list']);
 /** 端末ごとの上限: 動いているタスク・delegate と send の頻度・1 つの便りの大きさ・同時の依頼 */
 export const AGENT_LIMITS = Object.freeze({ active: 8, perMinute: 20, messageBytes: 256 * 1024, pending: 32, portsPerDevice: 4, pendingPerDevice: 64, viewsPerConn: 4 });
-/** 完了した便りに載せる結果の長さ（ply_task_status の 1 ページと同じ） */
+/** 完了した便りに載せる結果の長さ（pleiad_task_status の 1 ページと同じ） */
 export const RESULT_PAGE = 16_000;
 /** 端末: 委譲を送る直前、線が張り直し・ハンドシェイクの最中なら待つ上限（ホストが居ない host-offline は待たずに失敗する） */
 export const AGENT_READY_WAIT_MS = 3000;

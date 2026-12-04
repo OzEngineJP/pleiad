@@ -33,10 +33,10 @@ const wait = async (fn, label) => {
   }
   throw new Error(`timeout: ${label}`);
 };
-const STORE = 'agent-host-work-list';
+const STORE = 'pleiad-work-list';
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open(server);
   await client.cmd('authLogin', { backend: 'fake' });
@@ -55,7 +55,7 @@ try {
     // 前の子の完了通知で親のターンが始まる間は送れない。空くまで待って送り直す（上限つき）
     for (let tries = 0; ; tries++) {
       try {
-        await client.cmd('runTurn', { sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task, ...(cwd ? { cwd } : {}) } }) });
+        await client.cmd('runTurn', { sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task, ...(cwd ? { cwd } : {}) } }) });
         break;
       } catch (error) {
         if (tries >= 80) throw error;
@@ -79,7 +79,7 @@ try {
       paneOpen: d.classList.contains('file-preview-open'), paneMoving: d.classList.contains('file-preview-moving') || document.body.classList.contains('file-preview-moving'),
       dialog: box(d), side: box(document.getElementById('workSide')), detail: box(d.querySelector('.work-detail')), pane: paneIn ? box(fp) : null,
       openBtn: { ...box(document.getElementById('workOpenList')), visible: vis('workOpenList') }, closeBtn: { ...box(document.getElementById('workCloseList')), visible: vis('workCloseList') },
-      focus: document.activeElement?.id || document.activeElement?.tagName || '', stored: localStorage.getItem('agent-host-work-list'),
+      focus: document.activeElement?.id || document.activeElement?.tagName || '', stored: localStorage.getItem('pleiad-work-list'),
       mainSideClosed: document.documentElement.classList.contains('side-closed') };
   });
   const settle = async label => {
@@ -107,10 +107,10 @@ try {
   };
   const openChild = async label => {
     evaluate(id => { if (!document.querySelector('.tc-go')) document.querySelector(`#groups .row[data-session="${id}"]`)?.click(); }, parent);
-    await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').length >= 1), `cards ${label}`);
+    await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 1), `cards ${label}`);
     for (let tries = 0; ; tries++) {
       await sleep(500);
-      clickOn(`.tc[data-tool$="ply_delegate"][data-task-id="${filesTask}"] .tc-go`, `card ${label}`);
+      clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${filesTask}"] .tc-go`, `card ${label}`);
       const until = Date.now() + 4000;
       const isOpen = () => evaluate(id => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId && !!document.querySelector(`#workList [data-key="t:${id}"][aria-current="true"]`), filesTask);
       while (Date.now() < until && !isOpen()) await sleep(150);
@@ -231,7 +231,7 @@ try {
   ab('click', '#workCloseList');
   await settle('fold before reopen');
   await closeDialog();
-  assert.equal(evaluate(() => localStorage.getItem('agent-host-work-list')), 'folded');
+  assert.equal(evaluate(() => localStorage.getItem('pleiad-work-list')), 'folded');
   g = await openChild('reopen folded');
   assert.equal(g.folded, true, 'folded state survives closing the dialog');
   assert.equal(g.side.w, 52);
@@ -332,7 +332,7 @@ try {
   await wait(() => evaluate(() => !document.querySelector('#workOpenList .side-mark')), 'approval mark gone');
   assert.equal((await name('workOpenList')).label, '一覧を開く');
   console.log('PASS: one ◆ on the open button while a child awaits approval; name follows; gone after answering');
-  await client.runTurn({ sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'ply_task_cancel', arguments: { taskId: asker } }) }).catch(() => {});
+  await client.runTurn({ sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_task_cancel', arguments: { taskId: asker } }) }).catch(() => {});
 
   // ======== 7. 動きを減らす設定: 動かない（途中の幅も、動きのクラスも出ない） ========
   ab('set', 'media', 'light', 'reduced-motion');

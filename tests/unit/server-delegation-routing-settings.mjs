@@ -12,9 +12,9 @@ export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-routing-settings-'));
   await fs.writeFile(path.join(scratch, 'prefs.json'), JSON.stringify({ delegationRouting: { enabled: false } }));
   const server = await startServer({ dataDir: scratch, env: {
-    AGENT_HOST_BACKENDS: 'fake,antigravity', AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
+    PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
     FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high',
-    FAKE_AGY_USAGE_DELAY_MS: '1200', AGENT_HOST_ROUTING_USAGE: 'on',
+    FAKE_AGY_USAGE_DELAY_MS: '1200', PLEIAD_ROUTING_USAGE: 'on',
   } });
   const c = await open({ port: server.port, token: server.token });
   const usageEvent = e => e.type === 'delegationRoutingChanged' && e.change === 'usage';

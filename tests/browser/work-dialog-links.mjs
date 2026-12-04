@@ -30,10 +30,10 @@ const wait = async (fn, label) => {
   }
   throw new Error(`timeout: ${label}`);
 };
-const selector = '.tc[data-tool$="ply_delegate"]';
+const selector = '.tc[data-tool$="pleiad_delegate"]';
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -41,7 +41,7 @@ try {
   const first = await client.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:Work dialog links' });
   const parent = first.sessionId;
   const from = client.mark();
-  await client.cmd('runTurn', { sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: {
+  await client.cmd('runTurn', { sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: {
     backend: 'fake', kind: 'mechanical', title: 'links', task: 'echo:See https://example.com/bare and [named](https://example.org/named) here.' } }) });
   const result = await client.waitFor(e => e.sessionId === parent && e.type === 'tool.result', { from, ms: 30_000 });
   const { taskId } = JSON.parse(result.text);
@@ -94,7 +94,7 @@ try {
     // 前の子の完了通知で親のターンが始まる間は送れない（切り替え中・実行中）。空くまで待って送り直す
     for (let tries = 0; ; tries++) {
       try {
-        await client.cmd('runTurn', { sessionId, prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task, ...(cwd ? { cwd } : {}) } }) });
+        await client.cmd('runTurn', { sessionId, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task, ...(cwd ? { cwd } : {}) } }) });
         break;
       } catch (error) {
         if (tries >= 80) throw error;
@@ -144,7 +144,7 @@ try {
     // 右の欄の開閉の動きで会話の幅が動く間に押すと外れる。落ち着いてから押し、開かなければ押し直す
     for (let tries = 0; ; tries++) {
       await new Promise(r => setTimeout(r, 700));
-      clickOn(`.tc[data-tool$="ply_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
+      clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
       const until = Date.now() + 4000;
       while (Date.now() < until && !isOpen()) await new Promise(r => setTimeout(r, 150));
       if (isOpen()) return;
@@ -158,7 +158,7 @@ try {
   // 前の確認で開いたままのダイアログを閉じてから、別の親の会話へ
   await closeDialog();
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent2);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
+  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
 
   // 1. モーダルを一度も開かない主のパネル: 親のリンクで開き、モーダルを開いて閉じても変わらない
   // 画面が読み込み直しで描き直される間に押すと外れる。開くまで数回押し直す
@@ -280,7 +280,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]') || !!document.querySelector('.tc-go')), 'session list again');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => { if (!document.querySelector('.tc-go')) document.querySelector(`#groups .row[data-session="${id}"]`).click(); }, parent2);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards again');
+  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards again');
   await openCard(files.taskId, 'files, narrow');
   clickOn('#workBody a.file-link[data-file-path="docs/child-doc.md"]', 'narrow link');
   await wait(() => evaluate(() => document.getElementById('filePreview').parentElement.id === 'workSplit' && !document.getElementById('filePreview').hidden), 'narrow pane');

@@ -14,8 +14,8 @@ export default async function run(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-agy-accounts-'));
   const argsFile = path.join(dir, 'args.json');
   const env = {
-    AGENT_HOST_AGY_BIN: `${JSON.stringify(process.execPath)} ${JSON.stringify(fake)}`,
-    AGENT_HOST_DATA: dir,   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
+    PLEIAD_AGY_BIN: `${JSON.stringify(process.execPath)} ${JSON.stringify(fake)}`,
+    PLEIAD_DATA: dir,   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
     FAKE_AGY_ARGS_FILE: argsFile,
   };
   const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));

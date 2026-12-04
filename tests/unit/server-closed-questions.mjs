@@ -22,7 +22,7 @@ export default async function (t) {
   t.ok('questionsClosed は EVENTS に登録されている', P.EVENTS.has('questionsClosed'));
 
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-closed-questions-'));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: scratch });
   const c = await open({ port: server.port, token: server.token });
   // 質問を出して、カードが出るまで待つ（ターンは答えを待って止まったまま）
   const ask = async (sid) => {

@@ -87,7 +87,7 @@ export default async function (t) {
       const launches = r.os.calls('launchWindow');
       t.ok('会話の最初の窓は chrome.exe で開く（launchWindow 1 回。Chrome へ createTarget の新しい窓は頼まない）', !!tabId && launches.length === 1 && !r.chrome.calls.some(c => c.method === 'Target.createTarget'), JSON.stringify(created));
       const args = launches[0]?.args ?? {};
-      t.ok('AGENT_HOST_CHROME_USER_DATA があるとき（locate.custom）は --user-data-dir にその User Data を渡す', args.userDataDir === r.chrome.userDataDir, JSON.stringify(args));
+      t.ok('PLEIAD_CHROME_USER_DATA があるとき（locate.custom）は --user-data-dir にその User Data を渡す', args.userDataDir === r.chrome.userDataDir, JSON.stringify(args));
       t.ok('プロフィールは Local State が無ければ Default', args.profileDir === 'Default');
       t.ok('--window-position・--window-size は付けない（起動中の Chrome に渡す新しい窓では無視されることを実機で確かめた）', args.position == null && args.size == null, JSON.stringify(args));
       t.ok('URL は題に nonce を持つ data: のページで、nonce が渡される', args.url === nonceUrl(args.nonce) && /^[a-f0-9]{16}$/.test(args.nonce), String(args.url));
@@ -142,7 +142,7 @@ export default async function (t) {
       t.ok('Profile 1 のような名前はそのまま', await read('{"profile":{"last_used":"Profile 1"}}') === 'Profile 1');
       t.ok('Local State が無い User Data も Default', await readLastUsedProfile(path.join(dir.userDataDir, 'nothing')) === 'Default');
     } finally { await dir.stop(); }
-    t.ok('chromeHomes は環境変数で差し替えたときだけ custom', chromeHomes({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\L', AGENT_HOST_CHROME_USER_DATA: 'D:\\t' } })[0].custom === true && chromeHomes({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\L' } })[0].custom === undefined);
+    t.ok('chromeHomes は環境変数で差し替えたときだけ custom', chromeHomes({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\L', PLEIAD_CHROME_USER_DATA: 'D:\\t' } })[0].custom === true && chromeHomes({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\L' } })[0].custom === undefined);
   }
 
   // ===== 3. 窓が見つからない・隠せない・chrome.exe が使えない =====

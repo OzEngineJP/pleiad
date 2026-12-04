@@ -60,7 +60,7 @@ export function createDelegateCards(dependencies) {
     // 一覧の見出しに使う依頼の一行（結果が後から届くカードは、始まったときに覚えた分を使う）
     const said = input?.description || input?.task || (typeof input?.prompt === 'string' ? input.prompt.split(/\r?\n/).find(Boolean) : '');
     if (said && card) card.dataset.bgTitle = String(said).slice(0, 120);
-    // ply_delegate の見出しの主役は依頼の題（無ければ依頼の 1 行目）。バックグラウンドの一覧と同じ語
+    // pleiad_delegate の見出しの主役は依頼の題（無ければ依頼の 1 行目）。バックグラウンドの一覧と同じ語
     if (name && isDelegateTool(name) && input) retitleDelegate(card, input.title || said);
     if (!name) return;
     if (isDelegateTool(name)) {
@@ -77,7 +77,7 @@ export function createDelegateCards(dependencies) {
         if (res) delete res.dataset.sig;
       }
       card.dataset.taskId = id;
-      // 振り分けの記録。ply_delegate の結果（JSON）にある。タスクの一覧（running）にあればそちらを使う
+      // 振り分けの記録。pleiad_delegate の結果（JSON）にある。タスクの一覧（running）にあればそちらを使う
       const routing = delegateResult(result)?.routing;
       if (routing) cardRouting.set(card, routing);
     } else if (card.querySelector(':scope > .tc-delegate-action') || !subagentToolsOf(ctx?.backend ?? activeBackendId()).has(name) || !card.dataset.id || capsOf(ctx?.backend ?? activeBackendId()).subagents === false) return;
@@ -91,7 +91,7 @@ export function createDelegateCards(dependencies) {
     }
   }
 
-  /** ply_delegate の 1 行目: サーバー名とツール名・入力の要約を、依頼の題に替える */
+  /** pleiad_delegate の 1 行目: サーバー名とツール名・入力の要約を、依頼の題に替える */
   function retitleDelegate(card, title) {
     const text = String(title ?? '').trim();
     if (!card.toolSubject || !text || card.dataset.retitled) return;
@@ -136,11 +136,11 @@ export function createDelegateCards(dependencies) {
     return { mode: 'pinned', kind: input.kind ?? '', target: { backend: input.backend, model: input.model ?? null } };
   }
 
-  /** 固定の委譲の内訳（承認モード・作業場所）。ply_delegate の返り値から、無ければタスクの一覧から */
+  /** 固定の委譲の内訳（承認モード・作業場所）。pleiad_delegate の返り値から、無ければタスクの一覧から */
   function pinnedFacts(card, routing) {
     const result = delegateResultJson(card) ?? {};
     const task = taskById(card.dataset.taskId) ?? {};
-    // 依頼元が子の設定を替えたら、ply_delegate の返り値は前の委譲先のもの。タスクの記録の今の mode を使う
+    // 依頼元が子の設定を替えたら、pleiad_delegate の返り値は前の委譲先のもの。タスクの記録の今の mode を使う
     const mode = (routing.changed ? task.mode ?? result.mode : result.mode ?? task.mode) ?? '';
     // worktree の子は、パスの代わりに「作業場所」の行（ブランチ付き。paintDelegateWorkspace）が出る
     return { names: routingNames, mode: mode ? cachedVocabFor(routing.target.backend, routing.target.account ?? task.account ?? '')?.modes?.[mode]?.label ?? mode : '', cwd: task.worktree ? '' : result.cwd ?? task.cwd ?? '',

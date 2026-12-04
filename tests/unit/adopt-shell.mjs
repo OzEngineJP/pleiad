@@ -1,6 +1,6 @@
 // 無停止の更新 段階 3 の `!` の行: 入力欄の `!`（シェルの行）を保持役の子に載せ、通常停止したサーバー A の後で
 // 起動したサーバー B が続きを読む（core/shell-held.mjs・core/shell-runs.mjs の restore。docs/specs/desktop.md「段階 3」の `!` の行の実装のメモ）。
-//   1. 切り替え: 実行場所の置き場（AGENT_HOST_RUNTIME_ROOT）があれば既定で載る（running の shells に held）。AGENT_HOST_SHELL_HOLDER=off なら今の流れ（サーバーの子）
+//   1. 切り替え: 実行場所の置き場（PLEIAD_RUNTIME_ROOT）があれば既定で載る（running の shells に held）。PLEIAD_LINE_SHELL_HOLDER=off なら今の流れ（サーバーの子）
 //   2. 載せた行も今の流れと同じ: 標準入力は閉じている（read は待たずに終わる）・終了コード・stdout と stderr を分ける・止めると stopped
 //   3. A で走らせたまま通常停止する。時点: 出力の途中（A が流した後、停止中に出た出力も B が流す）・終わった直後（A が離れた後、B が起きる前に終わった）・
 //      停止要求の直後。どれも出力の取りこぼし・重なりが無く、終わり（shell.done と会話の未送の追記）が 1 回だけ
@@ -41,7 +41,7 @@ export default async function (t) {
   const gate = gateName => path.join(gates, gateName).replace(/\\/g, '/');
   const waitGate = gateName => `while [ ! -f '${gate(gateName)}' ]; do sleep 0.05; done`;
   const openGate = gateName => fs.writeFile(path.join(gates, gateName), '');
-  const env = { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_RUNTIME_ROOT: root };
+  const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: root };
   const sessionMeta = id => readSessions(dataDir)[id] ?? null;
   const pendingOf = (id, runId) => (sessionMeta(id)?.shellPending ?? []).filter(e => e.runId === runId);
   let s1 = null, s2 = null, c1 = null, c2 = null, holderPid = null, off = null;
@@ -54,10 +54,10 @@ export default async function (t) {
     holderPid = found.pid;
     found.client.close();
 
-    // ---- 1. AGENT_HOST_SHELL_HOLDER=off は今の流れ（別のデータ置き場・実行場所。保持役は起こさない）
+    // ---- 1. PLEIAD_LINE_SHELL_HOLDER=off は今の流れ（別のデータ置き場・実行場所。保持役は起こさない）
     {
       const offData = path.join(scratch, 'off-data');
-      off = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_RUNTIME_ROOT: path.join(scratch, 'off-runtime'), AGENT_HOST_SHELL_HOLDER: 'off' }, dataDir: offData, timeoutMs: 40_000 });
+      off = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: path.join(scratch, 'off-runtime'), PLEIAD_LINE_SHELL_HOLDER: 'off' }, dataDir: offData, timeoutMs: 40_000 });
       const c = await open({ port: off.port, token: off.token });
       try {
         const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
@@ -69,7 +69,7 @@ export default async function (t) {
         await openGate('off');
         await c.waitFor(e => e.type === 'shell.done' && e.runId === 'shell-off-0001', { from, ms: WAIT_MS });
         const probe = await connectHolder({ dataDir: offData, root: path.join(scratch, 'off-runtime') }).catch(error => error);
-        t.ok('AGENT_HOST_SHELL_HOLDER=off: `!` の行は保持役に載らない（running の shells に held が無く、保持役も起きない）', row && !row.held && probe?.code === 'HOLDER_NONE', JSON.stringify(row));
+        t.ok('PLEIAD_LINE_SHELL_HOLDER=off: `!` の行は保持役に載らない（running の shells に held が無く、保持役も起きない）', row && !row.held && probe?.code === 'HOLDER_NONE', JSON.stringify(row));
       } finally { c.close(); await off.stop(); off = null; }
     }
 
@@ -140,7 +140,7 @@ export default async function (t) {
       assert.ok(mid?.alive && mid.label.kind === 'shell', 'M は走ったまま保持役に残る（札つき）');
       probe.close();
     }
-    s2 = await startServer({ env: { ...env, AGENT_HOST_PORT: String(portA), AGENT_HOST_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
+    s2 = await startServer({ env: { ...env, PLEIAD_PORT: String(portA), PLEIAD_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
     assert.equal(s2.port, portA, 'S2 は S1 と同じポート');
     c2 = await open({ port: portA, token: tokenA });
     // S2 で続きを流して終わる

@@ -26,7 +26,7 @@ export default async function (t) {
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir, { recursive: true });
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ confirmAgentSites: true, agentSitePermissions: [] }));
-  let server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
+  let server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
   let c = await open({ port: server.port, token: server.token });
   try {
     const start = async () => {
@@ -136,7 +136,7 @@ export default async function (t) {
     t.ok('答えを待つ要求は台帳に残る', saved.pending.some((p) => p.requestId === pendingId && p.sessionId === e.sessionId && p.key === 'confirmAgentSites'));
     c.close?.();
     await server.stop();
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
     c = await open({ port: server.port, token: server.token });
     const afterRestart = await noticeFor(e.sessionId, pendingId, 0);
     t.ok('再起動の後、待っていた要求の結果（取り下げ・再起動）が会話に届く', /結果: 取り下げ/.test(afterRestart.text) && /再起動/.test(afterRestart.text), afterRestart.text);

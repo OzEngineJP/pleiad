@@ -1,7 +1,7 @@
 // 審査モード。Google Play の審査員に、本物の Pleiad のホスト（fake バックエンドだけ）を見せるための、ホストの狭い動き方。
 //
 // 審査モードかどうかの判定はこのファイルの isReviewMode() 1 つ。ほかのコード（審査の招待・配置・画面）も、この関数で聞く。
-// 入るのも抜けるのも起動の環境変数 AGENT_HOST_REVIEW=1 だけ。設定・操作の一覧（/api/ops・ply_control）・端末の命令からは変えられない
+// 入るのも抜けるのも起動の環境変数 PLEIAD_REVIEW=1 だけ。設定・操作の一覧（/api/ops・pleiad_control）・端末の命令からは変えられない
 // （環境変数は起動のときに写し取る。あとで process.env を書き換えても動きは変わらない）。
 //
 // 絞り方は「許可の一覧」。ここに載せたものだけ通し、載せ忘れは断る側に倒れる（禁止の一覧にはしない）。
@@ -18,11 +18,11 @@ export const REVIEW_MARK = 'review-data.json';
 export const REVIEW_WORK = 'review-work';
 export const REVIEW_CODE = 'REVIEW_MODE';
 
-const REVIEW_AT_BOOT = process.env.AGENT_HOST_REVIEW === '1';
+const REVIEW_AT_BOOT = process.env.PLEIAD_REVIEW === '1';
 
 /** 審査モードか。引数なしは起動のときの環境（変えられない）。引数の env は試験用 */
 export function isReviewMode(env) {
-  return env ? env.AGENT_HOST_REVIEW === '1' : REVIEW_AT_BOOT;
+  return env ? env.PLEIAD_REVIEW === '1' : REVIEW_AT_BOOT;
 }
 
 export class ReviewModeError extends Error {

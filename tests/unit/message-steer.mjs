@@ -7,8 +7,8 @@ export const name = 'message-steer';
 export const title = 'Codexの実行中ターンへ追加指示を一度だけ配送する';
 export default async function(t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-steer-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'codex',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } });
   const c = await open(server);
   try {
     const { sessionId } = await c.cmd('newSession', { backend: 'codex', cwd: ROOT });

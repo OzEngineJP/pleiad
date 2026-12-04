@@ -32,17 +32,17 @@ function parseArgs(argv) {
   return { flags, rest };
 }
 
-const dataDirOf = env => path.resolve(env.AGENT_HOST_DATA || path.join(os.homedir(), '.agent-host'));
+const dataDirOf = env => path.resolve(env.PLEIAD_DATA || path.join(os.homedir(), '.agent-host'));
 
 function requireReviewMode(env) {
-  if (!isReviewMode(env)) throw new UsageError('Not in review mode. Set AGENT_HOST_REVIEW=1 (the review invite exists only on a review host).');
+  if (!isReviewMode(env)) throw new UsageError('Not in review mode. Set PLEIAD_REVIEW=1 (the review invite exists only on a review host).');
 }
 
 /** QR の中身（pleiad://pair?...）。中継の URL は設定ファイル、なければ環境変数。ホストの鍵が無ければここで作る（ホストの起動と同じ鍵になる）。 */
 async function pairingCode(store, invite, env) {
   const settings = await store.settings();
-  const relayUrl = normalizeRelayUrl(settings.relayUrl || env.AGENT_HOST_RELAY_URL || '');
-  if (!relayUrl) throw new UsageError('The relay URL is not set. Run "init" first (AGENT_HOST_RELAY_URL).');
+  const relayUrl = normalizeRelayUrl(settings.relayUrl || env.PLEIAD_RELAY_URL || '');
+  if (!relayUrl) throw new UsageError('The relay URL is not set. Run "init" first (PLEIAD_RELAY_URL).');
   const identity = await store.identity();
   const hostName = settings.hostName || REVIEW_HOST_NAME;
   return { relayUrl, hostId: identity.hostId, hostName, code: pairingPayload({ relayUrl, hostId: identity.hostId, publicKey: identity.publicKey, secret: invite.secret, hostName }) };
@@ -91,13 +91,13 @@ async function describe(store, record, now) {
 const commands = {
   async init({ store, env, out }) {
     requireReviewMode(env);
-    const relayUrl = normalizeRelayUrl(env.AGENT_HOST_RELAY_URL || '');
+    const relayUrl = normalizeRelayUrl(env.PLEIAD_RELAY_URL || '');
     // 削らずに検査する。削ってから保存すると、削らずに比べる中継と食い違い、「秘密が違う」とだけ出て理由が分からない
-    const secret = String(env.AGENT_HOST_RELAY_SECRET || '');
-    if (!relayUrl || !secret.trim()) throw new UsageError('Set AGENT_HOST_RELAY_URL and AGENT_HOST_RELAY_SECRET (the review relay) first.');
-    if (/\s/.test(secret) || secret.length > 1024) throw new UsageError('AGENT_HOST_RELAY_SECRET must not contain spaces or line breaks (check for a trailing newline).');
+    const secret = String(env.PLEIAD_RELAY_SECRET || '');
+    if (!relayUrl || !secret.trim()) throw new UsageError('Set PLEIAD_RELAY_URL and PLEIAD_RELAY_SECRET (the review relay) first.');
+    if (/\s/.test(secret) || secret.length > 1024) throw new UsageError('PLEIAD_RELAY_SECRET must not contain spaces or line breaks (check for a trailing newline).');
     await store.setEnrollSecret(secret);
-    await store.saveSettings({ enabled: true, relayUrl, hostName: String(env.AGENT_HOST_REVIEW_NAME || REVIEW_HOST_NAME).trim() || REVIEW_HOST_NAME });
+    await store.saveSettings({ enabled: true, relayUrl, hostName: String(env.PLEIAD_REVIEW_NAME || REVIEW_HOST_NAME).trim() || REVIEW_HOST_NAME });
     out(`Remote access is configured for ${relayUrl}.`);
   },
 

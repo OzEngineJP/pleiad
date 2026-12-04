@@ -313,7 +313,7 @@ export default async function(t) {
   } finally {
     await Promise.allSettled(ports.map(p => p.close()));
     for (const dispose of resources.reverse()) await dispose();
-    await cleanupTestHolder(process.env.AGENT_HOST_DATA);
+    await cleanupTestHolder(process.env.PLEIAD_DATA);
     await fs.rm(scratch, { recursive: true, force: true });
   }
 }

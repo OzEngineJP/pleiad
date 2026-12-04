@@ -8,7 +8,7 @@ import { claudeContextOptions, codexContextRpc } from '../../core/backends/conte
 import { rpc } from '../../core/backends/codex-rpc.mjs';
 const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'ply-runtime-probe-')),cwd=path.join(tmp,'repo'),home=path.join(tmp,'home');
 const write=async(p,s)=>{await fs.mkdir(path.dirname(p),{recursive:true});await fs.writeFile(p,s);};
-const context={owners:{instruction:'ply',skill:'ply',mcp:'ply'},prompt:'PLY_EXPLICIT_CONTEXT',url:'http://127.0.0.1:1/unused',headers:{}};
+const context={owners:{instruction:'ply',skill:'ply',mcp:'ply'},prompt:'PLEIAD_TEST_EXPLICIT_CONTEXT',url:'http://127.0.0.1:1/unused',headers:{}};
 let codex;
 try{
  await fs.mkdir(path.join(cwd,'.git'),{recursive:true});await fs.mkdir(home);

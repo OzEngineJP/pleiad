@@ -14,7 +14,7 @@
 //
 // 画面とサーバーの言語は日本語に固定する（テストは日本語の文言に依存している。CI の OS の言語で変わらないように）。
 // 英語のケースは i18n のテストが明示的に切り替えて見る。起動するサーバーにも環境変数で引き継がれる。
-process.env.AGENT_HOST_LOCALE ||= "ja";
+process.env.PLEIAD_LOCALE ||= "ja";
 // データ置き場を一時ディレクトリへ向け、本物（~/.agent-host）を開こうとしたら例外にする。実行元の制御用の環境変数も外す。**どの import よりも前**（最初の import）。理由は tests/lib/test-env.mjs
 import * as testEnv from "./lib/test-env.mjs";
 import path from "node:path";
@@ -28,6 +28,7 @@ const ROOT = path.resolve(TESTS, "..");
 // 登録した suite（tests/ からの相対）。ファイルの `export const name` が名前。web/render.mjs はブラウザ前提なので、
 // 読み込む**前**に DOM を差し替える（runner が読み込みの直前に installDomStub する）。
 const SUITES = [
+  './unit/legacy-names.mjs',
   './unit/usage-reset.mjs',
   // Pleiad Plus（core/plus/）: セッション（ログイン・保管・更新・状態。偽の Plus だけと話す）と ID トークンの検証
   './unit/plus-session.mjs',
@@ -161,7 +162,7 @@ const SUITES = [
   './unit/agent-browser-lifetime.mjs',
   // Windows でデーモンを先に起こす（指紋・起こし直し・ターンの終わりの片付け・実物の CLI のパイプ）
   './unit/agent-browser-prestart.mjs',
-  // ply_browser の骨組み: 鍵付きの口・プロフィールの削除後の形・agy の束ね
+  // pleiad_browser の骨組み: 鍵付きの口・プロフィールの削除後の形・agy の束ね
   './unit/browser-bridge.mjs',
   // Chrome への接続: A〜D の状態機械・無期限の待ち・確認の出し直し・OS の層が無いとき（偽の Chrome・偽の OS の層・偽の時計）
   './unit/chrome-connection.mjs',
@@ -230,7 +231,7 @@ const SUITES = [
   './unit/turn-card.mjs',
   // 設定 › コンピューターの操作: prefs の検査と既定・store の remember/forget・hostCapabilities.computerUse の判定・節の動き・setPref（docs/specs/desktop.md）
   './unit/computer-settings.mjs',
-  // コンピューターの操作（ply_computer。docs/specs/desktop.md）: アプリの判定の順・禁止の一覧・印の行・座標・スクショの保存
+  // コンピューターの操作（pleiad_computer。docs/specs/desktop.md）: アプリの判定の順・禁止の一覧・印の行・座標・スクショの保存
   './unit/computer-policy.mjs',
   // ロック: 1 つだけ・FIFO・待ちの上限・待ちを分ける・中断で抜ける・委譲の子へ貸す・止めた印
   './unit/computer-lock.mjs',
@@ -239,7 +240,7 @@ const SUITES = [
   // main への口（core/main-port.mjs）: parentPort の素通し・main が居ない起動・つながっていない口・差し込める形
   './unit/main-port.mjs',
   './unit/process-exit.mjs',
-  // 裏の作業の子プロセス: 止めても終わらない子でも期限で戻る・数える・taskkill は非同期・ply_shell と `!` は変えない
+  // 裏の作業の子プロセス: 止めても終わらない子でも期限で戻る・数える・taskkill は非同期・pleiad_shell と `!` は変えない
   './unit/process-background.mjs',
   // 子の起動を起動専用プロセスへ（core/spawn-pool.mjs・spawn-helper.mjs）: 遅い起動で主ループが止まらない・結果は今までと同じ・起動前の kill・期限・taskkill が遅い起動の後ろで待たない・鍵なしでパイプを受け継がない・死・killUnder が待つ
   './unit/process-offload.mjs',
@@ -292,7 +293,7 @@ const SUITES = [
   './unit/worktrees-cleanup.mjs',
   // worktree の自動の片付けが起こす git を減らした分: 束ねた判定が昔の判定（1 つずつ）と同じ・変わっていなければ 0 本（index の書き換えでも外れない）・取り込めば消える・カウンターと記録・only は指した場所だけ（一時リポジトリ）
   './unit/worktree-sweep-lean.mjs',
-  // worktree（サーバー越し）: ぶつかりの判定・明示的な作成（予約・取り消し・戻す）・委譲の isolate・完了通知と ply_task_status の作業場所の行・取り込み後の片付け・退避と作り直し
+  // worktree（サーバー越し）: ぶつかりの判定・明示的な作成（予約・取り消し・戻す）・委譲の isolate・完了通知と pleiad_task_status の作業場所の行・取り込み後の片付け・退避と作り直し
   './unit/server-worktree.mjs',
   // worktree を会話・委譲・画面につなぐ層: ぶつかりの判定・委譲で isolate が指定されたか・子の完了と片付け・準備中は消さない・残りの絞り込み・cwd を戻す・退避と作り直し
   './unit/worktree-host.mjs',
@@ -300,7 +301,7 @@ const SUITES = [
   './unit/worktree-sweeper.mjs',
   // 起こした子の追跡（worktree を消す前に cwd が中のものを子孫ごと止める）: cwd の絞り込み・プロセス表の子孫・pid 使い回し・保持役の子
   './unit/proc-track.mjs',
-  // テストが本体の git に worktree を残さない守り（run.mjs の各テストの後の検査・AGENT_HOST_WORKTREES=off）: 増えた作業場所を見つける・他の worktree は数えない・off では作らない
+  // テストが本体の git に worktree を残さない守り（run.mjs の各テストの後の検査・PLEIAD_WORKTREES=off）: 増えた作業場所を見つける・他の worktree は数えない・off では作らない
   './unit/worktree-leak-guard.mjs',
   // 委譲の子の worktree: 子への指示・完了通知と status の「作業場所」の行・isolate の検査・ツールの定義
   './unit/agent-tasks-workspace.mjs',
@@ -367,10 +368,10 @@ const SUITES = [
   './unit/opencode-retry-turn.mjs',
   // OpenCode の会話で Pleiad がそろえる Hooks（Claude Code の形。ツールの前後・発言の前・終わりの前）
   './unit/server-opencode-hooks.mjs',
-  // OpenCode に Pleiad が担当するコンテキストを渡す: そのターンだけの専用のサーバー・止め方の環境変数・写した設定の置き場・ply_context の中継・担当の組み合わせ
+  // OpenCode に Pleiad が担当するコンテキストを渡す: そのターンだけの専用のサーバー・止め方の環境変数・写した設定の置き場・pleiad_context の中継・担当の組み合わせ
   './unit/server-opencode-context.mjs',
   './unit/ops-surface.mjs',
-  // 操作の一覧の中身（会話・設定・委譲）・MCP の生成器と橋・ply_control の 3 つのエージェントへの渡し方・サーバー越しの HTTP と権限の配線・CLI と pleiad mcp
+  // 操作の一覧の中身（会話・設定・委譲）・MCP の生成器と橋・pleiad_control の 3 つのエージェントへの渡し方・サーバー越しの HTTP と権限の配線・CLI と pleiad mcp
   './unit/ops-sessions.mjs',
   // 会話・選べるもの・委譲の続き（sessions.new・abort・setTurnSettings・agents.*・delegation.retry ほか）: 危険度・人だけの項目・画面と AI の形・理由の記録・自分の子だけ
   './unit/ops-conversations.mjs',
@@ -407,7 +408,7 @@ const SUITES = [
   './unit/sessions-search-op.mjs',
   './unit/agent-tasks.mjs',
   './unit/agent-tasks-silence.mjs',
-  // 子の再試行の待ち: waiting と回ごとの知らせ・ply_task_wait・上限で止まった子の limit と指示の保留
+  // 子の再試行の待ち: waiting と回ごとの知らせ・pleiad_task_wait・上限で止まった子の limit と指示の保留
   './unit/agent-tasks-retry.mjs',
   './unit/agent-tasks-auth-switch.mjs',
   './unit/task-command-notice.mjs',
@@ -421,7 +422,7 @@ const SUITES = [
   './unit/agent-tasks-notice.mjs',
   // 完了・無音通知は親が受け取った時点で settling から外れ（sent を先に保存）、ターンの終わりまで無停止の更新の引き継ぎを待たせない
   './unit/agent-tasks-notice-accepted.mjs',
-  // 追加指示（ply_task_send）を走っている子のターンへ途中送信で渡す: 受理・合図・捨てられた・合図なし・順序・止めた後
+  // 追加指示（pleiad_task_send）を走っている子のターンへ途中送信で渡す: 受理・合図・捨てられた・合図なし・順序・止めた後
   './unit/agent-tasks-steer.mjs',
   // 付け直した委譲の子（無停止の更新 2b-7）: 起動の復元で interrupted にせず、結果の確定を引き継ぐ（手を離した側は書かない・途中送信の claim・あきらめ・取り消し）
   './unit/agent-tasks-adopt.mjs',
@@ -465,10 +466,10 @@ const SUITES = [
   './unit/server-delegation-background.mjs',
   // 委譲の子の再試行の待ちと上限: 長い待ちは waiting と 1 回の知らせ・短い待ちは起こさない・上限で止まった子の解除の見込みと指示の保留
   './unit/server-delegation-retry.mjs',
-  // 依頼元が子のエージェント・モデル・思考の強さを ply_task_send で替える（走っている子・走っていない子・断る場合・記録）
+  // 依頼元が子のエージェント・モデル・思考の強さを pleiad_task_send で替える（走っている子・走っていない子・断る場合・記録）
   './unit/server-delegation-settings.mjs',
   './unit/server-delegation-model-name.mjs',
-  // 依頼元が子の Claude のアカウントを ply_delegate・ply_task_send の account で選ぶ（ply_usage の名前・断る場合・次のターンから・記録）
+  // 依頼元が子の Claude のアカウントを pleiad_delegate・pleiad_task_send の account で選ぶ（pleiad_usage の名前・断る場合・次のターンから・記録）
   './unit/server-delegate-account.mjs',
   // 委譲の結果に選ぶ返答: Stop フックの続き（調べものだけ）は飛ばす・中身の仕事をした続きは選ぶ（Claude の transcript の印）
   './unit/delegation-result.mjs',
@@ -826,7 +827,7 @@ const SUITES = [
   './unit/desktop-server-boot.mjs',
   // 起動でサーバーの ready を待つ（desktop/boot-wait.cjs）: 固定の上限で落とさず「まだ起動中」を知らせる・やめる・上限・終了・つなぐ失敗
   './unit/desktop-boot-wait.mjs',
-  // main.cjs の boot の選び方（vm）: AGENT_HOST_HANDOVER の既定（パッケージ版は on・開発は off）と off の utilityProcess・パイプの包み・起動の失敗・サーバーが居なくなったとき・更新の流れ
+  // main.cjs の boot の選び方（vm）: PLEIAD_HANDOVER の既定（パッケージ版は on・開発は off）と off の utilityProcess・パイプの包み・起動の失敗・サーバーが居なくなったとき・更新の流れ
   './unit/desktop-boot.mjs',
   // 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs）: 印・2 回目は何もしない・失敗しても投げない・消し直し
   './unit/desktop-browser-partition.mjs',
@@ -960,7 +961,7 @@ const SUITES = [
   // Codex の実行前の拒否: rollout の解析（code mode・直接・wait・プロセス作成の失敗・引用の除外）・読む範囲・伏せ方・Codex の子への指示
   './unit/codex-rejections.mjs',
   './unit/backend-shape-diagnostics.mjs',
-  // 同じくサーバー全体: 会話にツールのエラーとして出す・委譲の rejections・完了通知・ply_task_send の次の回（Codex は身代わり）
+  // 同じくサーバー全体: 会話にツールのエラーとして出す・委譲の rejections・完了通知・pleiad_task_send の次の回（Codex は身代わり）
   './unit/server-codex-rejections.mjs',
   // fake バックエンドでサーバを立てる。LLM は呼ばないので、ここに入れてよい
   './unit/server-fake.mjs',
@@ -993,7 +994,7 @@ const SUITES = [
   './unit/agy-relay-retry.mjs',
   // `!` の行を保持役に載せる（無停止の更新 段階 3）: 起動の復元で出力・完了・中断を引き継ぐ
   // 「途中でサーバーを止めて起こし直す」試験の仕掛け（issue #143 段 1）: 既存の土台に被せ、普通に止めて普通に起こす。
-  // held: のターン（Claude の代用）は続き、ply_shell の start のジョブは今の作りでは消える（段 2・3 で反転する）
+  // held: のターン（Claude の代用）は続き、pleiad_shell の start のジョブは今の作りでは消える（段 2・3 で反転する）
   './unit/restart-mode.mjs',
   // 段 2b: Devin・Grok の ACP の子を保持役に載せ、普通に止めて起こし直してもターン・承認・途中送信が続く
   './unit/restart-acp.mjs',
@@ -1008,7 +1009,7 @@ const SUITES = [
   './unit/restart-delegation.mjs',
   // 段階 3: 保持役に載せた、次の発言を待つ agy は起こし直しの起動で止める（ターン中の agy は付け直す）
   './unit/restart-agy-idle.mjs',
-  // 起こし直しで付け直した同じ agy から、古い URL・トークンのまま ply_control を呼べる
+  // 起こし直しで付け直した同じ agy から、古い URL・トークンのまま pleiad_control を呼べる
   './unit/restart-agy-control.mjs',
   './unit/adopt-agy.mjs',
   './unit/adopt-claude.mjs',
@@ -1113,7 +1114,7 @@ const SUITES = [
   // Pleiad の MCP 登録と認証の API、1 件つながらなくても会話が進むこと、antigravity では Pleiad 担当を開かないこと
   './unit/server-mcp-auth.mjs',
   './unit/server-agy-context.mjs',
-  // コンピューターの操作（ply_computer）: 3 つのエージェントへの注入（MCP・上限時間・指示文・承認・同梱を切るキー）と、印の行からの正規化
+  // コンピューターの操作（pleiad_computer）: 3 つのエージェントへの注入（MCP・上限時間・指示文・承認・同梱を切るキー）と、印の行からの正規化
   './unit/computer-delivery.mjs',
   // 同じことをサーバーの橋（偽の driver）から Codex・Antigravity の身代わりへ: 注入・正規化・履歴・委譲の子・設定でオフ
   './unit/server-computer-delivery.mjs',

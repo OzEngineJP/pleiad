@@ -1,8 +1,8 @@
-// 途中でサーバーを止めて起こし直す: 保持役に載せて付け直した agy から、ply_control を呼べる。
+// 途中でサーバーを止めて起こし直す: 保持役に載せて付け直した agy から、pleiad_control を呼べる。
 //
-// 起こし直しで会話の口（ply_control など）は札のトークンで開き直す。付け直した同じ agy の中継は古い URL・トークンのままなので、
+// 起こし直しで会話の口（pleiad_control など）は札のトークンで開き直す。付け直した同じ agy の中継は古い URL・トークンのままなので、
 // そのまま呼んで応答が返ることを確かめる（Issue #227）。もう 1 つの backend のネイティブ一覧はゲートで止め、
-// 冷えた一覧を待っても ply_control が止まらないこと（0.43 系で 60 秒の時間切れになった条件）も確かめる。
+// 冷えた一覧を待っても pleiad_control が止まらないこと（0.43 系で 60 秒の時間切れになった条件）も確かめる。
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -15,7 +15,7 @@ import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 import { installRestartMode, uninstallRestartMode } from '../lib/restart.mjs';
 
 export const name = 'restart-agy-control';
-export const title = '途中でサーバーを止めて起こし直す: 付け直した agy から ply_control を呼べる';
+export const title = '途中でサーバーを止めて起こし直す: 付け直した agy から pleiad_control を呼べる';
 
 const WAIT_MS = 30_000;
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
@@ -48,9 +48,9 @@ export default async function (t) {
   uninstallRestartMode();
   const controller = installRestartMode({ trigger: 'manual' });
   const env = {
-    AGENT_HOST_BACKENDS: 'antigravity,fake', AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`, AGENT_HOST_RUNTIME_ROOT: root,
-    FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ARGS_FILE: argsFile, FAKE_AGY_GATE_DIR: gates.env.AGENT_HOST_FAKE_GATE_DIR,
-    AGENT_HOST_FAKE_GATE_DIR: gates.env.AGENT_HOST_FAKE_GATE_DIR, AGENT_HOST_FAKE_LIST_GATE: 'native-list-hold',
+    PLEIAD_BACKENDS: 'antigravity,fake', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`, PLEIAD_RUNTIME_ROOT: root,
+    FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ARGS_FILE: argsFile, FAKE_AGY_GATE_DIR: gates.env.PLEIAD_FAKE_GATE_DIR,
+    PLEIAD_FAKE_GATE_DIR: gates.env.PLEIAD_FAKE_GATE_DIR, PLEIAD_FAKE_LIST_GATE: 'native-list-hold',
   };
   let holderPid = null, server = null, c = null;
   try {
@@ -79,10 +79,10 @@ export default async function (t) {
 
     const control = await c.runTurn({
       backend: 'antigravity', sessionId, cwd: work, mode: 'yolo',
-      prompt: 'mcp-call:ply_control_call_op {"op":"todos.list","args":{}}',
+      prompt: 'mcp-call:pleiad_control_call_op {"op":"todos.list","args":{}}',
     }, { ms: 20_000 });
     const output = control.events.filter(event => event.type === 'text.delta').map(event => event.text).join('');
-    t.ok('起こし直しで付け直した同じ agy から ply_control（todos.list）が返る',
+    t.ok('起こし直しで付け直した同じ agy から pleiad_control（todos.list）が返る',
       control.outcome === 'ok' && output.includes('"items"') && !/Pleiad|timeout|aborted|unreachable|届きません/i.test(output),
       JSON.stringify({ outcome: control.outcome, output: output.slice(0, 500), tools: control.events.filter(event => event.type === 'tool.start' || event.type === 'tool.result').slice(0, 4) }));
     await gates.open('native-list-hold');

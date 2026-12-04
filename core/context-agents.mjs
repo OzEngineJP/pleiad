@@ -13,6 +13,7 @@ import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { acceptOwnerValueS1, isPleiadValue } from './legacy-names.mjs';
 import { writeAtomic } from './atomic-file.mjs';
 import { t } from './i18n.mjs';
 import {
@@ -70,7 +71,7 @@ const agentEntrySchema = agentRuleSchema.extend({
 // エージェントが自分で読む物をまとめて止め（Claude の自動メモリ・表に無い入れ子の CLAUDE.md も含む）、オンの物を Pleiad が渡す
 const kindOverrideSchema = z.object({
   agents: z.record(z.string(), agentEntrySchema),
-  legacyOwner: z.enum(['native', 'ply']).optional(),
+  legacyOwner: z.preprocess(acceptOwnerValueS1, z.enum(['native', 'ply'])).optional(),
 }).strict();
 
 const placeOverrideSchema = z.object({
@@ -106,7 +107,8 @@ function normalizeKindOverride(raw) {
     agents[k] = normalizeAgentValue(v);
     if (isObj(v?.was)) agents[k].was = normalizeAgentValue(v.was);
   }
-  return { agents, ...(raw.legacyOwner === 'ply' || raw.legacyOwner === 'native' ? { legacyOwner: raw.legacyOwner } : {}) };
+  const legacyOwner = isPleiadValue(raw.legacyOwner) ? 'ply' : raw.legacyOwner === 'native' ? 'native' : undefined;
+  return { agents, ...(legacyOwner ? { legacyOwner } : {}) };
 }
 
 function normalizePlaceOverride(raw) {

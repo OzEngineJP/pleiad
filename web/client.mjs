@@ -1,6 +1,8 @@
 // 画面の入口。部品の生成と配線は client-wire/*.mjs に分け、ここは「順序」を決める所だけを持つ:
 //   - 起動の順（各部品を呼ぶ順。元の最上位の文の順のまま）・ホストの接続と受信・イベントの配送順・ページ離脱・最初の画面
 //   - 最上位の名前は共有の表 app（client-app.mjs）の項目。
+// 最先頭に置く: 旧名の localStorage / sessionStorage キーを 1 回だけ新名へ写す（web/legacy-storage.mjs）
+import './legacy-storage.mjs';
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
 import { notify } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket } from './remote/browser-view.mjs';

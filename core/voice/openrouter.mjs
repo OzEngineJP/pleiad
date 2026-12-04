@@ -14,8 +14,8 @@ const DEFAULT_RETRY_WAIT_MS = 300;
 const MAX_RETRY_WAIT_MS = 2000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 通話の送り先。AGENT_HOST_VOICE_API はテストの偽物用（本物へは送らない。tests/lib/server.mjs が既定で閉じたポートを向ける） */
-export const voiceBaseUrl = (env = process.env) => (env.AGENT_HOST_VOICE_API || DEFAULT_BASE_URL).replace(/\/+$/, '');
+/** 通話の送り先。PLEIAD_VOICE_API はテストの偽物用（本物へは送らない。tests/lib/server.mjs が既定で閉じたポートを向ける） */
+export const voiceBaseUrl = (env = process.env) => (env.PLEIAD_VOICE_API || DEFAULT_BASE_URL).replace(/\/+$/, '');
 
 function retryWaitMs(header) {
   if (header === null || header === undefined || String(header).trim() === '') return DEFAULT_RETRY_WAIT_MS;

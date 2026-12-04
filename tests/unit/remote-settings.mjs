@@ -369,7 +369,7 @@ export default async function (t) {
 
   // ---- サーバー
   const dataDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-remote-settings-')));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   try {
     // 起動のログに、remote の状態の便りの例外が出ない（立ち上げの途中で emitGlobal が LIST_NEUTRAL_EVENTS を初期化前に読んで

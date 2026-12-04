@@ -1,6 +1,6 @@
 // Pleiad の指示（設定 › コンテキストの「指示」のカード。docs/specs/host.md「Pleiad の指示」）。
 // 指示ファイル・Skills・外部 MCP の担当によらず、能力の印 plyInstructions を持つ会話へ毎ターン入れる。
-// 入れる経路は のまま: core/server.mjs の runTurn が ply_agents の instructions の後ろに足す（印 plyAgents）、
+// 入れる経路は のまま: core/server.mjs の runTurn が pleiad_agents の instructions の後ろに足す（印 plyAgents）、
 // 橋を持たないバックエンドには addedInstructions で渡す。Claude は append、Codex は developerInstructions、
 // ACP の系統（Devin・Grok）と agy は発言の前に足す形で受け取る。保存は prefs.json の plyInstructions（すべての場所に共通。場所ごとには持たない）。
 //
@@ -10,7 +10,7 @@
 //     依頼元に委譲を勧める既定（前の版の delegate: 委譲の進め方）は持たない。委譲するかは利用者が自分で足した指示で決める。
 //     Pleiad が最初から入れている。編集でき、編集していなければ
 //     文面は辞書（agent:guide.*）から会話の言語で引く（Pleiad の更新で新しい文面になる）。編集したら保存した文のまま（「既定に戻す」で戻る）。
-//   - 委譲と連動（route: 委譲先の自動選択の使い方）。ply_delegate の約束なので編集・スイッチは無く、委譲先の自動選択が有効なときだけ入る。
+//   - 委譲と連動（route: 委譲先の自動選択の使い方）。pleiad_delegate の約束なので編集・スイッチは無く、委譲先の自動選択が有効なときだけ入る。
 //     並びはいつも最後。保存もしない。
 //   - 自分で足したもの（u-…）。名前・本文・入れる会話（すべて／依頼元だけ／委譲された会話だけ）・エージェント（Claude Code・Codex）。
 //
@@ -124,15 +124,15 @@ export function widenLegacyAgents(list) {
 export const itemText = (locale, item) => `${agentT(locale, 'guide.heading', { name: item.name })}\n${item.body}`;
 
 /**
- * このターンに入れる Pleiad の指示。ply_agents を持たない子にはコマンドの実行指示だけを入れる。
+ * このターンに入れる Pleiad の指示。pleiad_agents を持たない子にはコマンドの実行指示だけを入れる。
  * 項目ごとに { id, name, target, inserted, text? , reason? }。入れない理由:
  *   off（スイッチで切った）/ target（入れる会話が違う）/ agent（このエージェントは選んでいない）/
- *   readOnly（読み取り・計画モードの依頼元。ply_delegate を受け付けないので委譲の項目は入れない）/ routingOff（委譲先の自動選択が無効）
+ *   readOnly（読み取り・計画モードの依頼元。pleiad_delegate を受け付けないので委譲の項目は入れない）/ routingOff（委譲先の自動選択が無効）
  * 子の会話は読み取りのモードでもコマンドの扱い（child）を入れる（子はコマンドを実行するので、依頼元が読み取りのモードでも入れる）
  * agent は backend の種類。選べるエージェント（AGENTS）でなければ、全部のエージェントに入れる項目だけを入れる
  * （Codex だけの方針などは入れない。項目のエージェントを選べないエージェントには、絞った項目が当てはまらない）
  */
-// bridge … 委譲の橋（ply_agents）を受け取るか。汎用の指示は届いても、橋が無いエージェントに委譲の振り分けの項目は入れない（plyInstructions=true / plyAgents=false の組合せを許す契約のため）
+// bridge … 委譲の橋（pleiad_agents）を受け取るか。汎用の指示は届いても、橋が無いエージェントに委譲の振り分けの項目は入れない（plyInstructions=true / plyAgents=false の組合せを許す契約のため）
 export function turnInstructions({ list, locale, child, routing, supported, canDelegate, bridge, agent = null }) {
   if (!supported) return child ? [{ id: 'childCommand', name: builtinName(locale, 'child'), target: 'child', inserted: true,
     text: agentT(locale, 'guide.commandLifetime') }] : null;
@@ -150,7 +150,7 @@ export function turnInstructions({ list, locale, child, routing, supported, canD
   });
 }
 
-/** ply_agents の instructions の後ろに足す。入れないときは元のまま（同じバイト列にしてプロンプトのキャッシュを外さない） */
+/** pleiad_agents の instructions の後ろに足す。入れないときは元のまま（同じバイト列にしてプロンプトのキャッシュを外さない） */
 export function withAdded(instructions, items) {
   const texts = (items ?? []).map(i => i?.text).filter(Boolean);
   return texts.length ? [instructions, ...texts].filter(Boolean).join('\n\n') : instructions;

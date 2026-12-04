@@ -4,7 +4,7 @@
 //   - backend がモデルを断ったとき、その理由がターンの結果として会話に出る
 //   - 選ぶとき（setTurnSettings）の確かめは、一覧に無いモデルを一度だけ取り直して（models(cwd, { refresh: true })）確かめる:
 //     取り直して見つかれば予約できる、取り直しても無ければ断る
-// 一覧は AGENT_HOST_FAKE_MODELS のファイルを書き換えて操る（fake.mjs の fakeModels）。
+// 一覧は PLEIAD_FAKE_MODELS のファイルを書き換えて操る（fake.mjs の fakeModels）。
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -22,7 +22,7 @@ export default async function (t) {
   await fs.mkdir(dataDir, { recursive: true });
   const modelsFile = path.join(scratch, "models.json");
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_FAKE_MODELS: modelsFile },
+    env: { PLEIAD_BACKENDS: "fake", PLEIAD_FAKE_MODELS: modelsFile },
     dataDir, timeoutMs: 60_000,
   });
   const c = await open({ port: server.port, token: server.token });

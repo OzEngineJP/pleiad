@@ -6,7 +6,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { injectTaskInstructions } from '../../web/task-instructions.mjs';
 
 export const name = 'server-delegation-steer-acp';
-export const title = '委譲の追加指示（ply_task_send）: ACP の子（Devin）で折り込んだ時点の「渡った」を指示の状態に反映し、中断でも送り直さない';
+export const title = '委譲の追加指示（pleiad_task_send）: ACP の子（Devin）で折り込んだ時点の「渡った」を指示の状態に反映し、中断でも送り直さない';
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 
 export default async function (t) {
@@ -17,8 +17,8 @@ export default async function (t) {
   let server, c;
   try {
     server = await startServer({ dataDir: path.join(scratch, 'data'), env: {
-      AGENT_HOST_BACKENDS: 'fake,devin',
-      AGENT_HOST_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`,
+      PLEIAD_BACKENDS: 'fake,devin',
+      PLEIAD_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`,
       DEVIN_CONFIG_HOME: path.join(scratch, 'devin-config'),
       FAKE_DEVIN_GATE_DIR: gateDir,
     } });
@@ -43,7 +43,7 @@ export default async function (t) {
       const mark = c.mark();
       const gate = taskText.includes('[slow]') ? path.join(gateDir, `steer-${++gateSeq}`) : null;
       const prompt = gate ? `${taskText} [gate:${path.basename(gate)}]` : taskText;
-      const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'devin', task: prompt }) })).sessionId;
+      const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'devin', task: prompt }) })).sessionId;
       // 即完了する子は、照会の間に running を通過していてもよい。thinking は控えた出来事から確認する。
       const task = await awaitTask(parent, r => r.sessionId && (!requireRunning || r.status === 'running'));
       await c.waitFor(e => e.type === 'activity' && e.sessionId === task.sessionId && e.state === 'thinking', { from: mark, ms: 30000 });
@@ -56,7 +56,7 @@ export default async function (t) {
       }
       return { parent, task, ...(gate ? { release: () => fs.writeFile(gate, '') } : {}) };
     };
-    const send = (parent, task, message) => c.runTurn({ sessionId: parent, prompt: ply('ply_task_send', { taskId: task.taskId, message }) });
+    const send = (parent, task, message) => c.runTurn({ sessionId: parent, prompt: ply('pleiad_task_send', { taskId: task.taskId, message }) });
     const events = (task, from, type) => c.since(from).filter(e => e.type === type && e.sessionId === task.sessionId);
 
     // ---- 受理 → 回の決着で「渡った」: 同じターンの中で読まれ、指示は delivered
@@ -126,13 +126,13 @@ export default async function (t) {
     // 受付時に会話の記録の末尾の行を錨に取り、再読み出し（ACP の履歴は全行が時刻なし）でも受け付けた位置に戻る
     {
       const done = parent => awaitTask(parent, r => r.status === 'completed' && r.notification === 'sent', 30_000);
-      // 完了通知のターン（依頼元の会話）が切り替え中の間に ply_task_send が断られることがある。親が空くまでやり直す
+      // 完了通知のターン（依頼元の会話）が切り替え中の間に pleiad_task_send が断られることがある。親が空くまでやり直す
       const sendIdle = async (parent, task, message) => {
         for (let i = 0; ; i++) {
           try {
             const out = await send(parent, task, message);
             const result = out.events.find(e => e.type === 'tool.result' && e.sessionId === parent);
-            if (!result || result.isError) throw new Error('ply_task_send failed: ' + (result?.text ?? 'no tool result'));
+            if (!result || result.isError) throw new Error('pleiad_task_send failed: ' + (result?.text ?? 'no tool result'));
             return out;
           }
           catch (e) { if (i >= 60 || !String(e?.message ?? e).includes('切り替え中')) throw e; await sleep(100); }

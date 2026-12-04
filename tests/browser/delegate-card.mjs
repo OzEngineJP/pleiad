@@ -26,10 +26,10 @@ const wait = async (fn, label) => {
   }
   throw new Error(`timeout: ${label}`);
 };
-const selector = '.tc[data-tool$="ply_delegate"]';
+const selector = '.tc[data-tool$="pleiad_delegate"]';
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -59,9 +59,9 @@ try {
     await client.waitFor(e => e.sessionId === parent && e.type === 'turnEnd', { from, ms: 30_000 });
     return JSON.parse(result.text);
   };
-  const delegate = (title, task) => call('ply_delegate', { backend: 'fake', kind: 'mechanical', title, task });
+  const delegate = (title, task) => call('pleiad_delegate', { backend: 'fake', kind: 'mechanical', title, task });
   const A = await delegate('A: cancelled investigation', 'active-shell');
-  await call('ply_task_cancel', { taskId: A.taskId });
+  await call('pleiad_task_cancel', { taskId: A.taskId });
   const B = await delegate('B: follow up A', `echo:Investigate cancelled task ${A.taskId}`);
   const C = await delegate('C: follow up A and B', `echo:Compare ${A.taskId} and ${B.taskId}`);
   const ids = [A.taskId, B.taskId, C.taskId];

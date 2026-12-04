@@ -57,7 +57,7 @@ export default async function (t) {
       write(data, 'data-schema.json', { schema: 1 });
       const before = fs.readdirSync(data).sort().join();
       const result = await runCompatCheck({ nodeExe: process.execPath, appDir: ROOT, dataDir: data, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
-      t.ok('runCompatCheck: 走らせて 1 行の JSON を読む（置き場は AGENT_HOST_DATA で渡す）', result.check === 1 && result.dataSchemaFound === 1 && result.dataSchema === DATA_SCHEMA, JSON.stringify(result));
+      t.ok('runCompatCheck: 走らせて 1 行の JSON を読む（置き場は PLEIAD_DATA で渡す）', result.check === 1 && result.dataSchemaFound === 1 && result.dataSchema === DATA_SCHEMA, JSON.stringify(result));
       t.ok('データ置き場に何も作らない（DB・ロックを開かない）', fs.readdirSync(data).sort().join() === before);
       t.ok('形式番号が違う置き場では自動の切り替えをしない判定になる', DATA_SCHEMA === 1 || judgeCheck(result).reason === 'schema');
       const missing = await runCompatCheck({ nodeExe: process.execPath, appDir: temp(), dataDir: data }).then(() => null, error => error);

@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { createSecretStore } from '../../core/secret-store.mjs';
-import { createPlyMcp } from '../../core/ply-mcp.mjs';
+import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 import { connectServer } from '../../core/context-bridge.mjs';
 import { addressKind, createUrlGuard, isLoopbackHost } from '../../core/mcp-url-guard.mjs';

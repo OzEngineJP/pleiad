@@ -63,8 +63,8 @@ export default async function (t) {
   }
 
   // ---- ターン用の app-server を止めるときに、プロセスの終わりを待てる
-  const previous = process.env.AGENT_HOST_CODEX_BIN;
-  process.env.AGENT_HOST_CODEX_BIN = `"${process.execPath}" "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`;
+  const previous = process.env.PLEIAD_CODEX_BIN;
+  process.env.PLEIAD_CODEX_BIN = `"${process.execPath}" "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`;
   const rpc = new CodexRpc();
   try {
     await rpc.start();
@@ -78,6 +78,6 @@ export default async function (t) {
     t.ok('動いていないときの stop はすぐ解ける', Date.now() - again < 500);
   } finally {
     rpc.stop();
-    if (previous === undefined) delete process.env.AGENT_HOST_CODEX_BIN; else process.env.AGENT_HOST_CODEX_BIN = previous;
+    if (previous === undefined) delete process.env.PLEIAD_CODEX_BIN; else process.env.PLEIAD_CODEX_BIN = previous;
   }
 }

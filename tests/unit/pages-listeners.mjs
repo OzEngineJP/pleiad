@@ -195,7 +195,7 @@ async function portChecks(t, scratch) {
   t.ok('次の起動は覚えた port を取り直し、変わらなければ書き直さない', second.ports.pages === first.ports.pages && second.ports.isolated === first.ports.isolated
     && (await fs.stat(file)).mtimeMs === before);
 
-  const fromEnv = await startBrowserUnifyListeners({ ...deps, env: { AGENT_HOST_PAGES_PORT: '0', AGENT_HOST_ISOLATED_PORT: '0' } });
+  const fromEnv = await startBrowserUnifyListeners({ ...deps, env: { PLEIAD_PAGES_PORT: '0', PLEIAD_ISOLATED_PORT: '0' } });
   await fromEnv.close();
   const afterEnv = await readPagePorts(dataDir);
   t.ok('環境変数で決めた port は覚えない', afterEnv.pages === first.ports.pages && afterEnv.isolated === first.ports.isolated);
@@ -224,7 +224,7 @@ async function hostChecks(t, scratch) {
   for (const name of ['doc.pdf', 'run.bat']) await fs.writeFile(path.join(work, name), 'x');
   await fs.mkdir(onDir);
   await fs.writeFile(path.join(onDir, 'sessions.json'), JSON.stringify({ fixture: { cwd: work, backend: 'fake' } }));
-  const on = await startServer({ dataDir: onDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_OS_OPEN: 'dry' } });
+  const on = await startServer({ dataDir: onDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_OS_OPEN: 'dry' } });
   let client = null;
   try {
     client = await open({ port: on.port, token: on.token });

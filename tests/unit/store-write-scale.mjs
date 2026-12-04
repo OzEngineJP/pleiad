@@ -37,7 +37,7 @@ const task = i => ({ taskId: `ply-task-${i}`, sessionId: `child-${i}`, parentSes
 
 const url = file => pathToFileURL(path.join(ROOT, file)).href;
 const run = (dir, script) => new Promise((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', script], {
-  env: { ...process.env, AGENT_HOST_DATA: dir, STORE_URL: url('core/store.mjs'), COUNTER_URL: url('tests/lib/sql-counter.mjs') },
+  env: { ...process.env, PLEIAD_DATA: dir, STORE_URL: url('core/store.mjs'), COUNTER_URL: url('tests/lib/sql-counter.mjs') },
   maxBuffer: 16 * 1024 * 1024,
 }, (error, stdout, stderr) => error ? reject(new Error(`${error.message}\n${stderr}`)) : resolve(JSON.parse(stdout.trim().split(/\r?\n/).pop()))));
 
@@ -100,7 +100,7 @@ export default async function (t) {
     });
     closers.push(() => manager.close());
     t.ok(`タスク ${N} 件を読み込み、変わっていない行は起動で書き直さない（変わった行 ${opened.changes}）`, manager.list().length === N && opened.changes === 0 && hooked.state.written.flat().length === 0, `${manager.list().length} / ${JSON.stringify(opened)}`);
-    const sent = await counter.measure(async () => { await manager.call('parent-1', 'ply_task_send', { taskId: 'ply-task-1', message: 'more' }); await new Promise(resolve => setTimeout(resolve, 150)); });
+    const sent = await counter.measure(async () => { await manager.call('parent-1', 'pleiad_task_send', { taskId: 'ply-task-1', message: 'more' }); await new Promise(resolve => setTimeout(resolve, 150)); });
     const writtenRows = hooked.state.written.flat();
     t.ok(`タスク: 状態の変化（追加の指示）が書く行は、そのタスクの 1 行だけ（変わった行 ${sent.changes}、値 ${sent.bytes}B）`, writtenRows.length >= 1 && writtenRows.every(id => id === 'ply-task-1') && sent.changes === writtenRows.length && sent.bytes < MAX_BYTES, `${writtenRows.join(',')} / ${JSON.stringify(sent)}`);
     const cancelled = await counter.measure(async () => { await manager.cancel('ply-task-2'); await new Promise(resolve => setTimeout(resolve, 150)); });

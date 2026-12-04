@@ -19,8 +19,8 @@ export const title = 'OpenCode provider quotas: OAuth headers, account isolation
 
 export default async function testOpencodeUsage(t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'opencode-usage-')));
-  const oldData = process.env.AGENT_HOST_OPENCODE_DATA;
-  process.env.AGENT_HOST_OPENCODE_DATA = path.join(scratch, 'login');
+  const oldData = process.env.PLEIAD_OPENCODE_DATA;
+  process.env.PLEIAD_OPENCODE_DATA = path.join(scratch, 'login');
   const seen = [];
   let scenario = 'normal';
   const server = http.createServer((req, res) => {
@@ -209,7 +209,7 @@ export default async function testOpencodeUsage(t) {
     t.ok('structured quota errors are limited; generic server and authentication errors stay distinct', true);
   } finally {
     await new Promise(resolve => server.close(resolve));
-    if (oldData === undefined) delete process.env.AGENT_HOST_OPENCODE_DATA; else process.env.AGENT_HOST_OPENCODE_DATA = oldData;
+    if (oldData === undefined) delete process.env.PLEIAD_OPENCODE_DATA; else process.env.PLEIAD_OPENCODE_DATA = oldData;
     await fs.rm(scratch, { recursive: true, force: true });
   }
 }

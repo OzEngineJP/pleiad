@@ -5,7 +5,7 @@
 //   2. 口を閉じたまま: ツールの失敗で済むか、agy が MCP ごと外すか
 //   3. 口を同じポートで開き直す: また使えるか（外されていないか）
 // `startdown` を付けると、口を閉じたまま agy を起こし（中継の initialize が失敗する場合）、開いた後に同じ agy で使えるかを見る。
-// agy は AGENT_HOST_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ。pong の判定は台本なので外れる）。
+// agy は PLEIAD_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ。pong の判定は台本なので外れる）。
 import { HolderSim } from './holder-sim.mjs';
 import { Rpc, log, sleep } from './lib.mjs';
 import { agyLaunch, parse, promptParams, replyText, setModel, startSession, toolEnds, toolStarts } from '../agy/acp-probe.mjs';
@@ -28,7 +28,7 @@ await openServer();
 const opened = bridge.open({ origin: `http://127.0.0.1:${port}`, locale: 'en' });
 const startDown = process.argv[2] === 'startdown';   // 口が閉じたまま agy を起動する（中継の initialize が失敗する場合）
 if (startDown) { await closeServer(); log('--- MCP port CLOSED before agy starts'); }
-const mcpServers = relayMcpServers({ contextEnabled: true, env: { PLY_CONTEXT_URL: opened.url, PLY_CONTEXT_AUTHORIZATION: opened.headers.Authorization, PLY_CONTEXT_LOCALE: 'en' } });
+const mcpServers = relayMcpServers({ contextEnabled: true, env: { PLEIAD_RELAY_CONTEXT_URL: opened.url, PLEIAD_RELAY_CONTEXT_AUTHORIZATION: opened.headers.Authorization, PLEIAD_RELAY_CONTEXT_LOCALE: 'en' } });
 const model = process.env.PROBE_AGY_MODEL ?? 'gemini-3.8-flash-low';
 const { command, args } = agyLaunch({ cwd: work, skipPermissions: true });
 const h = new HolderSim(command, args, { cwd: work, env: { ...process.env } });
@@ -56,7 +56,7 @@ try {
     await turn('S2. after OPEN (same agy process)', 'Call the MCP tool probe_ping once more and tell me the exact token it returned. If the tool fails or does not exist, say FAILED and quote the error.');
     log('   tool calls served after opening:', calls - b);
   } else {
-    await turn('1. port OPEN', 'Call the MCP tool probe_ping (from the ply_context server) exactly once and tell me the exact token it returned. If the tool fails, say FAILED and quote the error.');
+    await turn('1. port OPEN', 'Call the MCP tool probe_ping (from the pleiad_context server) exactly once and tell me the exact token it returned. If the tool fails, say FAILED and quote the error.');
     log('   MCP-side requests so far:', seen.length, 'tool calls served:', calls);
     await closeServer(); log('--- MCP port CLOSED');
     await turn('2. port CLOSED', 'Call the MCP tool probe_ping again exactly once and tell me the exact token it returned. If the tool fails, say FAILED and quote the error.');

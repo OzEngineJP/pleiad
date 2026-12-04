@@ -1,4 +1,4 @@
-// ply_shell（core/shell-bridge.mjs）を使い捨てのポートの HTTP で確かめる。サーバーは立てない。LLM は呼ばない。
+// pleiad_shell（core/shell-bridge.mjs）を使い捨てのポートの HTTP で確かめる。サーバーは立てない。LLM は呼ばない。
 //   - run: 出力と終了コードを返す。裏に残ったプロセスがあっても戻り、そのことを書く
 //   - run は待ちを過ぎても止めない: 裏のジョブ（start と同じ扱い）に移して戻る。
 //     timeoutMs は「移すまでの待ち」（上限を超えた値も弾かず丸める）。output・stop・終わりの知らせ・裏の一覧が start と同じ。
@@ -17,7 +17,7 @@ import { createShellBridge, shellTools, SHELL_TOOL_NAMES, RUN_WAIT_MS, RUN_WAIT_
 import { agentT } from '../../core/i18n.mjs';
 
 export const name = 'shell-bridge';
-export const title = 'ply_shell: run・start・output・stop・承認の関門・裏に残ったプロセスを待たない・run は待ちを過ぎたら裏へ移す・output は waitMs で待てる';
+export const title = 'pleiad_shell: run・start・output・stop・承認の関門・裏に残ったプロセスを待たない・run は待ちを過ぎたら裏へ移す・output は waitMs で待てる';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
@@ -52,7 +52,7 @@ export default async function (t) {
   const origin = `http://127.0.0.1:${server.address().port}`;
   let mode = { scope: 'workspace', autonomy: 'never' };
   let turnSignal = null;
-  const port = bridge.open({ origin, locale: 'ja', owner: async () => ({ sessionId: 's1', cwd: dir, mode, signal: turnSignal, env: { PLY_SHELL_PROBE: 'probe-value' } }) });
+  const port = bridge.open({ origin, locale: 'ja', owner: async () => ({ sessionId: 's1', cwd: dir, mode, signal: turnSignal, env: { PLEIAD_TEST_SHELL_PROBE: 'probe-value' } }) });
   // 短い run が裏の一覧に出ないことを見る専用の橋。出し始めるまでの時間を 60 秒にして、この PC の Git Bash の起動（300 ms を超えることがある）に左右されないようにする。
   // 上の橋の 300 ms は、「少し走った run が一覧に出る」側の試験を短く済ませるためのもの
   const changedLong = [];
@@ -75,7 +75,7 @@ export default async function (t) {
     t.ok('ツールは run・start・output・stop・list', shellTools('ja').map((x) => x.name).join() === SHELL_TOOL_NAMES.join() && shellTools('en').every((x) => x.description && x.inputSchema));
 
     // ---- run
-    let r = await call('run', { command: `${node} -e "console.log('hello ' + process.env.PLY_SHELL_PROBE); process.exit(3)"` });
+    let r = await call('run', { command: `${node} -e "console.log('hello ' + process.env.PLEIAD_TEST_SHELL_PROBE); process.exit(3)"` });
     t.ok('run: 出力と終了コードを返し、会話の環境変数を渡す', r.text.includes('hello probe-value') && /終了コード 3/.test(r.text) && r.isError, r.text);
     t.ok('確認なしのモードでは聞かない', asked.length === 0);
 
@@ -362,7 +362,7 @@ export default async function (t) {
     mode = { scope: 'workspace', autonomy: 'ask' };
     allow = false;
     r = await call('run', { command: 'echo denied-run' });
-    t.ok('尋ねるモードでは聞き、断られたら走らせない', r.isError && asked.length === 1 && asked[0].toolName === 'ply_shell' && asked[0].canAlways === true && asked[0].input.command === 'echo denied-run' && !r.text.includes('denied-run\n'), r.text);
+    t.ok('尋ねるモードでは聞き、断られたら走らせない', r.isError && asked.length === 1 && asked[0].toolName === 'pleiad_shell' && asked[0].canAlways === true && asked[0].input.command === 'echo denied-run' && !r.text.includes('denied-run\n'), r.text);
     allow = true;
     r = await call('run', { command: 'echo allowed-once' });
     t.ok('一度だけの許可（once）で走らせても、印は残さず次の呼び出しでまた聞く', r.text.includes('allowed-once') && asked.length === 2, r.text);

@@ -63,9 +63,9 @@ export default withReactHistory(async function (t) {
   await fs.writeFile(path.join(workspace,"unsafe.html"),"<script>alert(1)</script>");
   await fs.writeFile(path.join(scratch,"secret.txt"),"outside");
   await fs.writeFile(path.join(data,"sessions.json"),JSON.stringify({fixture:{cwd:workspace,backend:"fake"}}));
-  const server=await startServer({dataDir:data,env:{AGENT_HOST_BACKENDS:"fake"}});
+  const server=await startServer({dataDir:data,env:{PLEIAD_BACKENDS:"fake"}});
   const url=p=>`http://127.0.0.1:${server.port}/local-file?path=${encodeURIComponent(p)}`;
-  const auth={headers:{cookie:`agent_host_token=${server.token}`}};
+  const auth={headers:{cookie:`pleiad_token=${server.token}`}};
   try {
     t.ok("画像にも認証が必要", (await fetch(url(local))).status === 401);
     const image=await fetch(url(local),auth);

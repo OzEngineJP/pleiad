@@ -23,7 +23,7 @@ export default async function (t) {
   t.ok('決着は waitingCards に載せて送る', P.EVENTS.has('waitingCards'));
 
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-permission-settled-'));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: scratch });
   // 子の承認を保留する（答えは各節が決める）。親より強い子の確認など、ほかの承認は無い
   const held = new Map();
   const c = await open({ port: server.port, token: server.token, onEvent: (ev) => { if (ev.type === 'permission') held.set(ev.id, ev); } });
@@ -48,7 +48,7 @@ export default async function (t) {
   try {
     // ---- 子の承認に答える
     held.clear();
-    const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) })).sessionId;
+    const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) })).sessionId;
     const task = await awaitTask(parent);
     const { own, relay } = await awaitCards(parent, task.sessionId);
     t.ok('子の承認は依頼元にも別の id の複製で出る', own.id !== relay.id && relay.sessionId === parent && own.sessionId === task.sessionId);
@@ -72,7 +72,7 @@ export default async function (t) {
 
     // ---- 中断（子のタスクの取り消し）でも複製の分まで出る
     held.clear();
-    const parent2 = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) })).sessionId;
+    const parent2 = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) })).sessionId;
     const task2 = await awaitTask(parent2);
     const cards2 = await awaitCards(parent2, task2.sessionId);
     const from2 = c.mark();

@@ -27,11 +27,11 @@ const ENV_FILE = /^opencode-env-[0-9a-f-]+\.json$/;
 const TEMP_FILE = /^opencode-env-[0-9a-f-]+\.json\.[0-9a-f-]+\.tmp$/;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** 保持役に載せる切り替え。off で今の流れ（Pleiad の子）。何も書かなければ、置き場（AGENT_HOST_RUNTIME_ROOT = パッケージ版・on の起動）があるとき */
+/** 保持役に載せる切り替え。off で今の流れ（Pleiad の子）。何も書かなければ、置き場（PLEIAD_RUNTIME_ROOT = パッケージ版・on の起動）があるとき */
 export function opencodeHeldEnabled(env = process.env) {
-  const value = String(bootEnv('AGENT_HOST_OPENCODE_HOLDER') ?? env.AGENT_HOST_OPENCODE_HOLDER ?? '').toLowerCase();
+  const value = String(bootEnv('PLEIAD_OPENCODE_HOLDER') ?? env.PLEIAD_OPENCODE_HOLDER ?? '').toLowerCase();
   if (value === 'off') return false;
-  return Boolean(bootEnv('AGENT_HOST_RUNTIME_ROOT'));
+  return Boolean(bootEnv('PLEIAD_RUNTIME_ROOT'));
 }
 
 let dataDirOf = () => null;
@@ -187,10 +187,10 @@ export async function acquireHeldOpencode({ argv, account = null, allowSpawn = t
   // listen 前は引継ぎ済みの生存子だけを使う。保持役への新規接続・既存子の停止・新規起動はしない。
   if (!allowSpawn) return null;
   const dataDir = dataDirOf();
-  const root = bootEnv('AGENT_HOST_RUNTIME_ROOT');
+  const root = bootEnv('PLEIAD_RUNTIME_ROOT');
   // npm の .cmd の包みは、中の node のスクリプトに解いてから起こす（shell 無しでは起こせない）
   if (!dataDir || !root || !argv?.length || !directCommand(argv)) return null;
-  const client = await holderLink({ dataDir, root, key: bootEnv('AGENT_HOST_RUNTIME_KEY') ?? '' });
+  const client = await holderLink({ dataDir, root, key: bootEnv('PLEIAD_RUNTIME_KEY') ?? '' });
   const known = (client.welcome?.children ?? []).find(child => child.id === id);
   if (known?.alive) {
     const stale = new HeldOpencode({ client, spawned: false, id });

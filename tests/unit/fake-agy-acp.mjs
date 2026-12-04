@@ -33,7 +33,7 @@ export default async function test(t) {
     const seen = [];
     const client = new AcpClient({
       label: 'Agy', args, command: [process.execPath, fake], cwd: root, timeoutMs: 8000,
-      env: { ...base, AGENT_HOST_DATA: data('state'), ...env }, onUpdate: params => seen.push(params), ...options,
+      env: { ...base, PLEIAD_DATA: data('state'), ...env }, onUpdate: params => seen.push(params), ...options,
     });
     clients.push(client);
     const init = await client.start();
@@ -319,9 +319,9 @@ export default async function test(t) {
         && chunksOf(withMcp.seen, mcpSession.sessionId).join('') === 'mcp:from-mcp', JSON.stringify(directCall));
     // カスタムエージェント（--agent）の session/new は ACP の mcpServers を許さず、同じ会話を resume で付け直すと許す（agy 1.5.21 以降）
     const agentDir = data('agent-dir');
-    await fs.mkdir(path.join(agentDir, '.agents', 'agents', 'ply-context'), { recursive: true });
-    await fs.writeFile(path.join(agentDir, '.agents', 'agents', 'ply-context', 'agent.md'), '---\nname: ply-context\ninheritMcp: false\nmcpServers: []\n---\n\n# Body\n');
-    const custom = await open({ args: ['acp', '--add-dir', agentDir, '--agent', 'ply-context'] });
+    await fs.mkdir(path.join(agentDir, '.agents', 'agents', 'pleiad-context'), { recursive: true });
+    await fs.writeFile(path.join(agentDir, '.agents', 'agents', 'pleiad-context', 'agent.md'), '---\nname: pleiad-context\ninheritMcp: false\nmcpServers: []\n---\n\n# Body\n');
+    const custom = await open({ args: ['acp', '--add-dir', agentDir, '--agent', 'pleiad-context'] });
     const customSession = await custom.client.call('session/new', { cwd: root, mcpServers: [{ ...mcpServers[0], env: [{ name: 'MCP_TEST_LOG', value: data('mcp-custom.jsonl') }, { name: 'MCP_TEST_VALUE', value: 'from-mcp' }] }] });
     const deniedTools = (await say(custom.client, custom.seen, customSession.sessionId, 'mcp-tools')).text;
     const deniedCall = (await say(custom.client, custom.seen, customSession.sessionId, 'mcp-call:echo')).text;
@@ -424,7 +424,7 @@ export default async function test(t) {
     const exitRun = await settle(prompt(exiting.client, exitingSession.sessionId, 'result-then-exit'));
     t.ok('result-then-exit は返事を返し切ってからプロセスが終わる', exitRun.value?.stopReason === 'end_turn' && chunksOf(exiting.seen, exitingSession.sessionId).join('') === '完了した返事' && await until(() => !alive(exitPid), 5000));
     // stdin を閉じるだけで（kill なしで）終わる。親が消えたら道連れになる約束
-    const closing = spawn(process.execPath, [fake, 'acp'], { env: { ...base, AGENT_HOST_DATA: data('state') }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    const closing = spawn(process.execPath, [fake, 'acp'], { env: { ...base, PLEIAD_DATA: data('state') }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
     const closed = new Promise(resolve => closing.once('exit', (code, signal) => resolve({ code, signal })));
     closing.stdin.end();
     const closedBy = await Promise.race([closed, sleep(8000).then(() => 'timeout')]);

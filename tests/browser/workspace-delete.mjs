@@ -2,7 +2,7 @@
 // 一覧の「…」・右クリック・見出しの「…」、開いているページを消したときの行き先（親→次のページ→空の画面）、
 // 元に戻す、親の本文に残る子ページのリンク、データベースのページ、スマホ幅。
 // データベースの行も同じ（表の行の右クリック・「…」・開いた行の「…」→ 削除 → 元に戻す）。ゲスト（作る・消す権限なし）には出さない。
-// PLY_DELETE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+// PLEIAD_TEST_DELETE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -15,7 +15,7 @@ import { open } from '../lib/ws-client.mjs';
 // ページ・データベースは Plus のもの。デスクトップ版のこの画面はホストの中継（core/plus/workspace-pages.mjs）経由で
 // 偽の Plus を読み書きする。中身（ページ）は偽の Plus のストアに置き、ホストのローカルの SQLite には何も置かない。
 
-const shots = process.env.PLY_DELETE_SHOTS;
+const shots = process.env.PLEIAD_TEST_DELETE_SHOTS;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-workspace-delete-'));
 
 const text = value => ({ type: 'paragraph', attrs: { blockId: id() }, content: [{ type: 'text', text: value }] });
@@ -48,7 +48,7 @@ async function start(name) {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
-  const server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus') });
   const fixture = plus.withStore(seed);
   try {

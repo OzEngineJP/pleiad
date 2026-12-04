@@ -105,9 +105,9 @@ export default async function (t) {
 
   // ふつうのホストへ実際に GET する: 例外は 200・.mjs の MIME、配らないものは 404
   const dataDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ply-published-web-'));
-  const server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
   const origin = `http://127.0.0.1:${server.port}`;
-  const auth = { headers: { cookie: `agent_host_token=${server.token}` } };
+  const auth = { headers: { cookie: `pleiad_token=${server.token}` } };
   try {
     const served = await Promise.all(SERVED_UI_MODULES.map(async rel => {
       const res = await fetch(`${origin}/${rel}`, auth);

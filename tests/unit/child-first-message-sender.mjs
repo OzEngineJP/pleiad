@@ -17,7 +17,7 @@ export default async function (t) {
   await fs.mkdir(work);
   let server, client;
   try {
-    server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake' } });
+    server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open({ ...server });
     await client.cmd('authLogin', { backend: 'fake' });
     await client.cmd('completeSetup', { backend: 'fake' });
@@ -32,7 +32,7 @@ export default async function (t) {
     const ply = (n, args) => 'ply:' + JSON.stringify({ name: n, arguments: args });
     const mark = client.mark();
     for (let tries = 0; ; tries++) {
-      try { await client.cmd('runTurn', { sessionId: parent, prompt: ply('ply_delegate', { backend: 'fake', kind: 'mechanical', title: '名札の子', task: `steps:@${quick}` }) }); break; }
+      try { await client.cmd('runTurn', { sessionId: parent, prompt: ply('pleiad_delegate', { backend: 'fake', kind: 'mechanical', title: '名札の子', task: `steps:@${quick}` }) }); break; }
       catch (error) { if (tries >= 80) throw error; await sleep(250); }
     }
     const res = await client.waitFor(e => e.sessionId === parent && e.type === 'tool.result', { from: mark, ms: 30_000 });

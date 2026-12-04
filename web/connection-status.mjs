@@ -290,11 +290,11 @@ export function createClientConnectionStatus({ token, remote, ...options }) {
 /** 版の違うサーバーにつながったら、入力欄の下書きを保存してから読み直す。読み直すなら true（docs/specs/desktop.md） */
 export function reloadForVersion(servedBuild, ready, saveDraft) {
   let done = null;
-  try { done = sessionStorage.getItem("ply-version-reload"); } catch {}
+  try { done = sessionStorage.getItem("pleiad-version-reload"); } catch {}
   const key = versionReload(servedBuild, ready, done);
   if (!key) return false;
   // 印を残せない（保存が禁止されている）と、読み直しを繰り返しうるので読み直さない
-  try { sessionStorage.setItem("ply-version-reload", key); } catch { return false; }
+  try { sessionStorage.setItem("pleiad-version-reload", key); } catch { return false; }
   Promise.race([saveDraft().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]).finally(() => location.reload());
   return true;
 }

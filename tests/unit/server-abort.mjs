@@ -13,7 +13,7 @@ export const title = '中断は委譲タスクの数によらず先に効き、�
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-abort-'));
   const dataDir = path.join(scratch, 'data');
-  let server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+  let server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
   let c = await open(server);
   try {
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
@@ -29,7 +29,7 @@ export default async function (t) {
         result: 'done', error: null, queue: [] };
     }
     writeAgentTasks(dataDir, records);
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
     c = await open(server);
 
     const from = c.mark();

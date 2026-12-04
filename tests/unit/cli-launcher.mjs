@@ -1,6 +1,6 @@
 // pleiad CLI の起動口と配り方。LLM は呼ばない。
 //   - PATH の先頭に bin/ を足す（Windows の Path のキー・重ねて足さない）
-//   - 外の AI に渡す MCP の設定の形（Electron なら ELECTRON_RUN_AS_NODE・既定でないデータ置き場なら AGENT_HOST_DATA・claude mcp add の形）
+//   - 外の AI に渡す MCP の設定の形（Electron なら ELECTRON_RUN_AS_NODE・既定でないデータ置き場なら PLEIAD_DATA・claude mcp add の形）
 //   - 起動口の改行（sh は LF、.cmd は CRLF）と、デスクトップ版の同梱（electron-builder.yml の files）
 //   - サーバー越し: 会話の `!` の行で pleiad が起動口から動く・画面の app.cliSetup
 import fs from 'node:fs/promises';
@@ -41,9 +41,9 @@ export default async function (t) {
   t.ok('デスクトップ版: claude mcp add は -e で env を付け、\\ を含むパスは " で囲む（重ねない）',
     desktop.claude === 'claude mcp add --scope user pleiad -e ELECTRON_RUN_AS_NODE=1 -- "C:\\Users\\me\\AppData\\Local\\Programs\\Pleiad\\Ply.exe" "C:\\Users\\me\\AppData\\Local\\Programs\\Pleiad\\resources\\app\\bin\\pleiad.mjs" mcp', desktop.claude);
   const repo = mcpSetup({ execPath: '/usr/bin/node', electron: false, dataDir: '/tmp/pleiad-data', home, script: '/src/pleiad/bin/pleiad.mjs' });
-  t.ok('npm start・別のデータ置き場: ELECTRON_RUN_AS_NODE は付けず、AGENT_HOST_DATA を付ける',
-    JSON.stringify(JSON.parse(repo.json).mcpServers.pleiad) === JSON.stringify({ command: '/usr/bin/node', args: ['/src/pleiad/bin/pleiad.mjs', 'mcp'], env: { AGENT_HOST_DATA: '/tmp/pleiad-data' } })
-    && repo.claude === 'claude mcp add --scope user pleiad -e AGENT_HOST_DATA=/tmp/pleiad-data -- /usr/bin/node /src/pleiad/bin/pleiad.mjs mcp', `${repo.json}\n${repo.claude}`);
+  t.ok('npm start・別のデータ置き場: ELECTRON_RUN_AS_NODE は付けず、PLEIAD_DATA を付ける',
+    JSON.stringify(JSON.parse(repo.json).mcpServers.pleiad) === JSON.stringify({ command: '/usr/bin/node', args: ['/src/pleiad/bin/pleiad.mjs', 'mcp'], env: { PLEIAD_DATA: '/tmp/pleiad-data' } })
+    && repo.claude === 'claude mcp add --scope user pleiad -e PLEIAD_DATA=/tmp/pleiad-data -- /usr/bin/node /src/pleiad/bin/pleiad.mjs mcp', `${repo.json}\n${repo.claude}`);
   const plain = mcpSetup({ execPath: '/usr/bin/node', electron: false, dataDir: path.join(home, '.agent-host'), home });
   t.ok('既定のデータ置き場の npm start: env を付けない・script は bin/pleiad.mjs',
     !('env' in JSON.parse(plain.json).mcpServers.pleiad) && plain.args[0] === CLI_SCRIPT, plain.json);
@@ -77,14 +77,14 @@ export default async function (t) {
       await fs.mkdir(path.join(app, 'core'), { recursive: true });
       await fs.writeFile(path.join(app, 'runtime-node.txt'), 'fixture-node\n');
       await fs.writeFile(path.join(app, 'core', 'process.mjs'), "import { spawn } from 'node:child_process'; export const spawnChild = (command, args, options) => spawn(command, args, options);\n");
-      await fs.writeFile(path.join(app, 'core', 'runtime-use.mjs'), "import fs from 'node:fs'; export function markRuntimeInUse(value) { fs.writeFileSync(process.env.PLY_CLI_LOCK_CAPTURE, JSON.stringify(value)); return () => {}; }\n");
-      await fs.writeFile(path.join(app, 'bin', 'pleiad.mjs'), `import fs from 'node:fs'; fs.writeFileSync(process.env.PLY_CLI_CAPTURE, JSON.stringify(process.argv.slice(2))); process.exitCode = Number(process.env.PLY_CLI_EXIT);\n`);
+      await fs.writeFile(path.join(app, 'core', 'runtime-use.mjs'), "import fs from 'node:fs'; export function markRuntimeInUse(value) { fs.writeFileSync(process.env.PLEIAD_TEST_CLI_LOCK_CAPTURE, JSON.stringify(value)); return () => {}; }\n");
+      await fs.writeFile(path.join(app, 'bin', 'pleiad.mjs'), `import fs from 'node:fs'; fs.writeFileSync(process.env.PLEIAD_TEST_CLI_CAPTURE, JSON.stringify(process.argv.slice(2))); process.exitCode = Number(process.env.PLEIAD_TEST_CLI_EXIT);\n`);
       const config = mcpSetup({ stable: stableCli({ PLEIAD_CLI_EXEC: fixedNode, PLEIAD_CLI_SCRIPT: fixedScript }), home });
       const child = JSON.parse(config.json).mcpServers.pleiad;
       await runtime.activateCli({ root: fixedRoot, key });
       const processResult = await new Promise((resolve, reject) => {
         const spawned = spawn(child.command, child.args, { shell: false, stdio: 'ignore', windowsHide: true,
-          env: { ...process.env, PLY_CLI_CAPTURE: resultFile, PLY_CLI_LOCK_CAPTURE: lockFile, PLY_CLI_EXIT: String(code) } });
+          env: { ...process.env, PLEIAD_TEST_CLI_CAPTURE: resultFile, PLEIAD_TEST_CLI_LOCK_CAPTURE: lockFile, PLEIAD_TEST_CLI_EXIT: String(code) } });
         spawned.once('error', reject);
         spawned.once('exit', (status, signal) => resolve({ status, signal }));
       });
@@ -106,9 +106,9 @@ export default async function (t) {
     const fakeScript = path.join(fakeInstall, 'resources', 'app', 'bin', 'pleiad.mjs');
     const capture = path.join(fakeInstall, 'argv.json');
     await fs.mkdir(path.dirname(fakeScript), { recursive: true });
-    await fs.writeFile(fakeScript, "import fs from 'node:fs'; fs.writeFileSync(process.env.PLY_STORE_CAPTURE, JSON.stringify(process.argv));\n");
+    await fs.writeFile(fakeScript, "import fs from 'node:fs'; fs.writeFileSync(process.env.PLEIAD_TEST_STORE_CAPTURE, JSON.stringify(process.argv));\n");
     const entry = `Object.defineProperty(process,'execPath',{value:${JSON.stringify(path.join(fakeInstall, 'Ply.exe'))}});` + STORE_CLI_ENTRY;
-    const run = spawnSync(process.execPath, ['-e', entry, 'mcp'], { encoding: 'utf8', env: { ...process.env, PLY_STORE_CAPTURE: capture } });
+    const run = spawnSync(process.execPath, ['-e', entry, 'mcp'], { encoding: 'utf8', env: { ...process.env, PLEIAD_TEST_STORE_CAPTURE: capture } });
     const argv = run.status === 0 ? JSON.parse(await fs.readFile(capture, 'utf8')) : [];
     t.ok('Store 版の -e 入口は起動した版のスクリプトを読み、mcp 引数を渡す', run.status === 0 && argv[1] === fakeScript && argv[2] === 'mcp', run.stderr);
   } finally { await fs.rm(fakeInstall, { recursive: true, force: true }); }
@@ -131,7 +131,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-cli-')));
   const dataDir = path.join(scratch, 'data');
   // 外から継いだ会話の接続（PLEIAD_CONTROL_*）は空にして、このサーバーの control.json でつなぐ
-  const running = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', PLEIAD_CONTROL_URL: '', PLEIAD_CONTROL_TOKEN: '' }, dataDir, timeoutMs: 60_000 });
+  const running = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CONTROL_URL: '', PLEIAD_CONTROL_TOKEN: '' }, dataDir, timeoutMs: 60_000 });
   const c = await open({ ...running, autoAllow: true });
   try {
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
@@ -147,8 +147,8 @@ export default async function (t) {
 
     const setup = await c.cmd('invoke', { op: 'app.cliSetup', args: {} });
     const entry = JSON.parse(setup.json).mcpServers.pleiad;
-    t.ok('画面の app.cliSetup: このサーバーの実行ファイル・bin/pleiad.mjs・別のデータ置き場の AGENT_HOST_DATA',
-      entry.command === process.execPath && entry.args[0] === CLI_SCRIPT && entry.args[1] === 'mcp' && entry.env?.AGENT_HOST_DATA === dataDir, setup.json);
+    t.ok('画面の app.cliSetup: このサーバーの実行ファイル・bin/pleiad.mjs・別のデータ置き場の PLEIAD_DATA',
+      entry.command === process.execPath && entry.args[0] === CLI_SCRIPT && entry.args[1] === 'mcp' && entry.env?.PLEIAD_DATA === dataDir, setup.json);
   } finally {
     c.close();
     await running.stop();

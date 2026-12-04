@@ -1,6 +1,6 @@
 // playwright-cli -s=composer-editor run-code --filename=tests/browser/composer-editor.cjs
 // 入力欄の編集欄（web/md-editor.mjs）を本物のブラウザーで確かめる。認証済みの、実データと分離した fake サーバーを開いてから実行する
-// （AGENT_HOST_BACKENDS=fake AGENT_HOST_DATA=<一時> AGENT_HOST_PORT=<空き> AGENT_HOST_LOCALE=ja で起動し、最初の案内は「あとで」）。
+// （PLEIAD_BACKENDS=fake PLEIAD_DATA=<一時> PLEIAD_PORT=<空き> PLEIAD_LOCALE=ja で起動し、最初の案内は「あとで」）。
 //   1. 整形: 見出し・箇条書き・番号・引用・コードブロック・太字・斜体・コード・リンク・書式バー。整えた直後の元に戻す・やり直し
 //   2. 文中の添付: 貼り付けた画像が位置に入る・直後の Backspace で外れる・元に戻す・下書きの復元・送信（印は 1 回、位置のまま）・文中に無い添付は末尾に札
 //   3. 送っている途中・失敗の添付: 進み具合・送信を止める（× キャンセル）・再試行・外す

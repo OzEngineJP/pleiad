@@ -22,11 +22,11 @@ export default async function (t) {
     const credential = (id) => backend === 'codex' ? { auth: { fake: { email: `${id}@example.invalid`, usedPercent: 12 } } } : { auth: { fake: { type: 'api', key: `fake-${id}` } } };
     await registry.setCredential(a.id, credential('work'));
     await registry.setCredential(b.id, credential('personal'));
-    const env = { AGENT_HOST_BACKENDS: backend, AGENT_HOST_LOCALE: 'en', CODEX_HOME: home, CODEX_SQLITE_HOME: home,
+    const env = { PLEIAD_BACKENDS: backend, PLEIAD_LOCALE: 'en', CODEX_HOME: home, CODEX_SQLITE_HOME: home,
       FAKE_CODEX_ACCOUNTS: '1', FAKE_CODEX_STATE_DIR: path.join(scratch, 'fake-state'),
-      AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`,
-      AGENT_HOST_OPENCODE_BIN: `node "${path.join(ROOT, 'tests/lib/fake-opencode.mjs')}"`,
-      AGENT_HOST_CODEX_HOLDER: 'off', AGENT_HOST_OPENCODE_HOLDER: 'off' };
+      PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`,
+      PLEIAD_OPENCODE_BIN: `node "${path.join(ROOT, 'tests/lib/fake-opencode.mjs')}"`,
+      PLEIAD_CODEX_HOLDER: 'off', PLEIAD_OPENCODE_HOLDER: 'off' };
     const server = await startServer({ env, dataDir: scratch });
     const c = await open({ port: server.port, token: server.token, autoAllow: true });
     const invoke = (op, args) => c.cmd('invoke', { op: `accounts.${op}`, args });

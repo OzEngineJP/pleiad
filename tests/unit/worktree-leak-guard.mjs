@@ -1,4 +1,4 @@
-// テストが本体の git に worktree を残さないための守り（tests/lib/worktree-guard.mjs・AGENT_HOST_WORKTREES=off）。
+// テストが本体の git に worktree を残さないための守り（tests/lib/worktree-guard.mjs・PLEIAD_WORKTREES=off）。
 // 一時のリポジトリで: 作業場所が増えたことを見つける・Pleiad のものではない worktree は数えない・off のときは作らない（git にも何も残さない）。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';

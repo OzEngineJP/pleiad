@@ -34,7 +34,7 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'thread-branch-'));
   let server = null, c = null;
   try {
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: path.join(tmp, 'data'), timeoutMs: 60_000 });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(tmp, 'data'), timeoutMs: 60_000 });
     c = await open({ port: server.port, token: server.token });
     const call = (op, args) => c.cmd('invoke', { op, args });
     await call('settings.set', { key: 'botEnabled', value: true });

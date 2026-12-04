@@ -15,7 +15,7 @@ import { BROWSER_SCOPE_HEADER, forwardBrowserScope } from './browser-workspace.m
 import { BUNDLE_PATH } from './static-bundle.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
 
-const COOKIE_NAME = 'agent_host_token';
+const COOKIE_NAME = 'pleiad_token';
 /** 端末から通す要求のヘッダー（小文字）。これ以外は捨てる。 */
 const PASS_REQUEST = new Set([
   'accept', 'accept-language', 'accept-encoding', 'cache-control', 'pragma',

@@ -3,7 +3,7 @@
 // ここはプロセスも HTTP も起こさない純粋な関数だけを置く。難しさを自動で決めるモデル（HTTP）は core/delegation-judges.mjs、
 // 使用量の取り置き（定期的な取得）は core/delegation-usage.mjs。「古い」の閾値（STALE_MS）はそちらの定数を使う。
 //
-//   種類（kind）   … 親のエージェントが ply_delegate で申告する
+//   種類（kind）   … 親のエージェントが pleiad_delegate で申告する
 //   難しさ          … 自動選択のモデルの 6 つの手がかり（SIGNALS）から規則（difficultyOf）で数える
 //   段（tier）      … 種類 × 難しさの表（table）
 //   委譲先          … 段の候補を左から、使用量の枠で飛ばしながら選ぶ（route）。無ければ 1 つ上の段へ
@@ -14,7 +14,7 @@ import { EFFORT_LEVELS, fitEffort } from '../web/delegation-effort.mjs';
 
 export { EFFORT_LEVELS, fitEffort };
 
-// 既定の作業の種類の id（エージェントが ply_delegate の kind に書く値）。利用者は設定 › 委譲で種類を足したり変えたりできるので、
+// 既定の作業の種類の id（エージェントが pleiad_delegate の kind に書く値）。利用者は設定 › 委譲で種類を足したり変えたりできるので、
 // 有効な種類の一覧はここではなく設定の kinds を見る（normalizeSettings の out.kinds）
 export const KINDS = Object.freeze(['trivial', 'mechanical', 'investigate', 'implement', 'review', 'design', 'ux_change', 'ux_new', 'visual']);
 export const DIFFICULTIES = Object.freeze(['low', 'mid', 'high']);
@@ -583,7 +583,7 @@ export function pickAccount({ backend, model = null, accounts, usage, settings, 
   return rows[0]?.account ?? list[0];
 }
 
-/** 振り分けの記録（ply_delegate の返り値の routing。タスクと子会話のメタデータにも同じ形で残す） */
+/** 振り分けの記録（pleiad_delegate の返り値の routing。タスクと子会話のメタデータにも同じ形で残す） */
 export function pinnedRouting({ kind, backend, model = null, account = null, accountLabel = null, endpoint = null, endpointLabel = null }) {
   return { mode: 'pinned', kind, judge: null, signals: null, probabilities: null, difficulty: null, tier: null,
     target: { backend, model: model ?? null, account: account ?? null, ...(accountLabel ? { accountLabel } : {}), ...endpointFields({ endpoint, endpointLabel }) },

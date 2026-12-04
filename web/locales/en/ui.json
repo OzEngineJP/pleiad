@@ -616,10 +616,10 @@
       },
       "relay": {
         "url": "Relay URL",
-        "urlFromEnv": "Using the AGENT_HOST_RELAY_URL environment variable.",
+        "urlFromEnv": "Using the PLEIAD_RELAY_URL environment variable.",
         "secret": "Enrollment secret",
         "secretSaved": "Saved (enter only to change)",
-        "secretFromEnv": "Using the AGENT_HOST_RELAY_SECRET environment variable.",
+        "secretFromEnv": "Using the PLEIAD_RELAY_SECRET environment variable.",
         "hostName": "Host name",
         "edit": "Edit",
         "save": "Save",
@@ -1456,7 +1456,7 @@
         "agent": "Not added for this agent",
         "agentOnly": "Not added for this agent (only {{agents}})",
         "routingOff": "Not added: automatic delegate selection is off",
-        "noBridge": "Not added: this agent has no delegation bridge (ply_agents)"
+        "noBridge": "Not added: this agent has no delegation bridge (pleiad_agents)"
       }
     },
     "amount": {
@@ -1781,6 +1781,10 @@
       "nothing": "Added location · nothing found"
     },
     "scanFailed": "Couldn't search: {{error}}",
+    "legacyPlyNotice": {
+      "body": "Old MCP names (ply_*) were found in {{count}} instruction or skill file(s). Pleiad now uses pleiad_* names (for example, pleiad_delegate and pleiad_context). Update those files when convenient: {{files}}",
+      "dismiss": "Dismiss"
+    },
     "loadFailed": "Couldn't load the plugin settings: {{error}}",
     "repairDocAgents": "Move the broken file aside and repair",
     "repairedDocAgents": "Repaired. The broken file is kept as {{file}}",

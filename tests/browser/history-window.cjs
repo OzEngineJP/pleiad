@@ -5,7 +5,7 @@
 // 純粋な部分は tests/unit/history-window.mjs・tests/unit/server-history-window.mjs
 // 種を入れた fake サーバーを別ポート・別のデータ置き場で立ててから流す（実データには向けない）:
 //   node tests/browser/history-window-seed.mjs <空のデータ置き場> <作業ディレクトリ>
-//   AGENT_HOST_BACKENDS=fake AGENT_HOST_FAKE_SUBAGENTS=<データ置き場>/fake-subagents.json AGENT_HOST_DATA=<データ置き場> AGENT_HOST_PORT=7434 AGENT_HOST_TOKEN=history-window-test AGENT_HOST_LOCALE=ja node core/server.mjs
+//   PLEIAD_BACKENDS=fake PLEIAD_FAKE_SUBAGENTS=<データ置き場>/fake-subagents.json PLEIAD_DATA=<データ置き場> PLEIAD_PORT=7434 PLEIAD_TOKEN=history-window-test PLEIAD_LOCALE=ja node core/server.mjs
 // 起動した fake ホストに authLogin { backend: 'fake' } と completeSetup { backend: 'fake' } を送ってから流す（child-open-routes.mjs と同じ準備）。
 async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const ID = 'history-window';

@@ -1,5 +1,5 @@
 // antigravity の控えをターンの途中から書くこと（core/backends/antigravity.mjs の runTurn）を、別プロセスで確かめる。
-// バックエンドは置き場（AGENT_HOST_DATA）に控えを書くので、置き場を一時ディレクトリにしてから読み込む。
+// バックエンドは置き場（PLEIAD_DATA）に控えを書くので、置き場を一時ディレクトリにしてから読み込む。
 // 判定は { label, pass, detail } の配列を JSON で stdout に出す（tests/unit/antigravity-partial-transcript.mjs が t.ok にする）
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-agy-partial-")));
-process.env.AGENT_HOST_DATA = scratch;
-process.env.AGENT_HOST_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
-process.env.AGENT_HOST_AGY_SAVE_MS = "30";
+process.env.PLEIAD_DATA = scratch;
+process.env.PLEIAD_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
+process.env.PLEIAD_AGY_SAVE_MS = "30";
 process.env.FAKE_AGY_PARTIAL_HOLD_MS = "600";
 process.env.FAKE_AGY_PID_FILE = path.join(scratch, "agy-pids.json");
 

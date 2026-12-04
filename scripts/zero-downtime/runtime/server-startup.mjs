@@ -35,13 +35,13 @@ function startServer() {
   const missing = path.join(os.tmpdir(), 'zdprobe-no-such-binary.exe');
   const child = spawn(process.execPath, [path.join(serverRoot, 'core', 'server.mjs')], {
     cwd: os.homedir(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-    env: { ...process.env, AGENT_HOST_DATA: dataDir, AGENT_HOST_PORT: String(port), AGENT_HOST_BIND: '127.0.0.1', AGENT_HOST_TOKEN: TOKEN,
-      AGENT_HOST_CLAUDE_BIN: missing, AGENT_HOST_CODEX_BIN: missing, AGENT_HOST_AGY_BIN: missing, AGENT_HOST_WORKTREES: 'off', AGENT_HOST_LOCALE: 'ja' },
+    env: { ...process.env, PLEIAD_DATA: dataDir, PLEIAD_PORT: String(port), PLEIAD_BIND: '127.0.0.1', PLEIAD_TOKEN: TOKEN,
+      PLEIAD_CLAUDE_BIN: missing, PLEIAD_CODEX_BIN: missing, PLEIAD_AGY_BIN: missing, PLEIAD_WORKTREES: 'off', PLEIAD_LOCALE: 'ja' },
   });
   const server = { child, t0, out: '', exited: null, listenAt: null, listenPort: null };
   const onData = d => {
     server.out += d.toString();
-    if (!server.listenAt) { const m = server.out.match(/agent-host\s+http:\/\/[^:]+:(\d+)\//); if (m) { server.listenAt = Date.now(); server.listenPort = Number(m[1]); } }
+    if (!server.listenAt) { const m = server.out.match(/(?:agent-host|pleiad)\s+http:\/\/[^:]+:(\d+)\//); if (m) { server.listenAt = Date.now(); server.listenPort = Number(m[1]); } } // legacy-name-ok
   };
   child.stdout.on('data', onData); child.stderr.on('data', onData);
   child.once('exit', () => { server.exited = Date.now(); });

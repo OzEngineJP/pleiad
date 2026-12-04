@@ -33,7 +33,7 @@ export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-read-store-"));
   try {
     const stdout = await new Promise((res, rej) => execFile(process.execPath, ["--input-type=module", "-e", script], {
-      env: { ...process.env, AGENT_HOST_DATA: dir, STORE_URL: pathToFileURL(path.join(ROOT, "core", "store.mjs")).href },
+      env: { ...process.env, PLEIAD_DATA: dir, STORE_URL: pathToFileURL(path.join(ROOT, "core", "store.mjs")).href },
     }, (err, out, errOut) => err ? rej(new Error(`${err.message}\n${errOut}`)) : res(out)));
     const r = JSON.parse(stdout.trim().split(/\r?\n/).pop());
     t.ok("変わった分だけを返す", JSON.stringify(r.first) === JSON.stringify([["a", 1000], ["b", 1500]]), JSON.stringify(r.first));

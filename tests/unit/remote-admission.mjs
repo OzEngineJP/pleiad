@@ -113,7 +113,7 @@ async function hostScenes(t, scene) {
 
   const st = { hostId: null, publicKey: null };
   const account = plus.state.accounts[UID];
-  const plusConfig = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
+  const plusConfig = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
   const session = {
     snapshot: () => ({ signedIn: true, account }),
     getIdToken: async () => plus.issueIdToken(UID),
@@ -313,7 +313,7 @@ async function hostScenes(t, scene) {
 async function hostOnlyScenes(t, scene) {
   const dataDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-host-only-')));
   // Plus は隠す（断られなかったときに、本物の Plus へ出ていかない）
-  const server = await startServer({ dataDir, env: { AGENT_HOST_DATA: dataDir, AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS: '0' } });
+  const server = await startServer({ dataDir, env: { PLEIAD_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS: '0' } });
   const conns = [];
   try {
     await scene('D', async () => {

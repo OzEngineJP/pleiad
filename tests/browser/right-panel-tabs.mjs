@@ -98,7 +98,7 @@ export default async function rightPanelTabs({ browser, check }) {
   const dataDir = path.join(scratch, 'data'), ws = path.join(scratch, 'rp-demo-ws');
   await fs.mkdir(path.join(ws, 'docs'), { recursive: true });
   await fs.writeFile(path.join(ws, 'docs', 'notes.md'), '# notes\n');
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
   const base = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   const errors = [];
   try {

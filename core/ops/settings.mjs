@@ -11,6 +11,7 @@
 // 検査に要るサーバーの知識（エージェントの有無・モデルの語彙・アカウント）は ctx.host から借りる（core/server.mjs の opsDeps）。
 import os from 'node:os';
 import { z } from 'zod';
+import { acceptOwnerValueS1 } from '../legacy-names.mjs';
 import { agentT, LOCALE_SETTINGS, t } from '../i18n.mjs';
 import { DEFAULT_COMPACTION_SETTINGS, IDLE_COMPACTION_AGENTS, normalizeCompactionSettings } from '../compaction-settings.mjs';
 import { DEFAULTS as ROUTING_DEFAULTS, normalizeSettings as normalizeRoutingSettings, migrateLegacySettings as migrateRoutingSettings, RoutingSettingsError, RETIRED_KEYS as ROUTING_RETIRED_KEYS } from '../delegation-routing.mjs';
@@ -131,15 +132,16 @@ export const settings = [
   defineSetting({ key: 'effort', summary: S('effort'), risk: 'write', riskReason: `The default thinking depth for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('effort'),
     ...plainPref('effort', (ctx, v) => { if (typeof v !== 'string' || !/^[a-z]{0,20}$/.test(v)) throw invalid(ctx, `effort: ${String(v).slice(0, 40)}`); return v; }) }),
-  // エージェントのシェルのツール。エージェントごとに native（エージェントのもの）か ply（Pleiad の ply_shell だけ）。渡した分を重ねる。
-  // null で全部を既定（エージェントの記述の shellDefault）に戻す。ply_shell も会話の承認モードで聞くので、どちらへ替えても関所は緩まない
-  defineSetting({ key: 'shellTool', summary: S('shellTool'), risk: 'write', riskReason: `Which shell tool each agent uses: its own, or Pleiad's ply_shell, which asks for approval under the same approval modes. ${PICK_ABOUT}`,
-    prefKeys: ['shellTool'], schema: z.record(z.string(), z.enum(['native', 'ply'])), default: {}, read: async (ctx) => (await prefs(ctx)).shellTool ?? {},
+  // エージェントのシェルのツール。エージェントごとに native（エージェントのもの）か ply（Pleiad の pleiad_shell だけ）。渡した分を重ねる。
+  // null で全部を既定（エージェントの記述の shellDefault）に戻す。pleiad_shell も会話の承認モードで聞くので、どちらへ替えても関所は緩まない
+  defineSetting({ key: 'shellTool', summary: S('shellTool'), risk: 'write', riskReason: `Which shell tool each agent uses: its own, or Pleiad's pleiad_shell, which asks for approval under the same approval modes. ${PICK_ABOUT}`,
+    prefKeys: ['shellTool'], schema: z.record(z.string(), z.preprocess(acceptOwnerValueS1, z.enum(['native', 'ply']))), default: {}, read: async (ctx) => (await prefs(ctx)).shellTool ?? {},
     normalize: async (ctx, v) => {
       if (v === null) return { after: null };
       const rows = v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v) : null;
-      if (!rows || rows.some(([id, choice]) => !/^[a-z][a-z0-9-]{0,30}$/.test(id) || !['native', 'ply'].includes(choice))) throw invalid(ctx, `shellTool: ${JSON.stringify(v)?.slice(0, 80)}`);
-      return { after: { ...((await prefs(ctx)).shellTool ?? {}), ...v } };
+      if (!rows || rows.some(([id, choice]) => !/^[a-z][a-z0-9-]{0,30}$/.test(id) || !['native', 'ply', 'pleiad'].includes(choice))) throw invalid(ctx, `shellTool: ${JSON.stringify(v)?.slice(0, 80)}`);
+      const normalized = Object.fromEntries(rows.map(([id, choice]) => [id, acceptOwnerValueS1(choice)]));
+      return { after: { ...((await prefs(ctx)).shellTool ?? {}), ...normalized } };
     },
     write: (ctx, v) => ctx.writes.pref('shellTool', v) }),
   // 入力欄（設定 › 入力。docs/design-system.md「入力欄の呼び出しと候補」）。どちらも既定はオン
@@ -298,7 +300,7 @@ export const settings = [
       catch (e) { const why = e instanceof RoutingSettingsError ? t(`routing.settings.${e.code}`, e.detail) : String(e?.message ?? e); throw invalid(ctx, why, why); }
     },
     write: (ctx, arg) => ctx.writes.routing(arg.patch) }),
-  // action は save / toggle / delete / reset / order（core/ply-instructions.mjs の changePlyInstructions）。読むのは項目の一覧
+  // action は save / toggle / delete / reset / order（core/pleiad-instructions.mjs の changePlyInstructions）。読むのは項目の一覧
   defineSetting({ key: 'plyInstructions', sync: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
     default: [], read: (ctx) => ctx.plyInstructions?.(),
     normalize: (ctx, action) => {

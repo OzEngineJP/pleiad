@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { decideApp, autoGrantKind, normalizeComputerUse, isUnattendedMode } from '../../core/computer-use/policy.mjs';
 import { isForbiddenApp, isHighRiskApp } from '../../core/computer-use/apps.mjs';
-import { computerMarker, computerDisplay, computerToolInput } from '../../core/computer-use/display.mjs';
+import { computerMarker, computerDisplay, computerToolInput, MARKER_PREFIX } from '../../core/computer-use/display.mjs';
 import { fitScale, toPhysical, toImage, regionToPhysical, displayAt } from '../../core/computer-use/coords.mjs';
 import { createShots, SHOT_ID } from '../../core/computer-use/shots.mjs';
 import { FAKE_APPS } from '../../core/computer-use/driver.mjs';
@@ -83,24 +83,24 @@ export default async function(t) {
 
   // ---- 印の行
   const line = computerMarker({ tool: 'left_click', state: 'ok', title: '保存を押す', app: 'メモ帳', display: 1, grant: undefined, reason: undefined });
-  t.ok('印の行は [ply_computer] の後ろに 1 行の JSON（v は 1。undefined の項目は入れない）', line.startsWith('[ply_computer] {"v":1,') && !line.includes('\n') && !line.includes('grant') && JSON.parse(line.slice(15)).title === '保存を押す');
+  t.ok('印の行は [pleiad_computer] の後ろに 1 行の JSON（v は 1。undefined の項目は入れない）', line.startsWith('[pleiad_computer] {"v":1,') && !line.includes('\n') && !line.includes('grant') && JSON.parse(line.slice(MARKER_PREFIX.length)).title === '保存を押す');
   const shot = 'a'.repeat(32);
   const shown = computerDisplay(`ディスプレイ 1・1460×821\n${computerMarker({ tool: 'screenshot', state: 'ok', title: '確かめる', shot, w: 1460, h: 821, display: 1 })}`);
   t.ok('computerDisplay: 本文は印の行を除き、images は /computer-shot/<id>.jpg、computer は v を除いた印',
     shown.text === 'ディスプレイ 1・1460×821' && shown.images.length === 1 && shown.images[0].url === `/computer-shot/${shot}.jpg` && shown.images[0].width === 1460 && shown.images[0].height === 821
     && shown.computer.v === undefined && shown.computer.tool === 'screenshot' && shown.computer.shot === shot);
   t.ok('撮影でない印は images が空', computerDisplay(`ok\n${computerMarker({ tool: 'type', state: 'ok', title: 't' })}`).images.length === 0);
-  t.ok('印が無い・壊れている・v が 1 でないときは null', computerDisplay('ただの文') === null && computerDisplay('[ply_computer] {oops') === null
-    && computerDisplay('[ply_computer] {"v":2,"tool":"x"}') === null && computerDisplay(undefined) === null);
-  t.ok('shot が 32 桁の hex でなければ捨てる（配信の前の検査と同じ形）', computerDisplay(`x\n[ply_computer] {"v":1,"tool":"zoom","state":"ok","title":"t","shot":"../../etc/passwd"}`).images.length === 0
-    && computerDisplay(`x\n[ply_computer] {"v":1,"tool":"zoom","state":"ok","title":"t","shot":"../../etc/passwd"}`).computer.shot === undefined);
-  t.ok('知らない項目は残し、読む側が無視できる', computerDisplay(`x\n[ply_computer] {"v":1,"tool":"a","state":"ok","title":"t","future":true}`).computer.future === true);
+  t.ok('印が無い・壊れている・v が 1 でないときは null', computerDisplay('ただの文') === null && computerDisplay('[pleiad_computer] {oops') === null
+    && computerDisplay('[pleiad_computer] {"v":2,"tool":"x"}') === null && computerDisplay(undefined) === null);
+  t.ok('shot が 32 桁の hex でなければ捨てる（配信の前の検査と同じ形）', computerDisplay(`x\n[pleiad_computer] {"v":1,"tool":"zoom","state":"ok","title":"t","shot":"../../etc/passwd"}`).images.length === 0
+    && computerDisplay(`x\n[pleiad_computer] {"v":1,"tool":"zoom","state":"ok","title":"t","shot":"../../etc/passwd"}`).computer.shot === undefined);
+  t.ok('知らない項目は残し、読む側が無視できる', computerDisplay(`x\n[pleiad_computer] {"v":1,"tool":"a","state":"ok","title":"t","future":true}`).computer.future === true);
   t.ok('stopped の印は reason を持つ', computerDisplay(`止めた\n${computerMarker({ tool: 'type', state: 'stopped', reason: 'escape', title: '金額を入力' })}`).computer.reason === 'escape');
-  const input = computerToolInput('mcp__ply_computer__type', { text: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789', title: '入力' });
+  const input = computerToolInput('mcp__pleiad_computer__type', { text: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789', title: '入力' });
   t.ok('type の入力は秘密らしいものを伏せる（画面へ流す tool.start 用）。ほかのツールは素通し', !input.text.includes('abcdefghijklmnopqrstuvwxyz') && input.title === '入力'
-    && computerToolInput('mcp__ply_computer__key', { text: 'ctrl+s' }).text === 'ctrl+s'
+    && computerToolInput('mcp__pleiad_computer__key', { text: 'ctrl+s' }).text === 'ctrl+s'
     && computerToolInput('type', { text: 'こんにちは' }).text === 'こんにちは');
-  const batch = computerToolInput('mcp__ply_computer__computer_batch', { actions: [{ action: 'type', text: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' }, { action: 'key', text: 'Return' }] });
+  const batch = computerToolInput('mcp__pleiad_computer__computer_batch', { actions: [{ action: 'type', text: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' }, { action: 'key', text: 'Return' }] });
   t.ok('computer_batch の中の type も伏せる', !batch.actions[0].text.includes('abcdefghijklmnopqrstuvwxyz') && batch.actions[1].text === 'Return');
 
   // ---- 座標（1920×1080 は 1460×821。物理から画像へ ×scale、戻すときは ÷scale して round）

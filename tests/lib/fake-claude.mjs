@@ -1,4 +1,4 @@
-// 偽の Claude Code CLI（tests/lib/fake-claude-cli.mjs）を、Pleiad が CLI として見つける形で置く（AGENT_HOST_CLAUDE_BIN）。
+// 偽の Claude Code CLI（tests/lib/fake-claude-cli.mjs）を、Pleiad が CLI として見つける形で置く（PLEIAD_CLAUDE_BIN）。
 // Windows は npm の包みと同じ形（<dir>/claude.cmd と <dir>/node_modules/@anthropic-ai/claude-code/package.json）にし、包みの bin を JS にする
 // （core/cli-installation.mjs の cliCommand が node で起こす形に解き、SDK は node で起こす。保持役は claude-held.mjs の heldCommand で node に直す）。
 // それ以外の OS は実行できるシェルスクリプト
@@ -18,9 +18,9 @@ export async function installFakeClaude(dir, { cli = CLI } = {}) {
     await fs.writeFile(path.join(pkg, 'cli.mjs'), `import ${JSON.stringify(pathToFileURL(cli).href)};\n`);
     const cmd = path.join(dir, 'claude.cmd');
     await fs.writeFile(cmd, `@"${process.execPath}" "${path.join(pkg, 'cli.mjs')}" %*\r\n`);
-    return { bin: cmd, env: { AGENT_HOST_CLAUDE_BIN: cmd } };
+    return { bin: cmd, env: { PLEIAD_CLAUDE_BIN: cmd } };
   }
   const sh = path.join(dir, 'claude');
   await fs.writeFile(sh, `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`, { mode: 0o755 });
-  return { bin: sh, env: { AGENT_HOST_CLAUDE_BIN: sh } };
+  return { bin: sh, env: { PLEIAD_CLAUDE_BIN: sh } };
 }

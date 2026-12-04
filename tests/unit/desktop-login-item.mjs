@@ -133,7 +133,7 @@ export default async function(t) {
       /app\.relaunch\(\{ args: relaunchArgs\(process\.argv\) \}\)/.test(main) && args.join() === '--no-sandbox');
   }
 
-  // サーバーからの依頼（ply_control の設定）を受けて main が答える橋
+  // サーバーからの依頼（pleiad_control の設定）を受けて main が答える橋
   {
     const app = fakeApp();
     const item = createLoginItem({ app, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, store: false });

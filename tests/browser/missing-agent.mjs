@@ -37,7 +37,7 @@ function seedSdk(dataDir) {
   fs.writeFileSync(path.join(dir, 'sdk.mjs'), 'export {};\n');
   fs.writeFileSync(path.join(dataDir, 'claude-sdk', 'consent.json'), JSON.stringify({ acceptedAt: new Date().toISOString() }));
 }
-/** 偽の Antigravity CLI（`agy`。未ログイン: models が「Please sign in」で落ちる）を置き、AGENT_HOST_AGY_BIN に渡す値を返す */
+/** 偽の Antigravity CLI（`agy`。未ログイン: models が「Please sign in」で落ちる）を置き、PLEIAD_AGY_BIN に渡す値を返す */
 function installFakeAgy(dir) {
   fs.mkdirSync(dir, { recursive: true });
   const script = fileURLToPath(new URL('../lib/fake-agy-signin.mjs', import.meta.url));
@@ -151,8 +151,8 @@ async function scene({ done = true, login = false, sdk = 'download', backends = 
   if (done) fs.writeFileSync(path.join(dataDir, 'onboarding.json'), JSON.stringify({ seen: true, setupComplete: true, backend: 'claude', cwd }));
   if (seed) seedSdk(dataDir);
   const fake = await installFakeClaude(path.join(dir, 'cli'), { cli: SWITCH });
-  const server = await startServer({ dataDir, timeoutMs: 30_000, env: { AGENT_HOST_BACKENDS: backends, AGENT_HOST_LOCALE: 'ja', ...fake.env, FAKE_CLAUDE_LOGIN_FLAG: flag,
-    AGENT_HOST_CLAUDE_SDK: sdk, AGENT_HOST_CODEX_BIN: MISSING, AGENT_HOST_AGY_BIN: MISSING, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), ...env } });
+  const server = await startServer({ dataDir, timeoutMs: 30_000, env: { PLEIAD_BACKENDS: backends, PLEIAD_LOCALE: 'ja', ...fake.env, FAKE_CLAUDE_LOGIN_FLAG: flag,
+    PLEIAD_CLAUDE_SDK: sdk, PLEIAD_CODEX_BIN: MISSING, PLEIAD_AGY_BIN: MISSING, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), ...env } });
   servers.push(server);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP' });
   const page = await ctx.newPage();
@@ -282,8 +282,8 @@ try {
 
   scenes.push(['初回案内をクラウドのホストでは出さない', async () => {
     const { page, dataDir, errors } = await scene({
-      done: false, env: { AGENT_HOST_KIND: 'cloud' },
-      init: () => localStorage.setItem('agent-host-theme', 'light'),
+      done: false, env: { PLEIAD_KIND: 'cloud' },
+      init: () => localStorage.setItem('pleiad-theme', 'light'),
     });
     await settled(page);
     check(await page.locator('html').getAttribute('data-agent-gate') === 'off', 'クラウドでは案内を表示しない');
@@ -294,7 +294,7 @@ try {
   }]);
 
   scenes.push(['確かめられない（未確認）だけのときは案内を出さない', async () => {
-    const s = await scene({ login: false, backends: 'claude,antigravity', env: { AGENT_HOST_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-unconfirmed')) } });
+    const s = await scene({ login: false, backends: 'claude,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-unconfirmed')) } });
     await settled(s.page);
     await nextRecheck(s.page).catch(() => {});
     check(!(await dialogOpen(s.page)), '未確認が混ざる間は案内を出さない');
@@ -529,7 +529,7 @@ try {
 
   scenes.push(['ログインの途中: 2 秒ごとの確かめ直しで「待っている」が戻らない（URL の欄・［やめる］が残り、二重に始められない）', async () => {
     // Antigravity は、サーバーが pending を返さない（ログインは端末で行い、Pleiad は見張るだけ）
-    const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: { AGENT_HOST_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-login')) } });
+    const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-login')) } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
@@ -553,7 +553,7 @@ try {
   }]);
 
   scenes.push(['ログインの途中: ［やめる］で待ちが外れて「ログイン」に戻り、確かめ直しの後も戻ったまま', async () => {
-    const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: { AGENT_HOST_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-cancel')) } });
+    const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-cancel')) } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
@@ -605,7 +605,7 @@ try {
 
   scenes.push(['bot のページのエージェント欄: 使えないエージェントは選べず、状態が出る・使えるものは選べる（作る 3 段とルーティン作成にはエージェント欄が無い）', async () => {
     // Claude は使える。Codex は未インストール、Antigravity は未ログイン
-    const s = await scene({ login: true, sdk: 'local', backends: 'claude,codex,antigravity', env: { AGENT_HOST_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-bot')) } });
+    const s = await scene({ login: true, sdk: 'local', backends: 'claude,codex,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-bot')) } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
@@ -640,7 +640,7 @@ try {
   }]);
 
   scenes.push(['SDK の取得に本当に失敗したとき（つながらない）: 理由が出る・末尾が「:」で終わらない・操作が右端の列にそろう', async () => {
-    const s = await scene({ login: true, sdk: 'download', backends: 'claude', env: { AGENT_HOST_CLAUDE_SDK_REGISTRY: 'http://127.0.0.1:9/' } });
+    const s = await scene({ login: true, sdk: 'download', backends: 'claude', env: { PLEIAD_CLAUDE_SDK_REGISTRY: 'http://127.0.0.1:9/' } });
     const { page } = s;
     await page.waitForFunction(() => document.getElementById('onboardingDialog')?.open, null, { timeout: 20_000 });
     const card = page.locator('#onboardingDialog');
@@ -668,7 +668,7 @@ try {
   }]);
 
   scenes.push(['未インストールの行: ［コピー］で入れ方のコマンドがクリップボードに入る・公式の 1 行が無いエージェントはコマンドの欄を出さない', async () => {
-    const s = await scene({ login: false, backends: 'claude,codex,antigravity', env: { AGENT_HOST_CLAUDE_BIN: MISSING } });
+    const s = await scene({ login: false, backends: 'claude,codex,antigravity', env: { PLEIAD_CLAUDE_BIN: MISSING } });
     const { page } = s;
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);   // 試験のブラウザーの中だけ
     await page.waitForFunction(() => document.getElementById('onboardingDialog')?.open, null, { timeout: 20_000 });
@@ -702,7 +702,7 @@ try {
     fs.writeFileSync(js, "process.stderr.write('unexpected failure' + String.fromCharCode(10)); process.exit(1);");
     const bin = path.join(dir, process.platform === 'win32' ? 'agy.cmd' : 'agy');
     fs.writeFileSync(bin, process.platform === 'win32' ? `@"${process.execPath}" "${js}" %*` + String.fromCharCode(13, 10) : `#!/bin/sh` + String.fromCharCode(10) + `exec "${process.execPath}" "${js}" "$@"` + String.fromCharCode(10), { mode: 0o755 });
-    const s = await scene({ done: false, login: false, backends: 'antigravity', env: { AGENT_HOST_AGY_BIN: bin } });
+    const s = await scene({ done: false, login: false, backends: 'antigravity', env: { PLEIAD_AGY_BIN: bin } });
     const { page } = s;
     await page.waitForFunction(() => document.getElementById('onboardingDialog')?.open, null, { timeout: 20_000 });
     check(await page.locator('#onboardingAgentList [data-pick]').count() === 0, '未確認の間は選べず、［状態を確認］が次の一歩');
@@ -720,7 +720,7 @@ try {
   scenes.push(['0 個でも、窓も一覧も理由を見せていないとき（「たぶん」が混ざる）は、会話を作れなかった知らせを出す', async () => {
     // Claude は未ログイン（使えない）、Antigravity は確かめられない（たぶん）。窓も一覧も出ないので、札が唯一の知らせになる。
     // 会話を作る呼び出しは、サーバーが断る（知らないエージェントの指定に差し替える）
-    const s = await scene({ login: false, sdk: 'local', backends: 'claude,antigravity', env: { AGENT_HOST_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-maybe')) } });
+    const s = await scene({ login: false, sdk: 'local', backends: 'claude,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-maybe')) } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);

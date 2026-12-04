@@ -2,6 +2,7 @@
 // existing backends: { uuid, role, text, thinking?, toolCalls? }.
 import crypto from 'node:crypto';
 import { MAX_RESULT_CHARS, cutText } from './shared.mjs';
+import { normalizeLegacyToolName } from '../legacy-names.mjs';
 import { computerResult, computerFailed, acpComputerText } from './computer-delivery.mjs';
 
 // Bound previews before retaining state, cloning it or emitting tool events.
@@ -164,20 +165,20 @@ export function createDevinMapper(sessionId, emit = () => {}) {
       let call = tools.get(id);
       if (!call) {
         const message = row('assistant');
-        call = { id, name: String(state.title ?? state.name ?? state.kind ?? 'tool'), input: inputOf(state.rawInput), result: null };
+        call = { id, name: normalizeLegacyToolName(String(state.title ?? state.name ?? state.kind ?? 'tool')), input: inputOf(state.rawInput), result: null };
         (message.toolCalls ??= []).push(call); tools.set(id, call); sepText = sepThink = true;
         // 記録が道具の前で段落を分ける所に合わせて、流れでも文章を閉じる（bot の返事・書きかけと同じ区切り）
         if (textOpen) endText();
         // ACP の kind: 'execute' はシェルのコマンド（名前は自由な題なので、名前では見分けられない。core/shell-tools.mjs）
         send({ type: 'tool.start', id, name: call.name, input: call.input, ...(state.kind === 'execute' ? { shell: true } : {}) });
       }
-      call.name = String(state.title ?? state.name ?? state.kind ?? 'tool');
+      call.name = normalizeLegacyToolName(String(state.title ?? state.name ?? state.kind ?? 'tool'));
       call.input = inputOf(state.rawInput);
       if (['completed', 'failed', 'cancelled'].includes(state.status)) {
         const raw = contentText(state.content) || contentText(state.rawOutput)
           || (state.rawOutput != null ? JSON.stringify(state.rawOutput) : '');
         const cut = text => ({ text: cutText(text, MAX_RESULT_CHARS, '\n…'), truncated: Boolean(state.truncated) || text.length > MAX_RESULT_CHARS });
-        const computerTool = call.name.includes('ply_computer') || String(state.rawInput?.tool_name ?? '').includes('ply_computer');
+        const computerTool = /(?:pleiad|ply)_computer/.test(call.name) || /(?:pleiad|ply)_computer/.test(String(state.rawInput?.tool_name ?? '')); // legacy-name-ok
         const result = computerTool ? computerResult(acpComputerText(raw), cut) : cut(raw);
         result.isError = state.status !== 'completed' || computerFailed(result.computer);
         const changed = JSON.stringify(call.result) !== JSON.stringify(result);

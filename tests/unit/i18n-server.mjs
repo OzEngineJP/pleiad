@@ -32,17 +32,17 @@ export default async function (t) {
       && serverT("updateLock.turns", { count: 3 }) === "実行中の会話が 3 件あります");
   } finally { setLocale(before); }
 
-  // ---- desktop: main の辞書（AGENT_HOST_LOCALE の強制を外して切り替える）
+  // ---- desktop: main の辞書（PLEIAD_LOCALE の強制を外して切り替える）
   const desktop = require("../../desktop/i18n.cjs");
-  const forced = process.env.AGENT_HOST_LOCALE;
+  const forced = process.env.PLEIAD_LOCALE;
   try {
-    t.ok("desktop は AGENT_HOST_LOCALE に従う", desktop.currentLocale() === "ja" && desktop.t("notifications.completed") === "作業が完了しました");
-    delete process.env.AGENT_HOST_LOCALE;
+    t.ok("desktop は PLEIAD_LOCALE に従う", desktop.currentLocale() === "ja" && desktop.t("notifications.completed") === "作業が完了しました");
+    delete process.env.PLEIAD_LOCALE;
     desktop.setLocale("en");
     t.ok("desktop の文言が英語になる", desktop.t("quit.busyTitle") === "Work is still running" && desktop.t("update.busy") === "An update is in progress. Wait for it to finish.");
     t.ok("更新の認証・レート制限の文も今の言語", desktop.t("update.authFailed").startsWith("GitHub did not accept your credentials") && desktop.t("update.rateLimited").startsWith("GitHub's request limit"));
     t.ok("OS の言語で決める（設定・強制が無いとき）", desktop.resolveLocale({ env: {}, setting: null, system: "ja-JP" }) === "ja"
-      && desktop.resolveLocale({ env: {}, setting: "en", system: "ja-JP" }) === "en" && desktop.resolveLocale({ env: { AGENT_HOST_LOCALE: "ja" }, setting: "en" }) === "ja");
+      && desktop.resolveLocale({ env: {}, setting: "en", system: "ja-JP" }) === "en" && desktop.resolveLocale({ env: { PLEIAD_LOCALE: "ja" }, setting: "en" }) === "ja");
     // 通知の見出しは画面が作って渡したもの。無いときだけ main の言語の既定
     const { createDesktopNotifications } = require("../../desktop/notifications.cjs");
     const shown = [];
@@ -56,7 +56,7 @@ export default async function (t) {
     notify({ sessionId: "b", completedAt: 1, body: "y" });
     t.ok("通知の見出しは画面から渡された title を使う", shown[0]?.title === "Finished" && shown[1]?.title === "Work finished", JSON.stringify(shown));
   } finally {
-    if (forced === undefined) delete process.env.AGENT_HOST_LOCALE; else process.env.AGENT_HOST_LOCALE = forced;
+    if (forced === undefined) delete process.env.PLEIAD_LOCALE; else process.env.PLEIAD_LOCALE = forced;
     desktop.setLocale("ja");
   }
 
@@ -80,7 +80,7 @@ export default async function (t) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "ply-i18n-server-"));
   let server, client;
   try {
-    server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: "fake" } });
+    server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: "fake" } });
     client = await open({ port: server.port, token: server.token });
     const { sessionId } = await client.cmd("newSession", { backend: "fake", cwd: ROOT });
     const listed = (await client.cmd("listSessions")).find((s) => s.id === sessionId);

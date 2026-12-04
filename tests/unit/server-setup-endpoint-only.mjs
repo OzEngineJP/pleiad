@@ -17,8 +17,8 @@ export default async function (t) {
   const codexHome = path.join(scratch, "codex-home");
   await fs.mkdir(codexHome, { recursive: true });
   const api = await startFakeCompatApi({ keys: [KEY], auth: "bearer", models: ["vendor/fake-large"] });
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "codex",
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"`, FAKE_CODEX_ACCOUNTS: "1", CODEX_HOME: codexHome } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "codex",
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"`, FAKE_CODEX_ACCOUNTS: "1", CODEX_HOME: codexHome } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const rejected = async p => { try { await p; return null; } catch (e) { return e; } };
   try {

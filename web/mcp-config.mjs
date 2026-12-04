@@ -2,7 +2,7 @@
 // docs/design-system.md「コンテキスト」の「外部 MCP」。カードの枠・担当・段（ユーザー／作業場所）・探す形式は web/context.mjs。
 //   一覧そのもの（名前 × エージェント）は web/mcp-matrix.mjs。ここは行の詳細（peek: ログイン・編集・名前の変更・削除・ログアウト・接続の確認）、
 //   追加・編集のシート、段の下の暗号化されない起動の注記とログインの詳細設定（renderExtras）。
-// 登録は Pleiad 自身の設定（core/ply-mcp.mjs）。Claude や Codex の設定ファイルは書き換えない。秘密は伏せ字（••••）でしか返ってこない。
+// 登録は Pleiad 自身の設定（core/pleiad-mcp.mjs）。Claude や Codex の設定ファイルは書き換えない。秘密は伏せ字（••••）でしか返ってこない。
 import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
 import { codeBlock, langFromPath } from './render.mjs';

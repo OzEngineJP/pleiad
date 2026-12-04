@@ -1,6 +1,6 @@
 export const name = "codex-title";
 export const title = "Codex generates a title without a persistent conversation";
-export const serverEnv = { AGENT_HOST_BACKENDS: "codex" };
+export const serverEnv = { PLEIAD_BACKENDS: "codex" };
 
 export default async function (t, ctx) {
   const { backend } = await import("../../core/backends/codex.mjs");

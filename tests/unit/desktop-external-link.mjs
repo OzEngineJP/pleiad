@@ -1,6 +1,6 @@
 // デスクトップ版の本体の窓が外へ出す URL（desktop/main.cjs の external）: http も https も既定のブラウザーで開く。
 // 会話のリンク（md-link）は web/link-open.mjs が先に受けるが、設定・認証・PR の target=_blank の素のリンクは main の窓の開き口へ来る
-// 既定のブラウザーで開く全部の経路（本体の窓・画面のリンク（ply:open-external）・リモートの窓・OAuth の同意・HTML のファイル）は
+// 既定のブラウザーで開く全部の経路（本体の窓・画面のリンク（pleiad:open-external）・リモートの窓・OAuth の同意・HTML のファイル）は
 // main.cjs の external / frontVisibleBrowser に集まる。隠した Chrome の窓に URL が入らないよう、開く前に見える窓を前面にする
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,7 +32,7 @@ export default async function (t) {
   t.ok('前に出さなかったわけ（隠した窓があるとき）をログに残す。URL は残さない',
     /log\(`external: did not raise a browser window \(\$\{raised\.reason\}\)`\)/.test(main));
   t.ok('画面のリンク・リモートの窓・OAuth の同意も同じ出口（external）を通る',
-    /ipcMain\.handle\('ply:open-external', \(event, url\) => \{\s*trusted\(event\);\s*return external\(url\);/.test(main) && /attachSecretBridge\(messages, \{ safeStorage, openExternal: url => void external\(url\) \}\)/.test(main)
+    /ipcMain\.handle\('pleiad:open-external', \(event, url\) => \{\s*trusted\(event\);\s*return external\(url\);/.test(main) && /attachSecretBridge\(messages, \{ safeStorage, openExternal: url => void external\(url\) \}\)/.test(main)
     && /void external\(url\)/.test(remote) && !/shell\(\)\.openExternal/.test(remote));
   t.ok('openExternal の失敗を .catch(() => {}) で捨てている箇所は残っていない',
     !/openExternal\([^)]*\)\.catch\(\(\) => \{\}\)/.test(main + remote));

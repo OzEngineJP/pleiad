@@ -226,7 +226,7 @@ export function usageSummary(state) {
 // ---------------------------------------------------------------- 自動の振り分けの失敗
 
 /**
- * 使える委譲先が無かった ply_delegate のエラー文（エージェント向け。core/server.mjs の routeDelegation）を読む。
+ * 使える委譲先が無かった pleiad_delegate のエラー文（エージェント向け。core/server.mjs の routeDelegation）を読む。
  * 文は会話の言語だが、種類・難しさの値と候補の行（`- backend:model (t2): reason (detail) 週次 84% pace 1.4`）は言語によらない。
  * 当たらなければ null。{ kind, difficulty, skipped: [{ candidate, tier, reason, detail?, window?: { label, usedPercent, pace? } }] }
  */

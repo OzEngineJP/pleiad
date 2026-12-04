@@ -67,7 +67,7 @@ export default async function (t) {
       t.ok('powershellCommand: コマンドラインの上限に近い長さは包まず、先頭の設定だけ付ける', fallback.startsWith('try{[Console]::OutputEncoding') && fallback.endsWith(long) && fallback.length < long.length + 200, String(fallback.length));
     }
     if (process.platform === 'win32' && fs.existsSync(POWERSHELL)) {
-      const env = { ...process.env, AGENT_HOST_SHELL: POWERSHELL };
+      const env = { ...process.env, PLEIAD_SHELL: POWERSHELL };
       const ps = (command) => runHostShell({ command, cwd: dir, timeoutMs: 30000, env });
       const nodeExe = process.execPath.replace(/\\/g, '/');
       let r = await ps("Write-Output 'こんにちは日本語'");

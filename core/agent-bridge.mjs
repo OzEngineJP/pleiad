@@ -2,11 +2,12 @@ import { claimToken } from './mcp-token.mjs';
 import { agentT } from './i18n.mjs';
 import { DEFAULT_KINDS } from './delegation-routing.mjs';
 import { DEFAULT_AGENT_IDS } from './backends/agents.mjs';
+import { resolveLegacyToolName } from './legacy-names.mjs';
 
 export const AGENTS_MCP_PATH = '/mcp/agents';
 // 文はエージェントに渡すので会話の言語で引く（agent 名前空間。docs/design.md「多言語対応」）。en は以前の英語の固定文と同じ
 /**
- * ply_agents の instructions。locale は会話の言語、backends は backend に書けるエージェント（有効なもの）。
+ * pleiad_agents の instructions。locale は会話の言語、backends は backend に書けるエージェント（有効なもの）。
  * routing は委譲先の自動選択（設定 › 委譲）が有効か。無効なら「backend を省くと Pleiad が選ぶ」とは言わず、backend を必ず書かせる文にする
  * （bridge.routingOff。ツールの説明も同じ。docs/specs/host.md「委譲先の自動選択」）。
  * 有効なときの文は 1 字も変えない（同じバイト列にしてプロンプトのキャッシュを外さない）
@@ -29,43 +30,43 @@ export const kindDescription = (locale, k) => {
 };
 export const kindList = (locale, kinds = DEFAULT_KINDS) => kinds.map(k => `- ${k.id}: ${kindDescription(locale, k)}`).join('\n');
 const hostList = (locale, hosts) => hosts.map(h => (h.online ? h.name : `${h.name} (${agentT(locale, 'bridge.hostOffline')})`)).join(', ');
-const delegateDescription = (locale, hosts = [], kinds = DEFAULT_KINDS, routing = true) => [routing ? agentT(locale, 'bridge.tools.ply_delegate') : agentT(locale, 'bridge.routingOff.ply_delegate'),
+const delegateDescription = (locale, hosts = [], kinds = DEFAULT_KINDS, routing = true) => [routing ? agentT(locale, 'bridge.tools.pleiad_delegate') : agentT(locale, 'bridge.routingOff.pleiad_delegate'),
   agentT(locale, 'bridge.title'), agentT(locale, 'bridge.kindsIntro'), kindList(locale, kinds),
   ...(hosts.length ? [agentT(locale, 'bridge.hosts', { hosts: hostList(locale, hosts) })] : [])].join('\n');
 /**
- * 説明を短くした ply_delegate を返す口（url の問い合わせに付ける）。Antigravity の中継（core/agy-context-relay.mjs）だけが使う。
+ * 説明を短くした pleiad_delegate を返す口（url の問い合わせに付ける）。Antigravity の中継（core/agy-context-relay.mjs）だけが使う。
  * agy 1.5.23 は MCP のツールを、説明と引数の定義が小さい順に、全部のサーバーを合わせて約 57〜59 KB まで宣言し、
- * 残りは遅延の一覧にも出さずに落とす。説明が長い（約 6 KB）ply_delegate は外部 MCP が多いと最初に落ちるので、
+ * 残りは遅延の一覧にも出さずに落とす。説明が長い（約 6 KB）pleiad_delegate は外部 MCP が多いと最初に落ちるので、
  * agy には短い説明だけを渡し、詳しい使い方（binding の delegateGuide）は発言の前に足す
  */
 export const briefUrl = url => `${url}${url.includes('?') ? '&' : '?'}brief=1`;
 /**
  * ツールの定義。説明は会話の言語。名前と引数（inputSchema）は言語にも自動選択の ON / OFF にも依らない。
  * backends は backend に書けるエージェント（有効なもの。server は listBackends から渡す。id の一覧をここに持たない）
- * kinds は ply_delegate の kind に書ける作業の種類（設定の kinds。直せるので固定の一覧は持たない）
- * routing は委譲先の自動選択が有効か。無効なら ply_delegate・ply_usage の説明を、backend を省く使い方を言わない文にする（agentInstructions と同じ）
- * brief は ply_delegate の説明を短い文にする（briefUrl の口。詳しい使い方は delegateGuide で別に渡す）
+ * kinds は pleiad_delegate の kind に書ける作業の種類（設定の kinds。直せるので固定の一覧は持たない）
+ * routing は委譲先の自動選択が有効か。無効なら pleiad_delegate・pleiad_usage の説明を、backend を省く使い方を言わない文にする（agentInstructions と同じ）
+ * brief は pleiad_delegate の説明を短い文にする（briefUrl の口。詳しい使い方は delegateGuide で別に渡す）
  */
 export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kinds = DEFAULT_KINDS, routing = true, managed = false, brief = false) => [
   // backend を省けば Pleiad が委譲先を選ぶ（core/delegation-routing.mjs）。自動選択が無効なら backend が無いとエラー（説明もそう書く）。
   // backend は無効のときも required にしない（省いたら、設定が無効だと言うエラーで導く。ホストへ任せるときはホストの設定で決まる）。
   // kind はどちらでも必須（振り分けの記録にも残す）
   // host はリモートのホストへ任せる（端末側・ホスト側の両方がオンのホストがあるときだけ出す。docs/specs/host.md「リモートのホストへ任せる」）
-  // account は backend と一緒に書き、子の登録アカウントを固定する（ply_usage の account の値）
-  // endpoint は子を互換の接続先（ply_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
-  tool('ply_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, isolate: { type: 'boolean' }, account: str, endpoint: str,
+  // account は backend と一緒に書き、子の登録アカウントを固定する（pleiad_usage の account の値）
+  // endpoint は子を互換の接続先（pleiad_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
+  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, isolate: { type: 'boolean' }, account: str, endpoint: str,
     ...(hosts.length || managed ? { host: str } : {}) }, ['kind', 'task']),
-  tool('ply_task_status', agentT(locale, 'bridge.tools.ply_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
-  tool('ply_task_wait', agentT(locale, 'bridge.tools.ply_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
+  tool('pleiad_task_status', agentT(locale, 'bridge.tools.pleiad_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
+  tool('pleiad_task_wait', agentT(locale, 'bridge.tools.pleiad_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
   // backend・model・effort・account は子の設定を替える（次のターンから）。設定だけなら message を省ける
-  tool('ply_task_send', agentT(locale, 'bridge.tools.ply_task_send'), { taskId: str, message: str, backend: { type: 'string', enum: [...backends] }, model: str, effort: str, account: str }, ['taskId']),
-  tool('ply_task_cancel', agentT(locale, 'bridge.tools.ply_task_cancel'), { taskId: str }, ['taskId']),
-  tool('ply_task_list', agentT(locale, 'bridge.tools.ply_task_list'), {}),
-  tool('ply_usage', routing ? agentT(locale, 'bridge.tools.ply_usage') : agentT(locale, 'bridge.routingOff.ply_usage'), { backend: str }),
+  tool('pleiad_task_send', agentT(locale, 'bridge.tools.pleiad_task_send'), { taskId: str, message: str, backend: { type: 'string', enum: [...backends] }, model: str, effort: str, account: str }, ['taskId']),
+  tool('pleiad_task_cancel', agentT(locale, 'bridge.tools.pleiad_task_cancel'), { taskId: str }, ['taskId']),
+  tool('pleiad_task_list', agentT(locale, 'bridge.tools.pleiad_task_list'), {}),
+  tool('pleiad_usage', routing ? agentT(locale, 'bridge.tools.pleiad_usage') : agentT(locale, 'bridge.routingOff.pleiad_usage'), { backend: str }),
 ];
 // 子タスクを始める・動かすツール。読み取り・計画モードの会話からは呼ばせない（core/server.mjs）。
-// ply_usage や ply_task_status などの読むだけのツールは含めない
-export const DELEGATING_TOOLS = ['ply_delegate', 'ply_task_send'];
+// pleiad_usage や pleiad_task_status などの読むだけのツールは含めない
+export const DELEGATING_TOOLS = ['pleiad_delegate', 'pleiad_task_send'];
 
 // Dedicated, stable names: never remap these tools through the external-MCP hash bridge.
 // routing は、委譲先の自動選択が今有効かを返す関数（server は設定を読む）。instructions とツールの説明をその時の値で作る
@@ -80,7 +81,7 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
       // 会話の途中で設定を変えても、次に読んだ時（server は毎ターン読む）から文が合う。変えなければ同じバイト列
       const list = [...backends()];
       return { url: origin + AGENTS_MCP_PATH, headers: { Authorization: `Bearer ${token}` }, get instructions() { return agentInstructions(locale, list, routing()); },
-        // ply_delegate の説明の全文（briefUrl の口で説明を短くしたときに、発言の前に足す分）
+        // pleiad_delegate の説明の全文（briefUrl の口で説明を短くしたときに、発言の前に足す分）
         get delegateGuide() { return delegateDescription(locale, hosts(), kinds(), routing()); },
         close: () => bindings.delete(token) };
     },
@@ -103,13 +104,15 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
       if (m?.jsonrpc !== '2.0' || typeof m.method !== 'string') return reply(400);
       if (m.id === undefined) return reply(202);
       let result;
-      if (m.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'ply_agents', version: '1.0.0' } };  // instructions は systemPrompt の append だけで渡す（二重にしない）
+      if (m.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'pleiad_agents', version: '1.0.0' } };  // instructions は systemPrompt の append だけで渡す（二重にしない）
       else if (m.method === 'ping') result = {};
       else if (m.method === 'tools/list') result = { tools: agentTools(locale, hosts(), backends(), kinds(), routing(), managed, new URL(req.url ?? '/', 'http://localhost').searchParams.get('brief') === '1') };
       else if (m.method === 'tools/call') {
         try {
           // host の引数は、今使えるホストが無くても受ける（会話の途中で設定が変わっても、説明つきの失敗にする。callAgentOp の host の分岐が理由を言う）
-          const definition = agentTools(locale, [{ name: '', online: false }], backends(), kinds()).find(t => t.name === m.params?.name);
+          // tools/call は S1/S2 の間だけ旧名（ply_delegate・ply_task_*・ply_usage）も受ける（更新をまたいで生きている子向け。legacy-name-ok）
+          const calledName = resolveLegacyToolName(m.params?.name);
+          const definition = agentTools(locale, [{ name: '', online: false }], backends(), kinds()).find(t => t.name === calledName);
           const args = m.params?.arguments ?? {};
           if (!definition || !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => !Object.hasOwn(definition.inputSchema.properties, k))) throw new Error(agentT(locale, 'bridge.invalidTool'));
           const data = await call(await owner(), definition.name, args, { locale });

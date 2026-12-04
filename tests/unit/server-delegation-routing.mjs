@@ -33,9 +33,9 @@ export default async function (t) {
   });
   await new Promise(r => jev.listen(0, '127.0.0.1', r));
   const server = await startServer({ dataDir: scratch, env: {
-    AGENT_HOST_BACKENDS: 'fake,antigravity', AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
-    FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-lite-high', AGENT_HOST_ROUTING_USAGE: 'on',
-    AGENT_HOST_OPENROUTER_API: `http://127.0.0.1:${jev.address().port}/api`, ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')) } });
+    PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
+    FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-lite-high', PLEIAD_ROUTING_USAGE: 'on',
+    PLEIAD_OPENROUTER_API: `http://127.0.0.1:${jev.address().port}/api`, ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')) } });
   // 承認カード（子の承認の中継・親より強い子の引き上げの確認）が出たら許して進める。引き上げは server-agent-tasks・server-delegation-settings が数える
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
     if (ev.type === 'permission') await api.cmd('resolvePermission', { id: ev.id, allow: true }).catch(() => {});
@@ -49,7 +49,7 @@ export default async function (t) {
   };
   const call = async (sessionId, args) => {
     const from = c.mark();
-    const turn = await turnOn(sessionId, prompt('ply_delegate', args));
+    const turn = await turnOn(sessionId, prompt('pleiad_delegate', args));
     // 会話が分かっているならその会話で待つ。runTurn はどの会話の turnEnd でも返り、区間の最初の session から id を拾うので、
     // 前に任せた子（agy）が並んで動いていると子の id を拾い、依頼元に届く tool.result を見逃す
     const id = sessionId ?? turn.sessionId;
@@ -144,9 +144,9 @@ export default async function (t) {
     const status = await call(sid, { kind: 'trivial', task: 'agy-auto-status' });
     await sleep(100);
     const statusFrom = c.mark();
-    await turnOn(sid, prompt('ply_task_status', { taskId: status.data.taskId }));
+    await turnOn(sid, prompt('pleiad_task_status', { taskId: status.data.taskId }));
     const listed = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === sid, { from: statusFrom, ms: 60000 });
-    t.ok('ply_task_status でも routing を読める', JSON.parse(listed.text).routing?.mode === 'auto');
+    t.ok('pleiad_task_status でも routing を読める', JSON.parse(listed.text).routing?.mode === 'auto');
 
     t.ok('選んだ候補に効いた枠の使用率を routing に残す（委譲カードの内訳）', r.targetWindows?.length === 2 && r.targetWindows.every(w => typeof w.usedPercent === 'number' && w.label), JSON.stringify(r.targetWindows));
 
@@ -263,10 +263,10 @@ export default async function (t) {
     t.ok('使用量（providerUsage の held）の agy の行に、継いだ Claude のアカウントを載せない',
       heldAgy.some(x => x.model === 'gemini-3.8-flash-high' && x.reason === 'recently_limited') && !JSON.stringify(heldAgy).includes(registered), JSON.stringify(heldAgy));
     const usageFrom = c.mark();
-    await turnOn(owner, prompt('ply_usage', { backend: 'antigravity' }));
+    await turnOn(owner, prompt('pleiad_usage', { backend: 'antigravity' }));
     const usageText = (await c.waitFor(e => e.type === 'tool.result' && e.sessionId === owner, { from: usageFrom, ms: 60000 })).text;
     const plyHeld = JSON.parse(usageText).backends[0].held ?? [];
-    t.ok('ply_usage の agy の行にも、継いだ Claude のアカウントを載せない', plyHeld.some(x => x.model === 'gemini-3.8-flash-high') && !usageText.includes(registered), usageText.slice(0, 600));
+    t.ok('pleiad_usage の agy の行にも、継いだ Claude のアカウントを載せない', plyHeld.some(x => x.model === 'gemini-3.8-flash-high') && !usageText.includes(registered), usageText.slice(0, 600));
 
     // 対照: ログイン中のアカウント（claudeAccount が空）の会話。別のモデルの枠で同じことをする
     await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-mini-high'], t2: ['antigravity:gemini-3.8-mini-high'] } } });
@@ -293,7 +293,7 @@ export default async function (t) {
     t.ok('（準備）無効の設定で backend を書いて任せた agy の子が上限で止まり、枠が止まっている', offRow?.status === 'failed' && offRow.limit?.backend === 'antigravity'
       && offHeld.some(x => x.model === offRow.limit.model && x.reason === 'recently_limited'), JSON.stringify({ limit: offRow?.limit ?? offStopped.text.slice(0, 300), offHeld }));
     t.ok('無効のときの完了の通知は、上限で止まったことだけを言い、backend を省いた依頼の話をしない', /使用量の上限で止まりました|Stopped at a usage limit/.test(offNotice)
-      && !/backend を省いた ply_delegate|ply_delegate without backend/.test(offNotice), offNotice.slice(0, 600));
+      && !/backend を省いた pleiad_delegate|pleiad_delegate without backend/.test(offNotice), offNotice.slice(0, 600));
     await c.cmd('setDelegationRouting', { settings: { enabled: null } });
     // 後片付け: 走っている子を止める
     for (const task of await c.cmd('agentTasks')) if (['queued', 'running'].includes(task.status)) await c.cmd('cancelAgentTask', { taskId: task.taskId }).catch(() => {});

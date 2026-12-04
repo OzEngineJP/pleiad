@@ -44,6 +44,6 @@ export function compatInfo({ appRoot = path.join(path.dirname(fileURLToPath(impo
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const dataDir = process.env.AGENT_HOST_DATA ? path.resolve(process.env.AGENT_HOST_DATA) : path.join(os.homedir(), '.agent-host');
+  const dataDir = process.env.PLEIAD_DATA ? path.resolve(process.env.PLEIAD_DATA) : path.join(os.homedir(), '.agent-host');
   process.stdout.write(`${JSON.stringify(compatInfo({ dataDir }))}\n`);
 }

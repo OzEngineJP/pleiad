@@ -151,9 +151,9 @@ async function run(t) {
 
   // 画面が読むファイルを、サーバーが全部配る（許可する形から外れた名前・足りない置き場が、更新で入っていないか）
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-pdf-render-'));
-  const server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake' } });
   try {
-    const origin = `http://127.0.0.1:${server.port}`, auth = { headers: { cookie: `agent_host_token=${server.token}` } };
+    const origin = `http://127.0.0.1:${server.port}`, auth = { headers: { cookie: `pleiad_token=${server.token}` } };
     const wanted = [...assets];
     for (const folder of ['cmaps', 'standard_fonts', 'wasm']) {
       const files = (await fs.readdir(path.join(packageRoot, folder))).filter(file => !file.startsWith('LICENSE'));

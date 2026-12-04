@@ -74,10 +74,10 @@ export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280
     const dir = path.join(base, 'gates');
     fs.mkdirSync(dir);
     rig.gates = { open: (name) => fs.writeFileSync(path.join(dir, name), '') };
-    env = { ...env, AGENT_HOST_FAKE_GATE_DIR: dir };
+    env = { ...env, PLEIAD_FAKE_GATE_DIR: dir };
   }
   try {
-    rig.server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', ...env } });
+    rig.server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', ...env } });
     rig.url = `http://127.0.0.1:${rig.server.port}/?token=${rig.server.token}`;
     rig.client = await open({ ...rig.server });
     await rig.client.cmd('authLogin', { backend: 'fake' });
@@ -146,7 +146,7 @@ export async function openPage(rig, { fresh = true } = {}) {
   await page.goto(rig.url, { waitUntil: 'load' });
   await page.waitForSelector('#groups .row[data-session]', { timeout: 30_000 });
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  if (fresh) await page.evaluate(() => { try { localStorage.removeItem('agent-host-current'); } catch { /* 無し */ } });
+  if (fresh) await page.evaluate(() => { try { localStorage.removeItem('pleiad-current'); } catch { /* 無し */ } });
 }
 
 /** 根の会話を 1 つ作る（echo の 1 ターン）。委譲の依頼元にも、主として開く会話にもなる */
@@ -170,7 +170,7 @@ export async function callParent(rig, parent, name, args) {
 
 /** 子を 1 つ委譲する。子の会話の id が決まるまで待つ。task は台本（steps:@file）など */
 export async function delegateChild(rig, parent, { title, task }) {
-  const out = await callParent(rig, parent, 'ply_delegate', { backend: 'fake', kind: 'mechanical', title, task });
+  const out = await callParent(rig, parent, 'pleiad_delegate', { backend: 'fake', kind: 'mechanical', title, task });
   const row = await waitUntil(async () => (await rig.client.cmd('agentTasks')).find((r) => r.taskId === out.taskId && r.sessionId), `child session of ${title}`);
   return { taskId: out.taskId, childId: row.sessionId };
 }
@@ -207,7 +207,7 @@ export async function openMain(rig, sessionId) {
 export async function openChildModal(rig, parent, taskId) {
   const { page } = rig;
   await openMain(rig, parent);
-  const sel = `.tc[data-tool$="ply_delegate"][data-task-id="${taskId}"] .tc-go`;
+  const sel = `.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`;
   await page.waitForSelector(sel, { timeout: 30_000 });
   const opened = () => page.evaluate(() => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId);
   for (let tries = 0; ; tries++) {

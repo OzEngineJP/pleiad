@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-const SENTINEL = 'PLY_SAFE_STORAGE_SMOKE_SENTINEL';
+const SENTINEL = 'PLEIAD_TEST_SAFE_STORAGE_SMOKE_SENTINEL';
 
 (async () => {
   const result = {};

@@ -1,9 +1,9 @@
 // 依頼元の AI が、委譲する子の Claude のアカウントを登録済みの中から選ぶ（docs/specs/host.md「Claude のアカウントを選ぶ」）。
 // 依頼元は fake、子は身代わりの Claude CLI でサーバー全体を通す。LLM は呼ばない
-//   - ply_usage: Claude の各アカウントに account の名前（login・内部の id）。claude.ai のログインが無い行は runnable: false。資格情報・メールアドレスは出さない
-//   - ply_delegate: backend: "claude" と account で、その子はそのアカウントで走り、routing.target に残る
+//   - pleiad_usage: Claude の各アカウントに account の名前（login・内部の id）。claude.ai のログインが無い行は runnable: false。資格情報・メールアドレスは出さない
+//   - pleiad_delegate: backend: "claude" と account で、その子はそのアカウントで走り、routing.target に残る
 //   - 断る: 登録に無い名前（選べる名前を添える）・ログインの無いアカウント・backend なし・Claude 以外の backend。断ったら何も作らない
-//   - ply_task_send: account で子のアカウントを次のターンから替える。変更の記録・routing.changed に残る。断ったら何も変えない
+//   - pleiad_task_send: account で子のアカウントを次のターンから替える。変更の記録・routing.changed に残る。断ったら何も変えない
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +15,7 @@ import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 import { VERIFIED_VERSIONS } from '../../core/claude-connectors-auth.mjs';
 
 export const name = 'server-delegate-account';
-export const title = '依頼元の AI が ply_delegate・ply_task_send の account で子の Claude のアカウントを選ぶ';
+export const title = '依頼元の AI が pleiad_delegate・pleiad_task_send の account で子の Claude のアカウントを選ぶ';
 const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 
 const ORG = '33333333-1111-4000-8000-00000000000c';
@@ -30,7 +30,7 @@ export default async function (t) {
   await seedClaudeAccount(scratch, 'no-token@example.com', { id: NO_TOKEN, login: false });
   const work = await seedClaudeAccount(scratch, '仕事用 work@example.com');
   const fake = await installFakeClaude(path.join(scratch, 'cli'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake,claude', FAKE_ACCOUNTS: 'off', ...fake.env, FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli, AGENT_HOST_FAKE_OWN_DIR_LOGIN: 'file', CLAUDE_CONFIG_DIR: cliDir } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake,claude', FAKE_ACCOUNTS: 'off', ...fake.env, FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli, PLEIAD_FAKE_OWN_DIR_LOGIN: 'file', CLAUDE_CONFIG_DIR: cliDir } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const tasks = async () => c.cmd('agentTasks');
   const task = async taskId => (await tasks()).find(r => r.taskId === taskId);
@@ -41,14 +41,14 @@ export default async function (t) {
     while (Date.now() < deadline) { r = await task(taskId); if (r && fn(r)) return r; await sleep(50); }
     throw new Error(`task timeout ${what}: ` + JSON.stringify(r && { status: r.status, backend: r.backend, notification: r.notification, error: r.error }));
   };
-  // その会話から ply_agents のツールを 1 回呼び、戻り（エラーなら { error }）を読む
+  // その会話から pleiad_agents のツールを 1 回呼び、戻り（エラーなら { error }）を読む
   const call = async (sessionId, name, args) => {
     const from = c.mark();
     await c.runTurn({ sessionId, prompt: prompt(name, args) });
     const ev = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === sessionId, { from, ms: 60000 });
     return ev.isError ? { error: ev.text } : JSON.parse(ev.text);
   };
-  // 変更の記録は AI の口（ply_control の sessions.changes）で読む
+  // 変更の記録は AI の口（pleiad_control の sessions.changes）で読む
   let reader = null;
   const changes = async sessionId => {
     const turn = await c.runTurn({ ...(reader ? { sessionId: reader } : { backend: 'fake', cwd: ROOT }),
@@ -66,29 +66,29 @@ export default async function (t) {
   try {
     t.ok('登録したアカウントの id は acct- と 12 桁の 16 進', /^acct-[0-9a-f]{12}$/.test(work), work);
 
-    // ---- ply_usage に account の名前。資格情報・メールアドレスは出さない
-    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_usage', { backend: 'claude' }) });
+    // ---- pleiad_usage に account の名前。資格情報・メールアドレスは出さない
+    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_usage', { backend: 'claude' }) });
     parent = first.sessionId;
     const usageText = first.events.find(e => e.type === 'tool.result').text;
     const accounts = JSON.parse(usageText).backends[0].accounts ?? [];
-    t.ok('ply_usage の Claude の各アカウントに account の名前（login・登録した id）', ['login', work, NO_TOKEN].every(a => accounts.some(x => x.account === a)), JSON.stringify(accounts.map(a => a.account)));
+    t.ok('pleiad_usage の Claude の各アカウントに account の名前（login・登録した id）', ['login', work, NO_TOKEN].every(a => accounts.some(x => x.account === a)), JSON.stringify(accounts.map(a => a.account)));
     t.ok('ログインの無いアカウントは runnable: false', accounts.find(x => x.account === NO_TOKEN)?.runnable === false && accounts.find(x => x.account === work)?.runnable === undefined);
-    t.ok('ply_usage に資格情報・メールアドレスを出さない', !/sk-ant|fake-access|work@example|no-token@example|logged-in@example|hasToken/.test(usageText), usageText.slice(0, 300));
+    t.ok('pleiad_usage に資格情報・メールアドレスを出さない', !/sk-ant|fake-access|work@example|no-token@example|logged-in@example|hasToken/.test(usageText), usageText.slice(0, 300));
 
     // ---- 断る。断ったら何も作らない
     const before = (await tasks()).length;
-    const unknown = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'claude', account: 'acct-ffffffffffff', task: 'hello' });
+    const unknown = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'claude', account: 'acct-ffffffffffff', task: 'hello' });
     t.ok('登録に無い名前は account_unknown で断り、選べる名前を添える', String(unknown.error ?? '').includes('account_unknown') && unknown.error.includes(work) && unknown.error.includes('login') && !unknown.error.includes(NO_TOKEN), unknown.error);
-    const noToken = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'claude', account: NO_TOKEN, task: 'hello' });
+    const noToken = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'claude', account: NO_TOKEN, task: 'hello' });
     t.ok('ログインの無いアカウントは account_no_token で断る', String(noToken.error ?? '').includes('account_no_token'), noToken.error);
-    const noBackend = await call(parent, 'ply_delegate', { kind: 'mechanical', account: work, task: 'hello' });
+    const noBackend = await call(parent, 'pleiad_delegate', { kind: 'mechanical', account: work, task: 'hello' });
     t.ok('backend なしの account は断る（自動の振り分けは今どおり）', Boolean(noBackend.error) && noBackend.error.includes('backend'), noBackend.error);
-    const otherBackend = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'fake', account: work, task: 'hello' });
+    const otherBackend = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', account: work, task: 'hello' });
     t.ok('Claude 以外の backend の account は断る', Boolean(otherBackend.error) && otherBackend.error.includes('fake'), otherBackend.error);
     t.ok('断った委譲はタスクを作らない', (await tasks()).length === before);
 
     // ---- 固定の委譲でアカウントを選ぶ
-    const made = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'claude', account: work, task: 'hello' });
+    const made = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'claude', account: work, task: 'hello' });
     t.ok('backend: "claude" と account で委譲できる', !made.error && made.taskId, JSON.stringify(made).slice(0, 300));
     await settle(made.taskId);
     let done = await task(made.taskId);
@@ -97,17 +97,17 @@ export default async function (t) {
     t.ok('routing.target にアカウントと伏せた見出しが残る', done.routing?.target?.account === work && done.routing.target.accountLabel === '仕事用 w***@example.com'
       && !JSON.stringify(done.routing).includes('work@example'), JSON.stringify(done.routing));
 
-    // ---- ply_task_send で断る。何も変えない
+    // ---- pleiad_task_send で断る。何も変えない
     const snapshot = async () => JSON.stringify({ task: await task(made.taskId), child: await row(made.sessionId), changes: await changes(made.sessionId) });
     const kept = await snapshot();
-    const badSend = await call(parent, 'ply_task_send', { taskId: made.taskId, account: 'nope' });
-    t.ok('ply_task_send でも登録に無い名前は断る', String(badSend.error ?? '').includes('account_unknown'), badSend.error);
-    const noTokenSend = await call(parent, 'ply_task_send', { taskId: made.taskId, account: NO_TOKEN, message: 'again' });
+    const badSend = await call(parent, 'pleiad_task_send', { taskId: made.taskId, account: 'nope' });
+    t.ok('pleiad_task_send でも登録に無い名前は断る', String(badSend.error ?? '').includes('account_unknown'), badSend.error);
+    const noTokenSend = await call(parent, 'pleiad_task_send', { taskId: made.taskId, account: NO_TOKEN, message: 'again' });
     t.ok('ログインの無いアカウントは message と一緒でも断る', String(noTokenSend.error ?? '').includes('account_no_token'), noTokenSend.error);
     t.ok('断ったらタスク・子の会話・変更の記録を変えない', (await snapshot()) === kept);
 
-    // ---- ply_task_send でアカウントを替える（次のターンから）
-    const switched = await call(parent, 'ply_task_send', { taskId: made.taskId, account: 'login' });
+    // ---- pleiad_task_send でアカウントを替える（次のターンから）
+    const switched = await call(parent, 'pleiad_task_send', { taskId: made.taskId, account: 'login' });
     t.ok('設定だけ替えられ、新しいアカウントを返す', !switched.error && switched.settings?.appliesTo === 'nextTurn', JSON.stringify(switched).slice(0, 300));
     done = await task(made.taskId);
     child = await row(made.sessionId);
@@ -118,18 +118,18 @@ export default async function (t) {
     const logged = (await changes(made.sessionId)).filter(x => x.field === 'account');
     t.ok('子の会話の変更の記録に、伏せた見出しで残る（by: agent）', logged.length === 1 && logged[0].by === 'agent' && logged[0].bySession === parent
       && logged[0].from === '仕事用 w***@example.com' && !JSON.stringify(logged).includes(work), JSON.stringify(logged));
-    await call(parent, 'ply_task_send', { taskId: made.taskId, message: 'again' });
+    await call(parent, 'pleiad_task_send', { taskId: made.taskId, message: 'again' });
     await settle(made.taskId);
     child = await row(made.sessionId);
     t.ok('次のターンは新しいアカウントで走る', child.claudeAccount === '' && !child.nextSettings?.account, JSON.stringify({ account: child.claudeAccount, next: child.nextSettings }));
 
     // ---- Claude 以外の子
-    const plain = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:ONE' });
+    const plain = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:ONE' });
     await settle(plain.taskId);
     const plainBefore = JSON.stringify(await task(plain.taskId));
-    const wrong = await call(parent, 'ply_task_send', { taskId: plain.taskId, account: work });
+    const wrong = await call(parent, 'pleiad_task_send', { taskId: plain.taskId, account: work });
     t.ok('Claude 以外の子の account は断り、何も変えない', Boolean(wrong.error) && JSON.stringify(await task(plain.taskId)) === plainBefore && !(await row(plain.sessionId)).nextSettings, wrong.error);
-    const toClaude = await call(parent, 'ply_task_send', { taskId: plain.taskId, backend: 'claude', account: work });
+    const toClaude = await call(parent, 'pleiad_task_send', { taskId: plain.taskId, backend: 'claude', account: work });
     child = await row(plain.sessionId);
     t.ok('同じ送信で backend: "claude" に替えるなら account も書ける', !toClaude.error && child.nextSettings?.backend === 'claude' && child.nextSettings.account === work,
       JSON.stringify({ error: toClaude.error, next: child.nextSettings }));

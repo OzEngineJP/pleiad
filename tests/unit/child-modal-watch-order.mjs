@@ -50,7 +50,7 @@ export default async function (t) {
   await fs.mkdir(work);
   let server, ref, watcher;
   try {
-    server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake' } });
+    server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake' } });
     ref = await open({ ...server });   // 何も宣言しない接続: 全部の出来事が届く（基準）
     await ref.cmd('authLogin', { backend: 'fake' });
     await ref.cmd('completeSetup', { backend: 'fake' });
@@ -61,7 +61,7 @@ export default async function (t) {
     const first = await ref.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:Order' });
     const parent = first.sessionId;
     const mark = ref.mark();
-    const ply = 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { backend: 'fake', kind: 'mechanical', title: '順番の子', task: `steps:@${slow}` } });
+    const ply = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title: '順番の子', task: `steps:@${slow}` } });
     for (let tries = 0; ; tries++) {
       try { await ref.cmd('runTurn', { sessionId: parent, prompt: ply }); break; }
       catch (error) { if (tries >= 80) throw error; await sleep(250); }

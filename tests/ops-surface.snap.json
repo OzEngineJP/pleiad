@@ -3041,7 +3041,7 @@
         }
       },
       "legacyCommand": "setHookGroup",
-      "input": "bf3f4a356639"
+      "input": "901c716bf959"
     },
     {
       "id": "hooks.setOwner",
@@ -5672,7 +5672,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "5a113faa91d1"
+      "input": "eb77731ecab4"
     },
     {
       "id": "todos.checkLinks",
@@ -5740,7 +5740,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "3b3a69312e59"
+      "input": "25473b68461d"
     },
     {
       "id": "voice.status",

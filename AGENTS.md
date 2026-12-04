@@ -20,7 +20,7 @@
 
 core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`decisions/`・`specs/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md#本体の画面)。
 
-環境変数: `AGENT_HOST_PORT`（既定 7420。使用中なら空きへ移る）・`AGENT_HOST_DATA`（既定 `~/.agent-host`）・`AGENT_HOST_BACKENDS`・各 CLI の実行ファイル（`AGENT_HOST_CLAUDE_BIN`・`AGENT_HOST_CODEX_BIN`・`AGENT_HOST_AGY_BIN`・`AGENT_HOST_OPENCODE_BIN`・`AGENT_HOST_DEVIN_BIN`・`AGENT_HOST_GROK_BIN`・`AGENT_HOST_PLEIAD_AGENT_BIN`）。ほかの `AGENT_HOST_*` は使う所のコードにある（`git grep <名前>`）。
+環境変数: `PLEIAD_PORT`（既定 7420。使用中なら空きへ移る）・`PLEIAD_DATA`（既定 `~/.agent-host`）・`PLEIAD_BACKENDS`・各 CLI の実行ファイル（`PLEIAD_CLAUDE_BIN`・`PLEIAD_CODEX_BIN`・`PLEIAD_AGY_BIN`・`PLEIAD_OPENCODE_BIN`・`PLEIAD_DEVIN_BIN`・`PLEIAD_GROK_BIN`・`PLEIAD_AGENT_BIN`）。ほかの `PLEIAD_*` は使う所のコードにある（`git grep <名前>`）。
 
 ## 試験
 

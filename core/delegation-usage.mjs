@@ -1,5 +1,5 @@
 // 振り分け用の使用量の取り置き。委譲のたびに使用量を取りに行って待たないよう、既存の使用量の取得（server の providerQuota。
-// 設定の「使用量」・ply_usage と同じ quotaStore を通す）を定期的に（既定 5 分ごと、委譲の直後にも）呼び直し、
+// 設定の「使用量」・pleiad_usage と同じ quotaStore を通す）を定期的に（既定 5 分ごと、委譲の直後にも）呼び直し、
 // 振り分けは snapshot() を同期的に読む。取得中・失敗・前回の値（stale）は「不明」（checkedAt が null）。
 //
 // snapshot() の形（core/delegation-routing.mjs の checkCandidate が読む）:
@@ -134,7 +134,7 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
       entry.accounts = quota.accounts.map(row => {
         const account = row.accountId ?? '';
         const registered = account && ids ? ids.accounts?.find(a => a.id === account) : null;
-        // 見出しは人が付けた名前で、メールアドレスを書いていることがある。振り分けの記録はエージェントにも返るので伏せる（ply_usage と同じ）
+        // 見出しは人が付けた名前で、メールアドレスを書いていることがある。振り分けの記録はエージェントにも返るので伏せる（pleiad_usage と同じ）
         return { account, label: maskEmail(row.label), windows: freshWindows(row),
           ...(Object.hasOwn(row, 'checkedAt') ? { checkedAt: row.checkedAt } : {}),
           identity: ids ? (account ? registered?.identity ?? null : ids.login ?? null) : row.identity ?? null,

@@ -67,9 +67,9 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     // 走っているターンのエフォートを Query.applyFlagSettings({ effortLevel }) で変える（SDK の streaming 入力のときだけ）
     liveEffort: true,
     hostTools: true,
-    plyAgents: true,   // ply_agents を mcpServers に、その instructions を append に渡す
-    plyInstructions: true, // Pleiad の指示は ply_agents の instructions の後ろに足されて同じ欄に届く
-    // ply_computer（runArgs.computerRuntime）を mcpServers に、指示を append に渡す。MCP の image はそのままモデルに見える（docs/specs/desktop.md）
+    plyAgents: true,   // pleiad_agents を mcpServers に、その instructions を append に渡す
+    plyInstructions: true, // Pleiad の指示は pleiad_agents の instructions の後ろに足されて同じ欄に届く
+    // pleiad_computer（runArgs.computerRuntime）を mcpServers に、指示を append に渡す。MCP の image はそのままモデルに見える（docs/specs/desktop.md）
     computerUse: { images: 'inline', waitSliceMs: null },
     alwaysAllow: true,
     login: true,
@@ -80,16 +80,16 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     compatEndpoints: true,
     // 入力欄の `!`: Pleiad がホストで走らせ、結果を次のターンの始めに shouldQuery: false の行で渡す（runTurn の shellAppends）
     shell: 'host',
-    // ply_shell を受け取り、Bash・PowerShell を disallowedTools で切れる
+    // pleiad_shell を受け取り、Bash・PowerShell を disallowedTools で切れる
     plyShell: true,
     nativeShellOff: true,
     nativeMcpOff: true,
     approvals: 'interactive',   // canUseTool
     mcpApproval: 'agent',       // MCP のツールも canUseTool を通る
-    plyContext: 'turn',         // ply_context はターンごとのトークンで mcpServers に渡す
+    plyContext: 'turn',         // pleiad_context はターンごとのトークンで mcpServers に渡す
     steer: true,   // 入力の流れ（streamInput）へ発言を足す
     handover: true,          // CLI を保持役に載せ、新しいサーバーが付け直す（claude-held.mjs）
-    // runArgs の配達物: ブラウザーは会話の env と mcpServers に、ply_control は mcpServers と env・指示に、
+    // runArgs の配達物: ブラウザーは会話の env と mcpServers に、pleiad_control は mcpServers と env・指示に、
     // 秘密情報は envFile と指示に、可視化の指示は append に、Pleiad の Hooks は hooksRuntime に渡す
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
   },
@@ -104,10 +104,10 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     liveModel: impossible('app-server に走っているターンの切り替えの口が無い', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     liveMode: impossible('app-server に走っているターンの切り替えの口が無い', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     liveEffort: impossible('app-server に走っているターンのエフォートを変える口が無い（止めて次のターンで効かせる）', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
-    hostTools: covered,   // ply_control の sessions.setTitle / setStatus / fork で同じことができる
-    plyAgents: true,    // ply_agents を mcp_servers に、その instructions を developerInstructions に渡す
-    plyInstructions: true, // Pleiad の指示は ply_agents の instructions の後ろに足されて同じ欄に届く
-    // ply_computer（runArgs.computerRuntime）を mcp_servers に、指示を developerInstructions に渡す。同梱の computer use は切る。
+    hostTools: covered,   // pleiad_control の sessions.setTitle / setStatus / fork で同じことができる
+    plyAgents: true,    // pleiad_agents を mcp_servers に、その instructions を developerInstructions に渡す
+    plyInstructions: true, // Pleiad の指示は pleiad_agents の instructions の後ろに足されて同じ欄に届く
+    // pleiad_computer（runArgs.computerRuntime）を mcp_servers に、指示を developerInstructions に渡す。同梱の computer use は切る。
     // MCP の image は gpt-5.x では自動で、gpt-6 系のコードモードでは image() で渡したときモデルに見える（指示文で頼む）
     computerUse: { images: 'inline', waitSliceMs: null },
     alwaysAllow: true,  // acceptForSession
@@ -117,7 +117,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     compatEndpoints: true,
     // 入力欄の `!`: app-server の thread/shellCommand で走らせる（下の shell）
     shell: 'native',
-    // ply_shell を受け取る。Codex のシェルはまだ切らない。口はある（thread/start の config の features.shell_tool: false を、
+    // pleiad_shell を受け取る。Codex のシェルはまだ切らない。口はある（thread/start の config の features.shell_tool: false を、
     // 内部呼出しが既に会話ごとに使っている。codex 0.169.0 の features list で stable）。通常の会話で切ると、サンドボックスと安全判定も外れるので、
     // 切ってよいか・切った後の代わりの判定を確かめてから対応にする
     plyShell: true,
@@ -135,7 +135,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyContext: 'turn',
     steer: true,   // turn/steer で走っているターンへ足す
     handover: true,          // 共有の app-server を保持役に載せ、新しいサーバーが付け直す（codex-held.mjs）
-    // runArgs の配達物: ブラウザーは shell_environment_policy と mcp_servers・指示に、ply_control も mcp_servers と env・指示に、
+    // runArgs の配達物: ブラウザーは shell_environment_policy と mcp_servers・指示に、pleiad_control も mcp_servers と env・指示に、
     // 秘密情報は shell_environment_policy と指示に、可視化・Pleiad の Hooks の指示は developerInstructions に渡す
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
   },
@@ -147,16 +147,16 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     liveModel: true,        // session/set_config_option（model）で走らせたまま替える
     liveMode: true,         // session/set_config_option（mode）で替える（yolo は起動の引数なので、yolo との行き来だけは起こし直し）
     liveEffort: true,       // session/set_config_option（thought_level）で替える
-    hostTools: covered,   // ply_control の sessions.setTitle / setStatus / fork で同じことができる
-    // Pleiad 担当のコンテキスト（ply_context）は、session/new の mcpServers に束ねた中継で渡す（制限した会話だけ、さらに Pleiad の置き場に作ったカスタムエージェントで指示を渡す。antigravity-context.mjs）。
-    // agy は会話のあいだ 1 本のプロセスを生かすので、ply_context のトークンもターンごとではなく会話ごと（'conversation'）
+    hostTools: covered,   // pleiad_control の sessions.setTitle / setStatus / fork で同じことができる
+    // Pleiad 担当のコンテキスト（pleiad_context）は、session/new の mcpServers に束ねた中継で渡す（制限した会話だけ、さらに Pleiad の置き場に作ったカスタムエージェントで指示を渡す。antigravity-context.mjs）。
+    // agy は会話のあいだ 1 本のプロセスを生かすので、pleiad_context のトークンもターンごとではなく会話ごと（'conversation'）
     plyContext: "conversation",
     alwaysAllow: true,      // session/request_permission の allow_always を使う
     login: true,
     // ACP の logout（initialize の agentCapabilities.auth.logout を返す版だけ。返さない版は auth.status が logout: false を返し、画面は［ログアウト］を出さない）。
     // 1 つ目のログインはこの PC の Antigravity のアプリ・端末の agy と共用なので、画面は確かめてから外す（agents.mjs の logoutConfirm）
     logout: true,
-    // ply_computer は束ねた 1 本の中継に載せて渡す。MCP の画像は agy がファイルに退避し、モデルは view_file で読む
+    // pleiad_computer は束ねた 1 本の中継に載せて渡す。MCP の画像は agy がファイルに退避し、モデルは view_file で読む
     // ので、保存先のパスも書く（images: 'path'）。1 回の呼び出しは 3 分で切れ、設定では伸びなかった（stream-json で 1.2.14 の実測。ACP でも同じとみなして据え置く）ので、ロックの待ちは 150 秒ごとに分けて返す
     computerUse: { images: 'path', waitSliceMs: AGY_WAIT_SLICE_MS },
     forkMessage: covered,
@@ -174,7 +174,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     // 使い捨てのホームでも agy の --print は会話を履歴に残し、CLI 内蔵の道具・フックを止める保証が無いので、
     // 分離できるか確かめるまで内部呼出しは持たない（Issue #180）
     internalCall: todo('#180'),
-    // 委譲の橋（ply_agents）は、Pleiad のコンテキストと同じく session/new の mcpServers に束ねた中継で渡す。
+    // 委譲の橋（pleiad_agents）は、Pleiad のコンテキストと同じく session/new の mcpServers に束ねた中継で渡す。
     // 説明（instructions）と Pleiad の指示は発言の本文の前に毎ターン足す（継続した会話でもそのターンの設定が届き、記録と実際が一致する）。
     // 制限した会話（Pleiad が Skills・MCP の担当）はカスタムエージェントで走るので、それが読まない作業場所の
     // 指示ファイル（AGENTS.md・GEMINI.md）は Pleiad が読んで agent.md の本文へ足す
@@ -182,13 +182,13 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyAgents: true,
     plyInstructions: true,
     shell: 'host',          // Pleiad が実行し、その結果を次のターンの発言に含める
-    // ply_shell はまだ渡さない。制約は stream-json の接続方式にあり、ACP の mcpServers で渡せるかを再確認するまでは対応状況を据え置く。
+    // pleiad_shell はまだ渡さない。制約は stream-json の接続方式にあり、ACP の mcpServers で渡せるかを再確認するまでは対応状況を据え置く。
     plyShell: impossible('Pleiad の MCP はカスタムエージェント経由でしか渡せず、必ずカスタムエージェントにすると作業場所の AGENTS.md を読まなくなる', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     nativeShellOff: impossible('run_command を外すと作業場所の AGENTS.md を読まなくなる', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     nativeMcpOff: impossible('会話ごとに 1 つずつ MCP を止める設定が無い（inheritMcp で全止めのみ）', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
     steer: true,            // 走っているターンへ追加の入力を足す（acp-steer.mjs）
     handover: true,          // agy の子を保持役に載せ、新しいサーバーが付け直す（acp-held.mjs の lifetime: 'conversation'）
-    // runArgs の配達物: ブラウザーは会話の env と 1 本の中継（--browser）に、ply_control は中継と env・指示に、
+    // runArgs の配達物: ブラウザーは会話の env と 1 本の中継（--browser）に、pleiad_control は中継と env・指示に、
     // 秘密情報は env と指示に、Pleiad の Hooks はカスタムエージェントに、可視化は各ターンの発言の前に渡す。
     // エージェント定義の指示は起動時にしか反映されないため、visualizeInstructions は本文に前置きする。
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
@@ -203,7 +203,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     liveModel: true,            // POST /session/{id}/model は走っているターンにも反映
     liveMode: true,             // PATCH /session/{id} の permission 更新は走っているターンにも反映
     liveEffort: impossible('走っているターンへエフォートだけを送る口が無い（止めて次のターンで効かせる）', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
-    hostTools: covered,        // ply_control の sessions.setTitle / setStatus / fork で同じことができる
+    hostTools: covered,        // pleiad_control の sessions.setTitle / setStatus / fork で同じことができる
     approvals: 'interactive',
     alwaysAllow: true,      // reply: always（OpenCode が出す always のパターンで、この会話の間）
     mcpApproval: 'agent',   // MCP のツールも権限の規則（*）を通り、OpenCode が聞く
@@ -217,18 +217,18 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     promptSuggestions: todo('#180'),
     // 一時 session を作り削除しても接続先の履歴に残らない保証が無い（削除の口の検証が済んでいない。Issue #180）
     internalCall: todo('#180'),
-    plyAgents: true,        // ply_agents を中継の口で渡し、指示を system に入れる
-    plyInstructions: true,  // Pleiad の指示は ply_agents の instructions の後ろに足されて同じ欄に届く
-    plyContext: 'turn',     // そのターンだけ専用のサーバーを起こし、ply_context はターンごとの口を中継で渡す（opencode-context.mjs）
+    plyAgents: true,        // pleiad_agents を中継の口で渡し、指示を system に入れる
+    plyInstructions: true,  // Pleiad の指示は pleiad_agents の instructions の後ろに足されて同じ欄に届く
+    plyContext: 'turn',     // そのターンだけ専用のサーバーを起こし、pleiad_context はターンごとの口を中継で渡す（opencode-context.mjs）
     computerUse: { images: 'inline', waitSliceMs: null },
     shell: 'host',          // 入力欄の `!` は Pleiad が走らせ、次のターンの始めに返答を起こさない行（noReply）で渡す
-    // ply_shell を受け取り、会話の権限で bash を拒否して切れる（既定は切る: エージェントの記述の shellDefault）
+    // pleiad_shell を受け取り、会話の権限で bash を拒否して切れる（既定は切る: エージェントの記述の shellDefault）
     plyShell: true,
     nativeShellOff: true,
     nativeMcpOff: true,
     steer: true,   // inbox へ足す
     handover: true,         // 共有のサーバーを保持役に載せ、新しいサーバーがつなぎ直して付け直す（opencode-held.mjs）
-    // runArgs の配達物: ブラウザーは shell.env の env と中継の ply_browser に、ply_control は中継と env・指示に、
+    // runArgs の配達物: ブラウザーは shell.env の env と中継の pleiad_browser に、pleiad_control は中継と env・指示に、
     // 秘密情報は env と指示に、可視化・Pleiad の Hooks の指示は system と hooksRuntime に渡す
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
   },
@@ -244,7 +244,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     liveMode: true,                   // 実行中のターンへ session/set_config_option で承認モードを送る
     // 口はある（session/set_config_option。モデル・承認モードと同じ経路の applyDevinSelection）。エフォートを走っているターンへ送る配線はまだ（Issue #108）
     liveEffort: todo('#108'),
-    hostTools: covered,               // ply_control の sessions.setTitle / setStatus / fork で同じことができる
+    hostTools: covered,               // pleiad_control の sessions.setTitle / setStatus / fork で同じことができる
     approvals: 'interactive',
     alwaysAllow: true,
     mcpApproval: 'agent',
@@ -260,7 +260,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyInstructions: true,
     plyAgents: true,
     // ACP には指示の欄が無い。Pleiad 担当の指示・Skills の一覧は発言の前に注入文として足し、本文の読み出し
-    // （load_skill・instructions_for_path）と外部 MCP は ply_context の MCP（type: 'http'）越しに渡す。口はターンごと
+    // （load_skill・instructions_for_path）と外部 MCP は pleiad_context の MCP（type: 'http'）越しに渡す。口はターンごと
     plyContext: 'turn',
     computerUse: { images: 'inline', waitSliceMs: null },
     shell: 'host',
@@ -289,7 +289,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     liveMode: true,      // session/set_mode
     // 口はある（ACP の reasoning_effort の設定項目を session/set_config_option で送る）。走っているターンへ送る配線はまだ（Issue #108）
     liveEffort: todo('#108'),
-    hostTools: covered,  // ply_control の sessions.setTitle / setStatus / fork で同じことができる
+    hostTools: covered,  // pleiad_control の sessions.setTitle / setStatus / fork で同じことができる
     approvals: 'interactive',
     alwaysAllow: true,
     mcpApproval: 'agent',
@@ -304,7 +304,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     internalCall: todo('#180'),
     plyInstructions: true,
     plyAgents: true,
-    plyContext: 'turn',         // ply_context の HTTP MCP をターンごとに渡す
+    plyContext: 'turn',         // pleiad_context の HTTP MCP をターンごとに渡す
     computerUse: { images: 'path', waitSliceMs: null },
     shell: 'host',
     plyShell: true,

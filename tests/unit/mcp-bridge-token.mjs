@@ -1,5 +1,5 @@
 // 会話の MCP の口を、既存のトークンで開き直す open({ token })（無停止の更新 2b-3。docs/specs/host.md の M2・O9）。
-// ply_agents・ply_computer・ply_browser・ply_control・ply_context を、使い捨てのポートの HTTP で確かめる。サーバーは立てない。
+// pleiad_agents・pleiad_computer・pleiad_browser・pleiad_control・pleiad_context を、使い捨てのポートの HTTP で確かめる。サーバーは立てない。
 //   - 同じトークンで開き直すと、前と同じ URL・ヘッダーで呼べる（CLI が持つ値がそのまま通る）
 //   - 既定の open()（token なし）は今のまま、呼ぶたびに新しい値
 //   - 形の違うトークン・使用中のトークンは断る。閉じた後の同じトークンは受ける
@@ -57,7 +57,7 @@ export default async function (t) {
     assert.throws(() => claimToken(new Map([[TOKEN_A, {}]]), TOKEN_A), /already in use/);
     t.ok('共通: 省略なら新しい値・64 桁の小文字の 16 進だけ受ける・使用中は断る', true);
 
-    // ---- ply_agents
+    // ---- pleiad_agents
     {
       const owner = async () => 'conv-1';
       const first = agents.open({ origin, owner, locale: 'ja' });
@@ -72,9 +72,9 @@ export default async function (t) {
       // CLI が前に持っていた値（URL・ヘッダー）をそのまま使って呼べる
       const before = { url: `${origin}/mcp/agents`, headers: { Authorization: `Bearer ${TOKEN_A}` } };
       assert.equal(await status(before), 200);
-      const out = await (await rpc(before.url, before.headers, 'tools/call', { name: 'ply_usage', arguments: {} })).json();
+      const out = await (await rpc(before.url, before.headers, 'tools/call', { name: 'pleiad_usage', arguments: {} })).json();
       assert.equal(out.result.isError, undefined);
-      assert.deepEqual(calls.at(-1), { owner: 'conv-1', tool: 'ply_usage', args: {} });
+      assert.deepEqual(calls.at(-1), { owner: 'conv-1', tool: 'pleiad_usage', args: {} });
       assert.equal((await (await rpc(before.url, before.headers, 'initialize', {})).json()).result.instructions, undefined, 'initialize では instructions を返さない（append だけ）');
       assert.throws(() => agents.open({ origin, owner, locale: 'ja', token: TOKEN_A }), /already in use/, '使用中は断る');
       assert.throws(() => agents.open({ origin, owner, locale: 'ja', token: 'zz' }), /Invalid token/);
@@ -85,9 +85,9 @@ export default async function (t) {
       assert.equal(await status(before), 200, '閉じた後の同じトークンは受ける');
       again.close();
     }
-    t.ok('ply_agents: 同じトークンで開き直すと前の URL・ヘッダーで initialize・tools/call が通る。二重・不正は断る', true);
+    t.ok('pleiad_agents: 同じトークンで開き直すと前の URL・ヘッダーで initialize・tools/call が通る。二重・不正は断る', true);
 
-    // ---- ply_browser
+    // ---- pleiad_browser
     {
       const owner = () => 'conv-1';
       const a = browser.open({ origin, owner, locale: 'ja' }), b = browser.open({ origin, owner, locale: 'ja' });
@@ -103,9 +103,9 @@ export default async function (t) {
       assert.equal(await status(restored), 401);
       browser.open({ origin, owner, locale: 'ja', token: TOKEN_A }).close();
     }
-    t.ok('ply_browser: 同じトークンで開き直せる。二重・不正は断る。閉じた後は受ける', true);
+    t.ok('pleiad_browser: 同じトークンで開き直せる。二重・不正は断る。閉じた後は受ける', true);
 
-    // ---- ply_computer
+    // ---- pleiad_computer
     {
       const owner = async () => ({ sessionId: 's', turnId: 't', title: '', mode: 'default', signal: new AbortController().signal, ancestors: [] });
       const a = computer.open({ origin, owner, locale: 'ja' }), b = computer.open({ origin, owner, locale: 'ja' });
@@ -122,9 +122,9 @@ export default async function (t) {
       assert.equal(await status(restored), 401);
       computer.open({ origin, owner, locale: 'ja', token: TOKEN_A }).close();
     }
-    t.ok('ply_computer: 同じトークンで開き直せる。二重・不正は断る。閉じた後は受ける', true);
+    t.ok('pleiad_computer: 同じトークンで開き直せる。二重・不正は断る。閉じた後は受ける', true);
 
-    // ---- ply_control（createMcpBridge の骨格。token は返り値にも載る）
+    // ---- pleiad_control（createMcpBridge の骨格。token は返り値にも載る）
     {
       for (const bridge of [control, mcp]) {
         const a = bridge.open({ origin, locale: 'ja', owner: 'conv-1' }), b = bridge.open({ origin, locale: 'ja', owner: 'conv-1' });
@@ -150,9 +150,9 @@ export default async function (t) {
       assert.equal(out.result.content[0].text, 'conv-1:x');
       restored.close();
     }
-    t.ok('ply_control（骨格）: 同じトークンで開き直せて lookup・tools/call が通る。二重・不正は断る。閉じた後は受ける', true);
+    t.ok('pleiad_control（骨格）: 同じトークンで開き直せて lookup・tools/call が通る。二重・不正は断る。閉じた後は受ける', true);
 
-    // ---- ply_context（開く時点で token を受ける。会話のあいだ同じ値を使う口の、もとからの形）
+    // ---- pleiad_context（開く時点で token を受ける。会話のあいだ同じ値を使う口の、もとからの形）
     {
       const opened = await context.open({ runtime: emptyRuntime, prompt: '', origin, isActive: () => true, token: TOKEN_A });
       assert.deepEqual(opened.headers, { Authorization: `Bearer ${TOKEN_A}` });
@@ -165,7 +165,7 @@ export default async function (t) {
       await opened.close();
       assert.equal(await status(opened), 401);
     }
-    t.ok('ply_context: token を受ける（形の違う値は断る・省略時は新しい値・閉じたら 401）', true);
+    t.ok('pleiad_context: token を受ける（形の違う値は断る・省略時は新しい値・閉じたら 401）', true);
     // 開き直し中に届いた要求を、時間ではなく予約の解放で進める。
     // request の既存リスナーが handle を呼んだ後の ServerResponse を見て、まだ返していないことを確かめる。
     {
@@ -200,6 +200,6 @@ export default async function (t) {
         assert.equal(await inactive, 401, '待った後もターンが有効か確かめる');
       } finally { release(); await opened?.close(); }
     }
-    t.ok('ply_context: 開き直し中の要求は待ち、成功後は通す。未知のトークン・開き直し失敗・無効なターンは断る', true);
+    t.ok('pleiad_context: 開き直し中の要求は待ち、成功後は通す。未知のトークン・開き直し失敗・無効なターンは断る', true);
   } finally { await new Promise(resolve => server.close(resolve)); await fs.rm(scratch, { recursive: true, force: true }); }
 }

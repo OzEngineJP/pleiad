@@ -16,14 +16,14 @@ export default async function run(t) {
   const data = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-agy-login-'));
   const home = path.join(data, 'home');
   await fs.mkdir(home);
-  const keys = ['AGENT_HOST_AGY_BIN', 'AGENT_HOST_DATA', 'USERPROFILE', 'HOME', 'FAKE_AGY_AUTH_FILE', 'FAKE_AGY_ACP_LOG', 'FAKE_AGY_NO_FILE_MARKER', 'FAKE_AGY_PID_FILE', 'FAKE_AGY_ARGS_FILE', 'FAKE_AGY_AUTH_HOLD_MS', 'FAKE_AGY_AUTH_REFUSE'];
+  const keys = ['PLEIAD_AGY_BIN', 'PLEIAD_DATA', 'USERPROFILE', 'HOME', 'FAKE_AGY_AUTH_FILE', 'FAKE_AGY_ACP_LOG', 'FAKE_AGY_NO_FILE_MARKER', 'FAKE_AGY_PID_FILE', 'FAKE_AGY_ARGS_FILE', 'FAKE_AGY_AUTH_HOLD_MS', 'FAKE_AGY_AUTH_REFUSE'];
   const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
   const made = ['acct-0123456789ab', 'acct-aaaaaaaaaaaa', 'acct-bbbbbbbbbbbb', 'acct-cccccccccccc', 'acct-dddddddddddd'];
   const keychain = path.join(data, 'keychain-marker');
   try {
     Object.assign(process.env, {
-      AGENT_HOST_AGY_BIN: `${JSON.stringify(process.execPath)} ${JSON.stringify(fake)}`,
-      AGENT_HOST_DATA: data, USERPROFILE: home, HOME: home, FAKE_AGY_AUTH_FILE: keychain,
+      PLEIAD_AGY_BIN: `${JSON.stringify(process.execPath)} ${JSON.stringify(fake)}`,
+      PLEIAD_DATA: data, USERPROFILE: home, HOME: home, FAKE_AGY_AUTH_FILE: keychain,
       FAKE_AGY_ACP_LOG: path.join(data, 'acp.jsonl'), FAKE_AGY_PID_FILE: path.join(data, 'pids.json'),
       FAKE_AGY_ARGS_FILE: path.join(data, 'args.json'),
     });

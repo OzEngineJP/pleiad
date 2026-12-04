@@ -87,10 +87,10 @@ export default async function (t) {
       t.ok('置き場: どの候補も前方一致するなら RuntimeError（runtime-root）', thrown?.code === 'runtime-root', String(thrown?.message));
       // 環境変数の差し替え（テスト・ハーネス用）
       const override = path.join(scratch, 'override-root');
-      const picked = runtime.resolveRuntimeRoot({ installDir: install, env: { AGENT_HOST_RUNTIME_DIR: override }, localAppData: local });
-      t.ok('置き場: AGENT_HOST_RUNTIME_DIR で差し替えられる', picked.root === override && !picked.moved);
+      const picked = runtime.resolveRuntimeRoot({ installDir: install, env: { PLEIAD_RUNTIME_DIR: override }, localAppData: local });
+      t.ok('置き場: PLEIAD_RUNTIME_DIR で差し替えられる', picked.root === override && !picked.moved);
       let overrideError;
-      try { runtime.resolveRuntimeRoot({ installDir: install, env: { AGENT_HOST_RUNTIME_DIR: path.join(install, 'rt') }, localAppData: local }); } catch (e) { overrideError = e; }
+      try { runtime.resolveRuntimeRoot({ installDir: install, env: { PLEIAD_RUNTIME_DIR: path.join(install, 'rt') }, localAppData: local }); } catch (e) { overrideError = e; }
       t.ok('置き場: 差し替えた先が $INSTDIR と前方一致するなら失敗する（黙って別の場所へ移さない）', overrideError?.code === 'runtime-root');
       let noLocal;
       try { runtime.resolveRuntimeRoot({ installDir: install, env: {}, localAppData: undefined }); } catch (e) { noLocal = e; }

@@ -1,6 +1,6 @@
 // 会話の Chrome のウィンドウのダウンロードの、サーバー側の配線（docs/specs/web.md「ダウンロード」）:
 //   - 操作（browser.listDownloads・browser.cancelDownload）: エージェントは自分の会話の一覧だけ読める・止めるのは画面とリモートの端末だけ
-//   - ply_browser の list_downloads: 中継のあるホストだけに載る・引数の検査・待ちにターンの中断の合図を渡す
+//   - pleiad_browser の list_downloads: 中継のあるホストだけに載る・引数の検査・待ちにターンの中断の合図を渡す
 //   - 会話の行（present kind: 'chromeDownload'）: 決まった項目だけを残す
 //   - サーバー越し: 偽の Chrome のダウンロードが、画面の一覧（tab:downloads）・list_downloads・会話の行・「止める」までつながる
 import fs from 'node:fs/promises';
@@ -18,7 +18,7 @@ import { open } from '../lib/ws-client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 
 export const name = 'server-chrome-downloads';
-export const title = '会話の Chrome のウィンドウのダウンロード（サーバー側）: 操作・ply_browser の list_downloads・会話の行・画面の一覧と「止める」（偽の Chrome・parentPort の身代わり）';
+export const title = '会話の Chrome のウィンドウのダウンロード（サーバー側）: 操作・pleiad_browser の list_downloads・会話の行・画面の一覧と「止める」（偽の Chrome・parentPort の身代わり）';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, ms = 8000) {
@@ -83,7 +83,7 @@ export default async function (t) {
     t.ok('中継の無いホストでは UNSUPPORTED', none.ok === false && none.code === 'UNSUPPORTED' && noneStop.ok === false && noneStop.code === 'UNSUPPORTED', JSON.stringify([none, noneStop]));
   }
 
-  // ===== 2. ply_browser の list_downloads（core/browser-bridge.mjs） =====
+  // ===== 2. pleiad_browser の list_downloads（core/browser-bridge.mjs） =====
   {
     const bridge = createBrowserBridge({ handoffs: {} });
     const rpcServer = http.createServer((req, res) => bridge.handle(req, res));
@@ -140,7 +140,7 @@ export default async function (t) {
   const chrome = await startFakeChrome({ permission: 'hold' });
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir);
-  const s = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir }, dataDir, entry });
+  const s = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir }, dataDir, entry });
   let u;
   try {
     u = await open({ port: s.port, token: s.token, autoAllow: true });
@@ -160,7 +160,7 @@ export default async function (t) {
     };
 
     const empty = await tool({});
-    t.ok('ply_browser の list_downloads は、中継のあるホストのターンから呼べる（まだ何も無ければ空）', empty.isError === false && JSON.stringify(JSON.parse(empty.text).downloads) === '[]' && JSON.stringify(empty.tools) === '["mcp__ply_browser__list_downloads"]', JSON.stringify(empty));
+    t.ok('pleiad_browser の list_downloads は、中継のあるホストのターンから呼べる（まだ何も無ければ空）', empty.isError === false && JSON.stringify(JSON.parse(empty.text).downloads) === '[]' && JSON.stringify(empty.tools) === '["mcp__pleiad_browser__list_downloads"]', JSON.stringify(empty));
 
     // ---- 始まり → 画面の一覧。進行中は会話に行を出さない
     const g1 = chrome.browser.download(opened.targetId, { url: 'https://files.example/report-2026-10.zip', name: 'report-2026-10.zip', total: 1000 });

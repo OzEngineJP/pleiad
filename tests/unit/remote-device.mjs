@@ -130,7 +130,7 @@ export default async function (t) {
   const dataDir = path.join(scratch, 'data');
   const deviceDir = path.join(scratch, 'device');
   let { relay, port: relayPort } = await within(startRelay(), 5000, '中継の起動');
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
   const c = await within(open({ port: server.port, token: server.token }), 10_000, 'サーバーへの接続');
   const cmd = (command, args = {}) => within(c.cmd(command, args), 15_000, `コマンド ${command}`);
   const device = createRemoteDevice({
@@ -190,13 +190,13 @@ export default async function (t) {
     t.ok('/ws もトークンが違えば 401、Host が違えば 403', wsNoToken.status === 401 && wsBadHost.status === 403, `${wsNoToken.status} ${wsBadHost.status}`);
 
     // ---- HTTP
-    const direct = await request(server.port, '/', { headers: { cookie: `agent_host_token=${encodeURIComponent(server.token)}` } });
+    const direct = await request(server.port, '/', { headers: { cookie: `pleiad_token=${encodeURIComponent(server.token)}` } });
     const root = await request(port, `/?token=${proxy.token}`, { headers: { accept: 'text/html' } });
     const setCookie = [root.headers['set-cookie'] ?? []].flat().join('\n');
     t.ok('GET / でホストの画面がそのまま返る',
       direct.status === 200 && root.status === 200 && root.body.equals(direct.body), `${root.status} ${root.body.length}`);
     t.ok('?token= で HttpOnly・SameSite=Strict の Cookie を返し、ホストの UI トークンは届かない',
-      /pleiad_remote_token=[^;]+; HttpOnly; SameSite=Strict; Path=\//.test(setCookie) && !setCookie.includes('agent_host_token') && !root.body.includes(server.token), setCookie);
+      /pleiad_remote_token=[^;]+; HttpOnly; SameSite=Strict; Path=\//.test(setCookie) && !setCookie.includes('pleiad_token') && !root.body.includes(server.token), setCookie);
     const cookie = `pleiad_remote_token=${encodeURIComponent(proxy.token)}`;
     const asset = await request(port, '/client.mjs', { headers: { cookie } });
     t.ok('Cookie で静的ファイルも取れる（複数の断片）', asset.status === 200 && asset.body.equals(await fs.readFile(path.join(ROOT, 'web', 'client.mjs'))) && !asset.headers['set-cookie'], String(asset.status));

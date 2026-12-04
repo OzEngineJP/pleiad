@@ -1,7 +1,7 @@
 // antigravity（agy）に Pleiad が担当するコンテキスト（指示・Skills・外部 MCP の中継）を渡す。
 // 本物の agy は使わない（tests/lib/fake-agy.mjs。カスタムエージェントの探し方・MCP の起こし方は実機の観測に合わせてある）。
 //   - Pleiad の置き場に作ったカスタムエージェント（--add-dir + --agent）で、指示と Skills の一覧がシステムプロンプトに入る
-//   - 中継（core/agy-context-relay.mjs）を通して、ply_context のツール（load_skill・外部 MCP）が使える
+//   - 中継（core/agy-context-relay.mjs）を通して、pleiad_context のツール（load_skill・外部 MCP）が使える
 //   - トークンは会話ごと。agy は 1 本のまま、ターンをまたいで同じトークンで使える。ターンの外では 401
 //   - エージェント定義にトークンを書かない。前の起動が残した置き場は次の起動で消す
 //   - 指示がエージェント任せのまま Skills・MCP を Pleiad にする組み合わせも受ける（読めない分の指示は Pleiad が発言の前に足す）
@@ -20,7 +20,7 @@ export const title = 'antigravity に Pleiad のコンテキスト（指示・Sk
 /** 中継を env なしで起こし、JSON-RPC を流して返事を集める */
 async function relayAlone(messages) {
   const env = { ...process.env };
-  delete env.PLY_CONTEXT_URL; delete env.PLY_CONTEXT_AUTHORIZATION;
+  delete env.PLEIAD_RELAY_CONTEXT_URL; delete env.PLEIAD_RELAY_CONTEXT_AUTHORIZATION;
   const child = spawn(process.execPath, [path.join(ROOT, 'core', 'agy-context-relay.mjs')], { env, stdio: ['pipe', 'pipe', 'ignore'] });
   let out = '';
   child.stdout.setEncoding('utf8');
@@ -74,8 +74,8 @@ export default async function (t) {
     await write(path.join(cwd, '.claude', 'skills', 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Demo skill for the agy test\n---\n\nDEMO-SKILL-BODY\n');
 
     host = await startServer({ dataDir, timeoutMs: 30_000, env: {
-      AGENT_HOST_BACKENDS: 'fake,antigravity',
-      AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`,
+      PLEIAD_BACKENDS: 'fake,antigravity',
+      PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`,
       FAKE_AGY_AGENT_FILE: agentFile, FAKE_AGY_ARGS_FILE: argsFile, FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ACP_LOG: acpLog,
     } });
     client = await open({ ...host, autoAllow: true });
@@ -88,13 +88,13 @@ export default async function (t) {
     // 偽の agy も 1.5.21 以降と同じく、カスタムエージェントの session/new だけでは中継を許さない（resume で付け直して許す）
     const opening = await client.runTurn({ prompt: 'mcp-call:fixture / echo', sessionId: null, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
     const openingCall = opening.events.find(e => e.type === 'tool.start');
-    t.ok('制限した会話の 1 ターン目から中継の MCP を ply_context の名前で呼べる', opening.outcome === 'ok' && opening.events.some(e => e.type === 'tool.result' && e.text.includes('echo:AGY_ENV_SECRET'))
-      && openingCall?.input?.ServerName === 'ply_context', JSON.stringify(opening.events.filter(e => e.type === 'tool.start' || e.type === 'tool.result' || e.type === 'text.delta')).slice(0, 400));
+    t.ok('制限した会話の 1 ターン目から中継の MCP を pleiad_context の名前で呼べる', opening.outcome === 'ok' && opening.events.some(e => e.type === 'tool.result' && e.text.includes('echo:AGY_ENV_SECRET'))
+      && openingCall?.input?.ServerName === 'pleiad_context', JSON.stringify(opening.events.filter(e => e.type === 'tool.start' || e.type === 'tool.result' || e.type === 'text.delta')).slice(0, 400));
     const frames = (await fs.readFile(acpLog, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
     const created = frames.findIndex(f => f.method === 'session/new');
     const reattach = frames[created + 1];
     t.ok('制限した会話は session/new の直後に同じ会話を同じ mcpServers で session/resume し直してから送る',
-      created >= 0 && reattach?.method === 'session/resume' && reattach.params?.sessionId === opening.sessionId && reattach.params?.mcpServers?.[0]?.name === 'ply_context'
+      created >= 0 && reattach?.method === 'session/resume' && reattach.params?.sessionId === opening.sessionId && reattach.params?.mcpServers?.[0]?.name === 'pleiad_context'
         && JSON.stringify(reattach.params.mcpServers) === JSON.stringify(frames[created].params?.mcpServers) && frames[created + 2]?.method !== 'session/new',
       JSON.stringify(frames.map(f => f.method)));
 
@@ -108,25 +108,25 @@ export default async function (t) {
     const convArgs = allArgs.filter((a) => a[0] === 'acp');
     const args = convArgs[acpBefore] ?? allArgs[0];
     const home = args[args.lastIndexOf('--add-dir') + 1];
-    t.ok('Pleiad の置き場に作ったエージェントを --add-dir と --agent で渡す', agent.found && args.includes('--agent') && args[args.indexOf('--agent') + 1] === 'ply-context'
+    t.ok('Pleiad の置き場に作ったエージェントを --add-dir と --agent で渡す', agent.found && args.includes('--agent') && args[args.indexOf('--agent') + 1] === 'pleiad-context'
       && path.relative(path.join(dataDir, 'antigravity', 'context'), home).split(path.sep).length === 1 && args.includes(cwd), JSON.stringify(args));
     t.ok('ネイティブの Skills と MCP を切り、中継は agent.md ではなく ACP の mcpServers で渡す', agent.front.inheritCustomizations === false && agent.front.inheritMcp === false
-      && Array.isArray(agent.front.mcpServers) && agent.front.mcpServers.length === 0 && agent.mcpServers?.[0]?.serverName === 'ply_context', JSON.stringify({ front: agent.front.mcpServers, acp: agent.mcpServers }));
+      && Array.isArray(agent.front.mcpServers) && agent.front.mcpServers.length === 0 && agent.mcpServers?.[0]?.serverName === 'pleiad_context', JSON.stringify({ front: agent.front.mcpServers, acp: agent.mcpServers }));
     const definition = await fs.readFile(agent.file, 'utf8');
     t.ok('トークンはエージェント定義に書かず、agy の env でだけ渡す', /^Bearer [a-f0-9]{64}$/.test(agent.authorization ?? '') && !definition.includes(agent.authorization.slice(7)) && !definition.includes('AGY_ENV_SECRET'));
 
     const sessionId = first.sessionId;
     const tools = await client.runTurn({ prompt: 'mcp-tools', sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
     const listed = JSON.parse(tools.events.filter(e => e.type === 'text.delta').map(e => e.text).join('') || '[]');
-    t.ok('中継から ply_context のツールが見える（load_skill・instructions_for_path・外部 MCP）', ['load_skill', 'instructions_for_path'].every(n => listed.some(x => x.name === n)) && listed.some(x => x.description.includes('[fixture / echo]')), JSON.stringify(listed).slice(0, 400));
+    t.ok('中継から pleiad_context のツールが見える（load_skill・instructions_for_path・外部 MCP）', ['load_skill', 'instructions_for_path'].every(n => listed.some(x => x.name === n)) && listed.some(x => x.description.includes('[fixture / echo]')), JSON.stringify(listed).slice(0, 400));
 
     const echo = await client.runTurn({ prompt: 'mcp-call:fixture / echo', sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
     t.ok('2 ターン目以降も同じ agy のまま、外部 MCP を Pleiad の登録（秘密の env）で呼べる', echo.outcome === 'ok' && echo.events.some(e => e.type === 'tool.result' && e.text.includes('echo:AGY_ENV_SECRET')),
       JSON.stringify(echo.events.filter(e => e.type === 'tool.result' || e.type === 'turnResult')));
-    // 会話の言語は日本語（テストは AGENT_HOST_LOCALE=ja）なので、Skills の一覧も日本語の書式（core/context-runtime.mjs の context.prompt.skillLine）
+    // 会話の言語は日本語（テストは PLEIAD_LOCALE=ja）なので、Skills の一覧も日本語の書式（core/context-runtime.mjs の context.prompt.skillLine）
     const skillId = /demo: Demo skill for the agy test（id: ([^、]+)、/.exec(body)?.[1];
     const skill = await client.runTurn({ prompt: `mcp-call:load_skill ${JSON.stringify({ id: skillId })}`, sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
-    t.ok('Skill の本文を ply_context から読める', skill.events.some(e => e.type === 'tool.result' && e.text.includes('DEMO-SKILL-BODY')), JSON.stringify(skill.events.filter(e => e.type === 'tool.result')).slice(0, 300));
+    t.ok('Skill の本文を pleiad_context から読める', skill.events.some(e => e.type === 'tool.result' && e.text.includes('DEMO-SKILL-BODY')), JSON.stringify(skill.events.filter(e => e.type === 'tool.result')).slice(0, 300));
     const pids = JSON.parse(await fs.readFile(pidFile, 'utf8'));
     const latestArgs = JSON.parse(await fs.readFile(argsFile, 'utf8'));
     const convPids = pids.filter((_, i) => latestArgs[i]?.[0] === 'acp').slice(acpBefore);
@@ -137,11 +137,11 @@ export default async function (t) {
     const row = record?.report?.entries?.find(e => e.name === 'fixture');
     t.ok('会話の記録に Pleiad 担当として残る（外部 MCP は接続済み）', record?.report?.status === 'ready' && !record.report.guardedBackend && row?.status === 'connected', JSON.stringify({ status: record?.report?.status, guarded: record?.report?.guardedBackend, row }));
     const outside = await fetch(agent.url, { method: 'POST', headers: { authorization: agent.authorization, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
-    t.ok('ターンの外ではそのトークンでも ply_context に入れない', outside.status === 401);
+    t.ok('ターンの外ではそのトークンでも pleiad_context に入れない', outside.status === 401);
 
     t.ok('通常の agy 会話には子のコマンド実行指示を入れない', !body.includes('Start-Process -Wait'));
     const delegated = await client.runTurn({ backend: 'fake', cwd,
-      prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'antigravity', task: 'wire-has:Start-Process -Wait' } }) }, { ms: 30000 });
+      prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'antigravity', task: 'wire-has:Start-Process -Wait' } }) }, { ms: 30000 });
     const task = JSON.parse(delegated.events.find(e => e.type === 'tool.result' && e.text.includes('"taskId"')).text);
     let child;
     for (let i = 0; i < 600; i++) {
@@ -152,7 +152,7 @@ export default async function (t) {
     // wire-has は、前置きの指示を含む agy が実際に受け取った本文にその文字列があるかを返す
     t.ok('agy の委譲された子には時間上限・PID管理・無期限待機禁止が実際に届く', child?.status === 'completed' && child.result === 'wire-has:yes', JSON.stringify(child?.result ?? child?.status).slice(0, 300));
     const parent = await client.runTurn({ prompt: 'delegate-without-acp-output', sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
-    const cards = parent.events.filter(e => e.type === 'tool.start' && e.name === 'ply_delegate');
+    const cards = parent.events.filter(e => e.type === 'tool.start' && e.name === 'pleiad_delegate');
     const taskIds = cards.map(card => JSON.parse(parent.events.find(e => e.type === 'tool.result' && e.id === card.id)?.text ?? '{}').taskId);
     const tasks = await client.cmd('agentTasks', { sessionId });
     t.ok('ACP の本文が空でも同じ題の委譲 2 件を別々のタスクへ紐付ける',
@@ -193,14 +193,14 @@ export default async function (t) {
     await host.stop(); host = null;
     const stale = path.join(dataDir, 'antigravity', 'context', '999999-deadbeef0000');
     await fs.mkdir(path.join(stale, '.agents'), { recursive: true });
-    host = await startServer({ dataDir, timeoutMs: 30_000, env: { AGENT_HOST_BACKENDS: 'fake,antigravity', AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"` } });
+    host = await startServer({ dataDir, timeoutMs: 30_000, env: { PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"` } });
     client = await open({ ...host, autoAllow: true });
     const left = await fs.readdir(path.join(dataDir, 'antigravity', 'context')).catch(() => []);
     t.ok('持ち主の居ない置き場は次の起動で消える', !left.includes('999999-deadbeef0000') && !left.includes(path.basename(home)), JSON.stringify(left));
     // サーバーを起こし直した後の最初のターン（新しい agy が session/resume で続ける）でも、中継を preload してから呼べる（issue #256）
     const resumed = await client.runTurn({ prompt: 'mcp-call:fixture / echo', sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
     t.ok('起こし直した agy の最初のターンでも中継の MCP を呼べる', resumed.outcome === 'ok' && resumed.events.some(e => e.type === 'tool.result' && e.text.includes('echo:AGY_ENV_SECRET'))
-      && resumed.events.find(e => e.type === 'tool.start')?.input?.ServerName === 'ply_context', JSON.stringify(resumed.events.filter(e => e.type === 'tool.start' || e.type === 'tool.result' || e.type === 'text.delta')).slice(0, 400));
+      && resumed.events.find(e => e.type === 'tool.start')?.input?.ServerName === 'pleiad_context', JSON.stringify(resumed.events.filter(e => e.type === 'tool.start' || e.type === 'tool.result' || e.type === 'text.delta')).slice(0, 400));
   } finally {
     client?.close(); await host?.stop(); await cleanupTestHolder(dataDir);
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

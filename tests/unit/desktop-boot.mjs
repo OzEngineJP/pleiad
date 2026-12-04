@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 export const name = 'desktop-boot';
-export const title = 'main の boot: AGENT_HOST_HANDOVER の選び方（utilityProcess のまま・パイプの包み）と、サーバーが居なくなったときの扱い';
+export const title = 'main の boot: PLEIAD_HANDOVER の選び方（utilityProcess のまま・パイプの包み）と、サーバーが居なくなったときの扱い';
 
 const source = fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8');
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../desktop');
@@ -98,7 +98,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     app, BrowserWindow, WebContentsView: class {}, dialog,
     utilityProcess: { fork: (_file, _args, options) => { calls.forks++; calls.forkOptions = options; calls.bootSteps.push('fork'); queueMicrotask(() => utility.emit('message', { type: 'ready', port: 7499, token: 'utility-token' })); return utility; } },
     shell: { openExternal: () => Promise.resolve() },
-    ipcMain: { on: () => {}, handle: (name, fn) => { if (name === 'ply:update') calls.updateIPC = fn; } },
+    ipcMain: { on: () => {}, handle: (name, fn) => { if (name === 'pleiad:update') calls.updateIPC = fn; } },
     Notification: class {}, nativeTheme: { shouldUseDarkColors: false }, safeStorage: {}, session: {}, nativeImage: {}, Menu: {}, powerMonitor: new EventEmitter(), screen: calls.screen = new EventEmitter(),
     crashReporter: { start: opts => { calls.crashStarts.push(opts); } },
     autoUpdater: new EventEmitter(),
@@ -154,6 +154,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
       incompatibleDialog: () => async () => 'later',
     },
     'electron-updater': { autoUpdater },
+    '../core/legacy-names.mjs': { adoptLegacyEnv: () => [], legacyBootEnv: env => env },
   };
   const require = id => {
     if (id === 'electron') return electron;
@@ -234,22 +235,22 @@ export default async function (t) {
   }
   {
     const { calls } = await start({ env: {} });
-    t.ok('開発（パッケージ版でない）は utilityProcess を使い、同じ保持役の root を渡す', calls.forks === 1 && calls.chosen === null && calls.loads[0] === 'http://127.0.0.1:7499/?token=utility-token' && calls.forkOptions?.env?.AGENT_HOST_RUNTIME_ROOT === path.join('test-user', 'holder'));
-    t.ok('off: サーバーの出力を userData の logs/server-dev.log へ向ける（開発版。core/server-log.mjs がサーバーの中で書く）', calls.forkOptions?.env?.AGENT_HOST_SERVER_LOG === path.join('test-user', 'logs', 'server-dev.log'));
+    t.ok('開発（パッケージ版でない）は utilityProcess を使い、同じ保持役の root を渡す', calls.forks === 1 && calls.chosen === null && calls.loads[0] === 'http://127.0.0.1:7499/?token=utility-token' && calls.forkOptions?.env?.PLEIAD_RUNTIME_ROOT === path.join('test-user', 'holder'));
+    t.ok('off: サーバーの出力を userData の logs/server-dev.log へ向ける（開発版。core/server-log.mjs がサーバーの中で書く）', calls.forkOptions?.env?.PLEIAD_SERVER_LOG === path.join('test-user', 'logs', 'server-dev.log'));
     // 開発版はインストール版と別のアプリとして起こす（desktop/dev-identity.cjs。#126）
     t.ok('開発版: アプリの名前を Pleiad Dev にする（キーチェーンの項目と userData をインストール版と分ける）', calls.appName === 'Pleiad Dev', calls.appName);
-    t.ok('開発版: 既定のデータ置き場は ~/.agent-host-dev（サーバーへ渡す）', calls.forkOptions?.env?.AGENT_HOST_DATA?.endsWith(`${path.sep}.agent-host-dev`), calls.forkOptions?.env?.AGENT_HOST_DATA);
+    t.ok('開発版: 既定のデータ置き場は ~/.agent-host-dev（サーバーへ渡す）', calls.forkOptions?.env?.PLEIAD_DATA?.endsWith(`${path.sep}.agent-host-dev`), calls.forkOptions?.env?.PLEIAD_DATA);
     // 前の版の内蔵ブラウザーの保存領域の掃除（desktop/browser-partition-cleanup.cjs）は userData と session を渡して、待たずに走らせる
     t.ok('起動で前の版の内蔵ブラウザーの保存領域を消しに行く（userData・session を渡す）', calls.partitionCleanup?.userData === 'test-user' && typeof calls.partitionCleanup?.session === 'object' && typeof calls.partitionCleanup?.log === 'function');
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_DATA: 'D:/dev-data' } });
-    t.ok('開発版: AGENT_HOST_DATA を渡せばその場所を使う', calls.appName === 'Pleiad Dev' && calls.forkOptions?.env?.AGENT_HOST_DATA === 'D:/dev-data', calls.forkOptions?.env?.AGENT_HOST_DATA);
+    const { calls } = await start({ env: { PLEIAD_DATA: 'D:/dev-data' } });
+    t.ok('開発版: PLEIAD_DATA を渡せばその場所を使う', calls.appName === 'Pleiad Dev' && calls.forkOptions?.env?.PLEIAD_DATA === 'D:/dev-data', calls.forkOptions?.env?.PLEIAD_DATA);
   }
   {
-    const { calls, utility } = await start({ env: { AGENT_HOST_HANDOVER: 'off' }, packaged: true });
-    t.ok('パッケージ版: アプリの名前とデータ置き場は変えない', calls.appName === undefined && calls.forkOptions?.env?.AGENT_HOST_DATA === undefined, `${calls.appName} ${calls.forkOptions?.env?.AGENT_HOST_DATA}`);
-    t.ok('off のパッケージ版: 出力は userData の logs/server.log', calls.forks === 1 && calls.forkOptions?.env?.AGENT_HOST_SERVER_LOG === path.join('test-user', 'logs', 'server.log'));
+    const { calls, utility } = await start({ env: { PLEIAD_HANDOVER: 'off' }, packaged: true });
+    t.ok('パッケージ版: アプリの名前とデータ置き場は変えない', calls.appName === undefined && calls.forkOptions?.env?.PLEIAD_DATA === undefined, `${calls.appName} ${calls.forkOptions?.env?.PLEIAD_DATA}`);
+    t.ok('off のパッケージ版: 出力は userData の logs/server.log', calls.forks === 1 && calls.forkOptions?.env?.PLEIAD_SERVER_LOG === path.join('test-user', 'logs', 'server.log'));
     t.ok('橋が 9 つ message を受けても、worker の message の listener は 1 つ（MaxListenersExceededWarning を出さない。desktop/worker-messages.cjs）', utility.listenerCount('message') === 1 && calls.secretBridge !== utility);
     const seen = [];
     calls.secretBridge.on('message', message => seen.push(message.type));
@@ -258,8 +259,8 @@ export default async function (t) {
     t.ok('橋に渡すのは worker の包み: message は届き、postMessage は worker へ', seen.join() === 'probe' && calls.messages.some(m => m.type === 'probe-out'));
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_SERVER_LOG: 'D:/x/mine.log' } });
-    t.ok('AGENT_HOST_SERVER_LOG があればそれを使う', calls.forkOptions?.env?.AGENT_HOST_SERVER_LOG === 'D:/x/mine.log');
+    const { calls } = await start({ env: { PLEIAD_SERVER_LOG: 'D:/x/mine.log' } });
+    t.ok('PLEIAD_SERVER_LOG があればそれを使う', calls.forkOptions?.env?.PLEIAD_SERVER_LOG === 'D:/x/mine.log');
   }
   {
     const { calls, link } = await start({ env: {}, packaged: true });
@@ -269,19 +270,19 @@ export default async function (t) {
     t.ok('サーバーへ付け直した後も Chrome ピルの引き継ぎ状態を取り直す', calls.messages.filter(message => message.type === 'chrome-pill-snapshot').length === snapshots + 1);
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: '  ' }, packaged: true });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: '  ' }, packaged: true });
     t.ok('パッケージ版で空の値も「無い」と同じ（on）', calls.forks === 0 && calls.chosen !== null);
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'false' }, packaged: true });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'false' }, packaged: true });
     t.ok('パッケージ版で on でも空でもない値（false など）は off と同じ: utilityProcess に落とし、chooseServer は呼ばない', calls.forks === 1 && calls.chosen === null);
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'off' }, packaged: true });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'off' }, packaged: true });
     t.ok('off を明示すると、パッケージ版でも utilityProcess（今の流れ。戻し道）', calls.forks === 1 && calls.chosen === null);
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'off' }, packaged: true });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'off' }, packaged: true });
     calls.screen.emit('display-added'); calls.screen.emit('display-removed'); calls.screen.emit('display-metrics-changed');
     t.ok('画面の構成が変わったら（display-added・display-removed・display-metrics-changed）、隠しているエージェントの Chrome の窓を置き直す（chromeOs.reconceal）', calls.reconceals === 3, String(calls.reconceals));
     // ピルはモニターの上端より上に出さない（最大化した窓の上端は見えない枠の分だけ画面の外）。その判定に electron の screen が要る
@@ -289,7 +290,7 @@ export default async function (t) {
   }
   {
     // 画面の外に隠したエージェントの窓は、Pleiad が終わると誰にも戻せない。終了の道で片付ける（閉じる。閉じられなければ戻す）
-    const { app, calls } = await start({ env: { AGENT_HOST_HANDOVER: 'off' }, packaged: true });
+    const { app, calls } = await start({ env: { PLEIAD_HANDOVER: 'off' }, packaged: true });
     t.ok('前提: 起動しただけでは片付けない', calls.closeAlls === undefined);
     app.emit('will-quit');
     t.ok('will-quit で、隠しているエージェントの Chrome の窓を片付ける（chromeOs.closeAllAgents）', calls.closeAlls === 1, String(calls.closeAlls));
@@ -301,27 +302,27 @@ export default async function (t) {
     t.ok('片付けが投げても、終了を妨げない（ログに残す）', threw === null && calls.closeAlls === 4 && calls.logs.some(line => line.includes('closeAllAgents failed')), String(threw?.message));
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: false });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: false });
     t.ok('on でもパッケージ版でなく、確認用の resources の指定も無ければ utilityProcess のまま（理由を記録する）', calls.forks === 1 && calls.chosen === null && calls.logs.some(line => /needs a packaged app/.test(line)));
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, choice: 'none' });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, choice: 'none' });
     t.ok('on のパッケージ版でも、chooseServer が null（Job が許さない・実行場所を組めない）なら utilityProcess に落ちる', calls.chosen !== null && calls.forks === 1 && calls.loads[0].includes('utility-token'));
   }
   {
 
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true });
     t.ok('on のパッケージ版: パイプの包みを worker にし、utilityProcess は起こさない', calls.forks === 0 && calls.connects === 1 && link.listenerCount('message') === 1 && (calls.secretBridge.postMessage({ type: 'via-hub' }), calls.messages.at(-1)?.type === 'via-hub'));
     t.ok('on: 付け直した ready のトークン・ポートで窓を読み込み、ポートを覚える', calls.loads[0] === 'http://127.0.0.1:7611/?token=attached-token' && calls.remembered === 7611);
     t.ok('on: chooseServer に配布物の resources・実行ファイル・版・保存したポート・cwd を渡す', calls.chosen.resourcesPath === 'C:\\inst\\resources' && calls.chosen.execPath === 'C:\\inst\\Ply.exe' && calls.chosen.appVersion === '1.2.3' && calls.chosen.port === 7499 && calls.chosen.cwd === 'test-home' && calls.chosen.dataDir === 'D:\\data');
   }
   {
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'ON', AGENT_HOST_RUNTIME_RESOURCES: 'D:\\pack\\resources' }, packaged: false });
-    t.ok('確認用: AGENT_HOST_RUNTIME_RESOURCES があればパッケージ版でなくても使え、その resources から組む（大文字の ON も on）', calls.chosen?.resourcesPath === 'D:\\pack\\resources' && calls.forks === 0);
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'ON', PLEIAD_RUNTIME_RESOURCES: 'D:\\pack\\resources' }, packaged: false });
+    t.ok('確認用: PLEIAD_RUNTIME_RESOURCES があればパッケージ版でなくても使え、その resources から組む（大文字の ON も on）', calls.chosen?.resourcesPath === 'D:\\pack\\resources' && calls.forks === 0);
   }
   {
     const error = Object.assign(new Error('x'), { code: 'timeout' });
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, connectError: error });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, connectError: error });
     t.ok('起動の失敗: 文は describeBootError で作り、起動の失敗のダイアログを出す', calls.dialogs.length === 1 && calls.dialogs[0][0].title === 'boot.failedTitle' && calls.dialogs[0][0].message === 'described:timeout:server.startTimeout', JSON.stringify(calls.dialogs[0]));
     t.ok('起動の失敗: パイプのサーバーは shutdown（kill）せず、つながりだけ切る（居続けるのは孤児の見張りが終わらせる）', calls.left === 'boot-failed' && calls.killed === false);
     t.ok('起動の失敗: ダイアログは「やり直す」「終了」を出し、選ぶまで終わらない',
@@ -329,19 +330,19 @@ export default async function (t) {
   }
   {
     const error = Object.assign(new Error('x'), { code: 'timeout' });
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, connectError: error, dialogResponse: 0 });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, connectError: error, dialogResponse: 0 });
     for (let i = 0; i < 4; i++) await tick();
     t.ok('起動の失敗で「やり直す」: アプリを起こし直してから終わる（パイプのサーバーは止めない）', calls.relaunches.length === 1 && calls.quits === 1 && calls.left === 'boot-failed' && calls.killed === false);
   }
   {
     const error = Object.assign(new Error('x'), { code: 'timeout' });
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, connectError: error, dialogResponse: 1 });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, connectError: error, dialogResponse: 1 });
     for (let i = 0; i < 4; i++) await tick();
     t.ok('起動の失敗で「終了」: 起こし直さずに終わる', calls.relaunches.length === 0 && calls.quits === 1);
   }
   {
     const error = Object.assign(new Error('stopped waiting'), { code: 'cancelled' });
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, connectError: error });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, connectError: error });
     t.ok('「まだ起動中」で待つのをやめた（cancelled）: 失敗のダイアログを出さずに終わり、パイプのサーバーは止めない',
       calls.dialogs.length === 0 && calls.quits === 1 && calls.relaunches.length === 0 && calls.left === 'boot-failed' && calls.killed === false);
   }
@@ -350,7 +351,7 @@ export default async function (t) {
   {
     const aborted = () => Object.assign(new Error("ERR_ABORTED (-3) loading 'http://127.0.0.1/'"), { code: 'ERR_ABORTED', errno: -3 });
     let rejectFirst = null;
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, onLoadURL: (_url, c) => {
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, onLoadURL: (_url, c) => {
       if (c.loads.length === 1) {
         // 読み込みの途中で renderer が落ちる。Electron は次の loadURL が始まった時点で、前の loadURL を ERR_ABORTED で reject する
         queueMicrotask(() => c.window.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 }));
@@ -366,7 +367,7 @@ export default async function (t) {
   {
     // ページの確定後に落ちると、Electron 44 は render-process-gone より先に最初の loadURL を ERR_FAILED（-2）で reject する（実測）
     const failed = Object.assign(new Error("ERR_FAILED (-2) loading 'http://127.0.0.1/'"), { code: 'ERR_FAILED', errno: -2 });
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, onLoadURL: (_url, c) => {
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, onLoadURL: (_url, c) => {
       if (c.loads.length === 1) {
         setTimeout(() => c.window.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 }), 15);
         return Promise.reject(failed);
@@ -381,7 +382,7 @@ export default async function (t) {
   }
   {
     const failed = Object.assign(new Error('ERR_FAILED (-2)'), { code: 'ERR_FAILED', errno: -2 });
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, onLoadURL: () => Promise.reject(failed) });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, onLoadURL: () => Promise.reject(failed) });
     const before = calls.dialogs.length;
     await new Promise(resolve => setTimeout(resolve, 1_100));
     for (let i = 0; i < 4; i++) await tick();
@@ -391,14 +392,14 @@ export default async function (t) {
   }
   {
     const refused = Object.assign(new Error('ERR_CONNECTION_REFUSED (-102)'), { code: 'ERR_CONNECTION_REFUSED', errno: -102 });
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, onLoadURL: () => Promise.reject(refused) });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, onLoadURL: () => Promise.reject(refused) });
     t.ok('最初の loadURL のほかの失敗（つながらない）は、今までどおり起動の失敗のダイアログを出して終わる',
       calls.dialogs.length === 1 && calls.dialogs[0].at(-1).title === 'boot.failedTitle' && calls.left === 'boot-failed' && calls.shown === undefined,
       JSON.stringify(calls.dialogs.map(d => d.at(-1))));
   }
   {
     const aborted = Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
-    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, onLoadURL: () => Promise.reject(aborted) });
+    const { calls } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, onLoadURL: () => Promise.reject(aborted) });
     t.ok('復帰が読み直していないのに中断（ERR_ABORTED）で終わった最初の loadURL も、起動の失敗にする',
       calls.dialogs.length === 1 && calls.dialogs[0].at(-1).title === 'boot.failedTitle' && calls.shown === undefined,
       JSON.stringify(calls.dialogs.map(d => d.at(-1))));
@@ -410,14 +411,14 @@ export default async function (t) {
     t.ok('off の経路: サーバーの終了は今のとおり「サーバーが終了しました」', calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.exited');
   }
   {
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true });
     link.exitReason = 'replaced';
     link.emit('exit', 0);
     await tick();
     t.ok('パイプの経路: 別の main が付け直した（bye replaced）なら、ダイアログを出さずに静かに終わる', calls.dialogs.length === 0 && calls.quits === 1 && calls.reattaches === 0);
   }
   {
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true });
     link.emit('exit', 1);
     await tick();
     t.ok('パイプの経路: つながりだけが切れた（サーバーは居る）なら付け直し、ダイアログを出さない', calls.reattaches === 1 && calls.dialogs.length === 0 && calls.quits === 0);
@@ -426,7 +427,7 @@ export default async function (t) {
     t.ok('パイプの経路: 付け直した後の次の切断も見張っている', calls.reattaches === 2 && calls.dialogs.length === 0);
   }
   {
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: false });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: false });
     link.emit('exit', 1);
     await tick();
     t.ok('パイプの経路: サーバーが居なくて起こし直しにも失敗したら、致命的なダイアログ（起こし直せなかった文）', calls.reattaches === 1 && calls.restarts === 1 && calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.restartFailed' && calls.quits === 0);
@@ -434,7 +435,7 @@ export default async function (t) {
   {
     // 落ちた（付け直せない）→ 同じ版・トークン・ポートで起こし直す（2e）。窓は 1 回だけ読み直し、次の落ちも見張る
     const next = { type: 'ready', port: 7611, token: 'attached-token', locale: 'ja' };
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: false, restart: { ok: true, ready: next } });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: false, restart: { ok: true, ready: next } });
     t.ok('起こし直し: 起こす部品に、最後の ready・実行場所の置き場・データ置き場・resources を渡す', calls.restarterOptions.getReady().token === 'attached-token' && calls.restarterOptions.link === link && calls.restarterOptions.dataDir === 'D:\\data' && calls.restarterOptions.resourcesPath === 'C:\\inst\\resources');
     const loads = calls.loads.length;
     link.emit('exit', 1);
@@ -448,20 +449,20 @@ export default async function (t) {
   {
     // 起こし直したサーバーの port が変わったとき（同じポートが取れなかった）は origin を替えて読み直す
     const next = { type: 'ready', port: 7777, token: 'attached-token' };
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, restart: { ok: true, ready: next } });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, restart: { ok: true, ready: next } });
     link.emit('exit', 1);
     await tick();
     t.ok('起こし直し: ポートが変わったら新しい origin で読み直し、信頼する origin も替える', calls.loads.at(-1) === 'http://127.0.0.1:7777/?token=attached-token' && calls.trusted === 'http://127.0.0.1:7777' && calls.remembered === 7777);
   }
   {
     // サーバーが起こし直されたとき、最後の ready は新しいサーバーのもの（次に落ちたとき、その版・トークンで起こす）
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, restart: { ok: true, ready: { type: 'ready', port: 7611, token: 'attached-token' } } });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, restart: { ok: true, ready: { type: 'ready', port: 7611, token: 'attached-token' } } });
     link.emit('message', { type: 'ready', port: 7611, token: 'attached-token', runtimeKey: 'v2' });
     t.ok('起こし直し: つながり直すたびに届く ready を、次の起こし直しの材料として持つ', calls.restarterOptions.getReady().runtimeKey === 'v2');
   }
   {
     // 続けて落ちる（起こす部品が loop で断る）なら起こし直しをやめてダイアログ
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, restart: { ok: false, reason: 'loop' } });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, restart: { ok: false, reason: 'loop' } });
     link.emit('exit', 1);
     await tick();
     t.ok('起こし直し: 短い間に続けて落ちて起こし直しを断られたら、窓を読み直さずダイアログ', calls.loads.length === 1 && calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.restartFailed');
@@ -470,7 +471,7 @@ export default async function (t) {
     // 起こし直している間に利用者が終了した: 起こしたサーバーに shutdown を送って終わらせ、窓は読み直さない
     let finish;
     const next = { type: 'ready', port: 7611, token: 'attached-token' };
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, restart: () => new Promise(resolve => { finish = () => resolve({ ok: true, ready: next }); }) });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, restart: () => new Promise(resolve => { finish = () => resolve({ ok: true, ready: next }); }) });
     const loads = calls.loads.length;
     link.emit('exit', 1);
     await tick();
@@ -483,14 +484,14 @@ export default async function (t) {
   }
   {
     // サーバー自身が終わるところ（bye closing）・切り替え中・off は起こし直さない
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true });
     link.exitReason = 'closing';
     link.emit('exit', 0);
     await tick();
     t.ok('起こし直さない: サーバーが終わるところ（bye closing）', calls.restarts === 0 && calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.exited');
   }
   {
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, restart: { ok: true, ready: { type: 'ready', port: 7611, token: 't' } } });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, restart: { ok: true, ready: { type: 'ready', port: 7611, token: 't' } } });
     calls.switches[0].replacing = true;
     link.emit('exit', 0);
     await tick();
@@ -504,7 +505,7 @@ export default async function (t) {
   }
   {
     // 更新中の通常 shutdown 後の切断は、旧サーバーの再起動を試みない
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, hangInstall: true, restart: { ok: true, ready: { type: 'ready', port: 7611, token: 'attached-token' } } });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, hangInstall: true, restart: { ok: true, ready: { type: 'ready', port: 7611, token: 'attached-token' } } });
     link.exitOnShutdown = true;
     void calls.updates.install().catch(() => {});
     await tick();
@@ -514,7 +515,7 @@ export default async function (t) {
   }
   {
     // 更新で離れるときは、隠したエージェントの Chrome の窓を閉じない（新しい main が印から引き継ぐ）
-    const { app, calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, hangInstall: true });
+    const { app, calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, hangInstall: true });
     link.exitOnShutdown = true;
     void calls.updates.install().catch(() => {});
     await tick();
@@ -524,14 +525,14 @@ export default async function (t) {
   }
 
   {
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true });
     link.exitReason = 'closing';
     link.emit('exit', 0);
     await tick();
     t.ok('パイプの経路: サーバーが終わるところ（bye closing）は付け直さず「サーバーが終了しました」', calls.reattaches === 0 && calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.exited');
   }
   {
-    const { calls, link, app } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: true });
+    const { calls, link, app } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true });
     app.exit(0);
     link.emit('exit', 0);
     await tick();
@@ -540,7 +541,7 @@ export default async function (t) {
 
   // ---- 更新の流れ（1-6）
   {
-    const { calls, link, app } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true });
+    const { calls, link, app } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true });
     const mismatch = await calls.lifecycle.lock('lease').then(() => '', error => error.message);
     t.ok('本体とサーバーの版が違う間は、ロックを頼む前に版の違いを伝える', mismatch === 'lifecycle.serverVersionPending' &&
       !calls.messages.some(message => message.type === 'update-lock'));
@@ -559,7 +560,7 @@ export default async function (t) {
     await stop;
   }
   {
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true });
     link.exitOnShutdown = true;
     const id = '00000000-0000-0000-0000-000000000042';
     await calls.lifecycle.stop('restart', id);
@@ -568,7 +569,7 @@ export default async function (t) {
       calls.relaunches[0].args.includes(`--lifecycle-restart=${id}`) && calls.quits === 1 && !calls.killed);
   }
   {
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true });
     link.exitOnShutdown = true;
     calls.messages.length = 0;
     link.exitOnShutdown = true;
@@ -582,7 +583,7 @@ export default async function (t) {
   }
   {
     // installer の起動に失敗したら、通常起動で旧サーバーを戻す
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: true, quitFails: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true, quitFails: true });
     link.exitOnShutdown = true;
     calls.messages.length = 0;
     const failed = await calls.updates.install().then(() => false, () => true);
@@ -601,7 +602,7 @@ export default async function (t) {
     t.ok('off: 切り替えは始めない', calls.switches.length === 0);
   }
   {
-    const { calls, link } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, reattach: true });
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true });
     const control = calls.switches[0];
     t.ok('on: 付け直した後に切り替えを始め、S1 の ready・resources・main の部品を渡す', calls.switches.length === 1 && control.options.ready.token === 'attached-token' && control.options.resourcesPath === 'C:\\inst\\resources'
       && typeof control.options.reload === 'function' && !('abortAll' in control.options) && !('runningWork' in control.options));

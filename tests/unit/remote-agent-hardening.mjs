@@ -102,7 +102,7 @@ export default async function (t) {
     await sleep(5);
     const answered = [];
     port.relayOpen({ deviceId: 'dev-chrome-wait', taskId: 'task-cw', requesterSessionId: 's1',
-      payload: { kind: 'tool', toolName: 'ply_browser', input: {}, title: null, childTitle: '子', canAlways: false, chromeWait: { reason: 'connect' } },
+      payload: { kind: 'tool', toolName: 'pleiad_browser', input: {}, title: null, childTitle: '子', canAlways: false, chromeWait: { reason: 'connect' } },
       answer: ({ allow }) => { answered.push(allow); return allow === true ? 'HANDOFF_ONLY' : true; } });
     const relay = s.out.find(m => m.t === 'relay')?.relay;
     t.ok('Chrome の操作待ちの印（chromeWait）が、端末へ中継する便りにそのまま載る', relay?.chromeWait?.reason === 'connect', JSON.stringify(relay));
@@ -122,7 +122,7 @@ export default async function (t) {
     const { port, s } = mk({ allowed: () => true, invoke: async () => ({}) }, 'dev-chrome-update');
     await sleep(5);
     const entry = port.relayOpen({ deviceId: 'dev-chrome-update', taskId: 'task-cu', requesterSessionId: 's1',
-      payload: { kind: 'tool', toolName: 'ply_browser', input: {}, title: null, childTitle: '子', canAlways: false, chromeWait: { reason: 'connect', state: 'setup' } },
+      payload: { kind: 'tool', toolName: 'pleiad_browser', input: {}, title: null, childTitle: '子', canAlways: false, chromeWait: { reason: 'connect', state: 'setup' } },
       answer: () => true });
     const relay = s.out.find(m => m.t === 'relay')?.relay;
     entry.update({ reason: 'connect', state: 'permission', dialog: true });
@@ -140,7 +140,7 @@ export default async function (t) {
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ confirmAgentSites: true, agentSitePermissions: [] }));
   const relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {} });
   const relayPort = (await relay.listen(0, '127.0.0.1')).port;
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   const cmd = (command, args = {}) => within(c.cmd(command, args), 15_000, `コマンド ${command}`);
   const devices = [], agents = [];
@@ -180,7 +180,7 @@ export default async function (t) {
 
     // ---- 取り消し・すべて止めるが、子の子孫まで止める
     const req = requesterOf('conv-G', { title: '孫を作らせる' });
-    const grandPrompt = ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: '孫' });
+    const grandPrompt = ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: '孫' });
     const d1 = await a.call('delegate', { kind: 'mechanical', backend: 'fake', task: grandPrompt, title: '子' }, req);
     const childTask = d1.result.task.taskId;
     const child = await until(async () => (await hostRows()).find(r => r.taskId === childTask && r.sessionId), 30_000, '子の行');

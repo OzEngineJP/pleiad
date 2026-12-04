@@ -32,7 +32,7 @@ export default async function (t) {
   }
   await fs.writeFile(indexFile, JSON.stringify(saved));
   await fs.writeFile(sessionFile, JSON.stringify(sessions));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   const search = (args) => c.cmd('invoke', { op: 'sessions.search', args });
   const settled = async (args) => {

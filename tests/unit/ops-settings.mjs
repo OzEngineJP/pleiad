@@ -269,7 +269,7 @@ export default async function (t) {
   }
   {
     // 全体の構成（常に guarded）: 値が無効なら聞かない。変わらないなら聞かない
-    // plyInstructions の変更後の一覧は host（core/ply-instructions.mjs の changePlyInstructions）が出す。ここでは呼び出しごとに差し替える
+    // plyInstructions の変更後の一覧は host（core/pleiad-instructions.mjs の changePlyInstructions）が出す。ここでは呼び出しごとに差し替える
     const f = fake();
     let next = () => { throw new Error('no such instruction'); };
     f.deps.host.changePlyInstructions = (action) => next(action);

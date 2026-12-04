@@ -1,5 +1,5 @@
 // 委譲の候補に互換の接続先をサーバー越しに確かめる。codex の身代わり（tests/lib/fake-codex.mjs）と偽の互換 API（tests/lib/fake-compat-api.mjs）だけと話す。LLM は呼ばない。
-//   ply_usage の endpoints（inTiers・held・キーを出さない）→ ply_delegate の endpoint（id・名前）で子が接続先で走り、routing.target に接続先の名前 →
+//   pleiad_usage の endpoints（inTiers・held・キーを出さない）→ pleiad_delegate の endpoint（id・名前）で子が接続先で走り、routing.target に接続先の名前 →
 //   断る（登録に無い・2 つに当たる・別のエージェント・account と一緒・host と一緒・確認に失敗）→ 段の候補 codex@ep-…:model を自動の選択が上から順に選ぶ
 //   （使用量は読めないので後回しにしない）→ 確認に失敗・直近の 429 の候補だけ飛ばす → 同じエージェントの委譲は親の接続先を継ぐ →
 //   人のやり直しで互換の候補を選べる → 接続先を消すと段から候補が外れる
@@ -27,8 +27,8 @@ export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-deleg-compat-'));
   const log = path.join(scratch, 'fake-codex.log');
   const api = await startFakeCompatApi({ keys: [KEY], auth: 'bearer', models: [MODEL, 'fake-small'] });
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake,codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: log } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake,codex',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: log } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const entries = async () => (await fs.readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const turns = async () => (await entries()).filter((e) => e.method === 'turn/start' && !e.ephemeral);
@@ -37,7 +37,7 @@ export default async function (t) {
   const task = async (taskId) => (await c.cmd('agentTasks')).find((r) => r.taskId === taskId);
   const row = async (sessionId) => (await c.cmd('listSessions')).find((s) => s.id === sessionId);
   let parent = null;
-  // 依頼元（fake）の会話から ply_agents のツールを 1 回呼び、戻り（エラーなら { error }）を読む
+  // 依頼元（fake）の会話から pleiad_agents のツールを 1 回呼び、戻り（エラーなら { error }）を読む
   const call = async (tool, args, sessionId = parent, prefix = 'ply:') => {
     const from = c.mark();
     const text = prefix === 'ply:' ? prompt(tool, args) : `${prefix}${JSON.stringify({ name: tool, arguments: args })}`;
@@ -87,33 +87,33 @@ export default async function (t) {
     t.ok('互換の候補にも強さの段（接続先の段 low / medium / high）', stA?.effort?.levels?.join() === 'low,medium,high', JSON.stringify(stA?.effort));
     t.ok('委譲の設定の状態に接続先の一覧（キーを持たない・state 付き）', state.endpoints?.codex?.some((e) => e.id === A && e.state === 'ready' && !('keyRef' in e)) && !JSON.stringify(state).includes(KEY), JSON.stringify(state.endpoints?.codex?.map((e) => [e.id, e.state])));
 
-    // ---- ply_usage の endpoints
-    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_usage', { backend: 'codex' }) });
+    // ---- pleiad_usage の endpoints
+    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_usage', { backend: 'codex' }) });
     parent = first.sessionId;
     const usageText = first.events.find((e) => e.type === 'tool.result').text;
     const eps = JSON.parse(usageText).backends[0].endpoints ?? [];
     const uA = eps.find((e) => e.id === A);
-    t.ok('ply_usage のエージェントの行に endpoints（id・name・models・ready・inTiers）', uA?.name === '偽の互換 A' && uA.models[0] === MODEL && uA.ready === true && uA.inTiers === true
+    t.ok('pleiad_usage のエージェントの行に endpoints（id・name・models・ready・inTiers）', uA?.name === '偽の互換 A' && uA.models[0] === MODEL && uA.ready === true && uA.inTiers === true
       && eps.find((e) => e.id === B)?.inTiers === false, JSON.stringify(eps));
-    t.ok('ply_usage にキーを出さない', !usageText.includes(KEY));
+    t.ok('pleiad_usage にキーを出さない', !usageText.includes(KEY));
 
     // ---- 断る。断ったら何も作らない
     const count = (await c.cmd('agentTasks')).length;
-    const unknown = await call('ply_delegate', { kind: 'mechanical', endpoint: 'nope', task: 'x' });
+    const unknown = await call('pleiad_delegate', { kind: 'mechanical', endpoint: 'nope', task: 'x' });
     t.ok('登録に無い接続先は endpoint_unknown', String(unknown.error ?? '').includes('endpoint_unknown'), unknown.error);
-    const ambiguous = await call('ply_delegate', { kind: 'mechanical', endpoint: '重なる名前', task: 'x' });
+    const ambiguous = await call('pleiad_delegate', { kind: 'mechanical', endpoint: '重なる名前', task: 'x' });
     t.ok('名前が 2 つ以上に当たると endpoint_ambiguous（id を求める）', String(ambiguous.error ?? '').includes('endpoint_ambiguous') && ambiguous.error.includes('2'), ambiguous.error);
-    const other = await call('ply_delegate', { kind: 'mechanical', backend: 'fake', endpoint: A, task: 'x' });
+    const other = await call('pleiad_delegate', { kind: 'mechanical', backend: 'fake', endpoint: A, task: 'x' });
     t.ok('別のエージェントの接続先は endpoint_other_agent', String(other.error ?? '').includes('endpoint_other_agent') && other.error.includes('codex'), other.error);
-    const withAccount = await call('ply_delegate', { kind: 'mechanical', backend: 'codex', endpoint: A, account: 'login', task: 'x' });
+    const withAccount = await call('pleiad_delegate', { kind: 'mechanical', backend: 'codex', endpoint: A, account: 'login', task: 'x' });
     t.ok('account と一緒に書くと断る', /endpoint と account/.test(withAccount.error ?? ''), withAccount.error);
-    const remote = await call('ply_delegate', { kind: 'mechanical', endpoint: A, host: 'somewhere', task: 'x' });
+    const remote = await call('pleiad_delegate', { kind: 'mechanical', endpoint: A, host: 'somewhere', task: 'x' });
     t.ok('host と一緒には使えない', /ホストに任せるとき/.test(remote.error ?? ''), remote.error);
     t.ok('断った委譲はタスクを作らない', (await c.cmd('agentTasks')).length === count);
 
     // ---- 名指し（名前で）: 子はその接続先で走り、routing.target に接続先の名前
     let before = (await turns()).length;
-    const named = await call('ply_delegate', { kind: 'mechanical', endpoint: '偽の互換 a', task: 'hello-named' });
+    const named = await call('pleiad_delegate', { kind: 'mechanical', endpoint: '偽の互換 a', task: 'hello-named' });
     t.ok('名前（大文字小文字は問わない）で名指しでき、backend は接続先のエージェント', !named.error && named.taskId, JSON.stringify(named).slice(0, 400));
     let done = await settle(named.taskId);
     let turn = await childTurn(named.sessionId, before);
@@ -123,14 +123,14 @@ export default async function (t) {
 
     // ---- 自動の選択: 段の先頭の互換の候補を選ぶ（使用量は読めないが後回しにしない）
     before = (await turns()).length;
-    const auto = await call('ply_delegate', { kind: 'trivial', task: 'hello-auto' });
+    const auto = await call('pleiad_delegate', { kind: 'trivial', task: 'hello-auto' });
     t.ok('自動の選択は段の上から順に互換の候補を選ぶ', !auto.error && auto.routing?.tier === 't1' && auto.routing.target?.endpoint === A && auto.routing.target.endpointLabel === '偽の互換 A', JSON.stringify(auto.routing ?? auto).slice(0, 500));
     done = await settle(auto.taskId);
     turn = await childTurn(auto.sessionId, before);
     t.ok('自動で選んだ互換の候補の子も、その接続先で走る', done.status === 'completed' && onEndpoint(turn), shown(turn));
 
     // ---- 人のやり直しで互換の候補を選ぶ
-    const plain = await call('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:PLAIN' });
+    const plain = await call('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:PLAIN' });
     await settle(plain.taskId);
     before = (await turns()).length;
     const retried = await c.cmd('retryAgentTask', { taskId: plain.taskId, candidate: candA, approved: true });
@@ -144,7 +144,7 @@ export default async function (t) {
     await c.cmd('setTurnSettings', { sessionId: compatSession, endpoint: A });
     await c.runTurn({ sessionId: compatSession, prompt: 'hello compat parent' });
     before = (await turns()).length;
-    const inherited = await call('ply_delegate', { kind: 'mechanical', backend: 'codex', task: 'hello-inherit' }, compatSession, 'agents:');
+    const inherited = await call('pleiad_delegate', { kind: 'mechanical', backend: 'codex', task: 'hello-inherit' }, compatSession, 'agents:');
     t.ok('互換の会話（codex）から委譲できる', !inherited.error && inherited.taskId, JSON.stringify(inherited).slice(0, 400));
     done = await settle(inherited.taskId, compatSession);
     turn = await childTurn(inherited.sessionId, before);
@@ -156,11 +156,11 @@ export default async function (t) {
     t.ok('互換の会話が上限で止まる', limited.outcome === 'limited', limited.outcome);
     const held = (await c.cmd('delegationRouting')).candidates.find((x) => x.candidate === candA);
     t.ok('429 の後、互換の候補は使えない（recently_limited）', held?.usable === false && held.reason === 'recently_limited', JSON.stringify(held));
-    const usage429 = JSON.parse((await c.runTurn({ sessionId: parent, prompt: prompt('ply_usage', { backend: 'codex' }) })).events.find((e) => e.type === 'tool.result').text);
+    const usage429 = JSON.parse((await c.runTurn({ sessionId: parent, prompt: prompt('pleiad_usage', { backend: 'codex' }) })).events.find((e) => e.type === 'tool.result').text);
     const heldA = usage429.backends[0].endpoints.find((e) => e.id === A);
-    t.ok('ply_usage の接続先の行に held（公式の held には混ぜない）', heldA?.held?.length === 1 && heldA.held[0].reason === 'recently_limited'
+    t.ok('pleiad_usage の接続先の行に held（公式の held には混ぜない）', heldA?.held?.length === 1 && heldA.held[0].reason === 'recently_limited'
       && !(usage429.backends[0].held ?? []).some((h) => String(h.account ?? '').startsWith('endpoint:')), JSON.stringify({ heldA, held: usage429.backends[0].held }));
-    const skipped = await call('ply_delegate', { kind: 'trivial', task: 'echo:SKIP429' });
+    const skipped = await call('pleiad_delegate', { kind: 'trivial', task: 'echo:SKIP429' });
     t.ok('自動の選択は 429 の互換の候補を飛ばして次の候補へ', !skipped.error && !skipped.routing?.target?.endpoint && skipped.routing.skipped?.some((s) => s.candidate === candA && s.reason === 'recently_limited'),
       JSON.stringify(skipped.routing ?? skipped).slice(0, 500));
     await settle(skipped.taskId);
@@ -174,9 +174,9 @@ export default async function (t) {
     t.ok('確認し直すと失敗を返す', recheck.ok === false);
     const failedState = (await c.cmd('delegationRouting')).candidates.find((x) => x.candidate === candA);
     t.ok('確認に失敗した候補は使えない（unavailable・check_failed）', failedState?.usable === false && failedState.detail === 'check_failed', JSON.stringify(failedState));
-    const failedNamed = await call('ply_delegate', { kind: 'mechanical', endpoint: A, task: 'x' });
+    const failedNamed = await call('pleiad_delegate', { kind: 'mechanical', endpoint: A, task: 'x' });
     t.ok('名指しは endpoint_check_failed で断る（公式に黙って替えない）', String(failedNamed.error ?? '').includes('endpoint_check_failed'), failedNamed.error);
-    const failedAuto = await call('ply_delegate', { kind: 'trivial', task: 'echo:SKIPFAIL' });
+    const failedAuto = await call('pleiad_delegate', { kind: 'trivial', task: 'echo:SKIPFAIL' });
     t.ok('自動の選択は確認に失敗した候補を飛ばす', !failedAuto.error && !failedAuto.routing?.target?.endpoint && failedAuto.routing.skipped?.some((s) => s.candidate === candA && s.detail === 'check_failed'), JSON.stringify(failedAuto.routing ?? failedAuto).slice(0, 500));
     await settle(failedAuto.taskId);
     api.set({ keys: [KEY] });

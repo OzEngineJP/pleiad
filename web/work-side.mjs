@@ -26,7 +26,7 @@ export const LIST = 320;         // 開いた一覧の列の幅
 export const CONV_MIN = 360;     // 会話の列の最小の幅（これを割らないよう右の欄が縮む）
 export const AUTO_MIN = 761;     // 右の欄を開いたとき一覧を自動で畳む幅（メインの脇と同じ範囲）
 export const AUTO_MAX = 1150;
-export const SIDE_STORE = 'agent-host-work-list';
+export const SIDE_STORE = 'pleiad-work-list';
 export const PANE_MAX = 520;
 
 export const autoRange = vw => vw >= AUTO_MIN && vw <= AUTO_MAX;

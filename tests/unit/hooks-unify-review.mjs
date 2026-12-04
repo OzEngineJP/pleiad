@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlyHooks, parseConfig } from '../../core/ply-hooks.mjs';
+import { createPlyHooks, parseConfig } from '../../core/pleiad-hooks.mjs';
 import { agyHooksFile, codexListProblem, classifyNativeRun, planHooks } from '../../core/hooks-plan.mjs';
 import { prepareHooksTurn, importCandidate, unifyPreview, claudeHookCallbacks, readAgyRuns, rotateAgyRuns, definitionDigest } from '../../core/hooks-unify.mjs';
 import { codexHooksConfig, probeHookHashes } from '../../core/backends/codex.mjs';

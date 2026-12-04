@@ -144,8 +144,8 @@ class RestartController {
       await this.#stop(handle);
       const env = {
         ...options.env,
-        AGENT_HOST_TOKEN: handle.token,
-        AGENT_HOST_PORT: String(handle.port),
+        PLEIAD_TOKEN: handle.token,
+        PLEIAD_PORT: String(handle.port),
       };
       this.restartingEntry = entry;
       let next;

@@ -38,7 +38,7 @@ export default async function(t) {
   });
   const states = (manager, id) => manager.instructions(id).instructions.map(x => `${x.text}:${x.state}`).join();
   const start = async (manager, task) => {
-    const job = await manager.call('p', 'ply_delegate', { backend: 'fake', task });
+    const job = await manager.call('p', 'pleiad_delegate', { backend: 'fake', task });
     await until(() => manager.get(job.taskId).status === 'running' && hands.has(job.taskId));
     return job.taskId;
   };
@@ -49,7 +49,7 @@ export default async function(t) {
     const id = await start(a, 'work');
     const other = await start(a, 'other');   // 付け直さないタスク
     t.ok('委譲の子が並行して実行中でも、結果通知の確定を待つ必要はない', a.busy && !a.settling);
-    await a.call('p', 'ply_task_send', { taskId: id, message: 'extra' });
+    await a.call('p', 'pleiad_task_send', { taskId: id, message: 'extra' });
     const extra = a.instructions(id).instructions[0];
     t.ok('旧サーバー: 途中送信で渡した追加指示は、渡った合図まで sending', extra.state === 'sending', extra.state);
     await a.close();
@@ -80,7 +80,7 @@ export default async function(t) {
     // ---- 合図なしで子のターンが終わる: claim は待機へ戻り、次のターンで 1 回
     a = await open({});
     const id3 = await start(a, 'work3');
-    await a.call('p', 'ply_task_send', { taskId: id3, message: 'extra3' });
+    await a.call('p', 'pleiad_task_send', { taskId: id3, message: 'extra3' });
     const extra3 = a.instructions(id3).instructions[0];
     await a.close();
     a = null;
@@ -96,12 +96,12 @@ export default async function(t) {
     a = await open({ execute: async (task, prompt, signal) => prompt === 'work6'
       ? { outcome: 'ok', text: 'first' }
       : new Promise(resolve => { hands.set(task.taskId, () => {}); signal.addEventListener('abort', () => resolve({ outcome: 'aborted' }), { once: true }); }) });
-    const job6 = await a.call('p', 'ply_delegate', { backend: 'fake', task: 'work6' });
+    const job6 = await a.call('p', 'pleiad_delegate', { backend: 'fake', task: 'work6' });
     const id6 = job6.taskId;
     await until(() => a.get(id6).status === 'completed');
-    await a.call('p', 'ply_task_send', { taskId: id6, message: 'next6' });
+    await a.call('p', 'pleiad_task_send', { taskId: id6, message: 'next6' });
     await until(() => hands.has(id6) && states(a, id6) === 'next6:sending');
-    await a.call('p', 'ply_task_send', { taskId: id6, message: 'steer6' });
+    await a.call('p', 'pleiad_task_send', { taskId: id6, message: 'steer6' });
     const steer6 = a.instructions(id6).instructions[1];
     t.ok('旧サーバー: ターン開始の指示と合図待ちの途中送信が sending で並ぶ', states(a, id6) === 'next6:sending,steer6:sending', states(a, id6));
     await a.close();
@@ -135,7 +135,7 @@ export default async function(t) {
     const orphan = await start(a, 'orphan');
     const failedReplay = await start(a, 'failed replay');
     const quitting = await start(a, 'quit');
-    await a.call('p', 'ply_task_send', { taskId: orphan, message: 'previous' });
+    await a.call('p', 'pleiad_task_send', { taskId: orphan, message: 'previous' });
     await a.close();
     a = null;
     const alive = new Set([orphan, failedReplay, quitting]), unconfirmed = [];
@@ -147,12 +147,12 @@ export default async function(t) {
     t.ok('札から復元できなかった子と再生で失敗した子は共に停止未確認で、止めた一覧に載らない',
       [orphan, failedReplay].every(id => unconfirmed.includes(id) && b.get(id).status === 'stopUnconfirmed' && !b.restored.some(x => x.taskId === id)));
     let refusal;
-    try { await b.call('p', 'ply_task_send', { taskId: orphan, message: 'new work' }); }
+    try { await b.call('p', 'pleiad_task_send', { taskId: orphan, message: 'new work' }); }
     catch (error) { refusal = error; }
     t.ok('生存中は追加指示を受け付けず、前の指示を消さない', refusal?.message && states(b, orphan) === 'previous:sending'
       && readAgentTasks(dir)[orphan].instructions.length === 1 && executed.filter(x => x[0] === orphan).length === 1);
     alive.delete(orphan);
-    await b.call('p', 'ply_task_send', { taskId: orphan, message: 'new work' });
+    await b.call('p', 'pleiad_task_send', { taskId: orphan, message: 'new work' });
     await until(() => b.get(orphan).status === 'completed');
     t.ok('終了の確認後だけ次のターンを開始し、追加指示を 1 回渡す',
       executed.filter(x => x[0] === orphan).map(x => x[1]).join(',') === 'orphan,new work' && b.get(orphan).result === 'new work');

@@ -5,7 +5,7 @@
 // 4. 読むだけの人の窓は書けない（入力欄にならない）が、ほかの人の変更は届く
 // 5. 在席とカーソル: 別の人（書く人・読むだけの人）が開くと、見出しの横に頭文字の丸が出る（自分は出ない）。書く人のカーソル（色の線・名前の札・選択の帯）が
 //    本文の上に出て、読むだけの人のカーソルは出ない。閉じると消える。暗い配色と 360 px の幅も確かめる
-// 動かす条件: ビルドした画面（npm run build:web の web/generated）。PLY_PLUS_LIVE_SHOTS=<dir> を付けると、各段の 2 つの窓を並べた画像と動画を書き出す。
+// 動かす条件: ビルドした画面（npm run build:web の web/generated）。PLEIAD_TEST_PLUS_LIVE_SHOTS=<dir> を付けると、各段の 2 つの窓を並べた画像と動画を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -21,7 +21,7 @@ import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
-const shots = process.env.PLY_PLUS_LIVE_SHOTS;
+const shots = process.env.PLEIAD_TEST_PLUS_LIVE_SHOTS;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-workspace-plus-live-'));
 const block = id();
 const start = '公開の案内: ';
@@ -34,7 +34,7 @@ try {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
-  server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, 'plus') });
   const memo = plus.withStore(store => {
     const page = store.createPage({ title: '共同編集のメモ' });

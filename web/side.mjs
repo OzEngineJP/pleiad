@@ -150,9 +150,9 @@ function pendingLabel(text, queued = false) {
   return label;
 }
 
-const STORE_KEY = "agent-host-side";
+const STORE_KEY = "pleiad-side";
 const UNDO_MS = 12000;       // 「元に戻す」の一行が出ている時間。押さなければ静かに消える
-const RECENT_SEARCH_KEY = "agent-host-side-recent";   // 最近の検索（結果を開いた語だけ。端末ごと）
+const RECENT_SEARCH_KEY = "pleiad-side-recent";   // 最近の検索（結果を開いた語だけ。端末ごと）
 const RECENT_SEARCH_MAX = 5;
 const SEARCH_WAIT_MS = 120;  // 打ってから本文まで探す問い合わせを送るまでの待ち。題・状態・場所の一致はその間に手元で出す
 const PARTIAL_POLL_MS = 1500;   // サーバーが写しを読み込み中（partial）の間、結果を取り直す間隔

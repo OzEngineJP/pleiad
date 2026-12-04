@@ -25,7 +25,7 @@ export default async function(t) {
   records['seed-other'] = seeded('seed-other', 'other-parent', 'other-child', 6_000);
   writeAgentTasks(scratch, records);
 
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: scratch });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const idle = await c.cmd('running');
@@ -43,7 +43,7 @@ export default async function(t) {
     t.ok('tree・taskIds が無ければ今までの形（直の子だけ、結果付き）', direct.length === 300 && direct[0].result === 'r'.repeat(2000));
 
     // 走っている委譲は、短い行（依頼文・振り分けの記録なし）で running に載る
-    const parent = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: 'slow child' }) });
+    const parent = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: 'slow child' }) });
     let row;
     for (let i = 0; i < 300 && !(row = (await c.cmd('running')).tasks.find((r) => r.parentSessionId === parent.sessionId && r.status === 'running')); i++) await sleep(50);
     t.ok('走っている委譲は running に載る（題・状態・依頼元・子の会話）', row?.title === 'slow child' && Boolean(row.sessionId), JSON.stringify(row));

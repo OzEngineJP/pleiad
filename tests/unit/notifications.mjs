@@ -167,7 +167,7 @@ export default async function(t) {
   t.ok('返事待ちは完了と別に通知する', notify(native[1]) && notices.length === 2);
   t.ok('同じ承認のネイティブ通知も一度だけ', !notify(native[1]) && notices.length === 2);
   notices[0].emit('click');
-  t.ok('最小化を解除して正しい会話へ戻す', calls.join() === 'restore,show,focus,ply:notification-click:a');
+  t.ok('最小化を解除して正しい会話へ戻す', calls.join() === 'restore,show,focus,pleiad:notification-click:a');
   unsupported = true;
   t.ok('OS未対応は安全に無視', !notify({ ...native[0], completedAt: 30 }));
   unsupported = false; fail = true;

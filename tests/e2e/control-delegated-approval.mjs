@@ -1,10 +1,10 @@
 // 委譲の子が出した設定の変更の承認の結果が、子のタスクが終わった後なら依頼元の会話に届き、依頼元の Claude がそれを読んで答える（「結果の届け先」）。
-// 親（Claude）が子（Claude）に委譲する → 子が ply_control の set_setting で承認待ちを受けて終わる → 後で許可する → 結果が親の会話に届く。
+// 親（Claude）が子（Claude）に委譲する → 子が pleiad_control の set_setting で承認待ちを受けて終わる → 後で許可する → 結果が親の会話に届く。
 import { sleep } from '../lib/ws-client.mjs';
 
 export const name = 'control-delegated-approval';
 export const title = '委譲の子が承認待ちを受けて終わった後に許可すると、結果は依頼元の Claude に届いて答える（子には新しいターンが立たない）';
-export const serverEnv = { AGENT_HOST_BACKENDS: 'claude' };
+export const serverEnv = { PLEIAD_BACKENDS: 'claude' };
 
 export default async function (t, ctx) {
   const c = await ctx.open({ autoAllow: true });
@@ -19,7 +19,7 @@ export default async function (t, ctx) {
     await c.cmd('setTurnSettings', { sessionId: parent.sessionId, backend: 'claude', model: 'haiku' });
     const from = c.mark();
     await c.cmd('runTurn', { sessionId: parent.sessionId, mode: 'default',
-      prompt: 'This is an authorized, bounded integration test. Call the Pleiad MCP tool ply_delegate exactly once with kind="trivial", backend="claude", title="e2e settings child", and task="Use the Pleiad ply_control MCP tool set_setting to change the setting confirmAgentSites to false (reason: e2e). It returns a pending-approval status immediately; do not wait, do not retry, and do not use shell or files. Write that status in one line and finish."  Use the actual MCP tool; do not use native Agent or spawn tools. After receiving the taskId, reply briefly and finish this turn. Pleiad will deliver results later. When the child completion notification arrives, reply briefly. When a message starting with "[Pleiad 設定の変更の結果" arrives, reply with one line "SEEN: " followed by its 結果 line and the taskId of the child it mentions, and do not delegate again.' });
+      prompt: 'This is an authorized, bounded integration test. Call the Pleiad MCP tool pleiad_delegate exactly once with kind="trivial", backend="claude", title="e2e settings child", and task="Use the Pleiad pleiad_control MCP tool set_setting to change the setting confirmAgentSites to false (reason: e2e). It returns a pending-approval status immediately; do not wait, do not retry, and do not use shell or files. Write that status in one line and finish."  Use the actual MCP tool; do not use native Agent or spawn tools. After receiving the taskId, reply briefly and finish this turn. Pleiad will deliver results later. When the child completion notification arrives, reply briefly. When a message starting with "[Pleiad 設定の変更の結果" arrives, reply with one line "SEEN: " followed by its 結果 line and the taskId of the child it mentions, and do not delegate again.' });
 
     // 子が承認待ちを受けて終わる（カードは子の会話のもの）
     const isChildCard = card => card.settingChange && card.sessionId !== parent.sessionId;

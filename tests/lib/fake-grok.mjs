@@ -7,8 +7,8 @@ import readline from 'node:readline';
 const argv = process.argv.slice(2);
 const version = argv.find(v => ['version', '--version'].includes(v));
 if (version) { console.log('grok 1.0.62 (fixture)'); process.exit(0); }
-// ログイン状態は AGENT_HOST_GROK_HOME の auth.json（無ければログイン済みとして扱う。本物の ~/.grok には触れない）
-const grokHome = process.env.AGENT_HOST_GROK_HOME || process.env.GROK_HOME || '';
+// ログイン状態は PLEIAD_GROK_HOME の auth.json（無ければログイン済みとして扱う。本物の ~/.grok には触れない）
+const grokHome = process.env.PLEIAD_GROK_HOME || process.env.GROK_HOME || '';
 const authFile = grokHome ? path.join(grokHome, 'auth.json') : '';
 const loggedIn = () => !authFile || fs.existsSync(authFile);
 if (argv[0] === 'login') {
@@ -69,7 +69,7 @@ if (stateDir) fs.mkdirSync(stateDir, { recursive: true });
 const sessions = new Map(), running = new Map(), pending = new Map();
 const contextServers = new Map();
 function rememberContext(sessionId, params) {
-  contextServers.set(sessionId, params.mcpServers?.find(server => server.name === 'ply_context'));
+  contextServers.set(sessionId, params.mcpServers?.find(server => server.name === 'pleiad_context'));
 }
 
 async function callContext(sessionId, method, params) {

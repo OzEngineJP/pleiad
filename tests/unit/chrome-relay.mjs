@@ -589,7 +589,7 @@ export default async function (t) {
     const dataDir = path.join(scratch, 'data');
     const ppLog = path.join(scratch, 'pp.ndjson');
     await fs.mkdir(dataDir);
-    const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir, FAKE_PARENT_PORT_LOG: ppLog },
+    const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir, FAKE_PARENT_PORT_LOG: ppLog },
       dataDir, entry: path.join(ROOT, 'tests', 'lib', 'parent-port-server.mjs') });
     let c, a, configDir = null;
     try {

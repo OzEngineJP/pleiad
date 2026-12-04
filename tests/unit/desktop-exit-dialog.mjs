@@ -117,6 +117,7 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     './boot-wait.cjs': bootWait,
     './process.cjs': { forkUtility: (file, args, options) => electron.utilityProcess.fork(file, args, options) },
     'electron-updater': { autoUpdater: {} },
+    '../core/legacy-names.mjs': { adoptLegacyEnv: () => [], legacyBootEnv: env => env },
   };
   const require = id => {
     if (id === 'electron') return electron;

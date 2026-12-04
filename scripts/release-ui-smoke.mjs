@@ -44,7 +44,7 @@ export async function smoke(root) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-ui-smoke-'));
   let host, client, passed = false;
   try {
-    const options = { lazy: true, entry: path.join(root, 'core/server.mjs'), dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', AGENT_HOST_CHROME_USER_DATA: path.join(scratch, 'no-chrome') } };
+    const options = { lazy: true, entry: path.join(root, 'core/server.mjs'), dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_CHROME_USER_DATA: path.join(scratch, 'no-chrome') } };
     host = await startServer(options);
     await host.ready();
     await checkWindow(host, '', scratch, 'fresh');

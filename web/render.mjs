@@ -288,10 +288,10 @@ function drawMcp(head, inp, name) {
   const s = summarizeInput(inp);
   if (s) head.append(noteSpan(s));
   // キーと値の格子は「入力」の面の共通部品（renderToolCall が全ツールに入れる）。
-  // ply_delegate の中身は client.mjs が依頼と内訳で描く（そちらでは格子も出さない）
+  // pleiad_delegate の中身は client.mjs が依頼と内訳で描く（そちらでは格子も出さない）
 }
 
-/** ply_computer（コンピューターの操作）。主役はエージェントが書いた title、座標などの入力は開いた中に */
+/** pleiad_computer（コンピューターの操作）。主役はエージェントが書いた title、座標などの入力は開いた中に */
 function drawComputer(head, inp, name) {
   const given = String(inp.title ?? "").trim();
   const main = textMain(given || computerToolName(name));
@@ -321,10 +321,11 @@ const TOOL_LABEL = {
   mcp__ply__present: t("timeline.tool.label.present"), mcp__host__present: t("timeline.tool.label.present"),
   mcp__host__set_status: t("timeline.tool.label.status"),
   mcp__host__set_title: t("timeline.tool.label.title"), mcp__host__fork: t("timeline.tool.label.fork"),
-  mcp__ply_browser__fill_secret: t("timeline.tool.label.fillSecret"),
+  mcp__pleiad_browser__fill_secret: t("timeline.tool.label.fillSecret"),
+  mcp__ply_browser__fill_secret: t("timeline.tool.label.fillSecret"), // legacy-name-ok
 };
 
-/** ログイン情報の入力（ply_browser の fill_secret）。値は入力にも結果にも無い。何を入れたかと、結果の文（項目の名前とサイト）だけ */
+/** ログイン情報の入力（pleiad_browser の fill_secret）。値は入力にも結果にも無い。何を入れたかと、結果の文（項目の名前とサイト）だけ */
 function drawFillSecret(head, inp) {
   head.append(textMain(inp.field === "username" ? t("timeline.tool.fillSecret.username") : t("timeline.tool.fillSecret.password")));
   if (inp.selector) head.append(noteSpan(clip(String(inp.selector), 40), String(inp.selector)));
@@ -366,7 +367,8 @@ const TOOL_DRAW = {
   WebFetch: drawWebFetch, WebSearch: drawWebSearch, TodoWrite: drawTodo,
   mcp__ply__present: drawPresent, mcp__host__present: drawPresent, mcp__host__set_status: drawStatus,
   mcp__host__set_title: drawTitle, mcp__host__fork: drawFork,
-  mcp__ply_browser__fill_secret: drawFillSecret,
+  mcp__pleiad_browser__fill_secret: drawFillSecret,
+  mcp__ply_browser__fill_secret: drawFillSecret, // legacy-name-ok
 };
 
 // 対象がファイルのツール（見出しにファイルリンクを添える）と、入力の中でパスを持つキー（エージェントごとに名前が違う）
@@ -407,7 +409,7 @@ export function applySubagentTools(names) {
   for (const name of names ?? []) if (name) DELEGATE_TOOL_NAMES.add(String(name));
 }
 
-/** 委譲のツール（Task / Agent / 申告されたサブエージェントのツール / ply_delegate）。右端の状態は client.mjs が子の状態で描くので、結果の要約は出さない */
+/** 委譲のツール（Task / Agent / 申告されたサブエージェントのツール / pleiad_delegate）。右端の状態は client.mjs が子の状態で描くので、結果の要約は出さない */
 export const isDelegateToolName = (name) => DELEGATE_TOOL_NAMES.has(String(name ?? "")) || isPlyDelegateToolName(name);
 
 // ------------------------------------------------------------ 行頭のアイコンとタブ
@@ -747,7 +749,7 @@ function fileList(text, project, deferred) {
 }
 
 /**
- * ply_computer の行の仕上げ: 題（入力に無ければ橋が補ったもの）・対象のアプリ（と確認なしの自動許可）・撮った画面のサムネイル・
+ * pleiad_computer の行の仕上げ: 題（入力に無ければ橋が補ったもの）・対象のアプリ（と確認なしの自動許可）・撮った画面のサムネイル・
  * まとめて実行した動作の内訳。撮った画面は結果の images（/computer-shot/…）から読み、行の右端に置く
  */
 function decorateComputerRow(node, info, result, deferred) {
@@ -884,7 +886,7 @@ export function applyToolResult(node, result, deferred = false) {
   updateWhen(node);
 
   // 開いた中。出力の見せ方はツール別（実行 = 端末面、検索・探す = ファイル一覧）。主タブの面へ。
-  // 生の出力は「入力」の面の折りたたみの奥（ply_delegate の振り分けの JSON・実行の生テキスト）
+  // 生の出力は「入力」の面の折りたたみの奥（pleiad_delegate の振り分けの JSON・実行の生テキスト）
   const detailsBody = node.querySelector(".tc-details-body");
   const mainPane = node.querySelector(".tc-pane-main") ?? detailsBody;
   const exitCode = exitCodeOf(body);
@@ -896,7 +898,7 @@ export function applyToolResult(node, result, deferred = false) {
 
   const output = el("div", "tc-out");
   node.projectTool.toolResult(output, body, cut, deferred);
-  // 処理済みの見せ方があるツール（端末面・ファイル一覧）と ply_delegate（内訳の描きは client.mjs）は、
+  // 処理済みの見せ方があるツール（端末面・ファイル一覧）と pleiad_delegate（内訳の描きは client.mjs）は、
   // 生の出力を「入力」の面の折りたたみの奥へ。それ以外は主タブの面にそのまま（読む = 内容、委譲 = 結果のレポート）
   const raw = node.toolRawOutput;
   const intoFold = Boolean(view) || (isPlyDelegateToolName(tool) && (!isError || Boolean(parseRoutingFailure(body))));

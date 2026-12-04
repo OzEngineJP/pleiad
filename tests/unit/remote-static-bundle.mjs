@@ -124,7 +124,7 @@ export default async function (t) {
     // ---- 本物のホスト・中継・端末
     const relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {} });
     const relayPort = (await relay.listen(0, '127.0.0.1')).port;
-    const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
+    const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
     const c = await within(open({ port: server.port, token: server.token }), 10_000, 'サーバーへの接続');
     const cmd = (command, args = {}) => within(c.cmd(command, args), 15_000, `コマンド ${command}`);
     const devices = [];
@@ -138,7 +138,7 @@ export default async function (t) {
       // ホストの口（直の接続）: 認証・304・縮め。ふつうの静的ファイルの応答は変わらない
       const noAuth = await request(server.port, '/static-bundle');
       t.ok('/static-bundle もホストの UI トークンが無ければ 401', noAuth.status === 401, String(noAuth.status));
-      const auth = { cookie: `agent_host_token=${encodeURIComponent(server.token)}` };
+      const auth = { cookie: `pleiad_token=${encodeURIComponent(server.token)}` };
       const full = await request(server.port, '/static-bundle', { headers: auth });
       const hostBundle = decodeBundle(full.body);
       const clientFile = await fs.readFile(path.join(ROOT, 'web', 'client.mjs'));
@@ -184,7 +184,7 @@ export default async function (t) {
         && seen[0].acceptEncoding === 'gzip' && seen[0].contentEncoding === 'gzip'
         && root.status === 200 && root.body.equals(hostBundle.files.get('/index.html').body), JSON.stringify(seen));
       t.ok('端末が配るときも ?token= で HttpOnly・SameSite=Strict の Cookie（プロキシのトークン）を返し、ホストのトークンは出ない',
-        /pleiad_remote_token=[^;]+; HttpOnly; SameSite=Strict; Path=\//.test(setCookie) && !setCookie.includes('agent_host_token') && !root.body.includes(server.token), setCookie);
+        /pleiad_remote_token=[^;]+; HttpOnly; SameSite=Strict; Path=\//.test(setCookie) && !setCookie.includes('pleiad_token') && !root.body.includes(server.token), setCookie);
       const saved = path.join(deviceDir, 'static', `${hostId}.bin`);
       t.ok('束は端末の置き場にホストごとに保存される', decodeBundle(await fs.readFile(saved)).key === hostBundle.key);
       const cookie = `pleiad_remote_token=${encodeURIComponent(proxy.token)}`;

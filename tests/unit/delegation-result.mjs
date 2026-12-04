@@ -45,7 +45,7 @@ export default function (t) {
       ...call("Bash"), ...call("Write"),
       say(REPORT),
       ...blocked(),
-      thinking(), ...call("ToolSearch"), ...call("mcp__ply_context__load_skill"),
+      thinking(), ...call("ToolSearch"), ...call("mcp__pleiad_context__load_skill"),
       thinking(), say("ナレッジ化対象なし"),
       passed(),
     ];
@@ -57,7 +57,7 @@ export default function (t) {
     t.ok("続きのツール呼び出しにも印が付く", messages.find((m) => m.tools?.includes("ToolSearch"))?.stopHookFollowUp === true);
     t.ok("委譲の結果は報告（「ナレッジ化対象なし」ではない）", finalReply(messages) === REPORT, JSON.stringify(finalReply(messages)));
 
-    // 同じ会話の次の回（ply_task_send）: 新しい依頼の後の返答には印が付かず、そのまま結果になる
+    // 同じ会話の次の回（pleiad_task_send）: 新しい依頼の後の返答には印が付かず、そのまま結果になる
     const next = history([...rows, user("続きもお願い"), ...call("Edit"), say("続きの報告")]);
     t.ok("次の人の発言で続きは切れる（次の回の返答には印が付かない）", next.messages.at(-1).stopHookFollowUp === undefined && finalReply(next.messages) === "続きの報告");
   }

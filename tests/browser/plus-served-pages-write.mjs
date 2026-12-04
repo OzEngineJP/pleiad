@@ -4,7 +4,7 @@
 // クッキーと CSRF を確かめてから偽の Plus へ渡す（本物のページのストア・コラボは使わない）。
 // 動かす条件: PLEIAD_APP_WORKSPACE_E2E=1・PLEIAD_APP_WEB_DIR（PLEIAD_WEB_OUTPUT=<dir> npm run build:web の出力）・
 // PLEIAD_PLUS_ROOT（Plus のワークツリー）。足りなければ何もせず終わる。
-// PLY_PLUS_SERVED_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+// PLEIAD_TEST_PLUS_SERVED_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID as id } from 'node:crypto';
@@ -20,7 +20,7 @@ import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 
 const webDir = process.env.PLEIAD_APP_WEB_DIR;
 const plusRoot = process.env.PLEIAD_PLUS_ROOT;
-const shots = process.env.PLY_PLUS_SERVED_SHOTS;
+const shots = process.env.PLEIAD_TEST_PLUS_SERVED_SHOTS;
 if (!(webDir && plusRoot && process.env.PLEIAD_APP_WORKSPACE_E2E === '1')) {
   console.log('SKIP plus-served-pages-write: set PLEIAD_APP_WORKSPACE_E2E=1, PLEIAD_APP_WEB_DIR and PLEIAD_PLUS_ROOT');
   process.exit(0);
@@ -76,7 +76,7 @@ try {
       fake.state.operations.length = 0;
       const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 700 }, colorScheme: theme,
         locale: 'ja-JP', hasTouch: width === 360, reducedMotion: 'reduce' });
-      await context.addInitScript(() => localStorage.setItem('agent-host-lang', 'ja'));
+      await context.addInitScript(() => localStorage.setItem('pleiad-lang', 'ja'));
       await stubFirebase(context, shell.idToken, undefined, true);
 
       // 書き込みの口は、本物の API の /session でクッキーと CSRF を確かめてから偽の Plus へ渡す

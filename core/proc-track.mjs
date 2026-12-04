@@ -188,7 +188,7 @@ export async function killHeldUnder(dir, { dataDir, inside = insidePath, waitMs 
   if (!dataDir) return [];
   try {
     const [{ holderLink }, { holderRootFor }] = await Promise.all([import('./holder/link.mjs'), import('./process.mjs')]);
-    const root = holderRootFor({ dataDir, root: bootEnv('AGENT_HOST_RUNTIME_ROOT') });
+    const root = holderRootFor({ dataDir, root: bootEnv('PLEIAD_RUNTIME_ROOT') });
     const client = await holderLink({ dataDir, root, launch: false });
     return await client.killUnder(dir, { inside, waitMs });
   } catch { return []; }

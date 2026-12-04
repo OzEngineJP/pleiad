@@ -13,7 +13,7 @@ import {
   startRig, openPage, makeRoot, callParent, delegateChild, waitChildDone, writeScript, tailScript, openChildModal, waitUntil, taskRow,
 } from '../lib/child-modal-rig.mjs';
 
-const rig = await startRig({ tag: 'wd-live', gates: true, env: { AGENT_HOST_FAKE_STEER_CONFIRM_MS: '20' } });
+const rig = await startRig({ tag: 'wd-live', gates: true, env: { PLEIAD_FAKE_STEER_CONFIRM_MS: '20' } });
 const { page } = rig;
 const modal = (fn, arg) => page.evaluate(fn, arg);
 const has = (selector) => modal((s) => document.querySelectorAll(`#workBody ${s}`).length, selector);
@@ -69,7 +69,7 @@ try {
   const waiting = await delegateChild(rig, parent, { title: '待つ子', task: 'bg 1 gate:child-wait' });
   await rig.client.waitFor((e) => e.type === 'phase' && e.sessionId === waiting.childId && e.state === 'waiting', { from: mark, ms: 30_000 });
   await openChildModal(rig, parent, waiting.taskId);
-  const send = (message, extra = {}) => callParent(rig, parent, 'ply_task_send', { taskId: waiting.taskId, message, ...extra });
+  const send = (message, extra = {}) => callParent(rig, parent, 'pleiad_task_send', { taskId: waiting.taskId, message, ...extra });
   const row = (text) => modal((t) => {
     const m = [...document.querySelectorAll('#workBody [data-instruction-id]')].find((n) => n.textContent.includes(t));
     if (!m) return null;

@@ -279,8 +279,8 @@ export default async function (t) {
       await write(path.join(home, '.claude', 'skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: bulk ${i}\n---\nBULK_${i}`);
     }
     host = await startServer({ dataDir, env: {
-      AGENT_HOST_BACKENDS: 'fake,devin',
-      AGENT_HOST_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`,
+      PLEIAD_BACKENDS: 'fake,devin',
+      PLEIAD_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`,
       HOME: osHome,
       USERPROFILE: osHome,
       PLEIAD_SCAN_HOME: home,
@@ -419,7 +419,7 @@ export default async function (t) {
       && scansAfter === scansBefore && !deeperErr && subMatrix.touched === false,
       JSON.stringify({ legacy: legacyErr?.message, code: legacyErr?.code, same: scansAfter === scansBefore, deeper: deeperErr?.message, subTouched: subMatrix.touched }));
 
-    // 同じ断りを AI の会話（ply_control。人の画面以外）から受けたときは、代わりの操作名を足す（2 回目のレビュー S1）
+    // 同じ断りを AI の会話（pleiad_control。人の画面以外）から受けたときは、代わりの操作名を足す（2 回目のレビュー S1）
     const agentTurn = await client.runTurn({ prompt: 'control-info', sessionId: null, cwd: repo, backend: 'fake', mode: 'bypass' }, { ms: 30_000 });
     const agentInfo = JSON.parse((await client.cmd('loadSession', { sessionId: agentTurn.sessionId })).messages.at(-1).text);
     const agentRes = await fetch(`${agentInfo.envUrl}/api/ops/context.setSettings`, { method: 'POST',

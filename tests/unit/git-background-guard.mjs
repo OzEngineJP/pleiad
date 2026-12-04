@@ -60,7 +60,7 @@ export default async function (t) {
       const activity = createGitActivity();
       const keys = Object.keys(activity).sort().join();
       t.ok('createGitActivity は撮影・撮影の要約の口を持たない（begin・attach・finish・summary が無い）', keys === 'changeCount,changes,commit,commits,diff,invalidate,status', keys);
-      const tokens = ['AGENT_HOST_GIT_SNAPSHOTS', 'GIT_BEGIN_WAIT_MS', 'gitSetup', 'gitLate', 'sessionBase', 'SESSION_RANGES', 'hasSession', 'paintDelegateGit', 'renderDelegateGit', 'gitSummary', 'pruneTurnRefs'];
+      const tokens = ['PLEIAD_GIT_SNAPSHOTS', 'GIT_BEGIN_WAIT_MS', 'gitSetup', 'gitLate', 'sessionBase', 'SESSION_RANGES', 'hasSession', 'paintDelegateGit', 'renderDelegateGit', 'gitSummary', 'pruneTurnRefs'];
       const hits = [];
       for (const dir of ['core', 'web', 'scripts', 'deploy']) {
         const base = path.join(ROOT, dir);
@@ -290,7 +290,7 @@ export default async function (t) {
   } finally {
     harvest();
     for (const pid of strays) { try { process.kill(pid); } catch { /* もう居ない */ } }
-    git.setGitBin(process.env.AGENT_HOST_GIT_BIN || null);
+    git.setGitBin(process.env.PLEIAD_GIT_BIN || null);
     git.placeGuard.reset();
     if (keep.log === undefined) delete process.env.FAKE_GIT_LOG; else process.env.FAKE_GIT_LOG = keep.log;
     if (keep.ctl === undefined) delete process.env.FAKE_GIT_CTL; else process.env.FAKE_GIT_CTL = keep.ctl;

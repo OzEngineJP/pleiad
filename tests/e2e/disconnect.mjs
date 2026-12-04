@@ -19,10 +19,10 @@ import { sleep } from "../lib/ws-client.mjs";
 export const name = "disconnect";
 export const title = "切断・再接続・猶予切れ";
 
-export const serverEnv = { AGENT_HOST_GRACE_MS: "15000" };
+export const serverEnv = { PLEIAD_GRACE_MS: "15000" };
 
 export default async function (t, ctx) {
-  const grace = Number(ctx.serverEnv?.AGENT_HOST_GRACE_MS ?? 15000);
+  const grace = Number(ctx.serverEnv?.PLEIAD_GRACE_MS ?? 15000);
   const prompt = (f) => `Write ツールで ${f} に "x" と1行書いて。説明不要。`;
 
   // ---- A + B: 猶予内に戻る ------------------------------------------------

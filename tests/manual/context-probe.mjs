@@ -14,8 +14,8 @@ const report = [];
 try {
   await fs.mkdir(path.join(repo, '.git'), { recursive: true });
   await fs.mkdir(claudeHome); await fs.mkdir(codexHome);
-  await write(path.join(repo, 'CLAUDE.md'), 'PLY_PROJECT_SENTINEL');
-  await write(path.join(claudeHome, 'CLAUDE.md'), 'PLY_USER_SENTINEL');
+  await write(path.join(repo, 'CLAUDE.md'), 'PLEIAD_TEST_PROJECT_SENTINEL');
+  await write(path.join(claudeHome, 'CLAUDE.md'), 'PLEIAD_TEST_USER_SENTINEL');
   await write(path.join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { plyDisk: { command: process.execPath, args: [path.join(tmp, 'mcp.mjs')] } } }));
   await write(path.join(tmp, 'mcp.mjs'), `import readline from 'node:readline';
 for await (const line of readline.createInterface({input:process.stdin})) {

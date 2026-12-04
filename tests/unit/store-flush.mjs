@@ -10,7 +10,7 @@ export const name = 'store-flush';
 export const title = '会話ストアの即時保存（変えた項目の行だけ）・旧ファイルの移行・終了時の保存・同じ値の省略';
 
 const run = (dir, script) => new Promise((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', script], {
-  env: { ...process.env, AGENT_HOST_DATA: dir, STORE_URL: pathToFileURL(path.join(ROOT, 'core', 'store.mjs')).href,
+  env: { ...process.env, PLEIAD_DATA: dir, STORE_URL: pathToFileURL(path.join(ROOT, 'core', 'store.mjs')).href,
     DB_URL: pathToFileURL(path.join(ROOT, 'core', 'db.mjs')).href,
     },
 }, (error, stdout, stderr) => error ? reject(new Error(`${error.message}\n${stderr}`)) : resolve(stdout)));
@@ -24,7 +24,7 @@ export default async function (t) {
       const { openReadOnly } = await import(process.env.DB_URL);
       const store = await import(process.env.STORE_URL);
       const old = (await store.get('old')).title;
-      const reader = openReadOnly(process.env.AGENT_HOST_DATA);
+      const reader = openReadOnly(process.env.PLEIAD_DATA);
       const version = () => reader.prepare('PRAGMA data_version').get().data_version;
       const row = (field) => reader.prepare('SELECT value FROM session_fields WHERE session_id = ? AND field = ?').get('old', field)?.value;
       await store.setMeta('old', { title: '変更1' });

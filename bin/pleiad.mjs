@@ -9,7 +9,7 @@
 //   pleiad mcp                              同じ一覧を stdio の MCP として出す（外の AI 向け）
 //
 // つなぎ先: 環境変数 PLEIAD_CONTROL_URL / PLEIAD_CONTROL_TOKEN（Pleiad が会話のシェルに渡す。その会話に束縛される）→
-//           <AGENT_HOST_DATA か ~/.agent-host>/control.json（会話に束縛されない）。居なければ終了コード 3。
+//           <PLEIAD_DATA か ~/.agent-host>/control.json（会話に束縛されない）。居なければ終了コード 3。
 // 終了コード: 0 成功 / 2 入力の誤り / 3 Pleiad が起動していない / 4 拒否または画面での操作が必要 / 5 その他 /
 //           6 受け付けて承認待ち（会話の承認カードを出した。まだ変わっていない。結果は後で会話に届く）。--json で結果を JSON にする。
 import fs from 'node:fs';
@@ -19,6 +19,9 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { callMcpTool, mcpTools } from '../core/ops/surfaces/mcp.mjs';
 import { markRuntimeInUse } from '../core/runtime-use.mjs';
+import { adoptLegacyEnv } from '../core/legacy-names.mjs';
+
+adoptLegacyEnv(process.env);
 
 export const EXIT = { ok: 0, usage: 2, notRunning: 3, refused: 4, other: 5, pending: 6 };
 const REFUSED = new Set(['NEEDS_UI', 'NEEDS_APPROVAL', 'READ_ONLY_MODE', 'HOST_SCREEN_ONLY', 'DENIED', 'STALE', 'SETTING_READ_ONLY',
@@ -39,7 +42,7 @@ export function loadTexts(lang) {
 }
 
 export function langOf(env = process.env, given) {
-  const tag = String(given ?? env.AGENT_HOST_LOCALE ?? env.LC_ALL ?? env.LANG ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return ''; } })()).toLowerCase();
+  const tag = String(given ?? env.PLEIAD_LOCALE ?? env.AGENT_HOST_LOCALE ?? env.LC_ALL ?? env.LANG ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return ''; } })()).toLowerCase(); // legacy-name-ok
   return tag.startsWith('ja') ? 'ja' : 'en';
 }
 
@@ -50,7 +53,7 @@ const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e)
 /** { origin, token, bound } か、無ければ null。env が先（会話に束縛）、次に control.json（束縛なし） */
 export function findConnection(env = process.env) {
   if (env.PLEIAD_CONTROL_URL && env.PLEIAD_CONTROL_TOKEN) return { origin: env.PLEIAD_CONTROL_URL.replace(/\/+$/, ''), token: env.PLEIAD_CONTROL_TOKEN, bound: true };
-  const dir = env.AGENT_HOST_DATA || path.join(os.homedir(), '.agent-host');
+  const dir = env.PLEIAD_DATA || env.AGENT_HOST_DATA || path.join(os.homedir(), '.agent-host'); // legacy-name-ok
   try {
     const file = JSON.parse(fs.readFileSync(path.join(dir, 'control.json'), 'utf8'));
     if (typeof file.origin !== 'string' || typeof file.cliToken !== 'string' || !Number.isInteger(file.pid) || !pidAlive(file.pid)) return null;
@@ -361,8 +364,8 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
-  if (process.argv[2] === 'mcp' && process.env.AGENT_HOST_RUNTIME_ROOT && process.env.AGENT_HOST_RUNTIME_KEY) {
-    markRuntimeInUse({ root: process.env.AGENT_HOST_RUNTIME_ROOT, key: process.env.AGENT_HOST_RUNTIME_KEY });
+  if (process.argv[2] === 'mcp' && process.env.PLEIAD_RUNTIME_ROOT && process.env.PLEIAD_RUNTIME_KEY) {
+    markRuntimeInUse({ root: process.env.PLEIAD_RUNTIME_ROOT, key: process.env.PLEIAD_RUNTIME_KEY });
   }
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => { process.stderr.write(`${e?.stack ?? e}\n`); process.exitCode = EXIT.other; });
 }

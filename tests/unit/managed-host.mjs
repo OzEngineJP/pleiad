@@ -26,10 +26,10 @@ export default async function (t) {
     version: 1, routines: [{ id: 'old-routine', name: 'Old Routine', botId: 'old-bot', channelId: 'old-channel',
       prompt: 'echo:unexpected', trigger: { kind: 'daily', at: '09:00' }, paused: true }],
   }));
-  const pc = await startServer({ dataDir: path.join(dir, 'pc'), env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const pc = await startServer({ dataDir: path.join(dir, 'pc'), env: { PLEIAD_BACKENDS: 'fake' } });
   const cloud = await startServer({
     dataDir: cloudDir,
-    env: { AGENT_HOST_KIND: 'cloud', AGENT_HOST_BACKENDS: 'fake,claude' },
+    env: { PLEIAD_KIND: 'cloud', PLEIAD_BACKENDS: 'fake,claude' },
     entry: path.join(ROOT, 'tests/lib/managed-host.mjs'),
     ipc: true,
     lazy: true,
@@ -88,7 +88,7 @@ export default async function (t) {
     const delegate = async args => {
       const r = await cloudWs.runTurn({
         backend: 'pleiad-agent', cwd: ROOT,
-        prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', task: 'echo:MANAGED_PC', ...args } }),
+        prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', task: 'echo:MANAGED_PC', ...args } }),
       }, { ms: 30_000 });
       return r.events.findLast(e => e.type === 'tool.result');
     };

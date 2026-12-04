@@ -1,4 +1,4 @@
-// 外部 MCP の登録と秘密の置き場の残課題（core/secret-store.mjs・core/ply-mcp.mjs・core/mcp-import.mjs）。
+// 外部 MCP の登録と秘密の置き場の残課題（core/secret-store.mjs・core/pleiad-mcp.mjs・core/mcp-import.mjs）。
 //   - 暗号化できる起動になったら平文の項目を暗号化し直す。暗号化済みを読めない起動（npm start）では上書きで消さない
 //   - 登録名の変更（秘密・OAuth の状態・ロック名を引き継ぐ）
 //   - Claude / Codex の登録の取り込み（トークンは流用しない・秘密は選んだときだけ写す）
@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { createSecretStore, parentPortCipher, plainCipher, withFileLock } from '../../core/secret-store.mjs';
-import { createPlyMcp, MASK } from '../../core/ply-mcp.mjs';
+import { createPlyMcp, MASK } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 import { createMcpConfig } from '../../core/mcp-config.mjs';
 import { convertNative, importNativeMcp } from '../../core/mcp-import.mjs';
@@ -43,7 +43,7 @@ export default async function (t) {
     // ================= 予約名: Pleiad 自身の MCP と同じ名前では登録できない（会話に渡す橋と取り違えるため）
     {
       const ply = createPlyMcp({ dataDir: path.join(tmp, 'reserved'), secrets: createSecretStore({ file: path.join(tmp, 'reserved', 'mcp-secrets.json'), cipher: plainCipher }) });
-      for (const reserved of ['ply_context', 'ply_agents', 'ply_computer', 'ply_browser']) {
+      for (const reserved of ['pleiad_context', 'pleiad_agents', 'pleiad_computer', 'pleiad_browser']) {
         let err = null;
         try { await ply.save({ name: reserved, mode: 'add', value: { transport: 'http', url: 'https://mcp.example/mcp', auth: 'none' } }); } catch (e) { err = e; }
         t.ok(`予約名 ${reserved} では登録できない`, err?.code === 'INVALID', String(err?.message ?? 'saved'));

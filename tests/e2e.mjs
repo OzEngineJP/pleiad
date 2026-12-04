@@ -14,12 +14,12 @@ import { startServer, ROOT } from "./lib/server.mjs";
 import { open } from "./lib/ws-client.mjs";
 import { scrubInheritedEnv } from "./lib/inherited-env.mjs";
 
-// インストール版 Pleiad の会話のシェルから継いだ Pleiad の変数は外す（tests/lib/inherited-env.mjs。AGENT_HOST_SERVER_LOG などが起動するサーバーへ渡ると、起動の合図が見えない）。
-// 実際の LLM を使うので利用者の上書き（AGENT_HOST_CODEX_BIN など）は残る
+// インストール版 Pleiad の会話のシェルから継いだ Pleiad の変数は外す（tests/lib/inherited-env.mjs。PLEIAD_SERVER_LOG などが起動するサーバーへ渡ると、起動の合図が見えない）。
+// 実際の LLM を使うので利用者の上書き（PLEIAD_CODEX_BIN など）は残る
 scrubInheritedEnv();
 
 // 言語は日本語に固定する（tests/run.mjs と同じ理由）。起動するサーバーへも引き継がれる
-process.env.AGENT_HOST_LOCALE ||= "ja";
+process.env.PLEIAD_LOCALE ||= "ja";
 
 const cases = [
   await import('./e2e/opencode-v2.mjs'),
@@ -43,7 +43,7 @@ const cases = [
   await import("./e2e/prefs.mjs"),
   await import("./e2e/groups.mjs"),
   await import("./e2e/running.mjs"),
-  await import('./e2e/control.mjs'),   // ply_control（操作の一覧）の search_sessions・get_setting を Claude が呼ぶ
+  await import('./e2e/control.mjs'),   // pleiad_control（操作の一覧）の search_sessions・get_setting を Claude が呼ぶ
   await import('./e2e/control-delegated-approval.mjs'), // 委譲の子が承認待ちで終わった後の許可は、依頼元の Claude に届く
   await import('./e2e/control-stage3.mjs'), // Codex から sessions.setTitle を呼ぶ
   await import('./e2e/control-conversations.mjs'), // Codex から会話の一覧・別の会話の発言・送信待ち・委譲の一覧を call_op で読む

@@ -3,7 +3,7 @@
 //   - 操作の一覧: 許可の一覧にあるものだけ一覧に出て、呼べる。settings.set は許可したキーだけ
 //   - 起動の条件: fake だけ・審査用の印のある置き場（空なら印を作る）。印の無い使用済みの置き場では起動しない
 //   - ファイルの閉じ込め: listDirs・inspectFile の confine
-//   - 本物のサーバー（AGENT_HOST_REVIEW=1）: 一覧に無い命令・台本が断られ、一覧のものは通る。作業フォルダー・ask-later・「端末を追加」の鍵
+//   - 本物のサーバー（PLEIAD_REVIEW=1）: 一覧に無い命令・台本が断られ、一覧のものは通る。作業フォルダー・ask-later・「端末を追加」の鍵
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -79,7 +79,7 @@ export default async function (t) {
     for (const s of ['steps:@x', 'control:{}', 'computer:x', 'browser:x', 'context:x', 'held:x', 'bg-shell', 'term', 'asked', 'questionable', 'failure', 'ask-slow', 'slow', 'hello', '', undefined]) {
       t.ok(`台本を通さない: ${JSON.stringify(s)}`, !R.fakeScriptAllowed(s));
     }
-    t.ok('isReviewMode: 環境の引数で判定できる', R.isReviewMode({ AGENT_HOST_REVIEW: '1' }) === true && R.isReviewMode({}) === false && R.isReviewMode({ AGENT_HOST_REVIEW: '0' }) === false);
+    t.ok('isReviewMode: 環境の引数で判定できる', R.isReviewMode({ PLEIAD_REVIEW: '1' }) === true && R.isReviewMode({}) === false && R.isReviewMode({ PLEIAD_REVIEW: '0' }) === false);
     t.ok('isReviewMode: このテストのプロセスは審査モードではない', R.isReviewMode() === false);
 
     // ---- 4. 起動の条件
@@ -144,7 +144,7 @@ export default async function (t) {
     const boot = async (name, env = {}) => {
       const dataDir = path.join(scratch, name);
       // dataDir は startServer に渡さない（渡すと prefs.json を先に置き、使用済みの置き場になる）。空の置き場から起動する
-      const server = await startServer({ env: { AGENT_HOST_DATA: dataDir, AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_REVIEW: '1', AGENT_HOST_FAKE_ASK_LATER_MS: '700', ...env } });
+      const server = await startServer({ env: { PLEIAD_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_REVIEW: '1', PLEIAD_FAKE_ASK_LATER_MS: '700', ...env } });
       servers.push(server);
       return { server, dataDir };
     };
@@ -152,12 +152,12 @@ export default async function (t) {
     {
       const bad = async (dataDir, env, pre) => {
         if (pre) { await fs.mkdir(dataDir, { recursive: true }); await fs.writeFile(path.join(dataDir, 'prefs.json'), '{}'); }
-        return refusedBy(startServer({ dataDir, timeoutMs: 20000, env: { AGENT_HOST_REVIEW: '1', ...env } }));
+        return refusedBy(startServer({ dataDir, timeoutMs: 20000, env: { PLEIAD_REVIEW: '1', ...env } }));
       };
-      const usedErr = await bad(path.join(scratch, 'boot-used'), { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_DATA: path.join(scratch, 'boot-used') }, true);
+      const usedErr = await bad(path.join(scratch, 'boot-used'), { PLEIAD_BACKENDS: 'fake', PLEIAD_DATA: path.join(scratch, 'boot-used') }, true);
       t.ok('印の無い使用済みの置き場では、サーバーが起動前に終わる', /起動前に終了/.test(String(usedErr?.message)), String(usedErr?.message).slice(0, 300));
       const notFakeDir = path.join(scratch, 'boot-notfake');
-      const notFake = await bad(notFakeDir, { AGENT_HOST_BACKENDS: 'fake,claude', AGENT_HOST_DATA: notFakeDir });
+      const notFake = await bad(notFakeDir, { PLEIAD_BACKENDS: 'fake,claude', PLEIAD_DATA: notFakeDir });
       t.ok('fake 以外のバックエンドがあると、サーバーが起動前に終わる', /起動前に終了/.test(String(notFake?.message)), String(notFake?.message).slice(0, 300));
     }
 

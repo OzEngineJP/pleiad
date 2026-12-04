@@ -2,7 +2,7 @@
 // SDK の spawnClaudeCodeProcess に偽の SpawnedProcess を渡し、CLI の起動と stdin・stdout を保持役のパイプへ回す。サーバーを入れ替えても CLI は走り続け、
 // 新しいサーバーが同じ CLI に query を作り直して付け直す（claude.mjs の adoptTurn。空の入力の流れで 2 回目の initialize を送り、
 // CLI が pending_permission_requests で承認待ちを canUseTool へ回し直す）。
-//   載せるか（heldPlan）: AGENT_HOST_CLAUDE_HOLDER が off でない（既定は載せる）・実行場所の置き場（AGENT_HOST_RUNTIME_ROOT。パッケージ版の main が
+//   載せるか（heldPlan）: PLEIAD_CLAUDE_HOLDER が off でない（既定は載せる）・実行場所の置き場（PLEIAD_RUNTIME_ROOT。パッケージ版の main が
 //     起こしたサーバーだけにある。開発の npm start・テストのサーバーは無いので今の流れ）・CLI の版が下限以上（heldVersionOk）・
 //     npm の包み（claude.cmd）なら中身の bin/claude.exe に解ける・保持役につなげる。どれかが外れたら今の流れ（SDK が CLI を自分で起こす）
 //   記録の読み: 子の stdout の行をそのまま SDK の stdout へ流す。ack は、ループで処理し終えた SDK のメッセージの uuid の行
@@ -50,8 +50,8 @@ export function heldVersionOk(version) {
   return true;
 }
 
-/** 保持役に載せる切り替え。既定は載せる（2026-10-07 の利用者の決定）。AGENT_HOST_CLAUDE_HOLDER=off で載せない（戻し道） */
-export const heldEnabled = (env = process.env) => String(bootEnv('AGENT_HOST_CLAUDE_HOLDER') ?? env.AGENT_HOST_CLAUDE_HOLDER ?? '').trim().toLowerCase() !== 'off';
+/** 保持役に載せる切り替え。既定は載せる（2026-10-07 の利用者の決定）。PLEIAD_CLAUDE_HOLDER=off で載せない（戻し道） */
+export const heldEnabled = (env = process.env) => String(bootEnv('PLEIAD_CLAUDE_HOLDER') ?? env.PLEIAD_CLAUDE_HOLDER ?? '').trim().toLowerCase() !== 'off';
 
 /** CLI の --version の出力から版を取り出す（"2.1.284 (Claude Code)"） */
 export const parseCliVersion = text => /^\s*v?(\d+\.\d+\.\d+)\b/.exec(String(text ?? ''))?.[1] ?? null;
@@ -112,12 +112,12 @@ async function askVersion(exe) {
  */
 export async function heldPlan({ dataDir, executable, compact = false, log = console.error } = {}) {
   if (!heldEnabled() || compact) return null;
-  const root = bootEnv('AGENT_HOST_RUNTIME_ROOT');
+  const root = bootEnv('PLEIAD_RUNTIME_ROOT');
   if (!dataDir || !root || !executable || !commandOf(executable)) return null;
   const version = await cliVersion(executable);
   if (!heldVersionOk(version)) return null;
   try {
-    return { client: await holderLink({ dataDir, root, key: bootEnv('AGENT_HOST_RUNTIME_KEY') ?? '' }), version };
+    return { client: await holderLink({ dataDir, root, key: bootEnv('PLEIAD_RUNTIME_KEY') ?? '' }), version };
   } catch (error) {
     // i18n-ignore: サーバーのログ（log は console.error）
     log('  保持役につなげないので、Claude の CLI を今の形で起こす:', String(error?.code ?? error?.message ?? error));

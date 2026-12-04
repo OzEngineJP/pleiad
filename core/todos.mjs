@@ -1,11 +1,12 @@
 // 会話の ToDo。会話ごとの「やること」の並びと、項目の間の「先に終える」関係（after）、成果物のリンク。
-// 画面（人）と AI（ply_control の todos.*）が同じ道具で読み書きする。保存は pleiad.db の todos・todo_scopes（core/db.mjs の todoTable）。
+// 画面（人）と AI（pleiad_control の todos.*）が同じ道具で読み書きする。保存は pleiad.db の todos・todo_scopes（core/db.mjs の todoTable）。
 //   createTodos({ dataDir, now, onChange }) → { list, add, update, remove, checkLinks, close }
 //   書く操作は持ち主（scope）の版（rev）を 1 つ上げ、onChange({ scope, rev, items, changed, by }) を呼ぶ（サーバーが画面へ配る）。
 //   ifRev を渡すと、今の版と違えば CONFLICT で断る（画面の編集が、AI の書き込みを知らずに上書きしない）。
 // 並び = 先に終える順（order の小さい順）。after に循環は作らせない。「待ち」は保存しない（未着手で、after のどれかが完了していない）
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { isTaskId } from './legacy-names.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { openData } from './data-schema.mjs';
 import { todoTable } from './db.mjs';
@@ -90,7 +91,7 @@ function setDetails(item, input, checkTask = () => {}) {
   if (input.assignee !== undefined) details.assignee = input.assignee ? cleanText(input.assignee) : null;
   if (input.humanWaiting !== undefined) details.humanWaiting = input.humanWaiting === true;
   if (input.taskId !== undefined && input.taskId !== (details.taskId ?? null)) {
-    if (input.taskId !== null && !/^ply-task-[0-9a-f-]{36}$/.test(input.taskId)) throw invalid('taskId must identify a delegated task');
+    if (input.taskId !== null && !isTaskId(input.taskId)) throw invalid('taskId must identify a delegated task');
     if (input.taskId !== null) checkTask(input.taskId);
     details.taskId = input.taskId;
     delete details.taskStatus;

@@ -24,7 +24,7 @@ test('the preview warning shows the blocked count and permits HTTPS in that fram
     host.append(frame);
     confirmedPreview(frame, (policy: { origins: string[] }) => policy.origins.join(','));
   }
-  const send = (url: string) => receivePreviewViolation({ source: frames[0].contentWindow, data: { type: 'ply-preview-blocked', url } });
+  const send = (url: string) => receivePreviewViolation({ source: frames[0].contentWindow, data: { type: 'pleiad-preview-blocked', url } });
   try {
     act(() => { expect(send('http://example.test/image.png')).toBe(true); });
     const notice = within(host);

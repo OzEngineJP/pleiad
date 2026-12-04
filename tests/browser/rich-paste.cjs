@@ -2,8 +2,8 @@
 // 貼り付けの HTML を書式・画像ごと入力欄へ入れる: Chats と Channels の入力欄に、合成の paste（text/html と text/plain を持つ DataTransfer）を送る。
 // 書式 → Markdown・構造の無い HTML と text/plain だけは平文・シェルの形とコードの中は字だけ・data: の画像は札（3 枚目から小さなタイル）・
 // 取りに行けない https の画像（私設アドレス。ホストが断る）は取り込み中の札が静かに消える・Ctrl+Z で貼り付けごと戻る・Channels でも同じ。
-// Open an isolated AGENT_HOST_BACKENDS=fake server first (AGENT_HOST_PORT=7497 AGENT_HOST_TOKEN=a11a-test AGENT_HOST_LOCALE=ja、別のデータ置き場). Never run against live data.
-// ホストが画像を取りに行く守りは tests/unit/image-import.mjs、https の画像が取れて札が替わる所は、AGENT_HOST_IMAGE_IMPORT_TEST_ORIGIN を渡した確認（docs/dev-verification.md）。
+// Open an isolated PLEIAD_BACKENDS=fake server first (PLEIAD_PORT=7497 PLEIAD_TOKEN=a11a-test PLEIAD_LOCALE=ja、別のデータ置き場). Never run against live data.
+// ホストが画像を取りに行く守りは tests/unit/image-import.mjs、https の画像が取れて札が替わる所は、PLEIAD_TEST_IMAGE_IMPORT_ORIGIN を渡した確認（docs/dev-verification.md）。
 async page => {
   const URL = 'http://127.0.0.1:7497/?token=a11a-test';
   const results = [];

@@ -1,6 +1,6 @@
 // 段階 3（agy）: 保持役に載せた agy（偽物 tests/lib/fake-agy.mjs）を、サーバーの入れ替えをまたいで付け直す
 // （docs/specs/host.md。載せ方は core/backends/acp-held.mjs（lifetime: 'conversation'）、付け直しは antigravity.mjs の adoptTurn）。
-//   1. 載せるかの切り替え: 実行場所の置き場が無い・AGENT_HOST_AGY_HOLDER=off では agy は保持役の子にならない（今の流れ）。置き場があれば既定で載る。
+//   1. 載せるかの切り替え: 実行場所の置き場が無い・PLEIAD_AGY_HOLDER=off では agy は保持役の子にならない（今の流れ）。置き場があれば既定で載る。
 //      ターンが終わった子は idle（札も印も無い）で、次のターンにも使われる
 //   2. 途中で落とす（A を普通に止める。札はターンの間に保持役の子へ置き直されている）。同じデータ置き場で B が起動で付け直す。
 //      時点: ツールの実行中（ゲートで止める）・A が居ない間に agy が result まで出した（終わった子）。どちらも turnEnd・completedAt・使用量（presentKey の 1 件）が
@@ -70,14 +70,14 @@ export default async function (t) {
   const pidFile = path.join(scratch, 'agy-pids.json');
   await fs.mkdir(work, { recursive: true });
   const gates = await createFakeGates(scratch);
-  const gateDir = gates.env.AGENT_HOST_FAKE_GATE_DIR;
+  const gateDir = gates.env.PLEIAD_FAKE_GATE_DIR;
   const gateDone = name => fs.stat(path.join(gateDir, `${name}.done`)).then(() => true, () => false);
   const fake = path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs');
   const sessionMeta = id => readSessions(dataDir)[id] ?? null;
   const usageOf = key => (readUsage(dataDir)?.records ?? []).filter(r => r.id === key);
   const spawned = async () => JSON.parse(await fs.readFile(pidFile, 'utf8').catch(() => '[]'));
-  const base = { AGENT_HOST_BACKENDS: 'antigravity', AGENT_HOST_AGY_BIN: `node "${fake}"`, FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_GATE_DIR: gateDir };
-  const env = { ...base, AGENT_HOST_RUNTIME_ROOT: root };
+  const base = { PLEIAD_BACKENDS: 'antigravity', PLEIAD_AGY_BIN: `node "${fake}"`, FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_GATE_DIR: gateDir };
+  const env = { ...base, PLEIAD_RUNTIME_ROOT: root };
   /** 保持役の子（agy のもの）。つなぐと親の座を取るので、サーバーが動いている間は呼ばない */
   const heldChildren = async () => {
     const probe = await connectHolder({ dataDir, root });
@@ -107,7 +107,7 @@ export default async function (t) {
 
     // 1. 切り替え。置き場が無い・off は載せない。置き場があれば既定で載る
     let leftover = null;   // 手を離さずに終わらせたサーバーが残した idle の子（2 で A の最初の使用が止める）
-    for (const [label, extra, expectHeld] of [['実行場所の置き場が無い', {}, false], ['AGENT_HOST_AGY_HOLDER=off', { AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_AGY_HOLDER: 'off' }, false], ['置き場があれば既定で載せる', { AGENT_HOST_RUNTIME_ROOT: root }, true]]) {
+    for (const [label, extra, expectHeld] of [['実行場所の置き場が無い', {}, false], ['PLEIAD_AGY_HOLDER=off', { PLEIAD_RUNTIME_ROOT: root, PLEIAD_AGY_HOLDER: 'off' }, false], ['置き場があれば既定で載せる', { PLEIAD_RUNTIME_ROOT: root }, true]]) {
       const s = await startServer({ env: { ...base, ...extra }, dataDir, timeoutMs: 30_000 });
       const c = await open({ port: s.port, token: s.token });
       try {
@@ -260,7 +260,7 @@ export default async function (t) {
 
     // 4. main が起こした起動（名前付きパイプ・同じトークンとポート）。R は実行中（ゲートで止める）、I は ターンが終わって idle の agy
     {
-      const envH = { ...env, AGENT_HOST_HANDOVER: 'on' };
+      const envH = { ...env, PLEIAD_HANDOVER: 'on' };
       a = await startServer({ env: envH, dataDir, timeoutMs: 40_000 });
       m1 = await attachMain(dataDir, a);
       ca = await open({ port: a.port, token: a.token });
@@ -277,7 +277,7 @@ export default async function (t) {
       await sleep(800);   // 札の置き直しが保持役へ届くまで
       ca.close(); ca = null;
       await a.stop(); a = null;
-      b = await startServer({ env: { ...envH, AGENT_HOST_PORT: String(portA), AGENT_HOST_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
+      b = await startServer({ env: { ...envH, PLEIAD_PORT: String(portA), PLEIAD_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
       assert.equal(b.port, portA, 'B は A と同じポートで待ち受ける');
       m2 = await attachMain(dataDir, b);
       // B は起動で保持役につなぎ、付け直す。この間に保持役へつなぐと親の座を取ってしまうので、見るのは pid だけ

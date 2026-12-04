@@ -73,7 +73,7 @@ export default async function (t) {
   const relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {} });
   const relayPort = (await relay.listen(0, '127.0.0.1')).port;
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_NOTIFY_MIN_TURN_MS: '0' },
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_NOTIFY_MIN_TURN_MS: '0' },
     dataDir: path.join(scratch, 'data'), timeoutMs: 30_000,
   });
   const host = await within(open({ port: server.port, token: server.token }), 10_000, 'サーバーへの接続');

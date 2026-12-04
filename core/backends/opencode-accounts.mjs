@@ -19,7 +19,7 @@ const contains = (root, candidate) => {
 // The CLI's default credential store. An account must never reach into it, and
 // a link that would make the private area resolve to it fails closed.
 export function defaultOpencodeData() {
-  return path.resolve(process.env.AGENT_HOST_OPENCODE_DATA
+  return path.resolve(process.env.PLEIAD_OPENCODE_DATA
     || path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode'));
 }
 

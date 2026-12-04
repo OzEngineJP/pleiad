@@ -1,12 +1,12 @@
-// ply_shellのジョブを、保持役（core/holder/）の子に載せる（規則 ①・③）。
+// pleiad_shellのジョブを、保持役（core/holder/）の子に載せる（規則 ①・③）。
 // サーバーを入れ替えてもジョブは止まらず、新しいサーバーが起動で保持役の子の一覧から拾う（手放す/引き取るの対は書かない）。
 //   子: core/shell-held-child.mjs（`!` の行と同じ包み。runHostShell で走らせ、stdout・stderr・終わりを 1 行 1 JSON の記録にする）。policy は 'none'
-//   印: 'ply_shell' を通番 1 に置く（記録を捨てさせない。出力は runHostShell の上限で stdout・stderr それぞれ 256 KB まで）
-//   札: { kind: 'ply_shell', v: 1, sessionId, jobId, jobKind, command, cwd, shell, startedAt, stoppedBy? }。起こすときに置き、止めるときに stoppedBy を置き直す
+//   印: 'pleiad_shell' を通番 1 に置く（記録を捨てさせない。出力は runHostShell の上限で stdout・stderr それぞれ 256 KB まで）
+//   札: { kind: 'pleiad_shell', v: 1, sessionId, jobId, jobKind, command, cwd, shell, startedAt, stoppedBy? }。起こすときに置き、止めるときに stoppedBy を置き直す
 //   ack: 画面へ流し終えた出力の行（ジョブの outputBuffer に足した位置）。付け直したサーバーは、印から ack までを出力の組み立てだけに使い、その先を足す。
 //       終わりの行（done）は、ack 済みなら前のサーバーが終わりを処理している（onJobEnd を呼び直さない）。ack より後なら、このサーバーが終わりを処理する
 //   記録は、終わった後も output・list で読めるように残す（release は JOBS_KEPT から溢れたとき。core/shell-bridge.mjs）
-// 載せるかの切り替え: AGENT_HOST_PLY_SHELL_HOLDER。既定は載せる（置き場は core/process.mjs が決める）。`off` で今の流れ（サーバーの子）
+// 載せるかの切り替え: PLEIAD_TOOL_SHELL_HOLDER。既定は載せる（置き場は core/process.mjs が決める）。`off` で今の流れ（サーバーの子）
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { bootEnv } from './boot-env.mjs';
@@ -15,8 +15,8 @@ import { holderSource } from './adopt.mjs';
 import { start as startProcess, holderRootFor } from './process.mjs';
 
 const CHILD = fileURLToPath(new URL('./shell-held-child.mjs', import.meta.url));
-export const PLY_SHELL_MARK = 'ply_shell';
-export const PLY_SHELL_CARD_KIND = 'ply_shell';
+export const PLY_SHELL_MARK = 'pleiad_shell';
+export const PLY_SHELL_CARD_KIND = 'pleiad_shell';
 export const PLY_SHELL_CARD_VERSION = 1;
 /** 札の上限（保持役の label の上限 256 KB より十分小さく。越える行は保持役に載せない） */
 const CARD_MAX_BYTES = 64 * 1024;
@@ -24,8 +24,8 @@ const CARD_MAX_BYTES = 64 * 1024;
 const lineOf = value => `${JSON.stringify(value)}\n`;
 const parse = line => { try { const value = JSON.parse(line); return value && typeof value === 'object' ? value : null; } catch { return null; } };
 
-/** 保持役に載せる切り替え。既定は載せる（置き場は core/process.mjs が決める）。AGENT_HOST_PLY_SHELL_HOLDER=off で載せない（戻し道） */
-export const plyShellHolderEnabled = (env = process.env) => String(bootEnv('AGENT_HOST_PLY_SHELL_HOLDER') ?? env.AGENT_HOST_PLY_SHELL_HOLDER ?? '').trim().toLowerCase() !== 'off';
+/** 保持役に載せる切り替え。既定は載せる（置き場は core/process.mjs が決める）。PLEIAD_TOOL_SHELL_HOLDER=off で載せない（戻し道） */
+export const plyShellHolderEnabled = (env = process.env) => String(bootEnv('PLEIAD_TOOL_SHELL_HOLDER') ?? env.PLEIAD_TOOL_SHELL_HOLDER ?? '').trim().toLowerCase() !== 'off';
 
 /** 走っているジョブの札 */
 export const plyShellCard = job => ({ kind: PLY_SHELL_CARD_KIND, v: PLY_SHELL_CARD_VERSION, sessionId: job.sessionId, jobId: job.id, jobKind: job.kind,
@@ -117,7 +117,7 @@ function heldJob(source) {
  *   start(job, { timeoutMs }) … 保持役に子を起こし、heldJob を返す。載せないとき（切り替えが off・つなげない・札が大きすぎる）は null（今の流れ）
  *   adoptable()               … 起動で拾うジョブ（[{ card, held }]）。居る保持役にだけつなぐ
  */
-export function createPlyShellHolder({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT'), key = bootEnv('AGENT_HOST_RUNTIME_KEY') ?? '', appVersion = '',
+export function createPlyShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), key = bootEnv('PLEIAD_RUNTIME_KEY') ?? '', appVersion = '',
   enabled = plyShellHolderEnabled, log = console.error } = {}) {
   return {
     async start(job, { timeoutMs }) {
@@ -135,7 +135,7 @@ export function createPlyShellHolder({ dataDir, root = bootEnv('AGENT_HOST_RUNTI
         });
       } catch (error) {
         // i18n-ignore: サーバーのログ（log は console.error）
-        log('  保持役につなげないので、ply_shell のジョブを今の形で走らせる:', String(error?.code ?? error?.message ?? error));
+        log('  保持役につなげないので、pleiad_shell のジョブを今の形で走らせる:', String(error?.code ?? error?.message ?? error));
         return null;
       }
       if (!started) return null;

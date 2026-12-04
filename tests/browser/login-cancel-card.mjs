@@ -5,7 +5,7 @@
 //   - 初回の案内の行: 同じく［やめる］と開く・写す入口。やめたら［ログイン］へ戻る
 // 実行: node tests/browser/login-cancel-card.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake のバックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
-// fake のログインは AGENT_HOST_FAKE_LOGIN_MS の間待ち、AGENT_HOST_FAKE_LOGIN_FAIL=timeout で時間切れにする
+// fake のログインは PLEIAD_FAKE_LOGIN_MS の間待ち、PLEIAD_FAKE_LOGIN_FAIL=timeout で時間切れにする
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,7 +31,7 @@ let browser;
 async function serve(env) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-login-cancel-'));
   dirs.push(dataDir);
-  const server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', ...env } });
+  const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', ...env } });
   servers.push(server);
   return `http://127.0.0.1:${server.port}/?token=${server.token}`;
 }
@@ -81,7 +81,7 @@ try {
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const scenes = [];
 
-  scenes.push(['設定のカード: 待っている間とやめる', await serve({ AGENT_HOST_FAKE_LOGIN_MS: '60000' }), {}, async page => {
+  scenes.push(['設定のカード: 待っている間とやめる', await serve({ PLEIAD_FAKE_LOGIN_MS: '60000' }), {}, async page => {
     const before = await cardState(page);
     check(before.state === '未ログイン' && before.act === 'ログイン', 'はじめは「未ログイン」と［ログイン］', before);
     await page.locator(`${card} [data-act="login"]`).focus();
@@ -123,7 +123,7 @@ try {
     await page.waitForFunction(sel => document.querySelector(`${sel} [data-act="login"]`)?.textContent.trim() === 'ログイン', card, { timeout: 10000 });
   }]);
 
-  scenes.push(['設定のカード: 時間切れ', await serve({ AGENT_HOST_FAKE_LOGIN_MS: '1500', AGENT_HOST_FAKE_LOGIN_FAIL: 'timeout' }), {}, async page => {
+  scenes.push(['設定のカード: 時間切れ', await serve({ PLEIAD_FAKE_LOGIN_MS: '1500', PLEIAD_FAKE_LOGIN_FAIL: 'timeout' }), {}, async page => {
     await page.locator(`${card} [data-act="login"]`).click();
     await page.waitForFunction(sel => document.querySelector(`${sel} > .auth-note`), card, { timeout: 15000 });
     await page.waitForTimeout(400);
@@ -138,7 +138,7 @@ try {
     check((await cardState(page)).note === null, 'やり直すと時間切れの一文は消える');
   }]);
 
-  scenes.push(['初回の案内の行: 待っている間とやめる', await serve({ AGENT_HOST_FAKE_LOGIN_MS: '60000' }), { onboarding: true }, async page => {
+  scenes.push(['初回の案内の行: 待っている間とやめる', await serve({ PLEIAD_FAKE_LOGIN_MS: '60000' }), { onboarding: true }, async page => {
     await page.waitForSelector('#onboardingDialog[open] #onboardingAgentList [data-act="login"]', { timeout: 20000 });
     const row = '#onboardingAgentList .onboarding-agent-item';
     const hint = await page.evaluate(() => document.getElementById('onboardingError').textContent.trim());

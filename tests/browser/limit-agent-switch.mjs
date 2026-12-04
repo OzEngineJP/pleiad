@@ -20,10 +20,10 @@ if (shots) await fs.mkdir(shots, { recursive: true });
 let server, client, browser, compatApi;
 try {
   server = await startServer({ dataDir: path.join(scratch, 'data'), env: {
-    AGENT_HOST_BACKENDS: 'fake,antigravity,codex',
-    AGENT_HOST_AGY_BIN: 'node "' + path.join(ROOT, 'tests/lib/fake-agy.mjs') + '"',
-    AGENT_HOST_CODEX_BIN: 'node "' + path.join(ROOT, 'tests/lib/fake-codex.mjs') + '"',
-    AGENT_HOST_LOCALE: 'ja',
+    PLEIAD_BACKENDS: 'fake,antigravity,codex',
+    PLEIAD_AGY_BIN: 'node "' + path.join(ROOT, 'tests/lib/fake-agy.mjs') + '"',
+    PLEIAD_CODEX_BIN: 'node "' + path.join(ROOT, 'tests/lib/fake-codex.mjs') + '"',
+    PLEIAD_LOCALE: 'ja',
     ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')),
   } });
   client = await open({ port: server.port, token: server.token, autoAllow: true });
@@ -40,7 +40,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' });
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
-  await page.addInitScript(() => localStorage.setItem('agent-host-lang', 'ja'));
+  await page.addInitScript(() => localStorage.setItem('pleiad-lang', 'ja'));
   await page.goto('http://127.0.0.1:' + server.port + '/?token=' + server.token);
   await page.locator('#groups .row[data-session="' + sessionId + '"]').evaluate(row => row.click());
   const resume = page.locator('#resume');

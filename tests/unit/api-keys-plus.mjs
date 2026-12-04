@@ -68,13 +68,13 @@ export default async function (t) {
     {
       const d = await fresh();
       const session = fakeSession();
-      const { apiKeys } = wire(d, { session, env: { AGENT_HOST_OPENROUTER_API: 'https://or.test/api' } });
+      const { apiKeys } = wire(d, { session, env: { PLEIAD_OPENROUTER_API: 'https://or.test/api' } });
       await apiKeys.init();
       const { id } = await apiKeys.add({ provider: 'openrouter', label: 'x', key: A });
       t.ok('選んでいなければ useEndpoint は null', (await apiKeys.useEndpoint('judge:routing')) === null && (await apiKeys.useEndpoint('voice')) === null);
       await apiKeys.setUse('judge:routing', id);
       const ep = await apiKeys.useEndpoint('judge:routing');
-      t.ok('OpenRouter のキー（judge:routing）: kind=openrouter・AGENT_HOST_OPENROUTER_API の送り先・キーの Bearer',
+      t.ok('OpenRouter のキー（judge:routing）: kind=openrouter・PLEIAD_OPENROUTER_API の送り先・キーの Bearer',
         ep.kind === 'openrouter' && ep.baseUrl === 'https://or.test/api' && (await ep.authorization()) === `Bearer ${A}`);
       await apiKeys.setUse('voice', id);
       const vep = await apiKeys.useEndpoint('voice');
@@ -85,7 +85,7 @@ export default async function (t) {
       const jep = await apiKeys.useEndpoint('judge:routing'), pep = await apiKeys.useEndpoint('voice');
       t.ok('plus（judge:routing）: kind=plus・<PLUS_API>/v1/proxy/openrouter・ID トークンの Bearer',
         jep.kind === 'plus' && jep.baseUrl === `${API}/v1/proxy/openrouter` && (await jep.authorization()) === 'Bearer tok-1');
-      t.ok('plus（voice）: <PLUS_API>/v1/proxy/voice。AGENT_HOST_OPENROUTER_API は効かない',
+      t.ok('plus（voice）: <PLUS_API>/v1/proxy/voice。PLEIAD_OPENROUTER_API は効かない',
         pep.baseUrl === `${API}/v1/proxy/voice` && !pep.baseUrl.includes('or.test'));
       t.ok('authorization は呼ぶたびに ID トークンを取る（force で取り直し）', (await jep.authorization({ force: true })) === 'Bearer tok-2' && session.calls.forced === 1);
       t.ok('hasUse は endpoint があるときだけ true（値は読まない）', (await apiKeys.hasUse('voice')) === true && (await apiKeys.hasUse('judge:routing')) === true);

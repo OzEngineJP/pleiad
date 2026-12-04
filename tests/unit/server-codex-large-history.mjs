@@ -1,7 +1,7 @@
 // 画像の多い Codex の会話（作り物: fake の app-server の "images:14"。1 枚 1.6 MB の base64 で、会話を丸ごと返すと 22 MB を超える）を、
 // 本物の保持役（1 行の上限 16 MiB）に載せた app-server でサーバー全体を通して扱う（core/backends/codex-history.mjs）。LLM は呼ばない
 //   1. paginated（今の codex の会話）: 委譲した子が 14 枚を作って終わり、完了の返答が依頼元に届く。子の会話はすぐ開け、画像は保存先（/local-file）で、base64 を運ばない。
-//      ply_task_send の追加の指示が届いて終わる。会話を丸ごと返す thread/read を使わず、thread/resume には excludeTurns を付ける
+//      pleiad_task_send の追加の指示が届いて終わる。会話を丸ごと返す thread/read を使わず、thread/resume には excludeTurns を付ける
 //   2. legacy（ページ読みのできない古い会話）: 丸ごと読むと保持役が行を捨てる。会話を開くと待ち続けずに「大きすぎて読み込めない」で失敗にする。
 //      委譲した子は失敗にせず、流れてきた返答を注意書き付きで結果にする
 //   3. 後片付け: 保持役が残らない
@@ -35,9 +35,9 @@ async function withServer(label, extraEnv, fn) {
     holderPid = found.pid;
     found.client.close();
     server = await startServer({ dataDir, timeoutMs: 40_000, env: {
-      AGENT_HOST_BACKENDS: 'fake,codex', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-      AGENT_HOST_CODEX_BIN: `node "${fake}"`, FAKE_CODEX_LOG: codexLog, FAKE_CODEX_IMAGE_DIR: path.join(work, 'generated_images'),
-      AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_TASK_SILENCE_MINUTES: '0', ...extraEnv,
+      PLEIAD_BACKENDS: 'fake,codex', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+      PLEIAD_CODEX_BIN: `node "${fake}"`, FAKE_CODEX_LOG: codexLog, FAKE_CODEX_IMAGE_DIR: path.join(work, 'generated_images'),
+      PLEIAD_RUNTIME_ROOT: root, PLEIAD_TASK_SILENCE_MINUTES: '0', ...extraEnv,
     } });
     c = await open({ port: server.port, token: server.token, autoAllow: true });
     const calls = async () => (await fs.readFile(codexLog, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -72,7 +72,7 @@ function delegation(c) {
   };
   const delegate = async (task, cwd) => {
     const from = c.mark();
-    await c.cmd('runTurn', { backend: 'fake', cwd, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'codex', task }) });
+    await c.cmd('runTurn', { backend: 'fake', cwd, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'codex', task }) });
     const ev = await c.waitFor(e => e.type === 'tool.result' && String(e.text).includes('"taskId"'), { from, ms: 60_000 });
     return { parent: ev.sessionId, task: JSON.parse(ev.text) };
   };
@@ -126,9 +126,9 @@ export default async function (t) {
       && log.some(x => x.method === 'thread/items/list') && log.some(x => x.method === 'thread/turns/list'),
       JSON.stringify(log.filter(x => x.method?.startsWith('thread/')).map(x => `${x.method}${x.includeTurns ? '+turns' : ''}${x.limit ? `:${x.limit}` : ''}`)).slice(0, 600));
 
-    // 追加の指示（ply_task_send）: 同じ子にもう 1 ターン。今までは thread/resume の答え（会話の中身つき）が保持役で捨てられて届かなかった
-    const sent = await call(parent, 'ply_task_send', { taskId: task.taskId, message: 'images:1 もう 1 枚' });
-    t.ok('ply_task_send を受け付ける', !sent.error, JSON.stringify(sent).slice(0, 300));
+    // 追加の指示（pleiad_task_send）: 同じ子にもう 1 ターン。今までは thread/resume の答え（会話の中身つき）が保持役で捨てられて届かなかった
+    const sent = await call(parent, 'pleiad_task_send', { taskId: task.taskId, message: 'images:1 もう 1 枚' });
+    t.ok('pleiad_task_send を受け付ける', !sent.error, JSON.stringify(sent).slice(0, 300));
     const again = await settle(task.taskId, parent, r => r.result === 'images:1 を作りました');
     t.ok('追加の指示が子に届いて終わり、その返答が完了として届く', again.status === 'completed' && again.result === 'images:1 を作りました' && !again.error,
       JSON.stringify({ status: again.status, result: again.result, error: again.error }));

@@ -18,7 +18,7 @@ export const title = 'データ置き場のロック: 別プロセスが持っ�
 const url = file => pathToFileURL(path.join(ROOT, file)).href;
 const exists = file => fs.stat(file).then(() => true, () => false);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const env = dir => ({ ...process.env, AGENT_HOST_DATA: dir, AGENT_HOST_LOCALE: 'ja', LOCK_URL: url('core/data-lock.mjs'), STORE_URL: url('core/store.mjs'), DB_URL: url('core/db.mjs'), DIR: dir });
+const env = dir => ({ ...process.env, PLEIAD_DATA: dir, PLEIAD_LOCALE: 'ja', LOCK_URL: url('core/data-lock.mjs'), STORE_URL: url('core/store.mjs'), DB_URL: url('core/db.mjs'), DIR: dir });
 
 /** ロックを持ったまま待つ別プロセス。{ pid, kill() } */
 async function holder(dir, script = `const { acquireDataLock } = await import(process.env.LOCK_URL); acquireDataLock(process.env.DIR); console.log('held ' + process.pid); setInterval(() => {}, 1000);`) {
@@ -168,14 +168,14 @@ export default async function (t) {
     // ---- サーバー: 同じデータ置き場へ 2 台目は起動しない
     {
       const dir = await tmp('server');
-      const first = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: dir });
+      const first = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: dir });
       servers.push(first);
       const body = JSON.parse(await fs.readFile(path.join(dir, LOCK_FILE), 'utf8'));
-      const error = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: dir, timeoutMs: 30_000 }).then(second => { servers.push(second); return null; }, e => e);
+      const error = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: dir, timeoutMs: 30_000 }).then(second => { servers.push(second); return null; }, e => e);
       t.ok('同じデータ置き場へ 2 台目のサーバーは起動せず、理由（持ち主の PID）を出して終わる', /別の Pleiad/.test(error?.message ?? '') && error.message.includes(String(body.pid)), error?.message?.slice(0, 400));
       t.ok('起動に失敗した 2 台目は、1 台目のロックに触れない', JSON.parse(await fs.readFile(path.join(dir, LOCK_FILE), 'utf8')).pid === body.pid);
       await first.stop();
-      const again = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: dir });
+      const again = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: dir });
       servers.push(again);
       t.ok('1 台目が終わったあとは（強制終了でロックが残っていても）起動し直せる', JSON.parse(await fs.readFile(path.join(dir, LOCK_FILE), 'utf8')).pid !== body.pid);
       void readSessions; void sleep;

@@ -1,4 +1,4 @@
-// 次の発言を待つ agy を AGENT_HOST_AGY_IDLE_MS で止める（core/backends/antigravity.mjs の armIdle）。
+// 次の発言を待つ agy を PLEIAD_AGY_IDLE_MS で止める（core/backends/antigravity.mjs の armIdle）。
 //
 // 動いている agy は起動の時にしかキーチェーンの資格情報を読まず、メモリのトークンを更新して書き戻す。
 // 長く生かした agy が、切り替えた後のログインを古い方で上書きするので、待っている agy を時間で止める（docs/specs/host.md）。
@@ -75,7 +75,7 @@ export default async function (t) {
       const pidFile = path.join(dir, 'agy-pids.json');
       const argsFile = path.join(dir, 'agy-args.json');
       dataDirs.push([dataDir, path.join(dir, 'runtime')]);
-      const env = { AGENT_HOST_BACKENDS: 'antigravity', AGENT_HOST_AGY_BIN: `node "${fake}"`, AGENT_HOST_AGY_IDLE_MS: String(2 ** 31), AGENT_HOST_AGY_HOLDER: 'off', FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ARGS_FILE: argsFile };
+      const env = { PLEIAD_BACKENDS: 'antigravity', PLEIAD_AGY_BIN: `node "${fake}"`, PLEIAD_AGY_IDLE_MS: String(2 ** 31), PLEIAD_AGY_HOLDER: 'off', FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ARGS_FILE: argsFile };
       await seedModels(dataDir);
       const s = await startServer({ env, dataDir, timeoutMs: 30_000 });
       const c = await open({ port: s.port, token: s.token });
@@ -98,9 +98,9 @@ export default async function (t) {
       const argsFile = path.join(dir, 'agy-args.json');
       dataDirs.push([dataDir, root]);
       const env = {
-        AGENT_HOST_BACKENDS: 'antigravity', AGENT_HOST_AGY_BIN: `node "${fake}"`, AGENT_HOST_AGY_IDLE_MS: String(IDLE_MS),
+        PLEIAD_BACKENDS: 'antigravity', PLEIAD_AGY_BIN: `node "${fake}"`, PLEIAD_AGY_IDLE_MS: String(IDLE_MS),
         FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ARGS_FILE: argsFile,
-        ...(held ? { AGENT_HOST_RUNTIME_ROOT: root } : { AGENT_HOST_AGY_HOLDER: 'off' }),
+        ...(held ? { PLEIAD_RUNTIME_ROOT: root } : { PLEIAD_AGY_HOLDER: 'off' }),
       };
       await seedModels(dataDir);
       const s = await startServer({ env, dataDir, timeoutMs: 30_000 });

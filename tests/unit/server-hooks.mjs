@@ -22,7 +22,7 @@ export default async function (t) {
     await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
     await write(path.join(home, '.claude', 'settings.json'), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notify --token SECRET-VALUE' }] }] } });
     await write(path.join(cwd, '.claude', 'settings.json'), { hooks: { PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'echo project' }] }] } });
-    host = await startServer({ dataDir: path.join(tmp, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', USERPROFILE: home, HOME: home,
+    host = await startServer({ dataDir: path.join(tmp, 'data'), env: { PLEIAD_BACKENDS: 'fake', USERPROFILE: home, HOME: home,
       CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude') } });
     client = await open(host);
 
@@ -65,8 +65,8 @@ export default async function (t) {
 
     // ---- Codex の app-server（身代わり）の hooks/list から信頼状態を取る
     await write(path.join(cwd, '.codex', 'hooks.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo guard' }] }] } });
-    host = await startServer({ dataDir: path.join(tmp, 'data2'), timeoutMs: 30_000, env: { AGENT_HOST_BACKENDS: 'codex', USERPROFILE: home, HOME: home,
-      CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`,
+    host = await startServer({ dataDir: path.join(tmp, 'data2'), timeoutMs: 30_000, env: { PLEIAD_BACKENDS: 'codex', USERPROFILE: home, HOME: home,
+      CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`,
       FAKE_CODEX_HOOK_TRUST: 'untrusted', FAKE_CODEX_PLUGIN_HOOK: '1' } });
     client = await open(host);
     const trusted = await client.cmd('sessionHooks', { cwd, backend: 'codex', trust: true });

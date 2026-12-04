@@ -8,7 +8,7 @@
 //   (d) 保持役に載った子を B が木ごと止めて、agy と中継の孫が残らないか
 // LLM は gemini-3.8-flash-low で 2 ターン（短い応答・シェルは echo 1 回）。agy の会話は ~/.gemini/antigravity-cli に残る（終わりに sessionId を出す）。
 // 置き場は worktree の temporary/zdu-agy-held/（データ置き場・実行場所・作業場所）。保持役は終わりに shutdown する。
-// agy は AGENT_HOST_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ。台本のターンは付け直しの前に終わるので、(b) の中継ぎは通らない）。
+// agy は PLEIAD_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ。台本のターンは付け直しの前に終わるので、(b) の中継ぎは通らない）。
 //
 //   node scripts/zero-downtime/agy/held-swap.mjs [--model <id>]
 import fs from 'node:fs/promises';

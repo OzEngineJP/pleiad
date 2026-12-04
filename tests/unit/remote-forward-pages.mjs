@@ -66,7 +66,7 @@ export default async function(t) {
       headers: { cookie: 'device-secret', authorization: 'bearer device', host: 'evil', 'x-pleiad-page-ports': 'evil', 'accept-encoding': 'gzip' } });
     const req = requests.at(-1);
     t.ok('ファイルページはホストの Cookie で読み、端末の token・Cookie・Authorization を落とす',
-      page.head.status === 200 && req.port === pagePorts.main && req.path === '/_pleiad/s/s1/files?path=a' && req.headers.cookie === 'agent_host_token=host-ui' && !req.headers.authorization);
+      page.head.status === 200 && req.port === pagePorts.main && req.path === '/_pleiad/s/s1/files?path=a' && req.headers.cookie === 'pleiad_token=host-ui' && !req.headers.authorization);
     t.ok('認証済みの端末 origin をヘッダーへ渡し、CSP を端末の隔離 port に直す',
       JSON.parse(req.headers['x-pleiad-page-ports']).pages === localPorts.main && req.headers['accept-encoding'] === 'identity' &&
       page.head.headers['content-security-policy'] === `frame-src http://localhost:51235; connect-src http://localhost:${pagePorts.isolated}0 http://localhost:${pagePorts.isolated}/assets/`);

@@ -70,7 +70,7 @@ export default async function (t) {
     usage: { devices: 0, sessions: 0 }, sync: {},
   };
   const dataDir = path.join(scratch, 'data');
-  const config = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
+  const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
   const st = { signedIn: true, account: plus.state.accounts[UID], client: null, hostState: null };
   st.client = createPlusClient({ config, getIdToken: async () => plus.issueIdToken(UID), appVersion: 'test' });
   const hostSeen = [];

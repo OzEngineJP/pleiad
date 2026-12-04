@@ -60,7 +60,7 @@ export default async function (t) {
       places[pathKey(p)] = { instruction: { agents: {} } };
     }
     await fs.writeFile(path.join(dataDir, 'context-agents.json'), JSON.stringify({ version: DOC_AGENTS_VERSION, defaults: {}, places }, null, 2));
-    host = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', HOME: path.join(tmp, 'oshome'), USERPROFILE: path.join(tmp, 'oshome'), PLEIAD_SCAN_HOME: home } });
+    host = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', HOME: path.join(tmp, 'oshome'), USERPROFILE: path.join(tmp, 'oshome'), PLEIAD_SCAN_HOME: home } });
     client = await open(host);
 
     const repo1 = await mkRepo('repo1');

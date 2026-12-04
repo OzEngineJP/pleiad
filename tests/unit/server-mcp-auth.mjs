@@ -29,8 +29,8 @@ export default async function (t) {
     } }));
 
     host = await startServer({ dataDir, timeoutMs: 30_000, env: {
-      AGENT_HOST_BACKENDS: 'fake,antigravity',
-      AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`,
+      PLEIAD_BACKENDS: 'fake,antigravity',
+      PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`,
     } });
     client = await open(host);
 

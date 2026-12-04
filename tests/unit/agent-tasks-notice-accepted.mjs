@@ -6,12 +6,12 @@ import { readAgentTasks, writeAgentTasks, readSessions, writeSessions } from '..
 import { interruptionNote, taskStop } from '../../core/interrupt-stops.mjs';
 
 async function openParentStore(dir, instance) {
-  const previous = process.env.AGENT_HOST_DATA;
-  process.env.AGENT_HOST_DATA = dir;
+  const previous = process.env.PLEIAD_DATA;
+  process.env.PLEIAD_DATA = dir;
   try { return await import(`../../core/store.mjs?notice-restart=${instance}`); }
   finally {
-    if (previous === undefined) delete process.env.AGENT_HOST_DATA;
-    else process.env.AGENT_HOST_DATA = previous;
+    if (previous === undefined) delete process.env.PLEIAD_DATA;
+    else process.env.PLEIAD_DATA = previous;
   }
 }
 const recover = store => task => store.recoverTaskNotice(task, taskStop(task, { noticeUnconfirmed: true }));
@@ -49,7 +49,7 @@ export default async function(t) {
         await turnRunning.promise;   // 通知で始まったターンが続いている間
         return 'ok';
       } });
-      const task = await m.call('owner', 'ply_delegate', { backend: 'fake', task: 'one' });
+      const task = await m.call('owner', 'pleiad_delegate', { backend: 'fake', task: 'one' });
       await until(() => calls.length === 1);
       t.ok('受理の前は送ったか分からないので settling に数え、保存は delivering',
         m.settling && m.settlingSessions().join() === 'owner' && m.get(task.taskId).notification === 'delivering'
@@ -77,7 +77,7 @@ export default async function(t) {
         if (ending === 'throw') throw new Error('turn failed');
         return 'requeue';
       } });
-      const task = await m.call('owner', 'ply_delegate', { backend: 'fake', task: 'two' });
+      const task = await m.call('owner', 'pleiad_delegate', { backend: 'fake', task: 'two' });
       await until(() => calls.length === 1 && !m.settling);
       await sleep(1300);
       t.ok(`受理の後にターンが ${ending} で終わっても送り直さない`, calls.length === 1 && m.get(task.taskId).notification === 'sent' && readAgentTasks(dir)[task.taskId].notification === 'sent');
@@ -94,7 +94,7 @@ export default async function(t) {
         await accepted();
         return 'ok';
       } });
-      const task = await m.call('owner', 'ply_delegate', { backend: 'fake', task: 'three' });
+      const task = await m.call('owner', 'pleiad_delegate', { backend: 'fake', task: 'three' });
       await until(() => calls.length >= 1 && !m.settling);
       t.ok('受理されない requeue は pending に戻る', m.get(task.taskId).notification === 'pending' && !m.settling);
       open = true;
@@ -116,7 +116,7 @@ export default async function(t) {
         await accepted();
         return 'ok';
       } });
-      const task = await m.call('owner', 'ply_delegate', { backend: 'fake', task: 'auth retry' });
+      const task = await m.call('owner', 'pleiad_delegate', { backend: 'fake', task: 'auth retry' });
       await until(() => attempts === 1 && !m.settling);
       const stored = readAgentTasks(dir)[task.taskId];
       t.ok('起動前の認証失敗では pending を保存し、再送時刻はファイルに残さない',
@@ -133,7 +133,7 @@ export default async function(t) {
       await until(() => m.get(task.taskId).notification === 'sent' && !m.settling);
       t.ok('認証が戻れば送って sent を保存する', attempts === 3 && readAgentTasks(dir)[task.taskId].notification === 'sent');
       loginReady = false;
-      const next = await m.call('owner', 'ply_delegate', { backend: 'fake', task: 'auth fails again' });
+      const next = await m.call('owner', 'pleiad_delegate', { backend: 'fake', task: 'auth fails again' });
       await until(() => attempts === 4 && !m.settling);
       t.ok('送達後にまた認証が失敗すれば表示を出せる', shown === 2 && m.get(next.taskId).notification === 'pending');
     }
@@ -153,7 +153,7 @@ export default async function(t) {
       } });
       let restartedParent;
       try {
-        const { taskId } = await m.call('owner', 'ply_delegate', { backend: 'fake', task: phase });
+        const { taskId } = await m.call('owner', 'pleiad_delegate', { backend: 'fake', task: phase });
         await until(() => waiting);
         const rows = readAgentTasks(dir);
         t.ok(`再起動前（${phase}）の記録は識別子付きの delivering`, rows[taskId].notification === 'delivering' && !!rows[taskId].noticeId);
@@ -169,11 +169,11 @@ export default async function(t) {
         if (phase === 'before') await until(() => b.get(taskId).notification === 'sent');
         const note = interruptionNote('en', (await restartedParent.get('owner')).stops);
         const expected = phase === 'attempting' ? 'unknown' : 'sent';
-        const status = await b.call('owner', 'ply_task_status', { taskId });
+        const status = await b.call('owner', 'pleiad_task_status', { taskId });
         t.ok(`再起動後（${phase}）に再送・受領済み・結果への入口を区別する`,
           status.result === `result:${phase}` && status.notification === expected
           && delivered.join() === (phase === 'before' ? rows[taskId].noticeId : '')
-          && (phase === 'attempting' ? note?.body.includes('ply_task_status') && note.keys.length === 1 : note === null));
+          && (phase === 'attempting' ? note?.body.includes('pleiad_task_status') && note.keys.length === 1 : note === null));
         if (phase === 'attempting') {
           await restartedParent.takeStops('owner', note.keys);
           await recover(restartedParent)(rows[taskId]);
@@ -195,7 +195,7 @@ export default async function(t) {
           await parent.recordTaskNoticeReceipt('owner', tasks, 'attempting');
           throw new Error('transport lost before confirmation');
         } });
-        const task = await m.call('owner', 'ply_delegate', { backend: 'fake', task: 'exception' });
+        const task = await m.call('owner', 'pleiad_delegate', { backend: 'fake', task: 'exception' });
         await until(() => m.get(task.taskId).notification === 'unknown');
         t.ok('配送中の例外も親に結果への入口を残す',
           interruptionNote('en', (await parent.get('owner')).stops)?.body.includes(task.taskId));
@@ -211,7 +211,7 @@ export default async function(t) {
         execute: async (_task, _prompt, signal) => { await new Promise(resolve => { release = resolve; signal.addEventListener('abort', resolve, { once: true }); }); return { outcome: 'ok', text: 'done' }; },
         deliver: async () => 'ok',
         deliverSilence: async (_task, _minutes, { accepted }) => { await silence.promise; accepted(); await pending.promise; return 'ok'; } });
-      await m.call('owner', 'ply_delegate', { backend: 'fake', task: 'work' });
+      await m.call('owner', 'pleiad_delegate', { backend: 'fake', task: 'work' });
       await until(() => release);
       clock = 15 * 60000; m.checkSilence();
       await until(() => m.settling);

@@ -4,10 +4,13 @@
 //   - エージェントに pleiad_* の Cookie を見せない・2 つの port の Cookie を読み書きさせない
 // 中継は会話の窓のタブのことしか渡さない。URL と Cookie の値はログに書かない。
 import { PAGES_PATH } from '../page-auth.mjs';
+import { LEGACY_MAIN_COOKIE_NAME } from '../legacy-names.mjs';
 import { createPageCookie } from './page-cookie.mjs';
 
-/** Pleiad の Cookie の名前の前置き（pleiad_pages など） */
+/** Pleiad の Cookie の名前の前置き（pleiad_pages・pleiad_token など） */
 export const PLEIAD_COOKIE_PREFIX = 'pleiad_';
+const isPleiadCookieName = name => typeof name === 'string' && (name.startsWith(PLEIAD_COOKIE_PREFIX) || name === LEGACY_MAIN_COOKIE_NAME);
+const isPleiadCookiePair = part => part.startsWith(PLEIAD_COOKIE_PREFIX) || part.startsWith(`${LEGACY_MAIN_COOKIE_NAME}=`);
 const COOKIE_READS = new Set(['Network.getCookies']);
 const COOKIE_WRITES = new Set(['Network.setCookie', 'Network.setCookies', 'Network.deleteCookies']);
 const DEFAULT_PORTS = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443 };
@@ -69,7 +72,7 @@ export function pleiadVerdict(value, { ports, sessionId } = {}) {
 /** Cookie の引数が Pleiad のものを指すか（名前が pleiad_*・url が 3 つの port・パスが /_pleiad/ の localhost） */
 function pleiadCookie(cookie, ports) {
   if (!cookie || typeof cookie !== 'object') return false;
-  if (typeof cookie.name === 'string' && cookie.name.startsWith(PLEIAD_COOKIE_PREFIX)) return true;
+  if (isPleiadCookieName(cookie.name)) return true;
   if (cookie.url != null && pleiadVerdict(cookie.url, { ports, sessionId: null }) !== null) return true;
   const domain = typeof cookie.domain === 'string' ? cookie.domain.toLowerCase().replace(/^\./, '').replace(/\.$/, '') : null;
   const host = domain ?? (cookie.url != null ? parts(cookie.url)?.host ?? null : null);
@@ -80,17 +83,17 @@ function pleiadCookie(cookie, ports) {
 function stripCookies(list) {
   return list.filter(item => {
     const name = item?.cookie?.name ?? item?.name;
-    return !(typeof name === 'string' && name.startsWith(PLEIAD_COOKIE_PREFIX));
+    return !isPleiadCookieName(name);
   });
 }
 
 /** Cookie の見出しの値から pleiad_* を除く（全部消えたら null） */
 function stripHeader(value) {
-  const kept = String(value).split(';').map(part => part.trim()).filter(part => part && !part.startsWith(PLEIAD_COOKIE_PREFIX));
+  const kept = String(value).split(';').map(part => part.trim()).filter(part => part && !isPleiadCookiePair(part));
   return kept.length ? kept.join('; ') : null;
 }
-/** Set-Cookie の行が pleiad_* を入れるものか（名前の前の空白は読み飛ばす） */
-const setsPleiad = line => String(line).trimStart().startsWith(PLEIAD_COOKIE_PREFIX);
+/** Set-Cookie の行が pleiad_* または旧名の Cookie を入れるものか（名前の前の空白は読み飛ばす） */
+const setsPleiad = line => isPleiadCookiePair(String(line).trimStart());
 /** Set-Cookie の見出しの値（Chrome は複数の行を改行でつなぐ）から pleiad_* の行を除く（全部消えたら null） */
 function stripSetCookie(value) {
   const kept = String(value).split('\n').filter(line => line.trim() && !setsPleiad(line));
@@ -145,7 +148,7 @@ function stripResponse(response) {
 function stripCookieLines(list) {
   return list.filter(item => {
     const name = item?.cookie?.name;
-    if (typeof name === 'string' && name.startsWith(PLEIAD_COOKIE_PREFIX)) return false;
+    if (isPleiadCookieName(name)) return false;
     return !(typeof item?.cookieLine === 'string' && setsPleiad(item.cookieLine));
   });
 }

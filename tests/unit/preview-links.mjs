@@ -8,7 +8,7 @@ export const title = '隔離したプレビューのリンクを親で確認し�
 
 export default function(t) {
   const sent=[]; const handlers={};
-  const links=()=>sent.filter(m=>m.type==='ply-preview-open-link');
+  const links=()=>sent.filter(m=>m.type==='pleiad-preview-open-link');
   const location={hash:'',href:'http://iso.localhost/',protocol:'http:',assign(){},reload(){}};
   const child={
     URL, location, window:{}, parent:{postMessage:data=>sent.push(data)},
@@ -44,7 +44,7 @@ export default function(t) {
   assert.equal(links()[4].external,true,'中クリックは既定のブラウザー');
   assert(!dispatch('https://example.com/right','',{type:'auxclick',button:2}));
   assert.equal(links().length,5,'右クリックは拾わない');
-  assert(!visualizationDocument('x',{resize:false}).includes('ply-preview-open-link'));
+  assert(!visualizationDocument('x',{resize:false}).includes('pleiad-preview-open-link'));
   t.ok('リンクと window.open を通知し、同一ページのアンカーは枠内で動かす',true);
 
   // 読み直す前の位置を親へ預け（宛先は命令の送り元の出どころ）、読み込み直した文書で戻す（少しの間追う・利用者が触れたらやめる）
@@ -213,7 +213,7 @@ export default function(t) {
     body:{append(){}},
   };
   try {
-    const message=(source,url)=>({source,data:{type:'ply-preview-open-link',url,newWindow:true}});
+    const message=(source,url)=>({source,data:{type:'pleiad-preview-open-link',url,newWindow:true}});
     assert.equal(handlePreviewLinkMessage(message(forged,'https://example.com/')),false);
     assert.equal(handlePreviewLinkMessage(message(trusted,'javascript:alert(1)')),false);
     assert.equal(handlePreviewLinkMessage(message(trusted,'https://user:pass@example.com/')),false);

@@ -2,7 +2,7 @@ import { randomId } from '../../dom.mjs';
 import { t as translate } from '../../i18n.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 
-const storageKey = 'agent-host-drafts-v1';
+const storageKey = 'pleiad-drafts-v1';
 const delay = 400;
 const unchanged = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 

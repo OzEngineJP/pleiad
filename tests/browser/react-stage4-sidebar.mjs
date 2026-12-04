@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 process.env.PW_CORE ??= 'playwright-core';
 const { startRig, makeRoot, openPage } = await import('../lib/child-modal-rig.mjs');
-const rig = await startRig({ tag: 'sidebar-window', env: { AGENT_HOST_LOCALE: 'en' } });
+const rig = await startRig({ tag: 'sidebar-window', env: { PLEIAD_LOCALE: 'en' } });
 try {
   const { page } = rig;
   page.setDefaultTimeout(7000);
@@ -14,7 +14,7 @@ try {
   const channel = await invoke('channels.create', { name: 'Fixture channel' });
   const thread = await invoke('channels.post', { channelId: channel.id, text: 'Fixture thread', new: true });
   await invoke('channels.post', { channelId: channel.id, threadId: thread.id, text: 'Fixture reply' });
-  await page.addInitScript(() => localStorage.setItem('agent-host-lang', 'en'));
+  await page.addInitScript(() => localStorage.setItem('pleiad-lang', 'en'));
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
     const host = socket.connectToServer();
     const requests = new Map();

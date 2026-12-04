@@ -65,7 +65,7 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
   }
   let paintContextMeter, paintContextMenu, paintContextStatus;
   function paintContextStripNow() {
-    document.dispatchEvent(new Event('ply-context-usage'));
+    document.dispatchEvent(new Event('pleiad-context-usage'));
     const usage = state.contextWindow;
     const show = Boolean(state.current && (usage || state.compactionAt || state.compactionPhase || state.rebuildPhase));
     contextShown = show;

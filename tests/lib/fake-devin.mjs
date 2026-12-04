@@ -170,7 +170,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
         captureTurnConfig();
         const session = load(p.sessionId);
         if (p.cwd && session.cwd !== p.cwd) throw new Error('cwd mismatch');
-        // ターンごとに届く接続先（ply_context の口はターンごとのトークン）。再開でもその回の分を覚える
+        // ターンごとに届く接続先（pleiad_context の口はターンごとのトークン）。再開でもその回の分を覚える
         session.mcpServers = p.mcpServers ?? []; persist(session);
         replay(session); update(session.sessionId, { sessionUpdate: 'config_option_update', configOptions: configs(session) });
         if (session.lastUsage) usageUpdate(session, session.lastUsage);
@@ -320,8 +320,8 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
         let reply = `fixture: ${text}`;
         if (text.includes('[env]')) reply = JSON.stringify({ cwd: process.cwd(), configHome: process.env.DEVIN_CONFIG_HOME ?? null, sessions: process.env.DEVIN_SESSIONS_DIR,
           mcpServers: (session.mcpServers ?? []).map(s => s.name), seenEnv: session.seenEnv ?? [], prompt: text });
-        // ply_context（Pleiad のコンテキストの口）を MCP 越しに実際に叩く。[context-tools] は一覧、末尾の行の context:{...} は tools/call
-        const contextServer = (session.mcpServers ?? []).find(s => s?.name === 'ply_context' && s.url);
+        // pleiad_context（Pleiad のコンテキストの口）を MCP 越しに実際に叩く。[context-tools] は一覧、末尾の行の context:{...} は tools/call
+        const contextServer = (session.mcpServers ?? []).find(s => s?.name === 'pleiad_context' && s.url);
         const contextCall = async (method, params) => {
           const headers = { 'content-type': 'application/json' };
           for (const h of contextServer.headers ?? []) headers[h.name] = h.value;

@@ -16,7 +16,7 @@ const N = 25;
 
 export default async function (t) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-attach-nolimit-'));
-  const server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });

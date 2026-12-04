@@ -21,7 +21,7 @@ export default async function (t) {
   const cliDir = path.join(scratch, 'cli-config');
   await fs.mkdir(cliDir, { recursive: true });
   await fs.writeFile(path.join(cliDir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: '22222222-1111-4000-8000-00000000000a', emailAddress: 'logged-in@example.com' } }));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', CLAUDE_CONFIG_DIR: cliDir, ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')) }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', CLAUDE_CONFIG_DIR: cliDir, ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')) }, dataDir: scratch });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const row = async id => (await c.cmd('listSessions')).find(s => s.id === id);
   try {
@@ -81,14 +81,14 @@ export default async function (t) {
 
     // アカウントを書かない固定の委譲は、段ごとの候補に入っているアカウントだけを使う。どの段にも無ければ断る
     const from = c.mark();
-    await c.runTurn({ sessionId: plain, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'whoami' }) });
+    await c.runTurn({ sessionId: plain, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'whoami' }) });
     const refusedDelegate = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === plain, { from, ms: 60000 });
     t.ok('段にそのエージェントのアカウントが 1 つも無ければ、固定の委譲を断り、自動の選択を勧める',
       refusedDelegate.isError && refusedDelegate.text.includes('段') && refusedDelegate.text.includes('自動'), refusedDelegate.text);
     await c.cmd('setDelegationRouting', { settings: { tiers: { t1: [`fake@${work}:fake-model`] } } });
 
     // 委譲した子の会話も親のアカウントを継ぐ（継ぐアカウントが段にある）
-    await c.runTurn({ sessionId: plain, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'whoami' }) });
+    await c.runTurn({ sessionId: plain, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'whoami' }) });
     let task;
     for (let i = 0; i < 600 && !(task = (await c.cmd('agentTasks')).find(r => r.parentSessionId === plain && r.notification === 'sent')); i++) await sleep(50);
     t.ok('委譲した子の会話は親のアカウントで走る', task?.result === fingerprint(work), task ? `${task.status} ${task.result}` : 'no task');

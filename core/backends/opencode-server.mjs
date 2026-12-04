@@ -8,7 +8,7 @@ import { createV2Protocol } from './opencode-v2.mjs';
 import { opencodeRelay } from '../opencode-relay.mjs';
 import {t} from '../i18n.mjs';
 
-const START_TIMEOUT_MS = Number(process.env.AGENT_HOST_OPENCODE_START_MS) || 60_000;
+const START_TIMEOUT_MS = Number(process.env.PLEIAD_OPENCODE_START_MS) || 60_000;
 const REQUEST_TIMEOUT_MS = 120_000;
 export function startupUrl(line) {
   let parsed;try {parsed=JSON.parse(line);}catch{return null;}

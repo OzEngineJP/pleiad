@@ -114,7 +114,7 @@ Requires Android 13 or later.
 | `phone-04-approval.png` | 承認を待っている会話（`npm test` の実行の許可） |
 | `phone-05-notification-settings.png` | 通知の設定 |
 
-作り話のデータ: ホスト名（`desktop-home`・`laptop`・`studio-pc`）・確認コード・通知の設定はスクリプトの中のアプリのプラグインの代わり（`PleiadRemote` の偽物）が返す。会話は fake のバックエンドが、スクリプトに書いた返事（`AGENT_HOST_FAKE_VOICE_REPLY`）で作る。フォルダは `temporary/play-store-demo/` の下に作り、ホームもそこに向ける。試験用のバックエンドの名前（Fake (test)）は、撮る前に画面の字を「エージェント」に置き換える。
+作り話のデータ: ホスト名（`desktop-home`・`laptop`・`studio-pc`）・確認コード・通知の設定はスクリプトの中のアプリのプラグインの代わり（`PleiadRemote` の偽物）が返す。会話は fake のバックエンドが、スクリプトに書いた返事（`PLEIAD_FAKE_VOICE_REPLY`）で作る。フォルダは `temporary/play-store-demo/` の下に作り、ホームもそこに向ける。試験用のバックエンドの名前（Fake (test)）は、撮る前に画面の字を「エージェント」に置き換える。
 ロック画面の通知は、ブラウザーでは撮れないので載せていない（要るなら実機で撮る）。
 
 ## リリースノート（「このリリースの新機能」）の型

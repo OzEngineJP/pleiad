@@ -104,20 +104,20 @@ function VisualizationTools({ event, card, label }: { event: PresentEvent; card:
         click.stopPropagation();
         const button = click.currentTarget;
         if (!openVisualizationTab(bundle, button, caption, path)) {
-          void withContent(content => emit(button, 'ply-visualize-browser', { content, title: caption, bundle, path }));
+          void withContent(content => emit(button, 'pleiad-visualize-browser', { content, title: caption, bundle, path }));
         }
       }}>{icon(panelIcon)}</Button>
     {path && visualizationOsAllowed() && <Button className="h-btn h-icon visualize-external" title={t('browser.openExternal')}
       aria-label={t('browser.openExternal')} onClick={click => {
         click.stopPropagation();
-        emit(click.currentTarget, 'ply-visualize-external', { path });
+        emit(click.currentTarget, 'pleiad-visualize-external', { path });
       }}>{icon(openInBrowserIcon)}</Button>}
     <Button className="h-btn h-icon visualize-menu" title={t('files.currentActions')} aria-label={t('files.currentActions')}
       onClick={click => {
         click.stopPropagation();
         const button = click.currentTarget;
         const rect = button.getBoundingClientRect();
-        emit(button, 'ply-visualize-menu', { x: rect.left, y: rect.bottom + 4, path, hash: bundle?.hash, entry: bundle?.entry, title: caption, withContent });
+        emit(button, 'pleiad-visualize-menu', { x: rect.left, y: rect.bottom + 4, path, hash: bundle?.hash, entry: bundle?.entry, title: caption, withContent });
       }}>{icon(moreIcon)}</Button>
   </span>;
 }

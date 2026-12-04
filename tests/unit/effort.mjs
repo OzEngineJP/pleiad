@@ -27,7 +27,7 @@ export default async function(t) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-effort-'));
   let server, client;
   try {
-    server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+    server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open({ port: server.port, token: server.token });
     const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: ROOT });
     const get = async () => (await client.cmd('listSessions')).find(s => s.id === sessionId);
@@ -39,7 +39,7 @@ export default async function(t) {
     await client.cmd('setTurnSettings', { sessionId, cwd: ROOT });
     assert.equal((await get()).nextSettings.effort, 'high');
     client.close(); await server.stop();
-    server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+    server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open({ port: server.port, token: server.token });
     assert.equal((await get()).nextSettings.effort, 'high');
     const turn = await client.runTurn({ sessionId, prompt: 'echo:effort' });

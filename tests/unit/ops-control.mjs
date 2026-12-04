@@ -1,7 +1,7 @@
 // 操作の一覧をサーバー越しに（fake バックエンド。LLM もネットワークも要らない）。
 //   - control.json: 場所・中身・権限・pid・種類。終了時に自分のものだけ消す
 //   - HTTP の認証: トークン無し・知らないトークン・画面のトークン・別の口のトークンは通らない。CLI 用トークンは /api/ops だけに効く
-//   - 会話への束縛: ply_control の接続は全会話に渡り、同じトークンで CLI（環境変数）も同じ会話に束縛される。会話ごとに別
+//   - 会話への束縛: pleiad_control の接続は全会話に渡り、同じトークンで CLI（環境変数）も同じ会話に束縛される。会話ごとに別
 //   - 権限の配線: 会話の承認モード（bypass・ask・plan）→ policy。束縛なしは NEEDS_UI。human-only は agent に見えない
 //   - human-only は 5 つだけ: 外した操作は agent の一覧に出て呼べ（同じ本体・記録は by: agent）、5 つは一覧にも呼び出しにも出ない
 //   - 承認カード: ask の会話の guarded は会話にカード（settingChange）を出し、待たずに承認待ち（202・requestId）で返る。許可・拒否・受領証の不一致。
@@ -47,7 +47,7 @@ export default async function (t) {
   await writeJson(path.join(home, '.claude', 'settings.json'), { hooks: { Stop: [{ hooks: [{ type: 'command', command: `notify --token ${MARKER}` }] }] } });
   await writeJson(path.join(dataDir, 'mcp-servers.json'), { version: 1, servers: { x: { transport: 'stdio', auth: 'none', enabled: true, command: 'node', args: ['srv.js', '--token', MARKER], envKeys: ['PLAIN_NAME'] } } });
 
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', USERPROFILE: home, HOME: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude') }, dataDir, timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', USERPROFILE: home, HOME: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude') }, dataDir, timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   const base = `http://127.0.0.1:${server.port}`;
   try {
@@ -71,7 +71,7 @@ export default async function (t) {
     t.ok('画面のトークンは Bearer でも ?token= でも通らない', (await api(server.token, 'GET', '/api/ops')).status === 401 && (await api(null, 'GET', `/api/ops?token=${server.token}`)).status === 401);
     t.ok('CLI 用トークンは画面（静的ファイル）・MCP の口・WS に効かない', (await fetch(`${base}/?token=${cli}`)).status === 401 && (await api(cli, 'POST', '/mcp/control', { jsonrpc: '2.0', id: 1, method: 'ping' })).status === 401
       && (await fetch(`${base}/index.html`, { headers: { authorization: `Bearer ${cli}` } })).status === 401);
-    t.ok('画面のトークンは ply_control の口に効かない', (await api(server.token, 'POST', '/mcp/control', { jsonrpc: '2.0', id: 1, method: 'ping' })).status === 401);
+    t.ok('画面のトークンは pleiad_control の口に効かない', (await api(server.token, 'POST', '/mcp/control', { jsonrpc: '2.0', id: 1, method: 'ping' })).status === 401);
     const wsRejected = await open({ port: server.port, token: cli }).then(() => false, () => true);
     t.ok('CLI 用トークンでは WS につながらない', wsRejected);
     t.ok('メソッドの違いは 405（GET /api/ops/<id>・POST /api/ops・DELETE）', (await api(cli, 'GET', '/api/ops/app.status')).status === 405 && (await api(cli, 'POST', '/api/ops', {})).status === 405 && (await api(cli, 'DELETE', '/api/ops')).status === 405);
@@ -101,7 +101,7 @@ export default async function (t) {
     t.ok('束縛されない CLI の guarded は 403 と NEEDS_UI（画面へ誘導）', guarded.status === 403 && guarded.body.code === 'NEEDS_UI', JSON.stringify(guarded.body));
     t.ok('束縛されない主体では write は通る（会話の id を省けないので INVALID）', (await api(cli, 'POST', '/api/ops/sessions.setTitle', { title: 'x' })).body.code === 'INVALID');
 
-    // ---- 会話に束縛された接続（ply_control は全会話に渡る）
+    // ---- 会話に束縛された接続（pleiad_control は全会話に渡る）
     const start = async (mode) => {
       const turn = await c.runTurn({ prompt: 'control-info', sessionId: null, cwd: ROOT, backend: 'fake', mode }, { ms: 30_000 });
       const loaded = await c.cmd('loadSession', { sessionId: turn.sessionId });
@@ -110,7 +110,7 @@ export default async function (t) {
     const ask = await start('default'), bypass = await start('bypass'), plan = await start('plan');
     // 承認カードを出す会話（結果の通知でターンが増えるので、後で本文を読む ask とは分ける）
     const asker = await start('default');
-    t.ok('全会話に ply_control が渡り、環境変数（PLEIAD_CONTROL_URL・TOKEN）と指示文がある', ask.info.url === `${base}/mcp/control` && ask.info.env.join() === 'PLEIAD_CONTROL_URL,PLEIAD_CONTROL_TOKEN'
+    t.ok('全会話に pleiad_control が渡り、環境変数（PLEIAD_CONTROL_URL・TOKEN）と指示文がある', ask.info.url === `${base}/mcp/control` && ask.info.env.join() === 'PLEIAD_CONTROL_URL,PLEIAD_CONTROL_TOKEN'
       && ask.info.envUrl === base && ask.info.sameToken === true && /list_ops/.test(ask.info.instructions) && /^[a-f0-9]{64}$/.test(ask.info.token));
     t.ok('会話ごとに別のトークン（CLI 用トークンとも別）', new Set([ask.info.token, bypass.info.token, plan.info.token, asker.info.token, cli]).size === 5);
     const again = await c.runTurn({ prompt: 'control-info', sessionId: ask.sessionId, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 30_000 });
@@ -135,7 +135,7 @@ export default async function (t) {
     const afterOther = (await api(cli, 'POST', '/api/ops/sessions.get', { sessionId: ask.sessionId })).body.result;
     t.ok('別の会話の題も変えられ（write）、どの会話の AI かが残る', otherTitle.status === 200 && afterOther.title === '別の会話から' && afterOther.changes.find((x) => x.to === '別の会話から')?.bySession === bypass.sessionId);
     const viaMcp = await api(bound(plan), 'POST', '/mcp/control', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'call_op', arguments: { op: 'sessions.list', args: { limit: 1 } } } });
-    t.ok('ply_control の MCP でも同じトークンで呼べる（読む操作は読み取りの会話でも通る）', viaMcp.body.result.isError !== true && JSON.parse(viaMcp.body.result.content[0].text).sessions.length === 1);
+    t.ok('pleiad_control の MCP でも同じトークンで呼べる（読む操作は読み取りの会話でも通る）', viaMcp.body.result.isError !== true && JSON.parse(viaMcp.body.result.content[0].text).sessions.length === 1);
 
     // 人間の操作は by: human のまま
     await c.cmd('invoke', { op: 'sessions.setTitle', args: { sessionId: bypass.sessionId, title: '人間が変えた題' } });
@@ -165,7 +165,7 @@ export default async function (t) {
     const card = await cardFor(asker.sessionId, from);
     t.ok('承認が要る会話の guarded は、待たずに 202 と承認待ち（pending・PENDING_APPROVAL・requestId・文）で返る', asked.status === 202 && asked.body.ok === true && asked.body.pending === true
       && asked.body.result.status === 'pending' && asked.body.result.code === 'PENDING_APPROVAL' && /^setting-/.test(asked.body.result.requestId) && asked.body.result.message.includes(asked.body.result.requestId), JSON.stringify(asked.body));
-    t.ok('会話に承認カードを出す（操作・受領証・requestId・エージェント。「常に許可」は無い）', card.toolName === 'ply_control' && card.canAlways === false
+    t.ok('会話に承認カードを出す（操作・受領証・requestId・エージェント。「常に許可」は無い）', card.toolName === 'pleiad_control' && card.canAlways === false
       && card.settingChange.op === 'probe.guarded' && /^[a-f0-9]{32}$/.test(card.settingChange.receipt) && card.settingChange.requestId === asked.body.result.requestId
       && card.settingChange.agent.id === 'fake' && card.settingChange.note === 'probe', JSON.stringify(card.settingChange));
     const runningNow = (await api(cli, 'POST', '/api/ops/app.running', {})).body.result;
@@ -195,7 +195,7 @@ export default async function (t) {
     t.ok('human-only は束縛された会話にも出ない（bypass でも）', !(await api(bound(bypass), 'GET', '/api/ops')).body.result.ops.some((o) => o.id === 'probe.humanOnly') && (await api(bound(bypass), 'POST', '/api/ops/probe.humanOnly', {})).status === 404);
     const hiddenList = await api(bound(bypass), 'POST', '/mcp/control', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_ops', arguments: {} } });
     const hiddenCall = await api(bound(bypass), 'POST', '/mcp/control', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'call_op', arguments: { op: 'probe.humanOnly', args: {} } } });
-    t.ok('human-only は ply_control の list_ops に現れず、call_op でも NOT_FOUND',
+    t.ok('human-only は pleiad_control の list_ops に現れず、call_op でも NOT_FOUND',
       !JSON.parse(hiddenList.body.result.content[0].text).ops.some((o) => o.id === 'probe.humanOnly')
       && hiddenCall.body.result.isError === true && JSON.parse(hiddenCall.body.result.content[0].text).code === 'NOT_FOUND');
     t.ok('人間（画面）は guarded も human-only も通る', (await c.cmd('invoke', { op: 'probe.guarded', args: {} })).done === true && (await c.cmd('invoke', { op: 'probe.humanOnly', args: {} })).done === true);
@@ -213,7 +213,7 @@ export default async function (t) {
     const cliIds = (await api(cli, 'GET', '/api/ops')).body.result.ops.map((o) => o.id);
     const boundOps = (await api(bound(bypass), 'GET', '/api/ops')).body.result.ops;
     const listedOps = JSON.parse(hiddenList.body.result.content[0].text).ops;
-    t.ok('human-only から外した 14 の操作は、外の CLI・会話の CLI・ply_control の list_ops に出る', MOVED.every((id) => cliIds.includes(id) && boundOps.some((o) => o.id === id) && listedOps.some((o) => o.id === id)),
+    t.ok('human-only から外した 14 の操作は、外の CLI・会話の CLI・pleiad_control の list_ops に出る', MOVED.every((id) => cliIds.includes(id) && boundOps.some((o) => o.id === id) && listedOps.some((o) => o.id === id)),
       MOVED.filter((id) => !listedOps.some((o) => o.id === id)).join(' '));
     const ofFive = (o) => o.risk === 'human-only' || HUMAN_ONLY_COMMANDS.has(registry.get(o.id)?.legacyCommand);
     t.ok('5 つ（承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリング）に当たる操作は、どの agent の一覧にも無い', !boundOps.some(ofFive) && !listedOps.some(ofFive));
@@ -222,7 +222,7 @@ export default async function (t) {
     t.ok('CPU プロファイルの上限は 300 秒', (await api(cli, 'POST', profileOp, { seconds: 301 })).body.code === 'INVALID');
     const profileStart = await api(bound(bypass), 'POST', '/mcp/control', { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'call_op', arguments: { op: 'app.cpuProfile', args: { seconds: 1 } } } });
     const { profileId, state } = JSON.parse(profileStart.body.result.content[0].text);
-    t.ok('ply_control から CPU プロファイルを開始できる', state === 'running' && typeof profileId === 'string');
+    t.ok('pleiad_control から CPU プロファイルを開始できる', state === 'running' && typeof profileId === 'string');
     let profileResult;
     for (let i = 0; i < 100; i++) {
       profileResult = (await api(cli, 'POST', profileOp, { profileId })).body.result;
@@ -231,7 +231,7 @@ export default async function (t) {
     }
     let cliOutput = '';
     const cliExit = await runCli(['app', 'cpu-profile', '--profile-id', profileId, '--json'], {
-      env: { AGENT_HOST_DATA: dataDir },
+      env: { PLEIAD_DATA: dataDir },
       stdout: { write: (text) => { cliOutput += text; } },
       stderr: { write: (text) => t.note(text) },
     });
@@ -243,7 +243,7 @@ export default async function (t) {
       (await Promise.all(['setMode', 'resolvePermission', 'claudeAccounts', 'remoteDevices', 'compatEndpointDefault', 'setRemoteSettings', 'compatEndpointSave'].map((n) => callCode(n)))).every((code) => code === 'NOT_FOUND'));
     // ---- 画面の中だけ（ui-internal）から移した操作
     const { MOVED: UI_MOVED, KEPT: UI_KEPT } = await import('./ops-session-work.mjs');
-    t.ok('画面の中だけから移した 24 の操作は ply_control の list_ops に出て、残した ui-internal の 11 はどの操作にも当たらない',
+    t.ok('画面の中だけから移した 24 の操作は pleiad_control の list_ops に出て、残した ui-internal の 11 はどの操作にも当たらない',
       Object.values(UI_MOVED).every((id) => listedOps.some((o) => o.id === id)) && !listedOps.some((o) => UI_KEPT.includes(registry.get(o.id)?.legacyCommand)),
       Object.values(UI_MOVED).filter((id) => !listedOps.some((o) => o.id === id)).join(' '));
     const shellRun = await api(bound(bypass), 'POST', '/mcp/control', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'call_op', arguments: { op: 'shell.run', args: { command: 'echo ops-shell-ok', reason: '確かめる' } } } });
@@ -255,7 +255,7 @@ export default async function (t) {
       && shellLog.some((x) => x.field === 'op' && x.to === 'shell.run' && x.by === 'agent'), JSON.stringify({ shellRows, shellLog: shellLog.slice(-3) }));
     const agentSettings = (await api(bound(bypass), 'POST', '/api/ops/settings.list', {})).body.result.settings.map((x) => x.key);
     t.ok('agent の settings.list に、承認モードの既定（mode）と既定のアカウント（claudeAccount）は無い', [...HUMAN_ONLY_SETTINGS].every((k) => !agentSettings.includes(k)) && agentSettings.includes('model'));
-    t.ok('agent が設定 mode を get しても SETTING_NOT_FOUND（ply_control の call_op）', (await callCode('settings.get', { key: 'mode' })) === 'SETTING_NOT_FOUND');
+    t.ok('agent が設定 mode を get しても SETTING_NOT_FOUND（pleiad_control の call_op）', (await callCode('settings.get', { key: 'mode' })) === 'SETTING_NOT_FOUND');
 
     t.ok('worktrees の設定操作は一覧から消えた', !cliIds.some((id) => ['worktrees.setSettings', 'worktrees.settings'].includes(id)));
     t.ok('worktrees.keep: 無い作業場所は 404 と WORKTREE_NOT_FOUND', (await api(bound(ask), 'POST', '/api/ops/worktrees.keep', { id: 'nope' })).body.code === 'WORKTREE_NOT_FOUND');
@@ -436,7 +436,7 @@ export default async function (t) {
     t.ok('T6 伏せ字は秘密らしい名前の欄に効いている（agentSitePermissions の token）', (await api(cli, 'POST', '/api/ops/settings.get', { key: 'agentSitePermissions' })).body.result.value[0].token === '••••');
     const files = await Promise.all((await fs.readdir(dataDir)).map(async (f) => [f, await fs.readFile(path.join(dataDir, f), 'utf8').catch(() => '')]));
     t.ok('（確認）目印は秘密の置き場に実際に入っている', files.filter(([, text]) => text.includes(MARKER)).length >= 4);
-    t.ok('control.json の cliToken は ply_control や /api/ops の返りに出ない', everything.every(([, , body]) => !body.includes(cli)));
+    t.ok('control.json の cliToken は pleiad_control や /api/ops の返りに出ない', everything.every(([, , body]) => !body.includes(cli)));
   } finally {
     c.close();
     await server.stop();
@@ -457,7 +457,7 @@ export default async function (t) {
   t.ok('壊れたファイルは消さない（持ち主が分からない）', (await fs.readFile(controlFilePath(dir2), 'utf8')) === '{broken');
 
   const desktopDir = path.join(scratch, 'desktop-data');
-  const desktop = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: desktopDir, entry: path.join(ROOT, 'tests', 'lib', 'parent-port-server.mjs'), timeoutMs: 60_000 });
+  const desktop = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: desktopDir, entry: path.join(ROOT, 'tests', 'lib', 'parent-port-server.mjs'), timeoutMs: 60_000 });
   try {
     const written = JSON.parse(await fs.readFile(controlFilePath(desktopDir), 'utf8'));
     t.ok('デスクトップ版（utilityProcess。process.parentPort がある）は kind: desktop', written.kind === 'desktop' && written.origin === `http://127.0.0.1:${desktop.port}`);

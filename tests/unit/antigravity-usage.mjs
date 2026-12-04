@@ -71,7 +71,7 @@ export default async function(t) {
   try {
     const argsFile = path.join(dir, 'args.json');
     server = await startServer({ dataDir: path.join(dir, 'data'), env: {
-      AGENT_HOST_BACKENDS: 'antigravity', AGENT_HOST_AGY_BIN: `node "${fake}"`, FAKE_AGY_ARGS_FILE: argsFile,
+      PLEIAD_BACKENDS: 'antigravity', PLEIAD_AGY_BIN: `node "${fake}"`, FAKE_AGY_ARGS_FILE: argsFile,
     } });
     client = await open({ port: server.port, token: server.token });
     const result = await client.cmd('providerUsage', { backend: 'antigravity' });

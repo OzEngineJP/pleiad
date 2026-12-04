@@ -9,8 +9,8 @@ const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args }
 export default async function(t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-delegation-'));
 
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake,antigravity',
-    AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"` }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake,antigravity',
+    PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"` }, dataDir: scratch });
   // 親より強い子を委譲するときは、親の会話で1回だけ承認カードが出る（fake の auto は範囲を強制できないので、親が auto の委譲で出る。
   // agy も ACP の承認モードを持つので、agy の子では出ない）。それを数えたうえで許可する（止まったままだと委譲が始まらない）。
   // 承認の中継を測る節では答えを保留する（hold）。それ以外は今までどおり即許可する
@@ -45,10 +45,10 @@ export default async function(t) {
     return JSON.parse(ev.text);
   };
   try {
-    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CHILD_RESULT', title: '  子の  短い\n名前  ' }) });
+    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CHILD_RESULT', title: '  子の  短い\n名前  ' }) });
     const sid = first.sessionId;
     const reply = JSON.parse(c.events.find(e => e.type === 'tool.result' && e.sessionId === sid).text);
-    t.ok('ply_delegate の返り値は taskId が先頭で、依頼文 task を返し直さない', Object.keys(reply)[0] === 'taskId' && /^ply-task-/.test(reply.taskId) && !('task' in reply) && reply.title === '子の 短い 名前', Object.keys(reply).join());
+    t.ok('pleiad_delegate の返り値は taskId が先頭で、依頼文 task を返し直さない', Object.keys(reply)[0] === 'taskId' && /^ply-task-/.test(reply.taskId) && !('task' in reply) && reply.title === '子の 短い 名前', Object.keys(reply).join());
     let rows = await awaitTasks(rows => rows.length === 1 && rows[0].notification === 'sent');
     await c.waitFor(e => e.type === 'completionReady' && e.sessionId === sid, { ms: 10000 });
     t.ok('子の結果を受け取った依頼元の完了を一度だけ知らせる',
@@ -63,7 +63,7 @@ export default async function(t) {
       ends.some(e => e.sessionId === child.sessionId && e.delegated === true) && ends.filter(e => e.sessionId === sid).every(e => !e.delegated));
     const parent = await c.cmd('loadSession', { sessionId: sid });
     t.ok('完了通知を人間の発言と区別する', parent.messages.filter(m => m.internalTaskNotice).length === 1);
-    await c.runTurn({ sessionId: sid, prompt: prompt('ply_task_send', { taskId: child.taskId, message: 'echo:FOLLOW_UP' }) });
+    await c.runTurn({ sessionId: sid, prompt: prompt('pleiad_task_send', { taskId: child.taskId, message: 'echo:FOLLOW_UP' }) });
     rows = await awaitTasks(rows => rows[0].result === 'FOLLOW_UP' && rows[0].notification === 'sent');
     t.ok('追加指示が同じ子に届く', rows[0].sessionId === child.sessionId);
     const history = await c.cmd('loadSession', { sessionId: child.sessionId });
@@ -71,19 +71,19 @@ export default async function(t) {
     const delivered = await c.cmd('agentTaskInstructions', { taskId: child.taskId });
     t.ok('詳細取得は選んだタスクの指示と配送状態だけを返す', delivered.instructions.length === 1
       && delivered.instructions[0].text === 'echo:FOLLOW_UP' && delivered.instructions[0].state === 'delivered');
-    const nestedPrompt = prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:DEEP_RESULT' });
+    const nestedPrompt = prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:DEEP_RESULT' });
     await idle(sid);
-    await c.runTurn({ sessionId: sid, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: nestedPrompt }) });
+    await c.runTurn({ sessionId: sid, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: nestedPrompt }) });
     rows = await awaitTasks(rows => rows.some(r => r.task === nestedPrompt && r.notification === 'sent'));
     const nestedResult = rows.find(r => r.task === nestedPrompt).result;
     // 完了通知の文は会話の言語で変わる（tests/unit/i18n-agent.mjs）。ここでは言語に依らない孫の taskId で見分ける
     const grandchild = rows.find(r => r.depth === 2);
     t.ok('孫の結果を受け取った子の最終回答を親へ返す', Boolean(grandchild) && nestedResult.includes(grandchild.taskId) && nestedResult.includes('DEEP_RESULT') && grandchild.notification === 'sent', nestedResult.slice(0, 200));
-    const other = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_task_status', { taskId: child.taskId }) });
+    const other = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_task_status', { taskId: child.taskId }) });
     t.ok('別会話の taskId を MCP から操作できない', other.events.some(e => e.type === 'tool.result' && e.isError));
     await idle(sid);
     const slowMark = c.mark();
-    await c.runTurn({ sessionId: sid, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }) });
+    await c.runTurn({ sessionId: sid, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }) });
     rows = await awaitTasks(rows => rows.some(r => r.task === 'slow' && r.status === 'running'));
     const slow = rows.find(r => r.task === 'slow');
     t.ok('子がまだ動いている間に依頼元の完了を通知しない',
@@ -110,7 +110,7 @@ export default async function(t) {
     for (let i = 0; i < 100; i++) { if (!(await c.cmd('running')).turns.some(t => t.sessionId === sid)) break; await sleep(50); }
     t.ok('親の強さに収まる委譲では聞かない', escalations.length === 0, `${escalations.length} 件聞かれた`);
     await idle(sid);
-    await c.runTurn({ sessionId: sid, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'antigravity', task: 'agy-test-task' }) });
+    await c.runTurn({ sessionId: sid, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'antigravity', task: 'agy-test-task' }) });
     rows = await awaitTasks(rows => rows.some(r => r.backend === 'antigravity' && r.notification === 'sent'));
     const agyChild = rows.find(r => r.backend === 'antigravity');
     t.ok('委譲先 antigravity で子会話を開始し結果を受け取る', agyChild.status === 'completed' && agyChild.result.includes('agy-test-task'));
@@ -124,30 +124,30 @@ export default async function(t) {
     // fake の auto は範囲を強制できない（enforced: false）ので、確認なしを渡す委譲は親の会話で 1 回だけ聞く（core/modes.mjs の unenforced-never）
     await idle(sid);
     const askedBefore = escalations.length;
-    await c.runTurn({ sessionId: sid, mode: 'auto', prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:INHERITED' }) });
+    await c.runTurn({ sessionId: sid, mode: 'auto', prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:INHERITED' }) });
     rows = await awaitTasks(rows => rows.some(r => r.task === 'echo:INHERITED' && r.notification === 'sent'));
     const inherited = rows.find(r => r.task === 'echo:INHERITED');
     t.ok('子は親の承認モードの強さを継ぐ', inherited.mode === 'auto',
       `${inherited.mode} / ${(await c.cmd('listSessions')).find(s => s.id === inherited.sessionId)?.mode}`);
     const asked = escalations.slice(askedBefore);
     t.ok('親より強い委譲は親の会話で1回だけ聞き、何をどの強さで動かすか見せる',
-      asked.length === 1 && asked[0].toolName === 'ply_delegate' && /[（(]auto[）)]/.test(asked[0].title ?? ''), asked.map(e => `${e.toolName}: ${e.title}`).join(' / ') || '聞かれなかった');
+      asked.length === 1 && asked[0].toolName === 'pleiad_delegate' && /[（(]auto[）)]/.test(asked[0].title ?? ''), asked.map(e => `${e.toolName}: ${e.title}`).join(' / ') || '聞かれなかった');
 
-    // ---- 使用枠（ply_usage）。読むだけのツールで、設定の画面（providerUsage）と同じキャッシュを通す
-    const usageTurn = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_usage', {}) });
+    // ---- 使用枠（pleiad_usage）。読むだけのツールで、設定の画面（providerUsage）と同じキャッシュを通す
+    const usageTurn = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_usage', {}) });
     const usageAll = JSON.parse(usageTurn.events.find(e => e.type === 'tool.result').text);
-    t.ok('ply_usage は省略時に使用枠を持つバックエンドだけを返す', usageAll.backends.length === 1 && usageAll.backends[0].backend === 'antigravity'
+    t.ok('pleiad_usage は省略時に使用枠を持つバックエンドだけを返す', usageAll.backends.length === 1 && usageAll.backends[0].backend === 'antigravity'
       && usageAll.backends[0].windows.length === 3 && usageAll.backends[0].windows.every(w => Object.keys(w).sort().join() === 'label,resetsAt,usedPercent'), JSON.stringify(usageAll));
-    const usageOne = await callTool(usageTurn.sessionId, 'ply_usage', { backend: 'antigravity' });
+    const usageOne = await callTool(usageTurn.sessionId, 'pleiad_usage', { backend: 'antigravity' });
     const screen = await c.cmd('providerUsage', { backend: 'antigravity' });
-    t.ok('ply_usage と providerUsage は同じキャッシュを共有する', usageOne.backends[0].checkedAt === usageAll.backends[0].checkedAt
+    t.ok('pleiad_usage と providerUsage は同じキャッシュを共有する', usageOne.backends[0].checkedAt === usageAll.backends[0].checkedAt
       && new Date(screen.quota.checkedAt).toISOString() === usageAll.backends[0].checkedAt);
-    const unknownUsage = await c.runTurn({ sessionId: usageTurn.sessionId, prompt: prompt('ply_usage', { backend: 'nope' }) });
-    t.ok('ply_usage は不明なバックエンド名をエラーで返す', unknownUsage.events.some(e => e.type === 'tool.result' && e.isError && e.text.includes('nope')));
+    const unknownUsage = await c.runTurn({ sessionId: usageTurn.sessionId, prompt: prompt('pleiad_usage', { backend: 'nope' }) });
+    t.ok('pleiad_usage は不明なバックエンド名をエラーで返す', unknownUsage.events.some(e => e.type === 'tool.result' && e.isError && e.text.includes('nope')));
 
     // ---- 承認の中継と、依頼元への「承認待ち」の伝達
     hold = true;
-    const top = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask-slow' }) })).sessionId;
+    const top = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask-slow' }) })).sessionId;
     rows = await awaitTasks(rows => rows.some(r => r.parentSessionId === top));
     const asker = rows.find(r => r.parentSessionId === top);
     const relayed = await awaitPerms(p => [top, asker.sessionId].every(id => p.some(x => x.sessionId === id)));
@@ -157,21 +157,21 @@ export default async function(t) {
       notice.notifyReply === true && !c.events.some(e => e.type === 'permissionNotice' && e.id === cardOf(top)?.id));
     t.ok('中継したカードには「常に許可」を出さない', cardOf(top)?.canAlways === false && cardOf(asker.sessionId)?.canAlways === true);
     t.ok('中継したカードにどの会話の承認かを出す', String(cardOf(top)?.title ?? '').includes('ask-slow'), cardOf(top)?.title ?? '');
-    t.ok('承認待ちの子は依頼元に waiting として見える', (await callTool(top, 'ply_task_status', { taskId: asker.taskId })).status === 'waiting');
+    t.ok('承認待ちの子は依頼元に waiting として見える', (await callTool(top, 'pleiad_task_status', { taskId: asker.taskId })).status === 'waiting');
     const waitedAt = Date.now();
-    const waited = await callTool(top, 'ply_task_wait', { taskId: asker.taskId });
-    t.ok('ply_task_wait は承認待ちならすぐ戻る', waited.status === 'waiting' && Date.now() - waitedAt < 15000, `${Date.now() - waitedAt}ms`);
+    const waited = await callTool(top, 'pleiad_task_wait', { taskId: asker.taskId });
+    t.ok('pleiad_task_wait は承認待ちならすぐ戻る', waited.status === 'waiting' && Date.now() - waitedAt < 15000, `${Date.now() - waitedAt}ms`);
     t.ok('依頼元のターンが終わっても中継した承認は取り下げない', c.waitingCards.some(x => x.sessionId === top));
     await c.cmd('resolvePermission', { id: cardOf(top).id, allow: true });
     t.ok('依頼元で答えると子の承認も決着し、複製が消える',
       await awaitPerms(p => ![top, asker.sessionId].some(id => p.some(x => x.sessionId === id))));
-    t.ok('承認が済めば running に戻る', (await callTool(top, 'ply_task_status', { taskId: asker.taskId })).status === 'running');
+    t.ok('承認が済めば running に戻る', (await callTool(top, 'pleiad_task_status', { taskId: asker.taskId })).status === 'running');
     await c.cmd('cancelAgentTask', { taskId: asker.taskId });
     await awaitTasks(rows => rows.find(r => r.taskId === asker.taskId)?.status === 'cancelled');
 
     // 孫の承認は、子と依頼元の両方まで届く。答えるのはどの会話でもよい
     held.clear();
-    const deepTop = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) }) })).sessionId;
+    const deepTop = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) }) })).sessionId;
     rows = await awaitTasks(rows => rows.some(r => r.parentSessionId === deepTop));
     const mid = rows.find(r => r.parentSessionId === deepTop);
     rows = await awaitTasks(rows => rows.some(r => r.parentSessionId === mid.sessionId));
@@ -185,7 +185,7 @@ export default async function(t) {
 
     // 中断の後片付けで、祖先側の複製が取り残されない
     held.clear();
-    const cancelTop = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) })).sessionId;
+    const cancelTop = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) })).sessionId;
     rows = await awaitTasks(rows => rows.some(r => r.parentSessionId === cancelTop));
     const doomed = rows.find(r => r.parentSessionId === cancelTop);
     await awaitPerms(p => [cancelTop, doomed.sessionId].every(id => p.some(x => x.sessionId === id)));

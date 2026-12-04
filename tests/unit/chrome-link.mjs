@@ -35,7 +35,7 @@ export default async function (t) {
     t.ok('parseControl: ! の行は名前と値、CDP の行は null', parseControl(Buffer.from(controlLine('open', { url: 'ws://x', gen: 1 }).trim())).value.gen === 1 && parseControl(Buffer.from('{"id":1}')) === null);
     t.ok('chromeLinkEnabled: 実行場所と引き継ぎが要り、off で使わない', chromeLinkEnabled({ runtimeRoot: 'R', handover: true, env: {} })
       && !chromeLinkEnabled({ runtimeRoot: '', handover: true, env: {} }) && !chromeLinkEnabled({ runtimeRoot: 'R', handover: false, env: {} })
-      && !chromeLinkEnabled({ runtimeRoot: 'R', handover: true, env: { AGENT_HOST_CHROME_LINK: 'off' } }));
+      && !chromeLinkEnabled({ runtimeRoot: 'R', handover: true, env: { PLEIAD_CHROME_LINK: 'off' } }));
     t.ok('readLinkCard: 形が合わなければ null', readLinkCard({ kind: 'shell' }) === null && readLinkCard({ kind: LINK_CARD_KIND, v: 1, pipe: 'p', secret: 's' })?.pipe === 'p');
   }
 

@@ -69,7 +69,7 @@ try {
   fs.writeFileSync(path.join(home, '.agents/skills/old-notes/SKILL.md'), OLD_NOTES);
 
   server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, AGENT_HOST_OS_OPEN: 'dry',
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, PLEIAD_OS_OPEN: 'dry',
       HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex') } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   const client = await openWs(server);

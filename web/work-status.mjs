@@ -32,7 +32,7 @@ export function behindOfTasks(tasks, { waiting = false } = {}) {
   };
 }
 
-// Pleiad タスク（ply_delegate で委譲した子の会話）のうち、まだ終わっていないもの。
+// Pleiad タスク（pleiad_delegate で委譲した子の会話）のうち、まだ終わっていないもの。
 // 依頼元の会話から見ると裏で動いている子なので、サブエージェントと同じく衛星で待つ（完了は必ず届く）
 const LIVE_TASK = new Set(['queued', 'running', 'cancelling', 'waiting']);
 export function liveTasksOf(tasks, parentSessionId) {
@@ -47,7 +47,7 @@ export function createClientWorkStatus(dependencies) {
   // その間に来る show()（subagent 側のツール名など）は text に覚えるだけで、見出しは変えない。
 
   /** ターン行 -> 裏を待っているなら { n, label }、そうでなければ null */
-  // 委譲した Pleiad タスク（ply_delegate の子の会話）も、この会話の裏で動いている子として数える
+  // 委譲した Pleiad タスク（pleiad_delegate の子の会話）も、この会話の裏で動いている子として数える
   const behindOf = (t) => (t?.phase === "waiting"
     ? behindOfTasks([...(t.background ?? []), ...liveTasksOf(dependencies.state.work.tasks, t.sessionId)], { waiting: true }) : null);
 

@@ -102,7 +102,7 @@ export default async function (t) {
     const savedBootEnv = Object.fromEntries(BOOT_ENV_NAMES.map(name => [name, process.env[name]]));
     let linked;
     try {
-      process.env.AGENT_HOST_HOLDER_IDLE_MS = '800';
+      process.env.PLEIAD_HOLDER_IDLE_MS = '800';
       takeBootEnv(process.env);
       linked = await holderLink({ dataDir: path.join(dir, 'link-idle-data'), root, mode: 'detached' });
       pids.add(linked.pid);

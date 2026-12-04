@@ -8,7 +8,7 @@ import { createFakeGates, fakeSignal } from '../lib/fake-gate.mjs';
 export const name = 'server-delegation-notice';
 export const title = '委譲の完了通知: 走っているターンへ途中送信で届ける・受け取り済みは送らない・複数は 1 つにまとめる（fake）';
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
-const delegate = task => ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task });
+const delegate = task => ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task });
 const NOTICE = 'Pleiad タスク完了通知';
 // サーバーは 500ms ごとに通知を見直す（core/agent-tasks.mjs の kick）。「後から新しいターンも通知も起きない」ことは、
 // 見直しが 2〜3 回回る間だけ観察する。固定の bg のように子の終わりを待つ時間ではなく、起きないことの確認。
@@ -23,7 +23,7 @@ export default async function(t) {
   const boot = async env => {
     const dataDir = await fs.mkdtemp(path.join(scratch, 'data-'));
     const gates = await createFakeGates(scratch);
-    const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...gates.env, ...env }, dataDir });
+    const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env, ...env }, dataDir });
     const c = await open({ port: server.port, token: server.token, autoAllow: true });
     servers.push(server); clients.push(c);
     const tasksOf = async parent => (await c.cmd('agentTasks')).filter(r => r.parentSessionId === parent);
@@ -69,18 +69,18 @@ export default async function(t) {
       t.ok('依頼元はターンの中で通知に答えている', loaded.messages.some(m => m.role === 'assistant' && m.text.includes('受け取った') && m.text.includes(child1.taskId)));
       t.ok('OS の完了通知は依頼元のターンの終わりに 1 回', c.since(mark1).filter(e => e.type === 'completionReady' && e.sessionId === p1).length === 1);
 
-      // B: ply_task_wait で結果を受け取ったら、あとから同じ完了の通知を送らない
+      // B: pleiad_task_wait で結果を受け取ったら、あとから同じ完了の通知を送らない
       const p2 = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: delegate('bg 1 gate:b-child') })).sessionId;
       const mark2 = c.mark();
-      const waiting2 = c.runTurn({ sessionId: p2, prompt: ply('ply_task_wait', { taskId: (await tasksOf(p2))[0].taskId, seconds: 30 }) });
+      const waiting2 = c.runTurn({ sessionId: p2, prompt: ply('pleiad_task_wait', { taskId: (await tasksOf(p2))[0].taskId, seconds: 30 }) });
       // 待ちのツール呼び出しが始まってから、サーバーへ 1 往復して子を終わらせる（待ちの登録そのものは外から見えない。
       // 登録より先に終わっても、結果を受け取って通知が来ない（read）契約は同じ）
-      await c.waitFor(e => e.type === 'tool.start' && e.sessionId === p2 && e.name === 'mcp__ply_agents__ply_task_wait', { from: mark2, ms: 30_000 });
+      await c.waitFor(e => e.type === 'tool.start' && e.sessionId === p2 && e.name === 'mcp__pleiad_agents__pleiad_task_wait', { from: mark2, ms: 30_000 });
       await c.cmd('agentTasks');
       await gates.open('b-child');
       const waited = await waiting2;
       const got = JSON.parse(waited.events.find(e => e.type === 'tool.result' && e.sessionId === p2).text);
-      t.ok('依頼元は ply_task_wait で完了と結果を受け取る', got.status === 'completed');
+      t.ok('依頼元は pleiad_task_wait で完了と結果を受け取る', got.status === 'completed');
       await idle(p2, mark2);
       await sleep(NO_LATE_NOTICE_MS.wait);
       const read = (await tasksOf(p2))[0];
@@ -114,7 +114,7 @@ export default async function(t) {
 
     // ---- 「渡った」合図を後から出すバックエンド（本物の claude / codex と同じ steerConfirms）と、受理されない場合
     {
-      const { server, c, gates, tasksOf, awaitTasks, noticesOf, turnEnds, idle, listening } = await boot({ AGENT_HOST_FAKE_STEER_CONFIRM_MS: '20' });
+      const { server, c, gates, tasksOf, awaitTasks, noticesOf, turnEnds, idle, listening } = await boot({ PLEIAD_FAKE_STEER_CONFIRM_MS: '20' });
 
       // 渡った合図で通知の一行を出す。人間の発言（userMessage）にはしない
       const p4 = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: delegate('bg 1 gate:p4-child') })).sessionId;

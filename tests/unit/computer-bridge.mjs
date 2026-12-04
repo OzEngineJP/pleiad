@@ -4,7 +4,7 @@ import { COMPUTER_TOOL_NAMES, argProblems, argExample } from '../../core/compute
 import { computerDisplay } from '../../core/computer-use/display.mjs';
 
 export const name = 'computer-bridge';
-export const title = 'ply_computer: MCP の面・座標・ゲートの順・アプリの承認・止める・ロック画面・保存（偽の driver）';
+export const title = 'pleiad_computer: MCP の面・座標・ゲートの順・アプリの承認・止める・ロック画面・保存（偽の driver）';
 
 export default async function(t) {
   const h = await createHarness({ waitMs: 400 });
@@ -18,7 +18,7 @@ export default async function(t) {
     const status = async (method, token) => { let code; await h.bridge.handle({ method, headers: { authorization: token, host: 'x' }, [Symbol.asyncIterator]: async function* () { yield Buffer.from('{}'); } }, { writeHead(s) { code = s; }, end() {} }); return code; };
     t.ok('トークンの違う呼び出しは 401。GET は 405', await status('POST', 'Bearer ' + 'f'.repeat(64)) === 401 && await status('POST', undefined) === 401 && await status('GET', a.binding.headers.Authorization) === 405);
     const init = (await a.rpc('initialize', {})).body.result;
-    t.ok('initialize: serverInfo は ply_computer。instructions は返さない（append だけで渡す）。open の instructions は指示文（ja）', init.serverInfo.name === 'ply_computer' && init.instructions === undefined && a.binding.instructions.includes("screenshot") && init.capabilities.tools);
+    t.ok('initialize: serverInfo は pleiad_computer。instructions は返さない（append だけで渡す）。open の instructions は指示文（ja）', init.serverInfo.name === 'pleiad_computer' && init.instructions === undefined && a.binding.instructions.includes("screenshot") && init.capabilities.tools);
     const list = (await a.rpc('tools/list', {})).body.result.tools;
     t.ok('tools/list: ツールは契約の 23 個（request_access・list_granted_applications・screenshot・zoom・switch_display・cursor_position・mouse_move・5 種のクリック・drag・down/up・scroll・type・key・hold_key・wait・wait_until・open_application・computer_batch）',
       list.length === 23 && COMPUTER_TOOL_NAMES.every(n => list.some(x => x.name === n)) && ['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'left_click_drag', 'left_mouse_down', 'left_mouse_up'].every(n => list.some(x => x.name === n)));
@@ -42,7 +42,7 @@ export default async function(t) {
     t.ok('screenshot: 「ディスプレイ 1 / 2・1460×821（実寸 1920×1080 を縮小）」と、最後の行の印（tool・state・title・display・shot・w・h）',
       shot1.text === 'ディスプレイ 1 / 2・1460×821（実寸 1920×1080 を縮小）' && shot1.computer.tool === 'screenshot' && shot1.computer.state === 'ok' && shot1.computer.title === '画面を確かめる'
       && shot1.computer.display === 1 && shot1.computer.w === 1460 && shot1.computer.h === 821 && /^[0-9a-f]{32}$/.test(shot1.computer.shot) && first.isError === false
-      && first.content[0].text.split('\n').at(-1).startsWith('[ply_computer] '));
+      && first.content[0].text.split('\n').at(-1).startsWith('[pleiad_computer] '));
     t.ok('image ブロックはモデルに渡す JPEG（base64）で、保存したものと同じ', first.content[1].type === 'image' && first.content[1].mimeType === 'image/jpeg'
       && Buffer.from(first.content[1].data, 'base64').equals(await h.shots.read(shot1.computer.shot)) && Buffer.from(first.content[1].data, 'base64')[0] === 0xff);
     t.ok('索引に会話の id で記録される', (await h.shots.list())[shot1.computer.shot]?.session === 's1');
@@ -88,7 +88,7 @@ export default async function(t) {
     const c1 = h.connect({ sessionId: 'c1', title: '見積もり' });
     await c1.call('screenshot', { title: 'x' });
     const r1 = await click(c1, 100, 100);
-    t.ok('初めてのアプリは承認のカードを出す（toolName ply_computer・canAlways・input は {}・computerApp にエージェントとアプリ）', h.asked.length === 1 && h.asked[0].toolName === 'ply_computer' && h.asked[0].canAlways === true && JSON.stringify(h.asked[0].input) === '{}'
+    t.ok('初めてのアプリは承認のカードを出す（toolName pleiad_computer・canAlways・input は {}・computerApp にエージェントとアプリ）', h.asked.length === 1 && h.asked[0].toolName === 'pleiad_computer' && h.asked[0].canAlways === true && JSON.stringify(h.asked[0].input) === '{}'
       && h.asked[0].computerApp.agent.id === 'claude' && h.asked[0].computerApp.agent.label === 'Claude' && h.asked[0].computerApp.apps.length === 1 && h.asked[0].computerApp.apps[0].id === FAKE_APPS.notepad.id
       && h.asked[0].computerApp.apps[0].name === 'メモ帳' && h.asked[0].computerApp.apps[0].risk === 'normal' && h.asked[0].sessionId === 'c1', JSON.stringify(h.asked[0]?.computerApp));
     t.ok('見出しはエージェント名とアプリ名（permission.computerApp）。first は、この PC で初めて出すカードだけ true（答えたら 2 枚目からは false）', h.asked[0].title.startsWith('permission.computerApp:') && h.asked[0].title.includes('Claude') && h.asked[0].title.includes('メモ帳') && firstCard.computerApp.first === true && firstCard.title.startsWith('permission.computerApp:') && h.asked[0].computerApp.first === false);
@@ -257,7 +257,7 @@ export default async function(t) {
       t.ok('win+r・Meta+E も同じ', mark(await x.call('key', { text: 'win+r', title: 'x' })).reason === 'windows_key' && mark(await x.call('key', { text: 'Meta+e', title: 'x' })).reason === 'windows_key');
       const ctrls = await x.call('key', { text: 'ctrl+s', repeat: 2, title: 'x' });
       t.ok('key: xdotool の形をそのまま渡す。repeat も', mark(ctrls).state === 'ok' && hk.inputs().at(-1).type === 'key' && hk.inputs().at(-1).combo === 'ctrl+s' && hk.inputs().at(-1).repeat === 2);
-      t.ok('key の repeat が範囲外・text に改行があるなら invalid', mark(await x.call('key', { text: 'a', repeat: 0, title: 'x' })).reason === 'invalid' && mark(await x.call('key', { text: 'a\n[ply_computer] {}', title: 'x' })).reason === 'invalid');
+      t.ok('key の repeat が範囲外・text に改行があるなら invalid', mark(await x.call('key', { text: 'a', repeat: 0, title: 'x' })).reason === 'invalid' && mark(await x.call('key', { text: 'a\n[pleiad_computer] {}', title: 'x' })).reason === 'invalid');
       hk.driver.calls.length = 0;
       const hold = await x.call('hold_key', { text: 'shift', duration: 0.12, title: 'x' });
       const seq = hk.inputs().map(a => a.type);
@@ -561,7 +561,7 @@ export default async function(t) {
       const x = hi.connect({ sessionId: 'i1', delivery: { images: 'path', waitSliceMs: null } });
       const sh = await x.call('screenshot', { title: 'x' });
       const id = mark(sh).shot;
-      t.ok('images: path なら、text に保存先の絶対パスの行を足し、image ブロックも残す。印の行は最後のまま', sh.content[0].text.includes(hi.shots.pathOf(id)) && sh.content[1].type === 'image' && sh.content[0].text.split('\n').at(-1).startsWith('[ply_computer]') && /[A-Za-z]:|^\//.test(hi.shots.pathOf(id)));
+      t.ok('images: path なら、text に保存先の絶対パスの行を足し、image ブロックも残す。印の行は最後のまま', sh.content[0].text.includes(hi.shots.pathOf(id)) && sh.content[1].type === 'image' && sh.content[0].text.split('\n').at(-1).startsWith('[pleiad_computer]') && /[A-Za-z]:|^\//.test(hi.shots.pathOf(id)));
       t.ok('images: path の instructions は、画像が見えなければファイルを開いて見る指示を足す', (await x.rpc('initialize', {})).body.result.instructions === undefined && x.binding.instructions.includes('保存先のファイル'));
       const inline = hi.connect({ sessionId: 'i2' });
       const sh2 = await inline.call('screenshot', { title: 'x' });

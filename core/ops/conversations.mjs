@@ -81,7 +81,7 @@ async function sendGuard(ctx, targetId) {
   const found = await ctx.sessions.get(targetId);
   if (!found) throw missing(ctx, targetId);
   if (sender) {
-    // 委譲の親子は委譲の道具で話す（子への追加の指示は ply_task_send、子の結果は依頼元へ自動で届く）。2 つの道具をまたぐ往復を作らない
+    // 委譲の親子は委譲の道具で話す（子への追加の指示は pleiad_task_send、子の結果は依頼元へ自動で届く）。2 つの道具をまたぐ往復を作らない
     if (delegationParentOf(found.row) === sender) throw await refuse('SEND_TO_CHILD');
     if (delegationParentOf((await ctx.sessions.get(sender))?.row) === targetId) throw await refuse('SEND_TO_PARENT');
   }

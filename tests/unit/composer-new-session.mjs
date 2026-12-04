@@ -261,7 +261,7 @@ export default async function (t) {
   const making = run('startNew()');
   t.ok('別の会話から移ったら欄を空にする', prompt.value === '');
   const parked = drafts.get('old');
-  t.ok('新規開始時も前の会話の本文と編集境界を退避する', parked?.text === priorText && JSON.stringify(parked.editing) === JSON.stringify(priorEditing) && JSON.parse(storage.get('agent-host-drafts-v1')).some(([id, d]) => id === 'old' && d.editing?.rows.length === 2));
+  t.ok('新規開始時も前の会話の本文と編集境界を退避する', parked?.text === priorText && JSON.stringify(parked.editing) === JSON.stringify(priorEditing) && JSON.parse(storage.get('pleiad-drafts-v1')).some(([id, d]) => id === 'old' && d.editing?.rows.length === 2));
   t.ok('作り始めても欄は書ける（無効にも readonly にもしない）', !prompt.disabled && !prompt.readOnly && !$('cbox').hasAttribute('aria-busy'));
   type('あ');
   await reply('newSession', { sessionId: 'new' });
@@ -276,7 +276,7 @@ export default async function (t) {
   t.ok('作り終えても欄の字はそのまま（写しで上書きしない）', prompt.value === 'あいう', prompt.value);
   const saved = calls.filter(c => c.command === 'saveDraft' && c.args.sessionId === 'new').at(-1);
   t.ok('欄の字が作った会話の下書きとして保存される', saved?.args.text === 'あいう', JSON.stringify(saved?.args));
-  t.ok('"" の仮置きは消える（後で current が null に戻っても古い字が出ない）', !drafts.get('') && !JSON.parse(storage.get('agent-host-drafts-v1') ?? '[]').some(([k]) => k === ''));
+  t.ok('"" の仮置きは消える（後で current が null に戻っても古い字が出ない）', !drafts.get('') && !JSON.parse(storage.get('pleiad-drafts-v1') ?? '[]').some(([k]) => k === ''));
 
   // ---------------------------------------------------------------- 作っている間の送信
   prompt.value = '';

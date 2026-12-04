@@ -143,7 +143,7 @@ function localize(node, locale) {
 }
 
 /**
- * 診断用の引数は、操作の一覧（/api/ops・ply_control の tools/list・CLI の help）には出さない。
+ * 診断用の引数は、操作の一覧（/api/ops・pleiad_control の tools/list・CLI の help）には出さない。
  * 入力としては受け付ける（handler は args から読む）が、AI に渡す文の量（tools/list の上限）を増やさない。
  * 既存の会話の get/read を調べるときだけ使う includeInternal が該当する（Issue #180）。
  */
@@ -354,7 +354,7 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
   }
 
   /**
-   * 主体から見える操作の説明（GET /api/ops と ply_control の tools/list の元。JSON にできる）。
+   * 主体から見える操作の説明（GET /api/ops と pleiad_control の tools/list の元。JSON にできる）。
    * 説明と入力のスキーマの description は locale の言語。口が違っても同じ操作は同じ形で出る
    */
   function describe(principal, locale) {

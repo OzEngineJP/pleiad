@@ -82,9 +82,9 @@ const TOOL_HINTS = {
 
 // ---- 承認モード（会話の権限の規則。最初に `*` を置いて、それより前に足した規則を上書きする）
 const rule = (permission, action, pattern = '*') => ({ permission, pattern, action });
-// ply_context の指示・Skill・MCP の資源の読み出しは読むだけ（外部 MCP のツールは OpenCode が聞く）
+// pleiad_context の指示・Skill・MCP の資源の読み出しは読むだけ（外部 MCP のツールは OpenCode が聞く）
 const READS = ['read', 'glob', 'grep', 'list', 'lsp', 'todoread', 'todowrite', 'skill', 'question', 'task', 'subagent',
-  'ply_context_instructions_for_path', 'ply_context_load_skill', 'ply_context_mcp_resources', 'ply_context_mcp_prompts'];
+  'pleiad_context_instructions_for_path', 'pleiad_context_load_skill', 'pleiad_context_mcp_resources', 'pleiad_context_mcp_prompts'];
 const RULES = {
   ask: [rule('*', 'ask'), ...READS.map((p) => rule(p, 'allow'))],
   edit: [rule('*', 'ask'), ...READS.map((p) => rule(p, 'allow')), rule('edit', 'allow')],
@@ -96,12 +96,12 @@ const RULES = {
 /**
  * 会話の権限の規則と、その組み合わせの印（変わったら入れ直す）。
  * - Skills を Pleiad が担当するターンは、OpenCode の組み込みの skill のツールも止める（中身の無いツールを見せない）
- * - ply_shellは聞かない（承認は橋が会話の承認モードで決める。二重に聞かない）。
+ * - pleiad_shellは聞かない（承認は橋が会話の承認モードで決める。二重に聞かない）。
  *   エージェントのシェルを切る会話（shellRuntime.nativeOff）は bash を全面拒否にする（OpenCode は全面拒否のツールを一覧から外す）
  */
 export function sessionPermission(mode, { noSkill = false, shellRuntime = null } = {}) {
   const noShell = Boolean(shellRuntime?.nativeOff);
-  const permission = [...RULES[modeOf(mode)], ...(shellRuntime ? [rule('ply_shell_*', 'allow')] : []), ...(noSkill ? [rule('skill', 'deny')] : []), ...(noShell ? [rule('bash', 'deny'),rule('shell','deny')] : [])];
+  const permission = [...RULES[modeOf(mode)], ...(shellRuntime ? [rule('pleiad_shell_*', 'allow')] : []), ...(noSkill ? [rule('skill', 'deny')] : []), ...(noShell ? [rule('bash', 'deny'),rule('shell','deny')] : [])];
   return { permission, permissionKey: `${modeOf(mode)}${shellRuntime ? '+plyshell' : ''}${noSkill ? '+noskill' : ''}${noShell ? '+noshell' : ''}` };
 }
 const MODES = {

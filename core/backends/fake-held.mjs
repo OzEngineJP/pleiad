@@ -8,12 +8,13 @@
 //                    steer { item }・interrupt {}
 // 承認待ちは記録から作る: 付け直したサーバーは、cli.ask のうち cli.settled が無いものだけ、承認の画面へ出し直す（ツールの id = requestId から決まる同じ承認の id。
 // core/approval-id.mjs）。札は子の label に置く: ターンの始まりと札の中身が変わるたび（サーバーの touchCard が control.holder.label を呼ぶ）。
-// 保持役の場所は AGENT_HOST_DATA（データ置き場）と AGENT_HOST_RUNTIME_ROOT（実行場所の置き場）。無ければ台本はエラーにする
+// 保持役の場所は PLEIAD_DATA（データ置き場）と PLEIAD_RUNTIME_ROOT（実行場所の置き場）。無ければ台本はエラーにする
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { bootEnv } from '../boot-env.mjs';
 import { holderLink } from '../holder/link.mjs';
 import { ADOPT_TURN_MARK, holderSource, replayRecord } from '../adopt.mjs';
+import { stripSecretsEnv } from '../legacy-names.mjs';
 
 const FAKE_AGENT = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
 const lineOf = value => `${JSON.stringify(value)}\n`;
@@ -21,15 +22,14 @@ const parse = line => { try { const value = JSON.parse(line); return value && ty
 
 /** 偽の CLI を保持役の子として起こし、ターンの印を置いて start を書く。戻り値は付け直し元と同じ形の source */
 export async function spawnHeld({ sessionId, cwd, start }) {
-  const dataDir = process.env.AGENT_HOST_DATA;
-  const root = bootEnv('AGENT_HOST_RUNTIME_ROOT');
-  if (!dataDir || !root) throw new Error('fake: held: needs AGENT_HOST_DATA and AGENT_HOST_RUNTIME_ROOT');
+  const dataDir = process.env.PLEIAD_DATA;
+  const root = bootEnv('PLEIAD_RUNTIME_ROOT');
+  if (!dataDir || !root) throw new Error('fake: held: needs PLEIAD_DATA and PLEIAD_RUNTIME_ROOT');
   const client = await holderLink({ dataDir, root, mode: 'detached' });
   const id = `fake-held-${crypto.randomUUID().slice(0, 8)}`;
   // 出来事の購読は spawn より前に始める。印と start は最初の書き込みより前（保持役の記録は印から再生する）
   const source = holderSource(client, { id, acked: 0, seq: 0, marks: { [ADOPT_TURN_MARK]: 1 } }, { spawned: true });
-  const env = { ...process.env };
-  delete env.AGENT_HOST_TOKEN;
+  const env = stripSecretsEnv({ ...process.env });
   delete env.ELECTRON_RUN_AS_NODE;
   client.spawn({ id, command: process.execPath, args: [FAKE_AGENT], cwd: cwd || undefined, env, policy: 'none', keepMs: 10 * 60_000 });
   client.mark(id, ADOPT_TURN_MARK);
@@ -89,7 +89,7 @@ export async function driveHeld({ source, record, emit, askPermission, signal, c
       return accepted;
     };
     // 渡った合図を後から出す台本（偽の CLI の fake も同じ env で steerConfirms を立てる）のとき、サーバーにも合図を待つ途中送信として扱わせる（札の steers）
-    if (Number(process.env.AGENT_HOST_FAKE_STEER_CONFIRM_MS) > 0) control.steerConfirms = true;
+    if (Number(process.env.PLEIAD_FAKE_STEER_CONFIRM_MS) > 0) control.steerConfirms = true;
     control.onReady?.();
   }
   // 札を保持役の子に置く口（サーバーの touchCard が札の中身が変わるたびに呼ぶ）。最初の 1 回は今置く（落ちたときの付け直しの元）

@@ -399,13 +399,13 @@ export default async function (t) {
         deliver: async (rows) => { seen.deliver.push(rows.map((x) => x.parentSessionId)); return 'ok'; },
       });
       try {
-        const delegate = (owner, prompt) => manager.call(owner, 'ply_delegate', { backend: 'fake', task: prompt });
+        const delegate = (owner, prompt) => manager.call(owner, 'pleiad_delegate', { backend: 'fake', task: prompt });
         const sentNotice = (id) => manager.get(id).notification === 'sent';
         const a = await delegate('old', 'one');
         await until(() => sentNotice(a.taskId), { label: '置き換えられた依頼元の子の通知が届く' });
         t.ok('完了の知らせは、置き換えられた依頼元の会話ではなく今の会話あてで配る（ready も今の会話で聞く）', seen.deliver.length === 1 && seen.deliver[0].join() === 'cur' && seen.ready.every((id) => id === 'cur'), JSON.stringify(seen));
-        t.ok('記録の parentSessionId は書き換えない（子の持ち主・ply_task_list の対象は元のまま）', manager.get(a.taskId).parentSessionId === 'old'
-          && (await manager.call('old', 'ply_task_list', {})).tasks.some((x) => x.taskId === a.taskId) && (await manager.call('cur', 'ply_task_list', {})).tasks.length === 0);
+        t.ok('記録の parentSessionId は書き換えない（子の持ち主・pleiad_task_list の対象は元のまま）', manager.get(a.taskId).parentSessionId === 'old'
+          && (await manager.call('old', 'pleiad_task_list', {})).tasks.some((x) => x.taskId === a.taskId) && (await manager.call('cur', 'pleiad_task_list', {})).tasks.length === 0);
         await until(() => { try { return readAgentTasks(dir)[a.taskId]?.notification === 'sent'; } catch { return false; } }, { label: '送信済みが保存される' });
         t.ok('保存された記録も元の依頼元のまま', readAgentTasks(dir)[a.taskId].parentSessionId === 'old');
 

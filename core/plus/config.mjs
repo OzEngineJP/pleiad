@@ -16,7 +16,7 @@ const FETCH_TIMEOUT_MS = 10_000;
 export function normalizeApiBase(raw, { log = () => {} } = {}) {
   const fallback = () => {
     // i18n-ignore: 起動ログの警告は画面に出ない。環境変数名を確実に残すため文を固定する
-    if (raw !== undefined && raw !== null && String(raw).trim() !== '') log(`plus: AGENT_HOST_PLUS_API ${JSON.stringify(String(raw).slice(0, 120))} は使えない（https かループバックの http だけ）。既定に戻す`);
+    if (raw !== undefined && raw !== null && String(raw).trim() !== '') log(`plus: PLEIAD_PLUS_API ${JSON.stringify(String(raw).slice(0, 120))} は使えない（https かループバックの http だけ）。既定に戻す`);
     return DEFAULT_API;
   };
   try {
@@ -64,7 +64,7 @@ export function parseAuthConfig(body) {
 
 /**
  * @param {object} o
- * @param {object} [o.env] 環境変数（AGENT_HOST_PLUS_API・AGENT_HOST_PLUS_JWKS_URL・AGENT_HOST_PLUS=0 で全部隠す・=1 で印が無くても出す）
+ * @param {object} [o.env] 環境変数（PLEIAD_PLUS_API・PLEIAD_PLUS_JWKS_URL・PLEIAD_PLUS=0 で全部隠す・=1 で印が無くても出す）
  * @param {string} o.dataDir 写し（plus-config.json）の置き場
  * @param {string} o.appVersion このアプリの版（minClient との比較用）
  * @param {string} [o.platform] minClient の自分の欄（既定 desktop）
@@ -75,11 +75,11 @@ export function parseAuthConfig(body) {
  */
 export function createPlusConfig({ env = process.env, dataDir, appVersion = '0.0.0', platform = 'desktop', fetchFn = fetch, now = Date.now, log = () => {},
   optIn = () => false } = {}) {
-  const apiBase = normalizeApiBase(env?.AGENT_HOST_PLUS_API, { log });
-  const jwksUrl = env?.AGENT_HOST_PLUS_JWKS_URL || DEFAULT_JWKS_URL;
-  const enabled = String(env?.AGENT_HOST_PLUS ?? '') !== '0';
+  const apiBase = normalizeApiBase(env?.PLEIAD_PLUS_API, { log });
+  const jwksUrl = env?.PLEIAD_PLUS_JWKS_URL || DEFAULT_JWKS_URL;
+  const enabled = String(env?.PLEIAD_PLUS ?? '') !== '0';
   // 開発と試験のため: 印が無くても入口を出す（visibility: optin を飛ばす）
-  const forced = String(env?.AGENT_HOST_PLUS ?? '') === '1';
+  const forced = String(env?.PLEIAD_PLUS ?? '') === '1';
   const copyFile = dataDir ? path.join(dataDir, COPY_FILE) : null;
   let memory = null;          // { config, at }
   let reading = null;         // single-flight
@@ -123,7 +123,7 @@ export function createPlusConfig({ env = process.env, dataDir, appVersion = '0.0
       return {
         state: config?.state ?? null,
         visibility,
-        // off か AGENT_HOST_PLUS=0 なら入口ごと出さない。optin の間は端末の印（pleiad://plus/enable）か AGENT_HOST_PLUS=1 が要る
+        // off か PLEIAD_PLUS=0 なら入口ごと出さない。optin の間は端末の印（pleiad://plus/enable）か PLEIAD_PLUS=1 が要る
         available: enabled && config?.state !== 'off' && (forced || visibility === 'public' || optIn() === true),
         needsUpdate: compareVersions(appVersion, config?.minClient?.[platform]) === -1,
       };

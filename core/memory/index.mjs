@@ -13,9 +13,9 @@
 import fs from 'node:fs/promises';
 import { loadSqlite as loadSqliteQuietly } from '../db.mjs';
 
-/** 既定の読み込み（node:sqlite の ExperimentalWarning は、core/db.mjs の loadSqlite が読み込みの間だけ捨てる）。AGENT_HOST_MEMORY_NO_SQLITE=1 で、読み込めない状態を作れる（フォールバックの確認用） */
+/** 既定の読み込み（node:sqlite の ExperimentalWarning は、core/db.mjs の loadSqlite が読み込みの間だけ捨てる）。PLEIAD_TEST_MEMORY_NO_SQLITE=1 で、読み込めない状態を作れる（フォールバックの確認用） */
 const defaultLoadSqlite = async () => {
-  if (process.env.AGENT_HOST_MEMORY_NO_SQLITE) throw new Error('node:sqlite disabled by AGENT_HOST_MEMORY_NO_SQLITE');
+  if (process.env.PLEIAD_TEST_MEMORY_NO_SQLITE) throw new Error('node:sqlite disabled by PLEIAD_TEST_MEMORY_NO_SQLITE');
   return loadSqliteQuietly();
 };
 

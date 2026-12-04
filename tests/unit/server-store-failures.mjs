@@ -25,7 +25,7 @@ export default async function (t) {
   const preload = pathToFileURL(path.join(ROOT, 'tests', 'lib', 'fail-writes-preload.mjs')).href;
   let server, c;
   try {
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', PLEIAD_FAIL_FLAG: flag, NODE_OPTIONS: `--import=${preload}` }, dataDir });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAIL_FLAG: flag, NODE_OPTIONS: `--import=${preload}` }, dataDir });
     c = await open({ port: server.port, token: server.token, autoAllow: true });
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
     await c.runTurn({ sessionId, prompt: 'echo:before' }, { ms: 15_000 });

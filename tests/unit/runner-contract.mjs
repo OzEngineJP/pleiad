@@ -6,7 +6,7 @@
 //   - 異常系: worker が途中で死ぬ・例外・読み込めない・名前の不一致は、他の suite を巻き込まず、その suite を失敗にして全体の終了コードを 1 にする
 //   - 流し直し: --retry-failed 1 は落ちた suite だけを新しい worker で 1 回流し直し、通れば緑・2 回目も落ちれば赤。流し直したことは端末・timings・Actions の注釈とまとめに残す。既定（指定なし）は流し直さない。ランナーの整合の失敗は流し直さない
 //   - 上限: 結果を返さない suite は、suite ごとの時間の上限（重みの 5 倍と 180 秒の大きい方。試験では PLEIAD_TEST_SUITE_TIMEOUT_MS で縮める）で、名前・そこまでの出力を出して worker を木ごと止め、失敗に数える。残りは新しい worker で続く。--retry-failed では流し直す。長い suite は「実行中: <名前>」を出す
-//   - 隔離: worker は親の AGENT_HOST_DATA を使わず、worker ごとの一時ディレクトリを作って消す。実行元の制御用の環境変数（PLEIAD_CONTROL_* など）はテストに届かない。子プロセスは残らない
+//   - 隔離: worker は親の PLEIAD_DATA を使わず、worker ごとの一時ディレクトリを作って消す。実行元の制御用の環境変数（PLEIAD_CONTROL_* など）はテストに届かない。子プロセスは残らない
 //   - global の戻し: suite の終わりに、ランナーが globalThis・document（代役）・N.prototype・process.env を suite の前の状態へ戻す（足された項目は消し、消された・替えられた項目は元へ）。ライブラリが 1 回だけ足す global（KEEP_GLOBALS）と環境変数（KEEP_ENV）は残す。--jobs 1（同じプロセス）と --jobs 2（worker）で同じ動き。戻せない項目・戻す処理の例外は suite の結果を変えない。値のある変化は suite の出力に 1 行で知らせ、PLEIAD_TEST_GLOBALS=diff で全部、off で昔の動き（戻さない）
 // 実際の tests/run.mjs は --list（走らせない）で見る。走らせるのは tests/lib/runner-fixtures/ の小さな試験用 suite（入口は tests/lib/runner-fixture-entry.mjs）。
 import { execFile, spawn } from "node:child_process";
@@ -34,8 +34,8 @@ const spawnNode = (args, env = {}) => new Promise((resolve) => {
     resolve({ code: err ? (typeof err.code === "number" ? err.code : 99) : 0, stdout, stderr });
   });
 });
-/** 試験用の入口（登録は fixtures の suite）を走らせる。AGENT_HOST_DATA は引き継がない（入口が自分で作る） */
-const fixtureRun = (files, args, env = {}) => spawnNode([ENTRY, ...args], { AGENT_HOST_DATA: undefined, RUNNER_FIXTURE_FILES: JSON.stringify(files), ...env });
+/** 試験用の入口（登録は fixtures の suite）を走らせる。PLEIAD_DATA は引き継がない（入口が自分で作る） */
+const fixtureRun = (files, args, env = {}) => spawnNode([ENTRY, ...args], { PLEIAD_DATA: undefined, RUNNER_FIXTURE_FILES: JSON.stringify(files), ...env });
 const throws = (fn) => { try { fn(); return null; } catch (e) { return e; } };
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -131,7 +131,7 @@ export default async function (t) {
     // ---- 本物の tests/run.mjs（--list。suite は走らせない）-----------------------------------------------------------
     {
       const list = async (args) => {
-        const r = await spawnNode([RUN, "--list", "--json", ...args], { AGENT_HOST_DATA: undefined });
+        const r = await spawnNode([RUN, "--list", "--json", ...args], { PLEIAD_DATA: undefined });
         let doc = null;
         try { doc = JSON.parse(r.stdout); } catch { /* 下で落とす */ }
         return { ...r, doc };
@@ -156,11 +156,11 @@ export default async function (t) {
       const filtered = await list(["--jobs", "1", "--shard", "1/3", "markdown-xss"]);
       const only = await list(["markdown-xss"]);
       t.ok("実際の登録: `--jobs 1 --shard 1/3 markdown-xss` の選択は markdown-xss だけ（1・1/3 が絞り込みに入らない）", same(only.doc?.suites?.map((s) => s.name), ["markdown-xss"]) && same(filtered.doc?.suites?.map((s) => s.name), ["markdown-xss"]), JSON.stringify(filtered.doc?.suites?.map((s) => s.name)));
-      const bad = await Promise.all([["--jobs", "0"], ["--shard", "4/3"], ["--bogus"], ["--jobs", "2", "--jobs", "2"]].map((a) => spawnNode([RUN, "--list", ...a], { AGENT_HOST_DATA: undefined })));
+      const bad = await Promise.all([["--jobs", "0"], ["--shard", "4/3"], ["--bogus"], ["--jobs", "2", "--jobs", "2"]].map((a) => spawnNode([RUN, "--list", ...a], { PLEIAD_DATA: undefined })));
       t.ok("実際の run.mjs: 不正な引数は 2 で終わり、suite 名の一覧も出さない", bad.every((r) => r.code === 2 && !r.stdout.includes("\t")), bad.map((r) => r.code).join());
-      const none = await spawnNode([RUN, "--list", "no-such-suite-zzz"], { AGENT_HOST_DATA: undefined });
+      const none = await spawnNode([RUN, "--list", "no-such-suite-zzz"], { PLEIAD_DATA: undefined });
       t.ok("該当する suite が無いと 1（従来どおり）", none.code === 1 && none.stdout.includes("該当するテストが無い"));
-      const emptyShard = await spawnNode([RUN, "--list", "markdown-xss", "--shard", "2/3"], { AGENT_HOST_DATA: undefined });
+      const emptyShard = await spawnNode([RUN, "--list", "markdown-xss", "--shard", "2/3"], { PLEIAD_DATA: undefined });
       t.ok("選んだ suite より shard が多くて空の shard は 2（黙って 0 本で成功しない）", emptyShard.code === 2, `${emptyShard.code} ${emptyShard.stderr.slice(0, 120)}`);
     }
 
@@ -170,22 +170,22 @@ export default async function (t) {
     const probeDir2 = path.join(tmp, "probe2");
     fs.mkdirSync(probeDir);
     fs.mkdirSync(probeDir2);
-    // インストール版 Pleiad の会話のシェルが渡す変数（無停止の更新の AGENT_HOST_HANDOVER・AGENT_HOST_SERVER_LOG などを含む）。接頭辞で外し、利用者の上書き（KEPT）だけ残る
+    // インストール版 Pleiad の会話のシェルが渡す変数（無停止の更新の PLEIAD_HANDOVER・PLEIAD_SERVER_LOG などを含む）。接頭辞で外し、利用者の上書き（KEPT）だけ残る
     const inheritedNames = [
-      "AGENT_HOST_HANDOVER", "AGENT_HOST_RUNTIME_ROOT", "AGENT_HOST_RUNTIME_KEY", "AGENT_HOST_PORT", "AGENT_HOST_BIND", "AGENT_HOST_SERVER_LOG", "AGENT_HOST_SYSTEM_LOCALE",
+      "PLEIAD_HANDOVER", "PLEIAD_RUNTIME_ROOT", "PLEIAD_RUNTIME_KEY", "PLEIAD_PORT", "PLEIAD_BIND", "PLEIAD_SERVER_LOG", "PLEIAD_SYSTEM_LOCALE",
       "PLEIAD_CONTROL_URL", "PLEIAD_CONTROL_TOKEN", "PLEIAD_CLI_EXEC", "PLEIAD_CLI_SCRIPT", "PLEIAD_CLI_ELECTRON",
       "AGENT_BROWSER_CONFIG", "AGENT_BROWSER_SOCKET_DIR", "AGENT_BROWSER_NAMESPACE", "AGENT_BROWSER_SESSION",
-      "AGENT_HOST_SOME_FUTURE_VARIABLE",
+      "PLEIAD_SOME_FUTURE_VARIABLE",
     ];
-    const keptNames = ["AGENT_HOST_TASK_SILENCE_MINUTES", "AGENT_HOST_CODEX_BIN"];
+    const keptNames = ["PLEIAD_TASK_SILENCE_MINUTES", "PLEIAD_CODEX_BIN"];
     const ambient = {
-      ...Object.fromEntries(inheritedNames.map((k) => [k, k === "PLEIAD_CONTROL_TOKEN" ? "ambient-secret-token" : k === "PLEIAD_CONTROL_URL" ? "http://127.0.0.1:1" : k === "AGENT_HOST_PORT" ? "1" : "ambient"])),
+      ...Object.fromEntries(inheritedNames.map((k) => [k, k === "PLEIAD_CONTROL_TOKEN" ? "ambient-secret-token" : k === "PLEIAD_CONTROL_URL" ? "http://127.0.0.1:1" : k === "PLEIAD_PORT" ? "1" : "ambient"])),
       ...Object.fromEntries(keptNames.map((k) => [k, "7"])),
       RUNNER_FIXTURE_WATCH: JSON.stringify([...inheritedNames, ...keptNames]),
     };
     const j1 = await fixtureRun(GOOD, ["--jobs", "1", "--timings", path.join(tmp, "j1.json")], { RUNNER_FIXTURE_OUT: probeDir, ...ambient });
     const userData = fs.mkdtempSync(path.join(tmp, "user-data-"));
-    const j2 = await fixtureRun(GOOD, ["--jobs", "2", "--timings", path.join(tmp, "j2.json")], { RUNNER_FIXTURE_OUT: probeDir2, ...ambient, AGENT_HOST_DATA: userData });
+    const j2 = await fixtureRun(GOOD, ["--jobs", "2", "--timings", path.join(tmp, "j2.json")], { RUNNER_FIXTURE_OUT: probeDir2, ...ambient, PLEIAD_DATA: userData });
     const T1 = read(path.join(tmp, "j1.json"));
     const T2 = read(path.join(tmp, "j2.json"));
     const view = (T) => T.suites.map((s) => [s.name, s.status, s.judgements, s.passed, s.failed, s.skipped]);
@@ -204,8 +204,8 @@ export default async function (t) {
     t.ok("継いだ Pleiad の変数（AGENT_HOST_・PLEIAD_・AGENT_BROWSER_。まだ名前の無い将来の変数も）は --jobs 1・--jobs 2 の両方で外れ、利用者の上書き（KEPT）だけ残る",
       [p1[0], p2[0]].every((p) => same(p.remaining, keptNames)), JSON.stringify([p1[0]?.remaining, p2[0]?.remaining]));
     t.ok("--jobs 2: worker（子プロセス）の中・制御用の環境変数は届かない・言語は ja・本物の置き場を守る設定が入っている", p2.length === 1 && p2[0].inWorker === true && p2[0].controlToken === null && p2[0].controlUrl === null && p2[0].locale === "ja" && String(p2[0].guard).includes(".agent-host"), JSON.stringify(p2));
-    t.ok("--jobs 2: worker の置き場は親が渡した AGENT_HOST_DATA ではなく、worker 専用の一時ディレクトリ（終わると消える）", !!p2[0]?.data && path.resolve(p2[0].data) !== path.resolve(userData) && path.basename(p2[0].data).startsWith("pleiad-test-data-") && p2[0].dataExists === true && !fs.existsSync(p2[0].data), p2[0]?.data);
-    t.ok("--jobs 2: 親が渡した AGENT_HOST_DATA（利用者の置き場の代わり）には何も書かれない・消されない", fs.existsSync(userData) && fs.readdirSync(userData).length === 0);
+    t.ok("--jobs 2: worker の置き場は親が渡した PLEIAD_DATA ではなく、worker 専用の一時ディレクトリ（終わると消える）", !!p2[0]?.data && path.resolve(p2[0].data) !== path.resolve(userData) && path.basename(p2[0].data).startsWith("pleiad-test-data-") && p2[0].dataExists === true && !fs.existsSync(p2[0].data), p2[0]?.data);
+    t.ok("--jobs 2: 親が渡した PLEIAD_DATA（利用者の置き場の代わり）には何も書かれない・消されない", fs.existsSync(userData) && fs.readdirSync(userData).length === 0);
     t.ok("--jobs 1 の置き場も一時ディレクトリで、終わると消える", !!p1[0]?.data && path.basename(p1[0].data).startsWith("pleiad-test-data-") && !fs.existsSync(p1[0].data) && p1[0].data !== p2[0]?.data);
 
     const probeDir3 = path.join(tmp, "probe3");
@@ -343,7 +343,7 @@ export default async function (t) {
       const outDir = path.join(tmp, "cancel");
       fs.mkdirSync(outDir);
       const env = { ...process.env, RUNNER_FIXTURE_FILES: JSON.stringify(["./fx-hang.mjs", "./fx-pass-a.mjs"]), RUNNER_FIXTURE_OUT: outDir };
-      delete env.AGENT_HOST_DATA;
+      delete env.PLEIAD_DATA;
       const driver = spawn(process.execPath, [ENTRY, "--jobs", "2"], { cwd: ROOT, env, stdio: "ignore", windowsHide: true });
       const info = await waitFor(() => readJsonIf(path.join(outDir, "child-fx-hang.json")), 30_000);
       if (info) stray.push(info.child, info.worker);

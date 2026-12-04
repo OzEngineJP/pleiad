@@ -6,7 +6,7 @@
 //     発言の前に <pleiad-interruption> の文を 1 回だけ添える。発言の本文は書き換えない。画面へは interruptionNote で出し、
 //     履歴では発言と分けたシステム側の 1 行（kind: interruptionNote）になる。渡ったら stops は消える
 //   - 止めたものが無ければ今の文のまま（何も添えない）
-//   - 届いていなかった結果は ply_task_status で読める
+//   - 届いていなかった結果は pleiad_task_status で読める
 //   - 再起動で止まった委譲タスクも、依頼元の会話の stops に残って伝わる
 //   - 上限で止まった依頼元は子が終われば起こす。起こしたターンも上限で断られても、終了通知は履歴に残る
 import fs from 'node:fs/promises';
@@ -26,7 +26,7 @@ const OPEN = '<pleiad-interruption>';
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-stops-'));
   const dataDir = path.join(scratch, 'data');
-  let server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+  let server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
   // 承認は自分で答える（自動では許可しない）
   let c = await open({ port: server.port, token: server.token });
   const sidecar = async () => readSessions(dataDir);
@@ -53,8 +53,8 @@ export default async function (t) {
   try {
     // ================= 委譲タスク: 取り消したもの・終わっていたのに届いていなかったもの（resume の text で伝える）
     // 人が会話を止めても子の終了通知は止めない。人が止めている間は依頼元を起こさず、次のターンの始めに渡す（上限で止まったときは起こす。下の節）
-    const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask', title: 'Early' }) })).sessionId;
-    await c.runTurn({ sessionId: parent, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: 'Long' }) });
+    const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask', title: 'Early' }) })).sessionId;
+    await c.runTurn({ sessionId: parent, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: 'Long' }) });
     const tasks = await until(async () => { const rows = await tasksOf(parent); return rows.length === 2 && rows.every(r => r.sessionId) ? rows : null; });
     const early = tasks?.find(r => r.title === 'Early'), long = tasks?.find(r => r.title === 'Long');
     t.ok('委譲タスクが 2 つできる', Boolean(early && long), JSON.stringify(tasks?.map(r => r.title)));
@@ -105,15 +105,15 @@ export default async function (t) {
     from = c.mark();
     await c.runTurn({ sessionId: parent, prompt: 'echo:after' });
     t.ok('次のターンでは伝えない（1 回だけ）', notes(from, parent).length === 0);
-    // 届いていなかった結果は ply_task_status で読める
-    const read = await c.runTurn({ sessionId: parent, prompt: ply('ply_task_status', { taskId: early.taskId }) });
+    // 届いていなかった結果は pleiad_task_status で読める
+    const read = await c.runTurn({ sessionId: parent, prompt: ply('pleiad_task_status', { taskId: early.taskId }) });
     const status = JSON.parse(read.events.find(e => e.type === 'tool.result')?.text ?? '{}');
-    t.ok('届いていなかった結果は ply_task_status で読める', status.status === 'completed' && typeof status.result === 'string' && status.result.length > 0, JSON.stringify({ status: status.status, result: status.result }));
+    t.ok('届いていなかった結果は pleiad_task_status で読める', status.status === 'completed' && typeof status.result === 'string' && status.result.length > 0, JSON.stringify({ status: status.status, result: status.result }));
 
     // ================= 上限で止まった依頼元は、子が終われば起こす（貯めるのは人が止めたときだけ）
     const FAR = Date.now() + 3 * 60 * 60 * 1000;
     const limitParent = async (task, title) => {
-      const owner = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task, title }) })).sessionId;
+      const owner = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task, title }) })).sessionId;
       const row = await until(async () => (await tasksOf(owner)).find(r => r.sessionId));
       const ask = await until(async () => c.waitingCards.find(p => p.sessionId === row?.sessionId));
       const limited = (await c.runTurn({ sessionId: owner, prompt: `limit ${FAR}` })).events.find(e => e.type === 'turnEnd' && e.sessionId === owner);
@@ -200,11 +200,11 @@ export default async function (t) {
     t.ok('履歴にも伝えた行は出ない', !(await history(plain)).some(m => m.kind === 'interruptionNote'));
 
     // ================= 再起動で止まった委譲タスク（落ちた・強制終了）
-    const crashed = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: 'Crash' }) })).sessionId;
+    const crashed = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: 'Crash' }) })).sessionId;
     const crashTask = await until(async () => (await tasksOf(crashed)).find(r => r.status === 'running'));
     t.ok('委譲の子が走っている', Boolean(crashTask));
     c.close(); await server.stop();
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
     c = await open({ port: server.port, token: server.token });
     saved = (await sidecar())[crashed];
     t.ok('再起動で止まった委譲タスクが依頼元の stops に残る', saved.stops?.tasks?.some(x => x.taskId === crashTask.taskId && x.restart && x.status === 'running' && x.title === 'Crash'),

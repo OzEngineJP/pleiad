@@ -3,7 +3,7 @@
 // 文は会話の言語で組まれるので、日本語と英語の両方を読む。
 
 // i18n-ignore: core が会話の言語で組んで依頼元のエージェントへ渡す文を読む正規表現（web/locales/<言語>/agent.json の delegation.notice と対）
-const HEAD = /^\[Pleiad (?:タスク完了通知|task completion notice) \/ (ply-task-[0-9a-f-]+)\]/;
+const HEAD = /^\[Pleiad (?:タスク完了通知|task completion notice) \/ ((?:pleiad|ply)-task-[0-9a-f-]+)\]/; // legacy-name-ok
 const FIELD = (names) => new RegExp(`^(?:${names}): (.*)$`, "m");
 const BACKEND = FIELD("実行先|Backend"); // i18n-ignore: 通知の文の見出し（上と同じ）
 const STATUS = FIELD("状態|Status"); // i18n-ignore: 通知の文の見出し（上と同じ）

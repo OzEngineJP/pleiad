@@ -1,4 +1,4 @@
-// 断るときは code: 'TASK_REFUSED' と detail.reason（invalid・notChild・changed）を付ける。ply_browser（core/browser-bridge.mjs）がエージェントの言語の文にする
+// 断るときは code: 'TASK_REFUSED' と detail.reason（invalid・notChild・changed）を付ける。pleiad_browser（core/browser-bridge.mjs）がエージェントの言語の文にする
 const refuse = (reason, message) => Object.assign(new Error(message), { code: 'TASK_REFUSED', detail: { reason } });
 
 // 委譲した子の Chrome の窓。taskId は推測可能なので、毎回タスクと会話メタの両方で所有を確かめる。

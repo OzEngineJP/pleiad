@@ -57,7 +57,7 @@ export default async function (t) {
   const usageOfSession = id => (readUsage(dataDir)?.records ?? []).filter(r => r.sessionId === id);
   let a = null, b = null, ca = null, cb = null, holderPid = null;
   try {
-    const env = { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_USAGE: '1', AGENT_HOST_RUNTIME_ROOT: root };
+    const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1', PLEIAD_RUNTIME_ROOT: root };
     const holder = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
     holderPid = holder.pid;
     holder.client.close();
@@ -79,7 +79,7 @@ export default async function (t) {
     await sleep(3500); // 偽の CLI は A 不在中に終端まで記録する
 
     // The fake CLI finishes while A is gone. B starts normally and replays the holder record.
-    b = await startServer({ env: { ...env, AGENT_HOST_PORT: String(port), AGENT_HOST_TOKEN: token }, dataDir, timeoutMs: 30_000 });
+    b = await startServer({ env: { ...env, PLEIAD_PORT: String(port), PLEIAD_TOKEN: token }, dataDir, timeoutMs: 30_000 });
     cb = await open({ port, token });
     const end = await cb.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { ms: WAIT_MS });
     await sleep(300);

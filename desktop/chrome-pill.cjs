@@ -69,7 +69,7 @@ function createChromePill({ electron, os, post, t, tickMs = 120, snapshotMs = 10
     if (!loaded) return;
     const label = t('chromePill.resume', { agent: active.agent });
     if (current?.sessionId !== active.sessionId || lastLabel !== label) {
-      w.webContents.send('ply:chrome-pill', { label, sessionId: active.sessionId, enter: !w.isVisible() });
+      w.webContents.send('pleiad:chrome-pill', { label, sessionId: active.sessionId, enter: !w.isVisible() });
       lastLabel = label;
     }
     current = active;
@@ -138,12 +138,12 @@ function createChromePill({ electron, os, post, t, tickMs = 120, snapshotMs = 10
     try { if (post({ type: 'chrome-pill-resume', sessionId, since }) === false) throw new Error('server disconnected'); }
     catch (error) { release(sessionId); log(`chrome pill resume failed: ${error.message}`); refresh(); }
   }
-  ipcMain.on('ply:chrome-pill-resume', onResume);
+  ipcMain.on('pleiad:chrome-pill-resume', onResume);
   function hideAll() { states.clear(); pendingRefs.clear(); clearInterval(snapshotTimer); snapshotTimer = null; for (const id of [...busy.keys()]) release(id); rewatch(); }
   function close() {
     if (closed) return;
     hideAll(); closed = true;
-    ipcMain.removeListener('ply:chrome-pill-resume', onResume);
+    ipcMain.removeListener('pleiad:chrome-pill-resume', onResume);
     if (win && !win.isDestroyed()) win.destroy();
     win = null;
   }

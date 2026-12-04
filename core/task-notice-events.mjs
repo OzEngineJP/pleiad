@@ -75,7 +75,7 @@ export function eventsNotice(lng, task) {
 }
 
 /**
- * 通知の「結果」「エラー」の段落（completionNotice の result・error）。出さないときは空。結果は limit 字まで（切った分は ply_task_status の offset で読める）
+ * 通知の「結果」「エラー」の段落（completionNotice の result・error）。出さないときは空。結果は limit 字まで（切った分は pleiad_task_status の offset で読める）
  */
 export function noticeResultParts(lng, task, limit) {
   const own = noticeOwnsResult(task);

@@ -46,7 +46,7 @@ const place = async prefs => {
 const text = dir => fs.readFile(path.join(dir, 'prefs.json'), 'utf8').catch(() => null);
 const parsed = async dir => JSON.parse(await text(dir));
 const boot = async dir => {
-  process.env.AGENT_HOST_DATA = dir;
+  process.env.PLEIAD_DATA = dir;
   const store = await import(process.env.STORE_URL + '?boot=' + n++);
   const mig = await import(process.env.MIG_URL);
   let result = null, error = null;

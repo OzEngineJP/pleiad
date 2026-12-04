@@ -19,7 +19,7 @@ export const name = "computer-use-ui";
 export const title = "コンピューターの操作の表示: 行・塊の見せ方・止めた理由・承認の中身・通知";
 
 const text = (node) => String(node?.textContent ?? "").replace(/\s+/g, " ").trim();
-const P = "mcp__ply_computer__";
+const P = "mcp__pleiad_computer__";
 const SHOT = "4f2a91c3d5e7480192ab34cd56ef7788";
 const shotImg = (id = SHOT) => ({ url: `/computer-shot/${id}.jpg`, shot: id, width: 1460, height: 821 });
 const has = (node, cls) => node.querySelectorAll(`.${cls}`).length;
@@ -34,7 +34,7 @@ const ok = (extra = {}) => ({ text: "押しました", isError: false, computer:
 
 export default withReactHistory(async function (t) {
   // ---- 名前と状態の読み取り
-  t.ok("ply_computer のツール名だけがコンピューターの操作", isComputerTool(`${P}screenshot`) && !isComputerTool("mcp__ply_agents__ply_delegate") && !isComputerTool("Bash") && !isComputerTool(undefined));
+  t.ok("pleiad_computer のツール名だけがコンピューターの操作", isComputerTool(`${P}screenshot`) && !isComputerTool("mcp__pleiad_agents__pleiad_delegate") && !isComputerTool("Bash") && !isComputerTool(undefined));
   {
     const i = computerInfo({ isError: true, computer: { state: "stopped", reason: "escape", title: "金額を入力", app: "メモ帳" } });
     t.ok("止めた（stopped）は isError でも失敗にしない", i.state === "stopped" && i.reason === "escape" && i.title === "金額を入力" && i.app === "メモ帳");

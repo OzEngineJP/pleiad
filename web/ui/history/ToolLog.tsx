@@ -97,7 +97,7 @@ export function ToolResultReason({ text, stopped, unverified }: { text: string; 
   return <span className={['tc-errline', (stopped || unverified) && 'tc-reason', unverified && 'tc-unv-line'].filter(Boolean).join(' ')} title={text}>
     {text}{unverified && <>{' '}<Button className="tc-unv-open" onClick={event => {
       event.stopPropagation();
-      document.dispatchEvent(new CustomEvent('ply-open-settings', { detail: { page: 'computer' } }));
+      document.dispatchEvent(new CustomEvent('pleiad-open-settings', { detail: { page: 'computer' } }));
     }}>{t('timeline.computer.unverified.open')}</Button></>}
   </span>;
 }

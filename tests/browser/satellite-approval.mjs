@@ -38,7 +38,7 @@ if (shots) fs.mkdirSync(shots, { recursive: true });
 const capture = name => { if (shots) ab('screenshot', path.join(shots, `${name}.png`)); };
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open(server);
   await client.cmd('authLogin', { backend: 'fake' });
@@ -46,7 +46,7 @@ try {
   const first = await client.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:Satellite approval regression' });
   const parent = first.sessionId;
   const delegate = async (title, task) => {
-    const turn = await client.runTurn({ sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate',
+    const turn = await client.runTurn({ sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate',
       arguments: { backend: 'fake', kind: 'mechanical', title, task } }) });
     const result = turn.events.find(e => e.sessionId === parent && e.type === 'tool.result');
     return JSON.parse(result.text);
@@ -68,7 +68,7 @@ try {
   capture('after-answer');
   console.log('PASS: parent finished; relayed approval answered; two satellites survive sync');
   for (const task of [a, b]) await client.runTurn({ sessionId: parent,
-    prompt: 'ply:' + JSON.stringify({ name: 'ply_task_cancel', arguments: { taskId: task.taskId } }) });
+    prompt: 'ply:' + JSON.stringify({ name: 'pleiad_task_cancel', arguments: { taskId: task.taskId } }) });
   await wait(() => evaluate(() => !document.querySelector('#thread .m.activity')), 'children stopped');
 } finally {
   client?.close();

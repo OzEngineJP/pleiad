@@ -8,7 +8,7 @@ import { createUpdateGate } from '../../core/update-gate.mjs';
 
 const { claimQueuedResume } = createRequire(import.meta.url)('../../desktop/lifecycle.cjs');
 export const name = 'agent-tasks-retry';
-export const title = '子の再試行の待ち: 長い・上限の待ちは waiting と回ごとに 1 回の知らせ・ply_task_wait はすぐ戻る・上限で止まった子は limit を残し、次の指示は解除時刻の前でもふつうに走らせる';
+export const title = '子の再試行の待ち: 長い・上限の待ちは waiting と回ごとに 1 回の知らせ・pleiad_task_wait はすぐ戻る・上限で止まった子は limit を残し、次の指示は解除時刻の前でもふつうに走らせる';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn) { for (let i = 0; i < 200; i++) { if (fn()) return; await sleep(10); } throw new Error('timeout'); }
 
@@ -38,10 +38,10 @@ export default async function(t) {
     canStart: () => !gate.locked, resumeQueued,
   });
   let manager = await open();
-  const status = async taskId => manager.call('parent', 'ply_task_status', { taskId });
+  const status = async taskId => manager.call('parent', 'pleiad_task_status', { taskId });
   const tick = async () => { manager.wake(); manager.checkSilence(); await sleep(30); };
   try {
-    const task = await manager.call('parent', 'ply_delegate', { backend: 'opencode', task: 'work', title: 'Retry work' });
+    const task = await manager.call('parent', 'pleiad_delegate', { backend: 'opencode', task: 'work', title: 'Retry work' });
     await until(() => release);
     t.ok('保持役のターンをまだ持たない準備中の子がいると更新ロックを取れない',
       !gate.acquire(manager.blocksRestart(new Set())) && !gate.locked);
@@ -70,18 +70,18 @@ export default async function(t) {
     await tick();
     t.ok('待ちが明けると running に戻る', (await status(task.taskId)).status === 'running' && !('retryWaiting' in await status(task.taskId)));
 
-    // 長い待ち（上限ではないが、次まで 60 秒以上）は数える。ply_task_wait はすぐ戻り、その戻り値が知らせを兼ねる
-    const waiting = manager.call('parent', 'ply_task_wait', { taskId: task.taskId, seconds: 30 });
+    // 長い待ち（上限ではないが、次まで 60 秒以上）は数える。pleiad_task_wait はすぐ戻り、その戻り値が知らせを兼ねる
+    const waiting = manager.call('parent', 'pleiad_task_wait', { taskId: task.taskId, seconds: 30 });
     await sleep(30);
     const since = clock;
     retry = { attempt: 1, next: clock + 90_000, message: 'Rate limit exceeded', reason: null, limit: false, since, seenAt: clock };
     const t0 = Date.now();
     manager.wake();
     const waited = await waiting;
-    t.ok('長い待ちで ply_task_wait はすぐ戻る（status: waiting・retryWaiting）', waited.status === 'waiting' && waited.retryWaiting?.attempt === 1
+    t.ok('長い待ちで pleiad_task_wait はすぐ戻る（status: waiting・retryWaiting）', waited.status === 'waiting' && waited.retryWaiting?.attempt === 1
       && Date.now() - t0 < 5_000, JSON.stringify(waited));
     await tick(); await tick();
-    t.ok('ply_task_wait が渡した待ちは、別に知らせない', notices.length === 1, JSON.stringify(notices));
+    t.ok('pleiad_task_wait が渡した待ちは、別に知らせない', notices.length === 1, JSON.stringify(notices));
 
     // 次の時刻が分からない待ちも数える（新しい回なので知らせる）
     clock += 120_000;
@@ -119,9 +119,9 @@ export default async function(t) {
 
     // 解除時刻の前でも、積まれた指示はふつうに次の回を始める（先回りして待たせない）。まだ上限なら、その回がまた止まるだけ
     outcome = { outcome: 'ok', text: 'done again' };
-    const sent = await manager.call('parent', 'ply_task_send', { taskId: task.taskId, message: 'continue' });
+    const sent = await manager.call('parent', 'pleiad_task_send', { taskId: task.taskId, message: 'continue' });
     await until(() => release);
-    t.ok('上限で止まった子への ply_task_send は、解除時刻の前でも待たせず次の回を走らせる（警告・limitHeld は付けない）',
+    t.ok('上限で止まった子への pleiad_task_send は、解除時刻の前でも待たせず次の回を走らせる（警告・limitHeld は付けない）',
       runs === 2 && prompts.at(-1) === 'continue' && sent.status !== 'failed' && !('warning' in sent) && !('limitHeld' in sent)
       && (await status(task.taskId)).status === 'running', JSON.stringify({ runs, prompts, sent }));
     release();
@@ -130,8 +130,8 @@ export default async function(t) {
 
     // 更新ロック中は積んだ子が待機のまま残り、再起動後も待機中の子と追加指示が残る
     t.ok('止まった子や完了した子は更新を妨げない', gate.acquire(manager.blocksRestart(new Set())));
-    const queued = await manager.call('parent', 'ply_delegate', { backend: 'opencode', task: 'new work', title: 'Queued work' });
-    await manager.call('parent', 'ply_task_send', { taskId: queued.taskId, message: 'additional instruction' });
+    const queued = await manager.call('parent', 'pleiad_delegate', { backend: 'opencode', task: 'new work', title: 'Queued work' });
+    await manager.call('parent', 'pleiad_task_send', { taskId: queued.taskId, message: 'additional instruction' });
     await sleep(550);
     t.ok('更新ロック中は、今積んだ子は待機のまま',
       runs === 2 && manager.get(queued.taskId).status === 'queued' && manager.get(queued.taskId).pendingMessages === 1);
@@ -155,8 +155,8 @@ export default async function(t) {
     for (const [id, label] of [[undefined, '受付記録のない停止'], [requestId, '受付記録が壊れている停止']]) {
       await until(() => !manager.blocksRestart(new Set()));
       if (!gate.acquire(manager.blocksRestart(new Set()))) throw new Error('could not suspend queue for test shutdown');
-      const interrupted = await manager.call('parent', 'ply_delegate', { backend: 'opencode', task: 'stop here', title: 'Interrupted work' });
-      await manager.call('parent', 'ply_task_send', { taskId: interrupted.taskId, message: 'undelivered instruction' });
+      const interrupted = await manager.call('parent', 'pleiad_delegate', { backend: 'opencode', task: 'stop here', title: 'Interrupted work' });
+      await manager.call('parent', 'pleiad_task_send', { taskId: interrupted.taskId, message: 'undelivered instruction' });
       await manager.close();
       manager = await open(await claim(id));
       gate.release();

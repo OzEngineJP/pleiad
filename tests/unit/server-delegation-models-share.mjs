@@ -14,7 +14,7 @@ export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-routing-models-'));
   const log = path.join(scratch, 'devin.log');
   const server = await startServer({ dataDir: path.join(scratch, 'data'), env: {
-    AGENT_HOST_BACKENDS: 'devin', AGENT_HOST_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`, FAKE_DEVIN_LOG: log,
+    PLEIAD_BACKENDS: 'devin', PLEIAD_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`, FAKE_DEVIN_LOG: log,
   } });
   const c = await open({ port: server.port, token: server.token });
   const listCalls = async () => { try { return (await fs.readFile(log, 'utf8')).trim().split('\n').filter(l => l === 'acp').length; } catch { return 0; } };

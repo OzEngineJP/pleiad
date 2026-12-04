@@ -2,7 +2,7 @@
 // 正本は docs/specs/host.md（今の動き）と。SDK も DOM も import しない純粋な部品。
 // 各パッケージ（channels / bots / memory / routines）はこの形に従い、形を変えるときはここと docs を直す。
 //
-// 置き場（<data> = AGENT_HOST_DATA）:
+// 置き場（<data> = PLEIAD_DATA）:
 //   <data>/channels/index.json        チャンネル・DM の定義と既読
 //   <data>/channels/<channelId>.jsonl 投稿・編集・リアクション（追記だけの操作の記録）
 //   SQLite の channel_threads  スレッドの状態

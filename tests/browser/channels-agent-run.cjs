@@ -1,5 +1,5 @@
 // playwright-cli -s=channels-agent-run run-code --filename=tests/browser/channels-agent-run.cjs
-// Start an isolated fake server on port 7433 with AGENT_HOST_TOKEN=channels-test.
+// Start an isolated fake server on port 7433 with PLEIAD_TOKEN=channels-test.
 // bot の画面のエージェント・モデルの表示（承認済み 2026-12-01）: 返答の頭のロゴ・モデルは Post.turn から、
 // 使用量の上限の切り替えの行（Post.notice）は設定の跡と同じ形（ロゴつきの太字・時刻は右端）。ロジックは tests/unit/channels-agent-run.mjs
 async page => {

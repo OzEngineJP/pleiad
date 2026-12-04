@@ -1,11 +1,12 @@
 // todos.*: 会話の ToDo（本体は core/todos.mjs、handler は ctx.todos（core/server.mjs の opsDeps）を呼ぶ）。
-// 画面（会話の ToDo のパネル）と AI（ply_control の list_ops / call_op）が同じ操作を使う。
+// 画面（会話の ToDo のパネル）と AI（pleiad_control の list_ops / call_op）が同じ操作を使う。
 // 使い方（いつ読む・after をいつ書く・終わった項目は消さない）は既定の「会話の ToDo」（guide.todos）に書く。
 // ここの summary（web/locales/*/agent.json の ops.todos.*）は、各欄の意味と画面での出方だけにする。
 //
 // 危険度: 書く操作は write。会話の中の自分用のメモで、送る・消える・権限が広がることは無い（会話を消せば一緒に消える）。
 // AI は sessionId を省けば自分の会話。ほかの会話の ToDo も、題や状態と同じく人と同じ扱いで書ける。
 import { z } from 'zod';
+import { TASK_ID_RE } from '../legacy-names.mjs';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { byAgent } from './redact.mjs';
@@ -31,7 +32,7 @@ const links = id => z.array(linkInput(id)).max(TODO_LINKS_MAX).optional().descri
 const details = id => ({
   assignee: z.string().trim().min(1).nullable().optional().describe(D(id, 'assignee')),
   humanWaiting: z.boolean().optional().describe(D(id, 'humanWaiting')),
-  taskId: z.string().regex(/^ply-task-[0-9a-f-]{36}$/).nullable().optional().describe(D(id, 'taskId')),
+  taskId: z.string().regex(TASK_ID_RE).nullable().optional().describe(D(id, 'taskId')),
 });
 
 const linkOut = z.object({ id: z.string(), kind: z.enum(LINK_KINDS), path: z.string().optional(), url: z.string().optional(), title: z.string().optional() });

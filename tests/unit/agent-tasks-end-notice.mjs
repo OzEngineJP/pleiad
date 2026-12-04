@@ -1,5 +1,5 @@
 // 委譲した子の回が終わったら（完了・失敗・止められた）、終了通知を 1 つ作る。委譲の管理（core/agent-tasks.mjs）だけで確かめる。
-//   - ply_task_cancel は止める合図を送るだけ。止まったことは同じ終了通知で届く（終わり方は依頼元が取り消した）
+//   - pleiad_task_cancel は止める合図を送るだけ。止まったことは同じ終了通知で届く（終わり方は依頼元が取り消した）
 //   - もう終わっていて通知が届いていなければ、その通知をそのまま届ける（戻り値で結果を渡さず、既読にしない）
 //   - 人が子を直接止めた: 依頼元を人が止めていなければすぐ届ける（終わり方は人が止めた・結果は止めた時点までの返答）
 //   - 子を取り消すと孫も止まる。孫の終了通知で子（取り消している途中の会話）を起こさず、子の次のターンの始めに渡す（takeHeld）
@@ -15,7 +15,7 @@ import { hookedTaskStorage } from '../lib/task-storage.mjs';
 import { noticeResultParts } from '../../core/task-notice-events.mjs';
 
 export const name = 'agent-tasks-end-notice';
-export const title = '子の回の終了通知: ply_task_cancel・人の止め・依頼元を人が止めている間・止めた直後の外からのターン・取り直し';
+export const title = '子の回の終了通知: pleiad_task_cancel・人の止め・依頼元を人が止めている間・止めた直後の外からのターン・取り直し';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return; await sleep(15); } throw new Error('timeout'); }
 
@@ -70,12 +70,12 @@ export default async function(t) {
   // 出来事の並び（種類と要点だけ）
   const shape = events => events.map(e => e.kind === 'run' ? `run:${e.status}:${e.stoppedBy ?? '-'}:${e.result ?? ''}` : `human:${e.text}:${e.attachments}`);
   try {
-    // ---- 終わっていて通知が届いていない子の ply_task_cancel: その通知をそのまま 1 回届ける
+    // ---- 終わっていて通知が届いていない子の pleiad_task_cancel: その通知をそのまま 1 回届ける
     notReady.add('parent');
-    const quick = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'quick' });
+    const quick = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'quick' });
     await until(() => manager.get(quick.taskId).status === 'completed' && manager.get(quick.taskId).notification === 'pending');
-    const pendingOut = await manager.call('parent', 'ply_task_cancel', { taskId: quick.taskId });
-    t.ok('終わって通知の届いていない子の ply_task_cancel は結果を渡さず、既読にもしない',
+    const pendingOut = await manager.call('parent', 'pleiad_task_cancel', { taskId: quick.taskId });
+    t.ok('終わって通知の届いていない子の pleiad_task_cancel は結果を渡さず、既読にもしない',
       pendingOut.status === 'completed' && !('result' in pendingOut) && /まだ届いていない|not delivered yet/.test(pendingOut.message)
       && manager.get(quick.taskId).notification === 'pending', JSON.stringify({ pendingOut, notification: manager.get(quick.taskId).notification }));
     notReady.delete('parent');
@@ -84,20 +84,20 @@ export default async function(t) {
     t.ok('その終了通知（合図が届く前の終わり方＝完了）が 1 回だけ届く',
       of(quick.taskId).length === 1 && of(quick.taskId)[0][2] === 'completed' && of(quick.taskId)[0][4] === 'result:quick', JSON.stringify(of(quick.taskId)));
 
-    // ---- 走っている子の ply_task_cancel: 合図を送ってすぐ戻り、止まったら終了通知（依頼元が取り消した）を 1 つ
-    const held = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'hold-a' });
+    // ---- 走っている子の pleiad_task_cancel: 合図を送ってすぐ戻り、止まったら終了通知（依頼元が取り消した）を 1 つ
+    const held = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'hold-a' });
     await until(() => manager.get(held.taskId).status === 'running');
-    const sent = await manager.call('parent', 'ply_task_cancel', { taskId: held.taskId });
-    t.ok('ply_task_cancel は止める合図を送ったことと今の状態だけを返す', ['cancelling', 'cancelled'].includes(sent.status) && !('result' in sent), JSON.stringify(sent));
+    const sent = await manager.call('parent', 'pleiad_task_cancel', { taskId: held.taskId });
+    t.ok('pleiad_task_cancel は止める合図を送ったことと今の状態だけを返す', ['cancelling', 'cancelled'].includes(sent.status) && !('result' in sent), JSON.stringify(sent));
     await until(() => manager.get(held.taskId).notification === 'sent');
     await sleep(600);
     t.ok('止まったら終了通知を 1 つ届ける（cancelled・依頼元が取り消した・止めた時点までの返答）',
       of(held.taskId).length === 1 && of(held.taskId)[0][2] === 'cancelled' && of(held.taskId)[0][3] === 'parent' && of(held.taskId)[0][4] === 'partial:hold-a',
       JSON.stringify(of(held.taskId)));
-    t.ok('止めた側（stoppedBy）は ply_task_status に出さない', !('stoppedBy' in manager.get(held.taskId)) && !('ownerStop' in manager.get(held.taskId)));
+    t.ok('止めた側（stoppedBy）は pleiad_task_status に出さない', !('stoppedBy' in manager.get(held.taskId)) && !('ownerStop' in manager.get(held.taskId)));
 
     // ---- 人が子を直接止めた: 依頼元を人が止めていなければ、すぐ届ける
-    const human = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'hold-b' });
+    const human = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'hold-b' });
     await until(() => manager.get(human.taskId).status === 'running');
     await manager.cancel(human.taskId, { by: 'human' });
     await until(() => manager.get(human.taskId).notification === 'sent');
@@ -106,7 +106,7 @@ export default async function(t) {
       JSON.stringify(of(human.taskId)));
 
     // ---- 完了したが注意書きの付いた回: 回の終わりの出来事にもエラーを残す（「エラー」の段落はこれを見て出す）
-    const warned = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'warned' });
+    const warned = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'warned' });
     await until(() => of(warned.taskId).length === 1);
     const warnedRun = of(warned.taskId)[0][5].find(e => e.kind === 'run');
     t.ok('完了したが注意書きの付いた回は、回の終わりの出来事に返答とエラーを残す',
@@ -114,10 +114,10 @@ export default async function(t) {
 
     // ---- 前の回が上限で終わり、積まれた指示がまだ走り出していない子（走る回が無い）を人が止めた:
     //      止めたことを終了通知で届け、上限の一言にしない。「止めたもの」には返さない
-    const limited = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'limited' });
+    const limited = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'limited' });
     await until(() => manager.get(limited.taskId).status === 'failed' && manager.get(limited.taskId).notification === 'sent');
     flags.startable = false;
-    const queuedSend = await manager.call('parent', 'ply_task_send', { taskId: limited.taskId, message: 'つづき' });
+    const queuedSend = await manager.call('parent', 'pleiad_task_send', { taskId: limited.taskId, message: 'つづき' });
     await sleep(300);
     const queuedBefore = manager.get(limited.taskId).status;
     const limitedStop = await manager.cancel(limited.taskId, { by: 'human' });
@@ -131,12 +131,12 @@ export default async function(t) {
     t.ok('人が止めた子は取り消しの戻り値で返さない（依頼元の「止めたもの」に重ねて残さない）', limitedStop === null, JSON.stringify(limitedStop));
 
     // ---- 子を取り消すと孫も止まる。孫の終了通知で子（取り消している途中）を起こさない
-    const child = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'hold-c' });
+    const child = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'hold-c' });
     await until(() => manager.get(child.taskId).status === 'running');
     const childSession = manager.get(child.taskId).sessionId;
-    const grand = await manager.call(childSession, 'ply_delegate', { backend: 'fake', task: 'hold-d' });
+    const grand = await manager.call(childSession, 'pleiad_delegate', { backend: 'fake', task: 'hold-d' });
     await until(() => manager.get(grand.taskId).status === 'running');
-    await manager.call('parent', 'ply_task_cancel', { taskId: child.taskId });
+    await manager.call('parent', 'pleiad_task_cancel', { taskId: child.taskId });
     await until(() => manager.get(child.taskId).notification === 'sent');
     await until(() => manager.get(grand.taskId).status === 'cancelled' && manager.get(grand.taskId).notification === 'pending');
     await sleep(1200);
@@ -151,7 +151,7 @@ export default async function(t) {
     t.ok('渡ったら sent になり、もう一度は渡さない', manager.get(grand.taskId).notification === 'sent' && (await manager.takeHeld(childSession)) === null);
 
     // ---- 依頼元を人が止めている間に、人が子だけを起こして子が終わった: 依頼元を起こさず、次のターンの始めに渡す
-    const done = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'quick-2' });
+    const done = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'quick-2' });
     await until(() => manager.get(done.taskId).notification === 'sent');
     stoppedOwners.add('parent');
     const doneSession = manager.get(done.taskId).sessionId;
@@ -179,7 +179,7 @@ export default async function(t) {
 
     // ---- 止める合図を受けた回（取り消し中）に、外からのターンを合流させない。回が締まってから次の回として走らせる
     const open = gate('hold-e');
-    const late = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'hold-e' });
+    const late = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'hold-e' });
     await until(() => manager.get(late.taskId).status === 'running');
     await manager.cancel(late.taskId, { by: 'human' });
     t.ok('止める合図の後、回が締まるまでは取り消し中', manager.get(late.taskId).status === 'cancelling');
@@ -212,7 +212,7 @@ export default async function(t) {
 
     // ---- 依頼元がターンの途中（届けられない）→ 子が終わる → 人が送る → 子がまた終わる: 空いたら 3 つを起きた順に 1 通で
     notReady.add('parent');
-    const busy = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'quick-3' });
+    const busy = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'quick-3' });
     await until(() => manager.get(busy.taskId).status === 'completed' && manager.get(busy.taskId).notification === 'pending');
     const busySession = manager.get(busy.taskId).sessionId;
     await manager.external(busySession, 'human', async hooks => { await hooks.began(); await manager.humanSent(busySession, { text: 'もう一度' }); return 'two'; });
@@ -237,14 +237,14 @@ export default async function(t) {
     // ---- 人の指示だけでは依頼元を起こさない（止まっている子・走っている子とも）。次の知らせに載る
     await sleep(600);
     t.ok('止まっている子への人の指示だけでは知らせない', of(busy.taskId).length === 1 && manager.get(busy.taskId).notification === 'sent');
-    const runner = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'hold-f' });
+    const runner = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'hold-f' });
     await until(() => manager.get(runner.taskId).status === 'running');
     const runnerSession = manager.get(runner.taskId).sessionId;
     await manager.humanSent(runnerSession, { text: '途中で一言' });
     await sleep(600);
     t.ok('走っている子への人の指示だけでも知らせない', of(runner.taskId).length === 0 && manager.get(runner.taskId).notification === 'none',
       JSON.stringify({ delivered: of(runner.taskId), notification: manager.get(runner.taskId).notification }));
-    await manager.call('parent', 'ply_task_cancel', { taskId: runner.taskId });
+    await manager.call('parent', 'pleiad_task_cancel', { taskId: runner.taskId });
     await until(() => of(runner.taskId).length === 1);
     t.ok('その指示は次の回の終わりの知らせに、起きた順で載る', shape(of(runner.taskId)[0][5]).join('|') === 'human:途中で一言:0|run:cancelled:parent:partial:hold-f',
       JSON.stringify(of(runner.taskId)));
@@ -252,7 +252,7 @@ export default async function(t) {
     // ---- 完了して通知が待っている子へ人が送り、そのターンの途中で通知が届き、その後でターンが取り直しになった:
     //      起こす前の状態へ戻しても、届け済みの完了をもう 1 通送らない
     notReady.add('parent');
-    const requeued = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'quick-5' });
+    const requeued = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'quick-5' });
     await until(() => manager.get(requeued.taskId).status === 'completed' && manager.get(requeued.taskId).notification === 'pending');
     const requeuedSession = manager.get(requeued.taskId).sessionId;
     flags.requeueExternal = true;
@@ -275,11 +275,11 @@ export default async function(t) {
       JSON.stringify({ delivered: of(requeued.taskId).map(x => [x[2], shape(x[5]).join('|')]), notification: manager.get(requeued.taskId).notification }));
 
     // ---- 結果を書かずに止まった回（取り直しの途中で止めた）: 行の result は前の回のまま。通知の「結果」の段落に出さない
-    const stale = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'quick-6' });
+    const stale = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'quick-6' });
     await until(() => manager.get(stale.taskId).notification === 'sent');
-    await manager.call('parent', 'ply_task_send', { taskId: stale.taskId, message: 'hold-requeue' });
+    await manager.call('parent', 'pleiad_task_send', { taskId: stale.taskId, message: 'hold-requeue' });
     await until(() => manager.get(stale.taskId).status === 'running');
-    await manager.call('parent', 'ply_task_cancel', { taskId: stale.taskId });
+    await manager.call('parent', 'pleiad_task_cancel', { taskId: stale.taskId });
     await until(() => of(stale.taskId).length === 2);
     const staleRow = of(stale.taskId)[1][6];
     const staleParts = noticeResultParts('ja', staleRow, 16000);
@@ -290,7 +290,7 @@ export default async function(t) {
 
     // ---- 届けていない出来事は再起動の後も残り、届く
     notReady.add('parent');
-    const kept = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'quick-4' });
+    const kept = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'quick-4' });
     await until(() => manager.get(kept.taskId).status === 'completed' && manager.get(kept.taskId).notification === 'pending');
     await manager.humanSent(manager.get(kept.taskId).sessionId, { text: '再起動の前' });
     await manager.close();

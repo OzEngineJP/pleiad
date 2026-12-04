@@ -2,8 +2,8 @@ import { t } from '../i18n.mjs';
 
 // Read before registering backends. Settings and subsequent environment changes
 // cannot alter the policy of a running server.
-const kind = process.env.AGENT_HOST_KIND;
-if (kind !== undefined && kind !== 'cloud') throw new Error('AGENT_HOST_KIND must be cloud or unset');
+const kind = process.env.PLEIAD_KIND;
+if (kind !== undefined && kind !== 'cloud') throw new Error('PLEIAD_KIND must be cloud or unset');
 
 export const managedBackendIds = kind === 'cloud' ? Object.freeze(['pleiad-agent']) : null;
 

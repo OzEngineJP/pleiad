@@ -20,7 +20,7 @@ async function setup({ env = {}, loginTtlMs = 10 * 60_000, dataDir, appVersion =
   const secrets = createSecretStore({ file: path.join(dir, 'plus-secrets.json'), cipher: plainCipher });
   const clock = fakeClock(Date.now());
   const opened = [];
-  const config = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url, ...env }, dataDir: dir, appVersion, now: clock.now, optIn });
+  const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url, ...env }, dataDir: dir, appVersion, now: clock.now, optIn });
   const session = createPlusSession({ config, secrets, openExternal: u => opened.push(u), now: clock.now, timers: clock, loginTtlMs, fetchFn: fetch, appVersion });
   const events = [];
   session.onChange(ev => events.push(ev));
@@ -270,7 +270,7 @@ export default async function (t) {
     await plus.close();
   }
 
-  // ---- 8. off・AGENT_HOST_PLUS=0・maintenance・minClient ----------------------
+  // ---- 8. off・PLEIAD_PLUS=0・maintenance・minClient ----------------------
   {
     const { plus, session } = await setup();
     plus.state.state = 'off';
@@ -282,9 +282,9 @@ export default async function (t) {
     await plus.close();
   }
   {
-    const { plus, session } = await setup({ env: { AGENT_HOST_PLUS: '0' } });
+    const { plus, session } = await setup({ env: { PLEIAD_PLUS: '0' } });
     await session.init();
-    t.ok('AGENT_HOST_PLUS=0 → available: false', (await session.status()).available === false);
+    t.ok('PLEIAD_PLUS=0 → available: false', (await session.status()).available === false);
     await plus.close();
   }
   {
@@ -327,12 +327,12 @@ export default async function (t) {
     await a.plus.close();   // api を止める
     // 新しい設定（同じ dataDir）では届かないので写しを使う
     const clock = fakeClock(Date.now());
-    const config = createPlusConfig({ env: { AGENT_HOST_PLUS_API: a.plus.url }, dataDir: dir, appVersion: '0.32.0', now: clock.now });
+    const config = createPlusConfig({ env: { PLEIAD_PLUS_API: a.plus.url }, dataDir: dir, appVersion: '0.32.0', now: clock.now });
     const got = await config.get({ fresh: true });
     t.ok('届かないとき写しの値で状態を作る', got?.state === 'on' && config.derive(got).available === true);
     // 写しも無く届かない → state は null
     const dir2 = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-plus-cfg2-'));
-    const config2 = createPlusConfig({ env: { AGENT_HOST_PLUS_API: a.plus.url }, dataDir: dir2, appVersion: '0.32.0', now: clock.now });
+    const config2 = createPlusConfig({ env: { PLEIAD_PLUS_API: a.plus.url }, dataDir: dir2, appVersion: '0.32.0', now: clock.now });
     const got2 = await config2.get({ fresh: true });
     t.ok('写しも届かない → state は null', got2 === null && config2.derive(got2).state === null);
   }
@@ -372,20 +372,20 @@ export default async function (t) {
   {
     const plus = await startFakePlus();
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-plus-vis-'));
-    const base = { env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: dir, appVersion: '0.32.0' };
+    const base = { env: { PLEIAD_PLUS_API: plus.url }, dataDir: dir, appVersion: '0.32.0' };
     t.ok('visibility の欄が無い・知らない値 → optin に倒す',
       parseAuthConfig({ state: 'on' }).visibility === 'optin' && parseAuthConfig({ state: 'on', visibility: 'beta' }).visibility === 'optin');
-    // optin: 印（pleiad://plus/enable）が無い端末は入口を出さない。印有り・AGENT_HOST_PLUS=1 は出す
+    // optin: 印（pleiad://plus/enable）が無い端末は入口を出さない。印有り・PLEIAD_PLUS=1 は出す
     plus.state.visibility = 'optin';
     const optinCfg = await createPlusConfig(base).get({ fresh: true });
     t.ok('optin・印無し → 入口を出さない', createPlusConfig(base).derive(optinCfg).available === false);
     t.ok('optin・印有り → 入口を出す', createPlusConfig({ ...base, optIn: () => true }).derive(optinCfg).available === true);
-    t.ok('optin・AGENT_HOST_PLUS=1 → 印無しでも出す', createPlusConfig({ ...base, env: { ...base.env, AGENT_HOST_PLUS: '1' } }).derive(optinCfg).available === true);
-    // public は印無しでも出る。state off・AGENT_HOST_PLUS=0 はいつでも隠す
+    t.ok('optin・PLEIAD_PLUS=1 → 印無しでも出す', createPlusConfig({ ...base, env: { ...base.env, PLEIAD_PLUS: '1' } }).derive(optinCfg).available === true);
+    // public は印無しでも出る。state off・PLEIAD_PLUS=0 はいつでも隠す
     plus.state.visibility = 'public';
     const pubCfg = await createPlusConfig(base).get({ fresh: true });
     t.ok('public・印無し → 入口を出す', createPlusConfig(base).derive(pubCfg).available === true);
-    t.ok('AGENT_HOST_PLUS=0 → 全部隠す', createPlusConfig({ ...base, env: { ...base.env, AGENT_HOST_PLUS: '0' }, optIn: () => true }).derive(pubCfg).available === false);
+    t.ok('PLEIAD_PLUS=0 → 全部隠す', createPlusConfig({ ...base, env: { ...base.env, PLEIAD_PLUS: '0' }, optIn: () => true }).derive(pubCfg).available === false);
     t.ok('state off → 全部隠す', createPlusConfig({ ...base, optIn: () => true }).derive({ ...pubCfg, state: 'off' }).available === false);
     await plus.close();
   }
@@ -409,7 +409,7 @@ export default async function (t) {
     const gated = new Proxy(secrets, { get: (target, key) => key === 'get'
       ? async k => { if (locked) throw Object.assign(new Error('pending'), { code: 'SECRET_LOCKED', pending: true }); return target.get(k); }
       : Reflect.get(target, key) });
-    const config = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: dir, appVersion: '0.32.0', now: clock.now });
+    const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir: dir, appVersion: '0.32.0', now: clock.now });
     const session = createPlusSession({ config, secrets: gated, openExternal: () => {}, now: clock.now, timers: clock, fetchFn: fetch, appVersion: '0.32.0' });
     const events = [];
     session.onChange(ev => events.push(ev));

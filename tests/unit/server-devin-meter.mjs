@@ -11,7 +11,7 @@ export const title = 'Devin token totals persist through replay, resumed turns, 
 export default async function test(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-devin-meter-'));
   const dataDir = path.join(root, 'data');
-  const env = { AGENT_HOST_BACKENDS: 'devin', AGENT_HOST_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"` };
+  const env = { PLEIAD_BACKENDS: 'devin', PLEIAD_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"` };
   let server, client;
   const totals = async () => {
     const { local } = await client.cmd('providerUsage', { backend: 'devin' });

@@ -1,6 +1,6 @@
 // CLI がつなぎ先を見つけるための <データ置き場>/control.json。サーバーが起動時に権限 0600 で書き、
 // 終了時に pid が自分のときだけ消す。同じ置き場で 2 台立てたときは、後から立てた方が勝つ。
-// 中身: { version, pid, origin, cliToken, startedAt, appVersion, kind }（AGENT_HOST_HANDOVER=on のときは mainLink: { pipe, ipc } も。
+// 中身: { version, pid, origin, cliToken, startedAt, appVersion, kind }（PLEIAD_HANDOVER=on のときは mainLink: { pipe, ipc } も。
 // main が付けるパイプの名前と口の版の範囲。秘密は main-link.json。core/main-link.mjs。読む側は無いキーを許す）。
 // cliToken は画面のトークンとは別の乱数で、効くのは /api/ops だけ。
 // このファイルは秘密を含むデータ置き場のファイルとして扱う。

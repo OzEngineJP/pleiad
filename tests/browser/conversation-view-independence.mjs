@@ -29,7 +29,7 @@ try {
   const mainSnapshot = () => page.evaluate(() => ({
     thread: document.getElementById('thread').outerHTML,
     rows: document.querySelectorAll('#thread .mw').length,
-    current: localStorage.getItem('agent-host-current'),
+    current: localStorage.getItem('pleiad-current'),
     title: document.title,
     scrollTop: document.getElementById('log').scrollTop,
     composer: document.getElementById('input')?.value ?? null,

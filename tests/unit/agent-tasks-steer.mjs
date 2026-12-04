@@ -5,7 +5,7 @@ import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { readAgentTasks } from '../lib/data-store.mjs';
 
 export const name = 'agent-tasks-steer';
-export const title = '追加指示（ply_task_send）: 走っている子のターンへ途中送信で渡す・受理されない/捨てられた/合図なしは待機へ戻り 1 回だけ次のターンで';
+export const title = '追加指示（pleiad_task_send）: 走っている子のターンへ途中送信で渡す・受理されない/捨てられた/合図なしは待機へ戻り 1 回だけ次のターンで';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return; await sleep(15); } throw new Error('timeout'); }
 
@@ -42,11 +42,11 @@ export default async function(t) {
   await manage();
   // 走っている子を作る。delegate → running になるまで待つ
   const start = async prompt => {
-    const job = await manager.call('p', 'ply_delegate', { backend: 'fake', task: prompt });
+    const job = await manager.call('p', 'pleiad_delegate', { backend: 'fake', task: prompt });
     await until(() => holds.has(job.taskId) && manager.get(job.taskId).status === 'running');
     return job.taskId;
   };
-  const send = (id, message) => manager.call('p', 'ply_task_send', { taskId: id, message });
+  const send = (id, message) => manager.call('p', 'pleiad_task_send', { taskId: id, message });
   try {
     // ---- 受理（合図の無いバックエンド）: 渡ったものとして配送済み。新しいターンは走らない
     {
@@ -145,7 +145,7 @@ export default async function(t) {
       const id = await start('hold-g');
       const outG = await send(id, 'steered-g');
       t.ok('結果不明は未配送（dropped）で残し、待機にはしない', states(id) === 'steered-g:dropped' && manager.get(id).pendingMessages === 0);
-      t.ok('依頼元には結果不明の一言（warning）が付く。ほかの場合は付かない', typeof outG.warning === 'string' && outG.warning.includes('ply_task_status'));
+      t.ok('依頼元には結果不明の一言（warning）が付く。ほかの場合は付かない', typeof outG.warning === 'string' && outG.warning.includes('pleiad_task_status'));
       release(id);
       await until(() => manager.get(id).status === 'completed');
       await sleep(200);
@@ -338,11 +338,11 @@ export default async function(t) {
         steer: async (_task, batch) => { sent.push(batch.text); return 'delivered'; },
       });
       try {
-        const task = await isolated.call('p', 'ply_delegate', { backend: 'fake', task: 'storage-hold' });
+        const task = await isolated.call('p', 'pleiad_delegate', { backend: 'fake', task: 'storage-hold' });
         await until(() => unblock);
-        await isolated.call('p', 'ply_task_send', { taskId: task.taskId, message: 'save-first' });
+        await isolated.call('p', 'pleiad_task_send', { taskId: task.taskId, message: 'save-first' });
         t.ok('送信状態の保存に失敗した指示は待機へ戻し、送信しない', sent.length === 0 && isolated.instructions(task.taskId).instructions[0].state === 'queued' && isolated.fault?.code === 'ENOSPC');
-        await isolated.call('p', 'ply_task_send', { taskId: task.taskId, message: 'save-second' });
+        await isolated.call('p', 'pleiad_task_send', { taskId: task.taskId, message: 'save-second' });
         rejectClaim = false;
         await until(() => isolated.get(task.taskId).pendingMessages === 0);
         t.ok('保存回復後、全待機分を1回で送り重複しない', sent.length === 1 && sent[0] === 'save-first\n\nsave-second');
@@ -368,9 +368,9 @@ export default async function(t) {
         steer: async (_task, batch) => { tries.push([Date.now(), batch.text]); return waitOutcome; },
       });
       try {
-        const task = await isolated.call('p', 'ply_delegate', { backend: 'fake', task: 'wait-hold' });
+        const task = await isolated.call('p', 'pleiad_delegate', { backend: 'fake', task: 'wait-hold' });
         await until(() => unblock && isolated.get(task.taskId).status === 'running');
-        await isolated.call('p', 'ply_task_send', { taskId: task.taskId, message: 'wait-one' });
+        await isolated.call('p', 'pleiad_task_send', { taskId: task.taskId, message: 'wait-one' });
         t.ok('受けられなかった指示は待機のまま', tries.length === 1 && isolated.instructions(task.taskId).instructions[0].state === 'queued');
         const changesAfterSend = changes;
         await sleep(3200);
@@ -382,10 +382,10 @@ export default async function(t) {
         await isolated.sendQueued('wait-child');
         t.ok('入力が開いた合図では待たずに渡す', tries.length === before + 1 && isolated.instructions(task.taskId).instructions[0].state === 'delivered' && changes > changesAfterSend);
         waitOutcome = 'wait';
-        await isolated.call('p', 'ply_task_send', { taskId: task.taskId, message: 'wait-two' });
+        await isolated.call('p', 'pleiad_task_send', { taskId: task.taskId, message: 'wait-two' });
         await sleep(600);
         const second = tries.length;
-        await isolated.call('p', 'ply_task_send', { taskId: task.taskId, message: 'wait-three' });
+        await isolated.call('p', 'pleiad_task_send', { taskId: task.taskId, message: 'wait-three' });
         t.ok('新しい指示は待ちの間でも待たずに試す', tries.length === second + 1 && tries.at(-1)[1] === 'wait-two\n\nwait-three');
         unblock();
         await until(() => isolated.get(task.taskId).status === 'completed' && isolated.instructions(task.taskId).instructions.every(i => i.state === 'delivered'));
@@ -396,7 +396,7 @@ export default async function(t) {
     // ---- 走っていない（完了済み）タスクへは途中送信しない
     {
       outcome = 'delivered'; steered.length = 0;
-      const job = await manager.call('p', 'ply_delegate', { backend: 'fake', task: 'quick-l' });
+      const job = await manager.call('p', 'pleiad_delegate', { backend: 'fake', task: 'quick-l' });
       await until(() => manager.get(job.taskId).status === 'completed');
       await send(job.taskId, 'after-l');
       await until(() => manager.get(job.taskId).status === 'completed' && runsOf(job.taskId).length === 2);

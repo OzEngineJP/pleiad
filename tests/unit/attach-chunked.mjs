@@ -32,7 +32,7 @@ function installFileReader() {
 export default async function (t) {
   const restore = installFileReader();
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-attach-chunked-'));
-  const server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     t.ok('上限は 100MB（画面とサーバーで同じ）', ATTACH_MAX_BYTES === 100 * MB);

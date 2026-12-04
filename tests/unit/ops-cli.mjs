@@ -48,7 +48,7 @@ export default async function (t) {
   const emptyDir = path.join(scratch, 'empty');
   await fs.mkdir(emptyDir, { recursive: true });
   const baseEnv = (dir, extra = {}) => {
-    const env = { ...process.env, AGENT_HOST_DATA: dir, AGENT_HOST_LOCALE: 'ja', ...extra };
+    const env = { ...process.env, PLEIAD_DATA: dir, PLEIAD_LOCALE: 'ja', ...extra };
     for (const k of ['PLEIAD_CONTROL_URL', 'PLEIAD_CONTROL_TOKEN']) if (!(k in extra)) delete env[k];
     return env;
   };
@@ -68,7 +68,7 @@ export default async function (t) {
 
   // ---- 起動しているサーバー
   const dataDir = path.join(scratch, 'data');
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   const env = baseEnv(dataDir);
   let mcpAfter = null;
@@ -191,7 +191,7 @@ export default async function (t) {
     ], env);
     t.ok('pleiad mcp: initialize は serverInfo・listChanged・指示文（pleiad の外の AI へ）', j(replies, 1).serverInfo.name === 'pleiad' && j(replies, 1).capabilities.tools.listChanged === true && /list_ops/.test(j(replies, 1).instructions), JSON.stringify(j(replies, 1)));
     const toolNames = j(replies, 2).tools.map((x) => x.name);
-    t.ok('pleiad mcp: tools/list は ply_control と同じ生成器（直に出す操作・list_ops・call_op）', toolNames.at(-2) === 'list_ops' && toolNames.at(-1) === 'call_op' && toolNames.includes('search_sessions') && toolNames.includes('get_session') && toolNames.includes('read_session') && toolNames.includes('get_setting'), toolNames.join());
+    t.ok('pleiad mcp: tools/list は pleiad_control と同じ生成器（直に出す操作・list_ops・call_op）', toolNames.at(-2) === 'list_ops' && toolNames.at(-1) === 'call_op' && toolNames.includes('search_sessions') && toolNames.includes('get_session') && toolNames.includes('read_session') && toolNames.includes('get_setting'), toolNames.join());
     t.ok('pleiad mcp: 直に出すツールで読める', text(replies, 3).id === turn.sessionId);
     t.ok('pleiad mcp: call_op で呼べる', text(replies, 4).sessions.length === 1);
     t.ok('pleiad mcp: 会話に束縛されない（mcp-stdio）ので guarded は NEEDS_UI の isError', j(replies, 5).isError === true && text(replies, 5).code === 'NEEDS_UI');
@@ -227,7 +227,7 @@ export default async function (t) {
     input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`);
     for (let i = 0; i < 100 && !seen.length; i++) await sleep(30);
     t.ok('pleiad mcp（後から起動）: 最初は固定の数本', seen[0]?.result?.capabilities?.tools?.listChanged === true);
-    const late = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: lateDir, timeoutMs: 60_000 });
+    const late = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: lateDir, timeoutMs: 60_000 });
     try {
       for (let i = 0; i < 200 && !seen.some((m) => m.method === 'notifications/tools/list_changed'); i++) await sleep(50);
       t.ok('pleiad mcp（後から起動）: Pleiad が起動したら notifications/tools/list_changed を出す', seen.some((m) => m.method === 'notifications/tools/list_changed'));

@@ -62,7 +62,7 @@ export default async function (t) {
     events: snap.stream.events.filter(e => ['tool.start', 'tool.result', 'text.end'].includes(e.type)).map(e => [e.type, e.id ?? e.uuid ?? null]),
     user: snap.messages.filter(m => m.role === 'user').at(-1)?.text ?? null,
   });
-  const env = { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_USAGE: '1', AGENT_HOST_RUNTIME_ROOT: root, ...gates.env };
+  const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1', PLEIAD_RUNTIME_ROOT: root, ...gates.env };
   let a = null, b = null, ca = null, cb = null, holderPid = null;
   const childPids = new Set();
   try {
@@ -264,7 +264,7 @@ export default async function (t) {
 
       // B2: 固定のポートが 4 秒塞がっている（B の起動より長く。短いと、起動の間に空いて待たずに取れてしまう）。付け直すターンがあるので、空きポートへ移らず空くまで待つ
       const busy = await holdPort(4000);
-      b = await startServer({ env: { ...env, AGENT_HOST_PORT: String(busy.port) }, dataDir, timeoutMs: 30_000 });
+      b = await startServer({ env: { ...env, PLEIAD_PORT: String(busy.port) }, dataDir, timeoutMs: 30_000 });
       assert.equal(b.port, busy.port, '付け直すターンがあるので、同じポートが空くまで待って取る');
       assert.ok(b.tail(200).includes('付け直すターンがあるので'), b.tail(20));
       cb = await open({ port: b.port, token: b.token });

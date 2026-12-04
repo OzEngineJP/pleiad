@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-agy-bot-")));
 const argsFile = path.join(scratch, "args.json");
-process.env.AGENT_HOST_DATA = scratch;
-process.env.AGENT_HOST_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
+process.env.PLEIAD_DATA = scratch;
+process.env.PLEIAD_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
 process.env.FAKE_AGY_ARGS_FILE = argsFile;
 process.env.FAKE_AGY_AGENT_FILE = path.join(scratch, "agent.json");
 

@@ -32,7 +32,7 @@ export default async function (t) {
   await fs.writeFile(path.join(repo, 'a.txt'), 'one\n');
   sh(repo, 'add', '.'); sh(repo, 'commit', '-q', '-m', 'first');
 
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_USAGE: '1' }, dataDir, timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1' }, dataDir, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   const other = await open({ port: server.port, token: server.token });   // 別の端末（同じホストの別の画面・リモート）
   const refsOf = (sid) => sh(repo, 'for-each-ref', '--format=%(refname)', `refs/pleiad/turn/${sid}/`).split('\n').filter(Boolean);
@@ -136,7 +136,7 @@ export default async function (t) {
     t.ok('自分の会話は消せない（DELETE_SELF。承認カードを出さない）', self.body?.code === 'DELETE_SELF' && await listed(c, asker.sessionId), JSON.stringify(self.body));
 
     // ---- 5. 委譲の親子
-    const parentTurn = await c.runTurn({ backend: 'fake', cwd: scratch, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: '終わらない子' }) });
+    const parentTurn = await c.runTurn({ backend: 'fake', cwd: scratch, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: '終わらない子' }) });
     const parent = parentTurn.sessionId;
     let tasks = await awaitTasks((list) => list.some((r) => r.parentSessionId === parent && r.status === 'running'));
     const busyChild = tasks.find((r) => r.parentSessionId === parent);
@@ -147,7 +147,7 @@ export default async function (t) {
     await c.cmd('cancelAgentTask', { taskId: busyChild.taskId });
     await awaitTasks((list) => list.some((r) => r.taskId === busyChild.taskId && !['queued', 'running', 'cancelling'].includes(r.status)));
 
-    const doneTurn = await c.runTurn({ backend: 'fake', cwd: scratch, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CHILD_RESULT', title: '終わる子' }) });
+    const doneTurn = await c.runTurn({ backend: 'fake', cwd: scratch, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CHILD_RESULT', title: '終わる子' }) });
     const owner = doneTurn.sessionId;
     tasks = await awaitTasks((list) => list.some((r) => r.parentSessionId === owner && r.notification === 'sent'));
     const child = tasks.find((r) => r.parentSessionId === owner);
@@ -157,7 +157,7 @@ export default async function (t) {
       && !(await listed(c, child.sessionId)) && (await c.cmd('agentTasks')).some((r) => r.taskId === child.taskId && r.sessionId === child.sessionId));
     const ownerHistory = await c.cmd('loadSession', { sessionId: owner }).then((r) => r, () => null);
     t.ok('子を消しても親は開ける（子の結果の通知は親の履歴に残る）', Boolean(ownerHistory?.messages?.some((m) => m.internalTaskNotice)));
-    await c.runTurn({ sessionId: owner, prompt: ply('ply_task_send', { taskId: child.taskId, message: 'echo:AGAIN' }) });
+    await c.runTurn({ sessionId: owner, prompt: ply('pleiad_task_send', { taskId: child.taskId, message: 'echo:AGAIN' }) });
     tasks = await awaitTasks((list) => list.some((r) => r.taskId === child.taskId && r.status === 'failed'));
     t.ok('消した子への追加の指示は、子を作り直さずに失敗で返る', /削除/.test(tasks.find((r) => r.taskId === child.taskId).error ?? '')
       && !(await listed(c, child.sessionId)) && rows('SELECT 1 FROM sessions WHERE session_id = ?', child.sessionId).length === 0,

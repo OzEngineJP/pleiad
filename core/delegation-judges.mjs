@@ -16,8 +16,8 @@ export const JUDGE_USE = 'judge:routing';
 /** API キーの古い置き場（compat-endpoint-secrets.json）で判定のキーを書き写す先のサービス名 */
 export const JUDGE_SERVICE = 'openrouter';
 export const SECRET_PREFIX = 'delegation-routing:';
-// OpenRouter の送り先。AGENT_HOST_OPENROUTER_API はテストの偽物用（本物へは送らない）。仮想のキー plus の送り先には効かない
-export const openRouterApiBase = (env = process.env) => (env.AGENT_HOST_OPENROUTER_API || 'https://openrouter.ai/api').replace(/\/+$/, '');
+// OpenRouter の送り先。PLEIAD_OPENROUTER_API はテストの偽物用（本物へは送らない）。仮想のキー plus の送り先には効かない
+export const openRouterApiBase = (env = process.env) => (env.PLEIAD_OPENROUTER_API || 'https://openrouter.ai/api').replace(/\/+$/, '');
 export const JUDGE_TIMEOUT_MS = 3000;
 /** 仮想のキー plus の中継（1 段多い経路）の待ち時間の上限 */
 export const PLUS_JUDGE_TIMEOUT_MS = 8000;

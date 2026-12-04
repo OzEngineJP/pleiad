@@ -112,7 +112,7 @@ export default async function (t) {
     t.ok('relayでは正規化・エンコードしたhooksも通らない', ['/hooks/h_test', '/x/../hooks/h_test', '/%68ooks/h_test'].every((s) => !checkPath(s)));
 
     // Real server, UI operation, runner and dispatcher: no UI token is supplied on the HTTP webhook.
-    app = await startServer({ dataDir: path.join(dir, 'app'), env: { AGENT_HOST_BACKENDS: 'fake' } });
+    app = await startServer({ dataDir: path.join(dir, 'app'), env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open({ port: app.port, token: app.token });
     const call = (op, args) => client.cmd('invoke', { op, args });
     await call('settings.set', { key: 'botEnabled', value: true });

@@ -77,7 +77,7 @@ function withoutRetiredWindows(quota) {
 const QUOTA_SNAPSHOTS_FILE = 'usage-quota.json';
 // 写しに残すエージェントの上限（使うエージェントの種類は限られる。溢れないための上限。tests/data-writes-allowlist.mjs）
 const QUOTA_SNAPSHOTS_MAX = 20;
-/** 読めなかった理由（行の reason。ply_usage にもそのまま出す）。no-login はログイン情報のトークンが無い（再ログインが要る） */
+/** 読めなかった理由（行の reason。pleiad_usage にもそのまま出す）。no-login はログイン情報のトークンが無い（再ログインが要る） */
 export const QUOTA_FAILURES = Object.freeze(['no-login', 'rate-limited', 'timeout', 'error']);
 /** 読めない行が続く間に延ばす、読む間隔の上限 */
 export const QUOTA_BACKOFF_MAX_MS = 15 * 60_000;
@@ -149,7 +149,7 @@ function mergeQuota(value, prev, at) {
 }
 
 /**
- * プロバイダーの使用枠の正本（単一のストア。設定の画面・ply_usage・委譲の監視・チャンネルの予算・
+ * プロバイダーの使用枠の正本（単一のストア。設定の画面・pleiad_usage・委譲の監視・チャンネルの予算・
  * ヘッダーの札が同じスナップショットを読む）。同時の取得は相乗りする。
  *   get(key)                    … 前回のスナップショット（同期）。無ければ null
  *   refresh(key, fetcher, opt)  … 取得。ttl 内はキャッシュを返す。force は ttl と読む間隔の延長を待たず、全部の行を取り直す（人の読み直し）
@@ -285,7 +285,7 @@ export async function readProviderUsage(backend, { read, latest, summary, held }
   return { backend: backend.id, label: backend.label, quota: latest() ?? quota, local, held: held() };
 }
 
-// エージェント（ply_usage）へ渡す使用枠。委譲先を選ぶ判断に要る分だけに絞る（残率・期間の分・ローカル実績は落とす）。
+// エージェント（pleiad_usage）へ渡す使用枠。委譲先を選ぶ判断に要る分だけに絞る（残率・期間の分・ローカル実績は落とす）。
 // Claude のアカウントの見出しは人が付けた表示名なので、メールアドレスを書いていることがある。
 // 会話へそのまま流さないよう、ローカル部を1文字だけ残して伏せる（見出しとして見分けは付く）
 export const maskEmail = text => typeof text === 'string' ? text.replace(/([^\s@<>()"'「」（）]?)[^\s@<>()"'「」（）]*@([^\s@<>()"'「」（）]+\.[A-Za-z]{2,})/g, '$1***@$2') : null;
@@ -293,7 +293,7 @@ export const maskEmail = text => typeof text === 'string' ? text.replace(/([^\s@
 const percent = value => number(value) == null ? null : Math.round(value * 10) / 10;
 // リセット時刻を過ぎた枠の使用率は今の値ではない。画面（web/usage.mjs）と同じく不明（null）として渡す
 const expired = (w, now) => w.resetsAt != null && new Date(w.resetsAt).getTime() <= now;
-// アカウントの行には、ply_delegate・ply_task_send の account に書ける名前（account）を付ける。登録したアカウントは内部の id
+// アカウントの行には、pleiad_delegate・pleiad_task_send の account に書ける名前（account）を付ける。登録したアカウントは内部の id
 // （acct-… の無作為な名前で、秘密ではない。資格情報は別の暗号化した保存先にある）、ログイン中のアカウントは 'login'。
 // runnable: false は、登録してあるが資格情報（Claude はトークン）が無く、子を走らせられないアカウント（tokens に渡したときだけ分かる）
 export const LOGIN_ACCOUNT = 'login';
@@ -320,7 +320,7 @@ export function compactQuota(quota, now = Date.now(), { tokens } = {}) {
 }
 
 /**
- * ply_usage の本体。backend を省けば使用枠を読めるバックエンドすべて。
+ * pleiad_usage の本体。backend を省けば使用枠を読めるバックエンドすべて。
  * read は providerUsage と同じ取得（同じ quotaStore を通す）。1 つが失敗しても他は返す。
  * accounts(b) はそのエージェントに登録したアカウントの一覧（[{ id, ready }]。資格情報の無いアカウントに runnable: false を付ける）
  * held(b) は上限で今止まっている枠（[{ model, account, reason, until, resetsAt, window }]。Issue #111）。短い間隔の上限は日次・週次の枠には出ないので別に渡す。

@@ -20,7 +20,7 @@ export default async function (t) {
   const after = await script('after.mjs', `${readStdin} process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PostToolUse',additionalContext:'checked by '+i.tool_name}})); });`);
   const prompt = await script('prompt.mjs', `${readStdin} if(String(i.prompt).includes('secret')){process.stderr.write('do not send secrets');process.exit(2)} });`);
   const stop = await script('stop.mjs', `${readStdin} if(!i.stop_hook_active&&String(i.session_id).startsWith('ses_'))process.stdout.write(JSON.stringify({decision:'block',reason:'please also say goodbye'})); });`);
-  const server = await startServer({ dataDir: path.join(tmp, 'data'), timeoutMs: 60_000, env: { AGENT_HOST_BACKENDS: 'opencode', AGENT_HOST_OPENCODE_BIN: `node "${path.join(ROOT, 'tests/lib/fake-opencode.mjs')}"` } });
+  const server = await startServer({ dataDir: path.join(tmp, 'data'), timeoutMs: 60_000, env: { PLEIAD_BACKENDS: 'opencode', PLEIAD_OPENCODE_BIN: `node "${path.join(ROOT, 'tests/lib/fake-opencode.mjs')}"` } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const text = (r) => r.events.filter((e) => e.type === 'text.delta' && e.sessionId === r.sessionId).map((e) => e.text).join('');
   try {

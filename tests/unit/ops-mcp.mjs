@@ -1,4 +1,4 @@
-// MCP のツールの生成器（core/ops/surfaces/mcp.mjs）と、会話ごとの HTTP の MCP の骨格（core/mcp-bridge.mjs）・ply_control（core/ops/surfaces/control.mjs）。
+// MCP のツールの生成器（core/ops/surfaces/mcp.mjs）と、会話ごとの HTTP の MCP の骨格（core/mcp-bridge.mjs）・pleiad_control（core/ops/surfaces/control.mjs）。
 // サーバーは立てない。HTTP は 127.0.0.1 の使い捨てのポートで、偽の依存を渡して確かめる。
 import http from 'node:http';
 import { registry } from '../../core/ops/index.mjs';
@@ -103,7 +103,7 @@ export default async function (t) {
     t.ok('その後も同じトークンで使える', (await rpc(`${crash.origin}/mcp/y`, cy.headers, { jsonrpc: '2.0', id: 2, method: 'ping' })).status === 200);
   } finally { await crash.close(); }
 
-  // ---- ply_control（実際の操作の一覧と偽の依存）
+  // ---- pleiad_control（実際の操作の一覧と偽の依存）
   const MODES = { bypass: { scope: 'full', autonomy: 'never' }, ask: { scope: 'workspace', autonomy: 'ask' }, plan: { scope: 'readonly', autonomy: 'ask' } };
   const titles = [];
   const depsFor = (locale) => ({ locale, modeOf: async (id) => MODES[id], audit: () => {},
@@ -117,8 +117,8 @@ export default async function (t) {
     const ask = open('ask'), plan = open('plan'), pending = open(null), en = open('ask', 'en');
     const call2 = (c, name, args) => rpc(url, c.headers, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }).then((r) => r.json.result);
     const list = (await rpc(url, ask.headers, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json.result.tools;
-    t.ok('ply_control の tools/list は直に出す操作と list_ops・call_op', list.at(-2).name === 'list_ops' && list.at(-1).name === 'call_op' && list.some((x) => x.name === 'search_sessions') && list.some((x) => x.name === 'get_session') && list.some((x) => x.name === 'read_session') && list.some((x) => x.name === 'get_setting'), list.map((x) => x.name).join());
-    t.ok('サーバー名は ply_control・パスは /mcp/control', CONTROL_SERVER === 'ply_control' && CONTROL_MCP_PATH === '/mcp/control');
+    t.ok('pleiad_control の tools/list は直に出す操作と list_ops・call_op', list.at(-2).name === 'list_ops' && list.at(-1).name === 'call_op' && list.some((x) => x.name === 'search_sessions') && list.some((x) => x.name === 'get_session') && list.some((x) => x.name === 'read_session') && list.some((x) => x.name === 'get_setting'), list.map((x) => x.name).join());
+    t.ok('サーバー名は pleiad_control・パスは /mcp/control', CONTROL_SERVER === 'pleiad_control' && CONTROL_MCP_PATH === '/mcp/control');
     const j = (r) => JSON.parse(r.content[0].text);
     t.ok('直に出すツールで読める（get_session）', j(await call2(ask, 'get_session', { sessionId: 's1' })).id === 's1');
     t.ok('call_op で catalog の操作を呼べる（sessions.list）', Array.isArray(j(await call2(ask, 'call_op', { op: 'sessions.list', args: {} })).sessions));
@@ -136,11 +136,11 @@ export default async function (t) {
     const enList = (await rpc(url, en.headers, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json.result.tools;
     t.ok('説明は会話の言語（ja と en で違う）', enList.find((x) => x.name === 'call_op').description !== list.find((x) => x.name === 'call_op').description && /operation/i.test(enList.find((x) => x.name === 'call_op').description));
 
-    // 文の量: ply_control が毎ターン文脈に載せる文（指示 + ツールの定義）
+    // 文の量: pleiad_control が毎ターン文脈に載せる文（指示 + ツールの定義）
     for (const lng of ['ja', 'en']) {
       const principal = { by: 'agent', via: 'mcp' };
       const tokens = estimateTokens(JSON.stringify(mcpTools({ catalog: registry.describe(principal, lng), texts: controlTexts(lng) })) + controlInstructions(lng));
-      t.note(`ply_control の文の量（${lng}）: ${tokens} トークン（指示 ${estimateTokens(controlInstructions(lng))}）`);
+      t.note(`pleiad_control の文の量（${lng}）: ${tokens} トークン（指示 ${estimateTokens(controlInstructions(lng))}）`);
       t.ok(`指示は 6 行で ToDo とページの入口を含む（${lng}）`, controlInstructions(lng).split('\n').length === 6 && controlInstructions(lng).includes('todos.*') && controlInstructions(lng).includes('=workspace'));
     }
   } finally { await cs.close(); }

@@ -141,7 +141,7 @@ export default async function(t) {
     for (const tool of ['run', 'start']) {
       const res = await fetch(port.url, { method: 'POST', headers: { ...port.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: { command: 'echo forbidden' } } }) });
       const body = await res.json();
-      t.ok(`既存 ply_shell 接続の ${tool} を拒否`, body.result?.isError === true);
+      t.ok(`既存 pleiad_shell 接続の ${tool} を拒否`, body.result?.isError === true);
     }
     retired = false; entered = deferred(); unblock = deferred();
     shellGate = async () => { entered.resolve(); await unblock.promise; return { allow: false }; };

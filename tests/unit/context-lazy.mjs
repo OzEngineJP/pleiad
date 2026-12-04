@@ -53,7 +53,7 @@ export default async function (t) {
       const response = await rpc(b.port, 'resources/list');
       t.ok('standby の起動に失敗しても、他の MCP の資料と失敗した行の理由が残る',
         response.result?.resources?.map(x => x.name).join() === 'b456' && row.status === 'failed' && Boolean(row.reason), JSON.stringify({ response, row }));
-      const { error } = await rpc(b.port, 'resources/read', { uri: 'ply-mcp:a123:fixture%3A%2F%2Fguide' });
+      const { error } = await rpc(b.port, 'resources/read', { uri: 'pleiad-mcp:a123:fixture%3A%2F%2Fguide' });
       t.ok('起動に失敗した MCP の資料を指定すると、MCP の名前つきでエラーになる', error?.message.includes('a123'), JSON.stringify(error));
       failStart = false;
       const recovered = await rpc(b.port, 'resources/list');

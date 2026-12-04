@@ -400,7 +400,7 @@ export async function sweepBrowserEnvironments({ bridge, dataDir, sessions, fini
   }
   // ソケットの置き場は Windows は %TEMP%\ply-ab-<hash>、Unix は /tmp/ply-ab-<uid>/<hash>
   const tmp = socketRoot ?? path.dirname(browserSocketDirectory(path.join(root, 'x')));   // socketRoot は試験用
-  const pattern = process.platform === 'win32' ? /^ply-ab-[a-f0-9]{24}$/ : /^[a-f0-9]{24}$/;
+  const pattern = process.platform === 'win32' ? /^(?:pleiad|ply)-ab-[a-f0-9]{24}$/ : /^[a-f0-9]{24}$/; // legacy-name-ok
   for (const name of await fs.readdir(tmp).catch(() => [])) {
     if (!pattern.test(name) || known.has(name)) continue;
     const socketDir = path.join(tmp, name);

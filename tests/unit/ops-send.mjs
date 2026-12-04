@@ -89,7 +89,7 @@ export default async function (t) {
   const self = await send('ask', 'ask');
   t.ok('自分自身へは断る（SEND_SELF）', !self.ok && self.code === 'SEND_SELF', JSON.stringify(self));
   t.ok('断った理由を送り手の会話の記録に残す', refused.some((r) => r.code === 'SEND_SELF' && r.actor.sessionId === 'ask' && r.op === 'sessions.send' && r.sessionId === 'ask'));
-  t.ok('自分が委譲した子へは断る（ply_task_send へ誘導）', (await send('ask', 'child')).code === 'SEND_TO_CHILD');
+  t.ok('自分が委譲した子へは断る（pleiad_task_send へ誘導）', (await send('ask', 'child')).code === 'SEND_TO_CHILD');
   t.ok('委譲の子から依頼元へは断る（結果は自動で届く）', (await send('child', 'ask')).code === 'SEND_TO_PARENT');
   t.ok('無い会話は SESSION_NOT_FOUND（承認カードの前）', (await send('ask', 'nothing')).code === 'SESSION_NOT_FOUND');
   t.ok('空の本文は INVALID', (await send('ask', 'busy', { text: '  ' })).code === 'INVALID');

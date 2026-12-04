@@ -1,5 +1,5 @@
 // worktrees.*: worktree（git worktree）の操作。画面（入力欄の知らせ・右パネルの worktree）も AI も同じ本体を通る。
-// 本体はサーバーが ctx.worktrees で渡す（core/server.mjs の opsWorktrees。core/worktree-host.mjs）。作業場所の id は分けたときの返り値と、委譲の子の結果（ply_task_status）に出る。
+// 本体はサーバーが ctx.worktrees で渡す（core/server.mjs の opsWorktrees。core/worktree-host.mjs）。作業場所の id は分けたときの返り値と、委譲の子の結果（pleiad_task_status）に出る。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';
 

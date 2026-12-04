@@ -26,14 +26,14 @@ export const IMPORT_SMALL_PX = 32;   // 縦横とも これ以下の画像（指
 const USER_AGENT = 'Mozilla/5.0 (compatible; Pleiad)';
 
 /**
- * テスト専用の向け替え先（AGENT_HOST_IMAGE_IMPORT_TEST_ORIGIN）。バックエンドが fake だけ（本物のバックエンドと並べたら効かない）で、
+ * テスト専用の向け替え先（PLEIAD_TEST_IMAGE_IMPORT_ORIGIN）。バックエンドが fake だけ（本物のバックエンドと並べたら効かない）で、
  * origin のホストがループバック（127.0.0.1・::1・localhost）のときだけ origin を返す。それ以外は null（検査も向け替えもしない）
  */
 export function testImportOrigin(env = process.env) {
-  const backends = String(env.AGENT_HOST_BACKENDS ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  const backends = String(env.PLEIAD_BACKENDS ?? '').split(',').map(s => s.trim()).filter(Boolean);
   if (backends.length !== 1 || backends[0] !== 'fake') return null;
   try {
-    const u = new URL(String(env.AGENT_HOST_IMAGE_IMPORT_TEST_ORIGIN ?? ''));
+    const u = new URL(String(env.PLEIAD_TEST_IMAGE_IMPORT_ORIGIN ?? ''));
     return /^https?:$/.test(u.protocol) && isLoopbackHost(u.hostname) ? u.origin : null;
   } catch { return null; }
 }

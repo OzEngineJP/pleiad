@@ -17,8 +17,8 @@ let server, client, browser;
 try {
   execFileSync(process.execPath, [fixture, dataDir, path.join(base, 'work')]);
   server = await startServer({ dataDir, env: {
-    AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja',
-    AGENT_HOST_FAKE_SUBAGENTS: path.join(dataDir, 'fake-subagents.json'),
+    PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja',
+    PLEIAD_FAKE_SUBAGENTS: path.join(dataDir, 'fake-subagents.json'),
   } });
   client = await open(server);
   await client.cmd('authLogin', { backend: 'fake' });

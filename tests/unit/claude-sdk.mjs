@@ -428,14 +428,14 @@ async function run(t, tmp) {
   {
     const empty = path.join(tmp, 'app-without-sdk');
     fs.mkdirSync(empty);
-    t.ok('読む先: AGENT_HOST_CLAUDE_SDK で強制できる',
-      claudeSdkSource({ AGENT_HOST_CLAUDE_SDK: 'local' }, empty) === 'local' && claudeSdkSource({ AGENT_HOST_CLAUDE_SDK: 'download' }, ROOT) === 'download');
+    t.ok('読む先: PLEIAD_CLAUDE_SDK で強制できる',
+      claudeSdkSource({ PLEIAD_CLAUDE_SDK: 'local' }, empty) === 'local' && claudeSdkSource({ PLEIAD_CLAUDE_SDK: 'download' }, ROOT) === 'download');
     t.ok('読む先: アプリの node_modules に SDK が無ければ download（配布物）', claudeSdkSource({}, empty) === 'download');
     if (fs.existsSync(path.join(ROOT, 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'package.json'))) {
       t.ok('読む先: アプリの node_modules に SDK があれば local（開発・試験）', claudeSdkSource({}, ROOT) === 'local');
     }
     const data = path.join(tmp, 'data-download');
-    const env = { AGENT_HOST_CLAUDE_SDK: 'download', AGENT_HOST_DATA: data };
+    const env = { PLEIAD_CLAUDE_SDK: 'download', PLEIAD_DATA: data };
     const root = claudeSdkRoot(env);
     resetClaudeSdkForTest();
     t.ok('置き場: <データ置き場>/claude-sdk', root === path.join(path.resolve(data), 'claude-sdk'));
@@ -450,7 +450,7 @@ async function run(t, tmp) {
     const seen = [];
     const off = onClaudeSdkChange((s) => seen.push(s));
     try {
-      const env2 = { ...env, AGENT_HOST_CLAUDE_SDK_REGISTRY: reg.base };
+      const env2 = { ...env, PLEIAD_CLAUDE_SDK_REGISTRY: reg.base };
       const [k1, k2] = await Promise.all([kindOf(() => ensureClaudeSdk({ consent: true, env: env2 })), kindOf(() => ensureClaudeSdk({ env: env2 }))]);
       t.ok('同意して取る: 同時に 2 回呼んでも取得は 1 本', reg.requests.length === 1 && k1 === 'integrity' && k2 === 'integrity', `${reg.requests.length} ${k1} ${k2}`);
       t.ok('同意して取る: 固定の版の tarball のパスを取りに行く', reg.requests[0] === new URL(CLAUDE_SDK_PIN.tarball).pathname, reg.requests[0]);
@@ -480,8 +480,8 @@ async function run(t, tmp) {
 
     // ---------------------------------------------------------------- 切り替えの前に取るスクリプト（desktop/switch.cjs の runClaudeSdkFetch → core/claude-sdk-fetch.mjs）
     const { runClaudeSdkFetch } = require('../../desktop/switch.cjs');
-    const baseEnv = { ...process.env, AGENT_HOST_CLAUDE_SDK: 'download' };
-    delete baseEnv.AGENT_HOST_CLAUDE_SDK_REGISTRY;
+    const baseEnv = { ...process.env, PLEIAD_CLAUDE_SDK: 'download' };
+    delete baseEnv.PLEIAD_CLAUDE_SDK_REGISTRY;
     const fetchIn = (dataDir, extra = {}) => runClaudeSdkFetch({ nodeExe: process.execPath, appDir: ROOT, dataDir, env: { ...baseEnv, ...extra }, timeoutMs: 60_000 });
     const noConsent = await fetchIn(path.join(tmp, 'data-fetch-none'));
     t.ok('先取り: 同意が無ければ取らない（ready: false・consent: false）',
@@ -493,10 +493,10 @@ async function run(t, tmp) {
     fs.writeFileSync(path.join(failData, 'claude-sdk', 'consent.json'), JSON.stringify({ acceptedAt: new Date().toISOString() }));
     const reg2 = await fakeRegistry((req, res) => { res.writeHead(503); res.end(); });
     try {
-      const failed = await fetchIn(failData, { AGENT_HOST_CLAUDE_SDK_REGISTRY: reg2.base });
+      const failed = await fetchIn(failData, { PLEIAD_CLAUDE_SDK_REGISTRY: reg2.base });
       t.ok('先取り: 取れなければ ready: false と理由（終了コードは 0。切り替えは止めない）', failed.ready === false && failed.consent === true && failed.kind === 'http' && reg2.requests.length === 1, JSON.stringify(failed));
     } finally { await reg2.close(); }
-    const local = await runClaudeSdkFetch({ nodeExe: process.execPath, appDir: ROOT, dataDir: path.join(tmp, 'data-fetch-local'), env: { ...baseEnv, AGENT_HOST_CLAUDE_SDK: 'local' }, timeoutMs: 60_000 });
+    const local = await runClaudeSdkFetch({ nodeExe: process.execPath, appDir: ROOT, dataDir: path.join(tmp, 'data-fetch-local'), env: { ...baseEnv, PLEIAD_CLAUDE_SDK: 'local' }, timeoutMs: 60_000 });
     t.ok('先取り: local（開発）なら取らずに ready', local.source === 'local' && local.ready === true, JSON.stringify(local));
   }
 }

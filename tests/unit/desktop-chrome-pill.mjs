@@ -73,21 +73,21 @@ export default async function (t) {
   // 隠した窓を出し直すと、描画の子窓が隠れたままクリックが届かなくなる（Windows）。出すたびに大きさを一度変えて戻す
   const nudge = w.boundsLog.slice(logged);
   t.ok('出し直すたびに窓の大きさを一度変えて元に戻す（子窓を復活させる）', nudge.length === 2 && nudge[0].width === nudge[1].width + 1 && nudge[0].x === nudge[1].x && nudge[0].y === nudge[1].y && w.bounds === nudge[1] && w.bounds.width === 360, JSON.stringify(nudge));
-  ipcMain.emit('ply:chrome-pill-resume', { sender: {} }, 's');
+  ipcMain.emit('pleiad:chrome-pill-resume', { sender: {} }, 's');
   t.ok('別の webContents からの押下は無視する', posted.length === 0);
-  ipcMain.emit('ply:chrome-pill-resume', { sender: w.webContents }, 's');
+  ipcMain.emit('pleiad:chrome-pill-resume', { sender: w.webContents }, 's');
   t.ok('押すと同じ会話の resume を頼み、直ちにピルを隠す', posted.length === 1 && posted[0].type === 'chrome-pill-resume' && posted[0].sessionId === 's' && !w.visible);
   t.ok('押した引き継ぎの印（since）を付けて頼む', posted[0].since === 100, JSON.stringify(posted[0]));
-  ipcMain.emit('ply:chrome-pill-resume', { sender: w.webContents }, 's');
+  ipcMain.emit('pleiad:chrome-pill-resume', { sender: w.webContents }, 's');
   t.ok('二重押下は送らない', posted.length === 1);
   worker.emit('message', { type: 'chrome-pill-resume-failed', sessionId: 's' });
   t.ok('再開が例外で失敗したらピルを再表示する', w.visible);
   const send = worker.postMessage;
   worker.postMessage = () => false;
-  ipcMain.emit('ply:chrome-pill-resume', { sender: w.webContents }, 's');
+  ipcMain.emit('pleiad:chrome-pill-resume', { sender: w.webContents }, 's');
   t.ok('サーバーへの送信が届かなければ隠したままにしない', w.visible && posted.length === 1);
   worker.postMessage = send;
-  ipcMain.emit('ply:chrome-pill-resume', { sender: w.webContents }, 's');
+  ipcMain.emit('pleiad:chrome-pill-resume', { sender: w.webContents }, 's');
   t.ok('失敗後に押し直せる', posted.filter(message => message.type === 'chrome-pill-resume').length === 2);
   worker.emit('message', { type: 'chrome-pill-state', sessionId: 's', state: 'paused', by: 'pc', refs: [{ id: 'a' }], agent: 'Codex', error: 'conceal-failed' });
   t.ok('窓を隠せず paused のままなら再び押せる', w.visible);
@@ -97,7 +97,7 @@ export default async function (t) {
   state('s', 'paused', 'pc', [{ id: 'a' }], 'Claude', 300); state('x', 'paused', 'pc', [{ id: 'b' }], 'Claude', 400);
   foreground = 'a'; notify({ kind: 'foreground', ref: { id: 'a' } });
   const before = posted.filter(message => message.type === 'chrome-pill-resume').length;
-  ipcMain.emit('ply:chrome-pill-resume', { sender: w.webContents }, 's');
+  ipcMain.emit('pleiad:chrome-pill-resume', { sender: w.webContents }, 's');
   t.ok('押した引き継ぎの since は、その時の便りの値', posted.at(-1).since === 300 && posted.filter(message => message.type === 'chrome-pill-resume').length === before + 1, JSON.stringify(posted.at(-1)));
   foreground = 'b'; notify({ kind: 'foreground', ref: { id: 'b' } });
   t.ok('返事を待つのは押した会話だけで、別の会話のピルは出る', w.visible && pill.snapshot().sessionId === 'x');
@@ -105,11 +105,11 @@ export default async function (t) {
   t.ok('返事を待つ間、押した会話のピルは隠れたまま', !w.visible);
   await new Promise(resolve => setTimeout(resolve, 150));
   t.ok('サーバーが黙って捨てても、一定時間でピルがまた出る（押した会話が戻せなくならない）', w.visible && pill.snapshot().sessionId === 's');
-  ipcMain.emit('ply:chrome-pill-resume', { sender: w.webContents }, 's');
+  ipcMain.emit('pleiad:chrome-pill-resume', { sender: w.webContents }, 's');
   t.ok('出直したピルを押し直せる', posted.at(-1).type === 'chrome-pill-resume' && posted.at(-1).since === 300 && !w.visible);
   state('s', 'paused', 'pc', [{ id: 'a' }], 'Claude', 500);
   t.ok('次の引き継ぎ（since が替わった）の便りで待ちを解き、押したピルを使い回さず出し直す', w.visible && pill.snapshot().sessionId === 's');
-  ipcMain.emit('ply:chrome-pill-resume', { sender: w.webContents }, 's');
+  ipcMain.emit('pleiad:chrome-pill-resume', { sender: w.webContents }, 's');
   t.ok('次の引き継ぎには、その since を付けて頼む', posted.at(-1).since === 500, JSON.stringify(posted.at(-1)));
   state('s', 'idle'); state('x', 'idle');
 
@@ -149,7 +149,7 @@ export default async function (t) {
     worker.emit('exit');
     t.ok('サーバーが終わると隠す', !w.visible && pill.snapshot().sessions === 0);
     pill.close();
-    t.ok('終了時に窓と IPC を片付ける', w.destroyed && ipcMain.listenerCount('ply:chrome-pill-resume') === 0);
+    t.ok('終了時に窓と IPC を片付ける', w.destroyed && ipcMain.listenerCount('pleiad:chrome-pill-resume') === 0);
   } finally {
     clock.restore();
   }

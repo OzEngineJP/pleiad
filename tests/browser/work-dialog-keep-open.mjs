@@ -54,13 +54,13 @@ const wait = async (fn, label, ms = 30_000) => {
 };
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
-  // 子の承認は画面で押す。委譲そのもの（ply_delegate）の承認だけ、ここで通す
+  // 子の承認は画面で押す。委譲そのもの（pleiad_delegate）の承認だけ、ここで通す
   client = await open({
     ...server,
     onEvent: (ev, api) => {
-      if (ev.type === 'permission' && /ply_delegate$/.test(ev.toolName ?? '')) api.cmd('resolvePermission', { id: ev.id, allow: true }).catch(() => {});
+      if (ev.type === 'permission' && /pleiad_delegate$/.test(ev.toolName ?? '')) api.cmd('resolvePermission', { id: ev.id, allow: true }).catch(() => {});
     },
   });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -93,7 +93,7 @@ try {
     const mark = client.mark();
     for (let tries = 0; ; tries++) {
       try {
-        await client.cmd('runTurn', { sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task } }) });
+        await client.cmd('runTurn', { sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task } }) });
         break;
       } catch (error) {
         if (tries >= 80) throw error;
@@ -119,7 +119,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
+  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
 
   // 印を付けてから押すまでに一覧・カードが描き直されると、印ごと要素が消える。末尾へ付いていく追従（メインと同じ 320ms の合わせ直し）が押す点を動かすと、見出しが覆う。
   // どちらも付け直して押す（押した後で起きたのではない）
@@ -148,7 +148,7 @@ try {
     for (let tries = 0; ; tries++) {
       await sleep(700);
       // 座標では押さない: 子の承認のカードがメインの会話にも出て、押す直前に高さが変わると、メインの［拒否］が当たる（子の承認が拒否されて台本がずれる）
-      const hit = evaluate(id => { const n = document.querySelector(`.tc[data-tool$="ply_delegate"][data-task-id="${id}"] .tc-go`); if (!n) return false; n.click(); return true; }, taskId);
+      const hit = evaluate(id => { const n = document.querySelector(`.tc[data-tool$="pleiad_delegate"][data-task-id="${id}"] .tc-go`); if (!n) return false; n.click(); return true; }, taskId);
       assert.ok(hit, `target exists: card ${label}`);
       const until = Date.now() + 4000;
       while (Date.now() < until && !isOpen()) await sleep(150);

@@ -53,13 +53,13 @@ export const STORE_CLI_ENTRY = "const p=require('node:path');const s=p.join(p.di
  * 外の AI（Claude Code など）の MCP の設定に貼る pleiad mcp の起動の仕方。
  *   execPath  サーバーを走らせている実行ファイル（デスクトップ版は Ply.exe、npm start は node）。実行場所で走るときは版に依らない起動口（stableCli）
  *   electron  Electron の内蔵 Node か（ELECTRON_RUN_AS_NODE=1 を付ける）
- *   dataDir   サーバーのデータ置き場。既定（~/.agent-host）と違えば AGENT_HOST_DATA を付ける
+ *   dataDir   サーバーのデータ置き場。既定（~/.agent-host）と違えば PLEIAD_DATA を付ける
  * 返り: { command, args, env, json（mcpServers の JSON の文字列）, claude（claude mcp add のコマンド） }
  */
 export function mcpSetup({ stable = stableCli(), execPath = stable?.execPath ?? process.execPath, electron = stable ? stable.electron : Boolean(process.versions.electron), dataDir, script = stable?.script ?? CLI_SCRIPT, home = os.homedir() } = {}) {
   const env = {
     ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-    ...(dataDir && path.resolve(dataDir) !== path.resolve(home, '.agent-host') ? { AGENT_HOST_DATA: dataDir } : {}),
+    ...(dataDir && path.resolve(dataDir) !== path.resolve(home, '.agent-host') ? { PLEIAD_DATA: dataDir } : {}),
   };
   const args = stable?.store ? ['-e', STORE_CLI_ENTRY, 'mcp'] : [script, 'mcp'];
   const json = JSON.stringify({ mcpServers: { pleiad: { command: execPath, args, ...(Object.keys(env).length ? { env } : {}) } } }, null, 2);

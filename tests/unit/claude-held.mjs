@@ -63,16 +63,16 @@ export default async function (t) {
       assert.equal(await cliVersion(exe, { run }), '2.1.288');
       assert.equal(asked, 2, '実体が変わったら（claude update）聞き直す');
       assert.equal(await cliVersion(path.join(scratch, 'missing.exe'), { run }), null);
-      const saved = process.env.AGENT_HOST_CLAUDE_HOLDER;
-      delete process.env.AGENT_HOST_CLAUDE_HOLDER;
+      const saved = process.env.PLEIAD_CLAUDE_HOLDER;
+      delete process.env.PLEIAD_CLAUDE_HOLDER;
       assert.equal(heldEnabled(), true, '既定は載せる');
       for (const [value, expected] of [['on', true], ['ON', true], ['', true], ['off', false], [' OFF ', false]]) {
-        process.env.AGENT_HOST_CLAUDE_HOLDER = value;
-        assert.equal(heldEnabled(), expected, `AGENT_HOST_CLAUDE_HOLDER=${JSON.stringify(value)}`);
+        process.env.PLEIAD_CLAUDE_HOLDER = value;
+        assert.equal(heldEnabled(), expected, `PLEIAD_CLAUDE_HOLDER=${JSON.stringify(value)}`);
       }
-      delete process.env.AGENT_HOST_CLAUDE_HOLDER;
-      assert.equal(heldEnabled({ AGENT_HOST_CLAUDE_HOLDER: 'off' }), false, '渡した env も読む');
-      if (saved === undefined) delete process.env.AGENT_HOST_CLAUDE_HOLDER; else process.env.AGENT_HOST_CLAUDE_HOLDER = saved;
+      delete process.env.PLEIAD_CLAUDE_HOLDER;
+      assert.equal(heldEnabled({ PLEIAD_CLAUDE_HOLDER: 'off' }), false, '渡した env も読む');
+      if (saved === undefined) delete process.env.PLEIAD_CLAUDE_HOLDER; else process.env.PLEIAD_CLAUDE_HOLDER = saved;
       t.ok('版の下限（2.1.284 以上・同じ major）・--version は実体ごとに 1 回・切り替えの既定は載せる（off で載せない）', true);
     }
 
@@ -197,11 +197,11 @@ export default async function (t) {
       const dataDir = path.join(scratch, 'data-mcp');
       await fs.mkdir(path.join(dataDir, 'run'), { recursive: true });
       const TOKEN = 'mcp-token-' + 'f'.repeat(24);
-      const file = await writeClaudeMcpFile(dataDir, { ply_agents: { type: 'http', url: 'http://127.0.0.1:1/mcp/agents', headers: { Authorization: `Bearer ${TOKEN}` } } });
+      const file = await writeClaudeMcpFile(dataDir, { pleiad_agents: { type: 'http', url: 'http://127.0.0.1:1/mcp/agents', headers: { Authorization: `Bearer ${TOKEN}` } } });
       const st = await fs.stat(file.file);
       assert.ok(path.dirname(file.file) === path.join(dataDir, 'run') && path.basename(file.file).startsWith('claude-mcp-') && file.file.endsWith('.json'));
       assert.ok(process.platform === 'win32' || (st.mode & 0o077) === 0, '他人に読めないモード');
-      assert.equal(JSON.parse(await fs.readFile(file.file, 'utf8')).mcpServers.ply_agents.headers.Authorization, `Bearer ${TOKEN}`, 'トークンはファイルの中身に残る');
+      assert.equal(JSON.parse(await fs.readFile(file.file, 'utf8')).mcpServers.pleiad_agents.headers.Authorization, `Bearer ${TOKEN}`, 'トークンはファイルの中身に残る');
       assert.equal(await writeClaudeMcpFile(dataDir, {}), null, 'HTTP の設定が無ければファイルを作らない');
       assert.equal(adoptClaudeMcpFile(dataDir, '../prefs.json'), null, '名前の形が違えば null');
       assert.equal(adoptClaudeMcpFile(dataDir, null), null);

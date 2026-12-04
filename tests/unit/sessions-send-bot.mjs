@@ -80,7 +80,7 @@ export default async function (t) {
 
 async function integration(t) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-send-bot-server-'));
-  const server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
   const c = await open({ port: server.port, token: server.token });
   try {
     const invoke = async (op, args) => c.cmd('invoke', { op, args });

@@ -1,4 +1,4 @@
-// bot の予約をサーバー越しに。fake バックエンドの bot が自分で ply_control の brain.wakeAdd を呼び、
+// bot の予約をサーバー越しに。fake バックエンドの bot が自分で pleiad_control の brain.wakeAdd を呼び、
 // テストの時計（tests/lib/routines-clock-loader.mjs）を進めると、bot のターンが走っていなくても、予約した会話（スレッド）で起きて話す。
 // Pleiad を止めている間に過ぎた予約は、起動後に 1 回だけ遅れて起きる（同じ会話の分は 1 回にまとめる）。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';
@@ -29,7 +29,7 @@ export default async function (t) {
     const setClock = (ms) => fs.writeFile(clockFile, String(ms));
     await setClock(T0);
     const env = {
-      AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_USAGE: '1', TEST_ROUTINES_CLOCK: clockFile,
+      PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1', TEST_ROUTINES_CLOCK: clockFile,
       NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/routines-clock-loader.mjs')).href}"`,
     };
     const boot = async () => {
@@ -47,7 +47,7 @@ export default async function (t) {
     const botPosts = async (rootId) => (await thread(rootId)).filter((p) => p.author.kind === 'bot' && p.state !== 'working');
     const op = (id, args) => ({ name: 'call_op', arguments: { op: id, args } });
 
-    // ---- bot が自分で予約する（ply_control の call_op。読み取りのモードの bot でも通る）
+    // ---- bot が自分で予約する（pleiad_control の call_op。読み取りのモードの bot でも通る）
     const ask = await call('channels.post', { channelId: dev.id, text: `@Owl control:${JSON.stringify(op('brain.wakeAdd', { inMin: 30, note: 'echo:CI の結果を確かめました' }))}` });
     const made = await until(async () => (await botPosts(ask.id))[0], { label: '予約の返事' });
     const wake = JSON.parse(made.text);

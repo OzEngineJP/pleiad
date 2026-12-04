@@ -11,6 +11,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installFakeClaude } from './fake-claude.mjs';
+import { LEGACY_ENV_MAP } from '../../core/legacy-names.mjs';
 
 const CLI = fileURLToPath(new URL('./launch-record-cli.mjs', import.meta.url));
 export const ACCOUNT_ID = 'acct-fake000001';
@@ -81,13 +82,21 @@ function plain(v, norm, depth = 0) {
   if (depth > 6) return '<deep>';
   return Object.fromEntries(Object.keys(v).sort().map(k => [k, plain(v[k], norm, depth + 1)]));
 }
+const NEW_TO_LEGACY_ENV = new Map(Object.entries(LEGACY_ENV_MAP).map(([legacy, next]) => [next, legacy]));
 function envRecord(env, norm) {
+  // この試験は Claude の起動の形を固定するもので、#134 の環境変数の改名そのものは見ない。
+  // 新しい名前（PLEIAD_*）を旧い名前（AGENT_HOST_* など）へ畳んでから記録し、改名前の main の fixture と比べられる形にする。
+  const canonical = {};
+  for (const [key, value] of Object.entries(env)) {
+    const legacy = NEW_TO_LEGACY_ENV.get(key) ?? key;
+    if (!(legacy in canonical) || key === legacy) canonical[legacy] = value;
+  }
   const out = {};
-  for (const k of Object.keys(env).sort()) {
+  for (const k of Object.keys(canonical).sort()) {
     if (k.startsWith('=') || k === 'LAUNCH_RECORD_OUT') continue;
     // macOS の sh が足す SHLVL と、OS が子へ足す __CF_USER_TEXT_ENCODING は、製品の env ではない
     if (process.platform === 'darwin' && (k === 'SHLVL' || k === '__CF_USER_TEXT_ENCODING')) continue;
-    out[k] = MACHINE.has(k.toLowerCase()) ? '<present>' : (env[k] === undefined ? '<undefined>' : norm(env[k]));
+    out[k] = MACHINE.has(k.toLowerCase()) ? '<present>' : (canonical[k] === undefined ? '<undefined>' : norm(canonical[k]));
   }
   return out;
 }
@@ -111,7 +120,7 @@ export async function recordAll({ root, accountFor = (accounts, id, ctx) => acco
   const savedEnv = { ...process.env };
   const dumpDir = process.env.LAUNCH_RECORD_DUMP || '';
   // core はデータ置き場を読み込み時に決めるので、読み込む前に一時の置き場へ向ける（利用者の ~/.agent-host に書かない）
-  process.env.AGENT_HOST_DATA = path.join(tmp, 'data');
+  process.env.PLEIAD_DATA = path.join(tmp, 'data');
   const imp = rel => import(pathToFileURL(path.join(root, 'core', rel)).href);
   const [{ backend: claude, setClaudeSdkForTest, probeClaudeCatalogForTest, probeClaudeConnectors }, { createClaudeAccounts }, usage, held, sdkMod] = await Promise.all([
     imp('backends/claude.mjs'), imp('claude-accounts.mjs'), imp('backends/claude-usage.mjs'), imp('backends/claude-held.mjs'), imp('claude-sdk.mjs')]);
@@ -136,7 +145,7 @@ export async function recordAll({ root, accountFor = (accounts, id, ctx) => acco
       const pick = name => Object.entries(savedEnv).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
       const base = {};
       for (const k of ['PATH', 'SystemRoot', 'windir', 'ComSpec', 'PATHEXT', 'SystemDrive']) { const v = pick(k); if (v !== undefined) base[k] = v; }
-      Object.assign(process.env, base, { TEMP: tmp, TMP: tmp, AGENT_HOST_DATA: data, AGENT_HOST_CLAUDE_BIN: installed.bin, AGENT_HOST_CLAUDE_HOLDER: 'off' });
+      Object.assign(process.env, base, { TEMP: tmp, TMP: tmp, PLEIAD_DATA: data, PLEIAD_CLAUDE_BIN: installed.bin, PLEIAD_CLAUDE_HOLDER: 'off' });
       for (const [k, v] of Object.entries(PARENTS[p])) if (v !== undefined) process.env[k] = v;
       const ctx = { data, platform: recordPlatform() };
       const account = a === 'registered' ? await accountFor(accounts, ACCOUNT_ID, ctx) : await accountFor(accounts, '', ctx);

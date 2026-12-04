@@ -52,7 +52,7 @@ const officialRelay = createRelay({
 });
 const officialAddr = await officialRelay.listen(0, '127.0.0.1');
 const officialUrl = `http://127.0.0.1:${officialAddr.port}`;
-const plusConfig = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: scratch, appVersion: 'test' });
+const plusConfig = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir: scratch, appVersion: 'test' });
 const sessionState = { signedIn: true, account: plus.state.accounts[uid] };
 const session = {
   snapshot: () => ({ signedIn: sessionState.signedIn, account: sessionState.signedIn ? sessionState.account : null }),

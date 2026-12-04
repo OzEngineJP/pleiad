@@ -320,7 +320,7 @@ export default async function (t) {
     {
       const scratch = await fs.realpath(await fs.mkdtemp(path.join(tmp, 'e2e-')));
       const gates = await createFakeGates(scratch);
-      const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...gates.env }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+      const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
       servers.push(server);
       const c = await open({ port: server.port, token: server.token });
       clients.push(c);

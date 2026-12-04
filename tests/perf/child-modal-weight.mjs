@@ -96,11 +96,11 @@ async function oneRun(index) {
     // ---- モーダル
     await openPage(rig);
     await openMain(rig, parent);
-    await rig.page.waitForSelector(`.tc[data-tool$="ply_delegate"][data-task-id="${child.taskId}"] .tc-go`, { timeout: 30_000 });
+    await rig.page.waitForSelector(`.tc[data-tool$="pleiad_delegate"][data-task-id="${child.taskId}"] .tc-go`, { timeout: 30_000 });
     await setThrottle(rig, THROTTLE);
     rig.wire.reset();
     const modalOpen = rig.page.evaluate(probeOpen, { rootSelector: '#workBody', last: lastOf('履歴子') });
-    await rig.page.evaluate((id) => document.querySelector(`.tc[data-tool$="ply_delegate"][data-task-id="${id}"] .tc-go`).click(), child.taskId);
+    await rig.page.evaluate((id) => document.querySelector(`.tc[data-tool$="pleiad_delegate"][data-task-id="${id}"] .tc-go`).click(), child.taskId);
     const modalTime = await modalOpen;
     const openWire = rig.wire.snapshot();
     result.modal = { open: { ...modalTime, dom: await domOf(rig, '#workBody'), loadSession: openWire.loadSession, wireBytes: openWire.bytes } };

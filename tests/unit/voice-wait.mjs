@@ -208,12 +208,12 @@ export default async function (t) {
 
   // ---- ツールの種類（名前だけ。引数は見ない）
   {
-    const kinds = Object.fromEntries(['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'Edit', 'Write', 'mcp__ply_agents__ply_delegate', 'mcp__ply_computer__screenshot',
+    const kinds = Object.fromEntries(['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'Edit', 'Write', 'mcp__pleiad_agents__pleiad_delegate', 'mcp__pleiad_computer__screenshot',
       'commandExecution', 'fileChange', 'webSearch', 'subAgentActivity', 'read_file', 'run_command', 'search_web', 'mcp__github__list_issues', 'SomethingNew'].map((n) => [n, toolKindOf(n)]));
     t.ok('ツールの種類: ファイルを読む系・検索・コマンド・Web・委譲・編集・画面操作（Claude・Codex・agy の名前）', kinds.Read === 'read' && kinds.read_file === 'read' && kinds.Glob === 'search' && kinds.Grep === 'search'
       && kinds.Bash === 'command' && kinds.PowerShell === 'command' && kinds.commandExecution === 'command' && kinds.run_command === 'command' && kinds.WebFetch === 'web' && kinds.webSearch === 'web' && kinds.search_web === 'web'
-      && kinds.Task === 'delegate' && kinds.Agent === 'delegate' && kinds.subAgentActivity === 'delegate' && kinds.mcp__ply_agents__ply_delegate === 'delegate'
-      && kinds.Edit === 'edit' && kinds.Write === 'edit' && kinds.fileChange === 'edit' && kinds.mcp__ply_computer__screenshot === 'computer', JSON.stringify(kinds));
+      && kinds.Task === 'delegate' && kinds.Agent === 'delegate' && kinds.subAgentActivity === 'delegate' && kinds.mcp__pleiad_agents__pleiad_delegate === 'delegate'
+      && kinds.Edit === 'edit' && kinds.Write === 'edit' && kinds.fileChange === 'edit' && kinds.mcp__pleiad_computer__screenshot === 'computer', JSON.stringify(kinds));
     t.ok('ツールの種類: 分からないもの（ほかの MCP・新しいツール）は「作業しています」の種類', kinds.mcp__github__list_issues === 'other' && kinds.SomethingNew === 'other');
     t.ok('ツールの種類: 画面の見出し・TODO の更新・ツール検索は実況の対象にしない', toolKindOf('mcp__host__set_status') === null && toolKindOf('TodoWrite') === null && toolKindOf('ToolSearch') === null && toolKindOf('') === null && toolKindOf(undefined) === null);
     t.ok('文言の表: どの種類にも文がある（種類 8 つ + まだ作業しています）', ['read', 'search', 'command', 'web', 'delegate', 'edit', 'computer', 'other', 'still'].every((k) => TOOLS[k]));

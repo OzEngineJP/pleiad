@@ -37,14 +37,14 @@ export default async function (t) {
     t.ok('やめた後は何も待っていない', watch.cancel().cancelled === false);
   }
 
-  const KEYS = ['AGENT_HOST_DEVIN_LOGIN_MS', 'AGENT_HOST_DEVIN_POLL_MS', 'AGENT_HOST_GROK_LOGIN_MS', 'AGENT_HOST_GROK_POLL_MS', 'AGENT_HOST_GROK_HOME', 'FAKE_DEVIN_AUTH_FILE', 'XAI_API_KEY'];
+  const KEYS = ['PLEIAD_DEVIN_LOGIN_MS', 'PLEIAD_DEVIN_POLL_MS', 'PLEIAD_GROK_LOGIN_MS', 'PLEIAD_GROK_POLL_MS', 'PLEIAD_GROK_HOME', 'FAKE_DEVIN_AUTH_FILE', 'XAI_API_KEY'];
   const saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]));
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'login-cancel-')));
   // 見張りのタイマーは unref（サーバーで走る前提）。試験の間はイベントループを空にしない
   const keepAlive = setInterval(() => {}, 1 << 30);
   try {
     delete process.env.XAI_API_KEY;
-    process.env.AGENT_HOST_GROK_HOME = path.join(scratch, 'grok-home');
+    process.env.PLEIAD_GROK_HOME = path.join(scratch, 'grok-home');
     process.env.FAKE_DEVIN_AUTH_FILE = path.join(scratch, 'devin-auth.txt');
     await fs.writeFile(process.env.FAKE_DEVIN_AUTH_FILE, 'out');
     const agents = [
@@ -53,8 +53,8 @@ export default async function (t) {
     ];
     for (const [label, file, create, id, env] of agents) {
       // 見張りの間隔を長くして、cancel が次の確かめを待たずに返ることを見る
-      process.env[`AGENT_HOST_${env}_LOGIN_MS`] = '60000';
-      process.env[`AGENT_HOST_${env}_POLL_MS`] = '3000';
+      process.env[`PLEIAD_${env}_LOGIN_MS`] = '60000';
+      process.env[`PLEIAD_${env}_POLL_MS`] = '3000';
       const backend = (await load(file))[create]({ command: () => [process.execPath, fixture(id)] });
       t.ok(`${label}: 待っていなければ cancel は何もしない`, (await backend.auth.cancel()).cancelled === false);
       const start = async () => {
@@ -79,8 +79,8 @@ export default async function (t) {
       t.ok(`${label}: 2 度目もやめられる`, (await second.login)?.code === 'CANCELLED');
 
       // 時間切れ
-      process.env[`AGENT_HOST_${env}_LOGIN_MS`] = '150';
-      process.env[`AGENT_HOST_${env}_POLL_MS`] = '20';
+      process.env[`PLEIAD_${env}_LOGIN_MS`] = '150';
+      process.env[`PLEIAD_${env}_POLL_MS`] = '20';
       const quick = (await load(file))[create]({ command: () => [process.execPath, fixture(id)] });
       const events = [];
       const timedOut = await settle(quick.auth.login({ emit: e => events.push(e) }));

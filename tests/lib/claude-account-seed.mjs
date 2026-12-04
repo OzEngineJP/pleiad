@@ -11,11 +11,11 @@ import { installFakeClaude } from './fake-claude.mjs';
 /**
  * 置いたアカウントで会話・委譲を走らせるサーバーの env。登録したアカウントは版の確かめ（CLI 2.1.322 以上）とログインの有無を通るので、
  * 本物の CLI の無い CI でも通るよう、dir に偽の CLI を置いて確かめた版で答えさせる。macOS でもログインを専用フォルダのファイルで見る
- * （AGENT_HOST_FAKE_OWN_DIR_LOGIN。本物のキーチェーンを見ない）
+ * （PLEIAD_FAKE_OWN_DIR_LOGIN。本物のキーチェーンを見ない）
  */
 export async function claudeAccountServerEnv(dir) {
   const fake = await installFakeClaude(dir);
-  return { ...fake.env, FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli, AGENT_HOST_FAKE_OWN_DIR_LOGIN: 'file' };
+  return { ...fake.env, FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli, PLEIAD_FAKE_OWN_DIR_LOGIN: 'file' };
 }
 
 /**

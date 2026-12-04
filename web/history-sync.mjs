@@ -288,7 +288,7 @@ const inputInfos = new WeakMap();
  *   change は、量を持つツールなら { path, del, add }、持たないと分かっているツール（hints が分かっている）なら null、
  *   バックエンドの申告（hints）が分からず種類を決められないときは付けない（画面が頭だけの入力から数える）
  * 運ばないもの: id の無い呼び出し（全文を指せない）・入力が文字列を持たない・LAZY_MIN 以上の文字列が無い・
- *   委譲の呼び出し（names = サブエージェントのツール名・ply_delegate。依頼文を画面の状態から読むので全文のまま）
+ *   委譲の呼び出し（names = サブエージェントのツール名・pleiad_delegate。依頼文を画面の状態から読むので全文のまま）
  */
 function stubCall(call, names, hints) {
   if (call === null || typeof call !== "object" || typeof call.id !== "string" || !call.id) return call;

@@ -14,14 +14,14 @@ export const title = 'OpenCode の上限と再試行の待ち: ターンと圧�
 export default async function testOpencodeRetryTurn(t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'opencode-retry-turn-')));
   const gates = await createFakeGates(scratch);
-  const envKeys = ['AGENT_HOST_DATA', 'AGENT_HOST_OPENCODE_DATA', 'AGENT_HOST_OPENCODE_BIN', 'AGENT_HOST_OPENCODE_HOLDER', 'AGENT_HOST_FAKE_GATE_DIR'];
+  const envKeys = ['PLEIAD_DATA', 'PLEIAD_OPENCODE_DATA', 'PLEIAD_OPENCODE_BIN', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_FAKE_GATE_DIR'];
   const before = Object.fromEntries(envKeys.map(k => [k, process.env[k]]));
-  Object.assign(process.env, { AGENT_HOST_DATA: path.join(scratch, 'pleiad'), AGENT_HOST_OPENCODE_DATA: path.join(scratch, 'cli'),
-    AGENT_HOST_OPENCODE_BIN: `"${process.execPath}" "${fileURLToPath(new URL('../lib/fake-opencode.mjs', import.meta.url))}"`,
-    AGENT_HOST_OPENCODE_HOLDER: 'off', ...gates.env });
+  Object.assign(process.env, { PLEIAD_DATA: path.join(scratch, 'pleiad'), PLEIAD_OPENCODE_DATA: path.join(scratch, 'cli'),
+    PLEIAD_OPENCODE_BIN: `"${process.execPath}" "${fileURLToPath(new URL('../lib/fake-opencode.mjs', import.meta.url))}"`,
+    PLEIAD_OPENCODE_HOLDER: 'off', ...gates.env });
   let stop;
   try {
-    await fs.mkdir(process.env.AGENT_HOST_OPENCODE_DATA, { recursive: true });
+    await fs.mkdir(process.env.PLEIAD_OPENCODE_DATA, { recursive: true });
     const mod = await import('../../core/backends/opencode.mjs');
     const { backend } = mod;
     stop = mod.stopOpencodeServer;

@@ -69,11 +69,11 @@ export default withReactHistory(async function (t) {
     t.ok("委譲はまとまりの外に 1 件ずつ出て、まとまりはそこで切れる",
       seg.map((s) => s.type === "bundle" ? `b${s.calls.length}` : "d").join() === "b2,d,b1,d,d,b1", seg.map((s) => s.type).join());
     t.ok("空なら何も出さない", splitToolCalls([], isDelegate).length === 0);
-    t.ok("委譲のツール名の判定（Task・Agent・ply_delegate）", isDelegateToolName("Agent") && isDelegateToolName("Task") && isDelegateToolName("mcp__ply_agents__ply_delegate") && !isDelegateToolName("Bash") && !isDelegateToolName("mcp__x__delegate_all"));
+    t.ok("委譲のツール名の判定（Task・Agent・pleiad_delegate）", isDelegateToolName("Agent") && isDelegateToolName("Task") && isDelegateToolName("mcp__pleiad_agents__pleiad_delegate") && !isDelegateToolName("Bash") && !isDelegateToolName("mcp__x__delegate_all"));
     // バックエンドの申告（subagentTools）で委譲の名前が増える（OpenCode の小文字の task・subagent）
     applySubagentTools(["task", "subagent"]);
     t.ok("申告で委譲のツール名が増える", isDelegateToolName("task") && isDelegateToolName("subagent") && !isDelegateToolName("taskRunner"));
-    t.ok("ply_delegate だけの判定（バックエンドに依らない）", isPlyDelegateToolName("mcp__ply_agents__ply_delegate") && !isPlyDelegateToolName("task"));
+    t.ok("pleiad_delegate だけの判定（バックエンドに依らない）", isPlyDelegateToolName("mcp__pleiad_agents__pleiad_delegate") && !isPlyDelegateToolName("task"));
     // スレッドの作業ログの要素分け（web/channels/thread-tools.mjs）: 申告の集合で delegate をまとまりの外に出す
     const calls = [
       { id: "a", name: "Bash", input: {}, result: { text: "x" } },
@@ -162,7 +162,7 @@ export default withReactHistory(async function (t) {
     t.ok("MCP: 入力は「キー 値」の格子", mcp.querySelector(".tc-kv") != null && text(mcp.querySelector(".tc-kv")).includes("queries"));
     t.ok("MCP: 生の JSON は奥の折りたたみ", mcp.querySelector(".tc-json").querySelector(".tc-input") != null);
 
-    const delegate = renderToolCall("mcp__ply_agents__ply_delegate", { kind: "implement", title: "設定を直す", task: "…" });
+    const delegate = renderToolCall("mcp__pleiad_agents__pleiad_delegate", { kind: "implement", title: "設定を直す", task: "…" });
     applyToolResult(delegate, { text: "{\"taskId\":\"ply-task-1\"}", isError: false });
     t.ok("委譲: 結果の要約は出さない（子の状態は client が描く）・出力は JSON の奥", text(delegate.querySelector(".tc-res")) === "" && delegate.querySelector(".tc-json").querySelector(".tc-out") != null);
     t.ok("委譲: キーと値の格子は出さない", delegate.querySelector(".tc-kv") == null);

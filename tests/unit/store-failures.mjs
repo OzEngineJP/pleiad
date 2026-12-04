@@ -65,7 +65,7 @@ export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-store-failures-'));
   try {
     const result = await new Promise((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', SCRIPT], {
-      env: { ...process.env, AGENT_HOST_DATA: dir, DIR: dir, STORE_URL: url('core/store.mjs'), DB_URL: url('core/db.mjs') }, maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, PLEIAD_DATA: dir, DIR: dir, STORE_URL: url('core/store.mjs'), DB_URL: url('core/db.mjs') }, maxBuffer: 16 * 1024 * 1024,
     }, (error, stdout, stderr) => error ? reject(new Error(`${error.message}\n${stderr}`)) : resolve(JSON.parse(stdout.trim().split(/\r?\n/).pop()))));
     for (const [name, r] of Object.entries(result.failed)) {
       t.ok(`${name}: DB に書けなければ例外を返し、メモリは書く前のまま`, r.threw && r.memoryUnchanged, JSON.stringify(r));

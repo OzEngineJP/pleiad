@@ -49,7 +49,7 @@ const CLI_LAUNCHER = [
   "if (!/^[\\w.+-]+$/.test(nodeKey)) process.exit(5);",
   "const node = path.join(root, 'node', nodeKey, process.platform === 'win32' ? 'pleiad-node.exe' : 'pleiad-node');",
   "const entry = path.join(app, 'bin', 'pleiad.mjs');",
-  "const env = { ...process.env, AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_RUNTIME_KEY: key };",
+  "const env = { ...process.env, PLEIAD_RUNTIME_ROOT: root, PLEIAD_RUNTIME_KEY: key };",
   "const { markRuntimeInUse } = await import(pathToFileURL(path.join(app, 'core', 'runtime-use.mjs')).href);",
   "if (!markRuntimeInUse({ root, key, pid: process.pid })) process.exit(6);",
   "const { spawnChild } = await import(pathToFileURL(path.join(app, 'core', 'process.mjs')).href);",
@@ -119,13 +119,13 @@ function collidesWithInstall(root, installDir, { win = process.platform === 'win
 }
 
 /**
- * 実行場所の置き場。環境変数 AGENT_HOST_RUNTIME_DIR（テスト・ハーネス用）があればそれだけを候補にし、
+ * 実行場所の置き場。環境変数 PLEIAD_RUNTIME_DIR（テスト・ハーネス用）があればそれだけを候補にし、
  * 無ければ %LOCALAPPDATA%\agent-host-runtime、$INSTDIR と前方一致するなら %LOCALAPPDATA%\jp.ply.desktop\runtime。
  * どれも $INSTDIR と前方一致するなら、更新で止められない場所が無いので RuntimeError（code: 'runtime-root'）
  */
 function resolveRuntimeRoot({ installDir, env = process.env, localAppData = env.LOCALAPPDATA, win = process.platform === 'win32' } = {}) {
-  const candidates = env.AGENT_HOST_RUNTIME_DIR
-    ? [path.resolve(env.AGENT_HOST_RUNTIME_DIR)]
+  const candidates = env.PLEIAD_RUNTIME_DIR
+    ? [path.resolve(env.PLEIAD_RUNTIME_DIR)]
     : localAppData ? [path.join(localAppData, RUNTIME_DIR_NAME), path.join(localAppData, FALLBACK_DIR)] : [];
   const usable = candidates.find(root => !collidesWithInstall(root, installDir, { win }));
   if (!usable) throw new RuntimeError('runtime-root', `no runtime location outside the install directory (${installDir ?? '?'}): ${candidates.join(', ') || 'LOCALAPPDATA is not set'}`);

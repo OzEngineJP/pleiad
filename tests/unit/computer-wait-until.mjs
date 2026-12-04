@@ -166,7 +166,7 @@ export default async function (t) {
 
   const script = [];
   const fake = await startFakeOpenRouter({ decisions: (rec, i) => (script.length ? script.shift() : 0.9) });
-  const env = { AGENT_HOST_OPENROUTER_API: fake.url };
+  const env = { PLEIAD_OPENROUTER_API: fake.url };
   const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
   try {
     const outs = [];
@@ -180,7 +180,7 @@ export default async function (t) {
       && (await one({ status: 401 })).code === 'http_401' && (await one({ status: 402 })).code === 'http_402');
     t.ok('形の違う応答は bad_response', (await one({ body: { answers: { done: { type: 'boolean', boolean: true } } } })).code === 'bad_response' && (await one({ body: { error: 'x' } })).code === 'bad_response');
     t.ok('時間内に返らなければ timeout', (await one({ delayMs: 600, p: 0.9 }, { timeoutMs: 150 })).code === 'timeout');
-    t.ok('つながらなければ network', (await askDecider({ key: KEY, jpeg, until: 'x', env: { AGENT_HOST_OPENROUTER_API: 'http://127.0.0.1:9' } })).code === 'network');
+    t.ok('つながらなければ network', (await askDecider({ key: KEY, jpeg, until: 'x', env: { PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9' } })).code === 'network');
     t.ok('返り値にキーは入らない', !JSON.stringify(outs).includes(KEY));
   } finally { await fake.close(); }
 
@@ -208,8 +208,8 @@ export default async function (t) {
     t.ok('問いなし: 変化してから静止で返す（success・stable・none、p_yes と reason は無い）。画像は返さない', m1.state === 'ok' && m1.tool === 'wait_until'
       && JSON.stringify(Object.keys(m1.wait)) === '["status","screen","answer","checks","waited_ms"]' && m1.wait.status === 'success' && m1.wait.screen === 'stable' && m1.wait.answer === 'none' && m1.wait.checks === 0
       && r1.content.length === 1 && !m1.shot && body(r1).includes('画面が動いた後、止まりました') && Date.now() - t0 < 5000, JSON.stringify(m1.wait) + ' ' + body(r1));
-    t.ok('人に読む文は会話の言語の 1 文（「終わった: …」の行は無い）。固定の語は [ply_computer] の印の行の wait に 1 行の JSON で入る',
-      !body(r1).includes('\n') && !body(r1).includes('終わった') && r1.content[0].text.split('\n').at(-1).startsWith('[ply_computer] {') && r1.content[0].text.split('\n').length === 2, r1.content[0].text);
+    t.ok('人に読む文は会話の言語の 1 文（「終わった: …」の行は無い）。固定の語は [pleiad_computer] の印の行の wait に 1 行の JSON で入る',
+      !body(r1).includes('\n') && !body(r1).includes('終わった') && r1.content[0].text.split('\n').at(-1).startsWith('[pleiad_computer] {') && r1.content[0].text.split('\n').length === 2, r1.content[0].text);
     const shots = h.driver.calls.filter(c => c.op === 'screenshot');
     t.ok('比べるコマは今の対象のディスプレイを灰色・長辺 320 で撮る（JPEG を作らない）', shots.length >= 7 && shots.every(c => c.args.gray === true && c.args.maxEdge === 320 && c.args.display === 'fake-1'));
     t.ok('ロックを取る（持ち主はターン）', h.lock.holder()?.turnId === a.turnId);
@@ -259,7 +259,7 @@ export default async function (t) {
   const keyCalls = [];
   const h2 = await createHarness({ waitMs: 400, decider: {
     key: async () => { keyCalls.push(1); return KEY; },
-    ask: o => askDecider({ ...o, env: { AGENT_HOST_OPENROUTER_API: or.url } }),
+    ask: o => askDecider({ ...o, env: { PLEIAD_OPENROUTER_API: or.url } }),
   } });
   try {
     const b = h2.connect({ sessionId: 'u2' });

@@ -509,7 +509,7 @@ export function createMcpOAuth({ secrets, lockDir, openExternal = () => {}, emit
   }
 
   /**
-   * 登録名の変更（core/ply-mcp.mjs の rename が move を渡す）。進行中のログインはやめ、
+   * 登録名の変更（core/pleiad-mcp.mjs の rename が move を渡す）。進行中のログインはやめ、
    * リフレッシュのロックを持ったまま秘密を移す（別のプロセスが古い名前でリフレッシュ中に移すと、ローテーションした新しいトークンを失う）
    */
   async function rename(from, to, definition, move) {

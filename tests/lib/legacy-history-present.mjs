@@ -114,21 +114,21 @@ export function renderPresent(ev) {
       open.addEventListener('click', event => {
         if (openVisualizationTab(e.bundle, open, e.caption ?? '', e.path)) { event.stopImmediatePropagation(); return; }
         event.stopImmediatePropagation();
-        return withContent(content => open.dispatchEvent(new CustomEvent('ply-visualize-browser', { bubbles:true,
+        return withContent(content => open.dispatchEvent(new CustomEvent('pleiad-visualize-browser', { bubbles:true,
           detail:{ content, title:e.caption ?? '', bundle:e.bundle, path:e.path ?? '' } })));
       }, { capture:true });
       // 「外で開く」は元の HTML を既定のブラウザーへ。元のパスがあって、サーバーのある PC の画面（OS の操作）のときだけ
       if (e.path && visualizationOsAllowed()) {
         const external = tool(openInBrowserIcon, t('browser.openExternal'), 'visualize-external');
         external.addEventListener('click', event => { event.stopImmediatePropagation();
-          external.dispatchEvent(new CustomEvent('ply-visualize-external', { bubbles:true, detail:{ path:String(e.path) } })); }, { capture:true });
+          external.dispatchEvent(new CustomEvent('pleiad-visualize-external', { bubbles:true, detail:{ path:String(e.path) } })); }, { capture:true });
       }
       // 「⋯」は可視化のメニュー（元のファイルをエクスプローラー・会話に保存した版・パスをコピー・HTML を保存。web/file-preview.mjs）
       // withContent は束を持たない記録の「HTML を保存」が使う従来の道（中身から直接保存）
       const more = tool(moreIcon, t('files.currentActions'), 'visualize-menu');
       more.addEventListener('click', event => { event.stopImmediatePropagation();
         const rect = more.getBoundingClientRect();
-        more.dispatchEvent(new CustomEvent('ply-visualize-menu', { bubbles:true,
+        more.dispatchEvent(new CustomEvent('pleiad-visualize-menu', { bubbles:true,
           detail:{ x:rect.left, y:rect.bottom + 4, path:e.path ?? '', hash:e.bundle?.hash, entry:e.bundle?.entry, title:e.caption ?? '', withContent } })); }, { capture:true });
       const notice = visualizationBundleNotice(e.bundle);
       if (notice) body.append(el('p', 'present-note', notice));

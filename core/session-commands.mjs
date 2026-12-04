@@ -1,13 +1,13 @@
 // 普通の会話（委譲の子でない会話）の長いコマンドを、その会話自身へ知らせる。止めない。
 //
 // - 見るもの: ネイティブのシェルのツール（core/shell-tools.mjs の isShellToolCall）の tool.start〜tool.result と、
-//   Pleiad のシェルのツール（ply_shell）の run・start のジョブ（track / untrack）
+//   Pleiad のシェルのツール（pleiad_shell）の run・start のジョブ（track / untrack）
 // - N 分（minutes）を超えたら、コマンドごとに 1 回 deliver する。承認待ちの時間は数えない。待つためのコマンドは数えない。
 //   同じ会話の同じコマンドは、やり直しても繰り返し知らせない（commandKey。会話ごとに NOTICED_MAX まで覚える）
 // - deliver の答え: 'ok'（渡した。受け取りは accept で後から知らせる）・'requeue'（今は渡せない。次の見回りでやり直す）・'error'（やり直さない）
 // - 会話が知らせを受け取らない（最初に渡そうとしてから fallbackMs たっても accept が来ない）ときは、人へ知らせる（raise）。
 //   コマンドが終わったら、人への知らせを決着させる（settle）
-// - ターンの終わり（turnResult）で、そのターンのネイティブのコマンドは忘れる（ツールは終わったか、止められた）。ply_shell のジョブは忘れない
+// - ターンの終わり（turnResult）で、そのターンのネイティブのコマンドは忘れる（ツールは終わったか、止められた）。pleiad_shell のジョブは忘れない
 // - 委譲の子は対象にしない（親へ知らせる。core/agent-tasks.mjs）
 // 記録はメモリだけ（再起動で忘れる。走っていたツールは付け直しの再生で見直す）
 import { redactForPeer } from './redact.mjs';
@@ -31,8 +31,8 @@ const TICK_MS = 15_000;
  *   settle?: (sessionId: string, command: object) => void,
  * }} options
  */
-export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_SESSION_COMMAND_MINUTES ?? SESSION_COMMAND_MINUTES),
-  fallbackMs = Number(process.env.AGENT_HOST_SESSION_COMMAND_FALLBACK_MS) || FALLBACK_MS, now = Date.now, tickMs = null,
+export function createSessionCommands({ minutes = Number(process.env.PLEIAD_SESSION_COMMAND_MINUTES ?? SESSION_COMMAND_MINUTES),
+  fallbackMs = Number(process.env.PLEIAD_SESSION_COMMAND_FALLBACK_MS) || FALLBACK_MS, now = Date.now, tickMs = null,
   delegated, waiting, deliver, shellProcess = async () => null, raise = () => {}, settle = () => {} }) {
   const limitMs = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0;
   // 見回りの間隔は、上限の 5 分の 1（試験で上限を短くしたとき用）と 15 秒の小さい方。0 は見回らない（tick を呼ぶ側が回す）
@@ -91,7 +91,7 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
     }
   }
 
-  /** ply_shell のジョブ（run の待ち・start の裏）を見張る */
+  /** pleiad_shell のジョブ（run の待ち・start の裏）を見張る */
   function track(sessionId, { id, command, cwd = '', startedAt = now() }) {
     add(sessionId, { id, source: 'ply', command: redactForPeer(String(command ?? ''), 2000), cwd: redactForPeer(String(cwd ?? ''), 1000), startedAt });
   }

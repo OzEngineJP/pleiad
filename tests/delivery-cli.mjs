@@ -5,7 +5,7 @@
 //
 // 確かめること（1 ターンで 5 つ。偽のプロセスで確かめる tests/unit/backend-common.mjs の実物版）:
 //   instructions  設定 › 指示に足した合言葉が返答に入る（plyInstructions・plyAgents の届け方）
-//   plyControl    ply_control の list_ops を呼び、操作の一覧（sessions.list など）が返る
+//   plyControl    pleiad_control の list_ops を呼び、操作の一覧（sessions.list など）が返る
 //   secrets       秘密情報の変数が会話のシェルにある（値は読まず、あるかないかを答えさせる）
 //   models        モデルの一覧（models）が 1 件以上返る
 //   model         モデルを指定しない会話が、一覧の既定（models の '' の resolvesTo）で走る。
@@ -23,11 +23,11 @@ import { scrubInheritedEnv } from './lib/inherited-env.mjs';
 import { AGENTS, DEFAULT_AGENT_IDS, definePerAgentMap } from '../core/backends/agents.mjs';
 import { registry } from '../core/ops/index.mjs';
 
-process.env.AGENT_HOST_LOCALE ||= 'ja';
+process.env.PLEIAD_LOCALE ||= 'ja';
 scrubInheritedEnv();
 
 const SECRET = 'delivery-cli-731946';
-// エージェントに見える操作の id（list_ops が返すもの）。返答にこのどれかが出れば、ply_control を実際に呼べている
+// エージェントに見える操作の id（list_ops が返すもの）。返答にこのどれかが出れば、pleiad_control を実際に呼べている
 const OP_IDS = registry.describe({ by: 'agent', via: 'mcp' }).map((op) => op.id);
 const TIMEOUT_MS = 5 * 60_000;
 
@@ -42,7 +42,7 @@ const REAL_OVERRIDES = definePerAgentMap('REAL_OVERRIDES', {
   opencode: { env: {}, model: null },
   devin: { env: {}, model: null },
   // Grok のログイン（~/.grok/auth.json）は本物の置き場を読む（tests/lib/server.mjs は試験用の空の GROK_HOME を渡す）
-  grok: { env: { GROK_HOME: home('.grok'), AGENT_HOST_GROK_HOME: home('.grok') }, model: null },
+  grok: { env: { GROK_HOME: home('.grok'), PLEIAD_GROK_HOME: home('.grok') }, model: null },
 });
 
 // tests/lib/server.mjs は実物の CLI を起こさないよう、一部の差し替えの環境変数（cli.binEnv）を身代わりへ向ける。
@@ -78,7 +78,7 @@ for (const id of agents) {
   const started = Date.now();
   try {
     host = await startServer({ dataDir: path.join(scratch, 'data'), env: {
-      AGENT_HOST_BACKENDS: id, AGENT_HOST_WORKTREES: 'off', ...realCli(id), ...over.env,
+      PLEIAD_BACKENDS: id, PLEIAD_WORKTREES: 'off', ...realCli(id), ...over.env,
     }, timeoutMs: 90_000 });
     c = await open({ port: host.port, token: host.token, autoAllow: true });
     // 合言葉を Pleiad の指示（設定 › 指示）として足す。返答に入れば、指示がそのエージェントに届いている
@@ -91,7 +91,7 @@ for (const id of agents) {
       '次の 3 つを確かめて、結果だけを書いてください。説明は要りません。',
       '1. この会話に Pleiad が足した指示にある合言葉を、そのまま書く。',
       `2. シェルで [ -n "$DELIVERY_CHECK_TOKEN" ] && echo PLY-SECRET-PRESENT || echo PLY-SECRET-MISSING を実行し、出力だけを書く（値は読まない・表示しない）。`,
-      '3. ply_control の list_ops を呼び、返ってきた操作の id を 1 つ書く。',
+      '3. pleiad_control の list_ops を呼び、返ってきた操作の id を 1 つ書く。',
     ].join('\n');
     const turn = await c.runTurn({ sessionId, prompt, mode: 'bypass' }, { ms: TIMEOUT_MS });
     const reply = textOf(turn.events, sessionId);

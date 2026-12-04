@@ -40,7 +40,7 @@ async function startPc(label, name) {
   fs.writeFileSync(path.join(dataDir, 'onboarding.json'), JSON.stringify({ seen: true, setupComplete: true }));
   const captureFile = path.join(dataDir, 'external.log');
   const server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, AGENT_HOST_OS_OPEN: 'dry',
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, PLEIAD_OS_OPEN: 'dry',
       HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex'),
       // PC の名前（試験を回す PC のホスト名を画面に出さない）
       NODE_OPTIONS: `--import="${pathToFileURL(path.join(ROOT, 'tests', 'lib', 'hostname-preload.mjs')).href}"`, PLEIAD_TEST_HOSTNAME: name } });

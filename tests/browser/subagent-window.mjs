@@ -24,7 +24,7 @@ const nativeMessages = (n, from = 0) => Array.from({ length: n }, (_, k) => {
     : { role: 'assistant', text: `記録 ${i} を読みました。${'調べた内容の説明です。'.repeat(8)}`, at };
 });
 
-const rig = await startRig({ tag: 'subagent-window', env: { AGENT_HOST_FAKE_SUBAGENTS: seedFile } });
+const rig = await startRig({ tag: 'subagent-window', env: { PLEIAD_FAKE_SUBAGENTS: seedFile } });
 const { page } = rig;
 // 画面が送った loadSubagent の頼み（引数）を、CDP で控える
 const asks = [];

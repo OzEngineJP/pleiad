@@ -13,7 +13,7 @@ import { t } from '../i18n.mjs';
 
 const AGENT = 'Antigravity';
 /** ブラウザーでのログインを待つ上限（既定 10 分） */
-export const LOGIN_TIMEOUT_MS = Number(process.env.AGENT_HOST_AGY_LOGIN_MS ?? 10 * 60_000);
+export const LOGIN_TIMEOUT_MS = Number(process.env.PLEIAD_AGY_LOGIN_MS ?? 10 * 60_000);
 /** ログイン後、トークンのファイルが現れるまで待つ上限 */
 const TOKEN_WAIT_MS = 3000;
 export const DEFAULT_LOGIN_METHOD = 'oauth-personal';

@@ -22,7 +22,7 @@ async function pollTask(c, parent, fn, ms = 30_000) {
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-compact-'));
   const server = await startServer({ dataDir: path.join(scratch, 'data'),
-    env: { AGENT_HOST_BACKENDS: 'fake' }, timeoutMs: 30_000 });
+    env: { PLEIAD_BACKENDS: 'fake' }, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const initial = await c.runTurn({ prompt: 'echo:first', sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 });
@@ -74,10 +74,10 @@ export default async function (t) {
   // 委譲の完了通知で始まったターン（internal）の後にも予約する。委譲の子の会話には置かない
   const noticeScratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-compact-notice-'));
   const noticeServer = await startServer({ dataDir: path.join(noticeScratch, 'data'),
-    env: { AGENT_HOST_BACKENDS: 'fake' }, timeoutMs: 30_000 });
+    env: { PLEIAD_BACKENDS: 'fake' }, timeoutMs: 30_000 });
   const nc = await open({ port: noticeServer.port, token: noticeServer.token, autoAllow: true });
   try {
-    const delegate = ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'bg 1 1.5' });
+    const delegate = ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'bg 1 1.5' });
     const parent = (await nc.runTurn({ prompt: delegate, sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 })).sessionId;
     await nc.waitFor(e => e.type === 'compactionSchedule' && e.sessionId === parent && e.at, { ms: 5000 });
     const noticeFrom = nc.mark();
@@ -104,7 +104,7 @@ export default async function (t) {
   const clock = path.join(restartScratch, 'clock');
   const scheduleFile = path.join(restartData, 'compaction-schedule.json');
   await fs.writeFile(clock, String(Date.now()));
-  const restartEnv = { AGENT_HOST_BACKENDS: 'fake', TEST_COMPACTION_CLOCK: clock,
+  const restartEnv = { PLEIAD_BACKENDS: 'fake', TEST_COMPACTION_CLOCK: clock,
     NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/compaction-clock-loader.mjs')).href}"` };
   const boot = async () => {
     const server = await startServer({ dataDir: restartData, env: restartEnv, timeoutMs: 30_000 });
@@ -163,7 +163,7 @@ export default async function (t) {
   await fs.writeFile(path.join(invalidData, 'prefs.json'), JSON.stringify({ autoCompaction: { minTokens: '40000' } }));
   let recoveredServer, recoveredClient;
   try {
-    recoveredServer = await startServer({ dataDir: invalidData, env: { AGENT_HOST_BACKENDS: 'fake' }, timeoutMs: 30_000 });
+    recoveredServer = await startServer({ dataDir: invalidData, env: { PLEIAD_BACKENDS: 'fake' }, timeoutMs: 30_000 });
     recoveredClient = await open({ port: recoveredServer.port, token: recoveredServer.token });
     const prefs = await recoveredClient.cmd('prefs');
     t.ok('不正な保存済み設定でも起動し既定値を返す', prefs.autoCompaction.minTokens === 150_000

@@ -167,7 +167,7 @@ export default async function (t) {
   steps.push({ tool: 'Bash', input: { command: 'wait' }, result: 'done', ms: 6000 });
   const script = path.join(scratch, 'steps.json');
   await fs.writeFile(script, JSON.stringify({ steps }));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake' } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const from = c.mark();

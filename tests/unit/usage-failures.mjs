@@ -200,7 +200,7 @@ async function japaneseCases(t, tmp) {
     const old = await showQuota({ ...failed, staleSince });
     assert.ok(old.includes(tr('usage.staleValue', { when: fmt.relative(staleSince) })), old);
     assert.ok(old.includes(failed.message), old);
-    // ply_usage にも理由と何分前か
+    // pleiad_usage にも理由と何分前か
     const compact = usage.compactQuota(failed, now);
     assert.equal(compact.reason, 'rate-limited'); assert.equal(compact.staleMinutes, 5);
     assert.equal(compact.staleSince, new Date(readAt).toISOString());
@@ -212,7 +212,7 @@ async function japaneseCases(t, tmp) {
     assert.ok((await showQuota(none)).includes(none.message));
   });
 
-  await check(t, 'アカウントの行ごと: 読めなかった行だけ前回の値を残し、ほかの行は新しい値。ply_usage の行に reason と staleSince', async () => {
+  await check(t, 'アカウントの行ごと: 読めなかった行だけ前回の値を残し、ほかの行は新しい値。pleiad_usage の行に reason と staleSince', async () => {
     let now = Date.now() - 20 * MIN;
     const store = usage.createQuotaStore({ now: () => now });
     const rows = (login, work) => ({ windows: [], message: null, accounts: [{ label: 'ログイン中のアカウント', ...login }, { label: '仕事', accountId: 'acct-aaaaaaaaaaaa', ...work }] });
@@ -227,7 +227,7 @@ async function japaneseCases(t, tmp) {
     const compact = usage.compactQuota(next, now);
     assert.equal(compact.accounts[1].reason, 'timeout'); assert.equal(compact.accounts[1].staleMinutes, 2);
     assert.equal(compact.accounts[0].reason, undefined); assert.equal(compact.accounts[0].staleSince, undefined);
-    // ply_usage: 取得そのものの例外も理由を付ける
+    // pleiad_usage: 取得そのものの例外も理由を付ける
     const agents = await usage.agentUsage({ list: () => [], get: () => ({ id: 'codex', label: 'Codex', usage: true }), backend: 'codex', locale: 'ja',
       read: async () => { throw Object.assign(new Error('x'), { reason: 'timeout' }); } });
     assert.equal(agents.backends[0].reason, 'timeout');

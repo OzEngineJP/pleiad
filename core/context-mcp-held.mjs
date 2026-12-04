@@ -26,7 +26,7 @@ const INIT_LABEL_MAX_BYTES = 64 * 1024;
 /**
  * MCP の子は常に保持役に載せる。明示的な off は起動拒否として扱い、サーバーの子へ落とさない。
  */
-export function heldMcpPlan({ value = bootEnv('AGENT_HOST_MCP_HOLDER'), root = bootEnv('AGENT_HOST_RUNTIME_ROOT') } = {}) {
+export function heldMcpPlan({ value = bootEnv('PLEIAD_MCP_HOLDER'), root = bootEnv('PLEIAD_RUNTIME_ROOT') } = {}) {
   const flag = String(value ?? '').trim();
   if (flag === 'off') return false;
   return true;
@@ -37,7 +37,7 @@ const labelOf = ({ key, serverId, name, cwd }) => ({ k: MCP_LABEL_KIND, v: 1, ke
 /**
  * 保持役に MCP の子を起こす。戻り値 { id, client, source, label }。保持役を使えない・起こせないときは失敗させる。
  */
-export async function startHeldMcp({ command, args = [], cwd, env, key, serverId, name, dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
+export async function startHeldMcp({ command, args = [], cwd, env, key, serverId, name, dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
   if (!dataDir || !command || !heldMcpPlan({ root })) return null;
   const label = labelOf({ key, serverId, name, cwd });
   const id = `mcp-${String(key ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 8)}-${crypto.randomBytes(5).toString('hex')}`;
@@ -51,7 +51,7 @@ export async function startHeldMcp({ command, args = [], cwd, env, key, serverId
  * 起動で、保持役に残っている MCP の子（札の種類が mcp）を読む。居る保持役にだけつなぐ（起こさない）。
  * 戻り値 { client, children }。保持役が居なければ { client: null, children: [] }
  */
-export async function readHeldMcpChildren({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
+export async function readHeldMcpChildren({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
   if (!dataDir || !heldMcpPlan({ root })) return { client: null, children: [] };
   let client;
   try { client = await holderLink({ dataDir, root, appVersion, launch: false, log }); }
@@ -64,7 +64,7 @@ export async function readHeldMcpChildren({ dataDir, root = bootEnv('AGENT_HOST_
  * 今の保持役への口を取り直す関数（HeldMcpTransport の relink）。居る保持役にだけつなぐ（起こさない）。
  * 保持役の親は 1 つで、後から合格した方が勝つ。起こした時の口が切れた後は、この口で付け直して止める
  */
-export function holderRelink({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
+export function holderRelink({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
   return async () => {
     const holderRoot = holderRootFor({ dataDir, root });
     if (!dataDir || !holderRoot) return null;

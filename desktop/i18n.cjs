@@ -2,7 +2,7 @@
 // 辞書は画面・サーバーと同じ web/locales/<言語>/desktop.json（名前空間 desktop）。main は CJS なので fs で読む。
 //
 // 言語の決め方（サーバーの core/i18n.mjs の resolveLocale と同じ順）:
-//   AGENT_HOST_LOCALE（テスト・手動での強制）
+//   PLEIAD_LOCALE（テスト・手動での強制）
 //   → prefs.json の locale（auto 以外。サーバーが起動する前でも、ここを読めば設定どおりに出せる）
 //   → OS の言語（main.cjs が app.getPreferredSystemLanguages() / app.getLocale() を渡す。無ければ Node の Intl）
 //   → en
@@ -29,7 +29,7 @@ function roundLocale(tag) {
 /** prefs.json の locale（auto|ja|en）。読めなければ null */
 function prefsLocale(env = process.env) {
   try {
-    const dir = env.AGENT_HOST_DATA ?? path.join(os.homedir(), '.agent-host');
+    const dir = env.PLEIAD_DATA ?? path.join(os.homedir(), '.agent-host');
     const value = JSON.parse(fs.readFileSync(path.join(dir, 'prefs.json'), 'utf8'))?.locale;
     return LOCALES.includes(value) ? value : null;
   } catch { return null; }
@@ -39,8 +39,8 @@ function prefsLocale(env = process.env) {
 function resolveLocale({ env = process.env, setting = prefsLocale(env), system } = {}) {
   let intl = '';
   try { intl = Intl.DateTimeFormat().resolvedOptions().locale; } catch { /* 無くても英語で動く */ }
-  return roundLocale(env.AGENT_HOST_LOCALE) ?? (LOCALES.includes(setting) ? setting : null)
-    ?? roundLocale(system) ?? roundLocale(env.AGENT_HOST_SYSTEM_LOCALE) ?? roundLocale(intl) ?? FALLBACK;
+  return roundLocale(env.PLEIAD_LOCALE) ?? (LOCALES.includes(setting) ? setting : null)
+    ?? roundLocale(system) ?? roundLocale(env.PLEIAD_SYSTEM_LOCALE) ?? roundLocale(intl) ?? FALLBACK;
 }
 
 function readBundle(lng) {
@@ -70,9 +70,9 @@ function syncCore() { if (core && core.currentLocale() !== current) core.setLoca
 /** 今の言語 */
 const currentLocale = () => current;
 
-/** 言語を変える。AGENT_HOST_LOCALE があればそれが優先（テストを日本語に固定する） */
+/** 言語を変える。PLEIAD_LOCALE があればそれが優先（テストを日本語に固定する） */
 function setLocale(lng) {
-  current = roundLocale(process.env.AGENT_HOST_LOCALE) ?? (LOCALES.includes(lng) ? lng : roundLocale(lng) ?? current);
+  current = roundLocale(process.env.PLEIAD_LOCALE) ?? (LOCALES.includes(lng) ? lng : roundLocale(lng) ?? current);
   syncCore();
   return current;
 }

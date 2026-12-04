@@ -34,8 +34,8 @@ export default async function (t) {
     await import(${JSON.stringify(fake)});
   `);
   const api = await startFakeCompatApi({ keys: [KEY], auth: "bearer", models: ["vendor/fake-large", "fake-small"] });
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake,codex",
-    AGENT_HOST_CODEX_BIN: `node "${launcher}"`, FAKE_CODEX_LOG: log, FAKE_CODEX_CONTROL: control } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake,codex",
+    PLEIAD_CODEX_BIN: `node "${launcher}"`, FAKE_CODEX_LOG: log, FAKE_CODEX_CONTROL: control } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const replies = [];
   const cmd = async (command, args) => { const r = await c.cmd(command, args); replies.push(r); return r; };

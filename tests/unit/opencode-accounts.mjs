@@ -14,19 +14,19 @@ export const title = 'OpenCode accounts: private auth, conversations, context, l
 
 export default async function testOpencodeAccounts(t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'opencode-accounts-')));
-  const envKeys = ['AGENT_HOST_DATA', 'AGENT_HOST_OPENCODE_DATA', 'AGENT_HOST_OPENCODE_BIN', 'AGENT_HOST_OPENCODE_HOLDER', 'AGENT_HOST_RUNTIME_ROOT', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENCODE_CONFIG', 'FAKE_OPENCODE_MODEL'];
+  const envKeys = ['PLEIAD_DATA', 'PLEIAD_OPENCODE_DATA', 'PLEIAD_OPENCODE_BIN', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_RUNTIME_ROOT', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENCODE_CONFIG', 'FAKE_OPENCODE_MODEL'];
   const before = Object.fromEntries(envKeys.map(k => [k, process.env[k]]));
-  Object.assign(process.env, { AGENT_HOST_DATA: path.join(scratch, 'pleiad'), AGENT_HOST_OPENCODE_DATA: path.join(scratch, 'cli'),
-    AGENT_HOST_OPENCODE_BIN: `"${process.execPath}" "${fileURLToPath(new URL('../lib/fake-opencode.mjs', import.meta.url))}"`,
-    AGENT_HOST_OPENCODE_HOLDER: 'off', OPENAI_API_KEY: 'unrelated-cli-api-key', GEMINI_API_KEY: 'unrelated-gemini-key', OPENCODE_CONFIG: 'unrelated-config' });
+  Object.assign(process.env, { PLEIAD_DATA: path.join(scratch, 'pleiad'), PLEIAD_OPENCODE_DATA: path.join(scratch, 'cli'),
+    PLEIAD_OPENCODE_BIN: `"${process.execPath}" "${fileURLToPath(new URL('../lib/fake-opencode.mjs', import.meta.url))}"`,
+    PLEIAD_OPENCODE_HOLDER: 'off', OPENAI_API_KEY: 'unrelated-cli-api-key', GEMINI_API_KEY: 'unrelated-gemini-key', OPENCODE_CONFIG: 'unrelated-config' });
   const auth = access => ({ auth: { openai: { type: 'oauth', access, refresh: `refresh-${access}`, expires: Date.now() + 3600000 } } });
   const one = { id: 'acct-one', name: 'One', dir: path.join(scratch, 'accounts', 'acct-one'), credential: auth('one') };
   const two = { id: 'acct-two', name: 'Two', dir: path.join(scratch, 'accounts', 'acct-two'), credential: auth('two') };
   let backend, stop;
   const resultText = events => events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
   try {
-    await fs.mkdir(process.env.AGENT_HOST_OPENCODE_DATA, { recursive: true });
-    const realAuth = path.join(process.env.AGENT_HOST_OPENCODE_DATA, 'auth.json');
+    await fs.mkdir(process.env.PLEIAD_OPENCODE_DATA, { recursive: true });
+    const realAuth = path.join(process.env.PLEIAD_OPENCODE_DATA, 'auth.json');
     await fs.writeFile(realAuth, JSON.stringify(auth('current-cli').auth));
     const original = await fs.readFile(realAuth, 'utf8');
     const oneEnv = prepareAccount(one), twoEnv = prepareAccount(two);
@@ -113,7 +113,7 @@ export default async function testOpencodeAccounts(t) {
     const dirLinked = seedAccount('acct-dirlinked');
     await fs.mkdir(dirLinked.dir, { recursive: true });
     await fs.mkdir(path.join(dirLinked.dir, 'data'), { recursive: true });
-    await fs.symlink(process.env.AGENT_HOST_OPENCODE_DATA, path.join(dirLinked.dir, 'data', 'opencode'), process.platform === 'win32' ? 'junction' : 'dir');
+    await fs.symlink(process.env.PLEIAD_OPENCODE_DATA, path.join(dirLinked.dir, 'data', 'opencode'), process.platform === 'win32' ? 'junction' : 'dir');
     await assert.rejects(async () => readAccountAuth(dirLinked), /Unsafe OpenCode account directory/);
     await assert.rejects(async () => prepareAccount(dirLinked), /Unsafe OpenCode account directory/);
     assert.equal(await fs.readFile(realAuth, 'utf8'), original);
@@ -135,37 +135,37 @@ export default async function testOpencodeAccounts(t) {
       emit: e => { if (e.phase === 'url') {
         // The replacement happens before the first poll, after initial validation.
         fsSync.renameSync(opencodeData(changing), `${opencodeData(changing)}-saved`);
-        fsSync.symlinkSync(process.env.AGENT_HOST_OPENCODE_DATA, opencodeData(changing), process.platform === 'win32' ? 'junction' : 'dir');
+        fsSync.symlinkSync(process.env.PLEIAD_OPENCODE_DATA, opencodeData(changing), process.platform === 'win32' ? 'junction' : 'dir');
       } } });
     await assert.rejects(swappingLogin, /Unsafe OpenCode account directory/);
     assert.equal(await fs.readFile(realAuth, 'utf8'), original);
     assert.equal((await fs.stat(realAuth)).mode, cliMode);
     t.ok('a directory replaced during login is refused before reading or chmodding the CLI auth', true);
 
-    const overlapping = { id: 'acct-overlap', dir: path.join(process.env.AGENT_HOST_OPENCODE_DATA, 'acct-overlap') };
+    const overlapping = { id: 'acct-overlap', dir: path.join(process.env.PLEIAD_OPENCODE_DATA, 'acct-overlap') };
     await assert.rejects(async () => prepareAccount(overlapping), /overlaps the CLI data directory/);
     assert.equal(await fs.readFile(realAuth, 'utf8'), original);
     t.ok('an account directory nested in the CLI data directory is refused', true);
 
     const cliAlias = path.join(scratch, 'cli-alias');
-    await fs.symlink(process.env.AGENT_HOST_OPENCODE_DATA, cliAlias, process.platform === 'win32' ? 'junction' : 'dir');
-    const cliData = process.env.AGENT_HOST_OPENCODE_DATA;
-    process.env.AGENT_HOST_OPENCODE_DATA = cliAlias;
+    await fs.symlink(process.env.PLEIAD_OPENCODE_DATA, cliAlias, process.platform === 'win32' ? 'junction' : 'dir');
+    const cliData = process.env.PLEIAD_OPENCODE_DATA;
+    process.env.PLEIAD_OPENCODE_DATA = cliAlias;
     try { assert.throws(() => prepareAccount(overlapping), /overlaps the CLI data directory/); }
-    finally { process.env.AGENT_HOST_OPENCODE_DATA = cliData; }
+    finally { process.env.PLEIAD_OPENCODE_DATA = cliData; }
     t.ok('a CLI data alias cannot hide overlap with an account directory', true);
 
     const ancestorOverlap = seedAccount('acct-ancestor-overlap');
     await fs.mkdir(path.join(ancestorOverlap.dir, 'data'), { recursive: true });
     const ancestorAlias = path.join(scratch, 'cli-parent-alias');
     await fs.symlink(path.join(ancestorOverlap.dir, 'data'), ancestorAlias, process.platform === 'win32' ? 'junction' : 'dir');
-    process.env.AGENT_HOST_OPENCODE_DATA = path.join(ancestorAlias, 'missing', 'opencode');
+    process.env.PLEIAD_OPENCODE_DATA = path.join(ancestorAlias, 'missing', 'opencode');
     try {
       assert.throws(() => prepareAccount(ancestorOverlap), /overlaps the CLI data directory/);
       assert.throws(() => readAccountAuth(ancestorOverlap), /overlaps the CLI data directory/);
       assert.equal(fsSync.existsSync(opencodeData(ancestorOverlap)), false);
-      assert.equal(fsSync.existsSync(process.env.AGENT_HOST_OPENCODE_DATA), false);
-    } finally { process.env.AGENT_HOST_OPENCODE_DATA = cliData; }
+      assert.equal(fsSync.existsSync(process.env.PLEIAD_OPENCODE_DATA), false);
+    } finally { process.env.PLEIAD_OPENCODE_DATA = cliData; }
     t.ok('an absent CLI path below an aliased ancestor is refused before creating directories or writing a credential seed', true);
 
     for (const phase of ['account', 'data', 'auth']) {
@@ -176,21 +176,21 @@ export default async function testOpencodeAccounts(t) {
         fsSync.mkdirSync = (file, ...options) => {
           const result = mkdir(file, ...options);
           if (!changed && ((phase === 'account' && file === swapped.dir) || (phase === 'data' && file === path.join(swapped.dir, 'data')))) {
-            changed = true; process.env.AGENT_HOST_OPENCODE_DATA = path.join(swapped.dir, 'uncreated-cli');
+            changed = true; process.env.PLEIAD_OPENCODE_DATA = path.join(swapped.dir, 'uncreated-cli');
           }
           return result;
         };
         fsSync.lstatSync = (file, ...options) => {
           const result = lstat(file, ...options);
           if (!changed && phase === 'auth' && file === path.join(opencodeData(swapped), 'auth.json')) {
-            changed = true; process.env.AGENT_HOST_OPENCODE_DATA = path.join(swapped.dir, 'uncreated-cli');
+            changed = true; process.env.PLEIAD_OPENCODE_DATA = path.join(swapped.dir, 'uncreated-cli');
           }
           return result;
         };
         assert.throws(() => prepareAccount(swapped), /overlaps the CLI data directory/);
         assert.equal(changed, true);
         assert.equal(fsSync.existsSync(path.join(opencodeData(swapped), 'auth.json')), false);
-      } finally { fsSync.mkdirSync = mkdir; fsSync.lstatSync = lstat; process.env.AGENT_HOST_OPENCODE_DATA = cliData; }
+      } finally { fsSync.mkdirSync = mkdir; fsSync.lstatSync = lstat; process.env.PLEIAD_OPENCODE_DATA = cliData; }
       t.ok(`account overlap is revalidated after ${phase} preparation and before credential writes`, true);
     }
 
@@ -347,8 +347,8 @@ export default async function testOpencodeAccounts(t) {
     heldTwo.dispose();
     t.ok('holder ids, labels, exit events and ordinary server disposal isolate account processes and contain no provider credentials', true);
 
-    process.env.AGENT_HOST_OPENCODE_HOLDER = 'on';
-    process.env.AGENT_HOST_RUNTIME_ROOT = path.join(scratch, 'fake-runtime');
+    process.env.PLEIAD_OPENCODE_HOLDER = 'on';
+    process.env.PLEIAD_RUNTIME_ROOT = path.join(scratch, 'fake-runtime');
     client.attach = async () => ({ alive: true });
     const restore = async (account, sessionId) => {
       const label = { k: 'opencode-server', v: 1, server: { base: 'http://127.0.0.1:1', auth: 'Basic fake', secret: opencodeRelay.secret,
@@ -368,7 +368,7 @@ export default async function testOpencodeAccounts(t) {
     await assert.rejects(backend.adoptTurn({ account: one, sessionId: first.sessionId, card: { held: true, account: two }, source: { held: true } }), /holder account mismatch/);
     for (const held of [acquiredOne, acquiredTwo]) { client.emit('exit', { id: held.id, code: 0 }); held.dispose(); }
     for (const source of [...restoredOne, ...restoredTwo]) source.dispose();
-    process.env.AGENT_HOST_OPENCODE_HOLDER = 'off';
+    process.env.PLEIAD_OPENCODE_HOLDER = 'off';
     t.ok('multiple adopted holder children remain separate through acquisition; mismatched adoption and busy removal fail', true);
 
     const turnAbort = new AbortController();

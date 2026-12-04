@@ -7,7 +7,7 @@
 // method 名・フィールド名・enum は codex app-server の JSON Schema から取っている
 // （temporary/codex-schema/。ClientRequest / ServerRequest / ServerNotification）。
 //
-// 使い方: AGENT_HOST_CODEX_BIN="node tests/lib/fake-codex.mjs" で codex.mjs から起動される。
+// 使い方: PLEIAD_CODEX_BIN="node tests/lib/fake-codex.mjs" で codex.mjs から起動される。
 // 引数の "app-server" は無視する。
 import process from "node:process";
 import path from "node:path";
@@ -354,11 +354,11 @@ async function runSlowTurn(t, turnId, text) {
 }
 
 /**
- * ゲート（AGENT_HOST_FAKE_GATE_DIR のファイル。tests/lib/fake-gate.mjs と同じ置き場）が現れるまで待つ。ツールが走っている最中を、時間でなくテストの合図で作る。
+ * ゲート（PLEIAD_FAKE_GATE_DIR のファイル。tests/lib/fake-gate.mjs と同じ置き場）が現れるまで待つ。ツールが走っている最中を、時間でなくテストの合図で作る。
  * 置き場が無ければ待たない
  */
 async function gate(name) {
-  const dir = process.env.AGENT_HOST_FAKE_GATE_DIR;
+  const dir = process.env.PLEIAD_FAKE_GATE_DIR;
   if (!dir) return;
   const file = path.join(dir, name);
   while (!fs.existsSync(file)) await wait(20);
@@ -677,18 +677,18 @@ function applyProvider(t, params) {
     contextWindow: params?.config?.model_context_window ?? null, webSearch: params?.config?.web_search ?? null };
   // developerInstructions も読み込んだときのものだけが効く（ロード済みの resume では変わらない）
   t.developerInstructions = params?.developerInstructions ?? null;
-  // ply_computer の MCP と、同梱の computer use を切る上書きも同じ
-  t.computer = params?.config?.["mcp_servers.ply_computer"] ?? null;
-  // ply_agents（委譲）の MCP。"agents:<JSON>" のターンが呼ぶ
-  t.agents = params?.config?.["mcp_servers.ply_agents"] ?? null;
+  // pleiad_computer の MCP と、同梱の computer use を切る上書きも同じ
+  t.computer = params?.config?.["mcp_servers.pleiad_computer"] ?? null;
+  // pleiad_agents（委譲）の MCP。"agents:<JSON>" のターンが呼ぶ
+  t.agents = params?.config?.["mcp_servers.pleiad_agents"] ?? null;
   t.bundledComputerUse = Object.fromEntries(Object.entries(params?.config ?? {}).filter(([k]) => /computer[-_]use/.test(k)));
 }
 
 /**
- * ply_computer のツールを呼ぶターン（"computer:<JSON>"。{ name, arguments } か、その配列）。
- * thread/start の config の mcp_servers.ply_computer（url・http_headers）へ tools/call を送り、本物と同じ mcpToolCall のアイテムで返す
+ * pleiad_computer のツールを呼ぶターン（"computer:<JSON>"。{ name, arguments } か、その配列）。
+ * thread/start の config の mcp_servers.pleiad_computer（url・http_headers）へ tools/call を送り、本物と同じ mcpToolCall のアイテムで返す
  */
-async function runComputerTurn(t, turnId, text, { prefix = "computer:", server = "ply_computer", target = t.computer } = {}) {
+async function runComputerTurn(t, turnId, text, { prefix = "computer:", server = "pleiad_computer", target = t.computer } = {}) {
   notify("turn/started", { threadId: t.id, turn: { id: turnId, items: [], status: "inProgress" } });
   const items = [];
   for (const [i, call] of [].concat(JSON.parse(text.slice(prefix.length))).entries()) {
@@ -831,7 +831,7 @@ async function handle(method, params) {
         : text.startsWith("reject") ? runRejectTurn(t, turnId, text)
         : text.startsWith("computer:") ? runComputerTurn(t, turnId, text)
         // bot の会話は、先頭の文脈の包みを外した本文で見る
-        : bareText.startsWith("agents:") ? runComputerTurn(t, turnId, bareText, { prefix: "agents:", server: "ply_agents", target: t.agents })
+        : bareText.startsWith("agents:") ? runComputerTurn(t, turnId, bareText, { prefix: "agents:", server: "pleiad_agents", target: t.agents })
         : /images:\d+/.test(text) ? runImagesTurn(t, turnId, text)
         : /^bulk:\d+x\d+/.test(text) ? runBulkTurn(t, turnId, text)
         : runTurn(t, turnId, text);

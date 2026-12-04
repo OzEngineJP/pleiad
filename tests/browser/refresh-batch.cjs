@@ -6,7 +6,7 @@ async (page) => {
   const checks = [];
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.addInitScript(() => {
-    localStorage.setItem('agent-host-current', 'ss-index');
+    localStorage.setItem('pleiad-current', 'ss-index');
     window.startupListCalls = 0;
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (data) {

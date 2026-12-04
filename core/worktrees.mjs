@@ -19,6 +19,7 @@ import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import * as git from './git-info.mjs';
 import * as wt from './git-worktree.mjs';
 import { writeAtomic } from './atomic-file.mjs';
+import { WORKTREE_ID_RE } from './legacy-names.mjs';
 
 const slash = (p) => String(p ?? '').replaceAll('\\', '/');
 const trimEnd = (p) => slash(p).replace(/\/+$/, '');
@@ -138,7 +139,7 @@ export const publicEntry = (e) => ({
  *   busy は走っているターン・シェル・委譲の子（あれば消さない）、attached は cwd（予約を含む）がその中の会話
  * @param {(entry, sessionIds: string[]) => Promise<void>} [o.release] 消す前に、会話の cwd を元の場所へ戻す
  * @param {(entry) => Promise<unknown>} [o.unhold] 消す直前に、その中を cwd に持つプロセス（外部 MCP など）を畳む（Windows で cwd が掴まれていると消せない。Issue #142）
- * @param {boolean} [o.disabled] 作らない（create は reason: 'disabled'）。テストのサーバーが開発中のリポジトリに作業場所を残さないため（AGENT_HOST_WORKTREES=off）
+ * @param {boolean} [o.disabled] 作らない（create は reason: 'disabled'）。テストのサーバーが開発中のリポジトリに作業場所を残さないため（PLEIAD_WORKTREES=off）
  */
 export function createWorktrees({ dataDir, users = async () => ({ busy: [], attached: [] }), release = async () => {}, unhold = async () => {}, now = Date.now, io = fs,
   disabled = false, retryMs = REMOVE_RETRY_MS, backoffMs = REMOVE_BACKOFF_MS, graceMs = NEW_GRACE_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), archiveKeepMs = ARCHIVE_KEEP_MS, log = () => {},
@@ -180,7 +181,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
 
   /** 台帳の形が Pleiad の決めたもの（置き場・ブランチ）か。外れていれば消す操作はしない */
   function owned(e) {
-    if (!e || !/^ply-[0-9a-f]{4,12}$/.test(e.id ?? '') || e.branch !== `pleiad/${e.id}` || !e.repoDir || !e.path) return false;
+    if (!e || !WORKTREE_ID_RE.test(e.id ?? '') || e.branch !== `pleiad/${e.id}` || !e.repoDir || !e.path) return false;
     return sameDir(e.path, `${path.dirname(slash(e.repoDir))}/${path.basename(slash(e.repoDir))}.pleiad/${e.id}`);
   }
 
@@ -239,13 +240,16 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     return { ok: false, busy: true, moved: true, error: `probe restore: ${last?.code ?? last}` };
   }
 
-  /** probeMovable で残った一時名を元に戻す（落ちた・戻せなかった次の機会）。戻せなければ busy。残っていなければ ok */
+  /** probeMovable で残った一時名（新旧両方）を元に戻す（落ちた・戻せなかった次の機会）。戻せなければ busy。残っていなければ ok */
   async function restoreProbe(entry) {
-    const tmp = probeName(entry.path);
-    if (await exists(entry.path)) { await io.rmdir(tmp).catch(() => {}); return { ok: true }; }
-    if (!await exists(tmp)) return { ok: true };
-    try { await io.rename(tmp, entry.path); return { ok: true }; }
-    catch (e) { return { ok: false, busy: true, error: `probe restore: ${e?.code ?? e}` }; }
+    const candidates = [probeName(entry.path), `${trimEnd(entry.path)}.pleiad-removing`];
+    if (await exists(entry.path)) { for (const tmp of candidates) await io.rmdir(tmp).catch(() => {}); return { ok: true }; }
+    for (const tmp of candidates) {
+      if (!await exists(tmp)) continue;
+      try { await io.rename(tmp, entry.path); return { ok: true }; }
+      catch (e) { return { ok: false, busy: true, error: `probe restore: ${e?.code ?? e}` }; }
+    }
+    return { ok: true };
   }
 
   /** ブランチの取り込み先として確かめるコミット（ベースのブランチの先頭 → ルートの HEAD → ベース。消えたものの台帳・ブランチを片付けるときに使う） */

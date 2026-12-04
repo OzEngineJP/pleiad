@@ -24,7 +24,7 @@ export const INVITE_POLL_MS = 10 * 1000;
 export const INVITE_LOG_MS = 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** 審査モードか（AGENT_HOST_REVIEW=1）。判定は審査モードの関所（core/review-mode.mjs）の 1 つに寄せる。招待の作成・使用の入口はこれを見る */
+/** 審査モードか（PLEIAD_REVIEW=1）。判定は審査モードの関所（core/review-mode.mjs）の 1 つに寄せる。招待の作成・使用の入口はこれを見る */
 export function isReviewMode(env = process.env) {
   return reviewModeOf(env);
 }

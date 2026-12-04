@@ -2,7 +2,7 @@
 // gh pr view <URL> --json … の読み取りだけ（ネットワークは読むだけ。PR にも git にも書かない）。結果は URL ごとに 60 秒覚える。
 // 画面へは正規化した形だけを返す: { number, url, repo, title?, state?: open|draft|merged|closed, checks?: pass|fail|pending, child? }。
 // gh が無い・ログインしていないときは state・title・checks を付けず、reason（no-gh | no-auth）で理由を返す。
-// 試験と画面の確認のために AGENT_HOST_GH で gh の代わりを指せる（.mjs / .js ならこの node で動かす）。
+// 試験と画面の確認のために PLEIAD_GH で gh の代わりを指せる（.mjs / .js ならこの node で動かす）。
 import { runBackground } from './process.mjs';
 import { parsePrUrl } from './session-prs.mjs';
 
@@ -51,7 +51,7 @@ export function reasonOf(error) {
 
 /** 既定の gh の呼び出し。stdout を返し、失敗は error（code・stderr 付き）で投げる */
 export async function runGh(args, { env = process.env } = {}) {
-  const custom = env.AGENT_HOST_GH;
+  const custom = env.PLEIAD_GH;
   const script = custom && /\.m?js$/i.test(custom);
   const file = script ? process.execPath : (custom || 'gh');
   // PR の状態は画面の裏で取る（誰も止めて待たない）。止めても終わらない gh は待たずに戻る

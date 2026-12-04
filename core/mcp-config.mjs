@@ -8,6 +8,7 @@ import { stringify } from 'smol-toml';
 import { parseToml as parse } from './toml.mjs';
 import { scanDirectory } from './context-settings.mjs';
 import { t } from './i18n.mjs';
+import { RESERVED_MCP_NAMES } from './legacy-names.mjs';
 
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const hash = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -15,7 +16,7 @@ const own = (o, k) => Object.hasOwn(o, k);
 const LIMIT = 1024 * 1024;
 
 // 画面・API に返す定義では、秘密になりうる値（env・ヘッダーの値・OAuth のクライアントシークレット・URL のクエリと userinfo）を伏せ字にする。
-// キーの名前だけ見せる。保存するとき、伏せ字のままの値は今の定義の値を残す（core/ply-mcp.mjs の伏せ字と同じ扱い）。
+// キーの名前だけ見せる。保存するとき、伏せ字のままの値は今の定義の値を残す（core/pleiad-mcp.mjs の伏せ字と同じ扱い）。
 // 値そのものが要るのは取り込み（core/mcp-import.mjs）だけで、getWithSecrets を使う。
 export const MASK = '••••';
 const MAPS = ['env', 'headers', 'http_headers'];
@@ -133,7 +134,7 @@ export function createMcpConfig({ home = os.homedir(), codexHome = process.env.C
   function save(args) {
     const run = writes.catch(() => {}).then(async () => {
       const { name, value, revision, mode: operation } = args ?? {};
-      if (typeof name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(name) || ['__proto__', 'constructor', 'prototype', 'host', 'ply'].includes(name)) throw new Error(t('mcp.config.name'));
+      if (typeof name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(name) || RESERVED_MCP_NAMES.includes(name)) throw new Error(t('mcp.config.name'));
       if (!record(value) || Buffer.byteLength(JSON.stringify(value)) > 65536) throw new Error(t('mcp.config.definition'));
       const stdio = typeof value.command === 'string' && value.command.trim();
       const endpoint = value.url;
@@ -175,7 +176,7 @@ export function createMcpConfig({ home = os.homedir(), codexHome = process.env.C
       for (const format of ['claude', 'codex', 'devin']) {
         const data = await read({ cwd, scope, format });
         for (const [name, value] of Object.entries(data.servers)) {
-          if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(name) || ['__proto__', 'constructor', 'prototype', 'host', 'ply'].includes(name)) continue;
+          if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(name) || RESERVED_MCP_NAMES.includes(name)) continue;
           servers[name] = { format, value };
         }
       }

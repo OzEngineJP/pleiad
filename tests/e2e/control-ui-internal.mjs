@@ -1,4 +1,4 @@
-// 実際の Codex 会話から、画面の中だけ（ui-internal）から移した操作を ply_control の call_op で呼ぶ。
+// 実際の Codex 会話から、画面の中だけ（ui-internal）から移した操作を pleiad_control の call_op で呼ぶ。
 //   1. context.scan（コンテキストの中身を見る）: 作業場所の AGENTS.md の本文が返りに入る
 //   2. sessions.switchBackend（guarded。バックエンドの切り替え）: 承認待ちで返り、会話に承認カード。許可すると別の会話のエージェントが替わり、結果が会話に届く
 //   3. shell.run（guarded。会話のシェルでコマンドを動かす）: 承認待ち → 許可で、別の会話のシェルで動いて行が残る
@@ -7,8 +7,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export const name = 'control-ui-internal';
-export const title = 'Codex が ply_control の call_op でコンテキストの中身を読み、別の会話のエージェントの切り替えとシェルの実行を承認待ち → 許可で反映する';
-export const serverEnv = { AGENT_HOST_BACKENDS: 'codex,claude' };
+export const title = 'Codex が pleiad_control の call_op でコンテキストの中身を読み、別の会話のエージェントの切り替えとシェルの実行を承認待ち → 許可で反映する';
+export const serverEnv = { PLEIAD_BACKENDS: 'codex,claude' };
 
 export default async function (t, ctx) {
   // 承認カード（settingChange）は受領証が要るので手で答える。それ以外の承認は通す
@@ -30,11 +30,11 @@ export default async function (t, ctx) {
 
     // 1. コンテキストの中身を見る
     const read = await c.runTurn({ sessionId,
-      prompt: 'Pleiad の ply_control の MCP ツールを使って、call_op で op="context.scan", args={"kind":"instruction","scope":"directory"} を一度だけ呼んでください（cwd は省く）。シェルやファイル操作は使わないでください。返ってきた entries のうち name が AGENTS.md の行の content に書かれている code word を 1 行で答えてください。',
+      prompt: 'Pleiad の pleiad_control の MCP ツールを使って、call_op で op="context.scan", args={"kind":"instruction","scope":"directory"} を一度だけ呼んでください（cwd は省く）。シェルやファイル操作は使わないでください。返ってきた entries のうち name が AGENTS.md の行の content に書かれている code word を 1 行で答えてください。',
     }, { ms: 240_000 });
     t.ok('Codex のターンが完了した（context.scan）', read.outcome === 'ok', read.outcome === 'ok' ? '' : JSON.stringify(read.events.filter((e) => e.error || e.type === 'turnResult')).slice(-1500));
-    const scanned = read.events.some((e) => e.type === 'tool.start' && e.input?.server === 'ply_control' && e.input?.tool === 'call_op' && e.input?.arguments?.op === 'context.scan');
-    t.ok('Codex が ply_control の call_op で context.scan を呼んだ', scanned, scanned ? '' : JSON.stringify(read.events.filter((e) => e.type === 'tool.start')).slice(0, 800));
+    const scanned = read.events.some((e) => e.type === 'tool.start' && e.input?.server === 'pleiad_control' && e.input?.tool === 'call_op' && e.input?.arguments?.op === 'context.scan');
+    t.ok('Codex が pleiad_control の call_op で context.scan を呼んだ', scanned, scanned ? '' : JSON.stringify(read.events.filter((e) => e.type === 'tool.start')).slice(0, 800));
     const scanResults = JSON.stringify(read.events.filter((e) => e.type === 'tool.result'));
     t.ok('context.scan の返りに作業場所の AGENTS.md の本文（code word）が入る', scanResults.includes(marker) && scanResults.includes('AGENTS.md'), scanResults.slice(0, 600));
 
@@ -61,13 +61,13 @@ export default async function (t, ctx) {
 
     // 2. バックエンドの切り替え（guarded）
     await approveFlow('sessions.switchBackend',
-      `Pleiad の ply_control の call_op で op="sessions.switchBackend", args={"sessionId":"${target}","backend":"claude","reason":"e2e の確認"} を一度だけ呼び、返りの status を 1 行で書いてターンを終えてください。承認を待ったり、同じ呼び出しを繰り返したりしないでください。シェルやファイル操作は使わないでください。`,
+      `Pleiad の pleiad_control の call_op で op="sessions.switchBackend", args={"sessionId":"${target}","backend":"claude","reason":"e2e の確認"} を一度だけ呼び、返りの status を 1 行で書いてターンを終えてください。承認を待ったり、同じ呼び出しを繰り返したりしないでください。シェルやファイル操作は使わないでください。`,
       async () => (await backendOf(target)) === 'claude');
 
     // 3. 会話のシェルでコマンドを動かす（guarded）
     const shellRow = async () => (await c.cmd('loadSession', { sessionId: target })).messages.find((m) => m.kind === 'shell' && String(m.command).includes(echo));
     await approveFlow('shell.run',
-      `Pleiad の ply_control の call_op で op="shell.run", args={"sessionId":"${target}","command":"echo ${echo}","reason":"e2e の確認"} を一度だけ呼び、返りの status を 1 行で書いてターンを終えてください。承認を待ったり、同じ呼び出しを繰り返したりしないでください。シェルやファイル操作は使わないでください。`,
+      `Pleiad の pleiad_control の call_op で op="shell.run", args={"sessionId":"${target}","command":"echo ${echo}","reason":"e2e の確認"} を一度だけ呼び、返りの status を 1 行で書いてターンを終えてください。承認を待ったり、同じ呼び出しを繰り返したりしないでください。シェルやファイル操作は使わないでください。`,
       async () => Boolean(await shellRow()));
     const row = await shellRow();
     t.ok('シェルの行は対象の会話に残り、出力と終了コード 0 を持つ', row?.exitCode === 0 && String(row.stdout).includes(echo), JSON.stringify(row));

@@ -29,7 +29,7 @@ const PLUS_ACCOUNT = { ...BASE_ACCOUNT, status: 'plus', plan: { name: 'Pleiad Pl
 async function startPlusServer(dataDir, capture, env = {}) {
   fs.writeFileSync(path.join(dataDir, 'onboarding.json'), JSON.stringify({ seen: true, setupComplete: true }));
   const host = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture, AGENT_HOST_OS_OPEN: 'dry',
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture, PLEIAD_OS_OPEN: 'dry',
       HOME: dataDir, USERPROFILE: dataDir, CLAUDE_CONFIG_DIR: path.join(dataDir, '.claude'), CODEX_HOME: path.join(dataDir, '.codex'), ...env } });
   try {
     const client = await openWs(host);
@@ -288,11 +288,11 @@ try {
   await shots(page, 'host-confirm');
   await ctx.close();
 
-  // ---- 11. available === false → メニューの項目ごと出さない（AGENT_HOST_PLUS=0 の別のサーバーで確かめる） ----
+  // ---- 11. available === false → メニューの項目ごと出さない（PLEIAD_PLUS=0 の別のサーバーで確かめる） ----
   {
     const dataDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-plus-off-'));
     const capture2 = path.join(dataDir2, 'external.log');
-    const server2 = await startPlusServer(dataDir2, capture2, { AGENT_HOST_PLUS: '0' });
+    const server2 = await startPlusServer(dataDir2, capture2, { PLEIAD_PLUS: '0' });
     try {
       const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 1000 }, locale: 'ja-JP' });
       const page2 = await ctx2.newPage();

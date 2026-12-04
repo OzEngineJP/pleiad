@@ -31,7 +31,7 @@ const MAX_MODEL = 200;
 const MAX_MODELS = 5000;
 const MAX_DISPLAY = 120;
 const MAX_BODY = 8 * 1024 * 1024;
-export const CHECK_TIMEOUT_MS = Number(process.env.AGENT_HOST_COMPAT_CHECK_MS ?? 20_000);
+export const CHECK_TIMEOUT_MS = Number(process.env.PLEIAD_COMPAT_CHECK_MS ?? 20_000);
 const RECEIPT_MS = 15 * 60_000;
 /** 鍵の無い接続先にも Authorization を入れる値。入れないとログイン中の claude.ai の OAuth が送られうる（research §1.1） */
 export const NO_KEY = 'no-key';
@@ -580,7 +580,7 @@ export function createCompatEndpoints({ dataDir, secrets, apiKeys = null, fetchI
       return out;
     },
     /**
-     * ply_delegate の endpoint（接続先の id か名前）に当たる接続先。id が当たればそれ 1 つ、
+     * pleiad_delegate の endpoint（接続先の id か名前）に当たる接続先。id が当たればそれ 1 つ、
      * 無ければ名前が同じもの（大文字小文字を区別しない）を全部返す。キーの値は持たない
      */
     async lookup(ref) {
@@ -756,7 +756,7 @@ export function createCompatEndpoints({ dataDir, secrets, apiKeys = null, fetchI
 // ---- 引き継ぎの規則 ------------------------------------------------------------
 
 /**
- * 委譲（ply_delegate）した子の接続先（決定 3）。同じエージェントへの委譲なら親の会話の接続先を継ぎ、
+ * 委譲（pleiad_delegate）した子の接続先（決定 3）。同じエージェントへの委譲なら親の会話の接続先を継ぎ、
  * 違うエージェントへは公式（''）に戻す（Anthropic 互換と Responses 互換は形式が合わない）
  */
 export function delegatedEndpoint(parentBackendId, childBackendId, parentEndpoint) {

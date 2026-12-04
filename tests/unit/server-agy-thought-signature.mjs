@@ -53,8 +53,8 @@ export default async function (t) {
 
   const server = await startServer({
     env: {
-      AGENT_HOST_BACKENDS: "antigravity",
-      AGENT_HOST_AGY_BIN: `node "${fake}"`,
+      PLEIAD_BACKENDS: "antigravity",
+      PLEIAD_AGY_BIN: `node "${fake}"`,
       FAKE_AGY_ARGS_FILE: argsFile,
       FAKE_AGY_PROMPT_LOG: promptLog,
       FAKE_AGY_SIGNATURE_DIR: signatureDir,

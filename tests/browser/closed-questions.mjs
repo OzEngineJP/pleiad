@@ -31,7 +31,7 @@ const shotDir = process.env.SHOT_DIR;
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
 let server, client, otherDevice, browser;
 try {
-  server = await startServer({ dataDir: path.join(scratch, 'data'), timeoutMs: 30_000, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(scratch, 'data'), timeoutMs: 30_000, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   client = await open({ port: server.port, token: server.token });
   await client.cmd('authLogin', { backend: 'fake' });   // 未ログインの案内が画面を覆わないように
   await client.cmd('completeSetup', { backend: 'fake' });

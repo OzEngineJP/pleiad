@@ -44,31 +44,31 @@ import { readAgyRuns, rotateAgyRuns } from '../hooks-unify.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 
 /** `agy acp` の起動と握手を待つ上限（ms） */
-const START_TIMEOUT_MS = Number(process.env.AGENT_HOST_AGY_START_MS ?? 120_000);
+const START_TIMEOUT_MS = Number(process.env.PLEIAD_AGY_START_MS ?? 120_000);
 
 /** 中断（session/cancel）に agy が応じるのを待つ上限。過ぎたらその agy を落とす（会話は残るので次のターンで起こし直す） */
-const CANCEL_GRACE_MS = Number(process.env.AGENT_HOST_AGY_CANCEL_MS ?? 5_000);
+const CANCEL_GRACE_MS = Number(process.env.PLEIAD_AGY_CANCEL_MS ?? 5_000);
 
 /** 保持役の子の id の頭。保持役は Claude・fake の子とも共有するので、agy の子だけを見分ける */
 const ACP_CHILD_PREFIX = 'acp-agy-';
 
 /** ターンの途中で本文を控えに書き足す間隔。ツールの完了はすぐ書く */
-const TEXT_SAVE_MS = Number(process.env.AGENT_HOST_AGY_SAVE_MS ?? 2_000);
+const TEXT_SAVE_MS = Number(process.env.PLEIAD_AGY_SAVE_MS ?? 2_000);
 
 /**
  * run_command が ACTIVE のままこれだけたったら、裏のコマンドとして一覧（background）に出す。agy は WaitMsBeforeAsync（20 秒）を過ぎた
  * コマンドを裏へ回し、AI は wait で待ち続ける（終わるまで DONE が来ない）。止める口は stopBackground（antigravity-background.mjs）
  */
-const BACKGROUND_AFTER_MS = Number(process.env.AGENT_HOST_AGY_BACKGROUND_MS ?? 30_000);
+const BACKGROUND_AFTER_MS = Number(process.env.PLEIAD_AGY_BACKGROUND_MS ?? 30_000);
 
 /** 裏のコマンドを落とした後、agy の DONE を待つ上限 */
-const STOP_WAIT_MS = Number(process.env.AGENT_HOST_AGY_STOP_WAIT_MS ?? 15_000);
+const STOP_WAIT_MS = Number(process.env.PLEIAD_AGY_STOP_WAIT_MS ?? 15_000);
 
 /** setTimeout が受ける最大の遅れ（2^31−1 ms。約 24.8 日）。これを超える値と Infinity を、Node は 1 ms にする */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
- * AGENT_HOST_AGY_IDLE_MS の値を、タイマーに渡す ms にする。止めないときは null（`0` 以下・数でない・setTimeout の上限を超える・Infinity）。
+ * PLEIAD_AGY_IDLE_MS の値を、タイマーに渡す ms にする。止めないときは null（`0` 以下・数でない・setTimeout の上限を超える・Infinity）。
  * 上限を超えた値をそのまま渡すと 1 ms になり、ターンのたびに止まって起こし直しになる。大きい値を入れた人の意図（止めない）に合わせる
  */
 export function idleDelay(value) {
@@ -84,7 +84,7 @@ export function idleDelay(value) {
  * 10 分（Pleiad のコンテキストの接続の WARM_IDLE_MS）だと、少し間を空けて続ける会話のたびに起こし直しになり、起動を待たせる。
  * 30 分なら、書き戻しの間隔（1 時間）より短く、普通の会話の間では起こし直さない
  */
-const IDLE_MS = idleDelay(process.env.AGENT_HOST_AGY_IDLE_MS ?? 30 * 60_000);
+const IDLE_MS = idleDelay(process.env.PLEIAD_AGY_IDLE_MS ?? 30 * 60_000);
 
 /**
  * 承認モード。ACP の mode（session/set_config_option の configId: 'mode'）に対応する。`acp` が agy 側の id。
@@ -310,10 +310,10 @@ async function sweepIdleOnce(client, { ids = new Set() } = {}) {
  * 居る保持役にだけつなぐ（起こさない）。保持役が居ない・つなげないときは何もせず、次の保持役の使用に任せる
  */
 export async function sweepIdleAtStart({ dataDir, log = console.error } = {}) {
-  const root = bootEnv("AGENT_HOST_RUNTIME_ROOT");
+  const root = bootEnv("PLEIAD_RUNTIME_ROOT");
   if (sweptIdle || !dataDir || !root) return [];
   let client;
-  try { client = await holderLink({ dataDir, root, key: bootEnv("AGENT_HOST_RUNTIME_KEY") ?? "", launch: false }); }
+  try { client = await holderLink({ dataDir, root, key: bootEnv("PLEIAD_RUNTIME_KEY") ?? "", launch: false }); }
   catch (error) {
     // i18n-ignore: サーバーのログ（log は console.error）
     if (error?.code !== "HOLDER_NONE") log("  保持役につなげないので、前のサーバーが残した agy は次の使用で片付ける:", String(error?.code ?? error?.message ?? error));
@@ -387,18 +387,18 @@ function profileState(key = "default") {
   return profileStates.get(id);
 }
 /**
- * 覚えた一覧を古いとみなすまでの ms（`AGENT_HOST_AGY_MODELS_TTL_MS`。既定 5 分）。
+ * 覚えた一覧を古いとみなすまでの ms（`PLEIAD_AGY_MODELS_TTL_MS`。既定 5 分）。
  * agy の既定（/model の選択）は Pleiad の外で変わり得るので、過ぎた一覧は読み取りをきっかけに裏で引き直す（issue #161）。
  * 読み取りごとに評価する（試験が途中で変えられるように）
  */
-const modelsTtlMs = () => Number(process.env.AGENT_HOST_AGY_MODELS_TTL_MS ?? 5 * 60_000);
+const modelsTtlMs = () => Number(process.env.PLEIAD_AGY_MODELS_TTL_MS ?? 5 * 60_000);
 /**
- * 送信の関所が一覧の取得を試す間の、直前の失敗から試行を控える ms（`AGENT_HOST_AGY_MODELS_GATE_RETRY_MS`。既定 30 秒）。
+ * 送信の関所が一覧の取得を試す間の、直前の失敗から試行を控える ms（`PLEIAD_AGY_MODELS_GATE_RETRY_MS`。既定 30 秒）。
  * 裏の取得（usage の温め・TTL の引き直し）が一時的な理由で 1 回落ちただけで、人の送信や bot の送信が
  * TTL いっぱい「一覧を確認して」で断られるのを防ぐため、裏の間隔（TTL）より短い間隔にする。
  * 読み取りごとに評価する（試験が途中で縮められるように）
  */
-const modelsGateRetryMs = () => Number(process.env.AGENT_HOST_AGY_MODELS_GATE_RETRY_MS ?? 30_000);
+const modelsGateRetryMs = () => Number(process.env.PLEIAD_AGY_MODELS_GATE_RETRY_MS ?? 30_000);
 
 /**
  * 最後に分かったログインの見通し（'unknown'|'in'|'out'。プロセス内だけ）。
@@ -431,7 +431,7 @@ const DENIED_RE = /permission check failed|denied permission/i;
 const REVIEW_MODES = new Set(["request-review"]);
 
 /** 中継に渡したトークン（mcpServers の env。antigravity-context.mjs の prepareAgent）。1 本でも口へ来れば、agy は Pleiad の MCP を起こしている */
-const RELAY_AUTH_KEYS = ["PLY_CONTEXT_AUTHORIZATION", "PLY_AGENTS_AUTHORIZATION", "PLY_COMPUTER_AUTHORIZATION", "PLY_BROWSER_AUTHORIZATION", "PLY_CONTROL_AUTHORIZATION"];
+const RELAY_AUTH_KEYS = ["PLEIAD_RELAY_CONTEXT_AUTHORIZATION", "PLEIAD_RELAY_AGENTS_AUTHORIZATION", "PLEIAD_RELAY_COMPUTER_AUTHORIZATION", "PLEIAD_RELAY_BROWSER_AUTHORIZATION", "PLEIAD_RELAY_CONTROL_AUTHORIZATION"];
 const relayTokens = (env) => RELAY_AUTH_KEYS.map((k) => env?.[k]).filter((v) => typeof v === "string" && /^Bearer [a-f0-9]{64}$/.test(v));
 
 /**
@@ -503,11 +503,11 @@ function acpTool(update, input) {
   const raw = String(update.name || update.title || update.kind || 'tool').replace(/^Run /, '');
   const wrapped = raw === 'call_mcp_tool';
   // agy 1.5.21 以降は call_mcp_tool で包まず mcp_<サーバー名>_<ツール名> の直接のツールで呼ぶ（引数も包まない）
-  const direct = wrapped ? null : /^mcp_.+?_(ply_computer_.+)$/.exec(raw)?.[1];
+  const direct = wrapped ? null : /^mcp_.+?_((?:pleiad|ply)_computer_.+)$/.exec(raw)?.[1]; // legacy-name-ok
   const computer = wrapped ? agyComputerName(input) : direct ? agyComputerName({ ToolName: direct }) : null;
   const mcpName = wrapped ? input?.ToolName : raw;
-  const delegate = typeof mcpName === 'string' && /^(?:mcp_.+_)?ply_delegate$/.test(mcpName);
-  return { name: computer ?? (delegate ? 'ply_delegate' : raw), computer,
+  const delegate = typeof mcpName === 'string' && /^(?:mcp_.+_)?(?:pleiad|ply)_delegate$/.test(mcpName); // legacy-name-ok
+  return { name: computer ?? (delegate ? 'pleiad_delegate' : raw), computer,
     input: computer ? computerToolInput(computer, (wrapped ? input?.Arguments : input) ?? {}) : wrapped && delegate ? input?.Arguments ?? {} : input ?? {} };
 }
 
@@ -516,13 +516,13 @@ function acpTool(update, input) {
 const digest = (value) => (value == null ? null : crypto.createHash("sha256").update(String(value)).digest("hex").slice(0, 32));
 
 /**
- * 起動時にしか渡せないもの（Pleiad のコンテキスト・ブラウザー・Hooks・ply_computer・ply_control・bot の人格）の印。起動時と違う渡し方になる次のターンは agy を起こし直す。
+ * 起動時にしか渡せないもの（Pleiad のコンテキスト・ブラウザー・Hooks・pleiad_computer・pleiad_control・bot の人格）の印。起動時と違う渡し方になる次のターンは agy を起こし直す。
  * トークンを含むものは頭の文字列ではなくダイジェストで持つ: 保持役に載せた agy の札（server の takeCard）にそのまま置いても秘密が出ず、付け直した先が同じ印で比べられる
  */
 function keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey, agentsKey = null, browserKey, controlKey, botKey, secretsKey = null, useAgent = false, profileKey = "default", yolo = false }) {
   return { context: digest(contextKey), shape: contextShape ?? null, browser: browserEnv?.AGENT_BROWSER_CONFIG ?? null, hooks: hooksShape ?? null,
     computer: digest(computerKey), agents: digest(agentsKey), browserTool: digest(browserKey), control: digest(controlKey), bot: botKey ?? null,
-    // custom: Skills・MCP を止める会話（agent 定義 ply-context）で動いているか。ターンが注入で読み替える口の判定にも使う（agent.md の本文は再開で持ち越されるため印に入れない）
+    // custom: Skills・MCP を止める会話（agent 定義 pleiad-context）で動いているか。ターンが注入で読み替える口の判定にも使う（agent.md の本文は再開で持ち越されるため印に入れない）
     custom: useAgent ? 1 : 0,
     // 起動の旗（--dangerously-skip-permissions）。yolo とそれ以外の行き来は起こし直し（それ以外の承認モードの行き来は session の mode で替える）
     yolo: yolo ? 1 : 0,
@@ -809,7 +809,7 @@ export const backend = {
       controlRuntime?.instructions && agentT(agentLocale, 'antigravity.controlDelivery'), secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n');
     const useAgent = Boolean(contextRuntime || browserInstructions || agentRuntime || computerRuntime || controlRuntime || secretsRuntime?.instructions || botInstructions);
     const owners = antigravityAgentOwners(contextRuntime);
-    // Skills・MCP を止める会話だけ agent 定義（--agent ply-context）で動かす。それ以外は systemPrompt で渡す。
+    // Skills・MCP を止める会話だけ agent 定義（--agent pleiad-context）で動かす。それ以外は systemPrompt で渡す。
     // Pleiad の中継はどちらも session/new・resume・load の mcpServers で渡す（応答の前に preload される。issue #256）
     const restricted = useAgent && agyRestricted(owners);
     const keys = keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey, agentsKey, browserKey, controlKey, botKey, secretsKey, useAgent: restricted, profileKey: profile.key, yolo });
@@ -871,7 +871,7 @@ export const backend = {
     if (control && (agentRuntime || adopt)) control.recordDelegate = (input, result) => {
       if (!prompting || closed || !result?.taskId) return;
       const id = `${conversationId}:delegate:${result.taskId}`;
-      const name = 'ply_delegate';
+      const name = 'pleiad_delegate';
       out({ type: 'tool.start', id, name, input });
       finishTool(id, { status: 'completed', rawOutput: JSON.stringify(result) }, { name, input });
     };
@@ -924,7 +924,7 @@ export const backend = {
             }
             const done = update.status === 'completed' || update.status === 'failed';
             // The host reply identifies the exact task even when ACP omits its output.
-            if (prev.name === 'ply_delegate' && control?.recordDelegate && update.status !== 'failed') return;
+            if (prev.name === 'pleiad_delegate' && control?.recordDelegate && update.status !== 'failed') return;
             if (!prev.visible && !params2 && !done && ['call_mcp_tool', 'invoke_subagent'].includes(prev.name)) return;
             if (!prev.visible) {
               const { name, input } = prev;
@@ -1032,13 +1032,13 @@ export const backend = {
             if (!(await hasAgyToken(account, store.dataDir).catch(() => false))) throw undelivered(Object.assign(new Error(t('accounts.backend.notLoggedIn', { agent: 'Antigravity' })), { code: 'AGY_NOT_LOGGED_IN' }));
             prepareAgyLogs(profile);
           }
-          const plan = await heldAcpPlan({ dataDir: store.dataDir, argv: cliCommand('antigravity'), envName: 'AGENT_HOST_AGY_HOLDER' });
+          const plan = await heldAcpPlan({ dataDir: store.dataDir, argv: cliCommand('antigravity'), envName: 'PLEIAD_AGY_HOLDER' });
           if (plan) await sweepIdleOnce(plan.client);
           const botDirs = botFolders?.additionalDirectories ?? [];
           const agent = useAgent || hooksRuntime ? await prepareAgent({ owners,
             prompt: agentPrompt, cwd, url: contextRuntime?.url, authorization: contextKey, locale: contextRuntime?.locale ?? locale,
             context: useAgent, restricted, hooks: hooksRuntime, computer: computerRuntime ? { url: computerRuntime.url, authorization: computerRuntime.headers?.Authorization } : null,
-            // ply_delegate は説明を短くした口で渡す（長いと agy がツールの宣言から落とす。core/agent-bridge.mjs の briefUrl）
+            // pleiad_delegate は説明を短くした口で渡す（長いと agy がツールの宣言から落とす。core/agent-bridge.mjs の briefUrl）
             agents: agentRuntime ? { url: briefUrl(agentRuntime.url), authorization: agentRuntime.headers?.Authorization } : null,
             browser: browserRuntime ? { url: browserRuntime.url, authorization: browserRuntime.headers?.Authorization } : null,
             control: controlRuntime ? { url: controlRuntime.url, authorization: controlRuntime.headers?.Authorization, env: controlRuntime.env } : null, held: Boolean(plan) }) : null;
@@ -1126,8 +1126,8 @@ export const backend = {
               ...(scanError ? { error: scanError } : {}), ...(scanDiagnostics ? { diagnostics: scanDiagnostics } : {}), ...(scanLimited ? { limited: true } : {}) }
           : null;
         const injectedText = injected.map((e) => agentT(locale, 'context.instructionsFrom', { path: e.path, scope: e.appliesTo ?? agentT(locale, 'context.allDirectories'), content: e.content })).join('\n\n') || null;
-        // ply_agents の説明と Pleiad の指示は発言の本文の前に毎ターン足す。控えに残すのは人が書いた分だけ（sent）。
-        // ツールの説明を短くした ply_delegate の使い方（kind の一覧・引数の決まり）もここで渡す
+        // pleiad_agents の説明と Pleiad の指示は発言の本文の前に毎ターン足す。控えに残すのは人が書いた分だけ（sent）。
+        // ツールの説明を短くした pleiad_delegate の使い方（kind の一覧・引数の決まり）もここで渡す
         const promptText = [injectedText, agentRuntime?.instructions ?? addedInstructions,
           agentRuntime && agentT(agentLocale, 'antigravity.delegationDelivery'),
           agentRuntime?.delegateGuide && agentT(agentLocale, 'antigravity.delegateGuide', { guide: agentRuntime.delegateGuide }), visualizeInstructions, sent].filter(Boolean).join('\n\n');
@@ -1737,7 +1737,7 @@ async function rememberModels(catalog, list) {
   await persistModelsCache(catalog, list);
 }
 
-// ---- 一覧の写し（AGENT_HOST_DATA/antigravity/models.json） ---------------------------
+// ---- 一覧の写し（PLEIAD_DATA/antigravity/models.json） ---------------------------
 // 明示の probe・ログインで `agy models` が取れたときだけ書く補助の控え。再起動のあと `agy models` を
 // 起こさずに models()（id・段の efforts）を戻し、保存済みの明示モデルとエフォートを失わないため。
 // **ログインの証拠には使わない**（写しがあるのは「昔取れた」だけ。catalog.authGuess は動かさない）。
