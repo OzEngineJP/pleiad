@@ -10,7 +10,7 @@
 //   { tool, input?, result?, ask?, ms?, gate? }   ツールを呼ぶ。ask は承認（can_use_tool）を待つ。ms・gate（AGENT_HOST_FAKE_GATE_DIR のファイル）はツールの実行の長さ
 //   { slow: true }              中断（interrupt）が来るまで何もせず待つ。{ fail: true } はこのターンの result を失敗（error_during_execution）にする
 //   { mcp: { server, tool, arguments } }          SDK の MCP（in-process の host など）のツールを mcp_message で呼ぶ
-//   { http: { server, tool, arguments } }         --mcp-config の HTTP の MCP（ply_context など）のツールを呼ぶ。tool は説明の頭（"[fixture / count]" など）で探す
+//   { http: { server, tool, arguments } }         --mcp-config の HTTP の MCP（ply_context など）のツールを呼ぶ。tool はツールの名前（call_op など）か、説明の頭（"[fixture / count]" など）で探す
 //   { compact: true, gate? }    圧縮: PreCompact のコールバック（gate までは答えを待つ形にする）→ compact_boundary → PostCompact
 //   { bg: { gate, description?, command?, everyMs?, prefill? } }  裏のコマンドを始める（gate が開くと終わり、main が再開して一言答える）。
 //                               command は Bash の tool_use の入力。出力は prefill 行から everyMs ごとに 1 行増え、get_task_output で読める。stop_task で止まる
@@ -165,7 +165,7 @@ async function say(text, stop = 'end_turn') {
 async function runTool(step) {
   const id = `toolu_${uuid().slice(0, 12)}`;
   let listError = '';
-  const remote = step.http ? (await httpMcp(step.http.server, 'tools/list', {}).catch(error => { listError = error.message; return { tools: [] }; })).tools.find(x => String(x.description ?? '').startsWith(step.http.tool)) : null;
+  const remote = step.http ? (await httpMcp(step.http.server, 'tools/list', {}).catch(error => { listError = error.message; return { tools: [] }; })).tools.find(x => x.name === step.http.tool || String(x.description ?? '').startsWith(step.http.tool)) : null;
   const name = step.mcp ? `mcp__${step.mcp.server}__${step.mcp.tool}` : step.http ? `mcp__${step.http.server}__${remote?.name ?? 'missing'}` : step.tool;
   const input = step.mcp ? step.mcp.arguments ?? {} : step.http ? step.http.arguments ?? {} : step.input ?? {};
   streamEvent({ type: 'message_start', message: { id: `msg_${uuid().slice(0, 8)}`, role: 'assistant', model: MODEL } });

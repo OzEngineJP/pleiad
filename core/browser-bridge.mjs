@@ -20,12 +20,23 @@ export const browserTools = locale => [{
       message: { type: 'string', description: agentT(locale, 'browserBridge.handToUser.messageDescription') },
     },
     required: ['reason', 'message'],
+    additionalProperties: false,
   },
 }, {
   name: 'close_browser_window',
   description: `${agentT(locale, 'browserBridge.closeWindow.description')} ${agentT(locale, 'browserBridge.closeWindowTask.description')}`,
   inputSchema: { type: 'object', properties: { task: { type: 'string', description: agentT(locale, 'browserBridge.closeWindowTask.argument') } }, additionalProperties: false },
 }];
+
+/** hand_to_user の引数の誤り（直す引数の名前の一覧。空なら正しい）。reason は決まった値、message は空でない文字列、知らない引数は不可 */
+export function handToUserProblems(args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return ['reason', 'message'];
+  const problems = [];
+  if (!HANDOFF_REASONS.includes(args.reason)) problems.push('reason');
+  if (typeof args.message !== 'string' || !args.message.trim()) problems.push('message');
+  for (const key of Object.keys(args)) if (key !== 'reason' && key !== 'message') problems.push(`${key} (unknown)`);
+  return problems;
+}
 
 /**
  * 登録したログイン情報をサイトの入力欄に入れる（「サイトで入力する」）。値はエージェントに返さない。
@@ -48,6 +59,7 @@ export const fillSecretTool = locale => ({
 
 /** Chrome のプロフィールのツール（第 10 段）。プロフィールの本体があるホストだけに載せる（createBrowserBridge の useProfiles） */
 export const PROFILE_TOOLS = ['list_browser_profiles', 'use_browser_profile'];
+const PROFILE_BROWSERS = ['chrome', 'edge'];
 export const profileTools = locale => [{
   name: 'list_browser_profiles',
   description: agentT(locale, 'browserBridge.listProfiles.description'),
@@ -59,9 +71,10 @@ export const profileTools = locale => [{
     type: 'object',
     properties: {
       profile: { type: 'string', description: agentT(locale, 'browserBridge.useProfile.profileDescription') },
-      browser: { type: 'string', enum: ['chrome', 'edge'], description: agentT(locale, 'browserBridge.useProfile.browserDescription') },
+      browser: { type: 'string', enum: PROFILE_BROWSERS, description: agentT(locale, 'browserBridge.useProfile.browserDescription') },
     },
     required: ['profile'],
+    additionalProperties: false,
   },
 }];
 
@@ -110,7 +123,7 @@ export function createBrowserBridge({ handoffs = null, closeWindow = null, fillS
     const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
     try {
       if (params.name === 'list_browser_profiles') return { isError: false, content: [{ type: 'text', text: JSON.stringify(await profiles.list(owner.sessionId, locale)) }] };
-      if (typeof args.profile !== 'string' || !args.profile) return fail(agentT(locale, 'browserBridge.invalidTool'));
+      if (typeof args.profile !== 'string' || !args.profile || (args.browser !== undefined && !PROFILE_BROWSERS.includes(args.browser)) || Object.keys(args).some(key => key !== 'profile' && key !== 'browser')) return fail(agentT(locale, 'browserBridge.invalidTool'));
       const done = await profiles.use(owner.sessionId, { profile: args.profile, ...(typeof args.browser === 'string' ? { browser: args.browser } : {}) }, locale);
       return { isError: false, content: [{ type: 'text', text: agentT(locale, done.changed ? 'browserBridge.useProfile.done' : 'browserBridge.useProfile.same', { name: done.name, dir: done.dir }) }] };
     } catch (error) { return fail(String(error?.message ?? error)); }
@@ -167,6 +180,9 @@ export function createBrowserBridge({ handoffs = null, closeWindow = null, fillS
         return fail(String(error?.message ?? error));
       }
     }
+    // 入口の検査: 依頼の文が message に入っていない呼び出しは、カードを出さずに直させる（ask は決まった値でない reason を黙って other にし、空の message は文なしのカードにする）
+    const problems = handToUserProblems(params.arguments);
+    if (problems.length) return fail(agentT(locale, 'browserBridge.handToUser.invalidArgs', { problems: problems.join(', ') }));
     handoffs.ask(owner.sessionId, { reason: args.reason, message: args.message });
     const answer = await handoffs.wait(owner.sessionId, { sliceMs: owner.waitSliceMs ?? BROWSER_WAIT_SLICE_MS, signal: owner.signal });
     const { isError, text } = handToUserResult(locale, answer);

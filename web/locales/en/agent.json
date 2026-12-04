@@ -69,7 +69,8 @@
       "skipped": "The user chose to continue without Chrome. Do not use agent-browser; proceed another way. For anything that needs Chrome, explain what you cannot do and discuss the next step.",
       "aborted": "Stopped waiting (the conversation was stopped).",
       "none": "No request is waiting. Call hand_to_user again.",
-      "noTurn": "This call is not tied to any conversation turn."
+      "noTurn": "This call is not tied to any conversation turn.",
+      "invalidArgs": "The arguments to hand_to_user are invalid ({{problems}}). reason must be one of login, captcha, two_factor, payment, other; message is required and must be a non-empty string telling the user what to do (e.g. log in to example.com). Put the request text in message, not in reason, fix the arguments and call again. Nothing has been shown to the user yet."
     }
   },
   "browser": { "instructions": "This conversation has its own dedicated window in the PC's Chrome (the user does not see it directly; they watch its video in Pleiad). Use agent-browser from the shell; its connection is configured, so omit --cdp and never launch Chrome yourself. Examples: agent-browser open <url>; agent-browser snapshot -i; agent-browser click @e1; agent-browser fill @e2 \"text\"; agent-browser screenshot. Do not pipe agent-browser output (`| tail`, `$(...)`); write it to a file and read the file instead (on Windows the daemon agent-browser starts can hold the output open, and the command never returns). On a login page, if Pleiad has a login saved for the site (see the secrets and variables list), select the field with agent-browser click and enter it with ply_browser fill_secret. Right before a login with nothing saved, CAPTCHA, two-factor authentication, payment or entering personal information, do not type it yourself: call ply_browser hand_to_user to hand over to the user, and start over from a snapshot once control returns. Also call hand_to_user to wait when agent-browser fails with \"waiting for Chrome permission\" or \"the user is operating\", and, if it returns \"still waiting\", call it again to keep waiting (or proceed without Chrome if you can). To download a file, press the link or button with agent-browser click (agent-browser download and wait --download are not available in this Chrome). Files are saved to the usual download folder of the person's Chrome; check the state and saved path with list_downloads in ply_browser (the person may stop a download midway). You may call close_browser_window when finished, but keep the window open when the user may continue or needs the current login session.", "readonlyInstructions": "Do not operate the Chrome window in read-only mode. agent-browser needs to write daemon files even to read a page. Explain this limitation if browser operation is requested." },
@@ -706,6 +707,15 @@
     "required": "required"
   },
   "ops": {
+    "featureNames": {
+      "workspace": "Pages", "channels": "Channels", "routines": "Routines", "memory": "Memory", "todos": "ToDo",
+      "sessions": "Chats", "bots": "Bots", "brain": "Activity notes", "agents": "Agents", "accounts": "Accounts",
+      "settings": "Settings", "app": "App", "statuses": "Statuses", "delegation": "Delegation", "worktrees": "Worktrees", "git": "Git",
+      "files": "Files", "attachments": "Attachments", "drafts": "Drafts", "todoLists": "ToDo lists", "todoBoards": "ToDo boards",
+      "browser": "Browser", "computer": "Computer use", "shell": "Shell", "context": "Plugins", "mcp": "MCP", "hooks": "Hooks",
+      "endpoints": "Connections", "compatEndpoints": "Compatible connections", "apiKeys": "API keys", "secrets": "Secrets and variables",
+      "notifications": "Inbox", "notify": "Notifications", "remote": "Remote", "plus": "Pleiad Plus", "voice": "Calls", "probe": "Probe"
+    },
     "todoLists": {
       "catalog": {"summary": "List standalone to-do lists"},
       "create": {"summary": "Create a standalone to-do list", "name": "Name of the new to-do list (1–80 characters)."},

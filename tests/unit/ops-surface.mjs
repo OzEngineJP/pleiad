@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registry } from '../../core/ops/index.mjs';
+import { operationPrefixes, featureMap } from '../../core/ops/feature-map.mjs';
 import { inputJsonSchema } from '../../core/ops/registry.mjs';
 import { decide, RISKS } from '../../core/ops/policy.mjs';
 import { LOCALES, readResources, agentT } from '../../core/i18n.mjs';
@@ -61,6 +62,28 @@ export function snapshotOf() {
 
 export default async function (t) {
   const dicts = readResources();
+  for (const prefix of operationPrefixes(registry.ops)) {
+    t.ok(`機能の地図: ${prefix} に全言語の呼び名がある`, LOCALES.every(lng => Boolean(dicts[lng].agent.ops.featureNames[prefix])));
+  }
+  const available = registry.list({ by: 'agent', via: 'mcp' });
+  for (const lng of LOCALES) {
+    const map = featureMap(available, lng);
+    const instructions = controlInstructions(lng);
+    const texts = controlTexts(lng);
+    t.ok(`機能の地図は見える接頭辞を重複なく載せる（${lng}）`,
+      operationPrefixes(available).every(prefix => map.split(',').filter(entry => entry.endsWith(`=${prefix}`)).length === 1)
+      && !map.includes('=accounts') && !map.includes('\n'));
+    t.ok(`指示だけに地図を 1 行足す（${lng}）`,
+      instructions === `${agentT(lng, 'ops.control.instructions')}\n${map}`
+      && texts.listOps === agentT(lng, 'ops.control.listOps'));
+    const restricted = [{ id: 'workspace.readPage' }, { id: 'workspace.search' }];
+    const want = lng === 'ja' ? 'ページ=workspace' : 'Pages=workspace';
+    t.ok(`制限された一覧は使える機能だけ載せる（${lng}）`,
+      featureMap(restricted, lng) === want && controlTexts(lng, restricted).instructions.endsWith(`\n${want}`)
+      && controlInstructions(lng, restricted).endsWith(`\n${want}`));
+    t.ok(`操作のない一覧は地図を足さない（${lng}）`,
+      featureMap([], lng) === '' && controlInstructions(lng, []) === agentT(lng, 'ops.control.instructions'));
+  }
 
   // ---- T3 snapshot
   const snap = JSON.stringify(snapshotOf(), null, 2) + '\n';

@@ -69,7 +69,8 @@
       "skipped": "人が Chrome を使わずに続けるよう選びました。agent-browser は使わず、Chrome を使わない方法で進めてください。Chrome が要る部分は、できないことを説明して次の方法を相談してください。",
       "aborted": "待つのをやめました（会話が止められました）。",
       "none": "待っている依頼がありません。もう一度 hand_to_user を呼んでください。",
-      "noTurn": "この呼び出しがどの会話のターンにも結び付きません。"
+      "noTurn": "この呼び出しがどの会話のターンにも結び付きません。",
+      "invalidArgs": "hand_to_user の引数が正しくありません（{{problems}}）。reason は login・captcha・two_factor・payment・other のどれか、message は人への依頼の文（必須・空でない文字列。例: example.com にログインしてください）です。依頼の文は reason ではなく message に入れ、引数を直して呼び直してください。人の画面にはまだ何も出していません。"
     }
   },
   "browser": { "instructions": "この会話には、PC の Chrome の専用のウィンドウがあります（人には見えず、人は Pleiad で映像を見ます）。シェルから agent-browser を使ってください。接続先は設定済みなので --cdp は付けず、Chrome を自分で起動しません。例: agent-browser open <url>、agent-browser snapshot -i、agent-browser click @e1、agent-browser fill @e2 \"文字\"、agent-browser screenshot。agent-browser の出力はパイプ（`| tail`・`$(...)`）に通さず、ファイルへ書き出してから読んでください（Windows では、agent-browser が起こしたデーモンが出力の口を握り、コマンドが戻らなくなることがあります）。ログインの画面では、そのサイトのログイン情報が Pleiad に登録されていれば（秘密情報と変数の一覧）、入力欄を agent-browser click で選んで ply_browser の fill_secret で入れてください。登録が無いログイン・CAPTCHA・2 段階認証・支払い・個人情報の入力の手前では、自分で入力せず ply_browser の hand_to_user を呼んで人に任せ、戻ったら snapshot からやり直してください。agent-browser が「Chrome の許可を待っています」「人が操作中」で失敗したときも hand_to_user を呼んで待ち、「まだ待っています」が返ったら、待つならもう一度呼んでください（Chrome を使わずに進められるなら、そうしてかまいません）。ファイルのダウンロードは、リンクやボタンを agent-browser click で押して始めてください（agent-browser download と wait --download は、この Chrome では使えません）。ファイルは人の Chrome のいつもの保存先に落ち、状態と保存されたパスは ply_browser の list_downloads で確かめられます（人が途中で止めることがあります）。使い終えたら close_browser_window で閉じてよいですが、続きに使う画面やログイン中のウィンドウは開いたままにしてください。", "readonlyInstructions": "読み取り専用モードでは Chrome のウィンドウを操作しないでください。agent-browser はページを読む場合もデーモンのファイルへの書き込みが必要です。ブラウザーの操作を求められたら、この制限を説明してください。" },
@@ -705,6 +706,15 @@
     "required": "必須"
   },
   "ops": {
+    "featureNames": {
+      "workspace": "ページ", "channels": "チャンネル", "routines": "ルーティン", "memory": "記憶", "todos": "ToDo",
+      "sessions": "会話", "bots": "bot", "brain": "活動メモ", "agents": "エージェント", "accounts": "アカウント",
+      "settings": "設定", "app": "アプリ", "statuses": "状態", "delegation": "委譲", "worktrees": "worktree", "git": "Git",
+      "files": "ファイル", "attachments": "添付", "drafts": "下書き", "todoLists": "ToDo リスト", "todoBoards": "ToDo ボード",
+      "browser": "ブラウザー", "computer": "コンピューターの操作", "shell": "シェル", "context": "プラグイン", "mcp": "MCP", "hooks": "Hooks",
+      "endpoints": "接続先", "compatEndpoints": "互換の接続先", "apiKeys": "API キー", "secrets": "秘密情報と変数",
+      "notifications": "受信トレイ", "notify": "通知", "remote": "リモート", "plus": "Pleiad Plus", "voice": "通話", "probe": "検査"
+    },
     "todoLists": {
       "catalog": {"summary": "独立した ToDo リストの一覧を表示"},
       "create": {"summary": "独立した ToDo リストを作成", "name": "新しい ToDo リストの名前（1〜80 文字）"},
@@ -902,22 +912,22 @@
       "sentMessages": { "summary": "入力欄の ↑ で呼び出す、送信済みのメッセージ。指定した会話の分を先に、ほかの会話（bot・委譲の子を除く）の分を後に、それぞれ新しい順に返す。同じ文は新しい 1 つだけ。", "sessionId": "先に並べる会話の ID。", "shell": "true なら ! で送ったコマンドを返す。", "limit": "返す件数（既定 100、最大 200）。" },
       "roots": { "summary": "チャットの流れ:bot の会話・委譲の子・未送信を除いた会話を新しい順に返す。各行に最初のあなたの発言（頭）と発言の数。", "before": "この時刻（ミリ秒）より前に動いた会話から。前のページの nextBefore。", "limit": "返す件数（既定 30、最大 100）。" },
       "search": {
-        "summary": "会話の題・状態・場所・本文を探す。語は空白で AND、\"…\" で完全一致。結果は会話ごとの抜粋つき。",
-        "query": "検索語。空白区切りは AND、\"…\" で囲むと完全一致（大小・全角半角を区別）。空なら絞り込みだけ。",
+        "summary": "会話の題・状態・場所・本文を検索。会話別の抜粋つき。",
+        "query": "空白=AND、\"…\"=完全一致（大小・全半角を区別）。空=絞り込みのみ。",
         "filters": "絞り込み。",
-        "backends": "エージェントの id。省略はすべて。",
-        "cwd": "作業ディレクトリの完全一致。",
-        "status": "状態名。null は状態なし。",
-        "since": "この日時以後に更新（ISO か epoch ms）。",
-        "until": "この日時以前に更新（ISO か epoch ms）。",
-        "speaker": "発言者。any（既定）・user・assistant。",
-        "includeDelegated": "委譲の子の会話も含める。既定は含めない。",
-        "includeToolInputs": "ツールの入力も探す（既定は探さない）。",
-        "sessionIds": "この会話の中だけを探す。",
-        "sort": "relevance（既定）か recent。",
-        "limit": "会話の件数。既定 50・最大 200。",
-        "cursor": "続き。前の結果の nextCursor。",
-        "hitsPerSession": "会話ごとの一致の数（既定 1・最大 10）。"
+        "backends": "エージェント id。省略=全員。",
+        "cwd": "作業パスの完全一致。",
+        "status": "状態名。null=状態なし。",
+        "since": "更新≧日時（ISO/epoch ms）。",
+        "until": "更新≦日時（ISO/epoch ms）。",
+        "speaker": "発言者。既定 any。",
+        "includeDelegated": "委譲の子も含む（既定 false）。",
+        "includeToolInputs": "ツール入力も検索（既定 false）。",
+        "sessionIds": "対象の会話 id。",
+        "sort": "既定 relevance。",
+        "limit": "会話数。既定50・上限200。",
+        "cursor": "前の nextCursor。",
+        "hitsPerSession": "会話別の一致数。既定1・上限10。"
       },
       "list": {
         "summary": "会話の一覧を、新しい順に返す。絞り込みとページ送りができる。本文まで探すときは search_sessions。",
@@ -1564,12 +1574,12 @@
     },
     "control": {
       "instructions": "Pleiad の機能と設定は ply_control から使えます。\nlist_ops で操作と入力形式を調べ、call_op で呼びます。\nPleiad の状態を変える操作はこの会話の承認モードに従います。関所を緩める変更はユーザーに承認カードを出し、待たずに status: pending で返ります（結果は後でこの会話に届きます）。code が NEEDS_UI・NEEDS_APPROVAL・READ_ONLY_MODE で返ったら、やり直さずユーザーに伝えてください。\n秘密の値は会話で聞かず secrets.request で頼みます。\n会話の ToDo は todos.* で読み書きします。",
-      "listOps": "Pleiad で使える操作の一覧。id を渡すと、その操作の説明・入力の JSON Schema・危険度を返す。呼ぶのは call_op。",
-      "listOpsId": "操作の id（例: sessions.list）。省くと全部の id と 1 行の説明。",
+      "listOps": "Pleiad の操作一覧。id 指定で説明・入力 JSON Schema・危険度。実行は call_op。",
+      "listOpsId": "操作 id。省略=全 id と短い説明。例 sessions.list。",
       "listOpsPrefix": "id の先頭で絞る（例: sessions.）。",
-      "callOp": "Pleiad の操作を呼ぶ。入力が合わないと、どの項目がなぜ違うかが code: INVALID で返る。",
+      "callOp": "Pleiad 操作の実行。入力不正は code: INVALID と項目・理由を返す。",
       "callOpOp": "操作の id（list_ops で探す）。",
-      "callOpArgs": "操作の入力。list_ops に id を渡して得た JSON Schema の形。"
+      "callOpArgs": "入力。list_ops {id} の JSON Schema に従う。"
     },
     "mcp": {
       "arg": {
