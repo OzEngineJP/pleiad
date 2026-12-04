@@ -6,11 +6,13 @@
 //   4. legacy のスレッドとページ読みを知らない版は 1 回で読む（base64 は外す。知らない版と分かったら以後はページ読みを試さない）
 //   5. CodexRpc: 保持役の overflow（reason: line）で、大きな答えになりうる依頼だけをすぐ失敗にする。時間切れには RPC_TIMEOUT
 //   6. HeldAppServer: 自分の子の reason: line の overflow だけを CodexRpc に渡す
+//   7. 末尾から読む（readThreadTail）: 当たった返答より後ろだけを、全体を読んだものの後ろと同じ形で返す。当たらない・新しい方から読めない版・
+//      legacy・ページ読みを知らない版は全体（from: null）。一覧に載らない走っているターンは行から作り、ターンの一覧を読み切らない
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { CodexRpc } from '../../core/backends/codex-rpc.mjs';
 import { HeldAppServer, CODEX_CHILD } from '../../core/backends/codex-held.mjs';
-import { readThread, stripImageData, resetHistoryState, HISTORY_TIMEOUT_MS, LINE_OVERFLOW, RPC_TIMEOUT } from '../../core/backends/codex-history.mjs';
+import { readThread, readThreadTail, stripImageData, resetHistoryState, HISTORY_TIMEOUT_MS, LINE_OVERFLOW, RPC_TIMEOUT } from '../../core/backends/codex-history.mjs';
 import { listThreads } from '../../core/backends/codex-list.mjs';
 
 export const name = 'codex-history';
@@ -49,7 +51,8 @@ function fakeRpc(thread, { maxLine = 16 * MiB, paging = true, late = null, fail 
     if (bytes > maxLine) throw Object.assign(new Error('overflow'), { code: LINE_OVERFLOW, bytes });
     return result;
   };
-  const page = (rows, params) => {
+  const page = (all, params) => {
+    const rows = params.sortDirection === 'desc' ? [...all].reverse() : all;
     const start = params.cursor == null ? 0 : Number(params.cursor);
     const end = Math.min(rows.length, start + params.limit);
     return { data: rows.slice(start, end), nextCursor: end < rows.length ? String(end) : null };
@@ -70,7 +73,9 @@ function fakeRpc(thread, { maxLine = 16 * MiB, paging = true, late = null, fail 
           return send(method, params, page(thread.turns.map(({ items: _i, ...turn }) => ({ ...turn, items: [], itemsView: 'notLoaded' })), params));
         case 'thread/items/list': {
           if (!paging) throw unknownVariant(method);
-          const rows = [...thread.turns, ...(late ? [late] : [])].flatMap(turn => turn.items.map(item => ({ turnId: turn.id, item, startedAtMs: turn.startedAt * 1000 })));
+          // 行の時刻は本物と同じくアイテムごと（ターンの開始から 1 件ごとに 1 秒ずつ進める）
+          const rows = [...thread.turns, ...(late ? [late] : [])].filter(turn => !params.turnId || turn.id === params.turnId)
+            .flatMap(turn => turn.items.map((item, i) => ({ turnId: turn.id, item, startedAtMs: (turn.startedAt + i) * 1000 })));
           return send(method, params, page(rows, params));
         }
         default: throw new Error(`知らない method: ${method}`);
@@ -281,5 +286,129 @@ export default async function (t) {
     client.emit('overflow', { id: CODEX_CHILD, reason: 'line', bytes: 3 });
     assert.equal(seen.length, 1, '読みを止めたら渡さない');
     t.ok('HeldAppServer は自分の子の捨てた行（reason: line）の overflow だけを CodexRpc に渡す', true);
+  }
+
+  // ---- 7. 末尾から読む
+  {
+    resetHistoryState();
+    // 各ターン: 発言・思考・返答 a・コマンド・返答 b（返答の途中で切っても、後ろだけで同じ行になる形）
+    const chat = (count, { late = null } = {}) => ({
+      id: 'T', historyMode: 'paginated', preview: 'p', updatedAt: 1000,
+      turns: Array.from({ length: count }, (_, n) => ({
+        id: `tn${n}`, status: 'completed', startedAt: 100 + n, completedAt: 101 + n,
+        items: [
+          { id: `u${n}`, type: 'userMessage', content: [{ type: 'text', text: `q${n}` }] },
+          { id: `r${n}`, type: 'reasoning', summary: [`s${n}`] },
+          { id: `a${n}`, type: 'agentMessage', text: `a ${n}` },
+          { id: `c${n}`, type: 'commandExecution', command: 'ls', status: 'completed', aggregatedOutput: 'x' },
+          { id: `b${n}`, type: 'agentMessage', text: `b ${n}` },
+        ],
+      })),
+      late,
+    });
+    const tailOf = (thread, turnIndex, itemId) => thread.turns.slice(turnIndex).map((turn, i) => i ? turn
+      : { ...turn, items: turn.items.slice(turn.items.findIndex(item => item.id === itemId) + 1) }).filter(turn => turn.items.length);
+    const items = rpc => rpc.calls.filter(c => c.method === 'thread/items/list');
+    const turnsCalls = rpc => rpc.calls.filter(c => c.method === 'thread/turns/list');
+
+    const thread = chat(150);
+    const { late: _l, ...meta } = thread;
+    const rpc = fakeRpc(meta);
+    const got = await readThreadTail(rpc, 'T', { anchors: new Set(['a140']) });
+    assert.deepEqual(got.turns, tailOf(meta, 140, 'a140'), '当たった返答の後ろ（同じターンの残りと、後のターン）を、全体を読んだものの後ろと同じ形で返す');
+    assert.equal(got.from.item.id, 'a140');
+    assert.equal(got.from.turn.id, 'tn140');
+    assert.equal(got.from.turn.startedAt, 240, '当たった返答のターンの時刻（行の時刻に使う）');
+    assert.ok(items(rpc).every(c => c.params.sortDirection === 'desc') && turnsCalls(rpc).every(c => c.params.sortDirection === 'desc'), '新しい方からだけ読む');
+    const rowsRead = items(rpc).reduce((sum, c) => sum + c.bytes, 0);
+    const full = fakeRpc(meta);
+    assert.deepEqual(await readThread(full, 'T'), expected(meta), '全体の読みは今までどおり');
+    const fullRead = items(full).reduce((sum, c) => sum + c.bytes, 0);
+    assert.ok(rowsRead * 5 < fullRead, `読む量は後ろの分だけ（${rowsRead} / ${fullRead} バイト）`);
+    t.ok('末尾から読む: 当たった返答より後ろだけを、全体を読んだものの後ろと同じ形で返し、新しい方からだけ読む', true, `アイテム ${rowsRead} / ${fullRead} バイト・ターンの一覧 ${turnsCalls(rpc).length} 回`);
+
+    // いちばん新しい返答に当たる（ターンの後に何も起きていない）: 1 ページずつで終わる
+    const idle = fakeRpc(meta);
+    const none = await readThreadTail(idle, 'T', { anchors: new Set(['b149']) });
+    assert.deepEqual(none.turns, [], '後ろに行は無い');
+    assert.equal(none.from.turn.id, 'tn149');
+    assert.deepEqual(items(idle).map(c => c.params.limit), [1], 'アイテムは最新の 1 件だけ');
+    assert.equal(turnsCalls(idle).length, 1, 'ターンの一覧も 1 ページだけ');
+
+    // 起点の返答の直前に大きな画像があっても引かない（最初のページを大きくすると、返答と一緒に前の画像まで読む）
+    const image = 'i'.repeat(200_000);
+    const { late: _d, ...drawn } = chat(3);
+    drawn.turns[2].items.splice(4, 0, ...[1, 2, 3].map(k => ({ id: `ig${k}`, type: 'imageGeneration', status: 'completed', result: image, savedPath: `p${k}.png` })));
+    const pictures = fakeRpc(drawn);
+    const quiet = await readThreadTail(pictures, 'T', { anchors: new Set(['b2']) });
+    assert.deepEqual(quiet.turns, [], '後ろに行は無い');
+    const pictureBytes = items(pictures).reduce((sum, c) => sum + c.bytes, 0);
+    assert.ok(pictureBytes < image.length, `起点より前の画像を読まない（${pictureBytes} バイト）`);
+    // 起点の後ろに 5 件あるとき、読むのは 1・2・4 件のページ（起点より前を読みすぎるのは 1 件だけ）
+    const { late: _b, ...three } = chat(3);
+    const busy = fakeRpc(three, { late: { id: 'tnL', status: 'inProgress', startedAt: 900, items: [
+      { id: 'uL', type: 'userMessage', content: [{ type: 'text', text: 'late' }] },
+      ...[1, 2, 3, 4].map(k => ({ id: `cL${k}`, type: 'commandExecution', command: 'ls', status: 'completed', aggregatedOutput: 'x' })),
+    ] } });
+    const behind = await readThreadTail(busy, 'T', { anchors: new Set(['b2']) });
+    assert.deepEqual(behind.turns.map(turn => turn.items.length), [5]);
+    assert.deepEqual(items(busy).filter(c => !c.params.turnId).map(c => c.params.limit), [1, 2, 4], '1 件から倍にしていく');
+    t.ok('末尾の読みは 1 件から倍にしていき、起点の返答の直前の画像を引かない', true, `${pictureBytes} バイト`);
+
+    // 当たらない: 読んだアイテムで全体を組む（前から読み直さない）
+    const miss = fakeRpc(meta);
+    const whole = await readThreadTail(miss, 'T', { anchors: new Set(['gone']) });
+    assert.equal(whole.from, null);
+    assert.deepEqual({ ...whole, from: undefined }, { ...expected(meta), from: undefined }, '当たらなければ全体');
+    assert.ok(items(miss).every(c => c.params.sortDirection === 'desc'), 'アイテムを前から読み直さない');
+    // 起点が無い: 前から全体
+    const plainRead = await readThreadTail(fakeRpc(meta), 'T', { anchors: new Set() });
+    assert.equal(plainRead.from, null);
+    t.ok('起点の返答が見つからなければ、読んだアイテムで全体を組んで from: null で返す（読み直さない）', true);
+
+    // 走っている、一覧に載らないターンの返答が起点: そのターンは行から作り、ターンの一覧は起点より前に始まったターンで止める
+    const lateTurn = { id: 'tnLate', status: 'inProgress', startedAt: 999, items: [
+      { id: 'uL', type: 'userMessage', content: [{ type: 'text', text: 'late' }] },
+      { id: 'aL', type: 'agentMessage', text: 'mid' },
+      { id: 'cL', type: 'commandExecution', command: 'ls', status: 'inProgress' },
+    ] };
+    const running = fakeRpc(meta, { late: lateTurn });
+    const live = await readThreadTail(running, 'T', { anchors: new Set(['aL']) });
+    const wholeLive = await readThread(fakeRpc(meta, { late: lateTurn }), 'T');
+    assert.deepEqual(live.turns, tailOf(wholeLive, 150, 'aL'), '全体を読んだものの後ろと同じ（ターンの時刻も、そのターンの最初のアイテムの時刻）');
+    assert.deepEqual(live.turns, [{ id: 'tnLate', status: 'inProgress', startedAt: 999, items: [lateTurn.items[2]] }]);
+    assert.deepEqual([live.from.turn.id, live.from.turn.status, live.from.turn.startedAt], ['tnLate', 'inProgress', 999]);
+    assert.equal(turnsCalls(running).length, 1, 'ターンの一覧を読み切らない（起点より前に始まったターンで止める）');
+    assert.deepEqual(items(running).filter(c => c.params.turnId).map(c => [c.params.turnId, c.params.limit, c.params.sortDirection]), [['tnLate', 1, 'asc']],
+      '一覧に無いターンは最初の 1 件だけを読んで時刻を取る');
+    t.ok('一覧に載らない走っているターンの返答が起点でも、そのターンを行から作り、ターンの一覧を読み切らない', true);
+
+    // 新しい方からの読みを断る版（-32602）: 以後は前から全体を読む
+    const refused = Object.assign(new Error('Invalid params: unknown field `sortDirection`'), { code: -32602 });
+    const old = fakeRpc(meta, { fail: (m, p) => (m === 'thread/items/list' && p.sortDirection === 'desc' ? refused : null) });
+    const errors = [];
+    const log = console.error;
+    console.error = (...args) => errors.push(args.join(' '));
+    let fallback;
+    try { fallback = await readThreadTail(old, 'T', { anchors: new Set(['a140']) }); } finally { console.error = log; }
+    assert.equal(fallback.from, null);
+    assert.deepEqual({ ...fallback, from: undefined }, { ...expected(meta), from: undefined });
+    assert.equal(errors.length, 1, 'ログは 1 行');
+    const after = fakeRpc(meta);
+    await readThreadTail(after, 'T', { anchors: new Set(['a140']) });
+    assert.ok(items(after).every(c => c.params.sortDirection === 'asc'), '以後は新しい方から読もうとしない');
+    resetHistoryState();
+    t.ok('新しい方からの読みを断る版は全体を前から読み、以後は末尾から読もうとしない', true);
+
+    // legacy・ページ読みを知らない版は 1 回で全体（from: null）
+    const legacy = await readThreadTail(fakeRpc({ ...meta, historyMode: 'legacy' }), 'T', { anchors: new Set(['a140']) });
+    assert.equal(legacy.from, null);
+    assert.equal(legacy.turns.length, 150);
+    const unknown = fakeRpc(meta, { paging: false });
+    const noPaging = await readThreadTail(unknown, 'T', { anchors: new Set(['a140']) });
+    assert.equal(noPaging.from, null);
+    assert.equal(noPaging.turns.length, 150);
+    resetHistoryState();
+    t.ok('legacy のスレッドとページ読みを知らない版は、起点があっても 1 回で全体を読む（from: null）', true);
   }
 }

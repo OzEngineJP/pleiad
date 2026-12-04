@@ -15,7 +15,11 @@ import { splitLeadingNotes } from "../../core/system-messages.mjs";
 import { lines as rl, jsonl, policyRejection, spawnRejection } from "./codex-rollout.mjs";
 
 const NL = String.fromCharCode(10);
+// FAKE_CODEX_UNIQUE_IDS=1: item id をターンごとに変える（本物はそう。既定はターンをまたいで同じ id を使い回す古い作り）
 const UNIQUE_IDS = process.env.FAKE_CODEX_UNIQUE_IDS === "1";
+const itemIds = (turnId) => UNIQUE_IDS
+  ? { user: `it_u_${turnId}`, reasoning: `it_r_${turnId}`, message: `it_m_${turnId}`, command: `it_c_${turnId}` }
+  : { user: "it_u1", reasoning: "it_r1", message: "it_m1", command: "it_c1" };
 // FAKE_CODEX_LEGACY=1: 以前に作った legacy のスレッドのふり（thread/revert を断る。codex-cli 0.156.1 の実測）
 const LEGACY = process.env.FAKE_CODEX_LEGACY === "1";
 // 履歴のページ読み（thread/turns/list・thread/items/list。codex-cli 0.160.0 の paginated のスレッド）。
@@ -176,22 +180,23 @@ const activityItem = (id, kind, child, agentPath) =>
 //
 // 承認を拒否されたら status: "declined" のまま完了させる（本物と同じ形）。
 async function runTurn(t, turnId, text) {
+  const ids = itemIds(turnId);
   notify("turn/started", { threadId: t.id, turn: { id: turnId, items: [], status: "inProgress" } });
   emitHookRuns(t, turnId);
 
   // 思考（要約）。thinking.start / thinking.delta に写るはず
   notify("item/reasoning/summaryTextDelta", {
-    threadId: t.id, turnId, itemId: "it_r1", summaryIndex: 0, delta: "考えている",
+    threadId: t.id, turnId, itemId: ids.reasoning, summaryIndex: 0, delta: "考えている",
   });
 
   const body = `了解: ${text}`;
   for (const chunk of body.match(/[\s\S]{1,4}/g) ?? []) {
-    notify("item/agentMessage/delta", { threadId: t.id, turnId, itemId: "it_m1", delta: chunk });
+    notify("item/agentMessage/delta", { threadId: t.id, turnId, itemId: ids.message, delta: chunk });
     await wait(1);
   }
 
   // ---- ツール（承認あり）
-  const itemId = "it_c1";
+  const itemId = ids.command;
   const started = {
     id: itemId, type: "commandExecution", command: "echo hi", commandActions: [],
     cwd: t.cwd ?? ".", status: "inProgress",
@@ -221,7 +226,7 @@ async function runTurn(t, turnId, text) {
 
   notify("item/completed", {
     threadId: t.id, turnId, completedAtMs: Date.now(),
-    item: { id: "it_m1", type: "agentMessage", text: body },
+    item: { id: ids.message, type: "agentMessage", text: body },
   });
 
   notify("thread/tokenUsage/updated", {
@@ -244,10 +249,10 @@ async function runTurn(t, turnId, text) {
     completedAt: secs(),
     items: [
       // FAKE_CODEX_UNIQUE_IDS=1: 履歴の item id をターンごとに変える（本物はそう。巻き戻しは item id からターンを引く）
-      { id: UNIQUE_IDS ? `it_u_${turnId}` : "it_u1", type: "userMessage", content: [{ type: "text", text }] },
-      { id: "it_r1", type: "reasoning", summary: ["考えている"], content: [] },
+      { id: ids.user, type: "userMessage", content: [{ type: "text", text }] },
+      { id: ids.reasoning, type: "reasoning", summary: ["考えている"], content: [] },
       done,
-      { id: UNIQUE_IDS ? `it_m_${turnId}` : "it_m1", type: "agentMessage", text: body },
+      { id: ids.message, type: "agentMessage", text: body },
       // A boundary created outside Pleiad has no notification or sidecar entry.
       ...(text === 'compact-history' ? [{ id: `history_${turnId}`, type: 'contextCompaction' }] : []),
     ],
@@ -283,6 +288,29 @@ async function runImagesTurn(t, turnId, text) {
   const body = `images:${count} を作りました`;
   notify("item/agentMessage/delta", { threadId: t.id, turnId, itemId: `it_m_${turnId}`, delta: body });
   const message = { id: `it_m_${turnId}`, type: "agentMessage", text: body };
+  notify("item/completed", { threadId: t.id, turnId, completedAtMs: Date.now(), item: message });
+  items.push(message);
+  t.turns.push({ id: turnId, status: "completed", startedAt: secs(), completedAt: secs(), items });
+  t.updatedAt = secs();
+  notify("turn/completed", { threadId: t.id, turn: { id: turnId, items: [], status: "completed", startedAt: secs(), completedAt: secs() } });
+}
+
+/**
+ * 長い会話のターン（"bulk:<アイテム数>x<1 件の出力のバイト数>"）。本物の長い委譲の子（1 ターンに 1,700 件・6 MB。2026-12 の実測）と同じく、
+ * 1 つのターンにコマンドとその後の返答を交互に並べる。流れの通知は最後の返答だけ（履歴の読みの量を測る。tests/unit/server-codex-tail-read.mjs）
+ */
+async function runBulkTurn(t, turnId, text) {
+  const [count, size] = /bulk:(\d+)x(\d+)/.exec(text).slice(1).map(Number);
+  notify("turn/started", { threadId: t.id, turn: { id: turnId, items: [], status: "inProgress" } });
+  const items = [{ id: `it_u_${turnId}`, type: "userMessage", content: [{ type: "text", text }] }];
+  const output = "o".repeat(size);
+  for (let step = 1; items.length < count - 1; step++) {
+    items.push({ id: `bc_${turnId}_${step}`, type: "commandExecution", command: `step ${step}`, commandActions: [], cwd: t.cwd ?? ".",
+      status: "completed", aggregatedOutput: output, exitCode: 0, durationMs: 1 });
+    if (items.length < count - 1) items.push({ id: `bm_${turnId}_${step}`, type: "agentMessage", text: `step ${step} done` });
+  }
+  const message = { id: `it_m_${turnId}`, type: "agentMessage", text: `bulk:${count} を終えました` };
+  notify("item/agentMessage/delta", { threadId: t.id, turnId, itemId: message.id, delta: message.text });
   notify("item/completed", { threadId: t.id, turnId, completedAtMs: Date.now(), item: message });
   items.push(message);
   t.turns.push({ id: turnId, status: "completed", startedAt: secs(), completedAt: secs(), items });
@@ -805,6 +833,7 @@ async function handle(method, params) {
         // bot の会話は、先頭の文脈の包みを外した本文で見る
         : bareText.startsWith("agents:") ? runComputerTurn(t, turnId, bareText, { prefix: "agents:", server: "ply_agents", target: t.agents })
         : /images:\d+/.test(text) ? runImagesTurn(t, turnId, text)
+        : /^bulk:\d+x\d+/.test(text) ? runBulkTurn(t, turnId, text)
         : runTurn(t, turnId, text);
       script.catch((err) => notify("error", {
         threadId: t.id, turnId, willRetry: false, error: { message: String(err?.message ?? err) },
@@ -919,8 +948,9 @@ async function handle(method, params) {
     case "thread/read": {
       const t = readThread(params?.threadId);
       if (!t) throw new Error(`知らない threadId: ${params?.threadId}`);
-      record({ method, threadId: t.id, includeTurns: Boolean(params?.includeTurns) });
-      return { thread: wire(t, Boolean(params?.includeTurns)) };
+      const thread = wire(t, Boolean(params?.includeTurns));
+      record({ method, threadId: t.id, includeTurns: Boolean(params?.includeTurns), bytes: JSON.stringify(thread).length });
+      return { thread };
     }
 
     // ターンの並び（itemsView: notLoaded はアイテムを載せない）。走っている間のターンは thread/read と同じく出さない
@@ -930,8 +960,10 @@ async function handle(method, params) {
       if (!t) throw new Error(`知らない threadId: ${params?.threadId}`);
       const view = params?.itemsView ?? "summary";
       const out = page(t.turns, params, 25);
-      record({ method, threadId: t.id, itemsView: view, limit: params?.limit ?? null });
-      return { ...out, data: out.data.map((turn) => ({ ...turn, itemsView: view, items: view === "notLoaded" ? [] : turn.items })) };
+      const result = { ...out, data: out.data.map((turn) => ({ ...turn, itemsView: view, items: view === "notLoaded" ? [] : turn.items })) };
+      // bytes: 返した答えの大きさ（履歴の読みの量を測る）
+      record({ method, threadId: t.id, itemsView: view, limit: params?.limit ?? null, sortDirection: params?.sortDirection ?? "asc", bytes: JSON.stringify(result).length });
+      return result;
     }
 
     case "thread/items/list": {
@@ -940,8 +972,10 @@ async function handle(method, params) {
       if (!t) throw new Error(`知らない threadId: ${params?.threadId}`);
       const rows = t.turns.filter((turn) => !params?.turnId || turn.id === params.turnId)
         .flatMap((turn) => (turn.items ?? []).map((item) => ({ turnId: turn.id, item, startedAtMs: (turn.startedAt ?? 0) * 1000, completedAtMs: (turn.completedAt ?? 0) * 1000 })));
-      record({ method, threadId: t.id, limit: params?.limit ?? null, cursor: params?.cursor ?? null });
-      return page(rows, params, 50);
+      const result = page(rows, params, 50);
+      record({ method, threadId: t.id, limit: params?.limit ?? null, cursor: params?.cursor ?? null, sortDirection: params?.sortDirection ?? "asc",
+        ...(params?.turnId ? { turnId: params.turnId } : {}), bytes: JSON.stringify(result).length });
+      return result;
     }
 
     case "thread/name/set": {

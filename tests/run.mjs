@@ -971,6 +971,8 @@ const SUITES = [
   './unit/codex-history.mjs',
   // 画像の多い Codex の会話（22 MB）を本物の保持役に載せて通す: 開ける・追加の指示と完了の返答が届く・読めない古い会話は待ち続けない
   './unit/server-codex-large-history.mjs',
+  // 長い Codex の会話（1,800 件・6 MB）: 開くたび・ターンの終わりの読みは記録に写した返答から後ろだけで、履歴の長さによらず頭打ちになり、行が重複・欠落しない
+  './unit/server-codex-tail-read.mjs',
   // Claude を保持役に載せる部品（無停止の更新 2c）: 版の一覧・npm の包みの解き方・偽の SpawnedProcess の転送と detach・付け直しで流さない行・札のフラグ設定のファイル
   './unit/claude-held.mjs',
   // agy を保持役に載せる部品（無停止の更新 段階 3）: 切り替え・agent の置き場（held-*）の掃除・付け直し（再生と続き・終わった子・札に無い発言）
@@ -1054,6 +1056,8 @@ const SUITES = [
   // 最近の場所の候補: Pleiadで使った実在フォルダーのみ・委譲やネイティブ一覧や消えた場所を除外
   './unit/cwd-recent-places.mjs',
   './unit/conversations.mjs',
+  // 末尾だけを読む会話（Codex）: 全体を読む作り物と同じ操作を重ね、ターン・途中の読み・圧縮・巻き戻し・分岐・読み込み直しの後も同じ行になる
+  './unit/conversations-tail-read.mjs',
   './unit/conversations-storage.mjs',
   // セッション検索（core/session-search.mjs）: 照合（AND・NFKC・"…"・場所はフォルダー名）・発言者・委譲・期間・関連度の順・抜粋の ranges・索引の更新と partial
   './unit/session-search.mjs',

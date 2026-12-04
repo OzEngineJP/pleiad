@@ -32,7 +32,7 @@ import { codexCompatThread, redactSecret } from '../compat-endpoints.mjs';
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
-import { readThread } from "./codex-history.mjs";
+import { readThread, readThreadTail } from "./codex-history.mjs";
 import { listThreads } from './codex-list.mjs';
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
@@ -559,6 +559,13 @@ const recentReads = new Map();    // thread -> { at, thread }
 // 同じ会話の履歴は 1 本ずつ読む。並べると、片方の大きすぎるページで保持役が行を捨てたとき、もう片方の読みも失敗にされ
 // （codex-rpc.mjs の mayBeLarge）、両方のページが倍の速さで小さくなって読み切れなくなる（ターンの終わりの検索の読み直しと委譲の結果の読み出し）
 const historyReads = new Map();   // thread -> 最後に並んだ読みの終わり
+function queuedRead(threadId, read) {
+  const run = (historyReads.get(threadId) ?? Promise.resolve()).then(read);
+  const tail = run.then(() => {}, () => {});
+  historyReads.set(threadId, tail);
+  tail.then(() => { if (historyReads.get(threadId) === tail) historyReads.delete(threadId); });
+  return run;
+}
 /** false になったら thread/list の parentThreadId を使わない（持たない版） */
 let listByParent = true;
 
@@ -1060,16 +1067,23 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
   return messages;
 }
 
-function codexCompactionsFromHistory(thread) {
+/**
+ * 発言の行と、その間の圧縮の境目を 1 回で作る。fromId は末尾だけを読んだときの、読み始めの手前の行（当たった返答）の id。
+ * 先頭の境目の手前の行は読んでいないので、それを使う
+ */
+function historyWithCompactions(thread, options = {}, fromId = null) {
   const boundaries = [];
-  const messages = threadToMessages(thread, { onCompaction: (item, turn, index) => {
+  const messages = threadToMessages(thread, { ...options, onCompaction: (item, turn, index) => {
     boundaries.push({ index, id: `native:${item.id}`, nativeId: item.id, turnId: turn.id ?? null,
       phase: 'complete', trigger: 'auto', atEstimated: true,
       at: Number(turn.completedAt ?? turn.startedAt ?? thread.updatedAt) * 1000 });
   } });
-  return boundaries.map(({ index, ...entry }) => ({ ...entry,
-    beforeMessageId: messages[index]?.uuid ?? null, afterMessageId: messages[index - 1]?.uuid ?? null }));
+  const compactions = boundaries.map(({ index, ...entry }) => ({ ...entry,
+    beforeMessageId: messages[index]?.uuid ?? null, afterMessageId: messages[index - 1]?.uuid ?? (index === 0 ? fromId : null) }));
+  return { messages, compactions };
 }
+
+const codexCompactionsFromHistory = (thread) => historyWithCompactions(thread).compactions;
 
 /** Thread -> バックエンド共通のセッション行。時刻は秒ではなく**ミリ秒**（スキーマの int64）。 */
 function toRow(t) {
@@ -2285,15 +2299,28 @@ const backend = {
   // 履歴はページに分けて読み、画像の base64 を運ばない。1 回の応答は 30 秒で打ち切る（codex-history.mjs）
   async getMessages(sessionId, options) {
     if (!sessionId) return [];
-    const read = (historyReads.get(sessionId) ?? Promise.resolve()).then(() => readThread(rpc, sessionId));
-    const tail = read.then(() => {}, () => {});
-    historyReads.set(sessionId, tail);
-    tail.then(() => { if (historyReads.get(sessionId) === tail) historyReads.delete(sessionId); });
-    const thread = await read;
+    const thread = await queuedRead(sessionId, () => readThread(rpc, sessionId));
     if (!thread) throw new Error(t("codex.errors.historyUnreadable"));
     pruneCache(recentReads, RECENT_READ_MS);
     recentReads.set(sessionId, { at: Date.now(), thread });
     return threadToMessages(thread, options);
+  },
+
+  /**
+   * 末尾だけを読む（core/conversations.mjs が、記録に写してある返答の item id を anchors に渡す。codex-history.mjs の readThreadTail）。
+   * 発言の行と圧縮の境目を 1 回の読みで返す。from は当たった返答（{ id, text, at, turn }。記録の行と同じかは呼び出し側が確かめる）。
+   * from が null なら全体を読んだ（当たらなかった・legacy・ページ読みを知らない版）。
+   * replies は読んだ返答（from を含む）の [item id, ターンの id]。呼び出し側が次の起点のターンを覚えるのに使う
+   */
+  async readTail(sessionId, { anchors = [], fullResults = false } = {}) {
+    if (!sessionId) return { messages: [], compactions: [], from: null, replies: [] };
+    const thread = await queuedRead(sessionId, () => readThreadTail(rpc, sessionId, { anchors: new Set(anchors) }));
+    if (!thread) throw new Error(t("codex.errors.historyUnreadable"));
+    const turn = thread.from?.turn;
+    const from = thread.from ? { id: thread.from.item.id, text: String(thread.from.item.text ?? ""), at: toIso(turn?.startedAt ?? turn?.completedAt), turn: turn?.id ?? null } : null;
+    const replies = from ? [[from.id, from.turn]] : [];
+    for (const each of thread.turns ?? []) for (const item of each.items ?? []) if (item?.type === "agentMessage") replies.push([item.id, each.id ?? null]);
+    return { ...historyWithCompactions(thread, { fullResults }, from?.id ?? null), from, replies };
   },
 
   async getCompactions(sessionId) {
@@ -2489,7 +2516,7 @@ export async function codexBackendForAccount(account, { login = false, allowUnau
   return instance.backend;
 }
 
-const positional = new Set(['models', 'hooksList', 'getSession', 'getMessages', 'getCompactions', 'setTitle', 'fork', 'rewind', 'listSubagents', 'getSubagentMessages', 'getSubagentOrigin', 'getSubagentState', 'stopBackground']);
+const positional = new Set(['models', 'hooksList', 'getSession', 'getMessages', 'readTail', 'getCompactions', 'setTitle', 'fork', 'rewind', 'listSubagents', 'getSubagentMessages', 'getSubagentOrigin', 'getSubagentState', 'stopBackground']);
 const defaultMethods = { ...initial.backend };
 export const backend = initial.backend;
 for (const [name, fn] of Object.entries(defaultMethods)) {
@@ -2590,7 +2617,7 @@ backend.usage = async ({ accounts = [] } = {}) => {
 // Conversation wrappers can drop options on nested native calls. Bind before
 // wrapping so every entry point, including calls without options, keeps account.
 const optionAt = {
-  models: 1, hooksList: 1, getSession: 1, getMessages: 1, getCompactions: 1, setTitle: 2,
+  models: 1, hooksList: 1, getSession: 1, getMessages: 1, readTail: 1, getCompactions: 1, setTitle: 2,
   fork: 1, rewind: 1, listSubagents: 1, getSubagentMessages: 2, getSubagentOrigin: 2,
   getSubagentState: 2, stopBackground: 2, getBackgroundTask: 2,
 };
