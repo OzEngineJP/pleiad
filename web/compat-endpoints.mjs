@@ -189,7 +189,7 @@ export function setupCompatEndpoints({ cmd, request = cmd, requests, openSetting
       ? el('small', null, form.preset === 'openrouter' ? t('apiKeys.endpoint.registersOpenrouter') : t('apiKeys.endpoint.registersNamed'))
       : P.nokey ? null : el('small', null, t('compat.form.keyStored'));
     const f = field(t('compat.form.apiKey'), kr, home);
-    const warn = keyData ? notEncryptedNote(keyData.storage) : null;
+    const warn = keyData ? notEncryptedNote(keyData.storage, openPage) : null;
     if (warn) f.append(warn);
     return f;
   }
@@ -226,7 +226,7 @@ export function setupCompatEndpoints({ cmd, request = cmd, requests, openSetting
       key.oninput = () => { form.key = key.value; invalidate(); };
       const kr = el('div', 'mp-keyrow'); kr.append(key, button(form.show ? t('compat.form.hide') : t('compat.form.show'), () => { form.show = !form.show; focusAfterDraw = 'epin'; draw(); }));
       fs.append(kr, el('small', 'ak-cap', t('apiKeys.endpoint.ownCaption')));
-      const warn = notEncryptedNote(keyData.storage); if (warn) fs.append(warn);
+      const warn = notEncryptedNote(keyData.storage, openPage); if (warn) fs.append(warn);
     }
     return fs;
   }

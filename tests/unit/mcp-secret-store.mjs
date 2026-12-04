@@ -61,10 +61,13 @@ export default async function (t) {
     const plainStatus = await fallback.status();
     t.ok('basic_text の起動では平文に切り替え、「暗号化されていない」と分かる', plainStatus.encrypted === false && plainStatus.plainEntries === 1 && /basic_text/.test(plainStatus.reason ?? ''), JSON.stringify(plainStatus));
     t.ok('平文でも読み戻せる', (await fallback.get('mcp:b:static')).bearer === 'BEARER_SENTINEL');
+    t.ok('画面が直し方を選ぶ原因: 鍵束が無い Linux は noKeyring（保存の状態にそのまま載る）', basic.value.cause === 'noKeyring' && plainStatus.cause === 'noKeyring', JSON.stringify(plainStatus));
+    t.ok('画面が直し方を選ぶ原因: Pleiad デスクトップ以外の起動は noElectron', (await createSecretStore({ file: path.join(tmp, 'noelectron.json'), cipher: plainCipher }).status()).cause === 'noElectron');
     if (process.platform !== 'win32') t.ok('平文のファイルは所有者だけが読める（0600）', ((await fs.stat(plainFile)).mode & 0o777) === 0o600);
     else t.note('Windows ではファイルの mode を確かめない（POSIX の権限が無い）');
     const unavailable = createSecretHandler({ safeStorage: fakeSafeStorage({ available: false }), platform: 'darwin' });
     t.ok('safeStorage が使えなければ「暗号化できない」と答える', unavailable({ type: 'secret', id: 3, op: 'status' }).value.available === false);
+    t.ok('原因は unavailable（Windows・macOS の保管庫の不具合。直し方は出さない）', unavailable({ type: 'secret', id: 3, op: 'status' }).value.cause === 'unavailable');
     t.ok('復号の失敗は値を含まない固定の文で返す', !JSON.stringify(createSecretHandler({ safeStorage: fakeSafeStorage(), platform: 'win32' })({ type: 'secret', id: 4, op: 'decrypt', value: Buffer.from('SECRET_TEXT').toString('base64') })).includes('SECRET_TEXT'));
 
     // ---- main が答えない（キーチェーンの確認を待っている）間は、平文扱いにせず失敗にする（覚えない）
@@ -75,6 +78,8 @@ export default async function (t) {
     const quietStore = createSecretStore({ file: path.join(tmp, 'quiet.json'), cipher: quiet });
     const quietStatus = await quietStore.status();
     t.ok('ストアの status は「応答待ち」として返す（投げない）', quietStatus.encrypted === false && quietStatus.pending === true && quietStatus.reason.length > 0, JSON.stringify(quietStatus));
+    t.ok('応答待ちの原因は pending', quietStatus.cause === 'pending');
+    t.ok('暗号化できている起動には原因が付かない', encStatus.encrypted === true && !('cause' in encStatus), JSON.stringify(encStatus));
 
     // ---- 同時の書き込みで取りこぼさない（同じプロセスの中と、別の「プロセス」＝別のストア）
     const shared = path.join(tmp, 'shared', 'mcp-secrets.json');

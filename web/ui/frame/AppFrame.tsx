@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
@@ -153,7 +153,12 @@ function SettingsPanels({ route, settings, plus, plusSections, translate: t, onN
   </PlusPageContext.Provider>;
 }
 
+const noStorage = { subscribe: () => () => {}, getSnapshot: () => undefined };
+
 export function AppFrame(props: AppFrameProps) {
+  // 秘密情報の保存の状態が読めたら、設定の一覧の ⚠（暗号化できていないとき）を描き直す
+  const secretStorage = props.desktopSettings?.apiKeys?.storage ?? noStorage;
+  useSyncExternalStore(secretStorage.subscribe, secretStorage.getSnapshot);
   const desktopEntries = useMemo(() => props.desktopSettings
     ? desktopSettingsEntries(props.desktopSettings, props.translate) : [],
   [props.desktopSettings, props.translate]);

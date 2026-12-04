@@ -46,6 +46,9 @@ export interface SettingsEntry {
   contract?: boolean;
   /** 行の補足（組織名など。契約の項目の sub） */
   sub?: string;
+  /** 行の右に ⚠ を出す（色だけにしない）。warningLabel は読み上げる名前（状態を含める） */
+  warning?: boolean;
+  warningLabel?: string;
 }
 
 export type NativeLists = Record<'chats' | 'channels', ComponentType<FrameSectionProps>>;

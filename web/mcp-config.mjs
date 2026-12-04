@@ -8,6 +8,7 @@ import { t, fmt } from './i18n.mjs';
 import { codeBlock, langFromPath } from './render.mjs';
 import { createCombo } from './combo.mjs';
 import { closeIcon } from './icons.mjs';
+import { notEncryptedNote } from './api-key-ui.mjs';
 import { runMark } from './arc.mjs';
 
 // リモートの窓（docs/specs/remote-relay.md）: OAuth の戻り先はホストの 127.0.0.1 なので、ログインはホストの PC で行う
@@ -166,9 +167,8 @@ export function createMcpSection({ dialogParent = document.body, schedule = setT
     add.querySelector('svg')?.classList.remove('i');
     return add;
   }
-  /** 段の下: 暗号化されない起動の注記と、ログインの詳細設定 */
+  /** 段の下: ログインの詳細設定 */
   function renderExtras(host, ctx) {
-    if (ctx.ply?.storage && ctx.ply.storage.encrypted === false) host.append(el('p', 'cx-note', t('mcp.storage.plainList', { reason: ctx.ply.storage.reason ?? t('mcp.storage.noEncryption') })));
     host.append(advanced(ctx));
   }
 
@@ -421,9 +421,10 @@ export function createMcpSection({ dialogParent = document.body, schedule = setT
     authField.append(authChips, oauthNote, appReg, tokenWrap, headerWrap, noneNote);
     // 保存先と暗号化の説明（登録はすべての場所に効く。この場所だけ外すのは会話の右パネルの「この場所だけ変える」）
     const storage = ctx.ply?.storage;
-    const where = el('p', 'mcp-note', storage && storage.encrypted === false
-      ? t('mcp.storage.sheetPlain', { reason: storage.reason ?? t('mcp.storage.noEncryption') })
-      : t('mcp.storage.sheetEncrypted'));
+    const unencrypted = storage?.encrypted === false;
+    const where = el('div');
+    where.append(el('p', 'mcp-note', unencrypted ? t('mcp.storage.sheetBase') : t('mcp.storage.sheetEncrypted')));
+    const plainNote = notEncryptedNote(storage); if (plainNote) where.append(plainNote);
     // JSON で直接（上級者向け。開いているときはこちらを保存する）
     const json = el('details', 'cx-fold');
     json.append(el('summary', null, t('mcp.sheet.json')));

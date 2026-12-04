@@ -394,7 +394,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       for (const k of state.keys) keys.push({ ...k, checkable: CHECKABLE.has(k.provider), uses: await usersOf(k.id) });
       return {
         migration: migrated() ? { state: 'done' } : { state: 'deferred', reason: deferred ?? 'broken' },
-        storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}) } : null,
+        storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}), ...(storage.cause ? { cause: storage.cause } : {}) } : null,
         keys, uses: { ...state.uses }, guide: guideOf(),
         // 仮想のキー「Pleiad Plus」。値を持たない（削除・名前の変更・値の確認・probe の対象にしない）。judge:routing と voice だけ選べる
         virtual: [{ id: PLUS_KEY_ID, provider: 'plus', label: 'Pleiad Plus', virtual: true, uses: await usersOf(PLUS_KEY_ID) }],

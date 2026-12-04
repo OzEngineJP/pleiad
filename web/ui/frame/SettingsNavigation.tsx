@@ -41,11 +41,13 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
         // （契約があるときは、固定の行ごと隠れ、Plus が返した項目が自分の名前で並ぶ）
         const keywords = id === 'plus'
           ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
+        const warning = extension?.warning === true;
         return <Button key={id} id={button} aria-controls={panel}
           aria-pressed={route.path[0] === id && route.area === 'settings'}
+          aria-label={warning ? extension?.warningLabel : undefined}
           hidden={hidden} className={matches(...keywords) ? undefined : 'setting-mismatch'}
           onClick={() => onNavigate({ area: 'settings', path: [id] })}>
-          <SettingsIcon name={id} />{label}
+          <SettingsIcon name={id} />{label}{warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
         </Button>;
       })}
       {entriesOf(group).map(entry =>

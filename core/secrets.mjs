@@ -254,7 +254,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       const storage = await values.status().catch(() => null);
       return {
         broken,
-        storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}) } : null,
+        storage: storage ? { encrypted: storage.encrypted, backend: storage.backend, ...(storage.reason ? { reason: storage.reason } : {}), ...(storage.cause ? { cause: storage.cause } : {}) } : null,
         items: state.items.map(publicItem),
         keyUses: structuredClone(state.keyUses),
       };

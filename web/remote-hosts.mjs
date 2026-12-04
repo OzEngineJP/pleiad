@@ -76,7 +76,7 @@ export function agentLine(host) {
 export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspaces }) {
   const bridge = typeof window !== 'undefined' && !window.plyRemote ? window.plyDesktop?.hosts : null;
   /** ホストの一覧・この PC の資格情報を暗号化できるか・読めなかった理由 */
-  let hosts = [], encrypted = true, loadError = '', inited = null;
+  let hosts = [], loadError = '', inited = null;
   /** Pleiad Plus の状態 */
   let plus = {
     use: true,
@@ -122,7 +122,6 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       if (r.ok) {
         hosts = r.hosts || [];
         if (r.plus) plus = { ...plus, ...r.plus };
-        encrypted = r.encrypted !== false;
         loadError = '';
       } else {
         loadError = t('settings.remote.hosts.loadFailed', { error: r.message });
@@ -162,7 +161,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   }
 
   function sig() {
-    return JSON.stringify([hosts, encrypted, loadError, detailId, renaming, removing, message, [...busy], plus]);
+    return JSON.stringify([hosts, loadError, detailId, renaming, removing, message, [...busy], plus]);
   }
 
   // ---- 描く
@@ -388,7 +387,6 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       acts.append(rename, remove);
       out.push(acts);
     }
-    if (!encrypted) out.push(el('p', 'rm-weak', t('settings.remote.hosts.storagePlain')));
     if (message) out.push(errorLine(message));
     return out;
   }

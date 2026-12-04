@@ -47,8 +47,16 @@ export function statusLine(key, cls = '') {
   return small;
 }
 
-/** 暗号化できない起動のときだけ出す一文（storage は apiKeys.list・voice.status の storage） */
-export const notEncryptedNote = storage => storage && storage.encrypted === false ? el('p', 'mp-warn ak-warn', `⚠ ${t('apiKeys.notEncrypted')}`) : null;
+/**
+ * 秘密を入れる場所で共通の 1 行（storage は apiKeys.list・voice.status の storage）。
+ * openPage を渡すと「直し方」（秘密情報と変数の警告へ）を足す。ダイアログの中では渡さない
+ */
+export function notEncryptedNote(storage, openPage = null) {
+  if (!storage || storage.encrypted !== false) return null;
+  const p = el('p', 'mp-warn ak-warn', `⚠ ${t('apiKeys.notEncrypted')}`);
+  if (openPage) p.append(pageLink(t('apiKeys.howToFix'), openPage));
+  return p;
+}
 
 export const CHEV = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 const chev = () => { const s = el('span', 'ak-chev'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = CHEV; return s; };
@@ -146,16 +154,16 @@ export function keyInput({ ariaLabel, placeholder = '', focusKey = '' }) {
 
 /**
  * その場の登録欄（通話・委譲の「＋ キーを登録…」）。登録先は API キー。
- * @param {object} o  { provider, label（読み上げ）, storage, onSubmit(value), onCancel, focusKey }
+ * @param {object} o  { provider, label（読み上げ）, storage, onSubmit(value), onCancel, focusKey, openPage（「直し方」の行き先） }
  */
-export function registerForm({ provider, label, storage, onSubmit, onCancel, focusKey }) {
+export function registerForm({ provider, label, storage, onSubmit, onCancel, focusKey, openPage = null }) {
   const form = el('form', 'rt-key-form'); form.setAttribute('aria-label', label);
   const { row, input } = keyInput({ ariaLabel: label, placeholder: 'sk-or-…', focusKey });
   const submit = el('button', 'btn btn-primary', t('apiKeys.register.useNow')); submit.type = 'submit';
   const cancel = el('button', 'btn', t('apiKeys.cancel')); cancel.type = 'button'; cancel.onclick = () => onCancel();
   const actions = el('div', 'mp-card-actions'); actions.append(cancel, submit);
   form.append(row, el('small', 'ak-cost', t('apiKeys.register.hint')));
-  const warn = notEncryptedNote(storage); if (warn) form.append(warn);
+  const warn = notEncryptedNote(storage, openPage); if (warn) form.append(warn);
   form.append(actions);
   form.onsubmit = e => { e.preventDefault(); const v = input.value.trim(); input.value = ''; if (v) onSubmit(v); };
   form.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } };
@@ -169,7 +177,9 @@ export function keepFocus(root, wanted = null) {
 }
 
 /** 使っているキーの管理へのリンク（設定 › API キーへ移る） */
-export function manageLink(openPage) {
-  const b = el('button', 'ak-link', t('apiKeys.manage')); b.type = 'button'; b.onclick = () => openPage('apiKeys');
+export function manageLink(openPage) { return pageLink(t('apiKeys.manage'), openPage); }
+/** 文字だけのボタン（秘密情報と変数のページへ移る） */
+function pageLink(label, openPage) {
+  const b = el('button', 'ak-link', label); b.type = 'button'; b.onclick = () => openPage('apiKeys');
   return b;
 }

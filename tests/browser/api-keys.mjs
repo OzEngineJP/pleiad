@@ -94,6 +94,16 @@ try {
   check(![A, B, C].some(v => html.includes(v)), 'DOM にキーの値が無い');
   await shot(page, 'guide');
 
+  // 暗号化できない起動（この試験は Electron ではない → 原因 noElectron）: ページの先頭の警告・設定の一覧の ⚠・直し方（承認済み 2026-12-04）
+  const storageWarn = page.locator(`${panel} .ak-storage`);
+  await storageWarn.waitFor({ timeout: 10000 }).catch(() => {});
+  check((await storageWarn.count()) === 1 && (await storageWarn.innerText()).includes('秘密情報を暗号化せずに保存しています'), '未暗号: ページの先頭に見出し「秘密情報を暗号化せずに保存しています」が 1 つ出る', await page.locator(panel).innerText());
+  check((await storageWarn.innerText()).includes('Pleiad デスクトップで開くと、保存済みのものも暗号化します。') && !(await storageWarn.innerText()).includes('GNOME Keyring'), '未暗号: Pleiad デスクトップ以外の直し方だけが出る（鍵束の直し方は出ない）');
+  check(await page.evaluate(selector => { const w = document.querySelector(selector + ' .ak-storage'), c = document.querySelector(selector + ' .ak-card'); return !!(w.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); }, panel), '未暗号: 警告は一覧の上');
+  const navTab = page.locator('#settingsNav #apiKeysTab');
+  check((await navTab.innerText()).includes('⚠') && (await navTab.getAttribute('aria-label')) === '秘密情報と変数（暗号化せずに保存しています）', '未暗号: 設定の一覧の「秘密情報と変数」に ⚠ があり、読み上げる名前にも状態が入る');
+  check(!(await text(page, panel)).includes('秘密情報は OS の暗号化で保存し'), '暗号化できているときの注記は無い');
+
   // まとめる
   await page.locator(`${panel} button:has-text("まとめる…")`).click();
   await page.locator(`${panel} input[type=radio][name=ak-keep]`).first().check();
@@ -162,6 +172,9 @@ try {
   await page.locator('#compatEndpointsPanel label:has-text("別のキーを入れる")').click();
   check(await page.locator('#compatEndpointsPanel input[type=password]').count() === 1, '接続先: 別のキーを入れるを選ぶと欄が出る');
   await shot(page, 'endpoint');
+  const entryWarn = page.locator('#compatEndpointsPanel .ak-warn');
+  check((await entryWarn.count()) >= 1 && (await entryWarn.first().innerText()).includes('⚠ 暗号化せずに保存します'), '未暗号: 秘密を入れる場所に 1 行「⚠ 暗号化せずに保存します」');
+  check((await entryWarn.first().getByRole('button', { name: '直し方' }).count()) === 1, '未暗号: ダイアログの外の入れる場所には「直し方」がある');
   await ctx.close();
 
   // 360・ダーク: 横にはみ出さない

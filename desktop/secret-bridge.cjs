@@ -7,10 +7,10 @@
 const { t } = require('./i18n.cjs');
 
 function encryptionState(safeStorage, platform) {
-  if (!safeStorage?.isEncryptionAvailable?.()) return { available: false, backend: 'none', reason: t('secrets.unavailable') };
+  if (!safeStorage?.isEncryptionAvailable?.()) return { available: false, backend: 'none', cause: 'unavailable', reason: t('secrets.unavailable') };
   if (platform === 'linux') {
     const backend = safeStorage.getSelectedStorageBackend?.() ?? 'unknown';
-    if (backend === 'basic_text' || backend === 'unknown') return { available: false, backend, reason: t('secrets.noKeyring') };
+    if (backend === 'basic_text' || backend === 'unknown') return { available: false, backend, cause: 'noKeyring', reason: t('secrets.noKeyring') };
     return { available: true, backend };
   }
   return { available: true, backend: platform === 'win32' ? 'dpapi' : platform === 'darwin' ? 'keychain' : platform };

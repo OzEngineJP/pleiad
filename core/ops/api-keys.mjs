@@ -21,7 +21,7 @@ export const apiKeyOps = [
     input: z.object({}),
     output: z.object({
       migration: loose,
-      storage: z.object({ encrypted: z.boolean(), backend: z.string().optional(), reason: z.string().optional() }).nullable(),
+      storage: z.object({ encrypted: z.boolean(), backend: z.string().optional(), reason: z.string().optional(), cause: z.string().optional() }).nullable(),
       keys: z.array(loose),
       uses: z.record(z.string(), z.string().nullable()),
       guide: loose.nullable(),
