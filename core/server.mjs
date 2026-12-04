@@ -8145,10 +8145,17 @@ async function broadcastRunning({ poll = false } = {}) {
   emitGlobal({ type: "running", ...screenWork(work) }); postResident({ work });
 }
 
-/** サブエージェントは走っている最中に増える。1本でも走っていれば（裏に残っていれば）定期的に配る。 */
+/**
+ * 走っている間の running の見直しの間隔。サブエージェントの増減・状態・最後の発言は、エージェントの CLI が書く記録（ファイル）にしか無く、
+ * 変化を知らせる出来事が無い（listSubagents / getSubagentState が読む）ので、読み直して比べるしかない。
+ * 見直しても中身が前と同じなら配らない（broadcastRunning の poll）。配るのは増減・状態の変化があったときだけ。
+ * ターンの開始・終了・裏の作業・ジョブの変化は出来事で配る（broadcastRunning を直接呼ぶ）。この間隔は、記録の変化の見えるまでの遅れの上限
+ */
+const RUNNING_POLL_MS = 4000;
+/** サブエージェントは走っている最中に増える。1本でも走っていれば（裏に残っていれば）定期的に見直し、変わっていれば配る。 */
 function syncRunningPoll() {
   const want = runtime.turns.size > 0 || runtime.background.size > 0 || shellBridge.sessionsWithJobs().length > 0;
-  if (want && !runtime.runningPoll) runtime.runningPoll = setInterval(() => broadcastRunning({ poll: true }), 4000);
+  if (want && !runtime.runningPoll) runtime.runningPoll = setInterval(() => broadcastRunning({ poll: true }), RUNNING_POLL_MS);
   if (!want && runtime.runningPoll) { clearInterval(runtime.runningPoll); runtime.runningPoll = null; }
 }
 
