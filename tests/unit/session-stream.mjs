@@ -304,7 +304,7 @@ export default async function (t) {
     isInternalSessionId: async () => false,
     history: { loadTranscript: () => new Promise(r => { resolveTranscript = r; }) },
     // 検索の索引の更新を頼む口。このテストの対象外
-    sessionSearch: { refresh: () => {} },
+    sessionSearch: { refreshOpened: () => {} },
     reply: (ok, data) => data, streamSequence: 3,
   });
   const placeBotStartFailures = cutFunction(serverSource, "placeBotStartFailures");
