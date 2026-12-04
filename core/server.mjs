@@ -5007,12 +5007,28 @@ async function stopTurnForRewind(sessionId, turn) {
     makeEmit(turn)({ type: 'activity', state: 'stopping' });
     broadcastRunning();
   }
-  // Claude の停止は最悪 stopAckMs + stopExitMs（claude.mjs）かかる
-  const deadline = Date.now() + 20_000;
-  while (runtime.turns.get(sessionId) === turn) {
-    if (Date.now() > deadline) throw new Error(t('rewind.stopTimeout'));
-    await waitFree(sessionId, 250);
-  }
+  await awaitTurnStopped(sessionId, turn, t('rewind.stopTimeout'));
+}
+
+/**
+ * 止めたターンが片付く（runtime.turns から消える）まで待つ。待つのは片付けの出来事（notifyFree）で、時間を見込みに使わない。
+ * STOP_BACKSTOP_MS は「止まるまでの見込み」ではなく、中断に応えない相手（CLI）から呼び出しと会話の占有（分岐中の印）を守る最後の締め切り。
+ * Claude の停止は最悪 stopAckMs + stopExitMs（claude.mjs）で自分で終わる。OpenAI Codex の中断には期限が無いので、ここで打ち切る。
+ * 打ち切っても止めた指示は取り消さない（止まれば片付く）。呼んだ側へ failure で、まだ止まっていないことを返す
+ */
+const STOP_BACKSTOP_MS = 20_000;
+async function awaitTurnStopped(sessionId, turn, failure) {
+  let timer;
+  const backstop = new Promise((resolve) => { timer = setTimeout(resolve, STOP_BACKSTOP_MS, 'backstop'); timer.unref?.(); });
+  try {
+    while (runtime.turns.get(sessionId) === turn) {
+      const watch = watchFree(sessionId);
+      try {
+        const woke = await Promise.race([watch.woken, backstop]);
+        if (woke === 'backstop' && runtime.turns.get(sessionId) === turn) throw new Error(failure);
+      } finally { watch.close(); }
+    }
+  } finally { clearTimeout(timer); }
 }
 
 // ---- 作業中の設定の変更（docs/design-system.md「作業中の設定の変更」） ------------------
@@ -5053,7 +5069,7 @@ async function recordSettingsChange(sessionId, changes, { live }) {
 
 /**
  * 予約を効かせるために、走っているターンを止める。予約は残し、次のターンの prepareTurn が適用する。
- * 「中断しています」は出さない（止めたことは見せない）。wait なら止まり終える（runtime.turns から消える）まで待つ（20 秒で諦める）
+ * 「中断しています」は出さない（止めたことは見せない）。wait なら止まり終える（runtime.turns から消える）まで待つ（STOP_BACKSTOP_MS で打ち切る）
  */
 async function stopTurnForSettings(sessionId, turn, { wait = true } = {}) {
   turn.abortReason ??= 'settings';
@@ -5061,12 +5077,7 @@ async function stopTurnForSettings(sessionId, turn, { wait = true } = {}) {
   settleAll('aborted', sessionId);
   broadcastRunning();
   if (!wait) return;
-  // Claude の停止は最悪 stopAckMs + stopExitMs（claude.mjs）かかる。OpenAI Codex の中断には期限が無いので、ここで打ち切る
-  const deadline = Date.now() + 20_000;
-  while (runtime.turns.get(sessionId) === turn) {
-    if (Date.now() > deadline) throw new Error(t('turn.settingsStopTimeout'));
-    await waitFree(sessionId, 250);
-  }
+  await awaitTurnStopped(sessionId, turn, t('turn.settingsStopTimeout'));
 }
 
 /**
