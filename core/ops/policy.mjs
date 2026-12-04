@@ -28,7 +28,7 @@ export const DECISIONS = ['allow', 'ask', 'deny', 'hidden'];
 /**
  * human-only にしてよいものの全部。WS のコマンド（commands）と設定の一覧のキー（settings）と、WS のコマンドを持たない操作の id（ops）。
  * ここに無いものは human-only にしない（操作の risk・tests/ops-baseline.json の human-only・設定の risk を tests/lint-ops.mjs が突き合わせる）。
- * 足すのは ADR の範囲。
+ * 足すときは docs/decisions/human-only-controls.md に従う。
  */
 export const HUMAN_ONLY = Object.freeze({
   // 承認モード。AI が自分の関所を緩められると承認フローが意味を失う（design.md §8.5）。承認カードへの応答も同じ。bot の承認モード（bots.setMode）も
