@@ -7,6 +7,7 @@ import { createThreadIndex } from '../../web/channels/thread-index.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
 import { parseTerms } from '../../web/session-find.mjs';
 import { sidebarRows } from '../../web/sidebar-rows.mjs';
+import { groupMarkState } from '../../web/sidebar-marks.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
 
 export const name = 'channels-side-ui';
@@ -83,6 +84,23 @@ export default async function (t) {
   t.ok('複数が稼働中なら各フォルダーを渡し、終了後は最後に使った作業場所を出す',
     workRow(workSessionIds, { b_owl: 'working', b_lynx: 'working' }).workFolders?.join(',') === '/trees/work,/projects/other'
     && workRow(workSessionIds).cwd === '/projects/other');
+
+  // bot の DM の会話は索引に入らない。裏の作業が残っていれば、Bots の行がまとめる行（dmRows）に衛星として渡す。
+  // 走りと承認待ちは botState が数えるので持たせない（二重にしない）
+  const dmSessions = [
+    { id: 'dm1', bot: { botId: 'b_owl', channelId: 'c_dm', kind: 'dm' }, lastModified: 5 },
+    { id: 'dm2', bot: { botId: 'b_lynx', channelId: 'c_dm2', kind: 'dm' }, lastModified: 6 },
+    { id: 'th1', bot: { botId: 'b_owl', channelId: 'c_1', threadId: 'p_0', kind: 'thread' }, lastModified: 7 },
+  ];
+  const dm = sidebarRows({
+    sessions: dmSessions, runningIds: new Set(['dm2']), waitingIds: new Set(['dm2']),
+    bgWaiting: new Map([['dm1', 2], ['th1', 1]]), threadIndex: { threads: [] },
+  }, [], () => false);
+  t.ok('DM の会話の裏の作業だけを、DM のチャンネルの行として渡す（スレッドの会話・裏の無い DM は渡さない）',
+    dm.dmRows.length === 1 && dm.dmRows[0].thread.channelId === 'c_dm' && dm.bgWaiting.get(dm.dmRows[0].id) === 2
+    && !dm.runningIds.has(dm.dmRows[0].id) && !dm.waitingIds.has(dm.dmRows[0].id));
+  const dmMark = groupMarkState(dm.dmRows, { bgWaiting: dm.bgWaiting });
+  t.ok('その行を groupMarkState に通すと衛星（数は 2）。あなた待ちは足さない', dmMark.kind === 'behind' && dmMark.behind === 2 && dmMark.waitingCount === 0);
 
   // ---- タブの点（05-2: 作業中 ◌ は出さない。05-3: あなた待ちの点は見ている側でも片付くまで残す）
   const dots = (o) => tabDots({ channels: [], botStates: [], chats: {}, ...o });

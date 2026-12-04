@@ -37,7 +37,14 @@ export function sidebarRows(state, visibleRows, hasUnread) {
     return { id, thread: { channelId: th.channelId, threadId: th.threadId, ...(th.branchOf ? { branch: true } : {}) }, bot: { botId: th.bots?.[0] ?? null, channelId: th.channelId, threadId: th.threadId, kind: 'thread' },
       title: th.title, status: th.status ?? '', lastModified: th.lastAt, stopped: th.stopped, ...workOf(th) };
   });
-  return { listed, unreadIds, runningIds, waitingIds, bgWaiting, threadRows };
+  // bot の DM の会話は索引（threadIndex）に入らないので、Bots の行がまとめる行を別に作る。
+  // 持たせるのは裏の作業（衛星）だけ。走りと承認待ちは bot の状態（botState）が数えるので、二重にしない
+  const dmRows = state.sessions.filter(s => s.bot?.kind === 'dm' && s.bot.channelId && bgWaiting.has(s.id)).map(s => {
+    const id = `dm:${s.id}`;
+    bgWaiting.set(id, bgWaiting.get(s.id));
+    return { id, thread: { channelId: s.bot.channelId, threadId: null }, bot: s.bot, lastModified: s.lastModified };
+  });
+  return { listed, unreadIds, runningIds, waitingIds, bgWaiting, threadRows, dmRows };
 }
 
 export function paintSidebar({
@@ -62,7 +69,7 @@ export function paintSidebar({
   }
   side.render(listed, {
     statuses, currentId: selected ?? null, runningIds: projection.runningIds, waitingIds: projection.waitingIds,
-    chromeWaitIds, answerWaitIds, threads: threadRows, threadsPending: !threadsLoaded, bgWaiting: projection.bgWaiting,
+    chromeWaitIds, answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !threadsLoaded, bgWaiting: projection.bgWaiting,
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft: null, backendLabels, pendingRows, pendingStatuses, schedules,

@@ -22,12 +22,13 @@ import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
 // 指している項目は aria-activedescendant で伝える。Tab 1 回で入って 1 回で抜ける（行が何百あっても）。
 // 矢印は指す項目を動かすだけで会話は開かない。Enter / Space で開く（docs/design-system.md §4.1「キーボード」）。
 import { runMark, satMark } from "./arc.mjs";
+import { rowMarkState, groupMarkState } from "./sidebar-marks.mjs";
+import { timeText } from "./schedule-times.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from './channels/thread-folders.mjs';
 import { fmt, t } from "./i18n.mjs";
 import { familiesOf } from "./family.mjs";
-import { timeText } from "./schedule-times.mjs";
 import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
 import { branchIcon } from "./icons.mjs";
 import { parseTerms, matchLocal, findRanges, localOrder, periodSince, pushRecentSearch, searchShortcutLabel, searchShortcutAria } from "./session-find.mjs";
@@ -91,14 +92,55 @@ export function unreadMark() {
   return mark;
 }
 
-/** 脇の行の時計の印と時刻の字（「◷ 14:20」「◷ 2:30 に再開」）。上限の後の再開・送信予定が同じ形 */
+/** 脇の行の時計の印と時刻の字（「◷ 14:20」「◷ 2:30 に再開」）。 */
 function scheduleMark(text, label = text) {
-  const mark = el('span', 'row-sched');
-  const svg = svgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  svg.append(svgEl('circle', { cx: 12, cy: 12, r: 8 }), svgEl('path', { d: 'M12 7v5l3 2' }));
+  const mark = el("span", "row-sched");
+  const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  svg.append(svgEl("circle", { cx: 12, cy: 12, r: 8 }), svgEl("path", { d: "M12 7v5l3 2" }));
   mark.append(svg, document.createTextNode(text));
-  mark.setAttribute('aria-label', label);
+  mark.setAttribute("aria-label", label);
   return mark;
+}
+
+/** 承認待ちの印。器の見出しでは文言を出さず ◆ だけ（2 件以上なら数を添える） */
+function approvalMark(n) {
+  const label = n > 1 ? t("sidebar.waitingCount", { count: n }) : t("sidebar.waiting");
+  const m = el("span", "wait only", n > 1 ? String(n) : "");
+  m.setAttribute("role", "img");
+  m.setAttribute("aria-label", label);
+  m.title = label;
+  return m;
+}
+
+/**
+ * 印の状態（web/sidebar-marks.mjs の rowMarkState・groupMarkState）から印を 1 つ作る。脇の行・見出し・器・bot の行はすべてこれを通す。
+ * waiting は場所に合わせて approval（◆）・dot（行の印）・text（行の字）を選ぶ。
+ * runningLabel は見出し・bot の行で変える。stopped は詳細のある会話では理由を引く。
+ */
+function markNode(state, { waiting = "approval", waitingLabel, runningLabel, stoppedLabel, stoppedRead } = {}) {
+  if (!state?.kind) return null;
+  if (state.kind === "waiting") {
+    if (waiting === "text") return el("span", "wait", waitingLabel ?? t("sidebar.waiting"));
+    if (waiting === "dot") {
+      const m = el("span", "wait only", "");
+      m.setAttribute("role", "img");
+      m.setAttribute("aria-label", waitingLabel ?? t("sidebar.waiting"));
+      return m;
+    }
+    return approvalMark(1);   // 見出しは ◆ だけ。数を添えるのは親の行の要約（famSummary）
+  }
+  if (state.kind === "running") return runMark(runningLabel ?? t("activity.turnRunning"));
+  if (state.kind === "behind") return satMark(state.behind ?? state.n ?? 1, t("activity.behindCount", { count: state.behind ?? state.n ?? 1 }));
+  if (state.kind === "stopped") return warnMark(stoppedLabel ?? (state.stopped && Object.keys(state.stopped).length ? interruptLabel(state.stopped) : interruptLabel(null)), { read: stoppedRead ?? state.stopped?.unread === false });
+  if (state.kind === "missed") return warnMark(t("schedule.sideMissed"));
+  if (state.kind === "scheduled") return scheduleMark(t("schedule.sideSend", { time: timeText(state.sendAt) }));
+  if (state.kind === "unread") return unreadMark();
+  return null;
+}
+
+/** 行に出す動きの印（あなた待ちの有無とは別）。 */
+function activityMarkNode(state, options) {
+  return markNode({ ...state, kind: state?.activityKind ?? null }, options);
 }
 
 /** 保存待ちの語（移動中・削除中・作成中）。回る弧は「動いている会話」の印なので置かず、語の上を光が通る（design-system.md §4.6） */
@@ -324,7 +366,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const chCollapsed = prefs.chCollapsed;        // 畳んだ置き場所（"bot:<id>" かチャンネルの id）
   const decided = new Set();                    // 人が開閉を決めた家族。決めるまで、今いる会話の器は開いたまま
   const made = new Set();                       // この画面で作った（まだ誰も付いていない）仮の状態
-  let last = { sessions: [], statuses: [], currentId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [] };
+  let last = { sessions: [], statuses: [], currentId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [], dmRows: [] };
   // エージェントの表示名。backendLabels は 2 つ以上あるときだけ届くので、無ければエージェントの記述の名前（内部の id は出さない）
   const agentTitle = (id) => last.backendLabels?.[id] ?? agentLabel(id) ?? agentName(id);
   // Channels（web/channels/sidebar.mjs）から借りるもの。bot の会話の行の印（アイコン・#チャンネル）と、検索の横断
@@ -447,9 +489,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       sec.setAttribute("role", "none");
       const isCollapsed = collapsed.has(st ?? "");
       // 動いている行（main が作業中）と、main は返答済みで裏だけを待っている行を分ける
-      // bgWaiting は、ターンが裏を待っている行と、ターンは終わったが裏の作業が残っている行（Codex の端末）
-      const active = rows.some((s) => last.runningIds.has(s.id) && !last.bgWaiting.has(s.id));
-      const behind = rows.reduce((n, s) => n + (last.bgWaiting.get(s.id) ?? 0), 0);
+      const groupState = groupMarkState(rows, last);
       if (isCollapsed) sec.classList.add("collapsed");
 
       const head = el("div", "grp-head status-head");
@@ -469,15 +509,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         head.classList.add('pending-status');
         if (pendingStatus.visible) head.append(pendingLabel(pendingStatus.text));
       }
-      // 畳んだ中に走っているものがあれば見出しに弧。走っていないときは印そのものを置かない（置くと回り続ける）
-      // 動いているものが 1 つでもあれば弧、裏を待っているだけなら衛星（docs/design-system.md §6）
-      // 印は 1 つだけ。あなた待ち → 弧 → 衛星 → 中断の三角 → 未読の順に強い
-      let stoppedMark = null;
-      if (isCollapsed && rows.some((s) => last.waitingIds.has(s.id))) head.append(approvalMark(1));
-      else if (isCollapsed && active) head.append(runMark(t("sidebar.somethingRunning")));
-      else if (isCollapsed && behind) head.append(satMark(behind, t("activity.behindCount", { count: behind })));
-      else if (isCollapsed && (stoppedMark = stoppedIn(rows))) head.append(stoppedMark);
-      else if (isCollapsed && rows.some(s => last.unreadIds.has(s.id))) head.append(unreadMark());
+      // 畳んだ見出しには、中の行の最も強い状態の印を 1 つだけ出す（docs/design-system.md §6）
+      const groupMark = markNode(groupState, { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: t("interrupt.groupMark") });
+      if (isCollapsed && groupMark) head.append(groupMark);
       if (st != null) {
         const add = el("button", "btn btn-icon grp-add");
         add.type = "button";
@@ -569,11 +603,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     r.dataset.session = s.id ?? "";
     if (s.thread) r.dataset.thread = `${s.thread.channelId}:${s.thread.threadId}`;
     const glyph = el("span", "one-mark");
-    const behind = last.bgWaiting.get(s.id);
-    if (last.waitingIds.has(s.id)) { const m = el("span", "wait only", ""); m.setAttribute("role", "img"); m.setAttribute("aria-label", waitingLabel(s.id)); glyph.append(m); }
-    if (behind || last.runningIds.has(s.id)) glyph.append(behind ? satMark(behind, t("activity.behindCount", { count: behind })) : placement ? satMark(1, t("activity.turnRunning")) : runMark(t("activity.turnRunning")));
-    if (!glyph.childNodes.length && s.stopped && placement) glyph.append(warnMark(interruptLabel(null)));
-    if (!glyph.childNodes.length && last.unreadIds.has(s.id)) glyph.append(unreadMark());
+    const markState = rowMarkState(s, last);
+    if (markState.waiting) glyph.append(markNode(markState, { waiting: 'dot', waitingLabel: waitingLabel(s.id) }));
+    const activityMark = activityMarkNode(markState);
+    if (activityMark) glyph.append(activityMark);
     const title = titleOf(s) || t("session.untitled");
     const text = rowPart("span", "row-t", title);
     const when = el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified));
@@ -661,23 +694,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     };
   }
 
-  function threadAttention(rows, directUnread = 0) {
-    return {
-      waiting: rows.some(s => last.waitingIds.has(s.id)),
-      running: rows.some(s => last.runningIds.has(s.id)),
-      children: rows.reduce((n, s) => n + (last.bgWaiting.get(s.id) ?? 0), 0),
-      unread: directUnread > 0 || rows.some(s => last.unreadIds.has(s.id)),
-    };
-  }
-
   function threadGroupMark(rows, directUnread) {
-    const { waiting, running, children, unread } = threadAttention(rows, directUnread);
-    if (waiting) return approvalMark(1);
-    if (running) return runMark(t("sidebar.somethingRunning"));
-    if (children) return satMark(children, t("activity.behindCount", { count: children }));
-    if (unread) return unreadMark();
-    if (rows.some(s => s.stopped)) return warnMark(interruptLabel(null));
-    return null;
+    return markNode(groupMarkState(rows, last, { directUnread }), { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: interruptLabel(null) });
   }
 
   function threadFolderIcon(archive) {
@@ -905,8 +923,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const key = `bot:${b.id}`;
     const selected = face === "channels" && directory.selected?.kind === "bot" && directory.selected.id === b.id;
     const state = directory.stateOf(b);
-    const attention = threadAttention(rows, directory.channels.get(b.dmChannelId)?.unread);
-    const signature = JSON.stringify([b, selected, state, attention, document.documentElement.lang]);
+    const groupState = groupMarkState(rows, last, {
+      directUnread: directory.channels.get(b.dmChannelId)?.unread,
+      waiting: state === "waiting", running: state === "working",
+    });
+    const signature = JSON.stringify([b, selected, state, groupState, document.documentElement.lang]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
       nextRows.set(key, cached);
@@ -929,13 +950,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     av.setAttribute("aria-hidden", "true");
     const label = rowPart("span", "grp-name chsec-name", b.name);
     const marks = [];
-    const waiting = state === "waiting" || attention.waiting;
-    const working = state === "working" || attention.running;
     // i18n-dynamic: channels:side.botState.
-    if (waiting) marks.push(approvalMark(1));
-    else if (working) marks.push(runMark(t("channels:side.botState.working")));
-    else if (attention.children) marks.push(satMark(attention.children, t("activity.behindCount", { count: attention.children })));
-    else if (attention.unread) marks.push(unreadMark());
+    const botMark = markNode(groupState, { runningLabel: t("channels:side.botState.working"), stoppedLabel: interruptLabel(null) });
+    if (botMark) marks.push(botMark);
     else if (state === "resting") marks.push(el("span", "row-when", t("channels:side.botState.resting")));
     head.setAttribute("aria-label", [b.name, spoken(marks)].filter(Boolean).join(", "));
     head.onclick = event => { if (!event?.target?.closest?.('button')) go(); };
@@ -1020,8 +1037,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!allByChannel.has(channelId)) allByChannel.set(channelId, []);
       allByChannel.get(channelId).push(thread);
     }
-    const matches = bots.map(b => [b, allByChannel.get(b.dmChannelId) ?? []])
-      .filter(([, rows]) => !filtered || rows.some(matchesFilter));
+    // bot の行がまとめるのは、DM のスレッド（索引に入る分）と DM の会話の裏の作業（last.dmRows）。絞り込みは前者だけで見る
+    const dmRowsOf = b => last.dmRows.filter(row => row.thread.channelId === b.dmChannelId);
+    const matches = bots.map(b => [b, [...(allByChannel.get(b.dmChannelId) ?? []), ...dmRowsOf(b)]])
+      .filter(([b]) => !filtered || (allByChannel.get(b.dmChannelId) ?? []).some(matchesFilter));
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
       : navigate({ kind: "bot", id: "new" });
@@ -1030,11 +1049,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       glyph: icon("M5 9a3 3 0 0 1 4-3 3.2 3.2 0 0 1 6 0 3 3 0 0 1 4 3c2 1 3 3 3 5 0 4-4 6-10 6S2 18 2 14c0-2 1-4 3-5zM9 11v4m6-4v4"),
       addLabel: t("channels:side.newBot"), add: createBot,
       mark: () => {
-        const state = matches.map(([b]) => directory.stateOf(b));
+        const states = matches.map(([b]) => directory.stateOf(b));
         const rows = matches.flatMap(([, threads]) => threads);
-        if (state.includes("waiting") || rows.some(s => last.waitingIds.has(s.id))) return approvalMark(1);
-        if (state.includes("working")) return runMark(t("channels:side.botState.working"));
-        return threadGroupMark(rows, matches.some(([b]) => directory.channels.get(b.dmChannelId)?.unread > 0));
+        return markNode(groupMarkState(rows, last, {
+          directUnread: matches.some(([b]) => directory.channels.get(b.dmChannelId)?.unread > 0),
+          waiting: states.includes("waiting"), running: states.includes("working"),
+        }), { runningLabel: t("channels:side.botState.working"), stoppedLabel: interruptLabel(null) });
       },
     });
     if (!botGroup.closed) {
@@ -1271,23 +1291,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return svg;
   }
 
-  /** 承認待ちの印。器の見出しでは文言を出さず ◆ だけ（2 件以上なら数を添える） */
-  function approvalMark(n) {
-    const label = n > 1 ? t("sidebar.waitingCount", { count: n }) : t("sidebar.waiting");
-    const m = el("span", "wait only", n > 1 ? String(n) : "");
-    m.setAttribute("role", "img");
-    m.setAttribute("aria-label", label);
-    m.title = label;
-    return m;
-  }
-
-  /** 畳んだ中に中断した会話があれば三角（中に未読の中断が 1 つでもあれば --ink）。無ければ null */
-  function stoppedIn(list) {
-    const stopped = list.map((s) => last.interrupted.get(s.id)).filter(Boolean);
-    if (!stopped.length) return null;
-    return warnMark(t("interrupt.groupMark"), { read: !stopped.some((x) => x.unread) });
-  }
-
   /**
    * 畳んだグループの親の行に出す枝の要約。中の様子を開かずに読めるようにする。
    * 印（走っている・裏で待っている・中断・未確認・承認待ち）だけ。状態ごとの件数と枝の本数は出さない
@@ -1295,15 +1298,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    */
   function famSummary(list) {
     const sum = el("span", "fam-sum");
-    const active = list.some((s) => last.runningIds.has(s.id) && !last.bgWaiting.has(s.id));
-    const behind = list.reduce((n, s) => n + (last.bgWaiting.get(s.id) ?? 0), 0);
-    const waiting = list.filter((s) => last.waitingIds.has(s.id)).length;
-    let stoppedMark = null;
-    if (active) sum.append(runMark(t("sidebar.somethingRunning")));
-    else if (behind) sum.append(satMark(behind, t("activity.behindCount", { count: behind })));
-    else if ((stoppedMark = stoppedIn(list))) sum.append(stoppedMark);
-    else if (list.some((s) => last.unreadIds.has(s.id))) sum.append(unreadMark());
-    if (waiting) sum.append(approvalMark(waiting));
+    // 動きの印（弧・衛星・中断・未読）と、承認待ちの数の ◆ を並べる
+    const state = groupMarkState(list, last);
+    const mark = activityMarkNode(state, { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: t("interrupt.groupMark") });
+    if (mark) sum.append(mark);
+    if (state.waitingCount) sum.append(approvalMark(state.waitingCount));
     return sum;
   }
 
@@ -1408,20 +1407,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // 右クリックと同じメニューを開く「…」。キーボードは一覧の Shift+F10・メニューキーで同じメニュー
     if (menu) title.push(rowMenuPart(t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), menu));
     const meta = [];
-    // 走っていれば弧。裏だけを待っていれば衛星（ターンが終わっても裏の作業が残っている会話を含む）
-    const behind = last.bgWaiting.get(s.id);
-    // 中断した会話は注意の三角（未読は --ink、開いた後は --ink-weak）。次のターンが始まるまで残る。走っていればそちらが先
-    const stopped = last.interrupted.get(s.id);
-    const moving = last.runningIds.has(s.id) || behind;
-    // 送信予定（時刻が先にある）は時計と「9:00 に送信」。過ぎて送らなかった予定は三角と「送信予定を過ぎた」
-    const sched = last.schedules.get(s.id);
-    const sendAt = !moving && !stopped && !sched?.missed && Number.isFinite(sched?.next) ? sched.next : null;
-    const missed = !moving && !stopped && Boolean(sched?.missed);
-    if (moving) meta.push(behind ? satMark(behind, t("activity.behindCount", { count: behind })) : runMark(t("activity.turnRunning")));
-    else if (stopped) meta.push(warnMark(interruptLabel(stopped), { read: !stopped.unread }));
-    else if (missed) meta.push(warnMark(t('schedule.sideMissed')));
-    else if (sendAt) meta.push(scheduleMark(t('schedule.sideSend', { time: timeText(sendAt) })));
-    else if (last.unreadIds.has(s.id)) meta.push(unreadMark());
+    // 行の印は共通の判定（web/sidebar-marks.mjs）。中断・送信予定の理由の字はこの行の今の見た目のまま残す
+    const markState = rowMarkState(s, last);
+    const stopped = markState.stopped;
+    const moving = Boolean(markState.running || markState.behind);
+    const sendAt = markState.sendAt;
+    const missed = markState.missed;
+    const activityMark = activityMarkNode(markState);
+    if (activityMark) meta.push(activityMark);
     // 自分で押した中断でないもの（更新・終了・再起動）は理由の字も出す。読み上げは三角の名前が同じことを言うので読ませない
     if (stopped && !moving && showsReasonInMeta(stopped)) {
       const why = el("span", "row-why", interruptLabel(stopped));
@@ -1436,7 +1429,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (s.bot) { r.classList.add("botwait"); meta.push(botChannelMark(s)); }
     // 端末の AI から任された会話の出どころ（⇄ 端末の AI。リモートのバッジと同じ差しの青。docs/specs/remote-relay.md）
     if (s.delegation?.remote) meta.push(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
-    if (last.waitingIds.has(s.id)) meta.push(el("span", "wait", waitingLabel(s.id)));
+    if (markState.waiting) meta.push(markNode(markState, { waiting: 'text', waitingLabel: waitingLabel(s.id) }));
     if (pendingRow?.visible) meta.push(pendingLabel(pendingRow.text, pendingRow.queued));
     const when = !pendingRow?.visible && !sendAt && !missed
       ? el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified)) : null;
@@ -2128,6 +2121,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         pendingStatuses: o.pendingStatuses ?? new Map(),
         // bot のスレッドの行（会話に似た形: id "thread:<チャンネル>:<根>"・thread・bot・title・status・lastModified）
         threads: o.threads ?? [],
+        // bot の DM の会話の行（索引に入らない。裏の作業の衛星だけを Bots の行へ渡す。web/sidebar-rows.mjs）
+        dmRows: o.dmRows ?? [],
         threadsPending: o.threadsPending ?? false,
       };
       // 使われなくなった仮のグループは捨てる。使われ始めたものは statuses 側に移る
@@ -2152,12 +2147,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         const channel = directory.channels.get(s.thread.channelId);
         return channel && !channel.archivedAt && !channel.home;
       });
-      const channelAttention = threadAttention(channelThreads);
+      const channelState = groupMarkState(channelThreads, last);
       return {
         waiting: mine.some((s) => last.waitingIds.has(s.id)),
         unread: mine.some(unread),
-        channelThreadsUnread: channelAttention.unread,
-        channelThreadsWaiting: channelAttention.waiting,
+        channelThreadsUnread: channelState.unread,
+        channelThreadsWaiting: channelState.waitingCount > 0,
       };
     },
     /** チャンネルと bot の一覧（bot の会話の行の印・検索のチャンネル名）。Channels の脇が読むたびに渡す */

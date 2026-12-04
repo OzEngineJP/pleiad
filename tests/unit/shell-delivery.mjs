@@ -88,6 +88,7 @@ export default async function (t) {
     const jobsOf = async () => (await c.cmd('running')).background.filter((x) => x.sessionId === sessionId).flatMap((x) => x.tasks);
     const listed = await until(async () => (await jobsOf()).find((x) => x.id === jobId));
     t.ok('start のジョブは会話の裏の一覧に kind: shell で出る', listed?.kind === 'shell', JSON.stringify(listed));
+    t.ok('start のジョブは終わりの知らせが届くので waitable で出る（一覧の行が衛星を付けられる）', listed?.waitable === true, JSON.stringify(listed));
     const entry = (await c.cmd('running')).background.find(x => x.sessionId === sessionId && x.tasks.some(y => y.id === jobId));
     t.ok('ply_shell advertises output and stop capabilities to the UI', entry?.capabilities?.backgroundDetails === true && entry.capabilities.stopBackground === true);
     const detail = await until(async () => {
