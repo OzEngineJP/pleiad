@@ -11,7 +11,7 @@ export const hasPendingChild = tasks => tasks.some(r =>
  * ready は離れた端末への通知用で、画面が居るかによらず、落ち着いた時点で 1 回だけ呼ぶ。
  * info.startedAt は 30 秒未満のターンを通知から外すために ready へ渡す。info.uuid はターンの最後の発言の id で、通知の一覧の飛び先として ready へ渡す。info.bot は bot の会話の種類（sidecar の bot.kind）で、画面への completionReady に `bot` として載せる。
  */
-export function createCompletionNotices({ busy, send, ready = () => {}, prepareChannelPost }) {
+export function createCompletionNotices({ busy, send, ready = () => {}, prepareChannelPost, onChanged = () => {} }) {
   const pending = new Map();
   const flush = (sessionId) => {
     const entry = pending.get(sessionId);
@@ -56,6 +56,7 @@ export function createCompletionNotices({ busy, send, ready = () => {}, prepareC
       flush(sessionId);
     },
     changed(sessionId) {
+      try { onChanged(sessionId); } catch { /* 会話が空いたことを知りたい側の失敗で、完了の通知を止めない */ }
       if (sessionId) flush(sessionId);
       else for (const id of pending.keys()) flush(id);
     },

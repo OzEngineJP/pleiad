@@ -112,7 +112,8 @@ function frontMainWindow() {
 let requestId = 0;
 const { createDesktopNotifications, windowInFront } = require('./notifications.cjs');
 // OS の前面の窓（Win32 が読めたときだけ。下の loadWin32 で入る）。通知を止める「見ている」は、窓が実際に前面のときだけ
-let foregroundWindow = null;
+let foregroundWindow = null, windowFrontWatch = null;
+const { watchWindowFront } = require('./window-front.cjs');
 const notifyCompletion = createDesktopNotifications({ Notification, getWindow: () => window, icon: path.join(__dirname, 'icon.png'),
   isInFront: () => windowInFront(window, foregroundWindow) });
 // electron-builder.yml の appId と、スタートメニューのショートカットの AUMID（build/installer.nsh）に揃える。
@@ -589,6 +590,8 @@ async function boot() {
   }
   window.removeMenu();
   trust.register(window, { kind: 'local', origin });
+  // 窓が OS の前面にあるかを画面へ知らせる（通知の「見ている」と在席の報告の基準。windowInFront と同じ）
+  windowFrontWatch = watchWindowFront(window, { foreground: foregroundWindow });
   // 読み込み直した画面は別の版かもしれない。切り替えの表示を持つかは、その画面の hello で知る
   const onLoopPrompt = createLoopPrompter({ dialog, t });
   let dumpPruneTimer = null;
@@ -621,7 +624,7 @@ async function boot() {
     onCrashDumped: scheduleDumpPrune,
   });
   remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage, trust,
-    icon: path.join(__dirname, 'icon.png'), external, workerRequest,
+    icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
     desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
   remoteWindows.attach();
   remoteWindows.attachWorker(messages);
@@ -815,6 +818,10 @@ ipcMain.handle('ply:choose-folder', async event => {
   trusted(event);
   const result = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'] });
   return result.canceled ? null : result.filePaths[0];
+});
+// 画面の初めの値（preload が 1 度だけ同期で聞く）。読めない・信頼できない送り元は前面として扱う（今までの判定と同じ）
+ipcMain.on('ply:window-front-get', event => {
+  try { trusted(event); event.returnValue = windowFrontWatch ? windowFrontWatch.get() : true; } catch { event.returnValue = true; }
 });
 ipcMain.handle('ply:notify-completion', (event, notice) => {
   trusted(event);

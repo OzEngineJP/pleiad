@@ -580,11 +580,61 @@ export default async function (t) {
         await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: w.posts[2] });   // 始めている間に 2 通目: 途中送信できず pending のまま
         t.ok('F-1: 前提: 1 通目が始まる前に 2 通目は pending（まだ配れない）', calls.length === 1 && (await w.d.inbox.list({ status: 'pending' })).some((i) => i.postId === 'p_3'));
         reject(new Error('cwd missing'));
-        await sleep(3600);
+        await tick();
         t.ok('F-1: 始められなかった後、たまっていた出来事は配り直される（次の @ まで取り残さない）。失敗した 1 通目は結果不明のまま送り直さない', calls.length === 2 && calls[1].prompt.includes('post="p_3"')
           && (await w.d.inbox.list({})).find((i) => i.postId === 'p_2')?.status === 'unknown', JSON.stringify([calls.length, await w.d.inbox.list({})]));
         const notStartedPost = w.posts.find((p) => p.state === 'failed' && p.turn);
         t.ok('始められなかった失敗も、返事の場所に「失敗」の投稿（理由 failure つき・本文なし）で出る', notStartedPost?.failure === 'cwd missing' && !notStartedPost.failedWithBody && notStartedPost.threadId === 'p_root', JSON.stringify(w.posts.filter((p) => p.turn)));
+      }
+
+      // F-3: 始められない理由が長く続いても（3 回の再試行より長くても）、解けた出来事（onFree）で 1 回だけ配る。時間・回数では諦めも再試行もしない
+      {
+        const w = world('plain');
+        w.turns.delete('s1');
+        let blocked = true;
+        w.host.noticeBlocked = async () => blocked;
+        await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: w.posts[1] });
+        for (let i = 0; i < 5; i++) { w.d.onFree('other'); await tick(); }   // 別の会話の出来事・理由がまだ解けていない出来事では配らない
+        t.ok('F-3: 会話が塞がっている間は、何度出来事が来ても配らず、出来事は pending のまま残る', w.started.length === 0 && await statusOf(w, 'p_2') === 'pending', String(w.started.length));
+        blocked = false;
+        w.d.onFree('s1');
+        w.d.onFree('s1');
+        await tick();
+        t.ok('F-3: 会話が空いた出来事で、取り残されていた出来事が 1 回だけ配られる（二重に配らない）', w.started.length === 1 && w.started[0].args.prompt.includes('post="p_2"'), String(w.started.length));
+        await tick();
+        t.ok('F-3: 配った後は時間では配り直さない', w.started.length === 1);
+      }
+
+      // F-4: 更新のリースで見送った配りは、リースが解けた出来事（引数なしの onFree）で配る。解ける直前に出来事が来ても取りこぼさない
+      {
+        const w = world('plain');
+        w.turns.delete('s1');
+        let updating = true;
+        w.host.updating = () => updating;
+        await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: w.posts[1] });
+        t.ok('F-4: 更新中は見送り、見送ったことが分かる', w.started.length === 0 && w.d.isUpdateDeferred('s1'));
+        updating = false;
+        w.d.onFree();
+        await tick();
+        t.ok('F-4: 更新が終わった出来事で配られる', w.started.length === 1 && !w.d.isUpdateDeferred('s1'), String(w.started.length));
+      }
+
+      // F-5: 始められない失敗が 3 回を超えて続いても、たまった出来事を取り残さない（失敗した出来事は結果不明のまま。送り直さない）
+      {
+        const w = world('plain');
+        w.turns.delete('s1');
+        const rejects = [];
+        w.host.runTurn = (args) => new Promise((_, r) => { w.started.push({ args }); rejects.push(r); });
+        let post = 1;
+        await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: w.posts[post] });
+        for (let round = 0; round < 5; round++) {
+          const extra = { ...w.posts[2], id: `p_x${round}`, at: 10 + round };
+          w.posts.push(extra);
+          await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: extra });   // 始めている間にたまる
+          rejects[round](new Error('cwd missing'));
+          await tick();
+        }
+        t.ok('F-5: 失敗が 5 回続いても、そのたびにたまった出来事が配り直される', w.started.length === 6 && w.started[5].args.prompt.includes('post="p_x4"'), String(w.started.length));
       }
 
       // F-2: ターンの記録ができた後に始まらず戻された（requeue）とき、delivering のまま固まらず、記録を片付けて配り直す
@@ -612,7 +662,10 @@ export default async function (t) {
         const turnPosts = w.posts.filter((p) => p.turn);
         t.ok('F-2: turnExtras の後の requeue でも、出来事は delivering のままにならず pending に戻り、作業中の記録・投稿は片付く', (await w.d.inbox.list({})).find((i) => i.postId === 'p_2')?.status === 'pending' && w.d.activeCount() === 0
           && turnPosts.length === 1 && turnPosts[0].state === 'stopped' && !statuses.includes('unknown'), JSON.stringify([await w.d.inbox.list({}), w.d.activeCount(), turnPosts.map((p) => p.state), statuses]));
-        await sleep(3500);
+        await tick();
+        t.ok('F-2: 戻された後は、解放の出来事（onFree）が来るまで待つ（時間では配り直さない）', calls.length === 1, String(calls.length));
+        w.d.onFree('s1');
+        await tick();
         t.ok('F-2: 配り直しで新しいターンが始まり、同じ出来事を渡す', calls.length === 2 && calls[1].prompt.includes('post="p_2"'), String(calls.length));
         // 終わりが届かなかった記録（次のターンの turnExtras が片付ける）の途中送信（渡った合図待ち）も、delivering のまま固まらず、次のターンで送り直す
         const c = world('confirm');

@@ -32,7 +32,19 @@ if (info) {
     },
     closeWindow: () => ipcRenderer.send('ply:remote-close'),
   });
+  // この窓が OS で前面にあるか（desktop/window-front.cjs）。初めの値は main に 1 度だけ同期で聞き、以後は変わるたびに届く
+  let windowFront = true;
+  try { windowFront = ipcRenderer.sendSync('ply:remote-window-front-get') === true; } catch { windowFront = true; }
+  const frontListeners = new Set();
+  ipcRenderer.on('ply:window-front-changed', (_event, value) => {
+    windowFront = value === true;
+    for (const listener of [...frontListeners]) { try { listener(windowFront); } catch { /* 1 つの失敗で止めない */ } }
+  });
   contextBridge.exposeInMainWorld('plyDesktop', {
+    windowFront: {
+      get: () => windowFront,
+      onChange: listener => { frontListeners.add(listener); return () => frontListeners.delete(listener); },
+    },
     platform: process.platform,
     setTitleBar: colors => ipcRenderer.send('ply:remote-title-bar', colors),
     notifyCompletion: notice => ipcRenderer.invoke('ply:remote-notify-completion', notice),

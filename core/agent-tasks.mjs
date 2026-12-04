@@ -50,8 +50,14 @@ const MODEL_REROUTE_MAX = 6;
 // すぐ終わる裏の作業（短いサブエージェントなど）のたびに、依頼元のターンを起こさない。知らせ直す周期がこれより短ければ周期に合わせる
 const BACKGROUND_FIRST_MS = 60_000;
 // 子の再試行の待ちを「待っている」（status: waiting・依頼元への知らせ）に数える長さ。上限による待ちは長さによらず数える。
-// 一時的な失敗の短い待ち（数秒〜数十秒で自分で戻る）のたびに、依頼元のターンを起こさない
-const RETRY_WAIT_MS = 60_000;
+// 一時的な失敗の短い待ち（数秒〜数十秒で自分で戻る）のたびに、依頼元のターンを起こさない。
+// 長さはバックエンドが告げた「次の再試行まで」で、こちらが時間で出来事を代わりにしているのではない（#307 の 2・知らせる量の決まり）。
+// 待ちが明けたという出来事は、retrying が空に戻ることで別に拾う
+const RETRY_NOTICE_MIN_WAIT_MS = 60_000;
+// 完了通知が「プロンプトを渡す前の失敗」（undelivered。未ログイン・ACP の版・アカウントの削除中など）で戻ったときの、送り直しまでの間。
+// 失敗の理由はバックエンドの外の状態で、ここからは直ったという出来事を観測できない。間隔を空けないと、失敗する起動を 500ms ごとに繰り返す
+// （#307 の 2・観測できない相手への再試行の間隔）。依頼元が忙しいだけの戻り（requeue）は間隔なしで、空いた出来事のたびに送り直す
+const NOTICE_RESEND_BACKOFF_MS = 60_000;
 // これらの通知の状態なら、今の rejections は依頼元へ渡した（か、止めた）。ply_task_send で始まる次の回は新しく数え直す
 // read: 依頼元が ply_task_status / ply_task_wait で完了と結果を受け取った（完了通知は送らない）
 const NOTICED = new Set(['delivering', 'sent', 'unknown', 'suppressed', 'read']);
@@ -205,7 +211,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 承認待ちか。ホストに任せたタスクの写しは、ホストの便り（hostWaiting）か、依頼元の会話に中継された承認の有無で決まる
   // 子の再試行の待ち（走っている手元の子だけ）と、そのうち「待っている」に数えるもの（上限・長い待ち・次の時刻が分からない待ち）
   const retryOf = r => !r.host && r.status === 'running' && r.sessionId ? retrying(r.sessionId) ?? null : null;
-  const longRetry = rt => Boolean(rt) && (rt.limit || !Number.isFinite(rt.next) || rt.next - (rt.seenAt ?? rt.since ?? now()) >= RETRY_WAIT_MS);
+  const longRetry = rt => Boolean(rt) && (rt.limit || !Number.isFinite(rt.next) || rt.next - (rt.seenAt ?? rt.since ?? now()) >= RETRY_NOTICE_MIN_WAIT_MS);
   const retryWaitOf = r => { const rt = retryOf(r); return longRetry(rt) ? rt : null; };
   // 依頼元を人が止めている間の終了通知は送らず、依頼元の次のターンの始めに渡す（takeHeld）。
   // 依頼元の会話ごと止めた・取り消した子孫の行（ownerStop。依頼元のターンが始まったら ownerResumed が外す）と、
@@ -940,7 +946,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         ? new Map(await Promise.all(sending.filter(current)
           .map(async r => [r.taskId, await recoverNotice(structuredClone(r)).catch(() => 'unknown')])))
         : new Map();
-      const retryAt = now() + RETRY_WAIT_MS;
+      const retryAt = now() + NOTICE_RESEND_BACKOFF_MS;
       if (outcome === 'ok') noticeFailureShown.delete(owner);
       await serial(async () => {
         for (const r of sending) {

@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { N } from '../lib/dom-stub.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
-import { createCompletionNotifications } from '../../web/notifications.mjs';
+import { createCompletionNotifications, createClientCompletionNotifications, desktopFront } from '../../web/notifications.mjs';
 import { createPresenceReporter, REFRESH_MS } from '../../web/presence.mjs';
 import { setupNotifySettings, phoneState, lastSentText } from '../../web/notify-settings.mjs';
 import { setupMobileNotify } from '../../web/mobile-notify.mjs';
@@ -83,6 +83,52 @@ export default async function (t) {
   t.ok('OS 通知: 知らない種類・completedAt の無い失敗は受けない', notify({ sessionId: 'a', kind: 'weird', completedAt: 6, body: 'x' }) === false
     && notify({ sessionId: 'a', kind: 'failed', body: 'x' }) === false);
   t.ok('OS 通知: 見出しが無ければ失敗の既定の文', notify({ sessionId: 'z', kind: 'failed', completedAt: 1, body: 'x' }) === true && native.at(-1).title.length > 0 && native.at(-1).title !== native[0].body);
+
+  // ── 「見ている」の判定（デスクトップ版は OS の前面と表示しているタブを見る。ブラウザー・スマホは今まで通り） ──
+  {
+    const view = { visibilityState: 'visible', hasFocus: () => true };
+    let front = true, tab = 'chats', scope = null, modal = null, at = 0;
+    const make = plyDesktop => {
+      const sink = [];
+      const host = { plyDesktop, Notification: class { static permission = 'granted'; constructor(title) { sink.push(title); } close() {} }, focus() {} };
+      const ports = { document: view, host, notifyPc: { done: true, reply: true, failed: true }, shellStopped: false,
+        state: { current: 'chat-1' }, modalWatchId: () => modal, channelsUi: { get tab() { return tab; }, completionScope: () => scope },
+        notificationNavigation: { open: () => {} }, openNotificationSettings: () => {} };
+      const api = createClientCompletionNotifications(ports);
+      /** 完了が来て、通知が出たか（出た = 見ていない） */
+      const notified = event => { const before = sink.length; api.completionNotifications.completed({ type: 'completionReady', completedAt: ++at, ...event }, { title: 't' }); return sink.length > before; };
+      return { api, ports, notified };
+    };
+    const d = make({ windowFront: { get: () => front } });
+    front = false;
+    t.ok('「見ている」: OS で前面でなければ、開いているチャットでも見ていない（通知が出る）', d.api.watchingNow() === false && d.notified({ sessionId: 'chat-1' }) === true);
+    front = true; tab = 'channels';
+    t.ok('「見ている」: bot のタブを表示中は、最後に開いたチャットが終わっても見ていない（通知が出る）', d.api.viewingChat() === null && d.notified({ sessionId: 'chat-1' }) === true);
+    tab = 'chats';
+    t.ok('「見ている」: 前面でチャットのタブにその会話を出していれば見ている（通知は出ない）', d.api.viewingChat() === 'chat-1' && d.notified({ sessionId: 'chat-1' }) === false);
+    modal = 'child-1'; tab = 'channels';
+    t.ok('「見ている」: 前面でモーダルを開いている子の会話は、タブに関わらず見ている', d.notified({ sessionId: 'child-1' }) === false);
+    front = false;
+    t.ok('「見ている」: 前面でなければモーダルの子の会話も見ていない', d.notified({ sessionId: 'child-1' }) === true);
+    modal = null; scope = { channelId: 'c1', threadId: 't1' };
+    const thread = { sessionId: 'th-1', bot: 'thread', channelPost: { channelId: 'c1', threadId: 't1' } };
+    front = true;
+    t.ok('「見ている」: 前面で bot のスレッドを見ていれば見ている（今の completionScope のまま）', d.notified(thread) === false);
+    front = false;
+    t.ok('「見ている」: 前面でなければ、スレッドを開いていても見ていない', d.notified(thread) === true);
+
+    // ブラウザー・スマホのアプリ（windowFront が無い）は、可視だけで決める。前面もタブも見ない
+    const b = make(undefined);
+    tab = 'channels'; front = false;
+    t.ok('「見ている」: windowFront が無ければ今まで通り（前面もタブも見ない）', b.api.watchingNow() === true && b.api.viewingChat() === 'chat-1' && b.notified({ sessionId: 'chat-1' }) === false);
+    view.visibilityState = 'hidden';
+    t.ok('「見ている」: 画面が隠れていれば見ていない', b.api.watchingNow() === false);
+    view.visibilityState = 'visible';
+    b.ports.shellStopped = true;
+    t.ok('「見ている」: スマホの殻が背面なら見ていない', b.api.watchingNow() === false);
+    t.ok('desktopFront: windowFront が無ければ null・あれば真偽（読めなければ前面扱い）', desktopFront({}) === null && desktopFront({ plyDesktop: { windowFront: { get: () => false } } }) === false
+      && desktopFront({ plyDesktop: { windowFront: { get: () => { throw new Error('x'); } } } }) === true);
+  }
 
   // ── presence の知らせ ──
   let clock = 1000;
