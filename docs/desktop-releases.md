@@ -24,13 +24,18 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 1. `releases/0.12.0-beta.10.json` の原稿を書く（直前の版の形に合わせる）。無ければ、スクリプトが雛形を置いて止まる（書いてから同じコマンドをもう一度）。別の場所で書いた原稿は `--notes <file>` で取り込む。
 2. `node scripts/release-bump.mjs 0.12.0-beta.10` を打つ。スクリプトは、次を順に行う。
    - 前提の検査: ブランチが main・作業ツリーが clean（原稿だけ未追跡でよい）・origin/main より遅れていない・版が今までの最新より新しい・タグ `v0.12.0-beta.10` がローカルにも origin にも無い。1 つでも外れたら何も書かずに止まる。
+   - `--from <ブランチ>` を付けたときは、最初に統合したブランチを main に早送りする（`git fetch` → そのブランチが origin/main を含み main の先にあることを確かめる → `git merge --ff-only`）。含んでいなければ止まり、main は動かさない。早送りしたあとに止まったら main は元の位置へ戻る。`--dry-run` では動かさない。
    - package.json・package-lock.json の版を書き換える（CRLF のファイルは CRLF のまま）。
    - `npm run release:prepare` で `web/release-info.json` を作り直し、`node scripts/release-info.mjs --require-new-notes` で原稿を検査する（直前の版と同じ原稿なら止まる）。
    - 速い確認（`node tests/run.mjs release-ci-gate`）を流す。
    - 版・原稿・生成物の 4 ファイルだけを commit し（題は `<版>: <原稿の見出し>`。`--subject`・`--trailer` で変えられる）、タグ `v0.12.0-beta.10` を付ける。
    - 途中で失敗したら、版と生成物は元に戻る（commit もタグも作らない）。
-3. 既定では push しない。表示された `git push --atomic origin main v0.12.0-beta.10` を打つ（main とタグが一緒に通るか一緒に落ちる）。`--push` を付けたときだけ、スクリプトが送る。送ると `Evaluation release` が起動し、同じ commit の CI の結果を待って公開する。main に取り込んだ変更を push せずに残したまま版を上げない（確認前の変更がリリースに混ざる）。
+3. 既定では push しない。表示された `git push --atomic origin main v0.12.0-beta.10` を打つ（main とタグが一緒に通るか一緒に落ちる）。`--push` を付けたときだけ、スクリプトが送る。送ると `Evaluation release` が起動し、同じ commit の CI の結果を待って公開する。push しないで終わると、スクリプトは「main が origin/main より N commit 進んでいる」と大きく警告し、送る命令とやめる手順（`git tag -d` と `git reset --hard origin/main`）を出す。このまま置かない（別の会話が main から worktree を切ると、確認前の変更が混ざる）。既定で push しないのは、タグの push が公開を始める最後の人の判断だから（[決定](decisions/release-authorization.md)）。
 `--dry-run` は前提の検査だけ（何も書かない）。`--offline` は origin を見ない（一時の clone での練習用）。
+
+**手元の main は、push の直前にだけ動かす。** `.githooks/reference-transaction` が、origin/main に無いコミットへの main の更新（commit・merge・早送り・reset・rebase）を断る。通るのは、origin/main への追いつき（`git pull --ff-only`・`git reset --hard origin/main`）、環境変数 `PLEIAD_MAIN_UPDATE=1` を付けたとき、origin/main の無いリポジトリ。`release-bump.mjs` は自分が動かす git にだけ `PLEIAD_MAIN_UPDATE=1` を付ける。統合したブランチの出し方は 2 通り。
+- worktree のブランチで検証が通ったら、そのブランチから `git push origin HEAD:main` で出し、main で `git pull --ff-only` する（main は追いつくだけ）。
+- 版上げと一緒に出すときは、統合ブランチを `node scripts/release-bump.mjs <版> --from <ブランチ> --push` に渡す（早送り・版の commit・タグ・push を 1 回で行う）。
 
 CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通常の公式配布URLがサーバー障害や通信エラーで使えないときは、同じ公式リリースのGitHub APIへ切り替える。どちらもnpmパッケージに固定されたSHA-256で検証してから展開し、配布物の生成にも同じ検証済みアーカイブを渡す。古いタグのやり直しでも、同じ固定の SHA-256 での検証は維持する。
 リリースでは `--release` を付け、Windowsのx64・Arm64両方のアーカイブと、インストーラー生成に使うNSIS・追加部品を準備する。追加部品もビルドツールの依存パッケージに固定されたハッシュで検証する。ビルド後は実行ファイルのCPU種別を確認し、Arm64側にx64が入った配布物の公開を止める。
@@ -352,7 +357,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
    配信率は自動で上げない。障害・問い合わせの確認に基づき判断する。
    ただし、リポジトリは 2026-10-14 から immutable releases を有効にしている。公開済みのリリースの資産は差し替えられないので、公開後に `latest.yml` を上げ直す `rollout` は失敗する。段階配信が要るときは、下書きのうちに配信率を決めて `publish` する（公開後に率を変えるなら、immutable releases を外すか、次の版で行う）。
 
-CIは無断でバージョンを決めたりコミット・タグを作ったりしない。ソースと配布先へのpush/公開は明示的な操作（`release-bump.mjs` は人が打つコマンドで、`--push` を付けたときだけ push する）。
+CIは無断でバージョンを決めたりコミット・タグを作ったりしない。ソースと配布先へのpush/公開は明示的な操作（`release-bump.mjs` は人が打つコマンドで、`--push` を付けたときだけ push する。push しなかったときは、main が origin/main より進んだまま残ると警告する）。
 既存の `Desktop packages` は未署名の評価用生成として残す。
 
 ## 配信停止と先行版
