@@ -103,6 +103,9 @@ export async function codexContextRpc(context, cwd, nativeRpc, { acquire = null 
     // 名前ごとのモデル: 設定に在る名前だけ enabled=false にする（在る名前以外は起動に失敗する）
     const wanted = new Set(context.mcp.suppress ?? []);
     if (wanted.size) {
+      // codex_apps（組み込みのコネクター）は名前で選べず、止めた MCP と同じサービスへの別経路になりうる。
+      // 何かを止めたときだけ features.apps も止める（何も止めない会話では、利用者が自分で使うアプリ連携に触らない）
+      config['features.apps'] = false;
       const result = await nativeRpc.request('config/read', { cwd, includeLayers: false });
       if (!result.config) throw new Error(t('backends.context.codexMcp'));
       // -c の点つきのパーサーは、点や引用符を含む名前を扱えない。そういう名前は止められない

@@ -199,6 +199,12 @@ export default async function (t) {
       plyMcp.config['features.apps'] === false && plyMcp.config.mcp_servers?.notion?.enabled === false);
     t.ok('Codex: MCP がネイティブ担当のときは features.apps に触らない',
       nativeMcp.config['features.apps'] === undefined && nativeMcp.config.mcp_servers === undefined);
+    const namedMcp = await codexContextRpc({ owners: { instruction: 'native', skill: 'native', mcp: 'ply' }, mcp: { named: true, suppress: [] } }, repo, mcpRpc());
+    const namedSuppress = await codexContextRpc({ owners: { instruction: 'native', skill: 'native', mcp: 'ply' }, mcp: { named: true, suppress: ['notion'] } }, repo, mcpRpc());
+    t.ok('Codex: 名前ごとのモデルで MCP を 1 つでも止めるときは features.apps=false（codex_apps が止めた MCP の別経路にならない）と該当名の enabled=false',
+      namedSuppress.config['features.apps'] === false && namedSuppress.config['mcp_servers.notion.enabled'] === false);
+    t.ok('Codex: 名前ごとのモデルで何も止めないときは features.apps に触らない（利用者が自分で使うアプリ連携を残す）',
+      namedMcp.config['features.apps'] === undefined && namedMcp.config.mcp_servers === undefined);
     t.ok('Codex: Claude 由来 s-claude が遅れて deliver に乗り、contextTools から load_skill できる',
       (await contextTools(cxRuntime).call('load_skill', { id: cxRuntime.skills.find((s) => s.name === 's-claude').id })).content[0].text.includes('CLAUDE_SKILL_BODY'));
 
