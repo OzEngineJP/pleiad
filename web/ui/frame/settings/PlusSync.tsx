@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { t } from '../../../i18n.mjs';
 import { megaBytes, pcName, pcNames, syncCodeText, syncStatusLine, syncTimeText } from '../../../plus-sync.mjs';
 import { Button } from '../../components/Button';
-import { Switch } from './SwitchRow';
+import { Switch } from '../../components/Switch';
 import type { createPlusSettings } from '../../../plus-settings-source.mjs';
 
 type SyncView = ReturnType<ReturnType<typeof createPlusSettings>['getSnapshot']>['sync'];

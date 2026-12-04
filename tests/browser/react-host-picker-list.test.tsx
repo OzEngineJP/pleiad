@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { HostPickerList } from '../../web/ui/patterns/HostPickerList';
+
+vi.mock('../../web/i18n.mjs', () => ({
+  t: (key: string, values: Record<string, string | number> = {}) => ({
+    'pattern.hostPicker.host': 'ホスト',
+    'pattern.hostPicker.noAccess': '利用権なし',
+    'pattern.hostPicker.childCount': '子にも {{count}} 台',
+    'pattern.hostPicker.childCount_other': '子にも {{count}} 台',
+    'pattern.hostPicker.backToSummaryAria': 'ホストの一覧を閉じる',
+    'pattern.hostPicker.groupLabel': 'ホストの一覧',
+    'pattern.hostPicker.mainHeading': 'メインのホスト',
+    'pattern.hostPicker.childHeading': '子にも許可',
+    'pattern.hostPicker.selectMainAria': '{{name}} をメインのホストにする',
+    'pattern.hostPicker.allowChildAria': '{{name}} を子にも許可',
+    'pattern.hostPicker.allowChildDisabledAria': '{{name}} は子に使えません',
+  }[key]?.replace(/\{\{(\w+)\}\}/g, (_, name) => String(values[name] ?? '')) ?? key),
+}));
+
+afterEach(cleanup);
+
+const hosts = [
+  { id: 'local', name: 'この PC', status: 'オンライン' },
+  { id: 'mac', name: 'MacBook', status: 'オンライン' },
+  { id: 'cloud', name: 'クラウドホスト', status: '停止中', available: false },
+];
+
+function picker(extra = {}) {
+  return <HostPickerList hosts={hosts} mainHostId="local" childHostIds={['mac']} {...extra} />;
+}
+
+test('the closed row summarizes the main host and allowed children, then opens with focus', () => {
+  render(picker());
+  const summary = screen.getByRole('button', { name: /ホスト.*この PC.*子にも 1 台/ });
+  expect(summary.getAttribute('aria-expanded')).toBe('false');
+  summary.focus();
+  fireEvent.click(summary);
+  expect(screen.getByText('メインのホスト')).toBeTruthy();
+  expect(screen.getByText('子にも許可')).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'ホストの一覧を閉じる' }));
+});
+
+test('changing the main host also removes it from the child allowance', () => {
+  const onSelectMain = vi.fn();
+  const onToggleChildHost = vi.fn();
+  render(picker({ defaultOpen: true, onSelectMain, onToggleChildHost }));
+  fireEvent.click(screen.getByRole('radio', { name: 'MacBook をメインのホストにする' }));
+  expect(onSelectMain).toHaveBeenCalledWith('mac');
+  expect(onToggleChildHost).toHaveBeenCalledWith('mac', false);
+});
+
+test('the child checkbox is a named common checkbox and unavailable hosts cannot become main', () => {
+  const onToggleChildHost = vi.fn();
+  render(picker({ defaultOpen: true, onToggleChildHost }));
+  const checkbox = screen.getByRole('checkbox', { name: 'MacBook を子にも許可' });
+  expect((checkbox as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(checkbox);
+  expect(onToggleChildHost).toHaveBeenCalledWith('mac', false);
+  expect(screen.getByRole('radio', { name: 'クラウドホスト をメインのホストにする' })).toHaveProperty('disabled', true);
+});
+
+test('Escape closes the list and focus returns to the summary row', () => {
+  render(picker());
+  const summary = screen.getByRole('button', { name: /ホスト.*この PC/ });
+  summary.focus();
+  fireEvent.click(summary);
+  const back = screen.getByRole('button', { name: 'ホストの一覧を閉じる' });
+  expect(document.activeElement).toBe(back);
+  fireEvent.keyDown(back, { key: 'Escape' });
+  expect(screen.queryByRole('radio')).toBeNull();
+  const restored = screen.getByRole('button', { name: /ホスト.*この PC/ });
+  expect(restored.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(restored);
+});
+
+test('locked and permission states are exposed without a main radio when fixed', () => {
+  render(picker({
+    defaultOpen: true,
+    mainLocked: true,
+    hosts: [{ id: 'local', name: 'この PC', status: '利用権なし', permitted: false }],
+    explanation: 'bot のメインはこの PC に固定されています',
+  }));
+  expect(screen.queryByRole('radio')).toBeNull();
+  expect(screen.getByText('bot のメインはこの PC に固定されています')).toBeTruthy();
+});
+
+test('twelve hosts stay in one scrollable group with a child control for every non-main host', () => {
+  const many = Array.from({ length: 12 }, (_, index) => ({ id: `h${index}`, name: `Host ${index + 1}`, status: 'オンライン' }));
+  const { container } = render(<HostPickerList hosts={many} mainHostId="h0" childHostIds={[]} defaultOpen />);
+  expect(screen.getAllByRole('radio')).toHaveLength(12);
+  expect(screen.getAllByRole('checkbox')).toHaveLength(11);
+  expect(container.querySelector('.host-picker-scroll')).not.toBeNull();
+});

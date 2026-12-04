@@ -1,0 +1,399 @@
+/* 層 2（組んだ型: web/ui/patterns/）の共通スタイル。
+   枠線・意味の無い灰色の面・色リテラルは置かず、トークンと既存の共通部品（.band / .seg / .clist / .copt / .prow）に揃える。 */
+
+/* ---- SettingRow ---- */
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 48px;
+  padding: 6px 0;
+  min-width: 0;
+}
+
+.setting-row-clickable {
+  cursor: pointer;
+}
+
+.setting-row-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-weak);
+}
+
+.setting-row-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.setting-row-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.setting-row-label {
+  display: block;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.setting-row-note {
+  display: block;
+  font-size: var(--fs-meta);
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+.setting-row-desc {
+  display: block;
+  font-size: var(--fs-meta);
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+.setting-row-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  max-width: 100%;
+}
+
+.setting-row.setting-row-inherited .setting-row-label {
+  color: var(--ink-weak);
+}
+
+.setting-row.setting-row-inherited .setting-row-actions > :not(.setting-row-reset) {
+  opacity: .55;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.setting-row.setting-row-inherited:is(:hover, :focus-within) .setting-row-actions > * {
+  opacity: 1;
+}
+
+.setting-row.setting-row-locked .setting-row-actions > * {
+  opacity: .4;
+  pointer-events: none;
+}
+
+.setting-row-reset.btn-icon {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: var(--ink-weak);
+}
+
+.setting-row-reset .i {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- ScopeHeaderBar ---- */
+.scope-header-bar {
+  z-index: 6;
+}
+
+.scope-header-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.scope-header-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.scope-header-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.scope-header-bar-seg {
+  flex: none;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.scope-header-bar-seg .btn {
+  flex: none;
+  padding: 4px var(--sp-3);
+  white-space: nowrap;
+}
+
+.scope-header-bar-folder {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.scope-header-bar-popover {
+  width: min(420px, calc(100vw - 24px));
+  padding: 6px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: var(--surface-paper);
+  color: var(--ink);
+  box-shadow: 0 8px 28px var(--shadow);
+}
+
+.scope-header-bar-popover .clist {
+  position: static;
+  min-width: 0;
+  max-width: none;
+  max-height: 360px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (max-width: 700px) {
+  .scope-header-bar-row {
+    align-items: flex-start;
+  }
+
+  .scope-header-bar-controls {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+}
+
+/* ---- HostPickerList ---- */
+.host-picker {
+  min-width: 0;
+}
+
+.host-picker-scroll {
+  max-block-size: min(420px, calc(100dvh - 160px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+}
+
+.host-picker-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--sp-2);
+  row-gap: 1px;
+  align-items: center;
+  min-width: 0;
+}
+
+.host-picker-row {
+  display: contents;
+}
+
+.host-picker-grid .chead {
+  padding: 2px var(--sp-2) 4px;
+  font-size: var(--fs-meta);
+  color: var(--ink-weak);
+}
+
+.host-picker-child-cell {
+  justify-self: center;
+}
+
+.host-picker-option {
+  position: relative;
+  cursor: pointer;
+}
+
+.host-picker-option input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.host-picker-option:has(:disabled),
+.host-picker-option[data-locked] {
+  color: var(--ink-weak);
+  cursor: default;
+}
+
+.host-picker-option:has(:checked),
+.host-picker-option:has(:checked):hover,
+.host-picker-option.host-picker-main {
+  background: var(--surface-sel);
+  color: var(--ink);
+}
+
+.host-picker-option:has(:focus-visible) {
+  outline: 2px solid var(--line-blue);
+  outline-offset: -2px;
+}
+
+.host-picker-note {
+  margin: var(--sp-2) var(--sp-2) 0;
+  font-size: var(--fs-meta);
+  color: var(--ink-weak);
+}
+
+@media (max-width: 700px), (pointer: coarse) {
+  .host-picker-grid .ui-checkbox {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  .host-picker-option {
+    min-block-size: 44px;
+    align-items: center;
+  }
+}
+
+@media (forced-colors: active) {
+  .host-picker-option:has(:focus-visible) {
+    outline-color: Highlight;
+  }
+}
+
+/* ---- ConfirmDialog ---- */
+.confirm-dialog {
+  position: fixed;
+  margin: auto;
+  width: min(440px, calc(100vw - 24px));
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-l);
+  background: var(--surface-paper);
+  color: var(--ink);
+  box-shadow: 0 var(--sp-2) var(--sp-5) var(--shadow);
+}
+
+.confirm-dialog > .shared-dialog-content {
+  box-sizing: border-box;
+  max-block-size: calc(100dvh - 24px);
+  padding: var(--sp-4);
+}
+
+.confirm-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 0 calc(14px - var(--sp-4)) var(--sp-3) 0;
+}
+
+.confirm-dialog-head h2 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: var(--hit);
+  color: var(--ink-strong);
+}
+
+.confirm-dialog-form {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.confirm-dialog-message {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog-field {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.confirm-dialog-field > span {
+  font-size: var(--fs-meta);
+  color: var(--ink-weak);
+}
+
+.confirm-dialog-field :is(input, textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  min-height: var(--hit);
+  border: 0;
+  border-radius: var(--r-pill);
+  padding: var(--sp-1) var(--sp-3);
+  background: var(--surface-1);
+  color: var(--ink);
+  font-size: var(--fs-body);
+}
+
+.confirm-dialog-field textarea {
+  min-height: 96px;
+  border-radius: var(--r-m);
+  padding-block: var(--sp-2);
+  resize: vertical;
+}
+
+.confirm-dialog-field :is(input, textarea, select):is(:hover, :focus) {
+  background: var(--surface-2);
+}
+
+.confirm-dialog-field :is(input, textarea, select):focus-visible {
+  outline: 2px solid var(--line-blue);
+  outline-offset: 0;
+}
+
+.confirm-dialog-error {
+  margin: 0;
+  font-size: var(--fs-ui);
+  color: var(--ink-danger);
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+
+.confirm-dialog .btn.danger {
+  color: var(--ink-danger);
+  font-weight: 600;
+}
+
+@media (max-width: 700px) {
+  .confirm-dialog {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    margin-bottom: 0;
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    border-radius: var(--r-l) var(--r-l) 0 0;
+  }
+
+  .confirm-dialog > .shared-dialog-content {
+    max-height: 85dvh;
+    padding: var(--sp-3);
+  }
+
+  .confirm-dialog-head {
+    margin-inline-end: calc(8px - var(--sp-3));
+  }
+}
