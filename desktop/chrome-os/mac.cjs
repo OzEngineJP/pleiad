@@ -585,6 +585,17 @@ function createMacChromeOs({
     return out;
   }
 
+  function closeAllAgents() {
+    let count = 0;
+    for (const [id, entry] of [...refs]) {
+      if (entry.kind !== 'agent') continue;
+      refs.delete(id);
+      void callHelper('chromeClose', { id });
+      count += 1;
+    }
+    return count;
+  }
+
   return {
     capabilities: () => ({ supported: Boolean(client), ...(client ? { reason: null } : { reason: 'native' }), features: client ? features : Object.freeze({ ...features, dialog: false, raise: false, launch: false, conceal: false, watch: false, bounds: false, allow: false, enable: false }) }),
     snapshotWindows,
@@ -610,7 +621,7 @@ function createMacChromeOs({
     exportAgent,
     adoptAgent,
     reconceal: () => 0,
-    closeAllAgents: () => 0,
+    closeAllAgents,
     raiseVisibleBrowser: () => ({ ok: false, reason: 'unsupported' }),   // macOS は conceal を持たない（見える窓のままなので、戻す last-active は無い）
   };
 }

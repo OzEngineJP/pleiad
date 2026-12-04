@@ -1033,6 +1033,14 @@ test('desktop browser settings follow Chrome events, refresh profiles on reconne
     expect(await screen.findByText('Work')).toBeDefined();
     const requests = (command: string) => host.request.mock.calls.filter(call => call[0] === command).length;
     expect(requests('invoke')).toBe(2);
+    const idleSelect = screen.getByRole('combobox', { name: 'settings.browser.agentBrowser.idleClose.label' }) as HTMLSelectElement;
+    expect(idleSelect.value).toBe('1440');
+    host.request.mockResolvedValueOnce({ chromeIdleCloseMinutes: 30 });
+    await act(async () => { fireEvent.change(idleSelect, { target: { value: '30' } }); });
+    expect(host.request).toHaveBeenCalledWith('setPref', { key: 'chromeIdleCloseMinutes', value: 30 });
+    expect(idleSelect.value).toBe('30');
+    act(() => host.emit({ type: 'prefs', prefs: { chromeIdleCloseMinutes: 45 } }));
+    expect(idleSelect.value).toBe('45');
     await act(async () => source.receiveHost('available'));
     expect(requests('chromeStatus')).toBe(2);
     expect(requests('invoke')).toBe(3);
