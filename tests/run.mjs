@@ -463,6 +463,9 @@ const SUITES = [
   './unit/server-permission-update.mjs',
   // 委譲の子に裏の作業が残るとき: 終わらないコマンドも自動停止しない・サブエージェントは止めない・端末は待たない（子にも親にも）
   './unit/server-delegation-background.mjs',
+  // ply_shell のジョブが会話の塞がっている間に終わっても、終わりの知らせを捨てず、空いた直後に 1 回だけ渡す
+  './unit/server-shell-end-held.mjs',
+  './unit/server-shell-end-wake.mjs',
   // 委譲の子の再試行の待ちと上限: 長い待ちは waiting と 1 回の知らせ・短い待ちは起こさない・上限で止まった子の解除の見込みと指示の保留
   './unit/server-delegation-retry.mjs',
   // 依頼元が子のエージェント・モデル・思考の強さを ply_task_send で替える（走っている子・走っていない子・断る場合・記録）
@@ -578,6 +581,8 @@ const SUITES = [
   './unit/mcp-registry-more.mjs',
   // userData の移動の手順（desktop/identity-move.cjs。#134 の S0。まだ main.cjs には配線していない）
   './unit/identity-move.mjs',
+  // MCP のツール名の長さ（バックエンドが見る名前は 64 字まで。ply_ → pleiad_ の付け替え後も）
+  './unit/mcp-tool-name-length.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する
   './unit/mcp-oauth-processes.mjs',
   './unit/desktop-updates.mjs',
