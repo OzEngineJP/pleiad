@@ -43,6 +43,7 @@ import { createWorktreeSweeper, FULL_SWEEP_MIN_MS } from './worktree-sweeper.mjs
 import { rememberableRepoTurn } from './repo-defaults.mjs';
 import { insideDir, sameDir } from './worktrees.mjs';
 import { killUnder, killHeldUnder } from './proc-track.mjs';
+import { processTreeHasShell } from './process-tree.mjs';
 import { createCallTracker, timelineOf } from './git-timeline.mjs';
 import { recentFilesOf, visualizationLinksOf } from './session-files.mjs';
 import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
@@ -9631,9 +9632,11 @@ agentTasks = await createAgentTasks({
   deliverSilence: async (task, minutes, { accepted } = {}) => {
     const owner = task.parentSessionId;
     if (isRemoteOwner(owner)) return 'ok';
-    if (await noticeBlocked(owner)) return 'requeue';
     const lng = await ensureAgentLocale(owner);
     const prompt = agentT(lng, 'delegation.silenceNotice', { taskId: task.taskId, title: delegatedNoticeTitle(task), minutes });
+    const live = await noticeTarget(owner);
+    if (live) { const r = await steerNotice(live, owner, prompt, []); if (r === 'ok') accepted?.(); return r; }
+    if (await noticeBlocked(owner)) return 'requeue';
     return runTurn({ sessionId: owner, prompt }, () => {}, { internal: true, onAccepted: accepted });
   },
   // 子の main が返答を終えて裏の作業だけを待っている。止めずに、待っているものを依頼元へ見せる
@@ -9665,10 +9668,15 @@ agentTasks = await createAgentTasks({
 sessionCommands = createSessionCommands({
   delegated: sessionId => taskExecutions.has(sessionId),
   waiting: sessionId => [...runtime.waiting.values()].some(w => w.payload.sessionId === sessionId && blocksTurn(w)),
+  shellProcess: async sessionId => {
+    const pid = runtime.turns.get(sessionId)?.control?.processRootPid?.();
+    return Number.isInteger(pid) ? processTreeHasShell(pid) : null;
+  },
   deliver: async (sessionId, command, { accept, requeue }) => {
     if (isRemoteOwner(sessionId)) return 'ok';
     const lng = await ensureAgentLocale(sessionId);
-    const prompt = agentT(lng, 'shell.commandNotice', { noticeId: `${command.source}:${command.id}`, command: redactForPeer(command.command, 200),
+    // i18n-dynamic: agent:shell.command
+    const prompt = agentT(lng, command.startUnconfirmed ? 'shell.commandStartNotice' : 'shell.commandNotice', { noticeId: `${command.source}:${command.id}`, command: redactForPeer(command.command, 200),
       minutes: command.elapsedMinutes, hint: plyShellOffered(sessionId) ? agentT(lng, 'shell.commandHint') : '' });
     const live = await noticeTarget(sessionId);
     if (live) return steerNotice(live, sessionId, prompt, [], null, { delivered: accept, redeliver: requeue });

@@ -190,6 +190,9 @@ export function createHeldCli({ mode, client = null, source = null, from = 1, on
       const id = `claude-${crypto.randomUUID().slice(0, 8)}`;
       // 出来事の購読は spawn より前。spawn と印は、SDK の最初の stdin の書き込み（initialize）より前（design.md §4.4）
       source = holderSource(client, { id, acked: 0, seq: 0, marks: { [ADOPT_TURN_MARK]: 1 } }, { spawned: true });
+      const onSpawned = frame => { if (frame.id === id) Object.assign(source.state, frame); };
+      client.on('spawned', onSpawned);
+      exit.then(() => client.off('spawned', onSpawned));
       client.spawn({ id, command: target.command, args: target.args, cwd: options.cwd, env: options.env, policy: 'claude-control', keepMs: KEEP_MS });
       client.mark(id, ADOPT_TURN_MARK);
       onSpawn(source);

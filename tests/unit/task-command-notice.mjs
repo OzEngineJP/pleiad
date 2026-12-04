@@ -229,6 +229,36 @@ export default async function(t) {
       JSON.stringify(names.notices.map((n) => n.command.toolCallId)));
   } finally { await names.close(); }
 
+  // 依頼元のターンが走っている（ready でない）間も、途中送信できるなら無音通知を渡す。
+  // 渡せない子のまま気づかれない状態を、依頼元が動いていることだけで見逃さないため
+  const steered = await fixture({ silenceMinutes: 5, ready: async () => false, steerable: async () => true });
+  try {
+    await steered.tick(4.99);
+    t.ok('依頼元が忙しくても5分未満は無音を知らせない', steered.silent.length === 0);
+    await steered.tick(5); await until(() => steered.silent.length === 1);
+    t.ok('依頼元が忙しくても途中送信できるなら無音を知らせる', steered.silent[0].minutes === 5);
+  } finally { await steered.close(); }
+
+  // 無音通知の配送に失敗したら「まだ渡せていない」ことを保ち、依頼元のターンが空いたときに1回だけ渡し直す。
+  // 無音の長さを置いて何度も送り直さない（issue #112）
+  let silenceCalls = 0;
+  const retry = await fixture({ silenceMinutes: 5, deliverSilence: async (task, minutes) => {
+    silenceCalls += 1;
+    retry.silent.push({ task, minutes });
+    return 'error';
+  } });
+  try {
+    await retry.tick(5); await until(() => retry.silent.length === 1);
+    retry.ready = false;
+    await retry.tick(6);
+    t.ok('依頼元のターンが空くまでは渡し直さない', retry.silent.length === 1);
+    retry.ready = true;
+    await retry.tick(7); await until(() => retry.silent.length === 2);
+    t.ok('依頼元のターンが空いたとき、無音の長さを待たず1回渡し直す', retry.silent.length === 2 && retry.silent[1].minutes === 7);
+    await retry.tick(8); await retry.tick(12);
+    t.ok('渡し直しも失敗したら、同じ停滞を何度も送り直さない', retry.silent.length === 2, JSON.stringify(retry.silent.map(x => x.minutes)));
+  } finally { await retry.close(); }
+
   for (const locale of ['en', 'ja']) for (const supported of [true, false]) {
     const args = { list: normalizePlyInstructions(), locale, supported, routing: true, canDelegate: true, bridge: true };
     const child = withAdded('', turnInstructions({ ...args, child: true }));

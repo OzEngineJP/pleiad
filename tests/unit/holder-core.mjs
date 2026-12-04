@@ -299,6 +299,12 @@ export default async function (t) {
       await waitFor(() => a.events.exit.some(e => e.id === 'k1'), 8000, 'k1 exit');
       await waitFor(() => !isAlive(grandPid), 8000, 'grandchild killed');
       t.ok('kill(tree): 子と孫が止まり、exit が届く', !isAlive(k1pid) && !isAlive(grandPid));
+      const treeLine = h.logs.find(line => line.includes('child k1: process tree before kill: '));
+      const tree = treeLine ? JSON.parse(treeLine.split('process tree before kill: ')[1]) : null;
+      t.ok('kill(tree): 止める前の木（pid・親pid・名前・コマンドライン・起動時刻・CPU時間）をログに残す',
+        Boolean(tree) && tree.processes.some(p => p.pid === k1pid && p.ppid === process.pid && p.name && 'commandLine' in p && 'startedAt' in p && 'cpuMs' in p)
+          && tree.processes.some(p => p.pid === grandPid && p.ppid === k1pid), treeLine ?? '(no process tree line)');
+      t.ok('kill(tree): コマンドラインは伏せて切り詰める扱い（生の引数のパスをそのまま残さない）', Boolean(tree) && !JSON.stringify(tree).includes('sekret-env-value-123'));
       await waitFor(() => a.events.lines('k2').some(l => l.ready), 8000, 'k2 ready');
       a.client.kill('k2');
       await waitFor(() => a.events.exit.some(e => e.id === 'k2'), 8000, 'k2 exit');
@@ -306,6 +312,8 @@ export default async function (t) {
     } finally { await h.stop(); }
     await waitFor(() => !echoPid || !isAlive(echoPid), 8000, 'child stopped with holder');
     t.ok('保持役を閉じると、残っていた子も木ごと止まる', !echoPid || !isAlive(echoPid));
+    t.ok('保持役を閉じる途中は木の記録を取らない（止めるのを遅らせず、3 秒の締め切りで子を残さない）',
+      !h.logs.some(line => line.includes('child k3: process tree before kill: ')));
   }
 
   // ---- idle: 子が 1 つも生きておらず、親が居ない間だけ数える

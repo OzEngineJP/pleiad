@@ -470,7 +470,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   // context は「別の候補でやり直す」で同じ依頼を渡し直すために持つだけ（長いので一覧・状態には載せない）
   const view = (r, offset = 0) => {
-    const { result = '', queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, ...rest } = r;
+    const { result = '', queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, ...rest } = r;
     if (!r.host) pauseCommands(r, now(), waitingOf(r));
     // 子が返答を終えて裏の作業だけを待っている間は、待っているものと経過分数を見せる
     const bg = r.status === 'running' ? backgroundOf(r) : null;
@@ -714,7 +714,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
             for (const id of instructionIds) { const i = row.instructions.find(x => x.id === id); if (i) i.deliveryId = deliveryId; }
           } else prompt = continuing ? entry.prompt : entry;
           for (const id of instructionIds) { setInstruction(row, id, 'sending'); deferredInstructions.delete(id); }
-          row.status = 'running'; row.lastActivityAt = now(); row.silenceNotifiedAt = null; delete row.stoppedBy;
+          row.status = 'running'; row.lastActivityAt = now(); row.silenceNotifiedAt = null; delete row.silenceNoticeUndelivered; delete row.stoppedBy;
         }, 'run.start'); }
         catch { stalled = true; break; }
         activeInstructionIds = instructionIds;
@@ -967,6 +967,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   const commandNoticed = (r, c) => Boolean(r.noticedCommands?.includes(commandKey(c.command)));
   const silenceSignature = r => (r.activeCommands ?? []).filter(c => c.state !== 'unknown').map(c => commandKey(c.command)).sort().join('\n');
   const silenceFit = r => !(r.activeCommands ?? []).some(c => c.state !== 'unknown' && isWaitingCommand(c.command));
+  // 配送に失敗した無音通知は「まだ渡せていない」状態として保ち、依頼元が受け取れるときに 1 回だけ渡し直す。
+  // 無音の長さを置いて何度も送り直さない。渡し直しも失敗したときは重複を避けて諦める（配送済みか分からない結果を増やさない）
+  const silenceSuppressed = r => !r.silenceNoticeUndelivered
+    && (r.silenceNotifiedAt === r.lastActivityAt || r.noticedSilence?.includes(silenceSignature(r)));
   const remember = (r, field, key) => { const list = r[field] ??= []; if (!list.includes(key)) { list.push(key); if (list.length > NOTICED_MAX) list.shift(); } };
   const forget = (r, field, key) => { if (r[field]) r[field] = r[field].filter(k => k !== key); };
   async function notifySilence(r) {
@@ -974,17 +978,35 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     const activityAt = r.lastActivityAt;
     const signature = silenceSignature(r);
     try {
-      if (!(await ready(structuredClone(r)).catch(() => false))) return;
-      if (r.status !== 'running' || (r.host && !r.hostTelemetry) || waitingOf(r) || lockWaitingOf(r) || r.lastActivityAt !== activityAt || r.silenceNotifiedAt === activityAt
-        || !silenceFit(r) || r.noticedSilence?.includes(signature)) return;
-      // Mark before delivery, as with completion notices: an uncertain delivery must not be repeated.
-      try { await commit(r.taskId, row => { row.silenceNotifiedAt = activityAt; remember(row, 'noticedSilence', signature); }, 'silence.notice'); }
-      catch { return; }
+      if (!(await ready(structuredClone(r)).catch(() => false)) && !(await steerable(structuredClone(r)).catch(() => false))) return;
+      if (r.status !== 'running' || (r.host && !r.hostTelemetry) || waitingOf(r) || lockWaitingOf(r) || r.lastActivityAt !== activityAt
+        || !silenceFit(r) || silenceSuppressed(r)) return;
+      const redeliver = r.silenceNoticeUndelivered === true;
+      if (redeliver && r.silenceNotifiedAt !== activityAt) {
+        await record(r.taskId, row => { delete row.silenceNoticeUndelivered; }, 'silence.redeliver-stale');
+        return;
+      }
+      // Mark before delivery, as with completion notices: an accepted delivery must not be repeated.
+      // 渡し直しは印が済んでいるので書き換えない
+      if (!redeliver) {
+        try { await commit(r.taskId, row => { row.silenceNotifiedAt = activityAt; remember(row, 'noticedSilence', signature); delete row.silenceNoticeRetryAt; }, 'silence.notice'); }
+        catch { return; }
+      }
       if (r.status !== 'running' || (r.host && !r.hostTelemetry) || waitingOf(r) || lockWaitingOf(r) || r.lastActivityAt !== activityAt) return;
       let taken = false;
       const accepted = () => { taken = true; silenceNotices.delete(r.taskId); };
       const outcome = await deliverSilence(structuredClone(r), Math.max(1, Math.floor((now() - activityAt) / 60000)), { accepted }).catch(() => 'error');
-      if (outcome === 'requeue' && !taken && r.lastActivityAt === activityAt) await record(r.taskId, row => { row.silenceNotifiedAt = null; forget(row, 'noticedSilence', signature); }, 'silence.requeue');
+      if (taken || outcome === 'ok') await record(r.taskId, row => { delete row.silenceNoticeRetryAt; delete row.silenceNoticeUndelivered; }, 'silence.delivered');
+      else if (outcome === 'requeue' && r.lastActivityAt === activityAt) await record(r.taskId, row => {
+        // requeue は渡そうとする前に戻っただけ。渡し直しの回数には数えず、依頼元が空いたときにまた試す
+        if (!redeliver) { row.silenceNotifiedAt = null; forget(row, 'noticedSilence', signature); }
+        delete row.silenceNoticeRetryAt;
+      }, 'silence.requeue');
+      else if (r.lastActivityAt === activityAt) await record(r.taskId, row => {
+        delete row.silenceNoticeRetryAt;
+        if (redeliver) delete row.silenceNoticeUndelivered;   // 渡し直しは 1 回だけ。重複を避けて諦める
+        else row.silenceNoticeUndelivered = true;
+      }, redeliver ? 'silence.redelivered' : 'silence.undelivered');
     } finally { silenceNotices.delete(r.taskId); }
   }
   async function notifyCommand(r, command) {
@@ -1115,12 +1137,11 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           }
           const isWaiting = waitingOf(r) || lockWaitingOf(r);
           if (isWaiting) {
-            if (!silenceWaiting.has(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; }
+            if (!silenceWaiting.has(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
             silenceWaiting.set(r.taskId, true);
-          } else if (silenceWaiting.delete(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; }
+          } else if (silenceWaiting.delete(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
           if (silenceMs && !isWaiting && !bg && r.lastActivityAt != null && now() - r.lastActivityAt >= silenceMs
-            && r.silenceNotifiedAt !== r.lastActivityAt && !silenceNotices.has(r.taskId)
-            && silenceFit(r) && !r.noticedSilence?.includes(silenceSignature(r)))
+            && !silenceNotices.has(r.taskId) && silenceFit(r) && !silenceSuppressed(r))
             spawn(notifySilence(r).catch(e => report({ event: 'unexpected', operation: 'silence', taskId: r.taskId, code: e?.code ?? null })));
           if (backgroundMs && bg && !backgroundNotices.has(r.taskId) && backgroundDue(r, bg))
             spawn(notifyBackground(r).catch(e => report({ event: 'unexpected', operation: 'background', taskId: r.taskId, code: e?.code ?? null })));
@@ -1147,13 +1168,12 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         // 承認待ちとロック待ちは、どちらも「子が黙っている」ことに数えない（待ちが終わったら数え直す）
         const isWaiting = waitingOf(r) || lockWaiting(r.sessionId);
         if (isWaiting) {
-          if (!silenceWaiting.has(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; }
+          if (!silenceWaiting.has(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
           silenceWaiting.set(r.taskId, true);
         }
-        else if (silenceWaiting.delete(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; }
+        else if (silenceWaiting.delete(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
         if (silenceMs && !isWaiting && !bg && r.lastActivityAt != null && now() - r.lastActivityAt >= silenceMs
-          && r.silenceNotifiedAt !== r.lastActivityAt && !silenceNotices.has(r.taskId)
-          && silenceFit(r) && !r.noticedSilence?.includes(silenceSignature(r))) {
+          && !silenceNotices.has(r.taskId) && silenceFit(r) && !silenceSuppressed(r)) {
           spawn(notifySilence(r).catch(e => report({ event: 'unexpected', operation: 'silence', taskId: r.taskId, code: e?.code ?? null })));
         }
         if (backgroundMs && bg && !backgroundNotices.has(r.taskId) && backgroundDue(r, bg)) spawn(notifyBackground(r).catch(e => report({ event: 'unexpected', operation: 'background', taskId: r.taskId, code: e?.code ?? null })));
@@ -1273,7 +1293,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     activity(sessionId) {
       const r = bySession.get(sessionId);
-      if (r?.status === 'running') { r.lastActivityAt = now(); r.silenceNotifiedAt = null; }
+      if (r?.status === 'running') { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
     },
     checkSilence: kick,
     /**
@@ -1502,7 +1522,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
                   if (row.notification !== 'delivering') delete row.noticeId;
                   row.revision = (row.revision ?? 0) + 1;
                   if (noticed) { delete row.rejections; delete row.rejectionsDropped; }
-                  row.status = 'running'; row.lastActivityAt = now(); row.silenceNotifiedAt = null; row.error = null;
+                  row.status = 'running'; row.lastActivityAt = now(); row.silenceNotifiedAt = null; delete row.silenceNoticeUndelivered; row.error = null;
                   resetNotice(row); delete row.stoppedBy;
                   delete row.limit;
                 }, 'run.external');

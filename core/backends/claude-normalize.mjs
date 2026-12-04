@@ -137,6 +137,7 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
   if (m.type === 'system' && ['task_started', 'task_updated', 'task_notification'].includes(m.subtype)) {
     const p = m.patch ?? m;
     return [{ type: 'task.command', id: m.tool_use_id, nativeTaskId: m.task_id,
+      ...(m.subtype === 'task_started' ? { processStarted: true } : {}),
       state: m.subtype === 'task_notification' ? m.status
         : ['completed', 'failed', 'stopped', 'killed'].includes(p.status) ? p.status : p.is_backgrounded ? 'background' : p.status }];
   }
@@ -183,6 +184,7 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
         id: b.id ? String(b.id) : null,
         name,
         input: computer ? computerToolInput(name, input) : input,
+        ...(name === 'Bash' || name === 'PowerShell' ? { shellStartEvents: true } : {}),
       });
     }
     return out;
