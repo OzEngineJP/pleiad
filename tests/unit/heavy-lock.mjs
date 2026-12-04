@@ -39,6 +39,7 @@ function envOf(extra = {}) {
   const e = { ...process.env };
   delete e.CI;
   delete e.AGENT_HOST_DATA;
+  delete e.PLEIAD_DATA;
   for (const [k, v] of Object.entries(extra)) { if (v === undefined) delete e[k]; else e[k] = v; }
   return e;
 }

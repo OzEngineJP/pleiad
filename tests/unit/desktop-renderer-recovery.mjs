@@ -23,6 +23,7 @@ const recovery = require('../../desktop/renderer-recovery.cjs');
 const { createRemoteWindows } = require('../../desktop/remote-windows.cjs');
 const { createWindowTrust } = require('../../desktop/window-trust.cjs');
 const devIdentity = require('../../desktop/dev-identity.cjs');
+const paths = require('../../core/paths.cjs');
 const workerMessages = require('../../desktop/worker-messages.cjs');
 const loginItem = require('../../desktop/login-item.cjs');
 const plusLink = require('../../desktop/plus-link.cjs');
@@ -218,6 +219,7 @@ function runMainForRecovery({
     './update-signature.cjs': { installUpdateSignatureVerifier: () => false },
     './server-port.cjs': { savedPort: () => 7499, rememberPort: (_file, port) => { remembered = port; } },
     './dev-identity.cjs': devIdentity,
+    '../core/paths.cjs': paths,
     './secret-bridge.cjs': { attachSecretBridge: () => {}, warmSecretStorage: () => true },
     './i18n.cjs': { t: key => key, setLocale: () => {}, resolveLocale: () => 'ja', initDesktopI18n: async () => {} },
     './file-bridge.cjs': { attachFileBridge: () => {} },

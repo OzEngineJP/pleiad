@@ -19,9 +19,8 @@ const { pipeline } = require('node:stream/promises');
 const { Transform } = require('node:stream');
 const { readManifest, shortBuildHash, sha256 } = require('./runtime-manifest.cjs');
 
-const RUNTIME_DIR_NAME = 'agent-host-runtime';
-/** $INSTDIR と前方一致してしまうときに移す先（%LOCALAPPDATA% の下。userData と同じ appId の名前） */
-const FALLBACK_DIR = path.join('jp.ply.desktop', 'runtime');
+// 実行場所の名前・候補の決め方は core/paths.cjs だけが知る（#134）。FALLBACK_DIR は $INSTDIR と前方一致してしまうときに移す先
+const { RUNTIME_DIR_NAME, RUNTIME_FALLBACK_DIR: FALLBACK_DIR, runtimeCandidates } = require('../core/paths.cjs');
 const CONCURRENCY = 16;
 /** 残す版の数: 今の版・戻し先の直前の版・さらにもう 1 版（使っているシェルの PATH にある bin\ のため。bin\pleiad.mjs は core\ と node_modules を読むので、木ごと残す。ハードリンクなので増えるのは変わった分だけ） */
 const KEEP_TREES = 3;
@@ -119,14 +118,12 @@ function collidesWithInstall(root, installDir, { win = process.platform === 'win
 }
 
 /**
- * 実行場所の置き場。環境変数 AGENT_HOST_RUNTIME_DIR（テスト・ハーネス用）があればそれだけを候補にし、
+ * 実行場所の置き場。環境変数 AGENT_HOST_RUNTIME_DIR・PLEIAD_RUNTIME_DIR（テスト・ハーネス用）があればそれだけを候補にし、
  * 無ければ %LOCALAPPDATA%\agent-host-runtime、$INSTDIR と前方一致するなら %LOCALAPPDATA%\jp.ply.desktop\runtime。
  * どれも $INSTDIR と前方一致するなら、更新で止められない場所が無いので RuntimeError（code: 'runtime-root'）
  */
 function resolveRuntimeRoot({ installDir, env = process.env, localAppData = env.LOCALAPPDATA, win = process.platform === 'win32' } = {}) {
-  const candidates = env.AGENT_HOST_RUNTIME_DIR
-    ? [path.resolve(env.AGENT_HOST_RUNTIME_DIR)]
-    : localAppData ? [path.join(localAppData, RUNTIME_DIR_NAME), path.join(localAppData, FALLBACK_DIR)] : [];
+  const candidates = runtimeCandidates({ env, localAppData });
   const usable = candidates.find(root => !collidesWithInstall(root, installDir, { win }));
   if (!usable) throw new RuntimeError('runtime-root', `no runtime location outside the install directory (${installDir ?? '?'}): ${candidates.join(', ') || 'LOCALAPPDATA is not set'}`);
   return { root: usable, moved: usable !== candidates[0], candidates };

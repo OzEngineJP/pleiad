@@ -14,7 +14,7 @@
  * - AGENT_HOST_QUEUED_RESUME_VERSION: main が確認した更新・再起動の対象版（委譲の待ち行列を引き継ぐ）
  * - AGENT_HOST_SERVER_LOG: 出力を書くファイル（core/server-log-boot.mjs）
  * - AGENT_HOST_RUNTIME_ROOT・AGENT_HOST_RUNTIME_KEY: 走っている版の実行場所と版の名前（core/runtime-use.mjs）
- * - AGENT_HOST_RUNTIME_RESOURCES・AGENT_HOST_RUNTIME_DIR: main が実行場所を組む元と置き場（desktop/runtime.cjs）。サーバーは読まず、継いでいるだけ
+ * - AGENT_HOST_RUNTIME_RESOURCES・AGENT_HOST_RUNTIME_DIR・PLEIAD_RUNTIME_DIR: main が実行場所を組む元と置き場（desktop/runtime.cjs）。サーバーは読まず、継いでいるだけ
  * - AGENT_HOST_CLAUDE_HOLDER: Claude の CLI を保持役に載せるか（無停止の更新 段階 2 の 2c。core/backends/claude-held.mjs）。会話のシェルで起こしたサーバーに継がせない
  * - AGENT_HOST_AGY_HOLDER: agy を保持役に載せるか（段階 3。core/backends/antigravity.mjs・acp-held.mjs）。同上
  * - AGENT_HOST_SHELL_HOLDER: `!` の行を保持役に載せるか（無停止の更新 段階 3。core/shell-held.mjs）。同じく継がせない
@@ -33,7 +33,7 @@ export const BOOT_ENV_NAMES = Object.freeze([
   'AGENT_HOST_PORT', 'AGENT_HOST_BIND', 'AGENT_HOST_TOKEN',
   'AGENT_HOST_SYSTEM_LOCALE', 'AGENT_HOST_SERVER_LOG', 'AGENT_HOST_QUEUED_RESUME_VERSION',
   'AGENT_HOST_RUNTIME_ROOT', 'AGENT_HOST_RUNTIME_KEY',
-  'AGENT_HOST_RUNTIME_RESOURCES', 'AGENT_HOST_RUNTIME_DIR',
+  'AGENT_HOST_RUNTIME_RESOURCES', 'AGENT_HOST_RUNTIME_DIR', 'PLEIAD_RUNTIME_DIR',
   'AGENT_HOST_CLAUDE_HOLDER', 'AGENT_HOST_CODEX_HOLDER', 'AGENT_HOST_OPENCODE_HOLDER', 'AGENT_HOST_AGY_HOLDER', 'AGENT_HOST_SHELL_HOLDER',
   'AGENT_HOST_PLY_SHELL_HOLDER', 'AGENT_HOST_HOLDER_IDLE_MS', 'AGENT_HOST_MCP_HOLDER',
   'AGENT_HOST_CHROME_LINK',

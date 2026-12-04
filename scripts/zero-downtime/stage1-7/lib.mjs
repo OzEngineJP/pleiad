@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { dataDir, runtimeCandidates } from '../../../core/paths.cjs';
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
@@ -30,8 +31,8 @@ export const zdPaths = home => ({
 /** 利用者のインストール版の場所（触れない。重ならないことの確認に使う） */
 export const USER_INSTALL = {
   installDir: path.join(LOCAL, 'Programs', 'Ply'),
-  data: path.join(os.homedir(), '.agent-host'),
-  runtime: path.join(LOCAL, 'agent-host-runtime'),
+  data: dataDir({ env: {} }),
+  runtime: runtimeCandidates({ env: {}, localAppData: LOCAL })[0],
   userData: path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'agent-host'),
   appId: 'jp.ply.desktop',
   port: 7420,

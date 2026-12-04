@@ -9,9 +9,9 @@
 // データの形式番号が変わる版は「中断して更新」にする。それ以外は、旧サーバーを普通に止めて新しい版を普通に起こす
 // readBuildInfo はサーバーの ready（core/server.mjs）も使う。
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dataDir as resolveDataDir } from './paths.cjs';
 import { DATA_SCHEMA } from './data-schema.mjs';
 import { IPC_RANGE } from './main-link.mjs';
 import { PROTOCOL_VERSION } from './protocol.mjs';
@@ -44,6 +44,5 @@ export function compatInfo({ appRoot = path.join(path.dirname(fileURLToPath(impo
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const dataDir = process.env.AGENT_HOST_DATA ? path.resolve(process.env.AGENT_HOST_DATA) : path.join(os.homedir(), '.agent-host');
-  process.stdout.write(`${JSON.stringify(compatInfo({ dataDir }))}\n`);
+  process.stdout.write(`${JSON.stringify(compatInfo({ dataDir: resolveDataDir({ absolute: true }) }))}\n`);
 }

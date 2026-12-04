@@ -6,16 +6,16 @@
 // データ置き場のロックも取り合うため）。AGENT_HOST_DATA を渡せばその場所を使う。
 // 名前は userData・safeStorage・単一起動の鍵より前に決める必要があるので、main.cjs の最初に呼ぶ。
 const os = require('node:os');
-const path = require('node:path');
+const { dataDirFromEnv, devDataDir, publishDataDir, DEV_DATA_DIR_NAME: DEV_DATA_DIR } = require('../core/paths.cjs');
 
 const DEV_APP_NAME = 'Pleiad Dev';
-const DEV_DATA_DIR = '.agent-host-dev';
 
 function applyDevIdentity({ app, env = process.env, home = os.homedir() }) {
   if (app.isPackaged) return null;
   app.setName(DEV_APP_NAME);
-  if (!env.AGENT_HOST_DATA) env.AGENT_HOST_DATA = path.join(home, DEV_DATA_DIR);
-  return { name: DEV_APP_NAME, dataDir: env.AGENT_HOST_DATA };
+  const dir = dataDirFromEnv(env) ?? devDataDir({ home });
+  publishDataDir(dir, env);
+  return { name: DEV_APP_NAME, dataDir: dir };
 }
 
 module.exports = { applyDevIdentity, DEV_APP_NAME, DEV_DATA_DIR };
