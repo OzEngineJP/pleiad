@@ -707,6 +707,15 @@
     "required": "required"
   },
   "ops": {
+    "featureNames": {
+      "workspace": "Pages", "channels": "Channels", "routines": "Routines", "memory": "Memory", "todos": "ToDo",
+      "sessions": "Chats", "bots": "Bots", "brain": "Activity notes", "agents": "Agents", "accounts": "Accounts",
+      "settings": "Settings", "app": "App", "statuses": "Statuses", "delegation": "Delegation", "worktrees": "Worktrees", "git": "Git",
+      "files": "Files", "attachments": "Attachments", "drafts": "Drafts", "todoLists": "ToDo lists", "todoBoards": "ToDo boards",
+      "browser": "Browser", "computer": "Computer use", "shell": "Shell", "context": "Plugins", "mcp": "MCP", "hooks": "Hooks",
+      "endpoints": "Connections", "compatEndpoints": "Compatible connections", "apiKeys": "API keys", "secrets": "Secrets and variables",
+      "notifications": "Inbox", "notify": "Notifications", "remote": "Remote", "plus": "Pleiad Plus", "voice": "Calls", "probe": "Probe"
+    },
     "todoLists": {
       "catalog": {"summary": "List standalone to-do lists"},
       "create": {"summary": "Create a standalone to-do list", "name": "Name of the new to-do list (1–80 characters)."},

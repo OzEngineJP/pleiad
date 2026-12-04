@@ -38,7 +38,7 @@ export function createOpsHttp({ registry, authenticate, depsFor, serverLocale })
       if (req.method !== 'GET') return reply(405, { ok: false, code: 'METHOD', error: 'Method Not Allowed' });
       const ops = registry.describe({ by: 'agent', via }, locale);
       const revision = crypto.createHash('sha256').update(JSON.stringify(ops)).digest('hex').slice(0, 16);
-      return reply(200, { ok: true, result: { revision, locale, surface: stdio ? 'mcp' : 'cli', ops, texts: controlTexts(locale) } });
+      return reply(200, { ok: true, result: { revision, locale, surface: stdio ? 'mcp' : 'cli', ops, texts: controlTexts(locale, ops) } });
     }
 
     let id;
