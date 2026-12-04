@@ -19,6 +19,7 @@ import { MIN_BUDGET, MAX_BUDGET } from '../../web/instruction-amount.mjs';
 import { validBrowserPref } from '../../web/browser-confirm-policy.mjs';
 import { computerUsePrefs, validComputerUse } from '../../web/computer-prefs.mjs';
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
+import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_CHROME_IDLE_CLOSE_MINUTES } from '../chrome/close-window.mjs';
 import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError, loosensLimits as voiceLoosens } from '../voice/settings.mjs';
 import { defineOp, defineSetting, OpError, stableStringify } from './registry.mjs';
 import { maxRisk } from './policy.mjs';
@@ -217,6 +218,15 @@ export const settings = [
   defineSetting({ key: 'chromeNewProfile', sync: false, summary: S('chromeNewProfile'), risk: 'write', riskReason: `The Chrome profile new conversations start with. ${PICK_ABOUT}`,
     schema: z.object({ browser: z.string(), dir: z.string() }).nullable(), default: null, read: fromPrefs('chromeNewProfile'),
     ...plainPref('chromeNewProfile', (ctx, v) => { if (!validProfileRef(v)) throw invalid(ctx, `chromeNewProfile: ${JSON.stringify(v)?.slice(0, 80)}`); return v; }, { nullable: true }) }),
+  defineSetting({ key: 'chromeIdleCloseMinutes', summary: S('chromeIdleCloseMinutes'), risk: 'write', riskReason: `How long an idle conversation Chrome window stays open before closing automatically (0 disables automatic closing). ${WRITE_ABOUT}`,
+    schema: z.number().int().nullable(), default: DEFAULT_CHROME_IDLE_CLOSE_MINUTES, read: fromPrefs('chromeIdleCloseMinutes'),
+    ...plainPref('chromeIdleCloseMinutes', (ctx, v) => {
+      if (!(Number.isInteger(v) && (v === 0 || (v >= MIN_CHROME_IDLE_CLOSE_MINUTES && v <= MAX_CHROME_IDLE_CLOSE_MINUTES)))) {
+        throw invalid(ctx, `chromeIdleCloseMinutes: 0 or ${MIN_CHROME_IDLE_CLOSE_MINUTES}..${MAX_CHROME_IDLE_CLOSE_MINUTES}`);
+      }
+      return v;
+    }, { nullable: true }),
+    write: (ctx, v) => ctx.writes.chromeIdleCloseMinutes ? ctx.writes.chromeIdleCloseMinutes(v) : ctx.writes.pref('chromeIdleCloseMinutes', v) }),
   // 有効にする・全アプリの許可・常に許可を足す向きは関所を緩めるので guarded
   defineSetting({ key: 'computerUse', sync: false, summary: S('computerUse'), risk: 'write', riskReason: NARROW_ABOUT,
     riskOf: (before, after) => ((after?.enabled === true && before?.enabled !== true) || (after?.allowAllApps === true && before?.allowAllApps !== true)

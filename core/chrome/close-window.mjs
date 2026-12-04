@@ -5,8 +5,18 @@ import crypto from 'node:crypto';
 import { windowShotFolder as folderOf } from './window-shots.mjs';
 
 const MAX_IMAGE = 10 * 1024 * 1024;
+export const DEFAULT_CHROME_IDLE_CLOSE_MINUTES = 24 * 60;
+export const MIN_CHROME_IDLE_CLOSE_MINUTES = 1;
+export const MAX_CHROME_IDLE_CLOSE_MINUTES = 7 * 24 * 60;
 /** 会話の窓を、最後に Chrome を使った時刻からこれだけ経っても動いていなければ閉じる（既定 24 時間） */
-export const CHROME_WINDOW_IDLE_MS = 24 * 60 * 60 * 1000;
+export const CHROME_WINDOW_IDLE_MS = DEFAULT_CHROME_IDLE_CLOSE_MINUTES * 60 * 1000;
+
+/** 分単位の設定値（0 は自動で閉じない）をミリ秒に直す。未設定・範囲外は既定（24 時間） */
+export function resolveChromeIdleMs(minutes) {
+  if (minutes === 0) return null;
+  if (Number.isInteger(minutes) && minutes >= MIN_CHROME_IDLE_CLOSE_MINUTES && minutes <= MAX_CHROME_IDLE_CLOSE_MINUTES) return minutes * 60_000;
+  return CHROME_WINDOW_IDLE_MS;
+}
 
 /** エージェントが閉じようとしたが、人への依頼の待ち・人の引き継ぎの最中（code: BUSY、reason: waiting | human。profile-choice の busy と同じ理由の名前） */
 export class ChromeWindowBusyError extends Error {
@@ -14,6 +24,7 @@ export class ChromeWindowBusyError extends Error {
 }
 
 export function createChromeWindowCloser({ relay, screencast, handoffs, dataDir, record, log = () => {}, now = Date.now, idleMs = CHROME_WINDOW_IDLE_MS }) {
+  let idleSource = idleMs;
   const active = new Map();
   const pending = new Map();
   const forgotten = new Set();
@@ -137,7 +148,10 @@ export function createChromeWindowCloser({ relay, screencast, handoffs, dataDir,
      * 閉じた窓は close と同じ道（静止画と chromeClosed の行）で残す。閉じた会話の id を返す
      * @param [options.isLive] (sessionId) => boolean  中継の外で「今その会話が動いている」ことを見る（ターンの実行・更新の途中など）
      */
+    setIdleMs(next) { idleSource = next; },
     async sweepIdle({ isLive = () => false } = {}) {
+      const currentIdleMs = typeof idleSource === 'function' ? idleSource() : idleSource;
+      if (!Number.isFinite(currentIdleMs) || currentIdleMs <= 0) return [];
       const closed = [];
       for (const sessionId of relay.sessionIds?.() ?? []) {
         if (forgotten.has(sessionId) || active.has(sessionId)) continue;
@@ -146,7 +160,7 @@ export function createChromeWindowCloser({ relay, screencast, handoffs, dataDir,
         if (handoffs?.current?.(sessionId)) continue;          // 人への依頼（hand_to_user）の答え待ち
         if (isLive(sessionId)) continue;
         const lastUsed = relay.lastUsed?.(sessionId);
-        if (!Number.isFinite(lastUsed) || now() - lastUsed < idleMs) continue;
+        if (!Number.isFinite(lastUsed) || now() - lastUsed < currentIdleMs) continue;
         const has = relay.view.summary(sessionId).tabs > 0 || (relay.scope.windows?.(sessionId)?.length ?? 0) > 0;
         if (!has) continue;
         const result = await close(sessionId, { by: 'idle' }).catch(error => { log(`chrome-close: idle close failed: ${error?.message ?? error}`); return null; });

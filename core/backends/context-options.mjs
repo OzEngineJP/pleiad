@@ -115,6 +115,9 @@ export async function codexContextRpc(context, cwd, nativeRpc, { acquire = null 
     // dotted-path parser does not support quoted server names containing dots.
     config.mcp_servers = Object.fromEntries(Object.keys(result.config.mcp_servers ?? {}).map(name => [name, { command: process.execPath, enabled: false, required: false }]));
     config['features.plugins'] = false;
+    // codex_apps（コネクター用の組み込み MCP）は features.apps が足すもので、config の mcp_servers には出ない。
+    // 上の無効化では残るので、Pleiad が担当する会話では features.apps も止める（同じサービスへの経路が二重にならない）
+    config['features.apps'] = false;
   }
   return new CodexRpc(config, { acquire });
 }

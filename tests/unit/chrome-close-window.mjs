@@ -10,7 +10,7 @@ import { fakeChromeOs } from '../lib/fake-chrome-os.mjs';
 import { createChromeConnection } from '../../core/chrome/connection.mjs';
 import { createChromeRelay } from '../../core/chrome/relay.mjs';
 import { createChromeScreencast } from '../../core/chrome/screencast.mjs';
-import { createChromeWindowCloser } from '../../core/chrome/close-window.mjs';
+import { createChromeWindowCloser, resolveChromeIdleMs, CHROME_WINDOW_IDLE_MS } from '../../core/chrome/close-window.mjs';
 import { createBrowserBridge } from '../../core/browser-bridge.mjs';
 import { delegatedChromeTarget } from '../../core/chrome/delegation.mjs';
 import { browserOps } from '../../core/ops/browser.mjs';
@@ -311,6 +311,18 @@ export default async function (t) {
         clock.value += 24 * HOUR + 1;
         t.ok('中継の外で動いていると分かる会話（isLive）は閉じない', JSON.stringify(await idle.closer.sweepIdle({ isLive: id => id === 'idle-live' })) === '[]');
         t.ok('動きが無くなれば、その会話も閉じる', JSON.stringify(await idle.closer.sweepIdle()) === '["idle-live"]');
+
+        t.ok('resolveChromeIdleMs: 0 は null（無効）、1..10080 はミリ秒、未設定・範囲外は既定 24 時間',
+          resolveChromeIdleMs(0) === null && resolveChromeIdleMs(15) === 15 * 60_000
+          && resolveChromeIdleMs(undefined) === CHROME_WINDOW_IDLE_MS && resolveChromeIdleMs(-5) === CHROME_WINDOW_IDLE_MS);
+
+        await idle.relay.openForConversation('idle-custom', 'https://custom.test/');
+        idle.relay.endTurn('idle-custom');
+        idle.closer.setIdleMs(() => resolveChromeIdleMs(0));
+        clock.value += 48 * HOUR;
+        t.ok('放置クローズを無効（0 分 → null）にすると、どれだけ時間が経っても閉じない', JSON.stringify(await idle.closer.sweepIdle()) === '[]' && idle.relay.view.tabs('idle-custom').length > 0);
+        idle.closer.setIdleMs(() => resolveChromeIdleMs(30));
+        t.ok('放置クローズを 30 分に変更すると、経過済みの窓が次の sweepIdle で閉じる', JSON.stringify(await idle.closer.sweepIdle()) === '["idle-custom"]');
       } finally { await idle.stop(); }
     }
 

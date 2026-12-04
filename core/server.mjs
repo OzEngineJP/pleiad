@@ -190,7 +190,7 @@ import { computerPrompt } from './backends/computer-delivery.mjs';
 import { MIN_BUDGET, MAX_BUDGET } from '../web/instruction-amount.mjs';
 import { agentLevel, canPick } from '../web/agent-usable.mjs';
 import { browserEnvironment, browserInstruction, forgetBrowserEnvironment, discardBrowserEnvironment, settleBrowserEnvironment, sweepBrowserEnvironments, chromeRelayBrowser, locateAgentBrowser } from './agent-browser.mjs';
-import { createChromeWindowCloser } from './chrome/close-window.mjs';
+import { createChromeWindowCloser, resolveChromeIdleMs } from './chrome/close-window.mjs';
 import { delegatedChromeTarget as resolveDelegatedChromeTarget, delegatedChromeWindows } from './chrome/delegation.mjs';
 import { createChromeLoginGroups } from './chrome/login-groups.mjs';
 import { resumeFromPill } from './chrome/pill-resume.mjs';
@@ -419,8 +419,9 @@ const chromeScreencast = chromeRelay ? createChromeScreencast({ host: chromeRela
 const chromeScreencastHub = chromeScreencast ? createScreencastHub({ bridge: chromeScreencast, source: 'chrome' }) : null;
 // エージェントの Chrome の窓の止める・引き継ぐ・戻す（core/chrome/control.mjs）。戻したときの会話の行は recordChromeHandover
 const chromeControl = chromeRelay ? createChromeControl({ relay: chromeRelay, os: chromeOs, capture: chromeScreencast, log: line => console.log(`  ${line}`), record: ({ sessionId, seconds }) => recordChromeHandover(sessionId, seconds) }) : null;
+let chromeIdleMs = resolveChromeIdleMs((await store.getPrefs()).chromeIdleCloseMinutes);
 const chromeWindowCloser = chromeRelay ? createChromeWindowCloser({ relay: chromeRelay, screencast: chromeScreencast, handoffs: chromeHandoffs,
-  dataDir: store.dataDir, record: recordChromeWindowClose, log: line => console.log(`  ${line}`) }) : null;
+  dataDir: store.dataDir, record: recordChromeWindowClose, log: line => console.log(`  ${line}`), idleMs: () => chromeIdleMs }) : null;
 // 人への依頼のカードは、この引き継ぐ・戻すの変化で「あなたが操作中」になり、戻したときに決着する
 chromeHandoffs?.useControl(chromeControl);
 // 端末・映像から人が持ったタブも、hand_to_user の「あなたが操作中」と「Claude に戻す」の決着に使う
@@ -435,14 +436,13 @@ const agentBrowserEndpoints = chromeRelay ? chromeRelayBrowser(chromeRelay, { da
 // その会話の agent-browser の置き場を今は触れないか: ターンが走っている（ID 確定前の id も）・中継でターンの印が付いている・人が引き継いでいる
 const agentBrowserBusy = id => [...runtime.turns.values()].some(turn => turn.key === id || turn.browserRelayId === id || turn.info?.sessionId === id)
   || Boolean(chromeRelay?.state?.(id)?.turn || chromeRelay?.state?.(id)?.paused);
-// 長く使われていない会話の Chrome の窓を閉じる（既定 24 時間）。閉じた行と静止画は close_browser_window と同じ道。
-// 1 時間ごとに見る。ターンの実行・人の引き継ぎ・人への依頼の待ち（close-window.mjs が見る）と、更新の途中（OS の層が pending）は触らない。
+// 長く使われていない会話の Chrome の窓を閉じる（設定の chromeIdleCloseMinutes。既定 24 時間、0 で無効）。閉じた行と静止画は close_browser_window と同じ道。
+// 1 分ごとに見る。ターンの実行・人の引き継ぎ・人への依頼の待ち（close-window.mjs が見る）と、更新の途中（OS の層が pending）は触らない。
 // タイマーはプロセスを生かさない（unref）。無停止の更新で手を離すときは release で止める
-const chromeIdleTimer = chromeWindowCloser ? setInterval(() => {
-  void chromeWindowCloser.sweepIdle({
-    isLive: id => agentBrowserBusy(id) || chromeOs?.capabilities?.().reason === 'pending',
-  }).catch(error => console.error('  chrome-close: idle sweep failed:', String(error?.message ?? error)));
-}, 60 * 60_000) : null;
+const sweepChromeIdleWindows = () => chromeWindowCloser?.sweepIdle({
+  isLive: id => agentBrowserBusy(id) || chromeOs?.capabilities?.().reason === 'pending',
+}).catch(error => console.error('  chrome-close: idle sweep failed:', String(error?.message ?? error)));
+const chromeIdleTimer = chromeWindowCloser ? setInterval(() => { void sweepChromeIdleWindows(); }, 60_000) : null;
 chromeIdleTimer?.unref?.();
 // A nested server may inherit another conversation's shell environment; only this process's bridge can issue browser access.
 delete process.env.AGENT_BROWSER_CONFIG;
@@ -7780,6 +7780,12 @@ function opsDeps(lng = currentLocale()) {
       pref: (key, value, backendId) => savePref(key, value, backendId),
       loginItem: (enabled) => loginItem.set(enabled),
       browserPref: applyBrowserPref,
+      chromeIdleCloseMinutes: async (value) => {
+        const prefs = await savePref('chromeIdleCloseMinutes', value);
+        chromeIdleMs = resolveChromeIdleMs(prefs.chromeIdleCloseMinutes);
+        if (chromeIdleMs !== null) void sweepChromeIdleWindows();
+        return prefs;
+      },
       compaction: applyAutoCompaction,
       contextRebuild: applyContextRebuild,
       routing: applyRoutingSettings,
@@ -13547,7 +13553,13 @@ function shutdownServer({ stopHeld = false } = {}) {
     chromeScreencast?.close();
     chromeHandoffs?.close();
     if (stopHeld) {
-      // Chrome に許可の確認を残して終わらない（確認が出ていれば閉じる）。接続の子も終える
+      // Chrome に許可の確認や引き継ぎ外の専用窓を残して終わらない。接続の子も終える
+      if (chromeRelay) {
+        await Promise.race([
+          chromeRelay.closeAllWindows({ skipSession: id => chromeControl?.state(id)?.state === 'paused' || Boolean(chromeHandoffs?.current?.(id)) }),
+          new Promise(resolve => setTimeout(resolve, 1500)),
+        ]).catch(() => {});
+      }
       chromeRelay?.close();
       if (chromeConnection) await Promise.race([chromeConnection.close(), new Promise(resolve => setTimeout(resolve, 2000))]).catch(() => {});
       if (chromeLink) await Promise.race([chromeLink.quit(), new Promise(resolve => setTimeout(resolve, 2000))]).catch(() => {});

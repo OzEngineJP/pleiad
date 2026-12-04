@@ -6,6 +6,7 @@
 // 止めた出どころを親へ伝える橋とリンクの橋を、サーバーが頭に差し込む（枠の中で開いたときだけ。Sec-Fetch-Dest で見分ける）。
 // 出どころはアプリごとの <印>.localhost（core/isolated-origins.mjs）で、localStorage などはその origin の中で本物が効く
 import fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { sendStatus } from './page-listener.mjs';
 import { inspectFile, readBounded } from './file-preview.mjs';
@@ -29,6 +30,7 @@ const TYPES = {
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.mp4': 'video/mp4', '.webm': 'video/webm',
   '.pdf': 'application/pdf', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json',
 };
+const isMedia = type => /^(audio|video)\//.test(type);
 const TEXT_TYPES = /^(text\/|application\/(json|geo\+json|manifest\+json|xml)$|image\/svg\+xml$)/;
 const typeOf = name => TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
 const isHtml = name => /\.html?$/i.test(name);
@@ -43,6 +45,37 @@ export function relativeSegments(rest) {
     parts.push(part);
   }
   return parts;
+}
+
+/**
+ * Range ヘッダーを size バイトのファイルに当てる。単一の範囲（bytes=a-b・a-・-n）だけ解く。
+ * 返すのは { start, end }（両端を含む）・'unsatisfiable'（416）・null（範囲なし・解けない・複数なので全体を 200 で返す。RFC 9110 は無視してよいとしている）
+ */
+export function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header ?? '').trim());
+  if (!match || (match[1] === '' && match[2] === '') || size === 0) return null;
+  let start, end;
+  if (match[1] === '') {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix)) return null;
+    if (suffix === 0) return 'unsatisfiable';
+    start = Math.max(0, size - suffix); end = size - 1;
+  } else {
+    start = Number(match[1]); end = match[2] === '' ? Infinity : Number(match[2]);
+    if (!Number.isSafeInteger(start) || (end !== Infinity && !Number.isSafeInteger(end)) || end < start) return null;
+    if (start >= size) return 'unsatisfiable';
+    end = Math.min(end, size - 1);
+  }
+  return { start, end };
+}
+
+/** ファイルの start〜end（両端を含む）だけを流して返す。全体をメモリに読まない。読めなくなったら接続を切る */
+function pipeFile(req, res, file, start, end) {
+  if (req.method === 'HEAD') return res.end();
+  const stream = createReadStream(file, { start, end });
+  stream.on('error', () => res.destroy());
+  res.on('close', () => stream.destroy());
+  stream.pipe(res);
 }
 
 /** HTML の文字コードを決める。UTF-8 として読めれば utf-8、そうでなければ文書の meta charset（あれば）。差し込む橋で 1024 バイトの先読みから外れても化けないように */
@@ -120,6 +153,27 @@ export function createIsolatedRoutes(deps = {}) {
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
+  /**
+   * HTML 以外のファイルを、Range に応えて返す（動画・音声の頭出し。Chromium は Range に応えない配り方の動画を頭出しできないものとして扱う）。
+   * 中身はそのまま流す（書き換えない）。size は検査したときの長さで、それより後ろは送らない（途中で伸びても Content-Length を超えない）
+   * validator は If-Range と突き合わせる etag（無ければ If-Range 付きの範囲は全体で返す）
+   */
+  function serveRanged(req, res, { file, size, headers, validator = null }) {
+    const base = { ...headers, 'accept-ranges': 'bytes', 'access-control-expose-headers': 'Content-Range, Accept-Ranges, Content-Length' };
+    const ifRange = req.headers['if-range'];
+    const range = ifRange !== undefined && ifRange !== validator ? null : parseRange(req.headers.range, size);
+    if (range === 'unsatisfiable') {
+      res.writeHead(416, { ...base, 'content-range': `bytes */${size}`, 'content-length': 0 });
+      return res.end();
+    }
+    if (!range) {
+      res.writeHead(200, { ...base, 'content-length': size });
+      return size === 0 ? res.end() : pipeFile(req, res, file, 0, size - 1);
+    }
+    res.writeHead(206, { ...base, 'content-range': `bytes ${range.start}-${range.end}/${size}`, 'content-length': range.end - range.start + 1 });
+    return pipeFile(req, res, file, range.start, range.end);
+  }
+
   async function serveViz(req, res, url, hash, rest) {
     const segments = relativeSegments(rest);
     if (!isHash(hash) || !segments?.length) return sendStatus(req, res, 404, 'not found');
@@ -135,9 +189,10 @@ export function createIsolatedRoutes(deps = {}) {
       // 中身の名前（sha256）が変わらない限り同じ中身。確かめ直しだけで返せるようにする
       const etag = `"${found.sha}"`;
       if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ...security, etag, 'cache-control': 'no-cache' }); return res.end(); }
-      const body = await fs.readFile(file).catch(() => null);
-      if (!body) return sendStatus(req, res, 404, 'not found');
-      return send(req, res, { headers: { ...security, 'content-type': TEXT_TYPES.test(type) ? `${type}; charset=utf-8` : type, etag, 'cache-control': 'no-cache' }, body });
+      const stat = await fs.stat(file).catch(() => null);
+      if (!stat?.isFile()) return sendStatus(req, res, 404, 'not found');
+      return serveRanged(req, res, { file, size: stat.size, validator: etag,
+        headers: { ...security, 'content-type': TEXT_TYPES.test(type) ? `${type}; charset=utf-8` : type, etag, 'cache-control': 'no-cache' } });
     }
     const raw = await fs.readFile(file).catch(() => null);
     if (!raw) return sendStatus(req, res, 404, 'not found');
@@ -181,10 +236,14 @@ export function createIsolatedRoutes(deps = {}) {
     const rel = path.relative(process.platform === 'win32' ? root.toLowerCase() : root, process.platform === 'win32' ? checked.file.toLowerCase() : checked.file);
     if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || !checked.stat.isFile()) return sendStatus(req, res, 404, 'not found');
     const type = typeOf(checked.file);
+    // 動画・音声は範囲で流す（Chromium は Range で少しずつ取る）ので上限を外す。ほかは今までの上限
     const limit = TEXT_TYPES.test(type) ? TEXT_LIMIT : FILE_LIMIT;
-    if (checked.stat.size > limit) return sendStatus(req, res, 413, 'too large');
-    let raw;
-    try { raw = await readBounded(checked.file, limit); } catch { return sendStatus(req, res, 413, 'too large'); }
+    if (checked.stat.size > limit && !isMedia(type)) return sendStatus(req, res, 413, 'too large');
+    // HTML は橋を差し込むので全体を読む。それ以外は流す（全体をメモリに読まない）
+    let raw = null;
+    if (isHtml(checked.file)) {
+      try { raw = await readBounded(checked.file, limit); } catch { return sendStatus(req, res, 413, 'too large'); }
+    }
     const policy = previewPolicy(await prefs(), [...held.once, ...onceFrom(url)]);
     const security = isolatedHeaders({ policy, sandbox: HTML_SANDBOX,
       self: [`http://localhost:*/f/${key}/`, `http://*.localhost:*/f/${key}/`] });
@@ -196,7 +255,8 @@ export function createIsolatedRoutes(deps = {}) {
       return send(req, res, { headers: { ...security, 'content-type': charset ? `text/html; charset=${charset}` : 'text/html', 'cache-control': 'no-store' },
         body: withHead(raw, framed(req)) });
     }
-    return send(req, res, { headers: { ...security, 'content-type': TEXT_TYPES.test(type) ? `${type}; charset=utf-8` : type, 'cache-control': 'no-store' }, body: raw });
+    return serveRanged(req, res, { file: checked.file, size: checked.stat.size,
+      headers: { ...security, 'content-type': TEXT_TYPES.test(type) ? `${type}; charset=utf-8` : type, 'cache-control': 'no-store' } });
   }
 
   return {

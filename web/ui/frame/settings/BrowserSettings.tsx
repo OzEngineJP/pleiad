@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '../../components/Button';
-import { Input } from '../../components/Input';
+import { Input, Select } from '../../components/Input';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../../preview-confirm.mjs';
 import { createCombo } from '../../../combo.mjs';
 import { profileKey, noteOf, browserLabel, validProfileRef, profileLabel, NOTE_MAX } from '../../../chrome-profile-model.mjs';
@@ -11,6 +11,7 @@ type Profile = ProfileRef & { name?: string };
 type Site = { origin: string; agent?: string; profile?: string; mode?: 'always' | 'ask' };
 type Prefs = {
   confirmExternalLoads?: boolean; confirmAgentSites?: boolean; chromeAutoAllow?: boolean;
+  chromeIdleCloseMinutes?: number;
   externalSitePermissions?: Site[]; agentSitePermissions?: Site[];
   chromeNewProfile?: ProfileRef; chromeProfileNotes?: (ProfileRef & { note: string })[];
 };
@@ -19,6 +20,26 @@ type Snapshot = { prefs: Prefs; chromeCapability: boolean | 'available' | 'unsup
 type ChromeAction = 'chromeConnect' | 'chromeDisconnect' | 'chromeEnable' | 'chromeConsent' | 'chromeRaiseDialog';
 type PermissionKey = 'externalSitePermissions' | 'agentSitePermissions';
 const chromeAddress = 'chrome://inspect/#remote-debugging';
+const DEFAULT_IDLE_MINUTES = 1440;
+const PRESET_IDLE_MINUTES = [5, 15, 30, 60, 180, 360, 720, 1440, 0] as const;
+function normalizeIdleMinutes(value?: number) {
+  if (value === 0) return 0;
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10080) return value;
+  return DEFAULT_IDLE_MINUTES;
+}
+function idleCloseOptions(current: number) {
+  const positive: number[] = PRESET_IDLE_MINUTES.filter(v => v > 0);
+  if (current > 0 && !positive.includes(current)) {
+    positive.push(current);
+    positive.sort((a, b) => a - b);
+  }
+  return [...positive, 0];
+}
+function idleCloseLabel(minutes: number, t: Translate) {
+  if (minutes === 0) return t('settings.browser.agentBrowser.idleClose.never');
+  if (minutes % 60 === 0) return t('settings.browser.agentBrowser.idleClose.hours', { count: minutes / 60 });
+  return t('settings.browser.agentBrowser.idleClose.minutes', { count: minutes });
+}
 const chromeTitle = (product?: string) => {
   const parts = /^(\w+)\/(\d+)/.exec(product ?? '');
   return parts ? `${parts[1]} ${parts[2]}` : 'Chrome';
@@ -44,9 +65,10 @@ function Switch({ label, checked, onChange }: { label: string; checked: boolean;
   </label>;
 }
 
-function ChromeConnection({ chrome, autoAllow, waiting, save, command, t }: {
-  chrome: ChromeState; autoAllow: boolean; waiting: readonly string[];
-  save: (value: boolean) => void; command: BrowserSettingsOptions['source']['command']; t: Translate;
+function ChromeConnection({ chrome, autoAllow, idleCloseMinutes, waiting, save, saveIdleClose, command, t }: {
+  chrome: ChromeState; autoAllow: boolean; idleCloseMinutes: number; waiting: readonly string[];
+  save: (value: boolean) => void; saveIdleClose: (minutes: number) => void;
+  command: BrowserSettingsOptions['source']['command']; t: Translate;
 }) {
   const [error, setError] = useState('');
   const [copy, setCopy] = useState<'ready' | 'copied' | 'failed'>('ready');
@@ -136,6 +158,13 @@ function ChromeConnection({ chrome, autoAllow, waiting, save, command, t }: {
     {state !== 'unsupported' && <>
       <Switch label={t(k + 'autoAllow.label')} checked={autoAllow} onChange={save} />
       {note('autoAllow.note', 'browser-auto-allow-note')}
+      <label className="browser-setting"><span>{t('settings.browser.agentBrowser.idleClose.label')}</span>
+        <Select className="browser-idle-select" aria-label={t('settings.browser.agentBrowser.idleClose.label')}
+          value={String(idleCloseMinutes)} onChange={event => saveIdleClose(Number(event.currentTarget.value))}>
+          {idleCloseOptions(idleCloseMinutes).map(minutes => <option key={minutes} value={String(minutes)}>{idleCloseLabel(minutes, t)}</option>)}
+        </Select>
+      </label>
+      <p className="browser-setting-note browser-idle-close-note">{t('settings.browser.agentBrowser.idleClose.note')}</p>
     </>}
     <p className="browser-setting-note browser-chrome-error" role="status">{error}</p>
   </section>;
@@ -276,7 +305,9 @@ export function BrowserSettings({ available, source, getAgentLabel, focusConfirm
       </>}
     </section>
     {available && chromeCapability && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting}
-      autoAllow={prefs.chromeAutoAllow !== false} save={value => save('chromeAutoAllow', value)} command={source.command} t={t} />}
+      autoAllow={prefs.chromeAutoAllow !== false} save={value => save('chromeAutoAllow', value)}
+      idleCloseMinutes={normalizeIdleMinutes(prefs.chromeIdleCloseMinutes)} saveIdleClose={value => save('chromeIdleCloseMinutes', value)}
+      command={source.command} t={t} />}
     {showProfiles && <section className="browser-confirm-settings browser-profile-setting">
       <h3 ref={profilesRef} tabIndex={-1}>{t(pk + 'title')}</h3><p className="browser-setting-note">{t(pk + 'description')}</p>
       <div className="browser-setting"><span>{t(pk + 'newDefault')}</span>
