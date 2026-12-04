@@ -748,7 +748,8 @@ export default async function (t) {
           const toolAt = events.findIndex((event) => event.type === 'tool.start');
           t.ok(`${label} の正規化は道具の前で文章を閉じ、bot の返事を段落で分ける`, endAt >= 0 && toolAt >= 0 && endAt < toolAt && post.text === '確認します。\n\n結果は…', JSON.stringify({ events: events.map((event) => event.type), text: post.text }));
           const ends = events.filter((event) => event.type === 'text.end');
-          t.ok(`${label} の道具の前の text.end は uuid を持たず、uuid 付きはターンの終わりの 1 回だけ`, ends.length === 2 && !ends[0].uuid && !!ends[1].uuid, JSON.stringify(ends));
+          t.ok(`${label} の text.end は Claude と同じく文・道具・文の行ごとに、行の uuid を付けて 1 回ずつ出す`,
+            ends.length === 3 && ends.every((end) => end.uuid) && new Set(ends.map((end) => end.uuid)).size === 3, JSON.stringify(ends));
         }
         const plain = await run([{ type: 'text.delta', text: `${narr}${answer}` }, { type: 'text.end' }], `${narr}${answer}`);
         t.ok('道具を呼ばなかったターンも文章を保つ', plain.text === `${narr}${answer}`);

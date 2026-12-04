@@ -62,27 +62,39 @@ const inputOf = value => value && typeof value === 'object' ? value : value == n
 
 export function createDevinMapper(sessionId, emit = () => {}) {
   const messages = [], tools = new Map(), toolStates = new Map();
-  let current = null, expectedEcho = null, echo = '', live = false, turn = null, sepText = false, sepThink = false, textOpen = false;
+  let current = null, expectedEcho = null, echo = '', live = false, turn = null;
+  // 役が替わって作った行の数（uuid の番号）と、いまの行がその発言を何件目に分けたものか。分けた行は番号を進めない（既存の会話の uuid を変えない）
+  let logical = 0, piece = 1, rowEnded = false;
   const pendingUsers = [];
   let queuedEcho = null;
   // uuid は位置から作る（ホスト記録の無いネイティブの会話は、この uuid のまま再開・再起動の後も同じ行を指す）。
   // ただし圧縮で位置がずれると別の発言に当たるので、ホスト記録に重ねるときは使わない（core/conversations.mjs の mergeMessages）。
   // 再生（session/load）の行には positional の印を付け、順序と中身で当てさせる。ライブの行には、ターンごとの乱数の入った liveUuid を付ける
-  function row(role) {
-    if (current?.role !== role) {
-      const uuid = `${sessionId}:${role}:${messages.length}`;
-      current = live
-        ? { uuid, liveUuid: `${sessionId}:${turn}:${role}:${messages.length}`, role, text: '', at: null }
-        : { uuid, role, text: '', at: null, positional: true };
-      messages.push(current);
-      textOpen = false;
-    }
+  // 1 つの返答は Claude と同じく「考えた内容・本文」の行と「道具」の行に分けて持つ（本文の後に道具が来たら分ける。道具の後の本文・考えた内容も分ける）。
+  // 履歴の画面は 1 行を「考えた内容 → 道具 → 本文」の順に描くので、分けないと道具が本文の上に移る。part は今来たものの種類（text / thinking / tool）
+  function row(role, part = null) {
+    const prev = current;
+    const split = role === 'assistant' && prev?.role === 'assistant' && (part === 'text' ? prev.toolCalls?.length
+      : part === 'thinking' ? prev.text || prev.toolCalls?.length : part === 'tool' ? prev.text : false);
+    if (prev?.role === role && !split) return prev;
+    if (split) { closeRow(); piece++; } else { logical++; piece = 1; }
+    // 1 件目の番号は今までのまま、2 件目以降にだけ印を足す
+    const at = `${logical - 1}${piece > 1 ? `:${piece}` : ''}`;
+    const uuid = `${sessionId}:${role}:${at}`;
+    current = live
+      ? { uuid, liveUuid: `${sessionId}:${turn}:${role}:${at}`, role, text: '', at: null }
+      : { uuid, role, text: '', at: null, positional: true };
+    messages.push(current);
+    rowEnded = false;
     return current;
   }
   function send(event) { if (live) emit({ ...event, sessionId }); }
-  // 道具の前の text.end は段落の区切りだけを知らせる。uuid は付けない（記録ではこの発言は道具の後ろまで 1 行なので、
-  // 途中の段落に uuid を付けると、同じ uuid の行が流れに 2 つ並び、分岐や重なりの見分けが記録とずれる）。uuid 付きの text.end は finish() で 1 回だけ出す
-  function endText() { textOpen = false; send({ type: 'text.end' }); }
+  // 行を閉じる（uuid 付きの text.end）。Claude が発言ごとに出すのと同じ。道具の行は作るときに出すので、二度は出さない
+  function closeRow() {
+    if (rowEnded || current?.role !== 'assistant') return;
+    rowEnded = true;
+    send({ type: 'text.end', uuid: current.uuid, ...(current.liveUuid ? { liveUuid: current.liveUuid } : {}) });
+  }
   let usageTotals = {}, measuredUsage = false, lastUsageKey = null, usageActivity = 0, lastUsageActivity = 0;
   function recordUsage(meta) {
     if (!live || !meta || typeof meta !== 'object') return;
@@ -139,15 +151,14 @@ export function createDevinMapper(sessionId, emit = () => {}) {
       }
     } else if (kind === 'agent_message_chunk') {
       expectedEcho = null;
-      const message = row('assistant'), text = contentText(update.content);
-      // ツールを挟んだあとの本文は別の段落（区切り無しに連結すると、断片同士がくっつく）
-      message.text += (sepText && message.text ? '\n\n' : '') + text; sepText = false;
-      if (text) { send({ type: 'text.delta', text }); textOpen = true; }
+      const text = contentText(update.content), message = row('assistant', text ? 'text' : null);
+      message.text += text;
+      if (text) send({ type: 'text.delta', text });
     } else if (kind === 'agent_thought_chunk') {
       expectedEcho = null;
-      const message = row('assistant'), text = contentText(update.content);
+      const text = contentText(update.content), message = row('assistant', text ? 'thinking' : null);
       if (!message.thinking) send({ type: 'thinking.start' });
-      message.thinking = (message.thinking ?? '') + (sepThink && message.thinking ? '\n\n' : '') + text; sepThink = false;
+      message.thinking = (message.thinking ?? '') + text;
       if (text) send({ type: 'thinking.delta', text });
     } else if (kind === 'tool_call' || kind === 'tool_call_update') {
       const id = update.toolCallId;
@@ -163,11 +174,12 @@ export function createDevinMapper(sessionId, emit = () => {}) {
       toolStates.set(id, state);
       let call = tools.get(id);
       if (!call) {
-        const message = row('assistant');
+        const message = row('assistant', 'tool');
         call = { id, name: String(state.title ?? state.name ?? state.kind ?? 'tool'), input: inputOf(state.rawInput), result: null };
-        (message.toolCalls ??= []).push(call); tools.set(id, call); sepText = sepThink = true;
-        // 記録が道具の前で段落を分ける所に合わせて、流れでも文章を閉じる（bot の返事・書きかけと同じ区切り）
-        if (textOpen) endText();
+        const first = !message.toolCalls?.length;
+        (message.toolCalls ??= []).push(call); tools.set(id, call);
+        // 道具の行の id を、最初の道具の前に知らせる（Claude は道具だけの発言ごとに、本文の無い text.end を出す）。続く道具は同じ行
+        if (first) { rowEnded = true; send({ type: 'text.end', uuid: message.uuid, ...(message.liveUuid ? { liveUuid: message.liveUuid } : {}) }); }
         // ACP の kind: 'execute' はシェルのコマンド（名前は自由な題なので、名前では見分けられない。core/shell-tools.mjs）
         send({ type: 'tool.start', id, name: call.name, input: call.input, ...(state.kind === 'execute' ? { shell: true } : {}) });
       }
