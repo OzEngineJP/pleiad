@@ -15,7 +15,9 @@ export function createChannelActions(request) {
     runShell: args => request('runShell', args),
     suggestTitle: sessionId => request('suggestTitle', { sessionId }),
     watchSession: args => request('watchSession', { slot: 'thread', ...args }),
-    loadToolSession: sessionId => request('loadSession', { sessionId, live: true }),
+    // スレッドの作業ログ（web/channels/thread-tools.mjs）。2 回目からは続き・末尾の窓だけを頼む（args）。提示の本文は使わないので印だけ（lazy）。
+    // 大きい応答が WebSocket の後ろの返事（子のモーダルの読み込みなど）を待たせないよう、HTTP で受け取れる形（bulk）で頼む
+    loadToolSession: (sessionId, args = {}) => request('loadSession', { sessionId, live: true, lazy: true, ...args }, { bulk: true }),
     setThreadStatus: ({ channelId, threadId }, status) => invoke('channels.setThreadStatus', { channelId, threadId, status }),
     loadThreadIndex: () => invoke('channels.threads', { all: true }),
     organizeThreads: args => invoke('channels.organizeThreads', args),

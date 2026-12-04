@@ -7,7 +7,7 @@ import { Bundle, splitToolCalls, markRunning } from '../tool-bundle.mjs';
 import { isComputerTool } from '../computer-use.mjs';
 import { streamMessages } from '../stream-messages.mjs';
 import { toolStartedAt } from '../server-clock.mjs';
-import { subagentToolSet } from '../history-sync.mjs';
+import { subagentToolSet, syncRequest, joinReply, anchorSig, WINDOW_MESSAGES, WINDOW_BYTES } from '../history-sync.mjs';
 
 /** 更新の最短の間隔。走っている間は投稿の更新（1 秒に 1 回まで）のたびに頼まない */
 export const REFRESH_MS = 2500;
@@ -111,33 +111,77 @@ export function toolNodes(calls, { running = false, link = null, delegateData, s
   return { nodes, bundles };
 }
 
+/** 応答の通し番号（無い・壊れている＝全量の応答なので 0） */
+const indexOf = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+
+/**
+ * 末尾の窓の応答（base > 0）を、持っている全量（prev）の先頭につなぐ。つなげない（持っている分が窓の頭に届かない・
+ * 窓の頭の発言が違う・手前に走っているターンの畳んだ発言（live。ターンが終わると保存済みの形に置き換わる）がある・提示の位置が合わない）ときは null
+ */
+function joinWindow(prev, data) {
+  const messages = data.messages ?? [], presents = data.presents ?? [];
+  const base = indexOf(data.base), presentBase = indexOf(data.presentBase);
+  if (!messages.length || base >= prev.messages.length || presentBase > prev.presents.length) return null;
+  if (anchorSig(prev.messages[base]) !== anchorSig(messages[0])) return null;
+  if (prev.messages.slice(0, base).some((m) => m?.live)) return null;
+  return { messages: [...prev.messages.slice(0, base), ...messages], presents: [...prev.presents.slice(0, presentBase), ...presents] };
+}
+
 /**
  * 会話ごとの履歴を持ち、ターンの投稿に付ける行を作る。
+ * 最初の 1 回だけ全量を読み（古いターンの作業ログ・件数にも要る）、その後の更新は持っている先頭の続きだけ（syncRequest）を、
+ * 末尾の窓（子のモーダルと同じ WINDOW_MESSAGES・WINDOW_BYTES）を上限に頼む。走っている bot の会話を 2.5 秒ごとに全部読み直さない
+ * （全部読むと大きい応答が WebSocket の後ろの返事（子のモーダルの読み込みなど）を待たせる）。
+ * 続きが窓に収まらない・先頭が変わったときはサーバーが窓を返すので、窓の頭で持っている分につなぐ。つなげないときだけ全量を読み直す
  * @param {object} o
- * @param {(sessionId: string) => Promise<any>} o.loadToolSession
- * @param {(backend: string|null) => string|null} [o.modelOf]
+ * @param {(sessionId: string, args?: object) => Promise<any>} o.loadToolSession args は loadSession に足す引数（tail・from・check など）
  */
 export function createToolSource({ loadToolSession }) {
-  const sessions = new Map();   // sessionId -> { messages, at, busy, queued }
+  const sessions = new Map();   // sessionId -> { messages, history, at, busy, queued }
   const listeners = new Set();
 
-  async function read(sessionId) {
-    const data = await loadToolSession(sessionId);
+  /** 保存済みの履歴（と走っているターンの畳んだ発言）の全量 { messages, presents }。prev があれば続きだけを頼んでつなぐ */
+  async function readHistory(sessionId, prev) {
+    const whole = (data) => ({ data, history: { messages: data?.messages ?? [], presents: data?.presents ?? [] } });
+    // 続きの応答（from 付き）をつなぐ。印が食い違えば全量を読み直す
+    const joinDelta = async (data, delta) => {
+      const joined = joinReply(prev, data, delta);
+      return joined ? { data, history: { messages: joined.messages, presents: joined.presents } } : whole(await loadToolSession(sessionId));
+    };
+    if (!prev) return whole(await loadToolSession(sessionId));
+    const delta = syncRequest(prev.messages, prev.presents);
+    const data = await loadToolSession(sessionId, { tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES, ...delta });
+    if (delta && Number.isInteger(data?.from)) return joinDelta(data, delta);
+    if (indexOf(data?.base) === 0 && indexOf(data?.presentBase) === 0) return whole(data);
+    const joined = joinWindow(prev, data);
+    if (joined) return { data, history: joined };
+    // 窓が持っている分に届かない（続きが窓より多い）・窓の頭が合わない: 窓を外して続きだけを頼む。
+    // 先頭が合えば増えた分だけ、合わなければ（圧縮・ターンの終わりで畳んだ発言が替わった）サーバーが全量を返す
+    if (!delta) return whole(await loadToolSession(sessionId));
+    const rest = await loadToolSession(sessionId, delta);
+    return Number.isInteger(rest?.from) ? joinDelta(rest, delta) : whole(rest);
+  }
+
+  async function read(sessionId, prev) {
+    const { data, history } = await readHistory(sessionId, prev);
     const live = streamMessages(data?.stream?.events, { initialMessageId: data?.initialMessageId ?? null });
     // 仮の発言には時刻が無い。読んだ時刻を入れて、いちばん後ろの窓に入れる
     const now = Date.now();
-    return [...(data?.messages ?? []), ...live.messages.map((m) => ({ ...m, at: m.at ?? now }))];
+    return { history, messages: [...history.messages, ...live.messages.map((m) => ({ ...m, at: m.at ?? now }))] };
   }
 
   /** 会話を（まだ読んでいなければ）読む。間隔を空けて、まとめて 1 回にする。読み終えたら listeners へ */
   async function refresh(sessionId, { force = false } = {}) {
-    const cur = sessions.get(sessionId) ?? { messages: null, at: 0, busy: false, queued: false };
+    const cur = sessions.get(sessionId) ?? { messages: null, history: null, at: 0, busy: false, queued: false };
     sessions.set(sessionId, cur);
     if (cur.busy) { cur.queued = true; return; }
     if (!force && cur.messages && Date.now() - cur.at < REFRESH_MS) return;
     cur.busy = true;
     try {
-      cur.messages = await read(sessionId);
+      const next = await read(sessionId, cur.history);
+      if (sessions.get(sessionId) !== cur) return;   // 読んでいる間に忘れた（スレッドを替えた）
+      cur.messages = next.messages;
+      cur.history = next.history;
       cur.at = Date.now();
       for (const fn of listeners) fn(sessionId);
     } catch { /* 道具の行が無いだけ。投稿は読める */ } finally {
