@@ -181,7 +181,7 @@ export function createBotPage(host) {
   folderNote.hidden = true;
 
   // 他の会話に送る（畳んだ行の中身。題は行の見出し）
-  const sw = el('button', 'bp-sw');
+  const sw = el('button', 'cx-sw');
   sw.type = 'button';
   sw.id = 'botSendSwitch';
   sw.setAttribute('role', 'switch');
@@ -207,7 +207,7 @@ export function createBotPage(host) {
   });
   const routinesSlot = el('div', 'bp-frow-slot');
   routinesSlot.id = 'botRoutinesSlot';
-  const activity = el('button', 'bp-sw');
+  const activity = el('button', 'cx-sw');
   activity.type = 'button';
   activity.setAttribute('role', 'switch');
   const activityName = t('channels:bot.brain.activity');

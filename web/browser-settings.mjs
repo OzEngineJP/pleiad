@@ -76,7 +76,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, request =
       const row = el('label', 'browser-setting');
       // i18n-dynamic: settings.browser.confirm.
       const label = el('span', null, t(`settings.browser.confirm.${labelKey}`));
-      const toggle = el('input'); toggle.type = 'checkbox'; toggle.setAttribute('role', 'switch'); toggle.checked = prefs[key] === true;
+      const toggle = el('input', 'cx-sw'); toggle.type = 'checkbox'; toggle.setAttribute('role', 'switch'); toggle.checked = prefs[key] === true;
       toggle.onchange = () => save(key, toggle.checked); row.append(label, toggle); confirmation.append(row);
       // 外部の読み込みの確認が効く範囲（プレビューと、内蔵ブラウザーで開いた PC のファイル）
       if (key === 'confirmExternalLoads') confirmation.append(el('p', 'browser-setting-note', available ? t('settings.browser.confirm.scope') : t('settings.browser.confirm.scopeRemote')));
@@ -198,7 +198,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, request =
     const auto = [];
     if (state !== 'unsupported') {
       const autoRow = el('label', 'browser-setting');
-      const toggle = el('input'); toggle.type = 'checkbox'; toggle.setAttribute('role', 'switch'); toggle.checked = getPrefs().chromeAutoAllow !== false;
+      const toggle = el('input', 'cx-sw'); toggle.type = 'checkbox'; toggle.setAttribute('role', 'switch'); toggle.checked = getPrefs().chromeAutoAllow !== false;
       toggle.onchange = () => save('chromeAutoAllow', toggle.checked);
       autoRow.append(el('span', null, t(`${k}autoAllow.label`)), toggle);
       const autoNote = note(t(`${k}autoAllow.note`)); autoNote.classList.add('browser-auto-allow-note');

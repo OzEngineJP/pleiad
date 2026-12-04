@@ -197,7 +197,7 @@ export function CompactionControls({ info, available, phase, saving, failure, co
     </Button>
     {available && <Button className="conversation-auto-toggle" data-action="auto" disabled={saving} role="switch"
       aria-checked={off} onClick={() => setOff(!off)}>
-      <span>{t('compaction.disableConversation')}</span><span className="conversation-switch" />
+      <span>{t('compaction.disableConversation')}</span><span className="cx-sw" />
     </Button>}
     <p className="cerr" role="alert">{failure}</p>
     {phase && <p className="usage-note">{phase === 'start' ? t('compaction.running') : t('compaction.failed')}</p>}

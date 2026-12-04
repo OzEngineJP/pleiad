@@ -40,7 +40,7 @@ export interface BrowserSettingsOptions {
 
 function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
   return <label className="browser-setting"><span>{label}</span>
-    <Input type="checkbox" role="switch" checked={checked} onChange={event => onChange(event.currentTarget.checked)} />
+    <Input className="cx-sw" type="checkbox" role="switch" checked={checked} onChange={event => onChange(event.currentTarget.checked)} />
   </label>;
 }
 
