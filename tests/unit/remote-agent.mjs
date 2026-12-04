@@ -309,7 +309,7 @@ export default async function (t) {
   const relayPort = (await relay.listen(0, '127.0.0.1')).port;
   const gates = await createFakeGates(scratch);
   const native = await startPleiadAgentFixture({ reply: () => 'Reply from the paired Pleiad Agent host' });
-  const server = await startServer({ env: { ...native.env, AGENT_HOST_BACKENDS: 'fake,pleiad-agent', ...gates.env }, dataDir, timeoutMs: 30_000 });
+  const server = await startServer({ env: { ...native.env, PLEIAD_BACKENDS: 'fake,pleiad-agent', ...gates.env }, dataDir, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   const cmd = (command, args = {}) => within(c.cmd(command, args), 15_000, `コマンド ${command}`);
   const devices = [], agents = [];
@@ -404,7 +404,7 @@ export default async function (t) {
     t.ok('任せていない（知らない）タスクは読めない（NOT_FOUND）', v404.ok === false && v404.code === 'NOT_FOUND');
     const viaReq = await a0.call('view', { taskId }, req1);
     t.ok('読み出しは AI の依頼（req）では呼べない（BAD_REQUEST）', viaReq.ok === false && viaReq.code === 'BAD_REQUEST');
-    const grandTask = 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: 'echo:GRANDCHILD', title: '孫の作業' } });
+    const grandTask = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: 'echo:GRANDCHILD', title: '孫の作業' } });
     const mid = await a0.call('delegate', { kind: 'mechanical', backend: 'fake', task: grandTask, title: '子の作業' }, requesterOf('conv-G'));
     const midId = mid.result.task.taskId;
     const withGrand = await within((async () => { for (;;) { const v = await a0.view(midId); if (v.ok && v.result.descendants.length && v.result.descendants.every(d => d.rawStatus === 'completed')) return v; await sleep(150); } })(), 20_000, '孫の完了');
@@ -467,11 +467,11 @@ export default async function (t) {
     t.ok('別の端末が任せた子の孫も読めない', otherGrand.ok === false && otherGrand.code === 'NOT_FOUND');
     // ---- 端末の AI から任された鎖に、深さの上限・host の禁止は無い（2026-10-09 に外した。手元の委譲と同じ。laptop は頻度の上限に近いので desk2 で）
     let deepTask = 'echo:DEEP';
-    for (let i = 0; i < 5; i++) deepTask = 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'fake', title: '深い孫', task: deepTask } });
+    for (let i = 0; i < 5; i++) deepTask = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', title: '深い孫', task: deepTask } });
     const deepRoot = await ax.call('delegate', { kind: 'mechanical', backend: 'fake', task: deepTask, title: '深い根' }, requesterOf('conv-D'));
     const deepRows = await within((async () => { for (;;) { const rows = (await hostRows()).filter(r => r.title === '深い根' || r.title === '深い孫'); if (rows.length === 6 && rows.every(r => r.status === 'completed')) return rows; await sleep(150); } })(), 30_000, '深い鎖の完了');
     t.ok('端末の AI から任された鎖は、4 階層を超えて 6 階層まで委譲できる（深さの上限が無い）', deepRoot.ok && Math.max(...deepRows.map(r => r.depth)) === 6 && deepRows.some(r => r.result === 'DEEP'), JSON.stringify(deepRows.map(r => [r.title, r.depth, r.status, String(r.result).slice(0, 60)])));
-    const hostTask = 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'fake', title: '先のホスト', task: 'echo:X', host: 'other-host' } });
+    const hostTask = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', title: '先のホスト', task: 'echo:X', host: 'other-host' } });
     const hostRoot = await ax.call('delegate', { kind: 'mechanical', backend: 'fake', task: hostTask, title: 'host 指定の根' }, requesterOf('conv-H'));
     const hostRow = await within((async () => { for (;;) { const r = (await hostRows()).find(x => x.title === 'host 指定の根'); if (r && r.status === 'completed') return r; await sleep(150); } })(), 20_000, 'host 指定の根の完了');
     t.ok('任された会話からの host の指定は、「任された会話からは任せられない」で断られない（この PC には任せる口が無いので、その理由で断られる）', hostRoot.ok && !/任された会話|handed over/.test(hostRow.result) && /任せる口を持っていません|no way to hand work to a host/.test(hostRow.result), String(hostRow.result).slice(0, 200));

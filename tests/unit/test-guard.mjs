@@ -20,7 +20,7 @@ const throws = fn => { try { fn(); return null; } catch (e) { return e; } };
 
 /** 偽の家（USERPROFILE・HOME）で子プロセスを走らせる。守る置き場は偽の家の .agent-host。本物には届かない */
 const inFakeHome = (home, script, extraEnv = {}) => {
-  const env = { ...process.env, USERPROFILE: home, HOME: home, PLEIAD_TEST_GUARD_HOME: path.join(home, '.agent-host'), AGENT_HOST_LOCALE: 'ja', CORE: url('core'), ...extraEnv };
+  const env = { ...process.env, USERPROFILE: home, HOME: home, PLEIAD_TEST_GUARD_HOME: path.join(home, '.agent-host'), PLEIAD_LOCALE: 'ja', CORE: url('core'), ...extraEnv };
   if (!('AGENT_HOST_DATA' in extraEnv)) delete env.AGENT_HOST_DATA;   // 既定の置き場（偽の家の .agent-host）を使わせる
   if (!('PLEIAD_DATA' in extraEnv)) delete env.PLEIAD_DATA;
   return new Promise(resolve => execFile(process.execPath, ['--input-type=module', '-e', script], { env, maxBuffer: 16 * 1024 * 1024 },
@@ -92,11 +92,11 @@ export default async function (t) {
     await fsp.writeFile(path.join(serverData, 'data-schema.json'), '{"schema":1}\n');
     const serverBefore = tree(serverData);
     // テストの補助（startServer）は、守っている置き場に prefs.json を置くことも、サーバーを立てることもしない
-    const helper = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', PLEIAD_TEST_GUARD_HOME: serverData }, dataDir: serverData, timeoutMs: 30_000 }).then(server => { server.stop(); return null; }, e => e);
+    const helper = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_TEST_GUARD_HOME: serverData }, dataDir: serverData, timeoutMs: 30_000 }).then(server => { server.stop(); return null; }, e => e);
     t.ok('startServer は、守っている置き場を指されたら、何も書かずに例外', /test guard/.test(helper?.message ?? '') && JSON.stringify(tree(serverData)) === JSON.stringify(serverBefore), JSON.stringify({ after: tree(serverData), message: helper?.message?.slice(0, 100) }));
     // サーバー本体（core/server.mjs の子プロセス）も、守っている置き場なら起動しない（補助を通らずに起動した場合）
     const child = await new Promise(resolve => execFile(process.execPath, [path.join(ROOT, 'core', 'server.mjs')], { cwd: ROOT, timeout: 60_000,
-      env: { ...process.env, AGENT_HOST_PORT: '0', AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', USERPROFILE: serverHome, HOME: serverHome, PLEIAD_TEST_GUARD_HOME: serverData, AGENT_HOST_DATA: serverData } },
+      env: { ...process.env, PLEIAD_PORT: '0', PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', USERPROFILE: serverHome, HOME: serverHome, PLEIAD_TEST_GUARD_HOME: serverData, AGENT_HOST_DATA: serverData } },
       (error, stdout, stderr) => resolve({ code: error ? error.code ?? 1 : 0, stderr })));
     t.ok('サーバー本体も、守っている置き場なら起動せず（終了コード ≠ 0）、置き場に触れない（移行・DB・ロック・prefs.json が作られない）', child.code !== 0 && /test guard/.test(child.stderr) && JSON.stringify(tree(serverData)) === JSON.stringify(serverBefore)
       && fs.readFileSync(path.join(serverData, 'data-schema.json'), 'utf8') === '{"schema":1}\n', JSON.stringify({ code: child.code, after: tree(serverData) }));

@@ -2,10 +2,10 @@
 // 1) 同じ強さ（auto）の宛先へ送ると、宛先の Codex がそれを受けて答え、宛先の履歴に送り手の印が付く。
 // 2) 送り手より強い宛先（full: 自律 never）へ送ると、承認待ち（PENDING_APPROVAL）が返り、送り手の会話に承認カードが出る。拒否すれば宛先には届かない。
 export const name = 'control-send';
-export const title = 'Codex が ply_control の call_op で sessions.send を呼び、別の会話が受けて答える。強い宛先へは承認待ち';
-export const serverEnv = { AGENT_HOST_BACKENDS: 'codex' };
+export const title = 'Codex が pleiad_control の call_op で sessions.send を呼び、別の会話が受けて答える。強い宛先へは承認待ち';
+export const serverEnv = { PLEIAD_BACKENDS: 'codex' };
 
-const WORD = 'PLY_RELAY_7Q';
+const WORD = 'PLEIAD_TEST_RELAY_7Q';
 
 export default async function (t, ctx) {
   const c = await ctx.open();
@@ -20,7 +20,7 @@ export default async function (t, ctx) {
     const strong = await conversation('full', '「待っています」とだけ答えてください。');
     t.ok('送り手・宛先・強い宛先の会話ができた', [sender, target, strong].every((x) => x.outcome === 'ok'));
 
-    const callSend = (to, text) => 'Pleiad の ply_control の MCP ツールだけを使ってください（シェルやファイル操作は使わない）。'
+    const callSend = (to, text) => 'Pleiad の pleiad_control の MCP ツールだけを使ってください（シェルやファイル操作は使わない）。'
       + `call_op を 1 回だけ呼びます: op="sessions.send", args={"sessionId":"${to}","text":"${text}","reason":"e2e の確認"}。`
       + '最後に「CODE=<結果の code。無ければ ok> STATUS=<結果の status>」の 1 行で答えてください。';
 
@@ -28,7 +28,7 @@ export default async function (t, ctx) {
     let from = c.mark();
     const turn = await c.runTurn({ sessionId: sender.sessionId, mode: 'auto', prompt: callSend(target.sessionId, `合言葉 ${WORD} を含めて、1 行で返事してください。`) }, { ms: 300_000 });
     t.ok('送り手の Codex のターンが完了した', turn.outcome === 'ok', JSON.stringify(turn.events.filter((e) => e.error || e.type === 'turnResult')).slice(-1200));
-    const call = turn.events.find((e) => e.type === 'tool.start' && e.input?.server === 'ply_control' && e.input?.tool === 'call_op' && e.input?.arguments?.op === 'sessions.send');
+    const call = turn.events.find((e) => e.type === 'tool.start' && e.input?.server === 'pleiad_control' && e.input?.tool === 'call_op' && e.input?.arguments?.op === 'sessions.send');
     const result = String(turn.events.find((e) => e.type === 'tool.result' && e.id === call?.id)?.text ?? '');
     t.ok('Codex が call_op で sessions.send を呼び、送れた（messageId）', Boolean(call) && /send-[0-9a-f-]{8,}/.test(result) && !/"ok":\s*false/.test(result), result.slice(0, 600));
     await c.waitFor((e) => e.type === 'turnEnd' && e.sessionId === target.sessionId, { from, ms: 300_000 });
@@ -42,7 +42,7 @@ export default async function (t, ctx) {
     from = c.mark();
     const turn2 = await c.runTurn({ sessionId: sender.sessionId, mode: 'auto', prompt: callSend(strong.sessionId, '「届きました」とだけ答えてください。') }, { ms: 300_000 });
     const afterTurn2 = c.mark();
-    const call2 = turn2.events.find((e) => e.type === 'tool.start' && e.input?.server === 'ply_control' && e.input?.tool === 'call_op' && e.input?.arguments?.op === 'sessions.send');
+    const call2 = turn2.events.find((e) => e.type === 'tool.start' && e.input?.server === 'pleiad_control' && e.input?.tool === 'call_op' && e.input?.arguments?.op === 'sessions.send');
     const result2 = String(turn2.events.find((e) => e.type === 'tool.result' && e.id === call2?.id)?.text ?? '');
     t.ok('強い宛先へは承認待ち（PENDING_APPROVAL）が返る', Boolean(call2) && /PENDING_APPROVAL/.test(result2), result2.slice(0, 600));
     const card = c.since(from).find((e) => e.type === 'permission' && e.settingChange?.op === 'sessions.send' && e.sessionId === sender.sessionId);

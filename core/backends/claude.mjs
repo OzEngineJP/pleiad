@@ -23,6 +23,7 @@ import { claudeContextOptions, claudeQueryExtraArgs, unexpectedNativeMcp } from 
 import { docStopsNative, normalizeSlashPath } from './context-capabilities.mjs';
 import { claudeHookCallbacks, mergeCallbacks } from '../hooks-unify.mjs';
 import { undelivered } from './undelivered.mjs';
+import { normalizeLegacyToolName } from '../legacy-names.mjs';
 import { z } from "zod";
 import fs from "node:fs/promises";
 import { statSync } from "node:fs";
@@ -571,7 +572,7 @@ function buildToolServer(ctx, { createSdkMcpServer, tool }) {
  * いずれも子の仕事（依頼元へ結果を返す）には要らない。AskUserQuestion・Agent・Bash・PowerShell は残す。
  */
 export const DELEGATED_CHILD_DISALLOWED_TOOLS = ['Workflow', 'ScheduleWakeup', 'ReportFindings', 'ListAgents'];
-/** エージェントのシェルのツールを切る会話で外すもの（ply_shell だけにする）。TOOL_HINTS の shape: 'shell'（記述の shellTools と同じ名前） */
+/** エージェントのシェルのツールを切る会話で外すもの（pleiad_shell だけにする）。TOOL_HINTS の shape: 'shell'（記述の shellTools と同じ名前） */
 export const NATIVE_SHELL_TOOLS = Object.freeze(Object.keys(TOOL_HINTS).filter((name) => TOOL_HINTS[name].shape === 'shell'));
 
 /**
@@ -609,15 +610,16 @@ function makeCanUseTool(ctx, askPermission) {
 
 // deny の理由はツールの結果としてエージェントに返る（画面のツールの結果にも出る）。会話の言語（ctx.locale）で
 async function decidePermission(ctx, askPermission, toolName, input, options) {
-  if (AUTO_ALLOW.has(toolName)) return { behavior: "allow", updatedInput: input };
+  const normalizedTool = normalizeLegacyToolName(toolName);
+  if (AUTO_ALLOW.has(normalizedTool)) return { behavior: "allow", updatedInput: input };
   // コンピューターの操作はツールごとに聞かない。アプリ単位の承認は橋（core/computer-bridge.mjs）の中で行う
-  if (isComputerTool(toolName)) return { behavior: "allow", updatedInput: input };
-  // ply_browser も聞かない。サイトの利用の確認は中継が行う
-  if (typeof toolName === "string" && toolName.startsWith(`mcp__${BROWSER_SERVER}__`)) return { behavior: "allow", updatedInput: input };
-  // 操作の一覧（ply_control）も聞かない。権限と承認は registry.invoke が会話の承認モードで決める
-  if (typeof toolName === "string" && toolName.startsWith(`mcp__${CONTROL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
-  // ply_shell も聞かない。承認は橋（core/shell-bridge.mjs）が会話の承認モードで決める（二重に聞かない）
-  if (typeof toolName === "string" && toolName.startsWith(`mcp__${SHELL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
+  if (isComputerTool(normalizedTool)) return { behavior: "allow", updatedInput: input };
+  // pleiad_browser も聞かない。サイトの利用の確認は中継が行う
+  if (typeof normalizedTool === "string" && normalizedTool.startsWith(`mcp__${BROWSER_SERVER}__`)) return { behavior: "allow", updatedInput: input };
+  // 操作の一覧（pleiad_control）も聞かない。権限と承認は registry.invoke が会話の承認モードで決める
+  if (typeof normalizedTool === "string" && normalizedTool.startsWith(`mcp__${CONTROL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
+  // pleiad_shell も聞かない。承認は橋（core/shell-bridge.mjs）が会話の承認モードで決める（二重に聞かない）
+  if (typeof normalizedTool === "string" && normalizedTool.startsWith(`mcp__${SHELL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
 
   if (typeof askPermission !== "function") {
     return { behavior: "deny", message: agentT(ctx.locale, 'approval.noHandler', { tool: toolName }) };
@@ -960,7 +962,7 @@ export const backend = {
     const query = sdk.query ?? api.query;
     // locale は会話の言語（host ツールの説明と承認の deny の理由。core/server.mjs が会話ごとに決めて渡す）
     const ctx = { sessionId: sessionId ?? null, emit, hostSessionId, hostBackend, hostInvoke, locale };
-    // このターンで呼んだ ply_computer の tool_use の id。tool_result に名前は載らないので、印の行を読むのはこの id の結果だけにする
+    // このターンで呼んだ pleiad_computer の tool_use の id。tool_result に名前は載らないので、印の行を読むのはこの id の結果だけにする
     const computerIds = new Set();
     let releaseContext;
     const readyContext = new Promise(resolve => { releaseContext = resolve; });
@@ -1032,16 +1034,16 @@ export const backend = {
     const closeInput = () => closer.now();
 
     // Pleiad 自身が渡す MCP。MCP を Pleiad が担当するときの「ネイティブ MCP を止められたか」の確認でも、これらは除く
-    // ply_computer はロックを最長 10 分待つ。HTTP の MCP は既定で 60 秒（と無通信 300 秒）で切れるので、timeout で両方を上げる（実測 2026-10-01）
-    const plyServers = { host: buildToolServer(ctx, api), ...(agentRuntime ? { ply_agents: { type: "http", url: agentRuntime.url, headers: agentRuntime.headers } } : {}), ...(contextRuntime ? { ply_context: { type: 'http', url: contextRuntime.url, headers: contextRuntime.headers } } : {}),
+    // pleiad_computer はロックを最長 10 分待つ。HTTP の MCP は既定で 60 秒（と無通信 300 秒）で切れるので、timeout で両方を上げる（実測 2026-10-01）
+    const plyServers = { host: buildToolServer(ctx, api), ...(agentRuntime ? { pleiad_agents: { type: "http", url: agentRuntime.url, headers: agentRuntime.headers } } : {}), ...(contextRuntime ? { pleiad_context: { type: 'http', url: contextRuntime.url, headers: contextRuntime.headers } } : {}),
       ...(computerRuntime ? { [COMPUTER_SERVER]: { type: 'http', url: computerRuntime.url, headers: computerRuntime.headers, timeout: COMPUTER_CALL_TIMEOUT_SEC * 1000 } } : {}),
-      // エージェントのブラウザー操作（core/browser-bridge.mjs）。hand_to_user は人が戻すまで最長 BROWSER_WAIT_SLICE_MS（600 秒）待つので、ply_computer と同じ上限にする
+      // エージェントのブラウザー操作（core/browser-bridge.mjs）。hand_to_user は人が戻すまで最長 BROWSER_WAIT_SLICE_MS（600 秒）待つので、pleiad_computer と同じ上限にする
       ...(browserRuntime ? { [BROWSER_SERVER]: { type: 'http', url: browserRuntime.url, headers: browserRuntime.headers, timeout: COMPUTER_CALL_TIMEOUT_SEC * 1000 } } : {}),
       // Pleiad の操作の一覧（core/ops/surfaces/control.mjs）。全会話に渡す
       // 承認が要る呼び出しも待たずに返るので、待ちの上限はほかの Pleiad の MCP と同じ既定
       ...(controlRuntime ? { [CONTROL_SERVER]: { type: 'http', url: controlRuntime.url, headers: controlRuntime.headers } } : {}),
       // Pleiad のシェルのツール（core/shell-bridge.mjs）。承認を待つ時間と run の待ちを足した分より、待ちの上限を長くする。
-      // ネイティブのシェルを切った会話（nativeOff）では ply_shell が唯一のシェルなので、ツール検索の後ろに回さず最初から読み込む（alwaysLoad。
+      // ネイティブのシェルを切った会話（nativeOff）では pleiad_shell が唯一のシェルなので、ツール検索の後ろに回さず最初から読み込む（alwaysLoad。
       // 後ろに回すと、スキーマを読む前に呼んで一度失敗する・検索の 1 手が増える。2026-11-25 の実測）。切っていない会話は今のまま（ネイティブの Bash がある）
       ...(shellRuntime ? { [SHELL_SERVER]: { type: 'http', url: shellRuntime.url, headers: shellRuntime.headers, timeout: CALL_TIMEOUT_MS, ...(shellRuntime.nativeOff ? { alwaysLoad: true } : {}) } } : {}) };
     // SDK がインプロセスで持つ sdk 型（host）と、CLI の設定に載るもの（HTTP。トークンを headers に持つ）に分ける。
@@ -1373,7 +1375,7 @@ export const backend = {
     }
 
     // 外す道具: bot の読み取り専用フォルダーの deny ルール + 委譲の子が使わない組み込みの道具（DELEGATED_CHILD_DISALLOWED_TOOLS）
-    // + エージェントのシェルのツールを切る会話（ply_shell だけにする）の Bash・PowerShell。
+    // + エージェントのシェルのツールを切る会話（pleiad_shell だけにする）の Bash・PowerShell。
     // コンテキストの担当が足す分（Skill。context-options.mjs）も残す（後ろの disallowedTools が上書きしないように混ぜる）
     const disallowedTools = [...(contextOptions.disallowedTools ?? []), ...(botFolders?.readOnlyRoots?.length ? readOnlyDenyRules(botFolders.readOnlyRoots) : []), ...(delegatedChild ? DELEGATED_CHILD_DISALLOWED_TOOLS : []),
       ...(shellRuntime?.nativeOff ? NATIVE_SHELL_TOOLS : [])];

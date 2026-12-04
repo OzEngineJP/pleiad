@@ -10,6 +10,7 @@ import { parse as yaml } from 'yaml';
 import { KINDS, SOURCES, containsPath, globRegExp, pathKey, scanPlan } from './context-settings.mjs';
 import { t } from './i18n.mjs';
 import { estimateTokens } from '../web/token-estimate.mjs';
+import { findLegacyPlyRefs } from './legacy-names.mjs';
 
 const digest = s => crypto.createHash('sha256').update(s).digest('hex');
 const record = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -459,7 +460,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       }
     }
   }
-  // Pleiad 自身の登録（core/ply-mcp.mjs）。ユーザー全体に効き、同名のネイティブ登録より優先する
+  // Pleiad 自身の登録（core/pleiad-mcp.mjs）。ユーザー全体に効き、同名のネイティブ登録より優先する
   if (plyServers?.servers?.length && plan.user.kinds.mcp && scopes.includes('user')) {
     const file = plyServers.file, ctx = { source: 'ply', scope: 'user', appliesTo: null }, shown = {};
     searched.push({ path: file, kind: 'mcp', ...ctx });
@@ -497,8 +498,26 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     if (item.kind === 'instruction') item.conflictReason = t('context.scan.conflictInstruction');
     else item.conflictReason = t('context.scan.conflictName');
   }
+  // 利用者の指示・Skill ファイルに旧 MCP 名（ply_*）が残っているかを検出する（書き換えはせず、設定画面で 1 回だけ案内する）
+  const legacyByReal = new Map();
+  for (const item of entries) {
+    if (item.kind !== 'instruction' && item.kind !== 'skill') continue;
+    if (typeof item.content !== 'string' || !item.content) continue;
+    const refs = findLegacyPlyRefs(item.content);
+    if (!refs.length) continue;
+    const key = pathKey(item.realPath ?? item.path);
+    const prev = legacyByReal.get(key);
+    if (prev) {
+      for (const name of refs) if (!prev.names.includes(name)) prev.names.push(name);
+      prev.names.sort();
+    } else {
+      legacyByReal.set(key, { path: item.path, realPath: item.realPath ?? item.path, kind: item.kind, names: refs });
+    }
+  }
+  const legacyPlyRefs = [...legacyByReal.values()];
   // home と root は画面がツリーの根（「ユーザー」「この場所」）を作るために使う
   return { previewOnly: true, owner: 'native', cwd, root, home, scannedAt: new Date().toISOString(), entries, searched, configs, diagnostics, skipped, limited,
+    ...(legacyPlyRefs.length ? { legacyPlyRefs } : {}),
     // i18n-dynamic: context.scan.limitations.
     limitations: ['preview', 'excluded', 'unsupported', 'rules', 'directories', 'mcp', 'ply'].map(k => t(`context.scan.limitations.${k}`)) };
 }

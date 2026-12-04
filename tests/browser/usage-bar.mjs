@@ -18,7 +18,7 @@ try {
       { label: '週次', minutes: 10080, usedPercent: 38, resetsAt: new Date(Date.now() + 3600_000).toISOString() },
     ] },
   ] }));
-  rig = await startRig({ tag: 'usage-bar', viewport: { width: 1440, height: 800 }, env: { AGENT_HOST_FAKE_QUOTA: quotaFile } });
+  rig = await startRig({ tag: 'usage-bar', viewport: { width: 1440, height: 800 }, env: { PLEIAD_FAKE_QUOTA: quotaFile } });
   const { client, page } = rig;
   const invoke = (op, args) => client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });

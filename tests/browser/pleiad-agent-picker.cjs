@@ -1,6 +1,6 @@
 // デスクトップ版の入力欄のエージェントの一覧で、Pleiad Agent の出し方とロゴを実ブラウザーで確かめ、1280・ライトで撮る。
-//   1. 試験提供オフ（AGENT_HOST_BACKENDS に pleiad-agent が無い・Plus クラウド表示あり）: 一覧に Pleiad Agent が出ない
-//   2. 試験提供オン（AGENT_HOST_BACKENDS に pleiad-agent がある）: 選べる行として Pleiad のロゴ付きで出て、◇ にならない
+//   1. 試験提供オフ（PLEIAD_BACKENDS に pleiad-agent が無い・Plus クラウド表示あり）: 一覧に Pleiad Agent が出ない
+//   2. 試験提供オン（PLEIAD_BACKENDS に pleiad-agent がある）: 選べる行として Pleiad のロゴ付きで出て、◇ にならない
 // node tests/browser/pleiad-agent-picker.cjs
 const fs = require('node:fs');
 const os = require('node:os');
@@ -38,7 +38,7 @@ async function runCase({ chromium, backends, shotName, expectPleiad }) {
   const { startServer } = await import('../lib/server.mjs');
   const { open } = await import('../lib/ws-client.mjs');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-agent-picker-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: backends, AGENT_HOST_LOCALE: 'ja' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: backends, PLEIAD_LOCALE: 'ja' } });
   const client = await open({ port: server.port, token: server.token });
   await client.cmd('authLogin', { backend: 'fake' });
   await client.cmd('completeSetup', { backend: 'fake' });

@@ -130,7 +130,7 @@ export default async function (t) {
     t.ok('パイプの名前: Windows は \\\\.\\pipe\\pleiad-main-<ハッシュ>', /^\\\\\.\\pipe\\pleiad-main-[0-9a-f]{16}$/.test(mainLinkPipeName(a, { platform: 'win32' })));
     t.ok('パイプの名前: Windows は置き場の大小文字を区別しない', mainLinkPipeName('C:\\Data\\Pleiad', { platform: 'win32', user: 'u' }) === mainLinkPipeName('c:\\data\\pleiad', { platform: 'win32', user: 'u' }));
     t.ok('パイプの名前: 利用者が違えば違う', mainLinkPipeName(a, { user: 'one' }) !== mainLinkPipeName(a, { user: 'two' }));
-    t.ok('handoverEnabled: on のときだけ（既定・off・空は使わない）', handoverEnabled({ AGENT_HOST_HANDOVER: 'on' }) && handoverEnabled({ AGENT_HOST_HANDOVER: 'ON' }) && !handoverEnabled({}) && !handoverEnabled({ AGENT_HOST_HANDOVER: 'off' }) && !handoverEnabled({ AGENT_HOST_HANDOVER: '' }));
+    t.ok('handoverEnabled: on のときだけ（既定・off・空は使わない）', handoverEnabled({ PLEIAD_HANDOVER: 'on' }) && handoverEnabled({ PLEIAD_HANDOVER: 'ON' }) && !handoverEnabled({}) && !handoverEnabled({ PLEIAD_HANDOVER: 'off' }) && !handoverEnabled({ PLEIAD_HANDOVER: '' }));
     t.ok('IPC_RANGE は [1, 1]', IPC_RANGE.join() === '1,1');
     await writeControlFile({ dataDir: a, origin: 'http://127.0.0.1:1', cliToken: 'c', startedAt: 'now', appVersion: '1', kind: 'desktop' });
     t.ok('control.json: パイプを使わなければ mainLink を足さない（今の形のまま）', !('mainLink' in JSON.parse(fs.readFileSync(controlFilePath(a), 'utf8'))));
@@ -403,7 +403,7 @@ export default async function (t) {
     await env.stop();
   }
 
-  // ---- 別プロセスのサーバー（本物のパイプ）: core/server.mjs を AGENT_HOST_HANDOVER=on で起こす
+  // ---- 別プロセスのサーバー（本物のパイプ）: core/server.mjs を PLEIAD_HANDOVER=on で起こす
   {
     const dataDir = tempDir();
     // Hold a real listSessions response without adding a test-only production
@@ -420,7 +420,7 @@ export default async function (t) {
       };
       await import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'core/server.mjs')).href)});
     `);
-    const server = await startServer({ entry, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_HANDOVER: 'on' }, dataDir, timeoutMs: 60_000 });
+    const server = await startServer({ entry, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 60_000 });
     let screen;
     try {
       const info = await waitFor(() => readLinkInfo(dataDir), 5000, 'main-link.json');
@@ -484,7 +484,7 @@ export default async function (t) {
   // ---- 既定（off）の起動は変わらない: パイプも main-link.json も作らず、control.json に mainLink を足さない
   {
     const dataDir = tempDir();
-    const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
+    const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
     try {
       const control = await waitFor(() => { try { return JSON.parse(fs.readFileSync(controlFilePath(dataDir), 'utf8')); } catch { return null; } }, 5000, 'control.json');
       t.ok('既定（off）: main-link.json を作らず、control.json は今の形（kind: server・mainLink なし）', !fs.existsSync(linkFilePath(dataDir)) && control.kind === 'server' && !('mainLink' in control));

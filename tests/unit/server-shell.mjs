@@ -16,7 +16,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-shell-')));
   const log = path.join(scratch, 'codex.log');
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: 'fake,codex', AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`, FAKE_CODEX_LOG: log },
+    env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`, FAKE_CODEX_LOG: log },
     dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
   });
   const c = await open({ ...server, autoAllow: true });

@@ -1,7 +1,7 @@
 // 状態のグループの名前替え・削除（renameStatus。core/server.mjs の renameStatusGroup）が、会話の数に関わらず全部の会話に届く。
 // 状態を会話の側（tag）に持つエージェント（Claude と fake）は、ネイティブ一覧の上位 500 件に入らない古い会話にも tag が残る。
 // それを取りこぼすと、削除したグループが、古い会話が動いた時（一覧の上位へ戻った時）に生き返る。
-// fake に Pleiad の記録の無いネイティブの会話を 600 件置き（AGENT_HOST_FAKE_NATIVE_SESSIONS）、一番古いものにだけ消す状態を付けて確かめる
+// fake に Pleiad の記録の無いネイティブの会話を 600 件置き（PLEIAD_FAKE_NATIVE_SESSIONS）、一番古いものにだけ消す状態を付けて確かめる
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +21,7 @@ export default async function (t) {
   const rows = Array.from({ length: 600 }, (_, i) => ({ sessionId: `old-${i}`, cwd: ROOT, title: `古い会話 ${i}`, lastModified: base - i * 1000,
     tag: i === 0 || i === 599 ? '古い器' : null }));
   await fs.writeFile(seed, JSON.stringify(rows));
-  const server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_NATIVE_SESSIONS: seed }, timeoutMs: 30_000 });
+  const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_NATIVE_SESSIONS: seed }, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const before = await c.cmd('listSessions');

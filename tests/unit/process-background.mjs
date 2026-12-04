@@ -64,7 +64,7 @@ export default async function (t) {
       t.ok('普通に終わる子は、出力と終了コードをそのまま返す', r.exitCode === 0 && r.stdout === 'hello' && !r.timedOut && !r.stuck && !r.leftover, JSON.stringify(r));
     }
     {
-      // killDeadlineMs を渡さない run()（エージェント・人が頼んだコマンドの ply_shell・`!`）は、これまでと同じ（既定 0 = 使わない）
+      // killDeadlineMs を渡さない run()（エージェント・人が頼んだコマンドの pleiad_shell・`!`）は、これまでと同じ（既定 0 = 使わない）
       const r = await run(process.execPath, HANG, { timeoutMs: 200, killTree: true });
       t.ok('killDeadlineMs の無い run() は、止めたら今までどおり終わりを待って戻る（stuck を付けない）', r.timedOut === true && r.stuck === undefined, JSON.stringify(r));
     }

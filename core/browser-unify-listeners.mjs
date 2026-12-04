@@ -1,6 +1,6 @@
 // ファイルのページと隔離の 2 つのリスナーを起こし、port をデータの置き場に覚える。core/server.mjs が待ち受けの後に呼ぶ。
 //   - port は page-ports.json に覚え、次の起動でも同じ port を試す（開いているページのタブの URL を変えないため）。取れなければ新しい port にして覚え直す
-//   - 環境変数 AGENT_HOST_PAGES_PORT・AGENT_HOST_ISOLATED_PORT が先（試験用。0 で空いた port）。環境変数で決めた port は覚えない
+//   - 環境変数 PLEIAD_PAGES_PORT・PLEIAD_ISOLATED_PORT が先（試験用。0 で空いた port）。環境変数で決めた port は覚えない
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomic } from './atomic-file.mjs';
@@ -8,8 +8,8 @@ import { startPagesServer } from './pages-server.mjs';
 import { startIsolatedServer } from './isolated-server.mjs';
 
 export const PAGE_PORTS_FILE = 'page-ports.json';
-export const PAGES_PORT_ENV = 'AGENT_HOST_PAGES_PORT';
-export const ISOLATED_PORT_ENV = 'AGENT_HOST_ISOLATED_PORT';
+export const PAGES_PORT_ENV = 'PLEIAD_PAGES_PORT';
+export const ISOLATED_PORT_ENV = 'PLEIAD_ISOLATED_PORT';
 const KEYS = Object.freeze({ pages: PAGES_PORT_ENV, isolated: ISOLATED_PORT_ENV });
 
 /** 環境変数の port。空・数でない・範囲の外は null（使わない）。0 は空いた port */
@@ -39,7 +39,7 @@ export async function writePagePorts(dataDir, ports) {
  * 2 つのリスナーを起こす。
  * @param {object} options
  * @param {string} options.dataDir    データの置き場（page-ports.json）
- * @param {object} [options.env]      環境変数（AGENT_HOST_PAGES_PORT・AGENT_HOST_ISOLATED_PORT）
+ * @param {object} [options.env]      環境変数（PLEIAD_PAGES_PORT・PLEIAD_ISOLATED_PORT）
  * @param {string} options.token      本体のトークン（ページの Cookie の検査）
  * @param {number} [options.waitMs]   覚えた port が塞がっていたら待つ上限（無停止の更新で前のサーバーが放すのを待つ）
  * @param options.pagesRoutes         core/pages-routes.mjs の createPagesRoutes の返り値

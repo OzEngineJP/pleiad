@@ -1,4 +1,4 @@
-// hooks.*: Hooks。各エージェントの元の設定ファイルの定義（core/hooks-config.mjs）と、Pleiad 自身の登録と担当（<data>/hooks.json。core/ply-hooks.mjs）。
+// hooks.*: Hooks。各エージェントの元の設定ファイルの定義（core/hooks-config.mjs）と、Pleiad 自身の登録と担当（<data>/hooks.json。core/pleiad-hooks.mjs）。
 // 画面の WS コマンド（scanHooks・savePlyHook など）はこの操作を呼ぶ薄い外側。本体はサーバーが ctx.hooks で渡す（core/server.mjs の opsDeps）。
 // Hooks はエージェントの操作のたびに任意のコマンドを動かすので、書き込み（保存・写す・有効にする・担当・修復・削除）は guarded。
 // 例外: 書く前の確認（dryRun）は書かないので write、無効にする向き（togglePlyHook の enabled: false、一覧で Pleiad の登録を外す向き）は関所を狭めるので write（riskOf が上げる）。
@@ -6,6 +6,7 @@
 // 返りのコマンドはモジュールが形で伏せる（maskText）。agent にはさらに、会話の記録に載るコマンドも伏せる。
 // 定義 1 つを読む hooks.read・hooks.readPly（readHook・readPlyHook）は、画面の編集のシートには元のコマンドを、agent には形で伏せたコマンドを返す。
 import { z } from 'zod';
+import { acceptOwnerValueS1 } from '../legacy-names.mjs';
 import { t } from '../i18n.mjs';
 import { HOOK_AGENTS, maskText } from '../hooks-config.mjs';
 import { defineOp, OpError } from './registry.mjs';
@@ -267,7 +268,7 @@ const defs = [
     riskOf: async (ctx) => { await refuseIfMoved(ctx, 'hooks.setOwner'); return 'guarded'; },
     input: z.object({
       place: z.string().max(4096).nullable().optional().describe(D('setOwner', 'place')),
-      value: z.object({ owner: z.enum(['native', 'ply']), disabled: z.array(z.string().max(100)).max(200).optional() }).passthrough().nullable().optional().describe(D('setOwner', 'value')),
+      value: z.object({ owner: z.preprocess(acceptOwnerValueS1, z.enum(['native', 'ply'])), disabled: z.array(z.string().max(100)).max(200).optional() }).passthrough().nullable().optional().describe(D('setOwner', 'value')),
       imports: z.array(z.object({ id: z.string().max(100), digest: z.string().max(200) }).passthrough()).max(100).optional().describe(D('setOwner', 'imports')),
       revision: z.string().max(100).optional().describe(D('setOwner', 'revision')),
       cwd, reason,
@@ -353,7 +354,7 @@ const defs = [
     id: 'hooks.setGroup', summary: 'agent:ops.hooks.setGroup.summary', risk: 'write', riskReason: NARROWS,
     riskOf: (_ctx, { on, group }) => (on === false && group === 'ply' ? 'write' : 'guarded'),
     input: z.object({
-      group: z.enum(['ply', 'own', 'place', 'root']).describe(D('setGroup', 'group')),
+      group: z.preprocess(acceptOwnerValueS1, z.enum(['ply', 'own', 'place', 'root'])).describe(D('setGroup', 'group')),
       agent: agentKey.optional().describe(D('setGroup', 'agent')),
       on: z.boolean().describe(D('setRow', 'on')),
       cwd, revision, reason,

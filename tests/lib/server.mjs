@@ -65,7 +65,7 @@ export async function waitForTestHolders({ timeoutMs = 12_000 } = {}) {
 
 /**
  * サーバを起動し、ready になるまで待つ。
- * @param env サーバプロセスに足す環境変数（AGENT_HOST_GRACE_MS など）
+ * @param env サーバプロセスに足す環境変数（PLEIAD_GRACE_MS など）
  * @param dataDir sidecar の置き場。使い捨ての場所を渡すこと
  * @param entry 起動するスクリプト（既定は core/server.mjs。parentPort の身代わりを置く tests/lib/parent-port-server.mjs など）
  * @param args entry の後ろに付ける引数
@@ -74,7 +74,7 @@ export async function waitForTestHolders({ timeoutMs = 12_000 } = {}) {
  */
 export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry = path.join(ROOT, "core", "server.mjs"), args = [], lazy = false, ipc = false } = {}) {
   // 呼び出し側がトークンを渡したらそれを使う（起こし直すときに、前のサーバーと同じトークンで起こす。tests/lib/restart.mjs）
-  const token = env.AGENT_HOST_TOKEN || crypto.randomBytes(12).toString("hex");
+  const token = env.PLEIAD_TOKEN || crypto.randomBytes(12).toString("hex");
   // 夜の記憶整理（core/memory/learn.mjs）は、起動のときに一度「追いつく」実行をし、そのときの会話・投稿を読んで隠れた learner 会話を作る。
   // 負荷で起動直後の読み取りが遅れると、テストが投稿した直後や runTurn の最中にその会話が走り、その session イベントを
   // ws-client.runTurn が自分の会話と取り違える（会話が control-info の返事でなく {"memories":[]} になる）。テストの server は止めておく。
@@ -93,44 +93,44 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
     }
   }
   const childEnv = {
-      // main がサーバーを起こすときにだけ渡す変数（AGENT_HOST_HANDOVER・SERVER_LOG・RUNTIME_KEY など。core/boot-env.mjs）と、Pleiad が会話のシェルへ渡す
+      // main がサーバーを起こすときにだけ渡す変数（PLEIAD_HANDOVER・SERVER_LOG・RUNTIME_KEY など。core/boot-env.mjs）と、Pleiad が会話のシェルへ渡す
       // PLEIAD_CLI_*・PLEIAD_CONTROL_* などは、実行元から継がない（tests/lib/inherited-env.mjs の serverBaseEnv）。test-env を読まずに startServer を使う入口
       // （tests/browser/*）でも、インストール版の実行場所・server.log・Ply.exe へ向かない。確かめるテストは env で渡す
       ...Object.fromEntries(Object.entries(serverBaseEnv(process.env)).filter(([key]) => !key.toUpperCase().startsWith('DEVIN_') && !key.toUpperCase().startsWith('GROK_') && !key.toUpperCase().startsWith('XAI_') && key.toUpperCase() !== 'WINDSURF_API_KEY')),
       // test-env を読まない入口でも、実 Devin・Grok の起動と継承した資格情報の利用を防ぐ。
       // Devin・Grok の試験だけが env で身代わりを指定する。
-      AGENT_HOST_DEVIN_BIN: 'missing-pleiad-test-devin-cli',
-      AGENT_HOST_GROK_BIN: 'missing-pleiad-test-grok-cli',
+      PLEIAD_DEVIN_BIN: 'missing-pleiad-test-devin-cli',
+      PLEIAD_GROK_BIN: 'missing-pleiad-test-grok-cli',
       GROK_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'grok-home'),
       DEVIN_CONFIG_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'devin-config'),
       DEVIN_SESSIONS_DIR: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'devin-sessions'),
-      AGENT_HOST_PORT: "0",
-      AGENT_HOST_TOKEN: token,
+      PLEIAD_PORT: "0",
+      PLEIAD_TOKEN: token,
       // 保持役（core/holder/）は、子も親も居なくなったら 5 秒で終わる。テストの後片付けで保持役のプロセスを残さない
-      AGENT_HOST_HOLDER_IDLE_MS: "5000",
+      PLEIAD_HOLDER_BOOT_IDLE_MS: "5000",
       // 委譲の振り分け用の使用量を定期的に取らない（agy などの子プロセスを勝手に起こさない）。確かめるテストは "on" を渡す
-      AGENT_HOST_ROUTING_USAGE: "off",
+      PLEIAD_ROUTING_USAGE: "off",
       // 自動選択（OpenRouter の判定のモデル）へは送らない。キーを登録するテストは偽の自動選択を渡す
-      AGENT_HOST_OPENROUTER_API: "http://127.0.0.1:9",
+      PLEIAD_OPENROUTER_API: "http://127.0.0.1:9",
       // 通話モード（core/voice/）の OpenRouter へは送らない。通話を確かめるテストは偽の送り先（tests/lib/fake-openrouter.mjs）を渡す
-      AGENT_HOST_VOICE_API: "http://127.0.0.1:9",
+      PLEIAD_VOICE_API: "http://127.0.0.1:9",
       // worktree（git worktree）は作らない。cwd がこのリポジトリのテストが <リポジトリ>.pleiad に作業場所を残すため。
       // 確かめるテスト（server-worktree）は一時のリポジトリを cwd にして "on" を渡す
-      AGENT_HOST_WORKTREES: "off",
+      PLEIAD_WORKTREES: "off",
       // agent-browser のデーモンを先に起こさない。偽の中継のテストが PATH の上の本物を起こし、ターンの cwd を掴んだまま残すため
-      AGENT_HOST_AGENT_BROWSER_PRESTART: "off",
+      PLEIAD_AGENT_BROWSER_PRESTART: "off",
       // 言語は日本語に固定する。テストは日本語の文言に依存している（CI の OS の言語で変わらないように）
-      AGENT_HOST_LOCALE: process.env.AGENT_HOST_LOCALE || "ja",
+      PLEIAD_LOCALE: process.env.PLEIAD_LOCALE || "ja",
       // Antigravity・Grok・Devin・OpenCode の内部呼出しの使い捨てホームは、利用者の一時フォルダーでなくデータ置き場の下に
-      AGENT_HOST_AGY_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-agy-internal"),
-      AGENT_HOST_GROK_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-grok-internal"),
-      AGENT_HOST_DEVIN_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-devin-internal"),
-      AGENT_HOST_OPENCODE_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-opencode-internal"),
+      PLEIAD_AGY_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-agy-internal"),
+      PLEIAD_GROK_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-grok-internal"),
+      PLEIAD_DEVIN_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-devin-internal"),
+      PLEIAD_OPENCODE_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-opencode-internal"),
       // バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らし、外れたら [backend-contract] の行を出させる。
       // 下の stop() がその行を見つけたら落とす（どの試験のサーバーでも、契約に外れたイベントを見逃さない）
       PLEIAD_BACKEND_CONTRACT: "strict",
       // OpenCode の会話の DB・資格情報の置き場（core/backends/opencode.mjs）。利用者の本物（~/.local/share/opencode）を読まない
-      AGENT_HOST_OPENCODE_DATA: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "opencode-data"),
+      PLEIAD_OPENCODE_DATA: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "opencode-data"),
       // コンテキスト探索の home（agy が発言の前に足すネイティブの指示ファイルなど）。利用者の本物（~/.gemini など）を読まない
       PLEIAD_SCAN_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "scan-home"),
       ...(dataDir ? { AGENT_HOST_DATA: dataDir, PLEIAD_DATA: dataDir } : {}),
@@ -138,7 +138,7 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
   };
   const holderDataDir = childEnv.AGENT_HOST_DATA;
   if (holderDataDir) {
-    const holderRoot = childEnv.AGENT_HOST_RUNTIME_ROOT || defaultHolderRoot(holderDataDir);
+    const holderRoot = childEnv.PLEIAD_RUNTIME_ROOT || defaultHolderRoot(holderDataDir);
     testHolders.set(`${path.resolve(holderDataDir).toLowerCase()}\n${path.resolve(holderRoot).toLowerCase()}`, { dataDir: holderDataDir, root: holderRoot });
   }
   const child = spawn(process.execPath, [entry, ...args], {

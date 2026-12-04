@@ -79,7 +79,7 @@ export default async function(t) {
     catch (e) { t.ok('壊れた TOML は秘密を漏らさず拒否', !e.message.includes('SECRET')); }
     await reject('壊れた設定は保存で上書きしない', () => service.save(valid));
     t.ok('壊れたファイルの原文を保持', await fs.readFile(tomlFile, 'utf8') === 'SECRET-INVALID = [');
-    server = await startServer({ dataDir: path.join(tmp, 'data'), env: { AGENT_HOST_BACKENDS: 'fake' } });
+    server = await startServer({ dataDir: path.join(tmp, 'data'), env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open(server);
     const api = { cwd, format: 'claude', scope: 'directory' }, inventory = await client.cmd('listMcpConfig', api);
     await client.cmd('saveMcpServer', { ...api, revision: inventory.revision, mode: 'add', name: 'api', value: { command: 'this-command-must-not-run' } });

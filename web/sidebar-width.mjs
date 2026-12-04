@@ -1,8 +1,8 @@
 // 左サイドバーの幅。境目の見た目はファイルプレビューと同じ細い棒で、ドラッグと左右の矢印で変える。
-// 端末ごとの好みなのでブラウザーに保存する（開閉の agent-host-sidebar と同じ考え方）。
+// 端末ごとの好みなのでブラウザーに保存する（開閉の pleiad-sidebar と同じ考え方）。
 import { bindPaneResize } from './pane-resize.mjs';
 
-export const SIDEBAR_WIDTH_KEY = 'agent-host-sidebar-width';
+export const SIDEBAR_WIDTH_KEY = 'pleiad-sidebar-width';
 export const SIDEBAR_WIDTH_DEFAULT = 368;
 export const SIDEBAR_WIDTH_MIN = 320;
 export const SIDEBAR_WIDTH_MAX = 520;

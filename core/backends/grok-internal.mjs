@@ -22,8 +22,8 @@ import { acpPromptUsage, allocateInternalHome, removeHome, sweepInternal as swee
 
 export { acpPromptUsage as promptUsage, removeHome };
 
-/** 使い捨ての場所の親。AGENT_HOST_GROK_INTERNAL_HOME があればそこ（試験が自分の一時の置き場へ向ける） */
-export const internalRoot = () => process.env.AGENT_HOST_GROK_INTERNAL_HOME || path.join(os.tmpdir(), 'pleiad-grok-internal');
+/** 使い捨ての場所の親。PLEIAD_GROK_INTERNAL_HOME があればそこ（試験が自分の一時の置き場へ向ける） */
+export const internalRoot = () => process.env.PLEIAD_GROK_INTERNAL_HOME || path.join(os.tmpdir(), 'pleiad-grok-internal');
 
 /** 前の Pleiad が残した使い捨ての場所を消す（名前の pid が生きていないものだけ） */
 export const sweepInternal = (root = internalRoot()) => sweepHomes(root);
@@ -200,7 +200,7 @@ export async function prepareGrokInternalHome({ sourceHome, endpoint = null, bas
       GROK_WORKFLOWS: '0',
       GROK_GOAL: '0',
     };
-    delete env.AGENT_HOST_GROK_HOME;
+    delete env.PLEIAD_GROK_HOME;
     if (endpoint) {
       env.GROK_MODELS_BASE_URL = endpoint.baseUrl;
       env.GROK_MODELS_LIST_URL = `${endpoint.baseUrl.replace(/\/+$/, '')}/models`;

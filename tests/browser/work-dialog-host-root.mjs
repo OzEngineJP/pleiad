@@ -37,7 +37,7 @@ const wait = async (fn, label, ms = 30_000) => {
 const shot = (name) => { if (shots) { try { ab('screenshot', path.join(shots, `${name}.png`)); } catch (e) { console.log('shot failed', name, e.message.slice(0, 80)); } } };
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -48,7 +48,7 @@ try {
   const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
   const mark = client.mark();
   for (let tries = 0; ; tries++) {
-    try { await client.cmd('runTurn', { sessionId: parent, prompt: ply('ply_delegate', { backend: 'fake', kind: 'mechanical', title: '本物の子', task: 'echo:済み' }) }); break; }
+    try { await client.cmd('runTurn', { sessionId: parent, prompt: ply('pleiad_delegate', { backend: 'fake', kind: 'mechanical', title: '本物の子', task: 'echo:済み' }) }); break; }
     catch (error) { if (tries >= 80) throw error; await sleep(250); }
   }
   const res = await client.waitFor(e => e.sessionId === parent && e.type === 'tool.result', { from: mark, ms: 30_000 });
@@ -61,7 +61,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => !!document.querySelector('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go')), 'delegate card');
+  await wait(() => evaluate(() => !!document.querySelector('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go')), 'delegate card');
 
   // ホストに任せたタスクの行を、agentTasks の返事に足す。手元の窓で「ホストで開く」を出すための入口の偽物も置く
   evaluate((parentId) => {
@@ -107,7 +107,7 @@ try {
   for (let tries = 0; !dialogOpen(); tries++) {
     assert.ok(tries < 4, 'the dialog opens from the card');
     await sleep(700);
-    clickOn('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go', 'real card');
+    clickOn('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go', 'real card');
     const until = Date.now() + 4000;
     while (Date.now() < until && !dialogOpen()) await sleep(150);
   }
@@ -148,7 +148,7 @@ try {
   console.log('PASS: ↗ ホストで開く hands the task to the remote-window entry');
   if (!dialogOpen()) {
     // 入口を押すと閉じる作りのとき、続きのために開き直す
-    clickOn('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go', 'real card again');
+    clickOn('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go', 'real card again');
     await wait(() => dialogOpen(), 'dialog reopened');
     clickOn(hostRow, 'host row again');
     await wait(() => state().abort, 'abort again');

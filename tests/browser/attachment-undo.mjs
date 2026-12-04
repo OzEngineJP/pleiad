@@ -8,7 +8,7 @@
 // （ファイルはごみ箱に残る）。Plus が断った（403 など）ときは、ブロックを元に戻して知らせる。通常の「削除」は添付に触れない。
 // ごみ箱へ移す・戻すのあとは使用量（帯）を読み直す。
 // 前提: ビルド済みの web/generated（vite build）。実行: node tests/browser/attachment-undo.mjs
-// PLY_ATTACH_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像（知らせが出ている所）を書き出す。
+// PLEIAD_TEST_ATTACH_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像（知らせが出ている所）を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -20,7 +20,7 @@ import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
-const shots = process.env.PLY_ATTACH_SHOTS;
+const shots = process.env.PLEIAD_TEST_ATTACH_SHOTS;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-attachment-undo-'));
 const LIMIT = 1_000_000_000;
 const PLUS_MESSAGE = '保存容量が足りないため、ごみ箱のファイルを戻せません。不要なファイルを消すか、容量を追加してください。';
@@ -70,7 +70,7 @@ async function start(name) {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
-  const server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus') });
   const fixture = plus.withStore(seed);
   try {

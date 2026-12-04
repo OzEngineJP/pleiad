@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/branches.cjs
-// Open an isolated AGENT_HOST_BACKENDS=fake server first. Never run against live data.
+// Open an isolated PLEIAD_BACKENDS=fake server first. Never run against live data.
 async (page) => {
   // run-code は Node のモジュールも process も使えない。このリポジトリの絶対パスを書いてから実行する。
   const ROOT = 'C:/path/to/ply';

@@ -508,7 +508,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   const resize = () => { if (!pop.hidden) positionPop(); };
   const contextChanged = () => { if (sheet) paintPop(); };
   window.addEventListener('resize', resize);
-  document.addEventListener('ply-context-usage', contextChanged);
+  document.addEventListener('pleiad-context-usage', contextChanged);
   function close(focus = false) {
     if (pop.hidden) return;
     stopFollowing();
@@ -542,7 +542,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     head.remove(); body.remove();
     mobile.removeEventListener?.('change', mediaChanged);
     window.removeEventListener('resize', resize);
-    document.removeEventListener('ply-context-usage', contextChanged);
+    document.removeEventListener('pleiad-context-usage', contextChanged);
     document.removeEventListener('visibilitychange', visibilityChanged);
     window.removeEventListener('pagehide', dispose);
     if (typeof unsubscribeResult === 'function') unsubscribeResult();

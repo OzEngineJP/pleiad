@@ -15,8 +15,8 @@ import { NAMESPACES } from './i18n-namespaces.mjs';
 
 export const LOCALES = ['ja', 'en'];
 export const FALLBACK = 'en';
-export const STORE_KEY = 'agent-host-lang';
-export const STORE_SOURCE_KEY = 'agent-host-lang-source';
+export const STORE_KEY = 'pleiad-lang';
+export const STORE_SOURCE_KEY = 'pleiad-lang-source';
 const isNode = Boolean(globalThis.process?.versions?.node);
 
 const pickLang = (v) => (LOCALES.includes(v) ? v : null);

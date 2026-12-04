@@ -29,8 +29,8 @@ export default async function (t) {
     await write(path.join(home, '.codex', 'hooks.json'), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo user-stop' }] }] } });
     await write(path.join(cwd, '.codex', 'hooks.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo project-guard' }] }] } });
     const log = path.join(tmp, 'codex.log');
-    host = await startServer({ dataDir: path.join(tmp, 'data'), timeoutMs: 60_000, env: { ...baseEnv, AGENT_HOST_BACKENDS: 'codex',
-      AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`, FAKE_CODEX_HOOK_TRUST: 'trusted', FAKE_CODEX_PLUGIN_HOOK: '1', FAKE_CODEX_LOG: log } });
+    host = await startServer({ dataDir: path.join(tmp, 'data'), timeoutMs: 60_000, env: { ...baseEnv, PLEIAD_BACKENDS: 'codex',
+      PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`, FAKE_CODEX_HOOK_TRUST: 'trusted', FAKE_CODEX_PLUGIN_HOOK: '1', FAKE_CODEX_LOG: log } });
     client = await open({ ...host, autoAllow: true });
 
     // ---- 切り替えの確認（この場所。会話の右パネルの「この場所だけ変える」と同じ）
@@ -88,8 +88,8 @@ export default async function (t) {
     await write(allow, "process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(JSON.stringify({ decision: 'allow' })));");
     await write(path.join(home, '.gemini', 'config', 'hooks.json'), { user_probe: { PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: `node ${allow}` }] }] } });
     await write(path.join(cwd, '.agents', 'hooks.json'), { ws_probe: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `node ${allow}` }] }] } });
-    host = await startServer({ dataDir: path.join(tmp, 'data-agy'), timeoutMs: 60_000, env: { ...baseEnv, AGENT_HOST_BACKENDS: 'antigravity',
-      AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"` } });
+    host = await startServer({ dataDir: path.join(tmp, 'data-agy'), timeoutMs: 60_000, env: { ...baseEnv, PLEIAD_BACKENDS: 'antigravity',
+      PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"` } });
     client = await open(host);
     const a0 = await client.cmd('newSession', { cwd, backend: 'antigravity' });
     const nativeTurn = await client.runTurn({ ...a0, prompt: 'agy-hooks' }, { ms: 60_000 });

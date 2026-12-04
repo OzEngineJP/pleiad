@@ -55,7 +55,7 @@ export function loadingMark() {
   return s;
 }
 
-/** Plus の行を出すか（state: off・AGENT_HOST_PLUS=0 のときは行ごと出さない） */
+/** Plus の行を出すか（state: off・PLEIAD_PLUS=0 のときは行ごと出さない） */
 export const plusRowVisible = info => info && info.available !== false && info.state !== 'off';
 
 /**

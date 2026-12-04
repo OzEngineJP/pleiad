@@ -84,7 +84,7 @@ try {
   const bytes = await seed(dataDir, path.join(scratch, 'cwd'));
   console.log(`seeded ${CONVERSATIONS} conversations (${(bytes / 1024 ** 3).toFixed(2)} GiB) in ${((Date.now() - t0) / 1000).toFixed(1)} s: ${dataDir}`);
 
-  server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', NODE_OPTIONS: `--max-old-space-size=${CAP_MB}` }, dataDir, timeoutMs: 60_000 });
+  server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', NODE_OPTIONS: `--max-old-space-size=${CAP_MB}` }, dataDir, timeoutMs: 60_000 });
   console.log(`server up (heap cap ${CAP_MB} MB); watching ${WATCH_SEC} s`);
   const started = Date.now();
   while (Date.now() - started < WATCH_SEC * 1000) {

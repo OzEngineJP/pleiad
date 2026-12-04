@@ -18,7 +18,7 @@ export default async function (t) {
   let server, c;
   const permissions = [];
   try {
-    server = await startServer({ dataDir: path.join(root, 'data'), env: { AGENT_HOST_BACKENDS: 'devin', AGENT_HOST_ROUTING_USAGE: 'on', AGENT_HOST_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`, DEVIN_CONFIG_HOME: nativeConfig } });
+    server = await startServer({ dataDir: path.join(root, 'data'), env: { PLEIAD_BACKENDS: 'devin', PLEIAD_ROUTING_USAGE: 'on', PLEIAD_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`, DEVIN_CONFIG_HOME: nativeConfig } });
     c = await open({ port: server.port, token: server.token, onEvent: async (e, self) => { if (e.type === 'permission') { permissions.push(e); await self.cmd('resolvePermission', { id: e.id, allow: false }); } } });
     const models = await c.cmd('models', { backend: 'devin', cwd });
     t.ok('ACP の model の選択肢（既定と他の候補）を返す',models[''].resolvesTo === 'swe-2-high' && models['paid-exact']);
@@ -117,11 +117,11 @@ export default async function (t) {
       await setOff({});
       await fs.rm(path.join(nativeConfig, 'devin'), { recursive: true, force: true });
     }
-    // ply_control は ACP の mcpServers（type: 'http'）と会話束縛の CLI の env で届く（印 plyControl。ブラウザーは Chrome の層が無い試験では渡らない）
-    t.ok('ply_control を mcpServers で渡し、会話束縛の CLI の環境変数が届く', observed.mcpServers?.includes('ply_control') && observed.seenEnv?.includes('PLEIAD_CONTROL_URL') && observed.seenEnv?.includes('PLEIAD_CONTROL_TOKEN'), JSON.stringify({ mcpServers: observed.mcpServers, seenEnv: observed.seenEnv }));
+    // pleiad_control は ACP の mcpServers（type: 'http'）と会話束縛の CLI の env で届く（印 plyControl。ブラウザーは Chrome の層が無い試験では渡らない）
+    t.ok('pleiad_control を mcpServers で渡し、会話束縛の CLI の環境変数が届く', observed.mcpServers?.includes('pleiad_control') && observed.seenEnv?.includes('PLEIAD_CONTROL_URL') && observed.seenEnv?.includes('PLEIAD_CONTROL_TOKEN'), JSON.stringify({ mcpServers: observed.mcpServers, seenEnv: observed.seenEnv }));
 
     // ---- Pleiad 担当のコンテキスト（指示・Skills・外部 MCP。issue #102）。ACP には指示の欄が無いので、
-    // 指示と Skills の一覧は発言の前に注入文として足し、本文の読み出し（load_skill）と外部 MCP は ply_context の MCP 越しに届く
+    // 指示と Skills の一覧は発言の前に注入文として足し、本文の読み出し（load_skill）と外部 MCP は pleiad_context の MCP 越しに届く
     const contextCwd = path.join(root, 'context-project');
     await fs.mkdir(path.join(contextCwd, '.git'), { recursive: true });
     await fs.mkdir(path.join(contextCwd, '.claude', 'skills', 'demo'), { recursive: true });
@@ -141,17 +141,17 @@ export default async function (t) {
       && ctxRecord.report.entries.find(e => e.kind === 'instruction')?.status === 'supplied'
       && ctxRecord.report.entries.find(e => e.kind === 'skill')?.status === 'available'
       && ctxRecord.report.entries.find(e => e.name === 'fixture')?.status === 'connected', JSON.stringify(ctxRecord?.report?.entries?.map(e => [e.name, e.status])));
-    // 再開（session/load）でもその回の ply_context を渡し直す。身代わりが口へ実際に問い合わせる
+    // 再開（session/load）でもその回の pleiad_context を渡し直す。身代わりが口へ実際に問い合わせる
     const toolsTurn = await c.runTurn({ sessionId: ctxSession, prompt: '[context-tools]', model: 'swe-2-high' });
     const toolsText = toolsTurn.events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
     let toolsListed = []; try { toolsListed = JSON.parse(toolsText); } catch {}
-    t.ok('ply_context の口から load_skill・instructions_for_path・外部 MCP のツールが見える', toolsTurn.outcome === 'ok' && Array.isArray(toolsListed)
+    t.ok('pleiad_context の口から load_skill・instructions_for_path・外部 MCP のツールが見える', toolsTurn.outcome === 'ok' && Array.isArray(toolsListed)
       && ['load_skill', 'instructions_for_path'].every(n => toolsListed.some(x => x.name === n))
       && toolsListed.some(x => (x.description ?? '').includes('[fixture / echo]')), toolsText.slice(0, 400));
     const mcpTool = toolsListed.find(x => (x.description ?? '').includes('[fixture / echo]'))?.name;
     const echoTurn = await c.runTurn({ sessionId: ctxSession, prompt: `context:{"name":${JSON.stringify(mcpTool)},"arguments":{}}`, model: 'swe-2-high' });
     const echoText = echoTurn.events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
-    t.ok('外部 MCP のツールを ply_context 越しに呼べる', echoTurn.outcome === 'ok' && echoText === '"echo:devin-fixture"', echoText.slice(0, 200));
+    t.ok('外部 MCP のツールを pleiad_context 越しに呼べる', echoTurn.outcome === 'ok' && echoText === '"echo:devin-fixture"', echoText.slice(0, 200));
     const skillId = ctxRecord.report.entries.find(e => e.kind === 'skill')?.id;
     const skillTurn = await c.runTurn({ sessionId: ctxSession, prompt: `context:{"name":"load_skill","arguments":{"id":${JSON.stringify(skillId)}}}`, model: 'swe-2-high' });
     const skillText = skillTurn.events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
@@ -190,7 +190,7 @@ export default async function (t) {
     assert.ok(JSON.stringify(storedEdit).length < 80000);
     assert.ok(storedCall.input.oldText.includes('before') && storedCall.input.newText.includes('after'));
     t.ok('保存された会話ファイルにも巨大 diff の全文を残さない', true);
-    server = await startServer({ dataDir: path.join(root, 'data'), env: { AGENT_HOST_BACKENDS: 'devin,fake', AGENT_HOST_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`, DEVIN_CONFIG_HOME: nativeConfig } });
+    server = await startServer({ dataDir: path.join(root, 'data'), env: { PLEIAD_BACKENDS: 'devin,fake', PLEIAD_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`, DEVIN_CONFIG_HOME: nativeConfig } });
     c = await open(server);
     const restored = await c.cmd('loadSession', { sessionId: sid });
     t.ok('サーバー再起動後も共通 DB の cwd でネイティブ履歴を復元する', restored.messages.filter(m => m.role === 'user').length === 2 && after.messages.every((m, i) => restored.messages[i].uuid === m.uuid), JSON.stringify({ before: after.messages.map(m => [m.uuid, m.role]), restored: restored.messages.map(m => [m.uuid, m.role]) }));

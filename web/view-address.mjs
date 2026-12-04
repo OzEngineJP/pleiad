@@ -8,9 +8,9 @@
 import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
 export const HOME = 'home';
-export const VIEW_KEY = 'agent-host-view';
-const BOT_VIEW_KEY = 'agent-host-bot-view';
-const LEGACY_SESSION_KEY = 'agent-host-current';
+export const VIEW_KEY = 'pleiad-view';
+const BOT_VIEW_KEY = 'pleiad-bot-view';
+const LEGACY_SESSION_KEY = 'pleiad-current';
 
 const str = (v) => (typeof v === 'string' && v ? v : null);
 
@@ -85,7 +85,7 @@ export function readAddress(storage) {
 export function readLegacyFrameRoute(storage) {
   let tab = 'chats';
   try {
-    if (storage.getItem('agent-host-side-tab') === 'channels') tab = 'channels';
+    if (storage.getItem('pleiad-side-tab') === 'channels') tab = 'channels';
   } catch { /* Storage may be unavailable. */ }
   const saved = readAddress(storage);
   const channels = saved && !saved.sessionId && saved.channelId !== HOME ? saved : readLegacyBotView(storage);
@@ -199,7 +199,7 @@ export function createViewAddress({ storage, openSession, openChannels, location
   let initialTab = 'chats';
   if (route) initialTab = addressHash(route).startsWith(FRAME_PREFIX + 'chats') ? 'chats' : 'channels';
   else if (!hasFrameUrl) {
-    try { if (storage.getItem('agent-host-side-tab') === 'channels') initialTab = 'channels'; }
+    try { if (storage.getItem('pleiad-side-tab') === 'channels') initialTab = 'channels'; }
     catch { /* 開いていた面を確認できなければチャットから始める。 */ }
   }
   const isBotView = (a) => Boolean(a?.botId && a.botId !== 'new' || a?.routineId || a?.channelId && a.channelId !== HOME);

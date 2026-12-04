@@ -328,7 +328,7 @@ export default async function (t) {
 
   // Real server and a fresh socket: no browser-side cache can supply the prefix.
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-stream-"));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: "fake" }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: "fake" }, dataDir: scratch });
   let client, viewer;
   try {
     client = await open(server);

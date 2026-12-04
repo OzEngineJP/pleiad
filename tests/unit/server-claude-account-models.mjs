@@ -81,14 +81,14 @@ export default async function (t) {
   const server = await startServer({
     dataDir: scratch,
     env: {
-      AGENT_HOST_BACKENDS: 'claude,fake',
+      PLEIAD_BACKENDS: 'claude,fake',
       ...cli.env,
       CLAUDE_CONFIG_DIR: claudeConfig,
       FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli,
-      AGENT_HOST_FAKE_OWN_DIR_LOGIN: 'file',   // macOS でも本物のキーチェーンを見ない
+      PLEIAD_FAKE_OWN_DIR_LOGIN: 'file',   // macOS でも本物のキーチェーンを見ない
       // ログインし直し（claudeLoginStart）で書く資格情報は、承認のあるアカウントのもの（6 の入れ替え）
       FAKE_CLAUDE_LOGIN_ACCESS: ACC_VERIFIED,
-      AGENT_HOST_ROUTING_USAGE: 'on',
+      PLEIAD_ROUTING_USAGE: 'on',
       FAKE_CLAUDE_MODELS_FILE: modelsFile,
       FAKE_CLAUDE_PROBE_LOG: probeLog,
     },
@@ -192,8 +192,8 @@ export default async function (t) {
     assert.equal(rowAfterSwitch.nextSettings?.account ?? rowAfterSwitch.claudeAccount, plainId);
     t.ok('setModel / setTurnSettings: 指定アカウントのモデル一覧で検出し、accounts: agent と同じ切替仕様を保つ', true);
 
-    // 4. ply_delegate / ply_task_send の検証
-    const firstTurn = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', {
+    // 4. pleiad_delegate / pleiad_task_send の検証
+    const firstTurn = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', {
       kind: 'mechanical', backend: 'claude', account: plainId, model: 'claude-mythos-5-2', task: 'hello-plain',
     }) });
     const parentSid = firstTurn.sessionId;
@@ -204,7 +204,7 @@ export default async function (t) {
     await settleTask(plainTask.taskId, parentSid);
     await waitTurnFree(parentSid);
 
-    const loginDel = await callTool(parentSid, 'ply_delegate', {
+    const loginDel = await callTool(parentSid, 'pleiad_delegate', {
       kind: 'mechanical', backend: 'claude', model: 'claude-mythos-5-2', task: 'hello-login',
     });
     assert.equal(Boolean(loginDel.isError), false, loginDel.text);
@@ -212,7 +212,7 @@ export default async function (t) {
     await settleTask(loginDel.data.taskId, parentSid);
     await waitTurnFree(parentSid);
 
-    const verifiedDel = await callTool(parentSid, 'ply_delegate', {
+    const verifiedDel = await callTool(parentSid, 'pleiad_delegate', {
       kind: 'mechanical', backend: 'claude', account: verifiedId, model: 'claude-mythos-5-2', task: 'say-ok',
     });
     assert.equal(!verifiedDel.isError && Boolean(verifiedDel.data?.taskId), true, verifiedDel.text);
@@ -222,20 +222,20 @@ export default async function (t) {
     await settleTask(verifiedDel.data.taskId, parentSid);
     const verifiedChild = (await c.cmd('listSessions')).find((s) => s.id === verifiedTask?.sessionId);
     assert.equal(verifiedChild?.claudeAccount, verifiedId);
-    t.ok('ply_delegate: 一覧にないモデルも、指定アカウント・ログイン中のアカウントへそのまま渡す', true);
+    t.ok('pleiad_delegate: 一覧にないモデルも、指定アカウント・ログイン中のアカウントへそのまま渡す', true);
 
-    // 4b. ply_task_send のアカウント切り替え時のモデル検証
-    const badSwitch = await callTool(parentSid, 'ply_task_send', {
+    // 4b. pleiad_task_send のアカウント切り替え時のモデル検証
+    const badSwitch = await callTool(parentSid, 'pleiad_task_send', {
       taskId: verifiedDel.data.taskId, account: plainId, model: 'claude-mythos-5-2',
     });
     assert.equal(Boolean(badSwitch.isError), false, badSwitch.text);
     await waitTurnFree(parentSid);
-    const okSwitch = await callTool(parentSid, 'ply_task_send', {
+    const okSwitch = await callTool(parentSid, 'pleiad_task_send', {
       taskId: verifiedDel.data.taskId, account: plainId, model: 'sonnet',
     });
     assert.equal(!okSwitch.isError, true, okSwitch.text);
     await waitTurnFree(parentSid);
-    t.ok('ply_task_send: アカウントの一覧にないモデルへの変更も予約できる', true);
+    t.ok('pleiad_task_send: アカウントの一覧にないモデルへの変更も予約できる', true);
 
     // 5. bot（bots.create / bots.setAccount / bots.update）のサーバー経路
     await c.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });

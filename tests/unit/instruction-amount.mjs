@@ -39,13 +39,13 @@ export default async function (t) {
   const context = { skills: 'Skills: - a', guide: 'guide text' };
   const added = [{ id: 'delegate', inserted: true, text: '委譲の進め方' }, { id: 'child', inserted: false, reason: 'target' }];
   const claudeLike = plyParts({ plyAgents: true, context, visualize: 'visualize '.repeat(40), browser: null, agents: 'agents text', added });
-  t.ok('ply_agents を受け取るバックエンドは Visualize・委譲ツール・Pleiad の指示・案内・Skills を数え、渡さなかったブラウザーは載せない',
+  t.ok('pleiad_agents を受け取るバックエンドは Visualize・委譲ツール・Pleiad の指示・案内・Skills を数え、渡さなかったブラウザーは載せない',
     claudeLike.map(p => p.id).join() === 'visualize,skills,agents,added,guide' && claudeLike.find(p => p.id === 'added').tokens === estimateTokens('委譲の進め方'), JSON.stringify(claudeLike));
   const agyLike = plyParts({ plyAgents: false, context, visualize: 'visualize', browser: 'browser', agents: 'agents text', added });
   t.ok('受け取らないバックエンド（antigravity）には Visualize と委譲ツールの説明を数えない', agyLike.map(p => p.id).join() === 'skills,added,guide,browser', JSON.stringify(agyLike));
   t.ok('何も渡していなければ空', plyParts({ plyAgents: true }).length === 0);
   const withComputer = plyParts({ plyAgents: false, computer: 'computer use guide' });
-  t.ok('ply_computer の指示文はどのバックエンドでも最後に数える', withComputer.map(p => p.id).join() === 'computer' && withComputer[0].tokens === estimateTokens('computer use guide'), JSON.stringify(withComputer));
+  t.ok('pleiad_computer の指示文はどのバックエンドでも最後に数える', withComputer.map(p => p.id).join() === 'computer' && withComputer[0].tokens === estimateTokens('computer use guide'), JSON.stringify(withComputer));
 
   const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-instruction-amount-')));
   const home = path.join(tmp, 'home'), cwd = path.join(tmp, 'repo'), dataDir = path.join(tmp, 'data');
@@ -70,13 +70,13 @@ export default async function (t) {
       JSON.stringify(scan.entries.map(e => [e.name, e.tokens])));
     t.ok('rules は frontmatter を除いた本文で数える', find('always.md')?.tokens === estimateTokens('ALWAYS_RULE'), String(find('always.md')?.tokens));
 
-    // ---- Pleiad がそろえる会話の記録の行と、ply_context の内訳
+    // ---- Pleiad がそろえる会話の記録の行と、pleiad_context の内訳
     const policy = { version: 1, cwd, owners: { instruction: 'ply', skill: 'native', mcp: 'native' }, user: { ...DEFAULT_SCAN, sources: [] }, directory: { ...DEFAULT_SCAN, sources: ['common'] } };
     const runtime = await resolveRuntime(policy, { ...scanOptions, locale: 'ja' });
     const supplied = runtime.report.entries.find(e => e.kind === 'instruction' && e.status === 'supplied');
     t.ok('渡した指示の記録の行に量が付く', supplied?.tokens === estimateTokens('ROOT_AGENTS '.repeat(30)), JSON.stringify(supplied));
     const helpers = contextTools(runtime);
-    t.ok('ply_context の内訳: 案内はファイルを包む文と子孫の指示の案内で、本文を含まない', helpers.sections.guide.includes(agentT('ja', 'context.prompt.descendants'))
+    t.ok('pleiad_context の内訳: 案内はファイルを包む文と子孫の指示の案内で、本文を含まない', helpers.sections.guide.includes(agentT('ja', 'context.prompt.descendants'))
       && helpers.sections.guide.includes(path.join(cwd, 'AGENTS.md')) && !helpers.sections.guide.includes('ROOT_AGENTS') && helpers.sections.skills === '', helpers.sections.guide.slice(0, 200));
 
     // ---- エージェント任せの指示の見積もり
@@ -95,14 +95,14 @@ export default async function (t) {
       && (await session.nativeInstructions(cwd, 'no-such-agent')).entries === null);
 
     // ---- サーバー越し: 会話の記録と目安の設定
-    host = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+    host = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open(host);
     await client.cmd('setContextSettings', { cwd, place: cwd, kind: 'instruction', value: { owner: 'ply', user: { sources: [], excludePaths: [] }, directory: { sources: ['common'], excludePaths: [] } } });
     const s = await client.cmd('newSession', { cwd, backend: 'fake' });
     const turn = await client.runTurn({ ...s, prompt: 'hello' }, { ms: 60_000 });
     const record = await client.cmd('sessionContext', s);
     const ids = (record?.plyParts ?? []).map(p => p.id).join();
-    t.ok('会話の記録に Pleiad が足した分が残る（Visualize・委譲ツール・Pleiad の指示・案内・Pleiad の操作（ply_control。全会話に渡す）。内蔵ブラウザーの無い会話にブラウザーの説明は数えない）',
+    t.ok('会話の記録に Pleiad が足した分が残る（Visualize・委譲ツール・Pleiad の指示・案内・Pleiad の操作（pleiad_control。全会話に渡す）。内蔵ブラウザーの無い会話にブラウザーの説明は数えない）',
       turn.outcome === 'ok' && ids === 'visualize,agents,added,guide,control' && record.plyParts.every(p => p.tokens > 0), ids);
     t.ok('渡した指示の行に量が付く', record.report.entries.find(e => e.kind === 'instruction' && e.status === 'supplied')?.tokens === estimateTokens('ROOT_AGENTS '.repeat(30)));
     const usage = turn.events.filter(e => e.type === 'contextUsage');

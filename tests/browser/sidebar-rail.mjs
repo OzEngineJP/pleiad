@@ -1,5 +1,5 @@
 // node tests/browser/sidebar-rail.mjs
-// PLY_FRAME_SHOTS にディレクトリを指定すると、比較用の画像も保存する。
+// PLEIAD_TEST_FRAME_SHOTS にディレクトリを指定すると、比較用の画像も保存する。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -22,7 +22,7 @@ try {
   fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
   // ページとデータベースは Pleiad Plus のログインが要る。ログインしていない間は左の列に出ないことを先に見て、あとでログインする。
   // ページは偽の Plus に置く（画面はホストの中継 core/plus/workspace-pages.mjs 経由で読む）
-  server = await startPlusHost({ dataDir, signedIn: false, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startPlusHost({ dataDir, signedIn: false, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   const plusWorkspace = installFakePlusWorkspace(server.plus, { dir: path.join(scratch, 'plus') });
   const documentId = plusWorkspace.withStore(store => store.createPage({ title: 'チーム / 計画' }).id);
   const ws = await open({ port: server.port, token: server.token });
@@ -81,7 +81,7 @@ try {
     return { width, height, fill, stroke, backgroundColor };
   });
 
-  if (process.env.PLY_FRAME_SHOTS) await captureComparisons(process.env.PLY_FRAME_SHOTS);
+  if (process.env.PLEIAD_TEST_FRAME_SHOTS) await captureComparisons(process.env.PLEIAD_TEST_FRAME_SHOTS);
 
   // ログインしていない: 左の列にページが出ない。ページの住所で開いても会話へ戻る。ログインすると出る
   await withPage(1280, {}, async page => {
@@ -252,7 +252,7 @@ try {
     assert.equal(await focused(page), 'q');
     await page.keyboard.press('Control+b');
     await page.locator('#railRoutines').click();
-    await page.waitForFunction(() => localStorage.getItem('agent-host-side-routines-open') === '1');
+    await page.waitForFunction(() => localStorage.getItem('pleiad-side-routines-open') === '1');
     console.log('OK 1280: navigation, history, registered Pages, settings, notifications, search, routines');
   });
 

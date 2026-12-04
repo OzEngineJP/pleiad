@@ -32,7 +32,7 @@ export default async function (t) {
   ].join('\n'));
   const ghLog = path.join(scratch, 'gh.log');
   await fs.writeFile(ghLog, '');
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_GH: gh, FAKE_GH_LOG: ghLog }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_GH: gh, FAKE_GH_LOG: ghLog }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   const ghCalls = async () => (await fs.readFile(ghLog, 'utf8')).split('\n').filter(Boolean);
   try {
@@ -53,7 +53,7 @@ export default async function (t) {
 
     // ---- 2. 委譲した子の PR
     const childTask = prSteps(URL2);
-    const parentRun = await c.runTurn({ sessionId: sid, prompt: ply('ply_delegate', { kind: 'implement', backend: 'fake', task: childTask, cwd: work }) });
+    const parentRun = await c.runTurn({ sessionId: sid, prompt: ply('pleiad_delegate', { kind: 'implement', backend: 'fake', task: childTask, cwd: work }) });
     let row;
     for (let i = 0; i < 600 && !(row = (await c.cmd('agentTasks')).find((r) => r.parentSessionId === sid && ['completed', 'failed'].includes(r.status))); i++) await sleep(100);
     t.ok('子の会話が終わる', row?.status === 'completed', JSON.stringify(row));

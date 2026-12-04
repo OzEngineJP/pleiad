@@ -1,6 +1,6 @@
 // 段階 2 の 2c: 保持役に載せた Claude の CLI（stream-json を話す偽物 tests/lib/fake-claude-cli.mjs）を、サーバーの入れ替えをまたいで付け直す
 // （docs/specs/desktop.md「2c」。載せ方は core/backends/claude-held.mjs、付け直しは claude.mjs の adoptTurn）。
-//   1. 載せるかの切り替え: 実行場所の置き場が無い（開発・テストのサーバー）・AGENT_HOST_CLAUDE_HOLDER=off・確かめた下限より古い／major が違う CLI の版では、
+//   1. 載せるかの切り替え: 実行場所の置き場が無い（開発・テストのサーバー）・PLEIAD_CLAUDE_HOLDER=off・確かめた下限より古い／major が違う CLI の版では、
 //      CLI は保持役の子にならない（今の流れ）。置き場があり、確かめた版なら既定で保持役の子になり、入れ替えなしの承認も通る
 //   2. 途中で落とす（A を普通に止める。札はターンの間に保持役の子へ置き直されている）。同じデータ置き場で B が起動で付け直す。
 //      時点: 承認待ち（B に A と同じ id の承認が 1 つだけ出て、答えると続く）・ツールの実行中に受理した途中送信（B で折り込まれ、渡った合図が 1 回）・
@@ -9,7 +9,7 @@
 //      費用の基準は札の値で差し引く）が 1 回だけ、restart の中断にならない
 //   3. 強制終了（2e の形。手を離す口を経ない）: 承認待ちのまま A を SIGKILL しても、札の置き直し（touchCard）で B が付け直す
 //   5. main が起こした起動（名前付きパイプ・同じトークンとポート）: A を止めて B を普通に起こすと、承認待ちは同じ id で 1 つ。
-//      Pleiad がコンテキストを担当する会話は、B が ply_context の口を札のトークンで開き直し、外部の stdio MCP は保持役の子のまま（状態が残る）
+//      Pleiad がコンテキストを担当する会話は、B が pleiad_context の口を札のトークンで開き直し、外部の stdio MCP は保持役の子のまま（状態が残る）
 //   4. 後片付け: 保持役・偽の CLI が残らない
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -78,9 +78,9 @@ export default async function (t) {
   // 偽の CLI の起動の記録（"<pid> start <会話> resume=… ppid=<親>"）。保持役の子かを親の pid で見る
   const starts = async () => (await fs.readFile(cliLog, 'utf8').catch(() => '')).split('\n')
     .map(line => /^\S+ (\d+) start (\S+) resume=\S+ ppid=(\d+)/.exec(line)).filter(Boolean).map(m => ({ pid: Number(m[1]), session: m[2], ppid: Number(m[3]) }));
-  const base = { AGENT_HOST_BACKENDS: 'claude', ...fake.env, CLAUDE_CONFIG_DIR: path.join(scratch, 'claude'), FAKE_CLAUDE_LOG: cliLog, ...gates.env };
-  // AGENT_HOST_CLAUDE_HOLDER は付けない（既定で載る。実行場所の置き場があるときだけ）
-  const env = { ...base, AGENT_HOST_RUNTIME_ROOT: root };
+  const base = { PLEIAD_BACKENDS: 'claude', ...fake.env, CLAUDE_CONFIG_DIR: path.join(scratch, 'claude'), FAKE_CLAUDE_LOG: cliLog, ...gates.env };
+  // PLEIAD_CLAUDE_HOLDER は付けない（既定で載る。実行場所の置き場があるときだけ）
+  const env = { ...base, PLEIAD_RUNTIME_ROOT: root };
   let a = null, b = null, ca = null, cb = null, m1 = null, m2 = null, holderPid = null;
   try {
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
@@ -90,7 +90,7 @@ export default async function (t) {
     // 1. 切り替え: 実行場所の置き場が無い（開発・テストのサーバー）・off の明示・確かめた下限より古い版・major が違う版は保持役に載せない
     for (const [label, extra] of [
       ['実行場所の置き場が無い（既定）', {}],
-      ['off の明示（AGENT_HOST_CLAUDE_HOLDER=off）', { ...env, AGENT_HOST_CLAUDE_HOLDER: 'off' }],
+      ['off の明示（PLEIAD_CLAUDE_HOLDER=off）', { ...env, PLEIAD_CLAUDE_HOLDER: 'off' }],
       ['下限より古い版（2.1.267）', { ...env, FAKE_CLAUDE_VERSION: '2.1.267' }],
       ['major が違う版（3.0.0）', { ...env, FAKE_CLAUDE_VERSION: '3.0.0' }],
     ]) {
@@ -281,7 +281,7 @@ export default async function (t) {
     }
 
     // 5. main が起こした起動（名前付きパイプ・同じトークンとポート）: A を普通に止め、B を普通に起こす。
-    //    承認待ち（Q）と、Pleiad がコンテキストを担当する会話（R。ply_context の口を札のトークンで開き直し、外部の stdio MCP を起こし直す。R15）
+    //    承認待ち（Q）と、Pleiad がコンテキストを担当する会話（R。pleiad_context の口を札のトークンで開き直し、外部の stdio MCP を起こし直す。R15）
     {
       const workCtx = path.join(scratch, 'work-ctx');
       const launches = path.join(scratch, 'fixture-launches.txt');
@@ -292,7 +292,7 @@ export default async function (t) {
       await fs.writeFile(fixture, `import fs from 'node:fs';import readline from 'node:readline';fs.appendFileSync(${JSON.stringify(launches)},'launch\\n');if(fs.readFileSync(${JSON.stringify(launches)},'utf8').split('launch').length>2)await new Promise(r=>setTimeout(r,2000));let n=0;for await(const line of readline.createInterface({input:process.stdin})){const m=JSON.parse(line);if(m.id===undefined)continue;const result=m.method==='initialize'?{protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:m.method==='tools/list'?{tools:[{name:'count',description:'count',inputSchema:{type:'object'}}]}:m.method==='tools/call'?{content:[{type:'text',text:'count='+(++n)}]}:{};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');}`);
       await fs.writeFile(path.join(workCtx, '.mcp.json'), JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [fixture] } } }));
       const launchCount = async () => (await fs.readFile(launches, 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
-      const envH = { ...env, AGENT_HOST_HANDOVER: 'on', AGENT_HOST_BACKENDS: 'claude,fake' };
+      const envH = { ...env, PLEIAD_HANDOVER: 'on', PLEIAD_BACKENDS: 'claude,fake' };
       a = await startServer({ env: envH, dataDir, timeoutMs: 40_000 });
       m1 = await attachMain(dataDir, a);
       ca = await open({ port: a.port, token: a.token });
@@ -303,7 +303,7 @@ export default async function (t) {
       ids.R = first.sessionId;
       const doneBefore = { Q: sessionMeta(ids.Q).completedAt, R: sessionMeta(ids.R).completedAt };
       const usageBefore = { Q: readUsage(dataDir).records.filter(r => r.sessionId === ids.Q).length, R: readUsage(dataDir).records.filter(r => r.sessionId === ids.R).length };
-      const count = { http: { server: 'ply_context', tool: '[fixture / count]' } };
+      const count = { http: { server: 'pleiad_context', tool: '[fixture / count]' } };
       const markH = ca.mark();
       void ca.cmd('sendMessage', { sessionId: ids.Q, messageId: 'restart-Q-0001', prompt: script([{ tool: 'Bash', input: { command: 'hq' }, result: 'ran hq', ask: true }, { text: 'final HQ' }]) }).catch(() => {});
       void ca.cmd('sendMessage', { sessionId: ids.R, messageId: 'restart-R-0001', prompt: script([count, { tool: 'Read', input: { file_path: 'r' }, result: 'read r', gate: 'r-tool' }, count, { text: 'final R' }]) }).catch(() => {});
@@ -324,7 +324,7 @@ export default async function (t) {
       ca.close(); ca = null;
       // A を普通に止める（main が更新で止めるときと同じ道）。保持役の子は止めない
       await a.stop(); a = null;
-      b = await startServer({ env: { ...envH, AGENT_HOST_PORT: String(portA), AGENT_HOST_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
+      b = await startServer({ env: { ...envH, PLEIAD_PORT: String(portA), PLEIAD_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
       assert.equal(b.port, portA, 'S2 は S1 と同じポートで待ち受ける');
       m2 = await attachMain(dataDir, b);
       cb = await open({ port: portA, token: tokenA });
@@ -346,16 +346,16 @@ export default async function (t) {
       }
       {
         const loaded = await cb.cmd('loadSession', { sessionId: ids.R });
-        const calls = loaded.messages.flatMap(m => m.toolCalls ?? []).filter(c => String(c.name).startsWith('mcp__ply_context__')).map(c => String(c.result.text));
-        assert.equal(calls.length, 2, `R: ply_context の呼び出しが 2 回（${JSON.stringify(calls)}）`);
+        const calls = loaded.messages.flatMap(m => m.toolCalls ?? []).filter(c => String(c.name).startsWith('mcp__pleiad_context__')).map(c => String(c.result.text));
+        assert.equal(calls.length, 2, `R: pleiad_context の呼び出しが 2 回（${JSON.stringify(calls)}）`);
         assert.equal(calls[0], 'count=1', 'R: S1 での呼び出し');
-        assert.equal(calls[1], 'count=2', `R: S2 は ply_context の口を同じトークンで開き直し、外部の stdio MCP は保持役の子のまま（中の状態が残り、呼び出しの回数が続く）: ${calls[1]}
+        assert.equal(calls[1], 'count=2', `R: S2 は pleiad_context の口を同じトークンで開き直し、外部の stdio MCP は保持役の子のまま（中の状態が残り、呼び出しの回数が続く）: ${calls[1]}
 ${b.tail(40)}`);
         assert.equal(await launchCount(), launchesBefore, 'R: 外部の MCP は S2 で起こし直さない（保持役の子がそのまま）');
       }
       assert.ok(!b.tail(300).includes('[unhandledRejection]'), b.tail(20));
       t.ok('main が起こした起動: A を普通に止めて B を同じトークン・ポートで起こすと、保持役の Claude のターン（承認待ち・ツールの実行中）を起動で付け直す。承認は同じ id で 1 つ、turnEnd・completedAt・使用量は 1 回', true);
-      t.ok('R15: Pleiad がコンテキストを担当する会話は、S2 が ply_context の口を札のトークンで開き直す。外部の stdio MCP は保持役の子のまま（同じツールの名前。中の状態が残り、起こし直さない）', true);
+      t.ok('R15: Pleiad がコンテキストを担当する会話は、S2 が pleiad_context の口を札のトークンで開き直す。外部の stdio MCP は保持役の子のまま（同じツールの名前。中の状態が残り、起こし直さない）', true);
 
       const beforeRestart = cb.mark();
       const children = {};
@@ -363,10 +363,10 @@ ${b.tail(40)}`);
       const targetVersion = m2.seen.messages.find(message => message.type === 'ready').appVersion;
       for (const k of ['Q', 'R']) {
         const read = gate => ({ tool: 'Read', input: { file_path: k }, result: k, gate });
-        const restart = { http: { server: 'ply_control', tool: 'call_op',
+        const restart = { http: { server: 'pleiad_control', tool: 'call_op',
           arguments: { op: 'app.restart', args: { requestId, targetVersion } } } };
         const task = script([...(k === 'Q' ? [read('ask-for-restart'), restart] : []), read(`lifecycle-${k}`), { text: `finished ${k}` }]);
-        const prompt = 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'claude', task, title: `Lifecycle ${k}` } });
+        const prompt = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'claude', task, title: `Lifecycle ${k}` } });
         const parent = await cb.runTurn({ backend: 'fake', cwd: work, mode: 'bypass', prompt }, { ms: WAIT_MS });
         assert.equal(parent.outcome, 'ok', b.tail(20));
         const child = await until(async () => (await cb.cmd('agentTasks')).find(row => row.parentSessionId === parent.sessionId && row.status === 'running'),
@@ -391,7 +391,7 @@ ${b.tail(40)}`);
       cb.close(); cb = null;
       await b.stop(); b = null;
       m2 = null;
-      a = await startServer({ env: { ...envH, AGENT_HOST_PORT: String(portA) }, dataDir, timeoutMs: 60_000 });
+      a = await startServer({ env: { ...envH, PLEIAD_PORT: String(portA) }, dataDir, timeoutMs: 60_000 });
       m1 = await attachMain(dataDir, a);
       ca = await open({ port: a.port, token: a.token });
       assert.equal((await ca.cmd('loadSession', { sessionId: ids.R })).draft?.text, draft);

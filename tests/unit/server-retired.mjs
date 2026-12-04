@@ -20,7 +20,7 @@ export default async function (t) {
     "reserved-procway": { backend: "fake", title: "procway を予約した会話", cwd: ROOT, createdAt: now - 500, lastModified: now - 500, nextSettings: { backend: "procway", model: "ply-x/gpt-5" } },
   }));
   await fs.writeFile(path.join(scratch, "prefs.json"), JSON.stringify({ backend: "procway", backends: { procway: { model: "ply-x/gpt-5" } } }));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake,procway" } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake,procway" } });
   const c = await open({ port: server.port, token: server.token });
   try {
     const rows = await c.cmd("listSessions");

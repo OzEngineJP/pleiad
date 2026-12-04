@@ -72,7 +72,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-remote-upload-')));
   const uploads = path.join(scratch, 'uploads');
   let { relay, port: relayPort } = await within(startRelay(), 5000, '中継の起動');
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FOLDER_UPLOADS: uploads }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FOLDER_UPLOADS: uploads }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
   const host = await within(open({ port: server.port, token: server.token }), 10_000, 'サーバーへの接続');
   const device = createRemoteDevice({ dir: path.join(scratch, 'device'), app: 'test', name: 'upload-laptop',
     proxyOptions: { backoff: { minMs: 200, maxMs: 1000, stableMs: 1000 }, connectTimeoutMs: 5000, requestWaitMs: 5000 } });

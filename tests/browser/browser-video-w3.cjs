@@ -3,7 +3,7 @@
 // 右クリックは点の下のものを聞いて手元にメニュー（コピー・リンクをコピー・リンクを開く・すべて選択）・Ctrl+A/C/X・Shift+矢印・
 // hover でカーソルを聞いて合わせる・ホイールはスクロール・貼り付けは入力として送る。
 // Chrome 本体は居ない（fake バックエンド）。browserScreencastInput の問い合わせは WS の送りを包んで応答を作る。
-// Open an isolated AGENT_HOST_BACKENDS=fake server first. Never run against live data.
+// Open an isolated PLEIAD_BACKENDS=fake server first. Never run against live data.
 async page => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
   if (await later.isVisible()) await later.click();
@@ -49,7 +49,7 @@ async page => {
   await page.locator('#prompt').press('Control+Enter');
   await page.locator('#thread .m.user').first().waitFor();
   await page.waitForFunction(() => !document.querySelector('#send').disabled);
-  const sessionId = await page.evaluate(() => localStorage.getItem('agent-host-current'));
+  const sessionId = await page.evaluate(() => localStorage.getItem('pleiad-current'));
   check(!!sessionId, 'a conversation exists');
   const inputs = () => page.evaluate(() => window.__inputs());
   const sent = (command) => page.evaluate((c) => window.__sent.filter((x) => x.command === c), command);

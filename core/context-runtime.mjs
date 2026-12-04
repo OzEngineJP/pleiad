@@ -11,13 +11,13 @@ import { mcpOffBlockedByLinks, nativeMcpOffMode } from './backends/mcp-off-home.
 import { DOC_AGENT_TRAITS, docToolRequirements } from './backends/context-capabilities.mjs';
 import { resolveDocForAgent } from './context-doc-matrix.mjs';
 import { resolveEffectiveDocSource as resolveDocSource } from './context-agents.mjs';
-import { MCP_STARTUP_TIMEOUT_SEC } from './ply-mcp.mjs';
+import { MCP_STARTUP_TIMEOUT_SEC } from './pleiad-mcp.mjs';
 
 export const hash = value => crypto.createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
 export const managed = policy => Object.values(policy?.owners ?? {}).includes('ply')
   || Boolean(policy?.docSourceState?.instruction?.touched || policy?.docSourceState?.skill?.touched);
 /**
- * このバックエンドが、この担当の組み合わせで Pleiad のコンテキスト（ply_context）を受け取れないなら、その理由。受け取れるなら null。
+ * このバックエンドが、この担当の組み合わせで Pleiad のコンテキスト（pleiad_context）を受け取れないなら、その理由。受け取れるなら null。
  * capabilities.plyContext が false なら常に受け取れない。backend.plyContextRefusal(owners) は組み合わせごとの制約
  * （antigravity は指示の担当がエージェントのままだと受けない。core/backends/antigravity-context.mjs）
  */
@@ -362,7 +362,7 @@ export async function resolveRuntime(policy, options = {}) {
     }
     if (mcpRules && item.kind === 'mcp' && mcpRules.isOwn(item)) nativeNames.add(item.name);
     if (item.status !== 'candidate') continue;
-    // 名前ごとのモデル: このエージェントへ中継しない定義。接続せず、ply_context にもツールを出さない
+    // 名前ごとのモデル: このエージェントへ中継しない定義。接続せず、pleiad_context にもツールを出さない
     if (mcpRules && item.kind === 'mcp') {
       const why = mcpRules.relay(item, ownNames, fixedNames);
       if (why) {
@@ -376,7 +376,7 @@ export async function resolveRuntime(policy, options = {}) {
         continue;
       }
     }
-    // 「この会話では外す」とした外部 MCP。接続せず、ply_context にもツールを出さない
+    // 「この会話では外す」とした外部 MCP。接続せず、pleiad_context にもツールを出さない
     if (item.kind === 'mcp' && removed.has(item.name)) { row.status = 'removed'; row.reason = t('context.removedHere'); continue; }
     // Stage 2: 指示・Skills は名前×エージェントの結果に沿って、残すネイティブと抑止対象を分ける
     if (item.kind === 'instruction' && instrDeliverPaths) {

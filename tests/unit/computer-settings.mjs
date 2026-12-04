@@ -228,7 +228,7 @@ export default async function (t) {
 
   // ---- サーバー越し ----
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-computer-e-'));
-  const server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake' }, timeoutMs: 30_000 });
+  const server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake' }, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   try {
     const caps = await c.cmd('hostCapabilities');

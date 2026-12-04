@@ -9,7 +9,7 @@ import { DevinAcp } from '../../core/backends/devin-acp.mjs';
 import { createDevinBackend } from '../../core/backends/devin.mjs';
 
 export const name = 'server-devin-backend';
-export const title = 'Devin の backend（fake ACP）: 実行中の設定送信・ply_shell の受け渡し・ACP に無いモデル・恒常許可・close の失敗・cancel の期限・設定の確認・承認要求・送信前の上限';
+export const title = 'Devin の backend（fake ACP）: 実行中の設定送信・pleiad_shell の受け渡し・ACP に無いモデル・恒常許可・close の失敗・cancel の期限・設定の確認・承認要求・送信前の上限';
 export default async function (t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-server-devin-backend-'));
   const cwd = path.join(root, 'project');
@@ -38,12 +38,12 @@ export default async function (t) {
     const shellRuntime = { url: 'http://127.0.0.1:1/shell', headers: { Authorization: 'Bearer fixture-shell' }, instructions: 'fixture-shell-instructions' };
     const deliveredShell = await deliveryBackend.runTurn({ cwd, prompt: 'shell first', model: 'swe-2-high', mode: 'ask', shellRuntime, emit: () => {} });
     await deliveryBackend.runTurn({ cwd, sessionId: deliveredShell.sessionId, prompt: 'shell next', model: 'swe-2-high', mode: 'ask', shellRuntime, emit: () => {} });
-    t.ok('新規・再開の両方に認証付きply_shellとその指示を渡す',
-      deliveryCalls.filter(c => ['session/new', 'session/load'].includes(c.method)).every(c => c.params.mcpServers.some(s => s.name === 'ply_shell' && s.type === 'http' && s.headers[0].value === 'Bearer fixture-shell'))
+    t.ok('新規・再開の両方に認証付きpleiad_shellとその指示を渡す',
+      deliveryCalls.filter(c => ['session/new', 'session/load'].includes(c.method)).every(c => c.params.mcpServers.some(s => s.name === 'pleiad_shell' && s.type === 'http' && s.headers[0].value === 'Bearer fixture-shell'))
       && deliveryCalls.filter(c => c.method === 'session/prompt').every(c => c.params.prompt[0].text.includes('fixture-shell-instructions')));
     const deliveryMark = deliveryCalls.length;
     await deliveryBackend.runTurn({ cwd, prompt: 'no shell', model: 'swe-2-high', mode: 'ask', emit: () => {} });
-    t.ok('別のターンにply_shellを持ち越さない', deliveryCalls.slice(deliveryMark).find(c => c.method === 'session/new').params.mcpServers.length === 0);
+    t.ok('別のターンにpleiad_shellを持ち越さない', deliveryCalls.slice(deliveryMark).find(c => c.method === 'session/new').params.mcpServers.length === 0);
 
     // ACP の model に無い名前（2026-11、古いカタログの名前 swe-2-1-high で委譲が始まってすぐ止まった）は送らずに断る
     const runnableCalls = [];

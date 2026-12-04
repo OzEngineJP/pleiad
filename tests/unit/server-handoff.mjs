@@ -8,8 +8,8 @@ export const name = "server-handoff";
 export const title = "バックエンドを往復しても会話・ID・承認先が続く";
 export default async function(t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-handoff-"));
-  const config = { dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake,codex",
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"` } };
+  const config = { dataDir: scratch, env: { PLEIAD_BACKENDS: "fake,codex",
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"` } };
   let server = await startServer(config);
   const permissions = [];
   const connect = () => open({ port: server.port, token: server.token,

@@ -128,7 +128,7 @@ export default async function (t) {
     t.ok('parentPortCipher は口にも使える（secret を口へ送る）', shared.sent.at(-1).type === 'secret');
     process.parentPort = undefined;
     t.ok('defaultCipher: main が居なければ平文', defaultCipher() === plainCipher);
-    const dry = defaultOpener({ env: { AGENT_HOST_OS_OPEN: 'dry' } });
+    const dry = defaultOpener({ env: { PLEIAD_OS_OPEN: 'dry' } });
     t.ok('defaultOpener: dry は口を使わず成功する', (await dry('open', 'x')) === undefined);
     const viaPort = fakeParentPort();
     const opener = defaultOpener({ env: {}, mainPort: createMainPort({ parentPort: viaPort }) });

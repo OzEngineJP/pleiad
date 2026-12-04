@@ -20,7 +20,7 @@ async page => {
   const results = await page.evaluate(async () => {
     document.getElementById('onboardingDialog')?.close();
     const ws = window.__runningToolSockets.at(-1);
-    const sid = document.querySelector('.row.sel')?.dataset.session ?? localStorage.getItem('agent-host-current');
+    const sid = document.querySelector('.row.sel')?.dataset.session ?? localStorage.getItem('pleiad-current');
     if (!sid) throw Error('Open a saved fake conversation before running this test');
     const send = event => ws.onmessage({ data: JSON.stringify({ kind: 'event', event: { sessionId: sid, ...event } }) });
     let revision = ws.waitingSnapshot.revision;

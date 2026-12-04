@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 export const name = 'ux';
 export const title = '保存済みの空セッションから実エージェントを開始・再開する';
-export const serverEnv = { AGENT_HOST_BACKENDS: 'claude,codex' };
+export const serverEnv = { PLEIAD_BACKENDS: 'claude,codex' };
 export default async function(t, ctx) {
   const c = await ctx.open({ autoAllow: true });
   try {

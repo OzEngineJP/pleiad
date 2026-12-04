@@ -52,8 +52,8 @@ const until = async (fn, label, ms = 20_000) => {
 // 初めての案内を出さない（設定の画面を閉じてしまうため）
 fs.writeFileSync(path.join(dataDir, 'onboarding.json'), JSON.stringify({ seen: true, setupComplete: true, backend: 'codex', cwd: dataDir }));
 try {
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake,codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } });
+  server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } });
   const admin = await open({ port: server.port, token: server.token });
   const register = async name => {
     const input = { agent: 'codex', name, preset: 'custom', baseUrl: `${api.url}/v1`, authMode: 'bearer', key: KEY, roles: { main: MODEL } };

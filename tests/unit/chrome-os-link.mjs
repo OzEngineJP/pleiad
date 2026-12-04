@@ -1,4 +1,4 @@
-// Chrome の OS の層を、名前付きパイプの経路（無停止の更新。AGENT_HOST_HANDOVER=on）で作る（docs/specs/desktop.md）。
+// Chrome の OS の層を、名前付きパイプの経路（無停止の更新。PLEIAD_HANDOVER=on）で作る（docs/specs/desktop.md）。
 // 本物のサーバー（core/server.mjs）に偽の main（desktop/server-link.cjs）をつなぎ、偽の Chrome で確かめる。
 //   - process.parentPort が無くても OS の層が作られ、エージェントのブラウザーが使える（hostCapabilities.chromeBrowser）
 //   - つなぐと、chrome-os の依頼が main に届き、main の答えで進む
@@ -51,7 +51,7 @@ function fakeMain(dataDir) {
 export default async function (t) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-chrome-os-link-'));
   const chrome = await startFakeChrome({ permission: 'hold' });
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_HANDOVER: 'on', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir }, dataDir: scratch, timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_HANDOVER: 'on', PLEIAD_CHROME_USER_DATA: chrome.userDataDir }, dataDir: scratch, timeoutMs: 60_000 });
   const main = fakeMain(scratch);
   let client;
   try {

@@ -24,7 +24,7 @@ let server, browser, ws;
 try {
   const work = path.join(scratch, 'work');
   fs.mkdirSync(work);
-  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   ws = await open({ port: server.port, token: server.token });
   await ws.cmd('authLogin', { backend: 'fake' });
   await ws.cmd('completeSetup', { backend: 'fake', cwd: work });
@@ -46,7 +46,7 @@ try {
   await ctx.addInitScript(([channelId]) => {
     if (sessionStorage.getItem('oldPrefsSeeded')) return;
     sessionStorage.setItem('oldPrefsSeeded', '1');
-    localStorage.setItem('agent-host-side', JSON.stringify({ chMore: [channelId], statusMore: ['group:'] }));
+    localStorage.setItem('pleiad-side', JSON.stringify({ chMore: [channelId], statusMore: ['group:'] }));
   }, [channel.id]);
   const page = await ctx.newPage();
   const errors = [];
@@ -95,7 +95,7 @@ try {
   await tapKeeps(page.locator(`${home} .grp > .grp-head .grp-name`).first(), '状態の見出し（畳む）');
   check(await count(`${home} .grp.collapsed`) === 1, '状態の見出しで畳まれる');
   // 見出しの開閉で好みが保存され、前の版の chMore・statusMore は消える
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('agent-host-side') ?? '{}'));
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('pleiad-side') ?? '{}'));
   check(!('chMore' in saved) && !('statusMore' in saved) && Array.isArray(saved.collapsed), '前の版の chMore・statusMore は次の保存で消える', saved);
   await tapKeeps(page.locator(`${home} .grp > .grp-head .grp-name`).first(), '状態の見出し（開く）');
   check(await count(madeRows) === CHATS, '開き直しても全部が並ぶ');

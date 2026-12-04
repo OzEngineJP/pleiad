@@ -7,7 +7,7 @@
 //       （落ちたサーバーの後でも付け直せる）。サーバーの終わりで止める子は札を外す（次の起動が付け直さない）
 //   ack: 画面へ流し終えた出力の行。付け直したサーバーは、通番 1 から ack までを出力の組み立てだけに使い（流さない）、その先を流す。
 //       終わりの行（done）は、会話の記録（shellPending）に書き終えてから ack し、子の記録を捨てる（release）。ack 済みの終わりは付け直さずに捨てる
-// 載せるかの切り替え: AGENT_HOST_SHELL_HOLDER。既定は載せる。実行場所の置き場（AGENT_HOST_RUNTIME_ROOT）が無ければ、
+// 載せるかの切り替え: PLEIAD_LINE_SHELL_HOLDER。既定は載せる。実行場所の置き場（PLEIAD_RUNTIME_ROOT）が無ければ、
 // データ置き場ごとの一時の置き場（core/process.mjs の defaultHolderRoot）で保持役を起こす。Electron の utilityProcess（off 経路）は段 4 まで今の流れ。
 // `off` で今の流れ（サーバーの子として走らせる）。保持役につなげない・起こせないときも今の流れ。
 import crypto from 'node:crypto';
@@ -27,8 +27,8 @@ const CARD_MAX_BYTES = 64 * 1024;
 const lineOf = value => `${JSON.stringify(value)}\n`;
 const parse = line => { try { const value = JSON.parse(line); return value && typeof value === 'object' ? value : null; } catch { return null; } };
 
-/** 保持役に載せる切り替え。既定は載せる（置き場は core/process.mjs が決める）。AGENT_HOST_SHELL_HOLDER=off で載せない（戻し道） */
-export const shellHolderEnabled = (env = process.env) => String(bootEnv('AGENT_HOST_SHELL_HOLDER') ?? env.AGENT_HOST_SHELL_HOLDER ?? '').trim().toLowerCase() !== 'off';
+/** 保持役に載せる切り替え。既定は載せる（置き場は core/process.mjs が決める）。PLEIAD_LINE_SHELL_HOLDER=off で載せない（戻し道） */
+export const shellHolderEnabled = (env = process.env) => String(bootEnv('PLEIAD_LINE_SHELL_HOLDER') ?? env.PLEIAD_LINE_SHELL_HOLDER ?? '').trim().toLowerCase() !== 'off';
 
 /** 走っている行の札 */
 export const shellCard = run => ({ kind: SHELL_CARD_KIND, v: SHELL_CARD_VERSION, sessionId: run.sessionId, runId: run.runId, command: run.command, cwd: run.cwd,
@@ -116,7 +116,7 @@ function heldShell(source) {
  *   start(run, { timeoutMs }) … 保持役に子を起こし、heldShell を返す。載せないとき（切り替えが off・つなげない・札が大きすぎる）は null（今の流れ）
  *   adoptable()               … 起動で付け直す子（[{ card, held }]）。居る保持役にだけつなぐ
  */
-export function createShellHolder({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT'), key = bootEnv('AGENT_HOST_RUNTIME_KEY') ?? '', appVersion = '',
+export function createShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), key = bootEnv('PLEIAD_RUNTIME_KEY') ?? '', appVersion = '',
   enabled = shellHolderEnabled, log = console.error } = {}) {
   return {
     async start(run, { timeoutMs }) {

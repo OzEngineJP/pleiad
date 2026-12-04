@@ -1,4 +1,4 @@
-// 依頼元が委譲した子の設定（エージェント・モデル・思考の強さ）を ply_task_send で替える（docs/specs/host.md「ツール」）。
+// 依頼元が委譲した子の設定（エージェント・モデル・思考の強さ）を pleiad_task_send で替える（docs/specs/host.md「ツール」）。
 // fake・身代わりの Codex・身代わりの agy でサーバー全体を通す。LLM は呼ばない
 //   - 走っている子: モデルは今のターンへ即時に伝わり、思考の強さは次のターンから。ターンは止めない
 //   - message なしで設定だけ・message と一緒に
@@ -16,16 +16,16 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'server-delegation-settings';
-export const title = '委譲した子のエージェント・モデル・思考の強さを依頼元が ply_task_send で替える';
+export const title = '委譲した子のエージェント・モデル・思考の強さを依頼元が pleiad_task_send で替える';
 const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-delegation-settings-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake,codex,antigravity',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`,
-    AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake,codex,antigravity',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`,
+    PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
     // 台本 slow も途中送信を受ける（エージェントを替える指示が、今のターンへ途中送信されないことの確かめ）
-    AGENT_HOST_FAKE_SLOW_STEER: '1' } });
+    PLEIAD_FAKE_SLOW_STEER: '1' } });
   const permissions = [];
   let allow = true;
   // 承認カードが届いたときに、答える前に走らせる仕事（承認を待つ間にタスクが止められる場面）
@@ -33,7 +33,7 @@ export default async function (t) {
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
     if (ev.type !== 'permission') return;
     permissions.push(ev);
-    if (beforeAnswer && ev.toolName === 'ply_task_send') { const fn = beforeAnswer; beforeAnswer = null; await fn(api).catch(() => {}); }
+    if (beforeAnswer && ev.toolName === 'pleiad_task_send') { const fn = beforeAnswer; beforeAnswer = null; await fn(api).catch(() => {}); }
     await api.cmd('resolvePermission', { id: ev.id, allow }).catch(() => {});
   } });
   const tasks = async () => c.cmd('agentTasks');
@@ -43,14 +43,14 @@ export default async function (t) {
     while (Date.now() < deadline) { row = (await tasks()).find(r => r.taskId === taskId); if (row && fn(row)) return row; await sleep(50); }
     throw new Error(`task timeout ${what}: ` + JSON.stringify(row && { status: row.status, backend: row.backend, model: row.model, effort: row.effort, notification: row.notification, error: row.error }));
   };
-  // その会話から ply_agents のツールを 1 回呼び、戻り（エラーなら { error }）を読む
+  // その会話から pleiad_agents のツールを 1 回呼び、戻り（エラーなら { error }）を読む
   const call = async (sessionId, name, args, mode) => {
     const from = c.mark();
     await c.runTurn({ sessionId, ...(mode ? { mode } : {}), prompt: prompt(name, args) });
     const ev = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === sessionId, { from, ms: 60000 });
     return ev.isError ? { error: ev.text } : JSON.parse(ev.text);
   };
-  // 変更の記録は AI の口（ply_control の sessions.changes。via・bySession を含む形）で読む。画面の形は via・bySession を載せない
+  // 変更の記録は AI の口（pleiad_control の sessions.changes。via・bySession を含む形）で読む。画面の形は via・bySession を載せない
   let reader = null;
   const changes = async sessionId => {
     const turn = await c.runTurn({ ...(reader ? { sessionId: reader } : { backend: 'fake', cwd: ROOT }),
@@ -68,13 +68,13 @@ export default async function (t) {
   const row = async sessionId => (await c.cmd('listSessions')).find(s => s.id === sessionId);
   try {
     // ---- 走っている子（台本 slow）。モデルと思考の強さを替える
-    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', model: 'smart', task: 'slow' }) });
+    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'smart', task: 'slow' }) });
     parent = first.sessionId;
     const slow = JSON.parse(first.events.find(e => e.type === 'tool.result').text);
     await awaitTask(slow.taskId, r => r.status === 'running', 'slow running');
     for (let i = 0; i < 100 && !(await c.cmd('running')).turns.some(x => x.sessionId === slow.sessionId); i++) await sleep(50);
     const mark = c.mark();
-    const live = await call(parent, 'ply_task_send', { taskId: slow.taskId, model: 'fast', effort: 'high' });
+    const live = await call(parent, 'pleiad_task_send', { taskId: slow.taskId, model: 'fast', effort: 'high' });
     t.ok('message なしで設定だけ替えられ、新しい値を返す', !live.error && live.settings?.backend === 'fake' && live.settings.model === 'fast' && live.settings.effort === 'high'
       && live.settings.appliesTo === 'nextTurn' && live.model === 'fast' && live.effort === 'high', JSON.stringify(live).slice(0, 400));
     t.ok('走っている子のモデルは、できるエージェントなら今のターンへ即時に伝わる', live.settings?.modelLive === true, JSON.stringify(live.settings));
@@ -92,28 +92,28 @@ export default async function (t) {
     t.ok('画面にはタスクが変わったことを知らせる', c.since(mark).some(e => e.type === 'agentTaskChanged' && e.taskId === slow.taskId));
 
     // ---- 未掲載モデルは通し、既知のモデルで選べない思考の強さは断る
-    const unknown = await call(parent, 'ply_task_send', { taskId: slow.taskId, model: 'no-such-model', effort: 'future-effort' });
+    const unknown = await call(parent, 'pleiad_task_send', { taskId: slow.taskId, model: 'no-such-model', effort: 'future-effort' });
     t.ok('今の一覧に無いモデルもそのまま予約する', !unknown.error && unknown.settings?.model === 'no-such-model' && unknown.settings?.effort === 'future-effort', JSON.stringify(unknown));
-    await call(parent, 'ply_task_send', { taskId: slow.taskId, model: 'fast', effort: 'high' });
+    await call(parent, 'pleiad_task_send', { taskId: slow.taskId, model: 'fast', effort: 'high' });
     const loggedAfterUnknown = await changes(slow.sessionId);
-    const badEffort = await call(parent, 'ply_task_send', { taskId: slow.taskId, model: 'tiny', effort: 'high' });
+    const badEffort = await call(parent, 'pleiad_task_send', { taskId: slow.taskId, model: 'tiny', effort: 'high' });
     t.ok('そのモデルで選べない思考の強さは断る', Boolean(badEffort.error), JSON.stringify(badEffort));
     slowRow = (await tasks()).find(r => r.taskId === slow.taskId);
     t.ok('断ったときはタスクも子の会話も変えない', slowRow.model === 'fast' && slowRow.effort === 'high' && (await row(slow.sessionId)).model === 'fast'
       && (await changes(slow.sessionId)).length === loggedAfterUnknown.length, JSON.stringify({ model: slowRow.model, effort: slowRow.effort }));
 
     // ---- 他の会話のタスクは変えられない
-    const stranger = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_task_send', { taskId: slow.taskId, model: 'smart' }) });
+    const stranger = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_task_send', { taskId: slow.taskId, model: 'smart' }) });
     t.ok('自分が委譲していないタスクは断る', stranger.events.some(e => e.type === 'tool.result' && e.isError));
     t.ok('断ったタスクは変わらない', (await tasks()).find(r => r.taskId === slow.taskId).model === 'fast');
-    await call(parent, 'ply_task_cancel', { taskId: slow.taskId });
+    await call(parent, 'pleiad_task_cancel', { taskId: slow.taskId });
     await awaitTask(slow.taskId, r => r.status === 'cancelled', 'slow cancelled');
     await settle(slow.taskId);
 
     // ---- 走っていない子のエージェントを替える（fake → Codex）。次のターンで引き継ぐ
-    const made = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:ONE' });
+    const made = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:ONE' });
     await settle(made.taskId);
-    const switched = await call(parent, 'ply_task_send', { taskId: made.taskId, backend: 'codex' });
+    const switched = await call(parent, 'pleiad_task_send', { taskId: made.taskId, backend: 'codex' });
     let done = (await tasks()).find(r => r.taskId === made.taskId);
     t.ok('完了した子のエージェントを替えても、勝手に走らせない', !switched.error && done.status === 'completed' && done.backend === 'codex'
       && switched.settings?.backend === 'codex' && done.routing?.changed?.from?.backend === 'fake', JSON.stringify(switched).slice(0, 300));
@@ -121,7 +121,7 @@ export default async function (t) {
     t.ok('子の会話はまだ元のエージェントで、次のターンの予約に入る', child.backend === 'fake' && child.nextSettings?.backend === 'codex', JSON.stringify({ backend: child.backend, next: child.nextSettings }));
     t.ok('エージェントを替えたことも子の会話の変更の記録に残る', (await changes(made.sessionId)).some(x => x.field === 'backend' && x.from === 'fake' && x.to === 'codex' && x.by === 'agent' && x.bySession === parent));
     t.ok('親の強さに収まる切り替えは聞かない', permissions.length === 0, permissions.map(p => p.title).join(' / '));
-    await call(parent, 'ply_task_send', { taskId: made.taskId, message: 'echo:TWO' });
+    await call(parent, 'pleiad_task_send', { taskId: made.taskId, message: 'echo:TWO' });
     await settle(made.taskId);
     done = (await tasks()).find(r => r.taskId === made.taskId);
     child = await row(made.sessionId);
@@ -130,7 +130,7 @@ export default async function (t) {
       && history.messages.some(m => m.role === 'user' && String(m.text).includes('echo:ONE')), JSON.stringify({ backend: child.backend, status: done.status, error: done.error }));
 
     // ---- message と一緒に替える
-    const both = await call(parent, 'ply_task_send', { taskId: made.taskId, message: 'echo:THREE', backend: 'fake', model: 'fast' });
+    const both = await call(parent, 'pleiad_task_send', { taskId: made.taskId, message: 'echo:THREE', backend: 'fake', model: 'fast' });
     t.ok('message と一緒に替えると、指示を積み、設定も返す', !both.error && both.settings?.backend === 'fake' && both.settings.model === 'fast' && both.pendingMessages >= 0, JSON.stringify(both).slice(0, 300));
     await settle(made.taskId);
     done = (await tasks()).find(r => r.taskId === made.taskId);
@@ -138,14 +138,14 @@ export default async function (t) {
     t.ok('戻した先（fake）で、指定したモデルで走る', child.backend === 'fake' && child.model === 'fast' && done.backend === 'fake' && done.model === 'fast', JSON.stringify({ backend: child.backend, model: child.model }));
 
     // ---- agy も ACP の承認モード（default・accept-edits・auto・plan・yolo）を持つので、親より緩くはならない。聞かずに、親と同じ規則で決まる
-    const asked = () => permissions.filter(p => p.toolName === 'ply_task_send');
-    const agy = await call(parent, 'ply_task_send', { taskId: made.taskId, backend: 'antigravity' });
+    const asked = () => permissions.filter(p => p.toolName === 'pleiad_task_send');
+    const agy = await call(parent, 'pleiad_task_send', { taskId: made.taskId, backend: 'antigravity' });
     done = (await tasks()).find(r => r.taskId === made.taskId);
     t.ok('agy へ替えるときは親の会話で聞かず、子の承認モードは委譲と同じ規則（依頼元と同じ強さ）で決まる', !agy.error && asked().length === 0 && done.backend === 'antigravity'
       && Boolean(done.mode) && (await row(made.sessionId)).nextSettings?.mode === done.mode, JSON.stringify({ agy: agy.error, backend: done.backend, mode: done.mode }));
 
     // ---- 元のエージェントへ戻すと、タスクの承認モードも子の会話の今のモードに戻る（yolo のまま残さない）
-    const back = await call(parent, 'ply_task_send', { taskId: made.taskId, backend: 'fake' });
+    const back = await call(parent, 'pleiad_task_send', { taskId: made.taskId, backend: 'fake' });
     done = (await tasks()).find(r => r.taskId === made.taskId);
     child = await row(made.sessionId);
     t.ok('元のエージェントへ戻すと予約が消え、タスクの mode も子の会話の今のモードになる', !back.error && !child.nextSettings && done.backend === 'fake' && done.mode === child.mode && done.mode !== 'yolo'
@@ -154,38 +154,38 @@ export default async function (t) {
     // ---- 何も変わらない呼び出しは記録を書かない（「依頼元が変更」の回数を増やさない）
     const countBefore = done.routing?.changed?.count;
     const quietMark = c.mark();
-    const same = await call(parent, 'ply_task_send', { taskId: made.taskId, model: 'fast' });
+    const same = await call(parent, 'pleiad_task_send', { taskId: made.taskId, model: 'fast' });
     done = (await tasks()).find(r => r.taskId === made.taskId);
     t.ok('今と同じ値なら、タスクの記録も変更の記録も書かず、画面にも知らせない', !same.error && done.routing?.changed?.count === countBefore
       && !c.since(quietMark).some(e => e.type === 'agentTaskChanged'), JSON.stringify({ count: done.routing?.changed?.count, countBefore }));
 
     // ---- 空白だけの message と一緒に送ったら、設定も書かない
-    const blank = await call(parent, 'ply_task_send', { taskId: made.taskId, effort: 'high', message: '   ' });
+    const blank = await call(parent, 'pleiad_task_send', { taskId: made.taskId, effort: 'high', message: '   ' });
     done = (await tasks()).find(r => r.taskId === made.taskId);
     t.ok('空白だけの message は断り、思考の強さの予約も入れない', Boolean(blank.error) && done.effort !== 'high' && !(await row(made.sessionId)).nextSettings,
       JSON.stringify({ blank, effort: done.effort, next: (await row(made.sessionId)).nextSettings }));
 
-    // ---- ply_control の call_op（delegation.taskSend）からも同じ道で替えられる
+    // ---- pleiad_control の call_op（delegation.taskSend）からも同じ道で替えられる
     const viaControl = await c.runTurn({ sessionId: parent, prompt: 'control:' + JSON.stringify({ name: 'call_op', arguments: { op: 'delegation.taskSend', args: { taskId: made.taskId, effort: 'low' } } }) });
     const controlOut = viaControl.events.find(e => e.type === 'tool.result' && e.sessionId === parent);
     done = (await tasks()).find(r => r.taskId === made.taskId);
-    t.ok('ply_control の delegation.taskSend でも設定だけ替えられる', controlOut && !controlOut.isError && done.effort === 'low', controlOut?.text?.slice(0, 300));
+    t.ok('pleiad_control の delegation.taskSend でも設定だけ替えられる', controlOut && !controlOut.isError && done.effort === 'low', controlOut?.text?.slice(0, 300));
 
     // ---- 人が子の予約を取り消したら、子のターンの始まりでタスクの記録を実際の値に合わせる
-    await call(parent, 'ply_task_send', { taskId: made.taskId, backend: 'codex' });
+    await call(parent, 'pleiad_task_send', { taskId: made.taskId, backend: 'codex' });
     t.ok('（前提）タスクは codex を指す', (await tasks()).find(r => r.taskId === made.taskId).backend === 'codex');
     await c.cmd('setTurnSettings', { sessionId: made.sessionId, cancel: true });
-    await call(parent, 'ply_task_send', { taskId: made.taskId, message: 'echo:FOUR' });
+    await call(parent, 'pleiad_task_send', { taskId: made.taskId, message: 'echo:FOUR' });
     await settle(made.taskId);
     done = (await tasks()).find(r => r.taskId === made.taskId);
     t.ok('人が予約を取り消した子は元のエージェントで走り、タスクの記録もそれに合う', done.result === 'FOUR' && done.backend === 'fake' && (await row(made.sessionId)).backend === 'fake',
       JSON.stringify({ backend: done.backend, result: done.result }));
 
     // ---- 走っている子にエージェントの切り替えと指示を一緒に送ると、指示は今のターンへ途中送信せず、替えた後のターンへ回す
-    const run2 = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' });
+    const run2 = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' });
     await awaitTask(run2.taskId, r => r.status === 'running', 'slow2 running');
     for (let i = 0; i < 100 && !(await c.cmd('running')).turns.some(x => x.sessionId === run2.sessionId); i++) await sleep(50);
-    const together = await call(parent, 'ply_task_send', { taskId: run2.taskId, backend: 'codex', message: 'echo:ON_CODEX' });
+    const together = await call(parent, 'pleiad_task_send', { taskId: run2.taskId, backend: 'codex', message: 'echo:ON_CODEX' });
     const queued = (await c.cmd('agentTaskInstructions', { taskId: run2.taskId })).instructions;
     t.ok('エージェントを替える指示は走っているターンへ途中送信しない（待機にして替えた後のターンで読ませる）', !together.error && queued.length === 1 && queued[0].state === 'queued',
       JSON.stringify({ together: together.error, queued }));
@@ -193,31 +193,31 @@ export default async function (t) {
     // ---- 親より緩くなる切り替え。親が聞かずに進む auto の会話から、範囲を強制できる Codex の子（full）を、強制できない fake（auto）へ替える。
     // 親の会話で 1 回聞く（agy は親より緩くならないので聞かれない）
     const escMark = permissions.length;
-    const cards = () => permissions.slice(escMark).filter(p => p.toolName === 'ply_task_send');
-    const strong = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'codex', task: 'echo:LOOSE' }, 'auto');
+    const cards = () => permissions.slice(escMark).filter(p => p.toolName === 'pleiad_task_send');
+    const strong = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'codex', task: 'echo:LOOSE' }, 'auto');
     await settle(strong.taskId);
     let loose = (await tasks()).find(r => r.taskId === strong.taskId);
-    // 子（fake の Codex）のコマンドの承認は親へ中継されて数に入るので、ply_delegate の確認だけを数える
-    t.ok('（前提）親が auto でも、強制できる Codex の子は聞かずに始まる', loose.backend === 'codex' && loose.mode === 'full' && !permissions.slice(escMark).some(p => p.toolName === 'ply_delegate'),
+    // 子（fake の Codex）のコマンドの承認は親へ中継されて数に入るので、pleiad_delegate の確認だけを数える
+    t.ok('（前提）親が auto でも、強制できる Codex の子は聞かずに始まる', loose.backend === 'codex' && loose.mode === 'full' && !permissions.slice(escMark).some(p => p.toolName === 'pleiad_delegate'),
       JSON.stringify({ backend: loose.backend, mode: loose.mode, asked: permissions.slice(escMark).map(p => p.title) }));
     allow = false;
-    const refused = await call(parent, 'ply_task_send', { taskId: strong.taskId, backend: 'fake' }, 'auto');
+    const refused = await call(parent, 'pleiad_task_send', { taskId: strong.taskId, backend: 'fake' }, 'auto');
     t.ok('親より緩くなる切り替えは親の会話で聞き、断ったら失敗する', Boolean(refused.error) && cards().length === 1 && /[（(]auto[）)]/.test(cards()[0].title ?? ''),
       JSON.stringify({ refused, titles: cards().map(p => p.title) }));
     loose = (await tasks()).find(r => r.taskId === strong.taskId);
     t.ok('断ったら何も変えない', loose.backend === 'codex' && !(await row(strong.sessionId)).nextSettings, JSON.stringify({ backend: loose.backend }));
     allow = true;
-    const loosened = await call(parent, 'ply_task_send', { taskId: strong.taskId, backend: 'fake' }, 'auto');
+    const loosened = await call(parent, 'pleiad_task_send', { taskId: strong.taskId, backend: 'fake' }, 'auto');
     loose = (await tasks()).find(r => r.taskId === strong.taskId);
     t.ok('許せば替わり、子の承認モードは委譲と同じ規則で決まる（fake は auto）', !loosened.error && cards().length === 2 && loose.backend === 'fake' && loose.mode === 'auto'
       && (await row(strong.sessionId)).nextSettings?.mode === 'auto', JSON.stringify({ loosened: loosened.error, backend: loose.backend, mode: loose.mode }));
 
     // ---- 承認カードを待つ間にタスクが止められたら、許可しても何も書かない
-    const running = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'codex', task: 'slow' }, 'auto');
+    const running = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'codex', task: 'slow' }, 'auto');
     await awaitTask(running.taskId, r => r.status === 'running', 'slow3 running');
     for (let i = 0; i < 100 && !(await c.cmd('running')).turns.some(x => x.sessionId === running.sessionId); i++) await sleep(50);
     beforeAnswer = api => api.cmd('cancelAgentTask', { taskId: running.taskId });
-    const raced = await call(parent, 'ply_task_send', { taskId: running.taskId, backend: 'fake' }, 'auto');
+    const raced = await call(parent, 'pleiad_task_send', { taskId: running.taskId, backend: 'fake' }, 'auto');
     const racedRow = (await tasks()).find(r => r.taskId === running.taskId);
     const racedChild = await row(running.sessionId);
     t.ok('承認を待つ間に止められたタスクは、許可しても断り、子の予約も記録も変えない', Boolean(raced.error) && cards().length === 3 && racedRow.backend === 'codex' && racedChild.nextSettings?.backend !== 'fake',

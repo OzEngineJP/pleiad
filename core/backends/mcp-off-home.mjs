@@ -52,10 +52,10 @@ export function setMcpOffLinker(fn) {
 /**
  * このデータ置き場の下に、ファイルのシンボリックリンクとディレクトリのジャンクション（Windows）／リンクを作れるか。
  * データ置き場の中で作って確かめる（結果の持ち方は上の linkable）。作れないなら写しの置き場を作れないので、名前で止める手は無いものとして扱う（nativeMcpOffMode）。
- * now は試験用（確かめ直すまでの時間を進める）。AGENT_HOST_FAKE_NO_LINKS=1 は作れない PC のふり（試験用）
+ * now は試験用（確かめ直すまでの時間を進める）。PLEIAD_FAKE_NO_LINKS=1 は作れない PC のふり（試験用）
  */
 export function canLinkMcpOffHome(dataDir, now = Date.now()) {
-  if (process.env.AGENT_HOST_FAKE_NO_LINKS === '1') return false;
+  if (process.env.PLEIAD_FAKE_NO_LINKS === '1') return false;
   const key = dataDirOf(dataDir);
   const known = linkable.get(key);
   if (known && (known.ok || now - known.at < MCP_OFF_NOLINK_RECHECK_MS)) return known.ok;
@@ -110,7 +110,7 @@ export const MCP_OFF_IDLE_MS = 24 * 60 * 60 * 1000;
 async function evacuate(at, { manifest, kept, combo }) {
   const name = path.basename(at);
   const info = await lstat(at).catch(() => null);
-  if (!info || info.isSymbolicLink() || name.includes('.ply-link-') || name.endsWith(MANIFEST_SUFFIX)) return true;
+  if (!info || info.isSymbolicLink() || name.includes('.ply-link-') || name.includes('.pleiad-link-') || name.endsWith(MANIFEST_SUFFIX)) return true; // legacy-name-ok
   if (info.isFile() && /\.lock$/i.test(name)) return true;
   const pleiad = manifest?.generated?.[name];
   if (pleiad && info.isFile() && sha(await fs.readFile(at, 'utf8').catch(() => '')) === pleiad) return true;
@@ -261,7 +261,7 @@ export async function settleMcpOffHome(target, { idleMs = MCP_OFF_SETTLE_IDLE_MS
   for (const name of await fs.readdir(target).catch(() => [])) {
     const at = path.join(target, name);
     const info = await lstat(at).catch(() => null);
-    if (!info?.isFile() || /\.lock$/i.test(name) || name.includes('.ply-link-') || now - info.mtimeMs < idleMs) continue;
+    if (!info?.isFile() || /\.lock$/i.test(name) || name.includes('.ply-link-') || name.includes('.pleiad-link-') || now - info.mtimeMs < idleMs) continue; // legacy-name-ok
     try {
       if (Object.hasOwn(generated, name)) {
         // Pleiad が書いたままなら何もしない。エージェントが書き換えたら kept へ（次のそろえで書き直す）

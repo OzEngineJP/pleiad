@@ -489,13 +489,13 @@ export default async function (t) {
           error instanceof ConnectorsAuthError && error.code === code && calls.length === 0 && leaked(error.message).length === 0, `${error?.code} calls=${calls.length}`);
       }
       // probeClaudeConnectors: オンは prepare() の env（専用フォルダ）で起こし、起こした後の失敗の文面からトークンを伏せる。prepare() が投げれば CLI を起こさない
-      const savedBin = process.env.AGENT_HOST_CLAUDE_BIN;
+      const savedBin = process.env.PLEIAD_CLAUDE_BIN;
       const { installFakeClaude } = await import('../lib/fake-claude.mjs');
       const installed = await installFakeClaude(path.join(tmp, 'probe-bin'));
       const seen = [];
       const { setClaudeSdkForTest } = await import('../../core/backends/claude.mjs');
       const restoreSdk = setClaudeSdkForTest({ query: ({ options }) => { seen.push(options.env); throw Object.assign(new Error('boom'), { code: 'E_FAKE' }); } });
-      process.env.AGENT_HOST_CLAUDE_BIN = installed.bin;
+      process.env.PLEIAD_CLAUDE_BIN = installed.bin;
       const parentKeys = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
       const savedParent = Object.fromEntries(parentKeys.map(k => [k, process.env[k]]));
       process.env.CLAUDE_CODE_OAUTH_TOKEN = FAKE.parentOauth; process.env.ANTHROPIC_API_KEY = FAKE.apiKey;
@@ -510,7 +510,7 @@ export default async function (t) {
         t.ok('一覧の読み取り（オン）: prepare() が止めれば CLI を起こさない（ログイン中のアカウントでも読まない）', e2?.code === 'connectors-ownDirLogin' && seen.length === 0);
       } finally {
         restoreSdk();
-        if (savedBin === undefined) delete process.env.AGENT_HOST_CLAUDE_BIN; else process.env.AGENT_HOST_CLAUDE_BIN = savedBin;
+        if (savedBin === undefined) delete process.env.PLEIAD_CLAUDE_BIN; else process.env.PLEIAD_CLAUDE_BIN = savedBin;
         for (const k of parentKeys) { if (savedParent[k] === undefined) delete process.env[k]; else process.env[k] = savedParent[k]; }
       }
     }

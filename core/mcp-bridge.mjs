@@ -1,5 +1,5 @@
 // 会話ごとの HTTP の MCP の骨格。会話ごとに Bearer のトークンを開き、そのトークンに束縛を持たせる。
-// ply_control が最初の利用者。ply_agents・ply_browser は同じ骨格のコピーを持っていて、名前と返り値の形を保ったまま後でここへ移す（移行の段階 3）。
+// pleiad_control が最初の利用者。pleiad_agents・pleiad_browser は同じ骨格のコピーを持っていて、名前と返り値の形を保ったまま後でここへ移す（移行の段階 3）。
 //
 //   createMcpBridge({ path, serverName, instructions?, tools, call, maxBody? })
 //     tools(locale, binding)               tools/list の中身（会話の言語で）

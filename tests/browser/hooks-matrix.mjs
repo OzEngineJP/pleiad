@@ -18,7 +18,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { createPlyHooks } from '../../core/ply-hooks.mjs';
+import { createPlyHooks } from '../../core/pleiad-hooks.mjs';
 import { createHooksConfig } from '../../core/hooks-config.mjs';
 import { createHooksAgents } from '../../core/hooks-agents.mjs';
 
@@ -80,14 +80,14 @@ try {
   server = await startServer({
     dataDir: store,
     env: {
-      AGENT_HOST_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok',
+      PLEIAD_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok',
       USERPROFILE: home, HOME: home,
       PLEIAD_SCAN_HOME: home,
       CODEX_HOME: path.join(home, '.codex'),
       CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-      AGENT_HOST_GROK_HOME: path.join(home, '.grok'),
+      PLEIAD_GROK_HOME: path.join(home, '.grok'),
       ...bins,
-      AGENT_HOST_GROK_BIN: grokStub,
+      PLEIAD_GROK_BIN: grokStub,
     },
   });
   client = await open({ ...server, autoAllow: true });
@@ -129,7 +129,7 @@ try {
     return { ok: doc.scrollWidth <= window.innerWidth + 1 && wide.length === 0, sw: doc.scrollWidth, w: window.innerWidth, wide };
   });
   const cli = args => {
-    const env = { ...process.env, AGENT_HOST_DATA: store, AGENT_HOST_LOCALE: 'ja' };
+    const env = { ...process.env, AGENT_HOST_DATA: store, PLEIAD_LOCALE: 'ja' };
     delete env.PLEIAD_CONTROL_URL; delete env.PLEIAD_CONTROL_TOKEN;
     const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/pleiad.mjs'), ...args], { env, encoding: 'utf8', timeout: 60_000 });
     return { code: r.status, err: r.stderr };

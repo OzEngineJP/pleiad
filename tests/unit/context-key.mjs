@@ -13,17 +13,17 @@ export default async function (t) {
     definition: {
       command: 'node',
       args: ['${env:MCP_SCRIPT}'],
-      env: { TOKEN: '${env:MCP_TOKEN}', BOOT: '${env:AGENT_HOST_TOKEN}', LITERAL: 'v1' },
+      env: { TOKEN: '${env:MCP_TOKEN}', BOOT: '${env:PLEIAD_TOKEN}', LITERAL: 'v1' },
       env_vars: ['MCP_VAR'],
     },
   };
   const stdioConfig = env => ({ type: 'stdio', command: 'node', args: ['script.js'], cwd: '/work', env, timeout: 1000 });
-  const baseEnv = { MCP_SCRIPT: 'script.js', MCP_TOKEN: 'token-a', MCP_VAR: 'var-a', AGENT_HOST_TOKEN: 'boot-1', OTHER: 'one', PATH: '/bin' };
+  const baseEnv = { MCP_SCRIPT: 'script.js', MCP_TOKEN: 'token-a', MCP_VAR: 'var-a', PLEIAD_TOKEN: 'boot-1', OTHER: 'one', PATH: '/bin' };
   const key = env => connections.keyFor(stdioItem, stdioConfig(env));
   const base = key(baseEnv);
 
   t.ok('同じ参照先の値なら、ほかの環境変数（起動ごとに変わる値・参照していない値）が変わっても同じ鍵',
-    key({ ...baseEnv, AGENT_HOST_TOKEN: 'boot-2', OTHER: 'two', PATH: '/other' }) === base);
+    key({ ...baseEnv, PLEIAD_TOKEN: 'boot-2', OTHER: 'two', PATH: '/other' }) === base);
   t.ok('${env:…} の参照先（秘密）を変えると別の鍵（MCP を起こし直す）', key({ ...baseEnv, MCP_TOKEN: 'token-b' }) !== base);
   t.ok('${env:…} を args に使っている参照先を変えると別の鍵', key({ ...baseEnv, MCP_SCRIPT: 'other.js' }) !== base);
   t.ok('env_vars で継ぐ変数を変えると別の鍵', key({ ...baseEnv, MCP_VAR: 'var-b' }) !== base);

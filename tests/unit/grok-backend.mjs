@@ -1,5 +1,5 @@
 // Grok のバックエンド（core/backends/grok.mjs）へ、ACP の身代わりを差し込んで確かめる:
-// 会話ごとの MCP（ply_agents と headers）・Hooks のプラグイン（_meta.pluginDirs）・互換の Hooks を止める環境変数が、
+// 会話ごとの MCP（pleiad_agents と headers）・Hooks のプラグイン（_meta.pluginDirs）・互換の Hooks を止める環境変数が、
 // session/new と session/load の両方に届き、渡さないターン・別の会話・履歴の読み込みには混ざらない。
 // プラグインの置き場はターンの終わりに消え、持ち主の居ない残りは次の書き込みで消える。
 // turn_completed の usage（ターンのモデル呼び出しの合計）は文脈の量にしない
@@ -110,14 +110,14 @@ export default async function (t) {
     const firstMessages = await backend.getMessages(first.sessionId);
     const created = of('session/new', mark)[0];
     const mcp = created?.params?.mcpServers ?? [];
-    t.ok('session/new に ply_agents を type: http と headers の { name, value } で渡す',
-      mcp.length === 1 && mcp[0].name === 'ply_agents' && mcp[0].type === 'http' && mcp[0].url === agentRuntime.url
+    t.ok('session/new に pleiad_agents を type: http と headers の { name, value } で渡す',
+      mcp.length === 1 && mcp[0].name === 'pleiad_agents' && mcp[0].type === 'http' && mcp[0].url === agentRuntime.url
       && JSON.stringify(mcp[0].headers) === JSON.stringify([{ name: 'Authorization', value: 'Bearer fixture-token' }, { name: 'X-Ply-Session', value: 'fixture' }]), JSON.stringify(mcp));
     const firstDir = created?.params?._meta?.pluginDirs?.[0];
     t.ok('session/new の _meta.pluginDirs の置き場に、渡した hooks.json がある',
       created?.params?._meta?.pluginDirs?.length === 1 && path.dirname(firstDir) === base && JSON.stringify(created.pluginFiles[0]) === JSON.stringify(pluginHooks), JSON.stringify(created?.params?._meta));
     t.ok('渡すターンの CLI は互換の Hooks を止める環境変数で起こす', compatOff(created?.env));
-    t.ok('発言に ply_agents の説明を足す', of('session/prompt', mark)[0]?.params?.prompt?.[0]?.text.includes('fixture instructions'));
+    t.ok('発言に pleiad_agents の説明を足す', of('session/prompt', mark)[0]?.params?.prompt?.[0]?.text.includes('fixture instructions'));
     t.ok('ターンが終わると置き場を消す', !fs.existsSync(firstDir) && ownDirs().length === 0, JSON.stringify(ownDirs()));
     t.ok('最初の書き込みで、持ち主の居ない残りを消し、生きている別のプロセスの置き場は残す',
       !fs.existsSync(path.join(base, `${dead}-fixture`)) && fs.existsSync(path.join(base, `${process.ppid}-fixture`)));
@@ -135,7 +135,7 @@ export default async function (t) {
     await turn({ sessionId: first.sessionId, cwd, agentRuntime, hooksRuntime: { pluginHooks, compatHookEnv } });
     const loaded = of('session/resume', mark)[0];
     const loadDir = loaded?.params?._meta?.pluginDirs?.[0];
-    t.ok('session/resume にも ply_agents（headers 付き）を渡す', loaded?.params?.mcpServers?.[0]?.name === 'ply_agents' && loaded.params.mcpServers[0].headers.length === 2);
+    t.ok('session/resume にも pleiad_agents（headers 付き）を渡す', loaded?.params?.mcpServers?.[0]?.name === 'pleiad_agents' && loaded.params.mcpServers[0].headers.length === 2);
     t.ok('session/resume にも、そのターンの新しい置き場と hooks.json を渡す',
       Boolean(loadDir) && loadDir !== firstDir && JSON.stringify(loaded.pluginFiles[0]) === JSON.stringify(pluginHooks) && compatOff(loaded.env));
     t.ok('次のターンの置き場も終わりに消す', !fs.existsSync(loadDir) && ownDirs().length === 0);
@@ -145,8 +145,8 @@ export default async function (t) {
     const fallbackContext = { url: 'http://127.0.0.1:1/mcp/context', headers: { Authorization: 'Bearer fallback-token' }, prompt: 'fixture context' };
     await turn({ sessionId: first.sessionId, cwd, contextRuntime: fallbackContext });
     const fallback = of('session/load', mark);
-    const fallbackServer = fallback[0]?.params.mcpServers.find(server => server.name === 'ply_context');
-    t.ok('session/resume が未対応なら session/load でも今回の ply_context を渡す',
+    const fallbackServer = fallback[0]?.params.mcpServers.find(server => server.name === 'pleiad_context');
+    t.ok('session/resume が未対応なら session/load でも今回の pleiad_context を渡す',
       of('session/resume', mark).length === 1 && fallback.length === 1 && fallbackServer?.url === fallbackContext.url
       && fallbackServer.headers.some(header => header.name === 'Authorization' && header.value === fallbackContext.headers.Authorization));
     rejectResume = false;
@@ -225,7 +225,7 @@ export default async function (t) {
       deliveryId = result.sessionId;
       const setup = of(phase === 'new' ? 'session/new' : phase === 'load' ? 'session/load' : 'session/resume', mark)[0];
       t.ok(`${phase}: ブラウザー・操作一覧・コンピューター・シェル・委譲のMCPに会話の認証情報を渡す`,
-        JSON.stringify(setup.params.mcpServers.map(s => s.name)) === JSON.stringify(['ply_browser', 'ply_control', 'ply_computer', 'ply_shell', 'ply_agents'])
+        JSON.stringify(setup.params.mcpServers.map(s => s.name)) === JSON.stringify(['pleiad_browser', 'pleiad_control', 'pleiad_computer', 'pleiad_shell', 'pleiad_agents'])
         && setup.params.mcpServers.every(s => s.type === 'http' && s.headers[0].name === 'Authorization'));
       t.ok(`${phase}: 接続用・秘密情報の環境変数とHooksの互換設定を同時に渡す`,
         setup.env.AGENT_BROWSER_CONFIG === 'fixture-browser-config' && setup.env.PLEIAD_CONTROL_URL === 'fixture-control-url'
@@ -288,7 +288,7 @@ export default async function (t) {
       && separate.env.PLEIAD_FIXTURE_SECRET === process.env.PLEIAD_FIXTURE_SECRET
       && separate.env.AGENT_BROWSER_CONFIG === process.env.AGENT_BROWSER_CONFIG);
 
-    // 互換の接続先と ply_context はターンだけに渡し、再開と別会話を分ける。
+    // 互換の接続先と pleiad_context はターンだけに渡し、再開と別会話を分ける。
     const endpoint = { id: 'ep-0123456789ab', kind: 'openai-chat-completions', baseUrl: 'http://127.0.0.1:43123/v1',
       key: 'fixture-endpoint-key', roles: { main: 'fixture-model' } };
     const contextRuntime = { url: 'http://127.0.0.1:43123/mcp/context', headers: { Authorization: 'Bearer fixture-context-token' },
@@ -296,20 +296,20 @@ export default async function (t) {
     mark = calls.length;
     const endpointTurn = await turn({ cwd, endpoint, contextRuntime });
     const endpointNew = of('session/new', mark)[0];
-    t.ok('新規 Grok 会話に OpenAI Chat Completions の接続先と ply_context を渡す',
+    t.ok('新規 Grok 会話に OpenAI Chat Completions の接続先と pleiad_context を渡す',
       endpointNew?.env?.GROK_MODELS_BASE_URL === endpoint.baseUrl && endpointNew?.env?.XAI_API_KEY === endpoint.key
       && endpointNew?.configText?.includes(endpoint.baseUrl) && endpointNew?.configText?.includes('env_key = "XAI_API_KEY"')
       && !endpointNew?.configText?.includes(endpoint.key)
-      && endpointNew?.params?.mcpServers?.some(s => s.name === 'ply_context' && s.url === contextRuntime.url)
-      && endpointNew?.params?.mcpServers?.some(s => s.name === 'ply_context' && s.headers?.[0]?.value === contextRuntime.headers.Authorization)
+      && endpointNew?.params?.mcpServers?.some(s => s.name === 'pleiad_context' && s.url === contextRuntime.url)
+      && endpointNew?.params?.mcpServers?.some(s => s.name === 'pleiad_context' && s.headers?.[0]?.value === contextRuntime.headers.Authorization)
       && of('session/prompt', mark)[0]?.params?.prompt?.[0]?.text?.includes(contextRuntime.prompt));
     mark = calls.length;
     await turn({ cwd, sessionId: endpointTurn.sessionId, endpoint, contextRuntime, mode: 'plan' });
     const endpointResume = of('session/resume', mark)[0];
-    t.ok('再開 Grok 会話にも今回の接続先・ply_context・読み取り専用モードを渡す',
+    t.ok('再開 Grok 会話にも今回の接続先・pleiad_context・読み取り専用モードを渡す',
       endpointResume?.env?.GROK_MODELS_BASE_URL === endpoint.baseUrl && endpointResume?.env?.XAI_API_KEY === endpoint.key
       && endpointResume?.env?.GROK_HOME === endpointNew?.env?.GROK_HOME && endpointResume?.configText?.includes(endpoint.baseUrl)
-      && endpointResume?.params?.mcpServers?.some(s => s.name === 'ply_context')
+      && endpointResume?.params?.mcpServers?.some(s => s.name === 'pleiad_context')
       && of('session/set_mode', mark).some(c => c.params.modeId === 'plan'));
     const restarted = createGrokBackend({ Acp: FakeAcp, command: () => ['grok-fixture'], dataDir });
     mark = calls.length;
@@ -330,9 +330,9 @@ export default async function (t) {
     mark = calls.length;
     await turn({ cwd: other });
     const isolatedEndpoint = of('session/new', mark)[0];
-    t.ok('別会話に接続先・ply_context を持ち越さない',
+    t.ok('別会話に接続先・pleiad_context を持ち越さない',
       isolatedEndpoint?.env?.GROK_MODELS_BASE_URL !== endpoint.baseUrl && isolatedEndpoint?.env?.XAI_API_KEY !== endpoint.key
-      && !isolatedEndpoint?.params?.mcpServers?.some(s => s.name === 'ply_context'));
+      && !isolatedEndpoint?.params?.mcpServers?.some(s => s.name === 'pleiad_context'));
     mark = calls.length;
     const parent = await turn({ cwd, prompt: 'fixture request child' });
     const child = (await backend.listSubagents(parent.sessionId))[0];
@@ -446,9 +446,9 @@ export default async function (t) {
 
     }
     // 8. Grok の追加アカウントは専用 GROK_HOME を使い、既定ログインと会話の再開に混ざらない。
-    const previousHome = process.env.AGENT_HOST_GROK_HOME;
+    const previousHome = process.env.PLEIAD_GROK_HOME;
     const defaultHome = path.join(root, 'default-grok-home');
-    process.env.AGENT_HOST_GROK_HOME = defaultHome;
+    process.env.PLEIAD_GROK_HOME = defaultHome;
     try {
       const accountId = 'acct-0123456789ab';
       const accountDir = path.join(dataDir, 'accounts', 'grok', accountId);
@@ -491,8 +491,8 @@ export default async function (t) {
         of('session/new', mark)[0]?.env?.GROK_HOME === defaultHome && !fs.existsSync(path.join(dataDir, 'grok-mcp-off'))
         && fs.readFileSync(path.join(defaultHome, 'config.toml'), 'utf8') === '[mcp_servers.gone]\ncommand = "gone"\n');
     } finally {
-      if (previousHome === undefined) delete process.env.AGENT_HOST_GROK_HOME;
-      else process.env.AGENT_HOST_GROK_HOME = previousHome;
+      if (previousHome === undefined) delete process.env.PLEIAD_GROK_HOME;
+      else process.env.PLEIAD_GROK_HOME = previousHome;
     }
     // 7. Grok の内部呼出しは使い捨てのホームで分離する（分離の中身は backend-internal-isolation。通常会話の MCP/Hooks は上の試験のまま）
     {

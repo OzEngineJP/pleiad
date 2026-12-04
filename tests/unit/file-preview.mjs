@@ -40,8 +40,8 @@ export default async function(t) {
   await fs.writeFile(path.join(one,'large.css'),' '.repeat(600*1024));
   await fs.writeFile(path.join(scratch,'secret.txt'),'private');
   await fs.writeFile(path.join(data,'sessions.json'),JSON.stringify({fixture:{cwd:two,backend:'fake',history:[{field:'cwd',at:'2026-09-15T12:00:00Z',from:one,to:two}]}}));
-  const server=await startServer({dataDir:data,env:{AGENT_HOST_BACKENDS:'fake'}});
-  const origin=`http://127.0.0.1:${server.port}`,auth={headers:{cookie:`agent_host_token=${server.token}`}};
+  const server=await startServer({dataDir:data,env:{PLEIAD_BACKENDS:'fake'}});
+  const origin=`http://127.0.0.1:${server.port}`,auth={headers:{cookie:`pleiad_token=${server.token}`}};
   const url=(file,extra={})=>`${origin}/file-preview?${new URLSearchParams({path:file,sessionId:'fixture',...extra})}`;
   try {
     assert.equal((await fetch(url('日本語 file.md'))).status,401);

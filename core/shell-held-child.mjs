@@ -1,5 +1,5 @@
-// 入力欄の `!`（シェルの行）と ply_shell のジョブを、保持役（core/holder/）の子として走らせる包み（無停止の更新 段階 3）。
-// サーバーの core/shell-held.mjs・core/ply-shell-held.mjs が保持役に起こさせる。シェルは core/host-shell.mjs の runHostShell でこのプロセスの子として走らせ
+// 入力欄の `!`（シェルの行）と pleiad_shell のジョブを、保持役（core/holder/）の子として走らせる包み（無停止の更新 段階 3）。
+// サーバーの core/shell-held.mjs・core/pleiad-shell-held.mjs が保持役に起こさせる。シェルは core/host-shell.mjs の runHostShell でこのプロセスの子として走らせ
 // （今の流れと同じシェル・引数・上限の時間・出力の上限・木ごとの停止）、stdout と stderr を 1 行 1 JSON の記録にして出す。保持役の記録は行ごとで
 // stderr を持たないので、両方をここで行にする。
 //   サーバー -> stdin   { t: 'run', command, cwd, timeoutMs }（最初の 1 行）・{ t: 'stop' }（止める）

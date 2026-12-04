@@ -104,7 +104,7 @@ const api = await startFakeOpenRouter({
   sttDelay: () => 220, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150,
 });
 const server = await startServer({
-  env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_VOICE_API: api.url, AGENT_HOST_FAKE_VOICE_REPLY: replyFile, AGENT_HOST_LOCALE: 'ja', AGENT_HOST_FAKE_STEER_CONFIRM_MS: '1500' },
+  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
   dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
 });
 const URL_ = `http://127.0.0.1:${server.port}/?token=${server.token}`;
@@ -145,7 +145,7 @@ async function newPage({ width = 1280, height = 820, scheme = 'light', reduced =
   lastPage = page;
   page.on('pageerror', (e) => { throw e; });
   if (process.env.VOICE_DEBUG_DOM) page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.error('console:', m.text()); });
-  await page.addInitScript(() => { try { localStorage.setItem('ply-voice-debug', '1'); } catch {} });
+  await page.addInitScript(() => { try { localStorage.setItem('pleiad-voice-debug', '1'); } catch {} });
   await page.goto(URL_);
   await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 5000 }).catch(() => {});
   await page.waitForFunction(() => document.getElementById('send') && document.querySelector('.vc-call'));

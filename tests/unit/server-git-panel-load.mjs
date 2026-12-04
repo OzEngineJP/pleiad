@@ -1,6 +1,6 @@
 // git パネルの読み込みをサーバー越しに（fake + 一時リポジトリ）。
 // 履歴のページ（gitHistory）・作業場所は一覧だけ先に（gitWorktrees only: list）・
-// パネルを開いたときの worktree の片付けは、開いたリポジトリだけを、間隔を空けて 1 回（AGENT_HOST_WORKTREE_PANEL_SWEEP_MS）。
+// パネルを開いたときの worktree の片付けは、開いたリポジトリだけを、間隔を空けて 1 回（PLEIAD_WORKTREE_PANEL_SWEEP_MS）。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -26,10 +26,10 @@ export default async function (t) {
   const commit = async (n) => { await fs.writeFile(`${repo}/f${n}.txt`, `${n}\n`); sh(repo, 'add', '.'); sh(repo, 'commit', '-q', '-m', `c${n}`); };
   await commit(0);
 
-  // AGENT_HOST_WORKTREE_LOG: 片付けの始まり・終わり・飛ばした理由の行を出させる（試験はその行を待つ）
-  const serverEnv = { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_WORKTREES: 'on', AGENT_HOST_WORKTREE_GRACE_MS: '0', AGENT_HOST_WORKTREE_LOG: '1' };
+  // PLEIAD_WORKTREE_LOG: 片付けの始まり・終わり・飛ばした理由の行を出させる（試験はその行を待つ）
+  const serverEnv = { PLEIAD_BACKENDS: 'fake', PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0', PLEIAD_WORKTREE_LOG: '1' };
   let server = await startServer({
-    env: { ...serverEnv, AGENT_HOST_WORKTREE_PANEL_SWEEP_MS: String(SWEEP_MS) },
+    env: { ...serverEnv, PLEIAD_WORKTREE_PANEL_SWEEP_MS: String(SWEEP_MS) },
     dataDir: `${scratch}/data`, timeoutMs: 30_000,
   });
   let c = await open({ port: server.port, token: server.token });
@@ -61,7 +61,7 @@ export default async function (t) {
     t.ok('gitWorktrees（そのまま）: 中身まで読む（partial なし）', full.partial === undefined && frow.dirty === 1 && frow.ahead === 1 && frow.at > 0, JSON.stringify(frow));
 
     // ---- パネルを開いたときの片付け: 間隔を空ける（間隔の中は 1 回まで）
-    // 片付けの始まり・終わり・飛ばした理由は、サーバーの worktree のログ（AGENT_HOST_WORKTREE_LOG）の行で待つ。時計で推し量らない
+    // 片付けの始まり・終わり・飛ばした理由は、サーバーの worktree のログ（PLEIAD_WORKTREE_LOG）の行で待つ。時計で推し量らない
     // （重い PC では worktree を作るだけで 10 秒かかり、「前の片付けから何秒」の窓に入れなかった）
     const spare = async () => { const r = await c.cmd('worktreeSplit', { sessionId: sid, cwd: repo }); return r.worktree; };
     const SWEEP_LINE = /worktree: sweep (start|done|skip interval|skip busy) (repo=|all)/;
@@ -97,7 +97,7 @@ export default async function (t) {
     // ---- 間隔が過ぎた後: 間隔を 1ms にしたサーバーで（同じデータ置き場）。1 回目の片付けの後、worktree を作る間に間隔は必ず過ぎている
     c.close();
     await server.stop();
-    server = await startServer({ env: { ...serverEnv, AGENT_HOST_WORKTREE_PANEL_SWEEP_MS: '1' }, dataDir: `${scratch}/data`, timeoutMs: 30_000 });
+    server = await startServer({ env: { ...serverEnv, PLEIAD_WORKTREE_PANEL_SWEEP_MS: '1' }, dataDir: `${scratch}/data`, timeoutMs: 30_000 });
     c = await open({ port: server.port, token: server.token });
     const opened = await openPanel();
     if (/ sweep start /.test(opened.line)) await finished(opened);

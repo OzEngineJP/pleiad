@@ -1,7 +1,7 @@
 // ACP（JSON-RPC の stdio）の CLI を保持役（core/holder/）の子に載せる。
 // Devin・Grok は 1 ターン 1 プロセスで、stdin に 1 行 1 JSON を書き、stdout の 1 行 1 JSON を読む。保持役の子にすれば、
 // サーバーが入れ替わっても CLI は走り続け、新しいサーバーが同じ子の記録を印から読み直して続きを受ける（devin.mjs・grok.mjs の adoptTurn）。
-//   載せるか（heldAcpPlan）: 切り替え（AGENT_HOST_DEVIN_HOLDER・AGENT_HOST_GROK_HOLDER。既定は実行場所の置き場 AGENT_HOST_RUNTIME_ROOT があるとき on）・
+//   載せるか（heldAcpPlan）: 切り替え（PLEIAD_DEVIN_HOLDER・PLEIAD_GROK_HOLDER。既定は実行場所の置き場 PLEIAD_RUNTIME_ROOT があるとき on）・
 //     shell 無しで起こせる実行ファイル（.cmd は中のスクリプトに解く）・保持役につなげる。どれかが外れたら今の流れ（サーバーが CLI を直に起こす）
 //   policy 'jsonrpc': 保持役は、子が出した答えていない依頼（session/request_permission など）を控え、付け直した親へ渡し直す。
 //     再生（印から ack まで）の依頼は履歴なので出し直さない（答え済みは控えに無い）。控えに残っているものだけを、渡し直しの 1 回で聞き直す
@@ -24,15 +24,15 @@ import { ADOPT_TURN_MARK, holderSource } from '../adopt.mjs';
 export const ACP_CHILD_PREFIX = 'acp-';
 
 /**
- * 保持役に載せる切り替え（AGENT_HOST_DEVIN_HOLDER・AGENT_HOST_GROK_HOLDER）。`on` は載せる・`off` は載せない（今の流れ）。
- * **無ければ、実行場所の置き場（AGENT_HOST_RUNTIME_ROOT。パッケージ版の main が渡す）があるときだけ載せる**。
+ * 保持役に載せる切り替え（PLEIAD_DEVIN_HOLDER・PLEIAD_GROK_HOLDER）。`on` は載せる・`off` は載せない（今の流れ）。
+ * **無ければ、実行場所の置き場（PLEIAD_RUNTIME_ROOT。パッケージ版の main が渡す）があるときだけ載せる**。
  * 置き場の無い起動（`npm start`・テスト）は何も変わらない。起動用の変数（core/boot-env.mjs）
  */
 export function acpHeldEnabled(envName, env = process.env, boot = bootEnv) {
   const value = String(boot(envName) ?? env[envName] ?? '').trim().toLowerCase();
   if (value === 'on') return true;
   if (value === 'off') return false;
-  return Boolean(boot('AGENT_HOST_RUNTIME_ROOT') ?? env.AGENT_HOST_RUNTIME_ROOT);
+  return Boolean(boot('PLEIAD_RUNTIME_ROOT') ?? env.PLEIAD_RUNTIME_ROOT);
 }
 
 /**
@@ -41,10 +41,10 @@ export function acpHeldEnabled(envName, env = process.env, boot = bootEnv) {
  */
 export async function heldAcpPlan({ dataDir, argv, envName, log = console.error } = {}) {
   if (!acpHeldEnabled(envName)) return null;
-  const root = bootEnv('AGENT_HOST_RUNTIME_ROOT');
+  const root = bootEnv('PLEIAD_RUNTIME_ROOT');
   if (!dataDir || !root || !argv?.length || !directCommand(argv)) return null;
   try {
-    return { client: await holderLink({ dataDir, root, key: bootEnv('AGENT_HOST_RUNTIME_KEY') ?? '' }) };
+    return { client: await holderLink({ dataDir, root, key: bootEnv('PLEIAD_RUNTIME_KEY') ?? '' }) };
   } catch (error) {
     // i18n-ignore: サーバーのログ（log は console.error）
     log('  保持役につなげないので、ACP の CLI を今の形で起こす:', String(error?.code ?? error?.message ?? error));

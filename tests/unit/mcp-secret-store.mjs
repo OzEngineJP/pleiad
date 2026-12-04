@@ -6,7 +6,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { createSecretStore, parentPortCipher, plainCipher, withFileLock } from '../../core/secret-store.mjs';
-import { createPlyMcp, splitRegistration, MASK } from '../../core/ply-mcp.mjs';
+import { createPlyMcp, splitRegistration, MASK } from '../../core/pleiad-mcp.mjs';
 
 const require = createRequire(import.meta.url);
 const { createSecretHandler, openableAuthUrl } = require('../../desktop/secret-bridge.cjs');

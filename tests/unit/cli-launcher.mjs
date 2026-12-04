@@ -77,14 +77,14 @@ export default async function (t) {
       await fs.mkdir(path.join(app, 'core'), { recursive: true });
       await fs.writeFile(path.join(app, 'runtime-node.txt'), 'fixture-node\n');
       await fs.writeFile(path.join(app, 'core', 'process.mjs'), "import { spawn } from 'node:child_process'; export const spawnChild = (command, args, options) => spawn(command, args, options);\n");
-      await fs.writeFile(path.join(app, 'core', 'runtime-use.mjs'), "import fs from 'node:fs'; export function markRuntimeInUse(value) { fs.writeFileSync(process.env.PLY_CLI_LOCK_CAPTURE, JSON.stringify(value)); return () => {}; }\n");
-      await fs.writeFile(path.join(app, 'bin', 'pleiad.mjs'), `import fs from 'node:fs'; fs.writeFileSync(process.env.PLY_CLI_CAPTURE, JSON.stringify(process.argv.slice(2))); process.exitCode = Number(process.env.PLY_CLI_EXIT);\n`);
+      await fs.writeFile(path.join(app, 'core', 'runtime-use.mjs'), "import fs from 'node:fs'; export function markRuntimeInUse(value) { fs.writeFileSync(process.env.PLEIAD_TEST_CLI_LOCK_CAPTURE, JSON.stringify(value)); return () => {}; }\n");
+      await fs.writeFile(path.join(app, 'bin', 'pleiad.mjs'), `import fs from 'node:fs'; fs.writeFileSync(process.env.PLEIAD_TEST_CLI_CAPTURE, JSON.stringify(process.argv.slice(2))); process.exitCode = Number(process.env.PLEIAD_TEST_CLI_EXIT);\n`);
       const config = mcpSetup({ stable: stableCli({ PLEIAD_CLI_EXEC: fixedNode, PLEIAD_CLI_SCRIPT: fixedScript }), home });
       const child = JSON.parse(config.json).mcpServers.pleiad;
       await runtime.activateCli({ root: fixedRoot, key });
       const processResult = await new Promise((resolve, reject) => {
         const spawned = spawn(child.command, child.args, { shell: false, stdio: 'ignore', windowsHide: true,
-          env: { ...process.env, PLY_CLI_CAPTURE: resultFile, PLY_CLI_LOCK_CAPTURE: lockFile, PLY_CLI_EXIT: String(code) } });
+          env: { ...process.env, PLEIAD_TEST_CLI_CAPTURE: resultFile, PLEIAD_TEST_CLI_LOCK_CAPTURE: lockFile, PLEIAD_TEST_CLI_EXIT: String(code) } });
         spawned.once('error', reject);
         spawned.once('exit', (status, signal) => resolve({ status, signal }));
       });
@@ -106,9 +106,9 @@ export default async function (t) {
     const fakeScript = path.join(fakeInstall, 'resources', 'app', 'bin', 'pleiad.mjs');
     const capture = path.join(fakeInstall, 'argv.json');
     await fs.mkdir(path.dirname(fakeScript), { recursive: true });
-    await fs.writeFile(fakeScript, "import fs from 'node:fs'; fs.writeFileSync(process.env.PLY_STORE_CAPTURE, JSON.stringify(process.argv));\n");
+    await fs.writeFile(fakeScript, "import fs from 'node:fs'; fs.writeFileSync(process.env.PLEIAD_TEST_STORE_CAPTURE, JSON.stringify(process.argv));\n");
     const entry = `Object.defineProperty(process,'execPath',{value:${JSON.stringify(path.join(fakeInstall, 'Ply.exe'))}});` + STORE_CLI_ENTRY;
-    const run = spawnSync(process.execPath, ['-e', entry, 'mcp'], { encoding: 'utf8', env: { ...process.env, PLY_STORE_CAPTURE: capture } });
+    const run = spawnSync(process.execPath, ['-e', entry, 'mcp'], { encoding: 'utf8', env: { ...process.env, PLEIAD_TEST_STORE_CAPTURE: capture } });
     const argv = run.status === 0 ? JSON.parse(await fs.readFile(capture, 'utf8')) : [];
     t.ok('Store 版の -e 入口は起動した版のスクリプトを読み、mcp 引数を渡す', run.status === 0 && argv[1] === fakeScript && argv[2] === 'mcp', run.stderr);
   } finally { await fs.rm(fakeInstall, { recursive: true, force: true }); }
@@ -131,7 +131,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-cli-')));
   const dataDir = path.join(scratch, 'data');
   // 外から継いだ会話の接続（PLEIAD_CONTROL_*）は空にして、このサーバーの control.json でつなぐ
-  const running = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', PLEIAD_CONTROL_URL: '', PLEIAD_CONTROL_TOKEN: '' }, dataDir, timeoutMs: 60_000 });
+  const running = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CONTROL_URL: '', PLEIAD_CONTROL_TOKEN: '' }, dataDir, timeoutMs: 60_000 });
   const c = await open({ ...running, autoAllow: true });
   try {
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });

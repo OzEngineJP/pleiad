@@ -101,7 +101,7 @@ async function japaneseCases(t) {
   assert.equal(freshCalls, 1); assert.equal(reopened.get('claude').stale, false);
   t.ok('終了時の値を usage-quota.json に残し、次の起動は stale 付きで先に返し、取り直したら新しい値に替わる', true);
 
-  // ply_usage: 画面と同じ quotaStore を通すので、何度呼んでも各サービスへの問い合わせは増えない
+  // pleiad_usage: 画面と同じ quotaStore を通すので、何度呼んでも各サービスへの問い合わせは増えない
   const fetched = {};
   const shared = createQuotaStore({ now: () => now });
   const agents = [
@@ -120,18 +120,18 @@ async function japaneseCases(t) {
   assert.equal(claude.accounts[0].windows[0].usedPercent, 40);
   assert.equal(claude.accounts[1].label, 't***@example.com');
   assert.ok(!JSON.stringify(all).includes('accountId') && !JSON.stringify(all).includes('tekalu@'));
-  // account は ply_delegate・ply_task_send の account に書ける名前（ログイン中は login、登録したものは内部の id）
+  // account は pleiad_delegate・pleiad_task_send の account に書ける名前（ログイン中は login、登録したものは内部の id）
   assert.deepEqual(claude.accounts.map(a => a.account), ['login', 'acct-0123456789ab']);
   assert.ok(claude.accounts.every(a => a.runnable === undefined));
   assert.equal(typeof claude.checkedAt, 'string');
   const codex = all.backends[1];
   assert.equal(codex.checkedAt, null); assert.ok(codex.message && !JSON.stringify(codex).includes('secret'));
-  t.ok('ply_usage は使用枠を持つ全バックエンドを返し、失敗は message に入れて他を返す', true);
+  t.ok('pleiad_usage は使用枠を持つ全バックエンドを返し、失敗は message に入れて他を返す', true);
   // 登録の一覧を渡すと、トークンの無いアカウントに runnable: false を付ける。一覧のトークン以外の欄も返さない
   const withTokens = await agentUsage({ ...deps, backend: 'claude', accounts: async () => [{ id: 'acct-0123456789ab', name: 'tekalu@example.com', ready: false, token: 'sk-ant-secret' }] });
   assert.deepEqual(withTokens.backends[0].accounts.map(a => [a.account, a.runnable]), [['login', undefined], ['acct-0123456789ab', false]]);
   assert.ok(!/sk-ant|tekalu@|hasToken/.test(JSON.stringify(withTokens)));
-  t.ok('ply_usage の Claude の各アカウントに account の名前を付け、資格情報とメールアドレスは出さない', true);
+  t.ok('pleiad_usage の Claude の各アカウントに account の名前を付け、資格情報とメールアドレスは出さない', true);
   const one = await agentUsage({ ...deps, backend: 'claude' });
   assert.deepEqual(one.backends.map(b => b.backend), ['claude']);
   assert.equal(one.backends[0].checkedAt, claude.checkedAt);
@@ -143,7 +143,7 @@ async function japaneseCases(t) {
   assert.deepEqual(compactQuota(null), { plan: null, windows: [], checkedAt: null, message: null });
   assert.equal(compactQuota({ windows: [usageWindow('5時間', 90, 1000, 300)] }, 2000).windows[0].usedPercent, null);
   assert.equal(compactQuota({ windows: [usageWindow('5時間', 90, 3000, 300)] }, 2000).windows[0].usedPercent, 90);
-  t.ok('ply_usage は backend 指定・不明名を扱い、画面と同じキャッシュを共有する', true);
+  t.ok('pleiad_usage は backend 指定・不明名を扱い、画面と同じキャッシュを共有する', true);
 
   const nextQuota = Promise.withResolvers();
   now += 61_000;
@@ -165,7 +165,7 @@ async function japaneseCases(t) {
     await background.read(agents[0]);
   }
   assert.notEqual((await agentUsage(background)).backends[0].checkedAt, claude.checkedAt);
-  t.ok('ply_usage は期限を過ぎたキャッシュも先に返し、裏で一度だけ取り直す', true);
+  t.ok('pleiad_usage は期限を過ぎたキャッシュも先に返し、裏で一度だけ取り直す', true);
 
   // 短い間隔の上限で止まっている枠（Issue #111）。日次・週次の率とは別に held で返し、画面は 0% の枠の上に一行出す
   const heldUntil = new Date(Date.now() + 3 * 60_000).toISOString();
@@ -190,7 +190,7 @@ async function japaneseCases(t) {
   assert.ok(lines[2].startsWith('すべてのモデル: 5時間の枠の上限で止まっています。') && lines[2].includes('解除の見込み'), lines[2]);
   assert.ok(heldTexts([{ model: null, reason: 'retry_waiting', until: null }], zero)[0].includes('解除の時刻は分かりません'));
   assert.deepEqual(heldTexts([{ model: 'opus', until: new Date(Date.now() - 1000).toISOString() }], zero), [], '見込みを過ぎた枠は出さない');
-  t.ok('ply_usage・使用量の画面は、日次・週次が 0% でも上限で止まっている枠と解除の見込みを出し、5 時間・週の枠の上限はその枠の名前で出す', true);
+  t.ok('pleiad_usage・使用量の画面は、日次・週次が 0% でも上限で止まっている枠と解除の見込みを出し、5 時間・週の枠の上限はその枠の名前で出す', true);
 
 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-usage-'));
@@ -216,7 +216,7 @@ async function japaneseCases(t) {
     assert.equal(amended.internalTask.kind, 'pulse');
     assert.equal((await restored.snapshot()).records.find((r) => r.id === 'b').costUsd, .5, 'ほかの行は変えない');
     assert.equal(await restored.amend('missing', { id: 'missing', backend: 'codex' }), false, '無い行は作らない');
-    server = await startServer({ dataDir: path.join(dir, 'server'), env: { AGENT_HOST_BACKENDS: 'codex', AGENT_HOST_CODEX_BIN: `node "${path.resolve('tests/lib/fake-codex.mjs')}"` } });
+    server = await startServer({ dataDir: path.join(dir, 'server'), env: { PLEIAD_BACKENDS: 'codex', PLEIAD_CODEX_BIN: `node "${path.resolve('tests/lib/fake-codex.mjs')}"` } });
     client = await open({ port: server.port, token: server.token, autoAllow: true });
     await assert.rejects(client.cmd('providerUsage', { backend: 'invalid' }));
     await client.runTurn({ backend: 'codex', prompt: 'hello', cwd: dir }, { ms: 15000 });

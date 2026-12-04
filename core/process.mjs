@@ -12,13 +12,13 @@
 // run()・runBackground()（と、止めるための taskkill）は、子を起こす呼び出し（Windows では CreateProcess を同期に待つ。
 // ウイルス対策のスキャンで 0.3〜2 秒）をメインスレッドの外の起動専用の子プロセスで行う（core/spawn-pool.mjs・core/spawn-helper.mjs）。
 // 時間切れ・signal・出力の上限・止める操作・結果の組み立ては、今までどおりここ（メインスレッド）で行う。使えない呼び出し
-// （'inherit' の stdio など）と AGENT_HOST_SPAWN_WORKERS=0 は、今までどおりここで spawn する。起動専用プロセスは Windows だけが既定で使う
-// （Linux・macOS は AGENT_HOST_SPAWN_WORKERS が無ければ今までどおりここで spawn する。core/spawn-pool.mjs の defaultSpawnWorkers）。
+// （'inherit' の stdio など）と PLEIAD_SPAWN_WORKERS=0 は、今までどおりここで spawn する。起動専用プロセスは Windows だけが既定で使う
+// （Linux・macOS は PLEIAD_SPAWN_WORKERS が無ければ今までどおりここで spawn する。core/spawn-pool.mjs の defaultSpawnWorkers）。
 // detach()・spawnChild()・runSync() は、今までどおりこのプロセスの主スレッドで起こす（親の pid・同期の kill・'inherit' の stdio・同期の待ちを前提にする）。
 // スレッドではなくプロセスに出すので、ここで直に起こす子（Claude Agent SDK の claude CLI・spawnChild）が、起動専用プロセスの子のパイプを
 // 受け継ぐことはない（Windows のハンドルの表はプロセスごと。同じプロセスのスレッド同士だと、CreateProcess が重なった時に受け継ぐ）。鍵も、主スレッドを止める待ちも要らない。
 //
-// 保持役の置き場: AGENT_HOST_RUNTIME_ROOT（パッケージ版の main が渡す）が無ければ、データ置き場ごとの一時フォルダー
+// 保持役の置き場: PLEIAD_RUNTIME_ROOT（パッケージ版の main が渡す）が無ければ、データ置き場ごとの一時フォルダー
 // （os.tmpdir()/pleiad-holder/<データ置き場のハッシュ>）を使う。同じデータ置き場のサーバーを起こし直しても同じ保持役につながる。
 // Electron の utilityProcess もデータ置き場ごとの一時フォルダーで同じ保持役を使う。
 import { spawn, spawnSync } from 'node:child_process';
@@ -57,9 +57,9 @@ export function defaultHolderRoot(dataDir, { tmpdir = os.tmpdir() } = {}) {
 
 /**
  * この起動で保持役を使える置き場。無ければ null。
- * root（AGENT_HOST_RUNTIME_ROOT）が無いときは、データ置き場ごとの一時の置き場を使う。
+ * root（PLEIAD_RUNTIME_ROOT）が無いときは、データ置き場ごとの一時の置き場を使う。
  */
-export function holderRootFor({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT') } = {}) {
+export function holderRootFor({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT') } = {}) {
   if (!dataDir) return null;
   if (root) return root;
   return defaultHolderRoot(dataDir);
@@ -270,7 +270,7 @@ export const BACKGROUND_KILL_DEADLINE_MS = 3_000;
  *   - 止めた（上限・stop）後 BACKGROUND_KILL_DEADLINE_MS で、終われない子（遅いファイルシステムの I/O 待ち）を待たずに戻る。結果に stuck: true、onLeftover に { pid, ended }
  *   - 出力のパイプを握ったまま残るプロセスは、終わった 2 秒後に待たずに締める（leftover: true。終了コードは残す）
  *   - 止めるのは木ごと（Windows は taskkill /t /f を非同期で）
- * エージェント・人が頼んだコマンド（ply_shell・`!` の runHostShell）はこれを使わず、run() のまま。
+ * エージェント・人が頼んだコマンド（pleiad_shell・`!` の runHostShell）はこれを使わず、run() のまま。
  */
 export function runBackground(command, args = [], options = {}) {
   return run(command, args, {
@@ -345,7 +345,7 @@ export async function start({
   const { holderSource } = await import('./adopt.mjs');
   const client = await holderLink({
     dataDir, root: holderRoot, key, appVersion, log,
-    ...(idleMs !== undefined ? { idleMs } : bootEnv('AGENT_HOST_HOLDER_IDLE_MS') ? { idleMs: Number(bootEnv('AGENT_HOST_HOLDER_IDLE_MS')) } : {}),
+    ...(idleMs !== undefined ? { idleMs } : bootEnv('PLEIAD_HOLDER_BOOT_IDLE_MS') ? { idleMs: Number(bootEnv('PLEIAD_HOLDER_BOOT_IDLE_MS')) } : {}),
   });
   // 出来事の購読は spawn より前に始める（spawn の直後の行を取りこぼさない。core/adopt.mjs の holderSource）
   const source = holderSource(client, { id, acked: 0, seq: 0, marks }, { spawned: true });

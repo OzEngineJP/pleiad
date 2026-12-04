@@ -82,6 +82,7 @@ function plain(v, norm, depth = 0) {
   return Object.fromEntries(Object.keys(v).sort().map(k => [k, plain(v[k], norm, depth + 1)]));
 }
 function envRecord(env, norm) {
+  // 子へ渡った env を、名前のまま記録する（新しい名前 PLEIAD_* を旧い名前へ畳まない。fixture も新しい名前で採る）
   const out = {};
   for (const k of Object.keys(env).sort()) {
     if (k.startsWith('=') || k === 'LAUNCH_RECORD_OUT') continue;
@@ -136,7 +137,7 @@ export async function recordAll({ root, accountFor = (accounts, id, ctx) => acco
       const pick = name => Object.entries(savedEnv).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
       const base = {};
       for (const k of ['PATH', 'SystemRoot', 'windir', 'ComSpec', 'PATHEXT', 'SystemDrive']) { const v = pick(k); if (v !== undefined) base[k] = v; }
-      Object.assign(process.env, base, { TEMP: tmp, TMP: tmp, AGENT_HOST_DATA: data, AGENT_HOST_CLAUDE_BIN: installed.bin, AGENT_HOST_CLAUDE_HOLDER: 'off' });
+      Object.assign(process.env, base, { TEMP: tmp, TMP: tmp, AGENT_HOST_DATA: data, PLEIAD_CLAUDE_BIN: installed.bin, PLEIAD_CLAUDE_HOLDER: 'off' });
       for (const [k, v] of Object.entries(PARENTS[p])) if (v !== undefined) process.env[k] = v;
       const ctx = { data, platform: recordPlatform() };
       const account = a === 'registered' ? await accountFor(accounts, ACCOUNT_ID, ctx) : await accountFor(accounts, '', ctx);

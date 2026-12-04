@@ -1,6 +1,6 @@
 // Plus が先に新しい種類のブロックを持ったページを、実ホスト＋ビルドした画面＋偽の Plus で確かめる（段 4）。
 // この版が知らないブロックは編集できない場所取りで出て（取っ手も出ない）、隣の段落を書き換えても Plus 側に同じ形のまま残る。
-// PLY_PLUS_NEWER_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+// PLEIAD_TEST_PLUS_NEWER_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -13,7 +13,7 @@ import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
-const shots = process.env.PLY_PLUS_NEWER_SHOTS;
+const shots = process.env.PLEIAD_TEST_PLUS_NEWER_SHOTS;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-workspace-plus-newer-'));
 const element = (name, attrs, children = []) => {
   const node = new Y.XmlElement(name);
@@ -29,7 +29,7 @@ async function start(name) {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
-  const server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus') });
   const ids = { intro: id(), chart: id(), outro: id() };
   const memo = plus.withStore(store => store.createPage({ title: '新しい種類のブロック' }).id);

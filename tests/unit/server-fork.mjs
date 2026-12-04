@@ -18,8 +18,8 @@ export default async function(t) {
   const worker = await promisify(execFile)(process.execPath, [path.join(ROOT, "tests/lib/fork-storage-worker.mjs")]);
   t.ok("storage contract", worker.stdout.includes("passed"));
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-fork-"));
-  const config = { dataDir: scratch, env: { AGENT_HOST_BACKENDS: "codex",
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"` } };
+  const config = { dataDir: scratch, env: { PLEIAD_BACKENDS: "codex",
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"` } };
   let server = await startServer(config);
   const connect = () => open({ port: server.port, token: server.token, autoAllow: true });
   let c = await connect();

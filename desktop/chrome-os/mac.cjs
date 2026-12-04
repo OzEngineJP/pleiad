@@ -191,7 +191,7 @@ function createMacChromeOs({
       if (typeof userDataDir !== 'string' || !path.isAbsolute(userDataDir) || userDataDir.split(/[\\/]/).includes('..')) return null;
       return userDataDir;
     }
-    if (env.AGENT_HOST_CHROME_USER_DATA) return env.AGENT_HOST_CHROME_USER_DATA;
+    if (env.PLEIAD_CHROME_USER_DATA) return env.PLEIAD_CHROME_USER_DATA;
     const home = env.HOME || os.homedir();
     return path.join(home, 'Library', 'Application Support', 'Google', 'Chrome');
   }
@@ -277,7 +277,7 @@ function createMacChromeOs({
     const nonce = crypto.randomBytes(8).toString('hex');
     const marker = `PLY-ENABLE-${nonce}`;
     const url = `data:text/html,<title>${marker}</title>`;
-    const customDir = userDataDir ?? (env.AGENT_HOST_CHROME_USER_DATA || null);
+    const customDir = userDataDir ?? (env.PLEIAD_CHROME_USER_DATA || null);
 
     // A previous launch can appear after its discovery timeout, even after a restart.
     const cleaned = await cleanupSetupWindows();

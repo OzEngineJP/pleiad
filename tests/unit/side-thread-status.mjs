@@ -66,7 +66,7 @@ function installDom(prefs = {}) {
   document.activeElement = null;
   document.createTextNode = (text) => { const node = new N('span'); node.textContent = text; return node; };
   document.addEventListener = () => {};
-  const storage = new Map([['agent-host-side', JSON.stringify(prefs)]]);
+  const storage = new Map([['pleiad-side', JSON.stringify(prefs)]]);
   globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k) };
   return {
     els,
@@ -215,7 +215,7 @@ export default async function (t) {
       t.ok('状態の会話を 9 件すべて出し、「ほか n 件」の行は無い', rows.every(r => !!rowOf(a, r.id)) && !find(root, n => String(n.dataset.key ?? '').startsWith('m:')) && !root.textContent.includes('ほか'));
       find(sectionOf(root, 'A'), n => n.dataset.key === 'g:A').treeExpand(false);
       if ('chMore' in prefs) {
-        const saved = JSON.parse(localStorage.getItem('agent-host-side'));
+        const saved = JSON.parse(localStorage.getItem('pleiad-side'));
         t.ok('前の版の chMore・statusMore・"home" の畳みは読まず、次の保存で消える',
           !('chMore' in saved) && !('statusMore' in saved) && !saved.chCollapsed.includes('home') && saved.chCollapsed.includes('c1') && saved.collapsed.includes('A'), JSON.stringify(saved));
       }

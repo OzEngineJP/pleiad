@@ -39,7 +39,7 @@ const wait = async (fn, label, ms = 30_000) => {
 const shot = (name) => { if (shots) { try { ab('screenshot', path.join(shots, `${name}.png`)); } catch (e) { console.log('shot failed', name, e.message.slice(0, 80)); } } };
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -61,7 +61,7 @@ try {
     const res = await client.waitFor(e => e.sessionId === parent && e.type === 'tool.result', { from: mark, ms: 30_000 });
     return JSON.parse(res.text);
   };
-  const delegate = async (title, task) => (await callParent('ply_delegate', { backend: 'fake', kind: 'mechanical', title, task }));
+  const delegate = async (title, task) => (await callParent('pleiad_delegate', { backend: 'fake', kind: 'mechanical', title, task }));
   const tasks = async () => await client.cmd('agentTasks');
   const taskOf = async (taskId) => (await tasks()).find(r => r.taskId === taskId);
 
@@ -74,7 +74,7 @@ try {
   const askPerm = await client.waitFor(e => e.type === 'permission' && e.sessionId === askChildId, { from: 0, ms: 30_000 });
   console.log('ask permission', askPerm.id, askPerm.toolName ?? askPerm.tool);
   const grandArgs = { backend: 'fake', kind: 'mechanical', title: '孫', task: 'slow' };
-  const grT = await delegate('孫を待つ子', ply('ply_delegate', grandArgs));
+  const grT = await delegate('孫を待つ子', ply('pleiad_delegate', grandArgs));
   await wait(async () => { const all = await tasks(); return all.some(r => r.parentSessionId === (all.find(x => x.taskId === grT.taskId)?.sessionId ?? '-') && ['running', 'queued'].includes(r.status)); }, 'grandchild running');
   await sleep(1500);
   console.log('grand parent task', JSON.stringify((await taskOf(grT.taskId)) && { status: (await taskOf(grT.taskId)).status }));
@@ -88,7 +88,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').length >= 4), 'delegate cards');
+  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 4), 'delegate cards');
   evaluate(() => {
     const log = window.__cmds = [];
     const send = WebSocket.prototype.send;
@@ -114,7 +114,7 @@ try {
     const isOpen = () => evaluate(id => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId && !!document.querySelector(`#workList [data-key="t:${id}"][aria-current="true"]`), taskId);
     for (let tries = 0; ; tries++) {
       await sleep(700);
-      if (!dialogOpen()) clickOn(`.tc[data-tool$="ply_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
+      if (!dialogOpen()) clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
       else clickOn(`#workList [data-key="t:${taskId}"]`, `row ${label}`);
       const until = Date.now() + 4000;
       while (Date.now() < until && !isOpen()) await sleep(150);

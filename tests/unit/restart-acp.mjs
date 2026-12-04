@@ -40,10 +40,10 @@ export default async function (t) {
   uninstallRestartMode();
   const controller = installRestartMode({ trigger: 'manual' });
   const env = {
-    AGENT_HOST_BACKENDS: 'devin,grok',
-    AGENT_HOST_DEVIN_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-devin.mjs')}"`,
-    AGENT_HOST_GROK_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-grok.mjs')}"`,
-    AGENT_HOST_RUNTIME_ROOT: root,
+    PLEIAD_BACKENDS: 'devin,grok',
+    PLEIAD_DEVIN_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-devin.mjs')}"`,
+    PLEIAD_GROK_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-grok.mjs')}"`,
+    PLEIAD_RUNTIME_ROOT: root,
     FAKE_DEVIN_STATE_DIR: path.join(scratch, 'devin-state'),
     FAKE_DEVIN_GATE_DIR: gates,
     FAKE_DEVIN_SLOW_MS: '30000',

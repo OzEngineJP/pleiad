@@ -39,7 +39,7 @@ export default async function (t) {
   await fs.mkdir(dirs('data'));
   await fs.mkdir(dirs('data2'));
   await fs.mkdir(dirs('data3'));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir, FAKE_PARENT_PORT_LOG: path.join(scratch, 'pp.ndjson') }, dataDir: dirs('data'), entry });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir, FAKE_PARENT_PORT_LOG: path.join(scratch, 'pp.ndjson') }, dataDir: dirs('data'), entry });
   let c, remote;
   try {
     c = await open({ port: server.port, token: server.token });
@@ -103,7 +103,7 @@ export default async function (t) {
 
   // ---- OS の層が使えない OS（main が chrome-os-ready { supported: false } を返す）
   {
-    const s = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir, FAKE_CHROME_OS: 'unsupported' }, dataDir: dirs('data2'), entry });
+    const s = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir, FAKE_CHROME_OS: 'unsupported' }, dataDir: dirs('data2'), entry });
     let u;
     try {
       u = await open({ port: s.port, token: s.token, autoAllow: true });
@@ -112,13 +112,13 @@ export default async function (t) {
       const connect = await fail(u.cmd('chromeConnect'));
       t.ok('chromeConnect は「この OS ではまだ使えません」で断る（UNSUPPORTED。upgrade は投げない）', connect?.code === 'UNSUPPORTED' && /まだ使えません/.test(connect.message) && chrome.upgrades === 1, JSON.stringify(connect));
       t.ok('状態の便りも unsupported', states(u).at(-1) === 'unsupported', states(u).join());
-      t.ok('使えない OS のターンには、ブラウザーの環境変数・指示・ply_browser を渡さない', await said(u, 'browser-instructions') === '(none)' && await said(u, 'browser:{"name":"hand_to_user","arguments":{}}') === 'browser: unavailable');
+      t.ok('使えない OS のターンには、ブラウザーの環境変数・指示・pleiad_browser を渡さない', await said(u, 'browser-instructions') === '(none)' && await said(u, 'browser:{"name":"hand_to_user","arguments":{}}') === 'browser: unavailable');
     } finally { u?.close(); await s.stop(); await cleanupTestHolder(dirs('data2')); }
   }
 
   // ---- Electron の無いホスト（parentPort が無い。npm start）
   {
-    const s = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: dirs('data3') });
+    const s = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: dirs('data3') });
     let p;
     try {
       p = await open({ port: s.port, token: s.token, autoAllow: true });
@@ -127,14 +127,14 @@ export default async function (t) {
       const connect = await fail(p.cmd('chromeConnect'));
       t.ok('chromeConnect は UNSUPPORTED で断る', connect?.code === 'UNSUPPORTED', JSON.stringify(connect));
       t.ok('chromeStatus は unsupported', (await p.cmd('chromeStatus')).state === 'unsupported');
-      t.ok('Electron の無いホストのターンにも、ブラウザーの環境変数・指示・ply_browser を渡さない', await said(p, 'browser-instructions') === '(none)' && await said(p, 'browser:{"name":"hand_to_user","arguments":{}}') === 'browser: unavailable');
+      t.ok('Electron の無いホストのターンにも、ブラウザーの環境変数・指示・pleiad_browser を渡さない', await said(p, 'browser-instructions') === '(none)' && await said(p, 'browser:{"name":"hand_to_user","arguments":{}}') === 'browser: unavailable');
     } finally { p?.close(); await s.stop(); await cleanupTestHolder(dirs('data3')); }
   }
 
   // ---- エージェントの Chrome の窓の止める・引き継ぐ・戻す（chromeTakeOver・chromeResume・chromeStop。Chrome の中継があるデスクトップ版）
   {
     await fs.mkdir(dirs('data4'));
-    const s = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir }, dataDir: dirs('data4'), entry });
+    const s = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir }, dataDir: dirs('data4'), entry });
     let u, v;
     try {
       u = await open({ port: s.port, token: s.token, autoAllow: true });
@@ -219,7 +219,7 @@ export default async function (t) {
   // ---- 中継が無い（Electron の無いホスト）→ 操作は UNSUPPORTED、便りは出ない
   {
     await fs.mkdir(dirs('data5'));
-    const s = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir }, dataDir: dirs('data5') });
+    const s = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir }, dataDir: dirs('data5') });
     let u;
     try {
       u = await open({ port: s.port, token: s.token, autoAllow: true });

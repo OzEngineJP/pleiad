@@ -4,7 +4,7 @@
 const { windowInFront } = require('./notifications.cjs');
 
 const EVENTS = ['focus', 'blur', 'minimize', 'restore', 'show', 'hide', 'maximize', 'unmaximize'];
-const CHANGED = 'ply:window-front-changed';
+const CHANGED = 'pleiad:window-front-changed';
 
 function watchWindowFront(win, { foreground = null, pollMs = 1000, setTimer = setInterval, clearTimer = clearInterval } = {}) {
   let last = null, timer = null, disposed = false;

@@ -103,7 +103,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
   let chain = Promise.resolve();
   const running = new Set();
   const locale = () => host?.currentLocale?.() ?? 'ja';
-  /** 既定の間隔（ms）。Bot.pulse.everyMin（5〜60 分）。everyMs は開発中の確かめ用の上書き（AGENT_HOST_PULSE_EVERY_MS） */
+  /** 既定の間隔（ms）。Bot.pulse.everyMin（5〜60 分）。everyMs は開発中の確かめ用の上書き（PLEIAD_PULSE_EVERY_MS） */
   const everyOf = (bot) => everyMs ?? (bot.pulse?.everyMin ?? 10) * 60_000;
   const openLoops = (botId) => workNotesContext({ loops: brain.loops(botId, 'open') }).loops;
 

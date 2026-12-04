@@ -115,7 +115,7 @@ export function setupComputerSettings({ cmd, request = cmd, getPrefs, getHostCap
     const current = viaPlus ? null : openrouter.find(k => k.id === use) ?? null;
     const deferred = keys?.migration?.state === 'deferred';
     const rows = [];
-    // 1. Pleiad Plus（state: off・AGENT_HOST_PLUS=0 なら行ごと出さない。メンテナンス中は出して選べなくする）
+    // 1. Pleiad Plus（state: off・PLEIAD_PLUS=0 なら行ごと出さない。メンテナンス中は出して選べなくする）
     if (keys && plusRowVisible(keys.plus)) {
       const { row, selectable } = plusKeyRow({ info: keys.plus, checked: viaPlus, onChoose: choosePlus, onLogin: () => request('plusLogin').catch(() => {}) });
       rows.push(row);

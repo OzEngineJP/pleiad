@@ -1,10 +1,10 @@
 // 子を起こす呼び出しを起動専用の子プロセスへ出す（core/spawn-pool.mjs・core/spawn-helper.mjs。run・runBackground の入口は core/process.mjs）。LLM は呼ばない。
-//   - 遅い CreateProcess（AGENT_HOST_SPAWN_TEST_STALL_MS で再現）が、ホストのイベントループを止めない
-//   - 結果は今までのメインスレッドの起動（AGENT_HOST_SPAWN_WORKERS=0）と同じ: 出力・終了コード・入力・上限・時間切れ・signal・起こせない子
+//   - 遅い CreateProcess（PLEIAD_TEST_SPAWN_STALL_MS で再現）が、ホストのイベントループを止めない
+//   - 結果は今までのメインスレッドの起動（PLEIAD_SPAWN_WORKERS=0）と同じ: 出力・終了コード・入力・上限・時間切れ・signal・起こせない子
 //   - 起こす途中の kill（signal・時間切れ後の killDeadlineMs）は、起きた時に実行され、起きた子を残さない。待ち行列にある起動は、取り消せば起こさない
 //   - 起動専用プロセスの数は上限まで・待ち行列は先着順・使えない呼び出しは null（メインスレッドへ戻る）・戻った理由は spawnPoolStats().inline に残る
 //   - 起動専用プロセスが落ちても、起こす前の子は EWORKER の失敗・起きた子は止まり、次の呼び出しは新しい起動専用プロセスで動く
-//   - 起動の確認が期限（AGENT_HOST_SPAWN_DEADLINE_MS）を過ぎたら失敗にして次を渡さず、遅れて起きた子は止める。待ち行列の期限（AGENT_HOST_SPAWN_QUEUE_MS）も同じ
+//   - 起動の確認が期限（PLEIAD_SPAWN_DEADLINE_MS）を過ぎたら失敗にして次を渡さず、遅れて起きた子は止める。待ち行列の期限（PLEIAD_SPAWN_QUEUE_MS）も同じ
 //   - 固まったまま戻らない起動専用プロセスは、生きている子が居ても取り戻す（その子の run() が固まりを待たずに戻る・待ちの数が戻る・代わりが起きる）。
 //     固まりから戻ったものと代わりのものが両方残らず、既定の数に戻る。終わった短い子は、別の子の遅い起動で時間切れ扱いにならない
 //   - 出力の流れの制御: ホストが読まない間は子の書き込みが詰まる（ホストに溜めない）・読み始めれば最後まで届く・上限を超えたら読み捨てる
@@ -17,7 +17,7 @@
 //   - 起こしている途中の子を、worktree を消す前の killUnder が待つ
 //   - 待っている間はプロセスを終わらせず、待つものが無ければ起動専用プロセスが終了を止めない。ホストが居なくなれば起動専用プロセスと子も終わる
 //   - 既定で起動専用プロセスを使うのは Windows だけ（Linux・macOS は 0）。この試験は、どの OS でも起動専用プロセスを確かめるため、最初に
-//     AGENT_HOST_SPAWN_WORKERS=1 を明示する（終わりに戻す）。Linux では、終わった子がゾンビ（親が回収するまで signal 0 が成功する）でも「居ない」とみなす
+//     PLEIAD_SPAWN_WORKERS=1 を明示する（終わりに戻す）。Linux では、終わった子がゾンビ（親が回収するまで signal 0 が成功する）でも「居ない」とみなす
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -77,10 +77,10 @@ async function withLoopLag(fn) {
 /** 結果から時間を除く（比べるための形） */
 const shape = (result) => { const { durationMs, ...rest } = result; return rest; };
 
-/** 同じ呼び出しを、メインスレッドの起動（AGENT_HOST_SPAWN_WORKERS=0）と起動専用プロセスの起動（AGENT_HOST_SPAWN_WORKERS=1。どの OS でも明示する）で走らせる */
+/** 同じ呼び出しを、メインスレッドの起動（PLEIAD_SPAWN_WORKERS=0）と起動専用プロセスの起動（PLEIAD_SPAWN_WORKERS=1。どの OS でも明示する）で走らせる */
 async function both(fn) {
-  const inline = await withEnv({ AGENT_HOST_SPAWN_WORKERS: 0 }, fn);
-  const offloaded = await withEnv({ AGENT_HOST_SPAWN_WORKERS: 1 }, fn);
+  const inline = await withEnv({ PLEIAD_SPAWN_WORKERS: 0 }, fn);
+  const offloaded = await withEnv({ PLEIAD_SPAWN_WORKERS: 1 }, fn);
   return { inline, offloaded };
 }
 
@@ -117,19 +117,19 @@ export default async function (t) {
   const writer = (file, afterMs = 0) => ['-e', `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(file)}, 'x'), ${afterMs})`];
   // 既定の本数は OS で違う（Windows だけ 1）。この試験は、どの OS でも起動専用プロセスを確かめるので、数を明示する。
   // 子の node（別のスクリプト）は process.env を継ぐので、そちらも同じ。終わりに戻す
-  const restoreWorkers = setEnv({ AGENT_HOST_SPAWN_WORKERS: 1 });
+  const restoreWorkers = setEnv({ PLEIAD_SPAWN_WORKERS: 1 });
   try {
     t.ok('既定の起動専用プロセスは、Windows だけ 1 つ・Linux と macOS は 0（主スレッドで起こす）', defaultSpawnWorkers('win32') === 1 && defaultSpawnWorkers('linux') === 0 && defaultSpawnWorkers('darwin') === 0
       && defaultSpawnWorkers() === (process.platform === 'win32' ? 1 : 0));
-    t.ok('AGENT_HOST_SPAWN_WORKERS: 無い・空・読めない値は既定、明示すれば OS によらずその数（0 は使わない・4 を超えない）',
-      await withEnv({ AGENT_HOST_SPAWN_WORKERS: null }, () => maxSpawnWorkers() === defaultSpawnWorkers())
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: '' }, () => maxSpawnWorkers() === defaultSpawnWorkers())
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 'x' }, () => maxSpawnWorkers() === defaultSpawnWorkers())
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: -1 }, () => maxSpawnWorkers() === defaultSpawnWorkers())
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 1.5 }, () => maxSpawnWorkers() === defaultSpawnWorkers())
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 0 }, () => maxSpawnWorkers() === 0)
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 1 }, () => maxSpawnWorkers() === 1)
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 99 }, () => maxSpawnWorkers() === 4));
+    t.ok('PLEIAD_SPAWN_WORKERS: 無い・空・読めない値は既定、明示すれば OS によらずその数（0 は使わない・4 を超えない）',
+      await withEnv({ PLEIAD_SPAWN_WORKERS: null }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ PLEIAD_SPAWN_WORKERS: '' }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ PLEIAD_SPAWN_WORKERS: 'x' }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ PLEIAD_SPAWN_WORKERS: -1 }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ PLEIAD_SPAWN_WORKERS: 1.5 }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ PLEIAD_SPAWN_WORKERS: 0 }, () => maxSpawnWorkers() === 0)
+      && await withEnv({ PLEIAD_SPAWN_WORKERS: 1 }, () => maxSpawnWorkers() === 1)
+      && await withEnv({ PLEIAD_SPAWN_WORKERS: 99 }, () => maxSpawnWorkers() === 4));
 
     // ---- 起動専用プロセスは、ホストとは別のプロセスで、起きたら準備ができる
     {
@@ -149,7 +149,7 @@ export default async function (t) {
       const STALL_MS = 800;
       const { value, maxLag } = await withLoopLag(async () => {
         const started = Date.now();
-        const results = await Promise.all([1, 2, 3].map(n => callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: STALL_MS }, () => run(NODE, ['-e', `process.stdout.write("n${n}")`], { timeoutMs: 20_000 }))));
+        const results = await Promise.all([1, 2, 3].map(n => callWith({ PLEIAD_TEST_SPAWN_STALL_MS: STALL_MS }, () => run(NODE, ['-e', `process.stdout.write("n${n}")`], { timeoutMs: 20_000 }))));
         return { results, elapsed: Date.now() - started };
       });
       t.ok('起動が遅くても（起動専用プロセスが止まる 800ms を 3 つ同時）、3 つとも結果が返る', value.results.every((r, i) => r.exitCode === 0 && r.stdout === `n${i + 1}` && !r.timedOut), JSON.stringify(value.results.map(shape)));
@@ -162,7 +162,7 @@ export default async function (t) {
       // （時間の下限で見る: 環境の揺れは終わりを遅らせるだけで、下限は割れない）
       const STALL_MS = 1000, TIMEOUT_MS = 600;
       const started = Date.now();
-      const r = await callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: STALL_MS }, () => run(NODE, HANG, { timeoutMs: TIMEOUT_MS }));
+      const r = await callWith({ PLEIAD_TEST_SPAWN_STALL_MS: STALL_MS }, () => run(NODE, HANG, { timeoutMs: TIMEOUT_MS }));
       const elapsed = Date.now() - started;
       t.ok('timeoutMs は子が起きた時から数える（起動の待ちが 1000ms でも、その間は時間切れに数えない）', r.timedOut === true && r.exitCode === null && elapsed >= STALL_MS + TIMEOUT_MS - 50, `${elapsed}ms ${JSON.stringify(shape(r))}`);
     }
@@ -221,7 +221,7 @@ export default async function (t) {
       const ctl = new AbortController();
       setTimeout(() => ctl.abort(), 100);
       const started = Date.now();
-      const r = await callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 600 }, () => run(NODE, HANG, {
+      const r = await callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 600 }, () => run(NODE, HANG, {
         signal: ctl.signal, killWith: (child) => { pid = child.pid; child.kill('SIGKILL'); },
       }));
       t.ok('起こす途中に signal で止めても、起きた時に止まって戻る（stopped）', r.stopped === true && r.exitCode === null && !r.stuck && Number.isInteger(pid) && Date.now() - started >= 500, `${JSON.stringify(shape(r))} pid=${pid}`);
@@ -233,7 +233,7 @@ export default async function (t) {
       const ctl = new AbortController();
       setTimeout(() => ctl.abort(), 100);
       const started = Date.now();
-      const r = await callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 1500 }, () => runBackground(NODE, HANG, {
+      const r = await callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 1500 }, () => runBackground(NODE, HANG, {
         signal: ctl.signal, killDeadlineMs: 150, onLeftover: () => { leftovers++; },
         killWith: (child) => { pid = child.pid; child.kill('SIGKILL'); },
       }));
@@ -247,7 +247,7 @@ export default async function (t) {
       const ctl = new AbortController();
       setTimeout(() => ctl.abort(), 100);
       const started = Date.now();
-      const r = await callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 300 }, () => run(NODE, HANG, { signal: ctl.signal, killTree: true, killedCloseGraceMs: 0 }));
+      const r = await callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 300 }, () => run(NODE, HANG, { signal: ctl.signal, killTree: true, killedCloseGraceMs: 0 }));
       t.ok('起こす途中に killTree で止めても、起きた子が木ごと止まって戻る', r.stopped === true && r.exitCode === null && Date.now() - started < 20_000, JSON.stringify(shape(r)));
     }
 
@@ -281,7 +281,7 @@ export default async function (t) {
       // 起きた順（'spawn' の順）で見る。終わる順は、子の node の起動の揺れで入れ替わりうる
       const order = [];
       const open = (label, args, stall) => {
-        const child = callWith(stall ? { AGENT_HOST_SPAWN_TEST_STALL_MS: stall } : {}, () => spawnOffloaded(NODE, args, { stdio: ['ignore', 'pipe', 'pipe'] }));
+        const child = callWith(stall ? { PLEIAD_TEST_SPAWN_STALL_MS: stall } : {}, () => spawnOffloaded(NODE, args, { stdio: ['ignore', 'pipe', 'pipe'] }));
         child.once('spawn', () => order.push(label));
         child.stdout.resume();
         child.stderr.resume();
@@ -299,7 +299,7 @@ export default async function (t) {
     {
       // 待ち行列にある起動を止める（signal）と、起こさずに取り消される
       const startedBefore = spawnPoolStats().started;
-      const first = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 1000 }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
+      const first = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 1000 }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
       const ctl = new AbortController();
       const doomed = run(NODE, writer(marker('cancelled-queued')), { signal: ctl.signal, timeoutMs: 20_000, killDeadlineMs: 3_000 });
       const queuedBefore = spawnPoolStats().queued;
@@ -315,10 +315,10 @@ export default async function (t) {
       t.ok('取り消した起動は待ち行列から外れ、起こされない（印のファイルは書かれず、起動専用プロセスへ渡した数も先の 1 件だけ）', statsAfterCancel.queued === 0 && !fs.existsSync(marker('cancelled-queued')) && spawnPoolStats().started === startedBefore + 1, JSON.stringify({ statsAfterCancel, started: spawnPoolStats().started, startedBefore }));
     }
     {
-      // 待ち行列で期限（AGENT_HOST_SPAWN_QUEUE_MS）を過ぎた起動は、起こさずに失敗にする
-      const first = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 1100 }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
+      // 待ち行列で期限（PLEIAD_SPAWN_QUEUE_MS）を過ぎた起動は、起こさずに失敗にする
+      const first = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 1100 }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
       const startedAt = Date.now();
-      const r = await callWith({ AGENT_HOST_SPAWN_QUEUE_MS: 250 }, () => run(NODE, writer(marker('queue-deadline')), { timeoutMs: 20_000 }));
+      const r = await callWith({ PLEIAD_SPAWN_QUEUE_MS: 250 }, () => run(NODE, writer(marker('queue-deadline')), { timeoutMs: 20_000 }));
       const elapsed = Date.now() - startedAt;
       await first;
       await sleep(300);
@@ -346,7 +346,7 @@ export default async function (t) {
         if (victimPid) stray.push(victimPid);
         // 止めるための専用が準備できるまで（2 回目）
         if (round.startsWith('止めるための専用が起きた後')) await until(() => spawnPoolStats().ready >= spawnPoolStats().helpers, 10_000);
-        const slow = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: STALL_MS }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
+        const slow = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: STALL_MS }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
         const busy = spawnPoolStats().busy >= 1;
         const inlineBefore = spawnPoolStats().inline['priority-busy'] ?? 0;
         // 同じ worker で先に走った suite が、止めるための専用を足していることがある（その場合 1 回目から専用に渡る）
@@ -396,7 +396,7 @@ export default async function (t) {
     // ---- 使えない呼び出し
     {
       const refused = {
-        'AGENT_HOST_SPAWN_WORKERS=0': () => withEnv({ AGENT_HOST_SPAWN_WORKERS: 0 }, () => spawnOffloaded(NODE, ['-e', '0'])),
+        'PLEIAD_SPAWN_WORKERS=0': () => withEnv({ PLEIAD_SPAWN_WORKERS: 0 }, () => spawnOffloaded(NODE, ['-e', '0'])),
         'stdio が inherit': () => spawnOffloaded(NODE, ['-e', '0'], { stdio: ['ignore', 'inherit', 'inherit'] }),
         'stdio に fd の数': () => spawnOffloaded(NODE, ['-e', '0'], { stdio: ['ignore', 1, 2] }),
         '空の command': () => spawnOffloaded('', []),
@@ -473,7 +473,7 @@ export default async function (t) {
     {
       // 起動専用プロセスが遅い起動の途中でも、ホストが直に起こす spawnChild・runSync は待たされない（鍵も Atomics.wait も無い）
       const STALL_MS = 3_000;
-      const slow = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: STALL_MS }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
+      const slow = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: STALL_MS }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
       await sleep(150);
       const stalled = spawnPoolStats().busy === 1;
       const { value, maxLag } = await withLoopLag(async () => {
@@ -497,7 +497,7 @@ export default async function (t) {
     // ---- 起動専用プロセスが落ちた
     {
       await warmSpawnPool();
-      const failed = await callWith({ AGENT_HOST_SPAWN_TEST_CRASH: 'before' }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
+      const failed = await callWith({ PLEIAD_TEST_SPAWN_CRASH: 'before' }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
       t.ok('起こす前に起動専用プロセスが落ちたら、起こせなかった子として EWORKER で戻る（止まらない）', failed.exitCode === null && failed.startCode === 'EWORKER' && /spawn helper/.test(failed.startError ?? ''), JSON.stringify(shape(failed)));
       t.ok('落ちたことが記録に残る', spawnPoolStats().helperLost >= 1, JSON.stringify(spawnPoolStats()));
       const warmed = await warmSpawnPool();
@@ -505,7 +505,7 @@ export default async function (t) {
       const again = await run(NODE, ['-e', 'process.stdout.write("back")'], { timeoutMs: 20_000 });
       t.ok('次の呼び出しは新しい起動専用プロセスで動く', warmed === true && again.exitCode === 0 && again.stdout === 'back' && spawnPoolStats().started === startedBefore + 1, JSON.stringify({ warmed, r: shape(again), stats: spawnPoolStats() }));
       let pid = null, info = null, gone = false;
-      const child = callWith({ AGENT_HOST_SPAWN_TEST_CRASH: 'after' }, () => spawnOffloaded(NODE, HANG, { stdio: ['pipe', 'pipe', 'pipe'] }));
+      const child = callWith({ PLEIAD_TEST_SPAWN_CRASH: 'after' }, () => spawnOffloaded(NODE, HANG, { stdio: ['pipe', 'pipe', 'pipe'] }));
       const done = closed(child, 20_000);
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       pid = child.pid;
@@ -523,7 +523,7 @@ export default async function (t) {
       const DEADLINE_MS = 250, STALL_MS = 3000;
       await warmSpawnPool();
       const startedAt = Date.now();
-      const stuck = await callWith({ AGENT_HOST_SPAWN_DEADLINE_MS: DEADLINE_MS, AGENT_HOST_SPAWN_TEST_STALL_MS: STALL_MS }, () => run(NODE, writer(marker('late-spawn'), 3_000), { timeoutMs: 30_000 }));
+      const stuck = await callWith({ PLEIAD_SPAWN_DEADLINE_MS: DEADLINE_MS, PLEIAD_TEST_SPAWN_STALL_MS: STALL_MS }, () => run(NODE, writer(marker('late-spawn'), 3_000), { timeoutMs: 30_000 }));
       const elapsed = Date.now() - startedAt;
       t.ok('起動の確認が期限（250ms）を過ぎたら、その起動は ESPAWNTIMEOUT で戻る（遅い起動が終わるのを待たない）', stuck.exitCode === null && stuck.startCode === 'ESPAWNTIMEOUT' && elapsed < STALL_MS / 2 && spawnPoolStats().deadlineFailures >= 1, `${elapsed}ms ${JSON.stringify({ stuck: shape(stuck), stats: spawnPoolStats() })}`);
       const wedged = spawnPoolStats().wedged;
@@ -542,7 +542,7 @@ export default async function (t) {
     {
       await warmSpawnPool();
       const place = fs.mkdtempSync(path.join(dir, 'place-'));
-      const job = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 600 }, () => run(NODE, HANG, { cwd: place }));
+      const job = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 600 }, () => run(NODE, HANG, { cwd: place }));
       // 起こす途中の今、中の子を止める（待たずに数えると、この子を取りこぼす）
       const killed = await killUnder(place, { list: [] });
       const r = await Promise.race([job, sleep(20_000).then(() => null)]);
@@ -560,7 +560,7 @@ export default async function (t) {
       const running = await until(() => fs.existsSync(liveStarted), 20_000);
       const livePid = spawnPoolStats().pids;
       const t0 = Date.now();
-      const stuck = await callWith({ AGENT_HOST_SPAWN_DEADLINE_MS: 250, AGENT_HOST_SPAWN_WEDGE_KILL_MS: 300, AGENT_HOST_SPAWN_TEST_STALL_MS: 6_000 }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
+      const stuck = await callWith({ PLEIAD_SPAWN_DEADLINE_MS: 250, PLEIAD_SPAWN_WEDGE_KILL_MS: 300, PLEIAD_TEST_SPAWN_STALL_MS: 6_000 }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
       const liveResult = await Promise.race([live, sleep(15_000).then(() => null)]);
       const elapsed = Date.now() - t0;
       const after = spawnPoolStats();
@@ -582,7 +582,7 @@ export default async function (t) {
       const regular = () => { const s = spawnPoolStats(); return s.helpers - s.express; };
       let peak = regular();
       const sampler = setInterval(() => { peak = Math.max(peak, regular()); }, 5);
-      const stuck = await callWith({ AGENT_HOST_SPAWN_DEADLINE_MS: 150, AGENT_HOST_SPAWN_TEST_STALL_MS: 900 }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
+      const stuck = await callWith({ PLEIAD_SPAWN_DEADLINE_MS: 150, PLEIAD_TEST_SPAWN_STALL_MS: 900 }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
       // 固まっている間に、代わりのプロセスが起きて次の起動を受ける
       const next = await run(NODE, ['-e', 'process.stdout.write("alt")'], { timeoutMs: 20_000 });
       const recovered = await until(() => spawnPoolStats().wedged === 0, 20_000);
@@ -633,7 +633,7 @@ export default async function (t) {
       // 時間切れは、子が起きてから印を書くまで（PC が混んでいると node の起動だけで 1 秒近く掛かる）より十分長くする
       const short = run(NODE, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(startedMark)}, 'x'); setTimeout(() => process.stdout.write("short"), 150)`], { timeoutMs: 2_500 });
       const started = await until(() => fs.existsSync(startedMark), 20_000);
-      const slow = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 4_000 }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
+      const slow = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 4_000 }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
       const [r, s] = await Promise.all([short, slow]);
       t.ok('終わった子が、別の子の遅い起動の途中で時間切れ扱いにならない（終了コード 0・出力あり・timedOut でない）', started && r.exitCode === 0 && r.stdout === 'short' && r.timedOut === false && s.exitCode === 0, JSON.stringify({ started, r: shape(r), s: shape(s) }));
     }
@@ -666,7 +666,7 @@ export default async function (t) {
       const started = await until(() => grandPid() > 0, 20_000);
       const grand = grandPid();
       if (grand) stray.push(grand);
-      const slow = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: STALL_MS }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
+      const slow = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: STALL_MS }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
       const r = await Promise.race([p, sleep(GRAND_MS + 5_000).then(() => null)]);
       const grandAliveAtReturn = grand > 0 && alive(grand);
       const s = await slow;
@@ -739,7 +739,7 @@ export default async function (t) {
       const pieces = [];
       // 止める操作を無視する子（killWith）にして、戻った後に遅れて起きた子が、出力を書く余地を残す
       const startedAt = Date.now();
-      const p = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 1_200 }, () => run(NODE, ['-e', `process.stdout.write('late'); require('node:fs').writeFileSync(${JSON.stringify(lateMark)}, 'x')`], {
+      const p = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 1_200 }, () => run(NODE, ['-e', `process.stdout.write('late'); require('node:fs').writeFileSync(${JSON.stringify(lateMark)}, 'x')`], {
         signal: controller.signal, killDeadlineMs: 200, killWith: () => {}, onOutput: (stream, piece) => pieces.push([stream, piece]),
       }));
       setTimeout(() => controller.abort(), 50);
@@ -757,7 +757,7 @@ export default async function (t) {
       const place = fs.mkdtempSync(path.join(dir, 'queued-place-'));
       const queuedMark = marker('queued-b');
       // 先の起動（cwd は追跡の外）が起動専用プロセスを 1500ms 止める間、後の起動（place の中）は待ち行列で待つ
-      const first = callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 1_500 }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
+      const first = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 1_500 }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
       const queuedBefore = spawnPoolStats().queued;
       const second = run(NODE, writer(queuedMark, 0), { cwd: place, timeoutMs: 30_000 });
       const queuedDuring = spawnPoolStats().queued;
@@ -793,9 +793,9 @@ export default async function (t) {
         `const { spawnOffloaded, spawnPoolStats, warmSpawnPool } = await import(${JSON.stringify(POOL)});`,
         `const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));`,
         `const warm = await warmSpawnPool();`,
-        `process.env.AGENT_HOST_SPAWN_TEST_STALL_MS = '1200';`,
+        `process.env.PLEIAD_TEST_SPAWN_STALL_MS = '1200';`,
         `const first = spawnOffloaded(process.execPath, ['-e', '0'], { stdio: ['ignore', 'pipe', 'pipe'] });`,
-        `delete process.env.AGENT_HOST_SPAWN_TEST_STALL_MS;`,
+        `delete process.env.PLEIAD_TEST_SPAWN_STALL_MS;`,
         `const second = spawnOffloaded(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: ['pipe', 'pipe', 'pipe'] });`,
         `if (!first || !second) { console.log(JSON.stringify({ warm, error: 'inline' })); process.exit(0); }`,
         `for (const child of [first, second]) { child.stdout.resume(); child.stderr.resume(); }`,
@@ -827,8 +827,8 @@ export default async function (t) {
         `import { spawnPoolStats, warmSpawnPool } from ${JSON.stringify(POOL)};`,
         `const mode = process.argv[2];`,
         `const rounds = mode === 'boot' ? 3 : 5;`,
-        `if (mode === 'boot') process.env.AGENT_HOST_SPAWN_READY_MS = '1';`,
-        `if (mode === 'lost') process.env.AGENT_HOST_SPAWN_TEST_CRASH = 'before';`,
+        `if (mode === 'boot') process.env.PLEIAD_SPAWN_READY_MS = '1';`,
+        `if (mode === 'lost') process.env.PLEIAD_TEST_SPAWN_CRASH = 'before';`,
         `const warmed = [];`,
         `const failures = [];`,
         `for (let i = 0; i < rounds; i++) {`,
@@ -836,8 +836,8 @@ export default async function (t) {
         `  if (mode === 'lost') { const r = await run(process.execPath, ['-e', '0'], { timeoutMs: 20000 }); failures.push(r.startCode ?? null); }`,
         `}`,
         `const mid = spawnPoolStats();`,
-        `delete process.env.AGENT_HOST_SPAWN_TEST_CRASH;`,
-        `delete process.env.AGENT_HOST_SPAWN_READY_MS;`,
+        `delete process.env.PLEIAD_TEST_SPAWN_CRASH;`,
+        `delete process.env.PLEIAD_SPAWN_READY_MS;`,
         `const after = await run(process.execPath, ['-e', 'process.stdout.write("inline-ok")'], { timeoutMs: 20000 });`,
         `const end = spawnPoolStats();`,
         `console.log(JSON.stringify({ warmed, failures, disabled: mid.disabled, helperLost: mid.helperLost, out: after.stdout, code: after.exitCode, inlineDisabled: end.inline.disabled ?? 0, helpers: end.helpers, warmAfter: await warmSpawnPool() }));`,
@@ -853,8 +853,8 @@ export default async function (t) {
     // ---- 起動専用プロセスの数の上限（最後。以後は増えたプロセスが残る）
     {
       const done = [];
-      const jobs = await withEnv({ AGENT_HOST_SPAWN_WORKERS: 4 }, async () => {
-        const list = Array.from({ length: 8 }, (_, i) => callWith({ AGENT_HOST_SPAWN_TEST_STALL_MS: 300 }, () => run(NODE, ['-e', `process.stdout.write("j${i}")`], { timeoutMs: 30_000 })).then(r => { done.push(r.stdout); return r; }));
+      const jobs = await withEnv({ PLEIAD_SPAWN_WORKERS: 4 }, async () => {
+        const list = Array.from({ length: 8 }, (_, i) => callWith({ PLEIAD_TEST_SPAWN_STALL_MS: 300 }, () => run(NODE, ['-e', `process.stdout.write("j${i}")`], { timeoutMs: 30_000 })).then(r => { done.push(r.stdout); return r; }));
         const stats = spawnPoolStats();
         let peak = stats.helpers;
         const sampler = setInterval(() => { peak = Math.max(peak, spawnPoolStats().helpers); }, 10);
@@ -862,7 +862,7 @@ export default async function (t) {
         clearInterval(sampler);
         return { stats, peak, results };
       });
-      t.ok('起動専用プロセスは指定した上限（AGENT_HOST_SPAWN_WORKERS=4）まで・残りは待ち行列（8 件を一度に頼む）', jobs.peak <= 5 && jobs.stats.queued >= 4, JSON.stringify({ ...jobs.stats, peak: jobs.peak }));
+      t.ok('起動専用プロセスは指定した上限（PLEIAD_SPAWN_WORKERS=4）まで・残りは待ち行列（8 件を一度に頼む）', jobs.peak <= 5 && jobs.stats.queued >= 4, JSON.stringify({ ...jobs.stats, peak: jobs.peak }));
       t.ok('待ち行列の分も全部終わり、結果は混ざらない', jobs.results.every((r, i) => r.exitCode === 0 && r.stdout === `j${i}`), JSON.stringify(jobs.results.map(r => r.stdout)));
     }
 

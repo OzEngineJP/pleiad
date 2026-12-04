@@ -3,7 +3,7 @@
   "generated": {
     "agents": "エージェントの一覧（生成済み）",
     "agents/<id>": "エージェントごとのページ（生成）。agents/<id>/_connect.md・en/agents/<id>/_connect.md の手書きの断片を本文の先頭に差し込む",
-    "reference/ops": "操作の一覧（CLI・MCP・ply_control。コードから生成）",
+    "reference/ops": "操作の一覧（CLI・MCP・pleiad_control。コードから生成）",
     "reference/settings": "設定の一覧（コードから生成）"
   },
   "cover": {

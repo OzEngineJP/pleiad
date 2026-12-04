@@ -11,9 +11,9 @@ async (page, { screenshot } = {}) => {
  const history=await page.evaluate(()=>{const b=[...document.querySelectorAll('#log .m.user .body')].find(b=>b.dataset.raw==='> 保存\n\n外');return b?{raw:b.dataset.raw,quote:b.querySelector('blockquote')?.textContent.trim(),outside:[...b.querySelectorAll('p')].some(p=>p.textContent==='外'&&!p.closest('blockquote'))}:null});
  check('実際の送信履歴でも引用外の段落になる',history,{raw:'> 保存\n\n外',quote:'保存',outside:true});
  await exit();await page.waitForTimeout(2000);
- const serverDraft=await page.evaluate(()=>{const key='agent-host-drafts-v1',drafts=JSON.parse(localStorage.getItem(key)||'[]');return drafts.filter(([id,d])=>id&&d.text==='> 保存\n\n外').map(([id,d])=>({hasId:!!id,hasEditing:!!d.editing,dirty:d.dirty}))});
+ const serverDraft=await page.evaluate(()=>{const key='pleiad-drafts-v1',drafts=JSON.parse(localStorage.getItem(key)||'[]');return drafts.filter(([id,d])=>id&&d.text==='> 保存\n\n外').map(([id,d])=>({hasId:!!id,hasEditing:!!d.editing,dirty:d.dirty}))});
  check('会話の下書き保存が完了し編集情報もある',serverDraft.some(d=>d.hasId&&d.hasEditing&&!d.dirty));
- await page.evaluate(()=>{const key='agent-host-drafts-v1',original=Storage.prototype.setItem;localStorage.removeItem(key);Storage.prototype.setItem=function(k,v){if(k!==key)return original.call(this,k,v)}});
+ await page.evaluate(()=>{const key='pleiad-drafts-v1',original=Storage.prototype.setItem;localStorage.removeItem(key);Storage.prototype.setItem=function(k,v){if(k!==key)return original.call(this,k,v)}});
  await page.reload();await ready();
  const server=await snap();evidence.push({name:'server-restored',...server});check('ブラウザーの下書き写し無しでもサーバーから2行復元',[server.raw,server.rows,server.before],['> 保存\n\n外',2,[null,'']]);
  // The recall controller restores the pending draft through the same host path.

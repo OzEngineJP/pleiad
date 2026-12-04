@@ -18,7 +18,7 @@ import { startHistoryOpen } from '../../history-open.mjs';
 import { t } from '../../i18n.mjs';
 
 const timeout = { timeoutMs: 15_000 };
-const receiptStorageKey = 'ply-message-receipts';
+const receiptStorageKey = 'pleiad-message-receipts';
 
 // Changing the agent or endpoint invalidates choices made for the previous one.
 function settingsChoice(patches) {

@@ -7,7 +7,7 @@ import * as P from '../../core/protocol.mjs';
 import { readSessions } from '../lib/data-store.mjs';
 
 export const name = 'server-computer';
-export const title = 'ply_computer をサーバー越しに: 承認カードの payload・スクショの保存と配信・ロックと computer.state・止める・委譲の子の承認（fake + 偽の driver）';
+export const title = 'pleiad_computer をサーバー越しに: 承認カードの payload・スクショの保存と配信・ロックと computer.state・止める・委譲の子の承認（fake + 偽の driver）';
 
 const NOTEPAD = 'exe:c:/windows/system32/notepad.exe';
 const computer = list => 'computer:' + JSON.stringify([].concat(list));
@@ -22,7 +22,7 @@ export default async function(t) {
     const dataDir = await fs.mkdtemp(path.join(scratch, 'data-'));
     if (prefs) await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify(prefs));
     const log = path.join(dataDir, 'computer-log.ndjson');
-    const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_COMPUTER_DRIVER: 'fake', AGENT_HOST_COMPUTER_LOG: log, ...env }, dataDir });
+    const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_COMPUTER_DRIVER: 'fake', PLEIAD_COMPUTER_LOG: log, ...env }, dataDir });
     const cards = [];
     const state = { answer: answer ?? (() => ({ allow: true, scope: 'session' })) };
     const connect = async () => {
@@ -53,13 +53,13 @@ export default async function(t) {
     const { server, c, cards, state, connect, entries, shotUrl, dataDir, sessionsFile } = await boot();
     t.ok('hostCapabilities.computerUse: 使える', (await c.cmd('hostCapabilities')).computerUse?.supported === true);
     const instr = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: 'computer-instructions' });
-    t.ok('ply_computer の指示文が、そのターンの runArgs.computerRuntime に載って渡る', instr.events.some(e => e.type === 'text.delta' && /screenshot/.test(e.text ?? e.delta ?? '')) || (await c.cmd('loadSession', { sessionId: instr.sessionId })).messages.some(m => m.role === 'assistant' && m.text.includes('screenshot') && m.text.includes('ターミナル')));
+    t.ok('pleiad_computer の指示文が、そのターンの runArgs.computerRuntime に載って渡る', instr.events.some(e => e.type === 'text.delta' && /screenshot/.test(e.text ?? e.delta ?? '')) || (await c.cmd('loadSession', { sessionId: instr.sessionId })).messages.some(m => m.role === 'assistant' && m.text.includes('screenshot') && m.text.includes('ターミナル')));
 
     const mark1 = c.mark();
     const turn1 = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: computer([shotCall, clickCall]) });
     const s1 = turn1.sessionId;
     const card = cards.find(x => x.computerApp);
-    t.ok('承認のカードの payload: toolName ply_computer・canAlways・input {}・computerApp { agent, apps, first }', card && card.toolName === 'ply_computer' && card.kind === 'tool' && card.canAlways === true && JSON.stringify(card.input) === '{}'
+    t.ok('承認のカードの payload: toolName pleiad_computer・canAlways・input {}・computerApp { agent, apps, first }', card && card.toolName === 'pleiad_computer' && card.kind === 'tool' && card.canAlways === true && JSON.stringify(card.input) === '{}'
       && card.sessionId === s1 && card.computerApp.agent.id === 'fake' && card.computerApp.agent.label === 'Fake (test)' && card.computerApp.apps.length === 1
       && card.computerApp.apps[0].id === NOTEPAD && card.computerApp.apps[0].name === 'メモ帳' && card.computerApp.apps[0].risk === 'normal' && card.computerApp.first === true, JSON.stringify(card));
     t.ok('見出しは「{エージェント名} に「{アプリ名}」の操作を許可しますか？」', card.title === 'Fake (test) に「メモ帳」の操作を許可しますか？', card.title);
@@ -67,7 +67,7 @@ export default async function(t) {
 
     const results = turn1.events.filter(e => e.type === 'tool.result' && e.sessionId === s1);
     const starts = turn1.events.filter(e => e.type === 'tool.start' && e.sessionId === s1);
-    t.ok('tool.start は mcp__ply_computer__<ツール名> で、入力は引数', starts.map(e => e.name).join() === 'mcp__ply_computer__screenshot,mcp__ply_computer__left_click' && starts[1].input.coordinate.join() === '100,100');
+    t.ok('tool.start は mcp__pleiad_computer__<ツール名> で、入力は引数', starts.map(e => e.name).join() === 'mcp__pleiad_computer__screenshot,mcp__pleiad_computer__left_click' && starts[1].input.coordinate.join() === '100,100');
     const shotResult = results[0];
     t.ok('tool.result の text は印の行を除いた本文。images（/computer-shot/<id>.jpg）と computer（印の中身）が付く', shotResult.text === 'ディスプレイ 1 / 2・1460×821（実寸 1920×1080 を縮小）' && shotResult.images.length === 1
       && /^\/computer-shot\/[0-9a-f]{32}\.jpg$/.test(shotResult.images[0].url) && shotResult.images[0].width === 1460 && shotResult.computer.tool === 'screenshot' && shotResult.computer.state === 'ok' && shotResult.computer.title === '画面を確かめる');
@@ -126,7 +126,7 @@ export default async function(t) {
 
     // type の入力の秘密は画面へ流す tool.start で伏せる
     const typed = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: computer([shotCall, { name: 'type', arguments: { text: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789', title: '入力' } }]) });
-    const typeStart = typed.events.find(e => e.type === 'tool.start' && e.name === 'mcp__ply_computer__type');
+    const typeStart = typed.events.find(e => e.type === 'tool.start' && e.name === 'mcp__pleiad_computer__type');
     t.ok('type の tool.start の入力は、秘密らしいものを伏せる。main へは中身のまま送る', !typeStart.input.text.includes('abcdefghijklmnopqrstuvwxyz') && (await entries()).some(e => e.kind === 'call' && e.op === 'input' && e.args.actions[0].type === 'text' && e.args.actions[0].text.includes('abcdefghijklmnopqrstuvwxyz')));
 
     // ---- ロック: 2 つの会話・computer.state・止める
@@ -166,7 +166,7 @@ export default async function(t) {
     state.answer = () => null;
     const parent = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: 'hello' });
     cards.length = 0;
-    const childTask = 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: computer([shotCall, clickCall]) } });
+    const childTask = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: computer([shotCall, clickCall]) } });
     await c.runTurn({ sessionId: parent.sessionId, prompt: childTask });
     const tasks = async () => (await c.cmd('agentTasks')).filter(r => r.parentSessionId === parent.sessionId);
     const deadline = Date.now() + 30_000;
@@ -185,7 +185,7 @@ export default async function(t) {
     await server.stop();
 
     // ---- ロックの待ちが上限（短縮）を過ぎたら busy
-    const busy = await boot({ env: { AGENT_HOST_COMPUTER_LOCK_WAIT_MS: '500' } });
+    const busy = await boot({ env: { PLEIAD_COMPUTER_LOCK_WAIT_MS: '500' } });
     const m = busy.c.mark();
     const holdBusy = busy.c.runTurn({ backend: 'fake', cwd: ROOT, prompt: hold([shotCall]) });
     await busy.c.waitFor(e => e.type === 'computer.state' && e.state === 'running', { from: m, ms: 20000 });
@@ -205,11 +205,11 @@ export default async function(t) {
     const dTurn = await disabled.c.runTurn({ backend: 'fake', cwd: ROOT, prompt: computer([shotCall]) });
     t.ok('設定でオフなら MCP を渡さない', (await disabled.c.cmd('loadSession', { sessionId: dTurn.sessionId })).messages.some(m => m.text?.includes('computer: unavailable')));
     await disabled.server.stop();
-    const noDriver = await boot({ env: { AGENT_HOST_COMPUTER_DRIVER: '' } });
+    const noDriver = await boot({ env: { PLEIAD_COMPUTER_DRIVER: '' } });
     const nTurn = await noDriver.c.runTurn({ backend: 'fake', cwd: ROOT, prompt: computer([shotCall]) });
     t.ok('Electron でない起動（driver が無い）は MCP を渡さず、hostCapabilities は supported: false / reason: desktop', (await noDriver.c.cmd('hostCapabilities')).computerUse?.reason === 'desktop' && (await noDriver.c.cmd('hostCapabilities')).computerUse?.supported === false
       && (await noDriver.c.cmd('loadSession', { sessionId: nTurn.sessionId })).messages.some(m => m.text?.includes('computer: unavailable')));
-    t.ok('driver が無いときの /mcp/computer は 404（ply_agents の口とは別）', (await fetch(`http://127.0.0.1:${noDriver.server.port}/mcp/computer?token=${noDriver.server.token}`)).status === 404);
+    t.ok('driver が無いときの /mcp/computer は 404（pleiad_agents の口とは別）', (await fetch(`http://127.0.0.1:${noDriver.server.port}/mcp/computer?token=${noDriver.server.token}`)).status === 404);
     await noDriver.server.stop();
   } finally {
     for (const c of clients) c.close();

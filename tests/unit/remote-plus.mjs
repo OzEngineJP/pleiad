@@ -125,7 +125,7 @@ export default async function (t) {
   const officialUrl = `http://127.0.0.1:${officialAddr.port}`;
 
   const st = { signedIn: true, account: plus.state.accounts[UID], hostId: null, publicKey: null };
-  const plusConfig = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
+  const plusConfig = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
   const session = {
     snapshot: () => ({ signedIn: st.signedIn, account: st.signedIn ? st.account : null }),
     getIdToken: async () => plus.issueIdToken(UID),

@@ -136,7 +136,7 @@ export default async function(t) {
     await settings.set({ place: child, kind: 'instruction', value: { ...defaultKind(), prefer: { x: 'a' } } }).then(() => t.ok('指示には同名の選択を持たない', false), () => t.ok('指示には同名の選択を持たない', true));
     t.ok('不正設定で保存済み設定を壊さない', JSON.stringify(await settings.get(child)) === before);
     const dataDir = path.join(tmp, 'server-data');
-    server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } }); client = await open(server);
+    server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } }); client = await open(server);
     const none = { sources: [], excludePaths: [] }, empty = { owner: 'native', user: none, directory: none };
     // 3 種を同時に保存しても、どれも欠けずに残る
     await Promise.all(KINDS.map(kind => client.cmd('setContextSettings', { place: null, kind, value: empty })));
@@ -156,7 +156,7 @@ export default async function(t) {
     await write(path.join(docExtra, '.claude/skills/extra-skill/SKILL.md'), '---\nname: extra-skill\ndescription: extra root skill\n---\n');
     await fs.mkdir(docRepo, { recursive: true });
     const docDataDir = path.join(tmp, 'doc-server-data');
-    const docServer = await startServer({ dataDir: docDataDir, env: { AGENT_HOST_BACKENDS: 'fake', PLEIAD_SCAN_HOME: docHome, CODEX_HOME: path.join(docHome, '.codex') } });
+    const docServer = await startServer({ dataDir: docDataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_SCAN_HOME: docHome, CODEX_HOME: path.join(docHome, '.codex') } });
     const docClient = await open(docServer);
     try {
       // 表を一度編集して context-agents.json を有効化（claude-only をオフ）
@@ -191,7 +191,7 @@ export default async function(t) {
     await client.runTurn({ sessionId: turn.sessionId, prompt: 'echo:unchanged' });
     t.ok('スキャン設定で通常実行の本文は変わらない', (await client.cmd('loadSession', turn)).messages[0].text === 'echo:unchanged');
     client.close(); await server.stop();
-    server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } }); client = await open(server);
+    server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } }); client = await open(server);
     const restored = await client.cmd('contextSettings', { cwd: child });
     t.ok('同時保存した 3 種が再起動後にも残る', KINDS.every(k => restored.defaults.kinds[k].value.user.sources.length === 0 && restored.defaults.kinds[k].value.directory.sources.length === 0 && restored.defaults.kinds[k].value.owner === 'native'));
     await write(path.join(dataDir, 'context-scans.json'), 'broken');

@@ -4,7 +4,7 @@
 // 前提: ビルド済みの web/generated（vite build）。実行: node tests/browser/storage-banner.mjs
 // 設定の「ストレージ」の行も確かめる（デスクトップ相当のページ）。契約が無い起動の固定の「Pleiad Plus」のページは、Plus の account の storageEnabled が真のときだけ行を出す。
 // 契約がある起動の行は Plus が返す項目 plus-storage（Pleiad は決め打ちの行を足さない）。本物の本文は Plus が描くので、ここでは契約を差し込み、本文は撮影用の代わりの文字にしている。
-// PLY_STORAGE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す（storage-settings-* が設定の行）。
+// PLEIAD_TEST_STORAGE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す（storage-settings-* が設定の行）。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -15,7 +15,7 @@ import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
-const shots = process.env.PLY_STORAGE_SHOTS;
+const shots = process.env.PLEIAD_TEST_STORAGE_SHOTS;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-storage-banner-'));
 const text = value => ({ type: 'paragraph', attrs: { blockId: id() }, content: value ? [{ type: 'text', text: value }] : [] });
 const LIMIT = 1_000_000_000;
@@ -35,7 +35,7 @@ async function start(name) {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
-  const server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus') });
   const fixture = plus.withStore(seed);
   try {
@@ -302,7 +302,7 @@ try {
       assert.deepEqual(errors, []);
       console.log(`  OK  ${width}px ${theme}`);
     } catch (error) {
-      // 落ちた所の画面と、帯の置き場・本文の状態を残す（PLY_STORAGE_SHOTS があるとき）
+      // 落ちた所の画面と、帯の置き場・本文の状態を残す（PLEIAD_TEST_STORAGE_SHOTS があるとき）
       if (shots) {
         await (desk ?? page).screenshot({ path: path.join(shots, `fail-${width}-${theme}.png`) }).catch(() => {});
         console.log(await (desk ?? page).evaluate(() => JSON.stringify({ hash: location.hash, body: document.body.className,

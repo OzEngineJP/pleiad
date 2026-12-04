@@ -66,8 +66,8 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/backends/fake.mjs', sites: 3, targets: [
     { name: '(環境変数 FAKE_INTERNAL_LOG が指す、試験の一時ファイル。未設定なら書かない)', limit: '設定した試験の内部呼出し 1 回につき 1 行。環境変数が無ければ書かない', reason: '試験専用の身代わりが、内部呼出しへ渡った指示文を確認するための追記ログ。製品のデータ置き場には書かない', appendOnly: true },
-    { name: '(環境変数 AGENT_HOST_FAKE_MODELS が指すファイル + .calls。試験の一時ファイル。未設定なら書かない)', limit: '設定した試験の models() 1 回につき 1 行。環境変数が無ければ書かない', reason: '試験専用の身代わりが、モデル一覧の取り直し（{ refresh }）が走ったかを確認するための追記ログ。製品のデータ置き場には書かない', appendOnly: true },
-    { name: '(環境変数 AGENT_HOST_FAKE_STATE_DIR が指すフォルダーの sessions.json。試験の一時フォルダー。未設定なら書かない)', limit: '設定した試験の fake の会話の控え 1 ファイル（会話数に比例するが、試験の数件）。環境変数が無ければ書かない', reason: '試験専用の身代わりが、サーバーの再起動をまたいで会話を引き継げること（共通の試験 backend-common の「再起動後の続き」）を確認するための控え。製品のデータ置き場には書かない' },
+    { name: '(環境変数 PLEIAD_FAKE_MODELS が指すファイル + .calls。試験の一時ファイル。未設定なら書かない)', limit: '設定した試験の models() 1 回につき 1 行。環境変数が無ければ書かない', reason: '試験専用の身代わりが、モデル一覧の取り直し（{ refresh }）が走ったかを確認するための追記ログ。製品のデータ置き場には書かない', appendOnly: true },
+    { name: '(環境変数 PLEIAD_FAKE_STATE_DIR が指すフォルダーの sessions.json。試験の一時フォルダー。未設定なら書かない)', limit: '設定した試験の fake の会話の控え 1 ファイル（会話数に比例するが、試験の数件）。環境変数が無ければ書かない', reason: '試験専用の身代わりが、サーバーの再起動をまたいで会話を引き継げること（共通の試験 backend-common の「再起動後の続き」）を確認するための控え。製品のデータ置き場には書かない' },
   ] },
   { file: 'core/backends/devin-config.mjs', sites: 3, targets: [
     { name: 'devin/metadata-config/devin/config.json', limit: '固定 1 ファイル。METADATA_CONFIG の 7 個の import 無効化と hooks/auto_update/notify だけ（1 KiB 未満）', reason: 'モデル一覧の取得を専用 cwd と固定設定で行う。利用者の設定・認証情報をコピーせず、会話数によって増えない' },
@@ -213,10 +213,10 @@ export const DATA_WRITES = [
   { file: 'core/claude-mcp-file.mjs', sites: 1, targets: [
     { name: 'run/claude-mcp-<uuid>.json', limit: 'ターンごとに 1 つ。dispose で消す（消し損ねは起動時に片付ける）', reason: 'Claude へ渡す HTTP の MCP の設定（トークンを含む、権限 0600）。--mcp-config にはパスだけを渡し、トークンが argv に載らないようにする。ターン中だけの一時ファイル' },
   ] },
-  { file: 'core/ply-mcp.mjs', sites: 2, targets: [
+  { file: 'core/pleiad-mcp.mjs', sites: 2, targets: [
     { name: 'mcp-servers.json', limit: 'Pleiad に登録した MCP サーバー。ユーザーが数個作る', reason: '設定の台帳' },
   ] },
-  { file: 'core/ply-hooks.mjs', sites: 2, targets: [
+  { file: 'core/pleiad-hooks.mjs', sites: 2, targets: [
     { name: 'hooks.json', limit: 'hooks の登録・担当・場所ごとの設定。ユーザーが数個作る', reason: '設定の台帳' },
     { name: 'hooks.broken-<日時>.json', limit: '修復ボタンを押すたびに 1 個', reason: '壊れた設定の退避' },
   ] },
@@ -265,7 +265,7 @@ export const DATA_WRITES = [
     { name: '(置き場の外) 版ごとの実行場所の run/holder-<キー>-v<規約の版>.json', limit: '固定の小ささ（pid・パイプの名前・秘密・世代・版）。保持役 1 つにつき 1 ファイル', reason: 'サーバーがターンの保持役のパイプにつなぐための名前・秘密（権限 0600。起動ごとに書き直し、終了で自分のものだけ消す。データ置き場には書かない。docs/specs/desktop.md）' },
   ] },
   { file: 'core/server-log.mjs', sites: 1, targets: [
-    { name: '(置き場の外) 版ごとの実行場所（AGENT_HOST_SERVER_LOG）の logs/server.log と、1 世代前の server.log.old', limit: 'SERVER_LOG_MAX_BYTES=1MB を超えたら .old へ回す（2 つで約 2MB まで）', reason: 'main の子でない形で起こしたサーバー（stdio が無い）の標準出力・標準エラー。起動の失敗の理由を main が末尾から読む。追記だけで、回すときは名前を替えるだけ', appendOnly: true },
+    { name: '(置き場の外) 版ごとの実行場所（PLEIAD_SERVER_LOG）の logs/server.log と、1 世代前の server.log.old', limit: 'SERVER_LOG_MAX_BYTES=1MB を超えたら .old へ回す（2 つで約 2MB まで）', reason: 'main の子でない形で起こしたサーバー（stdio が無い）の標準出力・標準エラー。起動の失敗の理由を main が末尾から読む。追記だけで、回すときは名前を替えるだけ', appendOnly: true },
   ] },
   { file: 'core/backend-shape-diagnostics.mjs', sites: 1, targets: [
     { name: 'backend-shape-errors.log', limit: 'MAX_BYTES=64KiB。超えたら新しい半分だけ残す。同じ組は重複させない', reason: '非公開形式の変化の記録' },
@@ -393,6 +393,6 @@ export const DATA_WRITES = [
     { name: 'compaction-schedule.json', limit: '予約中の会話の数。猶予 8 分で捨てる一時のもの', reason: '自動圧縮の予約の台帳' },
     { name: 'onboarding.json', limit: '固定', reason: '初回表示済みの印とセットアップ結果' },
     { name: 'uploads/<会話>/<時刻>_<名前>', limit: '添付 1 つ 1 ファイル（ATTACH_MAX_BYTES=100MiB）', reason: '成果物（書き換えない）' },
-    { name: '(置き場の外) AGENT_HOST_COMPUTER_LOG', limit: 'テスト用の環境変数が指すファイルへの追記', reason: 'テストの確認用。既定では書かない' },
+    { name: '(置き場の外) PLEIAD_COMPUTER_LOG', limit: 'テスト用の環境変数が指すファイルへの追記', reason: 'テストの確認用。既定では書かない' },
   ] },
 ];

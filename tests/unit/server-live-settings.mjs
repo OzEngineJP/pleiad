@@ -20,7 +20,7 @@ async function withServer(env, fn) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-live-settings-')));
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir, { recursive: true });
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...env }, dataDir, timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...env }, dataDir, timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   try {
     await fn(c, server);
@@ -142,7 +142,7 @@ export default async function (t) {
     t.ok('送ったときも「…変えました」の跡の行を残す', modeTrace?.settingsChange?.changes?.[0]?.field === 'mode' && modeTrace.settingsChange.changes[0].to === 'auto', JSON.stringify(modeTrace));
   });
 
-  // ---- 止めずに承認モードを変えたら、Pleiad 自身の判定（ply_control の書く操作など）も今のモードで見る（v3 の不具合 10）
+  // ---- 止めずに承認モードを変えたら、Pleiad 自身の判定（pleiad_control の書く操作など）も今のモードで見る（v3 の不具合 10）
   await withServer({}, async (c, server) => {
     const base = `http://127.0.0.1:${server.port}`;
     const first = await c.runTurn({ prompt: 'control-info', sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 30_000 });

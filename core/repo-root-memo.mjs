@@ -1,6 +1,6 @@
 // cwd の git の本体のフォルダーを、短い間だけ覚える（core/secrets.mjs の placesOf が使う）。
 //
-// 秘密情報と変数を渡す場所の判定は、ターンの始まり・ply_shell のコマンドのたびに envFor → placesOf → repoInfo で
+// 秘密情報と変数を渡す場所の判定は、ターンの始まり・pleiad_shell のコマンドのたびに envFor → placesOf → repoInfo で
 // `git rev-parse` を 1 本起こして cwd のリポジトリを調べていた（Windows は子プロセスの起動が主スレッドを止める。1 回 約 20 ms、
 // 本番の 60 秒で 9 回）。答え（どのリポジトリの中か）はほぼ変わらないので、場所ごとに覚えて使い回す。
 //

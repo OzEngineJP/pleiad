@@ -14,9 +14,9 @@ let shared = null;   // { id, promise }
 export async function holderLink({ dataDir, root, launch = true, idleMs = undefined, ...options } = {}) {
   if (!dataDir || !root) throw Object.assign(new Error('holderLink needs dataDir and root'), { code: 'HOLDER_CONFIG' });
   // 長く生きる子を core/process.start 以外から保持役へ載せる道も、起動時の idle 上書きを使う。
-  // テストのサーバーは AGENT_HOST_HOLDER_IDLE_MS を bootEnv に退避するため、呼び出し側が渡さないと既定の 10 分になる。
+  // テストのサーバーは PLEIAD_HOLDER_BOOT_IDLE_MS を bootEnv に退避するため、呼び出し側が渡さないと既定の 10 分になる。
   if (idleMs === undefined) {
-    const configured = bootEnv('AGENT_HOST_HOLDER_IDLE_MS');
+    const configured = bootEnv('PLEIAD_HOLDER_BOOT_IDLE_MS');
     if (configured) idleMs = Number(configured);
   }
   const id = `${path.resolve(dataDir)}\n${root}`;

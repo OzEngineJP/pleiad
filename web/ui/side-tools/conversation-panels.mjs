@@ -270,9 +270,9 @@ export function createConversationPanels(dependencies) {
         },
       });
     };
-    document.addEventListener('ply-context-usage', paint);
+    document.addEventListener('pleiad-context-usage', paint);
     sheet.dialog.addEventListener('close', () => {
-      document.removeEventListener('ply-context-usage', paint);
+      document.removeEventListener('pleiad-context-usage', paint);
       controls.dispose();
     }, { once: true });
     paint(); sheet.open();
@@ -470,7 +470,7 @@ export function createConversationPanels(dependencies) {
   }
 
   function bindBrowserToggle() {
-    document.addEventListener('ply-browser-toggle', event => {
+    document.addEventListener('pleiad-browser-toggle', event => {
       void panels.toggleBrowser(event.detail?.sessionId, event.target).catch(reportPanelError);
     });
   }

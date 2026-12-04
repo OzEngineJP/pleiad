@@ -262,7 +262,7 @@ export default async function (t) {
     {
       const d = await fresh();
       await seed(d, { endpoints: [EP(EP1)] });
-      const w = wire(d, { env: { AGENT_HOST_VOICE_API: fake.url } });
+      const w = wire(d, { env: { PLEIAD_VOICE_API: fake.url } });
       await w.apiKeys.init();
       t.ok('形の悪いキーは断る', (await rejects(() => w.apiKeys.add({ provider: 'openrouter', label: 'x', key: 'has space' })))?.code === 'INVALID_KEY');
       const { id } = await w.apiKeys.add({ provider: 'openrouter', label: '  仕事用  ', key: A });
@@ -296,12 +296,12 @@ export default async function (t) {
       const ok = await w.apiKeys.check(id);
       t.ok('確かめる: OpenRouter の GET /key。結果は台帳に残り、値は出ない', ok.ok === true && fake.records.key === 1 && (await w.apiKeys.list()).keys[0].lastCheck?.ok === true && !JSON.stringify(ok).includes(B));
       const bad = await startFakeOpenRouter({ keyStatus: 401 });
-      const w2 = wire(d, { env: { AGENT_HOST_VOICE_API: bad.url } });
+      const w2 = wire(d, { env: { PLEIAD_VOICE_API: bad.url } });
       await w2.apiKeys.init();
       const invalid = await w2.apiKeys.check(id);
       t.ok('401 は invalid、確認の失敗として記録する', invalid.ok === false && invalid.code === 'invalid' && (await w2.apiKeys.list()).keys[0].lastCheck?.code === 'invalid');
       await bad.close();
-      const down = wire(d, { env: { AGENT_HOST_VOICE_API: 'http://127.0.0.1:9' } });
+      const down = wire(d, { env: { PLEIAD_VOICE_API: 'http://127.0.0.1:9' } });
       await down.apiKeys.init();
       t.ok('つながらなければ unreachable', (await down.apiKeys.check(id)).code === 'unreachable');
       const lite = await w.apiKeys.add({ provider: 'custom', label: 'LiteLLM', key: L });
@@ -321,7 +321,7 @@ export default async function (t) {
     {
       const d = await fresh();
       await seed(d);
-      const w = wire(d, { env: { AGENT_HOST_VOICE_API: fake.url } });
+      const w = wire(d, { env: { PLEIAD_VOICE_API: fake.url } });
       await w.apiKeys.init();
       const { id: keyId } = await w.apiKeys.add({ provider: 'custom', label: '社内 LiteLLM', key: L });
       const input = { agent: 'claude', name: '社内', preset: 'custom', baseUrl: compatApi.url, authMode: 'auto', keyRef: keyId,

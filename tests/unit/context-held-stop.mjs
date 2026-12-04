@@ -26,15 +26,15 @@ async function previousServer(h, specs) {
 
 async function withHolder(fn) {
   const h = await startHolder();
-  const saved = { root: process.env.AGENT_HOST_RUNTIME_ROOT, mcp: process.env.AGENT_HOST_MCP_HOLDER };
-  process.env.AGENT_HOST_RUNTIME_ROOT = h.root;
-  delete process.env.AGENT_HOST_MCP_HOLDER;
+  const saved = { root: process.env.PLEIAD_RUNTIME_ROOT, mcp: process.env.PLEIAD_MCP_HOLDER };
+  process.env.PLEIAD_RUNTIME_ROOT = h.root;
+  delete process.env.PLEIAD_MCP_HOLDER;
   const bridges = [];
   try { await fn(h, options => { const bridge = createContextBridge({ dataDir: h.dataDir, ...options }); bridges.push(bridge); return bridge; }); }
   finally {
     for (const bridge of bridges) await bridge.dispose({ keepHeld: true }).catch(() => {});
-    if (saved.root === undefined) delete process.env.AGENT_HOST_RUNTIME_ROOT; else process.env.AGENT_HOST_RUNTIME_ROOT = saved.root;
-    if (saved.mcp !== undefined) process.env.AGENT_HOST_MCP_HOLDER = saved.mcp;
+    if (saved.root === undefined) delete process.env.PLEIAD_RUNTIME_ROOT; else process.env.PLEIAD_RUNTIME_ROOT = saved.root;
+    if (saved.mcp !== undefined) process.env.PLEIAD_MCP_HOLDER = saved.mcp;
     await h.stop();
   }
 }

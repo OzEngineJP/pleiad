@@ -3,7 +3,7 @@
 // 引数: <データ置き場> <時計のずらし（ミリ秒）> <子の番号>
 import path from 'node:path';
 import { createSecretStore } from '../../core/secret-store.mjs';
-import { createPlyMcp } from '../../core/ply-mcp.mjs';
+import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 
 const [dataDir, offset, id] = process.argv.slice(2);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 export const name = 'antigravity-usage';
 export const title = '実アカウントの Antigravity 使用枠（推論なし）';
-export const serverEnv = { AGENT_HOST_BACKENDS: 'antigravity' };
+export const serverEnv = { PLEIAD_BACKENDS: 'antigravity' };
 export default async function(t, ctx) {
   const client = await ctx.open();
   try {

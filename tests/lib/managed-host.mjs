@@ -16,6 +16,6 @@ await import('../../core/server.mjs');
 
 // Simulate code mutating the process environment after startup, and an old
 // conversation left by an unmanaged host.
-delete process.env.AGENT_HOST_KIND;
+delete process.env.PLEIAD_KIND;
 const store = await import('../../core/store.mjs');
 await store.setMeta('managed-test-old-session', { backend: 'fake' });

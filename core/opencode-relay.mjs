@@ -7,8 +7,8 @@ import {t} from './i18n.mjs';
 
 export const OPENCODE_RELAY_PATH = '/mcp/opencode';
 /** OpenCode の MCP のサーバー名 -> runArgs の口の名前 */
-// ply_context は Pleiad 担当のコンテキストのターン（専用のサーバー）だけ。口はターンごとのトークン
-export const RELAY_SERVERS = Object.freeze({ ply_agents: 'agentRuntime', ply_control: 'controlRuntime', ply_computer: 'computerRuntime', ply_browser: 'browserRuntime', ply_context: 'contextRuntime', ply_shell: 'shellRuntime' });
+// pleiad_context は Pleiad 担当のコンテキストのターン（専用のサーバー）だけ。口はターンごとのトークン
+export const RELAY_SERVERS = Object.freeze({ pleiad_agents: 'agentRuntime', pleiad_control: 'controlRuntime', pleiad_computer: 'computerRuntime', pleiad_browser: 'browserRuntime', pleiad_context: 'contextRuntime', pleiad_shell: 'shellRuntime' });
 /** 旧版の偽装用引数が残っていても、信頼せず転送前に捨てる。 */
 export const SESSION_ARG = '_pleiadSession';
 const BODY_MAX = 4 * 1024 * 1024;

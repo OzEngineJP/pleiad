@@ -9,6 +9,7 @@ import path from 'node:path';
 import { AcpClient } from './acp-client.mjs';
 import { cliCommand, spawnCli } from '../cli-installation.mjs';
 import { antigravityLimit } from './antigravity-limit.mjs';
+import { AGENT_NAME } from './antigravity-context.mjs';
 import { t } from '../i18n.mjs';
 
 export const MAX_AGY_FRAME_BYTES = 64 * 1024 * 1024;
@@ -123,13 +124,13 @@ export function authRefusalReason(text) {
   return s.length > 300 ? `${s.slice(0, 299)}…` : s;
 }
 
-/** `agy acp` の引数。restricted は Skills・MCP を止める会話（agent 定義 ply-context を使う） */
+/** `agy acp` の引数。restricted は Skills・MCP を止める会話（agent 定義 pleiad-context を使う） */
 export function agyAcpArgs({ cwd, home, extraDirs = [], restricted = false, skipPermissions = false, profile = agyLaunchProfile() } = {}) {
   return ['acp',
     ...(cwd ? ['--add-dir', cwd] : []),
     ...(home ? ['--add-dir', home] : []),
     ...extraDirs.flatMap(dir => ['--add-dir', dir]),
-    ...(restricted ? ['--agent', 'ply-context'] : []),
+    ...(restricted ? ['--agent', AGENT_NAME] : []),
     ...(skipPermissions ? ['--dangerously-skip-permissions'] : []),
     ...(profile?.args ?? [])];
 }

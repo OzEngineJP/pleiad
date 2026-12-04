@@ -32,7 +32,7 @@ export default async function (t) {
   sh(repo, 'update-ref', 'refs/pleiad/turn/old-session/1-end', first0);
   sh(repo, 'update-ref', 'refs/pleiad/archive/keep', first0);
 
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   const refs = () => sh(repo, 'for-each-ref', '--format=%(refname)', 'refs/pleiad/').split('\n').filter(Boolean);
   // この試験が最初から置いた ref（old-session と archive）を除いた、新しく作られた ref
@@ -107,9 +107,9 @@ export default async function (t) {
     sh(repo, 'worktree', 'add', '-q', '-b', 'pleiad/ply-1', wt);
     const childSteps = { steps: [{ tool: 'Bash', input: { command: 'work' }, result: 'ok', ask: true }, { text: '終わった' }] };
     const parentFrom = c.mark();
-    const parentRun = c.runTurn({ backend: 'fake', cwd: repo, prompt: ply('ply_delegate', { kind: 'implement', backend: 'fake', task: `steps:${JSON.stringify(childSteps)}`, cwd: wt }) });
+    const parentRun = c.runTurn({ backend: 'fake', cwd: repo, prompt: ply('pleiad_delegate', { kind: 'implement', backend: 'fake', task: `steps:${JSON.stringify(childSteps)}`, cwd: wt }) });
     // 子のツールを承認待ちに止め、子が作業場所を変え終わるまで終わらせない（実時間の長さで待たない）。
-    // 親は ply_delegate を返すと子を待たずにターンを終えられるので、親のターンの終わりとは競わせず、子の承認だけを待つ（issue #73）
+    // 親は pleiad_delegate を返すと子を待たずにターンを終えられるので、親のターンの終わりとは競わせず、子の承認だけを待つ（issue #73）
     const started = await c.waitFor((e) => e.type === 'permission', { from: parentFrom, ms: 30_000 });
     await fs.writeFile(path.join(wt, 'w1.txt'), 'a\nb\n');
     sh(wt, 'add', '.'); sh(wt, 'commit', '-q', '-m', 'child: w1');
@@ -123,11 +123,11 @@ export default async function (t) {
     const notices = [];
     for (let i = 0; i < 300 && !notices.length; i++) { notices.push(...c.since(parentFrom).filter((e) => e.type === 'taskNotice' && /Pleiad タスク完了通知/.test(e.text))); await sleep(100); }
     t.ok('完了通知は届くが、「変更: …」の行は無い（worktree を切らない子には作業場所の行も無い）', notices.length > 0 && notices.every((n) => !/変更:/.test(n.text) && !/作業場所: worktree/.test(n.text) && !/\{\{/.test(n.text)), notices.map((n) => n.text).join('\n---\n').slice(0, 600));
-    // ply_task_status にも gitSummary は無い
+    // pleiad_task_status にも gitSummary は無い
     for (let i = 0; i < 300 && (await c.cmd('running')).turns.length; i++) await sleep(100);
-    const status2 = await c.runTurn({ sessionId: parent.sessionId, prompt: ply('ply_task_status', { taskId: row.taskId }) });
+    const status2 = await c.runTurn({ sessionId: parent.sessionId, prompt: ply('pleiad_task_status', { taskId: row.taskId }) });
     const reply = (await c.cmd('loadSession', { sessionId: status2.sessionId })).messages.filter((m) => m.role === 'assistant').at(-1)?.text ?? '';
-    t.ok('ply_task_status の結果に gitSummary・git は無い', reply.includes('"taskId"') && !reply.includes('gitSummary') && !reply.includes('"git"'), reply.slice(0, 400));
+    t.ok('pleiad_task_status の結果に gitSummary・git は無い', reply.includes('"taskId"') && !reply.includes('gitSummary') && !reply.includes('"git"'), reply.slice(0, 400));
     t.ok('委譲の子も隠し ref を作らない', made().length === 0 && !refs().some((r) => r.startsWith('refs/pleiad/turn/')), refs().join());
   } finally {
     c.close();

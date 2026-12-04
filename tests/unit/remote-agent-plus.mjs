@@ -5,7 +5,7 @@
 //   - AI の線（agentOpen）が plus の資格と鍵で張られ、ready になる（前は own の資格だけを探して張らなかった）
 //   - Plus を使えない間（plusAuth が null）は plus の記録に線を張らない
 //   - 同じホストに own と plus があるときは own を選ぶ（pickHostRecord。窓と同じ規則）
-//   - 端末のローカルのサーバー（main の身代わり tests/lib/remote-agent-parent-port.mjs）から ply_delegate { host } で任せられる
+//   - 端末のローカルのサーバー（main の身代わり tests/lib/remote-agent-parent-port.mjs）から pleiad_delegate { host } で任せられる
 // LLM も外のネットワークも使わない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -27,7 +27,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { createRemoteDevice, pickHostRecord } from '../../core/remote/device.mjs';
 
 export const name = 'remote-agent-plus';
-export const title = 'Plus 経由だけの PC へ端末の AI から任せる: plus の資格で AI の線が張られ ready・Plus を使えない間は張らない・own と plus の選び方・ply_delegate { host }';
+export const title = 'Plus 経由だけの PC へ端末の AI から任せる: plus の資格で AI の線が張られ ready・Plus を使えない間は張らない・own と plus の選び方・pleiad_delegate { host }';
 
 const UID = 'user-plus-agent-1';
 const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
@@ -84,7 +84,7 @@ export default async function (t) {
     },
   });
   const st = { signedIn: true, account: plus.state.accounts[UID] };
-  const plusConfig = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: hostDataDir, appVersion: 'test' });
+  const plusConfig = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir: hostDataDir, appVersion: 'test' });
   const session = {
     snapshot: () => ({ signedIn: st.signedIn, account: st.signedIn ? st.account : null }),
     getIdToken: async () => plus.issueIdToken(UID),
@@ -228,9 +228,9 @@ export default async function (t) {
       JSON.stringify(ls));
     await flaky.closeAll();
 
-    // ---- 端末のローカルのサーバー（main の身代わり付き）から ply_delegate { host } で任せる
+    // ---- 端末のローカルのサーバー（main の身代わり付き）から pleiad_delegate { host } で任せる
     term = await startServer({
-      env: { AGENT_HOST_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir, FAKE_REMOTE_DEVICE_PLUS_ID_TOKEN: plus.issueIdToken(UID) },
+      env: { PLEIAD_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir, FAKE_REMOTE_DEVICE_PLUS_ID_TOKEN: plus.issueIdToken(UID) },
       dataDir: termDir, entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'), timeoutMs: 60_000,
     });
     ct = await open({ port: term.port, token: term.token });
@@ -238,15 +238,15 @@ export default async function (t) {
     let sid = null;
     const delegate = async () => {
       const r = await ct.runTurn({ ...(sid ? { sessionId: sid } : { backend: 'fake', cwd: ROOT }),
-        prompt: prompt('ply_delegate', { host: 'plus-desk', kind: 'mechanical', backend: 'fake', task: 'echo:VIA_PLUS', title: 'Plus 経由で任せる' }) }, { ms: 60_000 });
+        prompt: prompt('pleiad_delegate', { host: 'plus-desk', kind: 'mechanical', backend: 'fake', task: 'echo:VIA_PLUS', title: 'Plus 経由で任せる' }) }, { ms: 60_000 });
       sid ??= r.sessionId;
       const res = toolResult(r);
-      if (res.isError && res.text !== last?.text) t.note(`ply_delegate: ${res.text.slice(0, 300)}`);
+      if (res.isError && res.text !== last?.text) t.note(`pleiad_delegate: ${res.text.slice(0, 300)}`);
       return res.isError ? (last = res, null) : res;
     };
     let last = null;
-    const started = await until(delegate, 30_000, 'Plus 経由のホストへ ply_delegate { host } が通る').catch(e => { e.message += ` 最後の答え: ${last?.text?.slice(0, 200)}`; throw e; });
-    t.ok('ply_delegate { host } が Plus 経由のホストへ届き、taskId と host の名前が返る',
+    const started = await until(delegate, 30_000, 'Plus 経由のホストへ pleiad_delegate { host } が通る').catch(e => { e.message += ` 最後の答え: ${last?.text?.slice(0, 200)}`; throw e; });
+    t.ok('pleiad_delegate { host } が Plus 経由のホストへ届き、taskId と host の名前が返る',
       started.json?.taskId === 'ply-task-0a1b2c3d-0000-4000-8000-000000000001' && started.json.host === 'plus-desk', started.text.slice(0, 200));
     const call = invoked.find(c => c.op === 'delegate');
     t.ok('ホストの口に、その端末から delegate の依頼が届く（依頼文と依頼元の会話）',

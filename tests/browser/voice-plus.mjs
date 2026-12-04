@@ -69,7 +69,7 @@ async function nextExternal() {
 
 try {
   server = await startServer({ dataDir: path.join(scratch, 'data'), entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_LOCALE: process.env.SHOT_LANG || 'ja', PLUS_EXTERNAL_CAPTURE: captureFile },
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLEIAD_LOCALE: process.env.SHOT_LANG || 'ja', PLUS_EXTERNAL_CAPTURE: captureFile },
     timeoutMs: 60_000 });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   const admin = await open({ port: server.port, token: server.token });
@@ -104,7 +104,7 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => { throw e; });
   page.on('console', m => console.log('PAGE', m.type(), m.text().slice(0, 200)));
-  await page.addInitScript(() => { try { localStorage.setItem('ply-voice-debug', '1'); } catch {} });
+  await page.addInitScript(() => { try { localStorage.setItem('pleiad-voice-debug', '1'); } catch {} });
   await page.goto(url, { waitUntil: 'load' });
   const callButton = page.locator('main > header.top .vc-call');
 

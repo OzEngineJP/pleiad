@@ -17,8 +17,8 @@ export default async function (t) {
   const codexState = path.join(scratch, 'codex');
   await fs.mkdir(codexState);
   const accountEnv = await claudeAccountServerEnv(path.join(scratch, 'fake-cli'));
-  const launch = () => startServer({ env: { AGENT_HOST_BACKENDS: 'fake,codex', AGENT_HOST_FAKE_GATE_DIR: scratch, ...accountEnv,
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_STATE_DIR: codexState }, dataDir });
+  const launch = () => startServer({ env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_FAKE_GATE_DIR: scratch, ...accountEnv,
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_STATE_DIR: codexState }, dataDir });
   let server = await launch();
   t.ok('fake サーバーを起動', Number.isFinite(server.port), server.tail());
   let c = await open({ port: server.port, token: server.token, autoAllow: true });

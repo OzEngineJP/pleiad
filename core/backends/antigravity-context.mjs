@@ -13,7 +13,7 @@
 //       mcpServers で渡す（agy はその応答を返す前に preload を終える）。接続先とトークンは env で渡す（core/agy-context-relay.mjs）
 //   - agy 1.5.21 以降、MCP のツールは `<mcp_servers>` と call_mcp_tool ではなく `mcp_<サーバー名>_<ツール名>` の
 //     直接のツールとして渡る。ただしカスタムエージェント（inheritMcp: false）の session/new では、ACP の mcpServers を
-//     preload しても許されず（`server ply_context is not allowed in this context`）ツールが 1 つも渡らない。
+//     preload しても許されず（`server pleiad_context is not allowed in this context`）ツールが 1 つも渡らない。
 //     frontmatter に名前で書くと遅延の call_mcp_tool だけになり、`["名前"]`・`{ 名前: {} }` はエージェントの読み込みに失敗して
 //     既定のエージェントへ落ちる（制限が消える）。同じ会話を session/resume（だめなら load）で付け直すと渡る
 //     → 制限した会話は session/new の直後に resume し直す（core/backends/antigravity.mjs。1.5.22 で 2026-12-02 実測）
@@ -31,10 +31,10 @@
 //     → そのファイルは Pleiad が探索して発言の前に足して渡す（core/backends/antigravity.mjs。issue #107）
 //   - agy 1.5.23 は MCP のツールを、説明と引数の定義（inputSchema の JSON）の大きさが小さい順に、全部のサーバーを
 //     合わせて約 57〜59 KB まで宣言し、残りは直接のツールにも遅延の一覧にも出さずに落とす（制限の有無によらない。
-//     サーバーを分けても枠は共有。2026-12-04 に gateway を偽装して実測）。外部 MCP が多いと、説明の長い ply_delegate（約 6 KB）や
+//     サーバーを分けても枠は共有。2026-12-04 に gateway を偽装して実測）。外部 MCP が多いと、説明の長い pleiad_delegate（約 6 KB）や
 //     大きい外部 MCP ツールが落ちる
-//     → 中継の ply_agents は説明を短くした口（core/agent-bridge.mjs の briefUrl）につなぎ、詳しい使い方（delegateGuide）は発言の前に足す。
-//       外部 MCP は全 AI 共通で ply_context 側が直接公開の予算・優先度（core/context-mcp-tools.mjs）に収め、入りきらない分は小さな汎用ツール
+//     → 中継の pleiad_agents は説明を短くした口（core/agent-bridge.mjs の briefUrl）につなぎ、詳しい使い方（delegateGuide）は発言の前に足す。
+//       外部 MCP は全 AI 共通で pleiad_context 側が直接公開の予算・優先度（core/context-mcp-tools.mjs）に収め、入りきらない分は小さな汎用ツール
 //       2 つ（mcp_search・mcp_call）で到達させる
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -45,7 +45,7 @@ import { docStopsNative } from './context-capabilities.mjs';
 import { t, agentT } from '../i18n.mjs';
 import { agyHooksFileAt } from '../hooks-plan.mjs';
 
-export const AGENT_NAME = 'ply-context';
+export const AGENT_NAME = 'pleiad-context';
 const RELAY = fileURLToPath(new URL('../agy-context-relay.mjs', import.meta.url));
 const root = () => path.join(dir(), 'context');
 
@@ -53,7 +53,7 @@ const root = () => path.join(dir(), 'context');
  * カスタムエージェントに渡すツール。**書かないと書き込みもコマンド実行もできない**（冒頭の実測）。
  *
  * agy 1.2.7 で確かめたこと:
- *   - `tools: "*"` は書き込み系こそ入るが、**mcpServers のツールを落とす**。ply_context が使えなくなるので採らない
+ *   - `tools: "*"` は書き込み系こそ入るが、**mcpServers のツールを落とす**。pleiad_context が使えなくなるので採らない
  *   - 配列なら MCP のツールは書かなくても足される（`call_mcp_tool` / `list_resources` / `read_resource` は
  *     **書くと落ちる**。レジストリに名前が無い）
  *   - `init` が出す 57 個のうち、配列に名前を書けるのはここに並べた 22 個だけ。
@@ -116,10 +116,10 @@ export function relayMcpServers({ env = {}, contextEnabled = false, agentsEnable
   const kinds = [contextEnabled && 'context', agentsEnabled && 'agents', computerEnabled && 'computer', browserEnabled && 'browser', controlEnabled && 'control'].filter(Boolean);
   if (!kinds.length) return [];
   const pairs = Object.entries({ ...env, ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }).map(([name, value]) => ({ name, value: String(value) }));
-  return [{ name: `ply_${kinds[0]}`, command: execPath, args: [RELAY, ...kinds.map(kind => `--${kind}`)], env: pairs }];
+  return [{ name: `pleiad_${kinds[0]}`, command: execPath, args: [RELAY, ...kinds.map(kind => `--${kind}`)], env: pairs }];
 }
 
-/** 制限した会話（ネイティブの Skills・MCP を止める）か。このときだけ agent 定義（--agent ply-context）を使う */
+/** 制限した会話（ネイティブの Skills・MCP を止める）か。このときだけ agent 定義（--agent pleiad-context）を使う */
 export function agyRestricted(owners = {}) {
   return owners.skill === 'ply' || owners.mcp === 'ply';
 }
@@ -132,7 +132,7 @@ export function systemPromptAppend({ prompt, cwd, home, locale }) {
 /**
  * agent.md の中身。frontmatter の値は JSON で書く（YAML としても読める）。
  * locale は会話の言語（説明・見出し・注意書きはエージェントが読むので、その言語で書く。agent 名前空間）。
- * Pleiad の中継（ply_context・ply_agents など）はここに書かず、relayMcpServers を ACP の mcpServers で渡す
+ * Pleiad の中継（pleiad_context・pleiad_agents など）はここに書かず、relayMcpServers を ACP の mcpServers で渡す
  */
 export function agentDefinition({ owners, prompt, cwd, home, locale }) {
   const front = [
@@ -155,8 +155,8 @@ export function agentDefinition({ owners, prompt, cwd, home, locale }) {
 
 /**
  * 会話用のエージェントを Pleiad の置き場（<data>/antigravity/context/<pid>-<乱数>/）に書く。
- * `--add-dir <home> --agent ply-context` で agy に見せ、env を agy の環境変数に足す。agy が終わったら cleanup で消す。
- * computer は ply_computer の接続先（{ url, authorization }）。あれば 2 本目の中継を書き、env で渡す
+ * `--add-dir <home> --agent pleiad-context` で agy に見せ、env を agy の環境変数に足す。agy が終わったら cleanup で消す。
+ * computer は pleiad_computer の接続先（{ url, authorization }）。あれば 2 本目の中継を書き、env で渡す
  */
 export async function prepareAgent({ owners, prompt, cwd, url, authorization, locale, context = true, restricted = false, hooks = null, computer = null, agents = null, browser = null, control = null, held = false }) {
   // 保持役に載せる agy（無停止の更新 段階 3）の置き場は held-<乱数>。持ち主はサーバーの pid ではなく、走っている agy（サーバーが入れ替わっても残る）なので、
@@ -165,7 +165,7 @@ export async function prepareAgent({ owners, prompt, cwd, url, authorization, lo
   const home = path.join(root(), name);
   if (held) ownHomes.add(name);
   await fs.promises.mkdir(path.join(home, '.agents'), { recursive: true, mode: 0o700 });
-  // context: カスタムエージェント（agent.md）を書くか（Pleiad のコンテキストかブラウザーの指示・委譲の橋を渡すとき）。ply_context の中継は url があるときだけ
+  // context: カスタムエージェント（agent.md）を書くか（Pleiad のコンテキストかブラウザーの指示・委譲の橋を渡すとき）。pleiad_context の中継は url があるときだけ
   if (context && restricted) {
     const file = path.join(home, '.agents', 'agents', AGENT_NAME, 'agent.md');
     await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -184,14 +184,14 @@ export async function prepareAgent({ owners, prompt, cwd, url, authorization, lo
     runs = path.join(dir, 'runs.jsonl');
   }
   const env = {
-    ...(url ? { PLY_CONTEXT_URL: url, PLY_CONTEXT_AUTHORIZATION: authorization } : {}),
-    ...(agents?.url ? { PLY_AGENTS_URL: agents.url, PLY_AGENTS_AUTHORIZATION: agents.authorization } : {}),
-    ...(computer?.url ? { PLY_COMPUTER_URL: computer.url, PLY_COMPUTER_AUTHORIZATION: computer.authorization } : {}),
-    ...(browser?.url ? { PLY_BROWSER_URL: browser.url, PLY_BROWSER_AUTHORIZATION: browser.authorization } : {}),
-    // PLY_CONTROL_* は中継の接続先（MCP の URL）。PLEIAD_CONTROL_* は会話のシェルの pleiad CLI を同じ会話に束縛する接続情報
-    ...(control?.url ? { PLY_CONTROL_URL: control.url, PLY_CONTROL_AUTHORIZATION: control.authorization, ...control.env } : {}),
-    // PLY_CONTEXT_LOCALE は中継が agy へ返すエラーの言語（会話の言語。core/agy-context-relay.mjs）
-    ...(locale ? { PLY_CONTEXT_LOCALE: locale } : {}),
+    ...(url ? { PLEIAD_MCP_RELAY_CONTEXT_URL: url, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: authorization } : {}),
+    ...(agents?.url ? { PLEIAD_MCP_RELAY_AGENTS_URL: agents.url, PLEIAD_MCP_RELAY_AGENTS_AUTHORIZATION: agents.authorization } : {}),
+    ...(computer?.url ? { PLEIAD_MCP_RELAY_COMPUTER_URL: computer.url, PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION: computer.authorization } : {}),
+    ...(browser?.url ? { PLEIAD_MCP_RELAY_BROWSER_URL: browser.url, PLEIAD_MCP_RELAY_BROWSER_AUTHORIZATION: browser.authorization } : {}),
+    // PLEIAD_MCP_RELAY_CONTROL_* は中継の接続先（MCP の URL）。PLEIAD_CONTROL_* は会話のシェルの pleiad CLI を同じ会話に束縛する接続情報
+    ...(control?.url ? { PLEIAD_MCP_RELAY_CONTROL_URL: control.url, PLEIAD_MCP_RELAY_CONTROL_AUTHORIZATION: control.authorization, ...control.env } : {}),
+    // PLEIAD_MCP_RELAY_CONTEXT_LOCALE は中継が agy へ返すエラーの言語（会話の言語。core/agy-context-relay.mjs）
+    ...(locale ? { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: locale } : {}),
   };
   return {
     home,

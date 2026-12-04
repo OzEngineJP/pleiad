@@ -1,5 +1,5 @@
 // Claude のアカウントの認可を server の配線で通す（claudeLoginStart / claudeLoginCode / claudeLoginCancel と claudeLogin イベント）。
-// Claude Code の代わりに偽の CLI（tests/lib/fake-claude-login.mjs）を AGENT_HOST_CLAUDE_BIN で渡す。本物のログインもネットワークも使わない。
+// Claude Code の代わりに偽の CLI（tests/lib/fake-claude-login.mjs）を PLEIAD_CLAUDE_BIN で渡す。本物のログインもネットワークも使わない。
 // アカウントは名前と claude.ai のログインで作り、済んだときだけ載せる。前の版の会話用のトークンは起動時に消す。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -23,7 +23,7 @@ export default async function (t) {
     { id: LEGACY_ID, name: '前の版', createdAt: '2026-01-01T00:00:00.000Z', tokenOrg: ORG_WORK, tokenCheckedAt: '2026-01-01T00:00:00.000Z' }] }));
   await fs.mkdir(path.join(scratch, 'claude-login-tmp', 'scratch-1'), { recursive: true });
   const server = await startServer({ dataDir: scratch, env: {
-    AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CLAUDE_BIN: `"${process.execPath}" "${FAKE_CLI}"`, FAKE_CLAUDE_LOG: log,
+    PLEIAD_BACKENDS: 'fake', PLEIAD_CLAUDE_BIN: `"${process.execPath}" "${FAKE_CLI}"`, FAKE_CLAUDE_LOG: log,
     CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-from-parent-shell-should-not-leak',
     CLAUDE_CONFIG_DIR: path.join(scratch, 'cli-config'),
     FAKE_CLAUDE_ORG: ORG_WORK, FAKE_CLAUDE_EMAIL: 'work@example.com',

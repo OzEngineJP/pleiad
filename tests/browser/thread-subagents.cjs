@@ -1,10 +1,10 @@
 // playwright-cli run-code --filename=tests/browser/thread-subagents.cjs
 // スレッドのサブエージェント（bot が委譲した子。docs/design-system.md「バックグラウンド」「委譲カード」）:
 // 入力欄の上のチップ（子がいなければ出さない）・押すと bot ごとに子を並べる一覧・子の会話を開ける・作業ログの委譲カードが Chats と同じ形。
-// Open an isolated AGENT_HOST_BACKENDS=fake server first (port 7438, token thread-subagents-test):
-//   AGENT_HOST_BACKENDS=fake AGENT_HOST_FAKE_USAGE=1 AGENT_HOST_WORKTREES=off AGENT_HOST_LOCALE=ja AGENT_HOST_TOKEN=thread-subagents-test AGENT_HOST_PORT=7438 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs
+// Open an isolated PLEIAD_BACKENDS=fake server first (port 7438, token thread-subagents-test):
+//   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-subagents-test PLEIAD_PORT=7438 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs
 // 起動後に authLogin { backend: 'fake' } と completeSetup { backend: 'fake' } を送る（child-open-routes.mjs と同じ準備）。
-// Never run against live data. bot・チャンネル・スレッドは本物の操作（bots.create・channels.post ほか）で作り、fake の bot が ply_delegate を呼び、fake の子が走る。
+// Never run against live data. bot・チャンネル・スレッドは本物の操作（bots.create・channels.post ほか）で作り、fake の bot が pleiad_delegate を呼び、fake の子が走る。
 async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', capture = async () => {} } = {}) => {
   const results = [];
   const watchedThreads = new Set();
@@ -63,7 +63,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   const turns = async (threadId) => (await rpc('channels.read', { channelId: ch.id, threadId })).posts.filter((p) => p.turn && p.state === 'done');
   const B = await rpc('channels.post', { channelId: ch.id, text: '@Lynx 画面の見た目を確認' });
   await until(async () => (await turns(B.id)).length >= 1, 'plain thread turn');
-  const delegate = (title, task, kind = 'mechanical') => `ply:${JSON.stringify({ name: 'ply_delegate', arguments: { kind, backend: 'fake', task, title } })}`;
+  const delegate = (title, task, kind = 'mechanical') => `ply:${JSON.stringify({ name: 'pleiad_delegate', arguments: { kind, backend: 'fake', task, title } })}`;
   const A = await rpc('channels.post', { channelId: ch.id, text: `@Owl ${delegate('CI の結果を待つ', 'active-shell')}` });
   await until(async () => (await turns(A.id)).length >= 1, 'owl first turn');
   await rpc('channels.post', { channelId: ch.id, threadId: A.id, text: `@Owl ${delegate('リリースノートを下書きする', 'ok')}` });
@@ -71,7 +71,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   await rpc('channels.post', { channelId: ch.id, threadId: A.id, text: `@Lynx ${delegate('負荷試験を回す', 'active-shell', 'investigate')}` });
   await until(async () => (await turns(A.id)).length >= 3, 'lynx turn');
   await rpc('channels.setThreadTitle', { channelId: ch.id, threadId: A.id, title: 'スレッドの画面を確認' });
-  // 委譲の子のいない、bot の会話が裏の端末（ply_shell のジョブと同じ「裏のコマンド」の行）だけを持つスレッド
+  // 委譲の子のいない、bot の会話が裏の端末（pleiad_shell のジョブと同じ「裏のコマンド」の行）だけを持つスレッド
   const C = await rpc('channels.post', { channelId: ch.id, text: '@Owl term 端末を残した' });
   await until(async () => (await turns(C.id)).length >= 1, 'owl terminal turn');
   // 画面は URL の hash（#pleiad/channels/channel/<id>[/<threadId>]）で開く（旧 channels:show の DOM イベントは受けない）
@@ -118,7 +118,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   for (const d of await page.locator('#chThread details.th-worklog').all()) await d.evaluate((n) => { n.open = true; });
   await sleep(600);
   const card = await page.evaluate(() => {
-    const c = document.querySelector('#chThread .tc[data-tool$="ply_delegate"]');
+    const c = document.querySelector('#chThread .tc[data-tool$="pleiad_delegate"]');
     return c && { delegate: c.classList.contains('tc-delegate'), label: c.querySelector('.tc-label')?.textContent, main: c.querySelector('.tc-main')?.textContent,
       go: Boolean(c.querySelector(':scope > .tc-delegate-action > button[aria-label]')), logo: Boolean(c.querySelector('.rt-target-logo')), state: Boolean(c.querySelector('.tc-res .run, .tc-res svg, .tc-res .tc-el, .tc-res .tc-when')),
       server: Boolean(c.querySelector('.tc-server')) };

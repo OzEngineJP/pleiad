@@ -2,7 +2,7 @@
 //
 // agy（Antigravity CLI）は全 MCP サーバーを合わせて約 57〜59 KB でツール宣言を打ち切り、
 // OpenCode（codemode: false）・Pleiad Agent は全ツールをプロバイダーへ直接渡す（OpenAI 128 件・xAI 200 件の上限）。
-// AI ごとに渡す道具を絞るのではなく、ply_context 側で直接公開の上限と優先度を統一し、
+// AI ごとに渡す道具を絞るのではなく、pleiad_context 側で直接公開の上限と優先度を統一し、
 // 入りきらない分はどの AI からも同じ小さな汎用ツール 2 つ（mcp_search・mcp_call）で到達できるようにする。
 import { ContextAgentError } from './context-runtime.mjs';
 import { agentT } from './i18n.mjs';
@@ -413,14 +413,15 @@ export function resolveGenericCall(calls, rawArgs, locale) {
 }
 
 /**
- * 承認カードが ply_context の汎用呼び出し（mcp_call）に対するものかを判定する。
+ * 承認カードが pleiad_context の汎用呼び出し（mcp_call）に対するものかを判定する。
  * 汎用呼び出しに「常に許可」を出すと無関係な外部 MCP ツールまでまとめて許可されてしまうため、
  * canAlways を必ず false に落とすために使う。
  */
 export function isContextGenericCall(toolName, input = null) {
   if (typeof toolName !== 'string') return false;
-  if (toolName === 'mcp_call' || /(?:^|__|_|\/|:|\.)ply_context(?:__|_|\/|:|\.)mcp_call$/.test(toolName)) return true;
-  if (toolName === 'call_mcp_tool' && input?.ServerName === 'ply_context' && input?.ToolName === 'mcp_call') return true;
-  if (toolName === 'use_tool' && input?.tool_name === 'ply_context__mcp_call') return true;
+  // 更新の前から生きている子は旧名（ply_context）のまま承認を求めるので、旧名も同じ扱いにする // legacy-name-ok
+  if (toolName === 'mcp_call' || /(?:^|__|_|\/|:|\.)(?:pleiad|ply)_context(?:__|_|\/|:|\.)mcp_call$/.test(toolName)) return true; // legacy-name-ok
+  if (toolName === 'call_mcp_tool' && (input?.ServerName === 'pleiad_context' || input?.ServerName === 'ply_context') && input?.ToolName === 'mcp_call') return true; // legacy-name-ok
+  if (toolName === 'use_tool' && (input?.tool_name === 'pleiad_context__mcp_call' || input?.tool_name === 'ply_context__mcp_call')) return true; // legacy-name-ok
   return false;
 }

@@ -1,4 +1,4 @@
-// ply_delegate の model に AI が正式な ID（claude-sonnet-5-5 など）を書いたときの当て方（core/backends/claude-models.mjs）。
+// pleiad_delegate の model に AI が正式な ID（claude-sonnet-5-5 など）を書いたときの当て方（core/backends/claude-models.mjs）。
 // 一覧の id・行の resolvedModel に正確に一致する行だけに当て、一覧に無い名前は系統名へ縮めない
 // （'claude-fable-5-2' を 'fable' にすると、'fable' の指す版は CLI が決めるので別の版で走ることがある。
 //   当たらない名前はそのまま送り、CLI/API が使えなければ理由を返す）。

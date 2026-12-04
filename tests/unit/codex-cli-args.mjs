@@ -49,11 +49,11 @@ export default async function (t) {
   // ---- 2. 保持役に載せる 2 経路も同じ作り方（spawn に渡る引数）
   {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-codex-args-')));
-    const saved = Object.fromEntries(['AGENT_HOST_RUNTIME_ROOT', 'AGENT_HOST_CODEX_HOLDER', 'AGENT_HOST_CODEX_TURN_HOLDER', 'AGENT_HOST_CODEX_BIN'].map(k => [k, process.env[k]]));
-    process.env.AGENT_HOST_RUNTIME_ROOT = root;
-    process.env.AGENT_HOST_CODEX_HOLDER = 'on';
-    process.env.AGENT_HOST_CODEX_TURN_HOLDER = 'on';
-    process.env.AGENT_HOST_CODEX_BIN = `"${process.execPath}"`;
+    const saved = Object.fromEntries(['PLEIAD_RUNTIME_ROOT', 'PLEIAD_CODEX_HOLDER', 'PLEIAD_CODEX_TURN_HOLDER', 'PLEIAD_CODEX_BIN'].map(k => [k, process.env[k]]));
+    process.env.PLEIAD_RUNTIME_ROOT = root;
+    process.env.PLEIAD_CODEX_HOLDER = 'on';
+    process.env.PLEIAD_CODEX_TURN_HOLDER = 'on';
+    process.env.PLEIAD_CODEX_BIN = `"${process.execPath}"`;
     configureCodexHeld({ dataDir: () => root });
     const client = new EventEmitter();
     client.connected = true;

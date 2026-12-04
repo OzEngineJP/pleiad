@@ -11,7 +11,7 @@ export const title = 'WS の invoke: app.status・見つからない・引数の
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-ops-')));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   try {
     const status = await c.cmd('invoke', { op: 'app.status', args: {} });

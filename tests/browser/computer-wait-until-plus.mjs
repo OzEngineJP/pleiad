@@ -31,7 +31,7 @@ const PLUS_ACCOUNT = { uid: 'user-1', email: 'user@example.com', provider: 'goog
 
 try {
   server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile } });
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: 'light', locale: 'ja-JP' });
@@ -149,7 +149,7 @@ try {
     const projectTool = createThreadPresentation(document.body);
     const thread = document.getElementById('thread');
     const mk = (wait, title) => {
-      const card = renderToolCall('mcp__ply_computer__wait_until', { title, until: 'Is it done?' }, { id: 'w' + Math.random(), projectTool });
+      const card = renderToolCall('mcp__pleiad_computer__wait_until', { title, until: 'Is it done?' }, { id: 'w' + Math.random(), projectTool });
       applyToolResult(card, { text: '待ちました', isError: false, computer: { tool: 'wait_until', state: 'ok', title, wait } });
       thread.append(card);
     };

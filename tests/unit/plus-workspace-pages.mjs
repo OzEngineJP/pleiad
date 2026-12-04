@@ -332,12 +332,12 @@ export default async function (t) {
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-pages-'));
   const dataDir = path.join(root, 'host');
-  const server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const fake = installFakePlusWorkspace(server.plus, { dir: path.join(root, 'plus') });
   const base = `http://127.0.0.1:${server.port}`;
   const call = async (operation, input = {}, { cookie = true } = {}) => {
     const response = await fetch(`${base}/workspace-data/${operation}`, { method: 'POST',
-      headers: { 'content-type': 'application/json', ...(cookie && { cookie: 'agent_host_token=' + server.token }) },
+      headers: { 'content-type': 'application/json', ...(cookie && { cookie: 'pleiad_token=' + server.token }) },
       body: JSON.stringify(input) });
     return { status: response.status, body: await response.json() };
   };

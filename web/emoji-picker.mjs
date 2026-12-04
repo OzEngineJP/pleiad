@@ -8,7 +8,7 @@ import { runMark } from "./arc.mjs";
 import { dismissPopup } from "./dismiss-popup.mjs";
 import { t } from "./i18n.mjs";
 
-const RECENT_KEY = "agent-host-emoji-recent";
+const RECENT_KEY = "pleiad-emoji-recent";
 const RECENT_MAX = 16;
 // 既定のアイコン。フォルダ（他のアイコンと同じ線幅 1.6・丸端）
 const FOLDER = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";

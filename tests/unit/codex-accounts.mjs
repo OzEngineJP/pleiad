@@ -24,8 +24,8 @@ export default async function test(t) {
   const controlFile = path.join(root, 'fake-control');
   await fs.writeFile(controlFile, '');
   const vars = { FAKE_CODEX_CONTROL: controlFile, CODEX_HOME: home, CODEX_SQLITE_HOME: home, FAKE_CODEX_ACCOUNTS: '1', FAKE_CODEX_STATE_DIR: shared,
-    FAKE_CODEX_LOG: path.join(root, 'calls.jsonl'), OPENAI_API_KEY: 'fake-inherited-key', AGENT_HOST_CODEX_HOLDER: 'off',
-    AGENT_HOST_CODEX_BIN: `"${process.execPath}" "${fileURLToPath(new URL('../lib/fake-codex.mjs', import.meta.url))}"` };
+    FAKE_CODEX_LOG: path.join(root, 'calls.jsonl'), OPENAI_API_KEY: 'fake-inherited-key', PLEIAD_CODEX_HOLDER: 'off',
+    PLEIAD_CODEX_BIN: `"${process.execPath}" "${fileURLToPath(new URL('../lib/fake-codex.mjs', import.meta.url))}"` };
   const saved = Object.fromEntries(Object.keys(vars).map(k => [k, process.env[k]]));
   Object.assign(process.env, vars);
   const { backend, codexRpcForAccount, codexBackendForAccount } = await import('../../core/backends/codex.mjs');
@@ -286,8 +286,8 @@ export default async function test(t) {
     client.replay = async (id, from, to) => ({ lines: children.get(id).lines.filter(x => x.seq >= from && x.seq <= to) });
     client.release = id => frames.push(['release', id]);
     client.kill = id => { frames.push(['kill', id]); client.emit('exit', { id, code: 0 }); };
-    const runtime = process.env.AGENT_HOST_RUNTIME_ROOT;
-    process.env.AGENT_HOST_RUNTIME_ROOT = root; process.env.AGENT_HOST_CODEX_HOLDER = 'on';
+    const runtime = process.env.PLEIAD_RUNTIME_ROOT;
+    process.env.PLEIAD_RUNTIME_ROOT = root; process.env.PLEIAD_CODEX_HOLDER = 'on';
     configureCodexHeld({ dataDir: () => root });
     let hd, he;
     try {
@@ -333,8 +333,8 @@ export default async function test(t) {
       if (he) await he.stop();
       const store = await import('../../core/store.mjs');
       configureCodexHeld({ dataDir: () => store.dataDir });
-      if (runtime === undefined) delete process.env.AGENT_HOST_RUNTIME_ROOT; else process.env.AGENT_HOST_RUNTIME_ROOT = runtime;
-      process.env.AGENT_HOST_CODEX_HOLDER = 'off';
+      if (runtime === undefined) delete process.env.PLEIAD_RUNTIME_ROOT; else process.env.PLEIAD_RUNTIME_ROOT = runtime;
+      process.env.PLEIAD_CODEX_HOLDER = 'off';
     }
   } finally {
     for (const account of accounts) await backend.accountDispose({ account }).catch(() => {});

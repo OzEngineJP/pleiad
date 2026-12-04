@@ -194,7 +194,7 @@ function ask(s, type, properties) {
 
 /** ゲート（tests/lib/fake-gate.mjs）が開くまで待つ */
 async function gate(name, ctl) {
-  const file = `${process.env.AGENT_HOST_FAKE_GATE_DIR ?? ''}/${name}`;
+  const file = `${process.env.PLEIAD_FAKE_GATE_DIR ?? ''}/${name}`;
   const fs = await import('node:fs');
   while (!ctl.aborted && !fs.existsSync(file)) await wait(25);
 }

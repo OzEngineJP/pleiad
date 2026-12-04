@@ -8,6 +8,9 @@ import { redirectOutput } from '../server-log.mjs';
 import { markRuntimeInUse } from '../runtime-use.mjs';
 import { createHolder } from './holder.mjs';
 import { ENV, DEFAULT_IDLE_MS, holderPipeName, holderFilePath } from './protocol.mjs';
+import { adoptLegacyEnv } from '../legacy-names.mjs';
+
+adoptLegacyEnv(process.env);
 
 const dataDir = process.env[ENV.data];
 const root = process.env[ENV.root];

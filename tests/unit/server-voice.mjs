@@ -32,7 +32,7 @@ export default async function (t) {
   const api = await startFakeOpenRouter({ transcripts: [`steps:${JSON.stringify({ steps: [{ text: reply }] })}`] });
   const model = await startPleiadAgentFixture({ reply: () => reply });
   const dataDir = path.join(scratch, 'data');
-  const server = await startServer({ env: { ...model.env, AGENT_HOST_VOICE_API: api.url }, dataDir, timeoutMs: 60_000 });
+  const server = await startServer({ env: { ...model.env, PLEIAD_VOICE_API: api.url }, dataDir, timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   const log = () => server.tail(400);
   try {

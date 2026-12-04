@@ -32,12 +32,12 @@ export default async function (t) {
       && DELEGATED_CHILD_DISALLOWED_TOOLS.every(x => options.disallowedTools?.includes(x)), JSON.stringify(options.disallowedTools));
     t.ok('bot の読み取り専用の deny ルールと合わせて渡す', options.disallowedTools.some(x => x.startsWith('Edit(')));
     t.ok('AskUserQuestion・Agent・Bash・PowerShell は外さない', !['AskUserQuestion', 'Agent', 'Bash', 'PowerShell'].some(x => options.disallowedTools.includes(x)));
-    t.ok('ply_control の指示を渡さない（MCP は残す）', !options.systemPrompt.append.includes('CONTROL-GUIDE'));
+    t.ok('pleiad_control の指示を渡さない（MCP は残す）', !options.systemPrompt.append.includes('CONTROL-GUIDE'));
     t.ok('指示は append に 1 回だけ入る', options.systemPrompt.append.split('AGENTS-GUIDE').length === 2);
 
     await run({ agentRuntime, controlRuntime: { url: 'http://127.0.0.1:1/mcp/control', headers: {}, instructions: 'CONTROL-GUIDE', env: {} }, visualizeInstructions: 'VIZ-GUIDE' });
     t.ok('親の会話は道具を外さない', !options.disallowedTools);
-    t.ok('親の会話は ply_control と可視化の指示を渡す', Object.keys(mcpConf).some(k => k.includes('control'))
+    t.ok('親の会話は pleiad_control と可視化の指示を渡す', Object.keys(mcpConf).some(k => k.includes('control'))
       && options.systemPrompt.append.includes('CONTROL-GUIDE') && options.systemPrompt.append.includes('VIZ-GUIDE'));
   } finally {
     restoreSdk?.();

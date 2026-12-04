@@ -18,7 +18,7 @@ export default async function (t) {
   t.ok('ポートが利用者の既定と同じなら止まる', /port/.test(clash({ port: USER_INSTALL.port }) ?? ''));
   t.ok('インストール先が利用者のインストール先と同じ・前方一致なら止まる', clash({ installDir: USER_INSTALL.installDir }) !== null && clash({ installDir: `${USER_INSTALL.installDir}-test` }) !== null);
   t.ok('home が利用者のデータ置き場・実行場所の中なら止まる', clash({ home: USER_INSTALL.data }) !== null && clash({ home: path.join(USER_INSTALL.runtime, 'x') }) !== null);
-  const inherited = { PLEIAD_CONTROL_URL: 'http://127.0.0.1:1', AGENT_HOST_PORT: '7420', ELECTRON_RUN_AS_NODE: '1', AGENT_BROWSER_SESSION: 'x' };
+  const inherited = { PLEIAD_CONTROL_URL: 'http://127.0.0.1:1', PLEIAD_PORT: '7420', ELECTRON_RUN_AS_NODE: '1', AGENT_BROWSER_SESSION: 'x' };
   const saved = Object.fromEntries(Object.keys(inherited).map(key => [key, process.env[key]]));
   Object.assign(process.env, inherited);
   const env = cleanEnv({ KEEP: 'yes' });

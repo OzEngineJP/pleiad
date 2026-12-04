@@ -1,3 +1,5 @@
+const { adoptLegacyEnv, legacyBootEnv } = require('../core/legacy-names.mjs');
+adoptLegacyEnv(process.env);
 const { app, BrowserWindow, shell, dialog, ipcMain, Notification, nativeTheme, safeStorage, session, nativeImage, Menu, screen, powerMonitor, crashReporter } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -70,8 +72,8 @@ const pendingServerLog = [];
 const log = line => { console.warn('[server]', line); if (bootLogger) bootLogger.info?.(`[server] ${line}`); else pendingServerLog.push(line); };
 // サーバーの起こし方・付け直し。配布版の名前付きパイプ経路で使い、utilityProcess 経路も保持役と通常起動復元を使う。
 const serverBoot = () => require('./server-boot.cjs');
-// 配布物の resources\。開発の確認用に AGENT_HOST_RUNTIME_RESOURCES（desktop:pack の win-unpacked\resources など）で差し替えられる
-const runtimeResources = () => process.env.AGENT_HOST_RUNTIME_RESOURCES || process.resourcesPath;
+// 配布物の resources\。開発の確認用に PLEIAD_RUNTIME_RESOURCES（desktop:pack の win-unpacked\resources など）で差し替えられる
+const runtimeResources = () => process.env.PLEIAD_RUNTIME_RESOURCES || process.resourcesPath;
 const nativeExit = app.exit.bind(app);
 app.exit = (...args) => { exitInProgress = true; closeAgentWindows(); return nativeExit(...args); };   // app.exit は will-quit を通らない
 function showFatalError(title, message) {
@@ -177,7 +179,7 @@ async function flushLifecycleDrafts() {
   const contents = window.webContents;
   const id = randomUUID();
   const release = () => {
-    try { if (!contents.isDestroyed()) contents.send('ply:release-update-drafts', id); }
+    try { if (!contents.isDestroyed()) contents.send('pleiad:release-update-drafts', id); }
     catch (error) { log(`release update drafts: ${error.message}`); }
   };
   try {
@@ -188,7 +190,7 @@ async function flushLifecycleDrafts() {
         if (ok) resolve();
         else reject(new Error(error || t('lifecycle.drafts')));
       } };
-      try { contents.send('ply:flush-update-drafts', id); }
+      try { contents.send('pleiad:flush-update-drafts', id); }
       catch (error) { clearTimeout(timer); reject(error); }
     });
   } catch (error) { release(); throw error; }
@@ -295,7 +297,7 @@ async function frontVisibleBrowser(scheme, url = null) {
 }
 
 /**
- * 既定のブラウザーで開く全部の経路の出口（本体の窓の window.open・外のオリジンへの遷移・画面のリンク（ply:open-external）・リモートの窓・OAuth の同意）。
+ * 既定のブラウザーで開く全部の経路の出口（本体の窓の window.open・外のオリジンへの遷移・画面のリンク（pleiad:open-external）・リモートの窓・OAuth の同意）。
  * 失敗しても投げず、ログに残して false を返す
  */
 async function external(url) {
@@ -322,7 +324,7 @@ async function openUrlVisibly(url) {
 }
 
 // 窓の上端を脇のパネルと同じ面にする。OS の枠を消し、閉じる・最小化のボタンだけを重ねて残す。
-// 高さは脇の見出し行（web/style.css の --bar-h）と揃える。色は画面が決めて ply:title-bar で送ってくる。
+// 高さは脇の見出し行（web/style.css の --bar-h）と揃える。色は画面が決めて pleiad:title-bar で送ってくる。
 // 送られるまでの一瞬は OS の明暗に合わせた脇の色（web/tokens.css の --surface-0 / --ink）で待つ
 const TITLE_BAR_HEIGHT = 40;
 function titleBarColors() {
@@ -340,14 +342,14 @@ function systemLanguage() {
 }
 
 /**
- * 配布版のパイプでつなぐサーバーを選ぶ。AGENT_HOST_HANDOVER=off は開発時の utilityProcess 接続を残す。
- * 開発（electron .）は既定が off で、on にするなら AGENT_HOST_RUNTIME_RESOURCES つき（desktop:pack の resources を指す確認用）。
+ * 配布版のパイプでつなぐサーバーを選ぶ。PLEIAD_HANDOVER=off は開発時の utilityProcess 接続を残す。
+ * 開発（electron .）は既定が off で、on にするなら PLEIAD_RUNTIME_RESOURCES つき（desktop:pack の resources を指す確認用）。
  * 使えなければ null（今の utilityProcess。理由を log に残す）
  */
 async function chooseLinkedServer(portFile, queuedResumeVersion) {
-  const flag = String(process.env.AGENT_HOST_HANDOVER ?? '').trim().toLowerCase();
+  const flag = String(process.env.PLEIAD_HANDOVER ?? '').trim().toLowerCase();
   if (flag !== 'on' && !(app.isPackaged && flag === '')) return null;
-  if (!app.isPackaged && !process.env.AGENT_HOST_RUNTIME_RESOURCES) { log('AGENT_HOST_HANDOVER=on needs a packaged app (or AGENT_HOST_RUNTIME_RESOURCES): using the utility process'); return null; }
+  if (!app.isPackaged && !process.env.PLEIAD_RUNTIME_RESOURCES) { log('PLEIAD_HANDOVER=on needs a packaged app (or PLEIAD_RUNTIME_RESOURCES): using the utility process'); return null; }
   try {
     return await serverBoot().chooseServer({ resourcesPath: runtimeResources(), execPath: process.execPath, appVersion: app.getVersion(), systemLocale: systemLanguage(), port: savedPort(portFile), cwd: app.getPath('home'),
       dataDir: serverBoot().resolveDataDir(), queuedResumeVersion, log });
@@ -490,18 +492,18 @@ async function boot() {
     dir: lifecycleDir, requestId,
     action: restartRequest ? 'restart' : 'install', version, isAlive: serverBoot().isAlive,
   }) ? version : '';
-  // AGENT_HOST_HANDOVER=on: サーバーを main の子でない形で起こす・走っているサーバーに付け直す（desktop/server-boot.cjs。名前付きパイプでつなぐ）。
+  // PLEIAD_HANDOVER=on: サーバーを main の子でない形で起こす・走っているサーバーに付け直す（desktop/server-boot.cjs。名前付きパイプでつなぐ）。
   // 起こせない環境（Job が抜け道を許さない・実行場所を組めない）では null で、今の utilityProcess に落ちる
   linked = await chooseLinkedServer(portFile, queuedResumeVersion);
   // utilityProcess の経路でも、サーバーの標準出力・標準エラー（Chrome の接続の移り変わり `chrome: …` など）を userData\logs\server.log に残す。
   // パイプの経路（<実行場所>\logs\server.log）と同じに、サーバー自身が書く（core/server-log.mjs。token=… は伏せ、1MB で .old へ回す）。開発版は別の名前
-  const utilityLogFile = process.env.AGENT_HOST_SERVER_LOG || path.join(app.getPath('userData'), 'logs', app.isPackaged ? 'server.log' : 'server-dev.log');
-  const utilityHolderRoot = process.env.AGENT_HOST_RUNTIME_ROOT || path.join(app.getPath('userData'), 'holder');
+  const utilityLogFile = process.env.PLEIAD_SERVER_LOG || path.join(app.getPath('userData'), 'logs', app.isPackaged ? 'server.log' : 'server-dev.log');
+  const utilityHolderRoot = process.env.PLEIAD_RUNTIME_ROOT || path.join(app.getPath('userData'), 'holder');
   worker = linked ? linked.link : forkUtility(path.join(__dirname, 'server.cjs'), [], {
     cwd: app.getPath('home'),
     // OS の言語はサーバーからは確実に取れない（utilityProcess の Intl は OS の表示言語と一致しないことがある）ので、ここで渡す。
     // 画面の言語を「OS に合わせる」ときに使う（core/i18n.mjs）
-    env: { ...process.env, PATH: `${agentBrowserBin}${path.delimiter}${process.env.PATH || ''}`, AGENT_HOST_BIND: '127.0.0.1', AGENT_HOST_PORT: String(savedPort(portFile)), AGENT_HOST_SYSTEM_LOCALE: systemLanguage(), AGENT_HOST_SERVER_LOG: utilityLogFile, AGENT_HOST_RUNTIME_ROOT: utilityHolderRoot, AGENT_HOST_QUEUED_RESUME_VERSION: queuedResumeVersion },
+    env: legacyBootEnv({ ...process.env, PATH: `${agentBrowserBin}${path.delimiter}${process.env.PATH || ''}`, PLEIAD_BIND: '127.0.0.1', PLEIAD_PORT: String(savedPort(portFile)), PLEIAD_SYSTEM_LOCALE: systemLanguage(), PLEIAD_SERVER_LOG: utilityLogFile, PLEIAD_RUNTIME_ROOT: utilityHolderRoot, PLEIAD_QUEUED_RESUME_VERSION: queuedResumeVersion }),
     stdio: 'pipe', serviceName: 'Pleiad server',
   });
   worker.once('exit', () => { if (!linked) utilityExited = true; });
@@ -528,7 +530,7 @@ async function boot() {
   attachSecretBridge(messages, { safeStorage, openExternal: url => void external(url) });
   // 「エクスプローラーで表示」「ブラウザーで開く」。範囲と接続元はサーバーが確かめ、実行は本体の shell（窓を前に出せる）
   attachFileBridge(messages, { shell, beforeBrowserOpen: () => frontVisibleBrowser('html') });
-  // ply_control の設定（launchAtLogin）とリモートの窓からの変更を、OS の登録へ通す
+  // pleiad_control の設定（launchAtLogin）とリモートの窓からの変更を、OS の登録へ通す
   attachLoginItem(messages, { loginItem });
   // Esc の登録を外す・戻すのは、オーバーレイ（computerOverlay。下で作る）が持つ。Esc を拾ったら、オーバーレイが computerService.escape を呼ぶ
   // koffi（Win32）は 1 回だけ読み、コンピューターの操作と Chrome の OS の層で共有する。読めなかったら両方とも unsupported
@@ -728,7 +730,7 @@ async function boot() {
     store: isStoreBuild({ pkg, windowsStore: process.windowsStore }),
     enabled: updaterOn, install: requestId => installUpdate('install', requestId),
     prepareCheck: () => prepareUpdateCheck(autoUpdater, path.join(process.resourcesPath, 'app-update.yml')) });
-  updates.on('state', state => { if (!window.isDestroyed()) window.webContents.send('ply:update-state', state); });
+  updates.on('state', state => { if (!window.isDestroyed()) window.webContents.send('pleiad:update-state', state); });
   try { await updates.init(); }
   catch (e) { updates.enabled = false; updates.patch({ enabled: false, phase: 'unavailable', error: e.message }); }
   lifecycle = createLifecycle({
@@ -761,7 +763,7 @@ async function boot() {
   messages.on('message', message => { if (message?.type === 'ready') reconcile(); });
   setInterval(reconcile, 24 * 60 * 60 * 1000).unref?.();
   lifecycleReady.resolve();
-  window.webContents.send('ply:update-state', updates.snapshot());
+  window.webContents.send('pleiad:update-state', updates.snapshot());
   // 先行版は 1 日に何度も出る。6 時間おきでは、開きっぱなしの Pleiad が半日近く新しい版に気付かなかった。
   // 30 分おきに確認し、ウィンドウへ戻ってきたときも（前回から 10 分あいていれば）確認する
   if (updates.enabled) {
@@ -816,31 +818,31 @@ ${waiting}` : t('quit.busyMessage'),
   finally { closing = false; if (!quitting) { exitInProgress = false; mainHealth?.checkDeferred?.(); } }
 }
 
-ipcMain.handle('ply:choose-folder', async event => {
+ipcMain.handle('pleiad:choose-folder', async event => {
   trusted(event);
   const result = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'] });
   return result.canceled ? null : result.filePaths[0];
 });
 // 画面の初めの値（preload が 1 度だけ同期で聞く）。読めない・信頼できない送り元は前面として扱う（今までの判定と同じ）
-ipcMain.on('ply:window-front-get', event => {
+ipcMain.on('pleiad:window-front-get', event => {
   try { trusted(event); event.returnValue = windowFrontWatch ? windowFrontWatch.get() : true; } catch { event.returnValue = true; }
 });
-ipcMain.handle('ply:notify-completion', (event, notice) => {
+ipcMain.handle('pleiad:notify-completion', (event, notice) => {
   trusted(event);
   return notifyCompletion(notice);
 });
 // 画面のリンクを既定のブラウザーで開く（web/link-open.mjs）。http・https だけを通す確かめは external の中
-ipcMain.handle('ply:open-external', (event, url) => {
+ipcMain.handle('pleiad:open-external', (event, url) => {
   trusted(event);
   return external(url);
 });
 // 設定の「サインインしたら Pleiad を起動する」。ローカルの窓だけ。状態は毎回 OS から読む（desktop/login-item.cjs）
-ipcMain.handle('ply:login-item', (event, action, value) => {
+ipcMain.handle('pleiad:login-item', (event, action, value) => {
   trusted(event);
   if (action === 'set') return loginItem.set(value);
   return loginItem.info();
 });
-ipcMain.handle('ply:update', async (event, action, value) => {
+ipcMain.handle('pleiad:update', async (event, action, value) => {
   trusted(event);
   if (!updates) return { version: app.getVersion(), enabled: false, phase: 'unavailable', channel: app.getVersion().includes('-') ? 'beta' : 'stable' };
   if (action !== 'status' && lifecycle?.busy)
@@ -856,12 +858,12 @@ ipcMain.handle('ply:update', async (event, action, value) => {
   }
   catch (e) { throw new Error(['check', 'download'].includes(action) ? updates.snapshot().error || t('update.fetchFailed') : e.message); }
 });
-ipcMain.on('ply:update-drafts-flushed', (event, id, ok, error) => {
+ipcMain.on('pleiad:update-drafts-flushed', (event, id, ok, error) => {
   try { trusted(event); } catch { return; }
   if (draftReply?.id === id) draftReply.finish(ok === true, typeof error === 'string' ? error.slice(0, 500) : null);
 });
 // 画面の配色（自動・明・暗）や帯の下の面（脇の開閉・プレビュー）が変わるたびに、重ねたボタンの地と記号の色を合わせ直す
-ipcMain.on('ply:title-bar', (event, colors) => {
+ipcMain.on('pleiad:title-bar', (event, colors) => {
   try { trusted(event); } catch { return; }
   if (process.platform === 'darwin' || !window || window.isDestroyed()) return;
   const hex = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);

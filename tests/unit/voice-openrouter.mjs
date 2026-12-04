@@ -63,7 +63,7 @@ export default async function (t) {
     t.ok('POST: retry: false なら 1 回だけ送る（投機の送信）', calls.length === 1);
 
     t.ok('伏せ字: キー・Bearer・sk-or- の形を伏せる', redactKey(`x ${KEY} Bearer abcdefghij12 sk-or-v1-abcdef123`, KEY) === 'x [redacted] Bearer [redacted] sk-or-[redacted]');
-    t.ok('送り先: 環境変数で替えられる（末尾の / は落とす）。既定は OpenRouter', voiceBaseUrl({}) === 'https://openrouter.ai/api/v1' && voiceBaseUrl({ AGENT_HOST_VOICE_API: 'http://127.0.0.1:1/' }) === 'http://127.0.0.1:1');
+    t.ok('送り先: 環境変数で替えられる（末尾の / は落とす）。既定は OpenRouter', voiceBaseUrl({}) === 'https://openrouter.ai/api/v1' && voiceBaseUrl({ PLEIAD_VOICE_API: 'http://127.0.0.1:1/' }) === 'http://127.0.0.1:1');
   }
 
   // ---- STT: 主・予備・冷却・片・投機（偽の OpenRouter）

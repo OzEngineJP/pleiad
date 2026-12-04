@@ -335,7 +335,7 @@ export default async function(t) {
     threadWs.close();
     ws.close(); t.ok('relay subscription can be removed', emit === null);
     {
-      const server = await startServer({dataDir:path.join(root, 'server'), env:{AGENT_HOST_BACKENDS:'fake'}});
+      const server = await startServer({dataDir:path.join(root, 'server'), env:{PLEIAD_BACKENDS:'fake'}});
       let screen;
       try {
         screen = await open(server);
@@ -361,11 +361,11 @@ export default async function(t) {
           return rows.filter(row => row.parentSessionId === parent && row.sessionId);
         };
         const parent = (await run({ backend:'fake', cwd:ROOT, prompt:'echo:parent' })).sessionId;
-        await run({ sessionId:parent, prompt:ply('ply_delegate', { kind:'mechanical', backend:'fake', task:'echo:child', title:'child' }) });
+        await run({ sessionId:parent, prompt:ply('pleiad_delegate', { kind:'mechanical', backend:'fake', task:'echo:child', title:'child' }) });
         let child = null;
         for (let i = 0; i < 200 && !child; i++) { child = (await tasksOf(parent))[0] ?? null; if (!child) await sleep(50); }
-        await run({ sessionId:parent, prompt:ply('ply_task_send', { taskId:child.taskId,
-          message:ply('ply_delegate', { kind:'mechanical', backend:'fake', task:'echo:grandchild', title:'grandchild' }) }) });
+        await run({ sessionId:parent, prompt:ply('pleiad_task_send', { taskId:child.taskId,
+          message:ply('pleiad_delegate', { kind:'mechanical', backend:'fake', task:'echo:grandchild', title:'grandchild' }) }) });
         let grandchild = null;
         for (let i = 0; i < 200 && !grandchild; i++) { grandchild = (await tasksOf(child.sessionId))[0] ?? null; if (!grandchild) await sleep(50); }
         // 孫の実行が始まる途中でも、関係のない会話の ID は作成の応答から取る。

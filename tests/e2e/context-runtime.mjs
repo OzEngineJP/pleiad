@@ -3,7 +3,7 @@ import path from 'node:path';
 import { KINDS } from '../../core/context-settings.mjs';
 export const name='context-runtime';
 export const title='Claude・Codex の実会話で共通指示・Skills・MCP を使う';
-export const serverEnv={AGENT_HOST_BACKENDS:'claude,codex'};
+export const serverEnv={PLEIAD_BACKENDS:'claude,codex'};
 export default async function(t,{open,work}) {
   const write=async(p,s)=>{await fs.mkdir(path.dirname(p),{recursive:true});await fs.writeFile(p,s);};
   await fs.mkdir(path.join(work,'.git'));

@@ -13,7 +13,7 @@ export default async function(t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-outbox-'));
   const dataDir = path.join(scratch, 'data');
   const gates = await createFakeGates(scratch);
-  let server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...gates.env }, dataDir });
+  let server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env }, dataDir });
   let c = await open(server);
   try {
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
@@ -45,7 +45,7 @@ export default async function(t) {
     await c.waitFor(e => e.type === 'turnEnd', { from, ms: 3000 });
     t.ok('停止は待機メッセージも保留し、勝手に再開しない', (await c.cmd('listMessages', { sessionId }))[3].status === 'paused');
     c.close(); await server.stop();
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...gates.env }, dataDir }); c = await open(server);
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env }, dataDir }); c = await open(server);
     queue = await c.cmd('listMessages', { sessionId });
     t.ok('サーバー再起動後も本文を保持', queue[3].args.prompt === 'echo:paused');
     // A fresh conversation permits testing startup validation without relying on fake's volatile history.
@@ -151,9 +151,9 @@ export default async function(t) {
   } finally { c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
 
   // 会話をまたいだ同時実行の本数に上限は無い。ほかの会話が走っていても、新しい会話の送信は待たずに届く
-  // （以前の AGENT_HOST_MAX_TURNS が残っていても効かない）
+  // （以前の PLEIAD_MAX_TURNS が残っていても効かない）
   const limitDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-outbox-limit-'));
-  const limitServer = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_MAX_TURNS: '1' }, dataDir: path.join(limitDir, 'data') });
+  const limitServer = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_MAX_TURNS: '1' }, dataDir: path.join(limitDir, 'data') });
   const lc = await open(limitServer);
   try {
     const busy = await lc.cmd('newSession', { backend: 'fake', cwd: ROOT });

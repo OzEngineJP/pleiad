@@ -19,7 +19,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-mode-next-')));
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir, { recursive: true });
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', FAKE_LIVE: 'off' }, dataDir, timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', FAKE_LIVE: 'off' }, dataDir, timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   try {
     const session = (id) => c.cmd('listSessions').then((rows) => (rows ?? []).find((x) => x.id === id));

@@ -26,7 +26,7 @@ export const title = '審査用ホストの Plus ログイン: メールとパ�
 const EMAIL = 'reviewer@example.invalid';
 const PASSWORD = 'pw-for-test-only-1';
 const UID = 'review-uid';
-const REVIEW = { AGENT_HOST_REVIEW: '1', AGENT_HOST_REVIEW_PLUS_EMAIL: EMAIL, AGENT_HOST_REVIEW_PLUS_PASSWORD: PASSWORD };
+const REVIEW = { PLEIAD_REVIEW: '1', PLEIAD_REVIEW_PLUS_EMAIL: EMAIL, PLEIAD_REVIEW_PLUS_PASSWORD: PASSWORD };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rejects = p => p.then(() => null, e => e);
 async function until(fn, ms, label) {
@@ -50,15 +50,15 @@ export default async function (t) {
 
   const makeSession = (dir) => {
     const secrets = createSecretStore({ file: path.join(dir, 'plus-secrets.json'), cipher: plainCipher });
-    const config = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_PLUS: '1' }, dataDir: dir, appVersion: 'test' });
+    const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url, PLEIAD_PLUS: '1' }, dataDir: dir, appVersion: 'test' });
     const session = createPlusSession({ config, secrets, openExternal: () => {}, fetchFn: fetch, appVersion: 'test', refreshRetries: 1, refreshRetryMs: 10 });
     return { session, secrets };
   };
 
   try {
     // ---- A. ログイン -------------------------------------------------------------------------
-    t.ok('審査モードでなければ、環境変数があっても対象にしない', reviewPlusCredentials({ ...REVIEW, AGENT_HOST_REVIEW: '' }) === null);
-    t.ok('メールかパスワードが欠けていれば対象にしない', reviewPlusCredentials({ AGENT_HOST_REVIEW: '1', AGENT_HOST_REVIEW_PLUS_EMAIL: EMAIL }) === null);
+    t.ok('審査モードでなければ、環境変数があっても対象にしない', reviewPlusCredentials({ ...REVIEW, PLEIAD_REVIEW: '' }) === null);
+    t.ok('メールかパスワードが欠けていれば対象にしない', reviewPlusCredentials({ PLEIAD_REVIEW: '1', PLEIAD_REVIEW_PLUS_EMAIL: EMAIL }) === null);
 
     const dirA = path.join(scratch, 'a');
     await fs.mkdir(dirA, { recursive: true });
@@ -132,7 +132,7 @@ export default async function (t) {
     const addr = await relay.listen(0, '127.0.0.1');
     const relayUrl = `http://127.0.0.1:${addr.port}`;
     const account = plus.state.accounts[UID];
-    const plusConfig = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: scratch, appVersion: 'test' });
+    const plusConfig = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir: scratch, appVersion: 'test' });
     const fakeSession = {
       snapshot: () => ({ signedIn: true, account }),
       getIdToken: async () => plus.issueIdToken(UID),

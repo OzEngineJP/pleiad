@@ -219,7 +219,7 @@ export default async function rightPanelMotionCost({ browser, check }) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-right-panel-cost-'));
   const dataDir = path.join(scratch, 'data'), ws = path.join(scratch, 'rp-cost-ws');
   await fs.mkdir(ws, { recursive: true });
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
   const base = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   const errors = [];
   try {
@@ -508,9 +508,9 @@ export default async function rightPanelMotionCost({ browser, check }) {
       svg.replaceWith(svg.cloneNode(true)); layoutBranchSpine(thread);
       return { now, scratch: paths(thread.querySelector('.spine')), width: thread.clientWidth };
     });
-    await page.locator('#prompt').fill('ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { backend: 'fake', kind: 'mechanical', title: '子の会話', task: 'echo:済み' } }));
+    await page.locator('#prompt').fill('ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title: '子の会話', task: 'echo:済み' } }));
     await page.locator('#send').click();
-    const goCard = page.locator('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').first();
+    const goCard = page.locator('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').first();
     await goCard.waitFor({ state: 'attached', timeout: 30000 });
     await page.waitForFunction(() => !document.querySelector('#send').disabled, null, { timeout: 30000 });
     const before = await watchers(page);

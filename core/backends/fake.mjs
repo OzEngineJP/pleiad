@@ -5,14 +5,14 @@
 // ことで SDK を避けていたので、server.mjs のロジックは e2e（本物の LLM）でしか触れなかった。
 //
 // セッションはプロセス内のメモリだけに持つ。サーバを落とせば消えるが、
-// テストは1プロセスの寿命の中で完結するので足りる（起こし直しの後の続きを試すときだけ AGENT_HOST_FAKE_STATE_DIR で控える。ファイル末尾）。
+// テストは1プロセスの寿命の中で完結するので足りる（起こし直しの後の続きを試すときだけ PLEIAD_FAKE_STATE_DIR で控える。ファイル末尾）。
 //
 // 台本は prompt の先頭で選ぶ:
 //   "echo:<文字>"  … text.delta を数回 -> turnResult
 //   "tool"         … tool.start / tool.result を挟む
 //   "ask"          … askPermission（kind:"tool"）を呼び、結果を本文にする
 //   "ask-slow"     … "ask" の後、中断されるまで走り続ける（承認の前後で状態が変わるのを測る）
-//   "ask-later"    … 約 20 秒（AGENT_HOST_FAKE_ASK_LATER_MS で変える）待ってから "ask" と同じ承認を求める。送ってすぐアプリを閉じ、通知（前面サービス）が来るのを試す台本
+//   "ask-later"    … 約 20 秒（PLEIAD_FAKE_ASK_LATER_MS で変える）待ってから "ask" と同じ承認を求める。送ってすぐアプリを閉じ、通知（前面サービス）が来るのを試す台本
 //   "outlives:<json>" … ターンが終わっても残る承認（outlivesTurn）を出す／その handle を操る（update・settle・result）。tests/unit/server-permission-update.mjs
 //   "question"     … askPermission（kind:"question"）を呼び、回答を本文にする
 //   "slow"         … 中断されるまで待つ
@@ -31,13 +31,13 @@
 //   "whoami"       … 渡されたアカウント（account）の id の指紋を本文にする。無ければ account:none
 //   "deleted-natives" … このプロセスで deleteSession に渡されたネイティブの id と、今あるネイティブの会話の id を JSON（{ deleted, live }）で本文にする
 //                    （送った会話の削除がネイティブの会話を消さないことの検査）
-//   "context:<json>" … ply_context（contextRuntime）のツールを { name, arguments } で 1 回呼び、返りを本文にする
-//   "computer:<json>" … ply_computer（computerRuntime）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。tool.result には印の行から作った images と computer を付ける
-//   "computer-hold:<json>" … "computer:" の後、中断されるまで走り続ける（ロックを持ったままのターン）。"computer-instructions" は ply_computer の指示文を返す
-//   "browser:<json>" … ply_browser（browserRuntime）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。
+//   "context:<json>" … pleiad_context（contextRuntime）のツールを { name, arguments } で 1 回呼び、返りを本文にする
+//   "computer:<json>" … pleiad_computer（computerRuntime）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。tool.result には印の行から作った images と computer を付ける
+//   "computer-hold:<json>" … "computer:" の後、中断されるまで走り続ける（ロックを持ったままのターン）。"computer-instructions" は pleiad_computer の指示文を返す
+//   "browser:<json>" … pleiad_browser（browserRuntime）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。
 //                     渡っていなければ "browser: unavailable"。"browser-instructions" は渡った内蔵ブラウザーの指示文を返す
-//   "control:<json>" … ply_control（controlRuntime。Pleiad の操作の一覧）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。渡っていなければ "control: unavailable"。
-//   "shell:<json>"   … ply_shell（shellRuntime）のツールを同じ形で呼ぶ。渡っていなければ "shell: unavailable"。"shell-info" は渡った口（nativeOff・指示文）
+//   "control:<json>" … pleiad_control（controlRuntime。Pleiad の操作の一覧）のツールを { name, arguments }（配列なら順に）呼び、返りを本文にする。渡っていなければ "control: unavailable"。
+//   "shell:<json>"   … pleiad_shell（shellRuntime）のツールを同じ形で呼ぶ。渡っていなければ "shell: unavailable"。"shell-info" は渡った口（nativeOff・指示文）
 //                     "control-info" は渡った接続の url・指示文・会話のシェルへ渡す環境変数の名前とトークンを JSON で返す
 //   "compact"      … 文脈の圧縮（Claude の activity compacting と同じ形）を流す
 //   "bg-shell <本文>" … 本文で返答した後、終わらない裏のコマンド（Claude の local_bash）を抱えて phase: waiting で待つ。
@@ -50,30 +50,30 @@
 //   "hook-follow <本文>" … 本文で返答した後、Stop フックに止められて続けた形（ToolSearch と load_skill を呼んで「ナレッジ化対象なし」）。
 //                    続きの発言には Claude の履歴と同じ stopHookFollowUp を付ける
 //   "steps:<json>" または "steps:@<json ファイルの絶対パス>" … ツールと本文を台本どおりに並べる。{"steps":[{"tool":"Grep","input":{…},"result":"…","error":false,"ms":600,"ask":false},{"text":"…"}]}
-//                    ms は結果を返すまでの時間、ask はツールを始めたあと承認（kind:"tool"）を待つ（computerApp を添えるとアプリの承認）、images・computer は ply_computer の結果の画像と印、text は本文を書く（前のツールは同じ発言に入る）、newMessage は発言の切れ目（text.end）だけを出す
+//                    ms は結果を返すまでの時間、ask はツールを始めたあと承認（kind:"tool"）を待つ（computerApp を添えるとアプリの承認）、images・computer は pleiad_computer の結果の画像と印、text は本文を書く（前のツールは同じ発言に入る）、newMessage は発言の切れ目（text.end）だけを出す
 //   "bg <本数> gate:<名前>" … "bg" の時間指定の代わりに、ゲート（下の「ゲート」）が開いたときに裏の子が順に終わる（実時間で待たない）。
 //                    末尾に " say:<本文>" を付けると、最初の一言（既定は「裏で n 本を動かした」）を本文にできる（スレッドの途中経過に出る長さの一言が要る検査用）
 //   "held:<台本>"  … <台本>（上のどれか）を別プロセスの偽の CLI（fake-agent.mjs）で走らせ、保持役（core/holder/）の子に載せる。サーバーを入れ替えても CLI は走り続け、
-//                    新しいサーバーが記録を再生して続きを受ける（無停止の更新 2b-5。fake-held.mjs。AGENT_HOST_DATA と AGENT_HOST_RUNTIME_ROOT が要る）
+//                    新しいサーバーが記録を再生して続きを受ける（無停止の更新 2b-5。fake-held.mjs。AGENT_HOST_DATA と PLEIAD_RUNTIME_ROOT が要る）
 //   "notes:" / "instructions:" … Pleiad が足した notes（記憶・末尾）／ botInstructions（人格）を JSON で返す（bot の会話の検査用）
 //   それ以外        … prompt をそのまま echo
-// 審査モード（AGENT_HOST_REVIEW=1）で通すのは echo:・ask・ask-later・question・fail だけ（core/review-mode.mjs の fakeScriptAllowed）。
+// 審査モード（PLEIAD_REVIEW=1）で通すのは echo:・ask・ask-later・question・fail だけ（core/review-mode.mjs の fakeScriptAllowed）。
 // ほかの台本（steps:・control:・computer:・browser:・context:・held:・bg-shell・term など）は台本として読まず、言葉をそのまま返す
 // 行頭の <pleiad-channel> などの包み（bot の会話。core/system-messages.mjs の splitLeadingNotes）は外してから台本を選ぶ（scriptOf）。
-// 環境変数: AGENT_HOST_FAKE_USAGE=1 … ターンの終わりに固定の usage を流す／AGENT_HOST_FAKE_SLOW_STEER=1 … "slow" が途中送信を受ける／
-//   AGENT_HOST_FAKE_MODELS=<JSON のファイル> … モデルの一覧（models()）を毎回そのファイルから読む（縮小・{refresh}の出し分けは fakeModels のコメント）
-//   AGENT_HOST_FAKE_QUOTA=<JSON のファイル> … 使用枠（usage()。{ windows: [{ label, usedPercent, resetsAt, minutes }] }）を毎回そのファイルから読む。
+// 環境変数: PLEIAD_FAKE_USAGE=1 … ターンの終わりに固定の usage を流す／PLEIAD_FAKE_SLOW_STEER=1 … "slow" が途中送信を受ける／
+//   PLEIAD_FAKE_MODELS=<JSON のファイル> … モデルの一覧（models()）を毎回そのファイルから読む（縮小・{refresh}の出し分けは fakeModels のコメント）
+//   PLEIAD_FAKE_QUOTA=<JSON のファイル> … 使用枠（usage()。{ windows: [{ label, usedPercent, resetsAt, minutes }] }）を毎回そのファイルから読む。
 //   指定が無いと usage() を持たない（使用量の上限の再開が、解除時刻の分からない上限の空きを確かめる検査用）
-//   AGENT_HOST_FAKE_LOGIN_MS=<ms> … ログイン（auth.login）が終わるまでの時間（既定 0）。その間は pending で、auth.cancel でやめられる（［やめる］の確認用）
-//   AGENT_HOST_FAKE_LOGIN_FAIL=timeout|<文> … 待ち終えたログインを、時間切れ（code: TIMEOUT）またはその文の失敗にする（カードの中の一文の確認用）
-//   AGENT_HOST_FAKE_SUBAGENTS=<JSON のファイル> … { "<sessionId>": [{ id, toolUseId, status, startedAt, endedAt }] }。記録にだけ在る会話（種を置いた会話）の
+//   PLEIAD_FAKE_LOGIN_MS=<ms> … ログイン（auth.login）が終わるまでの時間（既定 0）。その間は pending で、auth.cancel でやめられる（［やめる］の確認用）
+//   PLEIAD_FAKE_LOGIN_FAIL=timeout|<文> … 待ち終えたログインを、時間切れ（code: TIMEOUT）またはその文の失敗にする（カードの中の一文の確認用）
+//   PLEIAD_FAKE_SUBAGENTS=<JSON のファイル> … { "<sessionId>": [{ id, toolUseId, status, startedAt, endedAt }] }。記録にだけ在る会話（種を置いた会話）の
 //   過去のサブエージェントを引けるようにする（作業ダイアログの過去の一覧の検査用。tests/browser/history-window-seed.mjs）。ターンで生んだ子が在る会話ではそちらを使う
-//   AGENT_HOST_FAKE_LIST_GATE=<名前> … ネイティブの会話一覧（listSessions）を、その名前のゲートが開くまで待たせる（再起動のあとの冷えた一覧を試す）
+//   PLEIAD_FAKE_LIST_GATE=<名前> … ネイティブの会話一覧（listSessions）を、その名前のゲートが開くまで待たせる（再起動のあとの冷えた一覧を試す）
 //
-// ゲート（実時間でなく、テストが終わりを決める待ち。server は別プロセスなので、実体は AGENT_HOST_FAKE_GATE_DIR のディレクトリのファイル）:
+// ゲート（実時間でなく、テストが終わりを決める待ち。server は別プロセスなので、実体は PLEIAD_FAKE_GATE_DIR のディレクトリのファイル）:
 //   <dir>/<名前> が在れば開いている。テストが作る（tests/lib/fake-gate.mjs の open）。"bg <本数> gate:<名前>" と途中送信の本文の "HOLD_CONFIRM:<名前>" が待つ。
 //   fake は読むだけで、ファイルを書かない。ゲートを待っている間に中断されたら、開かないままでも抜ける
-//   AGENT_HOST_FAKE_GATE_DIR が無いのにゲートを使うと、黙って固まらずにエラーにする
+//   PLEIAD_FAKE_GATE_DIR が無いのにゲートを使うと、黙って固まらずにエラーにする
 //   fake からテストへの合図は server の標準出力の 1 行（SIGNAL_PREFIX + 名前。テストは startServer の tail で待つ）。途中送信を DECLINE_STEER で受理しなかったとき steer-declined を出す
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -100,7 +100,7 @@ const now = () => Date.now();
 const iso = () => new Date().toISOString();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
 // 台本 "ask-later" の待ち。中断されたら true
-const ASK_LATER_MS = Number(process.env.AGENT_HOST_FAKE_ASK_LATER_MS ?? 20_000);
+const ASK_LATER_MS = Number(process.env.PLEIAD_FAKE_ASK_LATER_MS ?? 20_000);
 const sleepUnlessAborted = (ms, signal) => new Promise((resolve) => {
   if (signal?.aborted) return resolve(true);
   const onAbort = () => { clearTimeout(timer); resolve(true); };
@@ -109,10 +109,10 @@ const sleepUnlessAborted = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener?.("abort", onAbort, { once: true });
 });
 
-const GATE_DIR = process.env.AGENT_HOST_FAKE_GATE_DIR || null;
+const GATE_DIR = process.env.PLEIAD_FAKE_GATE_DIR || null;
 const GATE_POLL_MS = 20;
 const gateFile = (name) => {
-  if (!GATE_DIR) throw new Error("fake: AGENT_HOST_FAKE_GATE_DIR is not set");
+  if (!GATE_DIR) throw new Error("fake: PLEIAD_FAKE_GATE_DIR is not set");
   if (!/^[\w.-]+$/.test(name)) throw new Error(`fake: bad gate name: ${name}`);
   return path.join(GATE_DIR, name);
 };
@@ -151,14 +151,14 @@ const MODELS = {
 };
 
 /**
- * AGENT_HOST_FAKE_MODELS=<JSON ファイル> … models() の一覧を毎回そのファイルから読む（一覧の縮小・取り直しの検査用。指定が無ければ MODELS）。
+ * PLEIAD_FAKE_MODELS=<JSON ファイル> … models() の一覧を毎回そのファイルから読む（一覧の縮小・取り直しの検査用。指定が無ければ MODELS）。
  *   { "models": {id: 行} }                        … 常にこれ
  *   { "normal": {id: 行}, "refreshed": {id: 行} } … { refresh: true } の呼び出しは refreshed、それ以外は normal
  * 行は { label?, note?, efforts?, defaultEffort? }。""（既定）の行は MODELS のものを常に足す。
  * 呼び出しは <ファイル>.calls に normal/refresh の行を足して記録する（取り直しが走ったかどうかの検査用）
  */
 function fakeModels(refresh) {
-  const file = process.env.AGENT_HOST_FAKE_MODELS;
+  const file = process.env.PLEIAD_FAKE_MODELS;
   if (!file) return MODELS;
   try { fs.appendFileSync(`${file}.calls`, refresh ? "refresh\n" : "normal\n"); } catch { /* 記録用。失敗しても一覧は返す */ }
   try {
@@ -177,18 +177,18 @@ const TOOL_HINTS = {
   fake_write: { label: "書く", shape: "write" },
 };
 
-/** 会話のサブエージェント。ターンで生んだ分があればそれ、無ければ AGENT_HOST_FAKE_SUBAGENTS の種（毎回読む） */
+/** 会話のサブエージェント。ターンで生んだ分があればそれ、無ければ PLEIAD_FAKE_SUBAGENTS の種（毎回読む） */
 function subagentsOf(sessionId) {
   const own = sessions.get(sessionId)?.subagents;
   if (own?.length) return own;
-  try { return (JSON.parse(fs.readFileSync(process.env.AGENT_HOST_FAKE_SUBAGENTS ?? "", "utf8"))[sessionId] ?? []).map((a) => ({ messages: [], ...a })); } catch { return own ?? []; }
+  try { return (JSON.parse(fs.readFileSync(process.env.PLEIAD_FAKE_SUBAGENTS ?? "", "utf8"))[sessionId] ?? []).map((a) => ({ messages: [], ...a })); } catch { return own ?? []; }
 }
 
-// AGENT_HOST_FAKE_NATIVE_SESSIONS=<JSON のファイル> … [{ sessionId, cwd?, title?, tag?, lastModified? }]。起動時に読み、
+// PLEIAD_FAKE_NATIVE_SESSIONS=<JSON のファイル> … [{ sessionId, cwd?, title?, tag?, lastModified? }]。起動時に読み、
 // Pleiad の記録（sidecar）の無いネイティブの会話として置く（会話の側の tag。上位 limit 件に入らない古い会話の状態の検査用。
 // tests/unit/server-status-rename-all.mjs）
 try {
-  for (const row of JSON.parse(fs.readFileSync(process.env.AGENT_HOST_FAKE_NATIVE_SESSIONS ?? '', 'utf8'))) {
+  for (const row of JSON.parse(fs.readFileSync(process.env.PLEIAD_FAKE_NATIVE_SESSIONS ?? '', 'utf8'))) {
     if (!row?.sessionId) continue;
     const at = row.lastModified ?? now();
     sessions.set(row.sessionId, { sessionId: row.sessionId, title: row.title ?? null, cwd: row.cwd ?? null, createdAt: new Date(at).toISOString(),
@@ -225,32 +225,32 @@ async function say(emit, text, uuid) {
 }
 
 // main が途中送信を受けてから本文を返すまで（phase: active の間）。テストでこの間に次の送信を重ねるときに延ばす
-const STEER_LATENCY_MS = Number(process.env.AGENT_HOST_FAKE_STEER_LATENCY_MS) || 300;
+const STEER_LATENCY_MS = Number(process.env.PLEIAD_FAKE_STEER_LATENCY_MS) || 300;
 // 途中送信を「受理」してから「渡った」までの間を作る（ミリ秒）。指定したときだけ steerConfirms を立て、
 // 本物（claude / codex）と同じ pending → userMessage.delivered の順で流す。画面の確認とテスト用
-const STEER_CONFIRM_MS = Number(process.env.AGENT_HOST_FAKE_STEER_CONFIRM_MS) || 0;
+const STEER_CONFIRM_MS = Number(process.env.PLEIAD_FAKE_STEER_CONFIRM_MS) || 0;
 // 1 のとき、台本 "slow" のターンも途中送信（control.steer）を受ける（bot への書き足しの検査用。既存のテストの挙動を変えないため既定は受けない）
-const SLOW_STEER = process.env.AGENT_HOST_FAKE_SLOW_STEER === "1";
+const SLOW_STEER = process.env.PLEIAD_FAKE_SLOW_STEER === "1";
 // SLOW_STEER のとき、途中送信を受けられるようになるまでの間（ミリ秒。既定は 0 = すぐ）
-const SLOW_READY_MS = Number(process.env.AGENT_HOST_FAKE_SLOW_READY_MS) || 0;
+const SLOW_READY_MS = Number(process.env.PLEIAD_FAKE_SLOW_READY_MS) || 0;
 // 1 のとき、ターンの終わりに固定の usage（入力 1000・出力 200・キャッシュ読み出し 900）を流す。既存のテストの usage.json を変えないため既定は流さない
-const FAKE_USAGE = process.env.AGENT_HOST_FAKE_USAGE === "1";
+const FAKE_USAGE = process.env.PLEIAD_FAKE_USAGE === "1";
 // 心拍の安いモデルの台本（core/brain/pulse.mjs が聞く <pleiad-pulse> の返事）。ファイルは毎回読み直す（確かめる側が途中で差し替えられる）
 let pulseCalls = 0;
 function nextPulseAnswer() {
   let list = [];
-  try { list = JSON.parse(fs.readFileSync(process.env.AGENT_HOST_FAKE_PULSE ?? '', 'utf8')); } catch { /* 台本が無ければ何もしない返事 */ }
+  try { list = JSON.parse(fs.readFileSync(process.env.PLEIAD_FAKE_PULSE ?? '', 'utf8')); } catch { /* 台本が無ければ何もしない返事 */ }
   const answer = Array.isArray(list) && list.length ? list[Math.min(pulseCalls, list.length - 1)] : { do: 'none' };
   pulseCalls++;
   return typeof answer === 'string' ? answer : JSON.stringify(answer);
 }
 
 /**
- * 通話の確認用の返事（環境変数 AGENT_HOST_FAKE_VOICE_REPLY）。本文が when と一致したら、steps: の台本（steps）か、そのままの台本（script。"bg 1 14" など）にして返す。
+ * 通話の確認用の返事（環境変数 PLEIAD_FAKE_VOICE_REPLY）。本文が when と一致したら、steps: の台本（steps）か、そのままの台本（script。"bg 1 14" など）にして返す。
  * ファイルは 1 つの { when, steps | script } か、その配列（発言ごとに別の台本）。無ければ null
  */
 function voiceReplyFor(text) {
-  const file = process.env.AGENT_HOST_FAKE_VOICE_REPLY;
+  const file = process.env.PLEIAD_FAKE_VOICE_REPLY;
   if (!file) return null;
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -457,8 +457,8 @@ export const backend = {
   id: "fake",
   label: "Fake (test)",
   description: "テスト用のダミー。LLM は呼ばない",
-  ...(process.env.AGENT_HOST_FAKE_QUOTA ? { async usage() {
-    try { return JSON.parse(fs.readFileSync(process.env.AGENT_HOST_FAKE_QUOTA, 'utf8')); } catch { return { windows: [], message: 'no quota file' }; }
+  ...(process.env.PLEIAD_FAKE_QUOTA ? { async usage() {
+    try { return JSON.parse(fs.readFileSync(process.env.PLEIAD_FAKE_QUOTA, 'utf8')); } catch { return { windows: [], message: 'no quota file' }; }
   } } : {}),
 
   // 出し分けの経路を全部通せるように、hostTools 以外は持てることにする。
@@ -503,7 +503,7 @@ export const backend = {
     plyContext: 'turn',
     steer: true,
     handover: true,          // 台本 held: のターンを保持役に載せる（試験用）
-    // ply_computer の渡し方（テストが環境変数で切り替える。FAKE_COMPUTER_USE=off で対応しない）
+    // pleiad_computer の渡し方（テストが環境変数で切り替える。FAKE_COMPUTER_USE=off で対応しない）
     get computerUse() {
       if (process.env.FAKE_COMPUTER_USE === 'off') return impossible('試験用にコンピューターの操作を無効にしている', 'design'); // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
       return { images: process.env.FAKE_COMPUTER_IMAGES === 'path' ? 'path' : 'inline', waitSliceMs: Number(process.env.FAKE_COMPUTER_SLICE_MS) > 0 ? Number(process.env.FAKE_COMPUTER_SLICE_MS) : null };
@@ -559,7 +559,7 @@ export const backend = {
     if (control) {
       control.handle = handle;
       control.updateSecrets = async env => {
-        if (process.env.AGENT_HOST_FAKE_SECRETS_UPDATE === 'off') return false;
+        if (process.env.PLEIAD_FAKE_SECRETS_UPDATE === 'off') return false;
         secretsRuntime = { ...secretsRuntime, env: { ...env } };
         return true;
       };
@@ -568,7 +568,7 @@ export const backend = {
     // 最初の発言と、裏の作業を待つ間の途中送信が同じシェル・環境変数を使う。
     const runtimeReply = async text => {
       if (text.startsWith('control:') || text.startsWith('shell:')) {
-        // ply_control（操作の一覧）・ply_shellの呼び出し。ほかの MCP と同じく mcp__<サーバー>__<ツール> の行で残す。渡っていなければ "<名前>: unavailable"
+        // pleiad_control（操作の一覧）・pleiad_shellの呼び出し。ほかの MCP と同じく mcp__<サーバー>__<ツール> の行で残す。渡っていなければ "<名前>: unavailable"
         const kind = text.startsWith('shell:') ? 'shell' : 'control';
         const port = kind === 'shell' ? shellRuntime : controlRuntime;
         if (!port) out.text = `${kind}: unavailable`;
@@ -576,7 +576,7 @@ export const backend = {
           out.toolCalls = []; const texts = [];
           for (const params of [].concat(JSON.parse(text.slice(kind.length + 1)))) {
             const callId = crypto.randomUUID();
-            const toolName = `mcp__ply_${kind}__${params.name}`;
+            const toolName = `mcp__pleiad_${kind}__${params.name}`;
             emit({ type: 'tool.start', id: callId, name: toolName, input: params.arguments ?? {} });
             const response = await fetch(port.url, { method: 'POST', headers: { ...port.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) });
             const result = (await response.json()).result;
@@ -624,7 +624,7 @@ export const backend = {
     if (plain || !scriptOf(prompt).startsWith("silent:")) onPromptDelivered?.();
     emit({ type: "activity", state: "thinking" });
 
-    // AGENT_HOST_FAKE_VOICE_REPLY=<JSON ファイル>: { when, steps } の when と同じ本文の発言には steps の台本で返す（通話の確認用。声で話した言葉は台本の接頭辞を持てないため。docs/specs/web.md）
+    // PLEIAD_FAKE_VOICE_REPLY=<JSON ファイル>: { when, steps } の when と同じ本文の発言には steps の台本で返す（通話の確認用。声で話した言葉は台本の接頭辞を持てないため。docs/specs/web.md）
     const text = plain ? scriptOf(prompt) : voiceReplyFor(scriptOf(prompt)) ?? scriptOf(prompt);
     // 本文の HOLD_TURN:<ゲート> は、受け取った後、ゲートが開くまでターンを進めない（受理からターンの終わりまでの間を、テストが好きなだけ見られる。
     // 委譲の子の結果に入れると、その完了通知で始まる親のターンが止まる）。echo:・ply: の台本には効かない（委譲の依頼のターンと子のターン自体は止めない）
@@ -671,13 +671,13 @@ export const backend = {
       } else if (!plain && text.startsWith("slow")) {
         // 中断できることを測るための台本。signal が来るまで終わらない
         if (SLOW_STEER && control) {
-          // AGENT_HOST_FAKE_SLOW_READY_MS: 途中送信を受けられるまでの間（ターンの立ち上がり中）を作る。この間に渡せない知らせの検査用
+          // PLEIAD_FAKE_SLOW_READY_MS: 途中送信を受けられるまでの間（ターンの立ち上がり中）を作る。この間に渡せない知らせの検査用
           if (SLOW_READY_MS) await new Promise((resolve) => {
             if (signal?.signal?.aborted) return resolve();
             const timer = setTimeout(resolve, SLOW_READY_MS);
             signal?.signal?.addEventListener?.("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
           });
-          // AGENT_HOST_FAKE_SLOW_STEER=1 のとき: 途中送信を受理して履歴に積む（bot への書き足しの検査用。終わりは finally が外す）
+          // PLEIAD_FAKE_SLOW_STEER=1 のとき: 途中送信を受理して履歴に積む（bot への書き足しの検査用。終わりは finally が外す）
           control.steer = async (item) => {
             if (signal?.signal?.aborted) return false;
             push(s, { role: "user", text: String(item?.args?.prompt ?? "") });
@@ -697,7 +697,7 @@ export const backend = {
         out.text = text;
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('<pleiad-pulse>')) {
-        // 心拍の安いモデル。台本は AGENT_HOST_FAKE_PULSE の JSON ファイル（返事の配列。1 回ごとに順に使い、尽きたら最後を繰り返す）。無ければ何もしない返事
+        // 心拍の安いモデル。台本は PLEIAD_FAKE_PULSE の JSON ファイル（返事の配列。1 回ごとに順に使い、尽きたら最後を繰り返す）。無ければ何もしない返事
         out.text = nextPulseAnswer();
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('<pleiad-memory-learn>')) {
@@ -714,21 +714,21 @@ export const backend = {
       } else if (text.startsWith('ply:')) {
         const params = JSON.parse(text.slice(4));
         const callId = crypto.randomUUID();
-        emit({ type: 'tool.start', id: callId, name: `mcp__ply_agents__${params.name}`, input: params.arguments });
+        emit({ type: 'tool.start', id: callId, name: `mcp__pleiad_agents__${params.name}`, input: params.arguments });
         const response = await fetch(agentRuntime.url, { method: 'POST', headers: { ...agentRuntime.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) });
         const result = (await response.json()).result;
         out.text = result.content[0].text;
         emit({ type: 'tool.result', id: callId, text: out.text, isError: Boolean(result.isError) });
-        out.toolCalls = [{ id: callId, name: `mcp__ply_agents__${params.name}`, input: params.arguments, result: { text: out.text, isError: Boolean(result.isError) } }];
+        out.toolCalls = [{ id: callId, name: `mcp__pleiad_agents__${params.name}`, input: params.arguments, result: { text: out.text, isError: Boolean(result.isError) } }];
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('computer:') || text.startsWith('computer-hold:')) {
-        // ply_computer の呼び出し。表示は他のエージェントの正規化と同じく、印の行から images と computer を作る（docs/specs/desktop.md「正規化イベントと履歴」）
+        // pleiad_computer の呼び出し。表示は他のエージェントの正規化と同じく、印の行から images と computer を作る（docs/specs/desktop.md「正規化イベントと履歴」）
         if (!computerRuntime) out.text = 'computer: unavailable';
         else {
           out.toolCalls = []; const texts = [];
           for (const params of [].concat(JSON.parse(text.slice(text.indexOf(':') + 1)))) {
             const callId = crypto.randomUUID();
-            const toolName = `mcp__ply_computer__${params.name}`;
+            const toolName = `mcp__pleiad_computer__${params.name}`;
             emit({ type: 'tool.start', id: callId, name: toolName, input: computerToolInput(toolName, params.arguments) });
             const response = await fetch(computerRuntime.url, { method: 'POST', headers: { ...computerRuntime.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) });
             const result = (await response.json()).result;
@@ -747,13 +747,13 @@ export const backend = {
           return { sessionId: id };
         }
       } else if (text.startsWith('browser:')) {
-        // ply_browser の呼び出し。ほかの MCP と同じく mcp__ply_browser__<ツール> の行で残す
+        // pleiad_browser の呼び出し。ほかの MCP と同じく mcp__pleiad_browser__<ツール> の行で残す
         if (!browserRuntime) out.text = 'browser: unavailable';
         else {
           out.toolCalls = []; const texts = [];
           for (const params of [].concat(JSON.parse(text.slice('browser:'.length)))) {
             const callId = crypto.randomUUID();
-            const toolName = `mcp__ply_browser__${params.name}`;
+            const toolName = `mcp__pleiad_browser__${params.name}`;
             emit({ type: 'tool.start', id: callId, name: toolName, input: params.arguments ?? {} });
             const response = await fetch(browserRuntime.url, { method: 'POST', headers: { ...browserRuntime.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) });
             const result = (await response.json()).result;
@@ -775,7 +775,7 @@ export const backend = {
         out.text = shellRuntime ? JSON.stringify({ url: shellRuntime.url, nativeOff: shellRuntime.nativeOff, instructions: shellRuntime.instructions }) : 'shell: unavailable';
         await say(emit, out.text, out.uuid);
       } else if (text === 'control-info') {
-        // 実際に渡った ply_control の接続（url・指示文・会話のシェルへ渡す環境変数の名前とトークン）。テストが会話に束縛した呼び出しを作るのに使う
+        // 実際に渡った pleiad_control の接続（url・指示文・会話のシェルへ渡す環境変数の名前とトークン）。テストが会話に束縛した呼び出しを作るのに使う
         out.text = controlRuntime ? JSON.stringify({ url: controlRuntime.url, instructions: controlRuntime.instructions, env: Object.keys(controlRuntime.env ?? {}),
           envUrl: controlRuntime.env?.PLEIAD_CONTROL_URL, token: controlRuntime.env?.PLEIAD_CONTROL_TOKEN, sameToken: controlRuntime.env?.PLEIAD_CONTROL_TOKEN === controlRuntime.headers?.Authorization?.replace('Bearer ', '') }) : 'control: unavailable';
         await say(emit, out.text, out.uuid);
@@ -793,7 +793,7 @@ export const backend = {
         out.text = (await response.json()).result.content[0].text;
         await say(emit, out.text, out.uuid);
       } else if (text === 'instructions') {
-        // 実際に渡った ply_agents の instructions（Pleiad が入れた指示を含む）をそのまま返す。親と子で中身が違うことを確かめる台本
+        // 実際に渡った pleiad_agents の instructions（Pleiad が入れた指示を含む）をそのまま返す。親と子で中身が違うことを確かめる台本
         out.text = agentRuntime?.instructions ?? '(none)';
         await say(emit, out.text, out.uuid);
       } else if (text === 'compact' || text === '/compact') {
@@ -862,7 +862,7 @@ export const backend = {
             }
           }
           await wait(step.ms ?? 300);
-          // images / computer は ply_computer の結果（tool.result の images と computer。docs/specs/desktop.md）。画面の確認用に台本から渡せる
+          // images / computer は pleiad_computer の結果（tool.result の images と computer。docs/specs/desktop.md）。画面の確認用に台本から渡せる
           const result = { text: String(step.result ?? ""), isError: Boolean(step.error), truncated: false,
             ...(step.images ? { images: step.images } : {}), ...(step.computer ? { computer: step.computer } : {}) };
           emit({ type: "tool.result", id: callId, ...result });
@@ -993,7 +993,7 @@ export const backend = {
         await say(emit, report.text, report.uuid);
         push(s, report);
         // Stop フックの続き。調べものだけをして一言書く（claude-normalize.mjs の stopHookFollowUps が印を付ける形）
-        const calls = ["ToolSearch", "mcp__ply_context__load_skill"].map((name) => ({ id: crypto.randomUUID(), name, input: {}, result: { text: "ok", isError: false, truncated: false } }));
+        const calls = ["ToolSearch", "mcp__pleiad_context__load_skill"].map((name) => ({ id: crypto.randomUUID(), name, input: {}, result: { text: "ok", isError: false, truncated: false } }));
         for (const call of calls) {
           emit({ type: "tool.start", id: call.id, name: call.name, input: call.input });
           emit({ type: "tool.result", id: call.id, text: "ok", isError: false, truncated: false });
@@ -1097,7 +1097,7 @@ export const backend = {
 
   nativeListReliable: true,
   async listSessions({ limit = 100 } = {}) {
-    if (process.env.AGENT_HOST_FAKE_LIST_GATE) await gateWait(process.env.AGENT_HOST_FAKE_LIST_GATE);
+    if (process.env.PLEIAD_FAKE_LIST_GATE) await gateWait(process.env.PLEIAD_FAKE_LIST_GATE);
     return [...sessions.values()]
       .sort((a, b) => b.lastModified - a.lastModified)
       .slice(0, limit)
@@ -1199,7 +1199,7 @@ export const backend = {
     if (process.env.FAKE_INTERNAL_LOG) {
       try { fs.appendFileSync(process.env.FAKE_INTERNAL_LOG, JSON.stringify({ kind, prompt: p }) + "\n"); } catch { /* 試験用の記録. 書けなくても本処理は続ける */ }
     }
-    // 使用量の台本（AGENT_HOST_FAKE_USAGE=1）は通常会話と同じ固定値。無ければ小さい既定値（記録の形の確認用）
+    // 使用量の台本（PLEIAD_FAKE_USAGE=1）は通常会話と同じ固定値。無ければ小さい既定値（記録の形の確認用）
     const usage = FAKE_USAGE ? { inputTokens: 1000, outputTokens: 200, cachedTokens: 900 } : { inputTokens: 120, outputTokens: 8, cachedTokens: 0 };
     if (kind === 'threadCwd') return { text: process.env.FAKE_THREAD_CWD || 'DEFAULT', usage };
     // 題（kind: 'title'）: 指示の後ろの会話の見出し（依頼:/Request:）をそのまま返す
@@ -1207,7 +1207,7 @@ export const backend = {
       const gist = p.split('\n\n').slice(1).join('\n\n');
       return { text: gist.split('\n').find((line) => line.trim())?.trim().slice(0, 120) ?? '', usage };
     }
-    // 心拍の安いモデル（<pleiad-pulse>）は runTurn と同じ台本（AGENT_HOST_FAKE_PULSE）
+    // 心拍の安いモデル（<pleiad-pulse>）は runTurn と同じ台本（PLEIAD_FAKE_PULSE）
     if (p.startsWith('<pleiad-pulse>')) return { text: nextPulseAnswer(), usage };
     // 夜の整理（<pleiad-memory-learn>）: runTurn と同じく、人の「覚えて:」だけを候補にする
     if (p.startsWith('<pleiad-memory-learn>')) {
@@ -1270,7 +1270,7 @@ export const backend = {
     },
     async login({ emit }) {
       emit?.({ type: "auth", backend: "fake", phase: "url", url: "https://example.invalid/login" });
-      const ms = Number(process.env.AGENT_HOST_FAKE_LOGIN_MS) || 0;
+      const ms = Number(process.env.PLEIAD_FAKE_LOGIN_MS) || 0;
       if (ms > 0) {
         const cancelled = await new Promise((resolve) => {
           const timer = setTimeout(() => resolve(false), ms);
@@ -1279,7 +1279,7 @@ export const backend = {
         auth.pending = null;
         if (cancelled) throw Object.assign(new Error("fake: login cancelled"), { code: "CANCELLED" });
       }
-      const fail = process.env.AGENT_HOST_FAKE_LOGIN_FAIL;
+      const fail = process.env.PLEIAD_FAKE_LOGIN_FAIL;
       if (fail) {
         const code = fail === "timeout" ? "TIMEOUT" : undefined;
         const message = code ? "fake: login timed out" : fail;
@@ -1302,9 +1302,9 @@ export const backend = {
   },
 };
 
-// AGENT_HOST_FAKE_STATE_DIR=<ディレクトリ>: 会話を <dir>/sessions.json に控え、サーバーを起こし直した後も履歴と続きが出る
+// PLEIAD_FAKE_STATE_DIR=<ディレクトリ>: 会話を <dir>/sessions.json に控え、サーバーを起こし直した後も履歴と続きが出る
 // （実機の codex・opencode などと同じ。全エージェント共通の「再起動の後の続き」の試験用: tests/lib/backend-common.mjs の checkResume）。指定が無ければメモリだけ
-const STATE_FILE = process.env.AGENT_HOST_FAKE_STATE_DIR ? path.join(process.env.AGENT_HOST_FAKE_STATE_DIR, "sessions.json") : null;
+const STATE_FILE = process.env.PLEIAD_FAKE_STATE_DIR ? path.join(process.env.PLEIAD_FAKE_STATE_DIR, "sessions.json") : null;
 if (STATE_FILE) {
   try { for (const saved of JSON.parse(fs.readFileSync(STATE_FILE, "utf8"))) sessions.set(saved.sessionId, saved); } catch { /* 初回は控えが無い */ }
   const save = () => {

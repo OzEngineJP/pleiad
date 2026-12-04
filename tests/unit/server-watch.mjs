@@ -12,7 +12,7 @@ export const title = "流れの出来事は開いている会話の分だけ届�
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-watch-")));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: "fake" }, dataDir: path.join(scratch, "data"), timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: "fake" }, dataDir: path.join(scratch, "data"), timeoutMs: 30_000 });
   const runner = await open({ port: server.port, token: server.token });
   const phone = await open({ port: server.port, token: server.token });
   const turn = { cwd: ROOT, backend: "fake", mode: "default" };

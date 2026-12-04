@@ -131,7 +131,7 @@ test('context tables mount inside their page and release host updates on close',
   expect(stop).toHaveBeenCalledOnce();
   expect(disconnect).toHaveBeenCalled();
   expect(props.outlets.settingsBody.querySelector('#contextPanel')).toBeNull();
-  localStorage.removeItem('ply-context-tab');
+  localStorage.removeItem('pleiad-context-tab');
 });
 
 test('remote settings fetch on open and still accept pairing requests after the body closes', async () => {

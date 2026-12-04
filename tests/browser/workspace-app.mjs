@@ -13,8 +13,8 @@ import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
-const artifactDir = process.env.PLY_WORKSPACE_COMPARISON;
-const mockPath = process.env.PLY_WORKSPACE_MOCK;
+const artifactDir = process.env.PLEIAD_TEST_WORKSPACE_COMPARISON;
+const mockPath = process.env.PLEIAD_TEST_WORKSPACE_MOCK;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-workspace-app-'));
 const dataDir = path.join(work, 'data');
 const cwd = path.join(work, 'work');
@@ -119,7 +119,7 @@ async function comparison(context, preview, page, name, viewport, theme) {
 let server, browser;
 try {
   // ページとデータベースは Pleiad Plus のログインが要る
-  server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, 'plus') });
   const fixture = plus.withStore(seed);
   plus.state.comments.push(fixture.comment);

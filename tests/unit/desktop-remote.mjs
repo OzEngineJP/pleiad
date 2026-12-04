@@ -107,7 +107,7 @@ export default async function (t) {
     t.ok('preload への引数に秘密（トークン・URL）を入れない', !arg.includes('SECRET'));
     const back = rw.decodeRemoteArg(['electron', arg]);
     t.ok('引数は往復する（ホスト名の日本語も）', back?.hostId === HOST_ID && back.hostName === 'desk — ホーム' && back.shell === 'desktop');
-    t.ok('hostId の形でない引数は捨てる', rw.decodeRemoteArg([rw.encodeRemoteArg({ hostId: 'X' })]) === null && rw.decodeRemoteArg(['--ply-remote=%E0']) === null);
+    t.ok('hostId の形でない引数は捨てる', rw.decodeRemoteArg([rw.encodeRemoteArg({ hostId: 'X' })]) === null && rw.decodeRemoteArg(['--pleiad-remote=%E0']) === null);
     const st = rw.publicStatus({ state: 'offline', since: 1, retryAt: 2, closeCode: 1006, port: 5, hostName: 'desk', url: 'x' }, 9);
     t.ok('画面へ渡す状態に内部のもの（port・URL）を入れない', st.state === 'offline' && st.connectedAt === 9 && !('port' in st) && !('url' in st));
     t.ok('状態が無ければ接続中', rw.publicStatus(null).state === 'connecting');
@@ -134,11 +134,11 @@ export default async function (t) {
     pd.notifyCompletion({ sessionId: 's' });
     pr.closeWindow(); pr.retry(); pr.status();
     t.ok('リモートの窓の IPC はリモート用の口だけ',
-      remote.sent.map(s => s[0]).join() === 'ply:remote-title-bar,ply:remote-close'
-      && remote.invoked.map(s => s[0]).join() === 'ply:remote-notify-completion,ply:remote-retry,ply:remote-status');
+      remote.sent.map(s => s[0]).join() === 'pleiad:remote-title-bar,pleiad:remote-close'
+      && remote.invoked.map(s => s[0]).join() === 'pleiad:remote-notify-completion,pleiad:remote-retry,pleiad:remote-status');
     t.ok('引数が無い・壊れた窓には何も出さない',
       Object.keys(runPreload('remote-preload.cjs', []).exposed).length === 0
-      && Object.keys(runPreload('remote-preload.cjs', ['--ply-remote={bad']).exposed).length === 0
+      && Object.keys(runPreload('remote-preload.cjs', ['--pleiad-remote={bad']).exposed).length === 0
       && Object.keys(runPreload('remote-preload.cjs', [rw.encodeRemoteArg({ hostId: 'NOPE' })]).exposed).length === 0);
     const local = runPreload('preload.cjs');
     const hosts = local.exposed.plyDesktop?.hosts;
@@ -148,13 +148,13 @@ export default async function (t) {
       && ['init', 'list', 'pair', 'cancelPair', 'open', 'rename', 'remove', 'onCode', 'onChange', 'onOpen'].every(k => typeof hosts?.[k] === 'function'));
     local.exposed.plyDesktop.openRemoteHosts();
     hosts.pair('pleiad://pair?x');
-    t.ok('ほかの PC へ を開く口と、ペアリングの口', local.invoked.map(s => s[0]).join() === 'ply:open-remote-hosts,ply:hosts-pair');
+    t.ok('ほかの PC へ を開く口と、ペアリングの口', local.invoked.map(s => s[0]).join() === 'pleiad:open-remote-hosts,pleiad:hosts-pair');
     // 開く合図は画面が聞く前に来ても落とさない（ジャンプリストからの起動は読み込みの直後に届く）
-    local.emit('ply:open-remote-hosts-tab');
+    local.emit('pleiad:open-remote-hosts-tab');
     let opened = 0;
     hosts.onOpen(() => { opened++; });
     t.ok('聞く前に届いた開く合図は、聞いたときに 1 回だけ渡す', opened === 1);
-    local.emit('ply:open-remote-hosts-tab');
+    local.emit('pleiad:open-remote-hosts-tab');
     t.ok('聞いた後の合図はそのまま渡す', opened === 2);
   }
 
@@ -485,7 +485,7 @@ ${emitSource}`, context);
         { hostId: unpairedId, name: 'new PC', online: true },
       ] } : null });
       try {
-        const { hosts } = await h.invokeIpc('ply:hosts-list', h.localWin);
+        const { hosts } = await h.invokeIpc('pleiad:hosts-list', h.localWin);
         const [connected, offline, unpaired] = hosts;
         t.ok('一覧は古い Plus 台帳より登録済み PC の線を優先する',
           connected.state === 'connected' && !hostLine(connected).sub && !Object.hasOwn(connected, 'plusOnline')
@@ -502,11 +502,11 @@ ${emitSource}`, context);
         { hostId: hostId1, online: true },
       ] } : kind === 'plus-cloud' ? { ok: true, cloud: { visible: false, pending: true } } : null });
       try {
-        const { hosts } = await h.invokeIpc('ply:hosts-list', h.localWin);
+        const { hosts } = await h.invokeIpc('pleiad:hosts-list', h.localWin);
         t.ok('クラウドのホストは Plus の PC の一覧に出さない', hosts.every(row => row.hostId !== hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
-        const denied = await h.invokeIpc('ply:hosts-open-cloud', h.localWin);
+        const denied = await h.invokeIpc('pleiad:hosts-open-cloud', h.localWin);
         t.ok('名簿の外のアカウントで開くと cloud_hosts_pending で失敗する', denied?.ok === false && denied?.code === 'cloud_hosts_pending', JSON.stringify(denied));
-        await h.invokeIpc('ply:hosts-set-plus-use', h.localWin, false);
+        await h.invokeIpc('pleiad:hosts-set-plus-use', h.localWin, false);
         const saved = JSON.parse(fs.readFileSync(path.join(h.dir, 'remote-hosts-dev', 'settings.json'), 'utf8'));
         t.ok('公式の中継のスイッチを変えてもクラウドのホストの id は残る', saved.cloudHostId === hostId1 && saved.plus.use === false, JSON.stringify(saved));
       } finally { h.cleanup(); }
@@ -555,13 +555,13 @@ ${emitSource}`, context);
       } finally { h.cleanup(); }
     }
 
-    // 窓の「再試行」(ply:remote-retry) は、窓と AI の口が使うそのホストの 1 本の線を張り直す
+    // 窓の「再試行」(pleiad:remote-retry) は、窓と AI の口が使うそのホストの 1 本の線を張り直す
     {
       const h = setupHarness();
       try {
         await h.rwInstance.openHost(hostId1);
         const w1 = h.createdWindows[0];
-        await h.invokeIpc('ply:remote-retry', w1);
+        await h.invokeIpc('pleiad:remote-retry', w1);
         t.ok('窓の再試行で、そのホストの線（窓と AI の口が共有する 1 本）を 1 回だけ張り直す',
           h.retries.length === 1 && h.retries[0].line === 'link' && h.retries[0].id === hostId1,
           JSON.stringify(h.retries));
@@ -574,8 +574,8 @@ ${emitSource}`, context);
       try {
         await h1.rwInstance.openHost(hostId1);
         const w1 = h1.createdWindows[0];
-        h1.sendIpc('ply:remote-close', w1);
-        t.ok('バッジの「この窓を閉じる」(ply:remote-close) でも外れる',
+        h1.sendIpc('pleiad:remote-close', w1);
+        t.ok('バッジの「この窓を閉じる」(pleiad:remote-close) でも外れる',
           w1.isDestroyed() && w1.overlayCalls.at(-1)?.overlay === null && h1.localWin.overlayCalls.at(-1)?.overlay === null);
       } finally { h1.cleanup(); }
 
@@ -583,8 +583,8 @@ ${emitSource}`, context);
       try {
         await h2.rwInstance.openHost(hostId1);
         const w2 = h2.createdWindows[0];
-        await h2.invokeIpc('ply:hosts-remove', h2.localWin, hostId1, 'plus');
-        t.ok('設定のホスト削除 (ply:hosts-remove) でも外れる',
+        await h2.invokeIpc('pleiad:hosts-remove', h2.localWin, hostId1, 'plus');
+        t.ok('設定のホスト削除 (pleiad:hosts-remove) でも外れる',
           w2.isDestroyed() && w2.overlayCalls.at(-1)?.overlay === null && h2.localWin.overlayCalls.at(-1)?.overlay === null);
       } finally { h2.cleanup(); }
 
@@ -593,8 +593,8 @@ ${emitSource}`, context);
         await h3.rwInstance.openHost(hostId1);
         await h3.rwInstance.openHost(hostId2);
         const [w3, w4] = h3.createdWindows;
-        await h3.invokeIpc('ply:hosts-set-plus-use', h3.localWin, false);
-        t.ok('「Pleiad Plus を使う」をオフ (ply:hosts-set-plus-use) で両方閉じても両方外れ、最後にローカルも外れる',
+        await h3.invokeIpc('pleiad:hosts-set-plus-use', h3.localWin, false);
+        t.ok('「Pleiad Plus を使う」をオフ (pleiad:hosts-set-plus-use) で両方閉じても両方外れ、最後にローカルも外れる',
           w3.isDestroyed() && w4.isDestroyed()
           && w3.overlayCalls.at(-1)?.overlay === null && w4.overlayCalls.at(-1)?.overlay === null
           && h3.localWin.overlayCalls.at(-1)?.overlay === null,
@@ -640,10 +640,10 @@ ${emitSource}`, context);
   // ---------------------------------------------------------------- 本体の文言
   {
     try {
-      await desktopI18n.initDesktopI18n({ env: { AGENT_HOST_LOCALE: 'en' } });
+      await desktopI18n.initDesktopI18n({ env: { PLEIAD_LOCALE: 'en' } });
       const en = desktopI18n.t('remote.windowTitle', { host: 'desk' });
       const enJump = desktopI18n.t('remote.hosts.jumpTask');
-      await desktopI18n.initDesktopI18n({ env: { AGENT_HOST_LOCALE: 'ja' } });
+      await desktopI18n.initDesktopI18n({ env: { PLEIAD_LOCALE: 'ja' } });
       const ja = desktopI18n.t('remote.windowTitle', { host: 'desk' });
       t.ok('OS の窓タイトルは言語ごと', en === 'Pleiad — Remote: desk' && ja === 'Pleiad — リモート: desk', `${en} / ${ja}`);
       t.ok('ジャンプリストの項目も言語ごと', enJump === 'To other PCs' && desktopI18n.t('remote.hosts.jumpTask') === 'ほかの PC へ', enJump);
@@ -654,7 +654,7 @@ ${emitSource}`, context);
       } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     } finally {
       // ほかの試験はサーバーの言語を日本語の前提で見る（tests/run.mjs）
-      await desktopI18n.initDesktopI18n({ env: { AGENT_HOST_LOCALE: process.env.AGENT_HOST_LOCALE || 'ja' } });
+      await desktopI18n.initDesktopI18n({ env: { PLEIAD_LOCALE: process.env.PLEIAD_LOCALE || 'ja' } });
     }
   }
 }

@@ -1,7 +1,7 @@
 // playwright-cli run-code --filename=tests/browser/git-panel.cjs
 // git パネル（docs/design-system.md「git の動き」）: Ctrl+Shift+G・タブ（線画 + 語）・コミットの行を開く箱（同時に 1 つ・Esc）・
 // 差分（左右は常に折り返す・新規のファイルは 1 列）・キーボード。
-// Open an isolated AGENT_HOST_BACKENDS=fake server first (token git-panel-test, port 7433, AGENT_HOST_LOCALE=ja). Never run against live data.
+// Open an isolated PLEIAD_BACKENDS=fake server first (token git-panel-test, port 7433, PLEIAD_LOCALE=ja). Never run against live data.
 // 「コミットしていない分」の一覧はグラフの下に出さず、「未コミットの変更」の行の箱にまとめる（作業場所に未コミットの変更があれば、その箱を初めから開く。
 // 無いと、その節は「変更が無い」の 1 行を確かめる。両方を通すなら、ROOT に未コミットの変更（ステージ済みと変更の両方）がある状態と無い状態で 1 回ずつ流す）。
 // 作業場所に使うのはこのリポジトリ自身（コミットが 3 つ以上あり、ファイルを足したコミットが直近 40 件のどこかにある git の作業場所なら何でもよい）。

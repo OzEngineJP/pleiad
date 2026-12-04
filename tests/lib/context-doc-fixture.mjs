@@ -161,9 +161,9 @@ export async function loadTree(root) {
   return { runtime, settings, scan, session, options, devinCfg, marks, agentsMod, matrixMod, agentCtx, ocMod, stage2: Boolean(agentsMod && matrixMod) };
 }
 
-/** 6 エージェントの代わり（plyContextRefusal は木ごとの PLY_CONTEXT_CONFLICTS。core/backends/grok.mjs と同じ判定） */
+/** 6 エージェントの代わり（plyContextRefusal は木ごとの PLEIAD_TEST_CONTEXT_CONFLICTS。core/backends/grok.mjs と同じ判定） */
 function fakeBackend(tree, id) {
-  const conflicts = tree.marks.PLY_CONTEXT_CONFLICTS?.[id];
+  const conflicts = tree.marks.PLEIAD_TEST_CONTEXT_CONFLICTS?.[id];
   return { id, label: id, capabilities: { plyContext: 'turn' }, ...(conflicts ? { plyContextRefusal: owners => conflicts.some(k => owners?.[k] === 'ply') ? 'refused' : null } : {}) };
 }
 

@@ -126,18 +126,18 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
   resolved ??= await resolveServer(item, { cwd, plyMcp, oauth });
   if (resolved.status) return resolved;
   const { config, tracker, ply } = resolved;
-  const client = new Client({ name: 'ply-context', version: '1.0.0' }, { capabilities: {} });
+  const client = new Client({ name: 'pleiad-context', version: '1.0.0' }, { capabilities: {} });
   try {
     const fetchImpl = config.fetch ?? fetch;
     // stdio MCP は保持役でしか起こさない。保持役を使えない場合は直起動せず失敗させる。
     let heldChild = held;
     if (!heldChild && config.type === 'stdio') {
       const started = await startHeldMcp({ command: config.command, args: config.args, cwd: config.cwd, env: config.env,
-        key: key ?? item.id, serverId: item.id, name: item.name, dataDir: dataDir ?? dataDirFromEnv(), root: bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion, log });
+        key: key ?? item.id, serverId: item.id, name: item.name, dataDir: dataDir ?? dataDirFromEnv(), root: bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion, log });
       if (!started) throw Object.assign(new Error('stdio MCP requires the process holder'), { code: 'MCP_HOLDER_REQUIRED' });
       heldChild = { id: started.id, source: started.source, adopted: false, init: null, label: started.label };
     }
-    const transport = config.type === 'stdio' ? new HeldMcpTransport({ ...heldChild, relink: holderRelink({ dataDir: dataDir ?? dataDirFromEnv(), root: bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion, log }), log })
+    const transport = config.type === 'stdio' ? new HeldMcpTransport({ ...heldChild, relink: holderRelink({ dataDir: dataDir ?? dataDirFromEnv(), root: bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion, log }), log })
       : config.type === 'sse' ? new SSEClientTransport(new URL(config.url), { requestInit: { headers: config.headers, redirect: 'error' }, ...(config.fetch ? { fetch: config.fetch } : {}), eventSourceInit: { fetch: (url, options) => fetchImpl(url, { ...options, headers: { ...options?.headers, ...config.headers }, redirect: 'error' }) } })
       : new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers, redirect: 'error' }, ...(config.fetch ? { fetch: config.fetch } : {}) });
     transport.stderr?.resume(); // Do not publish third-party stderr (may contain credentials).
@@ -177,7 +177,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
 
   function failureMessage(b, request, error, fallback) {
     if (error instanceof ContextAgentError) return error.message;
-    log(`  ply_context failure ${JSON.stringify({
+    log(`  pleiad_context failure ${JSON.stringify({
       at: new Date().toISOString(), sessionId: b.sessionId, ...request,
       type: error instanceof Error ? error.constructor.name : typeof error,
       code: Number.isSafeInteger(error?.code) || diagnosticCodes.has(error?.code) ? error.code : null,
@@ -227,7 +227,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
    */
   async function adoptHeld() {
     if (disposed || !holderDataDir || !heldMcpPlan()) return 0;
-    const { client, children } = await readHeldMcpChildren({ dataDir: holderDataDir, root: bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion, log });
+    const { client, children } = await readHeldMcpChildren({ dataDir: holderDataDir, root: bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion, log });
     let count = 0;
     for (const child of children) {
       const key = child.label?.key;
@@ -300,7 +300,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       binding.tools.push({ name: 'mcp_prompts', description: agentT(binding.runtime.locale, 'context.tools.mcp_prompts'), inputSchema: { type:'object',properties:{name:{type:'string'},arguments:{type:'object',additionalProperties:{type:'string'}}},additionalProperties:false } });
     }
   }
-  // 付け直したターンの口を開き直している間の token → 開き終わりの待ち。保持役の CLI は新しいサーバーが待ち受けた直後から ply_context を呼べるので、
+  // 付け直したターンの口を開き直している間の token → 開き終わりの待ち。保持役の CLI は新しいサーバーが待ち受けた直後から pleiad_context を呼べるので、
   // 外部の MCP を起こし直している間に届いた呼び出しは断らずに待たせる
   const reopening = new Map();
   /** token の口をこれから開き直す（open より前、待ち受けた時点で呼ぶ）。返す関数で待ちを解く（開き終えた・開かないと決めた。何度呼んでもよい） */
@@ -461,7 +461,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       return result.client;
     }
     if (selected) {
-      const match = /^ply-mcp:([a-f0-9]+):(.*)$/.exec(selected);
+      const match = /^(?:pleiad|ply)-mcp:([a-f0-9]+):(.*)$/.exec(selected); // legacy-name-ok
       const entry = match && b.entries.get(match[1]);
       const item = entry?.item ?? (match && b.runtime.servers.find(item => item.id === match[1]));
       if (!item) throw new Error('Unknown MCP metadata');
@@ -489,7 +489,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
         diagnostic.phase = 'list';
         const listPage = (cursor, options) => client[resource ? 'listResources' : 'listPrompts'](cursor ? { cursor } : {}, options);
         const pages = await listAllPages(listPage, { itemsOf: page => page[kind], keyOf: item => item[field], signal });
-        const listed = pages.flatMap(page => (page[kind] ?? []).map(item => ({ ...item, [field]: `ply-mcp:${id}:${encodeURIComponent(item[field])}` })));
+        const listed = pages.flatMap(page => (page[kind] ?? []).map(item => ({ ...item, [field]: `pleiad-mcp:${id}:${encodeURIComponent(item[field])}` })));
         for (const item of listed) rows.push(item);
         const failures = b.metadataFailures.get(id);
         if (failures?.delete(kind)) {

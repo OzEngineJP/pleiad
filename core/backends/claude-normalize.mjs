@@ -15,6 +15,7 @@ import { ZERO_COST, resultCost, usageTotals, claudeUsageDelta } from "./claude-c
 import { computerResult, computerToolInput, isComputerTool } from "./computer-delivery.mjs";
 import { cleanSuggestion } from "../prompt-suggestions.mjs";
 import { claudeLimitScope } from "../limit-resume.mjs";
+import { normalizeLegacyToolName } from "../legacy-names.mjs";
 
 // 履歴のツール結果の切り詰め（fullResults なら切らない）
 const cutResult = (raw, full) => !full && raw.length > MAX_RESULT_CHARS
@@ -66,7 +67,7 @@ export function createClaudeCompactDiagnostic() {
 /**
  * costBase はターン開始時点の累計（transcript の最後の cost-state。claude-cost-state.mjs）。
  * result の累計からこれを引いて、そのターンの分を usage にする。null は「開始時点が分からない」で、数値を null にする
- * computerIds はターンの間持ち回す Set。ply_computer の tool_use の id を覚え、その tool_result だけ印の行を読む
+ * computerIds はターンの間持ち回す Set。pleiad_computer の tool_use の id を覚え、その tool_result だけ印の行を読む
  * （docs/specs/desktop.md「印の行」。画像は image ブロックからではなく印から作る）
  */
 /**
@@ -175,7 +176,7 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
     out.push({ type: "text.end", ...(m.uuid ? { uuid: String(m.uuid) } : {}) });
     for (const b of m.message?.content ?? []) {
       if (b?.type !== "tool_use" || !b.name) continue;
-      const name = String(b.name);
+      const name = normalizeLegacyToolName(String(b.name));
       const input = b.input && typeof b.input === "object" ? b.input : {};
       const computer = isComputerTool(name);
       if (computer && b.id) computerIds?.add(String(b.id));
@@ -443,7 +444,7 @@ function extract(entry, fullResults = false) {
           isError: Boolean(block.is_error),
           // ツールが終わった時刻（この user エントリの timestamp）。紐づけたところで endAt になる
           at: entry.timestamp ?? null,
-          // ply_computer の結果は、tool_use と紐づけたところで印の行を読み直す（transcriptToMessages）
+          // pleiad_computer の結果は、tool_use と紐づけたところで印の行を読み直す（transcriptToMessages）
           raw,
         });
       }
@@ -461,11 +462,12 @@ function extract(entry, fullResults = false) {
     if (block?.type === "text" && typeof block.text === "string") text += block.text;
     // 名前だけでは何をしたか分からない。input も一緒に返す（web 側が1行に要約する）
     else if (block?.type === "tool_use" && block.name) {
+      const name = normalizeLegacyToolName(String(block.name));
       const input = block.input && typeof block.input === "object" ? block.input : {};
       toolCalls.push({
         id: block.id ? String(block.id) : null,
-        name: String(block.name),
-        input: isComputerTool(block.name) ? computerToolInput(block.name, input) : input,
+        name,
+        input: isComputerTool(name) ? computerToolInput(name, input) : input,
         // ツールが始まった時刻（この assistant エントリの timestamp。ISO。行の右端の時刻に使う）
         at: entry.timestamp ?? null,
         result: null,
@@ -552,7 +554,7 @@ export function transcriptToMessages(entries, { includeNested = false, fullResul
 const LOOKUP_TOOLS = new Set([
   "ToolSearch", "Skill", "Read", "Grep", "Glob", "LS", "TodoWrite", "WebSearch", "WebFetch",
   "ListMcpResourcesTool", "ReadMcpResourceTool",
-  "mcp__ply_context__load_skill", "mcp__ply_context__instructions_for_path", "mcp__ply_context__mcp_resources", "mcp__ply_context__mcp_prompts", "mcp__ply_context__mcp_search",
+  "mcp__pleiad_context__load_skill", "mcp__pleiad_context__instructions_for_path", "mcp__pleiad_context__mcp_resources", "mcp__pleiad_context__mcp_prompts", "mcp__pleiad_context__mcp_search",
 ]);
 
 /**
@@ -752,7 +754,7 @@ function followUpCollector() {
   };
   const finish = () => {
     for (const s of segments) {
-      if (s.tools.every((name) => LOOKUP_TOOLS.has(name))) for (const uuid of s.uuids) out.add(uuid);
+      if (s.tools.every((name) => LOOKUP_TOOLS.has(normalizeLegacyToolName(name)))) for (const uuid of s.uuids) out.add(uuid);
     }
     return out;
   };

@@ -48,7 +48,7 @@ export default async function (tt) {
   let host, client;
   try {
     await fs.mkdir(cwd, { recursive: true });
-    host = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+    host = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open(host);
     const row = async id => (await client.cmd('listSessions')).find(s => s.id === id);
     const source = await client.cmd('newSession', { cwd, backend: 'fake' });

@@ -1591,7 +1591,7 @@ export default async function (t) {
     const macOs = createChromeOs({
       platform: 'darwin',
       helper,
-      env: { HOME: '/Users/alice', AGENT_HOST_CHROME_USER_DATA: path.resolve('/tmp/ply-mac-ud') },
+      env: { HOME: '/Users/alice', PLEIAD_CHROME_USER_DATA: path.resolve('/tmp/ply-mac-ud') },
       exists: p => p === chromeAppBin,
       readFile: () => '9222\n/devtools/browser/11111111-2222-3333-4444-555555555555\n',
       probePort: async () => portAlive,
@@ -1705,7 +1705,7 @@ export default async function (t) {
       };
       const macOs = createMacChromeOs({
         helper,
-        env: { HOME: '/Users/alice', AGENT_HOST_CHROME_USER_DATA: '/tmp/ply-mac-ud-x' },
+        env: { HOME: '/Users/alice', PLEIAD_CHROME_USER_DATA: '/tmp/ply-mac-ud-x' },
         exists: p => p === '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
         readFile: () => {
           if (!portLive) throw new Error('ENOENT');   // DevToolsActivePort は書かれない

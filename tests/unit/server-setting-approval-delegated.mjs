@@ -21,7 +21,7 @@ const NOT_DELIVERED_WINDOW_MS = 500;
 const until = async (fn, ms = 10_000) => { const end = Date.now() + ms; while (!fn() && Date.now() < end) await sleep(20); return fn(); };
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 const control = (name, args) => 'control:' + JSON.stringify({ name, arguments: args });
-const delegate = (task, title) => ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task, title });
+const delegate = (task, title) => ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task, title });
 
 export default async function (t) {
   await ledger(t);
@@ -31,7 +31,7 @@ export default async function (t) {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ confirmAgentSites: true, agentSitePermissions: [] }));
   const gates = await createFakeGates(scratch);
-  const env = { AGENT_HOST_BACKENDS: 'fake', ...gates.env };
+  const env = { PLEIAD_BACKENDS: 'fake', ...gates.env };
   let server = await startServer({ env, dataDir, timeoutMs: 60_000 });
   let c = await open({ port: server.port, token: server.token });
   try {
@@ -76,7 +76,7 @@ export default async function (t) {
     t.ok('許可すると設定が変わり、結果（許可）は依頼元の会話に届く', (await c.cmd('prefs')).confirmAgentSites === false && /結果: 許可/.test(noticeA.text), noticeA.text);
     t.ok('文には、どの子（題・taskId）が求めた、どの設定かを、画面のラベルとキーで書く',
       noticeA.text.includes('設定を緩める子') && noticeA.text.includes(a.task.taskId) && noticeA.text.includes('エージェントがサイトを使う前に確認') && noticeA.text.includes('confirmAgentSites')
-      && noticeA.text.includes('ply_task_send'), noticeA.text);
+      && noticeA.text.includes('pleiad_task_send'), noticeA.text);
     await c.waitFor((e) => e.type === 'turnEnd' && e.sessionId === a.parent, { from, ms: 30_000 });
     await idle(a.parent, from);
     await sleep(NOT_DELIVERED_WINDOW_MS);
@@ -104,7 +104,7 @@ export default async function (t) {
     // ---- 子のタスクが動いている間は、子に届く（追加の指示で動き出した子）
     const b = await childAsks('動いている子');
     from = c.mark();
-    await c.runTurn({ sessionId: b.parent, prompt: ply('ply_task_send', { taskId: b.task.taskId, message: 'bg 1 gate:b-child' }) }, { ms: 30_000 });
+    await c.runTurn({ sessionId: b.parent, prompt: ply('pleiad_task_send', { taskId: b.task.taskId, message: 'bg 1 gate:b-child' }) }, { ms: 30_000 });
     await awaitTask(b.parent, (r) => r.status === 'running');
     // 子のターンが結果を受けられる（phase: waiting）ようになってから、許可の結果を返す。子はゲートを開くまで動き続ける
     await c.waitFor((e) => e.type === 'phase' && e.sessionId === b.child && e.state === 'waiting', { from, ms: 30_000 });
@@ -113,7 +113,7 @@ export default async function (t) {
     const childNotice = await c.waitFor((e) => e.type === 'taskNotice' && e.sessionId === b.child && String(e.text).includes(b.card.settingChange.requestId), { from, ms: 30_000 });
     await ledgerEmpty();
     await sleep(NOT_DELIVERED_WINDOW_MS);
-    t.ok('子のタスクが動いている間は、結果（拒否）は求めた子に届き、依頼元には届かない', /結果: 拒否/.test(childNotice.text) && !childNotice.text.includes('ply_task_send')
+    t.ok('子のタスクが動いている間は、結果（拒否）は求めた子に届き、依頼元には届かない', /結果: 拒否/.test(childNotice.text) && !childNotice.text.includes('pleiad_task_send')
       && noticesOf(b.parent, b.card.settingChange.requestId, from).length === 0, childNotice.text);
     await gates.open('b-child');
     await awaitTask(b.parent, (r) => r.status === 'completed' && r.notification === 'sent', 40_000);

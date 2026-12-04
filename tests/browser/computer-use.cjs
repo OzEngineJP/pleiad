@@ -54,7 +54,7 @@ async page => {
   await page.reload();
   await later.click({ timeout: 5000 }).catch(() => {});   // 読み直すと最初の案内がまた開く
 
-  const P = 'mcp__ply_computer__';
+  const P = 'mcp__pleiad_computer__';
   const comp = (tool, extra = {}) => ({ tool, state: 'ok', title: extra.title ?? '操作', app: 'メモ帳', display: 1, ...extra });
   const shotStep = (n, title, ms = 500) => ({ tool: `${P}screenshot`, input: { title }, result: 'ディスプレイ 1', ms, images: [{ url: `/computer-shot/${ID(n)}.jpg`, shot: ID(n), width: 1460, height: 821 }], computer: comp('screenshot', { title, shot: ID(n), w: 1460, h: 821 }) });
   const send = async (script) => {
@@ -176,7 +176,7 @@ async page => {
   await page.locator('.bundle.cu.live .rstop').waitFor();
   await page.locator('.bundle.cu.live .rstop').click();
   const stop = (await sentOf('computerStop')).at(-1);
-  const current = await page.evaluate(() => localStorage.getItem('agent-host-current'));
+  const current = await page.evaluate(() => localStorage.getItem('pleiad-current'));
   if (!stop || stop.args.sessionId !== current) throw Error('computerStop: ' + JSON.stringify(stop) + ' current=' + current);
   if ((await page.locator('.bundle.cu .rstop').textContent()) !== '止めています…') throw Error('stopping label');
 
@@ -185,13 +185,13 @@ async page => {
   await page.locator('#prompt').fill('ok');
   await page.locator('#prompt').press('Control+Enter');
   await page.waitForFunction(() => document.querySelector('.m.ai'));
-  const holderId = await page.evaluate(() => localStorage.getItem('agent-host-current'));
+  const holderId = await page.evaluate(() => localStorage.getItem('pleiad-current'));
   await send({ steps: [
     { tool: `${P}screenshot`, input: { title: '経費精算の画面を撮る' }, result: 'x', ms: 8000, computer: comp('screenshot', { title: '経費精算の画面を撮る', app: 'Excel' }) },
     { text: '終わりました' },
   ] });
   await page.locator('.bundle.cu.live .tc-running', { hasText: '経費精算の画面を撮る' }).waitFor();
-  const mine = await page.evaluate(() => localStorage.getItem('agent-host-current'));
+  const mine = await page.evaluate(() => localStorage.getItem('pleiad-current'));
   await page.evaluate(([id, holder]) => window.__deliver({ type: 'computer.state', sessionId: id, state: 'waiting', holder: { sessionId: holder, title: '請求書の下書き' }, since: Date.now() - 14000 }), [mine, holderId]);
   await page.locator('.tc-lockwait').waitFor();
   const wait = await page.evaluate(() => ({ text: document.querySelector('.tc-lockwait .tc-main').textContent, go: document.querySelector('.tc-lockwait .wait-ln .btn')?.textContent, verb: document.querySelector('.tc-lockwait .tc-label').textContent,
@@ -201,7 +201,7 @@ async page => {
   await page.locator('.tc-lockwait').waitFor({ state: 'detached' });
   await page.evaluate(([id, holder]) => window.__deliver({ type: 'computer.state', sessionId: id, state: 'waiting', holder: { sessionId: holder, title: '請求書の下書き' } }), [mine, holderId]);
   await page.locator('.tc-lockwait .wait-ln .btn').click();
-  await page.waitForFunction((id) => localStorage.getItem('agent-host-current') === id, holderId);
+  await page.waitForFunction((id) => localStorage.getItem('pleiad-current') === id, holderId);
 
   // ============ 6. 中継された承認（委譲の子の分）は塊の外の単独のカード
   await page.evaluate(() => { window.__computerApp = null; });
@@ -209,9 +209,9 @@ async page => {
   await page.locator('#prompt').fill('ok');
   await page.locator('#prompt').press('Control+Enter');
   await page.waitForFunction(() => document.querySelector('.m.ai'));
-  const parent = await page.evaluate(() => localStorage.getItem('agent-host-current'));
+  const parent = await page.evaluate(() => localStorage.getItem('pleiad-current'));
   await page.evaluate((id) => window.__deliver({ ...window.__waiting, revision: window.__waiting.revision + 1,
-    cards: [{ id: 'relay-1', kind: 'tool', toolName: 'ply_computer', input: {}, sessionId: id, title: '委譲先「経費の入力」 / Codex に「Excel」の操作を許可しますか？', conversationTitle: '経費の入力', canAlways: true,
+    cards: [{ id: 'relay-1', kind: 'tool', toolName: 'pleiad_computer', input: {}, sessionId: id, title: '委譲先「経費の入力」 / Codex に「Excel」の操作を許可しますか？', conversationTitle: '経費の入力', canAlways: true,
       computerApp: { agent: { id: 'codex', label: 'Codex' }, apps: [{ id: 'exe:c:/x/excel.exe', name: 'Excel', risk: 'normal' }], first: false } }] }), parent);
   await page.locator('.m.card .cu-ap').waitFor();
   const relay = await page.evaluate(() => ({ q: document.querySelector('.m.card .cu-ap .q').textContent, sub: [...document.querySelectorAll('.m.card .cu-ap .sub')].map((x) => x.textContent), buttons: [...document.querySelectorAll('.m.card .card-actions .btn')].map((x) => x.textContent) }));

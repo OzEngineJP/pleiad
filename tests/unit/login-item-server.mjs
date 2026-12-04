@@ -1,4 +1,4 @@
-// サインイン時の起動（launchAtLogin）のサーバー側: main への依頼の口（core/login-item.mjs）と、設定 launchAtLogin（ply_control・CLI・画面の setPref が通る道）。
+// サインイン時の起動（launchAtLogin）のサーバー側: main への依頼の口（core/login-item.mjs）と、設定 launchAtLogin（pleiad_control・CLI・画面の setPref が通る道）。
 // 実体は desktop/login-item.cjs（本物の OS には触らない。ここでは main の代わりの偽の口と偽の host を使う）
 import { EventEmitter } from 'node:events';
 import { createLoginItemClient } from '../../core/login-item.mjs';

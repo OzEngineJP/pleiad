@@ -4,7 +4,7 @@
 async (page, { url = page.url() } = {}) => {
   const results = [];
   const check = (ok, text) => { if (!ok) throw Error(text); results.push(text); };
-  await page.evaluate(() => { localStorage.removeItem('agent-host-side'); localStorage.removeItem('agent-host-side-routines-open'); });
+  await page.evaluate(() => { localStorage.removeItem('pleiad-side'); localStorage.removeItem('pleiad-side-routines-open'); });
   // Tall enough that a drag between two status groups needs no scrolling (rows are two lines).
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.goto(url);

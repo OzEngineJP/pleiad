@@ -344,7 +344,7 @@ export default async function (t) {
         : {
           agents: ['claude', 'codex'], adopted: true, revision: 'r1', groups: [], orphans: [],
           rows: [
-            { key: 'ply:hk-1', kind: 'reg', group: 'ply', agent: null, scope: 'user', event: 'PostToolUse', command: 'echo ok', name: '保存時チェック', on: true, switchable: true, enabled: true, targets: ['claude'],
+            { key: 'pleiad:hk-1', kind: 'reg', group: 'ply', agent: null, scope: 'user', event: 'PostToolUse', command: 'echo ok', name: '保存時チェック', on: true, switchable: true, enabled: true, targets: ['claude'],
               cells: { claude: { state: 'on', mode: 'toggle' }, codex: { state: 'off', mode: 'toggle' } } },
             { key: 'native:hk-2', kind: 'native', group: 'own', agent: 'claude', scope: 'user', event: 'Stop', command: 'echo bye', on: false, switchable: true, status: 'off', scanIds: ['hk-2'],
               cells: { claude: { state: 'off', mode: 'toggle' }, codex: { state: 'off', mode: 'toggle' } } },
@@ -416,7 +416,7 @@ export default async function (t) {
       instPanel.querySelectorAll('.cx-seg').length === 0
       && skillPanel.querySelectorAll('.cx-seg').length === 0
       && p.querySelectorAll('#cx-panel-hooks .cx-seg').length === 0
-      && p.querySelector('#cx-panel-hooks [data-key="ply:hk-1"]') != null
+      && p.querySelector('#cx-panel-hooks [data-key="pleiad:hk-1"]') != null
       && p.querySelector('#cx-panel-hooks [data-key="native:hk-2"]') != null
       && fold != null && fold.open === false
       && fold.querySelector('#cxInstructionBudget') != null
@@ -455,7 +455,7 @@ export default async function (t) {
     p.querySelector('#cx-tab-mcp').onclick();
     await settle();
     t.ok('タブ切替で親スクロール先頭へ戻り、最後のタブを記憶する',
-      dom.scroller.scrollTop === 0 && dom.store.get('ply-context-tab') === 'mcp'
+      dom.scroller.scrollTop === 0 && dom.store.get('pleiad-context-tab') === 'mcp'
       && p.querySelector('#cx-panel-mcp').hidden === false);
 
     // 外部 MCP の行のスイッチ（ToBe-A′）: 鍵つきでオンの Claude が残る行も押せる。1 回の setMcpRow で、変えられるオン（Codex）だけをまとめてオフにする

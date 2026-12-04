@@ -125,9 +125,9 @@ export default async function (t) {
   const built = await fs.readFile(path.join(ROOT, 'web', 'generated', 'bundled-sources.json'), 'utf8').then(JSON.parse, () => null);
   t.ok('web/generated/bundled-sources.json がある（無ければ npm run build:web が先）', Array.isArray(built) && built.length > 0 && built.every(rel => typeof rel === 'string' && !rel.startsWith('/') && !rel.includes('..')));
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-static-bundle-omit-data-'));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
   try {
-    const res = await get(server.port, '/static-bundle', { cookie: `agent_host_token=${encodeURIComponent(server.token)}` });
+    const res = await get(server.port, '/static-bundle', { cookie: `pleiad_token=${encodeURIComponent(server.token)}` });
     const { files } = decodeBundle(res.body);
     const inBundle = [...files].map(([p, f]) => ({ path: p, body: f.body }));
     const paths = new Set(inBundle.map(f => f.path));

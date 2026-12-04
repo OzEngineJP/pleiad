@@ -53,7 +53,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bot-sessions-list-')));
   const relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {} });
   const relayPort = (await relay.listen(0, '127.0.0.1')).port;
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_NOTIFY_MIN_TURN_MS: '0' }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_NOTIFY_MIN_TURN_MS: '0' }, dataDir: path.join(scratch, 'data'), timeoutMs: 30_000 });
   const host = await open({ port: server.port, token: server.token });
   const device = createRemoteDevice({ dir: path.join(scratch, 'device'), app: 'test', name: 'Pixel Test', platform: 'android',
     proxyOptions: { backoff: { minMs: 200, maxMs: 1000, stableMs: 1000 }, connectTimeoutMs: 5000, requestWaitMs: 5000 } });

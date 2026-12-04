@@ -27,7 +27,7 @@ export default async function (t) {
       execute: async () => { await new Promise(resolve => { release = resolve; }); return { outcome: 'ok', text: 'done' }; },
       deliver: async () => 'requeue',
     });
-    const job = await manager.call('parent', 'ply_delegate', { backend: 'codex', task: 'hold' });
+    const job = await manager.call('parent', 'pleiad_delegate', { backend: 'codex', task: 'hold' });
     await until(() => release && manager.get(job.taskId).status === 'running');
     const before = hooked.state.saves;
     manager.observe('child', { type: 'tool.start', name: 'run_command', id: 'command-1', input: { command: 'echo hi' } });

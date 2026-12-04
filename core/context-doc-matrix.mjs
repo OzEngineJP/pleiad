@@ -369,7 +369,7 @@ export function applyDocTouch(cfg, { kind, entries = [], legacyConfig, matrixCwd
  * - `active`: logical items active for `agent` (carrying `chosen`, `cells[agent]`)
  * - `nativeKeep`: entries kept natively by `agent` without suppression
  * - `suppress`: native copies/paths that must be stopped on `agent`
- * - `deliver`: entries that Pleiad must deliver via system injection / ply_context
+ * - `deliver`: entries that Pleiad must deliver via system injection / pleiad_context
  */
 export function resolveDocForAgent({ kind, agent, entries = [], legacyConfig, docAgentsConfig, cwd = null, home = os.homedir(), forceCoarseDeliver = false, devinImportsStopped = false }) {
   const matrix = buildDocMatrix({ kind, entries, legacyConfig, docAgentsConfig, cwd, home, devinImportsStopped });

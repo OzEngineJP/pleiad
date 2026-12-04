@@ -3,9 +3,9 @@
 // 落ち着いた後も末尾にいること、読み返している位置が動かないこと、遠い行は確定しないままなこと（web/history-heights.mjs）。
 // 開くのは末尾の窓だけなので、手前は目次を開いて全部読み足してから見る。
 // 作りものの画面での同じ確認は tests/unit/history-heights.mjs。
-// Open an isolated AGENT_HOST_BACKENDS=fake server first (token history-heights-test, port 7432). Never run against live data:
+// Open an isolated PLEIAD_BACKENDS=fake server first (token history-heights-test, port 7432). Never run against live data:
 //   node tests/browser/history-heights-seed.mjs <empty data dir> <cwd>
-//   AGENT_HOST_BACKENDS=fake AGENT_HOST_DATA=<data dir> AGENT_HOST_PORT=7432 AGENT_HOST_TOKEN=history-heights-test AGENT_HOST_LOCALE=ja node core/server.mjs
+//   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<data dir> PLEIAD_PORT=7432 PLEIAD_TOKEN=history-heights-test PLEIAD_LOCALE=ja node core/server.mjs
 async (page) => {
   const URL = 'http://127.0.0.1:7432/?token=history-heights-test';
   const ID = 'history-heights';

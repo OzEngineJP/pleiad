@@ -26,6 +26,8 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_NAME = 60;
 const USAGE_MARKER = 'ply-usage-login.json';
 const USAGE_EXPIRED_MARKER = 'ply-usage-expired.json';
+const NEW_USAGE_MARKER = 'pleiad-usage-login.json';
+const NEW_USAGE_EXPIRED_MARKER = 'pleiad-usage-expired.json';
 const ORG = /^[A-Za-z0-9-]{8,64}$/;
 // 0.43.0-beta.24 より前の置き場
 const LEGACY_SECRETS = 'claude-account-secrets.json';
@@ -106,8 +108,10 @@ export function createClaudeAccounts({ dataDir, cliConfig = cliConfigFile(), log
   };
   const usageMarker = id => path.join(usageDir(id), USAGE_MARKER);
   const expiredMarker = id => path.join(usageDir(id), USAGE_EXPIRED_MARKER);
-  const hasUsageLogin = id => fs.access(usageMarker(id)).then(() => true, () => false);
-  const isUsageExpired = id => fs.access(expiredMarker(id)).then(() => true, () => false);
+  const hasUsageLogin = async id => (await fs.access(path.join(usageDir(id), NEW_USAGE_MARKER)).then(() => true, () => false))
+    || fs.access(usageMarker(id)).then(() => true, () => false);
+  const isUsageExpired = async id => (await fs.access(path.join(usageDir(id), NEW_USAGE_EXPIRED_MARKER)).then(() => true, () => false))
+    || fs.access(expiredMarker(id)).then(() => true, () => false);
   const writeMarker = (target, data) => fs.writeFile(target, JSON.stringify(data) + '\n', { mode: 0o600 });
   const usageAccount = id => readOauthAccount(path.join(usageDir(id), '.claude.json'));
   /** 名前の重複（比べ方は normalizeName と同じ: 前後の空白だけ除く・大文字小文字は区別する） */

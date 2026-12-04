@@ -14,7 +14,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlyHooks } from '../../core/ply-hooks.mjs';
+import { createPlyHooks } from '../../core/pleiad-hooks.mjs';
 import { createHooksConfig } from '../../core/hooks-config.mjs';
 import { createHooksAgents } from '../../core/hooks-agents.mjs';
 import { prepareHooksTurn } from '../../core/hooks-unify.mjs';

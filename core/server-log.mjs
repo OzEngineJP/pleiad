@@ -4,7 +4,7 @@
 //   - 画面へ出る URL の行（?token=…）などの token=… は伏せて書く
 //   - 1 MB を超えたら .old へ回して新しく始める（1 世代。2 つで約 2 MB まで）
 //   - 同期で書く（起動の失敗・process.exit の直前の行を落とさない）。書けなくてもサーバーは止めない
-// main が AGENT_HOST_SERVER_LOG に書き先を渡したときだけ使う（core/server-log-boot.mjs）。単独の起動（npm start・テスト）の出力は今のまま。
+// main が PLEIAD_SERVER_LOG に書き先を渡したときだけ使う（core/server-log-boot.mjs）。単独の起動（npm start・テスト）の出力は今のまま。
 import fs from 'node:fs';
 import path from 'node:path';
 

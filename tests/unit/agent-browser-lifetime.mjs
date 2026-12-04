@@ -139,8 +139,8 @@ export default async function (t) {
       deliver: async () => 'ok', ended: sessionId => ended.push(sessionId),
     });
     try {
-      const ok = await manager.call('owner-1', 'ply_delegate', { backend: 'fake', task: 'done' });
-      const ng = await manager.call('owner-1', 'ply_delegate', { backend: 'fake', task: 'fail' });
+      const ok = await manager.call('owner-1', 'pleiad_delegate', { backend: 'fake', task: 'done' });
+      const ng = await manager.call('owner-1', 'pleiad_delegate', { backend: 'fake', task: 'fail' });
       for (let i = 0; i < 200 && ended.length < 2; i++) await sleep(20);
       t.ok('子が完了・失敗で止まったら、子の会話の id で ended を呼ぶ', ended.includes(manager.get(ok.taskId).sessionId) && ended.includes(manager.get(ng.taskId).sessionId) && !ended.includes('owner-1'), JSON.stringify(ended));
       t.ok('止まった子の会話の id を返す（掃除の finished）', manager.finishedSessions().has(manager.get(ok.taskId).sessionId));

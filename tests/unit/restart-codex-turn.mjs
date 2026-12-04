@@ -38,11 +38,11 @@ export default async function (t) {
   uninstallRestartMode();
   const controller = installRestartMode({ trigger: 'manual' });
   const env = {
-    AGENT_HOST_BACKENDS: 'codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`,
-    AGENT_HOST_RUNTIME_ROOT: root,
+    PLEIAD_BACKENDS: 'codex',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`,
+    PLEIAD_RUNTIME_ROOT: root,
     HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'),
-    AGENT_HOST_FAKE_GATE_DIR: gates,
+    PLEIAD_FAKE_GATE_DIR: gates,
   };
   let holderPid = null, server = null, c = null;
   const childPids = new Set();

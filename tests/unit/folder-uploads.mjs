@@ -266,13 +266,13 @@ export default async function (t) {
   // ---- サーバーの WS コマンドとして
   const s2 = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-folder-uploads-srv-')));
   const uploads = path.join(s2, 'uploads');
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FOLDER_UPLOADS: uploads }, dataDir: path.join(s2, 'data'), timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FOLDER_UPLOADS: uploads }, dataDir: path.join(s2, 'data'), timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   try {
     const files = sample([{ path: 'index.html', data: Buffer.from('<p>hi</p>') }, { path: 'css/site.css', data: crypto.randomBytes(CHUNK_BYTES + 99) }]);
     const meta = files.map(({ path: p, size, mtime }) => ({ path: p, size, mtime }));
     const plan = await c.cmd('uploadCheck', { name: 'site', paths: meta.map((f) => f.path) });
-    t.ok('WS: uploadCheck が置き場（AGENT_HOST_FOLDER_UPLOADS）の下の既定を返す', plan.dest === path.join(uploads, 'site') && plan.root === uploads);
+    t.ok('WS: uploadCheck が置き場（PLEIAD_FOLDER_UPLOADS）の下の既定を返す', plan.dest === path.join(uploads, 'site') && plan.root === uploads);
     const st = await c.cmd('uploadStart', { name: 'site', files: meta });
     await pump((x) => c.cmd('uploadChunk', { uploadId: st.uploadId, ...x }), files, st.received);
     const fin = await c.cmd('uploadFinish', { uploadId: st.uploadId });

@@ -100,13 +100,13 @@ export function createClientSettings(dependencies) {
 
   function preferencesEvent(ev) {
     if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; agentConnections.refreshDefaults(); applyLocale(ev.locale); panels.refreshPreviewConfirmation(); panels.refreshContext(); chatSuggestion.refresh(); return true; }
-    if (ev.type === 'autoCompactionSettings') { state.prefs = { ...state.prefs, autoCompaction: ev.settings }; document.dispatchEvent(new Event('ply-context-usage')); return true; }
+    if (ev.type === 'autoCompactionSettings') { state.prefs = { ...state.prefs, autoCompaction: ev.settings }; document.dispatchEvent(new Event('pleiad-context-usage')); return true; }
     return false;
   }
 
   function settingsChangeEvent(ev) {
     // どの口（画面・AI・CLI）から設定を変えても届く。prefs などの既存の配信が無い設定（コンテキストの既定）は、開いている設定の画面がここで取り直す
-    if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('ply:settings-changed', { detail: ev })); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return true; }
+    if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('pleiad:settings-changed', { detail: ev })); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return true; }
     // 通話に使うキーの選び直し・差し替え・削除（設定 › 通話。core/voice/host.mjs）
     if (ev.type === 'voiceChanged') { voiceUi.refresh({ changed: true }); return true; }
     // API キーの登録・差し替え・削除・割り当て・確認の結果（設定 › API キー。core/api-keys.mjs）。キーを選ぶ 3 つの画面も取り直す
@@ -117,7 +117,7 @@ export function createClientSettings(dependencies) {
 
   function accountSettingsEvent(ev) {
     // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › コンテキストと会話の右パネル（web/context.mjs・web/session-context.mjs）へ渡す
-    if (ev.type === 'mcpAuth') { window.dispatchEvent(new CustomEvent('ply:mcp-auth', { detail: ev })); return true; }
+    if (ev.type === 'mcpAuth') { window.dispatchEvent(new CustomEvent('pleiad:mcp-auth', { detail: ev })); return true; }
     // Claude のアカウントの claude.ai のログイン（claude auth login）の進み具合。設定のアカウントの画面へ渡す
     if (ev.type === 'claudeLogin') { claudeAccounts.loginEvent(ev); connectorsLoginEvent(ev); return true; }
     // リモート（ホスト側）の状態とペアリング。承認のダイアログはどの画面にいても出す（web/remote.mjs）

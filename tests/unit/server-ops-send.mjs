@@ -15,7 +15,7 @@ export const title = '別の会話への送信をサーバー越しに: 宛先�
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-ops-send-')));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   const base = `http://127.0.0.1:${server.port}`;
   try {

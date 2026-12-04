@@ -44,7 +44,7 @@ export default async function (t) {
   let server = null, c = null;
   try {
     // 「bot なし」でエージェントを選ぶ確かめに、2 つ目のエージェント（偽の Codex）も立てる
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake,codex', AGENT_HOST_CODEX_BIN: `"${process.execPath}" "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"` },
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_CODEX_BIN: `"${process.execPath}" "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"` },
       dataDir: path.join(tmp, 'data'), timeoutMs: 60_000 });
     c = await open({ port: server.port, token: server.token });
     const call = (op, args) => c.cmd('invoke', { op, args });

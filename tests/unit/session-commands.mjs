@@ -1,7 +1,7 @@
 // 普通の会話の長いコマンドを、その会話自身へ知らせる（core/session-commands.mjs）。LLM は呼ばない。
 //   - シェルのツール（記述の shellTools・shell: true）だけを見る。N 分で 1 回。承認待ちの時間は数えない。待つためのコマンドは数えない
 //   - 今は渡せない（requeue）ならやり直す。受け取られないまま 3 分なら人へ知らせ、終わったら決着させる
-//   - ターンの終わりでネイティブのコマンドは忘れる。ply_shell のジョブは忘れない。委譲の子は対象にしない
+//   - ターンの終わりでネイティブのコマンドは忘れる。pleiad_shell のジョブは忘れない。委譲の子は対象にしない
 import { createSessionCommands } from '../../core/session-commands.mjs';
 
 export const name = 'session-commands';
@@ -81,9 +81,9 @@ export default async function (t) {
     f.start('s', 'n', 'bash', 'npm run build');
     f.watch.track('s', { id: 'job-1', command: 'npm run dev', startedAt: 0 });
     f.watch.observe('s', { type: 'turnResult', outcome: 'ok' });
-    t.ok('ターンの終わりでネイティブのコマンドは忘れ、ply_shell のジョブは残す', f.watch.list('s').map((c) => c.id).join() === 'job-1');
+    t.ok('ターンの終わりでネイティブのコマンドは忘れ、pleiad_shell のジョブは残す', f.watch.list('s').map((c) => c.id).join() === 'job-1');
     await f.at(5);
-    t.ok('ply_shell のジョブも 5 分で知らせる', f.sent.length === 1 && f.sent[0].command.source === 'ply');
+    t.ok('pleiad_shell のジョブも 5 分で知らせる', f.sent.length === 1 && f.sent[0].command.source === 'ply');
     f.watch.untrack('s', 'job-1');
     f.start('s', 'again', 'bash', 'npm   run dev', {});
     await f.at(11);

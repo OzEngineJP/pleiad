@@ -1,4 +1,4 @@
-// 使用量の上限で休んでいる bot の会話へは、ply_shell のジョブの終わりの知らせでターンを始めない。
+// 使用量の上限で休んでいる bot の会話へは、pleiad_shell のジョブの終わりの知らせでターンを始めない。
 // 始めると上限の 1 文で終わり、知らせを渡したことになってしまう（Issue #329）。休みが明けたら届ける（時間では諦めない）。
 // 実サーバーで、bot の DM の会話にジョブを置き、上限（fake の LIMIT_TURN）で休ませてから、ジョブを終わらせる。
 import fs from 'node:fs/promises';
@@ -17,7 +17,7 @@ const AFTER_MS = 8000;
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-shell-end-resting-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake' } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const invoke = (op, args) => c.cmd('invoke', { op, args });
   const endNotices = async sessionId => (await c.cmd('loadSession', { sessionId })).messages.filter(m => m.role === 'user' && String(m.text ?? '').includes('Pleiad シェルのジョブの終わり'));

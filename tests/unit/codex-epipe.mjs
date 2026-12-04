@@ -94,8 +94,8 @@ async function writeAfterChildExit(t, r, uncaught) {
 }
 
 export default async function (t) {
-  const previous = process.env.AGENT_HOST_CODEX_BIN;
-  process.env.AGENT_HOST_CODEX_BIN = `node "${SCRIPT}"`;
+  const previous = process.env.PLEIAD_CODEX_BIN;
+  process.env.PLEIAD_CODEX_BIN = `node "${SCRIPT}"`;
   const r = new CodexRpc();
   const uncaught = [];
   const onUncaught = (error) => uncaught.push(error);
@@ -107,7 +107,7 @@ export default async function (t) {
   } finally {
     process.off("uncaughtException", onUncaught);
     await r.stop();
-    if (previous === undefined) delete process.env.AGENT_HOST_CODEX_BIN;
-    else process.env.AGENT_HOST_CODEX_BIN = previous;
+    if (previous === undefined) delete process.env.PLEIAD_CODEX_BIN;
+    else process.env.PLEIAD_CODEX_BIN = previous;
   }
 }

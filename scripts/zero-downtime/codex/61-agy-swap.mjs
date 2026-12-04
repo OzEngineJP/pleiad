@@ -3,7 +3,7 @@
 //   (b) 新しい相手が付け直し、(a) の session/prompt の応答（stopReason）と、再生された session/update を受け取れるか
 //   (c) 新しい相手が session/prompt を書いた直後に、もう 1 本を書く（ターンの最中の 2 本目。本体の steer と同じ）→ どちらにも応答が返るか・順序
 //   (d) 何も書かない 6 秒（stdin を開けたまま）で落ちないか
-// agy は AGENT_HOST_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ。(b) の行数は台本なので外れる）。
+// agy は PLEIAD_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ。(b) の行数は台本なので外れる）。
 import { HolderSim } from './holder-sim.mjs';
 import { Rpc, log, sleep } from './lib.mjs';
 import { agyLaunch, desc, expectResponse, parse, promptParams, replyText, request, setModel, startSession } from '../agy/acp-probe.mjs';

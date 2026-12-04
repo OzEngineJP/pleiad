@@ -1372,7 +1372,7 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
 
     // ================================================================ サーバー越し
     const boot = async (dataDir, env = {}) => {
-      const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_USAGE: '1', AGENT_HOST_FAKE_SLOW_STEER: '1', ...env }, dataDir, timeoutMs: 60_000 });
+      const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1', PLEIAD_FAKE_SLOW_STEER: '1', ...env }, dataDir, timeoutMs: 60_000 });
       const c = await open({ port: server.port, token: server.token });
       servers.push(server); clients.push(c);
       const call = (op, args) => c.cmd('invoke', { op, args });
@@ -1774,7 +1774,7 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     t.ok('失敗の投稿には失敗の理由（failure・1 行）が付く', typeof botPost(i1, owl, 'failed')[0].failure === 'string' && botPost(i1, owl, 'failed')[0].failure.includes('fake: failure') && !botPost(i1, owl, 'failed')[0].failure.includes('\n'), JSON.stringify(botPost(i1, owl, 'failed')[0]));
 
 
-    // ---- K: 独立レビューの指摘をサーバー越しに（S-3・S-2）。bot の会話の AI が ply_control から channels.post を呼ぶ
+    // ---- K: 独立レビューの指摘をサーバー越しに（S-3・S-2）。bot の会話の AI が pleiad_control から channels.post を呼ぶ
     {
       // 会話の AI が呼ぶ操作の台本: 本文の @ は \u0040 にして、人の投稿では誰も起こさない
       const AT = String.fromCharCode(92) + 'u0040';   // 台本の JSON の中の「バックスラッシュ + u0040」（読んだ側が @ に戻す）
@@ -1886,8 +1886,8 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       const rH = await read(dev.id, rootH.id);
       t.ok('E1-4: 人が直接 @ で呼んだ bot の返事は、どの bot にも返さない（Owl は起きない）', botPost(rH, owl).length === 0 && !(await inboxItems()).some((i) => i.threadId === rootH.id && (i.reply || i.botId === owl.id)), JSON.stringify(rH.posts.map((p) => [p.author.kind, p.text.slice(0, 20)])));
 
-      // E1-5: ターンの終わった bot の会話が委譲（ply_delegate）で作った子は、［止める］で取り消される
-      const delegate = `ply:${JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: 'slow', title: '長い仕事' } })}`;
+      // E1-5: ターンの終わった bot の会話が委譲（pleiad_delegate）で作った子は、［止める］で取り消される
+      const delegate = `ply:${JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: 'slow', title: '長い仕事' } })}`;
       const rootT = await call('channels.post', { channelId: dev.id, text: `@Owl ${delegate}` });
       const tasksOf = async (sessionId) => (await c.cmd('agentTasks')).filter((x) => x.parentSessionId === sessionId);
       const delegated = await until(async () => {

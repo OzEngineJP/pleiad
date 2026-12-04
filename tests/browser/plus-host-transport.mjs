@@ -140,7 +140,7 @@ test('a Plus fixed release exchanges chat commands with a real OSS PC', {
     entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
     // The PC language decides the screen language (the entry reloads when the PC reports a language other than
     // the one it rendered). The page below pins 'en' on every load, so pin the PC to 'en' too instead of the OS locale.
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'en', AGENT_HOST_PLUS_API: pcPlus.url, PLUS_EXTERNAL_CAPTURE: capture,
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'en', PLEIAD_PLUS_API: pcPlus.url, PLUS_EXTERNAL_CAPTURE: capture,
       PLEIAD_REMOTE_BROWSER_ORIGIN: app },
   });
   stops.push(() => host.stop());
@@ -171,7 +171,7 @@ test('a Plus fixed release exchanges chat commands with a real OSS PC', {
   const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   stops.push(() => browser.close());
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
-  await context.addInitScript(() => localStorage.setItem('agent-host-lang', 'en'));
+  await context.addInitScript(() => localStorage.setItem('pleiad-lang', 'en'));
   await stubFirebase(context, idToken, undefined, true);
   const page = await context.newPage();
   const appUrl = app + '/?workspace=' + tenant.id;

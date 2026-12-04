@@ -139,7 +139,7 @@ export default async function (t) {
     t.ok('フォーカスを奪わずに出す（showInactive）', w.visible && w.calls.includes('showInactive') && !w.calls.includes('show'));
     await sleep(5);
     const show = lastPayload(w, 'show');
-    t.ok('読み込みが済んでから show を送る。ピルは「Claude が操作中」「請求書の入力」· Esc で止める', show?.pill?.who === 'Claude が操作中' && show.pill.title === '「請求書の入力」' && show.pill.hint === 'Esc で止める' && w.sent[0].channel === 'ply:computer-overlay');
+    t.ok('読み込みが済んでから show を送る。ピルは「Claude が操作中」「請求書の入力」· Esc で止める', show?.pill?.who === 'Claude が操作中' && show.pill.title === '「請求書の入力」' && show.pill.hint === 'Esc で止める' && w.sent[0].channel === 'pleiad:computer-overlay');
     t.ok('Shift・Ctrl・Alt を押したままの Esc も握る（RegisterHotKey は修飾キーまで合わないと反応しない）。Ctrl+Shift+Esc（タスクマネージャー）は奪わない',
       ['Shift+Escape', 'Control+Escape', 'Alt+Escape'].every(k => h.shortcut.registered.has(k)) && !h.shortcut.registered.has('Control+Shift+Escape'));
     t.ok('Esc を握る（出ている間だけ）', h.overlay.snapshot().escapeRegistered && h.shortcuts.filter(s => s.startsWith('register:Escape:')).length === 1);

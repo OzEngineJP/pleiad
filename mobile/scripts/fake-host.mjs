@@ -52,8 +52,8 @@ if (!external) {
   const addr = await relay.listen(relayPort, '127.0.0.1');
   relayUrl = `http://127.0.0.1:${addr.port}`;
 }
-// AGENT_HOST_NOTIFY_MIN_TURN_MS=0: a fake turn is far shorter than the 30 s under which a completion is not notified
-const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_NOTIFY_MIN_TURN_MS: '0' }, dataDir: path.join(scratch, 'host'), timeoutMs: 60_000 });
+// PLEIAD_NOTIFY_MIN_TURN_MS=0: a fake turn is far shorter than the 30 s under which a completion is not notified
+const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_NOTIFY_MIN_TURN_MS: '0' }, dataDir: path.join(scratch, 'host'), timeoutMs: 60_000 });
 let pendingPermissions = [];
 const lastEnd = new Map();
 const c = await open({ port: server.port, token: server.token, onEvent: ev => {

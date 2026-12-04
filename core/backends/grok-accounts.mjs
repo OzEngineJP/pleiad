@@ -16,7 +16,7 @@ const overlap = (a, b) => {
   return inside(a, b) || inside(b, a);
 };
 
-export const defaultGrokHome = () => path.resolve(process.env.AGENT_HOST_GROK_HOME || process.env.GROK_HOME || path.join(os.homedir(), '.grok'));
+export const defaultGrokHome = () => path.resolve(process.env.PLEIAD_GROK_HOME || process.env.GROK_HOME || path.join(os.homedir(), '.grok'));
 
 async function accountHome(account, dataDir, { create = false } = {}) {
   const root = path.resolve(dataDir, 'accounts', 'grok');
@@ -80,6 +80,6 @@ export async function prepareGrokAccount(account, dataDir, { login = false, allo
   }
   const env = { ...process.env, GROK_HOME: dir };
   delete env.XAI_API_KEY;
-  delete env.AGENT_HOST_GROK_HOME;
+  delete env.PLEIAD_GROK_HOME;
   return { dir, env };
 }

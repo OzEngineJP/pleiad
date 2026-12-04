@@ -18,7 +18,7 @@ export default async function (t) {
   // （前の版のクリエイティブの段 tv は、読むとき最後のレベル t4 へ畳む）
   await fs.writeFile(path.join(scratch, 'prefs.json'), JSON.stringify({ backends: { fake: { effort: 'high' } },
     delegationRouting: { tiers: { t1: ['fake:fast'], t2: ['fake:tiny'], t3: ['fake:smart'], t4: ['fake:smart'], tv: ['fake:smart'] } } }));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_QUOTA: quota, AGENT_HOST_ROUTING_USAGE: 'on' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_QUOTA: quota, PLEIAD_ROUTING_USAGE: 'on' } });
   const c = await open({ port: server.port, token: server.token });
   const turnOn = async (sessionId, text) => {
     for (let i = 0; ; i++) {
@@ -28,7 +28,7 @@ export default async function (t) {
   };
   const call = async (sessionId, args) => {
     const from = c.mark();
-    const turn = await turnOn(sessionId, prompt('ply_delegate', args));
+    const turn = await turnOn(sessionId, prompt('pleiad_delegate', args));
     const id = sessionId ?? turn.sessionId;
     const ev = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === id, { from, ms: 60000 });
     let data = null;

@@ -4,7 +4,7 @@
 // server は別プロセスなので、ゲートの実体は使い捨てのディレクトリのファイル。起動する server の env に gates.env を足す。
 //
 //   const gates = await createFakeGates(scratch);
-//   const server = await startServer({ env: { AGENT_HOST_BACKENDS: "fake", ...gates.env }, dataDir });
+//   const server = await startServer({ env: { PLEIAD_BACKENDS: "fake", ...gates.env }, dataDir });
 //   … prompt: "bg 1 gate:child-a" …
 //   await gates.open("child-a");          // 子が終わる
 //   await fakeSignal(server, "steer-declined");   // fake が受理しなかった合図（fake.mjs の announce。server の標準出力の 1 行）が出るまで待つ
@@ -26,7 +26,7 @@ export async function fakeSignal(server, name, ms = 30_000) {
 export async function createFakeGates(parent) {
   const dir = await fs.mkdtemp(path.join(parent, "gates-"));
   return {
-    env: { AGENT_HOST_FAKE_GATE_DIR: dir },
+    env: { PLEIAD_FAKE_GATE_DIR: dir },
     /** ゲートを開く。開いたものは閉じない（名前は場面ごとに分ける） */
     async open(name) { await fs.writeFile(path.join(dir, name), ""); },
   };

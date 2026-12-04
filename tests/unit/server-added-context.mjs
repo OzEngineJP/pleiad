@@ -1,5 +1,5 @@
-// Pleiad の指示（core/ply-instructions.mjs、docs/specs/host.md「Pleiad の指示」）をサーバー全体で確かめる。
-// fake の台本「instructions」は実際に渡った ply_agents の instructions をそのまま返すので、依頼元と子で中身が違うことを
+// Pleiad の指示（core/pleiad-instructions.mjs、docs/specs/host.md「Pleiad の指示」）をサーバー全体で確かめる。
+// fake の台本「instructions」は実際に渡った pleiad_agents の instructions をそのまま返すので、依頼元と子で中身が違うことを
 // 渡った文面で見る。Codex は身代わり（tests/lib/fake-codex.mjs）の記録で developerInstructions を見る。LLM は呼ばない
 //   - 前の版の委譲の指示のスイッチ（prefs.json の addedContext）を引き継ぐ
 //   - 自分で足した指示・入れる会話・エージェント・並べ替え・既定の編集と「既定に戻す」・連動の項目
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { agentT } from '../../core/i18n.mjs';
-import { AGENTS, changePlyInstructions, normalizePlyInstructions, resolvePlyInstructions, itemText, turnInstructions, widenLegacyAgents } from '../../core/ply-instructions.mjs';
+import { AGENTS, changePlyInstructions, normalizePlyInstructions, resolvePlyInstructions, itemText, turnInstructions, widenLegacyAgents } from '../../core/pleiad-instructions.mjs';
 
 export const name = 'server-added-context';
 export const title = 'Pleiad の指示: 担当によらず届く・依頼元と子で違う・足した指示・既定の編集・前の版のスイッチを引き継ぐ・記録';
@@ -40,8 +40,8 @@ export default async function (t) {
   const log = path.join(scratch, 'fake-codex.log');
   // 前の版で委譲の指示を切っていた（prefs.json の addedContext）
   await fs.writeFile(path.join(scratch, 'prefs.json'), JSON.stringify({ addedContext: { delegation: false } }));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake,codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: log } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake,codex',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: log } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const bridge = agentT('ja', 'bridge.instructions', { backends: 'fake, codex' });
   // 委譲先の自動選択が無効なときの instructions（backend を必ず書かせる）
@@ -92,12 +92,12 @@ export default async function (t) {
     state = await c.cmd('setPlyInstructions', { action: 'toggle', id: 'child', on: true });
     t.ok('スイッチを保存し、前の版の addedContext は消す', state.items.filter(i => i.id !== 'todos').every(i => i.on) && !Object.hasOwn(await prefs(), 'addedContext') && (await prefs()).plyInstructions.items.length === 4);
     answer = await ask(sid);
-    t.ok('担当がエージェント任せでも、ply_agents の instructions の後ろに入る（依頼元の既定は振り分けの使い方だけ。委譲を勧める既定は無い）', answer === `${bridge}\n\n${askText}\n\n${routeText}`, answer.slice(-240));
+    t.ok('担当がエージェント任せでも、pleiad_agents の instructions の後ろに入る（依頼元の既定は振り分けの使い方だけ。委譲を勧める既定は無い）', answer === `${bridge}\n\n${askText}\n\n${routeText}`, answer.slice(-240));
     t.ok('入れた文は項目ごとに見出しが付く', routeText.startsWith(agentT('ja', 'guide.heading', { name: agentT('ja', 'guide.names.route') }))
       && childText.startsWith(agentT('ja', 'guide.heading', { name: agentT('ja', 'guide.names.child') })));
 
     // ---- 子の会話
-    await c.runTurn({ sessionId: sid, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'instructions' }) });
+    await c.runTurn({ sessionId: sid, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'instructions' }) });
     let rows;
     for (let i = 0; i < 1200; i++) { rows = await c.cmd('agentTasks'); if (rows[0]?.status === 'completed' && rows[0].notification === 'sent') break; await sleep(50); }
     // sent は通知を受け取った時点なので、通知で始まった依頼元のターンが終わるのも待つ
@@ -113,7 +113,7 @@ export default async function (t) {
     const mine = state.items.find(i => i.tag === null);
     t.ok('足した指示は連動の項目の前（保存した並びの最後）に入る', state.items.map(i => i.id).join() === `child,codexPolicy,todos,ask,${mine?.id},route` && mine.on && mine.tokens > 0);
     const mineText = itemText('ja', mine);
-    state = await c.cmd('setPlyInstructions', { action: 'save', name: '委譲を基本にする', body: '- 大きい作業は ply_delegate で任せる。', target: 'parent', agents: ['claude', 'codex'] });
+    state = await c.cmd('setPlyInstructions', { action: 'save', name: '委譲を基本にする', body: '- 大きい作業は pleiad_delegate で任せる。', target: 'parent', agents: ['claude', 'codex'] });
     const mine2 = state.items.findLast(i => i.tag === null);
     const mine2Text = itemText('ja', mine2);
     answer = await ask(sid);
@@ -142,7 +142,7 @@ export default async function (t) {
       && !Object.hasOwn((await prefs()).plyInstructions.items.find(i => i.id === 'child'), 'body'));
     await c.cmd('setPlyInstructions', { action: 'delete', id: mine.id });
 
-    // ---- 振り分けを無効にすると連動の項目を入れない。ply_agents の instructions も「backend を必ず書く」文に替わる（Issue #29）
+    // ---- 振り分けを無効にすると連動の項目を入れない。pleiad_agents の instructions も「backend を必ず書く」文に替わる（Issue #29）
     // 自動選択が有効な設定で始めた会話でも、設定を切り替えた次のターンから替わる
     const before = await ask(sid);
     await c.cmd('setDelegationRouting', { settings: { enabled: false } });

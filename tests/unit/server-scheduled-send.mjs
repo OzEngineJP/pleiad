@@ -12,7 +12,7 @@ const HOUR = 3_600_000;
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-server-send-'));
   const dataDir = path.join(scratch, 'data');
-  let server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+  let server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
   let c = await open({ port: server.port, token: server.token });
   const op = (name, args = {}) => c.cmd('invoke', { op: name, args });
   const until = async (check, ms = 12000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await check()) return true; await sleep(150); } return false; };
@@ -101,7 +101,7 @@ export default async function (t) {
       { id: 'send:miss-0000001', kind: 'send', sessionId: idle, messageId: 'miss-0000001', at: nowMs - 2 * HOUR, createdAt: nowMs - 3 * HOUR, by: 'human', args: { prompt: 'echo:two-hours-late' } },
       { id: 'send:ahead-000001', kind: 'send', sessionId: idle, messageId: 'ahead-000001', at: nowMs + 3 * HOUR, createdAt: nowMs - HOUR, by: 'human', args: { prompt: 'echo:still-ahead' } },
     ] }, null, 2));
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
     c = await open({ port: server.port, token: server.token });
     await sleep(600);
     const restored = await op('sessions.schedules', { sessionId: idle });
@@ -152,7 +152,7 @@ export default async function (t) {
     const isHeld = async () => (await op('sessions.schedules', {})).some(row => row.id === skipped.id && row.held === 'botDisabled');
     t.ok('bot がオフの間に時刻が来た返信は保留する', await until(isHeld));
     c.close(); await server.stop();
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
     c = await open({ port: server.port, token: server.token });
     await op('settings.set', { key: 'botEnabled', value: true });
     t.ok('再起動してオンに戻しても保留した返信を送らない', await isHeld() && !(await replies()).some(p => p.text === '停止中に時刻が来た返信'));

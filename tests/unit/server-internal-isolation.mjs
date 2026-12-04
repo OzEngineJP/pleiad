@@ -91,7 +91,7 @@ export default async function (t) {
   try {
     await fs.mkdir(dataDir, { recursive: true });
     seed(dataDir);
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
     c = await open({ port: server.port, token: server.token });
     await check('起動後');
     if (c?.close) c.close();
@@ -99,7 +99,7 @@ export default async function (t) {
     server = null;
 
     // 再起動しても、durable 印とネイティブの対応から同じ境界になる
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000 });
     c = await open({ port: server.port, token: server.token });
     await check('再起動後');
     t.ok('旧内部会話は一覧・get・read・changes・ネイティブ id から返らず、includeInternal の診断だけ読める。同じ題の通常の bot 会話だけを検索と直接取得で返す（再起動後も）', true);

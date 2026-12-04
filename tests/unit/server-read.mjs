@@ -12,7 +12,7 @@ export const title = "完了の確認をホストに残し、ほかの窓・端�
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-read-")));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: "fake" }, dataDir: path.join(scratch, "data"), timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: "fake" }, dataDir: path.join(scratch, "data"), timeoutMs: 30_000 });
   const host = await open({ port: server.port, token: server.token });
   const remote = await open({ port: server.port, token: server.token });
   const rowOf = async (c, id) => (await c.cmd("listSessions")).find((s) => s.id === id);

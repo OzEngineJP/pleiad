@@ -28,8 +28,8 @@ try {
   const fallback = await fs.mkdir(path.join(scratch, 'restricted'), { recursive: true }).then(fs.realpath);
   const internalLog = path.join(scratch, 'internal.jsonl');
   host = await startServer({ dataDir: path.join(scratch, 'data'), env: {
-    AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja',
-    AGENT_HOST_RUNTIME_ROOT: path.join(scratch, 'runtime'), FAKE_THREAD_CWD: selected, FAKE_INTERNAL_LOG: internalLog,
+    PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja',
+    PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'), FAKE_THREAD_CWD: selected, FAKE_INTERNAL_LOG: internalLog,
   } });
   client = await open({ port: host.port, token: host.token });
   await client.cmd('authLogin', { backend: 'fake' });

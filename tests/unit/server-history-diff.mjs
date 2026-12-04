@@ -51,7 +51,7 @@ export default async function (t) {
   const cwd = path.join(scratch, "work");
   await fs.mkdir(cwd, { recursive: true });
   await seed(scratch, cwd);
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: "fake" }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: "fake" }, dataDir: scratch });
   let client;
   try {
     client = await open(server);

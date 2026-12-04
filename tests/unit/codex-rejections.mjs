@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseRejection, rejectionsFromRollout, readTurnRejections, rolloutPathOf, rolloutSize, shlexSplit, decodeRustDebug } from '../../core/backends/codex-rejections.mjs';
 import { redactForPeer, redactSecrets } from '../../core/redact.mjs';
-import { normalizePlyInstructions, resolvePlyInstructions, turnInstructions, changePlyInstructions } from '../../core/ply-instructions.mjs';
+import { normalizePlyInstructions, resolvePlyInstructions, turnInstructions, changePlyInstructions } from '../../core/pleiad-instructions.mjs';
 import { agentT } from '../../core/i18n.mjs';
 import { lines as rl, jsonl, policyRejection, spawnRejection, rustDebug } from '../lib/codex-rollout.mjs';
 

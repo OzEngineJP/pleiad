@@ -24,7 +24,7 @@ async function fixture() {
     deliverCommand: async (task, command) => { f.notices.push({ task, command }); return 'ok'; },
     commandAlive: (sessionId, command) => { f.asked.push({ sessionId, ...command }); return f.alive.has(command.nativeTaskId ?? command.toolCallId); } });
   f.manager = manager;
-  f.task = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'work', title: 'Build' });
+  f.task = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'work', title: 'Build' });
   await until(() => f.finish);
   f.emit = event => manager.observe('child', event);
   f.sdk = message => normalizeSdkMessage(message).forEach(f.emit);
@@ -45,7 +45,7 @@ export default async function(t) {
     t.ok('走っている間はコマンドを記録する', limited.view().activeCommands.length === 1);
     limited.finish({ outcome: 'limited', text: '', error: 'request limit' });
     await limited.ended('failed');
-    const status = await limited.manager.call('parent', 'ply_task_status', { taskId: limited.task.taskId });
+    const status = await limited.manager.call('parent', 'pleiad_task_status', { taskId: limited.task.taskId });
     t.ok('failed で終わったら activeCommands は空（状態と一覧の両方）', limited.view().activeCommands.length === 0 && status.activeCommands.length === 0
       && limited.manager.list('parent')[0].activeCommands.length === 0, JSON.stringify(limited.view().activeCommands));
     await limited.tick(6); await limited.tick(40);
@@ -66,7 +66,7 @@ export default async function(t) {
   const cancelled = await fixture();
   try {
     cancelled.start('test', { command: 'npm test' });
-    await cancelled.manager.call('parent', 'ply_task_cancel', { taskId: cancelled.task.taskId });
+    await cancelled.manager.call('parent', 'pleiad_task_cancel', { taskId: cancelled.task.taskId });
     await cancelled.ended('cancelled');
     await cancelled.tick(10);
     t.ok('取り消したら（cancelled）コマンドを片付け、知らせない', cancelled.view().activeCommands.length === 0 && cancelled.notices.length === 0);

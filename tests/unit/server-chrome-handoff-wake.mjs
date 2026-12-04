@@ -23,7 +23,7 @@ export default async function (t) {
   await fs.writeFile(path.join(chrome.userDataDir, 'Local State'), JSON.stringify({ profile: { last_used: 'Default', info_cache: { Default: { name: '個人' } } } }));
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir);
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir, FAKE_COMPUTER_SLICE_MS: '800',
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir, FAKE_COMPUTER_SLICE_MS: '800',
     FAKE_PARENT_PORT_LOG: path.join(scratch, 'parent-port.ndjson') }, dataDir, entry: path.join(ROOT, 'tests/lib/parent-port-server.mjs') });
   const c = await open({ port: server.port, token: server.token });
   const wait = async (check, ms = 30_000) => {
@@ -41,7 +41,7 @@ export default async function (t) {
     await c.cmd('chromeConnect');
     await wait(() => c.events.some(event => event.type === 'chromeBrowser' && event.state === 'connected'));
     const parent = (await run({ backend: 'fake', cwd: ROOT, prompt: 'echo:parent' })).sessionId;
-    await run({ sessionId: parent, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', title: 'ログインが要る子',
+    await run({ sessionId: parent, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', title: 'ログインが要る子',
       task: browser('hand_to_user', { reason: 'login', message: 'ログインしてください' }) }) });
     const rowOf = async () => (await c.cmd('agentTasks')).find(row => row.parentSessionId === parent);
     const noticesOf = (from = 0) => c.since(from).filter(e => e.type === 'taskNotice' && e.sessionId === parent);

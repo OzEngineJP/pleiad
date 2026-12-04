@@ -37,9 +37,9 @@ export default async function (t) {
   const setClock = value => fs.writeFile(clockFile, String(value));
   const inbox = async () => JSON.parse(await fs.readFile(inboxFile, 'utf8')).items;
   const env = {
-    AGENT_HOST_BACKENDS: 'fake',
-    AGENT_HOST_RUNTIME_ROOT: runtimeRoot,
-    AGENT_HOST_HANDOVER: 'on',
+    PLEIAD_BACKENDS: 'fake',
+    PLEIAD_RUNTIME_ROOT: runtimeRoot,
+    PLEIAD_HANDOVER: 'on',
     TEST_ROUTINES_CLOCK: clockFile,
     NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/routines-clock-loader.mjs')).href}"`,
   };
@@ -67,7 +67,7 @@ export default async function (t) {
     return id;
   }
   async function restart(afterStop) {
-    const old = { AGENT_HOST_PORT: String(server.port), AGENT_HOST_TOKEN: server.token };
+    const old = { PLEIAD_PORT: String(server.port), PLEIAD_TOKEN: server.token };
     client.close();
     assert.ok(main.postMessage({ type: 'shutdown' }));
     await until(() => server.child.exitCode !== null || server.child.signalCode !== null, '旧サーバーの終了');

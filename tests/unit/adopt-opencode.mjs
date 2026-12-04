@@ -1,6 +1,6 @@
 // 無停止の更新: 保持役に載せた OpenCode の共有のサーバー（身代わり。tests/lib/fake-opencode.mjs）を、サーバーの入れ替えをまたいで引き継ぐ
 // （載せ方は core/backends/opencode-held.mjs、組み立て直しは core/backends/opencode.mjs の adoptTurn）。
-//   1. 載せるかの切り替え: AGENT_HOST_OPENCODE_HOLDER=off では OpenCode は保持役の子にならない（今の流れ）
+//   1. 載せるかの切り替え: PLEIAD_OPENCODE_HOLDER=off では OpenCode は保持役の子にならない（今の流れ）
 //   2. 本当に終わる（main の shutdown）ときは、手を離していない OpenCode も止める
 //   3. 通常停止と起動: 承認待ち・ツールの実行中・本文の途中の 3 つのターンを、OpenCode を起こし直さずに復元する。
 //      承認は同じ id で 1 つ、本文は欠けも重なりもなく、turnEnd・completedAt・使用量は 1 回。
@@ -73,10 +73,10 @@ export default async function (t) {
   /** 身代わりの OpenCode が起こされた回数と pid（FAKE_OPENCODE_STARTED_FILE） */
   const starts = async () => (await fs.readFile(startedFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
   const env = {
-    AGENT_HOST_BACKENDS: 'opencode', AGENT_HOST_OPENCODE_BIN: `node "${fake}"`, AGENT_HOST_OPENCODE_DATA: ocData, FAKE_OPENCODE_STARTED_FILE: startedFile,
-    AGENT_HOST_RUNTIME_ROOT: root, ...gates.env,
+    PLEIAD_BACKENDS: 'opencode', PLEIAD_OPENCODE_BIN: `node "${fake}"`, PLEIAD_OPENCODE_DATA: ocData, FAKE_OPENCODE_STARTED_FILE: startedFile,
+    PLEIAD_RUNTIME_ROOT: root, ...gates.env,
   };
-  const envH = { ...env, AGENT_HOST_HANDOVER: 'on' };
+  const envH = { ...env, PLEIAD_HANDOVER: 'on' };
   /** 保持役の子（サーバーが居ない間にだけ見る。つなぐと親が替わる） */
   const holderChildren = async () => {
     const probe = await connectHolder({ dataDir, root });
@@ -104,14 +104,14 @@ export default async function (t) {
 
     // 1. 載せるかの切り替え: off では保持役の子にならない
     {
-      const s = await startServer({ env: { ...env, AGENT_HOST_OPENCODE_HOLDER: 'off' }, dataDir, timeoutMs: 40_000 });
+      const s = await startServer({ env: { ...env, PLEIAD_OPENCODE_HOLDER: 'off' }, dataDir, timeoutMs: 40_000 });
       const c = await open({ port: s.port, token: s.token, autoAllow: true });
       try {
         const res = await c.runTurn({ backend: 'opencode', cwd: work, prompt: 'plain', mode: 'full', model: 'fake/echo' }, { ms: WAIT_MS });
         assert.equal(res.outcome, 'ok', s.tail(10));
       } finally { c.close(); await s.stop(); }
       assert.deepEqual((await holderChildren()).map(x => x.id), [], 'off: OpenCode は保持役の子にならない');
-      t.ok('切り替え: AGENT_HOST_OPENCODE_HOLDER=off では OpenCode は保持役の子にならない（今の流れ）', true);
+      t.ok('切り替え: PLEIAD_OPENCODE_HOLDER=off では OpenCode は保持役の子にならない（今の流れ）', true);
     }
 
     // 2. 本当に終わる（main の shutdown）ときは、手を離していない OpenCode も止める（保持役の子は、サーバーが終わっても残るため）
@@ -162,7 +162,7 @@ export default async function (t) {
       const portA = s1.port;
       c1.close(); c1 = null;
       await s1.stop(); s1 = null;
-      s2 = await startServer({ env: { ...envH, AGENT_HOST_PORT: String(portA), AGENT_HOST_TOKEN: token }, dataDir, timeoutMs: 60_000 });
+      s2 = await startServer({ env: { ...envH, PLEIAD_PORT: String(portA), PLEIAD_TOKEN: token }, dataDir, timeoutMs: 60_000 });
       assert.equal(s2.port, portA, 'B は A と同じポートで通常起動する');
       m2 = await attachMain(dataDir, s2);
       c2 = await open({ port: s2.port, token });
@@ -202,7 +202,7 @@ export default async function (t) {
       t.ok('通常停止後の起動復元: 承認待ち・ツールの実行中・本文の途中の OpenCode のターンを B が同じ OpenCode につなぎ直して付け直す。承認は同じ id で 1 つ、本文は欠けも重なりもなく、turnEnd・completedAt・使用量は 1 回', true);
 
       // 起動復元の後も、中継の口（同じトークン）が通る: Pleiad の MCP と会話のシェルの環境変数
-      const mcp = await c2.runTurn({ sessionId: ids.Q, prompt: `mcp:${JSON.stringify({ server: 'ply_agents', tool: 'ply_task_list', arguments: {} })}`, mode: 'full' }, { ms: WAIT_MS });
+      const mcp = await c2.runTurn({ sessionId: ids.Q, prompt: `mcp:${JSON.stringify({ server: 'pleiad_agents', tool: 'pleiad_task_list', arguments: {} })}`, mode: 'full' }, { ms: WAIT_MS });
       assert.equal(mcp.outcome, 'ok', s2.tail(15));
       const mcpResult = mcp.events.find(e => e.type === 'tool.result' && e.sessionId === ids.Q)?.text ?? '';
       assert.ok(!/not available|Unauthorized|no mcp server/i.test(mcpResult) && mcpResult.length > 0, `MCP の中継: ${mcpResult}`);

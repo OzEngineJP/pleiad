@@ -6,7 +6,7 @@
 // `agy --continue` が最新の会話として拾う。消す口は対話の画面にしか無い。
 // そこで agy の状態の置き場（ホーム）だけを使い捨ての場所へ向けて起こす（USERPROFILE と HOME）。ログインは Windows の資格情報
 // （gemini:antigravity）にあり、ホームを替えてもそのまま通る。利用者の置き場は変わらない（同じ実機で前後を比べた）。
-// 使い捨ての場所は一時フォルダーの下に 1 つ（agy の補助の実行ファイルで 15 MB ほど。データ置き場には置かない。試験は AGENT_HOST_AGY_SUGGEST_HOME で
+// 使い捨ての場所は一時フォルダーの下に 1 つ（agy の補助の実行ファイルで 15 MB ほど。データ置き場には置かない。試験は PLEIAD_AGY_SUGGEST_HOME で
 // 自分の一時の置き場へ向ける）。回ごとにその回の会話の置き場を消し、Pleiad の終了と重なって消せなかった分は、次に起こす前に 10 分より古いものを消す。
 // 要約の DB は回ごとに 1 行ずつ増えるので、2 MB を超えたら消す。同時に 2 本は起こさない（同じ置き場の DB を取り合わない）。
 import fs from "node:fs";
@@ -18,9 +18,9 @@ const NL = String.fromCharCode(10);
 /** 1 回の上限。agy の --print-timeout にも渡す */
 export const AGY_SUGGEST_TIMEOUT_MS = 60_000;
 
-/** 使い捨てのホーム（一時フォルダーの下の pleiad-agy-suggest）。dir を渡せばその下（単体の試験）、AGENT_HOST_AGY_SUGGEST_HOME があればそこ（サーバーの試験） */
+/** 使い捨てのホーム（一時フォルダーの下の pleiad-agy-suggest）。dir を渡せばその下（単体の試験）、PLEIAD_AGY_SUGGEST_HOME があればそこ（サーバーの試験） */
 export const suggestHome = (dir) => (dir ? path.join(dir, 'pleiad-agy-suggest')
-  : process.env.AGENT_HOST_AGY_SUGGEST_HOME || path.join(os.tmpdir(), 'pleiad-agy-suggest'));
+  : process.env.PLEIAD_AGY_SUGGEST_HOME || path.join(os.tmpdir(), 'pleiad-agy-suggest'));
 
 /** 消せずに残った会話の置き場を消す（前の回が Pleiad の終了と重なったとき）。古さは更新の時刻で見る */
 export const STALE_MS = 10 * 60_000;

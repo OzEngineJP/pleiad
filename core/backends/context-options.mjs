@@ -70,8 +70,8 @@ export function claudeQueryExtraArgs(contextOptions) {
 
 /**
  * MCP を Pleiad が担当する Claude の会話で、止められなかったネイティブ MCP の名前。
- * Pleiad 自身が渡したもの（host・ply_agents・ply_context など mcpServers に入れた名前）はネイティブではない。
- * 固定の名前の一覧で許すと、Pleiad が渡す MCP を足したとき（beta.15 の ply_agents）に必ず止まる
+ * Pleiad 自身が渡したもの（host・pleiad_agents・pleiad_context など mcpServers に入れた名前）はネイティブではない。
+ * 固定の名前の一覧で許すと、Pleiad が渡す MCP を足したとき（beta.15 の pleiad_agents）に必ず止まる
  */
 export function unexpectedNativeMcp(status, passed) {
   const own = new Set(['ply', ...passed]);

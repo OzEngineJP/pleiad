@@ -48,7 +48,7 @@ const CLI_LAUNCHER = [
   "if (!/^[\\w.+-]+$/.test(nodeKey)) process.exit(5);",
   "const node = path.join(root, 'node', nodeKey, process.platform === 'win32' ? 'pleiad-node.exe' : 'pleiad-node');",
   "const entry = path.join(app, 'bin', 'pleiad.mjs');",
-  "const env = { ...process.env, AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_RUNTIME_KEY: key };",
+  "const env = { ...process.env, PLEIAD_RUNTIME_ROOT: root, PLEIAD_RUNTIME_KEY: key };",
   "const { markRuntimeInUse } = await import(pathToFileURL(path.join(app, 'core', 'runtime-use.mjs')).href);",
   "if (!markRuntimeInUse({ root, key, pid: process.pid })) process.exit(6);",
   "const { spawnChild } = await import(pathToFileURL(path.join(app, 'core', 'process.mjs')).href);",

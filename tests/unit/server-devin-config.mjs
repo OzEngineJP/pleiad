@@ -19,7 +19,7 @@ export default async function (t) {
   const permissions = [];
   try {
     // ---- 実行中の設定の変化・CLI の終了・中断・途中送信（server-devin の 1 つ目のサーバーと同じ設定）
-    server = await startServer({ dataDir: path.join(root, 'data'), env: { AGENT_HOST_BACKENDS: 'devin', AGENT_HOST_ROUTING_USAGE: 'on', AGENT_HOST_DEVIN_BIN: devinBin, DEVIN_CONFIG_HOME: nativeConfig } });
+    server = await startServer({ dataDir: path.join(root, 'data'), env: { PLEIAD_BACKENDS: 'devin', PLEIAD_ROUTING_USAGE: 'on', PLEIAD_DEVIN_BIN: devinBin, DEVIN_CONFIG_HOME: nativeConfig } });
     c = await open({ port: server.port, token: server.token, onEvent: async (e, self) => { if (e.type === 'permission') { permissions.push(e); await self.cmd('resolvePermission', { id: e.id, allow: false }); } } });
     for (const marker of ['model', 'thought_level', 'mode']) {
       const turn = await c.runTurn({ backend: 'devin', cwd, prompt: `[${marker}-drift]`, model: 'swe-2-high' });
@@ -64,7 +64,7 @@ export default async function (t) {
     await cleanupTestHolder(path.join(root, 'data'));
 
     // ---- 上限（server-devin の再起動後のサーバーと同じ設定。委譲の依頼元に fake を使う）
-    server = await startServer({ dataDir: path.join(root, 'limits-data'), env: { AGENT_HOST_BACKENDS: 'devin,fake', AGENT_HOST_DEVIN_BIN: devinBin, DEVIN_CONFIG_HOME: nativeConfig } });
+    server = await startServer({ dataDir: path.join(root, 'limits-data'), env: { PLEIAD_BACKENDS: 'devin,fake', PLEIAD_DEVIN_BIN: devinBin, DEVIN_CONFIG_HOME: nativeConfig } });
     c = await open(server);
     for (const stop of ['max-tokens', 'max-turn-requests']) {
       const stopped = await c.runTurn({ backend: 'devin', cwd, prompt: `[${stop}]`, model: 'swe-2-high' });
@@ -108,7 +108,7 @@ export default async function (t) {
         return pc.waitFor(e => e.type === 'tool.result' && e.sessionId === turn.sessionId, { from, ms: 60000 });
       };
       const childFrom = Date.now();
-      const pinned = await callTool('ply_delegate', { kind: 'implement', backend: 'devin', model: 'swe-2-high', task: '[rate-limit-minutes] child' });
+      const pinned = await callTool('pleiad_delegate', { kind: 'implement', backend: 'devin', model: 'swe-2-high', task: '[rate-limit-minutes] child' });
       const taskId = JSON.parse(pinned.text).taskId;
       let row;
       for (let i = 0; i < 1200 && !(row?.status === 'failed' && row.notification === 'sent'); i++) { row = (await pc.cmd('agentTasks')).find(x => x.taskId === taskId); await sleep(50); }
@@ -128,9 +128,9 @@ export default async function (t) {
 
       await pc.cmd('setDelegationRouting', { settings: { tiers: { t1: ['devin:swe-2-high'], t2: ['devin:swe-2-high'], t3: ['devin:swe-2-high'], t4: ['devin:swe-2-high'] } } });
       await pc.cmd('delegationRouting', { refresh: true });
-      const auto = await callTool('ply_delegate', { kind: 'implement', task: 'after the limit' });
+      const auto = await callTool('pleiad_delegate', { kind: 'implement', task: 'after the limit' });
       const skipLine = /^- devin:swe-2-high \(t\d\): recently_limited until (\S+)$/m.exec(auto.text ?? '');
-      t.ok('backend を省いた ply_delegate は止まった枠を選ばず、飛ばした理由と戻す時刻を返す',
+      t.ok('backend を省いた pleiad_delegate は止まった枠を選ばず、飛ばした理由と戻す時刻を返す',
         auto.isError === true && skipLine?.[1] === heldSlot?.until && (await pc.cmd('agentTasks')).filter(x => x.backend === 'devin').length === 1, auto.text?.slice(0, 600));
     } finally { pc.close(); }
   } finally {

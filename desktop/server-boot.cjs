@@ -1,5 +1,5 @@
 // main がサーバーを見つける・起こす・付け直す（段階 1 の 1-4。docs/specs/desktop.md、design.md §3.2・§7.1）。
-// AGENT_HOST_HANDOVER=on のとき main.cjs が使う配布用サーバー接続。off の utilityProcess も同じ保持役・復元規則を使う。
+// PLEIAD_HANDOVER=on のとき main.cjs が使う配布用サーバー接続。off の utilityProcess も同じ保持役・復元規則を使う。
 //
 // 流れ（chooseServer が決め、connect() が実行する）:
 //   1. 走っているサーバーが居るか: データ置き場の main-link.json（パイプの名前・秘密）のパイプにつながれるか。居れば付け直す（起こさない）
@@ -8,14 +8,15 @@
 //   3. 実行場所の pleiad-node.exe で core/server.mjs を、main の子でない形（detached・stdio なし）で起こす。標準出力・標準エラーは
 //      サーバー自身が logs\server.log に書く（core/server-log.mjs）。サーバーが書く main-link.json（pid が起こしたプロセスのもの）を待ってつなぐ
 // worker と同じ形の包み（desktop/server-link.cjs）を返す。つなぐ前に main.cjs が on('message') を付ける（つながった直後に最新の ready が届く）。
-// 画面のトークンとポートは、居るサーバーなら ready から、起こすなら AGENT_HOST_TOKEN・AGENT_HOST_PORT（保存したポート。切り替えは前のサーバーの値）で決まる。
+// 画面のトークンとポートは、居るサーバーなら ready から、起こすなら PLEIAD_TOKEN・PLEIAD_PORT（保存したポート。切り替えは前のサーバーの値）で決まる。
 const fs = require('node:fs');
 const path = require('node:path');
 const { dataDir } = require('../core/paths.cjs');
 const { spawnDetached } = require('./process.cjs');
 const { createServerLink, readLinkInfo, LINK_FILE } = require('./server-link.cjs');
+const { legacyBootEnv } = require('../core/legacy-names.mjs');
 
-// 起こしたサーバーを待つ上限。起動の速さは PC の混み具合と、拾うもの（付け直すターン・外部 MCP・ply_shell のジョブ）の数で大きく変わる
+// 起こしたサーバーを待つ上限。起動の速さは PC の混み具合と、拾うもの（付け直すターン・外部 MCP・pleiad_shell のジョブ）の数で大きく変わる
 // （更新の直後、重い PC で 63 秒掛かり、以前の 60 秒の上限を越えて開かなかった）。起こしたプロセスが生きている間はこの上限まで待ち、
 // 遅いことは main が画面で知らせる（desktop/boot-wait.cjs）。プロセスが終われば上限を待たずに exited
 const START_TIMEOUT_MS = 10 * 60_000;
@@ -118,12 +119,12 @@ function serverEnv({ baseEnv = process.env, agentBrowserDir = null, root, key, l
   const pathKey = Object.keys(env).find(name => name.toLowerCase() === 'path') ?? 'PATH';
   if (agentBrowserDir) env[pathKey] = `${agentBrowserDir}${path.delimiter}${env[pathKey] || ''}`;
   Object.assign(env, stableCliEnv, {
-    AGENT_HOST_HANDOVER: 'on', AGENT_HOST_BIND: '127.0.0.1', AGENT_HOST_PORT: String(port || 0), AGENT_HOST_SYSTEM_LOCALE: systemLocale,
-    AGENT_HOST_SERVER_LOG: logFile, AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_RUNTIME_KEY: key,
-    AGENT_HOST_QUEUED_RESUME_VERSION: queuedResumeVersion,
+    PLEIAD_HANDOVER: 'on', PLEIAD_BIND: '127.0.0.1', PLEIAD_PORT: String(port || 0), PLEIAD_SYSTEM_LOCALE: systemLocale,
+    PLEIAD_SERVER_LOG: logFile, PLEIAD_RUNTIME_ROOT: root, PLEIAD_RUNTIME_KEY: key,
+    PLEIAD_QUEUED_RESUME_VERSION: queuedResumeVersion,
   });
-  if (token) env.AGENT_HOST_TOKEN = token;
-  return env;
+  if (token) env.PLEIAD_TOKEN = token;
+  return legacyBootEnv(env);
 }
 
 const serverLogFile = root => path.join(root, 'logs', 'server.log');

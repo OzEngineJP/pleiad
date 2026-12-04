@@ -18,7 +18,7 @@ export function createSidebarDrawer({
   // 端末ごとの好みなのでブラウザ側に覚える。最初の描画での反映は index.html の先頭の script が済ませている。
 
 
-  const SIDEBAR_STORE = "agent-host-sidebar";
+  const SIDEBAR_STORE = "pleiad-sidebar";
   let sidebarMoving;
   let sidebarWidth = null;
   // 狭い画面（style.css の「狭い画面・タッチ」と同じ 700px）では、脇は会話の上に重ねる引き出し（docs/specs/remote-relay.md）。

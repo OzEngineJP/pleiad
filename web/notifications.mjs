@@ -233,7 +233,7 @@ export function mountNotificationNavigation(ports) {
     ports.onboarding.open(page);
   }
   // 会話の行の「設定 › コンピューターの操作 を開く」（web/computer-use.mjs）
-  document.addEventListener('ply-open-settings', e => {
+  document.addEventListener('pleiad-open-settings', e => {
     if (e.detail?.page) ports.onboarding.open(e.detail.page);
   });
 

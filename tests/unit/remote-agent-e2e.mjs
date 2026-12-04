@@ -1,7 +1,7 @@
 // 端末の AI からリモートのホストへ任せる、端末 → 中継 → ホストの往復（docs/specs/remote-relay.md、docs/specs/host.md「リモートのホストへ任せる」）。
 // 本物の中継（relay/server.mjs）をこのプロセスで、ホストと端末のローカルのサーバー（どちらも fake バックエンド）を別プロセスで立てる。
 // 端末のサーバーは main の身代わり（tests/lib/remote-agent-parent-port.mjs。本物と同じ橋 core/remote/agent-service.mjs と、本物の端末の部品）を付けて起こす。
-// 端末の fake の会話から ply_delegate { host } を呼び、状態・完了通知・追加指示・取り消し・中継された承認と人の答え・オフラインの即失敗・
+// 端末の fake の会話から pleiad_delegate { host } を呼び、状態・完了通知・追加指示・取り消し・中継された承認と人の答え・オフラインの即失敗・
 // つなぎ直しの追いつき・取り消しで止まる・承認モードの引き上げの確かめを確かめる。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -38,7 +38,7 @@ export default async function (t) {
   // 設定の変更の承認（hostOnly の確かめ）が出るよう、ホストの設定は既定のまま（confirmAgentSites を明示する）
   await fs.mkdir(hostDir, { recursive: true });
   await fs.writeFile(path.join(hostDir, 'prefs.json'), JSON.stringify({ confirmAgentSites: true, agentSitePermissions: [] }));
-  const host = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: hostDir, timeoutMs: 30_000 });
+  const host = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: hostDir, timeoutMs: 30_000 });
   const ch = await open({ port: host.port, token: host.token });
   const hostCmd = (command, args = {}) => within(ch.cmd(command, args), 15_000, `ホストの ${command}`);
   let term = null, ct = null;
@@ -61,7 +61,7 @@ export default async function (t) {
     await hostCmd('setRemoteSettings', { enabled: false });
 
     // ---- 端末のローカルのサーバーを main の身代わり付きで起こす
-    term = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir }, dataDir: termDir, entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'), timeoutMs: 60_000 });
+    term = await startServer({ env: { PLEIAD_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir }, dataDir: termDir, entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'), timeoutMs: 60_000 });
     ct = await open({ port: term.port, token: term.token });
     const termCmd = (command, args = {}) => within(ct.cmd(command, args), 15_000, `端末の ${command}`);
     // 完了通知で始まった依頼元のターンが走っている間は、同じ会話に次のターンを始められない（切り替え中）。空くまで待ってやり直す
@@ -90,13 +90,13 @@ export default async function (t) {
     const hRows = () => hostCmd('agentTasks');
 
     // ---- ホストの許可（「ほかの端末からの操作を許可する」）がオフの間は host は出ない。端末側に別の許可は無い
-    const first = await tool(null, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:NO' });
+    const first = await tool(null, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:NO' });
     const sid = first.sessionId;
-    t.ok('ホストの許可がオフの間は ply_delegate に host の引数が無い（書くと不正な引数）', toolResult(first).isError === true && (await tRows()).length === 0, toolResult(first).text);
+    t.ok('ホストの許可がオフの間は pleiad_delegate に host の引数が無い（書くと不正な引数）', toolResult(first).isError === true && (await tRows()).length === 0, toolResult(first).text);
 
     // ---- ホストの許可を入れると、端末で何もしなくても任せられる
     await hostCmd('setRemoteSettings', { enabled: true });
-    const readyBy = async () => { const r = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:REMOTE_HELLO', title: 'ホストで挨拶' })); return r.isError ? null : r; };
+    const readyBy = async () => { const r = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:REMOTE_HELLO', title: 'ホストで挨拶' })); return r.isError ? null : r; };
     const started = await until(readyBy, 30_000, 'ホストの許可で host が使える');
     t.ok('ホストの許可を入れると host が使え、taskId・host の名前・状態が返る', /^ply-task-/.test(started.json?.taskId ?? '') && started.json.host === 'desk-test' && started.json.title === 'ホストで挨拶', started.text.slice(0, 200));
     const taskId = started.json.taskId;
@@ -111,7 +111,7 @@ export default async function (t) {
 
     await hostCmd('setDelegationRouting', { settings: { tiers: { t1: ['fake:fast', 'fake:smart'] } } });
     const limitedParent = await termCmd('newSession', { backend: 'fake', cwd: ROOT });
-    const limited = toolResult(await tool(limitedParent.sessionId, 'ply_delegate', {
+    const limited = toolResult(await tool(limitedParent.sessionId, 'pleiad_delegate', {
       host: 'desk-test', kind: 'trivial', task: `limit ${Date.now() + 3 * 60 * 60 * 1000}`,
     }));
     const switchedId = limited.json?.taskId;
@@ -141,43 +141,43 @@ export default async function (t) {
       }
     })();
     const viaText = JSON.stringify(viaControl2.events.filter(e => e.type === 'tool.result').map(e => String(e.text)));
-    t.ok('端末の AI は ply_control から経過の読み出し（delegation.hostView）を呼べない（会話の中身は返らない）', !/REMOTE_HELLO/.test(viaText) && viaControl2.events.some(e => e.type === 'tool.result'), viaText.slice(0, 300));
+    t.ok('端末の AI は pleiad_control から経過の読み出し（delegation.hostView）を呼べない（会話の中身は返らない）', !/REMOTE_HELLO/.test(viaText) && viaControl2.events.some(e => e.type === 'tool.result'), viaText.slice(0, 300));
 
     // ---- status・send・list・wait・cancel
-    const st = toolResult(await tool(sid, 'ply_task_status', { taskId }));
-    t.ok('ply_task_status は同じ taskId でホストの結果を返す', st.json?.result === 'REMOTE_HELLO' && st.json.host === 'desk-test' && st.json.status === 'completed', st.text.slice(0, 200));
-    const send = toolResult(await tool(sid, 'ply_task_send', { taskId, message: 'echo:SECOND' }));
-    t.ok('ply_task_send でホストの子に追加の指示が届く', !send.isError, send.text.slice(0, 200));
+    const st = toolResult(await tool(sid, 'pleiad_task_status', { taskId }));
+    t.ok('pleiad_task_status は同じ taskId でホストの結果を返す', st.json?.result === 'REMOTE_HELLO' && st.json.host === 'desk-test' && st.json.status === 'completed', st.text.slice(0, 200));
+    const send = toolResult(await tool(sid, 'pleiad_task_send', { taskId, message: 'echo:SECOND' }));
+    t.ok('pleiad_task_send でホストの子に追加の指示が届く', !send.isError, send.text.slice(0, 200));
     t.ok('send の答えに受け付けた指示の記録（表示契約の形）が添えられる', typeof send.json?.instruction?.id === 'string' && ['delivered', 'sending', 'queued'].includes(send.json.instruction.state)
       && send.json.instruction.text === 'echo:SECOND', JSON.stringify(send.json?.instruction ?? null));
     const sendMirror = await until(async () => (await tRows()).find(r => r.taskId === taskId && r.instructionRevision >= 1), 15_000, '写しの指示の変化番号').catch(() => null);
     t.ok('ホストの子の写しにも指示の記録の変化番号（instructionRevision）が届く', Boolean(sendMirror), JSON.stringify((await tRows()).find(r => r.taskId === taskId)?.instructionRevision));
     await until(async () => (await tRows()).find(r => r.taskId === taskId && r.result === 'SECOND' && r.status === 'completed'), 30_000, '追加の指示の完了');
     t.ok('追加の指示の結果が写る', true);
-    const sendCfg = toolResult(await tool(sid, 'ply_task_send', { taskId, message: 'x', model: 'fast' }));
+    const sendCfg = toolResult(await tool(sid, 'pleiad_task_send', { taskId, message: 'x', model: 'fast' }));
     t.ok('ホストのタスクの設定の変更（model など）は初版では使えない', sendCfg.isError === true, sendCfg.text);
-    const list = toolResult(await tool(sid, 'ply_task_list', {}));
-    t.ok('ply_task_list にホストのタスクが載り、host の名前が付く', list.json?.tasks?.some(r => r.taskId === taskId && (r.host === 'desk-test' || r.host?.name === 'desk-test')), list.text.slice(0, 200));
-    const slow = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow' }));
+    const list = toolResult(await tool(sid, 'pleiad_task_list', {}));
+    t.ok('pleiad_task_list にホストのタスクが載り、host の名前が付く', list.json?.tasks?.some(r => r.taskId === taskId && (r.host === 'desk-test' || r.host?.name === 'desk-test')), list.text.slice(0, 200));
+    const slow = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow' }));
     const slowId = slow.json.taskId;
     await until(async () => (await tRows()).find(r => r.taskId === slowId && r.status === 'running'), 20_000, '実行中');
-    const waited = toolResult(await tool(sid, 'ply_task_wait', { taskId: slowId, seconds: 1 }));
-    t.ok('ply_task_wait は動いている間は running を返す', waited.json?.status === 'running', waited.text.slice(0, 160));
-    const cancel = toolResult(await tool(sid, 'ply_task_cancel', { taskId: slowId }));
+    const waited = toolResult(await tool(sid, 'pleiad_task_wait', { taskId: slowId, seconds: 1 }));
+    t.ok('pleiad_task_wait は動いている間は running を返す', waited.json?.status === 'running', waited.text.slice(0, 160));
+    const cancel = toolResult(await tool(sid, 'pleiad_task_cancel', { taskId: slowId }));
     // 取り消しの返事とホストの行の更新は別の出来事。遅い環境では返事の直後はまだ running なので、cancelled になるのを待ってから判定する（待ち切れなければ下の判定が落ちる）
     await until(async () => (await hRows()).find(r => r.taskId === slowId)?.status === 'cancelled', 15_000, 'ホストの行が cancelled').catch(() => {});
-    t.ok('ply_task_cancel でホストのタスクが止まる', !cancel.isError && (await hRows()).find(r => r.taskId === slowId)?.status === 'cancelled', cancel.text.slice(0, 160));
+    t.ok('pleiad_task_cancel でホストのタスクが止まる', !cancel.isError && (await hRows()).find(r => r.taskId === slowId)?.status === 'cancelled', cancel.text.slice(0, 160));
     await until(async () => (await tRows()).find(r => r.taskId === slowId)?.status === 'cancelled', 10_000, '写しも cancelled');
-    const other = toolResult(await tool(null, 'ply_task_status', { taskId }));
+    const other = toolResult(await tool(null, 'pleiad_task_status', { taskId }));
     t.ok('別の会話の AI は、ホストのタスクを見られない（所有の判定）', other.isError === true);
 
     // ---- 承認の中継: 端末の会話に出て、そこで答えられる
-    const askStart = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'ask' }));
+    const askStart = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'ask' }));
     const askId = askStart.json.taskId;
     const card = await ct.waitFor(e => e.type === 'permission' && e.remote?.taskId && e.sessionId === sid, { from: 0, ms: 30_000 });
     t.ok('ホストの子の承認が、端末の依頼元の会話の中継のカードとして出る（⇄ ホスト名・常に許可は無し）', card.remote.hostName === 'desk-test' && card.canAlways === false && card.toolName === 'fake_write' && /委譲先/.test(card.title ?? ''), JSON.stringify({ r: card.remote, t: card.title }));
-    const rowWaiting = await until(async () => { const l = toolResult(await tool(sid, 'ply_task_status', { taskId: askId })); return l.json?.status === 'waiting' ? l : null; }, 15_000, 'waiting');
-    t.ok('承認待ちの間、ply_task_status は waiting を返す', Boolean(rowWaiting));
+    const rowWaiting = await until(async () => { const l = toolResult(await tool(sid, 'pleiad_task_status', { taskId: askId })); return l.json?.status === 'waiting' ? l : null; }, 15_000, 'waiting');
+    t.ok('承認待ちの間、pleiad_task_status は waiting を返す', Boolean(rowWaiting));
     t.ok('端末の実行中の一覧にも、中継のカード（remote のホスト名・オンライン）が載る', ct.waitingCards.some(p => p.id === card.id && p.relay === true && p.remote?.hostName === 'desk-test' && p.remote.online === true));
     const askChild = hostChildOf(await hRows(), askId);
     const hostCard = await until(async () => ch.waitingCards.find(p => p.sessionId === askChild && !p.relay), 15_000, 'ホストの承認カード');
@@ -189,7 +189,7 @@ export default async function (t) {
         catch (e) { if (i < 40 && /切り替え中/.test(e.message)) { await sleep(250); continue; } throw e; }
       }
     })();
-    t.ok('端末の AI は ply_control から承認の答え（resolvePermission）を呼べず、カードは待ち続ける',
+    t.ok('端末の AI は pleiad_control から承認の答え（resolvePermission）を呼べず、カードは待ち続ける',
       !/許可された/.test(JSON.stringify(viaControl.events.filter(e => e.type === 'tool.result').map(e => e.text))) && ct.waitingCards.some(p => p.id === card.id), JSON.stringify(viaControl.events.filter(e => e.type === 'tool.result').map(e => String(e.text).slice(0, 200))));
     const mark = ct.mark();
     await termCmd('resolvePermission', { id: card.id, allow: true });
@@ -203,7 +203,7 @@ export default async function (t) {
 
     // ---- ホストで先に答える
     const mark2 = ct.mark();
-    const ask2 = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'ask' })).json.taskId;
+    const ask2 = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'ask' })).json.taskId;
     const card2 = await ct.waitFor(e => e.type === 'permission' && e.remote?.taskId && e.sessionId === sid, { from: mark2, ms: 30_000 });
     const hostChild2 = (await hRows()).find(r => r.taskId === ask2).sessionId;
     const hc2 = await until(async () => ch.waitingCards.find(p => p.sessionId === hostChild2 && !p.relay), 15_000, 'ホストの 2 件目のカード');
@@ -215,9 +215,9 @@ export default async function (t) {
 
     // ---- オフライン: 即座に失敗する・走っている途中で切れてもホストで続き、つながり直すと追いつく
     const steps = JSON.stringify({ steps: [{ tool: 'Grep', input: {}, result: 'x', ms: 2500 }, { text: 'DONE_WHILE_OFFLINE' }] });
-    const catchStart = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: `steps:${steps}` })).json.taskId;
+    const catchStart = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: `steps:${steps}` })).json.taskId;
     await until(async () => (await tRows()).find(r => r.taskId === catchStart && r.status === 'running'), 20_000, '追いつきの試験の実行中');
-    const ask3 = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'ask' })).json.taskId;
+    const ask3 = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'ask' })).json.taskId;
     const card3 = await until(async () => ct.waitingCards.find(p => p.relay && p.remote && p.remote.online && p.id !== card.id && p.id !== card2.id), 30_000, '3 件目の中継のカード');
     const markOff = ct.mark();
     await within(relay.close(), 5000, '中継の停止');
@@ -228,12 +228,12 @@ export default async function (t) {
     const offAnswer = await termCmd('resolvePermission', { id: card3.id, allow: true }).then(() => null, e => e);
     t.ok('オフラインの間は答えを送れず、理由を返す（カードは残る）', /オフライン/.test(offAnswer?.message ?? '') && ct.waitingCards.some(p => p.id === card3.id), offAnswer?.message);
     const t0 = Date.now();
-    const offDelegate = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:OFFLINE' }));
-    t.ok('オフラインのホストへの ply_delegate は、待たずに失敗する', offDelegate.isError === true && /オフライン/.test(offDelegate.text) && Date.now() - t0 < 5000, `${Date.now() - t0}ms ${offDelegate.text.slice(0, 120)}`);
-    const offStatus = toolResult(await tool(sid, 'ply_task_status', { taskId: catchStart }));
-    t.ok('オフラインの間の ply_task_status は、最後に分かっている状態を返す（hostOffline）', offStatus.json?.hostOffline === true && !offStatus.isError, offStatus.text.slice(0, 200));
-    const offSend = toolResult(await tool(sid, 'ply_task_send', { taskId: catchStart, message: 'x' }));
-    t.ok('オフラインの間の ply_task_send は失敗する', offSend.isError === true);
+    const offDelegate = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:OFFLINE' }));
+    t.ok('オフラインのホストへの pleiad_delegate は、待たずに失敗する', offDelegate.isError === true && /オフライン/.test(offDelegate.text) && Date.now() - t0 < 5000, `${Date.now() - t0}ms ${offDelegate.text.slice(0, 120)}`);
+    const offStatus = toolResult(await tool(sid, 'pleiad_task_status', { taskId: catchStart }));
+    t.ok('オフラインの間の pleiad_task_status は、最後に分かっている状態を返す（hostOffline）', offStatus.json?.hostOffline === true && !offStatus.isError, offStatus.text.slice(0, 200));
+    const offSend = toolResult(await tool(sid, 'pleiad_task_send', { taskId: catchStart, message: 'x' }));
+    t.ok('オフラインの間の pleiad_task_send は失敗する', offSend.isError === true);
     await sleep(3200);   // 切れている間に、ホストの子は終わる
     t.ok('切れている間も、ホストの子は続けて終わる', (await hRows()).find(r => r.taskId === catchStart)?.status === 'completed');
     const markOn = ct.mark();
@@ -252,7 +252,7 @@ export default async function (t) {
 
     // ---- 質問のカードの中継: 端末の会話で選んで答え、選んだ項目がホストの子へ届く
     const markQ = ct.mark();
-    const qId = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'question' })).json.taskId;
+    const qId = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'question' })).json.taskId;
     const qCard = await ct.waitFor(e => e.type === 'permission' && e.remote?.taskId && e.kind === 'question' && e.sessionId === sid, { from: markQ, ms: 30_000 });
     t.ok('ホストの子の質問が、端末の依頼元の会話に質問のカード（選択肢つき・⇄ ホスト名）として出る', qCard.remote.hostName === 'desk-test' && qCard.questions?.[0]?.question === 'どれにする？' && qCard.canAlways === false, JSON.stringify(qCard).slice(0, 240));
     const markQa = ct.mark();
@@ -263,14 +263,14 @@ export default async function (t) {
 
     // ---- 設定の変更の承認: 端末のカードには答えるボタンが無く、AI にも「ホストの画面で答える」と伝わる。ホストで答えるとカードが畳まれる
     const markH = ct.mark();
-    const hoStart = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'control:' + JSON.stringify({ name: 'set_setting', arguments: { key: 'confirmAgentSites', value: false, reason: 'テスト' } }) }));
+    const hoStart = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'control:' + JSON.stringify({ name: 'set_setting', arguments: { key: 'confirmAgentSites', value: false, reason: 'テスト' } }) }));
     if (!hoStart.json?.taskId) throw new Error(`hostOnly の委譲が通らない: ${hoStart.text.slice(0, 300) || '(道具の結果なし)'}`);
     const hoId = hoStart.json.taskId;
     const hoCard = await ct.waitFor(e => e.type === 'permission' && e.remote?.hostOnly === true && e.sessionId === sid, { from: markH, ms: 30_000 });
     t.ok('設定の変更の承認は、端末に答えられない「ホストの画面で答える」カード（hostOnly）として出る', hoCard.remote.hostName === 'desk-test' && hoCard.canAlways === false, JSON.stringify(hoCard.remote));
     const hoAns = await termCmd('resolvePermission', { id: hoCard.id, allow: true }).then(() => null, e => e);
     t.ok('端末からは答えを送れない（カードは残る）', Boolean(hoAns) && ct.waitingCards.some(p => p.id === hoCard.id));
-    const hoStatus = toolResult(await tool(sid, 'ply_task_status', { taskId: hoId }));
+    const hoStatus = toolResult(await tool(sid, 'pleiad_task_status', { taskId: hoId }));
     t.ok('AI へ返る状態に、ホストの画面で答える旨（hostOnlyApproval）が付く', /desk-test/.test(hoStatus.json?.hostOnlyApproval ?? ''), hoStatus.text.slice(0, 200));
     const hoHost = await ch.waitFor(e => e.type === 'permission' && e.settingChange, { from: 0, ms: 15_000 });
     const markHe = ct.mark();
@@ -279,29 +279,29 @@ export default async function (t) {
     t.ok('ホストの画面で答えると、端末のカードが畳まれる（by: host）', hoEnd.by === 'host');
 
     // ---- オフライン中の「止める」: 止める予定として残り、つながり直したらホストへ届く（ホストの便りで走り直した状態に戻らない）
-    const pendId = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow' })).json.taskId;
+    const pendId = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow' })).json.taskId;
     await until(async () => (await tRows()).find(r => r.taskId === pendId && r.status === 'running'), 20_000, '止める予定の試験の実行中');
     await within(relay.close(), 5000, '中継の停止（止める予定の試験）');
     await until(async () => (await termCmd('hosts').catch(() => null)) !== undefined, 1000, 'x').catch(() => {});
-    const offCancel = toolResult(await tool(sid, 'ply_task_cancel', { taskId: pendId }));
+    const offCancel = toolResult(await tool(sid, 'pleiad_task_cancel', { taskId: pendId }));
     const pendRow = (await tRows()).find(r => r.taskId === pendId);
-    t.ok('オフライン中の ply_task_cancel は止める予定になる（端末の写しは cancelled・cancelPending。ホストはまだ走っている）', !offCancel.isError && pendRow?.status === 'cancelled' && pendRow.cancelPending === true && ['running', 'queued'].includes((await hRows()).find(r => r.taskId === pendId)?.status), JSON.stringify([offCancel.text.slice(0, 120), pendRow?.status, pendRow?.cancelPending]));
-    const pendStatus = toolResult(await tool(sid, 'ply_task_status', { taskId: pendId }));
-    t.ok('オフライン中の ply_task_status は、止める依頼がまだ届いていないと伝える（cancelPending）', pendStatus.json?.cancelPending === true && /desk-test/.test(pendStatus.json?.note ?? ''), pendStatus.text.slice(0, 200));
+    t.ok('オフライン中の pleiad_task_cancel は止める予定になる（端末の写しは cancelled・cancelPending。ホストはまだ走っている）', !offCancel.isError && pendRow?.status === 'cancelled' && pendRow.cancelPending === true && ['running', 'queued'].includes((await hRows()).find(r => r.taskId === pendId)?.status), JSON.stringify([offCancel.text.slice(0, 120), pendRow?.status, pendRow?.cancelPending]));
+    const pendStatus = toolResult(await tool(sid, 'pleiad_task_status', { taskId: pendId }));
+    t.ok('オフライン中の pleiad_task_status は、止める依頼がまだ届いていないと伝える（cancelPending）', pendStatus.json?.cancelPending === true && /desk-test/.test(pendStatus.json?.note ?? ''), pendStatus.text.slice(0, 200));
     await within((async () => { relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {} }); await relay.listen(relayPort, '127.0.0.1'); })(), 5000, '中継の立て直し（止める予定の試験）');
     await until(async () => (await hRows()).find(r => r.taskId === pendId)?.status === 'cancelled', 40_000, 'つなぎ直しで止める依頼が届く');
     t.ok('つなぎ直すと止める依頼がホストへ届き、止める予定が外れる', await until(async () => { const r = (await tRows()).find(x => x.taskId === pendId); return r && r.cancelPending === undefined && r.status === 'cancelled'; }, 30_000, '予定が外れる').then(() => true, () => false));
 
     // ---- 承認モードの引き上げ: 依頼元の会話が「聞かずに進む」で、ホストの委譲先が収まらないとき、依頼元の会話で 1 回だけ確かめる
     const markE = ct.mark();
-    const escTurn = tool(null, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:ESC' }, { mode: 'auto' });
+    const escTurn = tool(null, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:ESC' }, { mode: 'auto' });
     const escCard = await ct.waitFor(e => e.type === 'permission' && /desk-test/.test(e.title ?? ''), { from: markE, ms: 30_000 });
-    t.ok('引き上げが要るときは、依頼元の会話で 1 回だけ確かめる（見出しにホスト名・常に許可なし）', escCard.canAlways === false && escCard.toolName === 'ply_delegate' && !escCard.remote, JSON.stringify(escCard.title));
+    t.ok('引き上げが要るときは、依頼元の会話で 1 回だけ確かめる（見出しにホスト名・常に許可なし）', escCard.canAlways === false && escCard.toolName === 'pleiad_delegate' && !escCard.remote, JSON.stringify(escCard.title));
     await termCmd('resolvePermission', { id: escCard.id, allow: true });
     const escRes = toolResult(await escTurn);
     t.ok('許可すると同じ鍵で確定し、ホストに子が作られる（承認モードは依頼元に合わせた auto）', Boolean(escRes.json?.taskId) && (await hRows()).find(r => r.taskId === escRes.json.taskId)?.mode === 'auto', escRes.text.slice(0, 160));
     const markD = ct.mark();
-    const denyTurn = tool(null, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:ESC2' }, { mode: 'auto' });
+    const denyTurn = tool(null, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:ESC2' }, { mode: 'auto' });
     const denyCard = await ct.waitFor(e => e.type === 'permission' && /desk-test/.test(e.title ?? ''), { from: markD, ms: 30_000 });
     await termCmd('resolvePermission', { id: denyCard.id, allow: false });
     const denied = toolResult(await denyTurn);
@@ -309,14 +309,14 @@ export default async function (t) {
 
     // ---- ホストが「ほかの端末からの操作を許可する」を切って入れ直す: 切っている間は任せられず、入れ直すと端末の線が開き直してまた使える
     await hostCmd('setRemoteSettings', { enabled: false });
-    const cut = await until(async () => { const r = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:CUT' })); return r.isError ? r : null; }, 20_000, '受付を切ったホストへは任せられない');
+    const cut = await until(async () => { const r = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:CUT' })); return r.isError ? r : null; }, 20_000, '受付を切ったホストへは任せられない');
     t.ok('ホストが受付を切ると、端末の AI は任せられない', cut.isError === true);
     await hostCmd('setRemoteSettings', { enabled: true });
-    const back = await until(async () => { const r = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:BACK_AGAIN' })); return r.isError ? null : r; }, 40_000, '入れ直した後に任せられる');
+    const back = await until(async () => { const r = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:BACK_AGAIN' })); return r.isError ? null : r; }, 40_000, '入れ直した後に任せられる');
     t.ok('ホストが受付を入れ直すと、端末の線が開き直してまた任せられる', /^ply-task-/.test(back.json?.taskId ?? ''), back.text.slice(0, 160));
 
     // ---- 取り消し: 任された作業は止まり、端末の写しはもう追えない
-    const slow2 = toolResult(await tool(sid, 'ply_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow' })).json.taskId;
+    const slow2 = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow' })).json.taskId;
     await until(async () => (await tRows()).find(r => r.taskId === slow2 && r.status === 'running'), 20_000, '取り消し前の実行中');
     await hostCmd('remoteRevoke', { id: deviceId });
     await until(async () => (await hRows()).find(r => r.taskId === slow2)?.status === 'cancelled', 20_000, 'ホストで止まる');

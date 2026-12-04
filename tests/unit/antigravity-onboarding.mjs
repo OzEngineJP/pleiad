@@ -43,10 +43,10 @@ export default async function (t) {
     if (dir && !(await hasAgy(dir))) pathDirs.push(dir);
   }
 
-  // **AGENT_HOST_AGY_BIN を渡さない。** 本番と同じく findExecutable に探させる
+  // **PLEIAD_AGY_BIN を渡さない。** 本番と同じく findExecutable に探させる
   const server = await startServer({
     env: {
-      AGENT_HOST_BACKENDS: "antigravity",
+      PLEIAD_BACKENDS: "antigravity",
       [pathKey]: pathDirs.join(path.delimiter),
       LOCALAPPDATA: localAppData,
       FAKE_AGY_NEEDS_AUTH: "1",

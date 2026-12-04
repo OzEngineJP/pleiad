@@ -104,7 +104,7 @@ async function main() {
   // 作業の一時フォルダーは OUT_DIR の下（終わりに消す）。このスクリプトが起こした Chrome の pid だけを覚えて、終わりにそれだけを止める
   const userDataDir = await fs.mkdtemp(path.join(OUT_DIR, 'chrome-ud-'));
   const dataDir = await fs.mkdtemp(path.join(OUT_DIR, 'data-'));
-  process.env.AGENT_HOST_CHROME_USER_DATA = userDataDir;
+  process.env.PLEIAD_CHROME_USER_DATA = userDataDir;
   const launchedChromePids = new Set();
   const trackChrome = child => { if (child?.pid) launchedChromePids.add(child.pid); return child; };
 

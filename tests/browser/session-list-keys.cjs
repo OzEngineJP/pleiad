@@ -1,6 +1,6 @@
 // playwright-cli run-code --filename=tests/browser/session-list-keys.cjs
 // 会話一覧のキー操作（docs/design-system.md §4.1「キーボード」）。一覧はひとつのツリーで、Tab 1 回で入って 1 回で抜ける。
-// Open an isolated AGENT_HOST_BACKENDS=fake server first (token list-keys-test, port 7432). Never run against live data.
+// Open an isolated PLEIAD_BACKENDS=fake server first (token list-keys-test, port 7432). Never run against live data.
 // 状態の付いた会話が 2 つ以上と、fork でできたグループ（器）が 1 つ要る。
 async (page) => {
   const URL = 'http://127.0.0.1:7432/?token=list-keys-test';

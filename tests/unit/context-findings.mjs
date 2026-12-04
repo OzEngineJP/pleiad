@@ -120,7 +120,7 @@ export default async function (t) {
     t.ok('nativeInstructions は本文を返さない（量だけ）', plain.entries.length === 2 && plain.entries.every(e => !('content' in e) && !('realPath' in e)));
 
     // ---- サーバー越し: Pleiad がそろえる会話
-    host = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude') } });
+    host = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude') } });
     client = await open(host);
     await client.cmd('setContextSettings', { cwd: repo, place: repo, kind: 'instruction', value: { owner: 'ply', user: { sources: ['codex'], excludePaths: [] }, directory: { sources: ['common'], excludePaths: [] } } });
     const s = await client.cmd('newSession', { cwd: repo, backend: 'fake' });

@@ -71,10 +71,10 @@ export default async function (tAssert) {
 
   const prevBoot = Object.fromEntries(BOOT_ENV_NAMES.map(k => [k, { taken: bootEnv(k), env: process.env[k] }]));
   try {
-    process.env.AGENT_HOST_KIND = 'cloud';
+    process.env.PLEIAD_KIND = 'cloud';
     takeBootEnv();
     ok('takeBootEnv で process.env から消えたあとも、クラウドのホストは自動で受ける',
-      process.env.AGENT_HOST_KIND === undefined && cloudDesktopAutoApprove('uid-1') === true && cloudDesktopAutoApprove('') === false);
+      process.env.PLEIAD_KIND === undefined && cloudDesktopAutoApprove('uid-1') === true && cloudDesktopAutoApprove('') === false);
   } finally {
     for (const k of BOOT_ENV_NAMES) {
       if (prevBoot[k].taken !== undefined) process.env[k] = prevBoot[k].taken;

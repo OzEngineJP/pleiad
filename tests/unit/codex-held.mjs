@@ -1,5 +1,5 @@
 // Codex の共有の app-server を保持役の子に載せる部品（無停止の更新 段階 3。core/backends/codex-rpc.mjs の保持役の口・codex-held.mjs）。保持役の口は偽物（本物の保持役を通す確かめは adopt-codex）。
-//   1. 載せるかの切り替え（codexHeldEnabled）: off は載せない・置き場（AGENT_HOST_RUNTIME_ROOT）があれば載せる（書かなくても・on でも）・置き場が無ければ載せない
+//   1. 載せるかの切り替え（codexHeldEnabled）: off は載せない・置き場（PLEIAD_RUNTIME_ROOT）があれば載せる（書かなくても・on でも）・置き場が無ければ載せない
 //   2. CodexRpc: 載せたときの依頼の id は世代つきの文字列（前のサーバーの応答を取り違えない）・付け直した app-server には initialize を送らない・送る側は 1 回だけ
 //   3. 付け直すスレッド: 預かった frame を再生の後に順に渡す・記録は全部のスレッドの出力が混ざるのでこのスレッド（と子孫）の分だけ・答えが残っている依頼だけを同じ id で出し直す・
 //      親子は通知から学ぶ・全部引き取るまで ack しない
@@ -47,10 +47,10 @@ function handlers(log, { answer = () => ({ decision: 'accept' }) } = {}) {
 export default async function (t) {
   // ---- 1. 載せるかの切り替え
   {
-    const saved = { runtime: process.env.AGENT_HOST_RUNTIME_ROOT, holder: process.env.AGENT_HOST_CODEX_HOLDER };
+    const saved = { runtime: process.env.PLEIAD_RUNTIME_ROOT, holder: process.env.PLEIAD_CODEX_HOLDER };
     const set = (runtime, holder) => {
-      if (runtime === undefined) delete process.env.AGENT_HOST_RUNTIME_ROOT; else process.env.AGENT_HOST_RUNTIME_ROOT = runtime;
-      if (holder === undefined) delete process.env.AGENT_HOST_CODEX_HOLDER; else process.env.AGENT_HOST_CODEX_HOLDER = holder;
+      if (runtime === undefined) delete process.env.PLEIAD_RUNTIME_ROOT; else process.env.PLEIAD_RUNTIME_ROOT = runtime;
+      if (holder === undefined) delete process.env.PLEIAD_CODEX_HOLDER; else process.env.PLEIAD_CODEX_HOLDER = holder;
     };
     try {
       set(undefined, undefined);

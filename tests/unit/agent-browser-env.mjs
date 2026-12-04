@@ -58,11 +58,11 @@ export default async function (t) {
 
   const fake = path.resolve('tests/lib/fake-browser-env.mjs');
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'pleiad-browser-env-'));
-  const codexBin = process.env.AGENT_HOST_CODEX_BIN, agyBin = process.env.AGENT_HOST_AGY_BIN;
+  const codexBin = process.env.PLEIAD_CODEX_BIN, agyBin = process.env.PLEIAD_AGY_BIN;
   const fakeBrowserEnvFile = process.env.FAKE_BROWSER_ENV_FILE;
   try {
     const env = { AGENT_BROWSER_CONFIG: path.join(scratch, 'agent-browser.json'), AGENT_BROWSER_SESSION: 'env-session', AGENT_BROWSER_SOCKET_DIR: path.join(scratch, 'sock'), AGENT_BROWSER_NAMESPACE: '', AGENT_BROWSER_IDLE_TIMEOUT_MS: '86400000' };
-    process.env.AGENT_HOST_CODEX_BIN = `"${process.execPath}" "${fake}"`;
+    process.env.PLEIAD_CODEX_BIN = `"${process.execPath}" "${fake}"`;
     process.env.FAKE_BROWSER_ENV_FILE = path.join(scratch, 'unexpected-codex.json');
     const originalRpc = { request: nativeRpc.request, attach: nativeRpc.attach, claimOrphan: nativeRpc.claimOrphan, stop: nativeRpc.stop };
     const requests = [];
@@ -109,7 +109,7 @@ export default async function (t) {
       t.ok('通常の Codex は共有 app-server を使いターン後も止めない', stopped === 0 && !(await readFile(process.env.FAKE_BROWSER_ENV_FILE).then(() => true, () => false)));
     } finally { Object.assign(nativeRpc, originalRpc); }
 
-    process.env.AGENT_HOST_AGY_BIN = `"${process.execPath}" "${fake}"`;
+    process.env.PLEIAD_AGY_BIN = `"${process.execPath}" "${fake}"`;
     const agyFile = path.join(scratch, 'agy.json');
     const agy = new AgyAcp({ cwd: scratch, env: { ...env, FAKE_BROWSER_ENV_FILE: agyFile } });
     agy.start().catch(() => {});
@@ -133,8 +133,8 @@ export default async function (t) {
       t.ok('Claude SDK の query に会話の環境変数と指示が届く', options?.env?.AGENT_BROWSER_CONFIG === env.AGENT_BROWSER_CONFIG && options?.env?.AGENT_BROWSER_SESSION === env.AGENT_BROWSER_SESSION && options?.env?.AGENT_BROWSER_SOCKET_DIR === env.AGENT_BROWSER_SOCKET_DIR && options?.env?.AGENT_BROWSER_NAMESPACE === '' && options?.systemPrompt?.append?.includes('browser guidance'));
     } finally { restore(); }
   } finally {
-    if (codexBin === undefined) delete process.env.AGENT_HOST_CODEX_BIN; else process.env.AGENT_HOST_CODEX_BIN = codexBin;
-    if (agyBin === undefined) delete process.env.AGENT_HOST_AGY_BIN; else process.env.AGENT_HOST_AGY_BIN = agyBin;
+    if (codexBin === undefined) delete process.env.PLEIAD_CODEX_BIN; else process.env.PLEIAD_CODEX_BIN = codexBin;
+    if (agyBin === undefined) delete process.env.PLEIAD_AGY_BIN; else process.env.PLEIAD_AGY_BIN = agyBin;
     if (fakeBrowserEnvFile === undefined) delete process.env.FAKE_BROWSER_ENV_FILE; else process.env.FAKE_BROWSER_ENV_FILE = fakeBrowserEnvFile;
     await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

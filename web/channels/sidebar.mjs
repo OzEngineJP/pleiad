@@ -22,7 +22,7 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14',
 };
 const RELOAD_WAIT_MS = 150;     // 出来事が続けて来たら 1 回にまとめて読み直す（作業中の投稿は 1 秒に 1 回届く）
-const ROUTINES_OPEN_KEY = 'agent-host-side-routines-open';   // ルーティンの見出しを開いているか（'1'。既定は畳む）
+const ROUTINES_OPEN_KEY = 'pleiad-side-routines-open';   // ルーティンの見出しを開いているか（'1'。既定は畳む）
 
 const message = (e) => String(e?.message ?? e ?? '');
 

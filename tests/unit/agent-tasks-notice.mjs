@@ -31,14 +31,14 @@ export default async function(t) {
       return steerResult === 'error' ? 'error' : 'ok';
     },
   });
-  const delegate = async (owner, prompt) => manager.call(owner, 'ply_delegate', { backend: 'fake', task: prompt });
+  const delegate = async (owner, prompt) => manager.call(owner, 'pleiad_delegate', { backend: 'fake', task: prompt });
   const done = id => ['completed', 'failed'].includes(manager.get(id).status);
   try {
-    // ---- B: 依頼元が ply_task_wait / ply_task_status で結果を受け取ったら、通知は送らない
+    // ---- B: 依頼元が pleiad_task_wait / pleiad_task_status で結果を受け取ったら、通知は送らない
     {
       const a = await delegate('p1', 'slow-a');
-      const waited = await manager.call('p1', 'ply_task_wait', { taskId: a.taskId, seconds: 5 });
-      t.ok('ply_task_wait は完了と結果を返す', waited.status === 'completed' && waited.result === 'result:slow-a');
+      const waited = await manager.call('p1', 'pleiad_task_wait', { taskId: a.taskId, seconds: 5 });
+      t.ok('pleiad_task_wait は完了と結果を返す', waited.status === 'completed' && waited.result === 'result:slow-a');
       await until(() => manager.get(a.taskId).notification === 'read');
       parentReady = true; await sleep(1300);
       t.ok('受け取った結果の完了通知は、親が空いても送らない', delivered.length === 0 && manager.get(a.taskId).notification === 'read', JSON.stringify(delivered));
@@ -49,27 +49,27 @@ export default async function(t) {
       parentReady = false;
       const b = await delegate('p1', 'fail-b');
       await until(() => done(b.taskId));
-      await manager.call('p1', 'ply_task_status', { taskId: b.taskId });
+      await manager.call('p1', 'pleiad_task_status', { taskId: b.taskId });
       parentReady = true; await sleep(1300);
-      t.ok('ply_task_status で失敗を受け取っても送らない', delivered.length === 0 && manager.get(b.taskId).notification === 'read');
+      t.ok('pleiad_task_status で失敗を受け取っても送らない', delivered.length === 0 && manager.get(b.taskId).notification === 'read');
 
       // 走っている間の status は受け取りではない。list は結果を返さないので受け取りにしない
       parentReady = false;
       const c = await delegate('p1', 'slow-c');
-      const running = await manager.call('p1', 'ply_task_status', { taskId: c.taskId });
+      const running = await manager.call('p1', 'pleiad_task_status', { taskId: c.taskId });
       t.ok('実行中の status は受け取りにしない', running.status !== 'completed' && manager.get(c.taskId).notification === 'none');
       await until(() => manager.get(c.taskId).notification === 'pending');
-      await manager.call('p1', 'ply_task_list', {});
-      t.ok('ply_task_list は結果を返さないので受け取りにしない', manager.get(c.taskId).notification === 'pending');
+      await manager.call('p1', 'pleiad_task_list', {});
+      t.ok('pleiad_task_list は結果を返さないので受け取りにしない', manager.get(c.taskId).notification === 'pending');
       parentReady = true;
       await until(() => delivered.length === 1);
       t.ok('受け取っていなければ今までどおり送る', delivered[0].ids.length === 1 && delivered[0].ids[0] === c.taskId && manager.get(c.taskId).notification === 'sent');
 
       // 受け取った後で追加の指示を送ると、次の回の結果は通知する
       const before = delivered.length;
-      await manager.call('p1', 'ply_task_send', { taskId: a.taskId, message: 'again' });
+      await manager.call('p1', 'pleiad_task_send', { taskId: a.taskId, message: 'again' });
       await until(() => delivered.length === before + 1);
-      t.ok('read の後に ply_task_send で走らせた回は通知する', delivered.at(-1).ids[0] === a.taskId && manager.get(a.taskId).notification === 'sent');
+      t.ok('read の後に pleiad_task_send で走らせた回は通知する', delivered.at(-1).ids[0] === a.taskId && manager.get(a.taskId).notification === 'sent');
     }
 
     // ---- C: 同じ親に溜まった通知は 1 つ（1 回の deliver）にまとめる。別の親とは混ぜない
@@ -132,10 +132,10 @@ export default async function(t) {
       await manager.renotify([{ taskId: d.taskId, revision: revision + 1 }, { taskId: 'missing', revision: 0 }]);
       t.ok('回が違う・無いタスクは戻さない', manager.get(d.taskId).notification === 'sent');
 
-      // 依頼元が ply_task_wait で待っている間に終わった: 結果は待ちの戻り値で渡すので、走っているターンへ通知を重ねない
+      // 依頼元が pleiad_task_wait で待っている間に終わった: 結果は待ちの戻り値で渡すので、走っているターンへ通知を重ねない
       parentReady = false; canSteer = true; delivered.length = 0;
       const w = await delegate('p4', 'slow-waited');
-      const got = await manager.call('p4', 'ply_task_wait', { taskId: w.taskId, seconds: 5 });
+      const got = await manager.call('p4', 'pleiad_task_wait', { taskId: w.taskId, seconds: 5 });
       await sleep(1200);
       t.ok('待ちで受け取った結果は途中送信でも届けない', got.status === 'completed' && delivered.length === 0 && manager.get(w.taskId).notification === 'read', JSON.stringify(delivered));
     }

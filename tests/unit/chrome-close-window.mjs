@@ -170,7 +170,7 @@ export default async function (t) {
     try {
       const endpoint = bridge.open({ origin: `http://127.0.0.1:${server.address().port}`, locale: 'ja', owner: () => ({ sessionId: 'own' }) });
       const call = async args => (await (await fetch(endpoint.url, { method: 'POST', headers: { ...endpoint.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_browser_window', arguments: args } }) })).json()).result;
-      t.ok('ply_browser は引数なしで自分の会話を閉じ、task があれば所有の確認へ渡す', (await call({})).isError === false && (await call({ task: 'child' })).isError === false
+      t.ok('pleiad_browser は引数なしで自分の会話を閉じ、task があれば所有の確認へ渡す', (await call({})).isError === false && (await call({ task: 'child' })).isError === false
         && (await call({ task: 42 })).isError === true && JSON.stringify(bridgeCalls) === JSON.stringify([['own', null], ['own', 'child']]));
       endpoint.close();
     } finally { server.close(); }
@@ -181,7 +181,7 @@ export default async function (t) {
     try {
       const endpoint = busyBridge.open({ origin: `http://127.0.0.1:${busyServer.address().port}`, locale: 'ja', owner: () => ({ sessionId: 'own' }) });
       const answer = (await (await fetch(endpoint.url, { method: 'POST', headers: { ...endpoint.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_browser_window', arguments: {} } }) })).json()).result;
-      t.ok('ply_browser は BUSY を引き継ぎ中の案内の文で返す', answer.isError === true && answer.content[0].text.includes('引き継いでいる間'));
+      t.ok('pleiad_browser は BUSY を引き継ぎ中の案内の文で返す', answer.isError === true && answer.content[0].text.includes('引き継いでいる間'));
       endpoint.close();
     } finally { busyServer.close(); }
 

@@ -53,7 +53,7 @@ export function createVoiceDelivery({ cancel }) {
       if (kind === 'sent') {
         status.replaceChildren(icon('check'), document.createTextNode(t('voice.delivery.sent')));
         // AI に渡った: 受け取りの一言（ホスト）の起点（index.mjs が messageId で突き合わせて handed を送る）
-        window.dispatchEvent(new CustomEvent('ply:voice-delivered', { detail: { messageId: row.dataset.messageId ?? null } }));
+        window.dispatchEvent(new CustomEvent('pleiad:voice-delivered', { detail: { messageId: row.dataset.messageId ?? null } }));
       }
       else status.replaceChildren(runMark(), document.createTextNode(kind === 'pending' ? t('voice.delivery.pending') : t('chat.delivery.sending')));
       return true;
@@ -75,7 +75,7 @@ export function createVoiceDelivery({ cancel }) {
         catch (e) { button.disabled = false; status.title = String(e?.message ?? e); }
       };
       status.replaceChildren(icon('clock'), document.createTextNode(queuedText(item.waiting)), button);
-      if (first) window.dispatchEvent(new CustomEvent('ply:voice-queued', { detail: { id: item.id } }));   // 効果音（index.mjs）が待ちに入ったことを知る
+      if (first) window.dispatchEvent(new CustomEvent('pleiad:voice-queued', { detail: { id: item.id } }));   // 効果音（index.mjs）が待ちに入ったことを知る
     },
   };
 }

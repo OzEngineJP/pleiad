@@ -77,7 +77,7 @@ export default async function (t) {
   const chrome = await startFakeChrome({ permission: 'auto' });
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir);
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir }, dataDir, entry });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir }, dataDir, entry });
   const controlStore = createChromeControlStore();
   let c, a, ui = null;
   try {

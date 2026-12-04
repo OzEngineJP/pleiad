@@ -106,9 +106,9 @@ export default async function (t) {
 
     // ---- サーバーの口（/file-preview?list=1） ----
     await fs.writeFile(path.join(data, 'sessions.json'), JSON.stringify({ fixture: { cwd: ws, backend: 'fake' } }));
-    const server = await startServer({ dataDir: data, env: { AGENT_HOST_BACKENDS: 'fake' } });
+    const server = await startServer({ dataDir: data, env: { PLEIAD_BACKENDS: 'fake' } });
     try {
-      const auth = { headers: { cookie: `agent_host_token=${server.token}` } };
+      const auth = { headers: { cookie: `pleiad_token=${server.token}` } };
       const url = (p, extra = {}) => `http://127.0.0.1:${server.port}/file-preview?${new URLSearchParams({ path: p, sessionId: 'fixture', list: '1', ...extra })}`;
       assert.equal((await fetch(url(path.join(ws, 'a')))).status, 401);
       const listed = await (await fetch(url(path.join(ws, 'a')), auth)).json();

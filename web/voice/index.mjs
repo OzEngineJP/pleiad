@@ -26,7 +26,7 @@
 //   send(text, target)  まとめ待ちを終えた 1 通を、target（発言を確定した時の target()。順番を待つ間に画面が移っても変えない）へ
 //                 （会話へは sendMessage で会話の行に置く、スレッドへは channels.post）。失敗したら投げる。
 //                 index.mjs が直列に呼ぶ（前の送信が済むまで次を呼ばない）。入力欄は通さない。会話の id を返す口（{ sessionId, messageId }）なら、
-//                 messageId が「AI に渡しました」になったとき（delivery.mjs の ply:voice-delivered）に受け取りの一言の時計を始める。何も返さない口（スレッド）は、送れた時点で渡ったとする
+//                 messageId が「AI に渡しました」になったとき（delivery.mjs の pleiad:voice-delivered）に受け取りの一言の時計を始める。何も返さない口（スレッド）は、送れた時点で渡ったとする
 //   sendTo?(target, text)  通話を終えたとき、話していた会話から別の会話へ移っていた場合の送り先指定の送信（まとめ待ちの残りを、話していた会話へ）。
 //                 無ければ、スレッドは channels.post、会話は送れない扱い
 //   follow()      足したあと、末尾にいるなら下へ追従させる
@@ -68,7 +68,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   // 声で送った発言が「AI に渡しました」になった（web/voice/delivery.mjs）。送る側の応答（messageId）より先に届くことがあるので、どちらが先でも突き合わせる
   const deliveredIds = new Set();
   const awaitingDelivered = new Set();
-  window.addEventListener('ply:voice-delivered', (e) => {
+  window.addEventListener('pleiad:voice-delivered', (e) => {
     const id = e.detail?.messageId;
     if (!id) return;
     if (awaitingDelivered.delete(id)) engine.noteHanded();
@@ -100,7 +100,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   loadSettings();
   const sounds = createSounds({ level: () => settings.sounds, speaking: () => engine.state === 'speaking' });
   // 声で送った発言が送信待ちに入った（web/voice/delivery.mjs が会話の行に時計の一行を出したとき）: 「待ち」の音（効果音「すべて」のとき）
-  window.addEventListener('ply:voice-queued', () => { if (engine.active) sounds.play('wait'); });
+  window.addEventListener('pleiad:voice-queued', () => { if (engine.active) sounds.play('wait'); });
 
   const supported = () => Boolean(navigator.mediaDevices?.getUserMedia && globalThis.AudioWorkletNode && globalThis.AudioContext);
   const usable = () => available() && supported();
@@ -366,12 +366,12 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     if (['stt', 'stt-busy', 'tts'].includes(code)) sounds.play('fail');
   }
 
-  // ---- 開発用の遅延の表示（localStorage の ply-voice-debug = 1）。声の終わり → 確定、確定 → 最初の音
+  // ---- 開発用の遅延の表示（localStorage の pleiad-voice-debug = 1）。声の終わり → 確定、確定 → 最初の音
   let debugEl = null;
   const lat = {};
   function showLatency(ev) {
     let on = false;
-    try { on = localStorage.getItem('ply-voice-debug') === '1'; } catch { /* 使えない */ }
+    try { on = localStorage.getItem('pleiad-voice-debug') === '1'; } catch { /* 使えない */ }
     if (!on) return;
     Object.assign(lat, ev);
     if (!debugEl) { debugEl = document.createElement('div'); debugEl.className = 'vc-debug'; debugEl.dataset.vcDebug = ''; document.body.append(debugEl); }

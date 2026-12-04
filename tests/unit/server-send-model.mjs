@@ -2,7 +2,7 @@
 //   - 保存したモデルが一覧から消えても、一覧では裁かず形だけ確かめてそのまま backend へ渡す
 //     （黙って既定に戻さない。使えなければ backend が断り、その理由が会話に出る）
 //   - backend が断ったあと、モデルを選び直せば次の送信は通る
-// 一覧は AGENT_HOST_FAKE_MODELS のファイルを書き換えて操る（fake.mjs の fakeModels）。
+// 一覧は PLEIAD_FAKE_MODELS のファイルを書き換えて操る（fake.mjs の fakeModels）。
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,7 +19,7 @@ export default async function (t) {
   const dataDir = path.join(scratch, "data");
   await fs.mkdir(dataDir, { recursive: true });
   const modelsFile = path.join(scratch, "models.json");
-  const env = { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_FAKE_MODELS: modelsFile };
+  const env = { PLEIAD_BACKENDS: "fake", PLEIAD_FAKE_MODELS: modelsFile };
   const server = await startServer({ env, dataDir, timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   try {

@@ -1,5 +1,5 @@
 // playwright-cli -s=routine-sheet run-code --filename=tests/browser/routine-sheet.cjs
-// 実データと分離したサーバー（AGENT_HOST_BACKENDS=fake・別ポート・使い捨ての置き場。ポート 7433・トークン routine-test）を開いてから実行する。
+// 実データと分離したサーバー（PLEIAD_BACKENDS=fake・別ポート・使い捨ての置き場。ポート 7433・トークン routine-test）を開いてから実行する。
 // ルーティンの編集のシート・脇のルーティンの節・チャンネルの見出しの［ルーティン n］・bot のページの節（web/channels/routine-sheet.mjs・routine-entry.mjs・sidebar.mjs）:
 //   作る（検査・種類ごとの欄・次の時刻・承認モード・期限）・試しに動かす（一時停止で作って dryRun で走らせ、取り消すと消す）・直して保存・一時停止/再開・削除（2 度押し）・
 //   脇は次の時刻の近い順に全部（件数で絞らない。一時停止は薄く、失敗は「✕ 失敗」）・出来事 routinesChanged で脇と見出しが更新される・360 幅は全画面で横にはみ出さない。
@@ -83,7 +83,7 @@ async page => {
     });
   });
   // 脇のルーティンの見出しは、前の回に開いたままなら開いて出る。最初は畳んである形から試す
-  await page.evaluate(() => localStorage.removeItem('agent-host-side-routines-open'));
+  await page.evaluate(() => localStorage.removeItem('pleiad-side-routines-open'));
   await page.reload();
   await later.click({ timeout: 5000 }).catch(() => {});
   await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && document.getElementById('channelsView'));
@@ -105,7 +105,7 @@ async page => {
   const routinesHead = page.locator('#csRoutinesHead');
   check(await routinesHead.getAttribute('aria-expanded') === 'false' && await page.locator('#groups > .cs-sec[data-sec="routines"]').evaluate(n => n === n.parentElement.firstElementChild), 'ルーティンは木の一番上の見出しで、最初は畳んである');
   await routinesHead.locator('.grp-name').click();
-  check(await routinesHead.getAttribute('aria-expanded') === 'true' && await page.evaluate(() => localStorage.getItem('agent-host-side-routines-open')) === '1', '見出しを押すと開き、開いたことを覚える');
+  check(await routinesHead.getAttribute('aria-expanded') === 'true' && await page.evaluate(() => localStorage.getItem('pleiad-side-routines-open')) === '1', '見出しを押すと開き、開いたことを覚える');
   check(await page.locator('#groups .cs-sec[data-sec="routines"] .cs-empty').count() === 1, '脇のルーティンの節は、無い間は空の状態');
   await page.waitForFunction(() => window.__rcalls.some(c => c.op === 'routines.list'));   // 接続の前に読めなかったときは、少し待って読み直す
   check(true, 'ルーティンの一覧は routines.list で読む');

@@ -1,4 +1,4 @@
-// ply_computer の各ツールの中身（docs/specs/desktop.md「ツール」「入力の前のゲート」）。
+// pleiad_computer の各ツールの中身（docs/specs/desktop.md「ツール」「入力の前のゲート」）。
 // 呼ばれる前にロックは取ってある（ロックを取らないツールを除く）。失敗は ToolFail を投げ、橋が印の行と文にする。
 import { agentT } from '../i18n.mjs';
 import { SHOT_LIMITS, toPhysical, toImage, inShot, regionToPhysical, displayAt } from './coords.mjs';
@@ -150,7 +150,7 @@ export function createActions({ driver, shots, access, askPermission, translate,
       // i18n-dynamic: server:permission.computerApp
       const names = need.map(({ app }) => nameOf(app)).join(translate('permission.computerAppJoin'));
       const answer = await askPermission({
-        toolName: 'ply_computer', input: {}, sessionId: ctx.sessionId, kind: 'tool', canAlways: true, signal: ctx.signal, locale: ctx.locale,
+        toolName: 'pleiad_computer', input: {}, sessionId: ctx.sessionId, kind: 'tool', canAlways: true, signal: ctx.signal, locale: ctx.locale,
         title: translate('permission.computerApp', { agent: ctx.agent.label, app: names }),
         computerApp: { agent: { id: ctx.agent.id, label: ctx.agent.label }, apps: need.map(({ app, risk }) => ({ id: app.id, name: nameOf(app), risk })), ...(reason ? { reason } : {}), first },
       });

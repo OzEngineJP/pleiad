@@ -11,7 +11,7 @@
 //   - MCP: 接続中（ツール数・呼び出し回数）／要ログイン（ブラウザでログイン・この会話では外す）／失敗（理由）
 //   - エージェント任せの MCP は、そのエージェントの設定に登録されているものを読み取りのみで並べる（agentMcp）
 //   - antigravity で Pleiad 担当を扱わなかった会話は、その理由
-//   - Pleiad の指示（core/ply-instructions.mjs。担当によらない）: 項目ごとに入れたか・入れなかった理由と、渡した文
+//   - Pleiad の指示（core/pleiad-instructions.mjs。担当によらない）: 項目ごとに入れたか・入れなかった理由と、渡した文
 //   - Hooks: この場所で見つかった定義は「登録あり · 読み込み未確認」まで（有効・実行済みにしない）。
 //     発火の記録は受け取った事実だけ（Claude の hook_started / hook_response）。受け取れない接続は「観測できません」
 import { el } from './dom.mjs';
@@ -610,7 +610,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
     return section;
   }
-  /** Pleiad の指示（core/ply-instructions.mjs）。直前のターンの記録。項目ごとに入れたか・入れなかった理由、入れた文は畳んで出す */
+  /** Pleiad の指示（core/pleiad-instructions.mjs）。直前のターンの記録。項目ごとに入れたか・入れなかった理由、入れた文は畳んで出す */
   function addedInstructions(data) {
     const items = data.added.map(addedItem), given = items.filter(a => a.inserted);
     const rows = items.map(a => {
@@ -853,7 +853,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     } catch (e) { logins.set(name, { lead: t('sessionContext.login.startFailed', { error: e.message }) }); }
     refresh();
   }
-  window.addEventListener('ply:mcp-auth', e => {
+  window.addEventListener('pleiad:mcp-auth', e => {
     const ev = e.detail ?? {};
     if (!logins.has(ev.name) && !info()?.report?.entries?.some(x => x.kind === 'mcp' && x.name === ev.name)) return;
     if (ev.phase === 'done') logins.set(ev.name, { lead: t('sessionContext.login.done'), done: true });

@@ -1,10 +1,10 @@
-// ply_computer（コンピューターの操作）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md「エージェントへの渡し方」
+// pleiad_computer（コンピューターの操作）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md「エージェントへの渡し方」
 // 「tool.start / tool.result」）。値は 2026-10-01 の実測で決めた（同「エージェントごとの値」）。
 import { computerDisplay, computerToolInput, COMPUTER_TOOL_PREFIX } from '../computer-use/display.mjs';
 import { agentT } from '../i18n.mjs';
 
 export { computerToolInput, COMPUTER_TOOL_PREFIX };
-export const COMPUTER_SERVER = 'ply_computer';
+export const COMPUTER_SERVER = 'pleiad_computer';
 // 1 回の呼び出しの上限（秒）。ロックの待ち（最長 10 分）より少し長くする。Claude は既定 60 秒・無通信 300 秒、Codex は既定 300 秒で切る
 export const COMPUTER_CALL_TIMEOUT_SEC = 660;
 // agy は MCP の呼び出しを 3 分で切り、設定では伸びない。ロックの待ちはこの長さごとに分けて返す（橋の waitSliceMs）。
@@ -12,12 +12,15 @@ export const COMPUTER_CALL_TIMEOUT_SEC = 660;
 export { AGY_WAIT_SLICE_MS } from './computer-timing.mjs';
 // agy はツールの定義をサーバー名の階層なしで ~/.gemini/antigravity-cli/mcp/<ツール>.json に書く。
 // screenshot のような一般的な名前は他のサーバーと衝突するので、agy にだけ接頭辞を付けて見せる（core/agy-context-relay.mjs）
-export const AGY_TOOL_PREFIX = 'ply_computer_';
+export const AGY_TOOL_PREFIX = 'pleiad_computer_';
+const LEGACY_COMPUTER_SERVER = 'ply_computer'; // legacy-name-ok
+const LEGACY_AGY_TOOL_PREFIX = 'ply_computer_'; // legacy-name-ok
+const LEGACY_COMPUTER_TOOL_PREFIX = 'mcp__ply_computer__'; // legacy-name-ok
 // 画像をファイルに退避したことを知らせる、エージェントが足す行。agy は出力の末尾に [Resource offloaded to file:///…] を、
 // Claude の CLI（2.1.284）はライブの tool_result に [Image: source: <パス>] の text ブロックを足す（transcript には残らない）
 const IMAGE_NOTES = [/^\[Resource offloaded to file:\/\/\/[^\n\]]*\]\s*$/, /^\[Image: source: [^\n\]]*\]\s*$/];
 
-export const isComputerTool = name => typeof name === 'string' && name.startsWith(COMPUTER_TOOL_PREFIX);
+export const isComputerTool = name => typeof name === 'string' && (name.startsWith(COMPUTER_TOOL_PREFIX) || name.startsWith(LEGACY_COMPUTER_TOOL_PREFIX));
 
 /**
  * エージェントに渡す指示文。3 つに共通の文（橋の instructions）に、そのエージェントでの呼び方を足す。
@@ -37,7 +40,7 @@ export function mcpText(result) {
 }
 
 /**
- * ply_computer の結果の text -> tool.result の中身。印の行と画像の退避の行を除いた本文に cut（各エージェントの 2000 字の扱い）を掛け、
+ * pleiad_computer の結果の text -> tool.result の中身。印の行と画像の退避の行を除いた本文に cut（各エージェントの 2000 字の扱い）を掛け、
  * images と computer を足す。印が無ければ text をそのまま切る
  */
 export function computerResult(raw, cut) {
@@ -51,7 +54,7 @@ export function acpComputerText(raw) {
   let text = String(raw ?? '');
   try {
     const wrapped = JSON.parse(text);
-    if (wrapped?.type === 'MCP' && wrapped.server_name === COMPUTER_SERVER && typeof wrapped.output?.OkayOutput === 'string') text = wrapped.output.OkayOutput;
+    if (wrapped?.type === 'MCP' && (wrapped.server_name === COMPUTER_SERVER || wrapped.server_name === LEGACY_COMPUTER_SERVER) && typeof wrapped.output?.OkayOutput === 'string') text = wrapped.output.OkayOutput;
   } catch {}
   return text.split('\n').filter(line => !/^data:image\/[^;]+;base64,[A-Za-z0-9+/=]+$/.test(line.trim())).join('\n');
 }
@@ -72,21 +75,22 @@ export function codexComputerConfig(runtime) {
   };
 }
 
-/** Codex の mcpToolCall が ply_computer のものなら tool.start の名前（mcp__ply_computer__<ツール>）。違えば null */
+/** Codex の mcpToolCall が pleiad_computer のものなら tool.start の名前（mcp__pleiad_computer__<ツール>）。違えば null */
 export function codexComputerName(item) {
-  return item?.type === 'mcpToolCall' && item.server === COMPUTER_SERVER && typeof item.tool === 'string' && item.tool
+  return item?.type === 'mcpToolCall' && (item.server === COMPUTER_SERVER || item.server === LEGACY_COMPUTER_SERVER) && typeof item.tool === 'string' && item.tool
     ? COMPUTER_TOOL_PREFIX + item.tool : null;
 }
 
 /**
- * agy の call_mcp_tool の引数（{ ServerName, ToolName, Arguments }）が ply_computer のものなら tool.start の名前。違えば null。
+ * agy の call_mcp_tool の引数（{ ServerName, ToolName, Arguments }）が pleiad_computer（または旧 ply_computer。legacy-name-ok）のものなら tool.start の名前。違えば null。
  * ServerName はモデルが埋めないので空のことが多い（実測）。接頭辞の付いた ToolName で見分ける
  */
 export function agyComputerName(parameters) {
   const tool = parameters?.ToolName;
   if (typeof tool !== 'string' || !tool) return null;
   if (tool.startsWith(AGY_TOOL_PREFIX) && tool.length > AGY_TOOL_PREFIX.length) return COMPUTER_TOOL_PREFIX + tool.slice(AGY_TOOL_PREFIX.length);
-  return parameters?.ServerName === COMPUTER_SERVER ? COMPUTER_TOOL_PREFIX + tool : null;
+  if (tool.startsWith(LEGACY_AGY_TOOL_PREFIX) && tool.length > LEGACY_AGY_TOOL_PREFIX.length) return COMPUTER_TOOL_PREFIX + tool.slice(LEGACY_AGY_TOOL_PREFIX.length);
+  return (parameters?.ServerName === COMPUTER_SERVER || parameters?.ServerName === LEGACY_COMPUTER_SERVER) ? COMPUTER_TOOL_PREFIX + tool : null;
 }
 
 /** 結果の本文から、エージェントが足した画像の退避の行（IMAGE_NOTES）を除く */

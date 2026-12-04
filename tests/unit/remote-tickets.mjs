@@ -85,7 +85,7 @@ export default async function (t) {
 
   const st = { hostId: null, publicKey: null };
   const account = plus.state.accounts[UID];
-  const plusConfig = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
+  const plusConfig = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
   const client = createPlusClient({ config: plusConfig, getIdToken: async () => plus.issueIdToken(UID), appVersion: 'test' });
   const session = {
     snapshot: () => ({ signedIn: true, account }),

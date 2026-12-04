@@ -2,11 +2,11 @@
 // （docs/specs/host.md「リモートのホストへ任せる」、docs/specs/remote-relay.md）。
 //
 //   parentPortRemoteAgent(port)   main との口。ホストへの依頼（request）・人の答え（answer）・経過の読み出し（view）・つなぎ直しの同期（sync）と、ホストの便りの受け取り
-//   createRemoteDelegation(deps)  ply_delegate の host・ホストのタスクの写し（agent-tasks の host の行）の追跡と追いつき・中継された承認のカード
+//   createRemoteDelegation(deps)  pleiad_delegate の host・ホストのタスクの写し（agent-tasks の host の行）の追跡と追いつき・中継された承認のカード
 //
 // 守り: 承認の答え（answer）は、画面（human）の resolvePermission の処理（core/server.mjs）が answerCard を呼んだときだけ作る。
 // 経過の読み出し（view）は、画面（human）の操作 delegation.hostView（MCP・CLI には出さない）が view を呼んだときだけ作る。
-// AI が呼べる道具（MCP の ply_delegate・ply_task_*）から answer・view を作る道は無い（taskCall は答えも読み出しも運ばない）。
+// AI が呼べる道具（MCP の pleiad_delegate・pleiad_task_*）から answer・view を作る道は無い（taskCall は答えも読み出しも運ばない）。
 import { modePosition } from './modes.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
 import { instructionView } from '../web/task-instructions.mjs';
@@ -139,7 +139,7 @@ class DelegationError extends Error {
  * @param deps.titleOf       async (sessionId) => 会話の題（依頼元としてホストへ送る）
  * @param deps.cards         承認のカードの口: open(card) → cardId / close(cardId, resolution) / online(hostId, bool)
  * @param deps.locale        () => 言語。依頼元の会話がまだ分からない場所のエージェント向けの文に使う
- * @param deps.changed       () => void。承認の待ちが変わった（ply_task_wait を起こす・実行中の配信）
+ * @param deps.changed       () => void。承認の待ちが変わった（pleiad_task_wait を起こす・実行中の配信）
  * @param deps.log           (line) => void
  * @param deps.deliverNotice async (ownerSessionId, build(lng) => 文) => 'ok' | 'requeue' | 'error'。依頼元の会話へ内部のターンで知らせる（無音の通知と同じ道）
  * @param deps.now           () => ms。時計（試験で偽物にする）
@@ -149,7 +149,7 @@ class DelegationError extends Error {
  */
 export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async () => '', cards = null, changed = () => {}, locale = () => 'en', log = () => {},
   deliverNotice = async () => 'ok', now = Date.now,
-  offlineMinutes = Number(process.env.AGENT_HOST_OFFLINE_MINUTES ?? 10), offlineRepeatMinutes = Number(process.env.AGENT_HOST_OFFLINE_REPEAT_MINUTES ?? 60),
+  offlineMinutes = Number(process.env.PLEIAD_OFFLINE_MINUTES ?? 10), offlineRepeatMinutes = Number(process.env.PLEIAD_OFFLINE_REPEAT_MINUTES ?? 60),
   syncWaitMs = 20_000 }) {
   const open = new Map();         // `${hostId}:${relayId}` → { cardId, hostId, relayId, taskId, receipt }
   const byCard = new Map();       // cardId → 同じ項目
@@ -168,7 +168,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   const hostById = hostId => hostsNow().find(h => h.hostId === hostId) ?? null;
   const usable = h => Boolean(h) && h.allowed === true && h.state === 'ready';
 
-  /** ply_delegate の説明に載せる、任せられるホスト（ホストが「ほかの端末からの操作を許可する」を入れているもの）。オフラインは online: false */
+  /** pleiad_delegate の説明に載せる、任せられるホスト（ホストが「ほかの端末からの操作を許可する」を入れているもの）。オフラインは online: false */
   function describe() {
     // 名前は AI の道具の説明に入るので、改行・制御文字を空白にして短くする（ホストが名乗る名前をそのまま信じない）
     return hostsNow().filter(h => h.allowed === true).map(h => ({ name: String(h.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40), online: h.state === 'ready' }));
@@ -522,10 +522,10 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     ticker.unref?.();
   }
 
-  // ---- ply_delegate の host ----
+  // ---- pleiad_delegate の host ----
 
   /**
-   * ply_delegate { host, … }。ホストが子を作り、その写しを端末の台帳に足す。承認モードの引き上げが要るときは、ホストが計画を返し、
+   * pleiad_delegate { host, … }。ホストが子を作り、その写しを端末の台帳に足す。承認モードの引き上げが要るときは、ホストが計画を返し、
    * 依頼元の会話で 1 回だけ確かめる（askPermission。常に許可は出さない）。許可されたら同じ鍵で確定する。戻りは AI へ返す JSON
    */
   async function delegate({ owner, turn, args, lng, signal, askPermission, permissionTitle }) {
@@ -579,7 +579,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   }
 
   /**
-   * ホストのタスクへの ply_task_status・ply_task_wait・ply_task_send・ply_task_cancel（写しの行があるもの）。
+   * ホストのタスクへの pleiad_task_status・pleiad_task_wait・pleiad_task_send・pleiad_task_cancel（写しの行があるもの）。
    * つながっていれば、ホストの答えを写しに反映して返す。つながっていない間は、status・wait は最後に分かっている状態を、send・cancel は失敗を返す。
    */
   async function taskCall({ owner, turn, name, args, signal, lng }) {
@@ -588,7 +588,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     if (!row?.host || row.parentSessionId !== owner) throw new DelegationError(agentT(lng, 'tasks.notOwned'), 'NOT_OWNED');
     const host = hostById(row.host.hostId);
     const hostName = host?.name ?? row.host.name;
-    const op = { ply_task_status: 'status', ply_task_wait: 'wait', ply_task_send: 'send', ply_task_cancel: 'cancel' }[name];
+    const op = { pleiad_task_status: 'status', pleiad_task_wait: 'wait', pleiad_task_send: 'send', pleiad_task_cancel: 'cancel' }[name];
     if (!op) throw new DelegationError(agentT(lng, 'tasks.unknownTool'), 'UNKNOWN_TOOL');
     if (op === 'send' && ['backend', 'model', 'effort', 'account'].some(k => args[k] !== undefined)) throw new DelegationError(agentT(lng, 'delegation.remote.settingsUnsupported'), 'UNSUPPORTED');
     if (!usable(host)) {
@@ -617,7 +617,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       if (e?.code === 'OFFLINE' && (op === 'status' || op === 'wait')) return { ...present(row, hostName), hostOffline: true, note: agentT(lng, 'delegation.remote.statusOffline', { host: hostName }) };
       throw wrapped(e, host, lng);
     }
-    // ホストの答えの task（今の状態）を写しに反映する。結果は ply_task_status の戻りにそのまま載る
+    // ホストの答えの task（今の状態）を写しに反映する。結果は pleiad_task_status の戻りにそのまま載る
     if (out?.task) await t.mirror(row.taskId, { ...patchOf(out.task), ...(FINAL.has(out.task.rawStatus ?? out.task.status) && typeof out.result === 'string' && (out.nextOffset ?? null) === null && !args.offset ? { result: out.result, resultLength: out.resultLength ?? out.result.length } : {}) });
     const fresh = t.get(row.taskId) ?? row;
     const { task: _task, parentSessionId: _p, sessionId: hostSession, ...rest } = out ?? {};
@@ -649,7 +649,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     });
   }
 
-  /** ply_task_list の戻りの行を、ply_task_status と同じ形（host は名前）にする */
+  /** pleiad_task_list の戻りの行を、pleiad_task_status と同じ形（host は名前）にする */
   function presentList(out) {
     if (!out?.tasks) return out;
     return { ...out, tasks: out.tasks.map(r => (r.host ? present(r) : r)) };

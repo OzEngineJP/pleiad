@@ -1,5 +1,5 @@
 // 担当の一覧の Pleiad Agent の出し方（web/pleiad-agent-hint.mjs・web/composer-controls.mjs）。
-// PC のホストは Pleiad Agent を既定で載せない（AGENT_HOST_BACKENDS に書いたときだけ）。
+// PC のホストは Pleiad Agent を既定で載せない（PLEIAD_BACKENDS に書いたときだけ）。
 //   - デスクトップで試験提供がオフ: 一覧に Pleiad Agent を出さない（クラウドのホストは 設定 › リモート から開く）
 //   - デスクトップで試験提供がオン: 通常の使えるエージェントとして Pleiad のロゴ付きで出す（◇ にしない）
 //   - Plus のブラウザーの PC の窓（クラウドを使えるアカウント）: 「クラウドで開く」の案内行を Pleiad のロゴ付きで出す

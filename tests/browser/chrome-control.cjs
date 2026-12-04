@@ -2,7 +2,7 @@
 // 右の欄の Chrome の映像に重ねる層と、会話の側の一時停止の帯（web/chrome-control.mjs）: 古い状態の一行が残っていない・押した位置の輪・
 // 一時停止中の帯と戻すボタン・撮影を断つ幕は映像の側の 1 つだけ・窓が無くなっても一時停止中は戻せる・会話の引き継ぎの行・動きを減らす設定・狭い幅・スマホの帯の読み上げ。
 // 誰が操作中かと止める・任せるはアドレスバーの札（tests/browser/browser-unify-tabs.cjs）。
-// Open an isolated AGENT_HOST_BACKENDS=fake server first (token chrome-control-test, port 7435, AGENT_HOST_LOCALE=ja). Never run against live data.
+// Open an isolated PLEIAD_BACKENDS=fake server first (token chrome-control-test, port 7435, PLEIAD_LOCALE=ja). Never run against live data.
 // Chrome の窓の知らせ・映像・状態はサーバーに無い（偽の Chrome が要る）ので、ページの中で届いたことにする（WebSocket の onmessage で配り、送るコマンドは send を包んで控えて応答を作る）。
 async page => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
@@ -57,7 +57,7 @@ async page => {
   // 自分の発言が会話に載り、返事が済んでから会話の id を読む（先に読むと、送る前の仮の id を掴む）
   await page.locator('#thread .m.user').first().waitFor();
   await page.waitForFunction(() => !document.querySelector('#send').disabled);
-  const sessionId = await page.evaluate(() => localStorage.getItem('agent-host-current'));
+  const sessionId = await page.evaluate(() => localStorage.getItem('pleiad-current'));
   check(!!sessionId, 'a conversation exists');
 
   // ============ 1. 窓があるとき、映像の上に層が重なる。古い状態の一行（止める・引き継ぐ）は無い

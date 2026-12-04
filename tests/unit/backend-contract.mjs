@@ -58,7 +58,7 @@ export default async function (t) {
     t.ok(`${id}: 身代わり（tests/lib/backend-common.mjs の RIGS）がある`, typeof RIGS[id] === 'function');
     t.ok(`${id}: hooksVia は hooksAs のエージェントだけが書き、'callback'・'plugin'・'config'`, a.hooksAs ? ['callback', 'plugin', 'config'].includes(a.hooksVia) : a.hooksVia === null, String(a.hooksVia));
     t.ok(`${id}: contextAt は 'turn' か 'conversation'`, ['turn', 'conversation'].includes(a.contextAt), String(a.contextAt));
-    if (a.cli) t.ok(`${id}: CLI の記述に exe・binEnv・installUrl がある`, typeof a.cli.exe === 'string' && /^AGENT_HOST_[A-Z_]+_BIN$/.test(a.cli.binEnv) && /^https:\/\//.test(a.cli.installUrl));
+    if (a.cli) t.ok(`${id}: CLI の記述に exe・binEnv・installUrl がある`, typeof a.cli.exe === 'string' && /^PLEIAD_[A-Z_]+_BIN$/.test(a.cli.binEnv) && /^https:\/\//.test(a.cli.installUrl));
     const key = idleCompactionKey(id);
     t.ok(`${id}: 自動の圧縮の行は、compact を持つときだけ（行の無い compact は黙って自動の圧縮が動かない）`,
       Boolean(key) === Boolean(capabilityValue(natives[id]?.capabilities?.compact)), JSON.stringify({ key, compact: natives[id]?.capabilities?.compact }));

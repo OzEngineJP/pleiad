@@ -6,9 +6,9 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
 
 export const name = 'server-delegation-steer';
-export const title = '委譲の追加指示（ply_task_send）: 走っている子のターンへ途中送信で渡す・受理されない/結果不明/捨てられた/合図なしは待機か未配送（fake）';
+export const title = '委譲の追加指示（pleiad_task_send）: 走っている子のターンへ途中送信で渡す・受理されない/結果不明/捨てられた/合図なしは待機か未配送（fake）';
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
-const delegate = task => ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task });
+const delegate = task => ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task });
 
 // 終わった後に新しいターンが走らないことの観察（子の終わりを待つ時間ではない）
 const NO_LATE_TURN_MS = { a: 800, thrown: 600, e1: 600 };
@@ -19,7 +19,7 @@ export default async function(t) {
   const boot = async env => {
     const dataDir = await fs.mkdtemp(path.join(scratch, 'data-'));
     const gates = await createFakeGates(scratch);
-    const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...gates.env, ...env }, dataDir });
+    const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env, ...env }, dataDir });
     const c = await open({ port: server.port, token: server.token, autoAllow: true });
     servers.push(server); clients.push(c);
     const tasksOf = async parent => (await c.cmd('agentTasks')).filter(r => r.parentSessionId === parent);
@@ -38,7 +38,7 @@ export default async function(t) {
       await after?.(task);
       return { parent, task, mark, finish: () => gates.open(gate) };
     };
-    const send = (parent, task, message) => c.runTurn({ sessionId: parent, prompt: ply('ply_task_send', { taskId: task.taskId, message }) });
+    const send = (parent, task, message) => c.runTurn({ sessionId: parent, prompt: ply('pleiad_task_send', { taskId: task.taskId, message }) });
     const instructions = async task => (await c.cmd('agentTaskInstructions', { taskId: task.taskId })).instructions;
     const stateOf = async task => (await instructions(task)).map(x => `${x.text}:${x.state}`).join();
     const awaitState = async (task, want, ms = 10_000) => {
@@ -106,7 +106,7 @@ export default async function(t) {
       await c.cmd('setTurnSettings', { sessionId: d.task.sessionId, backend: 'fake', model: 'fast' });
       await send(d.parent, d.task, 'echo:NEXT');
       t.ok('予約と関係ない指示は、予約があっても今のターンへ途中送信で渡る', await stateOf(d.task) === 'echo:NEXT:delivered', await stateOf(d.task));
-      const outD2 = JSON.parse((await c.runTurn({ sessionId: d.parent, prompt: ply('ply_task_send', { taskId: d.task.taskId, message: 'echo:FOR_NEXT', model: 'smart' }) })
+      const outD2 = JSON.parse((await c.runTurn({ sessionId: d.parent, prompt: ply('pleiad_task_send', { taskId: d.task.taskId, message: 'echo:FOR_NEXT', model: 'smart' }) })
         .then(r => r.events.find(e => e.type === 'tool.result'))).text);
       t.ok('設定と同じ呼び出しの指示は、替えた後のターンを待つ', await stateOf(d.task) === 'echo:NEXT:delivered,echo:FOR_NEXT:queued' && outD2.pendingMessages === 1, await stateOf(d.task));
       await d.finish();
@@ -131,7 +131,7 @@ export default async function(t) {
     // ---- 「渡った」合図を後から出すバックエンド（本物の claude / codex と同じ steerConfirms）
     // 受理から渡るまでの間は時間でなく、HOLD_CONFIRM のゲートで決める。それ以外の合図は即（20ms）出す
     {
-      const { c, gates, awaitTask, settled, child, send, stateOf, awaitState, turnEnds, events, userTexts } = await boot({ AGENT_HOST_FAKE_STEER_CONFIRM_MS: '20' });
+      const { c, gates, awaitTask, settled, child, send, stateOf, awaitState, turnEnds, events, userTexts } = await boot({ PLEIAD_FAKE_STEER_CONFIRM_MS: '20' });
 
       // 受理 → 合図まで送信中 → 渡った
       const e1 = await child('e1');
@@ -184,7 +184,7 @@ export default async function(t) {
 
       // 一時的に送れない間の待機分は、予約が外れたら1回で送る。
       const e5 = await child('e5');
-      await c.runTurn({ sessionId: e5.parent, prompt: ply('ply_task_send', { taskId: e5.task.taskId, model: 'smart', message: 'echo:BATCH_FIRST' }) });
+      await c.runTurn({ sessionId: e5.parent, prompt: ply('pleiad_task_send', { taskId: e5.task.taskId, model: 'smart', message: 'echo:BATCH_FIRST' }) });
       await send(e5.parent, e5.task, 'echo:BATCH_SECOND');
       const mark5 = c.mark();
       await c.cmd('setTurnSettings', { sessionId: e5.task.sessionId, cancel: true });

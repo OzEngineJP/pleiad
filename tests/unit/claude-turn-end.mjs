@@ -53,7 +53,7 @@ const errorResult = () => ({ type: "result", subtype: "success", is_error: true,
 const reportThenStopHook = () => [
   start(), text("報告: 作業を終えた"), stop("end_turn"),
   start(), toolUse("toolu_search", "ToolSearch"), stop("tool_use"), toolResult("toolu_search", "ok"),
-  start(), toolUse("toolu_skill", "mcp__ply_context__load_skill"), stop("tool_use"), toolResult("toolu_skill", "skill"),
+  start(), toolUse("toolu_skill", "mcp__pleiad_context__load_skill"), stop("tool_use"), toolResult("toolu_skill", "skill"),
   start(), text("ナレッジ化対象なし"), stop("end_turn"),
   result(),
 ];
@@ -82,7 +82,7 @@ export default async function (t) {
       t.ok("Stop フックの続きがあってもターンは終わる", await until(turn.settled), `inputClosed=${q.inputClosed}`);
       t.ok("turnResult は最後に ok が 1 回だけ", results(turn.events) === "ok", results(turn.events));
       const tools = turn.events.filter((e) => e.type === "tool.start").map((e) => e.name).join();
-      t.ok("フックの続き（ツールの呼び出し）も同じターンの中で流れる", tools === "ToolSearch,mcp__ply_context__load_skill", tools);
+      t.ok("フックの続き（ツールの呼び出し）も同じターンの中で流れる", tools === "ToolSearch,mcp__pleiad_context__load_skill", tools);
     } finally { restore(); }
   }
 

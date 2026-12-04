@@ -31,7 +31,7 @@ function fake({ job = { mode: 'detached', reason: 'test' }, located = OLD, prepa
   const link = Object.assign(new EventEmitter(), { leave: reason => calls.left.push(reason) });
   const bootFake = {
     ...boot,
-    serverEnv: options => { calls.envOptions = options; return { fake: 'env', AGENT_HOST_PORT: String(options.port), AGENT_HOST_TOKEN: options.token }; },
+    serverEnv: options => { calls.envOptions = options; return { fake: 'env', PLEIAD_PORT: String(options.port), PLEIAD_TOKEN: options.token }; },
     serverLogFile: root => path.join(root, 'logs', 'server.log'),
     startAndConnect: async options => {
       calls.started++;
@@ -59,7 +59,7 @@ export default async function (t) {
     const launched = calls.launched[0];
     t.ok('起こし直し: 落ちたサーバーの版（runtimeKey）が実行場所に残っていれば、その版の pleiad-node.exe で core\\server.mjs を起こす', result.ok === true && calls.located[0].key === 'old-key' && calls.located[0].root === 'R'
       && launched.nodeExe === OLD.nodeExe && launched.args.join() === path.join(OLD.appDir, 'core', 'server.mjs') && launched.mode === 'detached' && launched.cwd === 'C:\\home');
-    t.ok('起こし直し: 同じトークン・ポートを env に渡す（画面の URL が変わらない）', calls.envOptions.token === 'last-token' && calls.envOptions.port === 7430 && launched.env.AGENT_HOST_TOKEN === 'last-token' && launched.env.AGENT_HOST_PORT === '7430');
+    t.ok('起こし直し: 同じトークン・ポートを env に渡す（画面の URL が変わらない）', calls.envOptions.token === 'last-token' && calls.envOptions.port === 7430 && launched.env.PLEIAD_TOKEN === 'last-token' && launched.env.PLEIAD_PORT === '7430');
     t.ok('起こし直し: 戻り値は起こしたサーバーの ready', result.ready.pid === 222 && result.ready.token === 'last-token');
   }
   {
@@ -169,9 +169,9 @@ export default async function (t) {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-restart-data-'));
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-restart-root-'));
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ memoryLearnPaused: true }));
-    const baseEnv = { ...process.env, AGENT_HOST_DATA: dataDir, AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_ROUTING_USAGE: 'off', AGENT_HOST_OPENROUTER_API: 'http://127.0.0.1:9',
-      AGENT_HOST_WORKTREES: 'off', AGENT_HOST_LOCALE: 'ja' };
-    delete baseEnv.AGENT_HOST_TOKEN;
+    const baseEnv = { ...process.env, AGENT_HOST_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'off', PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9',
+      PLEIAD_WORKTREES: 'off', PLEIAD_LOCALE: 'ja' };
+    delete baseEnv.PLEIAD_TOKEN;
     const pids = [];
     const link = createServerLink({ appVersion: '0.0.1' });
     const messages = [];

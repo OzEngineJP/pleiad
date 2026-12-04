@@ -117,10 +117,10 @@ export default async function(t) {
     t.ok(`すべて落ち着いたら kick は完了済みの ${N + 2} 件を 1 件もなめない（訪ねた行 ${idle}）`, idle === 0, `visited ${idle}`);
     t.ok('落ち着いたあとの running() は空・busy は false（全件をなめた結果と同じ）', big.manager.running().length === 0 && big.manager.busy === false && big.manager.settling === false);
 
-    // 完了済みの行を ply_task_send で起こす: 記録に入った順の途中の行でも走り出す
+    // 完了済みの行を pleiad_task_send で起こす: 記録に入った順の途中の行でも走り出す
     const woken = `ply-task-done-${N / 2}`, owner = `parent-${(N / 2) % 20}`;
     big.executed.length = 0;
-    await big.manager.call(owner, 'ply_task_send', { taskId: woken, message: 'もう一度' });
+    await big.manager.call(owner, 'pleiad_task_send', { taskId: woken, message: 'もう一度' });
     await big.pump(() => big.executed.includes(woken), '起こした完了済みの行が走らない');
     t.ok('起こした行は busy・running() に現れる', big.manager.busy && big.manager.running().some(r => r.taskId === woken && r.status === 'running'));
     const running = await big.kickVisits();
@@ -130,7 +130,7 @@ export default async function(t) {
     t.ok('起こした行の完了通知も送られ、落ち着けば元に戻る', big.deliveries.some(list => list.includes(woken)) && await big.kickVisits() === 0);
 
     // 新しい委譲: 数千件の記録の末尾に入っても走り、終われば通知されて落ち着く
-    const created = await big.manager.call('parent-3', 'ply_delegate', { backend: 'fake', task: 'work', title: 'New' });
+    const created = await big.manager.call('parent-3', 'pleiad_delegate', { backend: 'fake', task: 'work', title: 'New' });
     await big.pump(() => big.executed.includes(created.taskId), '新しい委譲が走らない');
     t.ok('新しい委譲は running() に載り、親の会話で引ける', big.manager.running().some(r => r.taskId === created.taskId)
       && big.manager.list('parent-3').at(-1).taskId === created.taskId);
@@ -144,7 +144,7 @@ export default async function(t) {
   {
     const f = await fixture({ done: 500 });
     try {
-      const task = await f.manager.call('parent-1', 'ply_delegate', { backend: 'fake', task: 'work', title: 'Build' });
+      const task = await f.manager.call('parent-1', 'pleiad_delegate', { backend: 'fake', task: 'work', title: 'Build' });
       const child = `child-${task.taskId}`;
       await f.pump(() => f.executed.includes(task.taskId));
       const sdk = message => normalizeSdkMessage(message).forEach(event => f.manager.observe(child, event));

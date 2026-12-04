@@ -911,7 +911,7 @@ export function createAgentAuthentication(dependencies) {
       case 'claudeAccountsChanged':
         dependencies.claudeAccounts.invalidate();
         forgetVocab(dependencies.claudeAccounts.agent);
-        window.dispatchEvent(new CustomEvent('ply:claude-accounts-changed'));
+        window.dispatchEvent(new CustomEvent('pleiad:claude-accounts-changed'));
         agentConnections.invalidate(); renderAuth();
         try { dependencies.channelsUi.connChanged(); } catch {}
         break;

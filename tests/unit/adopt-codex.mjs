@@ -1,6 +1,6 @@
 // 無停止の更新 段階 3: 保持役に載せた Codex の共有の app-server（fake の app-server。tests/lib/fake-codex.mjs）を、サーバーの入れ替えをまたいで引き継ぐ
 // （docs/specs/host.md。載せ方は core/backends/codex-held.mjs、再生は codex-rpc.mjs の adoptThread・codex.mjs の adoptTurn）。
-//   1. 載せるかの切り替え: AGENT_HOST_CODEX_HOLDER=off では app-server は保持役の子にならない（今の流れ）。既定（置き場があって何も書かない）は保持役の子
+//   1. 載せるかの切り替え: PLEIAD_CODEX_HOLDER=off では app-server は保持役の子にならない（今の流れ）。既定（置き場があって何も書かない）は保持役の子
 //   2. 途中で落とす（A を普通に止める）: 新しいサーバー B が同じ app-server を起動で引き継ぐ（initialize は送らない）。
 //      同時に走る 3 つのターン: 承認待ち（B に A と同じ id の承認が 1 つだけ）・ツールの実行中（ゲートを開くと B で終わる）・サブエージェント（子の承認が親の会話に出る）。
 //      どれも turnEnd・completedAt・使用量が 1 回だけ、restart の中断にならない
@@ -76,12 +76,12 @@ export default async function (t) {
   const calls = async () => (await fs.readFile(codexLog, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
   const initializes = async () => (await calls()).filter(c => c.method === 'initialize').length;
   const base = {
-    AGENT_HOST_BACKENDS: 'codex', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-    AGENT_HOST_CODEX_BIN: `node "${fake}"`, FAKE_CODEX_LOG: codexLog, ...gates.env,
+    PLEIAD_BACKENDS: 'codex', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+    PLEIAD_CODEX_BIN: `node "${fake}"`, FAKE_CODEX_LOG: codexLog, ...gates.env,
     // fake の app-server の会話は、app-server が替わっても残す（Linux は stop() のシグナルで終わる server が app-server も止めるので、前の節の会話を次の節が使うには要る）
     FAKE_CODEX_STATE_DIR: path.join(scratch, 'codex-state'),
   };
-  const env = { ...base, AGENT_HOST_RUNTIME_ROOT: root };
+  const env = { ...base, PLEIAD_RUNTIME_ROOT: root };
   const holderChildren = async () => {
     const probe = await connectHolder({ dataDir, root });
     try { return probe.welcome.children.filter(x => !x.id.startsWith('chrome-link-')); } finally { probe.close(); }   // 接続の子（Chrome への ws）は数えない
@@ -106,20 +106,20 @@ export default async function (t) {
 
     // 1. 載せるかの切り替え: off では保持役の子にならない
     {
-      const s = await startServer({ env: { ...base, AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_CODEX_HOLDER: 'off' }, dataDir, timeoutMs: 30_000 });
+      const s = await startServer({ env: { ...base, PLEIAD_RUNTIME_ROOT: root, PLEIAD_CODEX_HOLDER: 'off' }, dataDir, timeoutMs: 30_000 });
       const c = await open({ port: s.port, token: s.token, autoAllow: true });
       try {
         const res = await c.runTurn({ backend: 'codex', cwd: work, prompt: 'plain' }, { ms: WAIT_MS });
         assert.equal(res.outcome, 'ok', s.tail(10));
         assert.deepEqual((await holderChildren()).map(x => x.id), [], 'off: app-server は保持役の子にならない');
       } finally { c.close(); await s.stop(); }
-      t.ok('切り替え: AGENT_HOST_CODEX_HOLDER=off では app-server は保持役の子にならない（今の流れ）', true);
+      t.ok('切り替え: PLEIAD_CODEX_HOLDER=off では app-server は保持役の子にならない（今の流れ）', true);
     }
 
     // サーバーが普通に終わる（main の shutdown。Windows では stop() の強制終了は 'exit' を走らせないので、本番と同じ main への口から終わらせる）ときも、
     // 手を離していない app-server は止めない（保持役の子は残り、次のサーバーが起動で拾う。止めるのはアプリの終了だけ）
     {
-      const s = await startServer({ env: { ...base, AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_HANDOVER: 'on' }, dataDir, timeoutMs: 40_000 });
+      const s = await startServer({ env: { ...base, PLEIAD_RUNTIME_ROOT: root, PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 40_000 });
       const main = await attachMain(dataDir, s);
       const c = await open({ port: s.port, token: s.token, autoAllow: true });
       try {
@@ -297,7 +297,7 @@ ${b.tail(20)}`); });
 
     // 4・6. 通常停止と起動。承認待ち（Q2）・ツールの実行中（S2）と、ターンの外に残る裏の端末（R）を B が復元する
     {
-      const envH = { ...env, AGENT_HOST_HANDOVER: 'on' };
+      const envH = { ...env, PLEIAD_HANDOVER: 'on' };
       a = await startServer({ env: envH, dataDir, timeoutMs: 40_000 });
       m1 = await attachMain(dataDir, a);
       ca = await open({ port: a.port, token: a.token });
@@ -325,7 +325,7 @@ ${b.tail(20)}`); });
       ca.close(); ca = null;
       // A を普通に止める（main が更新で止めるときと同じ道）。保持役の子は止めない
       await a.stop(); a = null;
-      b = await startServer({ env: { ...envH, AGENT_HOST_PORT: String(portA), AGENT_HOST_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
+      b = await startServer({ env: { ...envH, PLEIAD_PORT: String(portA), PLEIAD_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
       assert.equal(b.port, portA, 'B は A と同じポートで待ち受ける');
       m2 = await attachMain(dataDir, b);
       cb = await open({ port: portA, token: tokenA });

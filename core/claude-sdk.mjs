@@ -5,7 +5,7 @@
 // 前の版（SDK を同梱していた版）から Claude を使っていた人は、同意済みとみなして案内なしに取る（core/claude-sdk-legacy.mjs）。
 //   local     アプリの node_modules の SDK を読む。開発（npm で直に動かす）と試験。node_modules に SDK があればこちら
 //   download  <データ置き場>/claude-sdk/<版>/ に取ったものを読む。配布物（SDK は devDependencies なので入らない）
-// AGENT_HOST_CLAUDE_SDK=local|download で強制できる（配布物と同じ道を開発機で試すとき）。
+// PLEIAD_CLAUDE_SDK=local|download で強制できる（配布物と同じ道を開発機で試すとき）。
 //
 // 取る版はビルドのときに固定する（core/claude-sdk-pin.json。package-lock の integrity と同じ。tests/unit/claude-sdk-pin.mjs が突き合わせる）。
 // 取得・確かめ・展開は core/claude-sdk-install.mjs。
@@ -36,7 +36,7 @@ const claudeDataDir = (env) => dataDir({ env, absolute: true });
 
 /** 'local' か 'download'。**どちらを使うかはここだけで決める** */
 export function claudeSdkSource(env = process.env, appRoot = APP_ROOT) {
-  const forced = String(env.AGENT_HOST_CLAUDE_SDK ?? '').trim();
+  const forced = String(env.PLEIAD_CLAUDE_SDK ?? '').trim();
   if (forced === 'local' || forced === 'download') return forced;
   // 上へ node_modules を探さない（worktree の外の node_modules にある SDK を、配布物で拾わないため）
   return fs.existsSync(path.join(appRoot, 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'package.json')) ? 'local' : 'download';
@@ -152,7 +152,7 @@ export function ensureClaudeSdk({ consent = false, env = process.env } = {}) {
   state.progress = { received: 0, total: null };
   const job = installSdk({
     root, pin: CLAUDE_SDK_PIN, env,
-    registry: env.AGENT_HOST_CLAUDE_SDK_REGISTRY || null,
+    registry: env.PLEIAD_CLAUDE_SDK_REGISTRY || null,
     onProgress: (p) => { state.progress = p; emit({ throttle: true }); },
   }).then((got) => ({ source: 'download', ...got }), (err) => {
     const e = err instanceof ClaudeSdkFetchError ? err : new ClaudeSdkFetchError('disk', err?.message ?? String(err), err);

@@ -6,7 +6,7 @@
 //
 // ACP の口は、実機（agy 1.5.17 / windows-x64）で測った形から取っている。**推測で足していない**（測っていない名前は仮と書く）。
 //
-// 使い方: AGENT_HOST_AGY_BIN="node tests/lib/fake-agy.mjs" で core/backends/agents.mjs の起動の口から呼ばれる（agy の実行ファイルの代わり）。
+// 使い方: PLEIAD_AGY_BIN="node tests/lib/fake-agy.mjs" で core/backends/agents.mjs の起動の口から呼ばれる（agy の実行ファイルの代わり）。
 //
 // `agy acp`（argv[0] が acp）は ACP（stdio の 1 行 1 JSON の JSON-RPC 2.0）の口になる。台本（slow / fail / gated: / partial など）と
 // 環境変数（FAKE_AGY_*）を ACP のフレームに写す。実装は下の「ACP モード」（runAcp）。受け取った依頼は FAKE_AGY_ACP_LOG に 1 行 1 JSON で控える。
@@ -55,13 +55,13 @@ if (process.env.FAKE_AGY_ENV_FILE) {
   try {
     const file = process.env.FAKE_AGY_ENV_FILE;
     const list = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
-    const home = (() => { const at = argv.indexOf("--add-dir"); for (let i = at + 1; at >= 0 && i < argv.length; i++) { const p = argv[i]; if (fs.existsSync(path.join(p, ".agents", "agents", "ply-context", "agent.md"))) return p; } return null; })();
+    const home = (() => { const at = argv.indexOf("--add-dir"); for (let i = at + 1; at >= 0 && i < argv.length; i++) { const p = argv[i]; if (fs.existsSync(path.join(p, ".agents", "agents", "pleiad-context", "agent.md"))) return p; } return null; })();
     const read = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
     list.push({
       pid: process.pid, USERPROFILE: process.env.USERPROFILE ?? null, HOME: process.env.HOME ?? null, cwd: process.cwd(),
       env: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(AGENT_BROWSER_|PLEIAD_|PLY_|DELIVERY_)/.test(k))),
       agent: argv.includes("--agent") ? argv[argv.indexOf("--agent") + 1] : null,
-      agentMd: home ? read(path.join(home, ".agents", "agents", "ply-context", "agent.md")) : null,
+      agentMd: home ? read(path.join(home, ".agents", "agents", "pleiad-context", "agent.md")) : null,
       hooksJson: home ? read(path.join(home, ".agents", "hooks.json")) : null,
     });
     writeList(file, list);
@@ -232,8 +232,8 @@ if (process.env.FAKE_AGY_AGENT_FILE && argv[0] === "acp") {
   try {
     fs.writeFileSync(process.env.FAKE_AGY_AGENT_FILE, JSON.stringify({
       agent: agentName, found: Boolean(customAgent), file: customAgent?.file ?? null, front: customAgent?.front ?? null, body: customAgent?.body ?? null,
-      authorization: process.env.PLY_CONTEXT_AUTHORIZATION ?? null, url: process.env.PLY_CONTEXT_URL ?? null,
-      computerAuthorization: process.env.PLY_COMPUTER_AUTHORIZATION ?? null, computerUrl: process.env.PLY_COMPUTER_URL ?? null,
+      authorization: process.env.PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION ?? null, url: process.env.PLEIAD_MCP_RELAY_CONTEXT_URL ?? null,
+      computerAuthorization: process.env.PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION ?? null, computerUrl: process.env.PLEIAD_MCP_RELAY_COMPUTER_URL ?? null,
     }));
   } catch {}
 }
@@ -320,7 +320,7 @@ function mcpCallOutput(reply, id, index) {
 }
 
 /**
- * 前置き（ply_agents の説明・Pleiad の指示・注入したネイティブの指示）が付いた発言だけ末尾の段落へ切る。
+ * 前置き（pleiad_agents の説明・Pleiad の指示・注入したネイティブの指示）が付いた発言だけ末尾の段落へ切る。
  * 前置きの無い複数段落のプロンプト（候補作りなどの別経路）はそのまま
  */
 function lastParagraph(wire) {
@@ -474,8 +474,8 @@ async function runAcp() {
         fs.writeFileSync(process.env.FAKE_AGY_AGENT_FILE, JSON.stringify({
           agent: agentName, found: Boolean(customAgent), file: customAgent?.file ?? null, front: customAgent?.front ?? { mcpServers: acp }, body: customAgent ? customAgent.body : data.systemPrompt ?? null,
           mcpServers: acp,
-          authorization: envOf("PLY_CONTEXT_AUTHORIZATION"), url: envOf("PLY_CONTEXT_URL"),
-          computerAuthorization: envOf("PLY_COMPUTER_AUTHORIZATION"), computerUrl: envOf("PLY_COMPUTER_URL"),
+          authorization: envOf("PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION"), url: envOf("PLEIAD_MCP_RELAY_CONTEXT_URL"),
+          computerAuthorization: envOf("PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION"), computerUrl: envOf("PLEIAD_MCP_RELAY_COMPUTER_URL"),
         }));
       } catch {}
     }
@@ -588,11 +588,11 @@ async function runAcp() {
       if (text.startsWith("wire-has:")) { say(wire.includes(text.slice("wire-has:".length)) ? "wire-has:yes" : "wire-has:no"); return finish(); }
       if (text === "delegate-without-acp-output") {
         const servers = session.mcpStart && !session.mcpDenied ? await session.mcpStart : [];
-        const { server, tool } = pickMcpTool(servers, "mcp-call:ply_delegate");
-        if (!tool) throw new Error("fake-agy: ply_delegate missing");
+        const { server, tool } = pickMcpTool(servers, "mcp-call:pleiad_delegate");
+        if (!tool) throw new Error("fake-agy: pleiad_delegate missing");
         const args = { title: "表示仕様を確認する", kind: "mechanical", backend: "fake", task: "echo: 表示を確認しました。" };
         await Promise.all([false, true].map(async direct => {
-          const name = direct ? "mcp_ply_agents_ply_delegate" : "call_mcp_tool";
+          const name = direct ? "mcp_pleiad_agents_pleiad_delegate" : "call_mcp_tool";
           const call = startTool(`Run ${name}`, direct ? args : mcpCallParameters(server, tool, args), name);
           const response = await server.call("tools/call", { name: tool.name, arguments: args });
           const error = response.error || response.result?.isError;

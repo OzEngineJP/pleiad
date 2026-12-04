@@ -1,5 +1,5 @@
 // 権限の配線（束縛した会話の承認モード → policy → registry.invoke）をサーバー越しに確かめる検査用の操作（tests/unit/ops-control.mjs）。
-// fake バックエンドを有効にしたとき（AGENT_HOST_BACKENDS=fake。テスト）だけ core/ops/index.mjs が載せる。実際の利用では出ない。
+// fake バックエンドを有効にしたとき（PLEIAD_BACKENDS=fake。テスト）だけ core/ops/index.mjs が載せる。実際の利用では出ない。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';
 

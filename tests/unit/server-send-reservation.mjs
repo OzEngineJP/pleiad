@@ -22,7 +22,7 @@ async function withServer(fn) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-send-reservation-')));
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir, { recursive: true });
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000,
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 60_000,
     entry: path.join(ROOT, 'tests/lib/send-reservation-server.mjs'), ipc: true });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try { await fn(c, server.child); }

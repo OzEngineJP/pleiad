@@ -83,7 +83,7 @@ export default async function(t) {
         execute: async (_r, prompt) => { runs++; state.transient = 2; return { outcome: 'ok', text: prompt }; },
         deliver: async tasks => { delivered.push(...tasks.map(r => r.taskId)); return 'ok'; } });
       managers.push(m);
-      const job = await m.call('p', 'ply_delegate', { backend: 'codex', task: 'hello' });
+      const job = await m.call('p', 'pleiad_delegate', { backend: 'codex', task: 'hello' });
       await until(() => m.get(job.taskId).notification === 'sent' && m.fault === null);
       await sleep(300);
       const saved = await read(dir);
@@ -109,8 +109,8 @@ export default async function(t) {
         },
         deliver: async tasks => { delivered.push(...tasks.map(r => r.taskId)); return 'ok'; } });
       managers.push(m);
-      const a = await m.call('parent-a', 'ply_delegate', { backend: 'codex', task: 'SECRET-PROMPT-A' });
-      const b = await m.call('parent-b', 'ply_delegate', { backend: 'codex', task: 'hold-b' });
+      const a = await m.call('parent-a', 'pleiad_delegate', { backend: 'codex', task: 'SECRET-PROMPT-A' });
+      const b = await m.call('parent-b', 'pleiad_delegate', { backend: 'codex', task: 'hold-b' });
       // 実行の開始の保存が済み、両方の子が実際に動き出してから壊す
       await until(() => releaseA && runs === 2);
       state.broken = true;
@@ -118,20 +118,20 @@ export default async function(t) {
       await until(() => m.get(a.taskId).status === 'completed' && m.get(a.taskId).notification === 'pending' && m.fault);
       const fault = m.fault;
       t.ok('保存に失敗しても manager を閉じない（障害として持つ）', fault?.code === 'ERR_SQLITE_ERROR' && fault.syscall === 'write' && typeof fault.since === 'number');
-      const listB = await m.call('parent-b', 'ply_task_list', {}, undefined, 'ja');
-      const statusB = await m.call('parent-b', 'ply_task_status', { taskId: b.taskId }, undefined, 'en');
+      const listB = await m.call('parent-b', 'pleiad_task_list', {}, undefined, 'ja');
+      const statusB = await m.call('parent-b', 'pleiad_task_status', { taskId: b.taskId }, undefined, 'en');
       t.ok('障害中も別の親の list・status が返り、障害中である旨を添える',
         listB.tasks.length === 1 && listB.tasks[0].taskId === b.taskId && listB.storageFault?.code === 'ERR_SQLITE_ERROR' && /ERR_SQLITE_ERROR/.test(listB.storageFault.error)
         && statusB.status === 'running' && /cannot be saved/.test(statusB.storageFault?.error ?? ''), `${listB.tasks.length} / ${statusB.status} / ${listB.storageFault?.code}`);
-      // ply_task_status / ply_task_wait で結果を受け取ると通知は送らない（read。tests/unit/agent-tasks-notice.mjs）。ここは通知を残したいので受け取らずに読む
-      const listA = await m.call('parent-a', 'ply_task_list', {});
+      // pleiad_task_status / pleiad_task_wait で結果を受け取ると通知は送らない（read。tests/unit/agent-tasks-notice.mjs）。ここは通知を残したいので受け取らずに読む
+      const listA = await m.call('parent-a', 'pleiad_task_list', {});
       t.ok('障害中も自分の子の状態と結果はメモリから読める', listA.tasks.find(x => x.taskId === a.taskId)?.status === 'completed' && m.get(a.taskId).result === 'RESULT-BODY-SECRET-PROMPT-A');
-      const denied = await m.call('stranger', 'ply_task_status', { taskId: a.taskId }).then(() => null, e => e.message);
+      const denied = await m.call('stranger', 'pleiad_task_status', { taskId: a.taskId }).then(() => null, e => e.message);
       t.ok('障害中も所有権の制限は変わらない', typeof denied === 'string' && !/ERR_SQLITE_ERROR/.test(denied));
       const before = prepared;
-      const refused = await m.call('parent-b', 'ply_delegate', { backend: 'codex', task: 'new work' }, undefined, 'ja').then(() => null, e => e.message);
+      const refused = await m.call('parent-b', 'pleiad_delegate', { backend: 'codex', task: 'new work' }, undefined, 'ja').then(() => null, e => e.message);
       t.ok('保存できない間は新しい委譲を理由付きで断り、子の会話も作らない', /保存できない/.test(refused ?? '') && /ERR_SQLITE_ERROR/.test(refused) && prepared === before && m.list().length === 2);
-      const sendRefused = await m.call('parent-a', 'ply_task_send', { taskId: a.taskId, message: 'more' }).then(() => null, e => e.message);
+      const sendRefused = await m.call('parent-a', 'pleiad_task_send', { taskId: a.taskId, message: 'more' }).then(() => null, e => e.message);
       t.ok('保存できない間は追加の指示も断り、積まない', typeof sendRefused === 'string' && m.get(a.taskId).pendingMessages === 0 && m.get(a.taskId).status === 'completed');
       await m.cancel(b.taskId);
       await until(() => m.get(b.taskId).status === 'cancelled');
@@ -152,7 +152,7 @@ export default async function(t) {
         delivered.length === 1 && delivered[0] === a.taskId && saved[a.taskId].status === 'completed' && saved[a.taskId].notification === 'sent' && saved[b.taskId].status === 'cancelled');
       t.ok('障害の間に子を実行し直さない', runs === 2, `runs=${runs}`);
       t.ok('回復も記録する', logs.some(l => /"event":"saveRecovered"/.test(l)));
-      const again = await m.call('parent-b', 'ply_delegate', { backend: 'codex', task: 'after recovery' });
+      const again = await m.call('parent-b', 'pleiad_delegate', { backend: 'codex', task: 'after recovery' });
       await until(() => m.get(again.taskId).notification === 'sent');
       t.ok('回復後は新しい委譲を受け付ける', delivered.length === 2);
     }
@@ -169,7 +169,7 @@ export default async function(t) {
         ready: async () => open,
         deliver: async tasks => { if (busyDeliver) return 'requeue'; delivered.push(...tasks.map(r => r.taskId)); return 'ok'; } });
       managers.push(m);
-      const job = await m.call('p', 'ply_delegate', { backend: 'codex', task: 'x' });
+      const job = await m.call('p', 'pleiad_delegate', { backend: 'codex', task: 'x' });
       await until(() => m.get(job.taskId).notification === 'pending');
       await sleep(100);
       const w0 = state.saves;

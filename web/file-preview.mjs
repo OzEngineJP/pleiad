@@ -852,7 +852,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   });
   // 可視化のカードの「ページで開く」: 元の HTML をページタブで開く。無い・消えたものは保存した版（隔離オリジンの写し）。
   // Chrome が無ければ右の欄へ（その場で広げるのは別の「広げる」ボタン。web/render.mjs）
-  listen('ply-visualize-browser', async event => {
+  listen('pleiad-visualize-browser', async event => {
     const d = event.detail;
     if (!d || !event.target?.isConnected) return;
     const sessionId = getContext(event.target)?.sessionId;
@@ -864,12 +864,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     renderPreview('visualization', mountVisualization, { content:d.content, title:d.title, fill:true, bundle:d.bundle });
   });
   // カードの「外で開く」: 元の HTML を既定のブラウザーへ（元のパスがあって、サーバーのある PC の画面のときだけボタンが出る）
-  listen('ply-visualize-external', event => {
+  listen('pleiad-visualize-external', event => {
     const d = event.detail;
     if (d?.path && event.target?.isConnected) run('external', { path:d.path, element:event.target });
   });
   // カードの「⋯」: 可視化のメニュー（元のファイルをエクスプローラー・保存した版・パスをコピー・HTML を保存）
-  listen('ply-visualize-menu', event => {
+  listen('pleiad-visualize-menu', event => {
     const d = event.detail;
     if (!d || !event.target?.isConnected) return;
     menu(d.x ?? 0, d.y ?? 0, { path:d.path ?? '', element:event.target, variant:'card',

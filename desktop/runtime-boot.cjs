@@ -1,7 +1,7 @@
 // main の起動後に、版ごとの実行場所を裏で組み、少し後に使われていない古い版を掃除する
 // （docs/specs/desktop.md 1-3。desktop/runtime.cjs の使い方）。
 // 組むのは「サーバーを起こす前に新しい版が揃っていること」のため（1-4 がここで組んだ pleiad-node.exe でサーバーを起こす）。
-// AGENT_HOST_HANDOVER=on のときだけ main.cjs が呼ぶ。失敗しても起動は止めず、記録だけ残す。
+// PLEIAD_HANDOVER=on のときだけ main.cjs が呼ぶ。失敗しても起動は止めず、記録だけ残す。
 const path = require('node:path');
 const defaultRuntime = require('./runtime.cjs');
 

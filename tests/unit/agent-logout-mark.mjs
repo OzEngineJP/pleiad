@@ -38,16 +38,16 @@ export default async function (t) {
   try { await opencode.auth.logout(); } catch (e) { message = e.message; }
   t.ok('opencode: auth.logout() は外さずに失敗する（端末で外す案内）', typeof message === 'string' && message.includes('opencode auth logout'), message);
   // 外し方のコマンドは、ログインの案内と同じ書き方（見つけた CLI の場所 + auth ○○。CLI が無ければ名前だけ）
-  const savedBin = process.env.AGENT_HOST_OPENCODE_BIN;
+  const savedBin = process.env.PLEIAD_OPENCODE_BIN;
   try {
-    process.env.AGENT_HOST_OPENCODE_BIN = `missing-pleiad-logout-mark-${process.pid}`;
+    process.env.PLEIAD_OPENCODE_BIN = `missing-pleiad-logout-mark-${process.pid}`;
     t.ok('opencode: CLI が無くても外し方は案内できる（opencode auth logout）', typeof opencode.auth.logoutCommand === 'function' && opencode.auth.logoutCommand() === 'opencode auth logout', String(opencode.auth.logoutCommand?.()));
-    process.env.AGENT_HOST_OPENCODE_BIN = `"${process.execPath}" --no-warnings`;
+    process.env.PLEIAD_OPENCODE_BIN = `"${process.execPath}" --no-warnings`;
     const command = opencode.auth.logoutCommand();
     t.ok('opencode: CLI が見つかれば、その場所で書く（空白を含む場所は引用符。ログインの案内と同じ）',
       command === `${/\s/.test(process.execPath) ? `"${process.execPath}"` : process.execPath} --no-warnings auth logout`, command);
   } finally {
-    if (savedBin === undefined) delete process.env.AGENT_HOST_OPENCODE_BIN; else process.env.AGENT_HOST_OPENCODE_BIN = savedBin;
+    if (savedBin === undefined) delete process.env.PLEIAD_OPENCODE_BIN; else process.env.PLEIAD_OPENCODE_BIN = savedBin;
   }
 
   // 画面が読む記述（describeBackends）: 印・メソッドの有無・案内のコマンドがそろって届く。実際の CLI は起動しない
@@ -57,7 +57,7 @@ export default async function (t) {
     const source = `const r = await import(${JSON.stringify(index)}); console.log(JSON.stringify(r.describeBackends().map(b => ({ id: b.id, logout: b.capabilities.logout, logoutCommand: b.logoutCommand }))));`;
     const rows = await new Promise((resolve, reject) => {
       const env = { ...process.env, AGENT_HOST_DATA: path.join(scratch, 'data') };
-      delete env.AGENT_HOST_BACKENDS;
+      delete env.PLEIAD_BACKENDS;
       for (const a of Object.values(AGENTS)) if (a.cli) env[a.cli.binEnv] = `missing-pleiad-contract-${process.pid}`;
       execFile(process.execPath, ['--input-type=module', '-e', source], { cwd: ROOT, env, timeout: 30_000 }, (error, stdout, stderr) => {
         if (error) reject(new Error(`${error.message}\n${stderr}`)); else {

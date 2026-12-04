@@ -7,7 +7,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { createSecretStore } from '../../core/secret-store.mjs';
-import { createPlyMcp } from '../../core/ply-mcp.mjs';
+import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 import { connectServer, createContextBridge } from '../../core/context-bridge.mjs';
 import { ROOT } from '../lib/server.mjs';

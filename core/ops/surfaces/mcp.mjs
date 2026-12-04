@@ -1,4 +1,4 @@
-// MCP のツールの一覧の生成器。Pleiad の中の会話に渡す HTTP の ply_control（core/ops/surfaces/control.mjs）と、
+// MCP のツールの一覧の生成器。Pleiad の中の会話に渡す HTTP の pleiad_control（core/ops/surfaces/control.mjs）と、
 // 外の AI 向けの stdio の `pleiad mcp`（bin/pleiad.mjs）が同じこの関数で作る。
 // Node の組み込みだけで書く（CLI が読み込む。zod・i18n には依存しない）。説明の文は呼び出し側が texts で渡す。
 //
@@ -8,7 +8,7 @@
 //   catalog  registry.describe の返り（GET /api/ops の ops）。その口に出す操作だけ
 //   texts    { instructions, listOps, listOpsId, listOpsPrefix, callOp, callOpOp, callOpArgs, notFound } 会話（または PC）の言語の文
 
-export const CONTROL_SERVER = 'ply_control';
+export const CONTROL_SERVER = 'pleiad_control';
 export const META_TOOLS = ['list_ops', 'call_op'];
 
 const object = (properties, required = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false });

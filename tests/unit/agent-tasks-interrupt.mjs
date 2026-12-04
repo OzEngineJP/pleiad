@@ -1,6 +1,6 @@
 // 会話の中断で委譲タスクを止めるとき（cancelOwner）と、1 件を取り消すとき（cancel）の完了通知（docs/design.md「中断と再開」）。
 //   - 終わっていて完了通知がまだ届いていない（pending）タスクは、中断で通知を止める（勝手に新しいターンを始めない）が、
-//     「終わっていたが渡せていない結果」として返す。結果は ply_task_status で読める
+//     「終わっていたが渡せていない結果」として返す。結果は pleiad_task_status で読める
 //   - 走っていたタスクは取り消したものとして返す。通知を送り終えたタスクは返さない
 //   - cancel: 終わったタスクには止めるものが無いので、届いていない完了通知はそのまま届ける。子孫の分は今どおり止める
 //   - 再起動で止まったタスク（interrupted）は restored に載る。正常終了（close）は走っていた子を cancelled にせず、走っていた状態のまま残す
@@ -40,7 +40,7 @@ export default async function(t) {
     deliver: async tasks => { if (!parentReady) return 'requeue'; delivered.push(tasks.map(x => x.taskId)); return 'ok'; },
   };
   let manager = await createAgentTasks(options);
-  const delegate = async (owner, prompt, extra = {}) => manager.call(owner, 'ply_delegate', { backend: 'fake', task: prompt, ...extra });
+  const delegate = async (owner, prompt, extra = {}) => manager.call(owner, 'pleiad_delegate', { backend: 'fake', task: prompt, ...extra });
   try {
     // ---- cancelOwner: 終わって通知を待っているタスク・走っているタスク・通知を送り終えたタスク
     const sent = await delegate('p1', 'sent-a', { title: 'Sent' });
@@ -59,8 +59,8 @@ export default async function(t) {
     const cut = stopped.find(x => x.taskId === running.taskId);
     t.ok('走っていたタスクは取り消したものとして返る（止めた時点の状態付き）', cut && !cut.unread && cut.status === 'running' && cut.title === 'Slow A', JSON.stringify(cut));
     t.ok('通知を送り終えたタスクは返さない', !stopped.some(x => x.taskId === sent.taskId), JSON.stringify(stopped.map(x => x.taskId)));
-    const read = await manager.call('p1', 'ply_task_status', { taskId: finished.taskId });
-    t.ok('届いていなかった結果は ply_task_status で読める', read.status === 'completed' && read.result === 'result:done-a', JSON.stringify({ status: read.status, result: read.result }));
+    const read = await manager.call('p1', 'pleiad_task_status', { taskId: finished.taskId });
+    t.ok('届いていなかった結果は pleiad_task_status で読める', read.status === 'completed' && read.result === 'result:done-a', JSON.stringify({ status: read.status, result: read.result }));
     await until(() => manager.get(running.taskId).status === 'cancelled');
     parentReady = true; await sleep(1200);
     t.ok('親が空いても、止めたタスクの通知は送らない', !delivered.flat().some(id => [finished.taskId, running.taskId].includes(id)), JSON.stringify(delivered));

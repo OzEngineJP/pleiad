@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { withFileLock } from './secret-store.mjs';
 import { t } from './i18n.mjs';
+import { RESERVED_MCP_NAMES } from './legacy-names.mjs';
 
 /** 外部 MCP の起動（initialize と一覧）の待ちの既定。npx の冷えた起動は 20 秒を超える。上限も同じ 60 秒 */
 export const MCP_STARTUP_TIMEOUT_SEC = 60;
@@ -20,7 +21,7 @@ export const MASK = '••••';
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => Object.hasOwn(o, k);
 const NAME = /^[a-zA-Z0-9_.-]{1,128}$/;
-export const RESERVED = ['__proto__', 'constructor', 'prototype', 'host', 'ply', 'ply_context', 'ply_agents', 'ply_computer', 'ply_browser', 'ply_control', 'ply_shell'];
+export const RESERVED = RESERVED_MCP_NAMES;
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 // 接続そのものを壊すか、Pleiad が決めるべきヘッダー。認証は auth の方で指定する
 export const FORBIDDEN_HEADERS = new Set(['host', 'content-length', 'content-type', 'connection', 'transfer-encoding', 'proxy-authorization', 'cookie', 'mcp-session-id', 'mcp-protocol-version', 'accept']);

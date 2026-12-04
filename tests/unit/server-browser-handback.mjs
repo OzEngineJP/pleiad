@@ -47,7 +47,7 @@ export default async function (t) {
   const chrome = await startFakeChrome({ permission: 'auto' });
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir);
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir }, dataDir, entry });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir }, dataDir, entry });
   let c, a;
   try {
     c = await open({ port: server.port, token: server.token });
@@ -64,10 +64,10 @@ export default async function (t) {
     const turn = c.cmd('runTurn', { backend: 'fake', cwd: dataDir, prompt }).catch(() => null);
     const session = await c.waitFor(e => e.type === 'session' && e.sessionId, { from, ms: 20000 });
     const id = session.sessionId;
-    // 依頼のカードが出る（outlivesTurn の browserHandoff。tool.start は mcp__ply_browser__hand_to_user）
+    // 依頼のカードが出る（outlivesTurn の browserHandoff。tool.start は mcp__pleiad_browser__hand_to_user）
     const asked = await c.waitFor(e => e.type === 'permission' && e.browserHandoff?.state === 'asked', { from, ms: 20000 });
     t.ok('hand_to_user の依頼のカード（種類・頼まれた本文）', asked.browserHandoff.reason === 'login' && asked.browserHandoff.message === 'ログインしてください', JSON.stringify(asked.browserHandoff));
-    t.ok('ツールの呼び出しは ply_browser の hand_to_user', c.events.some(e => e.type === 'tool.start' && e.name === 'mcp__ply_browser__hand_to_user'), JSON.stringify(c.events.filter(e => e.type === 'tool.start').map(e => e.name)));
+    t.ok('ツールの呼び出しは pleiad_browser の hand_to_user', c.events.some(e => e.type === 'tool.start' && e.name === 'mcp__pleiad_browser__hand_to_user'), JSON.stringify(c.events.filter(e => e.type === 'tool.start').map(e => e.name)));
 
     // エージェントが窓を開く（agent-browser の中継。タブはこの会話のものになる）
     const cdpUrl = await until(async () => {

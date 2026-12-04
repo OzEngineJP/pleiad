@@ -150,10 +150,10 @@ export function parentPortOpener(port, { timeoutMs = 10_000 } = {}) {
 
 /**
  * 起動の形に合う実行器 (action, file, { directory }) => Promise。
- * AGENT_HOST_OS_OPEN=dry は起動せずに成功する（テスト用。実際に窓を開かない）
+ * PLEIAD_OS_OPEN=dry は起動せずに成功する（テスト用。実際に窓を開かない）
  */
 export function defaultOpener({ env = process.env, mainPort = getMainPort(), launchImpl = launch } = {}) {
-  if (env.AGENT_HOST_OS_OPEN === 'dry') return async () => {};
+  if (env.PLEIAD_OS_OPEN === 'dry') return async () => {};
   const direct = (action, file, options) => launchImpl(launchPlan(action, file, options));
   if (!mainPort.hosted) return direct;
   const viaMain = parentPortOpener(mainPort);

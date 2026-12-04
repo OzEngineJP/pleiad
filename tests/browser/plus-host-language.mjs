@@ -11,7 +11,7 @@ const tenant = { id: '10000000-0000-0000-0000-000000000001', kind: 'personal', n
 const dataDir = await mkdtemp(path.join(tmpdir(), 'pleiad-plus-host-language-'));
 let host;
 try {
-  host = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  host = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
   const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   try {
     for (const { locale, saved, expected } of [
@@ -22,8 +22,8 @@ try {
     ]) {
       const page = await browser.newPage({ locale });
       if (saved) await page.addInitScript(lang => {
-        localStorage.setItem('agent-host-lang', lang);
-        localStorage.setItem('agent-host-lang-source', 'explicit');
+        localStorage.setItem('pleiad-lang', lang);
+        localStorage.setItem('pleiad-lang-source', 'explicit');
       }, saved);
       await page.route('**/?token=*', async route => {
         const response = await route.fetch();

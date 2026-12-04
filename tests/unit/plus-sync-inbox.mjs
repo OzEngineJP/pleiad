@@ -28,7 +28,7 @@ export default async function (t) {
   // 券を知らない前の版の api の流れ（券・承認のある v2 の流れは plus-sync-admission）
   plus.state.noTickets = true;
   plus.state.accounts[UID] = { uid: UID, email: 'user@example.com', provider: 'test', status: 'plus', plan: { id: 'plus', name: 'Plus' }, limits: null, usage: null, sync: {} };
-  const config = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: path.join(tmp, 'cfg'), appVersion: 'test' });
+  const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir: path.join(tmp, 'cfg'), appVersion: 'test' });
   const put = async (file, data) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, data); };
   const read = file => fs.readFile(file, 'utf8').catch(() => null);
   const exists = p => fs.stat(p).then(() => true, () => false);

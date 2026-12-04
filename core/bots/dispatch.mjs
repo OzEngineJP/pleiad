@@ -2034,7 +2034,7 @@ ${text}`;
       if (pending.length) await inbox.remove(pending);
       const running = [...active.values()].filter((rec) => rec.channelId === channelId && rec.threadId === threadId && !rec.ended);
       for (const rec of running) rec.stopped = true;
-      // 走っているターンの有無にかかわらず、このスレッドの bot の会話を止める。abortSessions はその会話が委譲（ply_delegate）で作った子のタスクも取り消す。
+      // 走っているターンの有無にかかわらず、このスレッドの bot の会話を止める。abortSessions はその会話が委譲（pleiad_delegate）で作った子のタスクも取り消す。
       // ターンはもう終わっていて、委譲の子だけが走り続けているときも、［止める］で止まる
       const th = await channels.threads.get(channelId, threadId).catch(() => null);
       const sessionIds = new Set([...running.map((rec) => rec.sessionId), ...Object.values(th?.sessions ?? {}).filter((id) => typeof id === 'string')]);

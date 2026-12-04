@@ -1,4 +1,4 @@
-// ply_computer の単体テストの土台。偽の driver・ロック・保存・承認を組み、会話ごとの接続（connect）から MCP のツールを呼ぶ。
+// pleiad_computer の単体テストの土台。偽の driver・ロック・保存・承認を組み、会話ごとの接続（connect）から MCP のツールを呼ぶ。
 // 実画面にも実際の LLM にも触れない。
 import fs from 'node:fs/promises';
 import os from 'node:os';

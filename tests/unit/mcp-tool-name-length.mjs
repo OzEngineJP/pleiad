@@ -9,7 +9,7 @@ import { CONTROL_SERVER, mcpTools } from '../../core/ops/surfaces/mcp.mjs';
 import { controlTexts } from '../../core/ops/surfaces/control.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { relayMcpServers } from '../../core/backends/antigravity-context.mjs';
-import { RESERVED } from '../../core/ply-mcp.mjs';
+import { RESERVED } from '../../core/pleiad-mcp.mjs';
 
 export const name = 'mcp-tool-name-length';
 export const title = 'MCP のツール名: バックエンドが見る名前は 64 字まで（名前の付け替えの後も）';
@@ -18,8 +18,8 @@ export const title = 'MCP のツール名: バックエンドが見る名前は 
 const LIMIT = 64;
 /** 外部 MCP の名前（core/context-bridge.mjs の m_ + ハッシュ 24 桁） */
 const EXTERNAL_TOOL = `m_${'0'.repeat(24)}`;
-/** 中継が agy に見せる ply_control のツール名の接頭辞（core/agy-context-relay.mjs の CONTROL_PREFIX と同じ） */
-const AGY_CONTROL_PREFIX = 'ply_control_';
+/** 中継が agy に見せる pleiad_control のツール名の接頭辞（core/agy-context-relay.mjs の CONTROL_PREFIX と同じ） */
+const AGY_CONTROL_PREFIX = 'pleiad_control_';
 
 /** #134 の付け替え後の名前。ply_ で始まる語（サーバー名・ツール名・接頭辞）を pleiad_ にする */
 export const renamed = (value) => value.replace(/(^|_)ply_/g, '$1pleiad_');
@@ -29,8 +29,8 @@ function servers() {
   const control = mcpTools({ catalog: registry.describe({ by: 'agent', via: 'mcp' }, 'en'), texts: controlTexts('en') }).map((tool) => tool.name);
   const browser = [...browserTools('en'), ...profileTools('en'), ...downloadTools('en'), fillSecretTool('en')].map((tool) => tool.name);
   return [
-    { server: 'ply_context', tools: ['mcp_resources', 'mcp_prompts', EXTERNAL_TOOL] },
-    { server: 'ply_agents', tools: agentTools('en').map((tool) => tool.name) },
+    { server: 'pleiad_context', tools: ['mcp_resources', 'mcp_prompts', EXTERNAL_TOOL] },
+    { server: 'pleiad_agents', tools: agentTools('en').map((tool) => tool.name) },
     { server: COMPUTER_SERVER, tools: COMPUTER_TOOL_NAMES, agyPrefix: AGY_TOOL_PREFIX },
     { server: BROWSER_SERVER, tools: browser },
     { server: CONTROL_SERVER, tools: control, agyPrefix: AGY_CONTROL_PREFIX },
@@ -64,7 +64,7 @@ export default async function (t) {
   const after = names.map((n) => ({ ...n, name: renamed(n.name) }));
   const next = longest(after);
   t.ok(`付け替え後（ply_ → pleiad_）の名前も ${LIMIT} 字まで（最長 ${next.name.length}: ${next.via} ${next.name}）`, after.every((n) => n.name.length <= LIMIT), next.name);
-  t.ok('付け替えは語の頭の ply_ だけ（reply_ などは変えない）', renamed('mcp_ply_control_ply_x') === 'mcp_pleiad_control_pleiad_x' && renamed('reply_x') === 'reply_x');
+  t.ok('付け替えは語の頭の ply_ だけ（reply_ などは変えない）', renamed('mcp_pleiad_control_ply_x') === 'mcp_pleiad_control_pleiad_x' && renamed('reply_x') === 'reply_x');
 
   // 予約名: Pleiad 自身の MCP の名前は、外部 MCP の登録で使えない（サーバー名の一覧と食い違わないこと）
   const own = new Set(servers().map((s) => s.server));

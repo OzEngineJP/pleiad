@@ -39,7 +39,7 @@ try {
   // 試験のサーバーは既定で候補を切る（tests/lib/server.mjs）。この試験では入れておく
   fs.mkdirSync(path.join(scratch, 'data'));
   fs.writeFileSync(path.join(scratch, 'data', 'prefs.json'), JSON.stringify({ memoryLearnPaused: true, composerSuggestions: true }));
-  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   browser = await chromium.launch({ executablePath: chromiumPath() });
 
   for (const [name, viewport, isMobile] of [['スマホ', { width: 360, height: 760 }, true], ['広い幅', { width: 1280, height: 900 }, false]]) {

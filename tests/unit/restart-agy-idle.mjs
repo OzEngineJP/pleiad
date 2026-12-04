@@ -64,8 +64,8 @@ export default async function (t) {
   const controller = installRestartMode({ trigger: 'manual' });
   // 待つ agy を止めるまでの時間は既定（30 分）のまま。この試験の間にタイマーでは止まらない
   const env = {
-    AGENT_HOST_BACKENDS: 'antigravity', AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`, AGENT_HOST_RUNTIME_ROOT: root,
-    FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ARGS_FILE: argsFile, FAKE_AGY_GATE_DIR: gates.env.AGENT_HOST_FAKE_GATE_DIR,
+    PLEIAD_BACKENDS: 'antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`, PLEIAD_RUNTIME_ROOT: root,
+    FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ARGS_FILE: argsFile, FAKE_AGY_GATE_DIR: gates.env.PLEIAD_FAKE_GATE_DIR,
   };
   let holderPid = null, server = null, c = null;
   try {

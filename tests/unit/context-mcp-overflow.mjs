@@ -165,18 +165,18 @@ export default async function (t) {
   }
 
   // ---- 3. 承認カードの canAlways 防御（isContextGenericCall）
-  t.ok('isContextGenericCall は各バックエンドの ply_context mcp_call を識別し、他ツールには反応しない',
+  t.ok('isContextGenericCall は各バックエンドの pleiad_context mcp_call を識別し、他ツールには反応しない',
     isContextGenericCall('mcp_call')
-    && isContextGenericCall('mcp__ply_context__mcp_call')
-    && isContextGenericCall('mcp_ply_context_mcp_call')
-    && isContextGenericCall('ply_context_mcp_call')
-    && isContextGenericCall('ply_context:mcp_call')
-    && isContextGenericCall('ply_context.mcp_call')
-    && isContextGenericCall('call_mcp_tool', { ServerName: 'ply_context', ToolName: 'mcp_call' })
-    && isContextGenericCall('use_tool', { tool_name: 'ply_context__mcp_call' })
+    && isContextGenericCall('mcp__pleiad_context__mcp_call')
+    && isContextGenericCall('mcp_pleiad_context_mcp_call')
+    && isContextGenericCall('pleiad_context_mcp_call')
+    && isContextGenericCall('pleiad_context:mcp_call')
+    && isContextGenericCall('pleiad_context.mcp_call')
+    && isContextGenericCall('call_mcp_tool', { ServerName: 'pleiad_context', ToolName: 'mcp_call' })
+    && isContextGenericCall('use_tool', { tool_name: 'pleiad_context__mcp_call' })
     && !isContextGenericCall('mcp_search')
-    && !isContextGenericCall('mcp__ply_context__mcp_search')
-    && !isContextGenericCall('mcp__ply_context__m_0123456789abcdef')
+    && !isContextGenericCall('mcp__pleiad_context__mcp_search')
+    && !isContextGenericCall('mcp__pleiad_context__m_0123456789abcdef')
     && !isContextGenericCall('call_mcp_tool', { ServerName: 'other', ToolName: 'mcp_call' }));
 
   // ---- 4. contextBridge 経由の結合確認（予算内の通常動作 + 上限超過時の検索・実行・承認・エラー伝達・standby・restarted）

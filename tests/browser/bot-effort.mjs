@@ -32,8 +32,8 @@ function chromiumPath() {
 
 fs.writeFileSync(path.join(dataDir, 'onboarding.json'), JSON.stringify({ seen: true, setupComplete: true, backend: 'fake', cwd: dataDir }));
 try {
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake,codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.resolve('tests/lib/fake-codex.mjs')}"` } });
+  server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex',
+    PLEIAD_CODEX_BIN: `node "${path.resolve('tests/lib/fake-codex.mjs')}"` } });
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', locale: 'ja-JP' });
   const page = await context.newPage();

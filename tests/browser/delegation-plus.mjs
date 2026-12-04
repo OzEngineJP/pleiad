@@ -1,7 +1,7 @@
 // 設定 › 委譲「委譲先の自動選択に使うキー」の打鍵（実ブラウザー）:
 //   ラジオは 1 つだけ選べる。Pleiad Plus が上・OpenRouter が下。状態ごとの右（メール・上限の文言・ログインの案内・
 //   「Pleiad Plus を使っていません」）と選べるか。Plus を選ぶと OpenRouter の印が消え、その逆も。
-//   未ログインの「ログイン」は Plus のログイン（外に開く URL を記録）を始める。state: off / AGENT_HOST_PLUS=0 では行ごと出ない。
+//   未ログインの「ログイン」は Plus のログイン（外に開く URL を記録）を始める。state: off / PLEIAD_PLUS=0 では行ごと出ない。
 // 偽の Plus（tests/lib/fake-plus.mjs）だけと話す。実行: node tests/browser/delegation-plus.mjs
 //   DELEG_PLUS_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。
 import fs from 'node:fs';
@@ -74,7 +74,7 @@ async function newPage(ctx, url) {
 
 try {
   server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile } });
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   await prepareHost(server);
   const admin = await open({ port: server.port, token: server.token });
@@ -229,17 +229,17 @@ try {
   }
   await ctx.close();
 
-  // ---- 10. AGENT_HOST_PLUS=0 → 行ごと出ない ----
+  // ---- 10. PLEIAD_PLUS=0 → 行ごと出ない ----
   {
     const dataDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-deleg-plus-off-'));
     const capture2 = path.join(dataDir2, 'external.log');
     const server2 = await startServer({ dataDir: dataDir2, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-      env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_PLUS: '0', PLUS_EXTERNAL_CAPTURE: capture2 } });
+      env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLEIAD_PLUS: '0', PLUS_EXTERNAL_CAPTURE: capture2 } });
     try {
       await prepareHost(server2);
       const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 1000 }, locale: 'ja-JP' });
       const page2 = await newPage(ctx2, `http://127.0.0.1:${server2.port}/?token=${server2.token}`);
-      ok('AGENT_HOST_PLUS=0 → Pleiad Plus の行ごと出さない', (await plusRow(page2).count()) === 0 && (await orRow(page2).count()) === 1);
+      ok('PLEIAD_PLUS=0 → Pleiad Plus の行ごと出さない', (await plusRow(page2).count()) === 0 && (await orRow(page2).count()) === 1);
       await ctx2.close();
     } finally {
       await server2.stop().catch(() => {});

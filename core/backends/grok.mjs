@@ -33,10 +33,10 @@ const fail = (key, values = {}) => Object.assign(new Error(t(`grok.errors.${key}
 
 const abortError = () => Object.assign(new Error('Grok turn cancelled'), { aborted: true });
 const isAuthError = error => /auth|credential|login|unauthorized/i.test(String(error?.message ?? '')) || error?.code === -32002;
-const LOGIN_TIMEOUT_MS = Number(process.env.AGENT_HOST_GROK_LOGIN_MS ?? 10 * 60_000);
-const LOGIN_POLL_MS = Number(process.env.AGENT_HOST_GROK_POLL_MS ?? 3_000);
-/** Grok の置き場（config.toml・auth.json）。試験は AGENT_HOST_GROK_HOME で差し替える */
-const grokHome = () => path.resolve(process.env.AGENT_HOST_GROK_HOME || process.env.GROK_HOME || defaultGrokHome());
+const LOGIN_TIMEOUT_MS = Number(process.env.PLEIAD_GROK_LOGIN_MS ?? 10 * 60_000);
+const LOGIN_POLL_MS = Number(process.env.PLEIAD_GROK_POLL_MS ?? 3_000);
+/** Grok の置き場（config.toml・auth.json）。試験は PLEIAD_GROK_HOME で差し替える */
+const grokHome = () => path.resolve(process.env.PLEIAD_GROK_HOME || process.env.GROK_HOME || defaultGrokHome());
 
 async function writeCompatProfile(dataDir, endpoint, dir = path.join(dataDir, 'grok-endpoint-homes', randomUUID())) {
   await fs.promises.mkdir(dir, { recursive: true });
@@ -146,7 +146,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
   const homeForScope = () => accountScope?.dir ?? grokHome();
   const envForScope = () => {
     const env = { ...process.env, GROK_HOME: homeForScope() };
-    if (accountScope) { delete env.XAI_API_KEY; delete env.AGENT_HOST_GROK_HOME; }
+    if (accountScope) { delete env.XAI_API_KEY; delete env.PLEIAD_GROK_HOME; }
     return env;
   };
   function compactEnv(window, contextWindowTokens) {
@@ -246,7 +246,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
   // モデルの一覧の置き場（grok agent の initialize で読む modelState）。起動に秒かかるので、直近の値と
   // 取りかけを分け合う（codex.mjs の modelCache/modelFetch と同じ形）。一覧は場所の設定で変わりうるので
   // 置き場（cwd）ごとに覚える。成功した取得だけを覚え、失敗は次の要求で取り直す
-  const modelsTtlMs = () => { const v = Number(process.env.AGENT_HOST_GROK_MODELS_TTL_MS); return Number.isFinite(v) ? v : 300_000; };
+  const modelsTtlMs = () => { const v = Number(process.env.PLEIAD_GROK_MODELS_TTL_MS); return Number.isFinite(v) ? v : 300_000; };
   const modelsCache = new Map(), modelsFetch = new Map();
   async function fetchModels(cwd) {
     const client = await serial(metadataQueue, () => openClient(cwd).catch(error => { throw isAuthError(error) ? fail('loginRequired') : error; }));
@@ -587,7 +587,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
           } else {
             check();
             // 保持役に載せるか（実行場所の置き場があるときだけ。acp-held.mjs）。載せると、CLI はサーバーの入れ替えをまたいで走り続ける
-            const plan = await heldAcpPlan({ dataDir, argv: argv(), envName: 'AGENT_HOST_GROK_HOLDER' });
+            const plan = await heldAcpPlan({ dataDir, argv: argv(), envName: 'PLEIAD_GROK_HOLDER' });
             held = plan ? createHeldAcp({ client: plan.client }) : null;
             if (args.shellRuntime?.nativeOff) shellProfile = await writeNativeShellOffProfile(path.join(dataDir, 'grok-shell-policy'));
             const launchArgs = [...spawnArgs(model, effort), ...(shellProfile ? ['--agent-profile', shellProfile.file] : [])];
@@ -601,8 +601,8 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
             // MCP は新規・再開の両方に、そのターンの接続情報だけを渡す。
             const acpMcp = (name, runtime) => runtime?.url ? [{ name, type: 'http', url: runtime.url,
               headers: Object.entries(runtime.headers ?? {}).map(([header, value]) => ({ name: header, value })) }] : [];
-            const mcpServers = [...acpMcp('ply_context', args.contextRuntime), ...acpMcp(BROWSER_SERVER, args.browserRuntime), ...acpMcp(CONTROL_SERVER, args.controlRuntime),
-              ...acpMcp(COMPUTER_SERVER, args.computerRuntime), ...acpMcp(SHELL_SERVER, args.shellRuntime), ...acpMcp('ply_agents', args.agentRuntime)];
+            const mcpServers = [...acpMcp('pleiad_context', args.contextRuntime), ...acpMcp(BROWSER_SERVER, args.browserRuntime), ...acpMcp(CONTROL_SERVER, args.controlRuntime),
+              ...acpMcp(COMPUTER_SERVER, args.computerRuntime), ...acpMcp(SHELL_SERVER, args.shellRuntime), ...acpMcp('pleiad_agents', args.agentRuntime)];
             // Pleiad がそろえる Hooks は、このターンだけのプラグイン（hooks/hooks.json）として _meta.pluginDirs で渡す。
             // 渡した置き場は trusted になり、保存されない（session/load でも毎回渡す）。ターンの終わりに消す（grok-hooks.mjs）
             if (args.hooksRuntime?.pluginHooks) plugin = await writeTurnPlugin(path.join(dataDir, 'grok-hooks'), args.hooksRuntime.pluginHooks);

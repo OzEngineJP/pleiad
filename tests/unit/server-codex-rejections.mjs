@@ -1,4 +1,4 @@
-// Codex の実行前の拒否を、会話の画面・委譲の結果（ply_task_status の rejections）・完了通知まで通しで確かめる。
+// Codex の実行前の拒否を、会話の画面・委譲の結果（pleiad_task_status の rejections）・完了通知まで通しで確かめる。
 // Codex は身代わり（tests/lib/fake-codex.mjs）。FAKE_CODEX_ROLLOUT_DIR に rollout を書き、thread/start・resume の応答で thread.path を返す。
 // 拒否は通知にも thread/read にも出さず rollout にだけ書く（本物と同じ）。LLM は呼ばない
 import fs from 'node:fs/promises';
@@ -16,8 +16,8 @@ export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-codex-rejections-'));
   const rollouts = path.join(scratch, 'rollouts');
   await fs.mkdir(rollouts);
-  const server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake,codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_ROLLOUT_DIR: rollouts } });
+  const server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake,codex',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_ROLLOUT_DIR: rollouts } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const awaitTasks = async fn => {
     const deadline = Date.now() + 60_000;
@@ -58,14 +58,14 @@ export default async function (t) {
     const history = await c.cmd('loadSession', { sessionId: cx });
     t.ok('会話を開き直すと thread/read から作る履歴には残らない（今の形）', history.messages.length > 0 && !JSON.stringify(history.messages).includes('call_code_'));
 
-    // ---- 委譲の子: ply_task_status の rejections と完了通知
-    const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'codex', task: 'reject' }) })).sessionId;
+    // ---- 委譲の子: pleiad_task_status の rejections と完了通知
+    const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'codex', task: 'reject' }) })).sessionId;
     let rows = await awaitTasks(rows => rows.length === 1 && rows[0].notification === 'sent');
     await idle(parent);
     const task = rows[0];
-    const status = await callTool(parent, 'ply_task_status', { taskId: task.taskId });
+    const status = await callTool(parent, 'pleiad_task_status', { taskId: task.taskId });
     const [policy, spawn] = status.rejections ?? [];
-    t.ok('ply_task_status に rejections が載る', status.rejections?.length === 2 && status.status === 'completed', JSON.stringify(status.rejections));
+    t.ok('pleiad_task_status に rejections が載る', status.rejections?.length === 2 && status.status === 'completed', JSON.stringify(status.rejections));
     t.ok('形は { tool, via, command, shell, kind, reason, raw, approvalRequested, callId, turnId }',
       Object.keys(policy ?? {}).sort().join() === 'approvalRequested,callId,command,kind,raw,reason,shell,tool,turnId,via'
       && policy.tool === 'exec_command' && policy.via === 'code_mode' && policy.kind === 'policy' && policy.reason === 'blocked by policy'
@@ -76,22 +76,22 @@ export default async function (t) {
     t.ok('raw は 300 字で切る', policy.raw.length <= 301 && policy.raw.startsWith('exec_command failed: CreateProcess'));
     const notice = (await c.cmd('loadSession', { sessionId: parent })).messages.find(m => m.internalTaskNotice)?.text ?? '';
     const header = agentT('ja', 'delegation.noticeRejections', { count: 2, items: '' }).split('\n')[0];
-    t.ok('完了通知の本文に件数と先頭の command・reason を載せ、全件は ply_task_status と案内する', notice.includes(header) && notice.includes('- Stop-Process -Id 4242')
-      && notice.includes('（blocked by policy）') && notice.includes('ply_task_status の rejections') && !notice.includes('fake-token-0123456789'), notice.slice(-600));
-    const list = await callTool(parent, 'ply_task_list', {});
-    t.ok('ply_task_list は件数だけ（中身は ply_task_status）', list.tasks[0]?.rejectionCount === 2 && !('rejections' in list.tasks[0]));
+    t.ok('完了通知の本文に件数と先頭の command・reason を載せ、全件は pleiad_task_status と案内する', notice.includes(header) && notice.includes('- Stop-Process -Id 4242')
+      && notice.includes('（blocked by policy）') && notice.includes('pleiad_task_status の rejections') && !notice.includes('fake-token-0123456789'), notice.slice(-600));
+    const list = await callTool(parent, 'pleiad_task_list', {});
+    t.ok('pleiad_task_list は件数だけ（中身は pleiad_task_status）', list.tasks[0]?.rejectionCount === 2 && !('rejections' in list.tasks[0]));
 
-    // ---- ply_task_send の次の回: 前の回の分を渡し終えていれば置き換える
-    await callTool(parent, 'ply_task_send', { taskId: task.taskId, message: 'reject-direct' });
+    // ---- pleiad_task_send の次の回: 前の回の分を渡し終えていれば置き換える
+    await callTool(parent, 'pleiad_task_send', { taskId: task.taskId, message: 'reject-direct' });
     rows = await awaitTasks(rows => rows[0].revision === 1 && rows[0].status === 'completed' && rows[0].notification === 'sent');
     await idle(parent);
-    const next = await callTool(parent, 'ply_task_status', { taskId: task.taskId });
+    const next = await callTool(parent, 'pleiad_task_status', { taskId: task.taskId });
     t.ok('完了通知を送った後の追加の指示では、その回の拒否で置き換える', next.rejections?.length === 1 && next.rejections[0].via === 'direct'
       && next.rejections[0].command.startsWith('Remove-Item -LiteralPath'), JSON.stringify(next.rejections));
-    await callTool(parent, 'ply_task_send', { taskId: task.taskId, message: 'hello' });
+    await callTool(parent, 'pleiad_task_send', { taskId: task.taskId, message: 'hello' });
     rows = await awaitTasks(rows => rows[0].revision === 2 && rows[0].status === 'completed' && rows[0].notification === 'sent');
     await idle(parent);
-    const clean = await callTool(parent, 'ply_task_status', { taskId: task.taskId });
+    const clean = await callTool(parent, 'pleiad_task_status', { taskId: task.taskId });
     const notices = (await c.cmd('loadSession', { sessionId: parent })).messages.filter(m => m.internalTaskNotice);
     t.ok('拒否の無い回は rejections が空で、完了通知にも段落を足さない', clean.rejections?.length === 0 && notices.length === 3 && !notices.at(-1).text.includes(header));
   } finally {

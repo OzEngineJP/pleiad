@@ -78,7 +78,7 @@ export default async function (t) {
 
   // ---- 単体で開く写し（サーバーが返す文書）
   const doc = visualizationDocument('<p>x</p>', { resize: false, title: '<売上>' });
-  assert(!doc.includes('ply-visualize-height')); assert(doc.includes('<title>&#60;売上&#62;</title>'));
-  assert(visualizationDocument('<p>x</p>').includes('ply-visualize-height'), '会話の枠は今までどおり高さを知らせる');
+  assert(!doc.includes('pleiad-visualize-height')); assert(doc.includes('<title>&#60;売上&#62;</title>'));
+  assert(visualizationDocument('<p>x</p>').includes('pleiad-visualize-height'), '会話の枠は今までどおり高さを知らせる');
   t.ok('写しの文書: 単体では高さのスクリプトを持たず、題はエスケープする', true);
 }

@@ -32,10 +32,10 @@ try {
   if (process.platform !== 'win32') fs.chmodSync(grokStub, 0o755);
   const bins = Object.fromEntries(['CLAUDE', 'CODEX', 'AGY', 'OPENCODE', 'DEVIN', 'GROK'].map(n => [`AGENT_HOST_${n}_BIN`, path.join(root, `missing-${n}.exe`)]));
   server = await startServer({ dataDir: path.join(root, 'data'), env: {
-    AGENT_HOST_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok',
+    PLEIAD_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok',
     HOME: home, USERPROFILE: home, PLEIAD_SCAN_HOME: home,
     CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex'), ...bins,
-    AGENT_HOST_GROK_BIN: grokStub, AGENT_HOST_GROK_HOME: path.join(home, '.grok'),
+    PLEIAD_GROK_BIN: grokStub, PLEIAD_GROK_HOME: path.join(home, '.grok'),
   } });
   client = await open({ ...server, autoAllow: true });
   await client.cmd('onboardingSeen');
@@ -53,7 +53,7 @@ try {
       await route.fulfill({ response, body: body + '\nwindow.__repeatBrands = change => { const list = structuredClone(app.state.backends); if (change) list.find(b => b.id === "claude").shortLabel = "Claude " + change; app.state.backends = []; return app.loadBackends(list); };' });
     });
     await page.addInitScript(id => {
-      localStorage.setItem('agent-host-current', id);
+      localStorage.setItem('pleiad-current', id);
       const Native = window.WebSocket;
       window.__brandHeld = [];
       window.__saveHeld = [];

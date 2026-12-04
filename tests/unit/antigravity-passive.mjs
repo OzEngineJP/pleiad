@@ -4,7 +4,7 @@
 //     `agy models`（headless 保証が無いサブコマンド）は、このプロセスでログイン済みと確かめた所（'in'）でだけ起こす:
 //       · 一覧が無いのに送信が覚えたエフォートを要る → requireModelCatalog が /usage で確かめてから取る（待つ）
 //       · 使用量（/usage）が読めて一覧が無い → 裏で 1 回取る
-//       · 'in' の間に一覧が読まれて TTL（AGENT_HOST_AGY_MODELS_TTL_MS。既定 5 分）を超えている → 裏で引き直す
+//       · 'in' の間に一覧が読まれて TTL（PLEIAD_AGY_MODELS_TTL_MS。既定 5 分）を超えている → 裏で引き直す
 //   - usage() だけは公式の headless 保証（--print/-p。未認証なら OAuth を始めず authentication required で落ちる、
 //     対応版 1.1.11+）の内側で受動に起こせる。呼び出す引数・stdio・未認証の落ち方は偽 CLI で確かめる
 //     （偽 CLI が確かめるのは Pleiad 側の呼び方。CLI 本体の保証は公式仕様と対応版の根拠）
@@ -27,15 +27,15 @@ export default async function (t) {
   const authFile = path.join(dir, 'auth.ok');
   const envFile = path.join(dir, 'env.json');
   const saved = {};
-  for (const key of ['AGENT_HOST_AGY_BIN', 'AGENT_HOST_DATA', 'AGENT_HOST_AGY_SUGGEST_HOME', 'AGENT_HOST_AGY_MODELS_TTL_MS',
-    'AGENT_HOST_AGY_MODELS_GATE_RETRY_MS', 'AGENT_HOST_AGY_EMPTY_SUCCESS_MS',
+  for (const key of ['PLEIAD_AGY_BIN', 'AGENT_HOST_DATA', 'PLEIAD_AGY_SUGGEST_HOME', 'PLEIAD_AGY_MODELS_TTL_MS',
+    'PLEIAD_AGY_MODELS_GATE_RETRY_MS', 'PLEIAD_AGY_EMPTY_SUCCESS_MS',
     'FAKE_AGY_NEEDS_AUTH', 'FAKE_AGY_AUTH_FILE', 'FAKE_AGY_ARGS_FILE', 'FAKE_AGY_ENV_FILE', 'FAKE_AGY_VERSION', 'FAKE_AGY_MODELS_FAIL', 'FAKE_AGY_DEFAULT_LABEL']) {
     saved[key] = process.env[key];
   }
   // node は PATH から解く（空白を含む実行ファイルのパスは parseCommand を崩す）
-  process.env.AGENT_HOST_AGY_BIN = `node "${FAKE}"`;
+  process.env.PLEIAD_AGY_BIN = `node "${FAKE}"`;
   process.env.AGENT_HOST_DATA = dir;   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
-  process.env.AGENT_HOST_AGY_SUGGEST_HOME = path.join(dir, 'pleiad-agy-suggest');   // 候補づくりの使い捨ての home も閉じ込める
+  process.env.PLEIAD_AGY_SUGGEST_HOME = path.join(dir, 'pleiad-agy-suggest');   // 候補づくりの使い捨ての home も閉じ込める
   process.env.FAKE_AGY_NEEDS_AUTH = '1';
   process.env.FAKE_AGY_AUTH_FILE = authFile;
   process.env.FAKE_AGY_ARGS_FILE = argsFile;
@@ -239,11 +239,11 @@ export default async function (t) {
     t.ok('使用量が読めて一覧が無ければ裏で 1 回取り、取れた一覧を models() が見せる', true);
 
     // ---- 'in' の間、TTL を過ぎた一覧は読み取りをきっかけに裏で引き直す（agy 側の既定の変化を拾う。issue #161）
-    process.env.AGENT_HOST_AGY_MODELS_TTL_MS = '1';
+    process.env.PLEIAD_AGY_MODELS_TTL_MS = '1';
     process.env.FAKE_AGY_DEFAULT_LABEL = 'Fake Antigravity 1';
     const beforeTtl = (await catalogCalls()).length;
     await warm.models();   // TTL 超過の一覧 → 裏で引き直し
-    delete process.env.AGENT_HOST_AGY_MODELS_TTL_MS;
+    delete process.env.PLEIAD_AGY_MODELS_TTL_MS;
     for (let i = 0; i < 200 && (await warm.models())['']?.resolvesTo !== 'fake-antigravity-1'; i++) await new Promise((r) => setTimeout(r, 25));
     assert.equal((await warm.models())[''].resolvesTo, 'fake-antigravity-1', '引き直した一覧で新しい既定が見える');
     assert.equal((await catalogCalls()).length, beforeTtl + 1, '裏の引き直しは 1 本');
@@ -306,7 +306,7 @@ export default async function (t) {
     t.ok('再生した応答はログインの証拠にしない（一覧の自動の取得は開かない）', true);
 
     // ---- 関所の再試行の間隔は、裏の引き直しの間隔（TTL）と別。
-    //      裏の取得が一時的な理由で落ちても、短い間隔（AGENT_HOST_AGY_MODELS_GATE_RETRY_MS。既定 30 秒）を過ぎれば自分で 1 回試す
+    //      裏の取得が一時的な理由で落ちても、短い間隔（PLEIAD_AGY_MODELS_GATE_RETRY_MS。既定 30 秒）を過ぎれば自分で 1 回試す
     await fs.rm(modelsFile, { force: true });
     process.env.FAKE_AGY_MODELS_FAIL = '1';
     const retry = await freshBackend();
@@ -314,7 +314,7 @@ export default async function (t) {
     const failedCalls = (await catalogCalls()).length;
     await assert.rejects(retry.requireModelCatalog(), /モデル一覧/);
     assert.equal((await catalogCalls()).length, failedCalls, '直前の失敗から短い間隔では agy models を起こさない');
-    process.env.AGENT_HOST_AGY_MODELS_GATE_RETRY_MS = '1';
+    process.env.PLEIAD_AGY_MODELS_GATE_RETRY_MS = '1';
     delete process.env.FAKE_AGY_MODELS_FAIL;
     await new Promise((r) => setTimeout(r, 10));
     await retry.requireModelCatalog();

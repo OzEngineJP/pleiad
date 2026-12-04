@@ -35,7 +35,7 @@ const wait = async (fn, label, ms = 30_000) => {
 };
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -58,7 +58,7 @@ try {
     const mark = client.mark();
     for (let tries = 0; ; tries++) {
       try {
-        await client.cmd('runTurn', { sessionId, prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task, ...(cwd ? { cwd } : {}) } }) });
+        await client.cmd('runTurn', { sessionId, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task, ...(cwd ? { cwd } : {}) } }) });
         break;
       } catch (error) {
         if (tries >= 80) throw error;
@@ -70,7 +70,7 @@ try {
     return { taskId: JSON.parse(res.text).taskId, childId: childEnd.sessionId };
   };
   // 子 C: 本文の中身は自分の台本。孫 G を委譲して終わる
-  const grandCall = { name: 'ply_delegate', arguments: { backend: 'fake', kind: 'mechanical', title: 'grand', task: `steps:@${grandSteps}`, cwd: grandDir } };
+  const grandCall = { name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title: 'grand', task: `steps:@${grandSteps}`, cwd: grandDir } };
   const childSteps = path.join(base, 'child-steps.json');
   fs.writeFileSync(childSteps, JSON.stringify({ steps: [{ text: 'Child: see [child note](child-note.md).' }] }));
   const sibling = await delegate(parent, 'sibling', `steps:@${siblingSteps}`, siblingDir);
@@ -84,7 +84,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
+  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
 
   const snap = () => evaluate(() => {
     const d = document.getElementById('workDialog'), fp = document.getElementById('filePreview');
@@ -108,7 +108,7 @@ try {
     const isOpen = () => evaluate(id => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId && !!document.querySelector(`#workList [data-key="t:${id}"][aria-current="true"]`), taskId);
     for (let tries = 0; ; tries++) {
       await sleep(700);
-      clickOn(`.tc[data-tool$="ply_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
+      clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
       const until = Date.now() + 4000;
       while (Date.now() < until && !isOpen()) await sleep(150);
       if (isOpen()) return;
@@ -212,7 +212,7 @@ try {
   evaluate(() => {
     const b = document.createElement('button'); b.id = 'synthetic-viz'; b.type = 'button'; b.textContent = 'viz';
     document.getElementById('workBody').append(b);
-    b.addEventListener('click', () => b.dispatchEvent(new CustomEvent('ply-visualize-browser', { bubbles: true, detail: { content: '<!doctype html><h1 id="viz-h">viz-body</h1>', title: 'viz-title', bundle: null, path: '' } })));
+    b.addEventListener('click', () => b.dispatchEvent(new CustomEvent('pleiad-visualize-browser', { bubbles: true, detail: { content: '<!doctype html><h1 id="viz-h">viz-body</h1>', title: 'viz-title', bundle: null, path: '' } })));
   });
   for (let tries = 0; tries < 4; tries++) {
     clickOn('#synthetic-viz', 'visualize open');
@@ -248,7 +248,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list again');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').length >= 3), 'delegate cards again');
+  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 3), 'delegate cards again');
   installHook();
   await openCard(sub.taskId, 'native');
   const subParentSid = evaluate(() => document.getElementById('workBody').dataset.sessionId);

@@ -42,13 +42,13 @@ async function waitGone(pid) {
 
 // 起動用の変数を一通り付けた env（値は偽物。実行場所は一時ディレクトリ）
 const bootValues = (scratch) => ({
-  AGENT_HOST_HANDOVER: 'on', AGENT_HOST_PORT: '0', AGENT_HOST_BIND: '127.0.0.1', AGENT_HOST_TOKEN: 'boot-token',
-  AGENT_HOST_QUEUED_RESUME_VERSION: '1.0.0',
-  AGENT_HOST_SYSTEM_LOCALE: 'en', AGENT_HOST_SERVER_LOG: path.join(scratch, 'server.log'),
-  AGENT_HOST_RUNTIME_ROOT: path.join(scratch, 'runtime'), AGENT_HOST_RUNTIME_KEY: 'test-key',
-  AGENT_HOST_RUNTIME_RESOURCES: path.join(scratch, 'resources'), AGENT_HOST_RUNTIME_DIR: path.join(scratch, 'runtime-dir'),
-  AGENT_HOST_SHELL_HOLDER: 'on',
-  AGENT_HOST_PLY_SHELL_HOLDER: 'on', AGENT_HOST_HOLDER_IDLE_MS: '5000',
+  PLEIAD_HANDOVER: 'on', PLEIAD_PORT: '0', PLEIAD_BIND: '127.0.0.1', PLEIAD_TOKEN: 'boot-token',
+  PLEIAD_QUEUED_RESUME_VERSION: '1.0.0',
+  PLEIAD_SYSTEM_LOCALE: 'en', PLEIAD_SERVER_LOG: path.join(scratch, 'server.log'),
+  PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'), PLEIAD_RUNTIME_KEY: 'test-key',
+  PLEIAD_RUNTIME_RESOURCES: path.join(scratch, 'resources'), AGENT_HOST_RUNTIME_DIR: path.join(scratch, 'runtime-dir'),
+  PLEIAD_LINE_SHELL_HOLDER: 'on',
+  PLEIAD_TOOL_SHELL_HOLDER: 'on', PLEIAD_HOLDER_BOOT_IDLE_MS: '5000',
 });
 
 export default async function (t) {
@@ -59,32 +59,32 @@ export default async function (t) {
     stableCliEnv: stableCliEnv({ execPath: 'C:\\Ply\\Ply.exe', resourcesPath: 'C:\\Ply\\resources' }) });
   const bootMissing = Object.keys(fromBoot).filter(k => !FOR_CHILDREN.has(k) && !isBootEnvName(k));
   t.ok('serverEnv が渡すもの（PATH・PLEIAD_CLI_* 以外）は全部一覧にある', bootMissing.length === 0, JSON.stringify(bootMissing));
-  const queuedResumeEnv = { AGENT_HOST_QUEUED_RESUME_VERSION: 'stale' };
+  const queuedResumeEnv = { PLEIAD_QUEUED_RESUME_VERSION: 'stale' };
   t.ok('起動時に確認した対象版だけをサーバーに渡し、通常の起動には引き継がない',
-    boot.serverEnv({ baseEnv: queuedResumeEnv, queuedResumeVersion: '1.0.0' }).AGENT_HOST_QUEUED_RESUME_VERSION === '1.0.0' &&
-    !boot.serverEnv({ baseEnv: queuedResumeEnv }).AGENT_HOST_QUEUED_RESUME_VERSION);
+    boot.serverEnv({ baseEnv: queuedResumeEnv, queuedResumeVersion: '1.0.0' }).PLEIAD_QUEUED_RESUME_VERSION === '1.0.0' &&
+    !boot.serverEnv({ baseEnv: queuedResumeEnv }).PLEIAD_QUEUED_RESUME_VERSION);
   const mainSource = await fs.readFile(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
-  const forkEnv = /forkUtility\([\s\S]*?env: \{([^\n]*)\}/.exec(mainSource)?.[1] ?? '';
+  const forkEnv = /forkUtility\([\s\S]*?env: (?:legacyBootEnv\()?\{([^\n]*)\}/.exec(mainSource)?.[1] ?? '';
   const forkNames = [...forkEnv.matchAll(/\b([A-Z][A-Z0-9_]+):/g)].map(m => m[1]);
   t.ok('utilityProcess が渡すもの（PATH 以外）も全部一覧にある', forkNames.length >= 4 && forkNames.every(k => FOR_CHILDREN.has(k) || isBootEnvName(k)), JSON.stringify(forkNames));
   t.ok('子へ渡すもの（PLEIAD_CONTROL_*・PLEIAD_CLI_*・AGENT_HOST_DATA・ELECTRON_RUN_AS_NODE）は一覧にない',
     !['PLEIAD_CONTROL_URL', 'PLEIAD_CONTROL_TOKEN', 'PLEIAD_CLI_EXEC', 'AGENT_HOST_DATA', 'ELECTRON_RUN_AS_NODE', 'PATH'].some(isBootEnvName));
 
   // ---- takeBootEnv・withoutBootEnv
-  const env = { ...bootValues(scratch), agent_host_port: '7421', PLEIAD_CONTROL_URL: 'http://127.0.0.1:1', PLEIAD_CLI_EXEC: 'x', AGENT_HOST_DATA: 'd', ELECTRON_RUN_AS_NODE: '1', Path: 'p' };
+  const env = { ...bootValues(scratch), pleiad_port: '7421', PLEIAD_CONTROL_URL: 'http://127.0.0.1:1', PLEIAD_CLI_EXEC: 'x', AGENT_HOST_DATA: 'd', ELECTRON_RUN_AS_NODE: '1', Path: 'p' };
   const copy = withoutBootEnv(env);
-  t.ok('withoutBootEnv: 写しから除き、元は書き換えない', leaked(Object.keys(copy)).length === 0 && env.AGENT_HOST_HANDOVER === 'on' && copy.PLEIAD_CONTROL_URL === env.PLEIAD_CONTROL_URL);
+  t.ok('withoutBootEnv: 写しから除き、元は書き換えない', leaked(Object.keys(copy)).length === 0 && env.PLEIAD_HANDOVER === 'on' && copy.PLEIAD_CONTROL_URL === env.PLEIAD_CONTROL_URL);
   const taken = takeBootEnv(env);
   t.ok('takeBootEnv: 一覧の変数を全部外す（小文字の名前も）', leaked(Object.keys(env)).length === 0, JSON.stringify(Object.keys(env)));
-  t.ok('takeBootEnv: 外した値を一覧の名前で返す', taken.AGENT_HOST_HANDOVER === 'on' && taken.AGENT_HOST_RUNTIME_KEY === 'test-key' && taken.AGENT_HOST_PORT !== undefined
+  t.ok('takeBootEnv: 外した値を一覧の名前で返す', taken.PLEIAD_HANDOVER === 'on' && taken.PLEIAD_RUNTIME_KEY === 'test-key' && taken.PLEIAD_PORT !== undefined
     && Object.keys(taken).every(k => BOOT_ENV_NAMES.includes(k)) && Object.isFrozen(taken), JSON.stringify(taken));
   t.ok('takeBootEnv: 子へ渡すものは残す', env.PLEIAD_CONTROL_URL && env.PLEIAD_CLI_EXEC && env.AGENT_HOST_DATA && env.ELECTRON_RUN_AS_NODE && env.Path);
 
   // ---- テストのサーバーの起動（tests/lib/server.mjs）は、実行元のシェルの起動用の変数と、会話のシェルへ渡す PLEIAD_CLI_*・PLEIAD_CONTROL_* を継がない
   const base = serverBaseEnv({ ...bootValues(scratch), PLEIAD_CLI_EXEC: 'Ply.exe', PLEIAD_CLI_SCRIPT: 's', PLEIAD_CLI_ELECTRON: '1', PLEIAD_CONTROL_URL: 'u',
-    PLY_CONTEXT_URL: 'c', AGENT_BROWSER_SESSION: 'b', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ANTIGRAVITY_AGENT: '1', PLEIAD_TEST_GUARD_HOME: 'g', AGENT_HOST_DATA: 'd', AGENT_HOST_CODEX_BIN: 'codex', Path: 'p' });
-  t.ok('serverBaseEnv: 起動用の変数・PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLY_*・AGENT_BROWSER_*・AGY_CLI_*・ANTIGRAVITY_* を除き、PLEIAD_TEST_*・テストが入れる AGENT_HOST_* は残す',
-    JSON.stringify(Object.keys(base).sort()) === JSON.stringify(['AGENT_HOST_CODEX_BIN', 'AGENT_HOST_DATA', 'PLEIAD_TEST_GUARD_HOME', 'Path']), JSON.stringify(Object.keys(base)));
+    PLEIAD_MCP_RELAY_CONTEXT_URL: 'c', AGENT_BROWSER_SESSION: 'b', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ANTIGRAVITY_AGENT: '1', PLEIAD_TEST_GUARD_HOME: 'g', AGENT_HOST_DATA: 'd', PLEIAD_CODEX_BIN: 'codex', Path: 'p' });
+  t.ok('serverBaseEnv: 起動用の変数・PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLEIAD_MCP_RELAY_*・PLY_*・AGENT_BROWSER_*・AGY_CLI_*・ANTIGRAVITY_* を除き、PLEIAD_TEST_*・テストが入れる PLEIAD_* は残す',
+    JSON.stringify(Object.keys(base).sort()) === JSON.stringify(['AGENT_HOST_DATA', 'PLEIAD_CODEX_BIN', 'PLEIAD_TEST_GUARD_HOME', 'Path']), JSON.stringify(Object.keys(base)));
 
   // ---- env を組む所ごと（サーバーと同じく process.env から外した後に組む）
   const saved = Object.fromEntries(BOOT_ENV_NAMES.map(k => [k, process.env[k]]));
@@ -110,7 +110,7 @@ export default async function (t) {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
 
-  // ---- サーバー越し: 起動用の変数を付けて起こす（AGENT_HOST_SERVER_LOG は付けない。出力がファイルへ向き、起動の合図が見えない）
+  // ---- サーバー越し: 起動用の変数を付けて起こす（PLEIAD_SERVER_LOG は付けない。出力がファイルへ向き、起動の合図が見えない）
   const dataDir = path.join(scratch, 'data');
   const codexEnvFile = path.join(scratch, 'codex-env.json');
   const codexWrapper = path.join(scratch, 'codex-wrapper.mjs');
@@ -120,23 +120,23 @@ export default async function (t) {
     `await import(${JSON.stringify(new URL('../lib/fake-codex.mjs', import.meta.url).href)});`,
   ].join('\n'));
   const values = bootValues(scratch);
-  delete values.AGENT_HOST_SERVER_LOG;
-  delete values.AGENT_HOST_PORT;   // startServer が 0 を渡す
-  delete values.AGENT_HOST_TOKEN;
-  await fs.mkdir(values.AGENT_HOST_RUNTIME_ROOT, { recursive: true });
+  delete values.PLEIAD_SERVER_LOG;
+  delete values.PLEIAD_PORT;   // startServer が 0 を渡す
+  delete values.PLEIAD_TOKEN;
+  await fs.mkdir(values.PLEIAD_RUNTIME_ROOT, { recursive: true });
   // 実行場所の置き場があるので `!` の行は保持役の子に載る（無停止の更新 段階 3）。保持役はテストが先に起こし（detached）、終わりに止める
   // （サーバーが起こした保持役は、止めるまで実行場所のファイルを持ち、一時ディレクトリを消せない）
-  const holder = await ensureHolder({ dataDir, root: values.AGENT_HOST_RUNTIME_ROOT, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
+  const holder = await ensureHolder({ dataDir, root: values.PLEIAD_RUNTIME_ROOT, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
   holder.client.close();
   const server = await startServer({
-    env: { ...values, AGENT_HOST_BACKENDS: 'fake,codex', AGENT_HOST_CODEX_BIN: `node "${codexWrapper}"`, FAKE_CODEX_LOG: path.join(scratch, 'codex.log') },
+    env: { ...values, PLEIAD_BACKENDS: 'fake,codex', PLEIAD_CODEX_BIN: `node "${codexWrapper}"`, FAKE_CODEX_LOG: path.join(scratch, 'codex.log') },
     dataDir, timeoutMs: 60_000,
   });
   const c = await open({ ...server, autoAllow: true });
   try {
-    t.ok('サーバーは起動用の変数を読んでいる（AGENT_HOST_HANDOVER=on の main とのパイプ）', existsSync(linkFilePath(dataDir)));
-    const marks = await fs.readdir(path.join(values.AGENT_HOST_RUNTIME_ROOT, RUN_DIR)).catch(() => []);
-    t.ok('サーバーは起動用の変数を読んでいる（AGENT_HOST_RUNTIME_ROOT・KEY の使用中の印）', marks.some(f => f.startsWith('test-key-')), JSON.stringify(marks));
+    t.ok('サーバーは起動用の変数を読んでいる（PLEIAD_HANDOVER=on の main とのパイプ）', existsSync(linkFilePath(dataDir)));
+    const marks = await fs.readdir(path.join(values.PLEIAD_RUNTIME_ROOT, RUN_DIR)).catch(() => []);
+    t.ok('サーバーは起動用の変数を読んでいる（PLEIAD_RUNTIME_ROOT・KEY の使用中の印）', marks.some(f => f.startsWith('test-key-')), JSON.stringify(marks));
 
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
     const from = c.mark();
@@ -153,7 +153,7 @@ export default async function (t) {
   } finally {
     await c.close?.();
     await server.stop();
-    const probe = await connectHolder({ dataDir, root: values.AGENT_HOST_RUNTIME_ROOT }).catch(() => null);
+    const probe = await connectHolder({ dataDir, root: values.PLEIAD_RUNTIME_ROOT }).catch(() => null);
     probe?.shutdown();
     probe?.close();
     await waitGone(holder.pid);

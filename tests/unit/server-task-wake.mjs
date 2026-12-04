@@ -13,14 +13,14 @@ export const name = 'server-task-wake';
 export const title = '止まった委譲の子が外から起きた: 人の送信・続けて 2 件・再開で、タスクが動き、止まったら 1 回知らせる（fake）';
 
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
-const delegate = task => ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task });
+const delegate = task => ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task });
 // 途中送信を受けないターン（2 件目は送信待ちに残り、このターンが終わってから次のターンで渡る）
 const slowSteps = (ms, text) => 'steps:' + JSON.stringify({ steps: [{ tool: 'Grep', input: { pattern: 'x' }, result: 'none', ms }, { text }] });
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-task-wake-'));
   const gates = await createFakeGates(scratch);
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...gates.env }, dataDir: path.join(scratch, 'data') });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env }, dataDir: path.join(scratch, 'data') });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const rowOf = async taskId => (await c.cmd('agentTasks')).find(r => r.taskId === taskId);

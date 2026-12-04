@@ -1,8 +1,8 @@
 // Review-mode sign-in lifecycle.
 import { isReviewMode } from './review-mode.mjs';
 
-export const REVIEW_PLUS_EMAIL = 'AGENT_HOST_REVIEW_PLUS_EMAIL';
-export const REVIEW_PLUS_PASSWORD = 'AGENT_HOST_REVIEW_PLUS_PASSWORD';
+export const REVIEW_PLUS_EMAIL = 'PLEIAD_REVIEW_PLUS_EMAIL';
+export const REVIEW_PLUS_PASSWORD = 'PLEIAD_REVIEW_PLUS_PASSWORD';
 
 /** 設定された審査用アカウント。審査モードでない・どちらかが欠けていれば null */
 export function reviewPlusCredentials(env = process.env) {

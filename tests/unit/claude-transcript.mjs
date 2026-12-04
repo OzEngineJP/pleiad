@@ -399,7 +399,7 @@ export default async function (t) {
     await fs.writeFile(file, jsonl(long));
     let server, client;
     try {
-      server = await startServer({ dataDir: path.join(dir, 'data'), env: { AGENT_HOST_BACKENDS: 'claude', CLAUDE_CONFIG_DIR: dir } });
+      server = await startServer({ dataDir: path.join(dir, 'data'), env: { PLEIAD_BACKENDS: 'claude', CLAUDE_CONFIG_DIR: dir } });
       client = await open(server);
       const full = await client.cmd('loadSession', { sessionId: ID });
       const outline = await client.cmd('loadSession', { sessionId: ID, outline: true });

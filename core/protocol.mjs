@@ -106,7 +106,7 @@ export const COMMANDS = new Set([
   'contextSettings', // { cwd? } -> { defaults, places: [{ id, path, kinds: { <kind>: { value, override, from } }, roots, overrides, current }] } 種類ごとの設定と継承（core/context-settings.mjs）
   'slashSkills',     // { cwd } -> 入力欄「/」の候補。コンテキスト画面と同じ探索結果からのスキル一覧（説明文付き）
   'sessionContext', // { sessionId } -> { report, owners, pinned, changed, startedAt, refreshedAt, removedMcp, added, plyParts } この会話が読み込んだ記録。固定された会話では今のファイルと突き合わせる。added は Pleiad が入れた指示、plyParts は Pleiad が足した文の量 [{ id, tokens }]（どちらも直前のターン）
-  // Pleiad の指示（core/ply-instructions.mjs）。担当によらず ply_agents を持つ会話へ毎ターン入る。すべての場所に共通
+  // Pleiad の指示（core/pleiad-instructions.mjs）。担当によらず pleiad_agents を持つ会話へ毎ターン入る。すべての場所に共通
   'plyInstructions',    // {} -> { items: [{ id, tag: 'default'|'linked'|null, modified, name, body, target, agents, on, tokens }], total, routing }（文は画面の言語）
   'setPlyInstructions', // { action: 'save'|'toggle'|'delete'|'reset'|'order', … } -> 同上。prefs.json の plyInstructions に保存。始まっている会話にも次のターンから効く
   'refreshContext', // { sessionId } -> 開始後に変わった指示・Skills を、やり取りを引き継いだまま読み込み直す（固定を取り直す）。返答中は不可
@@ -127,7 +127,7 @@ export const COMMANDS = new Set([
   'worktreeKeep',   // { id, kept } -> { id, kept }。右パネルの「残す」
   'worktreeArchive', // { id } -> { action, ref?, why? }。退避の隠し ref に作業ツリー全体を撮ってから消す
   'worktreeRestore', // { ref } -> { worktree, cwd }。退避した作業場所を作り直す（右パネルの「元に戻す」）
-  'setSessionMcp',  // { sessionId, name, removed } -> この会話だけ外部 MCP を外す（ply_context に出さない）/ 戻す。次のターンから効く
+  'setSessionMcp',  // { sessionId, name, removed } -> この会話だけ外部 MCP を外す（pleiad_context に出さない）/ 戻す。次のターンから効く
   'agentMcp',       // { cwd } -> { agents: { claude|codex: [{ name, transport, endpoint, command, path, scope, disabled }] } } 各エージェントの登録（読むだけ）
   'nativeInstructions', // { cwd, backend } -> { cwd, agent, entries: [{ id, name, path, scope, tokens }] | null } エージェント任せの指示を、そのエージェントの規則で探した量（読むだけ）
   'contextFindings', // { sessionId, cwd, backend } -> { duplicates: [{ score, sides: [{ path, scope, root, line, segments: [{ text, common }] }] }], missing: [{ path, scope, line, target, from }], more: { duplicates, missing } } | null 指示の量の面の気になる所（重複・無いパス。読むだけ・保存しない）
@@ -165,7 +165,7 @@ export const COMMANDS = new Set([
   'saveHooks',    // { items: [{ op: add|edit|delete|enable, agent, scope, base?, file?, revision?, loc?, event, matcher, name?, command, timeout, async, enabled? }], dryRun?, allowReformat? } -> { results: [{ ok, path, before, after, reformatsFile, error? }] }
   'copyHooks',    // { source: { agent, scope, base?, file, loc, revision? }, targets: [{ agent, scope, base?, name?, matcher?, revision? }], dryRun?, allowReformat? } -> { source, results: [{ agent, status: ready|review|blocked, reasons, warnings, event, matcher, name?, path, adapter?, before, after, revision, ok, written?, error? }] }。元の定義はファイルから読み直す
   'sessionHooks', // { sessionId, cwd, backend, trust? } -> { agent, cwd, report, observable, observed: all|pleiad|null, owner, unify（Pleiad がそろえた会話の記録）, runs: [{ phase, hookId, name, event, outcome?, exitCode?, pleiad?, id?, source?, leak?, ms?, at }] }
-  // Pleiad の Hooks の登録と担当（<data>/hooks.json。core/ply-hooks.mjs）。エージェントの設定ファイルは書かない
+  // Pleiad の Hooks の登録と担当（<data>/hooks.json。core/pleiad-hooks.mjs）。エージェントの設定ファイルは書かない
   'plyHooks',          // { cwd? } -> { defaults: { value: { owner, disabled } }, place: { value, override, from } | null, hooks: [登録（コマンドは伏せ字）], revision }
   'readPlyHook',       // { id } -> 登録 1 件（元のコマンド）。編集のシートを開くときだけ
   'savePlyHook',       // { value: { id?, name, agent, event, matcher, command, timeout?, async?, targets, matchers?, enabled }, cwd? } -> plyHooks と同じ形と id
@@ -295,7 +295,7 @@ export const COMMANDS = new Set([
 // 全イベントに sessionId が付く（emitGlobal が補う）。
 export const EVENTS = new Set([
   'taskNotice',
-  // { taskId, instructionId, text, at } 委譲の子への追加指示を受け付けた（ply_task_send）。会話の中の位置はこの出来事の位置。
+  // { taskId, instructionId, text, at } 委譲の子への追加指示を受け付けた（pleiad_task_send）。会話の中の位置はこの出来事の位置。
   // 状態は instructions の記録（agentTaskInstructions）が正で、渡るまではこの行が「送信中」になる
   'taskInstruction',
   // { text, messageId? } 中断で止めたものを、このターンの発言の前に添えてエージェントへ伝えた（text は伝えた中身。docs/design.md「中断と再開」）
