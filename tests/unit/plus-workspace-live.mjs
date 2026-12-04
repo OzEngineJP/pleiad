@@ -149,7 +149,12 @@ async function liveTests(t) {
     fake.state.collab.paused = false;
     fake.state.collab.drop();
     const caught = await until(() => textOf(b).includes('切れている間'), 8_000);
-    t.ok(`collab が切れてつなぎ直すと、B は同期で追いつく（${caught} ms）`, caught >= 0);
+    // A と B の両方が collab へつなぎ直すまで待つ（drop は接続の一覧を空にするので、数がそのまま戻った数）。
+    // B が追いついても A はまだ間を置いてつなぎ直している途中のことがある。次の段は Plus の権限を一時「読むだけ」に替えるので、
+    // そこで A が券を取ると A の collab の接続まで読むだけになり、後の A のカーソルが collab で捨てられる
+    const rejoined = await until(() => fake.state.collab.sockets.size >= 2, 8_000);
+    t.ok(`collab が切れてつなぎ直すと、A も B も書ける券でつなぎ直し（${rejoined} ms）、B は同期で追いつく（${caught} ms）`,
+      caught >= 0 && rejoined >= 0 && [...fake.state.collab.sockets].every(socket => socket.person.access === 'edit'));
 
     // 4. 読むだけの人: 受け取れるが書けない。Plus も書き込みを断る
     fake.state.stage = 'read';
