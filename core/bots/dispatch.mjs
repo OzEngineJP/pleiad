@@ -1452,7 +1452,7 @@ ${text}`;
           rec.cur = '';
           break;
         case 'tool.start':
-          if (rec.cur.trim()) { rec.last = rec.cur; rec.parts.push(rec.cur.trim()); rec.cur = ''; }
+          // 道具の開始は文章の区切りではない。同じ assistant 発言の続きが道具の後に来ることがある（ACP）ので、文字はそのままつなぐ
           break;
         case 'present':
           collectPresent(rec, event);
@@ -1494,8 +1494,7 @@ ${text}`;
         progress(rec);
         break;
       case 'tool.start':
-        // agy は道具の前後の文章を同じ assistant 発言で流す。境界で控え、どちらも投稿に残す。
-        if (rec.cur.trim()) { rec.last = rec.cur; rec.parts.push(rec.cur.trim()); rec.cur = ''; }
+        // agy は道具の前後の文章を同じ assistant 発言で流す。開始は区切りではないので、文字はそのままつなぐ
         progress(rec);
         break;
       case 'present':

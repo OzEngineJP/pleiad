@@ -1,5 +1,5 @@
 // スレッドの書きかけの組み立て。ブラウザもサーバーも要らない。
-//   - core/bots/thread-stream.mjs: 走っているターンの写しから、流れの 3 種類だけを切り出す（道具の中身は運ばない・続く text.delta は 1 つに）
+//   - core/bots/thread-stream.mjs: 走っているターンの写しから、文章の流れの 2 種類だけを切り出す（道具は文章の区切りではないので運ばない・続く text.delta は 1 つに）
 //   - web/channels/stream-model.mjs: 出来事の取り込み（通し番号で重なりを落とす）・書きかけの畳み方（dispatch の finalizePost と同じ）・
 //     確定した投稿を先頭から外した「確定前の分」（途中送信で投稿が分かれた並びも含む）
 //   - web/channels/thread-stream.mjs: 1 コマに 1 回だけ描く・本文の下に出す・吸収で縮む・動きを減らす設定・最後の投稿にだけ出す
@@ -29,10 +29,10 @@ export default async function (t) {
       delta('う', 6), end(7),
     ];
     const snap = threadStreamSnapshot(events);
-    t.ok('写しは流れの 3 種類だけ', snap.every((e) => THREAD_STREAM_EVENTS.has(e.type)) && snap.length === 4, JSON.stringify(snap.map((e) => e.type)));
-    t.ok('続く text.delta は 1 つにまとまり、通し番号は最後のもの', snap[0].type === 'text.delta' && snap[0].text === 'あい' && snap[0].streamSeq === 3, JSON.stringify(snap[0]));
-    t.ok('区切り（tool.start・text.end）の順序は変わらない', snap.map((e) => e.type).join() === 'text.delta,tool.start,text.delta,text.end', snap.map((e) => e.type).join());
-    t.ok('道具の入力・名前は運ばない', !('input' in snap[1]) && !('name' in snap[1]) && !JSON.stringify(snap).includes('secret'), JSON.stringify(snap[1]));
+    t.ok('写しは文章の流れの 2 種類だけ', snap.every((e) => THREAD_STREAM_EVENTS.has(e.type)) && snap.length === 2, JSON.stringify(snap.map((e) => e.type)));
+    t.ok('道具をまたいだ text.delta も同じ文章なので 1 つにまとまり、通し番号は最後のもの', snap[0].type === 'text.delta' && snap[0].text === 'あいう' && snap[0].streamSeq === 6, JSON.stringify(snap[0]));
+    t.ok('文章の区切り（text.end）の位置は変わらない', snap.map((e) => e.type).join() === 'text.delta,text.end', snap.map((e) => e.type).join());
+    t.ok('道具の入力・名前は運ばない', !JSON.stringify(snap).includes('secret') && !JSON.stringify(snap).includes('Grep'), JSON.stringify(snap));
     t.ok('写しを畳むと、元の出来事を畳んだのと同じ書きかけになる', streamText(fold(snap)) === streamText(fold(events)), `${streamText(fold(snap))} / ${streamText(fold(events))}`);
     t.ok('写しが無い・配列でないときは空', threadStreamSnapshot(undefined).length === 0 && threadStreamSnapshot(null).length === 0 && threadStreamSnapshot([]).length === 0);
     t.ok('元の出来事は書き換えない', events[1].text === 'あ' && events[2].text === 'い');
@@ -45,7 +45,7 @@ export default async function (t) {
     t.ok('通し番号が済んだ出来事は無視する（流し直しと生の流れが重なっても 2 度書かない）', !applyStreamEvent(s, delta('こん', 1)) && !applyStreamEvent(s, delta('古い', 0)) && s.cur === 'こん');
     t.ok('次の番号は取り込む', applyStreamEvent(s, delta('にちは', 2)) && s.cur === 'こんにちは' && s.seq === 2);
     t.ok('text.end は書いている途中を 1 つの段落に確定する', applyStreamEvent(s, end(3)) && s.parts.join('|') === 'こんにちは' && s.cur === '');
-    t.ok('空の区切りは段落を足さない', applyStreamEvent(s, tool(4)) && s.parts.length === 1);
+    t.ok('道具の開始は文章の区切りではない（取り込まず、段落を足さない）', !applyStreamEvent(s, tool(4)) && s.parts.length === 1);
     t.ok('知らない種類は取り込まない', !applyStreamEvent(s, { type: 'activity', streamSeq: 5 }) && !applyStreamEvent(s, null));
     const noSeq = newStream();
     t.ok('通し番号の無い出来事は毎回取り込む', applyStreamEvent(noSeq, { type: 'text.delta', text: 'a' }) && applyStreamEvent(noSeq, { type: 'text.delta', text: 'a' }) && noSeq.cur === 'aa');
@@ -73,6 +73,7 @@ export default async function (t) {
     t.ok('畳んだ全体は speakingParts でつないだ本文と同じ', ok, JSON.stringify(scenarios.map((e) => streamText(fold(e)))));
     t.ok('空の段落・印だけの段落は落ちる', streamText(fold(scenarios[1])) === '話す。' && streamText(fold(scenarios[3])) === '本文', JSON.stringify([streamText(fold(scenarios[1])), streamText(fold(scenarios[3]))]));
     t.ok('段落は空行 1 つでつなぐ', streamText(fold(scenarios[0])) === '前置き。\n\n結論。', streamText(fold(scenarios[0])));
+    t.ok('文の途中をまたぐ道具で空行を入れない', streamText(fold([delta('無事お話し', 1), tool(2), delta('できるようになりました。', 3), end(4)])) === '無事お話しできるようになりました。', streamText(fold([delta('無事お話し', 1), tool(2), delta('できるようになりました。', 3), end(4)])));
     // 黙る印は書き終わるまで出さない（途中の「[[no-re」が一瞬見えない）
     t.ok('末尾が黙る印の途中なら出さない', holdMark('話す。 [[no-re') === '話す。 ' && holdMark('話す。[[') === '話す。' && holdMark('話す。[') === '話す。' && holdMark('話す。[[no-reply]') === '話す。', [holdMark('話す。 [[no-re'), holdMark('話す。[['), holdMark('話す。['), holdMark('話す。[[no-reply]')].join('|'));
     t.ok('印でない括弧は出す', holdMark('配列 [1]') === '配列 [1]' && holdMark('[[x') === '[[x' && holdMark('通常の文') === '通常の文');
