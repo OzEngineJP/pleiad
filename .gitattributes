@@ -8,3 +8,4 @@ bin/pleiad text eol=lf
 bin/pleiad.cmd text eol=crlf
 .githooks/pre-commit text eol=lf
 .githooks/commit-msg text eol=lf
+.githooks/reference-transaction text eol=lf

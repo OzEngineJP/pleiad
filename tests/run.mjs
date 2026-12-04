@@ -1390,6 +1390,8 @@ const SUITES = [
   './unit/prepare-electron.mjs',
   // 版上げのスクリプト（scripts/release-bump.mjs）: 前提の検査・版の書き換え（CRLF のまま）・commit とタグ・--push のときだけ atomic に送る・失敗したら元に戻す（一時の git リポジトリ）
   './unit/release-bump.mjs',
+  // 手元の main を動かさせない Git フック（.githooks/reference-transaction）: origin に無いコミットへの commit・merge・reset は断り、追いつき・PLEIAD_MAIN_UPDATE=1・ほかのブランチ・origin の無いリポジトリは通す（一時の git リポジトリ）
+  './unit/main-guard-hook.mjs',
   // Google Play へ上げるワークフロー: APK の流れと同じ版・同じ鍵、入力と Secrets の確かめ（docs/android-releases.md「Google Play」）
   './unit/android-play-workflow.mjs',
   // TestFlight へ上げるワークフロー: main の iOS の変更と手動で動き、試験の後に Android と同じ版の決め方で上げる（docs/ios.md「TestFlight への自動の配布」）
