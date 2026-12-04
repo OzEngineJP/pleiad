@@ -4838,7 +4838,7 @@
         }
       },
       "legacyCommand": "loadSubagent",
-      "input": "212be68602f5"
+      "input": "f79624ae79ce"
     },
     {
       "id": "sessions.resume",

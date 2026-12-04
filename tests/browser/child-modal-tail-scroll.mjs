@@ -80,14 +80,14 @@ try {
   console.log(`PASS 1: 300-msg child opened at tail in ${latestMs}ms (base=${firstReply.base}, len=${firstReply.len}, total=${firstReply.total})`);
 
   // ---- 2. 上へ巻き戻すと前を少しずつ遅延ロードし、位置が飛ばない ----
+  // 手前は人が上へ巻いたときだけ読む（web/pull-up.mjs）。プログラムで scrollTop を変えるのでなく、ホイールで先頭まで巻く
+  const bodyBox = await page.locator('#workBody').boundingBox();
+  await page.mouse.move(bodyBox.x + bodyBox.width / 2, bodyBox.y + bodyBox.height / 2);
   let olderLoads = 0;
   for (let i = 0; i < 12; i++) {
     const prevCount = loadCalls.filter(c => c.args.sessionId === childA.childId && c.args.older).length;
-    const rowsBefore = await page.evaluate(() => {
-      const b = document.getElementById('workBody');
-      b.scrollTop = 0;
-      return b.querySelectorAll('.thread > .mw[data-key]').length;
-    });
+    const rowsBefore = await page.evaluate(() => document.querySelectorAll('#workBody .thread > .mw[data-key]').length);
+    await page.mouse.wheel(0, -100_000);
     const trigger = await waitUntil(async () => {
       const nowCalls = loadCalls.filter(c => c.args.sessionId === childA.childId && c.args.older);
       if (nowCalls.length > prevCount) return nowCalls.length;

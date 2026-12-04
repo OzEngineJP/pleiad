@@ -174,12 +174,14 @@ export const sessionWorkOps = [
       sessionId: sessionId('readSubagent'),
       agentId: z.string().min(1).max(200).describe(D('readSubagent', 'agentId')),
       limit: limit('readSubagent'), cursor: cursor('readSubagent'), maxChars: maxChars('readSubagent'),
+      // 画面だけが使う（末尾の窓・持っている分の続き・上へ巻いたときの遡り。会話の履歴と同じ頼み）
+      window: z.record(z.string(), z.unknown()).optional().describe(D('readSubagent', 'window')),
     }),
     output: z.object({ agentId: z.string(), sessionId: z.string(), messages: z.array(z.record(z.string(), z.unknown())) }).passthrough(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'read-subagent'], positional: ['agentId'] } },
     legacyCommand: 'loadSubagent',
-    uiHandler: (ctx, { sessionId: id, agentId }) => { need(id && agentId, agentIdsRequired); return ctx.sessionWork.readSubagent(id, agentId); },
-    handler: (ctx, { sessionId: given, agentId, limit: n, cursor: c, maxChars: chars = WORK_CHARS_DEFAULT }) => run(ctx, async () => {
+    uiHandler: (ctx, { sessionId: id, agentId, window }) => { need(id && agentId, agentIdsRequired); return ctx.sessionWork.readSubagent(id, agentId, window ?? null); },
+    handler: (ctx, { sessionId: given, agentId, limit: n, cursor: c, maxChars: chars = WORK_CHARS_DEFAULT, window: _window }) => run(ctx, async () => {
       const id = target(ctx, given, agentIdsRequired);
       const got = await ctx.sessionWork.readSubagent(id, agentId);
       const page = pageOf(ctx, got.messages ?? [], { limit: n, cursor: c });

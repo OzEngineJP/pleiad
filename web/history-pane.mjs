@@ -16,6 +16,7 @@ import { modelDisplayName } from "./composer-labels.mjs";
 import { buildItems, inlineAttachments, showsAsCard } from "./timeline.mjs";
 import { joinOlder, anchorSig, WINDOW_MESSAGES, WINDOW_BYTES } from "./history-sync.mjs";
 import { createHeightSettler } from "./history-heights.mjs";
+import { watchPullUp } from "./pull-up.mjs";
 
 export function createHistoryPane(hooks) {
   const {
@@ -85,8 +86,7 @@ export function createHistoryPane(hooks) {
   }
 
   function clearThread() {
-    pulledUp = false;   // 描き直した会話は、人が上へ巻くまで手前を読まない（maybeLoadOlder）
-    lastTop = 0;
+    pull.reset();   // 描き直した会話は、人が上へ巻くまで手前を読まない（maybeLoadOlder）
     cancelBackfill();
     heightSettler?.cancel();
     resetLiveTurn();
@@ -424,47 +424,17 @@ export function createHistoryPane(hooks) {
     olderEl = null;
   }
 
-  // 手前は、人が上へ巻いたときだけ読む。開いた直後や描き足した後に、窓が短くて先頭に近いだけでは読まない
-  // （読むと、開いた直後に古い行が上に足され、重い描き足しが最新の表示と重なっていた）。
-  // 上への操作（ホイール・指・上へのキー・スクロールバーを掴んで上へ）で立て、末尾まで戻ったとき・会話を描き直したときに下ろす
-  let pulledUp = false;
-  let lastTop = 0;
-  let handAt = -Infinity;   // 人がこの面を触った時刻（スクロールバー・キー）。その直後に上へ動いたスクロールだけを人の操作と数える
-  let touchY = null;
-  const HAND_MS = 1000;
-
+  // 手前は、人が上へ巻いたときだけ読む（web/pull-up.mjs）。会話を描き直したとき（clearThread）にも下ろす
   function maybeLoadOlder() {
-    if (!pulledUp || disposed || olderBusy || backfill || base <= 0 || !currentSession() || isLoadingSession() || isBusy()) return;
+    if (!pull.pulled || disposed || olderBusy || backfill || base <= 0 || !currentSession() || isLoadingSession() || isBusy()) return;
     if (olderFail?.id === currentSession() && olderFail.base === base) return;
     if (log.scrollTop > OLDER_REACH) return;
     loadOlder();
   }
-  function pullUp() {
-    pulledUp = true;
-    maybeLoadOlder();   // 巻けない短い窓では scroll が来ないので、操作のときにも見る
-  }
-  function onScroll() {
-    const top = log.scrollTop;
-    if (top < lastTop && performance.now() - handAt < HAND_MS) pulledUp = true;
-    else if (top > lastTop && atBottom()) pulledUp = false;
-    lastTop = top;
-    maybeLoadOlder();
-  }
   // 子の会話の実例は閉じるたびに作り直す。log（作業のダイアログの本文）は残るので、閉じたら外す
   const scrollGuard = new AbortController();
   let disposed = false;
-  const watch = { passive: true, signal: scrollGuard.signal };
-  log.addEventListener('scroll', onScroll, watch);
-  log.addEventListener('wheel', (e) => { if (e.deltaY < 0) pullUp(); }, watch);
-  log.addEventListener('touchstart', (e) => { touchY = e.touches?.[0]?.clientY ?? null; }, watch);
-  log.addEventListener('touchmove', (e) => {
-    const y = e.touches?.[0]?.clientY;
-    if (touchY !== null && y > touchY + 4) pullUp();   // 指を下へ動かすと、上の行が出てくる
-  }, watch);
-  log.addEventListener('pointerdown', (e) => { if (e.target === log) handAt = performance.now(); }, watch);   // スクロールバーは log 自身に当たる
-  log.addEventListener('keydown', (e) => {
-    if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home') handAt = performance.now();
-  }, watch);
+  const pull = watchPullUp(log, { check: maybeLoadOlder, atBottom, signal: scrollGuard.signal });
 
   /** 実例を閉じる: スクロールの見張り・手前の足しの仕事・実寸の確定を止める（行は消さない） */
   function dispose() {

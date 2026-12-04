@@ -17,6 +17,8 @@ import { createThreadNav } from "./thread-nav.mjs";
 import { createDetailGate, createModalWatch, followMode, followsEvent, FOLLOW_INSURANCE_MS, gapFor, selectingIn, shouldHold, SUBAGENT_MIN_MS, typingIn } from './detail-follow.mjs';
 import { HOST_ROW_STALE_MS, hostRowRunning, hostViewCursor, joinHostView, mergeHostTree } from './host-view.mjs';
 import { startHistoryOpen } from './history-open.mjs';
+import { anchorSig, joinOlder, joinReply, syncRequest, WINDOW_BYTES, WINDOW_MESSAGES } from './history-sync.mjs';
+import { watchPullUp } from './pull-up.mjs';
 
 const childEvents = new Set([
   'userMessage', 'userMessage.delivered', 'userMessage.dropped', 'text.delta', 'text.end',
@@ -454,6 +456,7 @@ export function createClientWorkDetail(dependencies) {
     delete body.dataset.sessionId; delete body.dataset.paneKind;
     // 別の項目へ切り替えたら、前の子の欄は閉じる（映す会話が違う）
     syncModalWatch();
+    subPull?.reset();   // 別の項目を開いた: 人が上へ巻くまで、サブエージェントの筋の手前を読まない
     dependencies.paintDetailHead(item);
     dependencies.workComposer?.show(item);
     dependencies.syncWorkStop();
@@ -549,15 +552,18 @@ export function createClientWorkDetail(dependencies) {
       else {
         const content = item.source === 'task' ? await taskThread(item) : await subagentThread(item, probe, marks);
         if (dependencies.bg.view !== view) { if (!first) probe?.cancel(); return; }
-        // 読み込みの間に読む位置を上げていたら、底へ引き戻さない
-        stick = first || (stick && nearBottom());
+        // 読み込みの間に読む位置を上げていたら、底へ引き戻さない。本文の筋へ行を当てた回（paintSub）は、当てる直前に底にいたか（marks.bottom）
+        stick = first || (stick && (marks.bottom ?? nearBottom()));
+        // 本文にある筋へ足した・変わった行だけを当てた回（サブエージェント）は、そのまま。ほかは作り直した筋に差し替える。
         // 作り直すと開いていたツールの詳細・まとまり・畳みが閉じるので、読み込みの間に開いたものまで控えて戻す。位置も今のまま。フォーカスも同じ場所へ戻す
-        const keep = body.scrollTop;
-        const focus = markFocus(body, document.activeElement);
-        restoreViewState(content, captureViewState(body));
-        body.replaceChildren(content);
-        body.scrollTop = keep;
-        restoreFocus(body, focus);
+        if (content.parentNode !== body) {
+          const keep = body.scrollTop;
+          const focus = markFocus(body, document.activeElement);
+          restoreViewState(content, captureViewState(body));
+          body.replaceChildren(content);
+          body.scrollTop = keep;
+          restoreFocus(body, focus);
+        }
       }
       view.lastReadMs = Date.now() - view.at;
       tickDetailHead(view.item);
@@ -588,20 +594,113 @@ export function createClientWorkDetail(dependencies) {
     }
   }
 
-  /** ネイティブのサブエージェントの会話。依頼文は記録に入らないエージェントがあるので、親の委譲ツールの入力から補う */
-  async function subagentThread(item, probe = null, marks = {}) {
-    const data = await dependencies.conversationSupport.loadSubagent(item.parentId, item.agentId);
+  /**
+   * ネイティブのサブエージェントの会話。依頼文は記録に入らないエージェントがあるので、親の委譲ツールの入力から補う。
+   * 末尾の窓だけを読み、2 回目からは持っている分の続きだけを頼む（会話の欄と同じ頼み。web/history-sync.mjs）。
+   * 続きが合わない（途中の発言にツールの結果が付いた など）ときはサーバーが窓を返す。keep（持っている先頭）を添えるので、上へ巻いて足した分も消えない。
+   * 描くのは足した・変わった発言の行だけ（paintSub）。上へ巻いたら手前を足す（loadSubOlder）
+   */
+  async function subagentThread(item, probe = null, marks = {}, view = dependencies.bg.view) {
+    const body = dependencies.$('workBody');
+    const held = view?.sub && view.subThread?.parentNode === body ? view.sub : null;
+    const ask = held ? syncRequest(held.messages, [], { base: held.base }) : null;
+    const read = (sync) => dependencies.conversationSupport.loadSubagent(item.parentId, item.agentId,
+      { tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES, ...(sync ?? {}), ...(held ? { keep: held.base } : {}) });
+    let data = await read(ask);
+    let joined = ask ? joinReply({ messages: held.messages, presents: [], base: held.base, presentBase: 0 }, data, ask) : null;
+    if (joined === false) { data = await read(null); joined = null; }   // 続きの印が頼みと食い違う: 窓を取り直す
     probe?.load(data);
     marks.readAt = performance.now();
-    dependencies.$('workBody').dataset.sessionId = item.parentId;
-    dependencies.$('workBody').dataset.paneKind = 'subagent';
+    body.dataset.sessionId = item.parentId;
+    body.dataset.paneKind = 'subagent';
     syncModalWatch();
     const origin = data.origin ?? item.origin;
     const prompt = data.prompt ?? requestOf(origin);
+    const next = joined ? { messages: joined.messages, base: joined.base } : { messages: data.messages ?? [], base: Number.isInteger(data.base) ? data.base : 0 };
+    // 手前を足した境目（loadSubOlder）は、窓の中に残る分だけ持ち越す（前からある行のまとまりと鍵を変えない）
+    next.splits = (held?.splits ?? []).filter(at => at > next.base);
     // モデルは記録から分かることがある（一覧の配信より先に読めたとき）
-    const model = (data.messages ?? []).findLast(m => m.model)?.model;
+    const model = next.messages.findLast(m => m.model)?.model;
     if (model && !item.model) { item.model = model; dependencies.paintDetailHead(item); }
-    return dependencies.readonlyThread(data.messages ?? [], { backend: item.backend, prompt, live: item.live, item, sessionId: item.parentId });
+    return paintSub(view, item, next, prompt, marks);
+  }
+
+  /**
+   * サブエージェントの筋を描く。前に描いた筋が本文にあれば、それへ同じ発言の行を残したまま足した・変わった行だけを当てて返す
+   * （readonlyThread の into。開いていたツールの詳細・まとまり・畳みとフォーカスは残る）。無ければ新しい筋を返す（呼ぶ側が本文に置く）
+   */
+  function paintSub(view, item, next, prompt, marks = {}) {
+    const body = dependencies.$('workBody');
+    const into = view?.subThread?.parentNode === body ? view.subThread : null;
+    const focus = into ? markFocus(body, document.activeElement) : null;
+    if (into) marks.bottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    const th = dependencies.readonlyThread(next.messages, { backend: item.backend, prompt: next.base ? null : prompt, live: item.live, item,
+      sessionId: item.parentId, base: next.base, reuse: true, into, splits: next.splits });
+    if (view) Object.assign(view, { sub: next, subThread: th, subPrompt: prompt });
+    // 変わった行にフォーカスがあったときだけ、作り直した行の同じ場所へ戻す（残った行のフォーカスはそのまま）
+    if (focus && !body.contains(document.activeElement)) restoreFocus(body, focus);
+    subPull ??= watchPullUp(body, { check: maybeSubOlder, atBottom: () => body.scrollHeight - body.scrollTop - body.clientHeight < 40 });
+    return th;
+  }
+
+  // サブエージェントの筋の手前は、人が上へ巻いたときだけ読む（web/pull-up.mjs。会話の欄と同じ）。本文（workBody）は閉じても残るので、見張りは 1 つ
+  let subPull = null;
+  /** 先頭からこの距離（px）より上にいるときに手前を読む（会話の欄の OLDER_REACH と同じ考え） */
+  const SUB_OLDER_REACH = 900;
+
+  function maybeSubOlder() {
+    const view = dependencies.bg.view, body = dependencies.$('workBody');
+    if (!subPull?.pulled || !view?.sub || view.sub.base <= 0 || view.busy || view.olderFail === view.sub.base) return;
+    if (!dependencies.$('workDialog').open || view.subThread?.parentNode !== body || body.scrollTop > SUB_OLDER_REACH) return;
+    loadSubOlder(view);
+  }
+
+  /** 窓の手前を 1 まとまり読んで筋の上に足す。見ていた行の画面上の位置は保つ。読み直し（refreshDetail）とは view.busy で重ねない */
+  async function loadSubOlder(view) {
+    const body = dependencies.$('workBody');
+    const held = view.sub, item = view.item;
+    const older = { before: held.base, presentBefore: 0, count: WINDOW_MESSAGES, bytes: WINDOW_BYTES, check: anchorSig(held.messages[0]) };
+    view.busy = true;
+    try {
+      const data = await dependencies.conversationSupport.loadSubagent(item.parentId, item.agentId, { older });
+      if (dependencies.bg.view !== view || view.sub !== held || view.subThread?.parentNode !== body) return;
+      const joined = joinOlder({ messages: held.messages, presents: [], base: held.base, presentBase: 0 }, data, older);
+      // 手前が書き換わった（つながらない）: 読み直す。同じ位置からは、人が巻き直しても続けて頼まない
+      if (!joined) { view.olderFail = held.base; view.pendingRefresh = true; return; }
+      const restore = holdRows(body, view.subThread);
+      // 前の窓の先頭（held.base）から新しいまとまりにする。手前とまとめ直すと境目がずれ、前からある行が全部作り直しになる（見ていた行も消える）
+      paintSub(view, item, { messages: joined.messages, base: joined.base, splits: [...(held.splits ?? []), held.base] }, view.subPrompt);
+      restore();
+    } catch {
+      view.olderFail = held.base;
+    } finally {
+      view.busy = false;
+      if (dependencies.bg.view === view && view.pendingRefresh) {
+        view.pendingRefresh = false;
+        queueMicrotask(() => refreshDetail({ force: true }));
+      } else {
+        flushDetailSettled(view);
+        if (dependencies.bg.view === view) requestAnimationFrame(() => maybeSubOlder());
+      }
+    }
+  }
+
+  /**
+   * 筋の上に行を足す間、見ている行（本文の上端より下に下端がある最初の行）の画面上の位置を保つ。足した後に呼ぶ関数を返す。
+   * 行は印（data-key）で探し直す（手前を足すと、前の先頭の行は続きの見出しが変わって作り直されることがある）
+   */
+  function holdRows(body, thread) {
+    const top = body.getBoundingClientRect().top;
+    const row = [...thread.children].find(n => n.dataset?.key && n.getBoundingClientRect().bottom > top);
+    if (!row) return () => {};
+    const key = row.dataset.key, before = row.getBoundingClientRect().top;
+    const anchor = body.style.overflowAnchor;
+    body.style.overflowAnchor = 'none';   // ブラウザーの位置合わせと二重に動かさない
+    return () => {
+      const now = [...thread.children].find(n => n.dataset?.key === key);
+      if (now) body.scrollTop += now.getBoundingClientRect().top - before;
+      body.style.overflowAnchor = anchor;
+    };
   }
 
   /** 親の会話のツール呼び出し（id）の入力にある依頼文 */

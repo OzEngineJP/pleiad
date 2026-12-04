@@ -13,7 +13,8 @@ export function createConversationSupportOperations(request) {
     compact: sessionId => request('compactConversation', { sessionId }),
     cancelTask: taskId => request('cancelAgentTask', { taskId }),
     abort: sessionId => request('abort', { sessionId }),
-    loadSubagent: (sessionId, agentId) => request('loadSubagent', { sessionId, agentId }),
+    // window: 末尾の窓・持っている分の続き・遡りの頼み（history-sync の serveHistory と同じ形）。無ければ全部
+    loadSubagent: (sessionId, agentId, window) => request('loadSubagent', window ? { sessionId, agentId, window } : { sessionId, agentId }),
     hostTaskView: (args, cursor) => invoke('delegation.hostView', cursor ? { ...args, cursor } : args),
     taskStatus: taskId => invoke('delegation.status', { taskId }),
     instructions: taskId => request('agentTaskInstructions', { taskId }),
