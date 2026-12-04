@@ -62,7 +62,7 @@ const inputOf = value => value && typeof value === 'object' ? value : value == n
 
 export function createDevinMapper(sessionId, emit = () => {}) {
   const messages = [], tools = new Map(), toolStates = new Map();
-  let current = null, expectedEcho = null, echo = '', live = false, turn = null, sepText = false, sepThink = false;
+  let current = null, expectedEcho = null, echo = '', live = false, turn = null, sepText = false, sepThink = false, textOpen = false;
   const pendingUsers = [];
   let queuedEcho = null;
   // uuid は位置から作る（ホスト記録の無いネイティブの会話は、この uuid のまま再開・再起動の後も同じ行を指す）。
@@ -75,10 +75,14 @@ export function createDevinMapper(sessionId, emit = () => {}) {
         ? { uuid, liveUuid: `${sessionId}:${turn}:${role}:${messages.length}`, role, text: '', at: null }
         : { uuid, role, text: '', at: null, positional: true };
       messages.push(current);
+      textOpen = false;
     }
     return current;
   }
   function send(event) { if (live) emit({ ...event, sessionId }); }
+  // 道具の前の text.end は段落の区切りだけを知らせる。uuid は付けない（記録ではこの発言は道具の後ろまで 1 行なので、
+  // 途中の段落に uuid を付けると、同じ uuid の行が流れに 2 つ並び、分岐や重なりの見分けが記録とずれる）。uuid 付きの text.end は finish() で 1 回だけ出す
+  function endText() { textOpen = false; send({ type: 'text.end' }); }
   let usageTotals = {}, measuredUsage = false, lastUsageKey = null, usageActivity = 0, lastUsageActivity = 0;
   function recordUsage(meta) {
     if (!live || !meta || typeof meta !== 'object') return;
@@ -138,7 +142,7 @@ export function createDevinMapper(sessionId, emit = () => {}) {
       const message = row('assistant'), text = contentText(update.content);
       // ツールを挟んだあとの本文は別の段落（区切り無しに連結すると、断片同士がくっつく）
       message.text += (sepText && message.text ? '\n\n' : '') + text; sepText = false;
-      if (text) send({ type: 'text.delta', text });
+      if (text) { send({ type: 'text.delta', text }); textOpen = true; }
     } else if (kind === 'agent_thought_chunk') {
       expectedEcho = null;
       const message = row('assistant'), text = contentText(update.content);
@@ -162,6 +166,8 @@ export function createDevinMapper(sessionId, emit = () => {}) {
         const message = row('assistant');
         call = { id, name: String(state.title ?? state.name ?? state.kind ?? 'tool'), input: inputOf(state.rawInput), result: null };
         (message.toolCalls ??= []).push(call); tools.set(id, call); sepText = sepThink = true;
+        // 記録が道具の前で段落を分ける所に合わせて、流れでも文章を閉じる（bot の返事・書きかけと同じ区切り）
+        if (textOpen) endText();
         // ACP の kind: 'execute' はシェルのコマンド（名前は自由な題なので、名前では見分けられない。core/shell-tools.mjs）
         send({ type: 'tool.start', id, name: call.name, input: call.input, ...(state.kind === 'execute' ? { shell: true } : {}) });
       }

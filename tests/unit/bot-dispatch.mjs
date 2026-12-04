@@ -9,6 +9,8 @@ import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createInboxStore } from '../../core/bots/inbox.mjs';
 import { createDispatcher, PLACEHOLDER, PROGRESS_MIN_CHARS, progressBody } from '../../core/bots/dispatch.mjs';
+import { createDevinMapper } from '../../core/backends/devin-normalize.mjs';
+import { createGrokMapper } from '../../core/backends/grok-normalize.mjs';
 
 export const name = 'bot-dispatch';
 export const title = 'bot を起こす・配る: @ で起こす・返事の @ で連鎖・止める・途中送信とたまった出来事・DM・暗黙では起こさない・再起動の戻し・inbox.json';
@@ -728,6 +730,26 @@ export default async function (t) {
         t.ok('Antigravity の道具前後の文章を順番に残す（段落の空行は本文の文字から）', agy.text === `${narr}\n\n${answer}` && agy.state === 'done', JSON.stringify(agy));
         const claude = await run([{ type: 'text.delta', text: narr }, { type: 'text.end' }, tool, { type: 'text.delta', text: answer }, { type: 'text.end' }], answer);
         t.ok('Claude・Codex の道具前後で分かれた文章を順番に残す', claude.text === `${narr}\n\n${answer}`);
+        const normalized = async (createMapper) => {
+          const events = [];
+          const mapper = createMapper('s', (event) => events.push(event));
+          const chunk = (text) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+          mapper.beginTurn('確認して');
+          mapper.accept(chunk('確認します。'));
+          mapper.accept({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'call_op', rawInput: {}, status: 'running' });
+          mapper.accept({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'ok' });
+          mapper.accept(chunk('結果は…'));
+          mapper.finish();
+          return { events, post: await run(events, '結果は…') };
+        };
+        for (const [label, createMapper] of [['Devin', createDevinMapper], ['Grok', createGrokMapper]]) {
+          const { events, post } = await normalized(createMapper);
+          const endAt = events.findIndex((event) => event.type === 'text.end');
+          const toolAt = events.findIndex((event) => event.type === 'tool.start');
+          t.ok(`${label} の正規化は道具の前で文章を閉じ、bot の返事を段落で分ける`, endAt >= 0 && toolAt >= 0 && endAt < toolAt && post.text === '確認します。\n\n結果は…', JSON.stringify({ events: events.map((event) => event.type), text: post.text }));
+          const ends = events.filter((event) => event.type === 'text.end');
+          t.ok(`${label} の道具の前の text.end は uuid を持たず、uuid 付きはターンの終わりの 1 回だけ`, ends.length === 2 && !ends[0].uuid && !!ends[1].uuid, JSON.stringify(ends));
+        }
         const plain = await run([{ type: 'text.delta', text: `${narr}${answer}` }, { type: 'text.end' }], `${narr}${answer}`);
         t.ok('道具を呼ばなかったターンも文章を保つ', plain.text === `${narr}${answer}`);
         const tail = await run([{ type: 'text.delta', text: narr }, tool], narr);
