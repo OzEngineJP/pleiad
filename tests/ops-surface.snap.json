@@ -697,7 +697,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "fcfbb79ea447"
+      "input": "508a13ef4ec3"
     },
     {
       "id": "brain.loopResolve",
@@ -1466,7 +1466,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "74d6a060c006"
+      "input": "c61614138ca2"
     },
     {
       "id": "channels.search",
@@ -4924,7 +4924,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "d0ef295ce476"
+      "input": "caf1867cedb4"
     },
     {
       "id": "sessions.search",
@@ -4945,7 +4945,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "e62fd6215a96"
+      "input": "a8d6efd1cc46"
     },
     {
       "id": "sessions.send",
@@ -5880,7 +5880,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "892f59c26550"
+      "input": "c01f0686e4b0"
     },
     {
       "id": "worktrees.archive",
@@ -6566,7 +6566,7 @@
   "mcp": [
     {
       "name": "search_sessions",
-      "input": "3d380af4a1d4"
+      "input": "67ede079bbc1"
     },
     {
       "name": "get_session",

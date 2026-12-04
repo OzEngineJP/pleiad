@@ -2419,12 +2419,12 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   return { task };
 }
 /**
- * このターンに渡す ply_agents の口（url・headers・instructions）。instructions は呼んだ時の設定の文（委譲先の自動選択の ON / OFF）で、
+ * このターンに渡す ply_agents の口（url・headers・instructions・delegateGuide）。instructions は呼んだ時の設定の文（委譲先の自動選択の ON / OFF）で、
  * 返した後は変わらない。ターンの中で 1 度だけ呼び、同じ文を使う
  */
 function agentConnection(turn) {
-  const { url, headers, instructions } = conversationConnection(turn).runtime;
-  return { url, headers, instructions };
+  const { url, headers, instructions, delegateGuide } = conversationConnection(turn).runtime;
+  return { url, headers, instructions, delegateGuide };
 }
 
 /**
@@ -2455,7 +2455,7 @@ function attachAgentsPort(entry, token) {
       return live.info.sessionId;
     } });
   // 橋は会話のあいだ開いたままなので、instructions は写さず読むたびに橋から引く（委譲先の自動選択を会話の途中で切り替えても、次のターンから文が合う）
-  entry.runtime = { url: binding.url, headers: binding.headers, get instructions() { return binding.instructions; } };
+  entry.runtime = { url: binding.url, headers: binding.headers, get instructions() { return binding.instructions; }, get delegateGuide() { return binding.delegateGuide; } };
   entry.close = binding.close;
 }
 
@@ -2703,9 +2703,9 @@ async function shellRuntimeFor(turn) {
 function plyShellOffered(sessionId) {
   return [...agentConnections.values()].some(e => e.sessionId === sessionId && e.shell);
 }
-/** ply_shell のジョブの裏の一覧（会話の裏の処理。kind: shell。終わりを待たない）。保持役の子は held。listed: start・裏へ移った run・少し待っている run */
+/** ply_shell のジョブの裏の一覧（会話の裏の処理。kind: shell。終わりは deliverJobEnd が会話へ届けるので waitable）。保持役の子は held。listed: start・裏へ移った run・少し待っている run */
 const shellBackground = sessionId => shellBridge.jobs(sessionId).filter(j => j.running && j.listed)
-  .map(j => ({ id: j.jobId, kind: 'shell', label: String(j.command).slice(0, 200), source: 'ply_shell', ...(j.held ? { held: true } : {}) }));
+  .map(j => ({ id: j.jobId, kind: 'shell', label: String(j.command).slice(0, 200), source: 'ply_shell', waitable: true, ...(j.held ? { held: true } : {}) }));
 /** 終わりの知らせを子（または会話）へ届けている最中のジョブ。委譲の結果を、届け終わる前に確定しないための印 */
 const shellEndPending = new Map();   // sessionId -> Set<jobId>
 const shellEndWaiting = sessionId => Boolean(shellEndPending.get(sessionId)?.size);

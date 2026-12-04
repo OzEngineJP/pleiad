@@ -12,6 +12,9 @@ import { scrubInheritedEnv } from '../lib/inherited-env.mjs';
 // Keep the browser connection in the caller, but do not pass it to the test server.
 const browserEnv = { ...process.env };
 scrubInheritedEnv();
+if (!fs.existsSync(path.join(ROOT, 'web', 'generated'))) {
+  throw new Error('web/generated がありません。先に npm run build:web（worktree では特に。無いとサーバーが / に not found を返し、session list の timeout になる）');
+}
 const ab = (...args) => execFileSync(browserEnv.AGENT_BROWSER_BIN || 'agent-browser', args,
   { env: browserEnv, encoding: 'utf8', timeout: 60_000 });
 const evaluate = (fn, arg) => {

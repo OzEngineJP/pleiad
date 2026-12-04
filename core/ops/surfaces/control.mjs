@@ -2,6 +2,8 @@
 // そのトークンは会話に束縛される（owner() がその会話の id を返す）。呼び出しは registry.invoke の主体 { by: 'agent', via: 'mcp', sessionId } で通り、
 // その会話の承認モードで権限が決まる。同じトークンは、会話のシェルへ渡す環境変数（PLEIAD_CONTROL_TOKEN）で CLI も同じ会話に束縛する。
 import { agentT } from '../../i18n.mjs';
+import { registry as defaultRegistry } from '../index.mjs';
+import { featureMap } from '../feature-map.mjs';
 import { createMcpBridge } from '../../mcp-bridge.mjs';
 import { CONTROL_SERVER, mcpTools, callMcpTool } from './mcp.mjs';
 
@@ -9,8 +11,8 @@ export const CONTROL_MCP_PATH = '/mcp/control';
 export { CONTROL_SERVER };
 
 /** ツールの説明に使う文。会話の言語（agent 名前空間）。pleiad mcp には GET /api/ops の texts で渡す */
-export const controlTexts = (locale) => ({
-  instructions: agentT(locale, 'ops.control.instructions'),
+export const controlTexts = (locale, catalog = defaultRegistry.list({ by: 'agent', via: 'mcp' })) => ({
+  instructions: controlInstructions(locale, catalog),
   listOps: agentT(locale, 'ops.control.listOps'),
   listOpsId: agentT(locale, 'ops.control.listOpsId'),
   listOpsPrefix: agentT(locale, 'ops.control.listOpsPrefix'),
@@ -21,7 +23,8 @@ export const controlTexts = (locale) => ({
 });
 
 /** エージェントに渡す指示（3〜4 行）。会話の指示欄に足す（initialize の instructions には入れない。二重にしない） */
-export const controlInstructions = (locale) => agentT(locale, 'ops.control.instructions');
+export const controlInstructions = (locale, catalog = defaultRegistry.list({ by: 'agent', via: 'mcp' })) =>
+  [agentT(locale, 'ops.control.instructions'), featureMap(catalog, locale)].filter(Boolean).join('\n');
 
 const listPrincipal = { by: 'agent', via: 'mcp' };
 
@@ -33,7 +36,10 @@ export function createControlBridge({ registry, depsFor }) {
   return createMcpBridge({
     path: CONTROL_MCP_PATH,
     serverName: CONTROL_SERVER,
-    tools: (locale) => mcpTools({ catalog: registry.describe(listPrincipal, locale), texts: controlTexts(locale) }),
+    tools: (locale) => {
+      const catalog = registry.describe(listPrincipal, locale);
+      return mcpTools({ catalog, texts: controlTexts(locale, catalog) });
+    },
     call: async (binding, name, args, { locale }) => {
       // 会話の id がまだ決まっていないとき owner() は投げる。束縛なしの主体として通さない（読み取りの会話の書き込みを断れなくなる）
       const principal = { ...listPrincipal, sessionId: await binding.owner() };

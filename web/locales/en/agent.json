@@ -69,7 +69,8 @@
       "skipped": "The user chose to continue without Chrome. Do not use agent-browser; proceed another way. For anything that needs Chrome, explain what you cannot do and discuss the next step.",
       "aborted": "Stopped waiting (the conversation was stopped).",
       "none": "No request is waiting. Call hand_to_user again.",
-      "noTurn": "This call is not tied to any conversation turn."
+      "noTurn": "This call is not tied to any conversation turn.",
+      "invalidArgs": "The arguments to hand_to_user are invalid ({{problems}}). reason must be one of login, captcha, two_factor, payment, other; message is required and must be a non-empty string telling the user what to do (e.g. log in to example.com). Put the request text in message, not in reason, fix the arguments and call again. Nothing has been shown to the user yet."
     }
   },
   "browser": { "instructions": "This conversation has its own dedicated window in the PC's Chrome (the user does not see it directly; they watch its video in Pleiad). Use agent-browser from the shell; its connection is configured, so omit --cdp and never launch Chrome yourself. Examples: agent-browser open <url>; agent-browser snapshot -i; agent-browser click @e1; agent-browser fill @e2 \"text\"; agent-browser screenshot. Do not pipe agent-browser output (`| tail`, `$(...)`); write it to a file and read the file instead (on Windows the daemon agent-browser starts can hold the output open, and the command never returns). On a login page, if Pleiad has a login saved for the site (see the secrets and variables list), select the field with agent-browser click and enter it with ply_browser fill_secret. Right before a login with nothing saved, CAPTCHA, two-factor authentication, payment or entering personal information, do not type it yourself: call ply_browser hand_to_user to hand over to the user, and start over from a snapshot once control returns. Also call hand_to_user to wait when agent-browser fails with \"waiting for Chrome permission\" or \"the user is operating\", and, if it returns \"still waiting\", call it again to keep waiting (or proceed without Chrome if you can). To download a file, press the link or button with agent-browser click (agent-browser download and wait --download are not available in this Chrome). Files are saved to the usual download folder of the person's Chrome; check the state and saved path with list_downloads in ply_browser (the person may stop a download midway). You may call close_browser_window when finished, but keep the window open when the user may continue or needs the current login session.", "readonlyInstructions": "Do not operate the Chrome window in read-only mode. agent-browser needs to write daemon files even to read a page. Explain this limitation if browser operation is requested." },
@@ -313,6 +314,7 @@
     "hosts": "Write a Pleiad host's name in host to hand the work to that host (its AI works on that host's PC). Available hosts: {{hosts}}. cwd and isolate are interpreted with the host's paths and rules (omit cwd for the host's home folder). Omit backend and the host chooses the agent. Approvals for the host's child also appear in this conversation (the user answers them; you cannot). A request to an offline host fails immediately. ply_task_status, ply_task_wait, ply_task_send and ply_task_cancel work on the host's task with the same taskId (send only a message to a host task). account is an agent account on this PC, so it cannot be combined with host. Omit host to run it on this PC.",
     "invalidTool": "Invalid tool or arguments.",
     "kindsIntro": "kind (type of task):",
+    "briefDelegate": "Start a Pleiad-managed child conversation (separate from native invoke_subagent). Returns taskId immediately; completion is delivered automatically. Always give kind. For the kinds and how to use the other arguments (backend, model, effort, account, endpoint, isolate, host, and so on), follow \"How to use ply_delegate\" added before the message.",
     "kinds": {
       "trivial": "one step, nothing to check (fixed text replacement, moving files).",
       "mechanical": "several fixed steps whose result is checked by commands or comparison (running tests and summarizing, collecting logs, bulk replacement by one rule, scripted browser steps).",
@@ -552,6 +554,7 @@
   },
   "antigravity": {
     "delegationDelivery": "To delegate through Pleiad in Antigravity, use ply_agents' ply_delegate instead of the native invoke_subagent. Pleiad's MCP tools appear as direct tools named mcp_<server>_<tool> (for example, mcp_ply_context_ply_delegate). Call it with the delegation arguments as they are. Only if an older Antigravity lists them under Lazy in <mcp_servers>, call call_mcp_tool with ServerName set to the server name in the heading, ToolName set to ply_delegate, and the delegation arguments in Arguments. Pleiad tasks appear in the parent conversation and the work list.",
+    "delegateGuide": "How to use ply_delegate (its tool description is kept short, so follow this for kind and the arguments):\n{{guide}}",
     "controlDelivery": "To manage conversation ToDos in Antigravity, call ply_control's operations. Pleiad's MCP tools appear as direct tools named mcp_<server>_<tool>. For example, pass { \"op\": \"todos.list\" } to mcp_ply_context_ply_control_call_op. To discover operations, use mcp_<server>_ply_control_list_ops. Only if an older Antigravity lists them under Lazy in <mcp_servers>, call call_mcp_tool with ServerName set to the server name in the heading, ToolName set to ply_control_call_op, and the arguments in Arguments.",
     "description": "An agent that Pleiad created for this conversation. It receives the instructions, Skills and external MCP servers that Pleiad manages from ply_context",
     "heading": "# Pleiad context",
@@ -706,6 +709,15 @@
     "required": "required"
   },
   "ops": {
+    "featureNames": {
+      "workspace": "Pages", "channels": "Channels", "routines": "Routines", "memory": "Memory", "todos": "ToDo",
+      "sessions": "Chats", "bots": "Bots", "brain": "Activity notes", "agents": "Agents", "accounts": "Accounts",
+      "settings": "Settings", "app": "App", "statuses": "Statuses", "delegation": "Delegation", "worktrees": "Worktrees", "git": "Git",
+      "files": "Files", "attachments": "Attachments", "drafts": "Drafts", "todoLists": "ToDo lists", "todoBoards": "ToDo boards",
+      "browser": "Browser", "computer": "Computer use", "shell": "Shell", "context": "Plugins", "mcp": "MCP", "hooks": "Hooks",
+      "endpoints": "Connections", "compatEndpoints": "Compatible connections", "apiKeys": "API keys", "secrets": "Secrets and variables",
+      "notifications": "Inbox", "notify": "Notifications", "remote": "Remote", "plus": "Pleiad Plus", "voice": "Calls", "probe": "Probe"
+    },
     "todoLists": {
       "catalog": {"summary": "List standalone to-do lists"},
       "create": {"summary": "Create a standalone to-do list", "name": "Name of the new to-do list (1–80 characters)."},
@@ -885,13 +897,13 @@
       }
     },
     "workspace": {
-      "fields": {"action":"Workspace operation and its arguments.","workspaceId":"Organization ID or personal. Defaults to the conversation workspace.","sessionId":"Conversation ID. Agents use their current conversation.","query":"Title text to match.","limit":"Maximum number of results.","pageId":"Page ID from workspace.search.","databaseId":"Database ID from workspace.search.","baseVersion":"Version returned by workspace.readPage.","blockId":"Block ID from workspace.readPage. Required for replaceText. Omit for appendParagraph.","change":"Change kind and literal text. Use appendParagraph or replaceText.","requestId":"Caller-generated UUID. Reuse only for an identical retry.","viewId":"Optional saved view ID.","filters":"Typed filters combined with AND. Property IDs and types come from workspace.queryDatabase.","sorts":"Sort keys in priority order.","offset":"Offset returned by the previous query.","title":"Task title.","values":"Values keyed by property ID. Use the types returned by workspace.queryDatabase."},
+      "fields": {"action":"Workspace operation and its arguments.","workspaceId":"Organization ID or personal. Defaults to the conversation workspace.","sessionId":"Conversation ID. Agents use their current conversation.","query":"Title text to match.","limit":"Maximum number of results.","pageId":"Page ID from workspace.search.","databaseId":"Database ID from workspace.search.","baseVersion":"Version returned by workspace.readPage.","blockId":"Block ID from workspace.readPage. Required for replaceText. Omit for appendMarkdown.","change":"Change to make. appendMarkdown adds Markdown to the end of the page as blocks (paragraphs, headings 1-3, bulleted, numbered and checklist items, quotes, code, tables, dividers; no images or files). replaceText replaces the text of one block.","requestId":"Caller-generated UUID. Reuse only for an identical retry.","viewId":"Optional saved view ID.","filters":"Typed filters combined with AND. Property IDs and types come from workspace.queryDatabase.","sorts":"Sort keys in priority order.","offset":"Offset returned by the previous query.","title":"Task title.","values":"Values keyed by property ID. Use the types returned by workspace.queryDatabase."},
       "listWorkspaces": { "summary": "List workspaces available to this conversation and the default workspace." },
       "get": { "summary": "Read the workspace tree, page blocks, files, comments, sharing, and database definitions, views or rows." },
       "edit": { "summary": "Use the workspace editor to change pages, blocks, attachments, sharing, comments, database definitions, views or rows." },
       "search": { "summary": "Find pages by title in the selected workspace." },
       "readPage": { "summary": "Read a page as Markdown with block IDs and a base version." },
-      "writePage": { "summary": "Append a paragraph or replace text in a page block using the base version and a request ID." },
+      "writePage": { "summary": "Append Markdown (tables, headings, lists, code) to a page or replace the text of a block, using the base version and a request ID." },
       "queryDatabase": { "summary": "Query a workspace database with typed filters, sorts, and paging." },
       "createTask": { "summary": "Create one task in a workspace database with its task template and a request ID." }
     },

@@ -384,8 +384,9 @@ export function createFeed(host) {
 
   // ---------------------------------------------------------------- 操作
   async function post({ text, attachments, confirmedWake }) {
-    // 送り先は押した時のチャンネル。応答を待つ間に別のチャンネルへ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
+    // 送り先は押した時のチャンネル。応答を待つ間に別の場所へ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
     const channelId = S.id, dm = S.channel?.kind === 'dm';
+    const viewAtSend = host.currentView?.() ?? null;
     const made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}) });
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
@@ -393,10 +394,11 @@ export function createFeed(host) {
       if (names.length) notify(t('channels:feed.mention.added', { names: names.join('、') }));
       if (S.channel?.id === channelId) S.channel.members = [...new Set([...(S.channel.members ?? []), ...made.addedMembers])];
     }
-    if (S.id !== channelId) return;   // 投稿は届いた知らせ（channels の更新）で、そのチャンネルを開いたときに載る
+    const unmoved = viewAtSend ? host.isCurrentView?.(viewAtSend) === true : S.id === channelId;
+    if (!unmoved) return;   // 投稿は届いた知らせ（channels の更新）で、そのチャンネルを開いたときに載る
     if (made?.id && !S.index.has(made.id) && !made.threadId) addPost(made);
     toBottom();
-    // bot を @ で呼んだ投稿は新しいスレッドの根になる。ここで書いた人にその返事が見えるよう、スレッドを開く（DM は流れがスレッドの代わり）
+    // bot を @ で呼んだ投稿は新しいスレッドの根になる。送ったときの場所にまだいるときだけ、返事が見えるようスレッドを開く（DM は流れがスレッドの代わり）
     if (made?.id && !dm && (made.mentions ?? []).some((m) => m !== 'you')) host.openThread?.(channelId, made.id);
   }
 

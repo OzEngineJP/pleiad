@@ -29,6 +29,10 @@
 //   - カスタムエージェントは、`inheritCustomizations: true` でもワークスペースの AGENTS.md / GEMINI.md を
 //     読み込まない（既定のエージェントは読み込む）
 //     → そのファイルは Pleiad が探索して発言の前に足して渡す（core/backends/antigravity.mjs。issue #107）
+//   - agy 1.5.23 は MCP のツールを、説明と引数の定義（inputSchema の JSON）の大きさが小さい順に、全部のサーバーを
+//     合わせて約 57〜59 KB まで宣言し、残りは直接のツールにも遅延の一覧にも出さずに落とす（制限の有無によらない。
+//     サーバーを分けても枠は共有。2026-12-04 に gateway を偽装して実測）。外部 MCP が多いと、説明の長い ply_delegate（約 6 KB）が最初に落ちる
+//     → 中継の ply_agents は説明を短くした口（core/agent-bridge.mjs の briefUrl）につなぎ、詳しい使い方（delegateGuide）は発言の前に足す
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { defineOp, OpError } from './registry.mjs';
+import { validateNode } from '../workspace-data/document.mjs';
+import { parseMarkdown } from '../workspace-data/markdown.mjs';
 
 const id = z.uuid();
 const session = { sessionId: z.string().min(1).max(200).optional() };
@@ -14,7 +16,8 @@ const filter = z.union([
   z.strictObject({ propertyId: property, op: z.enum(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'contains']), value }),
 ]);
 const change = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('appendParagraph'), text: z.string().min(1).max(16_000).regex(/^[^\x00-\x1f]+$/).refine(text => text.trim().length > 0) }),
+  z.strictObject({ kind: z.literal('appendMarkdown'), markdown: z.string().min(1).max(16_000)
+    .regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f]+$/).refine(text => text.trim().length > 0) }),
   z.strictObject({ kind: z.literal('replaceText'), text: z.string().max(16_000).regex(/^[^\x00-\x1f]*$/) }),
 ]);
 const version = z.string().regex(/^\d+:\d+$/);
@@ -83,9 +86,38 @@ function operationInput(ctx, args, name) {
   const request = requestOf(ctx, args);
   const { input } = request;
   if (name === 'writePage' && (input.change.kind === 'replaceText') !== Boolean(input.blockId)) {
-    throw new OpError('INVALID', 'Supply a block ID to replace text. Omit it to append a paragraph.');
+    throw new OpError('INVALID', 'Supply a block ID to replace text. Omit it to append Markdown.');
   }
   return request;
+}
+
+// What an agent may write with appendMarkdown. Images, files, page links and database views need references the agent does not hold.
+const writableBlocks = new Set(['paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'checklistItem', 'blockquote',
+  'codeBlock', 'mermaid', 'horizontalRule', 'markdownTable']);
+
+function fitBlock(block) {
+  if (block.type === 'text') return block;
+  if (!writableBlocks.has(block.type)) throw new OpError('INVALID', `Markdown ${block.type} blocks cannot be written here. Use text, headings, lists, quotes, code and tables.`);
+  return {
+    ...block,
+    // Pages hold headings 1-3 only.
+    ...(block.type === 'heading' ? { attrs: { ...block.attrs, level: Math.min(3, block.attrs?.level ?? 1) } } : {}),
+    ...(block.content ? { content: block.content.map(fitBlock) } : {}),
+  };
+}
+
+/** The Plus server takes blocks, not Markdown. The conversion is deterministic so the grant digest taken on this form matches the write. */
+function wireInput(name, input) {
+  if (name !== 'writePage' || input.change.kind !== 'appendMarkdown') return input;
+  let blocks;
+  try {
+    blocks = parseMarkdown(input.change.markdown).map(fitBlock);
+    for (const block of blocks) validateNode(block);
+  } catch (error) {
+    throw error instanceof OpError ? error : new OpError('INVALID', error?.message ?? 'Invalid Markdown');
+  }
+  if (!blocks.length) throw new OpError('INVALID', 'The Markdown has no content to write.');
+  return { ...input, change: { kind: 'appendBlocks', blocks } };
 }
 
 function workspaceOp(name, shape, output, write = false, screen = false) {
@@ -104,7 +136,7 @@ function workspaceOp(name, shape, output, write = false, screen = false) {
     surfaces: { ui: true, cli: false, mcp: 'catalog' },
     ...(write ? { async confirm(ctx, args) {
       const { sessionId, workspaceId, input } = operationInput(ctx, args, name);
-      const grant = await prepare(ctx, sessionId, input, workspaceId);
+      const grant = await prepare(ctx, sessionId, wireInput(name, input), workspaceId);
       prepared.set(ctx, grant);
       const details = screen ? input.action : input;
       return {
@@ -117,12 +149,13 @@ function workspaceOp(name, shape, output, write = false, screen = false) {
     async handler(ctx, args) {
       const { sessionId, workspaceId, input } = operationInput(ctx, args, name);
       if (name === 'listWorkspaces') return ctx.workspace.list(sessionId);
-      const grant = prepared.get(ctx) ?? await prepare(ctx, sessionId, input, workspaceId);
+      const sent = wireInput(name, input);
+      const grant = prepared.get(ctx) ?? await prepare(ctx, sessionId, sent, workspaceId);
       if (screen) {
         const { operation, ...args } = input.action;
         return ctx.workspace.runScreen(operation, args, grant);
       }
-      return ctx.workspace.execute(name, input, grant);
+      return ctx.workspace.execute(name, sent, grant);
     },
   });
 }
