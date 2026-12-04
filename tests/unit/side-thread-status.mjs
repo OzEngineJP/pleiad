@@ -181,6 +181,24 @@ export default async function (t) {
     dom.restore();
   }
 
+  // ---- 走っている行の印は、チャットの行とチャンネルのスレッドの行で同じ弧（衛星は裏の作業を待つときだけ）
+  const runningMarkDom = installDom();
+  try {
+    const side = createSide({});
+    side.setDirectory({ channels: [channel] });
+    const thread = { id: 'thread:c1:t1', title: 'dev', thread: { channelId: 'c1', threadId: 't1' }, status: 'A', lastModified: 1000 };
+    side.setFace('channels');
+    side.render([], { threads: [thread], runningIds: new Set([thread.id]) });
+    const threadMark = find(rowOf(runningMarkDom.els.get('groups'), thread.id), n => n.classList.contains('one-mark'))?.children[0];
+    t.ok('走っているスレッドの行は衛星ではなく弧', threadMark?.className === 'run', threadMark?.className);
+    side.setFace('chats');
+    side.render([{ id: 's-run', title: 'chat', status: 'A', lastModified: 900 }], { statuses: [{ status: 'A' }], threads: [thread], runningIds: new Set(['s-run']) });
+    const chatMark = find(rowOf(runningMarkDom.els.get('groups'), 's-run'), n => n.className === 'run' || n.className === 'run sat');
+    t.ok('走っているチャットの行も同じ弧', chatMark?.className === 'run', chatMark?.className);
+  } finally {
+    runningMarkDom.restore();
+  }
+
   // ---- 件数で絞らずに全部・手動の畳みの印。最後の好みは前の版の「ほか n 件」を開いた区画（chMore・statusMore）が残っているもの
   const rows = Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, title: `chat ${i}`, status: 'A', backend: 'fake', cwd: '/work', lastModified: 10000 - i }));
   for (const prefs of [{}, { filter: { status: 'A' } }, { filter: { backends: ['fake'] } }, { filter: { dir: '/work' } }, { chMore: ['a'], statusMore: ['A'], chCollapsed: ['home', 'c1'] }]) {
