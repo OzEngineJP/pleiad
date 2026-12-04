@@ -180,6 +180,8 @@ export function wireSession() {
     get restorePastSubagents() { return app.restorePastSubagents; }, get loadBranches() { return app.loadBranches; },
     get pendingBranchReload() { return app.pendingBranchReload; }, set pendingBranchReload(value) { app.pendingBranchReload = value; }, get pendingHistorySync() { return app.pendingHistorySync; }, set pendingHistorySync(value) { app.pendingHistorySync = value; },
     get finishBranchChange() { return app.finishBranchChange; }, get branchAnchor() { return app.branchAnchor; },
+    // 開いてから最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は印を出さない
+    get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },
   });
   ({ draftReview: app.draftReview, canEditDraft: app.canEditDraft, openFromSearch: app.openFromSearch, openGate: app.openGate, beginHistoryWait: app.beginHistoryWait, mostRecentSession: app.mostRecentSession, forkTail: app.forkTail, switchTo: app.switchTo } = app.mainConversationSelection);
 }

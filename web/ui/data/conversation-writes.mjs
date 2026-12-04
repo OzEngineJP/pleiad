@@ -14,6 +14,7 @@ import { requestConversationMessage } from '../../conversation-message-request.m
 import { createConversationSelection, createSessionStore } from '../../session-store.mjs';
 import { createSender } from '../../composer/sender.mjs';
 import { childRoute } from '../../child-route.mjs';
+import { startHistoryOpen } from '../../history-open.mjs';
 import { t } from '../../i18n.mjs';
 
 const timeout = { timeoutMs: 15_000 };
@@ -737,7 +738,7 @@ export function createMainConversationSelection(ports) {
       chatSuggestion.set(suggestions.get(id) ?? null);
     }
     try {
-      await loadAndPaint(id, { keepUpTo, quiet, fresh });
+      await loadAndPaint(id, { keepUpTo, quiet, fresh, from: viaOpen ? 'other' : 'list' });
     } finally { if (ports.freshSessionId === id) ports.freshSessionId = null; }
     if (jump && state.current === id && !state.loadingSession) ports.revealMessage(jump);
   }
@@ -827,7 +828,7 @@ export function createMainConversationSelection(ports) {
     for (const s of sessions) if (!s.bot && !s.delegation && !s.unsent && (!best || at(s) > at(best))) best = s;
     return best;
   }
-  async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
+  async function loadAndPaint(id, { keepUpTo, quiet, fresh, from = 'list' }) {
     sessionLoads.cancel(state.displayLoad);
     // 開き直し・枝の切り替えは描き終えるまで「表示した」と言わない（静かな読み直しの間は、今の表示が映している位置のまま）
     if (!quiet) displayed.clearShown(id);
@@ -838,6 +839,12 @@ export function createMainConversationSelection(ports) {
     const wait = keepUpTo === undefined && !quiet && !fresh
       ? { id: ++ports.historyWaitId, sessionId: id, startedAt: previousWait?.sessionId === null ? previousWait.startedAt : performance.now() } : null;
     const clearWait = () => { if (uiStore.getState().historyWait === wait) uiStore.setState({ historyWait: null }); };
+    // 開いてから最新が見えるまでの印（1 秒以上か、最新より先に古い行が見えたときだけ slow-commands.log へ）
+    const probe = wait ? startHistoryOpen({
+      record: ports.recordHistoryOpen, pane: 'main', sessionId: id, from, at: wait.startedAt,
+      running: state.runningIds?.has?.(id), backend: state.sessions?.find?.((s) => s.id === id)?.backend, log,
+      alive: () => state.displayLoad === load,
+    }) : null;
     let data, empty = false, draft;
     try {
       // 初回の React の読み込みより先に履歴を要求する。静かな読み直しでは今の履歴の続きだけを頼む。
@@ -853,7 +860,9 @@ export function createMainConversationSelection(ports) {
           { window: true, bulk: true, current: () => state.displayLoad === load });
       beginHistoryWait(wait);
       data = await history;
+      probe?.load(data);
     } catch (e) {
+      probe?.cancel();
       clearWait();
       sessionLoads.cancel(load);
       if (state.current !== id || state.displayLoad !== load) return;
@@ -867,7 +876,7 @@ export function createMainConversationSelection(ports) {
       return sys(html.t("chat.sys.historyFailed", { error: e.message }));
     }
     try {
-      if (state.displayLoad !== load || keepUpTo === undefined && state.current !== id) return;
+      if (state.displayLoad !== load || keepUpTo === undefined && state.current !== id) { probe?.cancel(); return; }
       // 静かな読み直しは、今の画面と同じ先頭の行を残して、変わった所から後ろだけ描く
       const plan = quiet && keepUpTo === undefined
         ? retainPlan({ messages: state.messages, presents: state.presents, compactions: state.compactions, base: state.base, presentBase: state.presentBase },
@@ -876,7 +885,9 @@ export function createMainConversationSelection(ports) {
       // Restoration now yields; the loading skeleton must never replace a partial replay.
       clearWait();
       await paintSession(id, data, { keepUpTo, load, quiet, fresh, empty, plan, draftAtOpen });
+      if (state.current === id && state.displayLoad === load) probe?.shown(); else probe?.cancel();
     } catch (e) {
+      probe?.cancel();
       // 描く途中（枝の読み込みなど）で落ちても、欄を待ちのまま残さない
       if (state.current === id && state.loadingSession === id && keepUpTo === undefined && !quiet) {
         state.loadingSession = null;

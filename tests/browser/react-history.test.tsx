@@ -103,7 +103,7 @@ test('a task notice projects the result, full notice, and child action into the 
   expect(within(row.querySelector('.sys-fold > .sys-body')).getByRole('link').getAttribute('href')).toBe('https://example.test/notes');
   expect(row.querySelector('.tc-json .sys-body').textContent).toContain('Diagnose it');
   fireEvent.click(within(row).getByRole('button', { name: t('timeline.delegate.openChild') }));
-  expect(open).toHaveBeenCalledWith('t:ply-task-aaaa');
+  expect(open).toHaveBeenCalledWith('t:ply-task-aaaa', null, { from: 'card' });
   expect(observe).toHaveBeenCalledWith(row.querySelector('.tn-res'));
   await act(async () => row.remove());
   expect(unobserve).toHaveBeenCalledTimes(1);

@@ -7293,10 +7293,13 @@ const opsSessionWork = {
     const res = await found.backend.stopBackground(sessionId, taskId);
     return { stopped: res?.stopped !== false };
   },
-  // サブエージェントの会話を読む。表示に要る最小形へ落とす
-  readSubagent: async (sessionId, agentId) => {
+  // サブエージェントの会話を読む。表示に要る最小形へ落とす。
+  // window（画面だけが付ける）は会話の履歴と同じ頼み（serveHistory）: 末尾の窓（tail・tailBytes）、持っている先頭が合うときだけの続き（from・check）、
+  // 上へ巻いたときの遡り（older）。長い子を開くたびに全部（数百件・数 MB）を運んで組み直さないため。無ければ今までどおり全部
+  readSubagent: async (sessionId, agentId, window = null) => {
+    const started = performance.now();   // serverMs: 画面の会話を開く印（history-open）が、要求から返事までの待ちと分けて残す
     const backend = await resolveBackendForSession(sessionId);
-    if (!backend?.getSubagentMessages) return { agentId, sessionId, messages: [] };
+    if (!backend?.getSubagentMessages) return { agentId, sessionId, messages: [], serverMs: Math.round(performance.now() - started) };
     const raw = await backend.getSubagentMessages(sessionId, agentId, { limit: 500 }).catch(() => []);
     const messages = [];
     for (const m of raw) {
@@ -7311,7 +7314,16 @@ const opsSessionWork = {
     // ターンが終わった後は web が親の会話のツール呼び出し（origin の id）から拾う
     const turn = runtime.turns.get(sessionId);
     const origin = turn?.subagentOrigins.get(agentId) ?? null;
-    return { agentId, sessionId, origin, prompt: origin ? turn.taskHints.get(origin)?.prompt ?? null : null, messages };
+    let served = window && typeof window === 'object' ? serveHistory({ messages, presents: [] }, window) : { messages };
+    // 続きが合わずに窓を返すとき（途中の発言にツールの結果が付いた など）、画面が持っている先頭（keep）より後ろからの窓だと、上へ巻いて足した分が消える。
+    // そのときは持っている先頭からちょうどを返す（画面は同じ発言の行を残し、変わった行だけを作り直す）。
+    // 窓の頭寄せ（windowStart が依頼の発言まで遡る）はしない。遡ると、画面が持っていない手前の行まで足して巻いた位置がずれる
+    const keep = window?.keep;
+    if (Number.isInteger(keep) && keep >= 0 && keep < messages.length && !Number.isInteger(served.from) && !served.older && !served.stale && served.base > keep) {
+      served = { messages: messages.slice(keep), presents: [], base: keep, total: messages.length, presentBase: 0, presentTotal: 0 };
+    }
+    return { ...served, agentId, sessionId, origin, prompt: origin ? turn.taskHints.get(origin)?.prompt ?? null : null,
+      messages: served.messages ?? [], serverMs: Math.round(performance.now() - started) };
   },
   // 会話の中の委譲ツールのカードから、それが生んだサブエージェントを引く（終わってターンの一覧から外れた子を開くため）
   findSubagent: async (sessionId, toolId) => {

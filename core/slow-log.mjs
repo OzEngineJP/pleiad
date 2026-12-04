@@ -22,7 +22,19 @@ const ALLOWED_KINDS = new Set([
   'event-loop',
   'submit-wait',
   'waiting-card',
+  'history-open',
 ]);
+// 会話を開いて最新が見えるまで（history-open）の欄。押した所・窓・道（中継か）と、時間の内訳
+const HISTORY_PANES = new Set(['child', 'main', 'subagent']);
+const HISTORY_ENTRIES = new Set(['card', 'list', 'thread', 'tool', 'other']);
+const HISTORY_PHASES = new Set(['open', 'reread']);
+const HISTORY_MS_KEYS = ['serverMs', 'replyMs', 'buildMs', 'longTaskMs', 'longTaskMaxMs'];
+const HISTORY_COUNT_KEYS = ['bytes', 'served', 'total', 'olderAuto', 'longTasks'];
+const HISTORY_BOOL_KEYS = ['running', 'relay', 'oldFirst', 'closed'];
+// 裏で定期に読む命令（使用枠。5 分ごとに 35〜91 秒かかる）。1 回ずつ書くと記録の 4 割を占めて
+// 4 時間で流れるので、1 時間に 1 行だけ、回数（repeats）と最も遅かった ms を書く
+const BACKGROUND_COMMANDS = new Set(['providerUsage', 'invoke:delegation.usage', 'invoke:delegation.usageRefresh']);
+const BACKGROUND_SUMMARY_MS = 60 * 60_000;
 const ALLOWED_SOURCES = new Set(['client', 'server']);
 const ALLOWED_OUTCOMES = new Set(['pending', 'ok', 'error', 'closed', 'cancelled', 'sent']);
 const ALLOWED_PHASES = new Set([
@@ -136,6 +148,7 @@ export function sanitizeSlowEntry(raw, { defaultSource = 'server', now = Date.no
     return { ...entry, id, connectionId, revision, phase,
       ...(phase === 'drawn' && ['conversation', 'detail', 'thread'].includes(surface) ? { surface } : {}) };
   }
+  if (raw.kind === 'history-open') return sanitizeHistoryOpen(raw, entry);
 
   const command = safeToken(raw.command, 80);
   if (command !== undefined) entry.command = command;
@@ -171,7 +184,30 @@ export function sanitizeSlowEntry(raw, { defaultSource = 'server', now = Date.no
   const wait = sanitizeWait(raw.wait);
   if (wait !== undefined) entry.wait = wait;
 
+  const repeats = safeCount(raw.repeats);
+  if (repeats !== undefined) entry.repeats = repeats;
+
   return entry;
+}
+
+// 会話の id・サブエージェントの id・バックエンドの名前は印の形のときだけ残す。本文・題・パスは載せない
+function sanitizeHistoryOpen(raw, entry) {
+  const pane = HISTORY_PANES.has(raw.pane) ? raw.pane : null;
+  const ms = safeMs(raw.ms);
+  if (!pane || ms === undefined) return null;
+  const out = { ...entry, pane, ms };
+  const sessionId = safeToken(raw.sessionId);
+  if (sessionId) out.sessionId = sessionId;
+  const agentId = safeToken(raw.agentId);
+  if (agentId) out.agentId = agentId;
+  const backend = safeToken(raw.backend, 40);
+  if (backend) out.backend = backend;
+  if (HISTORY_ENTRIES.has(raw.from)) out.from = raw.from;
+  if (HISTORY_PHASES.has(raw.phase)) out.phase = raw.phase;
+  for (const key of HISTORY_BOOL_KEYS) if (typeof raw[key] === 'boolean') out[key] = raw[key];
+  for (const key of HISTORY_MS_KEYS) { const v = safeMs(raw[key]); if (v !== undefined) out[key] = v; }
+  for (const key of HISTORY_COUNT_KEYS) { const v = safeCount(raw[key]); if (v !== undefined) out[key] = v; }
+  return out;
 }
 
 /**
@@ -219,6 +255,7 @@ export function createSlowLog({
   let loopSelfMax = 0;
   let loopWindowStart = 0;
   let loopInFlight = null;
+  const background = new Map(); // 命令 → { since, repeats, maxMs }（BACKGROUND_COMMANDS のまとめ）
 
   async function writeBlock(block) {
     if (!dirReady) {
@@ -304,6 +341,19 @@ export function createSlowLog({
     recordServerCommand({ command, ms, sessionId, outcome = 'ok', errorCode, inFlight } = {}) {
       if (command === 'invoke:app.reportSlow') return 0;
       if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < thresholds.serverMs) return 0;
+      let repeats;
+      if (BACKGROUND_COMMANDS.has(command)) {
+        // 初めの 1 回は書く。そのあとは 1 時間たつまで数えるだけにし、たったら回数と最も遅い ms を 1 行で書く
+        const t = now();
+        const seen = background.get(command);
+        if (seen && t - seen.since < BACKGROUND_SUMMARY_MS) {
+          seen.repeats += 1;
+          seen.maxMs = Math.max(seen.maxMs, ms);
+          return 0;
+        }
+        if (seen) { repeats = seen.repeats + 1; ms = Math.max(seen.maxMs, ms); }
+        background.set(command, { since: t, repeats: 0, maxMs: 0 });
+      }
       return enqueueLines([
         {
           kind: 'server-cmd',
@@ -314,6 +364,7 @@ export function createSlowLog({
           outcome,
           errorCode,
           inFlight,
+          repeats,
         },
       ], 'server');
     },

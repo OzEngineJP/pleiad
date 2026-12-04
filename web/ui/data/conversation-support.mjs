@@ -13,7 +13,9 @@ export function createConversationSupportOperations(request) {
     compact: sessionId => request('compactConversation', { sessionId }),
     cancelTask: taskId => request('cancelAgentTask', { taskId }),
     abort: sessionId => request('abort', { sessionId }),
-    loadSubagent: (sessionId, agentId) => request('loadSubagent', { sessionId, agentId }),
+    // window: 末尾の窓・持っている分の続き・遡りの頼み（history-sync の serveHistory と同じ形）。無ければ全部。
+    // 大きい返事（窓でも 30 万字を超える）は WS の外（bulk）で受ける。読み直しは作業の面が 1 本ずつに並べるので、出来事との順序に頼らない
+    loadSubagent: (sessionId, agentId, window) => request('loadSubagent', window ? { sessionId, agentId, window } : { sessionId, agentId }, { bulk: true }),
     hostTaskView: (args, cursor) => invoke('delegation.hostView', cursor ? { ...args, cursor } : args),
     taskStatus: taskId => invoke('delegation.status', { taskId }),
     instructions: taskId => request('agentTaskInstructions', { taskId }),

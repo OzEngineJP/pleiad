@@ -140,6 +140,22 @@ export default async function (t) {
     t.ok('窓が回り続けても、塞いだ回数ぶん event-loop 行が残り、ms は塞いだ長さに近い',
       steadyRows.length >= lens.length && lens.every((len) => steadyRows.some((e) => e.ms >= len - 20 && e.ms <= len + 400)),
       JSON.stringify({ lens, ms: steadyRows.map((e) => e.ms) }));
+    // 裏で定期に読む使用枠（5 分ごとに数十秒）は 1 回ずつ書かず、初めの 1 行と、1 時間ごとに回数と最も遅い ms の 1 行
+    let clock = 0;
+    const summaryDir = path.join(tmpDir, 'background');
+    const summary = createSlowLog({ dataDir: summaryDir, thresholds: { clientMs: 50, serverMs: 50, loopMs: 300, loopWindowMs: 500, submitMs: 50 }, now: () => clock });
+    for (const ms of [40_000, 91_000, 35_000]) { summary.recordServerCommand({ command: 'providerUsage', ms }); clock += 5 * 60_000; }
+    summary.recordServerCommand({ command: 'sendMessage', ms: 120, sessionId: 'ses-1' });
+    clock = 61 * 60_000;
+    summary.recordServerCommand({ command: 'providerUsage', ms: 38_000 });
+    await summary.flush();
+    const summaryRows = fs.readFileSync(summary.logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const usageRows = summaryRows.filter((e) => e.command === 'providerUsage');
+    t.ok('使用枠の定期の読みは、初めの 1 行と 1 時間後のまとめ（回数・最も遅い ms）だけ。ほかの命令は毎回',
+      usageRows.length === 2 && usageRows[0].ms === 40_000 && usageRows[0].repeats === undefined
+      && usageRows[1].repeats === 3 && usageRows[1].ms === 91_000 && summaryRows.some((e) => e.command === 'sendMessage'),
+      JSON.stringify(summaryRows));
+    await summary.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }

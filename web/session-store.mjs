@@ -4,6 +4,7 @@ import { createEffortsLoader, modelsRequest, vocabKey } from './composer-vocab.m
 import { syncRequest, joinReply, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
 import { createUsageSource } from './usage.mjs';
 import { createSessionLoads } from './session-stream.mjs';
+import { noteOlderLoad } from './history-open.mjs';
 
 /** The selected conversation and its pending history/replay belong to one surface. */
 export function createConversationSelection({ read, drafts, history, selected, connectionGeneration }) {
@@ -140,7 +141,8 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   return {
     drafts: new Map(),
     loadHistory, updateHeader, vocab, efforts, usage, invalidateVocab, refreshVocab,
-    loadOlderHistory: (sessionId, older) => request('loadSession', { sessionId, lazy: true, lazyInput: true, older }, { bulk: true }),
+    // 手前の読み足しは、開いた直後の印（web/history-open.mjs）にも数える（読まずに足したかを見る）
+    loadOlderHistory: (sessionId, older) => { noteOlderLoad(sessionId); return request('loadSession', { sessionId, lazy: true, lazyInput: true, older }, { bulk: true }); },
     invalidateHeader() { header = null; },
     reconnect() {
       header = null;

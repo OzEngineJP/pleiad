@@ -18,6 +18,45 @@ import { el, svgEl } from './dom.mjs';
 import { runMark, satMark } from './arc.mjs';
 import { buildItems } from './timeline.mjs';
 import { savedEvent } from './saved-text.mjs';
+import { hash53 } from './hash53.mjs';
+import { messageSig } from './history-sync.mjs';
+import { captureViewState, restoreViewState } from './view-state.mjs';
+
+// 読むだけの筋の行（.mw）ごとの署名と役割（readonlyThread の reuse・into）。行が捨てられれば消える
+const rowMeta = new WeakMap();
+
+/** 前の筋の、署名の分かる行。署名 → 筋の上からの並び */
+function keptRows(thread) {
+  const out = new Map();
+  for (const node of thread.children) {
+    const meta = rowMeta.get(node);
+    if (!meta) continue;
+    const list = out.get(meta.sig);
+    if (list) list.push(node); else out.set(meta.sig, [node]);
+  }
+  return out;
+}
+
+/**
+ * 筋（thread。先頭は背骨の svg）の行を rows の並びにする。rows に無い行は外し、外す前に開いていた所を控えて、新しく作った行へ戻す
+ * （画面に置く前に戻すので開く動きは出ない）。残す行は動かさず、足りない所にだけ差し込む
+ */
+function patchRows(thread, rows) {
+  const lead = 1;
+  const stay = new Set(rows);
+  const fresh = rows.filter(node => node.parentNode !== thread);
+  const state = new Map();
+  for (const old of [...thread.children].slice(lead)) {
+    if (stay.has(old)) continue;
+    for (const [key, value] of captureViewState(old)) state.set(key, value);
+    old.remove();
+  }
+  for (const node of fresh) restoreViewState(node, state);
+  rows.forEach((node, i) => {
+    const at = thread.children[i + lead] ?? null;
+    if (at !== node) thread.insertBefore(node, at);
+  });
+}
 
 /** A main or child conversation owns its presentation and its event subscription. */
 export function mountHistoryView({ subscribe, hooks, ...options }) {
@@ -288,13 +327,43 @@ export function createReadonlyHistory(dependencies) {
     }
   }
 
-  function readonlyThread(messages, { presents = [], backend, prompt = null, live = false, item, instructions = [], sessionId = null, hostOffline = null, omitted = null, base = 0 } = {}) {
+  /**
+   * 読むだけの筋。reuse は行ごとの署名（rowMeta）を覚え、次に into（前にこの関数が返した筋）を渡したとき、
+   * 署名の同じ行をそのまま残し、足した・変わった行だけを作って差し込む（長い子を読み直すたびに全部を作り直さない）。
+   * 変わった行で開いていた所（ツールの詳細など）は、外す前に控えて新しい行へ戻す。into のときは into を返す
+   */
+  function readonlyThread(messages, { presents = [], backend, prompt = null, live = false, item, instructions = [], sessionId = null, hostOffline = null, omitted = null, base = 0, reuse = false, into = null, splits = null } = {}) {
     // 指示の行はツール呼び出しのまとまりを作る前に差し込む（まとまりの途中の受付位置にも置けるように）
-    messages = mergeToolTurns(injectTaskInstructions(instructions, messages));
-    const th = el('div', 'thread bg-thread');
-    const spine = svgEl('svg', { class: 'spine spine-static', 'aria-hidden': 'true' });
-    spine.append(svgEl('line', { x1: 20, y1: 0, x2: 20, y2: '100%' }));
-    th.append(spine);
+    // 行を残す筋の発言の鍵は、会話の通し番号（まとめた発言は最初の発言の番号）。上へ巻いて手前を足しても同じ発言の鍵が変わらない。
+    // splits（通し番号）は、そこから新しいまとまりにする位置。手前を足す前の窓の先頭を渡すと、前からある行のまとまりと鍵が変わらない
+    // （まとめ方は先頭から順に決まるので、手前を足すと境目がずれ、全部の行が作り直しになる）。指示の行を差し込むと位置がずれるので、そのときは使わない
+    const starts = reuse || into ? [] : null;
+    const cuts = splits?.length && !instructions.length ? new Set(splits.map((at) => at - base).filter((at) => at > 0)) : null;
+    messages = mergeToolTurns(injectTaskInstructions(instructions, messages), starts, cuts);
+    const keyOf = (mi) => starts ? `m:${base + starts[mi]}` : `m:${mi}`;
+    const th = into ?? el('div', 'thread bg-thread');
+    if (!into) {
+      const spine = svgEl('svg', { class: 'spine spine-static', 'aria-hidden': 'true' });
+      spine.append(svgEl('line', { x1: 20, y1: 0, x2: 20, y2: '100%' }));
+      th.append(spine);
+    }
+    // into のときは並べる行を集め、最後に今の筋と突き合わせる（patchRows）。kept は前の筋で署名の分かる行（署名 → 行の並び）
+    const rows = into ? [] : null;
+    const add = (node) => { if (rows) rows.push(node); else th.append(node); return node; };
+    const kept = into ? keptRows(into) : null;
+    const refs = presents.map(p => p.reference);
+    const ctx = reuse || into ? `${backend}|${JSON.stringify(itemAccount(item) ?? '')}|${sessionId}|${hash53(JSON.stringify(refs))}` : null;
+    // 行の署名: 中身と描き方を変えるもの（続きの見出し・最初の発言か）と、直前の行の中身（prevSig。続いた中断を 1 行にする判定が直前の行を見る）
+    let prevSig = '';
+    const sigOf = (kind, body, after = prevSig) => ctx === null ? null : hash53(`${ctx}|${kind}|${body}|${after}`);
+    // 前の筋の同じ署名の行を残す（作り直さない）
+    const again = (sig, key) => {
+      const node = sig === null ? undefined : kept?.get(sig)?.shift();
+      if (!node) return null;
+      if (node.dataset.key !== key) node.dataset.key = key;
+      return add(node);
+    };
+    const remember = (node, sig, role = null) => { if (sig !== null) rowMeta.set(node, { sig, role }); return node; };
     // ホストの子の長い会話は末尾だけ運ぶ。省いた分は先頭に 1 行（デスクトップ版は「ホストで開く」で全文へ）
     if (omitted) {
       const note = el('div', 'work-head omitted', t('dialog.work.hostOmitted', { count: omitted.count }));
@@ -304,9 +373,9 @@ export function createReadonlyHistory(dependencies) {
         open.onclick = () => openOnHost(omitted.item);
         note.append(open);
       }
-      th.append(note);
+      add(note);
     }
-    const put = (node, key) => { const w = wrap(node, key); th.append(w); return w; };
+    const put = (node, key) => add(wrap(node, key));
     const parentMsg = (text, at, word) => {
       const m = userMsg(text, { at });
       m.querySelector('.who > span').textContent = word;
@@ -347,31 +416,47 @@ export function createReadonlyHistory(dependencies) {
       return w;
     };
     let last = null, prevRole = null;
-    if (prompt && messages[0]?.role !== 'user') { last = put(requestNode(prompt, messages[0]?.at), 'request'); prevRole = 'user'; }
-    const refs = presents.map(p => p.reference);
+    if (prompt && messages[0]?.role !== 'user') {
+      const body = ctx === null ? '' : `r${hash53(`${prompt}|${messages[0]?.at ?? ''}`)}`;
+      const sig = sigOf('request', body);
+      last = again(sig, 'request') ?? remember(put(requestNode(prompt, messages[0]?.at), 'request'), sig, 'user');
+      prevRole = 'user';
+      prevSig = body;
+    }
     // 追加指示の行は、受け付けた位置（出来事・錨・受付時刻）に置く。配送中・待機・届かなかった分も同じ行で状態だけ変わる
     for (const it of buildItems(messages, presents)) {
       // worktree の印の行は、押して開く先（今の会話の右パネル）が読んでいる子の会話ではないので、読むだけの筋には出さない
       // （古い保存分の kind: 'git' は buildItems が既に省く）
       if (it.kind === 'present' && (it.p.kind === 'git' || it.p.kind === 'worktree')) continue;
-      if (it.kind === 'present') { last = put(historyPresent(savedEvent(it.p), true, sessionId), `p:${it.pi}`); continue; }
-      if (it.m?.role === 'instruction') {
-        last = pendingNode(it.m.instruction);
-        th.append(last);
-        prevRole = 'user';
+      if (it.kind === 'present') {
+        last = put(historyPresent(savedEvent(it.p), true, sessionId), `p:${it.pi}`);
+        if (ctx !== null) prevSig = `p${messageSig(it.p)}`;
         continue;
       }
-      const { node, role } = historyRow(it.m, { cont: prevRole === 'assistant', refs, prev: last, readonly: true, backend, account: itemAccount(item), sessionId,
-        // 古い分を省いた筋（base > 0）の最初の発言は会話の途中。依頼ではなく追加の指示として描く
-        user: (m) => (it.mi === 0 && !base ? requestNode : m.sentByHuman ? youNode : m.sentByHandoff ? handoffNode : m.sentByResume ? resumeNode : followUp)(m.text, m.at) });
+      if (it.m?.role === 'instruction') {
+        last = add(pendingNode(it.m.instruction));
+        prevRole = 'user';
+        if (ctx !== null) prevSig = `i${messageSig(it.m.instruction)}`;
+        continue;
+      }
+      // 古い分を省いた筋（base > 0）の最初の発言は会話の途中。依頼ではなく追加の指示として描く
+      const cont = prevRole === 'assistant', first = it.mi === 0 && !base;
+      const body = ctx === null ? '' : `m${messageSig(it.m)}|${cont}|${first}`;
+      const sig = sigOf('m', body);
+      const same = again(sig, keyOf(it.mi));
+      if (same) { last = same; prevRole = rowMeta.get(same).role; prevSig = body; continue; }
+      const { node, role } = historyRow(it.m, { cont, refs, prev: last, readonly: true, backend, account: itemAccount(item), sessionId,
+        user: (m) => (first ? requestNode : m.sentByHuman ? youNode : m.sentByHandoff ? handoffNode : m.sentByResume ? resumeNode : followUp)(m.text, m.at) });
       prevRole = role;
-      if (node) last = put(node, `m:${it.mi}`);
+      if (node) { last = remember(put(node, keyOf(it.mi)), sig, role); prevSig = body; }
     }
-    if (live) {
+    // 走っている印の行は、状態（ホストが落ちている・承認待ち）が同じなら残す（回る印を読み直しのたびに描き直さない）
+    const activity = live ? sigOf('activity', `${hostOffline ? JSON.stringify(hostOffline) : ''}|${Boolean(item?.waiting)}`, '') : null;
+    if (live && !again(activity, 'activity')) {
       const act = el('div', 'm activity');
       if (hostOffline) act.append(el('span', 'txt', t('dialog.work.hostOfflineThread')), el('span', 'el', hostOffline.time ? t('dialog.work.hostOfflineCatchUp', { time: hostOffline.time }) : t('dialog.work.hostOfflineCatchUpNoTime')));
       else if (item?.waiting) act.append(el('span', 'txt', t('activity.waitingApproval')));
-      put(act, 'activity');
+      remember(put(act, 'activity'), activity);
       const tip = el('span', 'activity-tip');
       const mark = hostOffline ? satMark(1, t('dialog.work.hostOfflineMark')) : runMark(t('activity.turnRunning'));
       mark.setAttribute('role', 'img');
@@ -379,7 +464,8 @@ export function createReadonlyHistory(dependencies) {
       tip.append(mark);
       act.prepend(tip);
     }
-    if (th.childElementCount === 1) th.append(el('div', 'work-head', t('dialog.work.noMessages')));
+    if (rows ? !rows.length : th.childElementCount === 1) add(el('div', 'work-head', t('dialog.work.noMessages')));
+    if (into) patchRows(into, rows);
     historyBodies.commit();
     return th;
   }

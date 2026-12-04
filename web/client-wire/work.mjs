@@ -94,6 +94,8 @@ export function wireWork() {
     get permissionCard() { return app.permissionCard; },
     get questionCard() { return app.questionCard; },
     get readonlyThread() { return app.readonlyThread; },
+    // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
+    get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },
     get refreshOutbox() { return app.refreshOutbox; },
     get renderBackground() { return app.renderBackground; },
     get renderDetailApproval() { return app.renderDetailApproval; },

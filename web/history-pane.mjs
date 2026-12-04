@@ -16,6 +16,7 @@ import { modelDisplayName } from "./composer-labels.mjs";
 import { buildItems, inlineAttachments, showsAsCard } from "./timeline.mjs";
 import { joinOlder, anchorSig, WINDOW_MESSAGES, WINDOW_BYTES } from "./history-sync.mjs";
 import { createHeightSettler } from "./history-heights.mjs";
+import { watchPullUp } from "./pull-up.mjs";
 
 export function createHistoryPane(hooks) {
   const {
@@ -85,6 +86,7 @@ export function createHistoryPane(hooks) {
   }
 
   function clearThread() {
+    pull.reset();   // 描き直した会話は、人が上へ巻くまで手前を読まない（maybeLoadOlder）
     cancelBackfill();
     heightSettler?.cancel();
     resetLiveTurn();
@@ -422,8 +424,9 @@ export function createHistoryPane(hooks) {
     olderEl = null;
   }
 
+  // 手前は、人が上へ巻いたときだけ読む（web/pull-up.mjs）。会話を描き直したとき（clearThread）にも下ろす
   function maybeLoadOlder() {
-    if (disposed || olderBusy || backfill || base <= 0 || !currentSession() || isLoadingSession() || isBusy()) return;
+    if (!pull.pulled || disposed || olderBusy || backfill || base <= 0 || !currentSession() || isLoadingSession() || isBusy()) return;
     if (olderFail?.id === currentSession() && olderFail.base === base) return;
     if (log.scrollTop > OLDER_REACH) return;
     loadOlder();
@@ -431,7 +434,7 @@ export function createHistoryPane(hooks) {
   // 子の会話の実例は閉じるたびに作り直す。log（作業のダイアログの本文）は残るので、閉じたら外す
   const scrollGuard = new AbortController();
   let disposed = false;
-  log.addEventListener('scroll', maybeLoadOlder, { passive: true, signal: scrollGuard.signal });
+  const pull = watchPullUp(log, { check: maybeLoadOlder, atBottom, signal: scrollGuard.signal });
 
   /** 実例を閉じる: スクロールの見張り・手前の足しの仕事・実寸の確定を止める（行は消さない） */
   function dispose() {

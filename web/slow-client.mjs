@@ -182,6 +182,11 @@ export function createSlowClient({
       enqueue({ ...entry, kind: 'waiting-card' });
       scheduleFlush();
     },
+    /** 会話を開いて最新が見えるまで（web/history-open.mjs が、遅いか古い行が先に見えたときだけ渡す） */
+    recordHistoryOpen(entry) {
+      enqueue({ at: new Date(now()).toISOString(), source: 'client', ...entry, kind: 'history-open' });
+      scheduleFlush();
+    },
     flush,
   };
 }

@@ -287,6 +287,14 @@ export default async function (t) {
     t.ok("引数なしの childTimeline は従来の live 読み互換を保つ",
       calls[2][0] === "loadSession" && calls[2][1].sessionId === "c-plain" && calls[2][1].live === true && calls[2][1].tail === undefined);
 
+    // サブエージェントの面の読み込み（窓・続き・遡り）も、子のモーダルと同じく大きい返事を WS の外（bulk）で受ける
+    calls.length = 0;
+    await ops.loadSubagent("p-1", "a-1", { tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES });
+    await ops.loadSubagent("p-1", "a-1", { older: { before: 120, presentBefore: 0, count: 50, bytes: 262144 } });
+    t.ok("conversationSupport.loadSubagent は窓と遡りを bulk で頼む",
+      calls.length === 2 && calls.every(([cmd, args, opts]) => cmd === "loadSubagent" && args.sessionId === "p-1" && args.agentId === "a-1" && opts?.bulk === true)
+      && calls[0][1].window?.tail === WINDOW_MESSAGES && calls[1][1].window?.older?.before === 120, JSON.stringify(calls));
+
     const readCalls = [];
     let mountedTarget = null;
     const detailOps = {
@@ -433,6 +441,73 @@ export default async function (t) {
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCaf;
       cv.dispose();
+    }
+
+    // ---- 開いた直後は手前を読まない。人が上へ巻いたとき（ホイール・スクロールバー）だけ読む
+    // 窓が短く、末尾にいても先頭から 900px 以内（OLDER_REACH）の会話。前は描き終えた直後に手前を読み、古い行が上に足されていた
+    const pane = (name) => {
+      const thread2 = mk("div", "thread");
+      thread2.append(mk("svg", "spine"));
+      const log2 = mk("div", "log");
+      let top = 0;
+      Object.defineProperty(log2, "scrollTop", { configurable: true, get: () => top, set: (v) => { top = Math.max(0, Math.min(v, 100)); } });
+      log2.scrollHeight = 600; log2.clientHeight = 500;
+      const reads = [];
+      const view = createConversationView({
+        sessionId: name, role: "child", log: log2, thread: thread2, frame: mk("div", "frame"),
+        hooks: new Proxy({ ...hookMap, currentSession: () => name, loadOlderHistory: (id, req) => { reads.push(req.before); return loadOlderHistory(id, req); } },
+          { get: (t, k) => (k in t ? t[k] : () => undefined) }),
+      });
+      return { view, log: log2, reads };
+    };
+    const frames = [];
+    const runFrames = () => { for (let i = 0; i < 200 && frames.length; i++) frames.shift()?.(); };
+    const prevRaf2 = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (cb) => { frames.push(cb); return frames.length; };
+    rowProto.getBoundingClientRect = () => ({ top: 0, bottom: 20, height: 20, left: 0, right: 100, width: 100 });
+    Object.defineProperty(rowProto, "nextElementSibling", {
+      configurable: true,
+      get() {
+        const sibs = this.parent?.children;
+        return sibs ? sibs[sibs.indexOf(this) + 1] ?? null : null;
+      },
+    });
+    const opened = async (name) => {
+      const p = pane(name);
+      const tail = { messages: allMsgs.slice(8), presents: [], base: 8, total: 12, presentBase: 0 };
+      p.view.adopt(tail);
+      const res = await p.view.paint(tail, { id: name });
+      p.view.finish(res, {});   // 開くときの道（work-detail の openLiveChild）と同じ: 末尾へ送り、手前の読み足しの見張りを始める
+      for (let i = 0; i < 5; i++) { runFrames(); await new Promise((r) => setTimeout(r, 30)); }   // 末尾への送り・手前の小分けの描き足し（idle）を終える
+      return p;
+    };
+    try {
+      const a = await opened("c-pull-wheel");
+      t.ok("開いて描き終えても、人が巻くまで手前（窓の前）を読まない", a.reads.length === 0 && a.log.scrollTop <= 900, JSON.stringify(a.reads));
+      a.log.scrollTop = 0;
+      a.log.dispatchEvent({ type: "scroll" });
+      a.log.dispatchEvent({ type: "wheel", deltaY: 40 });
+      runFrames();
+      t.ok("画面が自分で上へ動いた・下へのホイールでは、手前を読まない", a.reads.length === 0, JSON.stringify(a.reads));
+      a.log.dispatchEvent({ type: "wheel", deltaY: -40 });
+      await new Promise((r) => setTimeout(r, 30));
+      runFrames();
+      t.ok("上へのホイールで、窓の手前を 1 回読む", a.reads.length === 1 && a.reads[0] === 8, JSON.stringify(a.reads));
+      a.view.dispose();
+
+      const b = await opened("c-pull-bar");
+      b.log.scrollTop = 100;
+      b.log.dispatchEvent({ type: "scroll" });
+      b.log.dispatchEvent({ type: "pointerdown", target: b.log });   // スクロールバーを掴む（log 自身に当たる）
+      b.log.scrollTop = 20;
+      b.log.dispatchEvent({ type: "scroll" });
+      await new Promise((r) => setTimeout(r, 30));
+      t.ok("スクロールバーを掴んで上へ動かしたら、窓の手前を読む", b.reads.length === 1, JSON.stringify(b.reads));
+      b.view.dispose();
+    } finally {
+      if (hadRect) rowProto.getBoundingClientRect = prevRect; else delete rowProto.getBoundingClientRect;
+      if (hadNext && prevNext) Object.defineProperty(rowProto, "nextElementSibling", prevNext); else delete rowProto.nextElementSibling;
+      globalThis.requestAnimationFrame = prevRaf2;
     }
   }
 }

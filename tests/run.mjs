@@ -130,6 +130,8 @@ const SUITES = [
   './unit/pleiad-agent-hint.mjs',
   // 遅い命令・イベントループ・送信待ちの診断記録
   './unit/slow-log.mjs',
+  // 会話を開いてから最新が見えるまでの印（web/history-open.mjs）: 遅い・古い行が先に見えたときだけ残す
+  './unit/history-open.mjs',
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
   './unit/server-session-list-delta.mjs',
@@ -862,6 +864,8 @@ const SUITES = [
   // 会話を開く速さ: 末尾の窓だけ運ぶ・大きい提示の本文は印（/present-body で取る）・遡りでつなぐと全量と同じ・手前を後から足す描き方（vm）
   './unit/history-window.mjs',
   './unit/server-history-window.mjs',
+  // サブエージェントの会話（loadSubagent）の窓: 末尾だけを運ぶ・続きは増えた分だけ・途中の結果の変化は窓で（keep より手前から）・遡り
+  './unit/server-subagent-window.mjs',
   // ツール呼び出しの入力（input）の大きい文字列も、窓では頭だけの印にして運ぶ: 印の形・古い頼みは全文・差分と遡りの署名・開いたら /tool-input で全文
   './unit/tool-input-lazy.mjs',
   './unit/server-tool-input.mjs',
