@@ -68,6 +68,7 @@
 //   AGENT_HOST_FAKE_LOGIN_FAIL=timeout|<文> … 待ち終えたログインを、時間切れ（code: TIMEOUT）またはその文の失敗にする（カードの中の一文の確認用）
 //   AGENT_HOST_FAKE_SUBAGENTS=<JSON のファイル> … { "<sessionId>": [{ id, toolUseId, status, startedAt, endedAt }] }。記録にだけ在る会話（種を置いた会話）の
 //   過去のサブエージェントを引けるようにする（作業ダイアログの過去の一覧の検査用。tests/browser/history-window-seed.mjs）。ターンで生んだ子が在る会話ではそちらを使う
+//   AGENT_HOST_FAKE_LIST_GATE=<名前> … ネイティブの会話一覧（listSessions）を、その名前のゲートが開くまで待たせる（再起動のあとの冷えた一覧を試す）
 //
 // ゲート（実時間でなく、テストが終わりを決める待ち。server は別プロセスなので、実体は AGENT_HOST_FAKE_GATE_DIR のディレクトリのファイル）:
 //   <dir>/<名前> が在れば開いている。テストが作る（tests/lib/fake-gate.mjs の open）。"bg <本数> gate:<名前>" と途中送信の本文の "HOLD_CONFIRM:<名前>" が待つ。
@@ -1088,6 +1089,7 @@ export const backend = {
 
   nativeListReliable: true,
   async listSessions({ limit = 100 } = {}) {
+    if (process.env.AGENT_HOST_FAKE_LIST_GATE) await gateWait(process.env.AGENT_HOST_FAKE_LIST_GATE);
     return [...sessions.values()]
       .sort((a, b) => b.lastModified - a.lastModified)
       .slice(0, limit)

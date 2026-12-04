@@ -1003,6 +1003,8 @@ const SUITES = [
   './unit/restart-delegation.mjs',
   // 段階 3: 保持役に載せた、次の発言を待つ agy は起こし直しの起動で止める（ターン中の agy は付け直す）
   './unit/restart-agy-idle.mjs',
+  // 起こし直しで付け直した同じ agy から、古い URL・トークンのまま ply_control を呼べる
+  './unit/restart-agy-control.mjs',
   './unit/adopt-agy.mjs',
   './unit/adopt-claude.mjs',
   './unit/adopt-codex.mjs',
