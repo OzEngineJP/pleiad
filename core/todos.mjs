@@ -84,13 +84,14 @@ const cleanItemText = text => {
   if ([...value].length > TODO_TEXT_MAX) throw invalid(`text must be at most ${TODO_TEXT_MAX} characters`);
   return value;
 };
-function setDetails(item, input) {
+function setDetails(item, input, checkTask = () => {}) {
   const details = { ...item.external };
   if (input.followUp !== undefined) details.followUp = input.followUp;
   if (input.assignee !== undefined) details.assignee = input.assignee ? cleanText(input.assignee) : null;
   if (input.humanWaiting !== undefined) details.humanWaiting = input.humanWaiting === true;
   if (input.taskId !== undefined && input.taskId !== (details.taskId ?? null)) {
     if (input.taskId !== null && !/^ply-task-[0-9a-f-]{36}$/.test(input.taskId)) throw invalid('taskId must identify a delegated task');
+    if (input.taskId !== null) checkTask(input.taskId);
     details.taskId = input.taskId;
     delete details.taskStatus;
     delete details.taskWaiting;
@@ -202,6 +203,13 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     return out;
   };
 
+  /** 結べるのは同じ会話から出した委譲だけ。別の会話の委譲と分かったら保存のときに断る（会話でない持ち主・まだ記録に無い委譲は見ない） */
+  const taskChecker = scope => taskId => {
+    if (scope.kind !== 'session') return;
+    const task = taskOf(taskId);
+    if (task && task.parentSessionId !== scope.id) throw new TodoError('TASK_OWNER', `task ${taskId} was not delegated from conversation ${scope.id}`, { taskId, sessionId: scope.id });
+  };
+
   function syncItem(scope, item) {
     if (scope.kind !== 'session' || !item.external?.taskId) return false;
     const task = taskOf(item.external.taskId);
@@ -220,7 +228,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       const previousIndex = next.indexOf(item);
       if (c.text !== undefined && c.text !== item.text) item.text = cleanItemText(c.text);
       if (c.status !== undefined) item.status = cleanStatus(c.status);
-      setDetails(item, c);
+      setDetails(item, c, taskChecker(scope));
       syncItem(scope, item);
       if (c.after !== undefined) item.after = afterIds(c.after, new Map(next.map(t => [t.id, t.id])), item.id);
       if (c.links !== undefined) item.links = cleanLinks(c.links);
@@ -294,7 +302,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       const added = fresh.map(({ id, entry }) => ({ id, text: cleanItemText(entry.text), status: cleanStatus(entry.status ?? 'todo'),
         after: afterIds(entry.after ?? [], known, id), links: cleanLinks(entry.links ?? []), order: 0, by, updatedBy: by, createdAt: at, updatedAt: at }));
       for (let i = 0; i < added.length; i++) {
-        setDetails(added[i], fresh[i].entry);
+        setDetails(added[i], fresh[i].entry, taskChecker(s));
         syncItem(s, added[i]);
       }
       const next = [...items];

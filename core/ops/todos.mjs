@@ -83,7 +83,8 @@ async function byOf(ctx) {
 }
 /** core/todos.mjs の TodoError を、AI が読み分けられる OpError に */
 function opError(ctx, e) {
-  if (!e?.code || !['INVALID', 'NOT_FOUND', 'CONFLICT', 'CYCLE'].includes(e.code)) return e;
+  if (!e?.code || !['INVALID', 'NOT_FOUND', 'CONFLICT', 'CYCLE', 'TASK_OWNER'].includes(e.code)) return e;
+  if (e.code === 'TASK_OWNER') return new OpError('TODO_TASK_OWNER', agentT(ctx.locale, 'ops.errors.TODO_TASK_OWNER', { taskId: e.detail?.taskId ?? '', sessionId: e.detail?.sessionId ?? '' }));
   if (e.code === 'INVALID') return new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: e.message }));
   if (e.code === 'NOT_FOUND') return new OpError('TODO_NOT_FOUND', agentT(ctx.locale, 'ops.errors.TODO_NOT_FOUND', { id: e.detail?.id ?? '' }));
   if (e.code === 'CONFLICT') return new OpError('TODO_CONFLICT', agentT(ctx.locale, 'ops.errors.TODO_CONFLICT', { rev: e.detail?.rev ?? '' }));
