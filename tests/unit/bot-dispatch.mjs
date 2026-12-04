@@ -1137,6 +1137,85 @@ export default async function (t) {
           : reruns.length === 0,
         JSON.stringify({ started: w.started.map(({ args, hooks }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 40), hooks })), thread: w.threads['c_1/p_root'] }));
       }
+      // #250: 人の投稿が重なったときは、通知を inbox に残して次の候補が空くまで待つ。時間で諦める再試行にしない
+      {
+        const mk = async () => {
+          const w = world('none', { realStart: true });
+          const bot = await w.d.bots.get({ botId: 'b_1' });
+          bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+          w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+          w.turns.delete('s1');
+          return w;
+        };
+        const notice = '<task-notice>子の作業が終わりました。結果は 3 件です。</task-notice>';
+        const noticeTurn = (sessionId) => ({ info: { sessionId }, agentLocale: 'ja', usage: {}, stream: {}, userInitiated: false, internalPrompt: notice, promptAccepted: true });
+
+        // 人のターンが先に走っている: 通知はそのターンへ割り込まず、inbox に残して、終わってから始める
+        const busy = await mk();
+        let busyTurn = null;
+        busy.d.bots.createSession = async () => {
+          busy.sessions.s2 = { bot: { ...busy.sessions.s1.bot, postCursor: null, delivered: [] } };
+          busyTurn = { info: { sessionId: 's2' }, agentLocale: 'ja', usage: {}, stream: {}, userInitiated: true };
+          await busy.d.turnExtras(busyTurn);
+          busy.turns.set('s2', busyTurn);   // 人のターンが走っている
+          return { sessionId: 's2' };
+        };
+        const firstTurn = noticeTurn('s1');
+        await busy.d.turnExtras(firstTurn);
+        await busy.d.onTurnEnd(firstTurn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const beforeOpen = busy.started.filter(({ args }) => args.sessionId === 's2' && args.prompt === notice);
+        const queued = await busy.d.inbox.list({ sessionId: 's2', status: 'pending' });
+        t.ok('bot: 次の候補が人のターンで空いていない間は、完了の知らせを始めずに inbox へ残す（時間で諦めない）',
+          beforeOpen.length === 0 && queued.some((i) => i.notice?.prompt === notice),
+          JSON.stringify({ started: busy.started.map(({ args }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 80) })), queued }));
+        busy.turns.delete('s2');
+        await busy.d.onTurnEnd(busyTurn, { outcome: 'ok' });
+        await tick();
+        const afterOpen = busy.started.filter(({ args }) => args.sessionId === 's2' && args.prompt === notice);
+        t.ok('bot: 人のターンが終わって次の候補が空くと、残していた完了の知らせを同じ入力で始める',
+          afterOpen.length === 1 && afterOpen[0].hooks?.internal === true,
+          JSON.stringify(busy.started.map(({ args, hooks }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 80), hooks }))));
+
+        // 人の投稿がまだ送られていない: 同じ入力の束にまとめる。通知は先に届いているので、人の投稿より前に置く
+        const queuedWorld = await mk();
+        queuedWorld.d.bots.createSession = async () => { queuedWorld.sessions.s2 = { bot: { ...queuedWorld.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+        const limitedTurn = noticeTurn('s1');
+        await queuedWorld.d.turnExtras(limitedTurn);
+        // 人の投稿は、次の候補の送信待ちに先に入っている（s2 がまだ始めていない）
+        await queuedWorld.d.inbox.add({ sessionId: 's2', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: queuedWorld.posts[1].id });
+        await queuedWorld.d.onTurnEnd(limitedTurn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const starts = queuedWorld.started.filter(({ args }) => args.sessionId === 's2');
+        const prompt = starts[0]?.args.prompt ?? '';
+        t.ok('bot: 人の投稿と完了の知らせが待っているときは 1 回にまとめ、先に届いた知らせを前に置く',
+          starts.length === 1 && prompt.includes(notice) && prompt.includes('追記 2') && prompt.indexOf(notice) < prompt.indexOf('追記 2'),
+          JSON.stringify(starts.map(({ args }) => args.prompt)));
+      }
+      // #250: エージェントが受け取る前に上限で終わった通知は委譲の台帳が送り直すので、bot は二重に渡し直さない。
+      // [[no-reply]] だけを出したターンは、黙ると決めたものとして渡し直さない
+      for (const kind of ['unaccepted', 'silent']) {
+        const w = world('none', { realStart: true });
+        const bot = await w.d.bots.get({ botId: 'b_1' });
+        bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+        w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+        w.d.bots.createSession = async () => { w.sessions.s2 = { bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+        w.turns.delete('s1');
+        const notice = '<task-notice>子の作業が終わりました。</task-notice>';
+        const turn = { info: { sessionId: 's1' }, agentLocale: 'ja', usage: {}, stream: {}, userInitiated: false, internalPrompt: notice, ledgerNotice: true, ...(kind === 'silent' ? { promptAccepted: true } : {}) };
+        await w.d.turnExtras(turn);
+        if (kind === 'silent') {
+          w.d.onTurnEvent(turn, { type: 'text.delta', text: '[[no-reply]]' });
+          w.d.onTurnEvent(turn, { type: 'text.end' });
+        }
+        await w.d.onTurnEnd(turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const reruns = w.started.filter(({ args }) => args.sessionId === 's2' && args.prompt === notice);
+        t.ok(kind === 'unaccepted'
+          ? 'bot: 完了の知らせがエージェントに受け取られる前に上限で終わったときは、bot からは渡し直さない（委譲の台帳に任せる）'
+          : 'bot: [[no-reply]] だけを出して上限で終わったときは、黙ると決めたものとして次の候補へ渡し直さない',
+        reruns.length === 0, JSON.stringify(w.started.map(({ args }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 80) }))));
+      }
       // E1-2（Antigravity）: 会話を続けるときに人格（エージェント定義）を渡し直しても最初の指示のまま動くので、人格を直した後の最初のターンに、新しい人格を末尾の文脈として渡す
       {
         const mk = (backend) => {
