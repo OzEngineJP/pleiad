@@ -15,6 +15,7 @@ import { agentT } from '../i18n.mjs';
 import { OpError, defineOp } from './registry.mjs';
 import { parseWakeOn, parseTime, LOOP_TEXT_MAX } from '../brain/answer.mjs';
 import { WakeError, WAKE_NOTE_MAX } from '../brain/wakes.mjs';
+import { WAKE_CONVERSATION_KINDS } from '../brain/inner.mjs';
 
 const D = (id, key) => `agent:ops.brain.${id}.${key}`;
 const botIdArg = (id, optional = false) => { const s = z.string().min(1).max(100).describe(D(id, 'botId')); return optional ? s.optional() : s; };
@@ -134,7 +135,7 @@ export const brainOps = [
     handler: async (ctx, { at, inMin, note }) => {
       const sessionId = ctx.principal?.by === 'agent' ? ctx.actor?.sessionId ?? null : null;
       const sb = sessionId ? await ctx.botOfSession?.(sessionId) : null;
-      if (!sb?.botId || (sb.kind !== 'thread' && sb.kind !== 'dm')) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));
+      if (!sb?.botId || !WAKE_CONVERSATION_KINDS.has(sb.kind)) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));
       const bot = await ctx.bots.get({ botId: sb.botId });
       if (!bot) throw new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id: sb.botId }));
       if (bot.plain) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));

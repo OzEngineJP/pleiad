@@ -10140,6 +10140,10 @@ async function prepareTurn(args, hooks, compactionRevision) {
     compactTrigger: hooks.compact ?? null,
     compactionRevision,
     userInitiated: !hooks.internal && !hooks.compact,
+    // Pleiad が起こした内部のターン（子の完了の知らせなど）の入力。人の発言と違い stream.user に残らないので、
+    // bot が使用量の上限で候補を替えたとき、同じ入力を次の候補の送信待ちへ移すために控える（bots/dispatch.mjs onTurnEnd）。
+    // ledgerNotice = 委譲の台帳が配送を持っている（onAccepted がある）。promptAccepted が立つまでは、台帳が持ち主
+    ...(hooks.internal && !hooks.quiet && !hooks.compact && prompt ? { internalPrompt: String(prompt), ledgerNotice: Boolean(hooks.onAccepted), promptAccepted: false } : {}),
     compaction: null,
     compactionWrite: Promise.resolve(),
     contextWindow: null,
@@ -10259,6 +10263,7 @@ function bindTurnContext(ctx) {
     // 内部のターン（完了通知など）の依頼元へ「受け取られた」と知らせる。以後は引き継げる。記録の確定（agentTasks・settingApprovals）が済むまで引き継ぎを待たせる
     if (ctx.hooks?.onAccepted && !ctx.acceptedSent) {
       ctx.acceptedSent = true;
+      turn.promptAccepted = true;   // 台帳（agentTasks）が送達済みにして手放した。bot が候補を替えるときに渡し直してよい合図（bots/dispatch.mjs onTurnEnd）
       if (ctx.hooks.retryUndelivered) emit({ type: 'taskNotice', text: String(ctx.prompt ?? '') });
       Promise.resolve().then(() => ctx.hooks.onAccepted(nativeId)).catch(e => console.error('  通知の受け取りの記録に失敗:', String(e?.message ?? e)));
     }

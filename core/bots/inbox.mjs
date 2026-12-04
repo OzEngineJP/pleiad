@@ -4,18 +4,20 @@
 // 起動時は、引き継いだターンに属さない delivering を unknown にして、pending を配り直す（recover）。
 //
 //   createInboxStore({ dir, now }) → { load, add, list, mark, remove, recover }
-//     add({ sessionId, botId, channelId, threadId, postId, caller?, reply?, inner?, heard?, heardTo?, reaction?, nextAction? }): Promise<InboxItem>
+//     add({ sessionId, botId, channelId, threadId, postId, caller?, reply?, inner?, notice?, heard?, heardTo?, reaction?, nextAction? }): Promise<InboxItem>
 //       nextAction は、人の投稿を名前指定または DM の直接の依頼として届けた印
 //       heard = @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける（包みに heard="true"。返事をするかは bot が決める）
 //       heardTo = 聞こえた投稿が誰との話の続きか（bot の id。包みに to="<bot の名前>"。heard のときだけ）
 //       reaction = bot の投稿（postId）に付いたリアクション { emoji, by: Author, byKey, at, quiet? }。quiet なら配らず、次に起きたときに一緒に渡す
 //       caller = 起こした投稿を書いた bot の id（その会話のターンが終わったとき返事を返す相手）、reply = 呼んだ bot への返事として届ける投稿を書いた bot の id、
 //       inner = 自分の心拍から起きた出来事（postId は null。{ why, text, actSeq?, taint? }。途中送信せず、新しいターンで <pleiad-inner> として渡す）
+//       notice = 使用量の上限で次の候補へ替えたとき、前の候補が何も始めずに終えた内部のターン（子の完了の知らせなど）の入力 { prompt }（postId は null）。
+//         途中送信せず、次の候補が空いたら新しいターンで、そのまま渡す（人の投稿と同じ列で待つ。時間では諦めない。#250）
 //     list({ sessionId?, status?, channelId?, threadId? }): Promise<InboxItem[]>      … 保存順
 //     mark(ids, status, extra?): Promise<InboxItem[]>                                  … 変わったもの
 //     remove(ids): Promise<number>
 //     recover(keptIds?): Promise<{ demoted: number, sessions: string[] }>            … 引き継いだ項目以外の delivering → unknown。pending の会話の id を返す
-// InboxItem: { id: 'i_…', sessionId, botId, channelId, threadId: string|null, postId: string|null, caller?, reply?, inner?, heard?, heardTo?, reaction?, status, at, updatedAt, error? }
+// InboxItem: { id: 'i_…', sessionId, botId, channelId, threadId: string|null, postId: string|null, caller?, reply?, inner?, notice?, heard?, heardTo?, reaction?, status, at, updatedAt, error? }
 // 読めない版・壊れた JSON は上書きせずに投げる（threads.json と同じ方針）。送り終えた（sent）・結果不明のものは新しい 100 件だけ残す。
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -66,14 +68,14 @@ export function createInboxStore({ dir, now = Date.now } = {}) {
   return {
     file,
     load: () => serial(async () => { await load(); }),
-    add: ({ sessionId, botId, channelId, threadId = null, postId = null, caller, reply, inner, heard, heardTo, reaction, nextAction }) => mutate((data) => {
+    add: ({ sessionId, botId, channelId, threadId = null, postId = null, caller, reply, inner, notice, heard, heardTo, reaction, nextAction }) => mutate((data) => {
       if (inner?.wakeKeys?.length) {
         const queued = data.items.find(item => item.sessionId === sessionId &&
           inner.wakeKeys.every(key => item.inner?.wakeKeys?.includes(key)));
         if (queued) return clone(queued);
       }
       const at = now();
-      const item = { id: newId('inbox', at), sessionId, botId, channelId, threadId, postId, ...(caller ? { caller } : {}), ...(reply ? { reply } : {}), ...(inner ? { inner } : {}), ...(heard ? { heard: true } : {}), ...(heard && heardTo ? { heardTo } : {}), ...(reaction ? { reaction } : {}), ...(nextAction ? { nextAction: true } : {}), status: 'pending', at, updatedAt: at };
+      const item = { id: newId('inbox', at), sessionId, botId, channelId, threadId, postId, ...(caller ? { caller } : {}), ...(reply ? { reply } : {}), ...(inner ? { inner } : {}), ...(notice ? { notice } : {}), ...(heard ? { heard: true } : {}), ...(heard && heardTo ? { heardTo } : {}), ...(reaction ? { reaction } : {}), ...(nextAction ? { nextAction: true } : {}), status: 'pending', at, updatedAt: at };
       data.items.push(item);
       return clone(item);
     }),

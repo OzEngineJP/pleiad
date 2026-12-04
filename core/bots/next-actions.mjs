@@ -15,7 +15,7 @@ export function isNextActionTarget(post, channel, botId) {
 
 export function nextActionRequest(items, posts, channel, botId) {
   const post = posts.findLast((p) => p.author?.kind === 'human');
-  const item = items.findLast((i) => !i.heard && !i.reaction && !i.inner);
+  const item = items.findLast((i) => !i.heard && !i.reaction && !i.inner && !i.notice);
   return item?.nextAction && item.postId === post?.id && isNextActionTarget(post, channel, botId) ? post : null;
 }
 
