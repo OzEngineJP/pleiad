@@ -92,7 +92,7 @@ function wire(t, includeTurns) {
     updatedAt: t.updatedAt,
     cwd: t.cwd,
     ephemeral: false,
-    modelProvider: "openai",
+    modelProvider: t.recordedProvider ?? "openai",
     preview: "fake thread",
     projectId: null,
     // サブエージェントの子は source.subAgent.thread_spawn と parentThreadId を持つ（実機の thread/list の行と同じ）
@@ -665,6 +665,29 @@ function claimWriter(t) {
   }
   fs.writeFileSync(writerPath(t.id), String(process.pid));
 }
+// FAKE_CODEX_STRICT_PROVIDER=1: 本物（codex-cli 0.169）の再開の検査を写す。会話は作ったときの provider id を記録し、
+// ロードされていない会話の thread/resume は、記録と同じ id で、その id の定義（model_providers.<id>）つきでないと断る。
+// FAKE_CODEX_CONTROL のファイルに `record-prefix:<旧>><新>` があれば、記録する id の接頭辞を替える（別の版で作った会話のふり。例: record-prefix:ply_>pleiad_）
+const STRICT_PROVIDER = process.env.FAKE_CODEX_STRICT_PROVIDER === '1';
+function recordProvider(t, params) {
+  if (!STRICT_PROVIDER) return;
+  const id = params?.modelProvider ?? 'openai';
+  let control = '';
+  try { control = process.env.FAKE_CODEX_CONTROL ? fs.readFileSync(process.env.FAKE_CODEX_CONTROL, 'utf8') : ''; } catch {}
+  const m = /record-prefix:(\S+?)>(\S+)/.exec(control);
+  t.recordedProvider = m && id.startsWith(m[1]) ? m[2] + id.slice(m[1].length) : id;
+}
+function checkProviderOnResume(t, params) {
+  if (!STRICT_PROVIDER || t.loaded) return;
+  const recorded = t.recordedProvider ?? 'openai';
+  const asked = params?.modelProvider ?? 'openai';
+  // 本物（codex-cli 0.169 の実測）は、記録された id の定義が config に無ければ「no longer configured」を先に返し、
+  // 定義があって modelProvider が違うときに「Cannot change」を返す
+  if (recorded !== 'openai' && !params?.config?.[`model_providers.${recorded}`]) {
+    throw new RpcError(`This chat uses model provider “${recorded}”, which is no longer configured. Restore this provider’s configuration to continue.`, -32600);
+  }
+  if (asked !== recorded) throw new RpcError(`Cannot change this thread's model provider from \`${recorded}\` to \`${asked}\` on resume`, -32600);
+}
 function applyProvider(t, params) {
   if (t.loaded) return;
   claimWriter(t);
@@ -745,6 +768,7 @@ async function handle(method, params) {
       t.model = params?.model;
       if (process.env.FAKE_CODEX_ROLLOUT_DIR && !t.ephemeral) t.path = path.join(process.env.FAKE_CODEX_ROLLOUT_DIR, `rollout-${t.id}.jsonl`);
       applyProvider(t, params);
+      recordProvider(t, params);
       record({ method, threadId: t.id, modelProvider: params?.modelProvider ?? null, model: params?.model ?? null, ephemeral: t.ephemeral, config: params?.config ?? null });
       return {
         thread: wire(t, false),
@@ -760,6 +784,7 @@ async function handle(method, params) {
     case "thread/resume": {
       const t = readThread(params?.threadId);
       if (!t) throw new Error(`知らない threadId: ${params?.threadId}`);
+      checkProviderOnResume(t, params);
       if (params?.model) t.model = params.model;
       applyProvider(t, params);
       record({ method, threadId: t.id, modelProvider: params?.modelProvider ?? null, model: params?.model ?? null, hooks: Boolean(params?.config?.hooks), excludeTurns: params?.excludeTurns === true, config: params?.config ?? null });
@@ -949,6 +974,8 @@ async function handle(method, params) {
       const t = readThread(params?.threadId);
       if (!t) throw new Error(`知らない threadId: ${params?.threadId}`);
       const thread = wire(t, Boolean(params?.includeTurns));
+      // FAKE_CODEX_CONTROL に thread-read-no-provider があれば、記録された provider を返さない（modelProvider を知らない版のふり）
+      if ((() => { try { return fs.readFileSync(process.env.FAKE_CODEX_CONTROL, 'utf8').includes('thread-read-no-provider'); } catch { return false; } })()) delete thread.modelProvider;
       record({ method, threadId: t.id, includeTurns: Boolean(params?.includeTurns), bytes: JSON.stringify(thread).length });
       return { thread };
     }
