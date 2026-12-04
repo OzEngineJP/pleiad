@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { agentT, agentLocaleOf } from "../../core/i18n.mjs";
-import { createAgentBridge, agentInstructions, agentTools } from "../../core/agent-bridge.mjs";
+import { createAgentBridge, agentInstructions, agentTools, briefUrl } from "../../core/agent-bridge.mjs";
 import { contextTools, resolveRuntime } from "../../core/context-runtime.mjs";
 import { DEFAULT_SCAN } from "../../core/context-settings.mjs";
 import { visualizeInstructions } from "../../core/visualize.mjs";
@@ -139,6 +139,23 @@ export default async function (t) {
       const back = await texts(c);
       t.ok(`${lng} の会話の橋: 自動選択を途中で無効にすると、次に読んだ時から無効の文になり、戻すと元の文と同じ`, first === expected(lng, true) && off === expected(lng, false) && back === first && off !== first,
         JSON.parse(off)[0].slice(0, 160));
+      c.close();
+    }
+    // Antigravity の中継の口（briefUrl）: ply_delegate の説明だけ短い文になり、全文は delegateGuide で発言の前に足す。
+    // agy 1.5.23 は MCP のツールを、説明と引数の定義が小さい順に全部のサーバーを合わせて約 57〜59 KB まで宣言し、残りは落とす。
+    // 外部 MCP が多いと 2 KB 前後で切れるので、短い ply_delegate は 1,200 バイト以内に保つ（ホストあり・自動選択の ON / OFF のどれでも）
+    const bytes = x => Buffer.byteLength(x.description) + Buffer.byteLength(JSON.stringify(x.inputSchema));
+    for (const lng of ["ja", "en"]) {
+      routingOn = true;
+      const c = switching.open({ origin, owner: () => "owner", locale: lng });
+      const full = await list(c), brief = await list({ ...c, url: briefUrl(c.url) });
+      const delegate = tools => tools.find(x => x.name === "ply_delegate");
+      t.ok(`${lng}: 短い口の ply_delegate は短い説明で、引数とほかのツールは同じ`, delegate(brief).description === agentT(lng, "bridge.briefDelegate")
+        && JSON.stringify(brief.map(x => [x.name, x.inputSchema])) === JSON.stringify(full.map(x => [x.name, x.inputSchema]))
+        && JSON.stringify(brief.filter(x => x.name !== "ply_delegate")) === JSON.stringify(full.filter(x => x.name !== "ply_delegate")), delegate(brief).description.slice(0, 80));
+      t.ok(`${lng}: delegateGuide は ply_delegate の説明の全文（kind の一覧を含む）`, c.delegateGuide === delegate(full).description && c.delegateGuide.includes("- investigate: "));
+      const sizes = [true, false].map(on => bytes(agentTools(lng, [{ name: "studio", online: true }], ["claude", "codex", "antigravity", "opencode", "devin", "grok", "pleiad-agent"], undefined, on, false, true).find(x => x.name === "ply_delegate")));
+      t.ok(`${lng}: 短い ply_delegate は説明と引数の定義を合わせて 1,200 バイト以内`, sizes.every(n => n <= 1200), sizes.join(", "));
       c.close();
     }
     // 無効の設定で始めた会話は、初めから無効の文

@@ -31,6 +31,7 @@ import { bootEnv } from "../boot-env.mjs";
 import { commandLabel, pickCommandProcess, pickHeldAgy } from "./antigravity-background.mjs";
 import { killTree, listProcesses } from "../process-tree.mjs";
 import { t, agentT } from "../i18n.mjs";
+import { briefUrl } from "../agent-bridge.mjs";
 import { readAccountQuotas } from '../usage.mjs';
 import { mcpContacted, mcpContactsWatched } from "../mcp-contact.mjs";
 import { loginCancelledError } from "../auth/login-watch.mjs";
@@ -1037,7 +1038,8 @@ export const backend = {
           const agent = useAgent || hooksRuntime ? await prepareAgent({ owners,
             prompt: agentPrompt, cwd, url: contextRuntime?.url, authorization: contextKey, locale: contextRuntime?.locale ?? locale,
             context: useAgent, restricted, hooks: hooksRuntime, computer: computerRuntime ? { url: computerRuntime.url, authorization: computerRuntime.headers?.Authorization } : null,
-            agents: agentRuntime ? { url: agentRuntime.url, authorization: agentRuntime.headers?.Authorization } : null,
+            // ply_delegate は説明を短くした口で渡す（長いと agy がツールの宣言から落とす。core/agent-bridge.mjs の briefUrl）
+            agents: agentRuntime ? { url: briefUrl(agentRuntime.url), authorization: agentRuntime.headers?.Authorization } : null,
             browser: browserRuntime ? { url: browserRuntime.url, authorization: browserRuntime.headers?.Authorization } : null,
             control: controlRuntime ? { url: controlRuntime.url, authorization: controlRuntime.headers?.Authorization, env: controlRuntime.env } : null, held: Boolean(plan) }) : null;
           const held = plan ? createHeldAcp({ client: plan.client, lifetime: 'conversation', childPrefix: ACP_CHILD_PREFIX }) : null;
@@ -1124,9 +1126,11 @@ export const backend = {
               ...(scanError ? { error: scanError } : {}), ...(scanDiagnostics ? { diagnostics: scanDiagnostics } : {}), ...(scanLimited ? { limited: true } : {}) }
           : null;
         const injectedText = injected.map((e) => agentT(locale, 'context.instructionsFrom', { path: e.path, scope: e.appliesTo ?? agentT(locale, 'context.allDirectories'), content: e.content })).join('\n\n') || null;
-        // ply_agents の説明と Pleiad の指示は発言の本文の前に毎ターン足す。控えに残すのは人が書いた分だけ（sent）
+        // ply_agents の説明と Pleiad の指示は発言の本文の前に毎ターン足す。控えに残すのは人が書いた分だけ（sent）。
+        // ツールの説明を短くした ply_delegate の使い方（kind の一覧・引数の決まり）もここで渡す
         const promptText = [injectedText, agentRuntime?.instructions ?? addedInstructions,
-          agentRuntime && agentT(agentLocale, 'antigravity.delegationDelivery'), visualizeInstructions, sent].filter(Boolean).join('\n\n');
+          agentRuntime && agentT(agentLocale, 'antigravity.delegationDelivery'),
+          agentRuntime?.delegateGuide && agentT(agentLocale, 'antigravity.delegateGuide', { guide: agentRuntime.delegateGuide }), visualizeInstructions, sent].filter(Boolean).join('\n\n');
         steered = createAcpSteer({ client, sessionId: conversationId, emit, ready: () => prompting && !closing && !fatal && !local.signal.aborted,
           onSent: () => {}, confirmOnAccept: true, onCall: () => control?.persistSteer?.() ?? control?.touch?.() });
         if (control) { control.handle = { sessionId: conversationId, get conversationId() { return conversationId; } }; control.steer = (item) => steered.steer(item); control.steerConfirms = true; }
