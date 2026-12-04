@@ -109,6 +109,7 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     './agent-browser-bin.cjs': { prepareAgentBrowserBin: () => '' },
     './shell-env.cjs': { applyLoginShellEnv: async () => false },
     './notifications.cjs': { createDesktopNotifications: () => () => {} },
+    './window-front.cjs': { watchWindowFront: () => ({ get: () => true, check: () => true, dispose: () => {} }) },
     './worker-messages.cjs': workerMessages,
     './plus-link.cjs': plusLink,
     // 起動の失敗の理由は、サーバーが書いた logs\server.log の末尾（core/server-log.mjs）
