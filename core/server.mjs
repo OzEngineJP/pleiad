@@ -8686,6 +8686,8 @@ function endpointHeld(backend, id) {
   return limitedSlots.list(backend).filter(s => s.account === endpointSlot(id))
     .map(s => ({ model: s.model ?? null, reason: 'recently_limited', until: new Date(s.until).toISOString(), resetsAt: s.resetsAt != null ? new Date(s.resetsAt).toISOString() : null }));
 }
+// 会話が空くのを待つ者の一覧。outbox の changed が起動中（recover）から notifyFree を呼ぶので、outbox より前に作る（後だと初期化前に触れて起動が落ちる）
+const freeWaiters = new Map();   // sessionId -> Set<() => void>
 const outbox = createMessageQueue({
   store,
   discard: discardQueuedBotMessage,
@@ -11590,7 +11592,6 @@ async function compactWritableConversation(sessionId, trigger = 'manual') {
   }
   return runTurn({ sessionId, prompt: '/compact' }, () => {}, { compact: trigger });
 }
-const freeWaiters = new Map();   // sessionId -> Set<() => void>
 function notifyFree(id) {
   for (const done of [...(freeWaiters.get(id) ?? [])]) done();
 }
