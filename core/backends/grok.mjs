@@ -16,6 +16,7 @@ import { undelivered } from './undelivered.mjs';
 import { createGrokMapper } from './grok-normalize.mjs';
 import { createAcpSteer, PROTOCOL_REJECT_CODES } from './acp-steer.mjs';
 import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
+import { createAcpCloseTracker } from './acp-close-tracker.mjs';
 import { writeTurnPlugin, writeNativeShellOffProfile } from './grok-hooks.mjs';
 import { grokQuota } from './grok-usage.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
@@ -100,6 +101,7 @@ function spawnArgs(model, effort) {
 
 export function createGrokBackend({ Acp = null, command = () => cliCommand('grok'), dataDir = store.dataDir, cancelGraceMs = 2000, accountScope = null } = {}) {
   const cache = new Map(), rows = new Map(), active = new Map(), queues = new Map(), childSessions = new Map();
+  const historyCloses = createAcpCloseTracker({ label: 'grok' });
   const endpointHomes = new Map();
   let endpointHomesLoaded = false, endpointHomesLoad = null, endpointHomesWrite = Promise.resolve();
   const dataPath = () => path.resolve(typeof dataDir === 'function' ? dataDir() : dataDir);
@@ -263,6 +265,11 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
     subagentToolsAbsent: 'subagent_spawned / finished の通知から子を控えるので、ツール名では見分けない', // i18n-ignore: 契約の申告の理由（開発者向け）
     modes,
     get activeCount() { return active.size; },
+    /** サーバーの終了時に、履歴を読むためだけに起こした CLI を残さない。走っているターン（active）はここでは止めない。 */
+    async shutdown() {
+      await historyCloses.shutdown();
+      await Promise.allSettled([...scopedBackends.values()].map(backend => backend.shutdown?.()));
+    },
     async forAccount(account) {
       const { dir, env } = await prepareGrokAccount(account, typeof dataDir === 'function' ? dataDir() : dataDir);
       const key = path.resolve(dir);
@@ -347,6 +354,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
     async setTitle(sessionId, title) {
       const cwd = await cwdFor(sessionId);
       if (!cwd || !command()) return;
+      await historyCloses.wait(sessionId);
       const client = await openSessionClient(sessionId, cwd);
       try {
         await client.call('_x.ai/session/rename', { sessionId, title: String(title ?? '') });
@@ -362,6 +370,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
       }
       const cwd = await cwdFor(sessionId);
       if (!cwd || !command()) throw new Error('Grok session directory is unavailable');
+      await historyCloses.wait(sessionId);
       const client = await openSessionClient(sessionId, cwd);
       try {
         const result = await client.call('_x.ai/session/fork', {
@@ -387,13 +396,15 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
       return serial(id, async () => {
         if (cache.has(id)) return cache.get(id).messages();
         const mapper = createGrokMapper(id);
-        let client;
+        let client, finishClose;
         try {
+          await historyCloses.wait(id);
           client = await openSessionClient(id, cwd, [], { onUpdate: p => { if (p.sessionId === id) mapper.accept(p.update); } });
+          finishClose = historyCloses.begin(id, client);
           await client.call('session/load', { sessionId: id, cwd, mcpServers: [] });
           remember(id, mapper); return mapper.messages();
         } catch { return []; } // The common conversation keeps its persisted transcript.
-        finally { if (client) await client.close(); }
+        finally { finishClose?.(); }
       });
     },
     async listSubagents(id) { return [...(childSessions.get(id)?.keys() ?? [])]; },
@@ -551,6 +562,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
             sentText = typeof card.sent === 'string' ? card.sent : String(args.prompt ?? '');
             shownText = typeof card.shown === 'string' ? card.shown : String(args.prompt ?? '');
             held = createHeldAcp({ source: adopt.source });
+            await historyCloses.wait(sessionId);
             client = await openClient(cwd, [], handlers, extraEnv, { held, adopt: { promptId } });
             check();
             mapper = createGrokMapper(sessionId, mapEmit, { windowTokens: null });
@@ -576,6 +588,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
             held = plan ? createHeldAcp({ client: plan.client }) : null;
             if (args.shellRuntime?.nativeOff) shellProfile = await writeNativeShellOffProfile(path.join(dataDir, 'grok-shell-policy'));
             const launchArgs = [...spawnArgs(model, effort), ...(shellProfile ? ['--agent-profile', shellProfile.file] : [])];
+            await historyCloses.wait(sessionId);
             client = await openClient(cwd, launchArgs, handlers, extraEnv, { held });
             // Grok reads the agent profile during ACP startup; the live process retains the resolved policy.
             shellProfile?.cleanup(); shellProfile = null;
@@ -715,6 +728,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
       if (!client) {
         const cwd = await cwdFor(id);
         if (cwd && command()) {
+          await historyCloses.wait(id);
           try { client = await openSessionClient(id, cwd); } catch {}
         }
       }

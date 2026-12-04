@@ -13562,6 +13562,10 @@ function shutdownServer({ stopHeld = false } = {}) {
     server.close();
     await sessionSearch.stop().catch(() => {});
     server.closeAllConnections?.();
+    // 履歴を読むためだけに起こした Devin/Grok の CLI は、返事を待たずに裏で終わらせている。ここで終了を待って残さない
+    await Promise.all(listBackends().map(async backend => {
+      await backend.shutdown?.().catch(error => console.error(`  ${backend?.id ?? 'backend'}: shutdown failed:`, error?.message ?? error));
+    }));
     // ファイルのページと隔離のリスナーも放す（新しいサーバーが同じ port を取る）
     if (pageListeners) await Promise.race([pageListeners.close(), new Promise(resolve => setTimeout(resolve, 1000))]).catch(() => {});
     htmlKeys.close();
