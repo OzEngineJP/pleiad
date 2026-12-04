@@ -239,20 +239,24 @@ export default async function(t) {
     t.ok('依頼元が忙しくても途中送信できるなら無音を知らせる', steered.silent[0].minutes === 5);
   } finally { await steered.close(); }
 
-  // 無音通知の配送に失敗しても、続いている停滞なら無音の長さを置いてやり直す。
-  // 1 回の失敗で silenceNotifiedAt が残り、14 時間黙ったまま知らせない状態（issue #112）にしない
+  // 無音通知の配送に失敗したら「まだ渡せていない」ことを保ち、依頼元のターンが空いたときに1回だけ渡し直す。
+  // 無音の長さを置いて何度も送り直さない（issue #112）
   let silenceCalls = 0;
   const retry = await fixture({ silenceMinutes: 5, deliverSilence: async (task, minutes) => {
     silenceCalls += 1;
     retry.silent.push({ task, minutes });
-    return silenceCalls === 1 ? 'error' : 'ok';
+    return 'error';
   } });
   try {
     await retry.tick(5); await until(() => retry.silent.length === 1);
-    await retry.tick(9.99);
-    t.ok('無音通知の配送失敗を同じ見回りで繰り返さない', retry.silent.length === 1);
-    await retry.tick(10); await until(() => retry.silent.length === 2);
-    t.ok('無音通知の配送失敗は無音の長さを置いてやり直す', retry.silent.length === 2 && retry.silent[1].minutes === 10);
+    retry.ready = false;
+    await retry.tick(6);
+    t.ok('依頼元のターンが空くまでは渡し直さない', retry.silent.length === 1);
+    retry.ready = true;
+    await retry.tick(7); await until(() => retry.silent.length === 2);
+    t.ok('依頼元のターンが空いたとき、無音の長さを待たず1回渡し直す', retry.silent.length === 2 && retry.silent[1].minutes === 7);
+    await retry.tick(8); await retry.tick(12);
+    t.ok('渡し直しも失敗したら、同じ停滞を何度も送り直さない', retry.silent.length === 2, JSON.stringify(retry.silent.map(x => x.minutes)));
   } finally { await retry.close(); }
 
   for (const locale of ['en', 'ja']) for (const supported of [true, false]) {
