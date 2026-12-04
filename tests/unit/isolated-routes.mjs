@@ -52,10 +52,21 @@ async function routeChecks(t, scratch) {
   await fs.mkdir(outside);
   await fs.writeFile(path.join(outside, 'o.txt'), 'outside');
   const entry = path.join(work, 'chart.html');
-  const html = '<!doctype html><html><head><title>c</title></head><body><img src="assets/a.png"><script>fetch("assets/d.json")</script></body></html>';
+  const html = '<!doctype html><html><head><title>c</title></head><body><img src="assets/a.png"><video src="assets/clip.mp4"></video><script>fetch("assets/d.json")</script></body></html>';
   await fs.writeFile(entry, html);
   await fs.writeFile(path.join(work, 'assets', 'a.png'), 'PNG');
   await fs.writeFile(path.join(work, 'assets', 'd.json'), '{"d":1}');
+  // 頭出しの試験用: バイトの値が位置で決まる 3000 バイト（動画・音声の代わり）
+  const clip = Buffer.from(Array.from({ length: 3000 }, (_, i) => i % 251));
+  await fs.writeFile(path.join(work, 'assets', 'clip.mp4'), clip);
+  // 32 MiB を超える動画（疎なファイル）。束の上限（1 ファイル 8 MiB）に入らないよう、別のフォルダーに置く
+  const big = path.join(scratch, 'big');
+  await fs.mkdir(big);
+  await fs.writeFile(path.join(big, 'index.html'), '<video src="huge.mp4"></video>');
+  for (const name of ['huge.mp4', 'huge.bin']) {
+    await fs.writeFile(path.join(big, name), '');
+    await fs.truncate(path.join(big, name), 33 * 1024 * 1024);
+  }
   await fs.writeFile(path.join(work, 'page2.html'), '<p>two</p>');
   await fs.writeFile(path.join(work, '.env'), 'SECRET=1');
   // Shift_JIS の「表」（0x95 0x5C）。UTF-8 としては読めない
@@ -105,6 +116,59 @@ async function routeChecks(t, scratch) {
     const cached = await request({ port, pathname: viz('assets/a.png'), headers: { 'if-none-match': png.headers.etag } });
     t.ok('束の中のファイルは型と etag 付きで返し、同じなら 304', png.status === 200 && png.body === 'PNG' && png.headers['content-type'] === 'image/png'
       && png.headers['access-control-allow-origin'] === '*' && cached.status === 304 && cached.raw.length === 0);
+    const rangeKey = htmlKeys.issue({ sessionId: 's1', path: entry });
+    const bigKey = htmlKeys.issue({ sessionId: 's1', path: path.join(big, 'index.html') });
+    // 動画・音声の頭出し（Range）: HTML 以外は Accept-Ranges: bytes で、単一の範囲に 206 と Content-Range で応える
+    const ranged = async (base, extra = {}) => {
+      const ask = (range, more = {}) => request({ port, pathname: base, headers: { range, ...extra, ...more } });
+      const whole = await request({ port, pathname: base, headers: extra });
+      const mid = await ask('bytes=1000-1999');
+      const open = await ask('bytes=2900-');
+      const tail = await ask('bytes=-100');
+      const past = await ask('bytes=3000-');
+      const inverted = await ask('bytes=5-2');
+      const multi = await ask('bytes=0-1,5-6');
+      const garbage = await ask('items=0-1');
+      const head = await request({ port, pathname: base, method: 'HEAD', headers: { range: 'bytes=0-9', ...extra } });
+      const clamp = await ask('bytes=2990-99999');
+      return { whole, mid, open, tail, past, inverted, multi, garbage, head, clamp };
+    };
+    for (const [label, base] of [['/viz/', viz('assets/clip.mp4')], ['/f/', `/f/${rangeKey}/assets/clip.mp4`]]) {
+      const r = await ranged(base);
+      t.ok(`${label}: 範囲なしは 200 で全体、Accept-Ranges: bytes を付ける`,
+        r.whole.status === 200 && r.whole.raw.equals(clip) && r.whole.headers['accept-ranges'] === 'bytes' && r.whole.headers['content-length'] === '3000');
+      t.ok(`${label}: bytes=a-b は 206・Content-Range・その範囲だけ（CSP などの保護は同じまま）`,
+        r.mid.status === 206 && r.mid.headers['content-range'] === 'bytes 1000-1999/3000' && r.mid.headers['content-length'] === '1000'
+        && r.mid.raw.equals(clip.subarray(1000, 2000)) && r.mid.headers['accept-ranges'] === 'bytes' && r.mid.headers['content-type'] === 'video/mp4'
+        && csp(r.mid).startsWith('sandbox ') && r.mid.headers['x-content-type-options'] === 'nosniff');
+      t.ok(`${label}: bytes=a- は終端まで、bytes=-n は末尾 n バイト、終端を超える指定は縮める`,
+        r.open.status === 206 && r.open.headers['content-range'] === 'bytes 2900-2999/3000' && r.open.raw.equals(clip.subarray(2900))
+        && r.tail.status === 206 && r.tail.headers['content-range'] === 'bytes 2900-2999/3000' && r.tail.raw.equals(clip.subarray(2900))
+        && r.clamp.status === 206 && r.clamp.headers['content-range'] === 'bytes 2990-2999/3000');
+      t.ok(`${label}: 範囲外は 416 と Content-Range: bytes */<長さ>（a > b は壊れた指定なので無視して 200）`,
+        r.past.status === 416 && r.past.headers['content-range'] === 'bytes */3000' && r.inverted.status === 200 && r.inverted.raw.equals(clip));
+      t.ok(`${label}: 複数の範囲・知らない単位は無視して 200 で全体`,
+        r.multi.status === 200 && r.multi.raw.equals(clip) && r.garbage.status === 200 && r.garbage.raw.equals(clip));
+      t.ok(`${label}: HEAD の範囲は中身なしで 206 と長さだけ`, r.head.status === 206 && r.head.raw.length === 0 && r.head.headers['content-length'] === '10');
+    }
+    const vizEtag = (await request({ port, pathname: viz('assets/clip.mp4') })).headers.etag;
+    const ifRangeOk = await request({ port, pathname: viz('assets/clip.mp4'), headers: { range: 'bytes=0-9', 'if-range': vizEtag } });
+    const ifRangeStale = await request({ port, pathname: viz('assets/clip.mp4'), headers: { range: 'bytes=0-9', 'if-range': '"stale"' } });
+    t.ok('/viz/: If-Range が etag と合えば 206、合わなければ全体の 200', ifRangeOk.status === 206 && ifRangeStale.status === 200 && ifRangeStale.raw.equals(clip));
+    const htmlRange = await request({ port, pathname: `/f/${rangeKey}/page2.html`, headers: { range: 'bytes=0-2' } });
+    const vizHtmlRange = await request({ port, pathname: viz('chart.html'), headers: { range: 'bytes=0-2', 'sec-fetch-dest': 'document' } });
+    t.ok('中身を書き換えて返す HTML は範囲の対象にしない（200 で全体・Accept-Ranges なし）',
+      htmlRange.status === 200 && htmlRange.body.endsWith('<p>two</p>') && !htmlRange.headers['accept-ranges']
+      && vizHtmlRange.status === 200 && vizHtmlRange.body === html && !vizHtmlRange.headers['accept-ranges']);
+    const hugeRange = await request({ port, pathname: `/f/${bigKey}/huge.mp4`, headers: { range: `bytes=${32 * 1024 * 1024 + 10}-${32 * 1024 * 1024 + 19}` } });
+    const hugeTail = await request({ port, pathname: `/f/${bigKey}/huge.mp4`, headers: { range: 'bytes=-5' } });
+    const hugeBin = await request({ port, pathname: `/f/${bigKey}/huge.bin`, headers: { range: 'bytes=0-9' } });
+    t.ok('32 MiB を超える動画は範囲の応答なら返せる（動画・音声の上限は外す）。動画・音声以外は今まで通り 413',
+      hugeRange.status === 206 && hugeRange.raw.length === 10 && hugeRange.headers['content-range'] === `bytes ${32 * 1024 * 1024 + 10}-${32 * 1024 * 1024 + 19}/${33 * 1024 * 1024}`
+      && hugeTail.status === 206 && hugeTail.raw.length === 5 && hugeBin.status === 413);
+    const rangeDenied = await Promise.all([`/f/${rangeKey}/.env`, `/f/${rangeKey}/out-link/o.txt`, `/f/${rangeKey}/%2e%2e/outside/o.txt`]
+      .map(pathname => request({ port, pathname, headers: { range: 'bytes=0-2' } })));
+    t.ok('Range を付けても、ドットの名前・フォルダーの外は 404 のまま', rangeDenied.every(res => res.status === 404), rangeDenied.map(res => res.status).join(','));
     const json = await request({ port, pathname: viz('assets/d.json') });
     t.ok('文字のファイルは utf-8', json.headers['content-type'] === 'application/json; charset=utf-8' && json.body === '{"d":1}');
     const upper = await request({ port, pathname: viz('ASSETS/A.PNG') });
