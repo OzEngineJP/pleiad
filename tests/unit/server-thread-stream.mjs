@@ -1,7 +1,7 @@
 // スレッドの bot の書きかけの流し: 3 つ目の窓口 thread（watchSession { slot: 'thread', channelId, threadId }）。
 // fake バックエンドでサーバーを立て、スレッドの bot が書いている最中を、宣言した接続・別のスレッドを宣言した接続・main だけの接続（スマホ・中継と同じ）・
 // 宣言していない接続の 4 本で確かめる。LLM もネットワークも要らない。
-//   - 流れ（text.delta・text.end・tool.start）は、そのスレッドの窓口を宣言した接続だけに足して届く（保存は今のまま）
+//   - 文章の流れ（text.delta・text.end）は、そのスレッドの窓口を宣言した接続だけに足して届く（保存は今のまま）
 //   - 窓口を宣言した返事に、いま書いている途中の分（伏せたあとの写し）が載る
 //   - 秘密情報の値は流れにも写しにも出ない
 //   - 窓口を外す・別のスレッドへ替えれば届かない。ほかの接続（main だけ）への配達は増えない
@@ -70,15 +70,15 @@ export default async function (t) {
     const got = await sub.cmd('watchSession', { slot: 'thread', channelId: dev.id, threadId: root.id });
     const snap = got?.threadStream?.find((x) => x.sessionId === s);
     const snapText = textOf(snap?.events ?? []);
-    t.ok('窓口を宣言した返事に、いま書いている途中の分（書き終えた一文と区切り）が載る', Boolean(snap) && snapText.includes('最初に') && snap.events.some((e) => e.type === 'tool.start'), JSON.stringify(got).slice(0, 400));
+    t.ok('窓口を宣言した返事に、いま書いている途中の分が載る（道具の開始は文章の区切りではないので載らない）', Boolean(snap) && snapText.includes('最初に') && !snap.events.some((e) => e.type === 'tool.start'), JSON.stringify(got).slice(0, 400));
     t.ok('返事の写しは秘密情報を伏せている', !snapText.includes(SECRET) && snapText.includes('***'), snapText);
-    t.ok('返事の写しは流れの 3 種類だけ', (snap?.events ?? []).every((e) => THREAD_STREAM_EVENTS.has(e.type)), JSON.stringify((snap?.events ?? []).map((e) => e.type)));
+    t.ok('返事の写しは文章の流れの 2 種類だけ', (snap?.events ?? []).every((e) => THREAD_STREAM_EVENTS.has(e.type)), JSON.stringify((snap?.events ?? []).map((e) => e.type)));
     t.ok('写しの出来事には通し番号が付く（画面が生の流れと重ねて 2 度書かないため）', (snap?.events ?? []).every((e) => Number.isFinite(e.streamSeq)), JSON.stringify(snap?.events));
 
     await Promise.all([endOf(sub, s, fromSub), endOf(phone, s, fromPhone), endOf(runner, s, fromRunner), endOf(other, s, fromOther)]);
     await sleep(100);
 
-    // 窓口を宣言した接続には、このあとの流れが（流れの 3 種類だけ）届く。伏せてある
+    // 窓口を宣言した接続には、このあとの文章の流れが（2 種類だけ）届く。伏せてある
     const live = streamOf(sub, fromSub, s);
     t.ok('窓口を宣言した接続に、流れ（text.delta・text.end）だけが届く（道具の結果・稼働の表示などは来ない）', live.length > 0 && live.every((e) => THREAD_STREAM_EVENTS.has(e.type)), JSON.stringify(countsOf(live)));
     t.ok('宣言のあとに書かれた本文が届く（宣言の前の分は写しで、重ならない）', textOf(live).includes('をもう一度') && !textOf(live).includes('最初に'), textOf(live));
@@ -120,7 +120,7 @@ export default async function (t) {
     await sleep(100);
     const again = streamOf(sub, from, s);
     t.ok('宣言したあとに始まったターンの流れは頭から届く', textOf(again).includes('もう一度流す'), textOf(again));
-    t.ok('そのターンも流れの 3 種類だけ', again.every((e) => THREAD_STREAM_EVENTS.has(e.type)), JSON.stringify(countsOf(again)));
+    t.ok('そのターンも文章の流れの 2 種類だけ', again.every((e) => THREAD_STREAM_EVENTS.has(e.type)), JSON.stringify(countsOf(again)));
     t.ok('通し番号は増え続ける（流し直しと重ねても 2 度書かない）', again.every((e, i) => i === 0 || e.streamSeq > again[i - 1].streamSeq), JSON.stringify(again.map((e) => e.streamSeq)));
 
     // ---- 窓口を別のスレッドへ替えれば、元のスレッドの流れは届かない

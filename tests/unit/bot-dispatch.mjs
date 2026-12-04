@@ -224,7 +224,7 @@ export default async function (t) {
         t.ok('返事より先に途中送信が届いたら、空の投稿は取り下げ、道具の前の返事は新しい投稿に表示される',
           removed.includes(empty.id) && second.id !== empty.id && second.text === visible, JSON.stringify({ removed, posts: w.posts }));
         w.d.onTurnEvent(w.turn, { type: 'tool.start', id: 't1', name: 'Read', input: {} });
-        w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '追加の投稿への返事' });
+        w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '\n\n追加の投稿への返事' });
         await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
         t.ok('新しい投稿の返事は、次の道具を呼んでも同じ投稿に残る', second.text === `${visible}\n\n追加の投稿への返事` && second.state === 'done'
           && w.posts.filter((p) => p.turn && p !== empty).length === 1, JSON.stringify(w.posts));
@@ -688,14 +688,14 @@ export default async function (t) {
         t.ok('E1-3: 書き始めの断片（a・abc・abc12）と、短い文章が終わった後も、投稿は「…」のまま', fragments.every((x) => x === PLACEHOLDER), JSON.stringify(fragments));
         const narration = 'まず README を開いて、最初の行がどう書かれているかを、周りの行の書き方と合わせて確かめます。';
         t.ok('長い文章は文の切れ目まで出し、前の短い文章も残す', await feed({ type: 'text.delta', text: `${narration}そして` }) === `abc12\n\n${narration}`);
-        t.ok('道具を呼んでも前の文章を投稿に残す', (await feed({ type: 'tool.start', id: 'x', name: 'Read', input: {} }))?.includes(`${narration}そして`));
-        t.ok('道具の後の短い断片は、書き終えるまで表示しない', (await feed({ type: 'text.delta', text: '12' }))?.includes(`${narration}そして`));
+        t.ok('道具を呼んでも前の文章を投稿に残す（道具は文の切れ目にしない）', (await feed({ type: 'tool.start', id: 'x', name: 'Read', input: {} })) === `abc12\n\n${narration}`);
+        t.ok('道具の後の短い断片は、書き終えるまで表示しない', (await feed({ type: 'text.delta', text: '12' })) === `abc12\n\n${narration}`);
         await feed({ type: 'text.end' });
         const answer = '一行目は中央寄せの画像タグで、そこから先にプロジェクトの紹介と使い方の説明が順に続いています。';
         t.ok('次の返事を流す間も前の文章と文の切れ目まで出す', (await feed({ type: 'text.delta', text: `${answer}詳しくは` }))?.includes(answer));
         w.turns.delete('s1');
         await d.onTurnEnd(turn, { outcome: 'ok' });
-        t.ok('終わりには短い文・独り言・最後の文を順番どおり全て残す', turnPost().text === `abc12\n\n${narration}そして\n\n12\n\n${answer}詳しくは` && turnPost().state === 'done', JSON.stringify(turnPost()));
+        t.ok('終わりには短い文・独り言・最後の文を順番どおり全て残す（道具の前後は文字どおりつなぐ）', turnPost().text === `abc12\n\n${narration}そして12\n\n${answer}詳しくは` && turnPost().state === 'done', JSON.stringify(turnPost()));
 
         // bot 自身が書いた本文（進捗のチェックリスト）は、独り言を引っ込めるときにも上書きしない
         const own = world('plain');
@@ -724,14 +724,18 @@ export default async function (t) {
         const narr = 'Server name is empty. Let me check the call_op schema.';
         const answer = 'いまは D:/dev/pleiad で作業しています。';
         const tool = { type: 'tool.start', id: 't1', name: 'call_op', input: {} };
-        const agy = await run([{ type: 'text.delta', text: narr }, tool, { type: 'text.delta', text: answer }, { type: 'text.end' }], `${narr}${answer}`);
-        t.ok('Antigravity の道具前後の文章を順番に残す', agy.text === `${narr}\n\n${answer}` && agy.state === 'done', JSON.stringify(agy));
+        const agy = await run([{ type: 'text.delta', text: narr }, tool, { type: 'text.delta', text: `\n\n${answer}` }, { type: 'text.end' }], `${narr}\n\n${answer}`);
+        t.ok('Antigravity の道具前後の文章を順番に残す（段落の空行は本文の文字から）', agy.text === `${narr}\n\n${answer}` && agy.state === 'done', JSON.stringify(agy));
         const claude = await run([{ type: 'text.delta', text: narr }, { type: 'text.end' }, tool, { type: 'text.delta', text: answer }, { type: 'text.end' }], answer);
         t.ok('Claude・Codex の道具前後で分かれた文章を順番に残す', claude.text === `${narr}\n\n${answer}`);
         const plain = await run([{ type: 'text.delta', text: `${narr}${answer}` }, { type: 'text.end' }], `${narr}${answer}`);
         t.ok('道具を呼ばなかったターンも文章を保つ', plain.text === `${narr}${answer}`);
         const tail = await run([{ type: 'text.delta', text: narr }, tool], narr);
         t.ok('道具の後に文が無くても、道具の前の文を残す', tail.text === narr);
+        const beforeTool = '先ほどは少しお休みに入ってしまっていましたが、無事お話し';
+        const afterTool = 'できるようになりました。';
+        const continuous = await run([{ type: 'text.delta', text: beforeTool }, tool, { type: 'text.delta', text: afterTool }, { type: 'text.end' }], `${beforeTool}${afterTool}`);
+        t.ok('文の途中をまたぐ道具で空行を入れない（Antigravity の assistant 発言の写しと同じ）', continuous.text === `${beforeTool}${afterTool}`, JSON.stringify(continuous));
         const long = await run([{ type: 'text.delta', text: '長'.repeat(20_100) }, { type: 'text.end' }], '使わない');
         t.ok('投稿の 20,000 文字上限を守って末尾を省略する', long.text.length === 20_000 && long.text.endsWith('…'));
       }
