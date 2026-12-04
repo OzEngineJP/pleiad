@@ -47,10 +47,19 @@ const backend = { async getMessages(id) {
 const titles = { hosted: "保存済みの会話", empty: "空の会話", native: "native" };
 const rows = ["hosted", "empty", "native"].map((id) => ({ id, title: titles[id], status: null, cwd: "D:\dev\app", backend: "fake", lastModified: Date.now() - 60_000, delegation: null }));
 let worker;
+let clock = 1_000_000;
+const refreshPosts = [];
+const OPEN_DELAY = 40;
 const search = createHostSessionSearch({
   file: path.join(scratch, "search-index.db"),
   listSessions: async () => rows, resolveBackend: async () => backend,
-  createWorker: options => (worker = new Worker(new URL('../../core/session-search-worker.mjs', import.meta.url), options)),
+  openDelayMs: OPEN_DELAY, openGapMs: 60_000, now: () => clock,
+  createWorker: options => {
+    worker = new Worker(new URL('../../core/session-search-worker.mjs', import.meta.url), options);
+    const post = worker.postMessage.bind(worker);
+    worker.postMessage = message => { if (message?.method === "refresh") refreshPosts.push(message.args[0]); return post(message); };
+    return worker;
+  },
 });
 await search.search({ query: "" });
 await search.idle();
@@ -90,6 +99,44 @@ assert.equal(reads.length, before, "渡した履歴があれば getMessages を�
 search.refresh("native");
 await search.idle();
 assert.equal(await ids("gamma"), "native", "渡さない refresh は読み直す（前に渡した履歴を使い回さない）");
+
+// 会話を開いたとき（refreshOpened）は、開いた直後の読み込みと重ねず後に回し、続けて開き直しても 1 回にまとめる
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const readsBeforeOpen = reads.length;
+let posts = refreshPosts.length;
+clock += 61_000;
+search.refreshOpened("native", [{ role: "user", uuid: "n1", text: "opened-first" }]);
+search.refreshOpened("native", [{ role: "user", uuid: "n1", text: "opened-zeta" }]);
+await sleep(5);
+assert.equal(refreshPosts.length, posts, "開いた直後にはワーカーへ読み直しを頼まない");
+assert.equal(await ids("gamma"), "native", "頼むまでは前の写しのまま");
+for (let n = 0; refreshPosts.length === posts && n < 100; n++) await sleep(OPEN_DELAY);
+assert.equal(refreshPosts.length, posts + 1, "openDelayMs 後に 1 回だけ頼む（idle を待たずに）");
+await search.idle();
+assert.equal(await ids("opened-zeta"), "native", "最後に開いたときの履歴で写しを置き換える");
+assert.equal(await ids("opened-first"), "", "まとめた前の回の履歴は使わない");
+assert.equal(reads.length, readsBeforeOpen, "渡した履歴があれば getMessages を読まない");
+// 読み直したばかり（openGapMs の内）の会話は、開き直しても頼まない
+posts = refreshPosts.length;
+clock += 30_000;
+search.refreshOpened("native", [{ role: "user", uuid: "n1", text: "opened-too-soon" }]);
+await sleep(OPEN_DELAY * 3);
+await search.idle();
+assert.equal(refreshPosts.length, posts, "直前に読み直した会話は開いても頼まない");
+assert.equal(await ids("opened-too-soon"), "");
+// ターンの終わりの refresh は待たずに頼み、後に回した開いたときの読み直しを取り消す（全量を読み直す方が新しい）
+clock += 61_000;
+nativeText = "turn-end-eta";
+search.refreshOpened("native", [{ role: "user", uuid: "n1", text: "opened-stale" }]);
+search.refresh("native");
+await search.idle();
+assert.equal(await ids("turn-end-eta"), "native", "ターンの終わりの refresh は開いたときの間引きに関わらず読み直す");
+assert.equal(await ids("opened-stale"), "", "取り消した開いたときの履歴は写さない");
+await sleep(OPEN_DELAY * 3);
+assert.equal(await ids("opened-stale"), "", "取り消した分が後から走らない");
+nativeText = "ターンで進んだ本文 gamma";
+search.refresh("native");
+await search.idle();
 let release;
 gate = new Promise(resolve => { release = resolve; });
 const reading = new Promise(resolve => { entered = resolve; });
@@ -114,11 +161,15 @@ const deleting = new Promise(resolve => { entered = resolve; });
 nativeText = "must-not-return";
 search.refresh("native");
 await deleting;
+clock += 61_000;
+search.refreshOpened("native", [{ role: "user", uuid: "n1", text: "opened-after-remove" }]);
 search.remove("native");
 rows.splice(rows.findIndex(row => row.id === "native"), 1);
 release();
+await sleep(OPEN_DELAY * 3);
 await search.idle();
 assert.equal(await ids("must-not-return"), "");
+assert.equal(await ids("opened-after-remove"), "", "消した会話を開いたときの後に回した読み直しは走らない");
 await search.stop();
 const reopened = createHostSessionSearch({ file: path.join(scratch, "search-index.db"), listSessions: async () => rows, resolveBackend: async () => backend });
 await reopened.start();

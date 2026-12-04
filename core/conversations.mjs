@@ -364,9 +364,45 @@ function executionMessageIds(record, backend) {
   return uuid => nativeUuid(uuid, backend, record.nativeId) ?? inherited?.get(uuid) ?? null;
 }
 
+// 中身が同じか（JSON にしたときに同じになるか。値が undefined の鍵は無いものとみなし、鍵の順は見ない）。
+// 会話を開くたびの読み直しで、変わっていない記録を保存の対象にしない（mergeMessages）
+function sameJson(a, b) {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameJson(a[i], b[i])) return false;
+    return true;
+  }
+  let keys = 0;
+  for (const key in a) {
+    if (a[key] === undefined) continue;
+    keys++;
+    if (!sameJson(a[key], b[key])) return false;
+  }
+  for (const key in b) if (b[key] !== undefined) keys--;
+  return keys === 0;
+}
+
+// 同じ発言の候補（前から順の通し番号）のうち、まだ使っていない最初の番号。無ければ -1。used は増えるだけなので、各候補の先頭は戻らない
+function firstUnused(used, ...lists) {
+  let best = -1;
+  for (const list of lists) {
+    if (!list) continue;
+    while (list.next < list.rows.length && used.has(list.rows[list.next])) list.next++;
+    const index = list.rows[list.next];
+    if (index !== undefined && (best < 0 || index < best)) best = index;
+  }
+  return best;
+}
+function addRow(map, key, index) {
+  const list = map.get(key);
+  if (list) list.rows.push(index); else map.set(key, { rows: [index], next: 0 });
+}
+
 // Preserve messages the native engine has compacted away; refresh matching messages in place.
+// 記録が変わったときだけ保存の印（_dirty）を付ける。開くたびの読み直しで、同じ履歴を書き直さない
 export function mergeMessages(record, recent, backend) {
-  record._dirty = true;
   const segment = record.messages.slice(record.base);
   const fork = record.forkIds;
   const inherited = fork && fork.nativeId === record.nativeId ? fork.messages : null;
@@ -396,17 +432,35 @@ export function mergeMessages(record, recent, backend) {
     return { m, raw };
   });
   if (rows.some(({ m }) => m.positional)) {
-    record.messages = [...record.messages.slice(0, record.base), ...alignPositional(segment, rows.map(({ m }) => m))];
+    const aligned = alignPositional(segment, rows.map(({ m }) => m));
+    if (aligned.length === segment.length && aligned.every((m, i) => sameJson(m, segment[i]))) return;
+    record.messages = [...record.messages.slice(0, record.base), ...aligned];
+    record._dirty = true;
     return;
   }
+  // 同じ発言は、uuid が有れば uuid（読み直した行の元の uuid でも）、無ければ uuid の無い記録の行から役割と本文で探す。
+  // 前から順に、まだ使っていない最初の行に当てる。足した行・当てた行は以後の候補にしない
+  const byUuid = new Map(), byText = new Map();
+  segment.forEach((old, index) => {
+    addRow(byUuid, old.uuid, index);
+    if (old.uuid) return;
+    let texts = byText.get(old.role);
+    if (!texts) byText.set(old.role, texts = new Map());
+    addRow(texts, old.text, index);
+  });
   const used = new Set();
+  let changed = false;
   for (const { m, raw } of rows) {
-    const at = segment.findIndex((old, index) => !used.has(index) && (m.uuid ? old.uuid === m.uuid || old.uuid === raw.uuid :
-      !old.uuid && old.role === m.role && old.text === m.text));
-    if (at < 0) { segment.push(m); used.add(segment.length - 1); }
-    else { m.uuid = segment[at].uuid; segment[at] = m; used.add(at); }
+    const at = m.uuid ? firstUnused(used, byUuid.get(m.uuid), raw.uuid !== m.uuid ? byUuid.get(raw.uuid) : null)
+      : firstUnused(used, byText.get(m.role)?.get(m.text));
+    if (at < 0) { segment.push(m); used.add(segment.length - 1); changed = true; continue; }
+    used.add(at);
+    m.uuid = segment[at].uuid;
+    if (!sameJson(m, segment[at])) { segment[at] = m; changed = true; }
   }
+  if (!changed) return;
   record.messages = [...record.messages.slice(0, record.base), ...segment];
+  record._dirty = true;
 }
 
 // 引き継ぎの文を人が書いた原文に戻す。先頭のメモや `!` の結果が前に付いた行（ACP の行。人が書いた分を "\n\n" でつなぐ）も、末尾の引き継ぎの文だけを戻す

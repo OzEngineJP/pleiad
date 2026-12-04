@@ -31,6 +31,7 @@ export default async function(t) {
   mergeMessages(r, largeImgMsg, "codex");
   const parsedRes = JSON.parse(r.messages.at(-1).toolCalls[0].result.text);
   t.ok("画像生成の巨大Base64はサニタイズされる", parsedRes.result === "[image saved to C:/images/test.png]");
+  dirtyContracts(t);
   const child = await promisify(execFile)(process.execPath,
     [fileURLToPath(new URL('../lib/conversations-compaction-worker.mjs', import.meta.url))], { timeout: 30000 });
   t.ok('圧縮の ID 変換・未送信・旧来会話・Claude の経路', child.stdout.includes('compaction contracts passed'));
@@ -42,6 +43,71 @@ export default async function(t) {
   t.ok('送った会話の削除は Pleiad の記録だけを消し、ネイティブの会話は残したまま一覧に戻さない（再起動の後も。ネイティブだけの行も消せる）', child.stdout.includes('delete contracts passed'), child.stdout + child.stderr);
   t.ok('分岐した会話は、閉じた Chrome の窓の静止画を自分の置き場へ複製して指す（元の会話の置き場が消えても残る）', child.stdout.includes('window shot fork contracts passed'), child.stdout + child.stderr);
   t.ok('ネイティブの分岐（Claude の SDK の forkSession。UUID を付け直して transcript だけを写す）でも、切り口までの提示を子へ写し、閉じた窓の静止画を複製し、添付の結び付けを新しい UUID へ移す', child.stdout.includes('native fork present contracts passed'), child.stdout + child.stderr);
+}
+
+// 会話を開くたびの読み直し（同じ履歴）では保存の印を付けない。変わったときだけ付け、当て方は前の findIndex の当て方と同じ
+function dirtyContracts(t) {
+  const tool = (id, text) => ({ id, name: "shell", input: { command: "ls" }, result: { text } });
+  const native = () => [{ uuid: "u1", role: "user", text: "q" }, { uuid: "a1", role: "assistant", text: "done", toolCalls: [tool("c1", "out")] }];
+  const r = { base: 0, nativeId: "n1", messages: [] };
+  mergeMessages(r, native(), "codex");
+  t.ok("新しい発言を足したら保存の印が付く", r._dirty === true && r.messages.length === 2);
+  r._dirty = false;
+  const kept = r.messages;
+  mergeMessages(r, native(), "codex");
+  t.ok("同じ履歴の読み直しでは保存の印を付けず、記録の並びも替えない", r._dirty === false && r.messages === kept && r.messages.length === 2);
+  const grown = native();
+  grown[1].toolCalls[0].result.text = "out (more)";
+  mergeMessages(r, grown, "codex");
+  t.ok("中身が変わった発言は置き換えて保存の印を付ける", r._dirty === true && r.messages[1].toolCalls[0].result.text === "out (more)" && r.messages.length === 2);
+  r._dirty = false;
+  const reordered = native().map((m) => Object.fromEntries(Object.entries(m).reverse()));
+  reordered[0].extra = undefined;
+  mergeMessages(r, [reordered[0]], "codex");
+  t.ok("鍵の順・undefined の鍵だけの違いは変更とみなさない", r._dirty === false);
+  const positional = { base: 0, messages: [] };
+  const replay = () => [{ role: "user", text: "q", positional: true }, { role: "assistant", text: "a", positional: true }];
+  mergeMessages(positional, replay(), "devin");
+  positional._dirty = false;
+  mergeMessages(positional, replay(), "devin");
+  t.ok("位置で当てる再生（ACP）も、同じ再生なら保存の印を付けない", positional._dirty === false && positional.messages.length === 2);
+
+  // 前の当て方（記録の区間を前から findIndex で探す）と、並び・中身が同じになる。uuid の有無・同じ本文・ライブの uuid を混ぜる
+  const reference = (record, recent, backend) => {
+    const segment = record.messages.slice(record.base), used = new Set();
+    for (const raw of recent) {
+      const m = { ...raw, backend };
+      if (typeof m.liveUuid === "string") m.uuid = m.liveUuid;
+      delete m.liveUuid;
+      const at = segment.findIndex((old, index) => !used.has(index) && (m.uuid ? old.uuid === m.uuid || old.uuid === raw.uuid :
+        !old.uuid && old.role === m.role && old.text === m.text));
+      if (at < 0) { segment.push(m); used.add(segment.length - 1); } else { m.uuid = segment[at].uuid; segment[at] = m; used.add(at); }
+    }
+    return [...record.messages.slice(0, record.base), ...segment];
+  };
+  let seed = 7;
+  const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const row = () => {
+    const m = { role: ["user", "assistant"][rand(2)], text: ["a", "b", "c"][rand(3)] };
+    const id = rand(5);
+    if (id < 3) m.uuid = `u${rand(4)}`; else if (id === 3) m.liveUuid = `l${rand(3)}`;
+    if (rand(3) === 0) m.at = rand(3);
+    return m;
+  };
+  // 鍵の順は見ない（同じ中身の行は前の行の形のまま残す）
+  const canon = (v) => JSON.stringify(v, (_, x) => x && typeof x === "object" && !Array.isArray(x)
+    ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
+  let same = 0, trials = 300;
+  for (let i = 0; i < trials; i++) {
+    const old = Array.from({ length: rand(7) }, () => ({ ...row(), backend: "codex" })).map((m) => { if (m.liveUuid) { m.uuid = m.liveUuid; delete m.liveUuid; } return m; });
+    const base = old.length ? rand(old.length) : 0;
+    const recent = Array.from({ length: rand(7) }, row);
+    const expected = reference({ base, messages: structuredClone(old) }, structuredClone(recent), "codex");
+    const record = { base, messages: structuredClone(old) };
+    mergeMessages(record, structuredClone(recent), "codex");
+    if (canon(record.messages) === canon(expected) && Boolean(record._dirty) === (canon(expected) !== canon(old))) same++;
+  }
+  t.ok("読み直しの当て方は前と同じ（重複も欠けも出さない）で、並びが変わったときだけ保存の印を付ける", same === trials, `${same}/${trials}`);
 }
 
 // Run in a child with its own store: other suites import the store before this test runs.

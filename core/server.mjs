@@ -12837,10 +12837,11 @@ wss.on("connection", (ws, req) => {
             const interrupted = runtime.turns.has(sessionId) ? null : interruptedOf((await store.get(sessionId)).interrupted);
             const readStarted = Date.now();
             const { compactSummaries, ...data } = await timing.run('transcript', () => history.loadTranscript(sessionId, backend, { timing: timing.add }));
-            // 会話を開いたら、検索用のワーカーにも読み直しを頼む。
+            // 会話を開いたら、検索用のワーカーにも読み直しを頼む（開いた直後の読み込みが済んでから。続けて開き直しても 1 回）。
+            // 窓の手前を遡る読み（older）では頼まない。開いたときに頼んである
             const decorating = performance.now();
             // 読んだ履歴を渡し、Codex のように記録を自分で読めない相手の履歴をもう一度読ませない。
-            if (!msg.args?.outline) sessionSearch.refresh(sessionId, data.messages);
+            if (!msg.args?.outline && !msg.args?.older) sessionSearch.refreshOpened(sessionId, data.messages);
             // 入力欄の `!`: Pleiad が走らせた分の終了コードを付け、まだ渡していない分・走っている分を末尾に足す。
             // 渡さなかった分は、次の人の発言の前に差す
             data.messages = msg.args?.outline ? shellRuns.decorate(data.messages, sidecar, backend)
