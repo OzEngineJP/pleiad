@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sealNotice, openNotice, normalizeNotice, parseNotifyKey, generateNotifyKey, BLOB_BYTES, PLAIN_BYTES } from '../../core/notify/crypto.mjs';
-import { decideSend, normalizeDeviceSettings, normalizePcSettings, isViewed, ttlFor, SHORT_TURN_MS, STALE_DONE_MS, PRESENCE_TTL_MS, DEFAULT_DEVICE_SETTINGS } from '../../core/notify/policy.mjs';
+import { decideSend, relayReachable, normalizeDeviceSettings, normalizePcSettings, isViewed, ttlFor, SHORT_TURN_MS, STALE_DONE_MS, PRESENCE_TTL_MS, DEFAULT_DEVICE_SETTINGS } from '../../core/notify/policy.mjs';
 import { createPresence } from '../../core/notify/presence.mjs';
 import { createPushNotifier } from '../../core/notify/notifier.mjs';
 import { createNotifySettings } from '../../core/notify/settings.mjs';
@@ -57,6 +57,13 @@ export default async function (t) {
   t.ok('端末の設定は真偽だけを受け、知らない項目は捨てる', JSON.stringify(normalizeDeviceSettings({ enabled: 'yes', reply: false, extra: 1 })) === JSON.stringify({ ...DEFAULT_DEVICE_SETTINGS, reply: false }));
   t.ok('PC の設定の既定は 3 つとも入', JSON.stringify(normalizePcSettings(undefined)) === JSON.stringify({ done: true, reply: true, failed: true }));
   t.ok('寿命: 完了は 2 分、ほかは長い', ttlFor('done') === STALE_DONE_MS && ttlFor('approval') > STALE_DONE_MS && ttlFor('cancel') > STALE_DONE_MS);
+
+  // ── スマホへ届く道（設定 › 通知の「中継につながっていません」）──
+  const link = state => ({ state });
+  t.ok('relayReachable: 自前の中継がつながっていれば true', relayReachable({ connection: link('connected'), links: { own: link('connected'), plus: link('disabled') } }));
+  t.ok('relayReachable: Plus 経由だけつながっていても true（自前の中継が無効でも）', relayReachable({ connection: link('disabled'), links: { own: link('disabled'), plus: link('connected') } }));
+  t.ok('relayReachable: どちらも切れていれば false', !relayReachable({ connection: link('error'), links: { own: link('error'), plus: link('retrying') } }) && !relayReachable(null));
+  t.ok('relayReachable: links の無い古い形は connection だけ見る', relayReachable({ connection: link('connected') }) && !relayReachable({ connection: link('connecting') }));
 
   // ── 判定 ──
   const now = 1_000_000;

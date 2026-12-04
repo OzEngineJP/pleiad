@@ -181,6 +181,7 @@ import { createTodoBoards } from './plus/todo-boards.mjs';
 import { todoContext } from './brain/inner.mjs';
 import { createNotificationSources } from './notification-sources.mjs';
 import { createNotifySettings } from './notify/settings.mjs';
+import { relayReachable } from './notify/policy.mjs';
 import { createFolderUploads } from './folder-uploads.mjs';
 import { createImageImporter, testImportOrigin } from './image-import.mjs';
 import { createUrlGuard } from './mcp-url-guard.mjs';
@@ -1283,7 +1284,7 @@ const remoteStatus = async () => withResident(await remote.status());
 const notifyStatus = async () => ({
   pc: await notifySettings.pc(),
   devices: (await remote.devices()).filter(d => d.platform !== 'desktop'),
-  relayConnected: (await remote.status()).connection.state === 'connected',
+  relayConnected: relayReachable(await remote.status()),
 });
 let residentLast = '', residentStatus = null, residentWork = null, residentSeq = 0;
 async function postResident({ status, work } = {}) {

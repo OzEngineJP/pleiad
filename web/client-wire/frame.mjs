@@ -40,7 +40,7 @@ export function wireFrame() {
   app.SERVED_BUILD = document.querySelector('meta[name="pleiad-build"]')?.content ?? "";
   app.notifyPc = { done: true, reply: true, failed: true };
   app.shellStopped = false;
-  ({ watchingNow: app.watchingNow, openNotificationTarget: app.openNotificationTarget, completionNotifications: app.completionNotifications } = createClientCompletionNotifications({
+  ({ watchingNow: app.watchingNow, viewingChat: app.viewingChat, openNotificationTarget: app.openNotificationTarget, completionNotifications: app.completionNotifications } = createClientCompletionNotifications({
     get shellStopped() { return app.shellStopped; }, set shellStopped(value) { app.shellStopped = value; }, get notificationNavigation() { return app.notificationNavigation; },
     get openNotificationSettings() { return app.openNotificationSettings; }, get notifyPc() { return app.notifyPc; },
     get state() { return app.state; }, get modalWatchId() { return app.modalWatchId; },

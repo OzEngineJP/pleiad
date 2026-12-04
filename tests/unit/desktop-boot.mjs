@@ -141,6 +141,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './agent-browser-bin.cjs': { prepareAgentBrowserBin: () => '' },
     './shell-env.cjs': { applyLoginShellEnv: options => { calls.bootSteps.push('shell-env:start'); return shellEnv({ env, options }).then(result => { calls.bootSteps.push('shell-env:done'); return result; }); } },
     './notifications.cjs': { createDesktopNotifications: () => notice => { calls.notification = notice; } },
+    './window-front.cjs': { watchWindowFront: () => ({ get: () => true, check: () => true, dispose: () => {} }) },
     './server-boot.cjs': serverBoot,
     './boot-wait.cjs': bootWait,
     './process.cjs': { forkUtility: (file, args, options) => electron.utilityProcess.fork(file, args, options) },

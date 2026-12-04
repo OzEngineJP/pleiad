@@ -207,4 +207,38 @@ export default async function(t) {
   t.ok('前面の窓を読めない OS では isFocused まで', windowInFront?.(win(), null) === true);
   t.ok('最小化・隠れた・フォーカスの無い窓は前面ではない', [{ isMinimized: () => true }, { isVisible: () => false }, { isFocused: () => false }]
     .every(o => windowInFront?.(win(o), () => 100) === false) && windowInFront?.(null) === false);
+
+  // 画面へ前面の変化を送る（desktop/window-front.cjs）。基準は windowInFront と同じ
+  const { watchWindowFront, FRONT_CHANGED } = createRequire(import.meta.url)('../../desktop/window-front.cjs');
+  class FakeWindow extends EventEmitter {
+    constructor() { super(); this.sent = []; this.state = { visible: true, minimized: false, focused: true, destroyed: false }; this.fg = 100;
+      this.webContents = Object.assign(new EventEmitter(), { send: (channel, value) => this.sent.push([channel, value]) }); }
+    isDestroyed() { return this.state.destroyed; } isVisible() { return this.state.visible; } isMinimized() { return this.state.minimized; } isFocused() { return this.state.focused; }
+    getNativeWindowHandle() { const b = Buffer.alloc(8); b.writeBigUInt64LE(100n); return b; }
+  }
+  const fw = new FakeWindow();
+  const watch = watchWindowFront(fw, { foreground: () => fw.fg, pollMs: 0 });
+  t.ok('window-front: 前面なら get は true（まだ何も送らない）', watch.get() === true && fw.sent.length === 0);
+  fw.state.focused = false; fw.emit('blur');
+  t.ok('window-front: blur で前面でなくなり、すぐ false を送る', watch.get() === false && fw.sent.at(-1)?.[0] === FRONT_CHANGED && fw.sent.at(-1)[1] === false);
+  fw.emit('blur');
+  t.ok('window-front: 変わらなければ送り直さない', fw.sent.length === 1);
+  fw.state.focused = true; fw.fg = 200; fw.emit('focus');
+  t.ok('window-front: focus でも OS の前面が別の窓なら前面ではない（裏で起動した窓）', watch.get() === false && fw.sent.length === 1);
+  fw.fg = 100; fw.emit('focus');
+  t.ok('window-front: 前面に戻れば true を送る', watch.get() === true && fw.sent.at(-1)[1] === true);
+  fw.state.minimized = true; fw.emit('minimize');
+  t.ok('window-front: 最小化で false を送る', fw.sent.at(-1)[1] === false);
+  fw.state.minimized = false; fw.emit('restore');
+  t.ok('window-front: 復元で true を送る', fw.sent.at(-1)[1] === true);
+  const sentBefore = fw.sent.length;
+  fw.webContents.emit('did-finish-load');
+  t.ok('window-front: 読み込み直した画面へは、今の値を送り直す', fw.sent.length === sentBefore + 1 && fw.sent.at(-1)[1] === true);
+  let tick = null;
+  const fw2 = new FakeWindow();
+  const polled = watchWindowFront(fw2, { foreground: () => fw2.fg, pollMs: 1000, setTimer: fn => { tick = fn; return { unref() {} }; }, clearTimer: () => {} });
+  fw2.fg = 300; tick();
+  t.ok('window-front: 別のアプリが前に出た変化は、確認の間隔でも拾う', fw2.sent.at(-1)?.[1] === false && polled.get() === false);
+  polled.dispose();
+  t.ok('window-front: 終わった後は false', polled.get() === false);
 }
