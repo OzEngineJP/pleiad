@@ -23,6 +23,9 @@ export default async function (t) {
   t.ok('installer.nsh は HKCU と HKLM の両方を見る（/currentuser・/allusers）', /pleiadRevertOne HKCU "\/currentuser"/.test(nsh) && /pleiadRevertOne HKLM "\/allusers"/.test(nsh));
   t.ok('installer.nsh は失敗したら入れずに止め、データを消すコマンドを持たない（RMDir・Delete は新 GUID のレジストリ以外に無い）', /SetErrorLevel 3/.test(nsh) && !/RMDir|\bDelete\s/.test(nsh.split(/!macro customInstall\r?\n/)[0]));
   t.ok('新 GUID のインストーラー自身は自分を消さない（APP_GUID の比較で囲う）', nsh.includes('!if "${APP_GUID}" != "${PLEIAD_NEW_GUID}"'));
+  t.ok('製品のビルドでは template 既定のエラーの窓（旧版の削除の失敗）に /SD を付けない（試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
+    /!ifdef PLEIAD_TEST_SILENT_DIALOG\s+MessageBox [^\r\n]*\$\(uninstallFailed\)[^\r\n]*\/SD IDOK\s+!else\s+MessageBox MB_OK\|MB_ICONEXCLAMATION "\$\(uninstallFailed\): \$R0"[ \t]*\r?\n/.test(nsh)
+    && !/^\s*!define\s+PLEIAD_TEST_SILENT_DIALOG\b/m.test(nsh));
   t.ok('試験用の GUID は 2 つとも本物と重ならず、互いに違う', (() => { try { assertRevertIsolated(); return OLD.guid !== NEW.guid; } catch { return false; } })());
   t.ok('試験用の製品名・パッケージ名（インストール先・データの名前になる）に ply・pleiad を含まない（本物と間違えて触れない）', [OLD, NEW].every(a => !/ply|pleiad/i.test(`${a.productName} ${a.packageName}`)));
   t.ok('試験の変種: old は new の GUID を片付ける、control は何にも当たらない、new は自分の GUID', VARIANTS.old.guid === NEW.guid && VARIANTS.old.app === OLD && VARIANTS.new.app === NEW && VARIANTS.control.guid !== NEW.guid && VARIANTS.control.guid !== OLD.guid);
@@ -42,6 +45,9 @@ export default async function (t) {
     await fs.writeFile(path.join(project, 'build', 'installer.nsh'), nsh.replace(REAL_GUID.new, '00000000-0000-5000-8000-000000000000'));
     const wrong = await rejects(check);
     t.ok('GUID が新 appId の値と違えば拒否する', /PLEIAD_NEW_GUID/.test(wrong ?? ''));
+    await fs.writeFile(path.join(project, 'build', 'installer.nsh'), `!define PLEIAD_TEST_SILENT_DIALOG\n${nsh}`);
+    const silent = await rejects(check);
+    t.ok('試験用の PLEIAD_TEST_SILENT_DIALOG を !define した installer.nsh（エラーの窓が /SD IDOK で消える）は拒否する', /PLEIAD_TEST_SILENT_DIALOG/.test(silent ?? ''));
     await fs.writeFile(path.join(project, 'electron-builder.yml'), 'nsis:\n  oneClick: false\n');
     const none = await rejects(check);
     t.ok('nsis.include が無ければ拒否する', /nsis\.include/.test(none ?? ''));

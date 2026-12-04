@@ -40,9 +40,10 @@ export function buildVariant(name, work = workDir()) {
   fs.copyFileSync(stubExe(), path.join(pre, app.exe));
   fs.writeFileSync(path.join(pre, 'resources', 'note.txt'), `test payload for ${app.productName}\n`);
   fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ name: app.packageName, version: app.version, description: 'installer revert test', author: 'test' }, null, 2));
-  // 本物の installer.nsh を include する前に、PLEIAD_NEW_GUID を試験用の値にする
+  // 本物の installer.nsh を include する前に、PLEIAD_NEW_GUID を試験用の値にする。
+  // PLEIAD_TEST_SILENT_DIALOG は試験のビルドだけに入れる（template 既定のエラーの窓に /SD IDOK を付け、黙って入れる試験が窓で止まらないようにする）。製品のビルドには入れない
   const include = path.join(dir, 'installer-test.nsh');
-  fs.writeFileSync(include, `!define PLEIAD_NEW_GUID "${guid}"\n!include "${installerNsh}"\n`);
+  fs.writeFileSync(include, `!define PLEIAD_NEW_GUID "${guid}"\n!define PLEIAD_TEST_SILENT_DIALOG\n!include "${installerNsh}"\n`);
   const config = {
     appId: app.appId, productName: app.productName, artifactName: `${app.productName}-\${version}.\${ext}`,
     compression: 'store', npmRebuild: false, electronVersion: '44.5.1',

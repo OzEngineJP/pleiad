@@ -70,8 +70,13 @@
   ${if} ${errors}
     DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`
   ${elseIf} $R0 != 0
-    ; template の既定には /SD が無く、サイレントでは止まったままになりうるので、/SD IDOK を足している（ここだけが既定との違い）
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+    ; template の既定と同じく /SD を付けない。黙って入れる（/S）ときも、利用者にエラーの窓が出る（自動更新で前の版の削除に失敗したとき、何が起きたか分かる）。
+    ; 試験のビルドだけ、試験を止めないよう /SD IDOK を付ける（試験用の .nsh が PLEIAD_TEST_SILENT_DIALOG を !define する。製品のビルドでは定義しない）
+    !ifdef PLEIAD_TEST_SILENT_DIALOG
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+    !else
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"
+    !endif
     DetailPrint `Uninstall was not successful. Uninstaller error code: $R0.`
     SetErrorLevel 2
     Quit

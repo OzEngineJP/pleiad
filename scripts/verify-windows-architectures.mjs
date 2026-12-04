@@ -53,6 +53,8 @@ export async function verifyWindowsInstallerRevert(directory, { root = path.reso
     ['!macro customUnInstallCheck', nsh.includes('!macro customUnInstallCheck')],
     [`PLEIAD_NEW_GUID "${expected}" (the GUID of ${NEW_APP_ID})`, nsh.includes(`!define PLEIAD_NEW_GUID "${expected}"`)],
     ['the /KEEP_APP_DATA uninstall of the new GUID', /\/S \/KEEP_APP_DATA .*--updated --keep-shortcuts/.test(nsh)],
+    // 試験のビルドだけが定義する印。製品の .nsh が定義すると、template 既定のエラーの窓に /SD IDOK が付き、自動更新の失敗が利用者に見えなくなる
+    ['no PLEIAD_TEST_SILENT_DIALOG define (test-only; it would hide the update-failure dialog)', !/^\s*!define\s+PLEIAD_TEST_SILENT_DIALOG\b/m.test(nsh)],
   ].filter(([, ok]) => !ok).map(([what]) => what);
   if (missing.length) throw new Error(`Windows installer revert: ${include} is missing ${missing.join(', ')}`);
   console.log('Windows installer revert cleanup (new GUID) verified in the build inputs.');
