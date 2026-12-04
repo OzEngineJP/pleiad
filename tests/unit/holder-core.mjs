@@ -299,7 +299,9 @@ export default async function (t) {
       await waitFor(() => a.events.exit.some(e => e.id === 'k1'), 8000, 'k1 exit');
       await waitFor(() => !isAlive(grandPid), 8000, 'grandchild killed');
       t.ok('kill(tree): 子と孫が止まり、exit が届く', !isAlive(k1pid) && !isAlive(grandPid));
-      const treeLine = h.logs.find(line => line.includes('child k1: process tree before kill: '));
+      // 木の行は、強制終了が始まった後（写しを取り終えた合図の後）に、読み取りが終わってから書く。孫が止まったことと行が書かれたことは別の出来事なので、行が書かれるのを待つ
+      // （読み取りの締め切りは製品の側にある。行が出なければここも落ちる）
+      const treeLine = await waitFor(() => h.logs.find(line => line.includes('child k1: process tree before kill: ')), 15_000, 'process tree line').catch(() => null);
       const tree = treeLine ? JSON.parse(treeLine.split('process tree before kill: ')[1]) : null;
       t.ok('kill(tree): 止める前の木（pid・親pid・名前・コマンドライン・起動時刻・CPU時間）をログに残す',
         Boolean(tree) && tree.processes.some(p => p.pid === k1pid && p.ppid === process.pid && p.name && 'commandLine' in p && 'startedAt' in p && 'cpuMs' in p)

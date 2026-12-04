@@ -123,6 +123,9 @@ export async function killTree(pid, list, { platform = process.platform, exec = 
 // ---- 強制終了の直前の診断（issue #203）。上の killTree とは分け、OS の一覧を読むだけ
 // 診断の取得が止まるプロセスの強制終了を遅らせないための上限。コマンドの待ちではなく、記録のための読み取りを諦める期限
 export const PROCESS_TREE_PROBE_MS = 3000;
+// 写しを取り終えた後（強制終了は始まっている）に、読み取りが出力を終えるまで待つ上限。強制終了を遅らせないので、写しの取得の締め切りより長くてよい。
+// 取り終えた後の JSON の組み立てが重い PC で、取れた写しを捨てて空の行にしないため
+export const PROCESS_TREE_DRAIN_MS = 10_000;
 // holder.log は行-oriented なので、木が大きいときは先頭だけにする
 export const PROCESS_TREE_LOG_ROWS = 100;
 
@@ -151,12 +154,23 @@ const CAPTURED_MARK = '__PLEIAD_TREE_CAPTURED__';
 export async function processTreeSnapshot(rootPid, { platform = process.platform, onCaptured = null } = {}) {
   const at = new Date().toISOString();
   if (!Number.isInteger(rootPid) || rootPid <= 0) return { at, rootPid: rootPid ?? null, processes: [], error: 'no-pid' };
+  const abort = new AbortController();
+  let deadline = null;
   try {
     let rows, captured = false, seen = '';
+    // 締め切りは 2 段: 写しを取り終えるまで PROCESS_TREE_PROBE_MS（強制終了を遅らせる上限）、取り終えた後は出力を終えるまで PROCESS_TREE_DRAIN_MS
+    deadline = setTimeout(() => abort.abort(), PROCESS_TREE_PROBE_MS);
+    const markCaptured = () => {
+      if (captured) return;
+      captured = true;
+      clearTimeout(deadline);
+      deadline = setTimeout(() => abort.abort(), PROCESS_TREE_DRAIN_MS);
+      onCaptured?.();
+    };
     const captureNotice = (stream, piece) => {
       if (stream !== 'stdout' || captured) return;
       seen += piece;
-      if (platform === 'win32' ? seen.includes(CAPTURED_MARK) : seen.trim().length > 0) { captured = true; onCaptured?.(); }
+      if (platform === 'win32' ? seen.includes(CAPTURED_MARK) : seen.trim().length > 0) markCaptured();
     };
     if (platform === 'win32') {
       // 1 回の問い合わせ（必要な列だけ）で一覧を取り、取れた時点で合図を出してから JSON にする。
@@ -165,15 +179,15 @@ export async function processTreeSnapshot(rootPid, { platform = process.platform
         + '$all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,CreationDate,KernelModeTime,UserModeTime; '
         + `Write-Output '${CAPTURED_MARK}'; `
         + "$all | Select-Object ProcessId,ParentProcessId,Name,CommandLine,@{n='StartedAt';e={$_.CreationDate.ToUniversalTime().ToString('o')}},@{n='CpuMs';e={[int64](($_.KernelModeTime+$_.UserModeTime)/10000)}} | ConvertTo-Json -Compress";
-      const result = await runProcess(systemTool('powershell'), ['-NoProfile','-NonInteractive','-Command',script], { timeoutMs: PROCESS_TREE_PROBE_MS, maxOutputChars: 1024 * 1024, onOutput: captureNotice });
-      if (!captured) { captured = true; onCaptured?.(); }
+      const result = await runProcess(systemTool('powershell'), ['-NoProfile','-NonInteractive','-Command',script], { signal: abort.signal, maxOutputChars: 1024 * 1024, onOutput: captureNotice });
+      markCaptured();
       if (result.exitCode !== 0) throw new Error(result.stderr?.trim() || `exit ${result.exitCode}`);
       const json = result.stdout.replace(CAPTURED_MARK, '').trim() || '[]';
       rows = (Array.isArray(JSON.parse(json)) ? JSON.parse(json) : [JSON.parse(json)]).filter(Boolean)
         .map(p => ({ pid: Number(p.ProcessId), ppid: Number(p.ParentProcessId), name: String(p.Name ?? ''), startedAt: p.StartedAt ?? null, cpuMs: Number.isFinite(p.CpuMs) ? p.CpuMs : null, commandLine: String(p.CommandLine ?? '') }));
     } else {
-      const result = await runProcess('ps', ['-eo','pid=,ppid=,comm=,lstart=,cputime=,args=','-ww'], { timeoutMs: PROCESS_TREE_PROBE_MS, maxOutputChars: 1024 * 1024, onOutput: captureNotice });
-      if (!captured) { captured = true; onCaptured?.(); }
+      const result = await runProcess('ps', ['-eo','pid=,ppid=,comm=,lstart=,cputime=,args=','-ww'], { signal: abort.signal, maxOutputChars: 1024 * 1024, onOutput: captureNotice });
+      markCaptured();
       if (result.exitCode !== 0) throw new Error(result.stderr?.trim() || `exit ${result.exitCode}`);
       rows = result.stdout.split('\n').map(line => {
         const parts = line.trim().split(/\s+/);
@@ -189,4 +203,5 @@ export async function processTreeSnapshot(rootPid, { platform = process.platform
     const cut = tree.length > PROCESS_TREE_LOG_ROWS;
     return { at, rootPid, processes: cut ? tree.slice(0, PROCESS_TREE_LOG_ROWS) : tree, ...(cut ? { truncated: tree.length - PROCESS_TREE_LOG_ROWS } : {}) };
   } catch (error) { return { at, rootPid, processes: [], error: String(error?.message ?? error) }; }
+  finally { clearTimeout(deadline); }
 }
