@@ -169,6 +169,18 @@ export default async function (t) {
     await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === threadId, { from: lagFrom, ms: 20_000 });
     const starts = (await fs.readFile(log, 'utf8')).trim().split('\n').map(l => JSON.parse(l)).filter(l => l.method === 'turn/start' && l.threadId === threadId);
     t.ok('Codex: `!` のターンが閉じてから turn/start を送る（発言が `!` のターンに入らない）', starts.length > 0 && !starts.some(l => l.folded), JSON.stringify(starts.map(l => l.folded ?? false)));
+
+    // 遅い PC: ターンが item の完了の 2 秒より遅く閉じても、閉じるまで待つ（時間の見込みで終えない。#307）
+    const slowLagFrom = c.mark();
+    const slowLagStarts = starts.length;
+    await c.cmd('runShell', { sessionId: threadId, runId: 'shell-codex-0006', command: 'lag=2600 slow', cwd: ROOT });
+    await c.waitFor(e => e.type === 'shell.output' && e.runId === 'shell-codex-0006', { from: slowLagFrom, ms: 20_000 });
+    await c.cmd('sendMessage', { sessionId: threadId, messageId: 'shell-codex-wait-0003', prompt: 'after slow lag' });
+    await c.waitFor(e => e.type === 'running' && e.turns?.some(x => x.sessionId === threadId), { from: slowLagFrom, ms: 20_000 });
+    await c.cmd('stopShell', { runId: 'shell-codex-0006' });
+    await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === threadId, { from: slowLagFrom, ms: 30_000 });
+    const slowStarts = (await fs.readFile(log, 'utf8')).trim().split('\n').map(l => JSON.parse(l)).filter(l => l.method === 'turn/start' && l.threadId === threadId).slice(slowLagStarts);
+    t.ok('Codex: `!` のターンが 2 秒より遅く閉じても、閉じてから turn/start を送る', slowStarts.length > 0 && !slowStarts.some(l => l.folded), JSON.stringify(slowStarts.map(l => l.folded ?? false)));
   } finally {
     c.close();
     await server.stop();

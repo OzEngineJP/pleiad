@@ -25,8 +25,6 @@ export const CODEX_LABEL_KIND = 'codex-app-server';
 export const CODEX_TURN_PREFIX = 'codex-turn-';
 /** 親が居ない状態が続いたとき、保持役が app-server を止めるまで。引き継ぎ・落ちた後の起こし直しの数秒〜数十秒よりずっと長く、Pleiad を閉じた後に残り続けない長さ */
 const KEEP_MS = 10 * 60_000;
-/** 付け直すスレッドの引き取りを待つ上限（これを過ぎたら預かった frame を片付ける。付け直しが呼ばれなかった場合の保険） */
-const ADOPT_WAIT_MS = 60_000;
 
 const markName = threadId => `turn:${threadId}`;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -350,8 +348,9 @@ export async function expandCodexHeld({ client, child, log }) {
     log?.(`  Codex の app-server を引き継げない: ${error?.message ?? error}`); return [];   // i18n-ignore: サーバーのログ
   }
   log?.(`  Codex の app-server を引き継いだ（保持役の子 ${child.id}${dedicated ? '（ターン専用）' : ''}・付け直すターン ${threads.length}・ack ${acked}）`);   // i18n-ignore: サーバーのログ
-  const timer = setTimeout(() => { for (const threadId of threads) rpc.unexpect(threadId); }, ADOPT_WAIT_MS);
-  timer.unref?.();
+  // 待ちを外すのは出来事だけ: adoptThread（付け直した）か、source.dispose（server.mjs が付け直せなかったとき・codex.mjs の runTurn の後始末）。
+  // どの道も、付け直しの呼び出しが外部の MCP の起こし直しなどで遅れても、預かった frame は捨てない。
+  // 付け直しが来ないままの預かりは、MAX_HELD_ADOPT（codex-rpc.mjs）で数が抑えられ、ack を進めないだけ（保持役が記録を持ち続ける）で、外れても害は残らない
   return threads.map(threadId => turnSource({ held, child, threadId, card: turns[threadId], rpc }));
 }
 

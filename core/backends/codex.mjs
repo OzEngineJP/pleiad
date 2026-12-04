@@ -2171,6 +2171,8 @@ const backend = {
     const loadedHere = !loadedProvider.has(threadId) && !nativeRpc.threads.has(threadId);
     let itemId = null, turnId = null, finished = null, output = "", stopped = false, settle;
     const done = new Promise((resolve) => { settle = resolve; });
+    // 終わった item を受け取っていれば、どの終わり方でもそれを返す（見張りや停止で捨てない）
+    const end = (rest) => settle(finished ? { item: finished } : rest);
     const off = nativeRpc.onNotify((method, params) => {
       if (params?.threadId !== threadId) return;
       const item = params?.item;
@@ -2182,21 +2184,24 @@ const backend = {
         output += delta;
         onOutput("stdout", delta);
       } else if (method === "item/completed" && isUserShell(item) && (!itemId || item.id === itemId)) {
-        // 包んだターンが閉じてから終える。閉じる前に次の turn/start が来ると、Codex はその発言を `!` のターンに入れて返答しない
+        // 包んだターンが閉じてから終える。閉じる前に次の turn/start が来ると、Codex はその発言を `!` のターンに入れて返答しない。
+        // ターンの終わりは turn/completed で分かる（item/completed の後に来る。本物の codex-cli 0.169.0 で通常・中断とも確認）ので、時間では待たない
         finished = item;
-        if (!turnId) settle({ item }); else setTimeout(() => settle({ item }), 2000).unref?.();
+        if (!turnId) settle({ item });
       } else if (method === "turn/completed" && turnId && params?.turn?.id === turnId) {
-        if (finished) settle({ item: finished }); else setTimeout(() => settle({}), 500);
+        end({});
       }
     });
+    // app-server が落ちたら turn/completed は来ないので、その場で終える
+    const offDown = nativeRpc.onDown(() => end({}));
     const stop = () => {
       stopped = true;
       if (turnId) nativeRpc.request("turn/interrupt", { threadId, turnId }).catch(() => {});
-      setTimeout(() => settle({}), 5000).unref?.();
+      setTimeout(() => end({}), 5000).unref?.();
     };
     signal?.addEventListener?.("abort", stop, { once: true });
     // 上限は codex にも渡す。合図が来ないときの保険に、少し長く待ってからやめる
-    const guard = setTimeout(() => settle({ timedOut: true }), timeoutMs + 30_000);
+    const guard = setTimeout(() => end({ timedOut: true }), timeoutMs + 30_000);
     const started = Date.now();
     try {
       if (loadedHere) await requestWithoutTurns(nativeRpc, "thread/resume", { threadId });
@@ -2211,6 +2216,7 @@ const backend = {
     } finally {
       clearTimeout(guard);
       off();
+      offDown();
       if (itemId) userShellItems.delete(itemId);
       signal?.removeEventListener?.("abort", stop);
       if (loadedHere && !nativeRpc.threads.has(threadId)) await nativeRpc.request("thread/unsubscribe", { threadId }).catch(() => {});

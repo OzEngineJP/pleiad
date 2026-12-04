@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -304,7 +305,16 @@ export default async function test(t) {
       assert.equal(heldThread in hd.labelObject().loaded, false);
       assert.ok(he.labelObject().loaded[heldThread]);
       hd.markTurn('held-thread'); hd.putCard('held-thread', { held: true });
-      const sources = await expandCodexHeld({ client, child: children.get(hd.id) });
+      // 付け直しの呼び出しが遅れても（外部の MCP の起こし直しなど）、預かった frame を時間で捨てない。時計を進めても待ちを外さないことを確かめる
+      const accountRpc = await codexRpcForAccount(d), unexpected = [], unexpect = accountRpc.unexpect;
+      accountRpc.unexpect = function (threadId) { unexpected.push(threadId); return unexpect.call(this, threadId); };
+      mock.timers.enable({ apis: ['setTimeout'] });
+      let sources;
+      try {
+        sources = await expandCodexHeld({ client, child: children.get(hd.id) });
+        mock.timers.tick(60 * 60_000);
+      } finally { mock.timers.reset(); accountRpc.unexpect = unexpect; }
+      assert.deepEqual(unexpected, [], '付け直しの呼び出しが来るまで、時間では待ちを外さない');
       assert.equal(sources.length, 1); assert.equal(sources[0].account.id, d.id);
       assert.equal((await sources[0].rpc.request('account/read')).account.email, d.dir);
       assert.equal(frames.filter(x => x[0] === 'write' && x[1] === hd.id && x[2].method === 'initialize').length, 1);

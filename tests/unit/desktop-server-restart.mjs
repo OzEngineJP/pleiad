@@ -195,7 +195,7 @@ export default async function (t) {
       await waitFor(() => exits.length === 1, 10_000, 'link exit');
       await waitFor(() => !boot.isAlive(first.pid), 10_000, 'server gone');
       t.ok('本物: サーバーを強制終了すると、つながりは bye なしで切れ（closing でも replaced でもない）、付け直せない', exits[0] !== 'closing' && exits[0] !== 'replaced'
-        && await boot.reattachServer({ link, dataDir, attempts: 1 }) === false);
+        && await boot.reattachServer({ link, dataDir }) === false);
 
       const restarter = createServerRestarter({ link, getReady: () => messages.filter(m => m.type === 'ready').at(-1), prepared: Promise.resolve({ root, key: 'test-1.0.0', appDir: ROOT, nodeExe: process.execPath, agentBrowserDir: null }),
         root, dataDir, resourcesPath: ROOT, execPath: process.execPath, cwd: ROOT, env: baseEnv,

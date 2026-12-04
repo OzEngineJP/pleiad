@@ -1,6 +1,6 @@
 // スマホで使うための画面の手直し（docs/specs/remote-relay.md）のうち、DOM の無い Node で見られるもの。
 //  - randomId: crypto.randomUUID の無い（secure context でない）環境でも UUID v4 の形を返す
-//  - 長押し: 指を止めたら置いた位置で contextmenu を起こし、受け手が開いたら後の click と OS の contextmenu を捨てる
+//  - 長押し: ドラッグできないものは指を止めたら置いた位置で contextmenu を起こす。ドラッグできる行は、動かさずに離したときだけ開く
 //  - 「…」のボタン: 押すとボタンの左下でメニューを開き、行の押下へは伝えない
 //  - 画面の並び: 引き出し・「…」・16px の入力欄・safe-area の規則が style.css / index.html にある
 import fs from "node:fs";
@@ -29,14 +29,24 @@ function fakeDoc() {
   };
 }
 
-function fakeTarget({ skip = false, handles = true } = {}) {
+function fakeTarget({ skip = false, handles = true, draggable = false } = {}) {
   const got = [];
-  return {
+  const classes = new Set();
+  const node = {
     got, isConnected: true,
-    closest: () => (skip ? {} : null),
+    classList: {
+      add: (name) => classes.add(name),
+      remove: (name) => classes.delete(name),
+      contains: (name) => classes.has(name),
+    },
+    closest: (selector) => {
+      if (selector === '[draggable="true"]') return draggable ? node : null;
+      return skip ? {} : null;
+    },
     handle(ev) { got.push(ev.type); if (handles && ev.type === "contextmenu") ev.preventDefault(); },
     dispatchEvent(ev) { got.push(`${ev.type}@${ev.clientX},${ev.clientY}`); if (handles) ev.preventDefault(); return !ev.defaultPrevented; },
   };
+  return node;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -68,6 +78,86 @@ export default async function (t) {
       t.ok("指を離したあとの click（開いたメニューの上）を捨てる", click.stopped && click.ev.defaultPrevented);
       const next = doc.fire("click", {}, target);
       t.ok("次の click は通す", !next.stopped);
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget({ draggable: true });
+      setupLongPress({ doc, delay: 20 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 30, clientY: 40 }, target);
+      await sleep(40);
+      t.ok("ドラッグできる行: 押している間は開かずに合図を付ける", !target.got.some((g) => g.startsWith("contextmenu")) && target.classList.contains("lp-ready"), target.got.join(" "));
+      doc.fire("pointerup", {}, target);
+      t.ok("ドラッグできる行: 動かさずに離すと置いた位置で開き、合図を外す", target.got.includes("contextmenu@30,40") && !target.classList.contains("lp-ready"), target.got.join(" "));
+      const click = doc.fire("click", {}, target);
+      t.ok("ドラッグできる行: 開いたあとの click を捨てる", click.stopped && click.ev.defaultPrevented);
+      t.ok("ドラッグできる行: 次の click は通す", !doc.fire("click", {}, target).stopped);
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget({ draggable: true });
+      setupLongPress({ doc, delay: 20 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 0, clientY: 0 }, target);
+      await sleep(5);
+      doc.fire("pointerup", {}, target);
+      await sleep(30);
+      t.ok("ドラッグできる行: 短く押して離すときは開かない", !target.got.some((g) => g.startsWith("contextmenu")));
+      t.ok("ドラッグできる行: 短い押下の click は通す", !doc.fire("click", {}, target).stopped);
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget({ draggable: true });
+      setupLongPress({ doc, delay: 20 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 0, clientY: 0 }, target);
+      await sleep(30);
+      doc.fire("pointermove", { clientX: 0, clientY: 30 }, target);
+      doc.fire("pointerup", {}, target);
+      t.ok("ドラッグできる行: 合図のあと動かしたら開かず、合図を外す", !target.got.some((g) => g.startsWith("contextmenu")) && !target.classList.contains("lp-ready"), target.got.join(" "));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget({ draggable: true });
+      setupLongPress({ doc, delay: 20 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 0, clientY: 0 }, target);
+      doc.fire("pointermove", { clientX: 0, clientY: 30 }, target);
+      await sleep(40);
+      doc.fire("pointerup", {}, target);
+      t.ok("ドラッグできる行: 合図の前に動かしていたら開かない", !target.got.some((g) => g.startsWith("contextmenu")));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget({ draggable: true });
+      setupLongPress({ doc, delay: 20 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 0, clientY: 0 }, target);
+      await sleep(30);
+      doc.fire("pointercancel", {}, target);
+      t.ok("ドラッグできる行: pointercancel なら開かず、合図を外す", !target.got.some((g) => g.startsWith("contextmenu")) && !target.classList.contains("lp-ready"));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget({ draggable: true });
+      setupLongPress({ doc, delay: 20 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 0, clientY: 0 }, target);
+      await sleep(30);
+      doc.fire("dragstart", { clientX: 0, clientY: 30 }, target);
+      doc.fire("pointerup", {}, target);
+      t.ok("ドラッグできる行: 動きを伴う dragstart なら開かず、合図を外す", !target.got.some((g) => g.startsWith("contextmenu@")) && !target.classList.contains("lp-ready"), target.got.join(" "));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget({ draggable: true });
+      setupLongPress({ doc, delay: 20 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 5, clientY: 5 }, target);
+      await sleep(30);
+      doc.fire("dragstart", { clientX: 5, clientY: 5 }, target);   // Android は長押しの時点で出す
+      t.ok("ドラッグできる行: 動いていない dragstart では合図を消さない", target.classList.contains("lp-ready"));
+      doc.fire("pointerup", {}, target);
+      t.ok("ドラッグできる行: 動いていない dragstart のあと離しても開く", target.got.includes("contextmenu@5,5"), target.got.join(" "));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget({ draggable: true });
+      setupLongPress({ doc, delay: 20 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 5, clientY: 5 }, target);
+      await sleep(5);
+      const os = doc.fire("contextmenu", {}, target);   // Android・Windows のタッチ: OS が押している間に出す
+      await sleep(30);
+      t.ok("ドラッグできる行: OS の contextmenu はその場で開かず先送りする", os.stopped && os.ev.defaultPrevented && !target.got.some((g) => g === "contextmenu" || g.startsWith("contextmenu@")));
+      t.ok("ドラッグできる行: OS の contextmenu のあとも delay で合図を付ける", target.classList.contains("lp-ready"), target.got.join(" "));
+      doc.fire("pointerup", {}, target);
+      const menus = target.got.filter((g) => g === "contextmenu" || g.startsWith("contextmenu@"));
+      t.ok("ドラッグできる行: OS の分と重ねず、離したときに 1 回だけ開く", menus.join() === "contextmenu@5,5", target.got.join(" "));
     }
     {
       const doc = fakeDoc(), target = fakeTarget();
@@ -161,5 +251,6 @@ export default async function (t) {
     /if \(!sessionsLoaded && route !== 'channels'\) \{[\s\S]*?side\.skeleton\(\)/.test(rows) && rows.includes('threadsPending: !threadsLoaded'));
   t.ok("pointer:coarse で入力欄を 16px 以上", /@media \(pointer:coarse\)\{[^@]*font-size:max\(16px/s.test(css));
   t.ok("hover:none で「…」と ＋ を常に見せる", /@media \(hover:none\)\{[^@]*\.row-more[^@]*\.grp-add\{opacity:1\}/s.test(css));
+  t.ok("ドラッグできる行の長押しの合図（lp-ready）", css.includes('[draggable="true"].lp-ready') && css.includes("@keyframes lp-ready"));
   t.ok("モバイル版の殻の帯（.host-bar）", css.includes(":root.remote-mobile .host-bar"));
 }

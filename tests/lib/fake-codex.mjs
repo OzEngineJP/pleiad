@@ -885,8 +885,8 @@ async function handle(method, params) {
           aggregatedOutput: interrupted ? "command aborted by user" : "fake out\n", durationMs: interrupted ? 0 : 3 };
         t.turns.push({ id: turnId, status: "completed", startedAt: secs(), completedAt: secs(), items: [done] });
         notify("item/completed", { threadId: t.id, turnId, completedAtMs: Date.now(), item: done });
-        // lag: 本物と同じく、item が閉じてから少し遅れてターンが閉じる
-        if (params.command.includes("lag")) await new Promise((resolve) => setTimeout(resolve, 300));
+        // lag: 本物と同じく、item が閉じてから少し遅れてターンが閉じる（既定 300ms。lag=<ms> で遅い PC の遅れを作る）
+        if (params.command.includes("lag")) await new Promise((resolve) => setTimeout(resolve, Number(/lag=(\d+)/.exec(params.command)?.[1] ?? 300)));
         t.shellTurn = null;
         notify("turn/completed", { threadId: t.id, turn: { id: turnId, status: interrupted ? "interrupted" : "completed", items: [] } });
       }, 10);

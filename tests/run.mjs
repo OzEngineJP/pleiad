@@ -171,6 +171,7 @@ const SUITES = [
   // 外のアプリから渡った URL が隠した窓に入ったタブを見える窓へ移す（判定と偽の Chrome での通し）
   './unit/chrome-external-tab.mjs',
   './unit/chrome-close-window.mjs',
+  './unit/chrome-close-events.mjs',
   './unit/chrome-window-shots.mjs',
   './unit/chrome-close-confirm.mjs',
   './unit/chrome-panel-lifecycle.mjs',
