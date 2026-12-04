@@ -354,6 +354,8 @@ const SUITES = [
   './unit/agents-lint.mjs',
   // 子を起こす API の lint: 口（core/process.mjs・desktop/process.cjs）の外で直に読むファイルを増やさない
   './unit/child-process-lint.mjs',
+  // 置き場の直書きの lint（tests/lint-data-paths.mjs）: データ置き場・実行場所の既定は core/paths.cjs だけが決める（#134）
+  './unit/data-paths-lint.mjs',
   // 直書きの待ち時間の lint（tests/lint-magic-numbers.mjs）: ファイルごとの件数が基準より増えない（減るのは許す。#307）
   './unit/magic-numbers-lint.mjs',
   // Windows の標準の道具（whoami・icacls・taskkill・tasklist・powershell・cmd）は System32 の絶対パスで呼ぶ（core/win-system.mjs）: システムのフォルダーの決め方・PATH の先頭の同名の道具に当たらない・core/ に名前だけの呼び出しを残さない

@@ -10,9 +10,9 @@
 // シンボリックリンクを作れない PC（Windows の既定。開発者モードが off）では写しを作れないので、止める手が無いものとして鍵にする（canLinkMcpOffHome）。
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { dataDir as defaultDataDir } from '../paths.cjs';
 import { writeAtomic } from '../atomic-file.mjs';
 import { CAPABILITY_STATES } from './agent-marks.mjs';
 
@@ -40,7 +40,7 @@ let linker = defaultLinker;
  */
 const linkable = new Map();
 export const MCP_OFF_NOLINK_RECHECK_MS = 2000;
-const dataDirOf = dir => clean(dir ?? process.env.AGENT_HOST_DATA ?? path.join(os.homedir(), '.agent-host'));
+const dataDirOf = dir => clean(dir ?? defaultDataDir());
 const dirLinkType = () => (process.platform === 'win32' ? 'junction' : 'dir');
 
 /** 試験用: リンクを作る関数を差し替える（null で元に戻す）。差し替えると「リンクを作れるか」を確かめ直す */

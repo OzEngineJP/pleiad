@@ -8,6 +8,7 @@ import { t, agentT } from './i18n.mjs';
 import { createContextConnections, WARM_IDLE_MS } from './context-connections.mjs';
 import { insideDir } from './worktrees.mjs';
 import { bootEnv } from './boot-env.mjs';
+import { dataDirFromEnv } from './paths.cjs';
 import { holderSource } from './adopt.mjs';
 import { startHeldMcp, readHeldMcpChildren, initOfLabel, heldMcpPlan, holderRelink, HeldMcpTransport } from './context-mcp-held.mjs';
 
@@ -131,11 +132,11 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
     let heldChild = held;
     if (!heldChild && config.type === 'stdio') {
       const started = await startHeldMcp({ command: config.command, args: config.args, cwd: config.cwd, env: config.env,
-        key: key ?? item.id, serverId: item.id, name: item.name, dataDir: dataDir ?? bootEnv('AGENT_HOST_DATA'), root: bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion, log });
+        key: key ?? item.id, serverId: item.id, name: item.name, dataDir: dataDir ?? dataDirFromEnv(), root: bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion, log });
       if (!started) throw Object.assign(new Error('stdio MCP requires the process holder'), { code: 'MCP_HOLDER_REQUIRED' });
       heldChild = { id: started.id, source: started.source, adopted: false, init: null, label: started.label };
     }
-    const transport = config.type === 'stdio' ? new HeldMcpTransport({ ...heldChild, relink: holderRelink({ dataDir: dataDir ?? bootEnv('AGENT_HOST_DATA'), root: bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion, log }), log })
+    const transport = config.type === 'stdio' ? new HeldMcpTransport({ ...heldChild, relink: holderRelink({ dataDir: dataDir ?? dataDirFromEnv(), root: bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion, log }), log })
       : config.type === 'sse' ? new SSEClientTransport(new URL(config.url), { requestInit: { headers: config.headers, redirect: 'error' }, ...(config.fetch ? { fetch: config.fetch } : {}), eventSourceInit: { fetch: (url, options) => fetchImpl(url, { ...options, headers: { ...options?.headers, ...config.headers }, redirect: 'error' }) } })
       : new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers, redirect: 'error' }, ...(config.fetch ? { fetch: config.fetch } : {}) });
     transport.stderr?.resume(); // Do not publish third-party stderr (may contain credentials).
@@ -162,7 +163,7 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
  * 外部 MCP の口。stdio の MCP を保持役の子として起こし、サーバーを起こし直しても付け直す。
  */
 export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, dataDir = null, appVersion = '', log = () => {}, bodyIdleMs = BODY_IDLE_MS } = {}) {
-  const holderDataDir = dataDir ?? bootEnv('AGENT_HOST_DATA');
+  const holderDataDir = dataDir ?? dataDirFromEnv();
   const bindings = new Map();
   const opening = new Set();
   const held = new Map();          // 鍵 -> { id, client, child, init, label }（起動で拾った、まだ使っていない保持役の子）

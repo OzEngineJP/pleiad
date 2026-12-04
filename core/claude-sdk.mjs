@@ -14,8 +14,8 @@
 // アプリの node_modules のものに解決させる（下の解決のフック）。置き場から上へ node_modules を探すと、
 // 利用者のホームに偶然ある別の版を拾う・見つからない、になるため。
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { dataDir } from './paths.cjs';
 import module from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { t } from './i18n.mjs';
@@ -32,7 +32,7 @@ export const CLAUDE_SDK_PIN = checkPin(JSON.parse(fs.readFileSync(new URL('./cla
 
 /** SDK を置くフォルダー（<データ置き場>/claude-sdk）。データ置き場は store.mjs と同じ決め方 */
 export const claudeSdkRoot = (env = process.env) => path.join(claudeDataDir(env), 'claude-sdk');
-const claudeDataDir = (env) => path.resolve(env.AGENT_HOST_DATA ?? path.join(os.homedir(), '.agent-host'));
+const claudeDataDir = (env) => dataDir({ env, absolute: true });
 
 /** 'local' か 'download'。**どちらを使うかはここだけで決める** */
 export function claudeSdkSource(env = process.env, appRoot = APP_ROOT) {

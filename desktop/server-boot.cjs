@@ -11,6 +11,7 @@
 // 画面のトークンとポートは、居るサーバーなら ready から、起こすなら AGENT_HOST_TOKEN・AGENT_HOST_PORT（保存したポート。切り替えは前のサーバーの値）で決まる。
 const fs = require('node:fs');
 const path = require('node:path');
+const { dataDir } = require('../core/paths.cjs');
 const { spawnDetached } = require('./process.cjs');
 const { createServerLink, readLinkInfo, LINK_FILE } = require('./server-link.cjs');
 
@@ -38,7 +39,7 @@ const redact = text => String(text).replace(/token=\S+/g, 'token=[redacted]');
 
 /** データ置き場（サーバーの core/store.mjs と同じ決め方） */
 function resolveDataDir({ env = process.env, home = require('node:os').homedir() } = {}) {
-  return env.AGENT_HOST_DATA ? path.resolve(env.AGENT_HOST_DATA) : path.join(home, '.agent-host');
+  return dataDir({ env, home, absolute: true });
 }
 
 /** サーバーが書く control.json（pid・origin・appVersion・mainLink）。無い・壊れていれば null。付け直しの判断には使わず、記録・エラー文のため */

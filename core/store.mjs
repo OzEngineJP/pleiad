@@ -30,7 +30,7 @@
 //                     画面の言語で決め、以後は変えない（core/server.mjs。docs/design.md「多言語対応」）
 import fs from "node:fs/promises";
 import path from "node:path";
-import os from "node:os";
+import { dataDir as defaultDataDir } from "./paths.cjs";
 import { isDeepStrictEqual } from "node:util";
 import { t } from "./i18n.mjs";
 import { assertNotGuarded } from "./test-guard.mjs";
@@ -38,7 +38,7 @@ import { openData } from "./data-schema.mjs";
 import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELD } from "./db.mjs";
 import { COMPUTER_APP_LIMIT, computerAppRow, computerUsePrefs } from "../web/computer-prefs.mjs";
 
-const DIR = process.env.AGENT_HOST_DATA ?? path.join(os.homedir(), ".agent-host");
+const DIR = defaultDataDir();
 const PREFS = path.join(DIR, "prefs.json");
 const STATUSES = path.join(DIR, "statuses.json");
 

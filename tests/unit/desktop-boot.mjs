@@ -25,6 +25,7 @@ const workerMessages = createRequire(import.meta.url)('../../desktop/worker-mess
 const loginItem = createRequire(import.meta.url)('../../desktop/login-item.cjs');
 const plusLink = createRequire(import.meta.url)('../../desktop/plus-link.cjs');
 const devIdentity = createRequire(import.meta.url)('../../desktop/dev-identity.cjs');
+const paths = createRequire(import.meta.url)('../../core/paths.cjs');
 const rendererRecovery = createRequire(import.meta.url)('../../desktop/renderer-recovery.cjs');
 const bootWait = createRequire(import.meta.url)('../../desktop/boot-wait.cjs');
 const desktopLogMock = { createDesktopLog: () => ({ info() {}, warn() {}, error() {} }) };
@@ -125,6 +126,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './update-signature.cjs': { installUpdateSignatureVerifier: () => false },
     './server-port.cjs': { savedPort: () => 7499, rememberPort: (_file, port) => { calls.remembered = port; } },
     './dev-identity.cjs': devIdentity,
+    '../core/paths.cjs': paths,
     './secret-bridge.cjs': { attachSecretBridge: listens(calls, 'secretBridge'), warmSecretStorage: () => { calls.bootSteps.push('secret-warm'); return true; } },
     './i18n.cjs': { t: key => key, setLocale: () => {}, resolveLocale: () => 'ja', initDesktopI18n: async () => {} },
     './file-bridge.cjs': { attachFileBridge: listens(calls) },
