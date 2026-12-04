@@ -29,7 +29,7 @@ import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, migrateLegacySettings, pruneEfforts, decideEffort, effortTierFor, RETIRED_KEYS, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
-import { botCandidates, botRoutingDefaults, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
+import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
@@ -2325,7 +2325,8 @@ async function delegationRoutingState(bot = null) {
   const conversationEfforts = Object.fromEntries(listBackends().map(b => [b.id, prefs.backends?.[b.id]?.effort ?? '']));
   if (bot) {
     const defaults = { ...botRoutingDefaults(bot), tiers: {}, efforts: {}, table: {} };
-    return { settings, defaults, conversationEfforts, candidates, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
+    // placeholder: 作ったときの仮の候補（人が選んでいない）。画面の「＋ 候補を追加」は、これだけのうちは末尾に足さず置き換える
+    return { settings, defaults, placeholder: botRoutingPlaceholder(bot), conversationEfforts, candidates, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
   }
   const credit = await apiKeys.plusCredit().catch(() => null);
   return { settings, defaults: normalizeSettings({}), difficulties: DIFFICULTIES, signals: SIGNALS, conversationEfforts,
