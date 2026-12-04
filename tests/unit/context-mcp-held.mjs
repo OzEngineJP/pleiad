@@ -59,4 +59,21 @@ export default async function (t) {
     assert.equal(listeners(client), 0);
     t.ok('サーバーの終わり（keepHeld）は子を止めず記録も残し、読みの列だけを終える', true);
   }
+  {
+    // 起こした時の口が切れていた（保持役の親の入れ替わり）: 切れた口へ kill・release を出さず、今の口で付けてから止める
+    const dead = fakeClient();
+    dead.connected = false;
+    const live = fakeClient();
+    live.connected = true;
+    live.stopChild = async (id, options) => { live.sent.push({ t: 'stopChild', id, from: options.from }); return true; };
+    const transport = new HeldMcpTransport({ id: 'mcp-c', source: holderSource(dead, { id: 'mcp-c' }, { spawned: true }), relink: async () => live });
+    await transport.start();
+    await transport.close();
+    await tick();
+    assert.deepEqual(dead.sent.filter(f => f.t !== 'write' && f.t !== 'ack').map(f => f.t), []);
+    assert.deepEqual(live.sent.map(f => f.t), ['stopChild']);
+    assert.equal(live.sent[0].id, 'mcp-c');
+    assert.equal(listeners(dead), 0);
+    t.ok('口が切れた後の close は、切れた口へ出さず、取り直した口の stopChild で止めて記録を捨てる', true);
+  }
 }

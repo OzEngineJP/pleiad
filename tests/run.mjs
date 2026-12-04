@@ -556,6 +556,8 @@ const SUITES = [
   './unit/context-mcp-held.mjs',
   // 起動で拾った MCP の子を、付けてから止める（本物の保持役と使い捨ての子。付けずに kill すると保持役が捨てて残り続けた）
   './unit/context-held-stop.mjs',
+  // 保持役の口が切れてつなぎ直された後も、会話の終わりで MCP の子と孫が止まる（#238）
+  './unit/context-held-relink.mjs',
   './unit/context-paging.mjs',
   './unit/mcp-orphans.mjs',
   './unit/worktree-mcp.mjs',
