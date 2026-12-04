@@ -340,6 +340,47 @@ export default async function (t) {
     t.ok('印が 1 つも無い器は要約の行を置かない', !find(box2, (n) => n.classList.contains('fam-sum')));
   } finally { sumDom.restore(); }
 
+  // ---- 見出し・要約の印の決まり（web/sidebar-marks.mjs の groupMarkState）。チャットの今の見た目のまま
+  const hasClass = (node, cls) => !!node && (node.classList?.contains(cls) || String(node.className ?? node.getAttribute?.('class') ?? '').split(/\s+/).includes(cls));
+  const groupDom = installDom();
+  try {
+    const side = createSide({});
+    const root = groupDom.els.get('groups');
+    const fork = [
+      { id: 'g1', title: 'root', status: 'A', lastModified: 3000 },
+      { id: 'g1a', title: 'kin a', status: 'A', lastModified: 2900, parent: { sessionId: 'g1' } },
+      { id: 'g1b', title: 'kin b', status: 'A', lastModified: 2800, parent: { sessionId: 'g1' } },
+      { id: 'g1c', title: 'kin c', status: 'A', lastModified: 2700, parent: { sessionId: 'g1' } },
+    ];
+    side.render(fork, { statuses: [{ status: 'A' }], runningIds: new Set(['g1a']), waitingIds: new Set(['g1b', 'g1c']) });
+    const sum = find(find(root, (n) => n.dataset.sideKey === 'family:g1'), (n) => hasClass(n, 'fam-sum'));
+    t.ok('要約は動きの印（弧）と承認待ちの ◆ を並べる', !!sum && !!find(sum, (n) => hasClass(n, 'run')) && !!find(sum, (n) => hasClass(n, 'wait')));
+    t.ok('要約の ◆ は承認待ちの件数を添える', find(sum, (n) => hasClass(n, 'wait'))?.textContent === '2', String(find(sum, (n) => hasClass(n, 'wait'))?.textContent));
+
+    // 中断の三角: 未読の中断が 2 番目にあっても濃い（--ink）。全部読んだなら薄い（read）
+    const interrupted = (flags) => new Map(flags.map(([id, unread]) => [id, { reason: 'user', unread }]));
+    for (const [flags, read] of [[[['g1a', false], ['g1b', true]], false], [[['g1a', false], ['g1b', false]], true]]) {
+      side.render(fork, { statuses: [{ status: 'A' }], interrupted: interrupted(flags) });
+      const warn = find(find(find(root, (n) => n.dataset.sideKey === 'family:g1'), (n) => hasClass(n, 'fam-sum')), (n) => hasClass(n, 'warn-mark'));
+      t.ok(`要約の中断の三角は ${read ? '全部読んだら薄い' : '未読が 2 番目にあっても濃い'}`, !!warn && hasClass(warn, 'read') === read);
+    }
+  } finally { groupDom.restore(); }
+
+  const headDom = installDom({ collapsed: ['A'] });
+  try {
+    const side = createSide({});
+    const root = headDom.els.get('groups');
+    const rows = [
+      { id: 'h1', title: 'sched', status: 'A', lastModified: 3000 },
+      { id: 'h2', title: 'missed', status: 'A', lastModified: 2000 },
+    ];
+    side.render(rows, { statuses: [{ status: 'A' }],
+      schedules: new Map([['h1', { next: Date.now() + 3600000 }], ['h2', { missed: true }]]) });
+    const head = sectionOf(root, 'A').children[0];
+    t.ok('畳んだ見出しに送信予定の時計も「送信予定を過ぎた」の三角も出さない',
+      sectionOf(root, 'A').classList.contains('collapsed') && !find(head, (n) => hasClass(n, 'row-sched') || hasClass(n, 'warn-mark')));
+  } finally { headDom.restore(); }
+
   // ---- onSetStatus → サーバーへの振り分け
   {
     const calls = [];
