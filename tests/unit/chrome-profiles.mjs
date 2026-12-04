@@ -126,6 +126,9 @@ export default async function (t) {
     const listed = await rpc('tools/call', { name: 'list_browser_profiles' });
     assert.equal(JSON.parse(listed.content[0].text).profiles[1].note, '社内サイト用');
     assert.equal((await rpc('tools/call', { name: 'use_browser_profile', arguments: { profile: 'Default' } })).isError, false);
+    assert.equal((await rpc('tools/call', { name: 'use_browser_profile', arguments: { profile: 'Default', browser: 'firefox' } })).isError, true, 'use_browser_profile: browser が chrome・edge でない呼び出しは黙って受けず断る');
+    assert.equal((await rpc('tools/call', { name: 'use_browser_profile', arguments: { profile: 'Default', extra: 1 } })).isError, true, 'use_browser_profile: 知らない引数は断る');
+    assert.equal((await rpc('tools/call', { name: 'use_browser_profile', arguments: { profile: 'Default', browser: 'chrome' } })).isError, false, 'use_browser_profile: 正しい browser は通る');
     waiting = true;
     assert.equal((await rpc('tools/call', { name: 'use_browser_profile', arguments: { profile: 'Profile 1' } })).isError, true);
     waiting = false;
