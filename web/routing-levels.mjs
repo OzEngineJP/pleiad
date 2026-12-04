@@ -492,18 +492,24 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     function saveCandidate(id, effort) {
       const before = picker.candidate;
       if (!id || duplicate(id) || (!adding && !list().includes(before))) return;
-      const next = adding ? [...list(), id] : list().map(c => c === before ? id : c);
-      let efforts = getData().settings.efforts;
-      if (before && before !== id) efforts = withEffort(efforts, tier, before, undefined);
+      // 作ったばかりの bot の候補は、作ったときの仮の「既定に従う」だけ（getData().placeholder。人が選んでいない）。
+      // 追加はそれと置き換える（末尾に足すと、選んだモデルは 1 番が上限に当たったときにしか走らない）
+      const { placeholder: initial, settings } = getData();
+      const placeholder = adding && initial && same(list(), [initial]) && Object.values(settings.tiers).flat().length === 1 ? initial : null;
+      const replaced = placeholder ?? before;
+      const next = placeholder ? [id] : adding ? [...list(), id] : list().map(c => c === before ? id : c);
+      let efforts = settings.efforts;
+      if (replaced && replaced !== id) efforts = withEffort(efforts, tier, replaced, undefined);
       efforts = withEffort(efforts, tier, id, effort);
       if (adding) picker.panel.hide(false);
       else picker.candidate = id;
       const animate = before !== id;
-      save({ tiers: diffFromDefaults({ ...getData().settings.tiers, [tier]: next }, getData().defaults.tiers),
+      save({ tiers: diffFromDefaults({ ...settings.tiers, [tier]: next }, getData().defaults.tiers),
         efforts: diffFromDefaults(efforts, getData().defaults.efforts) });
       if (adding) {
         root.querySelector(`[data-fk="picker|${tier}|${next.length - 1}"]`)?.focus();
-        announceOrder(t('routing.settings.candidateAdded', { tier: levelName(tier), candidate: candidateName(id) }));
+        announceOrder(placeholder ? t('routing.settings.candidateChanged', { tier: levelName(tier), position: 1, candidate: candidateName(id) })
+          : t('routing.settings.candidateAdded', { tier: levelName(tier), candidate: candidateName(id) }));
       } else if (animate) {
         paintCandidateChip(chip, tier, id, picker.position, { animate: true, capability: capabilityOf(id), conversation: conversation(...candidateArgs(id)) });
         announceOrder(t('routing.settings.candidateChanged', { tier: levelName(tier), position: picker.position + 1, candidate: candidateName(id) }));

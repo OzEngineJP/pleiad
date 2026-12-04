@@ -21,7 +21,7 @@ import { COMPOSER_PARTS, rememberComposerTemplate } from '../../web/composer/com
 import { el } from '../../web/dom.mjs';
 import { N, stubPickerGeometry } from '../lib/dom-stub.mjs';
 import { keepProps } from '../lib/keep-props.mjs';
-import { botCandidates, botRoutingDefaults } from '../../core/bots/routing.mjs';
+import { botCandidates, botRoutingDefaults, botRoutingPlaceholder } from '../../core/bots/routing.mjs';
 import { parseCandidate } from '../../core/delegation-routing.mjs';
 
 export const name = 'web-account-models';
@@ -47,7 +47,7 @@ function botRoutingView(bot) {
   const defaults = botRoutingDefaults(bot);
   const settings = bot.settings ?? defaults;
   return {
-    defaults, settings,
+    defaults, settings, placeholder: botRoutingPlaceholder({ ...bot, routing: bot.settings }),
     candidates: botCandidates(settings).map(candidate => ({ candidate, ...parseCandidate(candidate, { allowDefault: true }), usable: true })),
     accounts: { claude: [{ account: '' }, { account: 'verified', name: 'verified' }, { account: 'plain', name: 'plain' }] },
     endpoints: { claude: [{ id: 'ep-good', name: '社内 gateway', kind: 'anthropic', state: 'ready', models: ['glm-5'], roles: { main: 'glm-5' } }] },
@@ -524,6 +524,32 @@ export default async function (t) {
         assert.equal(warn.textContent, tr(key, { name: '壊れた接続先' }), `${row.endpoint}: ${warn.textContent}`);
       }
       t.ok('bot-page: 互換の接続先 — 見出しとチップに名前・CLI/アカウント/互換の行き来・消えた/使えない接続先の一文', true);
+
+      // 作ったばかりの bot（候補を保存したことがなく、モデル・アカウント・接続先も無い）の 1 番「既定に従う」は、人が選んでいない仮の候補。
+      // 「＋ 候補を追加」で選んだモデルはそれと置き換わって 1 番になる（末尾に足すと、選んだモデルは 1 番が上限に当たったときにしか走らない）。
+      // 一度保存したあとの追加は今までどおり末尾
+      {
+        const body = mount();
+        const { host, calls } = makeHost(botRow());
+        const page = createBotPage(host);
+        page.show({ kind: 'bot', id: 'b_ep' });
+        await settle(8);
+        const view = body.querySelector('#botView');
+        const add = async (key) => {
+          calls.length = 0;
+          view.querySelector('.rt-add').click();
+          await settle(6);
+          if (!candidateOption(view, key)) { candidateOption(view, 'nav:model').click(); await settle(3); }
+          candidateOption(view, key).click();
+          await settle(6);
+          candidateOption(view, 'confirm').click();
+          await settle(6);
+          return calls.filter(([op]) => op === 'bots.setRouting').map(([, a]) => botCandidates(a.settings));
+        };
+        assert.deepEqual(await add('model:sonnet'), [['claude:sonnet']], '作ったばかりの bot: 選んだモデルが仮の「既定に従う」と置き換わる');
+        assert.deepEqual(await add('model:'), [['claude:sonnet', 'claude:']], '保存したあとの追加は末尾に足す');
+      }
+      t.ok('bot-page: 作ったばかりの bot で候補を追加すると、仮の「既定に従う」と置き換わる（保存後は末尾に足す）', true);
     }
 
     // ---- 4. thread-composer.mjs: vocab / efforts に account を渡し、invalidateVocab で引き直す
