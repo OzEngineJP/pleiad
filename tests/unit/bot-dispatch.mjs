@@ -1452,6 +1452,63 @@ export default async function (t) {
     })());
     void sessionG;
 
+    // ---- G-1: ほかのスレッド・DM で進めている自分の作業が、毎ターンの末尾で自分の作業として届く（サーバー越し。差分・bot の ToDo・todos.list { botId: 'self' }）
+    {
+      const fox = await call('bots.create', { name: 'Fox', icon: '🦊', backend: 'fake' });
+      await call('bots.update', { botId: fox.id, pulse: { on: false } });
+      const ops = await call('channels.create', { name: 'ops', purpose: 'テスト' });
+      const readOps = (threadId) => call('channels.read', { channelId: ops.id, ...(threadId ? { threadId } : {}) });
+      const foxPosts = async (root) => botPost(await readOps(root.id), fox, 'done');
+      const idleOps = (root) => until(async () => { const th = (await readOps(root.id)).threads[0]; return th?.state === 'idle' ? th : null; }, { label: 'ops thread idle' });
+      const talk = async (text, n) => { // ops の新しいスレッドで fox に話しかけ、n 件目の返事を待つ
+        const root = await call('channels.post', { channelId: ops.id, text });
+        const reply = await until(async () => (await foxPosts(root))[n - 1] ?? null, { label: `fox: ${text.slice(0, 20)}` });
+        return { root, reply, thread: await idleOps(root) };
+      };
+      const one = await talk('@Fox echo:一つ目の作業', 1);
+      const two = await talk('@Fox echo:二つ目の作業', 1);
+      await call('channels.post', { channelId: fox.dmChannelId, text: 'echo:DM の用事' });
+      const dmSession = await until(async () => (await c.cmd('listSessions')).find((s) => s.bot?.botId === fox.id && s.bot.kind === 'dm')?.id ?? null, { label: 'fox の DM の会話' });
+      await until(async () => (await c.cmd('listSessions')).find((s) => s.id === dmSession && !s.running) ?? null, { label: 'fox の DM が終わる' });
+      const sessionOne = one.thread.sessions[fox.id];
+      const sessionTwo = two.thread.sessions[fox.id];
+      await call('todos.add', { sessionId: sessionOne, items: [{ text: '型を直す', status: 'doing' }, { text: '試験を足す' }] });
+      await call('todos.add', { botId: fox.id, items: [{ text: '週の宿題を片付ける' }] });
+
+      const tailOf = (post) => JSON.parse(post.text).find((n) => n.startsWith('<pleiad-inner kind="tail"') && n.includes('あなたがほかのスレッドで進めている作業')) ?? '';
+      const botTodoOf = (post) => JSON.parse(post.text).find((n) => n.includes('週の宿題を片付ける')) ?? '';
+      const three = await talk('@Fox notes:', 1);
+      const tail = tailOf(three.reply);
+      const lineOne = tail.split('\n').find((l) => l.includes(`threadId=${one.root.id}`)) ?? '';
+      const lineTwo = tail.split('\n').find((l) => l.includes(`threadId=${two.root.id}`)) ?? '';
+      const lineDm = tail.split('\n').find((l) => l.includes(`sessionId=${dmSession}`)) ?? '';
+      t.ok('2 つのスレッドと DM の行: #チャンネル・スレッドの題・状態・threadId と sessionId（今のスレッドは入れない）',
+        lineOne.includes('#ops「echo:一つ目の作業」') && lineOne.includes('待機') && lineOne.includes(`sessionId=${sessionOne}`)
+        && lineTwo.includes('#ops「echo:二つ目の作業」') && lineTwo.includes(`sessionId=${sessionTwo}`)
+        && lineDm.startsWith('- DM') && !lineDm.includes('threadId=') && !tail.includes(`threadId=${three.root.id}`), tail);
+      t.ok('行に開いている ToDo の数と、進行中の 1 件の本文（cwd は今の会話と同じなので出さない）', lineOne.includes('ToDo 自分の番 2') && lineOne.includes('進行中: 型を直す') && !tail.includes('cwd='), lineOne);
+      t.ok('bot の ToDo（全スレッド共通）も、同じ末尾で最初のターンに全部届く', botTodoOf(three.reply).includes('あなたの bot の ToDo') && botTodoOf(three.reply).includes('todos.list { botId: \'self\' }'), botTodoOf(three.reply));
+
+      await call('channels.post', { channelId: ops.id, threadId: three.root.id, text: '@Fox notes:' });
+      const again = await until(async () => (await foxPosts(three.root))[1] ?? null, { label: 'fox 2 回目' });
+      t.ok('2 回目は一覧も bot の ToDo も繰り返さない（時刻の末尾だけ）', !tailOf(again) && !botTodoOf(again) && JSON.parse(again.text).length === 1, again.text);
+      await idleOps(three.root);
+
+      await call('todos.add', { sessionId: sessionTwo, items: [{ text: '報告を書く', status: 'doing' }] });
+      await call('channels.post', { channelId: ops.id, threadId: three.root.id, text: '@Fox notes:' });
+      const changed = await until(async () => (await foxPosts(three.root))[2] ?? null, { label: 'fox 3 回目' });
+      const tail3 = tailOf(changed);
+      t.ok('変わったスレッドの行だけが差分で届く（変わらない行は送らない）', tail3.includes(`threadId=${two.root.id}`) && tail3.includes('進行中: 報告を書く')
+        && !tail3.includes(`threadId=${one.root.id}`) && !tail3.includes(`sessionId=${dmSession}`), tail3);
+      await idleOps(three.root);
+
+      // bot の会話から、自分の bot の ToDo を botId: 'self' で読む（会話は 3 つ目のスレッドの Fox）
+      const viaOp = JSON.stringify({ name: 'call_op', arguments: { op: 'todos.list', args: { botId: 'self' } } });
+      await call('channels.post', { channelId: ops.id, threadId: three.root.id, text: `@Fox control:${viaOp}` });
+      const self = await until(async () => (await foxPosts(three.root))[3] ?? null, { label: 'fox todos.list self' });
+      t.ok("todos.list { botId: 'self' }: bot の会話から自分の bot の ToDo が読める", self.text.includes('週の宿題を片付ける') && self.text.includes(fox.id), self.text.slice(0, 300));
+    }
+
     // ---- G-2: チャンネルの「ここでの決まり」は、サーバー越しでも bot の末尾の文脈に届く（受け取っていない・変わったときだけ）
     {
       await call('channels.update', { channelId: dev.id, memo: '返事は 3 行まで' });
