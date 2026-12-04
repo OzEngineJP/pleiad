@@ -69,6 +69,12 @@ try {
   const botJob = await until(async () => (await jobs(threadSession.id))[0], 'bot shell job listed');
   assert.equal(botJob.waitable, true);
 
+  // (c) bot の DM: 同じく ply_shell の裏のジョブだけが残る（Bots の bot の行に出る）
+  await invoke('channels.post', { channelId: bot.dmChannelId, text: shell(forever), to: bot.id });
+  const dmSession = await until(async () => (await client.cmd('listSessions')).find(r => r.bot?.botId === bot.id && r.bot.channelId === bot.dmChannelId), 'bot DM session');
+  const dmJob = await until(async () => (await jobs(dmSession.id))[0], 'bot DM shell job listed');
+  assert.equal(dmJob.waitable, true);
+
   ab('open', `http://127.0.0.1:${server.port}/?token=${server.token}`);
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   await wait(() => evaluate(id => !!document.querySelector(`#groups .row[data-session="${id}"] .run.sat`), chatId), 'chat row satellite');
@@ -80,13 +86,16 @@ try {
   await wait(() => evaluate(key => !!document.querySelector(`[data-thread="${key}"]`), threadKey), 'thread row');
   await wait(() => evaluate(key => !!document.querySelector(`[data-thread="${key}"] .one-mark .run.sat`), threadKey), 'thread row satellite');
   assert.equal(evaluate(key => !!document.querySelector(`[data-thread="${key}"] .one-mark .run:not(.sat)`), threadKey), false);
+  // Bots の bot の行（DM）にも、チャットの行と同じ衛星が出る。弧や未読の丸では出ない
+  await wait(() => evaluate(id => !!document.querySelector(`[data-key="b:${id}"] .run.sat`), bot.id), 'bot row satellite');
+  assert.equal(evaluate(id => !!document.querySelector(`[data-key="b:${id}"] .run:not(.sat), [data-key="b:${id}"] .unread-mark`), bot.id), false);
   capture('bot-face');
   // チャンネルを畳むと、その見出しに衛星が出る
   ab('click', `[data-key="c:${channel.id}"] .chsec-chev`);
   await wait(() => evaluate(key => !document.querySelector(`[data-thread="${key}"]`), threadKey), 'channel folded');
   await wait(() => evaluate(id => !!document.querySelector(`[data-key="c:${id}"] .run.sat`), channel.id), 'channel heading satellite');
   capture('bot-face-folded');
-  console.log('PASS: ply_shell の裏のジョブだけが残る会話に、チャットの行・スレッドの行・畳んだチャンネルの見出しに衛星が出る');
+  console.log('PASS: ply_shell の裏のジョブだけが残る会話に、チャットの行・スレッドの行・畳んだチャンネルの見出し・Bots の bot の行（DM）に衛星が出る');
 
 } finally {
   // 失敗しても裏のジョブ（作業場所を掴む node）を止めてから消す。消せなくても元のエラーを隠さない
