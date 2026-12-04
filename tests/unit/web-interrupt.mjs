@@ -100,7 +100,10 @@ export default async function (t) {
     writes.includes('onUpdateDrafts?.(') && writes.includes('await flushUpdateDrafts()'));
   t.ok('turnEnd の interrupted を会話に写し、ターンが始まれば消す', read('web/session-stream.mjs').includes("session.interrupted = ev.interrupted ?? null") && /running\.has\(s\.id\)\) \{ s\.interrupted = null/.test(status));
   t.ok('ライブの中断も保存された中断と同じ一行で描く（二重に出さない）', read('web/conversation-view.mjs').includes('paintInterruptLine({ at: ev.at ?? Date.now(),') && !client.includes('chat.sys.aborted'));
-  t.ok('脇の行・畳んだ見出し・器の要約に三角', (side.match(/warnMark\(/g) ?? []).length >= 2 && side.includes('stoppedIn(rows)') && side.includes('stoppedIn(list)'));
+  // 脇の行・畳んだ見出し・器の要約の三角は、印を決める 1 か所（web/sidebar-marks.mjs）が描き、脇の各所はそれを通す
+  const marks = read('web/sidebar-marks.mjs');
+  t.ok('脇の行・畳んだ見出し・器の要約に三角', marks.includes('warnMark(') && marks.includes('stoppedList.some(') &&
+    ['rowMarkState(', 'groupMarkState(', 'markNode('].every(x => side.includes(x)) && !side.includes('warnMark('));
   t.ok('中断の隣に再開、欄の下の一行、脇の下に React の再開表示。切り替え確認の一覧はない',
     ['id="resume"', 'id="resumeNote"', 'id="resumeStripHost"'].every(x => html.includes(x)) && strip.includes('id="resumeStrip"') && !html.includes('updateWork'));
   t.ok('style.css: 三角は --ink、既読は --ink-weak（差し色は使わない）', /\.warn-mark\{[^}]*color:var\(--ink\)/.test(css) && /\.warn-mark\.read\{color:var\(--ink-weak\)\}/.test(css) && !/\.warn-mark[^{]*\{[^}]*--ink-mark/.test(css));
