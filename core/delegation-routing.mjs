@@ -394,6 +394,12 @@ const WINDOW_MATCHERS = {
   },
 };
 
+/**
+ * そのモデルが使用枠を使わないか。usage の freeModels（一覧の行の free: true。core/delegation-usage.mjs）にあるものだけ。
+ * 費用が分からない（読めなかった・一覧に印が無い）モデルは、使うものとして枠で見る。使わないモデルには、アカウントの枠も古さも当てない
+ */
+const isFree = (entry, model) => entry?.freeModels?.[model ?? ''] === true;
+
 export function windowsFor(backend, model, windows = []) {
   const list = Array.isArray(windows) ? windows : [];
   if (list.some(w => w.provider)) {
@@ -487,7 +493,7 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
     if (held) return { ok: false, ...held, account };
     const checkedAt = row && Object.hasOwn(row, 'checkedAt') ? row.checkedAt : entry?.checkedAt;
     const accountLabel = row?.label ?? null;
-    const windows = windowsFor(parsed.backend, parsed.model, row ? row.windows : entry?.windows);
+    const windows = isFree(entry, parsed.model) ? [] : windowsFor(parsed.backend, parsed.model, row ? row.windows : entry?.windows);
     const limited = checkedAt != null && now - checkedAt <= STALE_MS && windows.find(w => usedNow(w, now) >= 100);
     if (limited) return { ok: false, reason: 'quota_high', window: brief(limited, usedNow(limited, now)), account, accountLabel, checkedAt };
     if (entry?.available === false || (parsed.account && Array.isArray(entry?.accounts) && !row) || row?.runnable === false)
@@ -507,18 +513,18 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
     const row = entry.accounts.find(a => a.account === (parsed.account ?? ''));
     if (!row) return { ok: false, reason: 'unavailable', detail: 'no_account', account: parsed.account ?? '', accountLabel: null, checkedAt };
     const labelled = { account: row.account, accountLabel: row.label ?? null };
-    return { ...labelled, ...assessRow(parsed.backend, parsed.model, row, { checkedAt, policy, settings, now, blocked }) };
+    return { ...labelled, ...assessRow(parsed.backend, parsed.model, row, { checkedAt, policy, settings, now, blocked, free: isFree(entry, parsed.model) }) };
   }
   // 登録が無い（または持てない）エージェントに、アカウントを書いた候補
   if (parsed.account) return { ok: false, reason: 'unavailable', detail: 'no_account', account: parsed.account, accountLabel: null, checkedAt };
   const staleReason = checkedAt == null ? 'usage_unknown' : now - checkedAt > STALE_MS ? 'usage_stale' : null;
   const held = blocked(parsed.backend, parsed.model, entry.accountable ? '' : null);
   if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt };
-  const windows = windowsFor(parsed.backend, parsed.model, entry.windows);
-  const verdict = judgeWindows(windows, policy);
-  const check = selectable(staleReason ? { ok: false, reason: staleReason } : verdict);
+  const free = isFree(entry, parsed.model);
+  const windows = free ? [] : windowsFor(parsed.backend, parsed.model, entry.windows);
+  const check = free ? { ok: true } : selectable(staleReason ? { ok: false, reason: staleReason } : judgeWindows(windows, policy));
   // アカウントを持てるエージェントは、登録が無ければログイン中のアカウント（''）。持てないエージェントは null
-  return { ...check, account: entry.accountable ? '' : null, checkedAt,
+  return { ...check, account: entry.accountable ? '' : null, checkedAt, ...(free ? { free: true } : {}),
     ...(check.deferred ? { avoidPercent: settings.avoidPercent, maxUsed: maxUsage(windows, now), weeklyRate: weeklyPace(windows, now) } : {}),
     ...(check.ok ? { windows: windows.map(w => brief(w, usedNow(w, now))) } : {}) };
 }
@@ -549,10 +555,11 @@ function checkEndpoint(parsed, { endpoints, blocked }) {
 export const endpointSlot = id => `endpoint:${id}`;
 
 /** 登録したアカウントの 1 行を見る（checkCandidate・pickAccount）。行ごとの取得時刻が古ければ、枠より先にそれで後回しにする */
-function assessRow(backend, model, row, { checkedAt, policy, settings, now, blocked }) {
+function assessRow(backend, model, row, { checkedAt, policy, settings, now, blocked, free = false }) {
   if (!row.runnable) return { ok: false, reason: 'unavailable', detail: 'no_token', checkedAt };
   const held = blocked(backend, model, row.account);
   if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), checkedAt };
+  if (free) return { ok: true, free: true, checkedAt: Object.hasOwn(row, 'checkedAt') ? row.checkedAt : checkedAt, maxUsed: 0, weeklyRate: 0, windows: [] };
   const windows = windowsFor(backend, model, row.windows);
   const verdict = judgeWindows(windows, policy);
   const rowAt = Object.hasOwn(row, 'checkedAt') ? row.checkedAt : checkedAt;
@@ -577,7 +584,7 @@ export function pickAccount({ backend, model = null, accounts, usage, settings, 
   const policy = { now, avoidPercent: settings.avoidPercent, paceLimit: settings.paceLimit };
   const rows = list.map((account, i) => {
     const row = entry.accounts.find(a => a.account === account);
-    return { account, i, check: row ? assessRow(backend, model ?? '', row, { checkedAt: entry.checkedAt ?? null, policy, settings, now, blocked }) : { ok: false } };
+    return { account, i, check: row ? assessRow(backend, model ?? '', row, { checkedAt: entry.checkedAt ?? null, policy, settings, now, blocked, free: isFree(entry, model) }) : { ok: false } };
   }).filter(r => r.check.ok);
   rows.sort((a, b) => Number(Boolean(a.check.deferred)) - Number(Boolean(b.check.deferred)) || pressure(a.check, b.check, now) || a.i - b.i);
   return rows[0]?.account ?? list[0];
@@ -762,8 +769,9 @@ export function candidateStates({ settings, usage, now = Date.now(), blocked, en
       ...(parsed?.model && entry?.available && !modelKnownInUsage(entry, parsed) ? { modelNotListed: true } : {}),
       ...(check.until ? { until: new Date(check.until).toISOString() } : {}),
       ...(check.window ? { window: check.window } : {}),
+      ...(parsed && isFree(entry, parsed.model) ? { free: true } : {}),
       checkedAt: at ? new Date(at).toISOString() : null,
-      windows: parsed && (!scoped || row) ? windowsFor(parsed.backend, parsed.model, row ? row.windows : entry?.windows).map(w => brief(w, usedNow(w, now))) : [] };
+      windows: parsed && !isFree(entry, parsed.model) && (!scoped || row) ? windowsFor(parsed.backend, parsed.model, row ? row.windows : entry?.windows).map(w => brief(w, usedNow(w, now))) : [] };
   });
 }
 

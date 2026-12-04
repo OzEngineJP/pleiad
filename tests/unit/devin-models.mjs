@@ -1,6 +1,6 @@
 // Devin のモデル・思考の強さは ACP の選択肢だけに従う。CLI も資格情報も使わずに確かめる。
 import assert from 'node:assert/strict';
-import { buildDevinModels, readDevinList, applyDevinSelection, devinModelChoices, devinThought } from '../../core/backends/devin-models.mjs';
+import { buildDevinModels, readDevinList, readDevinFree, applyDevinSelection, devinModelChoices, devinThought } from '../../core/backends/devin-models.mjs';
 
 export const name = 'devin-models';
 export const title = 'Devin のモデル一覧は ACP の model の選択肢そのまま・思考の強さは thought_level・選択肢に無い名前は送らずに断る';
@@ -64,6 +64,24 @@ export default async function (t) {
   t.ok('読んだモデルは強さを持ち、読んでいない間は理由だけを載せる', same(models['kimi-k2-6'].efforts, []) && !models['glm-5-2'].efforts && typeof models['glm-5-2'].effortReason === 'string' && models['glm-5-2'].effortReason.length > 0);
   t.ok('読み終えた後（probing でない）は理由も載せない', !('effortReason' in buildDevinModels(list, efforts)['glm-5-2']));
   t.ok('キーが __proto__ でも普通の項目として持つ', Object.hasOwn(buildDevinModels({ models: [{ id: '__proto__', label: 'x' }], current: null }), '__proto__'));
+
+  // ---- 費用の区分: Free のモデルだけ free: true を付ける（既定 '' も current が無料なら引き継ぐ）
+  const freeSet = readDevinFree({
+    families: [
+      { family_uid: 'swe-2-1', variants: [{ model_uid: 'swe-2-1-medium', cost_tier: 'Free' }, { model_uid: 'swe-2-1-lightning', cost_tier: 'High cost' }, { model_uid: '', cost_tier: 'Free' }] },
+      { family_uid: 'swe-2', variants: [{ model_uid: 'swe-2-high', cost_tier: 'Free' }, { model_uid: 'claude-opus-5-5-medium', cost_tier: 'Med cost' }, { model_uid: 'adaptive' }] },
+    ],
+  });
+  t.ok('readDevinFree は cost_tier が Free の model_uid だけを拾い、有料や空の id は入れない',
+    freeSet instanceof Set && same([...freeSet].sort(), ['swe-2-1-medium', 'swe-2-high']), JSON.stringify([...(freeSet ?? [])]));
+  t.ok('readDevinFree は families が無ければ null（無料と見なさない）', readDevinFree(null) === null && readDevinFree({}) === null && readDevinFree({ families: 'bad' }) === null);
+  const withFree = buildDevinModels(list, efforts, { free: freeSet });
+  t.ok('buildDevinModels は free のモデルと、それが既定なら \'\' にも free: true を付け、有料には付けない',
+    withFree['swe-2-high'].free === true && withFree[''].free === true && !('free' in withFree['claude-opus-5-5-medium']) && !('free' in withFree['glm-5-2']),
+    JSON.stringify({ def: withFree[''], swe: withFree['swe-2-high'], opus: withFree['claude-opus-5-5-medium'] }));
+  const paidDefault = buildDevinModels(readDevinList(options('claude-opus-5-5-medium')), efforts, { free: freeSet });
+  t.ok('既定のモデルが有料なら \'\' には free を付けない', !('free' in paidDefault['']) && paidDefault['swe-2-high'].free === true);
+  t.ok('free が null（費用が読めなかった）ならどのモデルにも free を付けない', Object.values(buildDevinModels(list, efforts, { free: null })).every(m => !('free' in m)));
 
   // ---- 選択: モデル → 段の順に送り、応答の currentValue で確かめる
   const plain = rpc();
