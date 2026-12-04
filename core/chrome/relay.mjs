@@ -56,6 +56,11 @@ const DOWNLOAD_CONTEXT_MS = 3000;
 const KEY_PATH = /^\/devtools\/browser\/([a-f0-9]{48})$/;
 const random = () => crypto.randomBytes(24).toString('hex');
 const CONNECT_WAIT_MS = 20_000;
+/**
+ * 閉じるよう頼んだタブの Target.targetDestroyed を待つ締め切り（ms）。守るもの: 破棄の知らせを返さない（固まった）Chrome の前で、窓を閉じる操作が止まったままにならないこと。
+ * 知らせが届けば、この時間より前に進む。過ぎたら残った窓だけを OS の層で閉じる。
+ */
+const TAB_DESTROYED_WAIT_MS = 5000;
 /** エージェントのコマンドの上りの上限。移動の確認（人が答える）を待つことがあるので長くとる。CLI は自分で先に打ち切る */
 const COMMAND_TIMEOUT_MS = 600_000;
 
@@ -159,7 +164,7 @@ function committedOrigin(frame) {
  * @param [deps.hooks] ブラウザーの一本化の口の差し替え（試験用。{ pagePolicy, tabHolder, tabInfo, pageBridge, downloads } の作り方。各モジュールの create* と同じ引数）。無いものは各モジュールの既定
  */
 export function createChromeRelay({ connection, os, locate, log = () => {}, profileFor, profileUsed, scope = createChromeWindows({ os, locate, log, profileFor, profileUsed }), authorize = async () => ({ allow: false }), deniedMessage = () => 'navigation denied',
-  connectWaitMs = CONNECT_WAIT_MS, commandTimeoutMs = COMMAND_TIMEOUT_MS, handoff = null, connectWaitText = null, downloadDeniedText = null, turnLive = null, turnSignal = () => undefined, carryExtra = null, now = Date.now, hooks = {} } = {}) {
+  connectWaitMs = CONNECT_WAIT_MS, tabDestroyedWaitMs = TAB_DESTROYED_WAIT_MS, commandTimeoutMs = COMMAND_TIMEOUT_MS, handoff = null, connectWaitText = null, downloadDeniedText = null, turnLive = null, turnSignal = () => undefined, carryExtra = null, now = Date.now, hooks = {} } = {}) {
   const entries = new Map();   // 会話の id -> entry
   const byKey = new Map();
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
@@ -393,6 +398,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   function teardown(state) {
     if (up !== state) return;
     up = null;
+    settleDestroyWaiters();
     for (const off of state.offs) off();
     for (const tab of state.tabs.values()) { tab.controller.abort(); tab.fe = null; }
     callHook('downloads', () => downloads.disconnected());   // 進行中のダウンロードは、結果が分からなくなる
@@ -492,9 +498,33 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     return tab;
   }
 
+  /**
+   * タブを閉じるよう頼んだ後、Chrome の Target.targetDestroyed（dropTab）で全部が消えるのを待つ。
+   * 上りが切れた・替わった時も返る（teardown が状態を戻す）。締め切りは tabDestroyedWaitMs（固まった Chrome のため）
+   */
+  const destroyWaiters = new Set();
+  const settleDestroyWaiters = () => { for (const check of [...destroyWaiters]) check(); };
+  function tabsDestroyed(state, targetIds) {
+    const pending = () => up === state && !state.cdp.closed && targetIds.some(id => state.tabs.has(id));
+    if (!pending()) return Promise.resolve();
+    return new Promise(resolve => {
+      const check = () => { if (!pending()) finish(); };
+      const finish = () => { clearTimeout(timer); destroyWaiters.delete(check); resolve(); };
+      const timer = setTimeout(finish, tabDestroyedWaitMs);
+      destroyWaiters.add(check);
+    });
+  }
+  /** tabs を全部同時に閉じるよう頼み、それぞれの破棄の知らせを待つ（1 つずつ待たない） */
+  async function closeTabsAndWait(state, tabs) {
+    if (!tabs.length || up !== state || state.cdp.closed) return;
+    await Promise.all(tabs.map(tab => state.cdp.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {})));
+    await tabsDestroyed(state, tabs.map(tab => tab.targetId));
+  }
+
   function dropTab(state, tab) {
     if (state.tabs.get(tab.targetId) !== tab) return;
     state.tabs.delete(tab.targetId);
+    queueMicrotask(settleDestroyWaiters);
     tab.controller.abort();
     tab.fe = null;   // セッションはタブと一緒に消える
     for (const client of clientsOf(tab.entry)) if (client.discovering) send(client, { method: 'Target.targetDestroyed', params: { targetId: tab.targetId } });
@@ -1610,13 +1640,9 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       if (!tabs.length && !scope.windows?.(sessionId)?.length && !entry.windows.size) return { closed: false };
       entry.paused = null;
       changed(entry);
-      for (const tab of tabs) {
-        if (up !== state || state.cdp.closed) break;
-        await state.cdp.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
-      }
-      // 第 4 段の実機では closeTarget の約 0.3 秒後に Chrome が落ちた。破棄の通知を待ち、
+      // 第 4 段の実機では closeTarget の約 0.3 秒後に Chrome が落ちた。全タブを同時に閉じ、それぞれの Target.targetDestroyed を待って、
       // 同じ窓に CDP と WM_CLOSE を重ねない。接続が切れた場合は teardown が状態を off に戻す。
-      if (scope.windows?.(sessionId)?.length) await new Promise(resolve => setTimeout(resolve, 500));
+      await closeTabsAndWait(state, tabs);
       const osResult = scope.windows?.(sessionId)?.length ? await scope.closeRemaining?.(sessionId) : null;
       if (up === state) {
         for (const windowId of [...entry.windows]) {
@@ -1642,12 +1668,8 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       if (!entry || !state || windowId == null) return { closed: false };
       const tabs = tabsOf(state, entry).filter(tab => tab.windowId === windowId);
       if (!tabs.length && !entry.windows.has(windowId)) return { closed: false };
-      for (const tab of tabs) {
-        if (up !== state || state.cdp.closed) break;
-        await state.cdp.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
-      }
+      await closeTabsAndWait(state, tabs);
       const listed = () => scope.windows?.(sessionId)?.some(w => w.windowId === windowId);
-      if (listed()) await new Promise(resolve => setTimeout(resolve, 500));
       const osResult = listed() ? await scope.closeRemaining?.(sessionId, windowId) : null;
       if (up === state && !listed()) { entry.windows.delete(windowId); state.windows.delete(windowId); }
       carryChanged();
@@ -1657,13 +1679,14 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     },
     /** アプリの終了時: 人が操作していない会話の専用窓をすべて閉じる（更新で持ち越して OS の ref が無い窓も CDP で閉じる）。人が操作中の窓は OS の管理から外して残す */
     async closeAllWindows({ skipSession = () => false } = {}) {
-      for (const [sessionId, entry] of [...entries]) {
+      // 全部の会話を同時に閉じる（1 つずつ待つと、窓が多いとき終わりの締め切りまでに閉じ残す）
+      await Promise.all([...entries].map(async ([sessionId, entry]) => {
         if (entry.paused || tabHolder.held(sessionId).length > 0 || skipSession(sessionId)) {
           scope.forget?.(sessionId, { releaseOs: true });
-          continue;
+          return;
         }
         await this.closeConversationWindows(sessionId).catch(() => {});
-      }
+      }));
     },
     /** 会話を消した。接続を閉じて鍵を捨てる（窓は先に closeConversationWindows で閉じる） */
     forget(sessionId) {
@@ -1763,6 +1786,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
         for (const off of up.offs) off();
         for (const tab of up.tabs.values()) { tab.controller.abort(); tab.fe = null; }
         up = null;
+        settleDestroyWaiters();
       }
       for (const entry of entries.values()) {
         for (const client of [...entry.clients]) { try { client.ws.close(1001, 'server restarting'); } catch { /* already closed */ } }

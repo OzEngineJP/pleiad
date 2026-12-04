@@ -67,7 +67,12 @@ export function createFakeBrowser({ product, calls, userTabs = USER_TABS } = {})
 
   const send = (socket, message) => { if (socket.readyState === 1) socket.send(JSON.stringify(message)); };
   const info = t => ({ targetId: t.targetId, type: t.type, title: t.title, url: t.url, attached: [...sessions.values()].some(s => s.targetId === t.targetId), canAccessOpener: false, ...(t.openerId ? { openerId: t.openerId } : {}), browserContextId: t.browserContextId ?? 'CTX-DEFAULT' });
-  const toDiscovering = (method, params) => { for (const socket of discovering) send(socket, { method, params }); };
+  // 実機は closeTarget の応答の後、約 0.3 秒おいて破棄の知らせを送る。holdDestroyed の間は Target.targetDestroyed をためて、releaseDestroyed で流す
+  let heldDestroyed = null;
+  const toDiscovering = (method, params) => {
+    if (heldDestroyed && method === 'Target.targetDestroyed') { heldDestroyed.push({ method, params }); return; }
+    for (const socket of discovering) send(socket, { method, params });
+  };
   const sessionsOf = t => [...sessions.values()].filter(s => s.targetId === t.targetId);
   const emit = (t, method, params) => { for (const s of sessionsOf(t)) send(s.socket, { method, params, sessionId: s.id }); };
   const frameInfo = f => ({ targetId: f.targetId, type: 'iframe', title: f.url, url: f.url, attached: [...sessions.values()].some(s => s.targetId === f.targetId), canAccessOpener: false, parentFrameId: f.tabId, browserContextId: targets.get(f.tabId)?.browserContextId ?? 'CTX-DEFAULT' });
@@ -505,6 +510,9 @@ export function createFakeBrowser({ product, calls, userTabs = USER_TABS } = {})
     },
     /** 利用者が窓を閉じた（窓の全部のタブが消える） */
     closeWindow(windowId) { for (const t of [...targets.values()].filter(x => x.windowId === windowId)) closeTarget(t); windows.delete(windowId); },
+    /** Target.targetDestroyed の配信を止める（closeTarget の応答だけ先に返る実機の遅れ）。releaseDestroyed でためた分を流す */
+    holdDestroyed() { heldDestroyed ??= []; },
+    releaseDestroyed() { const held = heldDestroyed ?? []; heldDestroyed = null; for (const m of held) toDiscovering(m.method, m.params); },
     pausedCount: () => pausedFetch.size,
     setPage(url, spec) { pages.set(url, { elements: [], ...spec }); },
     /** Fetch.enable の応答（と効き始め）を ms 遅らせる（確認を ON にした直後の移動を試す） */

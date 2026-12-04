@@ -13552,6 +13552,8 @@ async function stopHeldChildren() {
  * DB を書き切ってデータ置き場のロックを放して終わる。止めるのはアプリの終了（stopHeld: true）と、会話の後片付けだけ。
  * 何度呼んでも 1 回（途中で SIGTERM が重なっても、後片付けを二重に走らせない）
  */
+/** 終了のとき、Chrome の専用窓を閉じ終えるのを待つ締め切り（ms）。守るもの: 返事をしない Chrome の前で、アプリの終了が止まらないこと。窓は同時に閉じるので、通常はこれより前に終わる */
+const CHROME_SHUTDOWN_CLOSE_WAIT_MS = 1500;
 let shuttingDown = null;
 function shutdownServer({ stopHeld = false } = {}) {
   shuttingDown ??= (async () => {
@@ -13570,7 +13572,7 @@ function shutdownServer({ stopHeld = false } = {}) {
       if (chromeRelay) {
         await Promise.race([
           chromeRelay.closeAllWindows({ skipSession: id => chromeControl?.state(id)?.state === 'paused' || Boolean(chromeHandoffs?.current?.(id)) }),
-          new Promise(resolve => setTimeout(resolve, 1500)),
+          new Promise(resolve => setTimeout(resolve, CHROME_SHUTDOWN_CLOSE_WAIT_MS)),
         ]).catch(() => {});
       }
       chromeRelay?.close();
