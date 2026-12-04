@@ -39,6 +39,15 @@ export const settingOf = kind => ['approval', 'question', 'device'].includes(kin
 export const ttlFor = kind => TTL_MS[kind] ?? TTL_MS.cancel;
 
 /**
+ * スマホへ実際に届く道があるか。remote.status() の自前の中継（links.own）か Plus の中継（links.plus）の
+ * どちらかがつながっていれば true（Plus 経由の端末にも通知は Plus の線で届く）。links の無い古い形は connection だけ見る。
+ */
+export function relayReachable(status) {
+  const links = status?.links ?? { own: status?.connection };
+  return [links.own, links.plus].some(link => link?.state === 'connected');
+}
+
+/**
  * その会話を、今だれかが見ているか。presence は { deviceId, visible, sessionId, at } の配列。
  * 端末自身の画面が見ていれば常に true。ほかの画面（PC・別の端末）は skipOthers のときだけ数える。
  */

@@ -1,6 +1,6 @@
 {
   "about": "tests/lint-magic-numbers.mjs の基準。ファイルごとの直書きの待ち時間の件数。増やせない（上げる変更は Decision: policy/magic-number-limits raise が要る）。減ったら node tests/lint-magic-numbers.mjs --update-baseline で下げる",
-  "total": 176,
+  "total": 175,
   "files": {
     "core/agent-browser.mjs": 3,
     "core/agent-tasks.mjs": 1,
@@ -25,7 +25,6 @@
     "core/backends/opencode-v2.mjs": 1,
     "core/backends/opencode.mjs": 6,
     "core/backends/pleiad-agent.mjs": 4,
-    "core/bots/dispatch.mjs": 1,
     "core/chrome/link.mjs": 5,
     "core/chrome/relay.mjs": 2,
     "core/claude-accounts.mjs": 2,

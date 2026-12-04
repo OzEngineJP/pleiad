@@ -181,6 +181,7 @@ import { createTodoBoards } from './plus/todo-boards.mjs';
 import { todoContext } from './brain/inner.mjs';
 import { createNotificationSources } from './notification-sources.mjs';
 import { createNotifySettings } from './notify/settings.mjs';
+import { relayReachable } from './notify/policy.mjs';
 import { createFolderUploads } from './folder-uploads.mjs';
 import { createImageImporter, testImportOrigin } from './image-import.mjs';
 import { createUrlGuard } from './mcp-url-guard.mjs';
@@ -1283,7 +1284,7 @@ const remoteStatus = async () => withResident(await remote.status());
 const notifyStatus = async () => ({
   pc: await notifySettings.pc(),
   devices: (await remote.devices()).filter(d => d.platform !== 'desktop'),
-  relayConnected: (await remote.status()).connection.state === 'connected',
+  relayConnected: relayReachable(await remote.status()),
 });
 let residentLast = '', residentStatus = null, residentWork = null, residentSeq = 0;
 async function postResident({ status, work } = {}) {
@@ -4013,6 +4014,8 @@ onExit(() => mainLink?.dispose());
 // 端末の Ctrl-C・kill でも、更新と同じ道で終わる（保持役の子は止めない。DB を書き切ってロックを放す）
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { void shutdownServer(); });
 const completionNotices = createCompletionNotices({
+  // 会話が空いたかもしれない出来事（ターンの終わり・裏の作業・切り替え・分岐・端末のジョブ）。始められずに待っている bot の配りを起こす
+  onChanged: sessionId => botHost?.onFree(sessionId),
   // 裏の作業は委譲の完了と同じく awaitedBackground で見る。開きっぱなしの端末（開発サーバーなど）で通知が出なくならないように
   busy: sessionId => sessionBusy(sessionId) || awaitedBackground(sessionId) || hasPendingChild(agentTasks?.list(sessionId) ?? []),
   send: event => sendTo({ kind: P.EVENT, event }),
@@ -8755,6 +8758,7 @@ const outbox = createMessageQueue({
     : runTurn(args, onStarted, { queued: true }),
   changed: (sessionId, messages) => {
     emitGlobal({ type: 'outbox', sessionId, messages });
+    botHost?.onFree(sessionId);
     for (const watch of [...(outboxWatchers.get(sessionId) ?? [])]) watch(messages);
     notifyFree(sessionId);   // 送信待ちが空いた（noticeBlocked が変わる）のを、渡せずに待っている知らせへ
   },
@@ -11612,6 +11616,7 @@ async function compactWritableConversation(sessionId, trigger = 'manual') {
   return runTurn({ sessionId, prompt: '/compact' }, () => {}, { compact: trigger });
 }
 function notifyFree(id) {
+  botHost?.onFree(id);
   for (const done of [...(freeWaiters.get(id) ?? [])]) done();
 }
 /**
@@ -13559,6 +13564,7 @@ mainPort.on("message", async ({ data }) => {
   if (data?.type === 'update-unlock') {
     updateGate.release(data.leaseId);
     if (data.leaseId === lifecycleLeaseId) lifecycleLeaseId = null;
+    botHost?.onFree();
   }
   // main がこれから離れる（更新のためなど）。切れた後に作業が無いまま居続ける上限が決まる（core/orphan-guard.mjs）
   // 更新を取りやめた（インストーラーが起きなかった・失敗した）。main は居続けるので、猶予を数える状態と切断の上限を元に戻す
@@ -13696,7 +13702,7 @@ const orphanGuard = mainLink ? createOrphanGuard({
   log: line => console.log(`  [main-link] ${line}`),
 }) : null;
 mainPort.on('disconnect', () => {
-  if (lifecycleLeaseId && !shuttingDown) updateGate.release(lifecycleLeaseId);
+  if (lifecycleLeaseId && !shuttingDown) { updateGate.release(lifecycleLeaseId); botHost?.onFree(); }
   lifecycleLeaseId = null;
   orphanGuard?.disconnected();
 });

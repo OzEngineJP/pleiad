@@ -15,6 +15,7 @@ const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { t } = require('./i18n.cjs');
 const { createDesktopNotifications } = require('./notifications.cjs');
+const { watchWindowFront } = require('./window-front.cjs');
 const { originOf } = require('./window-trust.cjs');
 const { stableLauncher } = require('./msix.cjs');
 const { attachWindowHealth, createLoopPrompter } = require('./renderer-recovery.cjs');
@@ -155,7 +156,8 @@ function drawOverlayBitmap(size = 32) {
  */
 function createRemoteWindows(deps) {
   const { app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage, trust, icon, external, workerRequest = null,
-    desktopLog = null, onLoopPrompt = null, onRestart = null, isQuitting = () => false, startedAt = Date.now(), onCrashDumped = null } = deps;
+    desktopLog = null, onLoopPrompt = null, onRestart = null, isQuitting = () => false, startedAt = Date.now(), onCrashDumped = null,
+    foreground = null } = deps;
   const loopPrompt = onLoopPrompt || (deps.dialog ? createLoopPrompter({ dialog: deps.dialog, t }) : null);
   const platform = deps.platform ?? process.platform;
   const remoteDir = deps.dir || path.join(app.getPath('userData'), app.isPackaged ? 'remote-hosts' : 'remote-hosts-dev');
@@ -491,7 +493,8 @@ function createRemoteWindows(deps) {
     win.removeMenu();
     trust.register(win, { kind: 'remote', origin, hostId });
     const entry = { win, name, origin, state: proxy.status?.state, closing: false,
-      notify: createDesktopNotifications({ Notification, getWindow: () => win, icon }), via };
+      notify: createDesktopNotifications({ Notification, getWindow: () => win, icon }), via,
+      front: watchWindowFront(win, { foreground }) };
     windows.set(hostId, entry);
     attachWindowHealth({
       win,
@@ -678,6 +681,12 @@ function createRemoteWindows(deps) {
       const valid = validTitleBarColors(colors);
       if (!entry || !valid || platform === 'darwin' || entry.window.isDestroyed()) return;
       entry.window.setTitleBarOverlay({ ...valid, height: TITLE_BAR_HEIGHT });
+    });
+    ipcMain.on('ply:remote-window-front-get', event => {
+      try {
+        const { hostId } = trust.check(event, ['remote']);
+        event.returnValue = windows.get(hostId)?.front?.get() ?? true;
+      } catch { event.returnValue = true; }
     });
     ipcMain.handle('ply:remote-notify-completion', (event, notice) => {
       const { hostId } = trust.check(event, ['remote']);
