@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { lastSentText, phoneState } from '../../../notify-settings.mjs';
-import { SwitchRow } from './SwitchRow';
+import { SettingRow } from '../../patterns/SettingRow';
 import type { createNotificationSettings } from '../../data/desktop-settings.mjs';
 import type { Translate } from '../types';
 
@@ -20,9 +20,9 @@ export function NotificationSettings({ source, t }: {
       <h4>{t('settings.notify.pc.title')}</h4>
       <div className="nf-card">{pcKeys.map(key => {
         const label = t(`settings.notify.pc.${key}`);
-        return <SwitchRow key={key} label={label} name={t('settings.notify.pc.switch', { label })}
-          checked={pc?.[key] !== false} disabled={saving || !pc}
-          change={() => { void source.changePc(key, pc?.[key] === false); }} />;
+        return <SettingRow key={key} className="nf-row" label={label}
+          toggle={{ name: t('settings.notify.pc.switch', { label }), checked: pc?.[key] !== false, disabled: saving || !pc,
+            onChange: () => { void source.changePc(key, pc?.[key] === false); } }} />;
       })}</div>
       <small className="nf-note">{t('settings.notify.pc.viewing')}</small>
     </section>
@@ -32,9 +32,10 @@ export function NotificationSettings({ source, t }: {
         const state = phoneState(device);
         const name = device.name || t('settings.remote.devices.unnamed');
         const description = [lastSentText(device.notify?.lastSentAt), state.hint].filter(Boolean).join(' · ');
-        return <SwitchRow key={device.id} label={name} name={t('settings.notify.phone.switch', { name })}
-          description={description} checked={state.on} disabled={saving || !state.switchable}
-          change={() => { void source.changeDevice(device.id, state.on); }}
+        return <SettingRow key={device.id} className="nf-row" label={name}
+          description={description}
+          toggle={{ name: t('settings.notify.phone.switch', { name }), checked: state.on, disabled: saving || !state.switchable,
+            onChange: () => { void source.changeDevice(device.id, state.on); } }}
           status={<span className={state.on ? 'nf-state nf-on' : 'nf-state'}>
             {state.on ? t('settings.notify.phone.on') : t('settings.notify.phone.off')}
           </span>} />;

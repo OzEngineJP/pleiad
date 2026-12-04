@@ -1,4 +1,37 @@
 {
+  "pattern": {
+    "settingRow": {
+      "default": "既定値",
+      "inheritedFrom": "{{scope}}から継承",
+      "setIn": "{{scope}}で設定",
+      "resetToDefault": "既定値に戻す",
+      "resetToDefaultWithValue": "既定値に戻す（{{value}}）",
+      "resetToScope": "{{scope}}の値に戻す",
+      "resetToScopeWithValue": "{{scope}}の値に戻す（{{value}}）"
+    },
+    "scope": {
+      "workspace": "ワークスペース",
+      "account": "アカウント",
+      "host": "この PC",
+      "folder": "フォルダー",
+      "recentFolders": "最近のフォルダー",
+      "folderButtonAria": "フォルダー: {{name}}",
+      "pathRequired": "フォルダーのパスを入れてください",
+      "browseFolder": "フォルダーを選ぶ…"
+    },
+    "hostPicker": {
+      "host": "ホスト",
+      "noAccess": "利用権なし",
+      "childCount_other": "子にも {{count}} 台",
+      "backToSummaryAria": "ホストの一覧を閉じる",
+      "groupLabel": "ホストの一覧",
+      "mainHeading": "メインのホスト",
+      "childHeading": "子にも許可",
+      "selectMainAria": "{{name}} をメインのホストにする",
+      "allowChildAria": "{{name}} を子にも許可",
+      "allowChildDisabledAria": "{{name}} は子に使えません"
+    }
+  },
   "todoTabs": {
     "newBoard": "Plus に新しいボードを作る",
     "boardName": "ボード名",

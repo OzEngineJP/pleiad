@@ -3,7 +3,7 @@ import { Button } from '../components/Button';
 import { Radio } from '../components/Input';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { RunningMark } from '../components/RunningMark';
-import { Switch } from '../frame/settings/SwitchRow';
+import { Switch } from '../components/Switch';
 import { ContextState, type ContextStatus } from './ContextFindings';
 import { type SideToolsTranslation } from './translations';
 
@@ -54,7 +54,7 @@ function InstructionRows({ rows = [], groups = [], translate }: { rows?: Row[]; 
       {(row.action || row.toggle || row.lock) && <div className="acts">
         {row.action && <Button className={row.action.className} onClick={row.action.run}>{row.action.label}</Button>}
         {row.lock && <div ref={row.lock} style={{ display: 'contents' }} />}
-        {row.toggle && <Switch className="cx-sw" checked={row.toggle.checked} aria-label={row.toggle.label} disabled={row.toggle.busy} onClick={row.toggle.change} />}
+        {row.toggle && <Switch checked={row.toggle.checked} aria-label={row.toggle.label} disabled={row.toggle.busy} onClick={row.toggle.change} />}
         {row.toggle?.saving && <span className="pending-label"><RunningMark />{row.toggle.saving}</span>}
       </div>}
     </div>
