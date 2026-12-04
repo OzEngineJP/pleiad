@@ -9,7 +9,7 @@ import { createContextConnections, WARM_IDLE_MS } from './context-connections.mj
 import { insideDir } from './worktrees.mjs';
 import { bootEnv } from './boot-env.mjs';
 import { holderSource } from './adopt.mjs';
-import { startHeldMcp, readHeldMcpChildren, initOfLabel, heldMcpPlan, HeldMcpTransport } from './context-mcp-held.mjs';
+import { startHeldMcp, readHeldMcpChildren, initOfLabel, heldMcpPlan, holderRelink, HeldMcpTransport } from './context-mcp-held.mjs';
 
 export const CONTEXT_MCP_PATH = '/mcp/context';
 const CONNECT_CONCURRENCY = 8;
@@ -135,7 +135,7 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
       if (!started) throw Object.assign(new Error('stdio MCP requires the process holder'), { code: 'MCP_HOLDER_REQUIRED' });
       heldChild = { id: started.id, source: started.source, adopted: false, init: null, label: started.label };
     }
-    const transport = config.type === 'stdio' ? new HeldMcpTransport({ ...heldChild, log })
+    const transport = config.type === 'stdio' ? new HeldMcpTransport({ ...heldChild, relink: holderRelink({ dataDir: dataDir ?? bootEnv('AGENT_HOST_DATA'), root: bootEnv('AGENT_HOST_RUNTIME_ROOT'), appVersion, log }), log })
       : config.type === 'sse' ? new SSEClientTransport(new URL(config.url), { requestInit: { headers: config.headers, redirect: 'error' }, ...(config.fetch ? { fetch: config.fetch } : {}), eventSourceInit: { fetch: (url, options) => fetchImpl(url, { ...options, headers: { ...options?.headers, ...config.headers }, redirect: 'error' }) } })
       : new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers, redirect: 'error' }, ...(config.fetch ? { fetch: config.fetch } : {}) });
     transport.stderr?.resume(); // Do not publish third-party stderr (may contain credentials).
