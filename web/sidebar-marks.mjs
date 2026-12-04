@@ -61,27 +61,27 @@ export function rowMarkState(s, last) {
   };
 }
 
-/** 行の集まりの状態。kind は行と同じ強さの順の最も強いもの。衛星の数とあなた待ちの数は集める */
+/**
+ * 行の集まり（見出し・器・bot）の状態。見出しには送信予定の時計・「送信予定を過ぎた」は出さないので、
+ * 強さの順は あなた待ち → 弧 → 衛星 → 中断 → 未読 だけ。activityKind はあなた待ちを除いた最も強いもの。
+ * 衛星の数とあなた待ちの数は集める。中断は 1 つでも未読なら未読の濃さ（stopped.unread）。
+ */
 export function groupMarkState(rows, last, { directUnread = 0, waiting = false, running = false } = {}) {
   const states = (rows ?? []).map((s) => rowMarkState(s, last));
   const any = (key) => states.some((s) => s[key]);
   const behind = states.reduce((n, s) => n + (s.behind ?? 0), 0);
   const unread = directUnread > 0 || any('unread');
-  const stopped = states.find((s) => s.stopped)?.stopped ?? null;
-  const missed = any('missed');
-  const sendAt = states.find((s) => s.sendAt)?.sendAt ?? null;
-  const kind = waiting || any('waiting') ? 'waiting'
-    : running || any('running') ? 'running'
+  const stoppedList = states.filter((s) => s.stopped).map((s) => s.stopped);
+  const stopped = stoppedList.length
+    ? { ...stoppedList[0], unread: stoppedList.some((x) => x.unread !== false) }
+    : null;
+  const activityKind = running || any('running') ? 'running'
     : behind ? 'behind'
     : stopped ? 'stopped'
-    : missed ? 'missed'
-    : sendAt ? 'scheduled'
     : unread ? 'unread'
     : null;
-  return {
-    kind, behind, unread, stopped, missed, sendAt,
-    waitingCount: states.filter((s) => s.waiting).length + (waiting ? 1 : 0),
-  };
+  const waitingCount = states.filter((s) => s.waiting).length + (waiting ? 1 : 0);
+  return { kind: waitingCount ? 'waiting' : activityKind, activityKind, behind, unread, stopped, waitingCount };
 }
 
 /**
@@ -98,7 +98,7 @@ export function markNode(state, { waiting = 'approval', waitingLabel, runningLab
       m.setAttribute('aria-label', waitingLabel ?? t('sidebar.waiting'));
       return m;
     }
-    return approvalMark(state.waitingCount || 1);
+    return approvalMark(1);   // 見出しは ◆ だけ。数を添えるのは親の行の要約（famSummary）
   }
   if (state.kind === 'running') return runMark(runningLabel ?? t('activity.turnRunning'));
   if (state.kind === 'behind') return satMark(state.behind ?? state.n ?? 1, t('activity.behindCount', { count: state.behind ?? state.n ?? 1 }));

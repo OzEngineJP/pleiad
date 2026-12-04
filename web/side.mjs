@@ -22,7 +22,7 @@ import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
 // 指している項目は aria-activedescendant で伝える。Tab 1 回で入って 1 回で抜ける（行が何百あっても）。
 // 矢印は指す項目を動かすだけで会話は開かない。Enter / Space で開く（docs/design-system.md §4.1「キーボード」）。
 import { runMark } from "./arc.mjs";
-import { rowMarkState, groupMarkState, markNode, activityMarkNode } from "./sidebar-marks.mjs";
+import { rowMarkState, groupMarkState, markNode, activityMarkNode, approvalMark } from "./sidebar-marks.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from './channels/thread-folders.mjs';
@@ -891,7 +891,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const label = rowPart("span", "grp-name chsec-name", b.name);
     const marks = [];
     // i18n-dynamic: channels:side.botState.
-    const botMark = markNode(groupState, { runningLabel: t("channels:side.botState.working") });
+    const botMark = markNode(groupState, { runningLabel: t("channels:side.botState.working"), stoppedLabel: interruptLabel(null) });
     if (botMark) marks.push(botMark);
     else if (state === "resting") marks.push(el("span", "row-when", t("channels:side.botState.resting")));
     head.setAttribute("aria-label", [b.name, spoken(marks)].filter(Boolean).join(", "));
@@ -992,7 +992,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         return markNode(groupMarkState(rows, last, {
           directUnread: matches.some(([b]) => directory.channels.get(b.dmChannelId)?.unread > 0),
           waiting: states.includes("waiting"), running: states.includes("working"),
-        }), { runningLabel: t("channels:side.botState.working") });
+        }), { runningLabel: t("channels:side.botState.working"), stoppedLabel: interruptLabel(null) });
       },
     });
     if (!botGroup.closed) {
@@ -1236,8 +1236,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    */
   function famSummary(list) {
     const sum = el("span", "fam-sum");
-    const mark = markNode(groupMarkState(list, last), { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: t("interrupt.groupMark") });
+    // 動きの印（弧・衛星・中断・未読）と、承認待ちの数の ◆ を並べる
+    const state = groupMarkState(list, last);
+    const mark = activityMarkNode(state, { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: t("interrupt.groupMark") });
     if (mark) sum.append(mark);
+    if (state.waitingCount) sum.append(approvalMark(state.waitingCount));
     return sum;
   }
 
