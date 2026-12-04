@@ -292,9 +292,16 @@ export default async function (t) {
       t.ok(`本文の断りだけで締めた回は limited と解除の時刻になる（${prompt}）`, refused.outcome === "limited"
         && ended?.resetsAt >= before + span && ended.resetsAt <= Date.now() + span && /^Third-party quota reached\./.test(ended.error ?? "")
         && trace?.status === "end_turn" && trace.outcome === "limited", JSON.stringify({ outcome: refused.outcome, ended, trace }));
+      // 上限の 1 行は text.delta に流さない（bot が自分の返事として投稿しない。Issue #329）。確定の本文（text.end）にも残さない
+      t.ok(`上限の 1 行は text.delta にも本文にも流れない（${prompt}）`, !/quota reached/i.test(textOf(refused))
+        && !refused.events.some((e) => e.type === "text.delta" && /⚠|quota/i.test(e.text ?? ""))
+        && !refused.events.some((e) => e.type === "text.end" && /quota reached/i.test(JSON.stringify(e))),
+        JSON.stringify(refused.events.filter((e) => /^text\./.test(e.type))));
     }
     const mention = await c.runTurn({ prompt: "quota-mention", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
     t.ok("返事が上限に触れているだけなら ok のまま", mention.outcome === "ok", String(mention.outcome));
+    // ⚠ で始まるが上限の 1 行ではない返事は、保留していた分も含めて欠けずに流れる
+    t.ok("上限に触れた返事の本文は欠けずに流れる", textOf(mention) === "前の子は ⚠ Third-party quota reached. Resets in 1h. で止まっていた。\n続きを仕上げた。", JSON.stringify(textOf(mention)));
     const unfinished = await c.runTurn({ prompt: "error-after-tool", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
     t.ok("返事の後に道具を呼んで未完了なら失敗", unfinished.outcome === "error", String(unfinished.outcome));
     const recovered = await c.runTurn({ prompt: "復帰", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });

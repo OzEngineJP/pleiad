@@ -82,6 +82,7 @@ import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
 import { defaultMode, realDirectory, threadCwdAllowed } from './sessions.mjs';
 import { suggestThreadCwd } from './thread-cwd.mjs';
 import { knownMode } from '../modes.mjs';
+import { antigravityRefusal } from '../backends/antigravity-limit.mjs';
 
 /** ターンの投稿の本文を書き換える間隔の下限（ms）。全接続へ配る間隔と同じ */
 export const PROGRESS_INTERVAL_MS = 1000;
@@ -117,6 +118,19 @@ export function progressBody(rec) {
     if ([...body].length >= PROGRESS_MIN_CHARS) return body;
   }
   return '';
+}
+/**
+ * 使用量の上限で終わったターンの本文のうち、上限の文そのものを除いた分（#329）。
+ * 上限の文は、backend が本文として流してしまうことがある（Antigravity の ⚠ の 1 行。antigravityRefusal）か、
+ * turnResult の error（上限の文）と同じ文。どちらも bot の発言ではないので、書いたものに数えない。
+ * 判定は backend ごとの既存の検出（antigravityRefusal）と turnResult の error との一致だけで、新しい文字列の一覧は持たない。
+ */
+export function writtenParts(parts, { limited = false, limitError = '' } = {}) {
+  const all = (parts ?? []).filter((part) => String(part ?? '').trim());
+  if (!limited) return all;
+  const squash = (s) => String(s ?? '').replace(/^\s*⚠️?\s*/, '').replace(/\s+/g, ' ').trim();
+  const known = squash(limitError);
+  return all.filter((part) => !antigravityRefusal(part) && !(known && squash(part) === known));
 }
 /** 起こさずに次のターンへ回すリアクションの、会話ごとの上限（古いものから捨てる） */
 export const QUIET_REACTIONS = 20;
@@ -1172,6 +1186,8 @@ ${text}`;
     try {
       for (const bot of await bots.list()) if (resting.key(bot) === key) emit({ type: 'botsChanged', bot: { ...bot, restingUntil: resting.until(bot) } });
     } catch (e) { log('could not announce a resting bot:', errText(e)); }
+    // 休みで待たせていた完了通知・sessions.send を、サーバーが配り直す（休みが明けたとき）
+    try { host.restingChanged?.(key); } catch (e) { log('could not redeliver after a rest change:', errText(e)); }
   }
 
   // ------------------------------------------------------------ ターン
@@ -1473,6 +1489,7 @@ ${text}`;
           break;
         case 'turnResult':
           if (event.outcome === 'error') rec.error = event.error ?? rec.error;
+          if (event.outcome === 'limited') rec.limitError = event.error ?? rec.limitError;
           break;
         case 'compaction':
           if (event.phase === 'complete') rec.compactedDuring = true;
@@ -1518,6 +1535,7 @@ ${text}`;
         break;
       case 'turnResult':
         if (event.outcome === 'error') rec.error = event.error ?? rec.error;
+        if (event.outcome === 'limited') rec.limitError = event.error ?? rec.limitError;
         break;
       case 'compaction':
         if (event.phase === 'complete') rec.compactedDuring = true;
@@ -1728,7 +1746,11 @@ ${text}`;
           if (next) { nextSession = next; switched = { from: run(from), to: run(await runOf(next)) }; }
         }
       }
-      const visible = rec.botControlled || rec.published || rec.lastWritten !== PLACEHOLDER;
+      // 上限の 1 文だけが途中経過として投稿に出ていても、それは bot の発言ではない（#329）。見せたものに数えず、投稿は下で取り下げる
+      const allParts = [...rec.parts, rec.cur].filter((part) => String(part ?? '').trim());
+      const quotaOnly = limited && !rec.botControlled && !rec.presents.length && allParts.length > 0
+        && !writtenParts(allParts, { limited, limitError: rec.limitError }).length;
+      const visible = !quotaOnly && (rec.botControlled || rec.published || rec.lastWritten !== PLACEHOLDER);
       // 何も書かず・何もせずに上限で終わったターンだけ、次の候補でやり直す。
       // 送信待ちの項目で始めたターンは項目を、Pleiad が内部で起こしたターン（子の完了の知らせなど。項目が無い）はその入力を、次の候補の inbox へ移す（#250）
       const untouched = !visible && !rec.spoke && !rec.possibleEffect && !rec.receivedSteer && !rec.priorReply;
@@ -1737,7 +1759,7 @@ ${text}`;
       // 完了の知らせは、エージェントが受け取る（promptAccepted）まで委譲の台帳が持ち主で、受け取られた後は台帳が送達済みにして手放す。bot が移すのは手放した後だけ（二重に入れない）
       const noticePrompt = nextSession && !rec.itemIds.length && turn.userInitiated === false && typeof turn.internalPrompt === 'string' && turn.internalPrompt
         && (!turn.ledgerNotice || turn.promptAccepted)
-        && !rec.presents.length && ![...rec.parts, rec.cur].some((part) => String(part ?? '').trim())
+        && !rec.presents.length && !writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError }).length
         ? turn.internalPrompt : null;
       retry = Boolean(nextSession && untouched && (rec.itemIds.length || noticePrompt));
       if (retry && rec.postId) {
@@ -1759,7 +1781,7 @@ ${text}`;
       if (ok && !rec.committed) commit(rec);
       if (!retry && !rec.committed && rec.itemIds.length) await inbox.mark(rec.itemIds, 'unknown', { error: rec.error ?? String(outcome) });
       // 聞こえた投稿だけのターンでも、assistant の文章があれば道具の前後を問わず残す。
-      if (!retry && rec.deferPost && !rec.postId && ((!rec.spoke && !isSilentReply(speakingParts([...rec.parts, rec.cur]).join('\n\n'))) || rec.presents.length || state === 'failed')) {
+      if (!retry && rec.deferPost && !rec.postId && ((!rec.spoke && !isSilentReply(speakingParts(writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError })).join('\n\n'))) || rec.presents.length || state === 'failed')) {
         rec.deferPost = false;
         const post = await channels.post({ channelId: rec.channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: rec.taint,
           turn: { botId: rec.botId, sessionId: rec.sessionId, ...rec.run }, new: true }, botAuthor(rec.botId)).catch((e) => { log('could not create the turn post:', errText(e)); return null; });
@@ -1940,7 +1962,8 @@ ${text}`;
   /** ターンの投稿に assistant の文章と提示を入れて state を決める。本文のある返事なら failed でも @ と呼び元へ届ける */
   async function finalizePost(rec, state, ok, { limited = false } = {}) {
     const lng = locale();
-    let text = postText(speakingParts([...rec.parts, rec.cur]).join('\n\n'));
+    // 上限の文が本文として溜まっていても、bot の発言にしない（#329）
+    let text = postText(speakingParts(writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError })).join('\n\n'));
     // 黙ったことを表すだけの文（印・「（なし）」のような括弧だけの一言）は、文章を書かずに終えたのと同じ
     if (isSilentReply(text)) text = '';
     const none = { woke: null, reply: null, post: null };
@@ -2119,5 +2142,20 @@ ${text}`;
     activeCount: () => active.size,
     /** 使用量の上限で休んでいれば解除の時刻（ms）。bots.overview の restingUntil */
     restingUntil: (bot) => resting.until(bot),
+    /**
+     * bot の会話（sessionId）が、いま使用量の上限で休んでいる枠に乗っていれば解除の時刻（ms）。bot の会話でなければ null。
+     * 枠は会話の設定（backend・model・接続先・アカウント）で決まるので、bot の設定ではなく会話の設定で見る（候補を替えた先の会話は別の枠）。
+     * 休んでいる会話で新しいターンを始めても、上限の 1 文で終わるだけなので、完了通知・コマンドの知らせ・sessions.send は休みが明けるまで始めない
+     */
+    restingSession: async (sessionId) => {
+      const sb = await sidecarOf(sessionId);
+      if (!sb?.botId) return null;
+      const bot = await getBot(sb.botId);
+      if (!bot) return null;
+      const meta = await host.store?.get?.(sessionId).catch(() => null);
+      return resting.until(meta?.backend
+        ? { ...bot, backend: meta.backend, model: meta.model, endpoint: meta.compatEndpoint, account: meta.claudeAccount }
+        : bot);
+    },
   };
 }

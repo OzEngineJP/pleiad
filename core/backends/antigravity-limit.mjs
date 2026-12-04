@@ -4,6 +4,7 @@
 // 本文の 1 行で断って end_turn で締めることもある（2026-11-29 の実物: "\n⚠ Third-party quota reached. Please switch to Gemini models … Resets in 4h53m58s.\n"）。
 //
 //   antigravityLimit(text, now) → { resetsAt: number|null } | null   … 上限の文でなければ null。解除の時刻は「Resets in 4h14m6s」から（無ければ null）
+//   mayBeRefusal(text) → boolean                                   … 流れている本文が、まだ上限の 1 行になりうるか（なりうる間は text.delta を保留する）
 //   antigravityRefusal(text, now) → { message, resetsAt } | null    … 本文が ⚠ で始まる上限の文 1 行だけのとき（子の返事が上限に触れただけの文とは分ける）
 
 const LIMIT_RX = /\bquota (?:reached|exceeded|exhausted)\b|\bresource[_ ]exhausted\b|\brate limit(?:ed| reached| exceeded)?\b|\busage limit\b/i;
@@ -20,9 +21,18 @@ export function antigravityLimit(text, now = Date.now()) {
   return { resetsAt: ms > 0 ? now + ms : null };
 }
 
+// 流れてくる本文が、まだ上限の 1 行（antigravityRefusal の形）になりうるか。空白だけ・⚠ で始まる改行の無い短い 1 行の間は true。
+// true の間は text.delta を流さずに保留し、false になった（⚠ 以外で始まる・改行が入る・長すぎる）か、ターンの終わりで上限でなければ、保留分を流す。
+export const REFUSAL_MAX_CHARS = 600;
+export function mayBeRefusal(text) {
+  const s = String(text ?? '').trim();
+  if (s === '') return true;
+  return s.startsWith('⚠') && !s.includes('\n') && s.length <= REFUSAL_MAX_CHARS;
+}
+
 export function antigravityRefusal(text, now = Date.now()) {
   const line = String(text ?? '').trim();
-  if (!line.startsWith('⚠') || line.includes('\n')) return null;
+  if (!line.startsWith('⚠') || line.includes('\n') || line.length > REFUSAL_MAX_CHARS) return null;
   const limit = antigravityLimit(line, now);
   return limit && { message: line.replace(/^⚠️?\s*/, ''), resetsAt: limit.resetsAt };
 }
