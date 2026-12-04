@@ -229,6 +229,16 @@ export default async function(t) {
       JSON.stringify(names.notices.map((n) => n.command.toolCallId)));
   } finally { await names.close(); }
 
+  // 依頼元のターンが走っている（ready でない）間も、途中送信できるなら無音通知を渡す。
+  // 渡せない子のまま気づかれない状態を、依頼元が動いていることだけで見逃さないため
+  const steered = await fixture({ silenceMinutes: 5, ready: async () => false, steerable: async () => true });
+  try {
+    await steered.tick(4.99);
+    t.ok('依頼元が忙しくても5分未満は無音を知らせない', steered.silent.length === 0);
+    await steered.tick(5); await until(() => steered.silent.length === 1);
+    t.ok('依頼元が忙しくても途中送信できるなら無音を知らせる', steered.silent[0].minutes === 5);
+  } finally { await steered.close(); }
+
   for (const locale of ['en', 'ja']) for (const supported of [true, false]) {
     const args = { list: normalizePlyInstructions(), locale, supported, routing: true, canDelegate: true, bridge: true };
     const child = withAdded('', turnInstructions({ ...args, child: true }));

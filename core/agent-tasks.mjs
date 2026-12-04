@@ -974,7 +974,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     const activityAt = r.lastActivityAt;
     const signature = silenceSignature(r);
     try {
-      if (!(await ready(structuredClone(r)).catch(() => false))) return;
+      if (!(await ready(structuredClone(r)).catch(() => false)) && !(await steerable(structuredClone(r)).catch(() => false))) return;
       if (r.status !== 'running' || (r.host && !r.hostTelemetry) || waitingOf(r) || lockWaitingOf(r) || r.lastActivityAt !== activityAt || r.silenceNotifiedAt === activityAt
         || !silenceFit(r) || r.noticedSilence?.includes(signature)) return;
       // Mark before delivery, as with completion notices: an uncertain delivery must not be repeated.
