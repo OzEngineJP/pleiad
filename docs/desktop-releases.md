@@ -427,6 +427,17 @@ npx electron-builder --win nsis --x64 --publish never -c.appId=jp.ply.updtest -c
 - 画面の記録は `PrintWindow(h, hdc, 2)` で窓だけを撮る。`CopyFromScreen` は手前にある別のウィンドウを撮る。MUI の完了ページは PrintWindow では黒く写るので、ページの有無は起動ログ（`--updated` の有無）で判断する。
 - Pleiad 自身が起動したインストーラーの窓が前面に出るかは、この方法では確かめられない（シェルから起動すると後ろに回る）。
 
+### 内部名を変えた版から戻したときの片付け（Windows。Issue #134）
+
+appId が `jp.ply.desktop`（GUID `6cc4cb2e-13ed-5673-aa7d-7c6340bf0fe9`・`Programs\Ply`）のインストーラーは、新しい内部名 `dev.pleiad.desktop`（GUID `9981391c-98cf-550f-9988-a89c2581609e`・`Programs\Pleiad`）の版が入っている PC では、先にそれをアンインストールする（`build/installer.nsh` の `customUnInstallCheck`）。内部名を変えた版から戻したときに、2 つが並ばないため。
+
+- 新 GUID の HKCU・HKLM の `InstallLocation` を読み、そのアンインストーラーを `/S /KEEP_APP_DATA --updated --keep-shortcuts _?=<インストール先>`（全ユーザー向けは `/allusers` も）で待って走らせる。データ（userData・データ置き場・実行場所）は消さない。
+- 外側のプロセスの終了コードは UAC の昇格で当てにならないので、新 GUID のレジストリが消えたこと（最大 約 15 秒）で成功を判定する。消えなければ、旧版は入れずにメッセージを出して終了コード 3 で止める（2 つ並べない。新しい版を「アプリ」から消してから、もう一度実行する）。
+- 新 GUID が無い PC では何もしない（旧 → 旧の更新は変わらない）。新 GUID の版自身のインストーラーは自分を消さない。
+- 動きの確認は CI の `windows-revert`（`scripts/zero-downtime/revert/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、新 → 旧の順に入れて、新が片付くこと・アンインストールの項目が 1 つだけ残ること・データが無傷なことを見る（片付けの無い対照のインストーラーでは 2 つ並ぶことも見る）。手元でも `node scripts/zero-downtime/revert/run.mjs` で同じ確認ができる（`temporary/revert` に作り、本物のインストール先・GUID とは重ならないことを毎回確かめる）。
+- リリースのビルドが、この処理を持つ `installer.nsh` を使っていることは `scripts/verify-windows-architectures.mjs`（`verifyWindowsInstallerRevert`）が見る。コンパイル済みの NSIS は圧縮されていて中身を直接は探せないので、ビルドの設定（`builder-effective-config.yaml`）が指す `.nsh` を確かめる。
+- 未確認: タスクバーのピン留めを元の版へ付け直す手順（片付けの手順 3 の逆。ピンは残るが、指す先が消えた新版のままになりうる）、UAC の実際の昇格の画面、実際の N+1 の版と本物の Pleiad が起動中のときの動き。
+
 ### 完了通知が出ないときの切り分け（Windows）
 
 コードを疑う前に、Pleiad がトーストを出したか・Windows が表示を止めたかを分ける（2026-09-23 に調べたときは、完了はすべて Windows に届いていた）。
