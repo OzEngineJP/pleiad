@@ -894,13 +894,13 @@
       }
     },
     "workspace": {
-      "fields": {"action":"ワークスペースの操作とその引数。","workspaceId":"組織の ID または personal。省略すると会話のワークスペースを使います。","sessionId":"会話の ID。エージェントは現在の会話を使います。","query":"タイトルに含まれる文字。","limit":"返す件数の上限。","pageId":"workspace.search が返すページの ID。","databaseId":"workspace.search が返すデータベースの ID。","baseVersion":"workspace.readPage が返した版。","blockId":"workspace.readPage が返したブロックの ID。文章を置き換えるときに必須。段落の追加では省きます。","change":"段落の追加または文章の置き換えと、変更後の文字列。","requestId":"呼び出し側で生成した UUID。同じ変更の再試行に限って再利用できます。","viewId":"保存済みビューの ID。省略できます。","filters":"すべての条件を満たす行を返します。項目の ID と型は workspace.queryDatabase で確認できます。","sorts":"優先順に並べた整列条件。","offset":"前回の検索が返した開始位置。","title":"タスクのタイトル。","values":"項目 ID と値の組。workspace.queryDatabase が示す型を使います。"},
+      "fields": {"action":"ワークスペースの操作とその引数。","workspaceId":"組織の ID または personal。省略すると会話のワークスペースを使います。","sessionId":"会話の ID。エージェントは現在の会話を使います。","query":"タイトルに含まれる文字。","limit":"返す件数の上限。","pageId":"workspace.search が返すページの ID。","databaseId":"workspace.search が返すデータベースの ID。","baseVersion":"workspace.readPage が返した版。","blockId":"workspace.readPage が返したブロックの ID。文章を置き換えるときに必須。Markdown の追加では省きます。","change":"行う変更。appendMarkdown はページの末尾に Markdown をブロックとして足します（段落・見出し 1〜3・箇条書き・番号付き・チェック項目・引用・コード・表・区切り線。画像とファイルは不可）。replaceText は 1 つのブロックの文章を置き換えます。","requestId":"呼び出し側で生成した UUID。同じ変更の再試行に限って再利用できます。","viewId":"保存済みビューの ID。省略できます。","filters":"すべての条件を満たす行を返します。項目の ID と型は workspace.queryDatabase で確認できます。","sorts":"優先順に並べた整列条件。","offset":"前回の検索が返した開始位置。","title":"タスクのタイトル。","values":"項目 ID と値の組。workspace.queryDatabase が示す型を使います。"},
       "listWorkspaces": { "summary": "この会話から使えるワークスペースと既定の選択先を返します。" },
       "get": { "summary": "ページツリー、本文のブロック、添付、コメント、共有設定、データベースの定義・ビュー・行を読みます。" },
       "edit": { "summary": "画面と同じ編集処理で、ページ、ブロック、添付、共有、コメント、データベースの定義・ビュー・行を変更します。" },
       "search": { "summary": "指定したワークスペースでタイトルからページを探します。" },
       "readPage": { "summary": "ページを Markdown、ブロック ID、基準の版とともに読みます。" },
-      "writePage": { "summary": "基準の版と要求 ID を指定し、段落の追加やブロックの文章の置き換えを行います。" },
+      "writePage": { "summary": "基準の版と要求 ID を指定し、ページの末尾へ Markdown（表・見出し・箇条書き・コード）を足すか、ブロックの文章を置き換えます。" },
       "queryDatabase": { "summary": "型付きの条件と並び順を指定して、ワークスペースのデータベースを読みます。" },
       "createTask": { "summary": "テンプレートと要求 ID を使って、データベースにタスクを1件作ります。" }
     },
