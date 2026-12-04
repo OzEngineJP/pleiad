@@ -69,7 +69,8 @@
       "skipped": "人が Chrome を使わずに続けるよう選びました。agent-browser は使わず、Chrome を使わない方法で進めてください。Chrome が要る部分は、できないことを説明して次の方法を相談してください。",
       "aborted": "待つのをやめました（会話が止められました）。",
       "none": "待っている依頼がありません。もう一度 hand_to_user を呼んでください。",
-      "noTurn": "この呼び出しがどの会話のターンにも結び付きません。"
+      "noTurn": "この呼び出しがどの会話のターンにも結び付きません。",
+      "invalidArgs": "hand_to_user の引数が正しくありません（{{problems}}）。reason は login・captcha・two_factor・payment・other のどれか、message は人への依頼の文（必須・空でない文字列。例: example.com にログインしてください）です。依頼の文は reason ではなく message に入れ、引数を直して呼び直してください。人の画面にはまだ何も出していません。"
     }
   },
   "browser": { "instructions": "この会話には、PC の Chrome の専用のウィンドウがあります（人には見えず、人は Pleiad で映像を見ます）。シェルから agent-browser を使ってください。接続先は設定済みなので --cdp は付けず、Chrome を自分で起動しません。例: agent-browser open <url>、agent-browser snapshot -i、agent-browser click @e1、agent-browser fill @e2 \"文字\"、agent-browser screenshot。agent-browser の出力はパイプ（`| tail`・`$(...)`）に通さず、ファイルへ書き出してから読んでください（Windows では、agent-browser が起こしたデーモンが出力の口を握り、コマンドが戻らなくなることがあります）。ログインの画面では、そのサイトのログイン情報が Pleiad に登録されていれば（秘密情報と変数の一覧）、入力欄を agent-browser click で選んで ply_browser の fill_secret で入れてください。登録が無いログイン・CAPTCHA・2 段階認証・支払い・個人情報の入力の手前では、自分で入力せず ply_browser の hand_to_user を呼んで人に任せ、戻ったら snapshot からやり直してください。agent-browser が「Chrome の許可を待っています」「人が操作中」で失敗したときも hand_to_user を呼んで待ち、「まだ待っています」が返ったら、待つならもう一度呼んでください（Chrome を使わずに進められるなら、そうしてかまいません）。ファイルのダウンロードは、リンクやボタンを agent-browser click で押して始めてください（agent-browser download と wait --download は、この Chrome では使えません）。ファイルは人の Chrome のいつもの保存先に落ち、状態と保存されたパスは ply_browser の list_downloads で確かめられます（人が途中で止めることがあります）。使い終えたら close_browser_window で閉じてよいですが、続きに使う画面やログイン中のウィンドウは開いたままにしてください。", "readonlyInstructions": "読み取り専用モードでは Chrome のウィンドウを操作しないでください。agent-browser はページを読む場合もデーモンのファイルへの書き込みが必要です。ブラウザーの操作を求められたら、この制限を説明してください。" },

@@ -98,6 +98,34 @@ export default async function (t) {
       owner = async () => ({ sessionId: null });
       const noId = await call(ja, 'hand_to_user', { reason: 'other', message: 'x' });
       t.ok('会話の id が決まっていなければ失敗', noId.isError === true && calls.length === before, JSON.stringify(noId));
+      // ---- 入口の検査: message が無い・空、reason が決まった値でない呼び出しはカードを出さずに断る
+      owner = async () => ({ sessionId: 'conv-1', signal: ac.signal, waitSliceMs: null });
+      next = { kind: 'resumed', at: new Date(2026, 9, 8, 9, 5).toISOString(), url: 'https://a.example/', title: 'A' };
+      const before2 = calls.length;
+      const sentence = 'example.com のログイン画面です。ログインしてから「AI に戻す」を押してください。';
+      const rejected = {
+        'reason に依頼の文・message 無し（実例の形）': { reason: sentence },
+        'message が空': { reason: 'login', message: '' },
+        'message が空白だけ': { reason: 'login', message: '  \n ' },
+        'message が文字列でない': { reason: 'login', message: 42 },
+        'reason が無い': { message: 'x' },
+        'reason が決まった値でない': { reason: 'please_login', message: 'x' },
+        '知らない引数': { reason: 'login', message: 'x', extra: 1 },
+        '引数が無い': undefined,
+      };
+      for (const [label, args] of Object.entries(rejected)) {
+        const r = await call(ja, 'hand_to_user', args);
+        t.ok(`hand_to_user: ${label}はカードを出さず（ask を呼ばず）エラーで断る`, r.isError === true && calls.length === before2 && /hand_to_user/.test(r.content[0].text), JSON.stringify(r));
+      }
+      const shape = await call(ja, 'hand_to_user', { reason: sentence });
+      t.ok('hand_to_user: 断る文は、直す引数（reason の取れる値・message が必須）をエージェントに伝える', /message/.test(shape.content[0].text) && /login/.test(shape.content[0].text) && /two_factor/.test(shape.content[0].text) && /reason/.test(shape.content[0].text), shape.content[0].text);
+      const shapeEn = await call(open('en'), 'hand_to_user', { reason: sentence });
+      t.ok('hand_to_user: 断る文は会話の言語', /message/.test(shapeEn.content[0].text) && !/[぀-ヿ]/.test(shapeEn.content[0].text), shapeEn.content[0].text);
+      const good = await call(ja, 'hand_to_user', { reason: 'login', message: '  ログインしてください  ' });
+      t.ok('hand_to_user: 正しい呼び出しは今までどおり ask に reason と message を渡して待つ', good.isError === false && calls.length === before2 + 2 && calls.at(-2)[0] === 'ask' && calls.at(-2)[2].reason === 'login' && calls.at(-2)[2].message === '  ログインしてください  ' && calls.at(-1)[0] === 'wait', JSON.stringify(calls.slice(-2)));
+      const schema = browserTools('ja')[0].inputSchema;
+      t.ok('hand_to_user: スキーマは知らない引数を許さない', schema.additionalProperties === false, JSON.stringify(schema));
+
       const bad = await call(ja, 'close_browser_window', {});
       t.ok('知らないツールは断る', bad.isError === true && /ply_browser/.test(bad.content[0].text));
     } finally { server.close(); }
