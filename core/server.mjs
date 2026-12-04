@@ -5154,10 +5154,15 @@ async function applyTurnSettingsNow(args) {
 }
 
 async function resumeAfterSettings(sessionId) {
-  // 止まったターンの片付け（releaseTurn）が終わるのを待つ
-  const deadline = Date.now() + 30_000;
-  while (sessionBusy(sessionId) && Date.now() < deadline) await waitFree(sessionId, 250);
-  if (sessionBusy(sessionId)) return;
+  // 止まったターンの片付け（releaseTurn）が終わるのを、その出来事（notifyFree）で待つ。
+  // 時間では諦めない（以前は 30 秒で諦めて、再開ターンを黙って始めなかった）。止まったターンが片付かないなら、再開するものも無い
+  for (;;) {
+    const watch = watchFree(sessionId);
+    try {
+      if (!sessionBusy(sessionId)) break;
+      await watch.woken;
+    } finally { watch.close(); }
+  }
   if ((await outbox.list(sessionId)).some(m => m.status === 'queued' || m.status === 'sending')) return;
   const lng = await ensureAgentLocale(sessionId);
   await runTurn({ sessionId, prompt: settingsResumePrompt(lng) }, () => {}, { internal: true, quiet: true });
