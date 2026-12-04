@@ -13,10 +13,10 @@
 // 終了コード: 0 成功 / 2 入力の誤り / 3 Pleiad が起動していない / 4 拒否または画面での操作が必要 / 5 その他 /
 //           6 受け付けて承認待ち（会話の承認カードを出した。まだ変わっていない。結果は後で会話に届く）。--json で結果を JSON にする。
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { dataDir } from '../core/paths.cjs';
 import { callMcpTool, mcpTools } from '../core/ops/surfaces/mcp.mjs';
 import { markRuntimeInUse } from '../core/runtime-use.mjs';
 
@@ -50,7 +50,7 @@ const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e)
 /** { origin, token, bound } か、無ければ null。env が先（会話に束縛）、次に control.json（束縛なし） */
 export function findConnection(env = process.env) {
   if (env.PLEIAD_CONTROL_URL && env.PLEIAD_CONTROL_TOKEN) return { origin: env.PLEIAD_CONTROL_URL.replace(/\/+$/, ''), token: env.PLEIAD_CONTROL_TOKEN, bound: true };
-  const dir = env.AGENT_HOST_DATA || path.join(os.homedir(), '.agent-host');
+  const dir = dataDir({ env });
   try {
     const file = JSON.parse(fs.readFileSync(path.join(dir, 'control.json'), 'utf8'));
     if (typeof file.origin !== 'string' || typeof file.cliToken !== 'string' || !Number.isInteger(file.pid) || !pidAlive(file.pid)) return null;

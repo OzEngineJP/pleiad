@@ -11,6 +11,7 @@
 // 画面のトークンとポートは、居るサーバーなら ready から、起こすなら AGENT_HOST_TOKEN・AGENT_HOST_PORT（保存したポート。切り替えは前のサーバーの値）で決まる。
 const fs = require('node:fs');
 const path = require('node:path');
+const { dataDir } = require('../core/paths.cjs');
 const { spawnDetached } = require('./process.cjs');
 const { createServerLink, readLinkInfo, LINK_FILE } = require('./server-link.cjs');
 
@@ -38,7 +39,7 @@ const redact = text => String(text).replace(/token=\S+/g, 'token=[redacted]');
 
 /** データ置き場（サーバーの core/store.mjs と同じ決め方） */
 function resolveDataDir({ env = process.env, home = require('node:os').homedir() } = {}) {
-  return env.AGENT_HOST_DATA ? path.resolve(env.AGENT_HOST_DATA) : path.join(home, '.agent-host');
+  return dataDir({ env, home, absolute: true });
 }
 
 /** サーバーが書く control.json（pid・origin・appVersion・mainLink）。無い・壊れていれば null。付け直しの判断には使わず、記録・エラー文のため */
@@ -173,7 +174,8 @@ async function startAndConnect({ link, dataDir, launch, logFile, readLink = read
  * 付いていた main とのつながりだけが切れたとき（サーバーが落ちたのではなく、パイプが切れた・別の main に替わりかけた）、同じ包みでつなぎ直す。
  * つながれば true。サーバーのプロセス（pid。既定は link が最後に握手した値）が居なくなったと分かれば、待たずに false（呼び出し側が「サーバーが終了しました」にする）。
  * プロセスが居る間は、回数で諦めず、データ置き場の main-link.json が現れた・書き替わった（サーバーがパイプの待ち受けを始めた）出来事で付け直す。
- * 待つのは waitMs まで（プロセスが居るのに口を開かないサーバーの前で、止まったままにならないため）
+ * 待つのは waitMs まで（プロセスが居るのに口を開かないサーバーの前で、止まったままにならないため）。
+ * 口の版が合わない（LINK_REJECTED）サーバーは、待っても変わらないので、すぐ false
  */
 async function reattachServer({ link, dataDir, pid = link?.pid, alive = isAlive, waitMs = REATTACH_WAIT_MS, pollMs = POLL_MS, readLink = readLinkInfo, log = () => {}, watch = fs.watch,
   now = () => Date.now() }) {
@@ -188,8 +190,10 @@ async function reattachServer({ link, dataDir, pid = link?.pid, alive = isAlive,
     for (;;) {
       if (changed || !watcher) {
         changed = false;
-        const result = await attachRunning({ link, dataDir, readLink, log }).catch(error => ({ attached: false, reason: error.message }));
+        const result = await attachRunning({ link, dataDir, readLink, log }).catch(error => ({ attached: false, reason: error.message, rejected: error?.code === 'ipc' }));
         if (result.attached) return true;
+        // 口の版の範囲が合わない（LINK_REJECTED）のは、待っても変わらない（同じサーバーが同じ範囲で答える）。締め切りまで待たずに諦める
+        if (result.rejected) { log(`reattach gave up: ${result.reason}`); return false; }
       }
       // プロセスが居ない（pid が分からないときは、待つ相手が居ないので 1 回で諦める）
       if (pid == null || !alive(pid)) return false;

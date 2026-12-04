@@ -8,6 +8,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDefaultDataDir } from './paths.cjs';
 
 export const CLI_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
 export const CLI_SCRIPT = path.join(CLI_DIR, 'pleiad.mjs');
@@ -59,7 +60,7 @@ export const STORE_CLI_ENTRY = "const p=require('node:path');const s=p.join(p.di
 export function mcpSetup({ stable = stableCli(), execPath = stable?.execPath ?? process.execPath, electron = stable ? stable.electron : Boolean(process.versions.electron), dataDir, script = stable?.script ?? CLI_SCRIPT, home = os.homedir() } = {}) {
   const env = {
     ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-    ...(dataDir && path.resolve(dataDir) !== path.resolve(home, '.agent-host') ? { AGENT_HOST_DATA: dataDir } : {}),
+    ...(dataDir && !isDefaultDataDir(dataDir, { home }) ? { AGENT_HOST_DATA: dataDir } : {}),
   };
   const args = stable?.store ? ['-e', STORE_CLI_ENTRY, 'mcp'] : [script, 'mcp'];
   const json = JSON.stringify({ mcpServers: { pleiad: { command: execPath, args, ...(Object.keys(env).length ? { env } : {}) } } }, null, 2);

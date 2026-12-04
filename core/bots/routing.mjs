@@ -22,6 +22,12 @@ export function botRoutingDefaults(bot) {
 }
 
 export const botRoutingSettings = bot => bot.routing ?? botRoutingDefaults(bot);
+
+/**
+ * 作ったときに入る仮の候補（エージェントの既定のモデル・ログイン中のアカウント）の id。人が選んだものではない。
+ * 候補を一度でも保存した・作るときにモデル・アカウント・接続先を決めた bot は null
+ */
+export const botRoutingPlaceholder = bot => bot.routing || bot.model || bot.account || bot.endpoint ? null : candidateId(bot.backend, null);
 export const botCandidates = settings => settings.levels.flatMap(({ id }) => settings.tiers[id] ?? []);
 
 export function updateBotRouting(bot, patch) {

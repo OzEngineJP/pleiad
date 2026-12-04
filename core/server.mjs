@@ -29,7 +29,7 @@ import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, migrateLegacySettings, pruneEfforts, decideEffort, effortTierFor, RETIRED_KEYS, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
-import { botCandidates, botRoutingDefaults, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
+import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
@@ -488,7 +488,7 @@ import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptio
 import { splitLeadingNotes } from './system-messages.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
-import { channelEventRows, HIDDEN_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
+import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
 import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
@@ -2326,7 +2326,8 @@ async function delegationRoutingState(bot = null) {
   const conversationEfforts = Object.fromEntries(listBackends().map(b => [b.id, prefs.backends?.[b.id]?.effort ?? '']));
   if (bot) {
     const defaults = { ...botRoutingDefaults(bot), tiers: {}, efforts: {}, table: {} };
-    return { settings, defaults, conversationEfforts, candidates, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
+    // placeholder: 作ったときの仮の候補（人が選んでいない）。画面の「＋ 候補を追加」は、これだけのうちは末尾に足さず置き換える
+    return { settings, defaults, placeholder: botRoutingPlaceholder(bot), conversationEfforts, candidates, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
   }
   const credit = await apiKeys.plusCredit().catch(() => null);
   return { settings, defaults: normalizeSettings({}), difficulties: DIFFICULTIES, signals: SIGNALS, conversationEfforts,
@@ -2710,17 +2711,30 @@ function plyShellOffered(sessionId) {
 const shellBackground = sessionId => shellBridge.jobs(sessionId).filter(j => j.running && j.listed)
   .map(j => ({ id: j.jobId, kind: 'shell', label: String(j.command).slice(0, 200), source: 'ply_shell', waitable: true, ...(j.held ? { held: true } : {}) }));
 /** 終わりの知らせを子（または会話）へ届けている最中のジョブ。委譲の結果を、届け終わる前に確定しないための印 */
-const shellEndPending = new Map();   // sessionId -> Set<jobId>
-const shellEndWaiting = sessionId => Boolean(shellEndPending.get(sessionId)?.size);
+// held: 人の送信待ち（保留・失敗・結果不明）が残っていて、人が決めるまで渡せない知らせ。委譲の子の完了は、これを待たない（待つと、人が触れるまで子が完了しない）
+const shellEndPending = new Map();   // sessionId -> Map<jobId, { held: boolean }>
+const shellEndWaiting = sessionId => [...(shellEndPending.get(sessionId)?.values() ?? [])].some(entry => !entry.held);
 function addShellEndPending(sessionId, jobId) {
-  if (!shellEndPending.has(sessionId)) shellEndPending.set(sessionId, new Set());
-  shellEndPending.get(sessionId).add(jobId);
+  if (!shellEndPending.has(sessionId)) shellEndPending.set(sessionId, new Map());
+  shellEndPending.get(sessionId).set(jobId, { held: false });
 }
 function dropShellEndPending(sessionId, jobId) {
-  const set = shellEndPending.get(sessionId);
-  if (!set) return;
-  set.delete(jobId);
-  if (!set.size) shellEndPending.delete(sessionId);
+  const map = shellEndPending.get(sessionId);
+  if (!map) return;
+  map.delete(jobId);
+  if (!map.size) shellEndPending.delete(sessionId);
+}
+/** 知らせが人の送信待ちを待っているかを控える。変わったときだけ、子の完了の待ち（finishChild）を起こす */
+function setShellEndHeld(sessionId, jobId, held) {
+  const entry = shellEndPending.get(sessionId)?.get(jobId);
+  if (!entry || entry.held === held) return;
+  entry.held = held;
+  notifyFree(sessionId);
+}
+/** 会話に、人が決めるまで動かない送信待ち（保留・失敗・結果不明）があり、ほかに塞ぐものが無い */
+async function heldByHuman(sessionId) {
+  if (sessionBusy(sessionId) || awaitedBackground(sessionId)) return false;
+  return (await outbox.list(sessionId)).some(m => ['paused', 'failed', 'unknown'].includes(m.status));
 }
 /** 裏の一覧の止める・読む口（findBackgroundTask が返す backend の形） */
 const SHELL_JOBS_HOST = {
@@ -2735,8 +2749,14 @@ function shellJobsChanged(sessionId) {
   syncRunningPoll();
   broadcastRunning();
   completionNotices.changed(sessionId);
+  notifyFree(sessionId);   // 別のジョブが終わった（awaitedBackground が変わる）のを、渡せずに待っている知らせへ
 }
-/** start のジョブの終わりを会話へ知らせる。走っているターンへは途中送信、空いていれば新しいターン。渡せなければ少し待ってやり直す（30 分まで） */
+/**
+ * start のジョブの終わりを会話へ知らせる。走っているターンへは途中送信、空いていれば新しいターン。
+ * 渡せないときは、会話が空いた出来事（ターンの片付け・送信待ちの変化・裏の作業の変化。notifyFree）まで持ち、そのたびに渡し直す。
+ * 時間では諦めない（以前は 15 秒ごとに見て 30 分で捨てた。長いターン・承認待ちで会話が塞がっていると、知らせが黙って消えた）。
+ * 諦めるのは、受け取り済み（output・stop の戻りで終わりを渡した）か、会話が消えたときだけ
+ */
 async function deliverJobEnd(sessionId, job, tail) {
   const lng = await ensureAgentLocale(sessionId).catch(() => currentLocale());
   // キーは i18n の lint が見つけられるよう、リテラルで書く（三項で選ばない）
@@ -2745,18 +2765,23 @@ async function deliverJobEnd(sessionId, job, tail) {
     : job.stopped ? agentT(lng, 'shell.statusStopped')
     : agentT(lng, 'shell.statusExit', { code: job.exitCode ?? '?' });
   const prompt = agentT(lng, 'shell.jobDone', { jobId: job.jobId, command: redactForPeer(job.command, 200), status, tail: redactForPeer(String(tail ?? '').slice(-2000), 2000) || agentT(lng, 'shell.noOutput') });
-  const until = Date.now() + 30 * 60_000;
-  while (Date.now() < until) {
-    // output / stop の戻りで終わりを受け取ったジョブには、同じ終わりをもう一度届けない
-    if (shellBridge.job(sessionId, job.jobId)?.endReceived) return;
-    const live = await noticeTarget(sessionId).catch(() => null);
-    if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
-    if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
-      await recordTaskNotice(sessionId, prompt).catch(() => {});
-      await runTurn({ sessionId, prompt }, () => {}, { internal: true }).catch(() => {});
-      return;
-    }
-    await new Promise(r => setTimeout(r, 15_000).unref?.());
+  for (;;) {
+    // 見る前に待ち受けを置く。見ている間に空いた出来事を取りこぼさない
+    const watch = watchFree(sessionId);
+    try {
+      // 会話が消えた（shellEndPending から外れた）・output / stop の戻りで終わりを受け取ったジョブには、届けない
+      if (!shellEndPending.get(sessionId)?.has(job.jobId) || shellBridge.job(sessionId, job.jobId)?.endReceived) return;
+      const live = await noticeTarget(sessionId).catch(() => null);
+      if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
+      if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
+        await recordTaskNotice(sessionId, prompt).catch(() => {});
+        // 同じ会話で待っていた知らせが同時に起きると、先に始めた 1 本がターンを取り、残りは 'requeue'（受け取れていない）で戻る。
+        // 渡せていないので捨てず、待ち受けに戻る。始まったターンが途中送信を受けられるようになった出来事（control.onReady）か、その片付けで渡し直す
+        if ((await runTurn({ sessionId, prompt }, () => {}, { internal: true }).catch(() => 'error')) !== 'requeue') return;
+      }
+      setShellEndHeld(sessionId, job.jobId, await heldByHuman(sessionId).catch(() => false));
+      await watch.woken;
+    } finally { watch.close(); }
   }
 }
 
@@ -4021,7 +4046,7 @@ const completionNotices = createCompletionNotices({
     store.get(sessionId).then(async meta => {
       if (meta?.delegation) return;
       botHost?.onSessionDone(sessionId, outcome);
-      // スレッド・DM の完了は投稿の行き先を付けた上の経路で送る。
+      // スレッド・DM・ルーティンの完了は投稿の行き先を付けた上の経路で送る。
       // 隠れた会話（夜の整理・心拍）は失敗も送らない（endTurn が finished を呼ばないのでここへは来ないが、念のため）
       if (HIDDEN_BOT_KINDS.has(meta?.bot?.kind)) return;
       if (meta?.bot && outcome !== 'error') return;
@@ -4920,7 +4945,7 @@ async function forkWritableConversation({ sessionId, upToMessageId, beforeMessag
       ...(actor?.by === 'agent' ? { by: 'ai', reason: reason ?? null } : {}) });
     return { sessionId: child, parent };
   } finally {
-    forking.delete(sessionId);
+    forking.delete(sessionId); notifyFree(sessionId);
     completionNotices.changed(sessionId);
     outbox.kick(sessionId).catch(() => {});
   }
@@ -4986,7 +5011,7 @@ async function rewindWritableConversation({ sessionId, beforeMessageId, stopRunn
     emitGlobal({ type: 'rewind', sessionId, renumbered: Boolean(result.renumbered), removed: result.removed });
     return result;
   } finally {
-    forking.delete(sessionId);
+    forking.delete(sessionId); notifyFree(sessionId);
     completionNotices.changed(sessionId);
     outbox.kick(sessionId).catch(() => {});
   }
@@ -5002,12 +5027,28 @@ async function stopTurnForRewind(sessionId, turn) {
     makeEmit(turn)({ type: 'activity', state: 'stopping' });
     broadcastRunning();
   }
-  // Claude の停止は最悪 stopAckMs + stopExitMs（claude.mjs）かかる
-  const deadline = Date.now() + 20_000;
-  while (runtime.turns.get(sessionId) === turn) {
-    if (Date.now() > deadline) throw new Error(t('rewind.stopTimeout'));
-    await waitFree(sessionId, 250);
-  }
+  await awaitTurnStopped(sessionId, turn, t('rewind.stopTimeout'));
+}
+
+/**
+ * 止めたターンが片付く（runtime.turns から消える）まで待つ。待つのは片付けの出来事（notifyFree）で、時間を見込みに使わない。
+ * STOP_BACKSTOP_MS は「止まるまでの見込み」ではなく、中断に応えない相手（CLI）から呼び出しと会話の占有（分岐中の印）を守る最後の締め切り。
+ * Claude の停止は最悪 stopAckMs + stopExitMs（claude.mjs）で自分で終わる。OpenAI Codex の中断には期限が無いので、ここで打ち切る。
+ * 打ち切っても止めた指示は取り消さない（止まれば片付く）。呼んだ側へ failure で、まだ止まっていないことを返す
+ */
+const STOP_BACKSTOP_MS = 20_000;
+async function awaitTurnStopped(sessionId, turn, failure) {
+  let timer;
+  const backstop = new Promise((resolve) => { timer = setTimeout(resolve, STOP_BACKSTOP_MS, 'backstop'); timer.unref?.(); });
+  try {
+    while (runtime.turns.get(sessionId) === turn) {
+      const watch = watchFree(sessionId);
+      try {
+        const woke = await Promise.race([watch.woken, backstop]);
+        if (woke === 'backstop' && runtime.turns.get(sessionId) === turn) throw new Error(failure);
+      } finally { watch.close(); }
+    }
+  } finally { clearTimeout(timer); }
 }
 
 // ---- 作業中の設定の変更（docs/design-system.md「作業中の設定の変更」） ------------------
@@ -5026,7 +5067,7 @@ async function consumeSendReservation(sessionId, snapshot) {
   const consumed = await store.consumeNextSettings(sessionId, next => Object.entries(next).every(([key, value]) => (
     key === 'cwd' && snapshot.cwd ? path.resolve(value) === path.resolve(snapshot.cwd) : value === snapshot[key]
   )));
-  if (consumed) emitGlobal({ type: 'nextSettings', sessionId, nextSettings: null, applied: true });
+  if (consumed) { emitGlobal({ type: 'nextSettings', sessionId, nextSettings: null, applied: true }); notifyFree(sessionId); }
 }
 
 /** 今の設定と予約の違い。並びはエージェント → モデル → エフォート → 承認モード（帯と跡の行の並び） */
@@ -5048,7 +5089,7 @@ async function recordSettingsChange(sessionId, changes, { live }) {
 
 /**
  * 予約を効かせるために、走っているターンを止める。予約は残し、次のターンの prepareTurn が適用する。
- * 「中断しています」は出さない（止めたことは見せない）。wait なら止まり終える（runtime.turns から消える）まで待つ（20 秒で諦める）
+ * 「中断しています」は出さない（止めたことは見せない）。wait なら止まり終える（runtime.turns から消える）まで待つ（STOP_BACKSTOP_MS で打ち切る）
  */
 async function stopTurnForSettings(sessionId, turn, { wait = true } = {}) {
   turn.abortReason ??= 'settings';
@@ -5056,12 +5097,7 @@ async function stopTurnForSettings(sessionId, turn, { wait = true } = {}) {
   settleAll('aborted', sessionId);
   broadcastRunning();
   if (!wait) return;
-  // Claude の停止は最悪 stopAckMs + stopExitMs（claude.mjs）かかる。OpenAI Codex の中断には期限が無いので、ここで打ち切る
-  const deadline = Date.now() + 20_000;
-  while (runtime.turns.get(sessionId) === turn) {
-    if (Date.now() > deadline) throw new Error(t('turn.settingsStopTimeout'));
-    await waitFree(sessionId, 250);
-  }
+  await awaitTurnStopped(sessionId, turn, t('turn.settingsStopTimeout'));
 }
 
 /**
@@ -5124,6 +5160,7 @@ async function applyReservedNow(sessionId, { via = 'button', snapshot } = {}) {
       if (want.model !== undefined) emitGlobal({ type: 'model', sessionId, model: want.model, by: 'human', live: true });
       if (want.mode !== undefined) emitGlobal({ type: 'mode', sessionId, mode: want.mode, by: 'human', live: true });
       if (!snapshot) emitGlobal({ type: 'nextSettings', sessionId, nextSettings: null, applied: true });
+      notifyFree(sessionId);   // 予約が消えた（canSteerNotice が変わる）のを、渡せずに待っている知らせへ
       await recordSettingsChange(sessionId, changes, { live: true });
       return 'live';
     }
@@ -5149,10 +5186,15 @@ async function applyTurnSettingsNow(args) {
 }
 
 async function resumeAfterSettings(sessionId) {
-  // 止まったターンの片付け（releaseTurn）が終わるのを待つ
-  const deadline = Date.now() + 30_000;
-  while (sessionBusy(sessionId) && Date.now() < deadline) await waitFree(sessionId, 250);
-  if (sessionBusy(sessionId)) return;
+  // 止まったターンの片付け（releaseTurn）が終わるのを、その出来事（notifyFree）で待つ。
+  // 時間では諦めない（以前は 30 秒で諦めて、再開ターンを黙って始めなかった）。止まったターンが片付かないなら、再開するものも無い
+  for (;;) {
+    const watch = watchFree(sessionId);
+    try {
+      if (!sessionBusy(sessionId)) break;
+      await watch.woken;
+    } finally { watch.close(); }
+  }
   if ((await outbox.list(sessionId)).some(m => m.status === 'queued' || m.status === 'sending')) return;
   const lng = await ensureAgentLocale(sessionId);
   await runTurn({ sessionId, prompt: settingsResumePrompt(lng) }, () => {}, { internal: true, quiet: true });
@@ -5531,6 +5573,7 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       // 接続先（アカウントも）の既定は設定のカードの［既定にする］だけで決まる。入力欄で選んだ接続先は覚えない
     }
     emitGlobal({ type: "nextSettings", sessionId, nextSettings: next, worktreePending: Boolean(current.unsent && pendingWorktree) });
+    notifyFree(sessionId);   // 予約を取り消した・替えた（canSteerNotice が変わる）のを、渡せずに待っている知らせへ
     return next;
   });
   settingsWrites.set(sessionId, work);
@@ -5556,7 +5599,7 @@ async function deleteUnsentSessionOf(args) {
     settleWorktreesOf(sessionId).catch(() => {});
     emitGlobal({ type: "sessionsChanged", sessionId: null, deleted: sessionId });
     return "deleted";
-  } finally { switching.delete(sessionId); completionNotices.changed(sessionId); }
+  } finally { switching.delete(sessionId); notifyFree(sessionId); completionNotices.changed(sessionId); }
 }
 
 /**
@@ -5606,6 +5649,8 @@ async function deleteSessionOf(sessionId, options) {
     await store.removeSession(sessionId);
     deleted = true;
     completionNotices.forget(sessionId);
+    shellEndPending.delete(sessionId);   // 渡せずに待っているジョブの終わりの知らせも、会話と一緒に諦める
+    notifyFree(sessionId);
     sessionCommands?.forget(sessionId);
     pushNotifier.viewed(sessionId);
     void inboxSources.sessionRemoved(sessionId);
@@ -5630,7 +5675,7 @@ async function deleteSessionOf(sessionId, options) {
     return "deleted";
   } finally {
     if (!deleted) chromeWindowCloser?.revive(sessionId);
-    switching.delete(sessionId);
+    switching.delete(sessionId); notifyFree(sessionId);
     if (!deleted) completionNotices.changed(sessionId);
   }
 }
@@ -7267,7 +7312,7 @@ const opsSessionWork = {
       emitGlobal({ type: "backend", sessionId, backend: target.id });
       return { sessionId, backend: target.id };
     } finally {
-      switching.delete(sessionId);
+      switching.delete(sessionId); notifyFree(sessionId);
       completionNotices.changed(sessionId);
     }
   },
@@ -8122,10 +8167,17 @@ async function broadcastRunning({ poll = false } = {}) {
   emitGlobal({ type: "running", ...screenWork(work) }); postResident({ work });
 }
 
-/** サブエージェントは走っている最中に増える。1本でも走っていれば（裏に残っていれば）定期的に配る。 */
+/**
+ * 走っている間の running の見直しの間隔。サブエージェントの増減・状態・最後の発言は、エージェントの CLI が書く記録（ファイル）にしか無く、
+ * 変化を知らせる出来事が無い（listSubagents / getSubagentState が読む）ので、読み直して比べるしかない。
+ * 見直しても中身が前と同じなら配らない（broadcastRunning の poll）。配るのは増減・状態の変化があったときだけ。
+ * ターンの開始・終了・裏の作業・ジョブの変化は出来事で配る（broadcastRunning を直接呼ぶ）。この間隔は、記録の変化の見えるまでの遅れの上限
+ */
+const RUNNING_POLL_MS = 4000;
+/** サブエージェントは走っている最中に増える。1本でも走っていれば（裏に残っていれば）定期的に見直し、変わっていれば配る。 */
 function syncRunningPoll() {
   const want = runtime.turns.size > 0 || runtime.background.size > 0 || shellBridge.sessionsWithJobs().length > 0;
-  if (want && !runtime.runningPoll) runtime.runningPoll = setInterval(() => broadcastRunning({ poll: true }), 4000);
+  if (want && !runtime.runningPoll) runtime.runningPoll = setInterval(() => broadcastRunning({ poll: true }), RUNNING_POLL_MS);
   if (!want && runtime.runningPoll) { clearInterval(runtime.runningPoll); runtime.runningPoll = null; }
 }
 
@@ -8656,6 +8708,8 @@ function endpointHeld(backend, id) {
   return limitedSlots.list(backend).filter(s => s.account === endpointSlot(id))
     .map(s => ({ model: s.model ?? null, reason: 'recently_limited', until: new Date(s.until).toISOString(), resetsAt: s.resetsAt != null ? new Date(s.resetsAt).toISOString() : null }));
 }
+// 会話が空くのを待つ者の一覧。outbox の changed が起動中（recover）から notifyFree を呼ぶので、outbox より前に作る（後だと初期化前に触れて起動が落ちる）
+const freeWaiters = new Map();   // sessionId -> Set<() => void>
 const outbox = createMessageQueue({
   store,
   discard: discardQueuedBotMessage,
@@ -8708,6 +8762,7 @@ const outbox = createMessageQueue({
     emitGlobal({ type: 'outbox', sessionId, messages });
     botHost?.onFree(sessionId);
     for (const watch of [...(outboxWatchers.get(sessionId) ?? [])]) watch(messages);
+    notifyFree(sessionId);   // 送信待ちが空いた（noticeBlocked が変わる）のを、渡せずに待っている知らせへ
   },
   delivered: async (sessionId, item, { turn, recovered = false }) => {
     // 受理と「エージェントに渡った」は別。後から合図を出せるバックエンド（steerConfirms）の分だけ
@@ -10148,6 +10203,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     control: { handle: null, touch: () => touchCard(turn), onReady: () => {
       outbox.kick(sessionId).catch(() => {});
       agentTasks?.sendQueued(sessionId).catch(() => {});
+      notifyFree(turn.info.sessionId ?? sessionId);   // 途中送信を受けられるようになった（立ち上がり中に渡せず待っていた知らせを渡し直す）
     } },
     outcome: null,
     compactTrigger: hooks.compact ?? null,
@@ -10902,6 +10958,7 @@ async function restoreTurn(card, source) {
     control: { handle: null, touch: () => touchCard(turn), onReady: () => {
       outbox.kick(sessionId).catch(() => {});
       agentTasks?.sendQueued(sessionId).catch(() => {});
+      notifyFree(turn.info.sessionId ?? sessionId);   // 途中送信を受けられるようになった（立ち上がり中に渡せず待っていた知らせを渡し直す）
     } },
     outcome: null,
     compactTrigger: fields.compactTrigger,
@@ -11382,7 +11439,8 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // 空いている間の自動圧縮（idle）は利用者の作業ではないので、完了として知らせない
   // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える）
   const notifyCompletion = !delegated && !HIDDEN_BOT_KINDS.has(botKind) && turn.compactTrigger !== 'idle';
-  const notifyChannelPost = turn.outcome === 'ok' && (botKind === 'thread' || botKind === 'dm');
+  // スレッド・DM・ルーティンの実行の正常完了は、そのターンの投稿が残ったときだけ、投稿を付けて知らせる（黙って終えた・投稿が消えたなら知らせない）
+  const notifyChannelPost = turn.outcome === 'ok' && POSTING_BOT_KINDS.has(botKind);
   const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
     { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
   if (notifyCompletion && !notifyChannelPost) finishNotice();
@@ -11560,26 +11618,33 @@ async function compactWritableConversation(sessionId, trigger = 'manual') {
   }
   return runTurn({ sessionId, prompt: '/compact' }, () => {}, { compact: trigger });
 }
-const freeWaiters = new Map();   // sessionId -> Set<() => void>
 function notifyFree(id) {
   botHost?.onFree(id);
   for (const done of [...(freeWaiters.get(id) ?? [])]) done();
 }
+/**
+ * 会話が空いた出来事（notifyFree）の待ち受け。置いた後に起きた出来事も woken が拾う（見る → 待つの間の取りこぼしが無い）。
+ * 使い終えたら close する（待ち受けを外す）
+ */
+function watchFree(id) {
+  let set = freeWaiters.get(id);
+  if (!set) freeWaiters.set(id, (set = new Set()));
+  let wake;
+  const woken = new Promise((resolve) => { wake = resolve; });
+  const close = () => {
+    set.delete(done);
+    if (!set.size && freeWaiters.get(id) === set) freeWaiters.delete(id);
+  };
+  const done = () => { close(); wake(); };
+  set.add(done);
+  return { woken, close, wake: done };
+}
 function waitFree(id, ms) {
-  return new Promise((resolve) => {
-    let set = freeWaiters.get(id);
-    if (!set) freeWaiters.set(id, (set = new Set()));
-    const done = () => {
-      clearTimeout(timer);
-      set.delete(done);
-      if (!set.size && freeWaiters.get(id) === set) freeWaiters.delete(id);
-      resolve();
-    };
-    // 解放を知らせない経路（切り替え・分岐の終わり）の保険
-    const timer = setTimeout(done, ms);
-    timer.unref?.();
-    set.add(done);
-  });
+  const watch = watchFree(id);
+  // 解放を知らせない経路（切り替え・分岐の終わり）の保険
+  const timer = setTimeout(watch.wake, ms);
+  timer.unref?.();
+  return watch.woken.finally(() => clearTimeout(timer));
 }
 
 /**
@@ -11634,6 +11699,7 @@ function setBackground(backend, sessionId, tasks) {
   syncRunningPoll();
   broadcastRunning();
   completionNotices.changed(sessionId);
+  notifyFree(sessionId);   // 裏の作業が変わった（awaitedBackground が変わる）のを、渡せずに待っている知らせへ
 }
 
 /**

@@ -12,6 +12,7 @@
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { bootEnv } from '../boot-env.mjs';
+import { dataDirFromEnv } from '../paths.cjs';
 import { holderLink } from '../holder/link.mjs';
 import { ADOPT_TURN_MARK, holderSource, replayRecord } from '../adopt.mjs';
 
@@ -21,7 +22,7 @@ const parse = line => { try { const value = JSON.parse(line); return value && ty
 
 /** 偽の CLI を保持役の子として起こし、ターンの印を置いて start を書く。戻り値は付け直し元と同じ形の source */
 export async function spawnHeld({ sessionId, cwd, start }) {
-  const dataDir = process.env.AGENT_HOST_DATA;
+  const dataDir = dataDirFromEnv();
   const root = bootEnv('AGENT_HOST_RUNTIME_ROOT');
   if (!dataDir || !root) throw new Error('fake: held: needs AGENT_HOST_DATA and AGENT_HOST_RUNTIME_ROOT');
   const client = await holderLink({ dataDir, root, mode: 'detached' });

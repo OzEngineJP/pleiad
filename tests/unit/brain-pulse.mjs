@@ -1,17 +1,18 @@
-// 心拍: ふるいで止まる行・安いモデルの呼び方と返事の当てはめ・引き継ぎ・失敗・止めた bot・間隔の下限・使用量の枠で止めない（bot 専用の使用量の仕組みは無い）・
-// 気がかりの条件で早める・外から来た文・他の bot の投稿も人の投稿と同じに数える（ふるい・@・答え済み・外から来た文のきっかけ）。モデルは身代わり（ask）。チャンネルは本物のサービス、保存は一時のデータ置き場。
+// 心拍: 毎回安いモデルを呼ぶ（止めるのは眠らせた・OFF・無効・家無しだけ）・渡す事実（時刻と曜日・新しい投稿・条件や時刻の来た気がかり・自分の最後の投稿と返事）・
+// 返事の当てはめ・引き継ぎと歯止め（同じ件・自分から始めた引き継ぎの間隔・生成中）・失敗・呼べない backend・止めた bot・間隔の下限・使用量の枠で止めない・
+// 気がかりの条件と時刻で早める・外から来た文・他の bot の投稿も人の投稿と同じに数える。モデルは身代わり（ask）。チャンネルは本物のサービス、保存は一時のデータ置き場。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
-import { createPulse, PULSE_FLOOR_MS } from '../../core/brain/pulse.mjs';
+import { createPulse, PULSE_FLOOR_MS, SELF_HANDOFF_GAP_MS } from '../../core/brain/pulse.mjs';
 import { normalizePulse } from '../../core/bots/store.mjs';
 import { openData } from '../../core/data-schema.mjs';
 import { todoTable } from '../../core/db.mjs';
 
 export const name = 'brain-pulse';
-export const title = '心拍: ふるい・安いモデルの返事の当てはめ・引き継ぎ・使用量で止めない・失敗・眠らせた bot・間隔の下限・気がかりの条件';
+export const title = '心拍: 毎回の安いモデル・渡す事実・返事の当てはめ・引き継ぎの歯止め・使用量で止めない・失敗・呼べない backend・眠らせた bot・間隔の下限・気がかりの条件と時刻';
 
 const MIN = 60_000;
 
@@ -49,22 +50,24 @@ export default async function (t) {
     // ---- 家のチャンネルが無い・止めている bot
     t.ok('止めている bot（pulse.on が false）の心拍は走らない', (await pulse.beat(idle.id)).skipped === 'off' && prompts.length === 0 && rows(idle.id).length === 0);
     const noHome = await pulse.beat(bot.id);
-    t.ok('家のチャンネル（入っているチャンネル）が無ければ自発はしない。静かな 1 行（noHome）だけ', noHome.gate.reason === 'noHome' && last().kind === 'quiet' && last().meta.reason === 'noHome' && prompts.length === 0);
+    t.ok('家のチャンネル（入っているチャンネル）が無ければ自発はしない。静かな 1 行（noHome）だけ', noHome.reason === 'noHome' && last().kind === 'quiet' && last().meta.reason === 'noHome' && prompts.length === 0);
 
     const home = await channels.create({ name: 'dev', members: [bot.id] }, human);
     const first = await channels.post({ channelId: home.id, text: '最初の投稿' }, human);
 
-    // ---- ふるいで止まる（モデルを呼ばない）
+    // ---- 何も無くても、毎回安いモデルを呼ぶ（何もしないかは安いモデルが決める）
     clock += 11 * MIN;
     const calm = await pulse.beat(bot.id);
-    const st1 = brain.state(bot.id);
-    t.ok('変化の無い心拍は、安いモデルを呼ばず「静か」の 1 行だけ残す（理由が付く。予算の残りは付かない）', prompts.length === 0 && calm.did !== 'think' && last().kind === 'quiet' && last().meta.reason !== undefined && !last().meta.drives && last().meta.budget === undefined);
-    // 最初の投稿は、起きる前の投稿ではない（カーソルは 10 分前から）: 最初の心拍では人の投稿として読まれる
-    t.ok('最初の心拍の未読は直前の 1 間隔分だけを読む', calm.gate.reason === 'human' || calm.gate.reason === 'nothing');
+    t.ok('新しい投稿も気がかりも無い心拍でも安いモデルを呼ぶ。何もしない返事は「静か」の 1 行（理由は beat。予算の残りは付かない）',
+      prompts.length === 1 && calm.reason === 'beat' && calm.did === 'none' && last().kind === 'quiet' && last().meta.by === 'model' && last().meta.reason === 'beat'
+      && !last().meta.drives && last().meta.budget === undefined);
+    t.ok('束に手元の時刻と曜日、「新しい投稿は無い」が入る', prompts[0].includes('Sunday 2026-10-04 12:11') && prompts[0].includes('No new posts since the last heartbeat'));
+    // 最初の投稿は、起きる前の投稿（カーソルは 1 間隔前から）: 最初の心拍では読まない
+    t.ok('最初の心拍の未読は直前の 1 間隔分だけを読む', !prompts[0].includes('最初の投稿'));
     clock += 11 * MIN;
     const quiet2 = await pulse.beat(bot.id);
-    t.ok('次の心拍: 新しい投稿が無ければ止まる（nothing）。カーソル・次に起きる時刻が進む', quiet2.gate.reason === 'nothing' && brain.state(bot.id).cursorAt === clock && brain.state(bot.id).nextAt === clock + 10 * MIN);
-    void st1; void first;
+    t.ok('次の心拍も安いモデルを呼ぶ（beat）。カーソル・次に起きる時刻が進む', quiet2.reason === 'beat' && prompts.length === 2 && brain.state(bot.id).cursorAt === clock && brain.state(bot.id).nextAt === clock + 10 * MIN);
+    void first;
     prompts.length = 0;
 
     // ---- 新しい人の投稿 → 安いモデル → 返事を当てはめる
@@ -75,7 +78,7 @@ export default async function (t) {
     usage = { inputTokens: 1000, outputTokens: 200, cachedTokens: 900 };
     const r = await pulse.beat(bot.id);
     const prompt = prompts.at(-1);
-    t.ok('新しい人の投稿は、ふるいを通って安いモデルに渡る（束に出来事の本文・道具を使わず JSON だけの指示が入る）', r.gate.reason === 'human' && prompts.length === 1 && prompt.includes('来週の発表の資料') && prompt.includes('<pleiad-pulse>') && prompt.includes('Do not use tools'));
+    t.ok('新しい人の投稿は、安いモデルに渡る（理由は human。束に出来事の本文・道具を使わず JSON だけの指示が入る）', r.reason === 'human' && prompts.length === 1 && prompt.includes('来週の発表の資料') && prompt.includes('<pleiad-pulse>') && prompt.includes('Do not use tools'));
     const think = rows().find((x) => x.kind === 'quiet' && x.tokens);
     t.ok('返事は思考の流れに 1 行（独り言・理由・使ったトークン・内部呼出しの id）', think.text === '' && think.meta.reason === 'human' && think.meta.call === 'fake-call' && think.tokens.input === 1000 && !think.meta.drives);
     const loop = brain.loops(bot.id)[0];
@@ -90,9 +93,9 @@ export default async function (t) {
     answer = { do: 'none' };
     prompts.length = 0;
     const notReserved = await pulse.beat(bot.id);
-    t.ok('wakeInMin で指定した時刻が来ても予約としては起きず、変化なしなら安いモデルを呼ばない', notReserved.gate.reason === 'nothing' && notReserved.gate.pass === false && prompts.length === 0);
+    t.ok('wakeInMin の時刻が来ても予約の理由では起きない（いつもの心拍 beat として呼ぶだけ）', notReserved.reason === 'beat' && prompts.length === 1 && brain.state(bot.id).reservedAt == null);
     const noneAnswer = await pulse.beat(bot.id, { force: true });
-    t.ok('何もしない返事は「静か」（by: model）', noneAnswer.gate.reason === 'forced' && prompts.length === 1 && last().kind === 'quiet' && last().meta.by === 'model');
+    t.ok('人の［今すぐ］は forced。何もしない返事は「静か」（by: model）', noneAnswer.reason === 'forced' && prompts.length === 2 && prompts[1].includes('beat now') && last().kind === 'quiet' && last().meta.by === 'model');
     clock += 1000;
     answer = { do: 'sleep', summary: '疲れたので休む' };
     prompts.length = 0;
@@ -103,7 +106,7 @@ export default async function (t) {
     answer = { do: 'none' };
     prompts.length = 0;
     const afterSleep = await pulse.beat(bot.id);
-    t.ok('sleep の後の時刻が来ても reserved では起きない（変化なしなら安いモデルを呼ばない）', afterSleep.gate.reason !== 'reserved' && afterSleep.gate.pass === false && prompts.length === 0);
+    t.ok('sleep の後の時刻が来ても reserved では起きない（いつもの心拍 beat）', afterSleep.reason === 'beat' && prompts.length === 1);
     clock += 1000;
     brain.applyLoops(bot.id, [{ op: 'add', id: 'doc-wake', text: '資料の様子を聞く', wakeOn: { word: '資料' } }]);
     await channels.post({ channelId: home.id, text: '資料はまだ白紙です' }, { kind: 'bot', botId: 'b_other' }).catch(() => null);
@@ -131,7 +134,7 @@ export default async function (t) {
     answer = { do: 'note', summary: '予算の値に関係なく読んだ' };
     const unlimited = await pulse.beat(bot.id, { force: true });
     t.ok('予算の値（0）を渡されても、［今すぐ］は止まらず安いモデルを呼んで未読を読む（budget の理由は無い）',
-      unlimited.gate.reason !== 'budget' && prompts.length === 1 && prompts[0].includes('枠の値が 0 でも読む投稿です') && unread.id && last().meta?.reason !== 'budget');
+      unlimited.reason === 'forced' && prompts.length === 1 && prompts[0].includes('枠の値が 0 でも読む投稿です') && unread.id && last().meta?.reason !== 'budget');
     const noBudgetRow = brain.list(bot.id, { limit: 100 }).filter((x) => x.meta?.reason === 'budget' || x.meta?.budget);
     t.ok('流れに、予算の理由の行も残りの数も残らない', noBudgetRow.length === 0);
     clock += 25 * 3600_000;
@@ -142,7 +145,7 @@ export default async function (t) {
     prompts.length = 0;
     const slept = await pulse.beat(bot.id, { force: true });
     await pulse.tick();
-    t.ok('眠らせた bot は、［今すぐ］でも・タイマーでも動かない（paused）', slept.gate.reason === 'paused' && prompts.length === 0 && (await pulse.status(bot.id)).nextAt === null && (await pulse.status(bot.id)).paused === true);
+    t.ok('眠らせた bot は、［今すぐ］でも・タイマーでも動かない（paused）', slept.reason === 'paused' && prompts.length === 0 && (await pulse.status(bot.id)).nextAt === null && (await pulse.status(bot.id)).paused === true);
     pulse.pause(bot.id, false);
     t.ok('起こすと、1 分後に動く予定になる', brain.state(bot.id).paused === false && brain.state(bot.id).nextAt === clock + MIN);
 
@@ -193,12 +196,18 @@ export default async function (t) {
     // ---- 自分の投稿・system は未読に入れない（ここまでの気がかりは閉じておく）
     for (const loop of brain.loops(bot.id)) brain.applyLoops(bot.id, [{ op: 'resolve', id: loop.id }]);
     clock += 11 * MIN;
-    await channels.post({ channelId: home.id, text: 'ソラ自身の投稿' }, { kind: 'bot', botId: bot.id });
+    const mine = await channels.post({ channelId: home.id, text: 'ソラ自身の投稿' }, { kind: 'bot', botId: bot.id });
     await channels.post({ channelId: home.id, text: 'Pleiad のお知らせ' }, { kind: 'system' });
     prompts.length = 0;
     answer = { do: 'none' };
     const own = await pulse.beat(bot.id);
-    t.ok('自分の投稿と system の投稿では起きない（自分の出来事で自分が起きない）', own.gate.reason === 'nothing' && prompts.length === 0);
+    t.ok('自分の投稿と system の投稿は新しい投稿に数えない（理由は beat・未読 0）', own.reason === 'beat' && prompts.length === 1 && last().meta.unread === 0);
+    t.ok('束に自分の最後の投稿と「まだ返事が無い」が入る', /Your last post: .*#dev: ソラ自身の投稿 — no reply yet/.test(prompts[0]), prompts[0].split('\n').find((l) => l.includes('Your last post')) ?? '');
+    clock += MIN;
+    await channels.post({ channelId: home.id, threadId: mine.id, text: '見ました' }, human);
+    clock += MIN;
+    await pulse.beat(bot.id);
+    t.ok('自分の最後の投稿に人の返事が来たら、束に返事の時刻が入る（前回より前の投稿でも、覚えた場所から確かめる）', /Your last post: .*ソラ自身の投稿 — replied at/.test(prompts[1] ?? ''));
 
     // ---- 答え済みの質問: 返事が一度失敗し、5 分後に答え直した。束に自分の返事が見え、質問に「答え済み」の印が付く
     clock += 11 * MIN;
@@ -215,7 +224,7 @@ export default async function (t) {
     const questionLine = bundle.split('\n').find((l) => l.includes('予算の表示がずっと 0%')) ?? '';
     t.ok('答え直した自分の返事が束に見える（自分の投稿は「you」。失敗した返事も印つきで並ぶ）', answeredBeat.ran && bundle.includes('分母が週の枠なので') && /\byou\b.*分母が週の枠/.test(bundle) && /you \(failed\)/.test(bundle));
     t.ok('自分が後で答えた質問には「答え済み」の印が付き、気がかりにしないよう束に書く', /answered by you/.test(questionLine) && /already answered/i.test(bundle));
-    t.ok('自分の投稿は、ふるいの未読には数えない（未読は人の質問の 1 件だけ）', last().meta?.unread === 1);
+    t.ok('自分の投稿は、未読の数に入れない（未読は人の質問の 1 件だけ）', last().meta?.unread === 1);
 
     // ---- 他の bot の投稿も、人の投稿と同じに扱う（書き手が人か bot かで分けない）
     const kaiAuthor = { kind: 'bot', botId: kai.id };
@@ -225,13 +234,13 @@ export default async function (t) {
     prompts.length = 0;
     answer = { do: 'none' };
     const byBot = await pulse.beat(bot.id);
-    t.ok('自分宛てでない他の bot の投稿も、人の投稿と同じにふるいを通る（束に bot の名前と本文）', byBot.gate.reason === 'human' && prompts.length === 1 && prompts[0].includes('ビルドが遅くなっている') && prompts[0].includes('カイ'));
+    t.ok('自分宛てでない他の bot の投稿も、人の投稿と同じに新しい投稿に数える（理由 human。束に bot の名前と本文）', byBot.reason === 'human' && prompts.length === 1 && prompts[0].includes('ビルドが遅くなっている') && prompts[0].includes('カイ'));
     clock += 11 * MIN;
     const botMention = await channels.post({ channelId: home.id, text: '@ソラ ビルドの設定を見てほしい', mentions: [bot.id] }, kaiAuthor);
     clock += 1000;
     prompts.length = 0;
     const toMeQuiet = await pulse.beat(bot.id);
-    t.ok('他の bot からの @ も自分宛てに数える: 自分宛てだけではふるいを通さない（人の @ と同じに、ふつうの道で賢いモデルが起きる）', toMeQuiet.gate.reason === 'nothing' && prompts.length === 0);
+    t.ok('他の bot からの @ も自分宛てに数える: 自分宛てだけでは新しい投稿の理由にしない（人の @ と同じに、ふつうの道で賢いモデルが起きる）', toMeQuiet.reason === 'beat' && prompts.length === 1);
     brain.setState(bot.id, { cursorAt: botMention.at - 1 });
     await pulse.beat(bot.id, { force: true });
     const mentionLine = (prompts.at(-1) ?? '').split('\n').find((l) => l.includes('ビルドの設定を見てほしい')) ?? '';
@@ -280,7 +289,7 @@ export default async function (t) {
     t.ok('同じ件の引き継ぎ: 同じスレッドに新しい人の投稿があれば再度引き継ぐ', handoffs.length === 2);
     brain.applyLoops(bot.id, [{ op: 'resolve', id: 'rep' }]);
 
-    // ---- 時刻の条件は、時刻を過ぎて最初の 1 回だけ通す
+    // ---- 時刻の条件は、時刻を過ぎて最初の 1 回だけ「来た」と伝える
     clock += 11 * MIN;
     brain.applyLoops(bot.id, [{ op: 'add', id: 'time-once', text: '午後の確認', wakeOn: { at: clock - 1000 } }]);
     answer = { do: 'none' };
@@ -288,7 +297,8 @@ export default async function (t) {
     const timeOnce = await pulse.beat(bot.id);
     clock += MIN;
     const timeTwice = await pulse.beat(bot.id);
-    t.ok('時刻の条件は最初の 1 回だけ通す（2 回目は安いモデルを呼ばない）', timeOnce.gate.reason === 'loop' && prompts.length === 1 && timeTwice.gate.reason === 'nothing' && prompts.length === 1
+    t.ok('時刻の条件は最初の 1 回だけ「時刻が来た」と束に書く（2 回目はいつもの心拍）', timeOnce.reason === 'loop' && prompts[0].includes('(time-once)') && prompts[0].includes('woken: its time came')
+      && timeTwice.reason === 'beat' && prompts.length === 2 && !prompts[1].includes('its time came')
       && brain.loops(bot.id).find((l) => l.id === 'time-once')?.turn === 'time');
     brain.applyLoops(bot.id, [{ op: 'resolve', id: 'time-once' }]);
 
@@ -305,13 +315,45 @@ export default async function (t) {
       })));
     } finally { handle.release(); }
     const turns = Object.fromEntries(brain.loops(bot.id).map((loop) => [loop.id, loop.turn]));
-    t.ok('ToDo の人待ちと子の作業待ちは定期見直しで起きない',
-      turns['human-wait'] === 'human' && turns['task-wait'] === 'task' && (await pulse.beat(bot.id)).gate.reason === 'nothing');
+    prompts.length = 0;
+    const waiting = await pulse.beat(bot.id);
+    t.ok('ToDo の人待ちと子の作業待ちは「自分の番」ではない（見直しの理由にはせず、待ちの印つきで束に渡す）',
+      turns['human-wait'] === 'human' && turns['task-wait'] === 'task' && waiting.reason === 'beat' && prompts[0].includes('(human-wait)') && prompts[0].includes('(task-wait)'));
     clock += 2 * MIN;
     const deadline = await pulse.beat(bot.id);
-    t.ok('気がかりの期限は待ち状態でも 1 回だけ通る',
-      deadline.gate.time === 'due' && (await pulse.beat(bot.id)).gate.reason === 'nothing');
+    const deadlinePrompt = prompts.at(-1);
+    t.ok('気がかりの期限は待ち状態でも 1 回だけ「期限が過ぎた」と伝える',
+      deadline.reason === 'loop' && deadlinePrompt.includes('woken: its deadline passed') && (await pulse.beat(bot.id)).reason === 'beat' && !prompts.at(-1).includes('its deadline passed'));
+
+    // ---- 待ちの気がかりにも、② は自分から催促できる。返事が来るまで同じ件は繰り返さない
+    clock += 11 * MIN;
+    answer = { do: 'act', summary: '確認の返事を聞く', refs: ['human-wait'], handoff: { why: '確認の返事がどうなったか聞く' } };
+    handoffs.length = 0;
+    const nudge = await pulse.beat(bot.id);
+    const nudgeAct = rows().find((x) => x.kind === 'act');
+    t.ok('待ちの気がかりへの催促: 新しい投稿が無くても ② の判断で賢いモデルへ渡る（行き先は DM。自分から始めた印と時刻を残す）',
+      nudge.reason === 'beat' && handoffs.length === 1 && handoffs[0].where === null && nudgeAct.meta.selfStarted === true && brain.state(bot.id).selfHandoff?.at === nudgeAct.at);
+    clock += 11 * MIN;
+    await pulse.beat(bot.id);
+    t.ok('待ちの気がかりへの催促: 返事が来ていなければ、② が act でも同じ件はコードで控える', handoffs.length === 1 && last().meta?.reason === 'handoffSuppressed');
     brain.applyLoops(bot.id, [{ op: 'resolve', id: 'human-wait' }, { op: 'resolve', id: 'task-wait' }]);
+
+    // ---- (a) 投稿も気がかりも無くても、② は自分から動ける。自分から始めた引き継ぎは SELF_HANDOFF_GAP_MS 空ける
+    clock += SELF_HANDOFF_GAP_MS;
+    answer = { do: 'act', summary: 'みんなの様子を見に行く', handoff: { why: 'みんなの進み具合を聞く' } };
+    handoffs.length = 0;
+    prompts.length = 0;
+    const own1 = await pulse.beat(bot.id);
+    t.ok('投稿も気がかりも無い心拍でも ② を呼び、act なら賢いモデルへ渡る（行き先の無い引き継ぎは DM）',
+      own1.reason === 'beat' && prompts.length === 1 && prompts[0].includes('No new posts since the last heartbeat') && handoffs.length === 1 && handoffs[0].where === null);
+    t.ok('束に前の自分から始めた引き継ぎが入る（繰り返さない判断の材料）', prompts[0].includes('Your last self-started check-in:') && prompts[0].includes('確認の返事がどうなったか聞く'));
+    clock += 11 * MIN;
+    const own2 = await pulse.beat(bot.id);
+    t.ok('自分から始めた引き継ぎは、前の引き継ぎから SELF_HANDOFF_GAP_MS 空くまでコードで控える（② が act でも）',
+      own2.reason === 'beat' && handoffs.length === 1 && last().meta?.reason === 'selfHandoffGap');
+    await pulse.beat(bot.id, { force: true });
+    t.ok('人の［今すぐ］の引き継ぎは自分から始めたものに数えず、間隔の歯止めを受けない', handoffs.length === 2 && rows().find((x) => x.kind === 'act').meta.selfStarted === undefined);
+    answer = { do: 'none' };
 
     // ---- 前回より前の返信と結果も、対象のスレッドの分だけ渡す
     clock += MIN;
@@ -323,7 +365,7 @@ export default async function (t) {
     clock += 10 * MIN;
     const review = await pulse.beat(bot.id);
     t.ok('対象スレッドの過去の自分の返信とターン結果だけを安いモデルに渡す',
-      review.gate.reason === 'review' && prompts.at(-1).includes('週報の既存の返信')
+      review.reason === 'review' && prompts.at(-1).includes('週報の既存の返信')
       && prompts.at(-1).includes('週報のターンは黙った') && !prompts.at(-1).includes('対象外のターンの結果'));
     brain.applyLoops(bot.id, [{ op: 'resolve', id: 'review-report' }]);
 
@@ -335,7 +377,8 @@ export default async function (t) {
     clock += 1000;
     prompts.length = 0;
     const busyBeat = await pulse.beat(bot.id);
-    t.ok('返事を生成中のスレッドは心拍の材料にしない（未返信に見えても起きない）', busyBeat.gate.reason === 'nothing' && prompts.length === 0);
+    t.ok('返事を生成中のスレッドは心拍の材料にしない（束に入れず、カーソルもその手前で止める）',
+      busyBeat.reason === 'beat' && prompts.length === 1 && !prompts[0].includes('生成中のスレッドの質問') && brain.state(bot.id).cursorAt < busyRoot.at);
 
     // ---- タイマー: 取りこぼしは最新の 1 回だけ
     pulse.start();
@@ -353,8 +396,42 @@ export default async function (t) {
     bots.list = async () => [bot, idle, kai, fresh];
     await pulse.tick();
     t.ok('はじめて ON にした bot は、すぐには動かず 1 間隔先に予約される（それまでの投稿は未読にしない）', brain.state('b_new').nextAt === clock + 15 * MIN && brain.state('b_new').cursorAt === clock && rows('b_new').length === 0);
+    // 気がかりの時刻（wakeOn.at・due）が次の心拍より前なら、そこへ前倒しする。前の心拍から下限（5 分）の後より早くはしない。数えた時刻では動かさない
+    brain.applyLoops(bot.id, [{ op: 'add', id: 'soon', text: '15 時の打ち合わせの前に資料を確かめる', wakeOn: { at: clock + 4 * MIN }, due: clock + 3 * MIN }]);
+    brain.setState(bot.id, { nextAt: clock + 50 * MIN, lastBeatAt: clock - 30 * MIN });
+    await pulse.tick();
+    const pulled = brain.state(bot.id).nextAt;
+    brain.setState(bot.id, { nextAt: clock + 50 * MIN, lastBeatAt: clock - MIN });
+    await pulse.tick();
+    const floored = brain.state(bot.id).nextAt;
+    brain.setState(bot.id, { nextAt: clock + MIN });
+    await pulse.tick();
+    const alreadySooner = brain.state(bot.id).nextAt;
+    brain.setState(bot.id, { nextAt: clock + 50 * MIN, lastBeatAt: clock - 30 * MIN, timeFired: { soon: { wakeOn: clock + 4 * MIN, due: clock + 3 * MIN } } });
+    await pulse.tick();
+    const firedStays = brain.state(bot.id).nextAt;
+    t.ok('気がかりの時刻が次の心拍より前なら前倒しする（一番早い時刻へ・下限の 5 分は守る・すでに早ければそのまま・数えた時刻では動かさない）',
+      pulled === clock + 3 * MIN && floored === clock - MIN + PULSE_FLOOR_MS && alreadySooner === clock + MIN && firedStays === clock + 50 * MIN,
+      JSON.stringify({ pulled: pulled - clock, floored: floored - clock, alreadySooner: alreadySooner - clock, firedStays: firedStays - clock }));
+    brain.applyLoops(bot.id, [{ op: 'resolve', id: 'soon' }]);
     pulse.stop();
     t.ok('止めた後は、タイマーが残らない', timers.length === 0);
+
+    // ---- (d) 内部呼出しのできない backend: 理由を残して心拍を止める（別の backend へ回さない）
+    let internalCalled = false;
+    const plainHost = {
+      currentLocale: () => 'ja', store: { getPrefs: async () => ({}) }, listBackends: () => [{ id: 'fake' }],
+      getBackend: () => ({ id: 'fake', capabilities: {}, modes: () => ({ read: { scope: 'readonly', autonomy: 'ask' } }) }),
+      resolveModel: async () => '', resolveEffort: async () => '',
+      internalCall: async () => { internalCalled = true; throw new Error('internalCall must not run'); },
+    };
+    const plainPulse = createPulse({ dataDir: dir, brain, channels, bots, host: plainHost, dispatch, clock: fakeClock, now });
+    clock += 11 * MIN;
+    const stopped = await plainPulse.beat(bot.id, { force: true });
+    t.ok('内部呼出しのできない backend の bot は、理由（internalUnavailable）を流れに残して止まる。内部呼出しは走らない',
+      stopped.did === 'stopped' && stopped.reason === 'internalUnavailable' && last().kind === 'quiet' && last().meta.reason === 'internalUnavailable'
+      && brain.state(bot.id).paused === true && !internalCalled, JSON.stringify(stopped));
+    plainPulse.stop();
   } finally {
     pulse.stop();
     brain.close();

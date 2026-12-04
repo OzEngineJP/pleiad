@@ -312,8 +312,12 @@ export function createLiveTurn(hooks) {
     streamFrame ||= requestAnimationFrame(flushStream);
   }
 
-  /** 直前の発言が AI なら、続きとして見出しと節を繰り返さない */
-  const lastIsAi = () => thread.querySelector(".mw:last-of-type .m")?.classList.contains("ai") ?? false;
+  /** 直前の発言が AI なら、続きとして見出しと節を繰り返さない。末尾に出ている「書いている」の行（.mw.activity）は発言ではないので飛ばす */
+  const lastIsAi = () => {
+    let last = thread.lastElementChild;
+    while (last?.classList.contains("activity")) last = last.previousElementSibling;
+    return Boolean(last?.matches(".mw") && last.querySelector(".m")?.classList.contains("ai"));
+  };
 
   /**
    * ライブで AI の発言の入れ物。無ければ作る。text.end で閉じた後でも、続くツール呼び出しは

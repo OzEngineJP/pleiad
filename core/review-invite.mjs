@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Review-mode invite management.
-import os from 'node:os';
 import path from 'node:path';
+import { dataDir } from './paths.cjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -32,7 +32,7 @@ function parseArgs(argv) {
   return { flags, rest };
 }
 
-const dataDirOf = env => path.resolve(env.AGENT_HOST_DATA || path.join(os.homedir(), '.agent-host'));
+const dataDirOf = env => dataDir({ env, absolute: true });
 
 function requireReviewMode(env) {
   if (!isReviewMode(env)) throw new UsageError('Not in review mode. Set AGENT_HOST_REVIEW=1 (the review invite exists only on a review host).');

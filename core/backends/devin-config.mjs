@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { dataDir as defaultDataDir } from '../paths.cjs';
 import crypto from 'node:crypto';
 import { stripJsonc } from '../context-scan.mjs';
 import { t } from '../i18n.mjs';
@@ -174,7 +175,7 @@ export async function prepareDevinMcpOff({ root, source, suppress, kept = path.j
  * （画面は鍵にしてあるので、保存してある off でターンを止めない）。写しのリンクを作れなかったときは launch.mcpOffFailed に止められなかった名前を載せる
  * （呼び手が実行時の報告の行に「止められなかった」の印を付ける）
  */
-export async function prepareDevinLaunch({ command, cwd, env = process.env, dataDir = env.AGENT_HOST_DATA ?? path.join(os.homedir(), '.agent-host'), metadata = false, turnConfig = null, mcpOff = [] }) {
+export async function prepareDevinLaunch({ command, cwd, env = process.env, dataDir = defaultDataDir({ env }), metadata = false, turnConfig = null, mcpOff = [] }) {
   const base = path.join(dataDir, 'devin');
   const sessions = metadata ? await metadataSessionsDir(path.join(base, 'metadata-sessions')) : path.join(base, 'sessions');
   await fs.mkdir(sessions, { recursive: true, mode: 0o700 });

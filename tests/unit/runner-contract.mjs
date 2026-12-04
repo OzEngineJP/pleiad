@@ -35,7 +35,7 @@ const spawnNode = (args, env = {}) => new Promise((resolve) => {
   });
 });
 /** 試験用の入口（登録は fixtures の suite）を走らせる。AGENT_HOST_DATA は引き継がない（入口が自分で作る） */
-const fixtureRun = (files, args, env = {}) => spawnNode([ENTRY, ...args], { AGENT_HOST_DATA: undefined, RUNNER_FIXTURE_FILES: JSON.stringify(files), ...env });
+const fixtureRun = (files, args, env = {}) => spawnNode([ENTRY, ...args], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined, RUNNER_FIXTURE_FILES: JSON.stringify(files), ...env });
 const throws = (fn) => { try { fn(); return null; } catch (e) { return e; } };
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -131,7 +131,7 @@ export default async function (t) {
     // ---- 本物の tests/run.mjs（--list。suite は走らせない）-----------------------------------------------------------
     {
       const list = async (args) => {
-        const r = await spawnNode([RUN, "--list", "--json", ...args], { AGENT_HOST_DATA: undefined });
+        const r = await spawnNode([RUN, "--list", "--json", ...args], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
         let doc = null;
         try { doc = JSON.parse(r.stdout); } catch { /* 下で落とす */ }
         return { ...r, doc };
@@ -156,11 +156,11 @@ export default async function (t) {
       const filtered = await list(["--jobs", "1", "--shard", "1/3", "markdown-xss"]);
       const only = await list(["markdown-xss"]);
       t.ok("実際の登録: `--jobs 1 --shard 1/3 markdown-xss` の選択は markdown-xss だけ（1・1/3 が絞り込みに入らない）", same(only.doc?.suites?.map((s) => s.name), ["markdown-xss"]) && same(filtered.doc?.suites?.map((s) => s.name), ["markdown-xss"]), JSON.stringify(filtered.doc?.suites?.map((s) => s.name)));
-      const bad = await Promise.all([["--jobs", "0"], ["--shard", "4/3"], ["--bogus"], ["--jobs", "2", "--jobs", "2"]].map((a) => spawnNode([RUN, "--list", ...a], { AGENT_HOST_DATA: undefined })));
+      const bad = await Promise.all([["--jobs", "0"], ["--shard", "4/3"], ["--bogus"], ["--jobs", "2", "--jobs", "2"]].map((a) => spawnNode([RUN, "--list", ...a], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined })));
       t.ok("実際の run.mjs: 不正な引数は 2 で終わり、suite 名の一覧も出さない", bad.every((r) => r.code === 2 && !r.stdout.includes("\t")), bad.map((r) => r.code).join());
-      const none = await spawnNode([RUN, "--list", "no-such-suite-zzz"], { AGENT_HOST_DATA: undefined });
+      const none = await spawnNode([RUN, "--list", "no-such-suite-zzz"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
       t.ok("該当する suite が無いと 1（従来どおり）", none.code === 1 && none.stdout.includes("該当するテストが無い"));
-      const emptyShard = await spawnNode([RUN, "--list", "markdown-xss", "--shard", "2/3"], { AGENT_HOST_DATA: undefined });
+      const emptyShard = await spawnNode([RUN, "--list", "markdown-xss", "--shard", "2/3"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
       t.ok("選んだ suite より shard が多くて空の shard は 2（黙って 0 本で成功しない）", emptyShard.code === 2, `${emptyShard.code} ${emptyShard.stderr.slice(0, 120)}`);
     }
 
@@ -344,6 +344,7 @@ export default async function (t) {
       fs.mkdirSync(outDir);
       const env = { ...process.env, RUNNER_FIXTURE_FILES: JSON.stringify(["./fx-hang.mjs", "./fx-pass-a.mjs"]), RUNNER_FIXTURE_OUT: outDir };
       delete env.AGENT_HOST_DATA;
+      delete env.PLEIAD_DATA;
       const driver = spawn(process.execPath, [ENTRY, "--jobs", "2"], { cwd: ROOT, env, stdio: "ignore", windowsHide: true });
       const info = await waitFor(() => readJsonIf(path.join(outDir, "child-fx-hang.json")), 30_000);
       if (info) stray.push(info.child, info.worker);

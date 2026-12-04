@@ -15,8 +15,8 @@
 // 控えなので、`agy` 側で消えた会話が残ることはありうる。`--conversation <id>` が
 // 撥ねられた時点で分かるので、そのときに落とす（runTurn の責任）。
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { dataDir } from "../paths.cjs";
 import { writeAtomic } from "../atomic-file.mjs";
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { t } from "../i18n.mjs";
@@ -24,8 +24,7 @@ import { promptTitle } from "../prompt-title.mjs";
 
 /** 控えの置き場。**agy がらみの控えはすべてここに揃える**。 */
 export function dir() {
-  const base = process.env.AGENT_HOST_DATA ?? path.join(os.homedir(), ".agent-host");
-  return path.join(base, "antigravity");
+  return path.join(dataDir(), "antigravity");
 }
 
 /** conversation_id はサーバ生成の id。念のためファイル名に使える文字だけに落とす。 */

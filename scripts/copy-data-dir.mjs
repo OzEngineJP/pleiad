@@ -12,17 +12,17 @@
 //   --light       conversations/（会話の本文）・handoff-*.json・uploads/・presents/ などの大きなものを写さない（移行や 1 回の更新の時間を測るだけなら要らない）
 // 写しには会話の中身が入る。測り終えたら消すこと。写し先は temporary/ の下に置く（コミットしない）。
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import { dataDir } from '../core/paths.cjs';
 
 const args = process.argv.slice(2);
 const flag = name => args.includes(name);
 const option = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const dst = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--source');
 if (!dst) { console.error('usage: node scripts/copy-data-dir.mjs <destination> [--source <dir>] [--keep-tasks] [--light]'); process.exit(2); }
-const src = path.resolve(option('--source') ?? process.env.AGENT_HOST_DATA ?? path.join(os.homedir(), '.agent-host'));
+const src = path.resolve(option('--source') ?? dataDir());
 const out = path.resolve(dst);
 if (out === src || out.startsWith(src + path.sep) || src.startsWith(out + path.sep)) throw new Error('destination must be a separate directory (not inside or around the source)');
 if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`destination is not empty: ${out}`);

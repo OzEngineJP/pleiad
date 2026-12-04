@@ -62,7 +62,7 @@ export default async function (t) {
   alerts.completed({ type: 'completionReady', sessionId: 'learn-2', completedAt: 81, bot: 'learner', outcome: 'error' });
   alerts.completed({ type: 'completionReady', sessionId: 'pulse-1', completedAt: 82, bot: 'pulse', outcome: 'error' });
   t.ok('隠れた会話（learner・pulse）は完了も失敗も出ない', shown.length === 5);
-  // スレッド・DM・ルーティンの bot の会話は、スマホと同じく完了は出さず、失敗だけ出す
+  // スレッド・DM・ルーティンの bot の会話は、投稿の行き先（channelPost）が付かない完了は出さず（黙って終えた回）、失敗は出す
   alerts.completed({ type: 'completionReady', sessionId: 'th-1', completedAt: 90, bot: 'thread' });
   alerts.completed({ type: 'completionReady', sessionId: 'dm-1', completedAt: 91 }, { title: 'DM', bot: { botId: 'b_1', kind: 'dm' } });
   t.ok('bot の会話の完了は出ない（event の bot か、一覧の会話の bot で見分ける）', shown.length === 5);

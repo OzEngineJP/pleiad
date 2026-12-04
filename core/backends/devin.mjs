@@ -10,7 +10,7 @@ import * as store from '../store.mjs';
 import { conversation } from '../conversations.mjs';
 import { undelivered } from './undelivered.mjs';
 import { prepareDevinLaunch, devinTurnConfig } from './devin-config.mjs';
-import { readDevinList, buildDevinModels, applyDevinSelection, devinThought } from './devin-models.mjs';
+import { readDevinList, readDevinFree, buildDevinModels, applyDevinSelection, devinThought } from './devin-models.mjs';
 import { createDevinMapper } from './devin-normalize.mjs';
 import { COMPUTER_SERVER, computerPrompt } from './computer-delivery.mjs';
 import { createAcpSteer } from './acp-steer.mjs';
@@ -99,9 +99,10 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
   function listJob(cwd) {
     // 起動する作業場所は固定（devin-config.mjs の metadata）なので、先に来た呼び出しの cwd でよい
     listFetch ??= serial(metadataQueue, async () => {
+      const freeRead = freeModels();   // 会話を開く間に並べて読む（失敗は null。無料と見なさないだけで、一覧は読める）
       const session = await metadataSession(cwd);
       try {
-        const list = readDevinList(session.configOptions);
+        const list = { ...readDevinList(session.configOptions), free: await freeRead };
         if (list.current) learn(list.current, session.configOptions);
         return { list, session };
       } catch (error) { await session.client.close().catch(() => {}); throw error; }
@@ -218,7 +219,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
     async usage() { return (await import('./devin-usage.mjs')).readDevinUsage(); },
     async models(cwd = process.cwd(), { refresh = false } = {}) {
       const list = await rawList(cwd, undefined, { refresh });
-      return buildDevinModels(list, efforts, { probing: Boolean(probeJob) });
+      return buildDevinModels(list, efforts, { probing: Boolean(probeJob), free: list.free });
     },
     // 起動時に一覧を取り置く（初めての振り分けで CLI の起動を待たない。強さは裏で読み始める）
     async warmModels(cwd = process.cwd()) { await rawList(cwd); },
@@ -776,6 +777,16 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
       child.once('error', finish);
       child.once('close', code => finish(null, code));
     });
+  }
+  /**
+   * 使用枠を使わない（費用の区分が Free の）モデルの id の集まり。`devin models list --format json` だけが費用を持つ（ACP の選択肢には無い）。
+   * 会話も常駐の役も起こさない読み取り（in-process）。読めなければ null
+   */
+  async function freeModels() {
+    try {
+      const { code, out } = await runAuth(['models', 'list', '--format', 'json', '--process-model', 'in-process']);
+      return code === 0 ? readDevinFree(JSON.parse(out)) : null;
+    } catch { return null; }
   }
   async function signedIn() {
     return (await authStatusForLogin().catch(() => ({ loggedIn: false }))).loggedIn === true;

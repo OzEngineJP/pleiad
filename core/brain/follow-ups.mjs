@@ -11,7 +11,7 @@ export function followUpTable(db, now) {
     return sessionId ? { kind: 'session', id: sessionId } : { kind: 'bot', id: value.botId };
   };
   const activeTask = new Set(['queued', 'running', 'cancelling', 'waiting', 'stopUnconfirmed']);
-  /** 心拍に渡す「誰の番か」。人の返事待ち・動いている子の作業待ち・時刻待ちでは、心拍は出来事か時刻まで起きない */
+  /** 心拍の②に渡す「誰の番か」（呼ぶかどうかの関門ではなく、②が読む事実。人の返事待ち・動いている子の作業待ち・時刻待ち・自分の番） */
   const turnOf = (item, data) => {
     if (item.external?.humanWaiting === true) return 'human';
     const taskStatus = item.external?.taskStatus;

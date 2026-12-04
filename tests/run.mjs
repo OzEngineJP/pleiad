@@ -337,6 +337,7 @@ const SUITES = [
   './unit/devin-compaction.mjs',
   './unit/devin-subagents.mjs',
   './unit/acp-record-merge.mjs',
+  './unit/acp-bubble-split.mjs',
   './unit/devin-usage.mjs',
   './unit/devin-grok-auth.mjs',
   './unit/server-devin.mjs',
@@ -354,6 +355,8 @@ const SUITES = [
   './unit/agents-lint.mjs',
   // 子を起こす API の lint: 口（core/process.mjs・desktop/process.cjs）の外で直に読むファイルを増やさない
   './unit/child-process-lint.mjs',
+  // 置き場の直書きの lint（tests/lint-data-paths.mjs）: データ置き場・実行場所の既定は core/paths.cjs だけが決める（#134）
+  './unit/data-paths-lint.mjs',
   // 直書きの待ち時間の lint（tests/lint-magic-numbers.mjs）: ファイルごとの件数が基準より増えない（減るのは許す。#307）
   './unit/magic-numbers-lint.mjs',
   // Windows の標準の道具（whoami・icacls・taskkill・tasklist・powershell・cmd）は System32 の絶対パスで呼ぶ（core/win-system.mjs）: システムのフォルダーの決め方・PATH の先頭の同名の道具に当たらない・core/ に名前だけの呼び出しを残さない
@@ -463,6 +466,9 @@ const SUITES = [
   './unit/server-permission-update.mjs',
   // 委譲の子に裏の作業が残るとき: 終わらないコマンドも自動停止しない・サブエージェントは止めない・端末は待たない（子にも親にも）
   './unit/server-delegation-background.mjs',
+  // ply_shell のジョブが会話の塞がっている間に終わっても、終わりの知らせを捨てず、空いた直後に 1 回だけ渡す
+  './unit/server-shell-end-held.mjs',
+  './unit/server-shell-end-wake.mjs',
   // 委譲の子の再試行の待ちと上限: 長い待ちは waiting と 1 回の知らせ・短い待ちは起こさない・上限で止まった子の解除の見込みと指示の保留
   './unit/server-delegation-retry.mjs',
   // 依頼元が子のエージェント・モデル・思考の強さを ply_task_send で替える（走っている子・走っていない子・断る場合・記録）
@@ -578,6 +584,8 @@ const SUITES = [
   './unit/mcp-oauth.mjs',
   './unit/mcp-oauth-more.mjs',
   './unit/mcp-registry-more.mjs',
+  // MCP のツール名の長さ（バックエンドが見る名前は 64 字まで。ply_ → pleiad_ の付け替え後も）
+  './unit/mcp-tool-name-length.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する
   './unit/mcp-oauth-processes.mjs',
   './unit/desktop-updates.mjs',
@@ -812,6 +820,7 @@ const SUITES = [
   './unit/data-writes.mjs',
   // 再発防止: テストが本物の ~/.agent-host を開いて移行で書き換えない（置き場は一時ディレクトリ・本物を開こうとしたら例外）
   './unit/test-guard.mjs',
+  './unit/test-env.mjs',
   './unit/store-write-scale.mjs',
   './unit/server-read.mjs',
   // 開いている会話の宣言（流れの出来事を絞る）と、会話の一覧の使い回し
@@ -1092,6 +1101,7 @@ const SUITES = [
   './unit/server-codex-compaction.mjs',
   // 互換の接続先の配線。codex の身代わりと偽の互換 API だけと話す
   './unit/server-compat-endpoints.mjs',
+  './unit/server-codex-recorded-provider.mjs',
   // bot の互換の接続先。会話・ルーティン・委譲が接続先で走り、消したら止まる
   './unit/server-bot-compat.mjs',
   './unit/server-delegation-compat.mjs',
