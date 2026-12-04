@@ -78,7 +78,7 @@ export default async function (t) {
     ['同じあなたは、ほかのスレッドや DM でも作業している', '`channels.threads`', '`sessions.send`', "`todos.list { botId: 'self' }`"].every((s) => ja.includes(s))
     && ['The same you is working in other threads', '`channels.threads`', '`sessions.send`', "`todos.list { botId: 'self' }`"].every((s) => en.includes(s))
     && !ja.includes('ほかの会話は `channels.read` / `search_sessions` で読める。')
-    && botInstructions({ plain: true }, 'ja').includes('ほかのスレッドでも同じ Agent') && !botInstructions({ plain: true }, 'ja').includes("botId: 'self'"));
+    && botInstructions({ plain: true }, 'ja').includes('ほかのスレッドでも同じあなたが別の作業をしている') && !botInstructions({ plain: true }, 'ja').includes('Agent') && !botInstructions({ plain: true }, 'ja').includes("botId: 'self'"));
   ok('共有のリポジトリの main に作業途中のコミットを積まず、worktree で進めて push の直前に取り込む（ja・en）',
     ja.includes('main に作業途中のコミットを積まない') && ja.includes('push の直前') && en.includes('do not pile work-in-progress commits on main') && en.includes('right before you push'));
   ok('役立つ人の情報は判断して記憶でき、Claude の内蔵メモリを使わない（ja・en）',

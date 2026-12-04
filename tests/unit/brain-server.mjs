@@ -165,7 +165,7 @@ export default async function (t) {
     const noted = await until(async () => (await read(dev.id, asked.id)).posts.find((p) => p.author?.botId === owl.id && p.state === 'done' && p.text) ?? null, { label: 'Owl の notes' });
     const notes = JSON.parse(noted.text);
     const inner = notes.find((n) => n.startsWith('<pleiad-inner kind="tail"'));
-    t.ok('心拍を入れた bot は、呼ばれたターンの末尾に思考の流れの末尾と気がかり（<pleiad-inner kind="tail">）が付く', !inner, JSON.stringify(notes).slice(0, 300));
+    t.ok('心拍を入れた bot でも、呼ばれたターンの末尾に思考の流れの末尾と気がかりは付かない（bot の ToDo・ほかのスレッドの末尾はあるが、心拍の材料は入らない）', !!inner && !notes.some((n) => n.includes('思考の流れ') || n.includes('気がかり')), JSON.stringify(notes).slice(0, 300));
     const lynxAsked = await call('channels.post', { channelId: dev.id, text: '@Lynx notes:' });
     const lynxNoted = await until(async () => (await read(dev.id, lynxAsked.id)).posts.find((p) => p.author?.botId === lynx.id && p.state === 'done' && p.text) ?? null, { label: 'Lynx の notes' });
     t.ok('心拍を入れていない bot には付かない（今までと同じ）', !lynxNoted.text.includes('pleiad-inner'));
