@@ -96,6 +96,8 @@ const SUITES = [
   // 実際のサーバーの公開経路（一覧・get・read・changes・ネイティブ id）から返らないこと（再起動を含む）
   './unit/server-internal-isolation.mjs',
   './unit/file-preview.mjs',
+  // PDF.js（pdfjs-dist）: 画面と同じ入口・設定で PDF（日本語・複数ページ・画像だけ）を読み、資源の配信まで確かめる（メジャー更新の検知）
+  './unit/pdf-render.mjs',
   // プレビューの横のツリー: 経路の段は必ず返す・遅延読み込み・件数の枠と枠の外の経路・除外名も全部出す・roots の外は読めない
   './unit/file-preview-tree.mjs',
   // 可視化のメニュー（web/file-preview.mjs の vizMenuItems）: カード・新しいタブの行・保存版のタブが例外なく項目を組み立てる
