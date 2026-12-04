@@ -231,6 +231,8 @@ const STEER_LATENCY_MS = Number(process.env.AGENT_HOST_FAKE_STEER_LATENCY_MS) ||
 const STEER_CONFIRM_MS = Number(process.env.AGENT_HOST_FAKE_STEER_CONFIRM_MS) || 0;
 // 1 のとき、台本 "slow" のターンも途中送信（control.steer）を受ける（bot への書き足しの検査用。既存のテストの挙動を変えないため既定は受けない）
 const SLOW_STEER = process.env.AGENT_HOST_FAKE_SLOW_STEER === "1";
+// SLOW_STEER のとき、途中送信を受けられるようになるまでの間（ミリ秒。既定は 0 = すぐ）
+const SLOW_READY_MS = Number(process.env.AGENT_HOST_FAKE_SLOW_READY_MS) || 0;
 // 1 のとき、ターンの終わりに固定の usage（入力 1000・出力 200・キャッシュ読み出し 900）を流す。既存のテストの usage.json を変えないため既定は流さない
 const FAKE_USAGE = process.env.AGENT_HOST_FAKE_USAGE === "1";
 // 心拍の安いモデルの台本（core/brain/pulse.mjs が聞く <pleiad-pulse> の返事）。ファイルは毎回読み直す（確かめる側が途中で差し替えられる）
@@ -669,6 +671,12 @@ export const backend = {
       } else if (!plain && text.startsWith("slow")) {
         // 中断できることを測るための台本。signal が来るまで終わらない
         if (SLOW_STEER && control) {
+          // AGENT_HOST_FAKE_SLOW_READY_MS: 途中送信を受けられるまでの間（ターンの立ち上がり中）を作る。この間に渡せない知らせの検査用
+          if (SLOW_READY_MS) await new Promise((resolve) => {
+            if (signal?.signal?.aborted) return resolve();
+            const timer = setTimeout(resolve, SLOW_READY_MS);
+            signal?.signal?.addEventListener?.("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+          });
           // AGENT_HOST_FAKE_SLOW_STEER=1 のとき: 途中送信を受理して履歴に積む（bot への書き足しの検査用。終わりは finally が外す）
           control.steer = async (item) => {
             if (signal?.signal?.aborted) return false;

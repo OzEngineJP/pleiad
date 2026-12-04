@@ -1,6 +1,6 @@
 {
   "about": "tests/lint-magic-numbers.mjs の基準。ファイルごとの直書きの待ち時間の件数。増やせない（上げる変更は Decision: policy/magic-number-limits raise が要る）。減ったら node tests/lint-magic-numbers.mjs --update-baseline で下げる",
-  "total": 181,
+  "total": 175,
   "files": {
     "core/agent-browser.mjs": 3,
     "core/agent-tasks.mjs": 1,
@@ -50,7 +50,7 @@
     "core/remote/plus-link.mjs": 1,
     "core/remote/task-links.mjs": 1,
     "core/routines/webhook.mjs": 1,
-    "core/server.mjs": 21,
+    "core/server.mjs": 15,
     "core/session-search-host.mjs": 1,
     "core/session-search-worker.mjs": 1,
     "core/session-search.mjs": 1,
