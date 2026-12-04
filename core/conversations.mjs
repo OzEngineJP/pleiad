@@ -780,10 +780,19 @@ export function wrapBackend(native) {
     const reading = performance.now();
     const r = await conversation(id);
     options?.timing?.('conversation.read', performance.now() - reading);
-    if (!r) return applyRewindMark(nativeView(await native.getMessages(id, options)), await pendingMark(id, id));
+    if (!r) {
+      const direct = performance.now();
+      const rows = await native.getMessages(id, options);
+      options?.timing?.('read.full', performance.now() - direct);
+      return applyRewindMark(nativeView(rows), await pendingMark(id, id));
+    }
+    // 読み方（core/load-timing.mjs の read.<tail|full|saved>）。ネイティブを読まない会話は saved
+    if (!r.nativeId) options?.timing?.('read.saved', 0);
     if (r.nativeId) {
       const mark = await pendingMark(id, r.nativeId);
+      const nativeStart = performance.now();
       const read = await readNativeRows(r, { tail: !mark, timing: options?.timing });
+      options?.timing?.(read.from ? 'read.tail' : 'read.full', performance.now() - nativeStart);
       const recent = applyRewindMark(read.messages, mark);
       if (recent.length) {
         const start = performance.now();

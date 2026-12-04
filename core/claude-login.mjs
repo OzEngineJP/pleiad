@@ -22,6 +22,9 @@ export const LOGIN_KINDS = new Set(['usage-login']);
 export const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const MAX_BUFFER = 256 * 1024;
 const SUCCESS_EXIT_WAIT_MS = 5_000;
+// 貼ったコードが画面に出る（入力欄がエコーする）のを待つ上限。実物では貼ってから十数 ms で出る。
+// 出ない CLI（表示を伏せる版など）でもコードを送れなくなって止まらないよう、上限だけは置く（相手が答えないかもしれない待ち）
+const PASTE_ECHO_WAIT_MS = 2_000;
 
 // ---------------------------------------------------------------- 出力の読み取り
 
@@ -91,6 +94,9 @@ export function outputTail(raw, secrets = [], max = 300) {
   const tail = redactSecrets(lines.slice(-3).join(' / '), secrets);
   return tail.length > max ? '…' + tail.slice(-max) : tail;
 }
+
+/** 端末の本文から、空白・改行・枠線を除いたもの（折り返されたコードを 1 つにつなげて探すため） */
+const compactText = text => stripAnsi(text).replace(/[\s│┃║]/g, '');
 
 /** 貼られたコード。空白・改行が混じるものは断る（改行を混ぜて別の入力を送らせない） */
 export function normalizeCode(value) {
@@ -174,6 +180,8 @@ export function pipeSpawner() {
       pid: child.pid,
       onData: fn => dataFns.push(fn),
       onExit: fn => exitFns.push(fn),
+      // パイプは端末でないので、書いた入力は画面に出ない（エコーを待たない）。書いた順に子へ届く
+      echoes: false,
       write: s => { try { child.stdin.write(s.replace(/\r$/, '\n')); } catch {} },
       kill: () => {
         if (exited) return;
@@ -198,14 +206,15 @@ export function pipeSpawner() {
  * @param {(url: string) => void} [o.openExternal]
  */
 export function createClaudeLogin({ command, emit, usageDir, markUsageLogin, newAccountId, discardNew = async () => {}, spawn, pipe = pipeSpawner(),
-  openExternal = () => {}, timeoutMs = LOGIN_TIMEOUT_MS, env: baseEnv = process.env } = {}) {
+  openExternal = () => {}, timeoutMs = LOGIN_TIMEOUT_MS, pasteEchoWaitMs = PASTE_ECHO_WAIT_MS, env: baseEnv = process.env } = {}) {
   const sessions = new Map();
   const pickSpawner = () => (spawn === undefined ? ptySpawner() : spawn) || pipe;
 
   function finish(s, event) {
     if (s.ended) return;
     s.ended = true;
-    clearTimeout(s.timer); clearTimeout(s.settle); clearTimeout(s.exitWait);
+    clearTimeout(s.timer); clearTimeout(s.settle); clearTimeout(s.exitWait); clearTimeout(s.enterWait);
+    s.pendingEnter = false;
     sessions.delete(s.id);
     // 済んだときは自分で終わるのを少し待つ（終わりかけを kill すると Windows で node-pty の補助が騒ぐ）。取り消し・失敗はすぐ止める
     if (event.phase === 'done') setTimeout(() => s.proc?.kill(), 1500).unref?.();
@@ -237,10 +246,20 @@ export function createClaudeLogin({ command, emit, usageDir, markUsageLogin, new
     }
   }
 
+  /** 貼ったコードのあとの Enter（まだなら）。貼り付けと分けて、別に書く */
+  function sendEnter(s) {
+    if (!s.pendingEnter) return;
+    s.pendingEnter = false;
+    clearTimeout(s.enterWait);
+    if (!s.ended) s.proc.write('\r');
+  }
+
   function onData(s, chunk) {
     if (s.ended || s.completing) return;
     s.raw += chunk;
     if (s.raw.length > MAX_BUFFER) s.raw = s.raw.slice(-MAX_BUFFER);
+    // 貼ったコードが画面に出た＝入力欄が受け取った。ここで Enter を送る（貼り付けと重ならない）
+    if (s.pendingEnter && compactText(s.raw.slice(s.submittedAt)).includes(s.pendingEnterCode)) sendEnter(s);
     if (!s.url) {
       const url = findAuthUrl(s.raw);
       if (url) {
@@ -318,11 +337,18 @@ export function createClaudeLogin({ command, emit, usageDir, markUsageLogin, new
       if (!s) throw new Error(t('claude.login.ended'));
       if (!s.url) throw new Error(t('claude.login.notReady'));
       const code = normalizeCode(value);
+      sendEnter(s);   // 前のコードの Enter が残っていれば先に送る（順番を保つ）
       s.codes.push(code);
       s.submitted++; s.submittedAt = s.raw.length; s.waitingCode = false;
       s.proc.write(code);
-      // 貼り付けと Enter を分けて送る（まとめると貼り付けの一部として扱う入力欄がある）
-      setTimeout(() => { if (!s.ended) s.proc.write('\r'); }, 150);
+      // 貼り付けと Enter は分けて送る（まとめると貼り付けの一部として扱う入力欄がある）。
+      // Enter は、貼ったコードが画面に出てから送る。端末でない（エコーしない）ときは待たずに送る。出ない CLI のために上限だけ置く
+      if (s.proc.echoes === false) s.proc.write('\r');
+      else {
+        s.pendingEnter = true; s.pendingEnterCode = compactText(code);
+        s.enterWait = setTimeout(() => sendEnter(s), pasteEchoWaitMs);
+        s.enterWait.unref?.();
+      }
       send(s, { phase: 'verifying' });
       return {};
     },

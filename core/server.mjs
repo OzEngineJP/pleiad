@@ -12841,17 +12841,23 @@ wss.on("connection", (ws, req) => {
           // Hold the reference even if the turn ends during the asynchronous reads.
           const read = { sessionId, turn: runtime.turns.get(sessionId) };
           if (msg.args?.live) liveReads.add(read);
-          const timing = createLoadTiming();
+          // 遅い読みの行に、会話の id・バックエンド・読み方・件数を載せる（画面の history-open の行と sessionId で突き合わせる）
+          const timing = createLoadTiming({ sid: sessionId });
           const loadReply = (ok, payload) => {
             const start = performance.now();
             try { return reply(ok, payload); } finally { timing.add('send', performance.now() - start); }
           };
           const serve = (...args) => {
             const start = performance.now();
-            try { return serveHistory(...args); } finally { timing.add('window', performance.now() - start); }
+            try {
+              const served = serveHistory(...args);
+              timing.note({ served: served?.messages?.length, total: served?.total ?? args[0]?.messages?.length });
+              return served;
+            } finally { timing.add('window', performance.now() - start); }
           };
           try {
             const backend = await timing.run('resolve', () => resolveBackendForSession(sessionId));
+            timing.note({ backend: backend?.id });
             const retired = backend?.retired ? { retired: backend.retired } : {};
             // 委譲（サブエージェント）の呼び出しは、発言を出したエージェントの申告（subagentTools）で見分ける。
             // 発言に backend が無ければ会話の持ち主、対応を終えた・申告の無いエージェントは既定の一覧で拾う
@@ -12888,6 +12894,7 @@ wss.on("connection", (ws, req) => {
             // ツール結果や提示まで載せると、家族を開くたびに数十MBが流れて画面が止まる。
             // `outline: { digest: true }` で頼まれたら、本文も運ばず、本文とツール名の指紋と人の発言の抜粋だけを返す（web/outline.mjs）。
             // `outline: true`（古い画面）は今までの形。本文・ツール名を返す
+            if (msg.args?.outline) timing.note({ served: data.messages.length, total: data.messages.length });
             if (msg.args?.outline) return loadReply(true, { messages: msg.args.outline?.digest === true ? data.messages.map(digestOf) : data.messages.map(m => ({
               uuid: m.uuid, role: m.role, text: m.text, tools: m.tools,
               ...(m.toolCalls ? { toolCalls: m.toolCalls.map(call => ({ name: call.name })) } : {}),
@@ -13557,6 +13564,8 @@ async function stopHeldChildren() {
  * DB を書き切ってデータ置き場のロックを放して終わる。止めるのはアプリの終了（stopHeld: true）と、会話の後片付けだけ。
  * 何度呼んでも 1 回（途中で SIGTERM が重なっても、後片付けを二重に走らせない）
  */
+/** 終了のとき、Chrome の専用窓を閉じ終えるのを待つ締め切り（ms）。守るもの: 返事をしない Chrome の前で、アプリの終了が止まらないこと。窓は同時に閉じるので、通常はこれより前に終わる */
+const CHROME_SHUTDOWN_CLOSE_WAIT_MS = 1500;
 let shuttingDown = null;
 function shutdownServer({ stopHeld = false } = {}) {
   shuttingDown ??= (async () => {
@@ -13575,7 +13584,7 @@ function shutdownServer({ stopHeld = false } = {}) {
       if (chromeRelay) {
         await Promise.race([
           chromeRelay.closeAllWindows({ skipSession: id => chromeControl?.state(id)?.state === 'paused' || Boolean(chromeHandoffs?.current?.(id)) }),
-          new Promise(resolve => setTimeout(resolve, 1500)),
+          new Promise(resolve => setTimeout(resolve, CHROME_SHUTDOWN_CLOSE_WAIT_MS)),
         ]).catch(() => {});
       }
       chromeRelay?.close();
@@ -13592,6 +13601,10 @@ function shutdownServer({ stopHeld = false } = {}) {
     server.close();
     await sessionSearch.stop().catch(() => {});
     server.closeAllConnections?.();
+    // 履歴を読むためだけに起こした Devin/Grok の CLI は、返事を待たずに裏で終わらせている。ここで終了を待って残さない
+    await Promise.all(listBackends().map(async backend => {
+      await backend.shutdown?.().catch(error => console.error(`  ${backend?.id ?? 'backend'}: shutdown failed:`, error?.message ?? error));
+    }));
     // ファイルのページと隔離のリスナーも放す（新しいサーバーが同じ port を取る）
     if (pageListeners) await Promise.race([pageListeners.close(), new Promise(resolve => setTimeout(resolve, 1000))]).catch(() => {});
     htmlKeys.close();

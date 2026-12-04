@@ -320,11 +320,34 @@ export default async function (t) {
     await boot.attachRunning({ link: reLink, dataDir: again.dataDir });
     reLink.leave();
     await waitFor(() => reSeen.exits.length === 1, 3000, 'exit');
-    t.ok('つなぎ直し: つながりだけが切れても、サーバーが居れば同じ包みで付け直せる', await boot.reattachServer({ link: reLink, dataDir: again.dataDir, delayMs: 5 }) === true && reLink.connected === true);
+    t.ok('つなぎ直し: つながりだけが切れても、サーバーが居れば同じ包みで付け直せる', await boot.reattachServer({ link: reLink, dataDir: again.dataDir }) === true && reLink.connected === true);
     reLink.leave();
     await waitFor(() => reSeen.exits.length === 2, 3000, 'exit 2');
     await again.stop();
-    t.ok('つなぎ直し: サーバーが居なければ数回試して false（呼び出し側が「サーバーが終了しました」にする）', await boot.reattachServer({ link: reLink, dataDir: again.dataDir, attempts: 2, delayMs: 5 }) === false);
+    t.ok('つなぎ直し: サーバーのプロセスが居なければ、待たずに false（呼び出し側が「サーバーが終了しました」にする）', await boot.reattachServer({ link: reLink, dataDir: again.dataDir, alive: () => false }) === false);
+
+    // つなぎ直しは時間の見込みでなく出来事を待つ: プロセスが生きている間は main-link.json が現れる（パイプの待ち受け）まで待ち、居なくなれば待たずに諦める
+    {
+      const slowDir = tempDir();
+      const slowServer = createMainLink({ dataDir: slowDir, appVersion: '9.9.9' });   // まだ待ち受けていない（起動の途中・重い PC）
+      const slowLink = createServerLink({ appVersion: '1' });
+      let slowAnswer = null;
+      const waiting = boot.reattachServer({ link: slowLink, dataDir: slowDir, pid: process.pid }).then(value => { slowAnswer = value; return value; });
+      await sleep(1600);   // 以前の「0.5 秒おきに 3 回」の総時間（約 1 秒）より長い
+      t.ok('つなぎ直し: サーバーのプロセスが生きていれば、待ち受けが遅れても諦めず、誤って「終了した」としない', slowAnswer === null);
+      await slowServer.listen();
+      t.ok('つなぎ直し: 待ち受けが始まった（main-link.json が現れた）ら付け直す', await waiting === true && slowLink.connected === true);
+      slowLink.leave();
+      await slowServer.close(); rm(slowDir);
+
+      const goneDir = tempDir();
+      const startedAt = Date.now();
+      const gone = await boot.reattachServer({ link: createServerLink({ appVersion: '1' }), dataDir: goneDir, pid: 424242, alive: () => false });
+      t.ok('つなぎ直し: プロセスが居ないと分かれば、待たずに false', gone === false && Date.now() - startedAt < 400, String(Date.now() - startedAt));
+      const stuckDir = tempDir();
+      t.ok('つなぎ直し: 生きているのに付けられない（口を開かない）サーバーには、締め切りで false', await boot.reattachServer({ link: createServerLink({ appVersion: '1' }), dataDir: stuckDir, pid: process.pid, waitMs: 150 }) === false);
+      rm(goneDir); rm(stuckDir);
+    }
   }
 
   // ---- 本物: 別プロセスのサーバー（core/server.mjs）を起こし、main を切っても残し、付け直す
