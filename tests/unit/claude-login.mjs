@@ -127,15 +127,16 @@ export default async function (t) {
     let early = null; try { login.submitCode('login-nope', 'x'); } catch (e) { early = e; }
     t.ok('終わった・知らない認可にはコードを送れない', Boolean(early));
     login.submitCode(a, ' abc#def ');
-    await sleep(200);
-    t.ok('コードと Enter を分けて書く', pa.written.join('|') === 'abc#def|\r');
+    await sleep(400);   // 以前の固定の待ち（150ms）より長く、エコーが遅れる
+    t.ok('貼ったコードが画面に出るまでは Enter を送らない（固定の待ちで送らない）', pa.written.join('|') === 'abc#def', pa.written.join('|'));
+    pa.emit('abc#def');
+    t.ok('コードが画面に出たら、すぐ Enter を別に書く', pa.written.join('|') === 'abc#def|\r', pa.written.join('|'));
     t.ok('確認中を知らせる', of(a).at(-1).phase === 'verifying');
     // 失敗の文面とともにもう一度聞かれた
     pa.emit('abc#def\r\n\x1b[31mOAuth error: Invalid code abc#def\x1b[39m\r\nPaste code here if prompted > ');
     const retry = of(a).at(-1);
     t.ok('受け付けられなかったらもう一度コードを待ち、理由を添える（コードは伏せる）', retry.phase === 'code' && retry.message.includes('Invalid code') && !retry.message.includes('abc#def'));
     login.submitCode(a, 'good#code');
-    await sleep(200);
     pa.emit('good#code\r\n');
     t.ok('入力欄がコードを表示し直すだけでは失敗にしない', of(a).at(-1).phase === 'verifying');
     pa.emit('\r\nLogin successful.\r\n');
@@ -209,6 +210,46 @@ export default async function (t) {
     const { loginId: q } = quick.start({ accountId: 'acct-q' });
     await until(() => of(q).some(e => e.phase === 'error'), 2000);
     t.ok('時間切れで止めて知らせる', of(q).at(-1)?.phase === 'error' && of(q).at(-1).message.includes('時間切れ') && pty.last().killed);
+
+    // ---- Enter は、貼ったコードが画面に出てから送る（固定の待ちで送らない）
+    const enterEvents = [];
+    const enter = createClaudeLogin({ command: () => ['/bin/claude'], emit: e => enterEvents.push(e), spawn: pty.spawn, pasteEchoWaitMs: 200,
+      usageDir: id => path.join(dir, id), newAccountId: () => 'acct-enter' });
+    {
+      const { loginId: s1 } = enter.start({ accountId: 'acct-e1' });
+      const p1 = pty.last();
+      p1.emit(observed);
+      enter.submitCode(s1, 'Zx9#longer-code-value');
+      p1.emit('Zx9#longer');
+      await sleep(60);
+      t.ok('コードの途中までしか出ていない間は Enter を送らない', p1.written.join('|') === 'Zx9#longer-code-value', p1.written.join('|'));
+      p1.emit('\x1b[1;1H│ -code-value');   // 折り返し・枠線・カーソルの移動をまたいでも、全部そろえば出たとみなす
+      t.ok('折り返されて出ても、全部そろったら Enter を送る', p1.written.join('|') === 'Zx9#longer-code-value|\r', p1.written.join('|'));
+      enter.cancelAll();
+
+      const { loginId: s2 } = enter.start({ accountId: 'acct-e2' });
+      const p2 = pty.last();
+      p2.emit(observed);
+      enter.submitCode(s2, 'never#echoed');
+      await until(() => p2.written.length === 2, 3000);
+      t.ok('画面に出ない CLI でも、締め切りのあとは Enter を送って止まらない', p2.written.join('|') === 'never#echoed|\r', p2.written.join('|'));
+
+      const { loginId: s3 } = enter.start({ accountId: 'acct-e3' });
+      const p3 = pty.last();
+      p3.emit(observed);
+      enter.submitCode(s3, 'cancel#me');
+      enter.cancel(s3);
+      await sleep(350);
+      t.ok('出るのを待つ間に取り消したら、Enter は送らない', p3.written.join('|') === 'cancel#me' && p3.killed, p3.written.join('|'));
+
+      const { loginId: s4 } = enter.start({ accountId: 'acct-e4' });
+      const p4b = pty.last();
+      p4b.api.echoes = false;   // パイプ（疑似端末でないので、エコーは返らない）
+      p4b.emit(observed);
+      enter.submitCode(s4, 'pipe#mode');
+      t.ok('エコーを返さない（パイプの）CLI には、待たずにすぐ Enter を送る', p4b.written.join('|') === 'pipe#mode|\r', p4b.written.join('|'));
+      enter.cancelAll();
+    }
 
     // ---- 本物の疑似端末（node-pty）で偽の CLI を回す
     const realPty = loadPty();
