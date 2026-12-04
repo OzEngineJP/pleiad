@@ -66,6 +66,13 @@ export default async function (t) {
     t.ok("ja: 月/日 時:分", ui.fmt.dateTime(at, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }) === "9/23 9:05");
     t.ok("日時として読めないものは空", ui.fmt.dateTime("not a date") === "" && ui.fmt.relative(undefined) === "");
     t.ok("ja: 辞書を引ける", ui.t("settings.appearance.language.title") === "言語");
+    const providerText = (provider) => [ui.t(`apiKeys.add.providers.${provider}.name`), ui.t(`apiKeys.add.providers.${provider}.hint`)].join(" / ");
+    t.ok("ja: API キーのプロバイダーの名前と説明がそろう", ["openrouter", "openai", "anthropic", "custom"].map(providerText).join("|") === [
+      "OpenRouter / openrouter.ai · 多数のモデル",
+      "OpenAI / api.openai.com · GPT 系",
+      "Anthropic / api.anthropic.com · Claude 系",
+      "その他 / 名前を付けて登録",
+    ].join("|"), ["openrouter", "openai", "anthropic", "custom"].map(providerText).join("|"));
 
     await ui.setLanguage("en");
     t.ok("en: just now / 3m ago", ui.fmt.relative(now - 5_000, now) === "just now" && ui.fmt.relative(now - 3 * 60_000, now) === "3m ago", ui.fmt.relative(now - 3 * 60_000, now));
@@ -73,6 +80,12 @@ export default async function (t) {
     t.ok("en: 日時は英語の並び", ui.fmt.dateTime(at) === at.toLocaleString("en") && /^9\/23\/2026, 9:05:07\sAM$/u.test(ui.fmt.dateTime(at)), ui.fmt.dateTime(at));
     t.ok("en: 並べる", ui.fmt.list(["a", "b", "c"]) === "a, b, and c");
     t.ok("en: 差し込み", ui.t("settings.appearance.language.current", { lang: "English" }) === "Showing in English");
+    t.ok("en: API キーのプロバイダーの名前と説明がそろう", ["openrouter", "openai", "anthropic", "custom"].map(providerText).join("|") === [
+      "OpenRouter / openrouter.ai · many models",
+      "OpenAI / api.openai.com · GPT models",
+      "Anthropic / api.anthropic.com · Claude models",
+      "Other / Register with a name",
+    ].join("|"), ["openrouter", "openai", "anthropic", "custom"].map(providerText).join("|"));
     t.ok("言語の名前はその言語自身で", ui.languageName("ja") === "日本語" && ui.languageName("en") === "English");
     t.ok("知らない言語は英語へ", (await ui.setLanguage("fr")) === "en");
   } finally {

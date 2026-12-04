@@ -4226,6 +4226,14 @@
           "name": "OpenRouter",
           "hint": "openrouter.ai · 多数のモデル"
         },
+        "openai": {
+          "name": "OpenAI",
+          "hint": "api.openai.com · GPT 系"
+        },
+        "anthropic": {
+          "name": "Anthropic",
+          "hint": "api.anthropic.com · Claude 系"
+        },
         "custom": {
           "name": "その他",
           "hint": "名前を付けて登録"
