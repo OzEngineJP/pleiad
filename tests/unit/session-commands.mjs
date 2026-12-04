@@ -92,6 +92,21 @@ export default async function (t) {
     f.watch.close();
   }
   {
+    const f = fixture();
+    f.start('s', 'u', 'Bash', 'echo hi', { shellStartEvents: true });
+    await f.at(0.24);
+    t.ok('起動を知らせるシェルでも、1 回の見回り前は「起きていない」と知らせない', f.raised.length === 0);
+    await f.at(0.25);
+    t.ok('tool.start の後に task_started が無ければ、5 分を待たず人へ知らせる', f.raised.length === 1 && f.raised[0].id === 'u' && f.sent.length === 0);
+    f.watch.observe('s', { type: 'tool.result', id: 'u', text: 'x' });
+    t.ok('起動未確認の知らせは、終わったら決着させる', f.settled.length === 1 && f.settled[0].id === 'u');
+    f.start('s', 'p', 'Bash', 'echo ok', { shellStartEvents: true });
+    f.watch.observe('s', { type: 'task.command', id: 'p', nativeTaskId: 'task', processStarted: true });
+    await f.at(1);
+    t.ok('task_started が届いたシェルは「起きていない」と知らせない', f.raised.length === 1);
+    f.watch.close();
+  }
+  {
     const f = fixture({ delegated: (id) => id === 'child' });
     f.start('child', 'a', 'bash', 'npm test');
     f.start('s', 'acp', 'Run tests', 'npm test', { shell: true });

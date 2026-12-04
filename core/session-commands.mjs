@@ -36,6 +36,7 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
   const limitMs = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0;
   // 見回りの間隔は、上限の 5 分の 1（試験で上限を短くしたとき用）と 15 秒の小さい方。0 は見回らない（tick を呼ぶ側が回す）
   tickMs ??= Math.min(TICK_MS, Math.max(100, limitMs / 5));
+  const startWatchMs = tickMs || TICK_MS;
   const commands = new Map();   // `${sessionId}\n${id}` -> 控え
   const noticed = new Map();    // sessionId -> 知らせたコマンドの commandKey（古い順）
   const key = (sessionId, id) => `${sessionId}\n${id}`;
@@ -46,7 +47,7 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
     if (isWaitingCommand(row.command)) return;
     const k = key(sessionId, row.id);
     if (commands.has(k)) return;
-    commands.set(k, { sessionId, ...row, pausedMs: 0, pausedAt: null, notified: false, attemptAt: null, acceptedAt: null, raised: false, delivering: false });
+    commands.set(k, { sessionId, ...row, monitorAt: now(), processStarted: !row.watchStart, startNotified: false, pausedMs: 0, pausedAt: null, notified: false, attemptAt: null, acceptedAt: null, raised: false, delivering: false });
     arm();
   }
   function remove(sessionId, id) {
@@ -58,7 +59,8 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
     if (!commands.size) disarm();
   }
   const elapsed = (c, at) => Math.max(0, at - c.startedAt - c.pausedMs - (c.pausedAt != null ? at - c.pausedAt : 0));
-  const view = (c) => ({ id: c.id, source: c.source, command: c.command, cwd: c.cwd, startedAt: c.startedAt, elapsedMinutes: Math.floor(elapsed(c, now()) / 60_000) });
+  const view = (c) => ({ id: c.id, source: c.source, command: c.command, cwd: c.cwd, startedAt: c.startedAt, elapsedMinutes: Math.floor(elapsed(c, now()) / 60_000),
+    ...(c.watchStart && !c.processStarted ? { startUnconfirmed: true } : {}) });
   const remember = (sessionId, text) => {
     const list = noticed.get(sessionId) ?? [];
     list.push(commandKey(text));
@@ -72,13 +74,16 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
       const input = event.input ?? {};
       const started = Number.isFinite(event.startedAt) ? event.startedAt : Number.isFinite(event.at) ? event.at : now();
       add(sessionId, { id: event.id, source: 'native', command: redactForPeer(String(input.command ?? input.CommandLine ?? input.cmd ?? ''), 2000),
-        cwd: redactForPeer(String(input.cwd ?? input.Cwd ?? input.workdir ?? ''), 1000), startedAt: started });
+        cwd: redactForPeer(String(input.cwd ?? input.Cwd ?? input.workdir ?? ''), 1000), startedAt: started, watchStart: event.shellStartEvents === true });
       return;
     }
     if (event.type === 'tool.result' && event.id) { remove(sessionId, event.id); return; }
-    // 裏へ回ったコマンド（Claude の run_in_background など）は、エージェントが待っていないので知らせない
-    if (event.type === 'task.command' && event.id && ['background', 'completed', 'failed', 'stopped', 'killed', 'declined'].includes(event.state)) {
-      remove(sessionId, event.id); return;
+    if (event.type === 'task.command' && event.id) {
+      const c = commands.get(key(sessionId, event.id));
+      if (c && (event.processStarted || event.nativeTaskId || event.state === 'running')) c.processStarted = true;
+      // 裏へ回ったコマンド（Claude の run_in_background など）は、エージェントが待っていないので知らせない
+      if (['background', 'completed', 'failed', 'stopped', 'killed', 'declined'].includes(event.state)) remove(sessionId, event.id);
+      return;
     }
     if (event.type === 'turnResult') {
       for (const c of [...commands.values()]) if (c.sessionId === sessionId && c.source === 'native') remove(sessionId, c.id);
@@ -113,6 +118,13 @@ export function createSessionCommands({ minutes = Number(process.env.AGENT_HOST_
       if (blocked && c.pausedAt == null) c.pausedAt = at;
       if (!blocked && c.pausedAt != null) { c.pausedMs += at - c.pausedAt; c.pausedAt = null; }
       if (blocked) continue;
+      // Claude はシェルを起こしたことを task_started で知らせる。1 回の見回りを過ぎてもその出来事が無ければ、
+      // 5 分の長時間通知を待たずに人へ知らせる（agent はシェルの呼び出しの中で止まっていて受け取れないことがある）。
+      if (c.watchStart && !c.processStarted && !c.startNotified && at - c.monitorAt >= startWatchMs) {
+        c.startNotified = true;
+        c.raised = true;
+        raise(c.sessionId, view(c));
+      }
       if (!c.notified && elapsed(c, at) >= limitMs) {
         if (c.attemptAt == null && wasNoticed(c.sessionId, c.command)) { c.notified = true; c.acceptedAt = at; continue; }
         c.notified = true;
