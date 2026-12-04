@@ -4,6 +4,7 @@ import { posix } from 'node:path';
 
 const AREAS = 'docs/decision-areas.json';
 const LIMITS = 'docs/decision-limits.json';
+const MAGIC = 'docs/magic-number-limits.json';
 const SCHEMA = 'docs/decision-frontmatter.schema.json';
 const DECISIONS = 'docs/decisions/';
 const SPECS = 'docs/specs/';
@@ -16,6 +17,7 @@ const MAX_DECISION_LINES = 35;
 const MAX_DECISION_BYTES = 1600;
 const limitFields = ['decisions', 'specBytes'];
 const limitsTrailer = 'Decision: policy/limits edit';
+const magicTrailer = 'Decision: policy/magic-number-limits raise';
 const whyTemplate = 'Why: <reason for this change>';
 
 function git(args, input) {
@@ -293,6 +295,13 @@ function expectedTrailers(delta, parent, commit, fail) {
     }
   }
   if (delta.has(LIMITS)) expected.add(limitsTrailer);
+  if (delta.has(MAGIC) && delta.get(MAGIC) !== 'D') {
+    // 件数を下げる変更は理由を要らない。基準を上げる・新しいファイルを足す変更だけ理由を要る
+    const files = (source) => { try { return JSON.parse(source).files ?? {}; } catch { return {}; } };
+    const before = parent && delta.get(MAGIC) !== 'A' ? files(git(['show', parent + ':' + MAGIC])) : {};
+    const after = files(git(['show', (commit ?? '') + ':' + MAGIC]));
+    if (Object.entries(after).some(([file, count]) => !(count <= (before[file] ?? 0)))) expected.add(magicTrailer);
+  }
   if (delta.has(AREAS) && delta.get(AREAS) !== 'D') {
     const before = parent && delta.get(AREAS) !== 'A' ? readJson(file => git(['show', parent + ':' + file]), AREAS) : null;
     const after = readJson(file => git(['show', (commit ?? '') + ':' + file]), AREAS);
@@ -346,7 +355,7 @@ async function main(args) {
   if (args.length === 2 && args[0] === '--commit-msg') {
     const message = readFileSync(args[1], 'utf8');
     const delta = stagedChanges();
-    if (![...delta.keys()].some(file => managedPath(file) || file === AREAS || file === LIMITS || file.startsWith(LEGACY))) return 0;
+    if (![...delta.keys()].some(file => managedPath(file) || file === AREAS || file === LIMITS || file === MAGIC || file.startsWith(LEGACY))) return 0;
     const errors = [];
     checkTrailers(delta, 'HEAD', null, message, error => errors.push(error));
     for (const error of errors) console.error(error);

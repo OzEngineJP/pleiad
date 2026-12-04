@@ -226,6 +226,18 @@ export default function (t) {
     git('config', 'core.hooksPath', '.git/no-hooks');
     const expanded = commit('Allow a document\n\nDecision: policy/allowlist expand');
     expect('文書の許可パスを広げる理由を要求する', '\nWhy: <reason for this change>', '--range', expanded + '^', expanded);
+
+    const magicFile = 'docs/magic-number-limits.json';
+    const writeMagic = files => write(magicFile, JSON.stringify({ total: 0, files }));
+    writeMagic({ 'core/a.mjs': 3 });
+    const magicBase = commit('Add the wait baseline\n\nDecision: policy/magic-number-limits raise\nWhy: The new baseline starts at the current counts.');
+    expect('待ち時間の基準の新設は理由を受理する', null, '--range', magicBase + '^', magicBase);
+    writeMagic({ 'core/a.mjs': 2 });
+    const magicLowered = commit('Lower the wait baseline');
+    expect('待ち時間の基準を下げるのに理由は要らない', null, '--range', magicBase, magicLowered);
+    writeMagic({ 'core/a.mjs': 2, 'core/b.mjs': 1 });
+    const magicRaised = commit('Raise the wait baseline');
+    expect('待ち時間の基準を上げる理由を要求する', '\nDecision: policy/magic-number-limits raise', '--range', magicLowered, magicRaised);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
