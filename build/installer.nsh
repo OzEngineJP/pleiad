@@ -59,6 +59,8 @@
       Sleep 500
     ${loop}
   ${endIf}
+  ; 新 GUID が無い PC の ReadRegStr が立てたエラーフラグを残さない（後ろの handleUninstallResult の IfErrors に拾われないように）
+  ClearErrors
 !macroend
 
 ; 古い内部名（この版）が入れるとき、新しい内部名の版が入っていれば、先にアンインストールする（2 つ並べない）。
@@ -68,7 +70,8 @@
   ${if} ${errors}
     DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`
   ${elseIf} $R0 != 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"
+    ; template の既定には /SD が無く、サイレントでは止まったままになりうるので、/SD IDOK を足している（ここだけが既定との違い）
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
     DetailPrint `Uninstall was not successful. Uninstaller error code: $R0.`
     SetErrorLevel 2
     Quit
@@ -87,7 +90,7 @@
     !insertmacro pleiadRevertOne HKLM "/allusers"
     ${if} $pleiadRevFail != ""
       DetailPrint "The renamed Pleiad could not be removed. Aborting so that two copies are not left side by side."
-      MessageBox MB_OK|MB_ICONSTOP "Could not remove the renamed Pleiad that is already installed, so this older version was not installed. Please uninstall the renamed Pleiad from Windows Settings > Apps, then run this installer again. Your data was not touched." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "Could not remove the renamed Pleiad that is already installed, so this older version was not installed. Please quit Pleiad first (also from the tray icon), then run this installer again. If it still fails, uninstall the renamed Pleiad from Windows Settings > Apps and run this installer again. Your data was not touched." /SD IDOK
       SetErrorLevel 3
       Quit
     ${endIf}

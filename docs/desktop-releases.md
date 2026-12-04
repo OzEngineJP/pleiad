@@ -434,9 +434,10 @@ appId が `jp.ply.desktop`（GUID `6cc4cb2e-13ed-5673-aa7d-7c6340bf0fe9`・`Prog
 - 新 GUID の HKCU・HKLM の `InstallLocation` を読み、そのアンインストーラーを `/S /KEEP_APP_DATA --updated --keep-shortcuts _?=<インストール先>`（全ユーザー向けは `/allusers` も）で待って走らせる。データ（userData・データ置き場・実行場所）は消さない。
 - 外側のプロセスの終了コードは UAC の昇格で当てにならないので、新 GUID のレジストリが消えたこと（最大 約 15 秒）で成功を判定する。消えなければ、旧版は入れずにメッセージを出して終了コード 3 で止める（2 つ並べない。新しい版を「アプリ」から消してから、もう一度実行する）。
 - 新 GUID が無い PC では何もしない（旧 → 旧の更新は変わらない）。新 GUID の版自身のインストーラーは自分を消さない。
-- 動きの確認は CI の `windows-revert`（`scripts/zero-downtime/revert/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、新 → 旧の順に入れて、新が片付くこと・アンインストールの項目が 1 つだけ残ること・データが無傷なことを見る（片付けの無い対照のインストーラーでは 2 つ並ぶことも見る）。手元でも `node scripts/zero-downtime/revert/run.mjs` で同じ確認ができる（`temporary/revert` に作り、本物のインストール先・GUID とは重ならないことを毎回確かめる）。
+- 動きの確認は CI の `windows-revert`（`scripts/zero-downtime/revert/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、新 → 旧の順に入れて、新が片付くこと・アンインストールの項目が 1 つだけ残ること・データが無傷なことを見る（片付けの無い対照のインストーラーでは 2 つ並ぶことも見る）。旧 → 旧は本番の更新と同じ引数（`--updated /S --force-run`）で入れ、入れ先に置いた目印のファイルが消える（前の版のアンインストーラーが実際に走る）ことと、旧版のアンインストーラーが 0 以外を返すときはテンプレートと同じく終了コード 2 で止まることも見る。手元でも `node scripts/zero-downtime/revert/run.mjs` で同じ確認ができる（`temporary/revert` に作り、本物のインストール先・GUID とは重ならないことを毎回確かめる）。
 - リリースのビルドが、この処理を持つ `installer.nsh` を使っていることは `scripts/verify-windows-architectures.mjs`（`verifyWindowsInstallerRevert`）が見る。コンパイル済みの NSIS は圧縮されていて中身を直接は探せないので、ビルドの設定（`builder-effective-config.yaml`）が指す `.nsh` を確かめる。
 - 未確認: タスクバーのピン留めを元の版へ付け直す手順（片付けの手順 3 の逆。ピンは残るが、指す先が消えた新版のままになりうる）、UAC の実際の昇格の画面、実際の N+1 の版と本物の Pleiad が起動中のときの動き。
+- 未確認（PR-7w）: N+1 の版のアンインストーラーでもデータが残ること。N+1 のアンインストーラーがデータを消す処理を足すと、この片付けの「データは消さない」が崩れるので、PR-7w の試験で確かめる。
 
 ### 完了通知が出ないときの切り分け（Windows）
 

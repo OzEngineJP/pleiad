@@ -1,7 +1,9 @@
 // 「新しい内部名の版が入っている PC に、古い内部名の版を入れる」を、試験用の 2 つの appId で本物のインストーラーを走らせて確かめる（Issue #134・PR-4w）。
 //   node scripts/zero-downtime/revert/run.mjs [--work temporary/revert] [--skip-build] [--only 1,2,5]
 // 確かめること（docs/desktop-releases.md「戻したとき」）: 新しい版が片付き、アンインストールの項目が 1 つだけ残り、データには触れない。
-//   1 自分のみ・既定の入れ先 / 2 自分のみ・選んだ入れ先 / 3 全ユーザー（管理者のときだけ）/ 4 新しい版が無い PC（旧 → 旧は変わらない）
+//   1 自分のみ・既定の入れ先 / 2 自分のみ・選んだ入れ先 / 3 全ユーザー（管理者のときだけ）
+//   4 新しい版が無い PC（旧 → 旧は変わらない。本番の更新と同じ `--updated /S --force-run` で、前の版のアンインストーラーが走ることまで見る）
+//   8 旧版のアンインストーラーが 0 以外を返す（旧 → 旧。テンプレートと同じく終了コード 2 で止まる）
 //   5 新しい版のアンインストーラーが無い（失敗: 入れず、2 つ並べず、終了コード 3） / 6 レジストリだけ残っている / 7 対照（片付けの無い旧版は 2 つ並ぶ）
 // 触るのは試験用の appId・入れ先・データだけ（config.mjs の assertRevertIsolated が、本物の Pleiad と重ならないことを毎回確かめる）。署名の秘密は要らない。
 import crypto from 'node:crypto';
@@ -75,11 +77,24 @@ const dataIntact = snapshot => {
 
 // ---- インストール ----
 const installers = {};
-function install(variant, { mode = 'currentuser', dir } = {}) {
-  const args = ['/S', `/${mode}`];
+// update: true は、本番の更新（electron-updater の quitAndInstall）と同じ引数 `--updated /S --force-run`（/currentuser・/allusers は付けない。前回の入れ方を引き継ぐ）
+function install(variant, { mode = 'currentuser', dir, update = false, timeout = 240000 } = {}) {
+  const args = update ? ['--updated', '/S', '--force-run'] : ['/S', `/${mode}`];
   if (dir) args.push(`/D=${dir}`);   // /D は最後・引用符なし（NSIS の決まり）
-  const r = spawnSync(installers[variant], args, { timeout: 240000, env: cleanEnv(), stdio: 'ignore' });
+  const r = spawnSync(installers[variant], args, { timeout, env: cleanEnv(), stdio: 'ignore' });
   return r.status;
+}
+
+/** 0 以外の終了コードで終わるだけの実行ファイル（旧版のアンインストーラーが失敗する場面の差し替え用）。.NET Framework の csc で作る（Windows に付いている） */
+function failingExe(file, code) {
+  const windir = process.env.SystemRoot || 'C:\\Windows';
+  const csc = path.join(windir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  const source = `${file}.cs`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(source, `class P { static int Main() { return ${code}; } }\n`);
+  const r = spawnSync(csc, ['/nologo', `/out:${file}`, source], { stdio: 'inherit' });
+  if (r.status !== 0 || !fs.existsSync(file)) throw new Error('could not build the failing stub executable');
+  return file;
 }
 
 function reset() {
@@ -140,10 +155,30 @@ const scenarios = {
     const s = '4 新しい版が無い PC（旧 → 旧）';
     const snapshot = seedData();
     check(s, '古い版が入った', install('old') === 0 && exists(path.join(OLD.perUserDir, OLD.exe)));
-    check(s, '古い版をもう一度入れても成功（更新の経路）', install('old') === 0 && exists(path.join(OLD.perUserDir, OLD.exe)));
+    // 目印は入れ先の中に置く。前の版のアンインストーラーが走れば消える（走らなければ残るので、更新の経路を通ったことの証拠になる）
+    const marker = path.join(OLD.perUserDir, 'resources', 'update-marker.txt');
+    fs.writeFileSync(marker, 'left by the first install\n');
+    const rc = install('old', { update: true });
+    check(s, '本番の更新と同じ引数（--updated /S --force-run）で古い版を入れ直して成功', rc === 0 && exists(path.join(OLD.perUserDir, OLD.exe)), `rc=${rc}`);
+    check(s, '前の版のアンインストーラーが走り、入れ先が入れ直された（目印が消えた）', !exists(marker));
     check(s, '新しい GUID のレジストリは作られない', !anyKeys(NEW));
     const entries = uninstallEntries();
     check(s, 'アンインストールの項目は 1 つ（古い版）', entries.length === 1 && entries[0] === entry('HKCU', OLD), entries.join(', '));
+    const d = dataIntact(snapshot);
+    check(s, 'データに触れていない', d.ok, d.detail);
+  },
+  '8': () => {
+    const s = '8 旧版のアンインストーラーが失敗する（旧 → 旧）';
+    const snapshot = seedData();
+    check(s, '古い版が入った', install('old') === 0 && exists(path.join(OLD.perUserDir, OLD.exe)));
+    const marker = path.join(OLD.perUserDir, 'resources', 'update-marker.txt');
+    fs.writeFileSync(marker, 'left by the first install\n');
+    // 旧版のアンインストーラーを、終了コード 5 で終わるだけの実行ファイルに差し替える
+    fs.copyFileSync(failingExe(path.join(work, 'failing', 'fail.exe'), 5), path.join(OLD.perUserDir, OLD.uninstaller));
+    const rc = install('old', { update: true, timeout: 90000 });
+    check(s, 'テンプレートと同じく、終了コード 2 で止まる', rc === 2, `rc=${rc}`);
+    check(s, '入れ直されていない（前の版の入れ先がそのまま。目印が残る）', exists(marker));
+    check(s, '新しい GUID のレジストリは作られない', !anyKeys(NEW));
     const d = dataIntact(snapshot);
     check(s, 'データに触れていない', d.ok, d.detail);
   },

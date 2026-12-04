@@ -21,7 +21,7 @@ export default async function (t) {
   t.ok('installer.nsh の PLEIAD_NEW_GUID の既定は、新 appId の GUID', nsh.includes(`!define PLEIAD_NEW_GUID "${guidOf(REAL.newAppId)}"`));
   t.ok('installer.nsh は新 GUID のアンインストーラーを、データを残す引数で走らせる（/S /KEEP_APP_DATA --updated --keep-shortcuts _?=）', /\/S \/KEEP_APP_DATA \$\{FLAG\} --updated --keep-shortcuts _\?=\$pleiadRevDir/.test(nsh));
   t.ok('installer.nsh は HKCU と HKLM の両方を見る（/currentuser・/allusers）', /pleiadRevertOne HKCU "\/currentuser"/.test(nsh) && /pleiadRevertOne HKLM "\/allusers"/.test(nsh));
-  t.ok('installer.nsh は失敗したら入れずに止め、データを消すコマンドを持たない（RMDir・Delete は新 GUID のレジストリ以外に無い）', /SetErrorLevel 3/.test(nsh) && !/RMDir|\bDelete\s/.test(nsh.split('!macro customInstall\n')[0]));
+  t.ok('installer.nsh は失敗したら入れずに止め、データを消すコマンドを持たない（RMDir・Delete は新 GUID のレジストリ以外に無い）', /SetErrorLevel 3/.test(nsh) && !/RMDir|\bDelete\s/.test(nsh.split(/!macro customInstall\r?\n/)[0]));
   t.ok('新 GUID のインストーラー自身は自分を消さない（APP_GUID の比較で囲う）', nsh.includes('!if "${APP_GUID}" != "${PLEIAD_NEW_GUID}"'));
   t.ok('試験用の GUID は 2 つとも本物と重ならず、互いに違う', (() => { try { assertRevertIsolated(); return OLD.guid !== NEW.guid; } catch { return false; } })());
   t.ok('試験用の製品名・パッケージ名（インストール先・データの名前になる）に ply・pleiad を含まない（本物と間違えて触れない）', [OLD, NEW].every(a => !/ply|pleiad/i.test(`${a.productName} ${a.packageName}`)));
