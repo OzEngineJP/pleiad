@@ -2733,8 +2733,14 @@ function shellJobsChanged(sessionId) {
   syncRunningPoll();
   broadcastRunning();
   completionNotices.changed(sessionId);
+  notifyFree(sessionId);   // 別のジョブが終わった（awaitedBackground が変わる）のを、渡せずに待っている知らせへ
 }
-/** start のジョブの終わりを会話へ知らせる。走っているターンへは途中送信、空いていれば新しいターン。渡せなければ少し待ってやり直す（30 分まで） */
+/**
+ * start のジョブの終わりを会話へ知らせる。走っているターンへは途中送信、空いていれば新しいターン。
+ * 渡せないときは、会話が空いた出来事（ターンの片付け・送信待ちの変化・裏の作業の変化。notifyFree）まで持ち、そのたびに渡し直す。
+ * 時間では諦めない（以前は 15 秒ごとに見て 30 分で捨てた。長いターン・承認待ちで会話が塞がっていると、知らせが黙って消えた）。
+ * 諦めるのは、受け取り済み（output・stop の戻りで終わりを渡した）か、会話が消えたときだけ
+ */
 async function deliverJobEnd(sessionId, job, tail) {
   const lng = await ensureAgentLocale(sessionId).catch(() => currentLocale());
   // キーは i18n の lint が見つけられるよう、リテラルで書く（三項で選ばない）
@@ -2743,18 +2749,21 @@ async function deliverJobEnd(sessionId, job, tail) {
     : job.stopped ? agentT(lng, 'shell.statusStopped')
     : agentT(lng, 'shell.statusExit', { code: job.exitCode ?? '?' });
   const prompt = agentT(lng, 'shell.jobDone', { jobId: job.jobId, command: redactForPeer(job.command, 200), status, tail: redactForPeer(String(tail ?? '').slice(-2000), 2000) || agentT(lng, 'shell.noOutput') });
-  const until = Date.now() + 30 * 60_000;
-  while (Date.now() < until) {
-    // output / stop の戻りで終わりを受け取ったジョブには、同じ終わりをもう一度届けない
-    if (shellBridge.job(sessionId, job.jobId)?.endReceived) return;
-    const live = await noticeTarget(sessionId).catch(() => null);
-    if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
-    if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
-      await recordTaskNotice(sessionId, prompt).catch(() => {});
-      await runTurn({ sessionId, prompt }, () => {}, { internal: true }).catch(() => {});
-      return;
-    }
-    await new Promise(r => setTimeout(r, 15_000).unref?.());
+  for (;;) {
+    // 見る前に待ち受けを置く。見ている間に空いた出来事を取りこぼさない
+    const watch = watchFree(sessionId);
+    try {
+      // 会話が消えた（shellEndPending から外れた）・output / stop の戻りで終わりを受け取ったジョブには、届けない
+      if (!shellEndPending.get(sessionId)?.has(job.jobId) || shellBridge.job(sessionId, job.jobId)?.endReceived) return;
+      const live = await noticeTarget(sessionId).catch(() => null);
+      if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
+      if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
+        await recordTaskNotice(sessionId, prompt).catch(() => {});
+        await runTurn({ sessionId, prompt }, () => {}, { internal: true }).catch(() => {});
+        return;
+      }
+      await watch.woken;
+    } finally { watch.close(); }
   }
 }
 
@@ -4916,7 +4925,7 @@ async function forkWritableConversation({ sessionId, upToMessageId, beforeMessag
       ...(actor?.by === 'agent' ? { by: 'ai', reason: reason ?? null } : {}) });
     return { sessionId: child, parent };
   } finally {
-    forking.delete(sessionId);
+    forking.delete(sessionId); notifyFree(sessionId);
     completionNotices.changed(sessionId);
     outbox.kick(sessionId).catch(() => {});
   }
@@ -4982,7 +4991,7 @@ async function rewindWritableConversation({ sessionId, beforeMessageId, stopRunn
     emitGlobal({ type: 'rewind', sessionId, renumbered: Boolean(result.renumbered), removed: result.removed });
     return result;
   } finally {
-    forking.delete(sessionId);
+    forking.delete(sessionId); notifyFree(sessionId);
     completionNotices.changed(sessionId);
     outbox.kick(sessionId).catch(() => {});
   }
@@ -5552,7 +5561,7 @@ async function deleteUnsentSessionOf(args) {
     settleWorktreesOf(sessionId).catch(() => {});
     emitGlobal({ type: "sessionsChanged", sessionId: null, deleted: sessionId });
     return "deleted";
-  } finally { switching.delete(sessionId); completionNotices.changed(sessionId); }
+  } finally { switching.delete(sessionId); notifyFree(sessionId); completionNotices.changed(sessionId); }
 }
 
 /**
@@ -5602,6 +5611,8 @@ async function deleteSessionOf(sessionId, options) {
     await store.removeSession(sessionId);
     deleted = true;
     completionNotices.forget(sessionId);
+    shellEndPending.delete(sessionId);   // 渡せずに待っているジョブの終わりの知らせも、会話と一緒に諦める
+    notifyFree(sessionId);
     sessionCommands?.forget(sessionId);
     pushNotifier.viewed(sessionId);
     void inboxSources.sessionRemoved(sessionId);
@@ -5626,7 +5637,7 @@ async function deleteSessionOf(sessionId, options) {
     return "deleted";
   } finally {
     if (!deleted) chromeWindowCloser?.revive(sessionId);
-    switching.delete(sessionId);
+    switching.delete(sessionId); notifyFree(sessionId);
     if (!deleted) completionNotices.changed(sessionId);
   }
 }
@@ -7263,7 +7274,7 @@ const opsSessionWork = {
       emitGlobal({ type: "backend", sessionId, backend: target.id });
       return { sessionId, backend: target.id };
     } finally {
-      switching.delete(sessionId);
+      switching.delete(sessionId); notifyFree(sessionId);
       completionNotices.changed(sessionId);
     }
   },
@@ -8703,6 +8714,7 @@ const outbox = createMessageQueue({
   changed: (sessionId, messages) => {
     emitGlobal({ type: 'outbox', sessionId, messages });
     for (const watch of [...(outboxWatchers.get(sessionId) ?? [])]) watch(messages);
+    notifyFree(sessionId);   // 送信待ちが空いた（noticeBlocked が変わる）のを、渡せずに待っている知らせへ
   },
   delivered: async (sessionId, item, { turn, recovered = false }) => {
     // 受理と「エージェントに渡った」は別。後から合図を出せるバックエンド（steerConfirms）の分だけ
@@ -11559,21 +11571,29 @@ const freeWaiters = new Map();   // sessionId -> Set<() => void>
 function notifyFree(id) {
   for (const done of [...(freeWaiters.get(id) ?? [])]) done();
 }
+/**
+ * 会話が空いた出来事（notifyFree）の待ち受け。置いた後に起きた出来事も woken が拾う（見る → 待つの間の取りこぼしが無い）。
+ * 使い終えたら close する（待ち受けを外す）
+ */
+function watchFree(id) {
+  let set = freeWaiters.get(id);
+  if (!set) freeWaiters.set(id, (set = new Set()));
+  let wake;
+  const woken = new Promise((resolve) => { wake = resolve; });
+  const close = () => {
+    set.delete(done);
+    if (!set.size && freeWaiters.get(id) === set) freeWaiters.delete(id);
+  };
+  const done = () => { close(); wake(); };
+  set.add(done);
+  return { woken, close, wake: done };
+}
 function waitFree(id, ms) {
-  return new Promise((resolve) => {
-    let set = freeWaiters.get(id);
-    if (!set) freeWaiters.set(id, (set = new Set()));
-    const done = () => {
-      clearTimeout(timer);
-      set.delete(done);
-      if (!set.size && freeWaiters.get(id) === set) freeWaiters.delete(id);
-      resolve();
-    };
-    // 解放を知らせない経路（切り替え・分岐の終わり）の保険
-    const timer = setTimeout(done, ms);
-    timer.unref?.();
-    set.add(done);
-  });
+  const watch = watchFree(id);
+  // 解放を知らせない経路（切り替え・分岐の終わり）の保険
+  const timer = setTimeout(watch.wake, ms);
+  timer.unref?.();
+  return watch.woken.finally(() => clearTimeout(timer));
 }
 
 /**
@@ -11628,6 +11648,7 @@ function setBackground(backend, sessionId, tasks) {
   syncRunningPoll();
   broadcastRunning();
   completionNotices.changed(sessionId);
+  notifyFree(sessionId);   // 裏の作業が変わった（awaitedBackground が変わる）のを、渡せずに待っている知らせへ
 }
 
 /**
