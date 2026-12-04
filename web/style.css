@@ -317,6 +317,9 @@ body:has(.side-resize.dragging){cursor:col-resize;user-select:none}
 .row.sel{background:var(--surface-paper);cursor:default}   /* 選ばれているものは白へ持ち上がる */
 /* 掴んでいる行。影で持ち上げる（浮いているものにだけ影） */
 .row.dragging{background:var(--surface-paper);box-shadow:0 8px 28px var(--shadow);opacity:.9}
+@keyframes lp-ready{from{transform:translateY(0) scale(1)}to{transform:translateY(-1px) scale(1.005)}}
+[draggable="true"].lp-ready{background:var(--surface-paper);box-shadow:0 8px 28px var(--shadow);animation:lp-ready 180ms var(--ease-out) both}
+@media (prefers-reduced-motion:reduce){[draggable="true"].lp-ready{animation:none;transform:translateY(-1px)}}
 .row-title{display:flex;align-items:center;gap:5px;min-width:0;font-size:var(--fs-target);line-height:1.4}
 .row-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row-t:empty::before{content:var(--i18n-untitled,"");color:var(--ink-weak)}
