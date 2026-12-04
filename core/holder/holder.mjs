@@ -15,6 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import { spawnChild } from '../process.mjs';
+import { processTreeSnapshot } from '../process-tree.mjs';
 import { systemTool } from '../win-system.mjs';
 import { writeAtomic } from '../atomic-file.mjs';
 import { encodeLine, decodeLine, createLineReader } from '../link-codec.mjs';
@@ -265,13 +266,22 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
   function killChild(c, tree) {
     if (c.exit || !c.proc || !c.pid) return;
     log(`child ${c.id}: kill${tree ? ' (tree)' : ''}`);
-    try {
-      if (!tree) c.proc.kill();
-      else if (platform === 'win32') {
-        const killer = spawnChildImpl(systemTool('taskkill'), ['/PID', String(c.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-        killer.on('error', () => { try { c.proc.kill(); } catch { /* 既に終わっている */ } });
-      } else process.kill(-c.pid, 'SIGKILL');
-    } catch { try { c.proc.kill('SIGKILL'); } catch { /* 既に終わっている */ } }
+    const killNow = () => {
+      try {
+        if (!tree) c.proc.kill();
+        else if (platform === 'win32') {
+          const killer = spawnChildImpl(systemTool('taskkill'), ['/PID', String(c.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+          killer.on('error', () => { try { c.proc.kill(); } catch { /* 既に終わっている */ } });
+        } else process.kill(-c.pid, 'SIGKILL');
+      } catch { try { c.proc.kill('SIGKILL'); } catch { /* 既に終わっている */ } }
+    };
+    if (!tree) { killNow(); return; }
+    // 止める前の木を残す。写しの取得が失敗しても止めない（診断のためだけに強制終了を残さない）
+    void processTreeSnapshot(c.pid, { platform }).then(snapshot => {
+      log(`child ${c.id}: process tree before kill: ${JSON.stringify(snapshot)}`);
+    }).catch(error => {
+      log(`child ${c.id}: process tree before kill: ${JSON.stringify({ rootPid: c.pid, processes: [], error: String(error?.message ?? error) })}`);
+    }).finally(killNow);
   }
 
   /** 親の write は行になった分だけ子へ渡す（行の途中で親が切れたら、その行は捨てる） */
