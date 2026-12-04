@@ -43,6 +43,7 @@ import { createWorktreeSweeper, FULL_SWEEP_MIN_MS } from './worktree-sweeper.mjs
 import { rememberableRepoTurn } from './repo-defaults.mjs';
 import { insideDir, sameDir } from './worktrees.mjs';
 import { killUnder, killHeldUnder } from './proc-track.mjs';
+import { processTreeHasShell } from './process-tree.mjs';
 import { createCallTracker, timelineOf } from './git-timeline.mjs';
 import { recentFilesOf, visualizationLinksOf } from './session-files.mjs';
 import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
@@ -9661,6 +9662,10 @@ agentTasks = await createAgentTasks({
 sessionCommands = createSessionCommands({
   delegated: sessionId => taskExecutions.has(sessionId),
   waiting: sessionId => [...runtime.waiting.values()].some(w => w.payload.sessionId === sessionId && blocksTurn(w)),
+  shellProcess: async sessionId => {
+    const pid = runtime.turns.get(sessionId)?.control?.processRootPid?.();
+    return Number.isInteger(pid) ? processTreeHasShell(pid) : null;
+  },
   deliver: async (sessionId, command, { accept, requeue }) => {
     if (isRemoteOwner(sessionId)) return 'ok';
     const lng = await ensureAgentLocale(sessionId);

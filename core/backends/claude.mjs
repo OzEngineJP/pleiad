@@ -1462,7 +1462,10 @@ export const backend = {
       } catch (e) { if (!adopt) { await flag?.dispose(); await envFile?.dispose(); await mcpFile?.dispose(); } void held?.finish(); throw undelivered(e); }
     };
     const bindQuery = () => {
-      if (control) control.handle = q;
+      if (control) {
+        control.handle = q;
+        control.processRootPid = held ? () => held.source?.state?.pid ?? null : null;
+      }
       if (q && sdkMode(mode) === "bypassPermissions") bypassQueries.add(q);
       holdQuery(ctx.sessionId);
     };
@@ -1567,7 +1570,7 @@ export const backend = {
       for (const [id, x] of liveTrackers) if (x === tracker) liveTrackers.delete(id);
       closeInput();
       if (contextRuntime) { q.close(); releaseContext(); }
-      if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; control.holder = null; control.backendCard = null; }
+      if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; control.holder = null; control.backendCard = null; control.processRootPid = null; }
       // 保持役の子の片付け（終わった子の記録を捨てる）
       if (held) void held.finish();
       else if (finished) { if (sawExit) adopt.source.release(); adopt.source.dispose(); }

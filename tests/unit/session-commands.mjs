@@ -10,11 +10,12 @@ export const title = '普通の会話の長いコマンド: 会話自身へ 1 �
 const minute = 60_000;
 const flush = () => new Promise((r) => setTimeout(r, 5));
 
-function fixture({ answer = 'ok', delegated = () => false } = {}) {
-  const f = { clock: 0, sent: [], raised: [], settled: [], waiting: new Set(), answer, hooks: [] };
+function fixture({ answer = 'ok', delegated = () => false, shellProcess = async () => null } = {}) {
+  const f = { clock: 0, sent: [], raised: [], settled: [], waiting: new Set(), answer, hooks: [], shellProcess };
   f.watch = createSessionCommands({
     minutes: 5, fallbackMs: 3 * minute, now: () => f.clock, tickMs: 0, delegated,
     waiting: (id) => f.waiting.has(id),
+    shellProcess: (sessionId, command) => f.shellProcess(sessionId, command),
     deliver: async (sessionId, command, hooks) => { f.sent.push({ sessionId, command }); f.hooks.push(hooks); return typeof f.answer === 'function' ? f.answer() : f.answer; },
     raise: (sessionId, command) => f.raised.push({ sessionId, id: command.id }),
     settle: (sessionId, command) => f.settled.push({ sessionId, id: command.id }),
@@ -92,19 +93,42 @@ export default async function (t) {
     f.watch.close();
   }
   {
-    const f = fixture({ answer: 'requeue' });
+    let probes = 0;
+    const f = fixture({ answer: 'requeue', shellProcess: async () => { probes += 1; return true; } });
+    f.start('s', 'p', 'Bash', 'echo ok', { shellStartEvents: true });
+    await f.at(0.01);
+    await f.at(0.02);
+    t.ok('task_started が遅れてもシェルのプロセスが起きていれば「起きていない」と知らせない', f.sent.length === 0 && f.raised.length === 0 && probes > 0);
+    await f.at(5);
+    t.ok('シェルが起きている長時間通知は、起動未確認の文面にしない', f.sent.length === 1 && f.sent[0].command.startUnconfirmed !== true, JSON.stringify(f.sent));
+    f.watch.close();
+  }
+  {
+    let probes = 0;
+    const f = fixture({ answer: 'requeue', shellProcess: async () => { probes += 1; return false; } });
     f.start('s', 'u', 'Bash', 'echo hi', { shellStartEvents: true });
-    await f.at(0.24);
-    t.ok('起動を知らせるシェルでも、1 回の見回り前は「起きていない」と知らせない', f.raised.length === 0 && f.sent.length === 0);
-    await f.at(0.25);
-    t.ok('tool.start の後に task_started が無ければ、まず会話へ渡し、入れなければ 5 分を待たず人へ知らせる',
+    await f.at(0.01);
+    t.ok('シェルが無い1回目の観測では知らせない（起動の途中と区別する）', f.sent.length === 0 && f.raised.length === 0 && probes === 1, JSON.stringify({ probes, sent: f.sent }));
+    await f.at(0.02);
+    t.ok('続けて2回シェルが無ければ、まず会話へ渡し、入れなければ5分を待たず人へ知らせる',
       f.sent.length === 1 && f.sent[0].command.startUnconfirmed === true && f.raised.length === 1 && f.raised[0].id === 'u', JSON.stringify(f.sent));
     f.watch.observe('s', { type: 'tool.result', id: 'u', text: 'x' });
     t.ok('起動未確認の知らせは、終わったら決着させる', f.settled.length === 1 && f.settled[0].id === 'u');
-    f.start('s', 'p', 'Bash', 'echo ok', { shellStartEvents: true });
-    f.watch.observe('s', { type: 'task.command', id: 'p', nativeTaskId: 'task', processStarted: true });
-    await f.at(1);
-    t.ok('task_started が届いたシェルは「起きていない」と知らせない', f.raised.length === 1);
+    f.watch.close();
+  }
+  {
+    let probes = 0;
+    const f = fixture({ answer: 'requeue', shellProcess: async () => { probes += 1; return false; } });
+    f.start('s', 'a', 'Bash', 'echo hi', { shellStartEvents: true });
+    await f.at(0.01);
+    f.waiting.add('s');
+    await f.at(0.02);
+    await f.at(0.03);
+    t.ok('承認待ちの間はシェルの有無を数えない', probes === 1 && f.sent.length === 0 && f.raised.length === 0, JSON.stringify({ probes, sent: f.sent }));
+    f.waiting.delete('s');
+    f.shellProcess = async () => { probes += 1; return true; };
+    await f.at(0.04);
+    t.ok('承認が終わった後にシェルが起きていれば知らせない', probes === 2 && f.sent.length === 0 && f.raised.length === 0, JSON.stringify({ probes, sent: f.sent }));
     f.watch.close();
   }
   {
