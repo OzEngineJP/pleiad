@@ -28,7 +28,7 @@ import { codexHooksState, codexListProblem } from '../hooks-plan.mjs';
 import { maskText } from '../hooks-config.mjs';
 import crypto from 'node:crypto';
 import { undelivered } from './undelivered.mjs';
-import { codexCompatThread, redactSecret } from '../compat-endpoints.mjs';
+import { codexCompatThread, isCodexCompatProviderId, redactSecret } from '../compat-endpoints.mjs';
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
@@ -687,7 +687,29 @@ const loadedInstructions = new Map();
 // thread の config で hooks と hooks.state を渡すが、ロード済みのスレッドへの resume は config を無視する（実機で確認。2026-09-28）。
 // 指紋が変わったら外してから読み直し、外せなければターンを始めない（二重実行か未実行になるため）
 const loadedHooks = new Map();
-nativeRpc.onDown(() => { loadedProvider.clear(); loadedInstructions.clear(); loadedHooks.clear(); });
+// 互換の接続先の会話が、作られたときに記録した provider id（thread/read の modelProvider）。Codex は記録と違う id での再開を断るので、
+// 再開はこの名前で行う（中身は今の接続先）。loadedProvider の値（中身が変わったかを見る印）とは別物。読み直せるので app-server が落ちたら捨てる
+const recordedProvider = new Map();
+nativeRpc.onDown(() => { loadedProvider.clear(); loadedInstructions.clear(); loadedHooks.clear(); recordedProvider.clear(); });
+/** 会話に記録された互換の provider id。互換の id でなければ（公式で作った会話・読めない）null */
+async function recordedCompatProvider(rpc, threadId) {
+  if (rpc === nativeRpc && recordedProvider.has(threadId)) return recordedProvider.get(threadId);
+  const read = await rpc.request('thread/read', { threadId }).catch(() => null);
+  const id = read?.thread?.modelProvider;
+  if (!isCodexCompatProviderId(id)) return null;
+  if (rpc === nativeRpc) recordedProvider.set(threadId, id);
+  return id;
+}
+/**
+ * 再開が「記録された id と違う」と断られたとき、その記録された id をエラー文から取る（codex-cli 0.169 の実測の 2 つの文）:
+ * 「This chat uses model provider “X”, which is no longer configured」（記録された id の定義を渡していない）と
+ * 「Cannot change this thread's model provider from `X` to `Y` on resume」。読めなければ null
+ */
+const recordedProviderOfError = (err) => {
+  const text = String(err?.message ?? '');
+  const id = /uses model provider [“"`']([A-Za-z0-9_]+)[”"`']/.exec(text)?.[1] ?? /model provider from [`'"“]?([A-Za-z0-9_]+)[`'"”]? to/.exec(text)?.[1];
+  return isCodexCompatProviderId(id) ? id : null;
+};
 
 // 指示の指紋（loadedInstructions の値。指示は長いので、保持役の札に控えを置くときも指紋だけにする）
 const fingerprint = (text) => crypto.createHash('sha256').update(String(text)).digest('hex').slice(0, 24);
@@ -1569,7 +1591,7 @@ const backend = {
     const hooksKey = hooks?.key ?? '';
     // 互換の接続先（core/compat-endpoints.mjs）。スレッドごとに modelProvider と model_providers.<id> を渡す（app-server は共有のまま）。
     // 鍵は experimental_bearer_token / http_headers で JSON-RPC に載る（argv・環境に出ない）。エラー文からは伏せる
-    const compat = endpoint ? codexCompatThread(endpoint) : null;
+    let compat = endpoint ? codexCompatThread(endpoint) : null;
     if (compat && !model) model = endpoint.roles?.main || undefined;
     const hide = text => redactSecret(text, endpoint?.key);
     // 内部呼出しは untrusted + read-only（Issue #180。INTERNAL_MODE。道具自体は下の internalConfig が閉じる）
@@ -1904,6 +1926,11 @@ const backend = {
       }
       const computerInstructions = computerPrompt(computerRuntime, { locale, agent: 'codex' });
       const compactLimit = delegatedCompactThreshold(autoCompactWindow);
+      // 既にある互換の会話の再開は、記録された id の名前で行う（API キーを変えると計算した id が変わる。別の接頭辞の版が作った会話もある）
+      if (compat && threadId && !adopt) {
+        const recorded = await recordedCompatProvider(rpc, threadId);
+        if (recorded) compat = codexCompatThread(endpoint, { recordedProvider: recorded });
+      }
       const common = {
         cwd,
         config: {
@@ -1954,7 +1981,8 @@ const backend = {
       };
 
       let effectiveSandbox, effectiveModel;
-      const providerKey = compat ? compat.modelProvider : 'default';
+      // 接続先の中身が変わったかの印（記録された id の名前とは別。API キー・URL が変われば別の値になる）
+      const providerKey = compat ? compat.providerKey : 'default';
       // 指示と ply_computer の接続先。どちらかが変わったロード済みのスレッドは外して読み直す（resume は config の変更を黙って無視する）
       const instructionsKey = (common.developerInstructions ?? '') + (computerRuntime ? `\0${computerRuntime.url} ${computerRuntime.headers?.Authorization ?? ''}` : '')
         + (browserRuntime ? `\0${browserRuntime.url} ${browserRuntime.headers?.Authorization ?? ''}` : '')
@@ -2001,14 +2029,25 @@ const backend = {
         }
         // 互換から公式へ戻すときは公式の provider を明示する（スレッドに記録された互換の provider を使わせない）
         const back = !compat && known !== undefined && known !== 'default' ? { modelProvider: await defaultProvider(rpc, cwd) } : {};
-        const resumed = await requestWithoutTurns(rpc, "thread/resume", { threadId, ...common, ...back });
+        let resumed;
+        try { resumed = await requestWithoutTurns(rpc, "thread/resume", { threadId, ...common, ...back }); }
+        catch (err) {
+          // 記録を読めなかった（thread/read が使えない版など）会話が「記録された id と違う」と断られたら、エラー文の記録された id で 1 回だけやり直す
+          const recorded = compat && recordedProviderOfError(err);
+          if (!recorded || recorded === compat.modelProvider) throw err;
+          const retry = codexCompatThread(endpoint, { recordedProvider: recorded });
+          const { [`model_providers.${compat.modelProvider}`]: _drop, ...config } = common.config;
+          resumed = await requestWithoutTurns(rpc, "thread/resume", { threadId, ...common, config: { ...config, ...retry.config }, modelProvider: retry.modelProvider });
+          compat = retry;
+        }
         // 実際に効いた接続先を確かめる。違えばターンを始めない（互換の会話が公式へ、公式へ戻した会話が互換の先へ送られるのを防ぐ）
         const expected = compat ? compat.modelProvider : back.modelProvider;
         if (expected && typeof resumed?.modelProvider === 'string' && resumed.modelProvider !== expected) {
           // 実際にロードされている接続先を覚えておく（次の送信でもう一度外してから読み直す）
-          if (rpc === nativeRpc) { loadedProvider.set(threadId, resumed.modelProvider.startsWith('ply_') ? resumed.modelProvider : 'default'); heldAppServer()?.touchLabel(); }
+          if (rpc === nativeRpc) { loadedProvider.set(threadId, isCodexCompatProviderId(resumed.modelProvider) ? resumed.modelProvider : 'default'); heldAppServer()?.touchLabel(); }
           throw new Error(t("codex.errors.stillOldEndpoint"));
         }
+        if (compat && rpc === nativeRpc) recordedProvider.set(threadId, compat.modelProvider);
         effectiveSandbox = resumed?.sandbox;
         effectiveModel = resumed?.model;
         if (!ephemeral) rolloutPath = rolloutPathOf(resumed);
