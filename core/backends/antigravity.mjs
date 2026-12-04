@@ -27,7 +27,8 @@ import { createHeldAcp, heldAcpPlan, sweepIdleAcp } from "./acp-held.mjs";
 import { createAcpSteer } from "./acp-steer.mjs";
 import { holderLink } from "../holder/link.mjs";
 import { bootEnv } from "../boot-env.mjs";
-// antigravity-suggest.mjs（使い捨てホームで候補を作る）は、内部呼出しを分離して呼べる保証が無いため使わない（Issue #180）
+// 内部呼出し（題・候補・心拍）は、agy の `~` を呼出しごとの使い捨ての場所へ向けて回す（利用者の会話の一覧に残さない。Issue #180）
+import { internalEnv, lightModel, prepareInternalHome, promptUsage, removeHome, sweepInternal } from "./antigravity-internal.mjs";
 import { commandLabel, pickCommandProcess, pickHeldAgy } from "./antigravity-background.mjs";
 import { killTree, listProcesses } from "../process-tree.mjs";
 import { t, agentT } from "../i18n.mjs";
@@ -1415,6 +1416,106 @@ export const backend = {
     }
   },
 
+  /**
+   * 履歴に残さない 1 回きりの内部呼出し（Issue #180。core/internal-call.mjs → 題・次の発言の候補・bot の心拍・記憶の整理）。
+   * agy の `~`（USERPROFILE・HOME）を呼出しごとの使い捨ての場所へ向け、道具の無いエージェント（ply-internal）で 1 回だけ回す
+   * （antigravity-internal.mjs）。agy の会話はその場所にだけ残り、利用者の ~/.gemini の一覧には成功・失敗・中断・強制終了のどれでも増えない。
+   * 作業場所も使い捨ての場所（呼び出し側の cwd を渡さない。その場所の指示ファイル・.agents を読ませない）。
+   * モデル・段が来なければ軽いもの（Flash の low）。2 つ目以降のアカウントはトークンのファイルを写してファイル保存で起こす。
+   * 返りは { text, usage, nativeId }。止められたら { text, usage, nativeId, aborted: true }（始める前なら null）。失敗は投げる（取れた分は error.usage）
+   */
+  async internalTurn({ prompt, model, effort, signal, account = null } = {}) {
+    if (signal?.aborted) return null;
+    const old = await tooOldAcp();
+    if (old) throw new Error(t("antigravity.errors.acpTooOld", { version: old, min: MIN_ACP_VERSION }));
+    const own = profileFor(account);
+    let tokenFile = null;
+    if (own.guard) {
+      await accountHome(account, store.dataDir);
+      if (!(await hasAgyToken(account, store.dataDir).catch(() => false))) throw Object.assign(new Error(t('accounts.backend.notLoggedIn', { agent: 'Antigravity' })), { code: 'AGY_NOT_LOGGED_IN' });
+      tokenFile = own.tokenFile;
+    }
+    if (signal?.aborted) return null;
+    await sweepInternal();
+    const { home, work, profile } = await prepareInternalHome({ tokenFile });
+    let client = null, sessionId = null, text = "", usage = null, lastUpdateUsage = null, fatal = null, aborted = false, graceTimer = null;
+    const currentUsage = () => usage ?? (lastUpdateUsage ? promptUsage({
+      inputTokens: lastUpdateUsage.input_tokens, outputTokens: lastUpdateUsage.output_tokens,
+      thoughtTokens: lastUpdateUsage.thinking_tokens, cachedReadTokens: lastUpdateUsage.cache_read_input_tokens,
+    }) : null);
+    const cancel = () => {
+      aborted = true;
+      if (!client) return;
+      if (sessionId) { try { client.notify("session/cancel", { sessionId }); } catch {} }
+      // 応じなければ落とす（会話は使い捨ての場所にしか無いので、落としても利用者の履歴は変わらない）
+      graceTimer = setTimeout(() => { void client.close().catch(() => {}); }, sessionId ? CANCEL_GRACE_MS : 0);
+      graceTimer.unref?.();
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    const done = (extra = {}) => ({ text, usage: currentUsage(), nativeId: sessionId, ...extra });
+    try {
+      client = new AgyAcp({ cwd: work, env: internalEnv(process.env, profile), timeoutMs: START_TIMEOUT_MS, skipPermissions: false, profile,
+        onGone: (error) => { fatal ??= error; },
+        onUpdate: (params) => {
+          const u = params.update;
+          if (sessionId && params.sessionId !== sessionId) return;
+          if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") text += String(u.content.text ?? "");
+          if (u?.sessionUpdate === "usage_update" && u?._meta?.antigravity?.usage) lastUpdateUsage = u._meta.antigravity.usage;
+        },
+        // 道具は持たせていない。それでも確認が来たら断る（人の承認カードへは出さない）
+        onRequest: async (method, params) => {
+          if (method !== "session/request_permission") throw Object.assign(new Error("Unsupported ACP client request"), { code: -32601 });
+          const deny = params?.options?.find((o) => o.kind === "reject_once");
+          return { outcome: typeof deny?.optionId === "string" ? { outcome: "selected", optionId: deny.optionId } : { outcome: "cancelled" } };
+        } });
+      if (aborted) return done({ aborted: true });
+      await client.start();
+      if (aborted) return done({ aborted: true });
+      const state = await client.call("session/new", { cwd: work, mcpServers: [] });
+      sessionId = state?.sessionId ?? null;
+      if (!sessionId) throw new Error(t("antigravity.errors.notConnected"));
+      if (aborted) return done({ aborted: true });
+      await assertFileStorage(profile);   // 2 つ目以降のアカウントは、ファイル保存の印を確かめてから先へ進む（鍵束へ黙って戻さない）
+      // モデル: 一覧（控え）があればそれ、無ければこの agy が返した一覧。`~` を替えた agy は利用者の /model の既定を知らないので、必ず明示する
+      const catalog = profileState(own.key);
+      if (catalog.modelCache === null) await loadModelsCache(catalog);
+      const rows = (Array.isArray(state?.models?.availableModels) ? state.models.availableModels : [])
+        .map((m) => ({ id: String(m?.modelId ?? m?.id ?? ""), label: String(m?.name ?? m?.label ?? m?.modelId ?? m?.id ?? "") })).filter((r) => r.id);
+      const models = Object.keys(catalog.modelCache ?? {}).length ? catalog.modelCache : buildAgyModels(rows, null);
+      const target = agyTarget(model || lightModel(models) || "", effortFor(effort), models);
+      await applyTarget({ client, sessionId, config: Array.isArray(state?.configOptions) ? state.configOptions : [], modelId: state?.models?.currentModelId ?? null }, target);
+      if (fatal) throw fatal;
+      if (aborted) return done({ aborted: true });
+      const result = await client.call("session/prompt", { sessionId, prompt: [{ type: "text", text: String(prompt ?? "") }] }, { timeoutMs: 0 });
+      usage = promptUsage(result?.usage) ?? currentUsage();
+      if (aborted || result?.stopReason === "cancelled") return done({ aborted: true });
+      if (fatal) throw fatal;
+      if (result?.stopReason !== "end_turn") throw new Error(t("antigravity.errors.endedWith", { status: result?.stopReason ?? t("antigravity.errors.unknownStatus") }));
+      // 上限の断りは ACP のエラーでなく本文 1 行で届くことがある（antigravity-limit.mjs）。候補や題にその文を使わない
+      const refusal = antigravityRefusal(text);
+      if (refusal) throw Object.assign(new Error(refusal.message), { acpLimit: { resetsAt: refusal.resetsAt } });
+      return done();
+    } catch (error) {
+      // 止めた後の失敗（落としたプロセスの切断など）は中断として返す
+      if (aborted || signal?.aborted) return done({ aborted: true });
+      const failure = error instanceof Error ? error : new Error(String(error));
+      failure.usage ??= currentUsage();
+      failure.nativeId ??= sessionId;
+      throw failure;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      clearTimeout(graceTimer);
+      if (client) await client.close().catch(() => {});
+      await removeHome(home);
+    }
+  },
+
+  /** 次の発言の候補（core/prompt-suggestions.mjs）。内部呼出しと同じ使い捨ての 1 回。返すのは生の返り（読むのは server 側） */
+  async suggestNext({ prompt, signal, account = null } = {}) {
+    const out = await backend.internalTurn({ prompt, signal, account });
+    return out?.aborted ? null : (out?.text ?? null);
+  },
+
   // ---- 認証 ---------------------------------------------------------------
   //
   // `agy` は login サブコマンドを持たない。ログイン・ログアウトは `agy acp` の `authenticate`（ブラウザー）と `logout` で行う
@@ -1437,7 +1538,7 @@ export const backend = {
         return fn(...next);
       };
     };
-    for (const [name, index] of [['runTurn', 0], ['adoptTurn', 0], ['compact', 0], ['models', 1], ['validModel', 1], ['requireModelCatalog', 2]]) inject(name, index);
+    for (const [name, index] of [['runTurn', 0], ['adoptTurn', 0], ['compact', 0], ['internalTurn', 0], ['suggestNext', 0], ['models', 1], ['validModel', 1], ['requireModelCatalog', 2]]) inject(name, index);
     bound.usage = (options = {}) => backend.usage({ ...options, account, accounts: [] });
     bound.forAccount = next => backend.forAccount(next);
     for (const name of ['accountLogin', 'accountStatus', 'accountRemove', 'accountDispose']) bound[name] = (options = {}) => backend[name]({ ...options, account });

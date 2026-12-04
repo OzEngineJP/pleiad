@@ -121,8 +121,11 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       AGENT_HOST_AGENT_BROWSER_PRESTART: "off",
       // 言語は日本語に固定する。テストは日本語の文言に依存している（CI の OS の言語で変わらないように）
       AGENT_HOST_LOCALE: process.env.AGENT_HOST_LOCALE || "ja",
-      // Antigravity の次の発言の候補を作る agy の使い捨てのホーム（core/backends/antigravity-suggest.mjs）は、利用者の一時フォルダーでなくデータ置き場の下に
-      AGENT_HOST_AGY_SUGGEST_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-agy-suggest"),
+      // Antigravity・Grok・Devin・OpenCode の内部呼出しの使い捨てホームは、利用者の一時フォルダーでなくデータ置き場の下に
+      AGENT_HOST_AGY_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-agy-internal"),
+      AGENT_HOST_GROK_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-grok-internal"),
+      AGENT_HOST_DEVIN_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-devin-internal"),
+      AGENT_HOST_OPENCODE_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-opencode-internal"),
       // バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らし、外れたら [backend-contract] の行を出させる。
       // 下の stop() がその行を見つけたら落とす（どの試験のサーバーでも、契約に外れたイベントを見逃さない）
       PLEIAD_BACKEND_CONTRACT: "strict",

@@ -29,7 +29,12 @@ const pending = new Map();        // 答えていない permission / question �
 const clients = new Set();
 
 const ACCOUNT_DATA = process.env.PLEIAD_OPENCODE_ACCOUNT_ID ? path.join(process.env.XDG_DATA_HOME, 'opencode') : null;
-const STATE_FILE = ACCOUNT_DATA ? path.join(ACCOUNT_DATA, 'fake-sessions.json') : process.env.FAKE_OPENCODE_STATE_DIR ? path.join(process.env.FAKE_OPENCODE_STATE_DIR, 'sessions.json') : null;
+// 内部呼出しの使い捨て DB（plugins: [] の OPENCODE_CONFIG_CONTENT と OPENCODE_DB）は、本物と同じく別の置き場にする。
+// 本体のサーバーは Pleiad の plugin を足すので、同じ FAKE_OPENCODE_STATE_DIR を継いでいても会話が混ざらない。
+const ISOLATED_DB = process.env.OPENCODE_DB && Array.isArray(CONFIG.plugins) && CONFIG.plugins.length === 0;
+const STATE_FILE = ACCOUNT_DATA ? path.join(ACCOUNT_DATA, 'fake-sessions.json')
+  : ISOLATED_DB ? path.join(path.dirname(process.env.OPENCODE_DB), 'fake-sessions.json')
+  : process.env.FAKE_OPENCODE_STATE_DIR ? path.join(process.env.FAKE_OPENCODE_STATE_DIR, 'sessions.json') : null;
 const readState = () => { try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return {}; } };
 /** 変えた会話だけをファイルに書く（ほかのプロセスが変えた会話は上書きしない） */
 function persist(id) {
