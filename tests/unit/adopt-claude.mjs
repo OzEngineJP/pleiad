@@ -363,7 +363,7 @@ ${b.tail(40)}`);
       const targetVersion = m2.seen.messages.find(message => message.type === 'ready').appVersion;
       for (const k of ['Q', 'R']) {
         const read = gate => ({ tool: 'Read', input: { file_path: k }, result: k, gate });
-        const restart = { http: { server: 'ply_control', tool: 'Pleiad の操作を呼ぶ',
+        const restart = { http: { server: 'ply_control', tool: 'call_op',
           arguments: { op: 'app.restart', args: { requestId, targetVersion } } } };
         const task = script([...(k === 'Q' ? [read('ask-for-restart'), restart] : []), read(`lifecycle-${k}`), { text: `finished ${k}` }]);
         const prompt = 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'claude', task, title: `Lifecycle ${k}` } });
