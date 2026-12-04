@@ -97,6 +97,7 @@
     "setting:childThreadRenderer": "reference/settings",
     "setting:botEnabled": "memory",
     "setting:chromeAutoAllow": "reference/settings",
+    "setting:chromeIdleCloseMinutes": "reference/settings",
     "setting:chromeNewProfile": "reference/settings",
     "setting:chromeProfileNotes": "reference/settings",
     "setting:claudeAccount": "reference/settings",

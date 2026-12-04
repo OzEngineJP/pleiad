@@ -737,6 +737,15 @@
           "label": "Answer Chrome's prompt automatically",
           "note": "Pleiad answers Chrome's \"Allow remote debugging?\" prompt for you, only for connections you allowed on the card or with Connect, and for conversations in a no-confirmation mode."
         },
+        "idleClose": {
+          "label": "Close idle Chrome windows after",
+          "note": "Closes dedicated conversation windows unused for this long and keeps a snapshot in the conversation. Windows in a running turn, handed over to you, or waiting for your input stay open.",
+          "never": "Never",
+          "minutes_one": "{{count}} minute",
+          "minutes_other": "{{count}} minutes",
+          "hours_one": "{{count}} hour",
+          "hours_other": "{{count}} hours"
+        },
         "denied": {
           "status": "Chrome didn’t allow the connection",
           "retry": "Try again"

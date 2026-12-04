@@ -305,7 +305,7 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
       if (!profile && context) profile = records.find(record => record.context === context && record.profile)?.profile ?? null;
       if (ref && features.conceal) await os.conceal(ref, { profile, userDataDir });
       const token = ref ? await os.exportAgent(ref) : null;
-      entry.windows.set(windowId, { ref, nonce, role: first ? 'main' : 'extra', token, profile, context });
+      entry.windows.set(windowId, { ref, nonce, role: first ? 'main' : 'extra', token, ...(!features.conceal ? { unconcealed: true } : {}), profile, context });
       changed();
       if (!want && launched) {
         const id = [...entries].find(([, value]) => value === entry)?.[0] ?? entryId;   // 開く間に新しい会話の id が決まっていれば、その id
@@ -353,7 +353,8 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
       entry.windows.set(windowId, record);
       try { await osReady(); } catch (error) { log(`chrome-windows: ${error.message}`); return; }
       const features = os.capabilities().features;
-      if (!features.conceal || !features.bounds) return;
+      if (!features.conceal) { record.unconcealed = true; changed(); return; }
+      if (!features.bounds) return;
       if (entry.revealed) return;   // 人が引き継いでいる間。人の窓を画面の外へ動かさない（戻すときに探して隠す）
       const ref = await findByBounds(cdp, windowId, baseline, { waitMs: time.popupWaitMs });
       if (!ref) { log('chrome-windows: popup window not found, so it was not hidden'); return; }
@@ -477,18 +478,25 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
       changed();
       return { closed: count, failed };
     },
-    /** 会話を消した。窓を閉じた後に記録を捨てる。 */
-    forget(entryId) { if (entries.delete(entryId)) changed(); },
+    /** 会話を消した（または終了時に人の操作中の窓を手放す）。窓の記録を捨て、OS の層の管理からも外す */
+    forget(entryId, { releaseOs = false } = {}) {
+      const entry = entries.get(entryId);
+      if (!entry) return;
+      if (releaseOs) for (const record of entry.windows.values()) if (record.ref) os.release(record.ref).catch(() => {});
+      entries.delete(entryId);
+      changed();
+    },
 
     /** 窓の記録が変わった（relay が carry を預け直す） */
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
 
-    /** 更新を越えて持ち越す窓の印（会話の id → 窓。隠している窓だけ）。ref は main が入れ替わると意味を持たないので、層の印（token）だけを預ける */
+    /** 更新を越えて持ち越す窓の印（会話の id → 窓）。ref は main が入れ替わると意味を持たないので、層の印（token）または隠さない OS の窓の ID を預ける */
     snapshot() {
       const out = [];
       for (const [id, entry] of entries) {
-        // 見せている間に開いた popup は、まだ層の印が無い（戻すときに外形で探して隠す）。窓の ID だけ預けて、新しいサーバーでも範囲に戻す
-        const windows = [...entry.windows].filter(([, record]) => record.token || record.role === 'popup').map(([windowId, record]) => ({ windowId, role: record.role, token: record.token ?? null,
+        // 見せている間に開いた popup と、窓を隠さない OS（macOS）の窓は層の印が無い。窓の ID を預けて、新しいサーバーでも範囲と掃除の対象に戻す
+        const windows = [...entry.windows].filter(([, record]) => record.token || record.role === 'popup' || record.unconcealed).map(([windowId, record]) => ({ windowId, role: record.role, token: record.token ?? null,
+          ...(record.unconcealed && !record.token ? { unconcealed: true } : {}),
           ...(record.profile ? { profile: record.profile } : {}), ...(record.context ? { context: record.context } : {}) }));
         if (windows.length) out.push({ id, ...(entry.revealed ? { revealed: true } : {}), windows });
       }
@@ -503,8 +511,10 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
         if (item.revealed === true) entry.revealed = true;   // 人が操作している窓。隠さない・戻すまで popup も隠さない
         for (const w of item.windows) {
           const popup = w?.role === 'popup' && w.token == null;
-          if (!Number.isSafeInteger(w?.windowId) || (typeof w.token !== 'string' && !popup) || entry.windows.has(w.windowId)) continue;
-          entry.windows.set(w.windowId, { ref: null, nonce: null, role: typeof w.role === 'string' ? w.role : 'extra', token: popup ? null : w.token,
+          const unconcealed = w?.unconcealed === true && w.token == null;
+          if (!Number.isSafeInteger(w?.windowId) || (typeof w.token !== 'string' && !popup && !unconcealed) || entry.windows.has(w.windowId)) continue;
+          entry.windows.set(w.windowId, { ref: null, nonce: null, role: typeof w.role === 'string' ? w.role : 'extra', token: (popup || unconcealed) ? null : w.token,
+            ...(unconcealed ? { unconcealed: true } : {}),
             profile: typeof w.profile === 'string' && PROFILE_DIR.test(w.profile) ? w.profile : null,
             context: typeof w.context === 'string' && w.context.length <= 128 ? w.context : null });
         }
@@ -529,6 +539,23 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
         for (const [windowId, record] of [...entry.windows]) {
           records += 1;
           if (!record.token) {
+            if (record.unconcealed || !features.conceal) {
+              if (cdp && !cdp.closed) {
+                const bounds = (await cdp.send('Browser.getWindowBounds', { windowId }).catch(() => null))?.bounds ?? null;
+                if (!bounds) {
+                  if (cut() || cdp.closed) { lost.interrupted = true; break scan; }
+                  entry.windows.delete(windowId);
+                  lost.push({ entryId, windowId, revealed: true });   // 居ない間に閉じた窓。記録だけ消す
+                  continue;
+                }
+                if (!record.ref && features.bounds && features.raise && cdp.port) {
+                  const ref = await os.findWindowByBounds({ bounds, port: cdp.port, since: [] }).catch(() => null);
+                  if (ref) record.ref = ref;
+                }
+              }
+              adopted += 1;
+              continue;
+            }
             // main が居ない間に開いた popup（隠せず、窓の ID だけ残っている）。層が戻ったので、外形で探して隠す。探せない・cdp が無いなら、見える窓を残さないよう lost で返して閉じさせる
             if (record.role !== 'popup' || record.ref || entry.revealed) continue;
             const ref = cdp && features.conceal && features.bounds ? await findByBounds(cdp, windowId, baseline, { waitMs: time.popupWaitMs }).catch(() => null) : null;

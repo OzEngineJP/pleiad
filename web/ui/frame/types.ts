@@ -32,7 +32,7 @@ export interface FrameArea {
  */
 export type LegacySettingsGroup = 'profile' | 'account' | 'organization';
 export type SettingsGroup = 'plus' | 'operator' | 'application' | LegacySettingsGroup;
-export type Translate = (key: string, values?: Record<string, string>) => string;
+export type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 export interface SettingsEntry {
   id: string;
