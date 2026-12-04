@@ -242,6 +242,7 @@ function runMainForRecovery({
       attachChromeOs: () => {},
     },
     './notifications.cjs': { createDesktopNotifications: () => () => {}, windowInFront: () => false },
+    './window-front.cjs': { watchWindowFront: () => ({ get: () => true, check: () => true, dispose: () => {} }) },
     './chrome-pill.cjs': { createChromePill: () => ({ attach: () => {}, close: () => {}, state: () => ({}), setHost: () => {} }), attachChromePill: () => ({ close: () => {} }) },
     './computer-overlay.cjs': { attachComputerOverlay: () => ({ close: () => {} }) },
     '../package.json': { version: '1.2.3' },

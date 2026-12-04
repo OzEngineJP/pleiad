@@ -137,18 +137,36 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
   return { open, dispose() { disposed = true; active = null; } };
 }
 
+/**
+ * デスクトップ版（plyDesktop.windowFront を持つ窓）の、Pleiad の窓が OS で前面にあるか。
+ * main の windowInFront（desktop/notifications.cjs）と同じ基準で、前面が変わるたびに main から届く。
+ * ブラウザー版・スマホのアプリは windowFront が無いので null（画面の可視だけで決める今までの判定のまま）
+ */
+export function desktopFront(host = window) {
+  const front = host.plyDesktop?.windowFront;
+  if (typeof front?.get !== 'function') return null;
+  try { return front.get() === true; } catch { return true; }
+}
+
 export function createClientCompletionNotifications(ports) {
   // この PC の通知（設定 › 通知 › この PC）。切った種類と、いま見ている会話は出さない
   // スマホのアプリの殻が背面に回っている間は、画面が可視でも見ていない（殻が plyremote:stop / plyremote:start を投げる）
-  const watchingNow = () => !ports.shellStopped && document.visibilityState === 'visible';
+  // デスクトップ版は、窓が OS の前面にあるときだけ見ている（別のアプリの裏・別のモニター・最小化は見ていない）
+  const doc = ports.document ?? document, host = ports.host ?? window;
+  const watchingNow = () => !ports.shellStopped && doc.visibilityState === 'visible' && desktopFront(host) !== false;
+  /**
+   * 今 Chats の面に出している会話（state.current）。デスクトップ版は、bot のタブ（Channels）を表示している間は null
+   * （state.current は、タブを切り替えても最後に開いたチャットのまま残るため）
+   */
+  const viewingChat = () => desktopFront(host) !== null && ports.channelsUi?.tab === 'channels' ? null : ports.state.current;
   const openNotificationTarget = (target, options) => ports.notificationNavigation.open(target, options);
-  const completionNotifications = createCompletionNotifications({ openSession: openNotificationTarget, openSettings: ports.openNotificationSettings,
+  const completionNotifications = createCompletionNotifications({ host, openSession: openNotificationTarget, openSettings: ports.openNotificationSettings,
     // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話）
-    settings: () => ports.notifyPc, isViewing: id => watchingNow() && (ports.state.current === id || ports.modalWatchId() === id
-      || channelNoticeId(ports.channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && document.hasFocus() });
+    settings: () => ports.notifyPc, isViewing: id => watchingNow() && (viewingChat() === id || ports.modalWatchId() === id
+      || channelNoticeId(ports.channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && doc.hasFocus() });
 
   return {
-    watchingNow, openNotificationTarget, completionNotifications,
+    watchingNow, viewingChat, openNotificationTarget, completionNotifications,
   };
 }
 

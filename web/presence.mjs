@@ -52,6 +52,7 @@ export function mountConversationPresence(ports) {
   const {
     presentMobileNotify, openNotificationTarget, conversationSupport, state, watchingNow,
     displayed, channelActions, channelsUi, modalPresence,
+    viewingChat = () => state.current,
   } = ports;
 
   // スマホのアプリの中だけ: 最初の作業が終わったときの帯と、通知から開く会話
@@ -61,7 +62,7 @@ export function mountConversationPresence(ports) {
   // 見ている会話をホストへ知らせる。スマホへの通知を送らない・消すのに使う
   // shownAt（描き終えた履歴の時点）があるときだけ、ホストは通知の一覧を既読にする
   const presenceReporter = createPresenceReporter({ send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt),
-    current: () => state.current, visible: watchingNow, shown: displayed.shownUpTo });
+    current: viewingChat, visible: watchingNow, shown: displayed.shownUpTo });
   const channelPresence = createPresenceReporter({
     send: channelActions.reportPresence,
     current: () => channelNoticeId(channelsUi.completionScope() ?? undefined), visible: watchingNow,
@@ -73,6 +74,8 @@ export function mountConversationPresence(ports) {
     channelPresence.report(force);
   };
   document.addEventListener('visibilitychange', () => reportPresence());
+  // デスクトップ版: 窓が OS の前面に出た・外れた（focus・blur・最小化・復元・表示・非表示）。通知の判定も在席の報告も、すぐ同じ「見ている」にそろえる
+  window.plyDesktop?.windowFront?.onChange?.(() => { channelsUi.foregroundChanged(); reportPresence(); });
   addEventListener('plyremote:stop', () => { ports.shellStopped = true; channelsUi.foregroundChanged(); reportPresence(); });
   addEventListener('plyremote:start', () => { ports.shellStopped = false; channelsUi.foregroundChanged(); reportPresence(true); });
   presenceReporter.start();

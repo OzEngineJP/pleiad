@@ -2,7 +2,19 @@ const { contextBridge, ipcRenderer } = require('electron');
 // 設定 › リモート › ほかの PC へ を開く合図（ジャンプリスト・Dock・2 つ目の起動）。読み込みの直後に来ることがあるので、画面が聞く前の分も覚えておく
 let hostsTabPending = false, hostsTabListener = null;
 ipcRenderer.on('ply:open-remote-hosts-tab', () => { if (hostsTabListener) hostsTabListener(); else hostsTabPending = true; });
+// この窓が OS で前面にあるか（desktop/window-front.cjs。通知の「見ている」と在席の報告が使う）。初めの値は main に 1 度だけ同期で聞き、以後は変わるたびに届く
+let windowFront = true;
+try { windowFront = ipcRenderer.sendSync('ply:window-front-get') === true; } catch { windowFront = true; }
+const frontListeners = new Set();
+ipcRenderer.on('ply:window-front-changed', (_event, value) => {
+  windowFront = value === true;
+  for (const listener of [...frontListeners]) { try { listener(windowFront); } catch { /* 1 つの失敗で止めない */ } }
+});
 contextBridge.exposeInMainWorld('plyDesktop', {
+  windowFront: {
+    get: () => windowFront,
+    onChange: listener => { frontListeners.add(listener); return () => frontListeners.delete(listener); },
+  },
   // 窓の上端を画面が描くので、OS ごとの違い（macOS は左に信号、ほかは右に閉じるボタン）を画面が知る
   platform: process.platform,
   setTitleBar: colors => ipcRenderer.send('ply:title-bar', colors),
