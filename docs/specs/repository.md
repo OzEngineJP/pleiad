@@ -10,6 +10,10 @@ paths:
 
 試験ランナーは名前による選択、並列数の指定、分割実行を受け付け、結果と時間を集計する。通常の試験は実サービスを呼ばず、実際の接続先を確認する試験は一ターンで動かせる入口を使う。実行方法は [開発中の確かめ方](../dev-verification.md) を参照。
 
+## 待ち時間の基準
+
+`tests/lint-magic-numbers.mjs` が、core・desktop・relay・web の直書きの待ち時間（`setTimeout`・`setInterval` の数字の遅延、`Date.now() + 数`、`sleep(数)` などの待ち、再試行の回数）をファイルごとに数え、`docs/magic-number-limits.json` を超えると落とす。減るのは許し、`--update-baseline` で基準を下げる。行末か直前の `// wait: <理由>` は数えない。web の `setTimeout` は画面の演出を含むので数えない。
+
 ## main の更新
 
 手元の main は origin/main に追いつく以外では動かさない。`.githooks/reference-transaction` が、origin/main に無いコミットへの更新を断る（`PLEIAD_MAIN_UPDATE=1` は版上げのスクリプト用）。
