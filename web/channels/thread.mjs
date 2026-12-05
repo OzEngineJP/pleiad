@@ -832,7 +832,10 @@ export function createThread(host) {
       }
       void paintBranches();
       log.scrollTop = log.scrollHeight - before;
-    } catch { /* 次のスクロールで取り直す */ }
+    } catch (error) {
+      // 次のスクロールで取り直す。握りつぶさず、落ちた理由は残す（描画の例外で一覧が空になった件は、ここで気づけなかった）
+      console.error('thread older page failed', error);
+    }
   }
 
   // ---------------------------------------------------------------- 操作
