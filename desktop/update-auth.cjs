@@ -38,12 +38,16 @@ async function resolveGitHubToken({ env = process.env, run = runFile, platform =
 // electron-updater は /releases の先頭のプレリリースをそのまま最新とみなす。GitHub はこの一覧を
 // タグ名の文字列順で返すため v0.1.0-beta.9 が beta.11 より前に来て、beta.10 以降が見えなくなる。
 // プレリリースも含めて探すときは、版番号を semver で比べて一番新しいものを選ぶ。
-function newestReleaseProvider() {
+function newestReleaseProvider({ channelName = null } = {}) {
   const updaterDir = path.dirname(require.resolve('electron-updater/package.json'));
   const semver = require(require.resolve('semver', { paths: [updaterDir] }));
   const { PrivateGitHubProvider } = require('electron-updater/out/providers/PrivateGitHubProvider');
   return class NewestReleaseProvider extends PrivateGitHubProvider {
     constructor(options, updater, runtimeOptions) { super(options, updater, options.token || null, runtimeOptions); }
+    // 新しい id の mac の版は、latest-mac.yml ではなく pleiad-mac.yml を更新の入口にする（channelName が渡されたときだけ）
+    getDefaultChannelName() {
+      return channelName ?? super.getDefaultChannelName();
+    }
     // トークンが無いときは authorization を付けない（`token undefined` を送ると 401 になる）。
     configureHeaders(accept) {
       return this.token ? super.configureHeaders(accept) : { accept };
@@ -158,6 +162,8 @@ function newestRelease(list, semver) {
 }
 
 const BRIDGE_FEED_NAME = 'pleiad-mac.yml';
+// 新しい id の mac の版が更新の入口にする channel 名（electron-updater は `<channel>.yml` を取る。mac の既定は latest-mac）
+const NEW_ID_MAC_CHANNEL = BRIDGE_FEED_NAME.replace(/\.yml$/, '');
 const BRIDGE_FEED_TIMEOUT_MS = 20000;
 const BRIDGE_FEED_LIMIT = 100000;
 const NAME_PART = /^[A-Za-z0-9_.-]+$/;
@@ -206,18 +212,34 @@ async function fetchBridgeFeed({ config, token, allowPrerelease, fetchFn = globa
   return text.length > BRIDGE_FEED_LIMIT ? null : { text, baseUrl: asset.browser_download_url };
 }
 
-async function prepareUpdateCheck(updater, configFile, authOptions) {
+/** 公開の配布先で、更新の入口の名前だけ差し替える（標準の GitHubProvider の動きは変えない） */
+function channelGitHubProvider(channelName) {
+  const { GitHubProvider } = require('electron-updater/out/providers/GitHubProvider');
+  return class ChannelGitHubProvider extends GitHubProvider {
+    getDefaultChannelName() { return channelName; }
+  };
+}
+
+/**
+ * options.macNewId: 動いているのが新しい id の mac の版（isNewIdApp）。更新の入口を pleiad-mac.yml にする。
+ * 旧い id の版・Windows・Linux は今までどおり（latest.yml / latest-mac.yml）
+ */
+async function prepareUpdateCheck(updater, configFile, authOptions, { macNewId = false } = {}) {
   const config = parse(await fs.readFile(configFile, 'utf8'));
   if (config.provider !== 'github') return;
-  // 公開の配布先: electron-updater の既定のままで、橋の入口（pleiad-mac.yml）だけトークン無しで見る
-  if (config.private !== true) return { authenticated: false, bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token: null, allowPrerelease }) };
+  const channelName = macNewId ? NEW_ID_MAC_CHANNEL : null;
+  // 公開の配布先: electron-updater の既定のままで（新しい id の mac だけ入口の名前を替える）、橋の入口（pleiad-mac.yml）をトークン無しで見る
+  if (config.private !== true) {
+    if (channelName) updater.setFeedURL({ ...config, provider: 'custom', updateProvider: channelGitHubProvider(channelName) });
+    return { authenticated: false, bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token: null, allowPrerelease }) };
+  }
   // Only the GitHub host for which we resolve authentication may receive it.
   if (config.host && config.host !== 'github.com') throw new Error('Unsupported private update host');
   const token = await resolveGitHubToken(authOptions);
-  updater.setFeedURL({ ...config, token, provider: 'custom', updateProvider: newestReleaseProvider() });
+  updater.setFeedURL({ ...config, token, provider: 'custom', updateProvider: newestReleaseProvider({ channelName }) });
   // 呼び出し側がエラー文を分けるための印。トークンそのものは返さない。
   // bridgeFeed は関数（JSON にすると落ちる）。トークンは閉じ込めたまま、mac の橋に配布先の pleiad-mac.yml だけを渡す
   return { authenticated: Boolean(token), bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token, allowPrerelease }) };
 }
 
-module.exports = { resolveGitHubToken, prepareUpdateCheck, fetchBridgeFeed, newestRelease, notesBetween };
+module.exports = { resolveGitHubToken, prepareUpdateCheck, fetchBridgeFeed, newestRelease, notesBetween, NEW_ID_MAC_CHANNEL };

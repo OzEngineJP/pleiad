@@ -591,12 +591,16 @@ const SUITES = [
   './unit/mcp-oauth.mjs',
   './unit/mcp-oauth-more.mjs',
   './unit/mcp-registry-more.mjs',
-  // userData の移動の手順（desktop/identity-move.cjs。#134 の S0。まだ main.cjs には配線していない）
+  // userData の移動の手順（desktop/identity-move.cjs。#134 の S0。mac の新しい id の版の起動へは desktop/mac-migration.cjs が配線する）
   './unit/identity-move.mjs',
   // mac の橋（#134 の PR-4m）: pleiad-mac.yml・確かめ・入れ替え・巻き戻し・--pleiad-legacy-secrets
   './unit/mac-bridge.mjs',
   // mac の橋の署名つき通し試験（.github/workflows/mac-migration-test.yml）の組み立て: 試験用の id・置き場の隔離と焼き込み・feed
   './unit/mac-migtest.mjs',
+  // mac の N+1（#134 PR-7m）の配布: pleiad-mac.yml の組み立て・N の zip の付け直し（sha512）・latest-mac.yml を N に止める検査・feed の読み分け
+  './unit/mac-bridge-release.mjs',
+  // mac の N+1（#134 PR-6 の mac）: 名前と userData・秘密の書き直しの各道（子・鍵束・入れ直し）・片付け
+  './unit/mac-migration.mjs',
   // MCP のツール名の長さ（バックエンドが見る名前は 64 字まで。ply_ → pleiad_ の付け替え後も）
   './unit/mcp-tool-name-length.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する

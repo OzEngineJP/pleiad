@@ -263,6 +263,7 @@ jobs:
           done < <(find dist-desktop -maxdepth 2 -name '*.app' -print0)
           [ "$count" -eq 1 ] || { echo "Expected one $PLY_MAC_ARCH app, found $count"; exit 1; }
           [ "$(lipo -archs "$app/Contents/MacOS/Pleiad")" = "${PLY_MAC_ARCH/x64/x86_64}" ] || { echo "Pleiad.app is not $PLY_MAC_ARCH"; exit 1; }
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = dev.pleiad.desktop ] || { echo 'Unexpected bundle id'; exit 1; }
           [ -f dist-desktop/latest-mac.yml ] || { echo 'Missing latest-mac.yml'; exit 1; }
       - name: Remove notarization key
         if: always()
@@ -443,9 +444,13 @@ jobs:
         with:
           pattern: mac-*
           path: ${{ runner.temp }}/mac-builds
-      # CPU ごとの latest-mac.yml を 1 つにまとめる（scripts/release-mac-merge.mjs。両 CPU がそろわなければ止まる）
+      # CPU ごとの latest-mac.yml を 1 つにまとめる（scripts/release-mac-merge.mjs。両 CPU がそろわなければ止まる）。
+      # 橋の版 N より後なら、まとめた feed は pleiad-mac.yml（新しい id）で置き、N の zip を前の Release から添え直して latest-mac.yml は N のまま（scripts/mac-bridge-release.mjs）
       - name: Merge macOS builds
         if: needs.mac.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $builds = Join-Path $env:RUNNER_TEMP 'mac-builds'
           $version = $env:RELEASE_TAG.Substring(1)

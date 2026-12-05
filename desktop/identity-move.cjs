@@ -1,7 +1,7 @@
 // userData の移動（#134 の名前の移行 D1。計画 §4.1）: <appData>\agent-host → <appData>\Pleiad。
 //
-// **まだ main.cjs には配線していない**（S0）。試験の下地として、移す手順だけを部品にしてある。
-// main.cjs に入れるのは S2（版 N+1）。それまでは動きを変えない。
+// mac は版 N+1 から、desktop/mac-migration.cjs の applyMacIdentity が main.cjs の先頭で呼ぶ（新 id の配布版だけ）。
+// Windows は PR-7w が配線する。移す手順だけを部品にしてある。
 //
 // 決まり:
 //   - 新しい場所が「出来上がっている」（Local State か pleiad-identity.json がある）なら、旧い場所には触れない。

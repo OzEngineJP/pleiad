@@ -141,6 +141,19 @@ function appPathOf(execPath) {
   return posix.basename(dir).endsWith('.app') && posix.basename(posix.dirname(exec)) === 'MacOS' ? dir : null;
 }
 
+/**
+ * 動いているのが「新しい id の版」（N+1 以降）か。Info.plist の id が、橋の移行先の id（bridgeConfig）と同じとき。
+ * 旧い id の版（N までと、試験用ビルドの旧い版）は false で、今までどおり latest-mac.yml を見る。
+ * 配布の更新の入口（pleiad-mac.yml か latest-mac.yml か）と、初回の起動の移行（desktop/mac-migration.cjs）を決める
+ */
+function isNewIdApp({ pkg, execPath, platform = process.platform, fs = nodeFs }) {
+  if (platform !== 'darwin') return false;
+  const appPath = appPathOf(execPath);
+  if (!appPath) return false;
+  const own = readAppInfo({ fs, appPath }).bundleId;
+  return Boolean(own) && own === bridgeConfig(pkg).bundleId;
+}
+
 /** 旧い版の実行ファイル（--pleiad-legacy-secrets の子を起こす側が使う。desktop/legacy-secrets.cjs） */
 function legacyExecutable({ fs = nodeFs, legacyAppPath }) {
   const { executable } = readAppInfo({ fs, appPath: legacyAppPath });
@@ -363,6 +376,6 @@ function createMacBridge({
 
 module.exports = {
   FEED_NAME, DEFAULT_BUNDLE_ID, DEFAULT_TEAM_ID, BRIDGE_ENTRIES, MARKER_FILE, INSTALL_PATH, SWAP_RECORD_FILE, SWAP_WORK_PREFIX, LEGACY_APP_NAME, LEGACY_DIR, SWAP_SCRIPT,
-  homeInstallPath, bridgeConfig, parseBridgeFeed, offerFor, requirementString, verifyCommands, readAppInfo, appPathOf, legacyExecutable, releasesPage,
+  homeInstallPath, bridgeConfig, parseBridgeFeed, offerFor, requirementString, verifyCommands, readAppInfo, appPathOf, isNewIdApp, legacyExecutable, releasesPage,
   downloadVerified, stageUpdate, recoverLegacyApp, takeFailureMarker, createMacBridge,
 };

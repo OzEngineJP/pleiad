@@ -63,6 +63,15 @@
     "decryptFailed": "秘密情報を復号できませんでした（別のユーザー・別の PC で暗号化された可能性があります）",
     "encryptFailed": "暗号化できませんでした"
   },
+  "macMigration": {
+    "regrantTitle": "macOS の許可をもう一度お願いします",
+    "regrantDetail": "Pleiad の内部の名前が新しくなったため、これまでの「画面収録」「アクセシビリティ」「マイク」の許可は引き継がれません。コンピューターの操作や音声入力を使う場合は、システム設定で Pleiad をもう一度オンにしてください。",
+    "regrantOpen": "システム設定を開く",
+    "regrantLater": "あとで",
+    "reloginTitle": "保存していた秘密情報を引き継げませんでした",
+    "reloginDetail": "外部サービスやリモートの接続の資格情報を新しい鍵に移せませんでした。お手数ですが、必要なものはログインし直してください。",
+    "close": "閉じる"
+  },
   "lifecycle": {
     "serverVersionPending": "本体は {{desktop}}、サーバーは {{server}} で動いています。サーバーを本体と同じ版に切り替えてから、再起動または更新してください。",
     "unknownVersion": "不明な版",

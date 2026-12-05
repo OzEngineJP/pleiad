@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
+import { OLD_FEED, NEW_FEED, NEW_BUNDLE_ID, expectedOldFeedVersion } from './mac-bridge-release.mjs';
 
 export async function prepareArtifacts(directory, version, percentage, notes, platforms) {
   if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) throw new Error('Rollout must be 0–100');
@@ -16,14 +17,18 @@ export async function prepareArtifacts(directory, version, percentage, notes, pl
   }
   platforms ||= manifest?.platforms || 'all';
   if (!['windows', 'all'].includes(platforms)) throw new Error('Release platforms must be windows or all');
-  if (platforms === 'windows' && names.some(n => /\.(dmg|zip)$/.test(n) || n === 'latest-mac.yml')) throw new Error('Unexpected macOS assets in Windows release');
+  if (platforms === 'windows' && names.some(n => /\.(dmg|zip)$/.test(n) || n === OLD_FEED || n === NEW_FEED)) throw new Error('Unexpected macOS assets in Windows release');
   // PrivateGitHubProvider always requests latest*.yml; the release's prerelease
   // flag separates beta from stable, including during staged rollout changes.
-  const metadata = platforms === 'windows' ? ['latest.yml'] : ['latest.yml', 'latest-mac.yml'];
+  // pleiad-mac.yml (macOS bundle id migration, scripts/mac-bridge-release.mjs) is the feed for the new id; latest-mac.yml then stays on the bridge version.
+  const hasNewFeed = names.includes(NEW_FEED);
+  const metadata = platforms === 'windows' ? ['latest.yml'] : ['latest.yml', OLD_FEED, ...(hasNewFeed ? [NEW_FEED] : [])];
   const changes = [];
   for (const name of metadata) {
     const data = parse(await fs.readFile(path.join(directory, name), 'utf8'));
-    if (data.version !== version || !data.files?.length) throw new Error(`Invalid metadata: ${name}`);
+    const frozen = name === OLD_FEED && hasNewFeed;
+    if (data.version !== (frozen ? expectedOldFeedVersion({ version, hasNewFeed }) : version) || !data.files?.length) throw new Error(`Invalid metadata: ${name}`);
+    if (name === NEW_FEED && data.bundleId !== NEW_BUNDLE_ID) throw new Error(`Invalid metadata: ${name} bundleId`);
     for (const file of data.files) {
       if (path.basename(file.url) !== file.url || !names.includes(file.url)) throw new Error(`Missing or unsafe asset: ${file.url}`);
       const bytes = await fs.readFile(path.join(directory, file.url));
@@ -33,7 +38,8 @@ export async function prepareArtifacts(directory, version, percentage, notes, pl
     if (name.endsWith('-mac.yml')) {
       for (const arch of ['x64', 'arm64']) if (!data.files.some(f => f.url.includes(arch) && f.url.endsWith('.zip'))) throw new Error(`Missing macOS ${arch} ZIP`);
     }
-    changes.push([name, { ...data, stagingPercentage: percentage, ...(notes ? { releaseNotes: notes } : {}) }]);
+    // 版 N のまま動かさない feed には、この版のリリースノートを付けない
+    changes.push([name, { ...data, stagingPercentage: percentage, ...(notes && !frozen ? { releaseNotes: notes } : {}) }]);
   }
   // NSIS builds one installer containing both architectures when built together.
   if (!names.some(n => n.endsWith('.exe')) || (platforms === 'all' && !names.some(n => n.endsWith('.dmg')))) throw new Error('Missing installer for a selected platform');

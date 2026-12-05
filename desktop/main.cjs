@@ -8,6 +8,9 @@ const { createLifecycle, claimQueuedResume } = require('./lifecycle.cjs');
 const { forkUtility } = require('./process.cjs');
 // 開発版はインストール版と別の名前・userData・データ置き場で起こす（desktop/dev-identity.cjs）。userData・safeStorage を使う前に決める
 require('./dev-identity.cjs').applyDevIdentity({ app, env: process.env });
+// 新しい製品 id（dev.pleiad.desktop）の mac の版だけ、名前を Pleiad にして userData を <appData>/agent-host から移す（desktop/mac-migration.cjs）。
+// 旧い版がまだ動いていれば quit: true（下で終わる）。ほかの環境では null で何もしない
+const macIdentity = require('./mac-migration.cjs').applyMacIdentity({ app, pkg: require('../package.json') });
 // データ置き場は main が 1 度だけ決め、子（サーバー・CLI・切り替え先）へ AGENT_HOST_DATA と PLEIAD_DATA の両方で渡す（core/paths.cjs）
 { const paths = require('../core/paths.cjs'); paths.publishDataDir(paths.dataDir({ env: process.env, absolute: true }), process.env); }
 const processStartedAt = Date.now();
@@ -21,7 +24,8 @@ const { externalUrl } = require('./external-url.cjs');
 const { installUpdateSignatureVerifier } = require('./update-signature.cjs');
 const { savedPort, rememberPort } = require('./server-port.cjs');
 const { attachSecretBridge, warmSecretStorage } = require('./secret-bridge.cjs');
-const { createMacBridge, appPathOf, bridgeConfig } = require('./mac-bridge.cjs');
+const { createMacBridge, appPathOf, bridgeConfig, isNewIdApp } = require('./mac-bridge.cjs');
+const macMigration = require('./mac-migration.cjs');
 const { isLegacySecretsMode, runLegacySecrets, checkLegacyCaller } = require('./legacy-secrets.cjs');
 const { t, setLocale, resolveLocale, initDesktopI18n } = require('./i18n.cjs');
 const { attachFileBridge } = require('./file-bridge.cjs');
@@ -498,6 +502,40 @@ function startServerSwitch(ready, portFile, onServerExit) {
   return control;
 }
 
+// 新しい製品 id の mac の版: 旧い鍵で暗号化された秘密を新しい鍵で書き直し、旧い id が残した物を片付ける（desktop/mac-migration.cjs）。
+// 口（attachSecretBridge）・リモートの窓へは、書き直す前の暗号文にも答える包んだ safeStorage を渡す。ほかの環境は今までどおり safeStorage そのまま
+let secretStorage = safeStorage;
+async function settleMacSecrets() {
+  if (!macIdentity) return;
+  const support = path.join(app.getPath('appData'), 'Pleiad');
+  try {
+    const paths = require('../core/paths.cjs');
+    const result = await macMigration.migrateSecretKeys({ userData: app.getPath('userData'), dataDir: paths.dataDir({ env: process.env, absolute: true }),
+      supportDir: support, safeStorage, log: line => console.warn('[secret-migration]', line) });
+    secretStorage = result.safeStorage;
+    macMigrationStatus = result.status;
+  } catch (error) { console.warn('[secret-migration]', error?.code ?? error?.message ?? 'failed'); }
+}
+// 案内の窓は文言（desktop/i18n.cjs）が整ってから出す。boot が initDesktopI18n の後に呼ぶ
+let macMigrationStatus = null;
+function followUpMacMigration() {
+  if (macMigrationStatus === 'relogin') void guideRelogin();
+  if (['already', 'nothing', 'rewritten', 'relogin'].includes(macMigrationStatus)) void settleMacCleanup();
+}
+async function guideRelogin() {
+  try { await dialog.showMessageBox({ type: 'info', title: 'Pleiad', message: t('macMigration.reloginTitle'), detail: t('macMigration.reloginDetail'), buttons: [t('macMigration.close')], defaultId: 0 }); } catch { /* 案内が出せなくても続ける */ }
+}
+async function settleMacCleanup() {
+  try {
+    const cleanup = await macMigration.cleanupOldIdentity({ userData: app.getPath('userData'), log: line => console.warn('[mac-cleanup]', line),
+      currentUpdaterCache: macMigration.updaterCacheDirName({ feedFile: path.join(process.resourcesPath, 'app-update.yml'), appName: app.getName() }) });
+    if (!macMigration.shouldGuideRegrant(cleanup)) return;
+    const { response } = await dialog.showMessageBox({ type: 'info', title: 'Pleiad', message: t('macMigration.regrantTitle'), detail: t('macMigration.regrantDetail'),
+      buttons: [t('macMigration.regrantOpen'), t('macMigration.regrantLater')], defaultId: 0, cancelId: 1, noLink: true });
+    if (response === 0) await shell.openExternal(macMigration.PERMISSION_PANES[0]);
+  } catch (error) { console.warn('[mac-cleanup]', error?.code ?? error?.message ?? 'failed'); }
+}
+
 async function boot() {
   const updateNoticeFile = path.join(app.getPath('userData'), 'update-restart-notice');
   try {
@@ -509,6 +547,8 @@ async function boot() {
   } catch { updateRestartNotice = false; }
   // 待たない（大きい保存領域を消すのに時間が掛かっても、起動を遅らせない）。失敗しても投げない
   void clearOldBrowserPartition({ userData: app.getPath('userData'), session, log: line => log(`browser partition: ${line}`) });
+  // 新しい製品 id の mac の版は、サーバーが秘密のファイルを読む前に旧い鍵の暗号文を書き直す（上の settleMacSecrets）
+  await settleMacSecrets();
   // キーチェーンの確認は、サーバーの起動の待ちを始める前に済ませる（desktop/secret-bridge.cjs の warmSecretStorage）
   warmSecretStorage(safeStorage, { log: message => console.warn('[secrets]', message) });
   // Dock・Finder から起こすと PATH が launchd の最小限なので、ログインシェルの環境を読み込む（desktop/shell-env.cjs）。
@@ -518,6 +558,7 @@ async function boot() {
   // main の中のリモートの端末側（core/remote/device.mjs）が引く core/i18n.mjs もここで同じ言語にそろえる
   await initDesktopI18n({ systemLanguage: systemLanguage() }).catch(() => setLocale(resolveLocale({ system: systemLanguage() })));
   await shellEnv;
+  followUpMacMigration();
   // 開発版と配布版が同時に動いても互いのポートを奪い合わないよう、記録を分ける
   const portFile = path.join(app.getPath('userData'), app.isPackaged ? 'server-port.json' : 'server-port-dev.json');
   activePortFile = portFile;
@@ -565,7 +606,7 @@ async function boot() {
   worker.stdout?.on('data', () => {});
   // 外部 MCP の秘密は safeStorage で暗号化する。safeStorage は main でしか使えないので、サーバーの依頼をここで受ける
   // MCP の OAuth の同意画面も、サーバー（utilityProcess）はブラウザを開けないので頼まれて開く
-  attachSecretBridge(messages, { safeStorage, openExternal: url => void external(url) });
+  attachSecretBridge(messages, { safeStorage: secretStorage, openExternal: url => void external(url) });
   // 「エクスプローラーで表示」「ブラウザーで開く」。範囲と接続元はサーバーが確かめ、実行は本体の shell（窓を前に出せる）
   attachFileBridge(messages, { shell, beforeBrowserOpen: () => frontVisibleBrowser('html') });
   // pleiad_control の設定（launchAtLogin）とリモートの窓からの変更を、OS の登録へ通す
@@ -665,7 +706,7 @@ async function boot() {
     onRestart: restartFromCrashLoop,
     onCrashDumped: scheduleDumpPrune,
   });
-  remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage, trust,
+  remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
     icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
     desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
   remoteWindows.attach();
@@ -778,7 +819,8 @@ async function boot() {
   updates = new Updates({ updater: autoUpdater, version: app.getVersion(), file: path.join(app.getPath('userData'), 'updates.json'),
     store: isStoreBuild({ pkg, windowsStore: process.windowsStore }), bridge: macBridge,
     enabled: updaterOn, install: requestId => installUpdate('install', requestId),
-    prepareCheck: () => prepareUpdateCheck(autoUpdater, path.join(process.resourcesPath, 'app-update.yml')) });
+    // 新しい製品 id の mac の版は pleiad-mac.yml を読む（旧い id の版は今までどおり latest-mac.yml。desktop/update-auth.cjs）
+    prepareCheck: () => prepareUpdateCheck(autoUpdater, path.join(process.resourcesPath, 'app-update.yml'), undefined, { macNewId: isNewIdApp({ pkg, execPath: process.execPath }) }) });
   updates.on('state', state => { if (!window.isDestroyed()) window.webContents.send('pleiad:update-state', state); });
   try { await updates.init(); }
   catch (e) { updates.enabled = false; updates.patch({ enabled: false, phase: 'unavailable', error: e.message }); }
@@ -928,7 +970,8 @@ function closeAgentWindows() {
 }
 // 橋が残した旧い版を、新しい版が子として起こす入口。窓も単一起動の鎖も持たず、暗号文を復号して返すだけ（desktop/legacy-secrets.cjs）
 // 頼まれなくても平文を返す口なので、親が新しい id で署名された実物で、自分が legacy-app の中の版のときだけ答える（checkLegacyCaller）
-if (isLegacySecretsMode(process.argv)) {
+if (macIdentity?.quit) app.quit(); // 旧い版（agent-host の userData）がまだ動いている。そちらに second-instance が届く
+else if (isLegacySecretsMode(process.argv)) {
   runLegacySecrets({ app, safeStorage, guard: () => checkLegacyCaller({
     execPath: process.execPath, ppid: process.ppid, supportDir: path.join(app.getPath('appData'), 'Pleiad'), config: bridgeConfig(require('../package.json')),
   }) });

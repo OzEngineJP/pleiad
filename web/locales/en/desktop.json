@@ -59,6 +59,15 @@
     "waitingReply": "Waiting for your reply",
     "deviceWaiting": "◆ Waiting for your approval"
   },
+  "macMigration": {
+    "regrantTitle": "Please grant the macOS permissions again",
+    "regrantDetail": "Pleiad's internal name has changed, so your earlier Screen Recording, Accessibility and Microphone permissions do not carry over. If you use computer control or voice input, turn Pleiad on again in System Settings.",
+    "regrantOpen": "Open System Settings",
+    "regrantLater": "Later",
+    "reloginTitle": "Saved secrets could not be carried over",
+    "reloginDetail": "Credentials for connected services and remote hosts could not be moved to the new key. Please sign in again where needed.",
+    "close": "Close"
+  },
   "secrets": {
     "unavailable": "The OS encryption feature (safeStorage) is not available.",
     "noKeyring": "Cannot encrypt because no OS keyring was found (basic_text).",

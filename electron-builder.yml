@@ -74,6 +74,9 @@ nsis:
   allowToChangeInstallationDirectory: true
   include: build/installer.nsh
 mac:
+  # 新しい製品 id（#134 PR-7m）。先頭の appId は Windows（AUMID・NSIS）が使うので PR-7w まで残す。
+  # 旧い id の版（版 N の橋）がこの版へ入れ替わる（docs/desktop-releases.md「mac の橋」）
+  appId: dev.pleiad.desktop
   extraFiles:
     - from: desktop/computer/mac/dist/pleiad-computer-helper
       to: Helpers/pleiad-computer-helper

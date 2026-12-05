@@ -40,7 +40,8 @@ if ($BuildOnly) {
 }
 $platforms = 'windows'
 if ($MacAssets) {
-  $macFiles = @(Get-ChildItem -LiteralPath $MacAssets -File | Where-Object { $_.Name -match '\.(dmg|zip|blockmap)$' -or $_.Name -eq 'latest-mac.yml' })
+  # pleiad-mac.yml is the feed for the new bundle id; latest-mac.yml then stays on the bridge version, whose zips are re-attached (scripts/mac-bridge-release.mjs)
+  $macFiles = @(Get-ChildItem -LiteralPath $MacAssets -File | Where-Object { $_.Name -match '\.(dmg|zip|blockmap)$' -or $_.Name -in @('latest-mac.yml', 'pleiad-mac.yml') })
   if (!($macFiles | Where-Object Name -eq 'latest-mac.yml')) { throw 'macOS assets are missing latest-mac.yml.' }
   foreach ($file in $macFiles) {
     $destination = Join-Path release-assets $file.Name

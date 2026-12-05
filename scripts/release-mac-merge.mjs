@@ -7,11 +7,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
+import { NEW_FEED, NEW_BUNDLE_ID, bridgeApplies, ghDownload, reattachBridgeAssets } from './mac-bridge-release.mjs';
 
 const ARCHS = ['x64', 'arm64'];
 const ASSET = /\.(dmg|zip|blockmap)$/;
 
-export async function mergeMacReleases(output, version, directories) {
+/**
+ * @param {object} [bridge]  版 N の橋の添え直し（scripts/mac-bridge-release.mjs）。{ download, bridgeVersion? }。
+ *   渡すと、まとめた feed を pleiad-mac.yml（bundleId つき）で置き、版 N の zip を添え直して latest-mac.yml を版 N のまま置く。渡さなければ今までどおり latest-mac.yml だけ
+ */
+export async function mergeMacReleases(output, version, directories, bridge = null) {
   if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version)) throw new Error('Invalid version');
   const builds = new Map();
   for (const directory of directories) {
@@ -43,10 +48,14 @@ export async function mergeMacReleases(output, version, directories) {
   const files = ARCHS.flatMap(arch => builds.get(arch).data.files);
   const first = builds.get('x64').data;
   const releaseDate = ARCHS.map(arch => builds.get(arch).data.releaseDate).filter(Boolean).sort().at(-1);
-  await fs.writeFile(path.join(output, 'latest-mac.yml'), stringify({ version, files, path: first.path, sha512: first.sha512, ...(releaseDate ? { releaseDate } : {}) }));
+  const feed = { version, files, path: first.path, sha512: first.sha512, ...(releaseDate ? { releaseDate } : {}) };
+  if (!bridge) { await fs.writeFile(path.join(output, 'latest-mac.yml'), stringify(feed)); return; }
+  // 新しい id の版の feed。欄 bundleId は橋（desktop/mac-bridge.cjs の parseBridgeFeed）が、取った版の id を確かめるのに使う
+  await fs.writeFile(path.join(output, NEW_FEED), stringify({ ...feed, bundleId: NEW_BUNDLE_ID }));
+  await reattachBridgeAssets({ output, ...bridge });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [output, version, ...directories] = process.argv.slice(2);
-  await mergeMacReleases(output, version, directories);
+  await mergeMacReleases(output, version, directories, bridgeApplies(version) ? { download: ghDownload() } : null);
 }
