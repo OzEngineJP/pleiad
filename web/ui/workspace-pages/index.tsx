@@ -14,7 +14,8 @@ import { StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
 import { ShareDialog } from './sharing/ShareDialog';
 import { pageName, type Page } from './model';
-import type { WorkspaceClient } from './workspace-client';
+import { usePlaceChoice, type PlusEntrance } from './tree/PlaceDialogs';
+import { withPlace, type WorkspaceClient } from './workspace-client';
 import './pages.css';
 
 // Structural contract shared with AppFrame. The fixture uses the same entry points.
@@ -26,6 +27,8 @@ export type PagesAreaOptions = EditorOptions & {
   notify?: Notice;
   /** Opens the workspace's sharing policy (settings). The sharing dialog offers it to an admin when the policy forbids something; the dialog never changes the policy itself. Required, so that no caller leaves the admin without the way in. */
   openPolicy: (tenantId?: string) => void;
+  /** The guide of what Plus adds opens the sign-in and the payment page through these. Absent: the guide only explains. */
+  plusEntrance?: PlusEntrance;
 };
 const noScope = () => undefined;
 const noSubscription = () => () => {};
@@ -49,15 +52,18 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   }, [active, id, options, store]);
   const [share, setShare] = useState(false);
   const listed = useStore(store, state => state.pages.find(page => page.id === id));
+  // A page kept on this PC is read and written through the client bound to it, and has no sharing or comments
+  const client = store.clientOf(id);
+  const onPc = store.placeOf(id) === 'pc';
   if (!doc) return error
     ? <>{listOpener && <header className="wp-top">{listOpener}</header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
     : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
-  const onShare = sharing && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;
-  const dialog = share && onShare && <ShareDialog page={doc} client={store.client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
+  const onShare = sharing && !onPc && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;
+  const dialog = share && onShare && <ShareDialog page={doc} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {
-    return <><Database onShare={onShare} client={store.client} databaseId={id} viewId={routeBlock}
+    return <><Database onShare={onShare} client={client} databaseId={id} viewId={routeBlock}
       onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
       banner={options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />{dialog}</>;
@@ -105,6 +111,7 @@ export function createPagesArea(options: PagesAreaOptions): {
         scope,
         workspaces: client.workspaces,
         readOnly: client.readOnly,
+        ...(client.places ? { places: true } : {}),
         ...(client.live ? { live: client.live } : {}),
         request(operation, input, requestOptions) {
           if (!Object.is(snapshot, scope?.getSnapshot())) {
@@ -119,23 +126,30 @@ export function createPagesArea(options: PagesAreaOptions): {
   }
   function List({ path, navigate, closeList }: PagesSectionProps) {
     const { store, version } = usePages();
-    const capabilities = usePagesCapabilities(store.client);
-    const structure = structureAllowed(capabilities);
+    const plusClient = store.client.places ? withPlace(store.client, 'plus') : store.client;
+    const plusStatus = useStore(store, state => state.placeStates?.plus);
+    const capabilities = usePagesCapabilities(plusClient, !store.client.places || plusStatus === undefined || plusStatus === 'ready');
+    // With two places the tree decides per page (a page kept on this PC is always writable); the delete itself is the same
+    const structure = store.client.places || structureAllowed(capabilities);
     useFollow(path);
     const shown = useOpenPath(version, path, navigate);
     const [share, setShare] = useState<{ version: number; page: Page }>();
     return <><PageTree key={version}
       onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { navigate(next); closeList(); }}
-      onDelete={remove(store, navigate, structure)} />
-      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={store.client} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
+      onDelete={remove(store, navigate, structure)} entrance={options.plusEntrance} />
+      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={plusClient} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
   }
   function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
     const { store, version } = usePages();
-    const capabilities = usePagesCapabilities(store.client);
-    const structure = structureAllowed(capabilities);
     useFollow(path);
     const [id, block] = useOpenPath(version, path, navigate);
+    const plusStatus = useStore(store, state => state.placeStates?.plus);
+    const pc = useStore(store, state => state.placeStates?.pc);
+    // What the page on screen can do is what the place it is kept in can do. With no page open, the person can add one where any place allows it
+    const capabilities = usePagesCapabilities(store.clientOf(id ?? ''), !store.client.places || Boolean(id) || plusStatus === undefined || plusStatus === 'ready');
+    const structure = structureAllowed(capabilities) || (!id && Boolean(pc));
     const onDelete = remove(store, navigate, structure);
+    const choice = usePlaceChoice(store);
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
       store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} sharing={capabilities.sharing} row />;
@@ -145,10 +159,10 @@ export function createPagesArea(options: PagesAreaOptions): {
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       <div className="wp-empty">
-        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
+        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => choice.create(false, page => navigate([page.id]))}>
           <Icon name="plus" />{t('workspacePages.pages.create')}
         </Button>}
-      </div></>;
+      </div>{choice.dialog}</>;
   }
   return {
     id: 'pages',

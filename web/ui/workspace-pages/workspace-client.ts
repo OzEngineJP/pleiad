@@ -1,4 +1,5 @@
 import type { LiveDatabases, LivePages, WorkspaceTransport } from '../data/workspace-http';
+import type { Place } from './model';
 import { createWorkspaceSwitcher, type WorkspaceSwitcher } from './workspaces';
 
 export interface WorkspaceClient {
@@ -11,6 +12,26 @@ export interface WorkspaceClient {
   live?: LivePages;
   /** Changes other screens save to an open database (Plus). Absent: the screen reloads only after its own writes. */
   liveDatabases?: LiveDatabases;
+  /** The host keeps pages on this PC and on Plus, and answers each when the request names it (`place`). Absent: one list, as the host gives it. */
+  places?: boolean;
+}
+
+const placed = new WeakMap<WorkspaceClient, Partial<Record<Place, WorkspaceClient>>>();
+
+/**
+ * The same client, bound to one place: every request names it (unless the request already does). The pages kept on this PC have
+ * no live copy and no database notices, so those are dropped for 'pc'. One derived client per (client, place), so a screen
+ * that keys its reads by client keeps its reads.
+ */
+export function withPlace(client: WorkspaceClient, place: Place): WorkspaceClient {
+  const bound = placed.get(client) ?? {};
+  placed.set(client, bound);
+  return bound[place] ??= Object.assign(Object.create(client) as WorkspaceClient, {
+    request(operation: string, input: Record<string, unknown> = {}, options?: { signal?: AbortSignal }) {
+      return client.request(operation, input.place === undefined ? { ...input, place } : input, options);
+    },
+    ...(place === 'pc' ? { live: undefined, liveDatabases: undefined } : {}),
+  });
 }
 
 const clients = new WeakMap<object, WeakMap<WorkspaceTransport, WorkspaceClient>>();
@@ -27,6 +48,7 @@ export function createWorkspaceClient(store: object, transport: WorkspaceTranspo
       scope: followed,
       workspaces,
       readOnly: transport.readOnly,
+      ...(transport.places ? { places: true } : {}),
       ...(transport.live ? { live: transport.live } : {}),
       ...(transport.liveDatabases ? { liveDatabases: transport.liveDatabases } : {}),
       async request(operation, input = {}, options) {

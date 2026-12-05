@@ -5961,6 +5961,25 @@
       "readOnly": "This organization is scheduled for deletion and is read-only. Changes can't be saved.",
       "scheduledNote": "This organization will be deleted on {{date}}, so it is read-only."
     },
+    "places": {
+      "pc": "This PC",
+      "plus": "Plus",
+      "pcHint": "Kept only on this PC",
+      "plusHint": "Synced and shareable across devices",
+      "choiceTitle": "Where to keep the new page",
+      "shared": "Shared with me",
+      "addTo": "Add a page to {{place}}",
+      "guideLink": "What Plus can do",
+      "guideTitle": "Pleiad Plus",
+      "guide": {
+        "sync": "Sync across devices",
+        "syncHint": "Open your pages on your phone or in a browser",
+        "share": "Share and publish",
+        "shareHint": "Invite people to edit together, and publish to the web",
+        "team": "Team workspaces",
+        "teamHint": "Use pages, bots and chat with your team"
+      }
+    },
     "editor": {
       "file": "File",
       "loadingAttachment": "Loading attachment…",

@@ -50,6 +50,19 @@
 .wp-tree-row[data-drop="after"]::after{bottom:0}
 .wp-search-results>button,.wp-thread-list>button{display:flex;width:100%;justify-content:flex-start;text-align:start}
 .wp-search-results small,.wp-thread-list small{display:block;color:var(--ink-weak);overflow-wrap:anywhere}
+/* 保存先の節（この PC / Plus / 共有されたページ）: 見出しの右に ＋。＋ は常に見える（押す所を hover で隠さない） */
+.wp-place-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2)}
+.wp-list .wp-place-head h3{display:flex;align-items:center;gap:var(--sp-1);min-width:0}
+.wp-place-link{justify-content:flex-start;color:var(--ink-blue)}
+.wp-place-mark{display:flex;align-items:center;gap:var(--sp-1)}
+.wp-place-options{display:grid;gap:var(--sp-1);padding:0;list-style:none;margin:0}
+.wp-place-dialog :is(.wp-place-option,.wp-place-row){display:flex;align-items:flex-start;gap:var(--sp-3);width:100%;min-height:var(--hit);padding:var(--sp-2);text-align:start}
+.wp-place-dialog .wp-place-option{justify-content:flex-start;border-radius:var(--r-m);background:transparent;border-color:transparent;box-shadow:none}
+.wp-place-dialog .wp-place-option:is(:hover,:focus-visible){background:var(--surface-hover)}
+.wp-place-dialog :is(.wp-place-option,.wp-place-row)>span{display:grid;min-width:0}
+.wp-place-dialog strong{color:var(--ink-strong);font-weight:600}
+.wp-place-dialog small{color:var(--ink-weak);font-size:var(--fs-meta)}
+.wp-place-dialog .wp-icon{margin-top:var(--sp-1)}
 
 .wp-editor{height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--surface-paper)}
 .wp-top{min-height:48px;display:flex;align-items:center;gap:var(--sp-2);padding-inline:var(--sp-3)}

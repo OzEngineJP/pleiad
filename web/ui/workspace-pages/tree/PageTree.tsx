@@ -4,9 +4,11 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
-import { moveTarget, pageName, type Page, type SearchResult } from '../model';
+import { moveTarget, pageName, type Page, type Place, type SearchResult } from '../model';
 import { retryable, type PagesStore } from '../pages-store';
+import { withPlace } from '../workspace-client';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
+import { PlusGuideDialog, placeIcon, placeName, usePlaceChoice, type PlusEntrance } from './PlaceDialogs';
 import type { WorkspaceSwitcher } from '../workspaces';
 
 type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
@@ -24,12 +26,35 @@ function ScheduledNote({ switcher }: { switcher: WorkspaceSwitcher }) {
   return <p className="wp-ws-note">{date ? t('workspacePages.pages.scheduledNote', { date }) : t('workspacePages.pages.readOnly')}</p>;
 }
 
-export function PageTree({ store, path, open, onDelete, onShare }: {
+/** 個人のワークスペースの一覧の「共有されたページ」: 招かれた先のワークスペースを 1 行ずつ。押すとそのワークスペースに切り替わる */
+function SharedPages({ switcher }: { switcher: WorkspaceSwitcher }) {
+  const state = useSyncExternalStore(switcher.subscribe, switcher.getState);
+  const shared = state.items.filter(item => item.group === 'shared');
+  if (!shared.length) return null;
+  return <section className="wp-place" aria-label={t('workspacePages.places.shared')}>
+    <div className="wp-place-head"><h3>{t('workspacePages.places.shared')}</h3></div>
+    <ul>{shared.map(item => <li key={item.id}>
+      <div className="wp-tree-row" style={{ '--wp-depth': 0 } as CSSProperties}>
+        <span className="wp-tree-leaf"><Icon name="page" /></span>
+        <Button type="button" className="wp-tree-open" onClick={() => { void switcher.select(item.id); }}>{item.name}</Button>
+      </div>
+    </li>)}</ul>
+  </section>;
+}
+
+export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
   store: PagesStore; path: readonly string[]; open: (path: string[]) => void; onDelete?: (id: string) => void; onShare?: (page: Page) => void;
+  entrance?: PlusEntrance;
 }) {
-  // 作る・消す・動かすの入口は、読むだけの所と、中を編集するだけの所（共有されたページのゲスト）では出さない
-  const structure = structureAllowed(usePagesCapabilities(store.client));
-  const readOnly = store.client.readOnly || !structure;
+  const states = useStore(store, state => state.placeStates);
+  // 保存先が 2 つ（この PC と Plus）あるときは節に分ける。チームのワークスペースと、Plus のない画面は 1 つの一覧のまま
+  const sections = Boolean(states?.pc && states.plus !== 'none');
+  const plusReady = !states || states.plus === 'ready';
+  const plusClient = store.client.places ? withPlace(store.client, 'plus') : store.client;
+  // 作る・消す・動かすの入口は、読むだけの所と、中を編集するだけの所（共有されたページのゲスト）では出さない。この PC のページは常に書ける
+  const plusStructure = structureAllowed(usePagesCapabilities(plusClient, plusReady));
+  const structureOf = (place?: Place) => place === 'pc' || plusStructure;
+  const readOnly = Boolean(store.client.readOnly);
   const pages = useStore(store, state => state.pages);
   const drafts = useStore(store, state => state.titles);
   const ready = useStore(store, state => state.treeReady);
@@ -41,25 +66,35 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searchError, setSearchError] = useState(false);
   const [drop, setDrop] = useState<Drop>();
+  const [guide, setGuide] = useState(false);
   const drag = useRef('');
   const nodes = useRef(new Map<string, HTMLLIElement>());
   const [createMenu, setCreateMenu] = useState(false);
   const newPageButton = useRef<HTMLButtonElement>(null);
-  const canShare = (page: Page) => Boolean(onShare && (page.access ?? 0) >= 1);
+  const choice = usePlaceChoice(store);
+  const canShare = (page: Page) => Boolean(onShare && page.place !== 'pc' && (page.access ?? 0) >= 1);
   const [menu, setMenu] = useState<(PageMenuState & { id: string; page: Page }) | null>(null);
   const menuPage = menu?.page;
+  const canCreate = !readOnly && (sections ? Boolean(states?.pc) || (plusReady && plusStructure) : plusStructure);
+  // 検索は、読める保存先のそれぞれに聞いて 1 つの結果にまとめる
+  const searched = sections ? [states?.pc && 'pc', states?.plus === 'ready' && 'plus'].filter(Boolean) as Place[] : [undefined];
+  const searchKey = searched.join();
 
   useEffect(() => { void store.loadTree(); }, [store]);
   useEffect(() => {
     if (!query.trim()) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void store.client.request<SearchResult[]>('search', { text: query }, { signal: controller.signal })
-        .then(hits => { if (!controller.signal.aborted) setResults(hits); })
-        .catch(() => { if (!controller.signal.aborted) setSearchError(true); });
+      void Promise.allSettled(searched.map(place => store.client.request<SearchResult[]>('search', { text: query, ...(place && { place }) },
+        { signal: controller.signal }))).then(answers => {
+        if (controller.signal.aborted) return;
+        const hits = answers.flatMap(answer => answer.status === 'fulfilled' ? answer.value : []);
+        if (hits.length || answers.some(answer => answer.status === 'fulfilled')) setResults(hits);
+        else setSearchError(true);
+      });
     }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, store]);
+  }, [query, store, searchKey]);
 
   const byParent = new Map<string | null, Page[]>();
   for (const page of pages) {
@@ -69,6 +104,9 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
     byParent.set(page.parentId, children);
   }
   for (const children of byParent.values()) children.sort((a, b) => a.position - b.position);
+  const placeOfPage = (id: string) => pages.find(page => page.id === id)?.place;
+  /** 一覧の頭に並ぶページ。節に分けるときは、その保存先のものだけ */
+  const rootsOf = (place?: Place) => (byParent.get(null) ?? []).filter(page => !place || page.place === place);
   const current = path[0];
   const ancestors = new Set<string>();
   for (let parent = pages.find(page => page.id === current)?.parentId; parent;) {
@@ -78,25 +116,28 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
   const isOpen = (id: string) => expanded[id] ?? (id === current || ancestors.has(id));
   const reveal = (id: string, value: boolean) => setExpanded(previous => ({ ...previous, [id]: value }));
   const visible: string[] = [];
-  function visit(parent: string | null) {
-    for (const page of byParent.get(parent) ?? []) {
-      visible.push(page.id);
-      if (isOpen(page.id)) visit(page.id);
-    }
+  function visit(page: Page) {
+    visible.push(page.id);
+    if (isOpen(page.id)) for (const child of byParent.get(page.id) ?? []) visit(child);
   }
-  visit(null);
+  const listed: (Place | undefined)[] = sections ? ['pc', ...(plusReady ? ['plus' as const] : [])] : [undefined];
+  for (const place of listed) rootsOf(place).forEach(visit);
   const tabStop = visible.includes(focus) ? focus : visible.includes(current) ? current : visible[0];
   function focusRow(id?: string | null) {
     if (id) nodes.current.get(id)?.focus();
   }
-  function add(parentId: string | null, database = false) {
+  function add(parentId: string | null, database = false, place?: Place) {
     setCreateMenu(false);
-    const created = store.create(parentId, database);
-    if (parentId) reveal(parentId, true);
-    open([created.id]);
+    if (parentId) {
+      const created = store.create(parentId, database);
+      reveal(parentId, true);
+      open([created.id]);
+    } else if (place) open([store.create(null, database, false, undefined, place).id]);
+    else choice.create(database, created => open([created.id]));
   }
   function move(source: string, target: string, relation: Drop['relation']) {
-    if (!moveTarget(pages, source, target, relation)) return;
+    // 別の保存先へは、ここでは動かさない（この PC と Plus の間の移動は、移す操作で行う）
+    if (placeOfPage(source) !== placeOfPage(target) || !moveTarget(pages, source, target, relation)) return;
     if (relation === 'inside') reveal(target, true);
     void store.movePage(source, target, relation).then(() => focusRow(source));
   }
@@ -104,9 +145,9 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
     if (event.target !== event.currentTarget) return;
     const index = visible.indexOf(page.id);
     if (event.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-      if (readOnly) return;
+      if (readOnly || !structureOf(page.place)) return;
       event.preventDefault();
-      const siblings = byParent.get(page.parentId) ?? [];
+      const siblings = (page.parentId ? byParent.get(page.parentId) : rootsOf(page.place)) ?? [];
       const position = siblings.findIndex(sibling => sibling.id === page.id);
       if (event.key === 'ArrowUp' && siblings[position - 1]) move(page.id, siblings[position - 1].id, 'before');
       if (event.key === 'ArrowDown' && siblings[position + 1]) move(page.id, siblings[position + 1].id, 'after');
@@ -139,32 +180,33 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
     const rect = event.currentTarget.getBoundingClientRect();
     const offset = (event.clientY - rect.top) / rect.height;
     const relation = offset < 0.25 ? 'before' : offset > 0.75 ? 'after' : 'inside';
-    if (!drag.current || !moveTarget(pages, drag.current, id, relation)) return;
+    if (!drag.current || placeOfPage(drag.current) !== placeOfPage(id) || !moveTarget(pages, drag.current, id, relation)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     setDrop({ id, relation });
   }
 
   const title = (page: Page) => pageName({ ...page, title: drafts[page.id] ?? page.title });
-  function renderNodes(parent: string | null, depth = 0) {
-    return (byParent.get(parent) ?? []).map(page => {
+  function renderNodes(items: Page[], depth = 0) {
+    return items.map(page => {
       const children = byParent.get(page.id) ?? [];
       const label = title(page);
       const glyph = <Icon name={page.kind === 'database' ? 'table' : 'page'} />;
+      const locked = readOnly || !structureOf(page.place);
       return <li key={page.id} role="treeitem" aria-label={label} aria-selected={current === page.id}
         aria-expanded={children.length ? isOpen(page.id) : undefined} tabIndex={page.id === tabStop ? 0 : -1}
         ref={node => { if (node) nodes.current.set(page.id, node); else nodes.current.delete(page.id); }}
         onFocus={event => { if (event.target === event.currentTarget) setFocus(page.id); }}
         onKeyDown={event => keys(event, page, children)}
         onContextMenu={event => {
-          if (!onDelete && !canShare(page)) return;
+          if ((!onDelete || locked) && !canShare(page)) return;
           event.preventDefault();
           event.stopPropagation();
           setMenu({ id: page.id, page, anchor: { x: event.clientX, y: event.clientY }, opener: nodes.current.get(page.id) ?? null });
         }}>
         <div className="wp-tree-row" data-current={current === page.id || undefined}
           data-drop={drop && drop.id === page.id ? drop.relation : undefined}
-          style={{ '--wp-depth': depth } as CSSProperties} draggable={!readOnly}
+          style={{ '--wp-depth': depth } as CSSProperties} draggable={!locked}
           onDragStart={event => { drag.current = page.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', label); }}
           onDragOver={event => dragOver(event, page.id)}
           onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDrop(undefined); }}
@@ -182,21 +224,23 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
           <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
-          {(onDelete || canShare(page)) && !readOnly && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
+          {((onDelete && !locked) || canShare(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
             aria-label={t('workspacePages.pages.pageMore', { page: label })}
             onClick={event => setMenu({ id: page.id, page, anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
-          {!readOnly && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
+          {!locked && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
         </div>
-        {children.length > 0 && isOpen(page.id) && <ul role="group">{renderNodes(page.id, depth + 1)}</ul>}
+        {children.length > 0 && isOpen(page.id) && <ul role="group">{renderNodes(children, depth + 1)}</ul>}
       </li>;
     });
   }
+  const tree = (place: Place | undefined, label: string) =>
+    <ul role="tree" aria-label={label} aria-busy={!ready}>{renderNodes(rootsOf(place))}</ul>;
 
   return <section className="wp-list" aria-label={t('workspacePages.pages.list')}>
     {store.client.workspaces && <ScheduledNote switcher={store.client.workspaces} />}
     <label className="wp-search"><Icon name="search" /><Input type="search" placeholder={t('workspacePages.pages.search')} aria-label={t('workspacePages.pages.search')}
       value={query} onChange={event => { setQuery(event.target.value); setResults(null); setSearchError(false); }} /></label>
-    {!readOnly && <div className="wp-new-row">
+    {canCreate && <div className="wp-new-row">
       <Button type="button" onClick={() => add(null)}><Icon name="plus" />{t('workspacePages.pages.create')}</Button>
       <Button ref={newPageButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.pages.chooseNewType')}
         aria-expanded={createMenu} onClick={() => setCreateMenu(!createMenu)}><Icon name="down" /></Button>
@@ -214,12 +258,35 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
           <Icon name="page" /><span>{pageName({ title: result.title, kind: 'page' })}
             {result.source !== 'title' && <small>{result.text}</small>}</span>
         </Button>) : <p>{t('workspacePages.pages.noMatches')}</p>}
-    </div> : <>
+    </div> : sections ? <>
+      {plusReady && store.client.workspaces && <SharedPages switcher={store.client.workspaces} />}
+      <section className="wp-place" aria-label={placeName('pc')}>
+        <div className="wp-place-head">
+          <h3>{placeIcon('pc')}{placeName('pc')}</h3>
+          {!readOnly && <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.places.addTo', { place: placeName('pc') })}
+            onClick={() => add(null, false, 'pc')}><Icon name="plus" /></Button>}
+        </div>
+        {tree('pc', placeName('pc'))}
+      </section>
+      {states?.plus === 'ready' ? <section className="wp-place" aria-label={placeName('plus')}>
+        <div className="wp-place-head">
+          <h3>{placeIcon('plus')}{placeName('plus')}</h3>
+          {!readOnly && plusStructure && <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.places.addTo', { place: placeName('plus') })}
+            onClick={() => add(null, false, 'plus')}><Icon name="plus" /></Button>}
+        </div>
+        {tree('plus', placeName('plus'))}
+      </section> : states?.plus === 'loggedOut' || states?.plus === 'free' ? <section className="wp-place" aria-label={placeName('plus')}>
+        <div className="wp-place-head"><h3>{placeIcon('plus')}{placeName('plus')}</h3></div>
+        <Button type="button" className="wp-place-link" onClick={() => setGuide(true)}>{t('workspacePages.places.guideLink')}</Button>
+      </section> : null}
+    </> : <>
       <h3>{t('workspacePages.pages.workspace')}</h3>
-      <ul role="tree" aria-label={t('workspacePages.pages.workspacePages')} aria-busy={!ready}>{renderNodes(null)}</ul>
+      {tree(undefined, t('workspacePages.pages.workspacePages'))}
     </>}
     {menu && <PageMenu state={menu} onClose={() => setMenu(null)}
       onShare={menuPage && canShare(menuPage) ? () => onShare?.(menuPage) : undefined}
-      onDelete={onDelete && (() => onDelete(menu.id))} />}
+      onDelete={onDelete && !structureOf(menuPage?.place) ? undefined : onDelete && (() => onDelete(menu.id))} />}
+    {choice.dialog}
+    {guide && <PlusGuideDialog entrance={entrance} signedOut={states?.plus === 'loggedOut'} onClose={() => setGuide(false)} />}
   </section>;
 }

@@ -102,6 +102,9 @@ import { createWorkspaceDataTransport } from '../transport.mjs';
 import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
 import type { WorkspaceClient } from './workspace-pages/workspace-client';
+import type { PlusEntrance } from './workspace-pages/tree/PlaceDialogs';
+import { openExternalLink } from '../link-open.mjs';
+import { sectionUrls } from './frame/settings/plus-page';
 import { StorageBanner } from './storage/StorageBanner';
 import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
 
@@ -510,7 +513,8 @@ function ConnectedFrame({ store, subscribeLanguage, ...wiring }: FrameWiring & {
   const [, refreshLanguage] = useReducer((revision: number) => revision + 1, 0);
   useEffect(() => subscribeLanguage(refreshLanguage), [subscribeLanguage]);
   // 左の列のワークスペースのボタンは、ページの画面と同じ client の切り替えを使う（選ぶとページの画面も移る）
-  const workspaces = useWorkspaceClient(store)?.workspaces;
+  // ログインしていなくても、この PC のページは使える（この PC の個人のワークスペースが出る）ので、読み込みはログインを待たない
+  const workspaces = useWorkspaceClient(store, true)?.workspaces;
   return <AppFrame {...snapshot} {...wiring} workspaces={workspaces} notify={notify} />;
 }
 
@@ -573,6 +577,22 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
     : { frame });
 }
 
+/**
+ * ページの一覧の「Plus でできること」の案内が出す 2 つの入口: ログイン（ホストの Plus へのログイン）と、Plus の支払いの画面。
+ * ログインはデスクトップ版だけ（フレームがアカウントの操作を持つとき）。支払いは、設定の Plus の節の登録があればそれ、無ければ既定のリンク
+ */
+function plusEntrance(store: Store): PlusEntrance {
+  const frame = () => store.getState().frame;
+  return {
+    signIn: () => { frame().accountActions?.signIn?.(); },
+    billing: () => {
+      const sections = frame().plusSections;
+      if (sections) void sections('billing', 'personal').catch(() => openExternalLink(sectionUrls.billing));
+      else openExternalLink(sectionUrls.billing);
+    },
+  };
+}
+
 /** ページの画面とチャットの上の保存容量の帯が、同じ client（同じ使用量の入れ物）を使うための、画面で 1 つの読み込み口 */
 let loadWorkspaceClient: (() => Promise<WorkspaceClient>) | undefined;
 
@@ -612,13 +632,14 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
     // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
     // openPolicy: ページの共有ダイアログから、管理者がワークスペースの共有ポリシーを変えに行く先（ダイアログでは変えない）
-    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, ...database }));
+    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, plusEntrance: plusEntrance(store), ...database }));
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));
   const Body = lazy(() => load().then(area => ({ default: area.Body })));
+  // requiresPlus: false: ログインしていなくても、この PC のページを開ける（Plus のブラウザー版は入口の画面が覆うので変わらない）
   const remove = registerAppArea(pagesArea(translate, {
-    providesHeader: true,
+    providesHeader: true, requiresPlus: false,
     List: props => <Suspense><List {...props} /></Suspense>,
     Body: props => <Suspense fallback={<PageLoading />}>
       <Body {...props} />
@@ -630,18 +651,21 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   return remove;
 }
 
-/** Plus にログインしていて、ページの画面（client の読み込み口）が登録されたときだけ読む。読めないか、ログアウトした後は undefined */
-function useWorkspaceClient(store: Store) {
+/**
+ * ページの画面（client の読み込み口）が登録されたときに読む。既定では、Plus にログインしている間だけ（保存容量の帯は Plus のもの）。
+ * 読めないときは undefined。anyone: ログインしていなくても読む（この PC のページの画面と、左の列の個人のワークスペース用）
+ */
+function useWorkspaceClient(store: Store, anyone = false) {
   const connected = useStore(store, state => state.frame.plus.connected);
   const ready = useStore(store, state => state.frame.pagesReady);
   const [client, setClient] = useState<WorkspaceClient>();
   useEffect(() => {
-    if (!connected || !ready || !loadWorkspaceClient) return;
+    if (!(connected || anyone) || !ready || !loadWorkspaceClient) return;
     let live = true;
     void loadWorkspaceClient().then(loaded => { if (live) setClient(loaded); }, () => {});
     return () => { live = false; };
-  }, [connected, ready]);
-  return connected ? client : undefined;
+  }, [connected, ready, anyone]);
+  return connected || anyone ? client : undefined;
 }
 
 function ChatStorageBanner({ store }: { store: Store }) {
