@@ -1,6 +1,6 @@
 // macOS の bundle id 移行（#134 PR-7m）の配布の決まり。公開のジョブ（evaluation-release.yml の publish）が使う。
 //
-// 旧い id の版 N（橋を持つ最初の公開版）は、Squirrel.Mac が id の違う版を断るので、
+// 旧い id の版 N（昇格しない橋 #399 を含む最初の公開版。旧 id の最後の版）は、Squirrel.Mac が id の違う版を断るので、
 // 新しい id（dev.pleiad.desktop）の版を自分で取って入れ替える（desktop/mac-bridge.cjs）。そのため Release には 2 つの feed を置く:
 //   pleiad-mac.yml  新しい id の版を指す（欄 bundleId つき）。新しい id の版（N+1 以降）と、N の橋が読む
 //   latest-mac.yml  版 N の zip を指したまま動かさない。N より前の版の electron-updater が読む（N へ上がる）。N+1 以降の新しい id の版は読まない
@@ -18,15 +18,19 @@ import { parse } from 'yaml';
 const { DEFAULT_CHANNEL, macFeedNames, classifyMacFeed, macFeedsIn } = createRequire(import.meta.url)('../desktop/mac-feeds.cjs');
 export { DEFAULT_CHANNEL, macFeedNames, classifyMacFeed, macFeedsIn };
 
-/** 版 N: 橋（#334）を含む最初の公開版。ここを書き換えれば、添え直す zip と latest-mac.yml の版が替わる（唯一の置き場） */
-export const MAC_BRIDGE_VERSION = '0.49.0-beta.2';
+/**
+ * 版 N: 昇格しない橋（#399）を含む最初の公開版（旧 id の最後の版）。ここを書き換えれば、添え直す zip と latest-mac.yml の版が替わる（唯一の置き場）。
+ * beta.2〜beta.6 は橋（#334）を持つが、管理者権限へ昇格する古い形。latest-mac.yml は N のまま動かないので、
+ * N をその古い版にすると、N より前の版が（旧い橋を持つ版へ）上がって N+1 を昇格する橋で受けてしまう。#399 を含む版を N にして、そこを避ける
+ */
+export const MAC_BRIDGE_VERSION = '0.49.0-beta.7';
 /** 既定の channel の feed の名前（版 N はこの channel だけで公開された）。ほかの channel は macFeedNames(channel) */
 export const NEW_FEED = macFeedNames().newFeed;
 export const OLD_FEED = macFeedNames().oldFeed;
 export const NEW_BUNDLE_ID = 'dev.pleiad.desktop';
 const ARCHS = ['x64', 'arm64'];
 // 版の形（X.Y.Z・X.Y.Z-beta.N・X.Y.Z-alpha.N）は desktop/release-channel.cjs の 1 か所
-const { VERSION: VERSION_PATTERN, releaseTag } = createRequire(import.meta.url)('../desktop/release-channel.cjs');
+const { VERSION: VERSION_PATTERN, releaseTag, releaseKind, versionOfTag, ALPHA_TAG_PREFIX } = createRequire(import.meta.url)('../desktop/release-channel.cjs');
 /** 同じ X.Y.Z での先行版の順（semver と同じ。alpha < beta < 正式版） */
 const PRERELEASE_RANK = { alpha: 0, beta: 1 };
 
@@ -69,6 +73,42 @@ export function assertFrozenOldFeed(feed, name, bridgeVersion = MAC_BRIDGE_VERSI
     if (typeof file?.url !== 'string' || !file.url.startsWith(`Pleiad-${bridgeVersion}-`)) throw bad(`points at a file that is not from ${bridgeVersion}: ${file?.url}`);
   }
   if (typeof feed.path === 'string' && !feed.path.startsWith(`Pleiad-${bridgeVersion}-`)) throw bad(`path is not from ${bridgeVersion}: ${feed.path}`);
+}
+
+/** 昇格する古い橋の目印を探す対象（旧 id の版のソース）。swap.sh の説明文は「昇格しない」と書くので、語は見ず、命令だけを見る */
+const ESCALATION_CHECKS = Object.freeze([
+  { file: 'desktop/mac-bridge.cjs', pattern: /osascript|\bsudo\b|\bchown\b|elevat/i },
+  { file: 'desktop/mac-bridge-swap.sh', pattern: /osascript|\bsudo\b|\bchown\b/ },
+]);
+
+function runGit(args) {
+  return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 });
+}
+
+/** そのタグのソースの橋に、昇格（osascript・sudo・chown・elevate）の目印が残っていれば投げる。タグが無くても投げる */
+export function assertBridgeTagClean(tag, git = runGit) {
+  try { git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]); } catch { throw new Error(`Bridge tag ${tag} does not exist in this checkout (publish it first, with tags fetched)`); }
+  for (const { file, pattern } of ESCALATION_CHECKS) {
+    let source;
+    try { source = git(['show', `refs/tags/${tag}:${file}`]); } catch { throw new Error(`Bridge tag ${tag} has no ${file}`); }
+    const found = pattern.exec(source);
+    if (found) throw new Error(`Bridge tag ${tag} still escalates privileges: ${file} contains "${found[0]}" (the non-escalating bridge #399 must ship in the last old-id version first)`);
+  }
+}
+
+/**
+ * N より後の版を公開する前に、旧 id のユーザーが持つ橋が昇格しない形か確かめる（公開のジョブ。タグのある checkout で走る）。
+ * - 版 N（v<N>）のタグがあり、その橋に昇格が残っていないこと。N の Release が無ければ、N の zip の添え直し（reattachBridgeAssets）も止まる
+ * - α の版なら、公開済みの一番新しい α のタグ（旧 id の α で、利用者が受け取っている物）の橋も同じく昇格しないこと。
+ *   integ が #399 を含む main を取り込む前に出した α は古い橋を持つので、新 id の α はその後でないと出せない
+ */
+export function assertBridgeReady({ version, bridgeVersion = MAC_BRIDGE_VERSION, git = runGit }) {
+  if (!bridgeApplies(version, bridgeVersion)) return;
+  assertBridgeTagClean(releaseTag(bridgeVersion), git);
+  if (releaseKind(version) !== 'alpha') return;
+  const earlier = git(['tag', '--list', `${ALPHA_TAG_PREFIX}*`]).split(/\r?\n/).map(tag => ({ tag, version: versionOfTag(tag.trim()) }))
+    .filter(entry => entry.version && compareVersions(entry.version, version) < 0).sort((a, b) => compareVersions(b.version, a.version));
+  if (earlier.length) assertBridgeTagClean(earlier[0].tag.trim(), git);
 }
 
 function sha512Of(bytes) {

@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { parse, stringify } from 'yaml';
-import { MAC_BRIDGE_VERSION, NEW_FEED, OLD_FEED, NEW_BUNDLE_ID, compareVersions, bridgeApplies, expectedOldFeedVersion, reattachBridgeAssets, ghDownload } from '../../scripts/mac-bridge-release.mjs';
+import { MAC_BRIDGE_VERSION, NEW_FEED, OLD_FEED, NEW_BUNDLE_ID, compareVersions, bridgeApplies, expectedOldFeedVersion, reattachBridgeAssets, ghDownload, assertBridgeReady } from '../../scripts/mac-bridge-release.mjs';
 import { mergeMacReleases } from '../../scripts/release-mac-merge.mjs';
 import { prepareArtifacts } from '../../scripts/release-artifacts.mjs';
 import { verifyPublished } from '../../scripts/release-feed.mjs';
@@ -29,11 +29,12 @@ export default async function (t) {
   };
   try {
     // ---- 版の比べ方・N の置き場 ----
-    t.ok('N の既定は 0.49.0-beta.2（置き場は 1 か所）', MAC_BRIDGE_VERSION === '0.49.0-beta.2');
+    t.ok('N の既定は 0.49.0-beta.7（昇格しない橋 #399 を含む最初の旧 id の版。置き場は 1 か所）', MAC_BRIDGE_VERSION === '0.49.0-beta.7');
     t.ok('beta.10 は beta.9 より上（文字でなく数で比べる）', compareVersions('1.0.0-beta.10', '1.0.0-beta.9') === 1);
     t.ok('正式版は同じ番号の beta より上', compareVersions('1.0.0', '1.0.0-beta.99') === 1 && compareVersions('1.0.0-beta.1', '1.0.0') === -1);
-    t.ok('同じ版は 0', compareVersions('0.49.0-beta.2', '0.49.0-beta.2') === 0);
-    t.ok('N の後だけ 2 つの feed に分ける（N 自身と前は今までどおり）', bridgeApplies('0.49.0-beta.3') && bridgeApplies('0.50.0') && !bridgeApplies('0.49.0-beta.2') && !bridgeApplies('0.49.0-beta.1'));
+    t.ok('同じ版は 0', compareVersions('0.49.0-beta.7', '0.49.0-beta.7') === 0);
+    t.ok('N の後だけ 2 つの feed に分ける（N 自身と前、昇格する古い橋の beta.2〜beta.6 は今までどおり）', bridgeApplies('0.49.0-beta.8') && bridgeApplies('0.50.0') && !bridgeApplies('0.49.0-beta.7')
+      && ['0.49.0-beta.6', '0.49.0-beta.3', '0.49.0-beta.2', '0.49.0-beta.1'].every(version => !bridgeApplies(version)));
     t.ok('N の既定を替えられる（唯一の置き場の引数）', bridgeApplies('1.0.0-beta.2', '1.0.0-beta.1') && !bridgeApplies('1.0.0-beta.1', '1.0.0-beta.1'));
     t.ok('latest-mac.yml の版: 新しい feed があれば N のまま、無ければこの版', expectedOldFeedVersion({ version: '0.50.0', hasNewFeed: true }) === MAC_BRIDGE_VERSION && expectedOldFeedVersion({ version: '0.50.0', hasNewFeed: false }) === '0.50.0');
     await rejects('版の書式が違えば止まる', async () => compareVersions('v1', '1.0.0'), /Invalid version/);
@@ -132,6 +133,42 @@ export default async function (t) {
     t.ok('gh release download: N の tag・対象のリポジトリ・feed と N の zip・blockmap だけ', command === 'gh' && args.slice(0, 3).join() === `release,download,v${MAC_BRIDGE_VERSION}` && args.includes('owner/repo')
       && args.filter((a, i) => args[i - 1] === '--pattern').join() === `${OLD_FEED},Pleiad-${MAC_BRIDGE_VERSION}-mac-*.zip,Pleiad-${MAC_BRIDGE_VERSION}-mac-*.zip.blockmap`);
     await rejects('対象のリポジトリが分からなければ落とさない', () => ghDownload({ repo: '', run: () => {} })('v1', '/x'), /GH_REPO/);
+
+    // ---- 昇格しない橋が配られていることの守り（assertBridgeReady。git は身代わり）----
+    const CLEAN_CJS = '// never asks for administrator privileges\nconst x = 1;\n';
+    const CLEAN_SH = '# It never elevates\nmv a b\n';
+    const gitOf = (tags, { cjs = {}, sh = {} } = {}) => args => {
+      if (args[0] === 'tag') return Object.keys(tags).filter(tag => tag.startsWith(args[2].replace('*', ''))).join('\n');
+      const spec = args.at(-1);
+      if (args[0] === 'rev-parse') { const tag = /^refs\/tags\/(.+)\^\{commit\}$/.exec(spec)[1]; if (!(tag in tags)) throw new Error('unknown'); return 'sha\n'; }
+      const [, tag, file] = /^refs\/tags\/([^:]+):(.+)$/.exec(spec);
+      if (!(tag in tags)) throw new Error('unknown');
+      return file.endsWith('.sh') ? (sh[tag] ?? CLEAN_SH) : (cjs[tag] ?? CLEAN_CJS);
+    };
+    const nTag = `v${MAC_BRIDGE_VERSION}`;
+    assertBridgeReady({ version: NEW, git: gitOf({ [nTag]: 1 }) });
+    t.ok('守り: N のタグがあり、橋に昇格が無ければ通る（説明文の「never elevates」は昇格と見ない）', true);
+    assertBridgeReady({ version: MAC_BRIDGE_VERSION, git: () => { throw new Error('must not run'); } });
+    assertBridgeReady({ version: '0.49.0-beta.3', git: () => { throw new Error('must not run'); } });
+    t.ok('守り: N 自身と N より前の版（昇格する古い橋の版の再公開を含む）は何も見ない', true);
+    await rejects('守り: N のタグが無ければ止まる（N の Release を先に出す）', async () => assertBridgeReady({ version: NEW, git: gitOf({}) }), /does not exist/);
+    for (const [label, cjs] of [['osascript', 'run("osascript", args)'], ['sudo', 'spawn("sudo", [])'], ['chown', 'chown -R root'], ['elevate', 'elevate: true']]) {
+      await rejects(`守り: N の橋に ${label} が残っていれば止まる`, async () => assertBridgeReady({ version: NEW, git: gitOf({ [nTag]: 1 }, { cjs: { [nTag]: cjs } }) }), /still escalates privileges/);
+    }
+    await rejects('守り: N の入れ替えのスクリプトに sudo が残っていれば止まる', async () => assertBridgeReady({ version: NEW, git: gitOf({ [nTag]: 1 }, { sh: { [nTag]: 'sudo mv a b' } }) }), /still escalates privileges/);
+    await rejects('守り: N のタグに橋のファイルが無ければ止まる', async () => assertBridgeReady({ version: NEW, git: args => { if (args[0] === 'show') throw new Error('no file'); return 'sha'; } }), /has no desktop\/mac-bridge\.cjs/);
+    // α: 公開済みの一番新しい α（旧 id で利用者が受け取っている物）の橋も見る。自分と、自分より新しい α は見ない
+    const ALPHA = '0.50.1-alpha.3';
+    const alphas = { [nTag]: 1, 'alpha-v0.49.1-alpha.1': 1, 'alpha-v0.49.1-alpha.2': 1, [`alpha-v${ALPHA}`]: 1, 'alpha-v0.50.1-alpha.9': 1 };
+    assertBridgeReady({ version: ALPHA, git: gitOf(alphas) });
+    t.ok('守り: α は N と、直前の α（0.49.1-alpha.2）の橋が昇格しなければ通る', true);
+    await rejects('守り: α は直前の α の橋に昇格が残っていれば止まる（integ が #399 を取り込む前の α）', async () => assertBridgeReady({ version: ALPHA, git: gitOf(alphas, { cjs: { 'alpha-v0.49.1-alpha.2': 'osascript' } }) }), /alpha-v0\.49\.1-alpha\.2 still escalates/);
+    assertBridgeReady({ version: ALPHA, git: gitOf(alphas, { cjs: { 'alpha-v0.49.1-alpha.1': 'osascript', 'alpha-v0.50.1-alpha.9': 'osascript' } }) });
+    t.ok('守り: 直前より古い α と、自分より新しい α は見ない（受け取る橋は直前の α のもの）', true);
+    assertBridgeReady({ version: ALPHA, git: gitOf({ [nTag]: 1 }) });
+    t.ok('守り: 公開済みの α が 1 つも無ければ N だけを見る', true);
+    assertBridgeReady({ version: NEW, git: gitOf({ [nTag]: 1, 'alpha-v0.49.1-alpha.2': 1 }, { cjs: { 'alpha-v0.49.1-alpha.2': 'osascript' } }) });
+    t.ok('守り: β・安定版の公開は α のタグを見ない', true);
 
     // ---- 公開前の検査（release-artifacts.mjs）----
     const withWindows = async (source, version = NEW) => {

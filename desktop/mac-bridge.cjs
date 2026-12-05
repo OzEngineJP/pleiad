@@ -46,7 +46,7 @@ const SWAP_RECORD_FILE = '.swap-in-progress.json';
 /** 旧い版の置き場の中の名前。入れ先の名前がどうであれ、これに固定する */
 const LEGACY_APP_NAME = 'Pleiad.app';
 const INSTALL_PATH = '/Applications/Pleiad.app';
-/** 入れ替えの作業場所（入れ先と同じフォルダーの直下）の名前。root が作る 700 の場所で、入れ替え中は旧い版（old.app）がここに入る */
+/** 入れ替えの作業場所（入れ先と同じフォルダーの直下）の名前。利用者が作る 700 の場所（昇格しない）で、入れ替え中は旧い版（old.app）がここに入る */
 const SWAP_WORK_PREFIX = `.${LEGACY_APP_NAME}.bridge.`;
 const SWAP_WORK_PATTERN = /^[A-Za-z0-9]{6,32}$/;
 const SWAP_WORK_OLD = 'old.app';
@@ -414,7 +414,7 @@ function createMacBridge({
   const adminError = (version = '') => Object.assign(stepError('admin', 'administrator privileges would be required'), { bridgeStep: 'admin', guidanceUrl: bridge.guidanceUrl(), version });
   // 全件の走査（7,000 件超の lstat）の結果。版ごとに持つ。確認・入れ替えの直前は軽い確かめだけにする。
   // 「要らない」は、この起動の間は持つ（走査は 1 回）。「要る」は持ち続けず、RESCAN_MS が過ぎた後の確認と、落とす前の走査で、全件を取り直す
-  // （利用者が所有者を直す・root の項目を消すと、再起動なしで橋に戻れる）。案内は版ごとに 1 回のままで、繰り返さない
+  // （止まっている間は本体が download を呼ばないので、実際に解けるのは RESCAN_MS 後の確認か再起動。利用者が所有者を直す・root の項目を消したとき）。案内は版ごとに 1 回のままで、繰り返さない
   const scanned = new Map();
   const needsAdmin = (version, { deep }) => {
     if (targetNeedsAdmin({ fs, target: appPath, uid, deep: false })) return true;

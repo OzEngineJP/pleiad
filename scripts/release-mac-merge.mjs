@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
-import { macFeedNames, NEW_BUNDLE_ID, bridgeApplies, ghDownload, reattachBridgeAssets } from './mac-bridge-release.mjs';
+import { macFeedNames, NEW_BUNDLE_ID, bridgeApplies, assertBridgeReady, ghDownload, reattachBridgeAssets } from './mac-bridge-release.mjs';
 import releaseChannel from '../desktop/release-channel.cjs';
 
 const { releaseKind, builderChannel } = releaseChannel;
@@ -65,5 +65,7 @@ export async function mergeMacReleases(output, version, directories, bridge = nu
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [output, version, ...directories] = process.argv.slice(2);
+  // 旧 id の利用者が持つ橋（版 N、α は直前の α も）が昇格しない形でなければ、N+1 の pleiad-mac.yml を載せた Release を作らない
+  assertBridgeReady({ version });
   await mergeMacReleases(output, version, directories, bridgeApplies(version) ? { download: ghDownload() } : null, { channel: process.env.MAC_UPDATE_CHANNEL || undefined });
 }
