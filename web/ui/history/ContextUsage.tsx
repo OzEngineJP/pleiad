@@ -52,11 +52,16 @@ export function ContextMeter({ percent }: { percent: number | null }) {
   </span>;
 }
 
-export function ContextStripMeter({ amounts, narrow, scheduled, time }: {
+export function ContextStripMeter({ amounts, narrow, scheduled, time, readOnly = false, subject, id, label }: {
   amounts: { rate: number; used: string; window: string } | null;
   narrow: boolean; scheduled: boolean; time: string;
+  readOnly?: boolean; subject?: string; id?: string; label?: string;
 }) {
-  return <>
+  const body = <>
+    {subject && (amounts || (scheduled && narrow)) && <>
+      <span className="context-meter-subject">{subject}</span>
+      <span className="context-meter-sep">·</span>
+    </>}
     {amounts && <>{t('compaction.context')}
       <span className="context-meter-bar"><span style={{ width: `${Math.min(100, Math.max(0, amounts.rate))}%` }} /></span>
       {narrow ? t('compaction.meterShort', { rate: amounts.rate }) : t('compaction.meter', amounts)}</>}
@@ -64,8 +69,10 @@ export function ContextStripMeter({ amounts, narrow, scheduled, time }: {
       {amounts && <span className="context-meter-sep">·</span>}
       <span className="context-meter-clock">{t('compaction.scheduledShort', { time })}</span>
     </>}
-    {amounts && <svg className="i caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>}
+    {amounts && !readOnly && <svg className="i caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>}
   </>;
+  if (!readOnly) return body;
+  return <div className="context-meter readonly" id={id} role="group" aria-label={label || undefined} title={label || undefined}>{body}</div>;
 }
 
 export function ContextMeterMenu({ amounts, narrow, scheduled, time, disabled, compact, settings, cancel, prefix, reason }: {

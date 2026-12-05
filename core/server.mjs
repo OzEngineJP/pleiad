@@ -3970,6 +3970,8 @@ const watching = new WeakMap();        // ws -> sessionId（main の枠）
 const watchingModal = new WeakMap();   // ws -> sessionId（modal の枠）
 const watchingThread = new WeakMap();  // ws -> { channelId, threadId }（thread の枠）
 const WATCH_EXEMPT = new Set(["turnEnd"]);
+// thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ。使用量はターンの終わりの会話の一覧の更新で読む）。ほかの会話の分は増えない
+const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "compaction", "contextRebuild"]);
 /** slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す */
 function setWatch(ws, slot, sessionId) {
   const map = slot === "modal" ? watchingModal : watching;
@@ -3985,7 +3987,7 @@ function wanted(ws, event) {
   if (!watching.has(ws) || !event?.sessionId || !streamEvents.has(event.type) || WATCH_EXEMPT.has(event.type)) return true;
   if (watching.get(ws) === event.sessionId || watchingModal.get(ws) === event.sessionId) return true;
   const slot = watchingThread.get(ws);
-  if (!slot || !THREAD_STREAM_EVENTS.has(event.type)) return false;
+  if (!slot || !THREAD_SLOT_EVENTS.has(event.type)) return false;
   const th = botHost?.threadOfSession?.(event.sessionId);
   return th?.threadId === slot.threadId && th.channelId === slot.channelId;
 }
