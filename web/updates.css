@@ -24,6 +24,10 @@
 .t-prefs[hidden] { display:none; }
 .t-prefs .rm-mrow { padding-left:0; padding-right:0; }
 .t-prefs .rm-mrow.off .rm-lbl { color:var(--ink-weak); }
+.t-prefs .rm-lbl { flex:1; }
+.t-prefs .seg { flex:none; }
+.t-prefs .seg button { flex:none; padding:4px 14px; }
+.t-prefs .seg button[aria-disabled="true"] { opacity:.45; cursor:default; }
 .t-sec { margin:32px 0 0; }
 .t-sec > h3 { margin:0 0 4px; }
 /* リリースノート: 1 つの節に、同じ形の行（版 · 日付 / 題・右の ›）。押すと本文が開く（web/release-notes.mjs） */

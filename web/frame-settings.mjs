@@ -17,6 +17,7 @@ export const settingsGroups = [
     ['appearance', 'appearanceTab', 'appearancePanel', 'settings.nav.appearance'],
     ['input', 'inputTab', 'inputPanel', 'settings.nav.input'],
     ['notify', 'notifyTab', 'notifyPanel', 'settings.nav.notify'],
+    ['sync', 'syncTab', 'syncPanel', 'settings.nav.sync'],
     ['voice', 'voiceTab', 'voicePanel', 'settings.nav.voice'],
     ['updates', 'updatesTab', 'updatesPanel', 'settings.nav.about'],
   ]],
