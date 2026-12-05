@@ -848,6 +848,29 @@ export default async function (t) {
       && f.state.prefs.scopes.folders[R].backends.claude.model === 'smart', JSON.stringify([ng, ok]));
   }
   {
+    // エージェントごとの値（model・effort・mode・account）の書き込みと ↺ は、その範囲の層のそのエージェントの行だけを動かす
+    const f = start();
+    const layerOf = (server, scope) => structuredClone(scope === FOLDER ? server.state.prefs.scopes.folders[R] : server.state.prefs.scopes[scope]);
+    const rows = [['model', 'smart'], ['effort', 'high'], ['mode', 'plan'], ['account', 'a1']];
+    for (const scope of [HOST, FOLDER]) {
+      const where = scope === FOLDER ? { scope, folder: R } : { scope };
+      const others = (scope === HOST ? [ACCOUNT] : [ACCOUNT, HOST]).map((s2) => [s2, structuredClone(f.state.prefs.scopes[s2])]);
+      const codexBefore = structuredClone(layerOf(f, scope)?.backends?.codex);
+      for (const [key, value] of rows) {
+        const wrote = await invoke(f, human, 'settings.set', { key, value, ...where, backend: 'claude' });
+        t.ok(`エージェントごとの ${key} を ${scope} の範囲へ書くと、その層の claude の行だけに入り、広い層と別のエージェントは動かない`,
+          wrote.ok && layerOf(f, scope).backends?.claude?.[key] === value && others.every(([s2, before]) => sameJson(f.state.prefs.scopes[s2], before))
+            && sameJson(layerOf(f, scope)?.backends?.codex, codexBefore), JSON.stringify([wrote, layerOf(f, scope), others]));
+      }
+      for (const [key] of rows) {
+        const back = await invoke(f, human, 'settings.reset', { key, ...where, backend: 'claude' });
+        t.ok(`エージェントごとの ${key} の ↺（${scope}）は、その層の claude の行のその項目だけを外し、広い層と別のエージェントは動かない`,
+          back.ok && layerOf(f, scope)?.backends?.claude?.[key] === undefined && others.every(([s2, before]) => sameJson(f.state.prefs.scopes[s2], before))
+            && sameJson(layerOf(f, scope)?.backends?.codex, codexBefore), JSON.stringify([back, layerOf(f, scope), others]));
+      }
+    }
+  }
+  {
     // agent がフォルダーの新しい行を作るのは、実在するフォルダーのときだけ
     const f = start();
     const missingDir = path.join(opsRoot, 'missing').replace(/\\/g, '/');
