@@ -8,8 +8,8 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, migrateSettingScopesOnce, startModePins } from './prefs-migrations.mjs';
-import { HOST as HOST_SCOPE, folderChoice, importTop, viewAt } from './settings-scope.mjs';
+import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
+import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
 // ここは**エージェント非依存**。エージェントの実行もセッション管理も core/backends/<id>.mjs が持ち、
@@ -31,7 +31,7 @@ import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, migrateLegacySettings, pruneEfforts, decideEffort, effortTierFor, RETIRED_KEYS, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
+import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
@@ -52,7 +52,7 @@ import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
 import { createPrReader, basicPr, PR_READ_MAX } from './git-prs.mjs';
 import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
-import { ensureDataSchema, priorUseOf } from './data-schema.mjs';
+import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
 import { eventsNotice, noticeResultParts } from './task-notice-events.mjs';
@@ -94,7 +94,7 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -192,7 +192,6 @@ import { pinnedFetch } from './pinned-fetch.mjs';
 import { createVisualizationCollector, visualizeInstructions } from './visualize.mjs';
 import { plyParts } from './instruction-amount.mjs';
 import { computerPrompt } from './backends/computer-delivery.mjs';
-import { MIN_BUDGET, MAX_BUDGET } from '../web/instruction-amount.mjs';
 import { agentLevel, canPick } from '../web/agent-usable.mjs';
 import { browserEnvironment, browserInstruction, forgetBrowserEnvironment, discardBrowserEnvironment, settleBrowserEnvironment, sweepBrowserEnvironments, chromeRelayBrowser, locateAgentBrowser } from './agent-browser.mjs';
 import { createChromeWindowCloser, resolveChromeIdleMs } from './chrome/close-window.mjs';
@@ -213,7 +212,7 @@ import { holderLink } from './holder/link.mjs';
 import { closeAll as closeDataDb } from './db.mjs';
 import { createApprovalIds } from './approval-id.mjs';
 import { createScreencastHub, screencastCommand } from './browser-screencast.mjs';
-import { createChromeConnection } from './chrome/connection.mjs';
+import { createChromeConnection, autoAllowOf } from './chrome/connection.mjs';
 import { chromeLinkEnabled, openChromeLink, shutdownHolderIfIdle } from './chrome/link.mjs';
 import { chromeHomes, readLastUsedProfile } from './chrome/locate.mjs';
 import { parentPortChromeOs } from './chrome/os.mjs';
@@ -309,8 +308,9 @@ const lockWaitedMs = Date.now() - lockFrom;
 if (STARTED_BY_MAIN && lockWaitedMs > 0) console.log(`  [start] got the data lock after ${lockWaitedMs} ms at=${Date.now()}`);
 bootStage('lock');
 // 今までの利用者か: データ置き場に前の版が使った跡（設定・会話の記録の DB・形式番号・形式 1 の JSON）があるか（core/data-schema.mjs）。
-// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見る
-const usedBefore = priorUseOf(store.dataDir);
+// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見て、
+// 新しい置き場には印を書く（最初の起動が途中で落ちても、次の起動がこの版の作ったものを前の版の跡と取り違えない）
+const usedBefore = usedBeforeOf(store.dataDir);
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
@@ -381,8 +381,8 @@ const chromeLink = chromeOs && chromeLinkEnabled({ runtimeRoot: BOOT_ENV.PLEIAD_
   : null;
 const chromeConnection = chromeOs
   ? createChromeConnection({ locate: chromeLocate, os: chromeOs, link: chromeLink, log: line => console.log(`  ${line}`),
-    // 設定 › ブラウザーの「Chrome の確認に自動で答える」（既定はオン）
-    autoAllow: async () => (await store.getPrefs()).chromeAutoAllow !== false })
+    // Chrome の確認に自動で答える（設定には出さない。答えるのは人が許可した接続と確認なしの会話だけ）。前の版で明示して切っていた人（chromeAutoAllow が false）は今までどおり確認する
+    autoAllow: async () => autoAllowOf(await store.getPrefs()) })
   : null;
 // 人を待つ場面の台帳（接続の許可の案内・ログインなどの依頼。core/chrome/handoff.mjs）。待ちは askPermission の outlivesTurn で出す。
 // control は第 6 段の core/chrome/control.mjs（{ state, onChange }）。中継の後に作られるので、下の chromeControl を作った所で useControl で差し込む
@@ -494,7 +494,8 @@ try {
 } catch (err) {
   console.error('  自動圧縮の保存済み設定が不正です。既定値に戻します:', String(err?.message ?? err));
   compactionSettings = normalizeCompactionSettings();
-  await store.setPref('autoCompaction', compactionSettings).catch(saveError => {   // ops-allow-setpref: 起動時に壊れた保存値を既定へ戻す（設定の一覧が読む前）
+  // 直すのは入切だけ。前の版が書いた数・知らない欄は残す（前の版へ戻したときに効くように）
+  await store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, compactionSettings)).catch(saveError => {   // ops-allow-setpref: 起動時に壊れた保存値を既定へ戻す（設定の一覧が読む前）
     console.error('  自動圧縮の既定値を保存できませんでした:', String(saveError?.message ?? saveError));
   });
 }
@@ -623,6 +624,15 @@ const IMAGE_MIME = /^image\//;
 // Native sessions opened outside this host may not have sidecar metadata yet.
 const workspaceRoots = new Set([process.cwd()]);
 const contextSettings = createContextSettings(store.dataDir);
+// 外部の設定ファイル（~/.claude・~/.codex など）の自動の検出は、新しく入れた人では行わない。今までの利用者は、探していた読み込み元を
+// 設定ファイルに書き残して同じに動かす（黙って外れない。設定で外せる）。1 回きり（prefs.json の印）。書けなければ印を立てず、次の起動でやり直す
+try {
+  if (!((await store.getPrefs()).migrations ?? []).includes(PLUGIN_SOURCES)) {
+    const pinned = usedBefore ? await contextSettings.pinDetection() : false;
+    await store.migratePrefs((prefs) => pluginSourcesOnce(prefs, { pinned }));
+    if (pinned) console.log(`  ${t('data.pluginSourcesPinned')}`);
+  }
+} catch (e) { console.error(`  ${t('data.pluginSourcesFailed')}`, String(e?.message ?? e)); }
 const contextAgents = createContextAgents(store.dataDir);
 // 外部 MCP の行のスイッチでオフにする前の組（context-mcp-was.json。覚えだけで、設定ではない）
 const mcpWas = createMcpWas(store.dataDir);
@@ -845,9 +855,13 @@ const secrets = createSecrets({
   dataDir: store.dataDir, values: secretValueStore, apiKeys: () => apiKeys,
   // worktree（<リポジトリ>.pleiad/… など）の会話も、元のリポジトリのフォルダーの使い道を引く
   repoRoot: cwd => repoRootMemo.root(cwd),
+  // アカウントの層の台帳を結ぶ Plus のアカウント（plusSession は後で作る。呼ぶのは起動の後）
+  accountUid: () => plusSession.snapshot?.()?.account?.uid ?? null,
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => secretsChanged(change),
 });
+// アカウントの層を人が変えた知らせ（Plus の同期が 5 秒まとめて上げる）。同期で受けた変更・使った記録は知らせない
+const accountSecretsListeners = new Set();
 // 伏せる値の一覧は変わるたびに読み直す（送る口は待てない）。伏せる口（secretMasker・secretStream）はファイルの頭で作る
 let maskRefresh = Promise.resolve();
 function refreshSecretMask() {
@@ -1150,6 +1164,9 @@ plusSync = createPlusSync({
     log: line => console.log(`  ${line}`),
   }),
   settingsEvents: { subscribe: fn => { settingsListeners.add(fn); return () => settingsListeners.delete(fn); } },
+  // 秘密情報のアカウントの層（PC の鍵で包んで運ぶ。サーバーは中身を読めない）
+  accountSecrets: secrets.accountSync,
+  accountSecretsEvents: { subscribe: fn => { accountSecretsListeners.add(fn); return () => accountSecretsListeners.delete(fn); } },
   // api の 403 host（この PC の登録が外れた）→ 台帳を見直し、外れていれば登録し直す
   onHostLost: () => plusHost.recheck(),
   // 同期の券（v2 の api）はホストの鍵で取る。鍵がまだ無ければ作らずに待つ
@@ -1301,7 +1318,8 @@ plusSync.onChange(({ state, wait }) => {
 // ホストとして常駐する設定（docs/specs/remote-relay.md。core/remote/resident.mjs）。使うのはデスクトップ版のホストだけ（available）。
 // トレイとスリープの抑止は main（desktop/resident.cjs）が持つ。リモート・実行中の作業・ルーティンの変更時に送る
 const residentPrefs = createResidentPrefs({ dataDir: store.dataDir });
-const withResident = status => ({ ...status, resident: { available: mainPort.hosted, ...residentPrefs.get() } });
+// keepRunning は設定ではなくなった（いつも常駐）。前の版の画面・端末が読むので、いつも true で載せる
+const withResident = status => ({ ...status, resident: { available: mainPort.hosted, keepRunning: true, ...residentPrefs.get() } });
 const remoteStatus = async () => withResident(await remote.status());
 /** 設定 › 通知の材料: この PC の設定と、スマホ（デスクトップ版の端末以外）の一覧。鍵は含まない */
 const notifyStatus = async () => ({
@@ -1599,8 +1617,8 @@ async function requestedEndpoint(ref, lng, backendId) {
   return { endpoint: hit.id, label: hit.name, agent: hit.agent };
 }
 /** 段に入っている互換の接続先の状態（振り分けの checkCandidate の endpoints）。extra はほかに確かめる id */
-async function routingEndpoints(extra = []) {
-  return compatEndpoints.routingStates([...tierEndpoints(routingSettingsCache), ...extra]).catch(() => []);
+async function routingEndpoints(extra = [], settings = routingSettingsCache) {
+  return compatEndpoints.routingStates([...tierEndpoints(settings), ...extra]).catch(() => []);
 }
 /** pleiad_usage の endpoints の上限（OpenRouter のように数百のモデルを持つ接続先で、返り値を膨らませない） */
 const USAGE_ENDPOINT_MODELS = 20;
@@ -1631,14 +1649,15 @@ async function accountLabelOf(id, accounts) {
  * 自動の選択が無効なら頼めないので、ほかの backend で頼み直すかユーザーに確かめるように返す）。
  * 登録の無いエージェントは wanted のまま（候補にアカウントは無い）
  */
-async function tierAccountFor(backend, wanted, model, lng) {
+async function tierAccountFor(backend, wanted, model, lng, cwd) {
   if (!accountKind(backend)) return wanted;
   const rows = await accountRows(backend);
   if (!rows.length) return wanted;
-  const allowed = [...tierAccounts(routingSettingsCache, backend.id)].filter(a => a === '' || rows.some(r => r.id === a));
+  const settings = await routingSettingsFor(cwd);
+  const allowed = [...tierAccounts(settings, backend.id)].filter(a => a === '' || rows.some(r => r.id === a));
   if (allowed.includes(wanted)) return wanted;
-  if (!allowed.length) throw new Error(routingSettingsCache.enabled ? agentT(lng, 'delegation.accountNotInTiers', { agent: backend.label }) : agentT(lng, 'delegation.accountNotInTiersRoutingOff', { agent: backend.label }));
-  return pickAccount({ backend: backend.id, model, accounts: allowed, usage: routingUsage.snapshot(), settings: routingSettingsCache, now: Date.now(), blocked: slotBlocked });
+  if (!allowed.length) throw new Error(settings.enabled ? agentT(lng, 'delegation.accountNotInTiers', { agent: backend.label }) : agentT(lng, 'delegation.accountNotInTiersRoutingOff', { agent: backend.label }));
+  return pickAccount({ backend: backend.id, model, accounts: allowed, usage: routingUsage.snapshot(), settings, now: Date.now(), blocked: slotBlocked });
 }
 /** 子のターンが始まるところ（引き継ぎの最中を含む）・分岐の最中。この間は子の設定を書かない（reserveTurnSettings も断る） */
 const childStarting = sessionId => forking.has(sessionId) || (switching.has(sessionId) && !runtime.turns.has(sessionId));
@@ -1692,7 +1711,7 @@ async function taskSettingsPlan(owner, args, lng, turn) {
   const preselected = accountGiven ? await requestedAccount(args.account, lng, target) : null;
   const carried = preselected ? preselected.account : target.id === current.id ? beforeAccount : beforeAccount && await accountHas(target, beforeAccount) ? beforeAccount : '';
   // 別のエージェントへ替えるときに継ぐアカウントは、固定の委譲と同じく段に入っているものだけ
-  const account = preselected || target.id === current.id || endpoint ? carried : await tierAccountFor(target, carried, args.model ?? null, lng);
+  const account = preselected || target.id === current.id || endpoint ? carried : await tierAccountFor(target, carried, args.model ?? null, lng, cwd);
   if (!endpoint) target = await backendForAccount(getBackend(target.id), await accountResolve(target, account));
   const asked = await canonicalModel(target, args.model, cwd, endpoint);
   // 互換の接続先から公式へ移るとき（account を書いた）は、接続先のモデル名を公式へ送らず既定に戻す
@@ -2082,6 +2101,9 @@ async function secretsChanged(change = {}) {
   await refreshSecretMask();
   if (!change.use) await refreshRunningSecrets();
   emitGlobal({ type: 'secretsChanged', sessionId: null });
+  if ((change.layers ?? []).includes('account') && !change.synced && !change.use) {
+    for (const fn of accountSecretsListeners) { try { fn(); } catch {} }
+  }
 }
 /**
  * 古い口（setVoiceKey・setDelegationRoutingKey）の中身。移行済みなら API キーに登録して使うキーに選ぶ（同じ値があれば再利用）、
@@ -2104,7 +2126,7 @@ const routingUsage = createUsageMonitor({
   installed: id => installation(id).installed,
   read: providerQuota,
   candidates: async () => [...new Set([
-    ...levelOrder(routingSettingsCache).flatMap(level => routingSettingsCache.tiers[level] ?? []),
+    ...[routingSettingsCache, ...await folderRoutingSettings()].flatMap(settings => levelOrder(settings).flatMap(level => settings.tiers[level] ?? [])),
     ...(await botHost?.opsDeps().bots.list() ?? []).filter(bot => !bot.plain).flatMap(bot => botCandidates(botRoutingSettings(bot))),
   ])],
   // 候補に書かれたアカウントの一覧で確かめる。アカウントごとに一覧を持つエージェント（'token'）だけ（ほかのエージェントはこれまでどおりバックエンドの一覧）
@@ -2139,7 +2161,7 @@ const ROUTING_USAGE_AUTO = process.env.PLEIAD_ROUTING_USAGE !== 'off';
  */
 async function routeDelegation(args, lng, cwd) {
   assertBackendAllowed(args.backend);
-  const settings = routingSettingsCache;
+  const settings = await routingSettingsFor(cwd);
   if (!kindOrder(settings).includes(args.kind)) throw new Error(agentT(lng, 'routing.kindRequired', { kinds: kindList(lng, settings.kinds) }));
   // 依頼元が名指しした互換の接続先。account とは一緒に書けない。backend を省けば接続先のエージェント。
   // 段に無い接続先も通す（明示したものは通す。と同じ）。自動の選択が無効でも頼める
@@ -2179,7 +2201,7 @@ async function routeDelegation(args, lng, cwd) {
   ]);
   // 選んだ候補を確かめ直す。一覧では裁かず、有効なエージェントとモデル名の形だけを見る。
   const rejected = {};
-  const endpoints = await routingEndpoints();
+  const endpoints = await routingEndpoints([], settings);
   let ok, routing;
   for (;;) {
     ({ ok, routing } = route({ kind: args.kind, judged, settings, usage: routingUsage.snapshot(), now: Date.now(), rejected, blocked: slotBlocked, endpoints }));
@@ -2460,8 +2482,10 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   }
   const from = original.routing?.target ?? { backend: original.backend, model: original.model, account: null };
   // 互換の接続先の候補は、接続先の状態（確認に失敗・キーを読めない・消した）を見て確かめる
-  const endpoints = parsed.endpoint ? await routingEndpoints([parsed.endpoint]) : [];
-  const check = checkCandidate(candidate, { usage: routingUsage.snapshot(), settings: routingSettingsCache, now: Date.now(), blocked: slotBlocked, endpoints });
+  // やり直す先の作業場所のフォルダーの層を重ねた設定で確かめる
+  const settings = await routingSettingsFor(original.worktree?.origin ?? original.cwd);
+  const endpoints = parsed.endpoint ? await routingEndpoints([parsed.endpoint], settings) : [];
+  const check = checkCandidate(candidate, { usage: routingUsage.snapshot(), settings, now: Date.now(), blocked: slotBlocked, endpoints });
   if (parsed.backend === from.backend && parsed.model === from.model && (check.account ?? null) === (from.account ?? null) && (check.endpoint ?? null) === (from.endpoint ?? null))
     throw new Error(t('routing.retry.same'));
   const child = getBackend(parsed.backend);
@@ -2479,7 +2503,7 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   const request = agentTasks.request(original.taskId);
   const routing = manualRouting({ kind: original.routing?.kind ?? null, candidate, check, of: original.taskId, from,
     // 子の思考の強さは、その候補が属する段の値（元の段にあればそれ）
-    effortTier: effortTierFor({ settings: routingSettingsCache, candidate, preferred: original.routing?.tier ?? original.routing?.baseTier ?? null }) });
+    effortTier: effortTierFor({ settings, candidate, preferred: original.routing?.tier ?? original.routing?.baseTier ?? null }) });
   const task = await agentTasks.call(owner, 'pleiad_delegate', { kind: routing.kind, task: request.task, ...(request.title ? { title: request.title } : {}), ...(request.context ? { context: request.context } : {}),
     cwd: original.worktree?.origin ?? original.cwd, isolate: Boolean(original.worktree), backend: parsed.backend, model: parsed.model, account: check.account ?? '', routing, mode: decided.mode }, undefined, await agentLocaleFor(owner));
   // 子が使い始めるので、振り分けに使う使用量を取り直しておく（待たない）
@@ -4135,7 +4159,7 @@ const completionNotices = createCompletionNotices({
 async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCOPE, folder } = {}) {
   assertBackendAllowed(backendId);
   if (key === 'backend') assertBackendAllowed(value);
-  const prefs = scope === HOST_SCOPE
+  const prefs = scope === HOST_SCOPE && !FIELD_KEYS.includes(key)
     ? await store.setPref(key, value, backendId)   // ops-allow-setpref: prefs.json への書き込みの出口（設定の一覧 core/ops/settings.mjs と、既定の記憶だけがここを通る）
     : await store.setScopedPref(key, value, backendId, { scope, folder });
   prefsSaved(prefs, { quiet });
@@ -4168,6 +4192,7 @@ async function resetPrefs(keys, backendId, where) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
+  // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の ENABLED_ONLY）
   const prefs = await store.resetScopedPref(keys, backendId, { ...where, check });
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
@@ -4913,12 +4938,13 @@ function settingsChanged(keys, actor = { by: 'human' }) {
  */
 async function applyAutoCompaction(settings, where) {
   if (where && where.scope !== HOST_SCOPE) {
-    const prefs = await savePref('autoCompaction', settings, undefined, { quiet: true, ...where });
+    const prefs = await savePref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings), undefined, { quiet: true, ...where });
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
     return settings;
   }
-  return useCompaction(settings, () => store.setPref('autoCompaction', settings));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
+  // 保存するのは変えられる項目（enabled）だけ。前の版が書いた数（minTokens など）は消さずに残す（core/compaction-settings.mjs の compactionForSave）
+  return useCompaction(settings, async () => store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings)));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
 }
 
 /** 頂の自動圧縮の設定（壊れていれば既定） */
@@ -4963,35 +4989,49 @@ async function applyContextRebuild(enabled) {
 }
 
 /**
- * 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目は既定に戻す）。全体を検証してから保存する。
- * where（{ scope, folder }）がアカウントの範囲なら、アカウントの値に重ねて層へ書く（この PC で効く値は頂から読み直す）
+ * 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目はその範囲の値を外す）。全体を検証してから保存する。
+ * where（{ scope, folder }）の層には、その層で変えた項目だけを置く（広い層・この PC から継いだ値は写さない）。効く値は層を項目ごとに重ねて検証し、
+ * この PC で効く値は頂から読み直す。その層の項目が無くなれば層のキーごと外して、広い層を継ぐ
  */
 async function applyRoutingSettings(patch, where) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(t('routing.settings.notObject', { key: 'settings' }));
   const scope = where?.scope ?? HOST_SCOPE;
-  const raw = { ...migrateLegacySettings(viewAt(await store.getPrefs(), scope, where?.folder).delegationRouting ?? {}).raw };
-  const changes = migrateLegacySettings(patch).raw;
-  for (const [key, value] of Object.entries(changes)) { if (value === null) delete raw[key]; else raw[key] = structuredClone(value); }
-  for (const key of RETIRED_KEYS) delete raw[key];
-  let settings;
-  try { settings = normalizeSettings(raw, { strict: true }); } catch (e) { throw routingSettingsError(e); }
-  if (managedBackendIds) {
-    for (const candidates of Object.values(changes.tiers ?? {})) {
-      for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
-    }
-    settings = managedRoutingSettings(settings);
-    if (raw.tiers) raw.tiers = settings.tiers;
-  }
-  // 段から外した候補の上書きは保存しない（外して入れ直したときに前の上書きが付かない）
-  const efforts = pruneEfforts(raw.efforts, settings);
-  if (efforts) raw.efforts = efforts; else delete raw.efforts;
-  const prefs = await savePref('delegationRouting', Object.keys(raw).length ? raw : null, undefined, { scope, folder: where?.folder });
-  await useRoutingSettings(scope === HOST_SCOPE ? settings : effectiveRouting(prefs));
+  const layer = { scope, folder: where?.folder };
+  let own, settings;
+  try {
+    ({ own, settings } = layerRouting(await store.getPrefs(), patch, layer, {
+      check: (changes) => {
+        if (!managedBackendIds) return;
+        for (const candidates of Object.values(changes.tiers ?? {})) {
+          for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
+        }
+      },
+      manage: managedBackendIds ? managedRoutingSettings : undefined,
+    }));
+  } catch (e) { throw routingSettingsError(e); }
+  const prefs = await savePref('delegationRouting', Object.keys(own).length ? own : null, undefined, layer);
+  await useRoutingSettings(effectiveRouting(prefs));
   return settings;
 }
 
 /** 頂の委譲の設定（この PC で効く値） */
 const effectiveRouting = (prefs) => managedRoutingSettings(normalizeSettings(prefs.delegationRouting));
+
+/**
+ * 会話の作業フォルダー（cwd）で効く委譲の設定。この PC で効く値（routingSettingsCache）に、そのフォルダーの層の項目を重ねる
+ * （core/delegation-routing.mjs の routingAtFolder）。フォルダーの層に項目が無ければ routingSettingsCache そのもの
+ */
+async function routingSettingsFor(cwd) {
+  if (!cwd) return routingSettingsCache;
+  // フォルダーを引けない（無い場所など）ときは、フォルダーの層が無いものとして、この PC で効く値を使う
+  const folder = await repoDefaultKey(cwd).catch(() => null);
+  return routingAtFolder(await store.getPrefs(), folder, { manage: managedRoutingSettings }) ?? routingSettingsCache;
+}
+/** フォルダーの層を持つフォルダーすべての、効く委譲の設定（使用量の見回りが、フォルダーの層だけの候補も読むため） */
+async function folderRoutingSettings() {
+  const prefs = await store.getPrefs();
+  return Object.keys(layersOf(prefs).folders).flatMap(folder => routingAtFolder(prefs, folder, { manage: managedRoutingSettings }) ?? []);
+}
 
 /** この PC で効く委譲の設定を入れ替えて、使用量の見回りと配信を合わせる */
 async function useRoutingSettings(settings) {
@@ -7572,7 +7612,7 @@ const opsRemote = {
   // agentLines: この PC の AI からほかの PC へ任せる線の、ホストごとの状態（main が持つ。デスクトップ版の外では null）
   status: async () => ({ ...(await remoteStatus()), agentLines: await remoteAgentLinesNow() }),
   setResident: async (patch) => {
-    await residentPrefs.set({ keepRunning: patch.keepRunning, sleep: patch.sleep });
+    await residentPrefs.set({ sleep: patch.sleep });
     const status = await remoteStatus();
     emitGlobal({ type: 'remoteStatus', status, sessionId: null });
     postResident({ status });
@@ -8784,8 +8824,8 @@ const computerBridge = computerDriver ? createComputerBridge({
     rememberSession: async (sessionId, ids) => store.setSessionData(sessionId, 'computerApps', [...new Set([...((await store.get(sessionId)).computerApps ?? []), ...ids])]),
     rememberAlways: async app => { const prefs = await store.rememberComputerApp(app); emitGlobal({ type: 'prefs', sessionId: null, prefs, locale }); },
     markIntroduced: async () => {
-      const current = normalizeComputerUse((await store.getPrefs()).computerUse);
-      if (!current.introduced) await savePref('computerUse', { ...current, introduced: true });
+      if (normalizeComputerUse((await store.getPrefs()).computerUse).introduced) return;
+      emitGlobal({ type: 'prefs', sessionId: null, prefs: await store.markComputerIntroduced(), locale });
     },
   },
   // wait_until の問い。キーは設定 › コンピューターの操作で人が選んだもの（computer:decider。Pleiad Plus か OpenRouter のキー）。選ぶまでは via が null で、画面を送らない
@@ -9504,7 +9544,7 @@ agentTasks = await createAgentTasks({
     // アカウントを書かない固定の委譲は、段ごとの候補に入っているアカウントだけを使う（継ぐアカウントが入っていなければ段の中から選ぶ）。
     // 互換の接続先はアカウントを使わないので見ない
     const tierRule = !auto && !chosen && !endpoint && Boolean(accountKind(backend)) && (await accountRows(backend)).length > 0;
-    const account = routedEndpoint ? '' : tierRule ? await tierAccountFor(backend, carried, typeof args.model === 'string' ? args.model : null, lng) : carried;
+    const account = routedEndpoint ? '' : tierRule ? await tierAccountFor(backend, carried, typeof args.model === 'string' ? args.model : null, lng, cwd) : carried;
     if (!endpoint) backend = await backendForAccount(backend, await accountResolve(backend, account));
     // 明示したモデルは全 backend でその文字列を送る。正式な ID は正確に一致する行だけ読み替え、未掲載による拒否はしない。
     const asked = auto ? args.model : await canonicalModel(backend, args.model, cwd, endpoint);
@@ -9517,7 +9557,7 @@ agentTasks = await createAgentTasks({
     if (auto && model !== args.model) throw new Error(agentT(lng, 'routing.modelUnavailable', { model: args.model, backend: backend.id }));
     // 自動の振り分け・人が選び直した委譲の子の強さは、上書き → 段の既定 → そのモデルに合わせる。
     // 振り分けでは断らず、モデルが持たない強さは合わせて記録に残す。固定の委譲は依頼元が書いた値のまま（検証する）
-    const { effort, decided } = auto ? await routedEffort({ settings: routingSettingsCache, tier: manual ? args.routing.effortTier ?? null : args.routing.tier ?? null,
+    const { effort, decided } = auto ? await routedEffort({ settings: await routingSettingsFor(cwd), tier: manual ? args.routing.effortTier ?? null : args.routing.tier ?? null,
       candidate: candidateId(backend.id, model, accountKind(backend) && !endpoint ? account || null : null, endpoint || null), backend, model, cwd, endpoint })
       : { effort: args.effort !== undefined
       ? await validateEffort(backend, args.effort, model, cwd, await endpointRow(endpoint), { allowUnlistedModel: true })
@@ -9581,7 +9621,12 @@ agentTasks = await createAgentTasks({
     const owner = task.parentSessionId;
     const prev = task.routing ?? {};
     const continuing = Boolean(failed?.triedLimits);
-    if (continuing && !routingSettingsCache.enabled) return null;
+    // タスクの worktree が生きていればその中で、無ければ（先の完了で片付けられた）元の場所で走らせる
+    const wt = task.worktree ? await worktreeHost.worktrees.get(task.worktree.id).catch(() => null) : null;
+    const cwd = wt?.path ?? task.worktree?.origin ?? task.cwd;
+    // 委譲した作業場所のフォルダーの層を重ねた設定で選び直す
+    const settings = await routingSettingsFor(cwd);
+    if (continuing && !settings.enabled) return null;
     const lng = await agentLocaleFor(owner);
     const oldSessionId = task.sessionId;
     // 失敗した候補を外す。上限で続ける場合は、同じターンで試した枠だけを再試行しない。
@@ -9595,9 +9640,6 @@ agentTasks = await createAgentTasks({
       modelRejects.record({ backend: prev.target.backend, model: prev.target.model,
         account: prev.target.endpoint ? endpointSlot(prev.target.endpoint) : limitAccount(prev.target.backend, prev.target.account), message: failed.error });
     const judged = { judge: prev.judge ?? 'none', signals: prev.signals ?? null, probabilities: prev.probabilities ?? null, fallback: prev.fallback ?? null };
-    // タスクの worktree が生きていればその中で、無ければ（先の完了で片付けられた）元の場所で走らせる
-    const wt = task.worktree ? await worktreeHost.worktrees.get(task.worktree.id).catch(() => null) : null;
-    const cwd = wt?.path ?? task.worktree?.origin ?? task.cwd;
     // 選んだ候補を確かめ直す（routeDelegation の preflight と同じ。一覧では裁かず、走らせない版は次の候補へ）
     const child = continuing ? await store.get(oldSessionId) : null;
     const source = continuing ? getBackend(child?.backend ?? task.backend) : null;
@@ -9608,17 +9650,17 @@ agentTasks = await createAgentTasks({
     const loginBlocked = (b, a) => loggedOut.some(x => x.backend === b && (x.account || '') === (a || '')) ? { reason: 'login_expired' } : null;
     // 枠の口（a）は、互換の接続先の候補では endpoint:<id>（endpointSlot）。候補の id へ戻して試した枠を引く
     const slotCandidate = (b, m, a) => String(a ?? '').startsWith('endpoint:') ? candidateId(b, m, null, a.slice('endpoint:'.length)) : candidateId(b, m, a || null);
-    const endpoints = await routingEndpoints();
+    const endpoints = await routingEndpoints([], settings);
     for (;;) {
       const blocked = continuing ? (b, m, a) => loginBlocked(b, a) ?? slotBlocked(b, m, a)
         ?? (rejected[slotCandidate(b, m, a)] ? { reason: rejected[slotCandidate(b, m, a)] } : null) : slotBlocked;
-      ({ ok, routing: next } = route({ kind: prev.kind, judged, settings: routingSettingsCache, usage: routingUsage.snapshot(), now: Date.now(),
+      ({ ok, routing: next } = route({ kind: prev.kind, judged, settings, usage: routingUsage.snapshot(), now: Date.now(),
         rejected: continuing ? {} : rejected, blocked, endpoints }));
       if (!ok) {
         // モデルを断られた後に候補が尽きた: 振り分けの失敗と同じ集計の文面で失敗にする（今の routing.exhausted と同じ見せ方）
         if (!failed?.modelRejected) return null;
         const skipped = formatSkippedCandidates(next.skipped);
-        return { exhausted: agentT(lng, 'routing.exhausted', { kind: prev.kind, difficulty: next.difficulty, avoidPercent: routingSettingsCache.avoidPercent, skipped }) };
+        return { exhausted: agentT(lng, 'routing.exhausted', { kind: prev.kind, difficulty: next.difficulty, avoidPercent: settings.avoidPercent, skipped }) };
       }
       const confirmed = await confirmRoutingTarget(next.target, cwd).catch(() => null);
       if (confirmed) {
@@ -9637,7 +9679,7 @@ agentTasks = await createAgentTasks({
       }
       rejected[targetCandidate(next.target)] = getBackend(next.target.backend) ? 'model_unknown' : 'unavailable';
     }
-    const { decided, effort } = await routedEffort({ settings: routingSettingsCache, tier: next.tier ?? null,
+    const { decided, effort } = await routedEffort({ settings, tier: next.tier ?? null,
       candidate: candidateId(backend.id, model, account || null, endpoint || null), backend, model, cwd, endpoint });
     const modes = backend.modes();
     const mode = continuing ? switchMode : modes[task.mode] ? task.mode : firstMode(modes);

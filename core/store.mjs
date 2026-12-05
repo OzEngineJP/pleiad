@@ -38,7 +38,7 @@ import { openData } from "./data-schema.mjs";
 import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELD } from "./db.mjs";
 import { COMPUTER_APP_LIMIT, computerAppRow, computerUsePrefs } from "../web/computer-prefs.mjs";
 import { BROWSER_SITE_LIMIT } from "../web/operation-access.mjs";
-import { HOST, PER_BACKEND_KEYS, importTop, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
+import { FIELD_KEYS, HOST, PER_BACKEND_KEYS, importTop, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
 
 const DIR = defaultDataDir();
 const PREFS = path.join(DIR, "prefs.json");
@@ -313,11 +313,12 @@ async function readScoped() {
 /**
  * 範囲（{ scope: account|host|folder, folder }）を決めて既定を上書きする。host は setPref と同じ。null は、その範囲で
  * account・folder は自分の値を消し（広い範囲を継ぐ）、host は既定にする（前の口と同じ）。人間が明示的に選んだときだけ呼ぶ。
+ * 項目ごとに層を重ねるキー（FIELD_KEYS）は、host も層へ直接書く（value はその層で持つ項目だけ。頂は層から組み直す）。
  */
 export async function setScopedPref(key, value, backendId, { scope = HOST, folder } = {}) {
   return exclusive(async () => {
     const read = await readScoped();
-    const all = scope === HOST ? withTopValue(read, key, value, backendId) : withScopedValue(read, key, value, backendId, { scope, folder });
+    const all = scope === HOST && !FIELD_KEYS.includes(key) ? withTopValue(read, key, value, backendId) : withScopedValue(read, key, value, backendId, { scope, folder });
     await prefs.write(all);
     return { ...all };
   });
@@ -379,6 +380,18 @@ export async function rememberComputerApp(app) {
     const current = computerUsePrefs(read);
     const rows = [...current.alwaysAllowed.filter(r => r.id !== row.id), row];
     const all = imported({ ...read, computerUse: { ...current, alwaysAllowed: rows.slice(-COMPUTER_APP_LIMIT) } });
+    await prefs.write(all);
+    return { ...all };
+  });
+}
+
+/** 初回の案内を出したと覚える（computerUse.introduced。設定ではなく内部の記録なので、設定の書き込みの口を通さずに書く） */
+export async function markComputerIntroduced() {
+  return exclusive(async () => {
+    const read = await prefs.read();
+    const current = computerUsePrefs(read);
+    if (current.introduced) return { ...read };
+    const all = imported({ ...read, computerUse: { ...(read.computerUse && typeof read.computerUse === 'object' ? read.computerUse : {}), ...current, introduced: true } });
     await prefs.write(all);
     return { ...all };
   });

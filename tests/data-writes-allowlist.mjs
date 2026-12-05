@@ -37,6 +37,9 @@ export const DATA_WRITES = [
   { file: 'core/workspace-data/store.mjs', sites: 2, targets: [
     { name: 'workspace-attachments/<SHA-256>（保存中は同じ場所の .<UUID>.tmp）', limit: '同じ内容の添付ファイルは 1 ファイル。添付元と同じ大きさで保存後は書き換えない', reason: '元のバイト列を保存し、ページとの対応は DB の行に置く。一時ファイルへの書き込みを終えてから名前を変える' },
   ] },
+  { file: 'core/data-schema.mjs', sites: 1, targets: [
+    { name: 'fresh-install.json', limit: '固定（{ createdAt }）。flag wx で 1 回だけ', reason: '新しく入れた置き場の印。最初の起動が、データの形を作る前に書く。増えない' },
+  ] },
   { file: 'core/review-mode.mjs', sites: 1, targets: [
     { name: 'review-data.json', limit: '固定（{ review, createdAt }）', reason: '審査モードの置き場の印。空の置き場に起動のとき 1 回だけ書く' },
   ] },
@@ -203,6 +206,7 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/secrets.mjs', sites: 1, targets: [
     { name: 'secrets.json', limit: '秘密情報と変数の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json）。最後の入力（lastUse）は項目ごとに 1 つを上書き', reason: '設定の台帳。名前・種類・使い道・メモ・変数の値だけ。固定の小ささ' },
+    { name: 'secrets-account.json', limit: 'アカウントの層の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json の account:<id>）と持ち主の uid 1 つ', reason: '設定の台帳。この PC の層と同じ形で、同期で受けた項目もここに書く。固定の小ささ' },
   ] },
   { file: 'core/compat-endpoints.mjs', sites: 3, targets: [
     { name: 'compat-endpoints.json', limit: '互換の接続先。ユーザーが数個作る', reason: '設定の台帳' },
@@ -228,7 +232,7 @@ export const DATA_WRITES = [
     { name: 'hooks-agents.broken-<日時>.json', limit: '読めないファイルを修復・戻すの操作で直すたびに 1 個（名前を変えるだけで中身は書かない）', reason: '読めない選択のファイルの退避（「保存」）' },
   ] },
   { file: 'core/secret-store.mjs', sites: 8, targets: [
-    { name: 'mcp-secrets.json・agent-account-secrets.json・compat-endpoint-secrets.json・voice-secrets.json・api-key-secrets.json・secret-values.json・webhook-secrets.json・remote/secrets.json・plus-secrets.json', limit: 'MCP サーバー・アカウント・接続先・API キー（MAX_KEYS=200）・秘密情報（MAX_ITEMS=500）・端末の数・Plus のセッション 1 件。ユーザーが数個', reason: '暗号化した秘密。1 件ごとに小さい' },
+    { name: 'mcp-secrets.json・agent-account-secrets.json・compat-endpoint-secrets.json・voice-secrets.json・api-key-secrets.json・secret-values.json・webhook-secrets.json・remote/secrets.json・plus-secrets.json', limit: 'MCP サーバー・アカウント・接続先・API キー（MAX_KEYS=200）・秘密情報（この PC の層とアカウントの層、それぞれ MAX_ITEMS=500）・端末の数・Plus のセッション 1 件。ユーザーが数個', reason: '暗号化した秘密。1 件ごとに小さい' },
     { name: '<上の秘密ファイル>.lock', limit: '固定の小ささ（pid だけ）', reason: 'ロックファイル' },
   ] },
   { file: 'core/remote/devices.mjs', sites: 2, targets: [

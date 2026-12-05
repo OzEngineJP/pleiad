@@ -1,9 +1,11 @@
 // ホストとして常駐する設定（docs/specs/remote-relay.md）。デスクトップ版のホストだけが使う。
 //
-//   <data>/remote/resident.json  { keepRunning, sleep }
-//     keepRunning  リモートが有効な間、窓を閉じてもホストを続けてトレイに残す（既定 true）
-//     sleep        'working'（作業中だけ防ぐ。既定）| 'off'（防がない）
-//                  以前の 'always'（リモートが有効な間は防ぐ）は廃止。読んだら 'working' にして書き直す
+//   <data>/remote/resident.json  { sleep }
+//     sleep  'off'（防がない。既定）| 'working'（作業中だけ防ぐ）
+//            以前の 'always'（リモートが有効な間は防ぐ）は廃止。読んだら 'working' にして書き直す
+//
+// 窓を閉じても常駐するかは設定ではない。リモートが有効か有効なルーティンがあれば、いつもトレイに残す（desktop/resident.cjs）。
+// 前の版が書いた keepRunning は読まずに捨てる。ファイルには消さずに残す（前の版へ戻したとき、その値で動く）。
 //
 // 設定はサーバーに置く（リモートの窓からも見える・触れる）。実際のトレイとスリープの抑止は Electron の main が持つので、
 // サーバーは状態が変わるたびに residentSignal を parentPort で送る（desktop/resident.cjs が受ける）。
@@ -12,41 +14,41 @@ import path from 'node:path';
 import { readJson, writeJson } from './devices.mjs';
 
 export const SLEEP_MODES = Object.freeze(['working', 'off']);
-export const DEFAULT_RESIDENT = Object.freeze({ keepRunning: true, sleep: 'working' });
+export const DEFAULT_RESIDENT = Object.freeze({ sleep: 'off' });
 /** 廃止した規則と、移す先 */
 const RETIRED_SLEEP = Object.freeze({ always: 'working' });
 
-/** 読んだ値を正しい形に丸める。廃止した規則は移す先へ、知らない値は既定へ */
+/** 読んだ値を正しい形に丸める。廃止した規則は移す先へ、知らない値・廃止した項目（keepRunning）は捨てて既定へ */
 export function normalizeResident(raw) {
   const sleep = RETIRED_SLEEP[raw?.sleep] ?? raw?.sleep;
-  return {
-    keepRunning: typeof raw?.keepRunning === 'boolean' ? raw.keepRunning : DEFAULT_RESIDENT.keepRunning,
-    sleep: SLEEP_MODES.includes(sleep) ? sleep : DEFAULT_RESIDENT.sleep,
-  };
+  return { sleep: SLEEP_MODES.includes(sleep) ? sleep : DEFAULT_RESIDENT.sleep };
 }
 
 /** 置き場。値はメモリにも持ち、get() は読み込み前でも既定を返す（状態の組み立てを待たせない） */
 export function createResidentPrefs({ dataDir }) {
   const file = path.join(dataDir, 'remote', 'resident.json');
   let current = { ...DEFAULT_RESIDENT };
+  // 読んだファイルの中身そのもの。書くときはこの上に変える項目だけを重ね、前の版の項目（keepRunning）を消さない
+  let stored = {};
   let chain = Promise.resolve();
   const loaded = readJson(file, {}).then(async raw => {
-    current = normalizeResident(raw);
+    stored = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    current = normalizeResident(stored);
     // 廃止した規則が残っていたら、移した値で書き直す（次からは読み替えずに済む）
-    if (Object.hasOwn(RETIRED_SLEEP, raw?.sleep)) await writeJson(file, current).catch(() => {});
+    if (Object.hasOwn(RETIRED_SLEEP, stored.sleep)) await writeJson(file, { ...stored, ...current }).catch(() => {});
   }, () => {});
   return {
     file,
     loaded,
     get: () => ({ ...current }),
-    /** { keepRunning?, sleep? }。形の違う値は投げる */
+    /** { sleep? }。形の違う値は投げる。前の版の keepRunning が来ても受けて捨てる */
     set(patch = {}) {
-      if (patch.keepRunning !== undefined && typeof patch.keepRunning !== 'boolean') throw new TypeError('keepRunning must be a boolean');
       if (patch.sleep !== undefined && !SLEEP_MODES.includes(patch.sleep)) throw new TypeError(`sleep must be one of ${SLEEP_MODES.join(', ')}`);
       const run = chain.catch(() => {}).then(async () => {
         await loaded;
-        const next = normalizeResident({ ...current, ...patch });
-        await writeJson(file, next);
+        const next = normalizeResident({ ...current, ...(patch.sleep !== undefined ? { sleep: patch.sleep } : {}) });
+        await writeJson(file, { ...stored, ...next });
+        stored = { ...stored, ...next };
         current = next;
         return { ...current };
       });
@@ -75,7 +77,6 @@ export function residentSignal({ status, prefs, work, locale, routines = 0 }) {
   return {
     remote: status?.enabled === true,
     routines: Number.isSafeInteger(routines) && routines > 0 ? routines : 0,
-    keepRunning: p.keepRunning,
     sleep: p.sleep,
     working: (work?.count ?? turns + waiting) > 0,
     running: turns,

@@ -10,7 +10,7 @@ export const COGNITION_VENDOR_KINDS = Object.freeze({ 'cognition.ai/errorKind': 
 /**
  * Devin（`devin acp`）の ACP の口。共通の実装は core/backends/acp-client.mjs で、ここは Devin 固有の差だけ:
  *   session/update 以外の通知（_cognition.ai/compaction などの ext_notification）を onNotification へ・
- *   断られた依頼に載せる安全な印（acpLimit・configRejected）・上限を超えた行の知らせ（onOverflow。改行を待たずに分かる）
+ *   断られた依頼に載せる安全な印（backendLimit・configRejected）・上限を超えた行の知らせ（onOverflow。改行を待たずに分かる）
  * held: 保持役の子に載せた CLI の口（core/backends/acp-held.mjs の createHeldAcp）。無ければ今の形（spawnCli）
  * adopt: 付け直し（{ promptId }。走っている session/prompt の応答を拾い直す）。initialize も session の作成も送らない
  */
@@ -29,7 +29,7 @@ export class DevinAcp extends AcpClient {
       decorateError: (reject, { error, method, params }) => {
         // 構造化した安全な印だけを載せる（wire の message/data/trace id はここから外へ出さない）
         const limit = acpTurnLimit(error);
-        if (limit) reject.acpLimit = limit;
+        if (limit) reject.backendLimit = limit;
         // 設定の値を CLI が断った印（-32602 Invalid params）。どの設定か（configId）だけを載せ、
         // モデル・思考の強さの断りを kind: 'model' の失敗として扱わせる
         if (error.code === -32602 && method === 'session/set_config_option' && typeof params?.configId === 'string') {

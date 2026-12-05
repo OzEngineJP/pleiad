@@ -168,7 +168,7 @@ export class AgyAcp extends AcpClient {
         // 構造化した安全な印だけを載せる（wire の message はここから外へ出さない）
         const text = String(error?.message ?? '');
         const limit = antigravityLimit(text);
-        if (limit) reject.acpLimit = limit;
+        if (limit) reject.backendLimit = limit;
         if (SIGNATURE_RE.test(text)) reject.thoughtSignature = true;
         // 設定の値を agy が断った印（-32602 Invalid params）。どの設定か（configId）だけを載せる
         if (error?.code === -32602 && method === 'session/set_config_option' && typeof params?.configId === 'string') {

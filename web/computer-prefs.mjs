@@ -1,5 +1,6 @@
 // prefs.json の computerUse（docs/specs/desktop.md「設定と会話のデータ」）。画面とサーバーで同じ検査と既定を使う。
 // 形を検査して作り直す（知らない項目は捨てる）ので、画面から来た値をそのまま保存しない。
+// introduced（初回の案内を出したか）は設定ではなく内部の記録。保存してある値は残すが、設定の書き込み（validComputerUse）では受けない
 
 export const COMPUTER_APP_LIMIT = 500;
 const ID_LIMIT = 1000;
@@ -40,12 +41,12 @@ export function computerUsePrefs(prefs) {
 
 /**
  * setPref { key: 'computerUse', value } の検査。渡された項目だけを current に重ねて作り直す。
- * 形が違えば null。渡されなかった項目（introduced など）は保存してある値を残す
+ * 形が違えば null。渡されなかった項目は保存してある値を残す。introduced は渡されても受けず、保存してある値のまま
  */
 export function validComputerUse(value, current = DEFAULT_COMPUTER_USE) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const next = { ...current };
-  for (const key of ['enabled', 'allowAllApps', 'introduced']) {
+  for (const key of ['enabled', 'allowAllApps']) {
     if (value[key] === undefined) continue;
     if (typeof value[key] !== 'boolean') return null;
     next[key] = value[key];

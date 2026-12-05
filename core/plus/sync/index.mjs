@@ -31,6 +31,8 @@ const defaultTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout
  * @param {string} o.dataDir
  * @param {object|null} [o.settings]        createSyncSettings の結果
  * @param {object|null} [o.settingsEvents]  { subscribe(fn) }（設定の変更の配信）
+ * @param {object|null} [o.accountSecrets]  秘密情報のアカウントの層の口（core/secrets.mjs の accountSync）。無ければ運ばない
+ * @param {object|null} [o.accountSecretsEvents]  { subscribe(fn) }（アカウントの層を人が変えた知らせ。同期で受けた変更は知らせない）
  * @param {(line: string) => void} [o.log]
  * @param {() => unknown} [o.onHostLost]  api が 403 host を返した（createPlusHost の recheck を渡す）
  * @param {(() => Promise<object|null>|object|null)|null} [o.identity]  ホストの鍵（remote の store.peekIdentity）。同期の券に使う
@@ -38,6 +40,7 @@ const defaultTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout
  * @param {object} [o.clock] @param {Function} [o.watch]  試験の差し替え用
  */
 export function createPlusSync({ session, host, secrets, dataDir, settings = null, settingsEvents = null,
+  accountSecrets = null, accountSecretsEvents = null,
   log = () => {}, onHostLost = async () => {}, identity = null, issuer = null, clock, watch }) {
   const listeners = new Set();
   const uid = () => session.snapshot?.()?.account?.uid ?? null;
@@ -47,12 +50,12 @@ export function createPlusSync({ session, host, secrets, dataDir, settings = nul
   /** 同期の口（券を付ける）。前の版の api では券を付けずに呼ぶ */
   const syncClient = ticket ? { request: (m, p, o) => ticket.request(m, p, o) } : session.client;
   const keys = createSyncKeys({ client: session.client, ticket, secrets, uid, hostId, log, onShared: to => engine?.noteShared(to) });
-  const targets = createSyncTargets({ dataDir, settings, log });
+  const targets = createSyncTargets({ dataDir, settings, accountSecrets, uid, log });
   let runningUid = null;   // 回している uid
   let held = null;         // engine が api の 403 で止まった: { readAt }（止まったときの accountReadAt）
   let accountCleanup = null;
   engine = createSyncEngine({
-    client: syncClient, keys, targets, dataDir, uid, hostId, log, settingsEvents,
+    client: syncClient, keys, targets, dataDir, uid, hostId, log, settingsEvents, secretsEvents: accountSecretsEvents,
     ...(clock ? { clock } : {}), ...(watch ? { watch } : {}),
     onHostLost: async () => {
       try { await onHostLost(); } catch {}
