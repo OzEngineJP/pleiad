@@ -86,18 +86,18 @@ test('settings sync lives on its own page: the switch with Plus, a note without 
   expect(screen.getByText('設定の同期は Pleiad Plus にログインすると使えます。')).toBeDefined();
 });
 
-test('the distribution channel is a pair of buttons that sends only the channel', async () => {
+test('the distribution channel switches send only the channel', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: '1.0.0', releases: [] }) })));
   const base = { phase: 'current', enabled: true, version: '1.0.0', channel: 'stable' };
   const update = vi.fn(async (name: string, value?: unknown) => name === 'preferences' ? { ...base, channel: (value as { channel: string }).channel } : base);
   const source = createUpdateSettings({ desktop: { update }, open: vi.fn(), hasUpdate: vi.fn(), lock: vi.fn(), presentNotices: vi.fn(), focusSettings: vi.fn() });
   render(<UpdateSettings source={source} t={translate} />);
-  const stable = await screen.findByRole('button', { name: '正式版' });
-  expect(stable.getAttribute('aria-pressed')).toBe('true');
-  expect(screen.queryAllByRole('switch')).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button', { name: 'ベータ' }));
+  const beta = await screen.findByRole('switch', { name: '先行版も受け取る' });
+  expect(beta.getAttribute('aria-checked')).toBe('false');
+  expect(screen.getByRole('switch', { name: 'α 版を受け取る' }).getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(beta);
   await waitFor(() => expect(update).toHaveBeenCalledWith('preferences', { channel: 'beta' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'ベータ' }).getAttribute('aria-pressed')).toBe('true'));
+  await waitFor(() => expect(screen.getByRole('switch', { name: '先行版も受け取る' }).getAttribute('aria-checked')).toBe('true'));
   source.dispose();
 });
 
