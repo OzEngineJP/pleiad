@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { MIGTEST, VARIANTS, assertMacMigtestIsolated, feedYaml, feedZipName, writeJson, repoRoot } from './lib.mjs';
 
 const root = repoRoot;
@@ -36,6 +37,10 @@ const SETTLE_TIMEOUT_MS = 30 * 1000;
 const DIAG_TIMEOUT_MS = 40 * 1000;
 const LOG_TAIL_LINES = 60;
 const LOG_TAIL_CHARS = 6000;
+const DESCRIBE_ERROR_CHARS = 200;
+const REPORT_ERROR_CHARS = 300;
+export const SQUIRREL_REJECT_DOMAIN = 'SQRLUpdaterErrorDomain';
+export const SQUIRREL_REJECT_MESSAGE = 'Could not locate update bundle';
 const REDACTED_KEYS = new Set(['ciphertext', 'value']);
 const results = [];
 // 今走っている項目の記録の入れ物。起こしたプロセスの結果・確かめの 1 つずつ・片付けの警告が入る
@@ -282,7 +287,53 @@ function eventNames(report) {
 
 function describeReport(report) {
   if (!report) return 'no report file';
-  return `phase=${report.phase ?? '-'} last=${report.last ?? eventNames(report).at(-1) ?? '-'} error=${String(report.error ?? '-').slice(0, 200)} events=[${eventNames(report).join(', ')}]`;
+  const meta = [report.domain ? `domain=${report.domain}` : null, report.code != null ? `code=${report.code}` : null].filter(Boolean).join(' ');
+  return `phase=${report.phase ?? '-'} last=${report.last ?? eventNames(report).at(-1) ?? '-'}${meta ? ` ${meta}` : ''} error=${String(report.error ?? '-').slice(0, DESCRIBE_ERROR_CHARS)} events=[${eventNames(report).join(', ')}]`;
+}
+
+/**
+ * 項目 b（id をまたぐ Squirrel 更新の断り）の結果を判定する。
+ * update-available → update-downloaded の後に、SQRLUpdaterErrorDomain の断り（Could not locate update bundle を含む）で終わり、
+ * かつアプリが元の id・元の版のままであることだけを ok とする。断りの文が無い・別のエラー・途中のまま終わったのは not ok。
+ */
+export function evaluateSquirrelCrossIdRejection({
+  report,
+  actualVersion,
+  actualBundleId,
+  expectedVersion = VARIANTS.old101.version,
+  expectedBundleId = MIGTEST.oldId,
+}) {
+  if (!report || report.phase !== 'error' || report.ok === true) {
+    return { ok: false, reason: `cross-id Squirrel update was not refused with an error: ${describeReport(report)}` };
+  }
+  const names = eventNames(report);
+  const availableAt = names.indexOf('updater:update-available');
+  const downloadedAt = names.indexOf('updater:update-downloaded');
+  if (availableAt < 0 || downloadedAt < 0 || downloadedAt <= availableAt) {
+    return { ok: false, reason: `the 2.0.0 update was refused before Squirrel looked at it, so this does not show the cross-id refusal (${describeReport(report)})` };
+  }
+  const errorIndices = names.reduce((list, name, index) => (name === 'updater:error' || name === 'native:error' ? [...list, index] : list), []);
+  const lastName = names.at(-1);
+  if (errorIndices.length === 0 || errorIndices[0] <= downloadedAt || (lastName !== 'updater:error' && lastName !== 'native:error')) {
+    return { ok: false, reason: `cross-id Squirrel update did not end with an error after update-downloaded (${describeReport(report)})` };
+  }
+  const message = typeof report.error === 'string' ? report.error : '';
+  if (report.domain !== SQUIRREL_REJECT_DOMAIN || !message.includes(SQUIRREL_REJECT_MESSAGE)) {
+    return { ok: false, reason: `cross-id Squirrel update failed with an unexpected error instead of ${SQUIRREL_REJECT_DOMAIN} (${describeReport(report)})` };
+  }
+  if (actualVersion !== expectedVersion) {
+    return { ok: false, reason: `cross-id Squirrel update replaced the app (version=${actualVersion}, expected=${expectedVersion})` };
+  }
+  if (actualBundleId !== expectedBundleId) {
+    return { ok: false, reason: `cross-id Squirrel update changed the bundle id (bundleId=${actualBundleId}, expected=${expectedBundleId})` };
+  }
+  return {
+    ok: true,
+    errorPhase: report.phase,
+    domain: report.domain,
+    code: report.code ?? null,
+    message: message.slice(0, REPORT_ERROR_CHARS),
+  };
 }
 
 function assertBridgeFinished(target) {
@@ -337,14 +388,13 @@ async function testSquirrelRejectsNewId(extracted) {
   installApp(extracted, 'old101', homeTarget);
   const file = path.join(reportDir, 'b-squirrel-reject.json');
   const { report } = runHarness(homeTarget, `--migtest-squirrel=${file}`, file);
-  assert(report && ['error', 'download-error', 'check-error'].includes(report.phase), `cross-id Squirrel update was not refused with an error: ${describeReport(report)}`);
-  // 「更新の知らせを取れなかった」「ダウンロードできなかった」で断られたのでは、id をまたぐ更新を Squirrel が断ることの確かめにならない
-  const names = eventNames(report);
-  assert(names.includes('updater:update-available') && names.includes('updater:update-downloaded'),
-    `the 2.0.0 update was refused before Squirrel looked at it, so this does not show the cross-id refusal (${describeReport(report)})`);
-  assert(bundleVersion(homeTarget) === VARIANTS.old101.version, 'cross-id Squirrel update replaced the app');
-  assert(bundleId(homeTarget) === MIGTEST.oldId, 'cross-id Squirrel update changed the bundle id');
-  return { errorPhase: report.phase, message: String(report.error ?? '').slice(0, 300) };
+  const verdict = evaluateSquirrelCrossIdRejection({
+    report,
+    actualVersion: bundleVersion(homeTarget),
+    actualBundleId: bundleId(homeTarget),
+  });
+  assert(verdict.ok, verdict.reason);
+  return { errorPhase: verdict.errorPhase, domain: verdict.domain, code: verdict.code, message: verdict.message };
 }
 
 async function testBridgeUser(extracted) {
@@ -525,4 +575,6 @@ async function main() {
   if (results.some(result => !result.ok)) process.exit(1);
 }
 
-main().catch(error => { console.error(error?.stack ?? error); process.exit(1); });
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => { console.error(error?.stack ?? error); process.exit(1); });
+}

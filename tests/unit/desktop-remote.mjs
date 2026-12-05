@@ -283,6 +283,7 @@ export default async function (t) {
     const { keepRunning } = require('../../desktop/resident.cjs');
     const source = fs.readFileSync(path.join(ROOT, 'desktop/main.cjs'), 'utf8');
     const closeSource = source.match(/window\.on\('close', event => \{[\s\S]*?\n  \}\);/)[0];
+    // keep は前の版が書いた keepRunning の値。どちらでも結果は変わらない（読まない）
     for (const remote of [false, true]) for (const keep of [false, true]) for (const routines of [0, 1]) {
       let close, hidden = 0, exits = 0, prevented = 0, notices = 0;
       const context = vm.createContext({ quitting: false, crashRestarting: false,
@@ -293,7 +294,7 @@ export default async function (t) {
       });
       vm.runInContext(closeSource, context);
       close({ preventDefault: () => prevented++ });
-      const stays = (remote && keep) || routines > 0;
+      const stays = remote || routines > 0;
       t.ok(`窓の close: remote=${remote}, keep=${keep}, routines=${routines}`,
         prevented === 1 && hidden === Number(stays) && exits === Number(!stays));
       context.quitting = true;
@@ -314,7 +315,7 @@ export default async function (t) {
     let rows = [{ paused: false }, { paused: true }];
     const context = vm.createContext({
       mainPort: createMainPort({ parentPort: { postMessage: message => sent.push(message), on() {} } }),
-      residentPrefs: { get: () => ({ keepRunning: false, sleep: 'working' }) },
+      residentPrefs: { get: () => ({ sleep: 'working' }) },
       botHost: { opsDeps: () => ({ routines: { list: async () => rows } }) },
       locale: { lang: 'ja' }, enabledRoutineCount, residentSignal,
       LIST_NEUTRAL_EVENTS: new Set(), invalidateSessionLists() {}, streamEvents: new Set(), voiceHost: { onEvent() {} },   // 通話の読み上げ（emitGlobal の先頭）。このテストの対象外

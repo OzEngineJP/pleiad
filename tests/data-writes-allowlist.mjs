@@ -37,6 +37,9 @@ export const DATA_WRITES = [
   { file: 'core/workspace-data/store.mjs', sites: 2, targets: [
     { name: 'workspace-attachments/<SHA-256>（保存中は同じ場所の .<UUID>.tmp）', limit: '同じ内容の添付ファイルは 1 ファイル。添付元と同じ大きさで保存後は書き換えない', reason: '元のバイト列を保存し、ページとの対応は DB の行に置く。一時ファイルへの書き込みを終えてから名前を変える' },
   ] },
+  { file: 'core/data-schema.mjs', sites: 1, targets: [
+    { name: 'fresh-install.json', limit: '固定（{ createdAt }）。flag wx で 1 回だけ', reason: '新しく入れた置き場の印。最初の起動が、データの形を作る前に書く。増えない' },
+  ] },
   { file: 'core/review-mode.mjs', sites: 1, targets: [
     { name: 'review-data.json', limit: '固定（{ review, createdAt }）', reason: '審査モードの置き場の印。空の置き場に起動のとき 1 回だけ書く' },
   ] },

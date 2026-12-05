@@ -384,6 +384,18 @@ export async function rememberComputerApp(app) {
   });
 }
 
+/** 初回の案内を出したと覚える（computerUse.introduced。設定ではなく内部の記録なので、設定の書き込みの口を通さずに書く） */
+export async function markComputerIntroduced() {
+  return exclusive(async () => {
+    const read = await prefs.read();
+    const current = computerUsePrefs(read);
+    if (current.introduced) return { ...read };
+    const all = imported({ ...read, computerUse: { ...(read.computerUse && typeof read.computerUse === 'object' ? read.computerUse : {}), ...current, introduced: true } });
+    await prefs.write(all);
+    return { ...all };
+  });
+}
+
 /** 「常に許可」から 1 行消す。次にそのアプリを触るとまた聞かれる */
 export async function forgetComputerApp(id) {
   return exclusive(async () => {

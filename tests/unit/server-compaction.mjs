@@ -45,7 +45,9 @@ export default async function (t) {
     t.ok('会話ごとの自動圧縮停止を保存する', toggled.off && (await c.cmd('loadSession', { sessionId: id })).autoCompactionOff);
     const settings = await c.cmd('setAutoCompaction', { settings: { enabled: false, minTokens: 60000,
       claude: { enabled: true, delayMinutes: 15 }, codex: { enabled: false, delayMinutes: 50 } } });
-    t.ok('全体設定が保存される', !settings.enabled && (await c.cmd('prefs')).autoCompaction.minTokens === 60000);
+    const saved = (await c.cmd('prefs')).autoCompaction;
+    t.ok('全体設定（入切）が保存され、数の項目は送っても固定の値のまま', !settings.enabled && !saved.enabled && saved.minTokens === 150000
+      && saved.claude.delayMinutes === 50 && saved.codex.delayMinutes === 25);
     const from2 = c.mark();
     await new Promise(r => setTimeout(r, 50));
     await c.runTurn({ prompt: 'echo:second', sessionId: id, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 });
@@ -160,20 +162,24 @@ export default async function (t) {
   const invalidScratch =await fs.mkdtemp(path.join(os.tmpdir(), 'ply-compact-invalid-'));
   const invalidData = path.join(invalidScratch, 'data');
   await fs.mkdir(invalidData);
-  await fs.writeFile(path.join(invalidData, 'prefs.json'), JSON.stringify({ autoCompaction: { minTokens: '40000' } }));
+  // 前の版が書いた数の値（壊れた値も）が残っていても、読まずに固定の値で動く。ファイルからは消さない
+  await fs.writeFile(path.join(invalidData, 'prefs.json'), JSON.stringify({ autoCompaction: { minTokens: '40000', delegatedHeadroom: 5,
+    claude: { enabled: true, delayMinutes: -3 } } }));
   let recoveredServer, recoveredClient;
   try {
     recoveredServer = await startServer({ dataDir: invalidData, env: { PLEIAD_BACKENDS: 'fake' }, timeoutMs: 30_000 });
     recoveredClient = await open({ port: recoveredServer.port, token: recoveredServer.token });
     const prefs = await recoveredClient.cmd('prefs');
-    t.ok('不正な保存済み設定でも起動し既定値を返す', prefs.autoCompaction.minTokens === 150_000
-      && prefs.autoCompaction.claude.enabled && recoveredServer.tail(200).includes('自動圧縮の保存済み設定が不正'));
+    t.ok('古い数の値（壊れた値）が残っていても起動し、固定の値を返す', prefs.autoCompaction.minTokens === 150_000
+      && prefs.autoCompaction.delegatedHeadroom === 100_000 && prefs.autoCompaction.claude.enabled && prefs.autoCompaction.claude.delayMinutes === 50);
+    await recoveredClient.cmd('setAutoCompaction', { settings: { enabled: false } });
     const onDisk = JSON.parse(await fs.readFile(path.join(invalidData, 'prefs.json'), 'utf8'));
-    t.ok('不正な保存値を既定値へ修復する', onDisk.autoCompaction.minTokens === 150_000);
+    t.ok('古い数の値は消さずに残し、入切だけを書き換える', onDisk.autoCompaction.enabled === false && onDisk.autoCompaction.minTokens === '40000'
+      && onDisk.autoCompaction.delegatedHeadroom === 5 && onDisk.autoCompaction.claude.delayMinutes === -3);
     let rejected = false;
-    try { await recoveredClient.cmd('setAutoCompaction', { settings: { minTokens: '40000' } }); }
+    try { await recoveredClient.cmd('setAutoCompaction', { settings: { enabled: 'yes' } }); }
     catch { rejected = true; }
-    t.ok('保存時の不正値は引き続き拒否する', rejected);
+    t.ok('保存時の入切の型の違いは拒否する', rejected);
   } finally {
     recoveredClient?.close();
     await recoveredServer?.stop();

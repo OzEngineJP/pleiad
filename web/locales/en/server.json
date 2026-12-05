@@ -1233,6 +1233,8 @@
     "settingScopesMigrated": "Saved the settings by scope (account: {{account}}, this PC: {{host}}, folders: {{folders}}). The values in effect are unchanged.",
     "settingScopesImported": "Imported the settings changed by an earlier version as settings for this PC.",
     "settingScopesFailed": "Could not save the settings by scope. Starting with the current settings; will retry at the next start:",
+    "pluginSourcesPinned": "Automatic detection of external settings files (~/.claude, ~/.codex and so on) is off. To keep what you had, the sources it was reading are now saved in Settings › Plugins. You can turn them off there.",
+    "pluginSourcesFailed": "Could not save the plugin sources setting. Will retry at the next start:",
     "jsonBrokenMoved": "{{file}} was broken and could not be read, so it was moved to {{backup}} in the same folder and a new one was written.",
     "locked": "This data folder is in use by another Pleiad process (PID {{pid}}). Opening the same data folder from two processes can corrupt records (for example, a deleted conversation coming back as a fragment), so this process will not start. Quit the other one and start again (folder: {{dir}}).",
     "dbInvalid": "The database (pleiad.db) cannot be used ({{reason}}). Starting with an empty database would lose records, so this process will not start. The data was not changed. Check the data folder and the pre-migration copy."

@@ -2,10 +2,10 @@ import { createStore } from 'zustand/vanilla';
 import { t } from '../../i18n.mjs';
 
 /** @typedef {{ version?: string, phase: string, enabled?: boolean, store?: boolean, error?: string,
- * lastChecked?: string, target?: string, progress?: number, autoCheck?: boolean, autoDownload?: boolean,
+ * lastChecked?: string, target?: string, progress?: number,
  * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string }} State */
 /** @typedef {{ version?: string, releases?: object[] }} ReleaseInfo */
-/** @typedef {{ channel: string, autoCheck: boolean, autoDownload: boolean }} Preferences */
+/** @typedef {{ channel: string }} Preferences */
 
 /**
  * Owns the desktop updater and notices for the lifetime of the window.
@@ -62,7 +62,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     const key = noticeKey(state);
     const postponed = deferred.has(key) || readFlag(`pleiad-update-deferred:${key}`) === 'yes';
     const visible = !pageOpen && state.enabled && Boolean(state.target)
-      && (progressing || (!postponed && (ready || (state.phase === 'available' && !state.autoDownload))));
+      && (progressing || (!postponed && ready));
     const text = progressing ? `Pleiad ${state.target} · ${stage}`
       : ready ? t('updates.promptReady', { target: state.target }) : t('updates.promptAvailable', { target: state.target });
     presentNotices({

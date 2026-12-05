@@ -7,7 +7,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { instructionAmount, budgetOf, DEFAULT_BUDGET } from '../../web/instruction-amount.mjs';
+import { instructionAmount, DEFAULT_BUDGET } from '../../web/instruction-amount.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
 import { plyParts } from '../../core/instruction-amount.mjs';
 import { scanContext } from '../../core/context-scan.mjs';
@@ -32,8 +32,7 @@ export default async function (t) {
   const small = instructionAmount({ rows: [{ scope: 'user', tokens: 300 }], parts: [], budget: 5000 });
   t.ok('合計が目安より小さいときは、棒の全長を目安に合わせる（線が棒の中に収まる）', small.scale === 5000);
   t.ok('わずかに超えたときも 1.0 倍とは言わない', instructionAmount({ rows: [{ scope: 'user', tokens: 5010 }], budget: 5000 }).ratio === 1.1);
-  t.ok('目安の既定は 5,000、壊れた値は既定に戻す', budgetOf({}) === DEFAULT_BUDGET && DEFAULT_BUDGET === 5000 && budgetOf({ instructionBudget: 8000 }) === 8000
-    && budgetOf({ instructionBudget: 5.5 }) === 5000 && budgetOf({ instructionBudget: 10 }) === 5000);
+  t.ok('目安は固定の 5,000（設定では変えない）', DEFAULT_BUDGET === 5000);
 
   // ---- Pleiad が足した分の内訳
   const context = { skills: 'Skills: - a', guide: 'guide text' };
@@ -110,12 +109,9 @@ export default async function (t) {
     const native = await client.cmd('nativeInstructions', { cwd, backend: 'fake' });
     t.ok('nativeInstructions は読むだけのコマンドとして届く', native.entries === null);
 
-    let prefs = await client.cmd('setPref', { key: 'instructionBudget', value: 8000 });
-    t.ok('目安を保存する', prefs.instructionBudget === 8000);
-    const refused = async value => { try { await client.cmd('setPref', { key: 'instructionBudget', value }); return false; } catch { return true; } };
-    t.ok('整数でない・範囲の外の目安は断る', await refused(5.5) && await refused(10) && await refused('9000'));
-    prefs = await client.cmd('setPref', { key: 'instructionBudget', value: null });
-    t.ok('null で既定に戻す（保存から消える）', !Object.hasOwn(prefs, 'instructionBudget'));
+    // 目安は固定の値。前の版が書いた instructionBudget は設定としては扱わない（setPref は断る）
+    const refused = await client.cmd('setPref', { key: 'instructionBudget', value: 8000 }).then(() => false, () => true);
+    t.ok('目安は設定では変えられない（setPref は断る）', refused);
   } finally {
     client?.close();
     await host?.stop?.();

@@ -23,6 +23,9 @@ import { ACCOUNT, FOLDER_LIMIT, HOST, SCOPE_TABLE, SETTING_SCOPES, TOP_KEYS, fol
 import { defaultModeOf } from '../web/mode-defaults.mjs';
 
 export const DEVIN_ACP_CANDIDATES = 'devin-acp-candidates';
+export const PLUGIN_SOURCES = 'plugin-sources';
+/** 今までの利用者の外部の探し方を設定として書き残した印（案内を 1 回出す画面が読む。印があれば案内の対象） */
+export const PLUGIN_SOURCES_PINNED = 'plugin-sources-pinned';
 export { SETTING_SCOPES };
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -61,6 +64,17 @@ export function removeDevinCandidatesOnce(prefs) {
   if (done.includes(DEVIN_ACP_CANDIDATES)) return null;
   const { prefs: cleaned, removed } = withoutDevinCandidates(prefs);
   return { prefs: { ...cleaned, migrations: [...done, DEVIN_ACP_CANDIDATES] }, count: removed.length };
+}
+
+/**
+ * 起動で 1 回だけ、プラグインの外部の読み込み元の移行が済んだ印（migrations に PLUGIN_SOURCES）を立てた設定を返す（同期・純粋）。
+ * pinned は、今までの利用者の探し方を設定ファイルへ書き残したとき true（そのときは PLUGIN_SOURCES_PINNED も立てる）。印があれば何もしない（null）。
+ * 設定ファイル（context-scans.json）への書き残しは、この印を立てる前に済ませる（書けなければ印を立てず、次の起動でやり直す）。
+ */
+export function pluginSourcesOnce(prefs, { pinned = false } = {}) {
+  const done = isObject(prefs) && Array.isArray(prefs.migrations) ? prefs.migrations : [];
+  if (done.includes(PLUGIN_SOURCES)) return null;
+  return { prefs: { ...(isObject(prefs) ? prefs : {}), migrations: [...done, PLUGIN_SOURCES, ...(pinned ? [PLUGIN_SOURCES_PINNED] : [])] }, pinned };
 }
 
 const present = value => value !== null && value !== undefined;
