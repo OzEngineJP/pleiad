@@ -52,7 +52,7 @@ export default async function (t) {
       updateBeta: host.querySelector('[data-channel="beta"]'),
       channelRow: host.querySelector('.t-prefs .rm-mrow'),
     };
-    t.ok('The channel is a pair of buttons, not a switch', nodes.updateStable && nodes.updateBeta && host.querySelectorAll('[role="switch"]').length === 0);
+    t.ok('The channel is a pair of buttons, not a switch', nodes.updateStable && nodes.updateBeta && host.querySelectorAll('.t-prefs [role="switch"]').length === 0);
     t.ok('Stable is the pressed one at first', nodes.updateStable.getAttribute('aria-pressed') === 'true' && nodes.updateBeta.getAttribute('aria-pressed') === 'false');
     t.ok('The first status is painted', nodes.appVersion.textContent === 'Pleiad 1.0.0' && calls[0]?.[0] === 'status');
 
@@ -106,7 +106,7 @@ export default async function (t) {
 
     // ---- α 版を受け取る: オンは確かめのダイアログから（閉じたら何も変えない）、オフは確かめず先行版に戻る
     push({ ...base, channel: 'beta' });
-    const alphaSwitch = host.querySelectorAll('[role="switch"]')[1];
+    const alphaSwitch = host.querySelector('.t-exp [role="switch"]');
     const dialog = () => env.document.querySelector('#alphaConfirm');
     const saved = () => calls.filter(c => c[0] === 'preferences').length;
     t.ok('The alpha switch sits under its own heading and is off on beta', alphaSwitch?.getAttribute('aria-label') === translate('settings.updates.alpha')
@@ -126,18 +126,18 @@ export default async function (t) {
     t.ok('Accepting saves the alpha channel and closes the dialog', !dialog() && saved() === before + 1 && calls.at(-1)?.[1]?.channel === 'alpha');
     release();
     await settle();
-    t.ok('On alpha both the alpha and the prerelease switches are on', alphaSwitch.getAttribute('aria-checked') === 'true' && nodes.updateBeta.getAttribute('aria-checked') === 'true');
+    t.ok('On alpha the alpha switch is on and the beta button stays pressed', alphaSwitch.getAttribute('aria-checked') === 'true' && nodes.updateBeta.getAttribute('aria-pressed') === 'true');
     before = saved();
     next = { ...base, channel: 'beta' };
     click(alphaSwitch);
     t.ok('Turning alpha off asks nothing and goes back to prereleases', !dialog() && saved() === before + 1 && calls.at(-1)?.[1]?.channel === 'beta');
     release();
     await settle();
-    t.ok('After leaving alpha the prerelease switch stays on', alphaSwitch.getAttribute('aria-checked') === 'false' && nodes.updateBeta.getAttribute('aria-checked') === 'true');
+    t.ok('After leaving alpha the beta button stays pressed', alphaSwitch.getAttribute('aria-checked') === 'false' && nodes.updateBeta.getAttribute('aria-pressed') === 'true');
     push({ ...base, channel: 'alpha' });
     next = { ...base, channel: 'stable' };
-    click(nodes.updateBeta);
-    t.ok('Turning prereleases off while on alpha goes to stable', calls.at(-1)?.[1]?.channel === 'stable' && !dialog());
+    click(nodes.updateStable);
+    t.ok('Choosing stable while on alpha goes to stable', calls.at(-1)?.[1]?.channel === 'stable' && !dialog());
     release();
     await settle();
 
