@@ -14,7 +14,7 @@ const nativeImplementations = {
   'web/ui/components/Input.tsx': ['input', 'radio', 'select', 'textarea'],
   'web/ui/components/Dialog.tsx': ['dialog'],
   'web/ui/components/Checkbox.tsx': ['input', 'checkbox'],
-  'web/ui/components/Switch.tsx': ['switch'],
+  'web/ui/components/Switch.tsx': ['switch', 'checkbox', 'radio'],
   'web/controls/checkbox.mjs': ['input', 'checkbox'],
 };
 

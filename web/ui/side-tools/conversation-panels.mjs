@@ -169,9 +169,9 @@ export function createConversationPanels(dependencies) {
   // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md §9）。
   // 出所はどちらも sessionContext の記録で、ターンの開始に届く contextUsage で更新する。
 
-  /** 設定のコンテキストのページを開く。place（フォルダーのパス）を渡すと、範囲をそのフォルダーにして開く（無ければ全体の設定） */
-  function openContextPage(place = null) {
-    return dependencies.settingsConnection.openSettings('context', place ? [place] : []);
+  /** 設定のプラグイン（指示）のページを開く。範囲は帯で選ぶ（初めはこの PC） */
+  function openContextPage() {
+    return dependencies.settingsConnection.openSettings('instructions', []);
   }
 
   /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */

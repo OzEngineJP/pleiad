@@ -25,6 +25,9 @@ const SECTIONS = {
   computer: () => t("settings.nav.computer"),
   delegation: () => t("settings.nav.delegation"),
   context: () => t("settings.nav.context"),
+  instructions: () => t("settings.nav.instructions"),
+  mcp: () => t("settings.nav.mcp"),
+  hooks: () => t("settings.nav.hooks"),
 };
 // 設定のキー（computerUse.enabled のような項目の path）→ 設定画面での名前・節・値の種類
 // （flag: オン/オフ、access: 常に許可/確認する/使用しない、sites・apps・profiles: 一覧。profiles の null は「すべて」）
@@ -40,10 +43,10 @@ const LABELS = {
   "computerUse.enabled": { section: "computer", name: () => t("settings.computer.enable"), kind: "flag" },
   "computerUse.allowAllApps": { section: "computer", name: () => t("settings.computer.allowAll"), kind: "flag" },
   "computerUse.alwaysAllowed": { section: "computer", name: () => t("settings.computer.allowedTitle"), kind: "apps" },
-  plyInstructions: { section: "context", name: () => t("context.ply.title"), kind: "raw" },
+  plyInstructions: { section: "instructions", name: () => t("context.ply.title"), kind: "raw" },
 };
 // 項目の名前が辞書に無い設定でも、節だけは分かる（委譲先の自動選択・コンテキストの既定。MCP・Hooks・コンテキストの操作の行）
-const SECTION_OF_ROOT = { delegationRouting: "delegation", "context.default": "context", addedContext: "context", context: "context", mcp: "context", hooks: "context", plyInstructions: "context" };
+const SECTION_OF_ROOT = { delegationRouting: "delegation", "context.default": "context", addedContext: "context", context: "context", mcp: "mcp", hooks: "hooks", plyInstructions: "instructions" };
 
 /** 項目（path）の表示用の名前・節・値の種類。辞書に無ければ名前は path のまま（等幅で出す。mono: true） */
 export function labelOf(path) {

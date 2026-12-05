@@ -3,7 +3,7 @@ import type { createInputSettings, createNotificationSettings } from '../data/de
 import type { UsageSettingsOptions } from './settings/UsageSettings';
 import type { BrowserSettingsOptions } from './settings/BrowserSettings';
 import type { PlusSettingsOptions } from './settings/PlusSettings';
-import type { ContextSettingsOptions } from './settings/ContextSettings';
+import type { PluginsSource } from './settings/plugins/shared';
 import type { ApiKeysSettingsOptions } from './settings/ApiKeysSettings';
 import type { RemoteSettingsSource } from './settings/RemoteSettings';
 import type { SetupSettingsOptions } from './settings/SetupSettings';
@@ -22,7 +22,7 @@ export interface DesktopSettingsSources {
   usage?: UsageSettingsOptions;
   browser?: BrowserSettingsOptions;
   plus?: PlusSettingsOptions;
-  context?: ContextSettingsOptions;
+  context?: PluginsSource;
   apiKeys?: ApiKeysSettingsOptions;
   remote?: RemoteSettingsSource;
   setup?: SetupSettingsOptions;
@@ -88,10 +88,34 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     },
   });
   if (context) entries.push({
-    id: 'context', group: 'application', get label() { return t('settings.nav.context'); },
+    id: 'instructions', group: 'application', get label() { return t('settings.nav.instructions'); }, scopes: ['host', 'folder'],
     loadBody: async () => {
-      const { ContextSettings } = await import('./settings/ContextSettings');
-      return ({ path }) => <ContextSettings options={context} place={path[0]} t={t} />;
+      const { InstructionsSettings } = await import('./settings/plugins/InstructionsSettings');
+      return () => <InstructionsSettings source={context} />;
+    },
+  }, {
+    id: 'skills', group: 'application', get label() { return t('settings.nav.skills'); }, scopes: ['host', 'folder'],
+    loadBody: async () => {
+      const { SkillsSettings } = await import('./settings/plugins/SkillsSettings');
+      return () => <SkillsSettings source={context} />;
+    },
+  }, {
+    id: 'mcp', group: 'application', get label() { return t('settings.nav.mcp'); }, scopes: ['host', 'folder'],
+    loadBody: async () => {
+      const { McpSettings } = await import('./settings/plugins/McpSettings');
+      return () => <McpSettings source={context} />;
+    },
+  }, {
+    id: 'hooks', group: 'application', get label() { return t('settings.nav.hooks'); }, scopes: ['host', 'folder'],
+    loadBody: async () => {
+      const { HooksSettings } = await import('./settings/plugins/HooksSettings');
+      return () => <HooksSettings source={context} />;
+    },
+  }, {
+    id: 'services', group: 'application', get label() { return t('settings.nav.services'); },
+    loadBody: async () => {
+      const { ServicesSettings } = await import('./settings/plugins/ServicesSettings');
+      return () => <ServicesSettings source={context} />;
     },
   });
   if (browser) entries.push({

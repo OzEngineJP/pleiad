@@ -116,7 +116,7 @@ export function createClientSettings(dependencies) {
   }
 
   function accountSettingsEvent(ev) {
-    // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › コンテキストと会話の右パネル（web/context.mjs・web/session-context.mjs）へ渡す
+    // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › プラグインと会話の右パネル（web/ui/frame/settings/plugins/McpSettings.tsx・web/session-context.mjs）へ渡す
     if (ev.type === 'mcpAuth') { window.dispatchEvent(new CustomEvent('pleiad:mcp-auth', { detail: ev })); return true; }
     // Claude のアカウントの claude.ai のログイン（claude auth login）の進み具合。設定のアカウントの画面へ渡す
     if (ev.type === 'claudeLogin') { claudeAccounts.loginEvent(ev); connectorsLoginEvent(ev); return true; }
@@ -239,10 +239,8 @@ export function createClientSettings(dependencies) {
       storage: createSecretStorageWatch({ request: requestHost, subscribe: transport.subscribe }),
       openEndpoints: openAgentConns, recentFolders: () => cwdOptions().map((o) => o.value) };
     contextSettings = {
-      request: requestHost, subscribe: settingsConnection.subscribe, showMenu,
-      recentPlaces: cwdOptions, backends: () => state.backends, getPrefs: () => state.prefs,
+      request: requestHost, subscribe: settingsConnection.subscribe,
       openDelegation: () => settingsConnection.openSettings('delegation'),
-      openClaudeAccount: options => claudeAccounts.open(options),
       subscribeBrands,
     };
     return { browserSettings, inputSettings, notifySettings };

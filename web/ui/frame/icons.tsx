@@ -122,6 +122,11 @@ const settingsPaths = new Map([
   ['computer', 'M3 5h18v12H3zm9 12v4m-4 0h8'],
   ['voice', 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-6 9a6 6 0 0 0 12 0m-6 6v3'],
   ['updates', 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0zm-9-1v5m0-9v.1'],
+  ['instructions', 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7'],
+  ['skills', 'm12 3 2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z'],
+  ['mcp', 'M9 3v5m6-5v5M7 8h10v4a5 5 0 0 1-10 0zm5 9v4'],
+  ['hooks', 'M12 4v8a4 4 0 1 1-4-4M12 4a2 2 0 1 0 0 .01'],
+  ['services', 'M4 6h16v5H4zm0 7h16v5H4zM8 8.5h.1M8 15.5h.1'],
 ]);
 const settingsIconAliases = new Map([
   ['integrations', 'remote'], ['delegation', 'organization'],
@@ -137,13 +142,12 @@ export function SettingsIcon({ name: id }: { name: string }) {
   if (name === 'notify') return <BellIcon />;
   if (name === 'memory') return <PagesIcon />;
   if (name === 'general') return <HostIcon />;
-  if (['context', 'browser'].includes(name)) return <ListIcon />;
-  const key = settingsIconAliases.get(name) ?? name;
+  if (['context', 'browser'].includes(name)) return <ListIcon />;  const key = settingsIconAliases.get(name) ?? name;
   const path = settingsPaths.get(key);
   return path ? <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg> : <GearIcon />;
 }
 
-const categoryIcons: Record<string, string> = { agents: 'setup', secrets: 'apiKeys', workspace: 'organization', plugins: 'context', account: 'plus' };
+const categoryIcons: Record<string, string> = { agents: 'setup', secrets: 'apiKeys', workspace: 'organization', plugins: 'skills', account: 'plus' };
 
 /** 設定の分類（左の列の 1 段目）のアイコン */
 export function SettingsCategoryIcon({ name }: { name: string }) {

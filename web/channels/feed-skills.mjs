@@ -73,7 +73,7 @@ export function mergeSkills(results) {
 
 /**
  * 1 つの場所のスキルを core の slashSkills で引く。ほかの画面（コンテキスト・スレッドの返信欄）の探索と重なって SCAN_BUSY が返ったら、
- * 少し待って引き直す（web/context.mjs の callDocRetry と同じ。待つのは 200ms × 15 回まで）
+ * 少し待って引き直す（設定 › プラグインの DocList の再試行と同じ。待つのは 200ms × 15 回まで）
  */
 export async function scanSkills(host, cwd, { backend, retries = 15, waitMs = 200 } = {}) {
   for (let i = 0; ; i++) {

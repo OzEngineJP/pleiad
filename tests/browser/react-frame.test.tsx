@@ -100,39 +100,30 @@ test('the Plus page reads only after opening and uses the shared account source'
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
-test('context tables mount inside their page and release host updates on close', async () => {
-  const disconnect = vi.fn();
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() { disconnect(); } });
+test('plugin pages read nothing until opened, then stack as one page that only reads and releases host updates on close', async () => {
   const stop = vi.fn();
   const subscribe = vi.fn(() => stop);
   const request = vi.fn(async (command: string) => {
-    if (command === 'contextScopes') return { places: [] };
-    if (command === 'invoke') return { json: '{}', claude: 'pleiad mcp' };
+    if (command === 'docMatrix') return { agents: ['claude'], rows: [] };
     return new Promise(() => {});
   });
-  const { props, update } = renderFrame({
-    desktopSettings: { context: { request, subscribe, showMenu: vi.fn() } } });
-  fireEvent.click(screen.getByRole('button', { name: 'settings.nav.context' }));
-  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['context'] });
+  const { props, update } = renderFrame({ desktopSettings: { context: { request, subscribe } } });
+  const names = ['instructions', 'skills', 'mcp', 'hooks', 'services'];
+  for (const name of names) expect(screen.getByRole('button', { name: `settings.nav.${name}` })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'settings.nav.skills' }));
+  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['skills'] });
+  expect(request).not.toHaveBeenCalled();
   expect(subscribe).not.toHaveBeenCalled();
-  update({ route: { area: 'settings', path: ['context', 'D:/demo'] } });
-  const tab = async (id: string) => waitFor(() => {
-    const item = props.outlets.settingsBody.querySelector(`#cx-tab-${id}`);
-    if (!item) throw new Error(`Context tab not mounted: ${id}`);
-    return item;
-  }, { timeout: 5000 });
-  const hooks = await tab('hooks');
-  fireEvent.click(hooks);
-  expect(hooks.getAttribute('aria-selected')).toBe('true');
-  fireEvent.click(await tab('mcp'));
-  expect(await screen.findByRole('button', { name: 'settings.updates.copyMcpJson' })).toBeDefined();
-  expect(request).toHaveBeenCalledWith('contextSettings', { cwd: 'D:/demo' });
-  expect(subscribe).toHaveBeenCalledOnce();
+  update({ route: { area: 'settings', path: ['skills'] } });
+  expect(await screen.findByText('settings.plugins.skillsEmpty', {}, { timeout: 5000 })).toBeDefined();
+  // 同じ分類の項目は 1 枚に重なるので、開いたときに 5 つの画面がそれぞれの読み取りを出す。書き込みの命令は 1 つも出ない
+  const commands = [...new Set(request.mock.calls.map(call => String(call[0])))];
+  expect(commands).toEqual(expect.arrayContaining(['docMatrix', 'plyInstructions', 'mcpMatrix']));
+  expect(commands.filter(command => /^(set|save|delete|rename|revert|repair|remove|mcpAuth)/.test(command))).toEqual([]);
+  expect(props.outlets.settingsBody.querySelector('.cx-add')).toBeNull();
+  expect(subscribe).toHaveBeenCalled();
   update({ route: { area: 'chats', path: [] } });
-  expect(stop).toHaveBeenCalledOnce();
-  expect(disconnect).toHaveBeenCalled();
-  expect(props.outlets.settingsBody.querySelector('#contextPanel')).toBeNull();
-  localStorage.removeItem('pleiad-context-tab');
+  expect(stop).toHaveBeenCalledTimes(subscribe.mock.calls.length);
 });
 
 test('remote settings fetch on open and still accept pairing requests after the body closes', async () => {

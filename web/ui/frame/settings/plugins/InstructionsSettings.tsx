@@ -1,0 +1,205 @@
+import { useState } from 'react';
+import { t, fmt } from '../../../../i18n.mjs';
+import { estimateTokens } from '../../../../token-estimate.mjs';
+import { MarkdownContent } from '../../../components/MarkdownContent';
+import { Button } from '../../../components/Button';
+import { Input, Textarea } from '../../../components/Input';
+import { ChoiceButton } from '../../../components/Switch';
+import { DocList, type DocGrid } from './DocList';
+import {
+  AgentChip, AgentStrip, CONFIRM_MS, LoadState, NoFolder, WholeSwitch, useBrands, useLoad, usePluginPlace, useStatus,
+  type PluginsSource,
+} from './shared';
+
+/** 目安。これを超えたら、毎ターン入るので長いと使用量が増えることを知らせる */
+const HEAVY_TOKENS = 4000;
+const NAME_SLOT = '\u0001';
+const TARGETS = ['all', 'parent', 'child'] as const;
+type Target = typeof TARGETS[number];
+
+type Item = {
+  id: string; name: string; body: string; target: Target; on: boolean; tag: 'default' | 'linked' | 'custom';
+  modified?: boolean; agents: string[];
+};
+type State = { items: Item[]; agents: { id: string; label: string }[]; routing?: boolean; total: number; heading?: string };
+type Draft = { id: string | null; name: string; body: string; target: Target; agents: string[] };
+
+// i18n-dynamic: context.ply.target.
+// i18n-dynamic: context.ply.targetOpt.
+export function InstructionsSettings({ source }: { source: PluginsSource }) {
+  const place = usePluginPlace();
+  useBrands(source);
+  const status = useStatus();
+  const { data, error, setData } = useLoad<State | null>(source, () => source.request('plyInstructions', {}), [], !place.noFolder);
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [armed, setArmed] = useState<string | null>(null);
+  const [fileRows, setFileRows] = useState(0);
+  if (place.noFolder) return <NoFolder />;
+  const readOnly = place.isFolder;
+
+  const change = (args: Record<string, unknown>) => status.run(async () => {
+    setData(await source.request('setPlyInstructions', args));
+    return t('context.saved');
+  });
+  const toggleOpen = (id: string) => setOpened(prev => {
+    const next = new Set(prev);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  const movable = data?.items.filter(i => i.tag !== 'linked') ?? [];
+  const move = (id: string, by: number) => {
+    const ids = movable.map(i => i.id);
+    const from = ids.indexOf(id);
+    const to = from + by;
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    ids.splice(to, 0, ...ids.splice(from, 1));
+    void change({ action: 'order', ids });
+  };
+  const askDelete = (id: string) => {
+    if (armed !== id) { setArmed(id); setTimeout(() => setArmed(current => (current === id ? null : current)), CONFIRM_MS); return; }
+    setArmed(null);
+    setOpened(prev => { const next = new Set(prev); next.delete(id); return next; });
+    void change({ action: 'delete', id });
+  };
+
+  const heading = (name: string) => String(data?.heading ?? NAME_SLOT).replace(NAME_SLOT, name);
+  const total = data ? (readOnly ? t('context.matrix.tokensTotal', { n: fmt.number(data.total) }) : t('context.ply.scope', { tokens: fmt.number(data.total) })) : '';
+
+  return <div className="cx-block cx-ply">
+    <div className="cx-sec">
+      <h5 className="n">{t('context.scope.sec.plyInstruction')}</h5>
+      <span className="r">{total || t('context.ply.scopePlain')}</span>
+    </div>
+    {readOnly && <p className="cx-sub">{t('settings.plugins.pcWide')}</p>}
+    {!data && (error ? <LoadState error={error} loading={false} /> : <p className="cx-empty">{t('context.ply.unavailable')}</p>)}
+    {data && <div className={`cx-list${readOnly ? ' ro' : ''}`} role="group" aria-label={t('context.scope.sec.plyInstruction')}>
+      {data.items.map(item => {
+        const linked = item.tag === 'linked';
+        const off = !item.on || (linked && !data.routing);
+        const badge = item.tag === 'default'
+          ? (item.modified ? t('context.ply.badge.modified') : t('context.ply.badge.default'))
+          : linked ? t('context.ply.badge.linked') : '';
+        const sub = [t(`context.ply.target.${item.target}`), linked && !data.routing ? t('context.ply.routingOff') : ''].filter(Boolean).join(' · ');
+        const open = opened.has(item.id);
+        const index = movable.findIndex(i => i.id === item.id);
+        return <div key={item.id} className="cx-item">
+          <div className={`cx-row ag${off ? ' off' : ''}`} data-id={item.id}>
+            <Button className="cx-open" aria-expanded={open} onClick={() => toggleOpen(item.id)}>
+              <span className="t">
+                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}</span>
+                <span className="p">{sub}</span>
+              </span>
+            </Button>
+            {!readOnly && !linked && <span className="tmove">
+              <Button className="tbtn" disabled={index <= 0} aria-label={t('settings.plugins.moveUp', { name: item.name })}
+                title={t('settings.plugins.moveUpShort')} onClick={() => move(item.id, -1)}>↑</Button>
+              <Button className="tbtn" disabled={index < 0 || index >= movable.length - 1}
+                aria-label={t('settings.plugins.moveDown', { name: item.name })} title={t('settings.plugins.moveDownShort')}
+                onClick={() => move(item.id, 1)}>↓</Button>
+            </span>}
+            {linked ? <span className="cx-sw0" aria-hidden="true" /> : <WholeSwitch state={item.on ? 'true' : 'false'} next={item.on ? 'off' : 'on'}
+              name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
+              onToggle={() => void change({ action: 'toggle', id: item.id, on: !item.on })} />}
+            <AgentStrip name={item.name}>
+              {data.agents.map(a => {
+                if (linked) return <AgentChip key={a.id} agent={a.id} name={item.name}
+                  cell={{ locked: true, on: Boolean(data.routing), reason: 'linked' }} />;
+                if (!item.on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
+                const has = item.agents.includes(a.id);
+                if (readOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
+                  cell={{ locked: true, on: has, reason: 'readOnly', tip: t('settings.plugins.pcWide') }} />;
+                return <AgentChip key={a.id} agent={a.id} name={item.name} cell={{ on: has }}
+                  onToggle={() => void change({ action: 'toggleAgent', id: item.id, agent: a.id, on: !has })} />;
+              })}
+            </AgentStrip>
+          </div>
+          {open && <div className="cx-peek">
+            <MarkdownContent className="body" source={item.body} translate={t} />
+            <div className="acts">
+              {linked && <Button className="cx-link" onClick={() => source.openDelegation?.()}>{t('context.ply.gotoDelegation')}</Button>}
+              {!linked && !readOnly && <>
+                <Button className="btn btn-quiet" onClick={() => setDraft({ id: item.id, name: item.name, body: item.body, target: item.target, agents: [...item.agents] })}>{t('context.ply.edit')}</Button>
+                {item.tag === 'default' && item.modified && <Button className="btn" onClick={() => void change({ action: 'reset', id: item.id })}>{t('context.ply.reset')}</Button>}
+                {item.tag === 'custom' && <Button className="btn" onClick={() => askDelete(item.id)}>{armed === item.id ? t('context.ply.deleteConfirm') : t('context.ply.delete')}</Button>}
+              </>}
+            </div>
+          </div>}
+          {draft?.id === item.id && <InstructionForm draft={draft} state={data} heading={heading} onChange={setDraft}
+            onSave={async value => {
+              const ok = await change({ action: 'save', id: item.id, ...value });
+              if (ok) { setDraft(null); setOpened(prev => new Set(prev).add(item.id)); }
+              return ok;
+            }} />}
+        </div>;
+      })}
+      {!readOnly && !draft?.id && (draft
+        ? <InstructionForm draft={draft} state={data} heading={heading} onChange={setDraft}
+          onSave={async value => {
+            const ok = await change({ action: 'save', ...value });
+            if (ok) setDraft(null);
+            return ok;
+          }} />
+        : <Button className="cx-add"
+          onClick={() => setDraft({ id: null, name: '', body: '', target: 'all', agents: data.agents.map(a => a.id) })}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('context.ply.add')}
+        </Button>)}
+    </div>}
+    {data && data.total > HEAVY_TOKENS && <p className="cx-sub">{t('context.ply.heavy')}</p>}
+    {status.node}
+    {fileRows > 0 && <div className="cx-sec"><h5 className="n">{t('settings.plugins.docsTitle')}</h5></div>}
+    <DocList source={source} kind="instruction" place={place} empty="" run={status.run}
+      onGrid={(grid: DocGrid | null) => setFileRows(grid?.rows.length ?? 0)} />
+  </div>;
+}
+
+function InstructionForm({ draft, state, heading, onChange, onSave }: {
+  draft: Draft; state: State; heading: (name: string) => string;
+  onChange: (next: Draft | null) => void; onSave: (value: Omit<Draft, 'id'>) => Promise<boolean>;
+}) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const name = draft.name.trim();
+  const body = draft.body.trim();
+  const patch = (next: Partial<Draft>) => onChange({ ...draft, ...next });
+  const toggleAgent = (id: string) => patch({
+    agents: draft.agents.includes(id) ? (draft.agents.length > 1 ? draft.agents.filter(a => a !== id) : draft.agents) : [...draft.agents, id],
+  });
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name) { setError(t('context.ply.sheet.nameRequired')); return; }
+    if (!body) { setError(t('context.ply.sheet.bodyRequired')); return; }
+    setError(''); setBusy(true);
+    try { await onSave({ name, body, target: draft.target, agents: draft.agents }); } finally { setBusy(false); }
+  };
+  const titleId = `plyForm-${draft.id ?? 'new'}`;
+  return <form className="cx-card ply-form" aria-labelledby={titleId} onSubmit={submit}>
+    <div className="cx-khead">
+      <h5 id={titleId}>{draft.id ? t('context.ply.sheet.editTitle') : t('context.ply.sheet.addTitle')}</h5>
+      <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => onChange(null)}>×</Button>
+    </div>
+    <label className="mcp-field">{t('context.ply.sheet.name')}
+      <Input value={draft.name} autoComplete="off" placeholder={t('context.ply.sheet.namePlaceholder')} onChange={e => patch({ name: e.target.value })} />
+    </label>
+    <label className="mcp-field">{t('context.ply.sheet.body')}
+      <Textarea rows={7} spellCheck={false} value={draft.body} onChange={e => patch({ body: e.target.value })} />
+      <span className="cnt">{t('context.ply.sheet.tokens', { tokens: fmt.number(estimateTokens(`${heading(name)}\n${body}`)) })}</span>
+    </label>
+    <div className="mcp-field">
+      <span id={`${titleId}-target`}>{t('context.ply.sheet.target')}</span>
+      <div className="cx-chips" role="radiogroup" aria-labelledby={`${titleId}-target`}>
+        {TARGETS.map(id => <ChoiceButton key={id} className="cx-chip" checked={draft.target === id}
+          onClick={() => patch({ target: id })}>{t(`context.ply.targetOpt.${id}`)}</ChoiceButton>)}
+      </div>
+    </div>
+    <div className="mcp-field">
+      <span id={`${titleId}-agents`}>{t('context.ply.sheet.agents')}</span>
+      <div className="cx-chips" role="group" aria-labelledby={`${titleId}-agents`}>
+        {state.agents.map(a => <Button key={a.id} type="button" className="cx-chip" aria-pressed={draft.agents.includes(a.id)}
+          onClick={() => toggleAgent(a.id)}>{a.label}</Button>)}
+      </div>
+    </div>
+    {error && <p className="mcp-error" role="alert">{error}</p>}
+    <div className="mcp-acts"><Button type="submit" className="btn btn-primary" disabled={busy}>{t('context.ply.sheet.save')}</Button></div>
+  </form>;
+}

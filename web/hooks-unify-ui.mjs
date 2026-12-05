@@ -1,5 +1,5 @@
 // ==================== Pleiad の Hook の登録の部品と、会話の右パネルの記録 ====================
-// docs/design-system.md「Hooks」。設定 › プラグイン › Hooks の表（web/hooks-matrix.mjs）が使う部品:
+// docs/design-system.md「Hooks」。設定 › プラグイン › Hooks の表（web/ui/frame/settings/plugins/HooksSettings.tsx）が使う部品:
 //   - 渡せない理由（reasonText）・渡し方の 1 行（deliveryText）。文は hooks.reason.*・hooks.warn.*（「写す」でなく「渡す・実行する」の言い方）
 //   - Pleiad の登録の詳細（plyPeek）と追加・編集のシート（openPlyHookSheet）。登録は <data>/hooks.json で、エージェントの設定ファイルは書かない
 //   - 会話の右パネルの面（unifySessionBox）: 渡した hooks・止めたネイティブ・渡せなかったもの・漏れ
@@ -44,7 +44,7 @@ export const sheetMatchers = ({ overrides, agent, targets }) =>
   Object.fromEntries(Object.entries(overrides).filter(([a, v]) => v && a !== agent && targets.includes(a)));
 
 /** Pleiad の登録の詳細（行を開いたとき）。onChanged(view, true) は編集・削除の後 */
-export function plyPeek(h, { cmd, request = cmd, onChanged, work }) {
+export function plyPeek(h, { cmd = undefined, request = cmd, onChanged, work }) {
   const box = el('div', 'cx-peek hk-peek');
   const facts = el('div', 'fm facts');
   const put = (k, v) => { if (v !== null && v !== undefined && v !== '') facts.append(el('span', 'k', k), el('span', 'v', String(v))); };
@@ -80,7 +80,7 @@ export function plyPeek(h, { cmd, request = cmd, onChanged, work }) {
 
 // ---------------------------------------------------------------- 追加・編集のシート（Pleiad の登録）
 /** hook があれば編集。保存の前に、エージェントごとの渡し方（plyHookPreview）を確かめる */
-export async function openPlyHookSheet({ cmd, request = cmd, hook = null, onSaved }) {
+export async function openPlyHookSheet({ cmd = undefined, request = cmd, hook = null, onSaved }) {
   document.querySelector('dialog.hk-sheet')?.remove();
   const dialog = el('dialog', 'mcp-sheet hk-sheet hk-ply-sheet');
   const form = el('form');
