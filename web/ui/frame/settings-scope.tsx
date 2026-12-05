@@ -10,7 +10,8 @@ export interface SettingsScopeSource {
   recentFolders?: () => readonly { value: string; hint?: string }[];
 }
 
-type WriteOptions = { backend?: string; reason?: string };
+/** item は、項目ごとに層へ置く設定（自動圧縮の入切）で、その層から外す 1 項目（reset のときだけ） */
+type WriteOptions = { backend?: string; reason?: string; item?: string };
 
 export interface SettingScopeValue {
   scope: SettingScope;
