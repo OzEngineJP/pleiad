@@ -161,7 +161,9 @@ export function builderConfig(root, variant, outputDir) {
     version: variant.version,
     ...(variant.bridge ? { macBridge: { bundleId: MIGTEST.newId, teamId: MIGTEST.teamId, elevate: 'sudo' } } : {}),
   };
-  config.publish = [{ provider: 'generic', url: feedBaseUrl, channel: 'latest-mac' }];
+  // channel は書かない（既定の latest）。electron-updater は mac で channel に「-mac」を足して latest-mac.yml を取りに行く。
+  // channel: 'latest-mac' と書くと latest-mac-mac.yml を取りに行って 404 になり、同じ id の更新（a）が始まらない
+  config.publish = [{ provider: 'generic', url: feedBaseUrl }];
   config.generateUpdatesFilesForAllChannels = false;
   return config;
 }
