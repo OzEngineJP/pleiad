@@ -5260,7 +5260,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "0b169eb59d73"
+      "input": "c6765fd111d0"
     },
     {
       "id": "settings.list",
@@ -5280,7 +5280,30 @@
         }
       },
       "legacyCommand": null,
-      "input": "2ad119dad715"
+      "input": "9e573685a2eb"
+    },
+    {
+      "id": "settings.reset",
+      "risk": "write",
+      "riskOf": true,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "settings",
+            "reset"
+          ],
+          "positional": [
+            "key"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "8fd98c4012b7"
     },
     {
       "id": "settings.schema",
@@ -5331,7 +5354,7 @@
         "setAutoCompaction",
         "setDelegationRouting"
       ],
-      "input": "cf5833e094bf"
+      "input": "889fa781a189"
     },
     {
       "id": "shell.run",
@@ -6294,6 +6317,15 @@
       ]
     },
     {
+      "key": "notify.events",
+      "risk": "write",
+      "riskOf": false,
+      "writable": true,
+      "prefKeys": [
+        "notifyEvents"
+      ]
+    },
+    {
       "key": "plus",
       "risk": "write",
       "riskOf": false,
@@ -6336,6 +6368,15 @@
       "writable": true,
       "prefKeys": [
         "voice"
+      ]
+    },
+    {
+      "key": "worktree",
+      "risk": "write",
+      "riskOf": false,
+      "writable": true,
+      "prefKeys": [
+        "worktree"
       ]
     }
   ],
@@ -6550,6 +6591,13 @@
       "agent-bound-never-full": "write=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
+    "notify.events": {
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
+    },
     "plus": {
       "human": "write=allow",
       "agent-unbound": "write=allow",
@@ -6577,6 +6625,13 @@
       "agent-bound-ask": "write=allow guarded=ask",
       "agent-bound-never-full": "write=allow guarded=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
+    },
+    "worktree": {
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     }
   },
   "mcp": [
@@ -7848,6 +7903,13 @@
       "id": "settings.list",
       "path": "settings list",
       "positional": []
+    },
+    {
+      "id": "settings.reset",
+      "path": "settings reset",
+      "positional": [
+        "key"
+      ]
     },
     {
       "id": "settings.schema",

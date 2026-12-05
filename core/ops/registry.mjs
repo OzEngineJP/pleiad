@@ -61,6 +61,13 @@ export function defineOp(def) {
     fail(id, 'legacyAliases must be an array of WS command names');
   if (def.uiHandler !== undefined && typeof def.uiHandler !== 'function') fail(id, 'uiHandler must be a function (ctx, args) => result');
   if (def.uiHandler && def.surfaces?.ui !== true) fail(id, 'uiHandler needs surfaces.ui: true');
+  // 直に出すツールの入力から外す引数（毎ターン載る文の量を増やさない。list_ops の input と call_op では使える）。省ける引数だけ
+  if (def.directOmit !== undefined) {
+    if (def.surfaces?.mcp !== 'direct') fail(id, 'directOmit is for an op with surfaces.mcp: direct');
+    const shape = isZodObject(def.input) ? def.input.shape : {};
+    if (!(Array.isArray(def.directOmit) && def.directOmit.every((n) => typeof n === 'string' && shape[n]?.safeParse(undefined).success)))
+      fail(id, 'directOmit must name optional inputs');
+  }
 
   const s = def.surfaces;
   if (!s || typeof s.ui !== 'boolean') fail(id, 'surfaces.ui (true | false) is required');
@@ -88,6 +95,9 @@ export function defineOp(def) {
  *   riskOf(before, after) は、関所を緩める向きだけ 'guarded' を返す（定義の risk を下げられない）。riskOf を持つ設定は riskExamples
  *   （[{ before, after, risk }]。tests/unit/ops-settings.mjs が riskOf と突き合わせる）を書く。
  *   sync（boolean、既定 true）: Plus の同期でほかの PC へ運ぶか。human-only・guarded・riskOf・読むだけの設定は false にする
+ *   範囲（docs/specs/host.md「設定の範囲」）: 置ける範囲は prefKeys の範囲の表（core/settings-scope.mjs）で決まる。
+ *     reset: false   settings.reset で範囲の層から外すのを断る（書く順や、モジュールが持つ状態を崩す設定）
+ *     perBackend     読む値が既定のエージェントの行（backends[backend]）にある設定。出どころもその行で見る
  */
 export function defineSetting(def) {
   const key = def?.key;
@@ -105,6 +115,8 @@ export function defineSetting(def) {
   if (def.riskOf && !(Array.isArray(def.riskExamples) && def.riskExamples.length && def.riskExamples.every((e) => RISKS.includes(e?.risk) && 'before' in e && 'after' in e)))
     fail(key, 'a setting with riskOf needs riskExamples: [{ before, after, risk }]');
   if (def.sync !== undefined && typeof def.sync !== 'boolean') fail(key, 'sync must be a boolean');
+  if (def.reset !== undefined && def.reset !== false) fail(key, 'reset must be false or omitted');
+  if (def.perBackend !== undefined && typeof def.perBackend !== 'boolean') fail(key, 'perBackend must be a boolean');
   if (def.sync !== false && (def.risk === 'human-only' || def.risk === 'guarded' || def.riskOf || def.write === undefined))
     fail(key, 'a human-only, guarded, riskOf or read-only setting must be sync: false');
   // prefs.json に書くキー（既定は key 自身）。tests/lint-ops.mjs が「prefs に書くキーは設定の一覧にある」の照合に使う
@@ -223,7 +235,7 @@ async function approval(ctx, op, args, failure, run) {
 
 /** 承認待ちの返り値。エージェントへの文（会話の言語）と requestId。結果は後で会話に届く */
 function pendingResult(locale, opId, key, words, requestId) {
-  const message = opId === 'settings.set'
+  const message = opId === 'settings.set' || opId === 'settings.reset'
     ? agentT(locale, 'ops.pending', { target: targetText(locale, opId, key), requestId })
     : agentT(locale, 'ops.pendingOp', { ...approvalWords(locale, words), requestId });
   return { ok: true, pending: true, decision: 'ask', result: { status: 'pending', code: 'PENDING_APPROVAL', requestId, message } };
@@ -358,16 +370,20 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
    * 説明と入力のスキーマの description は locale の言語。口が違っても同じ操作は同じ形で出る
    */
   function describe(principal, locale) {
-    return list(principal).map((op) => ({
-      id: op.id,
-      summary: agentT(locale, op.summary.slice('agent:'.length)),
-      risk: op.risk,
-      scope: op.scope,
-      input: inputJsonSchema(op, locale),
-      mcp: op.surfaces.mcp,
-      tool: op.surfaces.mcp === 'direct' ? directToolName(op) : null,
-      cli: op.surfaces.cli === true ? { path: op.id.split('.') } : op.surfaces.cli || null,
-    }));
+    return list(principal).map((op) => {
+      const input = inputJsonSchema(op, locale);
+      return {
+        id: op.id,
+        summary: agentT(locale, op.summary.slice('agent:'.length)),
+        risk: op.risk,
+        scope: op.scope,
+        input,
+        ...(op.directOmit ? { toolInput: { ...input, properties: Object.fromEntries(Object.entries(input.properties).filter(([k]) => !op.directOmit.includes(k))) } } : {}),
+        mcp: op.surfaces.mcp,
+        tool: op.surfaces.mcp === 'direct' ? directToolName(op) : null,
+        cli: op.surfaces.cli === true ? { path: op.id.split('.') } : op.surfaces.cli || null,
+      };
+    });
   }
 
   const api = {

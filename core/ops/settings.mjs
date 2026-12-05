@@ -4,12 +4,18 @@
 //
 // 同期（Plus の同期）: sync: false の設定はほかの PC へ運ばない。パス・機械に固有の値・アカウント・
 //   関所に関わるもの（human-only・guarded・riskOf）・読むだけのものが当たる。全部の判断は tests/unit/ops-settings.mjs の表。
+// 範囲（docs/specs/host.md「設定の範囲」。core/settings-scope.mjs）: settings.get・list・set・reset は scope（account・host・folder）と
+//   folder を受ける。省くとこの PC（アカウントにしか置けない設定はアカウント）。置ける範囲は prefKeys の範囲の表で決まり、危険度は範囲で変わらない
+//   （human-only はアカウントでも人だけ）。get・list は値と出どころ（folder・host・account・default）を返す。
+//   フォルダーの新しい行は FOLDER_LIMIT 件までで、上限なら断る（古い行を押し出さない）。agent からは実在するフォルダーにだけ作れる。
 // 書き方: settings.set は write の操作で、設定ごとの危険度は defineSetting の risk と riskOf（関所を緩める向きだけ guarded）で決まる。
 //   write の設定は agent も通す。guarded は会話の承認モードで決まり（承認なしのモードは通す・それ以外は承認カード・束縛なしは NEEDS_UI）、
 //   human-only（承認モード・アカウント）は agent の一覧にも set にも出ない。
 // 検査と保存は、画面の WS コマンド setPref と同じこの定義を通る（どの口から変えても同じ検査・同じ配信）。サーバーの状態に触る保存は ctx.writes、
 // 検査に要るサーバーの知識（エージェントの有無・モデルの語彙・アカウント）は ctx.host から借りる（core/server.mjs の opsDeps）。
+import fs from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
 import { acceptOwnerValueS1 } from '../legacy-names.mjs';
 import { agentT, LOCALE_SETTINGS, t } from '../i18n.mjs';
@@ -22,6 +28,8 @@ import { computerUsePrefs, validComputerUse } from '../../web/computer-prefs.mjs
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
 import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_CHROME_IDLE_CLOSE_MINUTES } from '../chrome/close-window.mjs';
 import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError, loosensLimits as voiceLoosens } from '../voice/settings.mjs';
+import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
+import { ACCOUNT, DEFAULT, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
 import { defineOp, defineSetting, OpError, stableStringify } from './registry.mjs';
 import { maxRisk } from './policy.mjs';
 
@@ -89,7 +97,8 @@ export const settings = [
   defineSetting({ key: 'backend', summary: S('backend'), risk: 'write', riskReason: `The default agent for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('backend'),
     ...plainPref('backend', (ctx, v) => { if (typeof v !== 'string' || !ctx.host.hasBackend(v)) throw invalid(ctx, `backend: ${String(v).slice(0, 40)}`, t('agents.unknown')); return v; }) }),
-  defineSetting({ key: 'botEnabled', summary: S('botEnabled'), risk: 'human-only', sync: false,
+  // 範囲の層から外す（settings.reset）のは、モジュールが持つ状態と順を崩すので断る（botEnabled・memoryAutoLearn・plyInstructions の reset: false）
+  defineSetting({ key: 'botEnabled', summary: S('botEnabled'), risk: 'human-only', sync: false, reset: false,
     prefKeys: ['botEnablement'], schema: z.boolean(), default: false,
     read: async (ctx) => (await ctx.botEnablement?.load())?.enabled,
     write: (ctx, value) => ctx.botEnablement.set(value, (saved) => ctx.writes.pref('botEnablement', saved)),
@@ -104,7 +113,7 @@ export const settings = [
     schema: z.boolean(), default: false, read: fromPrefs('memoryLearnPaused'),
     ...plainPref('memoryLearnPaused', (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'memoryLearnPaused: boolean'); return v; }) }),
   defineSetting({ key: 'memoryAutoLearn', summary: S('memoryAutoLearn'), risk: 'write', riskReason: `The switch for automatic memory organization and conversation summaries. Default off; existing users migrate to off once. ${WRITE_ABOUT}`,
-    prefKeys: ['memoryAutoLearn', 'memoryLearnFrom', 'memoryLearnPaused'], schema: z.boolean(), default: false,
+    prefKeys: ['memoryAutoLearn', 'memoryLearnFrom', 'memoryLearnPaused'], schema: z.boolean(), default: false, reset: false,
     read: async (ctx) => { const p = await prefs(ctx); return p.memoryAutoLearn === true && p.memoryLearnPaused !== true; },
     normalize: async (ctx, value, extra) => {
       if (value === null) throw invalid(ctx, 'memoryAutoLearn: null');
@@ -154,6 +163,13 @@ export const settings = [
     prefKeys: ['composerSuggestions'], schema: z.boolean(), default: true, read: fromPrefs('composerSuggestions'),
     normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'composer.suggestions: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('composerSuggestions', v) }),
+  // この PC に出す通知の種類（設定 › 通知 › この PC。アカウントの範囲）。渡した項目だけを重ねる。前の版は notify.json の pc（core/notify/settings.mjs）
+  defineSetting({ key: 'notify.events', sync: false, summary: S('notify.events'), risk: 'write', riskReason: `Which events (done, reply needed, failed) show a desktop notification. ${WRITE_ABOUT}`,
+    prefKeys: ['notifyEvents'], schema: z.object({ done: z.boolean(), reply: z.boolean(), failed: z.boolean() }),
+    writeSchema: z.object({ done: z.boolean(), reply: z.boolean(), failed: z.boolean() }).partial().strict(), default: DEFAULT_PC_SETTINGS,
+    read: async (ctx) => { const v = (await prefs(ctx)).notifyEvents; return v && typeof v === 'object' ? normalizePcSettings(v) : undefined; },
+    normalize: (ctx, patch, { before }) => ({ after: normalizePcSettings(patch, normalizePcSettings(before)) }),
+    write: (ctx, v) => ctx.writes.pref('notifyEvents', v) }),
   // 子の会話のモーダルの本文の描き方（-6）。設定の画面には出さない。live は会話の本文の部品で出来事を直に描く（既定）、
   // reread は従来どおり出来事のたびに読み直す。新しい描き方に不具合が出たときの逃げ道
   defineSetting({ key: 'childThreadRenderer', sync: false, summary: S('childThreadRenderer'), risk: 'write', riskReason: `Only switches how the delegated-child dialog draws its body; it does not touch the conversation gates. ${WRITE_ABOUT}`,
@@ -171,15 +187,22 @@ export const settings = [
   // 既定のアカウントを替えると、新しい会話が別の契約・課金で動く。アカウントは human-only
   defineSetting({ key: 'claudeAccount', sync: false, summary: S('claudeAccount'), risk: 'human-only', schema: z.string().nullable(), default: null, read: fromPrefs('claudeAccount'),
     ...plainPref('claudeAccount', async (ctx, v) => { if (!(await ctx.host.accountIds()).includes(v)) throw invalid(ctx, `claudeAccount: ${String(v).slice(0, 40)}`); return v; }, { nullable: true }) }),
-  defineSetting({ key: 'account', sync: false, summary: S('account'), risk: 'human-only', schema: z.string().nullable(), default: null,
+  // 読むのは既定のエージェントの行（backends[backend].account）なので、出どころもその行で見る（perBackend）
+  defineSetting({ key: 'account', sync: false, perBackend: true, summary: S('account'), risk: 'human-only', schema: z.string().nullable(), default: null,
     read: async (ctx) => { const p = await prefs(ctx); return p.backends?.[p.backend]?.account ?? null; },
     ...plainPref('account', async (ctx, v, { backend }) => {
       if (!backend || !ctx.host.hasBackend(backend) || !(await ctx.host.accountIds(backend)).includes(v)) throw invalid(ctx, 'account');
       return v;
     }, { nullable: true }) }),
-  // 送信したときだけサーバーが更新する。settings.set からは書けない。
+  // フォルダーの範囲の値（人が選んだもの）を、前の形（フォルダー → { backend, mode, model, effort, account, endpoint, worktree }）で読むだけ。
+  // 書くのは settings.set の scope: folder。範囲の移行の前は、前の版が送信のたびに覚えた prefs の repoDefaults
   defineSetting({ key: 'repoDefaults', sync: false, summary: S('repoDefaults'), risk: 'read', prefKeys: ['repoDefaults'],
-    schema: z.record(z.string(), z.unknown()), default: {}, read: fromPrefs('repoDefaults') }),
+    schema: z.record(z.string(), z.unknown()), default: {},
+    read: async (ctx) => { const p = await prefs(ctx); return scoped(p) ? foldersAsRepoDefaults(p) : p.repoDefaults; } }),
+  // そのフォルダーの新しい会話を worktree で始めるか（フォルダーの範囲だけ。folderChoice の worktree）
+  defineSetting({ key: 'worktree', sync: false, summary: S('worktree'), risk: 'write', riskReason: `Whether new conversations in a folder start in a git worktree. ${PICK_ABOUT}`,
+    schema: z.boolean().nullable(), default: false, read: fromPrefs('worktree'),
+    ...plainPref('worktree', (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'worktree: boolean'); return v; }, { nullable: true }) }),
   defineSetting({ key: 'compaction.auto', summary: S('compaction.auto'), risk: 'write', riskReason: `Auto compaction threshold and delay. ${WRITE_ABOUT}`, prefKeys: ['autoCompaction'],
     schema: compaction, writeSchema: compactionPatch, default: DEFAULT_COMPACTION_SETTINGS, read: (ctx) => ctx.compactionSettings?.(),
     normalize: (ctx, input, { before }) => {
@@ -301,7 +324,7 @@ export const settings = [
     },
     write: (ctx, arg) => ctx.writes.routing(arg.patch) }),
   // action は save / toggle / delete / reset / order（core/pleiad-instructions.mjs の changePlyInstructions）。読むのは項目の一覧
-  defineSetting({ key: 'plyInstructions', sync: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
+  defineSetting({ key: 'plyInstructions', sync: false, reset: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
     default: [], read: (ctx) => ctx.plyInstructions?.(),
     normalize: (ctx, action) => {
       try { return { after: ctx.host.changePlyInstructions(action) }; }
@@ -338,11 +361,102 @@ const missing = (ctx, key) => new OpError('SETTING_NOT_FOUND', ctx.principal?.by
 /** この主体に見える設定。human-only は agent に出さない（呼ばれたら無いのと同じに見せる） */
 const visible = (ctx) => ctx.registry.settings.filter((s) => ctx.principal.by === 'human' || s.risk !== 'human-only');
 const find = (ctx, key) => visible(ctx).find((s) => s.key === key);
-const about = (ctx, s) => ({ key: s.key, summary: agentT(ctx.locale, s.summary.slice('agent:'.length)), risk: s.risk, readOnly: s.readOnly });
+/** 範囲の層から外せるか（settings.reset）: 書ける・prefs のキーが全部範囲の表にある・定義が断っていない */
+const resettable = (s) => !s.readOnly && s.prefKeys.length > 0 && s.prefKeys.every((k) => SCOPE_TABLE[k]) && s.reset !== false;
+const about = (ctx, s) => ({ key: s.key, summary: agentT(ctx.locale, s.summary.slice('agent:'.length)), risk: s.risk, readOnly: s.readOnly,
+  scopes: allowedScopes(s.prefKeys), resettable: resettable(s) });
 const valueOf = async (ctx, s) => (await s.read(ctx)) ?? s.default;
 const schemaOf = (s) => { try { return z.toJSONSchema(s.writeSchema ?? s.schema, { unrepresentable: 'any', io: 'output' }); } catch { return {}; } };
 
-const settingAbout = z.object({ key: z.string(), summary: z.string(), risk: z.string(), readOnly: z.boolean() });
+const settingAbout = z.object({ key: z.string(), summary: z.string(), risk: z.string(), readOnly: z.boolean(), scopes: z.array(z.enum(SCOPES)), resettable: z.boolean() });
+const SOURCES = [FOLDER, HOST, ACCOUNT, DEFAULT];
+const scopeArg = (id) => z.enum(SCOPES).optional().describe(D(id, 'scope'));
+const folderArg = (id) => z.string().min(1).max(4096).optional().describe(D(id, 'folder'));
+
+// ---- 範囲（docs/specs/host.md「設定の範囲」）
+
+/**
+ * どの範囲で読む・書くか（{ scope, folder }）。読むときに scope を省けばこの PC で効いている値（host）。書くときに省けば
+ * 置ける範囲のうち この PC → アカウント → フォルダー。folder は scope が folder のときだけで、サーバーが本体のリポジトリへまとめる
+ */
+async function whereOf(ctx, s, { scope, folder } = {}, { write = false } = {}) {
+  const allowed = allowedScopes(s.prefKeys);
+  const target = scope ?? (write ? defaultScope(allowed) : HOST);
+  if ((scope !== undefined || write) && !allowed.includes(target)) throw invalid(ctx, `scope: ${s.key} can be set at ${allowed.join(' / ')}`);
+  if (target !== FOLDER) {
+    if (folder !== undefined) throw invalid(ctx, 'folder: only with scope folder');
+    return { scope: target };
+  }
+  if (folder === undefined) throw invalid(ctx, 'folder: required for scope folder');
+  if (!path.isAbsolute(folder)) throw invalid(ctx, 'folder: must be an absolute path');
+  return { scope: FOLDER, folder: ctx.host?.folderKey ? await ctx.host.folderKey(folder) : path.resolve(folder) };
+}
+
+/**
+ * フォルダーの範囲に新しい行を作る書き込みの確かめ（null は行を作らないので見ない）。行が FOLDER_LIMIT 件あれば断る
+ * （古い行を押し出さない。人が消してから足す）。agent の呼び出しは、渡したパスが実在するフォルダーでなければ断る（無いパスの行を溜めない）
+ */
+async function assertNewFolderRow(ctx, where, folder, value) {
+  if (where.scope !== FOLDER || value === null) return;
+  const rows = layersOf(await prefs(ctx)).folders;
+  if (Object.hasOwn(rows, where.folder)) return;
+  if (ctx.principal?.by !== 'human') {
+    const stat = await fs.stat(folder).catch(() => null);
+    if (!stat?.isDirectory()) throw invalid(ctx, 'folder: must be an existing folder');
+  }
+  if (Object.keys(rows).length >= FOLDER_LIMIT) {
+    throw invalid(ctx, `folder: folder settings already have ${FOLDER_LIMIT} folders; reset the settings of a folder before adding another`,
+      t('settings.folderLimitReached', { limit: FOLDER_LIMIT }));
+  }
+}
+
+/** その範囲で見た設定を読む ctx（prefs と、サーバーが持つ自動圧縮・委譲の設定を、範囲の見え方から作る） */
+const readCtx = (ctx, where) => {
+  const view = async () => viewAt(await prefs(ctx), where.scope, where.folder);
+  return {
+    ...ctx,
+    prefs: view,
+    compactionSettings: async () => { try { return normalizeCompactionSettings((await view()).autoCompaction ?? {}); } catch { return normalizeCompactionSettings(); } },
+    routingSettings: async () => normalizeRoutingSettings((await view()).delegationRouting),
+  };
+};
+
+/**
+ * 設定の読み書きに渡す ctx。この PC はそのまま（前の口と同じ）。アカウントにしか置けないキーだけの設定は、頂へ書けば
+ * アカウントの層へ入る（core/settings-scope.mjs の importTop）ので、読み書きともそのまま。それ以外は範囲の層へ書く（ctx.writes.scoped）
+ */
+function scopedCtx(ctx, s, where) {
+  if (where.scope === HOST) return ctx;
+  if (where.scope === ACCOUNT && s.prefKeys.every((k) => !SCOPE_TABLE[k]?.includes(HOST))) return ctx;
+  const read = readCtx(ctx, where);
+  const scopedWrites = ctx.writes?.scoped;
+  return {
+    ...read,
+    writes: {
+      pref: async (key, value, backend) => {
+        // フォルダーの行は、エージェントごとの値をそのエージェントの行に持つ（folderRowFor）。エージェントを書かなければ、そのフォルダーで選ぶエージェント
+        const id = backend ?? (where.scope === FOLDER && PER_BACKEND_KEYS.includes(key) ? (await read.prefs()).backend || undefined : undefined);
+        return scopedWrites.pref(where, key, value, id);
+      },
+      compaction: (value) => scopedWrites.compaction(where, value),
+      routing: (patch) => scopedWrites.routing(where, patch),
+    },
+  };
+}
+
+/** 値の出どころ（folder・host・account・default）。prefs のキーを持たない設定（OS・別のファイルが持つもの）は host */
+function sourceAt(all, s, where) {
+  if (!s.prefKeys.length) return HOST;
+  // フォルダーの行は、エージェントごとの値をそのフォルダーで選ぶエージェントの行に持つ（移行した行はそこにだけある）ので、その行も見る
+  const perBackend = s.perBackend || (where.scope === FOLDER && s.prefKeys.some((k) => PER_BACKEND_KEYS.includes(k)));
+  const backendId = perBackend ? viewAt(all, where.scope, where.folder).backend : undefined;
+  return sourceOf(all, s.prefKeys, { scope: where.scope, folder: where.folder, backendId });
+}
+
+/** その範囲で見た値と出どころ */
+async function readAt(ctx, s, where) {
+  return { value: await valueOf(scopedCtx(ctx, s, where), s), source: sourceAt(await prefs(ctx), s, where) };
+}
 
 const ROWS_MAX = 8;
 const CLIP = 160;
@@ -367,11 +481,18 @@ export function diffRows(key, before, after) {
  * settings.set の下ごしらえ: 設定を引き、値を検査して、前後・危険度・承認カードに出す変更を作る。riskOf・confirm・handler が同じ結果を使う
  * （承認のあとに作り直して受領証を照合するので、読むたびに今の値から作る）。
  */
-async function prepare(ctx, { key, value, backend }) {
+async function prepare(ctx, { key, value, backend, scope, folder }) {
   const s = find(ctx, key);
   if (!s) throw missing(ctx, key);
   if (s.readOnly) throw new OpError('SETTING_READ_ONLY', agentT(ctx.locale, 'ops.errors.SETTING_READ_ONLY', { key }));
   if (value === undefined) throw invalid(ctx, 'value: required');
+  const where = await whereOf(ctx, s, { scope, folder }, { write: true });
+  await assertNewFolderRow(ctx, where, folder, value);
+  // フォルダーの行は、エージェントごとの値をエージェントの行に持つ。エージェントが決まらない（渡さず、フォルダーにも全体にも無い）と
+  // どの読み手（folderChoice・viewAt）にも見えない値になるので断る
+  if (where.scope === FOLDER && backend === undefined && s.prefKeys.some((k) => PER_BACKEND_KEYS.includes(k))
+    && !viewAt(await prefs(ctx), FOLDER, where.folder).backend) throw invalid(ctx, 'backend: required for a per-agent setting at the folder scope');
+  const sctx = scopedCtx(ctx, s, where);
   if (s.writeSchema) {
     const parsed = s.writeSchema.safeParse(value);
     if (!parsed.success) throw invalid(ctx, parsed.error.issues.map((i) => `${['value', ...i.path].join('.')}: ${i.message}`).join('; '));
@@ -380,15 +501,49 @@ async function prepare(ctx, { key, value, backend }) {
     const parsed = s.schema.safeParse(value);
     if (!parsed.success) throw invalid(ctx, parsed.error.issues.map((i) => `${['value', ...i.path].join('.')}: ${i.message}`).join('; '));
   }
-  const before = await valueOf(ctx, s);
-  const done = s.normalize ? await s.normalize(ctx, value, { before, backend }) : { after: value };
+  const before = await valueOf(sctx, s);
+  const done = s.normalize ? await s.normalize(sctx, value, { before, backend }) : { after: value };
   const view = done.view ?? { before, after: done.after };
   const changed = !same(view.before, view.after);
   const raised = changed && s.riskOf ? s.riskOf(before, done.after) : s.risk;
   const risk = changed ? maxRisk(s.risk, raised) : 'write';
   const loosens = changed && Boolean(s.riskOf) && raised === 'guarded';
-  return { setting: s, before, after: done.after, arg: done.arg ?? done.after, backend, changed, risk,
-    change: { key, before, rows: diffRows(key, view.before, view.after), loosens } };
+  return { setting: s, where, sctx, before, after: done.after, arg: done.arg ?? done.after, backend, changed, risk,
+    change: { key, before, rows: diffRows(key, view.before, view.after), loosens, ...scopeNote(where) } };
+}
+
+/** 承認カードに出す範囲（この PC のときは出さない。前の版と同じカード） */
+const scopeNote = (where) => (where.scope === ACCOUNT ? { note: t('settings.scopeAccount') }
+  : where.scope === FOLDER ? { note: t('settings.scopeFolder', { folder: where.folder }) } : {});
+
+/**
+ * settings.reset の下ごしらえ: その範囲の層から設定のキーを外したときの前後と危険度（その設定の settings.set と同じ決め方）。
+ * 外した後の値は、今の設定から外した形を作って同じ読みで読む（書かない）
+ */
+async function prepareReset(ctx, { key, backend, scope, folder }) {
+  const s = find(ctx, key);
+  if (!s) throw missing(ctx, key);
+  if (s.readOnly) throw new OpError('SETTING_READ_ONLY', agentT(ctx.locale, 'ops.errors.SETTING_READ_ONLY', { key }));
+  if (!resettable(s)) throw invalid(ctx, `${key}: cannot be reset (set a value instead)`);
+  if (backend !== undefined && !s.prefKeys.some((k) => PER_BACKEND_KEYS.includes(k))) throw invalid(ctx, 'backend: only for per-agent settings');
+  if (backend !== undefined && !ctx.host?.hasBackend?.(backend)) throw invalid(ctx, `backend: ${backend}`, t('agents.unknown'));
+  const where = await whereOf(ctx, s, { scope, folder }, { write: true });
+  const all = await prefs(ctx);
+  if (!scoped(all)) throw invalid(ctx, 'settings scopes are not migrated yet');
+  // 前後とも同じ読み（設定から作る。頂を読む範囲は頂、それ以外はその範囲の見え方）で比べる
+  const seen = scopedCtx(ctx, s, where) === ctx ? { scope: HOST } : where;
+  const readWith = (p) => valueOf(readCtx({ ...ctx, prefs: async () => p }, seen), s);
+  const before = await readWith(all);
+  // エージェントごとのキーは、その範囲で選ぶエージェントの行も外す（書かなければ、その範囲の既定のエージェント）
+  const id = backend ?? (s.prefKeys.some((k) => PER_BACKEND_KEYS.includes(k)) ? viewAt(all, where.scope, where.folder).backend || undefined : undefined);
+  const next = withoutScopedValue(all, s.prefKeys, id, where);
+  const after = await readWith(next);
+  const changed = !same(before, after);
+  const raised = changed && s.riskOf ? s.riskOf(before, after) : s.risk;
+  const risk = changed ? maxRisk(s.risk, raised) : 'write';
+  const loosens = changed && Boolean(s.riskOf) && raised === 'guarded';
+  return { setting: s, where, backend: id, before, after, changed, risk,
+    change: { key, before, rows: diffRows(key, before, after), loosens, ...scopeNote(where) } };
 }
 
 export const settingOps = [
@@ -396,23 +551,39 @@ export const settingOps = [
     id: 'settings.list',
     summary: 'agent:ops.settings.list.summary',
     risk: 'read',
-    input: z.object({ prefix: z.string().max(100).optional().describe(D('list', 'prefix')) }),
-    output: z.object({ settings: z.array(settingAbout) }),
+    input: z.object({
+      prefix: z.string().max(100).optional().describe(D('list', 'prefix')),
+      scope: scopeArg('list'),
+      folder: folderArg('list'),
+    }),
+    output: z.object({ settings: z.array(settingAbout.extend({ value: z.unknown(), source: z.enum(SOURCES) })) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['settings', 'list'] } },
-    handler: (ctx, { prefix }) => ({ settings: visible(ctx).filter((s) => !prefix || s.key.startsWith(prefix)).map((s) => about(ctx, s)) }),
+    // scope を渡したら、その範囲に置ける設定だけ。読めない値（モジュールが止まっているなど）は null で、一覧は止めない
+    handler: async (ctx, { prefix, scope, folder }) => {
+      const picked = visible(ctx).filter((s) => (!prefix || s.key.startsWith(prefix)) && (scope === undefined || allowedScopes(s.prefKeys).includes(scope)));
+      if (scope === undefined && folder !== undefined) throw invalid(ctx, 'folder: only with scope folder');
+      const all = await prefs(ctx);
+      return { settings: await Promise.all(picked.map(async (s) => {
+        const where = await whereOf(ctx, s, { scope, folder });
+        const value = await valueOf(scopedCtx(ctx, s, where), s).catch(() => null);
+        return { ...about(ctx, s), value, source: sourceAt(all, s, where) };
+      })) };
+    },
   }),
 
   defineOp({
     id: 'settings.get',
     summary: 'agent:ops.settings.get.summary',
     risk: 'read',
-    input: z.object({ key: z.string().min(1).max(100).describe(D('get', 'key')) }),
-    output: settingAbout.extend({ value: z.unknown(), default: z.unknown() }),
+    input: z.object({ key: z.string().min(1).max(100).describe(D('get', 'key')), scope: scopeArg('get'), folder: folderArg('get') }),
+    output: settingAbout.extend({ value: z.unknown(), source: z.enum(SOURCES), default: z.unknown() }),
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['settings', 'get'], positional: ['key'] } },
-    handler: async (ctx, { key }) => {
+    // 直に出す get_setting・set_setting は毎ターン載る（ops-surface の T4 の上限）ので、範囲の引数は call_op の settings.get・settings.set で渡す
+    directOmit: ['scope', 'folder'],
+    handler: async (ctx, { key, scope, folder }) => {
       const s = find(ctx, key);
       if (!s) throw missing(ctx, key);
-      return { ...about(ctx, s), value: await valueOf(ctx, s), default: s.default };
+      return { ...about(ctx, s), ...(await readAt(ctx, s, await whereOf(ctx, s, { scope, folder }))), default: s.default };
     },
   }),
 
@@ -446,17 +617,46 @@ export const settingOps = [
       value: z.unknown().describe(D('set', 'value')),
       reason: z.string().max(500).optional().describe(D('set', 'reason')),
       backend: z.string().max(40).optional().describe(D('set', 'backend')),
+      scope: scopeArg('set'),
+      folder: folderArg('set'),
     }),
     riskOf: async (ctx, args) => (await prepare(ctx, args)).risk,
     approvalWords: 'setting',
     confirm: async (ctx, args) => (await prepare(ctx, args)).change,
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['settings', 'set'], positional: ['key', 'value'] } },
+    directOmit: ['scope', 'folder'],
     handler: async (ctx, args) => {
       const p = await prepare(ctx, args);
       // 変わらない値でも保存は通す（エージェントごとに覚える値・画面の言語の反映など、書く側に副作用があるため。同じ値なので承認は要らない）。記録と配信は変わったときだけ
-      await p.setting.write(ctx, p.arg, { before: p.before, backend: p.backend });
+      await p.setting.write(p.sctx, p.arg, { before: p.before, backend: p.backend });
       if (p.changed) await ctx.recordSetting?.({ key: args.key, before: p.before, after: p.after, reason: args.reason ?? null, actor: ctx.actor, risk: p.risk });
-      return { key: args.key, changed: p.changed, value: await valueOf(ctx, p.setting) };
+      return { key: args.key, changed: p.changed, ...(await readAt(ctx, p.setting, p.where)) };
+    },
+  }),
+
+  // 1 つの範囲の層から設定の値を外し、広い範囲の値（無ければ既定）に戻す（画面の ↺）。危険度はその設定の settings.set と同じ決め方
+  // （外した後の値で riskOf を通す。関所を緩める向きは承認カード、human-only は agent には無いのと同じ）
+  defineOp({
+    id: 'settings.reset',
+    summary: 'agent:ops.settings.reset.summary',
+    risk: 'write',
+    riskReason: 'The same risk as settings.set of that setting with the value that remains after the reset: the write settings only change a display or a default; going back to a value that loosens a gate is raised to guarded by riskOf, and human-only settings are invisible to an agent',
+    input: z.object({
+      key: z.string().min(1).max(100).describe(D('reset', 'key')),
+      scope: scopeArg('reset'),
+      folder: folderArg('reset'),
+      backend: z.string().max(40).optional().describe(D('reset', 'backend')),
+      reason: z.string().max(500).optional().describe(D('reset', 'reason')),
+    }),
+    riskOf: async (ctx, args) => (await prepareReset(ctx, args)).risk,
+    approvalWords: 'setting',
+    confirm: async (ctx, args) => (await prepareReset(ctx, args)).change,
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['settings', 'reset'], positional: ['key'] } },
+    handler: async (ctx, args) => {
+      const p = await prepareReset(ctx, args);
+      await ctx.writes.reset(p.where, p.setting.prefKeys, p.backend);
+      if (p.changed) await ctx.recordSetting?.({ key: args.key, before: p.before, after: p.after, reason: args.reason ?? null, actor: ctx.actor, risk: p.risk });
+      return { key: args.key, changed: p.changed, ...(await readAt(ctx, p.setting, p.where)) };
     },
   }),
 ];

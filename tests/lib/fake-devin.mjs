@@ -299,7 +299,8 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
           if (text.includes(`[${kind}-duplicate]`)) update(session.sessionId, { sessionUpdate: 'config_option_update', configOptions: [...configs(session), configs(session).find(o => o.id === kind)] });
           if (text.includes(`[${kind}-renamed]`)) update(session.sessionId, { sessionUpdate: 'config_option_update', configOptions: configs(session).map(o => o.id === kind ? { ...o, id: `${kind}-new` } : o) });
         }
-        if (text.includes('[mode-drift]')) update(session.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: 'bypass' });
+        // 揺らぎは今のモードと違う値にする（Pleiad の既定は bypass なので、固定の bypass では揺らがない）
+        if (text.includes('[mode-drift]')) update(session.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: session.mode === 'ask' ? 'plan' : 'ask' });
         let permissionResult = null;
         const tools = [];
         const permissionKind = ['permission', 'permission-id-only', 'permission-partial', 'permission-null', 'permission-unknown'].find(kind => text.includes(`[${kind}]`));

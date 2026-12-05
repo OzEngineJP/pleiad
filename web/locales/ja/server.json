@@ -216,7 +216,10 @@
     "accountNotRegistered": "選択した接続先は登録されていません",
     "unknownPref": "知らない設定: {{key}}",
     "unknownMode": "知らない承認モード: {{value}}",
-    "unknownModel": "知らないモデル: {{value}}"
+    "unknownModel": "知らないモデル: {{value}}",
+    "scopeAccount": "範囲: アカウント（ほかの PC にも効きます）",
+    "scopeFolder": "範囲: フォルダー {{folder}}",
+    "folderLimitReached": "フォルダーの設定は {{limit}} 件までです。新しいフォルダーに設定するには、先にほかのフォルダーの設定を消してください。"
   },
   "send": {
     "messageIdRequired": "送信IDが必要です",
@@ -1220,6 +1223,10 @@
     "migrated": "保存データを新しい形式（SQLite）へ移行しました。移行前の写しは {{backup}} にあります。",
     "devinCandidatesRemoved": "委譲の自動選択の段から Devin の候補を {{count}} 件外しました（Devin のモデル名が CLI の選択肢どおりに変わったため。新しい一覧から選び直してください）。",
     "devinCandidatesFailed": "委譲の自動選択の段から Devin の候補を外せませんでした。次の起動でやり直します:",
+    "settingScopesMigrated": "設定を範囲ごと（アカウント {{account}} 件・この PC {{host}} 件・フォルダー {{folders}} 件）に分けて保存しました。効いている値は変わりません。",
+    "settingScopesImported": "前の版で変えた設定を、この PC の設定として取り込みました。",
+    "settingScopesFailed": "設定を範囲ごとに分けて保存できませんでした。今の設定のまま起動し、次の起動でやり直します:",
+    "jsonBrokenMoved": "{{file}} が壊れていて読めなかったので、同じフォルダーの {{backup}} へ移して残し、新しく書きました。",
     "locked": "このデータ置き場は別の Pleiad（プロセス {{pid}}）が使っています。同じデータ置き場を 2 つのプロセスで開くと、消した会話が欠けた形で戻るなど記録が壊れるので、起動しません。もう一方を終了してから起動してください（置き場: {{dir}}）。",
     "dbInvalid": "データベース（pleiad.db）を使えません（{{reason}}）。空のデータベースを作って起動すると記録を失うので、起動しません。データは変更していません。データ置き場と移行前の写しを確かめてください。"
   },

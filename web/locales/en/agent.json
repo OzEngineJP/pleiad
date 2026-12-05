@@ -1470,23 +1470,37 @@
     },
     "settings": {
       "list": {
-        "summary": "List settings (key, description, risk, and whether read-only).",
-        "prefix": "Filter by key prefix (for example compaction.)."
+        "summary": "List settings (key, description, risk, whether read-only, the scopes it can be set at, and the current value with its source).",
+        "prefix": "Filter by key prefix (for example compaction.).",
+        "scope": "Return the values as seen at this scope (account, host or folder), and only the settings that can be set there. Omit for the values in effect on this PC.",
+        "folder": "The folder for scope folder (an absolute path; worktrees and subfolders map to their repository)."
       },
       "get": {
-        "summary": "Return a setting's current value, default, and risk. Find keys with settings.list. The value's shape is in settings.schema.",
-        "key": "The setting key."
+        "summary": "Return a setting's current value and its source, default, and risk. Find keys with settings.list. The value's shape is in settings.schema.",
+        "key": "The setting key.",
+        "scope": "Return the value as seen at this scope (account, host or folder). Omit for the value in effect on this PC.",
+        "folder": "The folder for scope folder (an absolute path)."
       },
       "schema": {
         "summary": "Return a setting's JSON Schema and default. All settings if key is omitted.",
         "key": "The setting key. All settings if omitted."
       },
       "set": {
-        "summary": "Change a setting's value. Find keys with settings.list and the value's shape with settings.schema. For an object setting, pass only the fields to change. A change that loosens a gate waits for the user's approval in a conversation that needs it.",
+        "summary": "Change a setting's value. Find keys with settings.list and the value's shape with settings.schema. For an object setting, pass only the fields to change. To pick a scope, use call_op. A change that loosens a gate waits for the user's approval in a conversation that needs it.",
         "key": "The setting key.",
         "value": "The new value. Some settings go back to the default with null.",
         "reason": "Why it is changed (shown on the approval card and kept in the change log).",
-        "backend": "The agent id, to remember model, effort or mode per agent."
+        "backend": "The agent id, to remember model, effort or mode per agent.",
+        "scope": "Where to write it (account: on every PC, host: this PC, folder: that folder). Omit for this PC (account for settings that only exist at the account scope). The allowed scopes are in scopes of settings.get.",
+        "folder": "The folder for scope folder (an absolute path)."
+      },
+      "reset": {
+        "summary": "Remove a setting's value from one scope so the wider scope's value (or the default) applies. The risk is the same as settings.set of that setting.",
+        "key": "The setting key (one with resettable true in settings.get).",
+        "scope": "The scope to clear (account, host or folder). Omit for this PC (account for settings that only exist at the account scope).",
+        "folder": "The folder for scope folder (an absolute path).",
+        "backend": "The agent id, to clear the per-agent value of model, effort, mode or account. Omit for the default agent at that scope.",
+        "reason": "Why it is reset (shown on the approval card and kept in the change log)."
       }
     },
     "delegation": {
@@ -2328,7 +2342,11 @@
     "effort": "The default thinking depth for new conversations.",
     "mode": "The default approval mode (only a human changes it).",
     "claudeAccount": "The default Claude connection (a registered account id; no token. Only a human changes it).",
-    "repoDefaults": "Defaults remembered for each repository when a message is sent (read only).",
+    "repoDefaults": "The defaults a person chose for each folder (agent, model, thinking depth, approval mode, worktree), keyed by folder (read only; change them with settings.set and scope folder).",
+    "worktree": "Whether new conversations in that folder start in a git worktree (true / false; folder scope only; null goes back to the default).",
+    "notify": {
+      "events": "Which events show a notification on this PC (done, reply: a reply is needed, failed; true / false). Only the fields passed are merged. Account scope."
+    },
     "compaction": {
       "auto": "Auto compaction (enabled, the token threshold, and the idle minutes per agent). delegatedHeadroom is the room for a delegated Claude child: it is compacted once its context passes its fixed part (the size of its first request) plus this many tokens (0 = off, otherwise 30000 to 1000000)."
     },

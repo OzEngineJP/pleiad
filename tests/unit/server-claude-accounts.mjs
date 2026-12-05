@@ -75,9 +75,12 @@ export default async function (t) {
     // 引き継いで作る新しい会話も
     const { sessionId: sibling } = await c.cmd('newSession', { sourceSessionId: plain, cwd: ROOT });
     t.ok('引き継いで作る新しい会話も同じアカウント', (await row(sibling)).claudeAccount === work);
-    // 引き継ぎ元の無い新しい会話は、前回選んだアカウントで始まる
+    // 引き継ぎ元の無い新しい会話は、会話で選んだアカウントを覚えない。人がフォルダーの既定に決めたら、それで始まる
     const { sessionId: fresh } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
-    t.ok('新しい会話は前回選んだアカウントで始まる', (await row(fresh)).claudeAccount === work);
+    t.ok('会話で選んだアカウントは、新しい会話の既定として覚えない', (await row(fresh)).claudeAccount === '', JSON.stringify((await row(fresh)).claudeAccount));
+    await c.cmd('invoke', { op: 'settings.set', args: { key: 'account', value: work, backend: 'fake', scope: 'folder', folder: ROOT } });
+    const { sessionId: chosenHere } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
+    t.ok('人がフォルダーの既定に決めたアカウントで、新しい会話が始まる', (await row(chosenHere)).claudeAccount === work);
 
     // アカウントを書かない固定の委譲は、段ごとの候補に入っているアカウントだけを使う。どの段にも無ければ断る
     const from = c.mark();
@@ -99,9 +102,12 @@ export default async function (t) {
     t.ok('ログイン中のアカウントへ戻す予約', (await row(sibling)).nextSettings?.account === '');
     await c.runTurn({ sessionId: sibling, prompt: 'whoami' });
     t.ok('戻したらアカウントを渡さない', lastText(await c.cmd('loadSession', { sessionId: sibling })) === 'account:none' && (await row(sibling)).claudeAccount === '');
+    const folderAccount = { key: 'account', backend: 'fake', scope: 'folder', folder: ROOT };
+    await c.cmd('invoke', { op: 'settings.reset', args: folderAccount });
     const { sessionId: freshLogin } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
-    t.ok('ログイン中へ戻した後の新しい会話はログイン中のアカウント', ((await row(freshLogin)).claudeAccount ?? '') === '');
+    t.ok('フォルダーの既定を外した後の新しい会話はログイン中のアカウント', ((await row(freshLogin)).claudeAccount ?? '') === '');
     await c.cmd('setTurnSettings', { sessionId: freshLogin, account: work });
+    await c.cmd('invoke', { op: 'settings.set', args: { ...folderAccount, value: work } });
 
     // 名前の変更は選択に影響しない
     await c.cmd('saveClaudeAccount', { id: work, name: '仕事' });
@@ -113,7 +119,7 @@ export default async function (t) {
     await c.runTurn({ sessionId: forked.sessionId, prompt: 'whoami' }).catch(e => { refused = e; });
     t.ok('削除したアカウントを選んでいる会話は送信を止める', refused?.message.includes('削除されています'), refused?.message);
     const { sessionId: afterDelete } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
-    t.ok('前回のアカウントを消したら、新しい会話はログイン中のアカウント', ((await row(afterDelete)).claudeAccount ?? '') === '');
+    t.ok('フォルダーの既定のアカウントを消したら、新しい会話はログイン中のアカウント', ((await row(afterDelete)).claudeAccount ?? '') === '');
     t.ok('止めた会話は何も走らせていない', lastText(await c.cmd('loadSession', { sessionId: forked.sessionId })) === fingerprint(work));
     await c.cmd('suggestTitle', { sessionId: forked.sessionId }).then(
       () => t.ok('タイトル生成も別のアカウントへ落とさない', false),

@@ -144,6 +144,17 @@ export default async function (t) {
       sent.join('') + flushed.filter((e) => e.type === 'text.delta').map((e) => e.text).join('') === `key=${SECRET_MASK} ok tail sk-` && !sent.join('').includes(KEY.slice(0, 12))
       && flushed.at(-1).type === 'text.end' && stream.holding === 0);
     t.ok('別の会話の切れ端は混ぜない', stream.process({ type: 'text.delta', sessionId: 's2', text: 'plain' })[0].text === 'plain');
+    // 流れと順を持たない状態の知らせ（圧縮の予約など）が切れ端の間に来ても、持ち越した書き出しを出さずに続きとつなぐ
+    const sideAware = createStreamMasker(m, { ordered: (e) => e.type !== 'compactionSchedule' });
+    const between = [
+      ...sideAware.process({ type: 'text.delta', sessionId: 's3', text: `v=${KEY.slice(0, 2)}` }),
+      ...sideAware.process({ type: 'compactionSchedule', sessionId: 's3', at: null }),
+      ...sideAware.process({ type: 'text.delta', sessionId: 's3', text: KEY.slice(2) }),
+      ...sideAware.process({ type: 'text.end', sessionId: 's3' }),
+    ];
+    const shown = between.filter((e) => e.type === 'text.delta').map((e) => e.text).join('');
+    t.ok('順を持たない知らせが切れ端の間に来ても伏せる（知らせはそのまま先に通る）',
+      shown === `v=${SECRET_MASK}` && between.map((e) => e.type).join() === 'text.delta,compactionSchedule,text.delta,text.end' && sideAware.holding === 0, JSON.stringify(between));
 
     // ---- 消す
     await store.remove(s.id);

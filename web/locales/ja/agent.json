@@ -1469,23 +1469,37 @@
     },
     "settings": {
       "list": {
-        "summary": "設定の一覧（キー・説明・危険度・読むだけか）を返す。",
-        "prefix": "キーの先頭で絞る（例: compaction.）。"
+        "summary": "設定の一覧（キー・説明・危険度・読むだけか・置ける範囲・今の値と出どころ）を返す。",
+        "prefix": "キーの先頭で絞る（例: compaction.）。",
+        "scope": "この範囲（account・host・folder）で見た値を返し、その範囲に置ける設定だけに絞る。省くとこの PC で効いている値。",
+        "folder": "scope が folder のときのフォルダー（絶対パス。worktree やサブフォルダーは本体のリポジトリにまとめる）。"
       },
       "get": {
-        "summary": "設定の現在値・既定値・危険度を返す。キーは settings.list、値の形は settings.schema。",
-        "key": "設定のキー。"
+        "summary": "設定の値と出どころ・既定値・危険度を返す。キーは settings.list、値の形は settings.schema。",
+        "key": "設定のキー。",
+        "scope": "この範囲（account・host・folder）で見た値を返す。省くとこの PC で効いている値。",
+        "folder": "scope が folder のときのフォルダー（絶対パス）。"
       },
       "schema": {
         "summary": "設定の値の JSON Schema と既定値を返す。key を省くと全部。",
         "key": "設定のキー。省くと全部。"
       },
       "set": {
-        "summary": "設定を変える（キーは settings.list、値の形は settings.schema）。オブジェクトは変える項目だけでよい。",
+        "summary": "設定を変える（キーは settings.list、値の形は settings.schema。範囲は call_op で）。オブジェクトは変える項目だけでよい。",
         "key": "設定のキー。",
         "value": "新しい値（null で既定に戻る設定もある）。",
         "reason": "変える理由（承認カードと記録に出る）。",
-        "backend": "model・effort・mode をエージェントごとに覚えるときの id。"
+        "backend": "model・effort・mode をエージェントごとに覚えるときの id。",
+        "scope": "書く範囲（account: どの PC でも・host: この PC・folder: そのフォルダー）。省くとこの PC（アカウントにしか置けない設定はアカウント）。置ける範囲は settings.get の scopes。",
+        "folder": "scope が folder のときのフォルダー（絶対パス）。"
+      },
+      "reset": {
+        "summary": "1 つの範囲に置いた設定の値を消し、広い範囲の値（無ければ既定）に戻す。危険度はその設定の settings.set と同じ。",
+        "key": "設定のキー（settings.get の resettable が true のもの）。",
+        "scope": "消す範囲（account・host・folder）。省くとこの PC（アカウントにしか置けない設定はアカウント）。",
+        "folder": "scope が folder のときのフォルダー（絶対パス）。",
+        "backend": "model・effort・mode・account のエージェントごとの値を消すときの id。省くとその範囲の既定のエージェント。",
+        "reason": "戻す理由（承認カードと記録に出る）。"
       }
     },
     "delegation": {
@@ -2327,7 +2341,11 @@
     "effort": "新しい会話の既定の思考の深さ。",
     "mode": "承認モードの既定（人間だけが変える）。",
     "claudeAccount": "既定の Claude の接続先（登録したアカウントの id。トークンは持たない。人間だけが変える）。",
-    "repoDefaults": "送信時に覚えたリポジトリごとの既定（読み取り専用）。",
+    "repoDefaults": "フォルダーごとに人が選んだ既定（エージェント・モデル・思考の深さ・承認モード・worktree）を、フォルダーをキーにまとめたもの（読み取り専用。変えるのは settings.set の scope: folder）。",
+    "worktree": "そのフォルダーの新しい会話を git の worktree で始めるか（true / false。フォルダーの範囲だけ。null で既定に戻す）。",
+    "notify": {
+      "events": "この PC に通知を出す出来事（done: 完了・reply: 返事が要る・failed: 失敗。true / false）。渡した項目だけを重ねる。アカウントの範囲。"
+    },
     "compaction": {
       "auto": "自動圧縮の設定（有効・閾値のトークン数・エージェントごとの放置の分数）。delegatedHeadroom は委譲した Claude の子の空きで、子の文脈が固定の部分（最初のリクエストの大きさ）＋ このトークン数を超えると圧縮する（0 でオフ、それ以外は 30000〜1000000）。"
     },

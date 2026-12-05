@@ -94,11 +94,31 @@ const freshFile = await parsed(fresh);
 const freshAgain = await boot(fresh);
 out.fresh = { result: freshBoot.result, error: freshBoot.error, file: freshFile, againResult: freshAgain.result };
 
-// 壊れた prefs.json には触れずに失敗を返す（印も立たない）
+// 壊れた prefs.json は同じフォルダーの prefs.broken-<時刻>.json へ移して残し、空の設定から移行する。2 回目は何もしない
 const brokenText = '{"delegationRouting":';
 const broken = await place(brokenText);
 const brokenBoot = await boot(broken);
-out.broken = { result: brokenBoot.result, error: brokenBoot.error, same: (await text(broken)) === brokenText, files: await fs.readdir(broken) };
+const brokenFiles = (await fs.readdir(broken)).sort();
+const brokenBackup = brokenFiles.find(f => f.startsWith('prefs.broken-'));
+const brokenAgain = await boot(broken);
+out.broken = { result: brokenBoot.result, error: brokenBoot.error, file: await parsed(broken), files: brokenFiles, backup: brokenBackup ?? null,
+  backupText: brokenBackup ? await fs.readFile(path.join(broken, brokenBackup), 'utf8') : null, againResult: brokenAgain.result, againFiles: (await fs.readdir(broken)).sort() };
+
+// I/O で読めない prefs.json（ここではフォルダー）には触れずに失敗を返す（控えも作らない）
+const unreadable = await place(undefined);
+await fs.mkdir(path.join(unreadable, 'prefs.json'));
+const unreadableBoot = await boot(unreadable);
+out.unreadable = { result: unreadableBoot.result, error: unreadableBoot.error, isDir: (await fs.stat(path.join(unreadable, 'prefs.json'))).isDirectory(), files: await fs.readdir(unreadable) };
+
+// 壊れた控えは 5 個まで（古い物から消す）。読めた設定の上の書き込みは控えを作らない
+const many = await place(undefined);
+for (let i = 0; i < 6; i++) {
+  await fs.writeFile(path.join(many, 'prefs.json'), '{"x":' + i);
+  await boot(many);
+}
+const manyFiles = (await fs.readdir(many)).filter(f => f.startsWith('prefs.broken-')).sort();
+const manyTexts = await Promise.all(manyFiles.map(f => fs.readFile(path.join(many, f), 'utf8')));
+out.many = { count: manyFiles.length, texts: manyTexts.sort() };
 
 // 書き込みの途中（置き換え）で失敗したら、prefs.json は元のまま・メモリも元のまま・印は立たず、次の起動でやり直せる
 const failing = await place({ delegationRouting: routing });
@@ -160,8 +180,16 @@ export default async function (t) {
         && sameJson(r.other.file, { migrations: ['someday', DEVIN_ACP_CANDIDATES], delegationRouting: { tiers: { t1: ['claude:haiku'] } } }), JSON.stringify(r.other));
     t.ok('prefs.json が無い置き場は印だけの prefs.json を作り、次の起動は何もしない',
       !r.fresh.error && r.fresh.result?.count === 0 && sameJson(r.fresh.file, { migrations: [DEVIN_ACP_CANDIDATES] }) && r.fresh.againResult === null, JSON.stringify(r.fresh));
-    t.ok('壊れた prefs.json には触れずに失敗を返す（印も立たない・ファイルも増えない）',
-      !!r.broken.error && r.broken.result === null && r.broken.same === true && r.broken.files.length === 1, JSON.stringify(r.broken));
+    t.ok('壊れた prefs.json は同じフォルダーの prefs.broken-<時刻>.json へ 1 バイトも変えずに移して残し、空の設定から移行する（印が立つ）',
+      !r.broken.error && r.broken.result?.count === 0 && sameJson(r.broken.file, { migrations: [DEVIN_ACP_CANDIDATES] })
+        && /^prefs\.broken-[0-9TZ-]+\.json$/.test(r.broken.backup ?? '') && r.broken.backupText === '{"delegationRouting":'
+        && sameJson(r.broken.files, [r.broken.backup, 'prefs.json'].sort()), JSON.stringify(r.broken));
+    t.ok('壊れた prefs.json を直した後の起動は何もしない（控えも増えない）',
+      r.broken.againResult === null && sameJson(r.broken.againFiles, r.broken.files), JSON.stringify(r.broken));
+    t.ok('I/O で読めない prefs.json には触れずに失敗を返す（印も立たない・控えも作らない）',
+      !!r.unreadable.error && r.unreadable.result === null && r.unreadable.isDir === true && sameJson(r.unreadable.files, ['prefs.json']), JSON.stringify(r.unreadable));
+    t.ok('壊れた prefs.json の控えは新しい 5 個まで（古い物から消す）',
+      r.many.count === 5 && sameJson(r.many.texts, ['{"x":1', '{"x":2', '{"x":3', '{"x":4', '{"x":5']), JSON.stringify(r.many));
     t.ok('書き込みの途中で失敗したら投げ、prefs.json もメモリの設定も元のまま（印も立たない）',
       r.failing.error === 'injected' && r.failing.same === true && sameJson(r.failing.memory, { delegationRouting: routing() }), JSON.stringify(r.failing));
     t.ok('原因が無くなれば次の起動でやり直せる（結果は同じ・印が立つ）',
