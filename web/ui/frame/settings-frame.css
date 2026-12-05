@@ -35,14 +35,13 @@
 .settings-content .settings-scope-band h3.settings-heading{margin:0}
 
 /* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
-.settings-lane :is(.nf-card,.mp-panel,.cx-card,.hk-card,.agent-list,.ak-panel,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
+.settings-lane :is(.nf-card,.mp-panel,.cx-card,.hk-card,.agent-list,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
   .ta-panel,.usage-card,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
   background:transparent;box-shadow:none;border-radius:0;padding-inline:0}
 .settings-lane :is(.agent-card,.rt-cand-row,.cx-list,.cx-note){background:transparent}
 /* 接続先の行は、札にせず 1 行ずつ並べる（左端は見出しに揃える） */
 .settings-lane .agent-list{gap:0;padding-block:0}
 .settings-lane .agent-card{padding:var(--sp-1) 0}
-.settings-lane fieldset.ak-usebox{background:transparent;border:0;padding:0}
 .settings-lane .rt-table :is(th,td){background:transparent}
 
 /* ---- 設定 › エージェント › チャットの既定値。1 行に 1 つの値。押すと一覧が開く（面は敷かず、触れたときだけ地を変える） ---- */
