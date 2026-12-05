@@ -3964,7 +3964,7 @@
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
       "remote": "設定 › リモート",
-      "plus": "設定 › Pleiad Plus"
+      "sync": "設定 › 設定同期"
     },
     "outcome": {
       "allowed": "承認済み",
