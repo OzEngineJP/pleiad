@@ -4608,9 +4608,7 @@
       "service": {
         "openrouter": "OpenRouter"
       },
-      "keyCancel": "やめる",
       "keyInput": "{{service}} のキー",
-      "advanced": "詳しい設定",
       "levelsTitle": "レベルごとの候補",
       "levelName": "レベル {{n}}",
       "levelEmpty": "レベルがありません",
@@ -4640,8 +4638,6 @@
       "kindDesc": "AI に渡す説明",
       "kindDelete": "この作業の種類を削除",
       "kindDelConfirm": "「{{name}}」を削除しますか？",
-      "kindAdded": "{{name}} を追加しました",
-      "kindDeleted": "{{name}} を削除しました",
       "usageAt": "使用量の取得: {{time}}",
       "usageNever": "使用量はまだ取得していません",
       "refresh": "取り直す",
@@ -4671,8 +4667,6 @@
       "avoidUnit": "% 以上",
       "pace": "週次のペース",
       "paceUnit": "倍を超えたら後回し",
-      "reset": "既定に戻す",
-      "resetConfirm": "委譲の設定を既定に戻しますか。キーは残ります。",
       "saveFailed": "保存できませんでした: {{error}}",
       "loadFailed": "読み込めませんでした: {{error}}",
       "loading": "読み込んでいます",

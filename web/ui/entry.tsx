@@ -569,6 +569,9 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
   // アカウントのメニュー（列のいちばん下の丸）の「ログイン」「ログアウト」は、設定の Pleiad Plus のボタンと同じ操作を送る
   const store = applicationStore;
   const plus = sources.plus;
+  // 範囲を持つ設定の項目（帯）が読み書きする口。ブラウザー版でも同じ（Plus の有無に関わらない）
+  const scope = sources.scope;
+  if (store && scope) store.setState(({ frame }) => ({ frame: { ...frame, settingsScope: scope } }));
   if (!store || !plus) return () => {};
   const actions = { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } };
   store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));

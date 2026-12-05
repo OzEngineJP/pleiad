@@ -31,7 +31,7 @@ import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
+import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, routingScopeErrorKey, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
@@ -4918,6 +4918,8 @@ async function applyRoutingSettings(patch, where) {
   try {
     ({ own, settings } = layerRouting(await store.getPrefs(), patch, layer, {
       check: (changes) => {
+        const scopedKey = routingScopeErrorKey(changes, scope);
+        if (scopedKey) throw new RoutingSettingsError('scope', { key: scopedKey });
         if (!managedBackendIds) return;
         for (const candidates of Object.values(changes.tiers ?? {})) {
           for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);

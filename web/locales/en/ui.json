@@ -4722,9 +4722,7 @@
       "service": {
         "openrouter": "OpenRouter"
       },
-      "keyCancel": "Cancel",
       "keyInput": "{{service}} key",
-      "advanced": "Advanced settings",
       "levelsTitle": "Candidates by level",
       "levelName": "Level {{n}}",
       "levelEmpty": "No levels",
@@ -4754,8 +4752,6 @@
       "kindDesc": "Description sent to the AI",
       "kindDelete": "Delete this work kind",
       "kindDelConfirm": "Delete \"{{name}}\"?",
-      "kindAdded": "Added {{name}}",
-      "kindDeleted": "Deleted {{name}}",
       "usageAt": "Usage checked: {{time}}",
       "usageNever": "Usage hasn't been checked yet",
       "refresh": "Check again",
@@ -4785,8 +4781,6 @@
       "avoidUnit": "% or more",
       "pace": "Weekly pace",
       "paceUnit": "× or faster defers",
-      "reset": "Reset to default",
-      "resetConfirm": "Reset the delegation settings to default? Keys are kept.",
       "saveFailed": "Couldn't save: {{error}}",
       "loadFailed": "Couldn't load: {{error}}",
       "loading": "Loading",

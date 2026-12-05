@@ -866,6 +866,52 @@ export default async function (t) {
     t.ok('実在するフォルダーなら agent も新しい行を作れる', ok.ok && f.state.prefs.scopes.folders[R]?.worktree === true, JSON.stringify(ok));
   }
   {
+    // 委譲の設定は帯で選んだ範囲へ書く。アカウント・フォルダーへ書いても、この PC・ほかの範囲の層は変わらない
+    const f = start();
+    const beforeHost = structuredClone(f.state.prefs.scopes.host.delegationRouting);
+    const accountSet = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { enabled: false }, scope: ACCOUNT });
+    t.ok('委譲の設定をアカウントの範囲へ書くとアカウントの層に入り、この PC・フォルダーの層は変わらない',
+      accountSet.ok && f.state.prefs.scopes.account.delegationRouting?.enabled === false
+        && sameJson(f.state.prefs.scopes.host.delegationRouting, beforeHost) && Object.keys(f.state.prefs.scopes.folders).length === 0,
+      JSON.stringify([accountSet, f.state.prefs.scopes]));
+    const beforeAccount = structuredClone(f.state.prefs.scopes.account.delegationRouting);
+    const folderSet = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { table: { trivial: ['t2', 't2', 't3'] } }, scope: FOLDER, folder: R });
+    t.ok('委譲の種類 × 難しさをフォルダーの範囲へ書ける（アカウント・この PC の層は変わらない）',
+      folderSet.ok && f.state.prefs.scopes.folders[R]?.delegationRouting?.table?.trivial?.join() === 't2,t2,t3'
+        && sameJson(f.state.prefs.scopes.account.delegationRouting, beforeAccount) && sameJson(f.state.prefs.scopes.host.delegationRouting, beforeHost),
+      JSON.stringify([folderSet, f.state.prefs.scopes.folders[R]?.delegationRouting]));
+    // フォルダーの層には変えた項目だけが入る（上の層から継いだ値は写さない。avoidPercent・paceLimit・judge・enabled が層に居ない）
+    t.ok('フォルダーの層には、そこで変えた項目（table）だけが入り、この PC・アカウントから継いだ値は写らない',
+      sameJson(Object.keys(f.state.prefs.scopes.folders[R].delegationRouting), ['table']), JSON.stringify(f.state.prefs.scopes.folders[R].delegationRouting));
+    const folderSeen = (await invoke(f, human, 'settings.get', { key: 'delegationRouting', scope: FOLDER, folder: R })).result;
+    t.ok('フォルダーの値はこの PC の値に重なって読め、フォルダーに書いた項目だけが自分の層の値',
+      folderSeen.value.avoidPercent === 50 && folderSeen.value.enabled === false && folderSeen.value.table.trivial.join() === 't2,t2,t3', JSON.stringify(folderSeen));
+    await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { avoidPercent: 65 }, scope: HOST });
+    const folderFollow = (await invoke(f, human, 'settings.get', { key: 'delegationRouting', scope: FOLDER, folder: R })).result;
+    t.ok('この PC の値を変えると、フォルダーの層に無い項目はそれに従う（上の層の値がフォルダーに固まらない）',
+      folderFollow.value.avoidPercent === 65 && sameJson(Object.keys(f.state.prefs.scopes.folders[R].delegationRouting), ['table']), JSON.stringify(folderFollow));
+    const folderBack = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { table: null }, scope: FOLDER, folder: R });
+    t.ok('フォルダーの ↺ でその項目が外れ、層が空ならフォルダーの層のキーごと外れる（墓標を置かない）',
+      folderBack.ok && !Object.hasOwn(f.state.prefs.scopes.folders[R] ?? {}, 'delegationRouting'), JSON.stringify(f.state.prefs.scopes.folders[R]));
+    await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { avoidPercent: 50 }, scope: HOST });
+    await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { table: { trivial: ['t2', 't2', 't3'] } }, scope: FOLDER, folder: R });
+    const policySet = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { paceLimit: 1.4 }, scope: HOST });
+    const policyReset = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { paceLimit: null }, scope: HOST });
+    t.ok('使用量の方針の ↺（その項目を null で書く）は、この PC のその項目だけを消し、同じ範囲のほかの項目は残る',
+      policySet.ok && policyReset.ok && !Object.hasOwn(f.state.prefs.scopes.host.delegationRouting ?? {}, 'paceLimit')
+        && f.state.prefs.scopes.host.delegationRouting?.avoidPercent === 50,
+      JSON.stringify([policySet, policyReset, f.state.prefs.scopes.host.delegationRouting]));
+    const accountPolicy = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { avoidPercent: 60 }, scope: ACCOUNT });
+    const folderPolicy = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { paceLimit: 1.5 }, scope: FOLDER, folder: R });
+    const folderJudge = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { judge: 'none' }, scope: FOLDER, folder: R });
+    t.ok('使用量の方針はアカウント・フォルダーへ書けず、判定モデルはフォルダーへ書けない（何も書かない）',
+      accountPolicy.code === 'INVALID' && folderPolicy.code === 'INVALID' && folderJudge.code === 'INVALID'
+        && f.state.prefs.scopes.account.delegationRouting?.avoidPercent === undefined
+        && f.state.prefs.scopes.folders[R]?.delegationRouting?.paceLimit === undefined
+        && f.state.prefs.scopes.folders[R]?.delegationRouting?.judge === undefined,
+      JSON.stringify([accountPolicy, folderPolicy, folderJudge]));
+  }
+  {
     // 行が上限まであるとき、新しいフォルダーの行は人・agent とも断り、古い行を押し出さない。ある行は書き直せる
     let base = migrated({ locale: 'ja', backend: 'claude' }, ['locale', 'backend']);
     for (let i = 0; i < FOLDER_LIMIT; i++) base = withScopedValue(base, 'worktree', true, undefined, { scope: FOLDER, folder: abs(`f${i}`) });
@@ -924,7 +970,7 @@ export default async function (t) {
     t.ok('guarded の設定（delegationRouting）の reset は、束縛なしの agent に NEEDS_UI', routing.code === 'NEEDS_UI' && f.state.prefs.scopes.host.delegationRouting?.avoidPercent === 50, JSON.stringify(routing));
     const routingAccount = await invoke(f, bound('ask'), 'settings.reset', { key: 'delegationRouting', scope: HOST });
     t.ok('承認カードには、この PC の範囲では範囲の注記を出さない（前の版と同じカード）', routingAccount.pending === true && !('note' in f.log.approvals.at(-1).change), JSON.stringify(f.log.approvals.at(-1)?.change));
-    const wide = await invoke(f, bound('ask'), 'settings.set', { key: 'delegationRouting', value: { avoidPercent: 60 }, scope: ACCOUNT });
+    const wide = await invoke(f, bound('ask'), 'settings.set', { key: 'delegationRouting', value: { enabled: false }, scope: ACCOUNT });
     const card = f.log.approvals.at(-1);
     t.ok('アカウントの範囲へ書く承認カードには、範囲の注記（ほかの PC にも効く）が付く。まだ書かない', wide.pending === true && card.op === 'settings.set'
       && typeof card.change.note === 'string' && card.change.note.length > 0 && f.state.prefs.scopes.account.delegationRouting === undefined, JSON.stringify(card?.change));

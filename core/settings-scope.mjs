@@ -43,7 +43,7 @@ const F = [FOLDER];
 /** prefs のキーごとに置ける範囲（docs/specs/host.md「設定の範囲」）。ここに無いキーは頂にだけ置く */
 export const SCOPE_TABLE = Object.freeze({
   locale: A, composerHistoryRecall: A, composerSuggestions: A, notifyEvents: A,
-  autoCompaction: AH, primaryHost: AH, delegationRouting: AH, claudeAccount: AH,
+  autoCompaction: AH, primaryHost: AH, delegationRouting: AHF, claudeAccount: AH,
   backend: AHF, model: AHF, effort: AHF, mode: AHF, account: AHF, backends: AHF,
   worktree: F,
   shellTool: H, contextRebuild: H, chromeIdleCloseMinutes: H, confirmAgentSites: H, confirmExternalLoads: H,

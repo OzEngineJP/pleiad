@@ -150,6 +150,18 @@ export class RoutingSettingsError extends Error {
 /** 設定から外した項目。前の版で保存した prefs に残っていても、保存（strict）で断らずに読み捨てる */
 export const RETIRED_KEYS = Object.freeze(['staleMinutes', 'judgeByKind', 'escalateToQwen', 'escalateToCerebras']);
 
+/** 範囲ごとに置けない項目。自動選択・レベル・作業の種類はアカウント・この PC・フォルダー、判定はアカウント・この PC、使用量の方針はこの PC だけ */
+const HOST_ONLY_KEYS = Object.freeze(['avoidPercent', 'paceLimit']);
+const ACCOUNT_OR_HOST_KEYS = Object.freeze(['judge']);
+
+/** その範囲へ書けない項目の名前（無ければ null）。scope は account・host・folder */
+export function routingScopeErrorKey(patch, scope) {
+  const keys = Object.keys(patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {});
+  if (scope === 'folder') return keys.find(key => HOST_ONLY_KEYS.includes(key) || ACCOUNT_OR_HOST_KEYS.includes(key)) ?? null;
+  if (scope === 'account') return keys.find(key => HOST_ONLY_KEYS.includes(key)) ?? null;
+  return null;
+}
+
 const isPlain = v => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /**

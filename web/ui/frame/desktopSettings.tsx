@@ -159,6 +159,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     const source = sources.delegation;
     entries.push({
       id: 'delegation', group: 'application', get label() { return t('settings.nav.delegation'); },
+      scopes: ['account', 'host', 'folder'],
       loadBody: async () => {
         const { DelegationSettings } = await import('./settings/DelegationSettings');
         return () => <DelegationSettings source={source} t={t} />;
