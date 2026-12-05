@@ -8,8 +8,19 @@ import * as relayModule from '../../core/chrome/relay.mjs';
 import * as windowsModule from '../../core/chrome/windows.mjs';
 import { createChromeWindows, nonceUrl, WINDOW_DIP, PROFILE_LAUNCH_FAILED } from '../../core/chrome/windows.mjs';
 import { readLastUsedProfile, chromeHomes } from '../../core/chrome/locate.mjs';
+import { createSecretFill, probeExpression } from '../../core/secret-fill.mjs';
+import { agentT } from '../../core/i18n.mjs';
 
 const { createChromeRelay } = relayModule;
+/** fill_secret に渡すログイン情報の置き場（値を読んだ回数を数える） */
+const fillSecrets = {
+  reads: 0,
+  known: () => ({ kind: 'login', label: 'Bank', sites: ['https://bank.example'] }),
+  async loginFor() { fillSecrets.reads++; return { site: 'https://bank.example', username: 'user', password: 'pass' }; },
+  async recordUse() {},
+};
+/** fill_secret がタブのページを読みに行った回数（中継自身のセッションの Runtime.evaluate のうち、入力欄を調べる式） */
+const probes = r => r.chrome.calls.filter(c => c.method === 'Runtime.evaluate' && c.params?.expression === probeExpression(null)).length;
 // 使ってよいプロフィールの範囲の外の窓・開ける Chrome のプロフィールが範囲に無いときの断りの文（名前で引く。無ければ undefined で試験が落ちる）
 const { OUTSIDE_PROFILE_MESSAGE } = relayModule;
 const { NO_ALLOWED_PROFILE } = windowsModule;
@@ -286,6 +297,12 @@ export default async function (t) {
       ];
       t.ok('範囲の外の窓のタブには、つなぐ・調べる・前に出す・閉じるのどれも断る', tries.every(outsideRefused), JSON.stringify(tries));
       t.ok('範囲の外の窓は閉じない（人が使っているページかもしれない）', !!tabInfo(r, oldTab) && r.scope.windows('one').some(w => w.profile === 'Default'));
+      // fill_secret（ログイン情報の入力）も、範囲の外の窓のタブ（今の AI のタブ）には付かずに断る。ログイン情報は読まない
+      const fill = createSecretFill({ relay: () => r.relay, secrets: fillSecrets });
+      const probesBefore = probes(r);
+      const refusedFill = await fill('one', { item: 'bank', field: 'password' }, 'ja');
+      t.ok('fill_secret は、範囲の外の窓のタブに付かず、入れずに断る（ログイン情報も読まない）', r.relay.view.shown('one') === oldTab && refusedFill.ok === false
+        && refusedFill.text === agentT('ja', 'browserBridge.fillSecret.outside') && probes(r) === probesBefore && fillSecrets.reads === 0, JSON.stringify({ refusedFill, probes: probes(r) - probesBefore, reads: fillSecrets.reads }));
       const launchesBefore = r.os.calls('launchWindow').length;
       const fresh = await b.cmd('Target.createTarget', { url: 'about:blank' });
       const launches = r.os.calls('launchWindow').slice(launchesBefore);
@@ -297,6 +314,13 @@ export default async function (t) {
       const back = (await b.cmd('Target.getTargets')).result?.targetInfos ?? [];
       const info = await b.cmd('Target.getTargetInfo', { targetId: oldTab });
       t.ok('範囲を広げ直せば、残っていた窓のタブをまた使える（接続は切らない）', back.some(x => x.targetId === oldTab) && info.result?.targetInfo?.targetId === oldTab, JSON.stringify({ back, info }));
+      // AI のタブを前の窓のタブに戻す（エージェントがそのタブで評価する）
+      const backSid = (await b.cmd('Target.attachToTarget', { targetId: oldTab, flatten: true })).result?.sessionId;
+      await b.cmd('Runtime.evaluate', { expression: '1' }, backSid);
+      const probesWide = probes(r);
+      const wideFill = await fill('one', { item: 'bank', field: 'password' }, 'ja');
+      t.ok('広げ直せば、fill_secret もそのタブのページを読みに行く（断りは範囲によるもの）', r.relay.view.shown('one') === oldTab && probes(r) === probesWide + 1
+        && wideFill.text !== agentT('ja', 'browserBridge.fillSecret.outside'), JSON.stringify({ wideFill, shown: r.relay.view.shown('one'), oldTab }));
     } finally { await r.stop(); }
   }
   {

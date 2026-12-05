@@ -1946,12 +1946,20 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
         if (on === true) tab.viewFocus.add(owner); else tab.viewFocus.delete(owner);
         await focusSync(state, tab);
       },
-      /** 中継自身のセッションを範囲のタブに付ける。onEvent(method, params) はそのセッションのイベント（と外れたときの Target.detachedFromTarget） */
-      async attach(sessionId, targetId, onEvent) {
+      /**
+       * 中継自身のセッションを範囲のタブに付ける。onEvent(method, params) はそのセッションのイベント（と外れたときの Target.detachedFromTarget）。
+       * agent: エージェントが呼ぶ道具（fill_secret）の分。使ってよいプロフィールの外のタブには付けず、付けた後も送るたびに見る（code: OUTSIDE_PROFILE）。
+       * 映像・閉じる前の静止画は人に見せる分なので見ない
+       */
+      async attach(sessionId, targetId, onEvent, { agent = false } = {}) {
         const state = up;
         const tab = state?.tabs.get(targetId);
         if (!state || state.cdp.closed || !tab || tab.entry.id !== sessionId) throw new Error('tab not available');
-        return ownSession(state, tab, onEvent);
+        const refused = () => Object.assign(new Error(OUTSIDE_PROFILE_MESSAGE), { code: 'OUTSIDE_PROFILE' });
+        if (agent && outside(tab)) throw refused();
+        const own = await ownSession(state, tab, onEvent);
+        if (!agent) return own;
+        return { ...own, send: (method, params) => (outside(tab) ? Promise.reject(refused()) : own.send(method, params)) };
       },
     },
     /** サーバーの 3 つの port（{ main, pages, isolated }。立っていない port は null）。移動の検査の口が読む */
