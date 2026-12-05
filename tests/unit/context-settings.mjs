@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { createContextSettings, containsPath, defaultKind, legacyPlan, migrateV1, sameMeaning, pathKey, KINDS } from '../../core/context-settings.mjs';
+import { createContextSettings, containsPath, defaultKind, offKind, legacyPlan, migrateV1, sameMeaning, pathKey, KINDS } from '../../core/context-settings.mjs';
 import { scanContext } from '../../core/context-scan.mjs';
 import { followSettings, resolveRuntime } from '../../core/context-runtime.mjs';
 
@@ -183,7 +183,7 @@ export default async function (t) {
     await prune.set({ place: null, kind: 'skill', value: defaultKind() });
     t.ok('だから全体の変更がその場所にもそのまま効く', (await prune.get(abc)).owners.skill === 'native' && (await prune.get(abc)).kinds.skill.from === null);
     await prune.set({ place: a, kind: 'mcp', value: { ...defaultKind(), owner: 'ply' } });
-    await prune.set({ place: a, kind: 'instruction', value: defaultKind() });
+    await prune.set({ place: a, kind: 'instruction', value: offKind() });   // 受け継ぐ値（新しい利用者は検出が切れている）と同じ
     t.ok('場所で 1 項目変えても、ほかの項目は場所の設定にならない', Object.keys((await stored()).places[pathKey(a)].kinds).join() === 'mcp');
     await prune.set({ place: ab, kind: 'mcp', value: { ...defaultKind(), owner: 'ply' } });
     t.ok('上の場所と同じ値も書かない', !Object.hasOwn((await stored()).places, pathKey(ab)));

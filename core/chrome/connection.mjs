@@ -45,6 +45,12 @@ const DEFAULTS = {
 
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: t => clearTimeout(t) };
 
+/**
+ * Chrome の確認に自動で答えるか（設定の値から）。設定には出さないが、前の版で明示して切っていた人（chromeAutoAllow が false）は、
+ * 今までどおり確認する（更新で許す側に変えない）。明示していない人は答える
+ */
+export const autoAllowOf = prefs => prefs?.chromeAutoAllow !== false;
+
 /** 127.0.0.1 のポートにつながるか（古い DevToolsActivePort を見分ける） */
 export function probeLoopbackPort(port, timeoutMs = DEFAULTS.probeMs) {
   return new Promise(resolve => {

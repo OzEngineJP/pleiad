@@ -56,7 +56,10 @@ export const DEFAULT_SOURCES = ['common', 'claude', 'codex'];
 /** 形式 1 の探索設定の既定。移行と、形式 1 のまま記録された会話の方針（contextSession.policy）を読むのに使う */
 export const DEFAULT_SCAN = { sources: [...DEFAULT_SOURCES], kinds: [...KINDS], additionalRoots: [], excludePaths: [] };
 export const DEFAULT_OWNERS = { instruction: 'native', skill: 'native', mcp: 'native' };
+/** 外部（エージェントの設定ファイル）の読み込み元を探す設定。前の版までの既定で、保存済みのファイルの足りない種類を埋めるのと、今までの利用者の設定として固定するのに使う */
 export const defaultKind = () => ({ owner: 'native', user: { sources: [...DEFAULT_SOURCES], excludePaths: [] }, directory: { sources: [...DEFAULT_SOURCES], excludePaths: [] } });
+/** 新しく入れた人の既定。外部の設定ファイルを自動で探さない（読み込み元は空。使うなら設定で選ぶ） */
+export const offKind = () => ({ owner: 'native', user: { sources: [], excludePaths: [] }, directory: { sources: [], excludePaths: [] } });
 
 const paths = z.array(z.string().trim().min(1).max(4096)).max(64);
 // 探索元の数の上限は一覧の長さ（探索元を足しても、全部を選んだ設定が検証で落ちない）
@@ -583,7 +586,8 @@ export function createContextSettings(dataDir, home = os.homedir()) {
   // 実体パスへ寄せたキーで持つ。get/set は realpath した場所で引くので、短縮名（8.3）や junction 越しの表記で
   // 残ったキーはそのままだと二度と一致せず、継承が黙って外れる
   const keyed = async (map, fn) => Object.fromEntries(await Promise.all(Object.entries(map ?? {}).map(async ([p, v]) => { const r = await real(p); return [pathKey(r), await fn(v, r)]; })));
-  const empty = () => ({ version: VERSION, defaults: { roots: emptyRoots(), kinds: Object.fromEntries(KINDS.map(k => [k, defaultKind()])) }, places: {} });
+  // 設定ファイルが無いときの既定。外部の設定ファイルを自動で探さない。今までの利用者には、起動の 1 回きりの移行（pinDetection）が前の版の探し方を書き残す
+  const empty = (kind = offKind) => ({ version: VERSION, defaults: { roots: emptyRoots(), kinds: Object.fromEntries(KINDS.map(k => [k, kind()])) }, places: {} });
 
   async function readV1(raw) {
     if (!raw.directories || typeof raw.directories !== 'object' || Array.isArray(raw.directories)) throw new Error('invalid');
@@ -773,7 +777,7 @@ export function createContextSettings(dataDir, home = os.homedir()) {
       if ((addsRoot || removesRoot) && kind === undefined) throw new Error(t('context.settings.unknownKind'));
       if (setsKind) {
         if (args.value === null) {
-          if (place === null) target.kinds[kind] = defaultKind();
+          if (place === null) target.kinds[kind] = offKind();
           else if (target.kinds) delete target.kinds[kind];
         } else setKindValue(config, key, kind, normalizeKind(kind, args.value, base, home), target.path);
       }
@@ -854,5 +858,16 @@ export function createContextSettings(dataDir, home = os.homedir()) {
       return changed;
     });
   }
-  return { get, view, set, renameMcp, file, read: () => queue(read) };
+  /**
+   * 今までの利用者の、前の版の探し方（common・claude・codex を自動で探す）を設定ファイルに書き残す。
+   * ファイルが無いときだけ書く（在れば、そこに明示した値が効いていて、既定が変わっても動きは変わらない）。書いたら true
+   */
+  function pinDetection() {
+    return queue(async () => {
+      if (await fs.access(file).then(() => true, () => false)) return false;
+      await write(empty(defaultKind));
+      return true;
+    });
+  }
+  return { get, view, set, renameMcp, pinDetection, file, read: () => queue(read) };
 }

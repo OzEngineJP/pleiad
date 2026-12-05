@@ -5,8 +5,6 @@
 // 外した hostId を api が登録し直さないとき（host.error.permanent）は、同じボタンが鍵の作り直し（plusHostRebind）の確かめを出す。
 // api が更新を求めたとき（host.state update）は「Pleiad を更新してください」。
 // 見た目の部品は設定 › リモートと同じ（web/remote-parts.mjs、web/manage-panel.css の .rm-*）。見出しの丸は .rm-av。
-// 「同期」の「届いた変更 N 件」を押すと、このページの中身を届いた変更の面（web/plus-inbox.mjs）に替える。
-// 通知の一覧の ◆ の行からは openInbox で直に開く。届いた変更が増えたら（plusSyncStatus）一覧を読み直し、新しいものを上に足す
 import { createPlusSettings } from './plus-settings-source.mjs';
 import { el } from './dom.mjs';
 import { t, lang } from './i18n.mjs';
@@ -215,26 +213,10 @@ export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => (
   const tab = document.getElementById('plusTab');
   const source = createPlusSettings({ request, getPrefs, refreshBilling });
   let lastFocus;
-  let inboxSurface;
   function paint() {
     const state = source.getSnapshot();
-    const { status, inbox, focusRequest, confirming, retrying, message, autoNotice } = state;
+    const { status, focusRequest, confirming, retrying, message, autoNotice } = state;
     if (status) tab.hidden = status.available === false;
-    if (inbox) {
-      void import('./generated/react.mjs').then(({ mountPlusInbox }) => {
-        const view = source.getSnapshot().inbox;
-        if (!view) return;
-        if (!inboxSurface) {
-          inboxSurface = mountPlusInbox(root);
-          delete root.dataset.sig;
-        }
-        inboxSurface.render(view);
-        if (focusRequest && source.getSnapshot().focusRequest === focusRequest) focusRemoteControl(root, focusRequest);
-      });
-      return;
-    }
-    inboxSurface?.dispose();
-    inboxSurface = null;
     paintInto(root, JSON.stringify([status, confirming, retrying, message, autoNotice]), () => {
       const nodes = renderPlus(status, { send: source.send, openExternal: openExternalLink, askRebind: source.askRebind,
         cancelRebind: source.cancelRebind, confirming, retrying, onRetry: source.retryPlan, reregister: source.hostReregister,
@@ -265,6 +247,6 @@ export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => (
   source.subscribe(paint);
   paint();
   return { refresh: source.refresh, event: source.event, reconnected: () => source.reconnected({ refreshSync: !root.hidden }),
-    openInbox: () => { source.refresh(); source.openInbox(); }, openMain: () => { source.openMain(); source.refresh(); },
+    openMain: () => { source.openMain(); source.refresh(); },
     get status() { return source.getSnapshot().status; } };
 }

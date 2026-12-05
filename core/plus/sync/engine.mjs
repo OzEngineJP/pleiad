@@ -1,20 +1,27 @@
 // 同期のエンジン。手元の項目を暗号化して上げ、ほかの PC の項目を受ける。
 //
-//   手元の覚え: <data>/plus/sync-state.json = { uid, keyId, cursor, items: { <論理名>: { itemId, rev, sha256, deleted, mtime } }, rejoinedAt, sharedTo, dropped }
+//   手元の覚え: <data>/plus/sync-state.json = { uid, keyId, cursor, items: { <論理名>: { itemId, rev, sha256, deleted, mtime } }, rejoinedAt, sharedTo, purge }
 //     rejoinedAt: 前の鍵を持っていて、別の鍵に替わった時刻。覚えを空にしたあと、手元の設定の mtime の代わりに使う
 //       （始め直したほかの PC の「初めて上げた設定」に負けないように。初めての PC は 0 のままで、アカウントの設定を採る）
 //     sharedTo: 鍵を渡した新しい PC（新しい順に 3 つ { hostId, name, at }。画面には 7 日の間だけ出す）
-//     dropped: 人が捨てた版 { <論理名>: 中身の sha256 | 'deleted' }。同じ版が届き直しても待ちに出さない（違う版が来たら忘れる）
-//     uid: 覚えのアカウント。今の uid と違えば覚えと受け入れ待ちを捨てて最初から（uid の無い前の版の覚えは今の uid に結ぶ）
-//   受け入れ待ち: ほかの PC から届いた skill・指示ファイルは書かずに <data>/plus/sync-inbox/<id>/ に置く
-//     （id = 論理名の sha256 の先頭 32 字。incoming（消すときは無い）・base（手元に無いときは無い）・meta.json）。
-//     人が「取り込む」と書き、「捨てる」と dropped に覚える。設定の項目は今のまま自動で書く。
-//     待っている間の覚えは rev だけ進め、sha256 は手元の版のまま（手元の版を上げ直さない。手元で変えたものは上げる）
+//     uid: 覚えのアカウント。今の uid と違えば覚えを捨てて最初から（uid の無い前の版の覚えは今の uid に結ぶ）
+//     purge: 運ばない論理名（前の版だけが運んでいた ~/.claude/skills・~/.agents/skills・全体の指示ファイル・PC ごとの設定）の覚えを
+//       読み込みで外した印。鍵を持っていれば 1 回だけ同期を作り直し（keys.setup の forceNew）、サーバーの古い項目を消した印なしで消す
+//     secrets: 秘密情報のアカウントの層（secrets/<sec-id>）の覚え。items とは分けて持つ（前の版のエンジンは読まずに捨てる。
+//       前の版は運ばない論理名の覚えを外すと purge で同期を作り直すので、items に入れない）
+//     secretsBehind: 受けた秘密情報を置けずに cursor だけ進んだ（値を暗号化できない起動・台帳が別のアカウント）か、
+//       secrets の覚えが無い（前の版が書いた覚え・台帳のファイルを失った）。置けるようになった回で、cursor を 0 から受け直す
+//   運ぶもの（targets.mjs）: アカウントの範囲の設定と <data>/skills と、秘密情報のアカウントの層。運ばない論理名は、
+//     受けない（openItem）・消した印を上げない（changedPaths）・手元から消さない（targets.remove が読まない）。
+//     前の版の PC の ~/.claude/skills などは、この版の PC がどう動いても消えない
 //   1 回の流れ: 鍵の始め方（keys.setup）→ 宛ての無いホストへ鍵を渡す → 受ける → 上げる。同時に 1 本だけ回す
 //   いつ: start（Plus のセッションが plus になったとき）・手元の変更（fs.watch と設定の変更を 5 秒まとめる）・10 分ごと。
 //     鍵の受け渡しだけは 5 分ごとにも見る
-//   設定の競合: 平文の mtime の新しい方を採り（同じなら相手）、負けた方を <data>/plus/sync-conflicts/<YYYYMMDD-HHmmss>/<論理名> に写す。
-//     写しは作ってから 30 日を過ぎたら start のときに消す
+//   受けた項目（設定・skill・秘密情報）: 手元が前の回から変わっていなければ書く。変わっていれば平文の mtime の新しい方を採る（同じなら相手）。
+//     負けた方は残さない。前の版の受け入れ待ち（<data>/plus/sync-inbox）・競合の写し（<data>/plus/sync-conflicts）は読まず、消しもしない
+//   秘密情報の held（値を読めない項目）・heldAll（台帳が壊れた・別のアカウント）: 上げず、消した印も上げない。
+//     受けた版は手元が変わっていないものとして置きに行く（置けなければ secretsBehind）。
+//     受けた値を置ける回では、held の項目を、手元の覚えと同じ版でも起動ごとに 1 回だけ受け直して置き、値を戻す
 //   アカウントの停止（403 not_plus・account_disabled）: stop まで行い、状態は stopped（error に理由）。回し直すのは start（index.mjs）
 //   登録の外れ（403 forbidden・message host）: 止めて状態は unregistered。onHostLost で上（登録の確かめ直し）へ知らせる。
 //     知らせるのは、次にうまく回るまで 1 回だけ（同じ誤りで確かめ直しを繰り返さない）
@@ -45,27 +52,18 @@ export const SYNC_JOIN_SLOW_MS = MINUTE;
 export const SYNC_JOIN_FAST_FOR_MS = 15 * MINUTE;
 export const SYNC_CHALLENGE_POLL_MS = 5_000;
 export const SYNC_CHALLENGE_FOR_MS = 3 * MINUTE;
-export const CONFLICT_KEEP_MS = 30 * DAY;
 const BACKOFF_MAX_MS = 10 * MINUTE;
 const PAGE_LIMIT = 200;
 const MAX_PAGES = 10_000;
 const OWN_WRITE_MS = 10_000;
-const STAMP_RX = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/;
 const ACCOUNT_STOP_CODES = new Set(['not_plus', 'account_disabled']);
 const SHARED_KEEP = 3;
 const SHARED_SHOW_MS = 7 * DAY;
-const INBOX_ID_RX = /^[0-9a-f]{32}$/;
-const INBOX_KINDS = new Set(['change', 'new', 'delete']);
 
 const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
-const pad = n => String(n).padStart(2, '0');
-const stampOf = ms => { const d = new Date(ms); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; };
-const stampTime = name => { const m = STAMP_RX.exec(name); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null; };
 const emptyState = (keyId, owner = null) => ({ uid: owner, keyId: keyId ?? null, cursor: 0, items: {} });
-/** 受け入れ待ちの id（鍵に依らない。鍵が替わっても同じ項目は同じ場所） */
-export const inboxIdOf = logical => sha256(Buffer.from(logical, 'utf8')).slice(0, 32);
-const isSetting = logical => logical.startsWith('settings/');
-const versionTag = sha => sha ?? 'deleted';
+/** 秘密情報のアカウントの層の論理名か（覚えを items と分けて持つ） */
+const isSecretPath = logical => logical.startsWith('secrets/');
 
 const defaultClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const defaultWatch = (dir, opts, listener) => fs.watch(dir, opts, listener);
@@ -80,25 +78,24 @@ const defaultWatch = (dir, opts, listener) => fs.watch(dir, opts, listener);
  * @param {() => string|null} o.hostId
  * @param {(line: string) => void} [o.log]
  * @param {{ subscribe?: (fn: (keys: string[]) => void) => () => void }} [o.settingsEvents] 設定の変更の配信
+ * @param {{ subscribe?: (fn: () => void) => () => void }} [o.secretsEvents] 秘密情報のアカウントの層の、人の変更の配信
  * @param {{ now, setTimeout, clearTimeout }} [o.clock]
  * @param {Function} [o.watch]  fs.watch と同じ形（試験の差し替え用）
  * @param {(status: object) => void} [o.onStatus]
  * @param {() => unknown} [o.onHostLost]  api が 403 host を返した（この PC の登録が外れた）
  */
-export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, log = () => {}, settingsEvents = null,
+export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, log = () => {}, settingsEvents = null, secretsEvents = null,
   clock = defaultClock, watch = defaultWatch, onStatus = () => {}, onHostLost = () => {} }) {
   const plusDir = path.join(dataDir, 'plus');
   const stateFile = path.join(plusDir, 'sync-state.json');
-  const conflictsDir = path.join(plusDir, 'sync-conflicts');
-  const inboxDir = path.join(plusDir, 'sync-inbox');
 
   let active = false;
   let key = null;               // { keyId, key, enc, id }
   let local = null;             // sync-state.json の中身
-  let status = { state: 'off', lastSyncedAt: null, totalBytes: 0, limitBytes: 0, conflicts: 0, error: null, wait: null, sharedTo: [], inbox: 0, inboxAt: null, approvals: [] };
+  let status = { state: 'off', lastSyncedAt: null, totalBytes: 0, limitBytes: 0, error: null, wait: null, sharedTo: [], approvals: [] };
   let quota = false;
   let running = null, again = null;
-  let turn = Promise.resolve();   // 回と、取り込む・捨てるを 1 本ずつにする
+  let turn = Promise.resolve();   // 回と、鍵の受け渡しの操作を 1 本ずつにする
   let debounceTimer = null, receiveTimer = null, shareTimer = null, retryTimer = null, pollTimer = null, startTimer = null;
   let joinSince = null;         // 鍵を受け取る申し込みを見始めた時刻（v2）
   let challengeSince = null;    // 渡す側として明かされるのを待ち始めた時刻（v2）
@@ -110,7 +107,8 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   const track = p => { background.add(p); void p.finally(() => background.delete(p)).catch(() => {}); return p; };
   const settingsChangedAt = new Map();
   const tooLarge = new Map();   // 論理名 → sha（413 too_large のものは中身が変わるまで上げない）
-  let unsubscribe = null;
+  const heldRetried = new Set();   // 値を戻しに受け直した held の論理名（held の間は、起動ごとに 1 回だけ受け直す）
+  let unsubscribe = null, unsubscribeSecrets = null;
   let hostLostCalled = false;   // 403 host を上へ知らせた（次にうまく回るまで知らせ直さない）
 
   function setStatus(patch) {
@@ -133,29 +131,43 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
         local.sharedTo = raw.sharedTo.filter(s => typeof s?.hostId === 'string' && Number.isFinite(s.at))
           .map(s => ({ hostId: s.hostId, name: typeof s.name === 'string' ? s.name : null, at: s.at })).slice(0, SHARED_KEEP);
       }
-      if (raw?.dropped && typeof raw.dropped === 'object' && !Array.isArray(raw.dropped)) {
-        local.dropped = Object.fromEntries(Object.entries(raw.dropped).filter(([k, v]) => typeof v === 'string' && targets.parse(k) && !isSetting(k)));
-      }
+      if (raw?.purge === true) local.purge = true;
+      const secretRecs = raw?.secrets && typeof raw.secrets === 'object' && !Array.isArray(raw.secrets) ? raw.secrets : null;
+      for (const [logical, rec] of Object.entries(secretRecs ?? {})) if (isSecretPath(logical) && rec && typeof rec === 'object') local.items[logical] = rec;
+      // secrets の無い覚え（前の版が書いた）: 前の版は秘密情報を受けずに cursor を進めている
+      const started = local.cursor !== 0 && local.cursor !== '0' && local.cursor != null;
+      if (raw?.secretsBehind === true || (!secretRecs && started)) local.secretsBehind = true;
     } catch { local = emptyState(null); }
     if (otherAccount()) return dropOtherAccount();
+    // 運ばない論理名の覚えを、消した印を上げずに外す（前の版の dropped も読まない）。
+    // 秘密情報の覚えは、口が無くても外さない（外すと同期を作り直し、ほかの PC の秘密情報をサーバーから消す）
+    const kept = Object.entries(local.items).filter(([logical]) => isSecretPath(logical) || targets.carried(logical));
+    if (kept.length !== Object.keys(local.items).length) {
+      local.items = Object.fromEntries(kept);
+      local.purge = true;
+      await saveLocal();
+    }
     showShared();
     return local;
   }
   /** 覚えが別のアカウントのもの（uid の無い前の版の覚えは今の uid のものと見る） */
   const otherAccount = () => !!local?.uid && !!uid() && local.uid !== uid();
-  /** 別のアカウントの覚え: 捨てて最初から（受け入れ待ちも捨てる） */
+  /** 別のアカウントの覚え: 捨てて最初から */
   async function dropOtherAccount() {
     local = emptyState(null, uid());
-    await fsp.rm(inboxDir, { recursive: true, force: true }).catch(() => {});
-    setStatus({ inbox: 0, inboxAt: null, sharedTo: [] });
+    setStatus({ sharedTo: [] });
     await saveLocal();
     return local;
   }
   async function saveLocal() {
     if (!local) return;
     if (!local.uid && uid()) local.uid = uid();
+    // 秘密情報の覚えは secrets に分ける（前の版のエンジンは items だけを読む）
+    const { secretsBehind, ...rest } = local;
+    const items = {}, secrets = {};
+    for (const [logical, rec] of Object.entries(local.items)) (isSecretPath(logical) ? secrets : items)[logical] = rec;
     await fsp.mkdir(plusDir, { recursive: true });
-    await writeAtomic(stateFile, `${JSON.stringify(local)}\n`);
+    await writeAtomic(stateFile, `${JSON.stringify({ ...rest, items, secrets, ...(secretsBehind ? { secretsBehind: true } : {}) })}\n`);
   }
 
   /** 鍵を渡した PC のうち、7 日の間のものを状態に出す */
@@ -174,163 +186,11 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     void track(saveLocal().catch(() => {}));
   }
 
-  // ---- 競合の写し ------------------------------------------------------------------------------------------
-
-  async function copyLoser(logical, content) {
-    if (!content) return;
-    const rel = logical.startsWith('settings/') ? `${logical}.json` : logical;
-    const file = path.join(conflictsDir, stampOf(clock.now()), ...rel.split('/'));
-    await fsp.mkdir(path.dirname(file), { recursive: true });
-    await writeAtomic(file, content);
-    log('sync conflict saved');
-  }
-
-  /** 30 日を過ぎた写しのフォルダーを消し、残りの写しの数を数える */
-  async function sweepConflicts({ remove = false } = {}) {
-    let count = 0;
-    const names = await fsp.readdir(conflictsDir).catch(() => []);
-    for (const name of names) {
-      const at = stampTime(name);
-      if (at === null) continue;
-      const dir = path.join(conflictsDir, name);
-      if (clock.now() - at > CONFLICT_KEEP_MS) {
-        if (remove) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
-        continue;
-      }
-      const files = await fsp.readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
-      count += files.filter(f => f.isFile()).length;
-    }
-    setStatus({ conflicts: count });
-    return count;
-  }
-
-  // ---- 受け入れ待ち ----------------------------------------------------------------------------------------
-
-  /** 1 件の meta.json。無い・形が違う・id と論理名が合わない → null */
-  async function readInboxMeta(id) {
-    if (typeof id !== 'string' || !INBOX_ID_RX.test(id)) return null;
-    try {
-      const m = JSON.parse(await fsp.readFile(path.join(inboxDir, id, 'meta.json'), 'utf8'));
-      if (typeof m?.path !== 'string' || inboxIdOf(m.path) !== id || !targets.parse(m.path) || isSetting(m.path)) return null;
-      if (!INBOX_KINDS.has(m.kind) || !Number.isInteger(m.rev) || !Number.isFinite(Date.parse(m.at))) return null;
-      return {
-        path: m.path, kind: m.kind, rev: m.rev, at: m.at, mtime: m.mtime, from: typeof m.from === 'string' ? m.from : null,
-        sha256: typeof m.sha256 === 'string' ? m.sha256 : null, baseSha: typeof m.baseSha === 'string' ? m.baseSha : null,
-      };
-    } catch { return null; }
-  }
-
-  /** 待っているもの（新しく届いた順） */
-  async function listInbox() {
-    const names = await fsp.readdir(inboxDir).catch(() => []);
-    const out = [];
-    for (const id of names) {
-      const m = await readInboxMeta(id);
-      if (m) out.push({ id, ...m });
-    }
-    return out.sort((x, y) => Date.parse(y.at) - Date.parse(x.at) || (x.path < y.path ? -1 : 1));
-  }
-
-  async function countInbox() {
-    const items = await listInbox();
-    setStatus({ inbox: items.length, inboxAt: items[0]?.at ?? null });
-  }
-
-  const removeInbox = id => fsp.rm(path.join(inboxDir, id), { recursive: true, force: true }).catch(() => {});
-
-  /** 届いた版を待ちに置く。meta.json は最後に書く（途中で止まったものは読まない） */
-  async function hold(logical, it, plain, entry) {
-    const id = inboxIdOf(logical);
-    const dir = path.join(inboxDir, id);
-    const incomingSha = plain.deleted ? null : sha256(plain.content);
-    const baseSha = entry ? sha256(entry.content) : null;
-    const prev = await readInboxMeta(id);
-    // 同じ版が同じ手元に対して届き直した（鍵が替わったときなど）: 届いた時刻を変えない（通知を出し直さない）
-    const at = prev && prev.sha256 === incomingSha && prev.baseSha === baseSha ? prev.at : new Date(clock.now()).toISOString();
-    await fsp.rm(path.join(dir, 'meta.json'), { force: true }).catch(() => {});
-    await fsp.mkdir(dir, { recursive: true });
-    for (const [name, buf] of [['incoming', plain.deleted ? null : plain.content], ['base', entry?.content ?? null]]) {
-      if (buf) await writeAtomic(path.join(dir, name), buf);
-      else await fsp.rm(path.join(dir, name), { force: true });
-    }
-    const kind = plain.deleted ? 'delete' : (entry ? 'change' : 'new');
-    await writeAtomic(path.join(dir, 'meta.json'), `${JSON.stringify({ path: logical, from: plain.from ?? null, at, mtime: plain.mtime, kind, rev: it.rev, sha256: incomingSha, baseSha })}\n`);
-    log(`sync item held ${it.itemId}`);
-  }
-
-  /** 回と、取り込む・捨てるを 1 本ずつ通す */
+  /** 回と、鍵の受け渡しの操作を 1 本ずつ通す */
   function exclusive(fn) {
     const p = turn.then(fn, fn);
     turn = p.catch(() => {});
     return p;
-  }
-
-  /** 待っている 1 件の中身。{ ...meta, incoming: Buffer|null, base: Buffer|null } か null */
-  async function inboxItem(id) {
-    const meta = await readInboxMeta(id);
-    if (!meta) return null;
-    const dir = path.join(inboxDir, id);
-    const incoming = meta.kind === 'delete' ? null : await fsp.readFile(path.join(dir, 'incoming')).catch(() => null);
-    const base = meta.baseSha ? await fsp.readFile(path.join(dir, 'base')).catch(() => null) : null;
-    return { id, ...meta, incoming, base };
-  }
-
-  /** 人が見た版（画面が受けた sha256・rev）が、今待っている版と同じか */
-  const sameVersion = (meta, seen) => !!seen && seen.rev === meta.rev && (seen.sha256 ?? null) === meta.sha256;
-
-  /**
-   * 取り込む: 待っている版を手元に書く（消すものは消す）。待ちに置いた後に手元が変わっていたら書かない。
-   * seen: 人が見た版 { sha256, rev }。見ている間に新しい版が届いていたら書かずに changed を返す（画面が差分を出し直す）。
-   * 戻り値 { taken: true } か { taken: false, reason: 'gone' | 'changed' | 'local_changed' | 'not_applied' }
-   */
-  function take(id, seen) {
-    return exclusive(async () => {
-      await loadLocal();
-      const item = await inboxItem(id);
-      if (!item || (item.kind !== 'delete' && (!item.incoming || sha256(item.incoming) !== item.sha256))) {
-        if (item) await removeInbox(id);
-        await countInbox();
-        return { taken: false, reason: 'gone' };
-      }
-      if (!sameVersion(item, seen)) return { taken: false, reason: 'changed' };
-      const cur = await targets.readOne(item.path);
-      const curSha = cur ? sha256(cur.content) : null;
-      if (curSha !== item.sha256) {
-        if (curSha !== item.baseSha) return { taken: false, reason: 'local_changed' };
-        const plain = { deleted: item.kind === 'delete', content: item.incoming, mtime: item.mtime };
-        if (!(await applyRemote(item.path, plain))) return { taken: false, reason: 'not_applied' };
-        if (active) ensureWatchers();   // 置き場のフォルダーを今作ったときは、ここから見張る
-      }
-      const rec = local.items[item.path];
-      // 覚えの rev が待っている版のままなら、その版を持っていることにする。手元から先の版を上げていたら、取り込んだ中身を上げ直す
-      if (rec && rec.rev === item.rev) local.items[item.path] = { ...rec, sha256: item.sha256, deleted: item.kind === 'delete', mtime: item.mtime };
-      else changed();
-      if (local.dropped) delete local.dropped[item.path];
-      await removeInbox(id);
-      await saveLocal();
-      await countInbox();
-      log('sync item taken');
-      return { taken: true };
-    });
-  }
-
-  /**
-   * 捨てる: 待ちから消し、同じ版が届き直しても出さないように覚える。手元のファイルも api も変えない。
-   * seen は take と同じ（見ていない版は捨てない）。戻り値 { dropped } か { dropped: false, reason: 'changed' }
-   */
-  function drop(id, seen) {
-    return exclusive(async () => {
-      await loadLocal();
-      const meta = await readInboxMeta(id);
-      if (meta && !sameVersion(meta, seen)) return { dropped: false, reason: 'changed' };
-      if (meta) {
-        local.dropped = { ...(local.dropped ?? {}), [meta.path]: versionTag(meta.sha256) };
-        await saveLocal();
-      }
-      if (typeof id === 'string' && INBOX_ID_RX.test(id)) await removeInbox(id);
-      await countInbox();
-      return { dropped: Boolean(meta) };
-    });
   }
 
   // ---- 誤り -----------------------------------------------------------------------------------------------
@@ -387,7 +247,7 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   // ---- 受ける ---------------------------------------------------------------------------------------------
 
   /**
-   * 受けた項目の平文。開けない・形が違う → null。
+   * 受けた項目の平文。開けない・形が違う・運ばない論理名（前の版の PC が上げた ~/.claude/skills など）→ null。
    * 暗号文の無いもの（中身の無い消した印）は受けない: 消すことも、暗号文の中の deleted だけを信じる。
    * サーバーの deleted が暗号文の中と食い違うものも受けない
    */
@@ -395,7 +255,7 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     if (typeof it.ciphertext !== 'string' || !it.ciphertext) return null;
     const plain = decryptItem({
       encKey: key.enc, idKey: key.id, keyId: key.keyId, uid: uid(), itemId: it.itemId, rev: it.rev, ciphertext: it.ciphertext,
-      validPath: p => { const parsed = targets.parse(p); return Boolean(parsed) && (parsed.kind !== 'setting' || targets.hasSetting(parsed.key)); },
+      validPath: p => targets.carried(p),
     });
     if (!plain || (it.deleted !== undefined && it.deleted !== plain.deleted)) return null;
     return plain;
@@ -407,21 +267,24 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     return entry.mtimeMs ?? clock.now();
   }
 
+  /** 受けた項目を手元に置く。自分で書いたものを、手元の変更として上げ直さない印を付ける（秘密情報は配信の側で、受けた変更を知らせない） */
   async function applyRemote(logical, plain) {
     const abs = targets.localFile(logical);
-    if (plain.deleted) {
-      if (abs) ownWrites.set(abs, { sha: null, at: clock.now() });
-      else ownSettings.set(logical.slice('settings/'.length), clock.now());
-      return targets.remove(logical);
-    }
-    if (abs) ownWrites.set(abs, { sha: sha256(plain.content), at: clock.now() });
-    else ownSettings.set(logical.slice('settings/'.length), clock.now());
-    return targets.write(logical, plain.content, plain.mtime);
+    const own = () => {
+      if (abs) ownWrites.set(abs, { sha: plain.deleted ? null : sha256(plain.content), at: clock.now() });
+      else if (logical.startsWith('settings/')) ownSettings.set(logical.slice('settings/'.length), clock.now());
+    };
+    own();
+    if (plain.deleted) return targets.remove(logical);
+    const done = await targets.write(logical, plain.content, plain.mtime);
+    if (done && abs && active) ensureWatchers();   // 置き場のフォルダーを今作ったときは、ここから見張る
+    return done;
   }
 
-  async function receive(scan, { since } = {}) {
+  /** restart: cursor を 0 から受け直す（secretsBehind を埋める。進めた cursor は覚える）。retry: 同じ版でも置き直す held の論理名 */
+  async function receive(scan, { since, restart = false, retry = null } = {}) {
     const receivingKey = key;
-    let cursor = since ?? local.cursor ?? 0;
+    let cursor = since ?? (restart ? 0 : local.cursor ?? 0);
     let rekey = false;
     for (let page = 0; page < MAX_PAGES; page++) {
       const out = await client.request('GET', `/v1/sync/items?since=${encodeURIComponent(cursor)}&limit=${PAGE_LIMIT}`);
@@ -433,7 +296,7 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
         if (it.keyId !== key.keyId) { rekey = true; continue; }
         const plain = openItem(it);
         if (!plain) { log(`sync item rejected ${it.itemId}`); continue; }
-        await receiveOne(it, plain, scan);
+        await receiveOne(it, plain, scan, retry);
       }
       if (out?.cursor !== undefined && out.cursor !== null) cursor = out.cursor;
       if (since === undefined) local.cursor = cursor;
@@ -442,55 +305,54 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     return { rekey };
   }
 
-  async function receiveOne(it, plain, scan) {
+  /** 秘密情報の項目を、上げず・消した印も上げない（値を読めない・台帳が壊れた・別のアカウント）か */
+  const heldPath = (scan, logical) => {
+    if (!isSecretPath(logical)) return false;
+    const hold = scan.secretsHold;
+    return !hold || hold.heldAll || hold.held.has(logical);
+  };
+  const kindOf = logical => (logical.startsWith('settings/') ? 'setting' : isSecretPath(logical) ? 'secret' : 'file');
+
+  async function receiveOne(it, plain, scan, retry = null) {
     const logical = plain.path;
     const rec = local.items[logical];
-    if (rec && rec.rev >= it.rev) return;   // もう持っている版（自分が上げたものを含む）
-    const entry = scan.get(logical) ?? null;
-    const localSha = entry ? sha256(entry.content) : null;
+    // 値を読めない手元の秘密情報（held）は、覚えと同じ版でも置き直して、サーバーの版から値を戻す
+    const reapply = Boolean(retry?.has(logical)) && heldPath(scan, logical) && rec?.rev === it.rev && !rec.deleted && !plain.deleted;
+    if (rec && rec.rev >= it.rev && !reapply) return;   // もう持っている版（自分が上げたものを含む）
+    // 読めない手元の秘密情報は、前の回から変わっていないものとして扱う（受けた版を置きに行く。置けば値も戻る）
+    const held = heldPath(scan, logical);
+    const entry = held ? null : scan.get(logical) ?? null;
     const remoteSha = plain.deleted ? null : sha256(plain.content);
     const recSha = rec ? (rec.deleted ? null : rec.sha256) : undefined;
-    const localChanged = rec ? localSha !== recSha : entry !== null;
+    const localSha = held ? recSha : entry ? sha256(entry.content) : null;
+    const localChanged = held ? false : rec ? localSha !== recSha : entry !== null;
     const record = () => { local.items[logical] = { itemId: it.itemId, rev: it.rev, sha256: remoteSha, deleted: plain.deleted, mtime: plain.mtime }; };
-
-    if (!isSetting(logical)) {
-      // skill・指示ファイル: 書かずに待ちに置く（手元がもう同じ中身なら覚えるだけ）
-      if (localSha === remoteSha) {
-        record();
-        await removeInbox(inboxIdOf(logical));
-        return;
-      }
-      local.items[logical] = rec
-        ? { ...rec, itemId: it.itemId, rev: it.rev }
-        : { itemId: it.itemId, rev: it.rev, sha256: localSha, deleted: localSha === null, mtime: entry ? new Date(entry.mtimeMs ?? clock.now()).toISOString() : plain.mtime };
-      if (local.dropped?.[logical] === versionTag(remoteSha)) { await removeInbox(inboxIdOf(logical)); return; }
-      if (local.dropped) delete local.dropped[logical];
-      await hold(logical, it, plain, entry);
-      return;
-    }
+    const notApplied = () => {
+      log(`sync item not applied ${it.itemId}`);
+      // 置けない起動・台帳では cursor だけが進むので、置けるようになった回で受け直す
+      const hold = scan.secretsHold;
+      if (isSecretPath(logical) && hold && (!hold.canApply || hold.heldAll)) local.secretsBehind = true;
+    };
 
     if (!localChanged || localSha === remoteSha) {
-      if (localSha !== remoteSha && !(await applyRemote(logical, plain))) { log(`sync item not applied ${it.itemId}`); return; }
+      if ((reapply || localSha !== remoteSha) && !(await applyRemote(logical, plain))) { notApplied(); return; }
       record();
       if (plain.deleted) scan.delete(logical);
-      else scan.set(logical, { kind: entry?.kind ?? (logical.startsWith('settings/') ? 'setting' : 'file'), content: plain.content, mtimeMs: Date.parse(plain.mtime) });
+      else scan.set(logical, { kind: entry?.kind ?? kindOf(logical), content: plain.content, mtimeMs: Date.parse(plain.mtime) });
       return;
     }
     // 競合: 平文の mtime の新しい方を採る（同じなら相手）
     const mine = localMtime(logical, entry);
     const theirs = Date.parse(plain.mtime) || 0;
     if (theirs >= mine) {
-      await copyLoser(logical, entry?.content ?? null);
-      if (!(await applyRemote(logical, plain))) { log(`sync item not applied ${it.itemId}`); return; }
+      if (!(await applyRemote(logical, plain))) { notApplied(); return; }
       record();
       if (plain.deleted) scan.delete(logical);
-      else scan.set(logical, { kind: entry?.kind ?? 'file', content: plain.content, mtimeMs: theirs });
+      else scan.set(logical, { kind: entry?.kind ?? kindOf(logical), content: plain.content, mtimeMs: theirs });
     } else {
-      await copyLoser(logical, plain.content);
       record();   // 相手の rev を土台にして、上げる段で手元の版を上げ直す
       if (entry?.kind === 'setting') settingsChangedAt.set(logical, mine);
     }
-    await sweepConflicts();
   }
 
   // ---- 上げる ---------------------------------------------------------------------------------------------
@@ -532,13 +394,16 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   function changedPaths(scan) {
     const out = [];
     for (const [logical, entry] of scan) {
+      if (heldPath(scan, logical)) continue;
       const rec = local.items[logical];
       const sha = sha256(entry.content);
       if (tooLarge.get(logical) === sha) continue;
       if (!rec || rec.deleted || rec.sha256 !== sha) out.push(logical);
     }
+    // 消した印は、運ぶ論理名にだけ上げる（前の版だけが運んでいたものに上げると、前の版の PC がそのファイルを消す）。
+    // 読めない秘密情報（held）は消したのではないので上げない
     for (const [logical, rec] of Object.entries(local.items)) {
-      if (!scan.has(logical) && !rec.deleted && targets.parse(logical)) out.push(logical);
+      if (!scan.has(logical) && !rec.deleted && targets.carried(logical) && !heldPath(scan, logical)) out.push(logical);
     }
     return out;
   }
@@ -592,11 +457,20 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
       if (status.wait) setStatus({ wait: null });
       if (r.changed || local.keyId !== key.keyId) {
         const prev = local.keyId;
-        local = { ...emptyState(key.keyId, uid()), sharedTo: local.sharedTo ?? [], dropped: local.dropped ?? {} };
+        local = { ...emptyState(key.keyId, uid()), sharedTo: local.sharedTo ?? [] };
         if (prev && prev !== key.keyId) local.rejoinedAt = clock.now();
         settingsChangedAt.clear();
         tooLarge.clear();
         await saveLocal();
+      }
+      if (local.purge) {
+        // 前の版から上がってきた PC: サーバーに残る運ばない項目を、作り直しで消した印なしで消す（1 回だけ。
+        // 作り直せなかった・鍵を持っていなかったときもやり直さない）。ほかの PC へは keys の carry で鍵が届き、
+        // 前の版の PC は手元を消さずに覚えを空にして上げ直す
+        delete local.purge;
+        await saveLocal();
+        forceNew = true;
+        continue;
       }
       if (quota && r.state && (Number(r.state.totalBytes) || 0) < (Number(r.state.limitBytes) || 0)) quota = false;
       if (r.v2) {
@@ -615,16 +489,31 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
       setStatus({ state: 'syncing', error: null });
       const scan = await targets.scan();
       if (!stillRunning()) return;
+      const hold = scan.secretsHold;
+      if (hold?.missing) {
+        // 秘密情報の台帳のファイルが無いのに覚えがある: 消したのではなく失った。消した印を上げずに覚えを外し、受け直す
+        const lost = Object.entries(local.items).filter(([logical, rec]) => isSecretPath(logical) && !rec.deleted).map(([logical]) => logical);
+        for (const logical of lost) delete local.items[logical];
+        if (lost.length) { local.secretsBehind = true; log('sync: account secrets ledger missing'); }
+      }
+      // 値を読めない秘密情報（held）で、まだ受け直していないもの。受けた値を置ける回なら、cursor を 0 から受け直して値を戻す
+      const retry = new Set();
+      if (hold?.canApply && !hold.heldAll) {
+        for (const logical of heldRetried) if (!hold.held.has(logical)) heldRetried.delete(logical);
+        for (const logical of hold.held) if (local.items[logical] && !local.items[logical].deleted && !heldRetried.has(logical)) retry.add(logical);
+      }
+      const restart = Boolean((local.secretsBehind || retry.size) && hold?.canApply && !hold.heldAll);
       try {
-        const got = await receive(scan);
+        const got = await receive(scan, { restart, retry });
         if (!stillRunning()) return;
         if (got.rekey) { await saveLocal(); continue; }
+        if (restart) delete local.secretsBehind;
+        for (const logical of retry) heldRetried.add(logical);
         const up = await upload(scan);
         if (!stillRunning()) return;
         if (up.rekey) { await saveLocal(); continue; }
       } finally {
         await saveLocal();
-        await countInbox();
       }
       backoffMs = 0;
       hostLostCalled = false;   // 手元の鍵だけでは台帳に載っているか分からないので、うまく回りきってから戻す
@@ -787,10 +676,9 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   async function start() {
     if (active) return run();
     active = true;
-    await sweepConflicts({ remove: true });
-    await countInbox();
     ensureWatchers();
     unsubscribe = settingsEvents?.subscribe?.(onSettingsChanged) ?? null;
+    unsubscribeSecrets = secretsEvents?.subscribe?.(() => changed()) ?? null;
     scheduleReceive();
     scheduleShare();
     const done = run();
@@ -804,7 +692,8 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     clearTimers();
     closeWatchers();
     try { unsubscribe?.(); } catch {}
-    unsubscribe = null;
+    try { unsubscribeSecrets?.(); } catch {}
+    unsubscribe = unsubscribeSecrets = null;
     key = null;
   }
 
@@ -826,31 +715,17 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     return { ...out, status: { ...status } };
   }
 
-  /**
-   * 同期をリセットする（容量の上限のときだけ）: 今の K で署名して作り直し（ほかの PC へは carry で届く）、手元の全部を上げ直す。
-   * 戻り値 { reset, status }。容量の上限でなければ何もしない（reset: false）
-   */
-  async function reset() {
-    while (running) await running;
-    if (!active || status.state !== 'quota') return { reset: false, status: { ...status } };
-    const before = key?.keyId;
-    await run({ forceNew: true });
-    return { reset: !!before && !!key && key.keyId !== before, status: { ...status } };
-  }
-
   /** 別のアカウントで同期を始める前: 止めて、手元の覚えを捨てる（次のアカウントで最初から）。サインアウトでは呼ばない */
   async function forget() {
     stop();
     await exclusive(async () => {
       local = emptyState(null, uid());
       await saveLocal().catch(() => {});
-      await fsp.rm(inboxDir, { recursive: true, force: true }).catch(() => {});
-      setStatus({ inbox: 0, inboxAt: null });
     });
   }
 
   return {
-    start, stop, run, reset, forget, changed, noteShared,
+    start, stop, run, forget, changed, noteShared,
     /** 新しい PC に鍵を渡す（人が確認コードを見比べて承認した） */
     approve: (target, code) => keyAction(() => keys.approve(target, code)),
     /** 渡さない */
@@ -860,10 +735,6 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     /** 状態に足す（回の外で分かったこと。外された PC の回復の見張りなど） */
     note: patch => setStatus(patch),
     status: () => ({ ...status }),
-    /** 受け入れ待ち: list（新しく届いた順の meta）・item（中身つきの 1 件）・take（取り込む）・drop（捨てる） */
-    inbox: { list: listInbox, item: inboxItem, take, drop },
-    conflictsDir,
-    inboxDir,
     stateFile,
     /** 試験用: 今張っている watch の場所 */
     watching: () => [...watchers.keys()],

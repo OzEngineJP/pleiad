@@ -37,6 +37,9 @@ export const DATA_WRITES = [
   { file: 'core/workspace-data/store.mjs', sites: 2, targets: [
     { name: 'workspace-attachments/<SHA-256>（保存中は同じ場所の .<UUID>.tmp）', limit: '同じ内容の添付ファイルは 1 ファイル。添付元と同じ大きさで保存後は書き換えない', reason: '元のバイト列を保存し、ページとの対応は DB の行に置く。一時ファイルへの書き込みを終えてから名前を変える' },
   ] },
+  { file: 'core/data-schema.mjs', sites: 1, targets: [
+    { name: 'fresh-install.json', limit: '固定（{ createdAt }）。flag wx で 1 回だけ', reason: '新しく入れた置き場の印。最初の起動が、データの形を作る前に書く。増えない' },
+  ] },
   { file: 'core/review-mode.mjs', sites: 1, targets: [
     { name: 'review-data.json', limit: '固定（{ review, createdAt }）', reason: '審査モードの置き場の印。空の置き場に起動のとき 1 回だけ書く' },
   ] },
@@ -203,6 +206,7 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/secrets.mjs', sites: 1, targets: [
     { name: 'secrets.json', limit: '秘密情報と変数の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json）。最後の入力（lastUse）は項目ごとに 1 つを上書き', reason: '設定の台帳。名前・種類・使い道・メモ・変数の値だけ。固定の小ささ' },
+    { name: 'secrets-account.json', limit: 'アカウントの層の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json の account:<id>）と持ち主の uid 1 つ', reason: '設定の台帳。この PC の層と同じ形で、同期で受けた項目もここに書く。固定の小ささ' },
   ] },
   { file: 'core/compat-endpoints.mjs', sites: 3, targets: [
     { name: 'compat-endpoints.json', limit: '互換の接続先。ユーザーが数個作る', reason: '設定の台帳' },
@@ -228,7 +232,7 @@ export const DATA_WRITES = [
     { name: 'hooks-agents.broken-<日時>.json', limit: '読めないファイルを修復・戻すの操作で直すたびに 1 個（名前を変えるだけで中身は書かない）', reason: '読めない選択のファイルの退避（「保存」）' },
   ] },
   { file: 'core/secret-store.mjs', sites: 8, targets: [
-    { name: 'mcp-secrets.json・agent-account-secrets.json・compat-endpoint-secrets.json・voice-secrets.json・api-key-secrets.json・secret-values.json・webhook-secrets.json・remote/secrets.json・plus-secrets.json', limit: 'MCP サーバー・アカウント・接続先・API キー（MAX_KEYS=200）・秘密情報（MAX_ITEMS=500）・端末の数・Plus のセッション 1 件。ユーザーが数個', reason: '暗号化した秘密。1 件ごとに小さい' },
+    { name: 'mcp-secrets.json・agent-account-secrets.json・compat-endpoint-secrets.json・voice-secrets.json・api-key-secrets.json・secret-values.json・webhook-secrets.json・remote/secrets.json・plus-secrets.json', limit: 'MCP サーバー・アカウント・接続先・API キー（MAX_KEYS=200）・秘密情報（この PC の層とアカウントの層、それぞれ MAX_ITEMS=500）・端末の数・Plus のセッション 1 件。ユーザーが数個', reason: '暗号化した秘密。1 件ごとに小さい' },
     { name: '<上の秘密ファイル>.lock', limit: '固定の小ささ（pid だけ）', reason: 'ロックファイル' },
   ] },
   { file: 'core/remote/devices.mjs', sites: 2, targets: [
@@ -245,13 +249,11 @@ export const DATA_WRITES = [
   { file: 'core/plus/workspace-selection.mjs', sites: 2, targets: [
     { name: 'plus-workspace.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, uid, tenantId } の 1 件。数百バイト。秘密ではない id だけ）', reason: 'デスクトップの「ページ」で選んでいる Plus のワークスペース（tenant）の覚え。次の起動でも同じ所を開くためのもので、選びを変えたときだけ一時ファイルに書いてから置き換える。選びを消すときはファイルごと消す' },
   ] },
-  { file: 'core/plus/sync/engine.mjs', sites: 4, targets: [
-    { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は skill のファイル・全体の指示ファイル 3 つ・既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },
-    { name: 'plus/sync-conflicts/<日時>/<論理名>', limit: '競合で負けた版 1 つにつき 1 ファイル（ITEM_LIMIT_BYTES=1MiB 以下）。CONFLICT_KEEP_MS=30 日を過ぎたフォルダーは起動時に消す', reason: '競合で負けた版の写し。書き換えない' },
-    { name: 'plus/sync-inbox/<id>/{incoming,base,meta.json}', limit: '同期で届いて取り込むのを待っている skill・指示ファイル 1 つにつき 1 フォルダー（id は論理名から決まり、同じ項目は置き換える）。1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。取り込む・捨てるで消える', reason: '受け入れ待ち。届いた版と、届いたときの手元の版の写し' },
+  { file: 'core/plus/sync/engine.mjs', sites: 1, targets: [
+    { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は Pleiad の skill のファイルと、アカウントの範囲の既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },
   ] },
   { file: 'core/plus/sync/targets.mjs', sites: 1, targets: [
-    { name: 'skills/ と (置き場の外) ~/.claude/skills・~/.agents/skills・全体の指示ファイル 3 つ', limit: '1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。ユーザーの skill と指示ファイルの数', reason: 'ほかの PC から受けた skill と指示ファイル。リンクの先には書かない' },
+    { name: 'skills/（Pleiad の skill）', limit: '1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。ユーザーの Pleiad の skill の数', reason: 'ほかの PC から受けた Pleiad の skill。リンクの先には書かない。置き場の外（~/.claude・~/.agents・指示ファイル）には書かない' },
   ] },
   { file: 'core/control-file.mjs', sites: 1, targets: [
     { name: 'control.json', limit: '固定', reason: '起動中ホストの接続情報' },

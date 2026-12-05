@@ -3,10 +3,17 @@ import { idleCompactionDefaults } from './backends/agents.mjs';
 /** 会話を離れた後の自動の圧縮の行を持つエージェント（エージェントの記述の idleCompaction） */
 export const IDLE_COMPACTION_AGENTS = Object.freeze(Object.keys(idleCompactionDefaults()));
 
+/** 自動の圧縮を始める文脈の大きさ（トークン）。設定では変えない固定の値 */
+export const COMPACTION_MIN_TOKENS = 150_000;
+/** 委譲の子の自動圧縮の空き（トークン）。設定では変えない固定の値 */
+export const DELEGATED_HEADROOM = 100_000;
+
+// 変えられるのは「自動の圧縮を使うか」（全体とエージェントごと）だけ。数（15 万・10 万・待ち分）は定数で、
+// エージェントごとの待ち分はエージェントの記述（core/backends/agents.mjs の idleCompaction。Claude Code 50 分・ほか 25 分）
 export const DEFAULT_COMPACTION_SETTINGS = Object.freeze({
   enabled: true,
-  minTokens: 150_000,
-  delegatedHeadroom: 100_000,
+  minTokens: COMPACTION_MIN_TOKENS,
+  delegatedHeadroom: DELEGATED_HEADROOM,
   ...idleCompactionDefaults(),
 });
 
@@ -18,37 +25,44 @@ export const AUTO_COMPACT_WINDOW_MIN = 100_000;
 export const AUTO_COMPACT_WINDOW_MAX = 1_000_000;
 /** 委譲の子の閾値の下限。窓の下限 10 万 − 余白 3.3 万 = 6.7 万を切り上げた値（これ未満だと窓が 10 万に丸まり、閾値が 6.7 万より下がらない） */
 export const DELEGATED_TOKENS_MIN = 70_000;
-/**
- * delegatedHeadroom の下限（0 = オフを除く）。圧縮した直後の文脈は固定の部分 + 要約で 1〜2 万多い（実測 2026-10-08: 固定 7.1 万 → 直後 8〜9 万）。
- * 空きがそれより小さいと、圧縮した直後にまた圧縮する
- */
-export const DELEGATED_HEADROOM_MIN = 30_000;
-export const DELEGATED_HEADROOM_MAX = 1_000_000;
 /** 固定の部分（最初のリクエストの文脈）をまだ 1 度も測っていないときの見積もり（実測 2026-10-08: 7.1 万〜7.2 万） */
 export const DEFAULT_CONTEXT_BASE = 70_000;
 
-// 知らない項目は読まずに落とす。前の版の delegatedTokens（委譲の子の固定の閾値）が prefs に残っていても、
-// 読むときは無視し、次に保存するときに消える
+// 読むのは enabled（全体とエージェントごと）だけ。minTokens・delegatedHeadroom・delayMinutes・前の版の delegatedTokens が
+// prefs に残っていても（壊れた値でも）読まずに捨て、固定の値で動く。捨てるだけで消さない（保存は compactionForSave が残して書く）
 export function normalizeCompactionSettings(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid auto compaction settings');
   const defaults = DEFAULT_COMPACTION_SETTINGS;
-  const result = {
-    enabled: input.enabled ?? defaults.enabled,
-    minTokens: input.minTokens ?? defaults.minTokens,
-    delegatedHeadroom: input.delegatedHeadroom ?? defaults.delegatedHeadroom,
-  };
-  if (typeof result.enabled !== 'boolean' || !Number.isInteger(result.minTokens) || result.minTokens < 1_000 || result.minTokens > 10_000_000)
-    throw new Error('Invalid auto compaction settings');
-  const headroom = result.delegatedHeadroom;
-  if (!Number.isInteger(headroom) || (headroom !== 0 && headroom < DELEGATED_HEADROOM_MIN) || headroom > DELEGATED_HEADROOM_MAX)
-    throw new Error('Invalid auto compaction settings');
+  const result = { enabled: input.enabled ?? defaults.enabled, minTokens: COMPACTION_MIN_TOKENS, delegatedHeadroom: DELEGATED_HEADROOM };
+  if (typeof result.enabled !== 'boolean') throw new Error('Invalid auto compaction settings');
   for (const id of IDLE_COMPACTION_AGENTS) {
-    const row = input[id] ?? {};
-    result[id] = { enabled: row.enabled ?? defaults[id].enabled, delayMinutes: row.delayMinutes ?? defaults[id].delayMinutes };
-    if (typeof result[id].enabled !== 'boolean' || !Number.isInteger(result[id].delayMinutes) || result[id].delayMinutes < 1 || result[id].delayMinutes > 10080)
-      throw new Error('Invalid auto compaction settings');
+    const row = input[id] && typeof input[id] === 'object' ? input[id] : {};
+    result[id] = { enabled: row.enabled ?? defaults[id].enabled, delayMinutes: defaults[id].delayMinutes };
+    if (typeof result[id].enabled !== 'boolean') throw new Error('Invalid auto compaction settings');
   }
   return result;
+}
+
+/** 前の版が書いた隠れた数（minTokens・delegatedHeadroom・delegatedTokens・待ち分）が、保存してある値にあるか */
+export function hasHiddenCompaction(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  if (['minTokens', 'delegatedHeadroom', 'delegatedTokens'].some(key => Object.hasOwn(raw, key))) return true;
+  return IDLE_COMPACTION_AGENTS.some(id => raw[id] && typeof raw[id] === 'object' && Object.hasOwn(raw[id], 'delayMinutes'));
+}
+
+/**
+ * 保存する形。今保存してある値（raw）の上に、変えられる項目（enabled）だけを重ねる。
+ * 前の版が書いた minTokens・delegatedHeadroom・delayMinutes は消さず、そのまま残す（前の版へ戻しても、その値で動く）
+ */
+export function compactionForSave(raw, settings) {
+  const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = { ...base, enabled: settings.enabled };
+  for (const id of IDLE_COMPACTION_AGENTS) {
+    out[id] = { ...(base[id] && typeof base[id] === 'object' && !Array.isArray(base[id]) ? base[id] : { delayMinutes: settings[id].delayMinutes }), enabled: settings[id].enabled };
+  }
+  if (!Object.hasOwn(base, 'minTokens')) out.minTokens = settings.minTokens;
+  if (!Object.hasOwn(base, 'delegatedHeadroom')) out.delegatedHeadroom = settings.delegatedHeadroom;
+  return out;
 }
 
 /**
