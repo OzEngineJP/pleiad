@@ -6,14 +6,16 @@ import { resetDateText } from '../../../plus-key-row.mjs';
 import { RemoteSpinner } from './PlusSync';
 import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
-import { ExternalMark, PlusAccountRow, PlusEntriesSection, PlusRemoteLink } from './plus-page';
+import { CloseIcon } from '../icons';
+import { ExternalMark, PlusAccountRow, PlusOperatorRow, PlusPageContext, PlusRemoteLink, PlusWorkspacePage } from './plus-page';
+export { PlusPageContext };
 import type { createPlusSettings } from '../../../plus-settings-source.mjs';
 import type { Translate } from '../types';
 
 type Source = ReturnType<typeof createPlusSettings>;
 type Billing = Parameters<typeof billingContracts>[0];
 type Account = {
-  email?: string; provider?: string; status?: string; plan?: { id?: string; name?: string }; billing?: Billing;
+  email?: string; displayName?: string; provider?: string; status?: string; plan?: { id?: string; name?: string }; billing?: Billing;
   usage?: { credits?: number; resetAt?: string }; limits?: { creditsPerMonth?: number };
 };
 type Status = {
@@ -25,9 +27,10 @@ type Status = {
 export type PlusSettingsOptions = { source: Source; openExternal: (url: string) => void };
 
 function AccountRow({ account, t }: { account: Account; t: Translate }) {
-  return <PlusAccountRow email={account.email} provider={account.provider} t={t} />;
+  return <PlusAccountRow displayName={account.displayName} email={account.email} provider={account.provider} t={t} />;
 }
 
+/** 設定 › アカウント。プロフィール・ログイン状態・ログアウト・この PC の接続だけを出す（使用量・ストレージはワークスペースへ移した）。 */
 function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions & {
   t: Translate; state: ReturnType<Source['getSnapshot']>;
 }) {
@@ -47,36 +50,22 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
     <div className="rm-acts"><Button className="btn btn-primary" data-fk="retry" onClick={() => source.send('plusLogin')}>{t('settings.plus.tryAgain')}</Button></div></>;
   if (status.error?.code === 'locked') return <>{warning}<p className="rm-warn">{t('mcp.state.locked')}</p></>;
   if (!status.signedIn) return <>{warning}{heading}<div className="rm-mrow">
-    <span className="rm-lbl rm-plain">{t(status.error?.code === 'relogin' ? 'settings.plus.relogin' : 'settings.plus.signedOut')}</span>
+    <span className="rm-lbl rm-plain">{status.error?.code === 'relogin' ? t('settings.plus.relogin') : t('settings.plus.signedOut')}</span>
     <ExternalButton className="btn btn-primary" focusKey="login" onClick={() => source.send('plusLogin')}>{t('settings.plus.signIn')}</ExternalButton>
   </div></>;
   const mobile = inMobileShell();
-  const billing = account?.billing ?? (account?.plan?.id === 'internal' ? { state: 'invited' } : null);
-  const billingActions = mobile ? [] : billingButtons({ status, billing, source, t });
   const manageUrl = mobile ? status.urls?.profile : status.urls?.account;
-  // ① アカウント（丸・名前＝メール・プラン・アカウントの管理とログアウト）
-  const summary = <section id="plusAccount">{warning}{heading}{(account || status.email) && <AccountRow account={account ?? { email: status.email }} t={t} />}
-    {(account?.status !== 'disabled' || billing) && <Plan state={state} retry={source.retryPlan} t={t} billing={mobile ? null : billing} />}</section>;
-  // ② 使用状況と請求・組織（今の使用量・請求のボタン・組織と請求の入口）
-  const usage = account?.status === 'plus' && account.usage && account.limits && <>
-    <p className="rm-weak">{t('settings.plus.usage', {
-      used: fmt.number(account.usage.credits ?? 0), limit: fmt.number(account.limits.creditsPerMonth ?? 0),
-      date: resetDateText(account.usage.resetAt),
-    })}</p>
-    {(account.usage.credits ?? 0) >= (account.limits.creditsPerMonth ?? Infinity) && <p className="rm-warn">{t('settings.plus.limitReached')}</p>}
-  </>;
-  const entries = <PlusEntriesSection t={t} lead={(usage || billingActions.length > 0) && <>
-    {usage}{billingActions.length > 0 && <div className="rm-acts">{billingActions}</div>}
-  </>} />;
+  const summary = <section id="plusAccount">{warning}{heading}
+    {(account || status.email) && <AccountRow account={account ?? { email: status.email }} t={t} />}
+  </section>;
   if (account?.status === 'disabled') return <>{summary}
-    <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div>{entries}</>;
-  // ③ この PC の接続（Pleiad Plus の中継・同期・リモートの PC）
+    <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div><PlusOperatorRow t={t} /></>;
   return <>{summary}
     <div className="rm-acts">
       {manageUrl && <ExternalButton className="btn btn-quiet" focusKey="manage" onClick={() => openExternal(manageUrl)}>{t('settings.plus.manage')}</ExternalButton>}
       {signOut}
     </div>
-    {entries}
+    <PlusOperatorRow t={t} />
     <section className="rm-group" id="plusThisPc">
       <div className="rm-gh">{t('settings.plus.sectionPc')}</div>
       <HostState host={status.host} confirming={state.confirming} source={source} t={t} />
@@ -170,9 +159,46 @@ export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & 
   return <div ref={root} style={{ display: 'contents' }}>
     {state.autoNotice && <div className="mp-card"><div className="mp-row">
       <div className="mp-card-info"><small>{t('settings.plus.autoNotice')}</small></div>
-      <div className="mp-card-actions"><Button className="btn btn-quiet" onClick={source.dismissAutoNotice}>{t('voice.note.close')}</Button></div>
+      <div className="mp-card-actions"><Button className="btn btn-icon" aria-label={t('voice.note.close')} onClick={source.dismissAutoNotice}><CloseIcon /></Button></div>
     </div></div>}
     <AccountSettings {...{ source, openExternal, state, t }} />
+    {state.message && <p className="rm-err" role="alert">{state.message}</p>}
+  </div>;
+}
+
+/** 設定 › ワークスペース（デスクトップ版）。アカウントから移したプラン・使用量・請求と、ワークスペースの各グループを並べる。 */
+export function PlusWorkspaceSettings({ source, t }: PlusSettingsOptions & { t: Translate }) {
+  const state = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const root = useRef<HTMLDivElement>(null);
+  const lastFocus = useRef(state.focusRequest);
+  useEffect(() => { void source.refresh(); }, [source]);
+  useLayoutEffect(() => {
+    const request = state.focusRequest;
+    if (!root.current || !request || request === lastFocus.current) return;
+    lastFocus.current = request;
+    focusRemoteControl(root.current, request);
+  }, [state.focusRequest]);
+  const status: Status = state.status ?? {};
+  const account = status.account;
+  const mobile = inMobileShell();
+  const billing = account?.billing ?? (account?.plan?.id === 'internal' ? { state: 'invited' } : null);
+  const billingActions = !status.signedIn || mobile ? [] : billingButtons({ status, billing, source, t });
+  const usage = status.signedIn && account?.status === 'plus' && account.usage && account.limits && <>
+    <p className="rm-weak">{t('settings.plus.usage', {
+      used: fmt.number(account.usage.credits ?? 0), limit: fmt.number(account.limits.creditsPerMonth ?? 0),
+      date: resetDateText(account.usage.resetAt),
+    })}</p>
+    {(account.usage.credits ?? 0) >= (account.limits.creditsPerMonth ?? Infinity) && <p className="rm-warn">{t('settings.plus.limitReached')}</p>}
+  </>;
+  const plan = status.signedIn && (account?.status !== 'disabled' || billing) &&
+    <Plan state={state} retry={source.retryPlan} t={t} billing={mobile ? null : billing} />;
+  const usageLead = (plan || usage || billingActions.length > 0) && <>
+    {plan}
+    {usage}
+    {billingActions.length > 0 && <div className="rm-acts">{billingActions}</div>}
+  </>;
+  return <div ref={root} style={{ display: 'contents' }}>
+    <PlusWorkspacePage t={t} showRemoteLink usageLead={usageLead} />
     {state.message && <p className="rm-err" role="alert">{state.message}</p>}
   </div>;
 }
