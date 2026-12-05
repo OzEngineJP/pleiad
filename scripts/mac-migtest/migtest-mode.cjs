@@ -47,21 +47,42 @@ async function writeSecret(file) {
   finish(file, { ok: roundtrip, ciphertext }, roundtrip ? 0 : 1);
 }
 
+const EVENT_DETAIL_CHARS = 300;
+
+// 落ちたときに「どこまで進んだか」が分かるよう、起きた出来事を順に残す（電子 updater と Squirrel.Mac 本体の両方。アプリの終了も）。
+// 出来事のたびに結果ファイルへ書くので、途中で殺されても最後の出来事が残る
+function squirrelEvents(file) {
+  const events = [];
+  const note = (name, detail) => {
+    events.push({ at: new Date().toISOString(), name, ...(detail ? { detail: String(detail).slice(0, EVENT_DETAIL_CHARS) } : {}) });
+    try { writeJson(file, { phase: 'progress', last: name, events }); } catch (error) { console.error(error); }
+  };
+  return { events, note };
+}
+
 async function squirrel(file) {
+  const { events, note } = squirrelEvents(file);
+  const native = require('electron').autoUpdater;
+  const done = (report, code) => finish(file, { ...report, events }, code);
   autoUpdater.autoDownload = false;
   autoUpdater.allowPrerelease = false;
-  autoUpdater.on('error', error => finish(file, { ok: false, phase: 'error', error: error?.message ?? String(error), code: error?.code ?? null }, 1));
-  autoUpdater.on('update-not-available', () => finish(file, { ok: false, phase: 'not-available' }, 1));
+  for (const name of ['checking-for-update', 'update-available', 'update-not-available', 'update-downloaded', 'before-quit-for-update']) native.on(name, () => note(`native:${name}`));
+  native.on('error', error => note('native:error', error?.message ?? error));
+  app.on('before-quit', () => note('app:before-quit'));
+  app.on('will-quit', () => note('app:will-quit'));
+  autoUpdater.on('checking-for-update', () => note('updater:checking-for-update'));
+  autoUpdater.on('error', error => { note('updater:error', error?.message ?? error); done({ ok: false, phase: 'error', error: error?.message ?? String(error), code: error?.code ?? null }, 1); });
+  autoUpdater.on('update-not-available', () => { note('updater:update-not-available'); done({ ok: false, phase: 'not-available' }, 1); });
   autoUpdater.on('update-available', info => {
-    writeJson(file, { phase: 'available', version: info.version });
-    autoUpdater.downloadUpdate().catch(error => finish(file, { ok: false, phase: 'download-error', error: error?.message ?? String(error), code: error?.code ?? null }, 1));
+    note('updater:update-available', info.version);
+    autoUpdater.downloadUpdate().catch(error => done({ ok: false, phase: 'download-error', error: error?.message ?? String(error), code: error?.code ?? null }, 1));
   });
   autoUpdater.on('update-downloaded', info => {
-    writeJson(file, { phase: 'downloaded', version: info.version });
-    setImmediate(() => autoUpdater.quitAndInstall());
+    note('updater:update-downloaded', info.version);
+    setImmediate(() => { note('updater:quit-and-install'); autoUpdater.quitAndInstall(); });
   });
   try { await autoUpdater.checkForUpdates(); }
-  catch (error) { finish(file, { ok: false, phase: 'check-error', error: error?.message ?? String(error), code: error?.code ?? null }, 1); }
+  catch (error) { done({ ok: false, phase: 'check-error', error: error?.message ?? String(error), code: error?.code ?? null }, 1); }
 }
 
 function localisingFetch(url, options) {
