@@ -79,9 +79,8 @@ import { isSilentReply, speakingParts, stripSilentMark } from './silence.mjs';
 import { answerOf, asksQuestion, excerpt } from './reactions.mjs';
 import { quotedPost } from './quotes.mjs';
 import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
-import { defaultMode, realDirectory, threadCwdAllowed } from './sessions.mjs';
+import { modeFor, realDirectory, threadCwdAllowed } from './sessions.mjs';
 import { suggestThreadCwd } from './thread-cwd.mjs';
-import { knownMode } from '../modes.mjs';
 import { antigravityRefusal } from '../backends/antigravity-limit.mjs';
 
 /** ターンの投稿の本文を書き換える間隔の下限（ms）。全接続へ配る間隔と同じ */
@@ -853,7 +852,7 @@ ${text}`;
         if (suggested && selectedBackend && !controller.signal.aborted) {
           const current = await getBot(bot.id);
           const modes = selectedBackend.modes();
-          const mode = selection?.target?.mode ?? knownMode(modes, current?.mode) ?? defaultMode(modes);
+          const mode = selection?.target?.mode ?? modeFor(modes, current?.mode);
           if (current && await realDirectory(suggested) === suggested) {
             if (await threadCwdAllowed(current, suggested, modes[mode])) cwd = suggested;
             else if (host.approveThreadCwd && !controller.signal.aborted) {

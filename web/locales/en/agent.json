@@ -988,7 +988,8 @@
         "cwd": "Working folder. Omit for the home folder.",
         "status": "Status (group name) to give it.",
         "draft": "Text to put in the input box (it is not sent).",
-        "endpoint": "Compatible endpoint id. Only a person (the screen) can set it; an agent gets NEEDS_UI."
+        "endpoint": "Compatible endpoint id. Only a person (the screen) can set it; an agent gets NEEDS_UI.",
+        "autoPick": "true starts the conversation with the agent and model chosen automatically (the approval mode is never chosen). Only a person (the screen); an agent gets NEEDS_UI."
       },
       "deleteUnsent": {
         "summary": "Delete a conversation that was never sent (a draft only). Sent conversations cannot be deleted. An approval card is shown in the conversation; it is deleted only if the user allows it.",
@@ -1035,6 +1036,7 @@
         "mode": "Approval mode id. Only a person (the screen); an agent gets NEEDS_UI.",
         "account": "Registered connection id (a Claude account). Only a person (the screen); an agent gets NEEDS_UI.",
         "endpoint": "Compatible endpoint id. Only a person (the screen); an agent gets NEEDS_UI.",
+        "autoPick": "true: from the next turn, choose the agent, endpoint, account, model and effort automatically from the delegation settings (the approval mode is never chosen). false: turn it off and reserve the values chosen before it was turned on. Only a person (the screen); an agent gets NEEDS_UI.",
         "remember": "Remember the chosen value as the default. Only a person (the screen); an agent uses settings.set."
       },
       "applyTurnSettings": {
@@ -1960,7 +1962,7 @@
         "botId": "The bot id."
       },
       "create": {
-        "summary": "Create a bot. It starts in the weakest approval mode with no folders (only a person can change the approval mode), and gets a DM channel.",
+        "summary": "Create a bot. It starts in the starting approval mode of its agent (Bypass) with no folders (only a person can change the approval mode), and gets a DM channel.",
         "name": "The bot's name (mentioned as @name; no spaces, @ or punctuation; must differ from other bots).",
         "icon": "A single emoji. Empty or omitted means unset (kept for compatibility; the UI only shows the colored face).",
         "color": "Face color (1-8). Omit for the next color in creation order.",
@@ -1993,6 +1995,11 @@
         "pulseBackend": "The backend of the cheap model the heartbeat calls (empty = the same as the memory organizer).",
         "pulseModel": "The cheap model the heartbeat calls (empty = the backend default).",
         "pulseChannelId": "The id of the home channel the heartbeat works in (empty = the first channel the bot is in).",
+        "memory": "This bot's automatic memory organizing (only the fields you pass change). It used to be a global setting. Turning it on again skips statements from before that moment.",
+        "memoryAutoLearn": "Organize automatically (true) or not (false). Default false.",
+        "memoryPaused": "Pause organizing for now (true) or resume (false).",
+        "memoryAt": "The time of day to organize (HH:MM, default 02:00).",
+        "memoryBackend": "The agent that organizes (empty = the conversation default).",
         "reason": "Why you are changing it (shown on the approval card)."
       },
       "routing": {
@@ -2347,10 +2354,10 @@
     "voice": "Call mode settings (speech-to-text and text-to-speech models and voice, and language). Only the fields you pass are overlaid; a null field returns to its default. Call length limits, turn hold, barge-in and echo cancellation are fixed by the product and cannot be changed here. The OpenRouter key is not handled here.",
     "shellTool": "The shell tool each agent uses. Per agent id, native (the agent's own) or ply (only Pleiad's pleiad_shell, with the agent's own shell tool turned off). Agents that can turn theirs off have the nativeShellOff capability.",
     "backend": "The default agent for new conversations.",
-    "memoryLearnBackend": "Agent for automatic memory organization. Empty follows the conversation default.",
-    "memoryLearnAt": "Local time for automatic memory organization (HH:MM).",
-    "memoryLearnPaused": "Pause automatic memory organization (the older stop flag; memoryAutoLearn takes precedence when set).",
-    "memoryAutoLearn": "Whether automatic memory organization runs (reading conversations at a set time and writing memories) (true / false, default false). Toggling does not change the memories themselves.",
+    "memoryLearnBackend": "[Earlier global setting; no longer read] The agent for automatic memory organization is set per bot with memory.backend of bots.update.",
+    "memoryLearnAt": "[Earlier global setting; no longer read] The local time (HH:MM) memory organization starts is set per bot with memory.at of bots.update.",
+    "memoryLearnPaused": "[Earlier global setting; no longer read] Whether automatic memory organization is paused is set per bot with memory.paused of bots.update.",
+    "memoryAutoLearn": "[Earlier global setting; no longer read] Whether automatic memory organization runs (reading conversations at a set time and writing memories) is set per bot with memory.autoLearn of bots.update.",
     "composer": {
       "historyRecall": "Whether pressing Up at the start of the message box recalls sent messages (true / false).",
       "suggestions": "Whether a predicted next message is shown in the empty message box after a reply (true / false). Only honored by agents that can produce it (capability promptSuggestions); where Pleiad generates it after the turn, making it spends a little usage."

@@ -80,6 +80,8 @@ export default async function (t) {
   t.ok('sessions.new は AI も通る（下書きの会話ができるだけ）', created.ok && created.result.sessionId === 'new1' && calls.some((c) => c[0] === 'create' && c[1].draft === '見直しを頼む'));
   t.ok('承認モード・接続先を AI が渡すと NEEDS_UI（作らない）', (await run(agent(), 'sessions.new', { mode: 'bypass' })).code === 'NEEDS_UI' && (await run(agent(), 'sessions.new', { endpoint: 'ep' })).code === 'NEEDS_UI'
     && calls.filter((c) => c[0] === 'create').length === 1);
+  t.ok('エージェント・モデルの自動選択（autoPick）を AI が渡しても NEEDS_UI（作らない）。人は通る', (await run(agent(), 'sessions.new', { autoPick: true })).code === 'NEEDS_UI'
+    && calls.filter((c) => c[0] === 'create').length === 1 && (await run(human, 'sessions.new', { autoPick: true })).ok);
   t.ok('人（画面）は承認モードも渡せる', (await run(human, 'sessions.new', { mode: 'default' })).ok && calls.at(-1)[1].mode === 'default');
 
   // ---- sessions.deleteUnsent: guarded
@@ -124,7 +126,7 @@ export default async function (t) {
   t.ok('作業フォルダーを替えるのは AI には承認が要る', (await run(agent(), 'sessions.setTurnSettings', { cwd: 'D:\\x' })).code === 'NEEDS_APPROVAL');
   t.ok('エージェントを替えるのも承認が要る。取り消し（cancel）は要らない', (await run(agent(), 'sessions.setTurnSettings', { backend: 'codex' })).code === 'NEEDS_APPROVAL'
     && (await run(agent(), 'sessions.setTurnSettings', { cwd: 'D:\\x', cancel: true })).ok);
-  t.ok('承認モード・アカウント・接続先・既定として覚えるは AI には NEEDS_UI（予約しない）', (await Promise.all([{ mode: 'bypass' }, { account: 'a' }, { endpoint: 'e' }, { rememberMode: true }, { rememberModel: true }, { rememberEffort: true }]
+  t.ok('承認モード・アカウント・接続先・既定として覚えるは AI には NEEDS_UI（予約しない）', (await Promise.all([{ mode: 'bypass' }, { account: 'a' }, { endpoint: 'e' }, { rememberMode: true }, { rememberModel: true }, { rememberEffort: true }, { autoPick: true }, { autoPick: false }]
     .map((a) => run(agent(), 'sessions.setTurnSettings', a)))).every((r) => r.code === 'NEEDS_UI') && calls.filter((c) => c[0] === 'setTurnSettings').length === 2);
   t.ok('人（画面）は全部渡せて、そのまま通る', (await run(human, 'sessions.setTurnSettings', { sessionId: 'me', cwd: 'D:\\x', mode: 'default', account: 'a', rememberMode: true })).ok);
 

@@ -43,11 +43,11 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { inspectFile } from '../file-preview.mjs';
 import { newId } from '../channels/types.mjs';
-import { modePosition, scopeRank, autonomyRank, knownMode } from '../modes.mjs';
+import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { parseCandidate } from '../delegation-routing.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
-import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
-import { createBotSessions, defaultMode, botTurnSetup, botInstructions } from './sessions.mjs';
+import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
+import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions } from './sessions.mjs';
 import { looserThanDefault } from './approval.mjs';
 import { agentT } from '../i18n.mjs';
 
@@ -90,6 +90,14 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
   const withActivity = async (botId, fn) => { const release = acquire(botId); try { return await fn(); } finally { release(); } };
   const once = (key, fn) => { const running = locks.get(key); if (running) return running; const p = fn().finally(() => locks.delete(key)); locks.set(key, p); return p; };
   const log = (...a) => console.error('  bots:', ...a);
+
+  /** 前の版の全体の設定にあった記憶の自動整理の値（bot へ 1 回だけ写す元。読めなければ止めたまま） */
+  const legacyMemory = async () => {
+    const prefs = await host?.store?.getPrefs?.().catch(() => null);
+    const from = typeof prefs?.memoryLearnFrom === 'number' ? prefs.memoryLearnFrom : Date.parse(prefs?.memoryLearnFrom ?? '');
+    return { autoLearn: prefs?.memoryAutoLearn === true, paused: prefs?.memoryLearnPaused === true, at: prefs?.memoryLearnAt,
+      backend: prefs?.memoryLearnBackend, since: from };
+  };
 
   const backendOf = (id) => host?.getBackend?.(id) ?? null;
   const modesOf = (id) => backendOf(id)?.modes?.() ?? null;
@@ -240,6 +248,9 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
 
     async start() {
       if (!await service.load()) return;
+      // 前の版の bot へ、全体にあった記憶の自動整理の設定（memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend・ON にした時刻）を 1 回だけ写す。
+      // 全体の設定は、ここからは読まない（消さない）。失敗しても起動は止めない（次の起動でやり直す）
+      await store.seedMemory(await legacyMemory()).catch((e) => log(`could not copy the memory settings to the bots: ${String(e?.message ?? e)}`));
       for (const bot of store.list()) if (!bot.dmChannelId && !bot.plain) await ensureDm({ botId: bot.id }).catch(() => {});
     },
 
@@ -276,7 +287,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       const bot = store.get(botId);
       if (!bot) return null;
       const modes = modesOf(bot.backend);
-      const mode = modes ? knownMode(modes, bot.mode) ?? defaultMode(modes) : bot.mode;
+      const mode = modes ? modeFor(modes, bot.mode) : bot.mode;
       const entry = modes?.[mode];
       return { id: bot.id, name: bot.name, icon: bot.icon, mode, label: entry?.label ?? mode, entry };
     },
@@ -366,7 +377,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         if (bot.account) { next.account = ''; row('account', bot.account, ''); }
         if (bot.endpoint) { next.endpoint = ''; row('endpoint', bot.endpoint, ''); }
         const modes = backend?.modes?.();
-        if (modes && !modes[bot.mode]) next.mode = defaultMode(modes);
+        if (modes && !modes[bot.mode]) next.mode = modeFor(modes, bot.mode);
         row('backend', bot.backend, next.backend);
         if (modes && next.mode !== bot.mode) {
           row('mode', bot.mode, next.mode);
@@ -409,11 +420,27 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         // 自発の動きを始める・増やす向きは、広げる向き（AI が自分で心拍を入れられない。人が入れる）
         if ((!before.on && next.pulse.on) || (next.pulse.on && next.pulse.everyMin < before.everyMin)) reasons.push('pulse');
       }
+      if (input.memory !== undefined) {
+        const m = input.memory && typeof input.memory === 'object' && !Array.isArray(input.memory) ? input.memory : null;
+        if (!m) throw invalid('memory: object');
+        if (m.autoLearn !== undefined && typeof m.autoLearn !== 'boolean') throw invalid('memory.autoLearn: boolean');
+        if (m.paused !== undefined && typeof m.paused !== 'boolean') throw invalid('memory.paused: boolean');
+        if (m.at !== undefined && !(typeof m.at === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(m.at))) throw invalid('memory.at: HH:MM');
+        if (m.backend && !backendOf(m.backend)) throw invalid(`memory.backend: unknown or disabled: ${m.backend}`);
+        const before = bot.memory ?? normalizeBotMemory(null);
+        const merged = { ...before, ...(m.autoLearn !== undefined ? { autoLearn: m.autoLearn } : {}), ...(m.paused !== undefined ? { paused: m.paused } : {}),
+          ...(m.at !== undefined ? { at: m.at } : {}), ...(m.backend !== undefined ? { backend: m.backend } : {}) };
+        // OFF から ON にするたびに世代（since）を進め、止めていた印を外す。それより前の発言は読まない
+        if (m.autoLearn === true && !before.autoLearn) { merged.since = Math.max(now(), before.since ?? 0) + 1; if (m.paused === undefined) merged.paused = false; }
+        next.memory = normalizeBotMemory(merged);
+        const show = (v) => `${v.autoLearn ? 'on' : 'off'}${v.paused ? ' (paused)' : ''} · ${v.at}${v.backend ? ` · ${v.backend}` : ''}`;
+        if (show(before) !== show(next.memory) || before.since !== next.memory.since) row('memory', show(before), show(next.memory));
+      }
       return {
         bot, next, rows, reasons, loosens: reasons.length > 0, changed: rows.length > 0,
         // 受領証の元（承認のあとに読み直して、承認した変更と同じか確かめる）
         before: { name: bot.name, icon: bot.icon, iconImage: bot.iconImage, persona: bot.persona, color: bot.color, backend: bot.backend, model: bot.model, effort: bot.effort, mode: bot.mode, account: bot.account, endpoint: bot.endpoint,
-          folders: bot.folders, sendToOthers: bot.sendToOthers, pulse: bot.pulse },
+          folders: bot.folders, sendToOthers: bot.sendToOthers, pulse: bot.pulse, memory: bot.memory },
       };
     },
 

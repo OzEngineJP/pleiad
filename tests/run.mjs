@@ -508,6 +508,10 @@ const SUITES = [
   './unit/server-delegation-routing-folder.mjs',
   // 仕事を始める前に断られた子を次の候補へ任せ直す: 任せ直す・痕跡があれば替えない・回数の上限と記録
   './unit/server-delegation-reroute.mjs',
+  // 会話の自動選択（autoPick）: 入れる・切って元に戻す・上限で次の候補へ・承認モードは選ばない・新しい会話
+  './unit/server-auto-pick.mjs',
+  // 夜の整理の設定は bot ごと（bot.memory）: 1 つでも ON なら ON・全部止めたら paused・時刻は最早・ON でない bot には書かない
+  './unit/memory-learn-bots.mjs',
   // 委譲の画面の 1 回の組み立てで、同じエージェントのモデル一覧は 1 回だけ引く（偽の Devin の起動回数で確かめる）
   './unit/server-delegation-models-share.mjs',
   './unit/server-delegation-effort.mjs',

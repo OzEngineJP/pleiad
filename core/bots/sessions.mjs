@@ -29,7 +29,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { agentT } from '../i18n.mjs';
-import { modePosition, scopeRank, knownMode } from '../modes.mjs';
+import { modePosition, scopeRank, knownMode, startingMode } from '../modes.mjs';
 import { workPlace } from '../../web/work-place.mjs';
 import { folderKey } from './store.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode } from './routing.mjs';
@@ -109,11 +109,24 @@ export function pickCwd(bot, channel, modeEntry) {
   return workPlace({ folders: bot?.folders, channelCwd: channel?.cwd, unrestricted: unrestrictedMode(modeEntry), home: os.homedir() }).cwd;
 }
 
-/** 新しい bot の既定のモード: 作業場所に書けて毎回聞くもの（Claude の default・Codex の ask）。無ければ先頭（Antigravity は作業場所に限るモードが無いので先頭の default） */
-export function defaultMode(modes) {
+/** 控えめなモード: 作業場所に書けて毎回聞くもの（Claude の default・Codex の ask）。無ければ先頭（Antigravity は作業場所に限るモードが無いので先頭の default） */
+export function cautiousMode(modes) {
   const entries = Object.entries(modes ?? {});
   const weak = entries.find(([, m]) => { const p = modePosition(m); return p.scope === 'workspace' && p.autonomy === 'ask'; });
   return (weak ?? entries[0])?.[0] ?? 'default';
+}
+
+/** 新しい bot の既定のモード: 会話の始まりと同じ Bypass（範囲が全部で、人に聞かない。core/modes.mjs の startingMode）。無ければ控えめなもの */
+export function defaultMode(modes) {
+  return startingMode(modes) || cautiousMode(modes);
+}
+
+/**
+ * bot に保存したモードを今のエージェントのモードへ直す。保存が無い（''）なら既定（Bypass）、保存があるのに今のモードに無いもの（外したモード・
+ * 別のエージェントの語彙）は黙って緩めず控えめなものへ寄せる。人が選んだ値は、いつもそのまま残る
+ */
+export function modeFor(modes, stored) {
+  return knownMode(modes, stored) ?? (stored ? cautiousMode(modes) : defaultMode(modes));
 }
 
 const clip = (s, n) => { const a = [...String(s ?? '').replace(/\s+/g, ' ').trim()]; return a.length > n ? `${a.slice(0, n).join('')}…` : a.join(''); };
@@ -156,7 +169,7 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       ? await host.accountBackend(base, bot.account)
       : base;
     const modes = backend.modes();
-    const mode = knownMode(modes, bot.mode) ?? defaultMode(modes);
+    const mode = modeFor(modes, bot.mode);
     const cwd = cwdHint ?? pickCwd(bot, channel, modes[mode]);
     const model = await host.resolveModel(null, bot.model || undefined, backend, cwd, endpoint);
     const effort = await host.resolveEffort(null, bot.effort || undefined, backend, model, cwd, row);

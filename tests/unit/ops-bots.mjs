@@ -94,7 +94,7 @@ export default async function (t) {
     // ---- 作成: 既定の弱いモード・DM のチャンネル・名前の一意
     const made = await call(human, 'bots.create', { name: 'Owl', icon: '🦉', persona: 'のんびり屋', backend: 'claude' });
     t.ok('人が作ると通り、DM のチャンネルができる', made.ok && made.result.dmChannelId === `c_dm_${made.result.id}` && calls.dm.length === 1, JSON.stringify(made));
-    t.ok('承認モードは作業場所に書けて毎回聞くもの・フォルダーなし・他の会話へ送るは既定で ON', made.result.mode === 'default' && made.result.folders.length === 0 && made.result.sendToOthers === true);
+    t.ok('承認モードは会話の始まりと同じ Bypass・フォルダーなし・他の会話へ送るは既定で ON', made.result.mode === 'bypass' && made.result.folders.length === 0 && made.result.sendToOthers === true);
     t.ok('返りに状態が付く。bot 専用の使用量（usage）は付けない', made.result.usage === undefined && made.result.state === 'idle');
     t.ok('botsChanged が出る', calls.events.some((e) => e.type === 'botsChanged' && e.bot?.name === 'Owl'));
     const owl = made.result.id;
@@ -118,10 +118,10 @@ export default async function (t) {
     t.ok('S-5: AI が作る Antigravity の bot の承認カードに、作られる承認モード（yolo）の行と loosens: true が出る（まだ作られない）', agyCard.pending === true && approvals.at(-1).change.loosens === true
       && approvals.at(-1).change.rows.some((r) => r.path === 'mode' && r.after === 'yolo') && !(await f.service.byName('Gravity2')), JSON.stringify(approvals.at(-1).change));
     const claudeCard = await call(asking, 'bots.create', { name: 'Calm', backend: 'claude' });
-    t.ok('S-5: Claude の bot は既定の弱いモード（default）の行で、loosens は false', claudeCard.pending === true && approvals.at(-1).change.loosens === false && approvals.at(-1).change.rows.some((r) => r.path === 'mode' && r.after === 'default'));
+    t.ok('S-5: Claude の bot は会話の始まりと同じ Bypass の行で、loosens は true', claudeCard.pending === true && approvals.at(-1).change.loosens === true && approvals.at(-1).change.rows.some((r) => r.path === 'mode' && r.after === 'bypass'));
     const defaultCard = await call(asking, 'bots.create', { name: 'Plain' });
-    t.ok('S-5: backend を省いても、既定の backend のモードの行が出る', defaultCard.pending === true && approvals.at(-1).change.rows.some((r) => r.path === 'mode' && r.after === 'default'));
-    t.ok('S-5: riskReason は「いつも最も弱いモード」とは言わず、backend の既定のモードで始まりカードに出ると言う', /default approval mode of its backend/.test(registry.get('bots.create').riskReason) && /Antigravity/.test(registry.get('bots.create').riskReason) && !/weakest approval mode with no folders/.test(registry.get('bots.create').riskReason));
+    t.ok('S-5: backend を省いても、既定の backend のモードの行が出る', defaultCard.pending === true && approvals.at(-1).change.rows.some((r) => r.path === 'mode' && r.after === 'bypass'));
+    t.ok('S-5: riskReason は「いつも最も弱いモード」とは言わず、backend の始まりのモード（Bypass）で始まりカードに出ると言う', /starting approval mode of its backend/.test(registry.get('bots.create').riskReason) && /Bypass/.test(registry.get('bots.create').riskReason) && !/weakest approval mode with no folders/.test(registry.get('bots.create').riskReason));
     approvals.length -= 3;
     const bypassed = await call({ ...agent('bypass'), mode: MODES.bypass }, 'bots.create', { name: 'Hawk', backend: 'claude' });
     t.ok('すべて自動のモードの会話は承認なしで作れる', bypassed.ok && !bypassed.pending && (await f.service.byName('Hawk')) !== null);
@@ -131,7 +131,7 @@ export default async function (t) {
     // ---- 承認モードは人だけ
     const sess = await f.service.ensureDmSession({ botId: owl });
     t.ok('DM の会話ができ、sidecar に bot の印が付く', sess.created && sessions[sess.sessionId].bot.botId === owl && sessions[sess.sessionId].bot.kind === 'dm' && sessions[sess.sessionId].bot.snapshotDue === true);
-    t.ok('会話の題は「🦉 Owl」・モードは bot のもの', calls.conversations.at(-1).info.title === '🦉 Owl' && sessions[sess.sessionId].mode === 'default' && sessions[sess.sessionId].backend === 'claude' && sessions[sess.sessionId].unsent === true);
+    t.ok('会話の題は「🦉 Owl」・モードは bot のもの', calls.conversations.at(-1).info.title === '🦉 Owl' && sessions[sess.sessionId].mode === 'bypass' && sessions[sess.sessionId].backend === 'claude' && sessions[sess.sessionId].unsent === true);
     const aiMode = await call(asking, 'bots.setMode', { botId: owl, mode: 'bypass' });
     t.ok('AI からは bots.setMode が存在しないのと同じ（NOT_FOUND）', !aiMode.ok && aiMode.code === 'NOT_FOUND');
     const setMode = await call(human, 'bots.setMode', { botId: owl, mode: 'auto' });
@@ -211,6 +211,21 @@ export default async function (t) {
     approvals.pop();
     const personaHuman = await call(human, 'bots.update', { botId: owl, persona: '夜型' });
     t.ok('人が人格を変えるのは承認なし', personaHuman.ok && !personaHuman.pending && personaHuman.result.persona === '夜型' && approvals.length === before);
+    // ---- 記憶の自動整理は bot ごと（bots.update の memory）。ON にするたびに世代を進め、止めていた印を外す
+    const memBefore = (await f.service.get({ botId: owl })).memory;
+    t.ok('新しい bot の記憶の自動整理は OFF・02:00', memBefore.autoLearn === false && memBefore.at === '02:00', JSON.stringify(memBefore));
+    const memPause = await call(human, 'bots.update', { botId: owl, memory: { paused: true } });
+    const memOn = await call(human, 'bots.update', { botId: owl, memory: { autoLearn: true, at: '03:45' } });
+    t.ok('ON にすると世代（since）が進み、止めていた印が外れ、時刻が変わる', memPause.ok && memOn.ok && memOn.result.memory.autoLearn === true && memOn.result.memory.paused === false
+      && memOn.result.memory.at === '03:45' && memOn.result.memory.since > (memBefore.since ?? 0), JSON.stringify(memOn.result?.memory));
+    const memOnAgain = await call(human, 'bots.update', { botId: owl, memory: { autoLearn: true } });
+    t.ok('ON のままもう一度 ON にしても世代は進まない', memOnAgain.ok && memOnAgain.result.memory.since === memOn.result.memory.since, JSON.stringify(memOnAgain.result?.memory));
+    const memHidden = await call(asking, 'bots.update', { botId: owl, memory: { paused: true } });
+    t.ok('AI も止められる（広げる向きではないので承認なし）・ほかの設定は触らない', memHidden.ok && !memHidden.pending && memHidden.result.memory.paused === true && memHidden.result.memory.at === '03:45', JSON.stringify(memHidden));
+    const memBadAt = await call(human, 'bots.update', { botId: owl, memory: { at: '25:99' } });
+    const memBadBackend = await call(human, 'bots.update', { botId: owl, memory: { backend: 'no-such-agent' } });
+    t.ok('時刻の形式・知らないエージェントは INVALID で、設定は変わらない', memBadAt.code === 'INVALID' && memBadBackend.code === 'INVALID'
+      && (await f.service.get({ botId: owl })).memory.at === '03:45', JSON.stringify([memBadAt, memBadBackend]));
     const uploadDir = path.join(dir, 'uploads');
     await fs.mkdir(uploadDir);
     const source = path.join(uploadDir, 'source.png');

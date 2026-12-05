@@ -38,6 +38,7 @@ const botShape = {
   folders: z.array(z.object({ path: z.string(), access: z.enum(['rw', 'ro']) })),
   sendToOthers: z.boolean(),
   pulse: z.object({ on: z.boolean(), everyMin: z.number(), backend: z.string(), model: z.string(), channelId: z.string() }),
+  memory: z.object({ autoLearn: z.boolean(), paused: z.boolean(), at: z.string(), backend: z.string(), since: z.number() }).optional(),
   dmChannelId: z.string(), dmSessionId: z.string().nullable(),
   createdAt: z.number(), updatedAt: z.number(),
   plain: z.boolean().optional(),   // 組み込みの bot（チャンネルのスレッドの「bot なし」）
@@ -80,7 +81,7 @@ export const botOps = [
     id: 'bots.create',
     summary: 'agent:ops.bots.create.summary',
     risk: 'write',
-    riskReason: 'A new bot starts in the default approval mode of its backend (the weakest one that can write to its workspace and asks each time; Antigravity has only a fully automatic one) with no folders; only a person can raise the mode (bots.setMode). When an AI creates one, riskOf raises it to guarded so the user approves it first, and the card shows the mode it will start in',
+    riskReason: 'A new bot starts in the starting approval mode of its backend (Bypass: it can write anywhere and does not ask) with no folders; only a person can change the mode (bots.setMode). When an AI creates one, riskOf raises it to guarded so the user approves it first, and the card shows the mode it will start in',
     input: z.object({
       name: z.string().min(1).max(64).describe(D('create', 'name')),
       icon: z.string().max(32).optional().describe(D('create', 'icon')),
@@ -137,6 +138,12 @@ export const botOps = [
         model: z.string().max(200).optional().describe(D('update', 'pulseModel')),
         channelId: z.string().max(100).optional().describe(D('update', 'pulseChannelId')),
       }).optional().describe(D('update', 'pulse')),
+      memory: z.object({
+        autoLearn: z.boolean().optional().describe(D('update', 'memoryAutoLearn')),
+        paused: z.boolean().optional().describe(D('update', 'memoryPaused')),
+        at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe(D('update', 'memoryAt')),
+        backend: z.string().max(40).optional().describe(D('update', 'memoryBackend')),
+      }).optional().describe(D('update', 'memory')),
       reason: z.string().max(500).optional().describe(D('update', 'reason')),
     }),
     riskOf: async (ctx, args) => {
