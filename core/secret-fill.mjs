@@ -1,6 +1,6 @@
 // pleiad_browser の fill_secret（「サイトで入力する」）。登録したログイン情報を、会話の Chrome の今のタブの入力欄に入れる。
 //
-// 1. 会話の今のタブに中継自身のセッションを付ける（core/chrome/relay.mjs の view.attach。エージェントのセッションとは別）
+// 1. 会話の今のタブに中継自身のセッションを付ける（core/chrome/relay.mjs の view.attach。エージェントのセッションとは別。使ってよいプロフィールの外のタブには付けない）
 // 2. selector があればその要素に、無ければ今フォーカスのある要素に。ページの origin と、入力できる要素かを読む
 // 3. origin がログイン情報のサイト（https・同じホストかサブドメイン）に合うときだけ値を読む（core/secrets.mjs の loginFor）
 // 4. 欄の中身を選んでから Input.insertText で入れる。入らなければ（独自の部品など）値の setter と input・change で入れる
@@ -48,8 +48,9 @@ export function createSecretFill({ relay, secrets, log = () => {} }) {
     const targetId = r?.view?.shown(sessionId);
     if (!targetId) return say(false, 'noTab');
     let tab;
-    try { tab = await r.view.attach(sessionId, targetId, () => {}); }
-    catch { return say(false, 'noTab'); }
+    // 使ってよいプロフィールの外のタブには入れない（中継がエージェントのほかの操作と同じく断る）
+    try { tab = await r.view.attach(sessionId, targetId, () => {}, { agent: true }); }
+    catch (e) { return say(false, e?.code === 'OUTSIDE_PROFILE' ? 'outside' : 'noTab'); }
     try {
       const page = await evaluate(tab, probeExpression(selector));
       if (!page?.origin || page.origin === 'null') return say(false, 'noOrigin');
@@ -74,6 +75,7 @@ export function createSecretFill({ relay, secrets, log = () => {} }) {
       await secrets.recordUse(item, { sessionId, site: login.site });
       return say(true, field === 'username' ? 'doneUsername' : 'donePassword', { label: known.label, site: login.site });
     } catch (e) {
+      if (e?.code === 'OUTSIDE_PROFILE') return say(false, 'outside');
       log('secrets.fill_failed', { code: String(e?.code ?? '') });
       return say(false, 'failed');
     } finally {

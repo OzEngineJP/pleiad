@@ -4,6 +4,7 @@
 //
 // 同期（Plus の同期）: sync: false の設定はほかの PC へ運ばない。パス・機械に固有の値・アカウント・
 //   関所に関わるもの（human-only・guarded・riskOf）・読むだけのものが当たる。全部の判断は tests/unit/ops-settings.mjs の表。
+//   運ぶのは、そのうちアカウントの範囲に置ける設定の、アカウントの層の値だけ（core/plus/sync/settings.mjs）。
 // 範囲（docs/specs/host.md「設定の範囲」。core/settings-scope.mjs）: settings.get・list・set・reset は scope（account・host・folder）と
 //   folder を受ける。省くとこの PC（アカウントにしか置けない設定はアカウント）。置ける範囲は prefKeys の範囲の表で決まり、危険度は範囲で変わらない
 //   （human-only はアカウントでも人だけ）。get・list は値と出どころ（folder・host・account・default）を返す。
@@ -25,9 +26,10 @@ import { KINDS as CONTEXT_KINDS, normalizeKind as normalizeContextKind } from '.
 import { MIN_BUDGET, MAX_BUDGET } from '../../web/instruction-amount.mjs';
 import { validBrowserPref } from '../../web/browser-confirm-policy.mjs';
 import { computerUsePrefs, validComputerUse } from '../../web/computer-prefs.mjs';
+import { ACCESS_LEVELS, browserAccessOf, browserAccessWrites, browserSitesOf, browserSitesSteps, browserSitesWrites, chromeProfilesError, computerAccessFlags, computerAccessOf, loosensAccess, profilesLoosen, sitesLoosen } from '../../web/operation-access.mjs';
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
 import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_CHROME_IDLE_CLOSE_MINUTES } from '../chrome/close-window.mjs';
-import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError, loosensLimits as voiceLoosens } from '../voice/settings.mjs';
+import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
 import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
 import { defineOp, defineSetting, OpError, stableStringify } from './registry.mjs';
@@ -76,10 +78,20 @@ const knownValue = (key) => async (ctx, value, { backend }) => {
 };
 
 const sitesKey = (row) => `${row?.agent ?? ''}|${row?.profile ?? ''}|${row?.origin ?? ''}`;
-const alwaysSites = (rows) => new Set((Array.isArray(rows) ? rows : []).filter((row) => row?.mode === 'always').map(sitesKey));
-/** 「常に許可」の行が増えた（または ask から always に変わった）ときだけ関所を緩める */
-const sitesRiskOf = (before, after) => { const had = alwaysSites(before); return [...alwaysSites(after)].some((k) => !had.has(k)) ? 'guarded' : 'write'; };
+const sitesOfMode = (rows, mode) => new Set((Array.isArray(rows) ? rows : []).filter((row) => row?.mode === mode).map(sitesKey));
+/**
+ * 「常に許可」の行が増えた（または ask から always に変わった）とき、「確認する」の行を消した（または always に変えた）ときに関所を緩める。
+ * 「確認する」の行は、同じサイトのほかの「常に」の行を止めている（web/operation-access.mjs の siteVetoed）ので、消すのも緩める向きに数える
+ */
+const sitesRiskOf = (before, after) => {
+  const had = sitesOfMode(before, 'always');
+  const asks = sitesOfMode(after, 'ask');
+  return [...sitesOfMode(after, 'always')].some((k) => !had.has(k)) || [...sitesOfMode(before, 'ask')].some((k) => !asks.has(k)) ? 'guarded' : 'write';
+};
 const siteExample = { origin: 'https://a.example', mode: 'always', agent: 'claude' };
+const askSiteExample = { ...siteExample, mode: 'ask' };
+/** computerUse の読んだ値に、2 つのスイッチから作る権限（access）を添える */
+const withComputerAccess = (cu) => ({ ...cu, access: computerAccessOf(cu) });
 
 const confirmRiskOf = (before, after) => (before === true && after !== true ? 'guarded' : 'write');
 const confirmExamples = [{ before: true, after: false, risk: 'guarded' }, { before: false, after: true, risk: 'write' }];
@@ -231,18 +243,62 @@ export const settings = [
     write: (ctx, v) => ctx.writes.browserPref('confirmExternalLoads', v) }),
   ...['agentSitePermissions', 'externalSitePermissions'].map((key) => defineSetting({ key, sync: false, summary: S(key), risk: 'write', riskReason: NARROW_ABOUT,
     riskOf: sitesRiskOf,
-    riskExamples: [{ before: [], after: [siteExample], risk: 'guarded' }, { before: [siteExample], after: [], risk: 'write' }, { before: [siteExample], after: [{ ...siteExample, mode: 'ask' }], risk: 'write' }],
+    riskExamples: [{ before: [], after: [siteExample], risk: 'guarded' }, { before: [siteExample], after: [], risk: 'write' }, { before: [siteExample], after: [askSiteExample], risk: 'write' },
+      { before: [askSiteExample], after: [], risk: 'guarded' }],
     schema: z.array(site), default: [], read: fromPrefs(key),
     normalize: (ctx, v) => { if (!validBrowserPref(key, v)) throw invalid(ctx, `${key}: ${JSON.stringify(v)?.slice(0, 80)}`); return { after: v }; },
     write: (ctx, v) => ctx.writes.browserPref(key, v) })),
+  // 設定 › ブラウザーの操作（docs/specs/host.md「コンピューターとブラウザーの操作」）。権限と許可したサイトは、上の確認のスイッチ・2 つの一覧から作る（web/operation-access.mjs）。
+  // 使用しないは会話にブラウザーを渡さず、AI のブラウザーの道具も断る
+  defineSetting({ key: 'browserAccess', sync: false, summary: S('browserAccess'), risk: 'write',
+    riskReason: 'Whether agents may use the browser: always, ask (confirm sites not allowed yet) or off (no browser for conversations). Narrowing is write; loosening it is raised to guarded by riskOf',
+    riskOf: (before, after) => (loosensAccess(before, after) ? 'guarded' : 'write'),
+    riskExamples: [{ before: 'ask', after: 'always', risk: 'guarded' }, { before: 'off', after: 'ask', risk: 'guarded' }, { before: 'always', after: 'off', risk: 'write' }, { before: 'always', after: 'ask', risk: 'write' }],
+    prefKeys: ['browserAccess', 'confirmAgentSites', 'confirmExternalLoads'], schema: z.enum(ACCESS_LEVELS), default: 'always',
+    read: async (ctx) => browserAccessOf(await prefs(ctx)),
+    normalize: (ctx, v) => { if (!ACCESS_LEVELS.includes(v)) throw invalid(ctx, `browserAccess: ${ACCESS_LEVELS.join(' | ')}`); return { after: v }; },
+    write: async (ctx, v) => { for (const [key, value] of browserAccessWrites(v)) await ctx.writes.browserPref(key, value); } }),
+  defineSetting({ key: 'browserSites', sync: false, summary: S('browserSites'), risk: 'write', riskReason: NARROW_ABOUT,
+    riskOf: (before, after) => (sitesLoosen(before, after) ? 'guarded' : 'write'),
+    riskExamples: [{ before: [], after: [{ origin: 'https://a.example', mode: 'always' }], risk: 'guarded' },
+      { before: [{ origin: 'https://a.example', mode: 'ask' }], after: [{ origin: 'https://a.example', mode: 'always' }], risk: 'guarded' },
+      { before: [{ origin: 'https://a.example', mode: 'always' }], after: [{ origin: 'https://a.example', mode: 'ask' }], risk: 'write' },
+      { before: [{ origin: 'https://a.example', mode: 'ask' }], after: [], risk: 'write' }],
+    prefKeys: ['agentSitePermissions', 'externalSitePermissions'], schema: z.array(z.object({ origin: z.string(), mode: z.enum(['always', 'ask']) })), default: [],
+    read: async (ctx) => browserSitesOf(await prefs(ctx)),
+    normalize: async (ctx, v) => {
+      const current = await prefs(ctx);
+      const lists = browserSitesWrites(current, v);
+      if (lists.error) throw invalid(ctx, lists.error);
+      return { after: browserSitesOf(lists), arg: browserSitesSteps(current, lists) };
+    },
+    // 2 つの一覧を、途中で止まっても緩くならない順に書く（browserSitesSteps）
+    write: async (ctx, steps) => { for (const [key, value] of steps) await ctx.writes.browserPref(key, value); } }),
   // Chrome・Edge のプロフィールのメモと、新しい会話のプロフィール（docs/specs/web.md「プロフィール」）。
   // どちらも選ぶ・書き添えるだけで、サイトの許可には触らない（許可の鍵はプロフィールごと）
   defineSetting({ key: 'chromeProfileNotes', sync: false, summary: S('chromeProfileNotes'), risk: 'write', riskReason: `Notes shown next to the Chrome profiles. ${WRITE_ABOUT}`,
     schema: z.array(z.object({ browser: z.string(), dir: z.string(), note: z.string() })), default: [], read: fromPrefs('chromeProfileNotes'),
     ...plainPref('chromeProfileNotes', (ctx, v) => { if (!validProfileNotes(v)) throw invalid(ctx, `chromeProfileNotes: ${JSON.stringify(v)?.slice(0, 80)}`); return v; }) }),
-  defineSetting({ key: 'chromeNewProfile', sync: false, summary: S('chromeNewProfile'), risk: 'write', riskReason: `The Chrome profile new conversations start with. ${PICK_ABOUT}`,
+  // 使ってよいプロフィールの外は選べない（足すのは chromeProfiles を人が広げる。ここで足すと AI が write で関所を緩められる）
+  defineSetting({ key: 'chromeNewProfile', sync: false, summary: S('chromeNewProfile'), risk: 'write', riskReason: `The Chrome profile new conversations start with, among the profiles allowed in chromeProfiles. ${PICK_ABOUT}`,
     schema: z.object({ browser: z.string(), dir: z.string() }).nullable(), default: null, read: fromPrefs('chromeNewProfile'),
-    ...plainPref('chromeNewProfile', (ctx, v) => { if (!validProfileRef(v)) throw invalid(ctx, `chromeNewProfile: ${JSON.stringify(v)?.slice(0, 80)}`); return v; }, { nullable: true }) }),
+    ...plainPref('chromeNewProfile', async (ctx, v) => {
+      if (!validProfileRef(v)) throw invalid(ctx, `chromeNewProfile: ${JSON.stringify(v)?.slice(0, 80)}`);
+      if (chromeProfilesError((await prefs(ctx)).chromeProfiles ?? null, v)) throw invalid(ctx, `chromeNewProfile: ${JSON.stringify(v).slice(0, 80)} is not in chromeProfiles`);
+      return v;
+    }, { nullable: true }) }),
+  // 使ってよいプロフィール（null は全部）。新しい会話のプロフィールは必ず含み、空にはできない。足す・全部に戻す向きは関所を緩めるので guarded
+  defineSetting({ key: 'chromeProfiles', sync: false, summary: S('chromeProfiles'), risk: 'write', riskReason: NARROW_ABOUT,
+    riskOf: (before, after) => (profilesLoosen(before, after) ? 'guarded' : 'write'),
+    riskExamples: [{ before: [{ browser: 'chrome', dir: 'Default' }], after: null, risk: 'guarded' },
+      { before: [{ browser: 'chrome', dir: 'Default' }], after: [{ browser: 'chrome', dir: 'Default' }, { browser: 'chrome', dir: 'Profile 1' }], risk: 'guarded' },
+      { before: null, after: [{ browser: 'chrome', dir: 'Default' }], risk: 'write' }],
+    schema: z.array(z.object({ browser: z.string(), dir: z.string() })).nullable(), default: null, read: fromPrefs('chromeProfiles'),
+    ...plainPref('chromeProfiles', async (ctx, v) => {
+      const error = chromeProfilesError(v, (await prefs(ctx)).chromeNewProfile ?? null);
+      if (error) throw invalid(ctx, error);
+      return v;
+    }, { nullable: true }) }),
   defineSetting({ key: 'chromeIdleCloseMinutes', summary: S('chromeIdleCloseMinutes'), risk: 'write', riskReason: `How long an idle conversation Chrome window stays open before closing automatically (0 disables automatic closing). ${WRITE_ABOUT}`,
     schema: z.number().int().nullable(), default: DEFAULT_CHROME_IDLE_CLOSE_MINUTES, read: fromPrefs('chromeIdleCloseMinutes'),
     ...plainPref('chromeIdleCloseMinutes', (ctx, v) => {
@@ -252,23 +308,37 @@ export const settings = [
       return v;
     }, { nullable: true }),
     write: (ctx, v) => ctx.writes.chromeIdleCloseMinutes ? ctx.writes.chromeIdleCloseMinutes(v) : ctx.writes.pref('chromeIdleCloseMinutes', v) }),
-  // 有効にする・全アプリの許可・常に許可を足す向きは関所を緩めるので guarded
+  // 有効にする・全アプリの許可・常に許可を足す向きは関所を緩めるので guarded。
+  // access（always・ask・off。設定 › コンピューターの操作）は enabled と allowAllApps から作る値で、渡すとその 2 つを書く（web/operation-access.mjs）
   defineSetting({ key: 'computerUse', sync: false, summary: S('computerUse'), risk: 'write', riskReason: NARROW_ABOUT,
     riskOf: (before, after) => ((after?.enabled === true && before?.enabled !== true) || (after?.allowAllApps === true && before?.allowAllApps !== true)
+      || loosensAccess(computerAccessOf(before), computerAccessOf(after))
       || (after?.alwaysAllowed?.length ?? 0) > (before?.alwaysAllowed?.length ?? 0) ? 'guarded' : 'write'),
     riskExamples: [
       { before: { enabled: false, allowAllApps: false, alwaysAllowed: [] }, after: { enabled: true, allowAllApps: false, alwaysAllowed: [] }, risk: 'guarded' },
       { before: { enabled: true, allowAllApps: false, alwaysAllowed: [] }, after: { enabled: true, allowAllApps: true, alwaysAllowed: [] }, risk: 'guarded' },
       { before: { enabled: true, allowAllApps: false, alwaysAllowed: [] }, after: { enabled: true, allowAllApps: false, alwaysAllowed: [{ id: 'exe:c:/a.exe' }] }, risk: 'guarded' },
       { before: { enabled: true, allowAllApps: true, alwaysAllowed: [{ id: 'exe:c:/a.exe' }] }, after: { enabled: false, allowAllApps: false, alwaysAllowed: [] }, risk: 'write' },
+      { before: { enabled: true, allowAllApps: false, alwaysAllowed: [], access: 'ask' }, after: { enabled: true, allowAllApps: true, alwaysAllowed: [], access: 'always' }, risk: 'guarded' },
+      { before: { enabled: true, allowAllApps: true, alwaysAllowed: [], access: 'always' }, after: { enabled: false, allowAllApps: false, alwaysAllowed: [], access: 'off' }, risk: 'write' },
     ],
-    schema: z.object({ enabled: z.boolean().optional(), allowAllApps: z.boolean().optional(), alwaysAllowed: z.array(loose).optional() }).passthrough(),
-    default: {}, read: async (ctx) => computerUsePrefs(await prefs(ctx)),
+    schema: z.object({ enabled: z.boolean().optional(), allowAllApps: z.boolean().optional(), access: z.enum(ACCESS_LEVELS).optional(), alwaysAllowed: z.array(loose).optional() }).passthrough(),
+    default: {}, read: async (ctx) => withComputerAccess(computerUsePrefs(await prefs(ctx))),
     normalize: async (ctx, v) => {
-      if (v === null) return { after: computerUsePrefs({}), arg: null };   // 既定に戻す
-      const next = validComputerUse(v, computerUsePrefs(await prefs(ctx)));
-      if (!next) throw invalid(ctx, `computerUse: ${JSON.stringify(v)?.slice(0, 80)}`);
-      return { after: next };
+      if (v === null) return { after: withComputerAccess(computerUsePrefs({})), arg: null };   // 既定に戻す
+      const current = computerUsePrefs(await prefs(ctx));
+      const bad = () => invalid(ctx, `computerUse: ${JSON.stringify(v)?.slice(0, 80)}`);
+      let input = v;
+      if (v && typeof v === 'object' && !Array.isArray(v) && v.access !== undefined) {
+        const { access, ...rest } = v;
+        const flags = computerAccessFlags(access);
+        // access と食い違う enabled・allowAllApps を一緒に渡したら断る（読んだ値をそのまま返してきたものは食い違いに数えない）
+        if (!flags || Object.entries(flags).some(([k, want]) => rest[k] !== undefined && rest[k] !== want && rest[k] !== current[k])) throw bad();
+        input = { ...rest, ...flags };
+      }
+      const next = validComputerUse(input, current);
+      if (!next) throw bad();
+      return { after: withComputerAccess(next), arg: next };
     },
     // 変わらないなら保存しない（全画面へ prefs を流さない）
     write: async (ctx, v) => {
@@ -277,12 +347,9 @@ export const settings = [
       await ctx.writes.pref('computerUse', v);
     } }),
   // 通話モード（設定 › 通話。docs/specs/web.md）。渡した項目だけを重ねる。OpenRouter のキーは human-only の別の口（setVoiceKey）で、ここには出ない。
-  // 費用の安全弁（1 回・1 日の長さの上限）を上げる向きは関所を緩めるので guarded（下げる向き・モデルと声の選びは write）
-  defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}. Raising the call length limits loosens the cost gate and is raised to guarded by riskOf`,
-    riskOf: (before, after) => (voiceLoosens(normalizeVoiceSettings(before), normalizeVoiceSettings(after)) ? 'guarded' : 'write'),
+  // 1 回・1 日の上限、話の区切り、割り込み、待っている間の声、マイクの処理は製品の中で決めた値。設定としては残さない
+  defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}`,
     riskExamples: [
-      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, dailyLimitMinutes: VOICE_DEFAULTS.dailyLimitMinutes + 60 }, risk: 'guarded' },
-      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, maxCallMinutes: VOICE_DEFAULTS.maxCallMinutes - 10 }, risk: 'write' },
       { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsVoice: 'vivian' }, risk: 'write' },
     ],
     schema: loose, writeSchema: z.record(z.string(), z.unknown()), default: VOICE_DEFAULTS, read: async (ctx) => normalizeVoiceSettings((await prefs(ctx)).voice),
@@ -292,7 +359,12 @@ export const settings = [
       try { return { after: normalizeVoiceSettings(merged, { strict: true }) }; }
       catch (e) { throw invalid(ctx, e instanceof VoiceSettingsError ? e.message : String(e?.message ?? e)); }
     },
-    write: (ctx, value) => ctx.writes.pref('voice', value) }),
+    // 前の版の廃止した欄（上限・区切りなど）は、読むときに捨てるだけで、保存のときは知らない欄をそのまま残す（前の版へ戻したとき、その人の値が効くように）
+    write: async (ctx, value) => {
+      const stored = (await prefs(ctx)).voice;
+      const kept = stored && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).filter(([key]) => !Object.hasOwn(VOICE_DEFAULTS, key)) : [];
+      await ctx.writes.pref('voice', { ...Object.fromEntries(kept), ...value });
+    } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
   // 常駐の入口を増やす設定なので guarded（束縛なしの agent は断られ、会話の承認モードで聞く）。使えない構成（開発起動・Store 版・Linux・main が居ない起動）でのオンは断る
   defineSetting({ key: 'launchAtLogin', sync: false, summary: S('launchAtLogin'), risk: 'guarded', prefKeys: [],
@@ -443,6 +515,9 @@ function scopedCtx(ctx, s, where) {
     },
   };
 }
+
+/** アカウントの範囲で読み書きする ctx（settings.get・set の scope: account と同じ）。Plus の同期（core/plus/sync/settings.mjs）が使う */
+export const accountSettingCtx = (ctx, s) => scopedCtx(ctx, s, { scope: ACCOUNT });
 
 /** 値の出どころ（folder・host・account・default）。prefs のキーを持たない設定（OS・別のファイルが持つもの）は host */
 function sourceAt(all, s, where) {
@@ -607,7 +682,7 @@ export const settingOps = [
     id: 'settings.set',
     summary: 'agent:ops.settings.set.summary',
     risk: 'write',
-    riskReason: 'Each setting carries its own risk: the write settings only change a display or a default; the ones that loosen a gate are raised to guarded by riskOf (an approval card for the user), and human-only settings are invisible to an agent',
+    riskReason: 'Each setting carries its own risk: the write settings only change a display or a default; the ones that loosen a gate are raised to guarded by riskOf (an approval card for the user, except in a conversation in a mode with no confirmations and no limits), and human-only settings are invisible to an agent',
     legacyCommand: 'setPref',
     // 画面の別の入口。setAutoCompaction（設定 › 自動圧縮）は key が compaction.auto、setDelegationRouting（設定 › 委譲）は key が delegationRouting
     // の settings.set と同じ定義を通る（検査・保存・配信・AI から見た危険度が同じ）

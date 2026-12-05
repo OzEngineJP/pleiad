@@ -519,13 +519,17 @@ async function runAcp() {
     _meta: { antigravity: { usage: { input_tokens: 11 * n, output_tokens: 7 * n, thinking_tokens: 3 * n, cache_read_tokens: 2 * n, total_tokens: 21 * n } } },
   });
   // session/new・load・resume の返事の後に、コマンドの一覧と usage を通知する（usage は FAKE_AGY_USAGE_DELAY_MS だけ遅れる）
-  const announce = (session, ctx) => ctx.afterFlush.push(() => {
-    const id = session.data.sessionId;
-    update(id, { sessionUpdate: "available_commands_update", availableCommands: [
-      { name: "usage", description: "Show usage" }, { name: "compact", description: "Compact the conversation" },
-    ] });
-    setTimeout(() => { if (!session.closed) usage(id, usageTurns(id)); }, Number(process.env.FAKE_AGY_USAGE_DELAY_MS ?? 0));
-  });
+  // FAKE_AGY_ANNOUNCE_FIRST=1 は、返事より先にコマンドの一覧を通知する（/compact は返事の直後に一覧を見るので、返事の後の通知だと間に合わないことがある）
+  const announce = (session, ctx) => {
+    const send = () => {
+      const id = session.data.sessionId;
+      update(id, { sessionUpdate: "available_commands_update", availableCommands: [
+        { name: "usage", description: "Show usage" }, { name: "compact", description: "Compact the conversation" },
+      ] });
+      setTimeout(() => { if (!session.closed) usage(id, usageTurns(id)); }, Number(process.env.FAKE_AGY_USAGE_DELAY_MS ?? 0));
+    };
+    if (process.env.FAKE_AGY_ANNOUNCE_FIRST === "1") send(); else ctx.afterFlush.push(send);
+  };
   const requireAuth = () => {
     if (!authorized && !signedIn()) throw acpError(-32000, "Authentication required");
   };
@@ -717,10 +721,15 @@ async function runAcp() {
       }
       // 上限の断りを本文の 1 行で返し、end_turn で締める（2026-11-29 の実物の形。道具を使った後に来ることもある）。
       // quota-mention は、子の返事が上限に触れているだけの対照
-      const textLimit = wire.split("\n").find(line => line === "limit-text" || line === "limit-text-after-tool");
+      // limit-text-hang / limit-text-hang-after-tool は、上限の 1 行を流したあと session/prompt の応答を返さない（2026-12-05 の実物。Issue #339）。
+      // 中断（session/cancel）が来たら cancelled で返す
+      // FAKE_AGY_COMPACT_LIMIT_HANG=1 のときは /compact（圧縮）の依頼がこの形になる
+      const textLimit = text === "/compact" && process.env.FAKE_AGY_COMPACT_LIMIT_HANG === "1" ? "limit-text-hang"
+        : wire.split("\n").find(line => ["limit-text", "limit-text-after-tool", "limit-text-hang", "limit-text-hang-after-tool"].includes(line));
       if (textLimit) {
-        if (textLimit === "limit-text-after-tool") endTool(startTool("read_file", { path: "x" }), "completed", "x");
+        if (textLimit.endsWith("-after-tool")) endTool(startTool("read_file", { path: "x" }), "completed", "x");
         say("\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h53m58s.\n");
+        if (textLimit.includes("-hang")) await hold(token);
         return finish();
       }
       if (text === "quota-mention") { say("前の子は ⚠ Third-party quota reached. Resets in 1h. で止まっていた。\n続きを仕上げた。"); return finish(); }

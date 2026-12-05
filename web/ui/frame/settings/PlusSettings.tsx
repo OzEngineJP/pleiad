@@ -3,7 +3,6 @@ import { inMobileShell } from '../../../remote-badge.mjs';
 import { focusRemoteControl } from '../../../remote-parts.mjs';
 import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from '../../../plus-billing.mjs';
 import { resetDateText } from '../../../plus-key-row.mjs';
-import { PlusInbox } from './PlusInbox';
 import { PlusSync, RemoteSpinner } from './PlusSync';
 import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
@@ -157,14 +156,12 @@ function HostState({ host, confirming, source, t }: { host: Status['host']; conf
   }
 }
 
-export function PlusSettings({ source, openExternal, t, inbox, navigate }: PlusSettingsOptions & {
-  t: Translate; inbox: boolean; navigate: (path: readonly string[]) => void;
-}) {
+export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & { t: Translate }) {
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const root = useRef<HTMLDivElement>(null);
   const lastFocus = useRef(state.focusRequest);
   useEffect(() => { void source.refresh(); }, [source]);
-  useEffect(() => { if (inbox) source.openInbox(); else source.openMain(); }, [source, inbox]);
+  useEffect(() => { source.openMain(); }, [source]);
   useLayoutEffect(() => {
     const request = state.focusRequest;
     if (!root.current || !request || request === lastFocus.current) return;
@@ -172,13 +169,11 @@ export function PlusSettings({ source, openExternal, t, inbox, navigate }: PlusS
     focusRemoteControl(root.current, request);
   }, [state.focusRequest]);
   return <div ref={root} style={{ display: 'contents' }}>
-    {state.inbox ? <PlusInbox {...state.inbox} onBack={() => { source.closeInbox(); if (inbox) navigate([]); }} /> : <>
-      {state.autoNotice && <div className="mp-card"><div className="mp-row">
-        <div className="mp-card-info"><small>{t('settings.plus.autoNotice')}</small></div>
-        <div className="mp-card-actions"><Button className="btn btn-quiet" onClick={source.dismissAutoNotice}>{t('voice.note.close')}</Button></div>
-      </div></div>}
-      <AccountSettings {...{ source, openExternal, state, t }} />
-      {state.message && <p className="rm-err" role="alert">{state.message}</p>}
-    </>}
+    {state.autoNotice && <div className="mp-card"><div className="mp-row">
+      <div className="mp-card-info"><small>{t('settings.plus.autoNotice')}</small></div>
+      <div className="mp-card-actions"><Button className="btn btn-quiet" onClick={source.dismissAutoNotice}>{t('voice.note.close')}</Button></div>
+    </div></div>}
+    <AccountSettings {...{ source, openExternal, state, t }} />
+    {state.message && <p className="rm-err" role="alert">{state.message}</p>}
   </div>;
 }
