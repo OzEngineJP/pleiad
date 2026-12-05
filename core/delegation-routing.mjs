@@ -9,6 +9,7 @@
 //   委譲先          … 段の候補を左から、使用量の枠で飛ばしながら選ぶ（route）。無ければ 1 つ上の段へ
 
 import { STALE_MS } from './delegation-usage.mjs';
+import { ownFields, scoped, viewAt, withoutScopedValue } from './settings-scope.mjs';
 // 思考の強さの語彙と合わせ方は画面と同じもの（web/delegation-effort.mjs）
 import { EFFORT_LEVELS, fitEffort } from '../web/delegation-effort.mjs';
 
@@ -312,6 +313,32 @@ export function pruneEfforts(rawEfforts, settings) {
     if (!sameAsDefault) out[level.id] = kept;
   }
   return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * 範囲（layer: { scope, folder }）の層へ patch（null の項目はその層から外す）を重ねた結果。prefs は読んだ設定（層つき）。
+ * 層には「その層で変えた項目だけ」を置く（広い層・この PC から継いだ値は写さない）。効く値（広い層の値に重ねたもの）で全体を検証する。
+ * 返すのは { own, settings }: own はその層へ保存する項目（無ければ空のオブジェクト。保存側は空なら層のキーごと外す）、settings は検証した効く値。
+ * 不正なら RoutingSettingsError。check(changes, settings) は検証の後・manage(settings) は管理された構成で候補を絞る口（絞った段を層へも写す）
+ */
+export function layerRouting(prefs, patch, layer, { check, manage } = {}) {
+  const own = { ...migrateLegacySettings(ownFields(prefs, 'delegationRouting', layer)).raw };
+  const inherited = scoped(prefs) ? viewAt(withoutScopedValue(prefs, ['delegationRouting'], undefined, layer), layer.scope, layer.folder).delegationRouting : undefined;
+  const changes = migrateLegacySettings(patch).raw;
+  for (const [key, value] of Object.entries(changes)) { if (value === null) delete own[key]; else own[key] = structuredClone(value); }
+  for (const key of RETIRED_KEYS) delete own[key];
+  const raw = { ...migrateLegacySettings(inherited ?? {}).raw, ...own };
+  for (const key of RETIRED_KEYS) delete raw[key];
+  let settings = normalizeSettings(raw, { strict: true });
+  check?.(changes, settings);
+  if (manage) {
+    settings = manage(settings);
+    if (own.tiers) own.tiers = settings.tiers;
+  }
+  // 段から外した候補の上書きは保存しない（外して入れ直したときに前の上書きが付かない）
+  const efforts = pruneEfforts(own.efforts, settings);
+  if (efforts) own.efforts = efforts; else delete own.efforts;
+  return { own, settings };
 }
 
 /**
