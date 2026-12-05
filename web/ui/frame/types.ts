@@ -1,4 +1,5 @@
 import type { ComponentType, ReactNode } from 'react';
+import type { SettingScope } from '../patterns/ScopeHeaderBar';
 
 export interface AppRoute {
   area: string;
@@ -26,12 +27,14 @@ export interface FrameArea {
 }
 
 /**
- * 設定の左のまとまりは「Pleiad Plus」「運営者」「アプリ」の 3 つ。運営者は、Plus の設定の契約（web/plus-settings-contract.mjs）が
- * 運営者の項目を返したときだけ出る。Plus 側が古い名前（profile・account・organization）で登録した項目は、型は受け付け、
- * 実行時に Plus のまとまりへ寄せて出す（SettingsNavigation）。
+ * 登録された項目の出どころ。左の列の分類（SettingsCategory）は、固定の行（web/frame-settings.mjs）に無い項目だけこれで決める:
+ * 運営者は運営者、organization はワークスペース、application は一般、ほか（plus・profile・account）はアカウント
+ * （web/ui/frame/settings-categories.ts）。Plus 側が古い名前（profile・account・organization）で登録した項目も、型は受け付ける。
  */
 export type LegacySettingsGroup = 'profile' | 'account' | 'organization';
 export type SettingsGroup = 'plus' | 'operator' | 'application' | LegacySettingsGroup;
+/** 設定の左の列の 1 段目。運営者は、Plus の設定の契約が運営者の項目を返したときだけ出る */
+export type SettingsCategory = 'general' | 'agents' | 'plugins' | 'secrets' | 'hosts' | 'account' | 'workspace' | 'operator';
 export type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 export interface SettingsEntry {
@@ -49,6 +52,11 @@ export interface SettingsEntry {
   /** 行の右に ⚠ を出す（色だけにしない）。warningLabel は読み上げる名前（状態を含める） */
   warning?: boolean;
   warningLabel?: string;
+  /**
+   * 値を範囲（アカウント・この PC・フォルダー）ごとに持てる項目。あると、本文の見出しが範囲を切り替える帯になり、
+   * 本文は useSettingScope で選んだ範囲の値を読み書きする（web/ui/frame/settings-scope.tsx）。
+   */
+  scopes?: readonly SettingScope[];
 }
 
 export type NativeLists = Record<'chats' | 'channels', ComponentType<FrameSectionProps>>;

@@ -84,15 +84,13 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   function paintOutlets() {
-    const { route, areas, settings, nativeLists } = frame();
+    const { route, areas, nativeLists } = frame();
     const extension = areas.find(area => area.id === route.area);
     const settingsOpen = settingsArea(route.area);
     const custom = !settingsOpen && (!nativeArea(route.area) || Boolean(extension?.Body));
     body.classList.toggle('app-area-open', custom);
     body.classList.toggle('frame-custom-area', custom && !nativeArea(route.area));
     body.classList.toggle('frame-list-replaced', Boolean(extension?.List || nativeLists?.[route.area]));
-    const setting = settings.find(entry => entry.id === route.path[0]);
-    body.classList.toggle('frame-settings-replaced', settingsOpen && Boolean(setting?.Body || setting?.loadBody));
     for (const node of covered) {
       const isChannels = node.id === 'channelsView';
       node.inert = custom || settingsOpen || (nativeTab() === 'channels') !== isChannels;

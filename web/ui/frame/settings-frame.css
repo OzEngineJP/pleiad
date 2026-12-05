@@ -1,0 +1,52 @@
+/* 設定の画面の枠（AppFrame・SettingsNavigation）。
+   左の列は 2 段: 1 段目は分類、2 段目は開いている分類の項目。本文は同じ分類の項目を重ねた 1 枚のページで、
+   スクロールは右の端（.settings-content）で受け、本文はチャットと同じ列（--col）の幅で中央に置く。 */
+
+/* ---- 左の列: 分類 ---- */
+.settings-category{display:flex;flex-direction:column;min-width:0;margin-inline:var(--sp-1)}
+.settings-menu .settings-category-button{width:100%}
+.settings-menu .settings-category-button[aria-current]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}
+.settings-category-name{min-width:0;overflow-wrap:anywhere}
+.settings-menu button svg.settings-category-arrow{margin-inline-start:auto;width:12px;height:12px;opacity:.7;
+  transition:transform var(--dur) var(--ease-out)}
+.settings-menu button[aria-expanded=true] > svg.settings-category-arrow{transform:rotate(90deg)}
+
+/* ---- 左の列: 項目（開いている分類だけ広げる。たたんだ分類の項目は inert で焦点も外れる） ---- */
+.settings-links{display:grid;grid-template-rows:1fr;padding-block:2px var(--sp-1);
+  transition:grid-template-rows var(--dur) var(--ease-out),padding-block var(--dur) var(--ease-out)}
+.settings-links.shut{grid-template-rows:0fr;padding-block:0}
+.settings-links > div{display:grid;gap:2px;min-height:0;overflow:hidden;margin-inline-start:15px;padding-inline-start:10px}
+.settings-menu .settings-link{width:100%;min-height:30px;font-size:var(--fs-s);color:var(--ink-weak);text-align:start}
+.settings-menu .settings-link[aria-current=location]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}
+/* 開閉で隠れる行の焦点の輪は、たたむ枠（overflow:hidden）に切られないよう内側に描く */
+.settings-menu .settings-link:focus-visible{outline-offset:-2px}
+
+/* ---- 本文: 項目を重ねる列 ---- */
+.settings-lane{min-width:0;padding-inline:max(var(--sp-2),calc((100% - var(--col)) / 2)) max(22px,calc((100% - var(--col)) / 2))}
+.settings-section{min-width:0;scroll-margin-block-start:14px}
+.settings-section + .settings-section{margin-top:var(--sp-6)}
+.settings-content h3.settings-heading{display:flex;align-items:center;gap:var(--sp-2);min-width:0;margin:0 0 var(--sp-3);padding:0;
+  color:var(--ink);font-size:var(--fs-l);font-weight:600}
+.settings-heading:focus{outline:none}
+.settings-heading:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
+.settings-heading svg,.settings-scope-band .scope-header-bar-title > svg{flex:none;width:16px;height:16px}
+/* 範囲を持つ項目は、範囲を切り替える帯が見出しになる。帯の中の見出しは下の余白を帯に任せる */
+.settings-scope-band{margin-bottom:var(--sp-3)}
+.settings-content .settings-scope-band h3.settings-heading{margin:0}
+
+/* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
+.settings-lane :is(.nf-card,.mp-panel,.cx-card,.hk-card,.agent-list,.ak-panel,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
+  .ta-panel,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
+  background:transparent;box-shadow:none;border-radius:0;padding-inline:0}
+.settings-lane :is(.agent-card,.rt-cand-row,.cx-list,.cx-note){background:transparent}
+.settings-lane fieldset.ak-usebox{background:transparent;border:0;padding:0}
+.settings-lane .rt-table :is(th,td){background:transparent}
+
+@media (max-width:700px){
+  .settings-lane{padding-inline:0 var(--sp-2)}
+  .settings-section + .settings-section{margin-top:var(--sp-5)}
+  .settings-menu .settings-link{min-height:36px}
+}
+@media (prefers-reduced-motion:reduce){
+  .settings-menu button svg.settings-category-arrow,.settings-links{transition:none}
+}

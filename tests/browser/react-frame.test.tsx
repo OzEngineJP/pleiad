@@ -12,6 +12,7 @@ import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
 import { plusSettingsEntries, type PlusSettingsContext, type PlusSettingsContract, type PlusSettingsHandlers } from '../../web/ui/frame/PlusSettingsEntry';
 import type { SettingsEntry } from '../../web/ui/frame/types';
+import { useSettingScope } from '../../web/ui/frame/settings-scope';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -343,8 +344,10 @@ test('the Plus page in the browser form keeps the same order and opens billing a
   update({ plus: signedIn, plusSections: undefined });
   const page = props.outlets.settingsBody.querySelector('#plusPanel')!;
   expect(page).not.toBeNull();
-  const order = [...page.children].map(section => section.id);
-  expect(order).toEqual(['plusAccount', 'plusEntries']);
+  // 節の先頭は項目の見出し（分類のページに重ねる項目ごと）。その下に Plus のページの並び
+  const [heading, ...sections] = [...page.children];
+  expect(heading.matches('h3.settings-heading')).toBe(true);
+  expect(sections.map(section => section.id)).toEqual(['plusAccount', 'plusEntries']);
   expect(within(page as HTMLElement).getByText('test@example.invalid')).toBeDefined();
   // 「この PC の接続」は、この PC だけの設定なのでブラウザー版には出さない
   expect(page.querySelector('#plusThisPc')).toBeNull();
@@ -484,11 +487,18 @@ test('the browser form registers only a logout, so the signed-in menu has settin
   expect(props.outlets.rail.querySelector('#sideAvatar')).toBeNull();
 });
 
-test('settings have one Pleiad Plus item above the application items and no separate account or profile item', () => {
+// 左の列の 1 段目（隠れていない分類）の名前と、分類の 2 段目（出している項目）の id
+const shownCategories = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('.settings-category:not([hidden]) > .settings-category-button')]
+  .map(button => button.textContent);
+const categoryLinks = (menu: HTMLElement, category: string) =>
+  [...menu.querySelectorAll<HTMLButtonElement>(`#settings-category-${category}-links .settings-link`)].filter(link => !link.hidden).map(link => link.id);
+const sevenCategories = ['general', 'agents', 'plugins', 'secrets', 'hosts', 'account', 'workspace'].map(name => `settings.category.${name}`);
+
+test('settings list seven categories with their items, one Pleiad Plus item under account and no separate account or profile item', () => {
   const settings = [
     { id: 'general', label: 'General', group: 'application' },
     { id: 'browser', label: 'Browser', group: 'application' },
-    // Plus 側が古いまとまりの名前で登録した項目も、Plus のまとまりに並ぶ
+    // Plus 側が古いまとまりの名前（organization）で登録した項目は、ワークスペースの分類に並ぶ
     { id: 'integrations', label: 'app.frame.connections', group: 'organization' },
     { id: 'plan-admin', label: 'Plan admin', group: 'account', requiresPlus: true },
   ] as const;
@@ -497,43 +507,132 @@ test('settings have one Pleiad Plus item above the application items and no sepa
   const route = { area: 'settings', path: ['setup'] };
   const { props, update } = renderFrame({ route, settings, plus });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  // まとまりの見出しは「アプリ」だけ。Plus のまとまりは見出しを持たず、入口は 1 つ
-  expect(within(menu).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['app.frame.application']);
-  const [plusGroup, appGroup] = [...menu.querySelectorAll('.settings-group')].map(group => within(group as HTMLElement));
-  expect(plusGroup.getAllByRole('button').map(button => button.id)).toEqual(['plusTab', 'frame-setting-integrations', 'frame-setting-plan-admin']);
-  expect(plusGroup.getByRole('button', { name: 'settings.nav.plus' }).id).toBe('plusTab');
+  // 1 段目は 7 つの分類（運営者の項目が無いので、運営者の分類は出さない）。まとまりの見出しは無い
+  expect(shownCategories(menu)).toEqual(sevenCategories);
+  expect(within(menu).queryAllByRole('heading')).toEqual([]);
+  // 分類には見出しの印（線の絵）が付く
+  const agentsCategory = menu.querySelector('#settings-category-agents')!;
+  expect(agentsCategory.querySelector('svg')?.getAttribute('class')).toBe('i');
+  expect(agentsCategory.querySelector('svg [fill]')).toBeNull();
+  // Plus の入口はアカウントの分類に 1 つ。Plus が登録した項目は、そのまとまりの分類に並ぶ
+  expect(categoryLinks(menu, 'account')).toEqual(['plusTab', 'frame-setting-plan-admin']);
+  expect(categoryLinks(menu, 'workspace')).toEqual(['frame-setting-integrations']);
+  expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).id).toBe('plusTab');
   // 旧設定の「アカウント」「プロフィール」「請求」「組織」「運営者」の入口は、左の項目としては無い（Plus のページの中の行になった）
   for (const name of ['app.frame.account', 'app.frame.profile', 'app.frame.consumption', 'app.frame.storage', 'app.frame.organization', 'app.frame.operator', 'app.frame.management']) {
     expect(within(menu).queryByRole('button', { name })).toBeNull();
   }
-  fireEvent.click(plusGroup.getByRole('button', { name: 'settings.nav.plus' }));
+  fireEvent.click(within(menu).getByRole('button', { name: 'settings.nav.plus' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus'] });
-  fireEvent.click(plusGroup.getByRole('button', { name: 'app.frame.connections' }));
+  fireEvent.click(within(menu).getByRole('button', { name: 'app.frame.connections' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['integrations'] });
-  expect(appGroup.getByRole('button', { name: 'settings.nav.usage' })).toBeDefined();
-  expect(appGroup.getByRole('button', { name: 'settings.nav.remote' })).toBeDefined();
-  const agents = appGroup.getByRole('button', { name: 'settings.nav.agents', pressed: true });
-  expect(agents.querySelector('svg')?.getAttribute('class')).toBe('i');
-  expect(agents.querySelector('svg [fill]')).toBeNull();
-  // 登録した項目（settingsPages に無いもの）を除くと、左の並びは settingsPages のとおり。Plus は先頭の 1 つ
-  expect(within(menu).getAllByRole('button').map(button => button.id).filter(id => !id.startsWith('frame-setting-')))
+  expect(categoryLinks(menu, 'agents')).toContain('usageTab');
+  expect(categoryLinks(menu, 'hosts')).toContain('remoteTab');
+  expect(within(menu).getByRole('button', { name: 'settings.nav.agents', pressed: true }).id).toBe('setupTab');
+  // 登録した項目（settingsPages に無いもの）を除くと、2 段目の並びは settingsPages のとおり。Plus は 1 つ
+  expect([...menu.querySelectorAll('.settings-link')].map(button => button.id).filter(id => !id.startsWith('frame-setting-')))
     .toEqual(settingsPages.map(([, button]) => button));
   expect(settingsPages.filter(([, , , key]) => key === 'settings.nav.plus')).toHaveLength(1);
 
-  // ログインしていなければ、Plus の項目も Plus が登録した項目も出さない（アプリの項目は変わらない）
+  // ログインしていなければ、Plus の項目も Plus が登録した項目も出さない（アカウントとワークスペースの分類ごと。ほかの項目は変わらない）
   update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
   expect(within(menu).queryByRole('button', { name: 'settings.nav.plus' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'Plan admin' })).toBeNull();
-  expect(within(menu).getByRole('button', { name: 'settings.nav.usage' })).toBeDefined();
-  // 検索は「請求」「組織」「アカウント」の名前でも Pleiad Plus の項目に当たる
+  expect(shownCategories(menu)).toEqual(sevenCategories.filter(name => name !== 'settings.category.account'));
+  expect(categoryLinks(menu, 'agents')).toContain('usageTab');
+  // 検索は「請求」「組織」「アカウント」の名前でも Pleiad Plus の項目に当たる。当たらない項目と分類は隠れる
   update({ route, settings, plus });
-  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'app.frame.consumption' } });
+  const search = within(menu).getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'app.frame.consumption' } });
   expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).className).not.toContain('setting-mismatch');
-  expect(within(menu).getByRole('button', { name: 'settings.nav.usage' }).className).toContain('setting-mismatch');
+  expect(menu.querySelector('#usageTab')!.className).toContain('setting-mismatch');
+  expect(shownCategories(menu)).toEqual(['settings.category.account']);
   // 「ストレージ」の名前でも Pleiad Plus の項目に当たる
-  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'app.frame.storage' } });
+  fireEvent.change(search, { target: { value: 'app.frame.storage' } });
   expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).className).not.toContain('setting-mismatch');
-  expect(within(menu).getByRole('button', { name: 'settings.nav.usage' }).className).toContain('setting-mismatch');
+  expect(menu.querySelector('#usageTab')!.className).toContain('setting-mismatch');
+});
+
+test('a category opens its first item and folds its own items; the item rows jump inside the open page', () => {
+  const route = { area: 'settings', path: ['setup'] };
+  const { props, update } = renderFrame({ route });
+  const menu = screen.getByRole('navigation', { name: 'app.settings' });
+  const agents = menu.querySelector<HTMLButtonElement>('#settings-category-agents')!;
+  const general = menu.querySelector<HTMLButtonElement>('#settings-category-general')!;
+  const links = (category: string) => menu.querySelector<HTMLElement>(`#settings-category-${category}-links`)!;
+  // 開いている分類だけ 2 段目を広げる。印は aria-current（aria-pressed は 2 段目の行だけ）
+  expect(agents.getAttribute('aria-current')).toBe('true');
+  expect(agents.getAttribute('aria-expanded')).toBe('true');
+  expect(agents.hasAttribute('aria-pressed')).toBe(false);
+  expect(links('agents').hasAttribute('inert')).toBe(false);
+  expect(general.getAttribute('aria-expanded')).toBe('false');
+  expect(links('general').hasAttribute('inert')).toBe(true);
+  // 開いている分類を押すとたたみ、もう一度押すと広げる（項目は移らない）
+  props.onNavigate.mockClear();
+  fireEvent.click(agents);
+  expect(agents.getAttribute('aria-expanded')).toBe('false');
+  expect(links('agents').hasAttribute('inert')).toBe(true);
+  fireEvent.click(agents);
+  expect(agents.getAttribute('aria-expanded')).toBe('true');
+  expect(props.onNavigate).not.toHaveBeenCalled();
+  // ほかの分類を押すと、その分類の最初の項目を開く
+  fireEvent.click(general);
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['appearance'] });
+  update({ route: { area: 'settings', path: ['appearance'] } });
+  expect(general.getAttribute('aria-current')).toBe('true');
+  expect(general.getAttribute('aria-expanded')).toBe('true');
+  expect(agents.getAttribute('aria-expanded')).toBe('false');
+  // 2 段目の行は、本文の中のその項目へ移る（同じ分類のページの中なので、開く項目も変わる）
+  fireEvent.click(within(links('general')).getByRole('button', { name: 'settings.nav.notify' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['notify'] });
+});
+
+// 帯で選んだ範囲を本文から読み書きする（useSettingScope）
+function ScopeProbe({ name }: { name: string }) {
+  const scope = useSettingScope();
+  return <button type="button" onClick={() => { void scope?.set(`${name}.value`, 1); }}>{`${name}:${scope?.scope}:${scope?.folder ?? ''}`}</button>;
+}
+
+test('a settings page stacks its category\'s items with icon headings, and items with scopes read and write through the scope band', async () => {
+  const invoke = vi.fn(async (op: string, _args?: Record<string, unknown>) =>
+    op === 'settings.get' ? { value: { 'D:/work/saved': { a: 1, b: 2 } } } : { ok: true });
+  const probe = (name: string) => () => <ScopeProbe name={name} />;
+  const settings: SettingsEntry[] = [
+    { id: 'setup', label: 'Agents', group: 'application', scopes: ['account', 'host', 'folder'], Body: probe('setup') },
+    { id: 'usage', label: 'Usage', group: 'application', Body: probe('usage') },
+    { id: 'autoCompaction', label: 'Compaction', group: 'application', scopes: ['account', 'host'], Body: probe('compaction') },
+  ];
+  renderFrame({ route: { area: 'settings', path: ['setup'] }, settings,
+    desktopSettings: { scope: { invoke, recentFolders: () => [{ value: 'D:/work/recent', hint: 'today' }] } } });
+  const lane = document.querySelector<HTMLElement>('.settings-lane')!;
+  const sections = [...lane.querySelectorAll<HTMLElement>(':scope > .settings-section')];
+  // 同じ分類（エージェント）で本文のある項目が、1 枚のページに上から並ぶ
+  expect(sections.map(section => section.dataset.section)).toEqual(['setup', 'usage', 'autoCompaction']);
+  // 範囲を持たない項目は、印つきの見出し。範囲を持つ項目は、範囲の帯が見出しになる（印は帯の題の前）
+  const usage = sections[1].querySelector('h3.settings-heading')!;
+  expect(usage.querySelector('svg')).not.toBeNull();
+  expect(usage.textContent).toBe('Usage');
+  expect(sections[1].querySelector('.settings-scope-band')).toBeNull();
+  const band = (index: number) => sections[index].querySelector<HTMLElement>('.settings-scope-band')!;
+  const scopeButtons = (index: number) => [...band(index).querySelectorAll<HTMLButtonElement>('.scope-header-bar-seg button')];
+  expect(band(0).querySelector('.scope-header-bar-title > svg')).not.toBeNull();
+  expect(band(0).querySelector('h3.settings-heading')?.textContent).toBe('Agents');
+  expect(scopeButtons(0)).toHaveLength(3);
+  expect(scopeButtons(2)).toHaveLength(2);
+  // 最初はこの PC。本文は選んだ範囲で書く
+  expect(scopeButtons(0).map(button => button.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+  fireEvent.click(screen.getByRole('button', { name: 'setup:host:' }));
+  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'setup.value', value: 1, scope: 'host' });
+  fireEvent.click(scopeButtons(0)[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'setup:account:' }));
+  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'setup.value', value: 1, scope: 'account' });
+  // フォルダーの一覧は、最近の会話の場所と、フォルダーの層に値があるフォルダー（settings.get の repoDefaults）
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', { key: 'repoDefaults' }));
+  fireEvent.click(scopeButtons(0)[2]);
+  fireEvent.click(await screen.findByRole('button', { name: 'setup:folder:D:/work/recent' }));
+  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'setup.value', value: 1, scope: 'folder', folder: 'D:/work/recent' });
+  // 帯は項目ごと。ほかの項目の範囲は変わらない
+  expect(screen.getByRole('button', { name: 'compaction:host:' })).toBeDefined();
 });
 
 // Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）の項目。本文は Plus のモジュール（mount）が描くので、ここでは偽の mount を渡す
@@ -568,19 +667,18 @@ function contractSettings(overrides: Partial<PlusSettingsHandlers> = {}, operato
   return { handlers, disposed, mount, settings };
 }
 
-test('settings with a Plus contract list Plus, operator and application groups and drop the fixed Plus row and page', () => {
+test('settings with a Plus contract list the Plus items under account, the operator category, and drop the fixed Plus row and page', () => {
   const { settings } = contractSettings();
   const route = { area: 'settings' as const, path: ['plus-account'] };
   const { props, update } = renderFrame({ route, settings, plus: { ...signedIn, operator: true } });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  // まとまりは 3 つ。Plus のまとまりも、契約があるときは見出しを持つ
-  expect(within(menu).getAllByRole('heading').map(heading => heading.textContent))
-    .toEqual(['settings.nav.plus', 'app.frame.operatorGroup', 'app.frame.application']);
-  const [plusGroup, operatorGroup, appGroup] = [...menu.querySelectorAll('.settings-group')].map(group => within(group as HTMLElement));
-  const visible = (group: ReturnType<typeof within>) => group.getAllByRole('button').filter(button => !button.hidden).map(button => button.id);
-  expect(visible(plusGroup)).toEqual(['frame-setting-plus-account', 'frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
-  expect(visible(operatorGroup)).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
-  expect(appGroup.getByRole('button', { name: 'General' })).toBeDefined();
+  // 運営者の項目があるときだけ、運営者の分類が最後に出る（ワークスペースは項目が無いので出さない）
+  expect(shownCategories(menu)).toEqual([...sevenCategories.filter(name => name !== 'settings.category.workspace'), 'app.frame.operatorGroup']);
+  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account', 'frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
+  expect(categoryLinks(menu, 'operator')).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
+  expect(within(menu).getByRole('button', { name: 'General' }).id).toBe('generalTab');
+  const visible = (category: string) => categoryLinks(menu, category).filter(id =>
+    !menu.querySelector(`#${id}`)!.classList.contains('setting-mismatch') && !menu.querySelector(`#settings-category-${category}`)!.parentElement!.hidden);
   // 固定の「Pleiad Plus」の行は隠れる。本文は枠の 1 か所（#frameSettingBody）で、Plus の入口のページ（#plusPanel）は出ない
   expect((menu.querySelector('#plusTab') as HTMLElement).hidden).toBe(true);
   expect(props.outlets.settingsBody.querySelector('#plusPanel')).toBeNull();
@@ -595,14 +693,16 @@ test('settings with a Plus contract list Plus, operator and application groups a
 
   // 検索は名前と補足に当たる
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'production' } });
-  expect(visible(plusGroup)).toEqual(['frame-setting-plus-organization']);
+  expect(visible('account')).toEqual(['frame-setting-plus-organization']);
+  expect(shownCategories(menu)).toEqual(['settings.category.account']);
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'audit' } });
-  expect(visible(operatorGroup)).toEqual(['frame-setting-operator-audit']);
+  expect(visible('operator')).toEqual(['frame-setting-operator-audit']);
+  expect(visible('account')).toEqual([]);
 
-  // ログインしていなければ、Plus の項目も運営者の項目も出さない（それぞれの見出しも）
+  // ログインしていなければ、Plus の項目も運営者の項目も出さない（アカウントと運営者の分類ごと）
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: '' } });
   update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
-  expect(within(menu).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['app.frame.application']);
+  expect(shownCategories(menu)).toEqual(sevenCategories.filter(name => !['settings.category.account', 'settings.category.workspace'].includes(name)));
   expect(within(menu).queryByRole('button', { name: 'Audit log' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'Billing' })).toBeNull();
 });
@@ -630,11 +730,12 @@ test('the storage item is Plus\'s own item: Pleiad adds no storage row of its ow
   expect(within(menuWithout).queryByRole('button', { name: 'app.frame.storage' })).toBeNull();
 });
 
-test('the operator group has no heading when the contract returns no operator entries', () => {
+test('the operator category is hidden when the contract returns no operator entries', () => {
   const { settings } = contractSettings({}, false);
   renderFrame({ route: { area: 'settings', path: ['plus-account'] }, settings, plus: signedIn });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  expect(within(menu).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['settings.nav.plus', 'app.frame.application']);
+  expect(shownCategories(menu)).not.toContain('app.frame.operatorGroup');
+  expect((menu.querySelector('#settings-category-operator')!.parentElement as HTMLElement).hidden).toBe(true);
   expect(menu.querySelector('[id^="frame-setting-operator-"]')).toBeNull();
 });
 
@@ -795,7 +896,10 @@ test('a registered desktop setting loads by route and ignores a result after lea
   expect(screen.queryByText('Stale input settings')).toBeNull();
   update({ route: input });
   expect(await screen.findByText('Current input settings')).toBeDefined();
-  expect(props.outlets.settingsBody.querySelector('#inputPanel')?.textContent).toBe('Current input settings');
+  // 節は項目の見出しと本文（読み込みの古い結果は混ざらない）
+  const panel = props.outlets.settingsBody.querySelector('#inputPanel')!;
+  expect(panel.querySelector('h3.settings-heading')?.textContent).toBe('Input');
+  expect(panel.textContent).toBe('InputCurrent input settings');
 });
 
 test('a failed setting body can retry without leaving the route', async () => {

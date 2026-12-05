@@ -140,6 +140,15 @@
         "dark": "Dark"
       }
     },
+    "category": {
+      "general": "General",
+      "agents": "Agents",
+      "plugins": "Plugins",
+      "secrets": "Secrets and variables",
+      "hosts": "Hosts and devices",
+      "account": "Account",
+      "workspace": "Workspace"
+    },
     "nav": {
       "agents": "Agents",
       "general": "General",
@@ -3043,7 +3052,6 @@
       "consumption": "Usage and billing",
       "storage": "Storage",
       "organization": "Organization",
-      "application": "App",
       "operator": "Operator administration",
       "operatorGroup": "Operator",
       "plusSettingUnavailable": "This Plus setting could not be opened. Check your workspace access and try again."
