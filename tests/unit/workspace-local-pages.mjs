@@ -603,6 +603,25 @@ async function hostStopTests(t, pcDir, plusDir) {
     lateOutcome.to === 'pc' && titled(pcDir, '地点の後で止められないページ').length === 1 &&
     titled(plusDir, '地点の後で止められないページ').length === 0 && moves.status().running === null);
   assert.throws(() => moves.stop({ requestId: afterKey }), code('NOT_FOUND'));
+
+  // A move to this PC that stopped with its copy written here (Plus could not be changed) and is run again: only taking the
+  // pages from Plus is left, so it cannot be stopped from the start
+  const written = tree(plusDir, '写しを書いたあとに再開するページ');
+  const writtenKey = randomUUID();
+  plus.fail.set('deletePage', () => offline());
+  const interrupted = await moves.move({ pageIds: [written.root.id], to: 'pc', requestId: writtenKey }).catch(error => error);
+  plus.reset();
+  const resumed = hold(operation => operation === 'deletePage');
+  const resumedMove = moves.move({ pageIds: [written.root.id], to: 'pc', requestId: writtenKey }).catch(error => error);
+  await resumed.arrived;
+  const resumedRunning = moves.status().running;
+  const resumedAnswer = moves.stop({ requestId: writtenKey });
+  resumed.release();
+  const resumedOutcome = await resumedMove;
+  t.ok('写しを書いたあとで止まった移動を再開すると、すぐ止められなくなり、中止は stoppable: false で断り、最後まで終わる',
+    interrupted.code === 'MOVE_INCOMPLETE' && resumedRunning?.stoppable === false &&
+    resumedAnswer.stopping === false && resumedAnswer.stoppable === false && resumedOutcome.to === 'pc' &&
+    titled(pcDir, '写しを書いたあとに再開するページ').length === 1 && titled(plusDir, '写しを書いたあとに再開するページ').length === 0);
 }
 
 export default async function (t) {

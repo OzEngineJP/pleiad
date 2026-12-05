@@ -592,7 +592,11 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
   async function toPc(requestId, pageIds, { send, progress, checkpoint, unstoppable }) {
     const record = recorded(requestId, 'pc', pageIds);
     if (record?.state === 'done') return record.result;
-    if (record?.state === 'written') return removeMovedFromPlus(requestId, record);
+    if (record?.state === 'written') {
+      // The copy is already here: only taking the pages from Plus is left, and that cannot be stopped
+      unstoppable();
+      return removeMovedFromPlus(requestId, record);
+    }
     const read = await plusBundle(pageIds, { withBytes: true, send, progress });
     // Pages that an earlier move already copied here and Plus kept (it could not change them, or they changed there after
     // the copy), while that copy is still here: copying them again would leave them twice on this PC
