@@ -8,16 +8,19 @@ export function sidebarRows(state, visibleRows, hasUnread) {
   // bot の会話（Channels のスレッド・DM・ルーティン）は会話としては出さない。スレッドは下の threadRows が 1 スレッド 1 行で出す。
   // DM・ルーティンの待ちは Bots の行に出す。待っている会話は脇を開く入口の印にも数える
   // 端末の AI から任された会話（delegation.remote）は、依頼元の会話がこの PC に無いので一覧に出す（⇄ の印つき）
-  const ids = new Set(state.sessions.map(s => s.id));
-  const listed = visibleRows.filter(s => (!s.delegation || s.delegation.remote || !ids.has(s.delegation.parentSessionId)) && (!s.bot || (state.waitingIds.has(s.id) && s.bot.kind !== 'thread')));
-  const unreadIds = new Set(listed.filter(s => hasUnread(s)).map(s => s.id));
+  // 全部の id の集合・id 引きは、委譲された子・bot のスレッドがあるときだけ作る（何千行でも、ふつうは要らない）
+  let ids;
+  const hasRow = id => (ids ??= new Set(state.sessions.map(s => s.id))).has(id);
+  const listed = visibleRows.filter(s => (!s.delegation || s.delegation.remote || !hasRow(s.delegation.parentSessionId)) && (!s.bot || (state.waitingIds.has(s.id) && s.bot.kind !== 'thread')));
+  const unreadIds = new Set();
+  for (const s of listed) if (hasUnread(s)) unreadIds.add(s.id);
   // bot のスレッド（channels.threads の索引）。会話に似た行にして、走っている・あなた待ち・未読の印は会話と同じ集合で渡す
   const runningIds = new Set(state.runningIds), waitingIds = new Set(state.waitingIds);
   const bgWaiting = new Map(state.bgWaiting);
-  const sessionsById = new Map(state.sessions.map(s => [s.id, s]));
+  let sessionsById;
   const workOf = (th) => {
     const entries = Object.entries(th.sessions ?? {})
-      .map(([botId, sessionId]) => ({ botId, session: sessionsById.get(sessionId) }))
+      .map(([botId, sessionId]) => ({ botId, session: (sessionsById ??= new Map(state.sessions.map(s => [s.id, s]))).get(sessionId) }))
       .filter(({ session }) => session?.cwd && !session.unsent);
     if (!entries.length) return {};
     const active = entries.filter(({ botId, session }) => ['working', 'waiting'].includes(th.live?.[botId])
@@ -39,7 +42,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
   });
   // bot の DM の会話は索引（threadIndex）に入らないので、Bots の行がまとめる行を別に作る。
   // 持たせるのは裏の作業（衛星）だけ。走りと承認待ちは bot の状態（botState）が数えるので、二重にしない
-  const dmRows = state.sessions.filter(s => s.bot?.kind === 'dm' && s.bot.channelId && bgWaiting.has(s.id)).map(s => {
+  const dmRows = (bgWaiting.size ? state.sessions : []).filter(s => s.bot?.kind === 'dm' && s.bot.channelId && bgWaiting.has(s.id)).map(s => {
     const id = `dm:${s.id}`;
     bgWaiting.set(id, bgWaiting.get(s.id));
     return { id, thread: { channelId: s.bot.channelId, threadId: null }, bot: s.bot, lastModified: s.lastModified };
