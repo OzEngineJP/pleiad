@@ -1470,6 +1470,8 @@ const SUITES = [
   './unit/prepare-electron.mjs',
   // 版上げのスクリプト（scripts/release-bump.mjs）: 前提の検査・版の書き換え（CRLF のまま）・commit とタグ・--push のときだけ atomic に送る・失敗したら元に戻す（一時の git リポジトリ）
   './unit/release-bump.mjs',
+  // main に入る版が α のままなら止める（scripts/release-main-guard.mjs）: 3 ファイルの版・test.yml の条件（統合ブランチ宛ての PR では飛ばす）
+  './unit/release-main-guard.mjs',
   // 手元の main を動かさせない Git フック（.githooks/reference-transaction）: origin に無いコミットへの commit・merge・reset は断り、追いつき・PLEIAD_MAIN_UPDATE=1・ほかのブランチ・origin の無いリポジトリは通す（一時の git リポジトリ）
   './unit/main-guard-hook.mjs',
   // push 前のフック（.githooks/pre-push）: global の core.hooksPath の pre-push があれば引数・標準入力ごと引き継いで終了コードを返し、往復せず、無ければ通す（一時の git リポジトリ・bare の push 先・偽の global pre-push）

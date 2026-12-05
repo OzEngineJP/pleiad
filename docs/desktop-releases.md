@@ -434,6 +434,8 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 - α の利用者は、α より新しい β・安定版を自動で受け取る。main で `0.49.0-beta.5` が出ても α の `0.49.1-alpha.N` より古いので、α の利用者は動かない。main の β の X.Y.Z が α を越えたら（`0.49.1-beta.1` など）、α の利用者にも届く。次の α はその上の PATCH にする（`release-bump.mjs` が、今までの β・安定版の X.Y.Z より新しくない α を止める）。
 - 統合ブランチを main に入れた後の β は、α と同じ X.Y.Z の `-beta.1`（`0.49.1-beta.1`）にする。semver では `alpha` < `beta` なので、どの α より新しく、α の利用者もそのまま β へ移る。
 - α の原稿（`releases/<版>.json`）は統合ブランチと一緒に main に入るが、β・安定版のアプリ内のリリースノート（`web/release-info.json`）には載せない。統合後の β の原稿で、α で入った変更をまとめる。
+- α 自身の `web/release-info.json`（α の画面で見る「新しいこと」）には、α の原稿が入る（`scripts/release-info.mjs` が、版が α のときだけ α の原稿を含める）。統合ブランチの `package.json`・`package-lock.json`・`web/release-info.json` は、どれも α の版になっている。
+- **統合ブランチを main に入れるときは、この 3 ファイルは main 側を取る。** 衝突を統合ブランチ側で解くと、main の版が α のまま残り、`web/release-info.json` にも α の原稿が残る。main 側を取ったうえで、`npm run release:prepare` などの既存の手順で作り直し、統合ブランチの版を持ち込まない（`release-bump.mjs --from integ/*` の β は、版上げが作り直すので起きない）。漏れは `scripts/release-main-guard.mjs` が止める。`test.yml` の `decision-ledger` が、base が main の PR と main への push のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
 
 ### 出す前の確かめ
 
