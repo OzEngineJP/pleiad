@@ -116,8 +116,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     <div className="t-prefs" hidden={!state?.enabled}>
       <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
         <span className="rm-lbl">{t('settings.updates.beta')}</span>
-        <Button className="cx-sw" role="switch" aria-label={t('settings.updates.beta')} aria-disabled={working}
-          aria-checked={channel !== 'stable'} onClick={toggleChannel} />
+        <Switch aria-label={t('settings.updates.beta')} aria-disabled={working} checked={channel !== 'stable'} onClick={toggleChannel} />
       </div>
     </div>
     <div className="t-sec t-exp" hidden={!state?.enabled}><h3>{t('settings.updates.experimental')}</h3>
