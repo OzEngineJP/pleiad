@@ -31,6 +31,8 @@ const SKIP_PREFIXES = [
   '.github/workflows/',
   'tests/fixtures/',
   'mobile/ios/App/Pods/',
+  // リリースノート（releases/*.json）は改名の説明として旧名（ply_*・AGENT_HOST_*・PLY_*）を意図的に書く。過去・これからの分も書き換えない
+  'releases/',
 ];
 
 const SKIP_FILES = new Set([
