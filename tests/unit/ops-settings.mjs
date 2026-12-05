@@ -83,7 +83,7 @@ export default async function (t) {
   t.ok('危険度の内訳: human-only は承認モードの既定、既定のアカウント、bot の全体スイッチ。guarded は許可の一覧以外の「全体の構成」',
     settings.filter((s) => s.risk === 'human-only').map((s) => s.key).sort().join() === 'account,botEnabled,claudeAccount,mode'
     && settings.filter((s) => s.risk === 'guarded').map((s) => s.key).sort().join() === 'addedContext,context.default,delegationRouting,launchAtLogin,plyInstructions'
-    && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,browserAccess,browserSites,chromeAutoAllow,chromeProfiles,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions,voice');
+    && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,browserAccess,browserSites,chromeAutoAllow,chromeProfiles,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions');
 
   // ---- Plus の同期（sync）: 全部の設定に同期するかの判断が書いてある。設定を足したらこの表にも足す
   const SYNC_TABLE = [
@@ -122,7 +122,7 @@ export default async function (t) {
     ['chromeIdleCloseMinutes', true, '使われなくなった Chrome の窓を閉じるまでの待ち時間の好み'],
     ['childThreadRenderer', false, '子の会話のダイアログの描き方の切り替え（不具合時の逃げ道。端末ごとに決める）'],
     ['computerUse', false, 'riskOf（関所を緩める向きがある）。アプリの実行ファイルの path を含む'],
-    ['voice', false, 'riskOf（費用の安全弁を緩める向きがある）'],
+    ['voice', false, '通話のモデル・声・言語（機械ごとの好み。キーは別の口）'],
     ['launchAtLogin', false, 'guarded。OS のログイン項目（機械に固有）'],
     ['delegationRouting', false, 'guarded（全体の構成）'],
     ['plyInstructions', false, 'guarded（全体の構成）'],
@@ -145,6 +145,20 @@ export default async function (t) {
   for (const s of settings.filter((x) => x.riskOf)) {
     for (const e of s.riskExamples) t.ok(`riskOf ${s.key}: ${stableStringify(e.before).slice(0, 40)} → ${stableStringify(e.after).slice(0, 40)} は ${e.risk}`, s.riskOf(e.before, e.after) === e.risk);
     t.ok(`riskOf ${s.key}: 危険度の例に guarded と write の両方がある（向きで分かれる）`, new Set(s.riskExamples.map((e) => e.risk)).size === 2);
+  }
+
+  // ---- 通話の設定: 前の版の廃止した欄は、読むときに捨てるだけで、保存のときは残す（前の版へ戻したとき、その人の値が効くように）
+  {
+    const legacy = { maxCallMinutes: 10, turnHoldMs: 2000, bargeIn: false, echoCancellation: false, sounds: 'all', ttsVoice: 'serena' };
+    const f = fake({ prefs: { voice: { ...legacy } } });
+    const read = await registry.invoke(human, 'settings.get', { key: 'voice' }, f.deps);
+    t.ok('通話の設定: 前の版の欄は読むとき捨てる（返す値に出ない。声などの今ある欄は残る）', read.ok && !('maxCallMinutes' in read.result.value) && !('sounds' in read.result.value) && read.result.value.ttsVoice === 'serena', JSON.stringify(read));
+    const r = await registry.invoke(human, 'settings.set', { key: 'voice', value: { language: 'en' } }, f.deps);
+    t.ok('通話の設定: 1 回保存しても、前の版の欄は保存した値に残る（消さない）。返す値には出ない',
+      r.ok && r.result.changed === true && !('maxCallMinutes' in r.result.value)
+      && Object.entries(legacy).every(([k, v]) => k === 'ttsVoice' || f.prefs.voice[k] === v) && f.prefs.voice.language === 'en' && f.prefs.voice.ttsVoice === 'serena', JSON.stringify(f.prefs.voice));
+    const bad = await registry.invoke(human, 'settings.set', { key: 'voice', value: { maxCallMinutes: 5 } }, f.deps);
+    t.ok('通話の設定: 前の版の欄を新しく書こうとするのは INVALID（保存済みの値は変わらない）', bad.code === 'INVALID' && f.prefs.voice.maxCallMinutes === 10);
   }
 
   // ---- write の設定（agent が束縛なしでも通る）

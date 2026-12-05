@@ -29,7 +29,7 @@ import { computerUsePrefs, validComputerUse } from '../../web/computer-prefs.mjs
 import { ACCESS_LEVELS, browserAccessOf, browserAccessWrites, browserSitesOf, browserSitesSteps, browserSitesWrites, chromeProfilesError, computerAccessFlags, computerAccessOf, loosensAccess, profilesLoosen, sitesLoosen } from '../../web/operation-access.mjs';
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
 import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_CHROME_IDLE_CLOSE_MINUTES } from '../chrome/close-window.mjs';
-import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError, loosensLimits as voiceLoosens } from '../voice/settings.mjs';
+import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
 import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
 import { defineOp, defineSetting, OpError, stableStringify } from './registry.mjs';
@@ -347,12 +347,9 @@ export const settings = [
       await ctx.writes.pref('computerUse', v);
     } }),
   // 通話モード（設定 › 通話。docs/specs/web.md）。渡した項目だけを重ねる。OpenRouter のキーは human-only の別の口（setVoiceKey）で、ここには出ない。
-  // 費用の安全弁（1 回・1 日の長さの上限）を上げる向きは関所を緩めるので guarded（下げる向き・モデルと声の選びは write）
-  defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}. Raising the call length limits loosens the cost gate and is raised to guarded by riskOf`,
-    riskOf: (before, after) => (voiceLoosens(normalizeVoiceSettings(before), normalizeVoiceSettings(after)) ? 'guarded' : 'write'),
+  // 1 回・1 日の上限、話の区切り、割り込み、待っている間の声、マイクの処理は製品の中で決めた値。設定としては残さない
+  defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}`,
     riskExamples: [
-      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, dailyLimitMinutes: VOICE_DEFAULTS.dailyLimitMinutes + 60 }, risk: 'guarded' },
-      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, maxCallMinutes: VOICE_DEFAULTS.maxCallMinutes - 10 }, risk: 'write' },
       { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsVoice: 'vivian' }, risk: 'write' },
     ],
     schema: loose, writeSchema: z.record(z.string(), z.unknown()), default: VOICE_DEFAULTS, read: async (ctx) => normalizeVoiceSettings((await prefs(ctx)).voice),
@@ -362,7 +359,12 @@ export const settings = [
       try { return { after: normalizeVoiceSettings(merged, { strict: true }) }; }
       catch (e) { throw invalid(ctx, e instanceof VoiceSettingsError ? e.message : String(e?.message ?? e)); }
     },
-    write: (ctx, value) => ctx.writes.pref('voice', value) }),
+    // 前の版の廃止した欄（上限・区切りなど）は、読むときに捨てるだけで、保存のときは知らない欄をそのまま残す（前の版へ戻したとき、その人の値が効くように）
+    write: async (ctx, value) => {
+      const stored = (await prefs(ctx)).voice;
+      const kept = stored && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).filter(([key]) => !Object.hasOwn(VOICE_DEFAULTS, key)) : [];
+      await ctx.writes.pref('voice', { ...Object.fromEntries(kept), ...value });
+    } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
   // 常駐の入口を増やす設定なので guarded（束縛なしの agent は断られ、会話の承認モードで聞く）。使えない構成（開発起動・Store 版・Linux・main が居ない起動）でのオンは断る
   defineSetting({ key: 'launchAtLogin', sync: false, summary: S('launchAtLogin'), risk: 'guarded', prefKeys: [],
