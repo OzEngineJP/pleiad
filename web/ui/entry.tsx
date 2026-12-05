@@ -104,7 +104,7 @@ import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
 import type { WorkspaceClient } from './workspace-pages/workspace-client';
 import { StorageBanner } from './storage/StorageBanner';
-import { createStorageOpener } from './storage/open-storage';
+import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -562,12 +562,19 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
   // アカウントのメニュー（列のいちばん下の丸）の「ログイン」「ログアウト」は、設定の Pleiad Plus のボタンと同じ操作を送る
   const store = applicationStore;
   const plus = sources.plus;
-  if (!store || !plus) return () => {};
-  const actions = { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } };
-  store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
-  return () => store.setState(({ frame }) => frame.accountActions === actions
-    ? { frame: { ...frame, accountActions: undefined } }
-    : { frame });
+  // 範囲を持つ設定の項目（帯）が読み書きする口。ブラウザー版でも同じ（Plus の有無に関わらない）
+  const scope = sources.scope;
+  if (store && scope) store.setState(({ frame }) => ({ frame: { ...frame, settingsScope: scope } }));
+  const actions = plus ? { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } } : undefined;
+  if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
+  // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
+  return () => store?.setState(({ frame }) => ({
+    frame: {
+      ...frame,
+      ...(actions && frame.accountActions === actions ? { accountActions: undefined } : {}),
+      ...(scope && frame.settingsScope === scope ? { settingsScope: undefined } : {}),
+    },
+  }));
 }
 
 /** ページの画面とチャットの上の保存容量の帯が、同じ client（同じ使用量の入れ物）を使うための、画面で 1 つの読み込み口 */
@@ -600,6 +607,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   ]).then(([pages, loaded]) => pages.createWorkspaceClient(store, loaded));
   loadWorkspaceClient = loadClient;
   const openStorage = createStorageOpener(store, notify);
+  const openPolicy = createWorkspaceSettingsOpener(store, notify);
   const loadArea = () => Promise.all([
     import('./workspace-pages'),
     import('./workspace-pages/database'),
@@ -607,7 +615,8 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   ]).then(([pages, database, client]) =>
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
     // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
-    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, ...database }));
+    // openPolicy: ページの共有ダイアログから、管理者がワークスペースの共有ポリシーを変えに行く先（ダイアログでは変えない）
+    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, ...database }));
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));

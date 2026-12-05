@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { acceptOwnerValueS1 } from '../legacy-names.mjs';
 import { agentT, LOCALE_SETTINGS, t } from '../i18n.mjs';
 import { DEFAULT_COMPACTION_SETTINGS, IDLE_COMPACTION_AGENTS, normalizeCompactionSettings } from '../compaction-settings.mjs';
-import { DEFAULTS as ROUTING_DEFAULTS, normalizeSettings as normalizeRoutingSettings, migrateLegacySettings as migrateRoutingSettings, RoutingSettingsError, RETIRED_KEYS as ROUTING_RETIRED_KEYS } from '../delegation-routing.mjs';
+import { DEFAULTS as ROUTING_DEFAULTS, normalizeSettings as normalizeRoutingSettings, migrateLegacySettings as migrateRoutingSettings, routingScopeErrorKey, RoutingSettingsError, RETIRED_KEYS as ROUTING_RETIRED_KEYS } from '../delegation-routing.mjs';
 import { KINDS as CONTEXT_KINDS, normalizeKind as normalizeContextKind } from '../context-settings.mjs';
 import { validBrowserPref } from '../../web/browser-confirm-policy.mjs';
 import { computerUsePrefs, validComputerUse } from '../../web/computer-prefs.mjs';
@@ -372,8 +372,14 @@ export const settings = [
     schema: loose, writeSchema: z.record(z.string(), z.unknown()), default: ROUTING_DEFAULTS, read: (ctx) => ctx.routingSettings?.(),
     normalize: async (ctx, patch) => {
       // 前の版の項目（種類ごとの判定・Qwen/Cerebras への切り替え・クリエイティブの段 tv）は、読むときに今の形へ直して重ねる（core/server.mjs の applyRoutingSettings と同じ）
+      const changes = migrateRoutingSettings(patch).raw;
+      const scopedKey = routingScopeErrorKey(changes, ctx.settingWhere?.scope ?? 'host');
+      if (scopedKey) {
+        const why = t('routing.settings.scope', { key: scopedKey });
+        throw invalid(ctx, why, why);
+      }
       const raw = { ...migrateRoutingSettings((await prefs(ctx)).delegationRouting ?? {}).raw };
-      for (const [key, value] of Object.entries(migrateRoutingSettings(patch).raw)) { if (value === null) delete raw[key]; else raw[key] = structuredClone(value); }
+      for (const [key, value] of Object.entries(changes)) { if (value === null) delete raw[key]; else raw[key] = structuredClone(value); }
       for (const key of ROUTING_RETIRED_KEYS) delete raw[key];
       try { return { after: normalizeRoutingSettings(raw, { strict: true }), arg: { patch } }; }
       catch (e) { const why = e instanceof RoutingSettingsError ? t(`routing.settings.${e.code}`, e.detail) : String(e?.message ?? e); throw invalid(ctx, why, why); }
@@ -488,6 +494,7 @@ function scopedCtx(ctx, s, where) {
   const scopedWrites = ctx.writes?.scoped;
   return {
     ...read,
+    settingWhere: where,
     writes: {
       pref: async (key, value, backend) => {
         // フォルダーの行は、エージェントごとの値をそのエージェントの行に持つ（folderRowFor）。エージェントを書かなければ、そのフォルダーで選ぶエージェント

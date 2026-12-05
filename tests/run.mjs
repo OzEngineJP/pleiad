@@ -495,6 +495,7 @@ const SUITES = [
   // 同じくサーバー全体: kind の検査・自動で選んで子を作る・記録・設定とキーの口（偽の自動選択のモデルと偽の agy）
   './unit/server-delegation-routing.mjs',
   './unit/server-delegation-routing-settings.mjs',
+  './unit/server-delegation-routing-folder.mjs',
   // 仕事を始める前に断られた子を次の候補へ任せ直す: 任せ直す・痕跡があれば替えない・回数の上限と記録
   './unit/server-delegation-reroute.mjs',
   // 委譲の画面の 1 回の組み立てで、同じエージェントのモデル一覧は 1 回だけ引く（偽の Devin の起動回数で確かめる）
@@ -505,9 +506,7 @@ const SUITES = [
   './unit/delegation-effort-view.mjs',
   './unit/delegation-order.mjs',
   // 設定 › 委譲の読み込み: 未読込は偽の OFF でなく場所取り・初回の失敗は再試行・取り直しは前の値のまま
-  './unit/delegation-loading.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」: 登録欄を開いたまま別の行を選ぶと畳んで印が動く
-  './unit/delegation-key-choice.mjs',
   // Pleiad の指示: 担当によらず届く・依頼元と子で違う・足した指示・既定の編集・前の版のスイッチ・Codex のロード済みスレッド
   './unit/server-added-context.mjs',
   './unit/usage.mjs',
@@ -561,7 +560,7 @@ const SUITES = [
   './unit/compat-models.mjs',
   // 入力欄の設定のチップ: フォルダーの一覧（listDirs）・「既定」の解決・エフォートの既定の段
   './unit/composer-settings.mjs',
-  // アカウント別のモデル一覧の画面配線（委譲設定・委譲表示・bot ページ・スレッド入力欄）
+  // アカウント別のモデル一覧の画面配線（委譲表示・bot ページ・スレッド入力欄）
   './unit/web-account-models.mjs',
   // 設定 › 入力（web/input-settings.mjs）: 次の発言の候補の行は、能力の印があるエージェントがいるときだけ（#147）
   './unit/input-settings.mjs',

@@ -6,9 +6,10 @@ export const OverlayContainer = createContext<HTMLElement | null>(null);
 const controls = 'button, a[href], input, select, textarea, summary, [role="button"], [role="tab"], [aria-haspopup]';
 
 export function useOverlay(ref: RefObject<HTMLElement | null>, onClose: () => void,
-  opener?: OverlayOpener, initialFocus?: RefObject<HTMLElement | null>, dismissOutside = true, focusOnOpen = true) {
-  const latest = useRef({ onClose, opener, initialFocus, dismissOutside, focusOnOpen });
-  useLayoutEffect(() => { latest.current = { onClose, opener, initialFocus, dismissOutside, focusOnOpen }; });
+  opener?: OverlayOpener, initialFocus?: RefObject<HTMLElement | null>, dismissOutside = true, focusOnOpen = true,
+  escape?: (event: KeyboardEvent) => unknown) {
+  const latest = useRef({ onClose, opener, initialFocus, dismissOutside, focusOnOpen, escape });
+  useLayoutEffect(() => { latest.current = { onClose, opener, initialFocus, dismissOutside, focusOnOpen, escape }; });
   useLayoutEffect(() => {
     const surface = ref.current!;
     const doc = surface.ownerDocument;
@@ -33,6 +34,7 @@ export function useOverlay(ref: RefObject<HTMLElement | null>, onClose: () => vo
       doc, stacked: true, isOpen: () => surface.isConnected, surfaces: () => [surface],
       opener: restore, exempt: control, close: () => latest.current.onClose(),
       outside: () => latest.current.dismissOutside,
+      escape: event => latest.current.escape?.(event),
     });
     if (latest.current.focusOnOpen) (latest.current.initialFocus?.current ?? surface).focus({ preventScroll: true });
     const returnFocus = () => {
