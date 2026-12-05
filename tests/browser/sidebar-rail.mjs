@@ -224,7 +224,7 @@ try {
     // 検索で絞った間は、当たった項目の分類が開いている。分類を開き直さずに、そのまま項目を押す
     await page.locator('#appearanceTab').click();
     await page.waitForURL(/#pleiad\/settings\/appearance$/);
-    await page.getByRole('heading', { name: '外観', exact: true }).waitFor();
+    await page.getByRole('heading', { name: '外観と言語', exact: true }).waitFor();
     await page.goBack();
     await page.locator('#setupPanel').waitFor();
     await page.locator('#settingsSearch').fill('');

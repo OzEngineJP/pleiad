@@ -494,6 +494,35 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       return trashPurged ? { trashed: true, trashPurged } : { trashed: true };
     }, 'attachment.release', 200, () => workspaces.get(tenant) ?? primary);
   });
+  // ページの共有の口（Plus の page-sharing-routes・grants）。state.sharing に入れた中身をそのまま返し、受けた要求を state.operations に積む。
+  // 画面の試験ではなく、ホストの中継（経路・問い合わせ・本文・認証）を確かめるための最小の模擬。権限の判定はしない（Plus の側の仕事）
+  const sharingPath = /^\/(?:v1|session)\/tenants\/([^/]+)\/(?:workspaces\/([^/]+)\/pages\/([^/]+)\/(grants|sharing(?:\/[a-z]+(?:\/[^/]+)?(?:\/reissue)?)?)|(page-sharing-policy))$/;
+  state.sharing = { policy: { webPublishing: true, guestInvites: true }, publications: [], grants: [], people: [], roles: [] };
+  for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+    plus.route(method, sharingPath, async (req, res, url) => {
+      const match = sharingPath.exec(url.pathname);
+      const text = await readBody(req);
+      if (!authorized(req)) return reject(res, 401, 'FORBIDDEN');
+      const body = text ? JSON.parse(text) : undefined;
+      const [, tenant, workspace, pageId, tail, policy] = match;
+      state.operations.push({ operation: 'page-sharing', method, tail: tail ?? policy, query: url.search, body, tenant, workspace, pageId,
+        authorization: req.headers.authorization, ...via(req) });
+      const { sharing } = state;
+      // state.sharing.fail = { status, code, message }: 次の 1 回だけ、Plus が理由（message）つきで断る
+      if (sharing.fail) {
+        const { status, code, message } = sharing.fail;
+        sharing.fail = null;
+        return send(res, status, { error: { code, message } });
+      }
+      if (policy) return send(res, 200, sharing.policy);
+      if (tail === 'sharing/candidates') return send(res, 200, { people: sharing.people, roles: sharing.roles, invite: null });
+      if (/^sharing\/publications\/[^/]+\/reissue$/.test(tail)) {
+        if (body && Object.keys(body).length) return reject(res, 400, 'INVALID');
+        return send(res, 200, { id: tail.split('/')[2], url: 'https://example.invalid/p/reissued' });
+      }
+      return send(res, 200, tail === 'grants' ? { restricted: false, grants: sharing.grants, memberDefault: null } : { publications: sharing.publications });
+    });
+  }
   // ごみ箱から戻す（Plus の POST /v1/tenants/{tenantId}/storage/restore { ids }）。答えは { restored, restoredBytes, usage }。
   // 戻して上限を超えるなら 413 workspace_storage_limit（何も戻さない）。書く POST なので、ブラウザー版は CSRF のトークンを要る
   plus.route('POST', new RegExp('^/(?:v1|session)/tenants/[^/]+/storage/restore$'), async (req, res, url) => {

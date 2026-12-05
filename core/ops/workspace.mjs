@@ -73,7 +73,7 @@ const writeAction = z.discriminatedUnion('operation', [
   action('addAttachment', { id: id.optional(), pageId: id, name: z.string(), mediaType: z.string().optional(), bytes: z.base64(), requestId: id }),
   action('deleteAttachment', { pageId: id, id }),
   action('restoreAttachment', { ids: z.array(id).min(1).max(100) }),
-  action('pageSharing', { ...sharing, action: z.enum(['publish', 'stop', 'invite', 'guest', 'revoke', 'grant', 'inherit', 'setPolicy']) }),
+  action('pageSharing', { ...sharing, action: z.enum(['publish', 'reissue', 'stop', 'candidates', 'invite', 'guest', 'revoke', 'grant', 'inherit', 'setPolicy']) }),
 ]);
 
 function requestOf(ctx, { sessionId: requested, workspaceId, place, ...input }) {

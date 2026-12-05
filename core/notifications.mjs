@@ -32,7 +32,7 @@
 //                actor?: { kind: 'bot' | 'agent', name, icon? },
 //                ask?: 'approval' | 'question' | 'device' | 'syncApproval' | 'syncRecovery' | 'syncRestarted', count?, title?,
 //                channelName?, home?: true（一時チャット）, threadTitle? }
-//     target.settings: 開く設定の面（'plus' / 'remote'）
+//     target.settings: 開く設定の面（'sync' / 'remote'）
 //   ask: 'device' は新しい端末が PC の画面の承認を待っている（dedupeKey は `wait:device:<申し込みの id>`、title は端末の名前、
 //   target.settings は 'remote'）
 import crypto from 'node:crypto';

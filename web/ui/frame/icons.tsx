@@ -123,6 +123,7 @@ const settingsPaths = new Map([
   ['computer', 'M3 5h18v12H3zm9 12v4m-4 0h8'],
   ['voice', 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-6 9a6 6 0 0 0 12 0m-6 6v3'],
   ['updates', 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0zm-9-1v5m0-9v.1'],
+  ['sync', 'M20 11a8 8 0 0 0-14.9-3M4 5v4h4m-4 4a8 8 0 0 0 14.9 3M20 19v-4h-4'],
 ]);
 const settingsIconAliases = new Map([
   ['integrations', 'remote'], ['delegation', 'organization'],
