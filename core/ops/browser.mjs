@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { PROFILE_BROWSERS } from '../../web/chrome-profile-model.mjs';
+import { browserAccessOf } from '../../web/operation-access.mjs';
 import { DOWNLOAD_WAIT_MAX_SECONDS } from '../chrome/downloads.mjs';
 
 const STATES = ['off', 'setup', 'consent', 'permission', 'denied', 'connected', 'unsupported'];
@@ -66,10 +67,16 @@ async function controlRun(ctx, action, sessionId, options) {
   }
 }
 
+/** ブラウザーの操作が「使用しない」（設定 › ブラウザー。docs/specs/host.md「コンピューターとブラウザーの操作」）なら、エージェントのブラウザーの操作を断る（人の画面の操作は通す） */
+async function refuseWhenOff(ctx) {
+  if (ctx.principal.by !== 'agent') return;
+  if (browserAccessOf((await ctx.prefs?.()) ?? {}) === 'off') throw new OpError('BROWSER_OFF', agentT(ctx.locale, 'browserBridge.off'));
+}
+
 const PROFILE_BUSY = ['operating', 'waiting', 'human'];
 const profileRefShape = z.object({ browser: z.string(), dir: z.string() });
 const profileListShape = z.object({
-  profiles: z.array(z.object({ browser: z.string(), dir: z.string(), name: z.string(), note: z.string() })).describe('agent:ops.browser.listProfiles.profiles'),
+  profiles: z.array(z.object({ browser: z.string(), dir: z.string(), name: z.string(), note: z.string(), allowed: z.boolean().optional() })).describe('agent:ops.browser.listProfiles.profiles'),
   current: profileRefShape.nullable().describe('agent:ops.browser.listProfiles.current'),
   busy: z.enum(PROFILE_BUSY).nullable().describe('agent:ops.browser.listProfiles.busy'),
 });
@@ -91,6 +98,7 @@ function profileError(ctx, error) {
   if (error?.code === 'BUSY') return new OpError('BUSY', agentT(ctx.locale, `ops.errors.chromeProfileBusy.${error.detail?.reason}`), { reason: error.detail?.reason });
   if (error?.code === 'NOT_FOUND') return new OpError('PROFILE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.chromeProfileNotFound', { profile: error.detail?.profile ?? '' }));
   if (error?.code === 'AMBIGUOUS') return new OpError('INVALID', agentT(ctx.locale, 'ops.errors.chromeProfileAmbiguous', { profile: error.detail?.profile ?? '' }));
+  if (error?.code === 'NOT_ALLOWED') return new OpError('PROFILE_NOT_ALLOWED', agentT(ctx.locale, 'ops.errors.chromeProfileNotAllowed', { profile: error.detail?.profile ?? '' }));
   return error;
 }
 
@@ -287,12 +295,13 @@ export const browserOps = [
     id: 'browser.listProfiles',
     summary: 'agent:ops.browser.listProfiles.summary',
     risk: 'read',
-    input: z.object({ sessionId: sessionIdShape.optional() }),
+    input: z.object({ sessionId: sessionIdShape.optional(), all: z.boolean().optional().describe('agent:ops.browser.listProfiles.all') }),
     output: profileListShape,
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['browser', 'profiles'] } },
-    handler: async (ctx, { sessionId }) => {
+    handler: async (ctx, { sessionId, all }) => {
       const choice = profilesOf(ctx);
-      return choice.list({ sessionId: profileSession(ctx, sessionId, { optional: true }), by: ctx.principal.by });
+      await refuseWhenOff(ctx);
+      return choice.list({ sessionId: profileSession(ctx, sessionId, { optional: true }), by: ctx.principal.by, all: all === true });
     },
   }),
   defineOp({
@@ -310,6 +319,7 @@ export const browserOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['browser', 'use-profile'], positional: ['profile'] } },
     handler: async (ctx, { sessionId, browser, profile }) => {
       const choice = profilesOf(ctx);
+      await refuseWhenOff(ctx);
       const id = profileSession(ctx, sessionId);
       try { return await choice.use({ sessionId: id, browser: browser ?? null, profile, by: ctx.principal.by }); }
       catch (error) { throw profileError(ctx, error); }
@@ -328,6 +338,7 @@ export const browserOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: false },
     handler: async (ctx, { sessionId, wait }) => {
       const downloads = downloadsOf(ctx);
+      await refuseWhenOff(ctx);
       const id = downloadSession(ctx, sessionId);
       // ctx.signal: pleiad_browser の list_downloads が渡す、ターンの中断の合図（人の「止める」で待ちを外す）
       if (wait) await downloads.wait(id, wait, ctx.signal ?? null);

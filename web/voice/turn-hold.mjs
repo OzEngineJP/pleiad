@@ -6,7 +6,7 @@
 //   確定の待ち     ホストが「まだ文字が出そろっていない」（busy）間は、待ち時間が過ぎても送らない。確定が出たら送る（返事の始まりは、待ち時間と確定の遅い方）
 //   末尾の規則     文が「、」・つなぎ語・助詞で終わっていれば長めに、文末（。・？・〜です・〜して）なら短めに待つ
 //   言いよどみだけ 「えーと」「あのー」だけの文は送らず、長めに待って、それでも次が無ければ捨てる
-// 区切り（待ち時間）は設定（core/voice/settings.mjs の TURN_HOLD_MS。ready の turnHoldMs）。
+// 区切り（待ち時間）は製品で決めた値（core/voice/settings.mjs の TURN_HOLD_MS。ready の turnHoldMs）。
 export const VOICING_GAP_MS = 350;      // 最後の声からこれだけは「いま話している」（残りの線を満たしたままにする）
 const BUSY_MAX_MS = 20_000;             // ホストの busy が閉じないまま（応答が詰まった）この長さを超えたら、出ている確定だけで送る
 const MIN_HOLD_MS = 500;
@@ -54,7 +54,7 @@ export function joinText(a, b) {
 
 /**
  * @param {object} o
- * @param {number} [o.holdMs]  待ち時間の基準（設定の区切り）
+ * @param {number} [o.holdMs]  待ち時間の基準（製品で決めた区切り）
  * @param {(a: string, b: string) => string} [o.join]
  */
 export function createTurnHold({ holdMs = 1200, join = joinText } = {}) {

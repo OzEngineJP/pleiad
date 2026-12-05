@@ -484,7 +484,13 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     for (const item of messages ?? []) {
       const row = messageRow(item.id);
       // 声で送った発言は、送信待ちでも会話の行に残す（時計の一行と［取り消す］）
-      if (item.status === 'queued' && (item.waiting || row?.dataset.messageStarted) && voiceDelivery.isVoice(row)) { voiceDelivery.queued(row, item); continue; }
+      if (item.status === 'queued' && (item.waiting || row?.dataset.messageStarted) && (voiceDelivery.isVoice(row) || voiceDelivery.owns(item.id))) {
+        const target = row ?? ensureMessageRow(item.id, item.args.prompt, item.at, item.args.sentBy);
+        leaveUnsent(target);
+        voiceDelivery.queued(target, item, { beforePaint: status => hooks.historyBodies?.clearDeliveryStatus(status) });
+        if (!row) moved = true;
+        continue;
+      }
       if (item.status === 'cancelled') {
         if (row) { pinned.delete(row); row.remove(); moved = true; }
       } else if (item.status === 'failed') {

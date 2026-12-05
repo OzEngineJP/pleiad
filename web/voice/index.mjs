@@ -38,7 +38,6 @@ import { mountVoiceControls } from '../generated/react.mjs';
 import { createNotices } from './notices.mjs';
 import { createReadingMark } from './reading-mark.mjs';
 import { createLiveBubble, micMark } from './live-bubble.mjs';
-import { createSounds } from './sounds.mjs';
 import { createSendQueue } from './send-queue.mjs';
 import { t } from '../i18n.mjs';
 import { openExternalLink } from '../link-open.mjs';
@@ -63,7 +62,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   let deniedReason = null;
   let startedKey = '';
   let startedTarget = null;     // 通話が見ている先（始めたとき・新しい会話の id が決まったときに更新）。終えたとき、まとめ待ちの残りをここへ送る
-  let settings = { echoCancellation: true, sounds: 'off', bargeIn: true };
   const sendQueue = createSendQueue();   // 声で確定した発言を、話した順に 1 通ずつ送る直列のキュー
   // 声で送った発言が「AI に渡しました」になった（web/voice/delivery.mjs）。送る側の応答（messageId）より先に届くことがあるので、どちらが先でも突き合わせる
   const deliveredIds = new Set();
@@ -94,13 +92,9 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
 
   let plusProfileUrl = null;   // 「アカウントを管理」の開き先（voice.status の plus.profileUrl）
   const loadSettings = () => invoke('voice.status', {}).then((s) => {
-    settings = { ...settings, echoCancellation: s?.settings?.echoCancellation !== false, bargeIn: s?.settings?.bargeIn !== false, sounds: s?.settings?.sounds ?? 'off' };
     plusProfileUrl = s?.plus?.profileUrl ?? null;
   }).catch(() => {});
   loadSettings();
-  const sounds = createSounds({ level: () => settings.sounds, speaking: () => engine.state === 'speaking' });
-  // 声で送った発言が送信待ちに入った（web/voice/delivery.mjs が会話の行に時計の一行を出したとき）: 「待ち」の音（効果音「すべて」のとき）
-  window.addEventListener('pleiad:voice-queued', () => { if (engine.active) sounds.play('wait'); });
 
   const supported = () => Boolean(navigator.mediaDevices?.getUserMedia && globalThis.AudioWorkletNode && globalThis.AudioContext);
   const usable = () => available() && supported();
@@ -144,7 +138,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       rec.cut = false;
       hintMode = 'reading';
       if (engine.bargeActive) hintText = t('voice.hint.readingBarge');
-      else if (engine.bargeEnabled && !engine.echoCancellation) hintText = t('voice.hint.readingClosedEcho');   // 話して止めるは入っているが、この通話はエコー除去なしで始めたので聞けない（通話中に設定を替えても変わらない）
       else hintText = t('voice.hint.readingClosed');
     } else if (on && rec.cut) { hintMode = 'cut'; hintText = t('voice.hint.cut'); }
     else if (on && rec.board.ttsFailed) { hintMode = 'fail'; hintText = t('voice.hint.fail'); }   // 読み上げられなかった返事の下。次の発言を送るまで残る
@@ -192,7 +185,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     startedTarget = rec.slot.target();
     startedKey = keyOf(startedTarget);
     paintAll();
-    const ok = await engine.start(rec.slot.target(), { echoCancellation: settings.echoCancellation });
+    const ok = await engine.start(rec.slot.target());
     if (!ok) {
       if (active === rec) active = null;
       if (engine.denied) { deniedRec = rec; deniedReason = engine.denied; showDeniedNote(rec); }
@@ -265,7 +258,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       case 'state':
         if (rec && (engine.state === 'hearing' || engine.state === 'hold')) rec.board.speaking();   // 次に話し始めた: 聞き取れなかった行を畳む
         paintAll(); kick(); break;
-      case 'started': paintAll(); sounds.play('start'); break;
+      case 'started': paintAll(); break;
       case 'seg': rec?.mark.seg(ev); break;
       case 'segend': rec?.mark.finish(ev.id); break;
       case 'cancel': rec?.mark.stop(); break;
@@ -276,7 +269,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       case 'turn.discard': rec?.live.discard(); break;
       case 'barge': case 'halt':
         if (rec) { rec.cut = true; say(t('voice.live.stopped')); paint(rec); }
-        if (ev.type === 'barge') sounds.play('barge');
         break;
       case 'turnEnd': rec?.mark.resetCursor(); break;
       case 'lat': showLatency(ev); break;
@@ -294,7 +286,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         clearInterval(clock); clearInterval(watchTimer);
         paintAll();
         announce('off');
-        sounds.play('end');
         break;
       }
     }
@@ -320,7 +311,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     }).then(
       (result) => {
         noteHanded(result);
-        sounds.play('sent');
         // 本物の発言の行が現れなかったとき（別の経路で描かれた）のために、少し待って吹き出しを外す
         setTimeout(() => { if (rec.live.sending && rec.live.row === bubble) rec.live.remove(true); }, 600);
       },
@@ -328,7 +318,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         engine.noteSent(false);
         if (rec.live.row === bubble) rec.live.remove();
         rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false, account: null });
-        sounds.play('fail');
       },
     );
   }
@@ -343,10 +332,9 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     const here = !target || keyOf(target) === keyOf(rec.slot.target());
     say(t('voice.live.sent'));
     sendQueue.push(() => (here ? rec.slot.send(text, target ?? rec.slot.target()) : sendTo(rec, target, text))).then(
-      () => { sounds.play('sent'); if (!here) say(t('voice.note.sentOnLeave')); },
+      () => { if (!here) say(t('voice.note.sentOnLeave')); },
       (e) => {
         rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false, account: null });
-        sounds.play('fail');
       },
     );
   }
@@ -363,7 +351,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     if (code === 'stt' || code === 'stt-busy') rec.board.listenFailed({ code, kind: ev.kind, status: ev.status });
     else if (code === 'tts') rec.board.ttsFail();
     else rec.board.showStatus(code, keyOf(rec.slot.target()));
-    if (['stt', 'stt-busy', 'tts'].includes(code)) sounds.play('fail');
   }
 
   // ---- 開発用の遅延の表示（localStorage の pleiad-voice-debug = 1）。声の終わり → 確定、確定 → 最初の音
