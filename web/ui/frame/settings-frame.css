@@ -31,7 +31,7 @@
 .settings-heading:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
 .settings-heading svg,.settings-scope-band .scope-header-bar-title > svg{flex:none;width:16px;height:16px}
 /* 範囲を持つ項目は、範囲を切り替える帯が見出しになる。帯の中の見出しは下の余白を帯に任せる */
-.settings-scope-band{margin-bottom:var(--sp-3)}
+.settings-content .settings-scope-band{margin-bottom:var(--sp-3)}
 .settings-content .settings-scope-band h3.settings-heading{margin:0}
 
 /* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
@@ -39,6 +39,9 @@
   .ta-panel,.usage-card,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
   background:transparent;box-shadow:none;border-radius:0;padding-inline:0}
 .settings-lane :is(.agent-card,.rt-cand-row,.cx-list,.cx-note){background:transparent}
+/* 接続先の行は、札にせず 1 行ずつ並べる（左端は見出しに揃える） */
+.settings-lane .agent-list{gap:0;padding-block:0}
+.settings-lane .agent-card{padding:var(--sp-1) 0}
 .settings-lane fieldset.ak-usebox{background:transparent;border:0;padding:0}
 .settings-lane .rt-table :is(th,td){background:transparent}
 

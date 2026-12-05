@@ -45,7 +45,9 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const folderMissing = scope?.scope === 'folder' && !scope.folder;
-  const agentId = text(rows.backend?.value);
+  const agents = source.agents();
+  // 未設定のとき、新しい会話は有効なエージェントの先頭で始まる。その先頭を、今効いている値として見せる
+  const agentId = text(rows.backend?.value) || agents[0]?.id || '';
   const modelId = text(rows.model?.value);
 
   useEffect(() => source.subscribe?.(event => {
@@ -109,7 +111,6 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
       <span className="chat-defaults-value">{value}</span><Chevron />
     </Button>;
 
-  const agents = source.agents();
   const agentLabel = agents.find(agent => agent.id === agentId)?.label ?? agentId;
   const itemLabel = (items: Record<string, VocabItem> | undefined, id: string) => {
     const item = items?.[id];
