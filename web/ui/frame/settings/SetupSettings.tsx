@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/Button';
 import type { Translate } from '../types';
 import { AgentConnections, type AgentConnectionsSource } from './AgentConnections';
@@ -15,6 +15,12 @@ export interface SetupSettingsOptions {
 export function SetupSettings({ options, usage, agent, t }: {
   options: SetupSettingsOptions; usage?: UsageSettingsOptions; agent?: string; t: Translate;
 }) {
+  const usageRef = useRef<HTMLDivElement>(null);
+  // 「使用量」へ飛んできたとき（path の 2 つ目が usage）は、接続先の一覧を飛ばして使用量の先頭に合わせる
+  const toUsage = agent === 'usage';
+  useEffect(() => {
+    if (toUsage) usageRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [toUsage, Boolean(usage)]);
   const checking = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -37,14 +43,14 @@ export function SetupSettings({ options, usage, agent, t }: {
 
   return <div id="settingsAgentSlot">
     <div id="agentControls">
-      <AgentConnections source={options.connections} agent={agent} live={setLive} t={t} />
+      <AgentConnections source={options.connections} agent={toUsage ? undefined : agent} live={setLive} t={t} />
       <p id="authLive" className="visually-hidden" role="status" aria-live="polite">{live}</p>
       <Button className="btn" id="refreshAgents" disabled={busy} onClick={() => void recheck()}>
         {t('settings.agents.recheck')}
       </Button>
       <p id="setupError" role="status" aria-live="polite">{error}</p>
     </div>
-    {usage && <div id="agentUsage"><UsageSettings {...usage} t={t} /></div>}
+    {usage && <div id="agentUsage" ref={usageRef}><UsageSettings {...usage} t={t} /></div>}
     {options.shell && <ShellToolSettings source={options.shell} t={t} />}
   </div>;
 }

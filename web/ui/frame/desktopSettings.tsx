@@ -45,13 +45,6 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       return () => <PlusSettings {...plus} t={t} />;
     },
   });
-  if (usage) entries.push({
-    id: 'usage', group: 'application', get label() { return t('settings.nav.usage'); },
-    loadBody: async () => {
-      const { UsageSettings } = await import('./settings/UsageSettings');
-      return () => <UsageSettings {...usage} t={t} />;
-    },
-  });
   if (remote) entries.push({
     id: 'remote', group: 'application', get label() { return t('settings.nav.remote'); },
     loadBody: async () => {

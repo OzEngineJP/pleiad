@@ -98,7 +98,7 @@ export function wireSession() {
   app.usageSource = app.sessionStore.usage;
   ({ setupComposerUsage: app.setupComposerUsage, usageLogin: app.usageLogin } = createComposerUsage({
     $: app.$, source: app.usageSource, getBackends: () => app.state.backends, claudeAccounts: app.claudeAccounts, accountList: app.accountList,
-    openSettings: () => { void app.settingsConnection.openSettings('usage'); },
+    openSettings: () => { void app.settingsConnection.openSettings('setup', ['usage']); },
   }));
   // i18n-dynamic: channels:side.botState.
   ({ controls: app.controls, slashSkills: app.slashSkills } = app.mainControls.mountControls());
