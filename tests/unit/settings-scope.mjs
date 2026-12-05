@@ -15,7 +15,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  ACCOUNT, HOST, FOLDER, DEFAULT, CONVERSATION, FOLDER_LIMIT, FOLDER_LIMIT_REACHED, SETTING_SCOPES, PER_BACKEND_KEYS, SCOPE_TABLE, TOP_KEYS,
+  ACCOUNT, HOST, FOLDER, DEFAULT, CONVERSATION, FOLDER_LIMIT, FOLDER_LIMIT_REACHED, SETTING_SCOPES, PER_BACKEND_KEYS, SCOPE_TABLE, TOP_KEYS, FIELD_KEYS,
   composeTop, effectiveTop, importTop, withScopedValue, withoutScopedValue, sourceOf, resolve, foldersAsRepoDefaults, layersOf, viewAt,
 } from '../../core/settings-scope.mjs';
 import { migrateSettingScopesOnce, DEVIN_ACP_CANDIDATES, formerStartingMode, startModePins } from '../../core/prefs-migrations.mjs';
@@ -55,8 +55,17 @@ const SEED = 20261205;
 const BACKEND_IDS = ['claude', 'codex', 'fake', 'antigravity'];
 const VALUES = ['x', 'ja', '', 0, 7, true, false, [1, 'a'], { a: 1, b: { c: null } }, { enabled: false }];
 
-function generator(seed) {
-  const rand = mulberry32(seed);
+// 乱数の例を、表（SCOPE_TABLE）のキーの並びから切り離す: 下のキーは、この試験を書いた時点の表のキー。乱数の主な流れはこのキーだけで引き、
+// 後から表に足したキーは別の流れ（副）で引く。キーを足しても、主な流れの 400 例は同じまま（足したキーの分だけ例が入れ替わって、
+// 別の不具合が偶然出たり隠れたりしない）。副の流れも 400 例ごとに引く（足したキーも乱数の全数に入る）
+const BASE_KEYS = Object.freeze([
+  'locale', 'composerHistoryRecall', 'composerSuggestions', 'notifyEvents', 'autoCompaction', 'primaryHost', 'delegationRouting', 'claudeAccount', 'backend', 'model',
+  'effort', 'mode', 'account', 'backends', 'shellTool', 'contextRebuild', 'chromeIdleCloseMinutes', 'confirmAgentSites', 'confirmExternalLoads', 'agentSitePermissions',
+  'externalSitePermissions', 'chromeProfileNotes', 'chromeNewProfile', 'browserAccess', 'chromeProfiles', 'computerUse', 'voice', 'botEnablement', 'plus',
+  'memoryLearnBackend', 'memoryLearnAt', 'memoryLearnPaused', 'memoryAutoLearn', 'memoryLearnFrom', 'plyInstructions', 'addedContext',
+]);
+
+function stream(rand) {
   const pick = (list) => list[Math.floor(rand() * list.length)];
   const chance = (p) => rand() < p;
   const value = () => (chance(0.12) ? null : structuredClone(pick(VALUES)));
@@ -72,15 +81,24 @@ function generator(seed) {
     for (const id of BACKEND_IDS) if (chance(0.5)) out[id] = row();
     return out;
   };
+  return { rand, pick, chance, value, row, backends };
+}
+
+function generator(seed) {
+  const main = stream(mulberry32(seed));
+  const side = stream(mulberry32(seed ^ 0x9e3779b9));
+  /** そのキーを引く流れ（この試験を書いた時点のキーは主、後から足したキーは副） */
+  const forKey = (key) => (BASE_KEYS.includes(key) ? main : side);
   const top = () => {
     const prefs = {};
     for (const key of TOP_KEYS) {
-      if (!chance(0.45)) continue;
-      prefs[key] = key === 'backends' ? backends() : key === 'notifyEvents' ? (chance(0.2) ? null : { done: chance(0.5), reply: true, failed: chance(0.5) }) : value();
+      const h = forKey(key);
+      if (!h.chance(0.45)) continue;
+      prefs[key] = key === 'backends' ? h.backends() : key === 'notifyEvents' ? (h.chance(0.2) ? null : { done: h.chance(0.5), reply: true, failed: h.chance(0.5) }) : h.value();
     }
     return prefs;
   };
-  return { rand, pick, chance, value, row, backends, top };
+  return { ...main, forKey, top };
 }
 
 /** 前の版の prefs.json（頂だけ。表に無いキー・送ったリポジトリの記憶・済んだ移行の印を含む）と、移行に渡す引数 */
@@ -108,13 +126,13 @@ function legacyCase(g, i) {
   if (g.chance(0.1)) {
     preexisting = true;
     const account = {};
-    for (const key of TOP_KEYS) if (SCOPE_TABLE[key].includes(ACCOUNT) && key !== 'backends' && g.chance(0.2)) account[key] = g.pick(VALUES);
+    for (const key of TOP_KEYS) if (SCOPE_TABLE[key].includes(ACCOUNT) && key !== 'backends' && g.forKey(key).chance(0.2)) account[key] = g.forKey(key).pick(VALUES);
     if (g.chance(0.3)) account.backends = { claude: { model: 'wide' } };
     const host = {};
-    for (const key of TOP_KEYS) if (SCOPE_TABLE[key].includes(HOST) && key !== 'backends' && g.chance(0.2)) host[key] = g.value();
+    for (const key of TOP_KEYS) if (SCOPE_TABLE[key].includes(HOST) && key !== 'backends' && g.forKey(key).chance(0.2)) host[key] = g.forKey(key).value();
     prefs.scopes = { account, host, folders: { 'E:/old-1': { backend: 'claude', backends: { claude: { model: 'm' } } } }, extra: 1 };
   }
-  const syncedKeys = TOP_KEYS.filter(() => g.chance(0.4));
+  const syncedKeys = TOP_KEYS.filter((key) => g.forKey(key).chance(0.4));
   const notifyPc = g.chance(0.4) ? { done: false, reply: g.chance(0.5), failed: true } : null;
   return { prefs, syncedKeys, notifyPc, preexisting };
 }
@@ -430,8 +448,18 @@ export default async function (t) {
           (toAccount ? wantAccount : wantHost)[key] = input[key];
         }
         if (added) wantAccount.notifyEvents = notifyPc;
+        // 入切だけを層に持つキー（自動圧縮）は、層には入切だけが入る（頂の生の値は上で確かめた）。入切の無いものは層に無いのと同じ
+        const thin = (layer) => {
+          const out = { ...layer };
+          if (isObject(out.autoCompaction)) {
+            const only = Object.fromEntries(Object.entries(out.autoCompaction).flatMap(([f, v]) => (f === 'enabled'
+              ? (typeof v === 'boolean' ? [[f, v]] : []) : isObject(v) && typeof v.enabled === 'boolean' ? [[f, { enabled: v.enabled }]] : [])));
+            if (Object.keys(only).length) out.autoCompaction = only; else delete out.autoCompaction;
+          }
+          return out;
+        };
         c.check('置き場: アカウントにしか置けないキーと、同期する（sync）アカウントに置けるキーはアカウント、ほかと backends はこの PC',
-          sameJson(layers.account, wantAccount) && sameJson(layers.host, wantHost), () => `${at}: ${canon(layers)} / ${canon({ wantAccount, wantHost })}`);
+          sameJson(thin(layers.account), thin(wantAccount)) && sameJson(thin(layers.host), thin(wantHost)), () => `${at}: ${canon(layers)} / ${canon({ wantAccount, wantHost })}`);
       }
       // フォルダー: 前からある行 + 送ったリポジトリの記憶（オブジェクトの行だけ）を古い順に、最後に使った 50 件
       const rows = isObject(input.repoDefaults) ? input.repoDefaults : {};
@@ -453,11 +481,12 @@ export default async function (t) {
       // 版を戻して上げ直す: 前の版が頂だけを書き換えた差分を、起動の取り込みがこの PC の層へ入れる
       const edited = structuredClone(after);
       for (const key of TOP_KEYS) {
-        if (!g.chance(0.3)) continue;
-        const how = g.rand();
+        const h = g.forKey(key);
+        if (!h.chance(0.3)) continue;
+        const how = h.rand();
         if (how < 0.3) delete edited[key];
         else if (how < 0.4) edited[key] = null;
-        else edited[key] = key === 'backends' ? g.backends() : g.value();
+        else edited[key] = key === 'backends' ? h.backends() : h.value();
       }
       if (isObject(edited.backends) && g.chance(0.5)) {
         const id = g.pick(BACKEND_IDS);
@@ -494,6 +523,100 @@ export default async function (t) {
     const restored = withoutScopedValue(next, ['backend'], undefined, { scope: HOST });
     t.ok('この PC の範囲を外す（settings.reset）と墓標も消え、アカウントの値が効く', restored.backend === 'codex' && !Object.hasOwn(restored.scopes.host, 'backend')
       && sourceOf(restored, ['backend']) === ACCOUNT, JSON.stringify(restored.scopes));
+  }
+
+  // ---- 項目ごとの墓標（FIELD_KEYS の全部のキーに効く）: 前の版が頂のオブジェクトを丸ごと書き換えると、アカウントだけにある項目は
+  // この PC の層で「外す」印（値が null の項目）になり、層から組み直した値が頂と同じになる。印は頂に書かない（前の版は頂だけを読む）
+  {
+    const POOL = ['a', 'b', 'c', 'd', 'e'];
+    for (const KEY of FIELD_KEYS) {
+      // 層に持つ項目の値の形: 委譲の設定は何でもよく、自動圧縮は入切（{ enabled }）だけ（数は層に置かない）
+      const V = (v) => (KEY === 'autoCompaction' ? { enabled: Boolean(v) } : v);
+      const empty = migrated({}, []);
+      const withAccount = (value) => withScopedValue(empty, KEY, value, undefined, { scope: ACCOUNT });
+      const hostLayer = (p) => layersOf(p)[HOST][KEY];
+      const topOf = (p) => composeTop(p)[KEY];
+      const base = withAccount({ a: V(false), b: V(50) });
+      const rewritten = { ...base, [KEY]: { c: V(2) } };   // 前の版が頂を丸ごと書き換えた
+      const next = importTop(rewritten)?.prefs;
+      t.ok(`墓標 ${KEY}: 前の版が頂を書き換えて上げ直すと、アカウントだけにある項目はこの PC の層の墓標（null）になり、組んだ値は頂と同じ（アカウントの項目が戻らない）`,
+        sameJson(topOf(base), { a: V(false), b: V(50) }) && sameJson(topOf(next), { c: V(2) }) && sameJson(hostLayer(next), { c: V(2), a: null, b: null }), JSON.stringify(next?.scopes));
+      t.ok(`墓標 ${KEY}: 印は頂に書かず、アカウントの層は変わらず、取り込みは 1 回で揃う`,
+        sameJson(next[KEY], { c: V(2) }) && sameJson(layersOf(next).account, layersOf(base).account) && importTop(next) === null);
+      t.ok(`墓標 ${KEY}: 頂が空のオブジェクトに書き換えられても、アカウントの項目は戻らない`,
+        sameJson(topOf(importTop({ ...base, [KEY]: {} })?.prefs), {}));
+      // 前の版が頂から丸ごと消した形（キー全体の墓標）は、頂にオブジェクトが戻ったら項目ごとの墓標に置き換わる
+      const gone = importTop((() => { const p = { ...base }; delete p[KEY]; return p; })())?.prefs;
+      t.ok(`墓標 ${KEY}: 頂から消すとキー全体の墓標（前の版の形）で、頂にオブジェクトが戻ると項目ごとの墓標に置き換わる`,
+        hostLayer(gone) === null && topOf(gone) === undefined && sameJson(hostLayer(importTop({ ...gone, [KEY]: { c: V(1) } })?.prefs), { c: V(1), a: null, b: null }));
+
+      // ↺: キーごと外すと墓標もすべて消えてアカウントの値が戻り、項目だけ外すとその項目だけ戻る
+      const whole = withoutScopedValue(next, [KEY], undefined, { scope: HOST });
+      t.ok(`墓標 ${KEY}: この PC の範囲を ↺ すると、墓標もこの PC の値も消えて、アカウントの値が効く`,
+        !Object.hasOwn(layersOf(whole).host, KEY) && sameJson(whole[KEY], { a: V(false), b: V(50) }) && sameJson(topOf(whole), { a: V(false), b: V(50) }));
+      const oneBack = withoutScopedValue(next, [KEY], undefined, { scope: HOST, item: 'a' });
+      t.ok(`墓標 ${KEY}: 項目を ↺ すると、その項目の墓標だけが消えてアカウントの値が戻り、ほかの項目・墓標は残る`,
+        sameJson(hostLayer(oneBack), { c: V(2), b: null }) && sameJson(oneBack[KEY], { a: V(false), c: V(2) }));
+      const lastBack = withoutScopedValue(withoutScopedValue(next, [KEY], undefined, { scope: HOST, item: 'a' }), [KEY], undefined, { scope: HOST, item: 'b' });
+      t.ok(`墓標 ${KEY}: 項目の ↺ で層に項目が無くなれば、層のキーごと消える`,
+        sameJson(hostLayer(withoutScopedValue(lastBack, [KEY], undefined, { scope: HOST, item: 'c' })), undefined));
+
+      // アカウントがあとで変わっても、墓標の項目は外れたまま。アカウントから消えた項目の墓標は消える。アカウントに足した項目は継ぐ
+      const changed = withScopedValue(next, KEY, { a: V(true), b: V(60), d: V('new') }, undefined, { scope: ACCOUNT });
+      t.ok(`墓標 ${KEY}: アカウントが後で値を変えても、墓標の項目は外れたまま（足した項目は継ぐ）`, sameJson(topOf(changed), { c: V(2), d: V('new') }) && sameJson(hostLayer(changed), { c: V(2), a: null, b: null }),
+        JSON.stringify(layersOf(changed)));
+      const shrunk = withScopedValue(next, KEY, { a: V(true) }, undefined, { scope: ACCOUNT });
+      t.ok(`墓標 ${KEY}: アカウントから項目が消えたら、その項目の墓標も消える`, sameJson(hostLayer(shrunk), { c: V(2), a: null }) && sameJson(topOf(shrunk), { c: V(2) }));
+
+      // 同期などで、層の値（null の項目を含む）が頂として届いても、null は無いのと同じで、頂のオブジェクトに入れ直さない
+      const carried = importTop({ ...next, [KEY]: { c: V(2), a: null, b: null } })?.prefs ?? next;
+      t.ok(`墓標 ${KEY}: null の項目を含む値が頂に届いても、無い項目として墓標に取り込み、アカウントの層に null を置かない`,
+        sameJson(topOf(carried), { c: V(2) }) && sameJson(hostLayer(carried), { c: V(2), a: null, b: null }) && Object.values(layersOf(carried).account[KEY] ?? {}).every((v) => v !== null));
+
+      // 乱数: アカウント・この PC の層・前の版が書き換えた頂を作り、組んだ値が頂と同じ・墓標はアカウントにあって頂に無い項目だけ・2 回目は何もしない
+      const c = collector();
+      for (let i = 0; i < CASES; i++) {
+        const rand = mulberry32(SEED + 4099 + i);
+        const some = (p) => Object.fromEntries(POOL.filter(() => rand() < p).map((f) => [f, V(Math.floor(rand() * 3))]));
+        let p = withAccount(some(0.5));
+        if (rand() < 0.5) p = importTop({ ...p, [KEY]: { ...p[KEY], ...some(0.4) } })?.prefs ?? p;   // この PC が自分の項目を持つ
+        const top = some(0.5);
+        const edited = { ...p, [KEY]: rand() < 0.15 ? {} : top };
+        const out = importTop(edited)?.prefs ?? edited;
+        const account = layersOf(out).account[KEY] ?? {};
+        const marks = Object.entries(hostLayer(out) ?? {}).filter(([, v]) => v === null).map(([f]) => f).sort();
+        const at = `case ${i}: ${canon(layersOf(p))} -> ${canon(edited[KEY])} => ${canon(layersOf(out))}`;
+        c.check('組んだ値は頂と同じ', sameJson(topOf(out) ?? {}, edited[KEY]), at);
+        c.check('墓標はアカウントにあって頂に無い項目だけ', sameJson(marks, Object.keys(account).filter((f) => !Object.hasOwn(edited[KEY], f)).sort()), at);
+        c.check('2 回目は何もしない・頂は変わらない', importTop(out) === null && sameJson(out[KEY], edited[KEY]), at);
+        c.check('アカウントの層は変わらず、null を置かない', sameJson(account, layersOf(p).account[KEY] ?? {}) && Object.values(account).every((v) => v !== null), at);
+        c.check('キーごとの ↺ でアカウントの値に戻る', sameJson(topOf(withoutScopedValue(out, [KEY], undefined, { scope: HOST })), layersOf(p).account[KEY]), at);
+      }
+      c.report({ ok: (name, ok, detail) => t.ok(`墓標 ${KEY}（乱数 ${CASES} 例）: ${name}`, ok, detail) });
+    }
+    // 委譲の設定の書き込み口（applyRoutingSettings と同じ）: 墓標を残し、項目を変える・↺ すると、その項目の墓標が消える。墓標の項目は効く値から外れる
+    {
+      const account = withScopedValue(migrated({}, []), 'delegationRouting', { enabled: false, avoidPercent: 50 }, undefined, { scope: ACCOUNT });
+      const prefs = importTop({ ...account, delegationRouting: { paceLimit: 2 } }).prefs;
+      const save = (p, patch) => {
+        const { own, settings } = layerRouting(p, patch, { scope: HOST });
+        return { settings, prefs: withScopedValue(p, 'delegationRouting', Object.keys(own).length ? own : null, undefined, { scope: HOST }) };
+      };
+      const viaOther = save(prefs, { paceLimit: 3 });
+      t.ok('墓標（委譲の設定）: ほかの項目を書き換えても墓標は残り、効く値はアカウントの墓標の項目を継がない（enabled・avoidPercent は既定）',
+        sameJson(layersOf(viaOther.prefs).host.delegationRouting, { paceLimit: 3, enabled: null, avoidPercent: null })
+          && viaOther.settings.enabled === true && viaOther.settings.avoidPercent === 80 && viaOther.settings.paceLimit === 3
+          && sameJson(viaOther.prefs.delegationRouting, { paceLimit: 3 }));
+      const viaSet = save(prefs, { enabled: true });
+      t.ok('墓標（委譲の設定）: 墓標の項目に値を書くと、その項目の墓標は値になる（ほかの墓標は残る）',
+        sameJson(layersOf(viaSet.prefs).host.delegationRouting, { paceLimit: 2, enabled: true, avoidPercent: null }) && sameJson(viaSet.prefs.delegationRouting, { enabled: true, paceLimit: 2 }));
+      const viaReset = save(prefs, { avoidPercent: null });
+      t.ok('墓標（委譲の設定）: 項目に null を書く（その項目の ↺）と、墓標が消えてアカウントの値が戻る（ほかの墓標は残る）',
+        sameJson(layersOf(viaReset.prefs).host.delegationRouting, { paceLimit: 2, enabled: null }) && viaReset.settings.avoidPercent === 50 && viaReset.settings.enabled === true
+          && sameJson(viaReset.prefs.delegationRouting, { avoidPercent: 50, paceLimit: 2 }));
+      const accountWrite = layerRouting(prefs, { avoidPercent: 70 }, { scope: ACCOUNT });
+      t.ok('墓標（委譲の設定）: アカウントの範囲の書き込みには墓標を持ち込まない', !Object.values(accountWrite.own).includes(null) && accountWrite.own.avoidPercent === 70 && accountWrite.own.enabled === false);
+    }
   }
 
   // ---- 層を書く口: フォルダーの件数の上限・優先順位と出どころ

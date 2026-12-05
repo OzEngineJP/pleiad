@@ -71,12 +71,13 @@ const copy = (value) => (value === undefined ? undefined : structuredClone(value
 const present = (value) => value !== null && value !== undefined;
 const norm = (value) => (present(value) ? value : undefined);
 
-/** 入切だけを残した形（入切の無い項目・数は落とす）。入切の無ければ undefined */
+/** 入切だけを残した形（入切の無い項目・数は落とし、null の項目は墓標として残す）。無ければ undefined */
 function enabledOnly(value) {
   if (!isObject(value)) return undefined;
   const out = {};
   for (const [field, v] of Object.entries(value)) {
-    if (field === 'enabled') { if (typeof v === 'boolean') out.enabled = v; }
+    if (v === null) out[field] = null;   // 項目の墓標（この PC の層で、アカウントの項目を外す印）
+    else if (field === 'enabled') { if (typeof v === 'boolean') out.enabled = v; }
     else if (isObject(v) && typeof v.enabled === 'boolean') out[field] = { enabled: v.enabled };
   }
   return Object.keys(out).length ? out : undefined;
@@ -101,8 +102,22 @@ function stackFields(...layers) {
 /** 項目ごとに重ねるキーの、どの層にも無いときの項目の既定（出どころを項目ごとに出すとき・取り込みで「既定と同じ」を層に置かないときに使う） */
 const FIELD_DEFAULTS = Object.freeze({ autoCompaction: Object.freeze(fieldsOf({ autoCompaction: DEFAULT_COMPACTION_SETTINGS }, 'autoCompaction')) });
 
-/** 前の版の墓標（この PC の層の null）。項目ごとに重ねるキーでは新しく置かない */
+/** 前の版の墓標（この PC の層の null）。キー全体の墓標は、頂が空のまま消えたときの前の版の形で、新しくは置かない */
 const tombstone = (layer, key) => own(layer, key) && layer[key] === null;
+
+/**
+ * 項目の墓標（この PC の層のオブジェクトの中で、項目の値が null）: アカウントにあって頂に無い項目を、この PC では外す印。
+ * 頂には書かない（前の版は頂だけを読む）。置くのは、頂のオブジェクトにその項目が無く、広い層（アカウント）にあるときだけで、
+ * その項目を持ち直す・項目を ↺ する・キーごと ↺ すると消える。広い層（アカウント）には置かない
+ */
+export const itemMarks = (layer, key) => (isObject(layer?.[key]) ? Object.entries(layer[key]).filter(([, v]) => v === null).map(([field]) => field) : []);
+
+/** 重ねた項目から、この PC の層の墓標の項目を外す */
+function withoutMarked(fields, layer, key) {
+  if (!fields) return fields;
+  for (const field of itemMarks(layer, key)) delete fields[field];
+  return Object.keys(fields).length ? fields : undefined;
+}
 
 /** 移行が済んで層があるか（無ければ頂だけの前の形として読む） */
 export const scoped = (prefs) => isObject(prefs) && Array.isArray(prefs.migrations) && prefs.migrations.includes(SETTING_SCOPES);
@@ -190,11 +205,18 @@ function composeKey({ account, host }, key) {
     const wide = scopes.includes(ACCOUNT) ? norm(account[key]) : undefined;
     if (narrow === null) return undefined;   // 前の版の墓標
     // 入切だけを層に持つキーは、層の入切だけを重ねる（入切の無い値・壊れた値は無いのと同じ。頂の側は recompose が残す）
-    if (NUMBERS_AT_TOP.has(key)) return stackFields(layerObject(key, wide), layerObject(key, narrow));
+    if (NUMBERS_AT_TOP.has(key)) {
+      const only = stackFields(layerObject(key, wide), layerObject(key, narrow));
+      const kept = scopes.includes(HOST) ? withoutMarked(only, host, key) : only;
+      // 項目が全部この PC で外されているときは、空のオブジェクト（頂が空のオブジェクトに書き換えられた形）
+      return kept ?? (scopes.includes(HOST) && itemMarks(host, key).length ? {} : undefined);
+    }
     // オブジェクトでない値（壊れた設定）は前と同じに、狭い層のものを丸ごと使う
     if (present(narrow) && !isObject(narrow)) return copy(narrow);
     if (present(wide) && !isObject(wide)) return narrow === undefined ? copy(wide) : (stackFields(layerObject(key, narrow)) ?? {});
-    return stackFields(layerObject(key, wide), layerObject(key, narrow)) ?? (isObject(wide) || isObject(narrow) ? {} : undefined);
+    const stackedFields = stackFields(layerObject(key, wide), layerObject(key, narrow));
+    const stacked = scopes.includes(HOST) ? withoutMarked(stackedFields, host, key) : stackedFields;
+    return stacked ?? (isObject(wide) || isObject(narrow) ? {} : undefined);
   }
   if (scopes.includes(HOST) && own(host, key)) return copy(normalizeValue(key, host[key]));
   if (scopes.includes(ACCOUNT)) return copy(normalizeValue(key, account[key]));
@@ -273,23 +295,27 @@ function importBackends(prefs, account, host, pin) {
 }
 
 /**
- * 項目ごとに重ねるキーの取り込み: この PC の層には、頂の項目のうちアカウントの値と違うものだけを置く（この PC が持っていて同じなら動かさない）。
- * 頂に無い項目はこの PC の層から外す。空になれば層のキーごと外す。前の版の墓標は、頂が空のままなら残し、頂に値が出たら外す。
+ * 項目ごとに重ねるキーの取り込み（頂がオブジェクトのとき）: この PC の層には、頂の項目のうちアカウントの値と違うものだけを置く
+ * （この PC が持っていて同じなら動かさない）。頂に無い項目は、この PC の層から外し、アカウントにあれば墓標（null）を置く
+ * （アカウントの項目が層から組み直した値に残らないように）。すでにある墓標は、頂に項目が出るまで残す（アカウントが後で値を変えても外れたまま）。
+ * 空になれば層のキーごと外す。前のキー全体の墓標は、頂がオブジェクトになったら項目ごとの形に置き換える。
  */
 function importFields(prefs, key, account, host) {
   const desired = fieldsOf(prefs, key);
-  if (tombstone(host, key)) {
-    if (!Object.keys(desired).length) return;
-    delete host[key];
-  }
-  const wide = stackFields(FIELD_DEFAULTS[key], fieldsOf(account, key)) ?? {};
+  if (tombstone(host, key)) delete host[key];
+  const wide = fieldsOf(account, key);
+  const compare = stackFields(FIELD_DEFAULTS[key], wide) ?? {};
   const narrow = fieldsOf(host, key);
   const next = {};
   for (const [field, value] of Object.entries(desired)) {
     if (own(narrow, field) && isDeepStrictEqual(narrow[field], value)) next[field] = copy(value);
-    else if (!isDeepStrictEqual(wide[field], value)) next[field] = copy(value);
+    else if (!isDeepStrictEqual(compare[field], value)) next[field] = copy(value);
   }
-  if (!Object.keys(next).length) delete host[key];
+  // 墓標: 頂に項目が無く、アカウントにあるものだけ（アカウントから項目が消えた墓標は要らない）
+  for (const field of Object.keys(wide)) if (!Object.hasOwn(desired, field)) next[field] = null;
+  // 頂が空のオブジェクトで、アカウントの値がオブジェクトでないときは、空のオブジェクトを置く（組み直しが頂と同じになる）
+  if (!Object.keys(next).length && !Object.keys(desired).length && !isObject(account[key])) host[key] = {};
+  else if (!Object.keys(next).length) delete host[key];
   else if (!isDeepStrictEqual(host[key], next)) host[key] = next;
 }
 
@@ -308,7 +334,7 @@ export function importTop(prefs, { pin = null } = {}) {
   for (const key of TOP_KEYS) {
     if (key === 'backends') { importBackends(prefs, account, host, pin); continue; }
     const scopes = SCOPE_TABLE[key];
-    if (isFieldKey(key) && scopes.includes(HOST) && scopes.includes(ACCOUNT) && Object.keys(fieldsOf(prefs, key)).length) { importFields(prefs, key, account, host); continue; }
+    if (isFieldKey(key) && scopes.includes(HOST) && scopes.includes(ACCOUNT) && isObject(prefs[key])) { importFields(prefs, key, account, host); continue; }
     const want = normalizeValue(key, prefs[key]);
     if (!scopes.includes(HOST)) {
       if (!isDeepStrictEqual(normalizeValue(key, account[key]), want)) { if (want === undefined) delete account[key]; else account[key] = copy(want); }
@@ -339,16 +365,28 @@ function setField(layer, key, value) {
   else delete layer[key];
 }
 
-/** 項目ごとに重ねるキーの層への書き込み: その層で持つ項目（null の項目は外す）。項目が無ければ層のキーごと外す */
-function setFields(layer, key, value) {
+/**
+ * 項目ごとに重ねるキーの層への書き込み: その層で持つ項目（null の項目は外す）。項目が無ければ層のキーごと外す。
+ * marks（この PC の層だけ）を付けると、null の項目を墓標として残す（広い層の項目をこの PC では外す印。置く・外すのは呼ぶ側が決める）
+ */
+function setFields(layer, key, value, { marks = false } = {}) {
   const fields = fieldsOf({ [key]: value }, key);
+  if (marks && isObject(value)) for (const [field, v] of Object.entries(value)) if (v === null) fields[field] = null;
   if (Object.keys(fields).length) layer[key] = fields;
   else delete layer[key];
 }
 
+/** この PC の層の墓標のうち、アカウントに項目があるものだけを残す（アカウントから消えた項目の墓標は要らない） */
+function pruneMarks(host, account, key) {
+  if (!isObject(host[key])) return;
+  const wide = fieldsOf(account, key);
+  for (const field of itemMarks(host, key)) if (!Object.hasOwn(wide, field)) delete host[key][field];
+  if (!Object.keys(host[key]).length) delete host[key];
+}
+
 /** setPref と同じ形で、層の key と backends[backendId][key] を書く。null は消す（広い層を継ぐ） */
-function writeLayer(layer, key, value, backendId) {
-  if (isFieldKey(key)) { setFields(layer, key, value); return; }
+function writeLayer(layer, key, value, backendId, { marks = false } = {}) {
+  if (isFieldKey(key)) { setFields(layer, key, value, { marks }); return; }
   setField(layer, key, value);
   if (backendId && PER_BACKEND_KEYS.includes(key)) {
     const previous = isObject(layer.backends) ? layer.backends[backendId] : Object.fromEntries(['mode', 'model'].filter((k) => present(layer[k])).map((k) => [k, layer[k]]));
@@ -404,7 +442,8 @@ export function withScopedValue(prefs, key, value, backendId, { scope, folder } 
   const layers = layersOf(prefs);
   const next = { account: structuredClone(layers.account), host: structuredClone(layers.host), folders: structuredClone(layers.folders) };
   if (scope === FOLDER) touchFolder(next.folders, folder, (row) => writeLayer(row, key, value, backendId));
-  else writeLayer(scope === HOST ? next.host : next.account, key, value, backendId);
+  else writeLayer(scope === HOST ? next.host : next.account, key, value, backendId, { marks: scope === HOST });
+  if (isFieldKey(key) && scope !== FOLDER) pruneMarks(next.host, next.account, key);
   return recompose(prefs, next, scope === ACCOUNT ? [key, 'backends'] : scope === HOST ? [key] : []);
 }
 
@@ -428,11 +467,17 @@ function inheritedFields(prefs, key, { scope = HOST } = {}) {
  */
 export function layerFields(prefs, key, { scope = HOST, folder, patch, all } = {}) {
   const mine = ownFields(prefs, key, { scope, folder });
-  if (patch !== undefined) return { ...mine, ...fieldsOf({ [key]: patch }, key) };
+  const marks = ownMarks(prefs, key, { scope });
+  const withMarks = (fields) => { for (const field of marks) if (!Object.hasOwn(fields, field)) fields[field] = null; return fields; };
+  if (patch !== undefined) {
+    // 項目を変えるとその項目の墓標は外れ、null の項目（その項目の ↺）は項目も墓標も外す
+    if (isObject(patch)) for (const field of Object.keys(patch)) { const at = marks.indexOf(field); if (at >= 0) marks.splice(at, 1); }
+    return withMarks({ ...mine, ...fieldsOf({ [key]: patch }, key) });
+  }
   const inherited = inheritedFields(prefs, key, { scope });
   const out = { ...mine };
-  for (const [field, value] of Object.entries(fieldsOf({ [key]: all }, key))) if (own(mine, field) || !isDeepStrictEqual(inherited[field], value)) out[field] = value;
-  return out;
+  for (const [field, value] of Object.entries(fieldsOf({ [key]: all }, key))) if (own(mine, field) || !isDeepStrictEqual(inherited[field], value)) { out[field] = value; const at = marks.indexOf(field); if (at >= 0) marks.splice(at, 1); }
+  return withMarks(out);
 }
 
 /** 項目ごとに重ねるキーの、項目ごとの出どころ（範囲から広い方へ、その項目を持つ最初の層。無ければ既定）。項目は、層が持つ項目と既定の項目 */
@@ -441,30 +486,35 @@ export function fieldSources(prefs, key, { scope = HOST, folder } = {}) {
   const order = (scope === FOLDER ? [FOLDER, HOST, ACCOUNT] : scope === HOST ? [HOST, ACCOUNT] : [ACCOUNT]).filter((level) => SCOPE_TABLE[key].includes(level));
   const layerOf = (level) => (level === FOLDER ? layers.folders[folder] : level === HOST ? layers.host : layers.account);
   const names = new Set(Object.keys(FIELD_DEFAULTS[key] ?? {}));
+  const marked = scope === ACCOUNT ? [] : itemMarks(layers.host, key);   // この PC で外した項目は、アカウントの値が効かない
   for (const level of order) for (const field of Object.keys(fieldsOf(layerOf(level), key))) names.add(field);
   return Object.fromEntries([...names].map((field) => [field,
-    order.find((level) => Object.hasOwn(fieldsOf(layerOf(level), key), field) || (level === HOST && tombstone(layers.host, key))) ?? DEFAULT]));
+    order.find((level) => (Object.hasOwn(fieldsOf(layerOf(level), key), field) && !(level === ACCOUNT && marked.includes(field))) || (level === HOST && tombstone(layers.host, key))) ?? DEFAULT]));
+}
+
+/** 項目ごとに重ねるキーについて、この PC の層の墓標の項目（この PC の範囲だけ。ほかの範囲・層が無い前の形は空）。書く前に、墓標を残すために使う */
+export function ownMarks(prefs, key, { scope = HOST } = {}) {
+  return scope === HOST && scoped(prefs) ? itemMarks(layersOf(prefs).host, key) : [];
 }
 
 /**
  * 範囲の層から keys を外した prefs を返す（同期・純粋）。その範囲は自分の値を持たなくなり、広い範囲の値（無ければ既定）が効く。
  * host の範囲も層から直接外す（頂へ null を書くと、広い層に値があるとき墓標になって「既定」に固まるため）。
+ * item を渡すと、項目ごとに重ねるキー（FIELD_KEYS）はその層のその項目だけを外す（項目の値も墓標も。ほかの項目は残す。項目が無くなれば層のキーごと外す）。
+ * キーごと外すと、この PC の層の墓標もすべて消える
  */
 export function withoutScopedValue(prefs, keys, backendId, { scope, folder, item } = {}) {
   assertScope(scope, folder);
   const layers = layersOf(prefs);
   const next = { account: structuredClone(layers.account), host: structuredClone(layers.host), folders: structuredClone(layers.folders) };
-  // item（項目ごとに重ねるキーの 1 項目）を渡したら、その層のその項目だけを外す（ほかの項目は残す）。項目が無くなれば層のキーごと外す
-  const dropItem = (layer, key) => {
-    const fields = fieldsOf(layer, key);
-    delete fields[item];
-    if (Object.keys(fields).length) layer[key] = fields;
-    else delete layer[key];
-  };
   const clear = (layer) => {
-    const only = item !== undefined ? keys.filter(isFieldKey) : [];
-    for (const key of only) dropItem(layer, key);
-    clearLayer(layer, keys.filter((key) => !only.includes(key)), backendId);
+    const whole = item === undefined ? keys : keys.filter((key) => !isFieldKey(key));
+    for (const key of keys) {
+      if (whole.includes(key)) continue;
+      if (isObject(layer[key])) delete layer[key][item];
+      if (!isObject(layer[key]) || !Object.keys(layer[key]).length) delete layer[key];   // キー全体の墓標・壊れた値は項目を外すとなくなる
+    }
+    clearLayer(layer, whole, backendId);
   };
   if (scope === FOLDER) {
     if (isObject(next.folders[folder])) {
