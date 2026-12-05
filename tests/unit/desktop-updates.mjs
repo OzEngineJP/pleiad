@@ -307,13 +307,11 @@ export default async function(t) {
       };
       const bridgeFile = path.join(dir, 'bridge-update.json');
       const bridged = new Updates({ updater: bridgeUpdater, version: '0.2.0', file: bridgeFile, enabled: true, install: async () => {}, bridge: fakeBridge, prepareCheck: async () => ({ authenticated: false, bridgeFeed: async () => null }) });
-      bridged.state.autoDownload = false;
+      // 自動ダウンロードはいつもオン: 橋の版も、見つけたら electron-updater に確認させず橋で取る
       await bridged.command('check');
-      t.ok('Bridge offer is shown as available without asking electron-updater', bridged.snapshot().phase === 'available' && bridged.snapshot().target === '0.9.0' && bridgeUpdater.checks === 0);
+      t.ok('Bridge offer is downloaded through the bridge without asking electron-updater', bridged.snapshot().phase === 'downloaded' && bridged.snapshot().target === '0.9.0' && bridgeUpdater.checks === 0);
       t.ok('The bridge sees the prepared feed accessor and the prerelease flag', typeof seenPrepared[0][0].bridgeFeed === 'function' && seenPrepared[0][1].allowPrerelease === false);
-      t.ok('Not yet downloaded: not bridged', bridged.bridged === false);
-      await bridged.command('download');
-      t.ok('Bridge download reports progress and ends downloaded and bridged', bridged.snapshot().phase === 'downloaded' && bridged.snapshot().progress === 100 && bridgeDownloads === 1 && bridgeUpdater.downloads === 0 && bridged.bridged === true);
+      t.ok('Bridge download reports progress and ends downloaded and bridged', bridged.snapshot().progress === 100 && bridgeDownloads === 1 && bridgeUpdater.downloads === 0 && bridged.bridged === true);
       await bridged.command('check');
       t.ok('A recheck keeps the downloaded bridge version', bridged.snapshot().phase === 'downloaded' && bridged.snapshot().target === '0.9.0' && bridged.bridged === true && bridgeDownloads === 1);
       offerNow = null;
@@ -328,31 +326,26 @@ export default async function(t) {
 
       // 橋に入らない（offer が無い）ときは今までどおり
       const plain = new Updates({ updater: new FakeUpdater(), version: '0.1.0', file: path.join(dir, 'bridge-plain.json'), enabled: true, install: async () => {}, bridge: { check: async () => null, download: async () => { throw new Error('must not be called'); } } });
-      plain.state.autoDownload = false;
       await plain.command('check');
-      t.ok('Without an offer the electron-updater path is unchanged', plain.snapshot().phase === 'available' && plain.snapshot().target === '0.2.0' && plain.bridged === false && plain.updater.checks === 1);
-      await plain.command('download');
-      t.ok('Without an offer download goes to electron-updater', plain.updater.downloads === 1 && plain.bridged === false);
+      t.ok('Without an offer the electron-updater path is unchanged', plain.snapshot().target === '0.2.0' && plain.bridged === false && plain.updater.checks === 1);
+      t.ok('Without an offer download goes to electron-updater', plain.snapshot().phase === 'downloaded' && plain.updater.downloads === 1 && plain.bridged === false);
       const noBridge = new Updates({ updater: new FakeUpdater(), version: '0.1.0', file: path.join(dir, 'bridge-none.json'), enabled: true, install: async () => {} });
       await noBridge.command('check');
       t.ok('No bridge object at all (Windows, Linux, dev): unchanged', noBridge.bridged === false && noBridge.snapshot().target === '0.2.0');
 
       // 失敗: 確かめ・展開は DMG から入れ直す案内、取る段階の失敗は回線の問題
       const failing = new Updates({ updater: new FakeUpdater(), version: '0.2.0', file: path.join(dir, 'bridge-fail.json'), enabled: true, install: async () => {}, bridge: { ...fakeBridge, check: async () => ({ version: '0.9.0' }) } });
-      failing.state.autoDownload = false;
-      await failing.command('check');
       failDownload = Object.assign(new Error('secret zip detail'), { bridgeStep: 'verify', guidanceUrl: 'https://github.com/example/releases/releases/latest' });
-      await rejects('A failed verification stops the bridge download', () => failing.command('download'));
+      await rejects('A failed verification stops the bridge download', () => failing.command('check'));
       t.ok('Verification failure shows the DMG guidance with the link and hides raw details', failing.snapshot().phase === 'error' && failing.snapshot().error === tr('update.bridgeFailed', { url: 'https://github.com/example/releases/releases/latest' }) && !failing.snapshot().error.includes('secret') && failing.bridged === false);
       failDownload = Object.assign(new Error('socket hang up'), { bridgeStep: 'download' });
-      await rejects('A failed fetch stops the bridge download', () => failing.command('check').then(() => failing.command('download')));
+      await rejects('A failed fetch stops the bridge download', () => failing.command('check'));
       t.ok('A network failure while fetching is the plain network message', failing.snapshot().error === tr('update.networkFailed'));
       t.ok('The bridge strings exist in both languages', tr('update.bridgeRestored', { url: 'https://example.com' }).includes('https://example.com') && tr('update.bridgeOpenPage').length > 0 && tr('update.bridgeClose').length > 0 && tr('update.bridgeRestoredTitle').length > 0);
 
-      // 設定を追従する: 自動確認・自動ダウンロードが入っていれば、橋の版も確認→取得まで進む
+      // 自動確認・自動ダウンロードはいつもオン: 橋の版も確認→取得まで進む
       const auto = new Updates({ updater: new FakeUpdater(), version: '0.2.0', file: path.join(dir, 'bridge-auto.json'), enabled: true, install: async () => {}, bridge: { ...fakeBridge, check: async () => ({ version: '0.9.0' }) } });
       failDownload = null; bridgeDownloads = 0;
-      auto.state.autoDownload = true;
       await auto.command('check');
       t.ok('With automatic download on, the bridge version is downloaded after the check', auto.snapshot().phase === 'downloaded' && auto.bridged === true && bridgeDownloads === 1);
     }

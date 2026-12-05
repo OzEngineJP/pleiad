@@ -23,7 +23,7 @@ class Updates extends EventEmitter {
   /**
    * bridge: mac の橋（desktop/mac-bridge.cjs の createMacBridge。{ check(prepared, { allowPrerelease }), download(offer, onProgress) }）。
    * 配布先に pleiad-mac.yml があって、別の製品 id の版が出ているときだけ、electron-updater の代わりにこれが確認・取得を受け持つ。
-   * 設定（自動で確認・自動でダウンロード・「再起動して更新」）は同じものに従う。無ければ、今までどおり
+   * 確認・取得は自動（常にオン）で、入れ替えは「再起動して更新」。無ければ、今までどおり
    */
   constructor({ updater, version, file, enabled, install, prepareCheck = async () => {}, store = false, bridge = null }) {
     super();
