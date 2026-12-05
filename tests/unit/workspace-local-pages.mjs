@@ -622,6 +622,27 @@ async function hostStopTests(t, pcDir, plusDir) {
     interrupted.code === 'MOVE_INCOMPLETE' && resumedRunning?.stoppable === false &&
     resumedAnswer.stopping === false && resumedAnswer.stoppable === false && resumedOutcome.to === 'pc' &&
     titled(pcDir, '写しを書いたあとに再開するページ').length === 1 && titled(plusDir, '写しを書いたあとに再開するページ').length === 0);
+
+  // While a move runs, a second move and a give-up are refused with CONFLICT and leave the running move as it is
+  const busy = tree(plusDir, '走っている間に割り込まれるページ');
+  const other = tree(plusDir, '割り込もうとするページ');
+  const busyKey = randomUUID();
+  plus.fail.set('deletePage', () => offline());
+  const stopped = await moves.move({ pageIds: [busy.root.id], to: 'pc', requestId: busyKey }).catch(error => error);
+  plus.reset();
+  const running = hold(operation => operation === 'deletePage');
+  const busyMove = moves.move({ pageIds: [busy.root.id], to: 'pc', requestId: busyKey }).catch(error => error);
+  await running.arrived;
+  const second = await moves.move({ pageIds: [other.root.id], to: 'pc', requestId: randomUUID() }).catch(error => error);
+  const gaveUp = await moves.abandon({ requestId: busyKey }).catch(error => error);
+  const still = moves.status().running;
+  const busyOutcome = (running.release(), await busyMove);
+  t.ok('走っている間の 2 つ目の移動とやめるは CONFLICT（Another move is running）で断られ、走っている移動は書き換わらない',
+    stopped.code === 'MOVE_INCOMPLETE' && second.code === 'CONFLICT' && /Another move is running/.test(second.message) &&
+    gaveUp.code === 'CONFLICT' && /Another move is running/.test(gaveUp.message) &&
+    still?.requestId === busyKey && still.to === 'pc' && busyOutcome.to === 'pc' &&
+    titled(pcDir, '走っている間に割り込まれるページ').length === 1 && titled(plusDir, '割り込もうとするページ').length === 1 &&
+    titled(pcDir, '割り込もうとするページ').length === 0 && moves.status().running === null);
 }
 
 export default async function (t) {

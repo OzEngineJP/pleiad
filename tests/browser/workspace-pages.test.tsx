@@ -399,6 +399,19 @@ test('a failed export shows the reason and leaves the result on screen', async (
   expect(within(done).getByRole('button', { name: 'workspacePages.move.open' })).toBeTruthy();
 });
 
+test('a move refused because another one is running says so in the screen\'s own words, not the host\'s English', async () => {
+  const fake = moveHost();
+  const dialog = await openMove(fake);
+  await within(dialog).findByText('workspacePages.move.whatMoves');
+  fake.holdNext();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  await act(async () => { fake.stopMove(Object.assign(new Error('Another move is running. Wait for it to finish.'), { code: 'CONFLICT' })); });
+  const refused = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect((await within(refused).findByRole('alert')).textContent).toBe('workspacePages.move.anotherRunning');
+  expect(within(refused).queryByText(/Another move is running/)).toBeNull();
+});
+
 test('a failed move keeps its request ID so that pressing move again finishes the same move', async () => {
   const fake = moveHost();
   const dialog = await openMove(fake);

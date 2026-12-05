@@ -32,6 +32,15 @@ const DOWNLOAD_URL_REVOKE_MS = 1000; // wait: ブラウザーが保存要求を�
 const other = (place: Place): Place => place === 'pc' ? 'plus' : 'pc';
 const moveTo = (place: Place) => t(place === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus');
 
+/** The host refuses in English; these three are what a person meets in ordinary use, so the screen says them in its own words */
+function moveFailure(failed: unknown) {
+  const text = (failed as Error | undefined)?.message ?? '';
+  if (text.startsWith('Another move is running')) return t('workspacePages.move.anotherRunning');
+  if (text.startsWith('An earlier move of these pages has not finished')) return t('workspacePages.move.earlierUnfinished');
+  if (text.startsWith('Pages changed while they were being moved')) return t('workspacePages.move.changedWhileMoving');
+  return text || t('workspacePages.move.failed');
+}
+
 function cutText(entry: Cut) {
   if (entry.kind === 'relation') return t('workspacePages.move.cutRelation', { database: entry.database ?? '', property: entry.property ?? '' });
   if (entry.kind === 'column') return t('workspacePages.move.cutColumn', { database: entry.database ?? '', property: entry.property ?? '' });
@@ -207,7 +216,7 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
     } catch (failed) {
       setRunning(undefined);
       const code = (failed as { code?: string }).code;
-      setError(code === 'STOPPED' ? t('workspacePages.move.stopped') : (failed as Error).message || t('workspacePages.move.failed'));
+      setError(code === 'STOPPED' ? t('workspacePages.move.stopped') : moveFailure(failed));
       if (code === 'STOPPED') request.current = '';
       await refreshInterrupted();
       store.retry('tree');
@@ -240,7 +249,7 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
       setNotice(notes.length ? notes.join(' ') : t('workspacePages.move.givenUp'));
       store.retry('tree');
     } catch (failed) {
-      setError((failed as Error).message || t('workspacePages.move.failed'));
+      setError(moveFailure(failed));
     } finally { setAbandoning(false); }
   }
 
