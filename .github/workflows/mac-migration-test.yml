@@ -4,6 +4,7 @@ name: Mac migration test
 #   gh workflow run mac-migration-test.yml --ref main
 # 試験用の id（dev.pleiad.migtest.old → dev.pleiad.migtest.new）・製品名（PleiadMigTest）・データの置き場は、本物の Pleiad と重ならない
 # （scripts/mac-migtest/lib.mjs の assertMacMigtestIsolated が止める）。配布物には何も出さず、artifact（保存 7 日）にだけ置く。
+# artifact は 2 つ: mac-migtest-report（小さい結果。落ちても残る）と mac-migtest-artifacts（署名した 3 版。大きい）。結果を読むだけなら前者だけ落とす。
 on:
   workflow_dispatch:
 permissions:
@@ -78,27 +79,28 @@ jobs:
       - name: Run migration scenarios (a to e)
         timeout-minutes: 25
         run: node scripts/mac-migtest/runner.mjs
+      # 結果（項目ごと・確かめごと・片付けの警告）。落ちた項目の詳しい記録（プロセスの出力・Squirrel と ShipIt の記録・フォルダーの中身）は、
+      # 上の実行のステップのログに折りたたんで出る
       - name: Summary
         if: always()
-        run: |
-          if [ -f mac-migtest-report/summary.json ]; then
-            {
-              echo '### Mac migration test'
-              echo
-              node -e "const s = require('./mac-migtest-report/summary.json'); for (const r of s.results) console.log('- ' + (r.ok ? 'ok' : 'NOT OK') + ': ' + r.name + (r.ok ? '' : ' — ' + String(r.error).split('\n')[0]));"
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'No summary.json was produced; see the step logs.' >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: node scripts/mac-migtest/summary.mjs >> "$GITHUB_STEP_SUMMARY"
+      # 小さい結果だけの artifact（summary.json と項目ごとの JSON）。大きい成果物とは分け、落ちても必ず残す
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mac-migtest
-          if-no-files-found: error
+          name: mac-migtest-report
+          if-no-files-found: warn
           retention-days: 7
-          path: |
-            mac-migtest-artifacts/
-            mac-migtest-report/
+          path: mac-migtest-report/
+      # 署名・公証した 3 版（zip・dmg。1 GB 近い）。結果を読むだけなら要らない
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        timeout-minutes: 15
+        with:
+          name: mac-migtest-artifacts
+          if-no-files-found: warn
+          retention-days: 7
+          path: mac-migtest-artifacts/
       # 試験用の入れ先・Keychain の項目・プロセスは runner.mjs が片付けるが、途中で落ちた場合に備えて、試験用の名前だけを消す
       - name: Cleanup test leftovers
         if: always()

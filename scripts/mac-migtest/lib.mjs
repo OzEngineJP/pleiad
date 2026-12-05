@@ -3,14 +3,34 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 
-// 置き場の既定の名前は core/paths.cjs だけが持つ（tests/lint-data-paths.mjs）。差し替え先・重なりの検査にはそこから取る
-const realPaths = createRequire(import.meta.url)('../../core/paths.cjs');
-
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+const PATH_CONSTANTS = ['DATA_DIR_NAME', 'DEV_DATA_DIR_NAME', 'RUNTIME_DIR_NAME'];
+
+/**
+ * 本物の置き場の名前。置き場の既定の名前は core/paths.cjs だけが持つ（tests/lint-data-paths.mjs）ので、そこから取る。
+ * ただし build.mjs がこの checkout の core/paths.cjs を試験用の名前に書き換えた後は、ディスクの版から取ると試験用の名前になり、
+ * 「本物と重ならない」確かめが本物の名前を見失う。だから書き換える前の版（git の HEAD）から読む。
+ * git で読めずディスクの版が書き換え済みなら、黙って通さず投げる。
+ */
+export function realPathNames(root = repoRoot, { git = true } = {}) {
+  let text = null;
+  if (git) {
+    const shown = spawnSync('git', ['show', 'HEAD:core/paths.cjs'], { cwd: root, encoding: 'utf8' });
+    if (shown.status === 0 && shown.stdout) text = shown.stdout;
+  }
+  if (text === null) text = fs.readFileSync(path.join(root, 'core', 'paths.cjs'), 'utf8');
+  const names = PATH_CONSTANTS.map(constant => new RegExp(`^const ${constant} = '([^']+)';`, 'm').exec(text)?.[1]);
+  if (names.some(name => !name)) throw new Error('could not read the real data/runtime directory names from core/paths.cjs');
+  if (names.some(name => [MIGTEST.dataDirName, MIGTEST.runtimeDirName].includes(name))) {
+    throw new Error('core/paths.cjs is already rewritten for the migration test and its original could not be read (git HEAD)');
+  }
+  return names;
+}
 
 export const MIGTEST = Object.freeze({
   productName: 'PleiadMigTest',
@@ -37,22 +57,29 @@ export const VARIANTS = Object.freeze({
 export const feedBaseUrl = `http://${MIGTEST.feedHost}:${MIGTEST.feedPort}/`;
 export const fakeFeedBaseUrl = `${MIGTEST.fakeFeedOrigin}/pleiad-mac.yml`;
 
-const REAL = Object.freeze({
-  oldId: 'jp.ply.desktop',
-  newId: 'dev.pleiad.desktop',
-  productNames: ['Pleiad', 'Ply'],
-  keychainServices: ['Pleiad Safe Storage', 'agent-host Safe Storage', 'Pleiad Dev Safe Storage'],
-  pathNames: [realPaths.DATA_DIR_NAME, realPaths.DEV_DATA_DIR_NAME, realPaths.RUNTIME_DIR_NAME, '.pleiad', 'pleiad-runtime'],
-});
+// id・製品名・鍵束の項目はここに固定した本物の値（ソースの書き換えの影響を受けない）。置き場の名前だけは書き換える前のソースから取る。
+// この値は最初に読み込んだとき（build.mjs なら書き換える前）に決まり、runner.mjs は書き換え後の checkout でも git の HEAD から同じ値を得る
+export function realIdentity(root = repoRoot, options = {}) {
+  const [dataDir, devDataDir, runtimeDir] = realPathNames(root, options);
+  return Object.freeze({
+    oldId: 'jp.ply.desktop',
+    newId: 'dev.pleiad.desktop',
+    productNames: ['Pleiad', 'Ply'],
+    keychainServices: ['Pleiad Safe Storage', 'agent-host Safe Storage', 'Pleiad Dev Safe Storage'],
+    pathNames: [dataDir, devDataDir, runtimeDir, '.pleiad', 'pleiad-runtime'],
+  });
+}
+const REAL = realIdentity();
+const [REAL_DATA_DIR, , REAL_RUNTIME_DIR] = REAL.pathNames;
 
-/** 試験用の識別子・名前・置き場が本物と重ならないこと。重なれば投げる（CI が本物のデータ・Keychain に触れないための関所） */
-export function assertMacMigtestIsolated(names = MIGTEST) {
+/** 試験用の識別子・名前・置き場が本物と重ならないこと。重なれば投げる（CI が本物のデータ・Keychain に触れないための関所）。real は試験が差し替える */
+export function assertMacMigtestIsolated(names = MIGTEST, real = REAL) {
   const bad = [];
-  if ([REAL.oldId, REAL.newId].includes(names.oldId) || [REAL.oldId, REAL.newId].includes(names.newId)) bad.push('bundle id');
+  if ([real.oldId, real.newId].includes(names.oldId) || [real.oldId, real.newId].includes(names.newId)) bad.push('bundle id');
   if (names.oldId === names.newId) bad.push('test bundle ids are not distinct');
-  if (REAL.productNames.includes(names.productName)) bad.push('product name');
-  if (REAL.keychainServices.includes(names.keychainService)) bad.push('keychain service');
-  if (REAL.pathNames.includes(names.dataDirName) || REAL.pathNames.includes(names.runtimeDirName)) bad.push('data/runtime directory');
+  if (real.productNames.includes(names.productName)) bad.push('product name');
+  if (real.keychainServices.includes(names.keychainService)) bad.push('keychain service');
+  if (real.pathNames.includes(names.dataDirName) || real.pathNames.includes(names.runtimeDirName)) bad.push('data/runtime directory');
   if (/\bagent-host\b|\bply\b/i.test(`${names.oldId} ${names.newId} ${names.productName} ${names.dataDirName} ${names.runtimeDirName}`)) bad.push('legacy name in test names');
   if (bad.length) throw new Error(`mac migration test setup overlaps the real app: ${bad.join(', ')}`);
   return true;
@@ -82,8 +109,8 @@ export function patchMigtestSource(root = repoRoot) {
   assertMacMigtestIsolated();
   const patches = [];
   patches.push(patchFile(root, 'core/paths.cjs', text => {
-    let out = replaceOnce(text, `const DATA_DIR_NAME = '${realPaths.DATA_DIR_NAME}';`, `const DATA_DIR_NAME = '${MIGTEST.dataDirName}';`, 'data dir name');
-    out = replaceOnce(out, `const RUNTIME_DIR_NAME = '${realPaths.RUNTIME_DIR_NAME}';`, `const RUNTIME_DIR_NAME = '${MIGTEST.runtimeDirName}';`, 'runtime dir name');
+    let out = replaceOnce(text, `const DATA_DIR_NAME = '${REAL_DATA_DIR}';`, `const DATA_DIR_NAME = '${MIGTEST.dataDirName}';`, 'data dir name');
+    out = replaceOnce(out, `const RUNTIME_DIR_NAME = '${REAL_RUNTIME_DIR}';`, `const RUNTIME_DIR_NAME = '${MIGTEST.runtimeDirName}';`, 'runtime dir name');
     // macOS には LOCALAPPDATA が無い。open から起こしても環境変数を渡せないので、試験用ビルドでは専用の実行場所を焼き込む
     out = replaceOnce(out,
       '  return localAppData ? [path.join(localAppData, RUNTIME_DIR_NAME), path.join(localAppData, RUNTIME_FALLBACK_DIR)] : [];',
@@ -161,7 +188,9 @@ export function builderConfig(root, variant, outputDir) {
     version: variant.version,
     ...(variant.bridge ? { macBridge: { bundleId: MIGTEST.newId, teamId: MIGTEST.teamId, elevate: 'sudo' } } : {}),
   };
-  config.publish = [{ provider: 'generic', url: feedBaseUrl, channel: 'latest-mac' }];
+  // channel は書かない（既定の latest）。electron-updater は mac で channel に「-mac」を足して latest-mac.yml を取りに行く。
+  // channel: 'latest-mac' と書くと latest-mac-mac.yml を取りに行って 404 になり、同じ id の更新（a）が始まらない
+  config.publish = [{ provider: 'generic', url: feedBaseUrl }];
   config.generateUpdatesFilesForAllChannels = false;
   return config;
 }

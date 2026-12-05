@@ -96,6 +96,8 @@ const SUITES = [
   // バックエンドごとの内部呼出しの契約（偽の SDK / RPC で、ephemeral・道具/MCP/hooks の閉じ方・fail-closed）
   './unit/claude-internal-call.mjs',
   './unit/codex-internal-call.mjs',
+  // 内部呼出しの上限の印（error.backendLimit）: Claude・Codex・OpenCode が共通の形で投げる・上限でない失敗には付けない・心拍が次の候補へ進む
+  './unit/internal-limit-mark.mjs',
   // 履歴を残さない口の無い 4 backend の隔離: 使い捨てホーム/DB・道具と認証の閉じ方・ACP の結線と掃除
   './unit/backend-internal-isolation.mjs',
   // 旧内部会話の分類（durable 印だけ・チャンネル/スレッド無し）と、ネイティブ id から host の印を引く境界
@@ -229,6 +231,8 @@ const SUITES = [
   './unit/chrome-profiles.mjs',
   './unit/chrome-profiles-ui.mjs',
   './unit/browser-confirm.mjs',
+  // 操作の権限（ブラウザー・コンピューター・使ってよいプロフィール）: 移行・書く順・AI の操作で関所が緩まない
+  './unit/operation-access.mjs',
   // 会話の MCP の口を同じトークンで開き直す open({ token })（無停止の更新 2b-3）
   './unit/mcp-bridge-token.mjs',
   // ターンの札（無停止の更新 2b-2）: ctx → 札 → 復元の往復・秘密の隔離・上限・知らない版の拒否・途中送信の形

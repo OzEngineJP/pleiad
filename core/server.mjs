@@ -225,7 +225,7 @@ import { createChromeControl } from './chrome/control.mjs';
 import { createChromeScreencast } from './chrome/screencast.mjs';
 import { createBrowserSiteApprovals } from './browser-confirm.mjs';
 import { createBrowserBridge, BROWSER_MCP_PATH } from './browser-bridge.mjs';
-import { validBrowserPref } from '../web/browser-confirm-policy.mjs';
+import { browserAccessOf } from '../web/operation-access.mjs';
 import { computerUsePrefs, validComputerUse } from '../web/computer-prefs.mjs';
 import { computerUseCapability } from './computer-use-capability.mjs';
 import { streamEvents } from "../web/session-stream.mjs";
@@ -246,6 +246,9 @@ import { MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME } from './legacy-names.mjs';
 import { isReviewMode, prepareReviewHost, reviewWorkDir, commandAllowed } from './review-mode.mjs';
 import { startReviewPlusLogin } from './review-plus-login.mjs';
 import { onExit, holderRootFor } from './process.mjs';
+
+/** 中継・プロフィールの選択が持つ操作の権限の元になる設定（savePref・resetPrefs が applyOperationAccess で伝える） */
+const OPERATION_ACCESS_PREFS = new Set(['browserAccess', 'confirmAgentSites', 'confirmExternalLoads', 'chromeProfiles', 'chromeNewProfile']);
 
 // main が起動の時にだけ渡す変数（PLEIAD_HANDOVER・PORT・RUNTIME_KEY・SERVER_LOG など。core/boot-env.mjs）を写して process.env から外す。
 // 子（エージェントの CLI・`!` の行・MCP）は process.env を継ぐので、どれを起こすより前に外す。以後の読み出しはこの写しから。
@@ -418,6 +421,7 @@ const chromeLoginGroups = createChromeLoginGroups({ changed: () => chromeRelay?.
 const chromeRelay = chromeConnection
   ? createChromeRelay({ connection: chromeConnection, os: chromeOs, locate: chromeLocate, authorize: (request, signal) => browserSiteApprovals(request, signal), deniedMessage: () => t('permission.browserSiteDenied'), log: line => console.log(`  ${line}`),
     profileFor: id => chromeProfiles?.profileFor(id) ?? null, profileUsed: (id, profile) => chromeProfiles?.used(id, profile),
+    profileAllowed: key => chromeProfiles?.allows(key) ?? true,
     carryExtra: {
       snapshot: () => ({ profiles: chromeProfiles?.pending() ?? [], logins: chromeLoginGroups.snapshot() }),
       restore: extra => { chromeProfiles?.restorePending(extra.profiles); chromeLoginGroups.restore(extra.logins); },
@@ -1002,7 +1006,7 @@ plusSession.onChange(({ type, status }) => {
   plusHostsCache = null;
   clearCloudCache();
   emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
-  // キー無しの機能: ログインしたら、自動選択と通話のどちらも「使わない」のときだけ仮想のキー plus を両方に選ぶ（{ autoPlus }）
+  // キー無しの機能: ログインしたら、通話の使い先を人がまだ選んでいなければ（キーも無ければ）仮想のキー plus を通話に選ぶ。自動選択も未選択なら同じく plus（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
   if (type === 'signedIn' || type === 'signedOut' || type === 'account' || type === 'config') {
@@ -1014,7 +1018,9 @@ plusSession.onChange(({ type, status }) => {
 // 印（prefs.plus.entrance）を読んでからセッションを始める。最初の状態から入口の出し入れに反映させるため
 (async () => {
   try { plusEntrance = (await store.getPrefs())?.plus?.entrance === true; } catch { /* 読めなければ印無し */ }
-  await plusSession.init();
+  const plusInitial = await plusSession.init();
+  // 起動時に既にログインしている人にも、通話の Plus の既定を当てる（ログインの出来事を待たない）
+  if (plusInitial?.signedIn) apiKeys.plusSignedIn().catch(() => {});
   void reviewPlusLogin?.ensure();
 })().catch(e => console.error('  plus: 起動の読み込みに失敗:', String(e?.code ?? e?.message ?? e)));
 // 外部 MCP の台帳と一覧の写し（pleiad.db の行。遅延起動・孤児の掃除。core/mcp-ledger.mjs）
@@ -2273,7 +2279,6 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const pinned = candidates.includes(meta?.bot?.routingCandidate) ? meta.bot.routingCandidate : primary;
   const endpointStates = await routingEndpoints(candidates.map(c => parse(c)?.endpoint).filter(Boolean));
   const usage = routingUsage.snapshot();
-  const base = settings.levels[0].id;
   const original = parse(pinned);
   const checked = original && original.model == null && meta?.backend === original.backend && meta.model
     && (meta.claudeAccount ?? '') === (original.account ?? '') && (meta.compatEndpoint ?? '') === (original.endpoint ?? '')
@@ -2294,30 +2299,73 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const parent = getBackend(bot.backend);
   if (!parent?.modes()[bot.mode]) return null;
   const rejected = Object.assign(Object.create(null), { [pinned]: 'recently_limited' });
+  const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
+  const { picked } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: location, accept: async ({ candidate, tier, backend, model, account, endpoint }) => {
+    const mode = resolveBotRoutingMode(bot.mode, parent, backend);
+    if (!mode) throw new Error('Approval mode unavailable');
+    const { effort } = await routedEffort({ settings, tier, candidate, backend, model, cwd: location, endpoint });
+    const retarget = meta?.backend === backend.id && (meta.compatEndpoint ?? '') === endpoint
+      && (endpoint || (meta.claudeAccount ?? '') === account);
+    return { candidate, keep: false, retarget, target: { backend, mode, model, effort, account, endpoint } };
+  } });
+  return picked;
+}
+
+/**
+ * bot の候補（段の順）から、上限で止まった枠・使えない候補を飛ばして先頭の使える候補を選ぶ（会話のターンと心拍の安い判断で共通）。
+ * accept は選んだ候補（確かめ済み）を受けて結果を返す。投げれば、その候補を使えないものとして次へ進む。
+ * 返りは { picked, skipped }。選べなければ picked は null で、skipped は飛ばした候補の行（blocked の枠は until を持つ）
+ */
+async function pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd, accept }) {
+  const base = settings.levels[0].id;
   while (true) {
     const { ok, routing } = routeFromLevel({ settings, base, usage, rejected, blocked, endpoints: endpointStates, limitsOnly: true });
-    if (!ok) return null;
+    if (!ok) return { picked: null, skipped: routing.skipped };
     const { target, tier } = routing;
     const candidate = targetCandidate(target);
     try {
-      const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
-      const confirmed = await confirmRoutingTarget(target, location, { allowDefault: true });
+      const confirmed = await confirmRoutingTarget(target, cwd, { allowDefault: true });
       if (!confirmed) throw new Error('Candidate unavailable');
       const { backend, model, account, endpoint } = confirmed;
-      const mode = resolveBotRoutingMode(bot.mode, parent, backend);
-      if (!mode) throw new Error('Approval mode unavailable');
       const state = checkCandidate(candidateId(backend.id, model || null, account, endpoint),
         { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
       if (!state.ok) throw new Error('Candidate unavailable');
-      const { effort } = await routedEffort({ settings, tier, candidate, backend, model, cwd: location, endpoint });
-      const retarget = meta?.backend === backend.id && (meta.compatEndpoint ?? '') === endpoint
-        && (endpoint || (meta.claudeAccount ?? '') === account);
-      return { candidate, keep: false, retarget, target: { backend, mode, model, effort, account, endpoint } };
+      return { picked: await accept({ candidate, tier, backend, model, account, endpoint }), skipped: [] };
     } catch {
       rejected[candidate] = 'unavailable';
     }
   }
 }
+
+/** 枠の鍵（limitedSlots・slotBlocked と同じ規則）。互換の接続先は接続先の枠、それ以外は枠のアカウント */
+const botSlotOf = ({ backend, model = null, account = '', endpoint = '' }) =>
+  ({ backend, model: model || null, account: endpoint ? endpointSlot(endpoint) : limitAccount(backend, account) });
+
+/**
+ * 心拍の安い判断（内部呼出し）が使う bot の枠。会話のターンと同じ候補の順・同じ上限の記録で選ぶ（core/brain/pulse.mjs の askBackend）。
+ * next は、上限で止まった枠を飛ばした先頭の候補 { target } か、全部止まっているときの { target: null, until }（解除の一番早い時刻 ms。分からなければ null）。
+ * held・limited・passed は、実際に呼ぶ枠（安いモデル）の確かめ・記録・解除
+ */
+const botSlots = {
+  async next(bot, { rejected = Object.create(null) } = {}) {
+    const settings = botRoutingSettings(bot);
+    const candidates = botCandidates(settings);
+    const endpointStates = await routingEndpoints(candidates.map(c => parseCandidate(c, { allowDefault: true })?.endpoint).filter(Boolean));
+    const blocked = (b, m, a) => botSlotBlocked(b, m, a ?? limitAccount(b, ''));
+    const { picked, skipped } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage: routingUsage.snapshot(), cwd: os.homedir(),
+      accept: async ({ candidate, backend, model, account, endpoint }) => ({ candidate, backend: backend.id, model: model || null, account, endpoint }) });
+    if (picked) return { target: picked };
+    const untils = skipped.map(row => Date.parse(row.until)).filter(Number.isFinite);
+    return { target: null, until: untils.length ? Math.min(...untils) : null };
+  },
+  held: slot => {
+    const { backend, model, account } = botSlotOf(slot);
+    const held = botSlotBlocked(backend, model, account);
+    return held ? { until: held.until ?? null } : null;
+  },
+  limited: ({ resetsAt, window, ...slot }) => limitedSlots.record({ ...botSlotOf(slot), resetsAt, window })?.until ?? null,
+  passed: slot => { const { backend, model, account } = botSlotOf(slot); limitedSlots.clear(backend, model, account); },
+};
 
 async function delegationRoutingState(bot = null) {
   const settings = bot ? { ...botRoutingSettings(bot), table: {}, kinds: [], avoidPercent: 100 } : routingSettingsCache;
@@ -2606,7 +2654,9 @@ function openComputerPort(entry, backend, token) {
 // ---- pleiad_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs） ----------------------------
 const browserBridge = createBrowserBridge({ handoffs: chromeHandoffs, closeWindow: async (sessionId, taskId) => chromeWindowCloser?.close(taskId ? await delegatedChromeTarget(sessionId, taskId) : sessionId),
   // 登録したログイン情報をサイトの入力欄に入れる（fill_secret。core/secret-fill.mjs）。Chrome の中継があるホストだけ
-  fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets, log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null });
+  fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets, log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null,
+  // ブラウザーの操作が「使用しない」なら、窓を閉じるほかのツールを断る（ターンの途中で切り替えた会話にも効く）
+  blocked: browserOff });
 const delegatedChromeTarget = (sessionId, taskId) => resolveDelegatedChromeTarget(sessionId, taskId, { task: id => agentTasks?.get(id), meta: id => store.get(id) });
 // プロフィールのツールは ops（browser.listProfiles・useProfile）を通す（画面・CLI と同じ断り・同じ監査）
 if (chromeProfiles) browserBridge.useProfiles({
@@ -3093,7 +3143,7 @@ const browserUnifyWs = createBrowserUnifyWs({ relay: chromeRelay ?? null, ports:
     return (await backend?.getSession(id).catch(() => null))?.cwd;
   },
   profileDir: async id => {
-    const chosen = chromeProfiles?.current(id);
+    const chosen = chromeProfiles?.profileFor(id);
     const home = chromeHomes().find(item => item.browser === (chosen?.browser ?? 'chrome'));
     if (!home) return null;
     const dir = chosen?.dir ?? await readLastUsedProfile(home.userDataDir);
@@ -4099,10 +4149,26 @@ async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCO
     ? await store.setPref(key, value, backendId)   // ops-allow-setpref: prefs.json への書き込みの出口（設定の一覧 core/ops/settings.mjs と、既定の記憶だけがここを通る）
     : await store.setScopedPref(key, value, backendId, { scope, folder });
   prefsSaved(prefs, { quiet });
+  // 操作の権限（ブラウザーの操作・使ってよいプロフィール）は、中継とプロフィールの選択にも伝える
+  if (OPERATION_ACCESS_PREFS.has(key)) applyOperationAccess(prefs);
   // この PC の通知（設定 › 通知）の材料も配り直す
   if (key === NOTIFY_PREF && !quiet) await notifyChanged();
   return prefs;
 }
+
+/**
+ * 操作の権限（web/operation-access.mjs）を中継とプロフィールの選択へ伝える。確認するなら移動の確認を付け、使用しないならエージェントの接続を全部切って新しい接続も断る。
+ * 使ってよいプロフィールの外は選ばせず、外の窓（絞る前から開いていた窓）のタブはエージェントに見せず操作を断る（窓は閉じない）
+ */
+function applyOperationAccess(prefs) {
+  const access = browserAccessOf(prefs);
+  chromeRelay?.setConfirm(access !== 'always');
+  chromeRelay?.setBlocked(access === 'off');
+  chromeProfiles?.setAllowed(prefs);
+  chromeRelay?.profilesChanged();
+}
+/** ブラウザーの操作が「使用しない」か（会話にブラウザーを渡さない・pleiad_browser を断る） */
+async function browserOff() { return browserAccessOf(await store.getPrefs()) === 'off'; }
 
 /**
  * 範囲（{ scope, folder }）の層から設定のキーを外す（settings.reset）。その範囲は広い範囲の値か既定を継ぐ。
@@ -4118,7 +4184,7 @@ async function resetPrefs(keys, backendId, where) {
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
   }
   if (keys.includes('delegationRouting')) await useRoutingSettings(effectiveRouting(prefs));
-  if (keys.includes('confirmAgentSites')) chromeRelay?.setConfirm(prefs.confirmAgentSites === true);
+  if (keys.some(key => OPERATION_ACCESS_PREFS.has(key))) applyOperationAccess(prefs);
   if (keys.includes('chromeIdleCloseMinutes')) {
     chromeIdleMs = resolveChromeIdleMs(prefs.chromeIdleCloseMinutes);
     if (chromeIdleMs !== null) void sweepChromeIdleWindows();
@@ -5000,11 +5066,9 @@ async function migratePlyInstructionAgents() {
   plyInstructionsCache = widened;
 }
 
-/** ブラウザーの確認（ファイルの外部の読み込み・エージェントのサイト）と「このサイトは常に」。保存して、中継にも伝える。値の検査は呼び出し側 */
+/** ブラウザーの操作の権限・確認（ファイルの外部の読み込み・エージェントのサイト）と「このサイトは常に」。保存して、中継にも伝える（savePref の applyOperationAccess）。値の検査は呼び出し側 */
 async function applyBrowserPref(key, value) {
-  const prefs = await savePref(key, value);
-  chromeRelay?.setConfirm(prefs.confirmAgentSites === true);
-  return prefs;
+  return savePref(key, value);
 }
 
 /** 会話を分ける。fork コマンドと sessions.fork が同じ経路を通る。actor は変更の記録の主体（無ければ人間） */
@@ -6325,8 +6389,8 @@ const opsChrome = chromeConnection ? {
   } : null,
   windows: async parentId => {
     const rows = delegatedChromeWindows(parentId, { rows: () => agentTasks?.rowsWhere(row => row.parentSessionId === parentId && row.sessionId && store.peek(row.sessionId)?.delegation?.taskId === row.taskId) ?? [],
-      sessions: () => chromeRelay?.view.sessions() ?? [], summary: id => chromeRelay.view.summary(id), profile: id => chromeProfiles?.current(id), state: id => chromeControl?.state(id)?.state ?? 'idle', waiting: id => Boolean(chromeHandoffs?.current?.(id)) });
-    const profiles = (await chromeProfiles?.list({})?.catch(() => null))?.profiles ?? [];
+      sessions: () => chromeRelay?.view.sessions() ?? [], summary: id => chromeRelay.view.summary(id), profile: id => chromeProfiles?.profileFor(id), state: id => chromeControl?.state(id)?.state ?? 'idle', waiting: id => Boolean(chromeHandoffs?.current?.(id)) });
+    const profiles = (await chromeProfiles?.list({ all: true })?.catch(() => null))?.profiles ?? [];
     return rows.map(row => ({ ...row, profileName: profiles.find(p => p.browser === row.profile?.browser && p.dir === row.profile?.dir)?.name ?? row.profile?.dir ?? null }));
   },
 } : null;
@@ -8703,7 +8767,7 @@ const browserSiteApprovals = createBrowserSiteApprovals({
   askPermission, translate: t,
   remember: async site => { const prefs = await store.rememberBrowserSite(site); emitGlobal({ type: 'prefs', sessionId: null, prefs, locale }); },
 });
-chromeRelay?.setConfirm((await store.getPrefs()).confirmAgentSites === true);
+applyOperationAccess(await store.getPrefs());
 
 // ---- コンピューターの操作（docs/specs/desktop.md） ----------------------------
 // driver は main（Electron）への口。Electron でない起動では null で、pleiad_computer は渡さない。
@@ -9948,7 +10012,7 @@ function makeBotHost() {
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
     getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    routeBotSession,
+    routeBotSession, botSlots,
     botRoutingView: bot => delegationRoutingState(bot),
     refreshBotRouting: () => { if (ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {}); },
     // bot のアカウントを検査する側（checkModelEffort）は、引けないアカウントを投げて断る。会話・心拍の側は、投げずに使えないバックエンドを受ける
@@ -10636,9 +10700,9 @@ async function beginTurn(ctx) {
     scanOptions: SCAN_OPTIONS,
     visualizeInstructions: delegatedChild || !backend.capabilities?.visualize ? null : visualizeInstructions(agentLocale),
     ...(delegatedChild ? { delegatedChild: true } : {}),
-    // Chrome の層が使えないホスト（Windows 以外・Electron なし）や、ブラウザーを受け取れないエージェント（印 browser）では、環境・指示・pleiad_browser のどれも渡さない
+    // Chrome の層が使えないホスト（Windows 以外・Electron なし）や、ブラウザーを受け取れないエージェント（印 browser）、ブラウザーの操作が「使用しない」では、環境・指示・pleiad_browser のどれも渡さない
     // Windows では agent-browser のデーモンを Pleiad が先に起こす（子のシェルのパイプをデーモンが持ったまま残らないように）
-    browserEnv: !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' ? null : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: sessionId || turn.key, unlock: turn.userInitiated,
+    browserEnv: !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' || await browserOff() ? null : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: sessionId || turn.key, unlock: turn.userInitiated,
       daemon: agentBrowserEndpoints && BROWSER_PRESTART ? await locateAgentBrowser() : null, cwd, log: line => console.log(`  ${line}`) }).catch(error => { console.error('agent browser unavailable:', error.message); return null; }),
     browserInstructions: null,
     // pleiad_browser。エージェントのブラウザー（Chrome）を渡すターンだけ（下で入れる）
@@ -11246,7 +11310,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
         }
         releaseContext();
         // 付け直しでも秘密情報以外の既存の環境を保つ。OpenCode の再送と pleiad_shell が同じ接続情報を使う。
-        const browserEnv = !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' ? null
+        const browserEnv = !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' || await browserOff() ? null
           : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId, cwd: ctx.cwd }).catch(() => null);
         const controlRuntime = backend.capabilities?.plyControl ? controlRuntimeFor(turn) : null;
         conversationConnection(turn).shellEnv = { ...(browserEnv ?? {}), ...(controlRuntime?.env ?? {}) };

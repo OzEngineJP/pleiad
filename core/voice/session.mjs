@@ -26,7 +26,7 @@ import { createSpeaker } from './speaker.mjs';
 import { createTtsClient, TTS_SAMPLE_RATE } from './tts.mjs';
 import { createPhraseCache } from './phrase-cache.mjs';
 import { createWaitVoice } from './wait-voice.mjs';
-import { languageOf, turnHoldMsOf } from './settings.mjs';
+import { ACK_PHRASE, BARGE_IN, CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES, NARRATION, TURN_HOLD_MS, languageOf } from './settings.mjs';
 
 export const BINARY_AUDIO = 1;
 const IDLE_END_MS = 10 * 60_000;   // 聞き取った言葉も読み上げも無いまま、つけっぱなしで放っておかれた通話はこの時間で終える
@@ -138,7 +138,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     if (ctx.startError) { send({ t: 'error', fatal: true, ...ctx.startError }); close(); return; }
     if (!ctx.config && !(clients.stt && clients.tts)) { send({ t: 'error', code: 'no-key', fatal: true }); close(); return; }
     const { settings, uiLang, phrases, usage } = ctx;
-    const limit = settings.dailyLimitMinutes * 60;
+    const limit = DAILY_LIMIT_MINUTES * 60;
     if (ctx.todayCallSeconds >= limit) { send({ t: 'error', code: 'daily-limit', fatal: true }); close(); return; }
     const language = languageOf(settings, uiLang);
     const sttClient = clients.stt ?? createSttClient({ config: ctx.config, model: settings.sttModel, fallbackModel: settings.sttFallbackModel, language, now, log,
@@ -147,7 +147,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     stt = createTranscriber({ client: sttClient, language, now, log, emit: onStt });
     // 受け取りの一言・待ちの実況（辞書が無い・どちらもオフなら作らない）。決まった文の音は通話の中で 1 回だけ合成して使い回す
     const waitPhrases = phrases?.wait;
-    const ackOn = settings.ackPhrase !== false, narrateOn = settings.narration !== false;
+    const ackOn = ACK_PHRASE, narrateOn = NARRATION;
     const hasWait = Boolean(waitPhrases?.ack?.length && waitPhrases.tool) && (ackOn || narrateOn);
     const speakTts = hasWait ? createPhraseCache(ttsClient, [...waitPhrases.ack, ...Object.values(waitPhrases.tool)]) : ttsClient;
     speaker = createSpeaker({
@@ -184,8 +184,8 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     timer.unref?.();
     onTarget(target);
     send({ t: 'ready', sttModel: settings.sttModel, ttsModel: settings.ttsModel, rate: ttsClient.sampleRate ?? TTS_SAMPLE_RATE,
-      turnHoldMs: turnHoldMsOf(settings), bargeIn: settings.bargeIn !== false,
-      limits: { callMinutes: settings.maxCallMinutes, dailyMinutes: settings.dailyLimitMinutes, usedTodaySeconds: Math.round(ctx.todayCallSeconds) } });
+      turnHoldMs: TURN_HOLD_MS, bargeIn: BARGE_IN,
+      limits: { callMinutes: CALL_LIMIT_MINUTES, dailyMinutes: DAILY_LIMIT_MINUTES, usedTodaySeconds: Math.round(ctx.todayCallSeconds) } });
     log('voice.start', { target: target?.kind ?? null, sttModel: settings.sttModel, ttsModel: settings.ttsModel });
   };
 
@@ -218,8 +218,8 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
     lastTick = t;
     callMs += delta;
     ctx.usage.add({ callSeconds: delta / 1000 }).catch(() => {});
-    const reason = callMs >= ctx.settings.maxCallMinutes * 60_000 ? 'call'
-      : ctx.todayCallSeconds + callMs / 1000 >= ctx.settings.dailyLimitMinutes * 60 ? 'daily'
+    const reason = callMs >= CALL_LIMIT_MINUTES * 60_000 ? 'call'
+      : ctx.todayCallSeconds + callMs / 1000 >= DAILY_LIMIT_MINUTES * 60 ? 'daily'
       : t - lastActivityAt >= idleEndMs ? 'idle' : null;
     if (reason) { send({ t: 'limit', reason }); log('voice.limit', { reason }); end(); close(); }
   }
