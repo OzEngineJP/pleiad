@@ -26,7 +26,7 @@ export type NotionFilterKind = {
   multi?: boolean;
   /** 複数選択で先頭に出す全選択の行の文言。省略時は全選択の行を出さない。 */
   selectAllLabel?: string;
-  /** 単一選択で先頭に出す「すべて」の行の文言。省略時は共通の「すべて」。 */
+  /** 単一選択で先頭に出す「すべて」（条件を外す）の行の文言。省略時はこの行を出さない。 */
   allLabel?: string;
   /** 値の絞り込み欄。auto（既定）は候補が 10 件以上のときだけ出す。 */
   searchable?: 'auto' | 'always' | 'never';
@@ -43,7 +43,10 @@ export type NotionFilterCondition = {
 
 export type NotionFilterProps = {
   kinds: readonly NotionFilterKind[];
-  /** 確定した条件。値の無い条件は外へ出さない。 */
+  /**
+   * 確定した条件。値の無い条件は外へ出さない。
+   * kinds に無い種類の条件（一覧が後から届く画面など）は描かず、触らずに onChange の出力へそのまま残す。
+   */
   value?: readonly NotionFilterCondition[];
   defaultValue?: readonly NotionFilterCondition[];
   onChange?: (conditions: NotionFilterCondition[]) => void;
@@ -79,9 +82,10 @@ function normalizeConditions(conditions: readonly NotionFilterCondition[], kinds
   const out: NotionFilterCondition[] = [];
   const seen = new Set<string>();
   for (const condition of conditions) {
+    if (seen.has(condition.kind)) continue;
+    // kinds に無い種類は描かないが、消さずにそのまま通す（一覧が後から届く画面で条件が落ちないように）。
     const kind = byId.get(condition.kind);
-    if (!kind || seen.has(condition.kind)) continue;
-    const values = unique(condition.values).slice(0, kind.multi ? undefined : 1);
+    const values = unique(condition.values).slice(0, kind && !kind.multi ? 1 : undefined);
     if (!values.length) continue;
     seen.add(condition.kind);
     out.push({ kind: condition.kind, values });
@@ -170,6 +174,8 @@ export function NotionFilter({
   const queryVisible = query.trim().length > 0;
   const visibleKinds = kinds.filter(kind => !kind.requiresQuery || queryVisible);
   const visibleKindIds = new Set(visibleKinds.map(kind => kind.id));
+  const knownKindIds = new Set(kinds.map(kind => kind.id));
+  const shownCount = committed.filter(condition => visibleKindIds.has(condition.kind)).length;
 
   function commit(nextInput: readonly NotionFilterCondition[]) {
     const next = normalizeConditions(nextInput, kinds);
@@ -179,9 +185,13 @@ export function NotionFilter({
     onChange?.(next);
   }
 
+  // 語が無くなった（語が要る種類が一覧から消えた）条件は外す。kinds に無い種類は対象にしない。
+  // 親が値を持ち続けて同じ出力を繰り返し返す作りでも、同じ onChange を毎描画では呼ばない。
   useEffect(() => {
-    const next = committed.filter(condition => visibleKindIds.has(condition.kind));
-    if (next.length !== committed.length) commit(next);
+    const next = committed.filter(condition => !knownKindIds.has(condition.kind) || visibleKindIds.has(condition.kind));
+    if (next.length === committed.length) return;
+    if (controlled && lastEmittedKey.current === JSON.stringify(next)) return;
+    commit(next);
   });
 
   // 制御モードで外側の値が入れ替わったときは、編集中の下書きも開いている面も捨てる。
@@ -239,9 +249,9 @@ export function NotionFilter({
   function openValues(kind: NotionFilterKind, element: HTMLElement, target?: OpenerTarget, keepAnchor = false) {
     const index = committed.findIndex(condition => condition.kind === kind.id);
     const values = [...(index >= 0 ? committed[index].values : [])];
-    const opener = target ?? (index >= 0 ? { type: 'chip', kindId: kind.id } as const : (committed.length ? { type: 'add' } as const : { type: 'trigger' } as const));
+    const opener = target ?? (index >= 0 ? { type: 'chip', kindId: kind.id } as const : (shownCount ? { type: 'add' } as const : { type: 'trigger' } as const));
     rememberOpener(opener);
-    setEditing({ kindId: kind.id, values, index: index >= 0 ? index : committed.length });
+    setEditing({ kindId: kind.id, values, index: index >= 0 ? index : shownCount });
     setSearch('');
     setOpenState(previous => ({
       view: 'values',
@@ -265,7 +275,7 @@ export function NotionFilter({
     const index = committed.findIndex(condition => condition.kind === kind.id);
     const target: OpenerTarget = index >= 0
       ? { type: 'chip', kindId: kind.id }
-      : (committed.length ? { type: 'add' } : { type: 'trigger' });
+      : (shownCount ? { type: 'add' } : { type: 'trigger' });
     openValues(kind, element, target, true);
   }
 
@@ -284,13 +294,13 @@ export function NotionFilter({
 
   function chooseSingle(kind: NotionFilterKind, values: readonly string[]) {
     replaceKindValues(kind, values);
-    rememberOpener(values.length ? { type: 'chip', kindId: kind.id } : (committed.length > 1 ? { type: 'add' } : { type: 'trigger' }));
+    rememberOpener(values.length ? { type: 'chip', kindId: kind.id } : (shownCount > 1 ? { type: 'add' } : { type: 'trigger' }));
     closePopover();
   }
 
   function deleteKind(kind: NotionFilterKind) {
     replaceKindValues(kind, []);
-    rememberOpener(committed.length > 1 ? { type: 'add' } : { type: 'trigger' });
+    rememberOpener(shownCount > 1 ? { type: 'add' } : { type: 'trigger' });
     closePopover();
   }
 
@@ -327,11 +337,13 @@ export function NotionFilter({
     return () => document.removeEventListener('pointerdown', pointerDown);
   }, [openState !== null]);
 
+  // 焦点を先頭の行へ置くのは、面が開いたときと一覧（種類・値）が替わったときだけ。
+  // 面の位置を直しただけで openState の中身が変わっても、操作中の行から焦点を奪わない。
   useLayoutEffect(() => {
     if (!openState) return;
     const first = navKeys.map(key => focusRefs.current.get(key)).find(element => element && !(element as HTMLButtonElement).disabled);
     first?.focus({ preventScroll: true });
-  }, [openState]);
+  }, [openState !== null, openState?.view, openState?.kindId]);
 
   function handlePopoverKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (isComposingKey(event)) return;
@@ -357,6 +369,8 @@ export function NotionFilter({
         return;
       }
       if (active instanceof HTMLInputElement && active.hasAttribute('data-filter-search')) {
+        // 値の一覧で語が空のときは何もしない。先頭の「すべて選択」「すべて」が、押し間違いのまま実行されないようにする。
+        if (openState?.view === 'values' && !search.trim()) return;
         const first = items.find(element => element !== active);
         if (first) {
           event.preventDefault();
@@ -375,10 +389,10 @@ export function NotionFilter({
   }
 
   const entries = committed.map((condition, index) => {
-    const kind = kinds.find(item => item.id === condition.kind)!;
+    const kind = kinds.find(item => item.id === condition.kind);
     const liveValues = editing?.kindId === condition.kind ? editing.values : [...condition.values];
-    return { kind, values: liveValues, index, pending: false };
-  });
+    return kind ? { kind, values: liveValues, index, pending: false } : null;
+  }).filter(entry => entry !== null);
   if (editing && !entries.some(entry => entry.kind.id === editing.kindId)) {
     const kind = kinds.find(item => item.id === editing.kindId);
     if (kind && visibleKindIds.has(kind.id)) {
@@ -388,13 +402,14 @@ export function NotionFilter({
   const visibleEntries = entries.filter(entry => visibleKindIds.has(entry.kind.id));
   const showAdd = visibleEntries.length > 0;
 
-  // 新しい条件を選ぶとチップの行が増えるので、開いたまま面の位置を直す。
+  // チップの数や文字が変わると行が増減（折り返し）するので、開いたまま面の位置だけを直す。
+  const layoutKey = visibleEntries.map(entry => `${entry.kind.id}:${entry.values.join(',')}`).join('|');
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!openState || !root) return;
     const y = root.getBoundingClientRect().bottom + 4;
-    if (y > openState.anchor.y + 0.5) setOpenState(previous => previous && ({ ...previous, anchor: { ...previous.anchor, y } }));
-  }, [openState?.view, openState?.kindId, visibleEntries.length]);
+    if (Math.abs(y - openState.anchor.y) > 0.5) setOpenState(previous => previous && ({ ...previous, anchor: { ...previous.anchor, y } }));
+  }, [openState?.view, openState?.kindId, layoutKey]);
   const activeKind = openState?.view === 'values' ? visibleKinds.find(kind => kind.id === openState.kindId) : undefined;
   const activeEditing = activeKind && editing?.kindId === activeKind.id ? editing : null;
   const filteredKinds = visibleKinds.filter(kind => matches(search, [kind.label, kind.id, ...(kind.keywords ?? [])]));
@@ -475,8 +490,8 @@ export function NotionFilter({
               <span className="notion-filter-row-label">{kind.label}</span>
             </Button>;
           })}
-          {!filteredKinds.length && <div className="notion-filter-empty" role="status">{t('pattern.filter.noMatches')}</div>}
         </div>
+        {!filteredKinds.length && <div className="notion-filter-empty" role="status">{t('pattern.filter.noMatches')}</div>}
       </>}
       {openState.view === 'values' && activeKind && activeEditing && <>
         <div className="notion-filter-vhead">
@@ -524,8 +539,8 @@ export function NotionFilter({
               {option.hint && <span className="notion-filter-hint">{option.hint}</span>}
             </Button>;
           })}
-          {!filteredOptions.length && <div className="notion-filter-empty" role="status">{t('pattern.filter.noMatches')}</div>}
         </div>
+        {!filteredOptions.length && <div className="notion-filter-empty" role="status">{t('pattern.filter.noMatches')}</div>}
       </>}
     </Popover>}
   </div>;

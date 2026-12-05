@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { NotionFilter, type NotionFilterCondition, type NotionFilterKind } from '../../web/ui/patterns/NotionFilter';
 
@@ -135,7 +136,7 @@ test('Esc で閉じて開いたボタンへ焦点が戻り、外側のクリッ�
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-test('上下・Home・End が検索欄と候補の間を巡回し、Space と Enter で候補を切り替える', () => {
+test('上下・Home・End が検索欄と候補の間を巡回し、Enter で候補を切り替える', () => {
   render(filter());
   openKinds();
   const search = screen.getByRole('textbox', { name: 'フィルターの種類を絞り込む' });
@@ -248,4 +249,145 @@ test('単一選択の「すべて」の行は、種類が allLabel を持つと�
   openKinds();
   fireEvent.click(screen.getByRole('option', { name: /状態/ }));
   expect(within(screen.getByRole('dialog', { name: '状態' })).getByRole('option', { name: 'すべての状態' })).toBeTruthy();
+});
+
+function manyTagKind(): NotionFilterKind {
+  return {
+    id: 'tags', label: 'タグ', multi: true, selectAllLabel: 'すべてのタグ',
+    options: Array.from({ length: 12 }, (_, index) => ({ value: `t${index}`, label: `tag-${index}` })),
+  };
+}
+
+test('面の位置を直しても、操作中のチェックボックスから焦点が先頭の行へ飛ばない', () => {
+  let rootBottom = 100;
+  const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const bottom = this.classList.contains('notion-filter') ? rootBottom : 0;
+    return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+  });
+  try {
+    render(filter({ defaultValue: [{ kind: 'host', values: ['local'] }] }));
+    fireEvent.click(screen.getByRole('button', { name: 'ホスト のフィルター: この PC' }));
+    const mac = screen.getByRole('checkbox', { name: 'MacBook' });
+    mac.focus();
+    expect(document.activeElement).toBe(mac);
+    rootBottom = 140;
+    fireEvent.click(mac);
+    expect((screen.getByRole('checkbox', { name: 'MacBook' }) as HTMLInputElement).checked).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'MacBook' }));
+    expect(screen.getByRole('dialog', { name: 'ホスト' })).toBeTruthy();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('検索欄が空のままの Enter では、「すべて選択」も「すべて」も実行しない', () => {
+  const onChange = vi.fn();
+  const manyKinds: NotionFilterKind[] = [
+    manyTagKind(),
+    { id: 'folder', label: 'フォルダー', allLabel: 'すべてのフォルダー', options: folders },
+  ];
+  render(<NotionFilter kinds={manyKinds} onChange={onChange} defaultValue={[{ kind: 'folder', values: ['web'] }]} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'フォルダー のフィルター: web' }));
+  let search = screen.getByRole('textbox', { name: 'フォルダー の値を絞り込む' });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(screen.getByRole('dialog', { name: 'フォルダー' })).toBeTruthy();
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.keyDown(search, { key: 'Escape' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'フィルターを追加' }));
+  fireEvent.click(screen.getByRole('option', { name: /タグ/ }));
+  search = screen.getByRole('textbox', { name: 'タグ の値を絞り込む' });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect((screen.getByRole('checkbox', { name: 'すべてのタグ' }) as HTMLInputElement).checked).toBe(false);
+  expect(onChange).not.toHaveBeenCalled();
+
+  fireEvent.change(search, { target: { value: 'tag-3' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(onChange).toHaveBeenLastCalledWith([{ kind: 'folder', values: ['web'] }, { kind: 'tags', values: ['t3'] }]);
+});
+
+test('kinds に無い種類の条件は、ほかの条件を変えても onChange にそのまま残る', () => {
+  const onChange = vi.fn();
+  const value: NotionFilterCondition[] = [
+    { kind: 'later', values: ['x'] },
+    { kind: 'host', values: ['local'] },
+  ];
+  render(<NotionFilter kinds={kinds} value={value} onChange={onChange} />);
+  expect(screen.queryByRole('button', { name: /later/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'ホスト のフィルター: この PC' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'MacBook' }));
+  expect(onChange).toHaveBeenLastCalledWith([
+    { kind: 'later', values: ['x'] },
+    { kind: 'host', values: ['local', 'mac'] },
+  ]);
+});
+
+test('親が語の要る条件を持ち続けても、onChange は同じ値で繰り返し呼ばれない', () => {
+  const onChange = vi.fn();
+  const value: NotionFilterCondition[] = [{ kind: 'speaker', values: ['user'] }];
+  const { rerender } = render(<NotionFilter kinds={kinds} query="" value={value} onChange={onChange} />);
+  rerender(<NotionFilter kinds={kinds} query="" value={value} onChange={onChange} />);
+  rerender(<NotionFilter kinds={kinds} query="" value={value} onChange={onChange} />);
+  expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+test('チップや「＋」から開いた面は、Esc で開いた元のボタンへ焦点を返す', () => {
+  render(filter({ defaultValue: [{ kind: 'host', values: ['local'] }] }));
+  const chip = screen.getByRole('button', { name: 'ホスト のフィルター: この PC' });
+  fireEvent.click(chip);
+  fireEvent.keyDown(screen.getByRole('checkbox', { name: 'この PC' }), { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(chip);
+
+  const add = screen.getByRole('button', { name: 'フィルターを追加' });
+  fireEvent.click(add);
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'フィルターの種類を絞り込む' }), { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(add);
+});
+
+test('ArrowUp は末尾へ巡回し、Home は先頭へ戻る', () => {
+  render(filter());
+  openKinds();
+  const search = screen.getByRole('textbox', { name: 'フィルターの種類を絞り込む' });
+  fireEvent.keyDown(search, { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(screen.getByRole('option', { name: /状態/ }));
+  fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Home' });
+  expect(document.activeElement).toBe(search);
+});
+
+test('無効のときは漏斗もチップも「＋」も押せない', () => {
+  render(filter({ disabled: true, defaultValue: [{ kind: 'host', values: ['local'] }] }));
+  for (const name of ['絞り込み', 'ホスト のフィルター: この PC', 'フィルターを追加']) {
+    expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+  }
+});
+
+test('制御モードで親が onChange の値を返しても面は開いたまま、別の値に入れ替わったときは閉じる', () => {
+  function Host({ initial }: { initial: NotionFilterCondition[] }) {
+    const [value, setValue] = useState<NotionFilterCondition[]>(initial);
+    return <>
+      <NotionFilter kinds={kinds} value={value} onChange={setValue} />
+      <button type="button" onClick={() => setValue([{ kind: 'status', values: ['waiting'] }])}>入れ替え</button>
+    </>;
+  }
+  render(<Host initial={[{ kind: 'host', values: ['local'] }]} />);
+  fireEvent.click(screen.getByRole('button', { name: 'ホスト のフィルター: この PC' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'MacBook' }));
+  expect(screen.getByRole('dialog', { name: 'ホスト' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'ホスト のフィルター: この PC・MacBook' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: '入れ替え' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: '状態 のフィルター: 待ち' })).toBeTruthy();
+});
+
+test('一致する候補が無いときの知らせは、候補の一覧（listbox）の外に出る', () => {
+  render(filter());
+  openKinds();
+  fireEvent.change(screen.getByRole('textbox', { name: 'フィルターの種類を絞り込む' }), { target: { value: 'zzz' } });
+  const status = screen.getByRole('status');
+  expect(status.textContent).toBe('一致する候補がありません');
+  expect(status.closest('[role="listbox"]')).toBeNull();
 });

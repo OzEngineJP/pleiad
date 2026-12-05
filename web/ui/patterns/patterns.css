@@ -513,10 +513,6 @@
   overscroll-behavior: contain;
 }
 
-.notion-filter-row::before {
-  content: none;
-}
-
 .notion-filter-row:not(.notion-filter-kind-row)[aria-selected="true"] {
   background: var(--surface-sel);
 }
