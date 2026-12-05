@@ -51,8 +51,11 @@ const cleanMessage = value => {
  * @param [deps.titleFor]     ({ reason, message, sessionId }) => カードの題（通知の一覧・端末の通知に出る）
  * @param [deps.autoConsent]  (sessionId) => その会話が確認なし・制限なしのモードか（Chrome の確認に Pleiad の中の許可なしで答える）
  * @param [deps.agentLabel]   (sessionId) => その会話のエージェントの名前（カードの「Claude に Chrome への接続を許可しますか？」）
+ * @param [deps.agentTab]     (sessionId) => AI の今のタブの id か null（core/chrome/relay.mjs の view.current）。依頼を出した時点の分をカードの tabId に載せる
+ *                            （「画面を開く」・「この端末で操作する」が、共有のピンや端末の最後に選んだタブより先に、このタブを映すため）
+ * @param [deps.settled]      (sessionId, { tabId }) => void。依頼が決着した（戻した・断った・中断）。カードのために固定したタブを外す口（core/chrome/screencast.mjs の releasePin）
  */
-export function createChromeHandoffs({ askPermission, connection, control: initialControl = null, sessionBusy, turnLive = sessionBusy, turnSignal = () => undefined, continueTurn, titleFor = () => '', autoConsent = () => false, agentLabel = () => null, now = () => new Date(), log = () => {} }) {
+export function createChromeHandoffs({ askPermission, connection, control: initialControl = null, sessionBusy, turnLive = sessionBusy, turnSignal = () => undefined, continueTurn, titleFor = () => '', autoConsent = () => false, agentLabel = () => null, agentTab = () => null, settled = () => {}, now = () => new Date(), log = () => {} }) {
   const open = new Map();      // sessionId -> Handoff（決着するまで）
   const unclaimed = new Map(); // sessionId -> 決着した答え（ターンの中で、まだ誰にも返していないもの）
   let closed = false;
@@ -94,6 +97,8 @@ export function createChromeHandoffs({ askPermission, connection, control: initi
     h.done = true;
     if (open.get(h.sessionId) === h) open.delete(h.sessionId);
     h.ac.abort();
+    // カードのために映したタブの固定は、決着で外す（次の依頼・人の選び直しまで古いピンを残さない）
+    if (h.reason !== 'connect' && h.shown?.tabId) { try { settled(h.sessionId, { tabId: h.shown.tabId }); } catch (error) { log(`chrome: handoff pin release failed: ${error?.message ?? error}`); } }
     let result;
     // 接続の案内は、本当につながったときだけ「つながった」を返す。外から来た allow:true（端末の中継など）では決着させない（偽の「つながりました」を子に返さない）
     const forged = raw?.allow === true && h.reason === 'connect' && connection.state().state !== 'connected';
@@ -228,7 +233,10 @@ export function createChromeHandoffs({ askPermission, connection, control: initi
       // 頼んだエージェントの表示名は、サーバーがここで載せる（子の会話は画面の会話の一覧に無いことがある。端末・別の PC の子も同じ）
       let agent = null;
       try { agent = agentLabel(sessionId) ?? null; } catch { agent = null; }
-      const h = create(sessionId, kind, text, { reason: kind, message: text, state: 'asked', dialog: false, ...(agent ? { agent } : {}) });
+      // 頼んだ時点の AI のタブ。端末へは waitingCards の写しで届く（無い・読めないなら載せない。端末は今までどおり AI のタブを映す）
+      let tabId = null;
+      try { tabId = agentTab(sessionId) ?? null; } catch { tabId = null; }
+      const h = create(sessionId, kind, text, { reason: kind, message: text, state: 'asked', dialog: false, ...(agent ? { agent } : {}), ...(typeof tabId === 'string' && tabId ? { tabId } : {}) });
       // 人が先に操作していた（PC で操作する・この端末で操作する）なら、「あなたが操作中」から始める
       evaluate(sessionId);
       return h;
