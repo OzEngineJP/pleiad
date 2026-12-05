@@ -54,6 +54,9 @@
 .wp-place-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2)}
 .wp-list .wp-place-head h3{display:flex;align-items:center;gap:var(--sp-1);min-width:0}
 .wp-place-link{justify-content:flex-start;color:var(--ink-blue)}
+.wp-place-note{margin:0;padding:var(--sp-1) var(--sp-3);color:var(--ink-weak);font-size:var(--fs-meta)}
+.wp-place-note .wp-place-link{display:inline;min-height:0;padding:0}
+.wp-place-dialog .wp-place-option:disabled{opacity:.6;cursor:not-allowed}
 .wp-place-mark{display:flex;align-items:center;gap:var(--sp-1)}
 .wp-place-options{display:grid;gap:var(--sp-1);padding:0;list-style:none;margin:0}
 .wp-place-dialog :is(.wp-place-option,.wp-place-row){display:flex;align-items:flex-start;gap:var(--sp-3);width:100%;min-height:var(--hit);padding:var(--sp-2);text-align:start}

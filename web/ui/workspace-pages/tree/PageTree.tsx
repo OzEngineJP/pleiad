@@ -9,7 +9,7 @@ import { retryable, type PagesStore } from '../pages-store';
 import { withPlace } from '../workspace-client';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
 import { PlusGuideDialog, placeIcon, placeName, usePlaceChoice, type PlusEntrance } from './PlaceDialogs';
-import type { WorkspaceSwitcher } from '../workspaces';
+import type { WorkspaceSwitcher, WorkspaceSwitcherState } from '../workspaces';
 
 type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
 
@@ -26,10 +26,27 @@ function ScheduledNote({ switcher }: { switcher: WorkspaceSwitcher }) {
   return <p className="wp-ws-note">{date ? t('workspacePages.pages.scheduledNote', { date }) : t('workspacePages.pages.readOnly')}</p>;
 }
 
-/** 個人のワークスペースの一覧の「共有されたページ」: 招かれた先のワークスペースを 1 行ずつ。押すとそのワークスペースに切り替わる */
-function SharedPages({ switcher }: { switcher: WorkspaceSwitcher }) {
+const idle: WorkspaceSwitcherState = { status: 'unavailable', items: [], failed: false };
+const noSubscribe = () => () => {};
+const noState = () => idle;
+
+/** Plus に届かないとき、Plus のものを黙って消さずに出す 1 行（もう一度試す手つき） */
+function PlusUnavailable({ retry }: { retry?: () => void }) {
+  return <p className="wp-place-note" role="status">{t('workspacePages.places.unavailable')}
+    {retry && <> <Button type="button" className="wp-place-link" onClick={retry}>{t('workspacePages.actions.retry')}</Button></>}</p>;
+}
+
+/**
+ * 個人のワークスペースの一覧の「共有されたワークスペース」: 招かれた先のワークスペースを 1 行ずつ。押すとそのワークスペースに切り替わる。
+ * Plus に届かないときは、一覧を出せないことを 1 行で伝える
+ */
+function SharedPages({ switcher, unavailable = false }: { switcher: WorkspaceSwitcher; unavailable?: boolean }) {
   const state = useSyncExternalStore(switcher.subscribe, switcher.getState);
   const shared = state.items.filter(item => item.group === 'shared');
+  if (unavailable) return <section className="wp-place" aria-label={t('workspacePages.places.shared')}>
+    <div className="wp-place-head"><h3>{t('workspacePages.places.shared')}</h3></div>
+    <PlusUnavailable />
+  </section>;
   if (!shared.length) return null;
   return <section className="wp-place" aria-label={t('workspacePages.places.shared')}>
     <div className="wp-place-head"><h3>{t('workspacePages.places.shared')}</h3></div>
@@ -53,7 +70,10 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
   const plusClient = store.client.places ? withPlace(store.client, 'plus') : store.client;
   // 作る・消す・動かすの入口は、読むだけの所と、中を編集するだけの所（共有されたページのゲスト）では出さない。この PC のページは常に書ける
   const plusStructure = structureAllowed(usePagesCapabilities(plusClient, plusReady));
-  const structureOf = (place?: Place) => place === 'pc' || plusStructure;
+  // 削除予定の組織（Plus）は読めるが書けない。この PC のページは、その間も書ける
+  const switched = useSyncExternalStore(store.client.workspaces?.subscribe ?? noSubscribe, store.client.workspaces?.getState ?? noState);
+  const scheduled = Boolean(switched.items.find(item => item.id === switched.current)?.deleteAt);
+  const structureOf = (place?: Place) => place === 'pc' || (plusStructure && !scheduled);
   const readOnly = Boolean(store.client.readOnly);
   const pages = useStore(store, state => state.pages);
   const drafts = useStore(store, state => state.titles);
@@ -72,10 +92,10 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
   const [createMenu, setCreateMenu] = useState(false);
   const newPageButton = useRef<HTMLButtonElement>(null);
   const choice = usePlaceChoice(store);
-  const canShare = (page: Page) => Boolean(onShare && page.place !== 'pc' && (page.access ?? 0) >= 1);
+  const canShare = (page: Page) => Boolean(onShare && !readOnly && !scheduled && page.place !== 'pc' && (page.access ?? 0) >= 1);
   const [menu, setMenu] = useState<(PageMenuState & { id: string; page: Page }) | null>(null);
   const menuPage = menu?.page;
-  const canCreate = !readOnly && (sections ? Boolean(states?.pc) || (plusReady && plusStructure) : plusStructure);
+  const canCreate = !readOnly && (sections ? Boolean(states?.pc) || (plusReady && structureOf('plus')) : structureOf('plus'));
   // 検索は、読める保存先のそれぞれに聞いて 1 つの結果にまとめる
   const searched = sections ? [states?.pc && 'pc', states?.plus === 'ready' && 'plus'].filter(Boolean) as Place[] : [undefined];
   const searchKey = searched.join();
@@ -259,7 +279,8 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
             {result.source !== 'title' && <small>{result.text}</small>}</span>
         </Button>) : <p>{t('workspacePages.pages.noMatches')}</p>}
     </div> : sections ? <>
-      {plusReady && store.client.workspaces && <SharedPages switcher={store.client.workspaces} />}
+      {(plusReady || states?.plus === 'unavailable') && store.client.workspaces &&
+        <SharedPages switcher={store.client.workspaces} unavailable={states?.plus === 'unavailable'} />}
       <section className="wp-place" aria-label={placeName('pc')}>
         <div className="wp-place-head">
           <h3>{placeIcon('pc')}{placeName('pc')}</h3>
@@ -271,13 +292,16 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
       {states?.plus === 'ready' ? <section className="wp-place" aria-label={placeName('plus')}>
         <div className="wp-place-head">
           <h3>{placeIcon('plus')}{placeName('plus')}</h3>
-          {!readOnly && plusStructure && <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.places.addTo', { place: placeName('plus') })}
+          {!readOnly && structureOf('plus') && <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.places.addTo', { place: placeName('plus') })}
             onClick={() => add(null, false, 'plus')}><Icon name="plus" /></Button>}
         </div>
         {tree('plus', placeName('plus'))}
       </section> : states?.plus === 'loggedOut' || states?.plus === 'free' ? <section className="wp-place" aria-label={placeName('plus')}>
         <div className="wp-place-head"><h3>{placeIcon('plus')}{placeName('plus')}</h3></div>
         <Button type="button" className="wp-place-link" onClick={() => setGuide(true)}>{t('workspacePages.places.guideLink')}</Button>
+      </section> : states?.plus === 'unavailable' ? <section className="wp-place" aria-label={placeName('plus')}>
+        <div className="wp-place-head"><h3>{placeIcon('plus')}{placeName('plus')}</h3></div>
+        <PlusUnavailable retry={() => store.retry('tree')} />
       </section> : null}
     </> : <>
       <h3>{t('workspacePages.pages.workspace')}</h3>
@@ -285,7 +309,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
     </>}
     {menu && <PageMenu state={menu} onClose={() => setMenu(null)}
       onShare={menuPage && canShare(menuPage) ? () => onShare?.(menuPage) : undefined}
-      onDelete={onDelete && !structureOf(menuPage?.place) ? undefined : onDelete && (() => onDelete(menu.id))} />}
+      onDelete={onDelete && !readOnly && structureOf(menuPage?.place) ? () => onDelete(menu.id) : undefined} />}
     {choice.dialog}
     {guide && <PlusGuideDialog entrance={entrance} signedOut={states?.plus === 'loggedOut'} onClose={() => setGuide(false)} />}
   </section>;

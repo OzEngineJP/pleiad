@@ -22,6 +22,8 @@ type State = {
   pages: Page[]; treeReady: boolean; treeError?: string;
   /** Undefined until the list is read, and for a host with one list. */
   placeStates?: PlaceStates;
+  /** Where the host keeps new top-level pages by default (the same value the AI uses). Null: not chosen yet. Undefined: not read. */
+  defaultPlace?: Place | null;
   docs: Record<string, PageDocument>; comments: Record<string, Comment[]>;
   errors: Record<string, string | undefined>; pending: Record<string, number>;
   creatingUnder: Record<string, string | undefined>;
@@ -140,12 +142,31 @@ export function createPagesStore(base: WorkspaceClient) {
     return { pages, states: { pc: Boolean(pc.pages), plus: plusStatus } as PlaceStates };
   }
 
+  /** The host remembers where new pages go (one value for every screen and the AI). A host that cannot say leaves it undefined: asked each time. */
+  async function loadDefaultPlace() {
+    try {
+      const answer = await base.request<{ value: Place | null }>('defaultPlace', {});
+      set({ defaultPlace: answer?.value === 'pc' || answer?.value === 'plus' ? answer.value : null });
+    } catch (error) {
+      if ((error as { name?: string })?.name === 'AbortError') throw error;
+    }
+  }
+
+  /** The person chose where new pages go: the screen follows at once, and the host keeps it for every screen and the AI. */
+  function chooseDefaultPlace(place: Place) {
+    set({ defaultPlace: place });
+    void base.request('defaultPlace', { value: place }).catch(() => {});
+  }
+
   function loadTree() {
     return readOnce(treeKey, async () => {
       try {
         const { pages, states } = base.places ? await loadPlaces()
           : { pages: await client.request<Page[]>('listPages', askedList), states: undefined };
-        if (states) set({ placeStates: states });
+        if (states) {
+          set({ placeStates: states });
+          await loadDefaultPlace();
+        }
         const loaded = new Set(pages.map(page => page.id));
         set({ pages: [...pages, ...[...creating.values()].map(item => item.page).filter(page => !loaded.has(page.id))],
           treeReady: true, treeError: undefined });
@@ -499,10 +520,15 @@ export function createPagesStore(base: WorkspaceClient) {
     }, 'title', false);
   }
 
-  /** The place a top-level page goes to when the person did not choose: this PC while Plus cannot be used, else Plus. Undefined: one list. */
+  /**
+   * The place a top-level page goes to when the person did not choose: the host's remembered choice (Plus when none), and this PC
+   * only for someone who has no Plus to use. While Plus cannot be reached it is still Plus (the page fails where it is shown):
+   * a page is never moved to this PC without the person saying so. Undefined: one list.
+   */
   function defaultPlace(): Place | undefined {
-    const states = store.getState().placeStates;
-    return states?.pc ? states.plus === 'ready' ? 'plus' : 'pc' : undefined;
+    const { placeStates: states, defaultPlace: remembered } = store.getState();
+    if (!states?.pc) return undefined;
+    return states.plus === 'ready' || states.plus === 'unavailable' ? remembered ?? 'plus' : 'pc';
   }
 
   /** `place`: where a page at the top goes (a child page goes where its parent is kept). */
@@ -697,7 +723,7 @@ export function createPagesStore(base: WorkspaceClient) {
   };
 
   return Object.assign(store, {
-    client: viewClient, placeOf, clientOf, loadTree, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, postComment,
+    client: viewClient, placeOf, clientOf, loadTree, chooseDefaultPlace, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, postComment,
     resolveComment: (pageId: string, id: string, resolved: boolean) => enqueue(pageId, async () => {
       await client.request('resolveComment', { pageId, id, resolved });
       await loadComments(pageId);
