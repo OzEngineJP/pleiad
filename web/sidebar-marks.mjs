@@ -34,19 +34,25 @@ export function rowMarkState(s, last) {
  * 衛星の数とあなた待ちの数は集める。中断は 1 つでも未読なら未読の濃さ（stopped.unread）。
  */
 export function groupMarkState(rows, last, { directUnread = 0, waiting = false, running = false } = {}) {
-  const states = (rows ?? []).map((s) => rowMarkState(s, last));
-  const any = (key) => states.some((s) => s[key]);
-  const behind = states.reduce((n, s) => n + (s.behind ?? 0), 0);
-  const unread = directUnread > 0 || any('unread');
-  const stoppedList = states.filter((s) => s.stopped).map((s) => s.stopped);
+  // 全部の行を 1 回の走査で数える（何千行でも配列を何本も作らない）
+  let behind = 0, anyRunning = false, anyUnread = false, waitingCount = waiting ? 1 : 0;
+  const stoppedList = [];
+  for (const row of rows ?? []) {
+    const s = rowMarkState(row, last);
+    behind += s.behind ?? 0;
+    if (s.running) anyRunning = true;
+    if (s.unread) anyUnread = true;
+    if (s.waiting) waitingCount++;
+    if (s.stopped) stoppedList.push(s.stopped);
+  }
+  const unread = directUnread > 0 || anyUnread;
   const stopped = stoppedList.length
     ? { ...stoppedList[0], unread: stoppedList.some((x) => x.unread !== false) }
     : null;
-  const activityKind = running || any('running') ? 'running'
+  const activityKind = running || anyRunning ? 'running'
     : behind ? 'behind'
     : stopped ? 'stopped'
     : unread ? 'unread'
     : null;
-  const waitingCount = states.filter((s) => s.waiting).length + (waiting ? 1 : 0);
   return { kind: waitingCount ? 'waiting' : activityKind, activityKind, behind, unread, stopped, waitingCount };
 }
