@@ -1357,6 +1357,23 @@ test('the Chrome connection row connects and disconnects, and is hidden when off
   } finally { source.dispose(); host.connection.dispose(); }
 });
 
+test('the Chrome connection row shows the waiting-for-permission state and offers no auto-answer switch', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: 'available', chromeWaiting: ['Claude Code'] });
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'chromeStatus') return { state: 'permission', product: 'Chrome/131.0.1' };
+    if (command === 'invoke' && args?.op === 'browser.listProfiles') return { profiles: [] };
+    return {};
+  });
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    expect(await screen.findByText('settings.browser.agentBrowser.waiting')).not.toBeNull();
+    expect(document.body.textContent).not.toContain('autoAllow');
+    expect(host.request).not.toHaveBeenCalledWith('invoke', expect.objectContaining({ args: expect.objectContaining({ key: 'chromeAutoAllow' }) }));
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
 test('a blocked preview origin can be permitted from the allowed sites list', async () => {
   const origin = 'https://cdn.example.invalid';
   const frame = document.createElement('iframe');
