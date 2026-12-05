@@ -5,7 +5,7 @@ import os from 'node:os';
 import { insideFolder, workPlace, modeEntryFor, unrestrictedEntry } from '../../web/work-place.mjs';
 import { foldersUnlimited } from '../../web/channels/bot-model.mjs';
 import { createWorkPlaces, whereRows } from '../../web/channels/work-places.mjs';
-import { pickCwd, unrestrictedMode, defaultMode } from '../../core/bots/sessions.mjs';
+import { pickCwd, unrestrictedMode, defaultMode, cautiousMode, modeFor } from '../../core/bots/sessions.mjs';
 import { backend as claude } from '../../core/backends/claude.mjs';
 import { backend as codex } from '../../core/backends/codex.mjs';
 
@@ -49,13 +49,15 @@ export default async function (t) {
   t.ok('実際のモード表: 範囲を限れないか（web）は core の unrestrictedMode と同じ（Claude・Codex の全モードと、宣言の無い・不明な値）',
     [...Object.values(modes.claude), ...Object.values(modes.codex), undefined, null, {}, { scope: 'bogus' }, { scope: 'none' }, { scope: 'readonly' }, { scope: 'workspace' }, { scope: 'full' }]
       .every((m) => unrestrictedEntry(m) === unrestrictedMode(m) && unrestrictedEntry(m) === foldersUnlimited(m)));
-  t.ok('実際のモード表: 語彙に無い id は core の defaultMode が選ぶモードと同じエントリ（空の表は null）',
-    Object.values(modes).every((m) => modeEntryFor(m, 'no-such-mode') === m[defaultMode(m)] && modeEntryFor(m, undefined) === m[defaultMode(m)])
-    && modeEntryFor({}, 'x') === null && modeEntryFor(undefined, 'x') === null);
+  t.ok('実際のモード表: 保存の無い（空の）id は core の defaultMode（Bypass）・語彙に無い id は cautiousMode が選ぶモードと同じエントリ（core の modeFor と同じ。空の表は null）',
+    Object.values(modes).every((m) => modeEntryFor(m, 'no-such-mode') === m[cautiousMode(m)] && modeEntryFor(m, 'no-such-mode') === m[modeFor(m, 'no-such-mode')]
+      && modeEntryFor(m, undefined) === m[defaultMode(m)] && modeEntryFor(m, '') === m[modeFor(m, '')] && modeEntryFor(m, '')?.scope === 'full')
+    && modeEntryFor({}, 'x') === null && modeEntryFor(undefined, 'x') === null && modeEntryFor({}, '') === null);
   t.ok('語彙にある id はそのエントリ', Object.keys(modes.claude).every((id) => modeEntryFor(modes.claude, id) === modes.claude[id]));
   const odd = { a: { scope: 'full', autonomy: 'never' }, b: {}, c: { scope: 'workspace', autonomy: 'ask' } };
-  t.ok('宣言の無いモードは「作業場所に書けて毎回聞く」扱い・該当が無ければ先頭（core と同じ）', modeEntryFor(odd, 'zz') === odd.b && defaultMode(odd) === 'b'
-    && modeEntryFor({ a: { scope: 'full' } }, 'q')?.scope === 'full' && defaultMode({ a: { scope: 'full' } }) === 'a');
+  t.ok('宣言の無いモードは「作業場所に書けて毎回聞く」扱い・該当が無ければ先頭（core の cautiousMode と同じ）。保存が無ければ範囲が全部で聞かないもの（core の defaultMode と同じ）',
+    modeEntryFor(odd, 'zz') === odd.b && cautiousMode(odd) === 'b' && modeEntryFor(odd, '') === odd.a && defaultMode(odd) === 'a'
+    && modeEntryFor({ a: { scope: 'full' } }, 'q')?.scope === 'full' && cautiousMode({ a: { scope: 'full' } }) === 'a');
 
   // --- core の pickCwd との一致（フォルダー × cwd × モードの総当たり。実際のモード表） ---
   const botsList = [

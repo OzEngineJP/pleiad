@@ -10,6 +10,8 @@
 //     ・cwd が bot のフォルダーのどれかの中            → cwd のまま          reason: inside
 //   そうでなければ bot の先頭のフォルダー（無ければホーム）。cwd が決まっていたのに使わないときの reason は outside、決まっていなければ unset。
 
+import { knownModeOf, defaultModeOf } from './mode-defaults.mjs';
+
 // core/modes.mjs の SCOPES と同じ並び（web は core を import できないので写す。tests/unit/work-place.mjs が同じ結果になることを確かめる）
 const SCOPES = ['none', 'readonly', 'workspace', 'full'];
 const AUTONOMIES = ['ask', 'judge', 'never'];
@@ -60,19 +62,27 @@ export function insideFolder(folder, wanted) {
 /** そのモード（host の modes() の 1 エントリ）が書き込みの範囲を限れないか。core/bots/sessions.mjs の unrestrictedMode と同じ答え */
 export const unrestrictedEntry = (entry) => entry?.scope === 'full';
 
-/**
- * bot のモード id から、そのバックエンドの modes() のエントリを引く。語彙に無い id は既定のモード
- * （作業場所に書けて毎回聞くもの、無ければ先頭）。core の defaultMode と同じ選び方（モードが取れていなければ null）
- */
-export function modeEntryFor(modes, modeId) {
-  if (modes?.[modeId]) return modes[modeId];
-  const entries = Object.values(modes ?? {});
-  const weak = entries.find((m) => {
+/** 控えめなモード（作業場所に書けて毎回聞くもの、無ければ先頭）の id。core の cautiousMode と同じ選び方 */
+function cautiousId(modes) {
+  const entries = Object.entries(modes ?? {});
+  const weak = entries.find(([, m]) => {
     const scope = SCOPES.includes(m?.scope) ? m.scope : 'workspace';
     const autonomy = AUTONOMIES.includes(m?.autonomy) ? m.autonomy : 'ask';
     return scope === 'workspace' && autonomy === 'ask';
   });
-  return weak ?? entries[0] ?? null;
+  return (weak ?? entries[0])?.[0] ?? 'default';
+}
+
+/**
+ * bot のモード id から、そのバックエンドの modes() のエントリを引く。core の modeFor と同じ選び方:
+ * 語彙にある id（外したモードの別名も）はそのエントリ、保存が無い（空）なら始まりのモード（Bypass）、
+ * 保存があるのに語彙に無い id は控えめなモード。モードが取れていなければ null
+ */
+export function modeEntryFor(modes, modeId) {
+  const known = knownModeOf(modes, modeId);
+  if (known) return modes[known];
+  const id = modeId ? cautiousId(modes) : (defaultModeOf(modes) || cautiousId(modes));
+  return modes?.[id] ?? null;
 }
 
 /**

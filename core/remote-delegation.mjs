@@ -143,12 +143,13 @@ class DelegationError extends Error {
  * @param deps.log           (line) => void
  * @param deps.deliverNotice async (ownerSessionId, build(lng) => 文) => 'ok' | 'requeue' | 'error'。依頼元の会話へ内部のターンで知らせる（無音の通知と同じ道）
  * @param deps.now           () => ms。時計（試験で偽物にする）
+ * @param deps.childHostsOf  async (依頼元の会話) => hostId の配列 | null。「子にも許可」のホスト（孫の委譲は根の会話の一覧）。null は一覧の制限なし。既定は制限なし
  * @param deps.offlineMinutes        ホストがこの分数オフラインのままなら、走っている子のある依頼元へ知らせる（0 で知らせない）
  * @param deps.offlineRepeatMinutes  同じオフラインが続くとき、最初の通知からこの分数あけて、もう 1 回だけ知らせる
  * @param deps.syncWaitMs            つながり直した後、追いつきの答え（synced）を待つ上限
  */
 export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async () => '', cards = null, changed = () => {}, locale = () => 'en', log = () => {},
-  deliverNotice = async () => 'ok', now = Date.now,
+  deliverNotice = async () => 'ok', now = Date.now, childHostsOf = async () => null,
   offlineMinutes = Number(process.env.PLEIAD_OFFLINE_MINUTES ?? 10), offlineRepeatMinutes = Number(process.env.PLEIAD_OFFLINE_REPEAT_MINUTES ?? 60),
   syncWaitMs = 20_000 }) {
   const open = new Map();         // `${hostId}:${relayId}` → { cardId, hostId, relayId, taskId, receipt }
@@ -168,15 +169,22 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   const hostById = hostId => hostsNow().find(h => h.hostId === hostId) ?? null;
   const usable = h => Boolean(h) && h.allowed === true && h.state === 'ready';
 
-  /** pleiad_delegate の説明に載せる、任せられるホスト（ホストが「ほかの端末からの操作を許可する」を入れているもの）。オフラインは online: false */
-  function describe() {
+  /**
+   * pleiad_delegate の説明に載せる、任せられるホスト（ホストが「ほかの端末からの操作を許可する」を入れているもの）。オフラインは online: false。
+   * childHosts（会話の「子にも許可」の実効の一覧。null は制限なし）があれば、その一覧に入るホストだけにする（選んでも断られるホストを案内しない）
+   */
+  function describe(childHosts = null) {
     // 名前は AI の道具の説明に入るので、改行・制御文字を空白にして短くする（ホストが名乗る名前をそのまま信じない）
-    return hostsNow().filter(h => h.allowed === true).map(h => ({ name: String(h.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40), online: h.state === 'ready' }));
+    return hostsNow().filter(h => h.allowed === true && (!Array.isArray(childHosts) || childHosts.includes(h.hostId))).map(h => ({ name: String(h.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40), online: h.state === 'ready' }));
   }
 
-  async function findHost(name, lng) {
+  /**
+   * 名前から任せ先のホストを決める。childHosts は依頼元の会話に付いた「子にも許可」のホスト（hostId の配列。null は一覧の制限なし）。
+   * 名指しされたホストが一覧に無ければ、つながりの状態を見る前に断る（オフラインでも許可の外なら許可の外と返す）
+   */
+  async function findHost(name, lng, childHosts = null) {
     const wanted = String(name ?? '').trim().toLowerCase();
-    const unknown = () => new DelegationError(agentT(lng, 'delegation.remote.hostUnknown', { host: String(name), hosts: describe().map(h => h.name).join(', ') || '-' }), 'HOST_UNKNOWN');
+    const unknown = () => new DelegationError(agentT(lng, 'delegation.remote.hostUnknown', { host: String(name), hosts: describe(childHosts).map(h => h.name).join(', ') || '-' }), 'HOST_UNKNOWN');
     if (!wanted) throw unknown();
     const matches = () => hostsNow().filter(h => h.name.toLowerCase() === wanted || h.hostId.toLowerCase() === wanted || (h.hostName ?? '').toLowerCase() === wanted);
     let hits = matches();
@@ -188,20 +196,37 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     if (hits.length > 1) throw new DelegationError(agentT(lng, 'delegation.remote.hostAmbiguous', { host: String(name) }), 'HOST_AMBIGUOUS');
     const host = hits[0];
     if (!host) throw unknown();
+    if (Array.isArray(childHosts) && !childHosts.includes(host.hostId)) throw new DelegationError(agentT(lng, 'delegation.remote.childHostNotAllowed', { host: host.name }), 'HOST_NOT_ALLOWED');
     // つながっているのに受けない・口が無いのは、ホストの Pleiad が古いとき（許可を切ったホストは中継から離れるので、オフラインに見える）
     if (host.state === 'unsupported' || (host.state === 'ready' && !host.allowed)) throw new DelegationError(agentT(lng, 'delegation.remote.hostNotAllowed', { host: host.name }), 'HOST_NOT_ALLOWED');
     // オフラインは待たずに失敗する（走り出す前に分かる失敗を、AI に待たせない）。線が張り直し・ハンドシェイクの最中（pending）だけは送り、
     // main が送る直前に少し待つ（core/remote/device.mjs の agentReady。待ち切れなければ OFFLINE で返り、依頼は一度も送られない）
     if (!usable(host) && host.pending !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
+    // 一覧の制限がある依頼は、一覧を確かめられるホストにだけ送る。古いホストは一覧を読めず、孫への委譲で制限を守れないので送らない
+    // ただし線が張り直しの最中（pending）で機能の印をまだ読めていない（features: null）ときは、古いホストとは区別がつかない。「更新が要る」と誤って断らず、つながり直すのを待つ側（オフラインの断り）に倒す
+    if (Array.isArray(childHosts) && host.pending === true && host.features === null) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
+    if (Array.isArray(childHosts) && host.features?.childHosts !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostUpdateRequired', { host: host.name }), 'HOST_UPDATE_REQUIRED');
     return host;
   }
 
-  /** ホストへ送る依頼元（端末の会話）。承認モードの位置は手元の委譲が子へ継ぐのと同じ形（core/modes.mjs の modePosition） */
-  async function requesterOf(owner, turn, lng) {
+  /**
+   * ホストへ送る依頼元（端末の会話）。承認モードの位置は手元の委譲が子へ継ぐのと同じ形（core/modes.mjs の modePosition）。
+   * 一覧を読めなかったときは、制限なしとは見なさず断る（HOST_NOT_ALLOWED）。一覧を載せずに送ると、受ける側は制限なしの古い端末と区別できない
+   */
+  async function requesterOf(owner, turn, lng, childHosts = undefined, hostName = '') {
+    const hosts = childHosts === undefined ? await readChildHosts(owner, lng, hostName) : childHosts;
     return {
       sessionId: owner, title: (await titleOf(owner).catch(() => '')) || '', locale: lng,
       backend: turn?.backend?.id ?? '', mode: modePosition(turn?.backend?.modes?.()[turn?.info?.mode]),
+      // 一覧の制限がある会話だけ載せる（無ければ載せない = 古いホストと同じ形）
+      ...(Array.isArray(hosts) ? { childHosts: hosts } : {}),
     };
+  }
+
+  /** 会話の「子にも許可」の実効の一覧。読めなければ HOST_NOT_ALLOWED（制限なしに倒さない） */
+  async function readChildHosts(owner, lng, hostName = '') {
+    try { return await childHostsOf(owner); }
+    catch { throw new DelegationError(agentT(lng, 'delegation.remote.childHostNotAllowed', { host: String(hostName ?? '') }), 'HOST_NOT_ALLOWED'); }
   }
 
   const patchOf = ev => {
@@ -529,10 +554,12 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
    * 依頼元の会話で 1 回だけ確かめる（askPermission。常に許可は出さない）。許可されたら同じ鍵で確定する。戻りは AI へ返す JSON
    */
   async function delegate({ owner, turn, args, lng, signal, askPermission, permissionTitle }) {
-    const host = await findHost(args.host, lng);
+    // 依頼元の会話（孫の委譲なら、根の会話）の「子にも許可」のホスト。読めなければ、制限なしとは見なさず断る
+    const childHosts = await readChildHosts(owner, lng, args.host);
+    const host = await findHost(args.host, lng, childHosts);
     const clean = {};
     for (const k of DELEGATE_KEYS) if (args[k] !== undefined) clean[k] = args[k];
-    const requester = await requesterOf(owner, turn, lng);
+    const requester = await requesterOf(owner, turn, lng, childHosts);
     let res;
     try { res = await bridge.request(host.hostId, 'delegate', clean, requester, { signal }); }
     catch (e) { throw wrapped(e, host, lng); }
@@ -591,6 +618,12 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     const op = { pleiad_task_status: 'status', pleiad_task_wait: 'wait', pleiad_task_send: 'send', pleiad_task_cancel: 'cancel' }[name];
     if (!op) throw new DelegationError(agentT(lng, 'tasks.unknownTool'), 'UNKNOWN_TOOL');
     if (op === 'send' && ['backend', 'model', 'effort', 'account'].some(k => args[k] !== undefined)) throw new DelegationError(agentT(lng, 'delegation.remote.settingsUnsupported'), 'UNSUPPORTED');
+    // 走り出している子は、一覧から外れても続ける（status・wait・cancel・走っている間の send は通す）。終わった子への send は
+    // 子を起こし直す（新しい実行）ことなので、そのホストがもう「子にも許可」に無ければ断る
+    if (op === 'send' && FINAL.has(row.status)) {
+      const allowed = await childHostsOf(owner).catch(() => []);
+      if (Array.isArray(allowed) && !allowed.includes(row.host.hostId)) throw new DelegationError(agentT(lng, 'delegation.remote.childHostNotAllowed', { host: hostName }), 'HOST_NOT_ALLOWED');
+    }
     if (!usable(host)) {
       // wait は待つ約束なので、つながり直す（ready）か seconds が過ぎるまで待ってから返す（短い間隔で回らせない）
       if (op === 'wait') {
@@ -607,7 +640,10 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       }
       throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: hostName }), 'HOST_OFFLINE');
     }
-    const requester = await requesterOf(owner, turn, lng);
+    // 止めるは一覧を広げも狭めもしない。一覧を読めなくても止められるよう、一覧を載せずに送る（暴走した子を止める道を残す）。それ以外は読めなければ断る
+    const requester = op === 'cancel'
+      ? await requesterOf(owner, turn, lng, await childHostsOf(owner).catch(() => null))
+      : await requesterOf(owner, turn, lng, undefined, hostName);
     const wire = {};
     for (const k of ['taskId', 'offset', 'seconds', 'message']) if (args[k] !== undefined) wire[k] = args[k];
     // 同じ ID の依頼をホストが知らない（ホストの台帳が消えた）などの失敗はそのまま返す

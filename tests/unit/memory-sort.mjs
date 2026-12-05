@@ -84,7 +84,7 @@ export default async function (t) {
         getBackend: (id) => (id === 'fake' ? fake : null), listBackends: () => [fake], resolveModel: async () => '', resolveEffort: async () => '',
         internalCall: async (req) => { calls.push(req); return call ? call(req, calls.length) : { ...(await fake.internalTurn({ prompt: req.prompt })), callId: `call-${calls.length}` }; },
       };
-      const learnerOf = () => createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock,
+      const learnerOf = () => createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock, readPrefs: () => host.store.getPrefs(),
         readMessages: async () => [], listSessions: async () => [], workspaceOf: (cwd) => cwd });
       const learner = learnerOf();
       const close = async () => { learner.close(); memory.stop(); await channels.close(); };

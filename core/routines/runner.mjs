@@ -24,7 +24,7 @@
 // 状態: done（終了）・checking（bot が channels.post に state: 'checking' を付けた。要確認）・failed・stopped（人が止めた・更新・終了）・skipped（理由）。緑の「成功」とは出さない。
 import { agentT as defaultAgentT } from '../i18n.mjs';
 import { newId } from '../channels/types.mjs';
-import { knownMode } from '../modes.mjs';
+import { knownMode, modeFor as modeOf } from '../modes.mjs';
 
 /** bot を起こしてからターンが走り始めるのを待つ上限（ms）。過ぎても走っていなければ失敗にする（始められなかったとき、根の投稿を「作業中」のまま残さない） */
 export const START_GRACE_MS = 60_000;
@@ -55,7 +55,7 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
 
   async function modeFor(routine, bot) {
     const modes = host.getBackend?.(bot.backend)?.modes?.() ?? {};
-    return knownMode(modes, routine.mode) ?? knownMode(modes, bot.mode);
+    return knownMode(modes, routine.mode) ?? modeOf(modes, bot.mode);
   }
 
   async function skipped(routine, channel, { runId, reason, missed, note }, { recordLast }) {
