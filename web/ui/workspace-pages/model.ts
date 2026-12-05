@@ -1,8 +1,12 @@
 import { t } from '../../i18n.mjs';
 import { isKnownBlock as sharedIsKnownBlock, knownBlockTypes as sharedKnownBlockTypes } from '../../../core/workspace-data/document.mjs';
+/** Where a page is kept: on this PC only, or on Plus (synced and shareable). */
+export type Place = 'pc' | 'plus';
 export type Page = {
   id: string; parentId: string | null; position: number; title: string;
   kind: 'page' | 'database' | 'row'; inline: boolean;
+  /** Set by the screen when the host keeps pages in both places (WorkspaceClient.places): the place the page was read from. */
+  place?: Place;
   access?: number;
   /** The reader's own permission and role in the workspace, when Plus tells it with the page (no one else's, no address). */
   viewer?: { access: 'read' | 'comment' | 'edit' | 'share'; role: string };

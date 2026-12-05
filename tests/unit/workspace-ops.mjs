@@ -13,6 +13,7 @@ export default async function (t) {
   let tenantId = randomUUID();
   const organization = randomUUID();
   const nonMember = randomUUID();
+  const scheduled = randomUUID();
   let signedIn = true;
   let card;
   const calls = [];
@@ -24,6 +25,7 @@ export default async function (t) {
         calls.push({ path, body, headers });
         if (path.endsWith('/grant') && body.workspace === nonMember) throw new PlusError({ status: 403, code: 'forbidden' });
         if (path.endsWith('/grant') && body.workspace === organization && body.op === 'writePage') throw new PlusError({ status: 403, code: 'forbidden' });
+        if (path.endsWith('/grant') && body.workspace === scheduled && body.op !== 'readPage') throw new PlusError({ status: 409, code: 'conflict', message: 'workspace_read_only' });
         if (path.endsWith('/grant')) return { tenantId, ticket: 'opaque' };
         if (path.endsWith('/search')) return { pages: [], more: false };
         return { pageId, blockId, version: '1:1' };
@@ -92,6 +94,9 @@ export default async function (t) {
     calls.at(-1).body.workspace === nonMember);
   t.ok('Plus denies an organization write when the member has only view access',
     (await registry.invoke(actor, 'workspace.writePage', { ...input, workspaceId: organization }, deps)).code === 'WORKSPACE_FORBIDDEN');
+  // A workspace scheduled for deletion refuses every write, and says so as its own answer (not a conflict to retry)
+  const refused = await registry.invoke(actor, 'workspace.writePage', { ...input, workspaceId: scheduled }, deps);
+  t.ok('A workspace scheduled for deletion refuses a write with WORKSPACE_READ_ONLY', refused.code === 'WORKSPACE_READ_ONLY');
   signedIn = false;
   t.ok('Signed-out users get a sign-in reason for reads and writes',
     (await registry.invoke(actor, 'workspace.search', {}, deps)).code === 'WORKSPACE_SIGN_IN_REQUIRED' &&

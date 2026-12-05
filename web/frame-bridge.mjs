@@ -50,7 +50,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   // （ログアウト中は起動のときに状態の知らせが来ない。ログアウトの知らせを受けたあとから閉じられる。左の列は、知らせが来るまでは出さない）
   // 画面からページへ届く道（pagesReady）がまだ無い間は、ログインしていてもページを出さない。
   let plusKnown = false;
-  const pagesClosed = () => !frame().pagesReady || (plusKnown && !frame().plus.connected);
+  // デスクトップ版は、ログインしていなくても、この PC のページを開ける。Plus のブラウザー版は、ログインしていなければ入口の画面なので閉じる
+  const pagesClosed = () => !frame().pagesReady || (plusBrowser && plusKnown && !frame().plus.connected);
   let plusAccount = null;
   let pendingPlusNavigation = null;
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';

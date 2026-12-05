@@ -28,8 +28,10 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`); });
+  // ログインしていない画面は、左の列のワークスペースをまず Plus に尋ね、401 ならこの PC の個人のワークスペースで出す（想定どおりの 401）
+  const signedOutProbe = url => url !== undefined && new URL(url).pathname === '/workspace-data/workspaces';
+  page.on('console', message => { if (message.type() === 'error' && !(message.text().includes('status of 401') && signedOutProbe(message.location().url))) errors.push(message.text()); });
+  page.on('response', response => { if (response.status() >= 400 && !(response.status() === 401 && signedOutProbe(response.url()))) errors.push(`${response.status()} ${new URL(response.url()).pathname}`); });
   const home = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   const runningTools = process.argv.includes('--running-tools');
   const script = new URL(runningTools ? 'running-tools.cjs'
