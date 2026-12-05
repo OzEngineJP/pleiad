@@ -175,63 +175,25 @@ export function createRemoteSettings(options) {
   function workspaceRow(parts, row, hostId, name) {
     const account = pcAccount();
     if (!hostId || !account) return row;
-    // i18n-dynamic: settings.remote.workspaces.
-    const label = key => t(`settings.remote.workspaces.${key}`);
     const entry = store.getState().pcWorkspaces[hostId];
     const state = entry?.account === account ? entry : { rows: [], busy: false, error: false };
-    const opened = openRows.has(hostId);
-    const box = document.createElement('div');
-    const header = document.createElement('div');
-    header.className = 'hs-other-ws-head';
-    const gear = parts.button('', () => {
-      if (opened) openRows.delete(hostId); else { openRows.add(hostId); void pcUpdate(hostId); }
-      repaintOther(true);
-    }, 'btn hs-other-ws-gear');
-    gear.append(parts.rmIcon('gear'));
-    gear.dataset.fk = `pc-workspace-${hostId}`;
-    gear.title = label('title');
-    gear.setAttribute('aria-label', t('settings.remote.workspaces.button', { name }));
-    gear.setAttribute('aria-expanded', String(opened));
-    header.append(row, gear);
-    box.append(header);
-    if (!opened) return box;
-    const fieldset = document.createElement('fieldset');
-    fieldset.className = 'hs-other-ws';
-    fieldset.setAttribute('aria-busy', String(Boolean(state.busy)));
-    const legend = document.createElement('legend');
-    legend.textContent = label('title');
-    fieldset.append(legend);
-    for (const workspace of state.rows) {
-      const choice = document.createElement('label');
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      check.checked = workspace.enabled;
-      check.disabled = Boolean(state.busy) || workspace.reason !== null;
-      check.dataset.fk = `pc-workspace-${hostId}-${workspace.id}`;
-      check.onchange = () => {
-        const enabled = check.checked;
-        check.checked = workspace.enabled;
-        void pcUpdate(hostId, { tenantId: workspace.id, enabled });
-      };
-      const text = document.createElement('span');
-      text.textContent = workspace.kind === 'personal' ? label('personal') : workspace.name;
-      choice.append(check, text);
-      if (workspace.reason === 'pc_not_allowed') {
-        const why = document.createElement('small');
-        why.textContent = label('pcNotAllowed');
-        choice.append(why);
-      }
-      fieldset.append(choice);
-    }
-    for (const [show, key, role] of [[state.busy && !state.rows.length, 'loading', 'status'], [state.error, 'failed', 'alert']]) {
-      if (!show) continue;
-      const line = document.createElement('p');
-      line.setAttribute('role', role);
-      line.textContent = label(key);
-      fieldset.append(line);
-    }
-    box.append(fieldset);
-    return box;
+    return parts.workspaceBox({
+      row, opened: openRows.has(hostId), busy: Boolean(state.busy), failed: Boolean(state.error), rows: state.rows,
+      labels: {
+        gearKey: `pc-workspace-${hostId}`,
+        title: t('settings.remote.workspaces.title'),
+        button: t('settings.remote.workspaces.button', { name }),
+        personal: t('settings.remote.workspaces.personal'),
+        pcNotAllowed: t('settings.remote.workspaces.pcNotAllowed'),
+        loading: t('settings.remote.workspaces.loading'),
+        failed: t('settings.remote.workspaces.failed'),
+      },
+      onGear: () => {
+        if (openRows.has(hostId)) openRows.delete(hostId); else { openRows.add(hostId); void pcUpdate(hostId); }
+        repaintOther(true);
+      },
+      onToggle: (workspace, enabled) => void pcUpdate(hostId, { tenantId: workspace.id, enabled }),
+    });
   }
 
   // デスクトップのジャンプリスト・Dock・--remote-hosts の「ほかの PC へ」は、設定のこの画面（ほかの PC への区画）を開く

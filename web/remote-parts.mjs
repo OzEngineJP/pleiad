@@ -106,6 +106,51 @@ export function keyValues(pairs) {
   return dl;
 }
 
+/**
+ * 一覧の PC の行の右に歯車を付け、開いていれば「この PC を使うワークスペース」の選択を下に出す。
+ * 文字は呼び出し側が渡す（labels）。切り替えは onToggle(workspace, enabled)、歯車は onGear
+ */
+export function workspaceBox({ row, opened, busy, failed, rows, labels, onGear, onToggle }) {
+  const box = el('div');
+  const header = el('div', 'hs-other-ws-head');
+  const gear = button('', onGear, 'btn hs-other-ws-gear');
+  gear.append(rmIcon('gear'));
+  gear.title = labels.title;
+  gear.setAttribute('aria-label', labels.button);
+  gear.setAttribute('aria-expanded', String(opened));
+  gear.dataset.fk = labels.gearKey;
+  header.append(row, gear);
+  box.append(header);
+  if (!opened) return box;
+  const fieldset = el('fieldset', 'hs-other-ws');
+  fieldset.setAttribute('aria-busy', String(Boolean(busy)));
+  fieldset.append(el('legend', null, labels.title));
+  for (const workspace of rows) {
+    const choice = el('label');
+    const check = el('input');
+    check.type = 'checkbox';
+    check.checked = workspace.enabled;
+    check.disabled = Boolean(busy) || workspace.reason !== null;
+    check.dataset.fk = `${labels.gearKey}-${workspace.id}`;
+    check.onchange = () => {
+      const enabled = check.checked;
+      check.checked = workspace.enabled;
+      onToggle(workspace, enabled);
+    };
+    choice.append(check, el('span', null, workspace.kind === 'personal' ? labels.personal : workspace.name));
+    if (workspace.reason === 'pc_not_allowed') choice.append(el('small', null, labels.pcNotAllowed));
+    fieldset.append(choice);
+  }
+  for (const [show, text, role] of [[busy && !rows.length, labels.loading, 'status'], [failed, labels.failed, 'alert']]) {
+    if (!show) continue;
+    const line = el('p', null, text);
+    line.setAttribute('role', role);
+    fieldset.append(line);
+  }
+  box.append(fieldset);
+  return box;
+}
+
 /** スイッチ（.cx-sw）。名前は読み上げ用に aria-label へ */
 export function switchButton(label, onclick) {
   const sw = button('', onclick, 'cx-sw');
