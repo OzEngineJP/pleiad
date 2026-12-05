@@ -3630,7 +3630,7 @@
       "speakerUser": "自分",
       "speakerAssistant": "AI",
       "include": "含める",
-      "includeDelegated": "委譲した会話",
+      "includeDelegated": "委譲の子と bot の会話",
       "includeTools": "ツールの入力"
     },
     "emoji": {

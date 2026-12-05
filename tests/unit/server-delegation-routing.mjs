@@ -104,8 +104,10 @@ export default async function (t) {
     t.ok('キーの登録後も画面へは hasKey だけ', state.key.hasKey === true && !JSON.stringify(state).includes(KEY));
     const auto = await call(sid, { kind: 'trivial', task: 'agy-auto-task' });
     const r = auto.data?.routing;
-    t.ok('判定のモデルの手がかりから難しさを出し、段・委譲先を選ぶ', !auto.isError && r.judge === 'perplexity/pplx-decider-v1.2' && r.fallback === null && r.difficulty === 'low' && r.tier === 't1'
-      && Object.keys(r.signals).length === 6 && r.probabilities.diagnose === 0.01 && r.usageAt, auto.text.slice(0, 300));
+    const autoSaved = (await c.cmd('agentTasks')).find(x => x.taskId === auto.data?.taskId)?.routing;
+    t.ok('判定のモデルの手がかりから難しさを出し、段・委譲先を選ぶ（AI へは要点だけ、記録には細部を残す）', !auto.isError && r.judge === 'perplexity/pplx-decider-v1.2' && r.fallback === undefined && r.difficulty === 'low' && r.tier === 't1' && r.usageAt
+      && !('signals' in r) && !('probabilities' in r) && !('targetWindows' in r) && !('skipped' in r)
+      && Object.keys(autoSaved?.signals ?? {}).length === 6 && autoSaved?.probabilities?.diagnose === 0.01, JSON.stringify({ r, autoSaved }).slice(0, 400));
     const sent = jevCalls.at(-1);
     t.ok('判定のモデルへは kind と依頼文だけを、キーを付けて送る', sent.url === '/api/alpha/decisions' && sent.auth === `Bearer ${KEY}` && sent.body.state.kind === 'trivial'
       && sent.body.state.task === 'agy-auto-task' && Object.keys(sent.body.state).sort().join() === 'instructions,kind,task');
@@ -117,10 +119,12 @@ export default async function (t) {
     const beforeSkip = jevCalls.length;
     await c.cmd('setDelegationRouting', { settings: { table: { trivial: ['t1', 't1', 't1'] } } });
     const skipped = await call(sid, { kind: 'trivial', task: 'agy-same-level' });
+    const skippedSaved = (await c.cmd('agentTasks')).find(x => x.taskId === skipped.data.taskId)?.routing;
     t.ok('3 つのレベルが同じなら判定を送らず、理由と選んだレベルを記録する', !skipped.isError && jevCalls.length === beforeSkip
-      && skipped.data.routing.judge === 'none' && skipped.data.routing.fallback === 'same_level' && skipped.data.routing.signals === null
-      && skipped.data.routing.probabilities === null && skipped.data.routing.baseTier === 't1');
-    t.ok('判定の省略理由は保存したタスクにも残る', (await c.cmd('agentTasks')).find(x => x.taskId === skipped.data.taskId)?.routing?.fallback === 'same_level');
+      && skipped.data.routing.judge === 'none' && skipped.data.routing.fallback === 'same_level' && skipped.data.routing.baseTier === 't1'
+      && !('signals' in skipped.data.routing) && !('probabilities' in skipped.data.routing)
+      && skippedSaved?.signals === null && skippedSaved?.probabilities === null);
+    t.ok('判定の省略理由は保存したタスクにも残る', skippedSaved?.fallback === 'same_level');
     await c.cmd('setDelegationRouting', { settings: { kinds: null, table: null } });
     const beforeFail = jevCalls.length;
     const failed = await call(sid, { kind: 'trivial', task: 'agy-auto FAIL' });
@@ -148,7 +152,8 @@ export default async function (t) {
     const listed = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === sid, { from: statusFrom, ms: 60000 });
     t.ok('pleiad_task_status でも routing を読める', JSON.parse(listed.text).routing?.mode === 'auto');
 
-    t.ok('選んだ候補に効いた枠の使用率を routing に残す（委譲カードの内訳）', r.targetWindows?.length === 2 && r.targetWindows.every(w => typeof w.usedPercent === 'number' && w.label), JSON.stringify(r.targetWindows));
+    t.ok('選んだ候補に効いた枠の使用率をタスク記録の routing に残す（委譲カードの内訳。AI へは返さない）', !('targetWindows' in r)
+      && row?.routing?.targetWindows?.length === 2 && row.routing.targetWindows.every(w => typeof w.usedPercent === 'number' && w.label), JSON.stringify({ reply: r.targetWindows, saved: row?.routing?.targetWindows }));
 
     // ---- 別の候補でやり直す（委譲カードの操作。retryAgentTask）
     await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-pro-high'], t2: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-lite-high'] } } });
@@ -249,11 +254,13 @@ export default async function (t) {
     t.ok('止まった枠の記録に、依頼元の Claude のアカウントの id を載せない（agy は自分の台帳のアカウント。登録が無ければログイン中）', stoppedRow?.limit && !JSON.stringify(stoppedRow.limit).includes(registered) && !stoppedRow.routing?.target?.account, JSON.stringify(stoppedRow?.limit));
     await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-pro-high', 'antigravity:gemini-3.8-mini-high'], t2: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-lite-high'] } } });
     const after = await call(owner, { kind: 'trivial', task: 'agy-after-limit' });
-    const afterSkipped = after.data?.routing?.skipped ?? [];
+    const afterSaved = (await c.cmd('agentTasks')).find(x => x.taskId === after.data?.taskId);
+    const afterSkipped = afterSaved?.routing?.skipped ?? [];
     const skippedFlash = afterSkipped.find(s => s.candidate === 'antigravity:gemini-3.8-flash-high');
     const skippedHeld = afterSkipped.find(s => s.candidate === 'antigravity:gemini-3.8-pro-high');
     t.ok('次の自動の振り分けは、止まった枠を recently_limited で飛ばして次の候補を選ぶ',
-      !after.isError && after.data.routing.target.model === 'gemini-3.8-mini-high' && skippedFlash?.reason === 'recently_limited', after.text.slice(0, 600));
+      !after.isError && after.data.routing.target.model === 'gemini-3.8-mini-high' && !('skipped' in after.data.routing)
+      && (after.data.routing.skippedReasons ?? []).includes('recently_limited') && skippedFlash?.reason === 'recently_limited', after.text.slice(0, 600));
     const heldAgy = (await c.cmd('providerUsage', { backend: 'antigravity' })).held ?? [];
     const heldUntil = heldAgy.find(x => x.model === 'gemini-3.8-pro-high')?.until;
     t.ok('使用量で止まっている枠の時刻と、振り分けで飛ばした until が一致する', Boolean(heldUntil) && skippedHeld?.until === heldUntil,
@@ -278,8 +285,9 @@ export default async function (t) {
     const loginHeldUntil = (await c.cmd('providerUsage', { backend: 'antigravity' })).held?.find(x => x.model === loginRow?.limit?.model)?.until;
     await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-mini-high', 'antigravity:gemini-3.8-nano-high'], t2: ['antigravity:gemini-3.8-mini-high', 'antigravity:gemini-3.8-nano-high'] } } });
     const loginAfter = await call(loginOwner, { kind: 'trivial', task: 'agy-after-limit' });
+    const loginAfterSaved = (await c.cmd('agentTasks')).find(x => x.taskId === loginAfter.data?.taskId);
     // 次の候補（nano-high）が使えれば選ばれ、使えなければ全部だめのエラーになる。どちらでも止まった枠（mini-high）は飛ばす
-    const loginUntil = loginAfter.data?.routing?.skipped?.find(s => s.candidate === 'antigravity:gemini-3.8-mini-high' && s.reason === 'recently_limited')?.until
+    const loginUntil = loginAfterSaved?.routing?.skipped?.find(s => s.candidate === 'antigravity:gemini-3.8-mini-high' && s.reason === 'recently_limited')?.until
       ?? /^- antigravity:gemini-3\.8-mini-high \(t\d\): recently_limited until (\S+)$/m.exec(loginAfter.text ?? '')?.[1];
     t.ok('（対照）ログイン中のアカウントの会話でも、使用量で止まっている枠の時刻まで候補から外す',
       loginAfter.data?.routing?.target?.model === 'gemini-3.8-nano-high' && Boolean(loginHeldUntil) && loginUntil === loginHeldUntil, JSON.stringify({ loginUntil, loginHeldUntil, text: loginAfter.text?.slice(0, 600) }));

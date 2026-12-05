@@ -1148,6 +1148,8 @@ export function createHistoryEvents({
     // 設定の変更の承認が決着した（どの端末で答えても・取り下げても）。開いているカードを 1 行に畳む
     if (ev.type === 'settingApproval') { settleSettingCards(ev); return true; }
     if (ev.type === 'compactionSchedule') {
+      const row = state.sessions?.find(s => s.id === ev.sessionId);
+      if (row) row.compactionAt = ev.at ?? null;
       if (ev.sessionId === state.current) { state.compactionAt = ev.at; paintContextStrip(); }
       return true;
     }

@@ -161,7 +161,7 @@ export function createDelegateCards(dependencies) {
     if (!routing?.target || card.dataset.routed) return;
     card.dataset.routed = '1';
     // モデル・承認モードの表示名は語彙から。まだ無ければ取りに行き、届いたら理由の行を書き直す
-    const missing = missingVocabTargets([routing.target, ...(routing.skipped ?? []).map(s => splitCandidate(s.candidate))]);
+    const missing = missingVocabTargets([routing.target, ...(Array.isArray(routing.skipped) ? routing.skipped : []).map(s => splitCandidate(s.candidate))]);
     for (const [b, acct] of missing) loadVocab(b, acct, taskById(taskId)?.cwd ?? '').then(() => { if (card.dataset.taskId === taskId) paintRouteLine(card, routing); }).catch(() => {});
     const head = card.querySelector('.tc-head');
     const label = head.querySelector('.tc-label');
@@ -240,7 +240,8 @@ export function createDelegateCards(dependencies) {
   }
 
   /** 委譲先の印（依頼元が子の設定を替えると変わる） */
-  const routeSig = routing => [routing?.target?.backend, routing?.target?.model, routing?.changed?.at].join('|');
+  const routeSig = routing => [routing?.target?.backend, routing?.target?.model, routing?.changed?.at,
+    Array.isArray(routing?.skipped) ? routing.skipped.length : '', routing?.signals ? 1 : 0, routing?.targetWindows?.length ?? ''].join('|');
 
   /** 依頼元が委譲先を替えた。題の前と行き先の行のロゴ、行き先の行を新しい委譲先で書き直す */
   function repaintRouteTarget(card) {
