@@ -31,7 +31,7 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const term = query.trim().toLocaleLowerCase();
   const matches = (labels: readonly string[]) => labels.some(label => label.toLocaleLowerCase().includes(term));
-  const open = route.area === 'settings' ? route.path[0] : undefined;
+  const open = route.area === 'settings' ? (route.path[0] === 'computer' ? 'browser' : route.path[0]) : undefined;
   const active = categoryOf(open, settings);
   // 設定を開いたとき、焦点は開いた項目の行へ（開く前はその行がたたまれていて、web/onboarding.mjs の open が焦点を置けない）
   const opened = useRef(false);
