@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
@@ -6,7 +6,7 @@ import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSe
 import { AccountMenu } from './AccountMenu';
 import { WorkspaceRail } from './WorkspaceRail';
 import { PlusBrowserPage, PlusPageContext } from './settings/plus-page';
-import { ScopedSection, useScopeFolders } from './settings-scope';
+import { ScopedSection, useScopeFolders, useScopePages } from './settings-scope';
 import { categoryOf, hasContract, rowHidden } from './settings-categories';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
@@ -182,7 +182,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
   const sections = (category?.[2] ?? []).filter(([rowId]) => rowId === active || !rowHidden(rowId, settings, plus))
     .map(([rowId, , panel, key]) => {
       const entry = settings.find(setting => setting.id === rowId);
-      return { id: rowId, panel, label: entry?.label ?? t(key), scopes: entry?.scopes,
+      return { id: rowId, panel, label: entry?.label ?? t(key), scopes: entry?.scopes, bandActions: entry?.bandActions,
         body: bodyOf(rowId, rowId === active ? route.path.slice(1) : []) };
     }).filter(section => section.body);
   const solo = category ? undefined : active ? bodyOf(active, route.path.slice(1)) : undefined;
@@ -192,6 +192,25 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
   // 帯のフォルダーの一覧は、範囲を持つ項目があるページでだけ読む
   const scopeSource = settingsScope ?? desktopSettings?.scope;
   const folders = useScopeFolders(sections.some(section => section.scopes) ? scopeSource : undefined);
+  // 同じ範囲の選択肢を持つ項目は、1 つの範囲と 1 つの帯を分け合う（画面ごとに別の範囲を持たない）
+  const scopePages = useScopePages();
+  const groupSize = new Map<string, number>();
+  for (const section of sections) if (section.scopes) groupSize.set(section.scopes.join(','), (groupSize.get(section.scopes.join(',')) ?? 0) + 1);
+
+  // 右の欄などから「フォルダーの範囲で」開かれたとき（道筋 [項目, 'folder', 符号化したパス]）、帯をそのフォルダーに合わせる（開かれるたびに 1 度）
+  const asked = route.area === 'settings' && route.path[1] === 'folder' ? route.path[2] : undefined;
+  const askedKey = useRef<string>(undefined);
+  const { choose: chooseScope } = scopePages;
+  const addFolder = folders.add;
+  useEffect(() => {
+    if (!asked) { askedKey.current = undefined; return; }
+    if (askedKey.current === asked) return;
+    askedKey.current = asked;
+    let path = asked;
+    try { path = decodeURIComponent(asked); } catch { /* 符号化されていない文字列はそのまま */ }
+    addFolder(path);
+    for (const group of groupSize.keys()) if (group.split(',').includes('folder')) chooseScope(group, { scope: 'folder', folderId: path });
+  });
 
   // 項目を開いた・左の列で項目を押したとき、その見出しを本文の上の端に合わせる。後から読み込まれる本文で位置がずれたら置き直す。
   // 押したとき（jump）だけ、同じ分類の中なら滑らかに動かし、見出しに焦点を置く（一度だけ使う）
@@ -259,7 +278,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
 
   return <PlusPageContext.Provider value={page}>
     {sections.length > 0 && <div className="settings-lane" ref={lane}>
-      {sections.map(section => {
+      {sections.map((section, index) => {
         const icon = <SettingsIcon name={section.id} />;
         // 範囲の帯の中では、印は帯が見出しの前に置く
         const heading = (withIcon: boolean) => <h3 className="settings-heading" tabIndex={-1} ref={keep(headingNodes.current, section.id)}>
@@ -268,7 +287,10 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
         return <section key={section.id} id={section.panel} className="settings-section" data-section={section.id} aria-label={section.label}
           ref={keep(sectionNodes.current, section.id)}>
           {section.scopes
-            ? <ScopedSection scopes={section.scopes} source={scopeSource} folders={folders}
+            ? <ScopedSection scopes={section.scopes} source={scopeSource} folders={folders} pages={scopePages} id={section.id} index={index}
+              bandActions={section.bandActions}
+              pageTitle={(groupSize.get(section.scopes.join(',')) ?? 0) > 1 && category
+                ? <h3 className="settings-heading">{t(category[1])}</h3> : undefined}
               title={heading(false)} icon={icon} heading={heading(true)}>
               {section.body}
             </ScopedSection>

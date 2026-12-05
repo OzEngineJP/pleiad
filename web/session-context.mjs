@@ -130,6 +130,8 @@ export function setupSessionContext({ operations, preview, session, info, refres
   }
   const backendLabel = () => labelOf(session()?.backend) || t('sessionContext.agent');
   const cwdOf = data => data?.report?.cwd ?? session()?.cwd ?? null;
+  /** 設定のプラグインのその画面を、この会話のフォルダーの範囲で開く（MCP・コネクターは MCP の画面、指示は指示の画面） */
+  const openPage = (page, data) => openSettings({ page, folder: cwdOf(data) });
   const here = () => place.view?.places?.find(p => p.current) ?? null;
 
   // 結果と取得状態を別々に保つ。再取得や失敗でも、前回届いた部分を空にしない。
@@ -560,7 +562,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
         by: e.choice.by === 'prefer' ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst') });
       const fromPly = e.origins?.[0]?.source === 'ply';
       if (e.status === 'needs-auth' && fromPly && e.auth === 'oauth' && !login?.done) row.action = { label: t('sessionContext.mcp.login'), className: primaryFree ? 'btn btn-primary' : 'btn btn-quiet', run: () => startLogin(e.name) };
-      if (e.status === 'needs-auth' && e.auth !== 'oauth') row.action = { label: t('sessionContext.mcp.openSettings'), className: 'btn', run: () => openSettings() };
+      if (e.status === 'needs-auth' && e.auth !== 'oauth') row.action = { label: t('sessionContext.mcp.openSettings'), className: 'btn', run: () => openPage('mcp', data) };
       if (unstopped && session()?.backend) row.lock = lockChip(session().backend, e.nativeLock, e.name);
       if (['needs-auth', 'failed', 'removed'].includes(raw.status) || pending) {
         row.toggle = { checked: e.status !== 'removed', busy: Boolean(pending), saving: pending?.visible ? t('pending.saving') : undefined,
@@ -585,7 +587,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const c = data.claudeConnectors;
     if (!c?.accountId) return;
     const title = t('sessionContext.connectors.group', { name: c.accountName });
-    const toSettings = (label, className = 'btn lnk') => ({ label, className, run: () => openSettings() });
+    const toSettings = (label, className = 'btn lnk') => ({ label, className, run: () => openPage('mcp', data) });
     if (c.status === 'off') {
       return { title, state: t('sessionContext.connectors.off', { name: c.accountName }), action: toSettings(t('sessionContext.connectors.turnOn')) };
     }
@@ -627,7 +629,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
         label: t('sessionContext.added.show', { tokens: fmt.number(given.reduce((n, a) => n + estimateTokens(a.text), 0)) }),
         markdown: given.map(a => a.text).join('\n\n'),
       } : undefined,
-      settings: () => openSettings() };
+      settings: () => openPage('instructions', data) };
   }
   /** エージェント任せの MCP。そのエージェントの設定に登録されているもの（読むだけ） */
   function nativeMcp(data) {

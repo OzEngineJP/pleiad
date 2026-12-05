@@ -8,7 +8,7 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
 import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
@@ -7066,7 +7066,9 @@ const opsContext = {
       }
       return key ? { ...p, kinds, overrides: (p.overrides ?? 0) + extra } : { ...p, kinds };
     };
-    return { ...v, defaults: attach(v.defaults, null), places: v.places.map((p) => attach(p, p.path)) };
+    // 今までの利用者の読み込み元を書き残したか（設定 › プラグインが、外せる読み込み元の一覧と案内を出すかの印）
+    const pluginSourcesPinned = ((await store.getPrefs()).migrations ?? []).includes(PLUGIN_SOURCES_PINNED);
+    return { ...v, pluginSourcesPinned, defaults: attach(v.defaults, null), places: v.places.map((p) => attach(p, p.path)) };
   },
   set: async (args, actor) => {
     const saved = await setContextSettingsWithDocAgents(args ?? {}, actor);

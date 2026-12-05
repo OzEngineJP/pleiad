@@ -5,13 +5,15 @@ import { brandMark } from '../../../../context-tabs.mjs';
 import { ensureLockTips, joinLockReasons, lockAriaLabel, lockReasonText, spokenLockReason } from '../../../../lock-tip.mjs';
 import { useSettingScope } from '../../settings-scope';
 import { Button } from '../../../components/Button';
-import { TriSwitch } from '../../../components/Switch';
+import { TriSwitch } from './controls';
 
 /** プラグインの節が使う口。コマンドは今までの人の画面と同じもの（ゲートは変えない） */
 export interface PluginsSource {
   request: (command: string, args?: Record<string, unknown>) => Promise<any>;
   subscribe?: (listener: (event: { type?: string; phase?: string; name?: string; message?: string }) => void) => () => void;
   openDelegation?: () => void;
+  /** Claude のアカウントの面を、そのアカウント（usageLogin）の行から開く */
+  openAccount?: (options: { usageLogin: string }) => void;
   subscribeBrands?: (listener: () => void) => () => void;
 }
 
@@ -178,6 +180,19 @@ export function AgentStrip({ name, children, solo }: { name: string; children: R
   const empty = Children.toArray(children).every(child => isValidElement<{ cell?: unknown }>(child) && child.props.cell === null);
   return <div className={`cx-ags${empty ? ' empty' : ''}${solo ? ' solo' : ''}`} role="group"
     aria-label={t('context.matrix.agentsAria', { name })}>{children}</div>;
+}
+
+/**
+ * エージェント自身の設定の折りたたみ。各エージェントの設定ファイル・Claude のプラグイン・claude.ai のコネクターにあるもの。
+ * ここで変えた入り切りは Pleiad の設定に残るので、変えたものが 1 つでもあれば、初めから開いておく（見えないまま効き続けない）
+ */
+export function AgentOwn({ note, count, autoOpen, children }: { note: string; count: number; autoOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState<boolean | null>(null);
+  return <details className="cx-fold cx-agent-own" open={open ?? autoOpen} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{t('settings.plugins.agentOwn.title', { n: count })}</summary>
+    <p className="cx-sub">{note}</p>
+    <div className="cx-block">{children}</div>
+  </details>;
 }
 
 /** 受け継ぎの印と戻す。フォルダーの範囲で、この場所で変えた項目に付ける */

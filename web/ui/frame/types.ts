@@ -58,6 +58,8 @@ export interface SettingsEntry {
    * 本文が useSettingScope を呼ぶと、見出しが範囲を切り替える帯になる（呼ばない本文には帯を出さない。web/ui/frame/settings-scope.tsx）。
    */
   scopes?: readonly SettingScope[];
+  /** 帯の右に出すもの（今の範囲と、フォルダーならその絶対パスが渡る）。帯を出す項目のものだけが使われる */
+  bandActions?: (current: { scope: SettingScope; folder?: string }) => ReactNode;
 }
 
 export type NativeLists = Record<'chats' | 'channels', ComponentType<FrameSectionProps>>;

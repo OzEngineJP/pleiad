@@ -174,7 +174,22 @@
       "moveDown": "{{name}} を下へ",
       "moveUpShort": "上へ",
       "moveDownShort": "下へ",
-      "close": "閉じる"
+      "close": "閉じる",
+      "agentOwn": {
+        "title": "エージェント自身の設定（{{n}}）",
+        "noteMcp": "各エージェントの設定ファイル・Claude のプラグイン・claude.ai のコネクターにあるものです。ここで変えた入り切りは Pleiad の設定に残ります。",
+        "noteHooks": "各エージェントの設定ファイルにある Hook です。ここで変えた入り切りは Pleiad の設定に残ります。"
+      },
+      "placeStatus": "{{name}} の設定の状態",
+      "pinned": {
+        "title": "読み込んでいる設定ファイル",
+        "notice": "これまでと同じに動くよう、エージェントの設定ファイルからの読み込みを設定に書き残しました。ここで外せます。",
+        "note": "指示・Skills・外部 MCP を、次のエージェントの設定ファイルからも読んでいます。外すと、その分は渡さなくなります。",
+        "reads": "{{n}} 種類を読む",
+        "remove": "外す",
+        "removeAria": "{{name}} の設定ファイルの読み込みを外す",
+        "removed": "{{name}} の読み込みを外しました"
+      }
     },
     "nav": {
       "agents": "エージェント設定",
@@ -1632,8 +1647,21 @@
         "elsewhereMany_other": "{{count}} か所で別の設定"
       },
       "sec": {
-        "plyInstruction": "Pleiad の指示"
-      }
+        "plyInstruction": "Pleiad の指示",
+        "nothing": "見つかったものはありません"
+      },
+      "same": "{{from}}どおり",
+      "removed": "{{name}} の設定を消しました",
+      "confirmBody": "{{name}} で{{what}}を消します。",
+      "confirmJoin": "と、",
+      "revertAll": "{{from}}に戻す…",
+      "removeAll": "設定を消す…",
+      "confirmRevert": "戻す",
+      "confirmRemove": "消す",
+      "confirmChanged_other": "変えた {{count}} 件",
+      "confirmRoots_other": "追加したスキャン場所 {{count}} か所",
+      "changesFrom_other": "{{from}}から {{count}} 件変更",
+      "missingChanges_other": "見つかりません · 変更 {{count}} 件"
     },
     "copyPath": "パスをコピー",
     "copied": "コピーしました",
@@ -1666,7 +1694,6 @@
       "agentAria": "{{agent}} で {{name}} を使う",
       "askAria": "{{name}} を {{to}} にも渡す確認",
       "ask": "{{from}} の設定の {{name}} を、{{to}} にも渡します",
-      "cancel": "やめる",
       "confirm": "渡す",
       "locked": "Pleiad からは止められません",
       "originCommon": "共通"
@@ -1728,7 +1755,17 @@
         "nameRequired": "名前を入れてください",
         "bodyRequired": "本文を入れてください"
       }
-    }
+    },
+    "find": {
+      "placeholder": "絞り込む",
+      "aria": "Skills を絞り込む",
+      "none": "見つかりません"
+    },
+    "row": {
+      "shadowed": "同じ場所の override が優先",
+      "conditional": "{{paths}} のときだけ"
+    },
+    "emptyFile": "（空のファイル）"
   },
   "mcp": {
     "accounts": {
@@ -1756,12 +1793,37 @@
         "ownDirLinks": "共有設定へのリンクを準備できません",
         "ownDirLinksWindows": "Windows のリンク作成権限を確認してください",
         "ownDirProfile": "専用フォルダーに設定を反映できません"
+      },
+      "tip": {
+        "nologin": "「{{name}}」の claude.ai のログインが済んでいません"
+      },
+      "group": "claude.ai のコネクター（接続先ごと）",
+      "movedShared": "専用フォルダーの {{entries}} を、共有の ~/.claude へ移してリンクにしました",
+      "movedArchived": "名前が重なった {{entries}} の古い分は、Pleiad のデータ置き場の claude-usage に退避しました（30 日後に自動で消えます）",
+      "login": "ログイン",
+      "relogin": "ログインし直す",
+      "reloadAria": "「{{name}}」の claude.ai のコネクターを読み直す",
+      "reload": "読み直す",
+      "switchAria": "「{{name}}」で claude.ai のコネクターを使う",
+      "peekAria": "「{{name}}」の claude.ai のコネクター",
+      "item": {
+        "needsAuth": "再認可が必要（claude.ai 側）",
+        "connected": "接続済み"
       }
     },
     "matrix": {
       "locked": "Pleiad からは止められません",
       "originAgent": "{{agents}} の設定にあります",
-      "agentAria": "{{agent}} で {{name}} を使う"
+      "agentAria": "{{agent}} で {{name}} を使う",
+      "connector": "claude.ai のコネクター",
+      "kindPlugin": "プラグインの MCP",
+      "pluginCalled": "プラグイン {{plugin}} の {{name}}",
+      "connectorCalled": "コネクターの {{name}}",
+      "pluginNote": "{{plugin}} のプラグイン",
+      "askAria": "{{name}} を {{to}} にもつなぐ確認",
+      "ask": "{{from}} の設定の {{name}} を、{{to}} にもつなぎます",
+      "confirm": "つなぐ",
+      "searching": "探しています…"
     },
     "state": {
       "signedIn": "ログイン済み",
@@ -1798,7 +1860,8 @@
       "none": "なし"
     },
     "choice": {
-      "aria": "{{name}} の定義を選ぶ"
+      "aria": "{{name}} の定義を選ぶ",
+      "lead": "どちらの定義を使いますか（選ばなければ先に見つかった方）"
     },
     "fact": {
       "transport": "つなぎ方",
@@ -4730,7 +4793,7 @@
       "askStopAria": "{{name}} を変えると Devin の取り込みが止まる確認",
       "confirm": "実行する",
       "repaired": "直しました。",
-      "adopted": "まだ Hook × エージェントの選択を保存していません。今の動き（以前の担当「エージェントに任せる」「Pleiad がそろえる」）をこの一覧に写しています。開いただけでは何も保存せず、最初に押したときに今の動きのまま保存します。",
+      "adopted": "まだ保存していない Hook の選択は、今の動きのまま表示しています。押すと、その内容で保存します。",
       "orphans": "元の定義が見つからない選択が {{n}} 件あります（定義が書き換わったか、消えました）。同じ定義が戻れば効きます。",
       "tip": {
         "managed": "管理者が {{agent}} に設定しています",
@@ -4755,7 +4818,8 @@
         "nothingToRun": "入れても、この Hook を実行できるエージェントがありません",
         "relay": "{{agent}} には渡せません。{{why}}",
         "unsupportedAgent": "{{agent}} は Pleiad から Hook を受け取れません。"
-      }
+      },
+      "userAria": "ユーザーの設定の Hooks"
     },
     "add": "Hook を追加",
     "saved": "保存しました · 読み込まれる時点はエージェントによります",

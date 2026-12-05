@@ -241,6 +241,8 @@ export function createClientSettings(dependencies) {
     contextSettings = {
       request: requestHost, subscribe: settingsConnection.subscribe,
       openDelegation: () => settingsConnection.openSettings('delegation'),
+      // コネクターのアカウントの「ログイン」「ログインし直す」: Claude のアカウントの面を、そのアカウントの行から開く
+      openAccount: (opts) => claudeAccounts.open(opts),
       subscribeBrands,
     };
     return { browserSettings, inputSettings, notifySettings };
@@ -290,7 +292,14 @@ export function createClientSettings(dependencies) {
       plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
       // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
-      scope: { invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions() },
+      scope: {
+        invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),
+        // デスクトップ版だけ、パス入力の面から OS のフォルダー選択ダイアログを開ける
+        chooseFolder: window.plyDesktop?.chooseFolder ? async () => {
+          const picked = await window.plyDesktop.chooseFolder().catch(() => null);
+          return typeof picked === 'string' ? picked : picked?.path ?? picked?.[0] ?? null;
+        } : undefined,
+      },
     });
   }
 

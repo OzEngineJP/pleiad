@@ -145,7 +145,9 @@ test('外部 MCP: 追加は PC 全体の範囲だけ。フォルダーでは変�
   await screen.findByText('one');
   expect(host.request).toHaveBeenCalledWith('mcpMatrix', { place: null, refresh: false });
   expect(host.commands()).not.toContain('contextSettings');
-  expect(screen.queryByText('own')).toBeNull();
+  // エージェント自身の MCP は「エージェント自身の設定」の畳みの中に出る（登録した MCP の一覧には混ざらない）
+  expect(first.container.querySelector('.cx-agent-own')?.textContent).toContain('own');
+  expect(first.container.querySelector('.cx-list')?.textContent).not.toContain('own');
   expect(first.container.querySelector('.cx-add')).not.toBeNull();
   first.unmount();
 
@@ -155,7 +157,7 @@ test('外部 MCP: 追加は PC 全体の範囲だけ。フォルダーでは変�
   await screen.findByText('one');
   expect(inFolder.request).toHaveBeenCalledWith('mcpMatrix', { cwd: FOLDER, place: FOLDER, refresh: false });
   expect(second.container.querySelector('.cx-add')).toBeNull();
-  const rows = second.container.querySelectorAll('.cx-row');
+  const rows = second.container.querySelector('.cx-list')!.querySelectorAll('.cx-row');
   expect(rows).toHaveLength(2);
   expect(rows[0].querySelector('.rv')).not.toBeNull();
   expect(rows[1].querySelector('.rv')).toBeNull();
@@ -189,7 +191,6 @@ test('Hooks: 追加は PC 全体の範囲だけ。フォルダーで変えた行
   const first = render(<HooksSettings source={host.source} />);
   await screen.findByText('h1');
   expect(host.request).toHaveBeenCalledWith('hooksMatrix', { trust: false });
-  expect(screen.queryByText('own')).toBeNull();
   expect(first.container.querySelector('.cx-add')).not.toBeNull();
   first.unmount();
 
@@ -199,7 +200,7 @@ test('Hooks: 追加は PC 全体の範囲だけ。フォルダーで変えた行
   await screen.findByText('h1');
   expect(inFolder.request).toHaveBeenCalledWith('hooksMatrix', { cwd: FOLDER, trust: false });
   expect(second.container.querySelector('.cx-add')).toBeNull();
-  const rows = second.container.querySelectorAll('.cx-row');
+  const rows = second.container.querySelector('.cx-list')!.querySelectorAll('.cx-row');
   expect(rows).toHaveLength(2);
   expect(rows[1].querySelector('.rv')).toBeNull();
   fireEvent.click(rows[0].querySelector('.rv') as HTMLElement);
@@ -252,6 +253,8 @@ test('ゲートは変わらない: 画面が使うのは今までの命令だけ
     'mcpReconnect', 'mcpAuthStart', 'mcpAuthLogout', 'contextSettings', 'setContextSettings',
     'hooksMatrix', 'plyHooks', 'setHookAgent', 'setHookRow', 'setHookPlace', 'revertHookRow', 'repairPlyHooks', 'plyHookPreview',
     'savePlyHook', 'readPlyHook', 'removePlyHook', 'invoke',
+    // エージェント自身の設定（今までの画面にあったものを戻した分）と、帯の範囲・場所の状態
+    'scanHooks', 'saveHooks', 'contextScopes', 'removeContextPlace',
   ]);
   band.current = HOST;
   const used = new Set<string>();
@@ -287,13 +290,15 @@ test('splitCommand / joinCommand / buildValue: 引用符の中の空白を区切
 test('文面: 辞書の日本語・英語に「外の定義を読み込む」と誤解させる文が無く、Skills の空の案内は短い', () => {
   for (const lang of ['ja', 'en']) {
     const ui = JSON.parse(readFileSync(resolve(process.cwd(), `web/locales/${lang}/ui.json`), 'utf8'));
-    const block = ui.settings.plugins as Record<string, string>;
+    const block = ui.settings.plugins as Record<string, unknown>;
     expect(Object.keys(block).length).toBeGreaterThan(0);
+    // 入れ子の塊のうち pinned は、前から固定されている読み込み元を外す画面の文で、「読み込み元」と書くのが目的（ほかの文には書かない）
     for (const [key, text] of Object.entries(block)) {
+      if (typeof text !== 'string') continue;
       expect(text, `${lang}:${key}`).not.toMatch(/外の定義|読み込|スキャン|見つかった|scan|outside|import|found/i);
     }
-    expect(block.skillsEmpty.length).toBeLessThanOrEqual(40);
-    expect(block.mcpEmpty.length).toBeLessThanOrEqual(40);
+    expect((block.skillsEmpty as string).length).toBeLessThanOrEqual(40);
+    expect((block.mcpEmpty as string).length).toBeLessThanOrEqual(40);
   }
   const ja = JSON.parse(readFileSync(resolve(process.cwd(), 'web/locales/ja/ui.json'), 'utf8'));
   expect(ja.settings.plugins.skillsEmpty).toBe('渡している Skill はありません');

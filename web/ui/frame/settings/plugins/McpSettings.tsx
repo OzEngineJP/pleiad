@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
 import { joinLockReasons, lockReasonText } from '../../../../lock-tip.mjs';
 import {
-  AgentChip, AgentStrip, ChangedMark, CONFIRM_MS, LoadState, NoFolder, WholeSwitch, inheritedFrom, useBrands, useLoad, usePluginPlace, useStatus,
+  AgentChip, AgentMark, AgentOwn, AgentStrip, ChangedMark, CONFIRM_MS, LoadState, NoFolder, WholeSwitch, baseName, inheritedFrom, useBrands, useLoad, usePluginPlace, useStatus,
   type PluginsSource, type SwitchNext, type SwitchState,
 } from './shared';
 import { Button } from '../../../components/Button';
 import { Input } from '../../../components/Input';
-import { ChoiceButton } from '../../../components/Switch';
+import { ChoiceButton } from './controls';
+import { ConnectorAccounts, type ConnectorAccount } from './ConnectorAccounts';
 import { MASK, McpFormError, buildValue, draftFrom, newDraft, type McpAuth, type McpDraft, type Pair } from './mcpValue';
 
 type Cell = { mode: 'toggle' | 'locked' | 'blocked' | 'none'; state: 'on' | 'off'; tip?: string; reason?: string };
@@ -16,14 +17,19 @@ type Row = {
   key: string; name: string; kind: string; group: 'agent' | 'ply'; transport: string; cells: Record<string, Cell>;
   on?: boolean; rowSwitchOn?: boolean; rowMixed?: boolean; rowFixed?: boolean; rowChangeableOn?: boolean;
   rowRestore?: string | null; rowLocked?: boolean; registered?: boolean;
+  origins?: string[]; plugin?: string | null; needsAuth?: boolean;
 };
-type Matrix = { agents: string[]; rows: Row[]; labels?: Record<string, string> };
+type Matrix = {
+  agents: string[]; rows: Row[]; labels?: Record<string, string>;
+  connectors?: 'reading' | 'ready' | 'none'; connectorAccounts?: ConnectorAccount[];
+};
 type Registration = {
   name: string; transport: string; url?: string; auth?: string; headerNames?: string[]; envKeys?: string[];
   authStatus?: { state?: string; expiresAt?: number; needsScope?: boolean; message?: string }; pending?: unknown[];
 };
 type Registry = { servers: Registration[]; storage?: { encrypted?: boolean }; revision?: unknown };
-type View = { places?: { current?: boolean; kinds?: { mcp?: { rows?: Record<string, string | null> } } }[] };
+type PlaceView = { path?: string; current?: boolean; kinds?: { mcp?: { rows?: Record<string, string | null> } } };
+type View = { places?: PlaceView[] };
 type Loaded = { matrix: Matrix | null; registry: Registry | null; view: View | null };
 type Note = { text: string; url?: string };
 
@@ -43,11 +49,39 @@ function stateText(state: string | undefined): string {
 
 const transportName = (transport: string) => (transport === 'stdio' ? t('mcp.transport.stdio') : t('mcp.transport.url'));
 
-function TransportIcon({ transport }: { transport: string }) {
-  return <span className="cx-ic" data-kind={transport === 'stdio' ? 'stdio' : 'url'} title={transportName(transport)}>
-    {transport === 'stdio'
+const ICON = {
+  connector: 'M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.6 4.5 4.5 0 0 0 7 18.5z',
+  plugin: 'M9 3v4m6-4v4M6 7h12v3.5a6 6 0 0 1-12 0zM12 16.5V21',
+};
+
+/** 行の左の印。設定ファイルの MCP は つなぎ方（コマンド・URL）、プラグインとコネクターはそれぞれの印 */
+function KindIcon({ row }: { row: Row }) {
+  if (row.kind === 'plugin' || row.kind === 'connector') {
+    return <span className="cx-ic" data-kind={row.kind} title={row.kind === 'plugin' ? t('mcp.matrix.kindPlugin') : t('mcp.matrix.connector')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON[row.kind]} /></svg>
+    </span>;
+  }
+  const stdio = row.transport === 'stdio';
+  return <span className="cx-ic" data-kind={stdio ? 'stdio' : 'url'} title={transportName(row.transport)}>
+    {stdio
       ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 4 4-4 4M12 16h7" /></svg>
       : <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16" /></svg>}
+  </span>;
+}
+
+/** 呼び名（読み上げ・確認に使う）。プラグインは「プラグイン名の MCP 名」、コネクターは「コネクター名」 */
+const calledOf = (row: Row) => (row.kind === 'plugin' ? t('mcp.matrix.pluginCalled', { plugin: row.plugin, name: row.name })
+  : row.kind === 'connector' ? t('mcp.matrix.connectorCalled', { name: row.name }) : row.name);
+
+/** この名前の定義を持っているエージェントのロゴ */
+function OriginMarks({ row }: { row: Row }) {
+  const origins = row.origins ?? [];
+  if (!origins.length) return null;
+  // i18n-dynamic: mcp.matrix.origin
+  const text = t(row.kind === 'plugin' ? 'mcp.matrix.originPlugin' : row.kind === 'connector' ? 'mcp.matrix.originConnector' : 'mcp.matrix.originAgent',
+    { agents: origins.map(agentName).join('・') });
+  return <span className="cx-src" role="img" aria-label={text} title={text}>
+    {origins.map(id => <span key={id} className={`sm be-${id}`}><AgentMark agent={id} /></span>)}
   </span>;
 }
 
@@ -69,6 +103,8 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const [draft, setDraft] = useState<McpDraft | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
+  const [ask, setAsk] = useState<{ key: string; agent: string } | null>(null);
+  const confirmed = useRef<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<{ name: string; to: string } | null>(null);
   const note = (name: string, value: Note | null) => setNotes(prev => {
     const next = { ...prev };
@@ -97,14 +133,36 @@ export function McpSettings({ source }: { source: PluginsSource }) {
       return saved();
     });
   };
-  const toggleCell = (row: Row, agent: string) => void status.run(async () => {
-    await source.request('setMcpAgent', { name: row.key, agent, on: row.cells[agent].state !== 'on', ...where });
+  const writeCell = (row: Row, agent: string, on: boolean) => void status.run(async () => {
+    await source.request('setMcpAgent', { name: row.key, agent, on, ...where });
     return saved();
   });
+  const toggleCell = (row: Row, agent: string) => {
+    const on = row.cells[agent].state !== 'on';
+    // 持っていないエージェントへ広げる（他のエージェントの設定の MCP をつなぐ）ときだけ、名前ごとに 1 回確かめる
+    const spreading = on && row.group === 'agent' && row.kind === 'config' && !(row.origins ?? []).includes(agent);
+    if (spreading && !confirmed.current.has(row.key)) { setAsk({ key: row.key, agent }); return; }
+    writeCell(row, agent, on);
+  };
+  const confirmSpread = (row: Row) => {
+    if (!ask) return;
+    confirmed.current.add(row.key);
+    setAsk(null);
+    writeCell(row, ask.agent, true);
+  };
+  /** この行を、フォルダーの上の設定から受け継ぐ値に戻したあとの、受け継ぎ元（無ければ、この PC の設定） */
+  const parentOf = (key: string): string | null => {
+    const mine = pathKey(place.folder);
+    const up = (view?.places ?? []).filter(p => !p.current && p.path && mine.startsWith(`${pathKey(p.path)}/`))
+      .sort((a, b) => pathKey(b.path).length - pathKey(a.path).length);
+    for (const p of up) if (p.kinds?.mcp?.rows?.[key]) return p.kinds.mcp.rows[key] ?? null;
+    return null;
+  };
   const revert = (row: Row) => void status.run(async () => {
+    const from = parentOf(row.key);
     await source.request('setContextSettings', { place: place.folder, cwd: place.folder, kind: 'mcp', revertRows: [row.key] });
     await reload();
-    return t('context.scope.reverted', { from: inheritedFrom(null) });
+    return t('context.scope.reverted', { from: inheritedFrom(from) });
   });
   const login = (name: string) => {
     if (remoteWindow()) { note(name, { text: t('remote.loginOnHost') }); return Promise.resolve(false); }
@@ -175,11 +233,10 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   };
 
   const registered = new Map((registry?.servers ?? []).map(s => [s.name, s]));
-  return <div className="cx-block">
-    {host ? null : <p className="cx-sub">{t('settings.plugins.mcpPcWide')}</p>}
-    <div className="cx-list" role="group" aria-label={t('settings.nav.mcp')}>
-      {rows.map(row => {
-        const reg = registered.get(row.name);
+  const renderRow = (row: Row) => {
+        const own = row.group === 'agent';
+        const reg = own ? undefined : registered.get(row.name);
+        const called = calledOf(row);
         const on = Boolean(row.on);
         const locks = matrix.agents.some(a => ['locked', 'blocked'].includes(row.cells[a]?.mode));
         const lockedOn = matrix.agents.filter(a => row.cells[a]?.mode !== 'toggle' && row.cells[a]?.mode !== 'none' && row.cells[a]?.state === 'on');
@@ -202,36 +259,47 @@ export function McpSettings({ source }: { source: PluginsSource }) {
           reg?.authStatus?.message && !reg.authStatus.needsScope ? reg.authStatus.message : '',
           notes[row.name]?.text ?? '',
         ].filter(Boolean);
+        const parentFrom = changedHere ? parentOf(row.key) : null;
         const isOpen = opened.has(row.name);
         return <div key={row.key}>
           <div className={`cx-row ag${on || locks ? '' : ' off'}`} data-key={row.key}>
             <span className="cx-open">
-              <TransportIcon transport={row.transport} />
+              <KindIcon row={row} />
               <span className="t">
                 <span className="nl">
-                  <Button className="cx-tog nm" aria-expanded={isOpen} onClick={() => toggleOpen(row.name)}>{row.name}</Button>
-                  {changedHere && <ChangedMark name={row.name} parentName={null} onRevert={() => revert(row)} />}
+                  {own
+                    ? <span className="nm">{row.name}</span>
+                    : <Button className="cx-tog nm" aria-expanded={isOpen} onClick={() => toggleOpen(row.name)}>{row.name}</Button>}
+                  {own && <OriginMarks row={row} />}
+                  {changedHere && <ChangedMark name={row.name} parentName={parentFrom ? baseName(parentFrom) : null} onRevert={() => revert(row)} />}
                 </span>
+                {row.kind === 'plugin' && <span className="p">{t('mcp.matrix.pluginNote', { plugin: row.plugin })}</span>}
+                {row.kind === 'connector' && row.needsAuth && <span className="p"><span className="cx-strong">{t('mcp.state.signedOut')}</span></span>}
                 {(authLine.length > 0 || (place.isFolder && !changedHere)) && <span className="p">
                   {[...authLine, ...(place.isFolder && !changedHere ? [inheritedFrom(at)] : [])].join(' · ')}
                   {notes[row.name]?.url && <> <a className="cx-link" href={notes[row.name].url} target="_blank" rel="noreferrer">{t('mcp.loginFlow.link')}</a></>}
                 </span>}
               </span>
             </span>
-            <WholeSwitch state={state} next={next} name={row.name} fixed={Boolean(row.rowFixed) && !changeable}
+            <WholeSwitch state={state} next={next} name={called} fixed={Boolean(row.rowFixed) && !changeable}
               fixedReason={joinLockReasons(fixedReasons)} disabledReason={disabledReason} onToggle={() => toggleRow(row)} />
-            <AgentStrip name={row.name}>
+            <AgentStrip name={called} solo={row.kind !== 'config'}>
               {matrix.agents.map(a => {
                 const cell = row.cells[a];
-                if (!cell || cell.mode === 'none') return <AgentChip key={a} agent={a} cell={null} name={row.name} ariaLabelKey="mcp.matrix.agentAria" />;
-                if (cell.mode !== 'toggle') return <AgentChip key={a} agent={a} name={row.name} ariaLabelKey="mcp.matrix.agentAria"
+                if (!cell || cell.mode === 'none') return <AgentChip key={a} agent={a} cell={null} name={called} ariaLabelKey="mcp.matrix.agentAria" />;
+                if (cell.mode !== 'toggle') return <AgentChip key={a} agent={a} name={called} ariaLabelKey="mcp.matrix.agentAria"
                   cell={{ locked: true, on: cell.state === 'on', mode: cell.mode, tip: cell.tip, reason: cell.reason }} />;
-                if (cell.state === 'off' && !on) return <AgentChip key={a} agent={a} cell={null} name={row.name} ariaLabelKey="mcp.matrix.agentAria" />;
-                return <AgentChip key={a} agent={a} name={row.name} ariaLabelKey="mcp.matrix.agentAria" cell={{ on: cell.state === 'on' }}
+                if (cell.state === 'off' && !on) return <AgentChip key={a} agent={a} cell={null} name={called} ariaLabelKey="mcp.matrix.agentAria" />;
+                return <AgentChip key={a} agent={a} name={called} ariaLabelKey="mcp.matrix.agentAria" cell={{ on: cell.state === 'on' }}
                   onToggle={() => toggleCell(row, a)} />;
               })}
             </AgentStrip>
           </div>
+          {ask?.key === row.key && <div className="cx-ask" role="group" aria-label={t('mcp.matrix.askAria', { name: row.name, to: agentName(ask.agent) })}>
+            <span className="q">{t('mcp.matrix.ask', { from: agentName(row.origins?.[0] ?? ''), name: row.name, to: agentName(ask.agent) })}</span>
+            <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => setAsk(null)}>×</Button>
+            <Button className="btn btn-primary" autoFocus onClick={() => confirmSpread(row)}>{t('mcp.matrix.confirm')}</Button>
+          </div>}
           {isOpen && reg && <div className="cx-peek">
             <div className="fm facts">
               <span className="k">{t('mcp.fact.transport')}</span>
@@ -265,7 +333,23 @@ export function McpSettings({ source }: { source: PluginsSource }) {
             </div>
           </div>}
         </div>;
-      })}
+  };
+
+  // 同じサービスのコネクターが使われている間は、プラグインの MCP は一覧に出ない（コネクターを止めると現れる。Claude Code の動き）
+  const lower = (s: unknown) => String(s ?? '').toLowerCase();
+  const connectorOn = (row: Row) => matrix.rows.some(c => c.kind === 'connector' && c.cells.claude?.state === 'on' && [lower(row.name), lower(row.plugin)].includes(lower(c.name)));
+  const agentRows = matrix.rows.filter(row => row.group === 'agent' && (row.kind !== 'plugin' || !connectorOn(row)));
+  const accounts = Array.isArray(matrix.connectorAccounts) ? matrix.connectorAccounts : [];
+  // 変えたものがあれば開いておく: エージェントが持つ名前を止めた・持たないエージェントへ広げた・プラグインやコネクターを止めた
+  const touched = (row: Row) => matrix.agents.some(a => {
+    const cell = row.cells[a];
+    if (cell?.mode !== 'toggle') return false;
+    return (row.origins ?? []).includes(a) ? cell.state === 'off' : cell.state === 'on';
+  });
+  return <div className="cx-block">
+    {host ? null : <p className="cx-sub">{t('settings.plugins.mcpPcWide')}</p>}
+    <div className="cx-list" role="group" aria-label={t('settings.nav.mcp')}>
+      {rows.map(renderRow)}
       {!rows.length && !draft && <p className="cx-empty">{t('settings.plugins.mcpEmpty')}</p>}
       {host && (draft
         ? <McpForm draft={draft} encrypted={registry?.storage?.encrypted !== false} onChange={setDraft} onSubmit={submit} />
@@ -273,6 +357,18 @@ export function McpSettings({ source }: { source: PluginsSource }) {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('mcp.add')}
         </Button>)}
     </div>
+    {(agentRows.length > 0 || matrix.connectors === 'reading' || accounts.length > 0) && <AgentOwn note={t('settings.plugins.agentOwn.noteMcp')}
+      count={agentRows.length} autoOpen={agentRows.some(touched) || agentRows.some(row => current[row.key])}>
+      <div className="cx-list" role="group" aria-label={t('settings.plugins.agentOwn.title', { n: agentRows.length })}>
+        {agentRows.map(renderRow)}
+        {matrix.connectors === 'reading' && <div className="cx-row wait">
+          <span className="cx-ic" data-kind="connector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.connector} /></svg></span>
+          <span className="t"><span className="p">{t('mcp.matrix.searching')}</span></span>
+        </div>}
+        {!agentRows.length && matrix.connectors !== 'reading' && <p className="cx-empty">{t('context.scope.sec.nothing')}</p>}
+      </div>
+      {accounts.length > 0 && <ConnectorAccounts accounts={accounts} source={source} cwd={place.cwd} reload={reload} run={status.run} />}
+    </AgentOwn>}
     {status.node}
   </div>;
 }
@@ -321,7 +417,7 @@ function McpForm({ draft, encrypted, onChange, onSubmit }: {
     </label>
     <div className="mcp-field">
       <span id="mcpKind">{t('mcp.fact.transport')}</span>
-      <div className="cx-seg" role="radiogroup" aria-labelledby="mcpKind">
+      <div className="cx-seg" role="group" aria-labelledby="mcpKind">
         {([['url', t('mcp.transport.url'), t('mcp.sheet.urlDesc')], ['cmd', t('mcp.transport.stdio'), t('mcp.sheet.cmdDesc')]] as const).map(([id, name, desc]) =>
           <ChoiceButton key={id} className="cx-opt" checked={draft.kind === id} onClick={() => patch({ kind: id })}>
             <b>{name}</b><span>{desc}</span>

@@ -4,8 +4,9 @@ import { estimateTokens } from '../../../../token-estimate.mjs';
 import { MarkdownContent } from '../../../components/MarkdownContent';
 import { Button } from '../../../components/Button';
 import { Input, Textarea } from '../../../components/Input';
-import { ChoiceButton } from '../../../components/Switch';
-import { DocList, type DocGrid } from './DocList';
+import { ChoiceButton } from './controls';
+import { DocList, docTokenTotal, type DocGrid } from './DocList';
+import { PinnedSources } from './PinnedSources';
 import {
   AgentChip, AgentStrip, CONFIRM_MS, LoadState, NoFolder, WholeSwitch, useBrands, useLoad, usePluginPlace, useStatus,
   type PluginsSource,
@@ -35,6 +36,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [fileRows, setFileRows] = useState(0);
+  const [fileTokens, setFileTokens] = useState(0);
   if (place.noFolder) return <NoFolder />;
   const readOnly = place.isFolder;
 
@@ -147,9 +149,13 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     </div>}
     {data && data.total > HEAVY_TOKENS && <p className="cx-sub">{t('context.ply.heavy')}</p>}
     {status.node}
-    {fileRows > 0 && <div className="cx-sec"><h5 className="n">{t('settings.plugins.docsTitle')}</h5></div>}
+    {fileRows > 0 && <div className="cx-sec">
+      <h5 className="n">{t('settings.plugins.docsTitle')}</h5>
+      {fileTokens > 0 && <span className="r">{t('context.matrix.tokensTotal', { n: fmt.number(fileTokens) })}</span>}
+    </div>}
     <DocList source={source} kind="instruction" place={place} empty="" run={status.run}
-      onGrid={(grid: DocGrid | null) => setFileRows(grid?.rows.length ?? 0)} />
+      onGrid={(grid: DocGrid | null) => { setFileRows(grid?.rows.length ?? 0); setFileTokens(docTokenTotal(grid)); }} />
+    {!place.isFolder && <PinnedSources source={source} />}
   </div>;
 }
 
@@ -187,7 +193,7 @@ function InstructionForm({ draft, state, heading, onChange, onSave }: {
     </label>
     <div className="mcp-field">
       <span id={`${titleId}-target`}>{t('context.ply.sheet.target')}</span>
-      <div className="cx-chips" role="radiogroup" aria-labelledby={`${titleId}-target`}>
+      <div className="cx-chips" role="group" aria-labelledby={`${titleId}-target`}>
         {TARGETS.map(id => <ChoiceButton key={id} className="cx-chip" checked={draft.target === id}
           onClick={() => patch({ target: id })}>{t(`context.ply.targetOpt.${id}`)}</ChoiceButton>)}
       </div>

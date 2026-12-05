@@ -474,7 +474,7 @@
     "web/history/message-rows.mjs dom querySelector": 13,
     "web/history/navigation.mjs dom el": 1,
     "web/history/navigation.mjs dom innerHTML": 1,
-    "web/hooks-card.mjs command injected": 5,
+    "web/hooks-card.mjs command injected": 1,
     "web/hooks-card.mjs control button": 1,
     "web/hooks-card.mjs control checkbox": 3,
     "web/hooks-card.mjs control dialog": 1,

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import type { SettingsEntry, Translate } from './types';
 import type { createInputSettings, createNotificationSettings } from '../data/desktop-settings.mjs';
 import type { UsageSettingsOptions } from './settings/UsageSettings';
@@ -13,6 +14,8 @@ import type { createAutoCompactionSettings } from '../data/auto-compaction-setti
 import type { MemorySettingsSource } from './settings/MemorySettings';
 import type { DelegationSettingsSource } from './settings/DelegationSettings';
 import type { SettingsScopeSource } from './settings-scope';
+
+const PlaceStatus = lazy(() => import('./settings/plugins/PlaceStatus').then(module => ({ default: module.PlaceStatus })));
 
 export interface DesktopSettingsSources {
   /** 範囲つきの設定の読み書き。あれば、範囲を持つ項目の見出しが範囲を切り替える帯になる */
@@ -94,26 +97,29 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       return () => <InputSettings source={input} t={t} />;
     },
   });
+  // 帯の右: フォルダーの範囲の「変更 n 件・戻す」。4 画面で同じもの（帯は 1 つ）
+  const bandActions = context ? ({ scope, folder }: { scope: string; folder?: string }) => scope === 'folder' && folder
+    ? <Suspense fallback={null}><PlaceStatus source={context} folder={folder} /></Suspense> : null : undefined;
   if (context) entries.push({
-    id: 'instructions', group: 'application', get label() { return t('settings.nav.instructions'); }, scopes: ['host', 'folder'],
+    id: 'instructions', group: 'application', get label() { return t('settings.nav.instructions'); }, scopes: ['host', 'folder'], bandActions,
     loadBody: async () => {
       const { InstructionsSettings } = await import('./settings/plugins/InstructionsSettings');
       return () => <InstructionsSettings source={context} />;
     },
   }, {
-    id: 'skills', group: 'application', get label() { return t('settings.nav.skills'); }, scopes: ['host', 'folder'],
+    id: 'skills', group: 'application', get label() { return t('settings.nav.skills'); }, scopes: ['host', 'folder'], bandActions,
     loadBody: async () => {
       const { SkillsSettings } = await import('./settings/plugins/SkillsSettings');
       return () => <SkillsSettings source={context} />;
     },
   }, {
-    id: 'mcp', group: 'application', get label() { return t('settings.nav.mcp'); }, scopes: ['host', 'folder'],
+    id: 'mcp', group: 'application', get label() { return t('settings.nav.mcp'); }, scopes: ['host', 'folder'], bandActions,
     loadBody: async () => {
       const { McpSettings } = await import('./settings/plugins/McpSettings');
       return () => <McpSettings source={context} />;
     },
   }, {
-    id: 'hooks', group: 'application', get label() { return t('settings.nav.hooks'); }, scopes: ['host', 'folder'],
+    id: 'hooks', group: 'application', get label() { return t('settings.nav.hooks'); }, scopes: ['host', 'folder'], bandActions,
     loadBody: async () => {
       const { HooksSettings } = await import('./settings/plugins/HooksSettings');
       return () => <HooksSettings source={context} />;
