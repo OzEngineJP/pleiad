@@ -16,6 +16,9 @@ const paths = {
   link: 'M10 14l4-4M8 16l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m2 6a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1',
   trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5',
   send: 'm3 4 18 8-18 8 4-8zm4 8h14', expand: 'M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7',
+  monitor: 'M3 5h18v11H3zM9 20h6M12 16v4',
+  cloud: 'M7 18h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 7.2 9.2 4.4 4.4 0 0 0 7 18z',
+  people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5.5M18 14a5 5 0 0 1 3 5',
 } as const;
 
 export function Icon({ name }: { name: keyof typeof paths }) {
