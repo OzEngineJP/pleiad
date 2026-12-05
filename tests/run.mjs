@@ -618,6 +618,8 @@ const SUITES = [
   './unit/desktop-plus-link.mjs',
   // OS にサインインしたら起動する設定: 登録するパス・引数（版に依らない exe と --hidden）・OS の実際の状態・古いパスの直し・使えない構成（偽の electron。本物の Run には書かない）
   './unit/desktop-login-item.mjs',
+  // 内部名を変える前の版が残した更新の置き場（%LOCALAPPDATA%\agent-host-updater）の片付け: 今の置き場と同名なら消さない・データには触れない
+  './unit/desktop-legacy-cleanup.mjs',
   // サーバーを起こす前のログインシェルの環境の読み込み: 重ね方・時間切れ・rc の出力に紛れない（偽のシェル。利用者の rc は走らせない）
   './unit/desktop-shell-env.mjs',
   './unit/login-item-server.mjs',
@@ -869,6 +871,8 @@ const SUITES = [
   './unit/zdtest-isolation.mjs',
   // Windows で内部名を変えた版から戻したとき、新 GUID の版を片付ける処理（build/installer.nsh）の静的な守り。動きは CI の revert/run.mjs
   './unit/windows-revert-installer.mjs',
+  // Windows で旧い内部名の版から新しい内部名の版へ上がるときの引き継ぎ（build/installer.nsh）の静的な守り。動きは CI の forward/run.mjs
+  './unit/windows-forward-installer.mjs',
   // デスクトップ版の端末（リモートの窓）: 窓ごとの信頼・preload の出し分け・バッジ。Electron は起こさない
   './unit/desktop-remote.mjs',
   // renderer 落ちからの復帰・連続クラッシュ打ち切り・desktop.log・ローカル crashDumps の上限（Electron は起こさない）

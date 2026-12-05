@@ -10,7 +10,7 @@ PLY_STORE_IDENTITY_NAME=<Package/Identity/Name> PLY_STORE_PUBLISHER=<Package/Ide
 ```
 
 - 設定は `electron-builder.store.cjs`。`electron-builder.yml` を読み、Windows の対象だけを `appx`（x64・arm64）に替える。出力は `dist-desktop/Pleiad-<版>-store-<arch>.msix`。署名はしない（Store が署名する）。
-- `appId: jp.ply.desktop`・実行ファイル名 `Ply.exe`・package.json の `name: agent-host` は NSIS と同じ。MSIX の識別子（Identity の Name・Publisher）はこれとは別に Store が割り当てる。
+- `appId: dev.pleiad.desktop`・実行ファイル名 `Pleiad.exe`・package.json の `name: agent-host` は NSIS と同じ（Issue #134 で appId と実行ファイル名を新しい名前に替えた。下の表と文中の `jp.ply.desktop`・`Ply.exe` は、替える前の実測の記録。App Execution Alias の名前 `Ply.exe` は manifest にそのまま残す。Store 版の更新・審査での動きは未確認）。MSIX の識別子（Identity の Name・Publisher）はこれとは別に Store が割り当てる。
 - Store が割り当てる 3 つの値は環境変数で渡す。Partner Center の「製品の管理」→「製品 ID」にある値をそのまま使う。
 
   | 環境変数 | manifest の場所 | 無いとき |

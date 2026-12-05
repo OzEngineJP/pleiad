@@ -101,6 +101,7 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     './file-bridge.cjs': { attachFileBridge: () => {} },
     './resident.cjs': { attachResident: () => ({ keepOnClose: () => tray }) },
     './login-item.cjs': loginItem,
+    './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {} }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: async () => ({ state: 'done', attempts: 1 }) },

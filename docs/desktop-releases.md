@@ -221,7 +221,7 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 
 設定 › 全般 › 常駐の「サインイン時に Pleiad を起動する」（既定オフ）。委譲のホストの PC が再起動したあとも Pleiad が上がるようにする。
 
-- 登録: Windows は `HKCU\...\Run` に `process.execPath`（インストーラーが置く `$INSTDIR\Ply.exe`）と `--hidden`。版ごとの実行場所ではなく main の exe なので、更新（無停止の更新を含む）をまたいでも有効で、古い版のパスは残らない。入れ先が変わった再インストールで古いパスが残ったときは、起動のたびに今の exe へ直す
+- 登録: Windows は `HKCU\...\Run` に `process.execPath`（インストーラーが置く `$INSTDIR\Pleiad.exe`。改名前の版が書いた値は、名前が旧い AUMID `jp.ply.desktop` の Run の値で、起動のたびに今の名前・今の exe へ引き継いで旧い値を消す）と `--hidden`。版ごとの実行場所ではなく main の exe なので、更新（無停止の更新を含む）をまたいでも有効で、古い版のパスは残らない。入れ先が変わった再インストールで古いパスが残ったときは、起動のたびに今の exe へ直す
 - 状態: 画面は毎回 OS から読む。ほかの道で外されればオフに見える。タスクマネージャー・Windows の設定で無効にされた登録は、オフのまま「無効になっている」と出す
 - `--hidden` の起動: 窓を前面に出さない。トレイに残る状態なら窓を出さず、無ければ最小化。画面からの再起動・更新後の起動は窓を出す
 - 対象: インストールした Windows / macOS 版。Store 版・開発起動・Linux は対象外（設定を出さず、`launchAtLogin` のオンは断る）
@@ -229,7 +229,7 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 
 ## 製品名と識別子
 
-表示名と配布物の名前は Pleiad。改名前の版からの更新とデータを保つため、`appId: jp.ply.desktop`・package.json の `name: agent-host`・実行ファイル名 `Ply.exe`・署名証明書の発行元名（`CN=Ply Evaluation …`）・`PLY_*` と `AGENT_HOST_*`・データ置き場（`~/.agent-host`）・MCP のサーバー名とツール名は変えない。
+表示名と配布物の名前は Pleiad。改名前の版からの更新とデータを保つため、package.json の `name: agent-host`・署名証明書の発行元名（`CN=Ply Evaluation …`）・`PLY_*` と `AGENT_HOST_*`・データ置き場（`~/.agent-host`）・MCP のサーバー名とツール名は変えない。
 認証局の署名へ移るときは、その発行元名を先に `desktop/update-trust.json` の `publishers` に足した版を配る（「更新の確かめ（Windows）」）。旧リポジトリ（非公開）からは橋渡し版を一度だけ配り、以後は `tekalu1/pleiad` から更新する。
 
 ## mac の橋（bundle id の付け替え）
@@ -257,7 +257,7 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 
 ## 同梱する CLI
 
-`pleiad` CLI（`bin/pleiad.mjs`）と起動口（`bin/pleiad.cmd`・`bin/pleiad`）を `resources/app/bin/` に同梱する（electron-builder.yml の `files`）。起動口は Ply の内蔵 Node（`ELECTRON_RUN_AS_NODE=1`）で走らせるので、利用者の PC に Node は要らない。インストーラーは OS の PATH を書き換えない。
+`pleiad` CLI（`bin/pleiad.mjs`）と起動口（`bin/pleiad.cmd`・`bin/pleiad`）を `resources/app/bin/` に同梱する（electron-builder.yml の `files`）。起動口は Pleiad の内蔵 Node（`ELECTRON_RUN_AS_NODE=1`）で走らせるので、利用者の PC に Node は要らない。インストーラーは OS の PATH を書き換えない。
 確かめ方: `npm run desktop:pack` の `dist-desktop/win-unpacked/resources/app/bin/pleiad.cmd status` が、Pleiad が起動していなければ「起動していません」と終了コード 3 で終わる。
 
 ## 同梱する Node と版ごとの実行場所
@@ -370,7 +370,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
 1. 原稿・番号の更新とリリース用ソースタグの作成は `scripts/release-bump.mjs`（「バージョンと原稿」）。通常テストは main の CI が通っていること（`Evaluation release` の `ci-gate` が確かめる）を使い、手元で全部は流さない（pushは別途明示操作）。
 2. `Desktop signed release` をそのタグ・対象OS・初期配信率で実行する。
    既定の `platforms=windows` はWindows x64/ARM64のみ。`all` はmacOS Intel/Apple Siliconも含める。
-   Windowsはインストーラーと両CPUの実行ファイル（Ply.exe）の署名・発行元を、macOSは署名・公証を検証する。
+   Windowsはインストーラーと両CPUの実行ファイル（Pleiad.exe）の署名・発行元を、macOSは署名・公証を検証する。
    選んだ全OSの成功後、配布物のSHA-512とメタデータを照合し、変更概要と段階配信率を入れる。
    対象OSを `RELEASE-PLATFORMS.json` に記録し、段階配信でも同じOS構成を使う。OSが欠けた失敗をWindows限定配布と推定しない。
    SHA256SUMSと配布物を一つの下書きリリースにアップロードする。
@@ -460,7 +460,30 @@ appId が `jp.ply.desktop`（GUID `6cc4cb2e-13ed-5673-aa7d-7c6340bf0fe9`・`Prog
 - 動きの確認は CI の `windows-revert`（`scripts/zero-downtime/revert/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、新 → 旧の順に入れて、新が片付くこと・アンインストールの項目が 1 つだけ残ること・データが無傷なことを見る（片付けの無い対照のインストーラーでは 2 つ並ぶことも見る）。旧 → 旧は本番の更新と同じ引数（`--updated /S --force-run`）で入れ、入れ先に置いた目印のファイルが消える（前の版のアンインストーラーが実際に走る）ことと、旧版のアンインストーラーが 0 以外を返すときはテンプレートと同じく終了コード 2 で止まることも見る（テンプレート既定のエラーの窓は `/SD` が無く、黙って入れるときも利用者に出る。製品の installer.nsh はこれを変えず、片付けに失敗して終了コード 3 で止まるときの窓も同じく `/SD` を付けない（黙って入れるときも出す）。試験のビルドだけ、試験用の .nsh が `PLEIAD_TEST_SILENT_DIALOG` を定義して `/SD IDOK` を付け、窓で止まらないようにする。製品の .nsh がこの定義を持たないことは `verifyWindowsInstallerRevert` と単体試験が見る）。手元でも `node scripts/zero-downtime/revert/run.mjs` で同じ確認ができる（`temporary/revert` に作り、本物のインストール先・GUID とは重ならないことを毎回確かめる）。
 - リリースのビルドが、この処理を持つ `installer.nsh` を使っていることは `scripts/verify-windows-architectures.mjs`（`verifyWindowsInstallerRevert`）が見る。コンパイル済みの NSIS は圧縮されていて中身を直接は探せないので、ビルドの設定（`builder-effective-config.yaml`）が指す `.nsh` を確かめる。
 - 未確認: タスクバーのピン留めを元の版へ付け直す手順（片付けの手順 3 の逆。ピンは残るが、指す先が消えた新版のままになりうる）、UAC の実際の昇格の画面、実際の N+1 の版と本物の Pleiad が起動中のときの動き。
-- 未確認（PR-7w）: N+1 の版のアンインストーラーでもデータが残ること。N+1 のアンインストーラーがデータを消す処理を足すと、この片付けの「データは消さない」が崩れるので、PR-7w の試験で確かめる。
+- N+1 の版（新 GUID）のアンインストーラーも、データは `--updated` と `/KEEP_APP_DATA` で消さない。PR-7w は新 GUID のアンインストーラーにデータを消す処理を足していない（`installer.nsh` のファイルを置く前の部分に `RMDir`・`Delete` が無いことは単体試験が見る）。
+
+### 改名前の内部名の版から上がるときの引き継ぎ（Windows。Issue #134・PR-7w）
+
+appId が `dev.pleiad.desktop`（GUID `9981391c-98cf-550f-9988-a89c2581609e`・実行ファイル `Pleiad.exe`・入れ先 `%LOCALAPPDATA%\Programs\Pleiad`）の版のインストーラーは、改名前の `jp.ply.desktop`（GUID `6cc4cb2e-13ed-5673-aa7d-7c6340bf0fe9`・`Ply.exe`・`Programs\Ply`）の版が入っている PC では、先にそれをアンインストールして、入れ方を引き継ぐ。この処理は `build/installer.nsh`（旧 GUID の版の戻す処理と同じファイル。`APP_GUID` と 2 つの GUID の比較で向きを分ける）にあり、何版を飛ばしても上がれるよう、ずっと残す。`nsis.guid` は固定しない（GUID は appId から決まる。固定すると旧い版と見分けられない）。
+
+- `customInit`: 旧 GUID の HKCU・HKLM の `InstallLocation` を読む。全ユーザー向け（HKLM）にだけ入っていた PC は、全ユーザー向けの扱いにする（管理者への昇格はテンプレートの道で、UAC は 1 回）。
+- `customUnInstallCheck`（ファイルを置く前）: 旧 GUID のアンインストーラー（`Uninstall Ply.exe`）を `$PLUGINSDIR` に写し、`/S /KEEP_APP_DATA --updated [--keep-shortcuts] _?=<旧い入れ先>`（全ユーザー向けは `/allusers`、自分のみは `/currentuser`）で待って走らせる。新しい版の入れ方と同じ側の旧版はショートカットを残し、反対側の旧版は旧いアンインストーラーが自分のショートカットと AUMID を外す。消えたことは旧 GUID のレジストリで確かめる（最大 約 15 秒）。消せなければ、新しい版は入れずにメッセージを出して終了コード 3 で止める（2 つ並べない。窓には `/SD` を付けず、黙って入れるときも利用者に出す。試験のビルドだけ `PLEIAD_TEST_SILENT_DIALOG` で `/SD IDOK`）。成功したら、旧い入れ先が既定（`Programs\Ply`）以外で、`/D=` の指定が無く、画面で選ぶ機会が無い（更新・黙って入れる）ときは、その入れ先を新しい版の入れ先にする。
+- `customInstall`: タスクバーの固定（`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`）のうち、旧い `Ply.exe` を指すものを `Pleiad.exe`（アイコン・作業フォルダーも）へ書き換えて AUMID を付け直す。旧い版にあった（利用者が消していなかった）デスクトップ・スタートメニューのショートカットだけを新しい exe・AUMID で残し、名前が違う旧いものは外す。
+- 起動後（`desktop/`）: `pleiad://` とログイン時の起動は、起動のたびに今の exe へ直す既存の処理がそのまま新しい exe を登録する。ログイン時の起動の Run の値は、名前が AUMID なので旧い名前（`jp.ply.desktop`）の値を引き継いで消す（`desktop/login-item.cjs`）。更新の置き場 `%LOCALAPPDATA%\agent-host-updater` は、package.json の `name` を変える版（PR-6）以降に消す（`desktop/legacy-cleanup.cjs`。今の置き場と同じ名前の間は消さない）。
+- データは消さない: 旧いアンインストーラーへ `--delete-app-data` を渡さず、`/KEEP_APP_DATA` を渡す。userData・`~/.agent-host`・実行場所には触れない。
+- 動きの確認は CI の `windows-forward`（`scripts/zero-downtime/forward/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、旧 → 新を本番の更新と同じ引数（`--updated /S --force-run`）で入れて、次を見る: 旧い入れ先とアンインストールの項目が消え、新しい項目が 1 つだけ残る・データが無傷・ショートカットと試験用のタスクバーの固定（偽のフォルダー）が新しい exe を指す・選んだ入れ先を引き継ぐ・全ユーザー向け（ランナーは管理者）・旧い版のアンインストーラーが失敗する／無いときは入れずに終了コード 3 で止まる・旧い版が無い PC は変わらない・引き継ぎの無い対照のインストーラーでは 2 つ並ぶ。本物の Pleiad のインストール先・GUID・タスクバーには触れないことを `assertForwardIsolated` が毎回確かめる。手元でも `node scripts/zero-downtime/forward/run.mjs` で同じ確認ができる（全ユーザー向けの場面は管理者で走らせたときだけ）。
+- リリースのビルドが appId・実行ファイル名・この処理を持つことは `scripts/verify-windows-architectures.mjs`（`verifyWindowsInstallerForward`）が見る。製品の `installer.nsh` が試験用の差し替え（`PLEIAD_TEST_PIN_DIR`・`PLEIAD_TEST_SILENT_DIALOG`）を定義しないことも見る。
+
+**利用者が 1 度だけすること**
+- 全ユーザー向けに入れていた人: 初めて上げるときに UAC の許可が 1 回出る。
+- 通知を切っていた人: 通知の設定は AUMID ごとに持つので、新しい Pleiad の通知を、Windows の設定（システム > 通知）でもう一度切る（旧い名前の設定は引き継げない）。
+- タスクバーの固定は付け替えるが、固定の並び順が入れ替わることがある。
+
+**未確認**
+- 本物の Windows の実機での、旧い版（`Ply.exe`）から新しい版への実際の更新（自動更新・UAC の画面・Pleiad が起動中のとき）。CI は試験用の appId と偽のタスクバーのフォルダーまで。
+- 固定に付け直した AUMID が、実際のタスクバーとトーストの表示で効くこと（CI は固定のファイルの指す先まで確かめる）。
+- ログイン時の起動の Run の値について、Electron の `getLoginItemSettings().launchItems` が旧い名前の値を返すことと、`name` を指した `openAtLogin: false` で消えること（試験は偽の `app` で確かめる。実機では未確認）。
+- Microsoft Store 版は、appId と実行ファイル名の変更が入るが、App Execution Alias の名前は `Ply.exe` のまま（`build/appx-manifest.xml`）。Store の識別子（identityName）は変わらないので、データの置き場は変わらない想定だが、実際の Store 審査・更新は未確認。
 
 ### 完了通知が出ないときの切り分け（Windows）
 

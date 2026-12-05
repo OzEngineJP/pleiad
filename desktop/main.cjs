@@ -30,6 +30,7 @@ const { attachResident } = require('./resident.cjs');
 let resident;
 // OS にサインインしたら起動する設定（desktop/login-item.cjs）。OS の状態を読み書きし、--hidden の起動では窓を前面に出さない
 const { createLoginItem, attachLoginItem, launchedHidden } = require('./login-item.cjs');
+const { removeLegacyUpdaterCache } = require('./legacy-cleanup.cjs');
 // 窓ごとのオリジンの表と、ほかのホストへつなぐ端末の窓（docs/specs/remote-relay.md。desktop/remote-windows.cjs）
 const { createWindowTrust } = require('./window-trust.cjs');
 const { createRemoteWindows } = require('./remote-windows.cjs');
@@ -126,13 +127,15 @@ const notifyCompletion = createDesktopNotifications({ Notification, getWindow: (
   isInFront: () => windowInFront(window, foregroundWindow) });
 // electron-builder.yml の appId と、スタートメニューのショートカットの AUMID（build/installer.nsh）に揃える。
 // 開発起動（electron.exe）が同じ ID で「Electron」としてシェルに覚えられないよう、別の ID にする
-const APP_USER_MODEL_ID = app.isPackaged ? 'jp.ply.desktop' : 'jp.ply.desktop.dev';
+const APP_USER_MODEL_ID = app.isPackaged ? 'dev.pleiad.desktop' : 'dev.pleiad.desktop.dev';
+// 内部名を変える前の版の AUMID（Run の値の名前）。起動のたびに reconcile が、旧い名前の登録を今の名前へ引き継いで消す
+const LEGACY_APP_USER_MODEL_ID = 'jp.ply.desktop'; // legacy-name-ok
 // Microsoft Store の MSIX として動くときは、Windows がパッケージの AUMID（<パッケージファミリー名>!Pleiad）を付ける。
-// jp.ply.desktop を付けると、窓がスタートメニューのタイルとは別のアプリとしてタスクバーに並ぶ（docs/microsoft-store.md）
+// dev.pleiad.desktop を付けると、窓がスタートメニューのタイルとは別のアプリとしてタスクバーに並ぶ（docs/microsoft-store.md）
 const PACKAGED_IDENTITY = packagedIdentity();
 if (process.platform === 'win32' && !PACKAGED_IDENTITY) app.setAppUserModelId(APP_USER_MODEL_ID);
-// 登録するのは process.execPath（インストーラーが置いた $INSTDIR\Ply.exe。更新で版が替わっても同じパス）。Store の版は対象外
-const loginItem = createLoginItem({ app, platform: process.platform, execPath: process.execPath, appUserModelId: APP_USER_MODEL_ID,
+// 登録するのは process.execPath（インストーラーが置いた $INSTDIR\Pleiad.exe。更新で版が替わっても同じパス）。Store の版は対象外
+const loginItem = createLoginItem({ app, platform: process.platform, execPath: process.execPath, appUserModelId: APP_USER_MODEL_ID, legacyUserModelId: LEGACY_APP_USER_MODEL_ID,
   store: Boolean(PACKAGED_IDENTITY) || isStoreBuild({ pkg: require('../package.json'), windowsStore: process.windowsStore }) });
 
 // ローカルの窓の本体フレームで、ローカルのサーバーの画面からの IPC だけを通す（リモートの窓・同梱の窓は別の口）
@@ -760,6 +763,8 @@ async function boot() {
   for (const line of pendingServerLog.splice(0)) bootLogger.info?.(`[server] ${line}`);
   // Microsoft Store の版は Store が更新する。確認もダウンロードもしない（docs/microsoft-store.md「自動更新」）
   const pkg = require('../package.json');
+  // 内部名を変える前の版の更新の置き場（%LOCALAPPDATA%\agent-host-updater）はもう使わないので消す（データには触れない）
+  try { if (removeLegacyUpdaterCache({ packageName: pkg.name })) log('removed the legacy updater cache'); } catch { /* 片付けの失敗で起動を止めない */ }
   const updaterOn = updaterEnabled({ packaged: app.isPackaged, pkg, windowsStore: process.windowsStore, feed: fs.existsSync(path.join(process.resourcesPath, 'app-update.yml')) });
   // 更新のインストーラーを desktop/update-trust.json の方針で確かめる（desktop/update-signature.cjs）。中身は latest.yml の sha512 と
   // 突き合わせ、無署名・指紋で固定した自己署名・認めた発行元の署名を受け入れる。Store 版・開発起動は今のまま
