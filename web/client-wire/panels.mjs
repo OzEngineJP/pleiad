@@ -93,7 +93,7 @@ export function wirePanels() {
     watchSessions: app.watchSessions, backgroundItems: app.backgroundItems, channelTaskListeners: app.channelTaskListeners, openWork: app.openWork, linkDelegateCard: app.linkDelegateCard,
     channelRoots: app.channelRoots, paintDelegateCards: app.paintDelegateCards, setSidebar: app.setSidebar, conversationSupport: app.conversationSupport, labelOf: app.labelOf,
     commandMsg: app.commandMsg, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu, showMessageSource: app.showMessageSource, historyPresent: app.historyPresent,
-    get lastChannelAddress() { return app.lastChannelAddress; }, get openLightbox() { return app.openLightbox; },
+    get lastChannelAddress() { return app.lastChannelAddress; }, get listLoaded() { return app.listLoaded; }, get openLightbox() { return app.openLightbox; },
     get channelPresence() { return app.channelPresence; }, get setupComposerUsage() { return app.setupComposerUsage; },
     get settingsConnection() { return app.settingsConnection; }, get showSidebarMenu() { return app.showSidebarMenu; },
   }));

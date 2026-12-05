@@ -420,7 +420,7 @@ export default async function (t) {
         : ['context.scan', 'context.agentMcp', 'context.skills', 'hooks.unifyPreview'].includes(o.id) ? [{}, { cwd: home }] : o.id === 'context.nativeInstructions' ? [{ cwd: home, backend: 'claude' }]
         : o.id === 'context.docMatrix' ? [{ kind: 'instruction' }, { kind: 'skill' }, { kind: 'instruction', cwd: home }, { kind: 'skill', cwd: home }]
         : o.id === 'files.listDirs' ? [{ path: home, files: true }] : o.id === 'git.diff' ? [{ sessionId: ask.sessionId, path: 'a.txt' }] : o.id === 'git.commit' ? [{ sessionId: ask.sessionId, hash: 'abcdef1' }] : o.id === 'git.worktree' ? [{ sessionId: ask.sessionId, worktree: 'x' }]
-        : o.id === 'sessions.readSubagent' ? [{ sessionId: ask.sessionId, agentId: 'none' }]
+        : o.id === 'sessions.readSubagent' ? [{ sessionId: ask.sessionId, agentId: 'none' }] : o.id === 'sessions.childHosts' ? [{ sessionId: ask.sessionId }]
         : required.length ? null : [{}];
       if (!inputs) { t.ok(`T6 ${o.id}: 必須の引数の例がある`, false); continue; }
       for (const args of inputs) everything.push([o.id, args, JSON.stringify((await api(cli, 'POST', `/api/ops/${o.id}`, args)).body)]);
