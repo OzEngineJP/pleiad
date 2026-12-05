@@ -183,7 +183,8 @@
       "memory": "Bots",
       "autoCompaction": "Auto compaction",
       "browser": "Browser",
-      "computer": "Computer use"
+      "computer": "Computer use",
+      "operationAccess": "Permissions"
     },
     "shell": {
       "title": "How the shell runs",
@@ -710,18 +711,37 @@
       "fullAccess": "A connected device can do everything this PC can"
     },
     "accessLevel": { "always": "Always allow", "ask": "Ask first", "off": "Don't use" },
+    "operationAccess": {
+      "addSite": "+ Add site",
+      "addSiteTitle": "Add site",
+      "siteField": "Site",
+      "siteInvalid": "Enter a site such as https://example.com",
+      "addApp": "+ Add app",
+      "addAppTitle": "Add app",
+      "appName": "App name",
+      "appLocation": "Location",
+      "appInvalid": "Enter an app name and location",
+      "add": "Add",
+      "removeSite": "Remove \"{{origin}}\" from allowed sites",
+      "usableCount_one": "{{count}} usable",
+      "usableCount_other": "{{count}} usable",
+      "backToProfiles": "Close Chrome profiles",
+      "profileGroupLabel": "Default and usable profiles",
+      "defaultColumn": "Default profile",
+      "usableColumn": "Usable",
+      "makeDefault": "Make {{name}} the default",
+      "allowProfile": "Allow {{name}}",
+      "defaultLocked": "The default profile cannot be unchecked",
+      "lastLocked": "Keep at least one usable profile",
+      "permitSite": "Allow {{origin}}"
+    },
     "browser": {
-      "description": "Choose whether to confirm external loads, and set up the Chrome that agents use.",
-      "descriptionRemote": "Choose whether to confirm external loads. The Chrome that agents use is set up on the PC (host) screen.",
       "saveFailed": "Couldn't save: {{error}}",
-      "agentOperation": { "title": "Agent operation", "bundled": "agent-browser {{version}} · Bundled" },
       "access": "Browser use",
       "profiles": {
         "title": "Chrome profiles",
         "allowed": "Profiles agents may use",
         "all": "All profiles",
-        "description": "The Chrome profile the agent's windows open in. Switch it per conversation from the conversation; agents can also pick one from the list.",
-        "newDefault": "Profile for new conversations",
         "lastUsed": "Chrome's last used profile",
         "notesTitle": "Notes",
         "notesNote": "Hints for agents choosing a profile (for example, \"Work account. Use for internal sites\"). Notes are shown to agents in the profile list.",
@@ -729,6 +749,36 @@
         "noteLabel": "Note for {{name}}"
       },
       "agentBrowser": {
+        "setup": {
+          "status": "Chrome needs setting up",
+          "copied": "Copied",
+          "copyFailed": "Couldn’t copy. Select the address and copy it.",
+          "unreachable": "Chrome isn’t running, or remote debugging is off",
+          "unreachableNote": "If Chrome is closed, it continues on its own once you start Chrome. If Chrome is running and nothing happens, turn it on with these steps.",
+          "step1": "Copy this address",
+          "step2": "Paste it into Chrome’s address bar, open it, and turn on “Allow remote debugging for this browser instance”",
+          "note": "It continues on its own once the setting is on (no need to press again). You only do this once; it stays on after Chrome restarts.",
+          "copy": "Copy address"
+        },
+        "permission": {
+          "status": "Chrome is asking for permission",
+          "raise": "Bring the prompt to the front",
+          "note": "If Chrome shows the prompt again, it keeps waiting. This continues until you press “Allow”.",
+          "allowing": "Connecting to Chrome…"
+        },
+        "idleClose": {
+          "label": "Close idle Chrome windows after",
+          "note": "Closes dedicated conversation windows unused for this long and keeps a snapshot in the conversation. Windows in a running turn, handed over to you, or waiting for your input stay open.",
+          "never": "Never",
+          "minutes_one": "{{count}} minute",
+          "minutes_other": "{{count}} minutes",
+          "hours_one": "{{count}} hour",
+          "hours_other": "{{count}} hours"
+        },
+        "denied": {
+          "status": "Chrome didn’t allow the connection",
+          "retry": "Try again"
+        },
         "title": "Agent browser",
         "name": "Chrome",
         "description": "Connects to the Chrome on this PC so agents can operate it.",
@@ -744,23 +794,6 @@
           "revoked": "Chrome revoked the permission.",
           "protocol": "Chrome gave an unexpected response."
         },
-        "setup": {
-          "status": "Chrome needs setting up",
-          "unreachable": "Chrome isn’t running, or remote debugging is off",
-          "unreachableNote": "If Chrome is closed, it continues on its own once you start Chrome. If Chrome is running and nothing happens, turn it on with these steps.",
-          "step1": "Copy this address",
-          "step2": "Paste it into Chrome’s address bar, open it, and turn on “Allow remote debugging for this browser instance”",
-          "note": "It continues on its own once the setting is on (no need to press again). You only do this once; it stays on after Chrome restarts.",
-          "copy": "Copy address",
-          "copied": "Copied",
-          "copyFailed": "Couldn’t copy. Select the address and copy it."
-        },
-        "permission": {
-          "status": "Chrome is asking for permission",
-          "raise": "Bring the prompt to the front",
-          "allowing": "Connecting to Chrome…",
-          "note": "If Chrome shows the prompt again, it keeps waiting. This continues until you press “Allow”."
-        },
         "consent": {
           "status": "An agent in a conversation is waiting for permission to connect to Chrome",
           "allow": "Allow"
@@ -775,19 +808,6 @@
           "note": "Pleiad opens Chrome's settings page, turns on remote debugging, and connects.",
           "manual": "Turn it on yourself"
         },
-        "idleClose": {
-          "label": "Close idle Chrome windows after",
-          "note": "Closes dedicated conversation windows unused for this long and keeps a snapshot in the conversation. Windows in a running turn, handed over to you, or waiting for your input stay open.",
-          "never": "Never",
-          "minutes_one": "{{count}} minute",
-          "minutes_other": "{{count}} minutes",
-          "hours_one": "{{count}} hour",
-          "hours_other": "{{count}} hours"
-        },
-        "denied": {
-          "status": "Chrome didn’t allow the connection",
-          "retry": "Try again"
-        },
         "connected": {
           "status": "Connected · {{browser}}",
           "disconnect": "Disconnect",
@@ -795,17 +815,11 @@
         }
       },
       "confirm": {
-        "title": "External resources",
-        "scope": "In visualizations and HTML files opened in the right panel, blocks loads (images, scripts, requests, and so on) from sites other than those you allow “Always”. Doesn’t apply to web pages or to HTML files opened in the default browser. This setting is shared by all screens.",
-        "scopeRemote": "In visualizations and HTML files opened in the right panel, blocks loads (images, scripts, requests, and so on) from sites other than those you allow “Always”. Doesn’t apply to web pages or to HTML files opened in the default browser. This setting is shared by all screens.",
-        "agentTitle": "Agent site access",
         "external": "Ask before loading external resources",
         "agent": "Ask before an agent uses a site",
         "sites": "Allowed sites",
-        "stopped": "Blocked origins",
         "externalList": "External resources",
         "agentList": "Agent access",
-        "permit": "Allow",
         "always": "Always",
         "ask": "Ask each time",
         "remove": "Remove",
@@ -815,7 +829,9 @@
         "blocked_other": "Blocked {{count}} external resources",
         "once": "Just once",
         "alwaysSite": "Always for this site",
-        "deny": "Deny"
+        "deny": "Deny",
+        "stopped": "Blocked origins",
+        "permit": "Allow"
       }
     },
     "computer": {

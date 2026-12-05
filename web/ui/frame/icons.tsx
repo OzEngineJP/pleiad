@@ -126,7 +126,7 @@ const settingsPaths = new Map([
   ['sync', 'M20 11a8 8 0 0 0-14.9-3M4 5v4h4m-4 4a8 8 0 0 0 14.9 3M20 19v-4h-4'],
 ]);
 const settingsIconAliases = new Map([
-  ['integrations', 'remote'], ['delegation', 'organization'],
+  ['integrations', 'remote'], ['delegation', 'organization'], ['browser', 'computer'],
   // Plus の設定の契約の項目（web/plus-settings-contract.mjs）。知らない ID は歯車
   ['plus-account', 'plus'], ['plus-billing', 'usage'], ['plus-organization', 'organization'], ['plus-organization-billing', 'usage'],
   ['operator-accounts', 'organization'], ['operator-usage', 'usage'], ['operator-tenant-billing', 'usage'],
@@ -139,7 +139,7 @@ export function SettingsIcon({ name: id }: { name: string }) {
   if (name === 'notify') return <BellIcon />;
   if (name === 'memory') return <PagesIcon />;
   if (name === 'general') return <HostIcon />;
-  if (['context', 'browser'].includes(name)) return <ListIcon />;
+  if (name === 'context') return <ListIcon />;
   const key = settingsIconAliases.get(name) ?? name;
   const path = settingsPaths.get(key);
   return path ? <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg> : <GearIcon />;
