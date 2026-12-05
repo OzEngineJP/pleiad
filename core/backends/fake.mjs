@@ -21,6 +21,7 @@
 //   "switch …" … 安全装置でモデルが切り替わった（modelSwitch: switched。Fable 5.2 → Opus 4.8）後、いつもの echo で返答する。
 //                    "switch-stop …" は切り替え先が無く応答が止まった形（modelSwitch: stopped）で、本文は返さずターンが終わる（switched は履歴にも切り替えの行として残る。stopped は残らない）
 //   "fail"         … 失敗で終わる（outcome: error。離れた端末への「失敗」の通知を測る）
+//   "fail-api"     … 合成の API エラーの発言（text.end に apiError の印だけ）が流れて失敗する（touched にならない。仕事前の失敗として任せ直せる）
 //   "fail-auth"    … ログインの期限切れ（401）で失敗する（Claude と同じ kind: 'auth'・pristine: true）。
 //                    "fail-auth tool" はツールを 1 回動かしてから失敗する（pristine: false）
 //   "fail-model"   … 選んだモデルを断られて失敗する（kind: 'model'・pristine: true）。モデル名が rejected- で始まるときは、台本によらずどのターンも同じ断り方をする
@@ -984,6 +985,11 @@ export const backend = {
         }
         authFailure = { pristine: !tool };
         throw new Error("Claude Code returned an error result: Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.");
+      } else if (/^fail-api(\s|$)/.test(text)) {
+        // API が断った合成の発言（Claude の `API Error: …` の assistant 行。text.end に apiError の印だけが付く）だけが流れて失敗する。
+        // 仕事の成果は何も出ていないので、server は「仕事を始めた」に数えない（仕事前の失敗として別の委譲先へ任せ直せる）
+        emit({ type: 'text.end', uuid: out.uuid, apiError: true });
+        throw new Error('API Error: 500 fake upstream failure');
       } else if (/^fail(\s|$)/.test(text)) {
         throw new Error('fake: failure');
       } else if (/^bg(\s|$)/.test(text)) {

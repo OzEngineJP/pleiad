@@ -262,8 +262,15 @@ export default async function (t) {
       && failRow.model === 'smart' && failRow.sessionId !== failFirst.data.sessionId && failRow.routing?.attempts?.length === 1
       && failRow.routing.attempts[0].outcome === 'error', JSON.stringify({ s: failRow?.status, at: failRow?.routing?.attempts }));
 
+    // ---- API が断った合成の発言（text.end の apiError）だけが流れた失敗は、仕事の痕跡ではない。仕事前のエラーとして任せ直す
+    const apiFirst = await delegate(sid, { kind: 'trivial', task: 'fail-api' });
+    const apiRow = await settle(apiFirst.data.taskId);
+    t.ok('合成の API エラーの発言だけで失敗した子は、仕事前のエラーとして次の候補へ任せ直す', apiRow?.status === 'failed'
+      && apiRow.model === 'smart' && apiRow.sessionId !== apiFirst.data.sessionId && apiRow.routing?.attempts?.length === 1
+      && apiRow.routing.attempts[0].outcome === 'error', JSON.stringify({ s: apiRow?.status, m: apiRow?.model, at: apiRow?.routing?.attempts }));
+
     // ---- 固定（backend 指定）は任せ直さない
-    const pinned = await delegate(sid, { kind: 'trivial', backend: 'fake', task: 'fail' });
+    const pinned =await delegate(sid, { kind: 'trivial', backend: 'fake', task: 'fail' });
     t.ok('（準備）backend を書けば固定', pinned.data?.routing?.mode === 'pinned', pinned.text.slice(0, 300));
     const pinnedRow = await settle(pinned.data.taskId);
     t.ok('固定の委譲は仕事前の失敗でも任せ直さない', pinnedRow?.status === 'failed' && pinnedRow.sessionId === pinned.data.sessionId

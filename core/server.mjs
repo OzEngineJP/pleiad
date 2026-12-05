@@ -4540,7 +4540,7 @@ function makeEmit(turn) {
       agentTasks?.observe(turn.info.sessionId, event); sessionCommands?.observe(turn.info.sessionId, event);
       // 委譲の子が仕事を始めた印。再生でも立てる（起きた仕事の記録の再生は、起きたことの証拠）
       const execution = taskExecutions.get(turn.info.sessionId);
-      if (execution && !execution.touched
+      if (execution && !execution.touched && !event.apiError
         && (REROUTE_TOUCHED_EVENTS.has(event.type) || (event.type === 'activity' && REROUTE_TOUCHED_ACTIVITY.has(event.state)))) execution.touched = true;
     }
     // git でしたこと（PR の作成など）をターンの終わりの要約に使う
@@ -4723,6 +4723,8 @@ function makeEmit(turn) {
           error: String(event.backendFailure.error ?? '').slice(0, 1000) };
       const execution = taskExecutions.get(turn.info.sessionId);
       if (execution) { execution.outcome = event.outcome; execution.error = event.error ?? null; execution.limit = event.outcome === 'limited' ? turn.limit : null;
+        // 上限で裏の作業を止めて閉じたターン（backends/claude.mjs）。切り替えた先の続きの文に添える
+        execution.backgroundStopped = event.outcome === 'limited' && event.backgroundStopped === true;
         // CLI/API がモデルを断った（backend が kind: 'model' で知らせる）。pristine（ツール・返答がまだ出ていない）なら任せ直せる
         execution.modelRejected = event.outcome === 'error' && event.kind === 'model' ? { pristine: event.pristine === true } : null;
         // ログイン切れ（Issue #232）。自動で選んだ委譲先なら、上限のときと同じく別の委譲先に切り替えて同じ会話で続ける（agentTasks の run）
@@ -9471,7 +9473,7 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   const authFailed = !signal.aborted && execution.outcome === 'error' && execution.authFailed ? execution.authFailed : null;
   return { outcome: signal.aborted ? 'aborted' : execution.outcome ?? outcome, text, error: withNote(execution.error), rejections,
     touched: modelRejected && execution.modelRejected.pristine ? false : Boolean(execution.touched),
-    ...(modelRejected ? { modelRejected: true } : {}), ...(limit ? { limit } : {}), ...(authFailed ? { authFailed } : {}), ...extra };
+    ...(modelRejected ? { modelRejected: true } : {}), ...(limit ? { limit } : {}), ...(limit && execution.backgroundStopped ? { backgroundStopped: true } : {}), ...(authFailed ? { authFailed } : {}), ...extra };
 }
 
 /**
@@ -9902,7 +9904,7 @@ agentTasks = await createAgentTasks({
       if (meta.continuing) await store.setSessionData(task.sessionId, 'routing', task.routing);
       // ターン開始の入力にした指示は、子がプロンプトを受け取った時点で配送済みにする（onAccepted。ターンの終わりを待たない）
       // i18n-dynamic: agent:delegation.continueAfter
-      const input = meta.continuing ? agentT(await agentLocaleFor(task.sessionId), meta.continuing === 'auth' ? 'delegation.continueAfterAuth' : 'delegation.continueAfterLimit', { task: task.task, prompt }) : prompt;
+      const input = meta.continuing ? agentT(await agentLocaleFor(task.sessionId), meta.continuing === 'auth' ? 'delegation.continueAfterAuth' : meta.backgroundStopped ? 'delegation.continueAfterLimitBackground' : 'delegation.continueAfterLimit', { task: task.task, prompt }) : prompt;
       const outcome = await runTurn({ sessionId: task.sessionId, prompt: input, ...(meta?.messageId ? { messageId: meta.messageId } : {}) }, () => {}, { signal, taskId: task.taskId,
         onAccepted: nativeId => agentTasks.promptAccepted(task.taskId, nativeId).then(async ids => {
           if (ids?.length) await recordDelivery(task.sessionId, { id: `task-send-${ids[0]}`, by: 'ai', text: input, nativeId });
