@@ -246,9 +246,13 @@ export default async function (t) {
       await a.kill(); a = null;
 
       // 保持役の子の札（A2 が置き直した分）には、特別な操作をしなくても札と印がある
+      let realControlToken = null;
       {
         const probe = await connectHolder({ dataDir, root });
         for (const child of probe.welcome.children) if (child.pid) childPids.add(child.pid);
+        // 付け直したターンの本物の MCP のトークン（CLI が持っているものと同じ。札の connectionTokens）
+        realControlToken = probe.welcome.children.find(c => c.label?.sessionId === kid.K1)?.label?.connectionTokens?.control ?? null;
+        assert.match(realControlToken ?? '', /^[a-f0-9]{64}$/, 'K1: 札に会話の control の口のトークンがある');
         for (const k of names) {
           const child = probe.welcome.children.find(c => c.label?.sessionId === kid[k]);
           assert.ok(child, `${k}: 強制終了でも札つきの子が残る`);
@@ -264,8 +268,24 @@ export default async function (t) {
 
       // B2: 固定のポートが 4 秒塞がっている（B の起動より長く。短いと、起動の間に空いて待たずに取れてしまう）。付け直すターンがあるので、空きポートへ移らず空くまで待つ
       const busy = await holdPort(4000);
-      b = await startServer({ env: { ...env, PLEIAD_PORT: String(busy.port) }, dataDir, timeoutMs: 30_000 });
+      // PLEIAD_TEST_BOOT_HOLD_MS: 試験用のつまみ。付け直した口を戻し終えた後も MCP の門を 3 秒閉じておき、待ち受けた直後の呼び出しが保留されるようにする
+      b = await startServer({ env: { ...env, PLEIAD_PORT: String(busy.port), PLEIAD_TEST_BOOT_HOLD_MS: '3000' }, dataDir, timeoutMs: 30_000 });
       assert.equal(b.port, busy.port, '付け直すターンがあるので、同じポートが空くまで待って取る');
+      // 待ち受けた直後（門はまだ閉じている）に、CLI が持つ本物のトークンで MCP を呼ぶ: 保留され、門が開いた後に付け直した口で成功する（401・503 にならない）
+      {
+        const started = Date.now();
+        const call = async (token, method) => {
+          const res = await fetch(`http://127.0.0.1:${b.port}/mcp/control`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'adopt-held', version: '1' } } : {} }) });
+          await res.text();
+          return { status: res.status, ms: Date.now() - started };
+        };
+        const real = await call(realControlToken, 'initialize');
+        assert.equal(real.status, 200, `付け直したターンの本物のトークンで、保留された呼び出しが成功する: ${JSON.stringify(real)}\n${b.tail(20)}`);
+        assert.ok(real.ms >= 500, `門が開くまで保留されていた: ${real.ms}ms`);
+        assert.equal((await call('0'.repeat(64), 'initialize')).status, 401, '知らないトークンは門が開いた後に 401');
+        assert.match(b.tail(200), /MCP gate opened after \d+ ms: held [1-9]\d* calls/, '保留した呼び出しの数がログに出る');
+        t.ok(`付け直した口: 待ち受けた直後に届いた本物のトークンの呼び出しは保留され、付け直しの後に成功する（${real.ms} ms）`, true);
+      }
       assert.ok(b.tail(200).includes('付け直すターンがあるので'), b.tail(20));
       cb = await open({ port: b.port, token: b.token });
       const askB1 = await cb.waitFor(e => e.type === 'permission' && e.sessionId === kid.K1, { ms: WAIT_MS });
