@@ -249,7 +249,8 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   async function pageSharing({ pageId, action, id, body }, options) {
     const routes = {
       settings: ['GET', '/sharing'], publish: ['POST', '/sharing/publications'],
-      stop: ['DELETE', '/sharing/publications/:id'], invite: ['POST', '/sharing/guests'],
+      stop: ['DELETE', '/sharing/publications/:id'], reissue: ['POST', '/sharing/publications/:id/reissue'],
+      candidates: ['GET', '/sharing/candidates'], invite: ['POST', '/sharing/guests'],
       guest: ['PATCH', '/sharing/guests/:id'], revoke: ['DELETE', '/sharing/guests/:id'],
       grants: ['GET', '/grants'], grant: ['PUT', '/grants'], inherit: ['PATCH', '/grants'],
       policy: ['GET', null], setPolicy: ['PATCH', null],
@@ -264,6 +265,11 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
       requireValue(typeof pageId === 'string' && uuid.test(pageId), 'Invalid page');
       if (route.includes(':id')) requireValue(typeof id === 'string' && uuid.test(id), 'Invalid sharing id');
       path += '/workspaces/' + encodeURIComponent(scope.workspaceId) + '/pages/' + pageId + route.replace(':id', () => id);
+    }
+    // 人の検索は GET なので、入力の文字は問い合わせ（?q=）に載せる。Plus は 254 字までを受ける。
+    if (action === 'candidates') {
+      const text = typeof body?.q === 'string' ? body.q : '';
+      return await app.sharingRequest(method, path + '?q=' + encodeURIComponent(text), undefined, options) ?? {};
     }
     return await app.sharingRequest(method, path, body, options) ?? {};
   }

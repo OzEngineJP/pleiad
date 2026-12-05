@@ -660,6 +660,22 @@ export default async function (t) {
     const noDeleteId = await call('deleteAttachment', { pageId: id });
     t.ok('pageId・id の無い削除は Plus へ送らず 400 INVALID', noDeletePage.body.code === 'INVALID' && noDeleteId.body.code === 'INVALID'
       && sent('attachment.release').length === 6);
+    // 共有の画面の中継: 人の検索は問い合わせ（?q=）に載せ、リンクの作り直しは空の本文で、決まった経路へ Bearer で届く
+    const candidates = await call('pageSharing', { pageId: id, action: 'candidates', body: { q: '山田 太郎&a=1' } });
+    const candidatesSent = sent('page-sharing').at(-1);
+    t.ok('人の検索は GET .../sharing/candidates?q=（文字は URL に直して載せる。本文は送らない）へ Bearer で届く',
+      candidates.status === 200 && candidatesSent.method === 'GET' && candidatesSent.tail === 'sharing/candidates'
+      && candidatesSent.query === '?q=' + encodeURIComponent('山田 太郎&a=1') && candidatesSent.body === undefined
+      && candidatesSent.pageId === id && /^Bearer /.test(candidatesSent.authorization));
+    const publicationId = randomUUID();
+    const reissued = await call('pageSharing', { pageId: id, action: 'reissue', id: publicationId, body: {} });
+    const reissueSent = sent('page-sharing').at(-1);
+    t.ok('リンクの作り直しは POST .../sharing/publications/{id}/reissue へ届き、Plus の答え（url）をそのまま返す',
+      reissued.status === 200 && reissued.body.url === 'https://example.invalid/p/reissued' && reissueSent.method === 'POST'
+      && reissueSent.tail === 'sharing/publications/' + publicationId + '/reissue');
+    const badShare = await call('pageSharing', { pageId: 'x', action: 'candidates', body: { q: 'a' } });
+    const badAction = await call('pageSharing', { pageId: id, action: 'nothing' });
+    t.ok('ページの id が UUID でない・知らない操作は Plus へ送らず 400 INVALID', badShare.body.code === 'INVALID' && badAction.body.code === 'INVALID');
     const fileRestored = await call('restoreAttachment', { ids: [trashMe.id] });
     const restoreSent = sent('storage.restore').at(-1);
     t.ok('ごみ箱から戻すと、POST /storage/restore { ids } へ Bearer で届き、{ restored, restoredBytes, usage } を返す',

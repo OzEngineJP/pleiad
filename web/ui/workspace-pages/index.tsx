@@ -50,7 +50,8 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   if (!doc) return error
     ? <>{listOpener && <header className="wp-top">{listOpener}</header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
     : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
-  const onShare = sharing && (doc.access ?? 0) >= 4 ? () => setShare(true) : undefined;
+  // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
+  const onShare = sharing && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;
   const dialog = share && onShare && <ShareDialog page={doc} client={store.client} onClose={() => setShare(false)} />;
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {
