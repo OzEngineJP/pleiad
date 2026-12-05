@@ -120,6 +120,7 @@ import { createMcpWas } from './context-mcp-was.mjs';
 import { DocTouchError, applyDocTouch, buildDocMatrix, docScanPlan } from './context-doc-matrix.mjs';
 import { DOC_AGENT_IDS } from './backends/context-capabilities.mjs';
 import { createContextBridge, CONTEXT_MCP_PATH, connectServer } from './context-bridge.mjs';
+import { createBootGate } from './boot-gate.mjs';
 import { isContextGenericCall } from './context-mcp-tools.mjs';
 import { createMcpLedger } from './mcp-ledger.mjs';
 import { noteMcpContact, watchMcpContacts } from './mcp-contact.mjs';
@@ -3265,7 +3266,27 @@ async function browserAttachment(sessionId, file) {
   }).catch(() => null);
 }
 
+// 待ち受けは起動の重い段（会話・タスク・worktree の読み込み）より前に始める（下の「早い待ち受け」）。起動の途中で届いた要求の扱い:
+//   - 会話ごとの MCP・CLI の口（付け直したターンの CLI が叩き続ける URL）は、付け直したターンの口を戻し終えるまで断らずに保留する（core/boot-gate.mjs）
+//   - ほかは serving になる（準備が終わって通常の待ち受けに入る）まで 503。まだ作っていない状態を読ませない
+const mcpGate = createBootGate();
+let serving = false;
+const MCP_HELD_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPS_PATH];
+const isHeldPath = (target = '') => { const pathname = target.split('?')[0]; return MCP_HELD_PATHS.some(p => pathname === p || pathname.startsWith(`${p}/`)); };
+const startingReply = res => {
+  res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '5' });
+  res.end(JSON.stringify({ error: 'Pleiad is starting' }));
+};
+
 const server = http.createServer(async (req, res) => {
+  if (!serving || !mcpGate.isOpen) {
+    if (!isHeldPath(req.url)) { if (!serving) return startingReply(res); }
+    else {
+      const outcome = await mcpGate.hold(res);
+      if (outcome === 'gone') return;
+      if (outcome === 'timeout') return startingReply(res);
+    }
+  }
   const url = new URL(req.url, `http://${req.headers.host}`);
   const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
   const browserScope = browserHandle === undefined ? null : takeBrowserScope(browserHandle);
@@ -3460,6 +3481,7 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 
 server.on("upgrade", (req, socket, head) => {
+  if (!serving) return socket.destroy();   // 起動の途中は画面の WebSocket を受けない（会話・設定がまだ読み終わっていない）
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (url.pathname !== "/ws" && url.pathname !== VOICE_PATH) return socket.destroy();
   if (!tokenOk(url.searchParams.get("token"))) {
@@ -3470,6 +3492,45 @@ server.on("upgrade", (req, socket, head) => {
   if (url.pathname === VOICE_PATH) return voiceHost.upgrade(req, socket, head);   // 通話の音声（バイナリ）。/ws とは別の口
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
+
+// ---- 早い待ち受け ------------------------------------------------------------
+// 待ち受けは、重い起動の段（turns・tasks・worktrees。実データでは 1 分近くかかる）より前、データ置き場のロックとスキーマを済ませた直後に始める。
+// 更新でサーバーが入れ替わる間、保持役の CLI は同じ URL を叩き続ける。ここで待ち受けないと、その間は ECONNREFUSED になり、
+// CLI の MCP クライアントは一度つなぎ損ねた HTTP の MCP をその run の間は再接続しない（動いていた子が pleiad_shell を使えなくなる。#386）。
+// 準備が終わる前に届いた MCP の呼び出しは断らずに保留し（mcpGate。上限 MCP_HOLD_MS）、付け直したターンの口を戻し終えてから処理する。
+// 通常の待ち受け（announce・画面・WebSocket）は、これまでどおり起動の最後（下の「待ち受けの完了」）から。
+//
+// Windows は Hyper-V / WSL が TCP ポート範囲を予約するため、固定ポートが EACCES で落ちることがある。
+// `netsh interface ipv4 show excludedportrange protocol=tcp` で確認できる。範囲は再起動で動く。
+// 落ちるくらいなら空きポートへ逃がし、実際の URL を出す。
+// 付け直すターンがあるとき・main が起こしたサーバーは、固定のポートが塞がっていても空きポートへ移らず取れるまで待つ（上限 PORT_WAIT_MS。旧サーバーがポートを手放すのを待つ）:
+// 付け直したターンの MCP の口の URL はポートを含み、CLI が持っている URL は変えられない（docs/specs/host.md の 9）。上限を過ぎたら付け直しをあきらめ
+// （そのターンは restart の中断。adoptTurn の abandon）、これまでどおり空きポートへ移る
+const PORT_WAIT_MS = 10_000;
+const PORT_RETRY_MS = 40;
+let adoptingCount = 0;   // 付け直すターンの数（restoreAdoptedTurns の後に決まる）
+let adoptionKnown = false;   // 待ち受けは重い段より前に始めるので、付け直すターンの有無が決まる（adoptionKnown）まではあるかもしれないとして待つ
+let portDeadline = 0, portWaiting = false, portWaitNoted = false, adoptAbandoned = null;
+const waitsForPort = () => !adoptionKnown || adoptingCount > 0 || (STARTED_BY_MAIN && PORT > 0);
+const onListenError = (err) => {
+  if (err.code !== "EACCES" && err.code !== "EADDRINUSE") throw err;
+  if (waitsForPort() && Date.now() < portDeadline) {
+    if (!portWaiting) console.log(`  port ${PORT} は使えない (${err.code})。${!adoptionKnown ? '付け直すターンの有無が決まるまで' : adoptingCount ? '付け直すターンがある' : 'main が起こした起動'}ので空くまで待つ（${PORT_WAIT_MS / 1000} 秒まで）。`);
+    else if (adoptionKnown && adoptingCount > 0 && !portWaitNoted) { portWaitNoted = true; console.log(`  port ${PORT} は付け直すターンがあるので空くまで待つ（${PORT_WAIT_MS / 1000} 秒まで）。`); }
+    portWaiting = true;
+    setTimeout(() => { server.once("error", onListenError); server.listen(PORT, HOST); }, PORT_RETRY_MS);
+    return;
+  }
+  // 付け直すターンがあれば（待ち受けを始めた時点ではまだ分からない）、adoptTurn が abandon として読む
+  adoptAbandoned = `port ${PORT} is not available (${err.code})`;
+  console.log(`  port ${PORT} は使えない (${err.code})。空きポートに切り替える。${adoptingCount ? '付け直すターンは中断として残す。' : ''}`);
+  server.listen(0, HOST);
+};
+server.once("error", onListenError);
+const listening = new Promise(resolve => server.once('listening', resolve));
+portDeadline = Date.now() + PORT_WAIT_MS;
+bootStage('listen');
+server.listen(PORT, HOST);
 
 // ---- セッション一覧 ---------------------------------------------------------
 
@@ -9061,6 +9122,8 @@ bootStage('setup');
 botHost = makeBotHost();
 await botHost.loadBots();
 const adopting = await restoreAdoptedTurns();
+adoptingCount = adopting.length;
+adoptionKnown = true;
 bootStage('turns');
 const restoringAgentDecisions = await readRestorableAgentDecisions();
 await botHost.recoverRoutines();
@@ -11388,7 +11451,7 @@ async function restoreTurn(card, source) {
  * 会話の口は札のトークンで開き直す（restoreConnection。待ち受けの後でないと開けない）。記録は backend.adoptTurn が流す
  * （印から ack までは再生。makeEmit の replay）。付け直せなかったら、そのターンを restart の中断で締める（起動時の後片付けと同じ印）
  */
-async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
+async function adoptTurn(card, source, ctx = null, { abandon = null, onConnection = () => {} } = {}) {
   ctx ??= await restoreTurn(card, source);
   const { turn, sessionId, backend, agentLocale } = ctx;
   const emit = ctx.emit;
@@ -11415,6 +11478,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
         if (abandon) throw new Error(abandon);
         if (await discardQueuedBotMessage(sessionId, { at: ctx.card.startedAtMs })) throw botHost.enablement.error();
         restoreConnection({ key: turn.key, sessionId, locale: agentLocale, tokens: ctx.card.connectionTokens, computerBackend: backend.id });
+        onConnection();   // 口を戻した。起動の途中で保留した MCP の呼び出しを通せる（起動の mcpGate）
         broadcastRunning();
         syncRunningPoll();
         // Pleiad の Hooks の登録（札の hooks があるターン）。Claude は 2 回目の initialize でコールバックを渡し直す（2c）ので、今の設定で組み直す。
@@ -14099,42 +14163,16 @@ async function announce() {
   console.log("");
 }
 
-// Windows は Hyper-V / WSL が TCP ポート範囲を予約するため、固定ポートが EACCES で落ちることがある。
-// `netsh interface ipv4 show excludedportrange protocol=tcp` で確認できる。範囲は再起動で動く。
-// 落ちるくらいなら空きポートへ逃がし、実際の URL を出す。
-// 付け直すターンがあるときは、固定のポートが塞がっていても空きポートへ移らず取れるまで待つ（上限 PORT_WAIT_MS。旧サーバーがポートを手放すのを待つ）:
-// 付け直したターンの MCP の口の URL はポートを含み、CLI が持っている URL は変えられない（docs/specs/host.md の 9）。上限を過ぎたら付け直しをあきらめ
-// （そのターンは restart の中断。adoptTurn の abandon）、これまでどおり空きポートへ移る。main が起こしたサーバーは、同じポートを放すのを待つ
-const PORT_WAIT_MS = 10_000;
-const PORT_RETRY_MS = 40;
-let portDeadline = 0, portWaiting = false, adoptAbandoned = null;
-const waitsForPort = () => adopting.length > 0 || (STARTED_BY_MAIN && PORT > 0);
-const onListenError = (err) => {
-  if (err.code !== "EACCES" && err.code !== "EADDRINUSE") throw err;
-  if (waitsForPort() && Date.now() < portDeadline) {
-    if (!portWaiting) console.log(`  port ${PORT} は使えない (${err.code})。${adopting.length ? '付け直すターンがある' : 'main が起こした起動'}ので空くまで待つ（${PORT_WAIT_MS / 1000} 秒まで）。`);
-    portWaiting = true;
-    setTimeout(() => { server.once("error", onListenError); server.listen(PORT, HOST); }, PORT_RETRY_MS);
-    return;
-  }
-  if (adopting.length) adoptAbandoned = `port ${PORT} is not available (${err.code})`;
-  console.log(`  port ${PORT} は使えない (${err.code})。空きポートに切り替える。${adopting.length ? '付け直すターンは中断として残す。' : ''}`);
-  // listen(port, host, cb) の cb は once("listening") として登録される。
-  // 失敗しても外れないので、外してから張り直さないと起動メッセージが二重に出る。
-  server.removeListener("listening", announce);
-  server.listen(0, HOST, announce);
-};
-server.once("error", onListenError);
+// ---- 待ち受けの完了 ------------------------------------------------------------
 // 設定とバックエンドが揃った後に、前の起動の放置圧縮の予約を戻す
 // 検索の写しは、起動の混み合いが落ち着いてから裏で作る（探されたときは待たずに読めた分で答える）
 setTimeout(() => sessionSearch.start().catch(() => {}), 3000).unref();
 await restoreCompactionSchedule().catch(err => console.error('  自動圧縮の予約を戻せませんでした:', String(err?.message ?? err)));
-// Restored sends can start a turn and use localOrigin(), which needs a bound port.
-const listening = new Promise(resolve => server.once('listening', resolve));
-portDeadline = Date.now() + PORT_WAIT_MS;
-bootStage('listen');
-server.listen(PORT, HOST, announce);
+// 早い待ち受けがポートを取り終えるのを待つ（空きポートへ移ったときはそのポート）。ここから通常の待ち受け: 画面・WebSocket・announce
 await listening;
+bootStage('serve');
+serving = true;
+void announce();
 slowLog.startLoopMonitor({ getInFlight: () => wsInFlight });
 await Promise.all([...restoringAgentDecisions].map(([sessionId, { decision }]) => new Promise(started => {
   void runTurn({ sessionId, prompt: '' }, started, { internal: true, quiet: true, pendingDecision: decision })
@@ -14152,14 +14190,26 @@ void startPageListeners();
 // 前の版が可視化を内蔵ブラウザーで開くために書いた写し（visualization-snapshots/。で無くした）を消す。待たない・失敗しても続ける
 void fs.rm(path.join(store.dataDir, "visualization-snapshots"), { recursive: true, force: true }).catch(() => {});
 // 登録しておいた付け直すターンの口を開き直し、記録を流して締める（待たない。ターンが終わるまで続く）
+// 付け直した口を戻し終えたら（失敗・あきらめも含む）、起動の途中で保留した MCP の呼び出しを通す（mcpGate）
+const connectionsSettled = [];
 for (const { card, source, ctx } of adopting) {
   const stopUnconfirmed = ctx.taskId && agentTasks.get(ctx.taskId)?.status === 'stopUnconfirmed';
   const abandon = adoptAbandoned ?? (stopUnconfirmed ? 'previous app stop unconfirmed' : null);
-  const turnPromise = adoptTurn(card, source, ctx, { abandon });
+  let settleConnection;
+  connectionsSettled.push(new Promise(resolve => { settleConnection = resolve; }));
+  const turnPromise = adoptTurn(card, source, ctx, { abandon, onConnection: settleConnection });
+  void turnPromise.then(settleConnection, settleConnection);
   void turnPromise.catch(err => console.error('  ターンの付け直しに失敗:', String(err?.message ?? err)));
   // 委譲の子は、結果の確定（execute の後半）を agentTasks へ引き継ぐ。
   if (ctx.taskId && !stopUnconfirmed) adoptChild(ctx, turnPromise, { abandon: Boolean(abandon) });
 }
+// 試験用: 門を開くのを遅らせ、重い起動の段の間に MCP の呼び出しが届く状況を作る（tests/unit/mcp-boot-hold.mjs。本番では未設定）
+const testGateDelayMs = Number(process.env.PLEIAD_TEST_BOOT_HOLD_MS) > 0 ? Number(process.env.PLEIAD_TEST_BOOT_HOLD_MS) : 0;
+void Promise.all(connectionsSettled).then(() => (testGateDelayMs ? new Promise(resolve => setTimeout(resolve, testGateDelayMs)) : null)).then(() => {
+  mcpGate.open();
+  const { held, timedOut, gone } = mcpGate.stats();
+  console.log(`  [start] MCP gate opened after ${mcpGate.openedAfterMs} ms: held ${held} calls while starting (timed out ${timedOut}, dropped ${gone}), connections of ${adopting.length} adopted turns restored at=${Date.now()}`);
+});
 await schedule.restore().catch(err => console.error('  再開の予定を戻せませんでした:', String(err?.message ?? err)));
 delegatedQueueReady = true;
 await redoInterruptedCompactions(new Set(adopting.filter(item => item.ctx.turn.compactTrigger).map(item => item.ctx.sessionId)))
