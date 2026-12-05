@@ -235,6 +235,8 @@ const SUITES = [
   './unit/operation-access.mjs',
   // 会話の MCP の口を同じトークンで開き直す open({ token })（無停止の更新 2b-3）
   './unit/mcp-bridge-token.mjs',
+  // 更新の入れ替わりの間に届いた MCP の呼び出しを保留して、準備が終わってから答える（Issue #386）
+  './unit/mcp-boot-hold.mjs',
   // ターンの札（無停止の更新 2b-2）: ctx → 札 → 復元の往復・秘密の隔離・上限・知らない版の拒否・途中送信の形
   './unit/turn-card.mjs',
   // 設定 › コンピューターの操作: prefs の検査と既定・store の remember/forget・hostCapabilities.computerUse の判定・節の動き・setPref（docs/specs/desktop.md）
@@ -428,6 +430,7 @@ const SUITES = [
   // 子の再試行の待ち: waiting と回ごとの知らせ・pleiad_task_wait・上限で止まった子の limit と指示の保留
   './unit/agent-tasks-retry.mjs',
   './unit/agent-tasks-auth-switch.mjs',
+  './unit/agent-tasks-limit-background.mjs',
   './unit/task-command-notice.mjs',
   './unit/agent-tasks-command-settle.mjs',
   // 記録の索引: kick・running()・busy・list(owner)・descendants が、完了済みの数千件をなめず動きのある行と親の会話ごとの表だけを引く（全件をなめた版と同じ答え・順番。載せ漏れは監査が直す）
@@ -740,6 +743,8 @@ const SUITES = [
   './unit/composer-recall.mjs',
   // 承認カード: 受け取られるまで送信中・失敗はカードの中・決着後の一行に対象と開閉
   './unit/approval-card.mjs',
+  // 決着の便りが応答より先に届いたカード: 応答が戻った所で、通知のときと同じ一行に畳む（Chrome の操作待ち・端末の Chrome の待ち）
+  './unit/waiting-card-responded-fold.mjs',
   // コンピューターの操作の表示: 行（題・動詞・サムネイル・止めた理由）・終わった塊の 3 行と「ほか N 件」・承認の中身・通知の見出し
   './unit/computer-use-ui.mjs',
   // 接続の状態（web/connection-status.mjs）: 切れた一行・読み上げ・古いトークンの案内と再確認、開くボタンの印、/auth-check
