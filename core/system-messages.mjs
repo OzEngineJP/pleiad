@@ -48,13 +48,21 @@ export function splitInterruptionNotes(messages) {
 // （Claude は別の text ブロック、Codex は別の入力、agy は本文の前）ので、履歴で切り分ける。組み立ては core/channels/types.mjs
 export const MEMORY_CORE_TAG = "pleiad-memory-core";       // 会話の始まり・圧縮の後の最初のターンに 1 回だけ付く、核の記憶の写し
 export const BOT_RECENT_TAG = "pleiad-bot-recent";          // bot の会話の最初に 1 回だけ付く、最近のスレッドの申し送り
-export const TURN_CONTEXT_TAG = "pleiad-turn-context";     // 毎ターンの末尾: 時刻・記憶の差分・関係する記憶
+export const TURN_CONTEXT_TAG = "pleiad-turn-context";     // 毎ターンの末尾: 時刻・記憶の差分
 export const INNER_TAG = "pleiad-inner";                   // bot の思考の流れの末尾と気がかり（自分の下書き。呼ばれたターンの末尾と、心拍からの起こし方の本文）
 export const CHANNEL_THREAD_TAG = "pleiad-channel-thread"; // 初回に渡す、スレッドのそれまでの投稿（中に <pleiad-channel> が並ぶ）
 export const CHANNEL_TAG = "pleiad-channel";               // 起こした投稿・途中送信する投稿 1 件
 export const ROUTINE_PAYLOAD_TAG = "routine-payload";      // ルーティンの外から来た本文（先頭には付かない。<pleiad-channel> の中身に入る）
 const LEADING_TAGS = [INTERRUPTION_TAG, MEMORY_CORE_TAG, BOT_RECENT_TAG, TURN_CONTEXT_TAG, INNER_TAG, CHANNEL_THREAD_TAG, CHANNEL_TAG];
 const LEADING = new RegExp(`^\\s*<(${LEADING_TAGS.join("|")})(?=[\\s>])([^>]*)>([\\s\\S]*?)</\\1>\\s*`);
+const META_NOTE_TAGS = [INTERRUPTION_TAG, MEMORY_CORE_TAG, BOT_RECENT_TAG, TURN_CONTEXT_TAG];
+const META_NOTE_LEADING = new RegExp(`^\\s*(?:<(${META_NOTE_TAGS.join("|")})(?=[\\s>])[^>]*>[\\s\\S]*?</\\1>|<${INNER_TAG}(?=\\s)[^>]*\\bkind="tail"[^>]*>[\\s\\S]*?</${INNER_TAG}>)\\s*`);
+/** 発言の先頭に Pleiad が添えた notes（中断・記憶・末尾・思考の下書き tail）だけを外し、元の prompt（チャンネル包みを含む）を返す */
+export function stripMetaLeadingNotes(text) {
+  let rest = String(text ?? "");
+  for (let hit; (hit = META_NOTE_LEADING.exec(rest));) rest = rest.slice(hit[0].length);
+  return rest;
+}
 const unescapeAttr = (s) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#10;/g, "\n").replace(/&amp;/g, "&");
 const attrsOf = (text) => Object.fromEntries([...String(text).matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], unescapeAttr(m[2])]));
 

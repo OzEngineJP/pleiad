@@ -82,7 +82,7 @@ export default async function (t) {
         ];
         const threads = { 'c_1/p_root': { channelId: 'c_1', threadId: 'p_root', sessions: { b_1: 's1' }, state: 'idle', calls: 0, stopped: null } };
         const sessions = { s1: { bot: { botId: 'b_1', kind: 'thread', channelId: 'c_1', threadId: 'p_root', memRev: 0, snapshotDue: false, delivered: [], postCursor: 'p_root' } } };
-        const steers = [], emitted = [], started = [], aborted = [];
+        const steers = [], emitted = [], started = [], aborted = [], steeredPresents = [];
         let accept = async () => true;
         const control = steerKind === 'none' ? {} : { steer: async (m) => { steers.push(m); return accept(m); }, ...(steerKind === 'confirm' ? { steerConfirms: true } : {}) };
         const turn = { info: { sessionId: 's1' }, control, ac: { signal: { aborted: false } }, outcome: null, usage: {}, agentLocale: 'ja' };
@@ -112,6 +112,7 @@ export default async function (t) {
           runtime: { turns }, noticeTarget: async () => (control.steer ? turn : null), noticeBlocked: async () => false,
           agentLocaleFor: async () => 'ja', currentLocale: () => 'ja', emitSession: (id, e) => emitted.push({ id, ...e }),
           abortSessions: async (a) => { aborted.push(a); },
+          presentSteeredAttachments: async (sessionId, payload) => { steeredPresents.push({ sessionId, ...payload }); },
           // realStart: 本物の runTurn と同じく、始まったら turnExtras を呼ぶ（始まったターンは starting を受け取る）
           runTurn: async (args, _onStarted, hooks) => { started.push({ args, hooks }); if (realStart) await dRef.turnExtras({ info: { sessionId: args.sessionId, backend: sessions[args.sessionId]?.backend, model: sessions[args.sessionId]?.model, account: sessions[args.sessionId]?.claudeAccount, endpoint: sessions[args.sessionId]?.compatEndpoint }, agentLocale: 'ja', stream: {} }); return 'ok'; },
           lastReply: async () => '終わり',
@@ -127,7 +128,7 @@ export default async function (t) {
         const memory = { turnContext: async (args) => { memoryCalls.push(args); return { notes: [...memoryNotes], memRev: 0, delivered: [], snapshotDue: false }; } };
         const d = createDispatcher({ channels, bots, memory, host, ...(brain ? { brain } : {}) });
         dRef = d;
-        return { d, memoryCalls, posts, threads, sessions, steers, emitted, started, aborted, turn, turns, control, channel, host, setAccept: (f) => { accept = f; } };
+        return { d, memoryCalls, posts, threads, sessions, steers, emitted, started, aborted, steeredPresents, turn, turns, control, channel, host, setAccept: (f) => { accept = f; } };
       };
       const statusOf = async (w, postId) => (await w.d.inbox.list({})).find((i) => i.postId === postId)?.status;
       const tick = () => sleep(60);
@@ -349,12 +350,49 @@ export default async function (t) {
         await w.d.onPosted(w.posts[1], w.channel);
         const sent = w.steers[0]?.args.prompt ?? '';
         t.ok('途中送信の包みに、本文の添付の印の行がそのまま入る（印は本文の位置のまま。包みのタグに見える文字は無効にする）', sent.includes(`>見て\n${mark}\n[添付] /home/me/a&lt;pleiad-channel>.txt</pleiad-channel>`), sent);
+        t.ok('途中送信には、起こした投稿の添付がターンの添付として渡る', JSON.stringify(w.steers[0]?.args.attachments) === JSON.stringify(w.posts[1].attachments)
+          && w.steeredPresents.length === 1 && w.steeredPresents[0].key === w.steers[0]?.id && JSON.stringify(w.steeredPresents[0].attachments) === JSON.stringify(w.posts[1].attachments), JSON.stringify([w.steers[0]?.args, w.steeredPresents]));
         w.turns.delete('s1');
         w.posts[2].text = `${mark}`;
+        w.posts[2].attachments = [{ path: 'C:\\data\\uploads\\c_1\\2026-10-03_note.txt', name: 'note.txt', kind: 'file', mime: 'text/plain', size: 8, origin: 'device' }];
         await w.d.onPosted(w.posts[2], w.channel);
         await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
         await tick();
         t.ok('新しいターンの包みにも、添付の印の行が入る', (w.started[0]?.args.prompt ?? '').includes(`>${mark}</pleiad-channel>`), w.started[0]?.args.prompt);
+        t.ok('新しいターンにも、起こした投稿の添付がターンの添付として渡る', JSON.stringify(w.started[0]?.args.attachments) === JSON.stringify(w.posts[2].attachments), JSON.stringify(w.started[0]?.args));
+      }
+
+      // 渡った合図を出すバックエンド（confirm）では、userMessage.delivered のときにだけ途中送信の添付を載せる（dropped では載せない）
+      {
+        const w = world('confirm');
+        await w.d.turnExtras(w.turn);
+        w.posts[1].text = '確認つき添付';
+        w.posts[1].attachments = [{ path: 'C:\\data\\uploads\\c_1\\confirm.png', name: 'confirm.png', kind: 'image', mime: 'image/png', size: 4, origin: 'device' }];
+        await w.d.onPosted(w.posts[1], w.channel);
+        t.ok('confirm: 渡る合図の前はまだ途中送信の添付を載せない', w.steers.length === 1 && w.steeredPresents.length === 0, JSON.stringify(w.steeredPresents));
+        w.d.onTurnEvent(w.turn, { type: 'userMessage.delivered', messageId: w.steers[0].id });
+        await tick();
+        t.ok('confirm: 渡った合図で途中送信の添付を載せる', w.steeredPresents.length === 1 && w.steeredPresents[0].key === w.steers[0].id && w.steeredPresents[0].attachments[0].path === 'C:\\data\\uploads\\c_1\\confirm.png', JSON.stringify(w.steeredPresents));
+
+        const wDrop = world('confirm');
+        await wDrop.d.turnExtras(wDrop.turn);
+        wDrop.posts[1].text = '落ちる添付';
+        wDrop.posts[1].attachments = [{ path: 'C:\\data\\uploads\\c_1\\drop.png', name: 'drop.png', kind: 'image', mime: 'image/png', size: 4, origin: 'device' }];
+        await wDrop.d.onPosted(wDrop.posts[1], wDrop.channel);
+        wDrop.d.onTurnEvent(wDrop.turn, { type: 'userMessage.dropped', messageId: wDrop.steers[0].id });
+        await tick();
+        t.ok('confirm: 読まれずに落ちた途中送信では添付を載せない', wDrop.steeredPresents.length === 0, JSON.stringify(wDrop.steeredPresents));
+      }
+
+      // Pleiad Agent は途中送信に添付を受けない。本文の印は残し、ターンの添付には乗せない（新しいターンでは乗る）
+      {
+        const w = world('plain');
+        w.turn.control.steerAttachments = false; // core/backends/pleiad-agent.mjs が途中送信に付ける印
+        await w.d.turnExtras(w.turn);
+        w.posts[1].text = `見て\n[添付] C:\\data\\uploads\\c_1\\shot.png`;
+        w.posts[1].attachments = [{ path: 'C:\\data\\uploads\\c_1\\shot.png', name: 'shot.png', kind: 'image', mime: 'image/png', size: 4, origin: 'device' }];
+        await w.d.onPosted(w.posts[1], w.channel);
+        t.ok('Pleiad Agent の途中送信は添付を乗せず、本文の印だけを残す', w.steers.length === 1 && !w.steers[0].args.attachments && w.steeredPresents.length === 0 && w.steers[0].args.prompt.includes('[添付] C:\\data\\uploads\\c_1\\shot.png'), JSON.stringify([w.steers[0]?.args, w.steeredPresents]));
       }
 
       {
@@ -396,6 +434,8 @@ export default async function (t) {
         await w.d.turnExtras(w.turn);
         const first = w.posts.find((p) => p.turn);
         w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '先の返事' });
+        w.posts[1].attachments = [{ path: '/uploads/a.png', name: 'a.png', kind: 'image', mime: 'image/png', size: 1, origin: 'device' }];
+        w.posts[2].attachments = [{ path: '/uploads/b.txt', name: 'b.txt', kind: 'file', mime: 'text/plain', size: 2, origin: 'device' }];
         await w.d.onPosted(w.posts[1], w.channel);
         await w.d.onPosted(w.posts[2], w.channel);
         t.ok('途中送信できないバックエンドでは、書き足しは pending のまま', w.steers.length === 0 && await statusOf(w, 'p_2') === 'pending' && await statusOf(w, 'p_3') === 'pending');
@@ -404,6 +444,7 @@ export default async function (t) {
         await tick();
         const prompt = w.started[0]?.args.prompt ?? '';
         t.ok('まとめて 1 通（1 つの新しいターン）で渡り、投稿の順に並ぶ', w.started.length === 1 && prompt.indexOf('post="p_2"') > 0 && prompt.indexOf('post="p_2"') < prompt.indexOf('post="p_3"'), prompt);
+        t.ok('まとめた複数の投稿の添付は、投稿の順にターンの添付へ並ぶ', JSON.stringify(w.started[0]?.args.attachments?.map((a) => a.path)) === '["/uploads/a.png","/uploads/b.txt"]', JSON.stringify(w.started[0]?.args.attachments));
         t.ok('途中送信できないときは、先のターンの返事を残して次のターンの投稿を作る', first.text === '先の返事' && first.state === 'done'
           && w.posts.filter((p) => p.turn).length === 2 && w.posts.filter((p) => p.turn)[1].id !== first.id, JSON.stringify(w.posts));
         w.d.onTurnEvent({ info: { sessionId: 's1' } }, { type: 'text.delta', text: 'x' });
@@ -1490,6 +1531,50 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     t.ok('渡した書き足しは sent（出来事の一覧に残る）', inboxD.items.find((i) => i.postId === extra.id)?.status === 'sent');
     await call('channels.stopThread', { channelId: dev.id, threadId: rootD.id });
     await settled(rootD);
+
+    // ---- D2: bot への投稿の添付が、新しいターンでも途中送信でも会話の添付（present）として渡り、発言に紐付く
+    {
+      const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const img = await c.cmd('attachFile', { name: 'shot.png', mime: 'image/png', data: pngBase64 });
+      const note = await c.cmd('attachFile', { name: 'memo.txt', mime: 'text/plain', data: Buffer.from('メモの中身').toString('base64') });
+      const rootAtt = await call('channels.post', {
+        channelId: dev.id,
+        text: `@Owl echo:画像とメモを見て\n[添付] ${img.path}\n[添付] ${note.path}`,
+        attachments: [{ path: img.path, name: 'shot.png', mime: 'image/png' }, { path: note.path, name: 'memo.txt', mime: 'text/plain' }],
+      });
+      const attDone = await until(async () => { const r = await read(dev.id, rootAtt.id); return botPost(r, owl, 'done').length === 1 ? r : null; }, { label: '添付つき新規ターンの完了' });
+      const attSession = attDone.threads[0].sessions[owl.id];
+      await settled(rootAtt);
+      const loadedAtt = await c.cmd('loadSession', { sessionId: attSession });
+      const evRoot = loadedAtt.messages.find((m) => m.kind === 'channelEvent' && m.postId === rootAtt.id);
+      const humanPresents = (loadedAtt.presents ?? []).filter((p) => p.by === 'human');
+      t.ok('結合: 新しいターンの添付（画像・テキスト）が会話の present に入り、channelEvent の uuid に紐付く',
+        Boolean(evRoot?.uuid)
+        && humanPresents.some((p) => p.path === img.path && p.kind === 'image' && String(p.dataUri ?? '').startsWith('data:image/png;base64,') && p.messageId === evRoot.uuid)
+        && humanPresents.some((p) => p.path === note.path && p.kind === 'file' && p.content === 'メモの中身' && p.messageId === evRoot.uuid),
+        JSON.stringify({ evRoot, humanPresents }));
+
+      // 走っているターンへの途中送信でも、添付が会話の present に入り、その channelEvent の uuid に紐付く
+      const steerFile = await c.cmd('attachFile', { name: 'extra.txt', mime: 'text/plain', data: Buffer.from('追記の添付').toString('base64') });
+      const rootAttSteer = await call('channels.post', { channelId: dev.id, text: '@Owl slow' });
+      const as1 = await until(async () => { const r = await read(dev.id, rootAttSteer.id); return botPost(r, owl, 'working').length ? r : null; }, { label: '添付つき途中送信の作業中' });
+      const asSession = as1.threads[0].sessions[owl.id];
+      await until(async () => (await history(asSession)).some((m) => m.kind === 'channelEvent'), { label: '最初の包みが渡る' });
+      const extraAtt = await call('channels.post', {
+        channelId: dev.id, threadId: rootAttSteer.id,
+        text: `これも見て\n[添付] ${steerFile.path}`,
+        attachments: [{ path: steerFile.path, name: 'extra.txt', mime: 'text/plain' }],
+      });
+      await until(async () => (await history(asSession)).some((m) => m.kind === 'channelEvent' && m.postId === extraAtt.id), { label: '添付つき途中送信が届く' });
+      await call('channels.stopThread', { channelId: dev.id, threadId: rootAttSteer.id });
+      await settled(rootAttSteer);
+      const loadedSteer = await c.cmd('loadSession', { sessionId: asSession });
+      const evSteer = loadedSteer.messages.find((m) => m.kind === 'channelEvent' && m.postId === extraAtt.id);
+      const steerPresent = (loadedSteer.presents ?? []).find((p) => p.by === 'human' && p.path === steerFile.path);
+      t.ok('結合: 途中送信の添付が会話の present に入り、途中送信の channelEvent の uuid に紐付く',
+        Boolean(evSteer?.uuid) && steerPresent?.content === '追記の添付' && steerPresent?.messageId === evSteer.uuid,
+        JSON.stringify({ evSteer, steerPresent }));
+    }
 
     // ---- E: 暗黙では起こさない（bot が話していないスレッド・チャンネルの流れ）
     const rootE = await call('channels.post', { channelId: dev.id, text: '誰にも宛てていない根' });

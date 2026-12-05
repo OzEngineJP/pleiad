@@ -364,6 +364,7 @@ export function createClientSessionList(ports) {
       }
       listLoaded.sessions = true;
       renderSessions();
+      ports.onSessionsRefreshed?.();
       syncTopbar().catch(() => {});
     },
     publishStatuses(statuses) {
