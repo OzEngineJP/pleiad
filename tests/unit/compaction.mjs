@@ -1,5 +1,5 @@
 import { createCompactionScheduler, idleCompactionGuards } from '../../core/compaction-scheduler.mjs';
-import { normalizeCompactionSettings, delegatedCompactWindow, delegatedCompactThreshold, delegatedCompactPlan } from '../../core/compaction-settings.mjs';
+import { normalizeCompactionSettings, delegatedCompactWindow, delegatedCompactThreshold, delegatedCompactPlan, botCompactPlan } from '../../core/compaction-settings.mjs';
 import { createContextBases } from '../../core/context-bases.mjs';
 import { backend as claude, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
 import { normalizeSdkMessage, createClaudeCompactDiagnostic, claudeCompactionsFromHistory } from '../../core/backends/claude-normalize.mjs';
@@ -149,6 +149,13 @@ export default async function (t) {
   t.ok('空きが 0（オフ）か利用者の環境変数があれば計画を作らない',
     plan({ delegatedHeadroom: 0 }, { tokens: 71000, source: 'own' }) === null
     && plan({}, { tokens: 71000, source: 'own' }, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }) === null);
+
+  // bot の安全網: 固定の部分に依らず minTokens + 5 万（既定 20 万）。組み立て直しの設定に依らず付く
+  const bot = (settings, env = {}) => botCompactPlan(normalizeCompactionSettings(settings), env);
+  t.ok('bot の窓は minTokens + 5 万（既定 15 万 → 閾値 20 万・窓 233000）', bot({})?.threshold === 200000 && bot({})?.window === '233000');
+  t.ok('bot の閾値は minTokens に追従する', bot({ minTokens: 100000 })?.threshold === 150000);
+  t.ok('自動圧縮が全体でオフ・利用者の環境変数があれば bot にも付けない',
+    bot({ enabled: false }) === null && bot({}, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }) === null);
 
   // 直近の固定の部分（core/context-bases.mjs）: 同じ作業場所・同じモデル → 直近 → 無し。再起動をまたいで context-bases.json に残る
   const basesDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ply-context-bases-'));

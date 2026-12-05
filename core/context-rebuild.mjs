@@ -15,6 +15,9 @@ export const REBUILD_LIMITS = Object.freeze({
   packageChars: 57_000,      // 組み立てた引き継ぎの上限（包みの文を含まない中身。0.70 換算で約 4 万トークン）
   userChars: 15_000,         // 「あなたの発言」の節の上限。超えたら先頭と末尾だけそのまま残し、間を一覧に
   userRecent: 8,             // 一覧に畳むとき、末尾からそのまま残す発言の数
+  botUserChars: 8_000,       // bot の会話の発言の節の上限（投稿と返事にも枠を分けるため、ふつうの会話より狭い）
+  botPostChars: 14_000,      // bot の会話の「スレッドの投稿」の節の上限
+  botAnswerChars: 11_000,    // bot の会話の「これまでの返事」の節の上限
   lineChars: 160,            // 一覧・索引の 1 行の上限
   indexChars: 7_000,         // 「索引」の節の上限
   indexItems: 40,            // 索引の 1 項目が並べる行の上限（あふれた分は「ほか N」）
@@ -27,6 +30,34 @@ export const REBUILD_LIMITS = Object.freeze({
 
 /** 設定（prefs.contextRebuild）。既定は OFF */
 export const rebuildEnabled = (prefs) => prefs?.contextRebuild === true;
+
+// 組み立て直しに失敗した bot は、この間は新たに組み立て直さず、圧縮（放置・窓の引き下げ）に落とす。過ぎたらまた試す
+export const REBUILD_FAILURE_BACKOFF_MS = 6 * 60 * 60_000;
+
+const failedRecently = (rebuilds, now) => {
+  const last = rebuilds?.at(-1);
+  return last?.phase === 'failed' && now - Number(last.at) < REBUILD_FAILURE_BACKOFF_MS;
+};
+
+/**
+ * 送信の区切りで組み立て直すか。'idle'（放置の後）・'threshold'（bot だけ。文脈が最小サイズを超えたまま次のターンを送る）・null。
+ * どちらも使用トークンが minTokens 以上のときだけ。bot は直前の組み立てが失敗していれば threshold を使わない（毎ターンの失敗を避ける）
+ */
+export function rebuildTrigger({ bot = false, idle = false, usedTokens, minTokens, rebuilds = [], now = Date.now() }) {
+  if (!Number.isFinite(usedTokens) || usedTokens < minTokens) return null;
+  if (idle) return 'idle';
+  return bot && !failedRecently(rebuilds, now) ? 'threshold' : null;
+}
+
+/**
+ * 放置の圧縮を組み立て直しに譲るか。組み立て直しが OFF なら譲らない（圧縮のまま）。
+ * bot は、そのエージェントが組み立て直しに対応していない・直前の組み立てが失敗したときは譲らず、圧縮に落とす
+ */
+export function rebuildReplacesIdleCompaction({ enabled, bot = false, supported = true, rebuilds = [], now = Date.now() }) {
+  if (!enabled) return false;
+  if (!bot) return true;
+  return supported && !failedRecently(rebuilds, now);
+}
 
 const clip = (text, max) => {
   const s = String(text ?? '');
@@ -81,32 +112,35 @@ function indexScan(rows, presents, noticeHashes) {
 }
 
 /**
- * 「あなたの発言」の節。委譲の完了通知・内部の行は除く。上限を超えるときは、最初の依頼と末尾の発言をそのまま残し、
- * 間を一覧と番号に畳む（末尾を切らない: 直近の発言が消えないよう、先頭・中間・末尾に別の予算を分ける）
+ * 発言・投稿・返事の節。上限を超えるときは、最初と末尾をそのまま残し、間を一覧と番号に畳む
+ * （末尾を切らない: 直近が消えないよう、先頭・中間・末尾に別の予算を分ける）
  */
-function userSection(own, locale) {
-  const line = (m) => `- ${oneLine(m.text, REBUILD_LIMITS.lineChars)}`;
-  const budget = REBUILD_LIMITS.userChars;
-  const full = own.map(m => m.text).join('\n').length;
+function entriesSection(entries, titleKey, budget, locale) {
+  // i18n-dynamic: agent:handoff.rebuild.userTitle
+  // i18n-dynamic: agent:handoff.rebuild.botPostsTitle
+  // i18n-dynamic: agent:handoff.rebuild.botAnswersTitle
+  const render = (m) => (m.label ? `${m.label} ${m.text}` : m.text);
+  const line = (m) => `- ${oneLine(render(m), REBUILD_LIMITS.lineChars)}`;
+  const full = entries.map(m => render(m)).join('\n').length;
   if (full <= budget) {
-    return agentT(locale, 'handoff.rebuild.userTitle', { count: own.length }) + '\n'
-      + own.map((m, i) => `${i + 1}. ${m.text}`).join('\n\n');
+    return agentT(locale, titleKey, { count: entries.length }) + '\n'
+      + entries.map((m, i) => `${i + 1}. ${render(m)}`).join('\n\n');
   }
   const headBudget = Math.floor(budget * 0.35);
   const tailBudget = Math.floor(budget * 0.45);
-  // 末尾から、そのまま入る分だけ取る（直近の発言を優先して残す）
+  // 末尾から、そのまま入る分だけ取る（直近を優先して残す）
   const tail = [];
   let tailUsed = 0;
-  for (let i = own.length - 1; i >= 1 && tail.length < REBUILD_LIMITS.userRecent; i--) {
-    const text = tail.length ? own[i].text : clip(own[i].text, tailBudget);
+  for (let i = entries.length - 1; i >= 1 && tail.length < REBUILD_LIMITS.userRecent; i--) {
+    const text = tail.length ? render(entries[i]) : clip(render(entries[i]), tailBudget);
     const cost = text.length + String(i + 1).length + 3;
     if (tail.length && tailUsed + cost > tailBudget) break;
     tail.unshift({ index: i, text });
     tailUsed += cost;
   }
-  const tailFrom = tail.length ? tail[0].index : own.length;
-  const middle = own.slice(1, tailFrom);
-  let out = agentT(locale, 'handoff.rebuild.userTitle', { count: own.length }) + '\n1. ' + clip(own[0].text, headBudget);
+  const tailFrom = tail.length ? tail[0].index : entries.length;
+  const middle = entries.slice(1, tailFrom);
+  let out = agentT(locale, titleKey, { count: entries.length }) + '\n1. ' + clip(render(entries[0]), headBudget);
   // 間の一覧は残りの予算に収まる分だけ。新しい方（末尾に近いもの）を優先して残す
   const middleBudget = budget - out.length - tailUsed - 200;
   const middleLines = middle.map(line);
@@ -119,6 +153,10 @@ function userSection(own, locale) {
   out += '\n' + tail.map((m) => `${m.index + 1}. ${m.text}`).join('\n\n');
   return out;
 }
+
+/** 「あなたの発言」の節。委譲の完了通知・内部の行は除く */
+const userSection = (own, locale, budget = REBUILD_LIMITS.userChars) =>
+  entriesSection(own, 'handoff.rebuild.userTitle', budget, locale);
 
 /** 「索引」の節。数と、先頭のいくつか（中身の要約はしない） */
 function indexSection(scan, locale) {
@@ -137,17 +175,22 @@ function indexSection(scan, locale) {
 }
 
 /** 「直近のやりとり」の節。末尾から往復（人→エージェント）を recentTurns 組、ツールの結果ごと。枠を超えるときは古い方から落とす */
-function recentSection(rows, noticeHashes, locale) {
-  // 人の発言で区切った束（先頭の束は人の発言が無いこともある）。内部の行（`!`・コマンド）は束にだけ残す
+function recentSection(rows, noticeHashes, locale, bot = false) {
+  const startsTurn = (m) => isOwn(m, noticeHashes) || (bot && m.kind === 'channelEvent' && !m.history);
+  // 人の発言（bot では届いた投稿）で区切った束（先頭の束はきっかけが無いこともある）。内部の行（`!`・コマンド）は束にだけ残す
   const turns = [];
   for (const m of rows) {
-    if (isOwn(m, noticeHashes)) turns.push([]);
+    if (startsTurn(m)) turns.push([]);
     if (!turns.length) turns.push([]);
     turns.at(-1).push(m);
   }
-  const picked = turns.filter(turn => turn.some(m => isOwn(m, noticeHashes))).slice(-REBUILD_LIMITS.recentTurns);
+  const picked = turns.filter(turn => turn.some(m => startsTurn(m))).slice(-REBUILD_LIMITS.recentTurns);
   if (!picked.length) return '';
   const renderTurn = (turn) => turn.map(m => {
+    if (m.kind === 'channelEvent') {
+      const text = agentT(locale, 'handoff.rebuild.recentPost', { from: m.from ?? '', text: clip(m.body ?? '', REBUILD_LIMITS.recentMessageChars) });
+      return m.history ? `${text} ${agentT(locale, 'handoff.rebuild.recentPostHistory')}` : text;
+    }
     if (m.role === 'user' && m.kind === 'shell') {
       const output = [m.stdout, m.stderr].filter(Boolean).map(s => oneLine(s, REBUILD_LIMITS.toolResultChars)).join('\n');
       return agentT(locale, 'handoff.rebuild.recentUser', { text: `! ${m.command ?? ''}` }) + (output ? `\n  ${output}` : '');
@@ -184,19 +227,27 @@ function recentSection(rows, noticeHashes, locale) {
  * taskNotices は完了通知の本文の sha256 の並び（行の internalTaskNotice と併せて、人の発言と見分ける印）。
  * locale は会話の言語（agentT へ渡す）。失敗したら投げる（呼び出し側が今の経路へ戻す）
  */
-export function buildRebuildPackage({ messages, presents = [], taskNotices = [], ref, locale }) {
-  // 画面と同じ分類の行から、発言と返答（内部の行は `!`・コマンドに限って残す）を取る
+export function buildRebuildPackage({ messages, presents = [], taskNotices = [], ref, locale, bot = false }) {
+  // 画面と同じ分類の行から、発言と返答（内部の行は `!`・コマンドに限って残す）を取る。
+  // bot の会話では、届いた投稿（channelEvent の包み）が人の発言の代わりなので、それも直近のやりとりと索引に残す
   const rows = (messages ?? []).filter(m =>
-    (m.role === 'user' || m.role === 'assistant')
-    && (typeof m.text === 'string' || m.toolCalls?.length || m.kind === 'shell' || m.kind === 'command'));
+    ((m.role === 'user' || m.role === 'assistant')
+      && (typeof m.text === 'string' || m.toolCalls?.length || m.kind === 'shell' || m.kind === 'command'))
+    || (bot && m.kind === 'channelEvent' && typeof m.body === 'string'));
   const noticeHashes = new Set(taskNotices ?? []);
   const own = rows.filter(m => isOwn(m, noticeHashes));
+  const posts = bot ? rows.filter(m => m.kind === 'channelEvent')
+    .map(m => ({ text: m.body, label: m.from ? `[${m.from}]` : '' })) : [];
+  const answers = bot ? rows.filter(m => m.role === 'assistant' && typeof m.text === 'string' && m.text.trim())
+    .map(m => ({ text: m.text })) : [];
   const scan = indexScan(rows, presents, noticeHashes);
   const sections = [
     agentT(locale, 'handoff.rebuild.note', { ref }),
-    own.length ? userSection(own, locale) : '',
+    own.length ? userSection(own, locale, bot ? REBUILD_LIMITS.botUserChars : REBUILD_LIMITS.userChars) : '',
+    posts.length ? entriesSection(posts, 'handoff.rebuild.botPostsTitle', REBUILD_LIMITS.botPostChars, locale) : '',
+    answers.length ? entriesSection(answers, 'handoff.rebuild.botAnswersTitle', REBUILD_LIMITS.botAnswerChars, locale) : '',
     indexSection(scan, locale),
-    recentSection(rows, noticeHashes, locale),
+    recentSection(rows, noticeHashes, locale, bot),
   ].filter(Boolean);
   let context = sections.join('\n\n');
   if (context.length > REBUILD_LIMITS.packageChars) context = clip(context, REBUILD_LIMITS.packageChars);
@@ -204,10 +255,11 @@ export function buildRebuildPackage({ messages, presents = [], taskNotices = [],
     context,
     stats: {
       users: own.length,
+      posts: posts.length, answers: answers.length,
       files: scan.files.slice(0, 3), fileCount: scan.files.length,
       commands: scan.commands.slice(0, 3), commandCount: scan.commands.length,
       urls: scan.urlCount, reports: scan.reports.length, presents: scan.deliverables.length,
-      turns: Math.min(REBUILD_LIMITS.recentTurns, own.length),
+      turns: Math.min(REBUILD_LIMITS.recentTurns, bot ? posts.filter(p => p.text).length : own.length),
     },
   };
 }

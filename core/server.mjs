@@ -94,7 +94,7 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, delegatedCompactPlan, botCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -233,7 +233,7 @@ import { serveHistory, subagentToolSet, LAZY_MIN, INPUT_HEAD } from "../web/hist
 import { hash53 } from "../web/hash53.mjs";
 import { digestOf } from "../web/outline.mjs";
 import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
-import { rebuildEnabled, REBUILD_LIMITS } from "./context-rebuild.mjs";
+import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
   getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
@@ -10079,24 +10079,36 @@ async function runTurnInternal(args, onStarted, hooks) {
  * 区切り（放置後の送信。「会話の区切りで、記録から組み立て直す」）: 送信のターンの直前に確かめ、条件がそろえば
  * 今のネイティブの会話を捨てて、次の送信を新しい会話＋記録からの引き継ぎで始める印を立てる。
  * 条件は放置の圧縮と同じ組（全体・そのエージェントの行が入っていて、使用トークンが最小サイズ以上）に、
- * キャッシュの持ち時間を過ぎた（エージェントごとの rebuildIdleMinutes）ことを足す。圧縮のターン・中断中・委譲の子・bot は対象外。
+ * キャッシュの持ち時間を過ぎた（エージェントごとの rebuildIdleMinutes）ことを足す。bot は、放置に加えて、
+ * 最小サイズを超えたまま次のターンを送るときも区切る。圧縮のターン・中断中・委譲の子は対象外。
  * ここで条件に合わなければ今の経路（同じ会話の続き。予約があれば放置の圧縮）のまま
  */
 async function maybeRebuildForSend(sessionId, backend) {
   if (!sessionId || !rebuildEnabled(await store.getPrefs())) return;
   const meta = await store.get(sessionId).catch(() => null);
-  if (!meta || meta.delegation || meta.bot || meta.autoCompactionOff || interruptedOf(meta.interrupted)) return;
+  if (!meta || meta.delegation || meta.autoCompactionOff || interruptedOf(meta.interrupted)) return;
   const row = compactionSettings[idleCompactionKey(backend.id)];
   if (!compactionSettings.enabled || !row?.enabled) return;
   const minutes = rebuildIdleMinutes(backend.id);
   if (!Number.isFinite(minutes)) return;
-  if (!Number.isFinite(meta.contextWindow?.usedTokens) || meta.contextWindow.usedTokens < compactionSettings.minTokens) return;
   const last = toMs(meta.completedAt);
-  if (!Number.isFinite(last) || Date.now() - last < minutes * 60_000) return;
-  if (await backend.markForRebuild?.(sessionId, { kind: 'idle', beforeTokens: meta.contextWindow.usedTokens })) {
+  const bot = Boolean(meta.bot);
+  const kind = rebuildTrigger({ bot, idle: Number.isFinite(last) && Date.now() - last >= minutes * 60_000,
+    usedTokens: meta.contextWindow?.usedTokens, minTokens: compactionSettings.minTokens, rebuilds: meta.rebuilds });
+  if (!kind) return;
+  if (await backend.markForRebuild?.(sessionId, { kind, beforeTokens: meta.contextWindow?.usedTokens })) {
+    // 組み立て直しでは記憶の写し・ToDo・ほかのスレッドの一覧はネイティブの会話に残らない。
+    // 圧縮の後と同じく、このターンで全部取り直す（bot でなければ no-op）
+    if (bot) await botHost?.onCompacted(sessionId);
     // i18n-ignore: サーバーのログ
-    console.log(`  会話の区切り: ${sessionId} を記録から組み立て直す`);
+    console.log(`  会話の区切り: ${sessionId} を記録から組み立て直す（${kind}）`);
   }
+}
+
+/** 放置の圧縮を「記録から組み立て直す」に譲るか。組み立てられない bot（未対応のエージェント・失敗の直後）は譲らず、圧縮に落とす */
+async function rebuildSuppressesIdleCompaction(meta, backendId) {
+  return rebuildReplacesIdleCompaction({ enabled: rebuildEnabled(await store.getPrefs()), bot: Boolean(meta?.bot),
+    supported: Number.isFinite(rebuildIdleMinutes(backendId)), rebuilds: meta?.rebuilds });
 }
 
 async function prepareTurn(args, hooks, compactionRevision) {
@@ -10584,7 +10596,7 @@ async function beginTurn(ctx) {
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
     }
   }
-  // 委譲の子の Claude だけ、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親・bot は CLI の既定のまま。docs/design.md「自動圧縮」）
+  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md「自動圧縮」）
   const autoCompactWindow = await delegatedCompaction(ctx);
   // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
@@ -10686,14 +10698,16 @@ async function beginTurn(ctx) {
 }
 
 /**
- * 委譲の子の Claude のターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。委譲の子でない・オフ・利用者の環境変数があれば null。
- * 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
- * 使った閾値と内訳はタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）
+ * 委譲の子と bot の Claude のターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。対象でない・オフ・利用者の環境変数があれば null。
+ * 委譲の子: 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
+ * 使った閾値と内訳をタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）。
+ * bot: 閾値 = minTokens + 5 万（botCompactPlan。ターンの途中で育ちすぎたときの安全網）
  */
 async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
   const meta = await store.get(sessionId);
-  if (!meta.delegation) return null;
+  // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける
+  if (!meta.delegation) return meta.bot ? botCompactPlan(compactionSettings)?.window ?? null : null;
   turn.contextBaseKey = { cwd, model: model || '' };
   const own = meta.contextBase?.tokens;
   const base = validContextBase(own) ? { tokens: own, source: 'own' } : contextBases.estimate(turn.contextBaseKey);
@@ -11573,7 +11587,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
         && !queued.some(m => !['sent', 'cancelled'].includes(m.status))
         && compactionSettings.enabled && row?.enabled && turn.backend.capabilities?.compact
         && usage?.usedTokens >= compactionSettings.minTokens && !meta.autoCompactionOff
-        && !rebuildEnabled(await store.getPrefs())
+        && !await rebuildSuppressesIdleCompaction(meta, turn.backend.id)
         && !blockingWaits().some(w => w.payload.sessionId === id))
       compactionScheduler.schedule(id, turn.backend.id, row.delayMinutes * 60_000,
         turn.compactionRevision, usage.usedTokens);
@@ -11685,7 +11699,7 @@ const compactionScheduler = createCompactionScheduler({
     const row = compactionSettings[idleCompactionKey(backend?.id)];
     // 「記録から組み立て直す」が入っている間は発火しない（予約は予約のまま消える）
     return backend?.id === expectedBackend && !sessionBusy(id) && !meta.autoCompactionOff && !meta.delegation
-      && !rebuildEnabled(await store.getPrefs())
+      && !await rebuildSuppressesIdleCompaction(meta, backend?.id)
       && !queued.some(m => !['sent', 'cancelled'].includes(m.status))
       && compactionSettings.enabled && row?.enabled && backend?.capabilities?.compact
       && meta.contextWindow?.usedTokens >= compactionSettings.minTokens
