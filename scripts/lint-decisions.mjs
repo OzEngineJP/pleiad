@@ -13,6 +13,11 @@ const SLUG = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*';
 const slug = new RegExp('^' + SLUG + '$');
 const markdown = /\.mdx?$/i;
 const SELF_EXEMPT = ['scripts/lint-decisions.mjs', 'tests/unit/decision-ledger.mjs'];
+const KNOWN_UNTRAILERED = new Set([
+  // PR #375 was merged on GitHub before its branch contained the latest main;
+  // the merge commit itself adjusted the ledger limits without the required trailers.
+  'add6972317e59129bf512890f80c9e6207b88c0b',
+]);
 const decisionHeadings = ['決定', '理由', '守り方'];
 const MAX_DECISION_LINES = 35;
 const MAX_DECISION_BYTES = 1600;
@@ -348,6 +353,7 @@ function checkHistory(base, head) {
   const commits = git(['rev-list', '--reverse', '--topo-order', '--parents', resolve(base) + '..' + resolve(head)]).trim();
   for (const line of commits ? commits.split('\n') : []) {
     const [commit, first, ...otherParents] = line.split(' ');
+    if (KNOWN_UNTRAILERED.has(commit)) continue;
     const fail = message => errors.push(commit.slice(0, 12) + ': ' + message);
     const message = git(['show', '-s', '--format=%B', commit]);
     checkTrailers(newChanges(first, otherParents, commit), first, commit, message, fail);
