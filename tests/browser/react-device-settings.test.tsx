@@ -75,9 +75,9 @@ test('device settings read on entry and preserve resident, appearance, computer 
   await waitFor(() => expect(within(list).queryAllByRole('listitem')).toHaveLength(0));
   expect(await screen.findByRole('radio', { name: /OpenRouter/ })).toBeDefined();
   route('voice');
-  const checkbox = await screen.findByRole('checkbox', { name: 'voice.settings.audio.echo' });
-  fireEvent.click(checkbox);
-  expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { echoCancellation: false } } });
+  const language = await screen.findByRole('combobox', { name: 'voice.settings.models.language' });
+  fireEvent.change(language, { target: { value: 'en' } });
+  expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } });
   route();
   device.dispose();
   connection.dispose();

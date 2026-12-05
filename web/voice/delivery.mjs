@@ -62,7 +62,6 @@ export function createVoiceDelivery({ cancel }) {
     queued(row, item) {
       const status = row.querySelector('.outbox-status');
       if (!status) return;
-      const first = status.dataset.vcDl !== 'queued';
       row.classList.add('vc-queued');
       status.classList.remove('outbox-status-failed', 'outbox-status-mark');
       status.classList.add('vc-dl', 'vc-dl-queued');
@@ -75,7 +74,6 @@ export function createVoiceDelivery({ cancel }) {
         catch (e) { button.disabled = false; status.title = String(e?.message ?? e); }
       };
       status.replaceChildren(icon('clock'), document.createTextNode(queuedText(item.waiting)), button);
-      if (first) window.dispatchEvent(new CustomEvent('pleiad:voice-queued', { detail: { id: item.id } }));   // 効果音（index.mjs）が待ちに入ったことを知る
     },
   };
 }

@@ -21,7 +21,7 @@ import { AGY_LEVELS, agyTarget, buildAgyModels, defaultLabelFromLog, parseAgyMod
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { writeAtomic } from "../atomic-file.mjs";
 import { undelivered } from "./undelivered.mjs";
-import { antigravityRefusal, mayBeRefusal } from "./antigravity-limit.mjs";
+import { antigravityRefusal, createRefusalWatch, mayBeRefusal } from "./antigravity-limit.mjs";
 import { agyComputerName, computerFailed, computerPrompt, computerResult, computerToolInput } from "./computer-delivery.mjs";
 import { createHeldAcp, heldAcpPlan, sweepIdleAcp } from "./acp-held.mjs";
 import { createAcpSteer } from "./acp-steer.mjs";
@@ -831,6 +831,15 @@ export const backend = {
     let forceReject;
     const stopped = new Promise((_, reject) => { forceReject = reject; }); stopped.catch(() => {});
     let finish;
+    // 上限の 1 行を流したあと agy が session/prompt の応答を返さないとき（antigravity-limit.mjs の createRefusalWatch）: 猶予の後に cancel を送り、
+    // 上限（acpLimit。catch で limited）として締める。止まった agy はプロセスごと落とす（stuckLimit）
+    let stuckLimit = false;
+    const refusalWatch = createRefusalWatch((refusal) => {
+      if (!prompting || closed || fatal || local.signal.aborted) return;
+      stuckLimit = true;
+      try { if (entry?.client && entry.sessionId) entry.client.notify('session/cancel', { sessionId: entry.sessionId }); } catch {}
+      forceReject(Object.assign(new Error(refusal.message), { acpLimit: { resetsAt: refusal.resetsAt } }));
+    });
 
     const hostSignal = signal?.signal ?? signal;
     const abortError = () => Object.assign(new Error(t('turn.aborted')), { aborted: true });
@@ -909,6 +918,7 @@ export const backend = {
             replyTextSinceTool += delta;
             held += String(delta);
             saveSoon();
+            if (!replaying) refusalWatch.check(replyTextSinceTool);
             // 本文が上限の 1 行（⚠ で始まる改行の無い 1 行）になりうる間は流さない。上限と分かれば捨て、違うと分かればまとめて流す
             if (mayBeRefusal(replyTextSinceTool)) return;
             return flushHeld();
@@ -918,7 +928,8 @@ export const backend = {
             out({ type: 'task.activity', output: true });
             flushHeld();
             replyTextSinceTool = '';
-            const id = `${conversationId ?? 'agy'}:${update.toolCallId ?? started.size}`;
+            refusalWatch.clear();
+            const id =`${conversationId ?? 'agy'}:${update.toolCallId ?? started.size}`;
             let prev = started.get(id);
             const params2 = update.rawInput && typeof update.rawInput === 'object' ? update.rawInput : null;
             if (!prev) {
@@ -1225,6 +1236,7 @@ export const backend = {
       resultTrace = { source: 'exception', status: null, outcome, ...(outcome === 'error' ? { error: String(error?.message ?? error).slice(0, 1000) } : {}) };
     } finally {
       clearTimeout(watchdog);
+      refusalWatch.clear();
       hostSignal?.removeEventListener?.('abort', onAbort);
       closing = true;
       if (outcome === 'ok') await steered?.drain?.({ alive: () => !local.signal.aborted && !fatal }).catch(() => {});
@@ -1246,7 +1258,7 @@ export const backend = {
     } finally {
       // ターンが終わった子は付け直す対象から外す。生きていれば次の発言を待つ（IDLE_MS で止める）。断られた・落ちた・中断を畳めなかった会話は使い回さない
       entry?.held?.endTurn();
-      const dead = !entry?.client?.alive || retracted || (outcome === 'aborted' && Boolean(fatal)) || outcome === 'error' && ['AGY_GONE', 'AGY_FILE_STORAGE_UNSUPPORTED'].includes(error?.code);
+      const dead = !entry?.client?.alive || retracted || stuckLimit || (outcome === 'aborted' && Boolean(fatal)) || outcome === 'error' && ['AGY_GONE', 'AGY_FILE_STORAGE_UNSUPPORTED'].includes(error?.code);
       if (entry) {
         if (dead || retracted) { closeEntry(entry); release(conversationId, entry); }
         else { live.set(conversationId, entry); armIdle(conversationId, entry); }
@@ -1371,8 +1383,15 @@ export const backend = {
     const profile = profileFor(account);
     const dir = path.resolve(cwd ?? process.cwd());
     const hostSignal = signal?.signal ?? signal;
-    let client, fatal = null, usage = null, before = null, commands = [];
+    let client, fatal = null, usage = null, before = null, commands = [], replyText = "";
     const onAbort = () => { try { client?.notify("session/cancel", { sessionId }); } catch {} };
+    // 上限の 1 行の後に agy が応答を返さないとき: 猶予の後に cancel して、圧縮の失敗（上限の文）で締める（応答を期限なしで待たない）
+    let stuckResolve;
+    const stuck = new Promise((resolve) => { stuckResolve = resolve; });
+    const refusalWatch = createRefusalWatch((refusal) => {
+      onAbort();
+      stuckResolve({ stopReason: "refused", refusal });
+    });
     hostSignal?.addEventListener("abort", onAbort, { once: true });
     try {
       const last = (hostBackend && hostSessionId ? await hostBackend.getMessages(hostSessionId).catch(() => []) : []).filter((m) => m?.uuid).at(-1);
@@ -1392,6 +1411,7 @@ export const backend = {
         onUpdate: (params) => {
           if (params.sessionId !== sessionId) return;
           const u = params.update;
+          if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") { replyText += String(u.content.text ?? ""); refusalWatch.check(replyText); }
           if (u?.sessionUpdate === "available_commands_update") commands = Array.isArray(u.availableCommands) ? u.availableCommands : commands;
           if (u?.sessionUpdate === "usage_update") {
             const used = Number(u.used), size = Number(u.size);
@@ -1416,10 +1436,11 @@ export const backend = {
       before = usage?.usedTokens;
       emit({ type: "compaction", phase: "start", trigger, ...boundary });
       emit({ type: "activity", state: "compacting" });
-      const result = await client.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }, { timeoutMs: 0 });
+      const result = await Promise.race([client.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }, { timeoutMs: 0 }), stuck]);
+      refusalWatch.clear();
       if (fatal) throw fatal;
       if (result?.stopReason !== "end_turn") {
-        emit({ type: "compaction", phase: "failed", trigger, ...boundary, reason: result?.stopReason === "cancelled" ? t("turn.aborted") : t("compaction.noCompletion") });
+        emit({ type: "compaction", phase: "failed", trigger, ...boundary, reason: result?.refusal ? result.refusal.message : result?.stopReason === "cancelled" ? t("turn.aborted") : t("compaction.noCompletion") });
         return { sessionId };
       }
       const after = usage?.usedTokens;
@@ -1427,6 +1448,7 @@ export const backend = {
       emit({ type: "compaction", phase: "complete", trigger, ...boundary, ...(dropped ? { beforeTokens: before, afterTokens: after } : {}) });
       return { sessionId };
     } finally {
+      refusalWatch.clear();
       hostSignal?.removeEventListener("abort", onAbort);
       if (client) await client.close().catch(() => {});
     }
@@ -1469,13 +1491,21 @@ export const backend = {
     };
     signal?.addEventListener("abort", cancel, { once: true });
     const done = (extra = {}) => ({ text, usage: currentUsage(), nativeId: sessionId, ...extra });
+    // 上限の 1 行の後に agy が応答を返さないとき: 猶予の後に cancel して上限として投げる（10 分の外側の期限まで占有しない）
+    let stuckReject;
+    const stuck = new Promise((_, reject) => { stuckReject = reject; }); stuck.catch(() => {});
+    const refusalWatch = createRefusalWatch((refusal) => {
+      if (aborted) return;
+      if (sessionId) { try { client?.notify("session/cancel", { sessionId }); } catch {} }
+      stuckReject(Object.assign(new Error(refusal.message), { acpLimit: { resetsAt: refusal.resetsAt } }));
+    });
     try {
       client = new AgyAcp({ cwd: work, env: internalEnv(process.env, profile), timeoutMs: START_TIMEOUT_MS, skipPermissions: false, profile,
         onGone: (error) => { fatal ??= error; },
         onUpdate: (params) => {
           const u = params.update;
           if (sessionId && params.sessionId !== sessionId) return;
-          if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") text += String(u.content.text ?? "");
+          if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") { text += String(u.content.text ?? ""); refusalWatch.check(text); }
           if (u?.sessionUpdate === "usage_update" && u?._meta?.antigravity?.usage) lastUpdateUsage = u._meta.antigravity.usage;
         },
         // 道具は持たせていない。それでも確認が来たら断る（人の承認カードへは出さない）
@@ -1502,7 +1532,8 @@ export const backend = {
       await applyTarget({ client, sessionId, config: Array.isArray(state?.configOptions) ? state.configOptions : [], modelId: state?.models?.currentModelId ?? null }, target);
       if (fatal) throw fatal;
       if (aborted) return done({ aborted: true });
-      const result = await client.call("session/prompt", { sessionId, prompt: [{ type: "text", text: String(prompt ?? "") }] }, { timeoutMs: 0 });
+      const result = await Promise.race([client.call("session/prompt", { sessionId, prompt: [{ type: "text", text: String(prompt ?? "") }] }, { timeoutMs: 0 }), stuck]);
+      refusalWatch.clear();
       usage = promptUsage(result?.usage) ?? currentUsage();
       if (aborted || result?.stopReason === "cancelled") return done({ aborted: true });
       if (fatal) throw fatal;
@@ -1520,6 +1551,7 @@ export const backend = {
       throw failure;
     } finally {
       signal?.removeEventListener("abort", cancel);
+      refusalWatch.clear();
       clearTimeout(graceTimer);
       if (client) await client.close().catch(() => {});
       await removeHome(home);

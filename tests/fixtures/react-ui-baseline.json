@@ -841,8 +841,6 @@
     "web/ui/frame/settings/OpenRouterSettings.tsx dom createElement": 2,
     "web/ui/frame/settings/OpenRouterSettings.tsx dom el": 3,
     "web/ui/frame/settings/UpdateSettings.tsx control switch": 1,
-    "web/ui/frame/settings/VoiceSettings.tsx control checkbox": 1,
-    "web/ui/frame/settings/VoiceSettings.tsx control radio": 1,
     "web/ui/history/ContextUsage.tsx control switch": 1,
     "web/ui/history/HistoryBodies.tsx dom createElement": 3,
     "web/ui/read-only-pages/NewPage.tsx dom document.documentElement": 1,

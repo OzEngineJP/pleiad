@@ -248,13 +248,11 @@ export const DATA_WRITES = [
   { file: 'core/plus/workspace-selection.mjs', sites: 2, targets: [
     { name: 'plus-workspace.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, uid, tenantId } の 1 件。数百バイト。秘密ではない id だけ）', reason: 'デスクトップの「ページ」で選んでいる Plus のワークスペース（tenant）の覚え。次の起動でも同じ所を開くためのもので、選びを変えたときだけ一時ファイルに書いてから置き換える。選びを消すときはファイルごと消す' },
   ] },
-  { file: 'core/plus/sync/engine.mjs', sites: 4, targets: [
-    { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は skill のファイル・全体の指示ファイル 3 つ・既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },
-    { name: 'plus/sync-conflicts/<日時>/<論理名>', limit: '競合で負けた版 1 つにつき 1 ファイル（ITEM_LIMIT_BYTES=1MiB 以下）。CONFLICT_KEEP_MS=30 日を過ぎたフォルダーは起動時に消す', reason: '競合で負けた版の写し。書き換えない' },
-    { name: 'plus/sync-inbox/<id>/{incoming,base,meta.json}', limit: '同期で届いて取り込むのを待っている skill・指示ファイル 1 つにつき 1 フォルダー（id は論理名から決まり、同じ項目は置き換える）。1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。取り込む・捨てるで消える', reason: '受け入れ待ち。届いた版と、届いたときの手元の版の写し' },
+  { file: 'core/plus/sync/engine.mjs', sites: 1, targets: [
+    { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は Pleiad の skill のファイルと、アカウントの範囲の既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },
   ] },
   { file: 'core/plus/sync/targets.mjs', sites: 1, targets: [
-    { name: 'skills/ と (置き場の外) ~/.claude/skills・~/.agents/skills・全体の指示ファイル 3 つ', limit: '1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。ユーザーの skill と指示ファイルの数', reason: 'ほかの PC から受けた skill と指示ファイル。リンクの先には書かない' },
+    { name: 'skills/（Pleiad の skill）', limit: '1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。ユーザーの Pleiad の skill の数', reason: 'ほかの PC から受けた Pleiad の skill。リンクの先には書かない。置き場の外（~/.claude・~/.agents・指示ファイル）には書かない' },
   ] },
   { file: 'core/control-file.mjs', sites: 1, targets: [
     { name: 'control.json', limit: '固定', reason: '起動中ホストの接続情報' },

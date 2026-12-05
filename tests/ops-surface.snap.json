@@ -3863,66 +3863,6 @@
       "input": "0a55072ffef3"
     },
     {
-      "id": "plus.syncInbox",
-      "risk": "read",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": false,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "25c7d85c859a"
-    },
-    {
-      "id": "plus.syncInboxDrop",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": true,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "40c27295d5d7"
-    },
-    {
-      "id": "plus.syncInboxItem",
-      "risk": "read",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": false,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "8e648f8576fc"
-    },
-    {
-      "id": "plus.syncInboxTake",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": true,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "40c27295d5d7"
-    },
-    {
       "id": "plus.syncNow",
       "risk": "write",
       "riskOf": false,
@@ -3938,37 +3878,7 @@
       "input": "25c7d85c859a"
     },
     {
-      "id": "plus.syncOpenConflicts",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": true,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "25c7d85c859a"
-    },
-    {
       "id": "plus.syncRecoveryStop",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": true,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "25c7d85c859a"
-    },
-    {
-      "id": "plus.syncReset",
       "risk": "write",
       "riskOf": false,
       "scope": "global",
@@ -6352,7 +6262,7 @@
     {
       "key": "voice",
       "risk": "write",
-      "riskOf": true,
+      "riskOf": false,
       "writable": true,
       "prefKeys": [
         "voice"
@@ -6587,11 +6497,11 @@
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "voice": {
-      "human": "write=allow guarded=allow",
-      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
-      "agent-bound-ask": "write=allow guarded=ask",
-      "agent-bound-never-full": "write=allow guarded=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "worktree": {
       "human": "write=allow",

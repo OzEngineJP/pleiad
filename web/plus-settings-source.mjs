@@ -2,7 +2,7 @@ import { t } from './i18n.mjs';
 import { billingText } from './plus-billing.mjs';
 import { desktopHost, openExternalLink } from './link-open.mjs';
 
-/** Plus account, sync and inbox state shared by the settings page and app-level approval. */
+/** Plus account and sync state shared by the settings page and app-level approval. */
 export function createPlusSettings({ request, getPrefs = () => ({}),
   refreshBilling = reconcile => request('plusBillingRefresh', { reconcile }),
 }) {
@@ -13,164 +13,24 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
   let confirming = false, busy = false, message = '';
   /** ログインで委譲と通話に plus が自動で選ばれた案内を出す（閉じたら prefs.plus.autoNoticeSeen に書いて二度と出さない） */
   let autoNotice = false;
-  /** 同期の状態（plus.syncStatus 操作と plusSyncStatus 出来事）・「同期をリセット」の確かめ（容量の上限のとき）・同期の操作の失敗 */
-  let syncStatus = null, syncConfirming = false, syncBusy = false, syncMessage = '';
+  /** 同期の状態（plus.syncStatus 操作と plusSyncStatus 出来事）・同期の操作の失敗 */
+  let syncStatus = null, syncBusy = false, syncMessage = '';
   /** プランの「再試行」で読み直している間 */
   let retrying = false;
-  /**
-   * 届いた変更の面（null は Pleiad Plus のページ）: { items, open, details: id → 中身, results: id → 押した結果, busy, loading, message }。
-   * 押し終えた行は一覧から外さずに残す（「取り込みました」）
-   */
-  let inbox = null;
-  /** 前に受けた受け入れ待ちの件数と時刻（変わったときだけ一覧を読み直す） */
-  let inboxSeen = { at: null, count: 0 };
   /** 始め直しを止める操作の結果の一言（plus-sync.mjs の recoveryNote） */
   let recoveryNote = '';
 
   function syncView() {
     return {
       enabled: status?.account?.sync?.enabled !== false, sync: syncStatus,
-      confirming: syncConfirming, message: syncMessage, busy: syncBusy,
+      message: syncMessage, busy: syncBusy,
       onToggle: syncToggle, onNow: () => syncSend('plus.syncNow'),
-      onAskReset: askSyncReset, onCancelReset: cancelSyncReset, onReset: syncReset,
-      onOpenConflicts: () => syncSend('plus.syncOpenConflicts'),
-      onOpenInbox: openInbox,
       recoveryNote, onRecoveryStop: stopSyncRecovery, onAcceptRestart: acceptSyncRestart, onLogin: () => send('plusLogin'),
     };
   }
 
-  function inboxView() {
-    return { ...inbox, onBack: closeInbox, onToggle: toggleInboxItem, onTake: id => inboxAct(id, 'take'), onDrop: id => inboxAct(id, 'drop'),
-      onAskTake: askInboxTake, onCancelTake: cancelInboxTake };
-  }
-
-  /** 届いた変更の面を開き、一覧を読んで最初の 1 件を開く */
-  function openInbox() {
-    if (!inbox) inbox = { items: [], open: null, details: {}, results: {}, renewed: {}, confirming: null, busy: false, loading: true, message: '' };
-    paint();
-    loadInbox({ openFirst: true });
-  }
-  function closeInbox() {
-    inbox = null;
-    paint();
-    focus(['syncInbox', 'syncToggle']);
-  }
-
-  /** 次に開く 1 件（押し終えていないもの。after の後ろを先に、無ければ前から） */
-  function nextOpen(after = null) {
-    const rest = inbox.items.filter(i => !inbox.results[i.id]?.done);
-    const at = after ? inbox.items.findIndex(i => i.id === after) : -1;
-    return (rest.find(i => inbox.items.indexOf(i) > at) ?? rest[0])?.id ?? null;
-  }
-
-  /**
-   * 一覧を読み直す。新しく届いたものは上に足し、押し終えたものは残す。同じ id で届き直した（届いた時刻が変わった）ものは
-   * 中身を読み直し、押した結果を消す（捨てた後に新しい版が届いた）。開いていたものなら「新しい版が届きました」を出す
-   */
-  async function loadInbox({ openFirst = false } = {}) {
-    let list;
-    try { list = (await request('invoke', { op: 'plus.syncInbox', args: {} }))?.items ?? []; }
-    catch (e) { if (inbox) { inbox.loading = false; inbox.message = e.message; paint(); } return; }
-    if (!inbox) return;
-    const server = new Map(list.map(i => [i.id, i]));
-    const known = new Map(inbox.items.map(i => [i.id, i]));
-    for (const [id, was] of known) {
-      const now = server.get(id);
-      if (now && now.at !== was.at) {
-        if (inbox.open === id && inbox.details[id]) inbox.renewed[id] = true;
-        if (inbox.confirming === id) inbox.confirming = null;
-        delete inbox.details[id]; delete inbox.results[id];
-      }
-    }
-    const fresh = list.filter(i => !known.has(i.id));
-    inbox.items = [...fresh, ...inbox.items.filter(i => server.has(i.id) || inbox.results[i.id]?.done).map(i => server.get(i.id) ?? i)];
-    inbox.loading = false;
-    if (inbox.open && !server.has(inbox.open)) inbox.open = null;
-    if (openFirst || !inbox.open) inbox.open = inbox.open ?? nextOpen();
-    paint();
-    if (inbox.open) loadInboxItem(inbox.open);
-  }
-
-  async function loadInboxItem(id) {
-    if (!inbox || inbox.details[id]) return;
-    try {
-      const out = await request('invoke', { op: 'plus.syncInboxItem', args: { id } });
-      if (!inbox) return;
-      if (out?.item) inbox.details[id] = out.item;
-      else inbox.results[id] = { done: 'gone' };
-    } catch (e) { if (inbox) inbox.message = e.message; }
-    paint();
-  }
-
-  function toggleInboxItem(id) {
-    if (!inbox || inbox.results[id]?.done) return;
-    inbox.open = inbox.open === id ? null : id;
-    inbox.confirming = null;
-    paint();
-    if (inbox.open) loadInboxItem(id);
-  }
-
-  /** 文字として見せられないものの「取り込む」: もう一度確かめる */
-  function askInboxTake(id) {
-    if (!inbox || inbox.busy || !inbox.details[id]) return;
-    inbox.confirming = id;
-    paint();
-    focus([`takeNo:${id}`]);
-  }
-  function cancelInboxTake() {
-    if (!inbox) return;
-    const id = inbox.confirming;
-    inbox.confirming = null;
-    paint();
-    if (id) focus([`take:${id}`]);
-  }
-
-  /**
-   * 取り込む（take）・捨てる（drop）。人が見た版（sha256・rev）を一緒に送る。済んだら次の 1 件を開く。
-   * 手元が変わっていて取り込めなかったものは開いたまま。見ている間に新しい版が届いていたら（changed）、差分を読み直す
-   */
-  async function inboxAct(id, act) {
-    if (!inbox || inbox.busy) return;
-    const seen = inbox.details[id];
-    if (!seen) return;
-    inbox.busy = true; inbox.message = '';
-    inbox.confirming = null;
-    delete inbox.results[id];
-    delete inbox.renewed[id];
-    paint();
-    try {
-      const op = act === 'take' ? 'plus.syncInboxTake' : 'plus.syncInboxDrop';
-      const out = await request('invoke', { op, args: { id, sha256: seen.sha256 ?? null, rev: seen.rev } });
-      if (!inbox) return;
-      if (out?.reason === 'changed') {
-        inbox.renewed[id] = true;
-        delete inbox.details[id];
-        inbox.busy = false;
-        inbox.open = id;
-        paint();
-        await loadInbox();
-        focus([`inx:${id}`]);
-        return;
-      }
-      if (act === 'take' && out?.taken !== true) {
-        inbox.results[id] = out?.reason === 'gone' ? { done: 'gone' } : { error: out?.reason === 'local_changed' ? 'local_changed' : 'not_applied' };
-      } else inbox.results[id] = { done: act === 'take' ? 'taken' : (out?.dropped === false ? 'gone' : 'dropped') };
-    } catch (e) { if (inbox) inbox.results[id] = { error: e.message }; }
-    if (!inbox) return;
-    inbox.busy = false;
-    if (inbox.results[id]?.done) {
-      inbox.open = nextOpen(id);
-      if (inbox.open) loadInboxItem(inbox.open);
-    }
-    paint();
-    const target = inbox.open ? `inx:${inbox.open}` : 'back';
-    focus([target]);
-  }
-
   function paint() {
-    if (inbox && status && (status.signedIn === false || (status.account && status.account.status !== 'plus'))) inbox = null;
-    snapshot = { status, confirming, busy, message, autoNotice, retrying, sync: syncView(),
-      inbox: inbox ? inboxView() : null, focusRequest };
+    snapshot = { status, confirming, busy, message, autoNotice, retrying, sync: syncView(), focusRequest };
     for (const listener of listeners) listener();
   }
 
@@ -202,25 +62,6 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
     focus(['rebindNo']);
   }
   function cancelRebind() { confirming = false; paint(); }
-
-  function askSyncReset() {
-    syncConfirming = true;
-    paint();
-    focus(['syncResetNo']);
-  }
-  function cancelSyncReset() { syncConfirming = false; paint(); }
-
-  /** 「同期をリセット」（容量の上限のときだけ。core は上限でなければ 409 NOT_QUOTA で断る） */
-  async function syncReset() {
-    if (syncBusy) return;
-    syncBusy = true; syncMessage = '';
-    paint();
-    try {
-      const out = await request('invoke', { op: 'plus.syncReset', args: {} });
-      if (out?.status && typeof out.status === 'object') syncStatus = out.status;
-    } catch (e) { syncMessage = e.message; }
-    finally { syncConfirming = false; syncBusy = false; paint(); }
-  }
 
   /** ほかの PC の始め直しを、この PC の K の署名で止める（scene 05）。結果を一言にして出す */
   async function stopSyncRecovery() {
@@ -351,11 +192,6 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
     }
     if (ev?.type === 'plusSyncStatus') {
       syncStatus = ev.status ?? syncStatus;
-      // 容量の上限から外れた: 「同期をリセット」の確かめを閉じる
-      if (syncConfirming && syncStatus?.state !== 'quota') syncConfirming = false;
-      // 届いた変更の面を開いている間に、届いたもの・残りの数が変わった: 一覧を読み直す
-      if (inbox && !inbox.loading && (syncStatus?.inboxAt !== inboxSeen.at || syncStatus?.inbox !== inboxSeen.count)) loadInbox();
-      inboxSeen = { at: syncStatus?.inboxAt ?? null, count: syncStatus?.inbox ?? 0 };
       paint();
       return;
     }
@@ -379,9 +215,9 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     refresh, event, reconnected, send, askRebind, cancelRebind, retryPlan, hostReregister, dismissAutoNotice,
-    openInbox, closeInbox, decideApproval, publishApproval: paint,
+    decideApproval, publishApproval: paint,
     openBilling, billingRefresh,
     get status() { return status; },
-    openMain() { inbox = null; recoveryNote = ''; paint(); },
+    openMain() { recoveryNote = ''; paint(); },
   };
 }

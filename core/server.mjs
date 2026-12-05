@@ -1008,7 +1008,7 @@ plusSession.onChange(({ type, status }) => {
   plusHostsCache = null;
   clearCloudCache();
   emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
-  // キー無しの機能: ログインしたら、自動選択と通話のどちらも「使わない」のときだけ仮想のキー plus を両方に選ぶ（{ autoPlus }）
+  // キー無しの機能: ログインしたら、通話の使い先を人がまだ選んでいなければ（キーも無ければ）仮想のキー plus を通話に選ぶ。自動選択も未選択なら同じく plus（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
   if (type === 'signedIn' || type === 'signedOut' || type === 'account' || type === 'config') {
@@ -1020,7 +1020,9 @@ plusSession.onChange(({ type, status }) => {
 // 印（prefs.plus.entrance）を読んでからセッションを始める。最初の状態から入口の出し入れに反映させるため
 (async () => {
   try { plusEntrance = (await store.getPrefs())?.plus?.entrance === true; } catch { /* 読めなければ印無し */ }
-  await plusSession.init();
+  const plusInitial = await plusSession.init();
+  // 起動時に既にログインしている人にも、通話の Plus の既定を当てる（ログインの出来事を待たない）
+  if (plusInitial?.signedIn) apiKeys.plusSignedIn().catch(() => {});
   void reviewPlusLogin?.ensure();
 })().catch(e => console.error('  plus: 起動の読み込みに失敗:', String(e?.code ?? e?.message ?? e)));
 // 外部 MCP の台帳と一覧の写し（pleiad.db の行。遅延起動・孤児の掃除。core/mcp-ledger.mjs）
@@ -1143,7 +1145,7 @@ const plusHost = createPlusHost({
   apiAdmission: plusAdmission,
   log: line => console.log(`  ${line}`),
 });
-// Pleiad Plus の同期（core/plus/sync/）。設定は画面からの変更と同じ検査（normalize・write）を通して書く
+// Pleiad Plus の同期（core/plus/sync/）。設定は画面からの変更（アカウントの範囲）と同じ検査（normalize・write）を通して書く
 const settingsListeners = new Set();
 plusSync = createPlusSync({
   session: plusSession, host: () => plusHost.host(), secrets: plusSecrets, dataDir: store.dataDir,
@@ -1154,7 +1156,6 @@ plusSync = createPlusSync({
     log: line => console.log(`  ${line}`),
   }),
   settingsEvents: { subscribe: fn => { settingsListeners.add(fn); return () => settingsListeners.delete(fn); } },
-  openFolder: dir => openOnHost('open', dir, { directory: true }),
   // api の 403 host（この PC の登録が外れた）→ 台帳を見直し、外れていれば登録し直す
   onHostLost: () => plusHost.recheck(),
   // 同期の券（v2 の api）はホストの鍵で取る。鍵がまだ無ければ作らずに待つ
@@ -1271,14 +1272,6 @@ const inboxSources = createNotificationSources({
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`),
-});
-// 同期で届いた変更の受け入れ待ち: 1 件以上あれば、あなた待ちの行を 1 つ置く（いちばん新しく届いた時刻が版。件数は同じ行で直す）
-plusSync.onChange(({ inbox: count, inboxAt }) => {
-  try {
-    inbox.standing('syncInbox', count > 0 && inboxAt
-      ? { version: inboxAt, at: Date.parse(inboxAt), data: { ask: 'syncInbox', count, settings: 'plus' } }
-      : null);
-  } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
 // 新しい PC が同期の鍵を待っている（v2）: 承認を待つ申し込みがあれば、あなた待ちの行を 1 つ置く（PC の組が版）
 plusSync.onChange(({ approvals }) => {
@@ -7882,7 +7875,6 @@ function opsDeps(lng = currentLocale()) {
       syncStatus: () => plusSync?.getSyncStatus() ?? null,
       syncSetEnabled: (enabled) => plusSync.setSyncEnabled(enabled),
       syncNow: () => plusSync.engine.run(),
-      syncReset: () => plusSync.resetSync(),
       hostReregister: async () => {
         const before = plusHost.host();
         if (before.state !== 'removed') return;
@@ -7893,11 +7885,6 @@ function opsDeps(lng = currentLocale()) {
         await plusSync.engine.run();
         if (plusSync.getSyncStatus()?.wait?.relogin) await plusSession.login();
       },
-      syncOpenConflicts: () => plusSync.openConflictsFolder(),
-      syncInbox: () => plusSync.inboxList(),
-      syncInboxItem: (id) => plusSync.inboxItem(id),
-      syncInboxTake: (id, seen) => plusSync.inboxTake(id, seen),
-      syncInboxDrop: (id, seen) => plusSync.inboxDrop(id, seen),
       syncApprove: (hostId, code) => plusSync.approveSync(hostId, code),
       syncDeny: (hostId) => plusSync.denySync(hostId),
       syncAcceptRestart: (keyId) => plusSync.acceptRestart(keyId),
@@ -8989,6 +8976,8 @@ bootStage('adopt');
 // 付け直しで出し直す承認が同じ行になる（決着の行が dedupeKey で居座って新しい行が載らない、を防ぐ）
 try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.ctx.card.stopping ? [] : a.ctx.card.waits),
     ...[...restoringAgentDecisions.values()].map(item => item.cardId)] }); } catch (e) { console.error('  通知の一覧: あなた待ちを決着させられなかった:', String(e?.message ?? e)); }
+// 前の版の、同期で届いた変更の受け入れ待ちの行（受け入れ待ちはもう無い）。残っていれば消す
+try { inbox.standing('syncInbox', null); } catch (e) { console.error(`  notifications: ${e.message}`); }
 // 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/specs/host.md「完了通知」）
 const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
 // bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
