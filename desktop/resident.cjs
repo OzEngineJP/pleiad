@@ -2,10 +2,10 @@
 // 選んだ規則でスリープを防ぐ。設定と状態はサーバーが持ち、parentPort の { type: 'resident', state } で届く
 // （core/remote/resident.mjs の residentSignal）。main.cjs からは createResident と、窓の close での keepOnClose() だけを使う。
 //
-//   state = { remote, routines, keepRunning, sleep: 'working'|'off', working, running, waiting, devices, relay, locale }
+//   state = { remote, routines, sleep: 'working'|'off', working, running, waiting, devices, relay, locale }
 //
 // スリープ: 'working' はターンが走っているか承認待ちがある間だけ powerSaveBlocker.start('prevent-app-suspension')。
-// 画面は消えてよい。リモートが無効なら何もしない。
+// 既定は 'off'（防がない）。画面は消えてよい。リモートが無効なら何もしない。
 
 /** スリープを防ぐべきか */
 function sleepWanted(state) {
@@ -14,9 +14,9 @@ function sleepWanted(state) {
   return Boolean(state.working);
 }
 
-/** 窓を閉じてもホストを続けるか（トレイに残す） */
+/** 窓を閉じてもホストを続けるか（トレイに残す）。リモートが有効か有効なルーティンがあれば、いつも続ける（設定ではない） */
 function keepRunning(state) {
-  return Boolean((state?.remote && state.keepRunning) || state?.routines > 0);
+  return Boolean(state?.remote || state?.routines > 0);
 }
 
 // 文言は web/locales/<言語>/desktop.json（desktop/i18n.cjs）。言語はサーバーが送る state.locale（画面の言語）に従う

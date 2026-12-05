@@ -11,8 +11,9 @@ import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
 export const name = 'updates-view';
 export const title = '設定 › バージョンと更新の画面: スイッチは操作中も disabled にしない・押しは無視する・role と aria-live を揃える・進みの通知で一覧を保つ';
 
-const SWITCHES = ['updateCheckAutomatic', 'updateAutomatic', 'updateBeta'];
-const base = { version: '1.0.0', enabled: true, phase: 'current', autoCheck: true, autoDownload: false, channel: 'stable', lastChecked: null, releases: [] };
+// 自動の確認とダウンロードは常にオンで、画面に残るスイッチはベータだけ
+const SWITCHES = ['updateBeta'];
+const base = { version: '1.0.0', enabled: true, phase: 'current', autoCheck: true, autoDownload: true, channel: 'stable', lastChecked: null, releases: [] };
 const walk = (n, fn) => { fn(n); for (const c of n.children ?? []) walk(c, fn); };
 const found = (root, sel) => { const out = []; walk(root, n => { if (n.matches?.(sel)) out.push(n); }); return out; };
 
@@ -53,14 +54,14 @@ export default async function (t) {
     click(beta);
     t.ok('A switch pressed shows the busy state with aria-disabled and stays focusable', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'true' && !nodes[id].disabled));
     t.ok('The rows are dimmed while it saves', nodes.updateBeta.parentElement.classList.contains('off'));
-    click(nodes.updateAutomatic); click(nodes.updateBeta);
+    click(nodes.updateBeta); click(nodes.updateBeta);
     t.ok('Presses during the round trip are ignored', calls.filter(c => c[0] === 'preferences').length === 1);
     release();
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
     t.ok('After the save the switches are usable again and show the new value', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false') && beta.getAttribute('aria-checked') === 'true');
     t.ok('The saved preferences carry the toggled channel', calls.find(c => c[0] === 'preferences')?.[1]?.channel === 'beta');
 
-    // ダウンロード済みの待機中は 3 スイッチとも操作でき、クリックで preferences を送る
+    // ダウンロード済みの待機中もスイッチを操作でき、クリックで preferences を送る
     const dlState = { ...base, phase: 'downloaded', target: '1.1.0' };
     source.setPageOpen(false);
     push(dlState);
@@ -70,15 +71,9 @@ export default async function (t) {
     source.setPageOpen(true);
     const beforeDl = calls.length;
     t.ok('Downloaded: all switches are enabled and rows are not dimmed', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false' && !nodes[id].disabled && !nodes[id].parentElement.classList.contains('off')));
-    next = { ...dlState, autoDownload: true };
-    click(nodes.updateAutomatic);
-    t.ok('Downloaded: clicking autoDownload sends preferences', calls.length === beforeDl + 1 && calls.at(-1)?.[0] === 'preferences' && calls.at(-1)?.[1]?.autoDownload === true);
-    release();
-    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
-    t.ok('Downloaded: after saving autoDownload, switches stay enabled with updated value', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false') && nodes.updateAutomatic.getAttribute('aria-checked') === 'true');
     next = { ...base, phase: 'idle', target: null, channel: 'beta', autoDownload: true };
     click(nodes.updateBeta);
-    t.ok('Downloaded: clicking beta sends preferences with channel beta', calls.length === beforeDl + 2 && calls.at(-1)?.[0] === 'preferences' && calls.at(-1)?.[1]?.channel === 'beta');
+    t.ok('Downloaded: clicking beta sends preferences with channel beta', calls.length === beforeDl + 1 && calls.at(-1)?.[0] === 'preferences' && calls.at(-1)?.[1]?.channel === 'beta');
     release();
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
     t.ok('Downloaded: after switching channel, beta is checked and switches remain enabled', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false') && nodes.updateBeta.getAttribute('aria-checked') === 'true');
@@ -88,14 +83,14 @@ export default async function (t) {
       push({ ...base, phase: lockedPhase, target: '1.1.0', progress: lockedPhase === 'downloading' ? 40 : null });
       const before = calls.length;
       t.ok(`${lockedPhase}: switches are aria-disabled and rows have .off`, SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'true' && !nodes[id].disabled && nodes[id].parentElement.classList.contains('off')));
-      click(nodes.updateAutomatic);
+      click(nodes.updateBeta);
       t.ok(`${lockedPhase}: a press does nothing`, calls.length === before);
     }
     const beforeIdle = calls.length;
     push(base);
     t.ok('Back to idle: rows drop .off and switches re-enable', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false' && !nodes[id].parentElement.classList.contains('off')));
-    next = { ...base, autoDownload: true };
-    click(nodes.updateAutomatic);
+    next = { ...base, channel: 'beta' };
+    click(nodes.updateBeta);
     t.ok('Back to idle: a press saves again', calls.length === beforeIdle + 1);
     release?.();
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));

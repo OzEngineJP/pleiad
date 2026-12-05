@@ -188,12 +188,12 @@ export default async function (t) {
     const states = () => events.filter((e) => e.type === 'state').length;
 
     t.ok('状態: 始める前は off', engine.state === 'off' && engine.active === false);
-    const p = engine.start(target, { echoCancellation: false });
+    const p = engine.start(target);
     t.ok('状態: 始めると、準備ができるまで starting（まだ「聞いています」と偽らない）。AudioContext は開始の時点で作って resume 済み', engine.state === 'starting' && engine.active && rig.ctxs.length === 1 && rig.ctxs[0].state === 'running');
     await waitFor(() => rig.link?.sent.some((m) => m.t === 'hello'));
-    t.ok('開始: マイクの許可の確認と接続を並行して進め、hello（見る先）を送る。エコー除去の設定を録音へ渡す', rig.link.sent[0].t === 'hello' && rig.link.sent[0].target.sessionId === 's1' && rig.capOpts.echoCancellation === false);
+    t.ok('開始: マイクの許可の確認と接続を並行して進め、hello（見る先）を送る。録音にはエコー除去を渡さない（いつも入れる）', rig.link.sent[0].t === 'hello' && rig.link.sent[0].target.sessionId === 's1' && rig.capOpts.echoCancellation === undefined);
     t.ok('開始: ready が来るまで starting のまま・音声は送らない', engine.state === 'starting' && (frame(true), rig.link.audio.length === 0));
-    rig.link.onJson({ t: 'ready', rate: 24000 });
+    rig.link.onJson({ t: 'ready', rate: 24000, bargeIn: false });
     t.ok('ready で始まる: listening・started イベント', (await p) === true && engine.state === 'listening' && events.some((e) => e.type === 'started') && engine.startedAt > 0);
 
     // 声

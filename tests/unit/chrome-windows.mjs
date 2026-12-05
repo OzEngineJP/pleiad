@@ -4,9 +4,26 @@ import path from 'node:path';
 import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { fakeChromeOs } from '../lib/fake-chrome-os.mjs';
 import { createChromeConnection } from '../../core/chrome/connection.mjs';
-import { createChromeRelay } from '../../core/chrome/relay.mjs';
+import * as relayModule from '../../core/chrome/relay.mjs';
+import * as windowsModule from '../../core/chrome/windows.mjs';
 import { createChromeWindows, nonceUrl, WINDOW_DIP, PROFILE_LAUNCH_FAILED } from '../../core/chrome/windows.mjs';
 import { readLastUsedProfile, chromeHomes } from '../../core/chrome/locate.mjs';
+import { createSecretFill, probeExpression } from '../../core/secret-fill.mjs';
+import { agentT } from '../../core/i18n.mjs';
+
+const { createChromeRelay } = relayModule;
+/** fill_secret に渡すログイン情報の置き場（値を読んだ回数を数える） */
+const fillSecrets = {
+  reads: 0,
+  known: () => ({ kind: 'login', label: 'Bank', sites: ['https://bank.example'] }),
+  async loginFor() { fillSecrets.reads++; return { site: 'https://bank.example', username: 'user', password: 'pass' }; },
+  async recordUse() {},
+};
+/** fill_secret がタブのページを読みに行った回数（中継自身のセッションの Runtime.evaluate のうち、入力欄を調べる式） */
+const probes = r => r.chrome.calls.filter(c => c.method === 'Runtime.evaluate' && c.params?.expression === probeExpression(null)).length;
+// 使ってよいプロフィールの範囲の外の窓・開ける Chrome のプロフィールが範囲に無いときの断りの文（名前で引く。無ければ undefined で試験が落ちる）
+const { OUTSIDE_PROFILE_MESSAGE } = relayModule;
+const { NO_ALLOWED_PROFILE } = windowsModule;
 
 export const name = 'chrome-windows';
 export const title = '会話ごとの専用の Chrome の窓: chrome.exe の最初の窓・2 枚目からの窓・題の nonce で隠す・前面を返す・窓だけ閉じられた／Chrome が閉じた・popup の窓・bringToFront の握りつぶし・focus emulation（ターンの間だけ）（偽の OS の層と偽の Chrome）';
@@ -49,15 +66,15 @@ function agent(url) {
 
 const TIMING = { hwndWaitMs: 200, hwndPollMs: 10, targetWaitMs: 500, targetPollMs: 10, popupWaitMs: 200, boundsWaitMs: 100 };
 
-async function rig({ custom = true, localState, profileFor } = {}) {
+async function rig({ custom = true, localState, profileFor, profileAllowed } = {}) {
   const chrome = await startFakeChrome({ permission: 'auto' });
   if (localState !== undefined) await writeFile(path.join(chrome.userDataDir, 'Local State'), localState);
   const os_ = fakeChromeOs({ chrome });
   const conn = createChromeConnection({ locate: { browser: 'chrome', userDataDir: chrome.userDataDir }, os: os_, pollMs: 20 });
   const logs = [];
   const locate = { browser: 'chrome', userDataDir: chrome.userDataDir, ...(custom ? { custom: true } : {}) };
-  const scope = createChromeWindows({ os: os_, locate, log: line => logs.push(line), timing: TIMING, ...(profileFor ? { profileFor } : {}) });
-  const relay = createChromeRelay({ connection: conn, os: os_, locate, scope, log: line => logs.push(line) });
+  const scope = createChromeWindows({ os: os_, locate, log: line => logs.push(line), timing: TIMING, ...(profileFor ? { profileFor } : {}), ...(profileAllowed ? { profileAllowed } : {}) });
+  const relay = createChromeRelay({ connection: conn, os: os_, locate, scope, log: line => logs.push(line), ...(profileAllowed ? { profileAllowed } : {}) });
   const live = [];
   return {
     chrome, conn, relay, logs, os: os_, scope, fake: chrome.browser,
@@ -250,6 +267,92 @@ export default async function (t) {
         && r.chrome.calls.filter(c => c.method === 'Target.createTarget').length === 0 && r.fake.targets().length === pages, JSON.stringify({ created, targets: r.fake.targets() }));
     } finally { await r.stop(); }
   }
+
+  // ===== 3b. 使ってよいプロフィールの範囲（設定）: 範囲の外の窓は閉じずに、エージェントのコマンドを断る。範囲に Chrome のプロフィールが無ければ開かない =====
+  const outsideRefused = reply => typeof OUTSIDE_PROFILE_MESSAGE === 'string' && reply?.error?.message === OUTSIDE_PROFILE_MESSAGE;
+  const noProfileRefused = reply => typeof NO_ALLOWED_PROFILE === 'string' && reply?.error?.message === NO_ALLOWED_PROFILE;
+  {
+    // 開いた後で範囲を絞った（Default の窓が開いたまま、範囲は Profile 1 だけ）
+    let allowed = null;
+    const r = await rig({ profileAllowed: key => allowed === null || allowed.has(key), profileFor: () => (allowed ? { browser: 'chrome', dir: 'Profile 1' } : null) });
+    try {
+      const a = await r.agent('one');
+      const oldTab = (await a.cmd('Target.createTarget', { url: 'about:blank' })).result?.targetId;
+      const sid = (await a.cmd('Target.attachToTarget', { targetId: oldTab, flatten: true })).result?.sessionId;
+      const before = await a.cmd('Runtime.evaluate', { expression: '1' }, sid);
+      t.ok('絞る前は Default の窓のタブを使える', before.result?.result?.value === 1 && r.scope.windows('one')[0]?.profile === 'Default', JSON.stringify(before));
+      allowed = new Set(['chrome:Profile 1']);
+      t.ok('絞った後は、つないだままのセッションでも範囲の外の窓のタブへのコマンドを断る（設定の知らせを待たない）', outsideRefused(await a.cmd('Runtime.evaluate', { expression: '1' }, sid)));
+      r.relay.profilesChanged?.();
+      const closed = await Promise.race([a.closed, sleep(1000).then(() => null)]);
+      t.ok('設定が変わったと受けたら、その会話のエージェントの接続を切る（つなぎ直させて、範囲の中のタブだけを見せる）', closed?.code === 1008, JSON.stringify(closed));
+      const b = await r.agent('one');
+      const listed = (await b.cmd('Target.getTargets')).result?.targetInfos ?? [];
+      t.ok('つなぎ直すと、範囲の外の窓のタブは見えない', !listed.some(x => x.targetId === oldTab), JSON.stringify(listed));
+      const tries = [
+        await b.cmd('Target.attachToTarget', { targetId: oldTab, flatten: true }),
+        await b.cmd('Target.getTargetInfo', { targetId: oldTab }),
+        await b.cmd('Target.activateTarget', { targetId: oldTab }),
+        await b.cmd('Target.closeTarget', { targetId: oldTab }),
+      ];
+      t.ok('範囲の外の窓のタブには、つなぐ・調べる・前に出す・閉じるのどれも断る', tries.every(outsideRefused), JSON.stringify(tries));
+      t.ok('範囲の外の窓は閉じない（人が使っているページかもしれない）', !!tabInfo(r, oldTab) && r.scope.windows('one').some(w => w.profile === 'Default'));
+      // fill_secret（ログイン情報の入力）も、範囲の外の窓のタブ（今の AI のタブ）には付かずに断る。ログイン情報は読まない
+      const fill = createSecretFill({ relay: () => r.relay, secrets: fillSecrets });
+      const probesBefore = probes(r);
+      const refusedFill = await fill('one', { item: 'bank', field: 'password' }, 'ja');
+      t.ok('fill_secret は、範囲の外の窓のタブに付かず、入れずに断る（ログイン情報も読まない）', r.relay.view.shown('one') === oldTab && refusedFill.ok === false
+        && refusedFill.text === agentT('ja', 'browserBridge.fillSecret.outside') && probes(r) === probesBefore && fillSecrets.reads === 0, JSON.stringify({ refusedFill, probes: probes(r) - probesBefore, reads: fillSecrets.reads }));
+      const launchesBefore = r.os.calls('launchWindow').length;
+      const fresh = await b.cmd('Target.createTarget', { url: 'about:blank' });
+      const launches = r.os.calls('launchWindow').slice(launchesBefore);
+      const after = (await b.cmd('Target.getTargets')).result?.targetInfos ?? [];
+      t.ok('新しいタブは範囲の中のプロフィール（Profile 1）の窓に開き、エージェントに見える', !fresh.error && launches.length === 1 && launches[0].args.profileDir === 'Profile 1'
+        && after.some(x => x.targetId === fresh.result.targetId) && !after.some(x => x.targetId === oldTab), JSON.stringify({ fresh, launches, after }));
+      allowed = null;
+      r.relay.profilesChanged?.();
+      const back = (await b.cmd('Target.getTargets')).result?.targetInfos ?? [];
+      const info = await b.cmd('Target.getTargetInfo', { targetId: oldTab });
+      t.ok('範囲を広げ直せば、残っていた窓のタブをまた使える（接続は切らない）', back.some(x => x.targetId === oldTab) && info.result?.targetInfo?.targetId === oldTab, JSON.stringify({ back, info }));
+      // AI のタブを前の窓のタブに戻す（エージェントがそのタブで評価する）
+      const backSid = (await b.cmd('Target.attachToTarget', { targetId: oldTab, flatten: true })).result?.sessionId;
+      await b.cmd('Runtime.evaluate', { expression: '1' }, backSid);
+      const probesWide = probes(r);
+      const wideFill = await fill('one', { item: 'bank', field: 'password' }, 'ja');
+      t.ok('広げ直せば、fill_secret もそのタブのページを読みに行く（断りは範囲によるもの）', r.relay.view.shown('one') === oldTab && probes(r) === probesWide + 1
+        && wideFill.text !== agentT('ja', 'browserBridge.fillSecret.outside'), JSON.stringify({ wideFill, shown: r.relay.view.shown('one'), oldTab }));
+    } finally { await r.stop(); }
+  }
+  {
+    // 範囲が Edge のプロフィールだけ（Edge への接続はまだ無い）: Chrome の窓をどのプロフィールにも開かない
+    const r = await rig({ profileAllowed: key => key === 'edge:Default', profileFor: () => ({ browser: 'edge', dir: 'Default' }) });
+    try {
+      const a = await r.agent('one');
+      const windowsBefore = r.fake.windows().length;
+      const created = await a.cmd('Target.createTarget', { url: 'about:blank' });
+      t.ok('範囲に Chrome のプロフィールが無ければ、窓を開かずに次の手（use_browser_profile・人に頼む）を書いたエラーで返す', noProfileRefused(created) && /use_browser_profile/.test(created.error.message)
+        && r.os.calls('launchWindow').length === 0 && !r.chrome.calls.some(c => c.method === 'Target.createTarget') && r.fake.windows().length === windowsBefore, JSON.stringify(created));
+    } finally { await r.stop(); }
+  }
+  {
+    // 会話のプロフィールを選んでいない: 最後に使ったプロフィール（Local State の profile.last_used）が範囲の外なら開かない。中ならそのプロフィールにだけ開く
+    const state = JSON.stringify({ profile: { last_used: 'Profile 2' } });
+    let allowed = new Set(['chrome:Profile 1']);
+    const r = await rig({ localState: state, profileAllowed: key => allowed.has(key) });
+    try {
+      const a = await r.agent('one');
+      const refused = await a.cmd('Target.createTarget', { url: 'about:blank' });
+      t.ok('最後に使ったプロフィールが範囲の外なら、窓を開かない（プロフィールの分からない createTarget の窓にも落とさない）', noProfileRefused(refused)
+        && r.os.calls('launchWindow').length === 0 && !r.chrome.calls.some(c => c.method === 'Target.createTarget'), JSON.stringify(refused));
+      allowed = new Set(['chrome:Profile 2']);
+      const one = await a.cmd('Target.createTarget', { url: 'about:blank' });
+      const two = await a.cmd('Target.createTarget', { url: 'about:blank' });
+      const launches = r.os.calls('launchWindow');
+      t.ok('範囲の中なら、そのプロフィールの窓を開き、2 枚目の窓も同じプロフィール', !one.error && !two.error && launches.length >= 1 && launches.every(c => c.args.profileDir === 'Profile 2')
+        && r.scope.windows('one').length === 2 && r.scope.windows('one').every(w => w.profile === 'Profile 2'), JSON.stringify({ one, two, launches, windows: r.scope.windows('one') }));
+    } finally { await r.stop(); }
+  }
+
   {
     const r = await rig();
     try {

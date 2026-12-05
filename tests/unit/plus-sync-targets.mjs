@@ -1,91 +1,86 @@
 // 同期で運ぶもの（core/plus/sync/targets.mjs・settings.mjs）。論理名と実体の対応・入れないもの・1MB・リンク・
-// sync: false の設定・全体の指示ファイルの場所が文脈の一覧（core/context-scan.mjs）と同じこと。LLM もネットワークも使わない。
+// 前の版だけが運んでいた置き場（~/.claude/skills・~/.agents/skills・全体の指示ファイル）を読まない・書かない・消さないこと・
+// 設定はアカウントの範囲に置けるものの、アカウントの層の値だけを運ぶこと。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createSyncTargets, parseLogicalPath, skippedName, ITEM_LIMIT_BYTES } from '../../core/plus/sync/targets.mjs';
-import { createSyncSettings } from '../../core/plus/sync/settings.mjs';
-import { scanContext } from '../../core/context-scan.mjs';
-import { createContextSettings, SOURCES } from '../../core/context-settings.mjs';
+import { createSyncTargets, parseLogicalPath, skippedName, ITEM_LIMIT_BYTES, SKILL_SOURCES } from '../../core/plus/sync/targets.mjs';
+import { createSyncSettings, syncedSetting } from '../../core/plus/sync/settings.mjs';
+import { registry } from '../../core/ops/index.mjs';
+import { SETTING_SCOPES } from '../../core/settings-scope.mjs';
 
 export const name = 'plus-sync-targets';
-export const title = '同期で運ぶもの: 論理名と置き場・CLAUDE_CONFIG_DIR / CODEX_HOME・入れないもの・1MB・リンク・sync: false の設定・指示ファイルの場所が文脈の一覧と同じ';
+export const title = '同期で運ぶもの: 設定と Pleiad の skill だけ・前の版の置き場は読まず消さない・入れないもの・1MB・リンク・アカウントの層の設定だけ';
 
 export default async function (t) {
   const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ps-tg-')));
   const put = async (file, data) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, data); };
+  const exists = p => fs.stat(p).then(() => true, () => false);
   try {
     const home = path.join(tmp, 'home'), data = path.join(tmp, 'data');
 
-    // ---- 置き場（環境変数なし）
-    const plain = createSyncTargets({ dataDir: data, home, env: {} });
-    t.ok('既定の置き場: ~/.claude/skills・~/.agents/skills・<data>/skills',
-      plain.skillRoots.claude === path.join(home, '.claude', 'skills') && plain.skillRoots.agents === path.join(home, '.agents', 'skills') && plain.skillRoots.pleiad === path.join(data, 'skills'));
-    t.ok('既定の指示ファイル: ~/.claude/CLAUDE.md・~/.codex/AGENTS.md・~/.gemini/GEMINI.md',
-      plain.instructions.claude === path.join(home, '.claude', 'CLAUDE.md') && plain.instructions.codex === path.join(home, '.codex', 'AGENTS.md') && plain.instructions.gemini === path.join(home, '.gemini', 'GEMINI.md'));
+    // ---- 置き場は <data>/skills だけ
+    const tg = createSyncTargets({ dataDir: data });
+    const sk = tg.skillRoots;
+    t.ok('運ぶ skill の置き場は Pleiad の skill（<data>/skills）だけ',
+      JSON.stringify(SKILL_SOURCES) === '["pleiad"]' && JSON.stringify(Object.keys(sk)) === '["pleiad"]' && sk.pleiad === path.join(data, 'skills'));
+    t.ok('fs.watch も <data>/skills だけ', JSON.stringify(tg.watchPlan()) === JSON.stringify([{ dir: path.join(data, 'skills'), recursive: true, name: null }]));
+    t.ok('論理名 → 手元のファイル', tg.localFile('skills/pleiad/a/SKILL.md') === path.join(sk.pleiad, 'a', 'SKILL.md') && tg.localFile('settings/locale') === null);
 
-    // ---- CLAUDE_CONFIG_DIR・CODEX_HOME
-    const cdir = path.join(tmp, 'claude-cfg'), xdir = path.join(tmp, 'codex-cfg');
-    const env = { CLAUDE_CONFIG_DIR: cdir, CODEX_HOME: xdir };
-    const tg = createSyncTargets({ dataDir: data, home, env });
-    t.ok('CLAUDE_CONFIG_DIR があれば skills と CLAUDE.md はその下', tg.skillRoots.claude === path.join(cdir, 'skills') && tg.instructions.claude === path.join(cdir, 'CLAUDE.md'));
-    t.ok('CODEX_HOME があれば AGENTS.md はその下', tg.instructions.codex === path.join(xdir, 'AGENTS.md'));
-    t.ok('論理名 → 手元のファイル', tg.localFile('skills/claude/a/SKILL.md') === path.join(cdir, 'skills', 'a', 'SKILL.md')
-      && tg.localFile('instructions/codex') === path.join(xdir, 'AGENTS.md') && tg.localFile('settings/locale') === null);
-
-    // 指示ファイルの場所は、文脈の一覧（scanContext のユーザーの段）が読む場所と同じ
-    for (const [file, text] of [[tg.instructions.claude, 'c'], [tg.instructions.codex, 'x'], [tg.instructions.gemini, 'g']]) await put(file, text);
-    const ctxSettings = createContextSettings(path.join(tmp, 'ctx'), home);
-    await fs.mkdir(path.join(tmp, 'work'), { recursive: true });
-    const ctxPlan = await ctxSettings.get(path.join(tmp, 'work'), { level: 'default' });
-    ctxPlan.plan.user.kinds.instruction.sources = [...SOURCES];   // 既定で探さない読み込み元（GEMINI.md など）も入れて照らす
-    const scanned = await scanContext(ctxPlan, { home, claudeHome: cdir, codexHome: xdir, geminiHome: path.join(home, '.gemini'), scopes: ['user'] });
-    const userInstr = scanned.entries.filter(e => e.kind === 'instruction' && e.scope === 'user').map(e => e.path);
-    t.ok('全体の指示ファイルの 3 つの場所は、文脈の一覧（ユーザーの段）が読む場所と同じ',
-      Object.values(tg.instructions).every(p => userInstr.includes(p)), JSON.stringify({ userInstr, mine: tg.instructions }));
+    // ---- 前の版だけが運んでいた置き場: 読まない・受けない・消さない
+    const claudeSkill = path.join(home, '.claude', 'skills', 'demo', 'SKILL.md');
+    const agentsSkill = path.join(home, '.agents', 'skills', 'other', 'SKILL.md');
+    const claudeMd = path.join(home, '.claude', 'CLAUDE.md');
+    for (const [f, text] of [[claudeSkill, 'claude skill'], [agentsSkill, 'agents skill'], [claudeMd, 'instructions']]) await put(f, text);
+    const OLD = ['skills/claude/demo/SKILL.md', 'skills/agents/other/SKILL.md', 'instructions/claude', 'instructions/codex', 'instructions/gemini'];
+    for (const logical of OLD) {
+      t.ok(`前の版の論理名を読まない・運ばない（${logical}）`, parseLogicalPath(logical) === null && !tg.carried(logical) && tg.localFile(logical) === null);
+      t.ok(`前の版の論理名には書かない（${logical}）`, !(await tg.write(logical, Buffer.from('from another PC'), 0)));
+      t.ok(`前の版の論理名を消さない（${logical}）`, !(await tg.remove(logical)));
+    }
+    t.ok('~/.claude/skills・~/.agents/skills・CLAUDE.md はそのまま',
+      (await fs.readFile(claudeSkill, 'utf8')) === 'claude skill' && (await fs.readFile(agentsSkill, 'utf8')) === 'agents skill' && (await fs.readFile(claudeMd, 'utf8')) === 'instructions');
 
     // ---- 運ぶもの・入れないもの
-    const sk = tg.skillRoots;
     const crlfBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('---\r\nname: demo\r\n---\r\n本文\r\n', 'utf8')]);
-    await put(path.join(sk.claude, 'demo', 'SKILL.md'), crlfBom);
-    await put(path.join(sk.claude, 'demo', 'scripts', 'run.py'), 'print(1)\n');
-    await put(path.join(sk.agents, 'other', 'SKILL.md'), 'agents skill');
+    await put(path.join(sk.pleiad, 'demo', 'SKILL.md'), crlfBom);
+    await put(path.join(sk.pleiad, 'demo', 'scripts', 'run.py'), 'print(1)\n');
     await put(path.join(sk.pleiad, 'mine', 'SKILL.md'), 'pleiad skill');
     const excluded = [
       'demo/.env', 'demo/.env.local', 'demo/my-secret.txt', 'demo/SECRETS.md', 'demo/api-keys.json', 'demo/claude-accounts.json', 'demo/compat-endpoints.json',
       'demo/context-scans.json', 'demo/.git/config', 'demo/node_modules/x/index.js', 'demo/__pycache__/a.pyc', 'demo/logs/today.txt', 'demo/run.log',
       'demo/backups/old.md', 'demo/SKILL.md.bak', 'demo/context-snapshots/s.json', 'demo/handoff-123.json', 'demo/pleiad.db', 'demo/pleiad.db-wal',
     ];
-    for (const rel of excluded) await put(path.join(sk.claude, ...rel.split('/')), 'must not travel');
-    await put(path.join(sk.claude, 'demo', 'big.bin'), Buffer.alloc(ITEM_LIMIT_BYTES + 1, 1));
-    await put(path.join(sk.claude, 'demo', 'edge.bin'), Buffer.alloc(ITEM_LIMIT_BYTES, 2));
+    for (const rel of excluded) await put(path.join(sk.pleiad, ...rel.split('/')), 'must not travel');
+    await put(path.join(sk.pleiad, 'demo', 'big.bin'), Buffer.alloc(ITEM_LIMIT_BYTES + 1, 1));
+    await put(path.join(sk.pleiad, 'demo', 'edge.bin'), Buffer.alloc(ITEM_LIMIT_BYTES, 2));
     // <data> の直下の秘密の置き場（秘密情報と変数・Plus の鍵）は skill の置き場の外なので読まない
     for (const f of ['secrets.json', 'secret-values.json', 'plus-secrets.json', 'api-key-secrets.json', 'mcp-secrets.json']) await put(path.join(data, f), 'outside');
 
     const got = await tg.scan();
     const keys = [...got.keys()].sort();
-    t.ok('skill の 3 つの置き場と指示ファイル 3 つを論理名で読む',
-      ['skills/claude/demo/SKILL.md', 'skills/claude/demo/scripts/run.py', 'skills/agents/other/SKILL.md', 'skills/pleiad/mine/SKILL.md', 'instructions/claude', 'instructions/codex', 'instructions/gemini']
-        .every(k => got.has(k)), keys.join('\n'));
-    t.ok('中身はバイト列のまま（BOM・CRLF を変えない）', got.get('skills/claude/demo/SKILL.md').content.equals(crlfBom));
-    const leaked = keys.filter(k => excluded.some(rel => k === `skills/claude/${rel}`) || /secret|\.env|api-keys|node_modules|\.git\/|\.log$|\.bak$|pleiad\.db|handoff-|backups|context-/i.test(k));
+    t.ok('Pleiad の skill を論理名で読む', ['skills/pleiad/demo/SKILL.md', 'skills/pleiad/demo/scripts/run.py', 'skills/pleiad/mine/SKILL.md'].every(k => got.has(k)), keys.join('\n'));
+    t.ok('読むのは skills/pleiad/ だけ（~/.claude・~/.agents・指示ファイルは読まない）', keys.every(k => k.startsWith('skills/pleiad/')), keys.join('\n'));
+    t.ok('中身はバイト列のまま（BOM・CRLF を変えない）', got.get('skills/pleiad/demo/SKILL.md').content.equals(crlfBom));
+    const leaked = keys.filter(k => excluded.some(rel => k === `skills/pleiad/${rel}`) || /secret|\.env|api-keys|node_modules|\.git\/|\.log$|\.bak$|pleiad\.db|handoff-|backups|context-/i.test(k));
     t.ok('秘密の名前・.env・.git・node_modules・__pycache__・ログ・バックアップ・文脈のキャッシュ・DB を入れない', leaked.length === 0, leaked.join());
-    t.ok('<data> の直下（秘密情報と変数の secrets.json・secret-values.json、plus-secrets.json など）は読まない', !keys.some(k => !k.startsWith('skills/') && !k.startsWith('instructions/') && !k.startsWith('settings/')));
     const allContent = Buffer.concat([...got.values()].map(v => v.content)).toString('latin1');
-    t.ok('入れないファイルの中身は 1 つも読まない', !allContent.includes('must not travel') && !allContent.includes('outside'));
-    t.ok('1MB を超えるファイルは運ばない（ちょうど 1MB は運ぶ）', !got.has('skills/claude/demo/big.bin') && got.get('skills/claude/demo/edge.bin')?.content.length === ITEM_LIMIT_BYTES);
+    t.ok('入れないファイル・<data> の直下・前の版の置き場の中身は 1 つも読まない',
+      !allContent.includes('must not travel') && !allContent.includes('outside') && !allContent.includes('claude skill') && !allContent.includes('instructions'));
+    t.ok('1MB を超えるファイルは運ばない（ちょうど 1MB は運ぶ）', !got.has('skills/pleiad/demo/big.bin') && got.get('skills/pleiad/demo/edge.bin')?.content.length === ITEM_LIMIT_BYTES);
     for (const n of ['secret-values.json', 'secrets.json', 'plus-secrets.json', 'Secret.md', '.env', '.env.production', 'api-keys.json', 'x.log', 'a.bak', 'pleiad.db-shm', 'handoff-1.json', 'node_modules', '.git']) {
       t.ok(`skippedName(${n})`, skippedName(n) === true);
     }
     t.ok('ふつうの名前は運ぶ', ['SKILL.md', 'run.py', 'README.md', 'secretary'.replace('secret', 'sec-ret')].every(n => !skippedName(n)));
 
     // ---- 論理名の形
-    for (const bad of ['', '/abs', 'skills/claude', 'skills/claude/../x', 'skills\\claude\\x', 'skills/other/x', 'skills/claude/.env', 'skills/claude/a/secret.txt',
-      'skills/claude/con', 'skills/claude/a:b', 'skills/claude/trail.', 'instructions/opencode', 'instructions/claude/x', 'settings/../x', 'settings/a/b', 'settings/Upper', 'other/x']) {
-      t.ok(`形の違う論理名を読まない（${JSON.stringify(bad)}）`, parseLogicalPath(bad) === null);
+    for (const bad of ['', '/abs', 'skills/pleiad', 'skills/pleiad/../x', 'skills\\pleiad\\x', 'skills/other/x', 'skills/pleiad/.env', 'skills/pleiad/a/secret.txt',
+      'skills/pleiad/con', 'skills/pleiad/a:b', 'skills/pleiad/trail.', 'instructions/opencode', 'instructions/claude/x', 'settings/../x', 'settings/a/b', 'settings/Upper', 'other/x']) {
+      t.ok(`形の違う論理名を読まない（${JSON.stringify(bad)}）`, parseLogicalPath(bad) === null && !tg.carried(bad));
     }
     t.ok('正しい論理名を読む', parseLogicalPath('settings/composer.historyRecall')?.key === 'composer.historyRecall'
-      && parseLogicalPath('skills/pleiad/a/b.md')?.rel.join('/') === 'a/b.md' && parseLogicalPath('instructions/gemini')?.source === 'gemini');
+      && parseLogicalPath('skills/pleiad/a/b.md')?.rel.join('/') === 'a/b.md' && tg.carried('skills/pleiad/a/b.md'));
+    t.ok('設定の口が無ければ settings/<key> は運ばない', !tg.carried('settings/locale'));
 
     // ---- 書く・消す
     const written = Buffer.from('a\r\nb\né', 'latin1');
@@ -96,70 +91,107 @@ export default async function (t) {
     t.ok('形の違う論理名には書かない', !(await tg.write('skills/pleiad/../escape.md', written, 0)) && !(await tg.write('skills/pleiad/.env', written, 0)));
     t.ok('1MB を超える中身は書かない', !(await tg.write('skills/pleiad/big.bin', Buffer.alloc(ITEM_LIMIT_BYTES + 1), 0)));
     t.ok('消せる（空のフォルダーは置き場の根の手前まで畳む）', await tg.remove('skills/pleiad/new/deep/f.md')
-      && !(await fs.stat(path.join(sk.pleiad, 'new')).then(() => true, () => false)) && (await fs.stat(sk.pleiad).then(() => true, () => false)));
+      && !(await exists(path.join(sk.pleiad, 'new'))) && (await exists(sk.pleiad)));
 
     // ---- リンク（Windows は junction、ほかは symlink）
     const outside = path.join(tmp, 'outside');
     await put(path.join(outside, 'SKILL.md'), 'outside skill');
     await put(path.join(outside, 'file.md'), 'outside file');
-    const linkDir = path.join(sk.agents, 'linked');
+    const linkDir = path.join(sk.pleiad, 'linked');
     await fs.symlink(outside, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
     let fileLink = false;
-    try { await fs.symlink(path.join(outside, 'file.md'), path.join(sk.agents, 'other', 'link.md'), 'file'); fileLink = true; } catch {}
+    try { await fs.symlink(path.join(outside, 'file.md'), path.join(sk.pleiad, 'mine', 'link.md'), 'file'); fileLink = true; } catch {}
     const linkedScan = await tg.scan();
-    t.ok('リンクのフォルダー（junction・symlink）とその先は運ばない', ![...linkedScan.keys()].some(k => k.startsWith('skills/agents/linked/')));
-    if (fileLink) t.ok('ファイルの symlink は運ばない', !linkedScan.has('skills/agents/other/link.md'));
+    t.ok('リンクのフォルダー（junction・symlink）とその先は運ばない', ![...linkedScan.keys()].some(k => k.startsWith('skills/pleiad/linked/')));
+    if (fileLink) t.ok('ファイルの symlink は運ばない', !linkedScan.has('skills/pleiad/mine/link.md'));
     const logs = [];
-    const tgLog = createSyncTargets({ dataDir: data, home, env, log: l => logs.push(l) });
-    t.ok('リンクの先へは書かない（ログに残す）', !(await tgLog.write('skills/agents/linked/SKILL.md', Buffer.from('overwrite'), 0))
+    const tgLog = createSyncTargets({ dataDir: data, log: l => logs.push(l) });
+    t.ok('リンクの先へは書かない（ログに残す）', !(await tgLog.write('skills/pleiad/linked/SKILL.md', Buffer.from('overwrite'), 0))
       && (await fs.readFile(path.join(outside, 'SKILL.md'), 'utf8')) === 'outside skill' && logs.some(l => l.includes('link')));
-    t.ok('リンクの先のものは消さない', !(await tgLog.remove('skills/agents/linked/file.md')) && (await fs.readFile(path.join(outside, 'file.md'), 'utf8')) === 'outside file');
+    t.ok('リンクの先のものは消さない', !(await tgLog.remove('skills/pleiad/linked/file.md')) && (await fs.readFile(path.join(outside, 'file.md'), 'utf8')) === 'outside file');
     // 置き場自体がリンク
-    const rootLinkHome = path.join(tmp, 'home2');
-    await fs.mkdir(path.join(rootLinkHome, '.agents'), { recursive: true });
-    await fs.symlink(outside, path.join(rootLinkHome, '.agents', 'skills'), process.platform === 'win32' ? 'junction' : 'dir');
-    const tgRoot = createSyncTargets({ dataDir: path.join(tmp, 'data2'), home: rootLinkHome, env: {} });
-    t.ok('skill の置き場自体がリンクなら運ばない・書かない', ![...(await tgRoot.scan()).keys()].some(k => k.startsWith('skills/agents/'))
-      && !(await tgRoot.write('skills/agents/new.md', Buffer.from('x'), 0)));
-    // 指示ファイル自体がリンク
-    if (fileLink) {
-      const ilHome = path.join(tmp, 'home3');
-      await fs.mkdir(path.join(ilHome, '.claude'), { recursive: true });
-      await fs.symlink(path.join(outside, 'file.md'), path.join(ilHome, '.claude', 'CLAUDE.md'), 'file');
-      const tgIl = createSyncTargets({ dataDir: path.join(tmp, 'data3'), home: ilHome, env: {} });
-      t.ok('指示ファイル自体がリンクなら運ばない・書かない', !(await tgIl.scan()).has('instructions/claude') && !(await tgIl.write('instructions/claude', Buffer.from('x'), 0)));
-    }
+    const data2 = path.join(tmp, 'data2');
+    await fs.mkdir(data2, { recursive: true });
+    await fs.symlink(outside, path.join(data2, 'skills'), process.platform === 'win32' ? 'junction' : 'dir');
+    const tgRoot = createSyncTargets({ dataDir: data2 });
+    t.ok('skill の置き場自体がリンクなら運ばない・書かない', (await tgRoot.scan()).size === 0 && !(await tgRoot.write('skills/pleiad/new.md', Buffer.from('x'), 0)));
 
-    // ---- 設定（defineSetting の形の作り物）
-    const store = { colorish: 'blue', plainSync: 7, notSynced: 'machine', readOnlyOne: 'ro' };
-    const def = (key, extra) => ({
-      key, sync: true, default: null, read: async () => store[key] ?? null,
-      write: async (_c, value) => { store[key] = value; }, ...extra,
+    // ---- 本物の設定の一覧: 運ぶのは sync の設定のうち、アカウントの範囲に置けるものだけ
+    const synced = registry.settings.filter(syncedSetting).map(s => s.key).sort();
+    t.ok('運ぶ設定は 言語・既定のエージェント・モデル・考える深さ・入力欄の呼び出しと候補・自動の圧縮 だけ',
+      synced.join() === ['backend', 'compaction.auto', 'composer.historyRecall', 'composer.suggestions', 'effort', 'locale', 'model'].join(), synced.join());
+    t.ok('この PC だけの設定（シェルのツール・記憶の学習・Chrome の待ち時間など）と全体の指示は sync でも運ばない',
+      ['shellTool', 'contextRebuild', 'memoryLearnBackend', 'chromeIdleCloseMinutes', 'instructionBudget', 'plyInstructions']
+        .every(k => !synced.includes(k)));
+
+    // ---- 設定（defineSetting の形の作り物。prefs は範囲の層を持つ）
+    //   locale        → アカウントにだけ置ける（頂へ書けばアカウントの層へ入る）
+    //   compaction    → アカウントとこの PC（アカウントの層を読み書きし、この PC の層は読まず書かない）
+    //   shell         → この PC だけ（sync でも運ばない）
+    const prefs = {
+      migrations: [SETTING_SCOPES],
+      scopes: { account: { locale: 'en', autoCompaction: { enabled: true } }, host: { autoCompaction: { enabled: true, background: { enabled: false } }, shellTool: 'pwsh' }, folders: {} },
+    };
+    const top = () => ({ ...prefs.scopes.account, ...prefs.scopes.host, migrations: prefs.migrations, scopes: prefs.scopes });
+    const calls = [];
+    const ctx = () => ({
+      prefs: async () => structuredClone(top()),
+      writes: {
+        // 頂への書き込み。アカウントにだけ置けるキーはアカウントの層へ入る（importTop と同じ向き）
+        pref: async (key, value) => { calls.push(['top', key]); if (key === 'locale') prefs.scopes.account.locale = value; else prefs.scopes.host[key] = value; },
+        scoped: { pref: async (where, key, value) => { calls.push([where.scope, key]); prefs.scopes[where.scope][key] = value; } },
+        reset: async (where, keys) => { calls.push(['reset', where.scope, ...keys]); for (const k of keys) delete prefs.scopes[where.scope][k]; },
+      },
+    });
+    const def = (key, prefKeys, extra) => ({
+      key, prefKeys, sync: true, default: null, read: async c => (await c.prefs())[prefKeys[0]] ?? null,
+      write: async (c, value) => c.writes.pref(prefKeys[0], value), ...extra,
     });
     const stubSettings = [
-      def('colorish', { default: 'red', normalize: async (_c, v) => { if (!['red', 'blue', 'green'].includes(v)) throw Object.assign(new Error('bad'), { code: 'invalid' }); return { after: v }; } }),
-      def('plainSync', { default: 7 }),
-      def('notSynced', { sync: false }),
-      def('readOnlyOne', { readOnly: true }),
-      def('otherSync', {}),
+      def('locale', ['locale'], { default: 'ja', normalize: async (_c, v) => { if (!['ja', 'en'].includes(v)) throw Object.assign(new Error('bad'), { code: 'invalid' }); return { after: v }; } }),
+      def('compaction.auto', ['autoCompaction'], { default: 'default' }),
+      def('shellTool', ['shellTool']),
+      def('notSynced', ['composerSuggestions'], { sync: false }),
+      def('readOnlyOne', ['notifyEvents'], { readOnly: true }),
+      def('noKeys', []),
     ];
-    const written2 = [];
-    const ss = createSyncSettings({ settings: stubSettings, ctx: () => ({}), onWritten: k => written2.push(...k) });
+    const notified = [];
+    const ss = createSyncSettings({ settings: stubSettings, ctx, onWritten: k => notified.push(...k) });
     const listed = await ss.list();
-    t.ok('sync の設定のうち既定でないものだけを運ぶ（sync: false・読むだけ・既定の値・未設定は運ばない）',
-      JSON.stringify(listed) === JSON.stringify([{ key: 'colorish', value: 'blue' }]), JSON.stringify(listed));
-    t.ok('sync: false・読むだけの設定は受けても書かない', !ss.has('notSynced') && !ss.has('readOnlyOne') && !(await ss.write('notSynced', 'x')) && store.notSynced === 'machine');
-    t.ok('受けた値は normalize を通して書く', (await ss.write('colorish', 'green')) && store.colorish === 'green' && written2.includes('colorish'));
-    t.ok('normalize で落ちる値は書かない', !(await ss.write('colorish', 'purple')) && store.colorish === 'green');
-    t.ok('既定に戻す', (await ss.reset('colorish')) && store.colorish === 'red');
-    const tgS = createSyncTargets({ dataDir: path.join(tmp, 'data4'), home: path.join(tmp, 'home4'), env: {}, settings: ss });
-    store.colorish = 'blue';
+    t.ok('運ぶのはアカウントの層の値（この PC の層の値は読まない）',
+      JSON.stringify(listed) === JSON.stringify([{ key: 'locale', value: 'en' }, { key: 'compaction.auto', value: { enabled: true } }]), JSON.stringify(listed));
+    t.ok('この PC だけの設定・sync: false・読むだけ・prefs のキーの無い設定は運ぶ設定ではない',
+      ['shellTool', 'notSynced', 'readOnlyOne', 'noKeys'].every(k => !ss.has(k)) && ss.has('locale') && ss.has('compaction.auto'));
+    t.ok('運ばない設定は受けても書かない・消さない', !(await ss.write('shellTool', 'bash')) && !(await ss.reset('shellTool')) && prefs.scopes.host.shellTool === 'pwsh');
+    t.ok('受けた値は normalize を通してアカウントの層に書く', (await ss.write('locale', 'ja')) && prefs.scopes.account.locale === 'ja' && notified.includes('locale'));
+    t.ok('normalize で落ちる値は書かない', !(await ss.write('locale', 'xx')) && prefs.scopes.account.locale === 'ja');
+    calls.length = 0;
+    t.ok('アカウントとこの PC に置ける設定は、アカウントの層にだけ書く（この PC の層はそのまま）',
+      (await ss.write('compaction.auto', { enabled: false })) && prefs.scopes.account.autoCompaction?.enabled === false && prefs.scopes.host.autoCompaction?.background?.enabled === false
+      && JSON.stringify(calls) === JSON.stringify([['account', 'autoCompaction']]), JSON.stringify(calls));
+    calls.length = 0;
+    t.ok('既定に戻すと、アカウントの層からだけ外す（この PC の層はそのまま）',
+      (await ss.reset('compaction.auto')) && !('autoCompaction' in prefs.scopes.account) && prefs.scopes.host.autoCompaction?.background?.enabled === false
+      && JSON.stringify(calls) === JSON.stringify([['reset', 'account', 'autoCompaction']]), JSON.stringify(calls));
+
+    const tgS = createSyncTargets({ dataDir: path.join(tmp, 'data4'), settings: ss });
+    prefs.scopes.account.autoCompaction = { enabled: true };
     const sScan = await tgS.scan();
-    t.ok('設定は settings/<key> に JSON で載る', sScan.get('settings/colorish')?.content.toString() === '"blue"' && sScan.get('settings/colorish').kind === 'setting' && !sScan.has('settings/notSynced'));
-    t.ok('settings/<sync: false の key> を受けても書かない', !(await tgS.write('settings/notSynced', Buffer.from('"x"'), 0)) && store.notSynced === 'machine');
-    t.ok('settings/<key> は normalize を通して書く', (await tgS.write('settings/colorish', Buffer.from('"green"'), 0)) && store.colorish === 'green');
-    t.ok('壊れた JSON は書かない', !(await tgS.write('settings/colorish', Buffer.from('{oops'), 0)) && store.colorish === 'green');
-    t.ok('消した設定を受けると既定に戻す', (await tgS.remove('settings/colorish')) && store.colorish === 'red');
+    t.ok('設定は settings/<key> に JSON で載る', sScan.get('settings/compaction.auto')?.content.toString() === '{"enabled":true}' && sScan.get('settings/compaction.auto').kind === 'setting'
+      && !sScan.has('settings/shellTool'));
+    t.ok('運ぶ設定だけを運ぶ（carried）', tgS.carried('settings/locale') && tgS.carried('settings/compaction.auto') && !tgS.carried('settings/shellTool') && !tgS.carried('settings/notSynced'));
+    t.ok('settings/<運ばない key> を受けても書かない', !(await tgS.write('settings/shellTool', Buffer.from('"bash"'), 0)) && prefs.scopes.host.shellTool === 'pwsh');
+    t.ok('settings/<key> は normalize を通して書く', (await tgS.write('settings/locale', Buffer.from('"en"'), 0)) && prefs.scopes.account.locale === 'en');
+    t.ok('壊れた JSON は書かない', !(await tgS.write('settings/locale', Buffer.from('{oops'), 0)) && prefs.scopes.account.locale === 'en');
+    t.ok('消した設定を受けると、アカウントの層から外す', (await tgS.remove('settings/locale')) && !('locale' in prefs.scopes.account));
+    t.ok('settings/<運ばない key> の消した印を受けても消さない', !(await tgS.remove('settings/shellTool')) && prefs.scopes.host.shellTool === 'pwsh');
+
+    // 設定の範囲の移行が済んでいない（層が無い）: 運ばず・書かず、回ごと止める
+    prefs.migrations = [];
+    let threw = null;
+    try { await tgS.scan(); } catch (e) { threw = e; }
+    t.ok('層が無いと scan が投げる（頂の値をアカウントの値として配らない）', threw?.code === 'not_migrated');
+    t.ok('層が無いと受けた値を書かない・消さない', !(await ss.write('locale', 'ja')) && !(await ss.reset('compaction.auto')) && prefs.scopes.account.autoCompaction?.enabled === true);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
   }

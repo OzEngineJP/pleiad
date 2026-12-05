@@ -51,7 +51,6 @@ import { mountTodoBoard as presentTodoBoard } from './conversation-support/TodoB
 import { mountTodoChooser } from './conversation-support/TodoChooser';
 import { mountMarkdownToolbar } from './conversation-support/MarkdownToolbar';
 import { mountWindowNotice } from './frame/WindowNotice';
-import { PlusInbox, type PlusInboxProps } from './frame/settings/PlusInbox';
 import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusApproval';
 import { mountWindowLayer } from './frame/WindowLayer';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
@@ -436,11 +435,6 @@ export function createImageLightbox() {
 function mountAt<Args extends unknown[], Result>(present: (root: ReturnType<typeof createRoot>, ...args: Args) => Result) {
   return (host: Parameters<typeof createRoot>[0], ...args: Args) => present(createRoot(host), ...args);
 }
-
-export const mountPlusInbox = mountAt(root => ({
-  render: (props: PlusInboxProps) => flushSync(() => root.render(<PlusInbox {...props} />)),
-  dispose: () => root.unmount(),
-}));
 
 export const mountLatestButton = mountDetached(presentLatestButton);
 export const mountResendBand = mountDetached(presentResendBand);

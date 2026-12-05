@@ -8,18 +8,13 @@
 //   別のアカウントで同期を始める（保存した K の uid が今の uid と違う）: そのときだけ K と申し込みの覚え・手元の覚えを捨てる。ホストの鍵対は残す
 //   api が 403 host を返した（engine が unregistered で止まる）: onHostLost（登録の確かめ直し）を待ってから update で回し直す
 //   getSyncStatus(): { state: off|disabled|waiting_key|syncing|idle|quota|stopped|unregistered|update_required|error, lastSyncedAt,
-//     totalBytes, limitBytes, conflicts, error, wait, sharedTo, inbox, inboxAt }
+//     totalBytes, limitBytes, error, wait, sharedTo }
 //     wait: 鍵を待つ間の見え方 { kind: approval|preparing|restarted, ... }（keys.mjs の冒頭）。sharedTo: 7 日の間に鍵を渡した新しい PC
-//     inbox・inboxAt: 受け入れ待ちの件数と、いちばん新しく届いた時刻
 //     approvals: 鍵を渡す承認を待っている新しい PC [{ hostId, name, platform, code, at }]（v2 の api）
 //     recoveryAlert: この PC は外された（または活動していなかった）が今の鍵を持っていて、ほかの PC が始め直しを頼んでいる
 //       { requestedByName, readyAt }
 //   同期の券（ticket.mjs）: identity（ホストの鍵）を渡したときだけ使う。券の口が 404 の api では前の版の流れ
 //   外された PC: 今の鍵を手元に持っていれば、回復が頼まれていないかを 10 分ごとに見る（券は要らない）。止めるのは K の署名
-//   受け入れ待ち（inboxList・inboxItem・inboxTake・inboxDrop）: 画面に出す形にする。パスは ~/ からの見た目、送った PC は台帳の名前
-import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { createSyncKeys } from './keys.mjs';
 import { createSyncTargets } from './targets.mjs';
 import { createSyncEngine } from './engine.mjs';
@@ -36,16 +31,17 @@ const defaultTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout
  * @param {string} o.dataDir
  * @param {object|null} [o.settings]        createSyncSettings の結果
  * @param {object|null} [o.settingsEvents]  { subscribe(fn) }（設定の変更の配信）
- * @param {(dir: string) => Promise<unknown>} [o.openFolder]  フォルダーを OS で開く
- * @param {string} [o.home] @param {object} [o.env]
+ * @param {object|null} [o.accountSecrets]  秘密情報のアカウントの層の口（core/secrets.mjs の accountSync）。無ければ運ばない
+ * @param {object|null} [o.accountSecretsEvents]  { subscribe(fn) }（アカウントの層を人が変えた知らせ。同期で受けた変更は知らせない）
  * @param {(line: string) => void} [o.log]
  * @param {() => unknown} [o.onHostLost]  api が 403 host を返した（createPlusHost の recheck を渡す）
  * @param {(() => Promise<object|null>|object|null)|null} [o.identity]  ホストの鍵（remote の store.peekIdentity）。同期の券に使う
  * @param {object|null} [o.issuer]  券の手（core/plus/tickets.mjs の createTicketIssuer。中継の券と同じもの）
  * @param {object} [o.clock] @param {Function} [o.watch]  試験の差し替え用
  */
-export function createPlusSync({ session, host, secrets, dataDir, settings = null, settingsEvents = null, openFolder = async () => {},
-  home = os.homedir(), env = process.env, log = () => {}, onHostLost = async () => {}, identity = null, issuer = null, clock, watch }) {
+export function createPlusSync({ session, host, secrets, dataDir, settings = null, settingsEvents = null,
+  accountSecrets = null, accountSecretsEvents = null,
+  log = () => {}, onHostLost = async () => {}, identity = null, issuer = null, clock, watch }) {
   const listeners = new Set();
   const uid = () => session.snapshot?.()?.account?.uid ?? null;
   const hostId = () => host()?.hostId ?? null;
@@ -54,12 +50,12 @@ export function createPlusSync({ session, host, secrets, dataDir, settings = nul
   /** 同期の口（券を付ける）。前の版の api では券を付けずに呼ぶ */
   const syncClient = ticket ? { request: (m, p, o) => ticket.request(m, p, o) } : session.client;
   const keys = createSyncKeys({ client: session.client, ticket, secrets, uid, hostId, log, onShared: to => engine?.noteShared(to) });
-  const targets = createSyncTargets({ dataDir, home, env, settings, log });
+  const targets = createSyncTargets({ dataDir, settings, accountSecrets, uid, log });
   let runningUid = null;   // 回している uid
   let held = null;         // engine が api の 403 で止まった: { readAt }（止まったときの accountReadAt）
   let accountCleanup = null;
   engine = createSyncEngine({
-    client: syncClient, keys, targets, dataDir, uid, hostId, log, settingsEvents,
+    client: syncClient, keys, targets, dataDir, uid, hostId, log, settingsEvents, secretsEvents: accountSecretsEvents,
     ...(clock ? { clock } : {}), ...(watch ? { watch } : {}),
     onHostLost: async () => {
       try { await onHostLost(); } catch {}
@@ -149,60 +145,8 @@ export function createPlusSync({ session, host, secrets, dataDir, settings = nul
     void checkRecovery();
   }
 
-  /** 手元のファイルの見た目のパス（ホームの下なら ~/ から、区切りは /） */
-  const shownPath = logical => {
-    const file = targets.localFile(logical);
-    if (!file) return logical;
-    const rel = path.relative(home, file);
-    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join('/')}` : file.split(path.sep).join('/');
-  };
-
-  /** hostId → 台帳の名前（読めなければ空） */
-  async function hostNames() {
-    try {
-      const list = await session.client.request('GET', '/v1/hosts');
-      return new Map((Array.isArray(list?.hosts) ? list.hosts : []).map(h => [h?.hostId, typeof h?.name === 'string' ? h.name : null]));
-    } catch { return new Map(); }
-  }
-
-  const shown = (m, names) => ({ id: m.id, path: shownPath(m.path), kind: m.kind, at: m.at, fromName: (m.from && names.get(m.from)) || null });
-
-  /** 中身を文字として見せられるか（UTF-8 として読めて、NUL を含まない） */
-  const asText = buf => {
-    if (!buf) return null;
-    try {
-      const s = new TextDecoder('utf-8', { fatal: true }).decode(buf);
-      return s.includes('\u0000') ? undefined : s;
-    } catch { return undefined; }
-  };
-
   return {
     update,
-    /** 受け入れ待ち（新しく届いた順）: [{ id, path, kind: change|new|delete, at, fromName }] */
-    async inboxList() {
-      const items = await engine.inbox.list();
-      const names = items.length ? await hostNames() : new Map();
-      return { items: items.map(m => shown(m, names)) };
-    },
-    /**
-     * 1 件: 一覧の欄と before・after（文字。無いものは null）、版（sha256・rev。取り込む・捨てるに渡し返す）。
-     * 文字として見せられないものは binary: true で中身を出さず、大きさ（size・baseSize）だけ出す
-     */
-    async inboxItem(id) {
-      const m = await engine.inbox.item(id);
-      if (!m) return { item: null };
-      const before = asText(m.base), after = asText(m.incoming);
-      const binary = before === undefined || after === undefined;
-      return { item: {
-        ...shown(m, await hostNames()), sha256: m.sha256, rev: m.rev, binary,
-        before: binary ? null : before, after: binary ? null : after,
-        size: m.incoming ? m.incoming.length : null, baseSize: m.base ? m.base.length : null,
-      } };
-    },
-    /** 取り込む。seen: 画面が受けた { sha256, rev }。{ taken } か { taken: false, reason: changed|local_changed|not_applied|gone } */
-    inboxTake: (id, seen) => engine.inbox.take(id, seen),
-    /** 捨てる（同じ版はもう出さない）。seen は inboxTake と同じ */
-    inboxDrop: (id, seen) => engine.inbox.drop(id, seen),
     /** createPlusHost の syncPublicKey に渡す（台帳に載せる同期の公開鍵） */
     publicKey: () => keys.publicKey(),
     getSyncStatus: () => engine.status(),
@@ -214,8 +158,6 @@ export function createPlusSync({ session, host, secrets, dataDir, settings = nul
       if (runningUid) await engine.run();
       return out;
     },
-    /** 同期をリセットする（容量の上限のときだけ。今の内容で作り直し、ほかの PC は自動でついてくる）。戻り値 { reset, status } */
-    resetSync: () => engine.reset(),
     /** 新しい PC に鍵を渡す（code: 画面に出した確認コード。読み直して同じときだけ渡す）。{ shared } か { shared: false, reason } */
     approveSync: (target, code) => engine.approve(target, code),
     /** 渡さない（その PC は 1 時間申し込み直せない） */
@@ -228,10 +170,6 @@ export function createPlusSync({ session, host, secrets, dataDir, settings = nul
       if (runningUid) await engine.run({ full: false });
       else if (recoveryTimer) await checkRecovery();
       return { ...out, status: engine.status() };
-    },
-    async openConflictsFolder() {
-      await fsp.mkdir(engine.conflictsDir, { recursive: true });
-      return openFolder(engine.conflictsDir);
     },
     stop: () => { runningUid = null; held = null; unwatchRecovery(); engine.stop(); },
     engine, keys, targets,

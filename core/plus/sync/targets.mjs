@@ -1,26 +1,27 @@
 // Plus の同期で運ぶもの。項目の論理名と、この PC の実体の対応。
 //
-//   settings/<key>              defineSetting の設定のうち sync のもの（値は JSON。既定の値のままのものは項目にしない）
-//   skills/claude/<相対パス>      <CLAUDE_CONFIG_DIR か ~/.claude>/skills/ の下
-//   skills/agents/<相対パス>      ~/.agents/skills/ の下
+//   settings/<key>              defineSetting の設定のうち、アカウントの範囲に置けて sync のもの（値は JSON。既定の値のままのものは項目にしない）
 //   skills/pleiad/<相対パス>      <data>/skills/ の下
-//   instructions/claude|codex|gemini  全体の指示ファイル（core/context-scan.mjs の userInstructionPaths と同じ場所）
+//   secrets/<sec-id>            秘密情報と変数のアカウントの層の 1 項目（core/secrets.mjs の accountSync。台帳の欄と値を 1 つの JSON にしたもの）。
+//                               ファイルは持たない（読み書きは accountSync を通す）。値を読めない項目（held）・別のアカウントに結ばれた台帳（heldAll）は
+//                               上げず、消した印も上げない（scan の secretsHold。engine.mjs が見る）
+//
+// 前の版は skills/claude（~/.claude/skills）・skills/agents（~/.agents/skills）・instructions/*（全体の指示ファイル）も運んでいた。
+// それらの論理名は読まない（parseLogicalPath が null）。受けず・消した印を上げず・手元から消さない（engine.mjs の冒頭）。
 //
 // 入れないもの: 秘密の置き場の名前（*secret*・api-keys.json など）・.env*・.git/・node_modules/・__pycache__/・ログ・バックアップ・
-// 文脈のキャッシュ・1MB を超えるファイル・リンク（symlink・ReparsePoint）とその先。指示ファイル自体がリンクなら運ばない。
+// 文脈のキャッシュ・1MB を超えるファイル・リンク（symlink・ReparsePoint）とその先。
+// 秘密情報のファイル（secrets*.json・secret-values.json）は運ばない。アカウントの層は上の secrets/<sec-id> の口だけで運ぶ。
 // 中身はバイト列のまま運ぶ（改行・文字コード・BOM を変えない）。
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { userInstructionPaths } from '../../context-scan.mjs';
 import { writeAtomic } from '../../atomic-file.mjs';
+import { SECRET_ITEM_ID } from '../../secrets.mjs';
 
 /** 1 項目の平文の中身の上限（これを超えるファイルは運ばない） */
 export const ITEM_LIMIT_BYTES = 1024 * 1024;
-// backend-allow: 同期の論理名の置き場の名前（ディスクの置き場の形）で、エージェントの分岐ではない
-export const SKILL_SOURCES = ['claude', 'agents', 'pleiad'];
-// backend-allow: 同期の論理名の置き場の名前（userInstructionPaths の鍵）で、エージェントの分岐ではない
-export const INSTRUCTION_SOURCES = ['claude', 'codex', 'gemini'];
+/** 運ぶ skill の置き場（論理名の 2 段目） */
+export const SKILL_SOURCES = ['pleiad'];
 
 const SETTING_KEY_RX = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)*$/;
 const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__', 'logs', 'backups', 'context-snapshots']);
@@ -38,15 +39,15 @@ export function skippedName(name) {
 const safeSegment = s => s !== '' && s !== '.' && s !== '..' && !/[<>:"|?*\\/\u0000-\u001f]/.test(s) && !/[. ]$/.test(s) && !WINDOWS_DEVICE_RX.test(s);
 
 /**
- * 論理名を読む。形が違う（..・絶対パス・\・表に無い頭・運ばない名前）なら null。
- * @returns {{ kind: 'setting', key: string } | { kind: 'instruction', source: string } | { kind: 'skill', source: string, rel: string[] } | null}
+ * 論理名を読む。形が違う（..・絶対パス・\・表に無い頭・運ばない名前・前の版だけが運んでいた置き場）なら null。
+ * @returns {{ kind: 'setting', key: string } | { kind: 'skill', source: string, rel: string[] } | { kind: 'secret', id: string } | null}
  */
 export function parseLogicalPath(p) {
   if (typeof p !== 'string' || !p || p.length > 1024 || p.startsWith('/') || p.includes('\\')) return null;
   const parts = p.split('/');
   if (parts[0] === 'settings') return parts.length === 2 && SETTING_KEY_RX.test(parts[1]) ? { kind: 'setting', key: parts[1] } : null;
+  if (parts[0] === 'secrets') return parts.length === 2 && SECRET_ITEM_ID.test(parts[1]) ? { kind: 'secret', id: parts[1] } : null;
   if (!parts.every(safeSegment)) return null;
-  if (parts[0] === 'instructions') return parts.length === 2 && INSTRUCTION_SOURCES.includes(parts[1]) ? { kind: 'instruction', source: parts[1] } : null;
   if (parts[0] === 'skills' && parts.length >= 3 && SKILL_SOURCES.includes(parts[1]) && !parts.slice(2).some(skippedName)) {
     return { kind: 'skill', source: parts[1], rel: parts.slice(2) };
   }
@@ -59,25 +60,32 @@ const lstat = p => fs.lstat(p).catch(() => null);
 /**
  * @param {object} o
  * @param {string} o.dataDir  Pleiad の設定の置き場（<data>）
- * @param {string} [o.home]
- * @param {object} [o.env]    CLAUDE_CONFIG_DIR・CODEX_HOME を読む
- * @param {object|null} [o.settings] 設定の口（server.mjs が作る）:
- *   list(): Promise<[{ key, value }]>（sync の設定のうち既定でないもの）、write(key, value): Promise<boolean>（normalize → write）、
- *   reset(key): Promise<boolean>（既定に戻す）、has(key): boolean（sync の設定か）
+ * @param {object|null} [o.settings] 設定の口（settings.mjs の createSyncSettings）:
+ *   list(): Promise<[{ key, value }]>（運ぶ設定のうちアカウントの範囲で既定でないもの）、write(key, value): Promise<boolean>、
+ *   reset(key): Promise<boolean>（アカウントの範囲から外す）、has(key): boolean（運ぶ設定か）
+ * @param {object|null} [o.accountSecrets] 秘密情報のアカウントの層の口（core/secrets.mjs の accountSync）:
+ *   scan(uid) → { items: [{ id, content, mtimeMs }], held: [id], heldAll, canApply, missing }、
+ *   apply(id, content, mtime, uid): Promise<boolean>、remove(id, uid): Promise<boolean>。無ければ secrets/ を運ばない
+ * @param {() => string|null} [o.uid] 今の Plus のアカウント（アカウントの層の台帳を結ぶ）
  * @param {(line: string) => void} [o.log]
  */
-export function createSyncTargets({ dataDir, home = os.homedir(), env = process.env, settings = null, log = () => {} }) {
-  const claudeHome = env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude');
-  const codexHome = env.CODEX_HOME ?? path.join(home, '.codex');
-  const instructions = userInstructionPaths({ home, claudeHome, codexHome, geminiHome: path.join(home, '.gemini') });
-  const skillRoots = { claude: path.join(claudeHome, 'skills'), agents: path.join(home, '.agents', 'skills'), pleiad: path.join(dataDir, 'skills') };
+export function createSyncTargets({ dataDir, settings = null, accountSecrets = null, uid = () => null, log = () => {} }) {
+  const skillRoots = { pleiad: path.join(dataDir, 'skills') };
 
   /** 論理名 → 手元のファイル（設定・形の違うものは null） */
   function localFile(logical) {
     const p = parseLogicalPath(logical);
-    if (p?.kind === 'instruction') return instructions[p.source];
     if (p?.kind === 'skill') return path.join(skillRoots[p.source], ...p.rel);
     return null;
+  }
+
+  /** 運ぶ論理名か（形が合い、設定なら運ぶ設定、秘密情報なら口がある）。受ける・消した印を上げる・覚えを残すのは、これが true のものだけ */
+  function carried(logical) {
+    const p = parseLogicalPath(logical);
+    if (!p) return false;
+    if (p.kind === 'setting') return Boolean(settings?.has(p.key));
+    if (p.kind === 'secret') return Boolean(accountSecrets);
+    return true;
   }
 
   async function readFile(file) {
@@ -111,7 +119,10 @@ export function createSyncTargets({ dataDir, home = os.homedir(), env = process.
   }
 
   /**
-   * 手元の今の中身を全部読む。Map<論理名, { kind: 'file'|'setting', content: Buffer, mtimeMs: number|null }>
+   * 手元の今の中身を全部読む。Map<論理名, { kind: 'file'|'setting'|'secret', content: Buffer, mtimeMs: number|null }>
+   * 設定を読めない（list が投げた）ときは投げる（設定が消えたと見て消した印を上げないように、回ごと止める）。
+   * 秘密情報の口があれば、Map に secretsHold（{ heldAll, held: Set<論理名>, canApply, missing }）を付ける。
+   * 口が投げたら、どの秘密情報も上げず・消した印も上げない（heldAll）
    */
   async function scan() {
     const out = new Map();
@@ -124,17 +135,19 @@ export function createSyncTargets({ dataDir, home = os.homedir(), env = process.
       }
     }
     for (const source of SKILL_SOURCES) await walk(skillRoots[source], `skills/${source}/`, out);
-    for (const source of INSTRUCTION_SOURCES) {
-      const got = await readFile(instructions[source]);
-      if (got) out.set(`instructions/${source}`, { kind: 'file', ...got });
+    if (accountSecrets) {
+      let got = null;
+      try { got = await accountSecrets.scan(uid()); }
+      catch { log('sync: account secrets unreadable'); }
+      const held = new Set((got?.held ?? []).map(id => `secrets/${id}`));
+      for (const { id, content, mtimeMs } of got?.items ?? []) {
+        const logical = `secrets/${id}`;
+        if (parseLogicalPath(logical) && content.length <= ITEM_LIMIT_BYTES) out.set(logical, { kind: 'secret', content, mtimeMs });
+        else held.add(logical);
+      }
+      out.secretsHold = { heldAll: !got || got.heldAll === true, held, canApply: got?.canApply === true, missing: got?.missing === true };
     }
     return out;
-  }
-
-  /** ファイルの項目 1 つの今の中身（無い・リンク・大きすぎる → null）。設定は扱わない */
-  async function readOne(logical) {
-    const file = localFile(logical);
-    return file ? readFile(file) : null;
   }
 
   /** 書く先のファイルと、その上の段（置き場の根まで）にリンクが無いか。リンクがあれば書かない */
@@ -144,13 +157,11 @@ export function createSyncTargets({ dataDir, home = os.homedir(), env = process.
     if (!file) return null;
     const st = await lstat(file);
     if (st && (isLink(st) || !st.isFile())) return null;
-    if (p.kind === 'skill') {
-      let dir = skillRoots[p.source];
-      for (const seg of ['', ...p.rel.slice(0, -1)]) {
-        dir = seg ? path.join(dir, seg) : dir;
-        const dst = await lstat(dir);
-        if (dst && (isLink(dst) || !dst.isDirectory())) return null;
-      }
+    let dir = skillRoots[p.source];
+    for (const seg of ['', ...p.rel.slice(0, -1)]) {
+      dir = seg ? path.join(dir, seg) : dir;
+      const dst = await lstat(dir);
+      if (dst && (isLink(dst) || !dst.isDirectory())) return null;
     }
     return file;
   }
@@ -168,6 +179,7 @@ export function createSyncTargets({ dataDir, home = os.homedir(), env = process.
       try { value = JSON.parse(content.toString('utf8')); } catch { return false; }
       return settings.write(p.key, value);
     }
+    if (p.kind === 'secret') return accountSecrets ? accountSecrets.apply(p.id, content, mtime, uid()) : false;
     const file = await writable(logical);
     if (!file) { log(`sync: skipped a link target (${p.kind})`); return false; }
     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -177,33 +189,29 @@ export function createSyncTargets({ dataDir, home = os.homedir(), env = process.
     return true;
   }
 
-  /** 手元から消す（設定は既定に戻す）。消せた・もう無いなら true */
+  /** 手元から消す（設定はアカウントの範囲から外す）。消せた・もう無いなら true。運ばない論理名は消さない */
   async function remove(logical) {
     const p = parseLogicalPath(logical);
     if (!p) return false;
     if (p.kind === 'setting') return settings?.has(p.key) ? settings.reset(p.key) : false;
+    if (p.kind === 'secret') return accountSecrets ? accountSecrets.remove(p.id, uid()) : false;
     const file = await writable(logical);
     if (!file) return false;
     await fs.rm(file, { force: true });
-    if (p.kind === 'skill') {
-      // 空になったフォルダーを、置き場の根の手前まで畳む
-      const root = skillRoots[p.source];
-      for (let dir = path.dirname(file); dir.length > root.length && dir.startsWith(root); dir = path.dirname(dir)) {
-        const left = await fs.readdir(dir).catch(() => null);
-        if (!left || left.length) break;
-        await fs.rmdir(dir).catch(() => {});
-      }
+    // 空になったフォルダーを、置き場の根の手前まで畳む
+    const root = skillRoots[p.source];
+    for (let dir = path.dirname(file); dir.length > root.length && dir.startsWith(root); dir = path.dirname(dir)) {
+      const left = await fs.readdir(dir).catch(() => null);
+      if (!left || left.length) break;
+      await fs.rmdir(dir).catch(() => {});
     }
     return true;
   }
 
-  /** fs.watch を張る場所。skill の置き場は再帰、指示ファイルはその親（再帰しない）を名前で絞る */
+  /** fs.watch を張る場所（skill の置き場を再帰で） */
   function watchPlan() {
-    return [
-      ...SKILL_SOURCES.map(source => ({ dir: skillRoots[source], recursive: true, name: null })),
-      ...INSTRUCTION_SOURCES.map(source => ({ dir: path.dirname(instructions[source]), recursive: false, name: path.basename(instructions[source]) })),
-    ];
+    return SKILL_SOURCES.map(source => ({ dir: skillRoots[source], recursive: true, name: null }));
   }
 
-  return { scan, readOne, write, remove, localFile, watchPlan, parse: parseLogicalPath, skillRoots, instructions, hasSetting: key => Boolean(settings?.has(key)) };
+  return { scan, write, remove, localFile, watchPlan, parse: parseLogicalPath, carried, skillRoots, hasSetting: key => Boolean(settings?.has(key)) };
 }

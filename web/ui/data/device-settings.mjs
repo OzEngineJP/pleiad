@@ -7,7 +7,7 @@ import { resolveClientLocale } from '../../i18n.mjs';
 /** @typedef {'auto' | 'light' | 'dark'} Theme */
 /** @typedef {'auto' | 'ja' | 'en'} Language */
 /** @typedef {{ setting: Language, lang: Exclude<Language, 'auto'> }} Locale */
-/** @typedef {{ available: boolean, keepRunning: boolean, sleep: 'working' | 'off' }} Resident */
+/** @typedef {{ available: boolean, sleep: 'working' | 'off' }} Resident */
 /** @typedef {{ supported: boolean, enabled: boolean, blocked?: boolean }} LoginStatus */
 /** @typedef {{ computerUse?: { supported: boolean, reason?: string } }} Capabilities */
 /** @typedef {ReturnType<typeof computerUsePrefs>} ComputerPrefs */
