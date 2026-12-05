@@ -161,8 +161,11 @@ export default async function (t) {
     t.ok('pleiad_usage の接続先の行に held（公式の held には混ぜない）', heldA?.held?.length === 1 && heldA.held[0].reason === 'recently_limited'
       && !(usage429.backends[0].held ?? []).some((h) => String(h.account ?? '').startsWith('endpoint:')), JSON.stringify({ heldA, held: usage429.backends[0].held }));
     const skipped = await call('pleiad_delegate', { kind: 'trivial', task: 'echo:SKIP429' });
-    t.ok('自動の選択は 429 の互換の候補を飛ばして次の候補へ', !skipped.error && !skipped.routing?.target?.endpoint && skipped.routing.skipped?.some((s) => s.candidate === candA && s.reason === 'recently_limited'),
-      JSON.stringify(skipped.routing ?? skipped).slice(0, 500));
+    const skippedSaved = (await c.cmd('agentTasks')).find((x) => x.taskId === skipped.taskId);
+    t.ok('自動の選択は 429 の互換の候補を飛ばして次の候補へ', !skipped.error && !skipped.routing?.target?.endpoint
+      && !('skipped' in (skipped.routing ?? {})) && (skipped.routing?.skippedReasons ?? []).includes('recently_limited')
+      && skippedSaved?.routing?.skipped?.some((s) => s.candidate === candA && s.reason === 'recently_limited'),
+      JSON.stringify({ reply: skipped.routing ?? skipped, saved: skippedSaved?.routing?.skipped }).slice(0, 500));
     await settle(skipped.taskId);
     await c.runTurn({ sessionId: compatSession, prompt: 'hello again' });
     const cleared = (await c.cmd('delegationRouting')).candidates.find((x) => x.candidate === candA);
@@ -177,7 +180,10 @@ export default async function (t) {
     const failedNamed = await call('pleiad_delegate', { kind: 'mechanical', endpoint: A, task: 'x' });
     t.ok('名指しは endpoint_check_failed で断る（公式に黙って替えない）', String(failedNamed.error ?? '').includes('endpoint_check_failed'), failedNamed.error);
     const failedAuto = await call('pleiad_delegate', { kind: 'trivial', task: 'echo:SKIPFAIL' });
-    t.ok('自動の選択は確認に失敗した候補を飛ばす', !failedAuto.error && !failedAuto.routing?.target?.endpoint && failedAuto.routing.skipped?.some((s) => s.candidate === candA && s.detail === 'check_failed'), JSON.stringify(failedAuto.routing ?? failedAuto).slice(0, 500));
+    const failedAutoSaved = (await c.cmd('agentTasks')).find((x) => x.taskId === failedAuto.taskId);
+    t.ok('自動の選択は確認に失敗した候補を飛ばす', !failedAuto.error && !failedAuto.routing?.target?.endpoint
+      && !('skipped' in (failedAuto.routing ?? {})) && (failedAuto.routing?.skippedReasons ?? []).includes('unavailable')
+      && failedAutoSaved?.routing?.skipped?.some((s) => s.candidate === candA && s.detail === 'check_failed'), JSON.stringify({ reply: failedAuto.routing ?? failedAuto, saved: failedAutoSaved?.routing?.skipped }).slice(0, 500));
     await settle(failedAuto.taskId);
     api.set({ keys: [KEY] });
     await c.cmd('compatEndpointRecheck', { id: A });

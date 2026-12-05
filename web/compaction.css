@@ -5,6 +5,10 @@
 .context-meter { position:relative; border:0; border-radius:var(--r-pill); background:var(--surface-1); color:var(--ink-weak); height:28px; padding:0 10px; max-width:100%; display:inline-flex; gap:6px; align-items:center; white-space:nowrap; font:inherit; font-variant-numeric:tabular-nums; cursor:pointer; }
 .context-meter::before { content:""; position:absolute; inset:-4px -2px; }
 .context-meter:hover { background:var(--surface-2); }
+.context-meter.readonly { cursor:default; }
+.context-meter.readonly::before { display:none; }
+.context-meter.readonly:hover { background:var(--surface-1); }
+.context-meter-subject { max-width:96px; overflow:hidden; text-overflow:ellipsis; color:var(--ink); font-weight:500; }
 .context-meter[aria-expanded=true] { background:var(--surface-3); }
 .context-meter-clock { color:var(--ink); }
 .context-meter-bar { display:inline-block; width:47px; height:5px; border-radius:10px; background:var(--surface-3); overflow:hidden; }

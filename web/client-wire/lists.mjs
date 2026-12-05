@@ -90,6 +90,7 @@ export function wireLists() {
     renameHandoffCards: app.renameHandoffCards, syncSettingsHold: app.syncSettingsHold, readCompletions: app.readCompletions, composerWait: app.composerWait, $: app.$,
     listLoaded: app.listLoaded, renderSessions: app.renderSessions, syncTopbar: app.syncTopbar, panels: app.panels, loadBackends: app.loadBackends,
     applyRunning: app.applyRunning,
+    onSessionsRefreshed: () => app.channelsUi?.sessionsRefreshed?.(),
     get creatingSession() { return app.creatingSession; }, get branches() { return app.branches; },
     get paintBranchNames() { return app.paintBranchNames; }, get reloadBranches() { return app.reloadBranches; }, watchTaskRoot: app.watchTaskRoot, clearThread: app.clearThread, loadDraft: app.loadDraft, closedQuestions: app.closedQuestions, paintContextStrip: app.paintContextStrip, refreshContextInfo: app.refreshContextInfo,
     get openingDraft() { return app.openingDraft; }, get canEditDraft() { return app.canEditDraft; },

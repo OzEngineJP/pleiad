@@ -85,14 +85,37 @@ try {
   assert.equal(calls, 1);
   assert.equal((await memory.list({ layer: OWL })).length, 1);
   assert.equal((await memory.list()).length, 1);
+
+  // ルーティンの会話も特別扱いせずほかの bot の会話と同じに読む（最初の自動プロンプトは除外、2 件目以降の人の発言は記憶になり、自動実行だけの会話は AI を呼ばない）
+  const routineAutoOnly = `fake-${crypto.randomUUID()}`;
+  await runFake(routineAutoOnly, '覚えて: 最初の自動プロンプトは記憶にしない。');
+  side.set(routineAutoOnly, { backend: 'fake', lastModified: Date.now() + 1200, bot: { botId: OWL, kind: 'routine', routineId: 'r_auto' } });
+  const afterAutoOnly = await learner.runNow();
+  assert.equal(afterAutoOnly.read, 0, '自動実行だけのルーティン会話からは人の発言を拾わない');
+  assert.equal(afterAutoOnly.changed, 0);
+  assert.equal(calls, 1, '自動実行だけのルーティン会話では AI を呼ばない');
+  const routineChat = `fake-${crypto.randomUUID()}`;
+  await runFake(routineChat, 'echo:ルーティンの自動プロンプト');
+  await runFake(routineChat, '覚えて: ルーティンの結果には必ず対象件数を書いてください。');
+  side.set(routineChat, { backend: 'fake', lastModified: Date.now() + 1500, bot: { botId: OWL, kind: 'routine', routineId: 'r_daily' } });
+  const afterRoutine = await learner.runNow();
+  assert.equal(afterRoutine.changed, 1, 'ルーティンの会話の 2 件目以降の人の発言は記憶になる');
+  assert.equal(calls, 2);
+  assert.ok((await memory.list({ layer: OWL })).some((entry) => entry.text.includes('対象件数')), 'ルーティンの会話から学んだ記憶がその bot の層に残る');
+  const learnerChat = `fake-${crypto.randomUUID()}`;
+  await runFake(learnerChat, 'echo:learner の初期行');
+  await runFake(learnerChat, '覚えて: learner 会話の文は整理の対象にしない。');
+  side.set(learnerChat, { backend: 'fake', lastModified: Date.now() + 1600, bot: { botId: OWL, kind: 'learner' } });
+  assert.equal((await learner.runNow()).read, 0, 'learner の会話は引き続き除外する');
+  assert.equal(calls, 2);
   const many = `fake-${crypto.randomUUID()}`;
   await runFake(many, 'echo:bot の会話の初期指示');
   for (let i = 0; i < 7; i++) await runFake(many, `覚えて: 定例の確認項目 ${i + 1} を毎回最初に確認します。`);
   side.set(many, { backend: 'fake', lastModified: Date.now() + 2000, bot: { botId: OWL, kind: 'dm' } });
   const fourth = await learner.runNow();
   assert.equal(fourth.changed, 7, '5 件を超えても残りの候補を失わない');
-  assert.equal(calls, 2, '40 件までの発言を 1 回の learner 会話でまとめて整理する（以前は 5 件ずつ別の会話）');
-  assert.equal((await memory.list({ layer: OWL })).length, 8);
+  assert.equal(calls, 3, '40 件までの発言を 1 回の learner 会話でまとめて整理する（以前は 5 件ずつ別の会話）');
+  assert.equal((await memory.list({ layer: OWL })).length, 9);
   const adopted = `fake-${crypto.randomUUID()}`;
   await runFake(adopted, 'echo:bot の会話の初期指示');
   await runFake(adopted, 'echo: 報告は要点を三つにまとめる。');
@@ -114,7 +137,7 @@ try {
     readMessages: async (id) => fake.getMessages(id), listSessions });
   await restarted.start();
   assert.equal((await restarted.runNow()).read, 0, '再起動後も保存したカーソルから再開する');
-  assert.equal(calls, 4, '再起動後に同じ発言でエージェントを呼び直さない');
+  assert.equal(calls, 5, '再起動後に同じ発言でエージェントを呼び直さない');
   restarted.close();
   // 夜の整理は状態が分かっても約束を書かない。保存だけ（archive）の通常の記憶は材料（Existing memories）に入れない
   await memory.write({ layer: OWL, text: '保存だけに置いた古い記憶 ZZARCHIVEDZZ', tier: 'archive' }, { kind: 'human' }, {});
