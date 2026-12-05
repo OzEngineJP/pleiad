@@ -286,8 +286,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const root = useRef<HTMLDivElement>(null);
   const keyCard = useRef<HTMLElement>(null);
   const keySelectControl = useRef<HTMLButtonElement>(null);
-  const advanced = useRef<HTMLDetailsElement>(null);
-  const advancedSummary = useRef<HTMLElement>(null);
+  const levelsHeading = useRef<HTMLHeadingElement>(null);
   const judgeLabel = useId();
   const enableSwitch = useId();
   const readKeysVersion = useRef(0);
@@ -355,10 +354,10 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
           }}>{t('apiKeys.delegation.selectKey')}</Button></p>}
         {lacksCandidates && <p>⚠ {t('routing.settings.effective.noCandidates')}
           <Button className="btn link" onClick={() => {
-            if (!advanced.current) return;
-            advanced.current.open = true;
-            advanced.current.scrollIntoView({ block: 'start', behavior: 'smooth' });
-            advancedSummary.current?.focus({ preventScroll: true });
+            const heading = levelsHeading.current;
+            if (!heading) return;
+            heading.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            heading.focus({ preventScroll: true });
           }}>{t('routing.settings.effective.viewCandidates')}</Button></p>}
       </div>}
       <section className="mp-panel rt-judges">
@@ -377,10 +376,9 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
       <section className="mp-panel rt-keys" ref={keyCard}>
         <KeyChoices data={data} keyList={keys} source={source} changed={refresh} failed={saveFailed} selectControl={keySelectControl} t={t} />
       </section>
-      <details className="mp-panel rt-advanced" ref={advanced}>
-        <summary ref={advancedSummary}>{t('routing.settings.advanced')}</summary>
+      <div className="rt-advanced">
         <div>
-          <div className="rt-sub-head"><h3>{t('routing.settings.levelsTitle')}</h3></div>
+          <div className="rt-sub-head"><h3 ref={levelsHeading} tabIndex={-1}>{t('routing.settings.levelsTitle')}</h3></div>
           <div className="rt-usage-at"><small>{checkedAt ? t('routing.settings.usageAt', {
             time: fmt.time(checkedAt, timeStyle),
           }) : t('routing.settings.usageNever')}</small>
@@ -412,7 +410,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
             </label>)}
           </div>
         </div>
-      </details>
+      </div>
       <div className="rt-reset">{reset ? <div className="mp-confirm">
         <p>{t('routing.settings.resetConfirm')}</p>
         <div className="mp-card-actions">

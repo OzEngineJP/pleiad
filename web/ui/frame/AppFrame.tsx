@@ -1,15 +1,18 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
 import { AccountMenu } from './AccountMenu';
 import { PlusBrowserPage, PlusPageContext } from './settings/plus-page';
+import { ScopedSection, useScopeFolders } from './settings-scope';
+import { categoryOf, hasContract, rowHidden } from './settings-categories';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { TabList, TabPanel } from '../components/Tabs';
-import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SolidRailIcon } from './icons';
-import { settingsPages } from '../../frame-settings.mjs';
+import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
+import { settingsGroups, settingsPages } from '../../frame-settings.mjs';
+import './settings-frame.css';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry, Translate } from './types';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
@@ -124,31 +127,149 @@ function Opener({ id, listOpen, translate: t, onListChange }: { id: string } & A
     onClick={() => onListChange(true)}><MenuIcon /></Button>;
 }
 
-function SettingsPanels({ route, settings, plus, plusSections, translate: t, onNavigate, onExternal, onListChange, narrow }: AppFrameProps) {
+/** 左の列の 2 段目の行で移る先。n は同じ項目を押し直したときにも移り直すための通し番号 */
+interface SettingsJump { id: string; smooth: boolean; n: number }
+
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+// 項目の見出しを、本文の上の端から少し下げて置く（.settings-content の上の余白と同じ）
+const SECTION_GAP = 14;
+// 読んでいる項目は、本文の上の端からこの位置を越えた見出しの項目
+const READING_EDGE = 36;
+// 押した項目へ動いている間は、読んでいる項目を送りで変えない
+const JUMP_LOCK_MS = 650;
+// 押した項目の位置を、後から読み込まれる本文に合わせて置き直す時間（本文の大きさが変わるたびに延びる。ただし最長まで）
+const FOLLOW_MS = 1500;
+const FOLLOW_MAX_MS = 6000;
+/** 項目ごとの節・見出しを Map に入れる ref（描かれたら入れ、外れたら除く） */
+const keep = <T extends HTMLElement>(nodes: Map<string, T>, id: string) => (node: T | null) => {
+  if (node) nodes.set(id, node);
+  else nodes.delete(id);
+};
+
+function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, translate: t, onNavigate, onExternal, onListChange, narrow,
+  jump, onRead }: AppFrameProps & { jump?: SettingsJump; onRead: (id: string) => void }) {
   const id = route.path[0];
   const available = id !== 'plus' || plus.available || !settings.some(entry => entry.id === id && entry.loadBody);
   const active = available && route.area === 'settings' ? id : '';
-  const entry = settings.find(setting => setting.id === active);
-  const allowed = entry?.visible !== false && (!entry?.requiresPlus || plus.connected);
-  const Body = allowed ? entry?.Body : undefined;
-  const loadBody = allowed ? entry?.loadBody : undefined;
-  const details = { path: route.path.slice(1), active: true,
-    navigate: (path: readonly string[]) => onNavigate({ area: route.area, path: [active, ...path] }),
-    closeList: () => { if (narrow) onListChange(false); } };
-  const body = loadBody ? <LazySettingBody key={active} load={loadBody} section={details} translate={t} /> : Body && <Body {...details} />;
-  // Pleiad Plus のページ。デスクトップ版は PlusSettings（loadBody）、ブラウザー版（Plus が配る画面）は枠が組み立てる同じ並びのページ。
-  // Plus の設定の契約（web/plus-settings-contract.mjs）の項目があるときは、その項目が左の列に並ぶので、この入口のページは出さない
-  const contract = settings.some(setting => setting.contract && setting.loadBody);
-  const browserPlus = active === 'plus' && !body && !contract;
-  const desktopRow = (body || browserPlus) && settingsPages.find(([rowId]) => rowId === active);
+  const lane = useRef<HTMLDivElement>(null);
+  // 重ねた項目の節と見出し（項目の ID ごと）。押した項目へ送る・読んでいる項目を見るのに使う
+  const sectionNodes = useRef(new Map<string, HTMLElement>());
+  const headingNodes = useRef(new Map<string, HTMLHeadingElement>());
+  const lockedUntil = useRef(0);
+  // Plus の設定の契約（web/plus-settings-contract.mjs）の項目があるときは、その項目が左の列に並ぶので、Pleiad Plus の入口のページは出さない
+  const contract = hasContract(settings);
+  const closeList = () => { if (narrow) onListChange(false); };
+  function bodyOf(entryId: string, path: readonly string[]) {
+    const entry = settings.find(setting => setting.id === entryId);
+    const allowed = entry?.visible !== false && (!entry?.requiresPlus || plus.connected);
+    const details = { path, active: true, closeList,
+      navigate: (next: readonly string[]) => onNavigate({ area: 'settings', path: [entryId, ...next] }) };
+    if (allowed && entry?.loadBody) return <LazySettingBody key={entryId} load={entry.loadBody} section={details} translate={t} />;
+    const Body = allowed ? entry?.Body : undefined;
+    if (Body) return <Body {...details} />;
+    // Pleiad Plus のページ。デスクトップ版は PlusSettings（loadBody）、ブラウザー版（Plus が配る画面）は枠が組み立てる同じ並びのページ
+    return entryId === 'plus' && !contract ? <PlusBrowserPage t={t} /> : undefined;
+  }
+  // 固定の行（web/frame-settings.mjs）の項目は、同じ分類の項目を上から順に重ねて 1 枚のページにする。登録された項目はその項目だけ
+  const category = settingsGroups.find(([, , rows]) => rows.some(([rowId]) => rowId === active));
+  const sections = (category?.[2] ?? []).filter(([rowId]) => rowId === active || !rowHidden(rowId, settings, plus))
+    .map(([rowId, , panel, key]) => {
+      const entry = settings.find(setting => setting.id === rowId);
+      return { id: rowId, panel, label: entry?.label ?? t(key), scopes: entry?.scopes,
+        body: bodyOf(rowId, rowId === active ? route.path.slice(1) : []) };
+    }).filter(section => section.body);
+  const solo = category ? undefined : active ? bodyOf(active, route.path.slice(1)) : undefined;
   const page = useMemo(() => ({ plus, plusSections, onExternal, openSettings: (setting: string) => onNavigate({ area: 'settings', path: [setting] }) }),
     [plus, plusSections, onExternal, onNavigate]);
+  const stacked = sections.map(section => section.id).join(' ');
+  // 帯のフォルダーの一覧は、範囲を持つ項目があるページでだけ読む
+  const folders = useScopeFolders(sections.some(section => section.scopes) ? desktopSettings?.scope : undefined);
+
+  // 項目を開いた・左の列で項目を押したとき、その見出しを本文の上の端に合わせる。後から読み込まれる本文で位置がずれたら置き直す。
+  // 押したとき（jump）だけ、同じ分類の中なら滑らかに動かし、見出しに焦点を置く（一度だけ使う）
+  const handled = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    const request = jump && jump.n !== handled.current && jump.id === active ? jump : undefined;
+    handled.current = jump?.n;
+    const box = lane.current;
+    const scroller = box?.closest<HTMLElement>('.settings-content');
+    const target = sectionNodes.current.get(active);
+    if (!box || !scroller || !target) return;
+    const place = () => target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - SECTION_GAP;
+    // 合わせた直後の送りでは、読んでいる項目を変えない（下の端に届いて見出しが上まで来ない項目でも、開いた項目に印を残す）
+    const lock = () => { lockedUntil.current = performance.now() + JUMP_LOCK_MS; };
+    let placed = place();
+    lock();
+    if (request?.smooth && !reducedMotion() && typeof scroller.scrollTo === 'function') scroller.scrollTo({ top: placed, behavior: 'smooth' });
+    else scroller.scrollTop = placed;
+    if (request) headingNodes.current.get(active)?.focus({ preventScroll: true });
+    if (typeof ResizeObserver !== 'function') return;
+    const started = performance.now();
+    let timer = 0;
+    const stop = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) scroller.removeEventListener(type, stop);
+    };
+    const arm = () => { clearTimeout(timer); timer = window.setTimeout(stop, Math.min(FOLLOW_MS, started + FOLLOW_MAX_MS - performance.now())); };
+    const observer = new ResizeObserver(() => {
+      const next = place();
+      if (Math.abs(next - placed) < 1) return;
+      placed = next;
+      lock();
+      scroller.scrollTop = next;
+      arm();
+    });
+    observer.observe(box);
+    arm();
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) scroller.addEventListener(type, stop, { passive: true });
+    return stop;
+    // 移る先が変わったとき（項目を開いた・押した）だけ合わせ直す。並びが変わった（読み込み・表示の切り替え）だけでは動かさない
+  }, [active, jump]);
+
+  // 本文を送ると、読んでいる項目（見出しが上の端を越えた項目。いちばん下まで送ったら最後の項目）を左の列に伝える
+  useLayoutEffect(() => {
+    const box = lane.current;
+    const scroller = box?.closest<HTMLElement>('.settings-content');
+    if (!box || !scroller) return;
+    const read = () => {
+      if (performance.now() < lockedUntil.current) return;
+      const targets = stacked.split(' ').flatMap(sectionId => {
+        const node = sectionNodes.current.get(sectionId);
+        return node ? [{ id: sectionId, node }] : [];
+      });
+      const edge = scroller.getBoundingClientRect().top + READING_EDGE;
+      const visible = targets.filter(target => target.node.getBoundingClientRect().bottom > edge);
+      const passed = visible.find(target => target.node.getBoundingClientRect().top <= edge);
+      const bottom = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      const reading = bottom ? targets.at(-1) : passed ?? visible[0] ?? targets.at(-1);
+      if (reading) onRead(reading.id);
+    };
+    scroller.addEventListener('scroll', read, { passive: true });
+    return () => scroller.removeEventListener('scroll', read);
+  }, [stacked, onRead]);
+
   return <PlusPageContext.Provider value={page}>
-    {desktopRow && <section id={desktopRow[2]} aria-label={entry?.label ?? t(desktopRow[3])}>
-      {body || <PlusBrowserPage t={t} />}
-    </section>}
-    <section id="frameSettingBody" hidden={!body || Boolean(desktopRow)}>
-      {body && !desktopRow && body}
+    {sections.length > 0 && <div className="settings-lane" ref={lane}>
+      {sections.map(section => {
+        const icon = <SettingsIcon name={section.id} />;
+        // 範囲の帯の中では、印は帯が見出しの前に置く
+        const heading = (withIcon: boolean) => <h3 className="settings-heading" tabIndex={-1} ref={keep(headingNodes.current, section.id)}>
+          {withIcon && icon}{section.label}
+        </h3>;
+        return <section key={section.id} id={section.panel} className="settings-section" data-section={section.id} aria-label={section.label}
+          ref={keep(sectionNodes.current, section.id)}>
+          {section.scopes
+            ? <ScopedSection scopes={section.scopes} source={desktopSettings?.scope} folders={folders}
+              title={heading(false)} icon={icon} heading={heading(true)}>
+              {section.body}
+            </ScopedSection>
+            : <>{heading(true)}{section.body}</>}
+        </section>;
+      })}
+    </div>}
+    <section id="frameSettingBody" className="settings-lane" hidden={!solo}>
+      {solo}
     </section>
   </PlusPageContext.Provider>;
 }
@@ -174,8 +295,30 @@ export function AppFrame(props: AppFrameProps) {
   const label = area?.label ?? t('app.settings');
   const settingId = route.path[0];
   const setting = settings.find(entry => entry.id === settingId);
-  const settingRow = settingsPages.find(([id]) => id === settingId);
-  const settingLabel = setting?.label ?? (settingRow ? t(settingRow[3]) : t('app.settings'));
+  // 固定の行の項目は分類ごとに 1 枚のページなので、見出しは分類の名前。登録された項目はその項目の名前
+  const settingGroup = settingsGroups.find(([, , rows]) => rows.some(([id]) => id === settingId));
+  const settingLabel = settingGroup ? t(settingGroup[1]) : setting?.label ?? t('app.settings');
+  const open = route.area === 'settings' ? settingId : undefined;
+  const [jump, setJump] = useState<SettingsJump>();
+  const [reading, setReading] = useState<{ open?: string; id: string }>();
+  const current = reading && reading.open === open ? reading.id : undefined;
+  const onRead = useCallback((id: string) => setReading(prev => prev && prev.open === open && prev.id === id ? prev : { open, id }), [open]);
+  // 2 段目の行を押したとき。同じ分類の項目なら、開いている 1 枚のページの中をその見出しまで送る（開いた項目も移す）
+  function onJump(id: string) {
+    const scroller = outlets.settingsBody.closest<HTMLElement>('.settings-content');
+    if (!scroller || !settingsPages.some(([rowId]) => rowId === id)) {
+      onNavigate({ area: 'settings', path: [id] });
+      if (narrow) onListChange(false);
+      return;
+    }
+    const same = categoryOf(id, settings) === categoryOf(open, settings);
+    const from = scroller.scrollTop;
+    if (open !== id || route.path.length > 1) onNavigate({ area: 'settings', path: [id] });
+    // 開いた項目が変わると、本文は上の端へ戻される（web/onboarding.mjs）。同じページの中では、元の位置から滑らかに動かす
+    if (same) scroller.scrollTop = from;
+    setJump(prev => ({ id, smooth: same, n: (prev?.n ?? 0) + 1 }));
+    if (narrow) onListChange(false);
+  }
   const section: FrameSectionProps = {
     path: route.path, active: true,
     navigate: path => onNavigate({ area: route.area, path }),
@@ -189,7 +332,7 @@ export function AppFrame(props: AppFrameProps) {
   return <>
     {createPortal(<Rail {...props} areas={areas.filter(item => !item.requiresPlus || (props.plus.connected && (item.id !== 'pages' || props.pagesReady)))} />, outlets.rail)}
     {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
-    {createPortal(<SettingsNavigation {...props} settings={settings} />, outlets.settingsNav)}
+    {createPortal(<SettingsNavigation {...props} settings={settings} current={current} onJump={onJump} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}
     </section>, outlets.list)}
@@ -205,6 +348,6 @@ export function AppFrame(props: AppFrameProps) {
       <h2>{settingLabel}</h2>
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
-    {createPortal(<SettingsPanels {...props} settings={settings} />, outlets.settingsBody)}
+    {createPortal(<SettingsPanels {...props} settings={settings} jump={jump} onRead={onRead} />, outlets.settingsBody)}
   </>;
 }
