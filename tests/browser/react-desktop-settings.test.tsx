@@ -92,9 +92,13 @@ test('memory reads on opening and removes its transport subscription on leaving'
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
-function ScopedDelegation({ Body, invoke }: { Body: React.ComponentType<typeof section>; invoke: (op: string, args?: Record<string, unknown>) => Promise<any> }) {
+function ScopedDelegation({ Body, invoke, folderList = [{ id: 'D:/work/a', path: 'D:/work/a', name: 'a' }] }: {
+  Body: React.ComponentType<typeof section>;
+  invoke: (op: string, args?: Record<string, unknown>) => Promise<any>;
+  folderList?: { id: string; path: string; name: string }[];
+}) {
   const source = useMemo(() => ({ invoke }), [invoke]);
-  const folders = { folders: [{ id: 'D:/work/a', path: 'D:/work/a', name: 'a' }], suggestions: [], add: vi.fn() };
+  const folders = { folders: folderList, suggestions: [], add: vi.fn() };
   return <ScopedSection scopes={['account', 'host', 'folder']} source={source} folders={folders} title="delegation" icon={null} heading={null}>
     <Body {...section} />
   </ScopedSection>;
@@ -155,4 +159,43 @@ test('delegation reads and writes the layer chosen in the scope band, and the po
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'account' })));
   await waitFor(() => expect(screen.queryAllByRole('button', { name: 'pattern.settingRow.resetToDefaultWithValue' })).toHaveLength(0));
   expect(screen.queryByText('routing.settings.policyTitle')).toBeNull();
+});
+
+test('delegation does not read while no folder is chosen, and shows the choose-a-folder state', async () => {
+  const defaults = {
+    enabled: true, judge: 'none', avoidPercent: 80, paceLimit: 1.2,
+    levels: [{ id: 't1', name: '' }], kinds: [{ id: 'trivial', name: '', desc: '' }],
+    table: { trivial: ['t1', 't1', 't1'] }, tiers: { t1: [] }, efforts: { t1: { '*': 'low' } },
+  };
+  // フォルダーが 1 つも無いと、フォルダーの範囲を選んでも folder は無い（読むと core が「フォルダーが要る」と断る）
+  const invoke = vi.fn(async (op: string, args: Record<string, any> = {}) => {
+    if (op === 'settings.get' && args.scope === 'folder') throw new Error('folder: required for scope folder');
+    if (op === 'settings.get') return { value: defaults, default: defaults, source: 'default' };
+    return { ok: true };
+  });
+  const request = vi.fn(async (command, args) => {
+    if (command === 'delegationRouting') return { settings: defaults, defaults, candidates: [], key: { hasKey: true } };
+    if (command === 'invoke' && args.op === 'apiKeys.list') return { keys: [] };
+    throw new Error(command);
+  });
+  const operations = createDelegationPageOperations({ request, subscribe: () => () => {} });
+  const source = {
+    operations, labelOf: (id: string) => id, modelName: vi.fn(), modelsOf: vi.fn(), agents: () => [],
+    openPage: vi.fn(), showMenu: vi.fn(), openConns: vi.fn(), openAccount: vi.fn(), recheckEndpoint: vi.fn(),
+    loadEfforts: vi.fn(), createCandidateUsage: vi.fn(), workingDirectory: () => '',
+  };
+  const entry = desktopSettingsEntries({ delegation: source }, t).find(item => item.id === 'delegation');
+  const Body = await entry!.loadBody!();
+  render(<ScopedDelegation Body={Body as any} invoke={invoke} folderList={[]} />);
+  await screen.findByRole('switch', { name: 'routing.settings.enable' });
+  const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.scope-header-bar-seg button')];
+  fireEvent.click(seg()[2]);
+  await screen.findByText('routing.settings.folderPick');
+  expect(invoke.mock.calls.some(([op, args]) => op === 'settings.get' && (args as any).scope === 'folder')).toBe(false);
+  expect(screen.queryByText(/required for scope folder/)).toBeNull();
+  expect(screen.queryByRole('switch', { name: 'routing.settings.enable' })).toBeNull();
+  // この PC へ戻れば、もとの画面が読める
+  fireEvent.click(seg()[1]);
+  await screen.findByRole('switch', { name: 'routing.settings.enable' });
+  expect(screen.queryByText('routing.settings.folderPick')).toBeNull();
 });

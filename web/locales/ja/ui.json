@@ -4665,11 +4665,14 @@
       "lowHeadroom": "余裕が少ない（{{reason}}）",
       "avoid": "後回しにする使用率（5時間以外）",
       "avoidUnit": "% 以上",
+      "avoidValue": "{{value}}%",
       "pace": "週次のペース",
       "paceUnit": "倍を超えたら後回し",
+      "paceValue": "{{value}} 倍",
       "saveFailed": "保存できませんでした: {{error}}",
       "loadFailed": "読み込めませんでした: {{error}}",
       "loading": "読み込んでいます",
+      "folderPick": "上の帯でフォルダーを選ぶと、そのフォルダーだけの設定を変えられます。",
       "retry": "再試行"
     }
   },

@@ -275,9 +275,13 @@ function KindTable({ data, source, save, t }: {
   </div>;
 }
 
+// i18n-dynamic: routing.settings.avoidValue
+// i18n-dynamic: routing.settings.paceValue
 export function DelegationSettings({ source, t }: { source: DelegationSettingsSource; t: Translate }) {
   const { operations } = source;
   const settingScope = useSettingScope();
+  // フォルダーを 1 つも選んでいないとき（フォルダーの行が 1 つも無い）は読まない（読むと「フォルダーが要る」で本文が消える）
+  const folderMissing = settingScope?.scope === 'folder' && !settingScope.folder;
   const editor = useMemo(() => operations.createEditor(settingScope), [operations, settingScope]);
   const snapshot = useSyncExternalStore(editor.store.subscribe, editor.store.getState);
   const data = editor.value(snapshot);
@@ -322,10 +326,11 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   }, [editor, saveFailed]);
   const readUsage = useCallback(() => refresh(true), [refresh]);
   useEffect(() => {
+    if (folderMissing) return;
     const unsubscribe = operations.subscribe((change?: string) => void refresh(change === 'usage' || change === 'endpoints'));
     void refresh();
     return () => { readKeysVersion.current++; unsubscribe(); };
-  }, [operations, refresh]);
+  }, [operations, refresh, folderMissing]);
 
   const settings = data?.settings;
   const scope = settingScope?.scope ?? 'host';
@@ -346,6 +351,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const lacksCandidates = !candidates.some((candidate: { usable: boolean }) => candidate.usable);
   const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
+  if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} aria-busy={!settings && !error}>
     <SettingRow className="nf-row" label={t('routing.settings.enable')} source={rowSource}
       toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
@@ -402,13 +408,13 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
             <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
             <div className="rt-policy">
               {([
-                ['avoidPercent', t('routing.settings.avoid'), t('routing.settings.avoidUnit'), 1, 100, 1],
-                ['paceLimit', t('routing.settings.pace'), t('routing.settings.paceUnit'), 0.1, 10, 0.1],
-              ] as const).map(([key, label, unit, min, max, step]) => {
+                ['avoidPercent', t('routing.settings.avoid'), t('routing.settings.avoidUnit'), 1, 100, 1, 'avoidValue'],
+                ['paceLimit', t('routing.settings.pace'), t('routing.settings.paceUnit'), 0.1, 10, 0.1, 'paceValue'],
+              ] as const).map(([key, label, unit, min, max, step, valueKey]) => {
                 const value = settings[key];
                 const defaultValue = data.defaults[key];
                 const changed = value !== defaultValue;
-                const resetLabel = t('pattern.settingRow.resetToDefaultWithValue', { value: `${defaultValue}${unit}` });
+                const resetLabel = t('pattern.settingRow.resetToDefaultWithValue', { value: t(`routing.settings.${valueKey}`, { value: String(defaultValue) }) });
                 return <label className="mp-field rt-number" key={key}>
                   <span>{label}</span>
                   <span className="rt-number-row">

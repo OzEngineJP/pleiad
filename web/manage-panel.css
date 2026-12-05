@@ -181,7 +181,7 @@
 .rt-policy{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 16px}
 .rt-policy .mp-field{margin-top:6px}
 .rt-number-row{display:flex;align-items:center;gap:8px}
-.mp-field .rt-number-row input:not([type=checkbox]){width:90px;flex:none}
+.mp-field .rt-number-row input:not([type=checkbox]){width:90px;flex:none;border:1px solid var(--line-strong);border-radius:var(--r-s);background:var(--surface-1)} /* allow-border: 数値の欄は枠で入力できる所だと分かる */
 .rt-unit{font-size:var(--fs-s);color:var(--ink-weak)}
 /* 設定 › リモート（web/remote.mjs・web/remote-hosts.mjs・web/remote-parts.mjs）と 設定 › アプリ情報・更新 › 常駐（web/resident-settings.mjs）。
    タブの行・スイッチの行・まとまり・一覧の行・詳しい画面・＋ の流れのダイアログ・承認のダイアログ */

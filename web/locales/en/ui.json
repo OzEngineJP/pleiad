@@ -4779,11 +4779,14 @@
       "lowHeadroom": "Low headroom ({{reason}})",
       "avoid": "Defer at usage (except 5h)",
       "avoidUnit": "% or more",
+      "avoidValue": "{{value}}%",
       "pace": "Weekly pace",
       "paceUnit": "× or faster defers",
+      "paceValue": "{{value}}×",
       "saveFailed": "Couldn't save: {{error}}",
       "loadFailed": "Couldn't load: {{error}}",
       "loading": "Loading",
+      "folderPick": "Choose a folder from the bar above to change the settings for that folder only.",
       "retry": "Retry"
     }
   },
