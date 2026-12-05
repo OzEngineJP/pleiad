@@ -103,7 +103,7 @@ export default async function (t) {
           return { text: JSON.stringify(answer), usage: null, callId: `call-${prompts.length}` };
         },
       };
-      const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) }, memory, host, clock,
+      const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) }, memory, host, clock, readPrefs: () => host.store.getPrefs(),
         readMessages: async (id) => sessions.get(id)?.messages ?? [], listSessions: async () => [...sessions].map(([id, row]) => ({ id, backend: 'fake', lastModified: row.lastModified, bot: { botId: OWL, kind: 'dm' } })),
         workspaceOf: (cwd) => cwd });
       stack.push(async () => { learner.close(); memory.stop(); await channels.close(); });

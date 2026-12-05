@@ -87,7 +87,8 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   endpoint: string,                                     // bot のエージェントの互換の接続先の id（'' = 公式）。capabilities.compatEndpoints の backend でだけ効き、選ぶと account より先に使う。backend を替えると ''・替えるとモデルとエフォートも ''。変えるのは bots.setAccount（human-only）だけ
  *   folders: { path: string, access: 'rw'|'ro' }[],       // 先頭が既定の作業場所。書き込みの範囲を限れないモードでは「すべてのフォルダー」。bots.update の欄（足すのは広げる向き = guarded）
  *   sendToOthers: boolean,                                // 既定 true（P3 の sessions.send。bot に束縛された主体のときだけ確かめる。ON にするのは広げる向き = bots.update が guarded）
- *   pulse: { on: boolean, everyMin: number, backend: string, model: string, channelId: string },   // 心拍。既定は on: false。everyMin = 既定の間隔（5〜60 分）、backend・model = 安いモデル（空なら memoryLearnBackend）、channelId = 自律の行き先の「家」のチャンネル（空なら入っている最初のチャンネル）
+ *   pulse: { on: boolean, everyMin: number, backend: string, model: string, channelId: string },   // 心拍。既定は on: false。everyMin = 既定の間隔（5〜60 分）、backend・model = 安いモデル（空なら memory.backend）、channelId = 自律の行き先の「家」のチャンネル（空なら入っている最初のチャンネル）
+ *   memory: { autoLearn: boolean, paused: boolean, at: string, backend: string, since: number },   // 記憶の自動整理（bot ごと。以前は全体の memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend）。既定は止めたまま。at = HH:MM（既定 02:00）、backend = 整理に使うエージェント（空なら会話の既定）、since = 入れた時刻（ms。これより前の発言は読まない）
  *   dmChannelId: string, dmSessionId: string|null,
  *   deletionPending?: boolean,                           // 削除途中の再試行用。新しい活動は受け付けない
  *   createdAt: number, updatedAt: number }} Bot */

@@ -136,7 +136,7 @@ function parseAnswer(raw) {
 /** 付け直しの変更記録に残す名前（その日の夜の整理。記録から前後を辿って戻せる） */
 const nightlyMigration = (at) => `nightly:${new Date(at).toISOString().slice(0, 10)}`;
 
-export function createMemoryLearner({ dataDir, channels, bots, memory, brain = null, host, clock, readPrefs: storedPrefs = () => host.store.getPrefs(),
+export function createMemoryLearner({ dataDir, channels, bots, memory, brain = null, host, clock, readPrefs: storedPrefs = null,
   listSessions = null, readMessages = null, ask = null, now = () => clock.now(), cwdOf = null, workspaceOf = canonicalWorkspace } = {}) {
   let state = emptyState();
   let timer = null;
@@ -157,13 +157,37 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     ['meta', 'lastRunAt', s.lastRunAt],
     ['meta', 'status', s.status],
   ];
+  /**
+   * 夜の整理の設定は bot ごと（bot.memory。core/bots/store.mjs の normalizeBotMemory）。ここで、全体の設定と同じ形の 4 つのキーに畳む:
+   * 1 つでも自動で整理する bot（autoLearn）があれば ON・その全部が止まっていれば paused・時刻は動いている bot でいちばん早いもの・
+   * 世代（memoryLearnFrom）はそれらの since の最大・追いかけない下限（memoryLearnFloor）は最小。
+   * 世代は bot ごとではなく学習全体で 1 つ: 動いている bot のどれかを OFF→ON にすると世代が上がり、ほかの bot の実行中の整理も中止され（記録は壊れない）、
+   * 止まっていた状態（halt）も解ける。発言を読む範囲は LOOKBACK（since では絞らない）なので、bot の since は「その bot を ON にした時刻より前に静かになったスレッドは追いかけない」判定にだけ効く。
+   * 動いている bot（learnBots: id → memory）だけが読む発言・書く層になる。全体の設定（prefs の memoryAutoLearn など）はもう読まない（消さない）。
+   * 試験が readPrefs を渡したときは、渡された値をそのまま全体の設定として使い、bot では絞らない
+   */
+  async function botPrefs() {
+    const prefs = await host.store.getPrefs();
+    const rows = (await bots.list()).filter((bot) => !bot.plain && bot.memory?.autoLearn === true);
+    const live = rows.filter((bot) => bot.memory.paused !== true);
+    const sinces = live.map((bot) => timeOf(bot.memory.since));
+    return { ...prefs,
+      memoryAutoLearn: rows.length > 0, memoryLearnPaused: rows.length > 0 && live.length === 0,
+      memoryLearnAt: [...live, ...rows].map((bot) => bot.memory.at).sort()[0] ?? DEFAULT_LEARN_AT,
+      memoryLearnBackend: live.map((bot) => bot.memory.backend).find(Boolean) ?? '',
+      memoryLearnFrom: sinces.length ? Math.max(...sinces) : 0, memoryLearnFloor: sinces.length ? Math.min(...sinces) : 0,
+      learnBots: new Map(live.map((bot) => [bot.id, bot.memory])) };
+  }
   async function readPrefs() {
-    const prefs = await storedPrefs();
+    const prefs = storedPrefs ? await storedPrefs() : await botPrefs();
     const gate = host.botEnablement;
     if (!gate) return prefs;
     if (!await gate.allowed()) return { ...prefs, memoryAutoLearn: false };
-    return { ...prefs, memoryLearnFrom: Math.max(timeOf(prefs.memoryLearnFrom), gate.since()) };
+    const since = gate.since();
+    return { ...prefs, memoryLearnFrom: Math.max(timeOf(prefs.memoryLearnFrom), since), memoryLearnFloor: Math.max(timeOf(prefs.memoryLearnFloor ?? prefs.memoryLearnFrom), since) };
   }
+  /** 追いかけない下限（予定の回の確かめ・次の予定の見立てに使う）。bot ごとの設定では動いている bot の since の最小 */
+  const floorOf = (prefs) => timeOf(prefs.memoryLearnFloor ?? prefs.memoryLearnFrom);
 
   async function save() {
     const rows = open();
@@ -361,7 +385,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   }
 
   // mayWrite: 各書き込みの直前に確かめる（OFF→ON が短時間にあっても、OFF 前の世代の AI 結果を書かない）
-  async function writeCandidates(candidates, items, response, existing, onlyBot = null, mayWrite = async () => true, runId) {
+  async function writeCandidates(candidates, items, response, existing, onlyBot = null, mayWrite = async () => true, runId, learnBots = null) {
     const author = { kind: 'bot', botId: LEARNER_ID };
     const sessions = {
       read: async (id) => messagesOf(knownRows.get(id) ?? { id, backend: (await host.store.get(id)).backend }),
@@ -378,6 +402,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const sources = [...refs.map((n) => sourceOf(items[n])), ...refs.flatMap((n) => items[n].aiContext ? [sourceOf(items[n].aiContext)] : [])].slice(0, 8);
       const layer = candidate.layer;
       if (onlyBot && layer !== onlyBot) continue;
+      if (learnBots && !learnBots.has(layer)) continue;   // 自動で整理していない bot の層には書かない
       // 学んだことは、その発言を受けた bot の層にだけ書く（引いた発言のどれも、その bot へのものでなければ捨てる）
       if (!onlyBot && !refs.some((n) => items[n].botId === layer || items[n].botIds?.includes(layer))) continue;
 
@@ -447,7 +472,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    * 返りの memories は新しい記憶・書き換え（従来どおり）、tiers は渡した記憶の段の付け直し。同じ文・忘れた記憶かどうかは全件を見る memory.write が調べる。
    * 返りは { changed（書いた記憶の数）, retiered（段を付け直した数） }
    */
-  async function process(items, prefs, mayWrite, tierBudget = { left: NIGHTLY_TIER_CHANGES }, runId) {
+  async function process(allItems, basePrefs, mayWrite, tierBudget = { left: NIGHTLY_TIER_CHANGES }, runId) {
+    // bot ごとの設定のとき: 自動で整理している bot に向けた発言だけを読み（それ以外は読み飛ばす）、整理の AI は読む bot の設定の接続先を使う
+    const learnBots = basePrefs.learnBots ?? null;
+    const items = learnBots ? allItems.filter((item) => [item.botId, ...(item.botIds ?? [])].some((id) => id && learnBots.has(id))) : allItems;
+    const backendOf = learnBots ? items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).map((id) => learnBots.get(id)?.backend).find(Boolean) : null;
+    const prefs = backendOf ? { ...basePrefs, memoryLearnBackend: backendOf } : basePrefs;
     const resolver = placeResolver();
     const workspaces = [];
     for (const id of new Set(items.map((item) => item.sessionId).filter(Boolean))) {
@@ -477,7 +507,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     if (!(await mayWrite())) return { changed: 0, retiered: 0 };   // memory.list の await 中に OFF/停止/世代替わりがあり得るので、ask の直前に確かめ直す
     const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayWrite);
     const answer = parseAnswer(typeof response === 'string' ? response : response.text);
-    let changed = await writeCandidates(answer.memories, items, response, picked.entries, null, mayWrite, runId);
+    let changed = await writeCandidates(answer.memories, items, response, picked.entries, null, mayWrite, runId, learnBots);
     for (const change of (Array.isArray(answer.concerns) ? answer.concerns : []).slice(0, concerns.length)) {
       if (!['resolved', 'dropped'].includes(change?.status) || !Array.isArray(change.sourceIndexes)) continue;
       const loop = concerns.find((l) => l.id === change.id && l.botId === change.botId);
@@ -502,6 +532,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const prefs = await readPrefs();
     const gen = genOf(prefs);
     if (state.status.halted || !episodeSummaryAllowed(prefs)) return null;   // OFF/停止中は AI の呼び出しを始めない
+    if (prefs.learnBots && !prefs.learnBots.has(botId)) return null;   // その bot が自動で整理していなければ、要約もしない
     const human = posts.filter((p) => p.author?.kind === 'human' && !p.taint && !p.deletedAt && p.text?.trim());
     if (!human.length) return null;
     const items = human.map((p) => ({ kind: 'post', channelId, threadId, postId: p.id, text: p.text, at: p.at ?? 0 }));
@@ -671,7 +702,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     }
     const due = previousDue(now(), prefs.memoryLearnAt);
     // ON にした時刻（memoryLearnFrom）より前の予定分は追いかけない。有効化直後に未処理分が走らないように
-    const floor = Math.max(state.lastRunAt || 0, timeOf(prefs.memoryLearnFrom));
+    const floor = Math.max(state.lastRunAt || 0, floorOf(prefs));
     if (floor && floor >= due) return { skipped: 'notDue' };
     // 旧キーの「止める」（memoryLearnPaused）は別の理由で残す。主スイッチが OFF なら off
     if (prefs.memoryLearnPaused === true) return noteSkip(due, 'paused');
@@ -711,7 +742,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const at = now();
     const time = cleanTime(prefs.memoryLearnAt);
     const due = previousDue(at, time);
-    const floor = Math.max(state.lastRunAt || 0, timeOf(prefs.memoryLearnFrom));
+    const floor = Math.max(state.lastRunAt || 0, floorOf(prefs));
     const overdue = !floor || floor < due;
     const failure = state.status.failure;
     const halted = state.status.halted ?? null;
