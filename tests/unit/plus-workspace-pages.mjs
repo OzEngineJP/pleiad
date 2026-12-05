@@ -47,8 +47,11 @@ async function workspaceSwitchTests(t) {
   const failing = new Set();
   let account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
   const real = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
+  // GET /v1/account の答え（表示名を含む）。偽の Plus はこの試験の券から uid を読めないので、ここで返す
+  let profile = { uid: 'user-1', email: 'user@example.com', status: 'plus' };
   const session = { status: async () => account, client: { request: (method, requestPath, options) => failing.has(requestPath)
-    ? Promise.reject(new PlusError({ status: 503, code: 'unavailable' })) : real.request(method, requestPath, options) } };
+    ? Promise.reject(new PlusError({ status: 503, code: 'unavailable' }))
+    : requestPath === '/v1/account' ? Promise.resolve(profile) : real.request(method, requestPath, options) } };
   const relay = () => createPlusWorkspacePages({ session, selection: createWorkspaceSelection({ file }) });
   const code = async promise => promise.then(() => undefined, error => relayErrorOf(error).code);
   try {
@@ -56,7 +59,25 @@ async function workspaceSwitchTests(t) {
     const only = await pages.run('workspaces', {});
     t.ok('ワークスペースが 1 つだけなら、一覧は個人の 1 件（key は uid と tenant の組）',
       only.items.length === 1 && only.items[0].id === fake.state.tenantId && only.items[0].group === 'personal'
-      && only.current === fake.state.tenantId && only.key === 'user-1:' + fake.state.tenantId && only.email === 'user@example.com');
+      && only.current === fake.state.tenantId && only.key === 'user-1:' + fake.state.tenantId && only.email === 'user@example.com'
+      && !Object.hasOwn(only, 'displayName'));
+
+    // 個人の所の頭文字に使う表示名。ブラウザー版と同じく、表示名があれば渡し、無い・使えない・読めないときはメールだけ
+    profile = { ...profile, displayName: '  Hanako Yamada ' };
+    const named = await pages.run('workspaces', {});
+    t.ok('Plus のアカウントに表示名があれば、一覧に表示名（前後の空白を落とす）とメールの両方が載る',
+      named.displayName === 'Hanako Yamada' && named.email === 'user@example.com');
+    profile = { ...profile, displayName: 'x'.repeat(41) };
+    const tooLong = await pages.run('workspaces', {});
+    profile = { ...profile, uid: 'user-2', displayName: 'Taro Suzuki' };
+    const otherUser = await pages.run('workspaces', {});
+    profile = { uid: 'user-1', email: 'user@example.com', status: 'plus', displayName: 'Hanako Yamada' };
+    failing.add('/v1/account');
+    const unreadable = await pages.run('workspaces', {});
+    failing.clear();
+    t.ok('表示名が長すぎる・別の人のアカウントの答え・アカウントが読めないときは、表示名を載せず一覧は出す（頭文字はメール）',
+      [tooLong, otherUser, unreadable].every(list => !Object.hasOwn(list, 'displayName') && list.email === 'user@example.com'
+        && list.items.length === 1));
 
     const acme = fake.addWorkspace({ name: 'Acme', role: 'owner' });
     const beta = fake.addWorkspace({ name: 'Beta', role: 'member' });

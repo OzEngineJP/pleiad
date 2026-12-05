@@ -89,6 +89,73 @@ test('a failed switch keeps the workspace and says so; the browser (reload) leav
   expect(browser.scope.getSnapshot()).toBe(0);
 });
 
+test('choosing again before the host answered keeps the later choice: an answer to an earlier one that comes back last is dropped', async () => {
+  const beta: WorkspaceItem = { ...acme, id: 'beta', name: 'Beta' };
+  /** A slow host: it keeps the choices in the order they came, and each answer comes back when the test says so */
+  function slowHost() {
+    let current = 'me';
+    const answers = new Map<string, Array<(ok: boolean) => void>>();
+    const request = vi.fn((operation: string, input: Record<string, unknown> = {}) => {
+      if (operation === 'workspaces') return Promise.resolve({ key: `user-1:${current}`, current, items: [personal, acme, beta] });
+      const id = String(input.id);
+      current = id;
+      return new Promise((resolve, reject) => answers.set(id, [...answers.get(id) ?? [], ok => ok
+        ? resolve({ key: `user-1:${id}`, current: id }) : reject(Object.assign(new Error('nope'), { code: 'UNAVAILABLE' }))]));
+    });
+    const answer = (id: string, ok = true) => { for (const settle of answers.get(id) ?? []) settle(ok); answers.delete(id); };
+    const selects = () => request.mock.calls.filter(([operation]) => operation === 'selectWorkspace').length;
+    return { selects, answer, store: createWorkspaceSwitcher({ requestWorkspace: request }) };
+  }
+
+  // Acme, then Beta: Beta answers first, Acme's answer comes back after it
+  const { answer, store } = slowHost();
+  await store.refresh();
+  const toAcme = store.select('acme');
+  const toBeta = store.select('beta');
+  answer('beta');
+  await toBeta;
+  expect(store.getState()).toMatchObject({ current: 'beta', failed: false });
+  answer('acme');
+  await toAcme;
+  expect(store.getState()).toMatchObject({ current: 'beta', failed: false });
+  expect(store.scope.getSnapshot()).toBe(1);
+  await store.refresh();
+  expect(store.getState().current).toBe('beta');
+  expect(store.scope.getSnapshot()).toBe(1);
+
+  // an earlier switch that fails after the later one went through does not say the switch failed
+  const failing = slowHost();
+  await failing.store.refresh();
+  const first = failing.store.select('acme');
+  const second = failing.store.select('beta');
+  failing.answer('beta');
+  await second;
+  failing.answer('acme', false);
+  await first;
+  expect(failing.store.getState()).toMatchObject({ current: 'beta', failed: false });
+
+  // choosing the one already asked for asks nothing more
+  const twice = slowHost();
+  await twice.store.refresh();
+  const once = twice.store.select('acme');
+  await twice.store.select('acme');
+  expect(twice.selects()).toBe(1);
+  twice.answer('acme');
+  await once;
+  expect(twice.store.getState().current).toBe('acme');
+
+  // choosing the shown one while another switch is under way goes back to it
+  const back = slowHost();
+  await back.store.refresh();
+  const away = back.store.select('acme');
+  const stay = back.store.select('me');
+  back.answer('me');
+  await stay;
+  back.answer('acme');
+  await away;
+  expect(back.store.getState()).toMatchObject({ current: 'me', failed: false });
+});
+
 test('another account or a lost workspace seen on a later ask advances the scope; the same one does not', async () => {
   const { transport, state } = host([personal, acme], { current: 'acme' });
   const store = createWorkspaceSwitcher(transport);

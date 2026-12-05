@@ -116,6 +116,36 @@ test('opening the storage setting goes to Plus\'s plus-storage item inside the f
   expect(loadSession).toHaveBeenCalledTimes(1);
 });
 
+// The organization billing item in the frame belongs to the organization Plus chose when the page loaded. Paying for a workspace just
+// made (the switcher's "支払いの画面を開く") names that organization, and must not land on the billing of another one
+test('opening billing for a named organization goes to that organization\'s destination, not to the frame\'s billing item of another one', async () => {
+  const owner = (id: string) => ({ id, kind: 'organization', role: 'owner' });
+  const loadSession = vi.fn(async () => ({ manifest: { api: { settings: 1 } }, tenant: owner('tenant-a'),
+    account: { appApi: { settings: 1 }, billingEnabled: true, tenants: [{ id: 'tenant-p', kind: 'personal', role: 'owner' }, owner('tenant-a'), owner('tenant-new')] } }));
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(url); return { ok: false, status: 503 }; }));
+  const { frame, store } = startFrame({ loadSession });
+  frame.plus(account());
+  const route = () => store.getState().frame.route;
+  store.setState(({ frame }) => ({ frame: { ...frame, settings: ['plus-account', 'plus-billing', 'plus-organization', 'plus-organization-billing']
+    .map(id => ({ id, label: id, group: 'plus', contract: true, loadBody: async () => () => {} })) as never } }));
+
+  // the organization is named: Plus is asked for that organization's billing page (the refused navigation here stops before the page moves)
+  await expect(frame.openPlusBrowserSettings('billing', 'organization', 'tenant-new')).rejects.toThrow('Plus settings navigation failed');
+  expect(route().area).not.toBe('settings');
+  expect(asked).toHaveLength(1);
+  const path = new URLSearchParams(asked[0].split('?')[1]).get('path') ?? '';
+  expect(path.startsWith('/settings/billing?')).toBe(true);
+  expect(new URLSearchParams(path.split('?')[1]).get('tenant')).toBe('tenant-new');
+
+  // the rows of the Pleiad Plus page name no organization: their billing items still open in the frame, as before
+  await frame.openPlusBrowserSettings('billing', 'organization');
+  expect(route()).toEqual({ area: 'settings', path: ['plus-organization-billing'] });
+  await frame.openPlusBrowserSettings('billing', 'personal');
+  expect(route()).toEqual({ area: 'settings', path: ['plus-billing'] });
+  expect(asked).toHaveLength(1);
+});
+
 test('profileChanged drops an invalid name and does nothing while signed out', () => {
   const { frame, plus } = startFrame();
   frame.profileChanged('花子'); // not signed in yet

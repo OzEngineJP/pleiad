@@ -9,6 +9,7 @@
 // ローカルの SQLite のページはここを通らない（画面から見えない）。ファイルは消さず動かさない。
 import { WorkspaceError, requireValue } from '../workspace-data-core/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
+import { validDisplayName } from '../../web/plus-profile.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
@@ -101,11 +102,14 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   /** 切り替えの一覧。いつも Plus に聞き直す（組織に入った・外れた・共有された、をすぐ映す） */
   async function workspaces() {
     const uid = await signedInUid();
-    const tenants = await listTenants();
+    // 個人の所の頭文字に使う表示名は、ここで GET /v1/account から読む（ブラウザー版は GET /session の値を使う）。ホストの session は
+    // 表示名を持たない（持たせると、デスクトップ版のアカウントの丸とメニューの表示まで変わる）。読めなくても一覧は出し、頭文字はメールになる
+    const [tenants, profile] = await Promise.all([listTenants(), request('GET', '/v1/account').catch(() => undefined)]);
     const current = currentTenant(uid, tenants, selection?.get(uid));
     if (!current) throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace unavailable');
     const status = await session.status({ refresh: false });
-    return workspaceList({ uid, email: status?.email, tenants, current: current.id });
+    const displayName = profile?.uid === uid ? validDisplayName(profile.displayName) : undefined;
+    return workspaceList({ uid, email: status?.email, displayName, tenants, current: current.id });
   }
 
   /** 選びを保管して、その所へ切り替える。切り替えられなければ元に戻して誤りを返す */

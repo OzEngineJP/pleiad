@@ -82,6 +82,8 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   let key: string | undefined;
   let pending: Promise<void> | undefined;
   let chosen = 0;
+  /** The workspace the latest switch asks for, while the host has not answered it */
+  let asked: string | undefined;
   const listeners = new Set<() => void>();
   const scopeListeners = new Set<() => void>();
   const set = (next: Partial<WorkspaceSwitcherState>) => {
@@ -126,18 +128,27 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   }
 
   async function select(id: string) {
-    if (id === state.current) return;
-    chosen += 1;
+    // The one shown, or the one a switch still under way asks for. Choosing the shown one while another switch is under way
+    // goes back to it
+    if (id === (asked ?? state.current)) return;
+    const mine = chosen += 1;
+    asked = id;
     set({ failed: false });
     try {
-      await switched(await transport.requestWorkspace('selectWorkspace', { id }) as Switched, id);
+      const answer = await transport.requestWorkspace('selectWorkspace', { id }) as Switched;
+      if (mine !== chosen) return; // chosen again meanwhile: the later choice decides what shows, and an older answer is dropped
+      asked = undefined;
+      await switched(answer, id);
     } catch {
+      if (mine !== chosen) return;
+      asked = undefined;
       set({ failed: true });
     }
   }
 
   async function create(name: string) {
     chosen += 1;
+    asked = undefined;
     set({ failed: false });
     const known = new Set(state.items.map(item => item.id));
     let answer: Switched;
