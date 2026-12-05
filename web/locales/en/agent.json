@@ -2324,7 +2324,7 @@
       "events": "Which events show a notification on this PC (done, reply: a reply is needed, failed; true / false). Only the fields passed are merged. Account scope."
     },
     "compaction": {
-      "auto": "Auto compaction (enabled, the token threshold, and the idle minutes per agent). delegatedHeadroom is the room for a delegated Claude child: it is compacted once its context passes its fixed part (the size of its first request) plus this many tokens (0 = off, otherwise 30000 to 1000000)."
+      "auto": "Auto compaction on or off (enabled, and enabled per agent). The numbers (token threshold, idle minutes, the room for a delegated Claude child) are fixed and cannot be changed; an old value passed for them is ignored."
     },
     "contextRebuild": "At conversation boundaries (after idle time, agent switches), hands over a handoff rebuilt from Pleiad's records instead of a summary (true / false). While on, idle auto compaction is stopped.",
     "confirmAgentSites": "Whether to confirm before the agent's browser opens a new site.",

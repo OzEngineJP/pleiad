@@ -1,7 +1,10 @@
 // 撤去した設定（自動圧縮の数・常駐の続ける設定・更新の自動確認とダウンロード・指示の目安・子の会話の描き方・Chrome の自動許可・コンピューター操作の初回の印）と、
 // プラグインの外部の自動検出を設定にした移行の確かめ。
 //   (a) 前の版が書いた古い値が置き場に残っていても、サーバーは起動して固定の値で動く。値は読まず、消さず、書き込みの後も残る
-//   (b) 外部の検出を使っていた利用者は、更新で黙って外れない（前の版の探し方が設定として書き残される）。新しい利用者は外れたまま。1 回きり
+//   (b) 外部の検出を使っていた利用者は、更新で黙って外れない（前の版の探し方が設定として書き残される）。新しい利用者は外れたまま。1 回きり。
+//       新しい人の最初の起動が途中で落ちても、次の起動で今までの利用者と取り違えない（置き場の印）
+//   (c) 自動圧縮の入切を既定に戻す・壊れた値を直すとき、隠れた古い数（閾値・待ち分・委譲の余裕）を消さない
+//   (d) 前の版で Chrome の自動許可を明示して切っていた人は、更新後も確認する
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +12,9 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { createContextSettings, defaultKind, offKind } from '../../core/context-settings.mjs';
 import { pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED } from '../../core/prefs-migrations.mjs';
+import { usedBeforeOf, FRESH_MARK } from '../../core/data-schema.mjs';
+import { hasHiddenCompaction } from '../../core/compaction-settings.mjs';
+import { autoAllowOf } from '../../core/chrome/connection.mjs';
 
 export const name = 'retired-settings';
 export const title = '撤去した設定の古い値が残っていても固定の値で動き、外部の自動検出を使っていた人は更新で外れない';
@@ -102,6 +108,56 @@ export default async function (t) {
     && !(freshPrefs.migrations ?? []).includes(PLUGIN_SOURCES_PINNED), JSON.stringify(freshPrefs.migrations));
   const freshView = createContextSettings(freshData, path.join(scratch, 'home'));
   t.ok('その人の既定は、どの種類も読み込み元が空', Object.values(sourcesOf(await freshView.read())).every(list => list.length === 0));
+
+  // 新しい人の最初の起動が、データの形を作った後・移行の印を書く前に落ちた: 次の起動で、今までの利用者と取り違えない
+  await fs.writeFile(path.join(freshData, 'prefs.json'), JSON.stringify({ ...freshPrefs, migrations: undefined }));
+  t.ok('新しい置き場には、最初の起動が印を書く', await exists(path.join(freshData, FRESH_MARK)));
+  const s5 = await start(undefined, { AGENT_HOST_DATA: freshData });
+  try { await new Promise(r => setTimeout(r, 200)); } finally { await s5.stop(); }
+  t.ok('途中で落ちた後の 2 回目の起動も、新しい人のまま（外部の探し方を書き残さない）', !(await exists(path.join(freshData, 'context-scans.json')))
+    && !((await readJson(path.join(freshData, 'prefs.json'))).migrations ?? []).includes(PLUGIN_SOURCES_PINNED));
+  // 置き場の判定の関数そのもの
+  const probe = path.join(scratch, 'probe');
+  t.ok('置き場が無ければ新しい人。印を書く', usedBeforeOf(probe) === false && await exists(path.join(probe, FRESH_MARK)));
+  await fs.writeFile(path.join(probe, 'prefs.json'), '{}');
+  await fs.writeFile(path.join(probe, 'data-schema.json'), '{}');
+  await fs.writeFile(path.join(probe, 'pleiad.db'), '');
+  t.ok('印のある置き場は、設定・形式番号・DB が増えても新しい人のまま（2 回呼んでも同じ）', usedBeforeOf(probe) === false && usedBeforeOf(probe) === false);
+  const old = path.join(scratch, 'probe-old');
+  await fs.mkdir(old, { recursive: true });
+  await fs.writeFile(path.join(old, 'prefs.json'), '{}');
+  t.ok('前の版の跡があり印が無い置き場は、今までの利用者。印を書かない', usedBeforeOf(old) === true && !(await exists(path.join(old, FRESH_MARK))));
+
+  // ---- (c) 自動圧縮の入切を戻す・壊れた値を直すとき、隠れた古い数を消さない
+  t.ok('隠れた古い数の有無を見分ける', hasHiddenCompaction(oldPrefs.autoCompaction) && hasHiddenCompaction({ claude: { delayMinutes: 5 } })
+    && !hasHiddenCompaction({ enabled: true, claude: { enabled: true } }) && !hasHiddenCompaction(undefined) && !hasHiddenCompaction([]));
+  const resetData = path.join(scratch, 'reset');
+  await fs.mkdir(resetData, { recursive: true });
+  await fs.writeFile(path.join(resetData, 'prefs.json'), JSON.stringify({ autoCompaction: oldPrefs.autoCompaction }));
+  const s6 = await start(resetData);
+  const c6 = await open({ port: s6.port, token: s6.token, autoAllow: true });
+  try {
+    await c6.cmd('setAutoCompaction', { settings: { enabled: false } });
+    const reset = await c6.cmd('invoke', { op: 'settings.reset', args: { key: 'compaction.auto', scope: 'host' } });
+    const after = await readJson(path.join(resetData, 'prefs.json'));
+    const hostLayer = after.scopes?.host?.autoCompaction;
+    t.ok('入切を既定に戻しても、隠れた古い数（閾値・待ち分・委譲の余裕）は消えない', after.autoCompaction?.minTokens === 60_000 && after.autoCompaction?.delegatedHeadroom === 45_000
+      && after.autoCompaction?.claude?.delayMinutes === 5 && after.autoCompaction?.codex?.delayMinutes === 7
+      && hostLayer?.minTokens === 60_000 && hostLayer?.claude?.delayMinutes === 5, JSON.stringify([reset, after.autoCompaction, hostLayer]));
+    t.ok('戻した後の入切は既定（オン）', after.autoCompaction?.enabled === true && (await c6.cmd('prefs')).autoCompaction.enabled === true);
+  } finally { c6.close(); await s6.stop(); }
+  const brokenData = path.join(scratch, 'broken');
+  await fs.mkdir(brokenData, { recursive: true });
+  await fs.writeFile(path.join(brokenData, 'prefs.json'), JSON.stringify({ autoCompaction: { ...oldPrefs.autoCompaction, enabled: 'x' } }));
+  const s7 = await start(brokenData);
+  try { await new Promise(r => setTimeout(r, 200)); } finally { await s7.stop(); }
+  const repaired = (await readJson(path.join(brokenData, 'prefs.json'))).autoCompaction;
+  t.ok('壊れた入切を既定へ直しても、隠れた古い数は消えない', repaired?.enabled === true && repaired?.minTokens === 60_000 && repaired?.delegatedHeadroom === 45_000
+    && repaired?.claude?.delayMinutes === 5 && repaired?.codex?.delayMinutes === 7, JSON.stringify(repaired));
+
+  // ---- (d) Chrome の確認: 前の版で明示して切っていた人は、更新後も確認する
+  t.ok('明示して切っていた（false）人は確認を続け、それ以外（既定・オン・値なし）は自動で答える',
+    autoAllowOf({ chromeAutoAllow: false }) === false && autoAllowOf({ chromeAutoAllow: true }) === true && autoAllowOf({}) === true && autoAllowOf(undefined) === true);
 
   // 移行の関数そのもの
   const first = pluginSourcesOnce({ migrations: ['x'] }, { pinned: true });

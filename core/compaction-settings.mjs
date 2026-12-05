@@ -43,6 +43,13 @@ export function normalizeCompactionSettings(input = {}) {
   return result;
 }
 
+/** 前の版が書いた隠れた数（minTokens・delegatedHeadroom・delegatedTokens・待ち分）が、保存してある値にあるか */
+export function hasHiddenCompaction(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  if (['minTokens', 'delegatedHeadroom', 'delegatedTokens'].some(key => Object.hasOwn(raw, key))) return true;
+  return IDLE_COMPACTION_AGENTS.some(id => raw[id] && typeof raw[id] === 'object' && Object.hasOwn(raw[id], 'delayMinutes'));
+}
+
 /**
  * 保存する形。今保存してある値（raw）の上に、変えられる項目（enabled）だけを重ねる。
  * 前の版が書いた minTokens・delegatedHeadroom・delayMinutes は消さず、そのまま残す（前の版へ戻しても、その値で動く）

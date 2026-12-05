@@ -52,7 +52,7 @@ import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
 import { createPrReader, basicPr, PR_READ_MAX } from './git-prs.mjs';
 import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
-import { ensureDataSchema, priorUseOf } from './data-schema.mjs';
+import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
 import { eventsNotice, noticeResultParts } from './task-notice-events.mjs';
@@ -94,7 +94,7 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, hasHiddenCompaction, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -212,7 +212,7 @@ import { holderLink } from './holder/link.mjs';
 import { closeAll as closeDataDb } from './db.mjs';
 import { createApprovalIds } from './approval-id.mjs';
 import { createScreencastHub, screencastCommand } from './browser-screencast.mjs';
-import { createChromeConnection } from './chrome/connection.mjs';
+import { createChromeConnection, autoAllowOf } from './chrome/connection.mjs';
 import { chromeLinkEnabled, openChromeLink, shutdownHolderIfIdle } from './chrome/link.mjs';
 import { chromeHomes, readLastUsedProfile } from './chrome/locate.mjs';
 import { parentPortChromeOs } from './chrome/os.mjs';
@@ -305,8 +305,9 @@ const lockWaitedMs = Date.now() - lockFrom;
 if (STARTED_BY_MAIN && lockWaitedMs > 0) console.log(`  [start] got the data lock after ${lockWaitedMs} ms at=${Date.now()}`);
 bootStage('lock');
 // 今までの利用者か: データ置き場に前の版が使った跡（設定・会話の記録の DB・形式番号・形式 1 の JSON）があるか（core/data-schema.mjs）。
-// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見る
-const usedBefore = priorUseOf(store.dataDir);
+// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見て、
+// 新しい置き場には印を書く（最初の起動が途中で落ちても、次の起動がこの版の作ったものを前の版の跡と取り違えない）
+const usedBefore = usedBeforeOf(store.dataDir);
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
@@ -377,8 +378,8 @@ const chromeLink = chromeOs && chromeLinkEnabled({ runtimeRoot: BOOT_ENV.PLEIAD_
   : null;
 const chromeConnection = chromeOs
   ? createChromeConnection({ locate: chromeLocate, os: chromeOs, link: chromeLink, log: line => console.log(`  ${line}`),
-    // Chrome の確認には、いつも自動で答える（設定ではない。答えるのは人が許可した接続と確認なしの会話だけ）。以前の版が残した chromeAutoAllow は読まない
-    autoAllow: async () => true })
+    // Chrome の確認に自動で答える（設定には出さない。答えるのは人が許可した接続と確認なしの会話だけ）。前の版で明示して切っていた人（chromeAutoAllow が false）は今までどおり確認する
+    autoAllow: async () => autoAllowOf(await store.getPrefs()) })
   : null;
 // 人を待つ場面の台帳（接続の許可の案内・ログインなどの依頼。core/chrome/handoff.mjs）。待ちは askPermission の outlivesTurn で出す。
 // control は第 6 段の core/chrome/control.mjs（{ state, onChange }）。中継の後に作られるので、下の chromeControl を作った所で useControl で差し込む
@@ -489,7 +490,8 @@ try {
 } catch (err) {
   console.error('  自動圧縮の保存済み設定が不正です。既定値に戻します:', String(err?.message ?? err));
   compactionSettings = normalizeCompactionSettings();
-  await store.setPref('autoCompaction', compactionSettings).catch(saveError => {   // ops-allow-setpref: 起動時に壊れた保存値を既定へ戻す（設定の一覧が読む前）
+  // 直すのは入切だけ。前の版が書いた数・知らない欄は残す（前の版へ戻したときに効くように）
+  await store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, compactionSettings)).catch(saveError => {   // ops-allow-setpref: 起動時に壊れた保存値を既定へ戻す（設定の一覧が読む前）
     console.error('  自動圧縮の既定値を保存できませんでした:', String(saveError?.message ?? saveError));
   });
 }
@@ -4113,7 +4115,9 @@ async function resetPrefs(keys, backendId, where) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
-  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check });
+  // 自動圧縮は入切だけを戻す。前の版が書いた数（画面に出さず、固定の値で動かしているもの）は、戻した後も残す（前の版へ戻したときに効くように）
+  const keep = { autoCompaction: (old, inherited) => (hasHiddenCompaction(old) ? compactionForSave(old, effectiveCompaction({ autoCompaction: inherited })) : undefined) };
+  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check, keep });
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);

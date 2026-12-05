@@ -37,7 +37,7 @@ import { assertNotGuarded } from "./test-guard.mjs";
 import { openData } from "./data-schema.mjs";
 import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELD } from "./db.mjs";
 import { COMPUTER_APP_LIMIT, computerAppRow, computerUsePrefs } from "../web/computer-prefs.mjs";
-import { HOST, PER_BACKEND_KEYS, importTop, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
+import { ACCOUNT, HOST, PER_BACKEND_KEYS, importTop, layersOf, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
 
 const DIR = defaultDataDir();
 const PREFS = path.join(DIR, "prefs.json");
@@ -325,10 +325,19 @@ export async function setScopedPref(key, value, backendId, { scope = HOST, folde
 /**
  * 範囲の層から keys を外す（その範囲は広い範囲の値か既定を継ぐ）。backendId を付けると backends[backendId] の同じキーも外す。
  * check(next) は書く前の外した後の設定を受け、投げれば書かない（広い範囲から戻る値が、この PC では使えないときなど）
+ * keep は { [key]: (外す前のその範囲の値, 外した後に効く値) => 書き戻す値 }。画面にも操作にも出さない古い値（撤去した設定の数など）を、
+ * 外すときにも残すために使う。undefined を返せば普通に外す
  */
-export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check } = {}) {
+export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check, keep } = {}) {
   return exclusive(async () => {
-    const all = withoutScopedValue(await readScoped(), keys, backendId, { scope, folder });
+    const read = await readScoped();
+    let all = withoutScopedValue(read, keys, backendId, { scope, folder });
+    const layer = scope === ACCOUNT ? layersOf(read).account : scope === HOST ? layersOf(read).host : null;
+    for (const key of keys) {
+      const kept = layer && keep?.[key] ? keep[key](layer[key], all[key]) : undefined;
+      if (kept === undefined) continue;
+      all = scope === HOST ? withTopValue(all, key, kept, backendId) : withScopedValue(all, key, kept, backendId, { scope, folder });
+    }
     check?.(all);
     await prefs.write(all);
     return { ...all };

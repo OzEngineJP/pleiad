@@ -834,7 +834,7 @@ export function createClientWorkDetail(dependencies) {
 
   // { view, id, owner（bg.view）, ready, instrStale, instrBusy, instrAgain }
 
-  /** 子の会話のモーダルの描き方。'live'（いつもこれ）か 'reread'（従来の読み直し。試験・調べ物のための URL の ?childThread=reread だけ）。設定には出さない */
+  /** 子の会話のモーダルの描き方。'live'（いつもこれ）か 'reread'（従来の読み直し。診断・試験専用: URL の ?childThread=reread のときだけ。設定にも画面にも出さない） */
   function childThreadRenderer() {
     try { if (new URLSearchParams(location.search).get('childThread') === 'reread') return 'reread'; } catch {}
     return 'live';
