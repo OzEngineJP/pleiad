@@ -133,6 +133,7 @@ try {
 
       await page.addInitScript(({ recordTrace, checkOnly }) => {
         localStorage.setItem('pleiad-lang', 'en');
+        localStorage.setItem('agent-host-lang', 'en'); // legacy-name-ok（基準の版 6a840fad1 の画面はこの名前で読む。tests/lib/child-modal-rig.mjs の LEGACY_ENV と同じ理由）
         window.perfTasks = [];
         if (!checkOnly) {
           performance.setResourceTimingBufferSize(2000);
