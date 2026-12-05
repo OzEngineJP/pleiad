@@ -654,6 +654,11 @@ export function mountStorageBanner(host: HTMLElement, store: Store) {
   createRoot(host).render(<ChatStorageBanner store={store} />);
 }
 
+/** Plus の設定でワークスペースの名前や削除予定が変わったとき、左の列と設定の見出しのワークスペース一覧を読み直す */
+export function refreshWorkspaces() {
+  void loadWorkspaceClient?.().then(client => client.workspaces?.refresh(), () => {});
+}
+
 /**
  * Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）が返した項目を、設定の左の列に登録する。
  * 戻り値で外せる（アカウントが変わったときは外して登録し直す）。途中で登録に失敗したら、そこまでの分を外して投げる。

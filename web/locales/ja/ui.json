@@ -162,6 +162,18 @@
       "account": "アカウント",
       "workspace": "ワークスペース"
     },
+    "workspace": {
+      "overview": "基本情報",
+      "members": "メンバー",
+      "hosts": "ホストと連携",
+      "policy": "共有ポリシー",
+      "usage": "使用量",
+      "storage": "ストレージ",
+      "admin": "管理",
+      "name": "ワークスペース名",
+      "personalHosts": "アカウントのホストが常に入ります",
+      "openInPlus": "Pleiad Plus で管理"
+    },
     "nav": {
       "agents": "エージェント設定",
       "general": "全般",
@@ -345,7 +357,6 @@
     },
       "plus": {
         "account": "アカウント",
-        "sectionBilling": "使用状況と請求・組織",
         "sectionPc": "この PC の接続",
         "organizationBilling": "組織の使用状況と請求",
         "signedOut": "ログインしていません",

@@ -8,7 +8,7 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { mountPlusEntrance, mountStorageBanner, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages, registerWorkspacePagesLink } from '../generated/react.mjs';
+import { mountPlusEntrance, mountStorageBanner, refreshWorkspaces, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages, registerWorkspacePagesLink } from '../generated/react.mjs';
 import { browserEmbedded, connectPagesLink } from '../remote/browser-view.mjs';
 import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
@@ -106,8 +106,8 @@ export async function wirePlusSettingsContract(session) {
       session: session.account, tenantId: session.tenant?.id,
       theme: () => document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
       close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
-      // ワークスペースが変わった通知。Pleiad は今は何もしない（次に開いたときに session を読み直す）
-      changed: () => {},
+      // ワークスペースの名前や削除予定が変わった通知。左の列と設定の見出しのワークスペース一覧を読み直す
+      changed: () => { refreshWorkspaces(); },
       // 表示名を保存できた通知（検査済みの値）。枠の表示を GET /session の読み直しなしで変える。session.account は loadSession() の
       // 結果と同じ物なので、ここを書き換えるとコメントの作者名（web/ui/data/plus-workspace.mjs の identity）も次から新しい名前になる
       profileChanged: displayName => {

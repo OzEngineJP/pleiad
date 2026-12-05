@@ -66,10 +66,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const row = settingsPages.find(([key]) => key === id);
     const entry = frame().settings.find(item => item.id === id);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
-    if (id === 'plus' && plusBrowser && contractEntries().length) return false;
-    if (entry?.loadBody) return entry.visible !== false && (id !== 'plus' || frame().plus.available);
-    // ブラウザー版の Plus のページは、ログインしていれば出す（旧画面の plusTab は使わない）
-    if (plusBrowser && id === 'plus') return frame().plus.connected;
+    if ((id === 'plus' || id === 'workspace') && plusBrowser && contractEntries().length) return false;
+    if (entry?.loadBody) return entry.visible !== false && ((id !== 'plus' && id !== 'workspace') || frame().plus.available);
+    // ブラウザー版の Plus・ワークスペースのページは、ログインしていれば出す（旧画面の plusTab は使わない）
+    if (plusBrowser && (id === 'plus' || id === 'workspace')) return frame().plus.connected;
     return row ? !byId(row[1]).hidden : Boolean(entry);
   };
 

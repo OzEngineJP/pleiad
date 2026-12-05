@@ -16,6 +16,8 @@ interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
   /** 幅が狭い（左の列が引き出し）。分類を押しても引き出しを閉じず、項目を選ばせる */
   narrow?: boolean;
   onListChange?: (open: boolean) => void;
+  /** 今開いているワークスペースの名前（検索欄の下に出す） */
+  workspaceName?: string;
 }
 
 interface Link {
@@ -30,7 +32,7 @@ const entryFirstSection = (settings: readonly { id: string; sections?: ReadonlyA
  * 設定の左の列。1 段目は分類、2 段目はその分類の項目。開いている分類だけ 2 段目を広げる（開いている分類を押すとたたむ）。
  * 検索すると、名前が合う項目のある分類をすべて広げ、合わない項目と分類を隠す。
  */
-export function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, current, onJump, narrow, onListChange }: Props) {
+export function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, current, onJump, narrow, onListChange, workspaceName }: Props) {
   const [query, setQuery] = useState('');
   const [collapsedFor, setCollapsedFor] = useState<SettingsCategory>();
   const nav = useRef<HTMLElement>(null);
@@ -55,10 +57,15 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
     const links: Link[] = rows.map(([id, button, panel, key]) => {
       const extension = settings.find(entry => entry.id === id);
       const label = extension?.label ?? t(key);
-      // 「請求」「ストレージ」「組織」は Pleiad Plus のページの中にあるので、その名前でも見つかるようにする
-      // （契約があるときは、固定の行ごと隠れ、Plus が返した項目が自分の名前で並ぶ）
+      // 契約が無いときは、アカウントはアカウント、ワークスペースは請求・ストレージ・組織・各節の名前でも見つかるようにする
+      // （契約があるときは、固定の行ごと隠れ、Plus が返した項目・節が自分の名前で並ぶ）
       const keywords = id === 'plus'
-        ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
+        ? [label, t('settings.plus.account')]
+        : id === 'workspace'
+          ? [label, t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization'),
+            t('settings.workspace.overview'), t('settings.workspace.members'), t('settings.workspace.hosts'),
+            t('settings.workspace.policy'), t('settings.workspace.usage'), t('settings.workspace.storage'), t('settings.workspace.admin')]
+          : [label];
       return { id, entryId: id, button, panel, label, keywords, hidden: rowHidden(id, settings, plus),
         warning: extension?.warning === true ? extension.warningLabel ?? label : undefined };
     });
@@ -86,6 +93,7 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
       <Input type="search" id="settingsSearch" value={query} onChange={event => setQuery(event.target.value)}
         aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />
     </label>
+    {workspaceName && <div className="settings-workspace-name">{workspaceName}</div>}
     {categories.map(({ category, label, links, first, empty, found }) => {
       const expanded = term ? found : category === active && collapsedFor !== category;
       const linksId = `settings-category-${category}-links`;

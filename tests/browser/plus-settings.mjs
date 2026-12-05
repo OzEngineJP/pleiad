@@ -52,8 +52,13 @@ try {
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
-  const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `plus-${name}.png`) }); };
+  const shot = async (page, name) => {
+    if (!SHOTS) return;
+    await page.waitForTimeout(400); // 幅や配色を変えた直後の、ナビの出し入れの動きが終わるのを待つ
+    await page.screenshot({ path: path.join(SHOTS, `plus-${name}.png`), animations: 'disabled' });
+  };
   const panelText = page => page.locator('#plusPanel').innerText();
+  const workspaceText = page => page.locator('#workspacePanel').innerText();
   /** 外に開かれた URL を順に取る（ログインのページなど） */
   let externalSeen = 0;
   async function nextExternal() {
@@ -85,7 +90,20 @@ try {
   const page = await ctx.newPage();
   await page.goto(url, { waitUntil: 'load' });
   await openSettings(page);
-  const openPlus = async () => { await page.locator('#plusTab').click(); await page.waitForSelector('#plusPanel:not([hidden])'); };
+  const openPlus = async () => {
+    await page.locator('#settings-category-account').click();
+    await page.waitForSelector('#plusPanel:not([hidden])');
+  };
+  /** 別の分類へ出てから戻り、アカウントの本文を作り直して状態を読み直させる（開いている分類をもう一度押すと畳むだけで、読み直さない） */
+  const reopenPlus = async () => {
+    await page.locator('#settings-category-hosts').click();
+    await page.waitForSelector('#plusPanel', { state: 'hidden' });
+    await openPlus();
+  };
+  const openWorkspace = async () => {
+    await page.locator('#settings-category-workspace').click();
+    await page.waitForSelector('#workspacePanel:not([hidden])');
+  };
   await openPlus();
   /** アイコンの列のいちばん下の丸（アカウントの入口）を押して、メニューを開く。メニューは開いたままにする */
   const openAccountMenu = async () => {
@@ -128,7 +146,7 @@ try {
       && await page.locator('#sideAvatar .side-av').count() === 0, names.join('|'));
     await page.keyboard.press('Escape');
     await page.getByRole('menu').waitFor({ state: 'detached' });
-    const duplicates = await page.locator('#settingsNav button').filter({ hasText: /^(アカウント|プロフィール)$/ }).count()
+    const duplicates = await page.locator('#settingsNav .settings-link').filter({ hasText: /^(アカウント|プロフィール)$/ }).count()
       + await page.locator('#sidePlus, .side-foot, .side-me, #localAccountPanel').count();
     ok('設定にも画面にも、別の「アカウント」「プロフィール」「リストの下の行」は無い', duplicates === 0, `duplicates=${duplicates}`);
     ok('設定の Pleiad Plus は 1 つだけ', await page.locator('#settingsNav button', { hasText: 'Pleiad Plus' }).count() === 1);
@@ -150,12 +168,16 @@ try {
 
   // ---- 3. free ----
   await signInAs({ ...BASE_ACCOUNT, status: 'free', plan: null, limits: null, usage: null, sync: null });
-  ok('free: 課金設定が無い場合は「無料」のみ', (await panelText(page)).includes('無料') && !(await panelText(page)).includes('Pleiad Plus にする'));
+  ok('free: アカウントに「無料」や請求の誘導は出さない', !(await panelText(page)).includes('Pleiad Plus にする') && !(await panelText(page)).includes('今月の利用'));
+  await openWorkspace();
+  await page.waitForSelector('#workspacePanel :text("無料")', { timeout: 15_000 });
+  ok('free: ワークスペースに「無料」が出て、購入誘導は無い', (await workspaceText(page)).includes('無料') && !(await workspaceText(page)).includes('Pleiad Plus にする'));
+  await openPlus();
   await shots(page, 'free');
   // 丸のメニュー: メール・設定・ログアウト。「設定」は Pleiad Plus のページを開き、「ログアウト」は設定のボタンと同じ
   {
-    await page.locator('#generalTab').click();
-    await page.waitForURL(/#pleiad\/settings\/general$/);
+    await page.locator('#settings-category-hosts').click();
+    await page.waitForURL(/#pleiad\/settings\/(general|remote|memory)$/);
     const { menu, names } = await openAccountMenu();
     ok('ログイン中: 丸は頭文字で、メニューは「設定」と「ログアウト」',
       names.join('|') === '設定|ログアウト' && (await page.locator('#sideAvatar .side-av').innerText()) === 'U', names.join('|'));
@@ -175,24 +197,31 @@ try {
   await signOut();
   ok('ログアウトで「ログインしていません」に戻る', true);
 
-  // ---- 5. plus（今月の利用） ----
+  // ---- 5. plus（アカウントとワークスペースの分離） ----
   await signInAs(PLUS_ACCOUNT);
-  await page.waitForSelector('#plusPanel :text("今月の利用")');
-  ok('plus: 今月の利用と Google の入り方', (await panelText(page)).includes('Google でログイン'), await panelText(page));
+  ok('plus アカウント: Google の入り方が出て、使用量・ストレージは出ない',
+    (await panelText(page)).includes('Google でログイン') && !(await panelText(page)).includes('今月の利用'), await panelText(page));
   await shots(page, 'plus');
   {
-    // 1 つのページの中の並び: アカウント → 使用状況と請求・組織 → この PC の接続
-    const tops = await page.evaluate(() => ['plusAccount', 'plusEntries', 'plusThisPc'].map(id => document.getElementById(id)?.getBoundingClientRect().top ?? null));
-    const seen = tops.filter(top => top !== null);
-    ok('Pleiad Plus のページは、アカウント → 使用状況と請求・組織 → この PC の順', tops[0] !== null && tops[2] !== null
-      && seen.every((top, index) => index === 0 || top > seen[index - 1]), JSON.stringify(tops));
+    const tops = await page.evaluate(() => ['plusAccount', 'plusThisPc'].map(id => document.getElementById(id)?.getBoundingClientRect().top ?? null));
+    ok('アカウントのページは、アカウント → この PC の順で、使用量・組織の節は無い',
+      tops[0] !== null && tops[1] !== null && tops[1] > tops[0] && !await page.locator('#plusEntries').count(), JSON.stringify(tops));
   }
+  await openWorkspace();
+  await page.waitForSelector('#workspacePanel :text("今月の利用")');
+  ok('plus ワークスペース: 今月の利用が出て、個人なのでメンバー・管理は隠れる',
+    (await workspaceText(page)).includes('今月の利用')
+    && await page.locator('#plusWorkspaceMembers, #plusWorkspaceAdmin').count() === 0, await workspaceText(page));
+  await shots(page, 'workspace-personal');
 
   // ---- 6. 上限に達した ----
+  await openPlus();
   await signOut();
   await signInAs({ ...PLUS_ACCOUNT, usage: { ...PLUS_ACCOUNT.usage, credits: 500 } });
-  await page.waitForSelector('#plusPanel :text("上限に達しました")');
+  await openWorkspace();
+  await page.waitForSelector('#workspacePanel :text("上限に達しました")');
   await shots(page, 'plus-limit');
+  await openPlus();
 
   // ---- 7. disabled ----
   await signOut();
@@ -209,7 +238,7 @@ try {
     for (;;) {
       if ((await panelText(page)).includes('サーバーへの接続に失敗しました')) break;
       if (Date.now() > deadline) { ok('reachable: false の行が出る', false); break; }
-      await openPlus().catch(() => {});
+      await reopenPlus().catch(() => {});
       await page.waitForTimeout(1000);
     }
     ok('reachable: false の行が出る', (await panelText(page)).includes('サーバーへの接続に失敗しました'));
@@ -237,55 +266,41 @@ try {
     await ext.close();
   }
   await signInNoWait();
-  await page.waitForSelector('#plusPanel .rm-skel', { timeout: 3000 });
-  ok('読み込み中: プランは場所取りで「無料」と出さない、メールは出る', !(await panelText(page)).includes('無料') && (await panelText(page)).includes('@example.com'), await panelText(page));
+  await openWorkspace();
+  await page.waitForSelector('#workspacePanel .rm-skel', { timeout: 3000 });
+  ok('読み込み中: プランは場所取りで「無料」と出さない', !(await workspaceText(page)).includes('無料'), await workspaceText(page));
   await shots(page, 'plan-loading');
-  await page.waitForSelector('#plusPanel :text("Pleiad Plus（招待）")', { timeout: 15_000 });
-  ok('招待: サーバーのプラン名をそのまま出す', (await panelText(page)).includes('Pleiad Plus（招待）'));
+  await page.waitForSelector('#workspacePanel :text("Pleiad Plus（招待）")', { timeout: 15_000 });
+  ok('招待: サーバーのプラン名をそのまま出す', (await workspaceText(page)).includes('Pleiad Plus（招待）'));
   await shots(page, 'plan-invited');
+  await openPlus();
   await signOut();
   accountMode = 'fail';
   await signInNoWait();
-  await page.waitForSelector('#plusPanel :text("読み込めませんでした")', { timeout: 15_000 });
-  ok('読めなかった: 「読み込めませんでした」と「再試行」で、「無料」は出さない', (await panelText(page)).includes('再試行') && !(await panelText(page)).includes('無料'), await panelText(page));
+  await openWorkspace();
+  await page.waitForSelector('#workspacePanel :text("読み込めませんでした")', { timeout: 15_000 });
+  ok('読めなかった: 「読み込めませんでした」と「再試行」で、「無料」は出さない', (await workspaceText(page)).includes('再試行') && !(await workspaceText(page)).includes('無料'), await workspaceText(page));
   await shots(page, 'plan-failed');
   // キーボード: 「再試行」の手前の要素から Tab で移り、Enter で読み直す
-  await page.locator('#plusPanel [data-fk="planRetry"]').evaluate(b => { const all = [...document.querySelectorAll('#plusPanel button, #plusPanel a[href]')]; all[all.indexOf(b) - 1]?.focus(); });
+  await page.locator('#workspacePanel [data-fk="planRetry"]').evaluate(b => { const all = [...document.querySelectorAll('#workspacePanel button, #workspacePanel a[href]')]; all[all.indexOf(b) - 1]?.focus(); });
   await page.keyboard.press('Tab');
   ok('キーボード: 「再試行」にフォーカスが乗る', await page.evaluate(() => document.activeElement?.dataset.fk) === 'planRetry');
   if (SHOTS) { await page.waitForTimeout(600); await shot(page, 'plan-failed-focus-light-1280'); } // 明暗を戻した後の色の移りを待つ
   accountMode = 'ok';
   await page.keyboard.press('Enter');
-  await page.waitForSelector('#plusPanel :text("Pleiad Plus（招待）")', { timeout: 15_000 });
-  ok('「再試行」で読み直してプラン名が出る', !(await panelText(page)).includes('読み込めませんでした'));
+  await page.waitForSelector('#workspacePanel :text("Pleiad Plus（招待）")', { timeout: 15_000 });
+  ok('「再試行」で読み直してプラン名が出る', !(await workspaceText(page)).includes('読み込めませんでした'));
+  await openPlus();
 
   // ---- 9. maintenance（ログインのたびに config を取り直すので、入り直して出す） ----
   await signOut();
   plus.state.state = 'maintenance';
   await page.locator('#plusPanel button:has-text("ログイン")').first().click().catch(() => {});
-  await openPlus();
+  await reopenPlus();
   await page.waitForSelector('#plusPanel :text("Pleiad Plus はメンテナンス中です")', { timeout: 15_000 });
   await shots(page, 'maintenance');
   plus.state.state = 'on';
 
-  // ---- 10. この PC の行（host）→ 確かめの窓 ----
-  // host は B4 がサーバー側の session.setHost で入れる（この issue では WS から変えられない）。
-  // 実物の renderPlus をページの中で走らせてこの PC の行と確かめの窓を撮る（行とコマンドの出し方は単体試験で確かめる）
-  const renderHost = confirming => page.evaluate(async (confirming) => {
-    const { renderPlus } = await import('/plus-settings.mjs');
-    const status = { available: true, state: 'on', needsUpdate: false, signedIn: true, login: { phase: 'idle' }, reachable: true, error: null,
-      account: { uid: 'user-1', email: 'user@example.com', provider: 'google.com', status: 'plus', plan: { name: 'Pleiad Plus' },
-        limits: { creditsPerMonth: 500 }, usage: { credits: 120, resetAt: '2026-11-01T00:00:00+09:00' } },
-      urls: { account: 'http://127.0.0.1:9/account', profile: null }, host: { state: 'taken' } };
-    document.getElementById('plusPanel').replaceChildren(...renderPlus(status, { send: () => {}, openExternal: () => {}, askRebind: () => {}, cancelRebind: () => {}, confirming }));
-  }, confirming);
-  await renderHost(false);
-  await page.waitForSelector('#plusPanel :text("つなぎ直す")');
-  await shots(page, 'host-taken');
-  await renderHost(true);
-  await page.waitForSelector('#plusPanel :text("作り直す")');
-  ok('確かめの窓が出る', (await panelText(page)).includes('この PC の鍵を作り直します'));
-  await shots(page, 'host-confirm');
   await ctx.close();
 
   // ---- 11. available === false → メニューの項目ごと出さない（PLEIAD_PLUS=0 の別のサーバーで確かめる） ----

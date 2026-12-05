@@ -124,9 +124,9 @@ const settingsPaths = new Map([
   ['updates', 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0zm-9-1v5m0-9v.1'],
 ]);
 const settingsIconAliases = new Map([
-  ['integrations', 'remote'], ['delegation', 'organization'],
+  ['integrations', 'remote'], ['delegation', 'organization'], ['workspace', 'organization'],
   // Plus の設定の契約の項目（web/plus-settings-contract.mjs）。知らない ID は歯車
-  ['plus-account', 'plus'], ['plus-billing', 'usage'], ['plus-organization', 'organization'], ['plus-organization-billing', 'usage'],
+  ['plus-account', 'plus'], ['plus-workspace', 'organization'], ['plus-billing', 'usage'], ['plus-organization', 'organization'], ['plus-organization-billing', 'usage'],
   ['operator-accounts', 'organization'], ['operator-usage', 'usage'], ['operator-tenant-billing', 'usage'],
   ['operator-audit', 'apiKeys'], ['operator-admins', 'apiKeys'],
 ]);
