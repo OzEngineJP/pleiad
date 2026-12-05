@@ -34,9 +34,9 @@ function SystemText({ system }: { system: SystemPost }) {
     : <b key={`${i}:${part.logo ?? ''}`} className="st-v">{part.logo && system.logo && <Logo id={part.logo} make={system.logo} />}{part.value}</b>)}</span>;
 }
 
-function PostBody<P extends Post>({ post, nodes, paint, repaints, system }: {
+function PostBody<P extends Post>({ post, nodes, paint, repaints, unpainted, system }: {
   post: P; nodes: Map<string, HTMLDivElement>;
-  paint: PaintPost<P>; repaints: Map<string, (post: P) => void>; system?: SystemPost;
+  paint: PaintPost<P>; repaints: Map<string, (post: P) => void>; unpainted: Map<string, P>; system?: SystemPost;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<QuotePlacement>();
@@ -52,9 +52,12 @@ function PostBody<P extends Post>({ post, nodes, paint, repaints, system }: {
       setPlacement(result && 'quote' in result ? result : undefined);
     };
     repaints.set(post.id, repaint);
-    repaint(post);
-    return () => { repaints.delete(post.id); };
-  }, [post, paint, repaints, system]);
+    // paint は React のコミットの中では呼ばない。paint が作る部品（作業ログの束など）は別の React の根へ flushSync で描くが、
+    // コミットの中の flushSync は同期に描かれず、描かれる前提の参照（束の履歴欄など）が空のまま落ちて、返信の一覧ごと消えていた。
+    // 描く印だけ付け、コミットが終わってから show が描く
+    unpainted.set(post.id, post);
+    return () => { repaints.delete(post.id); unpainted.delete(post.id); };
+  }, [post, paint, repaints, unpainted, system]);
   if (system?.trace) return <div ref={ref} className="th-sys th-sys-trace" data-post-id={post.id}>
     <SystemText system={system} />
     {system.time && <span className="th-sys-when">{system.time}</span>}
@@ -90,9 +93,15 @@ export function createChannelPosts<P extends Post>(createRoot: MountRoot, elemen
   const root = createRoot(element);
   const nodes = new Map<string, HTMLDivElement>();
   const repaints = new Map<string, (post: P) => void>();
+  const unpainted = new Map<string, P>();
+  /** 1 行の描き直し。1 件が落ちても（paint の例外）、ほかの行と一覧は残す */
+  const repaintRow = (post: P) => {
+    try { flushSync(() => repaints.get(post.id)?.(post)); }
+    catch (error) { console.error('channel post paint failed', post.id, error); }
+  };
   return {
     nodes,
-    repaint(post: P) { flushSync(() => repaints.get(post.id)?.(post)); },
+    repaint: repaintRow,
     show({ posts = [], older, empty, dayLabel, loading, loadingKind, error, activity }: Rows<P> = {}) {
       let day: string | undefined;
       const rows: ReactNode[] = [];
@@ -102,7 +111,7 @@ export function createChannelPosts<P extends Post>(createRoot: MountRoot, elemen
           if (next !== day) rows.push(<div key={`day:${post.id}`} className="ch-day" data-day={next}><span>{dayLabel(post.at)}</span></div>);
           day = next;
         }
-        rows.push(<PostBody key={post.id} post={post} nodes={nodes} paint={paint} repaints={repaints}
+        rows.push(<PostBody key={post.id} post={post} nodes={nodes} paint={paint} repaints={repaints} unpainted={unpainted}
           system={describeSystem?.(post)} />);
       }
       flushSync(() => root.render(<>
@@ -115,6 +124,11 @@ export function createChannelPosts<P extends Post>(createRoot: MountRoot, elemen
         {empty && <p className="ch-empty-feed">{empty}</p>}
         {activity && <div ref={node => { if (node) activity(node); }} />}
       </>));
+      // 新しく並んだ行・中身の変わった行を、コミットが終わってから描く
+      for (const [id, post] of [...unpainted]) {
+        unpainted.delete(id);
+        repaintRow(post);
+      }
     },
   };
 }

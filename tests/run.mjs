@@ -394,6 +394,12 @@ const SUITES = [
   './unit/cli-launcher.mjs',
   // 設定を書く(settings.set): 全設定 × 全主体の判定・値の検査・承認カードと受領証・bypass で承認なし・束縛なしの NEEDS_UI（身代わりのサーバー）
   './unit/ops-settings.mjs',
+  // Pleiad の Skills と指示のアカウントの層: 作る・直す・消す・入れる/切る・渡す場所・層の重ね・全エージェントへの渡し方・同期
+  './unit/pleiad-skills.mjs',
+  // Pleiad の Skills・指示の操作（context.*PleiadSkill・scope）: 承認カード（AI）と人の画面・riskOf・承認後に一度だけ書く
+  './unit/ops-pleiad-skills.mjs',
+  // Pleiad の Skills と指示の層（サーバー全体）: fake と Codex の会話へ届く・渡す場所・この PC が勝つ・前の版の保存を書き換えない
+  './unit/server-pleiad-skills.mjs',
   './unit/setting-change-ui.mjs',
   // MCP・Hooks・コンテキスト・リモートの操作: agent への伏せ字・伏せ字の書き戻し・guarded と riskOf
   './unit/ops-mcp-hooks.mjs',
