@@ -111,6 +111,40 @@ test('a task notice projects the result, full notice, and child action into the 
   host.remove();
 });
 
+test('release hands over the bodies of a pane about to be emptied: the roots unmount later, others stay', async () => {
+  const host = document.createElement('div');
+  const outside = document.createElement('div');
+  document.body.append(host, outside);
+  const unmounts: string[] = [];
+  const history = createHistoryBodies(host, () => {
+    const root = createRoot(document.createDocumentFragment());
+    const unmount = root.unmount.bind(root);
+    root.unmount = () => { unmounts.push('unmount'); unmount(); };
+    return root;
+  });
+  history.observe(outside);
+  const rows = [document.createElement('div'), document.createElement('div')];
+  host.append(...rows);
+  const kept = document.createElement('div');
+  outside.append(kept);
+  act(() => {
+    history.project(rows[0], <b>first</b>);
+    history.project(rows[1], <b>second</b>);
+    history.project(kept, <b>kept</b>);
+  });
+  expect(host.textContent).toBe('firstsecond');
+  history.release(host);
+  host.replaceChildren(document.createElement('hr'));
+  await act(async () => { await Promise.resolve(); });
+  expect(host.textContent).toBe('');
+  await vi.waitFor(() => expect(unmounts).toHaveLength(2));
+  expect(outside.textContent).toBe('kept');
+  history.dispose();
+  expect(unmounts).toHaveLength(3);
+  host.remove();
+  outside.remove();
+});
+
 test('the editing band keeps focus during draft changes and restores the original draft after cancellation', async () => {
   const view = render(<form><div className="cbox"><div className="crow">
     <textarea /><button type="button">Send</button>

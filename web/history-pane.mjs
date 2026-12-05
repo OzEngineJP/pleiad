@@ -90,6 +90,7 @@ export function createHistoryPane(hooks) {
     cancelBackfill();
     heightSettler?.cancel();
     resetLiveTurn();
+    historyBodies?.release?.(thread);
     thread.replaceChildren(spine());
     thread.classList.remove("branched");
     toolCardMap().clear();
