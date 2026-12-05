@@ -1,0 +1,243 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import { Button } from '../../components/Button';
+import { Checkbox } from '../../components/Checkbox';
+import { Input, Select, Textarea } from '../../components/Input';
+import { ConfirmDialog } from '../../patterns/ConfirmDialog';
+import { parseDotenv, looksSecret, reservedName } from '../../../dotenv.mjs';
+import type { Translate } from '../types';
+import {
+  KINDS, PROVIDER_CHOICES, draftProblem, folderCandidates, sameScope, scopeOfKey, scopeText,
+  type ApiKeyInfo, type Draft, type Kind, type Layer, type Row, type Scope,
+} from './secrets-view';
+
+const CHOOSE = '\u0000choose';
+
+function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+  return <label className="confirm-dialog-field">
+    <span>{label}</span>
+    {children}
+    {hint && <small className="secrets-field-hint">{hint}</small>}
+  </label>;
+}
+
+/** 渡す場所（フォルダー）の選択。すべてのフォルダー・使っている場所・最近の場所・フォルダーを選ぶ… */
+export function ScopeField({ label, value, onChange, rows, recent, chooseFolder, disabled, t }: {
+  label: string; value: string; onChange: (key: string) => void;
+  rows: readonly Row[]; recent: readonly string[];
+  chooseFolder?: () => Promise<string | null>; disabled?: boolean; t: Translate;
+}) {
+  const [typing, setTyping] = useState(false);
+  const current = scopeOfKey(value);
+  const options = useMemo(() => {
+    const folders = folderCandidates(current, rows, recent);
+    const items = folders.map(folder => ({ key: folder, text: folder }));
+    // 複数のフォルダーを持つ値は、候補の 1 件にまとめずそのまま残す
+    if (current !== 'all' && current.folders.length > 1) items.unshift({ key: value, text: scopeText(current, t) });
+    return items;
+  }, [current, rows, recent, value, t]);
+  const pick = async (next: string) => {
+    if (next !== CHOOSE) { setTyping(false); onChange(next); return; }
+    if (chooseFolder) {
+      const chosen = await chooseFolder().catch(() => null);
+      if (chosen) onChange(chosen);
+      return;
+    }
+    setTyping(true);
+  };
+  return <>
+    <Field label={label}>
+      <Select value={value} disabled={disabled} onChange={event => void pick(event.currentTarget.value)}>
+        <option value="all">{t('secrets.scope.all')}</option>
+        {options.map(item => <option key={item.key} value={item.key}>{item.text}</option>)}
+        <option value={CHOOSE}>{t('secrets.scope.choose')}</option>
+      </Select>
+    </Field>
+    {typing && <Field label={t('secrets.scope.pathAria')}>
+      <Input type="text" autoFocus autoComplete="off" spellCheck={false} maxLength={1024}
+        placeholder={t('secrets.scope.pathPlaceholder')}
+        onChange={event => { const path = event.currentTarget.value.trim(); onChange(path || 'all'); }} />
+    </Field>}
+  </>;
+}
+
+// i18n-dynamic: secrets.kinds.
+const kindName = (kind: Kind, t: Translate) => t(`secrets.kinds.${kind === 'apiKey' ? 'api' : kind}.name`);
+// i18n-dynamic: secrets.layer.
+const layerName = (layer: Layer, t: Translate) => t(`secrets.layer.${layer}`);
+
+/** 追加と編集のダイアログ。枠なしの入力欄・✕ ・主のボタン 1 つ（やめるボタンは置かない） */
+export function ItemDialog({ mode, initial, originalLayer, rows, keys, recent, chooseFolder, t, onSubmit, onDelete, onClose }: {
+  mode: 'add' | 'edit';
+  initial: Draft;
+  originalLayer?: Layer;
+  rows: readonly Row[];
+  keys: readonly ApiKeyInfo[];
+  recent: readonly string[];
+  chooseFolder?: () => Promise<string | null>;
+  t: Translate;
+  onSubmit: (draft: Draft) => Promise<void>;
+  onDelete?: () => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const editing = mode === 'edit';
+  const patch = (next: Partial<Draft>) => { setDraft(was => ({ ...was, ...next })); setError(''); };
+  const apiKey = draft.kind === 'apiKey';
+  const login = draft.kind === 'login';
+  const taken = (provider: string) => provider !== 'custom' && keys.some(key => key.provider === provider);
+  const submit = async () => {
+    const problem = draftProblem(draft, editing, t);
+    if (problem) { setError(problem); return; }
+    setBusy(true);
+    try { await onSubmit(draft); }
+    catch (e) { setError((e as Error)?.message ?? String(e)); }
+    finally { setBusy(false); }
+  };
+  const valueLabel = apiKey ? t('apiKeys.add.key') : login ? t('secrets.fields.password') : t('secrets.fields.value');
+  const secretInput = apiKey || login || draft.kind === 'secret';
+  const placeholder = editing && secretInput ? t('secrets.edit.replacePlaceholder') : '';
+  return <ConfirmDialog className="secrets-dialog" title={editing ? t('secrets.edit.title') : t('secrets.add.title')}
+    confirmLabel={editing ? t('secrets.edit.save') : t('secrets.add.submit')} confirmDisabled={busy}
+    onConfirm={() => void submit()} onClose={onClose} error={error}>
+    <Field label={login ? t('secrets.fields.label') : t('secrets.fields.envName')}
+      hint={apiKey ? t('secrets.fields.apiKeyNameHint') : undefined}>
+      <Input type="text" autoComplete="off" spellCheck={false} maxLength={login ? 200 : 128}
+        placeholder={apiKey ? 'OPENROUTER_API_KEY' : login ? '' : 'NODE_ENV'}
+        value={draft.name} onChange={event => patch({ name: event.currentTarget.value })} />
+    </Field>
+    {!editing && <Field label={t('secrets.add.kind')}>
+      <Select value={draft.kind} onChange={event => {
+        const kind = event.currentTarget.value as Kind;
+        patch({ kind, ...(kind === 'apiKey' ? { layer: 'host' as const } : {}) });
+      }}>
+        {KINDS.map(kind => <option key={kind} value={kind}>{kindName(kind, t)}</option>)}
+      </Select>
+    </Field>}
+    {apiKey && <Field label={t('apiKeys.add.provider')}>
+      <Select value={draft.provider} disabled={editing} onChange={event => patch({ provider: event.currentTarget.value })}>
+        {PROVIDER_CHOICES.map(provider => {
+          const used = !editing && taken(provider);
+          return <option key={provider} value={provider} disabled={used}>
+            {/* i18n-dynamic: apiKeys.add.providers. */}
+            {t(`apiKeys.add.providers.${provider}.name`)}{used ? ` · ${t('apiKeys.add.taken')}` : ''}
+          </option>;
+        })}
+      </Select>
+    </Field>}
+    {apiKey && draft.provider === 'custom' && <Field label={t('apiKeys.add.name')}>
+      <Input type="text" autoComplete="off" maxLength={200} placeholder={t('apiKeys.add.namePlaceholder')}
+        value={draft.customName} disabled={editing} onChange={event => patch({ customName: event.currentTarget.value })} />
+    </Field>}
+    {login && <>
+      <Field label={t('secrets.fields.site')}>
+        <Input type="text" autoComplete="off" spellCheck={false} maxLength={300} placeholder="example.com"
+          value={draft.site} onChange={event => patch({ site: event.currentTarget.value })} />
+      </Field>
+      <Field label={t('secrets.fields.username')}>
+        <Input type="text" autoComplete="off" spellCheck={false} maxLength={200}
+          value={draft.username} onChange={event => patch({ username: event.currentTarget.value })} />
+      </Field>
+    </>}
+    <Field label={valueLabel}>
+      <Input type={secretInput ? 'password' : 'text'} autoComplete="new-password" spellCheck={false} placeholder={placeholder}
+        value={login ? draft.password : draft.value}
+        onChange={event => patch(login ? { password: event.currentTarget.value } : { value: event.currentTarget.value })} />
+    </Field>
+    {draft.kind === 'var' && editing && <label className="secrets-check">
+      <Checkbox checked={draft.toSecret} onChange={event => patch({ toSecret: event.currentTarget.checked })} />
+      <span>{t('secrets.edit.toSecret')}<small>{t('secrets.edit.toSecretHint')}</small></span>
+    </label>}
+    <Field label={t('secrets.layer.label')} hint={apiKey ? t('secrets.layer.apiKeyHostOnly') : undefined}>
+      <Select value={apiKey ? 'host' : draft.layer} disabled={apiKey}
+        onChange={event => patch({ layer: event.currentTarget.value as Layer })}>
+        <option value="account">{layerName('account', t)}</option>
+        <option value="host">{layerName('host', t)}</option>
+      </Select>
+    </Field>
+    {!login && draft.name.trim() !== '' && <ScopeField label={t('secrets.uses.scope')} value={draft.scope}
+      onChange={scope => patch({ scope })} rows={rows} recent={recent} chooseFolder={chooseFolder} t={t} />}
+    <Field label={t('secrets.fields.note')}>
+      <Input type="text" autoComplete="off" maxLength={400} placeholder={t('secrets.fields.notePlaceholder')}
+        value={draft.note} onChange={event => patch({ note: event.currentTarget.value })} />
+    </Field>
+    {editing && onDelete && <div className="secrets-dialog-aux">
+      <Button className="btn danger" onClick={onDelete}>{t('apiKeys.actions.delete')}</Button>
+    </div>}
+  </ConfirmDialog>;
+}
+
+interface ImportRow { name: string; value: string; status: 'new' | 'overwrite' | 'exists' | 'reserved' | 'skip'; secret: boolean; locked: boolean }
+
+/** .env の取り込み。内容を貼ると、取り込む前に 1 行ずつ状態を出す */
+export function ImportDialog({ layer, rows, recent, chooseFolder, t, onImport, onClose }: {
+  layer: Layer;
+  rows: readonly Row[];
+  recent: readonly string[];
+  chooseFolder?: () => Promise<string | null>;
+  t: Translate;
+  onImport: (entries: { name: string; value: string; secret: boolean }[], scope: Scope, overwrite: boolean) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [text, setText] = useState('');
+  const [scope, setScope] = useState('all');
+  const [overwrite, setOverwrite] = useState(false);
+  const [secret, setSecret] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { items, malformed } = useMemo(() => {
+    const chosen = scopeOfKey(scope);
+    const existing = new Map(rows.filter(row => row.layer === layer && row.env && sameScope(row.env.scope, chosen))
+      .map(row => [row.env!.name.toUpperCase(), row.kind]));
+    const keyNames = new Set(rows.filter(row => row.kind === 'apiKey' && row.env).map(row => row.env!.name.toUpperCase()));
+    const parsed = parseDotenv(text) as { entries: { name: string; value: string }[]; malformed: string[] };
+    return {
+      malformed: parsed.malformed,
+      items: parsed.entries.map((entry): ImportRow => {
+        const upper = entry.name.toUpperCase();
+        const was = existing.get(upper);
+        const status = reservedName(entry.name) ? 'reserved' : keyNames.has(upper) || was === 'login' ? 'skip'
+          : was ? (overwrite ? 'overwrite' : 'exists') : 'new';
+        return { ...entry, status, secret: was === 'secret' ? true : secret[entry.name] ?? looksSecret(entry.name), locked: was === 'secret' };
+      }),
+    };
+  }, [text, scope, overwrite, secret, rows, layer]);
+  const going = items.filter(item => item.status === 'new' || item.status === 'overwrite');
+  const submit = async () => {
+    if (!going.length) return;
+    setBusy(true);
+    try { await onImport(going.map(item => ({ name: item.name, value: item.value, secret: item.secret })), scopeOfKey(scope), overwrite); }
+    catch (e) { setError((e as Error)?.message ?? String(e)); setBusy(false); }
+  };
+  return <ConfirmDialog className="secrets-dialog secrets-import" title={t('secrets.import.title')}
+    confirmLabel={t('secrets.import.submit', { count: going.length })} confirmDisabled={busy || !going.length}
+    onConfirm={() => void submit()} onClose={onClose} error={error}>
+    <Field label={t('secrets.import.text')}>
+      <Textarea rows={6} spellCheck={false} autoComplete="off" placeholder={'NODE_ENV=development\nAPI_TOKEN=…'}
+        value={text} onChange={event => { setText(event.currentTarget.value); setError(''); }} />
+    </Field>
+    {items.length > 0 && <table className="secrets-import-table" aria-label={t('secrets.import.preview')}>
+      <tbody>
+        {items.map(item => <tr key={item.name}>
+          <td className="secrets-mono">{item.name}</td>
+          {/* i18n-dynamic: secrets.import.status. */}
+          <td>{t(`secrets.import.status.${item.status}`)}</td>
+          <td>{(item.status === 'new' || item.status === 'overwrite') && <label className="secrets-check">
+            <Checkbox checked={item.secret} disabled={item.locked} aria-label={t('secrets.import.secretAria', { name: item.name })}
+              onChange={event => { const checked = event.currentTarget.checked; setSecret(was => ({ ...was, [item.name]: checked })); }} />
+            <span>{t('secrets.import.secret')}</span>
+          </label>}</td>
+        </tr>)}
+      </tbody>
+    </table>}
+    {malformed.length > 0 && <p className="secrets-note">{t('secrets.import.malformed', { count: malformed.length })}</p>}
+    <label className="secrets-check">
+      <Checkbox checked={overwrite} onChange={event => setOverwrite(event.currentTarget.checked)} />
+      <span>{t('secrets.import.overwrite')}</span>
+    </label>
+    <p className="secrets-note">{t('secrets.import.layer', { layer: layerName(layer, t) })}</p>
+    <ScopeField label={t('secrets.uses.scope')} value={scope} onChange={setScope} rows={rows} recent={recent}
+      chooseFolder={chooseFolder} t={t} />
+  </ConfirmDialog>;
+}

@@ -60,7 +60,6 @@
 - `web/agent-row.mjs`
 - `web/agent-setup-presentation.mjs`
 - `web/api-key-ui.mjs`
-- `web/api-keys-settings.mjs`
 - `web/browser-settings.mjs`
 - `web/claude-accounts.mjs`
 - `web/compat-endpoints.mjs`

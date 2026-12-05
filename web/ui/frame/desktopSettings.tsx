@@ -4,7 +4,7 @@ import type { UsageSettingsOptions } from './settings/UsageSettings';
 import type { BrowserSettingsOptions } from './settings/BrowserSettings';
 import type { PlusSettingsOptions } from './settings/PlusSettings';
 import type { ContextSettingsOptions } from './settings/ContextSettings';
-import type { ApiKeysSettingsOptions } from './settings/ApiKeysSettings';
+import type { SecretsSettingsOptions } from './settings/SecretsSettings';
 import type { RemoteSettingsSource } from './settings/RemoteSettings';
 import type { SetupSettingsOptions } from './settings/SetupSettings';
 import type { createDeviceSettings } from '../data/device-settings.mjs';
@@ -23,7 +23,7 @@ export interface DesktopSettingsSources {
   browser?: BrowserSettingsOptions;
   plus?: PlusSettingsOptions;
   context?: ContextSettingsOptions;
-  apiKeys?: ApiKeysSettingsOptions;
+  apiKeys?: SecretsSettingsOptions;
   remote?: RemoteSettingsSource;
   setup?: SetupSettingsOptions;
   device?: ReturnType<typeof createDeviceSettings>;
@@ -72,12 +72,12 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     },
   });
   if (apiKeys) entries.push({
-    id: 'apiKeys', group: 'application', get label() { return t('settings.nav.apiKeys'); },
+    id: 'apiKeys', group: 'application', get label() { return t('settings.nav.apiKeys'); }, scopes: ['account', 'host'],
     get warning() { return apiKeys.storage?.getSnapshot()?.encrypted === false; },
     get warningLabel() { return t('settings.nav.apiKeysUnencrypted'); },
     loadBody: async () => {
-      const { ApiKeysSettings } = await import('./settings/ApiKeysSettings');
-      return () => <ApiKeysSettings options={apiKeys} t={t} />;
+      const { SecretsSettings } = await import('./settings/SecretsSettings');
+      return () => <SecretsSettings options={apiKeys} t={t} />;
     },
   });
   if (input) entries.push({
