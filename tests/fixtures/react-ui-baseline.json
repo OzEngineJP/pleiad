@@ -819,7 +819,7 @@
     "web/ui/frame/settings/BrowserSettings.tsx control checkbox": 1,
     "web/ui/frame/settings/BrowserSettings.tsx control switch": 1,
     "web/ui/frame/settings/ComputerSettings.tsx control switch": 2,
-    "web/ui/frame/settings/GeneralSettings.tsx control switch": 2,
+    "web/ui/frame/settings/GeneralSettings.tsx control switch": 1,
     "web/ui/frame/settings/MemorySettings.tsx control switch": 1,
     "web/ui/frame/settings/OpenRouterSettings.tsx control button": 1,
     "web/ui/frame/settings/OpenRouterSettings.tsx dom createElement": 2,
