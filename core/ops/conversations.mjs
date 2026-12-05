@@ -144,7 +144,7 @@ export const conversationOps = [
     id: 'sessions.new',
     summary: 'agent:ops.sessions.new.summary',
     risk: 'write',
-    riskReason: 'Only creates an empty draft conversation; nothing runs until a person sends a message in it. The approval mode and the endpoint are inherited or the defaults: an agent cannot choose them (NEEDS_UI), and an account cannot be chosen at all here. A human can create one too, so an agent is treated the same',
+    riskReason: 'Only creates an empty draft conversation; nothing runs until a person sends a message in it. The approval mode, the endpoint and the automatic pick are inherited or the defaults: an agent cannot choose them (NEEDS_UI), and an account cannot be chosen at all here. A human can create one too, so an agent is treated the same',
     input: z.object({
       sourceSessionId: z.string().min(1).max(200).optional().describe(D('new', 'sourceSessionId')),
       backend: z.string().max(40).optional().describe(D('new', 'backend')),
@@ -155,12 +155,13 @@ export const conversationOps = [
       status: z.string().max(60).optional().describe(D('new', 'status')),
       draft: z.string().max(2_000_000).optional().describe(D('new', 'draft')),
       endpoint: z.string().max(200).optional().describe(D('new', 'endpoint')),
+      autoPick: z.boolean().optional().describe(D('new', 'autoPick')),
     }),
     output: z.object({ sessionId: z.string() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'new'] } },
     legacyCommand: 'newSession',
     handler: async (ctx, args) => {
-      humanOnlyFields(ctx, args, ['mode', 'endpoint']);
+      humanOnlyFields(ctx, args, ['mode', 'endpoint', 'autoPick']);
       return fromHost(() => ctx.conversations.create(args, { actor: ctx.actor }));
     },
   }),
@@ -290,7 +291,7 @@ export const conversationOps = [
     id: 'sessions.setTurnSettings',
     summary: 'agent:ops.sessions.setTurnSettings.summary',
     risk: 'write',
-    riskReason: 'Reserves the model and the thinking effort for the next turn only; it can be cancelled or changed again. Changing the working folder or the agent moves the area the approval mode applies to and the default mode, so riskOf raises those to guarded; the approval mode, the account, the endpoint and "remember as default" are for a person only',
+    riskReason: 'Reserves the model and the thinking effort for the next turn only; it can be cancelled or changed again. Changing the working folder or the agent moves the area the approval mode applies to and the default mode, so riskOf raises those to guarded; the approval mode, the account, the endpoint, the automatic pick of agent and model, and "remember as default" are for a person only',
     riskOf: async (ctx, args) => {
       if ((args.cwd === undefined && args.backend === undefined) || args.cancel === true) return 'write';
       await mustExist(ctx, targetOf(ctx, args.sessionId));   // 無い会話は承認カードを出す前に断る
@@ -321,12 +322,13 @@ export const conversationOps = [
       rememberModel: z.boolean().optional().describe(D('setTurnSettings', 'remember')),
       rememberEffort: z.boolean().optional().describe(D('setTurnSettings', 'remember')),
       rememberMode: z.boolean().optional().describe(D('setTurnSettings', 'remember')),
+      autoPick: z.boolean().optional().describe(D('setTurnSettings', 'autoPick')),
     }),
     output: z.object({ backend: z.string(), model: z.string(), effort: z.string(), mode: z.string().optional(), cwd: z.string().optional() }).passthrough().nullable(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'next'], positional: ['sessionId'] } },
     legacyCommand: 'setTurnSettings',
     handler: (ctx, args) => {
-      humanOnlyFields(ctx, args, ['mode', 'account', 'endpoint', 'rememberModel', 'rememberEffort', 'rememberMode', 'worktreePending']);
+      humanOnlyFields(ctx, args, ['mode', 'account', 'endpoint', 'rememberModel', 'rememberEffort', 'rememberMode', 'worktreePending', 'autoPick']);
       return fromHost(() => ctx.conversations.setTurnSettings({ ...args, sessionId: targetOf(ctx, args.sessionId) }));
     },
   }),

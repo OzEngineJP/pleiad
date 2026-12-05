@@ -268,7 +268,8 @@
     },
     "memory": {
       "open": "記憶を見る",
-      "title": "記憶"
+      "title": "記憶",
+      "autoLearn": "毎晩、記憶を整理する"
     },
     "brain": {
       "activity": "自発的な活動",

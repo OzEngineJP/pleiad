@@ -1,7 +1,8 @@
 // 承認モードの軸（core/modes.mjs）の解決規則を表で固定する。
 // ここが崩れると、委譲した子が親より強い権限で黙って動く。
 import assert from 'node:assert/strict';
-import { canDelegate, modePosition, narrowestMode, resolveDelegatedMode, knownMode, startingMode } from '../../core/modes.mjs';
+import { canDelegate, modePosition, narrowestMode, resolveDelegatedMode, knownMode, startingMode, carryMode, modeFor, scopeRank, autonomyRank } from '../../core/modes.mjs';
+import { resolveBotRoutingMode } from '../../core/bots/routing.mjs';
 import { defaultModeOf, pickMode } from '../../web/mode-defaults.mjs';
 import { backend as pleiadAgent } from '../../core/backends/pleiad-agent.mjs';
 import { backend as claude } from '../../core/backends/claude.mjs';
@@ -80,6 +81,51 @@ export default async function (t) {
   t.ok('isDefault の印があればそれが先（試験のエージェントは聞く側から始める）', startingMode(marked) === 'default');
   t.ok('Bypass が無ければ default、それも無ければ先頭',
     startingMode({ plan: { scope: 'readonly' }, default: { scope: 'workspace' } }) === 'default' && startingMode({ ask: {}, plan: { scope: 'readonly' } }) === 'ask');
+  // 自動選択で agent が替わるときのモード（carryMode）: 前の強さを超えない。語彙に無い保存値は弱い側。
+  const rank = (modes, id) => { const p = modePosition(modes[id]); return [scopeRank(p.scope), autonomyRank(p.autonomy)]; };
+  const over = [];
+  for (const [fromId, from] of Object.entries(BACKENDS)) for (const [toId, to] of Object.entries(BACKENDS)) for (const fromMode of Object.keys(from.modes())) {
+    const got = carryMode({ fromModes: from.modes(), fromMode, toModes: to.modes() });
+    const decided = resolveDelegatedMode({ parentMode: fromMode, parentModes: from.modes(), childModes: to.modes() });
+    const [fs, fa] = rank(from.modes(), fromMode); const [ts, ta] = got ? rank(to.modes(), got) : [-1, -1];
+    // 前の強さに収まる相手のモードがあるなら、それを超えない。収まるものが 1 つも無いとき（Claude の plan → Codex など）は相手のいちばん弱いもの
+    if (got !== decided.mode || (decided.reason !== 'over-limit' && (ts > fs || ta > fa))) over.push(`${fromId}/${fromMode} → ${toId}/${got}`);
+  }
+  t.ok('自動選択で agent が替わっても、前のモードより強いモードにならない（全部の組み合わせ。収まるものが無いときだけ相手のいちばん弱いもの）', over.length === 0, over.join(' | '));
+  t.ok('Claude の bypass → Codex は同じ強さの yolo（強くはならない）・Claude の default → Codex は ask',
+    carryMode({ fromModes: claude.modes(), fromMode: 'bypass', toModes: codex.modes() }) === 'yolo'
+      && carryMode({ fromModes: claude.modes(), fromMode: 'default', toModes: codex.modes() }) === 'ask');
+  t.ok('保存値が前の語彙に無いときは弱い側（作業場所・毎回聞く）に落ちる。保存値が無ければ null（始まりのモードに任せる）',
+    carryMode({ fromModes: claude.modes(), fromMode: 'まだ無いモード', toModes: codex.modes() }) === 'ask'
+      && carryMode({ fromModes: claude.modes(), fromMode: '', toModes: codex.modes() }) === null
+      && carryMode({ fromModes: claude.modes(), fromMode: undefined, toModes: codex.modes() }) === null);
+  t.ok('別名の保存値（Pleiad Agent の auto → default）は別名を解いてから比べる',
+    carryMode({ fromModes: agentModes, fromMode: 'auto', toModes: codex.modes() }) === 'ask');
+  // 自動選択を切って控えた agent へ戻すときも carryMode: 本物の modes で、どの組み合わせでも Bypass・yolo のような始まりのモードへ広がらない
+  const widened = [];
+  for (const [fromId, from] of Object.entries(BACKENDS)) for (const [toId, to] of Object.entries(BACKENDS)) {
+    if (fromId === toId) continue;
+    for (const fromMode of Object.keys(from.modes())) {
+      const got = carryMode({ fromModes: from.modes(), fromMode, toModes: to.modes() });
+      const start = startingMode(to.modes());
+      const [fs, fa] = rank(from.modes(), fromMode); const [ss, sa] = rank(to.modes(), start);
+      // 始まりのモードが前より強いのに、それになる組み合わせがあってはならない
+      if ((ss > fs || sa > fa) && got === start) widened.push(`${fromId}/${fromMode} → ${toId}/${got}`);
+    }
+  }
+  t.ok('agent が替わるとき、前より強い始まりのモード（Bypass・yolo）にはならない（本物の modes の全組み合わせ）', widened.length === 0, widened.join(' | '));
+  t.ok('Claude の plan → Codex は、始まりの yolo ではなく readonly。Codex の readonly → Claude は plan',
+    carryMode({ fromModes: claude.modes(), fromMode: 'plan', toModes: codex.modes() }) === 'readonly'
+      && carryMode({ fromModes: codex.modes(), fromMode: 'readonly', toModes: claude.modes() }) === 'plan',
+    JSON.stringify([carryMode({ fromModes: claude.modes(), fromMode: 'plan', toModes: codex.modes() }), carryMode({ fromModes: codex.modes(), fromMode: 'readonly', toModes: claude.modes() })]));
+  // bot の保存したモードを読む経路は modeFor 1 つ: '' は始まりのモード（Bypass）・語彙に無い値は控えめなもの・保存値はそのまま
+  t.ok('modeFor: 保存が無ければ Bypass・外したモードは控えめなもの・保存値はそのまま',
+    modeFor(claude.modes(), '') === 'bypass' && modeFor(claude.modes(), 'yolo') === 'default' && modeFor(claude.modes(), 'plan') === 'plan' && modeFor(codex.modes(), '') === 'yolo');
+  const sameBackend = (id) => ({ id, modes: () => BACKENDS[id].modes() });
+  t.ok('resolveBotRoutingMode: 保存が空の bot も modeFor と同じ（Claude の Bypass → Codex の yolo）。語彙に無い値は控えめなもの（強くならない）',
+    resolveBotRoutingMode('', sameBackend('claude'), sameBackend('claude')) === 'bypass'
+      && resolveBotRoutingMode('', sameBackend('claude'), sameBackend('codex')) === 'yolo'
+      && resolveBotRoutingMode('yolo', sameBackend('claude'), sameBackend('codex')) === 'ask');
   t.ok('Claude の会話から委譲した Pleiad Agent の子は、親の強さを超えない',
     resolveDelegatedMode({ parentMode: 'default', parentModes: claude.modes(), childModes: agentModes }).mode === 'default'
       && resolveDelegatedMode({ parentMode: 'bypass', parentModes: claude.modes(), childModes: agentModes }).mode === 'bypass');

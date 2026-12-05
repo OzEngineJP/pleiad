@@ -36,7 +36,7 @@ import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
-import { canDelegate, resolveDelegatedMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
+import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
 import { createGitActivity } from './git-activity.mjs';
 import * as gitInfo from './git-info.mjs';
 import { createRepoRootMemo } from './repo-root-memo.mjs';
@@ -2458,7 +2458,7 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   }
 
   const parent = getBackend(bot.backend);
-  if (!parent?.modes()[bot.mode]) return null;
+  if (!parent?.modes()) return null;
   const rejected = Object.assign(Object.create(null), { [pinned]: 'recently_limited' });
   const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
   const { picked } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: location, accept: async ({ candidate, tier, backend, model, account, endpoint }) => {
@@ -2494,6 +2494,46 @@ async function pickBotCandidate(settings, { rejected, blocked, endpointStates, u
       return { picked: await accept({ candidate, tier, backend, model, account, endpoint }), skipped: [] };
     } catch {
       rejected[candidate] = 'unavailable';
+    }
+  }
+}
+
+/**
+ * チャットの「エージェントとモデルを自動で選ぶ」。会話には仕事の種類が無いので、委譲の表の「実装」の行（無ければ先頭の種類）を使い、
+ * 難しさは判定せず mid のままにする。選ぶのはエージェント・接続先・アカウント・モデル・エフォートで、承認モードは含めない。
+ * 返りは routeBotSession と同じ形 { candidate, keep, target }。keep は前に選んだ候補をそのまま使うとき（再開も同じ。候補が今も使えるあいだ）。
+ * 選べなければ null（人が選んだ値のまま送る。上限で止まっていれば、送った結果がそのまま会話に出る）。
+ * 上限で止まった枠は slotBlocked が持つので、次のターンの選び直しで飛ばされる
+ */
+const AUTO_PICK_KIND = 'implement';
+async function routeChatTurn(meta, { cwd }) {
+  const settings = await routingSettingsFor(cwd);
+  if (!settings.enabled) return null;
+  const kind = kindOrder(settings).includes(AUTO_PICK_KIND) ? AUTO_PICK_KIND : kindOrder(settings)[0];
+  if (!kind) return null;
+  const usage = routingUsage.snapshot();
+  const endpoints = await routingEndpoints([], settings);
+  const now = Date.now();
+  const previous = meta?.autoPick?.result;
+  if (previous?.candidate && previous.target && Object.values(settings.tiers).some(list => list.includes(previous.candidate))) {
+    const state = checkCandidate(previous.candidate, { usage, settings, now, blocked: slotBlocked, endpoints });
+    // 前に選んだ接続先・アカウントが消えていたら、そのまま使わず選び直す（そのターンが失敗しないように）
+    if (state.ok && !state.deferred && await confirmRoutingTarget(previous.target, cwd).catch(() => null)) return { candidate: previous.candidate, keep: true, target: previous.target };
+  }
+  const judged = { judge: 'none', signals: null, probabilities: null, fallback: null };
+  const rejected = Object.create(null);
+  for (;;) {
+    const { ok, routing } = route({ kind, judged, settings, usage, now, rejected, blocked: slotBlocked, endpoints });
+    if (!ok) return null;
+    const candidate = targetCandidate(routing.target);
+    try {
+      const confirmed = await confirmRoutingTarget(routing.target, cwd);
+      if (!confirmed) throw new Error('Candidate unavailable');
+      const { backend, model, account, endpoint } = confirmed;
+      const { effort } = await routedEffort({ settings, tier: routing.tier, candidate, backend, model, cwd, endpoint });
+      return { candidate, keep: false, target: { backend: backend.id, model: model ?? '', effort: effort ?? '', account, endpoint } };
+    } catch {
+      rejected[candidate] = getBackend(routing.target.backend) ? 'model_unknown' : 'unavailable';
     }
   }
 }
@@ -3676,6 +3716,8 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     model: extra.model ?? "",
     effort: extra.effort ?? "",
     nextSettings: extra.nextSettings ?? null,
+    // エージェントとモデルを自動で選ぶ会話の設定（{ on, manual, result }）。選んでいなければ null
+    autoPick: extra.autoPick ?? null,
     worktreePending: Boolean(extra.worktreePending && extra.unsent),
     // Claude のアカウント（'' = ログイン中のアカウント）。id だけでトークンは載せない
     claudeAccount: extra.claudeAccount ?? "",
@@ -3747,7 +3789,7 @@ const sessionView = createSessionList({
 
 const LIST_FIELDS = new Set([
   'backend', 'title', 'status', 'statusChangedAt', 'completedAt', 'contextWindow', 'compacted', 'autoCompactionOff',
-  'interrupted', 'readAt', 'parent', 'ungrouped', 'delegation', 'routing', 'mode', 'model', 'effort', 'nextSettings',
+  'interrupted', 'readAt', 'parent', 'ungrouped', 'delegation', 'routing', 'mode', 'model', 'effort', 'nextSettings', 'autoPick',
   'worktreePending', 'claudeAccount', 'compatEndpoint', 'agentLocale', 'unsent', 'bot', 'deletedBot', 'draft',
   'history', 'cwd', 'lastModified', 'createdAt',
 ]);
@@ -5841,6 +5883,11 @@ async function initializeSession(args, creation, workspaceId, actor = undefined)
     // 引き継ぎ元の会話で選んでいたアカウントも継ぐ（予約中ならそれを）
     // 引き継ぎ元が無ければ、そのエージェントで前回選んだアカウント（削除済み・ほかのエージェントのものなら、ログイン中のアカウントのまま）
     if (chosenAccount) await store.setSessionData(sessionId, 'claudeAccount', chosenAccount);
+    // 自動で選ぶ会話として始める。選んだ値は、切ったときに戻す値として控える（選ぶのは最初のターンの prepareTurn）
+    if (args?.autoPick === true) {
+      await store.setSessionData(sessionId, 'autoPick', { on: true, result: null,
+        manual: { backend: backend.id, model: selected, effort: resolvedEffort, account: chosenAccount, endpoint } });
+    }
     await store.setSessionData(sessionId, 'worktreePending', Boolean(remembered?.worktree && !worktreeHost.worktrees.lookup(cwd)));
     const selectedSettings = Object.fromEntries(['backend', 'model', 'effort', 'mode', 'endpoint', 'account'].filter(k => args?.[k] !== undefined).map(k => [k, true]));
     if (Object.keys(selectedSettings).length) await store.setSessionData(sessionId, 'selectedSettings', selectedSettings);
@@ -5862,12 +5909,50 @@ async function initializeSession(args, creation, workspaceId, actor = undefined)
   return { sessionId };
 }
 
+/** 自動で選ぶ前に人が選んでいた値（切ったときに戻す）。予約があればそれ、無ければ今の会話の値。承認モードは含めない */
+function manualPickOf(meta) {
+  const next = meta.nextSettings ?? {};
+  return { backend: next.backend ?? meta.backend ?? '', model: next.model ?? meta.model ?? '', effort: next.effort ?? meta.effort ?? '',
+    account: next.account ?? meta.claudeAccount ?? '', endpoint: next.endpoint ?? meta.compatEndpoint ?? '' };
+}
+
+/**
+ * 会話の「エージェントとモデルを自動で選ぶ」を入れる・切る（sessions.setTurnSettings の autoPick）。
+ * 入れるとき: 人が選んでいた値を控える（autoPick.manual）。選ぶのは次のターンの prepareTurn。
+ * 切るとき: 控えた値を、ふだんの予約（nextSettings）として戻す。承認モードは今の会話のものを保ち、戻す先のエージェントが
+ * 違うときだけ、今のモードの強さを超えない近いもの（carryMode）にする。戻せなかったら（アカウントを消したなど）
+ * 切ったまま断りを返し、会話の値は自動で選んだ最後のものが残る。返り値は戻した予約（無ければ null）
+ */
+async function setAutoPick(args) {
+  const { sessionId, autoPick } = args;
+  if (typeof autoPick !== 'boolean') throw new Error(t('settings.autoPickInvalid'));
+  await settingsWrites.get(sessionId)?.catch(() => {});
+  const meta = await store.get(sessionId);
+  const current = meta ? await resolveBackendForSession(sessionId) : null;
+  if (!meta || !current) throw new Error(t('session.notFound'));
+  if (meta.bot || meta.delegation) throw new Error(t('settings.autoPickUnavailable'));
+  if (autoPick) {
+    if (!meta.autoPick?.on) await store.setSessionData(sessionId, 'autoPick', { on: true, manual: manualPickOf(meta), result: null });
+    return null;
+  }
+  const manual = meta.autoPick?.manual;
+  if (!meta.autoPick) return null;
+  await store.setSessionData(sessionId, 'autoPick', null);
+  if (!manual?.backend) return null;
+  // 戻す先のエージェントが今のものと違うとき、承認モードは今の会話のモードの強さを超えない近いものにする
+  // （自動で選ぶときと同じ carryMode。始まりのモード（Bypass・yolo）へ黙って広げない）。同じエージェントなら保存値のまま
+  const target = manual.backend !== current.id ? getBackend(manual.backend) : null;
+  const carried = target && meta.mode ? carryMode({ fromModes: current.modes(), fromMode: meta.mode, toModes: target.modes() }) : null;
+  return reserveTurnSettings({ sessionId, ...manual, ...(carried ? { mode: carried } : {}), keepPrefs: true });
+}
+
 /** 次のターンの設定を予約する（sessions.setTurnSettings。WS の setTurnSettings の中身）。予約は nextSettings。返り値は予約（取り消しは null） */
 async function reserveTurnSettings(args, { delegated = false, limitSwitch = false } = {}) {
   assertBackendAllowed(args?.backend);
   const { sessionId, cwd: requestedCwd, cancel } = args ?? {};
   const explicit = { ...args };
   if (!sessionId) throw new Error(t('session.required'));
+  if (args.autoPick !== undefined) return setAutoPick(args);
   if (forking.has(sessionId) || switching.has(sessionId) && !runtime.turns.has(sessionId) && !preparingSends.has(sessionId)) throw new Error(t('session.preparingSettings'));
   const work = (settingsWrites.get(sessionId) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const source = refuseRetired(await resolveBackendForSession(sessionId));
@@ -10473,7 +10558,17 @@ async function prepareTurn(args, hooks, compactionRevision) {
   let backend = await pickBackend(sessionId, args?.backend);
   if (!args?.settings) backend = refuseRetired(backend);
   if (hooks.pendingDecision && !backend.getPendingDecision) throw new Error('Agent decision recovery is unavailable');
-  const reserved = args?.settings ?? (sessionId && !hooks.pendingDecision ? (await store.get(sessionId)).nextSettings : null);
+  const userReserved = args?.settings ?? (sessionId && !hooks.pendingDecision ? (await store.get(sessionId)).nextSettings : null);
+  // 自動で選ぶ会話は、エージェント・接続先・アカウント・モデル・エフォートを毎ターンの選び直しで決める（承認モード・作業場所は予約のまま）。
+  // bot・委譲の子・内部の呼び出し・圧縮・承認待ちの復旧には効かせない
+  const autoMeta = sessionId && !hooks.pendingDecision && !hooks.internal && !hooks.compact ? await store.get(sessionId) : null;
+  const auto = autoMeta?.autoPick?.on && !autoMeta.bot && !autoMeta.delegation
+    ? await routeChatTurn(autoMeta, { cwd: userReserved?.cwd ?? args?.worktreeCwd ?? autoMeta.cwd ?? args?.cwd }).catch(() => null) : null;
+  // 予約しておいた承認モードが、自動で選んだエージェントの語彙に無ければ使わない（下で前のモードの強さから選び直す）。
+  // 自動で選ぶ会話では、送信が運ぶ承認モード（args.mode）も使わない（人が選ぶのは予約か会話の保存値）
+  const autoVocab = auto ? getBackend(auto.target.backend)?.modes() : null;
+  const reserved = auto ? { ...userReserved, ...auto.target, ...(userReserved?.mode && autoVocab && !autoVocab[userReserved.mode] ? { mode: undefined } : {}) } : userReserved;
+  const priorMode = auto && sessionId ? (await store.get(sessionId)).mode : null;   // エージェントを替える前の会話の承認モード
   assertBackendAllowed(reserved?.backend);
   if (args?.settings && !getBackend(reserved.backend)) throw new Error(t('turn.reservedInvalid'));
   const delegated = Boolean(sessionId && (await store.get(sessionId)).delegation);
@@ -10534,7 +10629,10 @@ async function prepareTurn(args, hooks, compactionRevision) {
   }
   // 会話の言語（エージェントに渡す文の言語）。記録にあればそれ、無ければ今の画面の言語で決めて保存する（新規は id が決まったとき）
   const agentLocale = sessionId ? await ensureAgentLocale(sessionId) : currentLocale();
-  const permissionMode = await resolveMode(sessionId, reserved ? reserved.mode || undefined : args?.mode, backend);
+  // 自動で選んだ結果エージェントが替わったときは、前の承認モードの強さを超えない、新しい語彙でいちばん近いものを使う（保存値の名前を写さない）
+  const carried = auto && !reserved?.mode && previousTurnBackend.id !== backend.id
+    ? carryMode({ fromModes: previousTurnBackend.modes(), fromMode: priorMode, toModes: backend.modes() }) : null;
+  const permissionMode = carried ?? await resolveMode(sessionId, reserved ? reserved.mode || undefined : args?.mode, backend);
   // 予約のモデルは選んだときに確かめ、送る直前に形を確かめた値をそのまま渡す。予約の無い送信も同じく、保存値を一覧で裁かず
   // そのまま渡す（一覧が縮んでいても黙って既定へ戻さない。別エージェントのモデルだけ既定に戻す。sendModel）
   const model = reserved ? reserved.model : await sendModel(sessionId, args?.model, backend, endpointId);
@@ -10556,16 +10654,18 @@ async function prepareTurn(args, hooks, compactionRevision) {
     if (reserved) {
       // 予約はこの送信の設定として効いた（model・effort などは予約の値で送る）。applied: true で画面に効いた値として知らせる
       if (args?.settings) {
-        await consumeSendReservation(sessionId, reserved);
+        await consumeSendReservation(sessionId, userReserved);
         if (args.worktreeCwd) {
           await store.setSessionData(sessionId, 'worktreePending', false, { durable: true });
           emitGlobal({ type: 'sessionsChanged', sessionId: null });
         }
-      } else {
+      } else if (userReserved) {
         await store.setSessionData(sessionId, "nextSettings", null, { durable: true });
         emitGlobal({ type: "nextSettings", sessionId, nextSettings: null, applied: true });
       }
-      emitGlobal({ type: "backend", sessionId, backend: backend.id, applied: true });
+      // 自動で選んだ結果は会話に控える（再開は、候補が今も使えるあいだ同じ結果を使う）。前の結果と同じなら書かない
+      if (auto && !auto.keep) await store.setSessionData(sessionId, 'autoPick', { ...autoMeta.autoPick, result: { candidate: auto.candidate, target: auto.target, at: Date.now() } });
+      if (userReserved || previousTurnBackend.id !== backend.id) emitGlobal({ type: "backend", sessionId, backend: backend.id, applied: true });
       if (prior) {
         await recordSettingsChange(sessionId, settingsDiff(
           { backend: previousTurnBackend.id, model: prior.model ?? '', effort: prior.effort ?? '', mode: prior.mode },

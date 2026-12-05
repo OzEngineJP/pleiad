@@ -272,7 +272,8 @@
     },
     "memory": {
       "open": "View memories",
-      "title": "Memory"
+      "title": "Memory",
+      "autoLearn": "Organize memories every night"
     },
     "brain": {
       "activity": "Proactive activity",

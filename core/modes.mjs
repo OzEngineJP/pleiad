@@ -35,7 +35,8 @@ export function modePosition(entry) {
 // isDefault の印 → Bypass（範囲が全部で自律が never）→ default → 先頭）。画面と同じ規則なので web/mode-defaults.mjs の 1 つを使う。
 // 前の版の規則（Bypass を挟まない）で始まっていた今までの利用者には、移行がそのモードを書き残す（core/prefs-migrations.mjs）。
 // 始まりのモードは強いもの（クラウドの Pleiad Agent の bypass）でありうるので、知らない値の受け皿（server の firstMode）とは分ける。
-export { knownModeOf as knownMode, defaultModeOf as startingMode } from '../web/mode-defaults.mjs';
+import { knownModeOf, defaultModeOf } from '../web/mode-defaults.mjs';
+export { knownModeOf as knownMode, defaultModeOf as startingMode };
 
 /**
  * 強さの比較。範囲を先に見て、同じなら自律で比べる。
@@ -73,6 +74,37 @@ export function narrowestMode(modes) {
   const limit = scopeRank('readonly');
   const within = Object.entries(modes ?? {}).map(([id, entry]) => [id, modePosition(entry)]).filter(([, p]) => scopeRank(p.scope) <= limit);
   return within.sort(([, a], [, b]) => compare(a, b))[0]?.[0] ?? null;
+}
+
+/**
+ * 会話が別のエージェントへ替わるとき（自動選択の切り替えなど）に、新しい語彙で選ぶモード。前のモードの強さ（範囲・自律）を超えない
+ * いちばん強いもの（resolveDelegatedMode と同じ比べ方）。前のモードが語彙に無ければ、弱い既定（作業場所・毎回聞く）の位置で比べるので弱い側に落ちる。
+ * 前のモードが無い（何も選んでいない）ときは null（呼び出し側が始まりのモードを使う）。
+ */
+/** 控えめなモード: 作業場所に書けて毎回聞くもの（Claude の default・Codex の ask）。無ければ先頭（Antigravity は作業場所に限るモードが無いので先頭の default） */
+export function cautiousMode(modes) {
+  const entries = Object.entries(modes ?? {});
+  const weak = entries.find(([, m]) => { const p = modePosition(m); return p.scope === 'workspace' && p.autonomy === 'ask'; });
+  return (weak ?? entries[0])?.[0] ?? 'default';
+}
+
+/** 新しい bot の既定のモード: 会話の始まりと同じ Bypass（範囲が全部で、人に聞かない）。無ければ控えめなもの */
+export function defaultMode(modes) {
+  return defaultModeOf(modes) || cautiousMode(modes);
+}
+
+/**
+ * bot に保存したモードを今のエージェントのモードへ直す（bot のモードを読む経路はすべてこれを通す）。保存が無い（''）なら既定（Bypass）、
+ * 保存があるのに今のモードに無いもの（外したモード・別のエージェントの語彙）は黙って緩めず控えめなものへ寄せる。人が選んだ値は、いつもそのまま残る
+ */
+export function modeFor(modes, stored) {
+  return knownModeOf(modes, stored) ?? (stored ? cautiousMode(modes) : defaultMode(modes));
+}
+
+export function carryMode({ fromModes, fromMode, toModes }) {
+  if (typeof fromMode !== 'string' || !fromMode) return null;
+  const known = knownModeOf(fromModes, fromMode) ?? fromMode;
+  return resolveDelegatedMode({ parentMode: known, parentModes: fromModes, childModes: toModes }).mode;
 }
 
 export function resolveDelegatedMode({ parentMode, parentModes, childModes }) {

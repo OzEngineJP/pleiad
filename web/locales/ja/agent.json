@@ -1001,7 +1001,8 @@
         "cwd": "作業フォルダー。省くとホームフォルダー。",
         "status": "付ける状態（グループ名）。",
         "draft": "入力欄に入れておく文（送らない）。",
-        "endpoint": "互換の接続先の id。人（画面）だけが決められる。AI が渡すと NEEDS_UI。"
+        "endpoint": "互換の接続先の id。人（画面）だけが決められる。AI が渡すと NEEDS_UI。",
+        "autoPick": "true でエージェントとモデルを自動で選ぶ会話として始める（承認モードは選ばない）。人（画面）だけ。AI が渡すと NEEDS_UI。"
       },
       "deleteUnsent": {
         "summary": "まだ送っていない（下書きだけの）会話を消す。送った会話は消せない。会話に承認カードが出て、ユーザーが許可したときだけ消える。",
@@ -1048,6 +1049,7 @@
         "mode": "承認モードの id。人（画面）だけ。AI が渡すと NEEDS_UI。",
         "account": "登録した接続先（Claude のアカウント）の id。人（画面）だけ。AI が渡すと NEEDS_UI。",
         "endpoint": "互換の接続先の id。人（画面）だけ。AI が渡すと NEEDS_UI。",
+        "autoPick": "true で次のターンから、エージェント・接続先・アカウント・モデル・エフォートを委譲の設定で自動で選ぶ（承認モードは選ばない）。false で切り、自動にする前に選んでいた値を予約として戻す。人（画面）だけ。AI が渡すと NEEDS_UI。",
         "remember": "選んだ値を既定として覚える。人（画面）だけ（AI は settings.set）。"
       },
       "applyTurnSettings": {
@@ -1973,7 +1975,7 @@
         "botId": "bot の id。"
       },
       "create": {
-        "summary": "bot を作る。承認モードは最も弱いもの・フォルダーなしで始まる（承認モードは人だけが変えられる）。DM のチャンネルも作る。",
+        "summary": "bot を作る。承認モードはエージェントの始まりのもの（Bypass）・フォルダーなしで始まる（承認モードは人だけが変えられる）。DM のチャンネルも作る。記憶の自動整理は、memory で指定しなければ ON で始まる。",
         "name": "bot の名前（@名前 で呼ぶ。空白・@・句読点は使えない。ほかの bot と重ならない）。",
         "icon": "絵文字 1 つ。空の文字列・省略は未設定（前の版との互換のため残る。画面は色の顔だけを表示）。",
         "color": "顔の色（1〜8。省略は作る順の次の色）。",
@@ -1982,6 +1984,11 @@
         "backend": "エージェントの id（agents.list の id）。省略は既定。",
         "model": "モデル。省略はそのエージェントの既定。",
         "effort": "エフォート。省略は既定。",
+        "memory": "この bot の記憶の自動整理（渡した欄はそのまま保つ）。省略すると自動で整理する設定（ON）で作る。時刻とエージェントは今の全体の値か既定。",
+        "memoryAutoLearn": "自動で整理する（true）・しない（false）。省略は true。",
+        "memoryPaused": "整理を一時的に止める（true）・動かす（false）。省略は false。",
+        "memoryAt": "毎日整理する時刻（HH:MM。省略は 02:00）。",
+        "memoryBackend": "整理に使うエージェント（空なら会話の既定）。",
         "reason": "作る理由（承認カードに出る）。"
       },
       "update": {
@@ -2006,6 +2013,11 @@
         "pulseBackend": "心拍で呼ぶ安いモデルのバックエンド（空なら記憶の整理と同じ）。",
         "pulseModel": "心拍で呼ぶ安いモデル（空ならバックエンドの既定）。",
         "pulseChannelId": "心拍が働く「家」のチャンネルの id（空なら入っている最初のチャンネル）。",
+        "memory": "この bot の記憶の自動整理（渡した欄だけ変わる）。以前は全体の設定だったもの。入れ直すと、その時刻より前の発言は読まない。",
+        "memoryAutoLearn": "自動で整理する（true）・しない（false）。新しい bot は作るときに true で始まる。",
+        "memoryPaused": "整理を一時的に止める（true）・戻す（false）。",
+        "memoryAt": "毎日整理する時刻（HH:MM。既定 02:00）。",
+        "memoryBackend": "整理に使うエージェント（空なら会話の既定）。",
         "reason": "変える理由（承認カードに出る）。"
       },
       "routing": {
@@ -2360,10 +2372,10 @@
     "voice": "通話モードの設定（聞き取り・読み上げのモデルと声・言語）。渡した項目だけを重ね、null の項目は既定に戻す。通話の長さの上限・話の区切り・話して止める・エコー除去などは製品で決めた動きで、ここでは変えられない。OpenRouter のキーはここでは扱わない。",
     "shellTool": "エージェントのシェルのツール。エージェントの id ごとに native（エージェントのもの）か ply（Pleiad の pleiad_shell だけにして、エージェントのシェルのツールを切る）。切れるエージェントは能力の印 nativeShellOff で分かる。",
     "backend": "新しい会話の既定のエージェント。",
-    "memoryLearnBackend": "記憶の自動整理に使うエージェント。空なら会話の既定に合わせる。",
-    "memoryLearnAt": "記憶の整理を始める現地時刻（HH:MM）。",
-    "memoryLearnPaused": "記憶の自動整理を止める（旧来の止め方。memoryAutoLearn があればそちらが優先）。",
-    "memoryAutoLearn": "記憶の自動整理（決まった時刻に会話を読み直して記憶へ写す）を動かすか（true / false。既定は false。入切で記憶そのものは変わらない）。",
+    "memoryLearnBackend": "【前の版の全体の設定。もう読まない】記憶の自動整理に使うエージェントは、bot ごとに bots.update の memory.backend で決める。",
+    "memoryLearnAt": "【前の版の全体の設定。もう読まない】記憶の整理を始める現地時刻（HH:MM）は、bot ごとに bots.update の memory.at で決める。",
+    "memoryLearnPaused": "【前の版の全体の設定。もう読まない】記憶の自動整理を止めるかは、bot ごとに bots.update の memory.paused で決める。",
+    "memoryAutoLearn": "【前の版の全体の設定。もう読まない】記憶の自動整理（決まった時刻に会話を読み直して記憶へ写す）を動かすかは、bot ごとに bots.update の memory.autoLearn で決める。",
     "composer": {
       "historyRecall": "入力欄の先頭で ↑ を押すと、送信済みのメッセージを呼び出すか（true / false）。",
       "suggestions": "返答の後、空の入力欄に次のメッセージの候補を出すか（true / false）。候補を出せるエージェント（能力の印 promptSuggestions）の会話だけに効く。Pleiad がターンの後に作る分は、候補を作るのに使用量を少し使う。"
