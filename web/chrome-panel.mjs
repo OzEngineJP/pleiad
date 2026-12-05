@@ -235,7 +235,8 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     // タブの列で選んだタブ（映していない間に選んだ）は、映し始めてから固定する
     const tab = pendingTab;
     pendingTab = null;
-    if (!pagePaused && tab?.sessionId === sessionId) sendTabPin(tab);
+    // カードのタブ（orAi）は、映し始めるまでに閉じていたら固定せず、AI のタブを追う
+    if (!pagePaused && tab?.sessionId === sessionId) sendTabPin(tab.orAi && tab.tabId != null && state?.list && !state.list.some(item => item.tabId === tab.tabId) ? { ...tab, tabId: null } : tab);
     else if (!pagePaused && !pinRequest && result?.state) for (const listener of tabListeners) listener({ type:'state' });
     paint();
   }
@@ -377,10 +378,10 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
      * タブの列（web/browser-unify.mjs）で選んだタブを映すよう固定する。映していない間（パネルが閉じている・開いた直後・
      * 端末内のページで映像を止めている）は、映し始めてから固定する（映像を見ていない会話は固定できない）
      */
-    pinTab(id, { windowId = null, tabId }) {
+    pinTab(id, { windowId = null, tabId, orAi = false }) {
       pinGeneration++;
       pinRequest = null;
-      const pin = { sessionId: id, windowId, tabId };
+      const pin = { sessionId: id, windowId, tabId, ...(orAi ? { orAi } : {}) };
       if (isOpen() && sessionId === id && !pagePaused && !connecting && !ended && state) { pendingTab = null; return sendTabPin(pin); }
       pendingTab = pin;
       return Promise.resolve();
@@ -405,13 +406,18 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
      * その会話の AI のタブを映す（カードの「画面を開く」・「この端末で操作する」）。開いて、前に選んだタブの固定を外し、
      * 映像が替わって最初の絵が届くまで骨組みを出す（待ちが 150ms を超えたら）。もう AI のタブを映しているなら待たない
      */
-    openAiTab(id) {
+    openAiTab(id, { tabId = null } = {}) {
       if (!isOpen() || (id && id !== sessionId)) open(null, { target: id });
       if (!isOpen() || !sessionId) return Promise.resolve();
-      const unpin = this.pinTab(sessionId, { windowId: null, tabId: null });
-      const agentTab = state?.agentTabId ?? null;
-      if (pendingTab || state?.pinnedTabId != null || state?.pinnedWindowId != null || state?.tabId !== agentTab) this.expectFrame({ tabId: agentTab, follow: true });
-      return unpin;
+      // カードが AI のタブの id を持っていれば、共有のピン・端末で最後に選んだタブより先に、そのタブを固定して映す。
+      // タブが閉じていた（一覧に無い）・id が無いときは今までどおり、固定を外して AI のタブを追う
+      const known = state?.list;
+      const pinTo = tabId != null && (!known || known.some(item => item.tabId === tabId)) ? tabId : null;
+      const pinned = this.pinTab(sessionId, { windowId: null, tabId: pinTo, ...(pinTo ? { orAi: true } : {}) });
+      const shown = pinTo ?? state?.agentTabId ?? null;
+      const moving = pinTo ? state?.pinnedTabId !== pinTo : state?.pinnedTabId != null || state?.pinnedWindowId != null;
+      if (pendingTab || moving || state?.tabId !== shown) this.expectFrame({ tabId: shown, follow: pinTo == null });
+      return pinned;
     },
     /** タブ列とアドレスバーを映像の上へ置き、状態表示の挿入口をバーへ移す。 */
     mountBrowserChrome(node) {
@@ -537,8 +543,8 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
      * 「この端末で操作する」: パネルを開き（開けなければ null）、映像の箱の大きさ（CSS px と倍率）を返す。
      * ページの大きさはこの箱にする（高さは窓の形で箱が決まるので、画面の高さから取る）
      */
-    async measure(element = null, { target = null } = {}) {
-      if (target) this.openAiTab(target);   // カードの「この端末で操作する」は AI のタブを映す
+    async measure(element = null, { target = null, tabId = null } = {}) {
+      if (target) this.openAiTab(target, { tabId });   // カードの「この端末で操作する」は AI のタブ（カードに id があればそのタブ）を映す
       else if (!isOpen()) open(element, { target });
       if (!isOpen() || !parts) return null;
       await new Promise(resolve => requestAnimationFrame(() => resolve()));

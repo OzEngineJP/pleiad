@@ -452,7 +452,7 @@ export function createHistoryApprovalCards({
     async function choose(action) {
       if (busy || settled) return;
       const id = target();
-      if (action === 'openScreen') { void openBrowserScreen(id).catch(reportPanelError); return; }
+      if (action === 'openScreen') { void openBrowserScreen(id, handoff.tabId).catch(reportPanelError); return; }
       busy = true;
       status = undefined;
       paint();
@@ -461,7 +461,7 @@ export function createHistoryApprovalCards({
           case 'decline': await handoffActions.decide(ev.id, { allow: false }); break;
           case 'resume': await historyBrowser.resume({ sessionId: id }); break;
           case 'takeOver': await historyBrowser.takeOver({ sessionId: id }); break;
-          case 'operateHere': await takeOverOnDevice(id); break;
+          case 'operateHere': await takeOverOnDevice(id, handoff.tabId); break;
           case 'enable': await handoffActions.enableChrome(); break;
           case 'consent': await handoffActions.consentChrome(); break;
           case 'connect': await handoffActions.connectChrome(); break;

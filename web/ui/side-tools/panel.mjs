@@ -228,21 +228,21 @@ export function mountConversationSideTools({
     loaded.chrome.open(anchor, { target: sessionId });
   }
 
-  async function openBrowserScreen(sessionId, { follow = false, anchor } = {}) {
+  async function openBrowserScreen(sessionId, { follow = false, anchor, tabId = null } = {}) {
     const generation = revision;
     const loaded = await loadBrowserUnify();
     if (!loaded || generation !== revision || !sessionId) return;
     mountFor(sessionId, anchor);
-    if (follow) loaded.chrome.openAiTab(sessionId);
+    if (follow) loaded.chrome.openAiTab(sessionId, { tabId });
     else loaded.chrome.open(anchor, { target: sessionId });
   }
 
-  async function takeOverOnDevice(sessionId, { fromPc = false } = {}) {
+  async function takeOverOnDevice(sessionId, { fromPc = false, tabId = null } = {}) {
     const generation = revision;
     const loaded = await loadBrowserUnify();
     if (!loaded || generation !== revision) return false;
     mountFor(sessionId);
-    const size = await loaded.chrome.measure(null, { target: sessionId });
+    const size = await loaded.chrome.measure(null, { target: sessionId, tabId });
     if (generation !== revision) return false;
     if (!size) throw new Error(t('chromeControl.failed'));
     return operations.browser.takeOver({ sessionId, by: 'device', ...size, ...(fromPc ? { fromPc } : {}) });
