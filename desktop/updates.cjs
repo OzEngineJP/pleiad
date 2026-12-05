@@ -186,6 +186,7 @@ class Updates extends EventEmitter {
 // authenticated: この確認でトークンを付けたか。認証なしの 403/429 はレート制限（1 IP で 1 時間 60 回）
 function updateError(error, authenticated = false) {
   // 橋: 取る段階の失敗は回線の問題として再試行を勧める。確かめ・展開で落ちたら、DMG から入れ直す案内（今の版は何も変わっていない）
+  if (error?.bridgeStep === 'admin') return t('update.bridgeAdmin', { version: error.version ?? '', url: error.guidanceUrl ?? '' });
   if (error?.bridgeStep && error.bridgeStep !== 'download') return t('update.bridgeFailed', { url: error.guidanceUrl ?? '' });
   const status = error?.statusCode;
   if (authenticated && [401, 403].includes(status)) return t('update.authFailed');

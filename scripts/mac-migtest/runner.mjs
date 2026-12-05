@@ -408,9 +408,13 @@ async function testBridgeUser(extracted) {
 async function testBridgeRootOwned(extracted) {
   installApp(extracted, 'old101', rootTarget, { rootOwned: true });
   assert(ownerOf(rootTarget) === 'root', 'root-owned setup did not produce a root-owned app');
-  await bridgeNow(rootTarget, path.join(reportDir, 'c-root-bridge.json'));
-  assert(ownerOf(rootTarget) === os.userInfo().username, 'root-owned swap did not give the new app to the runner user');
-  assert(ownerOf(legacyApp) === os.userInfo().username, 'root-owned swap did not give legacy-app to the runner user');
+  writeBridge();
+  const file = path.join(reportDir, 'c-root-bridge.json');
+  const { report } = runHarness(rootTarget, `--migtest-bridge=${file}`, file);
+  assert(report?.phase === 'admin-guidance' && report.guided === true, `root-owned install did not stop at the DMG guidance: ${JSON.stringify(report)}`);
+  assert(bundleId(rootTarget) === MIGTEST.oldId && ownerOf(rootTarget) === 'root', 'root-owned installation changed even though it needs administrator privileges');
+  assert(!exists(legacyApp), 'root-owned installation produced legacy-app');
+  assert(!exists(path.join(supportDir, 'bridge')), 'root-owned installation downloaded the zip before the guidance');
 }
 
 async function testBridgeRejectsBadInputs(extracted) {
@@ -566,7 +570,7 @@ async function main() {
     limitations: [
       'The interruption cases stop the swap during a test-only pause after the first mv (TERM: the swap script rolls back; KILL: the record is recovered at the next start of a different executable, because the killed target no longer exists to open).',
       'The bridge feed is served locally while using the production parser through a fake HTTPS base URL; download bytes still come from the local feed and all sha512/signature/spctl checks run.',
-      'The administrator step is exercised through sudo (elevate: sudo). The osascript administrator dialog and the quarantine attribute of a browser download are not reproducible on a runner; use the manual checks in docs/desktop-releases.md.',
+      'The root-owned install check verifies that the bridge stops at the DMG guidance without downloading or elevating. The quarantine attribute of a browser download is not reproducible on a runner; use the manual checks in docs/desktop-releases.md.',
       'The Keychain confirmation window cannot be answered on a runner; it is detected as a timeout in the signed parent (timeout-or-prompt).',
     ],
     results,

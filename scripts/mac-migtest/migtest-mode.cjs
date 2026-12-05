@@ -139,7 +139,10 @@ async function bridge(file) {
   if (!response.ok) return finish(file, { ok: false, phase: 'feed', error: `HTTP ${response.status}` }, 1);
   const prepared = { bridgeFeed: async () => ({ text: await response.text(), baseUrl: BRIDGE_FEED_URL }) };
   const offer = await instance.check(prepared, { allowPrerelease: false });
-  if (!offer) return finish(file, { ok: false, phase: 'no-offer' }, 1);
+  if (!offer) {
+    if (instance.blocked?.reason === 'admin') return finish(file, { ok: true, phase: 'admin-guidance', version: instance.blocked.version, guided: instance.blocked.guided === true }, 0);
+    return finish(file, { ok: false, phase: 'no-offer' }, 1);
+  }
   try {
     const staged = await instance.download(offer);
     writeJson(file, { phase: 'downloaded', version: staged.version });
