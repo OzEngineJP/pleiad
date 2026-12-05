@@ -78,12 +78,12 @@ export default async function(t) {
     t.ok('静かな通知だけなら削除でき、内部通知も片付く', (await dispatch.inbox.list()).length === 0);
 
     const routineBot = await make('Routine'); entered = deferred(); unblock = deferred();
+    // ルーティンの会話は dispatch.wake の中で作る（候補の振り替えと同じ道、#378）。wake に届いた回数を会話を作った回数として数える
     let created = 0;
-    const runner = createRunner({ bots: { withActivity: bots.withActivity, get: bots.get,
-      createSession: async () => { created++; return { sessionId: 'routine-session', mode: 'default' }; } }, host,
+    const runner = createRunner({ bots: { withActivity: bots.withActivity, get: bots.get }, host,
       channels: { get: async () => { entered.resolve(); await unblock.promise; return { id: 'c' }; },
         post: async () => ({ id: 'root' }), threads: { update: async () => {} } },
-      dispatch: { wake: async () => {} }, clock: { now: Date.now, setTimer: () => null, clearTimer: () => {} }, record: async () => {} });
+      dispatch: { wake: async () => { created++; return null; } }, clock: { now: Date.now, setTimer: () => null, clearTimer: () => {} }, record: async () => {} });
     closers.push(() => runner.stop());
     const routine = { id: 'r', name: 'Routine', prompt: 'hello', botId: routineBot.id, channelId: 'c', mode: 'default' };
     const launch = runner.run(routine); await entered.promise;

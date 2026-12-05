@@ -27,6 +27,23 @@ export default async function (t) {
   t.ok('結果が 429 で失敗したターンは limit を出す', apiError.some(e => e.type === 'limit'), JSON.stringify(apiError));
   const okResult = normalizeSdkMessage({ type: 'result', subtype: 'success', is_error: false, result: 'done', total_cost_usd: 0, num_turns: 1 });
   t.ok('成功した結果は limit を出さない', !okResult.some(e => e.type === 'limit'), JSON.stringify(okResult));
+  // ---- 互換の接続先（Nexus）の 402。2026-12-04 の委譲の子の transcript から、プロンプトと識別子を除いた形
+  const nexus402 = { type: 'assistant', error: 'unknown', isApiErrorMessage: true, apiErrorStatus: 402, apiErrorType: 'billing_error',
+    failedResponseHadNoToolCall: true, resendCannotCure: true,
+    message: { model: '<synthetic>', content: [{ type: 'text', text: "API Error: 402 Your Nexus plan's rolling 5-hour usage cap has been reached. It resets on December 4, 2026 at 9:29 PM UTC" }] } };
+  const billing = normalizeSdkMessage(nexus402);
+  t.ok('402 / billing_error の合成の assistant 行は limit。解除時刻は本文の「resets on …」から読む',
+    billing.find(e => e.type === 'limit')?.resetsAt === Date.parse('2026-12-04T21:29:00Z'), JSON.stringify(billing));
+  t.ok('本文に解除時刻が無い 402 は、解除時刻 null の limit',
+    normalizeSdkMessage({ ...nexus402, message: { content: [{ type: 'text', text: 'API Error: 402 usage cap' }] } }).find(e => e.type === 'limit')?.resetsAt === null);
+  t.ok('result の 402 も limit', normalizeSdkMessage({ type: 'result', subtype: 'success', is_error: true, api_error_status: 402, result: 'usage cap', total_cost_usd: 0, num_turns: 1 })
+    .some(e => e.type === 'limit'));
+  t.ok('402 でない合成の API エラー（500・529・403・404）は limit にしない',
+    [500, 529, 403, 404].every(apiErrorStatus => !normalizeSdkMessage({ type: 'assistant', error: 'unknown', isApiErrorMessage: true, apiErrorStatus, message: { content: [{ type: 'text', text: `API Error: ${apiErrorStatus}` }] } })
+      .some(e => e.type === 'limit')));
+  t.ok('合成の API エラーの text.end は apiError の印を持ち、通常の発言は持たない',
+    billing.find(e => e.type === 'text.end')?.apiError === true
+      && normalizeSdkMessage({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } }).find(e => e.type === 'text.end')?.apiError === undefined);
   t.ok('Codex の上限の失敗文だけを拾う', codexLimitError({ message: "You've hit your usage limit" })
     && !codexLimitError({ message: 'Tool failed: invalid argument' }));
 
