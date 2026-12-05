@@ -389,7 +389,7 @@ export const ALLOWED = [
   { file: 'web/hooks-card.mjs', expect: 'nativeHooks', reason: 'Hooks の機構を持つエージェントの欄（HOOK_AGENTS）' },
   // 互換エンドポイント（capabilities.compatEndpoints: true のエージェントだけ）
   { file: 'web/compat-presets.mjs', expect: 'compatEndpoints', reason: '互換エンドポイントの preset の対象' },
-  { file: 'web/api-keys-settings.mjs', expect: 'compatEndpoints', reason: 'API キーの設定カードでエージェント名を出す対象（互換エンドポイントの利用者）' },
+  { file: 'web/ui/frame/settings/secrets-view.ts', expect: 'compatEndpoints', reason: 'API キーの設定カードでエージェント名を出す対象（互換エンドポイントの利用者）' },
   ...['core/context-doc-matrix.mjs', 'core/context-runtime.mjs', 'core/context-scan.mjs', 'core/context-settings.mjs', 'web/session-context.mjs'].map(file => ({
     file, expect: 'nativeSources', reason: '指示・Skills・MCP の探索元の形式を持つエージェント',
   })),
