@@ -200,7 +200,8 @@ test('remote settings fetch on open and release nothing global when the body clo
     expect(request).not.toHaveBeenCalled();
     update({ route: { area: 'settings', path: ['remote'] } });
     await waitFor(() => expect(within(props.outlets.settingsBody).getByRole('switch', { name: 'settings.remote.allow' })).toBeDefined(), { timeout: 5000 });
-    expect(request).toHaveBeenCalledWith('remoteStatus');
+    // 状態を取りに行くのは、本体が付いた直後の effect。スイッチが出た描画と同じ瞬間には間に合わないことがあるので待つ
+    await waitFor(() => expect(request).toHaveBeenCalledWith('remoteStatus'), { timeout: 5000 });
     update({ route: { area: 'chats', path: [] } });
     expect(props.outlets.settingsBody.querySelector('.hs-section')).toBeNull();
   } finally {
