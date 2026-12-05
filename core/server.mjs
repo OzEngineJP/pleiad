@@ -1918,6 +1918,18 @@ async function remoteAgentInvoke({ device, requester, op, args, signal, valid = 
     // 子の設定を替える（backend・model・effort・account）は、ホストのタスクに使えない
     if (TASK_SETTINGS.some(k => args[k] !== undefined)) throw new AgentError('UNSUPPORTED', agentT(lng, 'delegation.remote.settingsUnsupported'));
   }
+  // 依頼元が「子にも許可」の一覧を送ってきたときだけ（古い端末は送らない = 従来どおり）。走り出した子へも、依頼元の今の一覧を届かせる:
+  // 子の会話の一覧は共通部分へ狭めるだけで広げない。終わった子を起こし直す send は、このホストが今の一覧に無ければ断る（走っている間の send・status・wait・cancel は通す）
+  if (Array.isArray(requester.childHosts)) {
+    const task = agentTasks.get(String(args.taskId ?? ''));
+    if (task && task.parentSessionId === owner) {
+      if (task.sessionId) await narrowRemoteChildHosts(task.sessionId, requester.childHosts);
+      if (op === 'send' && !REMOTE_ACTIVE.has(task.status)) {
+        const own = remote.hostInfo()?.hostId ?? null;
+        if (!own || !requester.childHosts.includes(own)) throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.childHostNotAllowedHere'));
+      }
+    }
+  }
   const clean = {};
   for (const k of ['taskId', 'offset', 'seconds', 'message']) if (args[k] !== undefined) clean[k] = args[k];
   const out = await agentTasks.call(owner, REMOTE_TASK_TOOLS[op], clean, signal, lng);
@@ -5183,6 +5195,8 @@ async function forkWritableConversation({ sessionId, upToMessageId, beforeMessag
       await store.setMeta(child, { backend: backend.id, lastModified: Date.now() });
     }
     await store.recordChange(child, { ...changeBy(actor), field: "parent", to: parent, reason: reason ?? "fork", backend });
+    // 分けた先も、元の会話の「子にも許可」の実効の一覧を引き継ぐ（分岐を挟んで一覧の外へ任せられないように。元に一覧が無ければ何も写さない）
+    await inheritChildHosts(sessionId, child, { actor, via: 'fork', reason });
     if (!persisted) {
       // ネイティブで作った分岐の題なども、次の一覧の照合を待たずに出す。
       const native = await backend.getSession(child).catch(() => null);
@@ -5581,29 +5595,55 @@ const opsSessions = {
   fork: (input, { actor } = {}) => forkConversation(input, actor),
   setModel: (id, model, { actor, reason, backend } = {}) => changeModel(id, model, { actor, reason: reasonOf(reason), backend }),
   childHosts: id => childHostsRecord(id),
-  setChildHosts: (id, hosts, { via } = {}) => changeChildHosts(id, hosts, { via }),
+  setChildHosts: (id, hosts, { via, actor } = {}) => changeChildHosts(id, hosts, { via, actor }),
 };
 
 /**
  * 会話の「子にも許可」のホストを決める（sessions.setChildHosts。AI が広げるときは承認カードを挟む）。hosts が null なら一覧の制限なしに戻す。
  * 同じ中身なら何も書かない。変えたら、誰が（人・経路）いつ決めたかを会話に残し、変更の記録にも載せる
  */
-async function changeChildHosts(sessionId, hosts, { via } = {}) {
+async function changeChildHosts(sessionId, hosts, { via, actor } = {}) {
   const next = hosts === null ? null : normalizeChildHosts(hosts);
   const before = await childHostsRecord(sessionId);
   const same = next === null ? before === null : before !== null && before.hosts.length === next.length && before.hosts.every((h, i) => h === next[i]);
   if (same) return { hosts: before?.hosts ?? null, changed: false };
-  const by = 'human';
-  await store.setSessionData(sessionId, 'childHosts', next === null ? null : { hosts: next, by, via: via ?? 'ui', at: new Date().toISOString() });
-  await store.recordChange(sessionId, { by, via: via ?? 'ui', field: 'childHosts', from: before?.hosts ?? null, to: next, reason: null });
+  // 変えた主体をそのまま残す（人は human、AI は agent と、どの会話の AI か）。AI が狭めたものを人が決めたことにしない
+  const who = changeBy(actor);
+  const route = via ?? who.via ?? 'ui';
+  await store.setSessionData(sessionId, 'childHosts', next === null ? null
+    : { hosts: next, by: who.by, via: route, at: new Date().toISOString(), ...(who.bySession ? { bySession: who.bySession } : {}) });
+  await store.recordChange(sessionId, { ...who, via: route, field: 'childHosts', from: before?.hosts ?? null, to: next, reason: null });
   return { hosts: next, changed: true };
+}
+
+/**
+ * 分岐（fork）・引き継ぎ（sessions.new の sourceSessionId）で生まれた会話へ、元の会話の「子にも許可」の実効の一覧
+ * （自分・親・委譲に載った一覧の共通部分）を写す。元に一覧が無ければ何も写さない（制限なしのまま）。読めなければ空の一覧（どこへも任せない）に倒す
+ */
+async function inheritChildHosts(fromId, toId, { actor, via, reason } = {}) {
+  let hosts;
+  try { hosts = await effectiveChildHosts(fromId, id => store.get(id)); } catch { hosts = []; }
+  if (hosts === null) return;
+  const who = changeBy(actor);
+  await store.setSessionData(toId, 'childHosts', { hosts, by: who.by, via, at: new Date().toISOString(), ...(who.bySession ? { bySession: who.bySession } : {}) });
+  await store.recordChange(toId, { ...who, via, field: 'childHosts', from: null, to: hosts, reason: reason ?? via });
+}
+
+/** 受けた子の会話の一覧を、依頼元が今送ってきた一覧との共通部分に狭める（広げない）。一覧がまだ無ければ、送られた一覧にする */
+async function narrowRemoteChildHosts(sessionId, list) {
+  const delegation = (await store.get(sessionId).catch(() => null))?.delegation;
+  if (!delegation?.remote) return;
+  const current = delegation.remote.childHosts;
+  const next = Array.isArray(current) ? current.filter(h => list.includes(h)) : [...list];
+  if (Array.isArray(current) && next.length === current.length) return;
+  await store.setSessionData(sessionId, 'delegation', { ...delegation, remote: { ...delegation.remote, childHosts: next } }, { durable: true });
 }
 
 /** 新しい会話を作る（sessions.new。WS の newSession の中身）。まだ送っていない（unsent）下書きの会話ができる */
 const sessionCreations = new Map();
 const measureSessionCreation = process.env.PLEIAD_BACKENDS === 'fake' && process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS === '1';
-async function createSession(args, workspaceId = null) {
-  if (!args?.requestId) return initializeSession(args, undefined, workspaceId);
+async function createSession(args, workspaceId = null, actor = undefined) {
+  if (!args?.requestId) return initializeSession(args, undefined, workspaceId, actor);
   const { requestId, ...input } = args;
   const fingerprint = sha256(JSON.stringify(workspaceId === null ? input : [workspaceId, input]));
   const pending = sessionCreations.get(requestId);
@@ -5611,13 +5651,13 @@ async function createSession(args, workspaceId = null) {
     if (pending.fingerprint !== fingerprint) throw new Error(t('queue.idConflict'));
     return pending.work;
   }
-  const work = initializeSession(input, { requestId, fingerprint }, workspaceId);
+  const work = initializeSession(input, { requestId, fingerprint }, workspaceId, actor);
   sessionCreations.set(requestId, { fingerprint, work });
   try { return await work; }
   finally { sessionCreations.delete(requestId); }
 }
 
-async function initializeSession(args, creation, workspaceId) {
+async function initializeSession(args, creation, workspaceId, actor = undefined) {
   const timing = measureSessionCreation && creation ? [performance.now()] : null;
   assertBackendAllowed(args?.backend);
   const existing = creation && await conversationForCreation(creation.requestId);
@@ -5696,6 +5736,8 @@ async function initializeSession(args, creation, workspaceId) {
         });
     await store.setSessionData(sessionId, 'effort', resolvedEffort);
     await store.setMode(sessionId, await resolveMode(null, mode, backend));
+    // 引き継ぎ元の会話の「子にも許可」の実効の一覧も継ぐ（新しい会話を挟んで一覧の外へ任せられないように）
+    if (sourceId) await inheritChildHosts(sourceId, sessionId, { actor, via: 'new' });
     // 引き継ぎ元の会話で選んでいたアカウントも継ぐ（予約中ならそれを）
     // 引き継ぎ元が無ければ、そのエージェントで前回選んだアカウント（削除済み・ほかのエージェントのものなら、ログイン中のアカウントのまま）
     if (chosenAccount) await store.setSessionData(sessionId, 'claudeAccount', chosenAccount);
@@ -6208,7 +6250,7 @@ const workspaceOperations = createWorkspaceOperations({
 });
 
 const opsConversations = {
-  create: (args) => createSession(args),
+  create: (args, { actor } = {}) => createSession(args, null, actor),
   deleteUnsent: (sessionId) => deleteUnsentSessionOf({ sessionId }),
   canDelete: (sessionId) => refuseDelete(sessionId),
   delete: (sessionId) => deleteSessionOf(sessionId),

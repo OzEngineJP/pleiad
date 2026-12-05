@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { createRemoteDelegation } from '../../core/remote-delegation.mjs';
 import { agentT } from '../../core/i18n.mjs';
-import { widensChildHosts } from '../../core/ops/sessions.mjs';
+import { widensChildHosts, sessionOps } from '../../core/ops/sessions.mjs';
 import { AGENT_FEATURES, REMOTE_TASK_FIELDS, CHILD_HOSTS_MAX, effectiveChildHosts, normalizeChildHosts, normalizeRequester } from '../../core/remote/agent-protocol.mjs';
 
 export const name = 'remote-child-hosts';
@@ -28,10 +28,23 @@ export default async function (t) {
   const base = { sessionId: 's', mode: { scope: 'workspace', autonomy: 'ask', enforced: false } };
   t.ok('依頼元の正規化: 一覧があれば載せ、無ければ載せない（古い端末と同じ形）',
     JSON.stringify(normalizeRequester({ ...base, childHosts: ['h1'] }).childHosts) === '["h1"]' && !('childHosts' in normalizeRequester(base)));
+  t.ok('依頼元の正規化: 項目があるのに配列でない（壊れた）一覧は、制限なしではなく空の一覧（どこへも任せない）',
+    [null, 'h1', {}, 3, true].every(v => JSON.stringify(normalizeRequester({ ...base, childHosts: v }).childHosts) === '[]'));
 
   // ---- 一覧を変える操作: AI が承認なしで通れるのは狭める向きだけ
   t.ok('一覧を広げる判定: 制限なし→一覧は狭める・一覧→制限なしは広げる', widensChildHosts(null, ['h1']) === false && widensChildHosts(['h1'], null) === true);
   t.ok('一覧を広げる判定: ホストが増えれば広げる・減る/同じなら広げない', widensChildHosts(['h1'], ['h1', 'h2']) === true && widensChildHosts(['h1', 'h2'], ['h1']) === false && widensChildHosts(['h1'], ['h1']) === false && widensChildHosts(['h1'], []) === false && widensChildHosts([], ['h1']) === true);
+  t.ok('一覧を広げる判定: 保存される形（空白を除く・重複なし）に直してから比べる', widensChildHosts(['h1'], [' h1 ']) === false && widensChildHosts(['h1'], ['h1', 'h1', ' h1']) === false && widensChildHosts(['h1', 'h2'], ['h2', ' h2 ', 'h1']) === false && widensChildHosts(['h1'], ['h1', ' h2 ']) === true);
+  t.ok('一覧を広げる判定: 大文字小文字は別の ID（増えたと見なして確かめる側に倒す）・空の文字列は数えない', widensChildHosts(['h1'], ['H1']) === true && widensChildHosts(['h1'], ['', '  ', 'h1']) === false);
+
+  // AI が呼ぶときの危険度（riskOf）: 狭める向きは承認なし（write）、広げる向きだけ承認カード（guarded）。人はどちらも write
+  const setOp = sessionOps.find(o => o.id === 'sessions.setChildHosts');
+  const riskFor = async (by, before, after) => setOp.riskOf({ principal: { by }, actor: { sessionId: 'S' }, sessions: { childHosts: async () => (before === null ? null : { hosts: before }) } }, { hosts: after });
+  t.ok('危険度（AI）: 制限なし→一覧は狭める向きなので write', await riskFor('agent', null, ['h1']) === 'write');
+  t.ok('危険度（AI）: 一覧を減らす・空にするのは write', await riskFor('agent', ['h1', 'h2'], ['h1']) === 'write' && await riskFor('agent', ['h1'], []) === 'write');
+  t.ok('危険度（AI）: ホストを足す・一覧を外して制限なしに戻すのは guarded', await riskFor('agent', ['h1'], ['h1', 'h2']) === 'guarded' && await riskFor('agent', ['h1'], null) === 'guarded');
+  t.ok('危険度（AI）: 空白・重複だけの違いは広げたことにしない', await riskFor('agent', ['h1'], [' h1 ', 'h1']) === 'write');
+  t.ok('危険度（人）: 広げる向きでも write（承認カードなし）', await riskFor('human', ['h1'], ['h1', 'h2']) === 'write' && await riskFor('human', ['h1'], null) === 'write');
 
   // ---- 孫の委譲: 会話の記録をたどった実効の一覧
   const sessions = new Map([
@@ -50,6 +63,11 @@ export default async function (t) {
   t.ok('孫が自分の一覧を持っても、根の一覧の外へは広げられない（共通部分）', JSON.stringify(await eff('CC')) === '["h2"]');
   t.ok('別のホストから任された子は、依頼元の一覧（delegation.remote.childHosts）が実効の一覧', JSON.stringify(await eff('B')) === '["h1","h2"]');
   t.ok('その子の孫の委譲も、根の一覧の内に収まる（端末の会話の親はたどらない）', JSON.stringify(await eff('G')) === '["h1","h2"]');
+  // 16 段でたどり切れない連なりは、途中で打ち切って「制限なし」や広い一覧に見せず、読めないものとして投げる（呼ぶ側は断る）
+  for (let i = 0; i < 20; i++) sessions.set(`deep${i}`, { delegation: { parentSessionId: `deep${i + 1}` } });
+  sessions.set('deep20', { childHosts: { hosts: ['h1'] } });
+  t.ok('実効の一覧: 16 段より深い連なりは、一覧を読み切れないので投げる', await eff('deep0').then(() => 'no error', e => e instanceof Error));
+  t.ok('実効の一覧: 16 段に収まる連なりは読める', JSON.stringify(await eff('deep10')) === '["h1"]');
 
   // ---- 委譲の道（橋は偽物。送った依頼を記録する）
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-child-hosts-'));
@@ -90,6 +108,9 @@ export default async function (t) {
     t.ok('一覧の内のホストへは任せられ、依頼元に一覧が載って送られる',
       /^ply-task-/.test(ok.taskId) && sent.length === 1 && sent[0].hostId === 'h1' && JSON.stringify(sent[0].requester.childHosts) === '["h1","h2"]', JSON.stringify(sent[0]?.requester));
     t.ok('知らないホストの名前は従来どおり HOST_UNKNOWN', await code(delegate('R', 'nowhere')) === 'HOST_UNKNOWN');
+    const unknownMsg = await delegate('R', 'nowhere').then(() => '', e => e.message);
+    t.ok('HOST_UNKNOWN の「使えるホスト」は、その会話の一覧の内のホストだけ（一覧の外のホスト名を見せない）', unknownMsg.includes('MSI') && unknownMsg.includes('desk') && !unknownMsg.includes('lab') && !unknownMsg.includes('old'), unknownMsg);
+    t.ok('describe に一覧を渡すと、一覧の内のホストだけを返す（渡さなければ全部）', remote.describe(['h1']).map(h => h.name).join() === 'MSI' && remote.describe().length === 5, JSON.stringify(remote.describe()));
     sessions.set('R', { childHosts: { hosts: [] } });
     sent.length = 0;
     t.ok('空の一覧は、どのホストにも任せない', await code(delegate('R', 'MSI')) === 'HOST_NOT_ALLOWED' && sent.length === 0);
@@ -133,9 +154,25 @@ export default async function (t) {
     const legacy = await delegate('R', 'old');
     t.ok('一覧の無い会話は従来どおり古いホストへも任せられ、依頼元に childHosts を載せない',
       Boolean(legacy.taskId) && sent.length === 1 && sent[0].hostId === 'hOld' && !('childHosts' in sent[0].requester), JSON.stringify(sent[0]?.requester));
+    // 線が張り直しの最中（pending）で機能の印を読めていない（features: null）ホストは、古いホストと見なさず、つながり直すのを待つ側の断り（オフライン）にする
+    sessions.set('R', { childHosts: { hosts: ['hNew', 'h1'] } });
+    bridge.hosts.push({ hostId: 'hNew', name: 'reconnecting', state: 'connecting', allowed: false, pending: true, features: null });
+    sent.length = 0;
+    t.ok('機能の印をまだ読めない接続中のホストは、HOST_UPDATE_REQUIRED（古いホスト）ではなく HOST_OFFLINE で断る', await code(delegate('R', 'reconnecting')) === 'HOST_OFFLINE' && sent.length === 0);
+    bridge.hosts.pop();
     // 一覧を読めないときは制限なしと見なさず断る
     const broken = createRemoteDelegation({ bridge, tasks: () => manager, agentT, locale: () => 'ja', log: () => {}, childHostsOf: async () => { throw new Error('read failed'); } });
     sent.length = 0;
     t.ok('一覧を読めなければ、制限なしと見なさず断る', await code(broken.delegate({ owner: 'R', args: { host: 'MSI', task: 'x', kind: 'mechanical' }, lng: 'ja' })) === 'HOST_NOT_ALLOWED' && sent.length === 0);
+    // 走り出した子への status・wait・send も、一覧を読めなければ一覧を載せずに送らず断る（受ける側は一覧の無い依頼を制限なしと扱う）。止めるだけは、止める道を残すため通す
+    const brokenRow = await manager.adopt({ taskId: id(8), parentSessionId: 'R', host: { hostId: 'h1', name: 'MSI' }, status: 'running', title: 'running child' }, 'ja');
+    const brokenCall = (name, args) => broken.taskCall({ owner: 'R', name, args, lng: 'ja' });
+    sent.length = 0;
+    t.ok('一覧を読めなければ、走り出した子への status・wait・send は断り、依頼は送られない',
+      await code(brokenCall('pleiad_task_status', { taskId: brokenRow.taskId })) === 'HOST_NOT_ALLOWED'
+        && await code(brokenCall('pleiad_task_wait', { taskId: brokenRow.taskId, seconds: 1 })) === 'HOST_NOT_ALLOWED'
+        && await code(brokenCall('pleiad_task_send', { taskId: brokenRow.taskId, message: 'x' })) === 'HOST_NOT_ALLOWED' && sent.length === 0);
+    const brokenCancel = await brokenCall('pleiad_task_cancel', { taskId: brokenRow.taskId });
+    t.ok('一覧を読めなくても cancel は通り、一覧を載せずに送る（止める道を残す）', brokenCancel.taskId === brokenRow.taskId && sent.at(-1)?.op === 'cancel' && !('childHosts' in sent.at(-1).requester), JSON.stringify(sent.at(-1)));
   } finally { await manager.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }

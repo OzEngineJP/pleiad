@@ -161,7 +161,7 @@ export const conversationOps = [
     legacyCommand: 'newSession',
     handler: async (ctx, args) => {
       humanOnlyFields(ctx, args, ['mode', 'endpoint']);
-      return fromHost(() => ctx.conversations.create(args));
+      return fromHost(() => ctx.conversations.create(args, { actor: ctx.actor }));
     },
   }),
 

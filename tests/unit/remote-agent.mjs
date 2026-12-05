@@ -404,6 +404,25 @@ export default async function (t) {
     t.ok('一覧にこのホストが入っていれば受ける。一覧は便り・台帳の requester・子の会話に残る',
       chOk.ok && JSON.stringify(chOk.result.task.childHosts) === JSON.stringify([ownHostId, 'other-host']) && JSON.stringify(chRow?.requester?.childHosts) === JSON.stringify([ownHostId, 'other-host'])
         && JSON.stringify((await cmd('listSessions')).find(s => s.id === chRow?.sessionId)?.delegation?.remote?.childHosts) === JSON.stringify([ownHostId, 'other-host']), JSON.stringify(chOk).slice(0, 300));
+    // 壊れた一覧（項目はあるが配列でない）は制限なしではなく「どこへも任せない」として断る
+    const chBroken = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, { ...requesterOf('conv-CH'), childHosts: 'oops' });
+    t.ok('壊れた一覧（配列でない）は制限なしと見なさず NOT_ALLOWED で、子は作られない', chBroken.ok === false && chBroken.code === 'NOT_ALLOWED', JSON.stringify(chBroken));
+    // 走り出した子へも、依頼元が今送る一覧が届く: 子の一覧は共通部分へ狭めるだけで、広げない
+    await aCh.next(e => e.t === 'task' && e.task.taskId === chOk.result.task.taskId && e.task.status === 'completed', 15_000, '一覧の内の子の完了');
+    const chList = async () => (await cmd('listSessions')).find(s => s.id === chRow?.sessionId)?.delegation?.remote?.childHosts;
+    const reqCh = (childHosts) => ({ ...requesterOf('conv-CH'), ...(childHosts ? { childHosts } : {}) });
+    await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh(null));
+    t.ok('一覧を載せない依頼（古い端末）は、子の一覧を変えない', JSON.stringify(await chList()) === JSON.stringify([ownHostId, 'other-host']));
+    await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh([ownHostId, 'other-host', 'third-host']));
+    t.ok('依頼元が広い一覧を送っても、子の一覧は広がらない', JSON.stringify(await chList()) === JSON.stringify([ownHostId, 'other-host']));
+    const chNarrow = await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh([ownHostId]));
+    t.ok('依頼元が狭めた一覧を送れば、走り出した子の一覧もその共通部分へ狭まる（status は通る）', chNarrow.ok && JSON.stringify(await chList()) === JSON.stringify([ownHostId]), JSON.stringify([chNarrow.ok, await chList()]));
+    await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh([ownHostId, 'other-host']));
+    t.ok('狭めた後に、もう一度広い一覧が届いても戻らない', JSON.stringify(await chList()) === JSON.stringify([ownHostId]));
+    const chSendOut = await aCh.call('send', { taskId: chOk.result.task.taskId, message: 'echo:NO' }, reqCh(['other-host']));
+    t.ok('終わった子を起こし直す send は、一覧にこのホストが無ければ NOT_ALLOWED', chSendOut.ok === false && chSendOut.code === 'NOT_ALLOWED', JSON.stringify(chSendOut));
+    const chSendIn = await aCh.call('send', { taskId: chOk.result.task.taskId, message: 'echo:CH_AGAIN' }, reqCh([ownHostId]));
+    t.ok('一覧にこのホストが入っていれば、終わった子も起こし直せる', chSendIn.ok && chSendIn.result.instruction?.text === 'echo:CH_AGAIN', JSON.stringify(chSendIn).slice(0, 200));
     const sync1 = await (async () => { await a0.send({ t: 'sync', taskIds: [taskId] }); return a0.next(e => e.t === 'relays', 5000, 'sync の答え'); })();
     t.ok('sync でタスクの今の状態と、待っている中継する承認の一覧が返る', Boolean(sync1) && a0.events.filter(e => e.t === 'task' && e.task.taskId === taskId).length >= 3);
 

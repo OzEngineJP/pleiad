@@ -169,10 +169,13 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   const hostById = hostId => hostsNow().find(h => h.hostId === hostId) ?? null;
   const usable = h => Boolean(h) && h.allowed === true && h.state === 'ready';
 
-  /** pleiad_delegate の説明に載せる、任せられるホスト（ホストが「ほかの端末からの操作を許可する」を入れているもの）。オフラインは online: false */
-  function describe() {
+  /**
+   * pleiad_delegate の説明に載せる、任せられるホスト（ホストが「ほかの端末からの操作を許可する」を入れているもの）。オフラインは online: false。
+   * childHosts（会話の「子にも許可」の実効の一覧。null は制限なし）があれば、その一覧に入るホストだけにする（選んでも断られるホストを案内しない）
+   */
+  function describe(childHosts = null) {
     // 名前は AI の道具の説明に入るので、改行・制御文字を空白にして短くする（ホストが名乗る名前をそのまま信じない）
-    return hostsNow().filter(h => h.allowed === true).map(h => ({ name: String(h.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40), online: h.state === 'ready' }));
+    return hostsNow().filter(h => h.allowed === true && (!Array.isArray(childHosts) || childHosts.includes(h.hostId))).map(h => ({ name: String(h.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40), online: h.state === 'ready' }));
   }
 
   /**
@@ -181,7 +184,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
    */
   async function findHost(name, lng, childHosts = null) {
     const wanted = String(name ?? '').trim().toLowerCase();
-    const unknown = () => new DelegationError(agentT(lng, 'delegation.remote.hostUnknown', { host: String(name), hosts: describe().map(h => h.name).join(', ') || '-' }), 'HOST_UNKNOWN');
+    const unknown = () => new DelegationError(agentT(lng, 'delegation.remote.hostUnknown', { host: String(name), hosts: describe(childHosts).map(h => h.name).join(', ') || '-' }), 'HOST_UNKNOWN');
     if (!wanted) throw unknown();
     const matches = () => hostsNow().filter(h => h.name.toLowerCase() === wanted || h.hostId.toLowerCase() === wanted || (h.hostName ?? '').toLowerCase() === wanted);
     let hits = matches();
@@ -200,19 +203,30 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     // main が送る直前に少し待つ（core/remote/device.mjs の agentReady。待ち切れなければ OFFLINE で返り、依頼は一度も送られない）
     if (!usable(host) && host.pending !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
     // 一覧の制限がある依頼は、一覧を確かめられるホストにだけ送る。古いホストは一覧を読めず、孫への委譲で制限を守れないので送らない
+    // ただし線が張り直しの最中（pending）で機能の印をまだ読めていない（features: null）ときは、古いホストとは区別がつかない。「更新が要る」と誤って断らず、つながり直すのを待つ側（オフラインの断り）に倒す
+    if (Array.isArray(childHosts) && host.pending === true && host.features === null) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
     if (Array.isArray(childHosts) && host.features?.childHosts !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostUpdateRequired', { host: host.name }), 'HOST_UPDATE_REQUIRED');
     return host;
   }
 
-  /** ホストへ送る依頼元（端末の会話）。承認モードの位置は手元の委譲が子へ継ぐのと同じ形（core/modes.mjs の modePosition） */
-  async function requesterOf(owner, turn, lng, childHosts = undefined) {
-    const hosts = childHosts === undefined ? await childHostsOf(owner).catch(() => null) : childHosts;
+  /**
+   * ホストへ送る依頼元（端末の会話）。承認モードの位置は手元の委譲が子へ継ぐのと同じ形（core/modes.mjs の modePosition）。
+   * 一覧を読めなかったときは、制限なしとは見なさず断る（HOST_NOT_ALLOWED）。一覧を載せずに送ると、受ける側は制限なしの古い端末と区別できない
+   */
+  async function requesterOf(owner, turn, lng, childHosts = undefined, hostName = '') {
+    const hosts = childHosts === undefined ? await readChildHosts(owner, lng, hostName) : childHosts;
     return {
       sessionId: owner, title: (await titleOf(owner).catch(() => '')) || '', locale: lng,
       backend: turn?.backend?.id ?? '', mode: modePosition(turn?.backend?.modes?.()[turn?.info?.mode]),
       // 一覧の制限がある会話だけ載せる（無ければ載せない = 古いホストと同じ形）
       ...(Array.isArray(hosts) ? { childHosts: hosts } : {}),
     };
+  }
+
+  /** 会話の「子にも許可」の実効の一覧。読めなければ HOST_NOT_ALLOWED（制限なしに倒さない） */
+  async function readChildHosts(owner, lng, hostName = '') {
+    try { return await childHostsOf(owner); }
+    catch { throw new DelegationError(agentT(lng, 'delegation.remote.childHostNotAllowed', { host: String(hostName ?? '') }), 'HOST_NOT_ALLOWED'); }
   }
 
   const patchOf = ev => {
@@ -541,9 +555,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
    */
   async function delegate({ owner, turn, args, lng, signal, askPermission, permissionTitle }) {
     // 依頼元の会話（孫の委譲なら、根の会話）の「子にも許可」のホスト。読めなければ、制限なしとは見なさず断る
-    let childHosts;
-    try { childHosts = await childHostsOf(owner); }
-    catch { throw new DelegationError(agentT(lng, 'delegation.remote.childHostNotAllowed', { host: String(args.host ?? '') }), 'HOST_NOT_ALLOWED'); }
+    const childHosts = await readChildHosts(owner, lng, args.host);
     const host = await findHost(args.host, lng, childHosts);
     const clean = {};
     for (const k of DELEGATE_KEYS) if (args[k] !== undefined) clean[k] = args[k];
@@ -628,7 +640,10 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       }
       throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: hostName }), 'HOST_OFFLINE');
     }
-    const requester = await requesterOf(owner, turn, lng);
+    // 止めるは一覧を広げも狭めもしない。一覧を読めなくても止められるよう、一覧を載せずに送る（暴走した子を止める道を残す）。それ以外は読めなければ断る
+    const requester = op === 'cancel'
+      ? await requesterOf(owner, turn, lng, await childHostsOf(owner).catch(() => null))
+      : await requesterOf(owner, turn, lng, undefined, hostName);
     const wire = {};
     for (const k of ['taskId', 'offset', 'seconds', 'message']) if (args[k] !== undefined) wire[k] = args[k];
     // 同じ ID の依頼をホストが知らない（ホストの台帳が消えた）などの失敗はそのまま返す

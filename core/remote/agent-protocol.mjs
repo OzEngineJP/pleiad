@@ -114,6 +114,8 @@ export async function effectiveChildHosts(owner, getSession) {
     const parent = delegation?.parentSessionId;
     id = typeof parent === 'string' && !isRemoteOwner(parent) ? parent : null;
   }
+  // 16 段で打ち切ると、その先の一覧を見ないまま「制限なし」か「広い一覧」に見える。たどり切れないものは読めないものとして断る側に倒す
+  if (id) throw new Error('childHosts: the delegation chain is too deep to read');
   if (!lists.length) return null;
   return lists.reduce((a, b) => a.filter(h => b.includes(h)));
 }
@@ -127,7 +129,8 @@ export function normalizeRequester(value) {
   const sessionId = text(r?.sessionId, 200);
   if (!sessionId || sessionId.includes('\0')) return null;
   const m = r?.mode && typeof r.mode === 'object' ? r.mode : {};
-  const childHosts = normalizeChildHosts(r?.childHosts);
+  // 項目があるのに配列でない（壊れている）依頼は、制限なしではなく「どこへも任せない」空の一覧として扱う。項目が無いものだけが古い端末
+  const childHosts = r && r.childHosts !== undefined ? normalizeChildHosts(r.childHosts) ?? [] : null;
   return {
     sessionId, title: text(r?.title, 200), backend: text(r?.backend, 40), locale: text(r?.locale, 20),
     mode: {

@@ -6,16 +6,19 @@ import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { isInternalConversationMeta } from '../channels/types.mjs';
 import { defineOp, OpError } from './registry.mjs';
-import { CHILD_HOSTS_MAX } from '../remote/agent-protocol.mjs';
+import { CHILD_HOSTS_MAX, normalizeChildHosts } from '../remote/agent-protocol.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
 
-/** 「子にも許可」の一覧を変えると、任せられるホストが増えるか（null は制限なし。増える = 広がる） */
+/**
+ * 「子にも許可」の一覧を変えると、任せられるホストが増えるか（null は制限なし。増える = 広がる）。
+ * 保存される形（空白を除いて重複なし）に直してから比べる。大文字小文字は別の ID として扱う（増えたと見なして確かめる側に倒す）
+ */
 export function widensChildHosts(before, after) {
   if (before === null) return false;
   if (after === null) return true;
-  const had = new Set(before);
-  return after.some((h) => !had.has(h));
+  const had = new Set(normalizeChildHosts(before) ?? []);
+  return (normalizeChildHosts(after) ?? []).some((h) => !had.has(h));
 }
 
 // ---- 上限（定義に書く。AI が 1 回の呼び出しで読む量を抑える）
