@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { run } = require('./process.cjs');
 const { parse } = require('yaml');
+const { ALPHA_TAG_PREFIX, releaseKind, releaseTag, versionOfTag, feedName } = require('./release-channel.cjs');
 
 /** execFile の形（失敗は投げる）。中は core/process.mjs の run() */
 async function runFile(command, args, options) {
@@ -66,6 +67,10 @@ function newestReleaseProvider() {
     // 違う blockmap と組むと、組み上げた後の検査で落ちて全体を取り直す
     async getBlockMapFiles(baseUrl, oldVersion, newVersion, oldBlockMapFileBaseUrl = null) {
       const [oldUrl, newUrl] = await super.getBlockMapFiles(baseUrl, oldVersion, newVersion, oldBlockMapFileBaseUrl);
+      // 標準の実装は、新しい版の URL の版の文字を前の版に置き換えるだけで、タグの頭（v・alpha-v）は新しい版のまま残す。
+      // α と β・安定版をまたぐ更新（α を外した後の β、β から α）では、前の版のタグの置き場を指すよう直す
+      const tagDir = /^(.*\/releases\/download\/)[^/]+(\/[^/]+)$/.exec(oldUrl.pathname);
+      if (tagDir && releaseKind(oldVersion)) oldUrl.pathname = `${tagDir[1]}${releaseTag(oldVersion)}${tagDir[2]}`;
       const archName = `-${process.arch}.exe.blockmap`;
       const cacheDir = this.updater.downloadedUpdateHelper?.cacheDir;
       // electron-updater は、落とした版の blockmap を cacheDir/current.blockmap に写し、次の差分で「前の版の blockmap」に使う。
@@ -92,16 +97,33 @@ function newestReleaseProvider() {
       return false;
     }
     // 見つけた版に、入っている版からの途中の版のノートを添える（画面の「新しいバージョン」の一覧）。
-    // 一覧が取れなかったときは何も添えず、画面は見つけた版のノートだけを出す（確認は失敗させない）
+    // 一覧が取れなかったときは何も添えず、画面は見つけた版のノートだけを出す（確認は失敗させない）。
+    // 標準の実装はフィードの名前（latest*.yml）を Release を選ぶ前に決める。α の利用者は α の Release（alpha*.yml）も
+    // β・安定版の Release（latest*.yml）も選ぶので、先に Release を選び、選んだ版の種類のフィードを標準の読み込みに渡す
     async getLatestVersion() {
       this.releaseList = null;
-      const result = await super.getLatestVersion();
+      this.picked = await this.pickRelease();
+      let result;
+      try { result = await super.getLatestVersion(); } finally { this.picked = null; }
       const current = this.updater.currentVersion?.version;
-      const releases = current ? notesBetween(this.releaseList, current, result.version, semver) : [];
+      const releases = current ? notesBetween(this.releaseList, current, result.version, semver, { alpha: this.alpha }) : [];
       if (releases.length) result.plyReleases = releases;
       return result;
     }
+    // フィードの名前は desktop/release-channel.cjs の feedName だけで決める（α の Release は alpha*.yml だけを持ち、latest*.yml を持たない）
+    getDefaultChannelName() {
+      const kind = this.picked ? releaseKind(versionOfTag(this.picked.tag_name)) : null;
+      return feedName({ kind: kind ?? 'stable', platform: this.runtimeOptions.platform, arch: process.env.TEST_UPDATER_ARCH || process.arch });
+    }
     async getLatestVersionInfo(cancellationToken) {
+      return this.picked ?? this.pickRelease(cancellationToken);
+    }
+    // α を受け取る利用者か（desktop/updates.cjs の applyChannel が updater.channel を 'alpha' にする。この provider は
+    // それ以外に updater.channel を読まない）。α は先行版も受け取る利用者の上にだけ立つ
+    get alpha() {
+      return this.updater.channel === 'alpha' && this.updater.allowPrerelease === true;
+    }
+    async pickRelease(cancellationToken) {
       const json = 'application/vnd.github.v3+json';
       const listUrl = new URL(`${this.basePath}?per_page=100`, this.baseUrl);
       // 標準の実装は失敗を包み直して HTTP の状態コードを落とすので、状態コードでエラー文を分けられるよう自前で取る
@@ -114,9 +136,21 @@ function newestReleaseProvider() {
       }
       const list = JSON.parse(await this.httpRequest(listUrl, this.configureHeaders(json), cancellationToken));
       this.releaseList = list;
-      return newestRelease(list, semver);
+      return newestRelease(list, semver, { alpha: this.alpha });
     }
   };
+}
+
+/**
+ * Release のタグの版。β・安定版の利用者は、今までどおり v を外して semver で読めるタグだけ（alpha-v… は読めないので候補に入らない。
+ * 公開済みの全ての版も同じ読み方）。α の利用者は、それに加えて alpha-v<X.Y.Z-alpha.N> のタグを読む。
+ * α の版は alpha-v のタグにだけ置く。v のタグに α の版があっても（出し間違い）、誰にも選ばせない
+ */
+function tagVersion(tag, semver, { alpha = false } = {}) {
+  const text = String(tag ?? '');
+  if (text.startsWith(ALPHA_TAG_PREFIX)) return alpha ? versionOfTag(text) : null;
+  const version = semver.valid(text.replace(/^v/, ''));
+  return version && semver.prerelease(version)?.[0] !== 'alpha' ? version : null;
 }
 
 const NOTE_LIMIT = 4000, NOTES_LIMIT = 100000;
@@ -125,12 +159,12 @@ const NOTE_LIMIT = 4000, NOTES_LIMIT = 100000;
  * 本文は配布時に作った「# Pleiad 版 / 日付 · 題 / 見出しと箇条書き」の形（scripts/release-info.mjs）。先頭の 2 つを題と日付に分ける。
  * 本文は信用できない入力なので、ここでは文字数を切るだけで、画面が renderMarkdown を通して出す
  */
-function notesBetween(list, from, to, semver) {
+function notesBetween(list, from, to, semver, options) {
   if (!Array.isArray(list) || !semver.valid(from) || !semver.valid(to)) return [];
   const out = [];
   let total = 0;
-  const entries = list.filter(release => release && !release.draft && semver.valid(String(release.tag_name ?? '').replace(/^v/, '')))
-    .map(release => ({ release, version: semver.valid(String(release.tag_name).replace(/^v/, '')) }))
+  const entries = list.filter(release => release && !release.draft && tagVersion(release.tag_name, semver, options))
+    .map(release => ({ release, version: tagVersion(release.tag_name, semver, options) }))
     .filter(({ version }) => semver.gt(version, from) && semver.lte(version, to))
     .sort((a, b) => semver.rcompare(a.version, b.version));
   for (const { release, version } of entries) {
@@ -147,8 +181,9 @@ function notesBetween(list, from, to, semver) {
   return out;
 }
 
-function newestRelease(list, semver) {
-  const version = release => semver.valid(String(release.tag_name ?? '').replace(/^v/, ''));
+/** 先行版も受け取る利用者の Release の選び方。下書きを除き、版を semver で比べて一番新しいもの（options.alpha のときだけ α のタグも候補） */
+function newestRelease(list, semver, options) {
+  const version = release => tagVersion(release.tag_name, semver, options);
   const newest = list.filter(release => !release.draft && version(release))
     .sort((a, b) => semver.rcompare(version(a), version(b)))[0];
   if (newest) return newest;
