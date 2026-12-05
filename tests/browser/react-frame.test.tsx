@@ -512,7 +512,7 @@ test('settings list seven categories with their items, one Pleiad Plus item unde
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['integrations'] });
   expect(categoryLinks(menu, 'agents')).toContain('usageTab');
   expect(categoryLinks(menu, 'hosts')).toContain('remoteTab');
-  expect(within(menu).getByRole('button', { name: 'settings.nav.agents', pressed: true }).id).toBe('setupTab');
+  expect(within(menu).getByRole('button', { name: 'settings.nav.connections', pressed: true }).id).toBe('setupTab');
   // 登録した項目（settingsPages に無いもの）を除くと、2 段目の並びは settingsPages のとおり。Plus は 1 つ
   expect([...menu.querySelectorAll('.settings-link')].map(button => button.id).filter(id => !id.startsWith('frame-setting-')))
     .toEqual(settingsPages.map(([, button]) => button));

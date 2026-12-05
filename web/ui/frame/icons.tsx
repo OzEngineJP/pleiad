@@ -112,6 +112,7 @@ export function ChevronIcon({ className }: { className?: string } = {}) {
 
 const settingsPaths = new Map([
   ['setup', 'M12 7V4m-8 9H2m20 0h-2M9 11v2m6-2v2M7 7h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3z'],
+  ['chatDefaults', 'M4 5h16v11h-8l-5 4v-4H4zm4 4h8m-8 3h5'],
   ['usage', 'M4 17a8 8 0 0 1 16 0H4zm8 0 3-5'],
   ['organization', 'M15 19v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m16 0v-2a4 4 0 0 0-2.5-3.7M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zm3-3a3 3 0 0 1 0 6'],
   ['remote', 'M10 13a4 4 0 0 0 5.7 0l4-4a4 4 0 0 0-5.7-5.7l-2 2m2 5.7a4 4 0 0 0-5.7 0l-4 4a4 4 0 0 0 5.7 5.7l2-2'],
