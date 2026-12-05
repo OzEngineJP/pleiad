@@ -24,8 +24,8 @@ export type PagesAreaOptions = EditorOptions & {
   subscribeSync?: (pageId: string, onState: (state: SyncState) => void) => (() => void) | void;
   /** The short notice at the bottom of the app (the "元に戻す" after a page is deleted). Without it the page is still deleted, only the notice is skipped. */
   notify?: Notice;
-  /** Opens the workspace's sharing policy (settings). The sharing dialog offers it to an admin when the policy forbids something; the dialog never changes the policy itself. */
-  openPolicy?: (tenantId?: string) => void;
+  /** Opens the workspace's sharing policy (settings). The sharing dialog offers it to an admin when the policy forbids something; the dialog never changes the policy itself. Required, so that no caller leaves the admin without the way in. */
+  openPolicy: (tenantId?: string) => void;
 };
 const noScope = () => undefined;
 const noSubscription = () => () => {};

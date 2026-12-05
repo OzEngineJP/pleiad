@@ -7,7 +7,8 @@ import { CopyButton } from './CopyButton';
 import { PickMenu } from './PickMenu';
 import { date, label, levelName, levels, type Candidates, type Level, type Grants, type Guest, type Invitation, type Sender, type Settings } from './api';
 
-export type Act = (action: () => Promise<unknown>) => Promise<void>;
+/** Runs one change and reports whether it went through (a refusal is shown by the dialog; the caller decides what to keep). */
+export type Act = (action: () => Promise<unknown>) => Promise<boolean>;
 type Props = {
   page: Page; grants: Grants; settings: Settings; send: Sender; run: Act; busy: boolean;
   /** Where the reason for a refusal goes (with the way to the policy for an admin). */
@@ -107,11 +108,12 @@ function Search({ page, send, run, busy, granted, reason, onInvited, takeBack }:
     clear();
     setDraft({ ...entry, access: 'read', includeChildren: false });
   }
-  function commit(item: Draft) {
-    setDraft(undefined);
-    void run(item.kind === 'email'
+  // the draft is kept when Plus refuses, so the person's choices are still there next to the reason
+  async function commit(item: Draft) {
+    const done = await run(item.kind === 'email'
       ? async () => onInvited(await send<Invitation>('invite', { email: item.principal, access: item.access, includeChildren: item.includeChildren }))
       : () => send('grant', { kind: item.kind, principal: item.principal, access: item.access }));
+    if (done) setDraft(undefined);
   }
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (isComposingKey(event)) return;
@@ -128,7 +130,7 @@ function Search({ page, send, run, busy, granted, reason, onInvited, takeBack }:
       aria-activedescendant={open && entries[active] ? optionId(active) : undefined}
       aria-label={label('search')} placeholder={label('search')} value={text} maxLength={254} autoComplete="off"
       onChange={event => setText(event.currentTarget.value)} onKeyDown={onKeyDown} />
-    {draft && <DraftRow draft={draft} busy={busy} change={setDraft} commit={() => commit(draft)} discard={() => setDraft(undefined)} />}
+    {draft && <DraftRow draft={draft} busy={busy} change={setDraft} commit={() => void commit(draft)} discard={() => setDraft(undefined)} />}
     {open && <ul id={listId} className="wp-sharing-found" role="listbox" aria-label={label('searchResults')}>
       {entries.map((entry, index) => <li key={entry.key} id={optionId(index)} role="option" aria-selected={index === active}
         className={index === active ? 'wp-sharing-option on' : 'wp-sharing-option'} aria-disabled={busy || undefined}

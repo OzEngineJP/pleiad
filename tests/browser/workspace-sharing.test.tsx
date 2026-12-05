@@ -61,7 +61,7 @@ function plus(options: Options = {}) {
   return { client, sent, request };
 }
 
-async function open(options: Options = {}, shown: Page = page, onClose: () => void = noop, openPolicy?: (tenantId?: string) => void) {
+async function open(options: Options = {}, shown: Page = page, onClose: () => void = noop, openPolicy: (tenantId?: string) => void = noop) {
   const fake = plus(options);
   const view = render(<ShareDialog page={shown} client={fake.client} openPolicy={openPolicy} onClose={onClose} />);
   if ((shown.access ?? 0) >= 4) await screen.findByRole('combobox', { hidden: true });
@@ -303,8 +303,8 @@ test('when the policy forbids publishing and invitations, says why but never cha
   const links = await screen.findAllByRole('button', { name: label('openPolicy'), hidden: true });
   fireEvent.click(links[0]);
   // the policy is for the whole workspace: no switch of it appears here, nothing is changed, and the person is taken to the settings
-  expect(screen.queryByRole('switch', { name: label('webPublishing'), hidden: true })).toBeNull();
-  expect(screen.queryByRole('switch', { name: label('guestInvites'), hidden: true })).toBeNull();
+  // (matched by role alone: a switch under any name, the policy's own included, would fail this)
+  expect(screen.queryAllByRole('switch', { hidden: true })).toHaveLength(0);
   expect(first.sent('setPolicy')).toHaveLength(0);
   expect(openPolicy).toHaveBeenCalledWith('w1');
   expect(onClose).toHaveBeenCalledTimes(1);
@@ -352,6 +352,29 @@ test('names the refusal when Plus does not let the person change the sharing, an
   fireEvent.click(pick(label('inheritance')));
   choose(label('inheritOff'));
   expect((await screen.findByRole('alert', { hidden: true })).textContent).toBe(label('lockout'));
+});
+
+test('keeps the draft with its choices when Plus refuses to add or invite, and shows the reason next to it', async () => {
+  const refused = await open({ fail: { action: 'grant', status: 403 }, candidates: { people: [{ uid: 'u-9', name: 'Hanako Sato' }], roles: [], invite: null } });
+  fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: 'hana' } });
+  fireEvent.click(await screen.findByRole('option', { name: /Hanako Sato/, hidden: true }));
+  let draft = screen.getByRole('group', { name: label('draft'), hidden: true });
+  fireEvent.click(within(draft).getByRole('button', { name: `${label('access')}: ${label('read')}`, hidden: true }));
+  choose(label('edit'));
+  fireEvent.click(within(draft).getByRole('button', { name: label('add'), hidden: true }));
+  expect((await screen.findByRole('alert', { hidden: true })).textContent).toBe(label('forbidden'));
+  expect(refused.sent('grant')).toHaveLength(1);
+  draft = screen.getByRole('group', { name: label('draft'), hidden: true });
+  expect(within(draft).getByText('Hanako Sato')).toBeTruthy();
+  expect(within(draft).getByRole('button', { name: `${label('access')}: ${label('edit')}`, hidden: true })).toBeTruthy();
+  refused.unmount();
+  const invited = await open({ fail: { action: 'invite', status: 403 }, candidates: { people: [], roles: [], invite: { email: 'new@example.test', allowed: true } } });
+  fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: 'new@example.test' } });
+  fireEvent.click(await screen.findByRole('option', { name: new RegExp(label('inviteAs')), hidden: true }));
+  fireEvent.click(within(screen.getByRole('group', { name: label('draft'), hidden: true })).getByRole('button', { name: label('invite'), hidden: true }));
+  expect((await screen.findByRole('alert', { hidden: true })).textContent).toBe(label('forbidden'));
+  expect(invited.sent('invite')).toHaveLength(1);
+  expect(within(screen.getByRole('group', { name: label('draft'), hidden: true })).getByText('new@example.test')).toBeTruthy();
 });
 
 test('a menu closes with Esc and gives the focus back to its button, and Esc then closes the dialog', async () => {

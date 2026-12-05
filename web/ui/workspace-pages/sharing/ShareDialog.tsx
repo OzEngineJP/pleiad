@@ -33,7 +33,7 @@ function Viewer({ page }: { page: Page }) {
 export function ShareDialog({ page, client, openPolicy, onClose }: {
   page: Page; client: WorkspaceClient; onClose: () => void;
   /** Goes to the workspace's sharing policy in the settings. The policy applies to the whole workspace, so it is never changed from inside this dialog. */
-  openPolicy?: (tenantId?: string) => void;
+  openPolicy: (tenantId?: string) => void;
 }) {
   // Whoever can only read, comment or edit sees their own place; the people and the link are for those with full access. Plus decides it again on every request.
   const manage = (page.access ?? 0) >= 4 || page.viewer?.access === 'share';
@@ -77,8 +77,10 @@ export function ShareDialog({ page, client, openPolicy, onClose }: {
     try {
       await action();
       await refresh();
+      return true;
     } catch (failed) {
       setError(failure(failed));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -87,7 +89,7 @@ export function ShareDialog({ page, client, openPolicy, onClose }: {
   // Why something is switched off by the workspace's policy. An admin is shown the way to the policy; anyone else is told to ask one.
   const reason = (text: string): ReactNode => <p className="wp-sharing-note wp-sharing-reason">{text}
     {admin
-      ? openPolicy && <Button className="btn btn-quiet wp-sharing-policy" onClick={() => { onClose(); openPolicy(workspace?.current); }}>{label('openPolicy')}</Button>
+      ? <Button className="btn btn-quiet wp-sharing-policy" onClick={() => { onClose(); openPolicy(workspace?.current); }}>{label('openPolicy')}</Button>
       : <span>{label('askAdmin')}</span>}</p>;
   const link = pageLink();
 
