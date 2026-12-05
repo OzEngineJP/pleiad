@@ -179,7 +179,7 @@
     "nav": {
       "chatDefaults": "Chat defaults",
       "connections": "Connections",
-      "general": "General",
+      "general": "This PC",
       "apiKeys": "Secrets and variables",
       "apiKeysUnencrypted": "Secrets and variables (stored unencrypted)",
       "usage": "Usage",
@@ -189,7 +189,7 @@
       "context": "Plugins",
       "notify": "Notifications",
       "voice": "Calls",
-      "remote": "Remote",
+      "remote": "Connections to this PC",
       "plus": "Pleiad Plus",      "about": "About Pleiad",
       "delegation": "Delegation",
       "memory": "Bots",
@@ -236,6 +236,8 @@
     },
     "memory": {
       "botEnabled": "Turn on bots",
+      "botOffNote": "Bots are off, so memory is unavailable.",
+      "botOffLink": "Turn bots on in Settings › Hosts and devices",
       "enableTitle": "Turn on bots?",
       "enable": "Turn on",
       "cancel": "Cancel",
@@ -348,8 +350,8 @@
       "copied": "Copied",
       "copyFailed": "Couldn't copy",
       "resident": {
-        "title": "Keep running",
-        "launchAtLogin": "Start Pleiad when you sign in (starts without opening the window)",
+        "launchAtLogin": "Start at login",
+        "launchAtLoginNote": "Starts without opening the window",
         "launchAtLoginBlockedWin": "It is turned off in Windows Settings or the Startup tab of Task Manager. Turn it on there and Pleiad will start.",
         "launchAtLoginBlockedMac": "Allow it in System Settings under Login Items and Pleiad will start.",
         "sleep": "Sleep",
@@ -513,17 +515,36 @@
         "hostReregistered": "This PC had been removed from the account, so it was registered again"
       },
     "remote": {
-      "tabs": {
-        "label": "Direction",
-        "this": "To this PC",
-        "other": "To other PCs"
-      },
-      "allow": "Allow other devices to control this PC",
-      "locked": "Can't connect to the relay because the saved secrets can't be read.",
-      "addDevice": "Add device",
-      "addHost": "Add PC",
-      "plusHosts": {
-        "addHint": "On the PC where Pleiad is installed, sign in with this account. A PC you sign in on appears in this list."
+      "allow": "Allow connections to this PC",
+      "relays": {
+        "title": "Relays",
+        "add": "+ Add a relay",
+        "addTitle": "Add a relay",
+        "plusHint": "Relays through your Pleiad account",
+        "plusAdded": "Added",
+        "ownHint": "Add with a URL and an enrollment secret",
+        "addAction": "Add",
+        "detach": "Remove",
+        "connected": "{{where}} · Connected",
+        "connectedPlain": "Connected",
+        "ownConnected": "Your own relay server · Connected",
+        "online": "Online",
+        "empty": "No relays yet.",
+        "gated": "Allow connections to this PC to use relays and devices",
+        "removeRelayTitle": "Remove relay",
+        "removeRelay": "This removes \"{{name}}\". Registered devices are not revoked.",
+        "removeDeviceTitle": "Remove device",
+        "removeDevice": "\"{{name}}\" will no longer be able to connect to this PC.",
+        "workspaceHost": "Workspace host",
+        "workspaceLink": "Workspace settings",
+        "removeRelayEnv": "\"{{name}}\" uses environment variables (PLEIAD_RELAY_URL and PLEIAD_RELAY_SECRET), so it cannot be removed here.",
+        "orphanTitle": "Devices on relays that are not connected",
+        "orphanHint": "Registered devices stay here after you remove a relay. Detach the ones you no longer use.",
+        "openPlusSettings": "Open settings",
+        "manageAccount": "Manage account",
+        "otherTitle": "To other PCs",
+        "otherHint": "Connect from this PC to Pleiad on other PCs.",
+        "detail": "Details"
       },
       "workspaces": {
         "title": "Workspaces that use this PC",
@@ -532,6 +553,12 @@
         "pcNotAllowed": "This organization does not allow personal PCs",
         "loading": "Loading workspaces…",
         "failed": "Close and reopen workspace settings to try again"
+      },
+      "locked": "Can't connect to the relay because the saved secrets can't be read.",
+      "addDevice": "Add device",
+      "addHost": "Add PC",
+      "plusHosts": {
+        "addHint": "On the PC where Pleiad is installed, sign in with this account. A PC you sign in on appears in this list."
       },
       "groups": {
         "plus": "Pleiad Plus",
@@ -547,7 +574,6 @@
         "plusUnavailable": "Pleiad Plus is temporarily unavailable",
         "plusNeedsUpdate": "Please update Pleiad",
         "own": "Your own relay server",
-        "plusHead": "Pleiad Plus (official relay)",
         "reapprove": "Devices that need approval again",
         "revoked": "Revoked devices"
       },
@@ -567,7 +593,6 @@
         "notSet": "Not set up · Enter the relay URL and enrollment secret under \"Edit\""
       },
       "plus": {
-        "connect": "Connect with Pleiad Plus",
         "login": "Sign in to Pleiad Plus",
         "loginButton": "Sign in with your browser",
         "signingIn": "Sign in to Pleiad Plus",
@@ -577,17 +602,14 @@
         "resume": "Resume",
         "todo": {
           "install": {
-            "phone": "Install Pleiad on your phone",
-            "pc": "Install Pleiad on the other PC"
+            "phone": "Install Pleiad on your phone"
           },
           "login": {
-            "phone": "Sign in to Pleiad Plus in Pleiad on your phone",
-            "pc": "Sign in to Pleiad Plus in Pleiad on the other PC"
+            "phone": "Sign in to Pleiad Plus in Pleiad on your phone"
           }
         },
         "waiting": {
-          "phone": "Waiting for your phone",
-          "pc": "Waiting for the other PC"
+          "phone": "Waiting for your phone"
         }
       },
       "offline": "Offline",
@@ -598,12 +620,11 @@
         "added": "Added",
         "lastSeen": "Last connected",
         "never": "Never connected",
-        "revoke": "Revoke",
-        "approvedBy": "Allowed by",
         "thisPc": "This PC",
+        "hideRevoked": "Remove from list",
+        "approvedBy": "Allowed by",
         "revokedAt": "Revoked",
-        "revokedBy": "Revoked by",
-        "hideRevoked": "Remove from list"
+        "revokedBy": "Revoked by"
       },
       "wizard": {
         "steps": {
@@ -617,22 +638,10 @@
         "back": "Back",
         "next": "Next",
         "close": "Close",
-        "approve": "Allow",
-        "kind": "Device to connect",
-        "phone": "Phone",
-        "pc": "PC",
-        "installPhone": "Install Pleiad on your phone",
-        "stores": "Google Play · App Store",
-        "installQrLabel": "QR code to install the app",
-        "installQrNote": "Scan it with your phone's camera to install the app (this is not the pairing QR code)",
-        "plusNext": "Next, you sign in to Pleiad Plus in Pleiad on your phone (no QR code is used)",
         "installPc": "Install Pleiad on the other PC",
-        "relayGuide": "How to set up a relay server",
         "scan": "Scan the QR code with Pleiad on your phone",
-        "paste": "On the other PC's Pleiad, paste this into Remote › To other PCs › Add PC",
         "copy": "Copy",
         "left": "{{time}} left",
-        "confirm": "Add \"{{name}}\" to this PC?",
         "codeLabel": "Confirmation code",
         "done": "Connected {{name}}",
         "connecting": "Connecting to the relay server…",
@@ -672,19 +681,11 @@
         "secretFromEnv": "Using the PLEIAD_RELAY_SECRET environment variable.",
         "hostName": "Host name",
         "edit": "Edit",
-        "save": "Save",
-        "remove": "Remove relay settings",
-        "removeConfirm": "Remove the relay URL and enrollment secret? This PC will stop connecting to this relay.",
-        "removeDevices_one": "The {{count}} device connected through this relay will not connect until you set up a relay again (it is not revoked).",
-        "removeDevices_other": "The {{count}} devices connected through this relay will not connect until you set up a relay again (they are not revoked).",
-        "removeConfirmButton": "Remove"
+        "save": "Save"
       },
       "devices": {
         "unnamed": "Unnamed device",
-        "revokeConfirm": "Revoke \"{{name}}\"? It is disconnected right away and cannot connect until it is paired again.",
-        "keep": "Cancel",
         "revokeTasks": "The {{count}} tasks handed over by this device's AI are also stopped.",
-        "revokeConfirmButton": "Revoke",
         "quoted": "\"{{name}}\"",
         "revokeChain": "{{names}}, allowed by this device, will also be revoked."
       },
@@ -714,8 +715,6 @@
         "hint": "Allow only if the device shows the same number.",
         "deny": "Deny",
         "approve": "Allow",
-        "cancelled": "The device disconnected before approval.",
-        "expired": "The request expired without approval.",
         "titleAgain": "Allow \"{{name}}\" again?",
         "addedOn": "Added {{date}}"
       },

@@ -123,7 +123,8 @@ async function source(test, env) {
   });
   const panel = env.document.createElement('div');
   env.document.body.append(panel);
-  const detach = settings.attach(panel);
+  const detach = settings.attachLegacy(panel);
+  await settings.prepare();
   await settings.refresh();
   for (let i = 0; i < 5 && !panel.querySelector('button.rm-row'); i++) await tick();
 

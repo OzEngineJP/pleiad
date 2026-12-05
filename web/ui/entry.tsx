@@ -52,6 +52,7 @@ import { mountTodoChooser } from './conversation-support/TodoChooser';
 import { mountMarkdownToolbar } from './conversation-support/MarkdownToolbar';
 import { mountWindowNotice } from './frame/WindowNotice';
 import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusApproval';
+import { mountRemoteApproval as presentRemoteApproval } from './frame/settings/RemoteApproval';
 import { mountWindowLayer } from './frame/WindowLayer';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
@@ -477,6 +478,7 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
   authLinkObserver.observe(host.ownerDocument.documentElement, { childList: true, subtree: true });
 }
 export const mountPlusApproval = mountDetached(presentPlusApproval);
+export const mountRemoteApproval = mountDetached(presentRemoteApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
 export const createWindowNotice = mountAt(mountWindowNotice);
 export const presentWindowLayer = mountAt(mountWindowLayer);
@@ -560,12 +562,7 @@ export { createSecretStorageWatch } from './data/secret-storage-watch.mjs';
 export const mountPlusEntrance = ({ translate }: { translate: Translate }) => mountEntrance({ translate, createRoot });
 
 export function registerDesktopSettings(sources: DesktopSettingsSources) {
-  for (const entry of desktopSettingsEntries(sources, t)) {
-    registerAppSetting(entry);
-    if (entry.id === 'general') sources.device?.general.subscribeAvailability(() => {
-      applicationStore?.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } }));
-    });
-  }
+  for (const entry of desktopSettingsEntries(sources, t)) registerAppSetting(entry);
   // アカウントのメニュー（列のいちばん下の丸）の「ログイン」「ログアウト」は、設定の Pleiad Plus のボタンと同じ操作を送る
   const store = applicationStore;
   const plus = sources.plus;

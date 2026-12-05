@@ -1,5 +1,5 @@
 // 設定 › リモートと常駐（docs/specs/remote-relay.md、issue #13 の画面側）。
-//   - 画面の小さな部品（web/remote.mjs・web/remote-hosts.mjs・web/remote-parts.mjs）: 確認コードの区切り・残り時間・QR の点・
+//   - 画面の小さな部品（web/remote-state.mjs・web/remote-hosts.mjs・web/remote-parts.mjs）: 確認コードの区切り・残り時間・QR の点・
 //     つながらないときの一行・端末とホストの行・端末の絵・中継の見せ方
 //   - 常駐の設定（core/remote/resident.mjs）: 既定・丸め・保存・main へ送る状態
 //   - main の常駐（desktop/resident.cjs）: トレイの出し入れ・スリープの抑止・窓を閉じたときの扱い（Electron は差し替える）
@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { formatCode, remaining, qrPath, connectionFailed, deviceRow, platformName } from '../../web/remote.mjs';
+import { formatCode, remaining, qrPath, connectionFailed, deviceRow, platformName } from '../../web/remote-state.mjs';
 import { hostLine, agentLine, setupRemoteHosts } from '../../web/remote-hosts.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { deviceIcon, relayHost } from '../../web/remote-parts.mjs';
