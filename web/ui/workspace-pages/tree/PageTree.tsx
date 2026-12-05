@@ -76,6 +76,8 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
   const currentWorkspace = switched.items.find(item => item.id === switched.current);
   const scheduled = Boolean(currentWorkspace?.deleteAt);
   const expiredPersonal = Boolean(currentWorkspace?.kind === 'personal' && currentWorkspace.deleteAt);
+  const expiredAt = expiredPersonal ? Date.parse(currentWorkspace?.deleteAt ?? '') : Number.NaN;
+  const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
   const structureOf = (place?: Place) => place === 'pc' || (plusStructure && !scheduled);
   const readOnly = Boolean(store.client.readOnly);
   const pages = useStore(store, state => state.pages);
@@ -103,7 +105,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
     const to = moveTargetOf(page, sections, plusReady);
     if (!to || !page) return undefined;
     // Plus へは書けるときだけ。契約切れの読み取りからこの PC へ戻す移動は、読み取りのままでも出す
-    if (readOnly && !expiredPersonal) return undefined;
+    if ((readOnly && !expiredPersonal) || withoutContract) return undefined;
     if (to === 'plus' && !structureOf('plus')) return undefined;
     return to;
   };
@@ -303,7 +305,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
       </section>
       {states?.plus === 'ready' ? <section className="wp-place" aria-label={placeName('plus')}>
         <div className="wp-place-head">
-          <h3>{placeIcon('plus')}{placeName('plus')}{expiredPersonal && <span className="wp-place-note-inline">{t('workspacePages.move.readOnly')}</span>}</h3>
+          <h3>{placeIcon('plus')}{placeName('plus')}{expiredPersonal && <span className="wp-place-note-inline">{withoutContract ? t('workspacePages.move.noContract') : t('workspacePages.move.readOnly')}</span>}</h3>
           {expiredPersonal ? <Button type="button" className="wp-place-link" onClick={() => {
             const roots = rootsOf('plus').filter(page => !page.parentId);
             if (roots.length) setMoving({ pages: roots, to: 'pc' });

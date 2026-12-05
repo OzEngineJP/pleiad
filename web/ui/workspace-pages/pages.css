@@ -340,3 +340,8 @@
 .wp-move-bar span{display:block;height:100%;border-radius:inherit;background:var(--fill-primary)}
 .wp-place-note-inline{margin-inline-start:var(--sp-2);color:var(--ink-weak);font-size:var(--fs-meta);font-weight:400}
 @media (max-width:700px){.wp-move-dialog>.shared-dialog-content{width:auto}}
+
+/* Contract ended after the grace period: the page itself is replaced by the way out */
+.wp-contract-blocked{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-4);padding:var(--sp-6);text-align:center}
+.wp-contract-blocked h2{margin:0;font-size:var(--fs-l);font-weight:600}
+.wp-contract-actions{display:flex;gap:var(--sp-3);flex-wrap:wrap;justify-content:center}

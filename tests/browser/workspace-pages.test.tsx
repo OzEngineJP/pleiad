@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { PageEditor } from '../../web/ui/workspace-pages/editor/PageEditor';
 import { PageTree } from '../../web/ui/workspace-pages/tree/PageTree';
 import { moveTargetOf } from '../../web/ui/workspace-pages/MoveDialog';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
@@ -297,6 +298,8 @@ test('stopping a move asks the host to stop it and the page is left where it was
   expect(within(moving).queryByRole('button', { name: 'dialog.close' })).toBeNull();
   await act(async () => { fireEvent.click(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })); });
   expect(fake.request.mock.calls.some(([operation, input]) => operation === 'movePages' && typeof input.requestId === 'string')).toBe(true);
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'moveStop'
+    && input.requestId === fake.request.mock.calls.find(([operation]) => operation === 'movePages')?.[1]?.requestId)).toBe(true);
   expect(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })).toBeTruthy();
   expect(screen.getAllByText('pc-page').length).toBeGreaterThan(0);
 });
@@ -313,4 +316,37 @@ test('an expired personal Plus is read-only with a move-all action, and a team w
   expect(within(plus).queryByRole('button', { name: /workspacePages\.places\.addTo/ })).toBeNull();
   expect(moveTargetOf({ ...item('team-page', null, 0), place: 'plus' }, false, true)).toBeUndefined();
   expect(moveTargetOf({ ...item('pc-page', null, 0), place: 'pc' }, true, true)).toBe('plus');
+});
+
+test('a personal Plus whose grace has ended replaces the page with the way out and hides row actions', async () => {
+  const workspace = {
+    status: 'ready', current: 'personal', failed: false,
+    items: [{ id: 'personal', name: '自分', kind: 'personal', role: 'owner', group: 'personal', writable: false, deleteAt: '2026-01-01T00:00:00Z' }],
+  };
+  const fake = await mountMoveHost({ workspace });
+  const plus = screen.getByRole('region', { name: /workspacePages\.places\.plus/ });
+  expect(within(plus).getByText('workspacePages.move.noContract')).toBeTruthy();
+  expect(within(plus).getByRole('button', { name: 'workspacePages.move.moveAllToPc' })).toBeTruthy();
+  expect(within(plus).queryByRole('button', { name: /workspacePages\.pages\.pageMore/ })).toBeNull();
+
+  const doc = { ...item('plus-page', null, 0), revision: 1, blocks: [] } as never;
+  cleanup();
+  const billing = vi.fn();
+  render(<PageEditor store={fake.store} doc={doc} options={{}} open={() => {}} renderRowPage={() => null}
+    expiredMove withoutContract openPlan={billing} />);
+  expect(screen.getByRole('heading', { name: 'workspacePages.move.noContractTitle' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'settings.plus.getPlus' }));
+  expect(billing).toHaveBeenCalledTimes(1);
+  const move = screen.getAllByRole('button', { name: 'workspacePages.move.toPc' })[0];
+  fireEvent.click(move);
+  expect(await screen.findByRole('dialog', { name: 'workspacePages.move.toPc' })).toBeTruthy();
+});
+
+test('the no-contract guide copy exists in Japanese and English', async () => {
+  const ja = (await import('../../web/locales/ja/ui.json')).default;
+  const en = (await import('../../web/locales/en/ui.json')).default;
+  expect(ja.workspacePages.move.noContractTitle).toBe('Pleiad Plus の契約がありません');
+  expect(ja.settings.plus.getPlus).toBe('Pleiad Plus にする');
+  expect(en.workspacePages.move.noContractTitle).toBe('No Pleiad Plus contract');
+  expect(en.workspacePages.move.noContract).toBe('No contract');
 });

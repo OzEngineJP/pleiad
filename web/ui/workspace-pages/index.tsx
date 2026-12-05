@@ -1,4 +1,4 @@
-import { t } from '../../i18n.mjs';
+import { fmt, t } from '../../i18n.mjs';
 import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Button } from '../components/Controls';
@@ -55,11 +55,19 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   // A page kept on this PC is read and written through the client bound to it, and has no sharing or comments
   const client = store.clientOf(id);
   const onPc = store.placeOf(id) === 'pc';
+  const switcher = store.client.workspaces;
+  const workspace = useSyncExternalStore(switcher?.subscribe ?? noSubscription, () => switcher?.subscribe ? switcher.getState() : undefined);
+  const currentWorkspace = workspace?.items?.find(item => item.id === workspace.current);
+  const expiredPersonal = Boolean(currentWorkspace?.kind === 'personal' && currentWorkspace.deleteAt);
+  const expiredAt = expiredPersonal ? Date.parse(currentWorkspace?.deleteAt ?? '') : Number.NaN;
+  const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
+  const readOnlyUntil = expiredPersonal && !withoutContract
+    ? fmt.dateTime(currentWorkspace?.deleteAt ?? '', { month: 'long', day: 'numeric' }) : undefined;
   if (!doc) return error
     ? <>{listOpener && <header className="wp-top">{listOpener}</header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
     : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
-  const onShare = sharing && !onPc && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;
+  const onShare = sharing && !onPc && !expiredPersonal && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;
   const dialog = share && onShare && <ShareDialog page={doc} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {
@@ -69,7 +77,8 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
       onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />{dialog}</>;
   }
   return <><PageEditor onShare={onShare} doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
-    routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete} />{dialog}</>;
+    routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete}
+    expiredMove={expiredPersonal} withoutContract={withoutContract} openPlan={options.plusEntrance?.billing} readOnlyUntil={readOnlyUntil} />{dialog}</>;
 }
 
 export function createPagesArea(options: PagesAreaOptions): {
