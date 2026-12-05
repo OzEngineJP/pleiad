@@ -509,6 +509,17 @@ async function moveOpTests(t, pcDir, plusDir) {
   const again = await approved(own, 'workspace.movePages', { ...input, pageIds: [other.root.id] }, deps);
   t.ok('AI の移動も、同じ requestId の違う移動は REQUEST_ID_REUSED', again.code === 'REQUEST_ID_REUSED' &&
     titled(pcDir, '別のページ').length === 1);
+  const late = tree(pcDir, '戻れない点を知らせるページ');
+  let passed = 0;
+  await withMover(mover => mover.move({ pageIds: [late.root.id], to: 'plus', requestId: randomUUID(), unstoppable: () => { passed++; } }));
+  const early = tree(pcDir, '戻れない点の前で止まるページ');
+  const earlyStop = new AbortController();
+  earlyStop.abort();
+  let passedEarly = 0;
+  await assert.rejects(withMover(mover => mover.move({ pageIds: [early.root.id], to: 'plus', requestId: randomUUID(),
+    signal: earlyStop.signal, unstoppable: () => { passedEarly++; } })), code('STOPPED'));
+  t.ok('移動は、元を消し始める戻れない点を過ぎるときに一度だけ知らせ、止められた移動は知らせない', passed === 1 && passedEarly === 0 &&
+    titled(plusDir, '戻れない点を知らせるページ').length === 1 && titled(pcDir, '戻れない点の前で止まるページ').length === 1);
   t.ok('組織の会話からは移せない', (await approved(teamActor, 'workspace.movePages', { ...input, requestId: randomUUID() }, deps)).code === 'WORKSPACE_FORBIDDEN');
   signedIn = false;
   t.ok('サインインしていなければ移せない', (await approved(own, 'workspace.movePages', { ...input, requestId: randomUUID() }, deps)).code === 'WORKSPACE_SIGN_IN_REQUIRED');

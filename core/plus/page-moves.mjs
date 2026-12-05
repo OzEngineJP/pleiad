@@ -49,13 +49,13 @@ export function createPageMoves({ session, openLocal, clock = () => new Date() }
     async move({ pageIds, to, requestId }) {
       const remote = await personal({ writing: to === 'plus' });
       const controller = new AbortController();
-      const entry = { requestId, to, done: 0, total: 0, stopping: false, controller };
+      const entry = { requestId, to, done: 0, total: 0, stopping: false, stoppable: true, controller };
       return withMover(remote, async mover => {
         // mover.move refuses a second move while one runs, before it waits for anything
         if (!running.size) current = entry;
         try {
           return await mover.move({ pageIds, to, requestId, signal: controller.signal,
-            progress: (done, total) => { entry.done = done; entry.total = total; } });
+            progress: (done, total) => { entry.done = done; entry.total = total; }, unstoppable: () => { entry.stoppable = false; } });
         } finally { if (current === entry) current = null; }
       });
     },
@@ -71,15 +71,16 @@ export function createPageMoves({ session, openLocal, clock = () => new Date() }
         pending = mover.pending();
         kept = mover.kept();
       } finally { local.close(); }
-      const { requestId, to, done, total, stopping } = current ?? {};
-      return { running: current ? { requestId, to, done, total, stopping } : null, pending, kept };
+      const { requestId, to, done, total, stopping, stoppable } = current ?? {};
+      return { running: current ? { requestId, to, done, total, stopping, stoppable } : null, pending, kept };
     },
     /** Stops the running move. It ends with every page where it was, unless it has already passed the point of no return */
     stop({ requestId }) {
       if (!current || current.requestId !== requestId) throw new WorkspaceError('NOT_FOUND', 'No running move with this request ID');
+      if (!current.stoppable) return { requestId, stopping: false, stoppable: false };
       current.stopping = true;
       current.controller.abort();
-      return { requestId, stopping: true };
+      return { requestId, stopping: true, stoppable: true };
     },
     /** Gives up a move that stopped with pages in both places, putting every page back where it was before */
     abandon({ requestId }) {
