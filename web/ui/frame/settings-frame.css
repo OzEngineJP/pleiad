@@ -31,15 +31,28 @@
 .settings-heading:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
 .settings-heading svg,.settings-scope-band .scope-header-bar-title > svg{flex:none;width:16px;height:16px}
 /* 範囲を持つ項目は、範囲を切り替える帯が見出しになる。帯の中の見出しは下の余白を帯に任せる */
-.settings-scope-band{margin-bottom:var(--sp-3)}
+.settings-content .settings-scope-band{margin-bottom:var(--sp-3)}
 .settings-content .settings-scope-band h3.settings-heading{margin:0}
 
 /* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
 .settings-lane :is(.nf-card,.mp-panel,.cx-card,.hk-card,.agent-list,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
-  .ta-panel,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
+  .ta-panel,.usage-card,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
   background:transparent;box-shadow:none;border-radius:0;padding-inline:0}
 .settings-lane :is(.agent-card,.rt-cand-row,.cx-list,.cx-note){background:transparent}
+/* 接続先の行は、札にせず 1 行ずつ並べる（左端は見出しに揃える） */
+.settings-lane .agent-list{gap:0;padding-block:0}
+.settings-lane .agent-card{padding:var(--sp-1) 0}
 .settings-lane .rt-table :is(th,td){background:transparent}
+
+/* ---- 設定 › エージェント › チャットの既定値。1 行に 1 つの値。押すと一覧が開く（面は敷かず、触れたときだけ地を変える） ---- */
+.chat-defaults-sub{margin:0 0 var(--sp-1);font-size:var(--fs-s);font-weight:600;color:var(--ink-strong)}
+.chat-defaults-pick{display:inline-flex;align-items:center;gap:var(--sp-1);min-height:var(--hit);max-width:100%;padding-inline:var(--sp-2);
+  background:transparent;color:var(--ink);border-radius:var(--r-pill)}
+.chat-defaults-pick:hover{background:var(--surface-1)}
+.chat-defaults-pick .i{flex:none;width:14px;height:14px;color:var(--ink-weak)}
+.chat-defaults-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-defaults-note{margin:var(--sp-2) 0 0}
+.chat-defaults-note:empty{display:none}
 
 @media (max-width:700px){
   /* 左の列を引き出しにしている間は、幕の下の本文を送らない（幕の下にスクロールバーを出さない。溝の幅は残るので本文は動かない） */

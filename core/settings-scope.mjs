@@ -12,11 +12,12 @@
 // オブジェクトがあるかどうかは意味を持つ（読み手は backends があれば backends[id]、無ければ頂の mode・model を読む）。
 // 表（SCOPE_TABLE）に無いキー（migrations・repoDefaults・内部の記録）は頂にだけあり、ここは触らない。
 // 解決は 会話 → F → H → A → 既定。
-// オブジェクトの設定（FIELD_KEYS。今は delegationRouting）は、層ごとに「その層で変えた項目だけ」を持ち、読むときに A → H → F の順に
+// オブジェクトの設定（FIELD_KEYS。今は delegationRouting・autoCompaction）は、層ごとに「その層で変えた項目だけ」を持ち、読むときに A → H → F の順に
 // 項目ごとに重ねる（層のキーが空になれば、墓標を置かず層のキー自体を外して広い層を継ぐ）。前の版の、層にオブジェクト丸ごとを持つ形も同じに読める。
 //
 // このファイルは書かない: 設定を受け取って、層を書き換えた設定を返すだけ（書くのは core/store.mjs の決まった口）。
 import { isDeepStrictEqual } from 'node:util';
+import { DEFAULT_COMPACTION_SETTINGS } from './compaction-settings.mjs';
 
 export const ACCOUNT = 'account';
 export const HOST = 'host';
@@ -55,8 +56,11 @@ export const SCOPE_TABLE = Object.freeze({
 });
 
 /** 項目ごとに層を重ねるキー（オブジェクトの設定）。層には自分で変えた項目だけを置く */
-export const FIELD_KEYS = Object.freeze(['delegationRouting']);
+export const FIELD_KEYS = Object.freeze(['delegationRouting', 'autoCompaction']);
 const isFieldKey = (key) => FIELD_KEYS.includes(key);
+// 項目ごとに重ねるキーのうち、入切（enabled・エージェントごとの enabled）だけを層に持つもの。数（閾値・待ち分・委譲の空き）は前の版だけが読む
+// 古い値で、層には置かず頂にだけ残す（前の版は頂だけを読むので、そのまま効く。新しい版は数を読まない）
+const NUMBERS_AT_TOP = new Set(['autoCompaction']);
 
 /** 頂に写るキー（A か H に置けるもの） */
 export const TOP_KEYS = Object.keys(SCOPE_TABLE).filter((key) => SCOPE_TABLE[key].includes(ACCOUNT) || SCOPE_TABLE[key].includes(HOST));
@@ -67,9 +71,24 @@ const copy = (value) => (value === undefined ? undefined : structuredClone(value
 const present = (value) => value !== null && value !== undefined;
 const norm = (value) => (present(value) ? value : undefined);
 
+/** 入切だけを残した形（入切の無い項目・数は落とし、null の項目は墓標として残す）。無ければ undefined */
+function enabledOnly(value) {
+  if (!isObject(value)) return undefined;
+  const out = {};
+  for (const [field, v] of Object.entries(value)) {
+    if (v === null) out[field] = null;   // 項目の墓標（この PC の層で、アカウントの項目を外す印）
+    else if (field === 'enabled') { if (typeof v === 'boolean') out.enabled = v; }
+    else if (isObject(v) && typeof v.enabled === 'boolean') out[field] = { enabled: v.enabled };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** 層に置く形のオブジェクト（数を頂にだけ置くキーは入切だけ） */
+const layerObject = (key, value) => (NUMBERS_AT_TOP.has(key) ? enabledOnly(value) : value);
+
 /** 項目ごとに重ねるキーの、層 1 枚が持つ項目（null の項目は無いのと同じ。オブジェクトでなければ空） */
 function fieldsOf(layer, key) {
-  const value = isObject(layer) ? layer[key] : undefined;
+  const value = layerObject(key, isObject(layer) ? layer[key] : undefined);
   return isObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => present(v)).map(([k, v]) => [k, copy(v)])) : {};
 }
 
@@ -79,6 +98,9 @@ function stackFields(...layers) {
   for (const layer of layers) for (const [field, value] of Object.entries(isObject(layer) ? layer : {})) if (present(value)) out[field] = copy(value);
   return Object.keys(out).length ? out : undefined;
 }
+
+/** 項目ごとに重ねるキーの、どの層にも無いときの項目の既定（出どころを項目ごとに出すとき・取り込みで「既定と同じ」を層に置かないときに使う） */
+const FIELD_DEFAULTS = Object.freeze({ autoCompaction: Object.freeze(fieldsOf({ autoCompaction: DEFAULT_COMPACTION_SETTINGS }, 'autoCompaction')) });
 
 /** 前の版の墓標（この PC の層の null）。キー全体の墓標は、頂が空のまま消えたときの前の版の形で、新しくは置かない */
 const tombstone = (layer, key) => own(layer, key) && layer[key] === null;
@@ -122,19 +144,7 @@ export function normalizeBackends(value) {
   return out;
 }
 
-// 入切だけを層に持つキー。数（閾値・待ち分・委譲の空き）は前の版だけが読む古い値で、層には置かず、頂にだけ残す
-// （前の版は頂だけを読むので、そのまま効く。新しい版は数を読まない）。層・比べる形は入切（enabled）だけにする
-const ENABLED_ONLY = new Set(['autoCompaction']);
-function enabledOnly(value) {
-  if (!isObject(value)) return undefined;
-  const out = {};
-  for (const [field, v] of Object.entries(value)) {
-    if (field === 'enabled') { if (typeof v === 'boolean') out.enabled = v; }
-    else if (isObject(v) && typeof v.enabled === 'boolean') out[field] = { enabled: v.enabled };
-  }
-  return Object.keys(out).length ? out : undefined;
-}
-const normalizeValue = (key, value) => (key === 'backends' ? normalizeBackends(value) : ENABLED_ONLY.has(key) ? enabledOnly(value) : norm(value));
+const normalizeValue = (key, value) => (key === 'backends' ? normalizeBackends(value) : layerObject(key, norm(value)));
 
 /** 頂の入切だけを層から組んだ値（enabled 側。無ければ undefined）に置き換える。入切以外（前の版の数・知らない欄）は頂のまま残す */
 function overlayEnabled(top, enabled) {
@@ -194,10 +204,18 @@ function composeKey({ account, host }, key) {
     const narrow = scopes.includes(HOST) && own(host, key) ? host[key] : undefined;
     const wide = scopes.includes(ACCOUNT) ? norm(account[key]) : undefined;
     if (narrow === null) return undefined;   // 前の版の墓標
+    // 入切だけを層に持つキーは、層の入切だけを重ねる（入切の無い値・壊れた値は無いのと同じ。頂の側は recompose が残す）
+    if (NUMBERS_AT_TOP.has(key)) {
+      const only = stackFields(layerObject(key, wide), layerObject(key, narrow));
+      const kept = scopes.includes(HOST) ? withoutMarked(only, host, key) : only;
+      // 項目が全部この PC で外されているときは、空のオブジェクト（頂が空のオブジェクトに書き換えられた形）
+      return kept ?? (scopes.includes(HOST) && itemMarks(host, key).length ? {} : undefined);
+    }
     // オブジェクトでない値（壊れた設定）は前と同じに、狭い層のものを丸ごと使う
     if (present(narrow) && !isObject(narrow)) return copy(narrow);
-    if (present(wide) && !isObject(wide)) return narrow === undefined ? copy(wide) : (stackFields(narrow) ?? {});
-    const stacked = scopes.includes(HOST) ? withoutMarked(stackFields(wide, narrow), host, key) : stackFields(wide, narrow);
+    if (present(wide) && !isObject(wide)) return narrow === undefined ? copy(wide) : (stackFields(layerObject(key, narrow)) ?? {});
+    const stackedFields = stackFields(layerObject(key, wide), layerObject(key, narrow));
+    const stacked = scopes.includes(HOST) ? withoutMarked(stackedFields, host, key) : stackedFields;
     return stacked ?? (isObject(wide) || isObject(narrow) ? {} : undefined);
   }
   if (scopes.includes(HOST) && own(host, key)) return copy(normalizeValue(key, host[key]));
@@ -212,7 +230,7 @@ function recompose(prefs, layers, keys = TOP_KEYS) {
     if (!TOP_KEYS.includes(key)) continue;
     const value = composeKey(layers, key);
     // 入切だけを層に持つキーは、頂の数を残して入切だけを組み直す（戻す操作でも前の版の数が消えない）
-    const top = ENABLED_ONLY.has(key) ? overlayEnabled(prefs[key], value) : value;
+    const top = NUMBERS_AT_TOP.has(key) ? overlayEnabled(prefs[key], value) : value;
     if (top === undefined) delete next[key];
     else next[key] = top;
   }
@@ -286,11 +304,12 @@ function importFields(prefs, key, account, host) {
   const desired = fieldsOf(prefs, key);
   if (tombstone(host, key)) delete host[key];
   const wide = fieldsOf(account, key);
+  const compare = stackFields(FIELD_DEFAULTS[key], wide) ?? {};
   const narrow = fieldsOf(host, key);
   const next = {};
   for (const [field, value] of Object.entries(desired)) {
     if (own(narrow, field) && isDeepStrictEqual(narrow[field], value)) next[field] = copy(value);
-    else if (!isDeepStrictEqual(wide[field], value)) next[field] = copy(value);
+    else if (!isDeepStrictEqual(compare[field], value)) next[field] = copy(value);
   }
   // 墓標: 頂に項目が無く、アカウントにあるものだけ（アカウントから項目が消えた墓標は要らない）
   for (const field of Object.keys(wide)) if (!Object.hasOwn(desired, field)) next[field] = null;
@@ -342,8 +361,7 @@ export function importTop(prefs, { pin = null } = {}) {
 // ---- 層を書く（アカウント・フォルダーの範囲。この PC の範囲は頂へ書いて importTop で取り込む）
 
 function setField(layer, key, value) {
-  const kept = ENABLED_ONLY.has(key) ? enabledOnly(value) : value;
-  if (present(kept)) layer[key] = copy(kept);
+  if (present(value)) layer[key] = copy(value);
   else delete layer[key];
 }
 
@@ -435,6 +453,43 @@ export function ownFields(prefs, key, { scope = HOST, folder } = {}) {
   if (!scoped(prefs)) return scope === HOST ? fieldsOf(prefs, key) : {};
   const layers = layersOf(prefs);
   return fieldsOf(scope === FOLDER ? layers.folders[folder] : scope === HOST ? layers.host : layers.account, key);
+}
+
+/** 項目ごとに重ねるキーについて、その範囲より広い層（と既定）から継ぐ項目 */
+function inheritedFields(prefs, key, { scope = HOST } = {}) {
+  const layers = layersOf(prefs);
+  return stackFields(FIELD_DEFAULTS[key], scope === ACCOUNT ? undefined : fieldsOf(layers.account, key), scope === FOLDER ? fieldsOf(layers.host, key) : undefined) ?? {};
+}
+
+/**
+ * 項目ごとに重ねるキーを書くとき、その範囲の層に置く項目。patch（今回の書き込みで変えた項目）があれば、層が今持つ項目に patch だけを重ねる。
+ * 無ければ（同期など全体を受けたとき）all のうち、層がすでに持つ項目と、広い層・既定と違う項目だけを置く
+ */
+export function layerFields(prefs, key, { scope = HOST, folder, patch, all } = {}) {
+  const mine = ownFields(prefs, key, { scope, folder });
+  const marks = ownMarks(prefs, key, { scope });
+  const withMarks = (fields) => { for (const field of marks) if (!Object.hasOwn(fields, field)) fields[field] = null; return fields; };
+  if (patch !== undefined) {
+    // 項目を変えるとその項目の墓標は外れ、null の項目（その項目の ↺）は項目も墓標も外す
+    if (isObject(patch)) for (const field of Object.keys(patch)) { const at = marks.indexOf(field); if (at >= 0) marks.splice(at, 1); }
+    return withMarks({ ...mine, ...fieldsOf({ [key]: patch }, key) });
+  }
+  const inherited = inheritedFields(prefs, key, { scope });
+  const out = { ...mine };
+  for (const [field, value] of Object.entries(fieldsOf({ [key]: all }, key))) if (own(mine, field) || !isDeepStrictEqual(inherited[field], value)) { out[field] = value; const at = marks.indexOf(field); if (at >= 0) marks.splice(at, 1); }
+  return withMarks(out);
+}
+
+/** 項目ごとに重ねるキーの、項目ごとの出どころ（範囲から広い方へ、その項目を持つ最初の層。無ければ既定）。項目は、層が持つ項目と既定の項目 */
+export function fieldSources(prefs, key, { scope = HOST, folder } = {}) {
+  const layers = layersOf(prefs);
+  const order = (scope === FOLDER ? [FOLDER, HOST, ACCOUNT] : scope === HOST ? [HOST, ACCOUNT] : [ACCOUNT]).filter((level) => SCOPE_TABLE[key].includes(level));
+  const layerOf = (level) => (level === FOLDER ? layers.folders[folder] : level === HOST ? layers.host : layers.account);
+  const names = new Set(Object.keys(FIELD_DEFAULTS[key] ?? {}));
+  const marked = scope === ACCOUNT ? [] : itemMarks(layers.host, key);   // この PC で外した項目は、アカウントの値が効かない
+  for (const level of order) for (const field of Object.keys(fieldsOf(layerOf(level), key))) names.add(field);
+  return Object.fromEntries([...names].map((field) => [field,
+    order.find((level) => (Object.hasOwn(fieldsOf(layerOf(level), key), field) && !(level === ACCOUNT && marked.includes(field))) || (level === HOST && tombstone(layers.host, key))) ?? DEFAULT]));
 }
 
 /** 項目ごとに重ねるキーについて、この PC の層の墓標の項目（この PC の範囲だけ。ほかの範囲・層が無い前の形は空）。書く前に、墓標を残すために使う */

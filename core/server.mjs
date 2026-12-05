@@ -9,7 +9,7 @@ import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
 import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
-import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, viewAt } from './settings-scope.mjs';
+import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layerFields, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
 // ここは**エージェント非依存**。エージェントの実行もセッション管理も core/backends/<id>.mjs が持ち、
@@ -4218,12 +4218,12 @@ async function browserOff() { return browserAccessOf(await store.getPrefs()) ===
  * 範囲（{ scope, folder }）の層から設定のキーを外す（settings.reset）。その範囲は広い範囲の値か既定を継ぐ。
  * 頂（この PC で効く値）が変わったものは、サーバーの持つ値（自動の圧縮・委譲・ブラウザーの確認・Chrome の窓・通知）も合わせる
  */
-async function resetPrefs(keys, backendId, where) {
+async function resetPrefs(keys, backendId, where, item) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
-  // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の ENABLED_ONLY）
-  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check });
+  // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の NUMBERS_AT_TOP）
+  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check, item });
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
@@ -4975,15 +4975,16 @@ function settingsChanged(keys, actor = { by: 'human' }) {
  * 自動圧縮の設定を保存して配る。予約が走っていれば新しい設定に合わせて取り消す。保存に失敗したら元に戻す。
  * where（{ scope, folder }）がアカウントの範囲なら層へ書き、この PC で効く値（この PC の値があればそちら）が変わったときだけ予約と配信を合わせる
  */
-async function applyAutoCompaction(settings, where) {
-  if (where && where.scope !== HOST_SCOPE) {
-    const prefs = await savePref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings), undefined, { quiet: true, ...where });
-    const effective = effectiveCompaction(prefs);
-    if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
-    return settings;
-  }
-  // 保存するのは変えられる項目（enabled）だけ。前の版が書いた数（minTokens など）は消さずに残す（core/compaction-settings.mjs の compactionForSave）
-  return useCompaction(settings, async () => store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings)));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
+async function applyAutoCompaction(settings, where, patch) {
+  const at = { scope: where?.scope ?? HOST_SCOPE, folder: where?.folder };
+  // 層には変えた項目だけを置く（patch）。全体を受けたとき（同期）は、層がすでに持つ項目と、広い層・既定と違う項目だけ。数（閾値・待ち分）は層に置かず頂にだけ残る
+  const own = layerFields(await store.getPrefs(), 'autoCompaction', { ...at, patch, all: settings });
+  const save = () => savePref('autoCompaction', Object.keys(own).length ? own : null, undefined, { quiet: true, ...at });
+  if (at.scope === HOST_SCOPE) return useCompaction(settings, save);
+  // アカウントの範囲: この PC で効く値（この PC の値があればそちら）が変わったときだけ予約と配信を合わせる
+  const effective = effectiveCompaction(await save());
+  if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
+  return settings;
 }
 
 /** 頂の自動圧縮の設定（壊れていれば既定） */
@@ -8101,7 +8102,7 @@ function opsDeps(lng = currentLocale()) {
         if (chromeIdleMs !== null) void sweepChromeIdleWindows();
         return prefs;
       },
-      compaction: applyAutoCompaction,
+      compaction: (value, patch) => applyAutoCompaction(value, undefined, patch),
       contextRebuild: applyContextRebuild,
       routing: applyRoutingSettings,
       plyInstructions: applyPlyInstructions,
@@ -8109,11 +8110,11 @@ function opsDeps(lng = currentLocale()) {
       // アカウント・フォルダーの範囲へ書く（where は { scope, folder }。core/settings-scope.mjs）
       scoped: {
         pref: (where, key, value, backendId) => savePref(key, value, backendId, where),
-        compaction: (where, value) => applyAutoCompaction(value, where),
+        compaction: (where, value, patch) => applyAutoCompaction(value, where, patch),
         routing: (where, patch) => applyRoutingSettings(patch, where),
       },
       // 範囲の層から外す（settings.reset）
-      reset: (where, keys, backendId) => resetPrefs(keys, backendId, where),
+      reset: (where, keys, backendId, item) => resetPrefs(keys, backendId, where, item),
     },
     // 設定を変えたことを全画面へ配り、会話に束縛された呼び出しならその会話の変更の記録に残す（by: 'agent'・via・bySession）
     recordSetting: async ({ key, before, after, reason, actor }) => {

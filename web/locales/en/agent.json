@@ -1494,6 +1494,7 @@
         "scope": "The scope to clear (account, host or folder). Omit for this PC (account for settings that only exist at the account scope).",
         "folder": "The folder for scope folder (an absolute path).",
         "backend": "The agent id, to clear the per-agent value of model, effort, mode or account. Omit for the default agent at that scope.",
+        "item": "Only for settings layered item by item (compaction.auto, delegation routing): the item to remove from that layer (a name from the items of settings.get). Omit to remove all of the layer's values.",
         "reason": "Why it is reset (shown on the approval card and kept in the change log)."
       }
     },
