@@ -83,7 +83,7 @@ export default async function (t) {
   t.ok('危険度の内訳: human-only は承認モードの既定、既定のアカウント、bot の全体スイッチ。guarded は許可の一覧以外の「全体の構成」',
     settings.filter((s) => s.risk === 'human-only').map((s) => s.key).sort().join() === 'account,botEnabled,claudeAccount,mode'
     && settings.filter((s) => s.risk === 'guarded').map((s) => s.key).sort().join() === 'addedContext,context.default,delegationRouting,launchAtLogin,plyInstructions'
-    && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions');
+    && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,browserAccess,browserSites,chromeProfiles,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions');
 
   // ---- Plus の同期（sync）: 全部の設定に同期するかの判断が書いてある。設定を足したらこの表にも足す
   const SYNC_TABLE = [
@@ -112,6 +112,9 @@ export default async function (t) {
     ['confirmExternalLoads', false, 'riskOf（関所を緩める向きがある）'],
     ['agentSitePermissions', false, 'riskOf（関所を緩める向きがある）'],
     ['externalSitePermissions', false, 'riskOf（関所を緩める向きがある）'],
+    ['browserAccess', false, 'riskOf（関所を緩める向きがある）。確認のスイッチ 2 つから作る'],
+    ['browserSites', false, 'riskOf（関所を緩める向きがある）。サイトの許可の 2 つの一覧から作る'],
+    ['chromeProfiles', false, 'riskOf（関所を緩める向きがある）。この PC の Chrome のプロファイルを指す（機械に固有）'],
     ['chromeProfileNotes', false, 'この PC の Chrome のプロファイルに付けるメモ（機械に固有）'],
     ['chromeNewProfile', false, 'この PC の Chrome のプロファイルを指す（機械に固有）'],
     ['chromeIdleCloseMinutes', true, '使われなくなった Chrome の窓を閉じるまでの待ち時間の好み'],
@@ -302,7 +305,9 @@ export default async function (t) {
     const f = fake({ prefs: { computerUse: { enabled: false, allowAllApps: false } } });
     const r = await registry.invoke(bound('ask'), 'settings.set', { key: 'computerUse', value: { enabled: true } }, f.deps);
     const rows = f.log.approvals[0].change.rows;
-    t.ok('computerUse を有効にする: 承認カードの行は変わった項目だけ（computerUse.enabled）', r.pending && rows.length === 1 && rows[0].path === 'computerUse.enabled' && rows[0].before === 'false' && rows[0].after === 'true' && f.log.approvals[0].change.loosens === true, JSON.stringify(rows));
+    t.ok('computerUse を有効にする: 承認カードの行は変わった項目だけ（computerUse.enabled と、そこから決まる権限 computerUse.access）',
+      r.pending && rows.length === 2 && rows[0].path === 'computerUse.enabled' && rows[0].before === 'false' && rows[0].after === 'true'
+      && rows[1].path === 'computerUse.access' && rows[1].before === '"off"' && rows[1].after === '"ask"' && f.log.approvals[0].change.loosens === true, JSON.stringify(rows));
   }
 
   {

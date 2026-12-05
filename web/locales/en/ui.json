@@ -663,13 +663,17 @@
       },
       "fullAccess": "A connected device can do everything this PC can"
     },
+    "accessLevel": { "always": "Always allow", "ask": "Ask first", "off": "Don't use" },
     "browser": {
       "description": "Choose whether to confirm external loads, and set up the Chrome that agents use.",
       "descriptionRemote": "Choose whether to confirm external loads. The Chrome that agents use is set up on the PC (host) screen.",
       "saveFailed": "Couldn't save: {{error}}",
       "agentOperation": { "title": "Agent operation", "bundled": "agent-browser {{version}} · Bundled" },
+      "access": "Browser use",
       "profiles": {
         "title": "Chrome profiles",
+        "allowed": "Profiles agents may use",
+        "all": "All profiles",
         "description": "The Chrome profile the agent's windows open in. Switch it per conversation from the conversation; agents can also pick one from the list.",
         "newDefault": "Profile for new conversations",
         "lastUsed": "Chrome's last used profile",
@@ -769,6 +773,7 @@
       }
     },
     "computer": {
+      "access": "Computer use",
       "enable": "Let agents operate apps on this PC",
       "enableNote": "Works in Claude, Codex and Antigravity conversations. While an agent is operating, it uses your mouse and keyboard. Press Esc to stop it.",
       "allowAll": "Allow all apps",

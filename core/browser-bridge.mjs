@@ -109,8 +109,11 @@ export function handToUserResult(locale, answer) {
   }
 }
 
-/** pleiad_browser の口。会話ごとに open し、橋は会話の id が決まっても使い回す（agy は会話のあいだ同じトークンを使う） */
-export function createBrowserBridge({ handoffs = null, closeWindow = null, fillSecret = null } = {}) {
+/**
+ * pleiad_browser の口。会話ごとに open し、橋は会話の id が決まっても使い回す（agy は会話のあいだ同じトークンを使う）。
+ * blocked は () => ブラウザーの操作が「使用しない」か（web/operation-access.mjs）。そうなら close_browser_window（窓を閉じるだけ）のほかを断る
+ */
+export function createBrowserBridge({ handoffs = null, closeWindow = null, fillSecret = null, blocked = async () => false } = {}) {
   const bindings = new Map();
   const fail = text => ({ isError: true, content: [{ type: 'text', text }] });
   let profiles = null;   // { list(sessionId, locale), use(sessionId, { profile, browser }, locale) }（useProfiles で差し込む。ops の browser.listProfiles・useProfile を呼ぶ）
@@ -145,6 +148,7 @@ export function createBrowserBridge({ handoffs = null, closeWindow = null, fillS
   async function callTool(binding, params) {
     // i18n-dynamic: agent:browserBridge.closeWindow.
     const { locale } = binding;
+    if (params?.name !== 'close_browser_window' && await Promise.resolve().then(blocked).catch(() => true)) return fail(agentT(locale, 'browserBridge.off'));
     if (profiles && PROFILE_TOOLS.includes(params?.name)) return profileCall(binding, params);
     if (downloads && DOWNLOAD_TOOLS.includes(params?.name)) return downloadCall(binding, params);
     if (params?.name === 'fill_secret' && fillSecret && handoffs) {

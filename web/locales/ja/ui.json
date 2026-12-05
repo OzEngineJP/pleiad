@@ -661,13 +661,17 @@
       },
       "fullAccess": "つないだ端末は、この PC でできることがすべてできます"
     },
+    "accessLevel": { "always": "常に許可", "ask": "確認する", "off": "使用しない" },
     "browser": {
       "description": "外部の読み込みの確認と、エージェントが使う Chrome を設定します。",
       "descriptionRemote": "外部の読み込みの確認を選びます。エージェントが使う Chrome は PC（ホスト）の画面で設定します。",
       "saveFailed": "保存できませんでした: {{error}}",
       "agentOperation": { "title": "エージェントの操作", "bundled": "agent-browser {{version}} · 同梱" },
+      "access": "ブラウザーの操作",
       "profiles": {
         "title": "Chrome のプロフィール",
+        "allowed": "使ってよいプロフィール",
+        "all": "すべてのプロフィール",
         "description": "エージェントのウィンドウを開く Chrome のプロフィールです。会話ごとの切り替えは会話の側で行い、エージェントも一覧から選べます。",
         "newDefault": "新しい会話のプロフィール",
         "lastUsed": "Chrome の最後に使ったもの",
@@ -764,6 +768,7 @@
       }
     },
     "computer": {
+      "access": "コンピューターの操作",
       "enable": "エージェントに PC のアプリを操作させる",
       "enableNote": "Claude・Codex・Antigravity の会話で使えます。操作の間は、マウスとキーボードをエージェントが使います。Esc で止められます。",
       "allowAll": "すべてのアプリを許可",

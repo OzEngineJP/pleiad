@@ -1085,7 +1085,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "c72e5204555a"
+      "input": "d81a1be29e49"
     },
     {
       "id": "browser.useProfile",
@@ -6010,6 +6010,27 @@
       ]
     },
     {
+      "key": "browserAccess",
+      "risk": "write",
+      "riskOf": true,
+      "writable": true,
+      "prefKeys": [
+        "browserAccess",
+        "confirmAgentSites",
+        "confirmExternalLoads"
+      ]
+    },
+    {
+      "key": "browserSites",
+      "risk": "write",
+      "riskOf": true,
+      "writable": true,
+      "prefKeys": [
+        "agentSitePermissions",
+        "externalSitePermissions"
+      ]
+    },
+    {
       "key": "chromeIdleCloseMinutes",
       "risk": "write",
       "riskOf": false,
@@ -6034,6 +6055,15 @@
       "writable": true,
       "prefKeys": [
         "chromeProfileNotes"
+      ]
+    },
+    {
+      "key": "chromeProfiles",
+      "risk": "write",
+      "riskOf": true,
+      "writable": true,
+      "prefKeys": [
+        "chromeProfiles"
       ]
     },
     {
@@ -6307,6 +6337,20 @@
       "agent-bound-never-full": "human-only=hidden",
       "agent-bound-readonly": "human-only=hidden"
     },
+    "browserAccess": {
+      "human": "write=allow guarded=allow",
+      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
+      "agent-bound-ask": "write=allow guarded=ask",
+      "agent-bound-never-full": "write=allow guarded=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
+    },
+    "browserSites": {
+      "human": "write=allow guarded=allow",
+      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
+      "agent-bound-ask": "write=allow guarded=ask",
+      "agent-bound-never-full": "write=allow guarded=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
+    },
     "chromeIdleCloseMinutes": {
       "human": "write=allow",
       "agent-unbound": "write=allow",
@@ -6327,6 +6371,13 @@
       "agent-bound-ask": "write=allow",
       "agent-bound-never-full": "write=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
+    },
+    "chromeProfiles": {
+      "human": "write=allow guarded=allow",
+      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
+      "agent-bound-ask": "write=allow guarded=ask",
+      "agent-bound-never-full": "write=allow guarded=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
     },
     "claudeAccount": {
       "human": "human-only=allow",
