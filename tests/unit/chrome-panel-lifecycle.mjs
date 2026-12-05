@@ -93,6 +93,43 @@ export default async function (t) {
       t.ok('「画面を開く」は、前に選んだタブの固定を外す（tabId なしで固定し直す）', pins().length === 1 && pins()[0][1].tabId === null && pins()[0][1].windowId === null, JSON.stringify(pins()));
     }
 
+    // カードがタブの id を持っていれば、ほかのタブにピンがあっても、そのタブを固定して映す（AI が渡したタブ）
+    {
+      const r = rig();
+      r.windows.apply({ sessionId: 'conv', windows: 1, windowIds: [7], currentWindowId: 7 });
+      r.panel.open();
+      await flush();
+      r.frame(1);
+      const list = [{ tabId: 'A', windowId: 7, title: 'form' }, { tabId: 'H', windowId: 7, title: 'other' }];
+      r.panel.onMessage({ source: 'chrome', sessionId: 'conv', type: 'state', state: { sequence: 5, tabId: 'H', agentTabId: 'Z', pinnedTabId: 'H', list } });
+      const pins = () => r.commands.filter(([name]) => name === 'chromePinWindow');
+      await r.panel.openAiTab('conv', { tabId: 'A' });
+      t.ok('カードのタブの id で「画面を開く」を押すと、ほかのタブにピンがあってもそのタブを固定する', pins().length === 1 && pins()[0][1].tabId === 'A', JSON.stringify(pins()));
+    }
+
+    // カードのタブが閉じていれば（一覧に無い）、今までどおり固定を外して AI のタブを映す
+    {
+      const r = rig();
+      r.windows.apply({ sessionId: 'conv', windows: 1, windowIds: [7], currentWindowId: 7 });
+      r.panel.open();
+      await flush();
+      r.frame(1);
+      r.panel.onMessage({ source: 'chrome', sessionId: 'conv', type: 'state', state: { sequence: 5, tabId: 'H', agentTabId: 'Z', pinnedTabId: 'H', list: [{ tabId: 'H', windowId: 7, title: 'other' }, { tabId: 'Z', windowId: 7, title: 'ai' }] } });
+      const pins = () => r.commands.filter(([name]) => name === 'chromePinWindow');
+      await r.panel.openAiTab('conv', { tabId: 'A' });
+      t.ok('カードのタブが閉じていたら、固定を外して AI のタブを映す', pins().length === 1 && pins()[0][1].tabId === null, JSON.stringify(pins()));
+    }
+
+    // 映し始める前に押した（開始待ち）: 映し始めるまでにタブが閉じていたら固定せず、無ければそのタブを固定する
+    {
+      const r = rig();
+      r.windows.apply({ sessionId: 'conv', windows: 1, windowIds: [7], currentWindowId: 7 });
+      await r.panel.openAiTab('conv', { tabId: 'A' });
+      await flush();
+      const pins = () => r.commands.filter(([name]) => name === 'chromePinWindow');
+      t.ok('開いた直後の「画面を開く」は、映し始めてからカードのタブを固定する', pins().length === 1 && pins()[0][1].tabId === 'A', JSON.stringify(pins()));
+    }
+
     // 窓が閉じても、タブ列とアドレスバーから開き直せるので、パネルは残る（PC もリモートも）
     {
       const r = rig();

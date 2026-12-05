@@ -452,7 +452,7 @@ export function createHistoryApprovalCards({
     async function choose(action) {
       if (busy || settled) return;
       const id = target();
-      if (action === 'openScreen') { void openBrowserScreen(id).catch(reportPanelError); return; }
+      if (action === 'openScreen') { void openBrowserScreen(id, handoff.tabId).catch(reportPanelError); return; }
       busy = true;
       status = undefined;
       paint();
@@ -461,7 +461,7 @@ export function createHistoryApprovalCards({
           case 'decline': await handoffActions.decide(ev.id, { allow: false }); break;
           case 'resume': await historyBrowser.resume({ sessionId: id }); break;
           case 'takeOver': await historyBrowser.takeOver({ sessionId: id }); break;
-          case 'operateHere': await takeOverOnDevice(id); break;
+          case 'operateHere': await takeOverOnDevice(id, handoff.tabId); break;
           case 'enable': await handoffActions.enableChrome(); break;
           case 'consent': await handoffActions.consentChrome(); break;
           case 'connect': await handoffActions.connectChrome(); break;
@@ -471,7 +471,8 @@ export function createHistoryApprovalCards({
         if (error?.code !== 'ALREADY_RESOLVED') status = { error: `✕ ${t('chat.browserHandoff.failed', { error: error?.message ?? String(error) })}` };
       } finally {
         busy = false;
-        if (m.isConnected && !settled) paint();
+        // 応答を待つ間に一覧から消えていたら（決着の便りが先に届いた）、通知のときと同じ決着で畳む。残っていれば描き直す
+        if (!settled && !foldIfResolved(ev.id) && m.isConnected) paint();
       }
     }
     async function copy(address) {
@@ -524,11 +525,12 @@ export function createHistoryApprovalCards({
         await historyActions.decide(ev.id, { allow: false });
         status = undefined;
       } catch (error) {
-        if (error?.code === 'ALREADY_RESOLVED') foldElsewhere(ev.id);
+        if (error?.code === 'ALREADY_RESOLVED') { if (!foldIfResolved(ev.id)) foldElsewhere(ev.id); }
         else status = { error: `✕ ${t('chat.chromeWait.skipFailed', { error: error?.message ?? String(error) })}` };
       } finally {
         busy = false;
-        if (m.isConnected && !settled) paint();
+        // 応答を待つ間に一覧から消えていたら（決着の便りが先に届いた）、通知のときと同じ決着で畳む。残っていれば描き直す
+        if (!settled && !foldIfResolved(ev.id) && m.isConnected) paint();
       }
     }
     const timer = setInterval(() => { if (!m.isConnected || settled) clearInterval(timer); else paint(); }, 30_000);
@@ -651,6 +653,15 @@ export function createHistoryApprovalCards({
   const openCards = approvals.open;
   const alreadyResolved = (err, id) => err?.code === 'ALREADY_RESOLVED' || !approvals.cards.has(id);
   const foldElsewhere = id => openCards.fold(id, { by: 'elsewhere' });
+  /**
+   * 応答を待つ間に一覧から消えたカードを、通知のときと同じ決着で畳む（web/history-approvals.mjs の takeDeferredFold）。
+   * まだ一覧に残っていれば何もせず false（応答の後の描き直しは呼び出し側）。
+   */
+  const foldIfResolved = id => {
+    if (approvals.cards.has(id)) return false;
+    openCards.fold(id, approvals.takeDeferredFold?.(id) ?? { by: 'elsewhere' });
+    return true;
+  };
   let waitingTrace = false, waitingConnection;
   const tracedWaitingNodes = new WeakSet();
 
