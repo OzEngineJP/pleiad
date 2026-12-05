@@ -1,0 +1,31 @@
+/* 設定 › ホストと端末（この PC・この PC への接続）。部品の見た目は patterns の SettingRow に任せ、ここは並べ方だけを持つ */
+.hs-section { display: flex; flex-direction: column; }
+.hs-sub { margin-top: var(--sp-4); }
+.hs-sub-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-1); }
+.hs-sub-head > h4 { margin: 0; font-size: var(--fs-meta); font-weight: 600; color: var(--ink-weak); }
+.hs-gated { opacity: .45; }
+.hs-gate-note { margin: var(--sp-2) 0; color: var(--ink-weak); font-size: var(--fs-meta); }
+.hs-empty { margin: var(--sp-2) 0; color: var(--ink-weak); font-size: var(--fs-meta); }
+.hs-warn { font-weight: 600; color: var(--ink-strong); }
+.hs-devices { padding-inline-start: 30px; }
+.hs-state-online { color: var(--ink-weak); }
+.hs-icon { display: block; }
+.hs-icon-fill-ink { fill: var(--ink); stroke: none; }
+.hs-icon-fill-accent { fill: var(--ink-blue); stroke: none; } /* allow-blue: Pleiad Plus のロゴの色 */
+.hs-icon-fill-primary { fill: var(--fill-primary); stroke: none; }
+.hs-actions-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.hs-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.hs-dialog-head > h2 { margin: 0; font-size: var(--fs-title); }
+.hs-dialog-body { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-3); min-width: 0; }
+.hs-dialog-body > p { margin: 0; }
+.hs-add-dialog .setting-row-info { min-width: 0; }
+.hs-qr-row { display: flex; align-items: center; gap: var(--sp-4); }
+.hs-qr-row > .rm-stack { min-width: 0; }
+
+@media (max-width: 700px) {
+  .hs-devices { padding-inline-start: 18px; }
+  .hs-relay { flex-wrap: wrap; }
+  .hs-relay > .setting-row-info { min-width: 96px; }
+  .hs-relay > .setting-row-actions { margin-inline-start: auto; gap: var(--sp-2); }
+  .hs-qr-row { flex-direction: column; align-items: flex-start; }
+}

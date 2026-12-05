@@ -1,5 +1,5 @@
 // 設定 › リモートと常駐（docs/specs/remote-relay.md、issue #13 の画面側）。
-//   - 画面の小さな部品（web/remote.mjs・web/remote-hosts.mjs・web/remote-parts.mjs）: 確認コードの区切り・残り時間・QR の点・
+//   - 画面の小さな部品（web/remote-state.mjs・web/remote-hosts.mjs・web/remote-parts.mjs）: 確認コードの区切り・残り時間・QR の点・
 //     つながらないときの一行・端末とホストの行・端末の絵・中継の見せ方
 //   - 常駐の設定（core/remote/resident.mjs）: 既定・丸め・保存・main へ送る状態
 //   - main の常駐（desktop/resident.cjs）: トレイの出し入れ・スリープの抑止・窓を閉じたときの扱い（Electron は差し替える）
@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { formatCode, remaining, qrPath, connectionFailed, deviceRow, platformName } from '../../web/remote.mjs';
+import { formatCode, remaining, qrPath, connectionFailed, deviceRow, platformName } from '../../web/remote-state.mjs';
 import { hostLine, agentLine, setupRemoteHosts } from '../../web/remote-hosts.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { deviceIcon, relayHost } from '../../web/remote-parts.mjs';
@@ -171,9 +171,9 @@ export default async function (t) {
     }
   }
 
-  // ---- モバイルの殻（ホストの窓の中）では「ほかの PC へ」の面自体を出さない。plyRemote のある窓には
-  //      plyDesktop.hosts の橋が無いので、設定の「ほかの PC へ」タブは使えない（デスクトップの窓と同じ。
-  //      モバイルでは購入への誘導を出さない規則は plus-settings.mjs・remote.mjs の分岐が受け持つ）
+  // ---- モバイルの殻（ホストの窓の中）では、ジャンプリストの「ほかの PC へ」の橋を読まない。plyRemote のある窓には
+  //      plyDesktop.hosts の橋が無いので、設定を開く動きは付かない（デスクトップの窓と同じ。
+  //      モバイルでは購入への誘導を出さない規則は plus-settings.mjs の分岐が受け持つ）
   {
     const savedWindow = globalThis.window, savedBody = document.body;
     globalThis.window = { plyRemote: { hostId: 'h1', hostName: 'iPad', shell: 'mobile' }, plyDesktop: {} };

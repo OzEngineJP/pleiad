@@ -135,7 +135,7 @@ test('context tables mount inside their page and release host updates on close',
   localStorage.removeItem('pleiad-context-tab');
 });
 
-test('remote settings fetch on open and still accept pairing requests after the body closes', async () => {
+test('remote settings fetch on open and release nothing global when the body closes', async () => {
   const status = { enabled: true, connection: { state: 'connected' }, pairing: { requests: [] }, devices: [] };
   const request = vi.fn(async (command: string) => command === 'remoteStatus' ? status : { available: true });
   const source = createRemoteSettings({ request });
@@ -143,44 +143,13 @@ test('remote settings fetch on open and still accept pairing requests after the 
   try {
     const { props, update } = renderFrame({ desktopSettings: { remote: source } });
     expect(request).not.toHaveBeenCalled();
-    expect(props.outlets.settingsBody.querySelector('#remotePanel')).toBeNull();
-    expect(document.getElementById('remotePairDialog')).toBeNull();
     update({ route: { area: 'settings', path: ['remote'] } });
-    await waitFor(() => expect(props.outlets.settingsBody.querySelector('#remotePanel [data-fk="add"]')).not.toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(within(props.outlets.settingsBody).getByRole('switch', { name: 'settings.remote.allow' })).toBeDefined(), { timeout: 5000 });
     expect(request).toHaveBeenCalledWith('remoteStatus');
     update({ route: { area: 'chats', path: [] } });
-    expect(props.outlets.settingsBody.querySelector('#remotePanel')).toBeNull();
-    const dialog = document.querySelector<HTMLDialogElement>('#remotePairDialog')!;
-    dialog.showModal = () => { dialog.open = true; };
-    dialog.close = () => { dialog.open = false; };
-    source.event({ type: 'remotePairing', phase: 'request', request: { id: 'request-1', name: 'Test phone', code: '234567' } });
-    expect(dialog.open).toBe(true);
-    expect(dialog.querySelector('.rm-dialog-code')?.textContent).toBe('234 567');
+    expect(props.outlets.settingsBody.querySelector('.hs-section')).toBeNull();
   } finally {
     source.dispose();
-  }
-  expect(document.getElementById('remotePairDialog')).toBeNull();
-});
-
-test('a pairing request can be shown without ever opening the remote page', async () => {
-  const request = vi.fn();
-  const source = createRemoteSettings({ request });
-  const prototype = HTMLDialogElement.prototype;
-  const original = Object.getOwnPropertyDescriptor(prototype, 'showModal');
-  Object.defineProperty(prototype, 'showModal', {
-    configurable: true,
-    value(this: HTMLDialogElement) { this.open = true; },
-  });
-  try {
-    source.setHostScreen(true);
-    expect(document.getElementById('remotePairDialog')).toBeNull();
-    source.event({ type: 'remotePairing', phase: 'request', request: { id: 'first', name: 'Test phone', code: '234567' } });
-    await waitFor(() => expect(document.querySelector('#remotePairDialog[open] .rm-dialog-code')?.textContent).toBe('234 567'), { timeout: 5000 });
-    expect(request).not.toHaveBeenCalled();
-  } finally {
-    source.dispose();
-    if (original) Object.defineProperty(prototype, 'showModal', original);
-    else Reflect.deleteProperty(prototype, 'showModal');
   }
 });
 

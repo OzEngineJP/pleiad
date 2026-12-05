@@ -113,8 +113,6 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   const [enabled, setEnabled] = useState<boolean>();
   const [directory, setDirectory] = useState<Awaited<ReturnType<Operations['readDirectory']>>>({ bots: [] });
   const [status, setStatus] = useState<Awaited<ReturnType<Operations['readStatus']>>>(undefined);
-  const [enabledSaving, setEnabledSaving] = useState(false);
-  const [enabledError, setEnabledError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [time, setTime] = useState<string | null>(null);
@@ -179,15 +177,6 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   }
 
   return <>
-    <MemorySwitch label={t('settings.memory.botEnabled')} aria-checked={enabled ?? false}
-      disabled={enabledSaving || typeof enabled !== 'boolean'} onClick={async () => {
-        setEnabledSaving(true);
-        setEnabledError(false);
-        try { setEnabled(await operations.writeEnabled(!enabled)); refresh.current(); }
-        catch { setEnabledError(true); }
-        finally { setEnabledSaving(false); }
-      }} />
-    <p className="mp-note" id="botEnableSaved" role="status">{enabledError && t('settings.memory.act.saveFailed')}</p>
     <h3 id="memoryHeading" hidden={!enabled && !showDirectory}>{t('settings.memory.title')}</h3>
     <div id="memoryOptions" className="mp-feature" hidden={!enabled}>
       <MemorySwitch label={t('settings.memory.autoLearn')} aria-checked={auto}

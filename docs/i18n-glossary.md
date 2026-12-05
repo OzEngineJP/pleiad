@@ -222,7 +222,7 @@
 | ペアリング / ペアリングのコード | pairing / pairing code |
 | 確認コード（ペアリング） | confirmation code |
 | 取り消す（端末の登録） | revoke |
-| この PC へ / ほかの PC へ（設定 › リモートのタブ。つなぐ向き） | To this PC / To other PCs |
+| この PC へ / ほかの PC へ（つなぐ向き。ほかの PC へ は、リモートの窓とジャンプリストの名前） | To this PC / To other PCs |
 | ほかの端末からの操作を許可する（ホストのただ 1 つのスイッチ） | Allow other devices to control this PC |
 | 自分の中継サーバー（つなぎ方のまとまり） | Your own relay server |
 | つなぎ方（端末やホストがどの道でつながるか） | connection（「method」「route」は使わない） |

@@ -87,7 +87,6 @@
 - `web/remote-hosts.mjs`
 - `web/remote-parts.mjs`
 - `web/remote-plus-hosts.mjs`
-- `web/remote.mjs`
 - `web/routing-levels.mjs`
 - `web/setting-change.mjs`
 - `web/settings-trace.mjs`

@@ -1,4 +1,4 @@
-// 設定 › リモートの 2 つのタブ（web/remote.mjs の この PC へ、web/remote-hosts.mjs の ほかの PC へ）が共に使う部品。
+// 設定のホストと端末まわり（web/remote-hosts.mjs の ほかの PC へ、web/plus-settings.mjs など）が使う DOM の部品。
 // 行・まとまりの見出し・詳しい画面・＋ の流れのダイアログ（アプリを入れる › つなぎ方 › つなぐ › 完了）。見え方は web/manage-panel.css の .rm-*。
 // 名前・コードは相手の端末から来るので、文字は必ず textContent で入れる（el / svgEl）。
 import { el, svgEl } from './dom.mjs';
@@ -84,90 +84,6 @@ export function listRow({ icon, name, sub = '', onclick, key }) {
   return row;
 }
 
-export function setupPcWorkspaces({ cmd, request = cmd, onChange, account }) {
-  const open = new Map();
-  let revision = 0;
-  const changed = () => { revision += 1; onChange(); };
-  // i18n-dynamic: settings.remote.workspaces.
-  const label = key => t(`settings.remote.workspaces.${key}`);
-
-  async function update(hostId, state, change) {
-    state.busy = true;
-    state.error = false;
-    changed();
-    try {
-      const { workspaces } = await request('remotePcWorkspaces', { hostId, ...change });
-      state.rows = workspaces;
-    } catch {
-      state.error = true;
-    } finally {
-      state.busy = false;
-      if (open.get(hostId) === state && state.account === account()) changed();
-    }
-  }
-
-  return {
-    sig: () => revision,
-    row(row, hostId, name) {
-      const current = account();
-      if (!hostId || !current) return row;
-      const saved = open.get(hostId);
-      const state = saved?.account === current ? saved : null;
-      const box = el('div', 'rm-pc-workspaces');
-      const header = el('div', 'rm-pc-workspace-row');
-      const id = `rm-pc-workspace-${hostId}`;
-      const gear = button('', () => {
-        if (state) { open.delete(hostId); changed(); return; }
-        const opening = { account: current, rows: [] };
-        open.set(hostId, opening);
-        void update(hostId, opening);
-      }, 'rm-gh-btn rm-pc-workspace-gear');
-      gear.append(rmIcon('gear'));
-      gear.dataset.fk = id;
-      gear.title = label('title');
-      gear.setAttribute('aria-label', t('settings.remote.workspaces.button', { name }));
-      gear.setAttribute('aria-expanded', String(Boolean(state)));
-      if (state) gear.setAttribute('aria-controls', id);
-      header.append(row, gear);
-      box.append(header);
-      if (!state) return box;
-
-      const fieldset = el('fieldset', 'rm-pc-workspace-choices');
-      fieldset.id = id;
-      fieldset.setAttribute('aria-busy', String(state.busy));
-      fieldset.append(el('legend', null, label('title')));
-      for (const workspace of state.rows) {
-        const choice = el('label', 'rm-pc-workspace-choice');
-        const check = el('input');
-        check.type = 'checkbox';
-        check.checked = workspace.enabled;
-        check.disabled = state.busy || workspace.reason !== null;
-        check.dataset.fk = `${id}-${workspace.id}`;
-        check.onchange = () => {
-          const enabled = check.checked;
-          check.checked = workspace.enabled;
-          void update(hostId, state, { tenantId: workspace.id, enabled });
-        };
-        choice.append(check, el('span', null, workspace.kind === 'personal' ? label('personal') : workspace.name));
-        if (workspace.reason === 'pc_not_allowed') choice.append(el('span', 'rm-sub', label('pcNotAllowed')));
-        fieldset.append(choice);
-      }
-      if (state.busy && !state.rows.length) {
-        const status = el('p', 'rm-weak', label('loading'));
-        status.setAttribute('role', 'status');
-        fieldset.append(status);
-      }
-      if (state.error) {
-        const error = el('p', 'rm-err', label('failed'));
-        error.setAttribute('role', 'alert');
-        fieldset.append(error);
-      }
-      box.append(fieldset);
-      return box;
-    },
-  };
-}
-
 /** 詳しい画面の頭（「‹ リモート」と、絵つきの名前） */
 export function detailHead({ icon, name, onBack }) {
   const back = button('', onBack, 'rm-back');
@@ -196,21 +112,6 @@ export function switchButton(label, onclick) {
   sw.setAttribute('role', 'switch');
   sw.setAttribute('aria-label', label);
   return sw;
-}
-
-/** 2 つ 3 つから選ぶ（.seg）。押した方に aria-pressed */
-export function segment(label, options, current, onpick) {
-  const seg = el('div', 'seg rm-seg');
-  seg.setAttribute('role', 'group');
-  seg.setAttribute('aria-label', label);
-  for (const [value, text] of options) {
-    const b = button(text, () => onpick(value));
-    b.dataset.fk = `seg-${value}`;
-    b.classList.toggle('on', value === current);
-    b.setAttribute('aria-pressed', String(value === current));
-    seg.append(b);
-  }
-  return seg;
 }
 
 /** 外へのリンク（pleiad.dev・中継サーバーの立て方）。アプリの中では既定のブラウザーか内蔵ブラウザーで開く */
@@ -325,44 +226,6 @@ export function waitLine(text) {
   return p;
 }
 
-/**
- * まとまりの見出しのすぐ下の状態の一行（docs/design-system.md「リモートのまとまりの状態の行」）。
- * kind: ok=つながっている（塗りの点）、off=切っている・未設定（中抜きの点）、connecting=接続中（回る印）。失敗はここではなく .rm-warn
- */
-export function stateLine(kind, text) {
-  const p = el('p', `rm-st rm-st-${kind}`);
-  p.setAttribute('role', 'status');
-  p.dataset.state = kind;
-  p.append(kind === 'connecting' ? spinner() : el('span', `rm-dot${kind === 'ok' ? ' rm-dot-ok' : ' rm-dot-off'}`), el('span', null, text));
-  return p;
-}
-
-/** するべきことの番号つきの並び。items: [{ text, sub?, done }]。済んだものは番号がチェックになる */
-export function todoList(items) {
-  const ol = el('ol', 'rm-todo');
-  items.forEach((item, i) => {
-    const li = el('li', item.done ? 'done' : '');
-    const n = el('span', 'rm-n');
-    if (item.done) n.append(rmIcon('check')); else n.textContent = String(i + 1);
-    const text = el('span', 'rm-rt');
-    text.append(el('span', null, item.text));
-    if (item.sub) text.append(el('span', 'rm-sub', item.sub));
-    li.append(n, text);
-    ol.append(li);
-  });
-  return ol;
-}
-
-/** 待っている間は回る印、つながったらチェックと強い字に、同じ場所で替わる一行（端末を追加 › つなぐ） */
-export function liveRow({ ok, text }) {
-  const p = el('p', `rm-live${ok ? ' rm-live-ok' : ''}`);
-  p.setAttribute('role', 'status');
-  const ic = el('span', 'rm-live-ic');
-  ic.append(ok ? rmIcon('check') : spinner());
-  p.append(ic, el('span', null, text));
-  return p;
-}
-
 /** 入力欄（見出しつき）。note は欄の下の弱い字（環境変数の値を使っている、など） */
 export function field(labelText, input, note = null) {
   const label = el('label', 'rm-field');
@@ -377,13 +240,6 @@ export function textInput({ type = 'text', placeholder = '', autocomplete = 'off
   i.className = `rm-inp${mono ? ' rm-mono' : ''}`;
   if (key) i.dataset.fk = key;
   return i;
-}
-
-/** QR（web/remote.mjs の qrPath の点）を px の大きさで。label は読み上げ名（アプリの入れ方とペアリングで言い分ける） */
-export function qrFigure({ size, d }, px, label) {
-  const svg = svgEl('svg', { class: 'rm-qr', width: px, height: px, viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': label, 'shape-rendering': 'crispEdges' });
-  svg.append(svgEl('rect', { class: 'rm-qr-bg', width: size, height: size }), svgEl('path', { class: 'rm-qr-fg', d }));
-  return svg;
 }
 
 /** 確認コードの見出しと大きな数字 */
@@ -476,12 +332,6 @@ export function createWizard({ id, onCancel, steps: stepKeys = STEP_KEYS }) {
   }
   function close() { sig = null; if (dialog.open) dialog.close(); }
   return { dialog, render, close, get open() { return dialog.open; } };
-}
-
-/** 中の文字だけ差し替える（残り時間）。毎秒の更新でダイアログを作り直さない */
-export function setText(root, selector, text) {
-  const node = root.querySelector(selector);
-  if (node && node.textContent !== text) node.textContent = text;
 }
 
 export function focusRemoteControl(root, { keys, whenOutside }) {
