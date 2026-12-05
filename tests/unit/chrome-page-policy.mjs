@@ -120,7 +120,7 @@ export default async function (t) {
       ['Network.setCookie', { name: 'a', value: 'x', domain: '.LOCALHOST.', path: '/_pleiad' }], ['Network.setCookie', { name: 'a', value: 'x', url: 'http://localhost:5173/', path: '/_pleiad/s/' }],
       ['Network.setCookies', { cookies: [{ name: 'ok', value: 'v', url: 'http://localhost:5173/' }, { name: 'pleiad_pages', value: 'x', domain: 'localhost' }] }],
       ['Network.deleteCookies', { name: 'pleiad_pages', domain: 'localhost' }], ['Network.deleteCookies', { name: 'x', url: `http://localhost:${PAGES}/` }],
-      ['Network.deleteCookies', { name: 'agent_host_token', url: `http://127.0.0.1:${MAIN}/` }],
+      ['Network.deleteCookies', { name: 'pleiad_token', url: `http://127.0.0.1:${MAIN}/` }],
     ];
     const wrongRefused = refused.filter(([method, params]) => !before(method, params).error).map(([method, params]) => `${method} ${JSON.stringify(params)}`);
     t.ok(`Pleiad の port・名前・パスを指す Cookie の読み書きは断る（${refused.length} 件）`, wrongRefused.length === 0, wrongRefused.join(' / '));

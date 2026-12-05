@@ -58,8 +58,8 @@ const RETRY_NOTICE_MIN_WAIT_MS = 60_000;
 // 失敗の理由はバックエンドの外の状態で、ここからは直ったという出来事を観測できない。間隔を空けないと、失敗する起動を 500ms ごとに繰り返す
 // （#307 の 2・観測できない相手への再試行の間隔）。依頼元が忙しいだけの戻り（requeue）は間隔なしで、空いた出来事のたびに送り直す
 const NOTICE_RESEND_BACKOFF_MS = 60_000;
-// これらの通知の状態なら、今の rejections は依頼元へ渡した（か、止めた）。ply_task_send で始まる次の回は新しく数え直す
-// read: 依頼元が ply_task_status / ply_task_wait で完了と結果を受け取った（完了通知は送らない）
+// これらの通知の状態なら、今の rejections は依頼元へ渡した（か、止めた）。pleiad_task_send で始まる次の回は新しく数え直す
+// read: 依頼元が pleiad_task_status / pleiad_task_wait で完了と結果を受け取った（完了通知は送らない）
 const NOTICED = new Set(['delivering', 'sent', 'unknown', 'suppressed', 'read']);
 // 依頼元が結果を受け取ったら通知の対象から外す状態（終わって、まだ通知を送っていない）
 const readable = r => ['completed', 'failed'].includes(r.status) && ['none', 'pending'].includes(r.notification);
@@ -77,7 +77,7 @@ const text = (locale, value, name, max = 60000) => {
  */
 /**
  * 子の worktree の 1 行（作業場所: worktree <branch>（未取り込み · N ファイル））。依頼元の言語で。
- * state は core/worktree-host.mjs の taskState（unmerged / merged / empty / unknown / gone）。完了通知と ply_task_status・ply_task_wait の workspaceSummary が同じ文を使う。
+ * state は core/worktree-host.mjs の taskState（unmerged / merged / empty / unknown / gone）。完了通知と pleiad_task_status・pleiad_task_wait の workspaceSummary が同じ文を使う。
  * 作業場所が無ければ（分けていない子）空
  */
 export function workspaceLine(locale, worktree, state) {
@@ -93,7 +93,7 @@ export function workspaceLine(locale, worktree, state) {
 }
 
 /**
- * ply_delegate の依頼元へ返す形。taskId を先頭に置き（結果を切った履歴の画面でもカードを子に結び付けられる。web/delegate-result.mjs）、
+ * pleiad_delegate の依頼元へ返す形。taskId を先頭に置き（結果を切った履歴の画面でもカードを子に結び付けられる。web/delegate-result.mjs）、
  * 依頼元が書いた依頼文 task は返し直さない（依頼元は持っている。画面のカードの「依頼」は入力から描く）
  */
 export function delegateReply({ taskId, task, ...rest }) {
@@ -138,7 +138,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   remoteWaiting = () => false, cancelHost = async () => {},
   // コンピューターの操作のロックを待っているか（docs/specs/desktop.md「ロック・待ち・止めた印」）。承認待ちではないので status: waiting にはせず、沈黙の通知にだけ数えない
   lockWaiting = () => false,
-  // 子の worktree の今の状態（core/worktree-host.mjs の taskState）。ply_task_status・ply_task_wait の workspaceSummary に使う
+  // 子の worktree の今の状態（core/worktree-host.mjs の taskState）。pleiad_task_status・pleiad_task_wait の workspaceSummary に使う
   workspaceState = async () => null,
   // 子の回が終わったときの worktree の片付け（core/worktree-host.mjs の taskDone）。(task, { sessions })。runTask が回の終わりに 1 回だけ呼ぶ
   // （上限・ログイン切れで次の委譲先へ続く間・任せ直しの間は呼ばない。sessions は cwd を元の場所へ戻す子の会話）
@@ -151,23 +151,23 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // OS のプロセス ID を渡すバックエンドは無いので、server はバックエンドが挙げている裏の作業の一覧（findBackgroundTask）で答える
   commandAlive = () => null,
   // 子が上限・一時的な失敗のあと再試行を待っているか。待っていれば { attempt, next（次の再試行の時刻 ms）, message, reason, limit, since（待ちの回の始まり）, seenAt }、
-  // 無ければ null。長い・上限による待ちは status: waiting にし（ply_task_wait を待たずに返す）、待ちの回ごとに 1 回 deliverRetry で依頼元へ知らせる
+  // 無ければ null。長い・上限による待ちは status: waiting にし（pleiad_task_wait を待たずに返す）、待ちの回ごとに 1 回 deliverRetry で依頼元へ知らせる
   retrying = () => null, deliverRetry = async () => 'ok',
   deliverLimitSwitch = async () => 'ok',
   // 依頼元の会話を人が止めたままか（直前のターンが人の中断で終わり、その後ターンが始まっていない）。
   // その間は、その会話への終了通知でターンを始めない（次のターンの始めに takeHeld で渡す）。上限などで止まった会話は数えない
   ownerStopped = () => false,
   canStart = () => true, resumeQueued = false,
-  now = Date.now, silenceMinutes = Number(process.env.AGENT_HOST_TASK_SILENCE_MINUTES ?? 5),
-  commandMinutes = Number(process.env.AGENT_HOST_TASK_COMMAND_MINUTES ?? 5),
-  backgroundMinutes = Number(process.env.AGENT_HOST_TASK_BACKGROUND_MINUTES ?? 30),
+  now = Date.now, silenceMinutes = Number(process.env.PLEIAD_TASK_SILENCE_MINUTES ?? 5),
+  commandMinutes = Number(process.env.PLEIAD_TASK_COMMAND_MINUTES ?? 5),
+  backgroundMinutes = Number(process.env.PLEIAD_TASK_BACKGROUND_MINUTES ?? 30),
   io = fs, log = line => console.error(line), retryMax = RETRY_MAX, taskStorage = null, indexAuditEvery = INDEX_AUDIT_EVERY,
   // 付け直すターン（無停止の更新 2b-7）の委譲の子のタスク id。起動の復元で interrupted にせず、adoptRun() が結果の確定を引き継ぐ（docs/specs/host.md S8）
   adopting = [], stopUnconfirmed = () => false, reportUnconfirmedStop = async () => {},
   recoverNotice = async () => 'unknown',
   // 依頼元の会話が置き換えられているとき、通知を届ける今の会話の id（#261）。(sessionId) → 今の会話の id。置き換えられていなければ sessionId 自身。
   // 候補の切り替えで依頼元の会話が作り直されると、子は不変の parentSessionId（古い会話）を指したままになる。通知はスレッドの今の会話へ届ける
-  // （古い会話を起こすと、スレッドの会話と並んで動く）。記録の parentSessionId は書き換えない（子の持ち主・ply_task_list の対象は今のまま。引き継ぎは別の仕事）
+  // （古い会話を起こすと、スレッドの会話と並んで動く）。記録の parentSessionId は書き換えない（子の持ち主・pleiad_task_list の対象は今のまま。引き継ぎは別の仕事）
   ownerOf = null,
   // 子の回が終わり、止まった状態（完了・失敗・取り消し）になった。子の会話の id を渡す。エージェントのブラウザーのデーモンを止める（core/agent-browser.mjs）
   ended = () => {} }) {
@@ -266,7 +266,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // ファイルに書けた通知の状態（taskId → notification）。ファイルがすでに delivering なら送る前に書き直さない
   let persisted = new Map(Object.values(records).map(r => [r.taskId, r.notification]));
   // noticeOwners: 完了通知を送っている最中の親（同じ親への配送は 1 つずつ。次に溜まった分は次の kick でまとめて送る）
-  // waited: 依頼元が ply_task_wait で待っているタスク（taskId → 待ちの数）。待ちの間は完了通知を送らない
+  // waited: 依頼元が pleiad_task_wait で待っているタスク（taskId → 待ちの数）。待ちの間は完了通知を送らない
   // steers: 走っている子のターンへ途中送信で渡している追加指示（taskId → 指示 ID の集合）。メモリだけ（再起動では sending が delivered に戻る）
   const steers = new Map();
   // RPC の送信順だけを直列化する。配送確認は次の送信を止めない。
@@ -497,7 +497,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     const v = view(r, offset);
     return ACTIVE.has(r.status) && waitingOf(r) ? { ...v, status: 'waiting' } : v;
   };
-  // worktree の今の状態の 1 行（ply_task_status・ply_task_wait）。作業場所を持たない子・状態が引けないときは何も足さない。
+  // worktree の今の状態の 1 行（pleiad_task_status・pleiad_task_wait）。作業場所を持たない子・状態が引けないときは何も足さない。
   // 片付け済み（もう無い）は、完了時の状態（row.workspace）から言う
   async function workspaceOf(r, locale) {
     if (!r.worktree) return {};
@@ -535,7 +535,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       touched();
     });
   }
-  // 依頼元が ply_task_status / ply_task_wait で終了状態と結果を受け取った。同じ結果の完了通知は後から送らない。
+  // 依頼元が pleiad_task_status / pleiad_task_wait で終了状態と結果を受け取った。同じ結果の完了通知は後から送らない。
   // 送っている最中（delivering）と送り終えたものは触らない。結果が長くて nextOffset が残っていても、受け取った時点で配達済みとする。
   // 終わった直後で通知がまだ始まっていない（none）ものも対象で、その後の run.notice が read を pending に戻さない
   // 届けていない出来事（events）も、この戻り値に載せて渡したので外す
@@ -852,8 +852,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       if (halted() || r.status === 'stopUnconfirmed' || r.status === 'interrupted') { live.delete(r.taskId); return; }
       // 外から起きたターンが始まらなかった: 起こす前の状態のまま手を離す（積まれた指示・前の回の通知は kick が拾う）
       if (unstarted && !controller.signal.aborted) { live.delete(r.taskId); settlingInstructions.delete(r.taskId); kick(); return; }
-      // 止まった後（run.result / run.error で cancelled）に ply_task_send で積まれた指示は、止めた回の分ではない。
-      // cancelled に戻して捨てず、下の kick で次の実行にする（docs/specs/host.md「ツール」の ply_task_send）
+      // 止まった後（run.result / run.error で cancelled）に pleiad_task_send で積まれた指示は、止めた回の分ではない。
+      // cancelled に戻して捨てず、下の kick で次の実行にする（docs/specs/host.md「ツール」の pleiad_task_send）
       // 結果を書かずに止まった回（取り直しの途中・始まる前に止めた）も、止めた側が分かれば回の終わりの出来事を残す
       if (r.status === 'cancelling' || controller.signal.aborted) {
         if (!(!requeued && r.status === 'queued' && r.queue.length)) await settleRunWorkspace(null);
@@ -1080,7 +1080,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     } finally { backgroundNotices.delete(r.taskId); }
   }
   // 子が再試行を待っている。待ちの回（since）ごとに 1 回だけ依頼元へ知らせる。印はメモリだけ（再起動では子のターンも続かない）。
-  // 依頼元が ply_task_wait で待っていれば、その戻り値（status: waiting と retryWaiting）が知らせを兼ねる
+  // 依頼元が pleiad_task_wait で待っていれば、その戻り値（status: waiting と retryWaiting）が知らせを兼ねる
   const retryNoticed = new Map(), retryNotices = new Set();
   async function notifyRetry(r, rt) {
     retryNotices.add(r.taskId);
@@ -1161,7 +1161,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       pauseCommands(r, now(), waitingOf(r));
       settleCommands(r);
       // 返答を終えて裏の作業だけを待つ子は、裏待ちの知らせが受け持つ。「黙っている」「コマンドが長い」は重ねて送らない。
-      // 長いコマンドを知らせるのは子が走っている間だけ。止まった子に残った裏のコマンドは知らせない（止める口は ply_task_cancel に残る）
+      // 長いコマンドを知らせるのは子が走っている間だけ。止まった子に残った裏のコマンドは知らせない（止める口は pleiad_task_cancel に残る）
       const bg = r.status === 'running' ? backgroundWaiting(r.sessionId) : null;
       for (const c of bg || r.status !== 'running' ? [] : r.activeCommands ?? []) {
         if (commandMs && commandFit(r, c) && !waitingOf(r) && !c.notified && !commandNoticed(r, c)
@@ -1396,7 +1396,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       if (r) return steerInstructions(r);
     },
     /**
-     * 依頼元が子の設定（エージェント・モデル・思考の強さ・Claude のアカウント）を替えた（ply_task_send の backend・model・effort・account）。
+     * 依頼元が子の設定（エージェント・モデル・思考の強さ・Claude のアカウント）を替えた（pleiad_task_send の backend・model・effort・account）。
      * 子の会話へ入れるのは server（applyTaskSettings）。ここはタスクの記録だけ: backend・model・effort（と替えたなら mode）を新しい値にし、
      * routing.target を新しい委譲先に、routing.changed に「依頼元が替えた」印（最初の委譲先 from・時刻・回数）を残す。保存できなければ断る。
      * account は次のターンで走るアカウント（内部の値。'' はログイン中。アカウントを持てないエージェントは null）。accountLabels は内部の値 → 伏せた見出し。
@@ -1594,7 +1594,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         const parent = Object.values(records).find(r => r.sessionId === row.parentSessionId);
         const full = { manager: 'remote', depth: (parent?.depth ?? 0) + 1, createdAt: Date.now(), updatedAt: Date.now(), status: 'queued', notification: 'none',
           result: '', error: null, instructions: [], instructionRevision: 0, queue: [], sessionId: null, ...row };
-        // 最初から終わっている（すぐ終わった・すぐ失敗した）依頼は、結果を ply_delegate の戻りで渡すので、完了通知は送らない
+        // 最初から終わっている（すぐ終わった・すぐ失敗した）依頼は、結果を pleiad_delegate の戻りで渡すので、完了通知は送らない
         if (!ACTIVE.has(full.status) && full.status !== 'stopUnconfirmed') full.notification = 'read';
         records[full.taskId] = full; index.add(full);
         try { await write([full.taskId]); } catch (e) { delete records[full.taskId]; index.remove(full.taskId, full.parentSessionId); updateWorktreeUser(full.taskId); failed(e, 'adopt', full.taskId); throw refused(locale); }
@@ -1643,12 +1643,12 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         return view(r);
       });
     },
-    /** 依頼元が結果を受け取った（ホストのタスクの ply_task_status・ply_task_wait の戻り）。完了通知を送らない */
+    /** 依頼元が結果を受け取った（ホストのタスクの pleiad_task_status・pleiad_task_wait の戻り）。完了通知を送らない */
     async markRead(taskId) { const r = records[taskId]; if (r) await markRead(r); },
     // locale は呼び出した会話（owner）の言語。子の会話も同じ言語を継ぐので、子への依頼文もこれで作る
     async call(owner, name, args = {}, signal, locale) {
       if (closed || signal?.aborted) throw new Error(agentT(locale, 'tasks.halted'));
-      if (name === 'ply_delegate') {
+      if (name === 'pleiad_delegate') {
         text(locale, args.backend, 'backend', 40); text(locale, args.task, 'task');
         if (args.context !== undefined) text(locale, args.context, 'context');
         if (args.isolate !== undefined && typeof args.isolate !== 'boolean') throw new Error(agentT(locale, 'tasks.isolateInvalid'));
@@ -1677,17 +1677,17 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         kick(); return row;
       }
       // 読み取りは保存障害の間も答える。状態はメモリのもので、障害中なら storageFault を添える
-      // 一覧は短く保つ。拒否は件数だけ（中身は ply_task_status）
-      if (name === 'ply_task_list') return { tasks: Object.values(records).filter(r => r.parentSessionId === owner).map(r => { const { result, rejections, ...rest } = shown(r); return { ...rest, rejectionCount: rejections.length }; }), ...storage(locale) };
+      // 一覧は短く保つ。拒否は件数だけ（中身は pleiad_task_status）
+      if (name === 'pleiad_task_list') return { tasks: Object.values(records).filter(r => r.parentSessionId === owner).map(r => { const { result, rejections, ...rest } = shown(r); return { ...rest, rejectionCount: rejections.length }; }), ...storage(locale) };
       const r = owned(owner, text(locale, args.taskId, 'taskId', 100), locale);
-      if (name === 'ply_task_status') {
+      if (name === 'pleiad_task_status') {
         const offset = args.offset ?? 0;
         if (!Number.isInteger(offset) || offset < 0) throw new Error(agentT(locale, 'tasks.offsetInvalid'));
         const out = { ...shown(r, offset), ...(await workspaceOf(r, locale)), ...storage(locale) };
         await markRead(r);
         return out;
       }
-      if (name === 'ply_task_wait') {
+      if (name === 'pleiad_task_wait') {
         const seconds = args.seconds ?? 30;
         if (!Number.isInteger(seconds) || seconds < 1 || seconds > 30) throw new Error(agentT(locale, 'tasks.secondsInvalid'));
         // 人間の承認待ちになったら待たずに戻る。待つ相手が人間に変わったことを依頼元へ早く伝える
@@ -1711,7 +1711,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           if (waited.get(r.taskId) > 1) waited.set(r.taskId, waited.get(r.taskId) - 1); else waited.delete(r.taskId);
         }
       }
-      if (name === 'ply_task_send') {
+      if (name === 'pleiad_task_send') {
         text(locale, args.message, 'message');
         const checkedStop = r.status === 'stopUnconfirmed' && !live.has(r.taskId) && !await stopUnconfirmed(r);
         // 追加の指示も新しい仕事なので、保存できなければ受けない（commit が理由付きで断る）
@@ -1754,7 +1754,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         if (steered?.has(instructionId)) return { ...out, warning: agentT(locale, 'tasks.steerUnknown') };
         return out;
       }
-      if (name === 'ply_task_cancel') {
+      if (name === 'pleiad_task_cancel') {
         // ホストに任せた子は決まりの外（今までどおり。終わったタスクの結果はこの戻り値で渡り、同じ結果の完了通知を後から送らない）。
         // 止めたか確かめられていない子も今までどおり
         if (r.host || r.status === 'stopUnconfirmed') { await this.cancel(r.taskId); const out = view(r); await markRead(r); return out; }
@@ -1810,14 +1810,14 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       if (!live.has(taskId) && r.activeCommands?.length) await cancelBackground(view(r));
       return !notice && stopping && was !== 'cancelling' ? { taskId, parentSessionId: r.parentSessionId, title: r.title ?? null, status: was } : null;
     },
-    // 承認待ちの増減で ply_task_wait を起こす。保存する状態は変わらないので write() は通らない
+    // 承認待ちの増減で pleiad_task_wait を起こす。保存する状態は変わらないので write() は通らない
     wake() { for (const r of Object.values(records)) pauseCommands(r, now(), waitingOf(r)); for (const fn of [...listeners]) fn(); },
     // 会話を止めたときに、その会話が作ったタスク（と子孫）をまとめて止める。cancel と同じ書き換えを、
     // 書き換えて何かが変わるものにだけ行い、保存は 1 回にする。以前は終わったタスクまで 1 件ずつ保存していて
     // （1 会話で数十件になる）、会話の停止を遅らせていた。止め終わって通知も抑えたもの（cancel を呼んでも
     // revision と updatedAt しか変わらない）は飛ばす。子孫は親を飛ばしても辿る。
     // 中断した会話を勝手に再開しないので、終わっていて完了通知が届いていない（none / pending）タスクの通知も止める。
-    // その結果は捨てずに返す（unread: true。ply_task_status で読める）。走っていた・待っていたタスクは止めた時点の状態で返す。
+    // その結果は捨てずに返す（unread: true。pleiad_task_status で読める）。走っていた・待っていたタスクは止めた時点の状態で返す。
     // 返すのは [{ taskId, parentSessionId, title, status, unread }]。server が依頼元の会話ごとに「止めたもの」に残し、
     // 次のターンでエージェントへ伝える（docs/design.md「中断と再開」）
     // since（ミリ秒）を渡すと、その時刻以後に作ったタスクだけを対象にする（巻き戻しで消える範囲で生まれた子。core/server.mjs の rewindConversation）

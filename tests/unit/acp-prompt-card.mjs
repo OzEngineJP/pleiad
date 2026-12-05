@@ -15,11 +15,11 @@ export default async function (t) {
   const root = path.join(scratch, 'runtime');
   const cwd = path.join(scratch, 'work');
   await fs.mkdir(cwd, { recursive: true });
-  const names = ['AGENT_HOST_RUNTIME_ROOT', 'AGENT_HOST_DEVIN_HOLDER', 'AGENT_HOST_GROK_HOLDER'];
+  const names = ['PLEIAD_RUNTIME_ROOT', 'PLEIAD_DEVIN_HOLDER', 'PLEIAD_GROK_HOLDER'];
   const before = new Map(names.map(name => [name, process.env[name]]));
-  process.env.AGENT_HOST_RUNTIME_ROOT = root;
-  process.env.AGENT_HOST_DEVIN_HOLDER = 'on';
-  process.env.AGENT_HOST_GROK_HOLDER = 'on';
+  process.env.PLEIAD_RUNTIME_ROOT = root;
+  process.env.PLEIAD_DEVIN_HOLDER = 'on';
+  process.env.PLEIAD_GROK_HOLDER = 'on';
   let holder = null;
   try {
     holder = await holderLink({ dataDir, root, idleMs: 1000 });

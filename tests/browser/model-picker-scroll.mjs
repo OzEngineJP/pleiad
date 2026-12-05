@@ -5,7 +5,7 @@
 //   - キーボードで ↓ を押して移った行は、描き直しの後も焦点を保ち、見えたまま
 // 実行: node tests/browser/model-picker-scroll.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake のバックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
-// 使用量は AGENT_HOST_FAKE_QUOTA のファイルから読む。別の接続から delegation.usageRefresh を呼ぶと、サーバーが usageChanged を全ての画面へ流す
+// 使用量は PLEIAD_FAKE_QUOTA のファイルから読む。別の接続から delegation.usageRefresh を呼ぶと、サーバーが usageChanged を全ての画面へ流す
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -90,7 +90,7 @@ async function openPicker(page, how) {
 }
 
 try {
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', AGENT_HOST_FAKE_QUOTA: quotaFile, AGENT_HOST_FAKE_MODELS: modelsFile } });
+  server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_QUOTA: quotaFile, PLEIAD_FAKE_MODELS: modelsFile } });
   ws = await open({ port: server.port, token: server.token });
   // fake にログインし、案内（はじめての設定・使えるエージェントがありません）を出さない（後から開いて面のクリックを奪う）
   await ws.cmd('authLogin', { backend: 'fake' });

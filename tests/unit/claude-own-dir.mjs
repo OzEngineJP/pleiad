@@ -146,8 +146,8 @@ async function macKeychain(t, root) {
   answer = 'keychain';
   await assert.rejects(lifted.resolve(id), e => e.code === 'connectors-keychain' && e.connectorsError?.reauth === false);
   answer = 'present';
-  const oldMarker = await wiringFor('darwin', { AGENT_HOST_MACOS_OWN_DIR: '0' }).inspect(account);
-  t.ok('macOS: 前の試験用の目印（AGENT_HOST_MACOS_OWN_DIR）は見ない', oldMarker.kind === 'ok', JSON.stringify(oldMarker));
+  const oldMarker = await wiringFor('darwin', { PLEIAD_TEST_MACOS_OWN_DIR: '0' }).inspect(account);
+  t.ok('macOS: 前の試験用の目印（PLEIAD_TEST_MACOS_OWN_DIR）は見ない', oldMarker.kind === 'ok', JSON.stringify(oldMarker));
 
   // 6. 4 つの経路（ログイン・会話・使用量・有無の判定）と削除の logout が同じ文字列を使う
   const pty = { last: null };

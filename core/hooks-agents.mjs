@@ -15,7 +15,7 @@ import { deliverable, nativeFate, planHooks, suppliedSummary, unsupportedSummary
 import { importCandidate, rowSummary, adapterSource, writeAdapterTo, grokNativeHooks, GROK_COMPAT_HOOK_ENV } from './hooks-unify.mjs';
 import { parseAdapterCommand, safeAdapterPath } from './hooks-copy.mjs';
 import { parseToml } from './toml.mjs';
-import { resolveOwner, hooksWriteFailed } from './ply-hooks.mjs';
+import { resolveOwner, hooksWriteFailed } from './pleiad-hooks.mjs';
 import { agentPresentation, agentShortName } from './backends/agents.mjs';
 
 // backend-allow: 元の集合と止め方がエージェントごとに違う（「元の集合」「実行時」）

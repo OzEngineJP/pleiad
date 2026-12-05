@@ -27,7 +27,7 @@ const JA = JSON.parse(await fs.readFile(path.join(ROOT, 'web/locales/ja/server.j
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-interrupt-'));
   const dataDir = path.join(scratch, 'data');
-  let server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+  let server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
   let c = await open({ port: server.port, token: server.token, autoAllow: true });
   const row = async id => (await c.cmd('listSessions')).find(s => s.id === id);
   const sidecar = async () => readSessions(dataDir);
@@ -144,7 +144,7 @@ export default async function (t) {
     } finally { c2.close(); }
 
     // ---- 会話の中断の理由は、実際に止まる子のターンにだけ付く（レビュー #4）
-    const quickParent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:child-done' }) })).sessionId;
+    const quickParent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:child-done' }) })).sessionId;
     let doneChild = null;
     for (let i = 0; i < 400 && !doneChild; i++) {
       const task = (await c.cmd('agentTasks', { sessionId: quickParent }))[0];
@@ -162,7 +162,7 @@ export default async function (t) {
       t.ok('その子のターンは自分の中断の理由（user）で残る（依頼元の update を付けない）', end.interrupted?.reason === 'user', JSON.stringify(end.interrupted));
     }
     // 走っている委譲タスクの子は、依頼元の会話を止めた理由で残る（止める所 stopChild で付ける）
-    const slowParent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }) })).sessionId;
+    const slowParent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }) })).sessionId;
     let liveChild = null;
     for (let i = 0; i < 400 && !liveChild; i++) {
       const running = await c.cmd('running');
@@ -180,7 +180,7 @@ export default async function (t) {
     }
 
     // ---- 全部の中断（reason: quit）で、委譲の子の会話も同じ理由で中断として残る
-    const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }) })).sessionId;
+    const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }) })).sessionId;
     let child = null;
     for (let i = 0; i < 400 && !child; i++) {
       const running = await c.cmd('running');
@@ -222,7 +222,7 @@ export default async function (t) {
       outbox: [{ id: 'unknown-head-0001', args: { prompt: 'echo:unknown-head' }, at: old, status: 'unknown', error: 'x' }] };
     writeSessions(dataDir, data);
     const before = Date.now();
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
     c = await open({ port: server.port, token: server.token });
     listed = await row(sessionId);
     t.ok('落ちたターンは reason: restart の中断になる', listed?.interrupted?.reason === 'restart' && listed.interrupted.at >= before, JSON.stringify(listed?.interrupted));

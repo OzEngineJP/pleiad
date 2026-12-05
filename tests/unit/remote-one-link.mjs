@@ -232,7 +232,7 @@ export default async function (t) {
       JSON.stringify({ waitLeft2, opened }));
     await dev.close(hostId);
 
-    // ---- 委譲の直前の短い待ち（端末の main の橋 → ローカルのサーバーの ply_delegate { host } と同じ道）
+    // ---- 委譲の直前の短い待ち（端末の main の橋 → ローカルのサーバーの pleiad_delegate { host } と同じ道）
     const manager = await createAgentTasks({ dataDir: path.join(scratch, 'tasks'), silenceMinutes: 0, commandMinutes: 0, backgroundMinutes: 0, log: () => {},
       prepare: async () => ({ sessionId: 'local', backend: 'fake' }), execute: async () => ({ outcome: 'ok' }), ready: async () => true, deliver: async () => 'ok' });
     closers.push({ close: () => manager.close() });

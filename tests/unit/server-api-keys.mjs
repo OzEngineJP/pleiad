@@ -33,7 +33,7 @@ async function call({ port, token }) {
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-apikeys-')));
   const api = await startFakeOpenRouter();
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_VOICE_API: api.url }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   const list = () => c.cmd('invoke', { op: 'apiKeys.list' });
   try {

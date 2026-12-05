@@ -10,7 +10,7 @@ import { MASK, OpError } from './registry.mjs';
 
 export { MASK, maskUrl };
 
-/** 人以外（ply_control・CLI・pleiad mcp）の呼び出しか */
+/** 人以外（pleiad_control・CLI・pleiad mcp）の呼び出しか */
 export const byAgent = (ctx) => ctx.principal?.by !== 'human';
 
 // 伏せ字の印。モジュールの伏せ字（••••）と、形で伏せる core/redact.mjs の伏せ字（***）

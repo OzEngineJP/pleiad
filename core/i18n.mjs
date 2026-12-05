@@ -2,9 +2,9 @@
 // i18next のインスタンスは画面（web/i18n.mjs）とは別。サーバーは全体で 1 つの言語を持つ（ローカルの 1 人の利用者が前提）。
 //
 // 言語の解決（resolveLocale）:
-//   AGENT_HOST_LOCALE（テスト・手動での強制。設定より優先）
+//   PLEIAD_LOCALE（テスト・手動での強制。設定より優先）
 //   → prefs.json の locale（auto 以外）
-//   → AGENT_HOST_SYSTEM_LOCALE（デスクトップ版が OS の言語を渡す。desktop/main.cjs）
+//   → PLEIAD_SYSTEM_LOCALE（デスクトップ版が OS の言語を渡す。desktop/main.cjs）
 //   → Node の Intl が知っている OS の言語
 //   → en
 // どれも先頭の言語サブタグで ja / en に丸める。ja 以外の言語は英語で出す。
@@ -31,18 +31,18 @@ export function roundLocale(tag) {
 export function systemLocale(env = process.env) {
   let intl = '';
   try { intl = Intl.DateTimeFormat().resolvedOptions().locale; } catch { /* Intl が無くても英語で動く */ }
-  return roundLocale(env.AGENT_HOST_SYSTEM_LOCALE) ?? roundLocale(intl) ?? FALLBACK;
+  return roundLocale(env.PLEIAD_SYSTEM_LOCALE) ?? roundLocale(intl) ?? FALLBACK;
 }
 
 /** 実際に使う言語（ja|en）。setting は prefs.json の locale */
 export function resolveLocale(setting, env = process.env) {
-  return roundLocale(env.AGENT_HOST_LOCALE) ?? (LOCALES.includes(setting) ? setting : null) ?? systemLocale(env);
+  return roundLocale(env.PLEIAD_LOCALE) ?? (LOCALES.includes(setting) ? setting : null) ?? systemLocale(env);
 }
 
 /** 画面へ配る形。setting は設定値（無ければ auto）、lang は解決後、explicit は利用者か環境変数で明示的に選ばれているか */
 export function localeInfo(prefs, env = process.env) {
   const setting = LOCALE_SETTINGS.includes(prefs?.locale) ? prefs.locale : 'auto';
-  const explicit = Boolean(roundLocale(env.AGENT_HOST_LOCALE)) || setting !== 'auto';
+  const explicit = Boolean(roundLocale(env.PLEIAD_LOCALE)) || setting !== 'auto';
   return { setting, lang: resolveLocale(setting, env), explicit };
 }
 

@@ -25,7 +25,7 @@ export default async function (t) {
     await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
     await write(path.join(cwd, '.codex', 'hooks.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo reviewed' }] }] } });
     host = await startServer({ dataDir: path.join(tmp, 'data'), timeoutMs: 60_000, env: { USERPROFILE: home, HOME: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-      AGENT_HOST_BACKENDS: 'codex', AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`, FAKE_CODEX_HOOK_TRUST: 'trusted', FAKE_CODEX_LOG: log } });
+      PLEIAD_BACKENDS: 'codex', PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`, FAKE_CODEX_HOOK_TRUST: 'trusted', FAKE_CODEX_LOG: log } });
     client = await open({ ...host, autoAllow: true });
 
     // ---- 必須 5: 確認の後に同じ位置の定義を書き換えて送る → 取り込まない
@@ -64,11 +64,11 @@ export default async function (t) {
 
     // ---- 必須 2 B: Pleiad が追跡していないロード済みのスレッド（別の経路でロードしたもの）の最初のターン。
     // 共有の app-server（身代わり）で先に thread をロードしてから、実際の backend.runTurn に Pleiad の runtime を渡す
-    const saved = { bin: process.env.AGENT_HOST_CODEX_BIN, log: process.env.FAKE_CODEX_LOG, trust: process.env.FAKE_CODEX_HOOK_TRUST };
+    const saved = { bin: process.env.PLEIAD_CODEX_BIN, log: process.env.FAKE_CODEX_LOG, trust: process.env.FAKE_CODEX_HOOK_TRUST };
     const log2 = path.join(tmp, 'codex2.log');
     try {
       shared.stop();
-      Object.assign(process.env, { AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`, FAKE_CODEX_LOG: log2, FAKE_CODEX_HOOK_TRUST: 'trusted' });
+      Object.assign(process.env, { PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')}"`, FAKE_CODEX_LOG: log2, FAKE_CODEX_HOOK_TRUST: 'trusted' });
       const loaded = await shared.request('thread/start', { cwd, approvalPolicy: 'never', sandbox: 'danger-full-access' });
       const tid = loaded.thread.id;
       const runtime = { agent: 'codex', cwd, supplied: [], table: {}, index: [], record: {} };
@@ -82,7 +82,7 @@ export default async function (t) {
       t.ok('2B: ネイティブ（project）は漏れない', !leaks.length && !events.some(e => e.type === 'hookRun' && e.source === 'project'), JSON.stringify(events.filter(e => e.type === 'hookRun')));
     } finally {
       shared.stop();
-      for (const [k, v] of [['AGENT_HOST_CODEX_BIN', saved.bin], ['FAKE_CODEX_LOG', saved.log], ['FAKE_CODEX_HOOK_TRUST', saved.trust]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      for (const [k, v] of [['PLEIAD_CODEX_BIN', saved.bin], ['FAKE_CODEX_LOG', saved.log], ['FAKE_CODEX_HOOK_TRUST', saved.trust]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     }
   } finally {
     client?.close(); await host?.stop();

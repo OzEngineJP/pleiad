@@ -1,6 +1,6 @@
 // worktree をサーバー越しに（fake + 一時リポジトリ）。
 // ぶつかりの判定（書き込み中の別の会話・読むだけ・git 管理外・自分は数えない）・worktree で始める（予約・取り消し・戻す）・
-// 自動では作らない・委譲の子は isolate: true のときだけ作る・完了通知と ply_task_status の作業場所の行・
+// 自動では作らない・委譲の子は isolate: true のときだけ作る・完了通知と pleiad_task_status の作業場所の行・
 // 取り込み後の片付け・右パネルの残り（残す・退避・作り直し）・ファイルのプレビューの許可。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -32,7 +32,7 @@ export default async function (t) {
   sh(repo, 'add', '.'); sh(repo, 'commit', '-q', '-m', 'first');
 
   const dataDir = `${scratch}/data`;
-  const boot = () => startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_WORKTREES: 'on', AGENT_HOST_WORKTREE_GRACE_MS: '0' }, dataDir, timeoutMs: 30_000 });
+  const boot = () => startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0' }, dataDir, timeoutMs: 30_000 });
   let server = await boot();
   let c = await open({ port: server.port, token: server.token });
   const branches = () => sh(repo, 'branch', '--list', 'pleiad/*').split('\n').map((s) => s.replace(/^[*+ ]+/, '')).filter(Boolean);
@@ -134,21 +134,21 @@ export default async function (t) {
     // ---- 4. 委譲: isolate を指定したときだけ作る・子への指示・完了通知・取り込み後の片付け
     const childLong = long(5000);
     const parentFrom = c.mark();
-    const first = await c.runTurn({ backend: 'fake', cwd: repo, prompt: ply('ply_delegate', { kind: 'implement', backend: 'fake', title: 'first', task: childLong }) });
+    const first = await c.runTurn({ backend: 'fake', cwd: repo, prompt: ply('pleiad_delegate', { kind: 'implement', backend: 'fake', title: 'first', task: childLong }) });
     const firstTask = (await c.cmd('agentTasks')).find((r) => r.title === 'first');
     t.ok('書き手が居なければ、1 つ目の子は今の場所のまま（分けない）', firstTask && !firstTask.worktree && slash(firstTask.cwd) === repo, JSON.stringify(firstTask));
     // 1 つ目の子が repo で書き込み中に、2 つ目を委譲する → 分ける
     await sleep(1000);
-    const second = await parentTurn({ sessionId: first.sessionId, prompt: ply('ply_delegate', { kind: 'implement', backend: 'fake', title: 'second', task: 'echo:second-job' }) });
+    const second = await parentTurn({ sessionId: first.sessionId, prompt: ply('pleiad_delegate', { kind: 'implement', backend: 'fake', title: 'second', task: 'echo:second-job' }) });
     const secondTask = (await c.cmd('agentTasks')).find((r) => r.title === 'second');
     t.ok('書き手が居ても isolate 省略の子は今の場所で走る', secondTask && !secondTask.worktree && slash(secondTask.cwd) === repo, JSON.stringify(secondTask));
     // isolate の明示: true は 1 つだけでも分ける・false は書き手が居ても分けない・読むだけの種類は分けない
     await quiet();
-    const third = await parentTurn({ sessionId: first.sessionId, prompt: ply('ply_delegate', { kind: 'investigate', backend: 'fake', title: 'third', task: 'echo:read-only' }) });
+    const third = await parentTurn({ sessionId: first.sessionId, prompt: ply('pleiad_delegate', { kind: 'investigate', backend: 'fake', title: 'third', task: 'echo:read-only' }) });
     const thirdTask = (await c.cmd('agentTasks')).find((r) => r.title === 'third');
     t.ok('読むだけの種類（investigate）は、書き手が居ても分けない', thirdTask && !thirdTask.worktree, JSON.stringify(thirdTask));
     await quiet();
-    const forced = await parentTurn({ sessionId: first.sessionId, prompt: ply('ply_delegate', { kind: 'investigate', backend: 'fake', title: 'forced', isolate: true, task: childLong }) });
+    const forced = await parentTurn({ sessionId: first.sessionId, prompt: ply('pleiad_delegate', { kind: 'investigate', backend: 'fake', title: 'forced', isolate: true, task: childLong }) });
     const forcedTask = (await c.cmd('agentTasks')).find((r) => r.title === 'forced');
     t.ok('isolate: true は、書き手が居なくても分ける', Boolean(forcedTask?.worktree), JSON.stringify(forcedTask?.worktree));
     // 子（forced）が worktree に変更を残して終わる → 未取り込みで残り、通知・status・一覧に出る
@@ -157,10 +157,10 @@ export default async function (t) {
     await fs.writeFile(`${forcedPath}/feature.txt`, 'a\nb\n');
     sh(forcedPath, 'add', '.'); sh(forcedPath, 'commit', '-q', '-m', 'child: feature');
     await fs.writeFile(`${forcedPath}/extra.txt`, 'c\n');
-    const refused = await parentTurn({ sessionId: first.sessionId, prompt: ply('ply_delegate', { kind: 'implement', backend: 'fake', title: 'plain', isolate: false, task: 'echo:no-iso' }) });
+    const refused = await parentTurn({ sessionId: first.sessionId, prompt: ply('pleiad_delegate', { kind: 'implement', backend: 'fake', title: 'plain', isolate: false, task: 'echo:no-iso' }) });
     const plainTask = (await c.cmd('agentTasks')).find((r) => r.title === 'plain');
     t.ok('isolate: false は、書き手が居ても今の場所のまま', plainTask && !plainTask.worktree && slash(plainTask.cwd) === repo);
-    const bad = await parentTurn({ sessionId: first.sessionId, prompt: ply('ply_delegate', { kind: 'implement', backend: 'fake', title: 'bad', isolate: 'yes', task: 'echo:x' }) });
+    const bad = await parentTurn({ sessionId: first.sessionId, prompt: ply('pleiad_delegate', { kind: 'implement', backend: 'fake', title: 'bad', isolate: 'yes', task: 'echo:x' }) });
     t.ok('isolate が真偽でなければ断る', /isolate/.test(JSON.stringify(bad.events.find((e) => e.type === 'tool.result')?.text ?? '')) && !(await c.cmd('agentTasks')).some((r) => r.title === 'bad'));
     void third; void refused;
 
@@ -172,9 +172,9 @@ export default async function (t) {
     t.ok('依頼元への完了通知に「作業場所: worktree <branch>（未取り込み · N ファイル）」', notices.some((n) => n.text.includes(`作業場所: worktree ${forcedTask.worktree.branch}（未取り込み · 2 ファイル）`)), notices.map((n) => n.text).join('\n---\n').slice(0, 700));
     for (let i = 0; i < 100 && (await c.cmd('running')).turns.length; i++) await sleep(100);
     await quiet();
-    const asked = await parentTurn({ sessionId: first.sessionId, prompt: ply('ply_task_status', { taskId: forcedTask.taskId }) });
+    const asked = await parentTurn({ sessionId: first.sessionId, prompt: ply('pleiad_task_status', { taskId: forcedTask.taskId }) });
     const reply = (await c.cmd('loadSession', { sessionId: asked.sessionId })).messages.filter((m) => m.role === 'assistant').at(-1)?.text ?? '';
-    t.ok('ply_task_status にも workspaceSummary と構造（ブランチ・場所・元・状態）', reply.includes(`"workspaceSummary":"作業場所: worktree ${forcedTask.worktree.branch}（未取り込み · 2 ファイル）`) && /"workspace":\{[^}]*"state":"unmerged"/.test(reply), reply.slice(0, 500));
+    t.ok('pleiad_task_status にも workspaceSummary と構造（ブランチ・場所・元・状態）', reply.includes(`"workspaceSummary":"作業場所: worktree ${forcedTask.worktree.branch}（未取り込み · 2 ファイル）`) && /"workspace":\{[^}]*"state":"unmerged"/.test(reply), reply.slice(0, 500));
     // 終わって通知が届いたタスクは running に載らない。画面は会話の分（tree）を読む
     const running = await c.cmd('running');
     const cards = await c.cmd('agentTasks', { sessionId: first.sessionId, tree: true });
@@ -192,9 +192,9 @@ export default async function (t) {
     for (let i = 0; i < 100 && ((await exists(forcedPath)) || branches().includes(forcedTask.worktree.branch)); i++) await sleep(100);
     t.ok('取り込んだ後は、ターンの終わりの片付けで自動で消える（フォルダー・ブランチ・台帳）', !(await exists(forcedPath)) && !branches().includes(forcedTask.worktree.branch) && !(await c.cmd('running')).tasks.find((r) => r.taskId === forcedTask.taskId)?.worktree?.live);
     await quiet();
-    const afterStatus = await parentTurn({ sessionId: first.sessionId, prompt: ply('ply_task_status', { taskId: forcedTask.taskId }) });
+    const afterStatus = await parentTurn({ sessionId: first.sessionId, prompt: ply('pleiad_task_status', { taskId: forcedTask.taskId }) });
     const afterReply = (await c.cmd('loadSession', { sessionId: afterStatus.sessionId })).messages.filter((m) => m.role === 'assistant').at(-1)?.text ?? '';
-    t.ok('片付いた後の ply_task_status は「片付け済み」', /作業場所: worktree pleiad\/ply-[0-9a-f]+（片付け済み）/.test(afterReply), afterReply.slice(0, 400));
+    t.ok('片付いた後の pleiad_task_status は「片付け済み」', /作業場所: worktree pleiad\/ply-[0-9a-f]+（片付け済み）/.test(afterReply), afterReply.slice(0, 400));
     // 片付いた子へ人が直接送る: タスクが動き直し、作業場所を作り直してからターンを走らせ、止まったら依頼元へ知らせる
     await quiet();
     const wakeFrom = c.mark();

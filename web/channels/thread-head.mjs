@@ -136,15 +136,15 @@ export function createThreadHead({ host, onClose, onBack, onToc, onRename, sugge
 
   const browser = svgButton('th-browser', t('channels:thread.entry.browser'), GLOBE_PATHS);
   browser.setAttribute('aria-pressed', 'false');
-  // ブラウザーの部品（web/browser-unify.mjs）がホストの caps を受けて使えるようになってから出す（ply-browser-availability で知らせる）
+  // ブラウザーの部品（web/browser-unify.mjs）がホストの caps を受けて使えるようになってから出す（pleiad-browser-availability で知らせる）
   const ready = () => document.body.classList.contains('browser-unify');
   const paintAvailability = () => {
     browser.hidden = !ready();
     if (ready() && !browser.dataset.unifiedIcon) { const icon = browserIcon('panel'); icon.classList.add('i'); browser.querySelector('svg')?.replaceWith(icon); browser.dataset.unifiedIcon = 'true'; }
   };
   paintAvailability();
-  document.addEventListener('ply-browser-availability', paintAvailability);
-  browser.onclick = () => browser.dispatchEvent(new CustomEvent('ply-browser-toggle', { bubbles:true, detail:{ sessionId } }));
+  document.addEventListener('pleiad-browser-availability', paintAvailability);
+  browser.onclick = () => browser.dispatchEvent(new CustomEvent('pleiad-browser-toggle', { bubbles:true, detail:{ sessionId } }));
   const paintBrowser = () => {
     const open = Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
     browser.setAttribute('aria-pressed', String(open));

@@ -188,8 +188,8 @@ export default async function (t) {
     const grokInternalRoot = path.join(scratch, 'grok-live');
     const grokUserHome = path.join(scratch, 'grok-user-home');
     await fs.mkdir(grokUserHome, { recursive: true });
-    setEnv('AGENT_HOST_GROK_INTERNAL_HOME', grokInternalRoot);
-    setEnv('AGENT_HOST_GROK_HOME', grokUserHome);
+    setEnv('PLEIAD_GROK_INTERNAL_HOME', grokInternalRoot);
+    setEnv('PLEIAD_GROK_HOME', grokUserHome);
     const grokFake = fakeAcp({
       init: { _meta: { modelState: { currentModelId: 'grok', availableModels: [{ modelId: 'grok', _meta: { reasoningEfforts: [{ value: 'low' }] } }] } } },
       sessionState: { sessionId: 'grok-session', configOptions: [{ id: 'reasoning_effort', currentValue: 'high' }] },
@@ -212,7 +212,7 @@ export default async function (t) {
 
     // ---- Devin の internalTurn: in-process ACP の 1 ターンを使い捨て置き場へ向け、終わったら消す
     const devinInternalRoot = path.join(scratch, 'devin-live');
-    setEnv('AGENT_HOST_DEVIN_INTERNAL_HOME', devinInternalRoot);
+    setEnv('PLEIAD_DEVIN_INTERNAL_HOME', devinInternalRoot);
     const devinFake = fakeAcp({
       init: { agentInfo: { version: 'test' } },
       sessionState: { sessionId: 'devin-session', configOptions: [

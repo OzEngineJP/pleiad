@@ -104,9 +104,9 @@ function assertGrid(cards, columns) {
 async function openPanel(session, width, theme, expectedView) {
   const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, reducedMotion: 'reduce' });
   await context.addInitScript(([theme, id]) => {
-    localStorage.setItem('agent-host-side-tab', 'chats');
-    localStorage.setItem('agent-host-view', JSON.stringify({ channelId: 'home', sessionId: id }));
-    localStorage.setItem('agent-host-theme', theme);
+    localStorage.setItem('pleiad-side-tab', 'chats');
+    localStorage.setItem('pleiad-view', JSON.stringify({ channelId: 'home', sessionId: id }));
+    localStorage.setItem('pleiad-theme', theme);
   }, [theme, session.sessionId]);
   const page = await context.newPage();
   page.setDefaultTimeout(6_000);
@@ -211,7 +211,7 @@ async function checkBranches(page, { ids }, width, theme) {
 }
 
 try {
-  host = await startServer({ dataDir: root, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  host = await startServer({ dataDir: root, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   client = await open({ ...host, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
   await client.cmd('onboardingSeen');

@@ -136,7 +136,7 @@ export async function recordAll({ root, accountFor = (accounts, id, ctx) => acco
       const pick = name => Object.entries(savedEnv).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
       const base = {};
       for (const k of ['PATH', 'SystemRoot', 'windir', 'ComSpec', 'PATHEXT', 'SystemDrive']) { const v = pick(k); if (v !== undefined) base[k] = v; }
-      Object.assign(process.env, base, { TEMP: tmp, TMP: tmp, AGENT_HOST_DATA: data, AGENT_HOST_CLAUDE_BIN: installed.bin, AGENT_HOST_CLAUDE_HOLDER: 'off' });
+      Object.assign(process.env, base, { TEMP: tmp, TMP: tmp, AGENT_HOST_DATA: data, PLEIAD_CLAUDE_BIN: installed.bin, PLEIAD_CLAUDE_HOLDER: 'off' });
       for (const [k, v] of Object.entries(PARENTS[p])) if (v !== undefined) process.env[k] = v;
       const ctx = { data, platform: recordPlatform() };
       const account = a === 'registered' ? await accountFor(accounts, ACCOUNT_ID, ctx) : await accountFor(accounts, '', ctx);

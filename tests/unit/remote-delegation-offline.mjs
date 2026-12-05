@@ -80,8 +80,8 @@ export default async function (t) {
     t.ok('受け取れた後は、同じオフラインの間に何度も鳴らさない', sent.length === 0);
     const text = mine.at(-1).text;
     t.ok('文面にホスト名・走っていた子の数と題・ID が入る', text.includes('MSI') && text.includes('task 1') && text.includes('task 2') && text.includes(id(1)) && !text.includes('task 3') && !text.includes('task 4') && !text.includes('task 5'), text);
-    t.ok('文面に、いつから（時刻）と、PC が止まった可能性・つながり直せば追いつくこと・待つか ply_task_cancel か', /\d{1,2}:\d{2}/.test(text) && text.includes('ply_task_cancel') && text.includes('Pleiad'), text);
-    t.ok('英語の文面も同じ要素を持つ', mine.at(-1).en.includes('MSI') && mine.at(-1).en.includes('ply_task_cancel') && mine.at(-1).en !== text);
+    t.ok('文面に、いつから（時刻）と、PC が止まった可能性・つながり直せば追いつくこと・待つか pleiad_task_cancel か', /\d{1,2}:\d{2}/.test(text) && text.includes('pleiad_task_cancel') && text.includes('Pleiad'), text);
+    t.ok('英語の文面も同じ要素を持つ', mine.at(-1).en.includes('MSI') && mine.at(-1).en.includes('pleiad_task_cancel') && mine.at(-1).en !== text);
 
     // 間隔を空けて 1 回だけ重ねる
     clock += 30 * MIN; await check();

@@ -123,13 +123,13 @@ export function authRefusalReason(text) {
   return s.length > 300 ? `${s.slice(0, 299)}…` : s;
 }
 
-/** `agy acp` の引数。restricted は Skills・MCP を止める会話（agent 定義 ply-context を使う） */
+/** `agy acp` の引数。restricted は Skills・MCP を止める会話（agent 定義 pleiad-context を使う） */
 export function agyAcpArgs({ cwd, home, extraDirs = [], restricted = false, skipPermissions = false, profile = agyLaunchProfile() } = {}) {
   return ['acp',
     ...(cwd ? ['--add-dir', cwd] : []),
     ...(home ? ['--add-dir', home] : []),
     ...extraDirs.flatMap(dir => ['--add-dir', dir]),
-    ...(restricted ? ['--agent', 'ply-context'] : []),
+    ...(restricted ? ['--agent', 'pleiad-context'] : []),
     ...(skipPermissions ? ['--dangerously-skip-permissions'] : []),
     ...(profile?.args ?? [])];
 }

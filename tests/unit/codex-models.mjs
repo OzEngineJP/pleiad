@@ -16,7 +16,7 @@ const ids = (models) => Object.keys(models).filter(Boolean).join(",");
 
 export default async function (t) {
   const originals = { request: rpc.request, onNotify: rpc.onNotify };
-  const ttl = process.env.AGENT_HOST_CODEX_MODELS_TTL_MS;
+  const ttl = process.env.PLEIAD_CODEX_MODELS_TTL_MS;
   const quiet = console.error;
   let pages = [];                 // cursor（最初は null）-> 応答（関数なら呼ぶ）
   const asked = [];               // model/list に渡った params
@@ -40,7 +40,7 @@ export default async function (t) {
 
   try {
     forgetModels();
-    delete process.env.AGENT_HOST_CODEX_MODELS_TTL_MS;
+    delete process.env.PLEIAD_CODEX_MODELS_TTL_MS;
 
     let freshCount = 0, stopped = 0, failFresh = false, waitFresh = null;
     const isolated = createCodexBackend({ rpc, modelRpc: () => {
@@ -81,7 +81,7 @@ export default async function (t) {
     t.ok("同時に来た呼び出しは 1 回の引きを分け合う", asked.length === 2, `${asked.length} 回`);
 
     // ---- TTL が切れたら引き直す
-    process.env.AGENT_HOST_CODEX_MODELS_TTL_MS = "0";
+    process.env.PLEIAD_CODEX_MODELS_TTL_MS = "0";
     pages = twoPages("c");
     models = await backend.models(CWD);
     t.ok("TTL が切れたら引き直して新しい一覧を返す", ids(models) === "a,c", ids(models));
@@ -93,7 +93,7 @@ export default async function (t) {
     pages = twoPages("d");
     models = await backend.models(CWD);
     t.ok("失敗は覚えず、次の呼び出しで引き直す", ids(models) === "a,d", ids(models));
-    delete process.env.AGENT_HOST_CODEX_MODELS_TTL_MS;
+    delete process.env.PLEIAD_CODEX_MODELS_TTL_MS;
 
     // ---- 前の一覧が無いときの失敗は「既定に従う」だけ。覚えない
     forgetModels();
@@ -183,8 +183,8 @@ export default async function (t) {
   } finally {
     Object.assign(rpc, originals);
     console.error = quiet;
-    if (ttl === undefined) delete process.env.AGENT_HOST_CODEX_MODELS_TTL_MS;
-    else process.env.AGENT_HOST_CODEX_MODELS_TTL_MS = ttl;
+    if (ttl === undefined) delete process.env.PLEIAD_CODEX_MODELS_TTL_MS;
+    else process.env.PLEIAD_CODEX_MODELS_TTL_MS = ttl;
     forgetModels();
   }
 }

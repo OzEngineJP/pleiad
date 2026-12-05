@@ -11,7 +11,7 @@
 // 3) 実行元（Pleiad の会話のシェルなど）から継いだ Pleiad の環境変数（AGENT_HOST_・PLEIAD_・PLY_・AGENT_BROWSER_ で始まるもの）を外す
 //    （tests/lib/inherited-env.mjs。テストの実行に要る利用者の変数だけ残す）。残すと、会話に束縛された CLI の接続情報が
 //    テストの中の Claude の env へ引き継がれて control-delivery が落ち、ops-cli などが走っている本物の Pleiad につながり、
-//    AGENT_HOST_SERVER_LOG でテストのサーバーの出力がインストール版の server.log へ流れて起動の合図が見えなくなる。
+//    PLEIAD_SERVER_LOG でテストのサーバーの出力がインストール版の server.log へ流れて起動の合図が見えなくなる。
 //    CI（これらが無い）と同じ条件にそろえる。テストが自分で渡す値（子プロセスの env へ明示するもの）は、ここより後なので影響を受けない。
 //    tests/run.mjs の子プロセス worker も、最初にこのファイルを読むので同じ。
 import fs from 'node:fs';
@@ -50,15 +50,15 @@ if (!inheritedDataDir || isGuarded(inheritedDataDir)) {
   publishDataDir(inheritedDataDir, process.env);
 }
 // 4) Chrome の User Data を、存在しない一時ディレクトリへ向ける。テストが利用者の本物の Chrome の DevToolsActivePort を読まない（core/chrome/locate.mjs。
-//    偽の Chrome を使うテストは、自分の一時ディレクトリを AGENT_HOST_CHROME_USER_DATA に渡す）
-if (!process.env.AGENT_HOST_CHROME_USER_DATA) process.env.AGENT_HOST_CHROME_USER_DATA = path.join(os.tmpdir(), `pleiad-test-no-chrome-${process.pid}`);
+//    偽の Chrome を使うテストは、自分の一時ディレクトリを PLEIAD_CHROME_USER_DATA に渡す）
+if (!process.env.PLEIAD_CHROME_USER_DATA) process.env.PLEIAD_CHROME_USER_DATA = path.join(os.tmpdir(), `pleiad-test-no-chrome-${process.pid}`);
 // 5) Devin の実 CLI は既定では起こさない。登録が増えても、モデル一覧やログイン確認が
 // 利用者の資格情報に届かないようにする。Devin の試験は明示的に身代わりを渡す。
 for (const key of Object.keys(process.env)) if (key.toUpperCase().startsWith('DEVIN_') || key.toUpperCase() === 'WINDSURF_API_KEY') delete process.env[key];
-process.env.AGENT_HOST_DEVIN_BIN = 'missing-pleiad-test-devin-cli';
+process.env.PLEIAD_DEVIN_BIN = 'missing-pleiad-test-devin-cli';
 // Grok の実 CLI は既定では起こさない。GROK_HOME を試験の置き場へ向け、利用者のログイン（~/.grok/auth.json）を読まない
 for (const key of Object.keys(process.env)) if (key.toUpperCase().startsWith('GROK_') || key.toUpperCase().startsWith('XAI_')) delete process.env[key];
-process.env.AGENT_HOST_GROK_BIN = 'missing-pleiad-test-grok-cli';
+process.env.PLEIAD_GROK_BIN = 'missing-pleiad-test-grok-cli';
 process.env.GROK_HOME = path.join(process.env.AGENT_HOST_DATA, 'grok-home');
 process.env.DEVIN_CONFIG_HOME = path.join(process.env.AGENT_HOST_DATA, 'devin-config');
 process.env.DEVIN_SESSIONS_DIR = path.join(process.env.AGENT_HOST_DATA, 'devin-sessions');

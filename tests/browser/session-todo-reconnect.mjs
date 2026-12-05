@@ -22,7 +22,7 @@ const task = 'Check the session ToDo';
 let host, client, hostId, browser;
 try {
   const relayAddress = await relay.listen(0, '127.0.0.1');
-  host = await startServer({ dataDir: path.join(root, 'host'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  host = await startServer({ dataDir: path.join(root, 'host'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   client = await open({ ...host, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
   await client.cmd('onboardingSeen');
@@ -54,8 +54,8 @@ try {
 
   async function openChat(context, url) {
     await context.addInitScript((id) => {
-      localStorage.setItem('agent-host-side-tab', 'chats');
-      localStorage.setItem('agent-host-view', JSON.stringify({ channelId: 'home', sessionId: id }));
+      localStorage.setItem('pleiad-side-tab', 'chats');
+      localStorage.setItem('pleiad-view', JSON.stringify({ channelId: 'home', sessionId: id }));
     }, sessionId);
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);

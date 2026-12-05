@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-agy-partial-")));
 process.env.AGENT_HOST_DATA = scratch;
-process.env.AGENT_HOST_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
-process.env.AGENT_HOST_AGY_SAVE_MS = "30";
+process.env.PLEIAD_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
+process.env.PLEIAD_AGY_SAVE_MS = "30";
 process.env.FAKE_AGY_PARTIAL_HOLD_MS = "600";
 process.env.FAKE_AGY_PID_FILE = path.join(scratch, "agy-pids.json");
 

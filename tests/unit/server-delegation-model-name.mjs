@@ -1,4 +1,4 @@
-// ply_delegate の model の扱い（core/server.mjs の prepare）。fake でサーバー全体を通す。LLM は呼ばない
+// pleiad_delegate の model の扱い（core/server.mjs の prepare）。fake でサーバー全体を通す。LLM は呼ばない
 //   - 一覧の id はそのまま
 //   - 正式な ID は一致する行へ読み替え、未掲載の名前はそのまま CLI に渡す
 //   - model を書かなければ今までどおり既定
@@ -10,7 +10,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'server-delegation-model-name';
-export const title = 'ply_delegate の明示モデルは一覧で裁かず、文字列のまま渡す';
+export const title = 'pleiad_delegate の明示モデルは一覧で裁かず、文字列のまま渡す';
 const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 
 export default async function (t) {
@@ -20,7 +20,7 @@ export default async function (t) {
   const modelsFile = path.join(scratch, 'fake-models.json');
   const same = { fast: {}, smart: {}, tiny: {} };
   fss.writeFileSync(modelsFile, JSON.stringify({ normal: same, refreshed: same }));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_MODELS: modelsFile } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_MODELS: modelsFile } });
   const c = await open({ port: server.port, token: server.token });
   const call = async (sessionId, name, args) => {
     const from = c.mark();
@@ -44,14 +44,14 @@ export default async function (t) {
     for (let i = 0; i < 200 && (await c.cmd('running')).turns.some(x => x.sessionId === parent); i++) await sleep(50);
   };
   try {
-    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', model: 'fast', task: 'echo:A' }) });
+    const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'fast', task: 'echo:A' }) });
     parent = first.sessionId;
     const plain = JSON.parse(first.events.find(e => e.type === 'tool.result').text);
     t.ok('一覧の id はそのまま子のモデルになる', (await taskOf(plain.taskId))?.model === 'fast');
     await settle(plain.taskId);
 
     const callsBefore = fss.existsSync(`${modelsFile}.calls`) ? fss.readFileSync(`${modelsFile}.calls`, 'utf8') : '';
-    const official = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'fake', model: 'fake-smart-3-5', task: 'echo:B' });
+    const official = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'fake-smart-3-5', task: 'echo:B' });
     const officialTask = official.taskId ? await taskOf(official.taskId) : null;
     t.ok('正式な ID は正確に一致する一覧の行へ読み替える', !official.error && officialTask?.model === 'smart', JSON.stringify(official).slice(0, 300));
     if (official.taskId) await settle(official.taskId);
@@ -61,16 +61,16 @@ export default async function (t) {
       !callsAfter.slice(callsBefore.length).includes('refresh'), callsAfter.slice(callsBefore.length).trim().split('\n').join(',') || '(無し)');
 
     const before = (await tasks()).length;
-    const unknown = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'fake', model: 'no-such-model', task: 'echo:C' });
+    const unknown = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'no-such-model', task: 'echo:C' });
     t.ok('未掲載モデルもそのまま子へ渡す', !unknown.error && (await taskOf(unknown.taskId))?.model === 'no-such-model', JSON.stringify(unknown));
     await settle(unknown.taskId);
     t.ok('未掲載モデルの子を 1 件だけ作る', (await tasks()).length === before + 1);
-    const withEffort = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'fake', model: 'future-model', effort: 'future-effort', task: 'echo:E' });
+    const withEffort = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'future-model', effort: 'future-effort', task: 'echo:E' });
     const withEffortTask = await taskOf(withEffort.taskId);
     t.ok('未掲載モデルの明示した段を一覧で断らない', !withEffort.error && withEffortTask?.effort === 'future-effort', JSON.stringify(withEffort));
     await settle(withEffort.taskId);
 
-    const unset = await call(parent, 'ply_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:D' });
+    const unset = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:D' });
     const unsetTask = await taskOf(unset.taskId);
     await settle(unset.taskId);
     t.ok('model を書かなければ今までどおり既定（空）', !unset.error && (unsetTask?.model ?? '') === '', JSON.stringify(unsetTask?.model));

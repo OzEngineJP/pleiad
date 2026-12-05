@@ -7,7 +7,7 @@ export const name = 'server-ux';
 export const title = '未送信セッションと設定予約が保存され、次のターンだけに適用される';
 export default async function(t) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-ux-'));
-  const config = { dataDir, env: { AGENT_HOST_BACKENDS: 'fake,codex', AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } };
+  const config = { dataDir, env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } };
   let server = await startServer(config), c = await open({ port: server.port, token: server.token, autoAllow: true });
   const row = async id => (await c.cmd('listSessions')).find(s => s.id === id);
   try {

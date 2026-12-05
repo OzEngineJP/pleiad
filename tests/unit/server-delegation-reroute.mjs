@@ -32,10 +32,10 @@ export default async function (t) {
   await fs.writeFile(path.join(repo, 'base.txt'), 'base\n');
   sh(repo, 'add', '.'); sh(repo, 'commit', '-q', '-m', 'first');
   const server = await startServer({ dataDir: scratch, env: {
-    AGENT_HOST_BACKENDS: 'fake,antigravity', AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
-    AGENT_HOST_FAKE_GATE_DIR: gateDir, AGENT_HOST_WORKTREES: 'on', AGENT_HOST_WORKTREE_GRACE_MS: '0',
+    PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
+    PLEIAD_FAKE_GATE_DIR: gateDir, PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0',
     FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high',
-    AGENT_HOST_ROUTING_USAGE: 'on' } });
+    PLEIAD_ROUTING_USAGE: 'on' } });
   // 承認カード（子の承認の中継・親より強い子の引き上げの確認）が出たら許して進める。引き上げは server-agent-tasks・server-delegation-settings が数える
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
     if (ev.type === 'permission') await api.cmd('resolvePermission', { id: ev.id, allow: true }).catch(() => {});
@@ -56,7 +56,7 @@ export default async function (t) {
     try { data = JSON.parse(ev.text); } catch { /* エラーは文 */ }
     return { sessionId: id, isError: ev.isError, text: ev.text, data };
   };
-  const delegate = (sessionId, args) => call(sessionId, 'ply_delegate', args);
+  const delegate = (sessionId, args) => call(sessionId, 'pleiad_delegate', args);
   const rowOf = async taskId => (await c.cmd('agentTasks')).find(x => x.taskId === taskId);
   const settle = async taskId => {
     let got;
@@ -119,9 +119,9 @@ export default async function (t) {
       JSON.stringify({ wt0, backend: iso.data?.backend, model: iso.data?.model }));
     let isoMid;
     for (let i = 0; i < 1200 && !(isoMid?.backend === 'fake' && isoMid.status === 'running'); i++) { isoMid = await rowOf(iso.data.taskId); await sleep(50); }
-    const isoMidStatus = await call(isoParent, 'ply_task_status', { taskId: iso.data.taskId });
+    const isoMidStatus = await call(isoParent, 'pleiad_task_status', { taskId: iso.data.taskId });
     const isoMidChild = await sessionMeta(iso.data.sessionId);
-    t.ok('切り替えの間も ply_task_status は同じ worktree を「片付け済み」でなく返し、2 つ目の委譲先はその場所で動く',
+    t.ok('切り替えの間も pleiad_task_status は同じ worktree を「片付け済み」でなく返し、2 つ目の委譲先はその場所で動く',
       isoMid?.worktree?.id === wt0.id && slash(isoMid.cwd) === slash(wt0.path) && slash(isoMidChild?.cwd) === slash(wt0.path)
       && isoMidStatus.data?.workspace?.state && isoMidStatus.data.workspace.state !== 'gone'
       && slash(isoMidStatus.data.workspace.path) === slash(wt0.path),
@@ -157,7 +157,7 @@ export default async function (t) {
     if (wt1?.path) await fs.writeFile(path.join(wt1.path, 'changed.txt'), 'changed\n');
     await fs.writeFile(path.join(gateDir, 'iso-keep'), '');
     const keepDone = await settle(keep.data.taskId);
-    const keepStatus = await call(isoParent, 'ply_task_status', { taskId: keep.data.taskId });
+    const keepStatus = await call(isoParent, 'pleiad_task_status', { taskId: keep.data.taskId });
     const keepExists = wt1?.path ? await fs.stat(wt1.path).then(s => s.isDirectory(), () => false) : false;
     t.ok('変わっていれば、完了しても同じ worktree が残り「未取り込み」になる',
       keepDone?.status === 'completed' && keepDone.backend === 'fake' && keepDone.worktree?.id === wt1?.id
@@ -182,7 +182,7 @@ export default async function (t) {
 
     // ---- 片付いた作業場所を作り直せないときは、元の場所で走らせず失敗で返す
     await renameRetry(path.join(repo, '.git'), path.join(repo, 'git-disabled'));
-    const renewSend = await call(isoParent, 'ply_task_send', { taskId: iso.data.taskId, message: 'echo:should-not-run' });
+    const renewSend = await call(isoParent, 'pleiad_task_send', { taskId: iso.data.taskId, message: 'echo:should-not-run' });
     t.ok('（準備）片付け済みの子へ追加の指示を積める', !renewSend.isError, renewSend.text.slice(0, 300));
     const renewRow = await settle(iso.data.taskId);
     t.ok('作業場所を作り直せない追加の指示は失敗になり、子の返事は走らない',
@@ -269,12 +269,12 @@ export default async function (t) {
     t.ok('固定の委譲は仕事前の失敗でも任せ直さない', pinnedRow?.status === 'failed' && pinnedRow.sessionId === pinned.data.sessionId
       && !(pinnedRow.routing?.attempts ?? []).length, JSON.stringify({ s: pinnedRow?.status }));
 
-    // ---- 追加の指示（ply_task_send）で再開した回は任せ直さない
+    // ---- 追加の指示（pleiad_task_send）で再開した回は任せ直さない
     await setTiers(['fake:fast']);
     const sent = await delegate(sid, { kind: 'trivial', task: 'echo:hi' });
     const sentDone = await settle(sent.data.taskId);
     t.ok('（準備）まず普通に完了する子を作る', sentDone?.status === 'completed', JSON.stringify({ s: sentDone?.status }));
-    const more = await call(sid, 'ply_task_send', { taskId: sent.data.taskId, message: 'fail' });
+    const more = await call(sid, 'pleiad_task_send', { taskId: sent.data.taskId, message: 'fail' });
     t.ok('（準備）追加の指示を送れる', !more.isError, more.text.slice(0, 300));
     const moreRow = await settle(sent.data.taskId);
     t.ok('追加の指示の回は、仕事前の失敗でも同じ子の会話で失敗になる（任せ直さない）', moreRow?.status === 'failed'
@@ -283,9 +283,9 @@ export default async function (t) {
     await setTiers(['antigravity:gemini-3.8-pro-high', 'fake:fast']);
     const follow = await delegate(sid, { kind: 'trivial', task: 'original request marker' });
     await settle(follow.data.taskId);
-    await call(sid, 'ply_task_send', { taskId: follow.data.taskId, message: 'limit-no-reply' });
+    await call(sid, 'pleiad_task_send', { taskId: follow.data.taskId, message: 'limit-no-reply' });
     const followed = await settle(follow.data.taskId);
-    const status = await call(sid, 'ply_task_status', { taskId: follow.data.taskId });
+    const status = await call(sid, 'pleiad_task_status', { taskId: follow.data.taskId });
     t.ok('追加指示の上限でも同じ子が元の依頼と追加指示を引き継ぎ、状態ツールで変更を読める',
       followed?.status === 'completed' && followed.sessionId === follow.data.sessionId && followed.result.includes('original request marker')
       && followed.result.includes('limit-no-reply') && status.data?.routing?.target?.backend === 'fake'
@@ -317,9 +317,9 @@ export default async function (t) {
     await setTiers(['antigravity:gemini-3.8-mini-high', 'fake:fast']);
     const fixedBySend = await delegate(sid, { kind: 'trivial', task: 'pin with send' });
     await settle(fixedBySend.data.taskId);
-    await call(sid, 'ply_task_send', { taskId: fixedBySend.data.taskId, backend: 'antigravity', message: 'limit-no-reply' });
+    await call(sid, 'pleiad_task_send', { taskId: fixedBySend.data.taskId, backend: 'antigravity', message: 'limit-no-reply' });
     const fixedSendRow = await settle(fixedBySend.data.taskId);
-    t.ok('ply_task_send で同じ実行先を指定しても固定し、上限なら止まる',
+    t.ok('pleiad_task_send で同じ実行先を指定しても固定し、上限なら止まる',
       fixedSendRow?.status === 'failed' && fixedSendRow.limit && fixedSendRow.routing?.targetPinned && !fixedSendRow.routing.attempts?.length);
 
     const fixedLimit = await delegate(sid, { kind: 'trivial', backend: 'antigravity', model: 'gemini-3.8-mini-high', task: 'limit-no-reply' });

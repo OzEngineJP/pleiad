@@ -67,17 +67,17 @@ export default async function (t) {
     await r.stop();
   }
 
-  // ===== 0. User Data の場所: AGENT_HOST_CHROME_USER_DATA があればそれだけ（確かめ・開発用の差し替え） =====
+  // ===== 0. User Data の場所: PLEIAD_CHROME_USER_DATA があればそれだけ（確かめ・開発用の差し替え） =====
   {
     const win = { LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' };
     const def = chromeHomes({ platform: 'win32', env: win });
     t.ok('既定（Windows）は %LOCALAPPDATA%\\Google\\Chrome\\User Data が先頭（接続に使う）', def[0].browser === 'chrome' && def[0].userDataDir === path.join(win.LOCALAPPDATA, 'Google', 'Chrome', 'User Data'), JSON.stringify(def));
     t.ok('2 つ目は Edge の User Data（プロフィールの一覧の口）', def.length === 2 && def[1].browser === 'edge' && def[1].userDataDir === path.join(win.LOCALAPPDATA, 'Microsoft', 'Edge', 'User Data'), JSON.stringify(def));
-    const over = chromeHomes({ platform: 'win32', env: { ...win, AGENT_HOST_CHROME_USER_DATA: 'D:\\chrome-test' } });
-    t.ok('AGENT_HOST_CHROME_USER_DATA があれば、それだけを返す（既定の場所は混ぜない）', over.length === 1 && over[0].userDataDir === 'D:\\chrome-test', JSON.stringify(over));
-    const overLinux = chromeHomes({ platform: 'linux', env: { AGENT_HOST_CHROME_USER_DATA: '/tmp/chrome-test' } });
+    const over = chromeHomes({ platform: 'win32', env: { ...win, PLEIAD_CHROME_USER_DATA: 'D:\\chrome-test' } });
+    t.ok('PLEIAD_CHROME_USER_DATA があれば、それだけを返す（既定の場所は混ぜない）', over.length === 1 && over[0].userDataDir === 'D:\\chrome-test', JSON.stringify(over));
+    const overLinux = chromeHomes({ platform: 'linux', env: { PLEIAD_CHROME_USER_DATA: '/tmp/chrome-test' } });
     t.ok('差し替えは OS に依らない（ほかの OS でも確かめ用に使える）', overLinux.length === 1 && overLinux[0].userDataDir === '/tmp/chrome-test', JSON.stringify(overLinux));
-    t.ok('空文字は差し替えとみなさない', chromeHomes({ platform: 'win32', env: { ...win, AGENT_HOST_CHROME_USER_DATA: '' } })[0].userDataDir === def[0].userDataDir);
+    t.ok('空文字は差し替えとみなさない', chromeHomes({ platform: 'win32', env: { ...win, PLEIAD_CHROME_USER_DATA: '' } })[0].userDataDir === def[0].userDataDir);
     const mac = { HOME: '/Users/alice' };
     const macDef = chromeHomes({ platform: 'darwin', env: mac });
     t.ok('既定（macOS）は ~/Library/Application Support/Google/Chrome が先頭（2 つ目は Microsoft Edge）',

@@ -1,7 +1,7 @@
 /** Pleiad タスクへの委譲ツール（バックエンドに依らない共通の名前）。履歴で結果を切らない判定（core/backends/shared.mjs）にも使う */
-export const isPlyDelegateToolName = (name) => /(^|[_./])ply_delegate$/.test(String(name ?? ''));
+export const isPlyDelegateToolName = (name) => /(^|[_./])pleiad_delegate$/.test(String(name ?? ''));
 
-/** Parsed ply_delegate output. Input text is never a source of task identity. */
+/** Parsed pleiad_delegate output. Input text is never a source of task identity. */
 export function delegateResult(result) {
   const text = typeof result === 'string' ? result : typeof result?.text === 'string' ? result.text : '';
   try {

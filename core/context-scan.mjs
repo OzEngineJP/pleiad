@@ -459,7 +459,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       }
     }
   }
-  // Pleiad 自身の登録（core/ply-mcp.mjs）。ユーザー全体に効き、同名のネイティブ登録より優先する
+  // Pleiad 自身の登録（core/pleiad-mcp.mjs）。ユーザー全体に効き、同名のネイティブ登録より優先する
   if (plyServers?.servers?.length && plan.user.kinds.mcp && scopes.includes('user')) {
     const file = plyServers.file, ctx = { source: 'ply', scope: 'user', appliesTo: null }, shown = {};
     searched.push({ path: file, kind: 'mcp', ...ctx });

@@ -36,7 +36,7 @@ function createDesktopNotifications({ Notification, getWindow, icon, isInFront =
         if (!window || window.isDestroyed()) return;
         if (window.isMinimized()) window.restore();
         window.show(); window.focus();
-        window.webContents.send('ply:notification-click', notice.sessionId);
+        window.webContents.send('pleiad:notification-click', notice.sessionId);
       });
       const release = () => live.delete(notification);
       notification.on('close', release);

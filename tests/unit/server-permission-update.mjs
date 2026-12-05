@@ -15,11 +15,11 @@ export const name = 'server-permission-update';
 export const title = 'ターンを越えて残る承認の待ち: ターンの間だけ止める・終わっても残る・止める/巻き戻し/削除で片付く・中身の差し替えが複製とつなぎ直しに届く';
 
 const script = (spec) => 'outlives:' + JSON.stringify(spec);
-const delegate = (task) => 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'fake', task } });
+const delegate = (task) => 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', task } });
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-permission-update-'));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: scratch });
   const c = await open({ port: server.port, token: server.token });
   const handoffOf = (conn, from, sessionId) => conn.waitFor((e) => e.type === 'permission' && e.toolName === 'fake_handoff' && e.sessionId === sessionId, { from, ms: 15_000 });
   const running = async () => c.cmd('running');
@@ -115,7 +115,7 @@ export default async function (t) {
     t.ok('update は祖先の複製にも、複製の id と会話で届く', evOwn.sessionId === own.sessionId && evRelay.sessionId === parent && evRelay.browserHandoff?.state === 'relayed', JSON.stringify([evOwn, evRelay]));
     const rows = (await c.cmd('agentTasks')).filter((r) => r.parentSessionId === parent);
     const toolFrom = c.mark();
-    await c.runTurn({ sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'ply_task_status', arguments: { taskId: rows[0].taskId } }) });
+    await c.runTurn({ sessionId: parent, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_task_status', arguments: { taskId: rows[0].taskId } }) });
     const status = JSON.parse((await c.waitFor((e) => e.type === 'tool.result' && e.sessionId === parent, { from: toolFrom, ms: 15_000 })).text);
     t.ok('子のターンが走る間、依頼元からは子が waiting に見える', status.status === 'waiting', JSON.stringify(status));
     const cancelFrom = c.mark();
@@ -148,7 +148,7 @@ export default async function (t) {
   // ---- host が戻らなくても（giveUp）、ターンの終わった後の待ちは断らない。走っているターンの普通の待ちは断る
   {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-permission-update-grace-'));
-    const s = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_GRACE_MS: '700' }, dataDir: dir });
+    const s = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_GRACE_MS: '700' }, dataDir: dir });
     const a = await open({ port: s.port, token: s.token });
     try {
       const idle = await a.runTurn({ backend: 'fake', cwd: ROOT, prompt: script({ open: {} }) });

@@ -56,8 +56,8 @@ export default async function (t) {
   try {
     // ---- 名前の決まり
     t.ok('使えない名前: Pleiad 自身の名前（AGENT_HOST_・PLEIAD_・PLY_・AGENT_BROWSER_）・PATH・HOME・CLAUDE_ENV_FILE。大文字小文字は区別しない',
-      ['AGENT_HOST_PORT', 'pleiad_control_token', 'PLY_X', 'AGENT_BROWSER_SESSION', 'Path', 'HOME', 'USERPROFILE', 'CLAUDE_ENV_FILE', 'ELECTRON_RUN_AS_NODE'].every(reservedEnvName)
-      && ['AGENT_HOST_PORT', 'Path'].every(reservedName));
+      ['PLEIAD_PORT', 'pleiad_control_token', 'PLY_X', 'AGENT_BROWSER_SESSION', 'Path', 'HOME', 'USERPROFILE', 'CLAUDE_ENV_FILE', 'ELECTRON_RUN_AS_NODE'].every(reservedEnvName)
+      && ['PLEIAD_PORT', 'Path'].every(reservedName));
     t.ok('ANTHROPIC_*・OPENAI_*・GITHUB_TOKEN は断らない（シェルにだけ渡すので、CLI 本体の認証は替わらない）', !['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GITHUB_TOKEN', 'DATABASE_URL'].some(reservedEnvName));
     const reserved = await rejects(store.create({ kind: 'var', label: 'PATH', value: 'x', env: { name: 'PATH' } }));
     t.ok('使えない名前は理由つきで断る（黙って落とさない）', reserved?.code === 'RESERVED_NAME');
@@ -258,9 +258,9 @@ export default async function (t) {
   const noBrowser = secretsPrompt({ entries: [], logins: [{ id: 'sec-aaaaaaaaaaaa', label: 'GitHub', sites: ['github.com'] }], browser: false, agentT, locale: 'en' });
   t.ok('一覧が空なら文を足さない', none === null && noBrowser === null);
   t.ok('文は名前・種類・メモ・サイト・id だけ（値は無い）', text.includes('API_TOKEN（秘密 · 本番では使わない）') && text.includes('GitHub [sec-aaaaaaaaaaaa] · github.com · ユーザー名 bot') && text.includes('fill_secret'));
-  // env file 経由のエージェント（Claude）は Bash・ply_shell にだけ届き、PowerShell ツールには渡らないことを書く
+  // env file 経由のエージェント（Claude）は Bash・pleiad_shell にだけ届き、PowerShell ツールには渡らないことを書く
   const envFileText = secretsPrompt({ entries: [{ name: 'API_TOKEN', kind: 'secret', label: 'API_TOKEN', secret: true }], envFile: true, agentT, locale: 'ja' });
-  t.ok('env file のエージェント向け: Bash ツールか ply_shell にだけ届き、PowerShell ツールには渡らないと書く',
-    envFileText.includes('Bash ツールか ply_shell') && envFileText.includes('PowerShell ツールには渡されていません'));
+  t.ok('env file のエージェント向け: Bash ツールか pleiad_shell にだけ届き、PowerShell ツールには渡らないと書く',
+    envFileText.includes('Bash ツールか pleiad_shell') && envFileText.includes('PowerShell ツールには渡されていません'));
   await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
 }

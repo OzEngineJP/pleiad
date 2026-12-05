@@ -1,4 +1,4 @@
-// 委譲の子の worktree: 子への指示の追記・完了時の状態（row.workspace）・完了通知と ply_task_status の 1 行・
+// 委譲の子の worktree: 子への指示の追記・完了時の状態（row.workspace）・完了通知と pleiad_task_status の 1 行・
 // isolate の型の検査・片付け済みの言い方・作り直しで row.worktree を替える。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -28,32 +28,32 @@ export default async function (t) {
   });
   try {
     // ---- 子への指示: 作業場所の中だけに書く・元の場所の絶対パスに書かない・コミットする
-    const plain = await manager.call('p1', 'ply_delegate', { backend: 'fake', task: 'plain job' });
+    const plain = await manager.call('p1', 'pleiad_delegate', { backend: 'fake', task: 'plain job' });
     await until(() => manager.get(plain.taskId).status === 'completed');
     t.ok('分けていない子には作業場所の指示も行も足さない', prompts[0] === 'plain job' && !manager.get(plain.taskId).worktree);
-    const iso = await manager.call('p1', 'ply_delegate', { backend: 'fake', task: 'iso job', isolate: true }, undefined, 'ja');
+    const iso = await manager.call('p1', 'pleiad_delegate', { backend: 'fake', task: 'iso job', isolate: true }, undefined, 'ja');
     await until(() => manager.get(iso.taskId).status === 'completed');
     t.ok('分けた子の最初の依頼に worktree の指示が付く（場所・ブランチ・元・コミット）', prompts[1].startsWith('iso job') && prompts[1].includes(wt.path) && prompts[1].includes(wt.branch) && prompts[1].includes(wt.origin)
       && /作業はこの worktree の中だけ/.test(prompts[1]) && /絶対パスに書かない/.test(prompts[1]) && /コミットする/.test(prompts[1]), prompts[1]);
-    t.ok('ply_delegate の返り値にも作業場所（依頼元が知る）', iso.worktree?.branch === wt.branch && iso.worktree.origin === wt.origin);
-    const withCtx = await manager.call('p1', 'ply_delegate', { backend: 'fake', task: 'ctx job', context: '背景', isolate: true }, undefined, 'ja');
+    t.ok('pleiad_delegate の返り値にも作業場所（依頼元が知る）', iso.worktree?.branch === wt.branch && iso.worktree.origin === wt.origin);
+    const withCtx = await manager.call('p1', 'pleiad_delegate', { backend: 'fake', task: 'ctx job', context: '背景', isolate: true }, undefined, 'ja');
     await until(() => manager.get(withCtx.taskId).status === 'completed');
     t.ok('コンテキストと一緒でも、指示は最後に付く', prompts[2].includes('背景') && prompts[2].endsWith('依頼元がする。') && prompts[2].indexOf('背景') < prompts[2].indexOf('worktree'), prompts[2]);
-    t.ok('isolate が真偽でなければ断る', await manager.call('p1', 'ply_delegate', { backend: 'fake', task: 'x', isolate: 'yes' }, undefined, 'ja').then(() => false, (e) => /isolate/.test(e.message)));
+    t.ok('isolate が真偽でなければ断る', await manager.call('p1', 'pleiad_delegate', { backend: 'fake', task: 'x', isolate: 'yes' }, undefined, 'ja').then(() => false, (e) => /isolate/.test(e.message)));
 
     // ---- 完了の状態と status の 1 行
     const row = manager.get(iso.taskId);
     t.ok('完了の記録に作業場所の状態（未取り込み・ファイル数・片付けていない）', row.workspace?.state === 'unmerged' && row.workspace.files === 3 && row.workspace.removed === false, JSON.stringify(row.workspace));
-    const status = await manager.call('p1', 'ply_task_status', { taskId: iso.taskId }, undefined, 'ja');
-    t.ok('ply_task_status: 今の状態の 1 行と構造', status.workspaceSummary.startsWith(`作業場所: worktree ${wt.branch}（未取り込み · 3 ファイル）`) && status.workspace.state === 'unmerged' && status.workspace.path === wt.path && status.workspace.origin === wt.origin, JSON.stringify(status));
+    const status = await manager.call('p1', 'pleiad_task_status', { taskId: iso.taskId }, undefined, 'ja');
+    t.ok('pleiad_task_status: 今の状態の 1 行と構造', status.workspaceSummary.startsWith(`作業場所: worktree ${wt.branch}（未取り込み · 3 ファイル）`) && status.workspace.state === 'unmerged' && status.workspace.path === wt.path && status.workspace.origin === wt.origin, JSON.stringify(status));
     live = { state: 'merged', files: 0, branch: wt.branch };
-    t.ok('取り込まれた後は「取り込み済み。片付けました」', (await manager.call('p1', 'ply_task_status', { taskId: iso.taskId }, undefined, 'ja')).workspaceSummary === `作業場所: worktree ${wt.branch}（取り込み済み。片付けました）`);
+    t.ok('取り込まれた後は「取り込み済み。片付けました」', (await manager.call('p1', 'pleiad_task_status', { taskId: iso.taskId }, undefined, 'ja')).workspaceSummary === `作業場所: worktree ${wt.branch}（取り込み済み。片付けました）`);
     live = { state: 'gone', files: 0, branch: wt.branch };
-    const gone = await manager.call('p1', 'ply_task_wait', { taskId: iso.taskId, seconds: 1 }, undefined, 'ja');
+    const gone = await manager.call('p1', 'pleiad_task_wait', { taskId: iso.taskId, seconds: 1 }, undefined, 'ja');
     t.ok('片付いた後（未取り込みだったもの）は「片付け済み」', gone.workspaceSummary === `作業場所: worktree ${wt.branch}（片付け済み）`, gone.workspaceSummary);
     live = null;
-    t.ok('状態が引けないときは完了時の状態から言う', (await manager.call('p1', 'ply_task_status', { taskId: iso.taskId }, undefined, 'ja')).workspaceSummary.includes('未取り込み · 3 ファイル'));
-    const plainStatus = await manager.call('p1', 'ply_task_status', { taskId: plain.taskId }, undefined, 'ja');
+    t.ok('状態が引けないときは完了時の状態から言う', (await manager.call('p1', 'pleiad_task_status', { taskId: iso.taskId }, undefined, 'ja')).workspaceSummary.includes('未取り込み · 3 ファイル'));
+    const plainStatus = await manager.call('p1', 'pleiad_task_status', { taskId: plain.taskId }, undefined, 'ja');
     t.ok('分けていない子の status には作業場所の行が無い', !('workspaceSummary' in plainStatus) && !('workspace' in plainStatus));
 
     // ---- 文（言語）
@@ -65,9 +65,9 @@ export default async function (t) {
     t.ok('作業場所が無ければ空', workspaceLine('ja', null, null) === '');
 
     // ---- ツールの定義
-    const tool = agentTools('ja').find((x) => x.name === 'ply_delegate');
-    t.ok('ply_delegate の引数に isolate（真偽・任意）。説明にも書いてある', tool.inputSchema.properties.isolate?.type === 'boolean' && !tool.inputSchema.required.includes('isolate') && /isolate/.test(tool.description));
-    t.ok('英語の説明にも isolate', /isolate/.test(agentTools('en').find((x) => x.name === 'ply_delegate').description));
+    const tool = agentTools('ja').find((x) => x.name === 'pleiad_delegate');
+    t.ok('pleiad_delegate の引数に isolate（真偽・任意）。説明にも書いてある', tool.inputSchema.properties.isolate?.type === 'boolean' && !tool.inputSchema.required.includes('isolate') && /isolate/.test(tool.description));
+    t.ok('英語の説明にも isolate', /isolate/.test(agentTools('en').find((x) => x.name === 'pleiad_delegate').description));
   } finally {
     manager.close();
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});

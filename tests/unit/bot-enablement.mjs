@@ -56,7 +56,7 @@ export default async function (t) {
   const rejects = async (promise) => promise.then(() => false, e => /bot.*オン/.test(e.message));
   const shutdown = async () => { client?.close(); await server?.stop(); };
   const boot = async () => {
-    server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+    server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
     client = await open({ port: server.port, token: server.token });
   };
   try {

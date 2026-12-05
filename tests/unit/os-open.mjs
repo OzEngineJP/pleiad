@@ -1,6 +1,6 @@
 // 既定のアプリで開く: 許す拡張子の一覧が 1 つだけで、サーバー（core/os-open.mjs・WS の openDefault）と
 // デスクトップ版の本体（desktop/file-bridge.cjs）の両方がそれで検査すること。リンク・ジャンクションは実体の名前で決めること。
-// OS の窓は開かない（起動は組み立てと偽の起動器で確かめ、サーバーは AGENT_HOST_OS_OPEN=dry で起動する）。
+// OS の窓は開かない（起動は組み立てと偽の起動器で確かめ、サーバーは PLEIAD_OS_OPEN=dry で起動する）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -124,9 +124,9 @@ export default async function (t) {
   assert.deepEqual(realCalls, [await fs.realpath(path.join(outside, 'far.pdf'))]);
   t.ok('デスクトップ版（本物のファイル）: ジャンクションの先の実体を開き、先が実行形式なら断る', true, fileLink ? 'ファイルのリンクも確かめた' : 'ファイルのリンクは権限が無く省いた');
 
-  // ---- サーバー（起動はしない: AGENT_HOST_OS_OPEN=dry）
+  // ---- サーバー（起動はしない: PLEIAD_OS_OPEN=dry）
   await fs.writeFile(path.join(data, 'sessions.json'), JSON.stringify({ fixture: { cwd: work, backend: 'fake' } }));
-  const server = await startServer({ dataDir: data, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_OS_OPEN: 'dry' } });
+  const server = await startServer({ dataDir: data, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_OS_OPEN: 'dry' } });
   let client, remote;
   try {
     client = await openWs({ port: server.port, token: server.token });

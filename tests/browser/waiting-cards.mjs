@@ -26,7 +26,7 @@ async function bounded(promise, description) {
 const scratch = fs.mkdtempSync(path.join(process.cwd(), 'waiting-cards-test-'));
 let host, client, browser;
 try {
-  host = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', AGENT_HOST_WAITING_TRACE: '1' } });
+  host = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_WAITING_TRACE: '1' } });
   client = await open(host);
   await client.cmd('authLogin', { backend: 'fake' });
   await client.cmd('completeSetup', { backend: 'fake' });
@@ -118,7 +118,7 @@ try {
     Storage.prototype.setItem = new Proxy(Storage.prototype.setItem, {
       apply(setItem, storage, args) {
         if (storage === sessionStorage) {
-          if (args[0] === 'ply-version-reload') window.reloadStorageBlocked = true;
+          if (args[0] === 'pleiad-version-reload') window.reloadStorageBlocked = true;
           throw new Error('session storage is unavailable');
         }
         return Reflect.apply(setItem, storage, args);

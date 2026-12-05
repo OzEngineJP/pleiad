@@ -2,7 +2,7 @@
 // サーバーを普通に止めて起こす（SIGTERM → 5 秒で SIGKILL）。保持役（core/holder/）は生かし、通常の起動で子を復元する。
 //   1. Claude のターン（fake の held: で代用）: ツールの実行中に止めて起こし直すと、ターンは最後まで流れ、turnEnd・完了時刻・使用量が 1 回。
 //      履歴の本文とツールの結果も 1 回ずつ（記録の再生と続きが重ならない）
-//   2. ply_shell の start のジョブ: ジョブを始め、止めて起こし直した後に list と output で読む。保持役の子に載っているので残る
+//   2. pleiad_shell の start のジョブ: ジョブを始め、止めて起こし直した後に list と output で読む。保持役の子に載っているので残る
 // サーバーは試験用のデータ置き場で起こす（利用者の ~/.agent-host には触れない）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -15,7 +15,7 @@ import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { installRestartMode, uninstallRestartMode } from '../lib/restart.mjs';
 
 export const name = 'restart-mode';
-export const title = '途中でサーバーを止めて起こし直す: 保持役の子（held:）のターンも ply_shell の start のジョブも続く';
+export const title = '途中でサーバーを止めて起こし直す: 保持役の子（held:）のターンも pleiad_shell の start のジョブも続く';
 
 const WAIT_MS = 30_000;
 const steps = list => `held:steps:${JSON.stringify({ steps: list })}`;
@@ -44,7 +44,7 @@ export default async function (t) {
   const dataDir = path.join(scratch, 'data');
   const root = path.join(scratch, 'runtime');
   const pidFile = path.join(scratch, 'job.pid');
-  const env = { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_USAGE: '1', AGENT_HOST_RUNTIME_ROOT: root };
+  const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1', PLEIAD_RUNTIME_ROOT: root };
   // 環境変数で入っている仕掛け（PLEIAD_TEST_RESTART）は外し、この suite は明示的に起こし直す
   uninstallRestartMode();
   const controller = installRestartMode({ trigger: 'manual' });
@@ -107,7 +107,7 @@ export default async function (t) {
     }
     t.ok('held: のターン（Claude の代用）: ツールの実行中に普通に止めて起こし直しても、記録の再生と続きで最後まで流れ、turnEnd・完了時刻・使用量・本文・ツールの結果が 1 回ずつ', true);
 
-    // ---- 2. ply_shell の start のジョブ
+    // ---- 2. pleiad_shell の start のジョブ
     // ジョブのプロセスは、サーバーが止まっても残るかもしれない。pid を控えて後片付けで止める
     const command = `${node} -e "require('fs').writeFileSync('${pidFile.replace(/\\/g, '/')}', String(process.pid)); setInterval(() => console.log('tick'), 300)"`;
     const startFrom = c.mark();
@@ -115,7 +115,7 @@ export default async function (t) {
     assert.equal(started.outcome, 'ok');
     const startResult = c.since(startFrom).find(event => event.type === 'tool.result' && /ジョブ sh-[a-f0-9]+/.test(String(event.text ?? '')));
     const jobId = /sh-[a-f0-9]+/.exec(String(startResult?.text ?? ''))?.[0] ?? null;
-    assert.ok(jobId, `ply_shell の start がジョブの id を返す: ${startResult?.text}`);
+    assert.ok(jobId, `pleiad_shell の start がジョブの id を返す: ${startResult?.text}`);
     const jobPid = await until(() => fs.readFile(pidFile, 'utf8').then(text => Number(text) || null, () => null), WAIT_MS, 'ジョブの pid');
     assert.ok(alive(jobPid), 'ジョブは走っている');
 
@@ -131,7 +131,7 @@ export default async function (t) {
     const jobs = JSON.parse(listText).jobs ?? [];
     const survived = jobs.some(job => job.jobId === jobId);
     // ジョブのプロセスと出力は保持役の子に載っている。起こし直したサーバーが起動で拾う
-    t.ok('ply_shell の start のジョブは、サーバーを止めて起こし直しても残る（list に出る）', survived, JSON.stringify({ jobId, jobs, listText }));
+    t.ok('pleiad_shell の start のジョブは、サーバーを止めて起こし直しても残る（list に出る）', survived, JSON.stringify({ jobId, jobs, listText }));
     t.ok('起こし直したサーバーでも、同じ会話のターンは始められる（会話の記録は DB から戻る）', listed.outcome === 'ok' && listed.sessionId === sessionId, JSON.stringify(listed.sessionId));
     // 出力も読める（起こし直す前の分と、後の分が続いている）
     const outputFrom = c.mark();
@@ -153,7 +153,7 @@ export default async function (t) {
     assert.deepEqual(controller.errors, [], '起こし直しの間に、仕掛けの中の失敗が無い');
 
     // 保持役の子（held: の偽の CLI）は、ターンが終わったら記録ごと捨てられている。
-    // ply_shell のジョブの記録は、output・list で読めるように残す（JOBS_KEPT から溢れるまで）
+    // pleiad_shell のジョブの記録は、output・list で読めるように残す（JOBS_KEPT から溢れるまで）
     {
       const probe = await connectHolder({ dataDir, root });
       for (const child of probe.welcome.children) if (child.pid) childPids.add(child.pid);

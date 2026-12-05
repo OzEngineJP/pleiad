@@ -31,7 +31,7 @@ try {
   const work = path.join(scratch, 'work');
   fs.mkdirSync(work);
   fs.writeFileSync(path.join(scratch, 'note.txt'), 'hello');
-  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   ws = await open({ port: server.port, token: server.token });
   const invoke = (op, args) => ws.cmd('invoke', { op, args });
   const steps = [

@@ -3,8 +3,8 @@
 // 「/」のメニューに Plus のページ形式（取り決め）が持てる全部のブロック（画像・ファイル・Mermaid・表・リンクしたビュー・子ページ）が出て、選ぶと Plus に保存されること、
 // データベースの操作に取り込み・書き出しが出ないこと、
 // 読めない参照（Plus の references で null: 読めない・無い・ごみ箱）を指すブロックが、名前も中身も出さない伏せた形で残り、押しても開かず、消せること。
-// PLY_PLUS_EDITOR_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
-// PLY_DATABASE_SHARING_SHOT=<file> を付けると、1280 のライトでデータベースの共有画面を書き出す。
+// PLEIAD_TEST_PLUS_EDITOR_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+// PLEIAD_TEST_DATABASE_SHARING_SHOT=<file> を付けると、1280 のライトでデータベースの共有画面を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -15,8 +15,8 @@ import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
-const shots = process.env.PLY_PLUS_EDITOR_SHOTS;
-const sharingShot = process.env.PLY_DATABASE_SHARING_SHOT;
+const shots = process.env.PLEIAD_TEST_PLUS_EDITOR_SHOTS;
+const sharingShot = process.env.PLEIAD_TEST_DATABASE_SHARING_SHOT;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-workspace-plus-editor-'));
 const sentence = '12月3日の公開に向けて、案内と確認項目をまとめます。';
 const text = value => ({ type: 'paragraph', attrs: { blockId: id() }, content: value ? [{ type: 'text', text: value }] : [] });
@@ -44,7 +44,7 @@ async function start(name) {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
-  const server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus'), pageAccess: 4 });
   const fixture = plus.withStore(seed);
   const tenant = `/v1/tenants/${plus.state.tenantId}`;

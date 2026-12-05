@@ -59,7 +59,7 @@ function createComputerOverlay({ electron, post, t, onEscape, reducedMotion, con
   function send(entry, payload) {
     if (!entry.win || entry.win.isDestroyed?.()) return;
     if (!entry.loaded) { entry.queue.push(payload); return; }
-    entry.win.webContents.send('ply:computer-overlay', payload);
+    entry.win.webContents.send('pleiad:computer-overlay', payload);
   }
 
   function createEntry(display) {

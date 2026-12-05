@@ -149,7 +149,7 @@ export default withReactHistory(async function (t) {
 
   // ---- サーバー越し: 走っている子を live で読むと、途中のツールと本文が出来事で返る
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-stream-messages-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake' } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const from = c.mark();

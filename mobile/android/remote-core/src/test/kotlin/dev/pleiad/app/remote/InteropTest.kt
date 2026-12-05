@@ -142,7 +142,7 @@ class InteropTest {
         assertEquals(200, st)
         assertTrue("index.html of the host", String(body).contains("<html"))
         assertTrue("proxy cookie set", hs["set-cookie"]!!.startsWith("${DeviceProxy.PROXY_COOKIE}="))
-        assertTrue("the host's cookie never reaches the device", !String(body).contains("agent_host_token="))
+        assertTrue("the host's cookie never reaches the device", !String(body).contains("pleiad_token="))
         val cookie = hs["set-cookie"]!!.substringBefore(';')
         val pageApi = "/workspace-data/listPages"
         val json = mapOf("Cookie" to cookie, "Content-Type" to "application/json", "Origin" to "http://127.0.0.1:$port")

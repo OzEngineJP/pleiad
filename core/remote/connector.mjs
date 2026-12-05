@@ -136,12 +136,12 @@ function parseJson(buf) {
 }
 
 /**
- * クラウドのホスト（AGENT_HOST_KIND=cloud）なら、初めてのデスクトップ端末を承認の窓なしで受けてよいか。
- * 起動時に takeBootEnv() が AGENT_HOST_KIND を process.env から外すので、bootEnv から読む。
+ * クラウドのホスト（PLEIAD_KIND=cloud）なら、初めてのデスクトップ端末を承認の窓なしで受けてよいか。
+ * 起動時に takeBootEnv() が PLEIAD_KIND を process.env から外すので、bootEnv から読む。
  * クラウドのホストには承認の窓を見る人がいない。自分の PC でこの環境変数を立てた人は、その PC の持ち主なので、
  * Plus のほかのホストまでは自動で許可しない。この判定は、イメージを作り直したクラウドのホストだけで効く。
  */
-export function cloudDesktopAutoApprove(uid, kind = bootEnv('AGENT_HOST_KIND')) {
+export function cloudDesktopAutoApprove(uid, kind = bootEnv('PLEIAD_KIND')) {
   return kind === 'cloud' && typeof uid === 'string' && uid !== '';
 }
 
@@ -152,17 +152,17 @@ export function cloudDesktopAutoApprove(uid, kind = bootEnv('AGENT_HOST_KIND')) 
  * @param token       ホストの UI トークン（接続口が差し込む。外には出さない）
  * @param appVersion  HELLO の app
  * @param emit        (event) => void。{ type: 'remoteStatus' | 'remotePairing', ... } を画面へ配る
- * @param env         AGENT_HOST_RELAY_URL / AGENT_HOST_RELAY_SECRET（設定が空のときの代わり）
+ * @param env         PLEIAD_RELAY_URL / PLEIAD_RELAY_SECRET（設定が空のときの代わり）
  * @param agent       端末の AI 用の口 /agent（core/remote/agent-port.mjs と、server が足す stats・stopTasks）。無ければ /agent は受けない
  * @param now         審査の招待の期限と回数の数え方に使う時計（試験で進める）
  * @param reviewLimits 審査の招待の上限 { maxDevices, perHour }（既定は 8 台・1 時間 4 台。試験で変える）
- * @param hostKind    ホストの種類（AGENT_HOST_KIND。試験では差し替える）
+ * @param hostKind    ホストの種類（PLEIAD_KIND。試験では差し替える）
  */
 export function createRemoteHost({
   dataDir, cipher, target, token, appVersion = '', emit = () => {}, env = process.env,
   backoff = { minMs: 1000, maxMs: 60_000 }, log = () => {}, agent = null,
   now = Date.now, reviewLimits = {}, onIdentity = null, taskLink = null,
-  hostKind = bootEnv('AGENT_HOST_KIND'),
+  hostKind = bootEnv('PLEIAD_KIND'),
   reviewPlusUid = () => null,
 }) {
   const limits = { maxDevices: reviewLimits.maxDevices ?? INVITE_MAX_DEVICES, perHour: reviewLimits.perHour ?? INVITE_MAX_PER_HOUR };
@@ -252,17 +252,17 @@ export function createRemoteHost({
 
   async function loadConfig() {
     const s = await store.settings();
-    const relayUrl = s.relayUrl || env.AGENT_HOST_RELAY_URL || '';
+    const relayUrl = s.relayUrl || env.PLEIAD_RELAY_URL || '';
     // 秘密を読めない（locked）ときも、保存した許可・中継の URL は状態に出す（スイッチが保存した値と食い違って「オフ」に見えないように）
-    cfg = { ...cfg, enabled: s.enabled, relayUrl, relayUrlFromEnv: !s.relayUrl && Boolean(env.AGENT_HOST_RELAY_URL), plusConnect: s.plus?.connect !== false };
+    cfg = { ...cfg, enabled: s.enabled, relayUrl, relayUrlFromEnv: !s.relayUrl && Boolean(env.PLEIAD_RELAY_URL), plusConnect: s.plus?.connect !== false };
     const secretStored = await store.enrollSecret();
     cfg = {
       enabled: s.enabled,
       relayUrl,
-      secret: secretStored || env.AGENT_HOST_RELAY_SECRET || '',
+      secret: secretStored || env.PLEIAD_RELAY_SECRET || '',
       hostName: s.hostName || os.hostname(),
-      relayUrlFromEnv: !s.relayUrl && Boolean(env.AGENT_HOST_RELAY_URL),
-      secretFromEnv: !secretStored && Boolean(env.AGENT_HOST_RELAY_SECRET),
+      relayUrlFromEnv: !s.relayUrl && Boolean(env.PLEIAD_RELAY_URL),
+      secretFromEnv: !secretStored && Boolean(env.PLEIAD_RELAY_SECRET),
       plusConnect: s.plus?.connect !== false,
     };
     deviceCache.clear();

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fork } from 'node:child_process';
 import { createSecretStore } from '../../core/secret-store.mjs';
-import { createPlyMcp } from '../../core/ply-mcp.mjs';
+import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 import { ROOT } from '../lib/server.mjs';
 import { mockOAuth, browse, until } from '../lib/mcp-oauth-mock.mjs';

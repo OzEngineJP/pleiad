@@ -1,6 +1,6 @@
 // Electron main の側のプロセスの口。
 // main が子を起こす API はここだけ（tests/lint-child-process.mjs が数える）。
-//   forkUtility     サーバーを utilityProcess で起こす（AGENT_HOST_HANDOVER=off の経路）
+//   forkUtility     サーバーを utilityProcess で起こす（PLEIAD_HANDOVER=off の経路）
 //   run             完了を待つ短命の子（core/process.mjs の run() と同じ形。main は CJS なので、asar の中の ESM を読まずに写す）
 //   spawnDetached   サーバーの子でない形で起こす（core/process.mjs の detach と同じ形。サーバー・Chrome の起動）
 //   spawnRaw        main が自分で抱える子（computer use の補助・ログインシェルの読み込み）。stdio を自分で読み書きする

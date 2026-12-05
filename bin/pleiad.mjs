@@ -39,7 +39,7 @@ export function loadTexts(lang) {
 }
 
 export function langOf(env = process.env, given) {
-  const tag = String(given ?? env.AGENT_HOST_LOCALE ?? env.LC_ALL ?? env.LANG ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return ''; } })()).toLowerCase();
+  const tag = String(given ?? env.PLEIAD_LOCALE ?? env.LC_ALL ?? env.LANG ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return ''; } })()).toLowerCase();
   return tag.startsWith('ja') ? 'ja' : 'en';
 }
 
@@ -361,8 +361,8 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
-  if (process.argv[2] === 'mcp' && process.env.AGENT_HOST_RUNTIME_ROOT && process.env.AGENT_HOST_RUNTIME_KEY) {
-    markRuntimeInUse({ root: process.env.AGENT_HOST_RUNTIME_ROOT, key: process.env.AGENT_HOST_RUNTIME_KEY });
+  if (process.argv[2] === 'mcp' && process.env.PLEIAD_RUNTIME_ROOT && process.env.PLEIAD_RUNTIME_KEY) {
+    markRuntimeInUse({ root: process.env.PLEIAD_RUNTIME_ROOT, key: process.env.PLEIAD_RUNTIME_KEY });
   }
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => { process.stderr.write(`${e?.stack ?? e}\n`); process.exitCode = EXIT.other; });
 }

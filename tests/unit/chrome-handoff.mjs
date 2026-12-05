@@ -106,7 +106,7 @@ export default async function (t) {
     const h1 = r.handoffs.connect('s1');
     const h2 = r.handoffs.connect('s1');
     t.ok('connect は 1 会話に 1 枚（2 回目は同じ依頼でカードを増やさない）', r.cards.length === 1 && h1 === h2);
-    t.ok('カードは outlivesTurn で、接続の案内（reason: connect・state）を載せる', r.cards[0].opts.outlivesTurn === true && r.cards[0].opts.kind === 'tool' && r.cards[0].opts.toolName === 'ply_browser'
+    t.ok('カードは outlivesTurn で、接続の案内（reason: connect・state）を載せる', r.cards[0].opts.outlivesTurn === true && r.cards[0].opts.kind === 'tool' && r.cards[0].opts.toolName === 'pleiad_browser'
       && r.cards[0].opts.browserHandoff.reason === 'connect' && r.cards[0].opts.browserHandoff.state === 'setup', JSON.stringify(r.cards[0].opts.browserHandoff));
     t.ok('試行は自分の demand を持つ（中継の 20 秒が外れても止まらない）', r.conn.demands.length === 1);
     r.conn.set({ state: 'permission', dialog: false });

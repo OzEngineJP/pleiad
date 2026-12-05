@@ -1,6 +1,6 @@
 // Open a completed fake delegation card; pass true for a dirty worktree child.
 async (isolated = false) => {
-  const card = document.querySelector('.tc[data-tool$=ply_delegate]');
+  const card = document.querySelector('.tc[data-tool$=pleiad_delegate]');
   if (!card?.dataset.taskId) throw Error('Open a linked delegation card first');
   if (!card.querySelector('.tc-details')?.open) throw Error('Open the delegation card first');
   if (!card.querySelector('.tc-pane-main.on') || !card.querySelector('.rt-where')) throw Error('Delegation must open on its request and routing details');

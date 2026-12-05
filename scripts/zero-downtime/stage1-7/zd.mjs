@@ -26,7 +26,7 @@ export const installerOf = variant => path.join(BUILDS, variant, `${ZD.productNa
 
 export function writeConfig(extra = {}) {
   fs.mkdirSync(ZD.home, { recursive: true });
-  const config = { debugPort: DEBUG_PORT, port: ZD.port, ...extra, env: { AGENT_HOST_TOKEN: TOKEN, AGENT_HOST_BACKENDS: 'fake', ...extra.env } };
+  const config = { debugPort: DEBUG_PORT, port: ZD.port, ...extra, env: { PLEIAD_TOKEN: TOKEN, PLEIAD_BACKENDS: 'fake', ...extra.env } };
   fs.writeFileSync(paths.config, JSON.stringify(config, null, 2));
   return config;
 }

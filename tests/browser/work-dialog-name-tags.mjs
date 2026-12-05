@@ -1,5 +1,5 @@
 // 子の会話の名札と、親の AI への完了通知に載る人の指示。実ブラウザー。
-//   1. 最初の依頼は「依頼」、モーダルの入力欄から人が送った発言は「あなた」、親の AI が後から送った発言（ply_task_send）は「追加の指示」
+//   1. 最初の依頼は「依頼」、モーダルの入力欄から人が送った発言は「あなた」、親の AI が後から送った発言（pleiad_task_send）は「追加の指示」
 //   2. 閉じて開き直しても（履歴を読み直しても）同じ名札
 //   3. 子の完了通知（親の AI に渡る）に人の指示の中身が 1 回だけ載り、人の送信ごとの通知は無い
 // 実行: node tests/browser/work-dialog-name-tags.mjs   （WORK_DIALOG_TAGS_SHOTS=<dir> で画面も撮る）
@@ -34,7 +34,7 @@ const wait = async (fn, label, ms = 30_000) => {
 const shot = (name) => { if (shots) { try { ab('screenshot', path.join(shots, `${name}.png`)); } catch (e) { console.log('shot failed', name, e.message.slice(0, 80)); } } };
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -59,12 +59,12 @@ try {
   const tasks = async () => await client.cmd('agentTasks');
   const taskOf = async (taskId) => (await tasks()).find(r => r.taskId === taskId);
 
-  const child = await callParent('ply_delegate', { backend: 'fake', kind: 'mechanical', title: '名札の子', task: `steps:@${runFile}` });
+  const child = await callParent('pleiad_delegate', { backend: 'fake', kind: 'mechanical', title: '名札の子', task: `steps:@${runFile}` });
   await wait(async () => (await taskOf(child.taskId))?.sessionId, 'child session');
   const childId = (await taskOf(child.taskId)).sessionId;
   await wait(async () => (await taskOf(child.taskId))?.status === 'running', 'child running');
-  const sentByParent = await callParent('ply_task_send', { taskId: child.taskId, message: '親の AI からの追加の指示' });
-  console.log('ply_task_send ->', sentByParent.status);
+  const sentByParent = await callParent('pleiad_task_send', { taskId: child.taskId, message: '親の AI からの追加の指示' });
+  console.log('pleiad_task_send ->', sentByParent.status);
 
   const pageUrl = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   ab('set', 'viewport', '1280', '800');
@@ -72,7 +72,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="ply_delegate"][data-task-id] .tc-go').length >= 1), 'delegate card');
+  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 1), 'delegate card');
   const clickOn = (sel, label) => {
     const ok = evaluate(s => { const n = document.querySelector(s); if (!n) return false; n.dataset.probe = 'pick'; n.scrollIntoView({ block: 'center', behavior: 'instant' }); return true; }, sel);
     assert.ok(ok, `target exists: ${label}`);
@@ -81,7 +81,7 @@ try {
   const openChild = async () => {
     for (let tries = 0; ; tries++) {
       await sleep(500);
-      clickOn(`.tc[data-tool$="ply_delegate"][data-task-id="${child.taskId}"] .tc-go`, 'card');
+      clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${child.taskId}"] .tc-go`, 'card');
       const until = Date.now() + 4000;
       while (Date.now() < until && !evaluate(() => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId)) await sleep(150);
       if (evaluate(() => document.getElementById('workDialog').open)) return;

@@ -1,8 +1,8 @@
-// 通話モード（core/voice/）の確認用の偽の OpenRouter。本物へは送らない（AGENT_HOST_VOICE_API にこの URL を渡す）。
+// 通話モード（core/voice/）の確認用の偽の OpenRouter。本物へは送らない（PLEIAD_VOICE_API にこの URL を渡す）。
 //   POST /audio/transcriptions  WAV（JSON の input_audio）を受け、台本の文字を返す。受けた長さ・モデル・キーを records に残す
 //   POST /audio/speech          文字の長さに比例した正弦波の PCM（24kHz s16le）を、実時間より速く逐次で返す（speechStatus が 200 でなければその状態で失敗する。関数なら呼ぶたびに決める）
 //   GET  /key                   キーの確認（既定は 200。keyStatus で 401 などにできる）
-//   POST /alpha/decisions       wait_until の決定モデル（core/computer-use/decider.mjs。AGENT_HOST_OPENROUTER_API にこの URL を渡す）。
+//   POST /alpha/decisions       wait_until の決定モデル（core/computer-use/decider.mjs。PLEIAD_OPENROUTER_API にこの URL を渡す）。
 //                               decisions(rec, index) が はい の確率（数）か { status } か { body }（そのまま返す JSON）か { delayMs, p } を返す。既定は 0.9
 //                               受けたモデル・キー・問い・画像の種類と大きさを records.decisions に残す
 // 台本: transcripts は (request, index, wav) => text | { status, retryAfter } を返す関数か、順に返す文字の配列（尽きたら最後を繰り返す）。

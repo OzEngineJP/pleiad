@@ -170,6 +170,6 @@ export default async function (t) {
   const connection = read('web/connection-status.mjs');
   const reloadFn = connection.slice(connection.indexOf('function reloadForVersion('), connection.indexOf('function watchRemoteReason('));
   t.ok('画面: 印を sessionStorage に残してから、下書きを保存して読み直す（印を残せなければ読み直さない）',
-    reloadFn.indexOf('sessionStorage.setItem("ply-version-reload", key)') < reloadFn.indexOf('saveDraft()') && reloadFn.includes('catch { return false; }') && reloadFn.includes('location.reload()'));
+    reloadFn.indexOf('sessionStorage.setItem("pleiad-version-reload", key)') < reloadFn.indexOf('saveDraft()') && reloadFn.includes('catch { return false; }') && reloadFn.includes('location.reload()'));
   t.ok('画面の旧更新待ちコメントを持たない', !client.includes('載らない作業が終わるのを main が待つ'));
 }

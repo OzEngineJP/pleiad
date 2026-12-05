@@ -5,8 +5,8 @@ import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { loadReactEntry } from "./react-entry.mjs";
 
-export const COMPUTER_PREFIX = "mcp__ply_computer__";
-/** ply_computer のツールか（Claude・Codex・agy のどれも、正規化でこの名前にそろう） */
+export const COMPUTER_PREFIX = "mcp__pleiad_computer__";
+/** pleiad_computer のツールか（Claude・Codex・agy のどれも、正規化でこの名前にそろう） */
 export const isComputerTool = (name) => String(name ?? "").startsWith(COMPUTER_PREFIX);
 export const computerToolName = (name) => String(name ?? "").slice(COMPUTER_PREFIX.length);
 

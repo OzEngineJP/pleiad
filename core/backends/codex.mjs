@@ -194,7 +194,7 @@ let modelNeedsFresh = false;
 /** model/list の isDefault（codex 自身の既定）。config.toml に model が無いときに使われる */
 let listDefault = null;
 /** 覚えておく長さ。呼ぶたびに読む（テストが短くできるように） */
-const modelTtlMs = () => Number(process.env.AGENT_HOST_CODEX_MODELS_TTL_MS ?? 300_000);
+const modelTtlMs = () => Number(process.env.PLEIAD_CODEX_MODELS_TTL_MS ?? 300_000);
 /** cursor を追う上限。モデルがこれを超えることは実際には無い */
 const MAX_MODEL_PAGES = 20;
 
@@ -323,7 +323,7 @@ const toIso = (v) => {
 // ---------------------------------------------------------------- アイテム
 
 /**
- * ThreadItem -> tool.start の名前。ply_computer の mcpToolCall は 3 つのエージェントでそろえた mcp__ply_computer__<ツール>、
+ * ThreadItem -> tool.start の名前。pleiad_computer の mcpToolCall は 3 つのエージェントでそろえた mcp__pleiad_computer__<ツール>、
  * それ以外はアイテムの type（docs/specs/desktop.md「tool.start / tool.result」）
  */
 const toolName = (item) => codexComputerName(item) ?? item?.type;
@@ -411,7 +411,7 @@ function toolResult(item) {
     const lines = (item.changes ?? []).map((c) => `${c.kind?.type ?? "update"} ${c.path}`);
     return { ...cut(lines.join(NL)), isError: item.status === "failed" };
   }
-  // ply_computer: text ブロックだけをつなぎ（image の base64 は捨てる）、印の行から images と computer を作る。2000 字の切り詰めは印を除いた本文に掛ける
+  // pleiad_computer: text ブロックだけをつなぎ（image の base64 は捨てる）、印の行から images と computer を作る。2000 字の切り詰めは印を除いた本文に掛ける
   if (codexComputerName(item) && !item.error && item.result) {
     const r = computerResult(mcpText(item.result), cut);
     return { ...r, isError: Boolean(item.result.isError) || item.status === "failed" || computerFailed(r.computer) };
@@ -680,7 +680,7 @@ nativeRpc.onNotify(observeSubagents);
 // 接続先が変わったスレッドは thread/unsubscribe してから resume すると新しい接続先が効くので、その判断に使う。
 // app-server が落ちたら全部アンロードされるので捨てる
 const loadedProvider = new Map();
-// 同じく、ロード済みのスレッドに渡した developerInstructions。Pleiad の指示（core/ply-instructions.mjs）は
+// 同じく、ロード済みのスレッドに渡した developerInstructions。Pleiad の指示（core/pleiad-instructions.mjs）は
 // 設定・承認モードでターンごとに変わるので、前と違えば接続先と同じく外してから読み直す（始まっている会話にも次のターンから効かせる）
 const loadedInstructions = new Map();
 // 同じく、ロード済みのスレッドに渡した hooks の config の指紋（'' は渡していない）。Hooks を Pleiad がそろえる会話は
@@ -1070,7 +1070,7 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
 
       if (TOOL_ITEMS.has(item?.type)) {
         const r = toolResult(item);
-        // ply_computer の全文は印を除いた text（item には画像の base64 が入っているので JSON にしない）
+        // pleiad_computer の全文は印を除いた text（item には画像の base64 が入っているので JSON にしない）
         const full = !fullResults ? null : codexComputerName(item) && item.result ? computerResult(mcpText(item.result), (text) => ({ text, truncated: false })).text : JSON.stringify(item);
         toolCalls.push({
           id: item.id ?? null,
@@ -1163,7 +1163,7 @@ let reconcilable = true;
 let reconcileTimer = null;
 let warnedShape = false;
 /** 照合の間隔。タイマーを張る時点で読む（テストが短くできるように） */
-const reconcileMs = () => Number(process.env.AGENT_HOST_CODEX_RECONCILE_MS ?? 60_000);
+const reconcileMs = () => Number(process.env.PLEIAD_CODEX_RECONCILE_MS ?? 60_000);
 /** cursor を追う上限。1 会話の端末がこれを超えることは実際には無い */
 const MAX_TERMINAL_PAGES = 20;
 
@@ -1938,7 +1938,7 @@ const backend = {
           'mcp_servers.ply': { command: process.execPath, enabled: false, required: false },
           // 内部呼出しの閉じ方（hooks・検索・画像・目標・記憶・コネクター・利用者の MCP・notify。上の internalConfig）
           ...(internalConfig ?? {}),
-          ...(agentRuntime ? { 'mcp_servers.ply_agents': { url: agentRuntime.url, http_headers: agentRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: 60 } } : {}),
+          ...(agentRuntime ? { 'mcp_servers.pleiad_agents': { url: agentRuntime.url, http_headers: agentRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: 60 } } : {}),
           // エージェントのブラウザー操作（core/browser-bridge.mjs）
           ...(browserRuntime ? { [`mcp_servers.${BROWSER_SERVER}`]: { url: browserRuntime.url, http_headers: browserRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: COMPUTER_CALL_TIMEOUT_SEC } } : {}),
           // Pleiad の操作の一覧（core/ops/surfaces/control.mjs）。承認は registry.invoke が会話の承認モードで決めるので、ツールごとには聞かない
@@ -1946,8 +1946,8 @@ const backend = {
           // Pleiad のシェルのツール。承認は橋が会話の承認モードで決める。run は最長 10 分待つ
           ...(shellRuntime ? { [`mcp_servers.${SHELL_SERVER}`]: { url: shellRuntime.url, http_headers: shellRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: Math.ceil(CALL_TIMEOUT_MS / 1000) } } : {}),
             // The context bridge applies the selected mode to external tool calls.
-            ...(contextRuntime ? { 'mcp_servers.ply_context': { url: contextRuntime.url, http_headers: contextRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20 } } : {}),
-          // コンピューターの操作（ply_computer）と、同梱の computer use を切る上書き。渡さない会話には何も足さない（利用者の ~/.codex に任せる）
+            ...(contextRuntime ? { 'mcp_servers.pleiad_context': { url: contextRuntime.url, http_headers: contextRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20 } } : {}),
+          // コンピューターの操作（pleiad_computer）と、同梱の computer use を切る上書き。渡さない会話には何も足さない（利用者の ~/.codex に任せる）
           ...codexComputerConfig(computerRuntime),
           ...(compat ? compat.config : {}),
           // 会話のシェルへ渡す環境変数。内蔵ブラウザーの接続と、pleiad CLI をこの会話に束縛する接続情報（PLEIAD_CONTROL_URL・PLEIAD_CONTROL_TOKEN）。
@@ -1983,7 +1983,7 @@ const backend = {
       let effectiveSandbox, effectiveModel;
       // 接続先の中身が変わったかの印（記録された id の名前とは別。API キー・URL が変われば別の値になる）
       const providerKey = compat ? compat.providerKey : 'default';
-      // 指示と ply_computer の接続先。どちらかが変わったロード済みのスレッドは外して読み直す（resume は config の変更を黙って無視する）
+      // 指示と pleiad_computer の接続先。どちらかが変わったロード済みのスレッドは外して読み直す（resume は config の変更を黙って無視する）
       const instructionsKey = (common.developerInstructions ?? '') + (computerRuntime ? `\0${computerRuntime.url} ${computerRuntime.headers?.Authorization ?? ''}` : '')
         + (browserRuntime ? `\0${browserRuntime.url} ${browserRuntime.headers?.Authorization ?? ''}` : '')
         + (controlRuntime ? `\0${controlRuntime.url} ${controlRuntime.headers?.Authorization ?? ''}` : '')

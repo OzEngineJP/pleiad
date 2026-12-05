@@ -37,7 +37,7 @@ export default async function (t) {
   });
   try {
     // ---- 自動で選んだ子: 別の委譲先に切り替えて、同じ会話で続ける
-    const auto = await manager.call('parent', 'ply_delegate', { backend: 'claude', task: 'work', title: 'Auth work' });
+    const auto = await manager.call('parent', 'pleiad_delegate', { backend: 'claude', task: 'work', title: 'Auth work' });
     await until(() => manager.get(auto.taskId)?.status === 'completed');
     const row = manager.get(auto.taskId);
     t.ok('ログイン切れの子は別の委譲先（codex）で同じ会話を続けて完了する', row.status === 'completed' && row.backend === 'codex'
@@ -52,14 +52,14 @@ export default async function (t) {
     // ---- 次の候補が無い: 失敗のまま（同じ会話）
     nextTarget = null;
     runs.length = 0; reroutes.length = 0;
-    const none = await manager.call('parent', 'ply_delegate', { backend: 'claude', task: 'work 2', title: 'No candidate' });
+    const none = await manager.call('parent', 'pleiad_delegate', { backend: 'claude', task: 'work 2', title: 'No candidate' });
     await until(() => manager.get(none.taskId)?.status === 'failed');
     t.ok('切り替え先が無ければ失敗のまま止まる', manager.get(none.taskId).backend === 'claude' && runs.length === 1 && reroutes.length === 1);
 
     // ---- 固定（依頼元が委譲先を書いた。routing.mode: pinned）の子は切り替えない
     nextTarget = { backend: 'codex', model: 'gpt-5.5', account: null };
     runs.length = 0; reroutes.length = 0;
-    const pinned = await manager.call('parent', 'ply_delegate', { backend: 'claude', task: 'pinned', title: 'Pinned' });
+    const pinned = await manager.call('parent', 'pleiad_delegate', { backend: 'claude', task: 'pinned', title: 'Pinned' });
     await until(() => manager.get(pinned.taskId)?.status === 'failed');
     t.ok('固定の委譲はログイン切れでも切り替えない', runs.length === 1 && reroutes.length === 0, JSON.stringify({ runs, reroutes }));
   } finally { await manager.close(); await fs.rm(dir, { recursive: true, force: true }); }

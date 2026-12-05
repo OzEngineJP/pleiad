@@ -37,7 +37,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-restart-cards-')));
   const dataDir = path.join(scratch, 'data');
   const root = path.join(scratch, 'runtime');
-  const env = { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_RUNTIME_ROOT: root };
+  const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: root };
   // 環境変数で入っている仕掛け（PLEIAD_TEST_RESTART）は外し、この suite は明示的に起こし直す
   uninstallRestartMode();
   const controller = installRestartMode({ trigger: 'manual' });

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlyHooks, normalizeHook } from '../../core/ply-hooks.mjs';
+import { createPlyHooks, normalizeHook } from '../../core/pleiad-hooks.mjs';
 import { deliverable, planHooks, codexHooksTable, codexHooksState, agyHooksFile, agyHooksFileAt, claudeIdentityOutput } from '../../core/hooks-plan.mjs';
 import { claudeHookCallbacks, importCandidate, unifyPreview, readAgyRuns, mergeCallbacks, prepareHooksTurn, GROK_COMPAT_HOOK_ENV } from '../../core/hooks-unify.mjs';
 import { claudeContextOptions } from '../../core/backends/context-options.mjs';

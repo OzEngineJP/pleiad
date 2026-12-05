@@ -145,7 +145,7 @@ export default async function (t) {
     authUrl = 'javascript:void(0)';
     await mcpRow().action.run();
     t.ok('HTTP と HTTPS 以外は認証リンクとして渡さない', !mcpRow().detail?.url);
-    events.get('ply:mcp-auth')({ detail: { name: 'example', phase: 'done' } });
+    events.get('pleiad:mcp-auth')({ detail: { name: 'example', phase: 'done' } });
     t.ok('認証完了を受け取ると完了を示し、ログインを開始するボタンを外す', mcpRow().detail?.done && !mcpRow().action);
 
     await setLanguage('en');

@@ -441,7 +441,7 @@ export function createFrameTheme({ onChange }) {
     const m = THEMES.includes(mode) ? mode : "auto";
     if (m === "auto") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = m;
-    try { localStorage.setItem("agent-host-theme", m); } catch { /* 保存できなくても動く */ }
+    try { localStorage.setItem("pleiad-theme", m); } catch { /* 保存できなくても動く */ }
     paintShellTheme();
     // 会話の Chrome のファイルのページと右パネルの iframe も同じ配色にする（browserUnify を返す本体だけ）
     onChange(m);
@@ -487,7 +487,7 @@ export function createFrameTheme({ onChange }) {
   }
 
   function savedTheme() {
-    try { return localStorage.getItem('agent-host-theme') ?? 'auto'; } catch { return 'auto'; }
+    try { return localStorage.getItem('pleiad-theme') ?? 'auto'; } catch { return 'auto'; }
   }
 
   function initTheme() {

@@ -5,7 +5,7 @@
 //
 // 守り: 承認の答え（answer）・経過の読み出し（view）を線へ運ぶのは、サーバーが画面（human）の処理の中で出したときだけ（サーバー側の取り決め。
 // docs/specs/remote-relay.md）。この橋は「どの経路から来たか」を見分けられないので、サーバーが human の経路の外から作らないことに頼る。
-// AI が呼べる道具（MCP・CLI・ply_task_*）には、answer・view を作る道が無い。
+// AI が呼べる道具（MCP・CLI・pleiad_task_*）には、answer・view を作る道が無い。
 import { AgentError } from './agent-link.mjs';
 
 const displayName = rec => String(rec?.label || rec?.hostName || String(rec?.hostId ?? '').slice(0, 8));

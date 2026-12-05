@@ -14,7 +14,7 @@ const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args }
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-delegation-ioerr-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_TASK_SILENCE_MINUTES: '0' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_TASK_SILENCE_MINUTES: '0' } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const taskOf = async (taskId) => (await c.cmd('agentTasks')).find((r) => r.taskId === taskId);
   const until = async (fn, ms = 30000) => {
@@ -23,7 +23,7 @@ export default async function (t) {
   };
   const delegate = async (task) => {
     const from = c.mark();
-    await c.cmd('runTurn', { backend: 'fake', cwd: ROOT, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task }) });
+    await c.cmd('runTurn', { backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task }) });
     const ev = await c.waitFor((e) => e.type === 'tool.result' && String(e.text).includes('"taskId"'), { from, ms: 30000 });
     return { parent: ev.sessionId, task: JSON.parse(ev.text) };
   };

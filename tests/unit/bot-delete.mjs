@@ -64,7 +64,7 @@ export default async function(t) {
     await bots.remove({ botId: bot.id });
     t.ok('再試行で隠れた会話と本体を片付ける', !sessions.hidden && !await bots.get({ botId: bot.id }));
 
-    server = await startServer({ dataDir: path.join(scratch, 'server'), env: { AGENT_HOST_BACKENDS: 'fake' } });
+    server = await startServer({ dataDir: path.join(scratch, 'server'), env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open({ port: server.port, token: server.token });
     second = await open({ port: server.port, token: server.token });
     const op = (id, args = {}, c = client) => c.cmd('invoke', { op: id, args });
@@ -141,7 +141,7 @@ export default async function(t) {
     t.ok('人による題の整理は許可', (await op('sessions.get', { sessionId })).title === 'Archived history');
     client.close(); second.close(); client = second = null;
     await server.stop();
-    server = await startServer({ dataDir: path.join(scratch, 'server'), env: { AGENT_HOST_BACKENDS: 'fake' } });
+    server = await startServer({ dataDir: path.join(scratch, 'server'), env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open({ port: server.port, token: server.token });
     t.ok('サーバー再起動後も閲覧用状態と送信拒否を保持', (await client.cmd('loadSession', { sessionId })).deletedBot?.id === live.id && await fails(() => client.cmd('runTurn', { sessionId, prompt: 'echo:restart' })));
   } finally {

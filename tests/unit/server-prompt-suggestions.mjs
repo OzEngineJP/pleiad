@@ -23,7 +23,7 @@ export default async function (t) {
   t.ok('promptSuggestion は EVENTS に登録されている', P.EVENTS.has('promptSuggestion'));
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-prompt-suggestions-'));
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-prompt-suggestions-work-'));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: scratch });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: scratch });
   const c = await open({ port: server.port, token: server.token });
   try {
     const recall = await c.cmd('invoke', { op: 'settings.get', args: { key: 'composer.historyRecall' } });
@@ -79,8 +79,8 @@ export default async function (t) {
   const opencodeState = path.join(opencodeScratch, 'opencode-state');
   const opencodeLog = path.join(opencodeScratch, 'opencode.log');
   const opencodeServer = await startServer({ env: {
-    AGENT_HOST_BACKENDS: 'opencode',
-    AGENT_HOST_OPENCODE_BIN: `node "${path.resolve('tests/lib/fake-opencode.mjs')}"`,
+    PLEIAD_BACKENDS: 'opencode',
+    PLEIAD_OPENCODE_BIN: `node "${path.resolve('tests/lib/fake-opencode.mjs')}"`,
     XDG_DATA_HOME: opencodeData, XDG_CONFIG_HOME: opencodeConfig, XDG_STATE_HOME: path.join(opencodeScratch, 'opencode-state-home'),
     FAKE_OPENCODE_STATE_DIR: opencodeState, FAKE_OPENCODE_LOG: opencodeLog,
   }, dataDir: path.join(opencodeScratch, 'pleiad-data') });

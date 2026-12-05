@@ -35,7 +35,7 @@ export default async function (t) {
   await fs.mkdir(cwd, { recursive: true });
   const seedFile = path.join(scratch, "fake-subagents.json");
   await fs.writeFile(seedFile, "{}");
-  const server = await startServer({ dataDir: path.join(scratch, "data"), env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_FAKE_SUBAGENTS: seedFile } });
+  const server = await startServer({ dataDir: path.join(scratch, "data"), env: { PLEIAD_BACKENDS: "fake", PLEIAD_FAKE_SUBAGENTS: seedFile } });
   let client;
   try {
     client = await open(server);

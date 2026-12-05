@@ -23,7 +23,7 @@ export const title = '操作の一覧の中身: snapshot・文の量・主体ご
 
 const SNAPSHOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ops-surface.snap.json');
 
-// T4: ply_control が毎ターン文脈に載せる文（指示 + tools/list。直に出すツール・list_ops・call_op の定義）の上限。ja・en それぞれ。上限を変えるときは docs/design.md「操作の一覧」に合わせる
+// T4: pleiad_control が毎ターン文脈に載せる文（指示 + tools/list。直に出すツール・list_ops・call_op の定義）の上限。ja・en それぞれ。上限を変えるときは docs/design.md「操作の一覧」に合わせる
 const CONTROL_TOKEN_LIMIT = 1800;
 const ERROR_CODES = ['NOT_FOUND', 'HOST_SCREEN_ONLY', 'INVALID', 'READ_ONLY_MODE', 'NEEDS_UI', 'NEEDS_APPROVAL', 'INVALID_RISK', 'INVALID_PRINCIPAL', 'SESSION_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'CHANNEL_NOT_FOUND', 'POST_NOT_FOUND', 'NOT_YOUR_POST', 'CHANNEL_NAME_TAKEN', 'CHANNEL_ARCHIVED', 'SETTING_NOT_FOUND', 'TASK_NOT_FOUND', 'SETTING_READ_ONLY', 'MASKED', 'DENIED', 'STALE', 'sessionRequired', 'badCursor', 'BOT_NOT_FOUND', 'BOT_NAME_TAKEN', 'BOT_SEND_DISABLED', 'MEMORY_SOURCE', 'MEMORY_REJECTED', 'MEMORY_NOT_FOUND'];
 const CONTROL_KEYS = ['instructions', 'listOps', 'listOpsId', 'listOpsPrefix', 'callOp', 'callOpOp', 'callOpArgs'];
@@ -50,7 +50,7 @@ export function snapshotOf() {
         const v = decide(p, risk);
         return `${risk}=${v.code ? `${v.decision}:${v.code}` : v.decision}`;
       }).join(' ')]))])),
-    // MCP の tools/list（ply_control・pleiad mcp 共通の生成器。名前と入力のハッシュ。説明の文は辞書なので載せない）と、CLI のコマンドの形
+    // MCP の tools/list（pleiad_control・pleiad mcp 共通の生成器。名前と入力のハッシュ。説明の文は辞書なので載せない）と、CLI のコマンドの形
     mcp: mcpTools({ catalog: registry.describe({ by: 'agent', via: 'mcp' }, 'en'), texts: controlTexts('en') }).map((tool) => ({ name: tool.name, input: hash(tool.inputSchema) })),
     cli: registry.describe({ by: 'agent', via: 'cli' }, 'en').filter((e) => e.cli).map((e) => ({ id: e.id, path: e.cli.path.join(' '), positional: [].concat(e.cli.positional ?? []) })).sort((a, b) => a.path.localeCompare(b.path)),
     policy: Object.fromEntries(Object.entries(principals).map(([who, p]) => [who, Object.fromEntries(RISKS.map((risk) => {
@@ -114,7 +114,7 @@ export default async function (t) {
       t.ok(`T7 ${op.id}: 全ての引数に説明がある（${lng}）`, undescribed.length === 0, undescribed.join(', '));
     }
     for (const s of registry.settings) t.ok(`T7 設定 ${s.key}: 説明が ${lng} にある`, has(s.summary.slice('agent:'.length)));
-    t.ok(`T7 ply_control の文（ops.control.*）が ${lng} にある`, CONTROL_KEYS.every((k) => has(`ops.control.${k}`)), CONTROL_KEYS.filter((k) => !has(`ops.control.${k}`)).join(', '));
+    t.ok(`T7 pleiad_control の文（ops.control.*）が ${lng} にある`, CONTROL_KEYS.every((k) => has(`ops.control.${k}`)), CONTROL_KEYS.filter((k) => !has(`ops.control.${k}`)).join(', '));
     t.ok(`T7 失敗の文（ops.errors.*）が ${lng} にある`, ERROR_CODES.every((c) => has(`ops.errors.${c}`)), ERROR_CODES.filter((c) => !has(`ops.errors.${c}`)).join(', '));
   }
 
@@ -183,8 +183,8 @@ export default async function (t) {
   for (const lng of LOCALES) {
     const tools = mcpTools({ catalog: registry.describe({ by: 'agent', via: 'mcp' }, lng), texts: controlTexts(lng) });
     const tokens = estimateTokens(JSON.stringify(tools) + controlInstructions(lng));
-    t.ok(`T4 ply_control の指示と tools/list が ${CONTROL_TOKEN_LIMIT} トークン以内（${lng}）`, tokens <= CONTROL_TOKEN_LIMIT, `${tokens} トークン・${tools.length} 本`);
-    t.note(`T4 ply_control の文の量（${lng}）: ${tokens} / ${CONTROL_TOKEN_LIMIT} トークン・${tools.length} 本`);
+    t.ok(`T4 pleiad_control の指示と tools/list が ${CONTROL_TOKEN_LIMIT} トークン以内（${lng}）`, tokens <= CONTROL_TOKEN_LIMIT, `${tokens} トークン・${tools.length} 本`);
+    t.note(`T4 pleiad_control の文の量（${lng}）: ${tokens} / ${CONTROL_TOKEN_LIMIT} トークン・${tools.length} 本`);
   }
 
   // ---- T6 伏せ字: 秘密の目印を入れた依存で、全 read 操作を既定の引数で呼ぶ。返りに目印が出ない

@@ -30,7 +30,7 @@ export default async function(t) {
     t.ok('中継なしでは外部 MCP の案内を出さない', !helpers.externalMcp && !helpers.prompt.includes('m_'));
     for (const locale of ['ja', 'en']) {
       const guide = contextTools({...runtime, locale, servers: [{id:'external'}]});
-      t.ok(locale + ': 中継があると元の名前の見つけ方を案内する', guide.externalMcp.includes('ply_context') && guide.externalMcp.includes('m_') && guide.prompt.includes(guide.externalMcp));
+      t.ok(locale + ': 中継があると元の名前の見つけ方を案内する', guide.externalMcp.includes('pleiad_context') && guide.externalMcp.includes('m_') && guide.prompt.includes(guide.externalMcp));
     }
     t.ok('AGENTS の直接探索と CLAUDE import は一度だけ',helpers.prompt.split('ROOT_SENTINEL').length===2);
     t.ok('初期プロンプトには Skill 本文・子階層の指示を混ぜない',!helpers.prompt.includes('SKILL_BODY_SENTINEL')&&!helpers.prompt.includes('SCOPED_SENTINEL'));
@@ -75,11 +75,11 @@ export default async function(t) {
       Object.hasOwn(claudeQueryExtraArgs(compactCl),'replay-user-messages')
       &&!Object.hasOwn(claudeQueryExtraArgs(compactCl),'disable-slash-commands'));
     t.ok('Claude が自分で読む AGENTS.md も止める',cl.settings.claudeMdExcludes.includes('**/AGENTS.md'));
-    // MCP を Pleiad が担当する Claude の会話: Pleiad 自身が渡した MCP（委譲の ply_agents を含む）はネイティブ扱いしない
-    const passed=['host','ply_agents','ply_context'];
-    t.ok('Pleiad が渡した ply_agents・ply_context はネイティブ MCP と見なさない',unexpectedNativeMcp([{name:'host'},{name:'ply_agents'},{name:'ply_context'}],passed).length===0);
-    t.ok('止められなかったネイティブ MCP は名前で見つける',JSON.stringify(unexpectedNativeMcp([{name:'host'},{name:'ply_agents'},{name:'github'}],passed))==='["github"]');
-    t.ok('渡していない名前はネイティブとして見つける（ply_agents を渡さないターン）',JSON.stringify(unexpectedNativeMcp([{name:'host'},{name:'ply_agents'}],['host']))==='["ply_agents"]');
+    // MCP を Pleiad が担当する Claude の会話: Pleiad 自身が渡した MCP（委譲の pleiad_agents を含む）はネイティブ扱いしない
+    const passed=['host','pleiad_agents','pleiad_context'];
+    t.ok('Pleiad が渡した pleiad_agents・pleiad_context はネイティブ MCP と見なさない',unexpectedNativeMcp([{name:'host'},{name:'pleiad_agents'},{name:'pleiad_context'}],passed).length===0);
+    t.ok('止められなかったネイティブ MCP は名前で見つける',JSON.stringify(unexpectedNativeMcp([{name:'host'},{name:'pleiad_agents'},{name:'github'}],passed))==='["github"]');
+    t.ok('渡していない名前はネイティブとして見つける（pleiad_agents を渡さないターン）',JSON.stringify(unexpectedNativeMcp([{name:'host'},{name:'pleiad_agents'}],['host']))==='["pleiad_agents"]');
     // claude.mjs が渡す MCP と確認に使う名前が同じもの（plyServers。sdk 型は mcpServers、HTTP は --mcp-config のファイル）であること
     const claudeSource=await fs.readFile(new URL('../../core/backends/claude.mjs',import.meta.url),'utf8');
     t.ok('Claude は渡した mcpServers の名前で確認する',/mcpServers: sdkServers/.test(claudeSource)&&/'mcp-config': mcpFile\.file/.test(claudeSource)&&/unexpectedNativeMcp\(native, Object\.keys\(plyServers\)\)/.test(claudeSource));
@@ -114,7 +114,7 @@ export default async function(t) {
     t.ok('ターン終了後は接続口を失効',(await request('tools/list')).status===401);
     await bridge.dispose();
     connection=null;
-    host=await startServer({dataDir:path.join(tmp,'data'),env:{AGENT_HOST_BACKENDS:'fake'}});client=await open(host);
+    host=await startServer({dataDir:path.join(tmp,'data'),env:{PLEIAD_BACKENDS:'fake'}});client=await open(host);
     const none={sources:[],excludePaths:[]},kindAs=owner=>({owner,user:none,directory:none});
     const owners=async(value)=>{for(const kind of KINDS)await client.cmd('setContextSettings',{place:cwd,kind,value:typeof value==='function'?value(kind):value});};
     await owners(kindAs('ply'));
@@ -126,7 +126,7 @@ export default async function(t) {
     const next=await client.cmd('newSession',{cwd,backend:'fake'});await client.runTurn({...next,prompt:'echo:new'});
     t.ok('新しい会話から新しい担当に切り替わる',(await client.cmd('sessionContext',next)).owners.mcp==='native');
     client.close();await host.stop();client=null;host=null;
-    host=await startServer({dataDir:path.join(tmp,'data'),env:{AGENT_HOST_BACKENDS:'fake'}});client=await open(host);
+    host=await startServer({dataDir:path.join(tmp,'data'),env:{PLEIAD_BACKENDS:'fake'}});client=await open(host);
     t.ok('読み込み記録を再起動後に復元',(await client.cmd('sessionContext',session)).owners.mcp==='native');
     // 固定された会話と今のファイルの突き合わせ（会話の入口とコンテキスト画面の「変更あり」）
     await owners(kind=>kind==='instruction'?{owner:'ply',user:none,directory:{sources:['common'],excludePaths:[]}}:kindAs('native'));

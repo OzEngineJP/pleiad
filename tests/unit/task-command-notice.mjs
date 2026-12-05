@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { normalizeSdkMessage } from '../../core/backends/claude-normalize.mjs';
 import { commandActivity } from '../../core/backends/codex-background.mjs';
-import { normalizePlyInstructions, turnInstructions, withAdded } from '../../core/ply-instructions.mjs';
+import { normalizePlyInstructions, turnInstructions, withAdded } from '../../core/pleiad-instructions.mjs';
 import { agentT } from '../../core/i18n.mjs';
 import { readAgentTasks } from '../lib/data-store.mjs';
 
@@ -24,7 +24,7 @@ async function fixture(options = {}) {
     deliverCommand: async (task, command) => { f.notices.push({ task, command }); return f.outcome; },
     deliverSilence: async (task, minutes) => { f.silent.push({ task, minutes }); return 'ok'; }, ...options });
   f.manager = manager;
-  f.task = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'work', title: 'Build' });
+  f.task = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'work', title: 'Build' });
   await until(() => f.release);
   f.emit = event => manager.observe('child', event);
   f.sdk = message => normalizeSdkMessage(message).forEach(f.emit);
@@ -52,8 +52,8 @@ export default async function(t) {
     await f.tick(6); await until(() => f.notices.length === 2);
     await f.tick(30);
     t.ok('複数コマンドは個別に一度だけ通知し、子を止めない', f.notices.map(n => n.command.toolCallId).join() === 'a,b' && f.view().status === 'running');
-    const status = await f.manager.call('parent', 'ply_task_status', { taskId: f.task.taskId });
-    const list = await f.manager.call('parent', 'ply_task_list');
+    const status = await f.manager.call('parent', 'pleiad_task_status', { taskId: f.task.taskId });
+    const list = await f.manager.call('parent', 'pleiad_task_list');
     t.ok('status/listに本文・cwd・観測時間・開始の確かさ・経過を載せる', status.activeCommands[0].cwd === 'D:/agy'
       && status.activeCommands[0].observedAt === 0 && status.activeCommands[0].startedAt === null
       && !status.activeCommands[0].startKnown && list.tasks[0].activeCommands[1].elapsedMinutes === 29);
@@ -62,7 +62,7 @@ export default async function(t) {
       && !JSON.stringify(status).includes('another-secret'));
     for (const lang of ['en', 'ja']) {
       const text = agentT(lang, 'delegation.commandNotice', { taskId: f.task.taskId, noticeId: 'command-a', title: 'Build', command: 'npm test', minutes: 5 });
-      t.ok(`${lang}: 題・コマンド・分数・独立ID・確認と停止の手段`, ['Build', 'npm test', '5', 'command-a', 'ply_task_status', 'ply_task_cancel'].every(x => text.includes(x)));
+      t.ok(`${lang}: 題・コマンド・分数・独立ID・確認と停止の手段`, ['Build', 'npm test', '5', 'command-a', 'pleiad_task_status', 'pleiad_task_cancel'].every(x => text.includes(x)));
     }
     f.emit({ type: 'tool.result', id: 'a', text: 'DONE' });
     f.sdk({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'b', content: 'exit 0' }] } });
@@ -97,7 +97,7 @@ export default async function(t) {
     bg.release(); await until(() => bg.view().status === 'completed');
     await bg.tick(9); await sleep(25);
     t.ok('Codex: 既知の開始から数え、子の完了後も裏の端末を記録に残す', bg.view().activeCommands[0]?.startKnown && bg.view().activeCommands[0].elapsedMinutes === 5);
-    t.ok('Codex: 子が止まった後は長いコマンドを知らせない（止める口は ply_task_cancel に残る）', bg.notices.length === 1);
+    t.ok('Codex: 子が止まった後は長いコマンドを知らせない（止める口は pleiad_task_cancel に残る）', bg.notices.length === 1);
     bg.codex('item/completed', { item: { id: 'terminal', type: 'commandExecution' } });
     t.ok('Codex: ターン外の item/completed で閉じる', bg.view().activeCommands.length === 0);
   } finally { await bg.close(); }

@@ -14,7 +14,7 @@ const tools = (steps) => 'steps:' + JSON.stringify({ steps });
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-session-commands-'));
   // 上限 0.01 分（0.6 秒）・人へ知らせるまで 0.8 秒
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_SESSION_COMMAND_MINUTES: '0.01', AGENT_HOST_SESSION_COMMAND_FALLBACK_MS: '800' },
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_SESSION_COMMAND_MINUTES: '0.01', PLEIAD_SESSION_COMMAND_FALLBACK_MS: '800' },
     dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const c = await open({ ...server, autoAllow: true });
   const waits = async (sessionId) => (await c.cmd('invoke', { op: 'notifications.list', args: { filter: 'wait' } })).items.filter((x) => x.target.sessionId === sessionId);

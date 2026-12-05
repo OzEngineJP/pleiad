@@ -33,7 +33,7 @@ export default async function (t) {
   t.ok('Channels の既定の行き先は新しい移動を始めずに枠へ返す', defaultRoute.path.join('/') === 'bot/default' && events.filter(e => e.detail).length === 1);
   nav.dispose();
   t.ok('解除した移動口を呼んでも表示しない', await nav.applyRoute({ area: 'chats', path: [] }) === false);
-  t.ok('旧版の会話を枠の経路へ復元できる', readLegacyFrameRoute(memoryStorage({ 'agent-host-current': 's9' })).path[0] === 's9');
+  t.ok('旧版の会話を枠の経路へ復元できる', readLegacyFrameRoute(memoryStorage({ 'pleiad-current': 's9' })).path[0] === 's9');
   // ---- 形をまとめる
   const j = (v) => JSON.stringify(v);
   t.ok('会話（通知の target）は一時チャットのスレッド。発言へ送るなら uuid', j(toAddress({ sessionId: 's1', uuid: 'u1' })) === j({ channelId: HOME, sessionId: 's1', uuid: 'u1' }));
@@ -55,8 +55,8 @@ export default async function (t) {
 
   // ---- 読む
   t.ok('残したアドレスを読む', j(readAddress(memoryStorage({ [VIEW_KEY]: j({ channelId: 'c_1', threadId: 'p_0' }) }))) === j({ channelId: 'c_1', threadId: 'p_0' }));
-  t.ok('無ければ前の版の「開いていた会話」から', j(readAddress(memoryStorage({ 'agent-host-current': 's9' }))) === j({ channelId: HOME, sessionId: 's9' }));
-  t.ok('壊れていたら前の版の印へ・どちらも無ければ null', j(readAddress(memoryStorage({ [VIEW_KEY]: '{', 'agent-host-current': 's9' }))) === j({ channelId: HOME, sessionId: 's9' })
+  t.ok('無ければ前の版の「開いていた会話」から', j(readAddress(memoryStorage({ 'pleiad-current': 's9' }))) === j({ channelId: HOME, sessionId: 's9' }));
+  t.ok('壊れていたら前の版の印へ・どちらも無ければ null', j(readAddress(memoryStorage({ [VIEW_KEY]: '{', 'pleiad-current': 's9' }))) === j({ channelId: HOME, sessionId: 's9' })
     && readAddress(memoryStorage()) === null);
 
   // ---- go と note

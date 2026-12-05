@@ -1148,7 +1148,7 @@ export function createHistoryEvents({
     if (ev.type === 'conversationAutoCompaction') {
       const row = state.sessions.find(s => s.id === ev.sessionId);
       if (row) row.autoCompactionOff = ev.off;
-      if (ev.sessionId === state.current) document.dispatchEvent(new Event('ply-context-usage'));
+      if (ev.sessionId === state.current) document.dispatchEvent(new Event('pleiad-context-usage'));
       return true;
     }
     return false;

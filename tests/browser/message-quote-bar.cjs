@@ -1,7 +1,7 @@
 // playwright-cli -s=message-quote-bar run-code --filename=tests/browser/message-quote-bar.cjs
 // 発言の中の引用（Markdown の blockquote）が入力欄の引用と同じ左の縦線になっているか、本物のブラウザーの computed style で確かめる
 // （docs/design-system.md「4.5 会話」。規則の文字は tests/unit/composer-layout.mjs）。認証済みの、実データと分離した fake サーバーを開いてから実行する
-// （AGENT_HOST_BACKENDS=fake AGENT_HOST_DATA=<一時> AGENT_HOST_PORT=<空き> AGENT_HOST_LOCALE=ja で起動し、最初の案内は「あとで」）。
+// （PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<一時> PLEIAD_PORT=<空き> PLEIAD_LOCALE=ja で起動し、最初の案内は「あとで」）。
 //   1. 面・角丸・枠が無く、左に 2px の線（::before・--line-strong）と弱い字。会話の返答・あなたの吹き出し・Channels の投稿・スレッドの作業ログ
 //   2. 入れ子は 1 段ごとに 16px 右へ線が増え、入れ子の後の下に余白が溜まらない
 //   3. 吹き出しの中の線も --line-strong（青にしない）

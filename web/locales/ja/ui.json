@@ -647,10 +647,10 @@
       },
       "relay": {
         "url": "中継の URL",
-        "urlFromEnv": "環境変数 AGENT_HOST_RELAY_URL の値を使っています。",
+        "urlFromEnv": "環境変数 PLEIAD_RELAY_URL の値を使っています。",
         "secret": "登録用の秘密",
         "secretSaved": "保存済み（変えるときだけ入力）",
-        "secretFromEnv": "環境変数 AGENT_HOST_RELAY_SECRET の値を使っています。",
+        "secretFromEnv": "環境変数 PLEIAD_RELAY_SECRET の値を使っています。",
         "hostName": "ホスト名",
         "edit": "編集",
         "save": "保存",
@@ -1460,7 +1460,7 @@
         "agent": "このエージェントには入れない設定",
         "agentOnly": "このエージェントには入れない設定（{{agents}} だけ）",
         "routingOff": "委譲先の自動選択がオフなので入れていない",
-        "noBridge": "委譲の橋（ply_agents）を受け取らないエージェントなので入れていない"
+        "noBridge": "委譲の橋（pleiad_agents）を受け取らないエージェントなので入れていない"
       }
     },
     "amount": {

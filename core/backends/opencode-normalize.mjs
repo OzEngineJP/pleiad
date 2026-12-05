@@ -5,11 +5,11 @@ import { COMPUTER_TOOL_PREFIX, computerResult, computerFailed } from './computer
 import { MAX_RESULT_CHARS, cutText } from './shared.mjs';
 
 /** Pleiad の MCP のサーバー（OpenCode の MCP の設定のキー）。ツールの名前は `<サーバー>_<ツール>` で届く */
-export const PLY_SERVERS = ['ply_agents', 'ply_control', 'ply_computer', 'ply_browser', 'ply_context', 'ply_shell'];
+export const PLY_SERVERS = ['pleiad_agents', 'pleiad_control', 'pleiad_computer', 'pleiad_browser', 'pleiad_context', 'pleiad_shell'];
 
 /**
  * OpenCode のツールの名前 -> 表示の名前。Pleiad の MCP のツールは、Claude と同じ `mcp__<サーバー>__<ツール>` にそろえる
- * （ply_computer の結果の表示・委譲のツールの見分けがこの名前を見る。docs/specs/desktop.md「tool.start / tool.result」）
+ * （pleiad_computer の結果の表示・委譲のツールの見分けがこの名前を見る。docs/specs/desktop.md「tool.start / tool.result」）
  */
 export function toolName(name) {
   const raw = String(name ?? '');
@@ -20,7 +20,7 @@ export function toolName(name) {
 /** 発言の部品の本文（text・reasoning のうち、OpenCode が足した synthetic を除く） */
 const partText = (parts, type) => (parts ?? []).filter((p) => p?.type === type && !p.synthetic && !p.ignored).map((p) => p.text ?? '').join('');
 
-/** ツールの部品の結果。ply_computer は他のエージェントと同じく印の行から images と computer を作る */
+/** ツールの部品の結果。pleiad_computer は他のエージェントと同じく印の行から images と computer を作る */
 function toolResult(part, { full = false } = {}) {
   const state = part?.state ?? {};
   const isError = state.status === 'error';

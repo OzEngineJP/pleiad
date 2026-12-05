@@ -25,10 +25,10 @@ export default async function(t) {
   t.ok('Existing completed setup does not repeat', !shouldShowOnboarding({ agents, setupComplete: true }, ready));
   t.ok('Status errors do not count as unconfigured accounts', !shouldShowOnboarding({ agents, seen: true }, new Map([['fake', {error:'offline'}]])));
   t.ok('One ready account is sufficient', !shouldShowOnboarding({ agents: [...agents, {id:'other',installed:false}], seen:true }, ready));
-  const saved = process.env.AGENT_HOST_CLAUDE_BIN;
-  process.env.AGENT_HOST_CLAUDE_BIN = 'missing-ply-test-cli-912345';
+  const saved = process.env.PLEIAD_CLAUDE_BIN;
+  process.env.PLEIAD_CLAUDE_BIN = 'missing-ply-test-cli-912345';
   t.ok('Missing executable shows installation action', !cliCommand('claude') && !installation('claude').installed);
-  if (saved === undefined) delete process.env.AGENT_HOST_CLAUDE_BIN; else process.env.AGENT_HOST_CLAUDE_BIN = saved;
+  if (saved === undefined) delete process.env.PLEIAD_CLAUDE_BIN; else process.env.PLEIAD_CLAUDE_BIN = saved;
   let authResult = { loggedIn: true, email: 'test@example.invalid', authMethod: 'oauth' };
   let loginChild;
   const auth = createClaudeAuth(args => {
@@ -83,20 +83,20 @@ export default async function(t) {
 
   // installation() は **backend.id** で引かれる。実行ファイル名が agy でも、
   // 鍵を agy にすると INSTALL_URLS が引けず、インストール導線が一度も出ない
-  const savedAgy = process.env.AGENT_HOST_AGY_BIN;
-  process.env.AGENT_HOST_AGY_BIN = 'missing-ply-test-cli-912345';
+  const savedAgy = process.env.PLEIAD_AGY_BIN;
+  process.env.PLEIAD_AGY_BIN = 'missing-ply-test-cli-912345';
   try {
     const missingAgy = installation('antigravity');
     t.ok('Antigravity reports not installed under its backend id',
       missingAgy.installed === false && missingAgy.installUrl.includes('antigravity.google'),
       JSON.stringify(missingAgy));
   } finally {
-    if (savedAgy === undefined) delete process.env.AGENT_HOST_AGY_BIN;
-    else process.env.AGENT_HOST_AGY_BIN = savedAgy;
+    if (savedAgy === undefined) delete process.env.PLEIAD_AGY_BIN;
+    else process.env.PLEIAD_AGY_BIN = savedAgy;
   }
   let server, client;
   try {
-    server = await startServer({ dataDir: dir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+    server = await startServer({ dataDir: dir, env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open(server);
     t.ok('Setup initially incomplete', !(await client.cmd('onboardingStatus')).setupComplete);
     await client.cmd('onboardingSeen');
@@ -109,7 +109,7 @@ export default async function(t) {
     const noCwdResult = await client.cmd('completeSetup', { backend: 'fake' });
     t.ok('Setup defaults to homedir when cwd omitted', noCwdResult.setupComplete && noCwdResult.cwd === os.homedir());
     client.close(); await server.stop();
-    server = await startServer({ dataDir: dir, env: { AGENT_HOST_BACKENDS: 'fake' } }); client = await open(server);
+    server = await startServer({ dataDir: dir, env: { PLEIAD_BACKENDS: 'fake' } }); client = await open(server);
     t.ok('Setup survives server restart and different port', (await client.cmd('onboardingStatus')).setupComplete);
     t.ok('First display survives restart', (await client.cmd('onboardingStatus')).seen);
   } finally { client?.close(); await server?.stop(); await fs.rm(dir, { recursive: true, force: true }); }

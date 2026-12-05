@@ -26,9 +26,9 @@ const START_POLL_MS = 100;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** 切り替え: 実行場所の置き場があり（保持役を使える配布版）、引き継ぎが有効で、AGENT_HOST_CHROME_LINK が off でないとき */
+/** 切り替え: 実行場所の置き場があり（保持役を使える配布版）、引き継ぎが有効で、PLEIAD_CHROME_LINK が off でないとき */
 export function chromeLinkEnabled({ runtimeRoot, handover, env = process.env, bootValue } = {}) {
-  const flag = String(bootValue ?? env.AGENT_HOST_CHROME_LINK ?? '').trim().toLowerCase();
+  const flag = String(bootValue ?? env.PLEIAD_CHROME_LINK ?? '').trim().toLowerCase();
   return Boolean(runtimeRoot) && Boolean(handover) && flag !== 'off';
 }
 

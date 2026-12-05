@@ -1,6 +1,6 @@
 // 起動時・接続時の画面の言語（web/index.html のインライン script・web/i18n.mjs・web/ui/data/frame-presentation.mjs）。
 //   - Plus のブラウザー版・リモートの窓（デスクトップ／モバイル／PC の窓）:
-//       明示的に保存された写し（agent-host-lang-source === 'explicit'）があればそれ。
+//       明示的に保存された写し（pleiad-lang-source === 'explicit'）があればそれ。
 //       自動で書いた値（source === 'auto'）や source の無い旧版の写し（クラウドの auto で en が書かれた状態を含む）は使わず、
 //       見る側の言語（Plus は ?lang → navigator.language、リモートの窓は navigator.language）で始める。
 //       ホストの ready.locale が auto（explicit === false）なら、ホストが en を返しても見る側の言語のままにし、古い写しを消す。
@@ -17,7 +17,7 @@ export const name = 'index-language';
 export const title = '起動時・接続時の言語（明示の写し・自動保存の扱い・ホスト auto での維持）';
 
 const html = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]).find(code => code.includes('agent-host-lang'));
+const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]).find(code => code.includes('pleiad-lang'));
 
 /** インライン script を、偽の document・localStorage・navigator で走らせ、<html lang> を返す */
 function startLang({ saved, source, plus = false, remote = false, embedded = false, language = 'en-US', search = '', storage = true }) {

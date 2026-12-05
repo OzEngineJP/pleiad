@@ -298,7 +298,7 @@ function runMainForRecovery({
     require: req,
     __dirname: desktopDir,
     __filename: path.join(desktopDir, 'main.cjs'),
-    process: { platform: 'linux', argv, env: { AGENT_HOST_HANDOVER: handover }, execPath: 'C:\\inst\\Ply.exe', resourcesPath: '' },
+    process: { platform: 'linux', argv, env: { PLEIAD_HANDOVER: handover }, execPath: 'C:\\inst\\Ply.exe', resourcesPath: '' },
     console: { ...console, warn: () => {}, error: (...args) => calls.errors.push(args.map(String).join(' ')) },
     Buffer, URL, setTimeout: vmSetTimeout, clearTimeout: vmClearTimeout, setInterval, clearInterval, queueMicrotask,
   }, { filename: path.join(desktopDir, 'main.cjs') });

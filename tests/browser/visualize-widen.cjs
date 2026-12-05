@@ -5,7 +5,7 @@
 // （headless では、別プロセスの iframe の上のポインターが親の :hover にならないことがある）。
 // 種を入れた fake サーバーを別ポート・別のデータ置き場で立ててから流す（実データには向けない）:
 //   node tests/browser/visualize-widen-seed.mjs <空のデータ置き場> <作業ディレクトリ>
-//   AGENT_HOST_BACKENDS=fake AGENT_HOST_DATA=<データ置き場> AGENT_HOST_PORT=7439 AGENT_HOST_TOKEN=visualize-widen-test AGENT_HOST_LOCALE=ja node core/server.mjs
+//   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<データ置き場> PLEIAD_PORT=7439 PLEIAD_TOKEN=visualize-widen-test PLEIAD_LOCALE=ja node core/server.mjs
 async (page) => {
   const HOME = 'http://127.0.0.1:7439/?token=visualize-widen-test';
   const ID = 'visualize-widen';

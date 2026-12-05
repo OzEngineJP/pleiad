@@ -25,8 +25,8 @@ export default async function (t) {
   const launcher = path.join(scratch, "launch-fake-codex.mjs");
   await fs.writeFile(launcher, `await import(${JSON.stringify(pathToFileURL(path.join(ROOT, "tests/lib/fake-codex.mjs")).href)});\n`);
   const api = await startFakeCompatApi({ keys: Object.values(KEYS), auth: "bearer", models: ["vendor/fake-large"] });
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake,codex",
-    AGENT_HOST_CODEX_BIN: `node "${launcher}"`, FAKE_CODEX_LOG: log, FAKE_CODEX_CONTROL: control, FAKE_CODEX_STRICT_PROVIDER: "1" } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake,codex",
+    PLEIAD_CODEX_BIN: `node "${launcher}"`, FAKE_CODEX_LOG: log, FAKE_CODEX_CONTROL: control, FAKE_CODEX_STRICT_PROVIDER: "1" } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const cmd = (command, args) => c.cmd(command, args);
   const entries = async () => (await fs.readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map(l => JSON.parse(l));

@@ -1,12 +1,12 @@
 // playwright-cli run-code --filename=tests/browser/setting-approval.cjs
 // 設定の変更の承認カード（docs/design-system.md「設定の変更の承認カード」）を、本物の経路で実ブラウザーに出して確かめる:
-// fake の会話（承認モード「都度確認」）が `control:` の台本で ply_control の set_setting を呼ぶ → サーバーが会話に承認カード（permission の settingChange）を出し、
+// fake の会話（承認モード「都度確認」）が `control:` の台本で pleiad_control の set_setting を呼ぶ → サーバーが会話に承認カード（permission の settingChange）を出し、
 // 呼び出しは待たずに承認待ち（status: pending）で返ってターンが終わる → 会話の単独のカード（見出し・設定画面と同じ名前と値・理由・⚠・「拒否」と「変更を許可」だけ。
 // 稼働表示に「承認を待っている」を出さない）→ 許可で設定が変わってカードが 1 行に畳まれ、結果の通知（「設定の変更の結果（変更した）」の 1 行）が会話に届く。拒否も同じ。
 // 設定のほかの guarded の操作も同じカードで、見出し・項目名・許可のボタン・畳んだ 1 行が操作の言葉になる: 送り手より確認の少ない会話への送信
 // （sessions.send。「送信」「…別の会話にメッセージを送ろうとしています」「送信を許可」）と、会話のシェルでのコマンド（shell.run。「コマンド」「…コマンドを実行しようとしています」「実行を許可」）。
 // 認証済みで、案内を閉じた fake の会話（新しいセッション）から始める。サーバーは prefs.json に confirmAgentSites: true を入れておく
-// （AGENT_HOST_BACKENDS=fake AGENT_HOST_DATA=<一時ディレクトリ> AGENT_HOST_PORT=<空きポート> AGENT_HOST_LOCALE=ja node core/server.mjs）。
+// （PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<一時ディレクトリ> PLEIAD_PORT=<空きポート> PLEIAD_LOCALE=ja node core/server.mjs）。
 async page => {
   const later = page.locator('#closeOnboarding');
   if (await later.isVisible()) await later.click();

@@ -81,7 +81,7 @@ export default withReactHistory(function (t) {
     ['Grep', { pattern: 'x' }, false], ['Glob', { pattern: '*.js' }, false],
     ['WebFetch', { url: 'https://example.com' }, false], ['Agent', { prompt: 'look' }, false],
     ['mcp__x__unknown', { x: 1 }, false], ['arbitrary', {}, false],
-    ['mcp__ply_agents__ply_delegate', { task: 'look' }, false],
+    ['mcp__pleiad_agents__pleiad_delegate', { task: 'look' }, false],
   ];
   for (const [tool, input, initial] of matrix) {
     const c = renderToolCall(tool, input);

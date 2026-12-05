@@ -436,7 +436,7 @@ export default async function (t) {
     await agentMonitor.refresh();
     const usage = agentMonitor.snapshot();
     const [login, work, signedOut] = exposed.backends[0].accounts;
-    t.ok(`${id}: ply_usage と委譲の候補が登録アカウントの枠と未ログインを区別する`,
+    t.ok(`${id}: pleiad_usage と委譲の候補が登録アカウントの枠と未ログインを区別する`,
       login.account === 'login' && login.windows[0].usedPercent === 100 && work.windows[0].usedPercent === 15
       && signedOut.reason === 'no-login' && signedOut.runnable === false
       && usage[id].accounts.find(row => row.account === 'signed-out')?.runnable === false
@@ -903,7 +903,7 @@ export default async function (t) {
   const st = states.find(s => s.candidate === epCand);
   t.ok('候補の状態: 互換の候補は使える・使用量の窓は空・接続先の名前', st?.usable === true && st.deferred === false && st.endpoint === EP && st.endpointLabel === 'OpenRouter' && st.windows.length === 0, JSON.stringify(st));
   const pinned = pinnedRouting({ kind: 'implement', backend: 'codex', model: null, endpoint: EP, endpointLabel: 'OpenRouter' });
-  t.ok('名指し（ply_delegate の endpoint）の記録に接続先と名前', pinned.target.endpoint === EP && pinned.target.endpointLabel === 'OpenRouter' && pinned.target.account === null);
+  t.ok('名指し（pleiad_delegate の endpoint）の記録に接続先と名前', pinned.target.endpoint === EP && pinned.target.endpointLabel === 'OpenRouter' && pinned.target.account === null);
   t.ok('接続先の枠の鍵は公式のアカウントと重ならない', endpointSlot(EP) === `endpoint:${EP}`);
   }
 

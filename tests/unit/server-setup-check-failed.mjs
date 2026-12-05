@@ -20,7 +20,7 @@ export default async function (t) {
 ` : `#!/bin/sh
 exec "${process.execPath}" "${js}" "$@"
 `, { mode: 0o755 });
-    const server = await startServer({ dataDir: await fs.mkdtemp(path.join(scratch, "d-")), env: { AGENT_HOST_BACKENDS: "antigravity", AGENT_HOST_AGY_BIN: bin } });
+    const server = await startServer({ dataDir: await fs.mkdtemp(path.join(scratch, "d-")), env: { PLEIAD_BACKENDS: "antigravity", PLEIAD_AGY_BIN: bin } });
     const c = await open({ port: server.port, token: server.token, autoAllow: true });
     try { await fn(c); } finally { c.close(); await server.stop(); }
   };

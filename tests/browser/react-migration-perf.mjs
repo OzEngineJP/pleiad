@@ -32,7 +32,7 @@ if (trace) await mkdir(path.dirname(output), { recursive: true });
 const rig = await startRig({
   tag: 'react-perf', viewport, executablePath: process.env.PW_CHROMIUM ?? null,
   env: {
-    AGENT_HOST_LOCALE: 'en',
+    PLEIAD_LOCALE: 'en',
     PLEIAD_PERF_STAGE3_CONFIRMATIONS: stage3Confirmations ? '1' : '',
   },
 });
@@ -132,7 +132,7 @@ try {
       });
 
       await page.addInitScript(({ recordTrace, checkOnly }) => {
-        localStorage.setItem('agent-host-lang', 'en');
+        localStorage.setItem('pleiad-lang', 'en');
         window.perfTasks = [];
         if (!checkOnly) {
           performance.setResourceTimingBufferSize(2000);

@@ -185,11 +185,11 @@ export default async function (t) {
       stableCliEnv: { PLEIAD_CLI_EXEC: 'C:\\Ply.exe', PLEIAD_CLI_SCRIPT: 'C:\\r\\app\\bin\\pleiad.mjs', PLEIAD_CLI_ELECTRON: '1' } });
     t.ok('env: ELECTRON_RUN_AS_NODE を外す（素の Node で、会話のシェルへ漏らさない）', !('ELECTRON_RUN_AS_NODE' in env) && env.KEEP === 'yes');
     t.ok('env: PATH は元の Path のキーのまま先頭に agent-browser を足す（別名の PATH を足さない）', env.Path.startsWith('C:\\rt\\agent-browser\\k') && env.Path.endsWith('C:\\Windows') && !('PATH' in env));
-    t.ok('env: 無停止の更新・待ち受け・ポート・言語・ログ・実行場所・外の AI に貼る起動口', env.AGENT_HOST_HANDOVER === 'on' && env.AGENT_HOST_BIND === '127.0.0.1' && env.AGENT_HOST_PORT === '7421' && env.AGENT_HOST_SYSTEM_LOCALE === 'ja-JP'
-      && env.AGENT_HOST_SERVER_LOG === 'C:\\rt\\logs\\server.log' && env.AGENT_HOST_RUNTIME_ROOT === 'C:\\rt' && env.AGENT_HOST_RUNTIME_KEY === 'k' && env.PLEIAD_CLI_ELECTRON === '1');
-    t.ok('env: トークンは渡さなければ付けない（サーバーが決める）', !('AGENT_HOST_TOKEN' in env));
-    const handed = boot.serverEnv({ baseEnv: { AGENT_HOST_TOKEN: 'stale' }, root: 'r', key: 'k', logFile: 'l', port: 0, token: 'handed-over' });
-    t.ok('env: 前のサーバーのトークンを引き継ぐときは渡す・ポート 0 は 0（サーバーが決める）', handed.AGENT_HOST_TOKEN === 'handed-over' && handed.AGENT_HOST_PORT === '0');
+    t.ok('env: 無停止の更新・待ち受け・ポート・言語・ログ・実行場所・外の AI に貼る起動口', env.PLEIAD_HANDOVER === 'on' && env.PLEIAD_BIND === '127.0.0.1' && env.PLEIAD_PORT === '7421' && env.PLEIAD_SYSTEM_LOCALE === 'ja-JP'
+      && env.PLEIAD_SERVER_LOG === 'C:\\rt\\logs\\server.log' && env.PLEIAD_RUNTIME_ROOT === 'C:\\rt' && env.PLEIAD_RUNTIME_KEY === 'k' && env.PLEIAD_CLI_ELECTRON === '1');
+    t.ok('env: トークンは渡さなければ付けない（サーバーが決める）', !('PLEIAD_TOKEN' in env));
+    const handed = boot.serverEnv({ baseEnv: { PLEIAD_TOKEN: 'stale' }, root: 'r', key: 'k', logFile: 'l', port: 0, token: 'handed-over' });
+    t.ok('env: 前のサーバーのトークンを引き継ぐときは渡す・ポート 0 は 0（サーバーが決める）', handed.PLEIAD_TOKEN === 'handed-over' && handed.PLEIAD_PORT === '0');
     t.ok('env: PATH が無くても PATH に足す', boot.serverEnv({ baseEnv: {}, agentBrowserDir: 'D', root: 'r', key: 'k', logFile: 'l' }).PATH === `D${path.delimiter}`);
   }
 
@@ -306,8 +306,8 @@ export default async function (t) {
     const launched = calls.launched[0];
     t.ok('選ぶ: 居なければ実行場所の pleiad-node.exe で core\\server.mjs を起こす（モード・cwd つき）', startResult.attached === false && launched.mode === 'detached' && launched.nodeExe === runtime.nodeExe && launched.args.join() === path.join(runtime.appDir, 'core', 'server.mjs') && launched.cwd === 'C:\\home');
     t.ok('選ぶ: 起こす env に、ELECTRON_RUN_AS_NODE が無く、ポート・トークン・ログ・実行場所・agent-browser の PATH が入る',
-      !('ELECTRON_RUN_AS_NODE' in launched.env) && launched.env.AGENT_HOST_PORT === '7430' && launched.env.AGENT_HOST_TOKEN === 'handed-token' && launched.env.AGENT_HOST_SERVER_LOG === path.join(root, 'logs', 'server.log')
-      && launched.env.AGENT_HOST_RUNTIME_KEY === runtime.key && launched.env.Path.startsWith(runtime.agentBrowserDir) && launched.env.PLEIAD_CLI_EXEC === 'C:\\inst\\Ply.exe' && launched.env.AGENT_HOST_SYSTEM_LOCALE === 'ja-JP');
+      !('ELECTRON_RUN_AS_NODE' in launched.env) && launched.env.PLEIAD_PORT === '7430' && launched.env.PLEIAD_TOKEN === 'handed-token' && launched.env.PLEIAD_SERVER_LOG === path.join(root, 'logs', 'server.log')
+      && launched.env.PLEIAD_RUNTIME_KEY === runtime.key && launched.env.Path.startsWith(runtime.agentBrowserDir) && launched.env.PLEIAD_CLI_EXEC === 'C:\\inst\\Ply.exe' && launched.env.PLEIAD_SYSTEM_LOCALE === 'ja-JP');
     t.ok('選ぶ: 実行場所の組み立てに、配布物の resources と実行ファイルを渡す', calls.prepareOptions.resourcesPath === 'C:\\inst\\resources' && calls.prepareOptions.execPath === 'C:\\inst\\Ply.exe');
     startChoice.link.leave();
     await target.stop();
@@ -370,9 +370,9 @@ export default async function (t) {
     const root = tempDir();
     const logFile = boot.serverLogFile(root);
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ memoryLearnPaused: true }));
-    const baseEnv = { ...process.env, AGENT_HOST_DATA: dataDir, AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_ROUTING_USAGE: 'off', AGENT_HOST_OPENROUTER_API: 'http://127.0.0.1:9',
-      AGENT_HOST_WORKTREES: 'off', AGENT_HOST_LOCALE: 'ja' };
-    delete baseEnv.AGENT_HOST_TOKEN;
+    const baseEnv = { ...process.env, AGENT_HOST_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'off', PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9',
+      PLEIAD_WORKTREES: 'off', PLEIAD_LOCALE: 'ja' };
+    delete baseEnv.PLEIAD_TOKEN;
     let pid = null;
     try {
       const env = boot.serverEnv({ baseEnv, root, key: 'test-1.0.0', logFile, port: 0 });

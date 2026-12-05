@@ -40,7 +40,7 @@ export default async function (t) {
   for (const uid of [UID, UID2]) {
     plus.state.accounts[uid] = { uid, email: 'user@example.com', provider: 'test', status: 'plus', plan: { id: 'plus', name: 'Plus' }, limits: null, usage: null, sync: {} };
   }
-  const config = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: path.join(tmp, 'cfg'), appVersion: 'test' });
+  const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir: path.join(tmp, 'cfg'), appVersion: 'test' });
   const put = async (file, data) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, data); };
   const exists = p => fs.stat(p).then(() => true, () => false);
   const engines = [];

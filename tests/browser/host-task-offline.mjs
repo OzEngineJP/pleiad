@@ -47,7 +47,7 @@ let host = null, term = null, ch = null, ct = null, browser = null;
 
 try {
   // ---- ホストを有効にして、端末（デスクトップ版の資格）をペアリングする
-  host = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: hostDir, timeoutMs: 30_000 });
+  host = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: hostDir, timeoutMs: 30_000 });
   ch = await open({ port: host.port, token: host.token });
   const hostCmd = (command, args = {}) => within(ch.cmd(command, args), 15_000, `ホストの ${command}`);
   await hostCmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${relayAddr.port}`, enrollSecret: SECRET, enabled: true, hostName: 'desk-test' });
@@ -63,7 +63,7 @@ try {
   const hostId = rec.hostId;
 
   // ---- 端末のローカルのサーバーを main の身代わり付きで起こす
-  term = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir }, dataDir: termDir, entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'), timeoutMs: 60_000 });
+  term = await startServer({ env: { PLEIAD_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir }, dataDir: termDir, entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'), timeoutMs: 60_000 });
   ct = await open({ port: term.port, token: term.token });
   const termCmd = (command, args = {}) => within(ct.cmd(command, args), 15_000, `端末の ${command}`);
   await termCmd('authLogin', { backend: 'fake' });
@@ -71,13 +71,13 @@ try {
   const tRows = () => termCmd('agentTasks');
   await until(async () => (await termCmd('running')).remoteHosts?.[hostId]?.online === true, 30_000, 'ホストの線が ready');
 
-  // ---- ply_delegate で 2 つ任せる: 走り続ける依頼（Markdown 入り）と、すぐ終わる依頼（結果が Markdown）
+  // ---- pleiad_delegate で 2 つ任せる: 走り続ける依頼（Markdown 入り）と、すぐ終わる依頼（結果が Markdown）
   // 完了通知で始まった依頼元のターンが走っている間は、同じ会話に次のターンを始められない（切り替え中）。空くまで待ってやり直す
   const delegate = async (sessionId, args) => {
     for (let i = 0; ; i++) {
       try {
         const from = ct.mark();
-        const r = await ct.runTurn({ ...(sessionId ? { sessionId } : { backend: 'fake', cwd: ROOT }), prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: args }) }, { ms: 60_000 });
+        const r = await ct.runTurn({ ...(sessionId ? { sessionId } : { backend: 'fake', cwd: ROOT }), prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: args }) }, { ms: 60_000 });
         if (!r.events.some(e => e.type === 'tool.result')) {
           await ct.waitFor(e => e.type === 'tool.result', { from, ms: 30_000 });
           return ct.turnResult(from, { sessionId: r.sessionId });
@@ -86,7 +86,7 @@ try {
       }
       catch (e) {
         if (i < 40 && /切り替え中/.test(e.message)) { await sleep(250); continue; }
-        e.message = `ply_delegate ${JSON.stringify(args).slice(0, 80)}: ${e.message}`;
+        e.message = `pleiad_delegate ${JSON.stringify(args).slice(0, 80)}: ${e.message}`;
         throw e;
       }
     }
@@ -108,7 +108,7 @@ try {
   // ---- 実ブラウザーで依頼元の会話を開き、作業の詳細を見る
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: 'light', locale: 'ja-JP' });
-  await ctx.addInitScript(sid => { try { localStorage.setItem('agent-host-current', sid); } catch {} }, sid);
+  await ctx.addInitScript(sid => { try { localStorage.setItem('pleiad-current', sid); } catch {} }, sid);
   const page = await ctx.newPage();
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));

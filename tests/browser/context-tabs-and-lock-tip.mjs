@@ -88,14 +88,14 @@ try {
   server = await startServer({
     dataDir: path.join(dataDir, 'data'),
     env: {
-      AGENT_HOST_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok',
+      PLEIAD_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok',
       USERPROFILE: home, HOME: home,
       PLEIAD_SCAN_HOME: home,
       CODEX_HOME: path.join(home, '.codex'),
       CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-      AGENT_HOST_GROK_HOME: path.join(home, '.grok'),
+      PLEIAD_GROK_HOME: path.join(home, '.grok'),
       ...bins,
-      AGENT_HOST_GROK_BIN: grokStub,
+      PLEIAD_GROK_BIN: grokStub,
     },
   });
 
@@ -171,7 +171,7 @@ try {
     await page.addInitScript(() => {
       if (!sessionStorage.getItem('__plyTabCleared')) {
         sessionStorage.setItem('__plyTabCleared', '1');
-        localStorage.removeItem('ply-context-tab');
+        localStorage.removeItem('pleiad-context-tab');
         localStorage.removeItem('ply-session-context-tab');
       }
     });
@@ -256,7 +256,7 @@ try {
     await page.locator('#cx-tab-mcp').click();
     const afterSwitch = await page.evaluate(() => ({
       scrollTop: document.querySelector('.settings-content').scrollTop,
-      stored: localStorage.getItem('ply-context-tab'),
+      stored: localStorage.getItem('pleiad-context-tab'),
     }));
     await page.setViewportSize({ width: 1280, height: 820 });
     check(afterSwitch.scrollTop === 0 && afterSwitch.stored === 'mcp', 'タブ切替で親スクロールが 0 に戻り、最後のタブを localStorage に覚える', afterSwitch);
@@ -684,12 +684,12 @@ try {
   lkServer = await startServer({
     dataDir: path.join(lkRoot, 'data'),
     env: {
-      AGENT_HOST_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok',
+      PLEIAD_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok',
       USERPROFILE: lkHome, HOME: lkHome, PLEIAD_SCAN_HOME: lkHome,
       CODEX_HOME: path.join(lkHome, '.codex'), CLAUDE_CONFIG_DIR: path.join(lkHome, '.claude'),
-      AGENT_HOST_GROK_HOME: path.join(lkHome, '.grok'),
+      PLEIAD_GROK_HOME: path.join(lkHome, '.grok'),
       ...lkBins,
-      AGENT_HOST_GROK_BIN: lkGrokStub,
+      PLEIAD_GROK_BIN: lkGrokStub,
     },
   });
   lkClient = await open({ ...lkServer, autoAllow: true });
@@ -943,11 +943,11 @@ try {
   write(path.join(repoD, '.devin', 'mcp_config.json'), JSON.stringify({ mcpServers: { wsdup: { command: 'wsdup-ws' } } }));
   const dvBins = Object.fromEntries(['CLAUDE', 'CODEX', 'AGY', 'OPENCODE', 'GROK'].map(n => [`AGENT_HOST_${n}_BIN`, path.join(dvRoot, `no-such-${n.toLowerCase()}.exe`)]));
   const dvEnv = extra => ({
-    AGENT_HOST_BACKENDS: 'fake,claude,devin', USERPROFILE: dvHome, HOME: dvHome,
+    PLEIAD_BACKENDS: 'fake,claude,devin', USERPROFILE: dvHome, HOME: dvHome,
     CLAUDE_CONFIG_DIR: path.join(dvHome, '.claude'), CODEX_HOME: path.join(dvHome, '.codex'), DEVIN_CONFIG_HOME: dvConf,
     // 一覧の探索の home（tests/lib/server.mjs は既定でデータ置き場の scan-home にする）。Claude の .claude.json を出どころにして、Devin を外しても行が残るようにする
     PLEIAD_SCAN_HOME: dvHome,
-    AGENT_HOST_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`, ...dvBins, ...extra,
+    PLEIAD_DEVIN_BIN: `node "${path.join(ROOT, 'tests/lib/fake-devin.mjs')}"`, ...dvBins, ...extra,
   });
   const dvRow = (page, name) => page.locator(`#contextPanel [data-kind=mcp] .cx-row[data-key="${name}"]`);
   const dvCell = (page, name) => dvRow(page, name).locator('.cx-ag[data-agent="devin"]');
@@ -1080,8 +1080,8 @@ try {
     await dvServer.stop();
     dvServers.length = 0;
 
-    // ---- 4c. リンクを作れない PC（AGENT_HOST_FAKE_NO_LINKS=1）: Devin の自分の名前は鍵（nolinks）と理由の文
-    const nlServer = await startServer({ dataDir: path.join(dvRoot, 'data-nolinks'), env: dvEnv({ AGENT_HOST_FAKE_NO_LINKS: '1' }) });
+    // ---- 4c. リンクを作れない PC（PLEIAD_FAKE_NO_LINKS=1）: Devin の自分の名前は鍵（nolinks）と理由の文
+    const nlServer = await startServer({ dataDir: path.join(dvRoot, 'data-nolinks'), env: dvEnv({ PLEIAD_FAKE_NO_LINKS: '1' }) });
     dvServers.push(nlServer);
     const nlClient = await open({ ...nlServer, autoAllow: true });
     dvClients.push(nlClient);

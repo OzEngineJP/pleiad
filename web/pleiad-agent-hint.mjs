@@ -1,5 +1,5 @@
 // エージェントを選ぶ一覧に出す、Pleiad Agent の案内（web/composer-controls.mjs の agent の面）。
-// PC のホストは AGENT_HOST_BACKENDS に pleiad-agent を書いたときだけ Pleiad Agent を登録する（core/backends/agents.mjs の
+// PC のホストは PLEIAD_BACKENDS に pleiad-agent を書いたときだけ Pleiad Agent を登録する（core/backends/agents.mjs の
 // DEFAULT_AGENT_IDS）。環境変数の説明は画面に置かず文書（docs/specs/host.md）に置く。
 //   Plus のブラウザーの PC の窓の中（クラウドを使えるアカウント）: 「クラウドで開く」（土台のクラウドを前に出す。読み込み直さない）
 //   Plus のブラウザーの PC の窓の中（クラウドを使えないアカウント）: 何も出さない（案内しても、次の一手が無い）

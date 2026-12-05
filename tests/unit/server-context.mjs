@@ -31,7 +31,7 @@ export default async function (t) {
     const nativeFiles = ['AGENTS.md', '.mcp.json', '.codex/config.toml'].map(file => path.join(cwd, file));
     const nativeBefore = await Promise.all(nativeFiles.map(file => fs.readFile(file)));
 
-    host = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+    host = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open(host);
 
     // ---- 即時保存。指示は Pleiad（この場所の AGENTS.md だけ）、MCP は Pleiad（この場所の .mcp.json の fixture だけ）
@@ -156,7 +156,7 @@ export default async function (t) {
     const ask = (extra = {}) => `context:${JSON.stringify({ name: 'instructions_for_path', arguments: { id: path.join(dedup, 'sub', 'x.ts'), ...extra } })}`;
     const said = r => r.events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
     const fetchSub = async (s, extra) => said(await client.runTurn({ ...s, prompt: ask(extra) }, { ms: 60_000 }));
-    // 会話の言語は日本語（テストは AGENT_HOST_LOCALE=ja）。英語の会話では 'Already provided in this conversation: '（tests/unit/i18n-agent.mjs）
+    // 会話の言語は日本語（テストは PLEIAD_LOCALE=ja）。英語の会話では 'Already provided in this conversation: '（tests/unit/i18n-agent.mjs）
     const isShort = text => text.startsWith('この会話で渡し済み: ') && !text.includes('DEDUP_SUB');
     const dd = await client.cmd('newSession', { cwd: dedup, backend: 'fake' });
     t.ok('初回は子階層の指示の本文を渡す', (await fetchSub(dd)).includes('DEDUP_SUB'));

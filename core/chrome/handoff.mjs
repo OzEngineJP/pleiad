@@ -2,7 +2,7 @@
 //   - 接続の案内（connect）: Chrome の許可の確認を待つ。中継（core/chrome/relay.mjs）が、接続が無いまま 20 秒抱えるときに出す。
 //     Chrome の状態 A〜D（setup / consent / permission / denied）はカードの中身として写し、つながったら決着する。
 //     確認なしのモードの会話（autoConsent）は Pleiad の中の許可（consent）を飛ばす。トグル（setup）はどのモードでも人が「オンにしてつなぐ」を押す
-//   - 人への依頼（ask）: ログイン・CAPTCHA・2 段階認証・支払いなど。ply_browser の hand_to_user から出す。
+//   - 人への依頼（ask）: ログイン・CAPTCHA・2 段階認証・支払いなど。pleiad_browser の hand_to_user から出す。
 //     「PC で操作する」→「Claude に戻す」は core/chrome/control.mjs が持ち、ここは control の変化を見て決着させる。
 //     「この端末で操作する」・映像に触れたは、タブの持ち手（core/chrome/tab-holder.mjs）が人になる。
 //     持ち手の変化（useHolders）も見て、人の操作のタブがあれば「あなたが操作中」、全部 AI に戻ったら（「Claude に戻す」の releaseAll）決着させる
@@ -74,7 +74,7 @@ export function createChromeHandoffs({ askPermission, connection, control: initi
       operating: false, window: { url: null, title: null }, early: null, startedAt: now().getTime() };
     open.set(sessionId, h);
     h.answer = askPermission({
-      kind: 'tool', toolName: 'ply_browser', input: { reason, message }, title: titleFor({ reason, message, sessionId }), sessionId,
+      kind: 'tool', toolName: 'pleiad_browser', input: { reason, message }, title: titleFor({ reason, message, sessionId }), sessionId,
       browserHandoff: { ...browserHandoff, windowTitle: null, by: null },
       outlivesTurn: true,
       signal: turnSignal(sessionId),

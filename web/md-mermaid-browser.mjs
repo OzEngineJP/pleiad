@@ -3,7 +3,7 @@ import { startMermaidSandbox } from './md-mermaid-sandbox.mjs';
 import { renderMermaidDiagram } from './md-mermaid.mjs';
 
 // i18n-dynamic: timeline.md.mermaid.
-const MESSAGE = 'ply-md-mermaid';
+const MESSAGE = 'pleiad-md-mermaid';
 const libraryUrl = new URL('./vendor/mermaid/mermaid-12.4.0.min.js', import.meta.url);
 const cache = new Map();
 const pending = new Map();

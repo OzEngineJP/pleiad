@@ -1,7 +1,7 @@
 // 設定 › Pleiad Plus の「同期」（web/plus-sync.mjs）。実ブラウザーで、偽の Plus（tests/lib/fake-plus.mjs）を相手に
 // 本物の同期のエンジンを回して、状態ごとの中身・スイッチ・やり直しの確かめ・競合の行を見る。
 // 偽の Plus は券の口の無い前の版の api のふり（noTickets）。鍵の受け渡しの承認（v2）の画面は tests/browser/plus-sync-admission.mjs が見る。
-// AGENT_HOST_OS_OPEN=dry で「フォルダーを開く」は窓を開かずに成功する。
+// PLEIAD_OS_OPEN=dry で「フォルダーを開く」は窓を開かずに成功する。
 // 実行: node tests/browser/plus-sync.mjs   （PLUS_SYNC_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
 import fs from 'node:fs';
 import os from 'node:os';
@@ -70,7 +70,7 @@ try {
   fs.writeFileSync(path.join(conflictDir, 'settings_locale.json'), '{"locale":"en"}');
 
   server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, AGENT_HOST_OS_OPEN: 'dry',
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, PLEIAD_OS_OPEN: 'dry',
       HOME: dataDir, USERPROFILE: dataDir, CLAUDE_CONFIG_DIR: path.join(dataDir, 'claude'), CODEX_HOME: path.join(dataDir, 'codex') } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   await signInToFakeAgent(server);
@@ -195,7 +195,7 @@ try {
   ok('idle: 「同期済み」と「今すぐ同期」を表示し、リセットは出さない', idleTx.includes('今すぐ同期') && !idleTx.includes('同期をリセット'), idleTx);
   ok('競合の写し 1 件: 行と「フォルダーを開く」と 30 日', idleTx.includes('1 件の古い方を残しました') && idleTx.includes('フォルダーを開く') && idleTx.includes('30 日で消えます'), idleTx);
   await shots(page, 'idle-conflicts');
-  // 「フォルダーを開く」（AGENT_HOST_OS_OPEN=dry で成功。失敗の文言が出ないことだけ見る）
+  // 「フォルダーを開く」（PLEIAD_OS_OPEN=dry で成功。失敗の文言が出ないことだけ見る）
   await page.locator('#plusSyncSection button:has-text("フォルダーを開く")').click();
   await page.waitForTimeout(500);
   ok('「フォルダーを開く」: 失敗の文言は出ない', !(await syncText(page)).includes('変えられませんでした'));
@@ -244,12 +244,12 @@ try {
 
   await ctx.close();
 
-  // ---- 英語の画面。言語はサーバーの ready.locale が決めるので、AGENT_HOST_LOCALE=en で立て直す（dataDir は同じ: ログインを引き継ぐ） ----
+  // ---- 英語の画面。言語はサーバーの ready.locale が決めるので、PLEIAD_LOCALE=en で立て直す（dataDir は同じ: ログインを引き継ぐ） ----
   {
     await server.stop();
     server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-      env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, AGENT_HOST_OS_OPEN: 'dry',
-        HOME: dataDir, USERPROFILE: dataDir, CLAUDE_CONFIG_DIR: path.join(dataDir, 'claude'), CODEX_HOME: path.join(dataDir, 'codex'), AGENT_HOST_LOCALE: 'en' } });
+      env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, PLEIAD_OS_OPEN: 'dry',
+        HOME: dataDir, USERPROFILE: dataDir, CLAUDE_CONFIG_DIR: path.join(dataDir, 'claude'), CODEX_HOME: path.join(dataDir, 'codex'), PLEIAD_LOCALE: 'en' } });
     await signInToFakeAgent(server);
     const url2 = `http://127.0.0.1:${server.port}/?token=${server.token}`;
     const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: 'light', locale: 'en-US' });

@@ -1,7 +1,7 @@
 // 段階 1 の 1-7 の実機の確認用の入口（試験用のインストーラーだけに入る。本物の配布物は package.json の main が desktop/main.cjs のまま）。
 // 本物の desktop/main.cjs を、利用者のインストール版と重ならないデータ置き場・実行場所・userData・AUMID で動かす。
 // NSIS が更新後に起こす main は explorer の環境で動き、環境変数を渡せないので、設定は %LOCALAPPDATA%\pleiad-zdtest\config.json から読む:
-//   { "env": { "AGENT_HOST_BACKENDS": "fake", ... } }   値が null の変数は外す。ここの値が環境変数より優先する
+//   { "env": { "PLEIAD_BACKENDS": "fake", ... } }   値が null の変数は外す。ここの値が環境変数より優先する
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,7 +14,7 @@ try { config = JSON.parse(fs.readFileSync(target('config.json'), 'utf8')); } cat
 // Pleiad のシェルから引き継がれた変数（別のサーバーのポート・制御の口）を外す
 for (const key of Object.keys(process.env)) if (/^(AGENT_HOST_|PLEIAD_|AGENT_BROWSER_)/.test(key)) delete process.env[key];
 const env = {
-  AGENT_HOST_DATA: target('data'), AGENT_HOST_RUNTIME_DIR: target('runtime'), AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_WORKTREES: 'off',
+  AGENT_HOST_DATA: target('data'), AGENT_HOST_RUNTIME_DIR: target('runtime'), PLEIAD_BACKENDS: 'fake', PLEIAD_WORKTREES: 'off',
   ...config.env,
 };
 for (const [key, value] of Object.entries(env)) { if (value === null) delete process.env[key]; else process.env[key] = String(value); }
@@ -50,8 +50,8 @@ if (config.debugPort) {
 }
 const note = (...parts) => { try { fs.appendFileSync(target('entry.log'), `${new Date().toISOString()} pid ${process.pid} ${parts.join(' ')}
 `); } catch { /* 記録できなくても動く */ } };
-note('start', process.execPath, process.argv.slice(1).join(' '), 'handover', process.env.AGENT_HOST_HANDOVER ?? '(default)', 'backends', process.env.AGENT_HOST_BACKENDS);
-console.warn('[zdtest] home', home, 'data', process.env.AGENT_HOST_DATA, 'runtime', process.env.AGENT_HOST_RUNTIME_DIR, 'handover', process.env.AGENT_HOST_HANDOVER ?? '(default)');
+note('start', process.execPath, process.argv.slice(1).join(' '), 'handover', process.env.PLEIAD_HANDOVER ?? '(default)', 'backends', process.env.PLEIAD_BACKENDS);
+console.warn('[zdtest] home', home, 'data', process.env.AGENT_HOST_DATA, 'runtime', process.env.AGENT_HOST_RUNTIME_DIR, 'handover', process.env.PLEIAD_HANDOVER ?? '(default)');
 if (config.debugPort) {
   const net = require('node:net');
   app.whenReady().then(() => setTimeout(() => {

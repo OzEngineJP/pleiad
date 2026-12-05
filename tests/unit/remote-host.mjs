@@ -48,7 +48,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-remote-')));
   const dataDir = path.join(scratch, 'data');
   let { relay, port: relayPort } = await within(startRelay(), 5000, '中継の起動');
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
   const c = await within(open({ port: server.port, token: server.token }), 10_000, 'サーバーへの接続');
   const cmd = (command, args = {}) => within(c.cmd(command, args), 15_000, `コマンド ${command}`);
   const devices = [];
@@ -110,13 +110,13 @@ export default async function (t) {
     devices.push(dA);
     t.ok('IK でつながり、HELLO にホスト名が来る', dA.hello.hostName === 'desk-test' && dA.hello.proto === 1);
     const direct = await fetch(`http://127.0.0.1:${server.port}/`, {
-      headers: { cookie: `agent_host_token=${encodeURIComponent(server.token)}` }, signal: AbortSignal.timeout(10_000),
+      headers: { cookie: `pleiad_token=${encodeURIComponent(server.token)}` }, signal: AbortSignal.timeout(10_000),
     });
     const index = Buffer.from(await direct.arrayBuffer());
     const root = await dA.get('/');
     t.ok('GET / でホストの画面が返る（トークンは接続口が付ける）',
       direct.ok && root.status === 200 && root.body.equals(index), `${root.status ?? 'reset ' + root.reset}`);
-    const withToken = await dA.get(`/?token=${server.token}`, { headers: { cookie: 'agent_host_token=wrong', authorization: 'Bearer x', origin: 'http://evil' } });
+    const withToken = await dA.get(`/?token=${server.token}`, { headers: { cookie: 'pleiad_token=wrong', authorization: 'Bearer x', origin: 'http://evil' } });
     t.ok('端末の Cookie・Authorization・Origin・?token= は捨て、Set-Cookie は返さない',
       withToken.status === 200 && !Object.keys(withToken.headers).some(k => k.toLowerCase() === 'set-cookie'), JSON.stringify(withToken.headers));
     const big = await dA.get('/client.mjs');

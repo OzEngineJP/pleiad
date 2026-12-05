@@ -20,7 +20,7 @@ const samePath = (a, b) => !!a && !!b && (process.platform === 'win32'
 
 /** 偽の家で tests/lib/test-env.mjs を読み込んだ結果を JSON で返す（最後に作った一時ディレクトリは自分で片付ける） */
 function probeTestEnv(fakeHome, extraEnv = {}, { touchStore = false } = {}) {
-  const env = { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome, AGENT_HOST_LOCALE: 'ja' };
+  const env = { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome, PLEIAD_LOCALE: 'ja' };
   delete env.AGENT_HOST_DATA;
   delete env.PLEIAD_DATA;
   delete env.PLEIAD_TEST_GUARD_HOME;

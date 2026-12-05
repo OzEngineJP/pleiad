@@ -1,4 +1,4 @@
-// 試験用の偽の Pleiad Plus。本物の api には送らない（AGENT_HOST_PLUS_API にこの URL を渡す）。
+// 試験用の偽の Pleiad Plus。本物の api には送らない（PLEIAD_PLUS_API にこの URL を渡す）。
 //   GET  /jwks            試験用の RSA 鍵（起動のたびに作る。Cache-Control: max-age 付き）
 //   GET  /.well-known/pleiad-keys  券の署名の公開鍵（Ed25519。起動のたびに作る。rotateTicketKey() で替えると生きている券が落ちる）
 //   GET  /v1/auth/config  state・token・minClient は state から変えられる。urls.login は /login、urls.refresh は /v1/token

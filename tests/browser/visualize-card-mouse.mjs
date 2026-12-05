@@ -1,6 +1,6 @@
 // 会話内の可視化カードの操作列を、実マウスで確かめる（指摘 4・P2）。
 //   - カードの iframe は隔離の origin（cross-origin）: その上では親の :hover が付かないので、
-//     枠の中の橋が送る「触れている」（ply-preview-point → .point）で操作列を出す
+//     枠の中の橋が送る「触れている」（pleiad-preview-point → .point）で操作列を出す
 //   - 実座標のクリックで「広げる」（その場で広げる）と「ページで開く」（右の欄へ）を別々に確かめる
 //   - キーボード（フォーカス + Enter）も変わらず動く
 // 実行: node tests/browser/visualize-card-mouse.mjs
@@ -55,7 +55,7 @@ window.opened = [];
 configureIsolatedOrigin({ port: ${isolated.port} });
 configureVisualizationTabs({ sessionId: () => 'one', connected: () => true, openTab: args => window.opened.push(args) });
 window.locationReports = [];
-addEventListener('message', event => { if (event.data?.type === 'ply-preview-location') window.locationReports.push(event.data); });
+addEventListener('message', event => { if (event.data?.type === 'pleiad-preview-location') window.locationReports.push(event.data); });
 const card = createThreadPresentation(document.querySelector('#thread')).present({ kind:'visualization', caption:'chart', content:'<p>chart</p>', bundle:${JSON.stringify({ hash: bundle.hash, entry: 'chart.html' })}, path:${JSON.stringify(entry)} }, false);
 document.querySelector('#body').append(card);
 window.card = card;

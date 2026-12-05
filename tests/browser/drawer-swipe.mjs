@@ -14,7 +14,7 @@ let server, browser, ws;
 const results = [];
 const check = (ok, label, detail = '') => { if (!ok) throw new Error(`${label} ${JSON.stringify(detail)}`); results.push(label); };
 try {
-  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   ws = await open({ port: server.port, token: server.token });
   await ws.cmd('authLogin', { backend: 'fake' });
   await ws.cmd('completeSetup', { backend: 'fake', cwd: scratch });

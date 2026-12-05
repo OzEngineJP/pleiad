@@ -21,7 +21,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   }
   await page.addInitScript(id => {
     if (window !== window.top) return;
-    localStorage.setItem('agent-host-current', id);
+    localStorage.setItem('pleiad-current', id);
     window.childPaintedInMain = false;
     new MutationObserver(() => {
       if (document.getElementById('thread')?.textContent.includes('Delegated conversation message')) window.childPaintedInMain = true;

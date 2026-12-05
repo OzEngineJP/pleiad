@@ -131,9 +131,9 @@ export const settings = [
   defineSetting({ key: 'effort', summary: S('effort'), risk: 'write', riskReason: `The default thinking depth for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('effort'),
     ...plainPref('effort', (ctx, v) => { if (typeof v !== 'string' || !/^[a-z]{0,20}$/.test(v)) throw invalid(ctx, `effort: ${String(v).slice(0, 40)}`); return v; }) }),
-  // エージェントのシェルのツール。エージェントごとに native（エージェントのもの）か ply（Pleiad の ply_shell だけ）。渡した分を重ねる。
-  // null で全部を既定（エージェントの記述の shellDefault）に戻す。ply_shell も会話の承認モードで聞くので、どちらへ替えても関所は緩まない
-  defineSetting({ key: 'shellTool', summary: S('shellTool'), risk: 'write', riskReason: `Which shell tool each agent uses: its own, or Pleiad's ply_shell, which asks for approval under the same approval modes. ${PICK_ABOUT}`,
+  // エージェントのシェルのツール。エージェントごとに native（エージェントのもの）か ply（Pleiad の pleiad_shell だけ）。渡した分を重ねる。
+  // null で全部を既定（エージェントの記述の shellDefault）に戻す。pleiad_shell も会話の承認モードで聞くので、どちらへ替えても関所は緩まない
+  defineSetting({ key: 'shellTool', summary: S('shellTool'), risk: 'write', riskReason: `Which shell tool each agent uses: its own, or Pleiad's pleiad_shell, which asks for approval under the same approval modes. ${PICK_ABOUT}`,
     prefKeys: ['shellTool'], schema: z.record(z.string(), z.enum(['native', 'ply'])), default: {}, read: async (ctx) => (await prefs(ctx)).shellTool ?? {},
     normalize: async (ctx, v) => {
       if (v === null) return { after: null };
@@ -298,7 +298,7 @@ export const settings = [
       catch (e) { const why = e instanceof RoutingSettingsError ? t(`routing.settings.${e.code}`, e.detail) : String(e?.message ?? e); throw invalid(ctx, why, why); }
     },
     write: (ctx, arg) => ctx.writes.routing(arg.patch) }),
-  // action は save / toggle / delete / reset / order（core/ply-instructions.mjs の changePlyInstructions）。読むのは項目の一覧
+  // action は save / toggle / delete / reset / order（core/pleiad-instructions.mjs の changePlyInstructions）。読むのは項目の一覧
   defineSetting({ key: 'plyInstructions', sync: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
     default: [], read: (ctx) => ctx.plyInstructions?.(),
     normalize: (ctx, action) => {

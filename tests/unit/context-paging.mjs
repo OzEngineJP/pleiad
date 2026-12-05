@@ -110,12 +110,12 @@ export default async function (t) {
       }
       for (const kind of ['resources', 'prompts']) {
         const response = await rpc(`${kind}/list`);
-        t.ok(`${kind}/list: 成功した MCP の一覧を返す`, response.result?.[kind]?.map(x => x.name).join() === (kind === 'prompts' ? 'ply-mcp:c789:healthy' : 'healthy'), JSON.stringify(response));
+        t.ok(`${kind}/list: 成功した MCP の一覧を返す`, response.result?.[kind]?.map(x => x.name).join() === (kind === 'prompts' ? 'pleiad-mcp:c789:healthy' : 'healthy'), JSON.stringify(response));
         const toolResult = (await rpc('tools/call', { name: `mcp_${kind}`, arguments: {} })).result;
         t.ok(`mcp_${kind}: 成功した MCP の一覧を返す`, !toolResult.isError && toolResult.content[0].text.includes('healthy'), JSON.stringify(toolResult));
       }
       t.ok('失敗した MCP の行に理由を残す', pagingRow.status === 'failed' && NOT_ADVANCING.test(pagingRow.reason) && failedRow.status === 'failed' && Boolean(failedRow.reason));
-      for (const [method, params] of [['resources/read', { uri: 'ply-mcp:b456:fixture%3A%2F%2Fhidden-argument' }], ['prompts/get', { name: 'ply-mcp:b456:hidden-argument' }]]) {
+      for (const [method, params] of [['resources/read', { uri: 'pleiad-mcp:b456:fixture%3A%2F%2Fhidden-argument' }], ['prompts/get', { name: 'pleiad-mcp:b456:hidden-argument' }]]) {
         const { error } = await rpc(method, params);
         t.ok(`${method}: 対象 MCP の名前つきでエラーを返す`, error?.code === -32602 && error.message.includes('b456') && !error.message.includes('upstream-secret'), JSON.stringify(error));
       }

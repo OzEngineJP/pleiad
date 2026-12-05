@@ -13,7 +13,7 @@ export const title = 'runTurn は開始の受理と自分のターンの終わ�
 
 export default async function (t) {
   // 同じ会話の前のターンが終わってから、今回の開始要求への返事が届く順を固定する。
-  // 完了通知と ply_task_send が重なると、この順で拒否が成功に見えることがある。
+  // 完了通知と pleiad_task_send が重なると、この順で拒否が成功に見えることがある。
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise(resolve => wss.once('listening', resolve));
   wss.on('connection', ws => {
@@ -70,7 +70,7 @@ export default async function (t) {
   }
 
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-runturn-'));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data') });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data') });
   const c = await open(server);
   try {
     const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: 'hello' });

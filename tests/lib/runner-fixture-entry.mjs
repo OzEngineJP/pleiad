@@ -3,7 +3,7 @@
 //   RUNNER_FIXTURE_WEIGHTS  時間の重み（既定 tests/lib/runner-fixtures/weights.json）
 //   RUNNER_FIXTURE_LOCK   1 のときだけ、重い処理の鍵を tests/run.mjs と同じに扱う（tests/unit/heavy-lock.mjs が、鍵の置き場を一時にして試す）。
 //                         無いときは鍵を取らない。この入口は全部の試験（鍵を持つ親）の中の runner-contract からも走るので、取ると、枠を持つ親の中でもう 1 つ枠を待って止まる
-process.env.AGENT_HOST_LOCALE ||= "ja";
+process.env.PLEIAD_LOCALE ||= "ja";
 import * as testEnv from "./test-env.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

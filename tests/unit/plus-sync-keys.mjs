@@ -25,7 +25,7 @@ export default async function (t) {
   const account = uid => {
     plus.state.accounts[uid] = { uid, email: 'user@example.com', provider: 'test', status: 'plus', plan: { id: 'plus', name: 'Plus' }, limits: null, usage: null, sync: {} };
   };
-  const config = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: path.join(scratch, 'cfg'), appVersion: 'test' });
+  const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir: path.join(scratch, 'cfg'), appVersion: 'test' });
 
   /** 台帳に載ったホスト 1 台（自分の secret-store・keys）。syncPublicKey は keys の公開鍵 */
   async function makeHost(uid, label, { wrapClient } = {}) {

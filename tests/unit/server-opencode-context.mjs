@@ -1,9 +1,9 @@
-// OpenCode に Pleiad が担当するコンテキスト（指示・Skills・外部 MCP の中継。ply_context）を渡す（core/backends/opencode-context.mjs・opencode.mjs）。
+// OpenCode に Pleiad が担当するコンテキスト（指示・Skills・外部 MCP の中継。pleiad_context）を渡す（core/backends/opencode-context.mjs・opencode.mjs）。
 // 本物の OpenCode は使わない（tests/lib/fake-opencode.mjs。止め方の環境変数と、写した設定の置き場・渡し直した作業場所の設定を書き残させる）。
 // 本物の OpenCode がそれで指示・Skills・MCP を読まなくなることは、モデルへ送った要求を受けて確かめた（docs/specs/host.md「Pleiad 担当のコンテキスト」）。
 //   - エージェント任せの会話は共有のサーバー。Pleiad が担当するターンは、そのターンだけ専用のサーバーを起こし、終わったら止める
 //   - 専用のサーバー: 作業場所の設定を止め、設定の置き場は写したもの（担当の種類の AGENTS.md・skills・mcp を外す）。担当の種類に合わせて止め方の環境変数を足す
-//   - 指示と Skills の一覧は system に入り、ply_context のツール（Skill の本文・外部 MCP）を中継の口から呼べる
+//   - 指示と Skills の一覧は system に入り、pleiad_context のツール（Skill の本文・外部 MCP）を中継の口から呼べる
 //   - 担当の組み合わせ: エージェントに任せる指示ファイル・.opencode の Skills は絶対パスで渡し直す。MCP を任せれば作業場所の mcp を渡し直す
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -49,8 +49,8 @@ export default async function (t) {
     await write(path.join(cfg, 'opencode', 'agent', 'reviewer.md'), 'REVIEWER\n');
 
     host = await startServer({ dataDir, timeoutMs: 40_000, env: {
-      AGENT_HOST_BACKENDS: 'opencode', AGENT_HOST_OPENCODE_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-opencode.mjs')}"`,
-      AGENT_HOST_OPENCODE_DATA: path.join(tmp, 'oc-data'), FAKE_OPENCODE_LAUNCH_FILE: launchFile, XDG_CONFIG_HOME: cfg,
+      PLEIAD_BACKENDS: 'opencode', PLEIAD_OPENCODE_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-opencode.mjs')}"`,
+      PLEIAD_OPENCODE_DATA: path.join(tmp, 'oc-data'), FAKE_OPENCODE_LAUNCH_FILE: launchFile, XDG_CONFIG_HOME: cfg,
       // 共有のサーバーと専用のサーバーで会話を分け合う（本物は同じ DB）
       FAKE_OPENCODE_STATE_DIR: path.join(tmp, 'oc-state'),
     } });
@@ -88,8 +88,8 @@ export default async function (t) {
       && dedicated.config.plugins?.length === 1, JSON.stringify(dedicated.config));
 
     const skillId = /demo: Demo skill for the opencode test（id: ([^、]+)、/.exec(body)?.[1];
-    const skill = await client.runTurn({ sessionId, prompt: `mcp:${JSON.stringify({ server: 'ply_context', tool: 'load_skill', arguments: { id: skillId } })}`, mode: 'full' }, { ms: 60_000 });
-    t.ok('ply_context のツールを中継の口から呼べる（Skill の本文）', skill.outcome === 'ok' && skill.events.some((e) => e.type === 'tool.result' && String(e.text).includes('DEMO-SKILL-BODY')),
+    const skill = await client.runTurn({ sessionId, prompt: `mcp:${JSON.stringify({ server: 'pleiad_context', tool: 'load_skill', arguments: { id: skillId } })}`, mode: 'full' }, { ms: 60_000 });
+    t.ok('pleiad_context のツールを中継の口から呼べる（Skill の本文）', skill.outcome === 'ok' && skill.events.some((e) => e.type === 'tool.result' && String(e.text).includes('DEMO-SKILL-BODY')),
       JSON.stringify(skill.events.filter((e) => e.type === 'tool.result')).slice(0, 400));
     const record = await client.cmd('sessionContext', { sessionId });
     const row = record?.report?.entries?.find((e) => e.name === 'fixture');

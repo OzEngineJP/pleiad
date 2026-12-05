@@ -1,7 +1,7 @@
 // Codex の共有の app-server を保持役（core/holder/）の子に載せる（無停止の更新 段階 3。docs/specs/host.md・plan.md「段階 3」）。
 // Claude の CLI（claude-held.mjs）は 1 ターン 1 プロセスだが、`codex app-server` は全会話で共有する 1 本で、走っているターンも読み込み済みのスレッドも裏の端末も持つ。
 // サーバーを入れ替えても app-server は走り続け、新しいサーバーが子を引き継ぐ（stdio の JSON-RPC。付け直しに initialize は要らない。docs/specs/host.md）。
-//   載せるか（codexHeldEnabled・acquireHeldAppServer）: AGENT_HOST_CODEX_HOLDER が off でない・実行場所の置き場（AGENT_HOST_RUNTIME_ROOT）がある
+//   載せるか（codexHeldEnabled・acquireHeldAppServer）: PLEIAD_CODEX_HOLDER が off でない・実行場所の置き場（PLEIAD_RUNTIME_ROOT）がある
 //     （on と書けば置き場があるだけで足りる。何も書かなければ置き場があるとき）・codex が直に起こせる（.cmd の包みは載せない）・保持役につなげる。外れたら今の流れ
 //   子は 1 つ（id codex-app-server）。ターンごとに「印」（mark `turn:<threadId>`。turn/start の直前）と「札」（label の turns.<threadId>）を置く。
 //     記録の 1 行は全部のスレッドの出力が混ざるので、再生は印からの記録をスレッドごとに（threadId と、その子孫のサブエージェント）選ぶ（codex-rpc.mjs の adoptThread）
@@ -29,18 +29,18 @@ const KEEP_MS = 10 * 60_000;
 const markName = threadId => `turn:${threadId}`;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** 保持役に載せる切り替え。off で今の流れ。on は置き場があれば載せる。何も書かなければ、置き場（AGENT_HOST_RUNTIME_ROOT = パッケージ版・on の起動）があるとき */
+/** 保持役に載せる切り替え。off で今の流れ。on は置き場があれば載せる。何も書かなければ、置き場（PLEIAD_RUNTIME_ROOT = パッケージ版・on の起動）があるとき */
 export function codexHeldEnabled(env = process.env) {
-  const value = String(bootEnv('AGENT_HOST_CODEX_HOLDER') ?? env.AGENT_HOST_CODEX_HOLDER ?? '').toLowerCase();
+  const value = String(bootEnv('PLEIAD_CODEX_HOLDER') ?? env.PLEIAD_CODEX_HOLDER ?? '').toLowerCase();
   if (value === 'off') return false;
-  return Boolean(bootEnv('AGENT_HOST_RUNTIME_ROOT'));
+  return Boolean(bootEnv('PLEIAD_RUNTIME_ROOT'));
 }
 
-/** ターン専用の app-server を保持役に載せる切り替え（AGENT_HOST_CODEX_TURN_HOLDER）。意味は codexHeldEnabled と同じ */
+/** ターン専用の app-server を保持役に載せる切り替え（PLEIAD_CODEX_TURN_HOLDER）。意味は codexHeldEnabled と同じ */
 export function codexTurnHeldEnabled(env = process.env) {
-  const value = String(bootEnv('AGENT_HOST_CODEX_TURN_HOLDER') ?? env.AGENT_HOST_CODEX_TURN_HOLDER ?? '').toLowerCase();
+  const value = String(bootEnv('PLEIAD_CODEX_TURN_HOLDER') ?? env.PLEIAD_CODEX_TURN_HOLDER ?? '').toLowerCase();
   if (value === 'off') return false;
-  return Boolean(bootEnv('AGENT_HOST_RUNTIME_ROOT'));
+  return Boolean(bootEnv('PLEIAD_RUNTIME_ROOT'));
 }
 
 let dataDirOf = () => null;
@@ -233,12 +233,12 @@ export async function acquireHeldAppServer(config = {}, { account = null, env = 
   if (heldAppServer(account)) return current.get(id);
   if (pendingAdopt.has(id)) { const held = pendingAdopt.get(id); current.set(id, held); pendingAdopt.delete(id); return held; }
   const dataDir = dataDirOf();
-  const root = bootEnv('AGENT_HOST_RUNTIME_ROOT');
+  const root = bootEnv('PLEIAD_RUNTIME_ROOT');
   const argv = cliCommand('codex');
   // npm の .cmd の包みは、中の node のスクリプトに解いてから起こす（shell 無しでは起こせない）
   const target = argv ? directCommand(argv) : null;
   if (!dataDir || !root || !target) return null;
-  const client = await link({ dataDir, root, key: bootEnv('AGENT_HOST_RUNTIME_KEY') ?? '' });
+  const client = await link({ dataDir, root, key: bootEnv('PLEIAD_RUNTIME_KEY') ?? '' });
   const known = (client.welcome?.children ?? []).find(child => child.id === id);
   if (known && codexAccountChildId(known.label?.account ?? null) !== id) throw new Error('Codex holder account does not match its child');
   if (known?.alive) {
@@ -272,11 +272,11 @@ export async function acquireHeldAppServer(config = {}, { account = null, env = 
 export async function acquireHeldTurnAppServer(config = {}, { env = null, account = null, link = holderLink } = {}) {
   if (!codexTurnHeldEnabled()) return null;
   const dataDir = dataDirOf();
-  const root = bootEnv('AGENT_HOST_RUNTIME_ROOT');
+  const root = bootEnv('PLEIAD_RUNTIME_ROOT');
   const argv = cliCommand('codex');
   const target = argv ? directCommand(argv) : null;
   if (!dataDir || !root || !target) return null;
-  const client = await link({ dataDir, root, key: bootEnv('AGENT_HOST_RUNTIME_KEY') ?? '' });
+  const client = await link({ dataDir, root, key: bootEnv('PLEIAD_RUNTIME_KEY') ?? '' });
   const id = `${CODEX_TURN_PREFIX}${crypto.randomUUID().slice(0, 8)}`;
   const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account, dedicated: true, config });
   client.spawn({ id, command: target.command, args: [...target.args, 'app-server', ...codexConfigArgs(config)], cwd: process.cwd(), env: env ?? { ...process.env }, policy: 'jsonrpc',

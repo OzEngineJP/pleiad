@@ -28,8 +28,8 @@ const findings = { ...empty, missing: [{ target: 'docs/setup.md', path: path.joi
 const evidence = [], errors = [];
 let host, client, browser;
 try {
-  host = await startServer({ dataDir: path.join(dataRoot, 'data'), env: { AGENT_HOST_BACKENDS: 'fake,codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: path.join(dataRoot, 'codex.log') } });
+  host = await startServer({ dataDir: path.join(dataRoot, 'data'), env: { PLEIAD_BACKENDS: 'fake,codex',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: path.join(dataRoot, 'codex.log') } });
   client = await open({ ...host, autoAllow: true });
   await client.cmd('onboardingSeen');
   const none = { sources: [], excludePaths: [] };

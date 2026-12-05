@@ -1,5 +1,5 @@
 // ==================== 設定 › コンテキスト「指示」のカードの「Pleiad の指示」（docs/design-system.md「コンテキスト」） ====================
-// Pleiad が会話に毎ターン入れる指示の一覧（core/ply-instructions.mjs）。すべての場所に共通で、ファイルの担当によらない。
+// Pleiad が会話に毎ターン入れる指示の一覧（core/pleiad-instructions.mjs）。すべての場所に共通で、ファイルの担当によらない。
 //   行: 並べ替えの取っ手（入る順。web/reorder.mjs。設定 › 委譲の候補と同じ部品）・名前・札（既定／既定から変更／委譲と連動）・入れる会話（弱い字）・スイッチ。
 //   押すと下に中身（Markdown）と「編集」「削除」（既定は「既定に戻す」。委譲と連動は「設定 › 委譲で変える →」だけ）。
 //   「＋ 指示を追加」と「編集」は同じシート（<dialog>。外部 MCP の追加シートと同じ形）。
@@ -15,7 +15,7 @@ import { createReorder, moveItem, slideFrom } from './reorder.mjs';
 import { agentChip, agentLegend, agentStrip, rowSwitch } from './context-matrix.mjs';
 
 const TARGETS = ['all', 'parent', 'child'];
-const NAME_SLOT = '\u0001';   // core/ply-instructions.mjs の見出しの型の、名前の位置
+const NAME_SLOT = '\u0001';   // core/pleiad-instructions.mjs の見出しの型の、名前の位置
 const HEAVY = 4000;           // これを超えたら弱い警告の一行（毎ターン入るので）
 
 function button(text, className = 'btn', onClick) {

@@ -96,7 +96,7 @@ export default async function (t) {
   {
     const server = fs.readFileSync(new URL('../../core/server.mjs', import.meta.url), 'utf8');
     t.ok('ホストは自分がクラウドホストのときだけ、起動の組織と照らす',
-      /browserAccess\(scope, \{\s*cloudTenantId: BOOT_ENV\.AGENT_HOST_KIND === 'cloud' \? cloudRuntime\.tenantId/.test(server));
+      /browserAccess\(scope, \{\s*cloudTenantId: BOOT_ENV\.PLEIAD_KIND === 'cloud' \? cloudRuntime\.tenantId/.test(server));
     t.ok('場所の制限は残る: ブラウザーの接続は手元の接続にしない', /const local = !browserScope && isLocalRequest\(req\);/.test(server));
     t.ok('命令の仕切りに範囲を渡す', /browserCommandTarget\(msg\.command, args, browserRemote \? 'remote' : 'conversation'\)/.test(server));
     t.ok('READY で画面に範囲を伝える', /browserAccess: browserRemote \? 'remote' : 'conversation'/.test(server));

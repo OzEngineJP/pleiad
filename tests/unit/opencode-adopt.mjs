@@ -23,10 +23,10 @@ async function bounded(promise) {
 }
 
 export default async function testOpencodeAdopt(t) {
-  const keys = ['AGENT_HOST_OPENCODE_HOLDER', 'AGENT_HOST_RUNTIME_ROOT'];
+  const keys = ['PLEIAD_OPENCODE_HOLDER', 'PLEIAD_RUNTIME_ROOT'];
   const before = Object.fromEntries(keys.map(key => [key, process.env[key]]));
-  process.env.AGENT_HOST_OPENCODE_HOLDER = 'on';
-  process.env.AGENT_HOST_RUNTIME_ROOT = path.join(process.env.AGENT_HOST_DATA, 'fake-opencode-adopt-runtime');
+  process.env.PLEIAD_OPENCODE_HOLDER = 'on';
+  process.env.PLEIAD_RUNTIME_ROOT = path.join(process.env.AGENT_HOST_DATA, 'fake-opencode-adopt-runtime');
   const calls = { env: 0, origin: 0, spawn: 0, reads: 0, allowSpawn: [] };
   const pendingOrigin = new Promise(() => {});
   let currentOrigin = null;
@@ -161,8 +161,8 @@ export default async function testOpencodeAdopt(t) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     if (process.argv.includes('--acquire-only')) {
-      process.env.AGENT_HOST_OPENCODE_HOLDER = 'on';
-      process.env.AGENT_HOST_RUNTIME_ROOT = path.join(process.env.AGENT_HOST_DATA, 'unused-runtime');
+      process.env.PLEIAD_OPENCODE_HOLDER = 'on';
+      process.env.PLEIAD_RUNTIME_ROOT = path.join(process.env.AGENT_HOST_DATA, 'unused-runtime');
       configureOpencodeHeld({ dataDir: () => { throw new Error('read-only acquisition reached holder discovery'); } });
       assert.equal(await bounded(acquireHeldOpencode({ argv: [process.execPath], allowSpawn: false })), null);
     } else process.exitCode = summarize([await runCase({ name, title, default: testOpencodeAdopt })]);

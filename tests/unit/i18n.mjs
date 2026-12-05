@@ -16,7 +16,7 @@ export const title = "言語の解決・日付と数の書き方（ja / en）・
 /** クッキーのトークンを付けて GET。fetch は使わない（終了時に keep-alive の接続が残り、Windows の Node が落ちる） */
 function get(port, pathname, token) {
   return new Promise((resolve, reject) => {
-    http.get({ host: "127.0.0.1", port, path: pathname, agent: false, headers: { cookie: `agent_host_token=${token}` } }, (res) => {
+    http.get({ host: "127.0.0.1", port, path: pathname, agent: false, headers: { cookie: `pleiad_token=${token}` } }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (d) => { body += d; });
@@ -29,19 +29,19 @@ export default async function (t) {
   // ---- 言語の解決
   t.ok("言語タグを ja / en に丸める", roundLocale("ja-JP") === "ja" && roundLocale("ja_JP.UTF-8") === "ja" && roundLocale("en-GB") === "en" && roundLocale("fr-FR") === "en");
   t.ok("空と auto は決めていない扱い", roundLocale("") === null && roundLocale("auto") === null && roundLocale(undefined) === null);
-  t.ok("強制（AGENT_HOST_LOCALE）は設定より優先", resolveLocale("ja", { AGENT_HOST_LOCALE: "en" }) === "en");
-  t.ok("設定が auto 以外ならそれを使う", resolveLocale("en", { AGENT_HOST_SYSTEM_LOCALE: "ja-JP" }) === "en");
-  t.ok("auto はデスクトップが渡す OS の言語", resolveLocale("auto", { AGENT_HOST_SYSTEM_LOCALE: "ja-JP" }) === "ja" && resolveLocale("auto", { AGENT_HOST_SYSTEM_LOCALE: "en-US" }) === "en");
-  t.ok("ja / en 以外の OS は英語", resolveLocale("auto", { AGENT_HOST_SYSTEM_LOCALE: "de-DE" }) === "en");
+  t.ok("強制（PLEIAD_LOCALE）は設定より優先", resolveLocale("ja", { PLEIAD_LOCALE: "en" }) === "en");
+  t.ok("設定が auto 以外ならそれを使う", resolveLocale("en", { PLEIAD_SYSTEM_LOCALE: "ja-JP" }) === "en");
+  t.ok("auto はデスクトップが渡す OS の言語", resolveLocale("auto", { PLEIAD_SYSTEM_LOCALE: "ja-JP" }) === "ja" && resolveLocale("auto", { PLEIAD_SYSTEM_LOCALE: "en-US" }) === "en");
+  t.ok("ja / en 以外の OS は英語", resolveLocale("auto", { PLEIAD_SYSTEM_LOCALE: "de-DE" }) === "en");
   const intl = roundLocale(Intl.DateTimeFormat().resolvedOptions().locale) ?? "en";
   t.ok("OS の言語が渡されなければ Node の Intl から", systemLocale({}) === intl && resolveLocale(undefined, {}) === intl, intl);
   t.ok("画面へ配る形は設定値と解決後と explicit", JSON.stringify(localeInfo({ locale: "en" }, {})) === JSON.stringify({ setting: "en", lang: "en", explicit: true })
     && localeInfo({ locale: "ja" }, {}).explicit === true
-    && localeInfo({}, { AGENT_HOST_SYSTEM_LOCALE: "ja" }).setting === "auto"
-    && localeInfo({}, { AGENT_HOST_SYSTEM_LOCALE: "ja" }).explicit === false
+    && localeInfo({}, { PLEIAD_SYSTEM_LOCALE: "ja" }).setting === "auto"
+    && localeInfo({}, { PLEIAD_SYSTEM_LOCALE: "ja" }).explicit === false
     && localeInfo({ locale: "xx" }, {}).setting === "auto"
     && localeInfo({ locale: "xx" }, {}).explicit === false
-    && localeInfo({}, { AGENT_HOST_LOCALE: "en", AGENT_HOST_SYSTEM_LOCALE: "ja" }).explicit === true);
+    && localeInfo({}, { PLEIAD_LOCALE: "en", PLEIAD_SYSTEM_LOCALE: "ja" }).explicit === true);
 
   // ---- サーバーの辞書
   const before = currentLocale();
@@ -95,7 +95,7 @@ export default async function (t) {
   // ---- サーバー: ready・setPref locale・prefs イベント
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-i18n-"));
   // 強制を外し、OS の言語をデスクトップ版と同じ経路で渡す
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_LOCALE: "", AGENT_HOST_SYSTEM_LOCALE: "en-US" } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake", PLEIAD_LOCALE: "", PLEIAD_SYSTEM_LOCALE: "en-US" } });
   const c = await open({ port: server.port, token: server.token });
   try {
     t.ok("ready に言語が載る（auto で OS の英語、explicit は false）", c.ready.locale?.setting === "auto" && c.ready.locale?.lang === "en" && c.ready.locale?.explicit === false, JSON.stringify(c.ready.locale));
@@ -116,11 +116,11 @@ export default async function (t) {
     c.close();
     await server.stop();
   }
-  // 強制は設定より強い（テストの既定の AGENT_HOST_LOCALE=ja）
-  const forced = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_LOCALE: "ja", AGENT_HOST_SYSTEM_LOCALE: "en-US" } });
+  // 強制は設定より強い（テストの既定の PLEIAD_LOCALE=ja）
+  const forced = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake", PLEIAD_LOCALE: "ja", PLEIAD_SYSTEM_LOCALE: "en-US" } });
   const f = await open({ port: forced.port, token: forced.token });
   try {
-    t.ok("AGENT_HOST_LOCALE=ja は OS が英語でも日本語で explicit は true", f.ready.locale?.lang === "ja" && f.ready.locale?.explicit === true, JSON.stringify(f.ready.locale));
+    t.ok("PLEIAD_LOCALE=ja は OS が英語でも日本語で explicit は true", f.ready.locale?.lang === "ja" && f.ready.locale?.explicit === true, JSON.stringify(f.ready.locale));
     const res = await get(forced.port, "/locales/en/ui.json", forced.token);
     t.ok("辞書を JSON として配る", res.ok && /application\/json/.test(res.type) && JSON.parse(res.body).time?.justNow === "just now", res.type);
     const lib = await get(forced.port, "/vendor/i18next.mjs", forced.token);

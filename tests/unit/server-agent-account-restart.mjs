@@ -51,11 +51,11 @@ export default async function (t) {
       accounts.push(await registry.get(row.id));
     }
     const gates = await createFakeGates(scratch);
-    const env = { ...gates.env, AGENT_HOST_BACKENDS: backend, AGENT_HOST_HANDOVER: 'on', AGENT_HOST_CHROME_LINK: 'off',
-      AGENT_HOST_RUNTIME_ROOT: root, AGENT_HOST_GRACE_MS: '600000', CODEX_HOME: home, CODEX_SQLITE_HOME: home,
+    const env = { ...gates.env, PLEIAD_BACKENDS: backend, PLEIAD_HANDOVER: 'on', PLEIAD_CHROME_LINK: 'off',
+      PLEIAD_RUNTIME_ROOT: root, PLEIAD_GRACE_MS: '600000', CODEX_HOME: home, CODEX_SQLITE_HOME: home,
       FAKE_CODEX_ACCOUNTS: '1', FAKE_CODEX_STATE_DIR: state, FAKE_CODEX_LOG: path.join(scratch, 'codex.log'),
-      AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`,
-      AGENT_HOST_OPENCODE_BIN: `node "${path.join(ROOT, 'tests/lib/fake-opencode.mjs')}"` };
+      PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`,
+      PLEIAD_OPENCODE_BIN: `node "${path.join(ROOT, 'tests/lib/fake-opencode.mjs')}"` };
     let a, b, ca, cb, link, nextLink, holderPid, failure;
     const holderChildPids = new Set();
     const ids = [];
@@ -83,7 +83,7 @@ export default async function (t) {
       await sleep(400);
       await a.stop();
       ca.close(); ca = null;
-      b = await startServer({ env: { ...env, AGENT_HOST_TOKEN: a.token, AGENT_HOST_PORT: String(a.port) }, dataDir, timeoutMs: 60_000 });
+      b = await startServer({ env: { ...env, PLEIAD_TOKEN: a.token, PLEIAD_PORT: String(a.port) }, dataDir, timeoutMs: 60_000 });
       const nextInfo = await until(() => { const x = readLinkInfo(dataDir); return x?.pid === b.child.pid && x; }, 'new main link');
       nextLink = createServerLink({ pipe: nextInfo.pipe, secret: nextInfo.secret, appVersion: '0.0.1' });
       nextLink.on('message', m => { if (m.type === 'secret') nextLink.postMessage({ type:'secret', id:m.id, ok:true, value:{ available:false, backend:'none' } }); });

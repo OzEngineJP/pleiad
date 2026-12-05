@@ -23,7 +23,7 @@ let resolveKey, plus;
 
 function cliPath() {
   try {
-    const override = process.env.AGENT_HOST_PLEIAD_AGENT_BIN;
+    const override = process.env.PLEIAD_AGENT_BIN;
     return override ? path.resolve(override) : require.resolve('pleiad-agent/cli');
   } catch { return null; }
 }
@@ -41,7 +41,7 @@ function loadChatGptAdapter() {
 }
 
 function modelSettings() {
-  const prefix = 'AGENT_HOST_PLEIAD_AGENT_';
+  const prefix = 'PLEIAD_AGENT_';
   const protocol = process.env[prefix + 'PROVIDER'] || 'openai';
   const model = process.env[prefix + 'MODEL'];
   if (!model || !['openai', 'anthropic'].includes(protocol)) return null;
@@ -351,7 +351,7 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
     } else if (local) {
       config = local;
       if (model && model !== config.model) throw new Error('The Pleiad Agent model configuration has changed');
-      const key = config.keyId ? await resolveKey?.(config) : process.env.AGENT_HOST_PLEIAD_AGENT_API_KEY ||
+      const key = config.keyId ? await resolveKey?.(config) : process.env.PLEIAD_AGENT_API_KEY ||
         (config.url.origin === config.official ? process.env[config.protocol === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'] : null);
       if (!key && (!config.loopback || config.keyId)) throw new Error('Configure the Pleiad Agent model key');
       getKey = () => key;
@@ -404,9 +404,9 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
         if (pendingDecision && !frame.capabilities?.includes('resume-decision')) throw new Error('Decision recovery is unavailable');
         if (trigger && !frame.capabilities?.includes('compact')) throw new Error('Compaction is unavailable');
         if (hooksRuntime && !frame.capabilities?.includes('host-hooks')) throw new Error('Host hooks are unavailable');
-        const tools = supportsTools ? { mode: mode ?? 'default', ...hostTools({ ply_agents: agentRuntime, ply_context: contextRuntime,
-          ply_control: controlRuntime, ply_shell: shellRuntime, ply_computer: computerRuntime,
-          ply_browser: browserRuntime && { ...browserRuntime, instructions: browserInstructions } }) } : {};
+        const tools = supportsTools ? { mode: mode ?? 'default', ...hostTools({ pleiad_agents: agentRuntime, pleiad_context: contextRuntime,
+          pleiad_control: controlRuntime, pleiad_shell: shellRuntime, pleiad_computer: computerRuntime,
+          pleiad_browser: browserRuntime && { ...browserRuntime, instructions: browserInstructions } }) } : {};
         if (supportsTools) tools.instructions = [tools.instructions, addedInstructions, botInstructions, visualizeInstructions].filter(Boolean).join('\n\n');
         const settings = frame.capabilities?.includes('settings-sources') ? settingsFor(contextRuntime, hooksRuntime, scanOptions) : {};
         await write({ type: 'open', id: openId, version: VERSION, ...(sessionId ? { sessionId, resume: true } : {}),

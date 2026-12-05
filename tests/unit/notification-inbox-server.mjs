@@ -26,7 +26,7 @@ export default async function (t) {
     const dataDir = path.join(tmp, 'data');
     const gates = await createFakeGates(tmp);
     const boot = async () => {
-      const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_NOTIFY_MIN_TURN_MS: '0', ...gates.env }, dataDir, timeoutMs: 60_000 });
+      const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_NOTIFY_MIN_TURN_MS: '0', ...gates.env }, dataDir, timeoutMs: 60_000 });
       const host = await open({ port: server.port, token: server.token });
       servers.push(server); clients.push(host);
       return { server, host, call: (op, args) => host.cmd('invoke', { op, args }) };

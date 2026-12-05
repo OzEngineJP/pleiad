@@ -328,7 +328,7 @@ test('the shared panel targets the selected child and releases its mount', async
     expect(screen.getByRole('heading', { name: 'filePreview.error.open' })).toBeTruthy();
     expect(screen.getByText('File is unavailable')).toBeTruthy();
     await act(async () => {
-      opener.dispatchEvent(new CustomEvent('ply-visualize-browser', {
+      opener.dispatchEvent(new CustomEvent('pleiad-visualize-browser', {
         bubbles: true, detail: { title: 'Saved chart', content: '<p>Chart from history</p>' },
       }));
     });

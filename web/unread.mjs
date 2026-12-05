@@ -3,7 +3,7 @@
 //
 // 旧版は確認済みをブラウザーの localStorage（READ_STORE）に持っていた。残っていれば送り待ちに入れ、
 // 最初につながったときにサーバーへ 1 度だけ送る（大きい方で合わさる）。受け取られたら消す。
-export const READ_STORE = "agent-host-read-completions";
+export const READ_STORE = "pleiad-read-completions";
 
 const valid = (id, at) => typeof id === "string" && id !== "" && Number.isFinite(at) && at > 0;
 

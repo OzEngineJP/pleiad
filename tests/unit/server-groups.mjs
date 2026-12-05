@@ -1,5 +1,5 @@
 // グループ（fork でつながった会話のまとまり、docs/design-system.md §4.1）をサーバ側から見る。
-// LLM もネットワークも要らない（AGENT_HOST_BACKENDS=fake）。
+// LLM もネットワークも要らない（PLEIAD_BACKENDS=fake）。
 //
 // グループは持ち物ではない。**親子・状態・「人が外した印」**の 3 つで決まるので、
 // サーバが守るのは 2 つだけ: 枝は親の状態を引き継いで生まれること、根を動かすと中も動くこと。
@@ -17,7 +17,7 @@ export const title = "fork のグループが状態と一緒に動く";
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-groups-")));
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: "fake" },
+    env: { PLEIAD_BACKENDS: "fake" },
     dataDir: path.join(scratch, "data"),
     timeoutMs: 30_000,
   });

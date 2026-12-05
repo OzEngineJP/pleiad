@@ -169,7 +169,7 @@ export default async function (t) {
   await fs.mkdir(cliDir, { recursive: true });
   // 登録したアカウント（専用フォルダでログイン済み）
   const accountId = await seedClaudeAccount(path.join(scratch, 'data'), '仕事用');
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', CLAUDE_CONFIG_DIR: cliDir, ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')) },
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', CLAUDE_CONFIG_DIR: cliDir, ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')) },
     dataDir: path.join(scratch, 'data') });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const status = () => c.cmd('authStatus', { backend: 'fake' });
@@ -238,7 +238,7 @@ export default async function (t) {
   // #122: アカウントを持たないエージェントが依頼元の id を継いだ会話
   {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-auth-inherited-'));
-    const env = { AGENT_HOST_BACKENDS: 'fake', FAKE_ACCOUNTS: 'off' };
+    const env = { PLEIAD_BACKENDS: 'fake', FAKE_ACCOUNTS: 'off' };
     let srv = await startServer({ env, dataDir: dir });
     let w = await open({ port: srv.port, token: srv.token, autoAllow: true });
     try {
@@ -266,7 +266,7 @@ export default async function (t) {
   // ---- 4. 待っているログインをやめる（fake のログインを遅らせる）。ほかの窓は cancelled のイベントで待ちを畳む
   {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-auth-cancel-'));
-    const slow = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_LOGIN_MS: '20000' }, dataDir: dir });
+    const slow = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_LOGIN_MS: '20000' }, dataDir: dir });
     const w = await open({ port: slow.port, token: slow.token, autoAllow: true });
     const other = await open({ port: slow.port, token: slow.token, autoAllow: true });
     try {
@@ -291,7 +291,7 @@ export default async function (t) {
   // ---- 5. 時間切れ・失敗は、どの窓にも error のイベントで届く（時間切れは code: TIMEOUT。カードの中に一文を出す）
   for (const [fail, code] of [['timeout', 'TIMEOUT'], ['fake: boom', undefined]]) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-auth-fail-'));
-    const srv = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_LOGIN_FAIL: fail }, dataDir: dir });
+    const srv = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_LOGIN_FAIL: fail }, dataDir: dir });
     const w = await open({ port: srv.port, token: srv.token, autoAllow: true });
     const other = await open({ port: srv.port, token: srv.token, autoAllow: true });
     try {

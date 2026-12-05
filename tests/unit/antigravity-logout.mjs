@@ -22,12 +22,12 @@ export default async function run(t) {
   await fs.mkdir(home);
   const keychain = path.join(data, 'keychain-marker');   // 身代わりの「OS の資格情報ストア」
   const acpLog = path.join(data, 'acp.jsonl');
-  const keys = ['AGENT_HOST_AGY_BIN', 'AGENT_HOST_DATA', 'USERPROFILE', 'HOME', 'FAKE_AGY_AUTH_FILE', 'FAKE_AGY_NEEDS_AUTH', 'FAKE_AGY_ACP_LOG',
+  const keys = ['PLEIAD_AGY_BIN', 'AGENT_HOST_DATA', 'USERPROFILE', 'HOME', 'FAKE_AGY_AUTH_FILE', 'FAKE_AGY_NEEDS_AUTH', 'FAKE_AGY_ACP_LOG',
     'FAKE_AGY_AUTH_HOLD_MS', 'FAKE_AGY_AUTH_REFUSE', 'FAKE_AGY_NO_LOGOUT', 'FAKE_AGY_LOGOUT_FAIL', 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'];
   const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
   try {
     Object.assign(process.env, {
-      AGENT_HOST_AGY_BIN: `${JSON.stringify(process.execPath)} ${JSON.stringify(fake)}`,
+      PLEIAD_AGY_BIN: `${JSON.stringify(process.execPath)} ${JSON.stringify(fake)}`,
       AGENT_HOST_DATA: data, USERPROFILE: home, HOME: home,
       FAKE_AGY_AUTH_FILE: keychain, FAKE_AGY_NEEDS_AUTH: '1', FAKE_AGY_ACP_LOG: acpLog,
     });

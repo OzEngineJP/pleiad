@@ -35,9 +35,9 @@ export const DEFAULT_MAX_QUEUED_BYTES = 64 * 1024 * 1024;
 
 export const linkFilePath = dataDir => path.join(dataDir, LINK_FILE);
 
-/** 名前付きパイプを使うか。`AGENT_HOST_HANDOVER=on` のときだけ（既定は off = 今の utilityProcess） */
+/** 名前付きパイプを使うか。`PLEIAD_HANDOVER=on` のときだけ（既定は off = 今の utilityProcess） */
 export function handoverEnabled(env = process.env) {
-  return String(env.AGENT_HOST_HANDOVER ?? '').toLowerCase() === 'on';
+  return String(env.PLEIAD_HANDOVER ?? '').toLowerCase() === 'on';
 }
 
 /**

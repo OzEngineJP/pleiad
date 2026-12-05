@@ -187,8 +187,8 @@ export default async function (t) {
     const en = interruptionNote("en", stops, "update");
     t.ok("止めたものが無ければ文を作らない", interruptionNote("ja", null) === null && interruptionNote("ja", { tasks: [] }) === null);
     t.ok("文は会話の言語で、止めたものを全部載せ、伝えた項目の key を返す",
-      ja.text.includes("Pleiad を更新するために中断した") && ["ply-task-1", "ply-task-2", "npm run dev", "Bash: rm -rf out", "ply_task_status"].every(s => ja.text.includes(s))
-      && en.text.includes("stopped to update Pleiad") && en.text.includes("read the results with ply_task_status") && ja.keys.join() === "task:t1,task:t2,bg:b1,ap:x", ja.text);
+      ja.text.includes("Pleiad を更新するために中断した") && ["ply-task-1", "ply-task-2", "npm run dev", "Bash: rm -rf out", "pleiad_task_status"].every(s => ja.text.includes(s))
+      && en.text.includes("stopped to update Pleiad") && en.text.includes("read the results with pleiad_task_status") && ja.keys.join() === "task:t1,task:t2,bg:b1,ap:x", ja.text);
     // Claude・Codex は別のブロック・入力、agy は本文の前。履歴ではどれも 1 行の先頭に来る
     const out = classifySystemMessages([u("n1", ja.text + "続けてください"), u("n2", ja.text)]);
     t.ok("発言の前の文はシステム側の 1 行に分け、続く発言は元の文のまま（分岐点は発言に残す）",

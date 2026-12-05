@@ -5,7 +5,7 @@
 // sandbox の preload は別のファイルを require できないので、引数の読み方は desktop/remote-windows.cjs の decodeRemoteArg と同じものをここに書く。
 const { contextBridge, ipcRenderer } = require('electron');
 
-const PREFIX = '--ply-remote=';
+const PREFIX = '--pleiad-remote=';
 let info = null;
 try {
   const arg = process.argv.find(a => typeof a === 'string' && a.startsWith(PREFIX));
@@ -17,26 +17,26 @@ if (info) {
   const text = v => (typeof v === 'string' ? v.slice(0, 200) : '');
   contextBridge.exposeInMainWorld('plyRemote', {
     hostId: info.hostId, hostName: text(info.hostName), relay: text(info.relay), device: text(info.device), shell: 'desktop',
-    status: () => ipcRenderer.invoke('ply:remote-status'),
+    status: () => ipcRenderer.invoke('pleiad:remote-status'),
     onStatus: listener => {
       const handler = (_event, status) => listener(status);
-      ipcRenderer.on('ply:remote-status-changed', handler);
-      return () => ipcRenderer.removeListener('ply:remote-status-changed', handler);
+      ipcRenderer.on('pleiad:remote-status-changed', handler);
+      return () => ipcRenderer.removeListener('pleiad:remote-status-changed', handler);
     },
-    retry: () => ipcRenderer.invoke('ply:remote-retry'),
+    retry: () => ipcRenderer.invoke('pleiad:remote-retry'),
     // 手元の窓の「子の会話を見る」から、この窓で開く会話（desktop/remote-windows.cjs の openHost）
     onOpenSession: listener => {
       const handler = (_event, sessionId) => listener(sessionId);
-      ipcRenderer.on('ply:remote-open-session', handler);
-      return () => ipcRenderer.removeListener('ply:remote-open-session', handler);
+      ipcRenderer.on('pleiad:remote-open-session', handler);
+      return () => ipcRenderer.removeListener('pleiad:remote-open-session', handler);
     },
-    closeWindow: () => ipcRenderer.send('ply:remote-close'),
+    closeWindow: () => ipcRenderer.send('pleiad:remote-close'),
   });
   // この窓が OS で前面にあるか（desktop/window-front.cjs）。初めの値は main に 1 度だけ同期で聞き、以後は変わるたびに届く
   let windowFront = true;
-  try { windowFront = ipcRenderer.sendSync('ply:remote-window-front-get') === true; } catch { windowFront = true; }
+  try { windowFront = ipcRenderer.sendSync('pleiad:remote-window-front-get') === true; } catch { windowFront = true; }
   const frontListeners = new Set();
-  ipcRenderer.on('ply:window-front-changed', (_event, value) => {
+  ipcRenderer.on('pleiad:window-front-changed', (_event, value) => {
     windowFront = value === true;
     for (const listener of [...frontListeners]) { try { listener(windowFront); } catch { /* 1 つの失敗で止めない */ } }
   });
@@ -46,12 +46,12 @@ if (info) {
       onChange: listener => { frontListeners.add(listener); return () => frontListeners.delete(listener); },
     },
     platform: process.platform,
-    setTitleBar: colors => ipcRenderer.send('ply:remote-title-bar', colors),
-    notifyCompletion: notice => ipcRenderer.invoke('ply:remote-notify-completion', notice),
+    setTitleBar: colors => ipcRenderer.send('pleiad:remote-title-bar', colors),
+    notifyCompletion: notice => ipcRenderer.invoke('pleiad:remote-notify-completion', notice),
     onNotificationClick: listener => {
       const handler = (_event, sessionId) => listener(sessionId);
-      ipcRenderer.on('ply:notification-click', handler);
-      return () => ipcRenderer.removeListener('ply:notification-click', handler);
+      ipcRenderer.on('pleiad:notification-click', handler);
+      return () => ipcRenderer.removeListener('pleiad:notification-click', handler);
     },
   });
 }

@@ -181,7 +181,7 @@ export default async function (t) {
   const route = await run(agent(), 'delegation.routing', { limit: 20 });
   t.ok('delegation.routing: AI には設定・警告・キーの有無・候補の一部（20 件ずつ）だけ。語彙（defaults・kinds）は画面だけ', route.result.candidates.length === 20 && route.result.total === 60 && route.result.key.hasKey === true
     && route.result.defaults === undefined && (await run(human, 'delegation.routing', {})).result.defaults.big === 1 && (await run(human, 'delegation.routing', { refresh: true })).result.refresh === true);
-  t.ok('delegation.usage（providerUsage）: 画面には使用枠と実績。AI は従来の ply_usage', (await run(human, 'delegation.usage', { backend: 'codex' })).result.label === 'Codex'
+  t.ok('delegation.usage（providerUsage）: 画面には使用枠と実績。AI は従来の pleiad_usage', (await run(human, 'delegation.usage', { backend: 'codex' })).result.label === 'Codex'
     && (await run(agent(), 'delegation.usage', {})).result.stopped === true);
 
   // ---- delegation.retry: 自分の子だけ・人だけの項目・強い承認モードは NEEDS_UI
@@ -196,7 +196,7 @@ export default async function (t) {
     && (await run(human, 'delegation.retry', { taskId: 'ply-task-other', candidate: 'strong:model' })).result.confirm.mode === 'bypass');
   t.ok('束縛されない CLI は NEEDS_UI。読み取りの会話は断る（write）', (await run({ by: 'agent', via: 'cli' }, 'delegation.retry', { taskId: 'ply-task-own', candidate: 'a:b' })).code === 'NEEDS_UI'
     && (await run(agent(), 'delegation.retry', { taskId: 'ply-task-own', candidate: 'a:b' }, deps({ scope: 'readonly', autonomy: 'ask' }))).code === 'READ_ONLY_MODE');
-  t.ok('人（画面）はどの子の止める・やり直すも通る（uiHandler）。AI の止めるは従来どおり自分の子だけ（ply_task_cancel）', (await run(human, 'delegation.taskCancel', { taskId: 'ply-task-other' })).ok
+  t.ok('人（画面）はどの子の止める・やり直すも通る（uiHandler）。AI の止めるは従来どおり自分の子だけ（pleiad_task_cancel）', (await run(human, 'delegation.taskCancel', { taskId: 'ply-task-other' })).ok
     && calls.some((c) => c[0] === 'cancel' && c[1] === 'ply-task-other') && (await run(agent(), 'delegation.taskCancel', { taskId: 'ply-task-own' })).result.stopped === true);
 
   // ---- 部品

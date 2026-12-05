@@ -9,7 +9,7 @@
 // 立て直すと走っていたターンは失われるが、**pending だけは必ず reject する**。
 // 握り潰すと runTurn が永久に返らず、server の turns から消えなくなる。
 //
-// 実行ファイルは AGENT_HOST_CODEX_BIN。既定は `codex`。
+// 実行ファイルは PLEIAD_CODEX_BIN。既定は `codex`。
 // テストのために `node tests/lib/fake-codex.mjs` のような**コマンド文字列**も受ける。
 //
 // 共有の app-server は、保持役（core/holder/）の子に載せられる（無停止の更新 段階 3。core/backends/codex-held.mjs。docs/specs/host.md）。
@@ -34,7 +34,7 @@ const NL = String.fromCharCode(10);
 const CLIENT_INFO = { name: "agent-host", title: "agent-host", version: "0.0.0" };
 
 /** 立ち上がりを待つ上限。codex.exe は 300MB あるので初回は遅い。 */
-const START_TIMEOUT_MS = Number(process.env.AGENT_HOST_CODEX_START_MS ?? 60_000);
+const START_TIMEOUT_MS = Number(process.env.PLEIAD_CODEX_START_MS ?? 60_000);
 
 /** stop() がプロセスの終わりを待つ上限。kill の後はふつう数十ミリ秒で終わる */
 const STOP_WAIT_MS = 3_000;

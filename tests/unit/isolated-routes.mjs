@@ -93,8 +93,8 @@ async function routeChecks(t, scratch) {
     const conv = await request({ port, pathname: viz('chart.html?embed=conversation&theme=dark') });
     t.ok('入口は会話の枠と同じ包みで、CSP は応答のヘッダー（アプリの sandbox・専用の出どころなので allow-same-origin あり）だけ',
       conv.status === 200 && csp(conv).startsWith(`sandbox ${APP_SANDBOX}; `) && csp(conv).includes('allow-same-origin')
-      && !conv.body.includes('http-equiv="Content-Security-Policy"') && conv.body.includes('ply-visualize-height') && conv.body.includes('color-scheme:dark')
-      && conv.body.includes('ply-preview-blocked') && !conv.body.includes("'localStorage'") && conv.headers['content-type'] === 'text/html; charset=utf-8');
+      && !conv.body.includes('http-equiv="Content-Security-Policy"') && conv.body.includes('pleiad-visualize-height') && conv.body.includes('color-scheme:dark')
+      && conv.body.includes('pleiad-preview-blocked') && !conv.body.includes("'localStorage'") && conv.headers['content-type'] === 'text/html; charset=utf-8');
     t.ok('読み先は束のパスだけ（img・connect。localhost と印の出どころの両方）。ほかの束・本体の port は入らない',
       directive(conv, 'img-src') === `img-src http://localhost:*/viz/${bundle.hash}/ http://*.localhost:*/viz/${bundle.hash}/ https: data: blob:`
       && directive(conv, 'connect-src') === `connect-src http://localhost:*/viz/${bundle.hash}/ http://*.localhost:*/viz/${bundle.hash}/ https:`);
@@ -102,15 +102,15 @@ async function routeChecks(t, scratch) {
       conv.headers['cross-origin-resource-policy'] === 'cross-origin' && /camera=\(\)/.test(conv.headers['permissions-policy'])
       && conv.headers['referrer-policy'] === 'no-referrer' && conv.headers['x-content-type-options'] === 'nosniff' && conv.headers['cache-control'] === 'no-store');
     const tab = await request({ port, pathname: viz('chart.html?embed=tab'), headers: { 'sec-fetch-dest': 'document' } });
-    t.ok('別のタブ（embed=tab）は高さの知らせも橋も入れない', tab.status === 200 && !tab.body.includes('ply-visualize-height') && !tab.body.includes('ply-preview-blocked'));
+    t.ok('別のタブ（embed=tab）は高さの知らせも橋も入れない', tab.status === 200 && !tab.body.includes('pleiad-visualize-height') && !tab.body.includes('pleiad-preview-blocked'));
     const titled = await request({ port, pathname: viz(`chart.html?embed=tab&title=${encodeURIComponent('売上 <b>')}`), headers: { 'sec-fetch-dest': 'document' } });
     const framedTitle = await request({ port, pathname: viz('chart.html?embed=panel&title=x'), headers: { 'sec-fetch-dest': 'iframe' } });
     t.ok('別のタブは題を包みの <title> にする（エスケープする）。枠の中では付けない',
       titled.body.includes('<title>売上 &#60;b&#62;</title>') && !framedTitle.body.includes('<title>x</title>'));
     const page2 = await request({ port, pathname: viz('page2.html'), headers: { 'sec-fetch-dest': 'iframe' } });
-    t.ok('束の中の別の HTML（枠の中で開いた）には、頭に橋を差し込む', page2.status === 200 && page2.body.startsWith('<script>') && page2.body.includes('ply-preview-open-link') && page2.body.endsWith('<p>two</p>'));
+    t.ok('束の中の別の HTML（枠の中で開いた）には、頭に橋を差し込む', page2.status === 200 && page2.body.startsWith('<script>') && page2.body.includes('pleiad-preview-open-link') && page2.body.endsWith('<p>two</p>'));
     const raw = await request({ port, pathname: viz('chart.html'), headers: { 'sec-fetch-dest': 'document' } });
-    t.ok('枠の外で開いた HTML はそのまま（橋も保存庫の代わりも入れない）', raw.body === html && !raw.body.includes('ply-preview-blocked'));
+    t.ok('枠の外で開いた HTML はそのまま（橋も保存庫の代わりも入れない）', raw.body === html && !raw.body.includes('pleiad-preview-blocked'));
 
     const png = await request({ port, pathname: viz('assets/a.png') });
     const cached = await request({ port, pathname: viz('assets/a.png'), headers: { 'if-none-match': png.headers.etag } });
@@ -220,11 +220,11 @@ async function routeChecks(t, scratch) {
     const file = await request({ port, pathname: `/f/${key}/` });
     t.ok('/f/<鍵>/ は入口の HTML をアプリの sandbox のヘッダーで返し、枠の中なら橋を差し込む',
       file.status === 200 && csp(file).startsWith(`sandbox ${APP_SANDBOX}; `)
-      && directive(file, 'img-src').startsWith(`img-src http://localhost:*/f/${key}/ http://*.localhost:*/f/${key}/ `) && file.body.includes('ply-preview-blocked') && file.body.endsWith('</html>'));
+      && directive(file, 'img-src').startsWith(`img-src http://localhost:*/f/${key}/ http://*.localhost:*/f/${key}/ `) && file.body.includes('pleiad-preview-blocked') && file.body.endsWith('</html>'));
     const fileSource = await request({ port, pathname: `/f/${key}/?view=source`, headers: { 'sec-fetch-dest': 'iframe' } });
     const sjisSource = await request({ port, pathname: `/f/${key}/sjis.html?view=source` });
     t.ok('?view=source は橋を差し込まず原文を text/plain で返す（アドレスバーの「原文」の表示。charset は文書のもの）',
-      fileSource.status === 200 && fileSource.headers['content-type'] === 'text/plain; charset=utf-8' && fileSource.body === html && !fileSource.body.includes('ply-preview-blocked')
+      fileSource.status === 200 && fileSource.headers['content-type'] === 'text/plain; charset=utf-8' && fileSource.body === html && !fileSource.body.includes('pleiad-preview-blocked')
       && sjisSource.headers['content-type'] === 'text/plain; charset=Shift_JIS' && sjisSource.raw.includes(Buffer.from([0x95, 0x5c])));
     const fileAsset = await request({ port, pathname: `/f/${key}/assets/a.png` });
     t.ok('鍵のフォルダーの下のファイルは読める', fileAsset.status === 200 && fileAsset.body === 'PNG' && fileAsset.headers['content-type'] === 'image/png');
@@ -293,7 +293,7 @@ async function serverChecks(t, scratch) {
   await fs.writeFile(file, '<img src="img/a.svg"><p>first</p>');
   await fs.writeFile(path.join(work, 'img', 'a.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   const prompt = `\n${S}${JSON.stringify({ path: file })}${E}`;
-  const env = { AGENT_HOST_BACKENDS: 'codex', AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, AGENT_HOST_OS_OPEN: 'dry' };
+  const env = { PLEIAD_BACKENDS: 'codex', PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, PLEIAD_OS_OPEN: 'dry' };
   {
     const server = await startServer({ env, dataDir: path.join(scratch, 'srv') });
     const client = await open({ ...server, autoAllow: true });

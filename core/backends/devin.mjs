@@ -25,14 +25,14 @@ const CARD_TEXT_MAX = 16 * 1024;
 
 const choices = values => (values ?? []).flatMap(v => Array.isArray(v?.options) ? choices(v.options) : [v?.value]);
 const abortError = () => Object.assign(new Error('Devin turn cancelled'), { aborted: true });
-const LOGIN_TIMEOUT_MS = Number(process.env.AGENT_HOST_DEVIN_LOGIN_MS ?? 10 * 60_000);
-const LOGIN_POLL_MS = Number(process.env.AGENT_HOST_DEVIN_POLL_MS ?? 3_000);
+const LOGIN_TIMEOUT_MS = Number(process.env.PLEIAD_DEVIN_LOGIN_MS ?? 10 * 60_000);
+const LOGIN_POLL_MS = Number(process.env.PLEIAD_DEVIN_POLL_MS ?? 3_000);
 // 数値でない環境変数は NaN になり、NaN との比較は常に false で待ちが止まらなくなる。数値でなければ既定に戻す
 const envMs = (name, fallback) => { const v = Number(process.env[name]); return Number.isFinite(v) ? v : fallback; };
 // /compact の応答は圧縮の前に返る。圧縮が効いたかの合図（通知・使用量の減少・継続ノードの追加）を待つ上限と、
 // 何も合図が来なければ「圧縮するものが無い」と判断するまでの待ち（CLI 3000.11.92 は通知を 1 秒ほどで送る）
-const COMPACT_VERIFY_MS = envMs('AGENT_HOST_DEVIN_COMPACT_WAIT_MS', 120_000);
-const COMPACT_QUIET_MS = envMs('AGENT_HOST_DEVIN_COMPACT_QUIET_MS', 15_000);
+const COMPACT_VERIFY_MS = envMs('PLEIAD_DEVIN_COMPACT_WAIT_MS', 120_000);
+const COMPACT_QUIET_MS = envMs('PLEIAD_DEVIN_COMPACT_QUIET_MS', 15_000);
 const configSetting = (options, kind) => options.filter(o => o?.id === kind || o?.category === kind);
 function matchesVerified(options, verified) {
   if (!Array.isArray(options) || options.some(o => typeof o?.id !== 'string') || new Set(options.map(o => o.id)).size !== options.length) return false;
@@ -69,7 +69,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
   // （codex.mjs の modelCache/modelFetch と同じ形）。成功した取得だけを覚え、失敗は次の要求で取り直す。
   // 思考の強さ（`thought_level`）はモデルを選んで初めて見えるので、同じ会話でモデルを順に選んで裏で読む（170 個で 1 分ほど）。
   // 読んだ分はサーバーが動く間覚え、一覧を取り直したときは新しいモデルだけを読む
-  const modelsTtlMs = () => envMs('AGENT_HOST_DEVIN_MODELS_TTL_MS', 300_000);
+  const modelsTtlMs = () => envMs('PLEIAD_DEVIN_MODELS_TTL_MS', 300_000);
   // 強さは CLI の版ごとに覚える。initialize の agentInfo.version が変わったら（一覧の取り直しでも、ターンの起動でも）忘れて読み直す
   let listCache = null, listFetch = null, probeJob = null, probeRun = null, effortsVersion;
   const efforts = new Map(), wanted = [], waiters = new Map();
@@ -335,7 +335,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
           // 付け直しは、記録の再生が稼働表示を作り直す（準備中から出し直さない）
           if (!adopt) emit({ type: 'activity', state: 'preparing' });
           const cwd = path.resolve(args.cwd ?? (sessionId && await cwdFor(sessionId)) ?? process.cwd());
-          // ブラウザー（AGENT_BROWSER_*）・ply_control の CLI・秘密情報と変数は、起動する CLI の env で渡す（会話のシェルへ届く）
+          // ブラウザー（AGENT_BROWSER_*）・pleiad_control の CLI・秘密情報と変数は、起動する CLI の env で渡す（会話のシェルへ届く）
           const extraEnv = { ...(args.browserEnv ?? {}), ...(args.controlRuntime?.env ?? {}), ...(args.secretsRuntime?.env ?? {}) };
           const handlers = {
             onGone: e => { if (!closing) { fatal = e; local.abort(); forceReject(e); } },
@@ -425,13 +425,13 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
             // 写しのリンクを作れず、止める名前を止められなかった: 右パネルの行に「止められなかった」の印を付ける（ターンは今までと同じ起動で続ける）
             if (launch.mcpOffFailed?.length) await Promise.resolve(args.contextRuntime?.markUnstopped?.(launch.mcpOffFailed)).catch(() => {});
             // ACP の起動時設定はプロセス全体に適用される。会話限定設定を共有保持役へ混ぜない。
-            const plan = launch.cleanup ? null : await heldAcpPlan({ dataDir, argv: launch.command, envName: 'AGENT_HOST_DEVIN_HOLDER' });
+            const plan = launch.cleanup ? null : await heldAcpPlan({ dataDir, argv: launch.command, envName: 'PLEIAD_DEVIN_HOLDER' });
             held = plan ? createHeldAcp({ client: plan.client }) : null;
             client = await openClient(cwd, handlers, extraEnv, { held, launch });
             check();
             // Pleiad の MCP は ACP の mcpServers で渡す（type: 'http' が要る。外すと session/new が Invalid params で断る）
             const acpMcp = (name, runtime) => (runtime?.url ? [{ name, type: 'http', url: runtime.url, headers: Object.entries(runtime.headers ?? {}).map(([header, value]) => ({ name: header, value })) }] : []);
-            const mcpServers = [...acpMcp('ply_context', args.contextRuntime), ...acpMcp(BROWSER_SERVER, args.browserRuntime), ...acpMcp(CONTROL_SERVER, args.controlRuntime), ...acpMcp(COMPUTER_SERVER, args.computerRuntime), ...acpMcp(SHELL_SERVER, args.shellRuntime), ...acpMcp('ply_agents', args.agentRuntime)];
+            const mcpServers = [...acpMcp('pleiad_context', args.contextRuntime), ...acpMcp(BROWSER_SERVER, args.browserRuntime), ...acpMcp(CONTROL_SERVER, args.controlRuntime), ...acpMcp(COMPUTER_SERVER, args.computerRuntime), ...acpMcp(SHELL_SERVER, args.shellRuntime), ...acpMcp('pleiad_agents', args.agentRuntime)];
             let state;
             if (sessionId) {
               mapper = createDevinMapper(sessionId, mapEmit);

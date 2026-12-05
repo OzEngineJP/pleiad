@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('plyOverlay', {
   onMessage: listener => {
     const handler = (_event, message) => listener(message);
-    ipcRenderer.on('ply:computer-overlay', handler);
-    return () => ipcRenderer.removeListener('ply:computer-overlay', handler);
+    ipcRenderer.on('pleiad:computer-overlay', handler);
+    return () => ipcRenderer.removeListener('pleiad:computer-overlay', handler);
   },
 });

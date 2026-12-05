@@ -55,7 +55,7 @@ export default async function (t) {
     holderPid = found.pid;
     found.client.close();
 
-    server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_RUNTIME_ROOT: root }, dataDir, timeoutMs: 30_000 });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: root }, dataDir, timeoutMs: 30_000 });
     c = await open({ port: server.port, token: server.token, autoAllow: true });
 
     // 外部 MCP は既定でエージェント任せ。この場所だけ Pleiad が担当する（.mcp.json の counter をつなぐ）

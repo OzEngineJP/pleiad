@@ -70,7 +70,7 @@ const addSession = (dir, id, backend) => {
 export default async function (t) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-claude-sdk-legacy-'));
   const reg = await fakeRegistry();
-  const envOf = (dir) => ({ AGENT_HOST_CLAUDE_SDK: 'download', AGENT_HOST_DATA: dir, AGENT_HOST_CLAUDE_SDK_REGISTRY: reg.base });
+  const envOf = (dir) => ({ PLEIAD_CLAUDE_SDK: 'download', AGENT_HOST_DATA: dir, PLEIAD_CLAUDE_SDK_REGISTRY: reg.base });
   const fetched = (before = 0) => reg.requests.length - before;
   try {
     // ---------------------------------------------------------------- 形跡の見分け
@@ -172,13 +172,13 @@ export default async function (t) {
 
     // ---------------------------------------------------------------- 開発（local）は何も変えない
     const localDir = dataDir(tmp, 'local', { usage: ['claude'] });
-    const localStatus = claudeSdkStatus({ env: { AGENT_HOST_CLAUDE_SDK: 'local', AGENT_HOST_DATA: localDir } });
+    const localStatus = claudeSdkStatus({ env: { PLEIAD_CLAUDE_SDK: 'local', AGENT_HOST_DATA: localDir } });
     t.ok('local（開発）: みなし同意を書かない（同意は要らない）', localStatus.consent === true && !fs.existsSync(path.join(localDir, 'claude-sdk')));
 
     // ---------------------------------------------------------------- 切り替えの前の先取り
     const { runClaudeSdkFetch } = require('../../desktop/switch.cjs');
     const baseEnv = { ...process.env };
-    delete baseEnv.AGENT_HOST_CLAUDE_SDK_REGISTRY;
+    delete baseEnv.PLEIAD_CLAUDE_SDK_REGISTRY;
     const prefetch = (dir) => runClaudeSdkFetch({ nodeExe: process.execPath, appDir: ROOT, dataDir: dir, env: { ...baseEnv, ...envOf(dir) }, timeoutMs: 60_000 });
     const preOld = dataDir(tmp, 'pre-old', { usage: ['claude'] });
     n = reg.requests.length;

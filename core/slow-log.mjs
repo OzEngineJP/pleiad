@@ -74,11 +74,11 @@ function parseThreshold(raw, fallback, min = 0) {
  */
 export function readSlowThresholds(env = process.env) {
   return {
-    clientMs: parseThreshold(env?.AGENT_HOST_SLOW_CLIENT_MS, DEFAULT_SLOW_THRESHOLDS.clientMs, 1),
-    serverMs: parseThreshold(env?.AGENT_HOST_SLOW_SERVER_MS, DEFAULT_SLOW_THRESHOLDS.serverMs, 1),
-    loopMs: parseThreshold(env?.AGENT_HOST_SLOW_LOOP_MS, DEFAULT_SLOW_THRESHOLDS.loopMs, 1),
-    loopWindowMs: parseThreshold(env?.AGENT_HOST_SLOW_LOOP_WINDOW_MS, DEFAULT_SLOW_THRESHOLDS.loopWindowMs, 10),
-    submitMs: parseThreshold(env?.AGENT_HOST_SLOW_SUBMIT_MS, DEFAULT_SLOW_THRESHOLDS.submitMs, 1),
+    clientMs: parseThreshold(env?.PLEIAD_SLOW_CLIENT_MS, DEFAULT_SLOW_THRESHOLDS.clientMs, 1),
+    serverMs: parseThreshold(env?.PLEIAD_SLOW_SERVER_MS, DEFAULT_SLOW_THRESHOLDS.serverMs, 1),
+    loopMs: parseThreshold(env?.PLEIAD_SLOW_LOOP_MS, DEFAULT_SLOW_THRESHOLDS.loopMs, 1),
+    loopWindowMs: parseThreshold(env?.PLEIAD_SLOW_LOOP_WINDOW_MS, DEFAULT_SLOW_THRESHOLDS.loopWindowMs, 10),
+    submitMs: parseThreshold(env?.PLEIAD_SLOW_SUBMIT_MS, DEFAULT_SLOW_THRESHOLDS.submitMs, 1),
   };
 }
 

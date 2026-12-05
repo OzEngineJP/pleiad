@@ -3,7 +3,7 @@
 //   - 委譲の子でない会話（依頼元）への送信には付かない
 //   - 届いた出来事にも sentByHuman（開いているモーダルがその場で「あなた」の名札を描ける）
 //   - 子が終わったとき、親の AI へ渡す完了通知の「これまでの出来事」に人の指示の中身が 1 回だけ載る（送るたびには知らせない）。人が送っていない子には載らない
-//   - 同じ文面を親の AI（ply_task_send）と人が送っても、「あなた」は人の分だけ（順序が入れ替わっても）。同じ messageId の送り直しは数えない
+//   - 同じ文面を親の AI（pleiad_task_send）と人が送っても、「あなた」は人の分だけ（順序が入れ替わっても）。同じ messageId の送り直しは数えない
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,12 +15,12 @@ export const name = 'server-human-sent';
 export const title = '人が子の会話へ直接送った発言: 履歴の「あなた」の印・出来事の印・完了通知の出来事に載る人の指示（fake）';
 
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
-const delegate = task => ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task });
+const delegate = task => ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task });
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-human-sent-'));
   const gates = await createFakeGates(scratch);
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...gates.env }, dataDir: path.join(scratch, 'data') });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env }, dataDir: path.join(scratch, 'data') });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const tasksOf = async parent => (await c.cmd('agentTasks')).filter(r => r.parentSessionId === parent);
@@ -83,7 +83,7 @@ export default async function (t) {
     };
     const aiSend = async () => {
       const m = c.mark();
-      await parentRun(parent2, ply('ply_task_send', { taskId: first2.taskId, message: same }));
+      await parentRun(parent2, ply('pleiad_task_send', { taskId: first2.taskId, message: same }));
       await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === child2, { from: m, ms: 30_000 });
     };
     await aiSend();
@@ -107,7 +107,7 @@ export default async function (t) {
     await c.cmd('sendMessage', { sessionId: first3.sessionId, messageId: 'human-same-0003', prompt: same });
     await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === first3.sessionId, { from: m3, ms: 30_000 });
     const m4 = c.mark();
-    await parentRun(parent3, ply('ply_task_send', { taskId: first3.taskId, message: same }));
+    await parentRun(parent3, ply('pleiad_task_send', { taskId: first3.taskId, message: same }));
     await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === first3.sessionId, { from: m4, ms: 30_000 });
     const order = (await c.cmd('loadSession', { sessionId: first3.sessionId })).messages.filter(m => m.role === 'user' && !m.kind && m.text === same);
     t.ok('人 → AI の順でも、人の 1 件だけに「あなた」が付く', order.length === 2 && order.map(m => Boolean(m.sentByHuman)).join() === 'true,false', order.map(m => m.sentByHuman).join());

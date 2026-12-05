@@ -32,7 +32,7 @@ export default async function (t) {
   await fs.mkdir(path.join(work, ".claude"), { recursive: true });
   await fs.writeFile(path.join(work, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "x-project-key: sk-project-gateway-secret" } }));
   const backends = Object.keys(have).filter(k => have[k]).join(",");
-  const server = await startServer({ dataDir: data, timeoutMs: 120_000, env: { AGENT_HOST_BACKENDS: backends, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexHome,
+  const server = await startServer({ dataDir: data, timeoutMs: 120_000, env: { PLEIAD_BACKENDS: backends, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexHome,
     // 親の環境の資格情報（互換の会話へは渡さない）
     ANTHROPIC_API_KEY: "sk-parent-env-key", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-parent-oauth" } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });

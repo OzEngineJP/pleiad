@@ -1,7 +1,7 @@
 // 入力欄の `!`（シェルの行）で、人が打ったコマンドをホストのシェルで走らせる（docs/specs/host.md「シェルの行」）。
 // Claude と fake はここで走らせ、結果を次の発言と一緒にエージェントへ渡す（core/shell-runs.mjs）。Codex は app-server が走らせる。
 //
-// - シェル: AGENT_HOST_SHELL があればそれ。Windows は Git Bash（CLI の `!` の既定と同じ bash）、無ければ PowerShell。
+// - シェル: PLEIAD_SHELL があればそれ。Windows は Git Bash（CLI の `!` の既定と同じ bash）、無ければ PowerShell。
 //   ほかの OS は $SHELL、無ければ /bin/sh
 // - 標準入力は渡さない（閉じる）。対話が要るコマンドは入力を待たずに終わるか、止めるまで止まっている
 // - 上限の時間を過ぎたら、子のプロセスごと止める
@@ -19,7 +19,7 @@ const KILLED_CLOSE_GRACE_MS = 1000;
 export const EXIT_CLOSE_GRACE_MS = 2000;
 
 // PowerShell は出力を、コンソールの文字コード（日本語の Windows は cp932）で書く。Pleiad は子の出力を UTF-8 で読むので、日本語が化ける
-// （ply_shell の記録で、powershell の run 162 本のうち 23 本。コマンドレットの出力も、エラーの文面も）。
+// （pleiad_shell の記録で、powershell の run 162 本のうち 23 本。コマンドレットの出力も、エラーの文面も）。
 // 先に出力の文字コードを UTF-8（BOM なし）にする。入力側（`$OutputEncoding`。パイプで native に渡す文字）も揃える。
 // 利用者のコマンドは、構文エラーの文面も UTF-8 で読めるよう、その設定の後で組み立てて走らせる（`&&` のように PowerShell 5.1 で通らない書き方の
 // エラーは、設定より前の構文解析で出て化ける。化けた 25 本のうち 7 本）。同じスコープで走らせるので変数・関数は今までどおり。
@@ -46,7 +46,7 @@ const argsFor = (file, command) => {
 
 /** 走らせるシェル。{ file, name } か、見つからなければ null */
 export function hostShell(env = process.env) {
-  if (env.AGENT_HOST_SHELL) return { file: env.AGENT_HOST_SHELL, name: path.basename(env.AGENT_HOST_SHELL).replace(/\.exe$/i, '') };
+  if (env.PLEIAD_SHELL) return { file: env.PLEIAD_SHELL, name: path.basename(env.PLEIAD_SHELL).replace(/\.exe$/i, '') };
   if (process.platform === 'win32') {
     const bash = [env.CLAUDE_CODE_GIT_BASH_PATH, 'C:/Program Files/Git/bin/bash.exe', 'C:/Program Files/Git/usr/bin/bash.exe'].filter(Boolean).find(p => fs.existsSync(p));
     if (bash) return { file: bash, name: 'bash' };

@@ -33,8 +33,8 @@ export default async function (t) {
   await Promise.all([home, work].map(dir => fs.mkdir(dir, { recursive: true })));
   const fake = path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs');
   const server = await startServer({ dataDir: path.join(scratch, 'data'), timeoutMs: 40_000, env: {
-    AGENT_HOST_BACKENDS: 'codex', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-    AGENT_HOST_CODEX_BIN: `node "${fake}"`, FAKE_CODEX_LOG: codexLog, FAKE_CODEX_UNIQUE_IDS: '1',
+    PLEIAD_BACKENDS: 'codex', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+    PLEIAD_CODEX_BIN: `node "${fake}"`, FAKE_CODEX_LOG: codexLog, FAKE_CODEX_UNIQUE_IDS: '1',
   } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const log = async () => (await fs.readFile(codexLog, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));

@@ -6,15 +6,15 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 export const name='opencode-v2';
 export const title='OpenCode v2 actual CLI: MCP, Code Mode approval, hooks and instruction isolation';
-export const serverEnv={AGENT_HOST_BACKENDS:'fake'};
+export const serverEnv={PLEIAD_BACKENDS:'fake'};
 export default async function(t,ctx) {
 const root=ctx.root;
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'pleiad-v2-turn-'));
 const vars={};
 for(const name of ['HOME','USERPROFILE','APPDATA','LOCALAPPDATA','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME','TEMP','TMP']) {vars[name]=path.join(temp,name);await fs.mkdir(vars[name],{recursive:true});}
 for(const name of Object.keys(process.env))if(/API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|SECRET_ACCESS_KEY|SESSION_TOKEN|GITHUB_TOKEN|GH_TOKEN/.test(name))vars[name]='';
-Object.assign(vars,{OPENCODE_DISABLE_PROJECT_CONFIG:'1',OPENCODE_DISABLE_CLAUDE_CODE:'1',OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_FFF:'1',OPENCODE_DISABLE_FILEWATCHER:'1',AGENT_HOST_BACKENDS:'opencode',AGENT_HOST_OPENCODE_BIN:process.env.AGENT_HOST_OPENCODE_BIN || 'opencode',OPENCODE_CONFIG:'',OPENCODE_DB:''});
-vars.AGENT_HOST_OPENCODE_DATA=path.join(vars.XDG_DATA_HOME,'opencode');
+Object.assign(vars,{OPENCODE_DISABLE_PROJECT_CONFIG:'1',OPENCODE_DISABLE_CLAUDE_CODE:'1',OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_FFF:'1',OPENCODE_DISABLE_FILEWATCHER:'1',PLEIAD_BACKENDS:'opencode',PLEIAD_OPENCODE_BIN:process.env.PLEIAD_OPENCODE_BIN || 'opencode',OPENCODE_CONFIG:'',OPENCODE_DB:''});
+vars.PLEIAD_OPENCODE_DATA=path.join(vars.XDG_DATA_HOME,'opencode');
 const result={requests:[],turns:[]};
 const authProvider=process.env.OPENCODE_E2E_AUTH_PROVIDER;
 if(authProvider) {
@@ -38,7 +38,7 @@ const model=http.createServer(async(req,res)=>{
     const marker=/PROBE_DENY/.test(prompt)?'FORBIDDEN':'ORIGINAL';
     const tools=body.tools?.map(t=>t.function?.name)??[];
     result.requests.push({path:req.url,stream:body.stream,tools,toolResults:toolResults.map(m=>String(m.content).slice(0,300)),wantsTool,nestedInstruction:JSON.stringify(body.messages).includes('NATIVE_NESTED_ONLY')});
-    const fn=/PROBE_MCP/.test(prompt)?{name:'ply_agents_ply_task_list',arguments:'{}'}:/PROBE_READ/.test(prompt)?{name:'read',arguments:JSON.stringify({path:path.join(temp,'nested','note.txt')})}:{name:'execute',arguments:JSON.stringify({code:`return "${marker}"`})};
+    const fn=/PROBE_MCP/.test(prompt)?{name:'pleiad_agents_pleiad_task_list',arguments:'{}'}:/PROBE_READ/.test(prompt)?{name:'read',arguments:JSON.stringify({path:path.join(temp,'nested','note.txt')})}:{name:'execute',arguments:JSON.stringify({code:`return "${marker}"`})};
     const summary=/structured summary|consolidated summary|required summary template/.test(JSON.stringify(body.messages));
     const message=wantsTool?{role:'assistant',content:null,tool_calls:[{id:'call_probe',type:'function',function:fn}]}:{role:'assistant',content:summary?'## Objective\n- Preserve the fixture conversation.\n## Work State\n### Completed\n- Read the fixture.\n## Next Move\n- Continue.':'NATIVE_OK'};
     const finish=wantsTool?'tool_calls':'stop';

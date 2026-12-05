@@ -197,7 +197,7 @@ export function createGrokMapper(sessionId, emit = () => {}, { windowTokens = nu
         const raw = contentText(state.content) || contentText(state.rawOutput)
           || (state.rawOutput != null ? JSON.stringify(state.rawOutput) : '');
         const cut = text => ({ text: cutText(text, MAX_RESULT_CHARS, '\n…'), truncated: text.length > MAX_RESULT_CHARS });
-        const computerTool = call.name.includes('ply_computer') || String(state.rawInput?.tool_name ?? '').includes('ply_computer');
+        const computerTool = call.name.includes('pleiad_computer') || String(state.rawInput?.tool_name ?? '').includes('pleiad_computer');
         const result = computerTool ? computerResult(acpComputerText(raw), cut) : cut(raw);
         result.isError = state.status !== 'completed' || computerFailed(result.computer);
         const changed = JSON.stringify(call.result) !== JSON.stringify(result);

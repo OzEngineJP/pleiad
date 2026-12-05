@@ -234,7 +234,7 @@ export default async function (t) {
         process.env.PROXY_GIT_CTL = ctlFile;
         git.setGitBin(process.execPath, { args: [PROXY] });
         try { return await work(); } finally {
-          git.setGitBin(process.env.AGENT_HOST_GIT_BIN || null);
+          git.setGitBin(process.env.PLEIAD_GIT_BIN || null);
           if (savedCtl === undefined) delete process.env.PROXY_GIT_CTL; else process.env.PROXY_GIT_CTL = savedCtl;
         }
       };

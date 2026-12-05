@@ -1,7 +1,7 @@
 // 会話ごとの専用の Chrome の窓（docs/specs/web.md「Chrome の中継（開発中）」）。中継（core/chrome/relay.mjs）の scope の口。
 //
 // 窓は最小化しない。画面の外へ置き、タスクバーと Alt+Tab から外し、透明度 0・マウスの素通しにする（OS の層の conceal。desktop/chrome-os/win32.cjs）。
-//   - 会話の最初の窓: chrome.exe --profile-directory --new-window（プロフィールは Local State の profile.last_used。AGENT_HOST_CHROME_USER_DATA があれば
+//   - 会話の最初の窓: chrome.exe --profile-directory --new-window（プロフィールは Local State の profile.last_used。PLEIAD_CHROME_USER_DATA があれば
 //     --user-data-dir を必ず付ける）。題に nonce を持つ data: のページで開き、題の nonce で窓を見つけて隠し、前面を取っていたら直前の前面へ返す。
 //     窓が見つからない・chrome.exe を起こせない（ブラウザーを探し直して 1 回だけやり直した後）ときは、createTarget の新しい窓に落とす（プロフィールは選べない）
 //   - プロフィール（第 10 段）: 会話のプロフィール（profileFor。選んだもの・新しい会話の既定）があれば、そのプロフィールの窓を開く。
@@ -70,7 +70,7 @@ async function waitFor(check, totalMs, pollMs) {
  */
 export function createChromeWindows({ os, locate, log = () => {}, random = () => crypto.randomBytes(8).toString('hex'), timing = {}, profileFor = () => null, profileUsed = () => {} }) {
   const time = { ...DEFAULT_TIMING, ...timing };
-  // 確かめ専用の User Data（AGENT_HOST_CHROME_USER_DATA）。人がプロフィールを開こうとしたときに開く見える窓にも同じ値を渡し、
+  // 確かめ専用の User Data（PLEIAD_CHROME_USER_DATA）。人がプロフィールを開こうとしたときに開く見える窓にも同じ値を渡し、
   // 利用者の既定の Chrome に窓を開かない
   const userDataDir = locate?.custom ? locate.userDataDir : null;
   // 会話の id -> { windows: Map<windowId, { ref, nonce, role, token, profile, context }>, queue: Promise }

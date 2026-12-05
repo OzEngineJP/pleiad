@@ -26,7 +26,7 @@ export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-bot-compat-'));
   const log = path.join(scratch, 'fake-codex.log');
   const api = await startFakeCompatApi({ keys: [KEY], auth: 'bearer', models: [MODEL, 'fake-small'] });
-  const env = { AGENT_HOST_BACKENDS: 'fake,codex', AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: log };
+  const env = { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: log };
   let server = await startServer({ dataDir: scratch, env });
   let c = await open({ port: server.port, token: server.token, autoAllow: true });
   const call = (op, args) => c.cmd('invoke', { op, args });
@@ -82,7 +82,7 @@ export default async function (t) {
 
     // ---- 委譲: bot の会話から同じエージェントへ委譲すると、子も接続先を継ぐ
     before = (await turns()).length;
-    await c.runTurn({ sessionId: dm, prompt: `agents:${JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'codex', task: 'hello-child' } })}` });
+    await c.runTurn({ sessionId: dm, prompt: `agents:${JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'codex', task: 'hello-child' } })}` });
     const task = await until(async () => (await c.cmd('agentTasks')).find((x) => x.parentSessionId === dm || x.owner === dm || x.sessionId), { label: '委譲のタスク' });
     const childSid = task.sessionId;
     // 子が終わり、依頼元（bot の会話）への完了の知らせの回も終わるまで待つ（消した後の試験に、その回が混ざらないように）

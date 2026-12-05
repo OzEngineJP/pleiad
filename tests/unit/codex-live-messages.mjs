@@ -8,8 +8,8 @@ export const name = 'codex-live-messages';
 export const title = 'Codexの確定した発言を作業の終了前に履歴へまとめる';
 
 export default async function (t) {
-  const previous = process.env.AGENT_HOST_CODEX_BIN;
-  process.env.AGENT_HOST_CODEX_BIN = `node "${fileURLToPath(new URL('../lib/scripted-codex.mjs', import.meta.url))}"`;
+  const previous = process.env.PLEIAD_CODEX_BIN;
+  process.env.PLEIAD_CODEX_BIN = `node "${fileURLToPath(new URL('../lib/scripted-codex.mjs', import.meta.url))}"`;
   rpc.stop();
   const threadId = 'live-messages-test';
   const events = [];
@@ -66,7 +66,7 @@ export default async function (t) {
   } finally {
     rpc.stop();
     await run?.catch(() => {});
-    if (previous === undefined) delete process.env.AGENT_HOST_CODEX_BIN;
-    else process.env.AGENT_HOST_CODEX_BIN = previous;
+    if (previous === undefined) delete process.env.PLEIAD_CODEX_BIN;
+    else process.env.PLEIAD_CODEX_BIN = previous;
   }
 }

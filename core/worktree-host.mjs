@@ -139,7 +139,7 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
   }
 
   /**
-   * 子の作業場所の今の状態（完了通知・ply_task_status・委譲カード）。
+   * 子の作業場所の今の状態（完了通知・pleiad_task_status・委譲カード）。
    * state: unmerged（取り込まれていない）/ merged / empty / unknown / gone（もう無い）。files は未取り込みのときのベースとの差
    */
   async function taskState(wt) {

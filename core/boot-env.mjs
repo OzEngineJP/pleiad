@@ -2,42 +2,42 @@
 //
 // サーバーは起動の時に読んだら process.env から外す（core/server.mjs の最初）。エージェントの CLI・`!` の行・外部の MCP・git などの子は
 // process.env を写す・継ぐので、残すと会話のシェルまで届く。届くと、そのシェルで起こしたサーバー（Pleiad で Pleiad を開発するとき）が
-// AGENT_HOST_HANDOVER=on で main のパイプを待って止まる、AGENT_HOST_RUNTIME_KEY でインストール版の実行場所に使用中の印を付ける、
-// AGENT_HOST_SERVER_LOG でインストール版の server.log に書く。
+// PLEIAD_HANDOVER=on で main のパイプを待って止まる、PLEIAD_RUNTIME_KEY でインストール版の実行場所に使用中の印を付ける、
+// PLEIAD_SERVER_LOG でインストール版の server.log に書く。
 // 子へ渡すために main が付けるもの（PLEIAD_CLI_*・agent-browser を足した PATH・utilityProcess の ELECTRON_RUN_AS_NODE）は外さない。
 // テストのサーバーの起動（tests/lib/server.mjs）も、この一覧を実行元から継がない。
 
 /**
- * - AGENT_HOST_HANDOVER: 名前付きパイプで main とつなぐか（core/main-link.mjs）。main 自身の切り替えでもある
- * - AGENT_HOST_PORT・AGENT_HOST_BIND・AGENT_HOST_TOKEN: 待ち受けの場所とトークン（切り替えの後の起こし直しは前のトークンを渡す。desktop/switch.cjs）
- * - AGENT_HOST_SYSTEM_LOCALE: main が渡す OS の言語（core/i18n.mjs）
- * - AGENT_HOST_QUEUED_RESUME_VERSION: main が確認した更新・再起動の対象版（委譲の待ち行列を引き継ぐ）
- * - AGENT_HOST_SERVER_LOG: 出力を書くファイル（core/server-log-boot.mjs）
- * - AGENT_HOST_RUNTIME_ROOT・AGENT_HOST_RUNTIME_KEY: 走っている版の実行場所と版の名前（core/runtime-use.mjs）
- * - AGENT_HOST_RUNTIME_RESOURCES・AGENT_HOST_RUNTIME_DIR・PLEIAD_RUNTIME_DIR: main が実行場所を組む元と置き場（desktop/runtime.cjs）。サーバーは読まず、継いでいるだけ
- * - AGENT_HOST_CLAUDE_HOLDER: Claude の CLI を保持役に載せるか（無停止の更新 段階 2 の 2c。core/backends/claude-held.mjs）。会話のシェルで起こしたサーバーに継がせない
- * - AGENT_HOST_AGY_HOLDER: agy を保持役に載せるか（段階 3。core/backends/antigravity.mjs・acp-held.mjs）。同上
- * - AGENT_HOST_SHELL_HOLDER: `!` の行を保持役に載せるか（無停止の更新 段階 3。core/shell-held.mjs）。同じく継がせない
- * - AGENT_HOST_PLY_SHELL_HOLDER: ply_shell のジョブを保持役に載せるか（core/ply-shell-held.mjs）。同じく継がせない
- * - AGENT_HOST_MCP_HOLDER: 外部の stdio MCP を保持役に載せるか（core/context-mcp-held.mjs）。同じく継がせない
- * - AGENT_HOST_HOLDER_IDLE_MS: 保持役が、子も親も居ないまま終わるまでの ms（テストが短くする。core/process.mjs の start）
- * - AGENT_HOST_CHROME_LINK: Chrome への接続を接続の子（保持役の子）に持たせるか（core/chrome/link.mjs）。`off` でサーバーの中の ws。同じく継がせない
- * - AGENT_HOST_CODEX_HOLDER: Codex の共有の app-server を保持役に載せるか（無停止の更新 段階 3。core/backends/codex-held.mjs）。同上
- * - AGENT_HOST_OPENCODE_HOLDER: OpenCode の共有のサーバーを保持役に載せるか（無停止の更新。core/backends/opencode-held.mjs）。同上
+ * - PLEIAD_HANDOVER: 名前付きパイプで main とつなぐか（core/main-link.mjs）。main 自身の切り替えでもある
+ * - PLEIAD_PORT・PLEIAD_BIND・PLEIAD_TOKEN: 待ち受けの場所とトークン（切り替えの後の起こし直しは前のトークンを渡す。desktop/switch.cjs）
+ * - PLEIAD_SYSTEM_LOCALE: main が渡す OS の言語（core/i18n.mjs）
+ * - PLEIAD_QUEUED_RESUME_VERSION: main が確認した更新・再起動の対象版（委譲の待ち行列を引き継ぐ）
+ * - PLEIAD_SERVER_LOG: 出力を書くファイル（core/server-log-boot.mjs）
+ * - PLEIAD_RUNTIME_ROOT・PLEIAD_RUNTIME_KEY: 走っている版の実行場所と版の名前（core/runtime-use.mjs）
+ * - PLEIAD_RUNTIME_RESOURCES・AGENT_HOST_RUNTIME_DIR・PLEIAD_RUNTIME_DIR: main が実行場所を組む元と置き場（desktop/runtime.cjs）。サーバーは読まず、継いでいるだけ
+ * - PLEIAD_CLAUDE_HOLDER: Claude の CLI を保持役に載せるか（無停止の更新 段階 2 の 2c。core/backends/claude-held.mjs）。会話のシェルで起こしたサーバーに継がせない
+ * - PLEIAD_AGY_HOLDER: agy を保持役に載せるか（段階 3。core/backends/antigravity.mjs・acp-held.mjs）。同上
+ * - PLEIAD_LINE_SHELL_HOLDER: `!` の行を保持役に載せるか（無停止の更新 段階 3。core/shell-held.mjs）。同じく継がせない
+ * - PLEIAD_TOOL_SHELL_HOLDER: pleiad_shell のジョブを保持役に載せるか（core/pleiad-shell-held.mjs）。同じく継がせない
+ * - PLEIAD_MCP_HOLDER: 外部の stdio MCP を保持役に載せるか（core/context-mcp-held.mjs）。同じく継がせない
+ * - PLEIAD_HOLDER_BOOT_IDLE_MS: 保持役が、子も親も居ないまま終わるまでの ms（テストが短くする。core/process.mjs の start）
+ * - PLEIAD_CHROME_LINK: Chrome への接続を接続の子（保持役の子）に持たせるか（core/chrome/link.mjs）。`off` でサーバーの中の ws。同じく継がせない
+ * - PLEIAD_CODEX_HOLDER: Codex の共有の app-server を保持役に載せるか（無停止の更新 段階 3。core/backends/codex-held.mjs）。同上
+ * - PLEIAD_OPENCODE_HOLDER: OpenCode の共有のサーバーを保持役に載せるか（無停止の更新。core/backends/opencode-held.mjs）。同上
  */
 export const BOOT_ENV_NAMES = Object.freeze([
-  'AGENT_HOST_KIND',
+  'PLEIAD_KIND',
   'PLEIAD_CLOUD_TENANT_ID', 'PLEIAD_CLOUD_HOST_ID', 'PLEIAD_CLOUD_GENERATION',
   'PLEIAD_CLOUD_RUNTIME_TOKEN', 'PLEIAD_CLOUD_UID',
-  'AGENT_HOST_HANDOVER',
-  'AGENT_HOST_PORT', 'AGENT_HOST_BIND', 'AGENT_HOST_TOKEN',
-  'AGENT_HOST_SYSTEM_LOCALE', 'AGENT_HOST_SERVER_LOG', 'AGENT_HOST_QUEUED_RESUME_VERSION',
-  'AGENT_HOST_RUNTIME_ROOT', 'AGENT_HOST_RUNTIME_KEY',
-  'AGENT_HOST_RUNTIME_RESOURCES', 'AGENT_HOST_RUNTIME_DIR', 'PLEIAD_RUNTIME_DIR',
-  'AGENT_HOST_CLAUDE_HOLDER', 'AGENT_HOST_CODEX_HOLDER', 'AGENT_HOST_OPENCODE_HOLDER', 'AGENT_HOST_AGY_HOLDER', 'AGENT_HOST_SHELL_HOLDER',
-  'AGENT_HOST_PLY_SHELL_HOLDER', 'AGENT_HOST_HOLDER_IDLE_MS', 'AGENT_HOST_MCP_HOLDER',
-  'AGENT_HOST_CHROME_LINK',
-  'AGENT_HOST_WAITING_TRACE',
+  'PLEIAD_HANDOVER',
+  'PLEIAD_PORT', 'PLEIAD_BIND', 'PLEIAD_TOKEN',
+  'PLEIAD_SYSTEM_LOCALE', 'PLEIAD_SERVER_LOG', 'PLEIAD_QUEUED_RESUME_VERSION',
+  'PLEIAD_RUNTIME_ROOT', 'PLEIAD_RUNTIME_KEY',
+  'PLEIAD_RUNTIME_RESOURCES', 'AGENT_HOST_RUNTIME_DIR', 'PLEIAD_RUNTIME_DIR',
+  'PLEIAD_CLAUDE_HOLDER', 'PLEIAD_CODEX_HOLDER', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_AGY_HOLDER', 'PLEIAD_LINE_SHELL_HOLDER',
+  'PLEIAD_TOOL_SHELL_HOLDER', 'PLEIAD_HOLDER_BOOT_IDLE_MS', 'PLEIAD_MCP_HOLDER',
+  'PLEIAD_CHROME_LINK',
+  'PLEIAD_WAITING_TRACE',
   'PLEIAD_REMOTE_BROWSER_ORIGIN',
 ]);
 const NAMES = new Set(BOOT_ENV_NAMES);

@@ -1,4 +1,4 @@
-// 実際の Codex 会話から、MCP の操作を ply_control の call_op で呼ぶ。
+// 実際の Codex 会話から、MCP の操作を pleiad_control の call_op で呼ぶ。
 //   1. mcp.nativeRead: 作業場所の .mcp.json の登録を読む。env の値・引数の --token の値は伏せ字で返り、目印はツールの返りにも答えにも出ない
 //   2. mcp.save（guarded）: 承認が要る会話（auto）では待たずに承認待ちで返り、会話に承認カードが出る。許可すると登録され、結果が会話に届いて Codex が答える
 import crypto from 'node:crypto';
@@ -6,8 +6,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export const name = 'control-mcp-hooks';
-export const title = 'Codex が ply_control の call_op で MCP の登録を読み（秘密は伏せ字）、mcp.save の承認待ちが許可で反映されて結果が会話に届く';
-export const serverEnv = { AGENT_HOST_BACKENDS: 'codex' };
+export const title = 'Codex が pleiad_control の call_op で MCP の登録を読み（秘密は伏せ字）、mcp.save の承認待ちが許可で反映されて結果が会話に届く';
+export const serverEnv = { PLEIAD_BACKENDS: 'codex' };
 
 export default async function (t, ctx) {
   // 承認カード（settingChange）は受領証が要るので手で答える。それ以外の承認は通す
@@ -22,11 +22,11 @@ export default async function (t, ctx) {
     // 1. 読む（秘密は伏せ字）
     const { sessionId } = await c.cmd('newSession', { backend: 'codex', cwd: ctx.work, mode: 'auto' });
     const read = await c.runTurn({ sessionId,
-      prompt: 'Pleiad の ply_control の MCP ツールを使って、call_op で op="mcp.nativeRead", args={"format":"claude","scope":"directory","name":"e2e-secret"} を一度だけ呼んでください（cwd は省く）。シェルやファイル操作は使わないでください。返ってきた value の args と env をそのまま 1 行ずつ書き写してください。',
+      prompt: 'Pleiad の pleiad_control の MCP ツールを使って、call_op で op="mcp.nativeRead", args={"format":"claude","scope":"directory","name":"e2e-secret"} を一度だけ呼んでください（cwd は省く）。シェルやファイル操作は使わないでください。返ってきた value の args と env をそのまま 1 行ずつ書き写してください。',
     }, { ms: 240_000 });
     t.ok('Codex のターンが完了した', read.outcome === 'ok', read.outcome === 'ok' ? '' : JSON.stringify(read.events.filter((e) => e.error || e.type === 'turnResult')).slice(-1500));
-    const called = read.events.some((e) => e.type === 'tool.start' && e.input?.server === 'ply_control' && e.input?.tool === 'call_op' && e.input?.arguments?.op === 'mcp.nativeRead');
-    t.ok('Codex が ply_control の call_op で mcp.nativeRead を呼んだ', called, called ? '' : JSON.stringify(read.events.filter((e) => e.type === 'tool.start')).slice(0, 800));
+    const called = read.events.some((e) => e.type === 'tool.start' && e.input?.server === 'pleiad_control' && e.input?.tool === 'call_op' && e.input?.arguments?.op === 'mcp.nativeRead');
+    t.ok('Codex が pleiad_control の call_op で mcp.nativeRead を呼んだ', called, called ? '' : JSON.stringify(read.events.filter((e) => e.type === 'tool.start')).slice(0, 800));
     const results = JSON.stringify(read.events.filter((e) => e.type === 'tool.result'));
     const reply = (await c.cmd('loadSession', { sessionId })).messages.filter((m) => m.role === 'assistant').map((m) => m.text).join('\n');
     t.ok('返りに登録が入っていて、env と --token の値は伏せ字（••••）', results.includes('server.js') && results.includes('••••'), results.slice(0, 600));
@@ -35,7 +35,7 @@ export default async function (t, ctx) {
     // 2. guarded: 承認待ち → 許可 → 反映 → 結果が会話に届く
     const from = c.mark();
     const asked = await c.runTurn({ sessionId,
-      prompt: 'Pleiad の ply_control の call_op で op="mcp.save", args={"name":"e2e-tool","mode":"add","value":{"transport":"stdio","command":"node","args":["tool.js"]},"reason":"e2e の確認"} を一度だけ呼び、返りの status を 1 行で書いてターンを終えてください。承認を待ったり、同じ呼び出しを繰り返したりしないでください。シェルやファイル操作は使わないでください。',
+      prompt: 'Pleiad の pleiad_control の call_op で op="mcp.save", args={"name":"e2e-tool","mode":"add","value":{"transport":"stdio","command":"node","args":["tool.js"]},"reason":"e2e の確認"} を一度だけ呼び、返りの status を 1 行で書いてターンを終えてください。承認を待ったり、同じ呼び出しを繰り返したりしないでください。シェルやファイル操作は使わないでください。',
     }, { ms: 240_000 });
     const card = c.since(from).find((e) => e.type === 'permission' && e.settingChange && e.sessionId === sessionId);
     const pending = JSON.stringify(asked.events.filter((e) => e.type === 'tool.result'));

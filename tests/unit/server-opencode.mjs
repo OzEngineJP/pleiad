@@ -31,8 +31,8 @@ export default async function (t) {
   await fs.writeFile(path.join(ocData, 'auth.json'), JSON.stringify({ openai: { type: 'oauth', access: 'secret-value', refresh:'refresh', expires:2000000000000 } }));
   const started = path.join(dataDir, 'oc-started.txt');
   const fakeState = path.join(dataDir, 'oc-state');
-  const server = await startServer({ dataDir, timeoutMs: 60_000, env: { AGENT_HOST_BACKENDS: 'opencode', AGENT_HOST_OPENCODE_BIN: `node "${path.join(ROOT, 'tests/lib/fake-opencode.mjs')}"`,
-    AGENT_HOST_OPENCODE_DATA: ocData, FAKE_OPENCODE_STARTED_FILE: started, FAKE_OPENCODE_STATE_DIR: fakeState } });
+  const server = await startServer({ dataDir, timeoutMs: 60_000, env: { PLEIAD_BACKENDS: 'opencode', PLEIAD_OPENCODE_BIN: `node "${path.join(ROOT, 'tests/lib/fake-opencode.mjs')}"`,
+    PLEIAD_OPENCODE_DATA: ocData, FAKE_OPENCODE_STARTED_FILE: started, FAKE_OPENCODE_STATE_DIR: fakeState } });
   const answers = [];   // 承認・質問の答え方（先頭から使う）
   const asked = [];
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, self) => {
@@ -131,10 +131,10 @@ export default async function (t) {
     const qc = await c.runTurn({ sessionId: sid, prompt: 'question-collide' });
     t.ok('質問: 回答が別の選択肢のラベルと同じでも、value の一致を優先して返る', text(qc).includes('answers: [["b"]]'), text(qc));
 
-    // ---- Pleiad の MCP の中継（ply_agents）: この会話の口へ振り分ける
-    const mcp = await c.runTurn({ sessionId: sid, prompt: `mcp:${JSON.stringify({ server: 'ply_agents', tool: 'ply_task_list', arguments: {} })}`, mode: 'full' });
+    // ---- Pleiad の MCP の中継（pleiad_agents）: この会話の口へ振り分ける
+    const mcp = await c.runTurn({ sessionId: sid, prompt: `mcp:${JSON.stringify({ server: 'pleiad_agents', tool: 'pleiad_task_list', arguments: {} })}`, mode: 'full' });
     const call = mcp.events.find((e) => e.type === 'tool.start' && e.sessionId === sid);
-    t.ok('ply_agents のツールは中継を通ってこの会話の橋へ届き、名前は mcp__ply_agents__* にそろう', call?.name === 'mcp__ply_agents__ply_task_list'
+    t.ok('pleiad_agents のツールは中継を通ってこの会話の橋へ届き、名前は mcp__pleiad_agents__* にそろう', call?.name === 'mcp__pleiad_agents__pleiad_task_list'
       && text(mcp).includes('{"tasks":[]}'), JSON.stringify({ name: call?.name, text: text(mcp) }));
     // 結び付けていない会話の id では、口は断る（ほかの会話の橋を使わせない）
     const stray = await c.runTurn({ backend: 'opencode', cwd: ROOT, prompt: 'plain', mode: 'full' });

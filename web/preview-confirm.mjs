@@ -64,7 +64,7 @@ export function refreshPreviewConfirmation() {
   }
 }
 export function receivePreviewViolation(event) {
-  if (event.data?.type !== 'ply-preview-blocked' || getPrefs().confirmExternalLoads !== true) return false;
+  if (event.data?.type !== 'pleiad-preview-blocked' || getPrefs().confirmExternalLoads !== true) return false;
   const origin = blockedOrigin(event.data.url);   // http も数える（許可に加えられるのは https だけ）
   if (!origin) return false;
   for (const frame of document.querySelectorAll('iframe.visualize-frame')) {

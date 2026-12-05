@@ -52,11 +52,11 @@ async function until(fn, ms = 10_000) {
 }
 
 export default async function (t) {
-  const previousBin = process.env.AGENT_HOST_CODEX_BIN;
-  const previousMs = process.env.AGENT_HOST_CODEX_RECONCILE_MS;
-  process.env.AGENT_HOST_CODEX_BIN = `node "${SCRIPT}"`;
+  const previousBin = process.env.PLEIAD_CODEX_BIN;
+  const previousMs = process.env.PLEIAD_CODEX_RECONCILE_MS;
+  process.env.PLEIAD_CODEX_BIN = `node "${SCRIPT}"`;
   // 照合を速く回す。タイマーは端末を数え始めた時点で張られるので、最初のターンより前に決めておく
-  process.env.AGENT_HOST_CODEX_RECONCILE_MS = "40";
+  process.env.PLEIAD_CODEX_RECONCILE_MS = "40";
   shared.stop();   // 他のテストが起こしていたら止める
 
   // server が渡す口（docs/specs/host.md）を身代わりで受ける
@@ -261,9 +261,9 @@ export default async function (t) {
       reported.at(-1)?.[0] === THREAD && reported.at(-1)[1].length === 0, JSON.stringify(reported.at(-1) ?? null));
   } finally {
     shared.stop();
-    if (previousBin === undefined) delete process.env.AGENT_HOST_CODEX_BIN;
-    else process.env.AGENT_HOST_CODEX_BIN = previousBin;
-    if (previousMs === undefined) delete process.env.AGENT_HOST_CODEX_RECONCILE_MS;
-    else process.env.AGENT_HOST_CODEX_RECONCILE_MS = previousMs;
+    if (previousBin === undefined) delete process.env.PLEIAD_CODEX_BIN;
+    else process.env.PLEIAD_CODEX_BIN = previousBin;
+    if (previousMs === undefined) delete process.env.PLEIAD_CODEX_RECONCILE_MS;
+    else process.env.PLEIAD_CODEX_RECONCILE_MS = previousMs;
   }
 }

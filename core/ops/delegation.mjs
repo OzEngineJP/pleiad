@@ -1,4 +1,4 @@
-// delegation.*: ply_agents と ply_control が同じ関門を通る。既存の ply_agents の名前と返り値は橋が保つ。
+// delegation.*: pleiad_agents と pleiad_control が同じ関門を通る。既存の pleiad_agents の名前と返り値は橋が保つ。
 // 本体はサーバーが ctx.delegation で渡す。汎用の tasks/status は本文を一覧に載せず、結果は offset で読む。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
@@ -12,7 +12,7 @@ export const TASKS_MAX = 100;
 /** delegation.instructions: 1 件の本文の字数 */
 export const INSTRUCTION_CHARS = 1_000;
 
-// changedBy: 依頼元が子の設定を替えた（ply_task_send の backend・model・effort）なら 'parent'
+// changedBy: 依頼元が子の設定を替えた（pleiad_task_send の backend・model・effort）なら 'parent'
 const routingOf = (r) => (r?.target ? { kind: r.kind ?? null, mode: r.mode ?? null, backend: r.target.backend ?? null, model: r.target.model ?? null, changedBy: r.changed?.by ?? null } : null);
 
 /** 一覧の 1 行。長い本文（依頼・結果）は載せない */
@@ -95,7 +95,7 @@ export const delegationOps = [
   }),
 
   ...[
-    { id: 'delegate', tool: 'ply_delegate', risk: 'write', input: z.object({
+    { id: 'delegate', tool: 'pleiad_delegate', risk: 'write', input: z.object({
       kind: z.string().optional().describe(D('delegate', 'kind')),
       task: z.string().min(1).max(60000).describe(D('delegate', 'task')),
       title: z.string().max(200).optional().describe(D('delegate', 'title')),
@@ -110,23 +110,23 @@ export const delegationOps = [
       // 互換の接続先（id か名前。account とは一緒に書けない。確かめるのは server の requestedEndpoint）
       endpoint: z.string().max(200).optional().describe(D('delegate', 'endpoint')),
     }) },
-    { id: 'taskStatus', tool: 'ply_task_status', risk: 'read', input: z.object({ taskId: z.string().min(1).describe(D('taskStatus', 'taskId')),
+    { id: 'taskStatus', tool: 'pleiad_task_status', risk: 'read', input: z.object({ taskId: z.string().min(1).describe(D('taskStatus', 'taskId')),
       offset: z.number().int().min(0).optional().describe(D('taskStatus', 'offset')) }) },
-    { id: 'taskWait', tool: 'ply_task_wait', risk: 'read', input: z.object({ taskId: z.string().min(1).describe(D('taskWait', 'taskId')),
+    { id: 'taskWait', tool: 'pleiad_task_wait', risk: 'read', input: z.object({ taskId: z.string().min(1).describe(D('taskWait', 'taskId')),
       seconds: z.number().int().min(1).max(30).optional().describe(D('taskWait', 'seconds')) }) },
     // message を省けば設定だけ替える（backend・model・effort・account のどれかが要る。確かめるのは server の taskSettingsPlan）
-    { id: 'taskSend', tool: 'ply_task_send', risk: 'write', input: z.object({ taskId: z.string().min(1).describe(D('taskSend', 'taskId')),
+    { id: 'taskSend', tool: 'pleiad_task_send', risk: 'write', input: z.object({ taskId: z.string().min(1).describe(D('taskSend', 'taskId')),
       message: z.string().min(1).optional().describe(D('taskSend', 'message')),
       backend: z.string().min(1).max(40).optional().describe(D('taskSend', 'backend')),
       model: z.string().max(200).optional().describe(D('taskSend', 'model')),
       effort: z.string().max(40).optional().describe(D('taskSend', 'effort')),
       account: z.string().min(1).max(200).optional().describe(D('taskSend', 'account')) }) },
-    // 画面は、どの会話の委譲でも止められる（人の操作）。AI は自分が委譲した子だけ（ply_task_cancel）
-    { id: 'taskCancel', tool: 'ply_task_cancel', risk: 'write', modeGate: false, input: z.object({ taskId: z.string().min(1).describe(D('taskCancel', 'taskId')) }),
+    // 画面は、どの会話の委譲でも止められる（人の操作）。AI は自分が委譲した子だけ（pleiad_task_cancel）
+    { id: 'taskCancel', tool: 'pleiad_task_cancel', risk: 'write', modeGate: false, input: z.object({ taskId: z.string().min(1).describe(D('taskCancel', 'taskId')) }),
       legacyCommand: 'cancelAgentTask', ui: (ctx, { taskId }) => fromHost(() => ctx.delegation.cancel(taskId)) },
-    { id: 'taskList', tool: 'ply_task_list', risk: 'read', input: z.object({}) },
-    // 画面は、設定の「使用量」の 1 エージェント分（使用枠とこの PC での実績）。AI は委譲先を選ぶのに要る分だけ（ply_usage）
-    { id: 'usage', tool: 'ply_usage', risk: 'read', input: z.object({ backend: z.string().optional().describe(D('usage', 'backend')) }),
+    { id: 'taskList', tool: 'pleiad_task_list', risk: 'read', input: z.object({}) },
+    // 画面は、設定の「使用量」の 1 エージェント分（使用枠とこの PC での実績）。AI は委譲先を選ぶのに要る分だけ（pleiad_usage）
+    { id: 'usage', tool: 'pleiad_usage', risk: 'read', input: z.object({ backend: z.string().optional().describe(D('usage', 'backend')) }),
       legacyCommand: 'providerUsage', ui: (ctx, { backend }) => fromHost(() => ctx.delegation.providerUsage(backend)) },
   ].map(({ id, tool, risk, input, modeGate, legacyCommand, ui }) => defineOp({
     id: `delegation.${id}`, summary: D(id, 'summary'), risk,
@@ -173,7 +173,7 @@ export const delegationOps = [
 
   // ホストに任せた子の会話の経過を読む（docs/specs/remote-relay.md「経過の読み出し」）。詳細を開いている画面（人）だけが呼ぶ。
   // ホストの口 /agent の view を、端末の main の橋で運ぶ。見せる範囲（この端末が任せた子とその子孫）の絞り込みはホストがする。
-  // AI の道具（MCP・CLI）には出さない: 子の会話の中身は、AI には ply_task_status の結果の要約までしか渡さない
+  // AI の道具（MCP・CLI）には出さない: 子の会話の中身は、AI には pleiad_task_status の結果の要約までしか渡さない
   defineOp({
     id: 'delegation.hostView',
     summary: 'agent:ops.delegation.hostView.summary',
@@ -193,7 +193,7 @@ export const delegationOps = [
   }),
 
   // 設定の「使用量」の読み直し（人の操作）。読めない間に延ばした読む間隔と 1 分のキャッシュを待たず、すぐ全部を読み直す。
-  // AI の道具には出さない（ply_usage は 1 分に 1 回までの共有の値を読む）
+  // AI の道具には出さない（pleiad_usage は 1 分に 1 回までの共有の値を読む）
   defineOp({
     id: 'delegation.usageRefresh',
     summary: 'agent:ops.delegation.usageRefresh.summary',

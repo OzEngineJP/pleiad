@@ -3,7 +3,7 @@
 //   ライト・ダーク・1280・360 で横にはみ出さない。
 // 実行: node tests/browser/external-mcp.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる。EXTERNAL_MCP_SHOTS=<ディレクトリ> で場面ごとに撮る）
 // 本物のサーバー（fake の身代わり・一時のデータ置き場と home・別ポート）だけと話す。実データ・実設定・実際の Claude には触れない
-// （AGENT_HOST_CLAUDE_BIN を存在しない実行ファイルにして、コネクターの読み取りは必ず失敗させ、覚えの一覧だけを使う）。
+// （PLEIAD_CLAUDE_BIN を存在しない実行ファイルにして、コネクターの読み取りは必ず失敗させ、覚えの一覧だけを使う）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,7 +41,7 @@ try {
 
   // どのエージェントの実行ファイルも存在しないものにする（ロゴと一覧のためだけに有効にし、本物は起動しない）
   const bins = Object.fromEntries(['CLAUDE', 'CODEX', 'AGY', 'OPENCODE', 'DEVIN', 'GROK'].map(n => [`AGENT_HOST_${n}_BIN`, path.join(dataDir, `no-such-${n.toLowerCase()}.exe`)]));
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok', USERPROFILE: home, HOME: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: claudeHome, ...bins } });
+  server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,claude,codex,antigravity,opencode,devin,grok', USERPROFILE: home, HOME: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: claudeHome, ...bins } });
   // Pleiad の登録 1 件（本物の操作で足す）
   const client = await open(server);
   await client.cmd('savePlyMcp', { name: 'reg', mode: 'add', value: { transport: 'stdio', command: 'reg-cmd', args: [] } });

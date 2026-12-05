@@ -55,8 +55,8 @@ async function until(read, label) {
 try {
   host = await startServer({
     dataDir: root, entry: fileURLToPath(new URL('../lib/plus-main-port.mjs', import.meta.url)),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', AGENT_HOST_PLUS_API: plus.url,
-      AGENT_HOST_PLUS_JWKS_URL: plus.jwksUrl, PLUS_EXTERNAL_CAPTURE: captureFile },
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_PLUS_API: plus.url,
+      PLEIAD_PLUS_JWKS_URL: plus.jwksUrl, PLUS_EXTERNAL_CAPTURE: captureFile },
   });
   assert.notEqual(Number(host.port), 7420);
   client = await open({ ...host, autoAllow: true });
@@ -93,9 +93,9 @@ try {
       viewport: { width, height: width === 360 ? 800 : 900 }, colorScheme: theme, reducedMotion: 'reduce',
     });
     await context.addInitScript(([theme, sessionId]) => {
-      localStorage.setItem('agent-host-side-tab', 'chats');
-      localStorage.setItem('agent-host-view', JSON.stringify({ channelId: 'home', sessionId }));
-      localStorage.setItem('agent-host-theme', theme);
+      localStorage.setItem('pleiad-side-tab', 'chats');
+      localStorage.setItem('pleiad-view', JSON.stringify({ channelId: 'home', sessionId }));
+      localStorage.setItem('pleiad-theme', theme);
     }, [theme, sessionId]);
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);

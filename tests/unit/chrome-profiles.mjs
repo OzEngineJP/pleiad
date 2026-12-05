@@ -134,7 +134,7 @@ export default async function (t) {
     waiting = false;
     binding.close();
   } finally { rpcServer.close(); rpcServer.closeAllConnections(); }
-  t.ok('ply_browser が一覧・切り替え・待ち中の拒否を返す', true);
+  t.ok('pleiad_browser が一覧・切り替え・待ち中の拒否を返す', true);
 
   let asks = 0;
   const allowed = [];
@@ -214,7 +214,7 @@ export default async function (t) {
   await fs.mkdir(userData);
   await fs.writeFile(path.join(userData, 'Local State'), state);
   const dataDir = path.join(scratch, 'data');
-  const server = await startServer({ dataDir, entry: path.join(ROOT, 'tests/lib/parent-port-server.mjs'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: userData } });
+  const server = await startServer({ dataDir, entry: path.join(ROOT, 'tests/lib/parent-port-server.mjs'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: userData } });
   let client;
   try {
     client = await open({ port: server.port, token: server.token, autoAllow: true });

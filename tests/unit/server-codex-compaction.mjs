@@ -17,7 +17,7 @@ export default async function (t) {
   const log = path.join(scratch, 'rpc.jsonl'), control = path.join(scratch, 'control'), clock = path.join(scratch, 'clock');
   await fs.writeFile(control, ''); await fs.writeFile(clock, String(Date.now()));
   const server = await startServer({ dataDir: path.join(scratch, 'data'), env: {
-    AGENT_HOST_BACKENDS: 'codex', AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`,
+    PLEIAD_BACKENDS: 'codex', PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`,
     HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
     FAKE_CODEX_STATE_DIR: state, FAKE_CODEX_LOG: log, FAKE_CODEX_CONTROL: control,
     TEST_COMPACTION_CLOCK: clock,

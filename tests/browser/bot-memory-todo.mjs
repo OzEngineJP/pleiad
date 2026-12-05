@@ -44,8 +44,8 @@ try {
     followUpTable(data.db, () => now).put('bot-wide-wake', botId, 'pending', now + 86_400_000, { note: botWakeText });
   } finally { data.release(); }
   host = await startServer({ dataDir, env: {
-    AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja',
-    AGENT_HOST_RUNTIME_ROOT: path.join(dataDir, 'runtime'),
+    PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja',
+    PLEIAD_RUNTIME_ROOT: path.join(dataDir, 'runtime'),
     TEST_ROUTINES_CLOCK: clockFile,
     NODE_OPTIONS: `--loader="${new URL('../lib/routines-clock-loader.mjs', import.meta.url).href}"`,
   } });

@@ -39,7 +39,7 @@ export default async function (t) {
       ? "if ($null -ne [Console]::ReadLine()) { exit 2 }; Get-Content -LiteralPath fixture.txt"
       : 'if read -r line; then exit 2; fi; cat fixture.txt';
     const output = await runHostShell({ command, cwd: cwdProbe, timeoutMs: 20_000,
-      env: { ...process.env, AGENT_HOST_SHELL: shell } });
+      env: { ...process.env, PLEIAD_SHELL: shell } });
     t.ok('ホストのシェルは指定した作業場所で実行し、標準入力は閉じる',
       output.exitCode === 0 && output.stdout.trim() === 'work-folder-marker', JSON.stringify(output));
   } finally {

@@ -1,4 +1,4 @@
-// 委譲の子への追加指示（ply_task_send）を会話の中の受け付けた位置へ置く置き場の単体検証。
+// 委譲の子への追加指示（pleiad_task_send）を会話の中の受け付けた位置へ置く置き場の単体検証。
 // 位置は受付の出来事（taskInstructionId）・配送の id（deliveryId=native 履歴 messageId）・届いた発言の id（nativeId）・
 // 受付時の錨（anchor）・受付時刻（at）で引き、件数や本文の一致には頼らない（Issue #109 / #106）
 import { injectTaskInstructions, waitsForNextTurn } from '../../web/task-instructions.mjs';

@@ -42,7 +42,7 @@ fs.writeFileSync(path.join(dataDir, 'onboarding.json'), JSON.stringify({ seen: t
 fs.writeFileSync(path.join(dataDir, 'claude-accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'acct-00000000c1a0', name: '仕事', createdAt: '2026-11-01T00:00:00.000Z' }] }));
 const home = path.join(dataDir, 'home');
 for (const d of ['.claude', '.codex']) fs.mkdirSync(path.join(home, d), { recursive: true });
-// Grok のログイン済み（偽の CLI は AGENT_HOST_GROK_HOME の auth.json があればログイン済みと答える）
+// Grok のログイン済み（偽の CLI は PLEIAD_GROK_HOME の auth.json があればログイン済みと答える）
 const grokHome = path.join(dataDir, 'grok-home');
 fs.mkdirSync(grokHome, { recursive: true });
 fs.writeFileSync(path.join(grokHome, 'auth.json'), '{"fixture":{"api_key":"fake"}}');
@@ -56,14 +56,14 @@ const devinAuth = path.join(dataDir, 'devin-auth.txt');
 fs.writeFileSync(devinAuth, 'in');
 let server, browser;
 try {
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'claude,codex,opencode,antigravity,grok,devin', AGENT_HOST_LOCALE: 'ja',
-    AGENT_HOST_AGY_BIN: fakeBin('fake-agy.mjs'), FAKE_AGY_NEEDS_AUTH: '1', FAKE_AGY_AUTH_FILE: agyAuth,
+  server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'claude,codex,opencode,antigravity,grok,devin', PLEIAD_LOCALE: 'ja',
+    PLEIAD_AGY_BIN: fakeBin('fake-agy.mjs'), FAKE_AGY_NEEDS_AUTH: '1', FAKE_AGY_AUTH_FILE: agyAuth,
     FAKE_AGY_LOGOUT_FAIL_FILE: agyLogoutFail, FAKE_AGY_AUTH_HOLD_MS: '2500',
-    AGENT_HOST_DEVIN_BIN: fakeBin('fake-devin.mjs'), FAKE_DEVIN_AUTH_FILE: devinAuth, DEVIN_CONFIG_HOME: path.join(dataDir, 'devin-config'),
-    AGENT_HOST_CLAUDE_BIN: fakeBin('fake-claude-cli.mjs'),
-    AGENT_HOST_CODEX_BIN: fakeBin('fake-codex.mjs'), FAKE_CODEX_LOG: path.join(dataDir, 'fake-codex.log'),
-    AGENT_HOST_OPENCODE_BIN: fakeBin('fake-opencode.mjs'), AGENT_HOST_OPENCODE_DATA: ocData,
-    AGENT_HOST_GROK_BIN: fakeBin('fake-grok.mjs'), AGENT_HOST_GROK_HOME: grokHome, GROK_HOME: grokHome,
+    PLEIAD_DEVIN_BIN: fakeBin('fake-devin.mjs'), FAKE_DEVIN_AUTH_FILE: devinAuth, DEVIN_CONFIG_HOME: path.join(dataDir, 'devin-config'),
+    PLEIAD_CLAUDE_BIN: fakeBin('fake-claude-cli.mjs'),
+    PLEIAD_CODEX_BIN: fakeBin('fake-codex.mjs'), FAKE_CODEX_LOG: path.join(dataDir, 'fake-codex.log'),
+    PLEIAD_OPENCODE_BIN: fakeBin('fake-opencode.mjs'), PLEIAD_OPENCODE_DATA: ocData,
+    PLEIAD_GROK_BIN: fakeBin('fake-grok.mjs'), PLEIAD_GROK_HOME: grokHome, GROK_HOME: grokHome,
     USERPROFILE: home, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex') } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   browser = await chromium.launch({ executablePath: chromiumPath() });

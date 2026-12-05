@@ -62,7 +62,7 @@ export default async function (t) {
       sniffImage(SVG) === null && sniffImage(HTML) === null && sniffImage(Buffer.alloc(0)) === null && sniffImage(Buffer.from([0x89, 0x50])) === null && sniffImage(avif('heic')) === null);
 
     // ---- テスト専用の向け替え先（本番では効かない）
-    const env = (backends, origin) => ({ AGENT_HOST_BACKENDS: backends, AGENT_HOST_IMAGE_IMPORT_TEST_ORIGIN: origin });
+    const env = (backends, origin) => ({ PLEIAD_BACKENDS: backends, PLEIAD_TEST_IMAGE_IMPORT_ORIGIN: origin });
     t.ok('テスト専用の向け替え先: fake だけ・ループバックの origin のときだけ効く（127.0.0.1・localhost・[::1]。origin に整える）',
       testImportOrigin(env('fake', 'http://127.0.0.1:8123/x')) === 'http://127.0.0.1:8123' && testImportOrigin(env(' fake ', 'http://localhost:9')) === 'http://localhost:9'
       && testImportOrigin(env('fake', 'http://[::1]:7')) === 'http://[::1]:7' && testImportOrigin(env('fake', 'https://127.0.0.2')) === 'https://127.0.0.2');
@@ -281,7 +281,7 @@ export default async function (t) {
     const webBase = `http://127.0.0.1:${web.address().port}`;
     let strictServer, relaxedServer, c1, c2;
     try {
-      strictServer = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+      strictServer = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
       c1 = await open({ port: strictServer.port, token: strictServer.token, autoAllow: true });
       const denied = await c1.cmd('attachImport', { url: `${webBase}/ok.png`, name: 'x' }).then(() => null, (e) => e.message);
       t.ok('サーバー（既定）: 127.0.0.1 の http は断る', Boolean(denied), String(denied));
@@ -290,7 +290,7 @@ export default async function (t) {
       t.ok('サーバー（既定）: 127.0.0.1 の https も断る', Boolean(denied2), String(denied2));
       await c1.close?.();
       await strictServer.stop?.();
-      relaxedServer = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_IMAGE_IMPORT_TEST_ORIGIN: webBase } });
+      relaxedServer = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_TEST_IMAGE_IMPORT_ORIGIN: webBase } });
       c2 = await open({ port: relaxedServer.port, token: relaxedServer.token, autoAllow: true });
       const { sessionId } = await c2.cmd('newSession', { backend: 'fake', cwd: ROOT });
       const r = await c2.cmd('attachImport', { url: 'https://cdn.example.com/ok.png', sessionId, name: '構成図', importId: 'imp-1' });

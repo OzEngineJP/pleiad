@@ -34,7 +34,7 @@ export function HtmlPage({ file, finish }: { file: PageFile; finish: FinishRead 
   }, [file.path, finish, attempt]);
   useEffect(() => {
     function receive(event: MessageEvent) {
-      if (event.source !== frame.current?.contentWindow || event.data?.type !== 'ply-preview-blocked') return;
+      if (event.source !== frame.current?.contentWindow || event.data?.type !== 'pleiad-preview-blocked') return;
       const origin = blockedOrigin(event.data.url);
       const key = String(event.data.url).slice(0, 2048);
       if (!origin || allowed.current.has(origin)) return;

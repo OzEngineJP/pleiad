@@ -1,6 +1,6 @@
 // ファイルの操作（docs/design-system.md「ファイルの操作」）: パスの自動リンクの判定、画像の所在、操作メニューの中身、
 // OS で開く口（起動の組み立て・接続元の判定・連打の制限・デスクトップ版の確かめ直し）と、サーバーの revealPath / openPath。
-// OS の窓は開かない（起動は組み立てだけ確かめ、サーバーは AGENT_HOST_OS_OPEN=dry で起動する）。
+// OS の窓は開かない（起動は組み立てだけ確かめ、サーバーは PLEIAD_OS_OPEN=dry で起動する）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -156,7 +156,7 @@ export default withReactHistory(async function (t) {
   assert.deepEqual(calls.map(c => c[0]), ['show', 'open', 'open']);
   t.ok('デスクトップ版: 本体も絶対パス・実在・HTML だけを確かめ、showItemInFolder / openPath を使う', true);
 
-  // ---- サーバー（起動はしない: AGENT_HOST_OS_OPEN=dry）
+  // ---- サーバー（起動はしない: PLEIAD_OS_OPEN=dry）
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-file-actions-'));
   const work = path.join(scratch, 'work'), outside = path.join(scratch, 'outside'), data = path.join(scratch, 'data');
   await Promise.all([work, outside, data, path.join(work, 'sub')].map(p => fs.mkdir(p, { recursive: true })));
@@ -170,7 +170,7 @@ export default withReactHistory(async function (t) {
   await fs.symlink(outside, path.join(work, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
   await fs.symlink(data, path.join(work, 'private'), process.platform === 'win32' ? 'junction' : 'dir');
   await fs.writeFile(path.join(data, 'sessions.json'), JSON.stringify({ fixture: { cwd: work, backend: 'fake' } }));
-  const server = await startServer({ dataDir: data, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_OS_OPEN: 'dry' } });
+  const server = await startServer({ dataDir: data, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_OS_OPEN: 'dry' } });
   let client, remote;
   try {
     client = await openWs({ port: server.port, token: server.token });

@@ -12,8 +12,8 @@ export const DECIDER_SHOT = Object.freeze({ maxEdge: 1440, maxPixels: 1_300_000,
 export const UNTIL_MAX = 500;
 const MAX_BODY = 64 * 1024;
 
-// 送り先。AGENT_HOST_OPENROUTER_API はテストの偽物用（本物へは送らない）。自動選択と同じ変数
-const apiBase = env => String(env.AGENT_HOST_OPENROUTER_API || 'https://openrouter.ai/api').replace(/\/+$/, '');
+// 送り先。PLEIAD_OPENROUTER_API はテストの偽物用（本物へは送らない）。自動選択と同じ変数
+const apiBase = env => String(env.PLEIAD_OPENROUTER_API || 'https://openrouter.ai/api').replace(/\/+$/, '');
 
 /** 送る本文。問いは「完了したか」の向き（はい = 完了） */
 export function decisionBody(jpegBase64, until) {

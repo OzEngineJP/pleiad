@@ -32,7 +32,7 @@ export default async function (t) {
   try {
     const acpLog = path.join(tmp, 'acp.log');
     host = await startServer({ dataDir, timeoutMs: 30_000, env: {
-      AGENT_HOST_BACKENDS: 'fake,antigravity', AGENT_HOST_AGY_BIN: FAKE_AGY,
+      PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: FAKE_AGY,
       FAKE_AGY_ADMIN_REVIEW: '1', FAKE_AGY_MCP_DISABLED: '1', FAKE_AGY_ACP_LOG: acpLog,
     } });
     client = await open({ ...host, autoAllow: true });
@@ -73,7 +73,7 @@ export default async function (t) {
       && replied.events.some(e => e.type === 'tool.result' && e.rejection?.kind === 'policy'), JSON.stringify(replied.events.find(e => e.type === 'turnResult')));
 
     // ---- 委譲の子: 依頼元へ返す結果に拒否として集める
-    const parent = (await client.runTurn({ backend: 'fake', cwd, prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'antigravity', task: 'admin-denied-reply' }) }, { ms: 30_000 })).sessionId;
+    const parent = (await client.runTurn({ backend: 'fake', cwd, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'antigravity', task: 'admin-denied-reply' }) }, { ms: 30_000 })).sessionId;
     let task;
     for (let i = 0; i < 1200; i++) {
       task = (await client.cmd('agentTasks')).find(x => x.parentSessionId === parent || x.backend === 'antigravity');
@@ -81,9 +81,9 @@ export default async function (t) {
       await sleep(50);
     }
     for (let i = 0; i < 1200 && (await client.cmd('running')).turns.some(r => r.sessionId === parent); i++) await sleep(50);
-    const status = JSON.parse((await client.runTurn({ sessionId: parent, prompt: prompt('ply_task_status', { taskId: task?.taskId }) }, { ms: 30_000 }))
+    const status = JSON.parse((await client.runTurn({ sessionId: parent, prompt: prompt('pleiad_task_status', { taskId: task?.taskId }) }, { ms: 30_000 }))
       .events.find(e => e.type === 'tool.result' && e.sessionId === parent).text);
-    t.ok('ply_task_status の rejections に、組織の管理ポリシーの拒否が載る', status.status === 'completed' && status.rejections?.length === 1
+    t.ok('pleiad_task_status の rejections に、組織の管理ポリシーの拒否が載る', status.status === 'completed' && status.rejections?.length === 1
       && status.rejections[0].kind === 'policy' && status.rejections[0].via === 'antigravity' && status.rejections[0].command === 'echo hi', JSON.stringify(status));
     const notice = (await client.cmd('loadSession', { sessionId: parent })).messages.find(m => m.internalTaskNotice)?.text ?? '';
     t.ok('完了通知に拒否の件数を載せる（組織の管理ポリシーを例に挙げる）', notice.includes('組織の管理ポリシー') && notice.includes('echo hi'), notice.slice(-600));
@@ -106,7 +106,7 @@ export default async function (t) {
     dataDir = path.join(tmp, 'data-plain');
     // 確認が要るか分からない permission_mode（「サンドボックスで続行」のときの実機の値は見ていない）では、モードの知らせを出さない。
     // FAKE_AGY_MCP_ON_TURN=1 で空ターンでは未接続・実応答ターンで接続する挙動を再現する
-    host = await startServer({ dataDir, timeoutMs: 30_000, env: { AGENT_HOST_BACKENDS: 'fake,antigravity', AGENT_HOST_AGY_BIN: FAKE_AGY, FAKE_AGY_PERMISSION_MODE: 'proceed-in-sandbox', FAKE_AGY_MCP_ON_TURN: '1' } });
+    host = await startServer({ dataDir, timeoutMs: 30_000, env: { PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: FAKE_AGY, FAKE_AGY_PERMISSION_MODE: 'proceed-in-sandbox', FAKE_AGY_MCP_ON_TURN: '1' } });
     client = await open({ ...host, autoAllow: true });
     const plain = await client.runTurn({ prompt: 'こんにちは', sessionId: null, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
     t.ok('MCP に接続があり、確認の要ると分かっているモードでなければ、知らせを足さない', plain.outcome === 'ok' && textOf(plain) === '了解: こんにちは', textOf(plain));

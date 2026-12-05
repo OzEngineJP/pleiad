@@ -34,7 +34,7 @@ export function composeBody(value, attached, order, locale) {
 // 入力欄ごと（チャンネルの流れ・スレッド）の書きかけ。Chats は会話ごとに保存する（web/client.mjs の saveDraft）。ここは端末の localStorage に持つ
 // （再読み込みしても残る）。件数の上限を決め、古いものから捨てる。
 
-export const DRAFT_STORE = 'agent-host-channel-drafts';
+export const DRAFT_STORE = 'pleiad-channel-drafts';
 export const DRAFT_LIMIT = 60;
 
 /** 下書きの入れ物（key → { text, attached, at, edit? }）を保存の形から読む。壊れていれば空 */

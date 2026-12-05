@@ -159,16 +159,16 @@ export default async function (t) {
       return child;
     };
     const jobModule = (mode, reason = 'test') => () => ({ inspectJob: () => ({}), decideLaunch: () => ({ mode, reason }), launchBreakaway: options => { calls.push({ breakaway: options }); return { pid: 77 }; } });
-    const base = { dataDir: 'D:/data', root: 'R:/runtime', key: 'k-1', appVersion: '1.2.3', nodeExe: 'N:/pleiad-node.exe', script: 'S:/holder/main.mjs', env: { PATH: 'p', AGENT_HOST_TOKEN: 'secret-token', ELECTRON_RUN_AS_NODE: '1' }, spawnProcess };
+    const base = { dataDir: 'D:/data', root: 'R:/runtime', key: 'k-1', appVersion: '1.2.3', nodeExe: 'N:/pleiad-node.exe', script: 'S:/holder/main.mjs', env: { PATH: 'p', PLEIAD_TOKEN: 'secret-token', ELECTRON_RUN_AS_NODE: '1' }, spawnProcess };
 
     const detached = await launchHolder({ ...base, jobModule: jobModule('detached') });
     const call = calls.at(-1);
     t.ok('起こし方(detached): detached・stdio なし・windowsHide。pid を返す', detached.pid === 4242 && call.exe === 'N:/pleiad-node.exe' && call.args.join() === 'S:/holder/main.mjs' && call.options.detached === true && call.options.stdio === 'ignore' && call.options.windowsHide === true);
-    t.ok('起こし方: 環境変数でデータ置き場・実行場所の置き場・版を渡し、画面のトークンと ELECTRON_RUN_AS_NODE は渡さない', call.options.env[ENV.data] === 'D:/data' && call.options.env[ENV.root] === 'R:/runtime' && call.options.env[ENV.key] === 'k-1' && call.options.env[ENV.appVersion] === '1.2.3' && !('AGENT_HOST_TOKEN' in call.options.env) && !('ELECTRON_RUN_AS_NODE' in call.options.env) && call.options.env.PATH === 'p');
+    t.ok('起こし方: 環境変数でデータ置き場・実行場所の置き場・版を渡し、画面のトークンと ELECTRON_RUN_AS_NODE は渡さない', call.options.env[ENV.data] === 'D:/data' && call.options.env[ENV.root] === 'R:/runtime' && call.options.env[ENV.key] === 'k-1' && call.options.env[ENV.appVersion] === '1.2.3' && !('PLEIAD_TOKEN' in call.options.env) && !('ELECTRON_RUN_AS_NODE' in call.options.env) && call.options.env.PATH === 'p');
 
     const callsBefore = calls.length;
     const breakaway = await launchHolder({ ...base, jobModule: jobModule('breakaway') });
-    t.ok('起こし方(breakaway): Job が KILL_ON_JOB_CLOSE + BREAKAWAY_OK なら CreateProcessW の経路（Node の spawn は使わない）', breakaway.pid === 77 && calls.length === callsBefore + 1 && calls.at(-1).breakaway.exe === 'N:/pleiad-node.exe' && calls.at(-1).breakaway.args.join() === 'S:/holder/main.mjs' && !('AGENT_HOST_TOKEN' in calls.at(-1).breakaway.env));
+    t.ok('起こし方(breakaway): Job が KILL_ON_JOB_CLOSE + BREAKAWAY_OK なら CreateProcessW の経路（Node の spawn は使わない）', breakaway.pid === 77 && calls.length === callsBefore + 1 && calls.at(-1).breakaway.exe === 'N:/pleiad-node.exe' && calls.at(-1).breakaway.args.join() === 'S:/holder/main.mjs' && !('PLEIAD_TOKEN' in calls.at(-1).breakaway.env));
 
     const callsBeforeUnsupported = calls.length;
     const unsupported = await settledError(launchHolder({ ...base, jobModule: jobModule('unsupported', 'no breakaway') }));

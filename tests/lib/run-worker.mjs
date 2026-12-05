@@ -2,7 +2,7 @@
 //
 // 最初の import は test-env（tests/run.mjs と同じ理由）。親の AGENT_HOST_DATA は渡されない（渡っていたら動かさない）ので、
 // ここで worker ごとの一時ディレクトリができる。終わりにその置き場を消す。
-process.env.AGENT_HOST_LOCALE ||= "ja";
+process.env.PLEIAD_LOCALE ||= "ja";
 import { cleanupTestData, testDataDir, testDataOwned } from "./test-env.mjs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";

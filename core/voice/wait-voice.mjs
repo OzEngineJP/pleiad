@@ -32,7 +32,7 @@ const KIND_BY_NAME = new Map([
   ...['edit', 'write', 'multiedit', 'notebookedit', 'filechange', 'write_file', 'edit_file', 'replace'].map((n) => [n, 'edit']),
 ]);
 // 実況の対象にしない（画面の見出し・TODO の更新など、利用者が待っている作業ではないもの）
-const QUIET_TOOLS = /^(?:todowrite|toolsearch|mcp__host__|mcp__ply_context__)/;
+const QUIET_TOOLS = /^(?:todowrite|toolsearch|mcp__host__|mcp__pleiad_context__)/;
 
 /** ツール名から実況の種類を決める。名前だけを見る（引数は読まない）。実況しないツールは null */
 export function toolKindOf(name) {
@@ -40,8 +40,8 @@ export function toolKindOf(name) {
   if (!n || QUIET_TOOLS.test(n)) return null;
   const known = KIND_BY_NAME.get(n);
   if (known) return known;
-  if (n.startsWith('mcp__ply_agents__')) return 'delegate';
-  if (n.startsWith('mcp__ply_computer__')) return 'computer';
+  if (n.startsWith('mcp__pleiad_agents__')) return 'delegate';
+  if (n.startsWith('mcp__pleiad_computer__')) return 'computer';
   return 'other';
 }
 

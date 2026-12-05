@@ -36,7 +36,7 @@ export default async function(t) {
   const originalQuery = document.querySelectorAll;
   document.querySelectorAll = () => frames;
   try {
-    const data = { type: 'ply-preview-blocked', url: 'https://assets.example/chart.svg' };
+    const data = { type: 'pleiad-preview-blocked', url: 'https://assets.example/chart.svg' };
     assert.equal(receivePreviewViolation({ source: {}, data }), false);
     assert.equal(receivePreviewViolation({ source: frames[0].contentWindow, data }), true);
     receivePreviewViolation({ source: frames[0].contentWindow, data });
@@ -64,7 +64,7 @@ export default async function(t) {
     confirmedPreview(frame, policy => visualizationDocument(record.content, { policy })); host2.append(frame);
     const saved = document.querySelectorAll; document.querySelectorAll = () => [frame];
     try {
-      const send = url => receivePreviewViolation({ source: frame.contentWindow, data: { type: 'ply-preview-blocked', url } });
+      const send = url => receivePreviewViolation({ source: frame.contentWindow, data: { type: 'pleiad-preview-blocked', url } });
       assert.equal(send('http://127.0.0.1:8080/a.png'), true);
       const bar = host2.querySelector('.preview-blocked');
       assert(bar); assert(notice.summary.includes('1')); assert.equal(notice.canLoad, false, 'http だけなら「読み込む」を出さない');

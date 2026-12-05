@@ -21,7 +21,7 @@ export default async function (t) {
   } } }));
   const dataDir = path.join(scratch, 'data');
   await fs.mkdir(dataDir);
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir,
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_CHROME_USER_DATA: chrome.userDataDir,
     FAKE_PARENT_PORT_LOG: path.join(scratch, 'parent-port.ndjson') }, dataDir, entry: path.join(ROOT, 'tests/lib/parent-port-server.mjs') });
   const c = await open({ port: server.port, token: server.token });
   const wait = async check => {
@@ -41,7 +41,7 @@ export default async function (t) {
     let parent = (await run({ backend: 'fake', cwd: ROOT, prompt: 'echo:parent' })).sessionId;
     await c.cmd('invoke', { op: 'browser.useProfile', args: { sessionId: parent, profile: 'Profile 1' } });
     for (const title of ['子 A', '子 B']) await run({ sessionId: parent,
-      prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: `echo:${title}`, title }) });
+      prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: `echo:${title}`, title }) });
     let tasks = await wait(async () => { const rows = await c.cmd('agentTasks'); const children = rows.filter(row => row.parentSessionId === parent); return children.length === 2 && children.every(row => row.sessionId) ? children : null; });
     const sessions = readSessions(dataDir);
     assert(tasks.every(row => sessions[row.sessionId]?.chromeProfile?.dir === 'Profile 1'), JSON.stringify(tasks.map(row => sessions[row.sessionId]?.chromeProfile)));
@@ -50,7 +50,7 @@ export default async function (t) {
     await c.cmd('setPref', { key: 'chromeNewProfile', value: null });
     parent = (await run({ backend: 'fake', cwd: ROOT, prompt: 'echo:browser parent' })).sessionId;
     for (const title of ['窓 A', '窓 B']) await run({ sessionId: parent,
-      prompt: ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task: `echo:${title}`, title }) });
+      prompt: ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: `echo:${title}`, title }) });
     tasks = await wait(async () => { const rows = await c.cmd('agentTasks'); const children = rows.filter(row => row.parentSessionId === parent); return children.length === 2 && children.every(row => row.sessionId) ? children : null; });
     // 見ている会話の直接の子は操作の範囲に入る（allowed）。見張りを外せば以降の出来事の届け方は元のまま
     await c.cmd('watchSession', { sessionId: parent });
@@ -62,7 +62,7 @@ export default async function (t) {
     t.ok('窓一覧の op は開いている子だけを返す', true);
 
     await run({ sessionId: parent,
-      prompt: ply('ply_task_send', { taskId: tasks[0].taskId, message: browser('hand_to_user', { reason: 'login', message: 'ログインしてください' }) }) });
+      prompt: ply('pleiad_task_send', { taskId: tasks[0].taskId, message: browser('hand_to_user', { reason: 'login', message: 'ログインしてください' }) }) });
     const pending = await wait(async () => {
       const rows = c.waitingCards;
       const child = rows.filter(row => tasks.some(task => task.sessionId === row.sessionId) && !row.relay);
@@ -72,7 +72,7 @@ export default async function (t) {
     });
     assert.equal(pending.parentCard.targetSessionId, tasks[0].sessionId);
     const statusFrom = c.mark();
-    await run({ sessionId: parent, prompt: ply('ply_task_status', { taskId: tasks[0].taskId }) });
+    await run({ sessionId: parent, prompt: ply('pleiad_task_status', { taskId: tasks[0].taskId }) });
     const statusEvent = await c.waitFor(event => event.type === 'tool.result' && event.sessionId === parent, { from: statusFrom, ms: 10000 });
     const status = JSON.parse(statusEvent.text);
     assert.equal(status.status, 'waiting');

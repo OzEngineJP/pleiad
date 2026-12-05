@@ -1,5 +1,5 @@
 // 会話の PR の覚え書き（core/session-prs.mjs）と、PR の状態を gh で読む口（core/git-prs.mjs）。
-// gh は本物を呼ばない: 読み手へは run を差し替え、既定の呼び出し（runGh）は AGENT_HOST_GH の偽の gh（.mjs）で確かめる。
+// gh は本物を呼ばない: 読み手へは run を差し替え、既定の呼び出し（runGh）は PLEIAD_GH の偽の gh（.mjs）で確かめる。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -111,7 +111,7 @@ export default async function (t) {
   const partial = await createPrReader({ run: async (a) => { if (a[2] === U(1)) throw Object.assign(new Error('x'), { code: 'ENOENT' }); return view({}); } }).read(list);
   t.ok('一部だけ取れたら reason は返さない', partial.reason === null && partial.prs.filter((p) => p.state).length === 2);
 
-  // ---- 既定の呼び出し（AGENT_HOST_GH の偽の gh）
+  // ---- 既定の呼び出し（PLEIAD_GH の偽の gh）
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-git-prs-')));
   try {
     const script = path.join(scratch, 'fake-gh.mjs');
@@ -121,12 +121,12 @@ export default async function (t) {
       "if (process.argv[2] !== 'pr' || process.argv[3] !== 'view') { process.stderr.write('unexpected'); process.exit(1); }",
       "process.stdout.write(JSON.stringify({ title: 'from fake gh', state: 'OPEN', isDraft: false, statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }], url: process.argv[4] }));",
     ].join('\n'));
-    const env = { ...process.env, AGENT_HOST_GH: script };
+    const env = { ...process.env, PLEIAD_GH: script };
     const out = await runGh(['pr', 'view', U(9), '--json', 'title'], { env });
-    t.ok('runGh: AGENT_HOST_GH の .mjs をこの node で動かす', normalizeView(out)?.title === 'from fake gh' && normalizeView(out).checks === 'fail', out);
+    t.ok('runGh: PLEIAD_GH の .mjs をこの node で動かす', normalizeView(out)?.title === 'from fake gh' && normalizeView(out).checks === 'fail', out);
     const bad = await runGh(['pr', 'view', U(9)], { env: { ...env, FAKE_GH_MODE: 'noauth' } }).catch((e) => e);
     t.ok('runGh: 失敗は stderr 付きで投げ、未ログインと読める', reasonOf(bad) === 'no-auth' && /gh auth login/.test(bad.stderr));
-    const missing = await runGh(['pr', 'view', U(9)], { env: { ...process.env, AGENT_HOST_GH: path.join(scratch, 'no-such-gh.exe') } }).catch((e) => e);
+    const missing = await runGh(['pr', 'view', U(9)], { env: { ...process.env, PLEIAD_GH: path.join(scratch, 'no-such-gh.exe') } }).catch((e) => e);
     t.ok('runGh: 実行ファイルが無ければ ENOENT → no-gh', reasonOf(missing) === 'no-gh');
     const viaReader = await createPrReader({ run: (a) => runGh(a, { env }) }).read([{ number: 9, url: U(9) }]);
     t.ok('読み手と偽の gh をつなぐ', viaReader.prs[0].state === 'open' && viaReader.prs[0].checks === 'fail' && viaReader.reason === null, JSON.stringify(viaReader));

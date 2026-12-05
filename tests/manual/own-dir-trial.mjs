@@ -40,7 +40,7 @@ import { open as openWs } from '../lib/ws-client.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ORIGINAL = { claudeConfigDir: process.env.CLAUDE_CONFIG_DIR, agentHostData: process.env.AGENT_HOST_DATA };
-const KEEP_ENV = new Set(['AGENT_HOST_CLAUDE_BIN', 'AGENT_HOST_CLAUDE_SDK']);
+const KEEP_ENV = new Set(['PLEIAD_CLAUDE_BIN', 'PLEIAD_CLAUDE_SDK']);
 const SCRUB_ENV = /^(ANTHROPIC_|CLAUDE_|CLAUDECODE$|AGENT_HOST_|PLEIAD_|PLY_|AGENT_BROWSER_)/i;
 const PROMPT = 'Reply with exactly the single word OK.';
 const LAUNCHED = /http:\/\/(localhost|[\d.]+|\[[\da-f:]+\]):(\d+)\/\?token=(\S+)/i;
@@ -584,9 +584,9 @@ async function t3Start(ctx) {
   const token = crypto.randomBytes(12).toString('hex');
   const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !SCRUB_ENV.test(key) || KEEP_ENV.has(key)));
   const env = {
-    ...base, AGENT_HOST_DATA: l.pleiadData, AGENT_HOST_PORT: '0', AGENT_HOST_TOKEN: token, CLAUDE_CONFIG_DIR: l.t3Shared,
-    AGENT_HOST_BACKENDS: 'claude', AGENT_HOST_WORKTREES: 'off',
-    AGENT_HOST_AGENT_BROWSER_PRESTART: 'off', AGENT_HOST_HOLDER_IDLE_MS: '5000', AGENT_HOST_LOCALE: 'ja', PLEIAD_SCAN_HOME: path.join(l.pleiadData, 'scan-home'),
+    ...base, AGENT_HOST_DATA: l.pleiadData, PLEIAD_PORT: '0', PLEIAD_TOKEN: token, CLAUDE_CONFIG_DIR: l.t3Shared,
+    PLEIAD_BACKENDS: 'claude', PLEIAD_WORKTREES: 'off',
+    PLEIAD_AGENT_BROWSER_PRESTART: 'off', PLEIAD_HOLDER_BOOT_IDLE_MS: '5000', PLEIAD_LOCALE: 'ja', PLEIAD_SCAN_HOME: path.join(l.pleiadData, 'scan-home'),
   };
   const offset = fsSync.existsSync(l.t3Log) ? fsSync.statSync(l.t3Log).size : 0;
   const fd = fsSync.openSync(l.t3Log, 'a');
@@ -776,7 +776,7 @@ async function selftest() {
   const ctx = { l, quiet: false, verdicts: [], model: 'fake', turnTimeout: 30_000, rounds: 2, deps: {} };
   await setupDirs(l);
   const fake = await installFakeClaude(path.join(tmp, 'fake'));
-  process.env.AGENT_HOST_CLAUDE_BIN = fake.bin;
+  process.env.PLEIAD_CLAUDE_BIN = fake.bin;
   const link = await canMakeFileSymlink(path.join(tmp, 'probe'));
   if (!link.ok) {
     check('偽の CLI の通し（保持中の CLI・T1・T2）はファイル用リンクが要る（この PC は作れない: 省略）', true);

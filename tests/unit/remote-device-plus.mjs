@@ -130,7 +130,7 @@ export default async function (t) {
 
   // 4. B4 ホスト（Plus 連携）
   const st = { signedIn: true, account: plus.state.accounts[UID] };
-  const plusConfig = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir: hostDataDir, appVersion: 'test' });
+  const plusConfig = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir: hostDataDir, appVersion: 'test' });
   const session = {
     snapshot: () => ({ signedIn: st.signedIn, account: st.signedIn ? st.account : null }),
     getIdToken: async () => plus.issueIdToken(UID),

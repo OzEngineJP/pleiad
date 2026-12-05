@@ -18,7 +18,7 @@ const shots = process.env.TODO_SCREENSHOTS;
 const long = '画面を切り替えずに、会話の ToDo の全文を確認します。'.repeat(8).slice(0, TODO_TEXT_MAX);
 let host, client, browser;
 try {
-  host = await startServer({ dataDir: root, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  host = await startServer({ dataDir: root, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   client = await open({ ...host, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
   await client.cmd('onboardingSeen');
@@ -31,7 +31,7 @@ try {
   const from = client.mark();
   const title = '別の画面を担当する子の会話';
   await client.cmd('runTurn', { sessionId, prompt: 'ply:' + JSON.stringify({
-    name: 'ply_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task: 'echo:子の会話の開き先を確認する' },
+    name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task: 'echo:子の会話の開き先を確認する' },
   }) });
   const delegated = await client.waitFor(e => e.sessionId === sessionId && e.type === 'tool.result', { from });
   const { taskId } = JSON.parse(delegated.text);
@@ -64,9 +64,9 @@ try {
   async function openPanel(width, theme) {
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, reducedMotion: 'reduce' });
     await context.addInitScript(([theme, id]) => {
-      localStorage.setItem('agent-host-side-tab', 'chats');
-      localStorage.setItem('agent-host-view', JSON.stringify({ channelId: 'home', sessionId: id }));
-      localStorage.setItem('agent-host-theme', theme);
+      localStorage.setItem('pleiad-side-tab', 'chats');
+      localStorage.setItem('pleiad-view', JSON.stringify({ channelId: 'home', sessionId: id }));
+      localStorage.setItem('pleiad-theme', theme);
     }, [theme, sessionId]);
     const page = await context.newPage();
     page.setDefaultTimeout(6_000);

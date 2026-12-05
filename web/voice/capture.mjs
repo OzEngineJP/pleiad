@@ -28,7 +28,7 @@ class PlyVoiceCapture extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('ply-voice-capture', PlyVoiceCapture);
+registerProcessor('pleiad-voice-capture', PlyVoiceCapture);
 `;
 
 /** getUserMedia の失敗を分類する（未知を「権限あり」にしない）: denied（権限）・no-device・busy・unavailable */
@@ -72,7 +72,7 @@ export function createCapture({ context, echoCancellation = true, onFrame }) {
         if (context.state === 'suspended') await context.resume();
         moduleUrl = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
         await context.audioWorklet.addModule(moduleUrl);
-        node = new AudioWorkletNode(context, 'ply-voice-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, processorOptions: { frameSamples: FRAME_SAMPLES } });
+        node = new AudioWorkletNode(context, 'pleiad-voice-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, processorOptions: { frameSamples: FRAME_SAMPLES } });
         const rate = context.sampleRate;
         const ms = (FRAME_SAMPLES / rate) * 1000;
         node.port.onmessage = (event) => {

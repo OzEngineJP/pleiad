@@ -805,7 +805,7 @@ export function createBrowserUnify(deps = {}) {
       return;
     }
     if (event.data?.type === 'pleiad:page-activity') { pages.activity(entry.tab, event.data.input === true); explorer?.dismiss(); return; }
-    if (event.data?.type === 'ply-preview-location' && typeof event.data.href === 'string') {
+    if (event.data?.type === 'pleiad-preview-location' && typeof event.data.href === 'string') {
       // ページの中の移動の報告（LINK_BRIDGE）。アドレス・履歴・見張りを出している文書に追い直す（P3）
       let at;
       try { at = new URL(event.data.href); } catch { return; }
@@ -826,7 +826,7 @@ export function createBrowserUnify(deps = {}) {
       pages.locate(entry.tab, { url:at.href, title:typeof event.data.title === 'string' ? event.data.title : null, resolved, sameDocument:event.data.replace === true });
       return;
     }
-    if (event.data?.type === 'ply-preview-open-link' && typeof event.data.url === 'string') {
+    if (event.data?.type === 'pleiad-preview-open-link' && typeof event.data.url === 'string') {
       // 隔離のページの中のリンク（LINK_BRIDGE から）。Pleiad のページはタブで開き、外の URL は新しい Chrome のタブ（画面の中）へ
       let link;
       try { link = new URL(event.data.url); } catch { return; }
@@ -1064,7 +1064,7 @@ export function createBrowserUnify(deps = {}) {
         listen(deps.controlStore?.onChange?.(id => { if (id === session() || convIds().has(id)) paint(); }));
         phoneQuery.addEventListener?.('change', () => { paintControl(); paintLocal(); downloads.paint(); }, { signal:lifetime.signal });
         window.addEventListener('message', event => { localRequest(event).catch(failed); }, { signal:lifetime.signal });
-        document.dispatchEvent(new CustomEvent('ply-browser-availability'));
+        document.dispatchEvent(new CustomEvent('pleiad-browser-availability'));
       }
       attach(); if (!deps.sessionWatchOwnedByConversation && currentSession()) operations.watchSession({ sessionId:currentSession() }).catch(failed);
     },

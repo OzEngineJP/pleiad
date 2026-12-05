@@ -35,8 +35,8 @@ export default async function(t) {
     await fs.writeFile(path.join(dir, 'a.txt'), 'a\n');
     git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'first');
   }
-  const server = await startServer({ dataDir: path.join(tmp, 'data'), env: { AGENT_HOST_BACKENDS: 'fake,codex', AGENT_HOST_WORKTREES: 'on',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } });
+  const server = await startServer({ dataDir: path.join(tmp, 'data'), env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_WORKTREES: 'on',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const row = async id => (await c.cmd('listSessions')).find(s => s.id === id);
   try {
@@ -103,8 +103,8 @@ export default async function(t) {
   await fs.mkdir(dataDir);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ backend: 'codex', mode: 'bypass', model: 'fast', backends: { fake: { mode: 'bypass' }, codex: { mode: 'bypass', model: 'no-such-model' } },
     repoDefaults: { [aKey]: { backend: 'fake', mode: 'bypass', model: 'fast' } } }));
-  const server2 = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake,codex',
-    AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } });
+  const server2 = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex',
+    PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"` } });
   const c2 = await open({ port: server2.port, token: server2.token, autoAllow: true });
   try {
     const s = (await c2.cmd('newSession', { cwd: a })).sessionId;

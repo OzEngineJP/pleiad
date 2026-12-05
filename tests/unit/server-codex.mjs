@@ -1,6 +1,6 @@
 // codex バックエンドを server 越しに通すテスト。**本物の codex は起動しない。**
 //
-// AGENT_HOST_CODEX_BIN に `node tests/lib/fake-codex.mjs` を渡すと、
+// PLEIAD_CODEX_BIN に `node tests/lib/fake-codex.mjs` を渡すと、
 // core/backends/codex-rpc.mjs は「app-server の形を真似た子プロセス」と話す。
 // つまり測っているのは JSON-RPC の張り方と、通知 -> 正規化イベントの写し替えと、
 // 承認の decision の戻し方であって、codex そのものではない。
@@ -29,13 +29,13 @@ export default async function (t) {
 
   const server = await startServer({
     env: {
-      AGENT_HOST_BACKENDS: "codex",
+      PLEIAD_BACKENDS: "codex",
       HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
       TEST_COMPACTION_CLOCK: clock,
       NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/compaction-clock-loader.mjs')).href}"`,
       FAKE_CODEX_CHECK_TITLE: "1",
       // 空白を含むパスでも壊れないよう、クォート付きで渡す（codex-rpc の parseCommand が外す）
-      AGENT_HOST_CODEX_BIN: `node "${fake}"`,
+      PLEIAD_CODEX_BIN: `node "${fake}"`,
     },
     dataDir: path.join(scratch, "data"),
     timeoutMs: 30_000,

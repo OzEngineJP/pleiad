@@ -1,4 +1,4 @@
-// ply_browser: エージェントのブラウザー操作のための MCP の口（core/agent-bridge.mjs と同じ型。会話ごとに Bearer の付いた HTTP）。
+// pleiad_browser: エージェントのブラウザー操作のための MCP の口（core/agent-bridge.mjs と同じ型。会話ごとに Bearer の付いた HTTP）。
 // エージェントのブラウザー（PC の Chrome の専用の窓）を渡すターン（デスクトップ版で中継がある）にだけ渡す。
 // hand_to_user・close_browser_window と、useProfiles で登録するプロフィールの一覧・切り替え、useDownloads で登録するダウンロードの一覧を載せる。
 import { claimToken } from './mcp-token.mjs';
@@ -7,9 +7,9 @@ import { HANDOFF_REASONS } from './chrome/handoff.mjs';
 import { DOWNLOAD_WAIT_MAX_SECONDS } from './chrome/downloads.mjs';
 
 export const BROWSER_MCP_PATH = '/mcp/browser';
-export const BROWSER_SERVER = 'ply_browser';
+export const BROWSER_SERVER = 'pleiad_browser';
 
-/** ply_browser が出すツールの定義（{ name, description, inputSchema }）。agentT で説明をエージェントの言語にする */
+/** pleiad_browser が出すツールの定義（{ name, description, inputSchema }）。agentT で説明をエージェントの言語にする */
 export const browserTools = locale => [{
   name: 'hand_to_user',
   description: agentT(locale, 'browserBridge.handToUser.description'),
@@ -109,7 +109,7 @@ export function handToUserResult(locale, answer) {
   }
 }
 
-/** ply_browser の口。会話ごとに open し、橋は会話の id が決まっても使い回す（agy は会話のあいだ同じトークンを使う） */
+/** pleiad_browser の口。会話ごとに open し、橋は会話の id が決まっても使い回す（agy は会話のあいだ同じトークンを使う） */
 export function createBrowserBridge({ handoffs = null, closeWindow = null, fillSecret = null } = {}) {
   const bindings = new Map();
   const fail = text => ({ isError: true, content: [{ type: 'text', text }] });
@@ -194,7 +194,7 @@ export function createBrowserBridge({ handoffs = null, closeWindow = null, fillS
     /** ダウンロードの一覧のツールの本体を差し込む（null で外す）。差し込んだホストだけ tools/list に載る */
     useDownloads(adapter) { downloads = adapter ?? null; },
     // token は開き直す口の値（省略なら新しく作る。形が違う・使用中なら投げる）。
-    // owner は呼び出しの時点の会話を返す: { sessionId, signal, waitSliceMs? }（ターンが無ければ投げる。ply_computer の owner と同じ）
+    // owner は呼び出しの時点の会話を返す: { sessionId, signal, waitSliceMs? }（ターンが無ければ投げる。pleiad_computer の owner と同じ）
     open({ origin, owner, locale, token: fixed }) {
       const token = claimToken(bindings, fixed);
       bindings.set(token, { owner, locale });

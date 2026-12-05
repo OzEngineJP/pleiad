@@ -15,7 +15,7 @@ import { renderMarkdown } from './render.mjs';
 import { copyIcon } from './icons.mjs';
 import { createMcpSection } from './mcp-config.mjs';
 import { createMcpMatrix } from './mcp-matrix.mjs';
-import { createPlyInstructions } from './ply-instructions-card.mjs';
+import { createPlyInstructions } from './pleiad-instructions-card.mjs';
 import { createHooksMatrix } from './hooks-matrix.mjs';
 import { elsewhereText, overrideBadge, parentLink, placeName, revertButton, rowMarks, sectionHead, textButton } from './context-scope-marks.mjs';
 import { t, fmt } from './i18n.mjs';
@@ -26,7 +26,7 @@ import { agentName, rememberAgentNames } from './agent-brands.mjs';
 import { freshAgents, MATRIX_ICON, agentChip, agentLegend, agentStrip, applyDocAgentLocal, applyDocBundleLocal, applyDocRowLocal, askBanner, docBundleMeta, docFreshChanged, docRowSwitch, matrixSvg, savedText } from './context-matrix.mjs';
 
 const KINDS = ['instruction', 'skill', 'mcp'];
-const TAB_KEY = 'ply-context-tab';
+const TAB_KEY = 'pleiad-context-tab';
 const KIND_TITLE = {
   instruction: () => t('context.instruction.title'),
   skill: () => t('context.skill.title'),
@@ -128,9 +128,9 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
     subscribe: listener => {
       const controller = new AbortController();
       const options = { signal: controller.signal };
-      window.addEventListener('ply:settings-changed', event => listener({ ...event.detail, type: 'settingsChanged' }), options);
-      window.addEventListener('ply:claude-accounts-changed', () => listener({ type: 'claudeAccountsChanged' }), options);
-      window.addEventListener('ply:mcp-auth', event => listener({ ...event.detail, type: 'mcpAuth' }), options);
+      window.addEventListener('pleiad:settings-changed', event => listener({ ...event.detail, type: 'settingsChanged' }), options);
+      window.addEventListener('pleiad:claude-accounts-changed', () => listener({ type: 'claudeAccountsChanged' }), options);
+      window.addEventListener('pleiad:mcp-auth', event => listener({ ...event.detail, type: 'mcpAuth' }), options);
       return () => controller.abort();
     } });
   function openPage({ place } = {}) { show(); return context.open({ place }); }

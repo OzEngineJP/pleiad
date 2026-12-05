@@ -41,7 +41,7 @@ const MAX_BUFFER = 8 * 1024 * 1024;
 const IDENT = { GIT_AUTHOR_NAME: 'Pleiad', GIT_AUTHOR_EMAIL: 'pleiad@localhost', GIT_COMMITTER_NAME: 'Pleiad', GIT_COMMITTER_EMAIL: 'pleiad@localhost' };
 
 /** git の実行ファイル。テストが差し替える（args は実行ファイルの後ろに付ける引数。killWith は止める操作の差し込み口で、kill を無視する git を試験で作る） */
-let gitBin = process.env.AGENT_HOST_GIT_BIN || 'git';
+let gitBin = process.env.PLEIAD_GIT_BIN || 'git';
 let gitBinArgs = [];
 let gitKillWith = null;
 export const setGitBin = (bin, { args = [], killWith = null } = {}) => { gitBin = bin || 'git'; gitBinArgs = args; gitKillWith = killWith; };

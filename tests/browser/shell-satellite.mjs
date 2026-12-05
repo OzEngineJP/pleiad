@@ -1,5 +1,5 @@
 // Run: npm run build:web && node tests/browser/shell-satellite.mjs
-// ply_shell の start で裏のジョブだけが残った会話に、衛星が出ること（チャットの行・bot のスレッドの行と見出し）。
+// pleiad_shell の start で裏のジョブだけが残った会話に、衛星が出ること（チャットの行・bot のスレッドの行と見出し）。
 // 会話の agent-browser の窓と、隔離した fake サーバーを使う。SHELL_SATELLITE_SHOTS を渡すと、画面を撮ってそこへ置く。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -41,7 +41,7 @@ if (shots) fs.mkdirSync(shots, { recursive: true });
 const capture = name => { if (shots) ab('screenshot', path.join(shots, `${name}.png`)); };
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   client = await open({ ...server, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
   await client.cmd('onboardingSeen');
@@ -54,14 +54,14 @@ try {
     throw new Error(`timeout: ${label}`);
   };
 
-  // (b) チャットの会話: ply_shell の裏のジョブだけが残る
+  // (b) チャットの会話: pleiad_shell の裏のジョブだけが残る
   const chat = await client.runTurn({ backend: 'fake', cwd: work, prompt: shell(forever) });
   const chatId = chat.sessionId;
   const chatJob = await until(async () => (await jobs(chatId))[0], 'chat shell job listed');
   assert.equal(chatJob.kind, 'shell');
-  assert.equal(chatJob.waitable, true, 'ply_shell のジョブは waitable で出る');
+  assert.equal(chatJob.waitable, true, 'pleiad_shell のジョブは waitable で出る');
 
-  // (a) bot のスレッド: 同じく ply_shell の裏のジョブだけが残る
+  // (a) bot のスレッド: 同じく pleiad_shell の裏のジョブだけが残る
   const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
   const channel = await invoke('channels.create', { name: 'sat', cwd: work, members: [bot.id] });
   const post = await invoke('channels.post', { channelId: channel.id, text: shell(forever), to: bot.id });
@@ -69,7 +69,7 @@ try {
   const botJob = await until(async () => (await jobs(threadSession.id))[0], 'bot shell job listed');
   assert.equal(botJob.waitable, true);
 
-  // (c) bot の DM: 同じく ply_shell の裏のジョブだけが残る（Bots の bot の行に出る）
+  // (c) bot の DM: 同じく pleiad_shell の裏のジョブだけが残る（Bots の bot の行に出る）
   await invoke('channels.post', { channelId: bot.dmChannelId, text: shell(forever), to: bot.id });
   const dmSession = await until(async () => (await client.cmd('listSessions')).find(r => r.bot?.botId === bot.id && r.bot.channelId === bot.dmChannelId), 'bot DM session');
   const dmJob = await until(async () => (await jobs(dmSession.id))[0], 'bot DM shell job listed');
@@ -95,7 +95,7 @@ try {
   await wait(() => evaluate(key => !document.querySelector(`[data-thread="${key}"]`), threadKey), 'channel folded');
   await wait(() => evaluate(id => !!document.querySelector(`[data-key="c:${id}"] .run.sat`), channel.id), 'channel heading satellite');
   capture('bot-face-folded');
-  console.log('PASS: ply_shell の裏のジョブだけが残る会話に、チャットの行・スレッドの行・畳んだチャンネルの見出し・Bots の bot の行（DM）に衛星が出る');
+  console.log('PASS: pleiad_shell の裏のジョブだけが残る会話に、チャットの行・スレッドの行・畳んだチャンネルの見出し・Bots の bot の行（DM）に衛星が出る');
 
 } finally {
   // 失敗しても裏のジョブ（作業場所を掴む node）を止めてから消す。消せなくても元のエラーを隠さない

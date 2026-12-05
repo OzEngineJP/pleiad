@@ -16,7 +16,7 @@ export default async function (t) {
   await fs.mkdir(cwd);
   let server, c, upstream;
   try {
-    server = await startServer({ dataDir: path.join(root, 'data'), env: { AGENT_HOST_BACKENDS: 'grok', AGENT_HOST_GROK_BIN: `node "${path.join(ROOT, 'tests/lib/fake-grok.mjs')}"`, GROK_HOME: path.join(root, 'grok-home') } });
+    server = await startServer({ dataDir: path.join(root, 'data'), env: { PLEIAD_BACKENDS: 'grok', PLEIAD_GROK_BIN: `node "${path.join(ROOT, 'tests/lib/fake-grok.mjs')}"`, GROK_HOME: path.join(root, 'grok-home') } });
     c = await open(server);
     const usage = await c.cmd('providerUsage', { backend: 'grok' });
     assert.equal(usage.quota.plan, 'SuperGrok');
@@ -65,7 +65,7 @@ export default async function (t) {
       && held.events.filter(e => e.type === 'turnResult').length === 1 && held.outcome === 'ok', heldText);
     c.close(); c = null;
     await server.stop(); server = null;
-    server = await startServer({ dataDir: path.join(root, 'data'), env: { AGENT_HOST_BACKENDS: 'grok', AGENT_HOST_GROK_BIN: `node "${path.join(ROOT, 'tests/lib/fake-grok.mjs')}"`, GROK_HOME: path.join(root, 'grok-home') } });
+    server = await startServer({ dataDir: path.join(root, 'data'), env: { PLEIAD_BACKENDS: 'grok', PLEIAD_GROK_BIN: `node "${path.join(ROOT, 'tests/lib/fake-grok.mjs')}"`, GROK_HOME: path.join(root, 'grok-home') } });
     c = await open(server);
     const restored = await c.cmd('loadSession', { sessionId: first.sessionId });
     t.ok('サーバー再起動後もネイティブ履歴の UUID を保つ', after.messages.every((m, i) => restored.messages[i]?.uuid === m.uuid),
@@ -104,7 +104,7 @@ export default async function (t) {
     assert.equal(contextFirst.outcome, 'ok');
     const contextTools = JSON.parse(turnText(contextFirst));
     const relayTool = contextTools.find(tool => tool.name.startsWith('m_') && tool.description.startsWith('[fixture / echo]'));
-    t.ok('新規の Grok 会話で ply_context の指示・Skills・リソース・外部 MCP ツールを列挙できる',
+    t.ok('新規の Grok 会話で pleiad_context の指示・Skills・リソース・外部 MCP ツールを列挙できる',
       ['instructions_for_path', 'load_skill', 'mcp_resources'].every(name => contextTools.some(tool => tool.name === name)) && Boolean(relayTool),
       JSON.stringify(contextTools.map(tool => tool.name)));
     assert.ok(relayTool, 'Grok received the relayed fixture tool');

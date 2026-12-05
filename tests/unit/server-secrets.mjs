@@ -2,7 +2,7 @@
 //   - 画面（人）の操作: secrets.save・secrets.list・secrets.import。一覧・返り・イベントに秘密の値が出ない
 //   - ターンのシェルへ渡す: 開始時と途中の保存・削除で渡し直し、一覧の文は名前だけ。エージェントが値を表示しても、画面へ出る前に伏せる（履歴の読み直しも）
 //   - 入力欄の `!` の行にも同じ値が渡り、出力の秘密の値は伏せる
-//   - AI の操作（ply_control）: 一覧は値なし・変数は書ける・人の操作（secrets.save）は見えない・AI が作った値は承認カード・入力のカード（secrets.request）
+//   - AI の操作（pleiad_control）: 一覧は値なし・変数は書ける・人の操作（secrets.save）は見えない・AI が作った値は承認カード・入力のカード（secrets.request）
 //   - 入力のカード: 待たずに返る → カード（値は載せない）→ 人が保存 → 項目ができ、保存した名前だけが会話へ届く。カードの「許可」では保存にならない
 //   - サイトでの入力（core/secret-fill.mjs）: origin が合うときだけ Input.insertText で入れる。返りに値は無い
 import fs from 'node:fs/promises';
@@ -26,7 +26,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-secrets-srv-')));
   const repo = path.join(scratch, 'repo');
   await fs.mkdir(repo, { recursive: true });
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   const raw = [];
   c.ws.on('message', (data) => raw.push(data.toString()));
@@ -67,7 +67,7 @@ export default async function (t) {
     const out = c.since(from).filter((e) => e.type === 'shell.output').map((e) => e.text).join('');
     t.ok('`!` の行にも同じ値が渡り、出力の秘密の値は伏せる', out.includes('v=development') && out.includes('s=***') && !raw.some((m) => m.includes(TOKEN)), out);
 
-    // ---- AI の操作（ply_control）
+    // ---- AI の操作（pleiad_control）
     r = await c.runTurn({ sessionId, prompt: control('secrets.list') });
     t.ok('AI の secrets.list: 名前・種類・メモと変数の値。秘密の値は無い', toolText(r).includes('API_TOKEN') && toolText(r).includes('development') && !toolText(r).includes(TOKEN), toolText(r));
     r = await c.runTurn({ sessionId, prompt: control('secrets.save', { kind: 'secret', label: 'X', value: 'y'.repeat(10), env: { name: 'X' } }) });
@@ -186,7 +186,7 @@ async function liveSecrets(t, scratch, repo, native, locale) {
   const dataDir = path.join(scratch, native ? 'live' : 'deferred');
   await fs.mkdir(dataDir);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale }));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', ...gates.env, AGENT_HOST_LOCALE: locale, AGENT_HOST_FAKE_SECRETS_UPDATE: native ? 'on' : 'off' }, dataDir, timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env, PLEIAD_LOCALE: locale, PLEIAD_FAKE_SECRETS_UPDATE: native ? 'on' : 'off' }, dataDir, timeoutMs: 60_000 });
   const c = await open({ ...server, autoAllow: true });
   const raw = [];
   c.ws.on('message', d => raw.push(d.toString()));
@@ -209,7 +209,7 @@ async function liveSecrets(t, scratch, repo, native, locale) {
       const events = await steer('shell:' + JSON.stringify({ name: 'run', arguments: { command } }));
       return events.filter(e => e.type === 'tool.result').some(e => /\btrue\b/.test(e.text));
     };
-    t.ok(`${locale}: 保存前の同じターンの ply_shell に値は無い`, !(await shellHasValue()));
+    t.ok(`${locale}: 保存前の同じターンの pleiad_shell に値は無い`, !(await shellHasValue()));
     const requested = await steer(control('secrets.request', { kind: 'secret', name: 'LIVE_TOKEN', reason: '同じターンの試験', scope: 'folder' }));
     const card = requested.find(e => e.type === 'permission' && e.secretRequest);
     if (!card) throw new Error('secret request card missing');
@@ -218,20 +218,20 @@ async function liveSecrets(t, scratch, repo, native, locale) {
     const saved = await invoke('secrets.answerRequest', { requestId: card.secretRequest.requestId, value });
     const notice = await c.waitFor(e => e.type === 'taskNotice' && e.sessionId === sessionId && e.text?.includes(card.secretRequest.requestId), { from: fromSave, ms: 20_000 });
     await c.waitFor(e => e.type === 'phase' && e.state === 'waiting' && e.sessionId === sessionId, { from: fromSave, ms: 20_000 });
-    t.ok(`${locale}: 途中送信の通知は実際の反映状態を伝える`, native ? /今から使えます/.test(notice.text) : /not yet.*shell|shell.*not yet/i.test(notice.text) && /ply_shell/.test(notice.text), notice.text);
-    t.ok(`${locale}: 保存した直後、同じターンの次の ply_shell コマンドに値が渡る`, await shellHasValue());
+    t.ok(`${locale}: 途中送信の通知は実際の反映状態を伝える`, native ? /今から使えます/.test(notice.text) : /not yet.*shell|shell.*not yet/i.test(notice.text) && /pleiad_shell/.test(notice.text), notice.text);
+    t.ok(`${locale}: 保存した直後、同じターンの次の pleiad_shell コマンドに値が渡る`, await shellHasValue());
     const names = (await steer('secrets-info')).filter(e => e.type === 'text.delta').map(e => e.text).join('');
     t.ok(`${locale}: エージェント固有のシェルは反映可否どおり`, JSON.parse(names).names.includes('LIVE_TOKEN') === native);
     if (native) {
       await invoke('secrets.save', { id: saved.id, value: 'replace-' + 'v'.repeat(24) });
-      t.ok('値の差し替え後も同じターンの ply_shell に渡る', await shellHasValue());
+      t.ok('値の差し替え後も同じターンの pleiad_shell に渡る', await shellHasValue());
       await invoke('secrets.save', { id: saved.id, env: { name: 'LIVE_TOKEN', scope: { folders: [path.join(scratch, 'elsewhere')] } } });
-      t.ok('使い道を狭めると同じターンの ply_shell から消える', !(await shellHasValue()));
+      t.ok('使い道を狭めると同じターンの pleiad_shell から消える', !(await shellHasValue()));
       const removed = (await steer('secrets-info')).filter(e => e.type === 'text.delta').map(e => e.text).join('');
       t.ok('使い道を狭めるとエージェント固有のシェルからも消える', !JSON.parse(removed).names.includes('LIVE_TOKEN'));
       await invoke('secrets.save', { id: saved.id, env: { name: 'LIVE_TOKEN', scope: { folders: [repo] } } });
       await invoke('secrets.delete', { id: saved.id });
-      t.ok('削除した直後、同じターンの次の ply_shell コマンドから消える', !(await shellHasValue()));
+      t.ok('削除した直後、同じターンの次の pleiad_shell コマンドから消える', !(await shellHasValue()));
       const deleted = (await steer('secrets-info')).filter(e => e.type === 'text.delta').map(e => e.text).join('');
       t.ok('削除した直後、エージェント固有のシェルからも消える', !JSON.parse(deleted).names.includes('LIVE_TOKEN'));
 

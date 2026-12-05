@@ -104,14 +104,14 @@ export default async function (t) {
     reopened.close();
 
     // ---- 環境変数でも読み込めない状態を作れる（Node 20.19 相当の確認用）
-    const saved = process.env.AGENT_HOST_MEMORY_NO_SQLITE;
-    process.env.AGENT_HOST_MEMORY_NO_SQLITE = '1';
+    const saved = process.env.PLEIAD_TEST_MEMORY_NO_SQLITE;
+    process.env.PLEIAD_TEST_MEMORY_NO_SQLITE = '1';
     try {
       const viaEnv = createMemoryIndex({ file: path.join(dir, 'env.sqlite') });
       await viaEnv.sync(CORPUS, 'h1');
-      t.ok('AGENT_HOST_MEMORY_NO_SQLITE=1 で走査になり、検索が動く', viaEnv.mode() === 'scan' && ids(await viaEnv.search({ query: '金曜' })).join() === 'm_a00002');
+      t.ok('PLEIAD_TEST_MEMORY_NO_SQLITE=1 で走査になり、検索が動く', viaEnv.mode() === 'scan' && ids(await viaEnv.search({ query: '金曜' })).join() === 'm_a00002');
     } finally {
-      if (saved === undefined) delete process.env.AGENT_HOST_MEMORY_NO_SQLITE; else process.env.AGENT_HOST_MEMORY_NO_SQLITE = saved;
+      if (saved === undefined) delete process.env.PLEIAD_TEST_MEMORY_NO_SQLITE; else process.env.PLEIAD_TEST_MEMORY_NO_SQLITE = saved;
     }
 
     // ---- サービスの search（node:sqlite なし）

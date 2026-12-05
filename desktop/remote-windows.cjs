@@ -6,7 +6,7 @@
 //     保存領域はホストごとの session（persist:remote-<hostId>）。ポートはホストごとに覚える（device.mjs の hosts.json）
 //   - リモートの印: 画面の帯のバッジ（preload の plyRemote を見て web/ が描く。差しの青の字）、
 //     OS の窓タイトル（Pleiad — リモート: <ホスト>）とタスクバーの重ねアイコン。帯は塗らない（2026-09-23 から。
-//     ローカルの窓と同じ脇の面で、色は画面が ply:remote-title-bar で送ってくる）
+//     ローカルの窓と同じ脇の面で、色は画面が pleiad:remote-title-bar で送ってくる）
 //   - 同じ PC を前提にしたブリッジ（フォルダーの選択・更新）はリモートの窓に出さない（desktop/remote-preload.cjs）
 // リモートの窓を閉じてもホストでは何も止めない（端末内プロキシを閉じるだけ。確認も出さない）。
 const fs = require('node:fs');
@@ -25,7 +25,7 @@ const TITLE_BAR_HEIGHT = 40;   // desktop/main.cjs と web/style.css の --bar-h
 // リモートの窓の帯（web/tokens.css の --surface-0 と --ink。ローカルの窓の desktop/main.cjs と同じ）。画面が色を送ってくるまでの一瞬に使う
 const REMOTE_BAR = { light: { color: '#eceef4', symbolColor: '#1c2247' }, dark: { color: '#121318', symbolColor: '#dfe3f2' } };
 const HOSTS_ARG = '--remote-hosts';
-const REMOTE_ARG = '--ply-remote=';
+const REMOTE_ARG = '--pleiad-remote=';
 
 // ---------------------------------------------------------------- 純粋な部品（tests/unit/desktop-remote.mjs）
 
@@ -303,7 +303,7 @@ function createRemoteWindows(deps) {
     if (entry && !entry.win.isDestroyed()) {
       const before = entry.state;
       entry.state = s.state;
-      entry.win.webContents.send('ply:remote-status-changed', publicStatus(s, connectedAt.get(s.hostId) ?? null));
+      entry.win.webContents.send('pleiad:remote-status-changed', publicStatus(s, connectedAt.get(s.hostId) ?? null));
       // 取り消しや Plus からの除外で /ws が切れたら、読み直してプロキシの案内を出す
       if ((s.state === 'revoked' || s.state === 'removed') && before !== s.state) entry.win.webContents.reload();
     }
@@ -318,7 +318,7 @@ function createRemoteWindows(deps) {
       try {
         const hosts = await listHosts();
         const plus = await getPlusMeta();
-        for (const win of localWindows()) win.webContents.send('ply:hosts-changed', { hosts, plus });
+        for (const win of localWindows()) win.webContents.send('pleiad:hosts-changed', { hosts, plus });
       } catch {}
     }, 150);
   }
@@ -454,7 +454,7 @@ function createRemoteWindows(deps) {
     const existing = windows.get(hostId);
     if (existing && !existing.win.isDestroyed()) {
       focus(existing.win);
-      if (wanted) existing.win.webContents.send('ply:remote-open-session', wanted);
+      if (wanted) existing.win.webContents.send('pleiad:remote-open-session', wanted);
       return;
     }
     if (opening.has(hostId)) return opening.get(hostId);
@@ -465,7 +465,7 @@ function createRemoteWindows(deps) {
 
   async function createHostWindow(hostId, sessionId = null) {
     const d = await device();
-    // まだ許可されていない Plus の PC は、画面が確認コードを出して相手の PC の承認を待つ流れ（ply:hosts-admit）を先に通す
+    // まだ許可されていない Plus の PC は、画面が確認コードを出して相手の PC の承認を待つ流れ（pleiad:hosts-admit）を先に通す
     // 窓はそのホストの線（AI の口と同じ 1 本。経路は core/remote/device.mjs の pickHostRecord だけが選ぶ）を使う
     const proxy = await d.open(hostId);
     const via = proxy.link.via;
@@ -558,7 +558,7 @@ function createRemoteWindows(deps) {
   function openHostsTab() {
     for (const win of localWindows()) {
       focus(win);
-      win.webContents.send('ply:open-remote-hosts-tab');
+      win.webContents.send('pleiad:open-remote-hosts-tab');
     }
   }
 
@@ -594,7 +594,7 @@ function createRemoteWindows(deps) {
   /**
    * クラウドのホストを、ほかの PC と同じ別の窓で開く。すでに窓が開いていれば前に出し、
    * 2 度押しで起動ループを二重に走らせない。止まっていれば起こして待つ（1 回の worker 呼び出しでは待たない）。
-   * 初めての鍵は mode admit。ホスト側の自動許可（AGENT_HOST_KIND=cloud）が、承認の窓の前に受ける。
+   * 初めての鍵は mode admit。ホスト側の自動許可（PLEIAD_KIND=cloud）が、承認の窓の前に受ける。
    * 今の Plus はクラウドの中継ホストへの端末の券を出さないことがあり、そのときはここで失敗を返す。
    */
   function openCloud() {
@@ -668,47 +668,47 @@ function createRemoteWindows(deps) {
 
   function attach() {
     // ---- ローカルの窓から
-    ipcMain.handle('ply:open-remote-hosts', event => { trust.check(event, ['local']); openHostsTab(); });
+    ipcMain.handle('pleiad:open-remote-hosts', event => { trust.check(event, ['local']); openHostsTab(); });
     // 承認の中継のカードの「子の会話を見る」: そのホストのリモートの窓で、ホストの子の会話を開く（見るための補助。docs/specs/remote-relay.md）
-    ipcMain.handle('ply:open-remote-session', async (event, hostId, sessionId) => {
+    ipcMain.handle('pleiad:open-remote-session', async (event, hostId, sessionId) => {
       trust.check(event, ['local']);
       try { await openHost(hostId, { sessionId }); return { ok: true }; } catch (e) { return fail(e); }
     });
 
     // ---- リモートの窓から（同じ PC のブリッジは無い。帯・通知・接続の状態だけ）
-    ipcMain.on('ply:remote-title-bar', (event, colors) => {
+    ipcMain.on('pleiad:remote-title-bar', (event, colors) => {
       const entry = trust.find(event, ['remote']);
       const valid = validTitleBarColors(colors);
       if (!entry || !valid || platform === 'darwin' || entry.window.isDestroyed()) return;
       entry.window.setTitleBarOverlay({ ...valid, height: TITLE_BAR_HEIGHT });
     });
-    ipcMain.on('ply:remote-window-front-get', event => {
+    ipcMain.on('pleiad:remote-window-front-get', event => {
       try {
         const { hostId } = trust.check(event, ['remote']);
         event.returnValue = windows.get(hostId)?.front?.get() ?? true;
       } catch { event.returnValue = true; }
     });
-    ipcMain.handle('ply:remote-notify-completion', (event, notice) => {
+    ipcMain.handle('pleiad:remote-notify-completion', (event, notice) => {
       const { hostId } = trust.check(event, ['remote']);
       const w = windows.get(hostId);
       if (!w || !notice || typeof notice.body !== 'string') return false;
       return w.notify({ ...notice, body: t('remote.notifyBody', { host: w.name, body: notice.body }) });
     });
-    ipcMain.handle('ply:remote-status', async event => {
+    ipcMain.handle('pleiad:remote-status', async event => {
       const { hostId } = trust.check(event, ['remote']);
       const px = await (await device()).proxy(hostId);
       return publicStatus(px?.status, connectedAt.get(hostId) ?? null);
     });
-    ipcMain.handle('ply:remote-retry', async event => {
+    ipcMain.handle('pleiad:remote-retry', async event => {
       const { hostId } = trust.check(event, ['remote']);
       // 窓と AI の口が使う 1 本の線を張り直す（止まっていればつなぎ始め、待っていれば待たずに）。線が無い・経路が替わったなら refresh が張る
       (await device()).retry(hostId);
       await agentBridge?.refresh();
     });
-    ipcMain.on('ply:remote-close', event => { trust.find(event, ['remote'])?.window.close(); });
+    ipcMain.on('pleiad:remote-close', event => { trust.find(event, ['remote'])?.window.close(); });
 
     // ---- ほかの PC へ（ローカルの窓の 設定 › リモート）から
-    ipcMain.handle('ply:hosts-init', async event => {
+    ipcMain.handle('pleiad:hosts-init', async event => {
       trust.check(event, ['local']);
       try {
         const d = await device();
@@ -717,7 +717,7 @@ function createRemoteWindows(deps) {
         return { ok: true, deviceName: os.hostname(), encrypted: Boolean(storage.encrypted), hosts, plus };
       } catch (e) { return fail(e); }
     });
-    ipcMain.handle('ply:hosts-list', async (event, opts) => {
+    ipcMain.handle('pleiad:hosts-list', async (event, opts) => {
       trust.check(event, ['local']);
       try {
         const fresh = Boolean(opts?.fresh);
@@ -725,14 +725,14 @@ function createRemoteWindows(deps) {
         return { ok: true, hosts, plus };
       } catch (e) { return fail(e); }
     });
-    ipcMain.handle('ply:hosts-set-plus-use', async (event, use) => {
+    ipcMain.handle('pleiad:hosts-set-plus-use', async (event, use) => {
       trust.check(event, ['local']);
       try {
         await setPlusUse(Boolean(use));
         return { ok: true };
       } catch (e) { return fail(e); }
     });
-    ipcMain.handle('ply:hosts-pair', async (event, payload) => {
+    ipcMain.handle('pleiad:hosts-pair', async (event, payload) => {
       trust.check(event, ['local']);
       pairing?.abort();
       const ctl = pairing = new AbortController();
@@ -740,17 +740,17 @@ function createRemoteWindows(deps) {
       try {
         const d = await device();
         const rec = await d.pair(String(payload ?? '').trim(), { signal: ctl.signal,
-          onCode: code => { if (!sender.isDestroyed()) sender.send('ply:hosts-code', formatCode(code)); } });
+          onCode: code => { if (!sender.isDestroyed()) sender.send('pleiad:hosts-code', formatCode(code)); } });
         await agentBridge?.refresh();
         pushHosts();
         return { ok: true, host: hostRow({ ...rec, state: 'closed' }) };
       } catch (e) { return fail(e); }
       finally { if (pairing === ctl) pairing = null; }
     });
-    ipcMain.handle('ply:hosts-pair-cancel', event => { trust.check(event, ['local']); pairing?.abort(); pairing = null; });
-    // Pleiad Plus の PC に追加してもらう。許可の無いこの PC の鍵は、相手の PC の画面の承認の窓へ回る（確認コードを ply:hosts-code で画面へ）。
-    // やめるは ply:hosts-pair-cancel
-    ipcMain.handle('ply:hosts-admit', async (event, hostId) => {
+    ipcMain.handle('pleiad:hosts-pair-cancel', event => { trust.check(event, ['local']); pairing?.abort(); pairing = null; });
+    // Pleiad Plus の PC に追加してもらう。許可の無いこの PC の鍵は、相手の PC の画面の承認の窓へ回る（確認コードを pleiad:hosts-code で画面へ）。
+    // やめるは pleiad:hosts-pair-cancel
+    ipcMain.handle('pleiad:hosts-admit', async (event, hostId) => {
       trust.check(event, ['local']);
       pairing?.abort();
       const ctl = pairing = new AbortController();
@@ -766,7 +766,7 @@ function createRemoteWindows(deps) {
         const rec = await d.admit({
           hostId, hostPublicKey: ph.publicKey, relayUrl: plusRes.relayUrl,
           idToken: tokRes.idToken, ticketFor: kp => deviceTicket(hostId, kp), uid: tokRes.uid, mode: 'pair', signal: ctl.signal,
-          onCode: code => { if (!sender.isDestroyed()) sender.send('ply:hosts-code', formatCode(code)); },
+          onCode: code => { if (!sender.isDestroyed()) sender.send('pleiad:hosts-code', formatCode(code)); },
         });
         await agentBridge?.refresh();
         pushHosts();
@@ -774,15 +774,15 @@ function createRemoteWindows(deps) {
       } catch (e) { pushHosts(); return { ...fail(e), ...(e?.reason ? { reason: e.reason } : {}) }; }
       finally { if (pairing === ctl) pairing = null; }
     });
-    ipcMain.handle('ply:hosts-open', async (event, hostId, opts) => {
+    ipcMain.handle('pleiad:hosts-open', async (event, hostId, opts) => {
       trust.check(event, ['local']);
       try { await openHost(hostId, opts || {}); return { ok: true }; } catch (e) { return fail(e); }
     });
-    ipcMain.handle('ply:hosts-open-cloud', async event => {
+    ipcMain.handle('pleiad:hosts-open-cloud', async event => {
       trust.check(event, ['local']);
       try { await openCloud(); pushHosts(); return { ok: true }; } catch (e) { pushHosts(); return cloudFail(e); }
     });
-    ipcMain.handle('ply:hosts-rename', async (event, hostId, label, via = 'own') => {
+    ipcMain.handle('pleiad:hosts-rename', async (event, hostId, label, via = 'own') => {
       trust.check(event, ['local']);
       try {
         await (await device()).rename(hostId, String(label ?? ''), via);
@@ -795,7 +795,7 @@ function createRemoteWindows(deps) {
         return { ok: true };
       } catch (e) { return fail(e); }
     });
-    ipcMain.handle('ply:hosts-remove', async (event, hostId, via = 'own') => {
+    ipcMain.handle('pleiad:hosts-remove', async (event, hostId, via = 'own') => {
       trust.check(event, ['local']);
       try {
         windows.get(hostId)?.win.close();

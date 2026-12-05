@@ -1,5 +1,5 @@
 // サーバー通し: 設定 › 外部 MCP のコネクターの一覧を、新しい会話の既定の Claude アカウントで読む。
-// 偽の CLI（AGENT_HOST_CLAUDE_BIN）・偽の値だけ。本物の CLI・本物の資格情報・ホーム直下の .claude.json は使わない（CLAUDE_CONFIG_DIR は一時フォルダ）。
+// 偽の CLI（PLEIAD_CLAUDE_BIN）・偽の値だけ。本物の CLI・本物の資格情報・ホーム直下の .claude.json は使わない（CLAUDE_CONFIG_DIR は一時フォルダ）。
 // server の accountResolve → 入口（gate）→ 認証側の組み立て（createClaudeConnectorsWiring）→ connectorListProbe → probeClaudeConnectors を本物の配線で通す。
 //   1. オフ（入口の設定なし）: 同じ専用フォルダで、claude.ai のコネクターを切って（ENABLE_CLAUDEAI_MCP_SERVERS=false）読む。会話用のトークンは無い
 //   2. オンで止める条件に当たる（使用量のログインが無い）: ログイン中のアカウントで読み直さない（一覧のための CLI を起こさない）・覚えの一覧を書かない
@@ -52,7 +52,7 @@ async function boot(label) {
   await fs.writeFile(modelsFile, JSON.stringify({ labels: { [ACCESS]: 'access' }, accounts: { [ACCESS]: { organization: ORG, email: EMAIL, tokenSource: 'CLAUDE_CODE_OAUTH_TOKEN', apiProvider: 'firstParty' } } }));
   const cli = await installFakeClaude(path.join(scratch, 'cli'));
   const serverEnv = {
-    AGENT_HOST_BACKENDS: 'claude,fake', ...cli.env, ...QUIET_ENV,
+    PLEIAD_BACKENDS: 'claude,fake', ...cli.env, ...QUIET_ENV,
     CLAUDE_CONFIG_DIR: claudeConfig,
     FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli, FAKE_CLAUDE_MODELS_FILE: modelsFile, FAKE_CLAUDE_ENV_LOG: envLog, FAKE_CLAUDE_PROBE_LOG: probeLog,
   };
@@ -183,7 +183,7 @@ export default async function (t) {
       const direct = await c.runTurn({ sessionId: directSession.sessionId, prompt: 'hello' });
       t.ok('段4: headless サーバーの会話は専用フォルダのログインで起動する', direct.outcome === 'ok' && onlyOwnDirSince(start), JSON.stringify({ outcome: direct.outcome, launches: launches().slice(start) }));
       start = launches().length;
-      const parent = await c.runTurn({ backend: 'fake', cwd: s.work, prompt: 'ply:' + JSON.stringify({ name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'claude', account: s.id, task: 'hello' } }) });
+      const parent = await c.runTurn({ backend: 'fake', cwd: s.work, prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'claude', account: s.id, task: 'hello' } }) });
       const made = JSON.parse(parent.events.find(e => e.type === 'tool.result').text);
       const task = await until(async () => (await c.cmd('agentTasks')).find(r => r.taskId === made.taskId && ['completed', 'failed', 'cancelled'].includes(r.status)));
       const child = (await c.cmd('listSessions')).find(r => r.id === made.sessionId);

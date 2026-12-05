@@ -29,20 +29,20 @@ export default async function (t) {
   t.ok("差し込む値の中の {{…}} や $t(…) は展開しない（依頼・結果の本文をそのまま渡す）",
     agentT("en", "title.request", { text: "{{text}} $t(approval.aborted)" }) === "Request: {{text}} $t(approval.aborted)");
 
-  // ---- ply_agents の instructions とツールの説明
+  // ---- pleiad_agents の instructions とツールの説明
   const en = agentInstructions("en"), ja = agentInstructions("ja");
-  t.ok("en の instructions は英語の文", en.startsWith("Pleiad delegation tools (ply_agents MCP): use ply_delegate to create a Pleiad-managed child conversation. Always give kind")
+  t.ok("en の instructions は英語の文", en.startsWith("Pleiad delegation tools (pleiad_agents MCP): use pleiad_delegate to create a Pleiad-managed child conversation. Always give kind")
     && en.endsWith("Use delegation only when authorized by the user's task and applicable instructions.") && !JP.test(en), en.slice(0, 80));
-  t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（ply_agents MCP）") && ["ply_delegate", "ply_task_*", "ply-task-", "status: waiting", "ply_usage"].every(s => ja.includes(s)), ja.slice(0, 80));
+  t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（pleiad_agents MCP）") && ["pleiad_delegate", "pleiad_task_*", "ply-task-", "status: waiting", "pleiad_usage"].every(s => ja.includes(s)), ja.slice(0, 80));
   const toolsEn = agentTools("en"), toolsJa = agentTools("ja");
   t.ok("ツールの名前と引数は言語に依らない", JSON.stringify(toolsEn.map(x => [x.name, x.inputSchema])) === JSON.stringify(toolsJa.map(x => [x.name, x.inputSchema])));
-  t.ok("en のツールの説明は英語", toolsEn.find(x => x.name === "ply_delegate").description.startsWith("Start a Pleiad-managed task.") && toolsEn.every(x => !JP.test(x.description)));
+  t.ok("en のツールの説明は英語", toolsEn.find(x => x.name === "pleiad_delegate").description.startsWith("Start a Pleiad-managed task.") && toolsEn.every(x => !JP.test(x.description)));
   // kind の 9 種類の定義と境目は、ツールの説明に会話の言語で載る（kind の値そのものは訳さない）
-  t.ok("ply_delegate の説明に 9 種類の kind が載る", ["trivial", "mechanical", "investigate", "implement", "review", "design", "ux_change", "ux_new", "visual"]
-    .every(k => toolsEn.find(x => x.name === "ply_delegate").description.includes(`- ${k}: `) && toolsJa.find(x => x.name === "ply_delegate").description.includes(`- ${k}: `)));
+  t.ok("pleiad_delegate の説明に 9 種類の kind が載る", ["trivial", "mechanical", "investigate", "implement", "review", "design", "ux_change", "ux_new", "visual"]
+    .every(k => toolsEn.find(x => x.name === "pleiad_delegate").description.includes(`- ${k}: `) && toolsJa.find(x => x.name === "pleiad_delegate").description.includes(`- ${k}: `)));
   t.ok("ja のツールの説明は日本語", toolsJa.every(x => JP.test(x.description)), toolsJa.map(x => x.description.slice(0, 20)).join(" / "));
   for (const locale of ['ja', 'en']) {
-    const edited = agentTools(locale, [], ['fake'], [{ id: 'implement', name: 'Changed', desc: 'CUSTOM_KIND_DESCRIPTION' }]).find(x => x.name === 'ply_delegate');
+    const edited = agentTools(locale, [], ['fake'], [{ id: 'implement', name: 'Changed', desc: 'CUSTOM_KIND_DESCRIPTION' }]).find(x => x.name === 'pleiad_delegate');
     t.ok(`${locale}: 種類を削除・書き換えると元の説明や固定の境目は残らない`, edited.description.includes('- implement: CUSTOM_KIND_DESCRIPTION')
       && !edited.description.includes('ux_change') && !edited.description.includes(agentT(locale, 'bridge.kinds.implement')));
     const kinds = ['trivial', 'mechanical', 'investigate', 'implement', 'review', 'design', 'ux_change', 'ux_new', 'visual'];
@@ -51,13 +51,13 @@ export default async function (t) {
 
   // ---- 委譲先の自動選択（設定 › 委譲）が無効なときの文（Issue #29）。無効なら「backend を省くと Pleiad が選ぶ」と言わず、backend を必ず書かせる
   // 「省けば Pleiad が選ぶ」と読める言い回し（有効なときの文にだけある）
-  const PICKS = { ja: /省(くと|けば)、?\s*Pleiad が|自動の選択|backend を省いた ply_delegate|特定の委譲先が要るときだけ/,
+  const PICKS = { ja: /省(くと|けば)、?\s*Pleiad が|自動の選択|backend を省いた pleiad_delegate|特定の委譲先が要るときだけ/,
     en: /omit backend, Pleiad|backend is omitted, Pleiad|[Aa]utomatic selection|without backend (skips|will)|only when a specific target/ };
   // 無効のときに言うこと（backend は必須・設定で無効・省くと失敗）
   const MUST = { ja: { instructions: "kind（仕事の種類）と backend（fake, codex）は必ず書く。委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。",
-    ply_delegate: "kind と backend は必ず書く。委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。" },
-  en: { instructions: "Always give kind (the kind of work) and backend (fake, codex). Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (ply_delegate without backend fails).",
-    ply_delegate: "Always give kind and backend. Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (ply_delegate without backend fails)." } };
+    pleiad_delegate: "kind と backend は必ず書く。委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。" },
+  en: { instructions: "Always give kind (the kind of work) and backend (fake, codex). Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails).",
+    pleiad_delegate: "Always give kind and backend. Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails)." } };
   const sentences = (lng, s) => s.split(lng === "ja" ? "。" : /(?<=[.;]) /).map(x => x.trim()).filter(Boolean);
   for (const lng of ["ja", "en"]) {
     const two = ["fake", "codex"], vars = { backends: "fake, codex" };
@@ -66,22 +66,22 @@ export default async function (t) {
     const off = { instructions: agentInstructions(lng, two, false), ...byName(agentTools(lng, [], two, undefined, false)) };
     // 有効なときの文は辞書の元のキーのまま（1 字も変えない。プロンプトのキャッシュを外さない）。引数を省いたときも有効の文
     t.ok(`${lng}: 自動選択が有効なら instructions・ツールの説明は元の文のまま`, on.instructions === agentT(lng, "bridge.instructions", vars) && agentInstructions(lng, two) === on.instructions
-      && on.ply_delegate.startsWith(agentT(lng, "bridge.tools.ply_delegate") + "\n") && on.ply_usage === agentT(lng, "bridge.tools.ply_usage")
+      && on.pleiad_delegate.startsWith(agentT(lng, "bridge.tools.pleiad_delegate") + "\n") && on.pleiad_usage === agentT(lng, "bridge.tools.pleiad_usage")
       && JSON.stringify(byName(agentTools(lng, [], two))) === JSON.stringify(byName(agentTools(lng, [], two, undefined, true)))
-      && PICKS[lng].test(on.instructions) && PICKS[lng].test(on.ply_delegate) && PICKS[lng].test(on.ply_usage), on.instructions.slice(0, 120));
-    const left = ["instructions", "ply_delegate", "ply_usage"].filter(k => PICKS[lng].test(off[k]));
+      && PICKS[lng].test(on.instructions) && PICKS[lng].test(on.pleiad_delegate) && PICKS[lng].test(on.pleiad_usage), on.instructions.slice(0, 120));
+    const left = ["instructions", "pleiad_delegate", "pleiad_usage"].filter(k => PICKS[lng].test(off[k]));
     t.ok(`${lng}: 自動選択が無効なら「backend を省くと Pleiad が選ぶ」と読める文がどこにも無い`, left.length === 0, left.map(k => `${k}: ${PICKS[lng].exec(off[k])[0]}`).join(" / "));
-    t.ok(`${lng}: 自動選択が無効なら、backend は必須で、設定で無効なので省くと失敗すると言う`, off.instructions.includes(MUST[lng].instructions) && off.ply_delegate.includes(MUST[lng].ply_delegate),
-      `${off.instructions.slice(0, 200)} / ${off.ply_delegate.slice(0, 200)}`);
+    t.ok(`${lng}: 自動選択が無効なら、backend は必須で、設定で無効なので省くと失敗すると言う`, off.instructions.includes(MUST[lng].instructions) && off.pleiad_delegate.includes(MUST[lng].pleiad_delegate),
+      `${off.instructions.slice(0, 200)} / ${off.pleiad_delegate.slice(0, 200)}`);
     t.ok(`${lng}: 無効の文は辞書の bridge.routingOff`, off.instructions === agentT(lng, "bridge.routingOff.instructions", vars)
-      && off.ply_delegate.startsWith(agentT(lng, "bridge.routingOff.ply_delegate") + "\n") && off.ply_usage === agentT(lng, "bridge.routingOff.ply_usage"));
-    // 変わるのは ply_delegate と ply_usage の説明だけ。名前・引数（backend は必須にしない。省いたらエラーの文で導く）・ほかのツールの説明・kind の一覧は同じ
+      && off.pleiad_delegate.startsWith(agentT(lng, "bridge.routingOff.pleiad_delegate") + "\n") && off.pleiad_usage === agentT(lng, "bridge.routingOff.pleiad_usage"));
+    // 変わるのは pleiad_delegate と pleiad_usage の説明だけ。名前・引数（backend は必須にしない。省いたらエラーの文で導く）・ほかのツールの説明・kind の一覧は同じ
     const names = Object.keys(on).filter(k => on[k] !== off[k]);
-    t.ok(`${lng}: 無効で変わるのは instructions・ply_delegate・ply_usage の文だけ`, names.join() === "instructions,ply_delegate,ply_usage"
+    t.ok(`${lng}: 無効で変わるのは instructions・pleiad_delegate・pleiad_usage の文だけ`, names.join() === "instructions,pleiad_delegate,pleiad_usage"
       && JSON.stringify(agentTools(lng, [], two, undefined, true).map(x => [x.name, x.inputSchema])) === JSON.stringify(agentTools(lng, [], two, undefined, false).map(x => [x.name, x.inputSchema]))
-      && on.ply_delegate.slice(on.ply_delegate.indexOf("\n")) === off.ply_delegate.slice(off.ply_delegate.indexOf("\n")), names.join());
+      && on.pleiad_delegate.slice(on.pleiad_delegate.indexOf("\n")) === off.pleiad_delegate.slice(off.pleiad_delegate.indexOf("\n")), names.join());
     // 無効の文は、有効の文から委譲先の選び方の文だけを差し替えたもの。有効の文にほかの文を足したら、無効の文にも足す
-    for (const k of ["instructions", "ply_delegate", "ply_usage"]) {
+    for (const k of ["instructions", "pleiad_delegate", "pleiad_usage"]) {
       const a = sentences(lng, on[k]), b = sentences(lng, off[k]);
       const onOnly = a.filter(x => !b.includes(x)), offOnly = b.filter(x => !a.includes(x));
       const stray = onOnly.filter(x => !/backend|kind|自動|automatic/i.test(x));
@@ -89,8 +89,8 @@ export default async function (t) {
         `有効だけ: ${stray.join(" | ") || onOnly.length} / 無効だけ: ${offOnly.join(" | ")}`);
     }
     // ホストへ任せる案内と、直した種類の一覧は無効のときも載る
-    const hosted = agentTools(lng, [{ name: "studio", online: true }], two, [{ id: "implement", name: "Changed", desc: "CUSTOM_KIND_DESCRIPTION" }], false).find(x => x.name === "ply_delegate");
-    t.ok(`${lng}: 無効のときも ply_delegate の説明に種類の一覧とホストの案内が載る`, hosted.description.includes("- implement: CUSTOM_KIND_DESCRIPTION")
+    const hosted = agentTools(lng, [{ name: "studio", online: true }], two, [{ id: "implement", name: "Changed", desc: "CUSTOM_KIND_DESCRIPTION" }], false).find(x => x.name === "pleiad_delegate");
+    t.ok(`${lng}: 無効のときも pleiad_delegate の説明に種類の一覧とホストの案内が載る`, hosted.description.includes("- implement: CUSTOM_KIND_DESCRIPTION")
       && hosted.description.endsWith(agentT(lng, "bridge.hosts", { hosts: "studio" })) && Object.hasOwn(hosted.inputSchema.properties, "host"));
     // 固定の委譲で、段の候補にアカウントが 1 つも無いときの返し: 無効なら「backend を省いて頼む」と言わない
     const tiersOn = agentT(lng, "delegation.accountNotInTiers", { agent: "Claude" }), tiersOff = agentT(lng, "delegation.accountNotInTiersRoutingOff", { agent: "Claude" });
@@ -110,7 +110,7 @@ export default async function (t) {
       const init = await rpc(c, "initialize");
       const list = await rpc(c, "tools/list");
       const bad = await rpc(c, "tools/call", { name: "nope", arguments: {} });
-      const failed = await rpc(c, "tools/call", { name: "ply_task_list", arguments: {} });
+      const failed = await rpc(c, "tools/call", { name: "pleiad_task_list", arguments: {} });
       t.ok(`${lng} の会話の橋: instructions・ツールの説明・エラーがその言語`, c.instructions === agentInstructions(lng) && init.instructions === undefined
         && list.tools.every(x => check(x.description)) && bad.content[0].text === agentT(lng, "bridge.invalidTool") && failed.content[0].text === agentT(lng, "delegation.notRunning"),
         `${bad.content[0].text} / ${failed.content[0].text}`);
@@ -126,9 +126,9 @@ export default async function (t) {
   try {
     const origin = `http://127.0.0.1:${switchServer.address().port}`;
     const list = async c => (await (await fetch(c.url, { method: "POST", headers: { ...c.headers, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).json()).result.tools;
-    const texts = async c => { const tools = await list(c); return JSON.stringify([c.instructions, ...["ply_delegate", "ply_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
+    const texts = async c => { const tools = await list(c); return JSON.stringify([c.instructions, ...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
     const expected = (lng, on) => { const tools = agentTools(lng, [], ["fake", "codex"], undefined, on);
-      return JSON.stringify([agentInstructions(lng, ["fake", "codex"], on), ...["ply_delegate", "ply_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
+      return JSON.stringify([agentInstructions(lng, ["fake", "codex"], on), ...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
     for (const lng of ["ja", "en"]) {
       routingOn = true;
       const c = switching.open({ origin, owner: () => "owner", locale: lng });
@@ -141,21 +141,21 @@ export default async function (t) {
         JSON.parse(off)[0].slice(0, 160));
       c.close();
     }
-    // Antigravity の中継の口（briefUrl）: ply_delegate の説明だけ短い文になり、全文は delegateGuide で発言の前に足す。
+    // Antigravity の中継の口（briefUrl）: pleiad_delegate の説明だけ短い文になり、全文は delegateGuide で発言の前に足す。
     // agy 1.5.23 は MCP のツールを、説明と引数の定義が小さい順に全部のサーバーを合わせて約 57〜59 KB まで宣言し、残りは落とす。
-    // 外部 MCP が多いと 2 KB 前後で切れるので、短い ply_delegate は 1,200 バイト以内に保つ（ホストあり・自動選択の ON / OFF のどれでも）
+    // 外部 MCP が多いと 2 KB 前後で切れるので、短い pleiad_delegate は 1,200 バイト以内に保つ（ホストあり・自動選択の ON / OFF のどれでも）
     const bytes = x => Buffer.byteLength(x.description) + Buffer.byteLength(JSON.stringify(x.inputSchema));
     for (const lng of ["ja", "en"]) {
       routingOn = true;
       const c = switching.open({ origin, owner: () => "owner", locale: lng });
       const full = await list(c), brief = await list({ ...c, url: briefUrl(c.url) });
-      const delegate = tools => tools.find(x => x.name === "ply_delegate");
-      t.ok(`${lng}: 短い口の ply_delegate は短い説明で、引数とほかのツールは同じ`, delegate(brief).description === agentT(lng, "bridge.briefDelegate")
+      const delegate = tools => tools.find(x => x.name === "pleiad_delegate");
+      t.ok(`${lng}: 短い口の pleiad_delegate は短い説明で、引数とほかのツールは同じ`, delegate(brief).description === agentT(lng, "bridge.briefDelegate")
         && JSON.stringify(brief.map(x => [x.name, x.inputSchema])) === JSON.stringify(full.map(x => [x.name, x.inputSchema]))
-        && JSON.stringify(brief.filter(x => x.name !== "ply_delegate")) === JSON.stringify(full.filter(x => x.name !== "ply_delegate")), delegate(brief).description.slice(0, 80));
-      t.ok(`${lng}: delegateGuide は ply_delegate の説明の全文（kind の一覧を含む）`, c.delegateGuide === delegate(full).description && c.delegateGuide.includes("- investigate: "));
-      const sizes = [true, false].map(on => bytes(agentTools(lng, [{ name: "studio", online: true }], ["claude", "codex", "antigravity", "opencode", "devin", "grok", "pleiad-agent"], undefined, on, false, true).find(x => x.name === "ply_delegate")));
-      t.ok(`${lng}: 短い ply_delegate は説明と引数の定義を合わせて 1,200 バイト以内`, sizes.every(n => n <= 1200), sizes.join(", "));
+        && JSON.stringify(brief.filter(x => x.name !== "pleiad_delegate")) === JSON.stringify(full.filter(x => x.name !== "pleiad_delegate")), delegate(brief).description.slice(0, 80));
+      t.ok(`${lng}: delegateGuide は pleiad_delegate の説明の全文（kind の一覧を含む）`, c.delegateGuide === delegate(full).description && c.delegateGuide.includes("- investigate: "));
+      const sizes = [true, false].map(on => bytes(agentTools(lng, [{ name: "studio", online: true }], ["claude", "codex", "antigravity", "opencode", "devin", "grok", "pleiad-agent"], undefined, on, false, true).find(x => x.name === "pleiad_delegate")));
+      t.ok(`${lng}: 短い pleiad_delegate は説明と引数の定義を合わせて 1,200 バイト以内`, sizes.every(n => n <= 1200), sizes.join(", "));
       c.close();
     }
     // 無効の設定で始めた会話は、初めから無効の文
@@ -165,7 +165,7 @@ export default async function (t) {
     started.close();
   } finally { switchServer.closeAllConnections(); await new Promise(r => switchServer.close(r)); }
 
-  // ---- ply_context: 指示の前置き・Skills の案内・ツールの説明・返り
+  // ---- pleiad_context: 指示の前置き・Skills の案内・ツールの説明・返り
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ply-agent-i18n-"));
   try {
     const cwd = path.join(tmp, "repo");
@@ -183,8 +183,8 @@ export default async function (t) {
       const bad = await helpers.call("instructions_for_path", { id: "relative/path" }).then(() => "", e => e.message);
       if (lng === "en") {
         t.ok("en: 指示の前置き・Skills の案内・ツールの説明は以前の英語", runtime.prompt.startsWith(`Instructions from ${path.join(cwd, "AGENTS.md")} (scope: `)
-          && helpers.prompt.includes("Available Skills (use ply_context load_skill with the id before following a skill; load only when relevant):\n- demo: demo skill (id: ")
-          && helpers.prompt.includes("Before reading or editing a file under a descendant directory, call the ply_context instructions_for_path tool")
+          && helpers.prompt.includes("Available Skills (use pleiad_context load_skill with the id before following a skill; load only when relevant):\n- demo: demo skill (id: ")
+          && helpers.prompt.includes("Before reading or editing a file under a descendant directory, call the pleiad_context instructions_for_path tool")
           && helpers.tools.every(x => !JP.test(x.description)), helpers.prompt.slice(0, 200));
         t.ok("en: load_skill の返り・渡し済みの一行・エラー", first.startsWith("Skill directory: ") && first.includes("DEMO_BODY")
           && again.startsWith("Already provided in this conversation: Skill demo (scope: directory ") && bad === "Specify an absolute path.", `${again} / ${bad}`);
@@ -222,8 +222,8 @@ export default async function (t) {
 
   // ---- サーバー（fake）: 会話の言語の決め方・保存・継承、完了通知・タイトル・承認の拒否の理由
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "ply-agent-locale-"));
-  // 強制（AGENT_HOST_LOCALE）を外し、設定の locale で画面の言語を切り替える
-  const srv = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_LOCALE: "", AGENT_HOST_SYSTEM_LOCALE: "en-US" } });
+  // 強制（PLEIAD_LOCALE）を外し、設定の locale で画面の言語を切り替える
+  const srv = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake", PLEIAD_LOCALE: "", PLEIAD_SYSTEM_LOCALE: "en-US" } });
   const c = await open({ port: srv.port, token: srv.token, onEvent: async (ev, api) => {
     if (ev.type === "permission") await api.cmd("resolvePermission", { id: ev.id, allow: false, messageKey: "userDenied" }).catch(() => {});
   } });
@@ -240,7 +240,7 @@ export default async function (t) {
   try {
     // 英語の画面で始めた会話
     await c.cmd("setPref", { key: "locale", value: "en" });
-    const enTurn = await c.runTurn({ backend: "fake", cwd: ROOT, prompt: ply("ply_delegate", { kind: "mechanical", backend: "fake", task: "echo:EN_CHILD" }) });
+    const enTurn = await c.runTurn({ backend: "fake", cwd: ROOT, prompt: ply("pleiad_delegate", { kind: "mechanical", backend: "fake", task: "echo:EN_CHILD" }) });
     const enId = enTurn.sessionId;
     let rows = await awaitTasks(rows => rows.some(r => r.parentSessionId === enId && r.notification === "sent"));
     const enChild = rows.find(r => r.parentSessionId === enId);
@@ -255,14 +255,14 @@ export default async function (t) {
 
     // 画面を日本語に変えても、進行中の英語の会話への文は英語のまま
     await c.cmd("setPref", { key: "locale", value: "ja" });
-    const enStatus = await c.runTurn({ sessionId: enId, prompt: ply("ply_task_status", { taskId: "ply-task-unknown" }) });
+    const enStatus = await c.runTurn({ sessionId: enId, prompt: ply("pleiad_task_status", { taskId: "ply-task-unknown" }) });
     const enError = enStatus.events.find(e => e.type === "tool.result")?.text;
     t.ok("画面の言語を変えても、進行中の会話への文は変えない", enError === "This Pleiad task was not created by this conversation." && (await rowOf(enId))?.agentLocale === "en", enError);
     const enDenied = await c.runTurn({ sessionId: enId, prompt: "ask" });
     t.ok("承認の拒否の理由は会話の言語（画面は印だけを送る）", said(enDenied).endsWith("The user denied it"), said(enDenied));
 
     // 日本語の画面で始めた会話
-    const jaTurn = await c.runTurn({ backend: "fake", cwd: ROOT, prompt: ply("ply_delegate", { kind: "mechanical", backend: "fake", task: "echo:JA_CHILD" }) });
+    const jaTurn = await c.runTurn({ backend: "fake", cwd: ROOT, prompt: ply("pleiad_delegate", { kind: "mechanical", backend: "fake", task: "echo:JA_CHILD" }) });
     const jaId = jaTurn.sessionId;
     rows = await awaitTasks(rows => rows.some(r => r.parentSessionId === jaId && r.notification === "sent"));
     const jaChild = rows.find(r => r.parentSessionId === jaId);

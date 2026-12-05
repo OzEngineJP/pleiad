@@ -9,7 +9,7 @@ export const name = 'server-visualize';
 export const title = '共通参照の表示・保存・再開とMCP廃止を実際のサーバーで確認';
 export default async function(t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-viz-server-')));
-  const config = { env:{ AGENT_HOST_BACKENDS:'codex', AGENT_HOST_CODEX_BIN:`node "${path.join(ROOT,'tests/lib/fake-codex.mjs')}"`, AGENT_HOST_OS_OPEN:'dry' }, dataDir:path.join(scratch,'data') };
+  const config = { env:{ PLEIAD_BACKENDS:'codex', PLEIAD_CODEX_BIN:`node "${path.join(ROOT,'tests/lib/fake-codex.mjs')}"`, PLEIAD_OS_OPEN:'dry' }, dataDir:path.join(scratch,'data') };
   const server = await startServer(config), c = await open({...server,autoAllow:true});
   try {
     const file = path.join(scratch,'chart.html');
@@ -34,7 +34,7 @@ export default async function(t) {
 
     // 「ブラウザーで開く」は隔離の origin の束（/viz/<hash>/）を開く。内蔵ブラウザー向けの写し（/visualization-snapshot・openVisualization）は無くした
     assert(saved.presents[0].id, '新しい可視化の記録は id を持つ');
-    const auth = { headers:{ cookie:`agent_host_token=${server.token}` } };
+    const auth = { headers:{ cookie:`pleiad_token=${server.token}` } };
     const retired = await fetch(`http://127.0.0.1:${server.port}/visualization-snapshot?sessionId=${id}&id=${saved.presents[0].id}`, auth);
     assert.notEqual(retired.status, 200, '写しの口は無い');
     await assert.rejects(c.cmd('openVisualization', { sessionId:id, id:saved.presents[0].id }), '写しを開くコマンドは無い');

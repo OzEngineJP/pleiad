@@ -46,7 +46,7 @@ export default async function (t) {
       (await Promise.all(['__proto__', 'constructor', 'x', 'ply-task-zzz', ID(1) + 'x'].map(id => rejects(manager.adopt({ taskId: id, parentSessionId: 'p', host: { hostId: 'h1', name: 'd' }, status: 'running' }, 'ja'))))).every(Boolean));
     await adopt(1);
     t.ok('adopt: 同じ taskId は 2 度入れない（既にある行を返さず断る）', Boolean(await rejects(adopt(1))));
-    const local = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'local', title: 'local' });
+    const local = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'local', title: 'local' });
     t.ok('adopt: 手元のタスクと同じ ID は受けない', Boolean(await rejects(manager.adopt({ taskId: local.taskId, parentSessionId: 'parent', host: { hostId: 'h1', name: 'd' }, status: 'running' }, 'ja'))));
     await adopt(2, { status: 'completed', result: 'done' });
     t.ok('adopt: 最初から終わっている行は完了通知を送らない（read）', manager.get(ID(2)).notification === 'read');
@@ -111,9 +111,9 @@ export default async function (t) {
 
     // ---- 子孫
     cancelBehavior = () => Promise.resolve(true);
-    const child = await manager.call('root', 'ply_delegate', { backend: 'fake', task: 'child', title: 'c' });
-    const grand = await manager.call(child.sessionId, 'ply_delegate', { backend: 'fake', task: 'grand', title: 'g' });
-    const great = await manager.call(grand.sessionId, 'ply_delegate', { backend: 'fake', task: 'great', title: 'gg' });
+    const child = await manager.call('root', 'pleiad_delegate', { backend: 'fake', task: 'child', title: 'c' });
+    const grand = await manager.call(child.sessionId, 'pleiad_delegate', { backend: 'fake', task: 'grand', title: 'g' });
+    const great = await manager.call(grand.sessionId, 'pleiad_delegate', { backend: 'fake', task: 'great', title: 'gg' });
     const ids = manager.descendants([child.sessionId]).map(r => r.taskId).sort();
     t.ok('descendants: 会話が作った行の子孫（孫・ひ孫）まで辿れる。自分の行は含めない', ids.join() === [grand.taskId, great.taskId].sort().join());
     t.ok('descendants: 会話が無ければ空', manager.descendants([]).length === 0 && manager.descendants(['nope']).length === 0);
@@ -221,13 +221,13 @@ export default async function (t) {
         t.ok('取り込み: 質問への答え（選んだ項目）は受領証つきでホストへ送る', aq.ok === true && answers.at(-1)?.id === 'rq' && answers.at(-1).receipt === 'rc' && answers.at(-1).answers?.['Q?'] === 'A');
         const ah = await rd.answerCard(ch.id, { allow: true });
         t.ok('取り込み: 「ホストの画面で答える」知らせへは答えを送らない（HOST_ONLY）', ah.ok === false && ah.code === 'HOST_ONLY' && !answers.some(a => a.id === 'rh'));
-        emit({ t: 'relay', relay: { id: 'rcw', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc3', kind: 'tool', toolName: 'ply_browser', input: {}, chromeWait: { reason: 'connect' } } });
+        emit({ t: 'relay', relay: { id: 'rcw', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc3', kind: 'tool', toolName: 'pleiad_browser', input: {}, chromeWait: { reason: 'connect' } } });
         emit({ t: 'relay', relay: { id: 'rtool', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc4', kind: 'tool', toolName: 'Bash', input: {} } });
         const ccw = opened.find(c => c.relayId === 'rcw'), ctool = opened.find(c => c.relayId === 'rtool');
         t.ok('取り込み: Chrome の操作待ちの印（chromeWait）はカードへ引き継ぎ、ふつうの承認には付かない', ccw?.chromeWait?.reason === 'connect' && ctool && ctool.chromeWait === undefined, JSON.stringify([ccw?.chromeWait, ctool?.chromeWait]));
         // 長い依頼の文（400 字超・改行つき）は、端末のカードまで欠けずに届く（上限を置かない。docs/design-system.md §4.5）
         const longAsk = `${'あ'.repeat(700)}\n\n1. 開く\n2. 押す`;
-        emit({ t: 'relay', relay: { id: 'rlong', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc9', kind: 'tool', toolName: 'ply_browser', input: {}, chromeWait: { reason: 'login', state: 'asked', message: longAsk } } });
+        emit({ t: 'relay', relay: { id: 'rlong', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc9', kind: 'tool', toolName: 'pleiad_browser', input: {}, chromeWait: { reason: 'login', state: 'asked', message: longAsk } } });
         t.ok('取り込み: 400 字を超える依頼の文も、改行ごと欠けずにカードへ載る', opened.find(c => c.relayId === 'rlong')?.chromeWait?.message === longAsk);
         // Chrome の操作待ちの更新（relayUpdate）と、つなぎ直しの送り直し
         emit({ t: 'relayUpdate', id: 'rcw', chromeWait: { reason: 'connect', state: 'permission', dialog: true, message: null, extra: 'x' } });
@@ -239,7 +239,7 @@ export default async function (t) {
         const live = [{ id: 'rq', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc', kind: 'question', questions: [{ question: 'Q?', options: [] }], toolName: 'AskUserQuestion', input: {} },
           { id: 'rh', taskId: ID(5), requesterSessionId: 'conv', receipt: 'rc2', kind: 'hostOnly', toolName: 'set_setting', input: {} },
           { id: 'rtool', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc4', kind: 'tool', toolName: 'Bash', input: {} }];
-        emit({ t: 'relays', relays: [...live, { id: 'rcw', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc3', kind: 'tool', toolName: 'ply_browser', input: {}, chromeWait: { reason: 'connect', state: 'denied' } }] });
+        emit({ t: 'relays', relays: [...live, { id: 'rcw', taskId: ID(4), requesterSessionId: 'conv', receipt: 'rc3', kind: 'tool', toolName: 'pleiad_browser', input: {}, chromeWait: { reason: 'connect', state: 'denied' } }] });
         t.ok('取り込み: つなぎ直しで送り直された Chrome の操作待ちは、カードを増やさず中身を替える', opened.slice(openedBefore).every(c => c.relayId !== 'rcw' && c.relayId !== 'rtool') && updated.at(-1)?.[0] === ccw.id && updated.at(-1)[1].chromeWait.state === 'denied', JSON.stringify([opened.slice(openedBefore).map(c => c.relayId), updated.at(-1)]));
         t.ok('取り込み: Chrome の操作待ちのカードは、依頼の題を持たない（最初の 1 行が言う）', ccw.title === null);
         emit({ t: 'relayEnd', id: 'rcw', by: 'abort', allow: false });
@@ -265,7 +265,7 @@ export default async function (t) {
         const viewOf = id => rd.view({ taskId: id });
         await add2(30);
         respond = () => ({ ok: true, instruction: { id: 'ins-1', at: 10, state: 'sending', text: 'もう少し', extra: 'x', anchor: { kind: 'uuid', v: 'u9', bad: 1 } } });
-        await rd.taskCall({ owner: 'conv', turn: null, name: 'ply_task_send', args: { taskId: ID(30), message: 'もう少し' }, lng: 'ja' });
+        await rd.taskCall({ owner: 'conv', turn: null, name: 'pleiad_task_send', args: { taskId: ID(30), message: 'もう少し' }, lng: 'ja' });
         const m1 = (await viewOf(ID(30))).instructions.find(i => i.id === 'ins-1');
         t.ok('早期記録: send の答えの指示を表示契約の形に射影して持ち、読み出しへ足す（余分な項目は載せない）',
           Boolean(m1) && Object.keys(m1).every(k => CONTRACT.includes(k)) && m1.anchor?.v === 'u9' && m1.text === 'もう少し', JSON.stringify(m1));
@@ -275,29 +275,29 @@ export default async function (t) {
         t.ok('早期記録: ホストの一覧に同じ id が来たら消える（ホストの分を残し、以後は足さない）',
           seen1.length === 1 && seen1[0].state === 'delivered' && !(await viewOf(ID(30))).instructions.some(i => i.id === 'ins-1'));
         respond = () => ({ ok: true, instruction: { id: 'ins-2', at: 11, state: 'sending', text: 'x' } });
-        await rd.taskCall({ owner: 'conv', turn: null, name: 'ply_task_send', args: { taskId: ID(30), message: 'x' }, lng: 'ja' });
+        await rd.taskCall({ owner: 'conv', turn: null, name: 'pleiad_task_send', args: { taskId: ID(30), message: 'x' }, lng: 'ja' });
         viewReply = () => ({ task: { taskId: ID(30) }, messages: [], instructions: Array.from({ length: 20 }, (_, i) => ({ id: `h${i}`, at: i, state: 'delivered', text: 't' })) });
         await viewOf(ID(30));
         viewReply = () => ({ task: { taskId: ID(30) }, messages: [], instructions: [] });
         t.ok('早期記録: ホストの一覧がいっぱいで載らない分は、押し出されたとみなして捨てる（古い状態のまま残さない）',
           !(await viewOf(ID(30))).instructions.some(i => i.id === 'ins-2'));
         respond = () => ({ ok: true, instruction: { id: 'ins-3', at: 12, state: 'sending', text: 'y' } });
-        await rd.taskCall({ owner: 'conv', turn: null, name: 'ply_task_send', args: { taskId: ID(30), message: 'y' }, lng: 'ja' });
+        await rd.taskCall({ owner: 'conv', turn: null, name: 'pleiad_task_send', args: { taskId: ID(30), message: 'y' }, lng: 'ja' });
         await m2.mirror(ID(30), { status: 'completed', result: 'DONE' });
         respond = () => ({ ok: true, task: { taskId: ID(30), status: 'completed', rawStatus: 'completed', result: 'DONE', resultLength: 4 } });
-        await rd.taskCall({ owner: 'conv', turn: null, name: 'ply_task_status', args: { taskId: ID(30) }, lng: 'ja' });
+        await rd.taskCall({ owner: 'conv', turn: null, name: 'pleiad_task_status', args: { taskId: ID(30) }, lng: 'ja' });
         t.ok('早期記録: 終わって既読になったら捨てる', !(await viewOf(ID(30))).instructions.some(i => i.id === 'ins-3'));
         await add2(33);
         respond = () => ({ ok: true, instruction: { id: 'ins-6', at: 13, state: 'sending', text: 'w' } });
-        await rd.taskCall({ owner: 'conv', turn: null, name: 'ply_task_send', args: { taskId: ID(33), message: 'w' }, lng: 'ja' });
+        await rd.taskCall({ owner: 'conv', turn: null, name: 'pleiad_task_send', args: { taskId: ID(33), message: 'w' }, lng: 'ja' });
         emit({ t: 'task', task: { taskId: ID(33), status: 'completed', rawStatus: 'completed', result: 'D', resultLength: 1, updatedAt: 7 } });
         await sleep(50);
         t.ok('早期記録: 便りで終わった分はその時点で捨てる（詳細を開かなくても残らない）', !(await viewOf(ID(33))).instructions.some(i => i.id === 'ins-6'));
         await add2(31); await add2(32);
         respond = () => ({ ok: true, instruction: { id: 'ins-4', at: 14, state: 'sending', text: 'z' } });
-        await rd.taskCall({ owner: 'conv', turn: null, name: 'ply_task_send', args: { taskId: ID(31), message: 'z' }, lng: 'ja' });
+        await rd.taskCall({ owner: 'conv', turn: null, name: 'pleiad_task_send', args: { taskId: ID(31), message: 'z' }, lng: 'ja' });
         respond = () => ({ ok: true, instruction: { id: 'ins-5', at: 15, state: 'sending', text: 'z2' } });
-        await rd.taskCall({ owner: 'conv', turn: null, name: 'ply_task_send', args: { taskId: ID(32), message: 'z2' }, lng: 'ja' });
+        await rd.taskCall({ owner: 'conv', turn: null, name: 'pleiad_task_send', args: { taskId: ID(32), message: 'z2' }, lng: 'ja' });
         emit({ t: 'synced', unknown: [ID(31)] });
         await sleep(100);
         t.ok('早期記録: ホストが知らない ID になったら捨てる', !(await viewOf(ID(31))).instructions.some(i => i.id === 'ins-4'));
@@ -306,10 +306,10 @@ export default async function (t) {
         nowHosts = [host({ view: true })];
         t.ok('早期記録: ホストが一覧から外れたら捨てる', !(await viewOf(ID(32))).instructions.some(i => i.id === 'ins-5'));
         // send の答えの指示は、その呼び出しが受け付けたもの（近接する別の send の記録を指さない）
-        const sendSrc = await m2.call('conv', 'ply_delegate', { backend: 'fake', task: 'do2', title: 'send-src' });
+        const sendSrc = await m2.call('conv', 'pleiad_delegate', { backend: 'fake', task: 'do2', title: 'send-src' });
         const [sA, sB] = await Promise.all([
-          m2.call('conv', 'ply_task_send', { taskId: sendSrc.taskId, message: 'first' }),
-          m2.call('conv', 'ply_task_send', { taskId: sendSrc.taskId, message: 'second' }),
+          m2.call('conv', 'pleiad_task_send', { taskId: sendSrc.taskId, message: 'first' }),
+          m2.call('conv', 'pleiad_task_send', { taskId: sendSrc.taskId, message: 'second' }),
         ]);
         const insIds = m2.instructions(sendSrc.taskId).instructions.map(i => i.id);
         t.ok('send の答えの指示: その呼び出しが受け付けたものを載せる（並行する send で別の指示を指さない）',

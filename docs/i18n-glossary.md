@@ -211,7 +211,7 @@
 | Pleiad タスク完了通知 | Pleiad task completion notice |
 | 依頼元（委譲を頼んだ会話） | requester / requesting conversation |
 | 適用範囲（指示の scope） | scope |
-| 渡し済み（ply_context） | already provided |
+| 渡し済み（pleiad_context） | already provided |
 | 会話の言語（エージェントに渡す文の言語） | conversation language |
 | 添付の印 [添付] | [Attachment] |
 | リモート（リモート接続・リモートの窓） | remote |

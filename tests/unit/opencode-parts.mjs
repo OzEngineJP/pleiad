@@ -59,8 +59,8 @@ export default async function (t) {
   t.ok('ログインのエラーは auth として覚える', failing.error?.auth === true);
 
   // ---- 名前と発言の写し替え
-  t.ok('Pleiad の MCP のツールの名前は mcp__<サーバー>__<ツール> にそろえ、ほかはそのまま', toolName('ply_computer_screenshot') === 'mcp__ply_computer__screenshot'
-    && toolName('ply_agents_ply_delegate') === 'mcp__ply_agents__ply_delegate' && toolName('bash') === 'bash' && toolName('pencil_draw') === 'pencil_draw');
+  t.ok('Pleiad の MCP のツールの名前は mcp__<サーバー>__<ツール> にそろえ、ほかはそのまま', toolName('pleiad_computer_screenshot') === 'mcp__pleiad_computer__screenshot'
+    && toolName('pleiad_agents_pleiad_delegate') === 'mcp__pleiad_agents__pleiad_delegate' && toolName('bash') === 'bash' && toolName('pencil_draw') === 'pencil_draw');
   const msgs = messagesToNormalized([
     { info: { id: 'msg_u1', role: 'user', time: { created: 1000 } }, parts: [{ type: 'text', text: 'hi' }] },
     { info: { id: 'msg_a1', role: 'assistant', time: { created: 2000 } }, parts: [{ type: 'reasoning', text: 'hmm' }, { type: 'tool', tool: 'bash', callID: 'c1', state: { status: 'completed', input: { command: 'ls' }, output: 'x'.repeat(5000) } }, { type: 'text', text: 'done' }] },
@@ -81,27 +81,27 @@ export default async function (t) {
   const relay = createOpencodeRelay({ secret: 's3cret', fetchImpl: async (url, init) => {
     forwarded.push({ url, headers: init.headers, body: JSON.parse(init.body) });
     const body = JSON.parse(init.body);
-    return { text: async () => JSON.stringify({ jsonrpc: '2.0', id: body.id, result: body.method === 'tools/list' ? { tools: [{ name: 'ply_delegate' }] } : { content: [{ type: 'text', text: `from ${url}` }] } }) };
+    return { text: async () => JSON.stringify({ jsonrpc: '2.0', id: body.id, result: body.method === 'tools/list' ? { tools: [{ name: 'pleiad_delegate' }] } : { content: [{ type: 'text', text: `from ${url}` }] } }) };
   } });
   relay.setOrigin('http://127.0.0.1:9');
   const url = (p) => new URL(`http://127.0.0.1:9/mcp/opencode/${p}`);
   const call = async (p, body, auth = 'Bearer '+relay.token(), method = 'POST') => { const res = fakeRes(); await relay.handle(fakeReq({ method, headers: { authorization: auth }, body }), res, url(p)); return res; };
-  t.ok('中継: 合言葉が違えば 401', (await call('ply_agents', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'Bearer nope')).status === 401);
-  t.ok('中継: まだ会話が無ければツールの一覧は空', (await call('ply_agents', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json().result.tools.length === 0);
+  t.ok('中継: 合言葉が違えば 401', (await call('pleiad_agents', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'Bearer nope')).status === 401);
+  t.ok('中継: まだ会話が無ければツールの一覧は空', (await call('pleiad_agents', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json().result.tools.length === 0);
   relay.bind('ses_A', { runtimes: { agentRuntime: { url: 'http://pleiad/mcp/agents', headers: { Authorization: 'Bearer A' } } }, env: { PLEIAD_CONTROL_URL: 'http://x' } });
   relay.bind('ses_B', { runtimes: { agentRuntime: { url: 'http://pleiad/mcp/agents', headers: { Authorization: 'Bearer B' } } } });
   relay.alias('ses_child', 'ses_A');
-  const listed = (await call('ply_agents', { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
-  t.ok('中継: 一覧は結び付けた口に聞く', listed.result.tools[0].name === 'ply_delegate');
+  const listed = (await call('pleiad_agents', { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
+  t.ok('中継: 一覧は結び付けた口に聞く', listed.result.tools[0].name === 'pleiad_delegate');
   forwarded.length = 0;
-  await call('ply_agents', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ply_task_list', _meta: { 'ai.opencode/sessionID': 'ses_A' }, arguments: { x: 1 } } });
-  await call('ply_agents', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ply_task_list', _meta: { 'ai.opencode/sessionID': 'ses_B' }, arguments: {  } } });
-  await call('ply_agents', { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'ply_task_list', _meta: { 'ai.opencode/sessionID': 'ses_child' }, arguments: {  } } });
+  await call('pleiad_agents', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'pleiad_task_list', _meta: { 'ai.opencode/sessionID': 'ses_A' }, arguments: { x: 1 } } });
+  await call('pleiad_agents', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'pleiad_task_list', _meta: { 'ai.opencode/sessionID': 'ses_B' }, arguments: {  } } });
+  await call('pleiad_agents', { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'pleiad_task_list', _meta: { 'ai.opencode/sessionID': 'ses_child' }, arguments: {  } } });
   t.ok('中継: 会話の id でその会話の口（トークン）へ振り分け、会話の id の引数は外す', forwarded.map((f) => f.headers.Authorization).join() === 'Bearer A,Bearer B,Bearer A'
     && forwarded[0].body.params.arguments.x === 1 && !(SESSION_ARG in forwarded[0].body.params.arguments), JSON.stringify(forwarded.map((f) => [f.headers.Authorization, f.body.params])));
-  const stray = (await call('ply_agents', { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'ply_task_list', _meta: { 'ai.opencode/sessionID': 'ses_unknown' }, arguments: {  } } })).json();
+  const stray = (await call('pleiad_agents', { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'pleiad_task_list', _meta: { 'ai.opencode/sessionID': 'ses_unknown' }, arguments: {  } } })).json();
   t.ok('中継: 結び付いていない会話は断る（ほかの会話の口を使わせない）', stray.result.isError === true && forwarded.length === 3);
-  const noBrowser = (await call('ply_browser', { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'open', _meta: { 'ai.opencode/sessionID': 'ses_A' }, arguments: {  } } })).json();
+  const noBrowser = (await call('pleiad_browser', { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'open', _meta: { 'ai.opencode/sessionID': 'ses_A' }, arguments: {  } } })).json();
   t.ok('中継: その会話に無い口（ブラウザー）は断る', noBrowser.result.isError === true);
   const envRes = await call('env?session=ses_A', null, 'Bearer s3cret', 'GET');
   const res = fakeRes();
@@ -122,19 +122,19 @@ export default async function (t) {
   // ---- 無停止の更新: 前のサーバーの合言葉を引き継ぐ・付け直す会話は結び付けるまで呼び出しを待たせる
   const previous = 'p'.repeat(48);
   relay.adoptSecret('short');
-  t.ok('中継: 短すぎる合言葉は引き継がない', (await call('ply_agents', { jsonrpc: '2.0', id: 9, method: 'tools/list' })).status === 200);
+  t.ok('中継: 短すぎる合言葉は引き継がない', (await call('pleiad_agents', { jsonrpc: '2.0', id: 9, method: 'tools/list' })).status === 200);
   relay.adoptSecret(previous);
-  t.ok('中継: 引き継いだ合言葉で通り、前の値は 401', (await call('ply_agents', { jsonrpc: '2.0', id: 10, method: 'tools/list' }, `Bearer ${relay.token()}`)).status === 200
-    && (await call('ply_agents', { jsonrpc: '2.0', id: 11, method: 'tools/list' },'Bearer stale')).status === 401 && relay.secret === previous);
+  t.ok('中継: 引き継いだ合言葉で通り、前の値は 401', (await call('pleiad_agents', { jsonrpc: '2.0', id: 10, method: 'tools/list' }, `Bearer ${relay.token()}`)).status === 200
+    && (await call('pleiad_agents', { jsonrpc: '2.0', id: 11, method: 'tools/list' },'Bearer stale')).status === 401 && relay.secret === previous);
   relay.expect(['ses_W', 'ses_X'], { ses_Wc: 'ses_W' });
   forwarded.length = 0;
-  const waiting = call('ply_agents', { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'ply_task_list', _meta: { 'ai.opencode/sessionID': 'ses_Wc' }, arguments: {  } } }, `Bearer ${relay.token()}`);
+  const waiting = call('pleiad_agents', { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'pleiad_task_list', _meta: { 'ai.opencode/sessionID': 'ses_Wc' }, arguments: {  } } }, `Bearer ${relay.token()}`);
   await new Promise((r) => setTimeout(r, 30));
   t.ok('中継: 付け直す会話（の子）の呼び出しは、結び付けるまで待つ', forwarded.length === 0);
   relay.bind('ses_W', { runtimes: { agentRuntime: { url: 'http://pleiad/mcp/agents', headers: { Authorization: 'Bearer W' } } } });
   await waiting;
   t.ok('中継: 結び付けたら、その会話の口へ届く', forwarded.map((f) => f.headers.Authorization).join() === 'Bearer W');
-  const dropped = call('ply_agents', { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'ply_task_list', _meta: { 'ai.opencode/sessionID': 'ses_X' }, arguments: {  } } }, `Bearer ${relay.token()}`);
+  const dropped = call('pleiad_agents', { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'pleiad_task_list', _meta: { 'ai.opencode/sessionID': 'ses_X' }, arguments: {  } } }, `Bearer ${relay.token()}`);
   relay.unexpect('ses_X');
   t.ok('中継: 付け直さなかった会話の待ちは外れて断る', (await dropped).json().result.isError === true);
 

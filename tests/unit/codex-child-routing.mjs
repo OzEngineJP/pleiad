@@ -395,7 +395,7 @@ const REVIVE_CHILD = "01a09da0-bbbb-7000-8000-00000000000b";
 
 async function interactedKeepsFinishedChild(t) {
   shared.stop();
-  process.env.AGENT_HOST_CODEX_BIN = `node "${SCRIPT}"`;
+  process.env.PLEIAD_CODEX_BIN = `node "${SCRIPT}"`;
   const push = (...frames) => shared.request("test/push", { frames });
   const subItem = (kind, id) => ({
     method: "item/completed",
@@ -449,7 +449,7 @@ async function interactedKeepsFinishedChild(t) {
 
 async function subagentsViaFake(t) {
   shared.stop();
-  process.env.AGENT_HOST_CODEX_BIN = `node "${FAKE}"`;
+  process.env.PLEIAD_CODEX_BIN = `node "${FAKE}"`;
   const stats = async () => shared.request("fake/stats");
   const events = [];
   const res = await backend.runTurn({
@@ -574,8 +574,8 @@ async function subagentsViaFake(t) {
 }
 
 export default async function (t) {
-  const previous = process.env.AGENT_HOST_CODEX_BIN;
-  process.env.AGENT_HOST_CODEX_BIN = `node "${SCRIPT}"`;
+  const previous = process.env.PLEIAD_CODEX_BIN;
+  process.env.PLEIAD_CODEX_BIN = `node "${SCRIPT}"`;
   const r = new CodexRpc();
   try {
     await r.start();
@@ -587,7 +587,7 @@ export default async function (t) {
   } finally {
     r.stop();
     shared.stop();
-    if (previous === undefined) delete process.env.AGENT_HOST_CODEX_BIN;
-    else process.env.AGENT_HOST_CODEX_BIN = previous;
+    if (previous === undefined) delete process.env.PLEIAD_CODEX_BIN;
+    else process.env.PLEIAD_CODEX_BIN = previous;
   }
 }

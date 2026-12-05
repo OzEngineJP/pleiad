@@ -903,9 +903,9 @@
       "toolDenied": "agy denied this tool. Your organization's admin policy may require confirmation for it (Pleiad runs agy without confirmations, but the admin settings take precedence). {{ask}}",
       "deniedTurn": "agy denied these actions and ended without a reply: {{actions}}. Your organization's admin policy may require confirmation for them. {{ask}}",
       "reviewMode": "This agy runs in a mode that requires confirmation ({{mode}}) because of your organization's admin policy. Pleiad asks agy to run without confirmations, but the admin settings take precedence, so tools that need confirmation are silently denied. {{ask}}",
-      "mcpMissing": "This agy never connected to Pleiad's MCP servers (ply_context, ply_agents, and so on). Your organization's admin policy may have disabled MCP servers. Pleiad's instructions, Skills, delegation, and other Pleiad tools are unavailable in this conversation. {{ask}}",
+      "mcpMissing": "This agy never connected to Pleiad's MCP servers (pleiad_context, pleiad_agents, and so on). Your organization's admin policy may have disabled MCP servers. Pleiad's instructions, Skills, delegation, and other Pleiad tools are unavailable in this conversation. {{ask}}",
       "askTools": "Ask your organization's admin to set, in Gemini Enterprise › Settings › AI developer tools › Security, \"Terminal auto-execution mode\" to \"Always proceed\" and \"Outside of file access policy\" to \"Allow\" (with \"Require review\" or \"Always ask\", agy run by Pleiad cannot show the confirmation and denies the action).",
-      "askMcp": "Ask your organization's admin to enable \"MCP servers\" in Gemini Enterprise › Settings › AI developer tools › Security. If an \"Allowed server configuration\" is set, ask them to also allow Pleiad's relays (servers named ply_context, ply_agents, and so on).",
+      "askMcp": "Ask your organization's admin to enable \"MCP servers\" in Gemini Enterprise › Settings › AI developer tools › Security. If an \"Allowed server configuration\" is set, ask them to also allow Pleiad's relays (servers named pleiad_context, pleiad_agents, and so on).",
       "reason": "May have been denied by your organization's admin policy",
       "notice": "Notice from Pleiad: {{body}}"
     },
@@ -1212,8 +1212,8 @@
     "worktreeRenewFailed": "This delegated child's worktree had been cleaned up and couldn't be recreated, so the message wasn't sent and nothing ran in the original location (reason: {{reason}}). Fix it, then press Resend."
   },
   "review": {
-    "needFake": "Review mode (AGENT_HOST_REVIEW=1) requires fake to be the only enabled backend (now: {{backends}}). This process will not start.",
-    "dataNotReview": "In review mode (AGENT_HOST_REVIEW=1) the data folder must be empty or already marked for review (review-data.json). A used data folder will not start (folder: {{dir}}).",
+    "needFake": "Review mode (PLEIAD_REVIEW=1) requires fake to be the only enabled backend (now: {{backends}}). This process will not start.",
+    "dataNotReview": "In review mode (PLEIAD_REVIEW=1) the data folder must be empty or already marked for review (review-data.json). A used data folder will not start (folder: {{dir}}).",
     "commandRefused": "This Pleiad is running in review mode, so this operation is not available."
   },
   "data": {

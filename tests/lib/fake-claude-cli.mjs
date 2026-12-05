@@ -7,10 +7,10 @@
 //
 // 発言の台本: "script:" + JSON { steps: [...] }。それ以外の発言は "echo: <発言>" と答える。手順:
 //   { text }                    本文を書いて内部ターンを終える（result）。台本の最後に置く
-//   { tool, input?, result?, ask?, ms?, gate? }   ツールを呼ぶ。ask は承認（can_use_tool）を待つ。ms・gate（AGENT_HOST_FAKE_GATE_DIR のファイル）はツールの実行の長さ
+//   { tool, input?, result?, ask?, ms?, gate? }   ツールを呼ぶ。ask は承認（can_use_tool）を待つ。ms・gate（PLEIAD_FAKE_GATE_DIR のファイル）はツールの実行の長さ
 //   { slow: true }              中断（interrupt）が来るまで何もせず待つ。{ fail: true } はこのターンの result を失敗（error_during_execution）にする
 //   { mcp: { server, tool, arguments } }          SDK の MCP（in-process の host など）のツールを mcp_message で呼ぶ
-//   { http: { server, tool, arguments } }         --mcp-config の HTTP の MCP（ply_context など）のツールを呼ぶ。tool はツールの名前（call_op など）か、説明の頭（"[fixture / count]" など）で探す
+//   { http: { server, tool, arguments } }         --mcp-config の HTTP の MCP（pleiad_context など）のツールを呼ぶ。tool はツールの名前（call_op など）か、説明の頭（"[fixture / count]" など）で探す
 //   { compact: true, gate? }    圧縮: PreCompact のコールバック（gate までは答えを待つ形にする）→ compact_boundary → PostCompact
 //   { bg: { gate, description?, command?, everyMs?, prefill? } }  裏のコマンドを始める（gate が開くと終わり、main が再開して一言答える）。
 //                               command は Bash の tool_use の入力。出力は prefill 行から everyMs ごとに 1 行増え、get_task_output で読める。stop_task で止まる
@@ -41,7 +41,7 @@ const sessionId = resumeArg || uuid();
 const cwd = process.cwd();
 const configDir = process.env.CLAUDE_CONFIG_DIR;
 const transcript = configDir ? path.join(configDir, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), `${sessionId}.jsonl`) : null;
-const gateDir = process.env.AGENT_HOST_FAKE_GATE_DIR;
+const gateDir = process.env.PLEIAD_FAKE_GATE_DIR;
 // SDK が渡す MCP の設定（--mcp-config <JSON または ファイルのパス>。HTTP の Pleiad の口の URL とヘッダー。でパス渡しになった）
 const mcpConfig = (() => {
   const i = argv.indexOf('--mcp-config');

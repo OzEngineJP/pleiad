@@ -25,8 +25,8 @@ export { removeHome };
 /** 内部呼出しに使う、道具の無い主エージェントの名前（agent.md の name と `--agent`） */
 export const INTERNAL_AGENT = 'ply-internal';
 
-/** 使い捨ての場所の親。AGENT_HOST_AGY_INTERNAL_HOME があればそこ（試験が自分の一時の置き場へ向ける） */
-export const internalRoot = () => process.env.AGENT_HOST_AGY_INTERNAL_HOME || path.join(os.tmpdir(), 'pleiad-agy-internal');
+/** 使い捨ての場所の親。PLEIAD_AGY_INTERNAL_HOME があればそこ（試験が自分の一時の置き場へ向ける） */
+export const internalRoot = () => process.env.PLEIAD_AGY_INTERNAL_HOME || path.join(os.tmpdir(), 'pleiad-agy-internal');
 
 /** 前の Pleiad が残した使い捨ての場所を消す（名前の pid が生きていないものだけ） */
 export const sweepInternal = (root = internalRoot()) => sweepHomes(root);

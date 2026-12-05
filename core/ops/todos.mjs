@@ -1,5 +1,5 @@
 // todos.*: 会話の ToDo（本体は core/todos.mjs、handler は ctx.todos（core/server.mjs の opsDeps）を呼ぶ）。
-// 画面（会話の ToDo のパネル）と AI（ply_control の list_ops / call_op）が同じ操作を使う。
+// 画面（会話の ToDo のパネル）と AI（pleiad_control の list_ops / call_op）が同じ操作を使う。
 // 使い方（いつ読む・after をいつ書く・終わった項目は消さない）は既定の「会話の ToDo」（guide.todos）に書く。
 // ここの summary（web/locales/*/agent.json の ops.todos.*）は、各欄の意味と画面での出方だけにする。
 //

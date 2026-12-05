@@ -22,7 +22,7 @@ const tl = new Timeline();
 const result = { backend, mode, model, checks: [] };
 const check = (label, ok, detail) => { result.checks.push({ label, ok: Boolean(ok), detail }); tl.mark(`${ok ? 'OK ' : 'NG '} ${label}`, detail ?? ''); };
 
-await freshInstall({ variant: 'A', feed: 'B', config: { env: { AGENT_HOST_BACKENDS: backend } }, tl });
+await freshInstall({ variant: 'A', feed: 'B', config: { env: { PLEIAD_BACKENDS: backend } }, tl });
 const feed = await startFeed();
 const cwd = path.join(ZD.home, 'work');
 fs.mkdirSync(cwd, { recursive: true });

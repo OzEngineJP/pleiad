@@ -11,7 +11,7 @@ const RESOLVE_TIMEOUT_MS = 10_000;
 /** 読み込み中のシェルに付ける印。rc から Pleiad を起こす設定があっても、読み込みが入れ子にならないようにする */
 const RESOLVING_ENV = 'PLEIAD_RESOLVING_SHELL_ENV';
 /** `off` なら読み込まない（戻し道） */
-const SWITCH_ENV = 'AGENT_HOST_SHELL_ENV';
+const SWITCH_ENV = 'PLEIAD_SHELL_ENV';
 
 /** シェルの値で上書きしないもの。シェル自身の作業の印と、Electron の動き方を変えるもの */
 function skippedKey(key) {

@@ -302,7 +302,7 @@ async page => {
   check(JSON.stringify((await cmd('loadSession', { sessionId: source })).messages) === JSON.stringify(beforeBranch.messages), '分岐して送ると元の会話は残る');
   check((await cmd('listSessions')).length === sessionCount + 1, '分岐して送るときだけ子の会話が増える');
   check(await note.count() === 0 && await page.locator('.erow').count() === 0, '分岐した先の入力欄は編集中ではない');
-  check(await page.evaluate(id => { const e = JSON.parse(localStorage.getItem('agent-host-drafts-v1') || '[]').find(x => x[0] === id)?.[1]; return e?.text === '元の会話に戻る下書き' && !e.edit; }, source), '分岐して送ると元の会話の下書きに書きかけが戻り、編集中は残らない');
+  check(await page.evaluate(id => { const e = JSON.parse(localStorage.getItem('pleiad-drafts-v1') || '[]').find(x => x[0] === id)?.[1]; return e?.text === '元の会話に戻る下書き' && !e.edit; }, source), '分岐して送ると元の会話の下書きに書きかけが戻り、編集中は残らない');
   // Ctrl/⌘+Shift+Enter でも分岐して送る
   await menu(page.locator('.m.user').nth(1), '編集して再送信'); await note.waitFor();
   await retype('echo:近道で分岐');

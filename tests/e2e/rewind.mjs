@@ -3,10 +3,10 @@ import { spawn } from "node:child_process";
 
 // 同じ会話の中で巻き戻して送り直したあと、モデルが捨てた発言の中身を覚えていないこと。
 // Claude は resume + resumeSessionAt + resumeDropsTurn、Codex は thread/revert（paginated）。
-// 使う実行先は AGENT_HOST_E2E_REWIND_BACKENDS（既定 claude,codex）。Codex のモデルは AGENT_HOST_E2E_CODEX_MODEL、Claude は AGENT_HOST_E2E_CLAUDE_MODEL（既定 haiku）
+// 使う実行先は PLEIAD_TEST_E2E_REWIND_BACKENDS（既定 claude,codex）。Codex のモデルは PLEIAD_TEST_E2E_CODEX_MODEL、Claude は PLEIAD_TEST_E2E_CLAUDE_MODEL（既定 haiku）
 export const name = "rewind";
 export const title = "実モデルで、巻き戻した先のモデルは捨てた発言を覚えていない";
-export const serverEnv = { AGENT_HOST_BACKENDS: "claude,codex" };
+export const serverEnv = { PLEIAD_BACKENDS: "claude,codex" };
 
 const said = events => events.filter(e => e.type === "text.delta").map(e => e.text).join("");
 
@@ -16,7 +16,7 @@ const said = events => events.filter(e => e.type === "text.delta").map(e => e.te
  * 最初のターンはここで走らせる。スレッドは codex の保存先に残るので、Pleiad のサーバーが同じ id で resume できる。作れなければ理由を返す
  */
 async function startLegacyThread({ cwd, model, prompt }) {
-  const bin = process.env.AGENT_HOST_CODEX_BIN || "codex";
+  const bin = process.env.PLEIAD_CODEX_BIN || "codex";
   const child = spawn(bin, ["app-server"], { stdio: ["pipe", "pipe", "pipe"], shell: true });
   let buffer = "", id = 0;
   const pending = new Map();
@@ -57,10 +57,10 @@ async function startLegacyThread({ cwd, model, prompt }) {
 export default async function(t, ctx) {
   const c = await ctx.open({ autoAllow: true });
   try {
-    for (const backend of (process.env.AGENT_HOST_E2E_REWIND_BACKENDS ?? "claude,codex").split(",")) {
+    for (const backend of (process.env.PLEIAD_TEST_E2E_REWIND_BACKENDS ?? "claude,codex").split(",")) {
       const keep = `violet_${crypto.randomBytes(4).toString("hex")}`;
       const omit = `amber_${crypto.randomBytes(4).toString("hex")}`;
-      const model = backend === "codex" ? process.env.AGENT_HOST_E2E_CODEX_MODEL : (process.env.AGENT_HOST_E2E_CLAUDE_MODEL ?? "haiku");
+      const model = backend === "codex" ? process.env.PLEIAD_TEST_E2E_CODEX_MODEL : (process.env.PLEIAD_TEST_E2E_CLAUDE_MODEL ?? "haiku");
       const first = await c.runTurn({ backend, cwd: ctx.work, model,
         prompt: `This is a conversation-memory test. Remember the code ${keep}. Reply with READY only. Do not use tools or modify files.` });
       t.ok(`${backend}: first turn`, first.outcome === "ok", first.events.find(e => e.error)?.error);
@@ -133,8 +133,8 @@ export default async function(t, ctx) {
     }
 
     // 以前に作った legacy のスレッド: thread/revert は断られるので、thread/fork { beforeTurnId } で別スレッドに差し替える（会話の id は同じ）
-    if ((process.env.AGENT_HOST_E2E_REWIND_BACKENDS ?? "claude,codex").split(",").includes("codex") && process.env.AGENT_HOST_E2E_REWIND_LEGACY !== "0") {
-      const model = process.env.AGENT_HOST_E2E_CODEX_MODEL;
+    if ((process.env.PLEIAD_TEST_E2E_REWIND_BACKENDS ?? "claude,codex").split(",").includes("codex") && process.env.PLEIAD_TEST_E2E_REWIND_LEGACY !== "0") {
+      const model = process.env.PLEIAD_TEST_E2E_CODEX_MODEL;
       const keep = `indigo_${crypto.randomBytes(4).toString("hex")}`;
       const omit = `crimson_${crypto.randomBytes(4).toString("hex")}`;
       const legacy = await startLegacyThread({ cwd: ctx.work, model, prompt: `This is a conversation-memory test. Remember the code ${keep}. Reply with READY only. Do not use tools or modify files.` });

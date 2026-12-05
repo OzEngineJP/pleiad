@@ -140,7 +140,7 @@ export function createHistoryApprovalCards({
         activity.afterPermission(undefined, { suspend: ok });
       } else {
         collapse(approvalSaid(scope, ok, approval), hhmm(new Date()));
-        activity.afterPermission(ok ? t('activity.runningTool', { tool: 'ply_computer' }) : t('activity.continuing'));
+        activity.afterPermission(ok ? t('activity.runningTool', { tool: 'pleiad_computer' }) : t('activity.continuing'));
       }
     }
     if (row) {
@@ -715,7 +715,7 @@ export function createHistoryApprovalCards({
     if (thread.querySelector(`.mw[data-key="perm:${CSS.escape(ev.id)}"], [data-perm-id="${CSS.escape(ev.id)}"]`)) return;
     // ホストの画面でしか答えられない承認（設定の変更など。ホストの子の承認の中継）は、答えるボタンの無い知らせのカード
     if (ev.remote?.hostOnly) { closeTurnEl(); activity.show(t("activity.waitingApproval")); return hostOnlyCard(ev); }
-    // 設定の変更の承認（ply_control の guarded）。読めなければ（形が違う）ふつうの承認として出す
+    // 設定の変更の承認（pleiad_control の guarded）。読めなければ（形が違う）ふつうの承認として出す
     // 秘密情報の入力のカード（secrets.request）
     if (ev.secretRequest?.requestId) {
       closeTurnEl();

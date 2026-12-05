@@ -66,7 +66,7 @@ export function createClaudeCompactDiagnostic() {
 /**
  * costBase はターン開始時点の累計（transcript の最後の cost-state。claude-cost-state.mjs）。
  * result の累計からこれを引いて、そのターンの分を usage にする。null は「開始時点が分からない」で、数値を null にする
- * computerIds はターンの間持ち回す Set。ply_computer の tool_use の id を覚え、その tool_result だけ印の行を読む
+ * computerIds はターンの間持ち回す Set。pleiad_computer の tool_use の id を覚え、その tool_result だけ印の行を読む
  * （docs/specs/desktop.md「印の行」。画像は image ブロックからではなく印から作る）
  */
 /**
@@ -443,7 +443,7 @@ function extract(entry, fullResults = false) {
           isError: Boolean(block.is_error),
           // ツールが終わった時刻（この user エントリの timestamp）。紐づけたところで endAt になる
           at: entry.timestamp ?? null,
-          // ply_computer の結果は、tool_use と紐づけたところで印の行を読み直す（transcriptToMessages）
+          // pleiad_computer の結果は、tool_use と紐づけたところで印の行を読み直す（transcriptToMessages）
           raw,
         });
       }
@@ -552,7 +552,7 @@ export function transcriptToMessages(entries, { includeNested = false, fullResul
 const LOOKUP_TOOLS = new Set([
   "ToolSearch", "Skill", "Read", "Grep", "Glob", "LS", "TodoWrite", "WebSearch", "WebFetch",
   "ListMcpResourcesTool", "ReadMcpResourceTool",
-  "mcp__ply_context__load_skill", "mcp__ply_context__instructions_for_path", "mcp__ply_context__mcp_resources", "mcp__ply_context__mcp_prompts",
+  "mcp__pleiad_context__load_skill", "mcp__pleiad_context__instructions_for_path", "mcp__pleiad_context__mcp_resources", "mcp__pleiad_context__mcp_prompts",
 ]);
 
 /**

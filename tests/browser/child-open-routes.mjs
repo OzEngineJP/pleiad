@@ -1,5 +1,5 @@
 // 委譲の子（孫を含む）の会話は、メインの画面には出ない。会話を開く入口は、依頼元の根の会話をメインに、子をモーダルで出す。実ブラウザー。
-//   1. 電話の承認通知の ?open=<子の id>: 根がメイン（agent-host-current）・子がモーダル。Esc で根に戻る（モーダルが閉じるだけ）
+//   1. 電話の承認通知の ?open=<子の id>: 根がメイン（pleiad-current）・子がモーダル。Esc で根に戻る（モーダルが閉じるだけ）
 //   2. ?open=<孫の id>: 孫でも同じ（根まで辿る）
 //   3. 依頼元の会話を消した子は根として扱い、メインで開く（モーダルは開かない）
 //   4. 保存していた「開いていた会話」が子の id なら、起動で根になる（モーダルは復元しない）
@@ -51,7 +51,7 @@ const wait = async (fn, label, ms = 30_000) => {
 const shot = (name) => { if (shots) { try { ab('screenshot', path.join(shots, `${name}.png`)); } catch (e) { console.log('shot failed', name, e.message.slice(0, 80)); } } };
 let server, client;
 try {
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -61,7 +61,7 @@ try {
   const delegate = async (parent, args) => {
     const mark = client.mark();
     for (let tries = 0; ; tries++) {
-      try { await client.cmd('runTurn', { sessionId: parent, prompt: ply('ply_delegate', { backend: 'fake', kind: 'mechanical', ...args }) }); break; }
+      try { await client.cmd('runTurn', { sessionId: parent, prompt: ply('pleiad_delegate', { backend: 'fake', kind: 'mechanical', ...args }) }); break; }
       catch (error) { if (tries >= 80) throw error; await sleep(250); }
     }
     const res = await client.waitFor(e => e.sessionId === parent && e.type === 'tool.result', { from: mark, ms: 30_000 });
@@ -115,7 +115,7 @@ try {
   const boot = (extra = '') => {
     ab('open', pageUrl + extra);
   };
-  const current = () => evaluate(() => localStorage.getItem('agent-host-current'));
+  const current = () => evaluate(() => localStorage.getItem('pleiad-current'));
   const modal = () => evaluate(() => ({ open: document.getElementById('workDialog').open, sessionId: document.getElementById('workBody').dataset.sessionId ?? null, kind: document.getElementById('workBody').dataset.paneKind ?? null }));
   const ready = async () => {
     await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session], #groups [role=treeitem]')), 'session list');
@@ -154,7 +154,7 @@ try {
   console.log('PASS: a child whose requester was deleted opens in main');
 
   // ---- 4. 保存していた子の id は、起動で根になる
-  evaluate((id) => localStorage.setItem('agent-host-current', id), kidRow.sessionId);
+  evaluate((id) => localStorage.setItem('pleiad-current', id), kidRow.sessionId);
   boot();
   await ready();
   await wait(async () => (await current()) === root, 'the saved child id becomes the root');

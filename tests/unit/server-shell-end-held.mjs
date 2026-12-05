@@ -1,4 +1,4 @@
-// ply_shell の start のジョブが、会話が塞がっている間に終わったとき。終わりの知らせを捨てず、会話が空いた出来事（ターンの片付け）で 1 回だけ渡す。
+// pleiad_shell の start のジョブが、会話が塞がっている間に終わったとき。終わりの知らせを捨てず、会話が空いた出来事（ターンの片付け）で 1 回だけ渡す。
 // 以前は 15 秒ごとに「渡せるか」を見て、30 分で諦めていた（Issue #307）。空いてから最大 15 秒遅れ、30 分より長く塞がっていれば黙って消えた。
 // fake バックエンドでサーバー全体を通す（LLM は呼ばない）。30 分は待てないので、「空いた直後に届く（巡回を待たない）」で見る
 import fs from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'server-shell-end-held';
-export const title = 'ply_shell のジョブが会話の塞がっている間に終わっても、知らせを捨てず、空いた直後に 1 回だけ渡す';
+export const title = 'pleiad_shell のジョブが会話の塞がっている間に終わっても、知らせを捨てず、空いた直後に 1 回だけ渡す';
 
 // 会話が塞がっている時間。以前の巡回（15 秒）より短く、ジョブが終わった後も十分に塞がるよう、ジョブの長さの倍ほど取る
 const JOB_MS = 1200;
@@ -18,7 +18,7 @@ const DELIVERY_LIMIT_MS = 6000;
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-shell-end-held-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake' } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const endNotices = async sessionId => (await c.cmd('loadSession', { sessionId })).messages.filter(m => m.role === 'user' && String(m.text ?? '').includes('Pleiad シェルのジョブの終わり'));
   try {

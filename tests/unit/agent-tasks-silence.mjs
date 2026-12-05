@@ -22,10 +22,10 @@ export default async function(t) {
   });
   const again = n => manager.observe('child', { type: 'tool.start', id: `step-${n}`, name: 'Bash', input: { command: `build step ${n}` } });
   try {
-    const task = await manager.call('parent', 'ply_delegate', { backend: 'fake', task: 'work', title: 'Long work' });
+    const task = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'work', title: 'Long work' });
     await until(() => release);
-    t.ok('開始時刻を status と list に載せる', (await manager.call('parent', 'ply_task_status', { taskId: task.taskId })).lastActivityAt === 0
-      && (await manager.call('parent', 'ply_task_list')).tasks[0].lastActivityAt === 0);
+    t.ok('開始時刻を status と list に載せる', (await manager.call('parent', 'pleiad_task_status', { taskId: task.taskId })).lastActivityAt === 0
+      && (await manager.call('parent', 'pleiad_task_list')).tasks[0].lastActivityAt === 0);
     clock = 14 * 60000; manager.checkSilence(); await sleep(20);
     t.ok('15 分未満は通知しない', notices.length === 0);
     clock = 15 * 60000; manager.checkSilence();
@@ -33,21 +33,21 @@ export default async function(t) {
     t.ok('親へ題・時刻・分数を渡す', notices[0].task.title === 'Long work' && notices[0].task.taskId === task.taskId && notices[0].minutes === 15);
     const ja = agentT('ja', 'delegation.silenceNotice', { taskId: task.taskId, title: notices[0].task.title, minutes: notices[0].minutes });
     const en = agentT('en', 'delegation.silenceNotice', { taskId: task.taskId, title: notices[0].task.title, minutes: notices[0].minutes });
-    t.ok('親へ届く文面が英日とも題・経過・確認と停止の口を示す', [ja, en].every(s => s.includes(task.taskId) && s.includes('Long work') && s.includes('15') && s.includes('ply_task_status') && s.includes('ply_task_cancel')));
+    t.ok('親へ届く文面が英日とも題・経過・確認と停止の口を示す', [ja, en].every(s => s.includes(task.taskId) && s.includes('Long work') && s.includes('15') && s.includes('pleiad_task_status') && s.includes('pleiad_task_cancel')));
     clock = 60 * 60000; manager.checkSilence(); await sleep(20);
     t.ok('同じ無音の間は一度だけ', notices.length === 1);
     // 動き出す（別のコマンドを始める。同じ状態の無音は繰り返さないので、状態を変えて数え直しを確かめる）
     again(1);
     clock = 74 * 60000; manager.checkSilence(); await sleep(20);
-    t.ok('動き出した後は数え直す', notices.length === 1 && (await manager.call('parent', 'ply_task_status', { taskId: task.taskId })).silenceMinutes === 14);
+    t.ok('動き出した後は数え直す', notices.length === 1 && (await manager.call('parent', 'pleiad_task_status', { taskId: task.taskId })).silenceMinutes === 14);
     clock = 75 * 60000; manager.checkSilence(); await until(() => notices.length === 2);
     again(3);
     approval = true; manager.checkSilence();
     clock = 200 * 60000; manager.checkSilence(); await sleep(20);
     t.ok('承認待ちは動きとして記録し、無音を数えない', notices.length === 2
-      && (await manager.call('parent', 'ply_task_status', { taskId: task.taskId })).lastActivityAt === 75 * 60000
-      && (await manager.call('parent', 'ply_task_status', { taskId: task.taskId })).status === 'waiting'
-      && (await manager.call('parent', 'ply_task_list')).tasks[0].silenceMinutes === null);
+      && (await manager.call('parent', 'pleiad_task_status', { taskId: task.taskId })).lastActivityAt === 75 * 60000
+      && (await manager.call('parent', 'pleiad_task_status', { taskId: task.taskId })).status === 'waiting'
+      && (await manager.call('parent', 'pleiad_task_list')).tasks[0].silenceMinutes === null);
     approval = false; manager.checkSilence();
     clock = 214 * 60000; manager.checkSilence(); await sleep(20);
     t.ok('承認後は待機時間を除いて数え直す', notices.length === 2);
@@ -57,8 +57,8 @@ export default async function(t) {
     lockWait = true; manager.checkSilence();
     clock = 400 * 60000; manager.checkSilence(); await sleep(20);
     t.ok('ロック待ちは無音に数えず、承認待ち（status: waiting）にもしない', notices.length === 3
-      && (await manager.call('parent', 'ply_task_status', { taskId: task.taskId })).status === 'running'
-      && (await manager.call('parent', 'ply_task_list')).tasks[0].silenceMinutes === null);
+      && (await manager.call('parent', 'pleiad_task_status', { taskId: task.taskId })).status === 'running'
+      && (await manager.call('parent', 'pleiad_task_list')).tasks[0].silenceMinutes === null);
     lockWait = false; manager.checkSilence();
     clock = 400 * 60000 + 14 * 60000; manager.checkSilence(); await sleep(20);
     t.ok('ロック待ちが終わったら数え直す', notices.length === 3);
@@ -82,7 +82,7 @@ export default async function(t) {
     execute: async () => { await new Promise(resolve => { offRelease = resolve; }); return { outcome: 'ok' }; },
     deliver: async () => 'ok', deliverSilence: async () => { offCount++; return 'ok'; } });
   try {
-    await off.call('parent', 'ply_delegate', { backend: 'fake', task: 'work' }); await until(() => offRelease);
+    await off.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'work' }); await until(() => offRelease);
     offClock = 999 * 60000; off.checkSilence(); await sleep(20);
     t.ok('設定 0 は通知を無効にする', offCount === 0);
     offRelease(); await until(() => off.list()[0].status === 'completed');

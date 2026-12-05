@@ -6,7 +6,7 @@
 // B. 表の初期のマス: 設定（全体）と右の欄（作業場所）のマスのオン／オフが、main でそのエージェントが実際に見ていた物と同じ
 // C/D. 押せるマスを 1 つずつ押す: 押したマスの物だけ、そのエージェントの見え方が変わり（ほかのエージェント・ほかの物は変わらない）、
 //      押した後の表とエージェントの見え方がそろう。押し戻すと、main と同じ見え方に戻る。
-//      さらに (a) 押していないエージェントは計画（起動の設定・Pleiad が渡す物・ply_context を開くか）が main と同じ、
+//      さらに (a) 押していないエージェントは計画（起動の設定・Pleiad が渡す物・pleiad_context を開くか）が main と同じ、
 //      (b) 押したエージェントは、押した物を渡す・止める仕組みの設定（launchRest で除く欄）以外の起動の設定が main と同じ
 //      （旧「Pleiad がそろえる」の場所で 1 マス押すと、Claude の自動メモリ・表に無い入れ子の指示の止め方が消えていた。レビュー M2）
 //
@@ -29,8 +29,8 @@ export const TOUCH_COMBOS = ['default', 'instPly', 'skillPly', 'bothPly', 'place
 const MAX_DETAIL = 12;
 
 // (a) で main と比べる計画の欄。owners は旧い保存の担当をそのまま写した物で、表に触れた種類は表が決める（起動には効かない）ので比べない。
-// fallback（Pleiad が探してから、エージェント任せと同じなので ply_context を開かなかった印）も比べない。表に触れた後は探してから決めるので立つが、
-// 起動の設定・渡す物・ply_context を開くかは main と同じ（それを plyContext・outputs・delivered で比べる）
+// fallback（Pleiad が探してから、エージェント任せと同じなので pleiad_context を開かなかった印）も比べない。表に触れた後は探してから決めるので立つが、
+// 起動の設定・渡す物・pleiad_context を開くかは main と同じ（それを plyContext・outputs・delivered で比べる）
 const planCore = plan => ({ plyContext: plan.plyContext, outputs: plan.outputs, delivered: plan.delivered });
 /**
  * (b) 押したエージェントの起動の設定から、押した種類の物を渡す・止める仕組みの欄を除いた残り。残りは main と同じでなければならない。
@@ -84,7 +84,7 @@ export async function runEquivalence(t, { plans = false, touch = [] } = {}) {
         const a = current.plans[combo][cwd][agent], b = recorded.plans[combo][cwd][agent];
         // #179 で意図して変えたのは、旧い「Pleiad がそろえる」での Grok の中継と配布物だけ。
         const expected = agent === 'grok' && !b.plyContext && (b.owners.instruction === 'ply' || b.owners.skill === 'ply');
-        if (expected && !a.plyContext) diffs.push(`${combo}/${cwd}/${agent}: ply_context が無い`);
+        if (expected && !a.plyContext) diffs.push(`${combo}/${cwd}/${agent}: pleiad_context が無い`);
         // #183: MCP を Pleiad が担当する Codex は、codex_apps（features.apps が足す組み込みの MCP）も止める。足したのはこの 1 欄だけ
         let aa = a;
         if (agent === 'codex' && b.owners.mcp === 'ply') {

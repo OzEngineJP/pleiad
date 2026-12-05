@@ -1,7 +1,7 @@
 // 委譲の子の再試行の待ちと上限を、fake バックエンドでサーバー全体を通して確かめる（LLM は呼ばない）。
 //   - "retry-wait limit <秒> gate:<名前>": OpenCode が上限のあと再試行を待っている形（activity retrying）。タスクは waiting、依頼元へ 1 回知らせ、明ければ完了
 //   - "retry-wait error <秒> gate:<名前>": 一時的な失敗の短い待ち。running のままで、依頼元を起こさない
-//   - "limit <resetsAt>": 上限で止まった子。failed に limit を残し、完了通知に解除の見込み。ply_task_send は解除の前でもふつうに走る
+//   - "limit <resetsAt>": 上限で止まった子。failed に limit を残し、完了通知に解除の見込み。pleiad_task_send は解除の前でもふつうに走る
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,7 @@ const HOUR = 3_600_000;
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-delegation-retry-'));
   const gates = await createFakeGates(scratch);
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_TASK_SILENCE_MINUTES: '0', ...gates.env } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_TASK_SILENCE_MINUTES: '0', ...gates.env } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const taskOf = async (taskId) => (await c.cmd('agentTasks')).find((r) => r.taskId === taskId);
   const until = async (fn, ms = 20000) => {
@@ -27,7 +27,7 @@ export default async function (t) {
   };
   const delegate = async (task, sessionId) => {
     const from = c.mark();
-    await c.cmd('runTurn', { ...(sessionId ? { sessionId } : { backend: 'fake', cwd: ROOT }), prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task }) });
+    await c.cmd('runTurn', { ...(sessionId ? { sessionId } : { backend: 'fake', cwd: ROOT }), prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task }) });
     const ev = await c.waitFor((e) => e.type === 'tool.result' && String(e.text).includes('"taskId"'), { from, ms: 30000 });
     return { parent: ev.sessionId, task: JSON.parse(ev.text), from };
   };
@@ -54,15 +54,15 @@ export default async function (t) {
     const activity = await c.waitFor((e) => e.type === 'activity' && e.sessionId === task.sessionId && e.state === 'retrying', { from, ms: 20000 });
     t.ok('子の会話に稼働の状態 retrying（回数・次の時刻・上限か）が流れる', activity.retry?.attempt === 1 && activity.retry.limit === true
       && activity.retry.next > Date.now() + 500_000, JSON.stringify(activity));
-    // 画面の一覧（agentTasks）は生の状態 running のまま retryWaiting を添える。waiting に数えるのは依頼元の会話へ見せる ply_task_* の側
+    // 画面の一覧（agentTasks）は生の状態 running のまま retryWaiting を添える。waiting に数えるのは依頼元の会話へ見せる pleiad_task_* の側
     const waiting = await until(async () => { const r = await taskOf(task.taskId); return r?.retryWaiting ? r : null; });
     t.ok('上限による待ちの子は、画面の一覧で retryWaiting（上限・理由）を持つ', waiting?.retryWaiting?.limit === true && waiting.retryWaiting.message === 'Rate limit exceeded',
       JSON.stringify(waiting ?? await taskOf(task.taskId)));
     const first = await until(async () => (await retryNotices(parent))[0]);
     t.ok('依頼元へ再試行待ちの通知が届く（題・次の時刻・理由）', first?.text.includes(task.taskId) && first.text.includes('使用量の上限に当たり')
-      && first.text.includes('1 回目の再試行') && first.text.includes('Rate limit exceeded') && !/ply_task_cancel|ply_delegate/.test(first.text), first?.text);
-    const status = await callTool(parent, 'ply_task_status', { taskId: task.taskId });
-    t.ok('ply_task_status にも waiting と retryWaiting（nextAt は ISO）', status.status === 'waiting' && /^\d{4}-\d\d-\d\dT/.test(status.retryWaiting?.nextAt ?? ''), JSON.stringify(status));
+      && first.text.includes('1 回目の再試行') && first.text.includes('Rate limit exceeded') && !/pleiad_task_cancel|pleiad_delegate/.test(first.text), first?.text);
+    const status = await callTool(parent, 'pleiad_task_status', { taskId: task.taskId });
+    t.ok('pleiad_task_status にも waiting と retryWaiting（nextAt は ISO）', status.status === 'waiting' && /^\d{4}-\d\d-\d\dT/.test(status.retryWaiting?.nextAt ?? ''), JSON.stringify(status));
     await sleep(1500);
     t.ok('同じ待ちの間は知らせ直さない', (await retryNotices(parent)).length === 1);
     await gates.open('limit-wait');
@@ -81,15 +81,15 @@ export default async function (t) {
     await gates.open('short-wait');
     await until(async () => (await taskOf(short.task.taskId))?.status === 'completed');
 
-    // ---- 3. 上限で止まった子: failed に limit、完了通知に解除の見込み、ply_task_send は解除の前でもふつうに走らせる
+    // ---- 3. 上限で止まった子: failed に limit、完了通知に解除の見込み、pleiad_task_send は解除の前でもふつうに走らせる
     const resetsAt = Date.now() + 3 * HOUR;
     const limited = await delegate(`limit ${resetsAt}`);
     const failed = await until(async () => { const r = await taskOf(limited.task.taskId); return r?.status === 'failed' ? r : null; });
     t.ok('上限で止まった子は failed で、limit（解除時刻・枠）を残す', failed?.limit?.resetsAt === resetsAt && failed.limit.window === 'five_hour', JSON.stringify(failed ?? await taskOf(limited.task.taskId)));
     const notice = await until(async () => (await notices(limited.parent)).find((m) => m.text.includes('使用量の上限で止まりました')));
     t.ok('完了通知に、解除の見込みを一行だけ載せる', /^使用量の上限で止まりました。.+ に枠が戻ります。$/.test(notice?.text ?? ''), notice?.text);
-    const sent = await callTool(limited.parent, 'ply_task_send', { taskId: limited.task.taskId, message: 'echo:続き' });
-    t.ok('解除の前の ply_task_send も、警告や limitHeld を付けずにふつうに受け付ける（先回りして待たせない）',
+    const sent = await callTool(limited.parent, 'pleiad_task_send', { taskId: limited.task.taskId, message: 'echo:続き' });
+    t.ok('解除の前の pleiad_task_send も、警告や limitHeld を付けずにふつうに受け付ける（先回りして待たせない）',
       sent.taskId === limited.task.taskId && !('warning' in sent) && !('limitHeld' in sent), JSON.stringify(sent));
     const continued = await until(async () => { const r = await taskOf(limited.task.taskId); return r?.status === 'completed' ? r : null; });
     t.ok('解除の前でも子の次の回が走り、通れば完了して limit を消す', continued?.result?.includes('続き') && !('limit' in continued), JSON.stringify(continued ?? await taskOf(limited.task.taskId)));

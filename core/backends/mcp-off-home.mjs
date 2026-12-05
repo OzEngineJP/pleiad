@@ -52,10 +52,10 @@ export function setMcpOffLinker(fn) {
 /**
  * このデータ置き場の下に、ファイルのシンボリックリンクとディレクトリのジャンクション（Windows）／リンクを作れるか。
  * データ置き場の中で作って確かめる（結果の持ち方は上の linkable）。作れないなら写しの置き場を作れないので、名前で止める手は無いものとして扱う（nativeMcpOffMode）。
- * now は試験用（確かめ直すまでの時間を進める）。AGENT_HOST_FAKE_NO_LINKS=1 は作れない PC のふり（試験用）
+ * now は試験用（確かめ直すまでの時間を進める）。PLEIAD_FAKE_NO_LINKS=1 は作れない PC のふり（試験用）
  */
 export function canLinkMcpOffHome(dataDir, now = Date.now()) {
-  if (process.env.AGENT_HOST_FAKE_NO_LINKS === '1') return false;
+  if (process.env.PLEIAD_FAKE_NO_LINKS === '1') return false;
   const key = dataDirOf(dataDir);
   const known = linkable.get(key);
   if (known && (known.ok || now - known.at < MCP_OFF_NOLINK_RECHECK_MS)) return known.ok;

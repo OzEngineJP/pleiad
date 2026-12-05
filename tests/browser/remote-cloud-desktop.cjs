@@ -26,7 +26,7 @@ async function main() {
   }
 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-cloud-desktop-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   const client = await open({ port: server.port, token: server.token });
   await client.cmd('authLogin', { backend: 'fake' });
   await client.cmd('completeSetup', { backend: 'fake' });

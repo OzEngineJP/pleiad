@@ -30,7 +30,7 @@ import path from 'node:path';
  * contextAt   エージェントが自分で読む指示・Skills・MCP の設定を読み込む時点。'turn' は始まっている会話にも次のターンから届く、
  *             'conversation' は会話を始めるときだけ読む（始まっている会話には届かない）。画面の保存の知らせが引く
  * logoutConfirm     CLI のログインの［ログアウト］を押したとき、画面が外す前にカードの中で確かめる文の鍵（web の ui の辞書）。null なら確かめずに外す
- * shellDefault  エージェントのシェルのツールの既定（設定 shellTool）。'native' はエージェントのもの、'ply' は Pleiad の ply_shell だけ
+ * shellDefault  エージェントのシェルのツールの既定（設定 shellTool）。'native' はエージェントのもの、'ply' は Pleiad の pleiad_shell だけ
  *             （能力の印 nativeShellOff が無いエージェントは 'native' のまま）
  * shellTools  シェルのコマンドを走らせるネイティブのツールの名前（tool.start の name。大文字と小文字を区別する）。長いコマンドの知らせ・
  *             声の待ちの案内が、この一覧で見分ける（core/shell-tools.mjs）。バックエンドの toolHints の shape: 'shell' と同じ名前を書く
@@ -53,7 +53,7 @@ export const AGENTS = {
     module: './claude.mjs',
     shortLabel: 'Claude',
     brand: { logo: 'claude.svg', mark: false },
-    cli: { exe: 'claude', binEnv: 'AGENT_HOST_CLAUDE_BIN', npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null },
+    cli: { exe: 'claude', binEnv: 'PLEIAD_CLAUDE_BIN', npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null },
     idleCompaction: { enabled: true, delayMinutes: 50 },
     rebuildIdleMinutes: 60,
     contextSources: ['claude'],
@@ -69,7 +69,7 @@ export const AGENTS = {
     module: './codex.mjs',
     shortLabel: 'Codex',
     brand: { logo: 'openai.svg', mark: true },
-    cli: { exe: 'codex', binEnv: 'AGENT_HOST_CODEX_BIN', npmPackage: '@openai/codex', installCommand: CODEX_INSTALL_COMMAND, installUrl: 'https://developers.openai.com/codex/cli/', searchDirs: null },
+    cli: { exe: 'codex', binEnv: 'PLEIAD_CODEX_BIN', npmPackage: '@openai/codex', installCommand: CODEX_INSTALL_COMMAND, installUrl: 'https://developers.openai.com/codex/cli/', searchDirs: null },
     idleCompaction: { enabled: false, delayMinutes: 25 },
     rebuildIdleMinutes: 60,
     contextSources: ['codex'],
@@ -86,7 +86,7 @@ export const AGENTS = {
     shortLabel: 'Antigravity',
     brand: { logo: 'antigravity.svg', mark: true },
     cli: {
-      exe: 'agy', binEnv: 'AGENT_HOST_AGY_BIN', npmPackage: null, installUrl: 'https://antigravity.google/docs/cli/install/',
+      exe: 'agy', binEnv: 'PLEIAD_AGY_BIN', npmPackage: null, installUrl: 'https://antigravity.google/docs/cli/install/',
       // Windows の配置先（install.ps1 が `%LOCALAPPDATA%\agy\bin` へ置き、そのあと `agy install` が PATH を書く）。
       // PATH だけを見ていると、入れた直後に「再確認」を押しても未インストールのまま。Unix 版は `$HOME/.local/bin` なので既定の置き場で足りる
       searchDirs: (env) => (env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, 'agy', 'bin')] : []),
@@ -109,7 +109,7 @@ export const AGENTS = {
     shortLabel: 'OpenCode',
     brand: { logo: 'opencode.svg', mark: true },
     cli: {
-      exe: 'opencode', binEnv: 'AGENT_HOST_OPENCODE_BIN', npmPackage: '@opencode/cli', installUrl: 'https://opencode.ai/docs/',
+      exe: 'opencode', binEnv: 'PLEIAD_OPENCODE_BIN', npmPackage: '@opencode/cli', installUrl: 'https://opencode.ai/docs/',
       // 公式のインストーラー（install スクリプト）は `~/.opencode/bin` に置く。npm で入れたものは PATH（npm の置き場）で見つかる
       searchDirs: (env) => [path.join(env.USERPROFILE || env.HOME || '', '.opencode', 'bin')].filter((d) => d.length > '.opencode/bin'.length),
     },
@@ -122,7 +122,7 @@ export const AGENTS = {
     hooksAs: 'claude',
     hooksVia: 'callback',
     hookEvents: null,
-    // bash が裏で起こしたサーバーを待って戻らなくなる（v1.19.3。2026-10-18）ので、既定で ply_shell だけにする
+    // bash が裏で起こしたサーバーを待って戻らなくなる（v1.19.3。2026-10-18）ので、既定で pleiad_shell だけにする
     shellTools: ['bash', 'shell'],
     shellDefault: 'ply',
     contextAt: 'turn',
@@ -133,7 +133,7 @@ export const AGENTS = {
     shortLabel: 'Devin',
     brand: { logo: 'devin.svg', mark: true },
     cli: {
-      exe: 'devin', binEnv: 'AGENT_HOST_DEVIN_BIN', npmPackage: null, installUrl: 'https://docs.devin.ai/cli',
+      exe: 'devin', binEnv: 'PLEIAD_DEVIN_BIN', npmPackage: null, installUrl: 'https://docs.devin.ai/cli',
       // The official Windows installer adds this directory to PATH after installation.
       searchDirs: (env) => (env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, 'devin', 'cli', 'bin')] : []),
     },
@@ -156,7 +156,7 @@ export const AGENTS = {
     shortLabel: 'Grok',
     brand: { logo: 'grok.svg', mark: true },
     cli: {
-      exe: 'grok', binEnv: 'AGENT_HOST_GROK_BIN', npmPackage: '@xai-official/grok', installUrl: 'https://x.ai/cli',
+      exe: 'grok', binEnv: 'PLEIAD_GROK_BIN', npmPackage: '@xai-official/grok', installUrl: 'https://x.ai/cli',
       // 公式のインストーラー（install.ps1 / install.sh）は `~/.grok/bin` に置く。npm で入れたものは PATH で見つかる
       searchDirs: (env) => [path.join(env.USERPROFILE || env.HOME || '', '.grok', 'bin')].filter((d) => d.length > '.grok/bin'.length),
     },
@@ -215,7 +215,7 @@ export const DESCRIPTOR_KEYS = Object.freeze(['module', 'shortLabel', 'brand', '
 /** 能力や契約を定義するエージェント。試験専用の fake は除く。 */
 export const REGISTERABLE_AGENT_IDS = Object.freeze(Object.keys(AGENTS).filter((id) => id !== 'fake'));
 
-/** 通常のホストで AGENT_HOST_BACKENDS を省略したときに登録するエージェント。 */
+/** 通常のホストで PLEIAD_BACKENDS を省略したときに登録するエージェント。 */
 export const DEFAULT_AGENT_IDS = Object.freeze(REGISTERABLE_AGENT_IDS.filter((id) => id !== 'pleiad-agent'));
 
 /**

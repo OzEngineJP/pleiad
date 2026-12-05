@@ -29,7 +29,7 @@ async function until(read, label) {
 try {
   const cwd = await fs.mkdir(path.join(scratch, 'work'), { recursive: true }).then(fs.realpath);
   host = await startServer({ dataDir: path.join(scratch, 'data'), env: {
-    AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', AGENT_HOST_RUNTIME_ROOT: path.join(scratch, 'runtime'),
+    PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'),
   } });
   client = await open({ port: host.port, token: host.token });
   await client.cmd('authLogin', { backend: 'fake' });

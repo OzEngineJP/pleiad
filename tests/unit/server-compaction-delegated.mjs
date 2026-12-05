@@ -42,7 +42,7 @@ async function windows(c, sessionId) {
  * task に base:N を付けると、子の最初の返答が固定の部分 N を出す（core/backends/fake.mjs）
  */
 async function childWindow(c, parent, seen, { task = 'compact-window', cwd } = {}) {
-  const delegate = ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task, ...(cwd ? { cwd } : {}) });
+  const delegate = ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task, ...(cwd ? { cwd } : {}) });
   await parentTurn(c, parent, delegate);
   const row = await pollTask(c, parent, task => !seen.has(task.taskId) && task.sessionId && task.status === 'completed');
   seen.add(row.taskId);
@@ -62,7 +62,7 @@ export default async function (t) {
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ autoCompaction: { enabled: true, minTokens: 150000, delegatedTokens: 180000,
     claude: { enabled: true, delayMinutes: 50 }, codex: { enabled: false, delayMinutes: 25 } } }));
   // 利用者の環境変数が漏れ込まないよう、空文字（= 無いもの）で上書きする
-  const env = { AGENT_HOST_BACKENDS: 'fake', [VARIABLE]: '' };
+  const env = { PLEIAD_BACKENDS: 'fake', [VARIABLE]: '' };
   let server = await startServer({ dataDir, env, timeoutMs: 30_000 });
   let c = await open({ port: server.port, token: server.token, autoAllow: true });
   const seen = new Set();
@@ -90,7 +90,7 @@ export default async function (t) {
       other.window === '193000' && other.row.compaction?.source === 'recent' && other.row.compaction.base === 60000, JSON.stringify(other.row.compaction));
 
     // 最初の子に追加の指示を送る。2 ターン目からは子自身の固定の部分（80000）を使い、直近の値（60000）は使わない
-    await parentTurn(c, parent, ply('ply_task_send', { taskId: first.row.taskId, message: 'compact-window' }));
+    await parentTurn(c, parent, ply('pleiad_task_send', { taskId: first.row.taskId, message: 'compact-window' }));
     const end = Date.now() + 30_000;
     let again = [];
     while (Date.now() < end && (again = await windows(c, first.row.sessionId)).length < 2) await sleep(50);
@@ -126,7 +126,7 @@ export default async function (t) {
   }
 
   // 利用者が同じ環境変数を置いていれば、それを優先して Pleiad は渡さない
-  const userServer = await startServer({ dataDir: path.join(scratch, 'user-data'), env: { AGENT_HOST_BACKENDS: 'fake', [VARIABLE]: '400000' }, timeoutMs: 30_000 });
+  const userServer = await startServer({ dataDir: path.join(scratch, 'user-data'), env: { PLEIAD_BACKENDS: 'fake', [VARIABLE]: '400000' }, timeoutMs: 30_000 });
   const uc = await open({ port: userServer.port, token: userServer.token, autoAllow: true });
   try {
     const userParent = (await uc.runTurn({ prompt: 'echo:first', sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 })).sessionId;

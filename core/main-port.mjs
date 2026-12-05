@@ -10,7 +10,7 @@
 //                         実体の postMessage が false を返したとき（パイプの口が行の上限などで捨てたとき）も false
 //   on / off  'message'（parentPort と同じ { data }）・'connect'・'disconnect'（つながり直し・切れたとき）
 // 実体の port は parentPort と同じ on / postMessage を持つ物なら何でもよい。名前付きパイプの口（core/main-link.mjs。
-// AGENT_HOST_HANDOVER=on のとき）は、connected と、'connect'・'disconnect' を足した同じ形の物で、setMainPortSource で差し込む。
+// PLEIAD_HANDOVER=on のとき）は、connected と、'connect'・'disconnect' を足した同じ形の物で、setMainPortSource で差し込む。
 
 const EVENTS = new Set(['message', 'connect', 'disconnect']);
 // 同じ実体を包む口が複数あっても、実体の購読は出来事ごとに 1 本。最後の受け手が外れたら実体からも外す。

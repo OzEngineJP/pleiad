@@ -30,11 +30,11 @@ export const shellMode = (backend) => {
 /**
  * @param store core/store.mjs（get / setSessionData）
  * @param emit 出来事を全部の接続へ流す（server の emitGlobal）
- * @param timeoutMs 上限。既定 10 分（AGENT_HOST_SHELL_TIMEOUT_MS で短くできる。テスト用）
+ * @param timeoutMs 上限。既定 10 分（PLEIAD_SHELL_TIMEOUT_MS で短くできる。テスト用）
  * @param holder 保持役の口（core/shell-held.mjs の createShellHolder）。無ければ 'host' の行はいつもサーバーの子
  * @param envFor 'host' の行のシェルに足す環境変数（秘密情報と変数）。(run) => Promise<{ NAME: value }>
  */
-export function createShellRuns({ store, emit, timeoutMs = Number(process.env.AGENT_HOST_SHELL_TIMEOUT_MS) || SHELL_TIMEOUT_MS, runHost = runHostShell, holder = null, envFor = async () => ({}) }) {
+export function createShellRuns({ store, emit, timeoutMs = Number(process.env.PLEIAD_SHELL_TIMEOUT_MS) || SHELL_TIMEOUT_MS, runHost = runHostShell, holder = null, envFor = async () => ({}) }) {
   const runs = new Map();          // runId -> 走っている分 { sessionId, runId, command, cwd, at, backend, stdout, stderr, ac, mode, held? }
   const nativeDone = new Map();    // sessionId -> Set<runId>  エージェントが走らせて終わった分（次の発言で「渡した」にする）
   const seen = new Set();          // 受け付けた runId（同じコマンドを 2 度走らせない。プロセスの寿命だけ）

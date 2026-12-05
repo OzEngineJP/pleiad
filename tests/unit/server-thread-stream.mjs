@@ -26,7 +26,7 @@ const until = async (fn, { ms = 20_000, label = '' } = {}) => {
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-thread-stream-')));
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data'), timeoutMs: 60_000 });
   const conns = [];
   const connect = async () => { const c = await open({ port: server.port, token: server.token }); conns.push(c); return c; };
   const runner = await connect();   // 宣言していない接続（今までどおり全部届く）

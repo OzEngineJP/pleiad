@@ -5,7 +5,7 @@
 //   - 殻の画面（mobile/www。ホストの一覧・ペアリング・通知の設定）は、その場の静的サーバーで配り、ネイティブのプラグイン（PleiadRemote）を
 //     ページの中の偽物に差し替える。ホスト名・中継の URL・確認コードは下の DEMO の値
 //   - ホストの画面（web/）は、本物のサーバーを fake バックエンド・一時のデータ置き場・空きポートで立てる（tests/lib/server.mjs）。
-//     会話は下の CONVERSATIONS の台本（AGENT_HOST_FAKE_VOICE_REPLY。本文が when と同じ発言に steps の台本で返す）。LLM は呼ばない。
+//     会話は下の CONVERSATIONS の台本（PLEIAD_FAKE_VOICE_REPLY。本文が when と同じ発言に steps の台本で返す）。LLM は呼ばない。
 //     作業場所は temporary/play-store-demo/<名前>（利用者名を含むパスを写さない）。window.plyRemote を入れて、モバイル版の殻から開いた形にする
 // headless の Chromium（405×720、deviceScaleFactor 8/3）で開き、CDP の Page.captureScreenshot で撮る。前面の窓には触れない。
 import fs from 'node:fs';
@@ -91,7 +91,7 @@ const SHELL_URL = `http://127.0.0.1:${shellServer.address().port}/`;
 
 const server = await startServer({
   // ホームを作り物の置き場にする（新しい会話の既定の場所やパスの表示が、利用者のホームを指さない）
-  env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', AGENT_HOST_FAKE_VOICE_REPLY: replies, USERPROFILE: demoRoot, HOME: demoRoot },
+  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_VOICE_REPLY: replies, USERPROFILE: demoRoot, HOME: demoRoot },
   dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
 });
 const HOST_URL = `http://127.0.0.1:${server.port}/?token=${server.token}`;
@@ -179,7 +179,7 @@ try {
   const remote = ({ hostName, current }) => {
     const status = { state: 'connected', connectedAt: Date.now() };
     window.plyRemote = { hostId: 'demo-host-1', hostName, shell: 'mobile', status: () => status, onStatus() {}, backToHosts() {} };
-    try { localStorage.setItem('agent-host-current', current); } catch {}
+    try { localStorage.setItem('pleiad-current', current); } catch {}
   };
   page = await newPage(remote, { hostName: DEMO.hosts[0].hostName, current: approvalId });
   await page.goto(HOST_URL);

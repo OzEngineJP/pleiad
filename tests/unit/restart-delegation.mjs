@@ -33,7 +33,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-restart-delegation-')));
   const dataDir = path.join(scratch, 'data');
   const root = path.join(scratch, 'runtime');
-  const env = { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_RUNTIME_ROOT: root };
+  const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: root };
   uninstallRestartMode();
   const controller = installRestartMode({ trigger: 'manual' });
   let holderPid = null, server = null, c = null;
@@ -52,7 +52,7 @@ export default async function (t) {
       { text: 'child done' },
     ]);
     const from = c.mark();
-    const turn = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: tool('ply_delegate', { kind: 'mechanical', backend: 'fake', task: childScript }), sessionId: parent }, { ms: WAIT_MS });
+    const turn = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: tool('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: childScript }), sessionId: parent }, { ms: WAIT_MS });
     assert.equal(turn.outcome, 'ok');
     const task = await until(async () => (await c.cmd('agentTasks')).find(row => row.parentSessionId === parent) ?? null, WAIT_MS, '委譲のタスク');
     assert.ok(task.sessionId, '子の会話ができた');

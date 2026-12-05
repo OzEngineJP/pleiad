@@ -24,7 +24,7 @@ import {
   changePlyInstructions,
   normalizePlyInstructions,
   screenState,
-} from '../../core/ply-instructions.mjs';
+} from '../../core/pleiad-instructions.mjs';
 
 export const name = 'context-doc-matrix';
 export const title = 'Stage 2 一覧構築・初回スナップショット・同名Skill優先・Pleiadの指示Grok解放';

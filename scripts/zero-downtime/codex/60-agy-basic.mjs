@@ -1,6 +1,6 @@
 // 項目 3 の土台: agy（ACP。agy acp）を保持役の身代わりで起動し、1 ターンのイベントの形と時間を見る。
 // 実際の LLM を呼ぶ（既定の安いモデル 1 回）。会話は ~/.gemini/antigravity-cli に作られるので、sessionId を最後に表示する。
-// agy は AGENT_HOST_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ）。
+// agy は PLEIAD_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ）。
 import { HolderSim } from './holder-sim.mjs';
 import { Rpc, log, sleep } from './lib.mjs';
 import { agyLaunch, desc, parse, promptParams, replyText, setModel, startSession } from '../agy/acp-probe.mjs';

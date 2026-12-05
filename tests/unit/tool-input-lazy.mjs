@@ -90,11 +90,11 @@ export default withReactHistory(async function (t) {
   const bigPrompt = { prompt: "p".repeat(5000), description: "調査" };
   const exempt = [
     { id: "d1", name: "Task", input: bigPrompt }, { id: "d2", name: "Agent", input: bigPrompt },
-    { id: "d3", name: "mcp__ply_agents__ply_delegate", input: bigPrompt },
+    { id: "d3", name: "mcp__pleiad_agents__pleiad_delegate", input: bigPrompt },
     { name: "Bash", input: { command: bigCommand(9) } }, { id: "", name: "Bash", input: { command: bigCommand(9) } },
     { id: "d4", name: "Bash", input: "文字列の入力 ".repeat(1000) }, { id: "d5", name: "Bash", input: null },
   ];
-  t.ok("運ばないもの: 委譲（サブエージェント・ply_delegate）・id の無い呼び出し・オブジェクトでない入力は全文のまま",
+  t.ok("運ばないもの: 委譲（サブエージェント・pleiad_delegate）・id の無い呼び出し・オブジェクトでない入力は全文のまま",
     stubMessage({ toolCalls: exempt }).toolCalls.every((c, k) => c === exempt[k]));
   t.ok("運ばないもの: 委譲の名前の集合は発言の backend ごとに引く関数でも渡せる（その集合に入る名前は全文）",
     stubMessage({ backend: "codex", toolCalls: [{ id: "c9", name: "collabAgentToolCall", input: { prompt: "q".repeat(5000) } }] }, (b) => new Set([b === "codex" ? "collabAgentToolCall" : "-"])).toolCalls[0].lazyInput === undefined);

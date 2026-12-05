@@ -46,7 +46,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     if (!state) return;
     const key = noticeKey(state);
     deferred.add(key);
-    writeFlag(`ply-update-deferred:${key}`, 'yes');
+    writeFlag(`pleiad-update-deferred:${key}`, 'yes');
     publish();
     focusSettings();
   }
@@ -56,11 +56,11 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     const { applying, downloading, progressing, progress, stage } = updateProgress(state, installing, t);
     lock(applying);
     hasUpdate(['available', 'downloaded'].includes(state.phase));
-    const show = Boolean(state.notice && (shownNotice === state.version || readFlag('ply-update-notice') !== state.version));
-    if (show) { shownNotice = state.version; writeFlag('ply-update-notice', state.version); }
+    const show = Boolean(state.notice && (shownNotice === state.version || readFlag('pleiad-update-notice') !== state.version));
+    if (show) { shownNotice = state.version; writeFlag('pleiad-update-notice', state.version); }
     const ready = state.phase === 'downloaded';
     const key = noticeKey(state);
-    const postponed = deferred.has(key) || readFlag(`ply-update-deferred:${key}`) === 'yes';
+    const postponed = deferred.has(key) || readFlag(`pleiad-update-deferred:${key}`) === 'yes';
     const visible = !pageOpen && state.enabled && Boolean(state.target)
       && (progressing || (!postponed && (ready || (state.phase === 'available' && !state.autoDownload))));
     const text = progressing ? `Pleiad ${state.target} · ${stage}`

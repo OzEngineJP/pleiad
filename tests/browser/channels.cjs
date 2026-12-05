@@ -1,6 +1,6 @@
 // playwright-cli run-code --filename=tests/browser/channels.cjs
 // チャンネルの流れ（docs/design-system.md「チャンネルの流れ」、モック 02）: 投稿・リアクションの付け外し・@ の補完と提案・スレッドの要約の行・出来事での更新・メモと設定・360 幅。
-// Open an isolated AGENT_HOST_BACKENDS=fake server first (port 7433, token channels-test). Never run against live data.
+// Open an isolated PLEIAD_BACKENDS=fake server first (port 7433, token channels-test). Never run against live data.
 // 書き込みは本物のサーバー（channels.create / post / react / update）を通す。bot の定義（bots.list）はまだ本物の操作が無い版でも動くよう、ページの中で答える。
 // bot の投稿・リアクション・スレッドの状態は、サーバーから届く形の出来事（channelPost ほか）をページの WebSocket へ流して確かめる（人は bot の名前で書けないため）。
 // 狭い幅（360px）の画面は新しいセッションの + が引き出しの中なので、広い幅で作ってから setViewportSize で狭める。

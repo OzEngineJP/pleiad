@@ -1,4 +1,4 @@
-// Claude / Codex の設定にある MCP 登録を、1 回の操作で Pleiad の登録（core/ply-mcp.mjs）として取り込む。
+// Claude / Codex の設定にある MCP 登録を、1 回の操作で Pleiad の登録（core/pleiad-mcp.mjs）として取り込む。
 //
 // 取り込むのは「どこへ・どうつなぐか」だけ: URL・コマンド・ヘッダー名・env のキー、Claude の `oauth`（clientId・callbackPort）、
 // Codex の `scopes`・`oauth_resource`・`bearer_token_env_var`・`env_http_headers` など。
@@ -13,7 +13,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FORBIDDEN_HEADERS } from './ply-mcp.mjs';
+import { FORBIDDEN_HEADERS } from './pleiad-mcp.mjs';
 import { pathKey } from './context-settings.mjs';
 import { t } from './i18n.mjs';
 
@@ -179,7 +179,7 @@ async function claudeLocal(home, cwd, name) {
  * @param {Array<{ format: 'claude'|'codex', scope: 'user'|'directory'|'local', cwd?: string, name: string, as?: string, auth?: string }>} o.items
  * @param {boolean} [o.includeSecrets] ヘッダーの値・env の値・bearer を写すか（既定は写さない）
  * @param {ReturnType<import('./mcp-config.mjs').createMcpConfig>} o.mcpConfig
- * @param {ReturnType<import('./ply-mcp.mjs').createPlyMcp>} o.plyMcp
+ * @param {ReturnType<import('./pleiad-mcp.mjs').createPlyMcp>} o.plyMcp
  * @param {(definition: object) => Promise<{ oauth: boolean }>} [o.detect] 認証の手がかりが無い HTTP の MCP に 1 回つないで OAuth か見る
  */
 export async function importNativeMcp({ items, includeSecrets = false, mcpConfig, plyMcp, detect, env = process.env, home = os.homedir() }) {

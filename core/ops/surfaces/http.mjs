@@ -30,7 +30,7 @@ export function createOpsHttp({ registry, authenticate, depsFor, serverLocale })
     }
     const asked = String(req.headers['x-pleiad-locale'] ?? '').toLowerCase();
     const locale = auth.locale ?? (asked === 'ja' || asked === 'en' ? asked : serverLocale());
-    // pleiad mcp だけが MCP の面を名乗れる。会話に束縛された接続は CLI のまま（会話の中には束縛した HTTP の ply_control を渡す）
+    // pleiad mcp だけが MCP の面を名乗れる。会話に束縛された接続は CLI のまま（会話の中には束縛した HTTP の pleiad_control を渡す）
     const stdio = !auth.owner && (url.pathname === OPS_PATH ? url.searchParams.get('surface') === 'mcp' : req.headers['x-pleiad-via'] === 'mcp-stdio');
     const via = stdio ? 'mcp-stdio' : 'cli';
 

@@ -384,7 +384,7 @@ if (require.main === module) {
     console.log('Starting test server...');
     const server = await startServer({
       dataDir: scratch,
-      env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' },
+      env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' },
     });
 
     const url = `http://127.0.0.1:${server.port}/?token=${encodeURIComponent(server.token)}`;

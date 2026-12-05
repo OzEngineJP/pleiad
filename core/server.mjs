@@ -1,4 +1,4 @@
-// 先頭に置く: AGENT_HOST_SERVER_LOG があれば、他のモジュールの読み込みの失敗も含めて出力をファイルへ向ける（stdio の無い起動）
+// 先頭に置く: PLEIAD_SERVER_LOG があれば、他のモジュールの読み込みの失敗も含めて出力をファイルへ向ける（stdio の無い起動）
 import './server-log-boot.mjs';
 import { createLoadTiming } from './load-timing.mjs';
 import { createSlowLog } from './slow-log.mjs';
@@ -108,7 +108,7 @@ import { shouldMarkUsageExpired } from './backends/claude-usage.mjs';
 import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
 import { acceptsPlyContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
-import { AGENTS as INSTRUCTION_AGENTS, changePlyInstructions, normalizePlyInstructions, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './ply-instructions.mjs';
+import { AGENTS as INSTRUCTION_AGENTS, changePlyInstructions, normalizePlyInstructions, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
 import { DEFAULT_OWNERS, ROOT_KINDS, containsPath, normalizeKind, pathKey, pruneInherited, resolveConfig, scanDirectory, setKindValue } from './context-settings.mjs';
 import { DOC_KINDS, WORKSPACE_SUMMARY_KEY, createContextAgents, pathIsGone, resolveEffectiveDocSource } from './context-agents.mjs';
 import { createMcpWas } from './context-mcp-was.mjs';
@@ -131,7 +131,7 @@ import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
 import { createAgentAccountManager } from './agent-account-manager.mjs';
-import { createPlyMcp } from './ply-mcp.mjs';
+import { createPlyMcp } from './pleiad-mcp.mjs';
 import { contractEmit, gateRunArgs } from './backends/contract.mjs';
 import { opencodeRelay, OPENCODE_RELAY_PATH } from './opencode-relay.mjs';
 import { redactForPeer } from './redact.mjs';
@@ -158,7 +158,7 @@ import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, c
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
-import { createPlyHooks } from './ply-hooks.mjs';
+import { createPlyHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
@@ -243,7 +243,7 @@ import { isReviewMode, prepareReviewHost, reviewWorkDir, commandAllowed } from '
 import { startReviewPlusLogin } from './review-plus-login.mjs';
 import { onExit, holderRootFor } from './process.mjs';
 
-// main が起動の時にだけ渡す変数（AGENT_HOST_HANDOVER・PORT・RUNTIME_KEY・SERVER_LOG など。core/boot-env.mjs）を写して process.env から外す。
+// main が起動の時にだけ渡す変数（PLEIAD_HANDOVER・PORT・RUNTIME_KEY・SERVER_LOG など。core/boot-env.mjs）を写して process.env から外す。
 // 子（エージェントの CLI・`!` の行・MCP）は process.env を継ぐので、どれを起こすより前に外す。以後の読み出しはこの写しから。
 // 読み込みの間に読むもの（core/server-log-boot.mjs の出力の向け先・core/i18n.mjs の最初の言語）は、ここより前なので今のまま
 const BOOT_ENV = takeBootEnv(process.env);
@@ -287,8 +287,8 @@ function noteAuth(id, status) {
 const STARTED_BY_MAIN = Boolean(handoverEnabled(BOOT_ENV) || process.parentPort);
 // 版ごとの実行場所で走っているなら、その版を使っている印を付ける（desktop/runtime.cjs の掃除がこの版を消さない。core/runtime-use.mjs）。
 // 外す関数は捨てる: プロセスの exit で外れる（落ちたときは OS が外す）
-if (BOOT_ENV.AGENT_HOST_RUNTIME_ROOT && BOOT_ENV.AGENT_HOST_RUNTIME_KEY) markRuntimeInUse({ root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY });
-// 審査モード（AGENT_HOST_REVIEW=1）: fake だけ・審査用の置き場でなければ、データ置き場に触れる前に起動を止める（core/review-mode.mjs）
+if (BOOT_ENV.PLEIAD_RUNTIME_ROOT && BOOT_ENV.PLEIAD_RUNTIME_KEY) markRuntimeInUse({ root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY });
+// 審査モード（PLEIAD_REVIEW=1）: fake だけ・審査用の置き場でなければ、データ置き場に触れる前に起動を止める（core/review-mode.mjs）
 if (isReviewMode()) prepareReviewHost({ dataDir: store.dataDir, backendIds: listBackends().map((b) => b.id) });
 // 起動の段ごとの時刻（プロセスの始まりからの ms）。announce で 1 行にして server.log に残す。
 // 起動が遅いとき（main は 60 秒で「まだ起動中」を出す。desktop/boot-wait.cjs）、どの段に掛かったかを後から読めるように
@@ -329,7 +329,7 @@ const APP_VERSION = JSON.parse(await fs.readFile(path.join(HERE, '..', 'package.
 // 版を見分けるビルドの短いハッシュ（実行場所の木・配布物なら有る。開発のリポジトリは null）。ready に載せ、版が変わった画面を読み直させる（docs/specs/desktop.md）
 const BUILD = readBuildInfo(path.join(HERE, '..')).build;
 // main への口（core/main-port.mjs）。main の下でない起動（npm start）では、口を受け取る機能は null で無効になる。
-// AGENT_HOST_HANDOVER=on で utilityProcess の下でない起動は、名前付きパイプの口（core/main-link.mjs）を main への口にする
+// PLEIAD_HANDOVER=on で utilityProcess の下でない起動は、名前付きパイプの口（core/main-link.mjs）を main への口にする
 const mainLink = handoverEnabled(BOOT_ENV) && !process.parentPort ? createMainLink({ dataDir: store.dataDir, appVersion: APP_VERSION,
   log: line => console.log(`  [main-link] ${line}`) }) : null;
 if (mainLink) setMainPortSource(mainLink.port);
@@ -343,12 +343,12 @@ const screencastClients = new WeakMap();   // ws -> 映像の hub（core/browser
 // エージェントのブラウザー（PC の Chrome）への接続 1 本（core/chrome/connection.mjs）。デスクトップ版だけ。OS ごとの層は main（desktop/chrome-os）
 const chromeLocate = chromeHomes()[0] ?? null;
 const chromeOs = hostedPort ? parentPortChromeOs(hostedPort) : null;
-// Chrome への ws を持つ接続の子（保持役の子。更新のサーバー・main の入れ替わりを越えて接続を保つ）。AGENT_HOST_CHROME_LINK=off・実行場所の置き場が無い・つなげないときは、このプロセスの中の ws
+// Chrome への ws を持つ接続の子（保持役の子。更新のサーバー・main の入れ替わりを越えて接続を保つ）。PLEIAD_CHROME_LINK=off・実行場所の置き場が無い・つなげないときは、このプロセスの中の ws
 let chromeHolder = null;   // 保持役への口（接続の子を起こしたとき。終わるときに保持役ごと終わらせる）
-const chromeLink = chromeOs && chromeLinkEnabled({ runtimeRoot: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, handover: handoverEnabled(BOOT_ENV), bootValue: BOOT_ENV.AGENT_HOST_CHROME_LINK })
-  ? await holderLink({ dataDir: store.dataDir, root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY ?? '', appVersion: APP_VERSION })
+const chromeLink = chromeOs && chromeLinkEnabled({ runtimeRoot: BOOT_ENV.PLEIAD_RUNTIME_ROOT, handover: handoverEnabled(BOOT_ENV), bootValue: BOOT_ENV.PLEIAD_CHROME_LINK })
+  ? await holderLink({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION })
     .then(holder => { chromeHolder = holder; return holder; })
-    .then(holder => openChromeLink({ holder, runtimeRoot: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, runtimeKey: BOOT_ENV.AGENT_HOST_RUNTIME_KEY ?? '', log: line => console.log(`  ${line}`),
+    .then(holder => openChromeLink({ holder, runtimeRoot: BOOT_ENV.PLEIAD_RUNTIME_ROOT, runtimeKey: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', log: line => console.log(`  ${line}`),
       onGone: () => console.log('  chrome-link: the connection child went away; Chrome is reached from this process') }))
     .catch(error => { console.error('  chrome-link: not available:', String(error?.code ?? error?.message ?? error)); return null; })
   : null;
@@ -453,10 +453,10 @@ delete process.env.AGENT_BROWSER_SESSION;
 addCliToPath(process.env);
 // このサーバーが起動した時刻。ready で配る。画面は、これより前の更新による中断だけを「更新の後」とみなす（web/interrupt.mjs の updateInterrupted）
 const SERVER_STARTED_AT = Date.now();
-const WEB = process.env.AGENT_HOST_WEB_DIR
-  ? path.resolve(process.env.AGENT_HOST_WEB_DIR) : path.join(HERE, "..", "web");
+const WEB = process.env.PLEIAD_WEB_DIR
+  ? path.resolve(process.env.PLEIAD_WEB_DIR) : path.join(HERE, "..", "web");
 // 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md「多言語対応」）。
-// main が渡した OS の言語（AGENT_HOST_SYSTEM_LOCALE）は process.env から外したので、写しを重ねて見る
+// main が渡した OS の言語（PLEIAD_SYSTEM_LOCALE）は process.env から外したので、写しを重ねて見る
 const localeEnv = () => ({ ...process.env, ...BOOT_ENV });
 let locale = localeInfo(await store.getPrefs(), localeEnv());
 setLocale(locale.lang);
@@ -480,7 +480,7 @@ import { createShellRuns, shellMode } from './shell-runs.mjs';
 import { createSessionCommands } from './session-commands.mjs';
 import { createShellBridge, SHELL_MCP_PATH } from './shell-bridge.mjs';
 import { createShellHolder } from './shell-held.mjs';
-import { createPlyShellHolder } from './ply-shell-held.mjs';
+import { createPlyShellHolder } from './pleiad-shell-held.mjs';
 import { createHostSessionSearch } from './session-search-host.mjs';
 import { INDEX_FILE as SEARCH_INDEX_FILE } from './session-search-index.mjs';
 import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptionNote, heldNoticeNote, settingsResumePrompt } from './interrupt-stops.mjs';
@@ -508,9 +508,9 @@ import { COMMON_HEADERS, sendStatus } from './page-listener.mjs';
 
 // /tool-input の返事（数 MiB の入力）を縮める
 const gzipAsync = promisify(gzipCallback);
-const PORT =Number(BOOT_ENV.AGENT_HOST_PORT ?? 7420);
-const HOST = BOOT_ENV.AGENT_HOST_BIND ?? "127.0.0.1";
-const TOKEN = BOOT_ENV.AGENT_HOST_TOKEN ?? crypto.randomBytes(16).toString("hex");
+const PORT =Number(BOOT_ENV.PLEIAD_PORT ?? 7420);
+const HOST = BOOT_ENV.PLEIAD_BIND ?? "127.0.0.1";
+const TOKEN = BOOT_ENV.PLEIAD_TOKEN ?? crypto.randomBytes(16).toString("hex");
 
 const NL = String.fromCharCode(10);
 const switching = new Set();
@@ -518,7 +518,7 @@ const switching = new Set();
 const lastAutoCompaction = new Map();
 const forking = new Set(); // Separate ownership: a running turn retains its own lock.
 const settingsWrites = new Map();
-const COOKIE_NAME = "agent_host_token";
+const COOKIE_NAME = "pleiad_token";
 // ページからの頼みの検査と、テーマ・言語のページへの知らせ。下で作る（savePref が先に呼ばれても困らないよう let で置く）
 let pageRequests = null;
 // 既定のブラウザーでフォルダーのページを開くときの 1 回だけの入場券（core/page-tickets.mjs）
@@ -548,7 +548,7 @@ const attachUploads = createFolderUploads({ root: UPLOAD_DIR, limits: { files: 1
 const attachPending = new Map();   // uploadId -> { file: 置き場の中の最終のパス, mime }
 // 手元のフォルダーを送る口（upload* コマンド、docs/specs/remote-relay.md）。置き場の既定は ~/Pleiad/uploads（作業フォルダーになるので見える場所）。
 // 7 日触られていない途中のものは起動時と 1 日ごとに捨てる
-const folderUploads = createFolderUploads({ root: process.env.AGENT_HOST_FOLDER_UPLOADS || undefined });
+const folderUploads = createFolderUploads({ root: process.env.PLEIAD_FOLDER_UPLOADS || undefined });
 folderUploads.sweep().catch(() => {});
 attachUploads.sweep().catch(() => {});
 setInterval(() => { folderUploads.sweep().catch(() => {}); attachUploads.sweep().catch(() => {}); }, 24 * 60 * 60_000).unref();
@@ -578,7 +578,7 @@ function attachTarget(sessionId, name) {
   return { bucket, dir: path.join(UPLOAD_DIR, bucket), rel: `${stamp}_${safe}` };
 }
 // 貼り付けた HTML の画像を取りに行く口（core/image-import.mjs）。置き場と名前の決め方は添付と同じ。
-// 本番では公開アドレスの https だけ。テスト専用の緩め: バックエンドが fake だけのときに限り、AGENT_HOST_IMAGE_IMPORT_TEST_ORIGIN=<http://127.0.0.1:ポート>
+// 本番では公開アドレスの https だけ。テスト専用の緩め: バックエンドが fake だけのときに限り、PLEIAD_TEST_IMAGE_IMPORT_ORIGIN=<http://127.0.0.1:ポート>
 // （ホストがループバックのものだけ有効）を渡すと、検査をやめ、どの https の URL も、パスと問い合わせだけを残してそのテスト用サーバーへ向ける
 // （本物の外へは出ない。ブラウザーでの確認用。testImportOrigin）
 const imageImportTestOrigin = testImportOrigin();
@@ -620,9 +620,9 @@ const claudeAccountConnectors = createClaudeConnectorsWiring({
     try { exe = claudeExecutable(); } catch { /* 入っていない。版は null になり、オンは止まる */ }
     return { cli: exe ? await cliVersion(exe) : null, sdk: claudeSdkVersion() };
   },
-  // 試験用: AGENT_HOST_FAKE_OWN_DIR_LOGIN=file は、macOS でもキーチェーンを見ず、専用フォルダの .credentials.json の有無でログインを見る
+  // 試験用: PLEIAD_FAKE_OWN_DIR_LOGIN=file は、macOS でもキーチェーンを見ず、専用フォルダの .credentials.json の有無でログインを見る
   // （CI の Mac には本物のログインが無い。キーチェーンの扱いそのものは claude-own-dir・claude-connectors-auth の偽の security で確かめる）
-  ...(process.env.AGENT_HOST_FAKE_OWN_DIR_LOGIN === 'file' ? { loginPresent: dir => claudeLoginPresent(dir, { platform: 'linux' }) } : {}),
+  ...(process.env.PLEIAD_FAKE_OWN_DIR_LOGIN === 'file' ? { loginPresent: dir => claudeLoginPresent(dir, { platform: 'linux' }) } : {}),
 });
 const claudeConnectorsCache = createClaudeConnectorsCache({ dataDir: store.dataDir });
 async function markConnectorsLoginExpired(accountId, reason) {
@@ -1214,8 +1214,8 @@ const pushNotifier = createPushNotifier({
   onSent: (deviceId, at) => remote.markNotified(deviceId, at),
   log: line => console.log(`  ${line}`),
   // 試験で待たずに済むよう、短いターンの下限だけ環境変数で変えられる（既定 30 秒）
-  shortTurnMs: Number.isFinite(Number(process.env.AGENT_HOST_NOTIFY_MIN_TURN_MS)) && process.env.AGENT_HOST_NOTIFY_MIN_TURN_MS !== undefined
-    ? Number(process.env.AGENT_HOST_NOTIFY_MIN_TURN_MS) : undefined,
+  shortTurnMs: Number.isFinite(Number(process.env.PLEIAD_NOTIFY_MIN_TURN_MS)) && process.env.PLEIAD_NOTIFY_MIN_TURN_MS !== undefined
+    ? Number(process.env.PLEIAD_NOTIFY_MIN_TURN_MS) : undefined,
 });
 // 通知の一覧（ベルのボタン）。DB の notifications 表。書く側は core/notification-sources.mjs（ターンの完了・承認・チャンネルの出来事から行を作る）。
 // 件数が変わったら notificationsChanged を全画面へ（リモートの端末にも届く）
@@ -1311,7 +1311,7 @@ const contextSession = createContextSession({ store, snapshots: CONTEXT_SNAPSHOT
 const mcpConfig = createMcpConfig();
 // Hooks（各エージェントの元の設定ファイル。core/hooks-config.mjs）。読むのと、利用者が明示した編集だけ
 const hooksConfig = createHooksConfig();
-// Pleiad 自身の Hooks の登録と、Hooks の担当（<data>/hooks.json。core/ply-hooks.mjs）
+// Pleiad 自身の Hooks の登録と、Hooks の担当（<data>/hooks.json。core/pleiad-hooks.mjs）
 const plyHooks = createPlyHooks(store.dataDir);
 // Hooks × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs）。在れば担当の 2 択の代わりにこれでターンの Hooks を決める
 // Codex の信頼は一覧のときだけ app-server で重ねる（ターンの直前には確かめない）
@@ -1394,7 +1394,7 @@ const peerRejection = r => ({
 // 子の worktree の 1 行（ブランチの差とファイル数もここに入る）。分けていない子には何も足さない
 // （同じ作業場所の別の会話のコミットまで混ざるため、「変更: … N ファイル」の行は出さない）
 const workspaceNotice = (lng, task) => (task.worktree ? workspaceLine(lng, task.worktree, task.workspace) + '\n' : '');
-// 完了通知に載せる拒否の件数（先頭から）。全件は ply_task_status の rejections で読む
+// 完了通知に載せる拒否の件数（先頭から）。全件は pleiad_task_status の rejections で読む
 const NOTICE_REJECTIONS = 3;
 function rejectionNotice(lng, list) {
   if (!Array.isArray(list) || !list.length) return '';
@@ -1416,7 +1416,7 @@ function backgroundOutput(file, at = Date.now()) {
 }
 // backgroundWaiting と、リモートの依頼元への telemetry に載せる形。出力ファイルのパスは載せず、派生値（output）だけ
 const waitingBackground = x => { const output = backgroundOutput(x.outputFile); return { ...peerBackground(x), ...(output ? { output } : {}) }; };
-// 裏待ちの最初の知らせに載せる子の返答の上限（全文は完了通知と ply_task_status で渡る）
+// 裏待ちの最初の知らせに載せる子の返答の上限（全文は完了通知と pleiad_task_status で渡る）
 const BACKGROUND_REPLY_MAX = 4000;
 const delegatedNoticeTitle = task => task.host ? `${task.title || task.taskId} ⇄ ${task.host.name}` : task.title;
 // 出力の様子は、リモートのホストから来た分（hostBackground）も同じ形で読む。数でなければ載せない
@@ -1438,34 +1438,34 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   const turn = runtime.turns.get(owner);
   const lng = turn?.agentLocale ?? locale;
   if (!turn || turn.ac.signal.aborted) throw new Error(agentT(lng, 'delegation.notRunning'));
-  if (!(name === 'ply_delegate' && args.host !== undefined)) assertBackendAllowed(args.backend);
+  if (!(name === 'pleiad_delegate' && args.host !== undefined)) assertBackendAllowed(args.backend);
   // 使用枠は読むだけなので、読み取り・計画モードでも答える。providerUsage と同じキャッシュを通す
-  if (name === 'ply_usage') return agentUsage({ backend: args.backend, list: listBackends, get: getBackend, read: providerQuota, locale: lng,
+  if (name === 'pleiad_usage') return agentUsage({ backend: args.backend, list: listBackends, get: getBackend, read: providerQuota, locale: lng,
     latest: b => quotaStore.get(b.id),
     accounts: async b => accountRows(b), held: b => heldSlots(b.id), inTiers: b => tierAccounts(routingSettingsCache, b.id), endpoints: usageEndpoints });
   const mutation = DELEGATING_TOOLS.includes(name);
   if (mutation && !canDelegate(turn.backend.modes()[turn.info.mode])) throw new Error(agentT(lng, 'delegation.readOnly'));
-  // リモートのホストへ任せる（ply_delegate の host と、写しの行があるタスクへの ply_task_*。docs/specs/host.md「リモートのホストへ任せる」）
-  // account はこの PC に登録した Claude のアカウント（ply_usage の名前）なので、ホストへは渡さない（ホストのアカウントは別）
-  if (name === 'ply_delegate' && args.host !== undefined) {
+  // リモートのホストへ任せる（pleiad_delegate の host と、写しの行があるタスクへの pleiad_task_*。docs/specs/host.md「リモートのホストへ任せる」）
+  // account はこの PC に登録した Claude のアカウント（pleiad_usage の名前）なので、ホストへは渡さない（ホストのアカウントは別）
+  if (name === 'pleiad_delegate' && args.host !== undefined) {
     if (args.account !== undefined) throw new Error(agentT(lng, 'delegation.remote.accountUnsupported'));
     // 互換の接続先もこの PC に登録したもの（ホストの接続先は別）
     if (args.endpoint !== undefined) throw new Error(agentT(lng, 'delegation.remote.endpointUnsupported'));
     return callRemoteDelegate(owner, turn, args, lng);
   }
-  if (name.startsWith('ply_task_') && name !== 'ply_task_list' && agentTasks.get(String(args.taskId ?? ''))?.host) {
+  if (name.startsWith('pleiad_task_') && name !== 'pleiad_task_list' && agentTasks.get(String(args.taskId ?? ''))?.host) {
     return remoteDelegation.taskCall({ owner, turn, name, args, signal: turn.ac.signal, lng });
   }
-  // 一覧のホストのタスクの行は、ply_task_status と同じ形（host は名前）にする
-  if (name === 'ply_task_list') return remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng));
+  // 一覧のホストのタスクの行は、pleiad_task_status と同じ形（host は名前）にする
+  if (name === 'pleiad_task_list') return remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng));
   // 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
-  if (name === 'ply_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'));
-  // ply_task_send の backend・model・effortと account。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
-  let settings = name === 'ply_task_send' && TASK_SETTINGS.some(k => args[k] !== undefined) ? await taskSettingsPlan(owner, args, lng, turn) : null;
+  if (name === 'pleiad_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'));
+  // pleiad_task_send の backend・model・effortと account。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
+  let settings = name === 'pleiad_task_send' && TASK_SETTINGS.some(k => args[k] !== undefined) ? await taskSettingsPlan(owner, args, lng, turn) : null;
   // 子の承認モードは「親の強さまで継ぐ、それを超えない」（core/modes.mjs）。
   // 決めるのはここだけ。prepare は決まった結果をそのまま使う（同じ判定を二度しない）。
-  const child = name === 'ply_delegate' ? getBackend(args.backend) : settings?.switching ? settings.target : null;
+  const child = name === 'pleiad_delegate' ? getBackend(args.backend) : settings?.switching ? settings.target : null;
   // 子の設定を替えるときは、子の今の強さも上限にした判定（taskSettingsPlan の decided）
   const decided = settings ? settings.decided : child ? resolveDelegatedMode({ parentMode: turn.info.mode, parentModes: turn.backend.modes(), childModes: child.modes() }) : null;
   // MCP のツール呼び出しを自前の承認に通さないエージェント（Codex）の親では、確認なしの承認モードのほかは、
@@ -1484,7 +1484,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     }
   }
   // ユーザーが worktree を指示した isolate: true の場合だけ、子の worktree を作る。
-  if (name === 'ply_delegate') {
+  if (name === 'pleiad_delegate') {
     if (args.isolate !== undefined && typeof args.isolate !== 'boolean') throw new Error(agentT(lng, 'tasks.isolateInvalid'));
     const childCwd = path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.');
     const verdict = await worktreeHost.decideIsolation({ cwd: childCwd, isolate: args.isolate });
@@ -1493,12 +1493,12 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   if (settings) return applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal });
   const result = await agentTasks.call(owner, name, decided?.mode ? { ...args, mode: decided.mode } : args, turn.ac.signal, lng);
   // 子が使い始めるので、振り分けに使う使用量を取り直しておく（待たない）
-  if (name === 'ply_delegate' && routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
-  return name === 'ply_delegate' ? delegateReply(result) : result;
+  if (name === 'pleiad_delegate' && routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
+  return name === 'pleiad_delegate' ? delegateReply(result) : result;
 }
 
 /**
- * ply_delegate { host }（端末のデスクトップ版の AI からホストの Pleiad へ。core/remote-delegation.mjs）。手元の委譲と同じ関門を通る:
+ * pleiad_delegate { host }（端末のデスクトップ版の AI からホストの Pleiad へ。core/remote-delegation.mjs）。手元の委譲と同じ関門を通る:
  * 読み取り・計画モードの会話は断る（上）・MCP の承認を聞かないエージェント（Codex）の親は確認なしの承認モードのほかでは呼び出し自体を確かめる・承認モードの引き上げが要るときは、ホストが計画を返し、
  * 依頼元の会話で 1 回だけ確かめる。ホストに任された会話（とその子孫）からも、さらにホストへ任せられる（2026-10-09 に禁止を外した）
  */
@@ -1518,22 +1518,22 @@ async function callRemoteDelegate(owner, turn, args, lng) {
     throw error;
   }
   if (mcpApprovalByHost(turn.backend, turn.info.mode)) {
-    const answer = await askPermission({ toolName: 'ply_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng });
+    const answer = await askPermission({ toolName: 'pleiad_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng });
     if (!answer.allow) throw new Error(agentT(lng, 'delegation.denied'));
   }
   return remoteDelegation.delegate({
     owner, turn, args, lng, signal: turn.ac.signal,
-    askPermission: ({ plan, host }) => askPermission({ toolName: 'ply_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng,
+    askPermission: ({ plan, host }) => askPermission({ toolName: 'pleiad_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng,
       title: t('permission.delegateEscalationHost', { host, agent: plan.agent, mode: plan.mode, modeId: plan.modeId }) }),
   });
 }
 
-// ---- 委譲した子の設定を親が替える（ply_task_send の backend・model・effort・account。docs/specs/host.md「ツール」）
+// ---- 委譲した子の設定を親が替える（pleiad_task_send の backend・model・effort・account。docs/specs/host.md「ツール」）
 const TASK_SETTINGS = ['backend', 'model', 'effort', 'account'];
 
 /**
- * 依頼元の AI が書いた Claude のアカウント（ply_delegate・ply_task_send の account）を内部の値に直して確かめる。
- * 書ける名前は ply_usage の account: 'login'（ログイン中のアカウント。内部は ''）か、登録したアカウントの id。
+ * 依頼元の AI が書いた Claude のアカウント（pleiad_delegate・pleiad_task_send の account）を内部の値に直して確かめる。
+ * 書ける名前は pleiad_usage の account: 'login'（ログイン中のアカウント。内部は ''）か、登録したアカウントの id。
  * 断るのは、登録に無い・ログインが無い（子を走らせられない）ときだけ。使用枠が満杯と分かっていても先回りして断らない（
  * 実際に断られたら、その枠が止まったと記録して引き継ぐ）。黙ってほかのアカウントに落とさない。
  * 返すのは { account（内部の値）, label（伏せた見出し） }
@@ -1549,7 +1549,7 @@ async function requestedAccount(name, lng, backend = getBackend('claude')) {
   return { account: id, label: await accountLabelOf(id, accounts) };
 }
 /**
- * 依頼元の AI が書いた互換の接続先（ply_delegate の endpoint。接続先の id か名前）を確かめる。
+ * 依頼元の AI が書いた互換の接続先（pleiad_delegate の endpoint。接続先の id か名前）を確かめる。
  * backendId（書いた backend）があれば、そのエージェントの接続先から先に引く。断るのは、登録に無い・名前が 2 つ以上に当たる・
  * 別のエージェントの接続先・確認に失敗している・キーを読めないとき。黙って公式に落とさない。
  * 返すのは { endpoint（id）, label（名前）, agent }
@@ -1579,9 +1579,9 @@ async function requestedEndpoint(ref, lng, backendId) {
 async function routingEndpoints(extra = []) {
   return compatEndpoints.routingStates([...tierEndpoints(routingSettingsCache), ...extra]).catch(() => []);
 }
-/** ply_usage の endpoints の上限（OpenRouter のように数百のモデルを持つ接続先で、返り値を膨らませない） */
+/** pleiad_usage の endpoints の上限（OpenRouter のように数百のモデルを持つ接続先で、返り値を膨らませない） */
 const USAGE_ENDPOINT_MODELS = 20;
-/** ply_usage のエージェントの互換の接続先。キーの値は持たない。models はメインのモデルを先頭に USAGE_ENDPOINT_MODELS 件まで */
+/** pleiad_usage のエージェントの互換の接続先。キーの値は持たない。models はメインのモデルを先頭に USAGE_ENDPOINT_MODELS 件まで */
 async function usageEndpoints(b) {
   if (!endpointCapable(b)) return [];
   const { endpoints = [] } = await compatEndpoints.list(b.id);
@@ -1602,7 +1602,7 @@ async function accountLabelOf(id, accounts) {
   return row ? maskEmail(row.name) : null;
 }
 /**
- * アカウントを書かない固定の委譲（と ply_task_send でエージェントを替えるとき）のアカウント。
+ * アカウントを書かない固定の委譲（と pleiad_task_send でエージェントを替えるとき）のアカウント。
  * アカウントを登録したエージェントでは、段ごとの候補に入っているアカウントだけを使う: 継ぐアカウント（wanted）が入っていればそれ、
  * 入っていなければ入っているものの中から使用量で選ぶ。1 つも入っていなければ断る（自動の選択で頼むように返す。
  * 自動の選択が無効なら頼めないので、ほかの backend で頼み直すかユーザーに確かめるように返す）。
@@ -1623,7 +1623,7 @@ const childStarting = sessionId => forking.has(sessionId) || (switching.has(sess
  * 替える内容を確かめて決める（まだ何も変えない）。断る理由はすべてここで見る: 自分が委譲した子か・止めている途中か・
  * 子のターンが始まるところか・message の形・モデルが子の作業場所の一覧にあるか・使用枠が満杯か・思考の強さを選べるか。
  * エージェントを替えるときの子の承認モードもここで決める（親の強さと、子の今の強さの弱い方まで。decided）。
- * 接続先は ply_delegate と同じ規則（自動・人が選んだ委譲先なら公式、固定なら親の会話から継ぐ）。アカウントは account を書いたときだけ替え
+ * 接続先は pleiad_delegate と同じ規則（自動・人が選んだ委譲先なら公式、固定なら親の会話から継ぐ）。アカウントは account を書いたときだけ替え
  * （登録した中から。requestedAccount で確かめる）、そのときは公式で走らせる（互換の接続先は Claude のアカウントを使わない）。
  * key は計画の元にした状態（承認カードを待つ間に変わったかを見る）
  */
@@ -1699,7 +1699,7 @@ async function taskSettingsPlan(owner, args, lng, turn) {
 
 /**
  * 決めた内容を子の会話とタスクの記録に入れ、message があれば積む。書くのはここだけで、順に
- * 子の会話の予約（nextSettings）→ タスクの記録（retarget）→ 指示（ply_task_send）。途中で失敗したら、書いた分を前に戻して断る。
+ * 子の会話の予約（nextSettings）→ タスクの記録（retarget）→ 指示（pleiad_task_send）。途中で失敗したら、書いた分を前に戻して断る。
  * 予約は子の次のターンから効き、走っているターンは止めない（エージェントの切り替えは引き継ぎ〈docs/specs/host.md〉で履歴を渡す）。
  * 予約がある間は子の走っているターンへ指示を途中送信しない（canSteerNotice）ので、一緒に積んだ指示は替えた後のターンで読まれる。
  * 全部書けたら、変更の記録を残し、同じエージェントのモデルは走っているターンにも即時に伝える（sessions.setModel と同じ。できるエージェントだけ）
@@ -1733,7 +1733,7 @@ async function applyTaskSettings(owner, plan, lng, { message, signal } = {}) {
   let retargeted = null, result;
   try {
     retargeted = await agentTasks.retarget(owner, plan.task.taskId, { ...after, account: accountKind(getBackend(after.backend)) ? nextAccount : null, accountLabels, pinTarget: true }, lng);
-    result = message === undefined ? retargeted.task : await agentTasks.call(owner, 'ply_task_send', { taskId: plan.task.taskId, message, nextTurn: true }, signal, lng);
+    result = message === undefined ? retargeted.task : await agentTasks.call(owner, 'pleiad_task_send', { taskId: plan.task.taskId, message, nextTurn: true }, signal, lng);
   } catch (e) {
     if (retargeted?.changed) await agentTasks.untarget(plan.task.taskId, retargeted.previous).catch(() => {});
     await undoReserve();
@@ -1777,12 +1777,12 @@ async function accountLabelMap() {
 }
 
 // ---- 端末の AI からの委譲（ホストの側。docs/specs/remote-relay.md、docs/specs/host.md「リモートのホストへ任せる」）------------
-// 端末（リモートでつないだデスクトップ版）の会話の AI が、ply_delegate の host と ply_task_* でこのホストの Pleiad に仕事を任せる。
+// 端末（リモートでつないだデスクトップ版）の会話の AI が、pleiad_delegate の host と pleiad_task_* でこのホストの Pleiad に仕事を任せる。
 // 口は接続口の /agent（core/remote/agent-port.mjs。端末ごとの許可・上限はそこ）。ここは口から呼ばれる委譲の本体で、手元の callAgentOp と同じ規則を使う:
 // 子の承認モードは依頼元（端末の会話）の位置までを継ぎ（resolveDelegatedMode）、引き上げが要るときは子を作らずに計画を返して端末で確かめさせる。
 // 依頼元の会話はホストに無いので、タスクの親は仮の ID（remote:<deviceId>:<端末の会話>。agent-protocol.mjs）。
 const REMOTE_DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'context', 'cwd', 'model', 'effort', 'isolate'];
-const REMOTE_TASK_TOOLS = { status: 'ply_task_status', wait: 'ply_task_wait', send: 'ply_task_send', cancel: 'ply_task_cancel', list: 'ply_task_list' };
+const REMOTE_TASK_TOOLS = { status: 'pleiad_task_status', wait: 'pleiad_task_wait', send: 'pleiad_task_send', cancel: 'pleiad_task_cancel', list: 'pleiad_task_list' };
 const REMOTE_ACTIVE = new Set(['queued', 'running', 'cancelling']);
 const remoteRowsOf = deviceId => agentTasks?.rowsWhere(r => parseRemoteOwner(r.parentSessionId)?.deviceId === deviceId) ?? [];
 /** 端末から任された子と、その子がホストの中で作った孫・ひ孫（止める・数えるのはこの全部） */
@@ -1876,7 +1876,7 @@ async function remoteAgentInvoke({ device, requester, op, args, signal, valid = 
   const out = await agentTasks.call(owner, REMOTE_TASK_TOOLS[op], clean, signal, lng);
   // 許可を切る・取り消す・すべて止めるが、確かめた後に入っていたら、起こした子を止める
   if (op === 'send' && !valid()) { await agentTasks.cancel(String(clean.taskId)).catch(() => {}); throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.cutOff')); }
-  // 端末が写している行を更新できるよう、タスクの今の状態を添える（ply_task_list は行の配列なので添えない）
+  // 端末が写している行を更新できるよう、タスクの今の状態を添える（pleiad_task_list は行の配列なので添えない）
   if (op !== 'list' && out?.taskId) {
     const row = agentTasks.get(out.taskId);
     const result = row ? { ...out, task: remoteTaskEvent(row) } : out;
@@ -1912,7 +1912,7 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
     if (args.confirm !== key) return { plan: { key, backend: child.id, agent: child.label, mode: child.modes()[decided.mode]?.label ?? decided.mode, modeId: decided.mode } };
   }
   const verdict = await worktreeHost.decideIsolation({ cwd, isolate: clean.isolate });
-  const row = await agentTasks.call(owner, 'ply_delegate', {
+  const row = await agentTasks.call(owner, 'pleiad_delegate', {
     ...routed, cwd, isolate: verdict.isolate, ...(decided.mode ? { mode: decided.mode } : {}),
     remote: { deviceId: device.id, deviceName: device.name, sessionId: requester.sessionId, title: requester.title, locale: lng, mode: requester.mode },
   }, signal, lng);
@@ -2005,22 +2005,22 @@ async function remoteAgentStopAll(deviceId) {
 }
 
 const agentOpIds = {
-  ply_delegate: 'delegation.delegate', ply_task_status: 'delegation.taskStatus', ply_task_wait: 'delegation.taskWait',
-  ply_task_send: 'delegation.taskSend', ply_task_cancel: 'delegation.taskCancel', ply_task_list: 'delegation.taskList', ply_usage: 'delegation.usage',
+  pleiad_delegate: 'delegation.delegate', pleiad_task_status: 'delegation.taskStatus', pleiad_task_wait: 'delegation.taskWait',
+  pleiad_task_send: 'delegation.taskSend', pleiad_task_cancel: 'delegation.taskCancel', pleiad_task_list: 'delegation.taskList', pleiad_usage: 'delegation.usage',
 };
 const agentBridge = createAgentBridge({ call: async (owner, name, args, { locale } = {}) => {
-  const recordDelegate = name === 'ply_delegate' ? runtime.turns.get(owner)?.control.recordDelegate : null;
+  const recordDelegate = name === 'pleiad_delegate' ? runtime.turns.get(owner)?.control.recordDelegate : null;
   const result = await opsRegistry.invoke({ by: 'agent', via: 'mcp', sessionId: owner }, agentOpIds[name], args, opsDeps(locale));
   if (!result.ok) throw new Error(result.error);
   recordDelegate?.(args, result.result);
   return result.result;
 },
-// ply_delegate の host に書けるホスト（端末側・ホスト側の両方がオンのもの。オフラインの印つき）。無ければ host の引数自体を出さない
+// pleiad_delegate の host に書けるホスト（端末側・ホスト側の両方がオンのもの。オフラインの印つき）。無ければ host の引数自体を出さない
 hosts: () => remoteDelegation?.describe() ?? [],
-// backend に書けるエージェントは、有効なもの（AGENT_HOST_BACKENDS）
+// backend に書けるエージェントは、有効なもの（PLEIAD_BACKENDS）
 backends: () => listBackends().map(b => b.id),
 managed: managedBackendIds !== null,
-// ply_delegate の kind に書ける作業の種類（設定 › 委譲で利用者が直せるので、都度設定から引く）
+// pleiad_delegate の kind に書ける作業の種類（設定 › 委譲で利用者が直せるので、都度設定から引く）
 kinds: () => routingSettingsCache.kinds,
 // 委譲先の自動選択が有効か。無効なら instructions とツールの説明を「backend を必ず書く」文にする（都度設定から引く）
 routing: () => routingSettingsCache.enabled });
@@ -2035,7 +2035,7 @@ function managedRoutingSettings(settings) {
     [tier, candidates.filter(candidate => backendAllowed(parseCandidate(candidate)?.backend))])) };
 }
 let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store.getPrefs()).delegationRouting));
-// Pleiad の指示（core/ply-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ前の版の addedContext（委譲の指示のスイッチ）から作る
+// Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ前の版の addedContext（委譲の指示のスイッチ）から作る
 let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, prefs.addedContext, currentLocale()); })();
 /** 設定 › コンテキストの「Pleiad の指示」。文は画面の言語。委譲と連動の項目は今の委譲先の自動選択の有無を反映する */
 const plyInstructionsState = () => plyInstructionsScreen(plyInstructionsCache, currentLocale(), { routing: routingSettingsCache.enabled });
@@ -2107,8 +2107,8 @@ const routingUsage = createUsageMonitor({
   onChange: () => emitGlobal({ type: 'delegationRoutingChanged', change: 'usage', sessionId: null }),
 });
 // 取り始めるのは待ち受けてから（announce）。onChange が画面へ配るので、runtime ができる前に呼ばない。
-// AGENT_HOST_ROUTING_USAGE=off なら定期的には取らない（テストの既定。agy などの子プロセスを勝手に起こさない）
-const ROUTING_USAGE_AUTO = process.env.AGENT_HOST_ROUTING_USAGE !== 'off';
+// PLEIAD_ROUTING_USAGE=off なら定期的には取らない（テストの既定。agy などの子プロセスを勝手に起こさない）
+const ROUTING_USAGE_AUTO = process.env.PLEIAD_ROUTING_USAGE !== 'off';
 
 /**
  * kind を確かめ、backend が無ければ委譲先を選ぶ。返すのは agentTasks.call に渡す引数（routing・account を足したもの）。
@@ -2377,7 +2377,7 @@ const routingSettingsError = e => e instanceof RoutingSettingsError ? new Error(
  * 新しいタスクとして作る。元のタスクと「人が委譲先を変えた」ことは新しいタスクの routing.retry に残す（mode: manual）。
  * - 候補は今使えるものだけ（使用量の取り置きで確かめる）。元と同じ委譲先は断る
  * - 元のタスクが動いていれば、止めるかどうか（stop）を画面で確かめてから来る。stop が無ければ断る
- * - 子の承認モードは ply_delegate と同じく依頼元の会話の強さまで。それを超えるなら { confirm } を返し、approved で来たら作る
+ * - 子の承認モードは pleiad_delegate と同じく依頼元の会話の強さまで。それを超えるなら { confirm } を返し、approved で来たら作る
  */
 async function retryAgentTask({ taskId, candidate, account, stop, approved } = {}) {
   const original = agentTasks.get(taskId);
@@ -2415,14 +2415,14 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   const routing = manualRouting({ kind: original.routing?.kind ?? null, candidate, check, of: original.taskId, from,
     // 子の思考の強さは、その候補が属する段の値（元の段にあればそれ）
     effortTier: effortTierFor({ settings: routingSettingsCache, candidate, preferred: original.routing?.tier ?? original.routing?.baseTier ?? null }) });
-  const task = await agentTasks.call(owner, 'ply_delegate', { kind: routing.kind, task: request.task, ...(request.title ? { title: request.title } : {}), ...(request.context ? { context: request.context } : {}),
+  const task = await agentTasks.call(owner, 'pleiad_delegate', { kind: routing.kind, task: request.task, ...(request.title ? { title: request.title } : {}), ...(request.context ? { context: request.context } : {}),
     cwd: original.worktree?.origin ?? original.cwd, isolate: Boolean(original.worktree), backend: parsed.backend, model: parsed.model, account: check.account ?? '', routing, mode: decided.mode }, undefined, await agentLocaleFor(owner));
   // 子が使い始めるので、振り分けに使う使用量を取り直しておく（待たない）
   if (routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
   return { task };
 }
 /**
- * このターンに渡す ply_agents の口（url・headers・instructions・delegateGuide）。instructions は呼んだ時の設定の文（委譲先の自動選択の ON / OFF）で、
+ * このターンに渡す pleiad_agents の口（url・headers・instructions・delegateGuide）。instructions は呼んだ時の設定の文（委譲先の自動選択の ON / OFF）で、
  * 返した後は変わらない。ターンの中で 1 度だけ呼び、同じ文を使う
  */
 function agentConnection(turn) {
@@ -2431,8 +2431,8 @@ function agentConnection(turn) {
 }
 
 /**
- * 会話ごとの橋（ply_agents）。
- * contextToken は、会話のあいだ同じ値で ply_context を開くバックエンド（antigravity）に使う
+ * 会話ごとの橋（pleiad_agents）。
+ * contextToken は、会話のあいだ同じ値で pleiad_context を開くバックエンド（antigravity）に使う
  */
 function conversationConnection(turn) {
   const existing = agentConnections.get(turn.key);
@@ -2447,7 +2447,7 @@ function conversationConnection(turn) {
   return entry;
 }
 
-/** 会話の橋（ply_agents）を開いて entry に付ける。token があれば、その値で開き直す（restoreConnection） */
+/** 会話の橋（pleiad_agents）を開いて entry に付ける。token があれば、その値で開き直す（restoreConnection） */
 function attachAgentsPort(entry, token) {
   const binding = agentBridge.open({ origin: localOrigin(), locale: entry.locale, token,
     owner: async () => {
@@ -2478,7 +2478,7 @@ function restoreConnection(entry) {
   const { key, sessionId = null, locale, tokens = {}, computerBackend } = entry ?? {};
   if (typeof key !== 'string' || !key) throw new Error('Invalid connection key');
   if (agentConnections.has(key)) throw new Error('Connection already restored');
-  // ply_context の口は会話のあいだ同じ値で開くので、口の側には衝突の検査が無い。ここで形と他の会話との重なりを見る
+  // pleiad_context の口は会話のあいだ同じ値で開くので、口の側には衝突の検査が無い。ここで形と他の会話との重なりを見る
   if (typeof tokens.context !== 'string' || !/^[a-f0-9]{64}$/.test(tokens.context)) throw new Error('Invalid token');
   for (const other of agentConnections.values()) if (other.contextToken === tokens.context) throw new Error('Token already in use');
   const restored = { key, locale, sessionId };
@@ -2541,14 +2541,14 @@ function releaseAgentConnection(key) {
   try { entry.browser?.close(); } catch {}
   try { entry.control?.close(); } catch {}
   try { entry.shell?.close(); } catch {}
-  // 会話を消したら、その会話の ply_shell のジョブも止める
+  // 会話を消したら、その会話の pleiad_shell のジョブも止める
   void shellBridge.stopSession(key);
   // 会話を消したら、その会話で撮ったスクリーンショットも消す
   computerShots.removeSession(key).catch(() => {});
 }
 
 /**
- * 会話ごとの ply_computer の口（docs/specs/desktop.md「MCP サーバー」）。会話の橋（conversationConnection）と同じ入れ物に持つので、
+ * 会話ごとの pleiad_computer の口（docs/specs/desktop.md「MCP サーバー」）。会話の橋（conversationConnection）と同じ入れ物に持つので、
  * 会話の id が決まったときの付け替えも片付けも同じ。会話の途中でエージェントを替えたら、渡し方（delivery）が変わるので開き直す
  */
 function computerConnection(turn) {
@@ -2559,7 +2559,7 @@ function computerConnection(turn) {
   entry.computer = openComputerPort(entry, turn.backend);
   return entry.computer;
 }
-/** ply_computer の口を開く。token があれば、その値で開き直す（restoreConnection） */
+/** pleiad_computer の口を開く。token があれば、その値で開き直す（restoreConnection） */
 function openComputerPort(entry, backend, token) {
   return computerBridge.open({ origin: localOrigin(), locale: entry.locale, delivery: backend.capabilities?.computerUse || undefined, token,
     agent: () => { const live = runtime.turns.get(entry.key); const b = live?.backend ?? backend; return { id: b.id, label: b.label }; },
@@ -2576,7 +2576,7 @@ function openComputerPort(entry, backend, token) {
     } });
 }
 
-// ---- ply_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs） ----------------------------
+// ---- pleiad_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs） ----------------------------
 const browserBridge = createBrowserBridge({ handoffs: chromeHandoffs, closeWindow: async (sessionId, taskId) => chromeWindowCloser?.close(taskId ? await delegatedChromeTarget(sessionId, taskId) : sessionId),
   // 登録したログイン情報をサイトの入力欄に入れる（fill_secret。core/secret-fill.mjs）。Chrome の中継があるホストだけ
   fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets, log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null });
@@ -2594,7 +2594,7 @@ async function browserProfileOp(sessionId, op, args, locale, extra = null) {
   return result.result;
 }
 /**
- * hand_to_user の呼び出しの時点の会話（ply_computer の owner と同じ形）。ターンの中断の合図と、そのエージェントの待つ長さの区切り
+ * hand_to_user の呼び出しの時点の会話（pleiad_computer の owner と同じ形）。ターンの中断の合図と、そのエージェントの待つ長さの区切り
  * （agy は MCP の呼び出しを 3 分で切るので 150 秒、Claude・Codex は 600 秒。core/browser-bridge.mjs の BROWSER_WAIT_SLICE_MS）を返す
  */
 function browserOwner(entry) {
@@ -2607,14 +2607,14 @@ function browserOwner(entry) {
     return { sessionId, signal: live.ac.signal, waitSliceMs: live.backend.capabilities?.computerUse?.waitSliceMs ?? null };
   };
 }
-/** このターンに渡す ply_browser（url・headers）。会話のあいだ同じ口を使う（agy は起動時にしか渡せない） */
+/** このターンに渡す pleiad_browser（url・headers）。会話のあいだ同じ口を使う（agy は起動時にしか渡せない） */
 function browserRuntimeFor(turn) {
   const entry = conversationConnection(turn);
   entry.browser ??= browserBridge.open({ origin: localOrigin(), locale: entry.locale, owner: browserOwner(entry) });
   return { url: entry.browser.url, headers: entry.browser.headers };
 }
 
-// ply_control: 操作の一覧（core/ops/）を会話に渡す HTTP の MCP。会話に束縛し、その会話の承認モードで権限が決まる
+// pleiad_control: 操作の一覧（core/ops/）を会話に渡す HTTP の MCP。会話に束縛し、その会話の承認モードで権限が決まる
 const controlBridge = createControlBridge({ registry: opsRegistry, depsFor: opsDeps });
 // CLI 用トークン（control.json に書く。画面のトークンとは別で、効くのは /api/ops だけ）
 const CLI_TOKEN = crypto.randomBytes(32).toString('hex');
@@ -2624,7 +2624,7 @@ const opsHttp = createOpsHttp({
   // 会話に束縛した接続のトークン（会話のシェルの環境変数）は、同じ会話に束縛された CLI になる
   authenticate: (token) => { if (cliTokenOk(token)) return {}; const bound = controlBridge.lookup(token); return bound ? { owner: bound.owner, locale: bound.locale } : null; },
 });
-/** ply_control の口を開く。token があれば、その値で開き直す（restoreConnection） */
+/** pleiad_control の口を開く。token があれば、その値で開き直す（restoreConnection） */
 function openControlPort(entry, token) {
   return controlBridge.open({ origin: localOrigin(), locale: entry.locale, token,
     // 会話の id が決まるまでは束縛を決められない。束縛なしの主体として通すと、読み取りの会話からの書き込みを断れなくなるので投げる
@@ -2635,7 +2635,7 @@ function openControlPort(entry, token) {
       throw new Error(agentT(entry.locale, 'delegation.idPending'));
     } });
 }
-/** このターンに渡す ply_control（url・headers・instructions）と、会話のシェルへ渡す環境変数（CLI を同じ会話に束縛する）。全会話・3 つのエージェントに渡す */
+/** このターンに渡す pleiad_control（url・headers・instructions）と、会話のシェルへ渡す環境変数（CLI を同じ会話に束縛する）。全会話・3 つのエージェントに渡す */
 function controlRuntimeFor(turn) {
   const entry = conversationConnection(turn);
   entry.control ??= openControlPort(entry);
@@ -2643,11 +2643,11 @@ function controlRuntimeFor(turn) {
     env: { PLEIAD_CONTROL_URL: localOrigin(), PLEIAD_CONTROL_TOKEN: entry.control.token } };
 }
 
-// ply_shell: Pleiad がホストでシェルのコマンドを走らせる口（core/shell-bridge.mjs）。承認は会話の承認モードで Pleiad が決める。
+// pleiad_shell: Pleiad がホストでシェルのコマンドを走らせる口（core/shell-bridge.mjs）。承認は会話の承認モードで Pleiad が決める。
 // ジョブは長いコマンドの見張り（sessionCommands）と会話の裏の一覧に載せ、start のジョブ（待ちを過ぎて裏へ移った run を含む）が終わったら会話へ知らせる（エージェントが自分で止めたものを除く）。
 // 少し待っている run も、裏の一覧に出して人が 1 本だけ止められる（止めた結果は、待っているエージェントへ run の戻りとして返る。ターンは続く）。
-// 保持役があればジョブは保持役の子に載り、サーバーを入れ替えても続く（core/ply-shell-held.mjs）
-const shellJobHolder = createPlyShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
+// 保持役があればジョブは保持役の子に載り、サーバーを入れ替えても続く（core/pleiad-shell-held.mjs）
+const shellJobHolder = createPlyShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
 const shellBridge = createShellBridge({
   withSessionWrite: withWritableSession,
   askPermission: request => askPermission(request),
@@ -2674,7 +2674,7 @@ const shellBridge = createShellBridge({
     timer.unref?.();
   },
 });
-/** ply_shell の口を開く。token があれば、その値で開き直す（restoreConnection） */
+/** pleiad_shell の口を開く。token があれば、その値で開き直す（restoreConnection） */
 function openShellPort(entry, token) {
   return shellBridge.open({ origin: localOrigin(), locale: entry.locale, token,
     owner: async () => {
@@ -2686,13 +2686,13 @@ function openShellPort(entry, token) {
       return { sessionId, cwd: live.info.cwd, mode: modePosition(live.backend.modes()[live.info.mode]), signal: live.ac.signal, env: { ...(entry.shellEnv ?? {}), ...await turnSecretsEnv(live) } };
     } });
 }
-/** エージェントのシェルのツール（設定 shellTool）: 'native'（エージェントのもの）か 'ply'（ply_shell だけ） */
+/** エージェントのシェルのツール（設定 shellTool）: 'native'（エージェントのもの）か 'ply'（pleiad_shell だけ） */
 async function shellToolChoice(backend) {
   const chosen = (await store.getPrefs()).shellTool?.[backend.id];
   return chosen === 'ply' || chosen === 'native' ? chosen : (agentOf(backend.id)?.shellDefault ?? 'native');
 }
 /**
- * このターンに渡す ply_shell（url・headers・nativeOff・instructions）。受け取れないエージェントなら null。
+ * このターンに渡す pleiad_shell（url・headers・nativeOff・instructions）。受け取れないエージェントなら null。
  * nativeOff: エージェントのシェルのツールを切る（切れるエージェントで、設定が 'ply' のとき）。切るときだけ、使い方の指示を足す
  */
 async function shellRuntimeFor(turn) {
@@ -2702,13 +2702,13 @@ async function shellRuntimeFor(turn) {
   const nativeOff = Boolean(turn.backend.capabilities?.nativeShellOff) && (await shellToolChoice(turn.backend)) === 'ply';
   return { url: entry.shell.url, headers: entry.shell.headers, nativeOff, instructions: nativeOff ? agentT(entry.locale, 'shell.instructions') : null };
 }
-/** ply_shell をこの会話に渡しているか（知らせの文に使い方を添えるか） */
+/** pleiad_shell をこの会話に渡しているか（知らせの文に使い方を添えるか） */
 function plyShellOffered(sessionId) {
   return [...agentConnections.values()].some(e => e.sessionId === sessionId && e.shell);
 }
-/** ply_shell のジョブの裏の一覧（会話の裏の処理。kind: shell。終わりは deliverJobEnd が会話へ届けるので waitable）。保持役の子は held。listed: start・裏へ移った run・少し待っている run */
+/** pleiad_shell のジョブの裏の一覧（会話の裏の処理。kind: shell。終わりは deliverJobEnd が会話へ届けるので waitable）。保持役の子は held。listed: start・裏へ移った run・少し待っている run */
 const shellBackground = sessionId => shellBridge.jobs(sessionId).filter(j => j.running && j.listed)
-  .map(j => ({ id: j.jobId, kind: 'shell', label: String(j.command).slice(0, 200), source: 'ply_shell', waitable: true, ...(j.held ? { held: true } : {}) }));
+  .map(j => ({ id: j.jobId, kind: 'shell', label: String(j.command).slice(0, 200), source: 'pleiad_shell', waitable: true, ...(j.held ? { held: true } : {}) }));
 /** 終わりの知らせを子（または会話）へ届けている最中のジョブ。委譲の結果を、届け終わる前に確定しないための印 */
 // held: 人の送信待ち（保留・失敗・結果不明）が残っていて、人が決めるまで渡せない知らせ。委譲の子の完了は、これを待たない（待つと、人が触れるまで子が完了しない）
 const shellEndPending = new Map();   // sessionId -> Map<jobId, { held: boolean }>
@@ -2737,7 +2737,7 @@ async function heldByHuman(sessionId) {
 }
 /** 裏の一覧の止める・読む口（findBackgroundTask が返す backend の形） */
 const SHELL_JOBS_HOST = {
-  id: 'ply_shell',
+  id: 'pleiad_shell',
   stopBackground: async (sessionId, taskId) => ({ stopped: await shellBridge.stop(sessionId, taskId) }),
   getBackgroundTask: async (sessionId, taskId) => {
     const job = shellBridge.job(sessionId, taskId);
@@ -2786,7 +2786,7 @@ async function deliverJobEnd(sessionId, job, tail) {
 
 /**
  * このターンに渡す秘密情報と変数。{ env: 会話のシェルへ渡す環境変数, instructions: 名前だけの一覧の文 }。どちらも無ければ null。
- * ログイン情報は、ply_browser を渡すターンだけ一覧に書く（fill_secret はそのターンでしか使えない）。読めないときは渡さず、ターンは止めない
+ * ログイン情報は、pleiad_browser を渡すターンだけ一覧に書く（fill_secret はそのターンでしか使えない）。読めないときは渡さず、ターンは止めない
  */
 async function secretsRuntimeFor(cwd, lng, { browser = false, envFile = false } = {}) {
   let timer;
@@ -2803,7 +2803,7 @@ async function secretsRuntimeFor(cwd, lng, { browser = false, envFile = false } 
     return null;
   } finally { clearTimeout(timer); }
 }
-/** ply_shell はコマンドを始めるたびに読む。失敗・時間切れなら空にして、取り消した値を使い続けない。 */
+/** pleiad_shell はコマンドを始めるたびに読む。失敗・時間切れなら空にして、取り消した値を使い続けない。 */
 async function turnSecretsEnv(turn, { requireReadable = false } = {}) {
   if (!turn.secretsEnabled) return {};
   let timer;
@@ -2847,7 +2847,7 @@ function refreshRunningSecrets() {
 /** ターンを始めるときに秘密情報と変数を読む上限（ms） */
 const SECRETS_TURN_WAIT_MS = 10_000;
 
-/** このターンに渡す ply_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md「エージェントへの渡し方」） */
+/** このターンに渡す pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md「エージェントへの渡し方」） */
 async function computerRuntimeFor(turn) {
   if (!computerBridge || computerDriver.state()?.supported !== true) return null;
   if (!turn.backend.capabilities?.computerUse) return null;
@@ -3108,14 +3108,14 @@ const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   backend: createPlusWorkspacePages({ session: plusSession,
     selection: createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') }),
     // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。Origin はブラウザー版と同じ（collab が許す所）
-    connectCollab: () => new CollabSocket(process.env.AGENT_HOST_PLUS_COLLAB_URL || 'wss://app.pleiad.dev/collab',
+    connectCollab: () => new CollabSocket(process.env.PLEIAD_PLUS_COLLAB_URL || 'wss://app.pleiad.dev/collab',
       { headers: { origin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev' }, perMessageDeflate: false }) }),
 });
 const browserConnections = new WeakMap();
 
 // 'remote' or 'conversation' (core/remote/browser-workspace.mjs). The organization of a cloud host is the one the runner started it for
 const browserLevel = scope => browserAccess(scope, {
-  cloudTenantId: BOOT_ENV.AGENT_HOST_KIND === 'cloud' ? cloudRuntime.tenantId ?? null : null,
+  cloudTenantId: BOOT_ENV.PLEIAD_KIND === 'cloud' ? cloudRuntime.tenantId ?? null : null,
 });
 const isBrowserRemote = ws => browserConnections.has(ws) && browserLevel(browserConnections.get(ws)) === 'remote';
 const isBrowserConversation = ws => browserConnections.has(ws) && browserLevel(browserConnections.get(ws)) !== 'remote';
@@ -3579,7 +3579,7 @@ async function usageAccounts(backendId = 'claude') {
 }
 
 /**
- * プロバイダーの使用枠。設定の画面（providerUsage）・エージェント（ply_usage）・委譲の監視が
+ * プロバイダーの使用枠。設定の画面（providerUsage）・エージェント（pleiad_usage）・委譲の監視が
  * 同じ quotaStore を通すので、どちらから何度呼んでも各サービスへの問い合わせは 1 分に 1 回まで
  */
 async function providerQuota(backend, { force = false } = {}) {
@@ -3800,8 +3800,8 @@ async function resolveCwd(resume, given, backend) {
 // 読み取り系（自動許可）だけが通るので「動いているのに成果ゼロ」になる。
 // 居ないあいだは待たせ、戻ってきたら聞き直す。既定では打ち切らない（待ち続ける。issue #11）。
 // リモートの端末はスリープで簡単に切れるので、切れただけで作業を止めない。
-// AGENT_HOST_GRACE_MS に正の数を指定したときだけ、その時間戻らなければターンごと止める。
-const HOST_GRACE_MS = parseGraceMs(process.env.AGENT_HOST_GRACE_MS);
+// PLEIAD_GRACE_MS に正の数を指定したときだけ、その時間戻らなければターンごと止める。
+const HOST_GRACE_MS = parseGraceMs(process.env.PLEIAD_GRACE_MS);
 
 /** 未指定・空・0 以下・数でないものは「打ち切らない」(0)。 */
 function parseGraceMs(raw) {
@@ -3943,7 +3943,7 @@ function sendTo(frame, waiting) {
   return sent || (!waiting && scoped.length > 0);
 }
 // 入力欄の `!`（シェルの行）。走っている子のプロセスはサーバーの終わりに止める。保持役があれば保持役の子に載せ、引き継ぎで渡す（無停止の更新 段階 3）
-const shellHolder = createShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
+const shellHolder = createShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
 const shellRuns = createShellRuns({ store, emit: event => emitGlobal(event), holder: shellHolder,
   // 秘密情報と変数。エージェントのシェルと同じく、その行の場所に渡すものを足す
   envFor: async run => (await secrets.envFor(run.cwd)).vars });
@@ -3977,38 +3977,38 @@ const worktreeHost = createWorktreeHost({
     await killHeldUnder(entry.path, { dataDir: store.dataDir, inside: insideDir }).catch(() => {});
   },
   log: line => worktreeLog(line),
-  // AGENT_HOST_WORKTREES=off で worktree を作らない。テストのサーバーが開発中のリポジトリ（<リポジトリ>.pleiad）に残さないため（tests/lib/server.mjs）
+  // PLEIAD_WORKTREES=off で worktree を作らない。テストのサーバーが開発中のリポジトリ（<リポジトリ>.pleiad）に残さないため（tests/lib/server.mjs）
   worktreeOptions: {
-    ...(process.env.AGENT_HOST_WORKTREE_GRACE_MS !== undefined ? { graceMs: Number(process.env.AGENT_HOST_WORKTREE_GRACE_MS) || 0 } : {}),
-    ...(process.env.AGENT_HOST_WORKTREES === 'off' ? { disabled: true } : {}),
+    ...(process.env.PLEIAD_WORKTREE_GRACE_MS !== undefined ? { graceMs: Number(process.env.PLEIAD_WORKTREE_GRACE_MS) || 0 } : {}),
+    ...(process.env.PLEIAD_WORKTREES === 'off' ? { disabled: true } : {}),
   },
 });
 /**
  * 片付けをまとめて 1 回（ターンの終わり・委譲の完了・パネルを開いたとき・起動の後）。いつ・どの範囲で走らせるかは core/worktree-sweeper.mjs
  *   - ターンの終わり: そのターンが触った作業場所だけ（touched）。全部は見ない
  *   - パネルを開いたとき: repoDir を渡すと、そのリポジトリの分だけを throttleMs の間に 1 回まで
- *   - 起動の後・委譲の完了（引数なし）: 全部。ただし AGENT_HOST_WORKTREE_FULL_SWEEP_MS（既定 3 分）に 1 回まで（間に届いた分はまとめて 1 回）
- * 始めた・終えた・飛ばした（間隔の中 interval・別の片付けの最中 busy）は、AGENT_HOST_WORKTREE_LOG のときログの行に出す（試験が時計で推し量らずに待つため）
+ *   - 起動の後・委譲の完了（引数なし）: 全部。ただし PLEIAD_WORKTREE_FULL_SWEEP_MS（既定 3 分）に 1 回まで（間に届いた分はまとめて 1 回）
+ * 始めた・終えた・飛ばした（間隔の中 interval・別の片付けの最中 busy）は、PLEIAD_WORKTREE_LOG のときログの行に出す（試験が時計で推し量らずに待つため）
  */
-function worktreeLog(line) { if (process.env.AGENT_HOST_WORKTREE_LOG) console.log(`  worktree: ${line}`); }
+function worktreeLog(line) { if (process.env.PLEIAD_WORKTREE_LOG) console.log(`  worktree: ${line}`); }
 const worktreeSweeper = createWorktreeSweeper({
   sweep: args => worktreeHost.sweep(args),
   log: worktreeLog,
   onError: e => console.error('  worktree の片付けに失敗:', String(e?.message ?? e)),
-  fullMinMs: process.env.AGENT_HOST_WORKTREE_FULL_SWEEP_MS !== undefined ? Number(process.env.AGENT_HOST_WORKTREE_FULL_SWEEP_MS) || 0 : FULL_SWEEP_MIN_MS,
+  fullMinMs: process.env.PLEIAD_WORKTREE_FULL_SWEEP_MS !== undefined ? Number(process.env.PLEIAD_WORKTREE_FULL_SWEEP_MS) || 0 : FULL_SWEEP_MIN_MS,
 });
 const worktreeSweepSoon = args => worktreeSweeper.sweepSoon(args);
-/** パネルを開いたときの片付けの間隔（リポジトリごと）。AGENT_HOST_WORKTREE_PANEL_SWEEP_MS で変える（試験は 0 で毎回） */
-const WORKTREE_PANEL_SWEEP_MS = process.env.AGENT_HOST_WORKTREE_PANEL_SWEEP_MS !== undefined ? Number(process.env.AGENT_HOST_WORKTREE_PANEL_SWEEP_MS) || 0 : 5 * 60_000;
+/** パネルを開いたときの片付けの間隔（リポジトリごと）。PLEIAD_WORKTREE_PANEL_SWEEP_MS で変える（試験は 0 で毎回） */
+const WORKTREE_PANEL_SWEEP_MS = process.env.PLEIAD_WORKTREE_PANEL_SWEEP_MS !== undefined ? Number(process.env.PLEIAD_WORKTREE_PANEL_SWEEP_MS) || 0 : 5 * 60_000;
 /** 人が決めた次のターンの予約から外れた worktree を、使っていなければ片付ける */
 async function settleWorktreeAt(cwd) {
   const entry = cwd ? await worktreeHost.worktrees.byPath(cwd).catch(() => null) : null;
   if (entry && entry.state === 'ready') await worktreeHost.worktrees.settle(entry.id).catch(() => {});
 }
 const publicWorktree = entry => ({ id: entry.id, branch: entry.branch, path: entry.path, origin: entry.origin, baseBranch: entry.baseBranch ?? null });
-// AGENT_HOST_AGENT_BROWSER_PRESTART=off で agent-browser のデーモンを先に起こさない。偽の中継を使うテストのサーバーが、
+// PLEIAD_AGENT_BROWSER_PRESTART=off で agent-browser のデーモンを先に起こさない。偽の中継を使うテストのサーバーが、
 // PATH の上の本物の agent-browser を起こして残さないため（tests/lib/server.mjs）。戻し道も兼ねる
-const BROWSER_PRESTART = process.env.AGENT_HOST_AGENT_BROWSER_PRESTART !== 'off';
+const BROWSER_PRESTART = process.env.PLEIAD_AGENT_BROWSER_PRESTART !== 'off';
 onExit(() => botHost?.stop());
 onExit(() => removeControlFile({ dataDir: store.dataDir }));
 onExit(() => mainLink?.dispose());
@@ -4422,7 +4422,7 @@ function makeEmit(turn) {
       else agentTasks?.renotify(notice.items).catch(() => {});
       return;
     }
-    // 子のターンへ途中送信で渡した追加指示（ply_task_send。liveInstructions）の合図。指示の状態を決めてから、画面にも流す
+    // 子のターンへ途中送信で渡した追加指示（pleiad_task_send。liveInstructions）の合図。指示の状態を決めてから、画面にも流す
     if (signal && liveInstructions.has(event.messageId)) {
       const sent = liveInstructions.get(event.messageId);
       liveInstructions.delete(event.messageId);
@@ -4530,7 +4530,7 @@ function makeEmit(turn) {
         && ctx?.hooks.claimFailureNotice?.() === false) return;
     }
     // エージェントが上限・一時的な失敗のあと再試行を待っている（OpenCode の session.status の retry）。
-    // 委譲の子なら台帳が依頼元へ知らせ、ply_task_wait を待たずに返す（agentTasks の retrying）。
+    // 委譲の子なら台帳が依頼元へ知らせ、pleiad_task_wait を待たずに返す（agentTasks の retrying）。
     // 待ちの回（retryEpisode）は、再試行の間の busy では切らず、返答・思考・ツールが出たら終える（同じ待ちで何度も知らせない）
     if (event?.type === 'activity') {
       if (event.state === 'retrying' && event.retry) {
@@ -5149,7 +5149,7 @@ async function applyReservedNow(sessionId, { via = 'button', snapshot } = {}) {
       ok = false;
     }
     if (ok && runtime.turns.get(sessionId) === turn) {
-      // 使用量の行き先・上限の記録（info.model）と、Pleiad 自身の判定（委譲・ply_shell・MCP の承認。info.mode）も今の値に合わせる
+      // 使用量の行き先・上限の記録（info.model）と、Pleiad 自身の判定（委譲・pleiad_shell・MCP の承認。info.mode）も今の値に合わせる
       if (want.model !== undefined) { turn.info.model = want.model; await store.setModel(sessionId, want.model); }
       if (want.effort !== undefined) { turn.info.effort = want.effort; await store.setSessionData(sessionId, 'effort', want.effort); }
       if (want.mode !== undefined) { turn.info.mode = want.mode; await store.setMode(sessionId, want.mode); }
@@ -5333,7 +5333,7 @@ const opsSessions = {
 
 /** 新しい会話を作る（sessions.new。WS の newSession の中身）。まだ送っていない（unsent）下書きの会話ができる */
 const sessionCreations = new Map();
-const measureSessionCreation = process.env.AGENT_HOST_BACKENDS === 'fake' && process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS === '1';
+const measureSessionCreation = process.env.PLEIAD_BACKENDS === 'fake' && process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS === '1';
 async function createSession(args, workspaceId = null) {
   if (!args?.requestId) return initializeSession(args, undefined, workspaceId);
   const { requestId, ...input } = args;
@@ -5858,7 +5858,7 @@ async function recordRelayed(sessionId, prompt, sentBy) {
   await store.setSessionData(sessionId, 'relayed', [...kept, { hash, sentBy: publicSender(sentBy) }].slice(-RELAYED_KEEP));
 }
 // 委譲の子の会話へ「実際に渡った」発言の台帳（sidecar deliveries）。人が直接送った発言（by: human）と、依頼元の AI の追加の指示
-// （by: ai。ply_task_send）を、渡った順に { id, by, hash, at, nativeId? } で残す。履歴（core/history.mjs の prepareMessages）が
+// （by: ai。pleiad_task_send）を、渡った順に { id, by, hash, at, nativeId? } で残す。履歴（core/history.mjs の prepareMessages）が
 // 同じ本文の発言を台帳と突き合わせて「あなた」の名札を付ける（本文のハッシュだけで決めると、同じ文面の AI の指示まで「あなた」になる）。
 // 人からの指示（完了通知の「これまでの出来事」に中身と添付の数を載せる）も、ここで初めて載った id だけを 1 回ずつ記録する
 // （受け付けた時ではなく渡った時。取り消した送信待ちは数えない。同じ messageId の送り直しは台帳に既にあるので数えない）。
@@ -5908,7 +5908,7 @@ async function recordHumanDelivery(sessionId, messageId, nativeId = null, item =
 const senderMark = args => args?.byHuman ? { sentByHuman: true } : args?.byHandoff ? { sentByHandoff: true } : args?.byResume ? { sentByResume: true } : {};
 /**
  * 委譲の子の会話で送信待ちから始まるターンの、回の終わりの出来事に載せるきっかけ。
- * 人の送信（human）は数で出すので、ここでは種類だけ返す。依頼元の追加の指示（ply_task_send）は送信待ちを通らない
+ * 人の送信（human）は数で出すので、ここでは種類だけ返す。依頼元の追加の指示（pleiad_task_send）は送信待ちを通らない
  */
 const wakeKind = args => args?.byHandoff ? 'handoff' : args?.byResume ? 'resume' : args?.byHuman ? 'human' : args?.sentBy ? 'relay' : null;
 /** 画面と履歴に出す送り手。旧版で送信待ちに積んだ発言に残る連鎖の数は取り除く */
@@ -6200,7 +6200,7 @@ const opsChromeControl = chromeControl ? {
   resume: sessionId => chromeControl.resume(sessionId),
   stop: sessionId => chromeControl.stop(sessionId),
 } : null;
-// 会話の Chrome のプロフィール（browser.listProfiles・useProfile）。ply_browser の list_browser_profiles・use_browser_profile も ops を通す
+// 会話の Chrome のプロフィール（browser.listProfiles・useProfile）。pleiad_browser の list_browser_profiles・use_browser_profile も ops を通す
 const opsChromeProfiles = chromeProfiles;
 const opsChrome = chromeConnection ? {
   status: () => chromeConnection.state(),
@@ -6283,7 +6283,7 @@ const opsMcp = {
 
 // Hooks の定義の読み出しの失敗の文はファイルの読み方（hooks-config・ply-hooks）が持つ
 const hookFailure = (e) => new OpError('HOOK_NOT_FOUND', String(e?.message ?? e));
-// Hooks（core/ops/hooks.mjs）の本体。各エージェントの設定ファイル（core/hooks-config.mjs。コマンドは実行しない）と、Pleiad の登録と担当（core/ply-hooks.mjs）
+// Hooks（core/ops/hooks.mjs）の本体。各エージェントの設定ファイル（core/hooks-config.mjs。コマンドは実行しない）と、Pleiad の登録と担当（core/pleiad-hooks.mjs）
 const opsHooks = {
   scan: async ({ cwd: dir, scope, trust } = {}) => {
     const cwd = dir ? await scanDirectory(dir) : null;
@@ -7329,7 +7329,7 @@ const opsSessionWork = {
   // 詳細の読み出しは停止から独立した操作
   background: async (sessionId, taskId) => {
     const found = findBackgroundTask(sessionId, taskId);
-    // 一覧から外れた（終わった）もの。ply_shell のジョブか、まだ走っているターンが終わった直後の出力を読める（Claude の getTaskOutput）
+    // 一覧から外れた（終わった）もの。pleiad_shell のジョブか、まだ走っているターンが終わった直後の出力を読める（Claude の getTaskOutput）
     if (!found) return { task: await SHELL_JOBS_HOST.getBackgroundTask(sessionId, taskId) ?? await runtime.turns.get(sessionId)?.backend?.getBackgroundTask?.(sessionId, taskId) ?? null };
     const detail = await found.backend?.getBackgroundTask?.(sessionId, taskId);
     return { task: detail ?? { ...found.task, status: 'running', output: null } };
@@ -7470,7 +7470,7 @@ async function askSettingChange({ op, change, receipt, reason, actor, requestId,
   const ac = new AbortController();
   settingCards.set(id, ac);
   askPermission({
-    toolName: 'ply_control', input: {}, sessionId, kind: 'tool', canAlways: false, signal: ac.signal, detached: true,
+    toolName: 'pleiad_control', input: {}, sessionId, kind: 'tool', canAlways: false, signal: ac.signal, detached: true,
     title: key ? t('permission.settingChange', { agent: agent.label, key }) : t('permission.opApproval', { agent: agent.label, op }),
     // words: 承認カードの言葉の組（defineOp の approvalWords。無ければ画面が共通の言葉にする）
     settingChange: { op, key: key ?? op, requestId: id, ...(change.words ? { words: change.words } : {}), rows: change.rows ?? [], ...(change.note ? { note: change.note } : {}), loosens: Boolean(change.loosens), ...(reason ? { reason } : {}), receipt, agent },
@@ -7537,7 +7537,7 @@ async function requestSecret(ctx, args) {
   const ac = new AbortController();
   settingCards.set(requestId, ac);
   askPermission({
-    toolName: 'ply_control', input: {}, sessionId, kind: 'tool', canAlways: false, signal: ac.signal, detached: true,
+    toolName: 'pleiad_control', input: {}, sessionId, kind: 'tool', canAlways: false, signal: ac.signal, detached: true,
     title: t('secrets.requestTitle', { agent: agent.label }),
     secretRequest: { requestId, ...spec, agent },
     onOpen: handle => secretRequests.set(requestId, { sessionId, spec, settle: handle.settle }),
@@ -7613,7 +7613,7 @@ function settingNotice(lng, notices, { live = null, sessionId = null } = {}) {
 /**
  * 承認の結果（設定の変更・ほかの guarded な操作。settingApprovals に積むものすべて）の届け先（「届け先」）。
  * 承認を求めた会話が委譲の子で、そのタスクが動いていない（完了・失敗・取り消しなど）なら、子の新しいターンは誰にも見られないので、
- * 依頼元の会話へ届ける（via に子のタスクを添える。依頼元は ply_task_send で子に続きを頼める）。
+ * 依頼元の会話へ届ける（via に子のタスクを添える。依頼元は pleiad_task_send で子に続きを頼める）。
  * タスクが動いている（待機・実行中・子のターンが走っている）・依頼元の会話がもう無い・委譲の子でない会話は、求めた会話のまま（null）。
  */
 async function routeSettingNotice(notice) {
@@ -7697,7 +7697,7 @@ function opsDeps(lng = currentLocale()) {
       instructions: (taskId) => agentTasks.instructions(taskId),
       // ホストに任せた子の会話の経過（delegation.hostView。画面の人だけ。core/remote-delegation.mjs の view）
       hostView: (args) => remoteDelegation.view(args),
-      // 画面の「止める」。どの会話の委譲でも止められる（AI は ply_task_cancel で自分の子だけ）
+      // 画面の「止める」。どの会話の委譲でも止められる（AI は pleiad_task_cancel で自分の子だけ）
       cancel: async (taskId) => {
         const task = agentTasks.get(taskId);
         if (!task) throw new Error(t('delegation.taskNotFound'));
@@ -7914,7 +7914,7 @@ const hostInstance = crypto.randomUUID();
 let waitingRevision = 0;
 let blockingWaiting = new Set();
 const waitingConnections = new WeakMap();
-const waitingTrace = BOOT_ENV.AGENT_HOST_WAITING_TRACE === '1';
+const waitingTrace = BOOT_ENV.PLEIAD_WAITING_TRACE === '1';
 
 function waitingInput(w) {
   const source = w.payload.input;
@@ -8108,7 +8108,7 @@ async function runningWork() {
   const background = [...runtime.background.values()].map((b) => ({
     kind: "background", ...b, tasks: b.tasks.map((x) => ({ ...x })), ...(getBackend(b.backend)?.holdsBackground?.() ? { held: true } : {}),
   }));
-  // ply_shell の裏のジョブ。保持役の子なら held（引き継ぎで止まらない）
+  // pleiad_shell の裏のジョブ。保持役の子なら held（引き継ぎで止まらない）
   for (const sessionId of shellBridge.sessionsWithJobs()) {
     const tasks = shellBackground(sessionId);
     if (tasks.length) background.push({ kind: "background", sessionId, backend: SHELL_JOBS_HOST.id, capabilities: { backgroundDetails: true, stopBackground: true }, tasks, since: new Date(Math.min(...shellBridge.jobs(sessionId).filter(j => j.running && j.listed).map(j => j.startedAt))).toISOString(), ...(tasks.every(t => t.held) ? { held: true } : {}) });
@@ -8285,7 +8285,7 @@ function settleAll(messageKey, sessionId) {
     if (sessionId && w.payload.sessionId !== sessionId) continue;
     // 中継の複製は「別の会話の承認」をここに出しているだけ。
     // この会話のターンが終わっても取り下げない（元の会話が決着すれば一緒に消える）。
-    // 取り下げると、依頼元が ply_task_wait を終えただけで子の承認が拒否される
+    // 取り下げると、依頼元が pleiad_task_wait を終えただけで子の承認が拒否される
     if (w.relay) continue;
     // 設定の変更の承認（detached）はターンを止めていない。ターンが終わっても、中断しても残す
     if (w.detached) continue;
@@ -8301,7 +8301,7 @@ function settleOutlivingWaits(sessionId) {
   for (const [, w] of [...runtime.waiting]) if (w.outlivesTurn && w.origin === sessionId) w.settle({ allow: false, messageKey: 'aborted' });
 }
 
-/** 承認待ちの増減を知らせる。画面の実行中一覧と、依頼元の ply_task_wait の両方を起こす */
+/** 承認待ちの増減を知らせる。画面の実行中一覧と、依頼元の pleiad_task_wait の両方を起こす */
 function permissionsChanged() {
   syncTodoTasks();
   broadcastRunning();
@@ -8597,17 +8597,17 @@ const browserSiteApprovals = createBrowserSiteApprovals({
 chromeRelay?.setConfirm((await store.getPrefs()).confirmAgentSites === true);
 
 // ---- コンピューターの操作（docs/specs/desktop.md） ----------------------------
-// driver は main（Electron）への口。Electron でない起動では null で、ply_computer は渡さない。
-// AGENT_HOST_COMPUTER_DRIVER=fake は偽の driver（実画面には何もしない。テスト用）。AGENT_HOST_COMPUTER_LOG にその呼び出しを 1 行ずつ残す
-const computerDriver = process.env.AGENT_HOST_COMPUTER_DRIVER === 'fake'
-  ? fakeComputerDriver({ log: process.env.AGENT_HOST_COMPUTER_LOG ? entry => appendFileSync(process.env.AGENT_HOST_COMPUTER_LOG, JSON.stringify(entry) + '\n') : undefined })
+// driver は main（Electron）への口。Electron でない起動では null で、pleiad_computer は渡さない。
+// PLEIAD_COMPUTER_DRIVER=fake は偽の driver（実画面には何もしない。テスト用）。PLEIAD_COMPUTER_LOG にその呼び出しを 1 行ずつ残す
+const computerDriver = process.env.PLEIAD_COMPUTER_DRIVER === 'fake'
+  ? fakeComputerDriver({ log: process.env.PLEIAD_COMPUTER_LOG ? entry => appendFileSync(process.env.PLEIAD_COMPUTER_LOG, JSON.stringify(entry) + '\n') : undefined })
   : parentPortComputer(hostedPort);
 const computerShots = createComputerShots({ dataDir: store.dataDir });
 // 画面の一覧の差分（接続ごとの写し）と、中継越しの大きい返事の置き場
 const listDeltas = createListDeltas();
 const bulkReplies = createBulkReplies();
 const computerLock = createComputerLock({
-  waitMs: Number(process.env.AGENT_HOST_COMPUTER_LOCK_WAIT_MS) > 0 ? Number(process.env.AGENT_HOST_COMPUTER_LOCK_WAIT_MS) : undefined,
+  waitMs: Number(process.env.PLEIAD_COMPUTER_LOCK_WAIT_MS) > 0 ? Number(process.env.PLEIAD_COMPUTER_LOCK_WAIT_MS) : undefined,
   onState: state => emitGlobal({ type: 'computer.state', ...state }),
   onArm: owner => computerDriver?.arm(owner),
   onStop: owner => computerDriver?.stop(owner),
@@ -8645,7 +8645,7 @@ const taskStopReasons = new Map();
 // 読まれないままターンが死んだら（userMessage.dropped・ターンの終わり）空いたときの経路で送り直す。
 // 付け直すターンへは札の steers で渡る（steersOf・restoreSteers。redeliver は関数なので settingNotices から作り直す）
 const liveNotices = new Map();
-// 走っている子のターンへ途中送信（control.steer）で渡した追加指示（ply_task_send）のうち、「渡った」合図（steerConfirms）を待っているもの。
+// 走っている子のターンへ途中送信（control.steer）で渡した追加指示（pleiad_task_send）のうち、「渡った」合図（steerConfirms）を待っているもの。
 // 指示の item id（task-send-<指示 ID>） -> { sessionId: 子の会話, taskId, instructionId }。合図で指示の状態を決め、
 // 合図が来ないままターンが終わったら待機へ戻して次のターンで送る
 const liveInstructions = new Map();
@@ -8678,7 +8678,7 @@ function slotBlocked(backend, model, account) {
   return rejected ? { reason: 'model_rejected', until: rejected.until } : null;
 }
 /**
- * 今止まっている枠（使用量の画面・ply_usage に出す。Issue #111）。日次・週次の枠が 0% でも、短い間隔の上限で使えないことがある。
+ * 今止まっている枠（使用量の画面・pleiad_usage に出す。Issue #111）。日次・週次の枠が 0% でも、短い間隔の上限で使えないことがある。
  * 再試行を待っているターンの枠（retry_waiting）と、上限で止まったばかりの枠（recently_limited）。until は振り分けが外す時刻（ISO。分からなければ null）、
  * resetsAt はエージェントが告げた解除の見込み（ISO。分からなければ null）、window は止まった枠（Claude の five_hour など。短い間隔の上限なら null）。
  * アカウント全体の枠の上限は model: null の 1 行
@@ -8695,14 +8695,14 @@ function heldSlots(backend) {
     out.push({ model: turn.info.model ?? null, account: account || null, reason: 'retry_waiting', until, resetsAt: until, window: null });
   }
   for (const s of limitedSlots.list(backend)) {
-    // 互換の接続先の枠は、ply_usage の endpoints の行に出す（endpointHeld）
+    // 互換の接続先の枠は、pleiad_usage の endpoints の行に出す（endpointHeld）
     if (seen.has(slotKey(backend, s.model, s.account)) || String(s.account ?? '').startsWith(endpointSlot(''))) continue;
     out.push({ model: s.model, account: s.account || null, reason: 'recently_limited', until: new Date(s.until).toISOString(),
       resetsAt: s.resetsAt != null ? new Date(s.resetsAt).toISOString() : null, window: s.window ?? null });
   }
   return out;
 }
-/** 互換の接続先の今止まっている枠（ply_usage の endpoints[].held。429 の後） */
+/** 互換の接続先の今止まっている枠（pleiad_usage の endpoints[].held。429 の後） */
 function endpointHeld(backend, id) {
   return limitedSlots.list(backend).filter(s => s.account === endpointSlot(id))
     .map(s => ({ model: s.model ?? null, reason: 'recently_limited', until: new Date(s.until).toISOString(), resetsAt: s.resetsAt != null ? new Date(s.resetsAt).toISOString() : null }));
@@ -8836,7 +8836,7 @@ await withdrawRestoredCards(adopting, restoringAgentDecisions);
   const restoredShells = shellRuns.restore(await shellHolder.adoptable().catch(err => { console.error('  `!` の行を復元できませんでした:', String(err?.message ?? err)); return []; }));
   if (restoredShells) console.log(`  \`!\` の行 ${restoredShells} 件を復元した`);
 }
-// 前のサーバーが保持役に残した ply_shell のジョブ（core/ply-shell-held.mjs）は、schedule と sessionCommands を作った後に引き取る
+// 前のサーバーが保持役に残した pleiad_shell のジョブ（core/pleiad-shell-held.mjs）は、schedule と sessionCommands を作った後に引き取る
 // （onJobStart が running の配りと見張りを使うため。規則 ③: 起動の処理が復元の処理）
 // 前の起動で消し損ねた Claude のフラグ設定のファイル（core/compat-endpoints.mjs）。同じデータ置き場を別の Pleiad（開発版と配布版）が使っていることがあるので、
 // 走っている会話のファイルは消さない（1 日より古いものだけ）。付け直すターンの札が指すファイル（無停止の更新 2c）も消さない（そのターンの終わりに消える）
@@ -8886,7 +8886,7 @@ const candidateNoticeName = target => candidateId(target?.backend ?? '', target?
 
 /**
  * 完了通知の本文。1 件は今までの文。2 件以上は 1 つにまとめ、taskId ごとの節を完了の早い順に並べる。
- * 結果は 1 件 16000 字まで（まとめたときは全体で 16000 字ほどに分ける。切った分は ply_task_status の offset で読める）
+ * 結果は 1 件 16000 字まで（まとめたときは全体で 16000 字ほどに分ける。切った分は pleiad_task_status の offset で読める）
  */
 function completionNotice(lng, tasks) {
   const stops = tasks.filter(task => task.limit).map(task => limitNotice(lng, task.limit));
@@ -8956,7 +8956,7 @@ function noticeEntry(owner, prompt, items, settingNotices = null, hooks = null) 
 }
 
 /**
- * 追加指示（ply_task_send）を今すぐ渡せる、子の走っているターン。委譲の子として実行中のターンだけを対象にする。
+ * 追加指示（pleiad_task_send）を今すぐ渡せる、子の走っているターン。委譲の子として実行中のターンだけを対象にする。
  * 返り値は { turn }（渡せる）か { block }（'requeue'=このターンでは無理なので次のターン / 'wait'=このターンで
  * まだ受けられるかもしれないので、待機のまま次の kick・ready でまた試す）。
  * instruction は渡そうとしている指示（{ nextTurn }）。設定と同じ呼び出しで積まれた指示は、予約（nextSettings）が
@@ -9002,7 +9002,7 @@ async function steerInstruction(task, instruction) {
   }
   return confirms ? 'pending' : 'delivered';
 }
-/** 追加の指示（ply_task_send）で再開した子の作業場所が、前の完了で片付いていたら作り直す（元の場所に書かせない）。作り直したら公開の形を返す */
+/** 追加の指示（pleiad_task_send）で再開した子の作業場所が、前の完了で片付いていたら作り直す（元の場所に書かせない）。作り直したら公開の形を返す */
 async function renewTaskWorktree(task) {
   if (!task.worktree || await worktreeHost.worktrees.get(task.worktree.id)) return { needed: false, ok: true, worktree: null };
   if (!await fs.stat(task.worktree.origin).then(s => s.isDirectory(), () => false)) return { needed: true, ok: false, worktree: null, reason: 'missing', error: task.worktree.origin };
@@ -9049,7 +9049,7 @@ function trackChild(task, signal, execution) {
     taskStopReasons.delete(task.sessionId);
     if (child && why) child.abortReason ??= why;
     child?.ac.abort();
-    // 委譲を取り消したら、子が残した ply_shell のジョブも止める（完了を待つ逃げ道。dev サーバーなどを残さない）
+    // 委譲を取り消したら、子が残した pleiad_shell のジョブも止める（完了を待つ逃げ道。dev サーバーなどを残さない）
     void shellBridge.stopSession(task.sessionId).catch(() => {});
     // タスクの記録の backend は、依頼元が替えた次のターンの値のことがある。止めるのは今の会話のエージェント
     resolveBackendForSession(task.sessionId).then(b => b?.stopSession?.(task.sessionId)).catch(() => {});
@@ -9069,7 +9069,7 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   // ターンの外に残る端末（Codex）は待たない。終わっても main は再開せず、結果は変わらない（awaitedBackground）
   // 外から起きたターン（人の送信・Chrome を戻した続きなど）が合流している間・送信待ちが次のターンを始めようとしている間も待つ。
   // 待ち終えたら closeRun で回を締める（この後に来たターンは次の回として走り、もう 1 回知らせる）
-  // ply_shell のジョブは start / 裏へ移った run のどちらでも待つ。終わりの知らせで子がもう一度動き、ジョブを止めるか結果を受け取って返答を終えるまで完了にしない
+  // pleiad_shell のジョブは start / 裏へ移った run のどちらでも待つ。終わりの知らせで子がもう一度動き、ジョブを止めるか結果を受け取って返答を終えるまで完了にしない
   const free = () => !sessionBusy(task.sessionId) && !agentTasks.joining(task.taskId) && !outbox.busySessions().includes(task.sessionId);
   const shellBusy = () => shellBridge.running(task.sessionId) || shellEndWaiting(task.sessionId);
   for (;;) {
@@ -9258,7 +9258,7 @@ function syncTodoTasks() {
 
 let delegatedQueueReady = false;
 agentTasks = await createAgentTasks({
-  resumeQueued: Boolean(hostedPort && BOOT_ENV.AGENT_HOST_QUEUED_RESUME_VERSION && BOOT_ENV.AGENT_HOST_QUEUED_RESUME_VERSION === APP_VERSION),
+  resumeQueued: Boolean(hostedPort && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION === APP_VERSION),
   canStart: () => delegatedQueueReady && !updateGate.locked,
   dataDir: store.dataDir,
   // 付け直す委譲の子のタスクは、起動の復元で interrupted にしない（結果の確定は adoptChild が引き継ぐ。docs/specs/host.md S8）
@@ -9276,7 +9276,7 @@ agentTasks = await createAgentTasks({
   // ホストに任せたタスクの写し: 依頼元の会話に中継された承認を待っているか・会話の中断でホストのタスクも止める（core/remote-delegation.mjs）
   remoteWaiting: row => remoteDelegation.waitingFor(row.taskId),
   cancelHost: row => remoteDelegation.cancelHost(row),
-  // コンピューターの操作のロックを待っている子は、黙っているとは数えない（承認待ちではないので ply_task_wait の waiting にはしない）
+  // コンピューターの操作のロックを待っている子は、黙っているとは数えない（承認待ちではないので pleiad_task_wait の waiting にはしない）
   lockWaiting: sessionId => computerLock.snapshot().some(s => s.sessionId === sessionId && s.state === 'waiting'),
   // 委譲の子が止まった（完了・失敗・取り消し）: 子のエージェントのブラウザーのデーモンを止め、置き場を消す。依頼元の会話は消すまで止めない
   ended: sessionId => {
@@ -9288,7 +9288,7 @@ agentTasks = await createAgentTasks({
     await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId);
     if (worktree) await worktreeHost.abandon(worktree.id).catch(() => {});
   },
-  // 子の worktree の今の状態（ply_task_status・ply_task_wait の workspaceSummary）
+  // 子の worktree の今の状態（pleiad_task_status・pleiad_task_wait の workspaceSummary）
   workspaceState: task => worktreeHost.taskState(task.worktree),
   // 子の回が終わったときの worktree の片付け。agentTasks が回ごとに 1 回だけ呼ぶ
   settleWorkspace: async (task, options) => {
@@ -9300,7 +9300,7 @@ agentTasks = await createAgentTasks({
     const parent = runtime.turns.get(owner);
     // 端末の AI から任された委譲（remoteAgentInvoke が付ける。docs/specs/remote-relay.md）。依頼元の会話はホストに無く、言語と承認モードは端末が送ってきたもの
     const remoteReq = args.remote ?? null;
-    // エラーは ply_delegate の結果として依頼元のエージェントが読む。子の会話は依頼元の会話の言語を継ぐ
+    // エラーは pleiad_delegate の結果として依頼元のエージェントが読む。子の会話は依頼元の会話の言語を継ぐ
     const lng = parent?.agentLocale ?? remoteReq?.locale ?? await agentLocaleFor(owner);
     // 人が委譲カードの「別の候補でやり直す」で作るタスク（retryAgentTask）は、依頼元のターンの外で作る。
     // 作業場所は元のタスクの絶対パスを渡すので、依頼元のターンが無くても決まる
@@ -9315,7 +9315,7 @@ agentTasks = await createAgentTasks({
     // 公式の候補は使用枠で選んでいるので、接続先は継がず公式で走らせ、アカウントも選んだものを使う。
     // 互換の接続先の候補を選んだときは、その接続先で走らせる（docs/specs/host.md「委譲先の自動選択」）
     const auto = args.routing?.mode === 'auto' || manual;
-    // 振り分け・依頼元の名指し（ply_delegate の endpoint）で決めた互換の接続先
+    // 振り分け・依頼元の名指し（pleiad_delegate の endpoint）で決めた互換の接続先
     const routedEndpoint = endpointCapable(backend) ? String(args.routing?.target?.endpoint ?? args.endpoint ?? '') : '';
     // 依頼元が固定の委譲で選んだアカウント（routeDelegation の requestedAccount が確かめた内部の値）。
     // 互換の接続先はアカウントを使わないので、自動と同じく接続先は継がず公式で走らせる
@@ -9529,7 +9529,7 @@ agentTasks = await createAgentTasks({
     const execution = newExecution();
     const release = trackChild(task, signal, execution);
     try {
-      // 追加の指示（ply_task_send）で再開した子の作業場所が、前の完了で片付いていたら作り直す（元の場所に書かせない）
+      // 追加の指示（pleiad_task_send）で再開した子の作業場所が、前の完了で片付いていたら作り直す（元の場所に書かせない）
       const renewal = await renewTaskWorktree(task).catch(e => ({ needed: true, ok: false, worktree: null, reason: 'git', error: String(e?.message ?? e) }));
       if (renewal.needed && !renewal.ok) {
         // 外から起きたターン（人の送信など）は始めずに断る。発言は送信待ちに「送れなかった」で残り、理由を人の言語で出す
@@ -9641,7 +9641,7 @@ agentTasks = await createAgentTasks({
     return ['ok', 'requeue', 'undelivered'].includes(outcome) ? outcome : 'error';
   },
   // 止まった子に残った裏のコマンドが、まだ生きているか。OS のプロセス ID はどのバックエンドも渡さないので、
-  // バックエンドが裏の作業として挙げているか（Codex の端末・Claude のターンが抱える裏の作業・ply_shell の裏のジョブ）で答える
+  // バックエンドが裏の作業として挙げているか（Codex の端末・Claude のターンが抱える裏の作業・pleiad_shell の裏のジョブ）で答える
   commandAlive: (sessionId, command) => Boolean(findBackgroundTask(sessionId, command.nativeTaskId ?? command.toolCallId)),
   cancelBackground: async task => {
     for (const command of task.activeCommands) {
@@ -9704,7 +9704,7 @@ agentTasks = await createAgentTasks({
     const turn = runtime.turns.get(sessionId);
     if (!execution || (turn && turn.info.phase !== 'waiting')) return null;
     const native = turn?.info.phase === 'waiting' ? (turn.info.background ?? []).map(waitingBackground) : [];
-    // ply_shell のジョブはターンが終わった後も残る。finishChild が結果を確定せずに待っている間だけ、ネイティブの裏の作業と同じ形で親へ見せる
+    // pleiad_shell のジョブはターンが終わった後も残る。finishChild が結果を確定せずに待っている間だけ、ネイティブの裏の作業と同じ形で親へ見せる
     const shell = shellBackground(sessionId).map(waitingBackground);
     if (!turn && shell.length) execution.shellWaitingSince ??= Date.now();
     else if (!shell.length) execution.shellWaitingSince = null;
@@ -10152,8 +10152,8 @@ async function prepareTurn(args, hooks, compactionRevision) {
     delivered: { backend: backend.id, entries: delivered },
     // Pleiad が足した文の量。渡す文が出そろった所（下の runArgs の後）で数え直す。それまでは前のターンの値を見せる
     ...(previousContext?.plyParts ? { plyParts: previousContext.plyParts } : {}) };
-  // Pleiad の指示（core/ply-instructions.mjs）。担当によらず、ターンごとに今の設定・モード・子かどうか・エージェントで決める。
-  // 渡すのは ply_agents の instructions の後ろ（下の agentRuntime）。項目ごとに入れたか（入れなかった理由）を会話の記録に残し、右パネルに出す
+  // Pleiad の指示（core/pleiad-instructions.mjs）。担当によらず、ターンごとに今の設定・モード・子かどうか・エージェントで決める。
+  // 渡すのは pleiad_agents の instructions の後ろ（下の agentRuntime）。項目ごとに入れたか（入れなかった理由）を会話の記録に残し、右パネルに出す
   const added = turnInstructions({ list: plyInstructionsCache, locale: agentLocale, routing: routingSettingsCache.enabled,
     child: Boolean(sessionId && (await store.get(sessionId)).delegation), supported: Boolean(backend.capabilities?.plyInstructions),
     canDelegate: canDelegate(backend.modes()[permissionMode]), bridge: Boolean(backend.capabilities?.plyAgents),
@@ -10472,7 +10472,7 @@ async function beginTurn(ctx) {
   }
   // 委譲の子の Claude だけ、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親・bot は CLI の既定のまま。docs/design.md「自動圧縮」）
   const autoCompactWindow = await delegatedCompaction(ctx);
-  // 委譲の子は、可視化（出力は依頼元が受け取る）と ply_control の指示を渡さず、Claude は使わない組み込みの道具も外す
+  // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
   const delegatedChild = Boolean(sessionMeta?.delegation);
   // 送った設定をリポジトリの既定に覚える。覚えられなくても送信は止めない
@@ -10486,7 +10486,7 @@ async function beginTurn(ctx) {
   if (!args.settings && sessionId && sessionMeta?.worktreePending) await store.setSessionData(sessionId, 'worktreePending', false);
   // 次の発言の候補（Claude はターンの中で予測を受ける。core/prompt-suggestions.mjs）。設定がオフ・委譲の子・bot・圧縮のターンでは頼まない
   const wantsSuggestion = !delegatedChild && !sessionMeta?.bot && !hooks.compact && (await store.getPrefs()).composerSuggestions !== false;
-  // ply_agents の口と、このターンの instructions（委譲先の自動選択の ON / OFF を今の設定で決めた文。渡す文と量の記録で同じものを使う）
+  // pleiad_agents の口と、このターンの instructions（委譲先の自動選択の ON / OFF を今の設定で決めた文。渡す文と量の記録で同じものを使う）
   const agentPort = agentConnection(turn);
   const runArgs = {
     prompt,
@@ -10519,19 +10519,19 @@ async function beginTurn(ctx) {
     scanOptions: SCAN_OPTIONS,
     visualizeInstructions: delegatedChild || !backend.capabilities?.visualize ? null : visualizeInstructions(agentLocale),
     ...(delegatedChild ? { delegatedChild: true } : {}),
-    // Chrome の層が使えないホスト（Windows 以外・Electron なし）や、ブラウザーを受け取れないエージェント（印 browser）では、環境・指示・ply_browser のどれも渡さない
+    // Chrome の層が使えないホスト（Windows 以外・Electron なし）や、ブラウザーを受け取れないエージェント（印 browser）では、環境・指示・pleiad_browser のどれも渡さない
     // Windows では agent-browser のデーモンを Pleiad が先に起こす（子のシェルのパイプをデーモンが持ったまま残らないように）
     browserEnv: !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' ? null : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: sessionId || turn.key, unlock: turn.userInitiated,
       daemon: agentBrowserEndpoints && BROWSER_PRESTART ? await locateAgentBrowser() : null, cwd, log: line => console.log(`  ${line}`) }).catch(error => { console.error('agent browser unavailable:', error.message); return null; }),
     browserInstructions: null,
-    // ply_browser。エージェントのブラウザー（Chrome）を渡すターンだけ（下で入れる）
+    // pleiad_browser。エージェントのブラウザー（Chrome）を渡すターンだけ（下で入れる）
     browserRuntime: null,
-    // ply_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（computerRuntimeFor）
+    // pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（computerRuntimeFor）
     computerRuntime: await computerRuntimeFor(turn),
-    // ply_control（操作の一覧）。印 plyControl のあるエージェントに渡す。env は会話のシェルへ渡す CLI の接続情報
-    // 委譲の子には指示（約 0.2k）だけ渡さない。MCP は残す: 子の設定変更の承認を依頼元へ中継する口が ply_control を通るため
+    // pleiad_control（操作の一覧）。印 plyControl のあるエージェントに渡す。env は会話のシェルへ渡す CLI の接続情報
+    // 委譲の子には指示（約 0.2k）だけ渡さない。MCP は残す: 子の設定変更の承認を依頼元へ中継する口が pleiad_control を通るため
     controlRuntime: !backend.capabilities?.plyControl ? null : delegatedChild ? { ...controlRuntimeFor(turn), instructions: null } : controlRuntimeFor(turn),
-    // ply_shell。受け取れるエージェントだけ。nativeOff ならエージェントのシェルのツールを切る（§3）
+    // pleiad_shell。受け取れるエージェントだけ。nativeOff ならエージェントのシェルのツールを切る（§3）
     shellRuntime: await shellRuntimeFor(turn),
     // Pleiad の指示を受け取るが委譲の橋を持たないバックエンドだけ addedInstructions で渡す（橋を持つものは agentRuntime.instructions の後ろに足す）
     addedInstructions: backend.capabilities?.plyInstructions && !backend.capabilities?.plyAgents ? withAdded(null, contextRecord.added) : null,
@@ -10567,7 +10567,7 @@ async function beginTurn(ctx) {
     const secretsRuntime = await secretsRuntimeFor(cwd, agentLocale, { browser: Boolean(runArgs.browserRuntime), envFile: Boolean(backend.traits?.secretsViaEnvFile) });
     if (secretsRuntime) runArgs.secretsRuntime = secretsRuntime;
   }
-  // ply_shell のコマンドへ渡す、会話のシェルの環境変数（エージェントのシェルと同じ: ブラウザー・CLI の接続・秘密情報）
+  // pleiad_shell のコマンドへ渡す、会話のシェルの環境変数（エージェントのシェルと同じ: ブラウザー・CLI の接続・秘密情報）
   conversationConnection(turn).shellEnv = { ...(runArgs.browserEnv ?? {}), ...(runArgs.controlRuntime?.env ?? {}) };
   // Pleiad が足した文の量（右パネルの「指示の量」）。このターンで渡す文が出そろったここで数え、変わったときだけ記録し直す
   const parts = plyParts({ plyAgents: Boolean(backend.capabilities?.plyAgents), context: ctx.runtimeContext?.sections ?? null,
@@ -10821,7 +10821,7 @@ function restoreSteers(sessionId, steers, texts = new Map()) {
 function heldTurnCard(ctx) {
   const { turn } = ctx;
   const entry = agentConnections.get(turn.key);
-  // ply_context の口は、会話のあいだ同じ値で開くバックエンド（agy）でなければ、ターンごとの値で開く（launchTurn）。CLI が持つのはその値なので、札にはその値を置く
+  // pleiad_context の口は、会話のあいだ同じ値で開くバックエンド（agy）でなければ、ターンごとの値で開く（launchTurn）。CLI が持つのはその値なので、札にはその値を置く
   // （付け直す側の adoptTurn が同じ値で開き直す。2c）
   const live = /^Bearer ([a-f0-9]{64})$/.exec(ctx.runtimeContext?.headers?.Authorization ?? '')?.[1] ?? null;
   const tokens = entry ? { ...connectionTokens(entry), ...(live ? { context: live } : {}) } : null;
@@ -11042,7 +11042,7 @@ async function restoreTurn(card, source) {
     // 付け直すのはバックエンドを呼んだ後のターンだけ（L4）
     didStart: true,
     backendInvoked: true,
-    // ply_context の口（contextBridge.open）は、待ち受けの後の adoptTurn が札のトークンで開き直す（外部 MCP は起こし直す。呼び出しの最中の分は戻らない。R15）
+    // pleiad_context の口（contextBridge.open）は、待ち受けの後の adoptTurn が札のトークンで開き直す（外部 MCP は起こし直す。呼び出しの最中の分は戻らない。R15）
     runtimeContext: null,
     initialDelivered: fields.delivery.initialDelivered,
     interruption: fields.interruption,
@@ -11084,7 +11084,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
   const emit = ctx.emit;
   let retryCompact = null;
   const releaseUpdateGate = updateGate.enter({ turn: true });
-  // ply_context の口は下で開き直す。それまでに CLI から届いた呼び出しは断らずに待たせる（待ち受けた直後から呼べる。外部の MCP の起こし直しは数秒かかりうる）
+  // pleiad_context の口は下で開き直す。それまでに CLI から届いた呼び出しは断らずに待たせる（待ち受けた直後から呼べる。外部の MCP の起こし直しは数秒かかりうる）
   const contextToken = ctx.card.connectionTokens?.context;
   const releaseContext = contextToken ? contextBridge.reserve(contextToken) : () => {};
   try {
@@ -11111,9 +11111,9 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
         // 記録（contextRecord.hooks）は札の会話の記録のまま。組めなければ渡さない（そのターンの残りで Pleiad の Hooks が動かない）
         const hooksTurn = ctx.card.hooks && backend.capabilities?.hooks ? await prepareHooksTurn({ agent: backend.id, cwd: ctx.cwd, ctx: { plyHooks, hooksConfig, hooksAgents, dataDir: store.dataDir, findNode: findNodeOnPath,
           context: { owners: ctx.policy?.owners ?? {}, delivered: false } } }).catch(e => { console.error(`  Hooks を組み直せない（${sessionId}）:`, String(e?.message ?? e)); return null; }) : null;
-        // ply_context の口（Pleiad がコンテキストを担当する会話。2c）。札のトークンで開き直す。外部の stdio MCP は、保持役の子が居ればその子のまま
+        // pleiad_context の口（Pleiad がコンテキストを担当する会話。2c）。札のトークンで開き直す。外部の stdio MCP は、保持役の子が居ればその子のまま
         // （状態が残る）、居なければこのターンのために起こし直す（R15。ツールの名前は項目の id とツールの名前から決まるので同じ）。
-        // 開けなければ口の無いまま続ける（CLI の ply_context の呼び出しが失敗する）。CLI は口の URL・ヘッダーを持っているので、バックエンドには渡さない
+        // 開けなければ口の無いまま続ける（CLI の pleiad_context の呼び出しが失敗する）。CLI は口の URL・ヘッダーを持っているので、バックエンドには渡さない
         if (managed(ctx.policy) && acceptsPlyContext(backend, ctx.policy)) {
           try {
             const agentId = ctx.policy?.agent ?? backend.id;
@@ -11124,11 +11124,11 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
               activity: (state, name) => emit({ type: 'activity', state, ...(name ? { name } : {}) }) });
             ctx.runtimeContext = opened;
             const kept = opened.held?.length ?? 0;
-            console.log(`  ply_context の口を開き直した（${sessionId}）: 外部の MCP ${resolved.servers.length} 件（保持役の子のまま ${kept} 件、起こし直した ${resolved.servers.length - kept} 件）`);
-          } catch (e) { console.error(`  ply_context の口を開き直せない（${sessionId}）:`, String(e?.message ?? e)); }
+            console.log(`  pleiad_context の口を開き直した（${sessionId}）: 外部の MCP ${resolved.servers.length} 件（保持役の子のまま ${kept} 件、起こし直した ${resolved.servers.length - kept} 件）`);
+          } catch (e) { console.error(`  pleiad_context の口を開き直せない（${sessionId}）:`, String(e?.message ?? e)); }
         }
         releaseContext();
-        // 付け直しでも秘密情報以外の既存の環境を保つ。OpenCode の再送と ply_shell が同じ接続情報を使う。
+        // 付け直しでも秘密情報以外の既存の環境を保つ。OpenCode の再送と pleiad_shell が同じ接続情報を使う。
         const browserEnv = !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' ? null
           : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId, cwd: ctx.cwd }).catch(() => null);
         const controlRuntime = backend.capabilities?.plyControl ? controlRuntimeFor(turn) : null;
@@ -12015,13 +12015,13 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
     throw new Error(`Unsupported schedule kind: ${row.kind}`);
   },
 });
-// 前のサーバーが保持役に残した ply_shell のジョブ（core/ply-shell-held.mjs）を引き取る。
+// 前のサーバーが保持役に残した pleiad_shell のジョブ（core/pleiad-shell-held.mjs）を引き取る。
 // 規則 ③: 起動の処理が復元の処理。ジョブのプロセスと出力（output・list で読む分）は保持役の子の記録にある。
 // onJobStart が running の配り（schedule を使う）と見張り（sessionCommands）を使うので、どちらも作った後に呼ぶ
 {
-  const heldJobs = await shellJobHolder.adoptable().catch(err => { console.error('  ply_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
+  const heldJobs = await shellJobHolder.adoptable().catch(err => { console.error('  pleiad_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
   const restoredJobs = shellBridge.restore(heldJobs);
-  if (heldJobs.length) console.log(`  ply_shell のジョブ ${restoredJobs} 件を復元した（保持役の記録 ${heldJobs.length} 件のうち、古い ${heldJobs.length - restoredJobs} 件は捨てた）`);
+  if (heldJobs.length) console.log(`  pleiad_shell のジョブ ${restoredJobs} 件を復元した（保持役の記録 ${heldJobs.length} 件のうち、古い ${heldJobs.length - restoredJobs} 件は捨てた）`);
   bootStage('shell');
 }
 
@@ -12469,7 +12469,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('hooks.copy');
         case 'sessionHooks':
           return await viaOp('hooks.session');
-        // ---- Pleiad の Hooks の登録と担当（<data>/hooks.json。core/ply-hooks.mjs）。エージェントの設定ファイルは書かない
+        // ---- Pleiad の Hooks の登録と担当（<data>/hooks.json。core/pleiad-hooks.mjs）。エージェントの設定ファイルは書かない
         case 'plyHooks':
           return await viaOp('hooks.list');
         case 'readPlyHook':
@@ -12822,7 +12822,7 @@ wss.on("connection", (ws, req) => {
           }
           if (runtime.waiting.get(id) !== w) return reply(false, t('approval.alreadyResolved'), 'ALREADY_RESOLVED');
           // ホストの子の承認の中継（この PC の会話のカード）。人の答えをホストへ運ぶ（受領証・1 回だけはホストが照合する。docs/specs/remote-relay.md）。
-          // この道は画面（human）の WS のこの処理だけ。AI の道具（MCP・CLI・ply_task_*）からは作れない
+          // この道は画面（human）の WS のこの処理だけ。AI の道具（MCP・CLI・pleiad_task_*）からは作れない
           if (w.remote) {
             const r = await remoteDelegation.answerCard(id, { allow: allow === true, message: typeof message === 'string' ? message : null, answers, annotations, response });
             if (r.ok) return reply(true, 'ok');
@@ -12839,7 +12839,7 @@ wss.on("connection", (ws, req) => {
           // ここでは解釈しない。エージェントが自分の形へ戻す（§2.2）。
           // 拒否の理由は画面の言語ではなく会話の言語でエージェントへ返すので、画面は文ではなく印（messageKey: 'userDenied'）で送る。
           // 文（message）で来たら従来どおりそのまま渡す
-          // scope（once / session / always）は ply_computer の承認が使う。無ければ always の真偽から読む（今の画面との互換）
+          // scope（once / session / always）は pleiad_computer の承認が使う。無ければ always の真偽から読む（今の画面との互換）
           const answeredScope = ['once', 'session', 'always'].includes(scope) ? scope : always ? 'always' : 'once';
           w.settle({
             allow: !!allow,
@@ -13110,7 +13110,7 @@ wss.on("connection", (ws, req) => {
               if (!sessionId) return reply(false, t('files.htmlOnly'));
               if (!osActionAllowed()) return reply(false, t('files.tooMany'));
               const ticket = pageTickets.issue(`/_pleiad/s/${encodeURIComponent(sessionId)}/dir?${new URLSearchParams({ path: file })}`);
-              if (process.env.AGENT_HOST_OS_OPEN !== 'dry') openUrlOnHost(`http://localhost:${pagePorts.pages}/_pleiad/enter?ticket=${ticket}`);
+              if (process.env.PLEIAD_OS_OPEN !== 'dry') openUrlOnHost(`http://localhost:${pagePorts.pages}/_pleiad/enter?ticket=${ticket}`);
               return reply(true, { path: file, cwd: resolved.cwd ?? null });
             }
             if (msg.command === 'openPath' && (directory || !OPENABLE.test(file))) return reply(false, t('files.htmlOnly'));
@@ -13198,7 +13198,7 @@ wss.on("connection", (ws, req) => {
             homeDir: os.homedir(),
             agents: listBackends().map(b => ({ id: b.id, label: b.label, description: b.description ?? "", ...installation(b.id) })),
             ...(await readOnboarding()),
-            ...(BOOT_ENV.AGENT_HOST_KIND === 'cloud' && { skipOnboarding: true }),
+            ...(BOOT_ENV.PLEIAD_KIND === 'cloud' && { skipOnboarding: true }),
           });
         case "onboardingSeen": {
           const saved = { ...(await readOnboarding()), seen: true };
@@ -13593,7 +13593,7 @@ async function shutdownChromeHolder() {
 }
 
 /**
- * アプリの終了: 保持役の子（app-server・OpenCode・`!` の行・ply_shell のジョブ・`!` の出力）を止めてから終わる。
+ * アプリの終了: 保持役の子（app-server・OpenCode・`!` の行・pleiad_shell のジョブ・`!` の出力）を止めてから終わる。
  * 利用者が終了を選んだ・アンインストールのときだけ通る
  */
 const quitAppServers = new Map();
@@ -13739,7 +13739,7 @@ async function announce() {
   console.log(`  [start] boot stages ms ${bootStages.join(' ')} at=${Date.now()}`);
   // パイプの口は、main がつながるのが ready より後になりうる。つながるたびに最新の ready を送る
   // appVersion・build・runtimeKey は、付け直した新しい main が版を比べて切り替える・前の版へ戻すのに使う（desktop/switch.cjs）
-  readyMessage = { type: "ready", port, token: TOKEN, locale: locale.lang, pid: process.pid, startedAt: SERVER_STARTED_AT, appVersion: APP_VERSION, build: BUILD, runtimeKey: BOOT_ENV.AGENT_HOST_RUNTIME_KEY || null,
+  readyMessage = { type: "ready", port, token: TOKEN, locale: locale.lang, pid: process.pid, startedAt: SERVER_STARTED_AT, appVersion: APP_VERSION, build: BUILD, runtimeKey: BOOT_ENV.PLEIAD_RUNTIME_KEY || null,
     // 起動で拾ったターンの数（main の切り替えの記録に載る。desktop/switch.cjs）
     adopted: adopting.length };
   if (adopting.length) console.log(`  起動で拾ったターン ${adopting.length} 件（付け直しは待ち受けの後）`);

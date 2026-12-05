@@ -1,6 +1,6 @@
 // core/server.mjs を丸ごと通すテスト。**LLM もネットワークも要らない。**
 //
-// AGENT_HOST_BACKENDS=fake でサーバを立てると、実行エンジンは core/backends/fake.mjs
+// PLEIAD_BACKENDS=fake でサーバを立てると、実行エンジンは core/backends/fake.mjs
 // （台本を流すだけ）になる。SDK はそもそも読み込まれないので、
 // 「server.mjs がバックエンド非依存になっているか」自体がこのテストで担保される。
 //
@@ -24,7 +24,7 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-fake-")));
   const restartForWork = restartMode()?.trigger === 'work';
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: "fake", FAKE_INTERNAL_LOG: path.join(scratch, 'internal-prompts.jsonl'), ...(restartForWork ? { AGENT_HOST_RUNTIME_ROOT: path.join(scratch, 'runtime') } : {}) },
+    env: { PLEIAD_BACKENDS: "fake", FAKE_INTERNAL_LOG: path.join(scratch, 'internal-prompts.jsonl'), ...(restartForWork ? { PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime') } : {}) },
     dataDir: path.join(scratch, "data"),
     timeoutMs: 30_000,
   });
@@ -422,10 +422,10 @@ export default async function (t) {
     // ---- 開き直しても承認が残る（別サーバ。この接続は承認に即答してしまうので混ぜない）
     await reopenCase(t, scratch);
 
-    // ---- 既定では host が離れても打ち切らない（別サーバ。AGENT_HOST_GRACE_MS 無し）
+    // ---- 既定では host が離れても打ち切らない（別サーバ。PLEIAD_GRACE_MS 無し）
     await holdCase(t, scratch);
 
-    // ---- 承認の猶予切れ（別サーバ。AGENT_HOST_GRACE_MS を明示したときだけ。500ms にする）
+    // ---- 承認の猶予切れ（別サーバ。PLEIAD_GRACE_MS を明示したときだけ。500ms にする）
     await graceCase(t, scratch);
 
     // ---- ready は新しくつないだ接続にだけ返る（別サーバ）
@@ -441,13 +441,13 @@ export default async function (t) {
 }
 
 /**
- * 既定（AGENT_HOST_GRACE_MS 無し）では、host が全部離れても何も打ち切らない（issue #11）。
+ * 既定（PLEIAD_GRACE_MS 無し）では、host が全部離れても何も打ち切らない（issue #11）。
  * 承認待ちは保留のまま残り、戻ったタブへ同じ id で聞き直される。承認の要らないターンは走り続ける。
  */
 async function holdCase(t, scratch) {
   const server = await startServer({
     // 走らせる側の環境に残っていても既定の挙動を測れるよう、空にして渡す（空＝未指定と同じ扱い）
-    env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_GRACE_MS: "" },
+    env: { PLEIAD_BACKENDS: "fake", PLEIAD_GRACE_MS: "" },
     dataDir: path.join(scratch, "hold"),
     timeoutMs: 30_000,
   });
@@ -501,7 +501,7 @@ async function holdCase(t, scratch) {
  */
 async function readyCase(t, scratch) {
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: "fake" },
+    env: { PLEIAD_BACKENDS: "fake" },
     dataDir: path.join(scratch, "ready"),
     timeoutMs: 30_000,
   });
@@ -527,7 +527,7 @@ async function readyCase(t, scratch) {
 
 /**
  * host が消えたまま戻らなかったとき（design.md §8.5 の猶予切れ）。
- * 既定では打ち切らないので、AGENT_HOST_GRACE_MS を明示したときだけの挙動。
+ * 既定では打ち切らないので、PLEIAD_GRACE_MS を明示したときだけの挙動。
  *
  * 承認を聞かれたところで切ると、サーバは猶予のあいだ黙って待つ。
  * 猶予が切れたら「黙って deny し続ける」のではなく、待っている承認を理由付きで deny し、
@@ -535,7 +535,7 @@ async function readyCase(t, scratch) {
  */
 async function graceCase(t, scratch) {
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_GRACE_MS: "500" },
+    env: { PLEIAD_BACKENDS: "fake", PLEIAD_GRACE_MS: "500" },
     dataDir: path.join(scratch, "grace"),
     timeoutMs: 30_000,
   });
@@ -577,11 +577,11 @@ async function gateCase(t, scratch, plain) {
   const textIn = (events) => events.filter((e) => e.type === "text.delta").map((e) => e.text).join("");
   const noDir = await plain.runTurn({ backend: "fake", cwd: ROOT, prompt: "bg 1 gate:x" }, { ms: 10_000 });
   const noDirResult = noDir.events.find((e) => e.type === "turnResult");
-  t.ok("ゲートの置き場が無ければ、固まらずエラーで終わる", noDirResult?.outcome === "error" && String(noDirResult.error).includes("AGENT_HOST_FAKE_GATE_DIR"), JSON.stringify(noDirResult));
+  t.ok("ゲートの置き場が無ければ、固まらずエラーで終わる", noDirResult?.outcome === "error" && String(noDirResult.error).includes("PLEIAD_FAKE_GATE_DIR"), JSON.stringify(noDirResult));
 
   const gates = await createFakeGates(scratch);
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_FAKE_STEER_CONFIRM_MS: "20", ...gates.env },
+    env: { PLEIAD_BACKENDS: "fake", PLEIAD_FAKE_STEER_CONFIRM_MS: "20", ...gates.env },
     dataDir: path.join(scratch, "gate"),
     timeoutMs: 30_000,
   });
@@ -641,7 +641,7 @@ async function gateCase(t, scratch, plain) {
  */
 async function reopenCase(t, scratch) {
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: "fake" },
+    env: { PLEIAD_BACKENDS: "fake" },
     dataDir: path.join(scratch, "reopen"),
     timeoutMs: 30_000,
   });

@@ -6,8 +6,8 @@
 // 置き場は worktree の temporary/zdu-agy-relay/。agy の会話は ~/.gemini/antigravity-cli に残る（終わりに会話 id を出す）。
 //
 //   node scripts/zero-downtime/agy/relay-retry.mjs [--model <id>] [--reopen-ms <ms>]
-// 再試行なしとの対照は、PLY_RELAY_RETRY_MS=0 を付けて流す（中継の env に渡す。session/new の mcpServers の env）。
-// agy は AGENT_HOST_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ。pong の判定は台本なので外れる）
+// 再試行なしとの対照は、PLEIAD_MCP_RELAY_RETRY_MS=0 を付けて流す（中継の env に渡す。session/new の mcpServers の env）。
+// agy は PLEIAD_AGY_BIN で身代わり（node tests/lib/fake-agy.mjs）に替えられる（段取りだけの確かめ。pong の判定は台本なので外れる）
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -45,8 +45,8 @@ const closeServer = async () => { srv.closeAllConnections?.(); for (const s of s
 await openServer();
 const opened = bridge.open({ origin: `http://127.0.0.1:${port}`, locale: 'en' });
 const mcpServers = relayMcpServers({ contextEnabled: true, env: {
-  PLY_CONTEXT_URL: opened.url, PLY_CONTEXT_AUTHORIZATION: opened.headers.Authorization, PLY_CONTEXT_LOCALE: 'en',
-  ...(process.env.PLY_RELAY_RETRY_MS !== undefined ? { PLY_RELAY_RETRY_MS: process.env.PLY_RELAY_RETRY_MS } : {}) } });
+  PLEIAD_MCP_RELAY_CONTEXT_URL: opened.url, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: opened.headers.Authorization, PLEIAD_MCP_RELAY_CONTEXT_LOCALE: 'en',
+  ...(process.env.PLEIAD_MCP_RELAY_RETRY_MS !== undefined ? { PLEIAD_MCP_RELAY_RETRY_MS: process.env.PLEIAD_MCP_RELAY_RETRY_MS } : {}) } });
 const { command, args } = agyLaunch({ cwd: work, skipPermissions: true });
 const h = new HolderSim(command, args, { cwd: work, env: { ...process.env } });
 const rpc = new Rpc('agy', text => h.write(text));

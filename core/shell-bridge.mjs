@@ -1,4 +1,4 @@
-// ply_shell: Pleiad がホストでシェルのコマンドを走らせる MCP。会話ごとの HTTP の口（core/mcp-bridge.mjs）。
+// pleiad_shell: Pleiad がホストでシェルのコマンドを走らせる MCP。会話ごとの HTTP の口（core/mcp-bridge.mjs）。
 //
 // ツール: run（少し待つ。終わらなければ止めずに裏のジョブへ移して戻る）・start（裏で始めてすぐ戻る）・output（ジョブの出力の続き）・stop（ジョブを止める）・list（この会話のジョブ）。
 // - run の待ちは既定 RUN_WAIT_MS（timeoutMs で RUN_WAIT_MAX_MS まで）。過ぎたら kind を start に変え（promote）、ジョブ id・今までの出力・「まだ走っている」を返す。
@@ -7,7 +7,7 @@
 //   人が止めたら止まり終わった時点で戻る。ターンが止まった・呼び出した側が切れたら待つのをやめるだけで、ジョブは止めない
 // - 走らせる口は core/host-shell.mjs。シェルが終わったら、パイプを握ったプロセスが残っていても少し待って戻る（leftover）
 // - 承認: 読み取りだけのモードでは断る。確認なし（autonomy: never）と「この会話で常に許可」の印がある会話のほかは、走らせる前に会話へ承認のカードを出す
-//   （エージェントのサンドボックスの外になるので、エージェント側の承認とは別に Pleiad が決める。エージェント側では ply_shell を自動で通す）。
+//   （エージェントのサンドボックスの外になるので、エージェント側の承認とは別に Pleiad が決める。エージェント側では pleiad_shell を自動で通す）。
 //   カードで「常に許可」が選ばれたらその会話の印を覚え、以後は確認を出さない（読むだけのモードへ変わったら印があっても断る）
 // - ジョブの出力はメモリだけ（OUTPUT_KEEP。古い方から捨て、どこまで捨てたかを数える）。データ置き場に書かない。
 //   保持役に載せたジョブは、保持役の子の記録にも残る（サーバーを入れ替えても output・list で読める）
@@ -20,10 +20,10 @@
 //     rememberAlwaysAllow(sessionId)    この会話に「常に許可」の印を残す（server は store.setSessionData で会話データへ保存）
 //     onJobStart(sessionId, job)・onJobChange(sessionId, job)・onJobEnd(sessionId, job)  見張り（core/session-commands.mjs）・裏の一覧・終わりの知らせ
 //       onJobChange は、裏の一覧に出るかどうか（listed）が変わったとき（待っている run が一覧に出始めた・run が裏へ移った）
-//     holder                           保持役の口（core/ply-shell-held.mjs の createPlyShellHolder）。無ければジョブはサーバーの子
+//     holder                           保持役の口（core/pleiad-shell-held.mjs の createPlyShellHolder）。無ければジョブはサーバーの子
 //   bridge.open({ origin, locale, token?, owner })  owner() → { sessionId, cwd, mode: { scope, autonomy }, signal, env }
 //   bridge.jobs(sessionId)・bridge.job(sessionId, jobId)・bridge.stop(sessionId, jobId)・bridge.stopSession(sessionId)・bridge.stopAll({ keepHeld? })・bridge.cwds()
-//   bridge.restore(items)  起動で、保持役に残ったジョブを復元する（core/ply-shell-held.mjs の adoptable）
+//   bridge.restore(items)  起動で、保持役に残ったジョブを復元する（core/pleiad-shell-held.mjs の adoptable）
 //   ジョブの見え方: { jobId, kind: 'run' | 'start', listed, command, cwd, shell, startedAt, running, stoppedBy?: 'agent' | 'human' | 'turn' | 'session', endedAt?, exitCode?, … }
 //     listed: 裏の一覧に出すか（start のジョブ・裏へ移った run・RUN_LISTED_AFTER_MS を過ぎて待っている run）。人が止められるのは listed のもの
 import crypto from 'node:crypto';
@@ -34,7 +34,7 @@ import { runHostShell, hostShell } from './host-shell.mjs';
 import { agentT } from './i18n.mjs';
 
 export const SHELL_MCP_PATH = '/mcp/shell';
-export const SHELL_SERVER = 'ply_shell';
+export const SHELL_SERVER = 'pleiad_shell';
 export const SHELL_TOOL_NAMES = Object.freeze(['run', 'start', 'output', 'stop', 'list']);
 /** run が終わるのを待つ時間の既定。過ぎても止めず、裏のジョブ（start と同じ扱い）に移して戻る */
 export const RUN_WAIT_MS = 30_000;
@@ -83,7 +83,7 @@ export function resolveShell(choice = 'default', env = process.env) {
   }
   if (choice === 'cmd') return win ? path.join(root, 'System32/cmd.exe') : null;
   if (choice === 'bash') {
-    const found = hostShell({ ...env, AGENT_HOST_SHELL: '' });
+    const found = hostShell({ ...env, PLEIAD_SHELL: '' });
     if (found && /bash/i.test(found.name)) return found.file;
     return fs.existsSync('/bin/bash') ? '/bin/bash' : null;
   }
@@ -136,7 +136,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     if (scope === 'none' || scope === 'readonly') throw new Error(agentT(lng, 'shell.readOnly'));
     if (owner.mode?.autonomy === 'never') return;
     if (owner.sessionId && await isAlwaysAllowed(owner.sessionId)) return;
-    const answer = await askPermission({ toolName: 'ply_shell', input: { command: args.command, cwd: args.cwd },
+    const answer = await askPermission({ toolName: 'pleiad_shell', input: { command: args.command, cwd: args.cwd },
       title: agentT(lng, 'shell.approvalTitle', { command: String(args.command).slice(0, 300) }), sessionId: owner.sessionId, signal, kind: 'tool', canAlways: true, locale: lng });
     if (!answer?.allow) throw new Error(answer?.message ? agentT(lng, 'shell.deniedWith', { message: answer.message }) : agentT(lng, 'shell.denied'));
     if ((answer.always || answer.scope === 'always') && owner.sessionId) await rememberAlwaysAllow(owner.sessionId);
@@ -152,7 +152,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     const env = { ...process.env, ...(owner.env ?? {}) };
     const file = resolveShell(choice, env);
     if (!file) throw new Error(agentT(lng, 'shell.shellMissing', { shell: choice }));
-    return { command, cwd, shell: choice, env: { ...env, AGENT_HOST_SHELL: file } };
+    return { command, cwd, shell: choice, env: { ...env, PLEIAD_SHELL: file } };
   }
 
   /** ジョブを始める。終わったら onJobEnd。job.done は結果の Promise。
@@ -187,7 +187,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
   }
 
   /** 保持役の子の記録を読む。ack 済みの出力（付け直す前のサーバーが流した分）も、ジョブの outputBuffer に足す（画面へは流さない）。
-   * 終わりの行まで処理し終えたら ack して購読をやめる（記録は output・list のために残す。core/ply-shell-held.mjs の finished） */
+   * 終わりの行まで処理し終えたら ack して購読をやめる（記録は output・list のために残す。core/pleiad-shell-held.mjs の finished） */
   function driveHeld(job, held) {
     return held.drive({ signal: job.ac.signal, onOutput: (_stream, text) => { if (text) job.out.push(text); } })
       .finally(() => held.finished());
@@ -297,7 +297,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     throw new Error(`Unknown tool: ${name}`);
   }
 
-  /** 走っているジョブを止める（同期）。保持役の子は札を置き直してから stop を書く（core/ply-shell-held.mjs の drive が signal で書く） */
+  /** 走っているジョブを止める（同期）。保持役の子は札を置き直してから stop を書く（core/pleiad-shell-held.mjs の drive が signal で書く） */
   function stopJob(job, stoppedBy) {
     if (job.endedAt != null) return false;
     job.stoppedBy = stoppedBy;
@@ -307,7 +307,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
   }
 
   /**
-   * 起動で、保持役に残ったジョブを復元する（core/ply-shell-held.mjs の adoptable）。
+   * 起動で、保持役に残ったジョブを復元する（core/pleiad-shell-held.mjs の adoptable）。
    * 走っているジョブは onJobStart で数え直し、終わりを処理していないジョブは onJobEnd を出す。ack 済みの終わりは出し直さない
    */
   function restore(items) {
@@ -383,7 +383,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     /** 裏の一覧に出るジョブ（start・裏へ移った run・少し待っている run）が走っている会話 */
     sessionsWithJobs: () => [...sessions.entries()].filter(([, m]) => [...m.values()].some((j) => j.endedAt == null && isListed(j))).map(([id]) => id),
     cwds: () => [...sessions.values()].flatMap((m) => [...m.values()].filter((j) => j.endedAt == null).map((j) => j.cwd)),
-    /** 起動で拾う（core/ply-shell-held.mjs の adoptable） */
+    /** 起動で拾う（core/pleiad-shell-held.mjs の adoptable） */
     restore,
     /** アプリの終了（同期）。保持役の子は札を置き直して stop を書く（次の起動が引き取らない） */
     stopAll() {

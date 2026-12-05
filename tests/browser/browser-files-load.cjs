@@ -4,9 +4,9 @@
 //   開き直すと読み直す（同じタブ 1 枚のまま問い合わせが増える）・最近のファイルが増える・
 //   150ms 未満は何も出さない・超えたら読み込み線とタブの印と骨組み（PC の幅）・届いたら消える・失敗は止まって文言・動きを減らす設定。
 // HTML のスクロール位置の確認（5b）には、書き換えの口も立てる: node tests/browser/browser-files-load-writer.mjs <リポジトリ>（port 7457）
-// 隔離した AGENT_HOST_BACKENDS=fake のサーバーを先に立てる（トークン browser-files-test、port 7452、AGENT_HOST_LOCALE=ja）。実データには向けない:
+// 隔離した PLEIAD_BACKENDS=fake のサーバーを先に立てる（トークン browser-files-test、port 7452、PLEIAD_LOCALE=ja）。実データには向けない:
 //   node tests/browser/browser-files-load-seed.mjs <空のデータ置き場> <リポジトリを作る空のフォルダー>
-//   AGENT_HOST_BACKENDS=fake AGENT_HOST_DATA=<データ置き場> AGENT_HOST_PORT=7452 AGENT_HOST_TOKEN=browser-files-test AGENT_HOST_LOCALE=ja node core/server.mjs
+//   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<データ置き場> PLEIAD_PORT=7452 PLEIAD_TOKEN=browser-files-test PLEIAD_LOCALE=ja node core/server.mjs
 // REPO にはシードしたリポジトリの絶対パス（/ 区切り）を書く。SHOTS に絶対パスを書くと確認した画面を保存する（空なら撮らない）。
 // 待ちを見せる時間は、画面から core への API の応答（/api/git・/api/preview）だけを page.route で遅らせて作る（core は触らない）。
 async (page) => {

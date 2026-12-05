@@ -94,7 +94,7 @@ async page => {
   s = await ui();
   check('作成後: ＋ の直後から打った字が全部残る', s.value === 'abcdefghi', JSON.stringify(s));
   const created = await page.evaluate(() => document.querySelector('.row.sel').dataset.session);
-  const drafts = new Map(await page.evaluate(() => JSON.parse(localStorage.getItem('agent-host-drafts-v1') ?? '[]')));
+  const drafts = new Map(await page.evaluate(() => JSON.parse(localStorage.getItem('pleiad-drafts-v1') ?? '[]')));
   check('作成後: 作った会話の下書きとして保存・"" の仮置きは無い', drafts.get(created)?.text === 'abcdefghi' && !drafts.has(''), JSON.stringify([...drafts]));
   const rereads = await page.evaluate(() => {
     window.__hold.emptyWatchDelay = 0;

@@ -18,14 +18,14 @@ export const name = 'server-delegation-background';
 export const title = '委譲の子の終わり方: 報告後の裏の作業は止めずに依頼元へ周期で知らせ、終われば完了通知・返答前は通知だけ（コマンド・サブエージェント・端末）・Stop フックの続きの一言を結果にしない';
 
 const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
-// 裏待ちの通知の周期（AGENT_HOST_TASK_BACKGROUND_MINUTES = 0.02 分）。最初の通知もこれだけ待つ
+// 裏待ちの通知の周期（PLEIAD_TASK_BACKGROUND_MINUTES = 0.02 分）。最初の通知もこれだけ待つ
 const INTERVAL_MS = 1200;
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-delegation-bg-'));
   const gates = await createFakeGates(scratch);
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_TASK_COMMAND_MINUTES: '0.01', AGENT_HOST_TASK_SILENCE_MINUTES: '0',
-    AGENT_HOST_TASK_BACKGROUND_MINUTES: String(INTERVAL_MS / 60000), ...gates.env } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_TASK_COMMAND_MINUTES: '0.01', PLEIAD_TASK_SILENCE_MINUTES: '0',
+    PLEIAD_TASK_BACKGROUND_MINUTES: String(INTERVAL_MS / 60000), ...gates.env } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   const taskOf = async (taskId) => (await c.cmd('agentTasks')).find((r) => r.taskId === taskId);
   // fn 自体が返らない（cmd の返事が来ない）ときも、ms で打ち切る。CI で fn が返らず 30 分黙って止まった（2026-10）ので、止まったらサーバーの出力を残す
@@ -53,7 +53,7 @@ ${server.tail(40)}`);
   // ツールの結果が届いた時点で返し、from（目印）も返す
   const delegate = async (task, sessionId) => {
     const from = c.mark();
-    await c.cmd('runTurn', { ...(sessionId ? { sessionId } : { backend: 'fake', cwd: ROOT }), prompt: prompt('ply_delegate', { kind: 'mechanical', backend: 'fake', task }) });
+    await c.cmd('runTurn', { ...(sessionId ? { sessionId } : { backend: 'fake', cwd: ROOT }), prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task }) });
     const ev = await c.waitFor((e) => e.type === 'tool.result' && String(e.text).includes('"taskId"'), { from, ms: 30000 });
     return { parent: ev.sessionId, task: JSON.parse(ev.text), from };
   };
@@ -81,7 +81,7 @@ ${server.tail(40)}`);
       const bgNotices = async () => (await notices(parent)).filter(m => m.text.includes('Pleiad タスク裏作業通知'));
       const first = await until(async () => (await bgNotices())[0]);
       t.ok('裏待ちの最初の通知に、子の返答・走っている作業・止め方が載る', first?.text.includes(task.taskId) && first.text.includes('子の報告: 試験を裏で流している')
-        && first.text.includes('cat >> /dev/null') && first.text.includes('完了通知で届けます') && first.text.includes('ply_task_cancel')
+        && first.text.includes('cat >> /dev/null') && first.text.includes('完了通知で届けます') && first.text.includes('pleiad_task_cancel')
         && first.text.includes('子の会話の入力欄の中断ボタン'), first?.text);
       t.ok('裏待ちの通知に、出力の大きさと最後に伸びてからの時間が載る', first?.text.includes('- cat >> /dev/null（出力 13 バイト。最後に伸びてから 3 分）'), first?.text);
       const again = await until(async () => (await bgNotices()).find(m => m.text.includes('たってもまだ走っています')));
@@ -111,25 +111,25 @@ ${server.tail(40)}`);
       t.ok('完了の後は裏待ちの通知を送らない', (await bgNotices()).length === count);
     }
 
-    // ---- 1b. 裏待ちの子は依頼元の ply_task_cancel で止められる
+    // ---- 1b. 裏待ちの子は依頼元の pleiad_task_cancel で止められる
     {
       const { parent, task, from } = await delegate('bg-shell 子の報告: 止められるのを待つ');
       await c.waitFor((e) => e.type === 'phase' && e.sessionId === task.sessionId && e.state === 'waiting', { from, ms: 20000 });
       await until(async () => (await notices(parent)).some(m => m.text.includes('Pleiad タスク裏作業通知')));
       await until(async () => !(await c.cmd('running')).turns?.some(r => r.sessionId === parent));
-      await callTool(parent, 'ply_task_cancel', { taskId: task.taskId });
+      await callTool(parent, 'pleiad_task_cancel', { taskId: task.taskId });
       t.ok('裏待ちの子は依頼元が取り消すと cancelled になり、子のターンも終わる', await until(async () => (await taskOf(task.taskId))?.status === 'cancelled'
         && !(await c.cmd('running')).turns?.some(r => r.sessionId === task.sessionId)));
     }
 
-    // ---- 1c. ply_shell のジョブを残してターンを終えた子。完了にせず、終わりの知らせで子をもう一度動かす
+    // ---- 1c. pleiad_shell のジョブを残してターンを終えた子。完了にせず、終わりの知らせで子をもう一度動かす
     {
       const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
       const command = `${node} -e "setTimeout(() => {}, 900)"`;
       const script = `shell:${JSON.stringify({ name: 'start', arguments: { command } })}`;
       const { parent, task } = await delegate(script);
       const waiting = await until(async () => { const r = await taskOf(task.taskId); return r?.backgroundWaiting?.tasks?.some((x) => x.kind === 'shell') ? r : null; });
-      t.ok('ply_shell のジョブが走っている間は completed にせず、状態に裏のジョブを出す',
+      t.ok('pleiad_shell のジョブが走っている間は completed にせず、状態に裏のジョブを出す',
         waiting?.status === 'running' && waiting.backgroundWaiting.tasks[0].label.includes('setTimeout'), JSON.stringify({ status: waiting?.status, backgroundWaiting: waiting?.backgroundWaiting }));
       const done = await until(async () => { const r = await taskOf(task.taskId); return r?.notification === 'sent' ? r : null; });
       t.ok('ジョブの終わりを子へ届け、子が返答を終えてから completed になる', done?.status === 'completed' && !done.backgroundWaiting,
@@ -150,7 +150,7 @@ ${server.tail(40)}`);
       const notice = await until(async () => (await notices(parent)).find(m => m.text.includes('Pleiad コマンド長時間通知')));
       t.ok('返答前にはコマンドの時間通知だけが届く', notice?.text.includes('cat >> /dev/null') && !(await notices(parent)).some(m => m.text.includes('Pleiad タスク完了通知')));
       await until(async () => !(await c.cmd('running')).turns?.some(r => r.sessionId === parent));
-      await callTool(parent, 'ply_task_cancel', { taskId: task.taskId });
+      await callTool(parent, 'pleiad_task_cancel', { taskId: task.taskId });
       t.ok('返答前のコマンドは親が明示的に取り消せる', await until(async () => (await taskOf(task.taskId))?.status === 'cancelled'));
     }
 
@@ -186,7 +186,7 @@ ${server.tail(40)}`);
 
       await until(async () => (await notices(task.parentSessionId)).some(m => m.text.includes('Pleiad コマンド長時間通知')));
       await until(async () => !(await c.cmd('running')).turns?.some(r => r.sessionId === task.parentSessionId));
-      await callTool(task.parentSessionId, 'ply_task_cancel', { taskId: task.taskId });
+      await callTool(task.parentSessionId, 'pleiad_task_cancel', { taskId: task.taskId });
       t.ok('ターン外の終了で台帳も閉じる', await until(async () => !(await taskOf(task.taskId)).activeCommands.length));
 
       const mark = c.mark();

@@ -68,8 +68,8 @@ async (page) => {
     if (hold) sessionStorage.setItem('bt-hold', hold);
     if (drop) sessionStorage.setItem('bt-drop', drop);
     localStorage.clear();
-    if (current) localStorage.setItem('agent-host-current', current);
-    if (title) localStorage.setItem('agent-host-current-title', JSON.stringify({ id: current, title }));
+    if (current) localStorage.setItem('pleiad-current', current);
+    if (title) localStorage.setItem('pleiad-current-title', JSON.stringify({ id: current, title }));
   }, s);
   const chatRoute = (id) => '#pleiad/chats' + (id ? '/' + encodeURIComponent(id) : '');
   const waitForChat = id => page.waitForFunction(hash => location.hash === hash, chatRoute(id));

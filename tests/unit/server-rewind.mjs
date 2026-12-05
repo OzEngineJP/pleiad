@@ -24,7 +24,7 @@ export default async function(t) {
   // 形ごとに別のサーバー（FAKE_REWIND）: resumeAt（Claude）・reject（拒否されてホスト管理へ）・thread（Codex）・off（Antigravity）
   for (const form of ["resumeAt", "reject", "thread", "off"]) {
     const scratch = await fs.mkdtemp(path.join(os.tmpdir(), `agent-host-rewind-${form}-`));
-    const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake", FAKE_REWIND: form } });
+    const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake", FAKE_REWIND: form } });
     const c = await open({ port: server.port, token: server.token, autoAllow: true });
     const label = text => `[${form}] ${text}`;
     try {
@@ -150,8 +150,8 @@ export default async function(t) {
   for (const form of ["revert", "legacy"]) {
     const scratch = await fs.mkdtemp(path.join(os.tmpdir(), `agent-host-rewind-codex-${form}-`));
     const log = path.join(scratch, "fake-codex.log");
-    const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "codex", FAKE_CODEX_UNIQUE_IDS: "1", FAKE_CODEX_LOG: log,
-      FAKE_CODEX_LEGACY: form === "legacy" ? "1" : "0", AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"` } });
+    const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "codex", FAKE_CODEX_UNIQUE_IDS: "1", FAKE_CODEX_LOG: log,
+      FAKE_CODEX_LEGACY: form === "legacy" ? "1" : "0", PLEIAD_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"` } });
     const c = await open({ port: server.port, token: server.token, autoAllow: true });
     const label = text => `[codex ${form}] ${text}`;
     const calls = async () => (await fs.readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map(line => JSON.parse(line));
@@ -193,7 +193,7 @@ export default async function(t) {
   // M5: item id を使い回すネイティブ（身代わりの Codex は既定でターンごとに同じ id）では、どの発言か決められないので断る。最初に当たった発言で切らない
   {
     const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-rewind-codex-dup-"));
-    const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "codex", AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"` } });
+    const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "codex", PLEIAD_CODEX_BIN: `node "${path.join(ROOT, "tests/lib/fake-codex.mjs")}"` } });
     const c = await open({ port: server.port, token: server.token, autoAllow: true });
     try {
       const first = await c.runTurn({ backend: "codex", cwd: ROOT, prompt: "first dup" });
@@ -209,10 +209,10 @@ export default async function(t) {
   // M8: 委譲された作業の会話（子）は、同じ会話では送り直せない（委譲タスクの結果・状態が巻き戻した履歴と食い違う）。分岐して送るだけ
   {
     const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-rewind-child-"));
-    const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake" } });
+    const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake" } });
     const c = await open({ port: server.port, token: server.token, autoAllow: true });
     try {
-      const delegate = "ply:" + JSON.stringify({ name: "ply_delegate", arguments: { kind: "mechanical", backend: "fake", task: "echo:CHILD_RESULT" } });
+      const delegate = "ply:" + JSON.stringify({ name: "pleiad_delegate", arguments: { kind: "mechanical", backend: "fake", task: "echo:CHILD_RESULT" } });
       await c.runTurn({ backend: "fake", cwd: ROOT, prompt: delegate }, { ms: 60_000 });
       let child = null;
       for (let i = 0; i < 400 && !child; i++) {

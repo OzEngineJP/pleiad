@@ -15,7 +15,7 @@ const own = (o, k) => Object.hasOwn(o, k);
 const LIMIT = 1024 * 1024;
 
 // 画面・API に返す定義では、秘密になりうる値（env・ヘッダーの値・OAuth のクライアントシークレット・URL のクエリと userinfo）を伏せ字にする。
-// キーの名前だけ見せる。保存するとき、伏せ字のままの値は今の定義の値を残す（core/ply-mcp.mjs の伏せ字と同じ扱い）。
+// キーの名前だけ見せる。保存するとき、伏せ字のままの値は今の定義の値を残す（core/pleiad-mcp.mjs の伏せ字と同じ扱い）。
 // 値そのものが要るのは取り込み（core/mcp-import.mjs）だけで、getWithSecrets を使う。
 export const MASK = '••••';
 const MAPS = ['env', 'headers', 'http_headers'];

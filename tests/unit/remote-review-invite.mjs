@@ -45,8 +45,8 @@ async function until(fn, ms, label) {
 
 export default async function (t) {
   // ---- 純粋な部品
-  t.ok('審査モードの判定は AGENT_HOST_REVIEW=1 だけ', isReviewMode({ AGENT_HOST_REVIEW: '1' }) === true
-    && [{}, { AGENT_HOST_REVIEW: '0' }, { AGENT_HOST_REVIEW: 'true' }, { AGENT_HOST_REVIEW: '' }].every(e => isReviewMode(e) === false));
+  t.ok('審査モードの判定は PLEIAD_REVIEW=1 だけ', isReviewMode({ PLEIAD_REVIEW: '1' }) === true
+    && [{}, { PLEIAD_REVIEW: '0' }, { PLEIAD_REVIEW: 'true' }, { PLEIAD_REVIEW: '' }].every(e => isReviewMode(e) === false));
   t.ok('日数: 既定 90・最大 180。0・181・小数・文字は断る',
     parseInviteDays(undefined) === INVITE_DEFAULT_DAYS && INVITE_DEFAULT_DAYS === 90 && parseInviteDays('180') === 180 && INVITE_MAX_DAYS === 180
     && ['0', '181', '1.5', 'x', '-3'].every(v => { try { parseInviteDays(v); return false; } catch { return true; } }));
@@ -77,7 +77,7 @@ export default async function (t) {
     outputs.push(...lines);
     return { lines, error: e };
   };
-  const REVIEW = { AGENT_HOST_REVIEW: '1' };
+  const REVIEW = { PLEIAD_REVIEW: '1' };
   for (const cmd of ['create', 'show', 'revoke', 'init']) {
     const r = await run([cmd]);
     t.ok(`審査モードでなければ ${cmd} は断る`, r.error && /review mode/i.test(r.error.message) && r.lines.length === 0, r.error?.message);
@@ -85,7 +85,7 @@ export default async function (t) {
   t.ok('審査モードでなければ招待の記録は作られない', !(await fs.stat(path.join(dataDir, 'remote', 'secrets.json')).catch(() => null)));
   t.ok('使い方の誤りは UsageError（引数なし・知らないコマンド）', (await run(['nope'], { env: REVIEW })).error?.message.startsWith('Usage:')
     && (await run([], { env: REVIEW })).error?.message.startsWith('Usage:'));
-  t.ok('--days が範囲外なら断る', /days must be/.test((await run(['create', '--days', '400'], { env: { ...REVIEW, AGENT_HOST_RELAY_URL: 'http://127.0.0.1:1' } })).error?.message ?? ''));
+  t.ok('--days が範囲外なら断る', /days must be/.test((await run(['create', '--days', '400'], { env: { ...REVIEW, PLEIAD_RELAY_URL: 'http://127.0.0.1:1' } })).error?.message ?? ''));
 
   // ---- 中継とホスト
   const relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {}, pairingAttempts: 1000 });
@@ -105,7 +105,7 @@ export default async function (t) {
   });
   const live = [];
   try {
-    const init = await run(['init'], { env: { ...REVIEW, AGENT_HOST_RELAY_URL: relayUrl, AGENT_HOST_RELAY_SECRET: SECRET, AGENT_HOST_REVIEW_NAME: 'Pleiad Review' } });
+    const init = await run(['init'], { env: { ...REVIEW, PLEIAD_RELAY_URL: relayUrl, PLEIAD_RELAY_SECRET: SECRET, PLEIAD_REVIEW_NAME: 'Pleiad Review' } });
     t.ok('init で中継の設定が入る', !init.error && /configured/.test(init.lines.join()), init.error?.message);
     const s0 = await run(['show'], { env: REVIEW });
     t.ok('招待が無いうちの show は断る', /no review invite/i.test(s0.error?.message ?? ''));

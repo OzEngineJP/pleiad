@@ -6,8 +6,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
-/** 環境変数 AGENT_HOST_CHROME_USER_DATA があればそれだけ（テスト用。OS に依らない） */
-const TEST_ENV = 'AGENT_HOST_CHROME_USER_DATA';
+/** 環境変数 PLEIAD_CHROME_USER_DATA があればそれだけ（テスト用。OS に依らない） */
+const TEST_ENV = 'PLEIAD_CHROME_USER_DATA';
 
 /**
  * 今の OS で使える Chrome 系のブラウザーの User Data（Windows と macOS。ほかの OS は空 = 使えない）。先頭が Chrome（接続に使う）、

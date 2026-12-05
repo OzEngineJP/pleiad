@@ -13,7 +13,7 @@ import { setAgentBrands } from '../../web/agent-brands.mjs';
 import { AGENTS, agentPresentation } from '../../core/backends/agents.mjs';
 import { savedText } from '../../web/context-matrix.mjs';
 import { createHooksMatrix, hookAgentLabel, hookCellView, hookTip } from '../../web/hooks-matrix.mjs';
-import { createPlyHooks } from '../../core/ply-hooks.mjs';
+import { createPlyHooks } from '../../core/pleiad-hooks.mjs';
 import { createHooksConfig } from '../../core/hooks-config.mjs';
 import { createHooksAgents } from '../../core/hooks-agents.mjs';
 

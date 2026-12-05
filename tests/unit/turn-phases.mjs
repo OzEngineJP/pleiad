@@ -1,6 +1,6 @@
 // 段階 2 の 2b-1: runTurnInternal の分割（prepareTurn・beginTurn・launchTurn・driveTurn・releaseTurn）と
 // endTurn の 1 回だけの印（turn.ended）。
-// fake バックエンドの各台本で、turnEnd が 1 回・completedAt が 1 回・使用量が 1 件（AGENT_HOST_FAKE_USAGE=1）
+// fake バックエンドの各台本で、turnEnd が 1 回・completedAt が 1 回・使用量が 1 件（PLEIAD_FAKE_USAGE=1）
 // であることを数える。分割で道が分かれた所（canInvoke が偽で戻る・onStarted が投げる・prepareTurn が投げる）も通す。
 // 画面からは入れない道と endTurn・driveTurn の単体は、server を tests/lib/turn-phases-server.mjs の入口で起こして直に呼ぶ。
 import fs from 'node:fs/promises';
@@ -15,7 +15,7 @@ export const name = 'turn-phases';
 export const title = 'ターンの分割と endTurn の 1 回だけの印';
 
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
-const delegate = task => ply('ply_delegate', { kind: 'mechanical', backend: 'fake', task });
+const delegate = task => ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task });
 
 // 各ターンの待ちの上限（無制限に待って固まらないよう 10 秒に制限）
 const TURN_WAIT_MS = 10_000;
@@ -28,8 +28,8 @@ export default async function (t) {
   await fs.mkdir(phasesDir);
   const server = await startServer({
     env: {
-      AGENT_HOST_BACKENDS: 'fake',
-      AGENT_HOST_FAKE_USAGE: '1',
+      PLEIAD_BACKENDS: 'fake',
+      PLEIAD_FAKE_USAGE: '1',
       TURN_PHASES_DIR: phasesDir,
       ...gates.env,
     },
@@ -228,7 +228,7 @@ ${server.tail(10)}`);
 
       // DECLINE_STEER で途中送信を拒否させる。子は門で止まっているので、この間に増える使用量は親の送信のターンの 1 件だけ
       const prevParentUsage = usageOf(parent);
-      await c.runTurn({ sessionId: parent, prompt: ply('ply_task_send', { taskId: task.taskId, message: 'echo:LATER DECLINE_STEER' }) }, { ms: TURN_WAIT_MS });
+      await c.runTurn({ sessionId: parent, prompt: ply('pleiad_task_send', { taskId: task.taskId, message: 'echo:LATER DECLINE_STEER' }) }, { ms: TURN_WAIT_MS });
       t.ok('DECLINE_STEER: 親の送信のターンの使用量は 1 件', usageOf(parent) === prevParentUsage + 1, `${usageOf(parent) - prevParentUsage}`);
 
       // ゲートを開いて子タスクを完了させる

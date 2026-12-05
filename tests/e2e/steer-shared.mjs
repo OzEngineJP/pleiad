@@ -9,7 +9,7 @@ export async function checkSteer(t, { server, work }, backend) {
     await c.cmd('sendMessage', { sessionId, messageId: 'live-initial-0001',
       prompt: 'This is an integration test. Run a shell command that waits 8 seconds, then answer READY. Do not read or modify files. A follow-up instruction may arrive while waiting.' });
     await c.waitFor(e => e.sessionId === sessionId && e.type === 'tool.start', { ms: 90000 });
-    await c.cmd('sendMessage', { sessionId, messageId: 'live-steer-0001', prompt: 'Additional instruction: in your final answer include PLY_STEER_CONFIRMED.' });
+    await c.cmd('sendMessage', { sessionId, messageId: 'live-steer-0001', prompt: 'Additional instruction: in your final answer include PLEIAD_TEST_STEER_CONFIRMED.' });
     const said = await c.waitFor(e => e.type === 'userMessage' && e.messageId === 'live-steer-0001', { ms: 30000 });
     // 受理の記録が壊れると（例外を投げる steer など）status が unknown で止まり、人は再送して二重に届く
     const queued = await c.cmd('listMessages', { sessionId }).catch(() => null);
@@ -25,7 +25,7 @@ export async function checkSteer(t, { server, work }, backend) {
     await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { ms: 120000 });
     const loaded = await c.cmd('loadSession', { sessionId });
     t.ok(`${backend}: 追加指示が一度だけ履歴に残る`, loaded.messages.filter(m => m.role === 'user' && m.text.includes('Additional instruction:')).length === 1);
-    t.ok(`${backend}: 追加指示が実際の返答に反映される`, loaded.messages.some(m => m.role === 'assistant' && m.text?.includes('PLY_STEER_CONFIRMED')));
+    t.ok(`${backend}: 追加指示が実際の返答に反映される`, loaded.messages.some(m => m.role === 'assistant' && m.text?.includes('PLEIAD_TEST_STEER_CONFIRMED')));
   } finally {
     if (sessionId) await c.cmd('abort', { sessionId }).catch(() => {});
     c.close();

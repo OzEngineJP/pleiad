@@ -23,7 +23,7 @@ try {
   const work = path.join(scratch, 'work');
   fs.mkdirSync(path.join(work, '.agents', 'skills', 'mobileprobe'), { recursive: true });
   fs.writeFileSync(path.join(work, '.agents', 'skills', 'mobileprobe', 'SKILL.md'), '---\nname: mobileprobe\ndescription: mobile tap probe\n---\n# mobileprobe\n', 'utf8');
-  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });
   ws = await open({ port: server.port, token: server.token });
   await ws.cmd('authLogin', { backend: 'fake' });
   await ws.cmd('completeSetup', { backend: 'fake', cwd: work });

@@ -1,6 +1,6 @@
-// ply_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs）の骨組みと、内蔵ブラウザーのプロフィールを削除した後の形。
+// pleiad_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs）の骨組みと、内蔵ブラウザーのプロフィールを削除した後の形。
 //   - 口: 会話ごとの Bearer の鍵・origin の検査・initialize / tools/list / tools/call（載せるツールは無いので呼び出しは断る）
-//   - サーバー越し（fake + parentPort の身代わり）: 設定・中継の準備・新しい会話にプロフィールが無い。ply_browser は渡るが、エージェントへの指示にプロフィールの段落が無い
+//   - サーバー越し（fake + parentPort の身代わり）: 設定・中継の準備・新しい会話にプロフィールが無い。pleiad_browser は渡るが、エージェントへの指示にプロフィールの段落が無い
 //   - agy: 2 つ以上のサーバーは 1 本の中継に束ねる（agy は mcpServers の先頭 1 本しか起こさない。1.2.14 で実測）
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -17,7 +17,7 @@ import * as P from '../../core/protocol.mjs';
 import { COMPUTER_CALL_TIMEOUT_SEC } from '../../core/backends/computer-delivery.mjs';
 
 export const name = 'browser-bridge';
-export const title = 'ply_browser の骨組み: 鍵付きの口・載せるツールが無い間の断り方・プロフィールの削除後の形（サーバー越し）・agy の束ね';
+export const title = 'pleiad_browser の骨組み: 鍵付きの口・載せるツールが無い間の断り方・プロフィールの削除後の形（サーバー越し）・agy の束ね';
 
 export default async function (t) {
   // ---- 口
@@ -29,14 +29,14 @@ export default async function (t) {
       const binding = bridge.open({ origin: `http://127.0.0.1:${server.address().port}`, owner: () => 'conv-1', locale: 'ja' });
       const rpc = async (method, params, headers = binding.headers, extra = {}) => fetch(binding.url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', ...extra }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
       assert.match(binding.url, /\/mcp\/browser$/);
-      assert.equal(BROWSER_SERVER, 'ply_browser');
+      assert.equal(BROWSER_SERVER, 'pleiad_browser');
       const init = await (await rpc('initialize', {})).json();
-      assert.equal(init.result.serverInfo.name, 'ply_browser');
+      assert.equal(init.result.serverInfo.name, 'pleiad_browser');
       assert.deepEqual((await (await rpc('tools/list', {})).json()).result.tools, [], '操作待ちの台帳が無いホストは hand_to_user を載せない');
       assert.deepEqual(browserTools('en').map(x => x.name), ['hand_to_user', 'close_browser_window']);
       const call = await (await rpc('tools/call', { name: 'use_browser_profile', arguments: { profile: 'x' } })).json();
       assert.equal(call.result.isError, true, '載せていないツールの呼び出しは断る');
-      assert.match(call.result.content[0].text, /ply_browser/);
+      assert.match(call.result.content[0].text, /pleiad_browser/);
       assert.equal((await rpc('tools/list', {}, { Authorization: `Bearer ${'0'.repeat(64)}` })).status, 401, '鍵の違う呼び出しは断る');
       assert.equal((await rpc('tools/list', {}, binding.headers, { origin: 'http://evil.example' })).status, 403, '別の origin からは断る');
       binding.close();
@@ -127,7 +127,7 @@ export default async function (t) {
       t.ok('hand_to_user: スキーマは知らない引数を許さない', schema.additionalProperties === false, JSON.stringify(schema));
 
       const bad = await call(ja, 'close_browser_window', {});
-      t.ok('知らないツールは断る', bad.isError === true && /ply_browser/.test(bad.content[0].text));
+      t.ok('知らないツールは断る', bad.isError === true && /pleiad_browser/.test(bad.content[0].text));
     } finally { server.close(); }
   }
 
@@ -138,7 +138,7 @@ export default async function (t) {
   await fs.mkdir(dataDir);
   const cwd = path.join(scratch, 'work');
   await fs.mkdir(cwd);
-  const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', FAKE_PARENT_PORT_LOG: log }, dataDir, entry: path.join(ROOT, 'tests', 'lib', 'parent-port-server.mjs') });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', FAKE_PARENT_PORT_LOG: log }, dataDir, entry: path.join(ROOT, 'tests', 'lib', 'parent-port-server.mjs') });
   let c;
   const messages = async () => (await fs.readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(l => JSON.parse(l));
   try {
@@ -155,7 +155,7 @@ export default async function (t) {
     // list_browser_profiles は第 10 段の Chrome のプロフィールの一覧（の内蔵ブラウザーのプロフィールではない）。試験の User Data には Local State が無いので空
     assert.equal(result?.isError, false, 'list_browser_profiles は Chrome のプロフィールの一覧を返す');
     assert.deepEqual(JSON.parse(result.text).profiles, [], '試験の User Data（Local State が無い）では空');
-    assert.deepEqual(turn.tools, ['mcp__ply_browser__list_browser_profiles'], '呼び出しは会話のツール履歴に残る');
+    assert.deepEqual(turn.tools, ['mcp__pleiad_browser__list_browser_profiles'], '呼び出しは会話のツール履歴に残る');
     const second = await c.runTurn({ backend: 'fake', cwd, sessionId, prompt: 'browser-instructions' });
     const text = second.events.filter(e => e.type === 'text.delta').map(e => e.text ?? e.delta ?? '').join('') || second.events.find(e => e.type === 'text.end')?.text || '';
     assert.match(text, /agent-browser/, 'エージェント向けの指示は残る');
@@ -167,12 +167,12 @@ export default async function (t) {
   {
     const servers = opts => relayMcpServers(opts);
     const one = servers({ contextEnabled: false, browserEnabled: true });
-    t.ok('agy: 1 つだけなら従来どおりのサーバー名と旗', one.length === 1 && one[0].name === 'ply_browser' && one[0].args.at(-1) === '--browser'
+    t.ok('agy: 1 つだけなら従来どおりのサーバー名と旗', one.length === 1 && one[0].name === 'pleiad_browser' && one[0].args.at(-1) === '--browser'
       && servers({ contextEnabled: true })[0].args.slice(1).join() === '--context' && servers({ contextEnabled: false, computerEnabled: true })[0].args.at(-1) === '--computer', JSON.stringify(one));
     const bundled = servers({ contextEnabled: false, computerEnabled: true, browserEnabled: true });
-    t.ok('agy: ply_computer と ply_browser は 1 本の中継に旗を並べる', bundled.length === 1 && bundled[0].name === 'ply_computer' && bundled[0].args.slice(-2).join() === '--computer,--browser', JSON.stringify(bundled));
+    t.ok('agy: pleiad_computer と pleiad_browser は 1 本の中継に旗を並べる', bundled.length === 1 && bundled[0].name === 'pleiad_computer' && bundled[0].args.slice(-2).join() === '--computer,--browser', JSON.stringify(bundled));
     const all = servers({ contextEnabled: true, computerEnabled: true, browserEnabled: true });
-    t.ok('agy: 3 つとも渡しても 1 本（先頭の名前）', all.length === 1 && all[0].name === 'ply_context' && all[0].args.slice(-3).join() === '--context,--computer,--browser', JSON.stringify(all));
+    t.ok('agy: 3 つとも渡しても 1 本（先頭の名前）', all.length === 1 && all[0].name === 'pleiad_context' && all[0].args.slice(-3).join() === '--context,--computer,--browser', JSON.stringify(all));
 
     const seen = [];
     const upstream = http.createServer((req, res) => {
@@ -194,14 +194,14 @@ export default async function (t) {
       const base = `http://127.0.0.1:${upstream.address().port}/mcp`;
       const auth = 'Bearer ' + 'a'.repeat(64);
       const child = spawn(process.execPath, [path.join(ROOT, 'core', 'agy-context-relay.mjs'), '--context', '--computer', '--browser'], {
-        env: { ...process.env, PLY_CONTEXT_URL: `${base}/context`, PLY_CONTEXT_AUTHORIZATION: auth, PLY_COMPUTER_URL: `${base}/computer`, PLY_COMPUTER_AUTHORIZATION: auth, PLY_BROWSER_URL: `${base}/browser`, PLY_BROWSER_AUTHORIZATION: auth },
+        env: { ...process.env, PLEIAD_MCP_RELAY_CONTEXT_URL: `${base}/context`, PLEIAD_MCP_RELAY_CONTEXT_AUTHORIZATION: auth, PLEIAD_MCP_RELAY_COMPUTER_URL: `${base}/computer`, PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION: auth, PLEIAD_MCP_RELAY_BROWSER_URL: `${base}/browser`, PLEIAD_MCP_RELAY_BROWSER_AUTHORIZATION: auth },
         stdio: ['pipe', 'pipe', 'ignore'] });
       let out = '';
       child.stdout.on('data', d => { out += d; });
       const requests = [
         { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
         { jsonrpc: '2.0', id: 2, method: 'tools/list' },
-        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ply_computer_screenshot', arguments: {} } },
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'pleiad_computer_screenshot', arguments: {} } },
         { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'hand_to_user', arguments: { reason: 'login' } } },
         { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'instructions_for_path', arguments: {} } },
         { jsonrpc: '2.0', id: 6, method: 'resources/list' },
@@ -212,14 +212,14 @@ export default async function (t) {
       child.kill();
       const replies = Object.fromEntries(out.split('\n').filter(Boolean).map(l => JSON.parse(l)).map(m => [m.id, m]));
       const names = (replies[2]?.result?.tools ?? []).map(x => x.name).sort().join();
-      t.ok('agy: 束ねた中継は接続先ごとの tools/list を足し合わせる（computer は ply_computer_ 付き、browser は付けない）',
-        names === 'close_browser_window,hand_to_user,instructions_for_path,ply_computer_screenshot', names);
+      t.ok('agy: 束ねた中継は接続先ごとの tools/list を足し合わせる（computer は pleiad_computer_ 付き、browser は付けない）',
+        names === 'close_browser_window,hand_to_user,instructions_for_path,pleiad_computer_screenshot', names);
       t.ok('agy: initialize は context の返事（resources を持つ）。呼び出しは名前で振り分け、computer の接頭辞は外す',
         replies[1]?.result?.capabilities?.resources && replies[3]?.result?.content?.[0]?.text === 'computer:screenshot' && replies[4]?.result?.content?.[0]?.text === 'browser:hand_to_user'
         && replies[5]?.result?.content?.[0]?.text === 'context:instructions_for_path' && replies[6]?.result?.resources && seen.includes('browser tools/call hand_to_user Bearer a'), JSON.stringify([replies, seen]).slice(0, 600));
       // つながらない接続先（env 無し）は黙って外し、残りで動く
       const partial = spawn(process.execPath, [path.join(ROOT, 'core', 'agy-context-relay.mjs'), '--computer', '--browser'], {
-        env: { ...process.env, PLY_COMPUTER_URL: '', PLY_COMPUTER_AUTHORIZATION: '', PLY_BROWSER_URL: `${base}/browser`, PLY_BROWSER_AUTHORIZATION: auth }, stdio: ['pipe', 'pipe', 'ignore'] });
+        env: { ...process.env, PLEIAD_MCP_RELAY_COMPUTER_URL: '', PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION: '', PLEIAD_MCP_RELAY_BROWSER_URL: `${base}/browser`, PLEIAD_MCP_RELAY_BROWSER_AUTHORIZATION: auth }, stdio: ['pipe', 'pipe', 'ignore'] });
       let pout = '';
       partial.stdout.on('data', d => { pout += d; });
       partial.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
@@ -235,8 +235,8 @@ export default async function (t) {
     const src = async f => fs.readFile(path.join(ROOT, 'core/backends', f), 'utf8');
     const [claude, codex] = [await src('claude.mjs'), await src('codex.mjs')];
     t.ok('待ちの 1 回分（600 秒）は MCP の上限（660 秒）より短い', BROWSER_WAIT_SLICE_MS === 600_000 && COMPUTER_CALL_TIMEOUT_SEC === 660 && BROWSER_WAIT_SLICE_MS < COMPUTER_CALL_TIMEOUT_SEC * 1000);
-    t.ok('Claude: ply_browser の MCP の timeout は 660 秒', /\[BROWSER_SERVER\]: \{[^}]*timeout: COMPUTER_CALL_TIMEOUT_SEC \* 1000/.test(claude));
-    t.ok('Codex: ply_browser の tool_timeout_sec は 660 秒', /mcp_servers\.\$\{BROWSER_SERVER\}`\]: \{[^}]*tool_timeout_sec: COMPUTER_CALL_TIMEOUT_SEC/.test(codex));
+    t.ok('Claude: pleiad_browser の MCP の timeout は 660 秒', /\[BROWSER_SERVER\]: \{[^}]*timeout: COMPUTER_CALL_TIMEOUT_SEC \* 1000/.test(claude));
+    t.ok('Codex: pleiad_browser の tool_timeout_sec は 660 秒', /mcp_servers\.\$\{BROWSER_SERVER\}`\]: \{[^}]*tool_timeout_sec: COMPUTER_CALL_TIMEOUT_SEC/.test(codex));
     // agy の印（agent-marks.mjs）と橋（computer-delivery.mjs）は、同じ値（computer-timing.mjs）を使う（印の中身は宣言そのものなので見ない）
     t.ok('agy: 3 分で切られるので 150 秒ごとに分けて返す', /AGY_WAIT_SLICE_MS = 150[_]?000/.test(await src('computer-timing.mjs')));
   }

@@ -48,11 +48,11 @@ for (const key of Object.keys(process.env)) {
   }
 }
 process.env.AGENT_HOST_DATA = dataDir;
-process.env.AGENT_HOST_RUNTIME_ROOT = holderDir;
-process.env.AGENT_HOST_SERVER_LOG = path.join(userDataDir, 'logs', 'server-dev.log');
-process.env.AGENT_HOST_BACKENDS = 'fake';
-process.env.AGENT_HOST_HANDOVER = 'off';
-process.env.AGENT_HOST_LOCALE = 'ja';
+process.env.PLEIAD_RUNTIME_ROOT = holderDir;
+process.env.PLEIAD_SERVER_LOG = path.join(userDataDir, 'logs', 'server-dev.log');
+process.env.PLEIAD_BACKENDS = 'fake';
+process.env.PLEIAD_HANDOVER = 'off';
+process.env.PLEIAD_LOCALE = 'ja';
 
 app.setPath('userData', userDataDir);
 app.setPath('home', homeDir);

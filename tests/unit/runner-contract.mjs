@@ -170,16 +170,16 @@ export default async function (t) {
     const probeDir2 = path.join(tmp, "probe2");
     fs.mkdirSync(probeDir);
     fs.mkdirSync(probeDir2);
-    // インストール版 Pleiad の会話のシェルが渡す変数（無停止の更新の AGENT_HOST_HANDOVER・AGENT_HOST_SERVER_LOG などを含む）。接頭辞で外し、利用者の上書き（KEPT）だけ残る
+    // インストール版 Pleiad の会話のシェルが渡す変数（無停止の更新の PLEIAD_HANDOVER・PLEIAD_SERVER_LOG などを含む）。接頭辞で外し、利用者の上書き（KEPT）だけ残る
     const inheritedNames = [
-      "AGENT_HOST_HANDOVER", "AGENT_HOST_RUNTIME_ROOT", "AGENT_HOST_RUNTIME_KEY", "AGENT_HOST_PORT", "AGENT_HOST_BIND", "AGENT_HOST_SERVER_LOG", "AGENT_HOST_SYSTEM_LOCALE",
+      "PLEIAD_HANDOVER", "PLEIAD_RUNTIME_ROOT", "PLEIAD_RUNTIME_KEY", "PLEIAD_PORT", "PLEIAD_BIND", "PLEIAD_SERVER_LOG", "PLEIAD_SYSTEM_LOCALE",
       "PLEIAD_CONTROL_URL", "PLEIAD_CONTROL_TOKEN", "PLEIAD_CLI_EXEC", "PLEIAD_CLI_SCRIPT", "PLEIAD_CLI_ELECTRON",
       "AGENT_BROWSER_CONFIG", "AGENT_BROWSER_SOCKET_DIR", "AGENT_BROWSER_NAMESPACE", "AGENT_BROWSER_SESSION",
-      "AGENT_HOST_SOME_FUTURE_VARIABLE",
+      "PLEIAD_SOME_FUTURE_VARIABLE",
     ];
-    const keptNames = ["AGENT_HOST_TASK_SILENCE_MINUTES", "AGENT_HOST_CODEX_BIN"];
+    const keptNames = ["PLEIAD_TASK_SILENCE_MINUTES", "PLEIAD_CODEX_BIN"];
     const ambient = {
-      ...Object.fromEntries(inheritedNames.map((k) => [k, k === "PLEIAD_CONTROL_TOKEN" ? "ambient-secret-token" : k === "PLEIAD_CONTROL_URL" ? "http://127.0.0.1:1" : k === "AGENT_HOST_PORT" ? "1" : "ambient"])),
+      ...Object.fromEntries(inheritedNames.map((k) => [k, k === "PLEIAD_CONTROL_TOKEN" ? "ambient-secret-token" : k === "PLEIAD_CONTROL_URL" ? "http://127.0.0.1:1" : k === "PLEIAD_PORT" ? "1" : "ambient"])),
       ...Object.fromEntries(keptNames.map((k) => [k, "7"])),
       RUNNER_FIXTURE_WATCH: JSON.stringify([...inheritedNames, ...keptNames]),
     };

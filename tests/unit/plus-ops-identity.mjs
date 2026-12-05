@@ -1,4 +1,4 @@
-// Plus のアカウントを名指しする欄（uid・email）を、agent（CLI の pleiad plus status・ply_control・pleiad mcp）に出さない。
+// Plus のアカウントを名指しする欄（uid・email）を、agent（CLI の pleiad plus status・pleiad_control・pleiad mcp）に出さない。
 // サーバーを立てずに、偽の依存を渡した invoke で確かめる。
 //   - plus.status: 状態の上の段の uid（core/plus/session.mjs の statusShape）と account の uid・email
 //   - voice.status・delegation.routing: 混ぜて返す Plus の行（plus.email）
@@ -44,7 +44,7 @@ export default async function (t) {
     viaCli.ok && viaCli.result.uid === '••••' && viaCli.result.account.uid === '••••' && viaCli.result.account.email === '••••'
     && viaCli.result.signedIn === true && viaCli.result.account.status === 'plus');
   const viaMcp = await run(mcp, 'plus.status');
-  t.ok('plus.status（ply_control）: uid もメールも含まない', viaMcp.ok && !leaks(viaMcp.result));
+  t.ok('plus.status（pleiad_control）: uid もメールも含まない', viaMcp.ok && !leaks(viaMcp.result));
   const viaUi = await run(human, 'plus.status');
   t.ok('plus.status（画面）: 今のまま返す', viaUi.ok && viaUi.result.uid === UID && viaUi.result.account.email === EMAIL);
 

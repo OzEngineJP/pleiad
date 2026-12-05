@@ -15,13 +15,13 @@ export const title = '遅い命令・イベントループ・送信待ちの診�
 export default async function (t) {
   // 1. 環境変数からのしきい値読み込みとサニタイズ
   const th = readSlowThresholds({
-    AGENT_HOST_SLOW_CLIENT_MS: '150',
-    AGENT_HOST_SLOW_SERVER_MS: '80',
-    AGENT_HOST_SLOW_LOOP_MS: '40',
-    AGENT_HOST_SLOW_LOOP_WINDOW_MS: '5', // min=10 未満は既定値 (1000) へフォールバック
-    AGENT_HOST_SLOW_SUBMIT_MS: '120',
+    PLEIAD_SLOW_CLIENT_MS: '150',
+    PLEIAD_SLOW_SERVER_MS: '80',
+    PLEIAD_SLOW_LOOP_MS: '40',
+    PLEIAD_SLOW_LOOP_WINDOW_MS: '5', // min=10 未満は既定値 (1000) へフォールバック
+    PLEIAD_SLOW_SUBMIT_MS: '120',
   });
-  const thValidWin = readSlowThresholds({ AGENT_HOST_SLOW_LOOP_WINDOW_MS: '250' });
+  const thValidWin = readSlowThresholds({ PLEIAD_SLOW_LOOP_WINDOW_MS: '250' });
   t.ok('環境変数からしきい値を読める', th.clientMs === 150 && th.serverMs === 80 && th.loopMs === 40 && th.loopWindowMs === 1000 && th.submitMs === 120 && thValidWin.loopWindowMs === 250, JSON.stringify({ th, thValidWin }));
 
   const dirty = sanitizeSlowEntry({

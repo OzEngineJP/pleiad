@@ -243,12 +243,12 @@ export default async function (t) {
   // ---- サーバーの /auth-check
   {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-auth-check-'));
-    const server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
+    const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake' } });
     try {
       const origin = `http://127.0.0.1:${server.port}`;
       const ok = await fetch(`${origin}/auth-check?token=${server.token}`, { method: 'HEAD' });
       const bad = await fetch(`${origin}/auth-check?token=stale-token`, { method: 'HEAD' });
-      const viaCookie = await fetch(`${origin}/auth-check?token=stale-token`, { method: 'HEAD', headers: { cookie: `agent_host_token=${server.token}` } });
+      const viaCookie = await fetch(`${origin}/auth-check?token=stale-token`, { method: 'HEAD', headers: { cookie: `pleiad_token=${server.token}` } });
       t.ok('/auth-check: トークンが合えば 204（本文なし・保存しない）', ok.status === 204 && ok.headers.get('cache-control') === 'no-store');
       t.ok('/auth-check: 合わなければ 401', bad.status === 401);
       t.ok('/auth-check: Cookie が合えば通る（画面は Cookie を送らずに聞く）', viaCookie.status === 204);

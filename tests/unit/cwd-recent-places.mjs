@@ -146,7 +146,7 @@ export default async function (t) {
   await fs.writeFile(path.join(dataDir, "sessions.json"), JSON.stringify(seedSessions, null, 2), "utf8");
 
   const server = await startServer({
-    env: { AGENT_HOST_BACKENDS: "fake" },
+    env: { PLEIAD_BACKENDS: "fake" },
     dataDir,
     timeoutMs: 30_000,
   });
@@ -182,17 +182,17 @@ export default async function (t) {
     t.ok("sidecar に cwd が無い会話は place が null になる",
       rowNativeOnly?.place === null, `place=${rowNativeOnly?.place}`);
 
-    // 3-5. 実際の ply_delegate フローによる委譲の子セッションの検証
+    // 3-5. 実際の pleiad_delegate フローによる委譲の子セッションの検証
     await c.runTurn({
       sessionId: sessA.sessionId,
-      prompt: prompt("ply_delegate", { kind: "mechanical", backend: "fake", task: "echo:CHILD_TASK", title: "子会話テスト" }),
+      prompt: prompt("pleiad_delegate", { kind: "mechanical", backend: "fake", task: "echo:CHILD_TASK", title: "子会話テスト" }),
     });
     // 子会話が完了するのを少し待つ
     await sleep(200);
 
     list = await c.cmd("listSessions");
     const childRow = list.find((s) => s.delegation?.parentSessionId === sessA.sessionId);
-    t.ok("ply_delegate で作成された本物の子会話も place が null になる",
+    t.ok("pleiad_delegate で作成された本物の子会話も place が null になる",
       Boolean(childRow) && childRow.place === null, `child place=${childRow?.place}`);
   } finally {
     c.close();

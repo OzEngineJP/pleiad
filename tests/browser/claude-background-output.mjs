@@ -35,7 +35,7 @@ try {
   const gates = await createFakeGates(scratch);
   const fake = await installFakeClaude(path.join(scratch, 'cli'));
   server = await startServer({ dataDir: path.join(scratch, 'data'), timeoutMs: 30_000,
-    env: { AGENT_HOST_BACKENDS: 'claude', ...fake.env, CLAUDE_CONFIG_DIR: path.join(scratch, 'claude'), ...gates.env, AGENT_HOST_LOCALE: 'ja' } });
+    env: { PLEIAD_BACKENDS: 'claude', ...fake.env, CLAUDE_CONFIG_DIR: path.join(scratch, 'claude'), ...gates.env, PLEIAD_LOCALE: 'ja' } });
   client = await open({ port: server.port, token: server.token });
   const first = await client.runTurn({ backend: 'claude', cwd: work, prompt: 'hello' }, { ms: 60_000 });
   check(first.outcome === 'ok', '偽の CLI で会話を始める', server.tail(10));

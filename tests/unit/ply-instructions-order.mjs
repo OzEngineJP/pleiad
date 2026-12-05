@@ -1,4 +1,4 @@
-import { createPlyInstructions } from '../../web/ply-instructions-card.mjs';
+import { createPlyInstructions } from '../../web/pleiad-instructions-card.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 import { N } from '../lib/dom-stub.mjs';
 

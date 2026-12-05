@@ -1,6 +1,6 @@
 // Pleiad のページ（/_pleiad/…）の 2 つの入口の認証。純粋な関数だけ。
 //   - ファイルのページの port（localhost:<pages port>）: ページの Cookie（pleiad_pages）。値は HMAC(本体のトークン, "pleiad-pages") で、本体のトークンそのものは Chrome に入れない
-//   - 本体の port の /_pleiad/（画面の iframe）: 本体の Cookie（agent_host_token）だけ。?token= は受けない（iframe の URL にトークンを載せない）
+//   - 本体の port の /_pleiad/（画面の iframe）: 本体の Cookie（pleiad_token）だけ。?token= は受けない（iframe の URL にトークンを載せない）
 // どちらの入口も、core/pages-routes.mjs へ渡す前にここで通す（A2・A4 は入口を触らない）。
 // どちらの入口も Sec-Fetch-Site が same-origin か none（アドレスバー・CDP の移動）のときだけ通す。Chrome は localhost の port 違いを
 // same-site と数え、SameSite=Strict の Cookie も送る。隔離の origin や手元のほかのサーバー（localhost:5173 など）からの要求を、ここで断る。
@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 
 export const PAGES_PATH = '/_pleiad/';
 export const PAGES_COOKIE = 'pleiad_pages';
-export const MAIN_COOKIE = 'agent_host_token';
+export const MAIN_COOKIE = 'pleiad_token';
 const PAGES_LABEL = 'pleiad-pages';
 
 /** ページの Cookie の値。本体のトークンが同じなら同じ値（再起動をまたいでも、トークンを変えるまで変わらない） */

@@ -251,7 +251,7 @@ export const DOC_AGENT_TRAITS = definePerAgentMap('DOC_AGENT_TRAITS', {
  */
 export const docStopsNative = (doc) => Boolean(doc && !doc.untouchedNative && (doc.legacyPly || doc.suppress.length > 0));
 
-/** Determine whether `ply_context` should expose `load_skill` / `instructions_for_path` for `agent`. */
+/** Determine whether `pleiad_context` should expose `load_skill` / `instructions_for_path` for `agent`. */
 export function docToolRequirements(agent, docs, conditionalCount = 0, instructionsCount = 0) {
   // DOC_AGENT_IDS の外（試験用の fake）は、エージェントごとの特別な扱いが無い
   const traits = Object.hasOwn(DOC_AGENT_TRAITS, agent) ? DOC_AGENT_TRAITS[agent] : {};

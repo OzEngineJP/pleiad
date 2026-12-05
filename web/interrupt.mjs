@@ -80,7 +80,7 @@ export function createResumeController({ resume, holdMs = 15_000 }) {
   };
 }
 
-const RESUME_STRIP_KEY = 'ply-update-interrupts-dismissed';
+const RESUME_STRIP_KEY = 'pleiad-update-interrupts-dismissed';
 
 export function createResumeStrip({ resume, sessions, startedAt, applying, storage, present }) {
   let busy = false, error = '', disposed = false, dismissed = 0;

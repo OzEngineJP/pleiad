@@ -54,10 +54,10 @@ export default async function (t) {
     }));
     server = await startServer({
       env: {
-        AGENT_HOST_BACKENDS: "antigravity",
-        AGENT_HOST_AGY_BIN: `node "${fake}"`,
-        AGENT_HOST_RUNTIME_ROOT: root,
-        AGENT_HOST_AGY_BACKGROUND_MS: "400",
+        PLEIAD_BACKENDS: "antigravity",
+        PLEIAD_AGY_BIN: `node "${fake}"`,
+        PLEIAD_RUNTIME_ROOT: root,
+        PLEIAD_AGY_BACKGROUND_MS: "400",
         FAKE_AGY_COMMAND_PID_FILE: commandPidFile,
       },
       dataDir,

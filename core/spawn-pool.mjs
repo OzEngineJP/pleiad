@@ -18,20 +18,20 @@
 //
 // 数: 起動専用プロセスは、Windows だけ既定で 1 つ使う（Linux・macOS は既定 0 = 今までどおり主スレッドで起こす。この仕組みの理由は Windows の
 // CreateProcess が遅いことで、Linux・macOS では起動が主スレッドを止める問題は測られていない。効き目の無い所に、新しい仕組みの危険を持ち込まない）。
-// AGENT_HOST_SPAWN_WORKERS で明示すれば、どの OS でも使える（最大 4。0 で使わない）。1 つのプロセスが同時に待つ起動は
+// PLEIAD_SPAWN_WORKERS で明示すれば、どの OS でも使える（最大 4。0 で使わない）。1 つのプロセスが同時に待つ起動は
 // 1 つ（起動の確認が返るまで次を渡さない）。待ち行列は先着順。止めるための起動（taskkill。priority）は待ち行列に並ばず、空いたプロセスへ渡す
 // （遅い起動の後ろで待って止めるのが遅れないように。空いたものが無ければ、止めるための専用の 1 つを足しながら、この呼び出しは主スレッドで起こす）。
 // 起動専用プロセスは、最初に必要になった時に起こす（その起動が済むまでの呼び出しは主スレッドで起こす）。ホストと一緒に終わる。
 //
-// 期限: 起動の確認が返るまでの上限（AGENT_HOST_SPAWN_DEADLINE_MS。既定 20 秒）を過ぎたら、その起動を ESPAWNTIMEOUT の失敗にして、そのプロセスには次を渡さない
+// 期限: 起動の確認が返るまでの上限（PLEIAD_SPAWN_DEADLINE_MS。既定 20 秒）を過ぎたら、その起動を ESPAWNTIMEOUT の失敗にして、そのプロセスには次を渡さない
 // （固まった CreateProcess ― 応答しない Google Drive の cwd など ― が、後ろの起動と taskkill を巻き込まない）。そのプロセスが後で起こした子は、起動専用プロセスが止める。
-// 代わりのプロセスを起こし、さらに 30 秒（AGENT_HOST_SPAWN_WEDGE_KILL_MS）たっても固まったままのものは、生きている子が残っていても止める
-// （その子は木ごと止めて失敗にする）。待ち行列で 60 秒（AGENT_HOST_SPAWN_QUEUE_MS）待った起動も失敗にする。
+// 代わりのプロセスを起こし、さらに 30 秒（PLEIAD_SPAWN_WEDGE_KILL_MS）たっても固まったままのものは、生きている子が残っていても止める
+// （その子は木ごと止めて失敗にする）。待ち行列で 60 秒（PLEIAD_SPAWN_QUEUE_MS）待った起動も失敗にする。
 //
 // 使えない場合は null を返し、呼び出し側が今までどおり主スレッドで起こす。理由は spawnPoolStats().inline に数え、想定外のもの（無効になった・
 // 起動専用プロセスが使えない）は 1 度だけ console.warn に出す:
 //   - 引数が素直でない（空の command・NUL を含む文字列・文字列でない引数・URL の cwd・'inherit' や fd の stdio など）: unsupported
-//   - AGENT_HOST_SPAWN_WORKERS=0、または Windows 以外で AGENT_HOST_SPAWN_WORKERS が無い: off
+//   - PLEIAD_SPAWN_WORKERS=0、または Windows 以外で PLEIAD_SPAWN_WORKERS が無い: off
 //   - 起動専用プロセスがまだ起きていない: warming ／ 止めるための起動で空きが無い: priority-busy
 //   - 起動専用プロセスを起こせない・続けて落ちた: disabled
 import { EventEmitter } from 'node:events';
@@ -53,13 +53,13 @@ const HELPER_PATH = fileURLToPath(new URL('./spawn-helper.mjs', import.meta.url)
 
 const positive = (name, fallback) => { const value = Number(process.env[name]); return Number.isFinite(value) && value > 0 ? value : fallback; };
 /** 起動の確認が返るまでの上限 */
-const spawnDeadlineMs = () => positive('AGENT_HOST_SPAWN_DEADLINE_MS', 20_000);
+const spawnDeadlineMs = () => positive('PLEIAD_SPAWN_DEADLINE_MS', 20_000);
 /** 待ち行列で待つ上限 */
-const queueDeadlineMs = () => positive('AGENT_HOST_SPAWN_QUEUE_MS', 60_000);
+const queueDeadlineMs = () => positive('PLEIAD_SPAWN_QUEUE_MS', 60_000);
 /** 起動専用プロセスが起きる（ready）までの上限 */
-const readyDeadlineMs = () => positive('AGENT_HOST_SPAWN_READY_MS', 15_000);
+const readyDeadlineMs = () => positive('PLEIAD_SPAWN_READY_MS', 15_000);
 /** 固まった起動専用プロセスを止めるまでの待ち（期限を過ぎてから。生きている子が残っていても止める。その子は木ごと止めて失敗にする） */
-const wedgeKillMs = () => positive('AGENT_HOST_SPAWN_WEDGE_KILL_MS', 30_000);
+const wedgeKillMs = () => positive('PLEIAD_SPAWN_WEDGE_KILL_MS', 30_000);
 
 /** 環境変数が無いときの起動専用プロセスの数: Windows は 1、それ以外は 0（主スレッドで起こす） */
 export function defaultSpawnWorkers(platform = process.platform) {
@@ -69,7 +69,7 @@ export function defaultSpawnWorkers(platform = process.platform) {
 /** 使う起動専用プロセスの上限。0 は使わない（主スレッドで起こす） */
 export function maxSpawnWorkers() {
   const fallback = defaultSpawnWorkers();
-  const raw = process.env.AGENT_HOST_SPAWN_WORKERS;
+  const raw = process.env.PLEIAD_SPAWN_WORKERS;
   if (raw === undefined || raw === '') return fallback;
   const count = Number(raw);
   return Number.isInteger(count) && count >= 0 ? Math.min(count, HARD_MAX_HELPERS) : fallback;
@@ -594,7 +594,7 @@ function onSpawnDeadline(entry, job, limit, wedgeLimit) {
 /** 起動専用プロセスの環境変数（ホストと同じ。保持役と同じく Electron は Node として使う） */
 function launchEnv() {
   const env = { ...process.env };
-  delete env.AGENT_HOST_TOKEN;   // 画面のトークンは要らない
+  delete env.PLEIAD_TOKEN;   // 画面のトークンは要らない
   delete env.NODE_OPTIONS;       // ホストの診断用の指定（--inspect など）を引き継がない
   delete env.ELECTRON_RUN_AS_NODE;
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
@@ -670,8 +670,8 @@ function dispatch(job, entry) {
   const { command, args, options, input, quietStdin } = job._spec;
   const message = { t: 'spawn', id: job._id, command, args, options, input, quietStdin };
   // 試験用（core/spawn-helper.mjs の冒頭）。ふだんは付けない
-  const stallMs = Number(process.env.AGENT_HOST_SPAWN_TEST_STALL_MS) || 0;
-  const crash = process.env.AGENT_HOST_SPAWN_TEST_CRASH || '';
+  const stallMs = Number(process.env.PLEIAD_TEST_SPAWN_STALL_MS) || 0;
+  const crash = process.env.PLEIAD_TEST_SPAWN_CRASH || '';
   if (stallMs > 0 || crash) message.test = { ...(stallMs > 0 ? { stallMs } : {}), ...(crash ? { crash } : {}) };
   let sent = false;
   try { sent = sendTo(entry, message); } catch { sent = false; }

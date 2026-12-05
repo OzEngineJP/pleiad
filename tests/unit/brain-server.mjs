@@ -1,4 +1,4 @@
-// 心拍を入れた botをサーバー越しに通す。fake バックエンド（安いモデルの返事は AGENT_HOST_FAKE_PULSE の台本）。LLM もネットワークも使わない。
+// 心拍を入れた botをサーバー越しに通す。fake バックエンド（安いモデルの返事は PLEIAD_FAKE_PULSE の台本）。LLM もネットワークも使わない。
 //   ① 心拍の設定は bots.update の pulse（広げる向きは guarded）。② ［今すぐ］の心拍 → 思考の流れの行・気がかり。③ 引き継ぎ → DM の賢いモデルのターン → 投稿・結果の行。
 //   ④ 黙る引き継ぎは投稿を残さない。⑤ 独り言が投稿に写らない。⑥ 呼ばれたターンの末尾に思考の流れの末尾と気がかり（心拍を入れた bot だけ）。
 //   ⑦ 隠れた会話（pulse・learner）からの channels.* の書き込みは断る。
@@ -85,7 +85,7 @@ export default async function (t) {
       { do: 'act', summary: '聞いてみよう', refs: ['doc'], handoff: { why } },
       { do: 'act', summary: '今回は黙って見ておく', handoff: { why: silentWhy } },
     ]));
-    const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_USAGE: '1', AGENT_HOST_FAKE_PULSE: script }, dataDir, timeoutMs: 60_000 });
+    const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_USAGE: '1', PLEIAD_FAKE_PULSE: script }, dataDir, timeoutMs: 60_000 });
     const c = await open({ port: server.port, token: server.token });
     servers.push(server); clients.push(c);
     const call = (op, args) => c.cmd('invoke', { op, args });

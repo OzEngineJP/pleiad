@@ -60,7 +60,7 @@ async function harness({ hostKind, admitLimit } = {}) {
   const identity = await remote.store.identity();
   plus.state.hosts[identity.hostId] = { hostId: identity.hostId, uid: UID, name: 'cloud-host', platform: 'linux',
     publicKey: b64url(identity.publicKey), createdAt: new Date().toISOString() };
-  const plusConfig = createPlusConfig({ env: { AGENT_HOST_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
+  const plusConfig = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url }, dataDir, appVersion: 'test' });
   const client = createPlusClient({ config: plusConfig, getIdToken: async () => plus.issueIdToken(UID), appVersion: 'test' });
   const session = { snapshot: () => ({ signedIn: true, account }), getIdToken: async () => plus.issueIdToken(UID), client, setHost: () => {}, onChange: () => {} };
   const issuer = createTicketIssuer({ request: (method, p, body) => client.request(method, p, { body }), admission: () => 2 });

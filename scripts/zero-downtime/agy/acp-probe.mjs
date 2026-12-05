@@ -1,5 +1,5 @@
 // agy の ACP（`agy acp`。1.5.15 以降）を話す probe の共通部品（無停止の更新 段階 3）。引数と依頼の形は本体（core/backends/antigravity.mjs）と同じ。
-// 起こす agy は AGENT_HOST_AGY_BIN で身代わりに替えられる（段取りだけの確かめ: AGENT_HOST_AGY_BIN='node tests/lib/fake-agy.mjs'。
+// 起こす agy は PLEIAD_AGY_BIN で身代わりに替えられる（段取りだけの確かめ: PLEIAD_AGY_BIN='node tests/lib/fake-agy.mjs'。
 // このときモデルの応答は台本なので、本文（pong-token・finished）の判定は外れる。段取り・終了コード・片付けを見るのに使う）。
 //
 // agy の ACP は 1 会話 1 プロセス。initialize → session/new（cwd・mcpServers）→ session/prompt（応答は stopReason）。

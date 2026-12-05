@@ -76,9 +76,9 @@ async page => {
   const empty = await base(); await page.waitForTimeout(1900);
   await page.waitForFunction(() => document.querySelector('#draftSaved').dataset.state === 'saved');
   await page.evaluate(() => {
-    localStorage.removeItem('agent-host-drafts-v1');
+    localStorage.removeItem('pleiad-drafts-v1');
     const original = Storage.prototype.setItem;
-    Storage.prototype.setItem = function(key, value) { if (key !== 'agent-host-drafts-v1') original.call(this, key, value); };
+    Storage.prototype.setItem = function(key, value) { if (key !== 'pleiad-drafts-v1') original.call(this, key, value); };
   });
   await page.reload(); await ready();
   assertRestored('ローカル保存が無くてもサーバーの空行と境界を復元', empty, await snap('サーバーから復元'));

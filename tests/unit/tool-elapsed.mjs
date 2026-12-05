@@ -116,7 +116,7 @@ export default withReactHistory(async function (t) {
 
   // ---- サーバー越し: tool.start に受けた時刻が付き、実行中のスナップショットでも同じ値
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-tool-elapsed-'));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: 'fake' } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake' } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     t.ok('ready にサーバーの今の時刻（now）が載る', Number.isFinite(c.ready.now) && Math.abs(c.ready.now - Date.now()) < 10_000, String(c.ready.now));

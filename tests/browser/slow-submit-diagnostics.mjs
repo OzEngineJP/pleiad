@@ -51,13 +51,13 @@ try {
   server = await startServer({
     dataDir,
     env: {
-      AGENT_HOST_BACKENDS: 'fake',
-      AGENT_HOST_LOCALE: 'ja',
-      AGENT_HOST_SLOW_CLIENT_MS: '180',
-      AGENT_HOST_SLOW_SERVER_MS: '1',
-      AGENT_HOST_SLOW_LOOP_MS: '5',
-      AGENT_HOST_SLOW_LOOP_WINDOW_MS: '80',
-      AGENT_HOST_SLOW_SUBMIT_MS: '180',
+      PLEIAD_BACKENDS: 'fake',
+      PLEIAD_LOCALE: 'ja',
+      PLEIAD_SLOW_CLIENT_MS: '180',
+      PLEIAD_SLOW_SERVER_MS: '1',
+      PLEIAD_SLOW_LOOP_MS: '5',
+      PLEIAD_SLOW_LOOP_WINDOW_MS: '80',
+      PLEIAD_SLOW_SUBMIT_MS: '180',
     },
   });
   wsClient = await open({ ...server });

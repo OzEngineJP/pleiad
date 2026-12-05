@@ -19,13 +19,13 @@ async () => {
       ['toolsTestEdit', { files: ['a.ts'] }, false],
       ['toolsTestWrite', { CodeContent: 'new' }, true],
       ['Grep', { pattern: 'x' }, false], ['WebSearch', { query: 'x' }, false],
-      ['Agent', { prompt: 'look' }, false], ['mcp__ply_agents__ply_delegate', { task: 'look' }, false],
+      ['Agent', { prompt: 'look' }, false], ['mcp__pleiad_agents__pleiad_delegate', { task: 'look' }, false],
     ]) {
       const card = renderToolCall(name, input); host.append(card);
       check(!card.querySelector('.tc-details').open && main(card) === initial, `${name}: closed and initial pane`);
       applyToolResult(card, { text: '' });
       check(main(card) === initial, `${name}: empty result`);
-      applyToolResult(card, { text: name.endsWith('ply_delegate') ? '{"taskId":"ply-task-test"}' : '0 matches' });
+      applyToolResult(card, { text: name.endsWith('pleiad_delegate') ? '{"taskId":"ply-task-test"}' : '0 matches' });
       check(main(card), `${name}: nonempty result`);
       card.querySelector('.tc-details').open = true;
       await frame();
@@ -65,7 +65,7 @@ async () => {
     // Only a worktree child keeps its workspace row (branch). Exercise the card decorator with a controlled task, independent of
     // whether a backend can create isolated children on the verification host.
     const taskId = 'ply-task-ab122221-1111-4111-8111-111111111111';
-    const child = renderToolCall('mcp__ply_agents__ply_delegate', { task: 'Inspect pricing' });
+    const child = renderToolCall('mcp__pleiad_agents__pleiad_delegate', { task: 'Inspect pricing' });
     const result = { text: JSON.stringify({ taskId }) };
     host.append(child);
     showDelegateCard(child, result);

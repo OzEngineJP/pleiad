@@ -40,25 +40,25 @@ const dir = async (...parts) => { const p = path.join(...parts); await fs.mkdir(
 export const RIGS = {
   'pleiad-agent': async () => ({ ...await startPleiadAgentFixture(), prompt: text => text,
     slow: '[fixture:hold]', fail: '[fixture:fail]', running: 'text.delta' }),
-  fake: async (scratch) => ({ env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_FAKE_STATE_DIR: await dir(scratch, 'fake-state') }, prompt: (text) => text, slow: 'slow', fail: 'fail' }),
+  fake: async (scratch) => ({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_STATE_DIR: await dir(scratch, 'fake-state') }, prompt: (text) => text, slow: 'slow', fail: 'fail' }),
   claude: async (scratch) => {
     const cli = await installFakeClaude(path.join(scratch, 'cli'));
     const config = await dir(scratch, 'claude-config');
     return {
-      env: { AGENT_HOST_BACKENDS: 'claude', ...cli.env, CLAUDE_CONFIG_DIR: config }, prompt: (text) => text,
+      env: { PLEIAD_BACKENDS: 'claude', ...cli.env, CLAUDE_CONFIG_DIR: config }, prompt: (text) => text,
       slow: `script:${JSON.stringify({ steps: [{ slow: true }, { text: 'never' }] })}`,
       fail: `script:${JSON.stringify({ steps: [{ text: 'partial' }, { fail: true }] })}`,
     };
   },
   // codex・opencode は身代わりの会話を state-dir に残す（サーバーを起こし直しても続きが出る）。agy は home の下に残す（実機と同じ置き場。本物の home を汚さない）
-  codex: async (scratch) => ({ env: { AGENT_HOST_BACKENDS: 'codex', AGENT_HOST_CODEX_BIN: node('fake-codex.mjs'), FAKE_CODEX_STATE_DIR: await dir(scratch, 'codex-state') }, prompt: (text) => text, slow: 'slow', fail: 'fail-turn' }),
+  codex: async (scratch) => ({ env: { PLEIAD_BACKENDS: 'codex', PLEIAD_CODEX_BIN: node('fake-codex.mjs'), FAKE_CODEX_STATE_DIR: await dir(scratch, 'codex-state') }, prompt: (text) => text, slow: 'slow', fail: 'fail-turn' }),
   antigravity: async (scratch) => {
     const home = await dir(scratch, 'agy-home');
-    return { env: { AGENT_HOST_BACKENDS: 'antigravity', AGENT_HOST_AGY_BIN: node('fake-agy.mjs'), USERPROFILE: home, HOME: home }, prompt: (text) => text, slow: 'slow', fail: 'fail' };
+    return { env: { PLEIAD_BACKENDS: 'antigravity', PLEIAD_AGY_BIN: node('fake-agy.mjs'), USERPROFILE: home, HOME: home }, prompt: (text) => text, slow: 'slow', fail: 'fail' };
   },
-  opencode: async (scratch) => ({ env: { AGENT_HOST_BACKENDS: 'opencode', AGENT_HOST_OPENCODE_BIN: node('fake-opencode.mjs'), FAKE_OPENCODE_STATE_DIR: await dir(scratch, 'oc-state') }, prompt: (text) => text, slow: 'slow', fail: 'fail', running: 'tool.start' }),
-  devin: async () => ({ env: { AGENT_HOST_BACKENDS: 'devin', AGENT_HOST_DEVIN_BIN: node('fake-devin.mjs') }, prompt: (text) => text, slow: '[slow]', fail: '[fail]' }),
-  grok: async (scratch) => ({ env: { AGENT_HOST_BACKENDS: 'grok', AGENT_HOST_GROK_BIN: node('fake-grok.mjs'), GROK_HOME: await dir(scratch, 'grok-home') }, prompt: (text) => text, slow: '[slow]', fail: '[fail]' }),
+  opencode: async (scratch) => ({ env: { PLEIAD_BACKENDS: 'opencode', PLEIAD_OPENCODE_BIN: node('fake-opencode.mjs'), FAKE_OPENCODE_STATE_DIR: await dir(scratch, 'oc-state') }, prompt: (text) => text, slow: 'slow', fail: 'fail', running: 'tool.start' }),
+  devin: async () => ({ env: { PLEIAD_BACKENDS: 'devin', PLEIAD_DEVIN_BIN: node('fake-devin.mjs') }, prompt: (text) => text, slow: '[slow]', fail: '[fail]' }),
+  grok: async (scratch) => ({ env: { PLEIAD_BACKENDS: 'grok', PLEIAD_GROK_BIN: node('fake-grok.mjs'), GROK_HOME: await dir(scratch, 'grok-home') }, prompt: (text) => text, slow: '[slow]', fail: '[fail]' }),
 };
 
 /** 各エージェントのラップ前のバックエンド（能力の印を読むだけ。ターンは始めない） */
@@ -159,7 +159,7 @@ export async function checkResume(t, state, { id, cwd, rig, sessionId, dataDir, 
   const { server: before, c: oldClient } = state;
   oldClient.close();
   await before.stop();
-  state.server = await startServer({ dataDir, env: { ...rig.env, AGENT_HOST_TOKEN: before.token }, timeoutMs });
+  state.server = await startServer({ dataDir, env: { ...rig.env, PLEIAD_TOKEN: before.token }, timeoutMs });
   state.c = await open({ port: state.server.port, token: state.server.token, autoAllow: true });
   const c = state.c;
   const loaded = await c.cmd('loadSession', { sessionId });
@@ -239,7 +239,7 @@ export const DELIVERY_ARG_KEYS = Object.freeze(Object.keys(RUN_ARG_FEATURES));
 export function deliveryArgs(caps, overrides = {}) {
   const useAgents = deliveryRequired(caps?.plyAgents);
   const wantsInstructions = deliveryRequired(caps?.plyInstructions);
-  // エージェントのシェルを切れるエージェントだけ、ply_shell の使い方の指示を渡す（server の shellRuntimeFor と同じ）
+  // エージェントのシェルを切れるエージェントだけ、pleiad_shell の使い方の指示を渡す（server の shellRuntimeFor と同じ）
   const nativeOff = deliveryRequired(caps?.nativeShellOff);
   const text = [wantsInstructions ? MARK.instructions : null, useAgents ? MARK.agents : null].filter(Boolean).join('\n\n');
   const args = {
@@ -296,7 +296,7 @@ export async function hookRuntime(scratch, agent) {
 const textOf = (events, sessionId) => events.filter((e) => e.type === 'text.delta' && (!sessionId || e.sessionId === sessionId)).map((e) => e.text).join('');
 const jsonOf = (text) => { try { return JSON.parse(text); } catch { return null; } };
 const has = (value, needle) => typeof value === 'string' && value.includes(needle);
-// ply_shell: 口が届いたか。エージェントのシェルを切れるエージェントは、切る指示も届いているか（server が nativeOff を渡すのはそのときだけ）
+// pleiad_shell: 口が届いたか。エージェントのシェルを切れるエージェントは、切る指示も届いているか（server が nativeOff を渡すのはそのときだけ）
 const shellDelivered = (caps, serverOk, text) => Boolean(serverOk) && (!deliveryRequired(caps?.nativeShellOff) || has(text, instr('shell')));
 const envOf = (env, key, expected) => env?.[key] === expected;
 const mcpUrl = (config, name) => config?.[`mcp_servers.${name}`]?.url;
@@ -370,16 +370,16 @@ async function probeClaude({ scratch, caps }) {
     seen,
     evidence: {
       plyInstructions: has(append, MARK.instructions),
-      plyAgents: servers.includes('ply_agents') && has(append, MARK.agents),
-      browser: servers.includes('ply_browser') && envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(append, MARK.browserInstructions),
-      plyControl: servers.includes('ply_control') && envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(append, instr('control')),
+      plyAgents: servers.includes('pleiad_agents') && has(append, MARK.agents),
+      browser: servers.includes('pleiad_browser') && envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(append, MARK.browserInstructions),
+      plyControl: servers.includes('pleiad_control') && envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(append, instr('control')),
       // 値は .vals にだけあり、スクリプトの中身（argv に載る）には無い。MCP のトークンはファイルにあり options.mcpServers には無い
       secrets: has(envValuesText, `${MARK.secretName}='${MARK.secretValue}'`) && !has(envFileText, MARK.secretValue) && has(append, instr('secrets')),
       visualize: has(append, MARK.visualize),
       hooks: Boolean(options.hooks?.PreToolUse?.length),
-      plyShell: shellDelivered(caps, servers.includes('ply_shell'), append) && (!deliveryRequired(caps?.nativeShellOff) || (options.disallowedTools ?? []).some((name) => /Bash/.test(name))),
-      plyContext: servers.includes('ply_context') && has(append, instr('context')),
-      computerUse: servers.includes('ply_computer') && has(append, instr('computer')),
+      plyShell: shellDelivered(caps, servers.includes('pleiad_shell'), append) && (!deliveryRequired(caps?.nativeShellOff) || (options.disallowedTools ?? []).some((name) => /Bash/.test(name))),
+      plyContext: servers.includes('pleiad_context') && has(append, instr('context')),
+      computerUse: servers.includes('pleiad_computer') && has(append, instr('computer')),
     },
   };
 }
@@ -391,7 +391,7 @@ async function probeCodex({ scratch, caps }) {
   await fs.mkdir(stateDir, { recursive: true });
   const hooks = await hookRuntime(scratch, 'codex');
   let sessionId = null;
-  await withEnv({ AGENT_HOST_CODEX_BIN: node('fake-codex.mjs'), FAKE_CODEX_LOG: log, FAKE_CODEX_STATE_DIR: stateDir }, async () => {
+  await withEnv({ PLEIAD_CODEX_BIN: node('fake-codex.mjs'), FAKE_CODEX_LOG: log, FAKE_CODEX_STATE_DIR: stateDir }, async () => {
     try {
       const first = await codex.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'full', hooksRuntime: hooks, autoCompactWindow: 183_000 }));
       sessionId = first.sessionId;
@@ -411,15 +411,15 @@ async function probeCodex({ scratch, caps }) {
     seen,
     evidence: {
       plyInstructions: has(developer, MARK.instructions),
-      plyAgents: Boolean(mcpUrl(config, 'ply_agents')) && has(developer, MARK.agents),
-      browser: Boolean(mcpUrl(config, 'ply_browser')) && envOf(shellEnv, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(developer, MARK.browserInstructions),
-      plyControl: Boolean(mcpUrl(config, 'ply_control')) && envOf(shellEnv, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(developer, instr('control')),
+      plyAgents: Boolean(mcpUrl(config, 'pleiad_agents')) && has(developer, MARK.agents),
+      browser: Boolean(mcpUrl(config, 'pleiad_browser')) && envOf(shellEnv, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(developer, MARK.browserInstructions),
+      plyControl: Boolean(mcpUrl(config, 'pleiad_control')) && envOf(shellEnv, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(developer, instr('control')),
       secrets: envOf(shellEnv, MARK.secretName, MARK.secretValue) && has(developer, instr('secrets')),
       visualize: has(developer, MARK.visualize),
       hooks: Boolean(config.hooks?.PreToolUse?.length),
-      plyShell: shellDelivered(caps, Boolean(mcpUrl(config, 'ply_shell')), developer),
-      plyContext: Boolean(mcpUrl(config, 'ply_context')) && has(developer, instr('context')),
-      computerUse: Boolean(mcpUrl(config, 'ply_computer')) && has(developer, instr('computer')),
+      plyShell: shellDelivered(caps, Boolean(mcpUrl(config, 'pleiad_shell')), developer),
+      plyContext: Boolean(mcpUrl(config, 'pleiad_context')) && has(developer, instr('context')),
+      computerUse: Boolean(mcpUrl(config, 'pleiad_computer')) && has(developer, instr('computer')),
       autoCompactWindow: Boolean(compactStart.method && compactResume.method),
     },
   };
@@ -433,7 +433,7 @@ async function probeAntigravity({ scratch, caps }) {
   const events = { first: [], resumed: [], sibling: [] };
   let sessionId = null;
   try {
-    await withEnv({ AGENT_HOST_AGY_BIN: node('fake-agy.mjs'), FAKE_AGY_ENV_FILE: envFile, FAKE_AGY_PROMPT_LOG: promptLog, FAKE_AGY_PID_FILE: pidFile }, async () => {
+    await withEnv({ PLEIAD_AGY_BIN: node('fake-agy.mjs'), FAKE_AGY_ENV_FILE: envFile, FAKE_AGY_PROMPT_LOG: promptLog, FAKE_AGY_PID_FILE: pidFile }, async () => {
       const hooksRuntime = await hookRuntime(scratch, 'antigravity');
       const first = await antigravity.runTurn(deliveryArgs(caps, { cwd: scratch, prompt: 'wire-all', shellAppends: ['PLY-DELIVERY-SHELL-RESULT'], hooksRuntime, emit: (e) => events.first.push(e) }));
       sessionId = first.sessionId;
@@ -457,8 +457,8 @@ async function probeAntigravity({ scratch, caps }) {
     seen,
     evidence: {
       plyInstructions: has(wires.first, MARK.instructions),
-      // ply_delegate は説明を短くした口（?brief=1）で中継し、全文（delegateGuide）は発言の前に足す（core/agent-bridge.mjs の briefUrl）
-      plyAgents: has(wires.first, MARK.agents) && has(wires.first, `${MARK.agents}-GUIDE`) && has(relay, '--agents') && envOf(env, 'PLY_AGENTS_URL', `${runtime('agents').url}?brief=1`),
+      // pleiad_delegate は説明を短くした口（?brief=1）で中継し、全文（delegateGuide）は発言の前に足す（core/agent-bridge.mjs の briefUrl）
+      plyAgents: has(wires.first, MARK.agents) && has(wires.first, `${MARK.agents}-GUIDE`) && has(relay, '--agents') && envOf(env, 'PLEIAD_MCP_RELAY_AGENTS_URL', `${runtime('agents').url}?brief=1`),
       browser: envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(relay, '--browser') && has(agentMd, MARK.browserInstructions),
       plyControl: envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(relay, '--control') && has(agentMd, instr('control')),
       secrets: envOf(env, MARK.secretName, MARK.secretValue) && has(agentMd, instr('secrets')),
@@ -470,8 +470,8 @@ async function probeAntigravity({ scratch, caps }) {
       instructionsStayOutOfHistory: firstMessages.some((message) => message.role === 'user')
         && !firstMessages.some((message) => message.role === 'user' && /PLY-DELIVERY-(?:INSTRUCTIONS|AGENTS|VISUALIZE)/.test(message.text ?? '')),
       hooks: has(String(seenEntry.hooksJson ?? ''), 'pleiad-delivery-hook'),
-      plyContext: envOf(env, 'PLY_CONTEXT_URL', runtime('context').url) && has(relay, '--context') && has(agentMd, instr('context')),
-      computerUse: envOf(env, 'PLY_COMPUTER_URL', runtime('computer').url) && has(relay, '--computer') && has(agentMd, instr('computer')),
+      plyContext: envOf(env, 'PLEIAD_MCP_RELAY_CONTEXT_URL', runtime('context').url) && has(relay, '--context') && has(agentMd, instr('context')),
+      computerUse: envOf(env, 'PLEIAD_MCP_RELAY_COMPUTER_URL', runtime('computer').url) && has(relay, '--computer') && has(agentMd, instr('computer')),
     },
   };
 }
@@ -484,7 +484,7 @@ async function probeOpenCode({ scratch, caps }) {
   const events = [];
   let sessionId = null;
   try {
-    await withEnv({ AGENT_HOST_OPENCODE_BIN: node('fake-opencode.mjs'), XDG_CONFIG_HOME: config, FAKE_OPENCODE_STATE_DIR: path.join(scratch, 'oc-state') }, async () => {
+    await withEnv({ PLEIAD_OPENCODE_BIN: node('fake-opencode.mjs'), XDG_CONFIG_HOME: config, FAKE_OPENCODE_STATE_DIR: path.join(scratch, 'oc-state') }, async () => {
       const hooks = await hookRuntime(scratch, 'opencode');
       try {
         const result = await opencode.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'full', hooksRuntime: hooks, emit: (e) => events.push(e) }));
@@ -507,15 +507,15 @@ async function probeOpenCode({ scratch, caps }) {
       seen,
       evidence: {
         plyInstructions: has(system, MARK.instructions),
-        plyAgents: servers.includes('ply_agents') && has(system, MARK.agents),
-        browser: servers.includes('ply_browser') && envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(system, MARK.browserInstructions),
-        plyControl: servers.includes('ply_control') && envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(system, instr('control')),
+        plyAgents: servers.includes('pleiad_agents') && has(system, MARK.agents),
+        browser: servers.includes('pleiad_browser') && envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(system, MARK.browserInstructions),
+        plyControl: servers.includes('pleiad_control') && envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(system, instr('control')),
         secrets: envOf(env, MARK.secretName, MARK.secretValue) && has(system, instr('secrets')),
         visualize: has(system, MARK.visualize),
         hooks: hookRan,
-        plyShell: shellDelivered(caps, servers.includes('ply_shell'), system),
-        plyContext: servers.includes('ply_context') && has(system, instr('context')),
-        computerUse: servers.includes('ply_computer') && has(system, instr('computer')),
+        plyShell: shellDelivered(caps, servers.includes('pleiad_shell'), system),
+        plyContext: servers.includes('pleiad_context') && has(system, instr('context')),
+        computerUse: servers.includes('pleiad_computer') && has(system, instr('computer')),
       },
     };
   } finally {
@@ -529,7 +529,7 @@ async function probeDevin({ scratch, caps }) {
   const events = [];
   const configCapture = path.join(scratch, 'devin-turn-config.json');
   try {
-    await withEnv({ AGENT_HOST_DEVIN_BIN: node('fake-devin.mjs'), DEVIN_CONFIG_HOME: path.join(scratch, 'devin-home'),
+    await withEnv({ PLEIAD_DEVIN_BIN: node('fake-devin.mjs'), DEVIN_CONFIG_HOME: path.join(scratch, 'devin-home'),
       FAKE_DEVIN_CONFIG_CAPTURE: configCapture }, async () => {
       await devin.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'smart', prompt: '[env]', hooksRuntime: await hookRuntime(scratch, 'devin'), emit: (e) => events.push(e) }));
     });
@@ -542,17 +542,17 @@ async function probeDevin({ scratch, caps }) {
     seen,
     evidence: {
       plyInstructions: has(prompt, MARK.instructions),
-      plyAgents: (observed.mcpServers ?? []).includes('ply_agents') && has(prompt, MARK.agents),
-      browser: (observed.mcpServers ?? []).includes('ply_browser') && (observed.seenEnv ?? []).includes('AGENT_BROWSER_CONFIG') && has(prompt, MARK.browserInstructions),
-      plyControl: (observed.mcpServers ?? []).includes('ply_control') && (observed.seenEnv ?? []).includes('PLEIAD_CONTROL_TOKEN') && has(prompt, instr('control')),
+      plyAgents: (observed.mcpServers ?? []).includes('pleiad_agents') && has(prompt, MARK.agents),
+      browser: (observed.mcpServers ?? []).includes('pleiad_browser') && (observed.seenEnv ?? []).includes('AGENT_BROWSER_CONFIG') && has(prompt, MARK.browserInstructions),
+      plyControl: (observed.mcpServers ?? []).includes('pleiad_control') && (observed.seenEnv ?? []).includes('PLEIAD_CONTROL_TOKEN') && has(prompt, instr('control')),
       secrets: (observed.seenEnv ?? []).includes(MARK.secretName) && has(prompt, instr('secrets')),
       visualize: has(prompt, MARK.visualize),
       hooks: config.hooks?.PreToolUse?.some(group => group.hooks?.some(h => h.type === 'command' && h.command.includes('delivery-hook.mjs')))
         && config.read_config_from?.claude === false,
-      plyShell: shellDelivered(caps, (observed.mcpServers ?? []).includes('ply_shell'), prompt),
+      plyShell: shellDelivered(caps, (observed.mcpServers ?? []).includes('pleiad_shell'), prompt),
       nativeShellOff: ['exec', 'shell_command', 'write_to_process', 'kill_shell', 'get_output'].every(name => config.disabled_tools?.includes(name)),
-      plyContext: (observed.mcpServers ?? []).includes('ply_context') && has(prompt, instr('context')),
-      computerUse: (observed.mcpServers ?? []).includes('ply_computer') && has(prompt, instr('computer')),
+      plyContext: (observed.mcpServers ?? []).includes('pleiad_context') && has(prompt, instr('context')),
+      computerUse: (observed.mcpServers ?? []).includes('pleiad_computer') && has(prompt, instr('computer')),
     },
   };
 }
@@ -563,7 +563,7 @@ async function probeGrok({ scratch, caps }) {
   const home = path.join(scratch, 'grok-home');
   await fs.mkdir(home, { recursive: true });
   try {
-    await withEnv({ AGENT_HOST_GROK_BIN: node('fake-grok.mjs'), GROK_HOME: home, AGENT_HOST_GROK_HOME: home }, async () => {
+    await withEnv({ PLEIAD_GROK_BIN: node('fake-grok.mjs'), GROK_HOME: home, PLEIAD_GROK_HOME: home }, async () => {
       await grok.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'accept-edits', prompt: '[env]', hooksRuntime: await hookRuntime(scratch, 'grok'),
         endpoint: { id: 'ep-0123456789ab', kind: 'openai-chat-completions', baseUrl: 'http://127.0.0.1:43123/v1', key: 'delivery-key', roles: { main: 'delivery-model' } },
         emit: (e) => events.push(e) }));
@@ -577,17 +577,17 @@ async function probeGrok({ scratch, caps }) {
     seen,
     evidence: {
       plyInstructions: has(prompt, MARK.instructions),
-      plyAgents: (observed.mcpServers ?? []).includes('ply_agents') && has(prompt, MARK.agents),
-      browser: (observed.mcpServers ?? []).includes('ply_browser') && (observed.seenEnv ?? []).includes('AGENT_BROWSER_CONFIG') && has(prompt, MARK.browserInstructions),
-      plyControl: (observed.mcpServers ?? []).includes('ply_control') && (observed.seenEnv ?? []).includes('PLEIAD_CONTROL_TOKEN') && has(prompt, instr('control')),
+      plyAgents: (observed.mcpServers ?? []).includes('pleiad_agents') && has(prompt, MARK.agents),
+      browser: (observed.mcpServers ?? []).includes('pleiad_browser') && (observed.seenEnv ?? []).includes('AGENT_BROWSER_CONFIG') && has(prompt, MARK.browserInstructions),
+      plyControl: (observed.mcpServers ?? []).includes('pleiad_control') && (observed.seenEnv ?? []).includes('PLEIAD_CONTROL_TOKEN') && has(prompt, instr('control')),
       secrets: (observed.seenEnv ?? []).includes(MARK.secretName) && has(prompt, instr('secrets')),
       visualize: has(prompt, MARK.visualize),
       hooks: has(hookText, 'delivery-hook.mjs') && (observed.seenEnv ?? []).includes('GROK_CLAUDE_HOOKS_ENABLED'),
-      plyShell: shellDelivered(caps, (observed.mcpServers ?? []).includes('ply_shell'), prompt)
+      plyShell: shellDelivered(caps, (observed.mcpServers ?? []).includes('pleiad_shell'), prompt)
         && (!deliveryRequired(caps?.nativeShellOff) || observed.nativeShellOff === true),
       compatEndpoints: Boolean(observed.compatEndpoint) && (observed.seenEnv ?? []).includes('XAI_API_KEY'),
-      plyContext: (observed.mcpServers ?? []).includes('ply_context') && has(prompt, instr('context')),
-      computerUse: (observed.mcpServers ?? []).includes('ply_computer') && has(prompt, instr('computer')),
+      plyContext: (observed.mcpServers ?? []).includes('pleiad_context') && has(prompt, instr('context')),
+      computerUse: (observed.mcpServers ?? []).includes('pleiad_computer') && has(prompt, instr('computer')),
     },
   };
 }
@@ -635,12 +635,12 @@ export const DELIVERY_PROBES = Object.freeze({
         plyInstructions: has(prompt, instr('instructions')),
         visualize: has(prompt, MARK.visualize),
         hooks: marker === 'ran\n',
-        plyAgents: hasMcp('ply_agents'),
-        plyControl: hasMcp('ply_control'),
-        plyShell: hasMcp('ply_shell'),
-        plyContext: hasMcp('ply_context'),
-        browser: hasMcp('ply_browser'),
-        computerUse: hasMcp('ply_computer')
+        plyAgents: hasMcp('pleiad_agents'),
+        plyControl: hasMcp('pleiad_control'),
+        plyShell: hasMcp('pleiad_shell'),
+        plyContext: hasMcp('pleiad_context'),
+        browser: hasMcp('pleiad_browser'),
+        computerUse: hasMcp('pleiad_computer')
       } };
     } finally {
       relay.server.closeAllConnections();
@@ -658,15 +658,15 @@ export const DELIVERY_PROBES = Object.freeze({
 /** 証拠ごとの、どこに届くはずかの短い説明（落ちたときの文に出す） */
 export const DELIVERY_HINTS = Object.freeze({
   plyInstructions: '発言の前に足す指示（Claude は systemPrompt.append、Codex は developerInstructions、ほかは発言の本文）',
-  plyAgents: 'ply_agents の MCP の登録と、その instructions',
-  browser: 'AGENT_BROWSER_* の環境変数・ply_browser の MCP・ブラウザーの指示',
-  plyControl: 'ply_control の MCP・PLEIAD_CONTROL_* の環境変数・使い方の指示',
+  plyAgents: 'pleiad_agents の MCP の登録と、その instructions',
+  browser: 'AGENT_BROWSER_* の環境変数・pleiad_browser の MCP・ブラウザーの指示',
+  plyControl: 'pleiad_control の MCP・PLEIAD_CONTROL_* の環境変数・使い方の指示',
   secrets: '秘密情報の環境変数と、名前だけの一覧の指示',
   visualize: '可視化の指示（visualizeInstructions）',
   hooks: 'Pleiad がそろえる Hooks（コールバック・config.hooks・hooks.json・ターンのプラグイン）',
-  plyShell: 'ply_shell の MCP・使い方の指示（nativeOff ならエージェントのシェルを切る）',
-  plyContext: 'ply_context の MCP と、コンテキストの指示',
-  computerUse: 'ply_computer の MCP と、使い方の指示',
+  plyShell: 'pleiad_shell の MCP・使い方の指示（nativeOff ならエージェントのシェルを切る）',
+  plyContext: 'pleiad_context の MCP と、コンテキストの指示',
+  computerUse: 'pleiad_computer の MCP と、使い方の指示',
   compatEndpoints: 'GROK_MODELS_BASE_URL・XAI_API_KEY の会話限定の起動環境',
   autoCompactWindow: '委譲の子の自動圧縮の閾値（thread/start・thread/resume の config の model_auto_compact_token_limit）',
   nativeShellOff: 'エージェント自身のシェルのツールを切る（ACP の disabled_tools）',

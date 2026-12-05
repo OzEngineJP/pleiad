@@ -176,7 +176,7 @@ try {
     } });
     const host = await startServer({ dataDir,
       entry: path.join(hostRoot, 'tests', 'lib', 'plus-main-port.mjs'),
-      env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture,
+      env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture,
         PLEIAD_REMOTE_BROWSER_ORIGIN: shellOrigin },
     });
     stops.push(() => host.stop());

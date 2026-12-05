@@ -2,8 +2,8 @@
 // 橋が作り（computerMarker）、3 つのエージェントの正規化と履歴の読み直しが読む（computerDisplay・computerToolInput）。
 import { redactSecrets } from '../redact.mjs';
 
-export const MARKER_PREFIX = '[ply_computer] ';
-export const COMPUTER_TOOL_PREFIX = 'mcp__ply_computer__';
+export const MARKER_PREFIX = '[pleiad_computer] ';
+export const COMPUTER_TOOL_PREFIX = 'mcp__pleiad_computer__';
 const SHOT_ID = /^[0-9a-f]{32}$/;
 
 /** 印の行を作る。fields は { tool, state, reason?, title, app?, display?, shot?, w?, h?, grant?, actions? }。undefined の項目は入れない */
@@ -35,7 +35,7 @@ export function computerDisplay(text) {
 
 /**
  * 画面へ流す tool.start の入力から、type で打つ文字列の秘密らしいものを伏せる。
- * tool は `mcp__ply_computer__type` でも `type` でもよい。computer_batch の中の type も伏せる
+ * tool は `mcp__pleiad_computer__type` でも `type` でもよい。computer_batch の中の type も伏せる
  */
 export function computerToolInput(tool, input) {
   if (!input || typeof input !== 'object') return input;

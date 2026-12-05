@@ -9,7 +9,7 @@ const { startRig, makeRoot, openPage, openMain, waitUntil } = await import('../l
 const measureTimings = process.argv.includes('--measure');
 const rig = await startRig({
   tag: 'react-saves', executablePath: process.env.PW_CHROMIUM ?? null,
-  env: { AGENT_HOST_LOCALE: 'en' },
+  env: { PLEIAD_LOCALE: 'en' },
 });
 const requests = [], events = [];
 try {
@@ -21,7 +21,7 @@ try {
   const folders = ['alternate-a', 'alternate-b', 'rejected-folder', 'next-turn'].map(name => path.join(rig.work, name));
   for (const folder of folders) mkdirSync(folder);
   let interception;
-  await page.addInitScript(() => localStorage.setItem('agent-host-lang', 'en'));
+  await page.addInitScript(() => localStorage.setItem('pleiad-lang', 'en'));
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
     const host = socket.connectToServer();
     const waiting = new Map();

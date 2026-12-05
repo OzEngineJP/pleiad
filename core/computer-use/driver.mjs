@@ -8,7 +8,7 @@
 //   arm(owner)                 ロックの持ち主が変わった（null で持ち主なし）。持ち主がいる間は 10 秒ごとに computer-heartbeat も送る
 //   overlay(message)           computer-overlay。message は { owner, state, display, agent, title, cursor? }
 //   stop(owner) / turnEnded(owner)
-// main は A（desktop/computer/*）の持ち物。ここは契約どおりのメッセージを送る側と、AGENT_HOST_COMPUTER_DRIVER=fake の偽の driver だけ。
+// main は A（desktop/computer/*）の持ち物。ここは契約どおりのメッセージを送る側と、PLEIAD_COMPUTER_DRIVER=fake の偽の driver だけ。
 import { fitScale, SHOT_LIMITS } from './coords.mjs';
 
 export class ComputerError extends Error {
@@ -110,7 +110,7 @@ export function parentPortComputer(port, { timeoutMs = CALL_TIMEOUT_MS, launchTi
 }
 
 // ---- 偽の driver -------------------------------------------------------------------------
-// 決まった画像を返し、頼まれた操作を記録するだけ。実画面には何もしない（AGENT_HOST_COMPUTER_DRIVER=fake と単体テスト）。
+// 決まった画像を返し、頼まれた操作を記録するだけ。実画面には何もしない（PLEIAD_COMPUTER_DRIVER=fake と単体テスト）。
 const FAKE_JPEG = Buffer.from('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', 'base64');
 
 const app = (id, name, extra = {}) => ({ id, kind: id.startsWith('aumid:') ? 'aumid' : 'exe', name, elevated: false, self: false, ...extra });

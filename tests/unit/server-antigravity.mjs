@@ -1,6 +1,6 @@
 // antigravity バックエンドを server 越しに通すテスト。**本物の agy は起動しない。**
 //
-// AGENT_HOST_AGY_BIN に `node tests/lib/fake-agy.mjs` を渡すと、
+// PLEIAD_AGY_BIN に `node tests/lib/fake-agy.mjs` を渡すと、
 // core/backends/antigravity.mjs は「ACP（agy acp）を真似た子プロセス」と話す。
 // つまり測っているのは JSON-RPC の張り方と、session/update -> 正規化イベントの写し替えと、
 // 控えの書き出しであって、agy そのものではない。
@@ -62,8 +62,8 @@ export default async function (t) {
 
   const server = await startServer({
     env: {
-      AGENT_HOST_BACKENDS: "antigravity",
-      AGENT_HOST_AGY_BIN: `node "${fake}"`,
+      PLEIAD_BACKENDS: "antigravity",
+      PLEIAD_AGY_BIN: `node "${fake}"`,
       FAKE_AGY_ARGS_FILE: argsFile,
       FAKE_AGY_PID_FILE: pidFile,
       FAKE_AGY_ACP_LOG: acpLog,

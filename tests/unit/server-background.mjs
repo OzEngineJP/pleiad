@@ -13,7 +13,7 @@ const turnOf = (ev, sessionId) => (ev.turns ?? []).find((t) => t.sessionId === s
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "ply-bg-"));
-  const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_FAKE_STEER_LATENCY_MS: "1500" } });
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake", PLEIAD_FAKE_STEER_LATENCY_MS: "1500" } });
   const c = await open(server);
   try {
     const { sessionId } = await c.cmd("newSession", { backend: "fake", cwd: ROOT });
@@ -130,7 +130,7 @@ export default async function (t) {
     t.ok("途中送信しても予約は残る（次のターンから効く）", (await reservedOf())?.cwd === path.resolve(scratch));
     // main が答えている間（phase: active）に送ったら、予約を効かせてから渡す。作業ディレクトリはその場で変えられないので、
     // ターンを止め、送った発言を新しい設定の最初のターンにする（docs/specs/host.md）
-    // （fake は途中送信を受けてから本文を返すまで phase: active。AGENT_HOST_FAKE_STEER_LATENCY_MS で長くしてある）
+    // （fake は途中送信を受けてから本文を返すまで phase: active。PLEIAD_FAKE_STEER_LATENCY_MS で長くしてある）
     await c.waitFor((e) => e.type === "running" && turnOf(e, rid)?.phase === "active", { from: from4, ms: 5000 });
     const from5 = c.mark();
     await c.cmd("sendMessage", { sessionId: rid, messageId: "bg-reserved-0003", prompt: "second ping" });

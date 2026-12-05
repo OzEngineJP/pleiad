@@ -46,13 +46,13 @@ export default async function (t) {
         }
         return 'Proposed title';
       }
-      if (prompt === 'delegate to fixture') return { tool: { name: 'mcp__ply_agents__ply_delegate',
+      if (prompt === 'delegate to fixture') return { tool: { name: 'mcp__pleiad_agents__pleiad_delegate',
         args: { kind: 'mechanical', backend: 'fake', task: 'echo:native parent child' } } };
-      if (prompt === 'host shell fixture') return { tool: { name: 'mcp__ply_shell__run',
+      if (prompt === 'host shell fixture') return { tool: { name: 'mcp__pleiad_shell__run',
         args: { command: 'echo PLEIAD_SHELL_FIXTURE' } } };
-      if (prompt === 'computer screenshot fixture') return { tool: { name: 'mcp__ply_computer__screenshot',
+      if (prompt === 'computer screenshot fixture') return { tool: { name: 'mcp__pleiad_computer__screenshot',
         args: { title: '画面を確かめる' } } };
-      if (prompt === 'browser handoff fixture') return { tool: { name: 'mcp__ply_browser__hand_to_user',
+      if (prompt === 'browser handoff fixture') return { tool: { name: 'mcp__pleiad_browser__hand_to_user',
         args: { reason: 'login', message: 'ログインしてください' } } };
       if (typeof prompt === 'string' && prompt.includes('child approval fixture')) return {
         tool: { name: 'write_file', args: { filePath: 'delegated.txt', content: 'approved child result' } },
@@ -74,14 +74,14 @@ export default async function (t) {
     upstreamKey: 'fixture-key-only', runtime, desktopToken });
   const byok = await startFakeCompatApi({ keys: ['desktop-fixture-key'], models: [{ id: 'desktop-fixture', vision: true }] });
   const options = { ...serverEntry, dataDir: path.join(scratch, 'data'), env: {
-    ...fixture.env, AGENT_HOST_KIND: 'cloud', AGENT_HOST_BACKENDS: 'fake,claude',
-    AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_PLEIAD_AGENT_BASE_URL: 'http://127.0.0.1:1/v1',
+    ...fixture.env, PLEIAD_KIND: 'cloud', PLEIAD_BACKENDS: 'fake,claude',
+    PLEIAD_PLUS_API: plus.url, PLEIAD_AGENT_BASE_URL: 'http://127.0.0.1:1/v1',
     PLEIAD_CLOUD_RUNTIME_TOKEN: runtime.token, PLEIAD_CLOUD_TENANT_ID: runtime.tenantId,
     PLEIAD_CLOUD_HOST_ID: runtime.cloudHostId, PLEIAD_CLOUD_GENERATION: String(runtime.generation),
   } };
   const desktopOptions = { ...serverEntry, dataDir: desktopDir, env: {
-    ...fixture.env, AGENT_HOST_BACKENDS: 'pleiad-agent,fake', AGENT_HOST_PLUS_API: plus.url,
-    AGENT_HOST_WORKTREES: 'on', AGENT_HOST_COMPUTER_DRIVER: 'fake',
+    ...fixture.env, PLEIAD_BACKENDS: 'pleiad-agent,fake', PLEIAD_PLUS_API: plus.url,
+    PLEIAD_WORKTREES: 'on', PLEIAD_COMPUTER_DRIVER: 'fake',
     TEST_ROUTINES_CLOCK: clockFile,
     NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/routines-clock-loader.mjs')).href}"`,
   } };
@@ -295,13 +295,13 @@ export default async function (t) {
     await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { from: stopMark });
 
     const mcpMark = client.mark();
-    await client.cmd('sendMessage', { sessionId, messageId: 'ply-agent-mcp-001', prompt: '[fixture:mcp:mcp__ply_agents__ply_task_list]' });
+    await client.cmd('sendMessage', { sessionId, messageId: 'ply-agent-mcp-001', prompt: '[fixture:mcp:mcp__pleiad_agents__pleiad_task_list]' });
     const mcpCard = await waitForCard(sessionId, 'tool', mcpMark);
-    t.ok('会話に結び付けた Pleiad の道具にも承認が効く', mcpCard.toolName === 'mcp__ply_agents__ply_task_list');
+    t.ok('会話に結び付けた Pleiad の道具にも承認が効く', mcpCard.toolName === 'mcp__pleiad_agents__pleiad_task_list');
     await client.cmd('resolvePermission', { id: mcpCard.id, allow: true });
     await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { from: mcpMark });
     t.ok('承認後にホストの道具が実行される', fixture.model.calls.at(-1).messages.some(message =>
-      message.role === 'tool' && message.content.includes('ply_task_list ok')));
+      message.role === 'tool' && message.content.includes('pleiad_task_list ok')));
 
     const beforeFork = await client.cmd('loadSession', { sessionId });
     const target = beforeFork.messages.filter(message => message.role === 'user')[1];
@@ -400,7 +400,7 @@ export default async function (t) {
     const shellTurn = await client.runTurn({ sessionId: shellSession, prompt: 'host shell fixture' });
     t.ok('Pleiad のシェルは承認を経て実行され、モデルに結果が戻る',
       shellTurn.outcome === 'ok' &&
-      client.since(shellMark).some(e => e.type === 'permission' && e.toolName === 'ply_shell' && e.sessionId === shellSession) &&
+      client.since(shellMark).some(e => e.type === 'permission' && e.toolName === 'pleiad_shell' && e.sessionId === shellSession) &&
       fixture.model.calls.at(-1).messages.some(m => m.role === 'tool' && m.content.includes('PLEIAD_SHELL_FIXTURE')));
 
     const suggestionMark = client.mark();
@@ -435,7 +435,7 @@ export default async function (t) {
     git('-c', 'user.name=Pleiad Test', '-c', 'user.email=fixture@example.test', 'commit', '--quiet', '--allow-empty', '-m', 'Seed');
     const { sessionId: fakeParentId } = await client.cmd('newSession', { backend: 'fake', cwd: repo });
     const fakeParent = await client.runTurn({ sessionId: fakeParentId, prompt: 'ply:' + JSON.stringify({
-      name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'pleiad-agent', task: 'child of fixture', isolate: true },
+      name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'pleiad-agent', task: 'child of fixture', isolate: true },
     }) });
     const delegatedTask = async (parent, backend, status) => waitFor(async () => (await client.cmd('agentTasks')).find(task =>
       task.parentSessionId === parent && task.backend === backend && task.status === status));
@@ -458,7 +458,7 @@ export default async function (t) {
     const childApprovalMark = client.mark();
     const { sessionId: approvalParentId } = await client.cmd('newSession', { backend: 'fake', cwd: repo });
     await client.runTurn({ sessionId: approvalParentId, mode: 'default', prompt: 'ply:' + JSON.stringify({
-      name: 'ply_delegate', arguments: { kind: 'mechanical', backend: 'pleiad-agent', task: 'child approval fixture' },
+      name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'pleiad-agent', task: 'child approval fixture' },
     }) });
     const childCard = await client.waitFor(event => event.type === 'permission' && event.toolName === 'write_file', { from: childApprovalMark });
     const writingChild = await waitFor(async () => (await client.cmd('agentTasks')).find(task => task.sessionId === childCard.sessionId && task.status === 'running'));
@@ -477,7 +477,7 @@ export default async function (t) {
     const loadedShot = (await client.cmd('loadSession', { sessionId: screenshot.sessionId })).messages.flatMap(message => message.toolCalls ?? [])
       .find(call => call.id === shot?.id);
     t.ok('Pleiad Agent の画面撮影は会話の途中と履歴に画像を出す', shot?.images?.length === 1 &&
-      shot.images[0].url === loadedShot?.images?.[0]?.url && !shot.text.includes('[ply_computer]'));
+      shot.images[0].url === loadedShot?.images?.[0]?.url && !shot.text.includes('[pleiad_computer]'));
     const nativeInstruction = 'Fixture instruction from CLAUDE.md';
     const hostInstruction = 'Fixture instruction from AGENTS.md';
     await fs.writeFile(path.join(cwd, 'CLAUDE.md'), nativeInstruction);
@@ -537,7 +537,7 @@ export default async function (t) {
     const context = await client.cmd('sessionContext', { sessionId: desktopSession });
     const counter = context?.report?.entries?.find(entry => entry.name === 'counter' && entry.status === 'connected');
     if (counter) {
-      const tool = 'mcp__ply_context__m_' + hash([counter.id, 'count']).slice(0, 24);
+      const tool = 'mcp__pleiad_context__m_' + hash([counter.id, 'count']).slice(0, 24);
       await client.runTurn({ sessionId: desktopSession, prompt: '[fixture:mcp:' + tool + ']' });
     }
     t.ok('設定済みの外部 MCP を会話の道具として実行する', Boolean(counter) &&
@@ -614,7 +614,7 @@ export default async function (t) {
     chrome = await startFakeChrome({ permission: 'auto' });
     const browserData = path.join(scratch, 'browser');
     server = await startServer({ dataDir: browserData, entry: path.join(ROOT, 'tests/lib/parent-port-server.mjs'),
-      env: { ...fixture.env, AGENT_HOST_CHROME_USER_DATA: chrome.userDataDir, AGENT_HOST_AGENT_BROWSER_PRESTART: 'off',
+      env: { ...fixture.env, PLEIAD_CHROME_USER_DATA: chrome.userDataDir, PLEIAD_AGENT_BROWSER_PRESTART: 'off',
         TEST_PARENT_PORT_ENTRY: serverEntry.entry ?? '' } });
     client = await open({ ...server, onEvent(event, api) {
       if (event.type === 'permission' && !event.browserHandoff) {

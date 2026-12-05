@@ -62,7 +62,7 @@ async function until(fn, label, ms = 15000) {
 
 try {
   server = await startServer({ dataDir: path.join(SCRATCH, 'data'), entry: path.resolve('tests/lib/plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_PLUS_JWKS_URL: plus.jwksUrl, PLUS_EXTERNAL_CAPTURE: captureFile } });
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_PLUS_API: plus.url, PLEIAD_PLUS_JWKS_URL: plus.jwksUrl, PLUS_EXTERNAL_CAPTURE: captureFile } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   client = await open({ port: server.port, token: server.token });
   await client.cmd('authLogin', { backend: 'fake' });

@@ -1,8 +1,8 @@
 // バックエンドのレジストリ。
 //
-// 有効にするものは環境変数 AGENT_HOST_BACKENDS（カンマ区切り、既定は core/backends/agents.mjs の DEFAULT_AGENT_IDS）で選ぶ。
+// 有効にするものは環境変数 PLEIAD_BACKENDS（カンマ区切り、既定は core/backends/agents.mjs の DEFAULT_AGENT_IDS）で選ぶ。
 // 読み込みは動的 import にしてある。理由: claude.mjs は Agent SDK を引き込むので、
-// `AGENT_HOST_BACKENDS=fake` のテストでは**そもそも読み込みたくない**
+// `PLEIAD_BACKENDS=fake` のテストでは**そもそも読み込みたくない**
 // （SDK 無しでサーバが起動できることが、バックエンド抽象化ができている証拠になる）。
 import * as store from "../store.mjs";
 import { wrapBackend as wrapNative, conversationBackend } from "../conversations.mjs";
@@ -126,7 +126,7 @@ function retiredBackend(id, info) {
 // 既定は記述にある試験用以外の全部。読み込めないものは skip され、CLI を使うものは
 // 最初に使うまでプロセスを起こさないので、使う CLI だけ入っていれば動く
 // （一覧の取得はバックエンドごとに失敗を握るので巻き添えにならない）。
-const wanted = managedBackendIds ?? String(process.env.AGENT_HOST_BACKENDS ?? DEFAULT_AGENT_IDS.join(","))
+const wanted = managedBackendIds ?? String(process.env.PLEIAD_BACKENDS ?? DEFAULT_AGENT_IDS.join(","))
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
@@ -147,7 +147,7 @@ for (const id of wanted) {
   }
 }
 
-if (enabled.size === 0) console.error("  有効なバックエンドが1つも無い（AGENT_HOST_BACKENDS を確認）");
+if (enabled.size === 0) console.error("  有効なバックエンドが1つも無い（PLEIAD_BACKENDS を確認）");
 
 /** id で引く。無効・未知・対応を終えたものなら null。 */
 export function getBackend(id) {
@@ -159,7 +159,7 @@ export function sessionBackend(id) {
   return enabled.get(id) ?? (backendAllowed(id) ? retired.get(id) : null) ?? null;
 }
 
-/** 有効なバックエンドを、AGENT_HOST_BACKENDS に書かれた順で返す。 */
+/** 有効なバックエンドを、PLEIAD_BACKENDS に書かれた順で返す。 */
 export function listBackends() {
   return [...enabled.values()];
 }

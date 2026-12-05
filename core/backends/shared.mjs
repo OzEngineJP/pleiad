@@ -7,7 +7,7 @@ import { isPlyDelegateToolName } from "../../web/delegate-result.mjs";
 // ライブのイベントは切らない（v1 が生の SDK メッセージを素通ししていたのと同じ見た目にする）。
 export const MAX_RESULT_CHARS = 2000;
 
-// ply_delegate の結果は切らない。画面は結果の JSON の taskId でカードを子のタスクに結び付ける（web/delegate-result.mjs）ので、
+// pleiad_delegate の結果は切らない。画面は結果の JSON の taskId でカードを子のタスクに結び付ける（web/delegate-result.mjs）ので、
 // 切ると履歴から描いたカードの内訳がまるごと消える。結果は数 KB（振り分けの記録とタスクの状態）
 export const keepsFullResult = (name) => isPlyDelegateToolName(name);
 

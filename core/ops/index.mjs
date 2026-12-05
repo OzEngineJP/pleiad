@@ -43,7 +43,7 @@ import { notificationOps } from './notifications.mjs';
 import { plusOps } from './plus.mjs';
 
 // 権限の配線を確かめる検査用の操作は、fake バックエンドを有効にしたとき（テスト）だけ載せる
-const withProbe = String(process.env.AGENT_HOST_BACKENDS ?? '').split(',').map((s) => s.trim()).includes('fake');
+const withProbe = String(process.env.PLEIAD_BACKENDS ?? '').split(',').map((s) => s.trim()).includes('fake');
 
 const fullRegistry = createRegistry({
   ops: [...appOps, ...sessionOps, ...resumeOps, ...conversationOps, ...workspaceOps, ...agentOps, ...accountOps, ...statusOps, ...settingOps, ...delegationOps,

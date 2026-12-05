@@ -21,7 +21,7 @@ export default async function (t) {
   const capture = path.join(scratch, 'external.log');
   const plus = await startFakePlus();
   const server = await startServer({ dataDir: scratch, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture } });
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture } });
   const c = await open({ port: server.port, token: server.token });
   const routing = () => c.cmd('delegationRouting');
   const plusOf = async () => (await routing()).key?.plus ?? null;

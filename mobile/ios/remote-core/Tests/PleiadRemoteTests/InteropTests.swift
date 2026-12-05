@@ -219,7 +219,7 @@ final class InteropTests: XCTestCase {
         XCTAssertTrue(page.body.utf8String.contains("<html"), "index.html of the host")
         let setCookie = try XCTUnwrap(page.headers["set-cookie"])
         XCTAssertTrue(setCookie.hasPrefix("\(DeviceProxy.PROXY_COOKIE)="), "proxy cookie set")
-        XCTAssertFalse(page.body.utf8String.contains("agent_host_token="), "the host's cookie never reaches the device")
+        XCTAssertFalse(page.body.utf8String.contains("pleiad_token="), "the host's cookie never reaches the device")
         let cookie = String(setCookie.split(separator: ";")[0])
         let pageApi = "/workspace-data/listPages"
         let json = [("Cookie", cookie), ("Content-Type", "application/json")]

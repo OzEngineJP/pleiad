@@ -14,10 +14,10 @@ const fixture = id => path.join(path.dirname(fileURLToPath(import.meta.url)), '.
 
 export default async function testDevinGrokAuth(t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dg-auth-')));
-  const KEYS = ['AGENT_HOST_DEVIN_LOGIN_MS', 'AGENT_HOST_DEVIN_POLL_MS', 'AGENT_HOST_GROK_LOGIN_MS', 'AGENT_HOST_GROK_POLL_MS', 'AGENT_HOST_GROK_HOME', 'FAKE_DEVIN_AUTH_FILE', 'XAI_API_KEY'];
+  const KEYS = ['PLEIAD_DEVIN_LOGIN_MS', 'PLEIAD_DEVIN_POLL_MS', 'PLEIAD_GROK_LOGIN_MS', 'PLEIAD_GROK_POLL_MS', 'PLEIAD_GROK_HOME', 'FAKE_DEVIN_AUTH_FILE', 'XAI_API_KEY'];
   const saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]));
-  process.env.AGENT_HOST_DEVIN_LOGIN_MS = '4000'; process.env.AGENT_HOST_DEVIN_POLL_MS = '50';
-  process.env.AGENT_HOST_GROK_LOGIN_MS = '4000'; process.env.AGENT_HOST_GROK_POLL_MS = '50';
+  process.env.PLEIAD_DEVIN_LOGIN_MS = '4000'; process.env.PLEIAD_DEVIN_POLL_MS = '50';
+  process.env.PLEIAD_GROK_LOGIN_MS = '4000'; process.env.PLEIAD_GROK_POLL_MS = '50';
   delete process.env.XAI_API_KEY;
   // ログインの見張りは unref のタイマーで進む（サーバーで走ることを前提にした形）。テスト中はイベントループを空にしない
   const keepAlive = setInterval(() => {}, 1 << 30);
@@ -49,7 +49,7 @@ export default async function testDevinGrokAuth(t) {
 
     // ---- Grok: auth.json の有無と XAI_API_KEY・`grok models` で見る ----
     const grokHome = path.join(scratch, 'grok-home');
-    process.env.AGENT_HOST_GROK_HOME = grokHome;
+    process.env.PLEIAD_GROK_HOME = grokHome;
     const grok = createGrokBackend({ command: () => [process.execPath, fixture('grok')] });
     st = await grok.auth.status();
     assert.equal(st.loggedIn, false, 'grok: auth.json が無ければ未ログイン');

@@ -319,9 +319,9 @@ export default async function test(t) {
         && chunksOf(withMcp.seen, mcpSession.sessionId).join('') === 'mcp:from-mcp', JSON.stringify(directCall));
     // カスタムエージェント（--agent）の session/new は ACP の mcpServers を許さず、同じ会話を resume で付け直すと許す（agy 1.5.21 以降）
     const agentDir = data('agent-dir');
-    await fs.mkdir(path.join(agentDir, '.agents', 'agents', 'ply-context'), { recursive: true });
-    await fs.writeFile(path.join(agentDir, '.agents', 'agents', 'ply-context', 'agent.md'), '---\nname: ply-context\ninheritMcp: false\nmcpServers: []\n---\n\n# Body\n');
-    const custom = await open({ args: ['acp', '--add-dir', agentDir, '--agent', 'ply-context'] });
+    await fs.mkdir(path.join(agentDir, '.agents', 'agents', 'pleiad-context'), { recursive: true });
+    await fs.writeFile(path.join(agentDir, '.agents', 'agents', 'pleiad-context', 'agent.md'), '---\nname: pleiad-context\ninheritMcp: false\nmcpServers: []\n---\n\n# Body\n');
+    const custom = await open({ args: ['acp', '--add-dir', agentDir, '--agent', 'pleiad-context'] });
     const customSession = await custom.client.call('session/new', { cwd: root, mcpServers: [{ ...mcpServers[0], env: [{ name: 'MCP_TEST_LOG', value: data('mcp-custom.jsonl') }, { name: 'MCP_TEST_VALUE', value: 'from-mcp' }] }] });
     const deniedTools = (await say(custom.client, custom.seen, customSession.sessionId, 'mcp-tools')).text;
     const deniedCall = (await say(custom.client, custom.seen, customSession.sessionId, 'mcp-call:echo')).text;

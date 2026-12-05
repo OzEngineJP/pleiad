@@ -184,11 +184,11 @@ export function createBotHost(deps) {
   const routines = createRoutineService({ dataDir, channels, bots, dispatch, host, emit, clock: routinesClock });
   // ---- memory learner（L1。利用者のルーティン一覧には置かない）
   const learner = createMemoryLearner({ dataDir, channels, bots, memory, brain, host, clock: routinesClock });
-  // ---- 心拍（bot ごとの設定で未設定なら ON。AGENT_HOST_PULSE_FLOOR_MS・AGENT_HOST_PULSE_TICK_MS・AGENT_HOST_PULSE_EVERY_MS は開発中の確かめ用で、間隔の下限・確かめる間隔・既定の間隔を縮める。docs/dev-verification.md）
+  // ---- 心拍（bot ごとの設定で未設定なら ON。PLEIAD_PULSE_FLOOR_MS・PLEIAD_PULSE_TICK_MS・PLEIAD_PULSE_EVERY_MS は開発中の確かめ用で、間隔の下限・確かめる間隔・既定の間隔を縮める。docs/dev-verification.md）
   pulse = createPulse({ dataDir, brain, channels, bots, host, dispatch, memory, clock: routinesClock,
-    ...(Number(process.env.AGENT_HOST_PULSE_FLOOR_MS) > 0 ? { floorMs: Number(process.env.AGENT_HOST_PULSE_FLOOR_MS) } : {}),
-    ...(Number(process.env.AGENT_HOST_PULSE_TICK_MS) > 0 ? { tickMs: Number(process.env.AGENT_HOST_PULSE_TICK_MS) } : {}),
-    ...(Number(process.env.AGENT_HOST_PULSE_EVERY_MS) > 0 ? { everyMs: Number(process.env.AGENT_HOST_PULSE_EVERY_MS) } : {}) });
+    ...(Number(process.env.PLEIAD_PULSE_FLOOR_MS) > 0 ? { floorMs: Number(process.env.PLEIAD_PULSE_FLOOR_MS) } : {}),
+    ...(Number(process.env.PLEIAD_PULSE_TICK_MS) > 0 ? { tickMs: Number(process.env.PLEIAD_PULSE_TICK_MS) } : {}),
+    ...(Number(process.env.PLEIAD_PULSE_EVERY_MS) > 0 ? { everyMs: Number(process.env.PLEIAD_PULSE_EVERY_MS) } : {}) });
   // ---- 予約（bot が自分で決めた時刻に、その会話で起きる。心拍の ON・OFF に依らない）
   wakes = createWakes({ dataDir, channels, bots, dispatch, enablement, clock: routinesClock, emit,
     localeOf: () => deps.currentLocale?.() ?? 'ja', expireConcerns: brain.expireConcerns });

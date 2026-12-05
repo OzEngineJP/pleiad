@@ -11,7 +11,7 @@ import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const dir = await mkdtemp(path.join(os.tmpdir(), 'pleiad-remote-workspace-pages-'));
-const shots = process.env.PLY_REMOTE_WORKSPACE_SHOTS;
+const shots = process.env.PLEIAD_TEST_REMOTE_WORKSPACE_SHOTS;
 const enrollSecret = randomBytes(32).toString('base64url');
 const relay = createRelay({ enrollSecret, trustProxy: false, logger: () => {} });
 const jsonPost = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
@@ -19,7 +19,7 @@ let server, admin, browser;
 const devices = [];
 try {
   const { port } = await relay.listen(0, '127.0.0.1');
-  server = await startPlusHost({ dataDir: path.join(dir, 'host'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'en' } });
+  server = await startPlusHost({ dataDir: path.join(dir, 'host'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'en' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(dir, 'plus') });
   const title = 'Remote release notes';
   const body = 'Pages are available on the paired phone.';
@@ -55,7 +55,7 @@ try {
     try {
       await context.addInitScript(hostId => {
         window.plyRemote = { hostId, shell: 'mobile', hostName: 'PC' };
-        localStorage.setItem('agent-host-lang', 'en');
+        localStorage.setItem('pleiad-lang', 'en');
       }, hostId);
       const page = await context.newPage();
       page.setDefaultTimeout(12000);
