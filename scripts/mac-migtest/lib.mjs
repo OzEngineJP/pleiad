@@ -155,7 +155,7 @@ export function writeVariantPackage(root, variant) {
   const file = path.join(root, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
   pkg.version = variant.version;
-  if (variant.bridge) pkg.macBridge = { bundleId: MIGTEST.newId, teamId: MIGTEST.teamId, elevate: 'sudo' };
+  if (variant.bridge) pkg.macBridge = { bundleId: MIGTEST.newId, teamId: MIGTEST.teamId };
   else delete pkg.macBridge;
   fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
 }
@@ -186,7 +186,7 @@ export function builderConfig(root, variant, outputDir) {
     plyRelease: true,
     migtest: true,
     version: variant.version,
-    ...(variant.bridge ? { macBridge: { bundleId: MIGTEST.newId, teamId: MIGTEST.teamId, elevate: 'sudo' } } : {}),
+    ...(variant.bridge ? { macBridge: { bundleId: MIGTEST.newId, teamId: MIGTEST.teamId } } : {}),
   };
   // channel は書かない（既定の latest）。electron-updater は mac で channel に「-mac」を足して latest-mac.yml を取りに行く。
   // channel: 'latest-mac' と書くと latest-mac-mac.yml を取りに行って 404 になり、同じ id の更新（a）が始まらない

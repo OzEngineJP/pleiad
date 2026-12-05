@@ -100,6 +100,8 @@
     "verifyFailed": "The update was not applied because its files could not be verified. You can keep using the current version. Check again later.",
     "networkFailed": "Could not get the update. You can keep using the current version. Check your network connection and try again.",
     "bridgeFailed": "The new version could not be verified, so the switch was cancelled. Your current version is unchanged. You can also download the DMG from this page and reinstall: {{url}}",
+    "bridgeAdminTitle": "Reinstall from the DMG",
+    "bridgeAdmin": "macOS protections prevent Pleiad from replacing itself at this install location with version {{version}}. Your data is preserved. Download the DMG from this page and reinstall: {{url}}",
     "bridgeRestoredTitle": "The update could not be completed",
     "bridgeRestored": "Switching to the new version failed, so the previous version was restored. Your data is unchanged. If the update keeps failing, download the DMG from this page and reinstall: {{url}}",
     "bridgeCancelledTitle": "The update was cancelled",

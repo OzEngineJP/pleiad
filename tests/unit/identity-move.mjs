@@ -141,6 +141,17 @@ export default async function (t) {
       const g = setup(); keepOnly(g); const heldApp = fakeApp(); heldApp.state.locks.add(g.oldDir);
       const r4 = moveUserData({ app: heldApp, appData: g.appData, now });
       t.ok('旧い版が動いていて移さないときも、橋の物は元の位置に戻る', r4.action === 'old-alive' && read(g.newDir, 'legacy-app', 'Pleiad.app', 'marker') === 'LEGACY');
+      // 橋が案内の印だけを置いた状態（管理者が要る入れ先で、N+1 の初回起動より前）: 印は bridge/ の中なので脇へ置かれない。直下に置くと stray になる
+      const guideOnly = (c) => { fs.mkdirSync(path.join(c.newDir, 'bridge'), { recursive: true }); fs.writeFileSync(path.join(c.newDir, 'bridge', 'bridge-admin-guidance.json'), '{"version":"2.0.0"}'); };
+      const h = setup(); guideOnly(h);
+      const rh = moveUserData({ app: fakeApp(), appData: h.appData, now });
+      t.ok('案内の印（bridge/bridge-admin-guidance.json）だけ: 脇へ置かず（stray 無し）旧い場所から移し、印は残る', rh.action === 'moved' && !rh.stray && read(h.newDir, 'Local State') === 'OLD-KEY' && read(h.newDir, 'bridge', 'bridge-admin-guidance.json') === '{"version":"2.0.0"}' && !fs.existsSync(`${h.newDir}.stray-${now()}`));
+      const hf = setup(); fs.mkdirSync(path.join(hf.newDir, 'bridge'), { recursive: true }); fs.writeFileSync(path.join(hf.newDir, 'bridge', 'bridge-failed.json'), '{}');
+      const rf = moveUserData({ app: fakeApp(), appData: hf.appData, now });
+      t.ok('失敗の印（bridge/bridge-failed.json）だけでも、脇へ置かず残る', rf.action === 'moved' && !rf.stray && fs.existsSync(path.join(hf.newDir, 'bridge', 'bridge-failed.json')));
+      const hs = setup(); fs.mkdirSync(hs.newDir, { recursive: true }); fs.writeFileSync(path.join(hs.newDir, 'bridge-admin-guidance.json'), '{"version":"2.0.0"}');
+      const rs = moveUserData({ app: fakeApp(), appData: hs.appData, now });
+      t.ok('（旧い版が直下に置いた印は中途半端として脇へ置かれる。だから新しい版は bridge/ の中へ置く）', rs.action === 'moved' && rs.stray === `${hs.newDir}.stray-${now()}`);
     }
 
     // ---- 新しく入れた人: どちらも無い → 新しい場所で始める。旧い場所は作らない

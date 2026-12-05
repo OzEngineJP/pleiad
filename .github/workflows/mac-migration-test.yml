@@ -36,7 +36,7 @@ jobs:
       - run: npm ci
       - name: Prepare verified Electron
         run: node scripts/prepare-electron.mjs --release
-      # 橋の確かめ（sudo の道）に、パスワードなしの sudo が要る。使えなければここで止める（GitHub の macOS runner は使える）
+      # root 所有の入れ先を作る・片付けるために、パスワードなしの sudo が要る。使えなければここで止める（GitHub の macOS runner は使える）
       - name: Check passwordless sudo
         run: sudo -n true
       # App Store Connect の API キー（.p8）は中身を Secret に置き、公証にはファイルの場所を渡す（evaluation-release.yml と同じ）
