@@ -19,6 +19,8 @@ const NEW_NAME = 'Pleiad';
 const IDENTITY_FILE = 'pleiad-identity.json';
 const RETRY_FILE = 'pleiad-move-retry.json';
 const COMPLETE_MARKERS = ['Local State', IDENTITY_FILE];
+/** 新しい場所に、旧い版（mac の橋）が先に置く物。これだけなら「中途半端」ではない（desktop/mac-bridge.cjs の BRIDGE_ENTRIES） */
+const PRESERVED_ENTRIES = ['legacy-app', 'bridge'];
 
 /** 新しい場所が「出来上がっている」か。空・ほかの物が作っただけのフォルダーは出来上がっていない */
 function isComplete(fs, dir) {
@@ -36,7 +38,38 @@ function isComplete(fs, dir) {
  * @returns {{ action: 'use-new' | 'fresh' | 'moved' | 'old-alive' | 'retry-later', userData: string, reason?: string, code?: string, stray?: string }}
  *   use-new: 新しい場所を使う / fresh: どちらも無い（新しく入れた人）/ moved: 今回移した / old-alive: 旧い版が動いている（呼び出し側は終わる）/ retry-later: 移せず旧い場所を使う（次の起動でやり直す）
  */
-function moveUserData({ app, appData, fs = nodeFs, now = Date.now, version = '', probes = [] }) {
+function moveUserData(deps) {
+  const fs = deps.fs ?? nodeFs;
+  const now = deps.now ?? Date.now;
+  const aside = setAsidePreserved({ fs, dir: nodePath.join(deps.appData, NEW_NAME), now });
+  try { return moveUserDataInner(deps); } finally { restorePreserved({ fs, aside }); }
+}
+
+/**
+ * 新しい場所に、mac の橋（desktop/mac-bridge.cjs）が置いた物だけがあるとき（旧い版が <appData>/Pleiad/legacy-app を作った）は、
+ * 「ほかの物が作った中途半端なフォルダー」として脇へ置かない。一度どかして移しを済ませ、移した後に元の位置へ戻す
+ */
+function setAsidePreserved({ fs, dir, now }) {
+  try {
+    if (!fs.existsSync(dir) || isComplete(fs, dir)) return null;
+    const entries = fs.readdirSync(dir);
+    if (!entries.length || !entries.every((name) => PRESERVED_ENTRIES.includes(name))) return null;
+    const holder = `${dir}.keep-${now()}`;
+    fs.renameSync(dir, holder);
+    return { dir, holder, entries };
+  } catch { return null; }
+}
+
+function restorePreserved({ fs, aside }) {
+  if (!aside) return;
+  try {
+    fs.mkdirSync(aside.dir, { recursive: true });
+    for (const name of aside.entries) fs.renameSync(nodePath.join(aside.holder, name), nodePath.join(aside.dir, name));
+    fs.rmdirSync(aside.holder);
+  } catch { /* 戻せなければ <Pleiad>.keep-<時刻> に残る（橋は legacy-app が無いものとして案内に切り替わる） */ }
+}
+
+function moveUserDataInner({ app, appData, fs = nodeFs, now = Date.now, version = '', probes = [] }) {
   const oldDir = nodePath.join(appData, OLD_NAME);
   const newDir = nodePath.join(appData, NEW_NAME);
   const use = (dir) => { app.setPath('userData', dir); return dir; };
@@ -83,4 +116,4 @@ function moveUserData({ app, appData, fs = nodeFs, now = Date.now, version = '',
   return { action: 'moved', userData: newDir, ...(stray ? { stray } : {}) };
 }
 
-module.exports = { moveUserData, isComplete, OLD_NAME, NEW_NAME, IDENTITY_FILE, RETRY_FILE };
+module.exports = { moveUserData, isComplete, PRESERVED_ENTRIES, OLD_NAME, NEW_NAME, IDENTITY_FILE, RETRY_FILE };
