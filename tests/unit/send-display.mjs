@@ -4,6 +4,7 @@
 // ここでは、行の描き（React の UnsentMessage）と、会話の本文の面（web/conversation-view.mjs）が送信待ちの一覧（outbox）をどう吹き出しにするかを確かめる。
 // 画面の組み立て（押した瞬間の吹き出し・入力欄を空にする・新しい会話）は tests/unit/composer-new-session.mjs、ブラウザーでは tests/browser/messages.cjs。
 import { createConversationView } from "../../web/conversation-view.mjs";
+import { createVoiceDelivery } from "../../web/voice/delivery.mjs";
 import { act as reactAct } from "react";
 import { mock } from "node:test";
 import { historyBodies, withReactHistory } from "../lib/history-react.mjs";
@@ -180,6 +181,33 @@ export default withReactHistory(async t => {
       await click(buttons(statusOf(rowOf("c")))[0]);
       await click(buttons(statusOf(rowOf("c")))[1]);
       t.ok("［再送する］［取り消す］は messageAction に流れる。［取り消す］のあと吹き出しは下がる", calls.includes("retry:c") && calls.includes("cancel:c") && rowOf("c") === undefined, calls.join());
+    }
+
+    {
+      const bodies = historyBodies();
+      const clearDeliveryStatus = bodies.clearDeliveryStatus;
+      const cleared = [];
+      bodies.clearDeliveryStatus = target => { cleared.push(target); clearDeliveryStatus(target); };
+      const voiceDelivery = createVoiceDelivery({ cancel: async () => {} });
+      const { view, thread } = makeView({ historyBodies: bodies, voiceDelivery });
+      const rowOf = id => [...thread.children].find(w => w.dataset.messageId === id);
+
+      voiceDelivery.claim("v1");
+      view.syncOutboxRows([item("v1", "queued", { waiting: { reason: "turn" } })]);
+      const voiceRow = rowOf("v1");
+      t.ok("声の送信待ちは、行ができる前の outbox 更新でも通常の React 送信待ちを描かず、最初から声の時計の一行にする", voiceRow.dataset.vcVoice === "1"
+        && statusOf(voiceRow).classList.contains("vc-dl-queued") && statusOf(voiceRow).textContent.includes(tr("voice.delivery.queued"))
+        && !statusOf(voiceRow).textContent.includes(tr("outbox.waitTurn")) && labels(statusOf(voiceRow)).join() === cancel);
+      t.ok("声の送信待ちは、通常の送信待ちの末尾固定（notyet）にしない", !voiceRow.classList.contains("notyet") && voiceRow.dataset.unsent === undefined);
+
+      const mixed = view.ensureMessageRow("v2", "React の行", "2026-11-24T00:00:03Z");
+      view.paintUnsentRow(mixed, "queued", { waiting: { reason: "turn" }, act: { cancel: async () => {} } });
+      voiceDelivery.adopt(mixed);
+      cleared.length = 0;
+      view.syncOutboxRows([item("v2", "queued", { waiting: { reason: "turn" } })]);
+      t.ok("React の送信待ちが残った行を声の表示へ替えるときは、手で消す前に React の描画を外す", cleared.includes(statusOf(mixed))
+        && statusOf(mixed).classList.contains("vc-dl-queued") && statusOf(mixed).textContent.includes(tr("voice.delivery.queued")));
+      bodies.clearDeliveryStatus = clearDeliveryStatus;
     }
 
     // ---------------------------------------------------------------- 主と子の違い

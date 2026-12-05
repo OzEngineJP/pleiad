@@ -56,8 +56,6 @@ const SUITES = [
   './unit/plus-settings.mjs',
   // 設定 › Pleiad Plus の「同期」（web/plus-sync.mjs）: 状態ごとの行とボタン・時刻と MB の書式（DOM の代役）
   './unit/plus-sync-ui.mjs',
-  // 同期の「届いた変更」の面（web/plus-inbox.mjs）: 1 件ずつ開く・差分・取り込む／捨てる（DOM の代役）
-  './unit/plus-inbox-ui.mjs',
   './unit/remote-plus-ui.mjs',
   './unit/plus-hosts.mjs',
   // Plus の同期（core/plus/sync/）: 暗号・鍵の始め方と受け渡し・運ぶもの・2 台のホストの同期（偽の Plus と一時フォルダー）
@@ -65,8 +63,10 @@ const SUITES = [
   './unit/plus-sync-keys.mjs',
   './unit/plus-sync-targets.mjs',
   './unit/plus-sync-engine.mjs',
-  // 同期で届いた skill・指示ファイルの受け入れ待ち（取り込む・捨てる・手元の変更を上書きしない・中身の無い消した印を受けない）
+  // 同期で届いたもの（Pleiad の skill は待たずに書く・前の版の受け入れ待ちと写しに触れない・運ばない論理名を受けない・中身の無い消した印を受けない）
   './unit/plus-sync-inbox.mjs',
+  // 前の版の PC と並べた同期（前の版の ~/.claude/skills・~/.agents/skills・指示ファイルが、この版の片付けと作り直しで消えない）
+  './unit/plus-sync-previous.mjs',
   // 同期の鍵の受け渡しの承認（同期の券・確認コード・外した PC の締め出しと作り直し・リセット・前の版の K からの移行）
   './unit/plus-sync-admission.mjs',
   './unit/acp-error.mjs',
@@ -227,6 +227,8 @@ const SUITES = [
   './unit/chrome-profiles.mjs',
   './unit/chrome-profiles-ui.mjs',
   './unit/browser-confirm.mjs',
+  // 操作の権限（ブラウザー・コンピューター・使ってよいプロフィール）: 移行・書く順・AI の操作で関所が緩まない
+  './unit/operation-access.mjs',
   // 会話の MCP の口を同じトークンで開き直す open({ token })（無停止の更新 2b-3）
   './unit/mcp-bridge-token.mjs',
   // ターンの札（無停止の更新 2b-2）: ctx → 札 → 復元の往復・秘密の隔離・上限・知らない版の拒否・途中送信の形
@@ -591,6 +593,8 @@ const SUITES = [
   './unit/identity-move.mjs',
   // mac の橋（#134 の PR-4m）: pleiad-mac.yml・確かめ・入れ替え・巻き戻し・--pleiad-legacy-secrets
   './unit/mac-bridge.mjs',
+  // mac の橋の署名つき通し試験（.github/workflows/mac-migration-test.yml）の組み立て: 試験用の id・置き場の隔離と焼き込み・feed
+  './unit/mac-migtest.mjs',
   // MCP のツール名の長さ（バックエンドが見る名前は 64 字まで。ply_ → pleiad_ の付け替え後も）
   './unit/mcp-tool-name-length.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する
@@ -1058,6 +1062,7 @@ const SUITES = [
   './unit/opencode-adopt.mjs',
   './unit/server-agent-account-restart.mjs',
   './unit/antigravity-accounts.mjs',
+  './unit/antigravity-refusal-hang.mjs',
   './unit/antigravity-account-login.mjs',
   './unit/antigravity-logout.mjs',
   './unit/claude-accounts.mjs',
