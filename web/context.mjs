@@ -19,7 +19,6 @@ import { createPlyInstructions } from './pleiad-instructions-card.mjs';
 import { createHooksMatrix } from './hooks-matrix.mjs';
 import { elsewhereText, overrideBadge, parentLink, placeName, revertButton, rowMarks, sectionHead, textButton } from './context-scope-marks.mjs';
 import { t, fmt } from './i18n.mjs';
-import { DEFAULT_BUDGET, MIN_BUDGET, MAX_BUDGET, budgetOf } from './instruction-amount.mjs';
 import { CONTEXT_TABS, chevronIcon, createFindBar, createTabBar, entryOrigins, groupEntries, originMarks, readTabStorage, writeTabStorage } from './context-tabs.mjs';
 import { preserveLockTip } from './lock-tip.mjs';
 import { agentName, rememberAgentNames } from './agent-brands.mjs';
@@ -201,7 +200,6 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
   let docAsk = null;
   const docConfirmed = new Set();
   let docFocus = null;
-  let budgetFoldOpen = false;
   const opened = new Set();          // 中身を開いている行（id）
   const bundleOpen = new Map();      // まとまりごとの明示的な開閉状態（キー -> boolean）
   let skillQuery = '', instTotalEl = null;
@@ -902,39 +900,6 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
     return box;
   }
 
-  /**
-   * 自分で書いた指示の目安。担当によらず、会話の右パネルの「指示の量」が自分で書いた分（ユーザー＋この場所）にだけ当てる。
-   * prefs.json の instructionBudget に保存し、既定と同じ値なら消す（既定が変わったときに追う）
-   */
-  function budgetRow({ withLabel = true } = {}) {
-    const row = el('div', 'cx-budget');
-    const input = el('input');
-    input.type = 'number'; input.min = String(MIN_BUDGET); input.max = String(MAX_BUDGET); input.step = '100';
-    input.id = 'cxInstructionBudget';
-    input.value = String(budgetOf(getPrefs()));
-    if (withLabel) {
-      const label = el('label', 'n', t('context.budget.label'));
-      label.htmlFor = input.id;
-      row.append(label);
-    } else {
-      input.setAttribute('aria-label', t('context.budget.label'));
-    }
-    const box = el('span', 'rt-number-row');
-    box.append(input, el('span', 'rt-unit', t('context.budget.unit')));
-    const error = el('p', 'cx-sub err'); error.setAttribute('role', 'alert');
-    input.onchange = () => {
-      const value = Number(input.value);
-      if (!Number.isInteger(value) || value < MIN_BUDGET || value > MAX_BUDGET) {
-        error.textContent = t('context.budget.invalid', { min: fmt.number(MIN_BUDGET), max: fmt.number(MAX_BUDGET) });
-        return;
-      }
-      error.textContent = '';
-      work(async () => { await request('setPref', { key: 'instructionBudget', value: value === DEFAULT_BUDGET ? null : value }); saved(); });
-    };
-    row.append(box, el('p', 'cx-sub', t('context.budget.note')), error);
-    return row;
-  }
-
   // ---------------------------------------------------------------- 節（スキャン場所／ユーザースコープ）
   const listOf = label => { const l = el('div', 'cx-list'); l.setAttribute('role', 'group'); l.setAttribute('aria-label', label); if (readOnly()) l.classList.add('ro'); return l; };
   /** 1. スキャン場所。全体: 規則の行と追加したスキャン場所。フォルダー: そこで見つかったものと、効いている追加したスキャン場所 */
@@ -1027,13 +992,6 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
     card.append(docScanSection(kind, doc), docUserSection(kind, doc));
     if (kind === 'instruction') card.append(plyInstructions.root);
     markReadOnly(card);
-    if (kind === 'instruction' && !scope) {
-      const fold = el('details', 'cx-fold');
-      fold.open = budgetFoldOpen;
-      fold.ontoggle = () => { budgetFoldOpen = fold.open; };
-      fold.append(el('summary', null, t('context.budget.label')), budgetRow({ withLabel: false }));
-      card.append(fold);
-    }
     const pendingFocus = docFocus;
     docFocus = null;
     if (wasFind && skillFind.input.isConnected) {

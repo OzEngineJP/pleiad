@@ -524,7 +524,7 @@ export function createConversationOperations({
     async scheduleEnvironment(hostZone) {
       const status = await request('remoteStatus').catch(() => null);
       const resident = status?.resident;
-      return { persistent: !resident?.available || Boolean(status?.enabled && resident.keepRunning), hostZone };
+      return { persistent: !resident?.available || Boolean(status?.enabled), hostZone };
     },
     attachments: commands.attachments,
     dispose() {

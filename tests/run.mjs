@@ -63,6 +63,8 @@ const SUITES = [
   './unit/plus-sync-keys.mjs',
   './unit/plus-sync-targets.mjs',
   './unit/plus-sync-engine.mjs',
+  // 秘密情報のアカウントの層の同期: 同じ id で届く・api には暗号文だけ・上書き／外すと戻る・読めない起動と壊れた台帳は消した印を上げない・平文で置かない・受け直す
+  './unit/plus-sync-secrets.mjs',
   // 同期で届いたもの（Pleiad の skill は待たずに書く・前の版の受け入れ待ちと写しに触れない・運ばない論理名を受けない・中身の無い消した印を受けない）
   './unit/plus-sync-inbox.mjs',
   // 前の版の PC と並べた同期（前の版の ~/.claude/skills・~/.agents/skills・指示ファイルが、この版の片付けと作り直しで消えない）
@@ -94,6 +96,8 @@ const SUITES = [
   // バックエンドごとの内部呼出しの契約（偽の SDK / RPC で、ephemeral・道具/MCP/hooks の閉じ方・fail-closed）
   './unit/claude-internal-call.mjs',
   './unit/codex-internal-call.mjs',
+  // 内部呼出しの上限の印（error.backendLimit）: Claude・Codex・OpenCode が共通の形で投げる・上限でない失敗には付けない・心拍が次の候補へ進む
+  './unit/internal-limit-mark.mjs',
   // 履歴を残さない口の無い 4 backend の隔離: 使い捨てホーム/DB・道具と認証の閉じ方・ACP の結線と掃除
   './unit/backend-internal-isolation.mjs',
   // 旧内部会話の分類（durable 印だけ・チャンネル/スレッド無し）と、ネイティブ id から host の印を引く境界
@@ -539,6 +543,8 @@ const SUITES = [
   './unit/delegation-settings-plus.mjs',
   // 秘密情報と変数: 置き場（値を出さない・使えない名前・渡す場所の勝ち負け・worktree・.env・origin の照合・伏せる・Claude のシェルへ渡すファイル）
   './unit/secrets-store.mjs',
+  // 秘密情報の層: API キーを一覧へまとめる（台帳は変えない）・アカウントの層・この PC が上書き／外すと戻る・層を移す・壊れた台帳・前の版・同期の口・AI の門・値を出さない
+  './unit/secrets-layers.mjs',
   // 渡す場所の判定が引く git の本体のフォルダーの覚え: 覚えた間は git を起こさない・期限と消失で捨てる・答えは覚えない場合と同じ
   './unit/repo-root-memo.mjs',
   // 秘密情報と変数をサーバー越しに: 操作と権限・ターンのシェルへ渡す・画面へ出る前に伏せる・`!` の行・入力のカード・サイトでの入力
@@ -817,6 +823,7 @@ const SUITES = [
   // 形式 1（記録ごとの JSON）→ 2（SQLite）の移行: 成功・失敗しても元が残る・2 回目は移行しない・整形済み/compact
   './unit/schema-migration.mjs',
   './unit/prefs-migrations.mjs',
+  './unit/retired-settings.mjs',
   // 設定の範囲: 一度きりの移行で効いている値が変わらない（乱数の全数）・版を戻した差分はこの PC へ・優先順位と出どころ・ops の scope
   './unit/settings-scope.mjs',
   // データ置き場のプロセス単位の排他: 生きている別プロセスがあれば止める・古いロックは取り直す・消した会話を更新で戻さない

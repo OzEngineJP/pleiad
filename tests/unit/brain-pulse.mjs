@@ -461,7 +461,7 @@ export default async function (t) {
       resolveModel: async (_cwd, asked) => asked || 'light', resolveEffort: async () => '',
       internalCall: async ({ accountId }) => {
         calledAccounts.push(accountId);
-        if (limitOf[accountId] != null) throw Object.assign(new Error('Individual quota reached. Resets in 73h'), { acpLimit: { resetsAt: limitOf[accountId] } });
+        if (limitOf[accountId] != null) throw Object.assign(new Error('Individual quota reached. Resets in 73h'), { backendLimit: { resetsAt: limitOf[accountId] } });
         return { text: JSON.stringify({ do: 'none' }), usage: null, callId: 'slot-call' };
       },
       botSlots,

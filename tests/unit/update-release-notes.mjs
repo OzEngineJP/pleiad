@@ -91,12 +91,14 @@ export default async function(t) {
 
     const notesOf = [{ version: '0.9.0', date: '2026-11-01', title: '題', body: '本文' }, { version: 3 }, null];
     const found = make('0.3.0', { plyReleases: notesOf });
-    await found.updates.init(); await found.updates.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: true }); await found.updates.command('check');
+    await found.updates.init(); await found.updates.command('preferences', { channel: 'stable' }); await found.updates.command('check');
     t.ok('Notes between versions reach the state, keeping only well-formed entries', JSON.stringify(found.updates.snapshot().releases) === JSON.stringify([notesOf[0]]) && found.updates.snapshot().notes === 'latest notes');
     const fallback = make('0.3.0');
     await fallback.updates.init(); await fallback.updates.command('check');
     t.ok('Without a list the state falls back to the latest notes only', fallback.updates.snapshot().releases.length === 0 && fallback.updates.snapshot().notes === 'latest notes');
     found.fake.checkForUpdates = async () => { found.fake.emit('update-not-available', {}); };
+    // 見つけた版は確認のあとにそのままダウンロードされ、準備済みの版があるあいだは「見つからない」では消えない。何も準備していない状態から確かめる
+    found.updates.state.phase = 'idle';
     await found.updates.command('check');
     t.ok('A check that finds nothing clears the notes between versions', found.updates.snapshot().releases.length === 0);
 
@@ -115,21 +117,21 @@ export default async function(t) {
     await noisy.updates.init();
     noisy.updates.on('state', state => sent.push(state));
     noisy.fake.downloadUpdate = async () => { noisy.fake.emit('download-progress', { percent: 10 }); noisy.fake.emit('download-progress', { percent: 60 }); noisy.fake.emit('update-downloaded'); };
-    await noisy.updates.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: true });
+    await noisy.updates.command('preferences', { channel: 'stable' });
     await noisy.updates.command('check');
-    const afterCheck = sent.length;
-    const found1 = sent.slice(0, afterCheck).filter(s => s.releases?.length === 1);
-    t.ok('The list goes out once when it is found, and the notifications after it leave it out', found1.length === 1 && sent.slice(sent.indexOf(found1[0]) + 1, afterCheck).every(s => !('releases' in s)));
-    await noisy.updates.command('download');
-    const progress = sent.slice(afterCheck);
+    // 確認は見つけた版をそのままダウンロードする。一覧は見つけた時に 1 回だけ送り、そのあとの進みと完了の通知には載せない
+    const found1 = sent.filter(s => s.releases?.length === 1);
+    t.ok('The list goes out once when it is found, and the notifications after it leave it out', found1.length === 1 && sent.slice(sent.indexOf(found1[0]) + 1).every(s => !('releases' in s)));
+    const progress = sent.slice(sent.indexOf(found1[0]) + 1);
     t.ok('Progress and download notifications leave the unchanged list out', progress.length >= 3 && progress.every(s => !('releases' in s)) && progress.some(s => s.progress === 60));
     t.ok('The snapshot a screen asks for still carries the list', noisy.updates.snapshot().releases.length === 1);
     const clearing = make('0.3.0', { plyReleases: notesOf });
     await clearing.updates.init();
-    await clearing.updates.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: true });
+    await clearing.updates.command('preferences', { channel: 'stable' });
     await clearing.updates.command('check');
     clearing.updates.on('state', state => sent.push(state));
     clearing.fake.checkForUpdates = async () => { clearing.fake.emit('update-not-available', {}); };
+    clearing.updates.state.phase = 'idle';
     sent.length = 0;
     await clearing.updates.command('check');
     t.ok('A cleared list is sent so the screen drops it', sent.some(s => Array.isArray(s.releases) && s.releases.length === 0));
