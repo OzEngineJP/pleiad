@@ -54,6 +54,8 @@ export const TAB_EVENTS = Object.freeze(['tab:info', 'tab:holder', 'tab:page-req
 const DOWNLOAD_CONTEXT_MS = 3000;
 
 const KEY_PATH = /^\/devtools\/browser\/([a-f0-9]{48})$/;
+/** ブラウザーの操作が「使用しない」で、エージェントの接続を切るときの理由（WebSocket の close の reason） */
+const BLOCKED_REASON = 'browser use is off';
 const random = () => crypto.randomBytes(24).toString('hex');
 const CONNECT_WAIT_MS = 20_000;
 /**
@@ -170,7 +172,8 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   const server = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
   let address = null, listening = null;
-  let confirm = false;         // サイトの利用の確認（confirmAgentSites）
+  let confirm = false;         // サイトの利用の確認（ブラウザーの操作が「常に許可」でない。web/operation-access.mjs）
+  let blocked = false;         // ブラウザーの操作が「使用しない」（エージェントの接続を受けない。人が開く会話の窓は開ける）
   let up = null;               // 上り（Chrome への接続 1 本）の上の状態
   let binding = null;
   let closed = false;
@@ -292,7 +295,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   server.on('upgrade', (request, socket, head) => {
     const key = KEY_PATH.exec(request.url || '')?.[1];
     const entry = key ? byKey.get(key) : null;
-    if (closed || !entry || entry.stopped || request.headers.host !== `127.0.0.1:${address?.port}` || request.socket.remoteAddress !== '127.0.0.1') { socket.destroy(); return; }
+    if (closed || blocked || !entry || entry.stopped || request.headers.host !== `127.0.0.1:${address?.port}` || request.socket.remoteAddress !== '127.0.0.1') { socket.destroy(); return; }
     wss.handleUpgrade(request, socket, head, ws => attachClient(entry, ws));
   });
 
@@ -1215,6 +1218,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     const { id, method, params = {}, sessionId } = message ?? {};
     if (!Number.isInteger(id) || typeof method !== 'string') return;
     if (client.entry.stopped) { try { client.ws.close(1008, 'stopped'); } catch { /* 閉じていてもよい */ } return; }
+    if (blocked) { try { client.ws.close(1008, BLOCKED_REASON); } catch { /* 閉じていてもよい */ } return; }
     const reply = body => send(client, { id, ...body, ...(sessionId ? { sessionId } : {}) });
     if (client.entry.paused) { reply({ error: { code: -32000, message: PAUSED_MESSAGE } }); return; }   // 引き継ぎ中は全部断る（接続は切らない）
     noteUsed(client.entry);
@@ -1815,6 +1819,16 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
         if (intercepting()) ensureInternal(up, tab).catch(() => {});
         else dropInternal(up, tab);
       }
+    },
+    /**
+     * ブラウザーの操作が「使用しない」（web/operation-access.mjs）。オンにすると、つながっているエージェントの接続を全部切り、新しい接続も断る。
+     * 窓とタブは残す（人が開いた会話の窓・openForConversation は使える）。オフに戻すとエージェントがつなぎ直せる
+     */
+    setBlocked(enabled) {
+      const next = enabled === true;
+      if (next === blocked) return;
+      blocked = next;
+      if (blocked) for (const entry of entries.values()) closeClients(entry, 1008, BLOCKED_REASON);
     },
     /**
      * 映像（core/chrome/screencast.mjs）の口。会話の窓のタブの一覧・今のタブ・操作中の印・変化の知らせと、中継自身のセッションの付け外し。

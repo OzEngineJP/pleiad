@@ -25,8 +25,13 @@ const SECTIONS = {
   delegation: () => t("settings.nav.delegation"),
   context: () => t("settings.nav.context"),
 };
-// 設定のキー（computerUse.enabled のような項目の path）→ 設定画面での名前・節・値の種類（flag: オン/オフ、sites・apps: 一覧）
+// 設定のキー（computerUse.enabled のような項目の path）→ 設定画面での名前・節・値の種類
+// （flag: オン/オフ、access: 常に許可/確認する/使用しない、sites・apps・profiles: 一覧。profiles の null は「すべて」）
 const LABELS = {
+  browserAccess: { section: "browser", name: () => t("settings.browser.access"), kind: "access" },
+  browserSites: { section: "browser", name: () => t("settings.browser.confirm.sites"), kind: "sites" },
+  chromeProfiles: { section: "browser", name: () => t("settings.browser.profiles.allowed"), kind: "profiles" },
+  "computerUse.access": { section: "computer", name: () => t("settings.computer.access"), kind: "access" },
   confirmExternalLoads: { section: "browser", name: () => t("settings.browser.confirm.external"), kind: "flag" },
   confirmAgentSites: { section: "browser", name: () => t("settings.browser.confirm.agent"), kind: "flag" },
   externalSitePermissions: { section: "browser", name: () => `${t("settings.browser.confirm.sites")} · ${t("settings.browser.confirm.externalList")}`, kind: "sites" },
@@ -56,6 +61,8 @@ const SITES_SHOWN = 3;
 function itemText(kind, item) {
   if (!item || typeof item !== "object") return typeof item === "string" ? item : null;
   if (kind === "sites") return hasText(item.origin) ? `${item.origin}${item.mode === "always" ? `（${t("settings.browser.confirm.always")}）` : item.mode === "ask" ? `（${t("settings.browser.confirm.ask")}）` : ""}` : null;
+  // プロフィールはフォルダー名（Default・Profile 1）で言う。画面の表示名はホストの Chrome にしか無い
+  if (kind === "profiles") return hasText(item.dir) ? String(item.dir) : null;
   const name = item.name ?? item.label ?? item.id;
   return hasText(name) ? String(name) : null;
 }
@@ -75,12 +82,21 @@ const listText = (items) => {
   return items.length > SITES_SHOWN ? `${shown} ${t("chat.settingApproval.more", { count: items.length - SITES_SHOWN })}` : shown;
 };
 
-/** 1 つの値の言い方。flag は「オン」「オフ」、無かった値は null のまま（呼び出し側が「未設定」にする）。読めなければ生の文字 */
+const ACCESS_WORDS = ["always", "ask", "off"];
+/**
+ * 1 つの値の言い方。flag は「オン」「オフ」、access は「常に許可」「確認する」「使用しない」、profiles は並べたフォルダー名（null は「すべて」）。
+ * 無かった値は null のまま（呼び出し側が「未設定」にする）。読めなければ生の文字
+ */
 function valueText(kind, text) {
   if (text === null) return null;
-  if (kind === "flag") {
-    const json = readJson(text);
-    if (json.ok && typeof json.value === "boolean") return json.value ? t("chat.settingApproval.on") : t("chat.settingApproval.off");
+  const json = readJson(text);
+  if (kind === "flag" && json.ok && typeof json.value === "boolean") return json.value ? t("chat.settingApproval.on") : t("chat.settingApproval.off");
+  // i18n-dynamic: ui:settings.accessLevel.
+  if (kind === "access" && json.ok && ACCESS_WORDS.includes(json.value)) return t(`settings.accessLevel.${json.value}`);
+  if (kind === "profiles" && json.ok && json.value === null) return t("settings.browser.profiles.all");
+  if (kind === "profiles") {
+    const items = listOf(kind, text);
+    if (items) return listText(items);
   }
   return text;
 }
@@ -94,7 +110,7 @@ export function approvalChange(settingChange) {
       const before = typeof r.before === "string" ? r.before : null;
       const after = typeof r.after === "string" ? r.after : null;
       const label = labelOf(String(r.path));
-      const mark = label.kind === "sites" || label.kind === "apps" ? { was: listOf(label.kind, before), now: listOf(label.kind, after) } : null;
+      const mark = ["sites", "apps", "profiles"].includes(label.kind) ? { was: listOf(label.kind, before), now: listOf(label.kind, after) } : null;
       // 一覧は、前後で増えた件・減った件で言う（件数が多くても、変わった所が見える）。読めない一覧は生の値
       const list = mark?.was && mark?.now ? {
         added: mark.now.filter((x) => !mark.was.includes(x)),

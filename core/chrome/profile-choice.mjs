@@ -5,10 +5,13 @@
 //   - 切り替えは一覧にあるプロフィールだけ（知らないフォルダー名を --profile-directory に渡さない）。切り替えても開いている窓は閉じず、次に開く窓から効く
 //   - エージェントが操作中（人の画面・端末から）・人への依頼の待ち・人が引き継いでいる間は断る（code: BUSY、reason: operating | waiting | human）
 //   - エージェントが切り替えたら会話に 1 行残す（present kind: 'chromeProfile'）
-import { validProfileRef, profileKey } from '../../web/chrome-profile-model.mjs';
+//   - 使ってよいプロフィール（設定の chromeProfiles。null は全部）の外は、一覧に出さず、選べず（code: NOT_ALLOWED）、窓も開かない。
+//     会話の選択が外なら、一覧の中の最初のもので開く（docs/specs/host.md「コンピューターとブラウザーの操作」）
+import { validProfileRef, profileKey, parseProfileKey } from '../../web/chrome-profile-model.mjs';
+import { allowedProfileKeys, profileAllowed } from '../../web/operation-access.mjs';
 
 export class ProfileChoiceError extends Error {
-  /** @param {'BUSY' | 'NOT_FOUND' | 'AMBIGUOUS' | 'UNSUPPORTED'} code */
+  /** @param {'BUSY' | 'NOT_FOUND' | 'AMBIGUOUS' | 'NOT_ALLOWED' | 'UNSUPPORTED'} code */
   constructor(code, detail = {}) { super(code); this.code = code; this.detail = detail; }
 }
 
@@ -28,6 +31,29 @@ const sameRef = (a, b) => !!a && !!b && a.browser === b.browser && a.dir === b.d
  */
 export function createProfileChoice({ list, peek, save, getPrefs, control = null, handoffs = null, operating = () => false, record = async () => {}, changed = () => {}, log = () => {} }) {
   const chosen = new Map();    // 会話の id -> { browser, dir }（メタへの書き込みを待たずに引く。仮の id もここ）
+  let allowed = null;          // 使ってよいプロフィールの鍵の集合（null は全部）。setAllowed と一覧を読むたびに更新する
+  let installed = [];          // 最後に読んだ PC のプロフィールの一覧（一覧の外の選択の代わりを、窓を開く同期の道で選ぶため）
+
+  /** 一覧と設定を読み、使ってよい範囲を更新する */
+  async function read() {
+    const [profiles, prefs] = await Promise.all([list(), getPrefs()]);
+    allowed = allowedProfileKeys(prefs);
+    installed = Array.isArray(profiles) ? profiles : [];
+    return { profiles: installed, prefs };
+  }
+  const allowedRef = ref => profileAllowed(allowed, ref);
+  /** 一覧の外の選択の代わり: PC にある使ってよいプロフィールの最初のもの（一覧をまだ読めていなければ、設定の並びの最初） */
+  function fallback() {
+    const found = installed.find(allowedRef);
+    if (found) return { browser: found.browser, dir: found.dir };
+    return allowed ? parseProfileKey([...allowed][0]) : null;
+  }
+  /** 会話の窓を開くプロフィール（profileFor）。選んだものが範囲の外・選んでいないときは、範囲を絞っていれば fallback */
+  function effective(sessionId) {
+    const ref = current(sessionId);
+    if (allowed === null) return ref;
+    return ref && allowedRef(ref) ? ref : fallback();
+  }
 
   function current(sessionId) {
     if (!sessionId) return null;
@@ -66,14 +92,18 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
   return {
     current,
     busyOf,
-    /** 会話の一覧の答え: { profiles: [{ browser, dir, name, note }], current, busy } */
-    async list({ sessionId = null, by = 'human' } = {}) {
-      const [profiles, prefs] = await Promise.all([list(), getPrefs()]);
+    /**
+     * 会話の一覧の答え: { profiles: [{ browser, dir, name, note, allowed }], current, busy }。
+     * 使ってよいプロフィールだけを返す。all: true（人だけ。設定の画面で使ってよい範囲を選ぶため）は外のものも allowed: false で返す
+     */
+    async list({ sessionId = null, by = 'human', all = false } = {}) {
+      const { profiles, prefs } = await read();
       const notes = Array.isArray(prefs.chromeProfileNotes) ? prefs.chromeProfileNotes : [];
       const noteOf = p => notes.find(row => row && profileKey(row) === profileKey(p))?.note ?? '';
+      const rows = profiles.map(p => ({ ...p, note: noteOf(p), allowed: allowedRef(p) }));
       return {
-        profiles: profiles.map(p => ({ ...p, note: noteOf(p) })),
-        current: sessionId ? current(sessionId) : null,
+        profiles: all && by !== 'agent' ? rows : rows.filter(p => p.allowed),
+        current: sessionId ? effective(sessionId) : null,
         busy: sessionId ? busyOf(sessionId, by) : null,
       };
     },
@@ -84,7 +114,8 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
     async use({ sessionId, browser = null, profile, by = 'human', agent = null }) {
       const busy = busyOf(sessionId, by);
       if (busy) throw new ProfileChoiceError('BUSY', { reason: busy });
-      const target = pick(await list(), browser, profile);
+      const target = pick((await read()).profiles, browser, profile);
+      if (!allowedRef(target)) throw new ProfileChoiceError('NOT_ALLOWED', { profile: String(profile).slice(0, 100) });
       const afterRead = busyOf(sessionId, by);
       if (afterRead) throw new ProfileChoiceError('BUSY', { reason: afterRead });
       const ref = { browser: target.browser, dir: target.dir };
@@ -100,20 +131,30 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
     /** 新しい会話（仮の id）を始めるとき: 設定の chromeNewProfile が一覧にあれば、その会話のプロフィールにする */
     async startNew(tempId) {
       if (!tempId || current(tempId)) return;
-      const want = (await getPrefs()).chromeNewProfile;
-      if (!validProfileRef(want)) return;
-      if (!(await list()).some(p => sameRef(p, want))) return;   // 消したプロフィールは選ばない（今まで通り最後に使ったもの）
+      const { profiles, prefs } = await read();
+      const want = prefs.chromeNewProfile;
+      if (!validProfileRef(want) || !allowedRef(want)) return;   // 使ってよい範囲の外は選ばない（窓は profileFor の代わりで開く）
+      if (!profiles.some(p => sameRef(p, want))) return;   // 消したプロフィールは選ばない（今まで通り最後に使ったもの）
       await remember(tempId, { browser: want.browser, dir: want.dir });
     },
-    /** 委譲の子は作成時点の親の選択を写す。親が未選択なら新しい会話の既定を使う。 */
+    /** 委譲の子は作成時点の親の選択を写す。親が未選択・使ってよい範囲の外なら新しい会話の既定を使う。 */
     async inherit(parentId, childId) {
       if (!childId || current(childId)) return;
       const parent = current(parentId);
-      if (parent) await remember(childId, { ...parent });
+      if (parent) await read();
+      if (parent && allowedRef(parent)) await remember(childId, { ...parent });
       else await this.startNew(childId);
     },
-    /** windows.mjs の profileFor */
-    profileFor: sessionId => current(sessionId),
+    /** 使ってよいプロフィールの設定が変わった（サーバーが起動時と保存のたびに呼ぶ）。PC の一覧も読み直す */
+    setAllowed(prefs) {
+      allowed = allowedProfileKeys(prefs);
+      void read().catch(error => log(`chrome-profile: reading the profiles failed: ${error?.message ?? error}`));
+    },
+    /**
+     * windows.mjs の profileFor: 会話の窓を開くプロフィール。選んだものが使ってよい範囲の外なら、範囲の中の最初のもの。
+     * 選んでいない会話も、範囲を絞っていれば範囲の中の最初のもの（Chrome の最後に使ったプロフィールが外のことがある）
+     */
+    profileFor: effective,
     /** 本物の会話メタができた後に、仮 id から移した選択を保存する */
     async flush(sessionId) {
       const ref = current(sessionId);
@@ -121,7 +162,7 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
     },
     /** windows.mjs の profileUsed: 選んでいない会話の最初の窓のプロフィールを覚える */
     used(sessionId, ref) {
-      if (!validProfileRef(ref) || current(sessionId)) return;
+      if (!validProfileRef(ref) || !allowedRef(ref) || current(sessionId)) return;
       void remember(sessionId, { browser: ref.browser, dir: ref.dir });
     },
     /** 新しい会話の id が決まった（仮の id → 本物）。仮の id の分を本物のメタに書く */

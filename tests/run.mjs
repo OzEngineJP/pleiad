@@ -227,6 +227,8 @@ const SUITES = [
   './unit/chrome-profiles.mjs',
   './unit/chrome-profiles-ui.mjs',
   './unit/browser-confirm.mjs',
+  // 操作の権限（ブラウザー・コンピューター・使ってよいプロフィール）: 移行・書く順・AI の操作で関所が緩まない
+  './unit/operation-access.mjs',
   // 会話の MCP の口を同じトークンで開き直す open({ token })（無停止の更新 2b-3）
   './unit/mcp-bridge-token.mjs',
   // ターンの札（無停止の更新 2b-2）: ctx → 札 → 復元の往復・秘密の隔離・上限・知らない版の拒否・途中送信の形
