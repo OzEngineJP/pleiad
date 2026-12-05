@@ -49,40 +49,74 @@ async function writeSecret(file) {
 
 const EVENT_DETAIL_CHARS = 300;
 
+function errorFields(error) {
+  const message = error?.message ? String(error.message) : String(error ?? '');
+  return {
+    error: message,
+    code: error?.code ?? null,
+    domain: typeof error?.domain === 'string' ? error.domain : null,
+  };
+}
+
 // 落ちたときに「どこまで進んだか」が分かるよう、起きた出来事を順に残す（電子 updater と Squirrel.Mac 本体の両方。アプリの終了も）。
-// 出来事のたびに結果ファイルへ書くので、途中で殺されても最後の出来事が残る
+// 出来事のたびに結果ファイルへ書くので、途中で殺されても最後の出来事が残る。
+// done で終わりの報告を書いた後に同じ tick の残り（native:error 等）が来ても、phase: 'progress' へ戻さず出来事と欠けた情報だけを足す
 function squirrelEvents(file) {
   const events = [];
+  let finalReport = null;
+  const flush = () => {
+    const last = events.at(-1)?.name ?? null;
+    const payload = finalReport
+      ? { at: new Date().toISOString(), ...finalReport, last, events }
+      : { phase: 'progress', last, events };
+    try { writeJson(file, payload); } catch (error) { console.error(error); }
+  };
   const note = (name, detail) => {
     events.push({ at: new Date().toISOString(), name, ...(detail ? { detail: String(detail).slice(0, EVENT_DETAIL_CHARS) } : {}) });
-    try { writeJson(file, { phase: 'progress', last: name, events }); } catch (error) { console.error(error); }
+    flush();
   };
-  return { events, note };
+  const done = (report, code) => {
+    if (finalReport) {
+      if (!finalReport.error && report.error) finalReport.error = report.error;
+      if (finalReport.code == null && report.code != null) finalReport.code = report.code;
+      if (!finalReport.domain && report.domain) finalReport.domain = report.domain;
+      flush();
+      return;
+    }
+    finalReport = { ...report };
+    flush();
+    app.exit(code);
+  };
+  return { events, note, done };
 }
 
 async function squirrel(file) {
-  const { events, note } = squirrelEvents(file);
+  const { note, done } = squirrelEvents(file);
   const native = require('electron').autoUpdater;
-  const done = (report, code) => finish(file, { ...report, events }, code);
+  const failWith = (name, phase, error) => {
+    const fields = errorFields(error);
+    note(name, fields.error);
+    done({ ok: false, phase, ...fields }, 1);
+  };
   autoUpdater.autoDownload = false;
   autoUpdater.allowPrerelease = false;
   for (const name of ['checking-for-update', 'update-available', 'update-not-available', 'update-downloaded', 'before-quit-for-update']) native.on(name, () => note(`native:${name}`));
-  native.on('error', error => note('native:error', error?.message ?? error));
+  native.on('error', error => failWith('native:error', 'error', error));
   app.on('before-quit', () => note('app:before-quit'));
   app.on('will-quit', () => note('app:will-quit'));
   autoUpdater.on('checking-for-update', () => note('updater:checking-for-update'));
-  autoUpdater.on('error', error => { note('updater:error', error?.message ?? error); done({ ok: false, phase: 'error', error: error?.message ?? String(error), code: error?.code ?? null }, 1); });
+  autoUpdater.on('error', error => failWith('updater:error', 'error', error));
   autoUpdater.on('update-not-available', () => { note('updater:update-not-available'); done({ ok: false, phase: 'not-available' }, 1); });
   autoUpdater.on('update-available', info => {
     note('updater:update-available', info.version);
-    autoUpdater.downloadUpdate().catch(error => done({ ok: false, phase: 'download-error', error: error?.message ?? String(error), code: error?.code ?? null }, 1));
+    autoUpdater.downloadUpdate().catch(error => done({ ok: false, phase: 'download-error', ...errorFields(error) }, 1));
   });
   autoUpdater.on('update-downloaded', info => {
     note('updater:update-downloaded', info.version);
     setImmediate(() => { note('updater:quit-and-install'); autoUpdater.quitAndInstall(); });
   });
   try { await autoUpdater.checkForUpdates(); }
-  catch (error) { done({ ok: false, phase: 'check-error', error: error?.message ?? String(error), code: error?.code ?? null }, 1); }
+  catch (error) { done({ ok: false, phase: 'check-error', ...errorFields(error) }, 1); }
 }
 
 function localisingFetch(url, options) {
