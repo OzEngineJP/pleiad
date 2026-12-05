@@ -94,7 +94,9 @@ test('the distribution channel is a pair of buttons that sends only the channel'
   render(<UpdateSettings source={source} t={translate} />);
   const stable = await screen.findByRole('button', { name: '正式版' });
   expect(stable.getAttribute('aria-pressed')).toBe('true');
-  expect(screen.queryAllByRole('switch')).toHaveLength(0);
+  // 配布チャネルは 2 つのボタン。スイッチは試験的な機能（α 版）の 1 つだけ
+  expect(screen.queryAllByRole('switch')).toHaveLength(1);
+  expect(screen.getByRole('switch', { name: 'α 版を受け取る' }).getAttribute('aria-checked')).toBe('false');
   fireEvent.click(screen.getByRole('button', { name: 'ベータ' }));
   await waitFor(() => expect(update).toHaveBeenCalledWith('preferences', { channel: 'beta' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'ベータ' }).getAttribute('aria-pressed')).toBe('true'));

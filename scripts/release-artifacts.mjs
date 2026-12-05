@@ -3,11 +3,19 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
+import releaseChannel from '../desktop/release-channel.cjs';
+
+const { KINDS, releaseKind, builderChannel, feedFile, feedFiles } = releaseChannel;
 
 export async function prepareArtifacts(directory, version, percentage, notes, platforms) {
   if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) throw new Error('Rollout must be 0–100');
-  if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version)) throw new Error('Invalid version');
+  const kind = releaseKind(version);
+  if (!kind) throw new Error('Invalid version');
   const names = await fs.readdir(directory);
+  // α の Release に latest*.yml（β・安定版の利用者が読むフィード）を、β・安定版に alpha*.yml を載せない（docs/desktop-releases.md「α 版」）
+  const foreign = KINDS.filter(other => builderChannel(other) !== builderChannel(kind)).flatMap(feedFiles);
+  const stray = names.filter(n => foreign.includes(n));
+  if (stray.length) throw new Error(`Update feeds of another channel: ${stray.join(', ')}`);
   let manifest;
   if (names.includes('RELEASE-PLATFORMS.json')) {
     manifest = JSON.parse(await fs.readFile(path.join(directory, 'RELEASE-PLATFORMS.json'), 'utf8'));
@@ -16,10 +24,10 @@ export async function prepareArtifacts(directory, version, percentage, notes, pl
   }
   platforms ||= manifest?.platforms || 'all';
   if (!['windows', 'all'].includes(platforms)) throw new Error('Release platforms must be windows or all');
-  if (platforms === 'windows' && names.some(n => /\.(dmg|zip)$/.test(n) || n === 'latest-mac.yml')) throw new Error('Unexpected macOS assets in Windows release');
-  // PrivateGitHubProvider always requests latest*.yml; the release's prerelease
-  // flag separates beta from stable, including during staged rollout changes.
-  const metadata = platforms === 'windows' ? ['latest.yml'] : ['latest.yml', 'latest-mac.yml'];
+  if (platforms === 'windows' && names.some(n => /\.(dmg|zip)$/.test(n) || n.endsWith('-mac.yml'))) throw new Error('Unexpected macOS assets in Windows release');
+  // β・安定版は latest*.yml（prerelease の印で β と安定版を分ける。段階配布の途中も同じ）、α は alpha*.yml。
+  // 名前は desktop/release-channel.cjs の feedFile が決める
+  const metadata = platforms === 'windows' ? [feedFile({ kind, platform: 'win32' })] : feedFiles(kind);
   const changes = [];
   for (const name of metadata) {
     const data = parse(await fs.readFile(path.join(directory, name), 'utf8'));

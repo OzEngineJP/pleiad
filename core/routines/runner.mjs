@@ -106,19 +106,17 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
       await record(routine.id, { at: clock.now(), runId, state: 'working', postId: root.id });
       try {
         if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
-        const made = await bots.createSession({ botId: bot.id, channel, threadId: root.id, kind: 'routine', routineId: routine.id, rootText: routine.name });
-        entry.sessionId = made.sessionId;
-        if (source === 'webhook') {
-          const sb = (await host.store.get(made.sessionId)).bot;
-          await host.store.setSessionData(made.sessionId, 'bot', { ...sb, taint: 'webhook' }, { durable: true });
-        }
         const mode = await modeFor(routine, bot);
-        if (mode && mode !== made.mode) await host.store.setMode(made.sessionId, mode);
-        bySession.set(made.sessionId, entry);
-        // dispatch の sessionFor は、ThreadState.sessions に登録済みの会話をそのまま使う（kind: 'routine' のまま）
-        await channels.threads.update(channel.id, root.id, { sessions: { [bot.id]: made.sessionId } });
-        if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
-        await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root });
+        await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root, mode, kind: 'routine', routineId: routine.id,
+          onSession: async (sessionId) => {
+            entry.sessionId = sessionId;
+            bySession.set(sessionId, entry);
+            const meta = await host.store.get(sessionId);
+            if (source === 'webhook') await host.store.setSessionData(sessionId, 'bot', { ...meta.bot, taint: 'webhook' }, { durable: true });
+            if (mode && host.getBackend?.(meta.backend)?.modes?.()?.[mode] && mode !== meta.mode) await host.store.setMode(sessionId, mode);
+            return enabled();
+          } });
+        if (!entry.ended && !enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
         if (!entry.ended) armStartCheck(entry);
       } catch (e) {
         if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
