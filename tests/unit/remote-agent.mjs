@@ -388,6 +388,22 @@ export default async function (t) {
     t.ok('子の設定を替える send（backend・model・effort）は、初版ではホストのタスクに使えない', sendSettings.ok === false && sendSettings.code === 'UNSUPPORTED', JSON.stringify(sendSettings));
     const list1 = await a0.call('list', {}, req1);
     t.ok('list はその依頼元の会話のタスクだけを返す', list1.ok && list1.result.tasks.length === 1 && list1.result.tasks[0].taskId === taskId);
+    // ---- 子にも許可のホスト（依頼元の会話の一覧）: 受けるホストの hostId が一覧に無ければ受けない・一覧の無い依頼は制限なし
+    t.ok('一覧の無い依頼（古い端末）の便りは childHosts が null（一覧の制限なし）', done1.task.childHosts === null);
+    // 同時数・頻度の上限の確かめに影響しないよう、別の端末の口で確かめる
+    const lapCh = await pair('laptop-ch', 'desktop');
+    const aCh = await agent(lapCh);
+    const ownHostId = lapCh.creds.hostId;
+    const rowsBefore = (await hostRows()).length;
+    const chOther = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, { ...requesterOf('conv-CH'), childHosts: ['other-host'] });
+    t.ok('依頼元の一覧にこのホストが無ければ NOT_ALLOWED で、子は作られない', chOther.ok === false && chOther.code === 'NOT_ALLOWED' && (await hostRows()).length === rowsBefore, JSON.stringify(chOther));
+    const chEmpty = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, { ...requesterOf('conv-CH'), childHosts: [] });
+    t.ok('空の一覧（どのホストにも任せない）でも NOT_ALLOWED', chEmpty.ok === false && chEmpty.code === 'NOT_ALLOWED' && (await hostRows()).length === rowsBefore, JSON.stringify(chEmpty));
+    const chOk = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CH_OK', title: '一覧の内' }, { ...requesterOf('conv-CH'), childHosts: [ownHostId, 'other-host'] });
+    const chRow = chOk.ok ? (await hostRows()).find(r => r.taskId === chOk.result.task.taskId) : null;
+    t.ok('一覧にこのホストが入っていれば受ける。一覧は便り・台帳の requester・子の会話に残る',
+      chOk.ok && JSON.stringify(chOk.result.task.childHosts) === JSON.stringify([ownHostId, 'other-host']) && JSON.stringify(chRow?.requester?.childHosts) === JSON.stringify([ownHostId, 'other-host'])
+        && JSON.stringify((await cmd('listSessions')).find(s => s.id === chRow?.sessionId)?.delegation?.remote?.childHosts) === JSON.stringify([ownHostId, 'other-host']), JSON.stringify(chOk).slice(0, 300));
     const sync1 = await (async () => { await a0.send({ t: 'sync', taskIds: [taskId] }); return a0.next(e => e.t === 'relays', 5000, 'sync の答え'); })();
     t.ok('sync でタスクの今の状態と、待っている中継する承認の一覧が返る', Boolean(sync1) && a0.events.filter(e => e.t === 'task' && e.task.taskId === taskId).length >= 3);
 

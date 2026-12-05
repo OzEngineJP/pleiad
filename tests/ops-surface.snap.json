@@ -4548,6 +4548,21 @@
       "input": "cd8dabae9d20"
     },
     {
+      "id": "sessions.childHosts",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "b4b83e18c4ed"
+    },
+    {
       "id": "sessions.compact",
       "risk": "write",
       "riskOf": false,
@@ -5033,6 +5048,29 @@
       },
       "legacyCommand": "setConversationAutoCompaction",
       "input": "46ccb253749e"
+    },
+    {
+      "id": "sessions.setChildHosts",
+      "risk": "write",
+      "riskOf": true,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "sessions",
+            "setChildHosts"
+          ],
+          "positional": [
+            "sessionId"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "5e85edd0ffa5"
     },
     {
       "id": "sessions.setGrouped",
@@ -7897,6 +7935,13 @@
       "path": "sessions set-grouped",
       "positional": [
         "ungrouped"
+      ]
+    },
+    {
+      "id": "sessions.setChildHosts",
+      "path": "sessions setChildHosts",
+      "positional": [
+        "sessionId"
       ]
     },
     {

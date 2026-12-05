@@ -17,6 +17,7 @@ export const AGENT_READY_WAIT_MS = 3000;
 export const AGENT_FEATURES = Object.freeze({
   instructionAnchor: true,   // 経過の読み出しが、追加の指示の受付位置（anchor・taskInstruction の印の行）を運ぶ
   instructionSteer: true,    // send が走っている子のターンへ即座に渡す（次のターン送りにならない）
+  childHosts: true,          // 依頼元の requester.childHosts（会話ごとの「子にも許可」のホスト）を受けて、自分がそこに入っているか確かめる
 });
 /** 端末が受け取った features を正規化する（知っている印だけ・boolean に）。古いホスト（features 無し）は全部 false */
 export function normalizeAgentFeatures(value) {
@@ -51,6 +52,7 @@ export const REMOTE_TASK_FIELDS = Object.freeze([
   { wire: 'result', mirror: 'result' }, { wire: 'resultLength', mirror: 'resultLength' },   // 終わったものだけ
   { wire: 'instructionRevision', plain: true },   // 追加の指示の記録の変化の番号（端末の強制再読みに使う）
   { wire: 'pendingMessages', mirror: 'hostPendingMessages', plain: true },   // ホストで待機中の追加指示の件数
+  { wire: 'childHosts', plain: true },            // 子を任されたときの、依頼元の会話の「子にも許可」のホスト（hostId の配列。無ければ null = 一覧の制限なし）
   { wire: 'telemetry', mirror: ['hostTelemetry', 'hostLockWaiting', 'hostBackground', 'lastActivityAt', 'lastOutputAt', 'activeCommands'] },
 ]);
 
@@ -77,12 +79,55 @@ const SCOPES = ['none', 'readonly', 'workspace', 'full'];
 const AUTONOMIES = ['ask', 'judge', 'never'];
 const text = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';
 
-/** 端末が送る依頼元。形を正規化する（承認モードの位置は core/modes.mjs の modePosition と同じ形。不明な値は弱い側へ） */
+/** 「子にも許可」のホストの一覧の上限（1 つの会話に付けるホストの数） */
+export const CHILD_HOSTS_MAX = 32;
+
+/**
+ * 「子にも許可」のホストの一覧（hostId の配列）を正規化する。配列でなければ null（= 一覧の制限なし）、配列なら
+ * 文字列だけを重複なし・上限まで残す（空の配列は「どのホストにも任せない」）
+ */
+export function normalizeChildHosts(value) {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set();
+  for (const v of value) {
+    const id = typeof v === 'string' ? v.trim() : '';
+    if (id && id.length <= 200 && !id.includes('\0')) seen.add(id);
+    if (seen.size >= CHILD_HOSTS_MAX) break;
+  }
+  return [...seen];
+}
+
+/**
+ * 会話が別のホストへ任せてよいホスト（hostId の配列）。null は一覧の制限なし。
+ * 会話自身の一覧に加え、親をたどって根まで（別のホストから任された子は、依頼元の一覧が delegation.remote.childHosts に残る）、
+ * 付いている一覧すべての共通部分にする（子の会話が一覧を広げられない = 孫の委譲も根の会話の許可の内に収まる）。
+ * getSession は会話の記録（childHosts・delegation）を返す。端末の会話（remote:…）の親はたどらない
+ */
+export async function effectiveChildHosts(owner, getSession) {
+  const lists = [];
+  let id = owner;
+  for (let depth = 0; id && depth < 16; depth++) {
+    const session = await getSession(id);
+    if (Array.isArray(session?.childHosts?.hosts)) lists.push(session.childHosts.hosts);
+    const delegation = session?.delegation;
+    if (Array.isArray(delegation?.remote?.childHosts)) lists.push(delegation.remote.childHosts);
+    const parent = delegation?.parentSessionId;
+    id = typeof parent === 'string' && !isRemoteOwner(parent) ? parent : null;
+  }
+  if (!lists.length) return null;
+  return lists.reduce((a, b) => a.filter(h => b.includes(h)));
+}
+
+/**
+ * 端末が送る依頼元。形を正規化する（承認モードの位置は core/modes.mjs の modePosition と同じ形。不明な値は弱い側へ）。
+ * childHosts は依頼元の会話の「子にも許可」のホスト。送られたときだけ載せる（古い端末は送らないので、載らない = 一覧の制限なし）
+ */
 export function normalizeRequester(value) {
   const r = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
   const sessionId = text(r?.sessionId, 200);
   if (!sessionId || sessionId.includes('\0')) return null;
   const m = r?.mode && typeof r.mode === 'object' ? r.mode : {};
+  const childHosts = normalizeChildHosts(r?.childHosts);
   return {
     sessionId, title: text(r?.title, 200), backend: text(r?.backend, 40), locale: text(r?.locale, 20),
     mode: {
@@ -90,6 +135,7 @@ export function normalizeRequester(value) {
       autonomy: AUTONOMIES.includes(m.autonomy) ? m.autonomy : 'ask',
       enforced: m.enforced === true,
     },
+    ...(childHosts ? { childHosts } : {}),
   };
 }
 

@@ -318,6 +318,39 @@ export default async function (t) {
     const back = await until(async () => { const r = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:BACK_AGAIN' })); return r.isError ? null : r; }, 40_000, '入れ直した後に任せられる');
     t.ok('ホストが受付を入れ直すと、端末の線が開き直してまた任せられる', /^ply-task-/.test(back.json?.taskId ?? ''), back.text.slice(0, 160));
 
+    // ---- 子にも許可のホスト（会話ごとの一覧）: 名指しのホストが一覧に無ければ断る・一覧の内なら任せられる・走り出した子は一覧から外れても続く
+    const setHosts = hosts => termCmd('invoke', { op: 'sessions.setChildHosts', args: { sessionId: sid, hosts } });
+    const readHosts = () => termCmd('invoke', { op: 'sessions.childHosts', args: { sessionId: sid } });
+    const before = (await hRows()).length;
+    const none = await setHosts([]);
+    t.ok('子にも許可の一覧を空にできる（人の操作。記録に残る）', none.changed === true && Array.isArray(none.hosts) && none.hosts.length === 0 && (await readHosts()).by === 'human');
+    const refused = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:NOPE' }));
+    t.ok('一覧に無いホストを名指しした委譲は断る。ホストに子は作られない', refused.isError === true && (await hRows()).length === before, refused.text.slice(0, 200));
+    const viaAi = await (async () => {
+      for (let i = 0; ; i++) {
+        try { return await ct.runTurn({ sessionId: sid, prompt: 'control:' + JSON.stringify({ name: 'call_op', arguments: { op: 'sessions.setChildHosts', args: { sessionId: sid, hosts: [hostId] } } }) }, { ms: 60_000 }); }
+        catch (e) { if (i < 40 && /切り替え中/.test(e.message)) { await sleep(250); continue; } throw e; }
+      }
+    })();
+    const viaAiRead = await readHosts();
+    t.ok('AI が pleiad_control から一覧を広げようとしても、承認カードが挟まり承認なしでは変わらない', viaAi.events.some(e => e.type === 'tool.result') && Array.isArray(viaAiRead.hosts) && viaAiRead.hosts.length === 0, JSON.stringify(viaAiRead));
+    await setHosts([hostId]);
+    const allowedRes = await until(async () => { const r = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow', title: '一覧の内' })); return r.isError ? null : r; }, 30_000, '一覧の内のホストへ任せられる');
+    const inListId = allowedRes.json.taskId;
+    const slowHostRow = (await hRows()).find(r => r.taskId === inListId);
+    const slowChild = (await hostCmd('listSessions')).find(s => s.id === slowHostRow?.sessionId);
+    t.ok('一覧の内のホストへは任せられ、一覧が依頼元（requester）とホストの子の会話に残る', JSON.stringify(slowHostRow?.requester?.childHosts) === JSON.stringify([hostId]) && JSON.stringify(slowChild?.delegation?.remote?.childHosts) === JSON.stringify([hostId]), JSON.stringify([slowHostRow?.requester, slowChild?.delegation?.remote]));
+    await until(async () => (await tRows()).find(r => r.taskId === inListId && r.status === 'running'), 20_000, '一覧の内の子が走り出す');
+    await setHosts([]);
+    const stillStatus = toolResult(await tool(sid, 'pleiad_task_status', { taskId: inListId }));
+    t.ok('走り出した子は、一覧から外れても pleiad_task_status が通る', !stillStatus.isError && stillStatus.json?.taskId === inListId, stillStatus.text.slice(0, 200));
+    const resumeRefused = toolResult(await tool(sid, 'pleiad_task_send', { taskId, message: 'echo:RESUME' }));
+    t.ok('終わった子を起こし直す pleiad_task_send は、一覧から外れたホストなら断る', resumeRefused.isError === true && !(await hRows()).some(r => r.task === 'echo:RESUME'), resumeRefused.text.slice(0, 200));
+    const stopped = toolResult(await tool(sid, 'pleiad_task_cancel', { taskId: inListId }));
+    t.ok('走り出した子は、一覧から外れても pleiad_task_cancel で止められる', !stopped.isError && ['cancelled', 'cancelling'].includes(stopped.json?.status ?? 'cancelled'), stopped.text.slice(0, 200));
+    await setHosts(null);
+    t.ok('一覧を外す（null）と一覧の制限なしに戻り、また任せられる', Boolean(await until(async () => { const r = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:LEGACY_AGAIN' })); return r.isError ? null : r; }, 30_000, '一覧なしで任せられる')));
+
     // ---- 取り消し: 任された作業は止まり、端末の写しはもう追えない
     const slow2 = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow' })).json.taskId;
     await until(async () => (await tRows()).find(r => r.taskId === slow2 && r.status === 'running'), 20_000, '取り消し前の実行中');

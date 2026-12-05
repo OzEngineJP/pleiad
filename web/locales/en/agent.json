@@ -336,6 +336,9 @@
       "hostUnknown": "The host \"{{host}}\" is not one this PC is connected to. Available hosts: {{hosts}}",
       "hostAmbiguous": "More than one host matches \"{{host}}\". Rename one or give the host's ID.",
       "hostNotAllowed": "The host \"{{host}}\" is not accepting requests from this device's AI (if the host's Pleiad is out of date, it works once the user updates it).",
+      "childHostNotAllowed": "The host \"{{host}}\" is not in this conversation's \"also allowed for children\" hosts. It cannot be delegated to until the user allows that host in the conversation settings.",
+      "childHostNotAllowedHere": "This PC is not in the requesting conversation's \"also allowed for children\" hosts, so it does not accept this request.",
+      "hostUpdateRequired": "Pleiad on the host \"{{host}}\" is out of date and cannot check this conversation's \"also allowed for children\" limit, so the task was not delegated. It works once the user updates Pleiad on that host.",
       "hostOffline": "The host \"{{host}}\" is offline (the request failed immediately instead of waiting). Ask the user to check that Pleiad is running on the host and connected to the relay.",
       "hostStopped": "The host \"{{host}}\" no longer accepts requests from this device's AI, so the task can no longer be followed (the host's work has stopped, or the user can check it on the host).",
       "planChanged": "The host changed in the meantime, so the delegation was dropped. Try again.",
@@ -968,6 +971,16 @@
         "alone": "If true, move only this conversation and not the others in its group.",
         "icon": "Icon to assign to the status group.",
         "reasonKey": "A predefined reason key from the UI.", "reasonParams": "Values for the predefined reason.", "backend": "Conversation agent."
+      },
+      "childHosts": {
+        "summary": "Read the conversation's \"also allowed for children\" hosts (where this conversation's AI may delegate children to other PCs). hosts is null when not decided yet (no limit).",
+        "sessionId": "The id of the conversation."
+      },
+      "setChildHosts": {
+        "summary": "Set the conversation's \"also allowed for children\" hosts. Approval is required when an AI widens the list (including going back to no limit).",
+        "sessionId": "The id of the conversation.",
+        "hosts": "Array of hostIds that may receive children. Empty means no host; null removes the limit.",
+        "reason": "Why it is changed (shown on the approval card)."
       },
       "fork": {
         "summary": "Fork a conversation. It creates a new conversation with the parent's history copied; the parent is unchanged.",

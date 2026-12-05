@@ -175,7 +175,7 @@ import { viewAnswer, viewInstructions, pickDescendants } from './remote/agent-vi
 import { streamMessages } from '../web/stream-messages.mjs';
 import { liveSnapshot } from './live-snapshot.mjs';
 import { parentPortRemoteAgent, createRemoteDelegation } from './remote-delegation.mjs';
-import { AgentError, remoteOwnerId, isRemoteOwner, parseRemoteOwner, RESULT_PAGE } from './remote/agent-protocol.mjs';
+import { AgentError, remoteOwnerId, isRemoteOwner, parseRemoteOwner, RESULT_PAGE, normalizeChildHosts, effectiveChildHosts } from './remote/agent-protocol.mjs';
 import { createResidentPrefs, residentSignal, enabledRoutineCount } from './remote/resident.mjs';
 import { createPushNotifier } from './notify/notifier.mjs';
 import { createPresence } from './notify/presence.mjs';
@@ -1862,6 +1862,8 @@ function remoteTaskEvent(row) {
     // 結果は終わったときだけ最初のページを載せる。続きは端末が status の offset で読む
     result: REMOTE_ACTIVE.has(row.status) ? '' : String(row.result ?? '').slice(0, RESULT_PAGE), resultLength: row.resultLength ?? String(row.result ?? '').length,
     worktree: row.worktree ? { id: row.worktree.id, branch: row.worktree.branch, path: row.worktree.path, origin: row.worktree.origin } : null,
+    // 子を任されたときの、依頼元の会話の「子にも許可」のホスト（無ければ null = 一覧の制限なし）
+    childHosts: Array.isArray(row.requester?.childHosts) ? row.requester.childHosts : null,
     routing: row.routing ? { kind: row.routing.kind ?? null, mode: row.routing.mode ?? null, backend: row.routing.target?.backend ?? null, model: row.routing.target?.model ?? null,
       ...(limitSwitches.length ? { limitSwitches } : {}) } : null,
     ...(telemetry ? { telemetry: { version: 1, ...telemetry, lockWaiting: computerLock.snapshot().some(s => s.sessionId === row.sessionId && s.state === 'waiting'),
@@ -1932,9 +1934,22 @@ async function remoteAgentInvoke({ device, requester, op, args, signal, valid = 
   return out;
 }
 
+/** 会話の「子にも許可」のホストの記録（sessions.setChildHosts が書く）。無ければ null */
+async function childHostsRecord(sessionId) {
+  const rec = (await store.get(sessionId)).childHosts;
+  return rec && Array.isArray(rec.hosts) ? rec : null;
+}
+
+
 async function remoteDelegate({ device, requester, args, signal, lng, owner, valid = () => true }) {
   if (!canDelegate(requester.mode)) throw new AgentError('READ_ONLY_MODE', agentT(lng, 'delegation.readOnly'));
   if (!valid()) throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.cutOff'));
+  // 依頼元の会話に「子にも許可」の一覧があれば、このホストがそこに入っているか確かめる（送る側の確認とは別に、受ける側でも守る。
+  // 一覧の無い依頼は古い端末のもの = 一覧の制限なし）。孫の委譲（A→B→C）は、根の会話の一覧が requester に載って届く
+  if (Array.isArray(requester.childHosts)) {
+    const own = remote.hostInfo()?.hostId ?? null;
+    if (!own || !requester.childHosts.includes(own)) throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.childHostNotAllowedHere'));
+  }
   // account は端末の PC に登録したアカウントの名前で、このホストのアカウントではない（端末も送らない）
   if (args.account !== undefined) throw new AgentError('UNSUPPORTED', agentT(lng, 'delegation.remote.accountUnsupported'));
   // 端末が余計な項目（remote など）を足しても通さない
@@ -1959,7 +1974,8 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
   const verdict = await worktreeHost.decideIsolation({ cwd, isolate: clean.isolate });
   const row = await agentTasks.call(owner, 'pleiad_delegate', {
     ...routed, cwd, isolate: verdict.isolate, ...(decided.mode ? { mode: decided.mode } : {}),
-    remote: { deviceId: device.id, deviceName: device.name, sessionId: requester.sessionId, title: requester.title, locale: lng, mode: requester.mode },
+    remote: { deviceId: device.id, deviceName: device.name, sessionId: requester.sessionId, title: requester.title, locale: lng, mode: requester.mode,
+      ...(Array.isArray(requester.childHosts) ? { childHosts: requester.childHosts } : {}) },
   }, signal, lng);
   // 子を作っている間に、許可を切る・取り消す・すべて止めるが入っていたら、できた子を止めて断る（端末は子の ID を知らないまま、誰も追わない子を走らせない）
   if (!valid()) { await agentTasks.cancel(row.taskId).catch(() => {}); throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.cutOff')); }
@@ -5562,7 +5578,24 @@ const opsSessions = {
   setStatus: async (id, status, { actor, reason, alone, backend } = {}) => changeStatus(await pickBackend(id, backend), id, status, { actor, reason: reasonOf(reason), alone }),
   fork: (input, { actor } = {}) => forkConversation(input, actor),
   setModel: (id, model, { actor, reason, backend } = {}) => changeModel(id, model, { actor, reason: reasonOf(reason), backend }),
+  childHosts: id => childHostsRecord(id),
+  setChildHosts: (id, hosts, { via } = {}) => changeChildHosts(id, hosts, { via }),
 };
+
+/**
+ * 会話の「子にも許可」のホストを決める（sessions.setChildHosts。AI が広げるときは承認カードを挟む）。hosts が null なら一覧の制限なしに戻す。
+ * 同じ中身なら何も書かない。変えたら、誰が（人・経路）いつ決めたかを会話に残し、変更の記録にも載せる
+ */
+async function changeChildHosts(sessionId, hosts, { via } = {}) {
+  const next = hosts === null ? null : normalizeChildHosts(hosts);
+  const before = await childHostsRecord(sessionId);
+  const same = next === null ? before === null : before !== null && before.hosts.length === next.length && before.hosts.every((h, i) => h === next[i]);
+  if (same) return { hosts: before?.hosts ?? null, changed: false };
+  const by = 'human';
+  await store.setSessionData(sessionId, 'childHosts', next === null ? null : { hosts: next, by, via: via ?? 'ui', at: new Date().toISOString() });
+  await store.recordChange(sessionId, { by, via: via ?? 'ui', field: 'childHosts', from: before?.hosts ?? null, to: next, reason: null });
+  return { hosts: next, changed: true };
+}
 
 /** 新しい会話を作る（sessions.new。WS の newSession の中身）。まだ送っていない（unsent）下書きの会話ができる */
 const sessionCreations = new Map();
@@ -8159,7 +8192,7 @@ function remoteHostsNow() {
     const online = h.state === 'ready' && h.allowed === true;
     // since: 線が使えなくなった時刻（画面の「オフライン · HH:MM までの分」）。分からなければ付けない
     out[h.hostId] = { name: h.name, online, view: h.view === true,
-      features: { instructionAnchor: h.features?.instructionAnchor === true, instructionSteer: h.features?.instructionSteer === true },
+      features: { instructionAnchor: h.features?.instructionAnchor === true, instructionSteer: h.features?.instructionSteer === true, childHosts: h.features?.childHosts === true },
       ...(!online && remoteDelegation?.offlineSince(h.hostId) ? { since: remoteDelegation.offlineSince(h.hostId) } : {}) };
   }
   return out;
@@ -9519,6 +9552,7 @@ const remoteAgentBridge = parentPortRemoteAgent(hostedPort ?? cloudAgentPort);
 const remoteDelegation = createRemoteDelegation({
   bridge: remoteAgentBridge, tasks: () => agentTasks, agentT, titleOf: async id => (await store.get(id)).title ?? '', cards: remoteCards,
   locale: () => currentLocale(), changed: () => permissionsChanged(), log: line => console.log(`  ${line}`),
+  childHostsOf: owner => effectiveChildHosts(owner, id => store.get(id)),
   // ホストが落ちたままのとき・つながり直したときの、依頼元の会話への知らせ（無音の通知と同じ道）
   deliverNotice: async (owner, build) => {
     if (isRemoteOwner(owner)) return 'ok';
@@ -9664,7 +9698,8 @@ agentTasks = await createAgentTasks({
       await store.setSessionData(sessionId, 'effort', effort);
       // 端末の AI から任された子は、出どころ（どの端末の・どの会話の AI か。画面の「⇄ <端末> の AI から」）と、依頼元の承認モードを残す
       await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'ply',
-        ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode } } : {}) }, { durable: true });
+        ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode,
+          ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
       if (account) await store.setSessionData(sessionId, 'claudeAccount', account);
       if (endpoint) await store.setSessionData(sessionId, 'compatEndpoint', endpoint);
@@ -9676,7 +9711,8 @@ agentTasks = await createAgentTasks({
       throw e;
     }
     return { backend: backend.id, model, effort, cwd, mode, sessionId, ...(worktree ? { worktree } : {}), ...(routing ? { routing } : {}),
-      ...(remoteReq ? { requester: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title } } : {}) };
+      ...(remoteReq ? { requester: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title,
+        ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) };
   },
   // 上限なら同じ子の次のターンを予約し、仕事前のエラーなら新しい子の会話を作る。
   // 候補の選び方・子の会話の作り方は prepare の自動の分と同じ規則（公式の接続先・使用量で選んだアカウント・段の強さ）。

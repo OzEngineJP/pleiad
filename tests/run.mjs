@@ -1196,6 +1196,7 @@ const SUITES = [
   './unit/agent-tasks-remote.mjs',
   './unit/agent-tasks-remote-notices.mjs',
   './unit/remote-delegation-offline.mjs',
+  './unit/remote-child-hosts.mjs',
   // 端末の AI の口へのレビュー後の守り: 同時数の予約・作りかけの依頼の打ち切り・口の数・質問と「ホストの画面で答える」承認の中継・子孫まで止める
   './unit/remote-agent-hardening.mjs',
   // 設定 › リモートの部品と常駐（トレイ・スリープ。Electron は差し替える）、setRemoteResident
