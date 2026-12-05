@@ -522,7 +522,8 @@
       "HUMAN_ITEM": "The AI cannot replace the value of an item a person saved",
       "ACCOUNT_ITEM": "Only a person can add, change, delete or move items in the account layer (items shared with your other PCs)",
       "ACCOUNT_FILE_BROKEN": "Cannot read the account layer file (secrets-account.json). Fix or move the file",
-      "VALUE_UNREADABLE": "This item's value can't be read, so it can't be moved to another layer. Enter the value again, then move it"
+      "VALUE_UNREADABLE": "This item's value can't be read, so it can't be moved to another layer. Enter the value again, then move it",
+      "LEAVES_ACCOUNT": "Moving this item from your account to this PC removes it from your other PCs. To change the value on this PC only, add an item with the same name on this PC instead"
     },
     "requestTitle": "{{agent}} is asking for a secret",
     "requestAnswerOnly": "Answer this request by entering the value and pressing Save. Press Cancel to decline.",

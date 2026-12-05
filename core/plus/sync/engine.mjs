@@ -20,7 +20,8 @@
 //   受けた項目（設定・skill・秘密情報）: 手元が前の回から変わっていなければ書く。変わっていれば平文の mtime の新しい方を採る（同じなら相手）。
 //     負けた方は残さない。前の版の受け入れ待ち（<data>/plus/sync-inbox）・競合の写し（<data>/plus/sync-conflicts）は読まず、消しもしない
 //   秘密情報の held（値を読めない項目）・heldAll（台帳が壊れた・別のアカウント）: 上げず、消した印も上げない。
-//     受けた版は手元が変わっていないものとして置きに行く（置けなければ secretsBehind）
+//     受けた版は手元が変わっていないものとして置きに行く（置けなければ secretsBehind）。
+//     受けた値を置ける回では、held の項目を、手元の覚えと同じ版でも起動ごとに 1 回だけ受け直して置き、値を戻す
 //   アカウントの停止（403 not_plus・account_disabled）: stop まで行い、状態は stopped（error に理由）。回し直すのは start（index.mjs）
 //   登録の外れ（403 forbidden・message host）: 止めて状態は unregistered。onHostLost で上（登録の確かめ直し）へ知らせる。
 //     知らせるのは、次にうまく回るまで 1 回だけ（同じ誤りで確かめ直しを繰り返さない）
@@ -106,6 +107,7 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   const track = p => { background.add(p); void p.finally(() => background.delete(p)).catch(() => {}); return p; };
   const settingsChangedAt = new Map();
   const tooLarge = new Map();   // 論理名 → sha（413 too_large のものは中身が変わるまで上げない）
+  const heldRetried = new Set();   // 値を戻しに受け直した held の論理名（held の間は、起動ごとに 1 回だけ受け直す）
   let unsubscribe = null, unsubscribeSecrets = null;
   let hostLostCalled = false;   // 403 host を上へ知らせた（次にうまく回るまで知らせ直さない）
 
@@ -279,8 +281,8 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     return done;
   }
 
-  /** restart: cursor を 0 から受け直す（secretsBehind を埋める。進めた cursor は覚える） */
-  async function receive(scan, { since, restart = false } = {}) {
+  /** restart: cursor を 0 から受け直す（secretsBehind を埋める。進めた cursor は覚える）。retry: 同じ版でも置き直す held の論理名 */
+  async function receive(scan, { since, restart = false, retry = null } = {}) {
     const receivingKey = key;
     let cursor = since ?? (restart ? 0 : local.cursor ?? 0);
     let rekey = false;
@@ -294,7 +296,7 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
         if (it.keyId !== key.keyId) { rekey = true; continue; }
         const plain = openItem(it);
         if (!plain) { log(`sync item rejected ${it.itemId}`); continue; }
-        await receiveOne(it, plain, scan);
+        await receiveOne(it, plain, scan, retry);
       }
       if (out?.cursor !== undefined && out.cursor !== null) cursor = out.cursor;
       if (since === undefined) local.cursor = cursor;
@@ -311,10 +313,12 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   };
   const kindOf = logical => (logical.startsWith('settings/') ? 'setting' : isSecretPath(logical) ? 'secret' : 'file');
 
-  async function receiveOne(it, plain, scan) {
+  async function receiveOne(it, plain, scan, retry = null) {
     const logical = plain.path;
     const rec = local.items[logical];
-    if (rec && rec.rev >= it.rev) return;   // もう持っている版（自分が上げたものを含む）
+    // 値を読めない手元の秘密情報（held）は、覚えと同じ版でも置き直して、サーバーの版から値を戻す
+    const reapply = Boolean(retry?.has(logical)) && heldPath(scan, logical) && rec?.rev === it.rev && !rec.deleted && !plain.deleted;
+    if (rec && rec.rev >= it.rev && !reapply) return;   // もう持っている版（自分が上げたものを含む）
     // 読めない手元の秘密情報は、前の回から変わっていないものとして扱う（受けた版を置きに行く。置けば値も戻る）
     const held = heldPath(scan, logical);
     const entry = held ? null : scan.get(logical) ?? null;
@@ -331,7 +335,7 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     };
 
     if (!localChanged || localSha === remoteSha) {
-      if (localSha !== remoteSha && !(await applyRemote(logical, plain))) { notApplied(); return; }
+      if ((reapply || localSha !== remoteSha) && !(await applyRemote(logical, plain))) { notApplied(); return; }
       record();
       if (plain.deleted) scan.delete(logical);
       else scan.set(logical, { kind: entry?.kind ?? kindOf(logical), content: plain.content, mtimeMs: Date.parse(plain.mtime) });
@@ -492,12 +496,19 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
         for (const logical of lost) delete local.items[logical];
         if (lost.length) { local.secretsBehind = true; log('sync: account secrets ledger missing'); }
       }
-      const restart = Boolean(local.secretsBehind && hold?.canApply && !hold.heldAll);
+      // 値を読めない秘密情報（held）で、まだ受け直していないもの。受けた値を置ける回なら、cursor を 0 から受け直して値を戻す
+      const retry = new Set();
+      if (hold?.canApply && !hold.heldAll) {
+        for (const logical of heldRetried) if (!hold.held.has(logical)) heldRetried.delete(logical);
+        for (const logical of hold.held) if (local.items[logical] && !local.items[logical].deleted && !heldRetried.has(logical)) retry.add(logical);
+      }
+      const restart = Boolean((local.secretsBehind || retry.size) && hold?.canApply && !hold.heldAll);
       try {
-        const got = await receive(scan, { restart });
+        const got = await receive(scan, { restart, retry });
         if (!stillRunning()) return;
         if (got.rekey) { await saveLocal(); continue; }
         if (restart) delete local.secretsBehind;
+        for (const logical of retry) heldRetried.add(logical);
         const up = await upload(scan);
         if (!stillRunning()) return;
         if (up.rekey) { await saveLocal(); continue; }

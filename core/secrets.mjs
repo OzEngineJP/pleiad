@@ -64,7 +64,8 @@ export const looksSecret = name => /KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|
 
 /**
  * code: INVALID / NOT_FOUND / RESERVED_NAME / DUPLICATE_NAME / TOO_MANY / FILE_BROKEN / ACCOUNT_FILE_BROKEN / NOT_ALLOWED / KEY_NOT_FOUND /
- * ACCOUNT_ITEM（AI がアカウントの層に触れた）/ VALUE_UNREADABLE（層を移す値を読めない）
+ * ACCOUNT_ITEM（AI がアカウントの層に触れた）/ VALUE_UNREADABLE（層を移す値を読めない）/
+ * LEAVES_ACCOUNT（アカウントの層からこの PC の層へ移すのに、ほかの PC から消えることを確かめた印が無い）
  */
 export class SecretsError extends Error {
   // i18n-dynamic: secrets.errors.
@@ -102,9 +103,13 @@ export function siteMatches(sites, origin) {
   return (sites ?? []).find(site => host === site || host.endsWith('.' + site)) ?? null;
 }
 
-/** フォルダーの書き方をそろえる（区切りは /、末尾の / は外す。Windows は大文字小文字を区別しないので、比べるときは小文字） */
+/**
+ * フォルダーの書き方をそろえる（区切りは /、末尾の / は外す。Windows は大文字小文字を区別しないので、比べるときは小文字）。
+ * Windows のドライブの根（C:\）は C: になるので、読み直したときに C: もドライブの根として受ける
+ */
 export function normalizeFolder(value) {
   const s = String(value ?? '').trim();
+  if (path.sep === '\\' && /^[A-Za-z]:$/.test(s)) return s;
   if (!s || s.length > 1024 || !path.isAbsolute(s)) return null;
   return path.resolve(s).replace(/\\/g, '/').replace(/\/+$/, '') || '/';
 }
@@ -345,7 +350,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
   function rehomeEnv(env, target) {
     if (!env) return null;
     if (env.scope === 'all') return { name: env.name, scope: 'all' };
-    const norm = target === 'host' ? (f => (platform === 'win32' && /^[A-Za-z]:$/.test(f) ? f : normalizeFolder(f))) : normalizeAnyFolder;
+    const norm = target === 'host' ? normalizeFolder : normalizeAnyFolder;
     const folders = env.scope.folders.map(f => norm(f));
     if (folders.some((f, i) => f !== env.scope.folders[i])) throw new SecretsError('INVALID_SCOPE');
     return { name: env.name, scope: { folders } };
@@ -427,9 +432,12 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
     // 種類は変数 → 秘密の値の向きにだけ変わる（秘密の値を変数に戻さない）
     if (prev && prev.kind !== item.kind && !(prev.kind === 'var' && item.kind === 'secret')) return reject('kind');
     if (!prev && L.account.state.items.length >= MAX_ITEMS) return reject('too_many');
+    // 台帳の保存に落ちたとき、台帳と値を前の版にそろえ直すため、前の値を取っておく
+    let before = null;
     if (secret) {
       const st = await values.status().catch(() => null);
       if (st?.encrypted !== true) return false;   // 暗号化できない起動では、受けた秘密の値を平文で置かない
+      if (prev && prev.kind !== 'var') before = await values.get(valueKey('account', id)).catch(() => null);
       await values.set(valueKey('account', id), packed('account', item.kind, secret.value, secret.salt));
     }
     try {
@@ -439,7 +447,8 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
         if (i >= 0) s.items[i] = item; else s.items.push(item);
       });
     } catch (e) {
-      if (secret && !prev) await values.delete(valueKey('account', id)).catch(() => {});
+      if (secret && before) await values.set(valueKey('account', id), before).catch(() => {});
+      else if (secret && (!prev || prev.kind === 'var')) await values.delete(valueKey('account', id)).catch(() => {});
       log('secrets.sync_apply_failed', { code: String(e?.code ?? '') });
       return false;
     }
@@ -547,6 +556,8 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
      * 変える。patch の欄だけ。secretValue は秘密の値・パスワードの差し替え（人の操作か、AI が作った項目だけ。呼ぶ側が確かめる）。
      * 変数を秘密の値にする（toSecret）のはよいが、秘密の値を変数に戻すことはしない。
      * patch.layer で層を移す（人の操作だけ）。移した項目は新しい id になる（同期の論理名が層をまたがないように）。
+     * アカウントの層からこの PC の層へ移すと、アカウントから外れ、ほかの PC からも消える。patch.leaveAccount: true が無ければ
+     * LEAVES_ACCOUNT で断る（何も書かない）。移したら leftAccount: true を返す。
      * 先に移す先へ値と台帳を書き、それから元を消す（途中で落ちても、両方に残るだけで消えない）
      */
     async update(id, patch = {}, { by = 'human' } = {}) {
@@ -602,6 +613,12 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       }
       const newId = freshId();
       const moved = cleanItem({ ...next, id: newId }, target);
+      // 移した先の台帳で読み直すと渡す場所が変わるもの（落ちる・別の場所になる）は、移したことにせず断る
+      if (!sameScope(moved.env, next.env)) throw new SecretsError('INVALID_SCOPE');
+      // アカウントから外すと、同期でほかの PC からも消える。人が確かめた印（leaveAccount）があるときだけ移す。
+      // ほかの確かめを全部通った後に断るので、画面はこの断りを確かめの問い合わせに使える
+      const leaving = layer === 'account' && target === 'host';
+      if (leaving && patch.leaveAccount !== true) throw new SecretsError('LEAVES_ACCOUNT');
       if (next.kind !== 'var') await values.set(valueKey(target, newId), packed(target, next.kind, secret));
       try {
         await mutate(target, s => {
@@ -614,7 +631,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
         .catch(e => { removed = false; log('secrets.move_source_left', { code: String(e?.code ?? '') }); });
       if (removed && item.kind !== 'var') await values.delete(valueKey(layer, id)).catch(() => {});
       await emit({ items: [id, newId], layers: [layer, target] });
-      return { id: newId, item: publicItem(moved, target), movedFrom: id };
+      return { id: newId, item: publicItem(moved, target), movedFrom: id, ...(leaving ? { leftAccount: true } : {}) };
     },
 
     /** 消す。値も消す（台帳を先に保存する。値の消し損ねは、台帳に無い項目の値として使われない） */
@@ -780,10 +797,17 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
     invalidate() { maskCache = null; },
     /** 項目（値を持たない。layer 付き）。無ければ null */
     known: id => { const got = locate(String(id ?? '')); return got ? publicItem(got.item, got.layer) : null; },
-    /** AI が新しく作る項目の渡す名前が、どの層の項目ともぶつからないか（ぶつかれば DUPLICATE_NAME。承認カードを出す前に見る） */
-    async checkAiEnv(env) {
+    /**
+     * AI が作る・変える使い道の渡す名前が、ほかの項目とぶつからないか（ぶつかれば DUPLICATE_NAME。承認カードを出す前に見る）。
+     * id（この PC の層の項目か API キー）を渡すと、本体の update・setKeyUse と同じく、その項目自身を除き、
+     * 渡す名前と場所を変えないときはほかの層を見ない
+     */
+    async checkAiEnv(env, { id = null } = {}) {
       await ensure();
-      assertUniqueEnv(normalizeEnv(env ?? null, folderNorm('host')), null, 'host', { crossLayer: true });
+      const next = normalizeEnv(env ?? null, folderNorm('host'));
+      if (!id) { assertUniqueEnv(next, null, 'host', { crossLayer: true }); return; }
+      const before = KEY_ID.test(id) ? L.host.state.keyUses[id]?.env ?? null : locate(id)?.item.env ?? null;
+      assertUniqueEnv(next, id, 'host', { crossLayer: !sameScope(before, next) });
     },
 
     /** Plus の同期の口（core/plus/sync/targets.mjs）。アカウントの層だけを運ぶ */

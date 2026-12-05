@@ -1,4 +1,4 @@
-// 秘密情報と変数の層（core/secrets.mjs。docs/specs/secrets-layers.md）。LLM もネットワークも使わない。
+// 秘密情報と変数の層（core/secrets.mjs。docs/specs/host.md の秘密情報の節）。LLM もネットワークも使わない。
 //   - API キーを種類の 1 つ（kind: apiKey）として一覧に並べる。値・名前・使い先（uses）・API キーの台帳の印は変えない（api-keys.json をバイト列ごと保つ）
 //   - アカウントの層: 作る・一覧・この PC の層が同じ名前を上書きし、外すとアカウントの層に戻る。範囲の勝ち負け
 //   - 層を移す（新しい id・値を保つ・値を読めなければ断る・先に移す先へ書く）。.env の取り込みの層
@@ -25,8 +25,9 @@ const A_SECRET = `a-secret-${rand()}-value`;
 const A_PASSWORD = `a-pass-${rand()}-word`;
 const MOVE_SECRET = `move-secret-${rand()}-v`;
 const IMPORT_SECRET = `import-secret-${rand()}-v`;
+const SYNC_NEXT_SECRET = `sync-next-${rand()}-v`;
 const KEY = `sk-or-v1-${rand()}${'k'.repeat(24)}`;
-const SECRETS = [H_SECRET, A_SECRET, A_PASSWORD, MOVE_SECRET, IMPORT_SECRET, KEY];
+const SECRETS = [H_SECRET, A_SECRET, A_PASSWORD, MOVE_SECRET, IMPORT_SECRET, SYNC_NEXT_SECRET, KEY];
 const UID = 'uid-layers-1';
 const UID2 = 'uid-layers-2';
 
@@ -89,11 +90,11 @@ export default async function (t) {
     const first = wireKeys();
     await first.init();
     const { id: keyId } = await first.add({ provider: 'openrouter', label: 'OpenRouter', key: KEY });
-    await first.setUse('voice', keyId);
-    // 別の版が足す台帳の印（人が通話の使い先を選んだ印など）を、知らない欄として置いておく。秘密情報の操作のあとも残ることを見る
+    await first.setUse('voice', keyId);   // 人が通話の使い先を選んだ印（voicePicked）が台帳に付く
+    // 後の版が足す台帳の印を、知らない欄として置いておく。秘密情報の操作のあとも、選んだ印と一緒に残ることを見る
     const apiFile = path.join(dataDir, 'api-keys.json');
     const apiLedger = JSON.parse(await fs.readFile(apiFile, 'utf8'));
-    apiLedger.voicePicked = true;
+    apiLedger.laterMark = { from: 'later-version' };
     await fs.writeFile(apiFile, JSON.stringify(apiLedger, null, 2) + '\n');
     const apiBytes = await fs.readFile(apiFile);
     const apiKeys = wireKeys();
@@ -156,10 +157,21 @@ export default async function (t) {
     // ---- 層を移す
     const hMove = await store.create({ kind: 'secret', label: 'MOVE_ME', value: MOVE_SECRET, env: { name: 'MOVE_ME', scope: { folders: [proj] } } });
     const moved = keep(await store.update(hMove.id, { layer: 'account' }));
-    t.ok('層を移すと新しい id になり、元の id を movedFrom で返す', moved.id !== hMove.id && moved.movedFrom === hMove.id && moved.item.layer === 'account');
+    t.ok('層を移すと新しい id になり、元の id を movedFrom で返す', moved.id !== hMove.id && moved.movedFrom === hMove.id && moved.item.layer === 'account'
+      && moved.leftAccount === undefined);
     t.ok('移した値は移した先で読め、元の項目と値は消える', (await store.envFor(proj)).vars.MOVE_ME === MOVE_SECRET && store.known(hMove.id) === null
       && (await values.get(`item:${hMove.id}`)) === undefined && /^[a-f0-9]{32}$/.test((await values.get(`account:${moved.id}`))?.salt ?? ''));
-    const back = await store.update(moved.id, { layer: 'host' });
+    // アカウントの層からこの PC の層へ移すと、アカウントから外れる（ほかの PC からは消える）。人が確かめた印が無ければ何も変えない
+    const hostRows = async () => (await store.list()).rows.filter(r => r.layer === 'host').map(r => r.id).sort().join(',');
+    const hostBefore = await hostRows();
+    const itemKeysBefore = (await values.keys('item:')).sort().join(',');
+    const noLeave = await rejects(store.update(moved.id, { layer: 'host' }));
+    t.ok('アカウントの層からこの PC の層へ移すのは、確かめの印（leaveAccount）が無ければ断る（LEAVES_ACCOUNT）。項目・値・この PC の層は変わらない',
+      noLeave?.code === 'LEAVES_ACCOUNT' && store.known(moved.id)?.layer === 'account' && (await values.get(`account:${moved.id}`))?.value === MOVE_SECRET
+      && (await hostRows()) === hostBefore && (await values.keys('item:')).sort().join(',') === itemKeysBefore, noLeave?.code ?? 'moved');
+    const back = keep(await store.update(moved.id, { layer: 'host', leaveAccount: true }));
+    t.ok('確かめの印を付ければ移し、アカウントから外れたこと（leftAccount）を返す', back.leftAccount === true && back.movedFrom === moved.id && back.item.layer === 'host'
+      && store.known(moved.id) === null);
     t.ok('この PC の層へ戻すこともでき、salt は落とす', (await values.get(`item:${back.id}`))?.value === MOVE_SECRET
       && !('salt' in ((await values.get(`item:${back.id}`)) ?? {})) && (await values.get(`account:${moved.id}`)) === undefined);
     const hLost = await store.create({ kind: 'secret', label: 'LOST', value: 'lost-value-123456' });
@@ -168,6 +180,32 @@ export default async function (t) {
     t.ok('値を読めない項目は移さない（VALUE_UNREADABLE）。元の項目は残る', unreadable?.code === 'VALUE_UNREADABLE' && store.known(hLost.id)?.layer === 'host');
     await store.remove(hLost.id);
     await store.remove(back.id);
+
+    // ---- ドライブの根（Windows の C:\・POSIX の /）を渡す場所にしても、読み直し・層を移すで渡す場所を落とさない
+    const root = path.parse(proj).root;
+    const rootNorm = root.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
+    const rootScope = JSON.stringify({ folders: [rootNorm] });
+    const hRoot = await store.create({ kind: 'var', label: 'ROOT_HOST', value: 'root-host', env: { name: 'ROOT_HOST', scope: { folders: [root] } } });
+    const reread = createSecrets({ dataDir, values, apiKeys: () => apiKeys, accountUid: () => uid, log });
+    await reread.init();
+    t.ok('ドライブの根を渡す場所にしたこの PC の項目は、台帳を読み直しても渡す場所を保つ',
+      JSON.stringify(reread.known(hRoot.id)?.env?.scope ?? null) === rootScope && (await reread.envFor(proj)).vars.ROOT_HOST === 'root-host',
+      JSON.stringify(reread.known(hRoot.id)?.env ?? null));
+    const rootToAcc = await store.update(hRoot.id, { layer: 'account' });
+    t.ok('ドライブの根を渡す場所にした項目をアカウントの層へ移しても、渡す場所を保つ', JSON.stringify(rootToAcc.item.env?.scope ?? null) === rootScope);
+    const rootBack = await store.update(rootToAcc.id, { layer: 'host', leaveAccount: true }).catch(e => e);
+    t.ok('ドライブの根を渡す場所にしたアカウントの項目をこの PC の層へ移しても、渡す場所を落とさない',
+      JSON.stringify(rootBack?.item?.env?.scope ?? null) === rootScope && (await store.envFor(proj)).vars.ROOT_HOST === 'root-host',
+      JSON.stringify(rootBack?.item?.env ?? rootBack?.code ?? null));
+    if (rootBack?.id) await store.remove(rootBack.id);
+    // ほかの OS の根（Windows では /、POSIX では C:）は、この PC の層に置けないので断り、元の項目を残す
+    const otherRoot = path.sep === '\\' ? '/' : 'C:\\';
+    const aOther = await store.create({ kind: 'var', label: 'ROOT_OTHER', value: 'root-other', env: { name: 'ROOT_OTHER', scope: { folders: [otherRoot] } } }, { layer: 'account' });
+    const otherMove = await rejects(store.update(aOther.id, { layer: 'host', leaveAccount: true }));
+    t.ok('ほかの OS のドライブの根を渡す場所にしたアカウントの項目は、この PC の層へ移さない（INVALID_SCOPE）。元の項目は渡す場所ごと残る',
+      otherMove?.code === 'INVALID_SCOPE' && store.known(aOther.id)?.layer === 'account' && store.known(aOther.id)?.env?.scope?.folders?.length === 1,
+      otherMove?.code ?? 'moved');
+    await store.remove(aOther.id);
 
     // ---- .env の取り込みの層
     const imported = keep(await store.importEnv([{ name: 'IMPORTED_KEY', value: IMPORT_SECRET, secret: true }], { layer: 'account' }));
@@ -179,7 +217,7 @@ export default async function (t) {
     const aiEdit = await rejects(store.update(aTok.id, { note: 'AI' }, { by: 'ai' }));
     const aiValue = await rejects(store.update(aTok.id, { secretValue: 'ai-replaced-value-01' }, { by: 'ai' }));
     const aiRemove = await rejects(store.remove(aTok.id, { by: 'ai' }));
-    const aiPull = await rejects(store.update(aDbAll.id, { layer: 'host' }, { by: 'ai' }));
+    const aiPull = await rejects(store.update(aDbAll.id, { layer: 'host', leaveAccount: true }, { by: 'ai' }));
     const aiMine = await store.create({ kind: 'secret', label: 'AI_OWN', value: 'ai-own-value-000001' }, { by: 'ai' });
     const aiPush = await rejects(store.update(aiMine.id, { layer: 'account' }, { by: 'ai' }));
     t.ok('AI はアカウントの層の項目を作れず・変えられず・値を差し替えられず・消せず・どちらの向きにも移せない（ACCOUNT_ITEM）',
@@ -248,6 +286,23 @@ export default async function (t) {
       Object.values(badResults).every(r => r === false) && (await storeB.envFor(proj)).vars.TOKEN === A_SECRET
       && logs.some(l => l.includes('"reason":"kind"')) && logs.some(l => l.includes('"reason":"json"')), JSON.stringify(badResults));
     t.ok('apply を断ったログは理由だけ（中身を出さない）', logs.some(l => l.startsWith('secrets.sync_rejected')) && !leakIn(logs.join('\n')));
+    {
+      // すでにある項目の新しい版を受けて、台帳の保存に落ちたら、値も前の版に戻す（台帳と値を同じ版にそろえる）
+      const next = tamper(b => { b.secret = SYNC_NEXT_SECRET; b.salt = crypto.randomBytes(16).toString('hex'); });
+      const accFileB = path.join(dirB, 'secrets-account.json');
+      const savedBytes = await fs.readFile(accFileB);
+      await fs.rm(accFileB);
+      await fs.mkdir(accFileB);   // 台帳のファイルの場所をフォルダーにして、置き換えを落とす
+      const failed = await storeB.accountSync.apply(aTok.id, next, '2026-03-02T00:00:00.000Z', UID);
+      await fs.rm(accFileB, { recursive: true });
+      await fs.writeFile(accFileB, savedBytes);
+      const afterFail = await storeB.accountSync.scan(UID);
+      t.ok('apply: すでにある項目の台帳の保存に落ちたら、値も前の版に戻す（台帳と値が別の版にならない）',
+        failed === false && (await storeB.envFor(proj)).vars.TOKEN === A_SECRET
+        && afterFail.items.find(i => i.id === aTok.id)?.content.equals(tokItem.content) === true
+        && logs.some(l => l.startsWith('secrets.sync_apply_failed')) && !leakIn(logs.join('\n')),
+        JSON.stringify({ failed, held: afterFail.held.length }));
+    }
     const hOnB = await storeB.create({ kind: 'var', label: 'LOCAL', value: 'v' });
     const asAccount = Buffer.from(JSON.stringify({ v: 1, kind: 'var', label: 'LOCAL', note: '', value: 'other', env: null, createdAt: mtime, by: 'human' }));
     t.ok('apply: この PC の層の id と同じ id は受けない（層をまたいで書き換えない）', (await storeB.accountSync.apply(hOnB.id, asAccount, mtime, UID)) === false
@@ -318,7 +373,8 @@ export default async function (t) {
     t.ok('この PC の層の台帳（secrets.json）は前の形のまま（version・items・keyUses だけ。項目に layer を書かない）',
       JSON.stringify(Object.keys(hostLedger).sort()) === JSON.stringify(['items', 'keyUses', 'version']) && hostLedger.items.every(i => !('layer' in i))
       && hostLedger.keyUses[keyId]?.env?.name === 'OPENROUTER_API_KEY');
-    t.ok('API キーの台帳（api-keys.json）は秘密情報の操作のあともバイト列ごと同じ（知らない印も残る）', (await fs.readFile(apiFile)).equals(apiBytes));
+    t.ok('API キーの台帳（api-keys.json）は秘密情報の操作のあともバイト列ごと同じ（通話の使い先を選んだ印・知らない印も残る）', (await fs.readFile(apiFile)).equals(apiBytes)
+      && JSON.parse(apiBytes.toString('utf8')).voicePicked === true && JSON.parse(apiBytes.toString('utf8')).laterMark?.from === 'later-version');
     t.ok('API キーの値・名前・使い先はそのまま（通話の使い先が選ばれているので、Plus の既定は入れない）',
       (await apiKeys.keyValue(keyId)) === KEY && (await apiKeys.list()).keys.find(k => k.id === keyId)?.label === 'OpenRouter'
       && (await apiKeys.usesState()).voice === keyId && (await apiKeys.plusSignedIn()) === false);

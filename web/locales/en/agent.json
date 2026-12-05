@@ -1368,7 +1368,8 @@
         "sites": "Sites where it may be entered (login)",
         "env": "{ name, scope } to pass it as an environment variable",
         "toSecret": "Turn a variable into a secret",
-        "layer": "Layer to keep it in (host: this PC, account: your account). Changing it moves the item"
+        "layer": "Layer to keep it in (host: this PC, account: your account). Changing it moves the item. Moving it from your account to this PC removes it from your other PCs",
+        "leaveAccount": "Set when the person confirmed moving the item from the account to this PC, which removes it from the other PCs (without it the move is refused with LEAVES_ACCOUNT and nothing changes)"
       },
       "import": {
         "summary": "A person imports .env contents (screen only).",

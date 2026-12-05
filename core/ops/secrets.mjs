@@ -4,7 +4,8 @@
 //   一覧 read・変数 write・使い道を狭める write／広げる guarded・削除 guarded・AI が作った値 guarded・人に頼む write。
 //   人の項目の秘密の値を入れる・差し替える（secrets.save・secrets.import・secrets.answerRequest）は human-only（「秘密の値」の組）。
 //   アカウントの層（ほかの PC にも渡る項目）は人だけが足す・変える・消す・層を移す。AI は承認カードを出す前に ACCOUNT_ITEM で断る
-//   （AI が作る値はこの PC の層だけ。アカウントの層の同じ名前を、この PC の層の項目で隠すことも DUPLICATE_NAME で断る）。
+//   （AI が作る値はこの PC の層だけ。アカウントの層の同じ名前を、この PC の層の項目で隠すことも、カードを出す前に DUPLICATE_NAME で断る）。
+//   アカウントの層からこの PC の層へ移すと、ほかの PC からは消える。画面は leaveAccount: true を付けて送る（無ければ LEAVES_ACCOUNT で断り、何も変えない）。
 // 本体はサーバーが ctx.secrets で渡す（core/server.mjs の secretsOps）。
 import { z } from 'zod';
 import { defineOp, OpError } from './registry.mjs';
@@ -85,9 +86,10 @@ export const secretOps = [
       env: env.nullable().optional().describe(D('save', 'env')),
       toSecret: z.boolean().optional().describe(D('save', 'toSecret')),
       layer: layer.optional().describe(D('save', 'layer')),
+      leaveAccount: z.boolean().optional().describe(D('save', 'leaveAccount')),
     }),
     surfaces: { ui: true, mcp: false, cli: false },
-    handler: (ctx, { id, kind, value, password, layer: to, ...rest }) => mapped(async () => {
+    handler: (ctx, { id, kind, value, password, layer: to, leaveAccount, ...rest }) => mapped(async () => {
       if (!id) {
         if (!kind) throw new SecretsError('INVALID');
         return ctx.secrets.store.create({ kind, value, password, ...rest }, { by: 'human', layer: to ?? 'host' });
@@ -99,6 +101,7 @@ export const secretOps = [
       if (item.kind === 'secret' && value) patch.secretValue = value;
       if (item.kind === 'login' && password) patch.secretValue = password;
       if (to !== undefined) patch.layer = to;
+      if (leaveAccount === true) patch.leaveAccount = true;
       return ctx.secrets.store.update(id, patch, { by: 'human' });
     }),
   }),
@@ -159,7 +162,11 @@ export const secretOps = [
       reason: z.string().max(500).optional().describe(D('setUses', 'reason')),
     }),
     riskOf: async (ctx, args) => {
-      await mapped(async () => refuseAccount(ctx, args.id));
+      await mapped(async () => {
+        refuseAccount(ctx, args.id);
+        // 名前がほかの層の項目を隠す変更は、承認しても本体が断るので、カードを出す前に断る
+        if (agentOf(ctx) && args.env) await ctx.secrets.store.checkAiEnv(args.env, { id: args.id });
+      });
       return agentOf(ctx) && await usesWiden(ctx, args) ? 'guarded' : 'write';
     },
     confirm: async (ctx, args) => {

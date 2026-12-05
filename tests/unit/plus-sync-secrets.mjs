@@ -1,11 +1,12 @@
 // 秘密情報と変数のアカウントの層を、Plus の同期（core/plus/sync/）で 2 台の PC へ運ぶ。偽の Plus（tests/lib/fake-plus.mjs）を使い、
-// LLM も外のネットワークも使わない。docs/specs/secrets-layers.md。
+// LLM も外のネットワークも使わない。docs/specs/host.md の秘密情報の節。
 //   - アカウントの層の項目は、同じ id のまま別の PC へ届き、その PC の env に入る。この PC の層の項目は運ばない
 //   - api に届く本文・サーバーの台帳・呼んだ口・ログ・手元の覚え（sync-state.json）に、値・名前・論理名が平文でも base64 でも出ない
 //   - 受けた PC がこの PC の層で同じ名前を上書きし、外すとアカウントの層の値に戻る
 //   - 変えた・消したが伝わる。値を読めない起動・壊れた台帳では、上げず・消した印も上げない
 //   - 暗号化できない起動では受けた秘密の値を置かず（平文で書かない）、置けるようになった起動で受け直す
 //   - 台帳のファイルを失った・前の版の覚え（secrets の欄が無い）からは、消した印を上げずに受け直す
+//   - 値の置き場の値だけが欠けた項目は、覚えと同じ版でもサーバーの版を受け直して値を戻す
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -261,6 +262,18 @@ export default async function (t) {
       JSON.stringify(plus.state.syncBodies.slice(putsLost).map(x => `${x.method} ${x.path.slice(0, 20)}`)));
     t.ok('B（台帳を失った）: サーバーから受け直して戻る', JSON.stringify(restored) === JSON.stringify([aTok.id, aLogin.id].sort()) && (await envOf(b))[ENV_NAME] === LATE_SECRET,
       JSON.stringify({ restored, logs: b.logs.slice(-4) }));
+
+    // ================= B: 値の置き場の値だけが欠けた（台帳と覚えはサーバーと同じ版）→ 消した印を上げずに、サーバーの版から値を戻す =================
+    await b.values.delete(`account:${aTok.id}`);
+    t.ok('B（値が欠けた）: 値を読めない項目（held）になる', (await b.store.accountSync.scan(UID)).held.includes(aTok.id));
+    const putsMissing = plus.state.syncBodies.length;
+    const tombMissing = tombstones();
+    await b.restart();
+    await b.engine.run();
+    t.ok('B（値が欠けた）: 覚えと同じ版でも受け直して値を戻す。消した印も、手元の版も上げない',
+      (await envOf(b))[ENV_NAME] === LATE_SECRET && (await b.store.accountSync.scan(UID)).held.length === 0
+      && !plus.state.syncBodies.slice(putsMissing).some(x => x.method === 'PUT') && tombstones() === tombMissing,
+      JSON.stringify({ env: Boolean((await envOf(b))[ENV_NAME]), puts: plus.state.syncBodies.slice(putsMissing).filter(x => x.method === 'PUT').length }));
 
     // ================= C: 前の版の覚え（secrets の欄が無く cursor が進んでいる）から上げた PC =================
     const c = await makeHost('c');

@@ -145,16 +145,18 @@ export default async function (t) {
       ['secrets.setUses', { id: acc.id, env: { name: 'ACCOUNT_TOKEN', scope: { folders: [repo] } } }, 'ACCOUNT_ITEM'],
       ['secrets.setVariable', { id: accVar.id, name: 'ACCOUNT_VAR', value: 'ai-changed' }, 'ACCOUNT_ITEM'],
       ['secrets.create', { kind: 'secret', label: 'Shadow', value: 'shadow-' + 's'.repeat(20), env: { name: 'ACCOUNT_TOKEN' } }, 'DUPLICATE_NAME'],
+      // この PC の項目の渡す名前を、アカウントの層の名前に変えて隠すのも、承認した後ではなくカードの前に断る
+      ['secrets.setUses', { id: s.id, env: { name: 'ACCOUNT_TOKEN', scope: 'all' } }, 'DUPLICATE_NAME'],
     ];
     for (const [op, args, code] of aiAttempts) {
       r = await c.runTurn({ sessionId, prompt: control(op, args) });
-      t.ok(`AI の ${op}: アカウントの層の項目には承認カードを出さずに ${code} で断る（返りに値は無い）`,
+      t.ok(`AI の ${op}: アカウントの層の項目・名前には承認カードを出さずに ${code} で断る（返りに値は無い）`,
         toolText(r).includes(code) && !r.events.some((e) => e.type === 'permission') && !toolText(r).includes(ACC), toolText(r));
     }
     const accAfter = await invoke('secrets.list');
     t.ok('AI の試みのあとも、アカウントの層の項目はそのまま（消えず・変わらず・隠す項目も無い）',
       accAfter.rows.find((i) => i.id === acc.id)?.env?.scope === 'all' && accAfter.rows.find((i) => i.id === accVar.id)?.value === 'shared'
-      && !accAfter.rows.some((i) => i.label === 'Shadow'));
+      && !accAfter.rows.some((i) => i.label === 'Shadow') && accAfter.rows.find((i) => i.id === s.id)?.env?.name === 'API_TOKEN');
     r = await c.runTurn({ sessionId, prompt: control('secrets.list') });
     t.ok('AI の secrets.list: アカウントの層の秘密の値も無い', toolText(r).includes('ACCOUNT_TOKEN') && !toolText(r).includes(ACC), toolText(r));
     await invoke('secrets.delete', { id: acc.id });
