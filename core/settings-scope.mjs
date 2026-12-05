@@ -434,7 +434,9 @@ export function foldersAsRepoDefaults(prefs) {
   const out = {};
   for (const [folder, row] of Object.entries(layersOf(prefs).folders)) {
     if (!isObject(row)) continue;
-    out[folder] = { ...(present(row.backend) ? { backend: row.backend, ...(folderRowFor(row, row.backend) ?? {}) } : {}), ...(row.worktree !== undefined ? { worktree: row.worktree } : {}) };
+    // 委譲の設定（delegationRouting）は 1 件として数える（画面の「変更 n 件」。中身は層を読む）
+    out[folder] = { ...(present(row.backend) ? { backend: row.backend, ...(folderRowFor(row, row.backend) ?? {}) } : {}), ...(row.worktree !== undefined ? { worktree: row.worktree } : {}),
+      ...(Object.keys(fieldsOf(row, 'delegationRouting')).length ? { delegationRouting: fieldsOf(row, 'delegationRouting') } : {}) };
   }
   return out;
 }

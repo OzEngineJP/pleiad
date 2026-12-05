@@ -9,7 +9,7 @@
 //   委譲先          … 段の候補を左から、使用量の枠で飛ばしながら選ぶ（route）。無ければ 1 つ上の段へ
 
 import { STALE_MS } from './delegation-usage.mjs';
-import { ownFields, scoped, viewAt, withoutScopedValue } from './settings-scope.mjs';
+import { FOLDER, ownFields, scoped, viewAt, withoutScopedValue } from './settings-scope.mjs';
 // 思考の強さの語彙と合わせ方は画面と同じもの（web/delegation-effort.mjs）
 import { EFFORT_LEVELS, fitEffort } from '../web/delegation-effort.mjs';
 
@@ -351,6 +351,17 @@ export function layerRouting(prefs, patch, layer, { check, manage } = {}) {
   const efforts = pruneEfforts(own.efforts, settings);
   if (efforts) own.efforts = efforts; else delete own.efforts;
   return { own, settings };
+}
+
+/**
+ * 会話の作業フォルダー（本体のリポジトリへまとめたキー）で効く委譲の設定: この PC で効く値（アカウント → この PC）に、
+ * フォルダーの層の項目を重ねたもの（viewAt と同じ重ね方）。フォルダーの層に項目が無ければ undefined（呼ぶ側はこの PC で効く値をそのまま使う）。
+ * manage は管理された構成で候補を絞る口
+ */
+export function routingAtFolder(prefs, folder, { manage } = {}) {
+  if (!folder || !scoped(prefs) || !Object.keys(ownFields(prefs, 'delegationRouting', { scope: FOLDER, folder })).length) return undefined;
+  const settings = normalizeSettings(viewAt(prefs, FOLDER, folder).delegationRouting);
+  return manage ? manage(settings) : settings;
 }
 
 /**
