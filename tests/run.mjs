@@ -1405,6 +1405,8 @@ const SUITES = [
   './unit/channels-composer-ui.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
+  // スレッドの入力欄の文脈メーター・自動圧縮の状態（承認済み 2026-12-05）: 複数 bot 時の選び方・状態統合・読み取り専用ビュー・配線
+  './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
   './unit/bot-page-model.mjs',
   // 作業場所の判定（web/work-place.mjs）: 中か外かのパス比較（Windows・UNC・`..`）・理由・core の pickCwd と web の「各 bot の動く場所」が同じ答え・既定のモードの選び方が core と同じ

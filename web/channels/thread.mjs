@@ -37,6 +37,7 @@ import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
 import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, postNoticeParts } from './agent-run.mjs';
+import { pickThreadContextTarget, createThreadContextStore } from './thread-context.mjs';
 import { agentLogo } from '../side.mjs';
 
 const PAGE = 50;
@@ -111,7 +112,7 @@ export function createThread(host) {
     onStop: () => stopThread(),
     receiver: () => receiver(),
     session: () => receiverSession(),
-    schedules: () => (host.state?.schedules ?? []).filter((r) => r.kind === 'post' && r.channelId === S.channelId && r.threadId === S.threadId).sort((a, b) => a.at - b.at),
+    schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.channelId && r.threadId === S.threadId).sort((a, b) => a.at - b.at),
     pending: () => S.pending.map((x) => ({ id: x.postId, text: S.index.get(x.postId)?.text ?? '' })).filter((x) => x.text),
     withdrawPending: (postId) => host.invoke('channels.withdrawPending', { channelId: S.channelId, postId }).then(() => refreshPending()),
     edit: { target: (id) => resendTarget(id), send: (ctx) => resendSend(ctx), branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
@@ -178,7 +179,8 @@ export function createThread(host) {
   const { strip: subs, entry: subsButton, wrap: subsWrap, usageChip, runChip } = composer.work;
   const subsChip = createBackgroundChip(subsButton);
   subsWrap.hidden = true;
-  const syncComposerStrip = () => { subs.hidden = subsWrap.hidden && usageChip.hidden; };
+  const contextStore = createThreadContextStore();
+  const syncComposerStrip = () => composer.syncStripVisible();
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: syncComposerStrip });
   root.append(head.el, frame, composer.el);
   composer.bindDropZone(root);
@@ -463,13 +465,21 @@ export function createThread(host) {
     if (S.posts.some((p) => p.notice)) paintAll(); else repaintTurns();
   });
   runChip.addEventListener('click', () => { const bot = receiver(); if (bot) openBotRun(host, bot.id); });
+  const threadShown = () => Boolean(S.ready && S.threadId && document.body.classList.contains('channels') && deck.state !== 'feed');
   function syncUsage(bot = receiver()) {
-    const shown = Boolean(S.ready && S.threadId && document.body.classList.contains('channels') && deck.state !== 'feed');
+    const shown = threadShown();
     const run = shown ? runOf(bot) : null;
     if (run) vocab.want(run);
     const models = run ? vocab.models(run) : null;
     usage?.show(usageArg(run, models));
     paintRunChip(runChip, { bot, run, models, backendLabel: run ? backendLabelOf(host, run.backend) : '' });
+  }
+  function syncContext() {
+    if (!threadShown()) { composer.setContext(null); return; }
+    const target = pickThreadContextTarget({ thread: S.thread, posts: S.posts, bots: S.bots });
+    if (!target) { composer.setContext(null); return; }
+    const context = contextStore.read(target.sessionId, host.state?.sessions ?? []);
+    composer.setContext({ target, context });
   }
 
   /**
@@ -742,6 +752,7 @@ export function createThread(host) {
     todo?.load(null);
     readSent = 0;
     usage?.show({});
+    composer.setContext(null);
     host.background?.watch([]);
     paintSubs();
   }
@@ -773,6 +784,7 @@ export function createThread(host) {
       paintAll();
       paintStop();
       paintPlaceholder();
+      syncContext();
       syncSubs();
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       paintPendingPerms();
@@ -1155,6 +1167,7 @@ export function createThread(host) {
     syncRetry();
     paintStop();
     paintPlaceholder();
+    syncContext();
     composer.refresh();
     composer.syncEdit();
     toc.refresh(); nav.refresh(); nav.syncRunning();
@@ -1246,13 +1259,18 @@ export function createThread(host) {
       if (retitled) paintHead();
       paintStop();
       paintPlaceholder();
+      syncContext();
       syncTodo();
       syncSubs();
       paintPendingPerms();
     },
-    // 会話の行（エージェント・モデル・次のターンの予約）が動いた: 札と使用量を読み直す。行の更新はこの後なので 1 拍置く
-    sessionsChanged: () => queueMicrotask(() => { if (S.ready && S.threadId) syncUsage(); }),
+    // 会話の行（エージェント・モデル・次のターンの予約・文脈の使用量）が動いた: 札・使用量・文脈メーターを読み直す。行の更新はこの後なので 1 拍置く
+    sessionsChanged: () => queueMicrotask(() => { if (S.ready && S.threadId) { syncUsage(); syncContext(); } }),
     nextSettings: () => queueMicrotask(() => { if (S.ready && S.threadId) syncUsage(); }),
+    contextWindow: (ev) => { if (contextStore.onEvent(ev, host.state?.sessions ?? []) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
+    compaction: (ev) => { if (contextStore.onEvent(ev, host.state?.sessions ?? []) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
+    compactionSchedule: (ev) => { if (contextStore.onEvent(ev, host.state?.sessions ?? []) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
+    contextRebuild: (ev) => { if (contextStore.onEvent(ev, host.state?.sessions ?? []) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
     todosChanged: (ev) => todo?.onEvent(ev),
     brainChanged: (ev) => todo?.onEvent(ev),
     todoListChanged: (ev) => todo?.onEvent(ev),
@@ -1269,6 +1287,7 @@ export function createThread(host) {
       for (const p of S.posts) repaint(p.id);
       paintStop();
       paintPlaceholder();
+      syncContext();
       composer.refresh();
       void composer.nextActions.load();
       paintSubs();
@@ -1304,6 +1323,8 @@ export function createThread(host) {
     deck.setThread(true);
     if (same) {
       markSelected();
+      syncUsage();
+      syncContext();
       composer.focus();
       flushReveal();
       syncWatch();
@@ -1328,6 +1349,7 @@ export function createThread(host) {
     S.seq++;
     S.threadId = null;
     usage?.show({});
+    composer.setContext(null);
     composer.nextActions.refresh();
     syncWatch();   // 閉じたら書きかけの流しを外す
     streams.forget();
@@ -1352,7 +1374,11 @@ export function createThread(host) {
       S.channelId = view.id;
       void composer.nextActions.load();
     },
-    hide() { usage?.show({}); composer.nextActions.refresh(); }, // スレッドは開いたまま
+    hide() { usage?.show({}); composer.setContext(null); composer.nextActions.refresh(); }, // スレッドは開いたまま
+    sessionsRefreshed() {
+      contextStore.onSessionsRefreshed(host.state?.sessions ?? []);
+      if (S.ready && S.threadId) { syncUsage(); syncContext(); }
+    },
     onEvent(ev, replay = false) {
       // 会話を読み直したときの流し直し（replay）の書きかけは使わない。スレッドの枠の返事の写しが、同じ分を重ならずに渡す
       if (replay && STREAM_TYPES.has(ev?.type)) return;
@@ -1367,7 +1393,7 @@ export function createThread(host) {
       return { sessionId: activeSession(), at: undefined };
     },
     panelSession: () => activeSession(),
-    sideTabChanged() { syncUsage(); syncWatch(); void composer.nextActions.load(); },
+    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); void composer.nextActions.load(); },
     /** テスト・ほかの部品が見る */
     get state() { return { deck: deck.state, threadId: S.threadId, channelId: S.channelId }; },
   };
