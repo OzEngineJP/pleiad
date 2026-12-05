@@ -231,28 +231,60 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 
 ## 製品名と識別子
 
-表示名と配布物の名前は Pleiad。改名前の版からの更新とデータを保つため、`appId: jp.ply.desktop`・package.json の `name: agent-host`・実行ファイル名 `Ply.exe`・署名証明書の発行元名（`CN=Ply Evaluation …`）・`PLY_*` と `AGENT_HOST_*`・データ置き場（`~/.agent-host`）・MCP のサーバー名とツール名は変えない。
+表示名・配布物・内部の名前は Pleiad（`pleiad`）にそろえる（**目標の形**。段階は Issue #134。次の表は、どこまで入ったかを分ける）。
+
+- mac（N+1・この文書の「mac の橋」）で入る: bundle id と mac の appId は `dev.pleiad.desktop`、mac の userData は `appData/Pleiad`
+- 目標だが、まだ入っていない（Windows の PR #364 ほか。`package.json` の `name`・データの置き場・環境変数・MCP の名前・Codex の provider id を含む）: Windows の実行ファイル `Pleiad.exe`、入れ先 `Programs\Pleiad`、データの置き場 `~/.pleiad`、runtime `%LOCALAPPDATA%\pleiad-runtime`、環境変数 `PLEIAD_*`、MCP のサーバー名とツール名 `pleiad_*`、Codex の provider id `pleiad_<id>_<hash8>`。入った版からこの文書を「入った」に書き換える
+
+旧名（`agent-host`・`ply`・`AGENT_HOST_*`・`PLY_*`・`~/.agent-host`・`Ply.exe`・`jp.ply.desktop`）を読むのは `core/legacy-names.mjs` と `desktop/identity-move.cjs` だけ（N〜。外す条件は `docs/decisions/<日付>-rename.md`）。
+
+外した後も消さないもの:
+
+- `desktop/identity-guard.cjs`（旧の置き場だけがある PC を見つけて止める）
+- Windows のインストーラーの、旧い GUID（`6cc4cb2e-…`）の入れ物を片付ける処理（何版を飛ばしても上がれるように）
+- Codex の会話は、記録された provider id で再開する（古い会話の記録には `ply_` が残る）
+- 旧いキーチェーンの項目（`agent-host Safe Storage`）。mac の N+1 は読むだけで、消さない
+
+mac の bundle id は N+1 で変えた。Squirrel.Mac は id の違う更新を断るので、N が id をまたいで入れ替え、新しい id の版は `pleiad-mac.yml` を読む。`latest-mac.yml` は N+2 まで N を指す（N の zip を毎回付け直す。「mac の橋」）。
 認証局の署名へ移るときは、その発行元名を先に `desktop/update-trust.json` の `publishers` に足した版を配る（「更新の確かめ（Windows）」）。旧リポジトリ（非公開）からは橋渡し版を一度だけ配り、以後は `tekalu1/pleiad` から更新する。
 
 ## mac の橋（bundle id の付け替え）
 
-内部名の移行（Issue #134）で mac の bundle id を `jp.ply.desktop` から `dev.pleiad.desktop` へ替える。Squirrel.Mac は bundle id の違う更新を、署名の確かめより前に断る。そのため旧 id の版（N）が、新 id の版を自分で取り、確かめ、入れ替える。ここに書くのは N 側の仕組み（`desktop/mac-bridge.cjs`・`desktop/mac-bridge-swap.sh`）。新 id の版（N+1）を作って配るのは別の PR。
-N+1 を出す前の条件: beta.2〜beta.6 は昇格する古い橋を持つ。`pleiad-mac.yml` を載せると、利用者所有の入れ先では古い橋がそのまま入れ替えを試し、root 所有では管理者の確認の後に App 管理で失敗して繰り返す恐れがある。そのため、この直しを入れた旧 id の版を先に Release へ出し、利用者が同じ id の自動更新で受け取る時間（目安として少なくとも 1 日）を置いてから、N+1 の `pleiad-mac.yml` を公開する。直し前の版へ同じ id の更新が届かないまま N+1 を出すと、その利用者は古い橋の失敗に入る。
+内部名の移行（Issue #134）で mac の bundle id を `jp.ply.desktop` から `dev.pleiad.desktop` へ替える。Squirrel.Mac は bundle id の違う更新を、署名の確かめより前に断る。そのため旧 id の版（N）が、新 id の版を自分で取り、確かめ、入れ替える。ここに書くのは、N 側の仕組み（`desktop/mac-bridge.cjs`・`desktop/mac-bridge-swap.sh`）と、新 id の版（N+1）側の仕組み（`desktop/mac-migration.cjs`・「N+1（新 id の版）の流れ」）。
 
+版 N（`MAC_BRIDGE_VERSION`。今は `0.49.0-beta.7`）は、昇格しない橋（#399）を含む、旧 id の最初の公開版。beta.2〜beta.6 は橋を持つが昇格する古い形（`osascript` で管理者の確認を出す・root 所有に直す）で、root 所有の入れ先では管理者の確認の後に App 管理で失敗して繰り返す恐れがある。`latest-mac.yml` は N で止まる（N+1 の後は動かない）ので、N を古い橋の版にすると、N より前の版（0.48.0 など）はその古い橋を持つ版へ上がり、そこから N+1 に入って失敗する。N を #399 を含む版にして、これを避ける。
+
+N+1 を出す前の条件（順に）:
+
+1. N（`v0.49.0-beta.7`）を main から Release に出す。N のソースの `desktop/mac-bridge.cjs` と `desktop/mac-bridge-swap.sh` に昇格（`osascript`・`sudo`・`chown`・`elevate`）が無いこと
+2. 少なくとも 1 日置く。beta.2〜beta.6 の利用者は、旧 id の自動更新（`latest-mac.yml`。N まで進む）で N を受け取る。N+1 の `pleiad-mac.yml` を先に載せると、その人は古い橋で N+1 に入ってしまう
+3. N+1 の `pleiad-mac.yml` を公開する
+
+残るリスク: 1 日の間に一度も起動しなかった beta.2〜beta.6 の利用者（と、起動しても更新の確認が通らなかった人）は、N を受け取らないまま N+1 の公開を迎え、古い橋で入れ替えを試す。これは待ち時間では無くせない。公開の前に、N の更新がどこまで届いたか（見られる範囲で）を確かめ、残りの人数を見て出す時機を判断する。
+
+公開のジョブの守り: 公開のジョブの `Merge macOS builds`（`scripts/release-mac-merge.mjs`）は、N より後の版を出す前に `assertBridgeReady`（`scripts/mac-bridge-release.mjs`）を走らせ、(a) `v<N>` のタグがその checkout にあること (b) そのタグの `desktop/mac-bridge.cjs`（`osascript`・`sudo`・`chown`・`elevat…`）と `desktop/mac-bridge-swap.sh`（`osascript`・`sudo`・`chown`）に昇格が残っていないこと、を確かめ、崩れていれば止める。N の Release が無いときは、続く N の zip の添え直し（`reattachBridgeAssets`）が止まる。α の利用者は β・安定版（`v*`）も受け取り、旧 id の `latest-mac.yml` は N で止まるので、旧 id の α（古い橋）の利用者は旧 id の feed から #399 入りの版を受け取れない。そのため、出す版より小さい版のうち公開済みの一番新しい α のタグ（`alpha-v*`）の橋にも、α でない版を含めて同じ確かめをかけ、古い橋のままなら止める（0.49.0-beta.x は 0.49.1-alpha.1 より小さいので止まらず、0.49.1 や 0.50.0 のように α より大きい版が止まる）。守りが見るのはタグのソースで、配った Release の中身ではない（N の zip が本当にそのタグから作られたことは、手で、N の Release の `BUILD-INFO.json` の `sourceCommit` がそのタグの commit と同じことを見て確かめる）。
+
+α（`alpha-v<版>`）の条件: 旧 id の α（`0.49.1-alpha.N`。integ ブランチ `integ/stage2-beta1` から出す）のうち、#399 を取り込む前に組んだ物は古い橋を持つ。新 id の α の N+1 を `pleiad-alpha-mac.yml`（名前は `macFeedNames('alpha')`）で出す前に、次の順で進める。main を丸ごと integ に取り込まない（#365 が main に入った後では新 id まで入り、旧 id の α を作れなくなる）。
+
+1. integ に、#399 を含み #365 を含まない commit（例: `v0.49.0-beta.7` のタグの commit）を先に取り込む
+2. その上で旧 id の α を 1 つ出し、1 日置く（旧 id の α の利用者が、昇格しない橋を持つ α を受け取る）
+3. その後で #365 を integ に取り込み、新 id の α を出す
+
+公開のジョブの `assertBridgeReady` は、α の公開（と、α より大きい β・安定版の公開）で、N のタグに加えて、公開済みの一番新しい α のタグ（出す版より小さい物）の橋にも同じ確かめをかけ、古い橋のままなら止める。
 
 - 入口: 最新の Release に `pleiad-mac.yml`（`bundleId` と zip の `sha512`）があり、その id が自分と違うときだけ橋に入る。無い間は今までどおり `latest-mac.yml` で更新する。自動確認・自動ダウンロードは常にオンで（設定は無い）、橋の版も見つけたら取る。入れ替えは「再起動して更新」で行う。入れ先は `/Applications/Pleiad.app` か `~/Applications/Pleiad.app` のときだけ（名前を変えた app・別のフォルダー・App Translocation の中では橋に入らず、今までの案内になる）。すでに新しい id の版は橋に入らず、配布先の API も呼ばない。公開の配布先では `api.github.com` の一覧を ETag で覚え、2 回目からは `If-None-Match` を付ける（304 は上限に数えられない）
 - 取得と確かめ（取った直後）: zip を取って sha512 を照合し、`ditto -x -k` で一時の場所へ展開してから、次の 3 つが全部通ったときだけ次へ進む。1 つでも落ちたら止めて、今の版は何も変えない。(1) `codesign --verify --deep --strict` (2) `codesign -R=` で「id が期待どおり・Apple の署名・Developer ID の印（`certificate 1[field.1.2.840.113635.100.6.2.6]`）・Team が `84HT58865U`」 (3) `spctl -a -t exec`。さらに展開した Info.plist の id と版が feed と合うことも見る。id と Team は試験用の署名つきの版にだけ package.json の `macBridge`（`bundleId`・`teamId`）を焼き込む。配る package.json は `macBridge` を持たない（単体試験が確かめる）
 - 入れ替え: 「再起動して更新」で、本体が（1）取った .app に 3 つの確かめをもう一度通し、（2）入れ替えの作業場所の名前（入れ先と同じフォルダーの `.Pleiad.app.bridge.<乱数>`）を決め、入れ替え中の記録（`legacy-app/.swap-in-progress.json` の `{target, work, at}`）に書き、（3）スクリプト（`desktop/mac-bridge-swap.sh`）の本文を `/bin/sh -c "<本文>" sh main …` で切り離して起こす。名前を本体が決めるのは、復元が作業場所の場所を知れるようにするため。スクリプトは path で走らせない（利用者が書き換えられる場所のファイルを切り離した段に走らせないため）。本文は ASCII だけで、先頭で `PATH=/usr/bin:/bin:/usr/sbin:/sbin` に固定する。動いている版が終わるのを待ち（上限 120 秒。固まっていれば何もせず終える）、使う人の権限で `legacy-app` を用意して前の旧い版を片付ける
-- 管理者権限が要る入れ先: 判定は 2 段。確認（30 分ごと）・入れ替えの直前は軽い確かめだけ（入れ先のフォルダーと app 本体が書けるか、app 本体の持ち主が今の利用者か）。中の全部の項目（7,000 件超の lstat）が今の利用者の持ち物かを見る全件の走査は、zip を落とす前に版ごとに 1 回だけ行い、結果をその起動の間持つ。書けない・持ち主が違う・読めない所があれば、入れ替えも昇格もせず、DMG からの入れ直しの案内（配布先のページを開くボタン付き）を同じ版で 1 回だけ出す。橋が N+1 を見つけたまま止まったときは、確認は null ではなく止まった印（`{ blocked: true, reason: 'admin', version, guidanceUrl }`）を返し、`updates.cjs` は electron-updater に確認させず（`latest-mac.yml` の運用に依らない）、案内の文面を error として残す。案内した版は `<appData>/Pleiad/bridge/bridge-admin-guidance.json` に記録する。印を `<appData>/Pleiad` の直下に置くと、`PRESERVED_ENTRIES`（`legacy-app`・`bridge`）に無いため、N+1 の初回起動で identity-move が中途半端な新フォルダーと見なして `Pleiad.stray-<時刻>` へ脇へ置いてしまう。そのため印は `bridge/` の中に置き（zip の作業場所は `bridge/stage/`）、直下に置いていた旧い版の印は、読んで消す。入れ替えのスクリプトは常に利用者の権限で走り、`osascript`・`sudo`・`chown` は使わない。取った .app は利用者の持ち物なので、root の持ち物へ直す段も旧い版へ所有者を付け替える段も無い。起こす直前（`launchSwap`）は軽い確かめで、変わっていれば取った物を捨てて止める。スクリプト側の `needs_admin` は、判定の後で権限が変わったときの最後の関所で、昇格はしない
-- 失敗: どの段階でも旧い版を入れ先へ戻して起こし、失敗の印（`<appData>/Pleiad/bridge/bridge-failed.json`。`step` は `verify`・`swap`・`restore`（昇格を持っていた旧い版が書いた印では `cancelled`））を残す。次の起動で DMG から入れ直す案内（配布先へのリンク付き）を 1 回だけ出す。昇格を持っていた旧い版が残した `cancelled` の印だけは、入れ直しの案内ではなく「もう一度」の案内になる。取った .app は、どの失敗でも消す（もう一度は取り直す）。戻す `mv` も失敗したときは、旧い版を含む作業場所を消さず、記録も残す
+- 管理者権限が要る入れ先: 判定は 2 段。確認（30 分ごと）・入れ替えの直前は軽い確かめだけ（入れ先のフォルダーと app 本体が書けるか、app 本体の持ち主が今の利用者か）。中の全部の項目（7,000 件超の lstat）が今の利用者の持ち物かを見る全件の走査は、zip を落とす前に行う。「要らない」の結果は版ごとにその起動の間持つ（走査は 1 回）。「要る」の結果は軽い確かめで 6 時間（`RESCAN_MS`）だけ持ち、それが過ぎた後の確認で全件を取り直す（落とす前の走査も取り直すが、止まっている間は本体が zip を落とさないので、アプリ経由で解けるのは 6 時間後の確認か再起動）。利用者が持ち主を直す・root の項目を消したら、そのどちらかで橋に戻れる（案内は版ごとに 1 回のまま繰り返さない）。書けない・持ち主が違う・読めない所があれば、入れ替えも昇格もせず、DMG からの入れ直しの案内（配布先のページを開くボタン付き）を同じ版で 1 回だけ出す。橋が N+1 を見つけたまま止まったときは、確認は null ではなく止まった印（`{ blocked: true, reason: 'admin', version, guidanceUrl }`）を返し、`updates.cjs` は electron-updater に確認させず（`latest-mac.yml` の運用に依らない）、案内の文面を error として残す。案内した版は `<appData>/Pleiad/bridge/bridge-admin-guidance.json` に記録する。印を `<appData>/Pleiad` の直下に置くと、`PRESERVED_ENTRIES`（`legacy-app`・`bridge`）に無いため、N+1 の初回起動で identity-move が中途半端な新フォルダーと見なして `Pleiad.stray-<時刻>` へ脇へ置いてしまう。そのため印は `bridge/` の中に置き（zip の作業場所は `bridge/stage/`）、直下に置いていた旧い版の印は、読んで消す。入れ替えのスクリプトは常に利用者の権限で走り、`osascript`・`sudo`・`chown` は使わない。取った .app は利用者の持ち物なので、root の持ち物へ直す段も旧い版へ所有者を付け替える段も無い。起こす直前（`launchSwap`）は軽い確かめで、変わっていれば取った物を捨てて止める。スクリプト側の `needs_admin` は、判定の後で権限が変わったときの最後の関所で、昇格はしない。ここで止まったときは何も試していないので、失敗の印の `step` は `admin`（`swap` ではない）。次の起動は「戻した」ではなく、同じ DMG の案内（`markGuided` で、その版を案内済みなら出さない）にする
+- 失敗: どの段階でも旧い版を入れ先へ戻して起こし、失敗の印（`<appData>/Pleiad/bridge/bridge-failed.json`。`step` は `verify`・`swap`・`restore`・`admin`（入れ替えの最後の関所で止まった。上の管理者権限の項）。昇格を持っていた旧い版が書いた印では `cancelled`）を残す。次の起動で DMG から入れ直す案内（配布先へのリンク付き）を 1 回だけ出す。昇格を持っていた旧い版が残した `cancelled` の印だけは、入れ直しの案内ではなく「もう一度」の案内になる。取った .app は、どの失敗でも消す（もう一度は取り直す）。zip は展開できた時点で消すので、入れ替えの後に残るのは空の `bridge/stage/extracted/` だけで、途中で止めた取得の `update.zip` が残ることがある。どちらも N+1 の最初の起動（`migrateSecretKeys`。済んだ印の起動も、暗号化が使えない起動も含む）が `bridge/stage/` ごと消す。失敗・案内の印と `legacy-app` は消さない。戻す `mv` も失敗したときは、旧い版を含む作業場所を消さず、記録も残す
 - 起動時の復元: 入れ替え中の記録があるときだけ働く。記録の入れ先が決まった 2 か所のどちらかで、そこに何も無いとき、記録の作業場所（入れ先と同じフォルダーの `.Pleiad.app.bridge.<英数字>`。形が合わなければ無視する）の `old.app`、無ければ `legacy-app/Pleiad.app` を、記録の入れ先へ戻す（入れ替えの入れ先と戻す先がずれない）。記録だけがあり入れ先が実在するときは、記録を片付けるだけ。旧い版の置き場があるだけでは動かさない。`legacy-app` と `bridge` は userData の移動（`desktop/identity-move.cjs`）が中途半端なフォルダーと見なさない
 - `--pleiad-legacy-secrets`: N+1 が旧い userData の暗号化された秘密を読むための入口。N が、渡された暗号文を自分の safeStorage で復号し、標準出力へだけ 1 行の JSON で返す（ファイルには書かない）。入力は標準入力の `{"items":[{"id","ciphertext"(base64)}]}`、出力は `{"ok":true,"items":[{"id","value"}|{"id","error"}]}`。頼まれなくても平文を返す入口なので、stdin を読む前に次が全部そろったときだけ答える。そろわなければ `{"ok":false,"error":"forbidden"}` で終了コード 1（鍵束にも触らない）。(1) macOS である (2) 実行ファイルの実体が `<appData>/Pleiad/legacy-app/Pleiad.app/Contents/MacOS/` の中（`/Applications` の版は答えない。symlink は実体で比べる）(3) 親のプロセスが、新しい id・Team で署名された実物（`codesign --verify -R=<要件> <親の pid>`。pid を指して動いている実物を確かめる。親が先に終わって pid 1 になっていても答えない）。(3) が本当の関所で、(1)(2) は絞り込み。呼ぶ側は N+1 の移行（PR-6）
-- PR-6 の受け入れ条件: 移行が済んだら `legacy-app` を直ちに消す（N+1 が、旧い userData の秘密を移した直後に消す。入口を開けておく時間を移行の間だけにする）。消すと上の入口は (2) で答えなくなり、入口が閉じる。消えていることと、移行の直後に消す順序を PR-6 の試験で確かめる
+- PR-6 の受け入れ条件: 移行が済んだら `legacy-app` を直ちに消す（N+1 が、旧い userData の秘密を移した直後に消す。入口を開けておく時間を移行の間だけにする）。消すと上の入口は (2) で答えなくなり、入口が閉じる。消えていることと、移行の直後に消す順序は `tests/unit/mac-migration.mjs` が確かめる（実装は `migrateSecretKeys`）
 - 署名つきの確かめ（計画 §6.1）: 署名・公証の鍵は `environment: release`（main と `v*` タグ）にだけあり、PR からは走らせられないので、この PR では仕組みだけを入れ、署名つきの通し試験は入れていない。単体試験は署名・展開・取得を身代わりにして、コマンドの組み立て・段階ごとの失敗・管理者の段の再確認（書き換えた取った .app を弾く）・最初の `mv` の失敗・TERM/HUP/INT・入れ替え中の記録からの復元・空白を含む path・待ちの上限・`cancelled` の印・関所を確かめる。入れ替えのスクリプトは macOS・Linux・WSL で本物の `sh` で走らせる（root では身代わりを効かせない作りのため、root で走るときは省き、その旨を表示する）
-- 残り: (a) 入れ替えの隙間（旧い版を動かしてから新しい版を入れるまでの数瞬）を無くす、署名つきの小さな補助（`renamex_np(RENAME_SWAP)` で 2 つの .app を原子的に入れ替える）は別の PR。利用者が書き換えられる場所ではなく、旧い版の中（root の持ち物になる）から呼ぶ形にする (b) `--pleiad-legacy-secrets` の関所は、署名された親が `ELECTRON_RUN_AS_NODE`（この製品自身が使うので fuse で閉じられない）で別のコードを走らせて呼ぶ道を塞げない。確かめた後に親が入れ替わる隙は、`codesign` の後に親の pid を取り直して塞いでいる。残りの道は、`legacy-app` を移行の直後に消すことで開けておく時間を縮める
+- 残り: (a) 入れ替えの隙間（旧い版を動かしてから新しい版を入れるまでの数瞬）を無くす、署名つきの小さな補助（`renamex_np(RENAME_SWAP)` で 2 つの .app を原子的に入れ替える）は別の PR。利用者が書き換えられる場所ではなく、旧い版の中（署名された物。利用者の持ち物で、昇格はしない）から呼ぶ形にする (b) `--pleiad-legacy-secrets` の関所は、署名された親が `ELECTRON_RUN_AS_NODE`（この製品自身が使うので fuse で閉じられない）で別のコードを走らせて呼ぶ道を塞げない。確かめた後に親が入れ替わる隙は、`codesign` の後に親の pid を取り直して塞いでいる。残りの道は、`legacy-app` を移行の直後に消すことで開けておく時間を縮める
 - 署名つきの通し試験（ワークフロー `Mac migration test`、`scripts/mac-migtest/`）: PR では走らない。main から手で動かす（`gh workflow run mac-migration-test.yml --ref main`。`environment: release` の署名・公証の Secrets を使い、動かせる人は `Evaluation release` と同じ）。試験用の id（`dev.pleiad.migtest.old` → `dev.pleiad.migtest.new`）・製品名 `PleiadMigTest`・Team は本物と同じ・データの置き場（`~/.pleiad-migtest`・`~/Library/Application Support/PleiadMigTest` ほか）は、ビルド時に焼き込んで本物と分ける（`assertMacMigtestIsolated` が重なりを止める）。流れは、macos-15 で 旧 1.0.0（橋なし）・旧 1.0.1（橋あり）・新 2.0.0 を署名・公証して作り、署名と `spctl` を確かめ、runner の上の手元の HTTP feed（`latest-mac.yml`・`pleiad-mac.yml`）で次を流す。結果は `mac-migtest-report/summary.json` と Job summary
   - a. 1.0.0 → 1.0.1 が Squirrel で通る。b. 1.0.1 → 2.0.0 を Squirrel に渡すと断られる（旧版のまま）
-  - c. 橋が `~/Applications` と root 持ちの `/Applications`（sudo で root 所有にした）で入れ替える。持ち主が runner の利用者になり、`legacy-app` に旧 1.0.1 が残り、入れ替えの記録が消える
+  - c. 橋が `~/Applications` の入れ先を、利用者の権限で入れ替える（`legacy-app` に旧 1.0.1 が残り、入れ替えの記録が消える）。root 所有にした `/Applications`（試験の準備にだけ sudo を使う）では、zip を落とさず・昇格せず、DMG の案内（`admin-guidance`）で止まり、入れ先は旧 1.0.1 のまま root 所有のまま
   - d. sha512 違い・署名の id 違いの zip を断り、入れ先は変わらない。入れ替えの途中で TERM を送ると旧い版が戻る。KILL したときは、次の起動の復元（別の実行ファイル）が旧い版を戻す
   - e. 旧 1.0.1 が safeStorage で書いた秘密を、署名済みの新 2.0.0 を親にして `legacy-app` の子が読める。親が署名なし・実行ファイルが `legacy-app` の外のときは `forbidden`
   - 確かめられない所: ブラウザーでダウンロードした .app の隔離属性と provenance、利用者所有の入れ先での App 管理の扱い、Keychain の確認の窓（出れば親の 45 秒の時間切れ `timeout-or-prompt` で分かる。runner には答える人がいない）。これは §6.2 の実機で確かめる
@@ -261,6 +293,45 @@ N+1 を出す前の条件: beta.2〜beta.6 は昇格する古い橋を持つ。`
   - artifact は 2 つ（保存 7 日）。`mac-migtest-report`（小さい結果。`summary.json`・項目ごとの JSON。落ちても残る）と `mac-migtest-artifacts`（大きい。署名した 3 版）
   - `mac-migtest-artifacts` の中身: `old100-arm64.zip`・`old101-arm64.zip`・`new200-arm64.zip`、各版の dmg、`latest-mac.yml`（→ 旧 1.0.1）・`pleiad-mac.yml`（→ 新 2.0.0）、`manifest.json`。`mac-migtest-report/` に各項目の記録。実機で §6.2 A・B を手で試すときは、dmg（旧 1.0.0 か 1.0.1）を入れ、zip と 2 つの yml を同じフォルダーに置いて配り（橋の feed は https が要るので、https の配り先か、通し試験と同じ `migtest-mode` の差し替えを使う）、この 2 つの yml が指す版へ更新させる
 - 実機での確かめ（計画 §6.2 A）: (1) 旧 id で署名した版を `/Applications` に入れる (2) 試験用の id で署名した zip と `pleiad-mac.yml` を Release に載せ、`macBridge` で試験用の id・Team に向ける (3) 確認 → ダウンロード → 「再起動して更新」で入れ替わり、新しい版が起動し、旧い版が `legacy-app` に残る (4) 入れ先が root 所有のときは zip を落とさず、パスワードを聞かず、DMG の案内が 1 回出て、app は変わらない (5) 署名を壊した zip で、旧い版のまま案内が出る (6) 入れ替えの途中で止めて再起動すると旧い版が戻る
+
+### N+1（新 id の版）の流れ（Issue #134 PR-6 の mac の部分・PR-7m）
+
+N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:` の中だけ。Windows の appId は PR-7w）。更新の経路・秘密の書き直し・片付けは、アプリ自身の bundle id（`isNewIdApp`。`Info.plist` の `CFBundleIdentifier` が `dev.pleiad.desktop`）で決める。ビルドの種類では決めない。
+
+- 2 つの feed: `pleiad-mac.yml`（新 id の zip を指す。`bundleId` の欄つき。N+1 が読み、N の橋も読む）と `latest-mac.yml`（N の zip（旧 id）を指したまま止める。N より前の版が読む）。リリースのワークフロー（`scripts/release-mac-merge.mjs`）が両方を作り、`scripts/release-artifacts.mjs` と `scripts/release-feed.mjs`（公開後の確認）が、`latest-mac.yml` が N の版であること・`pleiad-mac.yml` に `bundleId` があることを確かめる。**N より後の版は新しい feed（`pleiad-mac.yml` と、ほかの channel の `pleiad-<channel>-mac.yml`）が必須**で、欠けたまま公開できない（`latest-mac.yml` に新 id の版が載ったままになり、旧 id の版が id の違う版を入れて壊れるため）。公開後の確認も、N より後の Release に mac の zip・dmg があるのに新しい feed が無ければ失敗にする。旧い feed（`latest-mac.yml`）は N より後の版では常に `assertFrozenOldFeed` を通す。N 自身・N より前の版は今までの単一の feed の形のまま
+- N+1 の読み先: `desktop/update-auth.cjs` の `prepareUpdateCheck(…, { macNewId })`。新 id の版だけ provider が替わる（非公開の配布先は `newestReleaseProvider`、公開は `channelGitHubProvider`）。electron-updater の公開の配布先（`GitHubProvider`）は `getDefaultChannelName()` でなく `getCustomChannelName(updater.channel)` で名前を決め（`Updates.applyChannel()` が常に `latest`・`beta` を入れる）、取れなければ `getDefaultChannelName()` へ戻る。そのため両方を `desktop/mac-feeds.cjs` の `newFeedChannelName` に結ぶ。`beta` と `latest` は同じ既定の `pleiad-mac.yml`（Release は `pleiad-mac.yml` だけを出し、beta か安定版かは `allowPrerelease` で決まる）、ほかの channel（alpha など）は `pleiad-<channel>-mac.yml`。`prepareUpdateCheck` に渡す `channel`（既定でないもの）は `updater.channel` より優先。旧 id の版は今までどおり `latest-mac.yml`。α の Release（タグ `alpha-v…`）を選んだときの入口は `pleiad-alpha-mac.yml`（選んだ Release の種類から `desktop/release-channel.cjs` の `feedName({ identity: 'new' })` が決める。名前は `macFeedNames` 経由）。公開の配布先（`GitHubProvider`）は α の Release を選べない（α を選ぶのは非公開の配布先の `NewestReleaseProvider` だけ。main の仕組みのまま）
+- 読み先の試験は、本物の provider の `getLatestVersion()` を偽の HTTP で動かし、`updater.channel` を `latest`・`beta`・`alpha` に変えて、実際に読みに行った feed のファイル名を 1 つずつ確かめる（`tests/lib/mac-feed-probe.mjs`。`getDefaultChannelName()` を直接呼ばない。取れずに既定へ戻る経路で偶然 `pleiad-mac.yml` に着く形は許さず、読みに行ったのが 1 つだけであることも確かめる）
+- N の zip の付け直し（S3 = N+2 まで。計画 Q15）: electron-updater の自前の provider は、最新の Release の中から名前でファイルを探す。そのため、毎回のリリースに N の zip（arm64・x64）と blockmap を付け直さないと、N より前の版の更新が壊れる。`scripts/mac-bridge-release.mjs` の `reattachBridgeAssets` が、N の Release から `gh release download`（`ghDownload`）で取り、(1) N の `latest-mac.yml` の版が `MAC_BRIDGE_VERSION` と同じ (2) zip の名前が安全（`.zip` で区切りを含まない）(3) zip ごとに feed の `sha512` と一致 (4) arm64・x64 の両方がある (5) 今回の成果物と名前がぶつからない、を全部確かめてから `latest-mac.yml`（N の feed をそのまま）と一緒に出力へ置く。1 つでも崩れたらリリースを止める
+- N の版は 1 か所: `scripts/mac-bridge-release.mjs` の `MAC_BRIDGE_VERSION`（既定 `0.49.0-beta.7`。昇格しない橋 #399 を含む最初の旧 id の版。上の「N+1 を出す前の条件」）。N より新しい版だけが付け直す（`bridgeApplies`）。N 以前の版（beta.2〜beta.6 を含む）は今までどおり `latest-mac.yml` だけ。S3（N+2）で付け直しをやめるときは、`mergeMacReleases` に `bridge` を渡す所と、`latest-mac.yml` の検査を外す
+- feed のファイル名は 1 か所: `desktop/mac-feeds.cjs` の `macFeedNames(channel)`（アプリも公開のスクリプトも、ほかの場所に名前を書き写さない。α の配布の仕組み `desktop/release-channel.cjs` の `feedName`（mac は `identity` が `old` なら旧 id の feed、`new` なら新 id の feed）・`feedFile`・`newIdFeedFile`・`allFeedFiles` も、mac の名前は `macFeedNames(builderChannel(種類))` から決める。種類と channel の対応は、β・安定版が既定の channel（`latest`）、α が `alpha`。`tests/unit/mac-feed-channels.mjs` が書き写しを検査する）。channel は既定が `latest`（beta の版もここ）。名前は、既定が `pleiad-mac.yml`・`latest-mac.yml`、ほかの channel（alpha など）が `pleiad-<channel>-mac.yml`・`<channel>-mac.yml`（channel は英小文字と数字だけ。`pleiad` は使えない）。channel を足すときは、呼び出し側に `channel` を渡すだけでよい（`mergeMacReleases` の第 5 引数・環境変数 `MAC_UPDATE_CHANNEL`・`prepareUpdateCheck` の `channel`）。公開前後の検査（`release-artifacts`・`release-feed`）は、配布物にある feed を channel ごとに見て、版の種類が持つ名前以外（別の種類の旧 id・新 id の feed）が載っていれば止める。α の版は `alpha.yml`・`alpha-mac.yml`（N のまま）・`pleiad-alpha-mac.yml` を載せ、`latest*.yml`・`pleiad-mac.yml` は載せない。β・安定版の Release に `alpha*.yml`・`pleiad-alpha-mac.yml` は載せない
+- 旧 id の feed（`latest-mac.yml`・`<channel>-mac.yml`）は、どの channel でも版 N のまま。新 id の版・`bundleId`・新 id の zip を載せない。`assertFrozenOldFeed` が、付け直し・公開前・公開後の 3 か所で同じ決まりを確かめる。版 N は既定の channel だけで公開されたので、N の zip の取り元は N の `latest-mac.yml`、置き先の名前だけが channel の旧 id の feed になる
+- 旧 id のまま α を入れている人: 橋（`desktop/mac-bridge.cjs` の `offerFor`）は「配布先の版が今の版より新しい」ときだけ入る（`semver.gt`）。α の番号は β・安定版より新しい（`X.Y.(Z+1)-alpha.N`）ので、新 id の β・安定版が今の α より古ければ橋は断り、版を下げる入れ替えをしない。新 id の α の入口は `pleiad-alpha-mac.yml`（`prepareUpdateCheck` / `fetchBridgeFeed` の `channel: 'alpha'`）。橋の取り口も、`updater.channel` が `alpha` のときは `alpha-v` のタグを候補に入れ（`check` の `alpha` 引数 → `bridgeFeed(allowPrerelease, { alpha })` → `fetchBridgeFeed`）、選んだ Release の種類の新 id の feed（β・安定版は `pleiad-mac.yml`、α は `pleiad-alpha-mac.yml`）を取る。α を受け取らない人には α の Release を見せない
+- 起動の流れ（`desktop/main.cjs` の呼び出しは小さな関数に分けてある）:
+  1. `applyMacIdentity`（`desktop/mac-migration.cjs`。import 直後）: mac・配布版・新 id・`--pleiad-legacy-secrets` でないときだけ、`app.setName('Pleiad')`（safeStorage の鍵束の項目が `Pleiad Safe Storage` になる）にし、`desktop/identity-move.cjs` の `moveUserData` で userData を `<appData>/agent-host` → `<appData>/Pleiad` へ移す。旧い版が動いていれば（`old-alive`）何も動かさず終わる（旧い版に 2 つ目の起動が届く）。データの置き場（`~/.agent-host`）は動かさない。通し試験のビルド（`pkg.migtest`）は何もしない
+  2. `settleMacSecrets` → `migrateSecretKeys`（起動の `boot()` の中、秘密を読む前）: 旧い鍵（`agent-host Safe Storage`）で暗号化された秘密を、新しい鍵で書き直す（下の「秘密の書き直し」）
+  3. `followUpMacMigration`（i18n の初期化の後）: 入れ直しになったときの案内（`guideRelogin`）と、片付け（`settleMacCleanup` → `cleanupOldIdentity`）。片付けは 1 回だけ（`<userData>/mac-identity-cleanup.json`）で、旧 id の `Caches/jp.ply.desktop`・`Caches/jp.ply.desktop.ShipIt`・`Preferences/jp.ply.desktop.plist`・旧い更新の保存先 `Caches/agent-host-updater`（今の保存先と同じでないときだけ）を消し、`tccutil reset ScreenCapture`・`Accessibility`・`Microphone`（旧 id。失敗は無視）を呼ぶ。走った起動だけ、画面収録・アクセシビリティ・マイクの許可し直しの案内を出し、設定（画面収録）を開く
+- 秘密の書き直し（`migrateSecretKeys`）: 対象は `enc: 'safeStorage'` の項目を持つ秘密のファイル（データの置き場と userData の `remote-hosts`。`DATA_SECRET_FILES`・`USER_DATA_SECRET_FILES`）。書き直したファイルには `sealedBy: 'Pleiad'` を付け、元のファイルは `<ファイル>.legacy-key.bak` に 1 つだけ残す（書くのは一時ファイル + rename・モード 0600・ファイルごとのロック）。新しい鍵で開ける暗号文と `sealedBy` つきのファイルは送らない
+  - 道 1（主）: `legacy-app` の旧い版を `--pleiad-legacy-secrets` の子として起こし、暗号文を標準入力で渡して平文を標準出力で受ける（平文はディスクに書かない。確認の窓は出ない見込み）。子は N の関所（上の `--pleiad-legacy-secrets`）が、新しい id の親だけに答える。受けた平文が JSON として読めない項目は書き直さない
+  - 道 2（落ちどころ 1）: 写しが無い・子が断った・子を起こせない・答えが空のときは、旧い鍵束の項目を `/usr/bin/security find-generic-password -w -s "agent-host Safe Storage"` で直接読み（`readOldKeychainPassword`。確認の窓が 1 回出る）、Chromium の os_crypt の mac の形（PBKDF2-HMAC-SHA1・塩 `saltysalt`・1003 回・16 バイト・AES-128-CBC・IV は空白 16 個・`v10` の接頭辞）で復号する（`decryptWithKeychainPassword`）。旧い鍵束の項目は読むだけで、消さない
+  - 道 3（落ちどころ 2）: 子が時間切れなら、印を付けずに次の起動でやり直す（`MAX_ATTEMPTS` = 3 回まで）。上限を越えた・それでも開けないときは、ファイルを触らず `.bak` を残して「入れ直し（relogin）」で終える（Plus のログイン・API キー・MCP の秘密は入れ直し。案内が出る）。印は `<userData>/secret-key-migration.json`
+  - 「全部開けた」かどうかは件数でなく、移行待ちの暗号文ごとに見る。子が一部しか開けなかったときは、開けなかった分だけ鍵束の直読み（道 2）で開ける。それでも残るときは、開けた分だけ書き直し（新しい鍵に替える）、**残りがあるファイルには `sealedBy` を付けず**、印（`secret-key-migration.json`）は `done: false`・`reason: 'partial'`・`partial: { remaining, of }`（開けなかった暗号文の数と全体の数。値は含めない）にして `legacy-app` を消さず、次の起動で残りだけをやり直す（結果の `status` は `partial`。案内は「一部だけ引き継いだ」と数を伝える）。上限（`MAX_ATTEMPTS`）で打ち切ったときは「入れ直し」で終え、印に `partial` を残し、案内は「何度試しても移せなかった数」を伝える
+  - 書き直しが済んだら（入れ直しで終えるときも）、直ちに `legacy-app` を消す（入口を閉じる）。残りが続く間（再試行中）は消さない
+  - 平文について: 書き直しの間、秘密は子の答えと鍵束の復号の結果としてメモリに平文で短く置かれる（ディスクには書かない・ログにも出さない・書き直したら表ごと捨てる）。そのため、その間にこのアプリが落ちて OS がクラッシュダンプを作ると、ダンプに秘密が入りうる（ダンプは手元の PC に残るだけで、こちらからは送らない）。再起動すれば残りをやり直し、ダンプは利用者が消せる
+- 実機で確かめること（計画 §6.2 B・C）: 下の「実機での確かめ（N+1）」
+
+#### 実機での確かめ（N+1。計画 §6.2 B・C）
+
+- B（旧 id の版から更新）: N（`legacy-app` つき）→ N+1 の最初の起動で、(1) `Pleiad Safe Storage` の項目ができる (2) 秘密のファイルが `sealedBy: 'Pleiad'` になり、Plus のログイン・API キー・MCP の秘密が読める (3) 鍵束の確認の窓が出ない（出れば子の道が外れて道 2 に落ちている）(4) `legacy-app` が消える (5) 旧い鍵束の項目 `agent-host Safe Storage` が残る (6) `~/Library/Caches/jp.ply.desktop*`・`Preferences/jp.ply.desktop.plist` が消え、許可し直しの案内が 1 回だけ出る
+- C（失敗の道）: `legacy-app` を消して起動 → 鍵束の確認の窓（道 2）が出て、「常に許可」で書き直される。窓を断る・パスワードを間違えると、入れ直しの案内が出て `.bak` が残る
+- 通し試験（`scripts/mac-migtest/`）に「N → N+1 で秘密が書き直され `legacy-app` が消える」の項目は入れていない: 試験用の 2 つの版は同じ鍵束の項目名を共有する作りで、旧い鍵と新しい鍵の差が再現できない。また通し試験のビルドは `applyMacIdentity` を意図して無効にしている（本物のデータへ触れないため）。書き直しの各道・片付けは `tests/unit/mac-migration.mjs` が、`Pleiad Safe Storage` の項目・確認の窓の有無は実機が確かめる
+
+#### 変更の記録（リリースノート）に書く、利用者への一度だけのお願い（mac）
+
+- アップデート（N → N+1）の最初の起動で、画面収録とアクセシビリティを許可し直してください（画面操作を使う人）。通話を使う人はマイクも。案内の窓が設定を開きます。bundle id が変わったため、以前の許可は引き継がれません
+- アプリの持ち主が管理者（root）の場合は、自動では入れ替えません（管理者のパスワードも聞きません）。一度だけ、配布ページから DMG で入れ直す案内が出ます
+- まれに、キーチェーンの確認の窓が出ます。「常に許可」を選んで、ログインのパスワードを入れてください。断る・失敗すると、Plus のログイン・API キー・MCP の秘密は入れ直しになります
+- 通知の許可は、最初の通知のときに OS が聞きます
+- 入れ替えに失敗したときは、DMG から入れ直してください（案内が出ます）。N より前の版から N+2 以降へ直接は上がれません（DMG から入れ直し）
 
 ## 同梱する CLI
 
@@ -427,8 +498,8 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 同じリポジトリ（`OzEngineJP/pleiad`）の Releases に、タグ `alpha-vX.Y.Z-alpha.N` の Pre-release として出す。α の Release に載せるフィードは `alpha.yml`・`alpha-mac.yml` だけで、`latest*.yml` は載せない（β・安定版の Release にも `alpha*.yml` を載せない）。
 - **別のリポジトリにしない。** 導入済みのアプリの配布先（`app-update.yml`）はこのリポジトリに焼き込まれている。α の利用者は α より新しい β・安定版も受け取るので、配布先を分けると 2 か所を見る作りが要る。Environment `release` の秘密・Variables・immutable releases の設定もそのまま使える（足した GitHub の設定は、下の「出す前の確かめ」の ruleset だけ）。
 - **タグの頭を `v` にしない。** 今までに出した版の選び方（`NewestReleaseProvider`。先行版を受け取る人）は、タグから `v` を外して semver で読めるものだけを候補にする。`alpha-v…` は読めないので、古い版を直さなくても候補に入らない。`v0.49.1-alpha.1` にすると、`0.49.0-beta.4` を入れた β の利用者に「一番新しい先行版」として届いてしまう。安定版の利用者は `/releases/latest`（Latest）だけを見るので、Pre-release の α は届かない。
-- **フィードの名前を分ける。** 何かの間違いで α の Release が選ばれても、`latest*.yml` が無いので入れられずに失敗する（入れない側に倒れる）。名前は `desktop/release-channel.cjs` の `feedName` の 1 か所で決め、ビルドの設定（`electron-builder.release.cjs` の `channel`）・artifact の照合・mac のまとめ・公開の確かめが同じ関数を使う。#134 の N+1（新しい製品 id）で mac のフィードの名前を変えるときも、ここに足す（古い製品 id の版が読むフィードに α を載せない）。
-- **選び方。** 新しい版の選び方（`desktop/update-auth.cjs`）は、`updater.channel` が `alpha` で先行版も受け取るときだけ `alpha-v` のタグを候補に入れ、選んだ Release の種類からフィードの名前を決める。`v` のタグに α の版があっても（出し間違い）、誰にも選ばせない。mac の橋の入口（`pleiad-mac.yml`）は α の Release を見ない。
+- **フィードの名前を分ける。** 何かの間違いで α の Release が選ばれても、`latest*.yml` が無いので入れられずに失敗する（入れない側に倒れる）。名前は `desktop/release-channel.cjs` の `feedName` の 1 か所で決め、ビルドの設定（`electron-builder.release.cjs` の `channel`）・artifact の照合・mac のまとめ・公開の確かめが同じ関数を使う。#134 の N+1（新しい製品 id）では、mac の名前を `desktop/mac-feeds.cjs` の `macFeedNames` から決める（旧 id: α は `alpha-mac.yml`・β・安定版は `latest-mac.yml`。新 id: α は `pleiad-alpha-mac.yml`・β・安定版は `pleiad-mac.yml`）。古い製品 id の `latest-mac.yml` に α も新 id の版も載せない（N より後の版では旧 id の feed は N のまま）。
+- **選び方。** 新しい版の選び方（`desktop/update-auth.cjs`）は、`updater.channel` が `alpha` で先行版も受け取るときだけ `alpha-v` のタグを候補に入れ、選んだ Release の種類からフィードの名前を決める。`v` のタグに α の版があっても（出し間違い）、誰にも選ばせない。mac の橋の入口は、α を受け取る人にだけ α の Release の `pleiad-alpha-mac.yml` を見せ、そうでなければ `alpha-v` のタグを選ばない。
 
 ### 番号
 

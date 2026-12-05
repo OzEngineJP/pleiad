@@ -248,11 +248,15 @@ do_main() {
     sleep 1
   done
 
+  admin_stop=
   if needs_admin "$target" "$user"; then
     # Never elevate. main normally refuses this target before downloading; this is only the last-minute guard.
     # It runs before anything is touched: nothing is prepared or removed for a swap that will not happen.
+    # The marker says "admin" (not "swap"): the next start shows the DMG guidance for administrator targets,
+    # not the "the update failed and was rolled back" message, because nothing was tried.
     err="administrator privileges are required"
     status=11
+    admin_stop=1
   else
     # Prepare the legacy folder and clear the previous old version here, with the user's own privileges
     if ! { mkdir -p "$legacy" && chmod 700 "$legacy" && rm -rf "$legacy/$APP_NAME"; } 2>/dev/null; then
@@ -272,7 +276,8 @@ do_main() {
     case "$err" in
       *"(-128)"*) step=cancelled ;;
       *)
-        if [ ! -e "$target" ]; then step=restore
+        if [ -n "$admin_stop" ]; then step=admin
+        elif [ ! -e "$target" ]; then step=restore
         elif [ "$status" -eq 10 ]; then step=verify
         else step=swap
         fi

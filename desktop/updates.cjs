@@ -137,7 +137,7 @@ class Updates extends EventEmitter {
           try {
             const prepared = await this.prepareCheck();
             this.authenticated = prepared?.authenticated === true;
-            const found = this.bridge ? await this.bridge.check(prepared, { allowPrerelease: this.updater.allowPrerelease === true }) : null;
+            const found = this.bridge ? await this.bridge.check(prepared, { allowPrerelease: this.updater.allowPrerelease === true, alpha: this.updater.channel === 'alpha' }) : null;
             const offer = found?.blocked ? null : found;
             // 橋が別の製品 id の版を見つけたが、入れ先に管理者権限が要る: 入れ替えもダウンロードもせず、DMG の案内を状態に出して止める。
             // electron-updater には確認させない（latest-mac.yml が N+1 を指す運用でも、Squirrel.Mac に id の違う版を渡さない）。
