@@ -348,6 +348,16 @@ export default async function(t) {
       failDownload = null; bridgeDownloads = 0;
       await auto.command('check');
       t.ok('With automatic download on, the bridge version is downloaded after the check', auto.snapshot().phase === 'downloaded' && auto.bridged === true && bridgeDownloads === 1);
+
+      // 橋が N+1 を見つけて止まった（管理者が要る入れ先）: electron-updater に確認させない・zip を取らない・案内の文面を残す
+      const stopUpdater = new FakeUpdater(); bridgeDownloads = 0; failDownload = null;
+      const guidanceUrl = 'https://github.com/example/releases/releases/latest';
+      const stopped = new Updates({ updater: stopUpdater, version: '0.2.0', file: path.join(dir, 'bridge-stop.json'), enabled: true, install: async () => {}, bridge: { ...fakeBridge, check: async () => ({ blocked: true, reason: 'admin', version: '0.9.0', guidanceUrl, guided: false }) } });
+      await stopped.command('check');
+      t.ok('A blocked bridge check never calls electron-updater and never downloads', stopUpdater.checks === 0 && stopUpdater.downloads === 0 && bridgeDownloads === 0 && stopped.bridged === false);
+      t.ok('A blocked bridge check leaves the admin DMG guidance as the error, with the version and link', stopped.snapshot().phase === 'error' && stopped.snapshot().target === '0.9.0' && stopped.snapshot().error === tr('update.bridgeAdmin', { version: '0.9.0', url: guidanceUrl }));
+      await stopped.command('check');
+      t.ok('A recheck stays blocked without falling to electron-updater', stopped.snapshot().phase === 'error' && stopUpdater.checks === 0);
     }
     const corruptUpdater = new FakeUpdater();
     corruptUpdater.downloadUpdate = async () => {

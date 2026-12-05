@@ -255,6 +255,28 @@ export default async function (t) {
       t.ok('印を読んで消す（案内は 1 回だけ）', m?.step === 'swap' && m.version === '2.0.0' && !fs.existsSync(file) && bridge.takeFailureMarker({ file }) === null);
       fs.writeFileSync(file, '{broken');
       t.ok('壊れた印でも案内は出す（unknown）', bridge.takeFailureMarker({ file })?.step === 'unknown' && !fs.existsSync(file));
+      // 印を <supportDir> の直下に置いていた旧い版の場所（legacyFile）: 読んで消す。新しい場所の印があればそちらを使い、両方消す
+      const oldFile = path.join(dir, 'old-place', 'bridge-failed.json'); fs.mkdirSync(path.dirname(oldFile), { recursive: true });
+      fs.writeFileSync(oldFile, JSON.stringify({ at: 'a', step: 'verify', version: '1.0.0' }));
+      const fromOld = bridge.takeFailureMarker({ file, legacyFile: oldFile });
+      t.ok('新しい場所に無ければ旧い場所の印を読み、消す', fromOld?.step === 'verify' && fromOld.version === '1.0.0' && !fs.existsSync(oldFile));
+      fs.writeFileSync(oldFile, JSON.stringify({ at: 'a', step: 'verify', version: '1.0.0' })); fs.writeFileSync(file, JSON.stringify({ at: 'b', step: 'swap', version: '2.0.0' }));
+      const both = bridge.takeFailureMarker({ file, legacyFile: oldFile });
+      t.ok('両方にあれば新しい場所の印を使い、両方消す（案内は 1 回）', both?.step === 'swap' && !fs.existsSync(oldFile) && !fs.existsSync(file) && bridge.takeFailureMarker({ file, legacyFile: oldFile }) === null);
+    }
+
+    // ---- 案内の印（DMG の案内を出した版）
+    {
+      const dir = fresh('guidance'); const file = path.join(dir, 'bridge', bridge.ADMIN_GUIDANCE_FILE); const legacyFile = path.join(dir, bridge.ADMIN_GUIDANCE_FILE);
+      t.ok('印が無ければ null', bridge.readAdminGuidance({ file, legacyFile, version: '2.0.0' }) === null);
+      bridge.writeAdminGuidance({ file, version: '2.0.0', at: 'now' });
+      t.ok('書いた版は読め、別の版は null（版ごとに 1 回）', bridge.readAdminGuidance({ file, legacyFile, version: '2.0.0' })?.version === '2.0.0' && bridge.readAdminGuidance({ file, legacyFile, version: '2.0.1' }) === null);
+      fs.rmSync(file); fs.writeFileSync(legacyFile, JSON.stringify({ version: '2.0.0', at: 'old' }));
+      t.ok('旧い場所（直下）の印は読んで消し、新しい場所へ写す', bridge.readAdminGuidance({ file, legacyFile, version: '2.0.0' })?.at === 'old' && !fs.existsSync(legacyFile) && bridge.readAdminGuidance({ file, version: '2.0.0' })?.at === 'old');
+      fs.rmSync(file); fs.writeFileSync(legacyFile, JSON.stringify({ version: '1.0.0', at: 'old' }));
+      t.ok('旧い場所の印が別の版でも消す（残さない）', bridge.readAdminGuidance({ file, legacyFile, version: '2.0.0' }) === null && !fs.existsSync(legacyFile));
+      fs.writeFileSync(file, '{broken');
+      t.ok('壊れた印は null（案内を出し直す）', bridge.readAdminGuidance({ file, legacyFile, version: '2.0.0' }) === null);
     }
 
     // ---- createMacBridge（main が持つ形）
@@ -277,7 +299,7 @@ export default async function (t) {
       const already = bridge.createMacBridge({ pkg, version: '1.9.0', appPath: makeApp(path.join(root, 'New', 'Applications', 'Pleiad.app'), { id: TEST_ID, version: '1.9.0' }), supportDir, feedFile, platform: 'darwin', arch: 'arm64', home: path.join(root, 'New') });
       t.ok('すでに新しい id の版は無効（橋は要らない。配布先の API も呼ばない）', already.enabled === false && await already.check({ bridgeFeed: async () => { throw new Error('must not call'); } }) === null);
       const b = make();
-      t.ok('作業場所・旧い版の置き場・印は <supportDir> の中（identity-move が中途半端と見なさない名前）', b.workDir === path.join(supportDir, 'bridge') && b.legacyDir === path.join(supportDir, 'legacy-app') && bridge.BRIDGE_ENTRIES.includes('bridge') && bridge.BRIDGE_ENTRIES.includes('legacy-app'));
+      t.ok('作業場所・旧い版の置き場・印は <supportDir> の中（identity-move が中途半端と見なさない名前）', b.workDir === path.join(supportDir, 'bridge', 'stage') && b.markerFile === path.join(supportDir, 'bridge', bridge.MARKER_FILE) && b.guidanceFile === path.join(supportDir, 'bridge', bridge.ADMIN_GUIDANCE_FILE) && b.legacyDir === path.join(supportDir, 'legacy-app') && bridge.BRIDGE_ENTRIES.includes('bridge') && bridge.BRIDGE_ENTRIES.includes('legacy-app'));
       t.ok('案内の URL は配布先の Releases', b.guidanceUrl() === 'https://github.com/example/releases/releases/latest');
 
       // check: feed が無い・別の id・取れない → null（今までどおり）
@@ -288,8 +310,48 @@ export default async function (t) {
       const adminCalls = []; const guided = [];
       const admin = make({ uid: ownUid + 1, fetchFn: fakeFetch({}, adminCalls), onAdminGuidance: info => guided.push(info) });
       t.ok('入れ先の判定: 利用者の持ち物なら管理者は要らず、持ち主が違えば要る', bridge.targetNeedsAdmin({ target: appPath, uid: ownUid }) === false && bridge.targetNeedsAdmin({ target: appPath, uid: ownUid + 1 }) === true);
-      t.ok('管理者が要る入れ先: check は offer を返さず、同じ版の DMG 案内は 1 回だけ', await admin.check(feedOf(feedText())) === null && admin.blocked?.reason === 'admin' && guided.length === 1 && guided[0].version === '2.0.0' && await admin.check(feedOf(feedText())) === null && guided.length === 1 && fs.existsSync(path.join(supportDir, bridge.ADMIN_GUIDANCE_FILE)));
-      t.ok('案内済みでも、入れ先が利用者の持ち物に戻れば offer に進める', (await make().check(feedOf(feedText())))?.version === '2.0.0');
+      const stopped = await admin.check(feedOf(feedText()));
+      t.ok('管理者が要る入れ先: check は null ではなく { blocked: true } を返す（electron-updater に確認させない）', stopped?.blocked === true && stopped.reason === 'admin' && stopped.version === '2.0.0' && stopped.guidanceUrl === admin.guidanceUrl() && admin.blocked?.reason === 'admin');
+      t.ok('同じ版の DMG 案内は 1 回だけ。印は <supportDir>/bridge の中（直下に置かない）', guided.length === 1 && guided[0].version === '2.0.0' && (await admin.check(feedOf(feedText())))?.blocked === true && guided.length === 1
+        && fs.existsSync(path.join(supportDir, 'bridge', bridge.ADMIN_GUIDANCE_FILE)) && !fs.existsSync(path.join(supportDir, bridge.ADMIN_GUIDANCE_FILE)));
+      t.ok('案内済みでも、入れ先が利用者の持ち物に戻れば offer に進める', (await make().check(feedOf(feedText())))?.version === '2.0.0' && (await make().check(feedOf(feedText())))?.blocked === undefined);
+      {
+        // 旧い版が <supportDir> の直下に書いた案内の印は、読んで消す（案内は繰り返さない）
+        const legacyDirGuide = path.join(supportDir, bridge.ADMIN_GUIDANCE_FILE);
+        fs.rmSync(path.join(supportDir, 'bridge', bridge.ADMIN_GUIDANCE_FILE), { force: true });
+        fs.writeFileSync(legacyDirGuide, JSON.stringify({ version: '2.0.0', at: '2026-01-01T00:00:00Z' }));
+        const heard = [];
+        const migrated = make({ uid: ownUid + 1, onAdminGuidance: info => heard.push(info) });
+        t.ok('直下の古い案内の印を読む: 案内は出し直さず、印は新しい場所へ移る', (await migrated.check(feedOf(feedText())))?.blocked === true && heard.length === 0
+          && !fs.existsSync(legacyDirGuide) && fs.existsSync(path.join(supportDir, 'bridge', bridge.ADMIN_GUIDANCE_FILE)));
+      }
+      {
+        // 軽い確かめと全件の走査: check（30 分ごと）は入れ先の書ける・持ち主だけ。全件は download の前に版ごとに 1 回
+        const heavyHome = path.join(root, 'Heavy'); const heavyApp = makeApp(path.join(heavyHome, 'Applications', 'Pleiad.app'), { id: OLD_ID, version: '1.9.0' });
+        fs.writeFileSync(path.join(heavyApp, 'Contents', 'foreign'), 'x');
+        const lstats = [];
+        const spyFs = { ...fs, lstatSync: (p, ...rest) => { lstats.push(String(p)); const s = fs.lstatSync(p, ...rest); return String(p).endsWith('foreign') ? { uid: s.uid + 1, isDirectory: () => false, isSymbolicLink: () => false } : s; } };
+        const heavyCalls = []; const heavyGuided = [];
+        const heavy = make({ appPath: heavyApp, home: heavyHome, supportDir: path.join(root, 'support-heavy'), uid: ownUid, fs: spyFs, fetchFn: fakeFetch({}, heavyCalls), onAdminGuidance: info => heavyGuided.push(info) });
+        const o1 = await heavy.check(feedOf(feedText())); await heavy.check(feedOf(feedText())); await heavy.check(feedOf(feedText()));
+        t.ok('check は軽い確かめだけ（1 回につき app 本体の lstat 1 回・全件は見ない）。持ち主が自分なら offer を返す', o1?.version === '2.0.0' && o1.blocked === undefined && lstats.length === 3 && lstats.every(p => p === heavyApp) && heavyGuided.length === 0);
+        const heavyBlocked = await heavy.download(o1).then(() => null, e => e);
+        const afterScan = lstats.length;
+        t.ok('download の前に全件を 1 回見て、中に他人の持ち物があれば zip を取らず bridgeStep=admin で止まる・案内を 1 回出す', heavyBlocked?.bridgeStep === 'admin' && heavyBlocked.version === '2.0.0' && heavyCalls.length === 0 && afterScan > 3 && heavyGuided.length === 1);
+        const again2 = await heavy.check(feedOf(feedText()));
+        await heavy.download(o1).catch(() => {});
+        t.ok('全件の結果は版ごとに持つ: 次の check・download は全件を見直さず、案内も繰り返さない。check は { blocked: true }', again2?.blocked === true && lstats.length === afterScan && heavyGuided.length === 1);
+        // 全件を見て問題なければ、次の download は軽い確かめ（1 回の lstat）だけ
+        const cleanLstats = [];
+        const cleanFs = { ...fs, lstatSync: (p, ...rest) => { cleanLstats.push(String(p)); return fs.lstatSync(p, ...rest); } };
+        const cleanZip = Buffer.from('clean-zip'); const cleanUrl = 'https://github.com/example/releases/download/v2.0.0/Pleiad-2.0.0-arm64-mac.zip';
+        const cleanOffer = { version: '2.0.0', bundleId: TEST_ID, url: cleanUrl, sha512: sha512(cleanZip), size: cleanZip.length, name: 'x.zip' };
+        const clean = make({ uid: ownUid, fs: cleanFs, run: fakeRun().run, fetchFn: fakeFetch({ [cleanUrl]: cleanZip }) });
+        await clean.download(cleanOffer);
+        const afterFirst = cleanLstats.filter(p => p.startsWith(appPath)).length;
+        await clean.download(cleanOffer);
+        t.ok('問題なしの結果も版ごとに持つ: 2 回目の download で app 本体の外側を見直さない（増えるのは軽い確かめの 1 回）', afterFirst > 1 && cleanLstats.filter(p => p.startsWith(appPath)).length === afterFirst + 1);
+      }
       t.ok('feed の取得が投げても null（確認を止めない）', await b.check({ bridgeFeed: async () => { throw new Error('boom'); } }) === null);
       t.ok('無効な橋は feed を見ない', await make({ platform: 'win32' }).check({ bridgeFeed: async () => { throw new Error('must not call'); } }) === null);
 
@@ -514,15 +576,15 @@ export default async function (t) {
         // PlistBuddy の身代わり: Info.plist の CFBundleShortVersionString を返す（macOS 以外には PlistBuddy が無い）
         fs.writeFileSync(path.join(bin, 'PlistBuddy'), sh(['sed -nE \'s:.*<key>CFBundleShortVersionString</key><string>([^<]*)</string>.*:\\1:p\' "$3"']), { mode: 0o755 });
         const dead = spawnSync(process.execPath, ['-e', '0']).pid;
-        return { root, apps, support, legacyDir, record, stagedApp, targetApp, work, bin, log, tools, dead, marker: path.join(support, 'bridge-failed.json') };
+        return { root, apps, support, legacyDir, record, stagedApp, targetApp, work, bin, log, tools, dead, marker: path.join(support, 'bridge', 'bridge-failed.json') };
       };
       const mainArgs = (s, { pid = s.dead, req = REQ, version = '2.0.0' } = {}) => ['-c', body, 'sh', 'main', String(pid), s.stagedApp, s.targetApp, s.legacyDir, s.marker, s.record, user, version, req, s.work];
       const envOf = (s, env = {}) => ({ ...process.env, PATH: `${s.bin}:${process.env.PATH}`, PLEIAD_BRIDGE_BODY: body, PLEIAD_BRIDGE_PATH: s.bin, PLEIAD_BRIDGE_HOME: s.root,
         PLEIAD_BRIDGE_CODESIGN: path.join(s.bin, 'codesign'), PLEIAD_BRIDGE_SPCTL: path.join(s.bin, 'spctl'), PLEIAD_BRIDGE_PLISTBUDDY: path.join(s.bin, 'PlistBuddy'), BRIDGE_TEST_APPS: s.apps, BRIDGE_TEST_ROOT_DIR: s.apps, ...env });
       const runMain = (s, { env = {}, pid, version } = {}) => spawnSync('/bin/sh', mainArgs(s, { pid, version }), { encoding: 'utf8', env: envOf(s, env), timeout: 60_000 });
-      const runMainAsync = (s, { elevate = 'none', env = {}, pid } = {}) => new Promise((resolve) => {
+      const runMainAsync = (s, { env = {}, pid } = {}) => new Promise((resolve) => {
         const started = Date.now(); let stdout = '';
-        const child = spawn('/bin/sh', mainArgs(s, { elevate, pid }), { env: envOf(s, env), stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn('/bin/sh', mainArgs(s, { pid }), { env: envOf(s, env), stdio: ['ignore', 'pipe', 'pipe'] });
         child.stdout.on('data', c => { stdout += c; }); child.stderr.on('data', () => {});
         child.on('close', (status) => resolve({ status, stdout, elapsed: Date.now() - started }));
       });
@@ -539,15 +601,8 @@ export default async function (t) {
           ...fail.map(k => `if [ "$n" -eq ${k} ]; then exit 1; fi`),
           ...(signal ? [`if [ "$n" -eq ${signalAt} ]; then /bin/mv "$@"; kill -${signal} "$PPID"; exit 0; fi`] : []), 'exec /bin/mv "$@"']), { mode: 0o755 });
       };
-      /** 管理者権限の身代わり: 書けない場所を書けるようにして（確認に通った体）、本文を渡された引数のまま走らせる */
       // 入れ先のフォルダーを root の持ち物に見せる stat（非 root の試験では root の持ち主を作れない。/Applications の形）。環境 BRIDGE_TEST_ROOT_DIR のパスの %U だけを root にする
       const rootOwnedFolder = (s) => fs.writeFileSync(path.join(s.bin, 'stat'), sh(['if [ "$1" = -c ] && [ "$2" = %U ] && [ "$3" = "$BRIDGE_TEST_ROOT_DIR" ]; then echo root; exit 0; fi', 'exec /usr/bin/stat "$@"']), { mode: 0o755 });
-      const adminShims = (s, { rootFolder = true } = {}) => {
-        if (rootFolder) rootOwnedFolder(s);
-        fs.writeFileSync(path.join(s.bin, 'sudo'), sh(['[ "$1" = -n ] && shift', `printf '%s\\n' "$# $1 $2 $4 $5" > "${s.root}/sudo.args"`, `printf '%s' "$3" > "${s.root}/sudo.body"`, 'chmod 755 "$BRIDGE_TEST_APPS"', 'exec "$@"']), { mode: 0o755 });
-        fs.writeFileSync(path.join(s.bin, 'osascript'), sh(['while [ "$1" = -e ]; do shift 2; done', 'if [ -n "${BRIDGE_TEST_CANCEL:-}" ]; then echo "execution error: User canceled. (-128)" >&2; exit 1; fi',
-          'body=$1; shift', `printf '%s\\n' "$# $1 $4" > "${s.root}/osascript.args"`, `printf '%s' "$body" > "${s.root}/osascript.body"`, 'chmod 755 "$BRIDGE_TEST_APPS"', 'exec /bin/sh -c "$body" sh swap "$@"']), { mode: 0o755 });
-      };
 
       {
         const s = scenario('swap-ok');
@@ -656,12 +711,13 @@ export default async function (t) {
         t.ok('入れ先の名前が Pleiad.app でなければ入れ替えない（終了コード 11）', r.status === 11 && idOf(renamed) === OLD_ID && !fs.existsSync(path.join(s.legacyDir, 'Pleiad.app')));
       }
       {
-        // 管理者権限が要る（入れ先のフォルダーが書けない）: 権限の求め方が none なら、失敗として巻き戻し・旧い版を起こす
-        const s = scenario('swap-need-admin'); rootOwnedFolder(s);
+        // 管理者権限が要る（入れ先のフォルダーが書けない）: 昇格せず、何も動かさず・消さず、旧い版を起こして終わる（終了コード 11）
+        const s = scenario('swap-need-admin', { makeLegacyHolder: true }); rootOwnedFolder(s);
         fs.chmodSync(s.apps, 0o555);
         const r = runMain(s);
         fs.chmodSync(s.apps, 0o755);
-        t.ok('書けない場所で権限の求め方が none なら、失敗として旧い版のまま・印（step=swap）・旧い版を起こす', r.status !== 0 && idOf(s.targetApp) === OLD_ID && stepOf(s) === 'swap' && opened(s) === `-n ${s.targetApp}`);
+        t.ok('書けない場所なら昇格せず入れ替えない（終了コード 11・旧い版のまま・印 step=swap・旧い版を起こす）', r.status === 11 && idOf(s.targetApp) === OLD_ID && stepOf(s) === 'swap' && opened(s) === `-n ${s.targetApp}`);
+        t.ok('この判定は legacy-app の前の版を消す前に行う（入れ替えない回で、前の旧い版を失わない）', idOf(path.join(s.legacyDir, 'Pleiad.app')) === 'stale' && leftovers(s).length === 0);
       }
       {
         // 写しに setuid・setgid が付いていたら入れない（ditto は権限ビットを保つので、root の写しの chown の後も残る）。確かめの前に弾く

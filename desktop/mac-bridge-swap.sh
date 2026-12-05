@@ -84,7 +84,7 @@ has_setid() {
 }
 
 # The legacy folder (the user's) must be a real folder, its parent must not be a symlink, both must belong to the user.
-# This keeps the administrator step from writing somewhere else
+# This keeps the swap from writing somewhere else
 check_legacy() {
   l=$1; u=$2
   p=$(dirname "$l")
@@ -248,18 +248,18 @@ do_main() {
     sleep 1
   done
 
-  # Prepare the legacy folder and clear the previous old version here, with the user's own privileges (the administrator step never deletes in the user's tree)
-  if ! { mkdir -p "$legacy" && chmod 700 "$legacy" && rm -rf "$legacy/$APP_NAME"; } 2>/dev/null; then
-    write_marker "$marker" swap "$version"
-    open -n "$target" >/dev/null 2>&1 || true
-    exit 1
-  fi
-
   if needs_admin "$target" "$user"; then
     # Never elevate. main normally refuses this target before downloading; this is only the last-minute guard.
+    # It runs before anything is touched: nothing is prepared or removed for a swap that will not happen.
     err="administrator privileges are required"
     status=11
   else
+    # Prepare the legacy folder and clear the previous old version here, with the user's own privileges
+    if ! { mkdir -p "$legacy" && chmod 700 "$legacy" && rm -rf "$legacy/$APP_NAME"; } 2>/dev/null; then
+      write_marker "$marker" swap "$version"
+      open -n "$target" >/dev/null 2>&1 || true
+      exit 1
+    fi
     err=$(run_swap "$body" "$staged" "$target" "$legacy" "$user" "$req" "$version" "$work" 2>&1)
     status=$?
   fi

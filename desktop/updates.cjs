@@ -137,9 +137,19 @@ class Updates extends EventEmitter {
           try {
             const prepared = await this.prepareCheck();
             this.authenticated = prepared?.authenticated === true;
-            const offer = this.bridge ? await this.bridge.check(prepared, { allowPrerelease: this.updater.allowPrerelease === true }) : null;
+            const found = this.bridge ? await this.bridge.check(prepared, { allowPrerelease: this.updater.allowPrerelease === true }) : null;
+            const offer = found?.blocked ? null : found;
+            // 橋が別の製品 id の版を見つけたが、入れ先に管理者権限が要る: 入れ替えもダウンロードもせず、DMG の案内を状態に出して止める。
+            // electron-updater には確認させない（latest-mac.yml が N+1 を指す運用でも、Squirrel.Mac に id の違う版を渡さない）。
+            // 準備済みの橋の版があるときは、その状態を上書きしない（入れ替えの直前に、橋がもう一度止める）
+            if (found?.blocked) {
+              if (!ready) {
+                this.offer = null;
+                this.patch({ phase: 'error', target: found.version, notes: '', releases: [], progress: null, error: updateError({ bridgeStep: 'admin', version: found.version, guidanceUrl: found.guidanceUrl }, this.authenticated) });
+              }
+            }
             // 橋に入るときは electron-updater に確認させない（同じ版を二重に見つけない）。入らなければ今までどおり
-            if (offer) this.offerBridge(offer, ready);
+            else if (offer) this.offerBridge(offer, ready);
             // 準備済みの橋の版は、今回の確認で配布先が取れなくても（offer が null）手放さない。手放すと electron-updater で入れる道に落ちてしまう。
             // この間は electron-updater にも確認させない（準備済みの状態を上書きされないため）
             else if (!(ready && this.offer?.version === ready)) {

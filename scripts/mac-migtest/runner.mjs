@@ -343,7 +343,7 @@ function assertBridgeFinished(target) {
   assert(bundleId(legacyApp) === MIGTEST.oldId, 'legacy-app does not have the old id');
   assert(bundleVersion(legacyApp) === VARIANTS.old101.version, 'legacy-app is not 1.0.1');
   assert(!exists(path.join(supportDir, 'legacy-app', '.swap-in-progress.json')), 'swap record was not removed');
-  assert(!exists(path.join(supportDir, 'bridge-failed.json')), 'bridge failure marker exists');
+  assert(!exists(path.join(supportDir, 'bridge', 'bridge-failed.json')), 'bridge failure marker exists');
 }
 
 async function bridgeNow(target, reportFile) {
@@ -414,7 +414,7 @@ async function testBridgeRootOwned(extracted) {
   assert(report?.phase === 'admin-guidance' && report.guided === true, `root-owned install did not stop at the DMG guidance: ${JSON.stringify(report)}`);
   assert(bundleId(rootTarget) === MIGTEST.oldId && ownerOf(rootTarget) === 'root', 'root-owned installation changed even though it needs administrator privileges');
   assert(!exists(legacyApp), 'root-owned installation produced legacy-app');
-  assert(!exists(path.join(supportDir, 'bridge')), 'root-owned installation downloaded the zip before the guidance');
+  assert(!exists(path.join(supportDir, 'bridge', 'stage')), 'root-owned installation downloaded the zip before the guidance');
 }
 
 async function testBridgeRejectsBadInputs(extracted) {
@@ -442,7 +442,8 @@ async function testTerminatedSwapRestores(extracted) {
   run('/bin/kill', ['-TERM', pidText], { ignore: true });
   await waitFor('terminated swap rollback', () => exists(plistOf(homeTarget)) && bundleId(homeTarget) === MIGTEST.oldId);
   assert(bundleVersion(homeTarget) === VARIANTS.old101.version, 'terminated swap did not restore old 1.0.1');
-  assert(!exists(path.join(supportDir, 'bridge-failed.json')) || readJson(path.join(supportDir, 'bridge-failed.json')).step === 'swap', 'unexpected bridge failure marker');
+  const failedMarker = path.join(supportDir, 'bridge', 'bridge-failed.json');
+  assert(!exists(failedMarker) || readJson(failedMarker).step === 'swap', 'unexpected bridge failure marker');
 }
 
 // SIGKILL は入れ替えの手順が rollback を走らせられない（入れ先が消えたまま、旧い版は作業場所の old.app に残る）。
