@@ -10,7 +10,7 @@ type ProfileRef = { browser: string; dir: string };
 type Profile = ProfileRef & { name?: string };
 type Site = { origin: string; agent?: string; profile?: string; mode?: 'always' | 'ask' };
 type Prefs = {
-  confirmExternalLoads?: boolean; confirmAgentSites?: boolean; chromeAutoAllow?: boolean;
+  confirmExternalLoads?: boolean; confirmAgentSites?: boolean;
   chromeIdleCloseMinutes?: number;
   externalSitePermissions?: Site[]; agentSitePermissions?: Site[];
   chromeNewProfile?: ProfileRef; chromeProfileNotes?: (ProfileRef & { note: string })[];
@@ -65,9 +65,9 @@ function Switch({ label, checked, onChange }: { label: string; checked: boolean;
   </label>;
 }
 
-function ChromeConnection({ chrome, autoAllow, idleCloseMinutes, waiting, save, saveIdleClose, command, t }: {
-  chrome: ChromeState; autoAllow: boolean; idleCloseMinutes: number; waiting: readonly string[];
-  save: (value: boolean) => void; saveIdleClose: (minutes: number) => void;
+function ChromeConnection({ chrome, idleCloseMinutes, waiting, saveIdleClose, command, t }: {
+  chrome: ChromeState; idleCloseMinutes: number; waiting: readonly string[];
+  saveIdleClose: (minutes: number) => void;
   command: BrowserSettingsOptions['source']['command']; t: Translate;
 }) {
   const [error, setError] = useState('');
@@ -156,8 +156,6 @@ function ChromeConnection({ chrome, autoAllow, idleCloseMinutes, waiting, save, 
     </div>
     {details}
     {state !== 'unsupported' && <>
-      <Switch label={t(k + 'autoAllow.label')} checked={autoAllow} onChange={save} />
-      {note('autoAllow.note', 'browser-auto-allow-note')}
       <label className="browser-setting"><span>{t('settings.browser.agentBrowser.idleClose.label')}</span>
         <Select className="browser-idle-select" aria-label={t('settings.browser.agentBrowser.idleClose.label')}
           value={String(idleCloseMinutes)} onChange={event => saveIdleClose(Number(event.currentTarget.value))}>
@@ -305,7 +303,6 @@ export function BrowserSettings({ available, source, getAgentLabel, focusConfirm
       </>}
     </section>
     {available && chromeCapability && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting}
-      autoAllow={prefs.chromeAutoAllow !== false} save={value => save('chromeAutoAllow', value)}
       idleCloseMinutes={normalizeIdleMinutes(prefs.chromeIdleCloseMinutes)} saveIdleClose={value => save('chromeIdleCloseMinutes', value)}
       command={source.command} t={t} />}
     {showProfiles && <section className="browser-confirm-settings browser-profile-setting">

@@ -83,13 +83,12 @@ export default async function (t) {
   t.ok('危険度の内訳: human-only は承認モードの既定、既定のアカウント、bot の全体スイッチ。guarded は許可の一覧以外の「全体の構成」',
     settings.filter((s) => s.risk === 'human-only').map((s) => s.key).sort().join() === 'account,botEnabled,claudeAccount,mode'
     && settings.filter((s) => s.risk === 'guarded').map((s) => s.key).sort().join() === 'addedContext,context.default,delegationRouting,launchAtLogin,plyInstructions'
-    && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,chromeAutoAllow,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions,voice');
+    && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions,voice');
 
   // ---- Plus の同期（sync）: 全部の設定に同期するかの判断が書いてある。設定を足したらこの表にも足す
   const SYNC_TABLE = [
     ['plus', false, 'Pleiad Plus の案内を閉じた印と入口を出す印。その PC の記憶・端末ごとの印なので運ばない'],
     ['locale', true, '表示の言語。どの PC でも同じでよい'],
-    ['instructionBudget', true, '指示の量の目安の表示'],
     ['backend', true, '新しい会話の既定のエージェント。受けた PC に無いエージェントは normalize で落ちる'],
     ['botEnabled', false, 'このホストの bot・チャンネル・ルーティンの稼働を、そのホストで決める'],
     ['memoryLearnBackend', true, '記憶の学習に使うエージェント。無いエージェントは normalize で落ちる'],
@@ -101,7 +100,7 @@ export default async function (t) {
     ['shellTool', true, 'エージェントごとのシェルのツールの好み（どちらも承認モードで聞く）'],
     ['composer.historyRecall', true, '入力欄の呼び出しの好み'],
     ['composer.suggestions', true, '入力欄の候補の好み'],
-    ['compaction.auto', true, '自動の圧縮のしきい値と待ち時間'],
+    ['compaction.auto', true, '自動の圧縮の入切の好み（大きさ・待ち時間は固定）'],
     ['contextRebuild', true, '試験的な機能（区切りで記録から組み立て直す）の入切の好み'],
     ['mode', false, 'human-only（承認モードの既定）'],
     ['claudeAccount', false, 'human-only（既定のアカウント。アカウントは PC ごと）'],
@@ -110,14 +109,12 @@ export default async function (t) {
     ['worktree', false, 'フォルダーの範囲だけ（フォルダーのパスを鍵に持つ）'],
     ['notify.events', false, '前の版は notify.json の pc で運ばなかった。アカウントの範囲の同期は、同期を範囲ごとに移すときに決める'],
     ['confirmAgentSites', false, 'riskOf（関所を緩める向きがある）'],
-    ['chromeAutoAllow', false, 'riskOf（関所を緩める向きがある）'],
     ['confirmExternalLoads', false, 'riskOf（関所を緩める向きがある）'],
     ['agentSitePermissions', false, 'riskOf（関所を緩める向きがある）'],
     ['externalSitePermissions', false, 'riskOf（関所を緩める向きがある）'],
     ['chromeProfileNotes', false, 'この PC の Chrome のプロファイルに付けるメモ（機械に固有）'],
     ['chromeNewProfile', false, 'この PC の Chrome のプロファイルを指す（機械に固有）'],
     ['chromeIdleCloseMinutes', true, '使われなくなった Chrome の窓を閉じるまでの待ち時間の好み'],
-    ['childThreadRenderer', false, '子の会話のダイアログの描き方の切り替え（不具合時の逃げ道。端末ごとに決める）'],
     ['computerUse', false, 'riskOf（関所を緩める向きがある）。アプリの実行ファイルの path を含む'],
     ['voice', false, 'riskOf（費用の安全弁を緩める向きがある）'],
     ['launchAtLogin', false, 'guarded。OS のログイン項目（機械に固有）'],
@@ -154,11 +151,13 @@ export default async function (t) {
     t.ok('同じ値を書いても changed: false（記録は残さない）', again.ok && again.result.changed === false && f.log.records.length === 1);
     t.ok('値の検査（locale）は INVALID', (await registry.invoke(unbound, 'settings.set', { key: 'locale', value: 'fr' }, f.deps)).code === 'INVALID');
     t.ok('値を省くと INVALID', (await registry.invoke(unbound, 'settings.set', { key: 'locale' }, f.deps)).code === 'INVALID');
-    t.ok('null で消せる設定（instructionBudget）は消え、消せない設定（locale）は INVALID',
-      (await registry.invoke(unbound, 'settings.set', { key: 'instructionBudget', value: 8000 }, f.deps)).ok && f.prefs.instructionBudget === 8000
-      && (await registry.invoke(unbound, 'settings.set', { key: 'instructionBudget', value: null }, f.deps)).ok && !('instructionBudget' in f.prefs)
+    t.ok('null で消せる設定（chromeIdleCloseMinutes）は消え、消せない設定（locale）は INVALID',
+      (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: 30 }, f.deps)).ok && f.prefs.chromeIdleCloseMinutes === 30
+      && (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: null }, f.deps)).ok && !('chromeIdleCloseMinutes' in f.prefs)
       && (await registry.invoke(unbound, 'settings.set', { key: 'locale', value: null }, f.deps)).code === 'INVALID');
-    t.ok('範囲の検査（instructionBudget）', (await registry.invoke(unbound, 'settings.set', { key: 'instructionBudget', value: 5 }, f.deps)).code === 'INVALID');
+    t.ok('やめた設定（instructionBudget・chromeAutoAllow・childThreadRenderer）は設定の一覧になく、書こうとすると SETTING_NOT_FOUND',
+      (await Promise.all(['instructionBudget', 'chromeAutoAllow', 'childThreadRenderer'].map((key) => registry.invoke(unbound, 'settings.set', { key, value: true }, f.deps))))
+        .every((r) => r.code === 'SETTING_NOT_FOUND') && !settings.some((s) => ['instructionBudget', 'chromeAutoAllow', 'childThreadRenderer'].includes(s.key)));
     t.ok('放置した Chrome 窓の自動クローズ分数（chromeIdleCloseMinutes）: 0（無効）と 1..10080 を受け付け、null で既定（1440）に戻し、範囲外は INVALID',
       (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: 30 }, f.deps)).ok && f.prefs.chromeIdleCloseMinutes === 30
       && (await registry.invoke(unbound, 'settings.set', { key: 'chromeIdleCloseMinutes', value: 0 }, f.deps)).ok && f.prefs.chromeIdleCloseMinutes === 0

@@ -22,7 +22,6 @@ import { agentT, LOCALE_SETTINGS, t } from '../i18n.mjs';
 import { DEFAULT_COMPACTION_SETTINGS, IDLE_COMPACTION_AGENTS, normalizeCompactionSettings } from '../compaction-settings.mjs';
 import { DEFAULTS as ROUTING_DEFAULTS, normalizeSettings as normalizeRoutingSettings, migrateLegacySettings as migrateRoutingSettings, RoutingSettingsError, RETIRED_KEYS as ROUTING_RETIRED_KEYS } from '../delegation-routing.mjs';
 import { KINDS as CONTEXT_KINDS, normalizeKind as normalizeContextKind } from '../context-settings.mjs';
-import { MIN_BUDGET, MAX_BUDGET } from '../../web/instruction-amount.mjs';
 import { validBrowserPref } from '../../web/browser-confirm-policy.mjs';
 import { computerUsePrefs, validComputerUse } from '../../web/computer-prefs.mjs';
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
@@ -42,7 +41,8 @@ const same = (a, b) => stableStringify(a) === stableStringify(b);
 const invalid = (ctx, detail, human) => new OpError('INVALID', human && ctx.principal?.by === 'human' ? human : agentT(ctx.locale, 'ops.errors.INVALID', { detail }));
 
 const site = z.object({ origin: z.string(), mode: z.string().optional(), profile: z.string().optional() }).passthrough();
-// エージェントごとの行は、会話を離れた後の自動の圧縮を持つエージェント（エージェントの記述）から作る
+// エージェントごとの行は、会話を離れた後の自動の圧縮を持つエージェント（エージェントの記述）から作る。
+// 数（minTokens・delegatedHeadroom・delayMinutes）は固定の値で、答えには載せるが、書くときは前の版の画面・保存済みの値が来ても受けて捨てる
 const idleRow = z.object({ enabled: z.boolean(), delayMinutes: z.number().int() });
 const compaction = z.object({
   enabled: z.boolean(), minTokens: z.number().int(), delegatedHeadroom: z.number().int(),
@@ -83,17 +83,11 @@ const siteExample = { origin: 'https://a.example', mode: 'always', agent: 'claud
 
 const confirmRiskOf = (before, after) => (before === true && after !== true ? 'guarded' : 'write');
 const confirmExamples = [{ before: true, after: false, risk: 'guarded' }, { before: false, after: true, risk: 'write' }];
-// Pleiad が Chrome の確認に答える向き（オフ → オン）は関所を緩めるので guarded
-const autoAllowRiskOf = (before, after) => (before === false && after === true ? 'guarded' : 'write');
-const autoAllowExamples = [{ before: false, after: true, risk: 'guarded' }, { before: true, after: false, risk: 'write' }];
 
 export const settings = [
   defineSetting({ key: 'locale', summary: S('locale'), risk: 'write', riskReason: `Display language. ${WRITE_ABOUT}`, prefKeys: ['locale'],
     schema: z.enum(['auto', 'ja', 'en']), default: 'auto', read: fromPrefs('locale'),
     ...plainPref('locale', (ctx, v) => { if (!LOCALE_SETTINGS.includes(v)) throw invalid(ctx, `locale: ${v}`, t('errors.unknownLocale', { value: v })); return v; }) }),
-  defineSetting({ key: 'instructionBudget', summary: S('instructionBudget'), risk: 'write', riskReason: `The guideline shown for the instruction amount. ${WRITE_ABOUT}`,
-    schema: z.number().int().nullable(), default: null, read: fromPrefs('instructionBudget'),
-    ...plainPref('instructionBudget', (ctx, v) => { if (!(Number.isInteger(v) && v >= MIN_BUDGET && v <= MAX_BUDGET)) throw invalid(ctx, `instructionBudget: ${MIN_BUDGET}..${MAX_BUDGET}`); return v; }, { nullable: true }) }),
   defineSetting({ key: 'backend', summary: S('backend'), risk: 'write', riskReason: `The default agent for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('backend'),
     ...plainPref('backend', (ctx, v) => { if (typeof v !== 'string' || !ctx.host.hasBackend(v)) throw invalid(ctx, `backend: ${String(v).slice(0, 40)}`, t('agents.unknown')); return v; }) }),
@@ -170,12 +164,6 @@ export const settings = [
     read: async (ctx) => { const v = (await prefs(ctx)).notifyEvents; return v && typeof v === 'object' ? normalizePcSettings(v) : undefined; },
     normalize: (ctx, patch, { before }) => ({ after: normalizePcSettings(patch, normalizePcSettings(before)) }),
     write: (ctx, v) => ctx.writes.pref('notifyEvents', v) }),
-  // 子の会話のモーダルの本文の描き方（-6）。設定の画面には出さない。live は会話の本文の部品で出来事を直に描く（既定）、
-  // reread は従来どおり出来事のたびに読み直す。新しい描き方に不具合が出たときの逃げ道
-  defineSetting({ key: 'childThreadRenderer', sync: false, summary: S('childThreadRenderer'), risk: 'write', riskReason: `Only switches how the delegated-child dialog draws its body; it does not touch the conversation gates. ${WRITE_ABOUT}`,
-    prefKeys: ['childThreadRenderer'], schema: z.enum(['live', 'reread']), default: 'live', read: fromPrefs('childThreadRenderer'),
-    normalize: (ctx, v) => { if (v !== 'live' && v !== 'reread') throw invalid(ctx, 'childThreadRenderer: live | reread'); return { after: v }; },
-    write: (ctx, v) => ctx.writes.pref('childThreadRenderer', v) }),
   // Pleiad Plus の画面の記憶。ログイン時に両方へ仮想のキー plus を選んだ案内を閉じた印（plus.autoNoticeSeen）と、
   // 入口を出す印（plus.entrance。リンク pleiad://plus/enable が立てる。visibility: optin の間だけ効く）
   defineSetting({ key: 'plus', sync: false, summary: S('plus'), risk: 'write', riskReason: `Dismissed notices and the opt-in mark for Pleiad Plus. ${WRITE_ABOUT}`,
@@ -203,7 +191,7 @@ export const settings = [
   defineSetting({ key: 'worktree', sync: false, summary: S('worktree'), risk: 'write', riskReason: `Whether new conversations in a folder start in a git worktree. ${PICK_ABOUT}`,
     schema: z.boolean().nullable(), default: false, read: fromPrefs('worktree'),
     ...plainPref('worktree', (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'worktree: boolean'); return v; }, { nullable: true }) }),
-  defineSetting({ key: 'compaction.auto', summary: S('compaction.auto'), risk: 'write', riskReason: `Auto compaction threshold and delay. ${WRITE_ABOUT}`, prefKeys: ['autoCompaction'],
+  defineSetting({ key: 'compaction.auto', summary: S('compaction.auto'), risk: 'write', riskReason: `Auto compaction on or off, overall and per agent. The numbers (threshold, headroom, delay) are fixed and an old value in the input is accepted and ignored. ${WRITE_ABOUT}`, prefKeys: ['autoCompaction'],
     schema: compaction, writeSchema: compactionPatch, default: DEFAULT_COMPACTION_SETTINGS, read: (ctx) => ctx.compactionSettings?.(),
     normalize: (ctx, input, { before }) => {
       try {
@@ -221,10 +209,6 @@ export const settings = [
     riskOf: confirmRiskOf, riskExamples: confirmExamples, schema: z.boolean(), default: false, read: fromPrefs('confirmAgentSites'),
     normalize: (ctx, v) => { if (!validBrowserPref('confirmAgentSites', v)) throw invalid(ctx, 'confirmAgentSites: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.browserPref('confirmAgentSites', v) }),
-  defineSetting({ key: 'chromeAutoAllow', sync: false, summary: S('chromeAutoAllow'), risk: 'write', riskReason: 'Turning it off only brings back the manual Chrome prompt; turning it on lets Pleiad answer Chrome\'s remote debugging prompt for connections a human or a no-confirmation mode allowed, and is raised to guarded by riskOf',
-    riskOf: autoAllowRiskOf, riskExamples: autoAllowExamples, prefKeys: ['chromeAutoAllow'], schema: z.boolean(), default: true, read: fromPrefs('chromeAutoAllow'),
-    normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'chromeAutoAllow: boolean'); return { after: v }; },
-    write: (ctx, v) => ctx.writes.pref('chromeAutoAllow', v) }),
   defineSetting({ key: 'confirmExternalLoads', sync: false, summary: S('confirmExternalLoads'), risk: 'write', riskReason: `Turning the confirmation on only narrows the gate; turning it off is raised to guarded by riskOf`,
     riskOf: confirmRiskOf, riskExamples: confirmExamples, schema: z.boolean(), default: false, read: fromPrefs('confirmExternalLoads'),
     normalize: (ctx, v) => { if (!validBrowserPref('confirmExternalLoads', v)) throw invalid(ctx, 'confirmExternalLoads: boolean'); return { after: v }; },

@@ -1333,7 +1333,6 @@
       "externalSitePermissions": "Allowed sites · External resources",
       "chromeProfileNotes": "Chrome profile notes",
       "chromeNewProfile": "Chrome profile for new conversations",
-      "chromeAutoAllow": "Answer Chrome's prompt automatically",
       "chromeIdleCloseMinutes": "Close idle Chrome windows after",
       "computerUse": "Computer use",
       "delegationRouting": "Automatic delegate selection",
@@ -1865,7 +1864,6 @@
       },
       "setResident": {
         "summary": "Change the desktop app keep-running setting (keep running when the window closes, keep the PC awake).",
-        "keepRunning": "Keep running in the tray when the window closes.",
         "sleep": "When to keep the PC awake (working: while working, off: never)."
       }
     },
@@ -2328,7 +2326,6 @@
     "plus": "Shown-once state for Pleiad Plus screens (dismissed notices).",
     "voice": "Call mode settings (speech-to-text and text-to-speech models and voice, language, per-call and per-day call length limits, echo cancellation). Only the fields you pass are overlaid; a null field returns to its default. Raising the limits needs the user's approval. The OpenRouter key is not handled here.",
     "shellTool": "The shell tool each agent uses. Per agent id, native (the agent's own) or ply (only Pleiad's pleiad_shell, with the agent's own shell tool turned off). Agents that can turn theirs off have the nativeShellOff capability.",
-    "instructionBudget": "The guideline for the amount of instructions you wrote (tokens; the right panel's \"Instruction amount\"). null means the default.",
     "backend": "The default agent for new conversations.",
     "memoryLearnBackend": "Agent for automatic memory organization. Empty follows the conversation default.",
     "memoryLearnAt": "Local time for automatic memory organization (HH:MM).",
@@ -2338,7 +2335,6 @@
       "historyRecall": "Whether pressing Up at the start of the message box recalls sent messages (true / false).",
       "suggestions": "Whether a predicted next message is shown in the empty message box after a reply (true / false). Only honored by agents that can produce it (capability promptSuggestions); where Pleiad generates it after the turn, making it spends a little usage."
     },
-    "childThreadRenderer": "How the delegated-child dialog draws its body (live / reread; default live). live draws events directly; reread re-reads the whole history on every event as before. Not shown in the settings screen.",
     "model": "The default model for new conversations.",
     "effort": "The default thinking depth for new conversations.",
     "mode": "The default approval mode (only a human changes it).",
@@ -2354,7 +2350,6 @@
     "contextRebuild": "At conversation boundaries (after idle time, agent switches), hands over a handoff rebuilt from Pleiad's records instead of a summary (true / false). While on, idle auto compaction is stopped.",
     "confirmAgentSites": "Whether to confirm before the agent's browser opens a new site.",
     "confirmExternalLoads": "Whether to confirm before external loads.",
-    "chromeAutoAllow": "Whether Pleiad answers Chrome's \"Allow remote debugging?\" prompt (default true). It answers only for connections a person allowed on the card and for conversations in a no-confirmation mode. Turning it on needs the user's approval.",
     "agentSitePermissions": "Sites always allowed for the agent's browser.",
     "externalSitePermissions": "Sites always allowed for external loads.",
     "chromeProfileNotes": "Notes per Chrome profile (a list of browser, dir, note; note up to 200 characters). Hints for agents choosing a profile, also shown in the profile list.",

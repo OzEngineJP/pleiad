@@ -553,7 +553,7 @@ export default async function (t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-settings-scope-'));
   try {
     const original = {
-      locale: 'ja', backend: 'claude', model: 'fast', chromeAutoAllow: false, instructionBudget: null, someFutureKey: { keep: true },
+      locale: 'ja', backend: 'claude', model: 'fast', confirmExternalLoads: true, instructionBudget: null, someFutureKey: { keep: true },
       backends: { claude: { model: 'fast', mode: 'default' }, codex: { model: null } },
       repoDefaults: { 'D:/r': { backend: 'claude', model: 'smart', at: 5 }, 'D:/s': { backend: 'codex', mode: 'ask', worktree: true, at: 3 } },
       migrations: [DEVIN_ACP_CANDIDATES],
@@ -567,7 +567,7 @@ export default async function (t) {
       !r.first.error && sameJson(file.migrations, [DEVIN_ACP_CANDIDATES, SETTING_SCOPES])
         && sameJson(effectiveTop(file), effectiveTop({ ...original, notifyEvents: options.notifyPc })) && sameJson(composeTop(file), effectiveTop(file))
         && sameJson(file.scopes.account, { locale: 'ja', backend: 'claude', model: 'fast', notifyEvents: options.notifyPc })
-        && sameJson(file.scopes.host, { chromeAutoAllow: false, backends: original.backends })
+        && sameJson(file.scopes.host, { confirmExternalLoads: true, backends: original.backends })
         && sameJson(Object.keys(file.scopes.folders), ['D:/s', 'D:/r']) && sameJson(file.repoDefaults, original.repoDefaults) && sameJson(file.someFutureKey, { keep: true }),
       JSON.stringify(r.first));
     t.ok('起動の後の store の設定（getPrefs）はファイルと同じ・余分なファイルを作らない', sameJson(r.first.memory, file) && sameJson(r.first.files, ['prefs.json']), JSON.stringify(r.first.files));
@@ -765,7 +765,7 @@ export default async function (t) {
   await fs.mkdir(path.join(opsRoot, 'sub'));
   const start = () => {
     const base = migrated({
-      locale: 'ja', backend: 'claude', model: 'fast', chromeAutoAllow: false, delegationRouting: { avoidPercent: 50 },
+      locale: 'ja', backend: 'claude', model: 'fast', confirmExternalLoads: true, delegationRouting: { avoidPercent: 50 },
       backends: { claude: { model: 'fast', mode: 'default' } },
     }, ['locale', 'backend']);
     return fakeServer(base);
@@ -901,18 +901,18 @@ export default async function (t) {
   {
     // reset の危険度は、外した後の値でその設定の settings.set と同じ決め方（riskOf）
     const f = start();
-    const ng = await invoke(f, unbound, 'settings.reset', { key: 'chromeAutoAllow' });
-    t.ok('reset で関所を緩める向き（chromeAutoAllow がオフ → 既定のオン）は guarded: 束縛なしの agent は NEEDS_UI で、書かない',
-      ng.code === 'NEEDS_UI' && f.state.prefs.scopes.host.chromeAutoAllow === false && f.log.approvals.length === 0, JSON.stringify(ng));
-    const ask = await invoke(f, bound('ask'), 'settings.reset', { key: 'chromeAutoAllow', reason: '既定へ' });
+    const ng = await invoke(f, unbound, 'settings.reset', { key: 'confirmExternalLoads' });
+    t.ok('reset で関所を緩める向き（confirmExternalLoads がオン → 既定のオフ）は guarded: 束縛なしの agent は NEEDS_UI で、書かない',
+      ng.code === 'NEEDS_UI' && f.state.prefs.scopes.host.confirmExternalLoads === true && f.log.approvals.length === 0, JSON.stringify(ng));
+    const ask = await invoke(f, bound('ask'), 'settings.reset', { key: 'confirmExternalLoads', reason: '既定へ' });
     const req = f.log.approvals[0];
     t.ok('ask の会話は承認カード（前後と、関所を緩める印）。まだ書かない', ask.ok && ask.pending === true && req?.op === 'settings.reset'
-      && req.change.rows[0].before === 'false' && req.change.rows[0].after === 'true' && req.change.loosens === true && f.state.prefs.chromeAutoAllow === false,
+      && req.change.rows[0].before === 'true' && req.change.rows[0].after === 'false' && req.change.loosens === true && f.state.prefs.scopes.host.confirmExternalLoads === true,
       JSON.stringify([ask, req?.change]));
-    const done = await invoke(f, human, 'settings.reset', { key: 'chromeAutoAllow' });
-    const got = await invoke(f, human, 'settings.get', { key: 'chromeAutoAllow' });
-    t.ok('human は外せる。外した後は既定（true）で、出どころは default', done.ok && got.result.value === true && got.result.source === DEFAULT
-      && !Object.hasOwn(f.state.prefs.scopes.host, 'chromeAutoAllow'), JSON.stringify(got.result));
+    const done = await invoke(f, human, 'settings.reset', { key: 'confirmExternalLoads' });
+    const got = await invoke(f, human, 'settings.get', { key: 'confirmExternalLoads' });
+    t.ok('human は外せる。外した後は既定（false）で、出どころは default', done.ok && got.result.value === false && got.result.source === DEFAULT
+      && !Object.hasOwn(f.state.prefs.scopes.host, 'confirmExternalLoads'), JSON.stringify(got.result));
     const routing = await invoke(f, unbound, 'settings.reset', { key: 'delegationRouting' });
     t.ok('guarded の設定（delegationRouting）の reset は、束縛なしの agent に NEEDS_UI', routing.code === 'NEEDS_UI' && f.state.prefs.scopes.host.delegationRouting?.avoidPercent === 50, JSON.stringify(routing));
     const routingAccount = await invoke(f, bound('ask'), 'settings.reset', { key: 'delegationRouting', scope: HOST });

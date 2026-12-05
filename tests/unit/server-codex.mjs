@@ -268,7 +268,7 @@ export default async function (t) {
     t.ok('Codex の圧縮 item を開き直しても区切りが一つ残る',
       (await c.cmd('loadSession', { sessionId: sid })).compactions?.filter(e => e.phase === 'complete').length === 1);
 
-    await c.cmd('setAutoCompaction', { settings: { enabled: true, minTokens: 40000, codex: { enabled: true, delayMinutes: 25 } } });
+    await c.cmd('setAutoCompaction', { settings: { enabled: true, codex: { enabled: true } } });
     const { sessionId: hostId } = await c.cmd('newSession', { backend: 'codex', cwd: scratch, mode: 'ask' });
     const emptyFrom = c.mark();
     await c.cmd('compactConversation', { sessionId: hostId });

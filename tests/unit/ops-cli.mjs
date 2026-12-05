@@ -157,7 +157,7 @@ export default async function (t) {
     const setOk = run('settings', 'set', 'memoryLearnAt', '03:30');
     t.ok('settings set <key> <value>: 文字列の値（束縛されない CLI の write は通る）', setOk.code === 0 && /changed: true/.test(setOk.out) && (await c.cmd('prefs')).memoryLearnAt === '03:30', setOk.out + setOk.err);
     t.ok('settings set: 真偽・数は JSON として読む。同じ値は changed: false', run('settings', 'set', 'confirmAgentSites', 'true').code === 0 && (await c.cmd('prefs')).confirmAgentSites === true
-      && run('settings', 'set', 'instructionBudget', '9000').code === 0 && (await c.cmd('prefs')).instructionBudget === 9000 && /changed: false/.test(run('settings', 'set', 'instructionBudget', '9000').out));
+      && run('settings', 'set', 'chromeIdleCloseMinutes', '90').code === 0 && (await c.cmd('prefs')).chromeIdleCloseMinutes === 90 && /changed: false/.test(run('settings', 'set', 'chromeIdleCloseMinutes', '90').out));
     const loosen = run('settings', 'set', 'confirmAgentSites', 'false');
     t.ok('束縛されない CLI が関所を緩める設定（確認を切る）を変えると 4（NEEDS_UI。画面へ誘導）。値は変わらない', loosen.code === 4 && /画面/.test(loosen.err) && (await c.cmd('prefs')).confirmAgentSites === true, loosen.err);
     t.ok('settings set: 値の誤りは 2、知らないキーは 2', run('settings', 'set', 'memoryLearnAt', 'javascript:').code === 2 && run('settings', 'set', 'nothing', '1').code === 2 && run('settings', 'set', 'mode', 'auto').code === 2);
