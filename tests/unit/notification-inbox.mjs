@@ -81,18 +81,18 @@ export default async function (t) {
 
     // ---- 続いている待ち（standing。同期の鍵を待つ PC など、会話の外で人を待つもの）
     const standingRows = () => inbox.list({ filter: 'wait', limit: 100 }).items.filter((x) => x.ask === 'syncApproval');
-    const s1 = inbox.standing('syncApproval', { version: 'v1', at: clock, data: { ask: 'syncApproval', count: 2, settings: 'plus' } });
-    t.ok('standing: 未読のあなた待ちとして 1 行載る。飛び先は設定（target.settings）・件数（count）', s1 && s1.unread === true && s1.kind === 'wait' && s1.count === 2 && s1.target.settings === 'plus' && standingRows().length === 1);
+    const s1 = inbox.standing('syncApproval', { version: 'v1', at: clock, data: { ask: 'syncApproval', count: 2, settings: 'sync' } });
+    t.ok('standing: 未読のあなた待ちとして 1 行載る。飛び先は設定（target.settings）・件数（count）', s1 && s1.unread === true && s1.kind === 'wait' && s1.count === 2 && s1.target.settings === 'sync' && standingRows().length === 1);
     const unreadBefore = inbox.counts().unread;
     inbox.markRead({ ids: [s1.id] });
-    const s1b = inbox.standing('syncApproval', { version: 'v1', at: clock, data: { ask: 'syncApproval', count: 1, settings: 'plus' } });
+    const s1b = inbox.standing('syncApproval', { version: 'v1', at: clock, data: { ask: 'syncApproval', count: 1, settings: 'sync' } });
     t.ok('standing: 同じ版で件数だけ変わったら、同じ行の件数を直す（既読のまま。行は増えない）', s1b.id === s1.id && s1b.count === 1 && s1b.unread === false && standingRows().length === 1 && standingRows()[0].count === 1 && inbox.counts().unread === unreadBefore - 1);
     clock += 1000;
-    const s2 = inbox.standing('syncApproval', { version: 'v2', at: clock, data: { ask: 'syncApproval', count: 3, settings: 'plus' } });
+    const s2 = inbox.standing('syncApproval', { version: 'v2', at: clock, data: { ask: 'syncApproval', count: 3, settings: 'sync' } });
     t.ok('standing: 新しい版（新しく届いた）は、前の行を消して未読で載せ直す', s2 && s2.id !== s1.id && s2.unread === true && standingRows().length === 1 && standingRows()[0].count === 3);
     t.ok('standing: 起動時の settleAllWaiting では決着させない（承認と違い、待ちは DB の外に残っている）', (inbox.settleAllWaiting('cancelled'), standingRows()[0].resolvedAt == null) && inbox.counts().waiting === 1);
     t.ok('standing: null で行を消す', inbox.standing('syncApproval', null) === null && standingRows().length === 0 && inbox.counts().waiting === 0);
-    const old = inbox.standing('syncApproval', { version: 'v3', at: clock - NOTIFICATION_KEEP_MS - 1000, data: { ask: 'syncApproval', count: 1, settings: 'plus' } });
+    const old = inbox.standing('syncApproval', { version: 'v3', at: clock - NOTIFICATION_KEEP_MS - 1000, data: { ask: 'syncApproval', count: 1, settings: 'sync' } });
     t.ok('standing: 残す日数より古い時刻の版は、いまの時刻で載せる（すぐ消されない）', old && old.at === clock);
     inbox.standing('syncApproval', null);
 

@@ -64,6 +64,13 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       return () => <NotificationSettings source={notifications} t={t} />;
     },
   });
+  if (plus) entries.push({
+    id: 'sync', group: 'application', get label() { return t('settings.nav.sync'); },
+    loadBody: async () => {
+      const { SyncSettings } = await import('./settings/SyncSettings');
+      return () => <SyncSettings source={plus.source} t={t} />;
+    },
+  });
   if (setup) entries.push({
     id: 'setup', group: 'application', get label() { return t('settings.nav.agents'); },
     loadBody: async () => {
@@ -159,6 +166,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     const source = sources.delegation;
     entries.push({
       id: 'delegation', group: 'application', get label() { return t('settings.nav.delegation'); },
+      ...(sources.scope ? { scopes: ['account', 'host', 'folder'] as const } : {}),
       loadBody: async () => {
         const { DelegationSettings } = await import('./settings/DelegationSettings');
         return () => <DelegationSettings source={source} t={t} />;

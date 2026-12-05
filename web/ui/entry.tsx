@@ -569,12 +569,19 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
   // アカウントのメニュー（列のいちばん下の丸）の「ログイン」「ログアウト」は、設定の Pleiad Plus のボタンと同じ操作を送る
   const store = applicationStore;
   const plus = sources.plus;
-  if (!store || !plus) return () => {};
-  const actions = { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } };
-  store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
-  return () => store.setState(({ frame }) => frame.accountActions === actions
-    ? { frame: { ...frame, accountActions: undefined } }
-    : { frame });
+  // 範囲を持つ設定の項目（帯）が読み書きする口。ブラウザー版でも同じ（Plus の有無に関わらない）
+  const scope = sources.scope;
+  if (store && scope) store.setState(({ frame }) => ({ frame: { ...frame, settingsScope: scope } }));
+  const actions = plus ? { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } } : undefined;
+  if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
+  // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
+  return () => store?.setState(({ frame }) => ({
+    frame: {
+      ...frame,
+      ...(actions && frame.accountActions === actions ? { accountActions: undefined } : {}),
+      ...(scope && frame.settingsScope === scope ? { settingsScope: undefined } : {}),
+    },
+  }));
 }
 
 /**

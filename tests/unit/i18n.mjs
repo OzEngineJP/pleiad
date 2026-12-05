@@ -79,7 +79,7 @@ export default async function (t) {
     // AM の前の空白は ICU の版で違う（通常の空白か U+202F）ので、同じ Node の toLocaleString と比べる
     t.ok("en: 日時は英語の並び", ui.fmt.dateTime(at) === at.toLocaleString("en") && /^9\/23\/2026, 9:05:07\sAM$/u.test(ui.fmt.dateTime(at)), ui.fmt.dateTime(at));
     t.ok("en: 並べる", ui.fmt.list(["a", "b", "c"]) === "a, b, and c");
-    t.ok("en: 差し込み", ui.t("settings.appearance.language.current", { lang: "English" }) === "Showing in English");
+    t.ok("en: 差し込み", ui.t("settings.appearance.language.autoResolved", { lang: "English" }) === "Match OS (English)");
     t.ok("en: API キーのプロバイダーの名前と説明がそろう", ["openrouter", "openai", "anthropic", "custom"].map(providerText).join("|") === [
       "OpenRouter / openrouter.ai · many models",
       "OpenAI / api.openai.com · GPT models",

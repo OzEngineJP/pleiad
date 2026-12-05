@@ -223,10 +223,10 @@ export function mountNotificationNavigation(ports) {
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page) {
-    // 同期の通知（鍵を待つ PC の承認など）は 設定 › Pleiad Plus の面を開く
-    if (page === 'plus') {
+    // 同期の通知（鍵を待つ PC の承認など）は 設定 › 設定同期の面を開く（前の版が残した 'plus' の行も同じ面へ）
+    if (page === 'sync' || page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
-      void ports.settingsConnection.openSettings('plus', []);
+      void ports.settingsConnection.openSettings('sync', []);
       return;
     }
     // 端末の承認待ちは 設定 › リモート

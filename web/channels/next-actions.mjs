@@ -1,7 +1,7 @@
 import { createSuggestion } from '../composer/suggestion.mjs';
 import { el, icon } from '../dom.mjs';
 import { t } from '../i18n.mjs';
-import { inputPrefs } from '../input-settings.mjs';
+import { inputPrefs } from '../composer/input-prefs.mjs';
 import { announce } from '../message-actions.mjs';
 import { botIcon } from './bot-icon.mjs';
 
