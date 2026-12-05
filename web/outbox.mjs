@@ -94,12 +94,12 @@ export function createChatOutbox(ports, renderOutbox) {
     schedules = ports.createConversationSchedules({
       invoke: limitOp,
       generation: () => ports.transport.generation,
-      changed() {
+      changed(entries) {
         paintOutbox();
         ports.workComposer?.paintOutbox();
         ports.syncWorkResume();
         ports.renderSessions();
-        ports.channelsUi.schedulesChanged();
+        ports.channelsUi.schedulesChanged(entries);
       },
     });
     return { limitOp, schedules };

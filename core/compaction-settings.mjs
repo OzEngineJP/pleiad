@@ -85,6 +85,21 @@ export function delegatedCompactThreshold(window) {
     : null;
 }
 
+/** bot の安全網の余白。ターン頭の組み立て直し（minTokens）を超えたまま 1 ターンの途中で伸びたときだけ、minTokens + これで CLI が圧縮する（既定で 15 万 + 5 万 = 20 万） */
+export const BOT_COMPACT_MARGIN = 50_000;
+
+/**
+ * bot の Claude のこのターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。付けないときは null。
+ * 閾値は固定の部分に依らず minTokens + BOT_COMPACT_MARGIN。自動圧縮が全体でオフ（enabled: false）なら付けない。
+ * 組み立て直しの設定に依らず効く（OFF の人の bot も、ターンの途中で育ちすぎたら圧縮する）
+ */
+export function botCompactPlan(settings, env = process.env) {
+  if (!settings?.enabled || !Number.isInteger(settings.minTokens)) return null;
+  const threshold = Math.max(settings.minTokens + BOT_COMPACT_MARGIN, DELEGATED_TOKENS_MIN);
+  const window = delegatedCompactWindow(threshold, env);
+  return window ? { threshold: Number(window) - AUTO_COMPACT_WINDOW_MARGIN, window } : null;
+}
+
 /** 固定の部分として使ってよい値（最初のリクエストの文脈のトークン数） */
 export const validContextBase = (tokens) => Number.isInteger(tokens) && tokens > 0 && tokens < AUTO_COMPACT_WINDOW_MAX;
 

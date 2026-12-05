@@ -467,6 +467,8 @@ const SUITES = [
   './unit/child-first-message-sender.mjs',
   './unit/child-modal-watch-order.mjs',
   './unit/live-snapshot.mjs',
+  // 委譲ツール（pleiad_agents）の AI 向け戻り形: routing 要点・send・list・status・wait・delegate と画面互換
+  './unit/agent-task-replies.mjs',
   './unit/server-agent-tasks.mjs',
   // 承認が片付いた知らせ（permissionSettled）: 子と中継の複製の id ごと・中断でも・片付いた承認への答えは ALREADY_RESOLVED・画面の配線
   './unit/server-permission-settled.mjs',
@@ -1376,6 +1378,8 @@ const SUITES = [
   './unit/workspace-data.mjs',
   // この PC のページ: サインインなしの個人のワークスペース・AI の読み書き・組織の会話での拒否・Plus との移動（途中の失敗・やり直し・読むだけ）
   './unit/workspace-local-pages.mjs',
+  // 新しいページの置き場所の既定: ホストが覚える・画面と AI が同じ値を見る・別の端末からも同じ
+  './unit/default-place.mjs',
   // デスクトップ版のページ・データベース: ホストの中継で Plus を読み書きする（作成・編集・削除と元に戻す・DB の行・誤りの形・ログアウト）
   './unit/plus-workspace-pages.mjs',
   // ブラウザー版のページ・データベース: Plus のセッション + CSRF で読み書きする（組み立てはデスクトップの中継と共有）
@@ -1409,6 +1413,8 @@ const SUITES = [
   './unit/channels-composer-ui.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
+  // スレッドの入力欄の文脈メーター・自動圧縮の状態（承認済み 2026-12-05）: 複数 bot 時の選び方・状態統合・読み取り専用ビュー・配線
+  './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
   './unit/bot-page-model.mjs',
   // 作業場所の判定（web/work-place.mjs）: 中か外かのパス比較（Windows・UNC・`..`）・理由・core の pickCwd と web の「各 bot の動く場所」が同じ答え・既定のモードの選び方が core と同じ

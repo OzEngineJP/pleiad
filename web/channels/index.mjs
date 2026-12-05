@@ -52,6 +52,9 @@ import { createRoutineSheet } from './routine-sheet.mjs';
 
 export function setupChannels(services, { legacyEvents = true } = {}) {
   const host = { ...services };
+  // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
+  let scheduleEntries = [];
+  host.schedules = () => scheduleEntries;
   const controller = new AbortController();
   const { signal } = controller;
   const parts = [];
@@ -251,7 +254,12 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     /** 接続先の登録が変わった（アカウント・互換の接続先。web/client.mjs が一覧を取り直せる状態にしてから呼ぶ。bot のページの行。web/channels/bot-page.mjs） */
     connChanged() { each('connChanged'); },
     /** 予定（schedule.json）が動いた（スレッドへの返信の予定の行。web/channels/thread.mjs） */
-    schedulesChanged() { each('schedulesChanged'); },
+    schedulesChanged(entries) {
+      if (Array.isArray(entries)) scheduleEntries = entries;
+      each('schedulesChanged');
+    },
+    /** 会話の一覧（state.sessions）が新しくなった（スレッドの文脈メーター・使用量の札を読み直す） */
+    sessionsRefreshed() { each('sessionsRefreshed'); },
     /** WS が戻った（スレッド・DM の ToDo を読み直す。web/channels/thread.mjs・feed.mjs） */
     reconnected() { each('reconnected'); },
     /** 脇のルーティンの見出しを開く（閉じたレールの時計から。web/channels/sidebar.mjs） */

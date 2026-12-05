@@ -137,11 +137,12 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
           </Button>;
         })}
       </div>
-      <Button role="menuitem" className="li workspace-add" ref={slot()}
+      {/* Plus なしの間（サインイン前）は、この PC の個人のワークスペースだけ。作る・選ぶ先が無いので追加の行を出さない */}
+      {!state.local && <Button role="menuitem" className="li workspace-add" ref={slot()}
         onClick={() => { const opener = trigger; close(); setName(''); setError(null); setAdding(opener); }}>
         <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
         <span className="lbl">{t('app.frame.addWorkspace')}</span>
-      </Button>
+      </Button>}
     </Popover>}
     {/* 支払いが要ると分かったら、実行ボタンが支払いの画面を開く（名前を変えると、作る操作に戻る） */}
     {adding && <ConfirmDialog className="workspace-add-dialog" title={t('app.frame.addWorkspace')}
