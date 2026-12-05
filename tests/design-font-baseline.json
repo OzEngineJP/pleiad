@@ -10,7 +10,6 @@
   "web/context.css | .cx-addbox .cands .cx-opt2 | font-family: var(--font-mono)",
   "web/context.css | .cx-addbox input | font-family: var(--font-mono)",
   "web/context.css | .cx-inline>.combo input | font-family: var(--font-mono)",
-  "web/context.css | .cx-inline>input | font-family: var(--font-mono)",
   "web/context.css | .cx-mono | font-family: var(--font-mono)",
   "web/context.css | .cx-path | font-family: var(--font-mono)",
   "web/context.css | .cx-row.hk-root .nm | font-family: var(--font-mono)",

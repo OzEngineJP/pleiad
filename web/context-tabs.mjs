@@ -1,5 +1,5 @@
 // ==================== 設定 › プラグイン / 会話の右パネル: タブ・フォルダーのまとまり・絞り込み ====================
-// 承認済みモック（2026-11-15）の段 1 で共有する UI 部品（web/context.mjs・web/session-context.mjs）。
+// 承認済みモック（2026-11-15）の段 1 で共有する UI 部品（web/session-context.mjs）。
 // バックエンドの id は直書きせず、エージェントのブランド情報は web/agent-brands.mjs から動的に引く。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
@@ -51,7 +51,7 @@ function lastSegment(p) {
   return parts.at(-1) ?? clean;
 }
 
-/** エージェントのロゴ。ロゴの無いエージェントは ◇（web/mcp-matrix.mjs と同じ規則） */
+/** エージェントのロゴ。ロゴの無いエージェントは ◇（web/context-matrix.mjs と同じ規則） */
 export function brandMark(id) {
   const brand = agentBrand(id);
   if (brand?.mark) {

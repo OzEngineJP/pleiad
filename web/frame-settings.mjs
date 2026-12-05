@@ -29,7 +29,11 @@ export const settingsGroups = [
     ['browser', 'browserTab', 'browserPanel', 'settings.nav.operationAccess'],
   ]],
   ['plugins', 'settings.category.plugins', [
-    ['context', 'openContext', 'contextPanel', 'settings.nav.context'],
+    ['instructions', 'instructionsTab', 'instructionsPanel', 'settings.nav.instructions'],
+    ['skills', 'skillsTab', 'skillsPanel', 'settings.nav.skills'],
+    ['mcp', 'mcpTab', 'mcpPanel', 'settings.nav.mcp'],
+    ['hooks', 'hooksTab', 'hooksPanel', 'settings.nav.hooks'],
+    ['services', 'servicesTab', 'servicesPanel', 'settings.nav.services'],
   ]],
   ['secrets', 'settings.category.secrets', [
     ['apiKeys', 'apiKeysTab', 'apiKeysPanel', 'settings.nav.apiKeys'],

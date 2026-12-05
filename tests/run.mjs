@@ -697,17 +697,8 @@ const SUITES = [
   './unit/context-ui.mjs',
   './unit/session-context-place.mjs',
   './unit/context-scope-marks.mjs',
-  // 設定 › プラグイン・右パネルの 4 タブ・フォルダーまとまり・絞り込み・鍵の吹き出し（web/context-tabs.mjs・lock-tip.mjs・context.mjs・session-context.mjs）
+  // 右パネルの 4 タブ・フォルダーまとまり・絞り込み・鍵の吹き出し（web/context-tabs.mjs・lock-tip.mjs・session-context.mjs）
   './unit/context-tabs-and-lock-tip.mjs',
-  './unit/context-panel-tabs.mjs',
-  // 同じ画面を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/context-tabs-and-lock-tip.mjs）
-  './unit/context-tabs-browser.mjs',
-  // 設定 › プラグイン › Hooks の Hook × エージェントの表と右の欄の「この場所で使うか」を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/hooks-matrix.mjs）
-  './unit/hooks-matrix-browser.mjs',
-  // 同じ表の、ブラウザーで作れない形（管理者の Hook・Grok Build の設定の Hook）と鍵の文・確認の注意・保存の失敗で戻す（DOM の代役）
-  './unit/hooks-matrix-ui.mjs',
-  // Pleiad の指示の並べ替え: 取っ手のキーとメニュー・続けて動かす・フォーカス・読み上げ（タッチで引く操作は tests/browser/ply-instructions-reorder.mjs）
-  './unit/ply-instructions-order.mjs',
   // 指示の量: 自分で書いた分と Pleiad が足した分・目安・エージェント任せの見積もり
   './unit/instruction-amount.mjs',
   // 気になる所: 違うファイルのほぼ同じ段落・もう無いパス（言語に依存しない判定）・サーバー越しの対象

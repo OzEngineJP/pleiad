@@ -128,7 +128,6 @@
     "olderStart": "This is the start of the conversation",
     "loading": "Loading…",
     "reloading": "Reloading…",
-    "searching": "Searching…",
     "saving": "Saving…",
     "retry": "Try again",
     "cancel": "Cancel",
@@ -164,6 +163,35 @@
       "account": "Account",
       "workspace": "Workspace"
     },
+    "plugins": {
+      "noFolder": "There is no folder to set up",
+      "fromHost": "This PC's setting",
+      "pcWide": "This applies to the whole PC. It cannot be changed per folder",
+      "mcpPcWide": "Add, edit and delete from the This PC setting. Here you choose whether this folder uses each one",
+      "mcpEmpty": "No external MCP registered",
+      "skillsEmpty": "No Skills are being handed over",
+      "docsTitle": "Instructions from files",
+      "moveUp": "Move {{name}} up",
+      "moveDown": "Move {{name}} down",
+      "moveUpShort": "Up",
+      "moveDownShort": "Down",
+      "close": "Close",
+      "agentOwn": {
+        "title": "Agents' own settings ({{n}})",
+        "noteMcp": "These come from each agent's settings files, Claude plugins and claude.ai connectors. Switches you change here are kept in Pleiad's settings.",
+        "noteHooks": "These are the hooks in each agent's settings files. Switches you change here are kept in Pleiad's settings."
+      },
+      "placeStatus": "Settings status of {{name}}",
+      "pinned": {
+        "title": "Settings files being read",
+        "notice": "To keep things working as before, reading from agents' settings files was saved to your settings. You can remove it here.",
+        "note": "Instructions, Skills and external MCP are also read from these agents' settings files. Removing one stops passing what it provides.",
+        "reads": "Reads {{n}} kinds",
+        "remove": "Remove",
+        "removeAria": "Stop reading {{name}}'s settings files",
+        "removed": "Stopped reading {{name}}"
+      }
+    },
     "workspace": {
       "overview": "General",
       "members": "Members",
@@ -186,6 +214,11 @@
       "appearance": "Appearance and language",
       "sync": "Settings sync",
       "input": "Input",
+      "instructions": "Instructions",
+      "skills": "Skills",
+      "mcp": "External MCP",
+      "hooks": "Hooks",
+      "services": "External services",
       "context": "Plugins",
       "notify": "Notifications",
       "voice": "Calls",
@@ -1678,11 +1711,8 @@
   },
   "context": {
     "scope": {
-      "global": "Global settings",
-      "buttonAria": "Settings scope: {{name}}",
       "listAria": "Settings scope",
       "folders": "Folders",
-      "missing": "Not found",
       "used": "{{path}} · {{date}}",
       "hint": "{{n}} changed",
       "pickOther": "Choose another folder…",
@@ -1692,31 +1722,8 @@
       "pickUsed": "Conversation on {{date}}",
       "pickNone": "No suggestions",
       "pickSaveNote": "Saved as this folder's settings when you first change something.",
-      "same": "Same as {{from}}",
-      "fromGlobal": "global settings",
       "fromParent": "{{name}} settings",
-      "changes_one": "{{count}} change",
-      "changes_other": "{{count}} changes",
-      "changesFrom_one": "{{count}} change from {{from}}",
-      "changesFrom_other": "{{count}} changes from {{from}}",
-      "missingChanges_one": "Not found · {{count}} change",
-      "missingChanges_other": "Not found · {{count}} changes",
-      "revertAll": "Return to {{from}}…",
-      "removeAll": "Delete settings…",
-      "confirmRevertTitle": "Return to {{from}}?",
-      "confirmRemoveTitle": "Delete the settings for {{name}}?",
-      "confirmBody": "This deletes {{what}} in {{name}}.",
-      "confirmChanged_one": "{{count}} change",
-      "confirmChanged_other": "{{count}} changes",
-      "confirmRoots_one": "{{count}} added scan location",
-      "confirmRoots_other": "{{count}} added scan locations",
-      "confirmJoin": " and ",
-      "confirmCancel": "Cancel",
-      "confirmRevert": "Return",
-      "confirmRemove": "Delete",
       "reverted": "Returned to {{from}}",
-      "removed": "Deleted the settings for {{name}}",
-      "readOnly": "This folder can't be found, so its settings can't be changed.",
       "tabChanges": "{{n}} changed",
       "revert": "Revert",
       "revertToGlobalAria": "Return {{name}} to the global settings",
@@ -1732,38 +1739,28 @@
         "elsewhereMany_other": "Different in {{count}} places"
       },
       "sec": {
-        "scan": "Scan locations",
-        "scanTip": "Where agents load from: every folder from the Git root down to the working folder, plus the locations you add.",
-        "rule": "From the Git root to the working folder",
-        "userInstruction": "User-scope instructions",
-        "userSkill": "User-scope Skills",
-        "userMcp": "User-scope external MCP",
-        "userHooks": "User-scope Hooks",
         "plyInstruction": "Pleiad instructions",
-        "plyRegistered": "Registered in Pleiad",
-        "addScan": "Add scan location",
-        "addScanAria": "Scan location path",
-        "removeScan": "Remove",
-        "removeScanAria": "Remove {{path}} from the scan locations",
-        "missingFolder": "Folder not found",
         "nothing": "Nothing found"
-      }
-    },
-    "instruction": {
-      "title": "Instructions",
-      "none": "No instruction files found"
-    },
-    "skill": {
-      "title": "Skills",
-      "none": "No skills found"
-    },
-    "mcp": {
-      "title": "External MCP"
+      },
+      "same": "Same as {{from}}",
+      "removed": "Deleted the settings for {{name}}",
+      "confirmBody": "This deletes {{what}} in {{name}}.",
+      "confirmJoin": " and ",
+      "revertAll": "Return to {{from}}…",
+      "removeAll": "Delete settings…",
+      "confirmRevert": "Return",
+      "confirmRemove": "Delete",
+      "confirmChanged_one": "{{count}} change",
+      "confirmChanged_other": "{{count}} changes",
+      "confirmRoots_one": "{{count}} added scan location",
+      "confirmRoots_other": "{{count}} added scan locations",
+      "changesFrom_one": "{{count}} change from {{from}}",
+      "changesFrom_other": "{{count}} changes from {{from}}",
+      "missingChanges_one": "Not found · {{count}} change",
+      "missingChanges_other": "Not found · {{count}} changes"
     },
     "copyPath": "Copy path",
     "copied": "Copied",
-    "emptyFile": "(empty file)",
-    "lead": "Choose what to provide to agents. Conversations already running pick up changes from the next turn (Antigravity and Grok from new conversations).",
     "saved": "Saved",
     "savedFresh": "Saved. Antigravity and Grok pick up changes in new conversations.",
     "savedPrunedPlaces_one": ". The limit was reached, so the settings for {{count}} folder that no longer exists were removed.",
@@ -1771,36 +1768,9 @@
     "savedPrunedKeys_one": ". The limit was reached, so the settings for {{count}} file that no longer exists were removed.",
     "savedPrunedKeys_other": ". The limit was reached, so the settings for {{count}} files that no longer exist were removed.",
     "savedPrunedBoth": ". The limit was reached, so the settings for folders ({{places}}) and files ({{keys}}) that no longer exist were removed.",
-    "savedReloadFailed": "Saved, but the table couldn't be reloaded ({{error}}). Reopen it to see the latest state.",
     "saveFailed": "Couldn't save: {{error}}",
-    "cancel": "Cancel",
-    "add": "Add",
     "folderPath": "Folder path",
-    "chooseFolder": "Choose folder…",
-    "place": {
-      "recent": "Recent conversation locations",
-      "noMatch": "No matching locations",
-      "noCandidates": "No suggestions",
-      "pathRequired": "Enter a folder path."
-    },
-    "searching": "Searching",
     "searchingDots": "Searching…",
-    "row": {
-      "shadowed": "An override in the same location takes precedence",
-      "conditional": "Only for {{paths}}"
-    },
-    "tabs": {
-      "aria": "Plugin categories",
-      "instruction": "Instructions",
-      "skill": "Skills",
-      "mcp": "External MCP",
-      "hooks": "Hooks"
-    },
-    "find": {
-      "placeholder": "Filter",
-      "aria": "Filter skills",
-      "none": "No matching skills"
-    },
     "rowSwitch": {
       "state": {
         "true": "On",
@@ -1816,19 +1786,12 @@
       "ariaState": "{{name}} ({{state}})",
       "reasonName": "Why it can't be turned off"
     },
-    "workspaceRow": {
-      "instruction": "CLAUDE.md · AGENTS.md",
-      "skill": ".claude/skills · .agents/skills",
-      "mcp": ".mcp.json"
-    },
     "matrix": {
       "tokensTotal": "~{{n}} tokens",
       "agentsAria": "Agents using {{name}}",
       "agentAria": "Use {{name}} in {{agent}}",
       "askAria": "Confirm providing {{name}} to {{to}} too",
       "ask": "This provides {{name}} from {{from}}'s settings to {{to}} too",
-      "askBundle": "This provides {{name}} ({{count}} items) from {{from}}'s settings to {{to}} too",
-      "cancel": "Cancel",
       "confirm": "Provide",
       "locked": "Pleiad cannot turn this off",
       "originCommon": "Shared"
@@ -1846,20 +1809,9 @@
     "lockAria": "{{label}} ({{reason}})",
     "lockAriaSentence": "{{reason}}.",
     "someAgent": "an agent",
-    "roots": {
-      "nothing": "Added location · nothing found"
-    },
-    "scanFailed": "Couldn't search: {{error}}",
-    "legacyPlyNotice": {
-      "body": "Old MCP names (ply_*) were found in {{count}} instruction or skill file(s). Pleiad now uses pleiad_* names (for example, pleiad_delegate and pleiad_context). Update those files when convenient: {{files}}",
-      "dismiss": "Dismiss"
-    },
     "loadFailed": "Couldn't load the plugin settings: {{error}}",
     "repairDocAgents": "Move the broken file aside and repair",
     "repairedDocAgents": "Repaired. The broken file is kept as {{file}}",
-    "tier": {
-      "listAria": "{{kind}} found for the user"
-    },
     "ply": {
       "title": "Pleiad's instructions",
       "scope": "Shared by all locations · {{tokens}} tokens",
@@ -1883,7 +1835,6 @@
         "child": "Delegated conversations only"
       },
       "routingOff": "Not added because automatic delegate selection is off",
-      "switchAria": "Add “{{name}}”",
       "edit": "Edit",
       "delete": "Delete",
       "deleteConfirm": "Press again to delete",
@@ -1902,11 +1853,20 @@
         "nameRequired": "Enter a name.",
         "bodyRequired": "Enter the text."
       }
-    }
+    },
+    "find": {
+      "placeholder": "Filter",
+      "aria": "Filter skills",
+      "none": "No matching skills"
+    },
+    "row": {
+      "shadowed": "An override in the same location takes precedence",
+      "conditional": "Only for {{paths}}"
+    },
+    "emptyFile": "(empty file)"
   },
   "mcp": {
     "accounts": {
-      "group": "claude.ai connectors (per connection)",
       "status": {
         "nologin": "Not logged in · Use \"Sign in\" on the connection",
         "off": "Off · Logged in to claude.ai",
@@ -1933,53 +1893,35 @@
         "ownDirProfile": "Couldn't apply settings to the dedicated folder"
       },
       "tip": {
-        "nologin": "\"{{name}}\" isn't logged in to claude.ai",
-        "login": "Can't read the claude.ai login for \"{{name}}\". Log in again to turn this on",
-        "version": "Your Claude Code version hasn't been verified for connectors, so this can't be turned on",
-        "platform": "claude.ai connectors for registered connections aren't available on this OS yet",
-        "env": "Environment variable auth (such as ANTHROPIC_API_KEY) takes priority, so this can't be turned on",
-        "settings": "settings.json has another auth setting or can't be read, so this can't be turned on",
-        "history": "A setting moves the conversation history, so this can't be turned on",
-        "profile": "Couldn't apply the connector settings for \"{{name}}\"",
-        "ownDirLogin": "Sign in to claude.ai in the dedicated config folder for “{{name}}”.",
-        "keychain": "Can't open the Mac keychain. Unlock the screen, then send again (no need to sign in again).",
-        "keychainAuth": "Unlock the Mac keychain, then send again. If it keeps happening after unlocking, sign in again.",
-        "ssh": "Not available from a login without a screen, such as ssh. Start Pleiad from the Mac's screen.",
-        "ownDirLinks": "Couldn't prepare links from the dedicated config folder for “{{name}}” to the shared config folder. Check the folders' contents and permissions.",
-        "ownDirLinksWindows": "Couldn't create links in the dedicated config folder for “{{name}}”. Check Windows Developer Mode or permission to create symbolic links, and check folder access.",
-        "ownDirProfile": "Couldn't apply connector settings to the dedicated config folder for “{{name}}”."
+        "nologin": "\"{{name}}\" isn't logged in to claude.ai"
       },
-      "login": "Log in",
-      "relogin": "Log in again",
-      "reload": "Reload",
-      "reloadAria": "Reload claude.ai connectors for \"{{name}}\"",
-      "switchAria": "Use claude.ai connectors with \"{{name}}\"",
+      "group": "claude.ai connectors (per connection)",
       "movedShared": "Moved {{entries}} from the dedicated folder to the shared ~/.claude and replaced them with links",
       "movedArchived": "Older copies of {{entries}} with clashing names were set aside in claude-usage in Pleiad's data folder (deleted automatically after 30 days)",
+      "login": "Log in",
+      "relogin": "Log in again",
+      "reloadAria": "Reload claude.ai connectors for \"{{name}}\"",
+      "reload": "Reload",
+      "switchAria": "Use claude.ai connectors with \"{{name}}\"",
       "peekAria": "claude.ai connectors for \"{{name}}\"",
       "item": {
-        "connected": "Connected",
-        "needsAuth": "Needs re-authorization (on claude.ai)"
+        "needsAuth": "Needs re-authorization (on claude.ai)",
+        "connected": "Connected"
       }
     },
     "matrix": {
-      "connector": "claude.ai connectors",
       "locked": "Pleiad cannot turn this off",
-      "searching": "Looking…",
-      "pluginNote": "{{plugin}} plugin",
+      "originAgent": "In the settings of {{agents}}",
+      "agentAria": "Use {{name}} in {{agent}}",
+      "connector": "claude.ai connectors",
+      "kindPlugin": "Plugin MCP",
       "pluginCalled": "{{name}} from the {{plugin}} plugin",
       "connectorCalled": "connector {{name}}",
-      "kindPlugin": "Plugin MCP",
-      "originPly": "Also in the settings of {{agents}}",
-      "originAgent": "In the settings of {{agents}}",
-      "originPlugin": "In the plugins of {{agents}}",
-      "originConnector": "In the connection of {{agents}}",
-      "agentsAria": "Agents that use {{name}}",
-      "agentAria": "Use {{name}} in {{agent}}",
+      "pluginNote": "{{plugin}} plugin",
       "askAria": "Confirm connecting {{name}} to {{to}} too",
       "ask": "This connects {{name}} from the settings of {{from}} to {{to}} too",
-      "cancel": "Cancel",
-      "confirm": "Connect"
+      "confirm": "Connect",
+      "searching": "Looking…"
     },
     "state": {
       "signedIn": "Signed in",
@@ -1994,28 +1936,19 @@
       "url": "Connect to URL",
       "sse": "Connect to URL (SSE)"
     },
-    "join": ", ",
     "login": "Sign in",
     "loginAgain": "Sign in again",
     "logout": "Sign out",
     "loggedOut": "Signed out",
     "loggedOutRevoked": "Signed out (token revoked)",
-    "switchAria": "Connect {{name}}",
-    "nativeOffTitle": "Disabled in the original settings (Pleiad doesn't change this)",
-    "empty": "No MCP servers to connect yet. Register one with “＋ Add MCP” or choose settings files to read.",
     "add": "Add MCP",
     "storage": {
       "sheetBase": "Saved as a Pleiad setting and connected to every agent. The Claude and Codex settings files are not changed.",
       "sheetEncrypted": "Saved as a Pleiad setting and connected to every agent. The Claude and Codex settings files are not changed. Tokens and keys are encrypted in the OS keychain (Windows Credential Manager, macOS Keychain, or Linux Secret Service)."
     },
     "describe": {
-      "ply": "Registered in Pleiad",
-      "only": "Registered only in {{agent}}",
-      "both": "Registered in both {{a}} and {{b}}",
-      "many": "Registered in {{agents}}",
       "needsScope": "Additional permissions required",
-      "pending": "Some values missing",
-      "nativeOff": "Disabled in the original settings"
+      "pending": "Some values missing"
     },
     "auth": {
       "token": "Token",
@@ -2026,9 +1959,7 @@
     },
     "choice": {
       "aria": "Choose the definition for {{name}}",
-      "lead": "Which definition should be used? (If you don't choose, the one found first)",
-      "local": "{{command}} (local)",
-      "settings": "{{agents}} settings"
+      "lead": "Which definition should be used? (If you don't choose, the one found first)"
     },
     "fact": {
       "transport": "Connection",
@@ -2042,18 +1973,6 @@
     "check": "Check connection",
     "delete": "Delete",
     "deleteConfirm": "Click again to delete",
-    "peek": {
-      "config": "{{agent}} settings · {{path}}",
-      "masked": "Environment variable values, header values, and URL queries are masked."
-    },
-    "import": {
-      "button": "Import into Pleiad",
-      "failed": "Couldn't import",
-      "doneLogin": "Imported into Pleiad. Please sign in.",
-      "donePending": "Imported into Pleiad. Enter keys and other values by editing it.",
-      "done": "Imported into Pleiad",
-      "note": "Importing makes it a Pleiad registration and connects it to every agent. Tokens aren't carried over, so sign in again in Pleiad where needed."
-    },
     "newName": "New name",
     "change": "Rename",
     "cancel": "Cancel",
@@ -2083,15 +2002,10 @@
       "editTitle": "Edit {{name}}",
       "name": "Name",
       "value": "Value",
-      "registeredIn": "Registered in {{agent}}",
-      "copyFrom": "Copy from an agent's registration",
       "urlDesc": "An MCP server published by a service",
       "cmdDesc": "Launch a command such as npx",
       "command": "Command",
-      "commandHead": "Commands in agent registrations",
       "addEnv": "Environment variable",
-      "urlHead": "Endpoints in agent registrations",
-      "authAria": "Authentication method",
       "oauthNote": "Adding it opens the browser. Once you sign in, Pleiad renews it automatically.",
       "appReg": "When the service requires app registration",
       "clientId": "Client ID",
@@ -2102,9 +2016,6 @@
       "headerName": "Header name",
       "addHeader": "Header",
       "noneNote": "For MCP servers that don't need authentication",
-      "json": "Edit as JSON (advanced)",
-      "jsonAria": "MCP definition (JSON)",
-      "jsonNote": "Secret values left masked (••••) keep their previous values",
       "addLogin": "Add and sign in",
       "addTry": "Add and test connection",
       "missing": "Not entered",
@@ -2116,17 +2027,9 @@
       "url": "Enter a URL.",
       "token": "Enter a token.",
       "headers": "Enter at least one header.",
-      "name": "Enter a name.",
-      "json": "The JSON is not valid."
+      "name": "Enter a name."
     },
-    "oauthReset": "The endpoint or other settings changed. Please sign in again.",
-    "unify": {
-      "question_one": "The following {{count}} server will be connected to every agent",
-      "question_other": "The following {{count}} servers will be connected to every agent",
-      "confirm_one": "Manage {{count}} with Pleiad",
-      "confirm_other": "Manage {{count}} with Pleiad",
-      "spread": "Will also be available to other agents"
-    }
+    "oauthReset": "The endpoint or other settings changed. Please sign in again."
   },
   "changeLog": {
     "menu": "Change history",
@@ -5067,29 +4970,16 @@
     "matrix": {
       "regAria": "Hooks registered in Pleiad",
       "regEmpty": "No hooks are registered in Pleiad.",
-      "userAria": "Hooks in user settings",
-      "wsRow": ".claude/settings.json, .codex/hooks.json",
-      "wsSub": "Contents for each place, and whether to use them there, are in the conversation's right panel",
       "runAria": "Run {{name}} in {{agent}}",
       "emptyHere": "There are no definitions in this place",
-      "noteAria": "{{label}} ({{note}})",
-      "stripAria": "Agents that run {{name}}",
       "ask": "Also run the hook from {{from}}'s settings in {{to}}",
       "askAria": "Confirm running {{name}} in {{to}} too",
       "askStop": "This change stops Devin's imports in this place",
       "askStopAria": "Confirm that changing {{name}} stops Devin's imports",
       "confirm": "Run",
-      "loadFailed": "Could not read the hooks list: {{error}}",
       "repaired": "Fixed.",
-      "adopted": "Your hook × agent choices are not saved yet. This list shows how hooks run now (the previous owner: leave to agents / Pleiad aligns). Opening it saves nothing; your first press saves the current behaviour as is.",
-      "adoptedOff": "Where hooks were left to agents, hooks registered in Pleiad were not given to any agent, so they show as off even though they are registered. Turn on the switch to use them.",
+      "adopted": "Hook choices you haven't saved yet are shown as they work now. Your first press saves them as shown.",
       "orphans": "{{n}} choices point to definitions that can no longer be found (the definition changed or was removed). They take effect again if the same definition comes back.",
-      "fact": {
-        "where": "Written in",
-        "runs": "Running in",
-        "none": "None",
-        "locked": "Why it cannot be changed"
-      },
       "tip": {
         "managed": "Set for {{agent}} by an administrator",
         "grokOwn": "In {{agent}}'s settings (~/.grok), so Pleiad cannot turn this off",
@@ -5113,15 +5003,14 @@
         "nothingToRun": "No agent can run this hook even if you turn it on",
         "relay": "Cannot be passed to {{agent}}. {{why}}",
         "unsupportedAgent": "{{agent}} cannot receive hooks from Pleiad."
-      }
+      },
+      "userAria": "Hooks in user settings"
     },
     "add": "Add hook",
     "saved": "Saved · When it loads depends on the agent",
     "edit": "Edit",
     "delete": "Delete",
     "file": {
-      "error": "Can't read {{agent}} settings:",
-      "partial": "Can't read some {{agent}} definitions:",
       "allOffClaude": "{{path}} sets disableAllHooks, so all Claude Code hooks are off.",
       "allOffCodex": "{{path}} sets [features] hooks = false, so all Codex hooks are off."
     },
@@ -5145,8 +5034,7 @@
     },
     "row": {
       "matcher": "matcher: {{matcher}}",
-      "agySwitch": "Enable {{name}} (all definitions with this name)",
-      "copied": "Copied from {{agent}}"
+      "agySwitch": "Enable {{name}} (all definitions with this name)"
     },
     "fact": {
       "unit": "Unit",
@@ -5398,10 +5286,12 @@
       "pinFailed": "Couldn't switch windows.",
       "reasons": { "no-tab": "That tab has already been closed.", "no-window": "This conversation has no Chrome window yet.", "not-watching": "You aren't viewing the browser. Open it again.", "operating": "Can't switch while someone is operating." },
       "pickConversation": "Conversation to show",
-      "thisConversation": "This conversation", "childUntitled": "Child conversation",
+      "thisConversation": "This conversation",
+      "childUntitled": "Child conversation",
       "chipAgentRunning": "{{name}} is operating",
       "openConversation": "Open conversation",
-      "operateHere": "Operate on this device", "operatingOnPc": "Operating on the PC",
+      "operateHere": "Operate on this device",
+      "operatingOnPc": "Operating on the PC",
       "profileActions": "Chrome profiles",
       "menu": { "copy": "Copy", "cut": "Cut", "copyLink": "Copy link", "openLink": "Open link", "selectAll": "Select all", "copyFailed": "Couldn't copy" }
     },

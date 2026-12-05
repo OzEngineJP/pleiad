@@ -115,39 +115,79 @@ test('the Plus page reads only after opening and uses the shared account source'
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
-test('context tables mount inside their page and release host updates on close', async () => {
-  const disconnect = vi.fn();
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() { disconnect(); } });
+test('plugin pages read nothing until opened, then stack as one page that only reads and releases host updates on close', async () => {
   const stop = vi.fn();
   const subscribe = vi.fn(() => stop);
   const request = vi.fn(async (command: string) => {
-    if (command === 'contextScopes') return { places: [] };
-    if (command === 'invoke') return { json: '{}', claude: 'pleiad mcp' };
+    if (command === 'docMatrix') return { agents: ['claude'], rows: [] };
     return new Promise(() => {});
   });
-  const { props, update } = renderFrame({
-    desktopSettings: { context: { request, subscribe, showMenu: vi.fn() } } });
-  fireEvent.click(screen.getByRole('button', { name: 'settings.nav.context' }));
-  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['context'] });
+  const { props, update } = renderFrame({ desktopSettings: { context: { request, subscribe } } });
+  const names = ['instructions', 'skills', 'mcp', 'hooks', 'services'];
+  for (const name of names) expect(screen.getByRole('button', { name: `settings.nav.${name}` })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'settings.nav.skills' }));
+  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['skills'] });
+  expect(request).not.toHaveBeenCalled();
   expect(subscribe).not.toHaveBeenCalled();
-  update({ route: { area: 'settings', path: ['context', 'D:/demo'] } });
-  const tab = async (id: string) => waitFor(() => {
-    const item = props.outlets.settingsBody.querySelector(`#cx-tab-${id}`);
-    if (!item) throw new Error(`Context tab not mounted: ${id}`);
-    return item;
-  }, { timeout: 5000 });
-  const hooks = await tab('hooks');
-  fireEvent.click(hooks);
-  expect(hooks.getAttribute('aria-selected')).toBe('true');
-  fireEvent.click(await tab('mcp'));
-  expect(await screen.findByRole('button', { name: 'settings.updates.copyMcpJson' })).toBeDefined();
-  expect(request).toHaveBeenCalledWith('contextSettings', { cwd: 'D:/demo' });
-  expect(subscribe).toHaveBeenCalledOnce();
+  update({ route: { area: 'settings', path: ['skills'] } });
+  expect(await screen.findByText('settings.plugins.skillsEmpty', {}, { timeout: 5000 })).toBeDefined();
+  // 同じ分類の項目は 1 枚に重なるので、開いたときに 5 つの画面がそれぞれの読み取りを出す。書き込みの命令は 1 つも出ない
+  // 画面は別々の束で読むので、読み取りが出そろうのを待つ
+  const issued = () => [...new Set(request.mock.calls.map(call => String(call[0])))];
+  await waitFor(() => expect(issued()).toEqual(expect.arrayContaining(['docMatrix', 'plyInstructions', 'mcpMatrix'])));
+  const commands = issued();
+  expect(commands.filter(command => /^(set|save|delete|rename|revert|repair|remove|mcpAuth)/.test(command))).toEqual([]);
+  expect(props.outlets.settingsBody.querySelector('.cx-add')).toBeNull();
+  expect(subscribe).toHaveBeenCalled();
   update({ route: { area: 'chats', path: [] } });
-  expect(stop).toHaveBeenCalledOnce();
-  expect(disconnect).toHaveBeenCalled();
-  expect(props.outlets.settingsBody.querySelector('#contextPanel')).toBeNull();
-  localStorage.removeItem('pleiad-context-tab');
+  expect(stop).toHaveBeenCalledTimes(subscribe.mock.calls.length);
+});
+
+test('the plugin page has one scope band for all five screens; the folder range reads each screen at that folder, and with no folder each says so', async () => {
+  const request = vi.fn(async (command: string) => {
+    if (command === 'docMatrix') return { agents: ['claude'], rows: [] };
+    if (command === 'plyInstructions') return { items: [], agents: [], routing: true, total: 0 };
+    return new Promise(() => {});
+  });
+  const invoke = vi.fn(async (op: string) => (op === 'settings.get' ? { value: {} } : { ok: true }));
+  const { props } = renderFrame({
+    route: { area: 'settings', path: ['skills'] },
+    desktopSettings: { context: { request, subscribe: () => () => {} }, scope: { invoke, recentFolders: () => [] } },
+  });
+  const lane = () => props.outlets.settingsBody.querySelector<HTMLElement>('.settings-lane')!;
+  await screen.findByText('settings.plugins.skillsEmpty', {}, { timeout: 5000 });
+  await waitFor(() => expect(lane().querySelectorAll('.settings-scope-band')).toHaveLength(1));
+  const seg = () => [...lane().querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
+  // この PC とフォルダーの 2 つだけ（アカウントの層は無い）。最初はこの PC
+  expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+  // 5 つの画面の見出しは残る（帯の下に重なる）
+  expect(lane().querySelectorAll(':scope > .settings-section')).toHaveLength(5);
+  const askedHost = request.mock.calls.filter(call => call[0] === 'docMatrix').map(call => (call[1] as { cwd?: string } | undefined)?.cwd);
+  expect(askedHost.every(cwd => cwd === undefined)).toBe(true);
+  // フォルダーが 1 つも無い範囲: 帯は 1 つのまま、画面ごとに「フォルダーが無い」と出し、フォルダーは読まない
+  const before = request.mock.calls.length;
+  fireEvent.click(seg()[1]);
+  await waitFor(() => expect(lane().querySelectorAll('.cx-empty')).not.toHaveLength(0));
+  expect(lane().querySelectorAll('.settings-scope-band')).toHaveLength(1);
+  expect(lane().textContent).toContain('settings.plugins.noFolder');
+  expect(request.mock.calls.slice(before).filter(call => call[1] && (call[1] as { cwd?: string }).cwd)).toEqual([]);
+});
+
+test('opening a plugin screen with a folder in the route lands on the folder range at that folder, and the screens read at that folder', async () => {
+  const request = vi.fn(async (command: string) => {
+    if (command === 'docMatrix') return { agents: ['claude'], rows: [] };
+    if (command === 'plyInstructions') return { items: [], agents: [], routing: true, total: 0 };
+    return new Promise(() => {});
+  });
+  const invoke = vi.fn(async (op: string) => (op === 'settings.get' ? { value: {} } : { ok: true }));
+  renderFrame({
+    route: { area: 'settings', path: ['mcp', 'folder', encodeURIComponent('D:/work/app')] },
+    desktopSettings: { context: { request, subscribe: () => () => {} }, scope: { invoke, recentFolders: () => [] } },
+  });
+  await waitFor(() => expect(document.querySelectorAll('.settings-scope-band')).toHaveLength(1));
+  const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
+  await waitFor(() => expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'true']));
+  await waitFor(() => expect(request.mock.calls.some(call => JSON.stringify(call[1] ?? {}).includes('D:/work/app'))).toBe(true));
 });
 
 test('remote settings fetch on open and release nothing global when the body closes', async () => {

@@ -1,0 +1,226 @@
+import { Children, isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { t } from '../../../../i18n.mjs';
+import { agentName } from '../../../../agent-brands.mjs';
+import { brandMark } from '../../../../context-tabs.mjs';
+import { ensureLockTips, joinLockReasons, lockAriaLabel, lockReasonText, spokenLockReason } from '../../../../lock-tip.mjs';
+import { useSettingScope } from '../../settings-scope';
+import { Button } from '../../../components/Button';
+import { TriSwitch } from './controls';
+
+/** プラグインの節が使う口。コマンドは今までの人の画面と同じもの（ゲートは変えない） */
+export interface PluginsSource {
+  request: (command: string, args?: Record<string, unknown>) => Promise<any>;
+  subscribe?: (listener: (event: { type?: string; phase?: string; name?: string; message?: string }) => void) => () => void;
+  openDelegation?: () => void;
+  /** Claude のアカウントの面を、そのアカウント（usageLogin）の行から開く */
+  openAccount?: (options: { usageLogin: string }) => void;
+  subscribeBrands?: (listener: () => void) => () => void;
+}
+
+/** 保存の知らせを出しておく時間 */
+const STATUS_MS = 6000;
+/** 2 回押しの削除で、もう一度押すまで待つ時間 */
+export const CONFIRM_MS = 3000;
+
+/** 帯で選んだ範囲を、書き込み先の層（この PC は place なし・フォルダーは絶対パス）にそろえる */
+export function usePluginPlace() {
+  const scope = useSettingScope();
+  const isFolder = scope?.scope === 'folder';
+  const folder = isFolder ? scope?.folder : undefined;
+  return {
+    isFolder,
+    folder,
+    /** フォルダーの範囲なのにフォルダーが 1 つも無い */
+    noFolder: isFolder && !folder,
+    /** 設定を書く場所。この PC は null */
+    place: folder ?? null,
+    /** 指示・Skills の表を読む場所。この PC は 'default' */
+    docPlace: folder ?? 'default',
+    cwd: folder,
+  };
+}
+export type PluginPlace = ReturnType<typeof usePluginPlace>;
+
+/** 読み込み。範囲・設定の変更・ログインの結果で読み直す。古い読み込みの結果は捨てる */
+export function useLoad<T>(source: PluginsSource, load: () => Promise<T>, deps: readonly unknown[], enabled = true) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const ticket = useRef(0);
+  const loader = useRef(load);
+  loader.current = load;
+  const reload = useCallback(async () => {
+    const mine = ++ticket.current;
+    try {
+      const next = await loader.current();
+      if (mine === ticket.current) { setData(next); setError(null); }
+    } catch (e) {
+      if (mine === ticket.current) setError(e as Error);
+    }
+  }, []);
+  useEffect(() => {
+    if (!enabled) { ticket.current += 1; setData(null); setError(null); return undefined; }
+    void reload();
+    return () => { ticket.current += 1; };
+  }, [enabled, reload, ...deps]);
+  useEffect(() => source.subscribe?.(event => {
+    if (!enabled) return;
+    if (event?.type === 'settingsChanged' || event?.type === 'claudeAccountsChanged'
+      || (event?.type === 'mcpAuth' && (event.phase === 'done' || event.phase === 'error'))) void reload();
+  }), [source, reload, enabled]);
+  return { data, error, reload, setData };
+}
+
+/** 保存の知らせと失敗の理由（下の固定の位置に出す） */
+export function useStatus() {
+  const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const say = useCallback((text: string, failed = false) => {
+    clearTimeout(timer.current);
+    setMessage({ text, failed });
+    if (!failed) timer.current = setTimeout(() => setMessage(null), STATUS_MS);
+  }, []);
+  const clear = useCallback(() => { clearTimeout(timer.current); setMessage(null); }, []);
+  /** 操作を実行し、失敗したら理由を出す。成功したら知らせ（任意）を出す */
+  const run = useCallback(async (action: () => Promise<string | void>) => {
+    try {
+      const text = await action();
+      if (typeof text === 'string' && text) say(text); else clear();
+      return true;
+    } catch (e) {
+      say(t('context.saveFailed', { error: (e as Error).message }), true);
+      return false;
+    }
+  }, [say, clear]);
+  const node = message
+    ? <p className={`cx-status${message.failed ? ' bad' : ''}`} role={message.failed ? 'alert' : 'status'}>{message.text}</p>
+    : null;
+  return { node, say, clear, run };
+}
+
+/** ブランドのロゴが後から届いたとき、描き直すための数 */
+export function useBrands(source: PluginsSource) {
+  const [, bump] = useState(0);
+  useEffect(() => source.subscribeBrands?.(() => bump(n => n + 1)), [source]);
+}
+
+export function AgentMark({ agent }: { agent: string }) {
+  const host = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const mark = brandMark(agent) as Node;
+    host.current!.append(mark);
+    return () => (mark as ChildNode).remove();
+  }, [agent]);
+  return <span ref={host} style={{ display: 'contents' }} />;
+}
+
+export function LockGlyph({ tip, pass }: { tip?: string | null; pass?: boolean }) {
+  return <span className="lk" aria-hidden="true" data-tip={tip ?? undefined} data-tip-pass={pass && tip ? '' : undefined}>
+    <svg viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>
+  </span>;
+}
+
+export type SwitchState = 'true' | 'mixed' | 'false';
+export type SwitchNext = 'off' | 'restore' | 'on';
+
+/** 行の全体のスイッチ。一部だけオンなら横棒、押しても残る鍵つきのオンがあれば小さな鍵 */
+export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledReason, onToggle }: {
+  state: SwitchState; next: SwitchNext; name: string; fixed?: boolean; fixedReason?: string | null;
+  disabledReason?: string | null; onToggle: () => void;
+}) {
+  useEffect(() => { if (disabledReason || fixedReason) ensureLockTips(); }, [disabledReason, fixedReason]);
+  const stateText = t(`context.rowSwitch.state.${state}`);
+  if (disabledReason) {
+    return <TriSwitch state={state} aria-disabled="true"
+      data-tip={disabledReason}
+      aria-label={lockAriaLabel(t('context.rowSwitch.ariaState', { name, state: stateText }), disabledReason)}>
+      {fixed && <LockGlyph />}
+    </TriSwitch>;
+  }
+  return <TriSwitch state={state} onClick={onToggle}
+    aria-label={t('context.rowSwitch.aria', { name, state: stateText, next: t(`context.rowSwitch.next.${next}`) })}>
+    {fixed && <LockGlyph tip={fixedReason} pass />}
+    {fixed && fixedReason && <span hidden>{spokenLockReason(fixedReason)}</span>}
+  </TriSwitch>;
+}
+
+export interface ChipCell {
+  /** 押せるか。false なら鍵つき */
+  locked?: boolean;
+  on: boolean;
+  /** 鍵の理由（無ければ reason から選ぶ） */
+  tip?: string;
+  reason?: string;
+  mode?: string;
+}
+
+/** エージェントごとのアイコン（押すとそのエージェントで使う・使わない）。cell が null なら空き */
+export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.agentAria', onToggle, mixed }: {
+  agent: string; cell: ChipCell | null; name: string; ariaLabelKey?: string; onToggle?: () => void; mixed?: boolean;
+}) {
+  const label = agentName(agent);
+  useEffect(() => { if (cell?.locked) ensureLockTips(); }, [cell?.locked]);
+  if (!cell) return <span className="cx-ag none" aria-hidden="true" />;
+  const base = t(ariaLabelKey, { agent: label, name });
+  if (cell.locked) {
+    const reason = lockReasonText(label, { reason: cell.reason, mode: cell.mode ?? 'locked', tip: cell.tip });
+    return <Button className={`cx-ag be-${agent}`} data-agent={agent} aria-pressed={cell.on} aria-disabled="true"
+      data-tip={reason} aria-label={lockAriaLabel(base, reason)}>
+      <AgentMark agent={agent} /><LockGlyph />
+    </Button>;
+  }
+  return <Button className={`cx-ag be-${agent}`} data-agent={agent} aria-pressed={mixed ? 'mixed' : cell.on}
+    aria-label={base} title={label} onClick={onToggle}>
+    <AgentMark agent={agent} />
+  </Button>;
+}
+
+/** 押せるアイコンが 1 つも無い（空きだけ）ときは empty の印を付ける */
+export function AgentStrip({ name, children, solo }: { name: string; children: ReactNode; solo?: boolean }) {
+  const empty = Children.toArray(children).every(child => isValidElement<{ cell?: unknown }>(child) && child.props.cell === null);
+  return <div className={`cx-ags${empty ? ' empty' : ''}${solo ? ' solo' : ''}`} role="group"
+    aria-label={t('context.matrix.agentsAria', { name })}>{children}</div>;
+}
+
+/**
+ * エージェント自身の設定の折りたたみ。各エージェントの設定ファイル・Claude のプラグイン・claude.ai のコネクターにあるもの。
+ * ここで変えた入り切りは Pleiad の設定に残るので、変えたものが 1 つでもあれば、初めから開いておく（見えないまま効き続けない）
+ */
+export function AgentOwn({ note, count, autoOpen, children }: { note: string; count: number; autoOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState<boolean | null>(null);
+  return <details className="cx-fold cx-agent-own" open={open ?? autoOpen} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{t('settings.plugins.agentOwn.title', { n: count })}</summary>
+    <p className="cx-sub">{note}</p>
+    <div className="cx-block">{children}</div>
+  </details>;
+}
+
+/** 受け継ぎの印と戻す。フォルダーの範囲で、この場所で変えた項目に付ける */
+export function ChangedMark({ name, parentName, onRevert }: { name: string; parentName?: string | null; onRevert?: () => void }) {
+  const label = t(parentName ? 'context.scope.revertToParentAria' : 'context.scope.revertToGlobalAria', { name, parent: parentName ?? '' });
+  return <>
+    <span className="cbadge changed">{t('context.scope.mark.changed')}</span>
+    {onRevert && <Button className="tbtn rv" aria-label={label} title={t('context.scope.revert')} onClick={onRevert}>↺</Button>}
+  </>;
+}
+
+/** 行の下の段に出す「どこから受け継いだか」 */
+export function inheritedFrom(from: string | null | undefined): string {
+  return from ? t('context.scope.fromParent', { name: baseName(from) }) : t('settings.plugins.fromHost');
+}
+
+export const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
+
+/** フォルダーが 1 つも無いとき、読み書きせずに出す案内 */
+export function NoFolder() {
+  return <p className="cx-empty">{t('settings.plugins.noFolder')}</p>;
+}
+
+export { joinLockReasons };
+
+/** 読み込み中・失敗の表示 */
+export function LoadState({ error, loading }: { error: Error | null; loading: boolean }) {
+  if (error) return <p className="cx-note" role="alert">{t('context.loadFailed', { error: error.message })}</p>;
+  if (loading) return <p className="cx-empty">{t('context.searchingDots')}</p>;
+  return null;
+}

@@ -116,7 +116,7 @@ export function createClientSettings(dependencies) {
   }
 
   function accountSettingsEvent(ev) {
-    // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › コンテキストと会話の右パネル（web/context.mjs・web/session-context.mjs）へ渡す
+    // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › プラグインと会話の右パネル（web/ui/frame/settings/plugins/McpSettings.tsx・web/session-context.mjs）へ渡す
     if (ev.type === 'mcpAuth') { window.dispatchEvent(new CustomEvent('pleiad:mcp-auth', { detail: ev })); return true; }
     // Claude のアカウントの claude.ai のログイン（claude auth login）の進み具合。設定のアカウントの画面へ渡す
     if (ev.type === 'claudeLogin') { claudeAccounts.loginEvent(ev); connectorsLoginEvent(ev); return true; }
@@ -253,10 +253,10 @@ export function createClientSettings(dependencies) {
         return typeof chosen === 'string' && chosen ? chosen : null;
       } : undefined };
     contextSettings = {
-      request: requestHost, subscribe: settingsConnection.subscribe, showMenu,
-      recentPlaces: cwdOptions, backends: () => state.backends, getPrefs: () => state.prefs,
+      request: requestHost, subscribe: settingsConnection.subscribe,
       openDelegation: () => settingsConnection.openSettings('delegation'),
-      openClaudeAccount: options => claudeAccounts.open(options),
+      // コネクターのアカウントの「ログイン」「ログインし直す」: Claude のアカウントの面を、そのアカウントの行から開く
+      openAccount: (opts) => claudeAccounts.open(opts),
       subscribeBrands,
     };
     return { browserSettings, inputSettings, notifySettings };
@@ -315,7 +315,14 @@ export function createClientSettings(dependencies) {
       plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
       // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
-      scope: { invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions() },
+      scope: {
+        invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),
+        // デスクトップ版だけ、パス入力の面から OS のフォルダー選択ダイアログを開ける
+        chooseFolder: window.plyDesktop?.chooseFolder ? async () => {
+          const picked = await window.plyDesktop.chooseFolder().catch(() => null);
+          return typeof picked === 'string' ? picked : picked?.path ?? picked?.[0] ?? null;
+        } : undefined,
+      },
     });
   }
 

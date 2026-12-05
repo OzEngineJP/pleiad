@@ -1,6 +1,6 @@
 /* ==================== コンテキスト（docs/design-system.md「コンテキスト」） ====================
    ① 会話の右パネル「この会話のコンテキスト」（web/session-context.mjs）
-   ② 設定 › コンテキスト（web/context.mjs）と、外部 MCP のカード・追加シート（web/mcp-config.mjs）
+   ② 設定 › プラグイン（web/ui/frame/settings/plugins/）
    枠線・片側の線は使わない。区切りは余白と面の階調（--surface-*）だけ。角は全部丸い。
    有彩色の面は主要操作（--fill-primary）とスイッチの「オン」だけ。状態は記号と文字で伝える（色だけに意味を持たせない）。 */
 
@@ -29,8 +29,8 @@
   transition:background-color var(--dur-fast) var(--ease-out)}
 .cx-sw::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:currentColor;
   box-shadow:0 0 1px var(--shadow),0 1px 2px var(--shadow),0 1px 3px var(--shadow);transition:transform var(--dur-fast) var(--ease-out)}
-.cx-sw:is([aria-checked=true],:checked),[role=switch][aria-checked=true]>.cx-sw{background:var(--fill-primary);color:var(--on-fill)}
-.cx-sw:is([aria-checked=true],:checked)::after,[role=switch][aria-checked=true]>.cx-sw::after{transform:translateX(14px)}
+.cx-sw:is([aria-checked=true],[aria-pressed=true],:checked),[role=switch][aria-checked=true]>.cx-sw{background:var(--fill-primary);color:var(--on-fill)}
+.cx-sw:is([aria-checked=true],[aria-pressed=true],:checked)::after,[role=switch][aria-checked=true]>.cx-sw::after{transform:translateX(14px)}
 .cx-sw:is(:disabled,[aria-disabled=true]){opacity:.5;cursor:not-allowed}
 
 /* 「エージェントに任せる／Pleiad がそろえる」。選んだ方が白へ持ち上がる（輪は描かない） */
@@ -41,8 +41,8 @@
 .cx-opt b{font-weight:600}
 .cx-opt span{font-size:var(--fs-xs);line-height:1.5}
 .cx-opt:hover{color:var(--ink);background:var(--surface-1)}
-.cx-opt[aria-checked=true]{background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
-.cx-opt[aria-checked=true] span{color:var(--ink-weak)}
+.cx-opt:is([aria-checked=true],[aria-pressed=true]){background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
+.cx-opt:is([aria-checked=true],[aria-pressed=true]) span{color:var(--ink-weak)}
 
 /* 探す形式・認証方式などの札。押すと切り替わる。オンは本文色の太字と ✓ */
 .cx-chips{display:flex;flex-wrap:wrap;gap:4px}
@@ -57,6 +57,8 @@
 .cx-row:hover{background:var(--surface-hover)}
 .cx-row .cx-open{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;white-space:normal}
 .cx-row .cx-open:hover{background:transparent}
+.cx-row .cx-tog{min-width:0;min-height:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+.cx-row .cx-tog:hover{background:transparent}
 .cx-row .t{flex:1;min-width:0;display:flex;flex-direction:column}
 .cx-row .nm{overflow-wrap:anywhere}
 .cx-row .p{font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
@@ -105,7 +107,6 @@
 /* まとまり・タブ（承認済みモック 2026-11-15） */
 .cx-tabs{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:4px;margin:-6px 0;padding:6px 0;background:var(--surface-paper)}
 .settings-content .cx-tabs{top:-14px}
-.settings-content:has(#contextPanel:not([hidden])){scroll-padding-top:calc(var(--cx-band-h, 64px) - 16px)}
 .file-preview-content:has(.scx .cx-tabs){scroll-padding-top:64px}
 .scx .cx-tabs{background:var(--surface-0);margin:0;padding:4px 0 6px}
 .scx .cx-tab[aria-selected=true]{background:var(--surface-paper)}
@@ -216,8 +217,8 @@ dialog.dlg .acts{display:flex;justify-content:flex-end;gap:6px}
 .cx-row.kid>.cx-lead0{position:relative;align-self:stretch}
 .cx-row.kid>.cx-lead0::before{content:"";position:absolute;left:12px;top:-7px;bottom:-7px;width:1.5px;border-radius:1px;background:var(--surface-3)}
 .cx-row.kid+.cx-peek,.cx-row.kid+.cx-choice,.cx-peek.kid{margin-left:36px}
-.cx-sw[aria-checked=mixed]{background:var(--fill-primary);color:var(--on-fill)}
-.cx-sw[aria-checked=mixed]::after{top:8.5px;left:10px;width:14px;height:3px;border-radius:2px;transform:none;background:currentColor}
+.cx-sw:is([aria-checked=mixed],[aria-pressed=mixed]){background:var(--fill-primary);color:var(--on-fill)}
+.cx-sw:is([aria-checked=mixed],[aria-pressed=mixed])::after{top:8.5px;left:10px;width:14px;height:3px;border-radius:2px;transform:none;background:currentColor}
 /* 全体のスイッチ（ToBe-A′。承認済み 2026-11-17）。押しても残る鍵つきのオンがあるときだけ、小さな鍵をトラックの右下に添える。理由は鍵へのホバー・フォーカス・タップで出す（常設しない） */
 .cx-sw>.lk{position:absolute;right:-5px;bottom:-11px;width:12px;height:12px;background:var(--surface-paper);color:var(--ink)}
 .cx-sw>.lk svg{width:9px;height:9px}
@@ -298,7 +299,7 @@ dialog.dlg .acts{display:flex;justify-content:flex-end;gap:6px}
 .cx-choice .cx-mono{color:var(--ink-weak)}
 .mcp-pairs>.btn svg{width:13px;height:13px}
 .cx-inline{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0}
-.cx-inline>input{flex:1 1 220px;min-width:0;padding:6px 12px;background:var(--surface-paper);border-radius:var(--r-pill);font-family:var(--font-mono);font-size:var(--fs-s)}
+.cx-inline>input{flex:1 1 220px;min-width:0;padding:7px 12px;background:var(--surface-1);border-radius:var(--r-pill);color:var(--ink);font-size:var(--fs)}
 .cx-inline>input:focus{background:var(--surface-2)}
 .cx-inline>.combo{flex:1 1 220px;min-width:0;padding:6px 12px;background:var(--surface-paper);border-radius:var(--r-pill)}
 .cx-inline>.combo input{width:100%;padding:0;background:transparent;font-family:var(--font-mono);font-size:var(--fs-s)}
@@ -326,14 +327,14 @@ dialog.dlg .acts{display:flex;justify-content:flex-end;gap:6px}
 .mcp-field>input:focus,.mcp-field>.combo:focus-within,.mcp-field textarea:focus{background:var(--surface-2)}
 .mcp-field .cx-seg{background:var(--surface-1)}
 .mcp-field .cx-opt:hover{background:var(--surface-2)}
-.mcp-field .cx-opt[aria-checked=true]{background:var(--surface-paper)}
+.mcp-field .cx-opt:is([aria-checked=true],[aria-pressed=true]){background:var(--surface-paper)}
 .mcp-field .cx-chip{background:var(--surface-1)}
 .mcp-field p{margin:0;line-height:1.7}
 .mcp-field .cnt{align-self:flex-end;font-size:var(--fs-xs);color:var(--ink-weak)}
 .mcp-field .cx-chip:disabled{opacity:.45;cursor:not-allowed}
 .mcp-field .cx-chip:disabled:hover{color:var(--ink-weak)}
-.mcp-field .cx-chip[aria-checked=true]{color:var(--ink);font-weight:600}
-.mcp-field .cx-chip[aria-checked=true]::before{content:"✓ ";color:var(--ink-blue)}
+.mcp-field .cx-chip:is([aria-checked=true],[aria-pressed=true]){color:var(--ink);font-weight:600}
+.mcp-field .cx-chip:is([aria-checked=true],[aria-pressed=true])::before{content:"✓ ";color:var(--ink-blue)}
 .mcp-field .cx-fold input{width:100%;margin-top:6px;padding:7px 12px;background:var(--surface-1);border-radius:var(--r-pill);font-family:var(--font-mono);font-size:var(--fs-s);color:var(--ink)}
 .mcp-pairs{display:flex;flex-direction:column;gap:4px}
 .mcp-pair{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;gap:4px;align-items:center}
@@ -469,7 +470,7 @@ details.scx-ply>summary:hover .n{color:var(--ink-blue)}
 .scx-kind .cx-seg{background:var(--surface-1)}
 .scx-kind .cx-opt{padding:6px 10px}
 .scx-kind .cx-opt:hover{background:var(--surface-2)}
-.scx-kind .cx-opt[aria-checked=true]{background:var(--surface-paper)}
+.scx-kind .cx-opt:is([aria-checked=true],[aria-pressed=true]){background:var(--surface-paper)}
 .scx-toast{position:sticky;bottom:12px;margin:0 auto;width:max-content;max-width:100%}
 
 /* ==================== Hooks（設定 › コンテキストのカード・追加のシート。web/hooks-card.mjs） ==================== */
@@ -518,7 +519,7 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
 .hk-target .row-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;min-width:0}
 .hk-target .row-line .cx-path{overflow-wrap:anywhere}
 .hk-confirm>.hk-check{align-self:flex-start;border-radius:var(--r-m)}
-/* ほかのエージェントへ初めて広げる確認（web/hooks-matrix.mjs）: 問いの下に渡すときの注意を並べ、ボタンは次の段の右 */
+/* ほかのエージェントへ初めて広げる確認（web/ui/frame/settings/plugins/HooksSettings.tsx）: 問いの下に渡すときの注意を並べ、ボタンは次の段の右 */
 .cx-ask.has-warns .q{flex-basis:100%}
 .cx-ask .hk-warns{flex:1 1 100%;margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;color:var(--ink-weak);font-weight:400;line-height:1.6}
 .hk-redo{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 8px}
@@ -630,10 +631,10 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
   .cx-legend.names{display:flex}
   .reason-key{width:44px;height:44px}
   /* 全体のスイッチ: 見た目は 34×20 のまま、押せる面だけ 44×44 にする（承認済みモックの .whole と同じ） */
-  .cx-sw[role=checkbox]::before{content:"";position:absolute;inset:-12px -5px}
+  .cx-sw:is([role=checkbox],[aria-pressed])::before{content:"";position:absolute;inset:-12px -5px}
   /* 理由の鍵（data-tip-pass）を持つスイッチ: 鍵の当たり（鍵の 12×12 の左へ 4px・下へ 1px 足した 16×13）を、押せる面（44×44）から切り抜く。
      鍵の見える位置は同じまま、スイッチの中央・端を押せば切り替わり、鍵を押したときだけ吹き出しが開く（面と当たりが重ならない） */
-  .cx-sw:has(>.lk[data-tip-pass])[role=checkbox]::before{clip-path:polygon(0 0,100% 0,100% 31px,28px 31px,28px 100%,0 100%)}
+  .cx-sw:has(>.lk[data-tip-pass]):is([role=checkbox],[aria-pressed])::before{clip-path:polygon(0 0,100% 0,100% 31px,28px 31px,28px 100%,0 100%)}
   .cx-sw>.lk[data-tip-pass]::before{content:"";position:absolute;inset:0 0 -1px -4px}
   .cx-ask{margin-left:0}
   .cx-ask .q{flex-basis:100%}
@@ -655,4 +656,17 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
   .cx-acct-peek{margin-left:4px}
   .cx-peek-item{flex-wrap:wrap}
   .cx-peek-item .st{flex-basis:100%;padding-left:16px}
+}
+
+/* 設定 › プラグイン: 帯の右の「フォルダーの範囲の状態」、読み込み元の一覧、エージェント自身の設定の畳み */
+.cx-place{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:var(--fs-s);color:var(--ink-weak)}
+.cx-place-gone{color:var(--ink-danger)}
+.cx-place .cx-ask{margin:0;flex:1 1 240px}
+.cx-pinned{display:flex;flex-direction:column;gap:8px;margin-top:16px;min-width:0}
+.cx-pinned .cx-ask{margin:0}
+.cx-agent-own{margin-top:12px}
+.cx-agent-own>.cx-sub{margin-top:6px}
+@media (max-width:700px){
+  .cx-place{flex-basis:100%}
+  .cx-place .cx-ask{flex-basis:100%}
 }

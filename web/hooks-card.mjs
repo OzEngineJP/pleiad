@@ -1,5 +1,5 @@
 // ==================== エージェントの設定の Hook の部品（行の名前・状態・詳細）と、追加・編集のシート ====================
-// docs/design-system.md「Hooks」。一覧（Hook × エージェントの表）は web/hooks-matrix.mjs。
+// docs/design-system.md「Hooks」。一覧（Hook × エージェントの表）は web/ui/frame/settings/plugins/HooksSettings.tsx。
 // 実行するのは各エージェント。Pleiad は元の設定ファイル（core/hooks-config.mjs）を読み、利用者が明示した編集だけを書く。
 //   行の詳細（peekHook）: 出どころ・定義の単位・状態と、伏せ字の定義。Antigravity は名前単位の enabled のスイッチも詳細に置く
 // 追加・編集のシート（openHookSheet）は command 型だけ。書く前に、書き先ごとの差分を確かめる（書き直しが要る TOML はそこで許可を取る）。
@@ -129,10 +129,11 @@ export function agySwitch(e, onToggle) {
 
 // ---------------------------------------------------------------- 追加・編集・削除のシート（③）と書く前の確認
 /**
- * ctx: { cmd, scan, short, onSaved }
+ * ctx: { cmd（または request。設定の React 画面は request）, scan, short, onSaved }
  * opts: { entry }（編集。remove: true なら削除の確認だけ） / { agents, scope, base }（追加。右パネルからは場所を引き継ぐ）
  */
 export async function openHookSheet(ctx, opts = {}) {
+  const send = ctx.request ?? ctx.cmd;
   document.querySelector('dialog.hk-sheet')?.remove();
   const dialog = el('dialog', 'mcp-sheet hk-sheet');
   const form = el('form');
@@ -140,11 +141,11 @@ export async function openHookSheet(ctx, opts = {}) {
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   const entry = opts.entry ?? null, editing = Boolean(entry);
-  const scan = ctx.scan ?? (await ctx.cmd('scanHooks', { scope: 'user' }).catch(() => null));
+  const scan = ctx.scan ?? (await send('scanHooks', { scope: 'user' }).catch(() => null));
   const events = scan?.order ?? [];
   let original = null;
   if (editing) {
-    try { original = await ctx.cmd('readHook', { agent: entry.agent, scope: entry.scope, base: entry.base, file: entry.path, loc: { event: entry.event, group: entry.group, handler: entry.handler, name: entry.name } }); }
+    try { original = await send('readHook', { agent: entry.agent, scope: entry.scope, base: entry.base, file: entry.path, loc: { event: entry.event, group: entry.group, handler: entry.handler, name: entry.name } }); }
     catch (e) {
       dialog.setAttribute('aria-label', opts.remove ? t('hooks.sheet.deleteTitle') : t('hooks.sheet.editTitle'));
       const failed = el('p', 'mcp-error', e.message); failed.setAttribute('role', 'alert');
@@ -293,7 +294,7 @@ export async function openHookSheet(ctx, opts = {}) {
     if (editing) return;
     const ticket = ++targetTicket;
     if (state.scope !== 'user' && !state.base) { targets = {}; paintWhere(); return; }
-    try { const r = await ctx.cmd('hookTargets', { scope: state.scope, base: state.base || undefined }); if (ticket === targetTicket) targets = r; }
+    try { const r = await send('hookTargets', { scope: state.scope, base: state.base || undefined }); if (ticket === targetTicket) targets = r; }
     catch (e) { if (ticket === targetTicket) targets = Object.fromEntries(HOOK_AGENTS.map(([id]) => [id, { error: e.message }])); }
     if (ticket === targetTicket) paintWhere();
   }
@@ -338,7 +339,7 @@ export async function openHookSheet(ctx, opts = {}) {
     let mountLineDifference;
     try {
       [dry, { mountLineDifference }] = await Promise.all([
-        ctx.cmd('saveHooks', { items, dryRun: true }), loadReactEntry(),
+        send('saveHooks', { items, dryRun: true }), loadReactEntry(),
       ]);
     }
     catch (e) { box.replaceChildren(el('p', 'mcp-error', e.message), actsOf()); return; }
@@ -387,7 +388,7 @@ export async function openHookSheet(ctx, opts = {}) {
       go.disabled = true;
       status.textContent = '';
       let result;
-      try { result = await ctx.cmd('saveHooks', { items: ready.map(r => r.item), allowReformat: ready.some(r => r.allow?.checked) }); }
+      try { result = await send('saveHooks', { items: ready.map(r => r.item), allowReformat: ready.some(r => r.allow?.checked) }); }
       catch (e) { status.textContent = e.message; paintGo(); return; }
       const failed = result.results.filter(r => !r.ok);
       if (!failed.length) { dialog.close(); await ctx.onSaved?.(); return; }

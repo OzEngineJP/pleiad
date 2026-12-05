@@ -3,7 +3,7 @@
 // 置き場と押したときの動き（受領証つきの resolvePermission・畳み方）は実ブラウザーで見る（tests/browser/setting-approval.cjs）。
 //
 // DOM シムは tests/run.mjs が入口で入れている。
-import { approvalChange, changeBody, changeHeading, changeNotice, changeWord } from "../../web/setting-change.mjs";
+import { approvalChange, changeBody, changeHeading, changeNotice, changeWord, labelOf } from "../../web/setting-change.mjs";
 import { createCompletionNotifications } from "../../web/notifications.mjs";
 import { parseSettingNotices } from "../../web/task-notice.mjs";
 import { readFileSync } from "node:fs";
@@ -30,6 +30,14 @@ export default async function (t) {
   t.ok("項目は設定画面の名前・節・値の言い方（オン/オフ）。キーは出さない", c.rows[0].name === "エージェントがサイトを使う前に確認" && c.rows[0].section === "ブラウザー" && c.rows[0].before === "オン" && c.rows[0].after === "オフ" && !c.rows[0].mono);
   t.ok("辞書に無い項目は名前の代わりにキーを等幅で出す。節は分かれば出す", approvalChange({ ...payload, rows: [{ path: "zzz", before: "1", after: "2" }] }).rows[0].mono === true
     && approvalChange({ ...payload, rows: [{ path: "delegationRouting.mode", before: "1", after: "2" }] }).rows[0].section === "委譲");
+
+  // プラグインの設定は 4 つの画面に分かれている。path に種類が入っていればその画面、無ければ指示の画面
+  const sec = (path) => labelOf(path).section;
+  t.ok("プラグインの設定の節: 種類が path にあればその画面（Skills・MCP・Hooks）、無ければ指示",
+    sec("context.default") === "指示" && sec("addedContext.skill.x") === "Skills" && sec("context.mcp.off") === "外部 MCP"
+    && sec("mcp.servers") === "外部 MCP" && sec("hooks.rows") === "Hooks" && sec("plyInstructions") === "指示",
+    [sec("context.default"), sec("addedContext.skill.x"), sec("context.mcp.off"), sec("mcp.servers"), sec("hooks.rows")].join(" / "));
+  t.ok("プラグインの設定でも辞書に無ければキーを等幅で出す", labelOf("addedContext.skill.x").mono === true && labelOf("plyInstructions").mono === false);
 
   const body = changeBody(c);
   const keyEl = body.querySelector(".ap-key");
