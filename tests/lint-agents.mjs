@@ -399,7 +399,6 @@ export const ALLOWED = [
   { file: 'web/delegation-routing-view.mjs', expect: 'nativeSources', reason: '個別の表記を持つ既存のエージェントの補助名' },
   { file: 'core/context-settings.mjs', ids: ['claude', 'codex'], reason: 'DEFAULT_SOURCES: 既定で探す探索元。新しいエージェントを既定で足すかは別の判断' },
   { file: 'core/context-scan.mjs', ids: ['claude', 'codex'], reason: 'ユーザーの全体の指示ファイルの別名（gemini は形式名でエージェントの id ではない）' },
-  { file: 'core/plus/sync/targets.mjs', ids: ['claude', 'codex'], reason: 'Plus の同期で扱う形式の名（gemini は形式名でエージェントの id ではない）' },
   { file: 'core/mcp-config.mjs', ids: ['claude', 'codex', 'devin'], reason: '外部 MCP の設定ファイルとして読める形式（この 3 形式だけ読み方を持つ）' },
   { file: 'web/mcp-config.mjs', ids: ['claude', 'codex', 'devin'], reason: 'MCP の設定カードが扱える形式（core/mcp-config.mjs と同じ 3 形式）' },
   { file: 'core/pleiad-instructions.mjs', ids: ['claude', 'codex'], reason: 'LEGACY_AGENTS: 前の版の選択肢（固定の組。今の選択肢は REGISTERABLE_AGENT_IDS から引く）' },

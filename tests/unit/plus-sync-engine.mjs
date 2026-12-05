@@ -1,7 +1,7 @@
 // 同期のエンジン（core/plus/sync/engine.mjs）。偽の Plus（tests/lib/fake-plus.mjs）と 2 台のホストで、
-// バイト列のまま運ぶ・秘密情報と変数を運ばない・api に届くのは暗号文だけ・消すのが伝わる・競合と写しの片付け・5 秒まとめ・10 分ごと・同時に 1 本・
-// （skill と指示ファイルは受け入れ待ちに置き、取り込んでから書く。待ちそのものは plus-sync-inbox で見る）
-// 容量の上限と戻り・同期を切る・自分で書いたものを上げ直さない・決めた欄だけを送る、を確かめる。
+// バイト列のまま運ぶ・秘密情報と変数を運ばない・api に届くのは暗号文だけ・消すのが伝わる・両方で変えたら新しい方を採る（負けた方は残さない）・
+// 5 秒まとめ・10 分ごと・同時に 1 本・容量の上限と戻り・同期を切る・自分で書いたものを上げ直さない・決めた欄だけを送る、を確かめる。
+// 前の版の覚え（運ばない論理名）を消した印なしで外し、1 回だけ作り直すことも見る。
 // 登録が外れた PC（403 host）・鍵を持つ PC が外れてもデータを消さない・始め直したあとの設定の勝ち負けも見る。
 // 時計と fs.watch は差し替える。LLM も外のネットワークも使わない。
 import crypto from 'node:crypto';
@@ -16,12 +16,13 @@ import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 import { createSyncKeys, SYNC_ACCOUNT_KEY } from '../../core/plus/sync/keys.mjs';
 import { createSyncTargets } from '../../core/plus/sync/targets.mjs';
 import { createSyncSettings } from '../../core/plus/sync/settings.mjs';
-import { createSyncEngine, SYNC_DEBOUNCE_MS, SYNC_RECEIVE_MS, CONFLICT_KEEP_MS } from '../../core/plus/sync/engine.mjs';
+import { createSyncEngine, SYNC_DEBOUNCE_MS, SYNC_RECEIVE_MS } from '../../core/plus/sync/engine.mjs';
 import { createPlusSync } from '../../core/plus/sync/index.mjs';
-import { decryptItem, deriveItemKeys, fromB64url } from '../../core/plus/sync/crypto.mjs';
+import { decryptItem, deriveItemKeys, encryptItem, fromB64url, itemIdFor, itemPlaintext } from '../../core/plus/sync/crypto.mjs';
+import { SETTING_SCOPES } from '../../core/settings-scope.mjs';
 
 export const name = 'plus-sync-engine';
-export const title = '同期のエンジン: 2 台で運ぶ・バイト列のまま・秘密情報と変数を運ばない・api には暗号文だけ・消す・競合・5 秒まとめ・10 分ごと・1 本だけ・容量・切る・自分の書き込み・登録の外れ・始め直しの設定';
+export const title = '同期のエンジン: 2 台で運ぶ・バイト列のまま・秘密情報と変数を運ばない・api には暗号文だけ・消す・両方で変えたら新しい方・5 秒まとめ・10 分ごと・1 本だけ・容量・切る・自分の書き込み・前の版の覚えの片付け・登録の外れ・始め直しの設定';
 
 const UID = 'test-user';
 const UID2 = 'test-user-rejoin';                  // 登録の外れと始め直しを見るアカウント
@@ -46,10 +47,10 @@ export default async function (t) {
   const engines = [];
   let hostSeq = 0;
 
-  /** 1 台のホスト: 自分の home・<data>・秘密の置き場・設定・時計・watch・api の客（呼んだ口を数える） */
+  /** 1 台のホスト: 自分の <data>・秘密の置き場・設定・時計・watch・api の客（呼んだ口を数える） */
   async function makeHost(label, { uid = UID } = {}) {
     const root = path.join(tmp, label);
-    const home = path.join(root, 'home'), dataDir = path.join(root, 'data');
+    const dataDir = path.join(root, 'data');
     const hostId = `host-${label}`;
     const clock = fakeClock(T0);
     const logs = [];
@@ -71,13 +72,20 @@ export default async function (t) {
     const secretValues = createSecretStore({ file: path.join(dataDir, 'secret-values.json'), cipher: plainCipher });
     await secretValues.set('MY_TOKEN', SECRET);
     await put(path.join(dataDir, 'secrets.json'), JSON.stringify({ version: 1, items: [{ name: 'MY_TOKEN', note: SECRET }] }));
-    // 設定（defineSetting の形の作り物）
+    // 設定（defineSetting の形の作り物）。colorish はアカウントだけに置けるキー、machineOnly は sync: false（PC ごとのキー）
     const store = {};
-    const def = (key, extra) => ({ key, sync: true, default: 'red', read: async () => store[key] ?? null, write: async (_c, v) => { store[key] = v; }, ...extra });
+    const def = (key, prefKey, extra) => ({ key, prefKeys: [prefKey], sync: true, default: 'red', read: async () => store[key] ?? null, write: async (_c, v) => { store[key] = v; }, ...extra });
+    const defs = [def('colorish', 'composerHistoryRecall'), def('machineOnly', 'shellTool', { sync: false, default: null })];
+    const prefs = { migrations: [SETTING_SCOPES], scopes: { account: {}, host: {}, folders: {} } };
     const listeners = new Set();
     const settings = createSyncSettings({
-      settings: [def('colorish'), def('machineOnly', { sync: false, default: null })],
-      ctx: () => ({}), onWritten: k => { for (const fn of listeners) fn(k); },
+      settings: defs,
+      ctx: () => ({
+        prefs: async () => prefs,
+        // 既定に戻す: アカウントの層からキーを外す（作り物では値を消す）
+        writes: { reset: async (where, prefKeys) => { for (const s of defs) if (where.scope === 'account' && s.prefKeys.some(k => prefKeys.includes(k))) delete store[s.key]; } },
+      }),
+      onWritten: k => { for (const fn of listeners) fn(k); },
     });
     const settingsEvents = { subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); } };
     const changeSetting = (key, value) => { store[key] = value; for (const fn of listeners) fn([key]); };
@@ -91,26 +99,31 @@ export default async function (t) {
         if (!rel.startsWith('..') && !path.isAbsolute(rel)) w.listener('change', rel);
       }
     };
-    let engine = null;
-    const keys = createSyncKeys({ client, secrets, uid: () => uid, hostId: () => hostId, log: l => logs.push(l), onShared: to => engine?.noteShared(to) });
-    const targets = createSyncTargets({ dataDir, home, env: {}, settings, log: l => logs.push(l) });
+    let h = null;
+    const keys = createSyncKeys({ client, secrets, uid: () => uid, hostId: () => hostId, log: l => logs.push(l), onShared: to => h?.engine.noteShared(to) });
+    const targets = createSyncTargets({ dataDir, settings, log: l => logs.push(l) });
     const statuses = [];
     let hostLost = 0;   // onHostLost（403 host）の回数
-    engine = createSyncEngine({
-      client, keys, targets, dataDir, uid: () => uid, hostId: () => hostId, log: l => logs.push(l), settingsEvents, clock, watch,
-      onStatus: s => statuses.push(s), onHostLost: () => { hostLost++; },
-    });
-    engines.push(engine);
+    // 同じ <data>・鍵の置き場のまま、エンジンを作り直せる（起動し直し。手元の覚えを読み直す）
+    const build = () => {
+      const e = createSyncEngine({
+        client, keys, targets, dataDir, uid: () => uid, hostId: () => hostId, log: l => logs.push(l), settingsEvents, clock, watch,
+        onStatus: s => statuses.push(s), onHostLost: () => { hostLost++; },
+      });
+      engines.push(e);
+      return e;
+    };
     plus.state.hosts[hostId] = {
       hostId, uid, publicKey: 'not-used', name: label, platform: 'linux', online: false, lastSeenAt: null,
       syncPublicKey: await keys.publicKey(), createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, ++hostSeq)).toISOString(), deviceCount: 0,
     };
-    const skill = (...rel) => path.join(targets.skillRoots.claude, ...rel);
-    return {
-      label, hostId, home, dataDir, clock, logs, calls, errors, engine, targets, keys, secrets, store, changeSetting, emit, statuses, skill,
+    const skill = (...rel) => path.join(targets.skillRoots.pleiad, ...rel);
+    h = {
+      label, hostId, dataDir, clock, logs, calls, errors, engine: build(), targets, keys, secrets, settings, settingsEvents, store, changeSetting, emit, statuses, skill,
       maxInFlight: () => maxInFlight, resetInFlight: () => { maxInFlight = 0; }, hostLost: () => hostLost,
-      claudeMd: targets.instructions.claude,
+      reopen() { h.engine.stop(); h.engine = build(); return h.engine; },
     };
+    return h;
   }
 
   // タイマーから始まった回は待てる約束を返さないので、engine.idle() で回と回の外の続き（watch の出来事の確かめなど）が終わるのを待つ
@@ -121,17 +134,38 @@ export default async function (t) {
   const adv = async (h, ms) => { await h.clock.advance(ms); await settle(h); };
   const itemPuts = () => plus.state.syncBodies.filter(b => b.method === 'PUT' && b.path.startsWith('/v1/sync/items/'));
   const count = (h, what) => h.calls.filter(c => c === what).length;
-  // 届いた skill・指示ファイルは受け入れ待ちに置かれる。人が一覧で見た版（sha256・rev）を取り込んだことにする
-  const seenOf = m => ({ sha256: m.sha256 ?? null, rev: m.rev });
-  const takeAll = async h => { for (const m of await h.engine.inbox.list()) await h.engine.inbox.take(m.id, seenOf(m)); };
+  const resetsOf = () => plus.state.syncBodies.filter(x => x.path === '/v1/sync/reset').length;
+  // 前の版の受け入れ待ち・競合の写し（この版は作らない）
+  const leftovers = async h => (await exists(path.join(h.dataDir, 'plus', 'sync-inbox'))) || (await exists(path.join(h.dataDir, 'plus', 'sync-conflicts')));
+  /** K でサーバーの全項目を開き、論理名を返す（開けないものは null） */
+  const openAll = (k, ledgerOf, uid) => {
+    const { enc, id } = deriveItemKeys(fromB64url(k.key));
+    return Object.entries(ledgerOf.items).filter(([, it]) => it.ciphertext)
+      .map(([itemId, it]) => decryptItem({ encKey: enc, idKey: id, keyId: ledgerOf.keyId, uid, itemId, rev: it.rev, ciphertext: it.ciphertext })?.path ?? null);
+  };
+  const oldClient = createPlusClient({ config, getIdToken: async () => plus.issueIdToken(UID), appVersion: 'test' });
+  /** 前の版の PC が同じ K で上げた項目（この版では運ばない論理名）。前の版の手元の覚えの形で返す */
+  async function putOld(k, hostId, logical, text) {
+    const { enc, id } = deriveItemKeys(fromB64url(k.key));
+    const itemId = itemIdFor(id, logical);
+    const plaintext = itemPlaintext({ path: logical, mtime: T0, content: Buffer.from(text) });
+    const ciphertext = encryptItem({ encKey: enc, keyId: k.keyId, uid: UID, itemId, rev: 1, plaintext });
+    const out = await oldClient.request('PUT', `/v1/sync/items/${itemId}`, { body: { baseRev: 0, keyId: k.keyId, ciphertext, deleted: false, hostId } });
+    return { itemId, rev: out.rev, sha256: crypto.createHash('sha256').update(text).digest('hex'), deleted: false, mtime: plaintext.mtime };
+  }
+  /** 手元の覚え（sync-state.json）に、前の版が書いた項目を足す（エンジンを作り直して読ませる） */
+  const addOld = async (h, recs) => {
+    const st = JSON.parse(await fs.readFile(h.engine.stateFile, 'utf8'));
+    Object.assign(st.items, recs);
+    await fs.writeFile(h.engine.stateFile, JSON.stringify(st));
+  };
 
   try {
     // ================= A: 最初の 1 台 =================
     const a = await makeHost('a');
     const crlfBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('---\r\nname: demo\r\ndescription: 試験\r\n---\r\n本文 line\r\nlast line without newline', 'utf8')]);
     await put(a.skill('demo', 'SKILL.md'), crlfBom);
-    await put(a.claudeMd, 'global instructions\n');
-    await put(path.join(a.targets.skillRoots.pleiad, 'mine', 'SKILL.md'), 'pleiad skill\n');
+    await put(a.skill('mine', 'SKILL.md'), 'pleiad skill\n');
     // 秘密の名前・.env は skill の置き場の中にあっても運ばない
     await put(a.skill('demo', 'secret-notes.md'), SECRET);
     await put(a.skill('demo', '.env'), `TOKEN=${SECRET}`);
@@ -140,11 +174,12 @@ export default async function (t) {
 
     await a.engine.start();
     const ledger = plus.state.sync[UID];
-    t.ok('A: 鍵を作り、手元の項目を上げて idle', a.engine.status().state === 'idle' && Boolean(ledger?.keyId) && Object.keys(ledger.items).length === 4,
+    t.ok('A: 鍵を作り、手元の項目を上げて idle', a.engine.status().state === 'idle' && Boolean(ledger?.keyId) && Object.keys(ledger.items).length === 3,
       JSON.stringify({ status: a.engine.status(), items: Object.keys(ledger?.items ?? {}).length, logs: a.logs }));
     t.ok('A: lastSyncedAt は時計の今', a.engine.status().lastSyncedAt === new Date(T0).toISOString());
     t.ok('A: 状態に api の返す totalBytes と limitBytes が載る', a.engine.status().limitBytes === LIMIT);
-    t.ok('A: watch は skill の置き場と指示ファイルの親に張る', a.engine.watching().includes(a.targets.skillRoots.claude) && a.engine.watching().includes(path.dirname(a.claudeMd)));
+    t.ok('A: watch は Pleiad の skill の置き場に張る', a.engine.watching().includes(a.targets.skillRoots.pleiad), JSON.stringify(a.engine.watching()));
+    t.ok('A: 状態に受け入れ待ち・写しの数は無い', !('inbox' in a.engine.status()) && !('conflicts' in a.engine.status()), JSON.stringify(a.engine.status()));
 
     // ================= B: 2 台目は鍵を待つ → A が渡す → 受ける =================
     const b = await makeHost('b');
@@ -156,24 +191,19 @@ export default async function (t) {
     t.ok('A: 5 分ごとの見回りで B に鍵を渡す', ledger.keys[b.hostId]?.wrappedBy === a.hostId, JSON.stringify(Object.keys(ledger.keys)));
     await b.engine.run();
     t.ok('B: 鍵を受けて idle', b.engine.status().state === 'idle', JSON.stringify({ s: b.engine.status(), logs: b.logs }));
-    t.ok('B: 届いた skill・指示ファイルは取り込むまで書かない', !(await exists(b.skill('demo', 'SKILL.md'))) && !(await exists(b.claudeMd)) && b.engine.status().inbox === 3,
-      JSON.stringify(b.engine.status()));
-    await takeAll(b);
     const bSkill = await fs.readFile(b.skill('demo', 'SKILL.md')).catch(() => null);
+    t.ok('B: 届いた skill は待たずに書く（受け入れ待ちを作らない）', bSkill !== null && !(await leftovers(b)));
     t.ok('B: BOM・CRLF・末尾の改行の無さを含めて同じバイト列で届く', bSkill?.equals(crlfBom) === true);
-    t.ok('B: 全体の指示ファイルと Pleiad の skill も届く', (await fs.readFile(b.claudeMd, 'utf8').catch(() => '')) === 'global instructions\n'
-      && (await fs.readFile(path.join(b.targets.skillRoots.pleiad, 'mine', 'SKILL.md'), 'utf8').catch(() => '')) === 'pleiad skill\n');
+    t.ok('B: ほかの Pleiad の skill も届く', (await fs.readFile(b.skill('mine', 'SKILL.md'), 'utf8').catch(() => '')) === 'pleiad skill\n');
     t.ok('B: sync の設定は normalize を通して届く・sync: false の設定は届かない', b.store.colorish === 'blue' && b.store.machineOnly === undefined);
     t.ok('B: 秘密の名前・.env のファイルは届かない', !(await exists(b.skill('demo', 'secret-notes.md'))) && !(await exists(b.skill('demo', '.env'))));
     t.ok('B: 受けたファイルの mtime は送った側の mtime', Math.abs((await fs.stat(b.skill('demo', 'SKILL.md'))).mtimeMs - (await fs.stat(a.skill('demo', 'SKILL.md'))).mtimeMs) < 2000);
     await a.engine.run();
-    await takeAll(a);
     t.ok('A: B の skill を受ける', (await fs.readFile(a.skill('from-b', 'SKILL.md'), 'utf8').catch(() => '')) === 'written on b\n');
 
     // ---- 自分で書いたものは上げ直さない
     const bPutsBefore = count(b, 'PUT /v1/sync/items'), bStateBefore = count(b, 'GET /v1/sync/state');
     b.emit(b.skill('demo', 'SKILL.md'));
-    b.emit(b.claudeMd);
     await settle(b);
     await adv(b, SYNC_DEBOUNCE_MS + 1000);
     t.ok('B: 受けて書いたファイルの watch の出来事では回さない・上げ直さない',
@@ -183,8 +213,7 @@ export default async function (t) {
     const wire = JSON.stringify(plus.state.syncBodies) + JSON.stringify(plus.state.sync) + JSON.stringify(plus.state.calls) + JSON.stringify(plus.state.hosts);
     t.ok('秘密情報と変数の値は、api に届いた本文・台帳のどこにも無い', !wire.includes(SECRET) && !wire.includes(Buffer.from(SECRET).toString('base64')));
     t.ok('sync: false の設定の値も api に届かない', !wire.includes(MACHINE) && !wire.includes(Buffer.from(JSON.stringify(MACHINE)).toString('base64')));
-    const plainBits = ['SKILL.md', 'skills/', 'instructions/', 'settings/', 'colorish', 'demo', 'from-b', 'global instructions', 'written on b', '本文', 'name: demo',
-      crlfBom.toString('base64'), Buffer.from('global instructions\n').toString('base64')];
+    const plainBits = ['SKILL.md', 'skills/', 'settings/', 'colorish', 'demo', 'from-b', 'pleiad skill', 'written on b', '本文', 'name: demo', crlfBom.toString('base64')];
     const seen = plainBits.filter(s => wire.includes(s));
     t.ok('api に届くのは暗号文だけ（論理名・中身・その base64 が本文・台帳に出ない）', seen.length === 0, seen.join());
     const kA = await a.secrets.get(SYNC_ACCOUNT_KEY);
@@ -198,6 +227,7 @@ export default async function (t) {
       opened.length > 0 && opened.every(Boolean)
       && opened.every(o => !o.path.includes('secret') && !o.path.includes('.env') && !o.path.includes('machineOnly') && !o.content.toString('latin1').includes(SECRET) && !o.content.toString('utf8').includes(MACHINE)),
       JSON.stringify(opened.map(o => o?.path)));
+    t.ok('運ぶのは Pleiad の skill とアカウントの設定だけ', opened.every(o => o.path.startsWith('skills/pleiad/') || o.path === 'settings/colorish'), JSON.stringify(opened.map(o => o?.path)));
     t.ok('K の無い者（別の K）には開けない', Object.entries(ledger.items).filter(([, it]) => it.ciphertext).every(([itemId, it]) => {
       const other = deriveItemKeys(crypto.randomBytes(32));
       return decryptItem({ encKey: other.enc, idKey: other.id, keyId: ledger.keyId, uid: UID, itemId, rev: it.rev, ciphertext: it.ciphertext }) === null;
@@ -207,7 +237,7 @@ export default async function (t) {
     const putKeys = itemPuts().map(p => Object.keys(JSON.parse(p.body)).sort().join());
     t.ok('PUT items には決めた欄（baseRev・keyId・ciphertext・deleted・hostId）だけを送る', putKeys.length > 0 && putKeys.every(k => k === PUT_FIELDS.join()), [...new Set(putKeys)].join(' | '));
     const allLogs = [...a.logs, ...b.logs].join('\n');
-    t.ok('ログに論理名・中身・秘密を出さない', !/SKILL\.md|skills\/|instructions\/|settings\/|colorish|global instructions|demo/.test(allLogs) && !allLogs.includes(SECRET), allLogs);
+    t.ok('ログに論理名・中身・秘密を出さない', !/SKILL\.md|skills\/|settings\/|colorish|pleiad skill|demo/.test(allLogs) && !allLogs.includes(SECRET), allLogs);
 
     // ================= 手元の変更: 5 秒まとめ =================
     await put(a.skill('demo', 'extra.md'), 'one');
@@ -216,14 +246,14 @@ export default async function (t) {
     await adv(a, 2000);
     await put(a.skill('demo', 'extra2.md'), 'two');
     a.emit(a.skill('demo', 'extra2.md'));
-    a.emit(path.join(a.targets.skillRoots.claude, 'demo', 'node_modules', 'x.js'));
+    a.emit(a.skill('demo', 'node_modules', 'x.js'));
     await adv(a, SYNC_DEBOUNCE_MS - 2000 - 1);
     t.ok('最初の変更から 5 秒たつまでは回さない', count(a, 'GET /v1/sync/state') === aState0);
     await adv(a, 1);
-    t.ok('5 秒たったら、まとめて 1 回だけ回す', count(a, 'GET /v1/sync/state') === aState0 + 1 && Object.keys(ledger.items).length === 7, JSON.stringify({ n: count(a, 'GET /v1/sync/state') - aState0, items: Object.keys(ledger.items).length }));
+    t.ok('5 秒たったら、まとめて 1 回だけ回す', count(a, 'GET /v1/sync/state') === aState0 + 1 && Object.keys(ledger.items).length === 6, JSON.stringify({ n: count(a, 'GET /v1/sync/state') - aState0, items: Object.keys(ledger.items).length }));
     const aState1 = count(a, 'GET /v1/sync/state');
-    a.emit(path.join(a.targets.skillRoots.claude, 'demo', 'node_modules', 'y.js'));
-    a.emit(path.join(a.targets.skillRoots.claude, 'demo', '.git', 'HEAD'));
+    a.emit(a.skill('demo', 'node_modules', 'y.js'));
+    a.emit(a.skill('demo', '.git', 'HEAD'));
     await adv(a, SYNC_DEBOUNCE_MS + 1);
     t.ok('入れないもの（node_modules・.git）の出来事では回さない', count(a, 'GET /v1/sync/state') === aState1);
 
@@ -238,7 +268,6 @@ export default async function (t) {
     await adv(b, T0 + SYNC_RECEIVE_MS - 1 - b.clock.now());   // B を start したのは T0
     t.ok('B: 10 分たつまでは受けに行かない（5 分の見回りは鍵だけ）', count(b, 'GET /v1/sync/items') === bState0);
     await adv(b, 1);
-    await takeAll(b);
     t.ok('B: 10 分ごとに受ける', count(b, 'GET /v1/sync/items') > bState0 && (await fs.readFile(b.skill('demo', 'extra2.md'), 'utf8').catch(() => '')) === 'two' && b.store.colorish === 'green');
     t.ok('B: sync: false の設定は変えても届かない', b.store.machineOnly === undefined);
 
@@ -257,65 +286,49 @@ export default async function (t) {
     const delPut = itemPuts().at(-1);
     t.ok('A: 消した項目を deleted: true で上げる', JSON.parse(delPut.body).deleted === true);
     await b.engine.run();
-    await takeAll(b);
     t.ok('B: 消したのが届いてファイルが消える', !(await exists(b.skill('demo', 'extra.md'))) && (await exists(b.skill('demo', 'extra2.md'))));
     a.changeSetting('colorish', 'red');   // 既定に戻す → 項目は消える
     await adv(a, SYNC_DEBOUNCE_MS);
     await b.engine.run();
-    t.ok('既定に戻した設定は、ほかの PC でも既定に戻る', b.store.colorish === 'red');
+    t.ok('既定に戻した設定は、ほかの PC でもアカウントの層から外れる（既定に戻る）', b.store.colorish === undefined, String(b.store.colorish));
 
-    // ================= 両方で変えたファイル: 待ちに置き、どちらの手元も書き換えない =================
+    // ================= 両方で変えたファイル: 平文の mtime の新しい方を採り、負けた方は残さない =================
     const target = 'conflict.md';
-    const conflictPath = `skills/claude/demo/${target}`;
+    const stamp = async (file, ms) => fs.utimes(file, new Date(ms), new Date(ms));
     await put(a.skill('demo', target), 'base');
-    await a.engine.run(); await b.engine.run(); await takeAll(b);
+    await a.engine.run(); await b.engine.run();
     await put(a.skill('demo', target), 'from a');
+    await stamp(a.skill('demo', target), T0 + 100_000);
     await put(b.skill('demo', target), 'from b');
+    await stamp(b.skill('demo', target), T0 + 200_000);
     await a.engine.run();
     await b.engine.run();
-    const conflictFiles = async h => (await fs.readdir(h.engine.conflictsDir, { recursive: true, withFileTypes: true }).catch(() => [])).filter(f => f.isFile());
-    const heldOnB = (await b.engine.inbox.list()).find(m => m.path === conflictPath);
-    t.ok('両方で変えたファイル: 相手の版は待ちに置き（変更）、手元の版はそのまま', (await fs.readFile(b.skill('demo', target), 'utf8')) === 'from b'
-      && heldOnB?.kind === 'change' && (await b.engine.inbox.item(heldOnB.id))?.incoming?.toString('utf8') === 'from a', JSON.stringify(heldOnB));
-    t.ok('ファイルでは写し（sync-conflicts）を作らない', (await conflictFiles(b)).length === 0 && b.engine.status().conflicts === 0);
+    t.ok('両方で変えたファイル: 手元の方が新しければ、相手の版で書き換えない', (await fs.readFile(b.skill('demo', target), 'utf8')) === 'from b');
     await a.engine.run();
-    const heldOnA = (await a.engine.inbox.list()).find(m => m.path === conflictPath);
-    t.ok('手元の版は上げ直され、もう一方でも待ちに置かれる', (await fs.readFile(a.skill('demo', target), 'utf8')) === 'from a'
-      && (await a.engine.inbox.item(heldOnA?.id))?.incoming?.toString('utf8') === 'from b', JSON.stringify(heldOnA));
-    // A は B の版を取り込み、B は A の版を捨てる → 両方 B の版でそろい、何も上げ直さない
-    await a.engine.inbox.take(heldOnA.id, seenOf(heldOnA));
-    await b.engine.inbox.drop(heldOnB.id, seenOf(heldOnB));
+    t.ok('もう一方は、前の回から手元を変えていないので新しい版を受けてそろう', (await fs.readFile(a.skill('demo', target), 'utf8')) === 'from b');
+    t.ok('負けた版の写し・受け入れ待ちを作らない', !(await leftovers(a)) && !(await leftovers(b)));
     const putsSettled = itemPuts().length;
     await a.engine.run(); await b.engine.run();
-    t.ok('取り込む・捨てるでそろったあとは上げ直さない', itemPuts().length === putsSettled && (await fs.readFile(a.skill('demo', target), 'utf8')) === 'from b'
-      && (await a.engine.inbox.list()).length === 0 && (await b.engine.inbox.list()).length === 0);
+    t.ok('そろったあとは上げ直さない', itemPuts().length === putsSettled);
+    await put(a.skill('demo', target), 'newer on a');
+    await stamp(a.skill('demo', target), T0 + 400_000);
+    await put(b.skill('demo', target), 'older on b');
+    await stamp(b.skill('demo', target), T0 + 300_000);
+    await a.engine.run();
+    await b.engine.run();
+    t.ok('相手の方が新しければ相手の版を採る（手元の版は残さない）', (await fs.readFile(b.skill('demo', target), 'utf8')) === 'newer on a' && !(await leftovers(b)));
+    await a.engine.run();
+    t.ok('採られた側はそのまま', (await fs.readFile(a.skill('demo', target), 'utf8')) === 'newer on a');
 
-    // ---- 設定は今のまま: 両方で変えたら新しい方を採り、負けた方を写す
+    // ---- 設定: 両方で変えたら新しい方を採る（写しは残さない）
     await adv(b, Math.max(0, a.clock.now() - b.clock.now()) + 60_000);
     a.changeSetting('colorish', 'purple');   // A の時計で先
     await adv(a, SYNC_DEBOUNCE_MS);
     b.changeSetting('colorish', 'orange');   // B の時計で後
     await adv(b, SYNC_DEBOUNCE_MS);
-    const bc = await conflictFiles(b);
-    const bcContent = bc.length ? await fs.readFile(path.join(bc[0].parentPath ?? bc[0].path, bc[0].name), 'utf8') : '';
-    t.ok('設定の競合: 新しい方（B）を採り、負けた方（A の値）を sync-conflicts/<日時>/<論理名> に写す', b.store.colorish === 'orange' && bc.length === 1
-      && bcContent.includes('purple') && path.relative(b.engine.conflictsDir, path.join(bc[0].parentPath ?? bc[0].path, bc[0].name)).split(path.sep).slice(1).join('/') === 'settings/colorish.json',
-      JSON.stringify({ v: b.store.colorish, files: bc.map(f => path.join(f.parentPath ?? f.path, f.name)) }));
-    t.ok('設定の競合: 状態に写しの数が出る', b.engine.status().conflicts === 1);
+    t.ok('設定の競合: 新しい方（B）を採り、写しを作らない', b.store.colorish === 'orange' && !(await leftovers(b)), String(b.store.colorish));
     await a.engine.run();
     t.ok('設定の競合: 勝った値がもう一方にも届く', a.store.colorish === 'orange');
-
-    // ---- 30 日を過ぎた写しは start のときに消す
-    const pad = n => String(n).padStart(2, '0');
-    const stamp = ms => { const d = new Date(ms); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; };
-    const now = b.clock.now();
-    await put(path.join(b.engine.conflictsDir, stamp(now - CONFLICT_KEEP_MS - 60_000), 'skills', 'claude', 'old.md'), 'old');
-    await put(path.join(b.engine.conflictsDir, stamp(now - CONFLICT_KEEP_MS + 60 * 60_000), 'skills', 'claude', 'young.md'), 'young');
-    b.engine.stop();
-    await b.engine.start();
-    const left = (await fs.readdir(b.engine.conflictsDir)).sort();
-    t.ok('30 日を過ぎた写しのフォルダーは start で消え、30 日以内のものは残る',
-      !left.includes(stamp(now - CONFLICT_KEEP_MS - 60_000)) && left.includes(stamp(now - CONFLICT_KEEP_MS + 60 * 60_000)), left.join());
 
     // ================= 1MB を超える項目 =================
     await put(a.skill('demo', 'big.bin'), crypto.randomBytes(900 * 1024));   // ファイルは 1MB 以下でも、平文（JSON）は 1MB を超える
@@ -349,31 +362,26 @@ export default async function (t) {
     await a.engine.run();
     t.ok('上限が空けば戻り、残っていた項目を上げる', a.engine.status().state === 'idle' && a.engine.status().limitBytes === LIMIT && JSON.parse(itemPuts().at(-1).body).deleted === false);
     await b.engine.run();
-    await takeAll(b);
     t.ok('戻ったあとの項目はほかの PC に届く', (await fs.readFile(b.skill('demo', 'quota.md'), 'utf8').catch(() => '')) === 'q'.repeat(2000));
 
     // ================= 409 rev を受けたら、受けてから上げ直す =================
     await put(a.skill('demo', 'race.md'), 'r0');
-    await a.engine.run(); await b.engine.run(); await takeAll(b);
+    await a.engine.run(); await b.engine.run();
     await put(b.skill('demo', 'race.md'), 'r-b');
-    await fs.utimes(b.skill('demo', 'race.md'), new Date(T0 + 20_000), new Date(T0 + 20_000));
+    await stamp(b.skill('demo', 'race.md'), T0 + 20_000);
     await b.engine.run();
     // A は B の版を知らずに上げる → 409 rev → 受ける → A の方が新しいので上げ直す
     await put(a.skill('demo', 'race.md'), 'r-a');
-    await fs.utimes(a.skill('demo', 'race.md'), new Date(T0 + 30_000), new Date(T0 + 30_000));
+    await stamp(a.skill('demo', 'race.md'), T0 + 30_000);
     const raceBodies = plus.state.syncBodies.length, raceErrors = a.errors.length;
     // 受ける口を 1 回だけ空で返させ、A に B の版を知らないまま上げさせる
     plus.state.syncFail.push({ method: 'GET', path: /^\/v1\/sync\/items$/, status: 200, extra: { items: [], cursor: 0, more: false } });
     await a.engine.run();
     const racePuts = plus.state.syncBodies.slice(raceBodies).filter(x => x.method === 'PUT' && x.path.startsWith('/v1/sync/items/'));
     t.ok('409 rev（current 付き）を受ける', a.errors.slice(raceErrors).some(e => e === 'PUT /v1/sync/items 409 conflict rev +current'), JSON.stringify(a.errors.slice(raceErrors)));
-    t.ok('409 rev のあと、相手の版を受けて、手元の版を上げ直す', (await fs.readFile(a.skill('demo', 'race.md'), 'utf8')) === 'r-a'
+    t.ok('409 rev のあと、相手の古い版は書かず、手元の版を上げ直す', (await fs.readFile(a.skill('demo', 'race.md'), 'utf8')) === 'r-a' && !(await leftovers(a))
       && racePuts.length === 2 && JSON.parse(racePuts[1].body).baseRev === JSON.parse(racePuts[0].body).baseRev + 1, JSON.stringify(racePuts.map(x => x.body.slice(0, 40))));
-    const raceHeld = (await a.engine.inbox.list()).find(m => m.path === 'skills/claude/demo/race.md');
-    t.ok('409 rev で受けた相手の版は、A の待ちに置く', raceHeld?.kind === 'change', JSON.stringify(raceHeld));
-    if (raceHeld) await a.engine.inbox.drop(raceHeld.id, seenOf(raceHeld));
     await b.engine.run();
-    await takeAll(b);
     t.ok('上げ直した版がほかの PC に届く', (await fs.readFile(b.skill('demo', 'race.md'), 'utf8')) === 'r-a');
     plus.state.syncFail.length = 0;
 
@@ -417,24 +425,36 @@ export default async function (t) {
     t.ok('401 は止める（error・やり直さない・見回りもしない）', b.engine.status().state === 'error' && count(b, 'GET /v1/sync/state') === b401);
     plus.state.syncFail.length = 0;
 
-    // ================= やり直す（新しい鍵）=================
+    // ================= 前の版から上がってきた PC: 運ばない論理名の覚えを外し、1 回だけ作り直す =================
+    // 前の版の A が ~/.claude/skills・~/.agents/skills・全体の指示ファイル・PC ごとの設定を上げていた（サーバーと手元の覚えに残っている）
+    a.engine.stop();
     const oldKeyId = ledger.keyId;
-    a.engine.stop(); await a.engine.start();
-    const tooBig = a.skill('demo', 'quota-reset.md');
-    await put(tooBig, 'a'.repeat(500));
-    plus.state.syncLimitBytes = ledger.totalBytes + 50;
+    const oldNames = ['skills/claude/legacy/SKILL.md', 'skills/agents/legacy/SKILL.md', 'instructions/claude', 'settings/machineOnly'];
+    const oldRecs = {};
+    for (const logical of oldNames) oldRecs[logical] = await putOld(await a.secrets.get(SYNC_ACCOUNT_KEY), a.hostId, logical, `old ${logical}\n`);
+    await addOld(a, oldRecs);
+    t.ok('前の版の項目がサーバーに載っている（試験の前提）', openAll(await a.secrets.get(SYNC_ACCOUNT_KEY), ledger, UID).filter(p => oldNames.includes(p)).length === oldNames.length);
+    const resets0 = resetsOf(), bodies0 = plus.state.syncBodies.length;
+    a.reopen();
+    await a.engine.start();
+    const afterPurge = JSON.parse(await fs.readFile(a.engine.stateFile, 'utf8'));
+    t.ok('A: 手元の覚えから運ばない論理名を外す（片付けの印も残らない）', oldNames.every(n => !(n in afterPurge.items)) && afterPurge.purge === undefined && Object.keys(afterPurge.items).length > 0,
+      JSON.stringify(Object.keys(afterPurge.items)));
+    t.ok('A: 1 回だけ作り直す（reset を 1 回送り、鍵が替わる）', resetsOf() === resets0 + 1 && ledger.keyId !== oldKeyId && a.engine.status().state === 'idle',
+      JSON.stringify({ resets: resetsOf() - resets0, s: a.engine.status() }));
+    const purgePuts = plus.state.syncBodies.slice(bodies0).filter(x => x.method === 'PUT' && x.path.startsWith('/v1/sync/items/'));
+    t.ok('A: 消した印（deleted: true）を 1 つも上げない', purgePuts.length > 0 && purgePuts.every(x => JSON.parse(x.body).deleted === false), String(purgePuts.length));
+    const kNew = await a.secrets.get(SYNC_ACCOUNT_KEY);
+    const pathsNew = openAll(kNew, ledger, UID);
+    t.ok('サーバーに残っていた運ばない項目は作り直しで無くなり、新しい鍵で運ぶ論理名だけが載る',
+      kNew.keyId === ledger.keyId && pathsNew.length > 0 && pathsNew.every(p => p && a.targets.carried(p)) && Object.values(ledger.items).every(it => it.keyId === ledger.keyId), JSON.stringify(pathsNew));
     await a.engine.run();
-    t.ok('容量上限のときにリセットできる', a.engine.status().state === 'quota');
-    await fs.unlink(tooBig);
-    const reset = await a.engine.reset();
-    t.ok('容量上限のリセットで鍵が変わる', reset.reset === true);
-    plus.state.syncLimitBytes = LIMIT;
-    const fresh = plus.state.sync[UID];
-    t.ok('やり直すと新しい鍵で手元の全部を上げ直す', fresh.keyId !== oldKeyId && a.engine.status().state === 'idle' && Object.keys(fresh.items).length > 0
-      && Object.values(fresh.items).every(it => it.keyId === fresh.keyId));
+    a.reopen();
+    await a.engine.start();
+    t.ok('作り直しは 1 回だけ（回し直しても、起動し直しても送らない）', resetsOf() === resets0 + 1 && a.engine.status().state === 'idle');
     b.engine.stop(); await b.engine.start();
-    t.ok('やり直した PC が新しい鍵を渡し、ほかの PC は新しい鍵で受け直す', b.engine.status().state === 'idle' && (await b.secrets.get(SYNC_ACCOUNT_KEY))?.keyId === fresh.keyId
-      && (await fs.readFile(b.skill('demo', 'SKILL.md'))).equals(crlfBom), JSON.stringify({ s: b.engine.status(), logs: b.logs.slice(-5) }));
+    t.ok('作り直した PC が新しい鍵を渡し、ほかの PC は新しい鍵で受け直す（手元の skill はそのまま）', b.engine.status().state === 'idle' && (await b.secrets.get(SYNC_ACCOUNT_KEY))?.keyId === ledger.keyId
+      && (await fs.readFile(b.skill('demo', 'SKILL.md'))).equals(crlfBom) && (await exists(b.skill('from-b', 'SKILL.md'))), JSON.stringify({ s: b.engine.status(), logs: b.logs.slice(-5) }));
 
     // ---- 止める
     a.engine.stop();
@@ -454,16 +474,17 @@ export default async function (t) {
         return baseS.request(m, p, o);
       },
     };
+    const keyNow = ledger.keyId;
     const sync = createPlusSync({
       session: { client: clientS, snapshot: () => snap },
-      host: () => ({ state: 'registered', hostId: a.hostId }), secrets: a.secrets, dataDir: a.dataDir, home: a.home, env: {},
+      host: () => ({ state: 'registered', hostId: a.hostId }), secrets: a.secrets, dataDir: a.dataDir, settings: a.settings, settingsEvents: a.settingsEvents,
       clock: clockS, watch: () => ({ close() {}, on() {} }),
     });
     engines.push(sync.engine);
     const hs = { clock: clockS, engine: sync.engine };
     const countS = what => callsS.filter(c => c === what).length;
     await sync.update();
-    t.ok('停止の前: update() で回して idle', sync.getSyncStatus().state === 'idle', JSON.stringify(sync.getSyncStatus()));
+    t.ok('停止の前: update() で回して idle（作り直さない）', sync.getSyncStatus().state === 'idle' && ledger.keyId === keyNow && resetsOf() === resets0 + 1, JSON.stringify(sync.getSyncStatus()));
 
     // 10 分ごとの受け取りで 403 account_disabled
     plus.state.syncFail.push({ method: 'GET', path: /^\/v1\/sync\/state$/, status: 403, code: 'account_disabled', message: 'disabled', count: 100 });
@@ -502,11 +523,11 @@ export default async function (t) {
     for (const reason of ['401', 'refresh_denied', 'logout']) {
       snap = { signedIn: false, reason, account: null };
       await sync.update();
-      t.ok(`${reason}: サインアウトしても同期の鍵が残る`, (await a.secrets.get(SYNC_ACCOUNT_KEY))?.keyId === fresh.keyId);
+      t.ok(`${reason}: サインアウトしても同期の鍵が残る`, (await a.secrets.get(SYNC_ACCOUNT_KEY))?.keyId === keyNow);
       snap = { signedIn: true, account: { uid: UID, status: 'plus' }, accountReadAt: ++readAt };
       await sync.update();
       t.ok(`${reason}: 同じアカウントに戻れば同期が続く`, sync.getSyncStatus().state === 'idle'
-        && (await a.secrets.get(SYNC_ACCOUNT_KEY))?.keyId === fresh.keyId);
+        && (await a.secrets.get(SYNC_ACCOUNT_KEY))?.keyId === keyNow);
     }
     snap = { signedIn: true, account: { uid: 'other-user', status: 'free' }, accountReadAt: ++readAt };
     await sync.update();
@@ -517,29 +538,25 @@ export default async function (t) {
     // ================= 鍵を持つ PC が外れた（運営の画面）→ 新しい PC は消さずに待つ → 外れた PC が登録し直す =================
     const a2 = await makeHost('a2', { uid: UID2 });
     await put(a2.skill('mine-a2', 'SKILL.md'), 'skill on a2\n');
-    await put(a2.claudeMd, 'instructions on a2\n');
     a2.store.colorish = 'blue';
     await a2.engine.start();
     const l2 = plus.state.sync[UID2];
     const key1 = l2.keyId;
     const live = () => Object.values(l2.items).filter(it => it.deleted !== true).length;
     const items1 = live();
-    t.ok('外れの前: A2 が鍵を作って項目を上げる', a2.engine.status().state === 'idle' && Boolean(key1) && items1 >= 3, JSON.stringify({ s: a2.engine.status(), items1 }));
+    t.ok('外れの前: A2 が鍵を作って項目を上げる', a2.engine.status().state === 'idle' && Boolean(key1) && items1 >= 2, JSON.stringify({ s: a2.engine.status(), items1 }));
     const a2Row = { ...plus.state.hosts[a2.hostId] };
     plus.unbindHost(a2.hostId, 'admin');
     const c2 = await makeHost('c2', { uid: UID2 });
     await put(c2.skill('mine-c2', 'SKILL.md'), 'skill on c2\n');
     c2.store.colorish = 'pink';
-    const resets2 = plus.state.syncBodies.filter(x => x.path === '/v1/sync/reset').length;
+    const resets2 = resetsOf();
     await c2.engine.start();
     const c2Wait = c2.engine.status();
     t.ok('鍵を持つ PC が外れても、データがあれば新しい PC は始め直さずに待つ（reset を送らない・項目と keyId はそのまま）',
-      c2Wait.state === 'waiting_key' && plus.state.syncBodies.filter(x => x.path === '/v1/sync/reset').length === resets2 && l2.keyId === key1 && live() === items1,
+      c2Wait.state === 'waiting_key' && resetsOf() === resets2 && l2.keyId === key1 && live() === items1,
       JSON.stringify(c2Wait));
     t.ok('活動中の PC が居なければ自動で始め直す準備をする', c2Wait.wait?.kind === 'preparing', JSON.stringify(c2Wait.wait));
-    const c2Reset = await c2.engine.reset();
-    t.ok('容量上限以外からはリセットできない', c2Reset.reset === false && c2Reset.status.state === 'waiting_key'
-      && l2.keyId === key1 && live() === items1, JSON.stringify(c2Reset));
     // 外れた A2: 403 host → unregistered で止まり、上へ 1 回だけ知らせる
     await put(a2.skill('mine-a2', 'more.md'), 'while removed\n');
     await a2.engine.run();
@@ -558,33 +575,30 @@ export default async function (t) {
     t.ok('鍵を渡した PC の状態の sharedTo に、渡した先（名前つき）が載る',
       a2.engine.status().sharedTo.length === 1 && a2.engine.status().sharedTo[0].hostId === c2.hostId && a2.engine.status().sharedTo[0].name === 'c2', JSON.stringify(a2.engine.status().sharedTo));
     await c2.engine.run();
-    await takeAll(c2);
     t.ok('C2 は鍵を受けて、A2 の項目を受ける', c2.engine.status().state === 'idle' && c2.engine.status().wait === null
       && (await fs.readFile(c2.skill('mine-a2', 'more.md'), 'utf8').catch(() => '')) === 'while removed\n');
     t.ok('初めて加わる PC は、アカウントの設定を採る（手元の pink ではなく blue）', c2.store.colorish === 'blue');
     t.ok('どの PC の手元のファイルも消えない', await exists(a2.skill('mine-a2', 'SKILL.md')) && await exists(c2.skill('mine-c2', 'SKILL.md')));
     await a2.engine.run();
-    await takeAll(a2);
     t.ok('C2 の手元にあったものも A2 に届く', (await fs.readFile(a2.skill('mine-c2', 'SKILL.md'), 'utf8').catch(() => '')) === 'skill on c2\n');
 
     // ================= 始め直したあと、鍵を受けた PC の設定が負けない =================
-    // A2 を止めた（PC を落とした）間に、A2 の設定を変える。C2 が同期をリセットする（鍵を持つので確かめは要らない）
+    // A2 を止めた（PC を落とした）間に、A2 の設定を変える。C2 を前の版から上げ直す（覚えに運ばない論理名がある）と、
+    // 鍵を持つ C2 は確かめ無しで 1 回だけ作り直す
     a2.engine.stop();
     a2.store.colorish = 'green';
-    const tooBig2 = c2.skill('mine-c2', 'quota-reset.md');
-    await put(tooBig2, 'a'.repeat(500));
-    plus.state.syncLimitBytes = l2.totalBytes + 50;
-    await c2.engine.run();
-    await fs.unlink(tooBig2);
-    const c2Reset2 = await c2.engine.reset();
-    plus.state.syncLimitBytes = LIMIT;
+    c2.engine.stop();
+    await addOld(c2, { 'skills/claude/legacy-c2/SKILL.md': { itemId: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', rev: 1, sha256: '0'.repeat(64), deleted: false, mtime: new Date(T0).toISOString() } });
+    c2.reopen();
+    await c2.engine.start();
     const key2 = plus.state.sync[UID2].keyId;
-    t.ok('鍵を持つ PC の「やり直す」は確かめ無しで作り直す', c2Reset2.reset === true && key2 !== key1 && c2.engine.status().state === 'idle', JSON.stringify(c2Reset2));
+    t.ok('前の版の覚えのあった C2（鍵を持つ）は、確かめ無しで 1 回だけ作り直す', key2 !== key1 && resetsOf() === resets2 + 1 && c2.engine.status().state === 'idle', JSON.stringify(c2.engine.status()));
     // A2 を起動し直す（C2 より後の時刻）。新しい鍵を受けて、覚えを空にしてから受ける
     await a2.clock.advance(c2.clock.now() - a2.clock.now() + 60_000);
     await a2.engine.start();
     t.ok('起動し直した A2 は新しい鍵で idle', a2.engine.status().state === 'idle' && (await a2.secrets.get(SYNC_ACCOUNT_KEY))?.keyId === key2, JSON.stringify(a2.engine.status()));
     t.ok('鍵が替わったあと、手元で変えていた設定は、始め直した PC の「初めて上げた設定」に負けない', a2.store.colorish === 'green');
+    t.ok('作り直したあとも、どの PC の手元の skill も消えない', await exists(a2.skill('mine-a2', 'SKILL.md')) && await exists(c2.skill('mine-c2', 'SKILL.md')) && await exists(a2.skill('mine-c2', 'SKILL.md')));
     const a2Local = JSON.parse(await fs.readFile(a2.engine.stateFile, 'utf8'));
     t.ok('手元の覚えに rejoinedAt（鍵が替わった時刻）が残る（起動し直しても使う）', a2Local.keyId === key2 && a2Local.rejoinedAt === a2.clock.now(), JSON.stringify({ k: a2Local.keyId === key2, r: a2Local.rejoinedAt }));
     t.ok('鍵を渡した先（sharedTo）は起動し直しても、鍵が替わっても残る', a2.engine.status().sharedTo.some(s => s.hostId === c2.hostId));

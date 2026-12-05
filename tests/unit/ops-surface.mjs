@@ -160,11 +160,8 @@ export default async function (t) {
   t.ok('読み取りモードでも自分の子を止められる', (await registry.invoke(readonly, 'delegation.taskCancel', { taskId: 'ply-task-1' }, compatDeps)).result?.stopped === true);
   t.ok('読み取りモードから子に追加指示は送れない', (await registry.invoke(readonly, 'delegation.taskSend', { taskId: 'ply-task-1', message: 'work' }, compatDeps)).code === 'READ_ONLY_MODE');
 
-  // 同期で届いたものを書く・鍵を渡す／渡さない・新しい鍵へ移るは、ホストの画面からだけ（遠隔の画面・AI からは呼べない）
-  const sha = 'a'.repeat(64);
+  // 鍵を渡す／渡さない・新しい鍵へ移るは、ホストの画面からだけ（遠隔の画面・AI からは呼べない）
   const screenOps = {
-    'plus.syncInboxTake': { id: 'x', sha256: sha, rev: 1 },
-    'plus.syncInboxDrop': { id: 'x', sha256: null, rev: 1 },
     'plus.syncApprove': { hostId: 'h', code: '123456' },
     'plus.syncDeny': { hostId: 'h' },
     'plus.syncAcceptRestart': { keyId: 'k' },
@@ -395,7 +392,6 @@ export default async function (t) {
     'git.commit': [{ hash: 'abc1234' }], 'git.worktree': [{ worktree: 'C:/r' }],
     'bots.get': [{ botId: 'b_1' }], 'brain.view': [{ botId: 'b_1' }], 'brain.wakeList': [{ botId: 'b_1' }],
     'routines.get': [{ routineId: 'r_000000000aaaaaa' }],
-    'plus.syncInboxItem': [{ id: '0123456789abcdef0123456789abcdef' }],
     'workspace.listWorkspaces': [{ sessionId: 's1' }],
     'workspace.get': [{ sessionId: 's1', action: { operation: 'listPages' } }],
     'workspace.search': [{ sessionId: 's1' }],
