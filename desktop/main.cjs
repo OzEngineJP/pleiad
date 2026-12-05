@@ -21,8 +21,8 @@ const { externalUrl } = require('./external-url.cjs');
 const { installUpdateSignatureVerifier } = require('./update-signature.cjs');
 const { savedPort, rememberPort } = require('./server-port.cjs');
 const { attachSecretBridge, warmSecretStorage } = require('./secret-bridge.cjs');
-const { createMacBridge, appPathOf } = require('./mac-bridge.cjs');
-const { isLegacySecretsMode, runLegacySecrets } = require('./legacy-secrets.cjs');
+const { createMacBridge, appPathOf, bridgeConfig } = require('./mac-bridge.cjs');
+const { isLegacySecretsMode, runLegacySecrets, checkLegacyCaller } = require('./legacy-secrets.cjs');
 const { t, setLocale, resolveLocale, initDesktopI18n } = require('./i18n.cjs');
 const { attachFileBridge } = require('./file-bridge.cjs');
 // ホストとして常駐する（リモートが有効な間、窓を閉じてもトレイに残す・スリープを防ぐ。docs/specs/remote-relay.md）
@@ -212,6 +212,13 @@ async function settleMacBridge(bridge) {
     if (recovered === 'failed') log('mac bridge: legacy app could not be restored');
     const failure = bridge.takeFailure();
     if (!failure) return;
+    // 管理者権限の確認を断っただけなら、入れ直しの案内ではなく「もう一度」の案内にする（元の版のまま、取った .app は残してある）
+    if (failure.step === 'cancelled') {
+      await dialog.showMessageBox(window && !window.isDestroyed() ? window : undefined, {
+        type: 'info', title: 'Pleiad', message: t('update.bridgeCancelledTitle'), detail: t('update.bridgeCancelled'), buttons: [t('update.bridgeClose')], defaultId: 0,
+      });
+      return;
+    }
     const url = bridge.guidanceUrl();
     const { response } = await dialog.showMessageBox(window && !window.isDestroyed() ? window : undefined, {
       type: 'warning', title: 'Pleiad', message: t('update.bridgeRestoredTitle'), detail: t('update.bridgeRestored', { url }),
@@ -257,7 +264,7 @@ async function installUpdate(action = 'install', requestId) {
     // 橋の版（別の製品 id の版）はダウンロードと確かめを済ませてある。ここで切り離した入れ替えの手順を起こし、終わる（desktop/mac-bridge.cjs）
     if (updates?.bridged && macBridge) {
       // 再起動の通知の印（update-restart-notice）は書かない。新しい版は別の保存領域を使い、失敗して元の版が戻ったときに「更新した」と出さないため
-      macBridge.launchSwap();
+      await macBridge.launchSwap();
       quitting = true; if (!linkedServer) worker.postMessage({ type: 'shutdown' });
       app.quit();
       return;
@@ -918,7 +925,12 @@ function closeAgentWindows() {
   try { chromeOs?.closeAllAgents?.(); } catch (error) { console.warn('[chrome-os]', `closeAllAgents failed: ${error.message}`); }
 }
 // 橋が残した旧い版を、新しい版が子として起こす入口。窓も単一起動の鎖も持たず、暗号文を復号して返すだけ（desktop/legacy-secrets.cjs）
-if (isLegacySecretsMode(process.argv)) runLegacySecrets({ app, safeStorage });
+// 頼まれなくても平文を返す口なので、親が新しい id で署名された実物で、自分が legacy-app の中の版のときだけ答える（checkLegacyCaller）
+if (isLegacySecretsMode(process.argv)) {
+  runLegacySecrets({ app, safeStorage, guard: () => checkLegacyCaller({
+    execPath: process.execPath, ppid: process.ppid, supportDir: path.join(app.getPath('appData'), 'Pleiad'), config: bridgeConfig(require('../package.json')),
+  }) });
+}
 else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   desktopLog = createDesktopLog(path.join(app.getPath('userData'), 'logs', 'desktop.log'));

@@ -3,9 +3,12 @@
 //
 //   1. 配布の最新の Release に pleiad-mac.yml（欄 bundleId）があり、その id が自分と違えば、橋に入る。無い間は今までどおり（electron-updater だけ）
 //   2. zip を取り、sha512 を確かめ、ditto で展開し、署名（codesign 2 本・spctl）を全部通す。id と Team は config で替えられる（試験は別の id）
-//   3. 切り離したスクリプト（mac-bridge-swap.sh）が、自分の終了を待って入れ替え、新しい版を起こす。書けなければ管理者権限を 1 回だけ求める（chown も同時に）
+//   3. 切り離したスクリプト（mac-bridge-swap.sh。path ではなく本文を /bin/sh -c で渡す）が、自分の終了を待って入れ替え、新しい版を起こす。
+//      書けなければ管理者権限を 1 回だけ求める（chown も同時に）。管理者の段は、取った .app を root だけの一時の場所へ写し、写しを確かめ直して、通った写しだけを入れる
 //   4. 旧い版は <appData>/Pleiad/legacy-app/Pleiad.app に残す（旧い鍵束を読む子 --pleiad-legacy-secrets のため。desktop/legacy-secrets.cjs）
-//   5. どの段階で失敗しても旧い版へ戻し、再インストールの案内を出す（起動時に legacy-app だけが残っていれば、戻す）
+//   5. どの段階で失敗しても旧い版へ戻し、再インストールの案内を出す。入れ替え前に「入れ替え中」の記録（入れ先の path）を書き、
+//      起動時に記録があり、入れ先が無く legacy-app だけが残っていれば、記録の入れ先へ戻す
+//   6. 入るのは /Applications/Pleiad.app と ~/Applications/Pleiad.app で動いているときだけ
 //
 // 新しい版（N+1）を作る側・pleiad-mac.yml を作る側はここにない（PR-7m）。この版は「受け取る側」だけ。
 const nodeFs = require('node:fs');
@@ -27,7 +30,13 @@ const LEGACY_DIR = 'legacy-app';
 /** <appData>/Pleiad の中に橋が置く物。userData の移動（desktop/identity-move.cjs の PRESERVED_ENTRIES）が「中途半端」と見なさない */
 const BRIDGE_ENTRIES = Object.freeze([WORK_DIR, LEGACY_DIR]);
 const MARKER_FILE = 'bridge-failed.json';
+/** 入れ替え中の記録（対象の path）。旧い版の置き場の中に置く（置き場ごと identity-move が保つ）。起動時の復元はこの記録があるときだけ働く */
+const SWAP_RECORD_FILE = '.swap-in-progress.json';
+/** 旧い版の置き場の中の名前。入れ先の名前がどうであれ、これに固定する */
+const LEGACY_APP_NAME = 'Pleiad.app';
 const INSTALL_PATH = '/Applications/Pleiad.app';
+/** 橋に入ってよい入れ先。DMG の上・名前を変えた app・別の場所の app では入らない（~/Applications は homeInstallPath） */
+const homeInstallPath = (home = nodeOs.homedir()) => nodePath.join(home, 'Applications', LEGACY_APP_NAME);
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 const EXTRACT_TIMEOUT_MS = 5 * 60 * 1000;
 const VERIFY_TIMEOUT_MS = 2 * 60 * 1000;
@@ -90,9 +99,12 @@ function offerFor({ feed, selfBundleId, config, currentVersion }) {
   return feed;
 }
 
-/** 署名の要件。id と Team を焼き込む（config の値は ID_PATTERN・TEAM_PATTERN を通ったものだけなので、引用符は混じらない） */
+/**
+ * 署名の要件。id と Team を焼き込む（config の値は ID_PATTERN・TEAM_PATTERN を通ったものだけなので、引用符は混じらない）。
+ * certificate 1[field.1.2.840.113635.100.6.2.6] は Developer ID の中間証明書の印（Apple の開発者用の自己署名・別の発行元の証明書を除く）
+ */
 function requirementString(config) {
-  return `identifier "${config.bundleId}" and anchor apple generic and certificate leaf[subject.OU] = "${config.teamId}"`;
+  return `identifier "${config.bundleId}" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[subject.OU] = "${config.teamId}"`;
 }
 
 /** 展開した .app を確かめる 3 つのコマンド（全部通らなければ入れない） */
@@ -170,6 +182,13 @@ async function runChecked({ run, command, args, timeoutMs, step, label }) {
   }
 }
 
+/** 展開した .app に署名の確かめ 3 本を通す。どれかが通らなければ step=verify で投げる */
+async function verifyApp({ run, appPath, config }) {
+  for (const check of verifyCommands({ appPath, config })) {
+    await runChecked({ run, command: check.command, args: check.args, timeoutMs: VERIFY_TIMEOUT_MS, step: 'verify', label: check.label });
+  }
+}
+
 /** 取って・展開して・確かめる。作業の場所は workDir（毎回作り直す）。返す appPath が入れ替える元 */
 async function stageUpdate({ offer, workDir, config, fs = nodeFs, run = runProcess, fetchFn = globalThis.fetch, onProgress }) {
   fs.rmSync(workDir, { recursive: true, force: true });
@@ -183,26 +202,44 @@ async function stageUpdate({ offer, workDir, config, fs = nodeFs, run = runProce
   const apps = fs.readdirSync(extracted, { withFileTypes: true }).filter(entry => entry.isDirectory() && entry.name.endsWith('.app'));
   if (apps.length !== 1) throw stepError('extract', `expected 1 app, found ${apps.length}`);
   const appPath = nodePath.join(extracted, apps[0].name);
-  for (const check of verifyCommands({ appPath, config })) {
-    await runChecked({ run, command: check.command, args: check.args, timeoutMs: VERIFY_TIMEOUT_MS, step: 'verify', label: check.label });
-  }
+  await verifyApp({ run, appPath, config });
   const info = readAppInfo({ fs, appPath });
   if (info.bundleId !== config.bundleId) throw stepError('verify', `bundle id ${info.bundleId} != ${config.bundleId}`);
   if (info.version !== offer.version) throw stepError('verify', `version ${info.version} != ${offer.version}`);
   return { appPath, version: offer.version };
 }
 
-/** 起動時: 旧い版だけが残っていて入れ先が無ければ、戻す。'recovered' | 'none' | 'failed' */
-async function recoverLegacyApp({ fs = nodeFs, run = runProcess, target = INSTALL_PATH, legacyDir }) {
-  const legacy = nodePath.join(legacyDir, nodePath.basename(target));
-  if (!fs.existsSync(legacy) || fs.existsSync(target)) return 'none';
-  try { fs.renameSync(legacy, target); return 'recovered'; }
+/** 入れ替え中の記録を読む。無い・壊れている・入れ先が許す形でなければ null */
+function readSwapRecord({ fs = nodeFs, file, allowedTargets }) {
+  let value;
+  try { value = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  const target = value?.target;
+  if (typeof target !== 'string' || !nodePath.isAbsolute(target) || !allowedTargets.includes(target)) return null;
+  return { target };
+}
+
+/**
+ * 起動時: 入れ替え中の記録があり、入れ先が無くて旧い版だけが残っていれば、記録の入れ先へ戻す。'recovered' | 'none' | 'failed'。
+ * 記録が無ければ何もしない（旧い版の置き場があるだけでは動かさない）。記録の入れ先は allowedTargets の中だけ
+ */
+async function recoverLegacyApp({ fs = nodeFs, run = runProcess, legacyDir, allowedTargets = [INSTALL_PATH, homeInstallPath()] }) {
+  const file = nodePath.join(legacyDir, SWAP_RECORD_FILE);
+  if (!fs.existsSync(file)) return 'none';
+  const record = readSwapRecord({ fs, file, allowedTargets });
+  const clear = () => { try { fs.rmSync(file, { force: true }); } catch { /* 次の起動でもう一度 */ } };
+  if (!record) { clear(); return 'none'; }
+  const legacy = nodePath.join(legacyDir, LEGACY_APP_NAME);
+  const target = record.target;
+  // 入れ先がある（新しい版が入った・元の版へ戻った）か、旧い版が無い（入れ替えの前に止まった）なら、戻すものは無い
+  if (fs.existsSync(target) || !fs.existsSync(legacy)) { clear(); return 'none'; }
+  try { fs.renameSync(legacy, target); clear(); return 'recovered'; }
   catch (error) {
     if (error?.code !== 'EXDEV') return 'failed';
   }
   try {
     await runChecked({ run, command: '/usr/bin/ditto', args: [legacy, target], timeoutMs: EXTRACT_TIMEOUT_MS, step: 'restore', label: 'ditto' });
     fs.rmSync(legacy, { recursive: true, force: true });
+    clear();
     return 'recovered';
   } catch { fs.rmSync(target, { recursive: true, force: true }); return 'failed'; }
 }
@@ -230,15 +267,18 @@ function takeFailureMarker({ fs = nodeFs, file }) {
 function createMacBridge({
   pkg, version, appPath, supportDir, feedFile, platform = process.platform, arch = process.arch, pid = process.pid,
   fs = nodeFs, run = runProcess, fetchFn = globalThis.fetch, spawn = spawnDetached, log = () => {},
-  user = nodeOs.userInfo().username, group = 'staff', installPath = INSTALL_PATH,
+  user = nodeOs.userInfo().username, group = 'staff', home = nodeOs.homedir(), readBody = () => nodeFs.readFileSync(nodePath.join(__dirname, SWAP_SCRIPT), 'utf8'),
 }) {
   const config = bridgeConfig(pkg);
   const own = appPath ? readAppInfo({ fs, appPath }) : { bundleId: null };
   const workDir = nodePath.join(supportDir, WORK_DIR);
   const legacyDir = nodePath.join(supportDir, LEGACY_DIR);
   const markerFile = nodePath.join(supportDir, MARKER_FILE);
-  // App Translocation（ダウンロード直後に DMG・Downloads から開いた）の中は読み取り専用で、入れ替えられない
-  const enabled = platform === 'darwin' && Boolean(appPath) && !appPath.includes('/AppTranslocation/') && Boolean(own.bundleId);
+  const recordFile = nodePath.join(legacyDir, SWAP_RECORD_FILE);
+  const allowedTargets = [INSTALL_PATH, homeInstallPath(home)];
+  // 入ってよいのは、決まった 2 か所の Pleiad.app で動いているときだけ。DMG の上・App Translocation・名前を変えた app・別の場所の app は入らない
+  // （復元と入れ替えが別の場所を指さないため）。すでに新しい id の版なら、橋は要らない
+  const enabled = platform === 'darwin' && Boolean(appPath) && allowedTargets.includes(appPath) && Boolean(own.bundleId) && own.bundleId !== config.bundleId;
   const bridge = {
     enabled, config, workDir, legacyDir, markerFile, selfBundleId: own.bundleId, staged: null,
     guidanceUrl: () => releasesPage({ fs, feedFile: feedFile ?? '' }),
@@ -266,20 +306,33 @@ function createMacBridge({
       }
     },
     /** 切り離した入れ替えのスクリプトを起こす。呼んだ後、main は終わる（スクリプトが終わりを待つ）。起こせなければ投げる */
-    launchSwap() {
+    async launchSwap() {
       const staged = bridge.staged;
+      if (!enabled || !allowedTargets.includes(appPath)) throw new Error('bridge is not available here');
       if (!staged || !fs.existsSync(staged.appPath)) throw new Error('no staged update');
       if (!semver().valid(staged.version)) throw new Error('invalid staged version');
-      const script = nodePath.join(workDir, 'swap.sh');
-      fs.copyFileSync(nodePath.join(__dirname, SWAP_SCRIPT), script);
-      fs.chmodSync(script, 0o700);
+      // 取ってから時間がたち、利用者が書き換えられる場所にある。起こす直前にもう一度確かめる（管理者の段でも写しを確かめ直す）
+      try {
+        await verifyApp({ run, appPath: staged.appPath, config });
+        const info = readAppInfo({ fs, appPath: staged.appPath });
+        if (info.bundleId !== config.bundleId || info.version !== staged.version) throw stepError('verify', `staged app changed: ${info.bundleId} ${info.version}`);
+      } catch (error) {
+        bridge.staged = null;
+        try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* 次の取得で消す */ }
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { bridgeStep: error?.step ?? 'verify', guidanceUrl: bridge.guidanceUrl() });
+      }
+      // スクリプトは path ではなく本文で渡す（管理者権限で走る段が、利用者の書き換えられるファイルを走らせないため）
+      const body = readBody();
+      fs.mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(recordFile, `${JSON.stringify({ target: appPath, at: new Date().toISOString() })}\n`, { mode: 0o600 });
       fs.rmSync(markerFile, { force: true });
-      const child = spawn('/bin/sh', [script, 'main', String(pid), staged.appPath, appPath, legacyDir, markerFile, user, group, config.elevate, staged.version]);
+      const args = ['-c', body, 'sh', 'main', String(pid), staged.appPath, appPath, legacyDir, markerFile, recordFile, user, group, config.elevate, staged.version, requirementString(config)];
+      const child = spawn('/bin/sh', args, { env: { ...process.env, PLEIAD_BRIDGE_BODY: body } });
       child.once?.('error', error => log(`bridge swap spawn: ${error?.message ?? error}`));
       return child;
     },
-    /** 起動時: 旧い版だけが残っていれば戻す */
-    recover: () => recoverLegacyApp({ fs, run, target: installPath, legacyDir }),
+    /** 起動時: 入れ替え中の記録があり、旧い版だけが残っていれば、記録の入れ先へ戻す */
+    recover: () => recoverLegacyApp({ fs, run, legacyDir, allowedTargets }),
     /** 起動時: 前回の入れ替えが失敗した印（読んで消す） */
     takeFailure: () => takeFailureMarker({ fs, file: markerFile }),
   };
@@ -287,7 +340,7 @@ function createMacBridge({
 }
 
 module.exports = {
-  FEED_NAME, DEFAULT_BUNDLE_ID, DEFAULT_TEAM_ID, BRIDGE_ENTRIES, MARKER_FILE, INSTALL_PATH,
-  bridgeConfig, parseBridgeFeed, offerFor, requirementString, verifyCommands, readAppInfo, appPathOf, legacyExecutable, releasesPage,
+  FEED_NAME, DEFAULT_BUNDLE_ID, DEFAULT_TEAM_ID, BRIDGE_ENTRIES, MARKER_FILE, INSTALL_PATH, SWAP_RECORD_FILE, LEGACY_APP_NAME, LEGACY_DIR, SWAP_SCRIPT,
+  homeInstallPath, bridgeConfig, parseBridgeFeed, offerFor, requirementString, verifyCommands, readAppInfo, appPathOf, legacyExecutable, releasesPage,
   downloadVerified, stageUpdate, recoverLegacyApp, takeFailureMarker, createMacBridge,
 };

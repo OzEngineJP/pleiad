@@ -102,6 +102,8 @@
     "bridgeFailed": "The new version could not be verified, so the switch was cancelled. Your current version is unchanged. You can also download the DMG from this page and reinstall: {{url}}",
     "bridgeRestoredTitle": "The update could not be completed",
     "bridgeRestored": "Switching to the new version failed, so the previous version was restored. Your data is unchanged. If the update keeps failing, download the DMG from this page and reinstall: {{url}}",
+    "bridgeCancelledTitle": "The update was cancelled",
+    "bridgeCancelled": "The administrator confirmation was not completed, so the update was cancelled. You are still on the previous version and your data is unchanged. Choose \"Restart to update\" again to continue.",
     "bridgeOpenPage": "Open the download page",
     "bridgeClose": "Close"
   },

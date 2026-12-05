@@ -167,26 +167,36 @@ const NAME_PART = /^[A-Za-z0-9_.-]+$/;
  * 返すのは { text, baseUrl }。Release が無い・資産が無い・取れないは null（今までどおりの確認に進む）。
  * 資産は公開の配布の URL（browser_download_url）から取る。トークンは API の一覧にだけ付ける
  */
-async function fetchBridgeFeed({ config, token, allowPrerelease, fetchFn = globalThis.fetch }) {
+/** API の一覧の応答の ETag と本文。条件つきの要求（If-None-Match）の 304 は API の回数の上限に数えられないので、確認のたびの呼び出しを軽くする */
+const bridgeApiCache = new Map();
+
+async function fetchBridgeFeed({ config, token, allowPrerelease, fetchFn = globalThis.fetch, cache = bridgeApiCache }) {
   if (!NAME_PART.test(config?.owner ?? '') || !NAME_PART.test(config?.repo ?? '')) return null;
   const updaterDir = path.dirname(require.resolve('electron-updater/package.json'));
   const semver = require(require.resolve('semver', { paths: [updaterDir] }));
   const headers = { accept: 'application/vnd.github.v3+json', 'user-agent': 'Pleiad', ...(token ? { authorization: `token ${token}` } : {}) };
   const api = `https://api.github.com/repos/${config.owner}/${config.repo}/releases`;
   const get = async url => {
-    const response = await fetchFn(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(BRIDGE_FEED_TIMEOUT_MS) });
+    const key = `${token ? 'auth' : 'public'} ${url}`;
+    const cached = cache.get(key);
+    const response = await fetchFn(url, {
+      headers: { ...headers, ...(cached?.etag ? { 'if-none-match': cached.etag } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(BRIDGE_FEED_TIMEOUT_MS),
+    });
+    if (response.status === 304 && cached) return cached.body;
     if (!response.ok) return null;
-    return response;
+    const body = await response.json();
+    const etag = response.headers?.get?.('etag');
+    if (etag) cache.set(key, { etag, body });
+    return body;
   };
   let release;
   if (allowPrerelease) {
-    const response = await get(`${api}?per_page=100`);
-    if (!response) return null;
-    try { release = newestRelease(await response.json(), semver); } catch { return null; }
+    const list = await get(`${api}?per_page=100`);
+    if (!list) return null;
+    try { release = newestRelease(list, semver); } catch { return null; }
   } else {
-    const response = await get(`${api}/latest`);
-    if (!response) return null;
-    release = await response.json();
+    release = await get(`${api}/latest`);
+    if (!release) return null;
   }
   const asset = (Array.isArray(release?.assets) ? release.assets : []).find(item => item?.name === BRIDGE_FEED_NAME);
   if (typeof asset?.browser_download_url !== 'string') return null;

@@ -357,8 +357,8 @@ export const DATA_WRITES = [
   ] },
   { file: 'desktop/mac-bridge.cjs', sites: 3, targets: [
     { name: '(置き場の外) Electron の appData/Pleiad/bridge/update.zip と extracted/', limit: '更新の zip 1 つ（配布物の大きさ。同じ版は取り直さない）と、その展開 1 つ。確かめに落ちたら bridge/ ごと消し、入れ替えが終われば消える', reason: 'mac の橋（#134）。別の bundle id の新しい版を、electron-updater を通さずに取って署名を確かめるための作業場所。確かめた後だけ入れ替える' },
-    { name: '(置き場の外) Electron の appData/Pleiad/bridge/swap.sh', limit: '固定のスクリプト 1 つ（このファイルの写し）。入れ替えのたびに上書き', reason: '本体が終わった後に動く入れ替えの手順を、本体の .app の外に置くため（入れ替えで .app が動くので、中のファイルは使えない）' },
-    { name: '(置き場の外) Electron の appData/Pleiad/legacy-app/Pleiad.app → /Applications/Pleiad.app', limit: '入れ先が無いときだけ 1 回の rename（コピーせず動かすだけで増やさない）', reason: '入れ替えが途中で止まったとき、起動時に旧い版を入れ先へ戻す' },
+    { name: '(置き場の外) Electron の appData/Pleiad/legacy-app/.swap-in-progress.json', limit: '固定の小ささ（{ target, at } の 1 件、数百バイト以下）。入れ替えのたびに上書きし、成功か、入れ先が残ったとき消す', reason: '入れ替え中の記録（入れ先の path）。起動時の復元は、この記録があるときだけ、記録の入れ先へ旧い版を戻す（入れ替えの入れ先と戻す先がずれないため）' },
+    { name: '(置き場の外) Electron の appData/Pleiad/legacy-app/Pleiad.app → 記録の入れ先（/Applications か ~/Applications の Pleiad.app）', limit: '入れ先が無いときだけ 1 回の rename（コピーせず動かすだけで増やさない）', reason: '入れ替えが途中で止まったとき、起動時に旧い版を入れ先へ戻す' },
   ] },
   { file: 'desktop/identity-move.cjs', sites: 6, targets: [
     { name: '(置き場の外) Electron の appData/Pleiad の legacy-app・bridge（mac の橋の置き場）の退避と戻し', limit: '移行時に 2 回の rename（退避 1 回・戻し 1 回。中身は増やさない）', reason: '#134 mac の橋の旧い版・作業場所が、中途半端な新フォルダーの退避（.stray-）に巻き込まれないように、移動の間だけ脇に置く' },
