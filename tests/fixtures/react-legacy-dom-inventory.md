@@ -58,7 +58,6 @@
 - `web/agent-accounts.mjs`
 - `web/agent-connections.mjs`
 - `web/agent-row.mjs`
-- `web/agent-setup-presentation.mjs`
 - `web/api-key-ui.mjs`
 - `web/claude-accounts.mjs`
 - `web/compat-endpoints.mjs`

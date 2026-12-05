@@ -204,25 +204,21 @@ test('the agent settings route attaches the requested agent and rechecks without
   const openAgent = vi.fn();
   const subscribe = vi.fn(() => detach);
   const agent = { id: 'codex', label: 'Codex' };
-  const presentation = {
+  const connections = {
     read: () => ({ backends: [agent], auth: new Map([[agent.id, { cliPath: 'codex', installed: true }]]),
       authNote: new Map(), logoutNote: new Map(), authUrl: new Map() }),
     subscribe, openAgent, rowAgent: (backend: typeof agent) => backend,
     agentRows: {
-      plan: () => ({}),
-      build: () => {
-        const row = document.createElement('div');
-        row.innerHTML = '<div class="ar2-a"></div>';
-        return row;
-      },
+      on: {}, copied: new Set(), termsUrl: 'https://example.test/terms',
+      plan: () => ({ near: null }), bodyOf: () => 'ok',
     },
     isRemote: () => false, askConnLists: vi.fn(), connCounts: vi.fn(), checkAuthNow: vi.fn(),
-    askLogout: vi.fn(), toggleAgentConn: vi.fn(), connPanel: vi.fn(), authLinks: vi.fn(), authUrlBox: vi.fn(),
+    askLogout: vi.fn(), toggleAgentConn: vi.fn(), connPanel: vi.fn(), submitCode: vi.fn(),
     parkConnPanels: vi.fn(), restoreConnPanels: vi.fn(), restoreConnFocus: vi.fn(), closeAgentConns: vi.fn(),
-    focusTargets: {},
+    focusTargets: { auth: null, logout: null },
   };
   const recheck = vi.fn().mockRejectedValueOnce(new Error('Check failed'));
-  const { update } = renderFrame({ desktopSettings: { setup: { presentation, recheck } } });
+  const { update } = renderFrame({ desktopSettings: { setup: { connections, recheck } } });
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['setup', 'codex'] } });
   const button = await screen.findByRole('button', { name: 'settings.agents.recheck' });
