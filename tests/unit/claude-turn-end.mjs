@@ -183,6 +183,20 @@ export default async function (t) {
         ...limitRows());
       t.ok(`${label}: 裏のコマンドが生きていても、上限で断られたらターンが終わる`, await until(turn.settled), `settled=${turn.settled()} inputClosed=${q.inputClosed}`);
       t.ok(`${label}: turnResult は limited が 1 回`, results(turn.events) === 'limited', results(turn.events));
+      t.ok(`${label}: 裏の作業を止めたので、limited の結果に backgroundStopped の印が付く`,
+        turn.events.find((e) => e.type === 'turnResult')?.backgroundStopped === true);
+    } finally { restore(); }
+  }
+
+  // 裏の作業が無いときの上限では、backgroundStopped の印は付かない
+  {
+    const { q, restore } = fakeSdk();
+    try {
+      const turn = await startTurn();
+      q.push(init(), { type: 'assistant', session_id: SESSION, error: 'rate_limit', message: { role: 'assistant', content: [] } }, errorResult());
+      await until(turn.settled);
+      t.ok('裏の作業が無い上限には backgroundStopped の印が付かない', results(turn.events) === 'limited'
+        && turn.events.find((e) => e.type === 'turnResult')?.backgroundStopped === undefined);
     } finally { restore(); }
   }
 
