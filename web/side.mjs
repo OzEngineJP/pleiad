@@ -2132,6 +2132,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       render();
       for (const fn of rendered) fn();
     },
+    /** 持っている一覧のまま、選んでいる会話だけ替える（Channels の面から Chats の面へ戻るとき、一覧を組み直さずに済む） */
+    selectCurrent(id) { last.currentId = id ?? null; },
     clearThreadIndexWait() {
       last.threadsPending = false;
       if (!skeletal) render();
@@ -2178,7 +2180,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       lastSelection = saved ? last.currentId && `s:${last.currentId}` : null;
       renderedRows.clear();
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
-      if (repaint) repaint(); else render();
+      // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
+      if (!repaint || repaint(skeletal ? undefined : last.currentId) === false) render();
       if (saved) root.scrollTop = saved.scrollTop;
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
       if (saved && repaint && !dirty) {
