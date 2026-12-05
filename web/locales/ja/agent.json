@@ -575,6 +575,8 @@
       "note": "以下は Pleiad の記録から組み立て直した引き継ぎです（要約ではなく、記録の抜き出しです）。会話の全体: {{ref}}",
       "userTitle": "## ユーザーの発言（{{count}} 件、全文）",
       "userMiddle": "（間の {{count}} 件は 1 行ずつの一覧）",
+      "botPostsTitle": "## スレッドの投稿（{{count}} 件、全文）",
+      "botAnswersTitle": "## これまでの返事（{{count}} 件、全文）",
       "indexTitle": "## 索引（この会話で触れたもの。中身の要約ではなく、何があったかの数と先頭の並び）",
       "indexFiles": "- ファイル {{count}} 件: {{list}}",
       "indexCommands": "- コマンド {{count}} 件: {{list}}",
@@ -585,7 +587,9 @@
       "more": "（ほか {{count}} 件）",
       "recentTitle": "## 直近のやりとり（末尾から）",
       "recentUser": "[ユーザー] {{text}}",
-      "recentAssistant": "[あなた] {{text}}"
+      "recentAssistant": "[あなた] {{text}}",
+      "recentPost": "[{{from}}] {{text}}",
+      "recentPostHistory": "（それまでの投稿）"
     }
   },
   "routing": {

@@ -576,6 +576,8 @@
       "note": "The following is a handoff rebuilt from Pleiad's records (extracted records, not a summary). Full conversation: {{ref}}",
       "userTitle": "## Your messages ({{count}}, full text)",
       "userMiddle": "(the {{count}} messages in between, one line each)",
+      "botPostsTitle": "## Thread posts ({{count}}, full text)",
+      "botAnswersTitle": "## Your earlier replies ({{count}}, full text)",
       "indexTitle": "## Index (things this conversation touched; counts and leading entries, not summaries of contents)",
       "indexFiles": "- {{count}} files: {{list}}",
       "indexCommands": "- {{count}} commands: {{list}}",
@@ -586,7 +588,9 @@
       "more": " (+{{count}} more)",
       "recentTitle": "## Recent exchanges (from the end)",
       "recentUser": "[user] {{text}}",
-      "recentAssistant": "[you] {{text}}"
+      "recentAssistant": "[you] {{text}}",
+      "recentPost": "[{{from}}] {{text}}",
+      "recentPostHistory": "(earlier post)"
     }
   },
   "routing": {
