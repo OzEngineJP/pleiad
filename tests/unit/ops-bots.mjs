@@ -213,7 +213,14 @@ export default async function (t) {
     t.ok('人が人格を変えるのは承認なし', personaHuman.ok && !personaHuman.pending && personaHuman.result.persona === '夜型' && approvals.length === before);
     // ---- 記憶の自動整理は bot ごと（bots.update の memory）。ON にするたびに世代を進め、止めていた印を外す
     const memBefore = (await f.service.get({ botId: owl })).memory;
-    t.ok('新しい bot の記憶の自動整理は OFF・02:00', memBefore.autoLearn === false && memBefore.at === '02:00', JSON.stringify(memBefore));
+    t.ok('作るとき memory を渡さない bot は ON・止めていない・02:00・世代あり', memBefore.autoLearn === true && memBefore.paused === false && memBefore.at === '02:00' && memBefore.since > 0, JSON.stringify(memBefore));
+    const memExplicit = await call(human, 'bots.create', { name: 'MemOff', backend: 'claude', memory: { autoLearn: false } });
+    const memTimed = await call(human, 'bots.create', { name: 'MemTimed', backend: 'claude', memory: { at: '04:30' } });
+    const memBadCreate = await call(human, 'bots.create', { name: 'MemBad', backend: 'claude', memory: { backend: 'no-such-agent' } });
+    t.ok('明示した autoLearn:false は保つ（OFF・世代なし）', memExplicit.ok && memExplicit.result.memory.autoLearn === false && memExplicit.result.memory.since === 0, JSON.stringify(memExplicit.result?.memory));
+    t.ok('一部だけ渡すと、渡した欄は保ち、残りは既定（autoLearn は ON）', memTimed.ok && memTimed.result.memory.autoLearn === true && memTimed.result.memory.at === '04:30', JSON.stringify(memTimed.result?.memory));
+    t.ok('作るときの memory の不正な値は INVALID で bot は作られない', memBadCreate.code === 'INVALID' && !(await call(human, 'bots.list', {})).result.bots.some((b) => b.name === 'MemBad'), JSON.stringify(memBadCreate));
+    await call(human, 'bots.update', { botId: owl, memory: { autoLearn: false } });
     const memPause = await call(human, 'bots.update', { botId: owl, memory: { paused: true } });
     const memOn = await call(human, 'bots.update', { botId: owl, memory: { autoLearn: true, at: '03:45' } });
     t.ok('ON にすると世代（since）が進み、止めていた印が外れ、時刻が変わる', memPause.ok && memOn.ok && memOn.result.memory.autoLearn === true && memOn.result.memory.paused === false

@@ -314,7 +314,22 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       if (host && !backend) throw invalid(`backend: unknown or disabled: ${backendId || '(none)'}`);
       if (!backendId) throw invalid('backend: required');
       await checkModelEffort(backendId, input?.model ?? '', input?.effort ?? '', os.homedir());
+      // 記憶の自動整理は既定で入れて作る（渡した欄はそのまま保つ。時刻とエージェントは今の全体の値か既定）
+      let given = null;
+      if (input?.memory !== undefined) {
+        given = input.memory && typeof input.memory === 'object' && !Array.isArray(input.memory) ? input.memory : null;
+        if (!given) throw invalid('memory: object');
+        if (given.autoLearn !== undefined && typeof given.autoLearn !== 'boolean') throw invalid('memory.autoLearn: boolean');
+        if (given.paused !== undefined && typeof given.paused !== 'boolean') throw invalid('memory.paused: boolean');
+        if (given.at !== undefined && !(typeof given.at === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(given.at))) throw invalid('memory.at: HH:MM');
+        if (given.backend && !backendOf(given.backend)) throw invalid(`memory.backend: unknown or disabled: ${given.backend}`);
+      }
+      const fromGlobal = await legacyMemory();
       const t = now();
+      const memory = normalizeBotMemory({
+        autoLearn: given?.autoLearn ?? true, paused: given?.paused ?? false,
+        at: given?.at ?? fromGlobal.at, backend: given?.backend ?? fromGlobal.backend, since: (given?.autoLearn ?? true) ? t : 0,
+      });
       const id = newId('bot', t);
       const iconImage = input?.iconImage ? await makeIcon(input.iconImage, id) : '';
       let bot;
@@ -322,7 +337,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         await host?.botEnablement?.requireEnabled();
         bot = await store.put({
           id, name, icon, iconImage, persona, color, backend: backendId, model: input?.model ?? '', effort: input?.effort ?? '', account: '', endpoint: '',
-          mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true,
+          mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true, memory,
           dmChannelId: '', dmSessionId: null, createdAt: t, updatedAt: t,
         });
       } catch (e) { await removeIcon(iconImage); throw e; }

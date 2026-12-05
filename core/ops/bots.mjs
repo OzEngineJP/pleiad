@@ -91,6 +91,12 @@ export const botOps = [
       backend: z.string().max(40).optional().describe(D('create', 'backend')),
       model: z.string().max(200).optional().describe(D('create', 'model')),
       effort: z.string().max(40).optional().describe(D('create', 'effort')),
+      memory: z.object({
+        autoLearn: z.boolean().optional().describe(D('create', 'memoryAutoLearn')),
+        paused: z.boolean().optional().describe(D('create', 'memoryPaused')),
+        at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe(D('create', 'memoryAt')),
+        backend: z.string().max(40).optional().describe(D('create', 'memoryBackend')),
+      }).optional().describe(D('create', 'memory')),
       reason: z.string().max(500).optional().describe(D('create', 'reason')),
     }),
     riskOf: (ctx) => (ctx.principal?.by === 'agent' ? 'guarded' : 'write'),

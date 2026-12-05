@@ -1962,7 +1962,7 @@
         "botId": "The bot id."
       },
       "create": {
-        "summary": "Create a bot. It starts in the starting approval mode of its agent (Bypass) with no folders (only a person can change the approval mode), and gets a DM channel.",
+        "summary": "Create a bot. It starts in the starting approval mode of its agent (Bypass) with no folders (only a person can change the approval mode), and gets a DM channel. Automatic memory organizing starts on unless memory says otherwise.",
         "name": "The bot's name (mentioned as @name; no spaces, @ or punctuation; must differ from other bots).",
         "icon": "A single emoji. Empty or omitted means unset (kept for compatibility; the UI only shows the colored face).",
         "color": "Face color (1-8). Omit for the next color in creation order.",
@@ -1971,6 +1971,11 @@
         "backend": "Agent id (an id from agents.list). Defaults to the default agent.",
         "model": "Model. Defaults to the agent's default.",
         "effort": "Effort. Defaults to the default.",
+        "memory": "This bot's automatic memory organizing (the fields you pass are kept). Omitted, the bot is created with organizing on. The time and agent come from the current global values or the defaults.",
+        "memoryAutoLearn": "Organize automatically (true) or not (false). Defaults to true.",
+        "memoryPaused": "Pause organizing for now (true) or let it run (false). Defaults to false.",
+        "memoryAt": "The time of day to organize (HH:MM, default 02:00).",
+        "memoryBackend": "The agent that organizes (empty = the conversation default).",
         "reason": "Why you are creating it (shown on the approval card)."
       },
       "update": {
@@ -1996,7 +2001,7 @@
         "pulseModel": "The cheap model the heartbeat calls (empty = the backend default).",
         "pulseChannelId": "The id of the home channel the heartbeat works in (empty = the first channel the bot is in).",
         "memory": "This bot's automatic memory organizing (only the fields you pass change). It used to be a global setting. Turning it on again skips statements from before that moment.",
-        "memoryAutoLearn": "Organize automatically (true) or not (false). Default false.",
+        "memoryAutoLearn": "Organize automatically (true) or not (false). A new bot starts with true.",
         "memoryPaused": "Pause organizing for now (true) or resume (false).",
         "memoryAt": "The time of day to organize (HH:MM, default 02:00).",
         "memoryBackend": "The agent that organizes (empty = the conversation default).",
