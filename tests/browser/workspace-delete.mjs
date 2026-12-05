@@ -289,7 +289,7 @@ try {
       plus.withStore(seed, partner);
       await page.reload();
       await showList();
-      await list().locator('button.wp-workspace').filter({ hasText: /自分のページ/ }).click();
+      await page.locator('.side-rail > .workspace-trigger').click();   // ワークスペースは左のアイコンの列のボタンから（幅 360 では引き出しの中）
       await page.getByRole('menu', { name: 'ワークスペース' }).getByRole('menuitemradio', { name: /Partner/ }).click();
       await page.getByRole('menu', { name: 'ワークスペース' }).waitFor({ state: 'hidden' });
       await list().getByRole('treeitem', { name: '案件', exact: true }).locator('> .wp-tree-row .wp-tree-open').click();

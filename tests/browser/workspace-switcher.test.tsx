@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, test, vi } from 'vitest';
-import { t } from '../../web/i18n.mjs';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
+import { WorkspaceRail } from '../../web/ui/frame/WorkspaceRail';
 import { createWorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
-import { WorkspaceSwitcher } from '../../web/ui/workspace-pages/tree/WorkspaceSwitcher';
-import { createWorkspaceSwitcher, type WorkspaceItem } from '../../web/ui/workspace-pages/workspaces';
+import { createWorkspaceSwitcher, type WorkspaceItem, type WorkspaceSwitcher } from '../../web/ui/workspace-pages/workspaces';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
@@ -16,8 +15,13 @@ const personal: WorkspaceItem = { id: 'me', name: 'Personal', kind: 'personal', 
 const acme: WorkspaceItem = { id: 'acme', name: 'Acme', kind: 'organization', role: 'member', group: 'organization', writable: true };
 const shared: WorkspaceItem = { id: 'ext', name: 'Partner', kind: 'organization', role: 'guest', group: 'shared', writable: false };
 
-/** A host that keeps the choice, like the desktop relay does. */
-function host(items: WorkspaceItem[], options: { current?: string; account?: string; reload?: boolean; failSelect?: boolean } = {}) {
+/**
+ * A host that keeps the choice, like the desktop relay does. A workspace it makes joins the list and becomes the current one.
+ * payment: Plus wants a payment first, as the relay passes it on (FORBIDDEN not_plus). 'refuse' makes nothing; 'unpaid' makes the
+ * organization, which then does not open (Plus with the organization's payment taken after it is made).
+ */
+function host(items: WorkspaceItem[], options: { current?: string; account?: string; reload?: boolean; failSelect?: boolean; failCreate?: boolean;
+  payment?: 'refuse' | 'unpaid' } = {}) {
   const state = { current: options.current ?? items[0]?.id ?? '', account: options.account ?? 'user-1' };
   const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
     if (operation === 'workspaces') return { key: `${state.account}:${state.current}`, current: state.current, email: 'user@example.com', items };
@@ -26,6 +30,18 @@ function host(items: WorkspaceItem[], options: { current?: string; account?: str
       if (options.reload) return { key: `${state.account}:${String(input.id)}`, current: String(input.id), reload: true };
       state.current = String(input.id);
       return { key: `${state.account}:${state.current}`, current: state.current };
+    }
+    if (operation === 'createWorkspace') {
+      if (options.failCreate) throw Object.assign(new Error('nope'), { code: 'FORBIDDEN' });
+      const id = `made-${items.length}`;
+      if (options.payment) {
+        if (options.payment === 'unpaid') items.push({ id, name: String(input.name).trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });
+        throw Object.assign(new Error('not_plus'), { code: 'FORBIDDEN' });
+      }
+      if (options.reload) return { key: `${state.account}:${id}`, current: id, reload: true };
+      items.push({ id, name: String(input.name).trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });
+      state.current = id;
+      return { key: `${state.account}:${id}`, current: id };
     }
     throw new Error('unexpected ' + operation);
   });
@@ -73,6 +89,73 @@ test('a failed switch keeps the workspace and says so; the browser (reload) leav
   expect(browser.scope.getSnapshot()).toBe(0);
 });
 
+test('choosing again before the host answered keeps the later choice: an answer to an earlier one that comes back last is dropped', async () => {
+  const beta: WorkspaceItem = { ...acme, id: 'beta', name: 'Beta' };
+  /** A slow host: it keeps the choices in the order they came, and each answer comes back when the test says so */
+  function slowHost() {
+    let current = 'me';
+    const answers = new Map<string, Array<(ok: boolean) => void>>();
+    const request = vi.fn((operation: string, input: Record<string, unknown> = {}) => {
+      if (operation === 'workspaces') return Promise.resolve({ key: `user-1:${current}`, current, items: [personal, acme, beta] });
+      const id = String(input.id);
+      current = id;
+      return new Promise((resolve, reject) => answers.set(id, [...answers.get(id) ?? [], ok => ok
+        ? resolve({ key: `user-1:${id}`, current: id }) : reject(Object.assign(new Error('nope'), { code: 'UNAVAILABLE' }))]));
+    });
+    const answer = (id: string, ok = true) => { for (const settle of answers.get(id) ?? []) settle(ok); answers.delete(id); };
+    const selects = () => request.mock.calls.filter(([operation]) => operation === 'selectWorkspace').length;
+    return { selects, answer, store: createWorkspaceSwitcher({ requestWorkspace: request }) };
+  }
+
+  // Acme, then Beta: Beta answers first, Acme's answer comes back after it
+  const { answer, store } = slowHost();
+  await store.refresh();
+  const toAcme = store.select('acme');
+  const toBeta = store.select('beta');
+  answer('beta');
+  await toBeta;
+  expect(store.getState()).toMatchObject({ current: 'beta', failed: false });
+  answer('acme');
+  await toAcme;
+  expect(store.getState()).toMatchObject({ current: 'beta', failed: false });
+  expect(store.scope.getSnapshot()).toBe(1);
+  await store.refresh();
+  expect(store.getState().current).toBe('beta');
+  expect(store.scope.getSnapshot()).toBe(1);
+
+  // an earlier switch that fails after the later one went through does not say the switch failed
+  const failing = slowHost();
+  await failing.store.refresh();
+  const first = failing.store.select('acme');
+  const second = failing.store.select('beta');
+  failing.answer('beta');
+  await second;
+  failing.answer('acme', false);
+  await first;
+  expect(failing.store.getState()).toMatchObject({ current: 'beta', failed: false });
+
+  // choosing the one already asked for asks nothing more
+  const twice = slowHost();
+  await twice.store.refresh();
+  const once = twice.store.select('acme');
+  await twice.store.select('acme');
+  expect(twice.selects()).toBe(1);
+  twice.answer('acme');
+  await once;
+  expect(twice.store.getState().current).toBe('acme');
+
+  // choosing the shown one while another switch is under way goes back to it
+  const back = slowHost();
+  await back.store.refresh();
+  const away = back.store.select('acme');
+  const stay = back.store.select('me');
+  back.answer('me');
+  await stay;
+  back.answer('acme');
+  await away;
+  expect(back.store.getState()).toMatchObject({ current: 'me', failed: false });
+});
+
 test('another account or a lost workspace seen on a later ask advances the scope; the same one does not', async () => {
   const { transport, state } = host([personal, acme], { current: 'acme' });
   const store = createWorkspaceSwitcher(transport);
@@ -115,12 +198,94 @@ test('a client without a scope of its own follows the workspace switcher', async
   expect(client.scope).toBe(client.workspaces?.scope);
 });
 
-test('one workspace to choose from is a plain name with nothing to press; the personal one is named as the person\'s own pages', async () => {
-  const store = createWorkspaceSwitcher(host([personal]).transport);
-  render(<WorkspaceSwitcher switcher={store} />);
-  await screen.findByText(t('workspacePages.pages.personalWorkspace'));
-  expect(screen.queryByRole('button')).toBeNull();
-  expect(document.querySelector('.wp-ws-mark')?.textContent).toBe('U'); // the account's first letter
+test('making a workspace tells the host the name, moves there at once under the typed name, advances the scope and reads the list again', async () => {
+  const { transport, request } = host([personal]);
+  const store = createWorkspaceSwitcher(transport);
+  await store.refresh();
+  const seen: WorkspaceItem[][] = [];
+  store.subscribe(() => { const state = store.getState(); if (state.current === 'made-1') seen.push(state.items); });
+  await store.create(' Seamth ');
+  expect(request).toHaveBeenCalledWith('createWorkspace', { name: ' Seamth ' });
+  expect(store.scope.getSnapshot()).toBe(1);
+  // before the host's list comes back, the new one is already in the list under the name typed, the person's to write in
+  expect(seen[0].find(item => item.id === 'made-1')).toMatchObject({ name: 'Seamth', writable: true });
+  await vi.waitFor(() => expect(request.mock.calls.map(([operation]) => operation)).toEqual(['workspaces', 'createWorkspace', 'workspaces']));
+  await store.ready();
+  expect(store.getState().items.map(item => item.id)).toEqual(['me', 'made-1']);
+});
+
+test('a workspace the host would not make throws for the dialog to say so and keeps the current one; the browser (reload) leaves the scope to the new page', async () => {
+  const refused = createWorkspaceSwitcher(host([personal], { failCreate: true }).transport);
+  await refused.refresh();
+  await expect(refused.create('Seamth')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(refused.getState()).toMatchObject({ current: 'me', failed: false });
+  expect(refused.scope.getSnapshot()).toBe(0);
+  const silent = createWorkspaceSwitcher({ requestWorkspace: async (operation: string) => operation === 'workspaces'
+    ? { key: 'user-1:me', current: 'me', items: [personal] } : {} });
+  await silent.refresh();
+  await expect(silent.create('Seamth')).rejects.toThrow();
+  expect(silent.getState().current).toBe('me');
+  const browser = createWorkspaceSwitcher(host([personal], { reload: true }).transport);
+  await browser.refresh();
+  await browser.create('Seamth');
+  expect(browser.getState().current).toBe('me');
+  expect(browser.scope.getSnapshot()).toBe(0);
+});
+
+test('Plus wanting a payment first is told apart, with the organization it made (if any) found by reading the list again', async () => {
+  const refused = createWorkspaceSwitcher(host([personal], { payment: 'refuse' }).transport);
+  await refused.refresh();
+  const nothing = await refused.create('Seamth').catch(error => error);
+  expect(nothing).toMatchObject({ code: 'FORBIDDEN', message: 'not_plus', payment: true });
+  expect(nothing.made).toBeUndefined();
+  const { transport, request } = host([personal, acme], { payment: 'unpaid' });
+  const unpaid = createWorkspaceSwitcher(transport);
+  await unpaid.refresh();
+  await expect(unpaid.create('Seamth')).rejects.toMatchObject({ payment: true, made: 'made-2' });
+  expect(request.mock.calls.map(([operation]) => operation)).toEqual(['workspaces', 'createWorkspace', 'workspaces']);
+  // the person stays where they were; the new one is in the list (it opens once it is paid)
+  expect(unpaid.getState()).toMatchObject({ current: 'me', failed: false });
+  expect(unpaid.getState().items.map(item => item.id)).toEqual(['me', 'acme', 'made-2']);
+  expect(unpaid.scope.getSnapshot()).toBe(0);
+  // another refusal is not taken for one about a payment
+  const other = createWorkspaceSwitcher(host([personal], { failCreate: true }).transport);
+  await other.refresh();
+  expect((await other.create('Seamth').catch(error => error)).payment).toBeUndefined();
+});
+
+/** jsdom has no modal dialog; the shared dialog only needs the open flag. */
+beforeAll(() => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
+});
+
+/** The frame's words: the key, with the values it fills in after it. */
+const translate = (key: string, values?: Record<string, string | number>) => values ? `${key} ${Object.values(values).join(' ')}` : key;
+// The short notice is the page's own toast area, handed in by the frame; here it is only seen being asked for
+const notify = vi.fn();
+const rail = (switcher: WorkspaceSwitcher, props: Partial<Parameters<typeof WorkspaceRail>[0]> = {}) =>
+  render(<WorkspaceRail switcher={switcher} translate={translate} notify={notify} {...props} />);
+const trigger = () => screen.findByRole('button', { name: /^app\.frame\.switchWorkspace / });
+
+test('without a list to show (no switcher, the local store, a host not signed in) the rail has no workspace button', async () => {
+  const { container } = render(<WorkspaceRail translate={translate} />);
+  expect(container.innerHTML).toBe('');
+  const store = createWorkspaceSwitcher({ requestWorkspace: async () => ({ key: 'local', current: '', items: [] }) });
+  const view = rail(store);
+  await act(async () => { await store.refresh(); });
+  expect(view.container.innerHTML).toBe('');
+});
+
+test('one workspace still gets the button (the menu is where another one is added), named with the workspace and its initial', async () => {
+  rail(createWorkspaceSwitcher(host([personal]).transport));
+  const button = await trigger();
+  expect(button.getAttribute('aria-label')).toBe('app.frame.switchWorkspace Personal');
+  expect(button.getAttribute('title')).toBe('Personal');
+  expect(button.getAttribute('aria-haspopup')).toBe('menu');
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(button.textContent).toBe('U'); // the personal one carries the account's letter
 });
 
 test('the personal mark uses the chosen display name, and the email\'s letter when the host sends none or an invalid one', async () => {
@@ -128,20 +293,150 @@ test('the personal mark uses the chosen display name, and the email\'s letter wh
     cleanup();
     const store = createWorkspaceSwitcher({ requestWorkspace: async () => ({ key: 'user-1:me', current: 'me', email: 'user@example.com',
       ...(displayName !== undefined && { displayName }), items: [personal] }) });
-    render(<WorkspaceSwitcher switcher={store} />);
-    await screen.findByText(t('workspacePages.pages.personalWorkspace'));
-    return { mark: document.querySelector('.wp-ws-mark')?.textContent, name: store.getState().displayName };
+    rail(store);
+    return { mark: (await trigger()).textContent, name: store.getState().displayName };
   };
   expect(await markFor('hanako')).toEqual({ mark: 'H', name: 'hanako' });
   expect(await markFor('  花子 ')).toEqual({ mark: '花', name: '花子' });
   for (const bad of [undefined, '   ', 'a'.repeat(41), 42, null]) expect(await markFor(bad)).toEqual({ mark: 'U', name: undefined });
 });
 
-test('nothing is shown when the host has no workspaces to offer', async () => {
-  const store = createWorkspaceSwitcher({ requestWorkspace: async () => ({ key: 'local', current: '', items: [] }) });
-  const { container } = render(<WorkspaceSwitcher switcher={store} />);
-  await act(async () => { await store.refresh(); });
-  expect(container.innerHTML).toBe('');
+test('the menu lists every workspace with its initial, the current one checked, then the add entry; choosing one closes it and switches', async () => {
+  const store = createWorkspaceSwitcher(host([personal, acme, shared]).transport);
+  rail(store);
+  const button = await trigger();
+  fireEvent.click(button);
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  const menu = screen.getByRole('menu', { name: 'app.frame.workspace' });
+  expect(menu.classList.contains('workspace-menu')).toBe(true);
+  const radios = within(menu).getAllByRole('menuitemradio');
+  expect(radios.map(node => node.querySelector('.lbl')?.textContent)).toEqual(['Personal', 'Acme', 'Partner']);
+  expect(radios.map(node => node.querySelector('.workspace-mark')?.textContent)).toEqual(['U', 'A', 'P']);
+  expect(radios.map(node => node.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+  expect(document.activeElement).toBe(radios[0]);                  // the current one takes the focus
+  const items = [...menu.querySelectorAll('[role^="menuitem"]')];
+  expect(items.at(-1)?.textContent).toBe('app.frame.addWorkspace'); // the add entry closes the list
+  fireEvent.keyDown(radios[0], { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(items.at(-1));               // the arrows go round, the add entry included
+  fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+  expect(document.activeElement).toBe(radios[0]);
+  expect(within(menu).queryByRole('button', { name: /閉じる|キャンセル/ })).toBeNull();
+  await act(async () => { fireEvent.click(radios[1]); });
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(store.getState().current).toBe('acme');
+  expect((await trigger()).textContent).toBe('A');
+});
+
+test('ArrowLeft closes the menu that opened beside the rail', async () => {
+  rail(createWorkspaceSwitcher(host([personal, acme]).transport));
+  fireEvent.click(await trigger());
+  fireEvent.keyDown(screen.getAllByRole('menuitemradio')[0], { key: 'ArrowLeft' });
+  expect(screen.queryByRole('menu')).toBeNull();
+});
+
+test('a workspace scheduled for deletion says so in the menu', async () => {
+  rail(createWorkspaceSwitcher(host([personal, { ...acme, deleteAt: '2026-12-31T00:00:00.000Z' }]).transport));
+  fireEvent.click(await trigger());
+  expect(screen.getByRole('menuitemradio', { name: /Acme/ }).querySelector('.hint')?.textContent).toBe('app.frame.scheduledForDeletion');
+});
+
+test('a switch that did not go through is told in a short notice (the menu has closed)', async () => {
+  notify.mockClear();
+  rail(createWorkspaceSwitcher(host([personal, acme], { failSelect: true }).transport));
+  fireEvent.click(await trigger());
+  await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: 'Acme' })); });
+  expect(notify).toHaveBeenCalledWith('app.frame.switchWorkspaceFailed');
+  expect(notify).toHaveBeenCalledTimes(1);
+});
+
+test('adding asks only for a name in the shared confirmation dialog (× and the create button), and switches to the new workspace', async () => {
+  const items = [personal];
+  const { transport, request } = host(items);
+  const store = createWorkspaceSwitcher(transport);
+  rail(store);
+  fireEvent.click(await trigger());
+  fireEvent.click(screen.getByRole('menuitem', { name: 'app.frame.addWorkspace' }));
+  expect(screen.queryByRole('menu')).toBeNull();
+  const dialog = screen.getByRole('dialog', { name: 'app.frame.addWorkspace' });
+  expect(dialog.classList.contains('confirm-dialog')).toBe(true);
+  const input = within(dialog).getByRole('textbox', { name: 'app.frame.workspaceName' });
+  expect(within(dialog).getAllByRole('textbox')).toHaveLength(1);
+  expect(input.getAttribute('maxlength')).toBe('100'); // Plus takes names up to 100 characters
+  expect(within(dialog).getAllByRole('button').map(node => node.textContent || node.getAttribute('aria-label')))
+    .toEqual(['dialog.close', 'app.frame.createWorkspace']);
+  expect(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })).toHaveProperty('disabled', true);
+  fireEvent.change(input, { target: { value: '  Seamth ' } });
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
+  expect(request).toHaveBeenCalledWith('createWorkspace', { name: '  Seamth ' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(store.getState().current).toBe('made-1');
+  expect((await trigger()).getAttribute('title')).toBe('Seamth');
+});
+
+test('a workspace that could not be made keeps the dialog open with the reason, and typing again clears it', async () => {
+  rail(createWorkspaceSwitcher(host([personal], { failCreate: true }).transport));
+  fireEvent.click(await trigger());
+  fireEvent.click(screen.getByRole('menuitem', { name: 'app.frame.addWorkspace' }));
+  const dialog = screen.getByRole('dialog');
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Seamth' } });
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
+  expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.createWorkspaceFailed');
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Seamth 2' } });
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'dialog.close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+/** Opens the add dialog and asks for a workspace named Seamth. */
+async function ask() {
+  fireEvent.click(await trigger());
+  fireEvent.click(screen.getByRole('menuitem', { name: 'app.frame.addWorkspace' }));
+  const dialog = screen.getByRole('dialog');
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: ' Seamth ' } });
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
+  return dialog;
+}
+const buttons = (dialog: HTMLElement) => within(dialog).getAllByRole('button').map(node => node.textContent || node.getAttribute('aria-label'));
+
+test('Plus wanting a payment first says so, and the one button then opens the personal payment page (where an organization is paid for first)', async () => {
+  const plusSections = vi.fn(async () => undefined);
+  rail(createWorkspaceSwitcher(host([personal], { payment: 'refuse' }).transport), { plusSections });
+  const dialog = await ask();
+  expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.createWorkspaceNeedsPayment');
+  expect(buttons(dialog)).toEqual(['dialog.close', 'app.frame.openPayments']);
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
+  expect(plusSections).toHaveBeenCalledWith('billing', 'personal', undefined);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('an organization Plus made but will not open until it is paid is named, and its own payment page opens', async () => {
+  const plusSections = vi.fn(async () => undefined);
+  const store = createWorkspaceSwitcher(host([personal], { payment: 'unpaid' }).transport);
+  rail(store, { plusSections });
+  const dialog = await ask();
+  expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.workspaceNeedsPayment Seamth');
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
+  expect(plusSections).toHaveBeenCalledWith('billing', 'organization', 'made-1');
+  expect(store.getState().current).toBe('me');
+});
+
+test('a payment page that cannot be opened says so and keeps the dialog; without the host\'s entry the usual link opens; a new name goes back to creating', async () => {
+  const plusSections = vi.fn(async () => { throw new Error('not an owner'); });
+  rail(createWorkspaceSwitcher(host([personal], { payment: 'refuse' }).transport), { plusSections });
+  let dialog = await ask();
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
+  expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.plusSettingUnavailable');
+  expect(buttons(dialog)).toEqual(['dialog.close', 'app.frame.openPayments']);
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Seamth 2' } });
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+  expect(buttons(dialog)).toEqual(['dialog.close', 'app.frame.createWorkspace']);
+  cleanup();
+  const onExternal = vi.fn();
+  rail(createWorkspaceSwitcher(host([personal], { payment: 'refuse' }).transport), { onExternal });
+  dialog = await ask();
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
+  expect(onExternal).toHaveBeenCalledWith('https://app.pleiad.dev/settings/billing');
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 /** jsdom's document is always visible; a test that needs it hidden says so, and the afterEach puts it back. */
@@ -151,40 +446,37 @@ afterEach(() => { delete (document as { visibilityState?: unknown }).visibilityS
 test('an organization made while the screen stays open shows up when the person comes back to the window', async () => {
   const items = [personal];
   const { transport, request } = host(items);
-  const store = createWorkspaceSwitcher(transport);
-  render(<WorkspaceSwitcher switcher={store} />);
-  await screen.findByText(t('workspacePages.pages.personalWorkspace'));
-  expect(screen.queryByRole('button')).toBeNull();                // one workspace: a plain name
+  rail(createWorkspaceSwitcher(transport));
+  await trigger();
   items.push(acme);                                               // the organization is made elsewhere (the browser, another device)
   await act(async () => { fireEvent.focus(window); });
   expect(request).toHaveBeenCalledTimes(2);
-  expect(await screen.findByRole('button', { name: new RegExp(t('workspacePages.pages.personalWorkspace')) })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button'));
+  fireEvent.click(await trigger());
   expect(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'Acme' })).toBeTruthy();
 });
 
-test('a screen that could not be listed at first (the host was not signed in yet) fills in when the window is focused again', async () => {
+test('a rail that could not list at first (the host was not signed in yet) fills in when the window is focused again', async () => {
   let signedIn = false;
   const transport = { requestWorkspace: vi.fn(async () => {
     if (!signedIn) throw Object.assign(new Error('not signed in'), { code: 'UNAUTHENTICATED' });
     return { key: 'user-1:me', current: 'me', items: [personal, acme] };
   }) };
   const store = createWorkspaceSwitcher(transport);
-  const { container } = render(<WorkspaceSwitcher switcher={store} />);
+  const { container } = rail(store);
   await act(async () => { await store.ready(); });
   expect(store.getState().status).toBe('unavailable');
   expect(container.innerHTML).toBe('');
   signedIn = true;
   await act(async () => { fireEvent.focus(window); });
   expect(store.getState()).toMatchObject({ status: 'ready', current: 'me' });
-  expect(await screen.findByRole('button', { name: new RegExp(t('workspacePages.pages.personalWorkspace')) })).toBeTruthy();
+  expect(await trigger()).toBeTruthy();
 });
 
 test('coming back to a hidden tab asks again, but a tab that is still hidden does not, and a list that was read stays when the host stops answering', async () => {
   const { transport, request } = host([personal, acme]);
   const store = createWorkspaceSwitcher(transport);
-  render(<WorkspaceSwitcher switcher={store} />);
-  await screen.findByRole('button');
+  rail(store);
+  await trigger();
   expect(request).toHaveBeenCalledTimes(1);
   visibility('hidden');
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
@@ -196,66 +488,33 @@ test('coming back to a hidden tab asks again, but a tab that is still hidden doe
   await act(async () => { fireEvent.focus(window); });
   expect(request).toHaveBeenCalledTimes(3);
   expect(store.getState()).toMatchObject({ status: 'ready', current: 'me' });
-  expect(screen.getByRole('button', { name: new RegExp(t('workspacePages.pages.personalWorkspace')) })).toBeTruthy();
+  expect(await trigger()).toBeTruthy();
 });
 
-test('the screen stops listening to the window when it closes', async () => {
+test('the rail stops listening to the window when it goes away', async () => {
   const { transport, request } = host([personal, acme]);
-  const store = createWorkspaceSwitcher(transport);
-  const view = render(<WorkspaceSwitcher switcher={store} />);
-  await screen.findByRole('button');
+  const view = rail(createWorkspaceSwitcher(transport));
+  await trigger();
   view.unmount();
   await act(async () => { fireEvent.focus(window); document.dispatchEvent(new Event('visibilitychange')); });
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-test('several workspaces open a menu with personal, organizations and shared pages, the current one checked', async () => {
-  const { transport } = host([personal, acme, shared]);
-  const store = createWorkspaceSwitcher(transport);
-  render(<WorkspaceSwitcher switcher={store} />);
-  const button = await screen.findByRole('button', { name: new RegExp(t('workspacePages.pages.personalWorkspace')) });
-  expect(button.getAttribute('aria-haspopup')).toBe('menu');
-  expect(button.getAttribute('aria-expanded')).toBe('false');
-  fireEvent.click(button);
-  expect(button.getAttribute('aria-expanded')).toBe('true');
-  const menu = screen.getByRole('menu', { name: t('workspacePages.pages.workspace') });
-  const labels = [...menu.querySelectorAll('[role="menuitemradio"] .lbl, .head')].map(node => node.textContent);
-  expect(labels).toEqual([
-    t('workspacePages.pages.workspaceGroup.personal'), t('workspacePages.pages.personalWorkspace'),
-    t('workspacePages.pages.workspaceGroup.organization'), 'Acme',
-    t('workspacePages.pages.workspaceGroup.shared'), 'Partner',
-  ]);
-  // every item carries the same initial square as the row: the account's letter for the personal one, the organization's for the others
-  const marks = [...menu.querySelectorAll('[role="menuitemradio"] .wp-ws-mark')];
-  expect(marks.map(node => node.textContent)).toEqual(['U', 'A', 'P']);
-  expect(marks.every(node => node.getAttribute('aria-hidden') === 'true')).toBe(true);
-  expect(within(menu).getByRole('menuitemradio', { name: t('workspacePages.pages.personalWorkspace') }).getAttribute('aria-checked')).toBe('true');
-  expect(within(menu).getByRole('menuitemradio', { name: 'Acme' }).getAttribute('aria-checked')).toBe('false');
-  await act(async () => { fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Acme' })); });
-  expect(store.getState().current).toBe('acme');
-  expect(await screen.findByRole('button', { name: /Acme/ })).toBeTruthy();
-  expect(document.querySelector('.wp-ws-mark')?.textContent).toBe('A');
-  expect(screen.queryByRole('menu')).toBeNull();
-});
-
-test('a switch that did not go through is announced', async () => {
-  const store = createWorkspaceSwitcher(host([personal, acme], { failSelect: true }).transport);
-  render(<WorkspaceSwitcher switcher={store} />);
-  fireEvent.click(await screen.findByRole('button', { name: new RegExp(t('workspacePages.pages.personalWorkspace')) }));
-  await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: 'Acme' })); });
-  expect((await screen.findByRole('alert')).textContent).toBe(t('workspacePages.pages.switchFailed'));
-});
-
-function reader(tenants: unknown[], current: string, href = 'https://plus.example/app?tenant=old&page=p1&view=v1&keep=1#pleiad/pages/p1') {
-  const app = { loadSession: async () => ({ account: { uid: 'user-1', accountId: 'a-1', email: 'user@example.com', tenants }, tenant: { id: current } }) };
+function reader(tenants: unknown[], current: string, href = 'https://plus.example/app?tenant=old&page=p1&view=v1&keep=1#pleiad/pages/p1',
+  fetch: (path: string, init: RequestInit) => Promise<unknown> = async () => { throw new Error('no request expected'); }) {
+  // the session is read once per page and kept (transport.mjs), so the same account object answers every ask
+  const session = { account: { uid: 'user-1', accountId: 'a-1', email: 'user@example.com', csrf: 'csrf-1', tenants }, tenant: { id: current } };
+  const app = { loadSession: async () => session };
   const location = { href, assign: vi.fn() };
-  return { reader: createPlusWorkspaceReader(app as never, { location }), location };
+  const send = vi.fn(fetch);
+  return { reader: createPlusWorkspaceReader(app as never, { location, fetch: send as never }), location, send };
 }
 const memberships = [
   { id: 't-me', kind: 'personal', name: 'Personal', role: 'owner' },
   { id: 't-acme', kind: 'organization', name: 'Acme', role: 'admin' },
   { id: 't-ext', kind: 'organization', name: 'Partner', role: 'guest' },
 ];
+const answer = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body });
 
 test('the Plus browser reader lists the memberships it already has, grouped as the desktop relay does', async () => {
   const { reader: plus } = reader(memberships, 't-acme');
@@ -278,4 +537,41 @@ test('the Plus browser reader switches by loading the page again with ?workspace
   expect(url.hash).toBe('#pleiad/pages');
   await expect(plus.requestWorkspace('selectWorkspace', { id: 'stranger' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   expect(location.assign).toHaveBeenCalledTimes(1);
+});
+
+test('the Plus browser reader makes a workspace through the session with its CSRF token, then loads the page again there', async () => {
+  const made = { id: 't-new', kind: 'organization', name: 'Seamth', role: 'owner' };
+  const { reader: plus, location, send } = reader(memberships, 't-me', undefined, async () => answer(200, { tenants: [...memberships, made] }));
+  expect(await plus.requestWorkspace('createWorkspace', { name: '  Seamth ' })).toEqual({ key: 'user-1:t-new', current: 't-new', reload: true });
+  const [path, init] = send.mock.calls[0];
+  expect(path).toBe('/session/workspaces');
+  expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': 'csrf-1' } });
+  expect(JSON.parse(String(init.body))).toEqual({ name: 'Seamth' });
+  // the new workspace is opened once before the page loads there (one made before its payment does not open)
+  expect(send.mock.calls[1][0]).toBe('/session/tenants/t-new/workspace');
+  expect(send.mock.calls[1][1]).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': 'csrf-1' } });
+  expect(new URL(location.assign.mock.calls[0][0]).searchParams.get('workspace')).toBe('t-new');
+});
+
+test('the Plus browser reader stays on the page when the new organization will not open until it is paid, and says why as the relay does', async () => {
+  const made = { id: 't-new', kind: 'organization', name: 'Seamth', role: 'owner' };
+  const { reader: plus, location } = reader(memberships, 't-me', undefined, async path => path === '/session/workspaces'
+    ? answer(201, { tenants: [...memberships, made] }) : answer(403, { error: { code: 'not_plus', message: 'not plus' } }));
+  await expect(plus.requestWorkspace('createWorkspace', { name: 'Seamth' })).rejects.toMatchObject({ code: 'FORBIDDEN', message: 'not_plus' });
+  expect(location.assign).not.toHaveBeenCalled();
+  const refused = reader(memberships, 't-me', undefined, async () => answer(403, { error: { code: 'not_plus', message: 'not plus' } }));
+  await expect(refused.reader.requestWorkspace('createWorkspace', { name: 'Seamth' })).rejects.toMatchObject({ code: 'FORBIDDEN', message: 'not_plus' });
+  expect(refused.send).toHaveBeenCalledTimes(1);
+});
+
+test('the Plus browser reader asks for no workspace without a name, and passes on Plus\'s refusal or a list without the new one', async () => {
+  const blank = reader(memberships, 't-me');
+  await expect(blank.reader.requestWorkspace('createWorkspace', { name: '   ' })).rejects.toMatchObject({ code: 'INVALID' });
+  expect(blank.send).not.toHaveBeenCalled();
+  const refused = reader(memberships, 't-me', undefined, async () => answer(403, { error: { code: 'FORBIDDEN', message: 'not allowed' } }));
+  await expect(refused.reader.requestWorkspace('createWorkspace', { name: 'Seamth' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(refused.location.assign).not.toHaveBeenCalled();
+  const lost = reader(memberships, 't-me', undefined, async () => answer(200, { tenants: memberships }));
+  await expect(lost.reader.requestWorkspace('createWorkspace', { name: 'Seamth' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  expect(lost.location.assign).not.toHaveBeenCalled();
 });
