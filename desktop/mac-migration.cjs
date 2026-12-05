@@ -15,7 +15,7 @@
 //        - 子が時間切れ・書き直しに失敗 → 印を付けず次の起動でやり直す（MAX_ATTEMPTS 回まで。越えたら入れ直しにして終える）
 //   d. 表（暗号文 → 平文）を作り、包んだ safeStorage（表 → 新しい鍵の順で答える）を返す。main は口とリモートの窓へこれを渡す
 //   e. ファイルごとに <file>.lock を取り（core/secret-store.mjs の withFileLock と同じ決まり）、読み直して、表にある項目だけを新しい鍵で暗号化し直し、
-//      sealedBy: Pleiad を付けて tmp + rename（0600）で書く。書く前に元のファイルを 1 回だけ <file>.agent-host-key.bak（0600）へ写す
+//      sealedBy: Pleiad を付けて tmp + rename（0600）で書く。書く前に元のファイルを 1 回だけ <file>.legacy-key.bak（0600）へ写す
 //   f. 全部済んだら印を書き、表を捨て、legacy-app を消す（入口を閉じる）。旧い鍵束の項目 "agent-host Safe Storage" は消さない
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
@@ -31,7 +31,7 @@ const NEW_APP_NAME = 'Pleiad';
 const SEALED_BY = 'Pleiad';
 const MARKER_FILE = 'secret-key-migration.json';
 const CLEANUP_MARKER_FILE = 'mac-identity-cleanup.json';
-const BAK_SUFFIX = '.agent-host-key.bak'; // legacy-name-ok
+const BAK_SUFFIX = '.legacy-key.bak';
 const OLD_KEYCHAIN_SERVICE = 'agent-host Safe Storage'; // legacy-name-ok
 const OLD_BUNDLE_ID = 'jp.ply.desktop'; // legacy-name-ok
 const OLD_UPDATER_CACHE = 'agent-host-updater'; // legacy-name-ok

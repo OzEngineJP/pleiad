@@ -339,6 +339,11 @@ export const DATA_WRITES = [
   { file: 'desktop/main.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData/update-restart-notice', limit: '更新依頼の UUID または固定の 1 文字', reason: '次の起動で画面に更新を知らせ、実行した更新依頼の結果を照合する' },
   ] },
+  { file: 'desktop/mac-migration.cjs', sites: 3, targets: [
+    { name: '秘密のファイル（mcp-secrets.json など。userData/remote-hosts/secrets.json）', limit: '既にあるファイルと同じ大きさ（項目の暗号文を新しい鍵で書き直すだけ。増えない）', reason: 'mac の N+1 で旧い鍵の暗号文を新しい鍵に替える（1 回だけ。印は secret-key-migration.json）。一時ファイルに書いて rename する' },
+    { name: '<秘密のファイル>.legacy-key.bak', limit: '書き直すファイルごとに 1 つ（既にあれば書かない）。元のファイルと同じ大きさ', reason: '書き直す前の写し。旧い鍵のままの暗号文で、入れ直しになったときの手がかり' },
+    { name: '(置き場の外) Electron の userData/secret-key-migration.json・mac-identity-cleanup.json', limit: '固定の小ささ（done・結果・試行の数・時刻）', reason: '書き直しと片付けを 1 回で終えるための印' },
+  ] },
   { file: 'desktop/lifecycle.cjs', sites: 2, targets: [
     { name: 'desktop-lifecycle/<uuid>.json', limit: '適用・再起動の依頼ごとに 1 ファイル。依頼番号・版・起動情報・結果だけで、エラー文は 500 文字まで。決着後 30 日で削除', reason: '本体とサーバーが止まる前に記録し、再接続後の結果照会と同じ依頼の二重実行防止に使う。サーバーの停止中も本体から結果を記録できる' },
     { name: 'desktop-lifecycle/<uuid>.json.invalid', limit: '壊れた記録ごとに 1 ファイルを移動。30 日で削除', reason: '壊れた記録を照合から外し、同じ依頼番号で停止が再実行されるのを防ぐ' },
