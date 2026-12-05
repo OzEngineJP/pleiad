@@ -16,12 +16,49 @@ concurrency:
   group: desktop-release
   cancel-in-progress: false
 jobs:
+  # タグを commit に解くのは、ここの 1 回だけ。ほかのジョブはこの commit（outputs.sha）で checkout し、タグがまだ同じ commit を指すかを確かめる
+  # （途中でタグが動いても、別の commit を組んだり公開したりしない。push でも手動実行でも同じ）。
+  # α（alpha-v のタグ）は、ここで GitHub の守りとデータの形式の番号も確かめる（scripts/release-alpha-guard.mjs。読むだけの権限で足りる）
+  source:
+    # 出せるのは、リポジトリの持ち主と Repository Variable PLY_RELEASE_ACTORS（JSON の配列。例 ["tekalu1"]）にある人だけ。
+    # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md「自己署名の配布」）
+    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      # 確かめのスクリプトはこのワークフローの commit のもの。タグと origin/main を読むため履歴とタグを取る
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: resolve
+        name: Resolve the release tag once
+        run: |
+          [[ "$RELEASE_TAG" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?|alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+)$ ]] || { echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1; }
+          sha="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")" || { echo 'Release tag does not resolve to a commit'; exit 1; }
+          [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$sha" ] || { echo 'Release tag does not match the pushed commit'; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: startsWith(env.RELEASE_TAG, 'alpha-')
+        with:
+          node-version: "22.16"
+      - name: Alpha guards (GitHub protection and data format)
+        if: startsWith(env.RELEASE_TAG, 'alpha-')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
+        run: node scripts/release-alpha-guard.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY" --base origin/main
   # 同じ commit の main の CI（test.yml の push の run）を読み、release の npm test を省けるかを決める（docs/release-ci-reuse.md）。
   # 書く権限を持たない別のジョブにし、待つ間は Windows の runner を使わない。
   # ビルド（windows・mac）はこの判定を待たずに並んで走る。CI が赤ければここで止まり、publish が走らない（赤い commit は公開しない）
   ci-gate:
-    # 出せるのは、リポジトリの持ち主と Repository Variable PLY_RELEASE_ACTORS（JSON の配列。例 ["tekalu1"]）にある人だけ。
-    # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md「自己署名の配布」）
+    needs: source
     if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     # 待つ上限（--wait-minutes 40）より少し長く。test.yml のジョブの上限は 25 分（shard に分けた 1 ジョブは 6〜9 分。PR #234 の実測）
@@ -31,6 +68,7 @@ jobs:
       contents: read
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
     outputs:
       decision: ${{ steps.gate.outputs.decision }}
       sha: ${{ steps.gate.outputs.sha }}
@@ -43,16 +81,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
+      # --sha: タグが source の解いた commit から動いていたら止める（exit 2。publish は走らない）
       - id: gate
         name: Check main CI result for the release commit
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release-ci-gate.mjs --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --wait-minutes 40 --interval-seconds 30 --missing-grace-minutes 5 --request-timeout-seconds 20
+        run: node scripts/release-ci-gate.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY" --wait-minutes 40 --interval-seconds 30 --missing-grace-minutes 5 --request-timeout-seconds 20
   # CI の結果を使えないとき（run が無い・cancelled・一部だけ・期限までに終わらない・API の失敗。reuse 以外の値はすべて）に、release の中で全部のテストを回す。
   # ビルドとは別のジョブにして並べる（ビルドはテストを待たない）。publish がこの結果を待つので、通らなければ公開しない。reuse のときは走らない（skipped）。
   # test.yml と同じく、落ちた suite だけを 1 回流し直す（--retry-failed 1。流し直したことは注釈とまとめに残る）。PowerShell は `npm test -- …` の `--` を食べるので node を直に呼ぶ
   release-tests:
-    needs: ci-gate
+    needs: [source, ci-gate]
     if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') && needs.ci-gate.outputs.decision != 'reuse'
     runs-on: windows-latest
     timeout-minutes: 45
@@ -63,11 +102,12 @@ jobs:
         shell: powershell
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
       CI_SHA: ${{ needs.ci-gate.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate release source
@@ -81,6 +121,8 @@ jobs:
             node desktop/release-channel.cjs $env:RELEASE_TAG | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Alpha release source must know the alpha channel and match the package version' }
           } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Checkout does not match the commit resolved by the source job' }
+          if ((git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA) { throw 'Release tag moved after the source job resolved it' }
           if ((git rev-parse HEAD) -cne $env:CI_SHA) { throw 'Checkout does not match the commit checked against main CI' }
       # test.yml の Windows の脚と同じ Node
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -110,6 +152,7 @@ jobs:
   # macOS 固有の実行環境と、認証用ディレクトリ・CLI の接続・Keychain を公開前に検査する。実サービスや利用者の資格情報は使わない。
   # 署名・公証のビルド（mac）とは別のジョブにして並べ、ビルドを遅らせない。publish がこの結果を待つ
   mac-smoke:
+    needs: source
     if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') && vars.PLY_MAC_RELEASE == 'on'
     strategy:
       # 片方が落ちたら公開しないので、もう片方を待たない
@@ -123,10 +166,11 @@ jobs:
       contents: read
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate release source
@@ -140,7 +184,8 @@ jobs:
           else
             echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1
           fi
-          [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")" ] || { echo 'Checkout does not match the pushed tag commit'; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ] || { echo 'Checkout does not match the commit resolved by the source job'; exit 1; }
+          [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ] || { echo 'Release tag moved after the source job resolved it'; exit 1; }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
@@ -175,6 +220,7 @@ jobs:
   mac:
     # 署名・公証の Secrets は Environment「release」にだけ置く
     environment: release
+    needs: source
     if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') && vars.PLY_MAC_RELEASE == 'on'
     strategy:
       # 片方が落ちたら公開しないので、もう片方の公証を待たない
@@ -189,11 +235,12 @@ jobs:
       contents: read
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
       PLY_MAC_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate release source
@@ -207,7 +254,8 @@ jobs:
           else
             echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1
           fi
-          [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")" ] || { echo 'Checkout does not match the pushed tag commit'; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ] || { echo 'Checkout does not match the commit resolved by the source job'; exit 1; }
+          [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ] || { echo 'Release tag moved after the source job resolved it'; exit 1; }
           version="$(node -p "require('./package.json').version")"
           [ "v$version" = "$RELEASE_TAG" ] || [ "alpha-v$version" = "$RELEASE_TAG" ] || { echo 'Tag must match package version'; exit 1; }
       # 同梱する Swift のヘルパー（scripts/build-computer-mac.cjs）を computer-mac-helper.yml と同じ Xcode で作る
@@ -293,6 +341,9 @@ jobs:
       - name: Packaged UI startup smoke
         timeout-minutes: 5
         run: node scripts/release-ui-smoke.mjs
+      # 組んだ commit の印。publish が source の commit と照らし、違えば公開しない（Release には載せない。publish-evaluation.ps1 は名前で選ぶ）
+      - name: Record build commit
+        run: git rev-parse HEAD > dist-desktop/source-commit.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-${{ matrix.arch }}
@@ -303,10 +354,12 @@ jobs:
             dist-desktop/*.zip
             dist-desktop/*.blockmap
             dist-desktop/*-mac.yml
+            dist-desktop/source-commit.txt
   # Windows のビルド・署名。ci-gate・mac のジョブと並んで走り、配布物を artifact windows-release に置く（公開は publish のジョブ。全部のテストは release-tests）
   windows:
     # 署名・ストアの Secrets は Environment「release」にだけ置く（main と v* のタグからしか使えない）
     environment: release
+    needs: source
     if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: windows-latest
     timeout-minutes: 45
@@ -317,10 +370,11 @@ jobs:
         shell: powershell
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate release source
@@ -334,7 +388,8 @@ jobs:
             node desktop/release-channel.cjs $env:RELEASE_TAG | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Alpha release source must know the alpha channel and match the package version' }
           } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
-          if ($env:GITHUB_EVENT_NAME -eq 'push' -and (git rev-parse HEAD) -cne (git rev-parse "$($env:GITHUB_SHA)^{commit}")) { throw 'Checkout does not match the pushed tag commit' }
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Checkout does not match the commit resolved by the source job' }
+          if ((git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA) { throw 'Release tag moved after the source job resolved it' }
       # test.yml の Windows の脚と同じ Node（CI の結果を使うとき、OS・Node・lockfile・commit が CI と同じになる）
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -415,6 +470,9 @@ jobs:
         run: |
           node scripts/release-ui-smoke.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Packaged UI startup failed' }
+      # 組んだ commit の印。publish が source の commit と照らし、違えば公開しない（Release には載せない。publish-evaluation.ps1 は名前で選ぶ）
+      - name: Record build commit
+        run: Set-Content -LiteralPath release-assets/source-commit.txt -Value (git rev-parse HEAD) -Encoding ascii -NoNewline
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release
@@ -426,9 +484,9 @@ jobs:
   # macOS の検査（mac-smoke）と配布物（mac）が通ったこと。mac・mac-smoke は PLY_MAC_RELEASE が on でなければ skipped（Windows だけで公開）。
   # どれかが落ちた・取り消されたら走らない（赤い commit も macOS を欠いた版も公開しない）
   publish:
-    needs: [ci-gate, release-tests, windows, mac, mac-smoke]
+    needs: [source, ci-gate, release-tests, windows, mac, mac-smoke]
     environment: release
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || needs.release-tests.result == 'success') && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || needs.release-tests.result == 'success') && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -438,11 +496,12 @@ jobs:
         shell: powershell
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
       CI_SHA: ${{ needs.ci-gate.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate release source
@@ -456,9 +515,10 @@ jobs:
             node desktop/release-channel.cjs $env:RELEASE_TAG | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Alpha release source must know the alpha channel and match the package version' }
           } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
-          if ((git rev-parse HEAD) -cne $env:CI_SHA) { throw 'Checkout does not match the commit checked against main CI' }
-          # ビルド（windows・mac）は照合を待たずに、タグの push の commit で作っている。照合した commit もそれと同じであること
-          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:CI_SHA -cne (git rev-parse "$($env:GITHUB_SHA)^{commit}")) { throw 'Checked commit does not match the pushed tag commit' }
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Checkout does not match the commit resolved by the source job' }
+          if ((git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA) { throw 'Release tag moved after the source job resolved it' }
+          # ビルド（windows・mac）も照合（ci-gate）も、source が解いた同じ commit を使っていること
+          if ($env:CI_SHA -cne $env:SOURCE_SHA) { throw 'Checked commit does not match the commit resolved by the source job' }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
@@ -479,6 +539,16 @@ jobs:
         with:
           pattern: mac-*
           path: ${{ runner.temp }}/mac-builds
+      # windows・mac の配布物に付いた「組んだ commit」の印が、source の commit と同じであること。違えば公開しない
+      - name: Verify build commits
+        env:
+          MAC_RESULT: ${{ needs.mac.result }}
+        run: |
+          $marks = @(Join-Path $env:RUNNER_TEMP 'windows-release/source-commit.txt')
+          if ($env:MAC_RESULT -eq 'success') { $marks += 'mac-x64', 'mac-arm64' | ForEach-Object { Join-Path $env:RUNNER_TEMP "mac-builds/$_/source-commit.txt" } }
+          foreach ($mark in $marks) {
+            if (!(Test-Path -LiteralPath $mark) -or (Get-Content -LiteralPath $mark -Raw).Trim() -cne $env:SOURCE_SHA) { throw "Build commit does not match the release commit: $mark" }
+          }
       # CPU ごとの mac のフィード（β・安定版は latest-mac.yml、α は alpha-mac.yml）を 1 つにまとめる（scripts/release-mac-merge.mjs。両 CPU がそろわなければ止まる）
       - name: Merge macOS builds
         if: needs.mac.result == 'success'

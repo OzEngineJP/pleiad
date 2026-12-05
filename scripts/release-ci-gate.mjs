@@ -1,6 +1,7 @@
 // タグのリリースが、同じ commit の main の CI（test.yml の push の run）の成功をそのまま使えるかを決める。
 //
-//   node scripts/release-ci-gate.mjs --tag v0.7.4 --repo OzEngineJP/pleiad [--wait-minutes 40] [--interval-seconds 30] [--missing-grace-minutes 5] [--request-timeout-seconds 20]
+//   node scripts/release-ci-gate.mjs --tag v0.7.4 [--sha <40 桁>] --repo OzEngineJP/pleiad [--wait-minutes 40] [--interval-seconds 30] [--missing-grace-minutes 5] [--request-timeout-seconds 20]
+//   --sha: evaluation-release の source のジョブが解いた commit。タグがもう別の commit を指していたら、判定を出さずに止める（終了コード 2）
 //
 // 結果（GITHUB_OUTPUT の decision）:
 //   reuse    … 同じ commit の test.yml（push・main）の最新の attempt で、必須のジョブがすべて success。release の npm test を省ける
@@ -200,7 +201,8 @@ export function githubRequest({ token, apiUrl = 'https://api.github.com', fetchI
 }
 
 // 受け付ける引数。知らない名前・2 回目・値の無いものは拒む（綴りを間違えた設定を黙って既定値で走らせない）
-const FLAGS = new Set(['tag', 'repo', 'wait-minutes', 'interval-seconds', 'missing-grace-minutes', 'request-timeout-seconds']);
+// --sha は source のジョブが解いた commit。タグがそこから動いていたら照合しない
+const FLAGS = new Set(['tag', 'sha', 'repo', 'wait-minutes', 'interval-seconds', 'missing-grace-minutes', 'request-timeout-seconds']);
 
 export function parseArgs(argv) {
   const out = {};
@@ -256,6 +258,7 @@ async function main() {
   const token = process.env.GITHUB_TOKEN;
   if (!token) throw new Error('GITHUB_TOKEN is required (actions: read)');
   const sha = resolveTagCommit(opt.tag ?? '');
+  if (opt.sha !== undefined && (!/^[0-9a-f]{40}$/.test(opt.sha) || opt.sha !== sha)) throw new Error('Release tag no longer points at the commit resolved by the source job');
   const request = githubRequest({ token, apiUrl: process.env.GITHUB_API_URL || undefined, timeoutMs });
   // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。待たずに release の中で全部のテストを回す（docs/desktop-releases.md「α 版」）
   const result = alphaGate(opt.tag) ?? await waitForCi({

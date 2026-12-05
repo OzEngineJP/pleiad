@@ -5,12 +5,16 @@
 //   - release:prepare / 原稿の検査が落ちたら、版と生成物を元に戻して commit もタグも作らない
 //   - α（X.Y.Z-alpha.N）は統合ブランチ（integ/*）の上でだけ打て、タグは alpha-v<版>。X.Y.Z は β・安定版より新しくする。
 //     --push は統合ブランチとタグを送り、公開を gh workflow run で起こす（origin が GitHub でなければ起こさない）。統合後の β はどの α より新しくする
-import { spawnSync } from 'node:child_process';
+//     α の前に、形式の番号（DATA_SCHEMA・PROTOCOL_VERSION・IPC_RANGE）が origin/main を超えないことと、GitHub の守り（ruleset）を確かめる
+//     （scripts/release-alpha-guard.mjs。公開の CI の source ジョブも同じ物を CLI で使う）
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../lib/server.mjs';
 import { parseArgs, UsageError, bumpPackageJson, bumpPackageLock, checkNotes, notesTemplate, TEMPLATE_TITLE, TEMPLATE_ITEM, alphaCoreError, githubRepoOf } from '../../scripts/release-bump.mjs';
+import { FORMAT_RULE, FORMAT_MARKERS, readMarker, formatErrors, refPatternMatches, protectionErrors, loadRulesets, ALPHA_RELEASE_WARN, alphaReleaseCountWarning } from '../../scripts/release-alpha-guard.mjs';
 
 export const name = 'release-bump';
 export const title = '版上げのスクリプト: 前提の検査・版の書き換え（CRLF のまま）・commit とタグ・--push のときだけ atomic に送る';
@@ -21,6 +25,17 @@ const noLoneLf = (s) => !/(^|[^\r])\n/.test(s);
 
 const PKG = (v) => CRLF(`{\n  "name": "agent-host",\n  "private": true,\n  "version": "${v}",\n  "type": "module",\n  "scripts": {\n    "release:prepare": "node scripts/release-info.mjs"\n  }\n}\n`);
 const LOCK = (v) => CRLF(`{\n  "name": "agent-host",\n  "version": "${v}",\n  "lockfileVersion": 3,\n  "requires": true,\n  "packages": {\n    "": {\n      "name": "agent-host",\n      "version": "${v}",\n      "license": "Apache-2.0",\n      "dependencies": {\n        "x": "^1.0.0"\n      }\n    },\n    "node_modules/x": {\n      "version": "1.0.0"\n    }\n  }\n}\n`);
+// ruleset の偽の応答は、OzEngineJP/pleiad に入れた形に合わせる: 「release tags」が v* と alpha-v* のタグの作成・更新・削除を
+// admin だけに、「protect integ」が integ/* のブランチの削除と non-fast-forward を禁じる。入れる前は main と v* だけだった
+const ruleset = (id, name, target, include, rules, extra = {}) => ({ id, name, target, enforcement: 'active', conditions: { ref_name: { exclude: [], include } }, rules: rules.map((type) => ({ type })), bypass_actors: [], ...extra });
+const TAG_RULES = ['creation', 'update', 'deletion'], BRANCH_RULES = ['deletion', 'non_fast_forward'];
+const ADMIN = { bypass_actors: [{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' }] };
+const PROTECT_MAIN = ruleset(23854151, 'protect main', 'branch', ['~DEFAULT_BRANCH'], ['deletion', 'non_fast_forward', 'pull_request']);
+const RELEASE_TAGS = ruleset(23854152, 'release tags', 'tag', ['refs/tags/v*', 'refs/tags/alpha-v*'], TAG_RULES, ADMIN);
+const PROTECT_INTEG = ruleset(28810903, 'protect integ', 'branch', ['refs/heads/integ/*'], BRANCH_RULES);
+const RULESETS_BEFORE = [PROTECT_MAIN, ruleset(23854152, 'release tags', 'tag', ['refs/tags/v*'], TAG_RULES, ADMIN)];
+const RULESETS_INSTALLED = [PROTECT_INTEG, PROTECT_MAIN, RELEASE_TAGS];
+
 const notes = (version, extra = {}) => JSON.stringify({ version, date: '2026-10-08', title: `${version} の見出し`, sections: [{ title: '変わったこと', items: [`${version} で変わったこと`] }], ...extra }, null, 2) + '\n';
 
 export default async function (t) {
@@ -35,10 +50,41 @@ export default async function (t) {
     for (const [argv, why] of bad) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
     const al = parseArgs(['alpha-v0.12.1-alpha.2']);
     t.ok('α: 版（先頭の alpha-v も外す）は --stable なしで通り、種類は alpha', al.version === '0.12.1-alpha.2' && al.kind === 'alpha' && parseArgs(['0.12.1-alpha.1']).kind === 'alpha' && parseArgs(['0.12.0-beta.1']).kind === 'beta');
-    for (const [argv, why] of [[['0.12.1-alpha.1', '--stable'], 'α に --stable'], [['0.12.1-alpha.1', '--from', 'integ/x'], 'α に --from']]) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
+    for (const [argv, why] of [[['0.12.1-alpha.1', '--stable'], 'α に --stable'], [['0.12.1-alpha.1', '--from', 'integ/x'], 'α に --from'], [['0.12.1-alpha.1', '--push', '--offline'], 'α の --push に --offline（守りと形式を確かめずに送らない）']]) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
     t.ok('α の X.Y.Z: β・安定版の最新より新しくなければ、PATCH を上げた版を案内する', alphaCoreError('0.12.0-alpha.1', ['0.12.0-beta.3', '0.11.0']).includes('0.12.1-alpha.1') && alphaCoreError('0.11.9-alpha.1', ['0.12.0']).includes('0.12.1-alpha.1'));
     t.ok('α の X.Y.Z: β・安定版の最新より新しければ通る（ほかの α は比べない）', alphaCoreError('0.12.1-alpha.2', ['0.12.0-beta.3', '0.12.1-alpha.1']) === null && alphaCoreError('0.13.0-alpha.1', ['0.12.0']) === null);
     t.ok('公開を起こす先: origin が GitHub のときだけ owner/repo（ほかは null）', githubRepoOf('https://github.com/OzEngineJP/pleiad.git') === 'OzEngineJP/pleiad' && githubRepoOf('git@github.com:OzEngineJP/pleiad.git') === 'OzEngineJP/pleiad' && githubRepoOf('https://github.com/a/b') === 'a/b' && githubRepoOf('D:/tmp/origin.git') === null && githubRepoOf('') === null);
+  }
+
+  // ---- α の確かめ（scripts/release-alpha-guard.mjs）------------------------------------------------------------------------
+  {
+    t.ok('形式の番号: const・export const の数と [下限, 上限] を読む（注釈の中や形が違えば null）', readMarker('export const DATA_SCHEMA = 6;', 'DATA_SCHEMA') === 6 && JSON.stringify(readMarker('x\nconst IPC_RANGE = [1, 2];\n', 'IPC_RANGE')) === '[1,2]' && readMarker('// DATA_SCHEMA = 6', 'DATA_SCHEMA') === null && readMarker('export const DATA_SCHEMA = "6";', 'DATA_SCHEMA') === null && readMarker(null, 'DATA_SCHEMA') === null);
+    t.ok('形式の番号: 本物のファイル（core・desktop）から読める（場所や書き方が変わったら、この試験と FORMAT_MARKERS を直す）', FORMAT_MARKERS.every(({ file, name }) => readMarker(fs.readFileSync(path.join(ROOT, file), 'utf8'), name) !== null));
+    const fmt = (over = {}) => ({ 'core/data-schema.mjs': 'export const DATA_SCHEMA = 6;\n', 'core/protocol.mjs': 'export const PROTOCOL_VERSION = 4;\n', 'core/main-link.mjs': 'export const IPC_RANGE = [1, 1];\n', 'desktop/server-link.cjs': 'const IPC_RANGE = [1, 1];\n', ...over });
+    const cmp = (head, base = fmt()) => formatErrors((side, f) => (side === 'head' ? head : base)[f] ?? null);
+    t.ok('形式の番号: main と同じなら通る・main の方が上（main が先に上げた）でも通る', cmp(fmt()).length === 0 && cmp(fmt(), fmt({ 'core/data-schema.mjs': 'export const DATA_SCHEMA = 7;\n' })).length === 0);
+    const up = cmp(fmt({ 'core/data-schema.mjs': 'export const DATA_SCHEMA = 7;\n' }));
+    t.ok('形式の番号: DATA_SCHEMA が main より上なら止め、「形式を上げる変更は先に main へ入れる」と出す', up.length === 1 && up[0].includes('DATA_SCHEMA') && up[0].includes(FORMAT_RULE), up.join(' | '));
+    t.ok('形式の番号: PROTOCOL_VERSION・IPC_RANGE（上限も下限も）が上でも止める', cmp(fmt({ 'core/protocol.mjs': 'export const PROTOCOL_VERSION = 5;\n' })).length === 1 && cmp(fmt({ 'core/main-link.mjs': 'export const IPC_RANGE = [1, 2];\n' })).length === 1 && cmp(fmt({ 'desktop/server-link.cjs': 'const IPC_RANGE = [2, 2];\n' })).length === 1);
+    t.ok('形式の番号: 片方にだけ有る・読めないときは止める（確かめられないまま出さない）。どちらにも無いファイルは飛ばす', cmp(fmt({ 'core/protocol.mjs': undefined })).length === 1 && cmp(fmt({ 'core/protocol.mjs': 'export let PROTOCOL_VERSION = 4;\n' })).length === 1 && formatErrors(() => null).length === 0);
+
+    const rs = ruleset, tagRules = TAG_RULES, branchRules = BRANCH_RULES;
+    const protectMain = PROTECT_MAIN, releaseTags = RELEASE_TAGS, protectInteg = PROTECT_INTEG;
+    const before = RULESETS_BEFORE, installed = RULESETS_INSTALLED;
+    const missingBefore = protectionErrors(before);
+    t.ok('GitHub の守り: 入れる前の形（main と v* のタグだけ）では、alpha-v* のタグと integ/* のブランチの 2 つとも足りないと出す', missingBefore.length === 2 && missingBefore[0].includes('alpha-v*') && missingBefore[1].includes('integ/*') && protectionErrors([]).length === 2, missingBefore.join(' | '));
+    t.ok('GitHub の守り: 入れた形（release tags に alpha-v*・protect integ）は「守りがある」。これから使うタグと統合ブランチを渡しても同じ', protectionErrors(installed).length === 0 && protectionErrors(installed, { tag: 'refs/tags/alpha-v0.12.1-alpha.1', branch: 'refs/heads/integ/stage2-beta1' }).length === 0);
+    const nested = protectionErrors(installed, { branch: 'refs/heads/integ/a/b' });
+    t.ok('GitHub の守り: integ/* に当たらない統合ブランチ（integ/a/b。* は / をまたがない）を使うなら止める', nested.length === 1 && nested[0].includes('refs/heads/integ/a/b'), nested.join(' | '));
+    const partial = protectionErrors([protectInteg, protectMain, { ...releaseTags, rules: [{ type: 'creation' }, { type: 'deletion' }] }]);
+    t.ok('GitHub の守り: 規則が足りなければ、足りない規則を名指しする', partial.length === 1 && partial[0].includes('update') && !partial[0].includes('creation'), partial.join(' | '));
+    t.ok('GitHub の守り: 有効でない ruleset・除外で当たらない ruleset は数えない', protectionErrors([protectMain, { ...releaseTags, enforcement: 'evaluate' }, protectInteg]).length === 1 && protectionErrors([protectMain, releaseTags, { ...protectInteg, conditions: { ref_name: { include: ['refs/heads/integ/*'], exclude: ['refs/heads/integ/n1'] } } }]).length === 1);
+    t.ok('GitHub の守り: 別々の ruleset・~ALL・** でも守れる。v* は alpha-v に当たらない', protectionErrors([rs(1, 'a', 'tag', ['refs/tags/alpha-v*'], ['creation']), rs(2, 'b', 'tag', ['~ALL'], ['update', 'deletion']), rs(3, 'c', 'branch', ['refs/heads/**'], branchRules)]).length === 0 && refPatternMatches('refs/heads/integ/*', 'refs/heads/integ/a') && !refPatternMatches('refs/tags/v*', 'refs/tags/alpha-v1.0.1-alpha.1'));
+    const asked = [];
+    const loaded = await loadRulesets((p) => { asked.push(p); return p.endsWith('?per_page=100') ? [{ id: 1, target: 'tag', enforcement: 'active' }, { id: 2, target: 'branch', enforcement: 'disabled' }, { id: 3, target: 'push', enforcement: 'active' }] : { id: Number(p.split('/').pop()) }; }, 'o/r');
+    t.ok('GitHub の守り: 詳細は有効なタグ・ブランチの ruleset だけ読む', loaded.length === 1 && loaded[0].id === 1 && asked.join() === 'repos/o/r/rulesets?per_page=100,repos/o/r/rulesets/1', asked.join());
+    const tags = (n) => [...Array.from({ length: n }, (_, i) => `alpha-v0.1.${i}-alpha.1`), 'v0.1.0', 'v0.1.1-beta.1'];
+    t.ok(`α の Release: ${ALPHA_RELEASE_WARN} 件までは注意しない・超えたら注意する（β・安定版は数えない）`, alphaReleaseCountWarning(tags(ALPHA_RELEASE_WARN)) === null && String(alphaReleaseCountWarning(tags(ALPHA_RELEASE_WARN + 1))).includes(`${ALPHA_RELEASE_WARN + 1} 件`));
   }
 
   // ---- 版の書き換え --------------------------------------------------------------------------------------------------
@@ -80,7 +126,11 @@ export default async function (t) {
     fs.mkdirSync(path.join(work, 'desktop'));
     git(work, 'init', '-q', '-b', 'main');
     for (const [k, v] of [['user.name', 'T'], ['user.email', 't@example.com'], ['core.autocrlf', 'false'], ['commit.gpgsign', 'false'], ['tag.gpgsign', 'false']]) git(work, 'config', k, v);
-    for (const f of ['release-info.mjs', 'release-bump.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(work, 'scripts', f));
+    for (const f of ['release-info.mjs', 'release-bump.mjs', 'release-alpha-guard.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(work, 'scripts', f));
+    // 形式の番号のファイル（α の版上げが origin/main と比べる）。中身は番号の行だけ
+    fs.mkdirSync(path.join(work, 'core'));
+    const formatFiles = { 'core/data-schema.mjs': 'export const DATA_SCHEMA = 6;\n', 'core/protocol.mjs': 'export const PROTOCOL_VERSION = 4;\n', 'core/main-link.mjs': 'export const IPC_RANGE = [1, 1];\n', 'desktop/server-link.cjs': 'const IPC_RANGE = [1, 1];\n' };
+    for (const [f, text] of Object.entries(formatFiles)) fs.writeFileSync(path.join(work, f), text);
     // release-info.mjs は版の比較を web/versions.mjs から読む（画面と同じもの）。版の種類とタグは desktop/release-channel.cjs
     fs.copyFileSync(path.join(ROOT, 'web', 'versions.mjs'), path.join(work, 'web', 'versions.mjs'));
     fs.copyFileSync(path.join(ROOT, 'desktop', 'release-channel.cjs'), path.join(work, 'desktop', 'release-channel.cjs'));
@@ -288,6 +338,63 @@ export default async function (t) {
       git(work, 'checkout', '-q', 'integ/a');
       git(work, 'branch', '-q', '-D', 'integ/local', 'integ/old');
 
+      // 形式の番号（DATA_SCHEMA）を統合ブランチで上げたら止める。形式を上げる変更は先に main へ入れて β で出す
+      git(work, 'checkout', '-q', '-b', 'integ/schema', 'integ/a');
+      fs.writeFileSync(path.join(work, 'core', 'data-schema.mjs'), 'export const DATA_SCHEMA = 7;\n');
+      git(work, 'commit', '-q', '-am', 'schema up');
+      git(work, 'push', '-q', '-u', 'origin', 'integ/schema');
+      const schemaTip = git(work, 'rev-parse', 'HEAD');
+      stop('形式の番号（DATA_SCHEMA）が origin/main より上', bump(['0.3.1-alpha.1', '--dry-run']), '形式を上げる変更は先に main へ入れる');
+      git(work, 'checkout', '-q', 'integ/a');
+
+      // 公開の CI（source ジョブ）が使う CLI: タグが --sha を指し、形式の番号が main を超えず、GitHub の守りがあるときだけ 0。
+      // GitHub の API は手元の偽の応答（GITHUB_API_URL）。同期の spawn だと同じプロセスの偽の応答が返せないので、ここは非同期で起こす
+      {
+        let shape = RULESETS_INSTALLED;
+        const seen = [];
+        const server = http.createServer((req, res) => {
+          seen.push(req.headers.authorization);
+          const m = /^\/repos\/o\/r\/rulesets(?:\/(\d+))?(?:\?.*)?$/.exec(req.url);
+          if (shape === 'error' || !m) { res.writeHead(shape === 'error' ? 500 : 404); res.end('{}'); return; }
+          const body = m[1] ? shape.find((x) => String(x.id) === m[1]) : shape.map(({ id, name, target, enforcement }) => ({ id, name, target, enforcement }));
+          res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(body ?? {}));
+        });
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const guardEnv = { ...env, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_TOKEN: 'test-token' };
+        const guard = (args) => new Promise((resolve) => {
+          const c = spawn(process.execPath, ['scripts/release-alpha-guard.mjs', ...args], { cwd: work, env: guardEnv, windowsHide: true });
+          let out = '';
+          c.stdout.on('data', (d) => { out += d; });
+          c.stderr.on('data', (d) => { out += d; });
+          c.on('close', (code) => resolve({ code, out }));
+        });
+        try {
+          git(work, 'tag', 'alpha-v0.3.1-alpha.9', integTip);
+          git(work, 'tag', 'alpha-v0.3.1-alpha.8', schemaTip);
+          const args = (tagName, sha) => ['--tag', tagName, '--sha', sha, '--repo', 'o/r', '--base', 'origin/main'];
+          const ok = await guard(args('alpha-v0.3.1-alpha.9', integTip));
+          t.ok('α の確かめ（CLI）: 入れた形の守りがあり、形式の番号が main と同じなら通る（終了コード 0・読むだけの token を送る）', ok.code === 0 && ok.out.includes('α の確かめは通った') && seen.length > 0 && seen.every((a) => a === 'Bearer test-token'), `${ok.code} ${ok.out}`);
+          const schema = await guard(args('alpha-v0.3.1-alpha.8', schemaTip));
+          t.ok('α の確かめ（CLI）: 形式の番号が main より上なら止める（終了コード 1）', schema.code === 1 && schema.out.includes(FORMAT_RULE) && schema.out.includes('DATA_SCHEMA'), `${schema.code} ${schema.out}`);
+          const moved = await guard(args('alpha-v0.3.1-alpha.9', schemaTip));
+          t.ok('α の確かめ（CLI）: タグが --sha を指していなければ止める', moved.code === 1 && moved.out.includes('を指していない'), `${moved.code} ${moved.out}`);
+          shape = RULESETS_BEFORE;
+          const unprotected = await guard(args('alpha-v0.3.1-alpha.9', integTip));
+          t.ok('α の確かめ（CLI）: 入れる前の守り（main と v* だけ）では止め、alpha-v* と integ/* の足りない物を出す', unprotected.code === 1 && unprotected.out.includes('alpha-v*') && unprotected.out.includes('integ/*'), `${unprotected.code} ${unprotected.out}`);
+          shape = 'error';
+          const down = await guard(args('alpha-v0.3.1-alpha.9', integTip));
+          t.ok('α の確かめ（CLI）: GitHub の守りを読めなければ止める（確かめられないまま出さない）', down.code === 1 && down.out.includes('守りを読めない'), `${down.code} ${down.out}`);
+          const bad = await guard(['--tag', 'v0.3.1', '--sha', integTip, '--repo', 'o/r']);
+          t.ok('α の確かめ（CLI）: α でないタグなど、引数が不正なら終了コード 2', bad.code === 2, `${bad.code} ${bad.out}`);
+        } finally {
+          await new Promise((resolve) => server.close(resolve));
+          git(work, 'tag', '-d', 'alpha-v0.3.1-alpha.9', 'alpha-v0.3.1-alpha.8');
+        }
+      }
+      git(work, 'branch', '-q', '-D', 'integ/schema');
+      git(work, 'push', '-q', 'origin', '--delete', 'integ/schema');
+
       // 通る（push しない）: 統合ブランチに版の commit とタグ alpha-v<版>。送る命令と公開を起こす命令を出す
       const alphaNotes = () => fs.writeFileSync(path.join(work, 'releases', '0.3.1-alpha.1.json'), notes('0.3.1-alpha.1'));
       alphaNotes();
@@ -295,6 +402,7 @@ export default async function (t) {
       const head = git(work, 'rev-parse', 'HEAD');
       t.ok('α: 統合ブランチに 4 ファイルだけの commit とタグ alpha-v<版>（v<版> は作らない）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integTip && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.3.1-alpha.1.json', 'web/release-info.json'].join() && git(work, 'rev-parse', 'alpha-v0.3.1-alpha.1^{commit}') === head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.3.1-alpha.1'], work).code !== 0 && untouched(), `${r.code} ${r.out}`);
       t.ok('α: main の CI と文書の確かめは飛ばすと知らせる', r.out.includes('main の CI を待たない') && r.out.includes('α は飛ばす'), r.out);
+      t.ok('α: 形式の番号が origin/main と同じなら通ると知らせ、origin が GitHub でなければ GitHub の守りの確かめは飛ばす', r.out.includes('origin/main を超えていない') && r.out.includes('GitHub の守りの確かめは飛ばす'), r.out);
       t.ok('α を push しないときは、統合ブランチとタグを送る命令・公開を起こす命令・やめる手順を出す（origin は動かない）', r.out.includes('git push --atomic origin integ/a alpha-v0.3.1-alpha.1') && r.out.includes('gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.3.1-alpha.1') && r.out.includes('git reset --hard origin/integ/a') && git(origin, 'rev-parse', 'integ/a') === integTip && git(origin, 'rev-parse', 'main') === mainTip, r.out);
       const web = JSON.parse(fs.readFileSync(path.join(work, 'web', 'release-info.json'), 'utf8'));
       t.ok('α の画面のノートは α の版を先頭に、β の原稿も持つ', web.version === '0.3.1-alpha.1' && web.releases[0].version === '0.3.1-alpha.1' && web.releases.some((x) => x.version === '0.3.0-beta.1'));

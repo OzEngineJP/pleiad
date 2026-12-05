@@ -27,7 +27,10 @@
 //   X.Y.Z は今までの β・安定版の X.Y.Z より新しくする（PATCH を 1 つ上げる）。--from・--stable は使わない。統合ブランチは origin/main を
 //   含み、origin/<ブランチ> より遅れていないこと。--push は `git push --atomic origin <ブランチ> alpha-v<version>` の後に、
 //   `gh workflow run evaluation-release.yml --ref main -f tag=alpha-v<version>` で公開を起こす（alpha-v のタグの push では起きない）。
-//   main の CI と文書の確かめは飛ばす（公開の CI が全部のテストを回す。α は site に出さない。文書は統合後の β で確かめる）
+//   main の CI と文書の確かめは飛ばす（公開の CI が全部のテストを回す。α は site に出さない。文書は統合後の β で確かめる）。
+//   代わりに scripts/release-alpha-guard.mjs で、形式の番号（DATA_SCHEMA・PROTOCOL_VERSION・IPC_RANGE）が origin/main を超えないこと
+//   （超えたら止める。形式を上げる変更は先に main へ入れる）、GitHub の ruleset が alpha-v* のタグと integ/* のブランチを守っていること
+//   （gh api で読む。無ければ止める）を確かめ、α の Release が 30 件を超えたら注意を出す。α の --push は --offline と一緒に使えない
 //
 // 前提: ブランチが main（α は integ/*）・作業ツリーが clean（原稿 releases/<version>.json だけ未追跡でよい）・origin より遅れていない・
 // 版が今までのどれより新しい・タグ v<version>（α は alpha-v<version>）がローカルにも origin にも無い。1 つでも外れたら何も書かずに止まる。
@@ -40,6 +43,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareVersions } from './release-info.mjs';
+import { formatErrors, protectionErrors, loadRulesets, alphaReleaseCountWarning } from './release-alpha-guard.mjs';
 import releaseChannel from '../desktop/release-channel.cjs';
 
 export const VERSION_RE = /^\d+\.\d+\.\d+(?:-(?:beta|alpha)\.\d+)?$/;
@@ -98,6 +102,7 @@ export function parseArgs(argv) {
   if (o.kind === 'stable' && !o.stable) throw new UsageError(`指示が無ければ先行版 ${o.version}-beta.1 で出す。正式版にするなら --stable を付ける。`);
   if (o.kind === 'alpha' && o.from) throw new UsageError('α に --from は使わない（統合ブランチ integ/* の上で、そのまま版を上げる）');
   if (o.push && o.dryRun) throw new UsageError('--push と --dry-run は一緒に使えない');
+  if (o.kind === 'alpha' && o.push && o.offline) throw new UsageError('α の --push は --offline と一緒に使えない（GitHub の守りと形式の番号を確かめてから送る）');
   if (o.from === 'main') throw new UsageError('--from に main は指定できない（main の先にあるブランチを指定する）');
   return o;
 }
@@ -267,6 +272,31 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
         if (behind > 0) errors.push(`${branch} が origin/${branch} より ${behind} commit 遅れている。git pull --ff-only してから`);
         else if (ahead > 0) info.push(`${branch} は origin/${branch} より ${ahead} commit 進んでいる（push するとこれも一緒に送られる）`);
       }
+      // 形式の番号（DATA_SCHEMA・PROTOCOL_VERSION・IPC_RANGE）が main より上なら止める。公開の CI の source ジョブも同じものを確かめる
+      const formatErr = formatErrors((side, file) => {
+        const r = git(['show', `${side === 'head' ? 'HEAD' : 'refs/remotes/origin/main'}:${file}`], { allowFail: true });
+        return r.ok ? r.raw : null;
+      });
+      if (formatErr.length) errors.push(...formatErr);
+      else info.push('形式の番号（DATA_SCHEMA・PROTOCOL_VERSION・IPC_RANGE）は origin/main を超えていない');
+      // GitHub の守り（alpha-v* のタグ・integ/* のブランチの ruleset）と、α の Release の数
+      const origin = git(['remote', 'get-url', 'origin'], { allowFail: true });
+      const repo = origin.ok ? githubRepoOf(origin.out) : null;
+      if (repo) {
+        const getJson = (p) => {
+          const r = run('gh', ['api', p], { allowFail: true });
+          if (!r.ok) throw new Error(r.err || `gh api ${p} が失敗した`);
+          return JSON.parse(r.out);
+        };
+        try {
+          const missing = protectionErrors(await loadRulesets(getJson, repo), { tag: `refs/tags/${tag}`, branch: `refs/heads/${branch}` });
+          if (missing.length) errors.push(...missing);
+          else info.push('GitHub の守り: alpha-v* のタグと integ/* のブランチを ruleset が守っている');
+        } catch (e) { errors.push(`GitHub の守りを読めない（${e.message}）。守りを確かめられないので α を出さない`); }
+        const releases = run('gh', ['api', '--paginate', `repos/${repo}/releases?per_page=100`, '--jq', '.[].tag_name'], { allowFail: true });
+        if (!releases.ok) warnings.push(`α の Release の数を読めなかった（${releases.err}）`);
+        else { const w = alphaReleaseCountWarning(releases.out.split(/\r?\n/).filter(Boolean)); if (w) warnings.push(w); }
+      } else info.push('origin が GitHub でないので、GitHub の守りの確かめは飛ばす（公開も起こさない）');
       info.push('α は main の CI を待たない（公開の CI が全部のテストを回す）');
     } else {
       const behind = Number(git(['rev-list', '--count', 'HEAD..origin/main']).out);
