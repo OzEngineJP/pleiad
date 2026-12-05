@@ -174,6 +174,8 @@ export function createClientSettings(dependencies) {
       getAuth: (id) => state.auth.get(id),
       // 設定を閉じて、その bot のページへ（記憶の欄がそこにある）
       openBot: (id) => { onboarding.close(); channelsUi.show({ kind: 'bot', id, memory: true }); },
+      // bot のスイッチは、設定 › ホストと端末にある
+      openHostSettings: () => settingsConnection.openSettings('general'),
       // 記憶の整理に使うエージェント（memoryLearnBackend は心拍と共用。core の learn.mjs と同じ解決順: 空なら会話の既定、それも無ければ先頭。
       // 明示の id が残って消えた（stale）ときは core もそこで失敗するので、別のエージェントの認証を当てない = null）
       learnBackend: () => {

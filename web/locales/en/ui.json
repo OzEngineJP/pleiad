@@ -201,6 +201,8 @@
     },
     "memory": {
       "botEnabled": "Turn on bots",
+      "botOffNote": "Bots are off, so memory is unavailable.",
+      "botOffLink": "Turn bots on in Settings › Hosts and devices",
       "enableTitle": "Turn on bots?",
       "enable": "Turn on",
       "cancel": "Cancel",
@@ -495,11 +497,27 @@
         "empty": "No relays yet.",
         "gated": "Allow connections to this PC to use relays and devices",
         "removeRelayTitle": "Remove relay",
-        "removeRelay": "If you remove \"{{name}}\", devices connected through this relay can no longer be used.",
+        "removeRelay": "This removes \"{{name}}\". Registered devices are not revoked.",
         "removeDeviceTitle": "Remove device",
         "removeDevice": "\"{{name}}\" will no longer be able to connect to this PC.",
         "workspaceHost": "Workspace host",
-        "workspaceLink": "Workspace settings"
+        "workspaceLink": "Workspace settings",
+        "removeRelayEnv": "\"{{name}}\" uses environment variables (PLEIAD_RELAY_URL and PLEIAD_RELAY_SECRET), so it cannot be removed here.",
+        "orphanTitle": "Devices on relays that are not connected",
+        "orphanHint": "Registered devices stay here after you remove a relay. Detach the ones you no longer use.",
+        "openPlusSettings": "Open settings",
+        "manageAccount": "Manage account",
+        "otherTitle": "To other PCs",
+        "otherHint": "Connect from this PC to Pleiad on other PCs.",
+        "detail": "Details"
+      },
+      "workspaces": {
+        "title": "Workspaces that use this PC",
+        "button": "Workspace settings for {{name}}",
+        "personal": "Personal",
+        "pcNotAllowed": "This organization does not allow personal PCs",
+        "loading": "Loading workspaces…",
+        "failed": "Close and reopen workspace settings to try again"
       },
       "locked": "Can't connect to the relay because the saved secrets can't be read.",
       "addDevice": "Add device",
@@ -568,7 +586,10 @@
         "lastSeen": "Last connected",
         "never": "Never connected",
         "thisPc": "This PC",
-        "hideRevoked": "Remove from list"
+        "hideRevoked": "Remove from list",
+        "approvedBy": "Allowed by",
+        "revokedAt": "Revoked",
+        "revokedBy": "Revoked by"
       },
       "wizard": {
         "steps": {

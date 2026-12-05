@@ -4,6 +4,7 @@
 // 端末を追加している間の入場券（QR とコード）を持ち、画面は subscribe / getSnapshot で読む。
 // 登録した端末の一覧の出どころは、この PC のローカルの remote/devices.json（Plus へは問い合わせない）。承認・取り消しの権限はサーバーが決める
 // （host_only・HUMAN_ONLY。端末の画面ではホストの画面だけの操作を出さない）。
+import { t } from './i18n.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
 
 /** 状態を 1 つ持ち、変わったら購読者へ知らせる最小のストア（このファイルは束ねずに読まれるので、ライブラリーの import を持たない） */
@@ -49,11 +50,18 @@ export function createRemoteSettings(options) {
     offerEnd: /** @type {null | 'connecting' | 'expired' | 'cancelled'} */ (null),
     offerError: '',
     starting: false,
+    /** ジャンプリスト・Dock・--remote-hosts から「ほかの PC へ」を開かれた回数（画面がその区画まで寄せる） */
+    otherFocus: 0,
+    /** この PC を使うワークスペース（ホスト id ごと）。{ rows: { id, name, kind, enabled, reason }[], busy, error } */
+    pcWorkspaces: /** @type {Record<string, { account?: string | null, rows: any[], busy?: boolean, error?: boolean }>} */ ({}),
   }));
   const set = store.setState;
   let remoteVersion = 0, plusVersion = 0, disposed = false;
   // Plus のブラウザーの画面（PC の一覧だけ）の旧い面
   let legacy, legacyLoading;
+  // ほかの PC へ（手元のアプリのペアリング済みホストの一覧。web/remote-hosts.mjs）
+  const hostsBridge = typeof window !== 'undefined' && !window.plyRemote ? window.plyDesktop?.hosts : null;
+  let otherLoading;
 
   const legacyPage = () => {
     if (!options.plusHosts) return Promise.resolve(null);
@@ -129,9 +137,108 @@ export function createRemoteSettings(options) {
     legacy?.event(ev);
   }
 
-  // デスクトップのジャンプリストの「ほかの PC へ」は、この画面ではなく設定を開く（ほかの PC への一覧はリモートの窓の側）
-  const bridge = typeof window !== 'undefined' && !window.plyRemote ? window.plyDesktop?.hosts : null;
-  const stopOpen = bridge?.onOpen?.(() => open('remote'));
+  /** この PC を使うワークスペースの一覧を読む／1 つ切り替える。アカウントが変わったあとに届いた答えは捨てる */
+  const pcAccount = () => { const s = store.getState().plusStatus; return s?.signedIn ? s.uid ?? s.account?.email ?? null : null; };
+  async function pcUpdate(hostId, change) {
+    const account = pcAccount();
+    if (!hostId || !account) return;
+    const patch = next => set(({ pcWorkspaces }) => {
+      const before = pcWorkspaces[hostId]?.account === account ? pcWorkspaces[hostId] : { rows: [] };
+      return { pcWorkspaces: { ...pcWorkspaces, [hostId]: { ...before, account, error: false, ...next } } };
+    });
+    patch({ busy: true });
+    try {
+      const { workspaces } = await request('remotePcWorkspaces', { hostId, ...change });
+      if (!disposed && pcAccount() === account) patch({ busy: false, rows: workspaces });
+    } catch {
+      if (!disposed && pcAccount() === account) patch({ busy: false, error: true });
+    }
+  }
+
+  // ---- ほかの PC へ（デスクトップの手元のアプリのペアリング済みホスト。一覧の描画は web/remote-hosts.mjs）
+  /** 一覧の描き直しの宛先（区画が付いている間だけ） */
+  let repaintOther = () => {};
+  /** 「この PC を使うワークスペース」を開いているホスト（一覧の中の行。画面の側の行は React が持つ） */
+  const openRows = new Set();
+  function otherPcs() {
+    otherLoading ??= Promise.all([import('./remote-hosts.mjs'), import('./remote-parts.mjs')]).then(([hostsModule, parts]) => {
+      if (disposed) return null;
+      const hosts = hostsModule.setupRemoteHosts({
+        onChange: () => repaintOther(), request, page: name => open(name),
+        pcWorkspaces: { row: (row, hostId, name) => workspaceRow(parts, row, hostId, name) },
+      });
+      return { hosts, parts };
+    }, error => { otherLoading = undefined; throw error; });
+    return otherLoading;
+  }
+  /** 一覧の Plus の PC の行。歯車で「この PC を使うワークスペース」を開く */
+  function workspaceRow(parts, row, hostId, name) {
+    const account = pcAccount();
+    if (!hostId || !account) return row;
+    // i18n-dynamic: settings.remote.workspaces.
+    const label = key => t(`settings.remote.workspaces.${key}`);
+    const entry = store.getState().pcWorkspaces[hostId];
+    const state = entry?.account === account ? entry : { rows: [], busy: false, error: false };
+    const opened = openRows.has(hostId);
+    const box = document.createElement('div');
+    const header = document.createElement('div');
+    header.className = 'hs-other-ws-head';
+    const gear = parts.button('', () => {
+      if (opened) openRows.delete(hostId); else { openRows.add(hostId); void pcUpdate(hostId); }
+      repaintOther(true);
+    }, 'btn hs-other-ws-gear');
+    gear.append(parts.rmIcon('gear'));
+    gear.dataset.fk = `pc-workspace-${hostId}`;
+    gear.title = label('title');
+    gear.setAttribute('aria-label', t('settings.remote.workspaces.button', { name }));
+    gear.setAttribute('aria-expanded', String(opened));
+    header.append(row, gear);
+    box.append(header);
+    if (!opened) return box;
+    const fieldset = document.createElement('fieldset');
+    fieldset.className = 'hs-other-ws';
+    fieldset.setAttribute('aria-busy', String(Boolean(state.busy)));
+    const legend = document.createElement('legend');
+    legend.textContent = label('title');
+    fieldset.append(legend);
+    for (const workspace of state.rows) {
+      const choice = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = workspace.enabled;
+      check.disabled = Boolean(state.busy) || workspace.reason !== null;
+      check.dataset.fk = `pc-workspace-${hostId}-${workspace.id}`;
+      check.onchange = () => {
+        const enabled = check.checked;
+        check.checked = workspace.enabled;
+        void pcUpdate(hostId, { tenantId: workspace.id, enabled });
+      };
+      const text = document.createElement('span');
+      text.textContent = workspace.kind === 'personal' ? label('personal') : workspace.name;
+      choice.append(check, text);
+      if (workspace.reason === 'pc_not_allowed') {
+        const why = document.createElement('small');
+        why.textContent = label('pcNotAllowed');
+        choice.append(why);
+      }
+      fieldset.append(choice);
+    }
+    for (const [show, key, role] of [[state.busy && !state.rows.length, 'loading', 'status'], [state.error, 'failed', 'alert']]) {
+      if (!show) continue;
+      const line = document.createElement('p');
+      line.setAttribute('role', role);
+      line.textContent = label(key);
+      fieldset.append(line);
+    }
+    box.append(fieldset);
+    return box;
+  }
+
+  // デスクトップのジャンプリスト・Dock・--remote-hosts の「ほかの PC へ」は、設定のこの画面（ほかの PC への区画）を開く
+  const stopOpen = hostsBridge?.onOpen?.(() => {
+    open('remote');
+    set(({ otherFocus }) => ({ otherFocus: otherFocus + 1 }));
+  });
 
   return {
     subscribe: store.subscribe,
@@ -157,6 +264,37 @@ export function createRemoteSettings(options) {
     openWorkspaceHosts,
     /** 設定のページを開く（Pleiad Plus の設定など） */
     openPage: open,
+    /** ほかの PC へ（デスクトップの手元のアプリだけ。リモートの窓・モバイルの殻・ブラウザーには無い） */
+    hasOtherPcs: Boolean(hostsBridge) && !options.plusHosts,
+    /** ほかの PC への一覧を、設定の本体の枠へ付ける。付けている間だけ 30 秒ごとに読み直す */
+    attachOtherPcs(/** @type {HTMLElement} */ panel) {
+      let active = true, unsubscribe, hostsApi;
+      void otherPcs().then(loaded => {
+        if (!active || !loaded) return;
+        const { hosts, parts } = loaded;
+        hostsApi = hosts;
+        const paint = () => {
+          const { pcWorkspaces, plusStatus } = store.getState();
+          parts.paintInto(panel, JSON.stringify([hosts.sig(), pcWorkspaces, [...openRows], pcAccount(), Boolean(plusStatus)]), () => hosts.build());
+        };
+        repaintOther = paint;
+        unsubscribe = store.subscribe(paint);
+        paint();
+        void hosts.refresh();
+        hosts.startPolling();
+      }).catch(console.warn);
+      return () => {
+        active = false;
+        unsubscribe?.();
+        hostsApi?.stopPolling();
+        repaintOther = () => {};
+      };
+    },
+    /** 「ほかの PC を足す」の手順の窓を開く */
+    async openAddOtherPc() { (await otherPcs())?.hosts.openAdd(); },
+    /** この PC を使うワークスペースを読む／1 つ切り替える（ワークスペースの見せ先のホストごと） */
+    loadPcWorkspaces: hostId => pcUpdate(hostId),
+    setPcWorkspace: (hostId, tenantId, enabled) => pcUpdate(hostId, { tenantId, enabled }),
 
     toggleAllow() {
       const next = !(store.getState().status?.enabled === true);
@@ -207,6 +345,7 @@ export function createRemoteSettings(options) {
       disposed = true;
       stopOpen?.();
       legacy?.dispose?.();
+      void otherLoading?.then(loaded => loaded?.hosts.dispose(), () => {});
     },
   };
 }

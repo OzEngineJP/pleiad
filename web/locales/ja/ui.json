@@ -200,6 +200,8 @@
     },
     "memory": {
       "botEnabled": "bot をオンにする",
+      "botOffNote": "bot がオフなので、記憶は使えません。",
+      "botOffLink": "設定 › ホストと端末で bot をオンにする",
       "enableTitle": "bot をオンにしますか？",
       "enable": "オンにする",
       "cancel": "キャンセル",
@@ -494,11 +496,27 @@
         "empty": "中継先はまだありません。",
         "gated": "この PC への接続を許可すると、中継先と端末を使えます",
         "removeRelayTitle": "中継先を外す",
-        "removeRelay": "「{{name}}」を外すと、この中継先からつないでいる端末も使えなくなります。",
+        "removeRelay": "「{{name}}」を外します。登録した端末は取り消しません。",
         "removeDeviceTitle": "端末を外す",
         "removeDevice": "「{{name}}」からこの PC につなげなくなります。",
         "workspaceHost": "ワークスペースのホスト",
-        "workspaceLink": "ワークスペース設定"
+        "workspaceLink": "ワークスペース設定",
+        "removeRelayEnv": "「{{name}}」は環境変数（PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET）の値を使っているので、この画面からは外せません。",
+        "orphanTitle": "つながっていない中継の端末",
+        "orphanHint": "中継先を外したあとも、登録した端末はここに残ります。使わなくなった端末は外してください。",
+        "openPlusSettings": "設定を開く",
+        "manageAccount": "アカウントを管理",
+        "otherTitle": "ほかの PC へ",
+        "otherHint": "この PC から、ほかの PC の Pleiad につなぎます。",
+        "detail": "詳細"
+      },
+      "workspaces": {
+        "title": "この PC を使うワークスペース",
+        "button": "{{name}} のワークスペース設定",
+        "personal": "個人",
+        "pcNotAllowed": "この組織は個人の PC の利用を許可していません",
+        "loading": "ワークスペースを読み込み中…",
+        "failed": "ワークスペースの設定を読み込み直してください"
       },
       "locked": "保存した秘密情報を読めないため、中継につなげません。",
       "addDevice": "端末を追加",
@@ -567,7 +585,10 @@
         "lastSeen": "最後の接続",
         "never": "まだつないでいません",
         "thisPc": "この PC",
-        "hideRevoked": "一覧から消す"
+        "hideRevoked": "一覧から消す",
+        "approvedBy": "許可した端末",
+        "revokedAt": "取り消した日",
+        "revokedBy": "取り消した端末"
       },
       "wizard": {
         "steps": {
