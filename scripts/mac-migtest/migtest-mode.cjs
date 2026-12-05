@@ -1,0 +1,132 @@
+// mac-migtest の署名つきビルドだけに入る自動化の入口。scripts/mac-migtest/lib.mjs が desktop/ へ写す。
+// 製品の main の代わりに、引数で指定した 1 つの動作（safeStorage・Squirrel・橋）だけを行って終わる。窓は作らない。
+const fs = require('node:fs');
+const path = require('node:path');
+const { app, safeStorage } = require('electron');
+const { autoUpdater } = require('electron-updater');
+const { createMacBridge, appPathOf } = require('./mac-bridge.cjs');
+
+const WRITE_SECRET_PREFIX = '--migtest-write-secret=';
+const SQUIRREL_PREFIX = '--migtest-squirrel=';
+const BRIDGE_PREFIX = '--migtest-bridge=';
+const RECOVER_PREFIX = '--migtest-recover=';
+const SECRET_TEXT = 'mac-migtest secret roundtrip';
+const MODE_TIMEOUT_MS = 4 * 60 * 1000;
+const BRIDGE_FEED_URL = 'https://migtest.invalid/pleiad-mac.yml';
+const LOCAL_FEED_ORIGIN = 'http://127.0.0.1:17641/';
+
+function modeArg(argv, prefix) {
+  const hit = Array.isArray(argv) ? argv.find(arg => typeof arg === 'string' && arg.startsWith(prefix)) : null;
+  return hit ? hit.slice(prefix.length) : null;
+}
+
+function isMigtestMode(argv) {
+  return Boolean(modeArg(argv, WRITE_SECRET_PREFIX) || modeArg(argv, SQUIRREL_PREFIX) || modeArg(argv, BRIDGE_PREFIX) || modeArg(argv, RECOVER_PREFIX));
+}
+
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function finish(file, report, code) {
+  try { writeJson(file, { at: new Date().toISOString(), ...report }); } catch (error) { console.error(error); }
+  app.exit(code);
+}
+
+function failBeforeReady(file, report, code) {
+  try { writeJson(file, { at: new Date().toISOString(), ...report }); } catch (error) { console.error(error); }
+  process.exitCode = code;
+}
+
+async function writeSecret(file) {
+  await app.whenReady();
+  if (!safeStorage.isEncryptionAvailable()) return finish(file, { ok: false, error: 'unavailable' }, 1);
+  const ciphertext = safeStorage.encryptString(SECRET_TEXT).toString('base64');
+  const roundtrip = safeStorage.decryptString(Buffer.from(ciphertext, 'base64')) === SECRET_TEXT;
+  finish(file, { ok: roundtrip, ciphertext }, roundtrip ? 0 : 1);
+}
+
+async function squirrel(file) {
+  autoUpdater.autoDownload = false;
+  autoUpdater.allowPrerelease = false;
+  autoUpdater.on('error', error => finish(file, { ok: false, phase: 'error', error: error?.message ?? String(error), code: error?.code ?? null }, 1));
+  autoUpdater.on('update-not-available', () => finish(file, { ok: false, phase: 'not-available' }, 1));
+  autoUpdater.on('update-available', info => {
+    writeJson(file, { phase: 'available', version: info.version });
+    autoUpdater.downloadUpdate().catch(error => finish(file, { ok: false, phase: 'download-error', error: error?.message ?? String(error), code: error?.code ?? null }, 1));
+  });
+  autoUpdater.on('update-downloaded', info => {
+    writeJson(file, { phase: 'downloaded', version: info.version });
+    setImmediate(() => autoUpdater.quitAndInstall());
+  });
+  try { await autoUpdater.checkForUpdates(); }
+  catch (error) { finish(file, { ok: false, phase: 'check-error', error: error?.message ?? String(error), code: error?.code ?? null }, 1); }
+}
+
+function localisingFetch(url, options) {
+  const text = String(url);
+  const local = text.startsWith('https://migtest.invalid/') ? new URL(text.slice('https://migtest.invalid/'.length), LOCAL_FEED_ORIGIN).href : text;
+  return fetch(local, options);
+}
+
+async function bridge(file) {
+  await app.whenReady();
+  const pkg = require('../package.json');
+  const supportDir = path.join(app.getPath('appData'), 'PleiadMigTest');
+  const instance = createMacBridge({
+    pkg, version: app.getVersion(), appPath: appPathOf(process.execPath), supportDir,
+    feedFile: path.join(process.resourcesPath, 'app-update.yml'), fetchFn: localisingFetch,
+    log: line => console.error(`[migtest bridge] ${line}`),
+  });
+  if (!instance.enabled) return finish(file, { ok: false, phase: 'disabled', appPath: appPathOf(process.execPath), selfBundleId: instance.selfBundleId }, 1);
+  const response = await fetch(`${LOCAL_FEED_ORIGIN}pleiad-mac.yml`);
+  if (!response.ok) return finish(file, { ok: false, phase: 'feed', error: `HTTP ${response.status}` }, 1);
+  const prepared = { bridgeFeed: async () => ({ text: await response.text(), baseUrl: BRIDGE_FEED_URL }) };
+  const offer = await instance.check(prepared, { allowPrerelease: false });
+  if (!offer) return finish(file, { ok: false, phase: 'no-offer' }, 1);
+  try {
+    const staged = await instance.download(offer);
+    writeJson(file, { phase: 'downloaded', version: staged.version });
+    const child = await instance.launchSwap();
+    writeJson(file, { phase: 'launched', version: staged.version, pid: child?.pid ?? null });
+    app.quit();
+  } catch (error) {
+    finish(file, { ok: false, phase: 'error', step: error?.step ?? error?.bridgeStep ?? null, error: error?.message ?? String(error) }, 1);
+  }
+}
+
+// 入れ替えの途中で SIGKILL された後の次の起動が、旧い版を入れ先へ戻すこと（recover は起動時に main が呼ぶ入口）
+async function recover(file) {
+  await app.whenReady();
+  const instance = createMacBridge({
+    pkg: require('../package.json'), version: app.getVersion(), appPath: appPathOf(process.execPath),
+    supportDir: path.join(app.getPath('appData'), 'PleiadMigTest'), feedFile: path.join(process.resourcesPath, 'app-update.yml'),
+    log: line => console.error(`[migtest bridge] ${line}`),
+  });
+  const outcome = await instance.recover();
+  finish(file, { ok: outcome === 'recovered', outcome }, outcome === 'recovered' ? 0 : 1);
+}
+
+function runMigtestMode(argv) {
+  app.disableHardwareAcceleration?.();
+  const secretFile = modeArg(argv, WRITE_SECRET_PREFIX);
+  const squirrelFile = modeArg(argv, SQUIRREL_PREFIX);
+  const bridgeFile = modeArg(argv, BRIDGE_PREFIX);
+  const recoverFile = modeArg(argv, RECOVER_PREFIX);
+  const file = secretFile || squirrelFile || bridgeFile || recoverFile;
+  if (!file) return;
+  const timer = setTimeout(() => {
+    const report = { ok: false, phase: 'timeout' };
+    try { writeJson(file, { at: new Date().toISOString(), ...report }); } catch {}
+    app.exit(2);
+  }, MODE_TIMEOUT_MS);
+  timer.unref?.();
+  const run = secretFile ? writeSecret(file) : squirrelFile ? squirrel(file) : recoverFile ? recover(file) : bridge(bridgeFile);
+  Promise.resolve(run).catch(error => {
+    try { writeJson(file, { ok: false, phase: 'exception', error: error?.message ?? String(error) }); } catch {}
+    app.exit(1);
+  });
+}
+
+module.exports = { isMigtestMode, runMigtestMode };

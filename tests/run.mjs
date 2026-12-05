@@ -591,6 +591,8 @@ const SUITES = [
   './unit/identity-move.mjs',
   // mac の橋（#134 の PR-4m）: pleiad-mac.yml・確かめ・入れ替え・巻き戻し・--pleiad-legacy-secrets
   './unit/mac-bridge.mjs',
+  // mac の橋の署名つき通し試験（.github/workflows/mac-migration-test.yml）の組み立て: 試験用の id・置き場の隔離と焼き込み・feed
+  './unit/mac-migtest.mjs',
   // MCP のツール名の長さ（バックエンドが見る名前は 64 字まで。ply_ → pleiad_ の付け替え後も）
   './unit/mcp-tool-name-length.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する
