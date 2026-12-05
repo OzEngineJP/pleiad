@@ -10,10 +10,15 @@ export const title = 'サーバー更新: ロック・通常停止・通常起�
 const OLD = { appVersion: '1.0.0', build: 'aaaaaaaaaaaa' };
 const NEW = { appVersion: '1.0.1', build: 'bbbbbbbbbbbb' };
 
-function machine({ lock = { ok: true }, stop = { ok: true }, startNew, startPrevious, ask = 'later', reattach = true, check = { check: 1, ipc: [1, 1], dataSchema: 2, dataSchemaFound: 2 } } = {}) {
+function machine({ lock = { ok: true }, stop = { ok: true }, startNew, startPrevious, ask = 'later', reattach = true, check = { check: 1, ipc: [1, 1], dataSchema: 2, dataSchemaFound: 2 }, prelaunch = false, prelaunchFails = false } = {}) {
   const calls = [];
   const heldChild = { id: 'turn:session-1', alive: true };
+  const early = prelaunch ? {
+    prelaunch: async () => { calls.push('prelaunch'); if (prelaunchFails) throw new Error('spawn failed'); },
+    cancelPrelaunch: async () => { calls.push('cancelPrelaunch'); },
+  } : {};
   const effects = {
+    ...early,
     prepare: async () => { calls.push('prepare'); return { ok: true, runtime: { root: 'runtime', key: 'new' }, mode: 'detached' }; },
     check: async () => { calls.push('check'); return check; },
     lock: async () => { calls.push('lock'); return lock; }, unlock: () => calls.push('unlock'),
@@ -73,6 +78,41 @@ export default async function (t) {
     const result = await control.run();
     t.ok('旧サーバーが止まらなければ再接続を試し、更新を失敗として終える',
       result.state === 'failed' && calls.includes('reattachOld') && !calls.includes('startNew'));
+  }
+
+  {
+    // Issue #386: 新しいサーバーのプロセスは、旧サーバーへ shutdown を送る前に起こす（MCP の口が閉じている間を縮める）
+    const { control, calls } = machine({ prelaunch: true });
+    const result = await control.run();
+    t.ok('新サーバーのプロセスは旧サーバーの停止より前に起こし、その後で接続する',
+      result.state === 'done' && calls.join(' ') === 'prepare check lock prelaunch stopOld startNew reload', calls.join(' '));
+  }
+  {
+    const { control, calls } = machine({ prelaunch: true, prelaunchFails: true });
+    const result = await control.run();
+    t.ok('先に起こせなくても切り替えは止まらず、停止の後に今までどおり起こす',
+      result.state === 'done' && !result.previous && calls.join(' ') === 'prepare check lock prelaunch stopOld startNew reload', calls.join(' '));
+  }
+  {
+    const { control, calls } = machine({ prelaunch: true, stop: { ok: false, error: 'shutdown timeout' } });
+    const result = await control.run();
+    t.ok('旧サーバーが止まらなければ、先に起こした新サーバーを止めてから再接続する',
+      result.state === 'failed' && calls.join(' ') === 'prepare check lock prelaunch stopOld cancelPrelaunch reattachOld unlock', calls.join(' '));
+  }
+  {
+    // createSwitchEffects: 先に起こしたプロセスを startNew が 1 回だけ使い、起こし直さない。前の版へ戻すときは起こし直す
+    const launches = [];
+    const boot = { START_TIMEOUT_MS: 600_000, serverEnv: () => ({}), serverLogFile: () => 'server.log', isAlive: () => false,
+      launchServer: async () => { const pid = 100 + launches.length; launches.push(pid); return { pid }; },
+      startAndConnect: async (options) => { const started = await options.launch(); throw Object.assign(new Error('stop here'), { pid: started.pid }); } };
+    const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, boot, alive: () => false,
+      runtimeLib: () => ({ stableCliEnv: () => ({}), locate: async () => ({ root: 'r', key: 'old', appDir: 'a', nodeExe: 'n' }) }) });
+    const runtime = { root: 'r', key: 'k', appDir: 'a', nodeExe: 'n' };
+    await effects.prelaunch(runtime, 'detached');
+    const first = await effects.startNew(runtime, 'detached').then(() => null, error => error);
+    const second = await effects.startNew(runtime, 'detached').then(() => null, error => error);
+    t.ok('先に起こしたプロセスは startNew が 1 回だけ使う（起動は 1 回）。使い終えたら次は起こし直す',
+      first?.pid === 100 && second?.pid === 101 && launches.length === 2, JSON.stringify([first?.pid, second?.pid, launches]));
   }
 
   {

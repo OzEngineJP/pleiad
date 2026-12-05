@@ -309,6 +309,27 @@ export default async function (t) {
     } finally { hub.closeAll?.(); bridge.close?.(); }
   }
 
+  // ===== 2c. サーバー: カードのために固定したタブは、決着（releasePin）で外す。人が選び直したタブは外さない =====
+  {
+    const aiTab = 'T';
+    const host = { onChange() { return () => {}; }, summary: () => ({ tabs: 2, operating: true }), tabs: () => [{ targetId: 'T', windowId: 1 }, { targetId: 'U', windowId: 1 }], current: () => aiTab, focus: async () => {},
+      async attach() { return { async send(method) { if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 }; if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'F' } } }; return { result: { value: true } }; }, detach: async () => {} }; } };
+    const holder = createTabHolder({ now: () => 1, emit: () => {} });
+    const bridge = createChromeScreencast({ host, relay: { unify: { tabHolder: holder }, onTabEvent() { return () => {}; } } }), hub = createScreencastHub({ bridge, source: 'chrome' });
+    const pc = { send() {} };
+    let last = null;
+    bridge.onState((_sessionId, state) => { last = state; });
+    try {
+      await hub.watch(pc, 's', { width: 560, height: 700 });
+      await bridge.request('pin', 's', { tabId: 'T' });   // 「画面を開く」でカードのタブを固定した
+      t.ok('カードのタブの固定は state に載る', last?.pinnedTabId === 'T', JSON.stringify(last));
+      t.ok('決着で、固定がそのタブのままなら外す（AI のタブを追う形へ戻る）', await bridge.releasePin('s', 'T') === true && last?.pinnedTabId === null, JSON.stringify(last));
+      await bridge.request('pin', 's', { tabId: 'U' });   // 人がほかのタブを選んだ
+      t.ok('人が別のタブを選び直していたら、決着でも外さない', await bridge.releasePin('s', 'T') === false && last?.pinnedTabId === 'U', JSON.stringify(last));
+      t.ok('見張りの無い会話・タブの id が無いときは何もしない', await bridge.releasePin('none', 'T') === false && await bridge.releasePin('s', null) === false);
+    } finally { hub.closeAll?.(); bridge.close?.(); }
+  }
+
   // ===== 3. 画面の部品: 行 =====
   const oldDoc = globalThis.document, oldWindow = globalThis.window;
   const doc = new N('document'); Object.assign(doc, { createElement: tag => new N(tag), createElementNS: (_ns, tag) => new N(tag), getElementById: () => null, head: new N('head'), body: new N('body') });

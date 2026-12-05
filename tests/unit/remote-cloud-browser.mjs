@@ -18,7 +18,7 @@ import { admitDevice } from '../lib/remote-device.mjs';
 import { generateKeyPair } from '../../core/remote/noise.mjs';
 
 export const name = 'remote-cloud-browser';
-export const title = 'クラウドのホスト: Plus ブラウザーを券の確かめのあと確認なしで許可する';
+export const title = 'クラウドのホスト: Plus ブラウザーを券の確かめのあと確認なしで許可する・スマホの券は新しい端末の確認を通った鍵だけ結ぶ';
 
 const UID = 'user-1';
 const ORIGIN = 'https://app.pleiad.dev';
@@ -91,7 +91,24 @@ async function harness({ hostKind, admitLimit } = {}) {
     return admitDevice({ relayUrl, hostId: identity.hostId, hostPublicKey: identity.publicKey, keyPair, ticket,
       plusHello: { ticket: ticket.admission, origin: ORIGIN }, platform: 'browser', name: 'Plus Browser', mode, ...extra });
   };
-  return { plus, relay, remote, sync, admitBrowser,
+  // スマホの切符: deviceKind 'phone'。cloudConfirmed は Plus が新しい端末の確認（直近のログイン）を通したときだけ載せる印
+  const phoneTicket = async (keyPair, patch = {}) => {
+    const base = await deviceTicket(keyPair);
+    const p = JSON.parse(Buffer.from(base.admission.split('.')[1], 'base64url').toString('utf8'));
+    return { relay: base.relay, admission: forged(base.admission, { deviceKind: 'phone', exp: p.iat + 60, ...patch }) };
+  };
+  const admitPhone = async (keyPair, { mode = 'admit', patch, platform = 'android', ...extra } = {}) => {
+    const ticket = await phoneTicket(keyPair, patch);
+    return admitDevice({ relayUrl, hostId: identity.hostId, hostPublicKey: identity.publicKey, keyPair, ticket, platform, name: 'Phone', mode, ...extra });
+  };
+  /** 券に deviceKind を載せない前の版の Plus の券（デスクトップの端末など）。 */
+  const admitPlain = async (keyPair, { mode = 'admit', patch, platform = 'win32', ...extra } = {}) => {
+    const base = await deviceTicket(keyPair);
+    const ticket = patch ? { relay: base.relay, admission: forged(base.admission, patch) } : base;
+    return admitDevice({ relayUrl, hostId: identity.hostId, hostPublicKey: identity.publicKey, keyPair, ticket, platform, name: 'Desktop', mode, ...extra });
+  };
+  const rows = async () => (await remote.store.devices()).filter(d => d.via === 'plus');
+  return { plus, relay, remote, sync, admitBrowser, admitPhone, admitPlain, rows,
     async close() { await relay.close(); await plus.close(); } };
 }
 
@@ -127,6 +144,79 @@ export default async function (t) {
     try {
       const limited = await h.admitBrowser(generateKeyPair());
       t.ok('クラウド: 1 時間の申し込みの上限は自動許可でも守る（denied rate）', limited?.denied === true && limited?.reason === 'rate', JSON.stringify(limited));
+    } finally { await h.close(); }
+  }
+
+  // ---- クラウドのホスト: スマホの切符は、新しい端末の確認を通った鍵だけ新しく結ぶ
+  {
+    const h = await harness({ hostKind: 'cloud' });
+    try {
+      // 今の利用者の端末（deviceKind の無い前の版の券）は今までどおり新しい鍵でも入る
+      const desktop = generateKeyPair();
+      const first = await within(h.admitPlain(desktop), 15_000, '承認済みの端末の受け入れ');
+      t.ok('クラウド: deviceKind の無い券の新しい鍵は今までどおり自動で許可される（切らない）',
+        Boolean(first?.deviceId) && Boolean(first.token) && !first.denied, JSON.stringify(first));
+      const before = await h.rows();
+
+      // 確かめていない端末: 確認の印の無いスマホの券では結べない
+      const phone = generateKeyPair();
+      const bare = await within(h.admitPhone(phone), 15_000, '確認なしのスマホ');
+      t.ok('クラウド: 確認の印の無いスマホの新しい鍵は denied approval（端末も承認の窓も作らない）',
+        bare?.denied === true && bare?.reason === 'approval' && !bare.token
+        && (await h.rows()).length === before.length && (await h.remote.status()).pairing.requests.length === 0, JSON.stringify(bare));
+      const asked = await h.admitPhone(phone, { mode: 'pair' });
+      t.ok('クラウド: 人が選んだつなぎ（pair）でも、確認の印が無ければ denied approval',
+        asked?.denied === true && asked?.reason === 'approval' && (await h.rows()).length === before.length, JSON.stringify(asked));
+      for (const bad of [false, 'true', 1, null]) {
+        const odd = await h.admitPhone(phone, { patch: { cloudConfirmed: bad } });
+        t.ok(`クラウド: cloudConfirmed が ${JSON.stringify(bad)} のスマホの新しい鍵は denied approval`,
+          odd?.denied === true && odd?.reason === 'approval' && (await h.rows()).length === before.length, JSON.stringify(odd));
+      }
+      // ブラウザーの券の印を借りても、スマホの券にならない（platform と deviceKind がずれる）
+      const mismatch = await h.admitPhone(phone, { platform: 'browser', patch: { cloudConfirmed: true } });
+      t.ok('クラウド: platform が browser のスマホの券は denied account',
+        mismatch?.denied === true && mismatch?.reason === 'account' && (await h.rows()).length === before.length, JSON.stringify(mismatch));
+      const unknownKind = await h.admitPhone(phone, { patch: { deviceKind: 'tablet', cloudConfirmed: true } });
+      t.ok('クラウド: 知らない deviceKind の券は denied account',
+        unknownKind?.denied === true && unknownKind?.reason === 'account' && (await h.rows()).length === before.length, JSON.stringify(unknownKind));
+      const stale = await h.admitPhone(phone, { patch: { cloudConfirmed: true, exp: Math.floor(Date.now() / 1000) + 3600 } });
+      t.ok('クラウド: 期限が 60 秒より長いスマホの券は denied account（確認済みの券を長く使わせない）',
+        stale?.denied === true && stale?.reason === 'account' && (await h.rows()).length === before.length, JSON.stringify(stale));
+      const other = await h.admitPhone(phone, { patch: { cloudConfirmed: true, uid: 'user-2' } });
+      t.ok('クラウド: 別のアカウントのスマホの券は確認の印があっても denied account',
+        other?.denied === true && other?.reason === 'account' && (await h.rows()).length === before.length, JSON.stringify(other));
+
+      // 確認の印のあるスマホの券: 新しい鍵を結ぶ
+      const ok = await within(h.admitPhone(phone, { patch: { cloudConfirmed: true } }), 15_000, '確認済みのスマホ');
+      const row = (await h.rows()).find(d => d.id === ok?.deviceId);
+      t.ok('クラウド: 確認の印のあるスマホの新しい鍵は許可され、中継用トークンが出る',
+        Boolean(ok?.deviceId) && Boolean(ok.token) && !ok.denied && row?.platform === 'android' && row?.approvedBy === 'host', JSON.stringify(ok));
+      // 結んだ鍵は、印の無い券でも入り直せる（確認は新しい鍵のときだけ）
+      const again = await within(h.admitPhone(phone), 15_000, '結んだスマホの入り直し');
+      t.ok('クラウド: 結んだスマホの鍵は確認の印が無くても入り直せる（同じ端末のまま）',
+        again?.deviceId === ok.deviceId && Boolean(again.token) && !again.denied, JSON.stringify(again));
+      // 今の利用者の端末は、スマホの券の導入の前後で切れない
+      const desktopAgain = await within(h.admitPlain(desktop), 15_000, '承認済みの端末の入り直し');
+      t.ok('クラウド: 承認済みの端末は、スマホの券の確認を足した後も同じ端末で入り直せる',
+        desktopAgain?.deviceId === first.deviceId && Boolean(desktopAgain.token) && !desktopAgain.denied, JSON.stringify(desktopAgain));
+      const asPhone = await within(h.admitPhone(desktop), 15_000, '承認済みの鍵をスマホの券で');
+      t.ok('クラウド: 承認済みの鍵はスマホの券（印なし）でも許可済みとして通る',
+        Boolean(asPhone?.deviceId) && Boolean(asPhone.token) && !asPhone.denied, JSON.stringify(asPhone));
+      const unmarked = await h.admitPlain(generateKeyPair(), { patch: { cloudConfirmed: false } });
+      t.ok('クラウド: deviceKind の無い券は cloudConfirmed が false でも今までどおり新しい鍵を許可する（互換）',
+        Boolean(unmarked?.deviceId) && !unmarked.denied, JSON.stringify(unmarked));
+    } finally { await h.close(); }
+  }
+
+  // ---- ふつうの PC: 確認の印があっても自動では許可しない（承認の窓か断る）
+  {
+    const h = await harness();
+    try {
+      const phone = generateKeyPair();
+      const marked = await h.admitPhone(phone, { patch: { cloudConfirmed: true } });
+      t.ok('PC: 確認の印のあるスマホの新しい鍵も mode admit は denied approval（窓を出さず、結ばない）',
+        marked?.denied === true && marked?.reason === 'approval' && (await h.rows()).length === 0
+        && (await h.remote.status()).pairing.requests.length === 0, JSON.stringify(marked));
     } finally { await h.close(); }
   }
 
