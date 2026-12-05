@@ -2263,7 +2263,6 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const pinned = candidates.includes(meta?.bot?.routingCandidate) ? meta.bot.routingCandidate : primary;
   const endpointStates = await routingEndpoints(candidates.map(c => parse(c)?.endpoint).filter(Boolean));
   const usage = routingUsage.snapshot();
-  const base = settings.levels[0].id;
   const original = parse(pinned);
   const checked = original && original.model == null && meta?.backend === original.backend && meta.model
     && (meta.claudeAccount ?? '') === (original.account ?? '') && (meta.compatEndpoint ?? '') === (original.endpoint ?? '')
@@ -2284,30 +2283,73 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const parent = getBackend(bot.backend);
   if (!parent?.modes()[bot.mode]) return null;
   const rejected = Object.assign(Object.create(null), { [pinned]: 'recently_limited' });
+  const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
+  const { picked } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: location, accept: async ({ candidate, tier, backend, model, account, endpoint }) => {
+    const mode = resolveBotRoutingMode(bot.mode, parent, backend);
+    if (!mode) throw new Error('Approval mode unavailable');
+    const { effort } = await routedEffort({ settings, tier, candidate, backend, model, cwd: location, endpoint });
+    const retarget = meta?.backend === backend.id && (meta.compatEndpoint ?? '') === endpoint
+      && (endpoint || (meta.claudeAccount ?? '') === account);
+    return { candidate, keep: false, retarget, target: { backend, mode, model, effort, account, endpoint } };
+  } });
+  return picked;
+}
+
+/**
+ * bot の候補（段の順）から、上限で止まった枠・使えない候補を飛ばして先頭の使える候補を選ぶ（会話のターンと心拍の安い判断で共通）。
+ * accept は選んだ候補（確かめ済み）を受けて結果を返す。投げれば、その候補を使えないものとして次へ進む。
+ * 返りは { picked, skipped }。選べなければ picked は null で、skipped は飛ばした候補の行（blocked の枠は until を持つ）
+ */
+async function pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd, accept }) {
+  const base = settings.levels[0].id;
   while (true) {
     const { ok, routing } = routeFromLevel({ settings, base, usage, rejected, blocked, endpoints: endpointStates, limitsOnly: true });
-    if (!ok) return null;
+    if (!ok) return { picked: null, skipped: routing.skipped };
     const { target, tier } = routing;
     const candidate = targetCandidate(target);
     try {
-      const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
-      const confirmed = await confirmRoutingTarget(target, location, { allowDefault: true });
+      const confirmed = await confirmRoutingTarget(target, cwd, { allowDefault: true });
       if (!confirmed) throw new Error('Candidate unavailable');
       const { backend, model, account, endpoint } = confirmed;
-      const mode = resolveBotRoutingMode(bot.mode, parent, backend);
-      if (!mode) throw new Error('Approval mode unavailable');
       const state = checkCandidate(candidateId(backend.id, model || null, account, endpoint),
         { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
       if (!state.ok) throw new Error('Candidate unavailable');
-      const { effort } = await routedEffort({ settings, tier, candidate, backend, model, cwd: location, endpoint });
-      const retarget = meta?.backend === backend.id && (meta.compatEndpoint ?? '') === endpoint
-        && (endpoint || (meta.claudeAccount ?? '') === account);
-      return { candidate, keep: false, retarget, target: { backend, mode, model, effort, account, endpoint } };
+      return { picked: await accept({ candidate, tier, backend, model, account, endpoint }), skipped: [] };
     } catch {
       rejected[candidate] = 'unavailable';
     }
   }
 }
+
+/** 枠の鍵（limitedSlots・slotBlocked と同じ規則）。互換の接続先は接続先の枠、それ以外は枠のアカウント */
+const botSlotOf = ({ backend, model = null, account = '', endpoint = '' }) =>
+  ({ backend, model: model || null, account: endpoint ? endpointSlot(endpoint) : limitAccount(backend, account) });
+
+/**
+ * 心拍の安い判断（内部呼出し）が使う bot の枠。会話のターンと同じ候補の順・同じ上限の記録で選ぶ（core/brain/pulse.mjs の askBackend）。
+ * next は、上限で止まった枠を飛ばした先頭の候補 { target } か、全部止まっているときの { target: null, until }（解除の一番早い時刻 ms。分からなければ null）。
+ * held・limited・passed は、実際に呼ぶ枠（安いモデル）の確かめ・記録・解除
+ */
+const botSlots = {
+  async next(bot, { rejected = Object.create(null) } = {}) {
+    const settings = botRoutingSettings(bot);
+    const candidates = botCandidates(settings);
+    const endpointStates = await routingEndpoints(candidates.map(c => parseCandidate(c, { allowDefault: true })?.endpoint).filter(Boolean));
+    const blocked = (b, m, a) => botSlotBlocked(b, m, a ?? limitAccount(b, ''));
+    const { picked, skipped } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage: routingUsage.snapshot(), cwd: os.homedir(),
+      accept: async ({ candidate, backend, model, account, endpoint }) => ({ candidate, backend: backend.id, model: model || null, account, endpoint }) });
+    if (picked) return { target: picked };
+    const untils = skipped.map(row => Date.parse(row.until)).filter(Number.isFinite);
+    return { target: null, until: untils.length ? Math.min(...untils) : null };
+  },
+  held: slot => {
+    const { backend, model, account } = botSlotOf(slot);
+    const held = botSlotBlocked(backend, model, account);
+    return held ? { until: held.until ?? null } : null;
+  },
+  limited: ({ resetsAt, window, ...slot }) => limitedSlots.record({ ...botSlotOf(slot), resetsAt, window })?.until ?? null,
+  passed: slot => { const { backend, model, account } = botSlotOf(slot); limitedSlots.clear(backend, model, account); },
+};
 
 async function delegationRoutingState(bot = null) {
   const settings = bot ? { ...botRoutingSettings(bot), table: {}, kinds: [], avoidPercent: 100 } : routingSettingsCache;
@@ -9938,7 +9980,7 @@ function makeBotHost() {
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
     getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    routeBotSession,
+    routeBotSession, botSlots,
     botRoutingView: bot => delegationRoutingState(bot),
     refreshBotRouting: () => { if (ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {}); },
     // bot のアカウントを検査する側（checkModelEffort）は、引けないアカウントを投げて断る。会話・心拍の側は、投げずに使えないバックエンドを受ける

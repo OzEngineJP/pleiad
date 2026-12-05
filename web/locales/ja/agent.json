@@ -2248,7 +2248,7 @@
     "reason": {
       "paused": "自発的な活動を停止中", "nothing": "変化なし", "forced": "手動", "loop": "気がかりの条件",
       "reserved": "予約した時刻", "human": "新しい投稿", "review": "自分の番の見直し", "handoffSuppressed": "引き継ぎを控えた", "handoffBusy": "返事の生成中", "handoffAnswered": "返事済みの引き継ぎを捨てた", "error": "失敗", "noHome": "家のチャンネルがない",
-      "beat": "いつもの心拍", "selfHandoffGap": "自分からの確認を続けて出すのを控えた", "internalUnavailable": "この backend では心拍を動かせない"
+      "beat": "いつもの心拍", "selfHandoffGap": "自分からの確認を続けて出すのを控えた", "internalUnavailable": "この backend では心拍を動かせない", "limited": "どの候補も使用量の上限で止まっている"
     },
     "inner": {
       "recent": "直近の公開されたやり取りです。現在の依頼に関係する背景として参照してください。\n{{context}}",
