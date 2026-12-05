@@ -7,10 +7,23 @@
 // devin-acp-candidates: 委譲の自動選択の段（delegationRouting.tiers）に保存した Devin の候補は、前のモデル名
 // （`devin models list` のカタログの名前）で、今の CLI では選べない。読み替えずに全部外し、利用者に新しい一覧から選び直してもらう。
 // 印を立てた後は、選び直した Devin の候補に触れない。
+//
+// settings-scopes: 頂（prefs の直下）だけにあった設定を、範囲の層（scopes.account・scopes.host・scopes.folders）へ写す
+// （core/settings-scope.mjs。docs/specs/host.md「設定の範囲」）。頂は書き換えない（前の版と、範囲を知らない読み手のため）ので、
+// 効く値はどのキーも変わらない。前の版の repoDefaults（送ったリポジトリの記憶）はフォルダーの層へ写し、頂の repoDefaults は前の版のために残す。
+// 前の版の PC の通知（notify.json の pc）は、頂に notifyEvents が無ければアカウントの層と頂へ写す（notify.json は前の版のために残す）。
+// 印を立てた後に前の版が頂だけを書き換えた分は、起動のたびの importTop（core/settings-scope.mjs）がこの PC の層へ取り込む。
+// 承認モードの既定は同じ版で Bypass に変わった（web/mode-defaults.mjs）。今までの利用者（データ置き場に前の版が使った跡があった人。
+// 設定を保存していなくても会話の記録の DB などで見分ける。core/data-schema.mjs の priorUseOf）は、
+// モードを保存していないエージェントについて、前の版で始まっていたモードを backends[エージェント].mode としてこの PC の層と頂へ書き残す
+// （更新の前後で始まるモードを変えない）。新しく入れた人は書かず、Bypass から始まる。
 import { isDeepStrictEqual } from 'node:util';
 import { parseCandidate } from './delegation-routing.mjs';
+import { ACCOUNT, FOLDER_LIMIT, HOST, SCOPE_TABLE, SETTING_SCOPES, TOP_KEYS, folderFromRepoDefault, importTop, layersOf } from './settings-scope.mjs';
+import { defaultModeOf } from '../web/mode-defaults.mjs';
 
 export const DEVIN_ACP_CANDIDATES = 'devin-acp-candidates';
+export { SETTING_SCOPES };
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -48,4 +61,105 @@ export function removeDevinCandidatesOnce(prefs) {
   if (done.includes(DEVIN_ACP_CANDIDATES)) return null;
   const { prefs: cleaned, removed } = withoutDevinCandidates(prefs);
   return { prefs: { ...cleaned, migrations: [...done, DEVIN_ACP_CANDIDATES] }, count: removed.length };
+}
+
+const present = value => value !== null && value !== undefined;
+
+/**
+ * 前の版（承認モードの既定を Bypass にする前）で、何も選んでいない会話が始まっていたモード: isDefault の印 → default → 先頭。
+ * 印は前の版と同じ（クラウドのホストの Pleiad Agent の bypass と、試験のエージェントの default）なので、今のモードの表から引ける。
+ */
+export function formerStartingMode(modes) {
+  const ids = Object.keys(isObject(modes) ? modes : {});
+  return ids.find(id => modes[id]?.isDefault === true) ?? (ids.includes('default') ? 'default' : ids[0]) ?? '';
+}
+
+/**
+ * 今までの利用者の、承認モードの始まりを変えないために書き残す値（{ [エージェント]: モード }）。agentModes はこの PC の
+ * エージェントごとのモードの表（{ [エージェント]: modes }）。新しく入れた人（置き場に前の版の跡が無い。priorUseOf）は null（何も書かない）。
+ * 保存したモードが無い（core/server.mjs の resolveMode が既定へ落ちる）エージェントのうち、前の版と今で既定が違うものだけ。
+ * 頂に backends が無く頂の mode があれば、その mode がどのエージェントにも効いているので書かない。
+ */
+export function startModePins(prefs, agentModes) {
+  if (!isObject(agentModes)) return {};
+  const top = isObject(prefs) ? prefs : {};
+  const pins = {};
+  for (const [id, modes] of Object.entries(agentModes)) {
+    if ((top.backends ? top.backends[id] : top)?.mode != null) continue;
+    const before = formerStartingMode(modes);
+    if (before && before !== defaultModeOf(modes)) pins[id] = before;
+  }
+  return pins;
+}
+
+/**
+ * 頂の backends に、書き残すモード（pins）を足した写し。頂に backends が無ければ作る。そのときは前の版と同じく、
+ * 頂の model をこの PC のエージェントの行へ写す（backends ができると、モデルは行から読むため。core/store.mjs の withTopValue と同じ）。
+ * backends がオブジェクトでない値（壊れた形）なら、前の版もどのエージェントの行も読めていないので、頂の model は写さない
+ */
+function backendsWithPins(top, pins, agentIds) {
+  const rows = isObject(top.backends) ? structuredClone(top.backends) : {};
+  if (!top.backends && present(top.model)) {
+    for (const id of agentIds) rows[id] = { model: structuredClone(top.model) };
+  }
+  for (const [id, mode] of Object.entries(pins)) rows[id] = { ...(isObject(rows[id]) ? rows[id] : {}), mode };
+  return rows;
+}
+
+/**
+ * 起動で 1 回だけ、頂の設定を範囲の層へ写して印（migrations に SETTING_SCOPES）を立てた設定を返す（同期・純粋。
+ * store.migratePrefs に渡す。渡された設定の中のオブジェクトは書き換えない。store のキャッシュと共有しているため）。
+ * 置き場: アカウントをまたいで揃える設定（syncedKeys。ops の設定の sync）でアカウントに置けるキー → アカウント。
+ * ほかでこの PC に置けるキー → この PC。アカウントにしか置けないキー → アカウント。backends（エージェントごとの記憶）はこの PC。
+ * 頂の null は無いのと同じなので写さない（いちばん広い層に null を置かない）。
+ * notifyPc は前の版の notify.json の pc（無ければ null）。agentModes は今までの利用者のときだけ、この PC のエージェントごとの
+ * モードの表（startModePins。新しく入れた人は null）。印があれば何もしない（null）。
+ * 戻り値: { prefs, account: [キー], host: [キー], folders: 写した数, modes: { [エージェント]: 書き残したモード } } か null。
+ */
+export function migrateSettingScopesOnce(prefs, { syncedKeys = [], notifyPc = null, agentModes = null } = {}) {
+  const done = isObject(prefs) && Array.isArray(prefs.migrations) ? prefs.migrations : [];
+  if (done.includes(SETTING_SCOPES)) return null;
+  const top = isObject(prefs) ? prefs : {};
+  const layers = layersOf(top);
+  const account = structuredClone(layers.account);
+  const host = structuredClone(layers.host);
+  const folders = structuredClone(layers.folders);
+  const synced = new Set(syncedKeys);
+  const moved = { account: [], host: [] };
+  for (const key of TOP_KEYS) {
+    if (!Object.hasOwn(top, key) || !present(top[key])) continue;
+    const scopes = SCOPE_TABLE[key];
+    const toAccount = key !== 'backends' && (!scopes.includes(HOST) || (synced.has(key) && scopes.includes(ACCOUNT)));
+    (toAccount ? account : host)[key] = structuredClone(top[key]);
+    moved[toAccount ? 'account' : 'host'].push(key);
+  }
+  const extra = {};
+  if (!present(top.notifyEvents) && isObject(notifyPc)) {
+    account.notifyEvents = structuredClone(notifyPc);
+    extra.notifyEvents = structuredClone(notifyPc);
+    moved.account.push('notifyEvents');
+  }
+  // 今までの利用者の承認モードの始まり → この PC の層と頂の backends（前の版も backends[エージェント].mode を保存したモードとして読む）
+  const pins = startModePins(top, agentModes);
+  if (Object.keys(pins).length) {
+    extra.backends = backendsWithPins(top, pins, Object.keys(agentModes));
+    host.backends = structuredClone(extra.backends);
+    if (!moved.host.includes('backends')) moved.host.push('backends');
+  }
+  // 送ったリポジトリの記憶 → フォルダーの層（古い順に足し、最後に使った FOLDER_LIMIT 件だけ残す）
+  const rows = isObject(top.repoDefaults) ? top.repoDefaults : {};
+  const dirs = Object.keys(rows).filter(dir => isObject(rows[dir]) && !Object.hasOwn(folders, dir))
+    .sort((a, b) => (Number(rows[a].at) || 0) - (Number(rows[b].at) || 0));
+  for (const dir of dirs) folders[dir] = folderFromRepoDefault(rows[dir]);
+  const keys = Object.keys(folders);
+  for (const dir of keys.slice(0, Math.max(0, keys.length - FOLDER_LIMIT))) delete folders[dir];
+  const next = {
+    ...top,
+    ...extra,
+    scopes: { ...(isObject(top.scopes) ? top.scopes : {}), account, host, folders },
+    migrations: [...done, SETTING_SCOPES],
+  };
+  // 前から層があった（ふつうは無い）ときも、組んだ値を頂に揃える
+  const imported = importTop(next);
+  return { prefs: imported?.prefs ?? next, account: moved.account, host: moved.host, folders: dirs.filter(dir => Object.hasOwn(folders, dir)).length, modes: pins };
 }

@@ -37,6 +37,7 @@ import { assertNotGuarded } from "./test-guard.mjs";
 import { openData } from "./data-schema.mjs";
 import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELD } from "./db.mjs";
 import { COMPUTER_APP_LIMIT, computerAppRow, computerUsePrefs } from "../web/computer-prefs.mjs";
+import { HOST, PER_BACKEND_KEYS, importTop, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
 
 const DIR = defaultDataDir();
 const PREFS = path.join(DIR, "prefs.json");
@@ -46,26 +47,60 @@ const STATUSES = path.join(DIR, "statuses.json");
 // history / parent / mode / model は専用の口があるので、ここには入れない。
 const META_KEYS = new Set(["backend", "title", "status", "cwd", "createdAt", "lastModified", "completedAt", "unsent", "interrupted", "turnStartedAt", "compacting", "taskLinkFailed"]);
 
+/** 壊れた JSON のファイル（中身が JSON のオブジェクトでない）の誤りの code。読めない（I/O の失敗）と分ける */
+export const BROKEN_JSON = "BROKEN_JSON";
+/** 壊れたファイルの控え（<名前>.broken-<時刻>.json）を残す数（context-agents.json・context-mcp-was.json と同じ 5） */
+const MAX_BROKEN = 5;
+
 /**
  * 設定など、上限が決まっている小さな JSON ファイル（prefs.json・statuses.json）。読みは一度きりでキャッシュ、
  * 書きは一時ファイルへ書いてから置き換える（書き込み中に落ちても既存を壊さない）。
- * 壊れている・無い・オブジェクトでないときは空から始める。
+ * 無いときは空から始める。壊れている・オブジェクトでないときは、読みは whileUnreadable()（既定は空）を返し、
+ * 書くときに同じフォルダーの <名前>.broken-<時刻>.json へ移して残してから書く（人のデータを黙って捨てない。context-mcp-was.json と同じ決まり）。
+ * I/O で読めない（EBUSY・EPERM・EISDIR など）ときは上書きしない（読めなかった中身を空から書き直して消さないため）。
  * 件数・会話の長さで増える記録をここへ置かない（SQLite の行へ）。
  */
-function jsonFile(file) {
+function jsonFile(file, { whileUnreadable = () => ({}) } = {}) {
   let cache = null;
+  const name = path.basename(file);
+  const base = path.basename(file, ".json");
+  const load = async () => {
+    const text = await fs.readFile(file, "utf8");
+    let v;
+    try { v = JSON.parse(text); } catch (cause) { throw Object.assign(new Error(`${name} is broken`), { code: BROKEN_JSON, cause }); }
+    if (!(v && typeof v === "object" && !Array.isArray(v))) throw Object.assign(new Error(`${name} is not an object`), { code: BROKEN_JSON });
+    return v;
+  };
+  /** 壊れたファイルを同じフォルダーの <名前>.broken-<時刻>.json へ移す（中身は読まずに名前だけ変える）。古い控えは MAX_BROKEN 個まで */
+  const moveAside = async () => {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    let moved = null;
+    for (let i = 0; !moved; i++) {
+      const candidate = `${base}.broken-${stamp}${i ? `-${i}` : ""}.json`;
+      if (await fs.stat(path.join(DIR, candidate)).then(() => true, () => false)) continue;
+      await fs.rename(file, path.join(DIR, candidate));
+      moved = candidate;
+    }
+    const backups = [];
+    for (const f of await fs.readdir(DIR).catch(() => [])) {
+      if (f === moved || !f.startsWith(`${base}.broken-`) || !f.endsWith(".json")) continue;
+      const st = await fs.stat(path.join(DIR, f)).catch(() => null);
+      if (st?.isFile()) backups.push({ f, at: st.mtimeMs });
+    }
+    backups.sort((a, b) => b.at - a.at || b.f.localeCompare(a.f));
+    for (const { f } of backups.slice(MAX_BROKEN - 1)) await fs.rm(path.join(DIR, f), { force: true }).catch(() => {});
+    return moved;
+  };
   return {
-    // strict: 無いファイルだけを空として扱い、壊れている・オブジェクトでないときは投げる（cache は埋めない。起動の移行が壊れた設定を上書きしないため）
+    // strict: 無いファイルだけを空として扱い、壊れている（code: BROKEN_JSON）・I/O で読めないときは投げる（cache は埋めない）
     async read({ strict = false } = {}) {
       if (cache) return cache;
       try {
-        const v = JSON.parse(await fs.readFile(file, "utf8"));
-        if (!(v && typeof v === "object" && !Array.isArray(v))) throw new Error(`${path.basename(file)} is not an object`);
-        cache = v;
+        cache = await load();
       } catch (e) {
         if (e?.code !== "ENOENT") {
           if (strict) throw e;
-          return {};
+          return whileUnreadable();
         }
         cache = {};
       }
@@ -74,6 +109,14 @@ function jsonFile(file) {
     async write(next) {
       assertNotGuarded(DIR, 'write settings in');
       await fs.mkdir(DIR, { recursive: true });
+      // 読めていないファイルの上に書く前に: 壊れていれば控えへ移す（移せなければ投げて書かない）。
+      // I/O で読めない・あとから読めるようになったものは、読めていない中身から組んだ値で上書きしないよう投げる
+      if (!cache) {
+        const state = await load().then(() => "readable", (e) => (e?.code === "ENOENT" ? "missing" : e?.code === BROKEN_JSON ? "broken" : e));
+        if (state === "broken") console.warn(`  ${t("data.jsonBrokenMoved", { file: name, backup: await moveAside() })}`);
+        else if (state === "readable") throw new Error(`${name} became readable; read it again before writing`);
+        else if (state !== "missing") throw state;
+      }
       const tmp = `${file}.${process.pid}.tmp`;
       await fs.writeFile(tmp, JSON.stringify(next, null, 2), "utf8");
       await fs.rename(tmp, file);
@@ -82,8 +125,19 @@ function jsonFile(file) {
   };
 }
 
-const prefs = jsonFile(PREFS);
+// prefs.json が読めない間に設定を読む口（getPrefs など）が返す値。今までの利用者の始まりのモード（core/server.mjs が起動で入れる）
+let heldPrefs = {};
+const prefs = jsonFile(PREFS, { whileUnreadable: () => structuredClone(heldPrefs) });
 const statuses = jsonFile(STATUSES);
+
+/**
+ * prefs.json が I/O で読めない（壊れているのでもない）間、設定を読む口が空の代わりに返す値を決める。読めない間は書かない
+ * （上書きしない）ので、移行が始まりのモードを書き残せない。その間も今までの利用者が前の版の始まりのモードで始まるように、
+ * 起動が { backends: { [エージェント]: { mode } } } を入れる。読めるようになれば（cache が埋まれば）使わない
+ */
+export function holdPrefsWhileUnreadable(value) {
+  heldPrefs = value && typeof value === "object" && !Array.isArray(value) ? structuredClone(value) : {};
+}
 
 // ---- 会話の記録（SQLite。sessions / session_fields。core/db.mjs） ---------------------------------------
 // 読みは最初の 1 回で全部をメモリへ組み、以後はメモリが答える。書きは変えた項目の行だけを、その場で書く
@@ -219,18 +273,63 @@ export async function getPrefs({ strict = false } = {}) {
   return all;
 }
 
-/** 既定を上書きする。人間が明示的に選んだときだけ呼ぶ。 */
+/**
+ * 頂（prefs の直下。この PC で効いている値）の key を書いた写しを返し、範囲の層（scopes）へ取り込む（core/settings-scope.mjs の importTop）。
+ * pin を付けると、アカウントと同じ値でもこの PC の層に置く（人がこの PC で選んだ印）
+ */
+function withTopValue(read, key, value, backendId, { pin = true } = {}) {
+  const all = { ...read };
+  for (const retired of RETIRED_PREFS) delete all[retired];
+  if (value === null || value === undefined) delete all[key];
+  else all[key] = value;
+  // account はエージェントごとの新しい会話の既定のアカウント
+  if (backendId && PER_BACKEND_KEYS.includes(key)) {
+    const previous = all.backends ? all.backends[backendId] : { mode: all.mode, model: all.model };
+    all.backends = { ...all.backends, [backendId]: { ...previous, [key]: value } };
+  }
+  return importTop(all, { pin: pin ? { key, backendId } : null })?.prefs ?? all;
+}
+
+/** 頂を書き換えた後（範囲を知らない書き手）に、層へ取り込んだ設定 */
+const imported = (all) => importTop(all)?.prefs ?? all;
+
+/** 既定を上書きする（この PC の範囲）。人間が明示的に選んだときだけ呼ぶ。 */
 export async function setPref(key, value, backendId) {
   return exclusive(async () => {
-    const all = { ...(await prefs.read({ strict: key === 'botEnablement' })) };
-    for (const retired of RETIRED_PREFS) delete all[retired];
-    if (value === null || value === undefined) delete all[key];
-    else all[key] = value;
-    // account はエージェントごとの新しい会話の既定のアカウント
-    if (backendId && (key === "mode" || key === "model" || key === "effort" || key === "account")) {
-      const previous = all.backends ? all.backends[backendId] : { mode: all.mode, model: all.model };
-      all.backends = { ...all.backends, [backendId]: { ...previous, [key]: value } };
-    }
+    const all = withTopValue(await prefs.read({ strict: key === 'botEnablement' }), key, value, backendId);
+    await prefs.write(all);
+    return { ...all };
+  });
+}
+
+/** 範囲の層を書く前に: 移行が済んでいなければ投げる（層の無い頂を、空の層から組み直して消さないため） */
+async function readScoped() {
+  const all = await prefs.read({ strict: true });
+  if (!scoped(all)) throw new Error("settings scopes are not migrated yet");
+  return all;
+}
+
+/**
+ * 範囲（{ scope: account|host|folder, folder }）を決めて既定を上書きする。host は setPref と同じ。null は、その範囲で
+ * account・folder は自分の値を消し（広い範囲を継ぐ）、host は既定にする（前の口と同じ）。人間が明示的に選んだときだけ呼ぶ。
+ */
+export async function setScopedPref(key, value, backendId, { scope = HOST, folder } = {}) {
+  return exclusive(async () => {
+    const read = await readScoped();
+    const all = scope === HOST ? withTopValue(read, key, value, backendId) : withScopedValue(read, key, value, backendId, { scope, folder });
+    await prefs.write(all);
+    return { ...all };
+  });
+}
+
+/**
+ * 範囲の層から keys を外す（その範囲は広い範囲の値か既定を継ぐ）。backendId を付けると backends[backendId] の同じキーも外す。
+ * check(next) は書く前の外した後の設定を受け、投げれば書かない（広い範囲から戻る値が、この PC では使えないときなど）
+ */
+export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check } = {}) {
+  return exclusive(async () => {
+    const all = withoutScopedValue(await readScoped(), keys, backendId, { scope, folder });
+    check?.(all);
     await prefs.write(all);
     return { ...all };
   });
@@ -239,12 +338,17 @@ export async function setPref(key, value, backendId) {
 /**
  * 起動の一度きりの移行（core/prefs-migrations.mjs）。今の prefs.json の写しを migrate に渡し、返った { prefs, ... } の prefs で
  * 丸ごと置き換えて、setPref と同じ口（一時ファイルから置き換え）で書く。null を返せば何もしない（書かない）。
- * 書けなければメモリを書く前に戻して投げる（ファイルは元のまま。次の起動でやり直せる）。prefs.json が壊れていれば触れずに投げる。
+ * 書けなければメモリを書く前に戻して投げる（ファイルは元のまま。次の起動でやり直せる）。
+ * prefs.json が壊れていれば空の設定から移行し、書く前に壊れたファイルを prefs.broken-<時刻>.json へ移して残す（jsonFile の write）。
+ * I/O で読めなければ触れずに投げる（読めない間は holdPrefsWhileUnreadable の値が効く）。
  * データ置き場のロックを持って、設定を読む前に呼ぶ。戻り値は migrate の戻り値（null か、{ prefs, ... }）。
  */
 export async function migratePrefs(migrate) {
   return exclusive(async () => {
-    const all = await prefs.read({ strict: true });
+    const all = await prefs.read({ strict: true }).catch((e) => {
+      if (e?.code === BROKEN_JSON) return {};
+      throw e;
+    });
     const result = migrate({ ...all });
     if (!result) return null;
     await prefs.write(result.prefs);
@@ -252,27 +356,11 @@ export async function migratePrefs(migrate) {
   });
 }
 
-/** 送ったリポジトリの設定。件数を固定し、最後に使ったものだけを残す。 */
-export const REPO_DEFAULT_LIMIT = 50;
-export async function rememberRepoDefault(repoDir, choice) {
-  return exclusive(async () => {
-    const all = await prefs.read();
-    const rows = { ...(all.repoDefaults ?? {}) };
-    delete rows[repoDir];
-    rows[repoDir] = { ...choice, at: Date.now() };
-    const keys = Object.keys(rows).sort((a, b) => (rows[a]?.at ?? 0) - (rows[b]?.at ?? 0));
-    for (const key of keys.slice(0, Math.max(0, keys.length - REPO_DEFAULT_LIMIT))) delete rows[key];
-    all.repoDefaults = rows;
-    await prefs.write(all);
-    return rows[repoDir];
-  });
-}
-
 export async function rememberBrowserSite(site) {
   return exclusive(async () => {
-    const all = await prefs.read();
+    const read = await prefs.read();
     // 同じエージェント・プロフィール・origin の行を置き換える（プロフィールの無い行と、ある行は別の行）
-    all.agentSitePermissions = [...(all.agentSitePermissions ?? []).filter(row => row.agent !== site.agent || row.origin !== site.origin || (row.profile ?? '') !== (site.profile ?? '')), site];
+    const all = imported({ ...read, agentSitePermissions: [...(read.agentSitePermissions ?? []).filter(row => row.agent !== site.agent || row.origin !== site.origin || (row.profile ?? '') !== (site.profile ?? '')), site] });
     await prefs.write(all);
     return { ...all };
   });
@@ -281,12 +369,12 @@ export async function rememberBrowserSite(site) {
 /** computer use の「常に許可」に 1 行足す（同じ id は名前・パス・日時を新しくする）。形が違えば足さない。一覧が上限なら古い順に落とす */
 export async function rememberComputerApp(app) {
   return exclusive(async () => {
-    const all = await prefs.read();
+    const read = await prefs.read();
     const row = computerAppRow({ id: app?.id, name: app?.name, kind: app?.kind, ...(app?.path ? { path: app.path } : {}), at: new Date().toISOString() });
-    if (!row) return { ...all };
-    const current = computerUsePrefs(all);
+    if (!row) return { ...read };
+    const current = computerUsePrefs(read);
     const rows = [...current.alwaysAllowed.filter(r => r.id !== row.id), row];
-    all.computerUse = { ...current, alwaysAllowed: rows.slice(-COMPUTER_APP_LIMIT) };
+    const all = imported({ ...read, computerUse: { ...current, alwaysAllowed: rows.slice(-COMPUTER_APP_LIMIT) } });
     await prefs.write(all);
     return { ...all };
   });
@@ -295,10 +383,10 @@ export async function rememberComputerApp(app) {
 /** 「常に許可」から 1 行消す。次にそのアプリを触るとまた聞かれる */
 export async function forgetComputerApp(id) {
   return exclusive(async () => {
-    const all = await prefs.read();
-    const current = computerUsePrefs(all);
-    if (!current.alwaysAllowed.some(r => r.id === id)) return { ...all };
-    all.computerUse = { ...current, alwaysAllowed: current.alwaysAllowed.filter(r => r.id !== id) };
+    const read = await prefs.read();
+    const current = computerUsePrefs(read);
+    if (!current.alwaysAllowed.some(r => r.id === id)) return { ...read };
+    const all = imported({ ...read, computerUse: { ...current, alwaysAllowed: current.alwaysAllowed.filter(r => r.id !== id) } });
     await prefs.write(all);
     return { ...all };
   });

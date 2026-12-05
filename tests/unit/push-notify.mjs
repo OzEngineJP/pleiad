@@ -250,17 +250,30 @@ export default async function (t) {
   try { throwing.finished('x', 'ok', 1); } catch { thrown = true; }
   t.ok('離れた端末への通知が投げても、画面への通知は止まらない', !thrown);
 
-  // ── この PC の設定の保存 ──
+  // ── この PC の設定の保存（設定の notifyEvents。前の版の notify.json は移行が済むまで読むだけ） ──
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-notify-settings-'));
   try {
-    const s = createNotifySettings({ dataDir: dir });
-    t.ok('PC の設定の既定は 3 つとも入', JSON.stringify(await s.pc()) === JSON.stringify({ done: true, reply: true, failed: true }));
-    await s.set({ failed: false });
-    await s.set({ done: false, junk: 1 });
-    const again = createNotifySettings({ dataDir: dir });
-    t.ok('PC の設定は書いた項目だけ置き換わり、保存されて読み直せる', JSON.stringify(await again.pc()) === JSON.stringify({ done: false, reply: true, failed: false }));
+    const ALL_ON = JSON.stringify({ done: true, reply: true, failed: true });
+    let stored = { migrations: ['settings-scopes'] };
+    const saves = [];
+    const deps = { dataDir: dir, prefs: async () => stored, save: async (key, value) => { saves.push(key); stored = { ...stored, [key]: value }; return stored; } };
+    const s = createNotifySettings(deps);
+    t.ok('PC の設定の既定は 3 つとも入', JSON.stringify(await s.pc()) === ALL_ON);
+    await Promise.all([s.set({ failed: false }), s.set({ done: false, junk: 1 })]);
+    const again = createNotifySettings(deps);
+    t.ok('PC の設定は書いた項目だけ置き換わり（続けて書いても前の分を落とさない）、設定の notifyEvents に保存されて読み直せる',
+      JSON.stringify(await again.pc()) === JSON.stringify({ done: false, reply: true, failed: false })
+      && JSON.stringify(stored.notifyEvents) === JSON.stringify({ done: false, reply: true, failed: false }) && saves.every((k) => k === 'notifyEvents'));
+    const files = await fs.readdir(dir);
+    t.ok('notify.json は書かない（前の版へ戻したときのために残すだけ）', !files.includes('notify.json'), files.join());
+
+    // 移行が済む前（失敗して次の起動でやり直す間）は、前の版の notify.json を読む。壊れていれば既定
+    await fs.writeFile(path.join(dir, 'notify.json'), JSON.stringify({ pc: { done: false, reply: true, failed: true } }));
+    const legacy = createNotifySettings({ dataDir: dir, prefs: async () => ({}), save: async () => ({}) });
+    t.ok('移行の前は notify.json の pc を読む', JSON.stringify(await legacy.pc()) === JSON.stringify({ done: false, reply: true, failed: true }));
+    t.ok('移行の後は notify.json を読まない（設定に無ければ既定）', JSON.stringify(await createNotifySettings({ ...deps, prefs: async () => ({ migrations: ['settings-scopes'] }) }).pc()) === ALL_ON);
     await fs.writeFile(path.join(dir, 'notify.json'), '{ broken');
-    t.ok('壊れたファイルは既定に戻る', JSON.stringify(await createNotifySettings({ dataDir: dir }).pc()) === JSON.stringify({ done: true, reply: true, failed: true }));
+    t.ok('壊れたファイルは既定に戻る', JSON.stringify(await createNotifySettings({ dataDir: dir, prefs: async () => ({}), save: async () => ({}) }).pc()) === ALL_ON);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
   void crypto;
 }

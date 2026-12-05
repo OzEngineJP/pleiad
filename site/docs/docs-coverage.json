@@ -121,11 +121,13 @@
     "setting:memoryLearnPaused": "reference/settings",
     "setting:mode": "reference/settings",
     "setting:model": "reference/settings",
+    "setting:notify.events": "reference/settings",
     "setting:plus": "reference/settings",
     "setting:plyInstructions": "reference/settings",
     "setting:repoDefaults": "reference/settings",
     "setting:shellTool": "reference/settings",
-    "setting:voice": "reference/settings"
+    "setting:voice": "reference/settings",
+    "setting:worktree": "reference/settings"
   },
   "except": {}
 }

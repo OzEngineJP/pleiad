@@ -15,7 +15,8 @@ const object = (properties, required = []) => ({ type: 'object', properties, ...
 
 /** tools/list の中身。直に出す操作 → list_ops → call_op の順 */
 export function mcpTools({ catalog, texts }) {
-  const direct = catalog.filter((e) => e.mcp === 'direct' && e.tool).map((e) => ({ name: e.tool, description: e.summary, inputSchema: e.input }));
+  // toolInput は直に出すツールの入力（毎ターン載るので、まれに使う引数を外したもの）。外した引数も list_ops の input と call_op で使える
+  const direct = catalog.filter((e) => e.mcp === 'direct' && e.tool).map((e) => ({ name: e.tool, description: e.summary, inputSchema: e.toolInput ?? e.input }));
   return [
     ...direct,
     { name: 'list_ops', description: texts.listOps, inputSchema: object({ id: { type: 'string', description: texts.listOpsId }, prefix: { type: 'string', description: texts.listOpsPrefix ?? 'Id prefix' } }) },

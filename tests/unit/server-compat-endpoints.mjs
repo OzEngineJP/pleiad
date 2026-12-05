@@ -144,7 +144,8 @@ export default async function (t) {
     t.ok("「既定にする」を押した接続先は新しい会話の既定になる", (await cmd("listSessions")).find(s => s.id === byDefault.sessionId)?.compatEndpoint === id);
     await cmd("compatEndpointDefault", { agent: "codex", id: "" });
     const plain = await cmd("newSession", { backend: "codex", cwd: ROOT });
-    t.ok("全体を公式に戻しても、送信済みのリポジトリでは覚えた接続先を使う", (await cmd("listSessions")).find(s => s.id === plain.sessionId)?.compatEndpoint === id);
+    // 送った会話の接続先は、そのリポジトリの既定として覚えない（フォルダーの既定は人が決めたものだけ）
+    t.ok("全体を公式に戻すと、送信済みのリポジトリでも公式を使う", (await cmd("listSessions")).find(s => s.id === plain.sessionId)?.compatEndpoint === "");
     const elsewhere = await cmd("newSession", { backend: "codex", cwd: scratch });
     t.ok("記録のない場所は全体の公式既定を使う", (await cmd("listSessions")).find(s => s.id === elsewhere.sessionId)?.compatEndpoint === "");
 

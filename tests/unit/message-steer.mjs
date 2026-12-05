@@ -12,7 +12,8 @@ export default async function(t) {
   const c = await open(server);
   try {
     const { sessionId } = await c.cmd('newSession', { backend: 'codex', cwd: ROOT });
-    await c.cmd('sendMessage', { sessionId, messageId: 'initial-0001', prompt: 'slow' });
+    // 承認モードの既定は全部許可（yolo）。控えた ask で走らせ、途中で yolo を次の送信に予約する
+    await c.cmd('sendMessage', { sessionId, messageId: 'initial-0001', prompt: 'slow', mode: 'ask' });
     await c.waitFor(e => e.type === 'text.delta', { ms: 5000 });
     const from = c.mark();
     const upload = await c.cmd('attachFile', { sessionId, name: 'memo.txt', mime: 'text/plain', data: Buffer.from('attachment').toString('base64') });

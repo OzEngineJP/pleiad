@@ -8,7 +8,8 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce } from './prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, migrateSettingScopesOnce, startModePins } from './prefs-migrations.mjs';
+import { HOST as HOST_SCOPE, folderChoice, importTop, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
 // ここは**エージェント非依存**。エージェントの実行もセッション管理も core/backends/<id>.mjs が持ち、
@@ -29,7 +30,7 @@ import { parentPortComputer, fakeComputerDriver } from './computer-use/driver.mj
 import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, migrateLegacySettings, pruneEfforts, decideEffort, effortTierFor, RETIRED_KEYS, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
@@ -42,7 +43,6 @@ import * as gitHistory from './git-history.mjs';
 import { worktreeList } from './git-worktree.mjs';
 import { createWorktreeHost, writesScope } from './worktree-host.mjs';
 import { createWorktreeSweeper, FULL_SWEEP_MIN_MS } from './worktree-sweeper.mjs';
-import { rememberableRepoTurn } from './repo-defaults.mjs';
 import { insideDir, sameDir } from './worktrees.mjs';
 import { killUnder, killHeldUnder } from './proc-track.mjs';
 import { processTreeHasShell } from './process-tree.mjs';
@@ -52,7 +52,7 @@ import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
 import { createPrReader, basicPr, PR_READ_MAX } from './git-prs.mjs';
 import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
-import { ensureDataSchema } from './data-schema.mjs';
+import { ensureDataSchema, priorUseOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
 import { eventsNotice, noticeResultParts } from './task-notice-events.mjs';
@@ -183,7 +183,7 @@ import { createTodos } from './todos.mjs';
 import { createTodoBoards } from './plus/todo-boards.mjs';
 import { todoContext } from './brain/inner.mjs';
 import { createNotificationSources } from './notification-sources.mjs';
-import { createNotifySettings } from './notify/settings.mjs';
+import { createNotifySettings, readLegacyPc, NOTIFY_PREF } from './notify/settings.mjs';
 import { relayReachable } from './notify/policy.mjs';
 import { createFolderUploads } from './folder-uploads.mjs';
 import { createImageImporter, testImportOrigin } from './image-import.mjs';
@@ -254,7 +254,9 @@ const BOOT_ENV = takeBootEnv(process.env);
 // 画面・リモートへ送る前に、秘密情報の値と一致する部分を伏せる（core/secret-mask.mjs）。emitGlobal・sendTo が使うので、どの出来事より先に作る
 const secretMasker = createSecretMasker();
 let waitingInputs = new WeakMap();
-const secretStream = createStreamMasker(secretMasker);
+// 持ち越した切れ端を先に出すのは、画面の流れに並ぶ出来事（streamEvents）と `!` の行の出来事の前だけ。
+// ターンの途中に別の仕組みが出す状態の知らせ（圧縮の予約など）で出すと、値の書き出しが伏せられずに画面へ出る
+const secretStream = createStreamMasker(secretMasker, { ordered: ev => streamEvents.has(ev.type) || String(ev.type).startsWith('shell.') });
 
 // 保存（DB への書き込み）の失敗は例外として返る。待たずに呼んで受けていない箇所が残っていると、Node の既定
 // （処理されない Promise の拒否でプロセスが落ちる）では、1 件の保存の失敗でサーバーごと落ち、走っている他の会話のターンまで止まる。
@@ -303,6 +305,9 @@ const releaseDataLock = await acquireDataLockWait(store.dataDir, { timeoutMs: ST
 const lockWaitedMs = Date.now() - lockFrom;
 if (STARTED_BY_MAIN && lockWaitedMs > 0) console.log(`  [start] got the data lock after ${lockWaitedMs} ms at=${Date.now()}`);
 bootStage('lock');
+// 今までの利用者か: データ置き場に前の版が使った跡（設定・会話の記録の DB・形式番号・形式 1 の JSON）があるか（core/data-schema.mjs）。
+// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見る
+const usedBefore = priorUseOf(store.dataDir);
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
@@ -312,6 +317,21 @@ try {
   const devin = await store.migratePrefs(removeDevinCandidatesOnce);
   if (devin?.count) console.log(`  ${t('data.devinCandidatesRemoved', devin)}`);
 } catch (e) { console.error(`  ${t('data.devinCandidatesFailed')}`, String(e?.message ?? e)); }
+// 設定の範囲（アカウント・この PC・フォルダー）の層を 1 回だけ作り（印で 1 回きり）、起動のたびに前の版が頂だけを書いた差分を
+// この PC の層へ取り込む（core/settings-scope.mjs の importTop）。効く値（頂）は変えない。失敗しても起動は止めない（頂はそのまま効き、次の起動でやり直す）
+// 今までの利用者は、承認モードを保存していないエージェントの始まりのモードを前の版のまま書き残す（新しく入れた人は Bypass から始まる）。
+// prefs.json が壊れていれば、移行が控え（prefs.broken-<時刻>.json）へ移して空から書き直す（store.migratePrefs）。prefs.json は前の版の跡なので、書き残す側になる。
+// I/O で読めなければ書かないので、読めない間は同じモードをメモリでだけ効かせる（store.holdPrefsWhileUnreadable）
+try {
+  const syncedKeys = opsRegistry.settings.filter((s) => s.sync).flatMap((s) => s.prefKeys);
+  const notifyPc = await readLegacyPc(store.dataDir);
+  const modesOf = (b) => { try { return b.modes(); } catch { return {}; } };
+  const agentModes = usedBefore ? Object.fromEntries(listBackends().map((b) => [b.id, modesOf(b)])) : null;
+  if (agentModes) store.holdPrefsWhileUnreadable({ backends: Object.fromEntries(Object.entries(startModePins({}, agentModes)).map(([id, mode]) => [id, { mode }])) });
+  const scopes = await store.migratePrefs((prefs) => migrateSettingScopesOnce(prefs, { syncedKeys, notifyPc, agentModes }));
+  if (scopes) console.log(`  ${t('data.settingScopesMigrated', { account: scopes.account.length, host: scopes.host.length, folders: scopes.folders })}`);
+  if (await store.migratePrefs((prefs) => importTop(prefs))) console.log(`  ${t('data.settingScopesImported')}`);
+} catch (e) { console.error(`  ${t('data.settingScopesFailed')}`, String(e?.message ?? e)); }
 const slowLog = createSlowLog({ dataDir: store.dataDir });
 let wsInFlight = 0;
 const usageStore = createUsageStore(store.dataDir);
@@ -1205,9 +1225,9 @@ secretCipher.onAvailable?.(() => {
   void plusHost.maybeRegister();
 });
 // スマホ（離れた端末）への通知。判定は core/notify/policy.mjs、暗号は crypto.mjs、送り先は中継の通知の線。
-// 各画面が送る presence（見ている会話）で「見ている間は送らない」を決める。PC の通知の設定は <data>/notify.json
+// 各画面が送る presence（見ている会話）で「見ている間は送らない」を決める。PC の通知の設定は設定の notifyEvents（アカウントの範囲）
 const notifyPresence = createPresence();
-const notifySettings = createNotifySettings({ dataDir: store.dataDir });
+const notifySettings = createNotifySettings({ dataDir: store.dataDir, prefs: () => store.getPrefs(), save: (key, value) => savePref(key, value) });
 const connectionDevices = new WeakMap();   // ws -> 中継越しの端末（x-pleiad-device。ホストの PC の画面は無い）
 const hostScreens = new WeakSet();   // ホストの PC の画面からの接続（isLocalRequest）。Chrome への接続の状態はここだけに流す
 const pushNotifier = createPushNotifier({
@@ -3648,8 +3668,9 @@ async function repoDefaultKey(cwd) {
   const info = await worktreeHost.repoOf(cwd);
   return info ? worktreeHost.repoDirOf(info) : path.resolve(cwd);
 }
+/** そのフォルダーで人が選んだ設定（フォルダーの範囲。core/settings-scope.mjs の folderChoice）。無ければ null */
 async function repoDefaultFor(cwd) {
-  return (await store.getPrefs()).repoDefaults?.[await repoDefaultKey(cwd)] ?? null;
+  return folderChoice(await store.getPrefs(), await repoDefaultKey(cwd));
 }
 
 /** 対応を終えたエージェントの会話は続けられない。ターン・設定の変更・切り替えの前に断る */
@@ -4061,11 +4082,48 @@ const completionNotices = createCompletionNotices({
   },
 });
 
-/** 保存した既定を全画面に通知する。セッション閲覧では既定を書き換えない。 */
-async function savePref(key, value, backendId, { quiet = false } = {}) {
+/**
+ * 保存した既定を全画面に通知する。セッション閲覧では既定を書き換えない。
+ * scope・folder は設定の範囲（core/settings-scope.mjs。省くとこの PC）。アカウント・フォルダーへ書いても、この PC で効く値は頂（prefs の直下）
+ */
+async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCOPE, folder } = {}) {
   assertBackendAllowed(backendId);
   if (key === 'backend') assertBackendAllowed(value);
-  const prefs = await store.setPref(key, value, backendId);   // ops-allow-setpref: prefs.json への書き込みの出口（設定の一覧 core/ops/settings.mjs と、既定の記憶だけがここを通る）
+  const prefs = scope === HOST_SCOPE
+    ? await store.setPref(key, value, backendId)   // ops-allow-setpref: prefs.json への書き込みの出口（設定の一覧 core/ops/settings.mjs と、既定の記憶だけがここを通る）
+    : await store.setScopedPref(key, value, backendId, { scope, folder });
+  prefsSaved(prefs, { quiet });
+  // この PC の通知（設定 › 通知）の材料も配り直す
+  if (key === NOTIFY_PREF && !quiet) await notifyChanged();
+  return prefs;
+}
+
+/**
+ * 範囲（{ scope, folder }）の層から設定のキーを外す（settings.reset）。その範囲は広い範囲の値か既定を継ぐ。
+ * 頂（この PC で効く値）が変わったものは、サーバーの持つ値（自動の圧縮・委譲・ブラウザーの確認・Chrome の窓・通知）も合わせる
+ */
+async function resetPrefs(keys, backendId, where) {
+  assertBackendAllowed(backendId);
+  // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
+  const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
+  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check });
+  if (keys.includes('autoCompaction')) {
+    const effective = effectiveCompaction(prefs);
+    if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
+  }
+  if (keys.includes('delegationRouting')) await useRoutingSettings(effectiveRouting(prefs));
+  if (keys.includes('confirmAgentSites')) chromeRelay?.setConfirm(prefs.confirmAgentSites === true);
+  if (keys.includes('chromeIdleCloseMinutes')) {
+    chromeIdleMs = resolveChromeIdleMs(prefs.chromeIdleCloseMinutes);
+    if (chromeIdleMs !== null) void sweepChromeIdleWindows();
+  }
+  prefsSaved(prefs);
+  if (keys.includes(NOTIFY_PREF)) await notifyChanged();
+  return prefs;
+}
+
+/** 設定を書いた後: 画面の言語を合わせ、全画面へ配る（quiet は起動時の移行など、利用者の操作でない保存） */
+function prefsSaved(prefs, { quiet = false } = {}) {
   locale = localeInfo(prefs, localeEnv());
   setLocale(locale.lang);
   // 開いているファイルのページへも言語を知らせる（起動の途中で、まだ作っていなければ飛ばす）
@@ -4787,8 +4845,27 @@ function settingsChanged(keys, actor = { by: 'human' }) {
   for (const fn of settingsListeners) { try { fn(keys); } catch {} }
 }
 
-/** 自動圧縮の設定を保存して配る。予約が走っていれば新しい設定に合わせて取り消す。保存に失敗したら元に戻す */
-async function applyAutoCompaction(settings) {
+/**
+ * 自動圧縮の設定を保存して配る。予約が走っていれば新しい設定に合わせて取り消す。保存に失敗したら元に戻す。
+ * where（{ scope, folder }）がアカウントの範囲なら層へ書き、この PC で効く値（この PC の値があればそちら）が変わったときだけ予約と配信を合わせる
+ */
+async function applyAutoCompaction(settings, where) {
+  if (where && where.scope !== HOST_SCOPE) {
+    const prefs = await savePref('autoCompaction', settings, undefined, { quiet: true, ...where });
+    const effective = effectiveCompaction(prefs);
+    if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
+    return settings;
+  }
+  return useCompaction(settings, () => store.setPref('autoCompaction', settings));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
+}
+
+/** 頂の自動圧縮の設定（壊れていれば既定） */
+function effectiveCompaction(prefs) {
+  try { return normalizeCompactionSettings(prefs.autoCompaction ?? {}); } catch { return normalizeCompactionSettings(); }
+}
+
+/** この PC で効く自動圧縮の設定を入れ替える。save があれば、入れ替えてから保存し、失敗したら元に戻す */
+async function useCompaction(settings, save) {
   const previousSettings = compactionSettings;
   // A reservation already firing may be preparing its backend. Settings take effect before
   // the disk write, and ineligible in-flight reservations are invalidated before invocation.
@@ -4797,7 +4874,7 @@ async function applyAutoCompaction(settings) {
     return !settings.enabled || !row?.enabled || entry.usedTokens < settings.minTokens;
   });
   compactionSettings = settings;
-  try { await store.setPref('autoCompaction', settings); }   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
+  try { await save?.(); }
   catch (err) { compactionSettings = previousSettings; throw err; }
   for (const entry of compactionScheduler.entries()) {
     const backend = await resolveBackendForSession(entry.sessionId);
@@ -4823,10 +4900,14 @@ async function applyContextRebuild(enabled) {
   return prefs;
 }
 
-/** 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目は既定に戻す）。全体を検証してから保存する */
-async function applyRoutingSettings(patch) {
+/**
+ * 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目は既定に戻す）。全体を検証してから保存する。
+ * where（{ scope, folder }）がアカウントの範囲なら、アカウントの値に重ねて層へ書く（この PC で効く値は頂から読み直す）
+ */
+async function applyRoutingSettings(patch, where) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(t('routing.settings.notObject', { key: 'settings' }));
-  const raw = { ...migrateLegacySettings((await store.getPrefs()).delegationRouting ?? {}).raw };
+  const scope = where?.scope ?? HOST_SCOPE;
+  const raw = { ...migrateLegacySettings(viewAt(await store.getPrefs(), scope, where?.folder).delegationRouting ?? {}).raw };
   const changes = migrateLegacySettings(patch).raw;
   for (const [key, value] of Object.entries(changes)) { if (value === null) delete raw[key]; else raw[key] = structuredClone(value); }
   for (const key of RETIRED_KEYS) delete raw[key];
@@ -4842,6 +4923,16 @@ async function applyRoutingSettings(patch) {
   // 段から外した候補の上書きは保存しない（外して入れ直したときに前の上書きが付かない）
   const efforts = pruneEfforts(raw.efforts, settings);
   if (efforts) raw.efforts = efforts; else delete raw.efforts;
+  const prefs = await savePref('delegationRouting', Object.keys(raw).length ? raw : null, undefined, { scope, folder: where?.folder });
+  await useRoutingSettings(scope === HOST_SCOPE ? settings : effectiveRouting(prefs));
+  return settings;
+}
+
+/** 頂の委譲の設定（この PC で効く値） */
+const effectiveRouting = (prefs) => managedRoutingSettings(normalizeSettings(prefs.delegationRouting));
+
+/** この PC で効く委譲の設定を入れ替えて、使用量の見回りと配信を合わせる */
+async function useRoutingSettings(settings) {
   const previous = routingSettingsCache;
   const known = routingUsage.snapshot();
   const oldCandidates = new Set(levelOrder(previous).flatMap(level => previous.tiers[level] ?? []));
@@ -4850,7 +4941,6 @@ async function applyRoutingSettings(patch) {
     const parsed = parseCandidate(candidate);
     return !parsed || !Object.hasOwn(known[parsed.backend]?.models ?? {}, parsed.model);
   });
-  await savePref('delegationRouting', Object.keys(raw).length ? raw : null);
   routingSettingsCache = settings;
   modelRejects.reset();
   if (!settings.enabled) routingUsage.stop();
@@ -5373,13 +5463,14 @@ async function initializeSession(args, creation, workspaceId) {
   const sourceCwd = source?.nextSettings?.cwd ?? source?.cwd;
   const repo = await repoDefaultKey(cwd);
   const sameRepo = sourceCwd && (sourceCwd === cwd || await repoDefaultKey(sourceCwd) === repo);
-  const remembered = (await store.getPrefs()).repoDefaults?.[repo] ?? null;
+  // そのフォルダーで人が選んだ設定（フォルダーの範囲）
+  const remembered = folderChoice(await store.getPrefs(), repo);
   const selected = source?.nextSettings?.backend ?? sourceBackend?.id;
   // 引き継ぎ元が対応を終えたエージェントなら、エージェントは継がない（既定へ落とす）
   const selectedBackend = sameRepo && getBackend(selected) ? selected : undefined;
   const backend = await pickBackend(null, existing?.backend ?? args?.backend ?? selectedBackend ?? (getBackend(remembered?.backend) ? remembered.backend : undefined));
   const inherit = sameRepo && source && backend.id === selectedBackend;
-  const chosen = !inherit && remembered?.backend === backend.id ? remembered : null;
+  const chosen = !inherit ? remembered?.rowFor(backend.id) ?? null : null;
   const model = args?.model ?? (inherit ? source.nextSettings?.model ?? source.model ?? "" : chosen?.model);
   const mode = args?.mode ?? (inherit ? source.nextSettings?.mode ?? (backend.id === sourceBackend.id ? source.mode : undefined) : chosen?.mode);
   const status = typeof args?.status === "string" ? args.status.trim() || null : null;
@@ -5478,7 +5569,7 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       const preferred = getBackend(remembered?.backend) ? remembered.backend : (await pickBackend(null)).id;
       if (!manual.backend && targetId === undefined) targetId = preferred;
       const bid = targetId ?? current.nextSettings?.backend ?? source.id;
-      const scoped = remembered?.backend === bid ? remembered : null;
+      const scoped = remembered?.rowFor(bid) ?? null;
       // 全体の既定はそのエージェントの分だけ（resolveMode・resolveModel と同じ）。最上位の値（前の版の形）は別のエージェントのものでありうる
       const prefs = await store.getPrefs();
       const global = (prefs.backends ? prefs.backends[bid] : prefs) ?? {};
@@ -6169,7 +6260,8 @@ const notifyChanged = async () => emitGlobal({ type: 'notifyStatus', status: awa
 const opsNotify = {
   // 設定 › 通知の材料（notify.status）。スマホの一覧を含むので、AI への返りは操作が数だけにする
   status: () => notifyStatus(),
-  setPc: async (patch) => { const pc = await notifySettings.set(patch); await notifyChanged(); return pc; },
+  // 保存の口（savePref）が設定 › 通知の材料を配り直す
+  setPc: (patch) => notifySettings.set(patch),
   setDevice: async (id, muted) => {
     if (!remote.deviceInfo(id)) throw new OpError('DEVICE_NOT_FOUND', t('notify.error.unknownDevice'));
     await remote.setNotifyMuted(id, muted === true);
@@ -7606,7 +7698,7 @@ function settingNotice(lng, notices, { live = null, sessionId = null } = {}) {
         + (n.nextTurn ? '\n' + agentT(lng, 'ops.secrets.request.notice.continue') : '')
         + (n.via ? '\n' + agentT(lng, 'ops.settingNotice.opFromChild', { taskId: n.via.taskId, title: n.via.title ?? '', state: n.via.status }) : '');
     }
-    const setting = n.op === 'settings.set';
+    const setting = n.op === 'settings.set' || n.op === 'settings.reset';
     const words = setting ? null : opsRegistry.get(n.op)?.approvalWords ?? 'op';
     const params = setting ? { target: settingTarget(lng, n.op, n.key) } : approvalWords(lng, words);
     const kind = setting ? '' : 'op';
@@ -7828,6 +7920,8 @@ function opsDeps(lng = currentLocale()) {
       },
       accountIds: async (backendId) => (backendId ? await accountRows(getBackend(backendId)) : (await claudeAccounts.list()).accounts).map(a => a.id),
       changePlyInstructions: (action) => changePlyInstructions(plyInstructionsCache, action, currentLocale()),
+      // フォルダーの範囲のキー（本体のリポジトリへまとめたパス。新しい会話の既定を引くときと同じ）
+      folderKey: (folder) => repoDefaultKey(folder),
       // サインイン時の起動（OS の登録。main に頼む。core/login-item.mjs）
       loginItem: { get: () => loginItem.get() },
     },
@@ -7847,6 +7941,14 @@ function opsDeps(lng = currentLocale()) {
       routing: applyRoutingSettings,
       plyInstructions: applyPlyInstructions,
       context: async (args) => setContextSettingsWithDocAgents(args, { by: 'agent' }),
+      // アカウント・フォルダーの範囲へ書く（where は { scope, folder }。core/settings-scope.mjs）
+      scoped: {
+        pref: (where, key, value, backendId) => savePref(key, value, backendId, where),
+        compaction: (where, value) => applyAutoCompaction(value, where),
+        routing: (where, patch) => applyRoutingSettings(patch, where),
+      },
+      // 範囲の層から外す（settings.reset）
+      reset: (where, keys, backendId) => resetPrefs(keys, backendId, where),
     },
     // 設定を変えたことを全画面へ配り、会話に束縛された呼び出しならその会話の変更の記録に残す（by: 'agent'・via・bySession）
     recordSetting: async ({ key, before, after, reason, actor }) => {
@@ -10495,14 +10597,7 @@ async function beginTurn(ctx) {
   // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
   const delegatedChild = Boolean(sessionMeta?.delegation);
-  // 送った設定をリポジトリの既定に覚える。覚えられなくても送信は止めない
-  if (rememberableRepoTurn(sessionId, sessionMeta, hooks)) {
-    const worktree = Boolean(worktreeHost.worktrees.lookup(cwd));
-    await repoDefaultKey(cwd).then(key => store.rememberRepoDefault(key, {
-      backend: backend.id, model, effort, mode: permissionMode,
-      account: accountId, endpoint: endpointId, worktree,
-    })).catch(err => console.error("  リポジトリの既定の記録に失敗:", String(err?.message ?? err)));
-  }
+  // 送った設定はフォルダーの既定に覚えない（フォルダーの値は人が設定で選んだものだけ。docs/specs/host.md「設定の範囲」）
   if (!args.settings && sessionId && sessionMeta?.worktreePending) await store.setSessionData(sessionId, 'worktreePending', false);
   // 次の発言の候補（Claude はターンの中で予測を受ける。core/prompt-suggestions.mjs）。設定がオフ・委譲の子・bot・圧縮のターンでは頼まない
   const wantsSuggestion = !delegatedChild && !sessionMeta?.bot && !hooks.compact && (await store.getPrefs()).composerSuggestions !== false;

@@ -67,12 +67,19 @@ export default async function (t) {
   const remap = [['auto', 'default'], ['acceptEdits', 'default'], ['readonly', 'plan'], ['default', 'default'], ['plan', 'plan'], ['bypass', 'bypass']];
   for (const [old, now] of remap) t.ok(`Pleiad Agent の ${old} の会話は ${now}`, knownMode(agentModes, old) === now, String(knownMode(agentModes, old)));
   t.ok('知らないモード名・原型のキーは寄せ先が無い', knownMode(agentModes, 'yolo') === null && knownMode(agentModes, 'constructor') === null && knownMode(agentModes, undefined) === null);
-  t.ok('PC のホストの Pleiad Agent は毎回確認から始まる（ホストの既定を緩めない）', startingMode(agentModes) === 'default' && defaultModeOf(agentModes) === 'default');
-  const cloudModes = { default: { scope: 'workspace', autonomy: 'ask' }, plan: { scope: 'readonly', autonomy: 'ask', aliases: ['readonly'] }, bypass: { scope: 'full', autonomy: 'never', isDefault: true } };
-  t.ok('isDefault の印の付いたモードから始まる（クラウドの全部許可）', startingMode(cloudModes) === 'bypass' && pickMode(cloudModes, undefined) === 'bypass' && pickMode(cloudModes, '') === 'bypass');
+  // 何も選んでいない会話は Bypass（範囲が全部・聞かない）から始まる。保存したモードは server の resolveMode が先に使う
+  t.ok('Pleiad Agent は全部許可から始まる（ほかのエージェントと同じ）', startingMode(agentModes) === 'bypass' && defaultModeOf(agentModes) === 'bypass');
+  t.ok('Claude・Codex・Antigravity も Bypass から始まる',
+    startingMode(claude.modes()) === 'bypass' && startingMode(codex.modes()) === 'yolo' && startingMode(antigravity.modes()) === 'yolo',
+    JSON.stringify([startingMode(claude.modes()), startingMode(codex.modes()), startingMode(antigravity.modes())]));
+  const cloudModes = { default: { scope: 'workspace', autonomy: 'ask' }, plan: { scope: 'readonly', autonomy: 'ask', aliases: ['readonly'] }, bypass: { scope: 'full', autonomy: 'never' } };
+  t.ok('画面: 何も選んでいなければ Bypass', pickMode(cloudModes, undefined) === 'bypass' && pickMode(cloudModes, '') === 'bypass');
   t.ok('画面: 選んだもの・外したモードはそのまま寄せ、知らない値は default へ落とす（全部許可へ広げない）',
     pickMode(cloudModes, 'plan') === 'plan' && pickMode(cloudModes, 'readonly') === 'plan' && pickMode(cloudModes, 'yolo') === 'default');
-  t.ok('印が無ければ default、それも無ければ先頭', startingMode(claude.modes()) === 'default' && startingMode(codex.modes()) === 'ask');
+  const marked = { default: { scope: 'workspace', autonomy: 'ask', isDefault: true }, bypass: { scope: 'full', autonomy: 'never' } };
+  t.ok('isDefault の印があればそれが先（試験のエージェントは聞く側から始める）', startingMode(marked) === 'default');
+  t.ok('Bypass が無ければ default、それも無ければ先頭',
+    startingMode({ plan: { scope: 'readonly' }, default: { scope: 'workspace' } }) === 'default' && startingMode({ ask: {}, plan: { scope: 'readonly' } }) === 'ask');
   t.ok('Claude の会話から委譲した Pleiad Agent の子は、親の強さを超えない',
     resolveDelegatedMode({ parentMode: 'default', parentModes: claude.modes(), childModes: agentModes }).mode === 'default'
       && resolveDelegatedMode({ parentMode: 'bypass', parentModes: claude.modes(), childModes: agentModes }).mode === 'bypass');
