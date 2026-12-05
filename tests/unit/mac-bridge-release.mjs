@@ -167,8 +167,18 @@ export default async function (t) {
     t.ok('守り: 直前より古い α と、自分より新しい α は見ない（受け取る橋は直前の α のもの）', true);
     assertBridgeReady({ version: ALPHA, git: gitOf({ [nTag]: 1 }) });
     t.ok('守り: 公開済みの α が 1 つも無ければ N だけを見る', true);
-    assertBridgeReady({ version: NEW, git: gitOf({ [nTag]: 1, 'alpha-v0.49.1-alpha.2': 1 }, { cjs: { 'alpha-v0.49.1-alpha.2': 'osascript' } }) });
-    t.ok('守り: β・安定版の公開は α のタグを見ない', true);
+    // β・安定版: α より大きい版だけ、その α（公開済みで一番新しい、自分より小さい物）の橋を見る
+    const oldAlpha = { [nTag]: 1, 'alpha-v0.49.1-alpha.1': 1 };
+    const oldAlphaCjs = { cjs: { 'alpha-v0.49.1-alpha.1': 'osascript' } };
+    assertBridgeReady({ version: '0.49.0-beta.8', git: gitOf(oldAlpha, oldAlphaCjs) });
+    t.ok('守り: α より小さい β（0.49.0-beta.8）は、古い橋の α があっても止まらない', true);
+    for (const next of ['0.49.1', '0.50.0', NEW]) {
+      await rejects(`守り: α より大きい ${next} は、古い橋の α があると止まる`, async () => assertBridgeReady({ version: next, git: gitOf(oldAlpha, oldAlphaCjs) }), /alpha-v0\.49\.1-alpha\.1 still escalates/);
+      assertBridgeReady({ version: next, git: gitOf(oldAlpha) });
+    }
+    t.ok('守り: α より大きい版は、#399 入りの α（昇格しない橋）があれば通る', true);
+    assertBridgeReady({ version: '0.49.1', git: gitOf({ ...oldAlpha, 'alpha-v0.50.1-alpha.9': 1 }, { cjs: { 'alpha-v0.50.1-alpha.9': 'osascript' } }) });
+    t.ok('守り: 出す版より大きい α は見ない（古い橋の α は直前の物だけ見る）', true);
 
     // ---- 公開前の検査（release-artifacts.mjs）----
     const withWindows = async (source, version = NEW) => {

@@ -262,9 +262,15 @@ N+1 を出す前の条件（順に）:
 
 残るリスク: 1 日の間に一度も起動しなかった beta.2〜beta.6 の利用者（と、起動しても更新の確認が通らなかった人）は、N を受け取らないまま N+1 の公開を迎え、古い橋で入れ替えを試す。これは待ち時間では無くせない。公開の前に、N の更新がどこまで届いたか（見られる範囲で）を確かめ、残りの人数を見て出す時機を判断する。
 
-公開のジョブの守り: 公開のジョブの `Merge macOS builds`（`scripts/release-mac-merge.mjs`）は、N より後の版を出す前に `assertBridgeReady`（`scripts/mac-bridge-release.mjs`）を走らせ、(a) `v<N>` のタグがその checkout にあること (b) そのタグの `desktop/mac-bridge.cjs`（`osascript`・`sudo`・`chown`・`elevat…`）と `desktop/mac-bridge-swap.sh`（`osascript`・`sudo`・`chown`）に昇格が残っていないこと、を確かめ、崩れていれば止める。N の Release が無いときは、続く N の zip の添え直し（`reattachBridgeAssets`）が止まる。守りが見るのはタグのソースで、配った Release の中身ではない（N の zip が本当にそのタグから作られたことは、手で、N の Release の `BUILD-INFO.json` の `sourceCommit` がそのタグの commit と同じことを見て確かめる）。
+公開のジョブの守り: 公開のジョブの `Merge macOS builds`（`scripts/release-mac-merge.mjs`）は、N より後の版を出す前に `assertBridgeReady`（`scripts/mac-bridge-release.mjs`）を走らせ、(a) `v<N>` のタグがその checkout にあること (b) そのタグの `desktop/mac-bridge.cjs`（`osascript`・`sudo`・`chown`・`elevat…`）と `desktop/mac-bridge-swap.sh`（`osascript`・`sudo`・`chown`）に昇格が残っていないこと、を確かめ、崩れていれば止める。N の Release が無いときは、続く N の zip の添え直し（`reattachBridgeAssets`）が止まる。α の利用者は β・安定版（`v*`）も受け取り、旧 id の `latest-mac.yml` は N で止まるので、旧 id の α（古い橋）の利用者は旧 id の feed から #399 入りの版を受け取れない。そのため、出す版より小さい版のうち公開済みの一番新しい α のタグ（`alpha-v*`）の橋にも、α でない版を含めて同じ確かめをかけ、古い橋のままなら止める（0.49.0-beta.x は 0.49.1-alpha.1 より小さいので止まらず、0.49.1 や 0.50.0 のように α より大きい版が止まる）。守りが見るのはタグのソースで、配った Release の中身ではない（N の zip が本当にそのタグから作られたことは、手で、N の Release の `BUILD-INFO.json` の `sourceCommit` がそのタグの commit と同じことを見て確かめる）。
 
-α（`alpha-v<版>`）の条件: 旧 id の α（`0.49.1-alpha.N`。integ ブランチ `integ/stage2-beta1` から出す）のうち、#399 を取り込む前に組んだ物は古い橋を持つ。新 id の α の N+1 を `pleiad-alpha-mac.yml`（名前は `macFeedNames('alpha')`）で出す前に、integ が #399 を含む main を取り込み、その橋を持つ旧 id の α を先に 1 つ出して 1 日置く。α の公開では `assertBridgeReady` が、N のタグに加えて、公開済みの一番新しい α のタグ（自分より小さい版）の橋にも同じ確かめをかけ、古い橋のままなら止める。
+α（`alpha-v<版>`）の条件: 旧 id の α（`0.49.1-alpha.N`。integ ブランチ `integ/stage2-beta1` から出す）のうち、#399 を取り込む前に組んだ物は古い橋を持つ。新 id の α の N+1 を `pleiad-alpha-mac.yml`（名前は `macFeedNames('alpha')`）で出す前に、次の順で進める。main を丸ごと integ に取り込まない（#365 が main に入った後では新 id まで入り、旧 id の α を作れなくなる）。
+
+1. integ に、#399 を含み #365 を含まない commit（例: `v0.49.0-beta.7` のタグの commit）を先に取り込む
+2. その上で旧 id の α を 1 つ出し、1 日置く（旧 id の α の利用者が、昇格しない橋を持つ α を受け取る）
+3. その後で #365 を integ に取り込み、新 id の α を出す
+
+公開のジョブの `assertBridgeReady` は、α の公開（と、α より大きい β・安定版の公開）で、N のタグに加えて、公開済みの一番新しい α のタグ（出す版より小さい物）の橋にも同じ確かめをかけ、古い橋のままなら止める。
 
 - 入口: 最新の Release に `pleiad-mac.yml`（`bundleId` と zip の `sha512`）があり、その id が自分と違うときだけ橋に入る。無い間は今までどおり `latest-mac.yml` で更新する。自動確認・自動ダウンロードは常にオンで（設定は無い）、橋の版も見つけたら取る。入れ替えは「再起動して更新」で行う。入れ先は `/Applications/Pleiad.app` か `~/Applications/Pleiad.app` のときだけ（名前を変えた app・別のフォルダー・App Translocation の中では橋に入らず、今までの案内になる）。すでに新しい id の版は橋に入らず、配布先の API も呼ばない。公開の配布先では `api.github.com` の一覧を ETag で覚え、2 回目からは `If-None-Match` を付ける（304 は上限に数えられない）
 - 取得と確かめ（取った直後）: zip を取って sha512 を照合し、`ditto -x -k` で一時の場所へ展開してから、次の 3 つが全部通ったときだけ次へ進む。1 つでも落ちたら止めて、今の版は何も変えない。(1) `codesign --verify --deep --strict` (2) `codesign -R=` で「id が期待どおり・Apple の署名・Developer ID の印（`certificate 1[field.1.2.840.113635.100.6.2.6]`）・Team が `84HT58865U`」 (3) `spctl -a -t exec`。さらに展開した Info.plist の id と版が feed と合うことも見る。id と Team は試験用の署名つきの版にだけ package.json の `macBridge`（`bundleId`・`teamId`）を焼き込む。配る package.json は `macBridge` を持たない（単体試験が確かめる）
