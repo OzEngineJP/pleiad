@@ -104,7 +104,7 @@
 
 /* まとまり・タブ（承認済みモック 2026-11-15） */
 .cx-tabs{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:4px;margin:-6px 0;padding:6px 0;background:var(--surface-paper)}
-.settings-content .cx-tabs{top:-24px}
+.settings-content .cx-tabs{top:-14px}
 .settings-content:has(#contextPanel:not([hidden])){scroll-padding-top:calc(var(--cx-band-h, 64px) - 16px)}
 .file-preview-content:has(.scx .cx-tabs){scroll-padding-top:64px}
 .scx .cx-tabs{background:var(--surface-0);margin:0;padding:4px 0 6px}
@@ -120,7 +120,7 @@
 
 /* 範囲の帯（承認済み 2026-11-24）: 範囲のボタンと状態の行、その下にタブ。帯ごと上に貼りつく */
 .band{position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:8px;margin:-6px 0;padding:8px 0 6px;background:var(--surface-paper)}
-.settings-content .band{top:-24px}
+.settings-content .band{top:-14px}
 .band .cx-tabs{position:static;margin:0;padding:0;background:transparent}
 .scope{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-width:0}
 .scope-btn{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;min-height:var(--hit);padding:4px 12px 4px 10px;border-radius:var(--r-pill);

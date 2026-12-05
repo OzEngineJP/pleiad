@@ -291,6 +291,8 @@ export function createClientSettings(dependencies) {
       // ブラウザー版（Plus が配る画面）には、この PC の Plus の設定（plusSettings）が無い。枠が組み立てるページを出す
       plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
+      // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
+      scope: { invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions() },
     });
   }
 

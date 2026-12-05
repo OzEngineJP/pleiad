@@ -18,10 +18,16 @@ function updaterEnabled({ packaged, pkg, windowsStore, feed }) {
 
 // No Electron dependency: the state machine is tested with a fake updater.
 class Updates extends EventEmitter {
-  constructor({ updater, version, file, enabled, install, prepareCheck = async () => {}, store = false }) {
+  /**
+   * bridge: mac の橋（desktop/mac-bridge.cjs の createMacBridge。{ check(prepared, { allowPrerelease }), download(offer, onProgress) }）。
+   * 配布先に pleiad-mac.yml があって、別の製品 id の版が出ているときだけ、electron-updater の代わりにこれが確認・取得を受け持つ。
+   * 設定（自動で確認・自動でダウンロード・「再起動して更新」）は同じものに従う。無ければ、今までどおり
+   */
+  constructor({ updater, version, file, enabled, install, prepareCheck = async () => {}, store = false, bridge = null }) {
     super();
     enabled = enabled && !store;
-    Object.assign(this, { updater, version, file, enabled, install, prepareCheck });
+    Object.assign(this, { updater, version, file, enabled, install, prepareCheck, bridge });
+    this.offer = null;
     this.authenticated = false;
     this.state = { version, enabled, store, phase: enabled ? 'idle' : 'unavailable', channel: version.includes('-') ? 'beta' : 'stable', autoCheck: true, autoDownload: true, notice: false, lastChecked: null, previousVersion: null, releases: [] };
     this.busy = false;
@@ -113,8 +119,17 @@ class Updates extends EventEmitter {
           if (!ready) this.patch({ phase: 'checking', error: null });
           this.recheck = ready;
           try {
-            this.authenticated = (await this.prepareCheck())?.authenticated === true;
-            await this.updater.checkForUpdates();
+            const prepared = await this.prepareCheck();
+            this.authenticated = prepared?.authenticated === true;
+            const offer = this.bridge ? await this.bridge.check(prepared, { allowPrerelease: this.updater.allowPrerelease === true }) : null;
+            // 橋に入るときは electron-updater に確認させない（同じ版を二重に見つけない）。入らなければ今までどおり
+            if (offer) this.offerBridge(offer, ready);
+            // 準備済みの橋の版は、今回の確認で配布先が取れなくても（offer が null）手放さない。手放すと electron-updater で入れる道に落ちてしまう。
+            // この間は electron-updater にも確認させない（準備済みの状態を上書きされないため）
+            else if (!(ready && this.offer?.version === ready)) {
+              this.offer = null;
+              await this.updater.checkForUpdates();
+            }
           } catch (e) {
             if (ready && this.state.phase === 'downloaded') return this.snapshot();
             throw e;
@@ -137,10 +152,25 @@ class Updates extends EventEmitter {
       throw e;
     } finally { this.busy = false; }
   }
-  async download() { this.patch({ phase: 'downloading', progress: 0 }); await this.updater.downloadUpdate(); }
+  /** 橋の版を見つけた。準備済み（ready）の版と同じなら、その状態のまま置く（electron-updater の recheck と同じ） */
+  offerBridge(offer, ready) {
+    this.offer = offer;
+    if (ready === offer.version) return;
+    this.patch({ phase: 'available', target: offer.version, notes: '', releases: [], progress: null, error: null });
+  }
+  /** 準備済みの更新が橋のものか（main の installUpdate が、electron-updater でなく橋で入れ替えるかを決める） */
+  get bridged() { return Boolean(this.offer) && ['downloaded', 'installing'].includes(this.state.phase) && this.offer.version === this.state.target; }
+  async download() {
+    this.patch({ phase: 'downloading', progress: 0 });
+    if (!this.offer) { await this.updater.downloadUpdate(); return; }
+    await this.bridge.download(this.offer, percent => this.patch({ phase: 'downloading', progress: percent }));
+    this.patch({ phase: 'downloaded', progress: 100, error: null });
+  }
 }
 // authenticated: この確認でトークンを付けたか。認証なしの 403/429 はレート制限（1 IP で 1 時間 60 回）
 function updateError(error, authenticated = false) {
+  // 橋: 取る段階の失敗は回線の問題として再試行を勧める。確かめ・展開で落ちたら、DMG から入れ直す案内（今の版は何も変わっていない）
+  if (error?.bridgeStep && error.bridgeStep !== 'download') return t('update.bridgeFailed', { url: error.guidanceUrl ?? '' });
   const status = error?.statusCode;
   if (authenticated && [401, 403].includes(status)) return t('update.authFailed');
   if (status === 429 || (!authenticated && status === 403)) return authenticated ? t('update.rateLimitedAuth') : t('update.rateLimited');

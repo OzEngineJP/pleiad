@@ -100,6 +100,16 @@ export function AccountIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8"/></svg>;
 }
 
+/** この PC・ホスト（画面と台） */
+export function HostIcon() {
+  return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.2"/><path d="M6 14h4M8 11v3"/></svg>;
+}
+
+/** 開いて閉じる行の印（右向き。開いているときは CSS で下へ回す） */
+export function ChevronIcon({ className }: { className?: string } = {}) {
+  return <svg className={className ? `i ${className}` : 'i'} viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>;
+}
+
 const settingsPaths = new Map([
   ['setup', 'M12 7V4m-8 9H2m20 0h-2M9 11v2m6-2v2M7 7h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3z'],
   ['usage', 'M4 17a8 8 0 0 1 16 0H4zm8 0 3-5'],
@@ -126,8 +136,19 @@ export function SettingsIcon({ name: id }: { name: string }) {
   if (name === 'plus') return <AccountIcon />;
   if (name === 'notify') return <BellIcon />;
   if (name === 'memory') return <PagesIcon />;
+  if (name === 'general') return <HostIcon />;
   if (['context', 'browser'].includes(name)) return <ListIcon />;
   const key = settingsIconAliases.get(name) ?? name;
   const path = settingsPaths.get(key);
   return path ? <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg> : <GearIcon />;
+}
+
+const categoryIcons: Record<string, string> = { agents: 'setup', secrets: 'apiKeys', workspace: 'organization', plugins: 'context', account: 'plus' };
+
+/** 設定の分類（左の列の 1 段目）のアイコン */
+export function SettingsCategoryIcon({ name }: { name: string }) {
+  if (name === 'general') return <GearIcon />;
+  if (name === 'hosts') return <HostIcon />;
+  if (name === 'operator') return <OperatorIcon />;
+  return <SettingsIcon name={categoryIcons[name] ?? name} />;
 }
