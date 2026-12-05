@@ -467,6 +467,8 @@ const SUITES = [
   './unit/child-first-message-sender.mjs',
   './unit/child-modal-watch-order.mjs',
   './unit/live-snapshot.mjs',
+  // 委譲ツール（pleiad_agents）の AI 向け戻り形: routing 要点・send・list・status・wait・delegate と画面互換
+  './unit/agent-task-replies.mjs',
   './unit/server-agent-tasks.mjs',
   // 承認が片付いた知らせ（permissionSettled）: 子と中継の複製の id ごと・中断でも・片付いた承認への答えは ALREADY_RESOLVED・画面の配線
   './unit/server-permission-settled.mjs',

@@ -62,10 +62,28 @@ export default async function(t) {
     t.ok('子の会話の turnEnd には delegated が付き、親には付かない',
       ends.some(e => e.sessionId === child.sessionId && e.delegated === true) && ends.filter(e => e.sessionId === sid).every(e => !e.delegated));
     const parent = await c.cmd('loadSession', { sessionId: sid });
+    const firstNotice = parent.messages.filter(m => m.internalTaskNotice)[0]?.text ?? '';
     t.ok('完了通知を人間の発言と区別する', parent.messages.filter(m => m.internalTaskNotice).length === 1);
-    await c.runTurn({ sessionId: sid, prompt: prompt('pleiad_task_send', { taskId: child.taskId, message: 'echo:FOLLOW_UP' }) });
+    t.ok('完了通知の「依頼:」は件名だけ（依頼の全文を入れず、pleiad_task_status の案内を添える）',
+      firstNotice.includes('依頼: 子の 短い 名前（全文は pleiad_task_status で読めます）') && !firstNotice.includes('echo:CHILD_RESULT'), firstNotice.slice(0, 400));
+    const statusFull = await callTool(sid, 'pleiad_task_status', { taskId: child.taskId });
+    t.ok('pleiad_task_status は依頼の全文と結果を返す（routing の細部は返さない）',
+      statusFull.task === 'echo:CHILD_RESULT' && statusFull.result === 'CHILD_RESULT' && !('skipped' in (statusFull.routing ?? {})), JSON.stringify(statusFull).slice(0, 300));
+    const waitedDone = await callTool(sid, 'pleiad_task_wait', { taskId: child.taskId });
+    t.ok('pleiad_task_wait は結果を返すが依頼の全文は返さない',
+      !('task' in waitedDone) && waitedDone.result === 'CHILD_RESULT' && !('skipped' in (waitedDone.routing ?? {})), JSON.stringify(waitedDone).slice(0, 300));
+    const sendReply = await callTool(sid, 'pleiad_task_send', { taskId: child.taskId, message: 'echo:FOLLOW_UP' });
+    t.ok('pleiad_task_send の戻りは受付と状態だけで、依頼の全文・前の結果・送った文・routing を返さない',
+      sendReply.taskId === child.taskId && sendReply.title === '子の 短い 名前' && typeof sendReply.instruction?.id === 'string'
+      && !('text' in sendReply.instruction) && !('task' in sendReply) && !('result' in sendReply) && !('routing' in sendReply), JSON.stringify(sendReply));
     rows = await awaitTasks(rows => rows[0].result === 'FOLLOW_UP' && rows[0].notification === 'sent');
     t.ok('追加指示が同じ子に届く', rows[0].sessionId === child.sessionId);
+    await idle(sid);
+    const listReply = await callTool(sid, 'pleiad_task_list', {});
+    const listRow = listReply.tasks?.find(x => x.taskId === child.taskId);
+    t.ok('pleiad_task_list は 1 子 1 件の短い形（本文・結果・routing なし）',
+      listRow?.title === '子の 短い 名前' && listRow.backend === 'fake' && Number.isFinite(listRow.updatedAt)
+      && !('task' in listRow) && !('result' in listRow) && !('routing' in listRow), JSON.stringify(listRow));
     const history = await c.cmd('loadSession', { sessionId: child.sessionId });
     t.ok('子会話に両方の依頼と結果が残る', history.messages.filter(m => m.role === 'user').length === 2);
     const delivered = await c.cmd('agentTaskInstructions', { taskId: child.taskId });
@@ -157,7 +175,8 @@ export default async function(t) {
       notice.notifyReply === true && !c.events.some(e => e.type === 'permissionNotice' && e.id === cardOf(top)?.id));
     t.ok('中継したカードには「常に許可」を出さない', cardOf(top)?.canAlways === false && cardOf(asker.sessionId)?.canAlways === true);
     t.ok('中継したカードにどの会話の承認かを出す', String(cardOf(top)?.title ?? '').includes('ask-slow'), cardOf(top)?.title ?? '');
-    t.ok('承認待ちの子は依頼元に waiting として見える', (await callTool(top, 'pleiad_task_status', { taskId: asker.taskId })).status === 'waiting');
+    t.ok('承認待ちの子は依頼元に waiting として見える', (await callTool(top, 'pleiad_task_status', { taskId: asker.taskId })).status === 'waiting'
+      && (await callTool(top, 'pleiad_task_list', {})).tasks?.find(x => x.taskId === asker.taskId)?.status === 'waiting');
     const waitedAt = Date.now();
     const waited = await callTool(top, 'pleiad_task_wait', { taskId: asker.taskId });
     t.ok('pleiad_task_wait は承認待ちならすぐ戻る', waited.status === 'waiting' && Date.now() - waitedAt < 15000, `${Date.now() - waitedAt}ms`);
