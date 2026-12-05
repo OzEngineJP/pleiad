@@ -336,6 +336,8 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     // 表示名と環境変数の名前が違うときは、見出しに出ていないほうを足す
     if (row.env && row.kind === 'login') parts.push(t('secrets.row.envName', { name: row.env.name }));
     else if (row.env && row.kind !== 'apiKey' && row.label !== row.env.name) parts.push(t('secrets.row.label', { name: row.label }));
+    // API キーは、自分で付けた名前（提供元の名前のままでない）が環境変数の名前と違うときだけ足す
+    else if (row.env && row.kind === 'apiKey' && row.label && row.label !== row.provider && row.label !== row.env.name) parts.push(t('secrets.row.label', { name: row.label }));
     if (row.env) parts.push(t('secrets.row.scope', { scope: scopeText(row.env.scope, t) }));
     else if (row.kind === 'secret' || row.kind === 'var') parts.push(t('secrets.row.noEnv'));
     if (row.lastUse?.at) {

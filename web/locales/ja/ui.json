@@ -4183,6 +4183,7 @@
       "username": "ユーザー名",
       "password": "パスワード",
       "envName": "名前",
+      "envNamePlaceholderNone": "渡すときだけ入れます",
       "value": "値",
       "note": "メモ",
       "notePlaceholder": "何に使うか（AI にも見えます）"

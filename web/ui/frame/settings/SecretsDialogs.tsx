@@ -109,9 +109,11 @@ export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, rec
   const placeholder = editing && secretInput ? t('secrets.edit.replacePlaceholder') : '';
   // 接続先が使っているキーを差し替えると、使っている接続先を確かめ直す（わずかに料金がかかる）
   const costly = apiKey && editing && Boolean(keys.find(key => key.id === rowId)?.uses.some(use => use.kind === 'endpoint'));
+  // 渡していない項目（ログイン情報・名前の無い値）の見本は、NODE_ENV で渡しているようには読めない文にする
+  const notDelivered = login || (editing && !apiKey && !rows.find(row => row.id === rowId)?.env);
   const envNameField = <Field label={t('secrets.fields.envName')}>
     <Input type="text" autoComplete="off" spellCheck={false} maxLength={128}
-      placeholder={apiKey ? 'OPENROUTER_API_KEY' : 'NODE_ENV'}
+      placeholder={apiKey ? 'OPENROUTER_API_KEY' : notDelivered ? t('secrets.fields.envNamePlaceholderNone') : 'NODE_ENV'}
       value={draft.name} onChange={event => {
         const name = event.currentTarget.value;
         // 名前を入れ始めたら、渡さないのままにせず、すべてのフォルダーへ渡す

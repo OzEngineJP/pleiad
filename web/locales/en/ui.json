@@ -4293,6 +4293,7 @@
       "username": "Username",
       "password": "Password",
       "envName": "Name",
+      "envNamePlaceholderNone": "Only when delivering",
       "value": "Value",
       "note": "Note",
       "notePlaceholder": "What it is for (the AI sees this too)"

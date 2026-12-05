@@ -489,3 +489,65 @@ test('an API key can be given a delivery name and a note; only what changed is s
   await waitFor(() => expect(calls.find(call => call.op === 'secrets.setUses')).toBeDefined());
   expect(calls.find(call => call.op === 'secrets.setUses')!.args).toEqual({ id: 'key-1', env: { name: 'FAKE_KEY_VAR', scope: 'all' } });
 });
+
+test('an API key with a delivery name still shows the name it was given; a key with only its provider name does not repeat it', async () => {
+  const rows = [
+    { ...base, id: 'key-a', kind: 'apiKey', layer: 'host', label: 'Fake LiteLLM', provider: 'custom', env: { name: 'FAKE_KEY_VAR', scope: 'all' }, uses: [] },
+    { ...base, id: 'key-b', kind: 'apiKey', layer: 'host', label: 'openrouter', provider: 'openrouter', env: { name: 'FAKE_OR_VAR', scope: 'all' }, uses: [] },
+    { ...base, id: 'key-c', kind: 'apiKey', layer: 'host', label: 'SAME_NAME', provider: 'custom', env: { name: 'SAME_NAME', scope: 'all' }, uses: [] },
+  ];
+  const { request } = host(undefined, rows, []);
+  mount(request);
+  await ready();
+  expect(rowOf('FAKE_KEY_VAR').textContent).toContain('secrets.row.label:Fake LiteLLM');
+  expect(rowOf('FAKE_OR_VAR').textContent).not.toContain('secrets.row.label');
+  expect(rowOf('SAME_NAME').textContent).not.toContain('secrets.row.label');
+});
+
+test('renaming an item whose display name was the same as its name changes the display name too, and a different display name stays', async () => {
+  const rows = [
+    ...rowsOf(),
+    { ...base, id: 'h-lab', kind: 'secret', layer: 'host', label: 'Shown name', env: { name: 'NAME_X', scope: 'all' } },
+  ];
+  const { request, calls } = host(undefined, rows);
+  mount(request);
+  await ready();
+  edit('LOCAL_TOKEN');
+  type('secrets.fields.envName', 'RENAMED_TOKEN');
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toEqual({ id: 'h-sec', label: 'RENAMED_TOKEN', env: { name: 'RENAMED_TOKEN', scope: { folders: ['D:\\'] } } });
+  await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  edit('NAME_X');
+  type('secrets.fields.envName', 'NAME_Y');
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(2));
+  expect(sentSaves(calls)[1].args).toEqual({ id: 'h-lab', env: { name: 'NAME_Y', scope: 'all' } });
+});
+
+test('clearing the name of an item whose display name followed it keeps the old name as the display name', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  edit('LOCAL_TOKEN');
+  type('secrets.fields.envName', '');
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toEqual({ id: 'h-sec', env: null });
+});
+
+test('the name field of an item that is not delivered does not show NODE_ENV as an example', async () => {
+  const { request } = host(undefined, [...rowsOf(), memo, login]);
+  mount(request);
+  await ready();
+  const field = () => within(dialog()).getByLabelText('secrets.fields.envName') as HTMLInputElement;
+  edit('MEMO');
+  expect(field().placeholder).toBe('secrets.fields.envNamePlaceholderNone');
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'dialog.close' }));
+  edit('example.test');
+  expect(field().placeholder).toBe('secrets.fields.envNamePlaceholderNone');
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'dialog.close' }));
+  // 渡している項目と、追加の見本は今までどおり
+  edit('LOCAL_TOKEN');
+  expect(field().placeholder).toBe('NODE_ENV');
+});

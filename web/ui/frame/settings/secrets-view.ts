@@ -118,8 +118,10 @@ export const NONE = '\u0000none';
 
 export interface Draft {
   kind: Kind;
-  /** 表示名（API キーは持たない。提供元か「その他」の名前が表示名になる） */
+  /** 表示名（API キーは持たない。提供元か「その他」の名前が表示名になる）。空なら名前と同じ */
   label: string;
+  /** 開いた時点で表示名が環境変数の名前と同じだった項目の、その名前。名前を直すと表示名も一緒に変わり、名前を空にしてもこれが残る */
+  followed: string;
   /** 環境変数の名前。渡すときだけ要る */
   name: string;
   provider: string;
@@ -140,13 +142,15 @@ export interface Draft {
 }
 
 export const emptyDraft = (layer: Layer, provider: string): Draft => ({
-  kind: 'secret', label: '', name: '', provider, customName: '', value: '', site: '', moreSites: [], sitesOn: true,
+  kind: 'secret', label: '', followed: '', name: '', provider, customName: '', value: '', site: '', moreSites: [], sitesOn: true,
   username: '', password: '', layer, scope: 'all', note: '', toSecret: false,
 });
 
 export function draftOf(row: Row): Draft {
+  // 表示名が環境変数の名前と同じ項目は、表示名を空（名前と同じ）で開く。名前だけ直したとき、表示名が古い名前のまま残らない
+  const follows = row.kind !== 'apiKey' && row.kind !== 'login' && Boolean(row.env) && row.label === row.env?.name;
   return {
-    kind: row.kind, label: row.kind === 'apiKey' ? '' : row.label, name: row.env?.name ?? '',
+    kind: row.kind, label: row.kind === 'apiKey' || follows ? '' : row.label, followed: follows ? row.label : '', name: row.env?.name ?? '',
     provider: row.provider ?? 'openrouter', customName: row.kind === 'apiKey' ? row.label : '',
     value: row.kind === 'var' ? row.value ?? '' : '', site: row.sites?.[0] ?? '', moreSites: row.sites?.slice(1) ?? [],
     sitesOn: (row.sites?.length ?? 0) > 0, username: row.username ?? '', password: '', layer: row.layer,
@@ -169,12 +173,12 @@ export function nameProblem(name: string, t: Translate): string | null {
 export const envOf = (draft: Draft): { name: string; scope: Scope } | null =>
   draft.name.trim() && draft.scope !== NONE ? { name: draft.name.trim(), scope: scopeOfKey(draft.scope) } : null;
 
-/** 送る表示名。空なら、ログイン情報はサイト、ほかは入れた名前（渡さなくても名前は表示名になる）。API キーは持たない */
+/** 送る表示名。空なら、ログイン情報はサイト、ほかは入れた名前（渡さなくても名前は表示名になる。名前を空にしたときは今までの名前）。API キーは持たない */
 export function labelOf(draft: Draft): string {
   if (draft.kind === 'apiKey') return '';
   const own = draft.label.trim();
   if (own) return own;
-  return draft.kind === 'login' ? siteOf(draft.site) : draft.name.trim();
+  return draft.kind === 'login' ? siteOf(draft.site) : draft.name.trim() || draft.followed;
 }
 
 /** ログイン情報の、自動入力に使うサイト（1 つ目を直しても、2 つ目からは残す） */
