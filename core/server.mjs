@@ -1010,7 +1010,9 @@ plusSession.onChange(({ type, status }) => {
 // 印（prefs.plus.entrance）を読んでからセッションを始める。最初の状態から入口の出し入れに反映させるため
 (async () => {
   try { plusEntrance = (await store.getPrefs())?.plus?.entrance === true; } catch { /* 読めなければ印無し */ }
-  await plusSession.init();
+  const plusInitial = await plusSession.init();
+  // 起動時に既にログインしている人にも、通話の Plus の既定を当てる（ログインの出来事を待たない）
+  if (plusInitial?.signedIn) apiKeys.plusSignedIn().catch(() => {});
   void reviewPlusLogin?.ensure();
 })().catch(e => console.error('  plus: 起動の読み込みに失敗:', String(e?.code ?? e?.message ?? e)));
 // 外部 MCP の台帳と一覧の写し（pleiad.db の行。遅延起動・孤児の掃除。core/mcp-ledger.mjs）

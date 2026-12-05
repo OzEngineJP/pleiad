@@ -490,15 +490,18 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       return { id, affected };
     },
     /**
-     * Pleiad Plus にログインしたときの自動の選択（onChange に { uses: ['judge:routing','voice'], autoPlus: true } を出す）。
-     * 委譲先の自動選択と音声通話の両方が「使わない」のときだけ、両方に仮想のキー plus を選ぶ。ログアウトでは消さない
+     * Pleiad Plus にログインしたときの自動の選択（onChange に { uses, autoPlus: true } を出す）。
+     * 通話が「使わない」なら、委譲先の自動選択の状態に関係なく仮想のキー plus を選ぶ。委譲先の自動選択も「使わない」なら同じく plus にする。
+     * ログアウトでは消さない
      */
     async plusSignedIn() {
       await ensure();
-      if (!migrated() || state.uses[JUDGE_USE] || state.uses.voice) return false;
-      await mutate(s => { s.uses[JUDGE_USE] = PLUS_KEY_ID; s.uses.voice = PLUS_KEY_ID; });
-      for (const u of [JUDGE_USE, 'voice']) await mirrorUse(u);
-      await emit({ uses: [JUDGE_USE, 'voice'], autoPlus: true });
+      if (!migrated() || state.uses.voice) return false;
+      const judge = !state.uses[JUDGE_USE];
+      await mutate(s => { s.uses.voice = PLUS_KEY_ID; if (judge) s.uses[JUDGE_USE] = PLUS_KEY_ID; });
+      const uses = judge ? [JUDGE_USE, 'voice'] : ['voice'];
+      for (const u of uses) await mirrorUse(u);
+      await emit({ uses, autoPlus: true });
       return true;
     },
     /** 中継が credit_exhausted を返した月の状態（{ resetAt }。無ければ null）。過ぎた・上限未満に戻った値は返さない */

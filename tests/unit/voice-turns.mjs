@@ -1,16 +1,15 @@
 // 通話の区切り・送信・割り込み（承認済み 2026-10-07。docs/specs/web.md「まとめ待ち」「送信」「話して止める」）。
-// 決めた入力（時刻・音量・確定の文字）で、まとめ待ちの結合・言いよどみ・末尾の規則・直列の送信・割り込みの判定・半二重への切り替え・効果音の出し分けを確かめる。
+// 決めた入力（時刻・音量・確定の文字）で、まとめ待ちの結合・言いよどみ・末尾の規則・直列の送信・割り込みの判定・半二重への切り替えを確かめる。
 // 実機のスピーカーでの割り込みの閾値（BARGE_THRESHOLD）は、この PC のスピーカーとマイクでは確かめられない（ここは閾値を超える・超えない入力で判定だけを見る）。
 import { createTurnHold, holdFor, isFillerOnly, joinText } from '../../web/voice/turn-hold.mjs';
 import { createSendQueue } from '../../web/voice/send-queue.mjs';
 import { createCallEngine, BARGE_MS, BARGE_THRESHOLD } from '../../web/voice/engine.mjs';
-import { createSounds, shouldPlay, SOUNDS } from '../../web/voice/sounds.mjs';
 import { createTranscriber } from '../../core/voice/stt.mjs';
-import { normalizeVoiceSettings, TURN_HOLD_MS, turnHoldMsOf, DEFAULTS } from '../../core/voice/settings.mjs';
+import { ACK_PHRASE, BARGE_IN, DEFAULTS, ECHO_CANCELLATION, NARRATION, TURN_HOLD_MS } from '../../core/voice/settings.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'voice-turns';
-export const title = '通話の区切り・送信・割り込み: まとめ待ち（言いよどみの結合・末尾の規則・確定待ち）・直列の送信・話して止める（閾値・半二重への切り替え）・効果音・設定';
+export const title = '通話の区切り・送信・割り込み: まとめ待ち（言いよどみの結合・末尾の規則・確定待ち）・直列の送信・話して止める（閾値・半二重への切り替え）';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 2000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(5); } return fn(); }
@@ -135,30 +134,10 @@ export default async function (t) {
     t.ok('直列の送信: 途中の失敗は、その 1 通の失敗として返り、後ろは続く', results.join() === 'A,ng:B,C', results.join());
   }
 
-  // ---- 設定（区切り・話して止める・効果音）
+  // ---- 製品で決めた通話の動き
   {
-    t.ok('設定の既定: 区切り 標準（1.2 秒）・話して止める オン・効果音 オフ（承認 2026-10-07）', DEFAULTS.turnHold === 'standard' && DEFAULTS.bargeIn === true && DEFAULTS.sounds === 'off' && turnHoldMsOf(DEFAULTS) === 1200);
-    t.ok('区切りの長さ: 短め 0.7・標準 1.2・長め 2.0 秒。壊れた値は標準', TURN_HOLD_MS.short === 700 && TURN_HOLD_MS.long === 2000 && turnHoldMsOf({ turnHold: 'x' }) === 1200);
-    t.ok('読むとき: 不正な値は既定に戻す', (() => { const s = normalizeVoiceSettings({ turnHold: 'tiny', bargeIn: 'yes', sounds: 'loud' }); return s.turnHold === 'standard' && s.bargeIn === true && s.sounds === 'off'; })());
-    t.ok('書くとき: 有効な値は通り、不正な値は invalid で断る', normalizeVoiceSettings({ turnHold: 'long', bargeIn: false, sounds: 'few' }, { strict: true }).turnHold === 'long'
-      && ['turnHold', 'bargeIn', 'sounds'].every((key) => { try { normalizeVoiceSettings({ [key]: 'bad' }, { strict: true }); return false; } catch (e) { return e.code === 'invalid'; } }));
-  }
-
-  // ---- 効果音の出し分け
-  {
-    t.ok('効果音: オフは鳴らさない・少なめは「送った」と「止めた」だけ・すべては全部', Object.keys(SOUNDS).every((n) => !shouldPlay(n, 'off'))
-      && Object.keys(SOUNDS).filter((n) => shouldPlay(n, 'few')).sort().join() === 'barge,sent' && Object.keys(SOUNDS).every((n) => shouldPlay(n, 'all')));
-    const made = [];
-    class Osc { constructor() { this.frequency = { setValueAtTime() {}, exponentialRampToValueAtTime() {} }; } connect(x) { return x; } start() { made.push('osc'); } stop() {} }
-    class Ctx { constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; } createOscillator() { return new Osc(); } createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect(x) { return x; } }; } async resume() {} async close() {} }
-    let level = 'few', speaking = false;
-    const sounds = createSounds({ level: () => level, speaking: () => speaking, AudioContextImpl: Ctx });
-    t.ok('効果音: 少なめで「送った」は鳴る（1 音）・「待ち」は鳴らない', sounds.play('sent') === true && made.length === 1 && sounds.play('wait') === false);
-    speaking = true;
-    t.ok('効果音: 読み上げ中は鳴らさない。ただし「読み上げを止めた」音だけは鳴る', sounds.play('sent') === false && sounds.play('barge') === true);
-    level = 'off';
-    t.ok('効果音: オフに替えるとその場で鳴らなくなる', sounds.play('barge') === false);
-    t.ok('効果音: どの音も約 200ms 以内（音の長さと明示した間の合計）', Object.values(SOUNDS).every((s) => s.seq.reduce((sum, n) => sum + n.d + (n.gap ?? 0), 0) <= 0.21));
+    t.ok('固定の動き: 区切り 1.2 秒・話して止める オン・エコー除去 オン・受け取りの一言と待ちの実況 オン', TURN_HOLD_MS === 1200 && BARGE_IN === true && ECHO_CANCELLATION === true && ACK_PHRASE === true && NARRATION === true);
+    t.ok('設定の既定: 残るのはモデル・声・言語だけ。廃止した欄は持たない', !('turnHold' in DEFAULTS) && !('bargeIn' in DEFAULTS) && !('sounds' in DEFAULTS) && !('echoCancellation' in DEFAULTS) && !('maxCallMinutes' in DEFAULTS) && !('dailyLimitMinutes' in DEFAULTS));
   }
 
   // ---- 聞き取りの busy（まとめ待ちが「確定が出そろうまで待つ」ための材料）
@@ -229,9 +208,9 @@ export default async function (t) {
     const engine = createCallEngine({ token: 'tok', now: () => clock, AudioContextImpl: Ctx, parts });
     const events = [];
     engine.subscribe((e) => events.push(e));
-    const boot = async (opts, ready = {}) => {
+    const boot = async (ready = {}) => {
       events.length = 0;
-      const started = engine.start({ kind: 'chat', sessionId: 's1' }, opts);
+      const started = engine.start({ kind: 'chat', sessionId: 's1' });
       await waitFor(() => rig.link?.sent.some((m) => m.t === 'hello'));
       rig.link.onJson({ t: 'ready', rate: 24000, turnHoldMs: 1200, bargeIn: true, ...ready });
       await started;
@@ -241,7 +220,7 @@ export default async function (t) {
     const J = (o) => rig.link.onJson(o);
 
     // まとめ待ち（言いよどみ 3 回 → 1 通）
-    await boot({ echoCancellation: true });
+    await boot();
     for (let i = 0; i < 12; i++) { clock += 85; frame(0.2); }   // 1 つ目
     J({ t: 'speaking', on: true }); J({ t: 'busy', on: true });
     J({ t: 'partial', utt: 1, text: 'で、あの' });
@@ -290,7 +269,7 @@ export default async function (t) {
 
     // 話して止める: 閾値と時間
     const speak = (id = 7) => { rig.player.busyFlag = true; rig.player.pos = { id }; rig.player.onEvent({ type: 'segstart', id }); };
-    await boot({ echoCancellation: true });
+    await boot();
     t.ok('割り込み（準備）: 設定が入っていてエコー除去が効いていれば、読み上げ中もマイクを聞く（bargeActive）', engine.bargeActive === true);
     speak(7);
     const audio0 = rig.link.audio.length;
@@ -311,9 +290,9 @@ export default async function (t) {
     t.ok('割り込み: 止めたあとの声はすぐ送る', rig.link.audio.length > audio1);
     engine.end('user');
 
-    // エコー除去が効かない・設定オフ → 半二重のまま
-    for (const [label, opts, ready] of [['エコー除去がオフ', { echoCancellation: false }, {}], ['設定の「話して止める」がオフ', { echoCancellation: true }, { bargeIn: false }]]) {
-      await boot(opts, ready);
+    // ホストが話して止めるを入れていなければ半二重のまま
+    for (const [label, ready] of [['ホストの ready でオフ', { bargeIn: false }]]) {
+      await boot(ready);
       speak(3);
       t.ok(`半二重（${label}）: 読み上げ中のマイクは閉じている（bargeActive は false）`, engine.bargeActive === false);
       const before = rig.link.audio.length;
@@ -326,16 +305,8 @@ export default async function (t) {
       engine.end('user');
     }
 
-    // 通話中にエコー除去の設定を替えても、この通話の値（始めたときの echoCancellation・ready の bargeIn）は変わらない
-    await boot({ echoCancellation: false }, { bargeIn: true });
-    t.ok('この通話の値: エコー除去なしで始めた通話は、話して止めるが入っていても効かない。画面のヒントはこの 2 つの値で理由を出す', engine.echoCancellation === false && engine.bargeEnabled === true && engine.bargeActive === false);
-    engine.end('user');
-    await boot({ echoCancellation: true }, { bargeIn: true });
-    t.ok('この通話の値: エコー除去ありで始めれば割り込みが効く。通話を始め直さない限り変わらない', engine.echoCancellation === true && engine.bargeActive === true);
-    engine.end('user');
-
     // 止めるボタン: 鳴っている文の番号を送り、halt を出す
-    await boot({ echoCancellation: true });
+    await boot();
     speak(5);
     engine.halt();
     t.ok('止めるボタン: halt に鳴っていた文の番号を載せ、止めたことを halt イベントで知らせる（続きを読むの始まり）', rig.link.sent.some((m) => m.t === 'halt' && m.id === 5) && events.some((e) => e.type === 'halt' && e.id === 5));
@@ -345,30 +316,30 @@ export default async function (t) {
 
     // 通話を終えたときのまとめ待ち: 言いよどみだけでなければ、ended の前に turn（ended: true）で出す
     const order = () => events.filter((e) => e.type === 'turn' || e.type === 'ended').map((e) => (e.type === 'turn' ? `turn:${e.text}:${e.ended === true}` : 'ended'));
-    await boot({ echoCancellation: true });
+    await boot();
     for (let i = 0; i < 6; i++) { clock += 85; frame(0.2); }
     J({ t: 'busy', on: true }); J({ t: 'final', utt: 1, text: '今のうちに送って' }); J({ t: 'busy', on: false });
     t.ok('通話を終える（前提）: まとめ待ちに言葉が残っていて、まだ送っていない', turns().length === 0);
     engine.end('user');
     t.ok('通話を終える: まとめ待ちに残っていた言葉を 1 通として出す（ended: true）。ended より先', JSON.stringify(order()) === JSON.stringify(['turn:今のうちに送って:true', 'ended']), JSON.stringify(order()));
 
-    await boot({ echoCancellation: true });
+    await boot();
     for (let i = 0; i < 6; i++) { clock += 85; frame(0.2); }
     J({ t: 'busy', on: true }); J({ t: 'final', utt: 1, text: '確定の文。' }); J({ t: 'partial', utt: 2, text: '途中の文' });
     engine.end('moved');
     t.ok('通話を終える（会話を移った）: 画面に出ていた文字（確定と途中）をそのまま 1 通にする。理由（切る・移る）で扱いを変えない', JSON.stringify(order()) === JSON.stringify(['turn:確定の文。途中の文:true', 'ended']), JSON.stringify(order()));
 
-    await boot({ echoCancellation: true });
+    await boot();
     for (let i = 0; i < 6; i++) { clock += 85; frame(0.2); }
     J({ t: 'busy', on: true }); J({ t: 'final', utt: 1, text: 'えーと、あのー、' }); J({ t: 'busy', on: false });
     engine.end('user');
     t.ok('通話を終える: 言いよどみだけなら送らずに捨てる（turn を出さない）', JSON.stringify(order()) === JSON.stringify(['ended']), JSON.stringify(order()));
 
-    await boot({ echoCancellation: true });
+    await boot();
     engine.end('user');
     t.ok('通話を終える: まとめ待ちに何も無ければ何も出さない', JSON.stringify(order()) === JSON.stringify(['ended']));
 
-    await boot({ echoCancellation: true });
+    await boot();
     for (let i = 0; i < 6; i++) { clock += 85; frame(0.2); }
     J({ t: 'busy', on: true }); J({ t: 'final', utt: 1, text: '取り消した言葉' }); J({ t: 'busy', on: false });
     engine.cancelTurn();
@@ -376,7 +347,7 @@ export default async function (t) {
     t.ok('通話を終える: ［取り消す］で捨てた言葉は、終えるときにも送らない', JSON.stringify(order()) === JSON.stringify(['ended']), JSON.stringify(order()));
 
     // 受け取りの一言: 渡った合図をホストへ（handed）。決まった文（skip: notice）は「考え中」を終わらせず、遅延の計測にも数えない
-    await boot({ echoCancellation: true });
+    await boot();
     engine.noteHanded();
     t.ok('渡った合図: 画面が「AI に渡しました」にしたら、ホストへ handed を送る', rig.link.sent.at(-1)?.t === 'handed');
     engine.end('user');
@@ -384,7 +355,7 @@ export default async function (t) {
     engine.noteHanded();
     t.ok('渡った合図: 通話が終わっていれば送らない', rig.link.sent.length === before);
 
-    await boot({ echoCancellation: true });
+    await boot();
     for (let i = 0; i < 6; i++) { clock += 85; frame(0.2); }
     J({ t: 'busy', on: true }); J({ t: 'final', utt: 1, text: '調べてください' }); J({ t: 'busy', on: false });
     for (let i = 0; i < 14; i++) { clock += 85; frame(0.001); }

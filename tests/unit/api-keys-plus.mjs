@@ -149,23 +149,55 @@ export default async function (t) {
         (await apiKeys.plusSignedIn()) === true && (await apiKeys.list()).uses['judge:routing'] === 'plus' && (await apiKeys.list()).uses.voice === 'plus'
           && events.some((c) => c.autoPlus === true && c.uses?.join() === 'judge:routing,voice'));
       t.ok('もう選んでいるなら何もしない（2 回目は emit しない）', (await apiKeys.plusSignedIn()) === false);
+      const dJudge = await fresh();
+      const wJudge = wire(dJudge, { session });
+      await wJudge.apiKeys.init();
+      const { id: judgeKey } = await wJudge.apiKeys.add({ provider: 'openrouter', label: 'judge', key: A });
+      await wJudge.apiKeys.setUse('judge:routing', judgeKey);
+      t.ok('委譲先の自動選択にキーがあっても、通話が「使わない」なら通話だけ plus にする',
+        (await wJudge.apiKeys.plusSignedIn()) === true && (await wJudge.apiKeys.list()).uses.voice === 'plus' && (await wJudge.apiKeys.list()).uses['judge:routing'] === judgeKey
+          && wJudge.events.some((c) => c.autoPlus === true && c.uses?.join() === 'voice'));
       const d2 = await fresh();
       const w2 = wire(d2, { session });
       await w2.apiKeys.init();
       const { id } = await w2.apiKeys.add({ provider: 'openrouter', label: 'x', key: A });
       await w2.apiKeys.setUse('voice', id);
-      t.ok('片方でもキーを選んでいれば自動の選択は何もしない', (await w2.apiKeys.plusSignedIn()) === false && (await w2.apiKeys.list()).uses['judge:routing'] === null);
+      t.ok('通話にキーを選んでいれば、ログインで勝手に plus へ替えない', (await w2.apiKeys.plusSignedIn()) === false && (await w2.apiKeys.list()).uses.voice === id && (await w2.apiKeys.list()).uses['judge:routing'] === null);
       const d3 = await fresh();
       const w3 = wire(d3, { session });
       await w3.apiKeys.init();
-      await w3.apiKeys.setUse('judge:routing', 'plus');
+      await w3.apiKeys.setUse('voice', 'plus');
       session.set({ signedIn: false });
-      t.ok('ログアウトしても plus の選択は消えない', (await w3.apiKeys.list()).uses['judge:routing'] === 'plus');
+      t.ok('ログアウトしても通話の plus の選択は消えない', (await w3.apiKeys.list()).uses.voice === 'plus' && (await w3.apiKeys.useEndpoint('voice')) === null);
       // 台帳に残る: 読み込み直しても plus のまま
       const w4 = wire(d3, { session });
       await w4.apiKeys.init();
-      t.ok('plus の選択は api-keys.json に残り、読み込み直しても続く', JSON.parse(await fs.readFile(path.join(d3, 'api-keys.json'), 'utf8')).uses['judge:routing'] === 'plus'
-        && (await w4.apiKeys.list()).uses['judge:routing'] === 'plus');
+      t.ok('plus の選択は api-keys.json に残り、読み込み直しても続く', JSON.parse(await fs.readFile(path.join(d3, 'api-keys.json'), 'utf8')).uses.voice === 'plus'
+        && (await w4.apiKeys.list()).uses.voice === 'plus');
+    }
+
+    // ---- 通話の既定の組み合わせ（ログイン中・ログアウト × 通話にキーあり・なし × 委譲先の自動選択 ON・OFF）
+    {
+      const outcomes = [];
+      for (const signedIn of [true, false]) for (const voiceKey of [true, false]) for (const judgeOn of [true, false]) {
+        const d = await fresh();
+        const session = fakeSession();
+        session.set({ signedIn });
+        const { apiKeys } = wire(d, { session });
+        await apiKeys.init();
+        const { id } = await apiKeys.add({ provider: 'openrouter', label: 'k', key: A });
+        if (voiceKey) await apiKeys.setUse('voice', id);
+        if (judgeOn) await apiKeys.setUse('judge:routing', 'plus');
+        // ログインの出来事でも起動のときでも、同じ口を当てる（2 回目は何もしない）
+        const first = signedIn ? await apiKeys.plusSignedIn() : false;
+        const second = signedIn ? await apiKeys.plusSignedIn() : false;
+        const uses = (await apiKeys.list()).uses;
+        const want = signedIn && !voiceKey ? 'plus' : voiceKey ? id : null;
+        outcomes.push({ ok: uses.voice === want && first === (signedIn && !voiceKey) && second === false
+          && uses['judge:routing'] === (judgeOn ? 'plus' : (signedIn && !voiceKey ? 'plus' : null)), name: `signedIn=${signedIn} voiceKey=${voiceKey} judgeOn=${judgeOn} → voice=${uses.voice}` });
+      }
+      t.ok('通話の既定: ログイン中でキーなしなら plus、キーありなら変えない、ログアウトなら何もしない（自動の選択の ON・OFF によらない）',
+        outcomes.every((o) => o.ok), outcomes.filter((o) => !o.ok).map((o) => o.name).join(' / '));
     }
 
     // ---- credit_exhausted の記憶（判定と通話で共有）
