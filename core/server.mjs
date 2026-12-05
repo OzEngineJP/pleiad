@@ -94,7 +94,7 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, compactionForSave, hasHiddenCompaction, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -4122,9 +4122,8 @@ async function resetPrefs(keys, backendId, where) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
-  // 自動圧縮は入切だけを戻す。前の版が書いた数（画面に出さず、固定の値で動かしているもの）は、戻した後も残す（前の版へ戻したときに効くように）
-  const keep = { autoCompaction: (old, inherited) => (hasHiddenCompaction(old) ? compactionForSave(old, effectiveCompaction({ autoCompaction: inherited })) : undefined) };
-  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check, keep });
+  // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の ENABLED_ONLY）
+  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check });
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
