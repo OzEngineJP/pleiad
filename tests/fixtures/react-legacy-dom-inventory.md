@@ -75,7 +75,6 @@
 - `web/hooks-card.mjs`
 - `web/hooks-matrix.mjs`
 - `web/hooks-unify-ui.mjs`
-- `web/input-settings.mjs`
 - `web/lock-tip.mjs`
 - `web/mcp-config.mjs`
 - `web/mcp-matrix.mjs`

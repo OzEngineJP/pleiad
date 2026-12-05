@@ -563,8 +563,6 @@ const SUITES = [
   './unit/composer-settings.mjs',
   // アカウント別のモデル一覧の画面配線（委譲設定・委譲表示・bot ページ・スレッド入力欄）
   './unit/web-account-models.mjs',
-  // 設定 › 入力（web/input-settings.mjs）: 次の発言の候補の行は、能力の印があるエージェントがいるときだけ（#147）
-  './unit/input-settings.mjs',
   './unit/context-transports.mjs',
   // 外部 MCP の接続の鍵: 起動ごとに変わる値では変わらず、${env:…} の参照先を変えたら変わる
   './unit/context-key.mjs',
