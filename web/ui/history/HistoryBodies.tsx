@@ -102,11 +102,13 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       if (placements?.includes(placement)) flushSync(() => render(batch!, placements));
     };
   }
+  // Rows that release() already took the bodies of; the observer must not walk them again.
+  const released = new WeakSet<Node>();
   const observer = new MutationObserver(records => {
     const affected = new Set<HistoryRoot>();
     for (const record of records) {
       for (const removed of record.removedNodes) {
-        if (!(removed instanceof HTMLElement) || removed.isConnected) continue;
+        if (!(removed instanceof HTMLElement) || removed.isConnected || released.has(removed)) continue;
         const detached: Element[] = [removed];
         while (detached.length) {
           const target = detached.pop()!;
@@ -451,6 +453,32 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       const placements = pending;
       pending = [];
       mount(placements);
+    },
+    /**
+     * The pane is about to drop every row in `container`. Take their bodies over now, so the observer does not
+     * walk every dropped node, and unmount the emptied roots when idle: nothing can see their detached targets.
+     */
+    release(container: HTMLElement) {
+      const emptied: HistoryRoot[] = [];
+      for (const [root, placements] of batches) {
+        const kept = placements.filter(({ target }) => !container.contains(target));
+        if (kept.length === placements.length) continue;
+        for (const { target } of placements) {
+          if (container.contains(target) && attached.get(target) === root) attached.delete(target);
+        }
+        if (kept.length) {
+          batches.set(root, kept);
+          render(root, kept);
+        } else {
+          batches.delete(root);
+          emptied.push(root);
+        }
+      }
+      for (const row of container.children) released.add(row);
+      if (!emptied.length) return;
+      const unmount = () => { for (const root of emptied) root.unmount(); };
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(unmount, { timeout: 1000 });
+      else setTimeout(unmount);
     },
     dispose() {
       if (!active) return;
