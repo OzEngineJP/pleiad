@@ -2255,7 +2255,7 @@
     "reason": {
       "paused": "put to sleep", "nothing": "no change", "forced": "manual", "loop": "a concern's condition",
       "reserved": "reserved time", "human": "new post", "review": "reviewing own-turn work", "handoffSuppressed": "kept from handing off again", "handoffBusy": "reply being written", "handoffAnswered": "dropped an answered handoff", "error": "failed", "noHome": "no home channel",
-      "beat": "regular heartbeat", "selfHandoffGap": "kept from checking in again too soon", "internalUnavailable": "this backend can't run the heartbeat"
+      "beat": "regular heartbeat", "selfHandoffGap": "kept from checking in again too soon", "internalUnavailable": "this backend can't run the heartbeat", "limited": "every candidate is at its usage limit"
     },
     "inner": {
       "recent": "These are excerpts from recent messages exchanged in this conversation. Use them as background for the current request.\n{{context}}",
