@@ -193,7 +193,7 @@ test('account and folder layers are written with their own scope and folder, nev
   expect(server.sent).toEqual([]);
 });
 
-test('the judge model and key sections belong to the PC and the account, so a folder shows neither (nor the missing-key warning)', async () => {
+test('the key section is chosen per PC: the account shows a note instead and a folder shows nothing (no missing-key warning outside this PC)', async () => {
   const server = createServer({ key: { hasKey: false, via: null, keyRef: null, plus: null } });
   const { invoke } = createLayers(server.defaults);
   await mount(server, { scope: invoke });
@@ -204,12 +204,15 @@ test('the judge model and key sections belong to the PC and the account, so a fo
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'account' })));
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
   expect(document.querySelector('.rt-judges')).not.toBeNull();
-  expect(document.querySelector('.rt-keys')).not.toBeNull();
+  expect(document.querySelector('.rt-keys')).toBeNull();
+  expect(screen.getByText('routing.settings.keyPerPc')).toBeTruthy();
+  expect(screen.queryByText(/routing\.settings\.effective\.noKey/)).toBeNull();
   fireEvent.click(seg()[2]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'folder' })));
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
   expect(document.querySelector('.rt-judges')).toBeNull();
   expect(document.querySelector('.rt-keys')).toBeNull();
+  expect(screen.queryByText('routing.settings.keyPerPc')).toBeNull();
   expect(screen.queryByText(/routing\.settings\.effective\.noKey/)).toBeNull();
   // 候補の一覧はフォルダーでも出る（フォルダーの優先順位は変えられる）
   expect(order()).toEqual(DEFAULTS.tiers.t1);

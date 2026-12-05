@@ -347,7 +347,8 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
     .filter(judge => judge && judge !== 'none') : [];
   const judgeName = (judge: string) => judge === 'none' ? t('routing.settings.judgeNone') : judge;
   const candidates = data?.candidates ?? [];
-  const lacksKey = !folderScope && settings?.judge !== 'none' && !data?.key?.hasKey;
+  // 判定に使うキーは、使う PC ごとの割り当て（この PC の範囲だけで選ぶ）。アカウント・フォルダーの範囲では選ばせず、警告も出さない
+  const lacksKey = hostScope && settings?.judge !== 'none' && !data?.key?.hasKey;
   const lacksCandidates = !candidates.some((candidate: { usable: boolean }) => candidate.usable);
   const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
@@ -387,9 +388,10 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
             }], t('routing.settings.judgeModel'))}>{judgeName(settings.judge)}</Button>
         </div>
       </section>}
-      {!folderScope && <section className="mp-panel rt-keys" ref={keyCard}>
+      {hostScope && <section className="mp-panel rt-keys" ref={keyCard}>
         <KeyChoices data={data} keyList={keys} source={source} changed={refresh} failed={saveFailed} selectControl={keySelectControl} t={t} />
       </section>}
+      {scope === 'account' && <section className="mp-panel rt-keys-note"><p className="mp-note">{t('routing.settings.keyPerPc')}</p></section>}
       <div className="rt-advanced">
         <div>
           <div className="rt-sub-head"><h3 ref={levelsHeading} tabIndex={-1}>{t('routing.settings.levelsTitle')}</h3></div>
