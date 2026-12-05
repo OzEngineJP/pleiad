@@ -9,7 +9,7 @@ import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
 import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
-import { HOST as HOST_SCOPE, folderChoice, importTop, viewAt } from './settings-scope.mjs';
+import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
 // ここは**エージェント非依存**。エージェントの実行もセッション管理も core/backends/<id>.mjs が持ち、
@@ -31,7 +31,7 @@ import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, migrateLegacySettings, pruneEfforts, decideEffort, effortTierFor, RETIRED_KEYS, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
+import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
@@ -4156,7 +4156,7 @@ const completionNotices = createCompletionNotices({
 async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCOPE, folder } = {}) {
   assertBackendAllowed(backendId);
   if (key === 'backend') assertBackendAllowed(value);
-  const prefs = scope === HOST_SCOPE
+  const prefs = scope === HOST_SCOPE && !FIELD_KEYS.includes(key)
     ? await store.setPref(key, value, backendId)   // ops-allow-setpref: prefs.json への書き込みの出口（設定の一覧 core/ops/settings.mjs と、既定の記憶だけがここを通る）
     : await store.setScopedPref(key, value, backendId, { scope, folder });
   prefsSaved(prefs, { quiet });
@@ -4986,30 +4986,28 @@ async function applyContextRebuild(enabled) {
 }
 
 /**
- * 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目は既定に戻す）。全体を検証してから保存する。
- * where（{ scope, folder }）がアカウントの範囲なら、アカウントの値に重ねて層へ書く（この PC で効く値は頂から読み直す）
+ * 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目はその範囲の値を外す）。全体を検証してから保存する。
+ * where（{ scope, folder }）の層には、その層で変えた項目だけを置く（広い層・この PC から継いだ値は写さない）。効く値は層を項目ごとに重ねて検証し、
+ * この PC で効く値は頂から読み直す。その層の項目が無くなれば層のキーごと外して、広い層を継ぐ
  */
 async function applyRoutingSettings(patch, where) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(t('routing.settings.notObject', { key: 'settings' }));
   const scope = where?.scope ?? HOST_SCOPE;
-  const raw = { ...migrateLegacySettings(viewAt(await store.getPrefs(), scope, where?.folder).delegationRouting ?? {}).raw };
-  const changes = migrateLegacySettings(patch).raw;
-  for (const [key, value] of Object.entries(changes)) { if (value === null) delete raw[key]; else raw[key] = structuredClone(value); }
-  for (const key of RETIRED_KEYS) delete raw[key];
-  let settings;
-  try { settings = normalizeSettings(raw, { strict: true }); } catch (e) { throw routingSettingsError(e); }
-  if (managedBackendIds) {
-    for (const candidates of Object.values(changes.tiers ?? {})) {
-      for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
-    }
-    settings = managedRoutingSettings(settings);
-    if (raw.tiers) raw.tiers = settings.tiers;
-  }
-  // 段から外した候補の上書きは保存しない（外して入れ直したときに前の上書きが付かない）
-  const efforts = pruneEfforts(raw.efforts, settings);
-  if (efforts) raw.efforts = efforts; else delete raw.efforts;
-  const prefs = await savePref('delegationRouting', Object.keys(raw).length ? raw : null, undefined, { scope, folder: where?.folder });
-  await useRoutingSettings(scope === HOST_SCOPE ? settings : effectiveRouting(prefs));
+  const layer = { scope, folder: where?.folder };
+  let own, settings;
+  try {
+    ({ own, settings } = layerRouting(await store.getPrefs(), patch, layer, {
+      check: (changes) => {
+        if (!managedBackendIds) return;
+        for (const candidates of Object.values(changes.tiers ?? {})) {
+          for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
+        }
+      },
+      manage: managedBackendIds ? managedRoutingSettings : undefined,
+    }));
+  } catch (e) { throw routingSettingsError(e); }
+  const prefs = await savePref('delegationRouting', Object.keys(own).length ? own : null, undefined, layer);
+  await useRoutingSettings(effectiveRouting(prefs));
   return settings;
 }
 
