@@ -1278,6 +1278,8 @@ export const backend = {
     // （付けると、別タブが新規の id を待っている最中に再開ターンの id を掴んでしまう）。
     let toldModel = false;
     let heldResult = null;
+    // 上限で断られたとき、生きていた裏の作業を止めて入力を閉じたか（limited の turnResult に載せる）
+    let backgroundStopped = false;
     // 使用量の上限。limit は Claude Code が実際に断った印（assistant の error と result の 429）。
     // limitInfo は rate_limit_event の知らせ（解除時刻と枠だけ。これだけでは止まったことにしない）
     let limit = null;
@@ -1362,7 +1364,12 @@ export const backend = {
       }
       // 裏の作業と main の状態（background / phase）。変わったときだけ出る
       for (const ev of tracker.observe(message)) send(ev, replay);
-      if (!replay) settleInput();
+      // 上限で断られたのに裏の作業（local_bash・subagent）が残っている間は、入力が閉じられず query が終わらない（tracker.canCloseInput）。
+      // 終わらない限り limited の turnResult が出ず、server は別の委譲先へ切り替えられず、追加の指示も断られた main に積まれたままになる（2026-12-04）。
+      // 断られた main は裏の完了通知で再開しても同じ上限に当たるだけなので、待たずに入力を閉じる（CLI は残った裏の作業を止めて終わる）。
+      // 止めた印は limited の turnResult に載せ、server が続きの文に「前の回の裏の作業は止まった」と添える（backgroundStopped）
+      if (!replay && limit && !stop && tracker.tasks.length && (message.type === 'result' || tracker.phase === 'waiting')) { backgroundStopped = true; closeInput(); }
+      else if (!replay) settleInput();
     };
 
     // 付け直し: 印から ack まで（旧サーバーが処理し終えた分）を読み直し、実行中のスナップショット・途中送信の控え・裏の作業・使用量を作る。
@@ -1524,7 +1531,7 @@ export const backend = {
         }
       }
       if (stop) emit({ type: "turnResult", outcome: "aborted" });
-      else if (limit) emit({ type: 'turnResult', outcome: 'limited', ...limitFields(limit) });
+      else if (limit) emit({ type: 'turnResult', outcome: 'limited', ...limitFields(limit), ...(backgroundStopped ? { backgroundStopped: true } : {}) });
       // 401 の result は subtype が success のまま（is_error だけが立つ）。例外にならずに終わっても、成功として出さない
       else if (authFailed) {
         if (!authFailed.connectorsError) {
@@ -1549,7 +1556,7 @@ export const backend = {
         return { sessionId: ctx.sessionId };
       }
       if (limit) {
-        emit({ type: 'turnResult', outcome: 'limited', ...limitFields(limit) });
+        emit({ type: 'turnResult', outcome: 'limited', ...limitFields(limit), ...(backgroundStopped ? { backgroundStopped: true } : {}) });
         return { sessionId: ctx.sessionId };
       }
       const errOut = err;
