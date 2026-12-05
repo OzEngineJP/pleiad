@@ -21,7 +21,8 @@ export const settingsGroups = [
     ['updates', 'updatesTab', 'updatesPanel', 'settings.nav.about'],
   ]],
   ['agents', 'settings.category.agents', [
-    ['setup', 'setupTab', 'setupPanel', 'settings.nav.agents'],
+    ['chatDefaults', 'chatDefaultsTab', 'chatDefaultsPanel', 'settings.nav.chatDefaults'],
+    ['setup', 'setupTab', 'setupPanel', 'settings.nav.connections'],
     ['usage', 'usageTab', 'usagePanel', 'settings.nav.usage'],
     ['delegation', 'delegationTab', 'delegationPanel', 'settings.nav.delegation'],
     ['autoCompaction', 'autoCompactionTab', 'autoCompactionPanel', 'settings.nav.autoCompaction'],

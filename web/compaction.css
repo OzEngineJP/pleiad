@@ -47,17 +47,8 @@
 .off-part * { pointer-events:none; }
 #autoCompactionRules.off-part { user-select:none; }
 .auto-compaction-settings { width:100%; }
-.auto-compaction-settings > .rm-switch { min-height:34px; }
-.auto-compaction-minimum { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
-.auto-compaction-minimum > label { cursor:pointer; }
-.auto-compaction-minimum > .mp-note { flex-basis:100%; margin:0; }
-/* 数値の欄は設定 › 委譲の数値（manage-panel.css の .mp-field）と同じ白い pill */
-.auto-compaction-settings input[type=number] { width:90px; flex:none; min-width:0; padding:8px 14px; background:var(--surface-paper); border-radius:var(--r-pill); color:var(--ink); font-variant-numeric:tabular-nums; }
-.auto-compaction-head, .auto-compaction-row { display:grid; grid-template-columns:minmax(0,1fr) 56px 130px; gap:8px; align-items:center; }
-.auto-compaction-head { color:var(--ink-weak); font-size:var(--fs-xs); margin-bottom:6px; }
-.auto-compaction-row { min-height:42px; }
-.auto-compaction-row .rt-number-row { white-space:nowrap; }
-.auto-compaction-managed { color:var(--ink-weak); font-size:var(--fs-s); padding-top:8px; }
+.auto-compaction-sub { margin:var(--sp-4) 0 var(--sp-1); font-size:var(--fs-s); font-weight:600; color:var(--ink-strong); }
+.auto-compaction-managed { margin:0; padding-top:8px; font-size:var(--fs-s); }
 .auto-compaction-rules { display:grid; gap:6px; margin:14px 0 0; }
 .auto-compaction-rules > div { display:grid; grid-template-columns:52px minmax(0,1fr); gap:10px; }
 .auto-compaction-rules dt, .auto-compaction-rules dd { margin:0; }
@@ -82,7 +73,5 @@
 .context-strip.tight .context-meter-bar { width:0; margin-right:-6px; }
 .context-strip.tight :is(.context-meter,.usage-chip) { overflow:hidden; }
 @media (max-width:600px) {
-  .auto-compaction-head, .auto-compaction-row { grid-template-columns:minmax(0,1fr) 42px 104px; gap:6px; }
-  .auto-compaction-row input[type=number] { width:72px; padding:8px 12px; }
   .auto-compaction-rules > div { grid-template-columns:44px minmax(0,1fr); gap:8px; }
 }

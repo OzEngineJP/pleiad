@@ -163,7 +163,8 @@
       "workspace": "ワークスペース"
     },
     "nav": {
-      "agents": "エージェント設定",
+      "chatDefaults": "チャットの既定値",
+      "connections": "接続先",
       "general": "全般",
       "apiKeys": "秘密情報と変数",
       "apiKeysUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
@@ -180,6 +181,25 @@
       "autoCompaction": "自動圧縮",
       "browser": "ブラウザー",
       "computer": "コンピューターの操作"
+    },
+    "shell": {
+      "title": "シェルの実行方法",
+      "hostNote": "この PC の設定です。エージェントごとに決めます",
+      "plyOnly": "{{agent}}: pleiad_shell だけを使う",
+      "description": "オンにすると、エージェント自身のシェルを切り、Pleiad のシェルだけを使います。実行前の確認は、会話の承認モードのままです。",
+      "saveFailed": "保存できませんでした：{{error}}"
+    },
+    "chatDefaults": {
+      "pickFolder": "フォルダーを選ぶと、そのフォルダーで開く会話の既定値を決められます",
+      "agentAndModel": "エージェントとモデル",
+      "agent": "エージェント",
+      "connection": "接続先",
+      "connectionDefault": "既定の接続先",
+      "model": "モデル",
+      "effort": "推論の深さ",
+      "mode": "動作モード",
+      "useDefault": "エージェントの既定",
+      "saveFailed": "保存できませんでした：{{error}}"
     },
     "input": {
       "historyRecall": {
@@ -4782,16 +4802,14 @@
     "settingFailed": "自動圧縮の設定を保存できませんでした: {{error}}",
     "otherConversationFailed": "「{{title}}」の圧縮操作を完了できませんでした: {{error}}",
     "autoEnabled": "放置した会話を自動で圧縮する",
+    "perAgent": "エージェント別の自動圧縮",
     "fixedValues": "対象にする大きさ（15 万トークン）、委譲の子の圧縮までの空き（10 万トークン）、離れてからの待ち時間（Claude Code は 50 分、ほかは 25 分）は固定で、変えられません",
-    "agent": "エージェント",
-    "enabled": "入 / 切",
     "saveFailed": "自動圧縮の設定を保存できませんでした：{{error}}"
   },
   "contextRebuild": {
     "name": "会話の区切りで、要約せず記録から組み立て直す",
+    "hostOnly": "この PC の設定です。「この PC」を選ぶと変えられます",
     "description": "すべての会話に効きます。要約の代わりに、あなたの発言・索引・直近のやりとりを渡します。オンの間は、放置した会話の自動の圧縮はしません。入切は次の区切りから効きます",
-    "saved": "保存しました",
-    "saveFailed": "保存できませんでした：{{error}}",
     "running": "記録から組み立て直しています…",
     "done": "記録から組み立て直しました",
     "recovered": "前の会話を続けられなかったため、記録を新しい会話へ引き継いで、もう一度送りました",

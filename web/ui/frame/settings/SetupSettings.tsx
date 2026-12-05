@@ -2,10 +2,13 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../../components/Button';
 import type { Translate } from '../types';
 import { createAgentSetupPresentation } from '../../../agent-setup-presentation.mjs';
+import { ShellToolSettings, type ShellToolSource } from './ShellToolSettings';
 
 export interface SetupSettingsOptions {
   presentation: Parameters<typeof createAgentSetupPresentation>[0];
   recheck: () => Promise<unknown>;
+  /** シェルの実行方法（この PC の設定）。無ければその欄を出さない */
+  shell?: ShellToolSource;
 }
 
 export function SetupSettings({ options, agent, t }: { options: SetupSettingsOptions; agent?: string; t: Translate }) {
@@ -45,5 +48,6 @@ export function SetupSettings({ options, agent, t }: { options: SetupSettingsOpt
       </Button>
       <p id="setupError" role="status" aria-live="polite">{error}</p>
     </div>
+    {options.shell && <ShellToolSettings source={options.shell} t={t} />}
   </div>;
 }
