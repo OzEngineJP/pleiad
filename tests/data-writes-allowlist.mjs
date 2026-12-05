@@ -18,9 +18,10 @@
 export const DB_ONLY = ['sessions.json', 'agent-tasks.json', 'usage.json', 'conversations.json'];
 
 export const DATA_WRITES = [
-  { file: 'core/store.mjs', sites: 4, targets: [
+  { file: 'core/store.mjs', sites: 5, targets: [
     { name: 'prefs.json', limit: '設定。computerUse.alwaysAllowed は COMPUTER_APP_LIMIT=500。agentSitePermissions だけ上限が無い（エージェント×origin）', reason: '設定。読むのは起動時と変更時だけで、通常は数 KB', unbounded: true },
     { name: 'statuses.json', limit: '会話の状態グループ。ユーザーが数個作る', reason: '台帳。数十行以下' },
+    { name: 'prefs.broken-<時刻>.json / statuses.broken-<時刻>.json', limit: 'MAX_BROKEN=5（壊れたファイルを書く前に名前を変えて残す。超えたら古い物から消す）', reason: '壊れた設定ファイルを消さずに残す（調べる・手で戻すため。context-mcp-was.json と同じ決まり）。書き換えない' },
   ] },
   { file: 'core/atomic-file.mjs', sites: 2, targets: [
     { name: '(呼び出し側の書き込み先)', limit: '呼び出し側の許可に従う（writeAtomic は共通の土台）', reason: '一時ファイルに書いてから置き換える共通の部品。自分では書き先を決めない' },
@@ -226,9 +227,6 @@ export const DATA_WRITES = [
     { name: 'hooks-agents.json', limit: 'Hook × エージェントの選択。行（登録・エージェントの設定の定義）と場所の数まで。ユーザーが数十個まで。seen（書き換えた定義の突き合わせ）はエージェント・scope・ファイル・イベントの組の数まで', reason: '設定の台帳' },
     { name: 'hooks-agents.broken-<日時>.json', limit: '読めないファイルを修復・戻すの操作で直すたびに 1 個（名前を変えるだけで中身は書かない）', reason: '読めない選択のファイルの退避（「保存」）' },
   ] },
-  { file: 'core/notify/settings.mjs', sites: 1, targets: [
-    { name: 'notify.json', limit: '固定', reason: 'この PC の通知設定' },
-  ] },
   { file: 'core/secret-store.mjs', sites: 8, targets: [
     { name: 'mcp-secrets.json・agent-account-secrets.json・compat-endpoint-secrets.json・voice-secrets.json・api-key-secrets.json・secret-values.json・webhook-secrets.json・remote/secrets.json・plus-secrets.json', limit: 'MCP サーバー・アカウント・接続先・API キー（MAX_KEYS=200）・秘密情報（MAX_ITEMS=500）・端末の数・Plus のセッション 1 件。ユーザーが数個', reason: '暗号化した秘密。1 件ごとに小さい' },
     { name: '<上の秘密ファイル>.lock', limit: '固定の小ささ（pid だけ）', reason: 'ロックファイル' },
@@ -354,6 +352,11 @@ export const DATA_WRITES = [
   ] },
   { file: 'desktop/remote-windows.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use }, cloudHostId? }）', reason: '端末のリモート設定（公式の中継を使うか、開いたクラウドのホストの id）。変更時に丸ごと書く' },
+  ] },
+  { file: 'desktop/identity-move.cjs', sites: 4, targets: [
+    { name: '(置き場の外) Electron の appData/Pleiad（agent-host からの移動）と Pleiad.stray-<時刻>（中途半端なフォルダーの退避）', limit: '移行時に rename 1 回（退避は中途半端な新フォルダーがあったときだけ 1 回。元のフォルダーを動かすだけで増やさない）', reason: 'userData を旧い名前（agent-host）から新しい名前（Pleiad）へ移す。SQLite DB 起動前の冷えた起動時に実行するため DB の行にはできず、中途半端なフォルダーも壊さないよう退避する' },
+    { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
+    { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },
   ] },
   { file: 'core/bots/store.mjs', sites: 1, targets: [
     { name: 'bots.json', limit: 'bot の定義。人が 1 件ずつ作る（1 件の大きさは NAME_MAX=32 字・PERSONA_MAX_CHARS=6000 字・FOLDERS_MAX=20・SEND_TARGETS_MAX=100。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },

@@ -37,6 +37,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
+import { stripSecretsEnv } from './legacy-names.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable, Writable } from 'node:stream';
@@ -593,8 +594,7 @@ function onSpawnDeadline(entry, job, limit, wedgeLimit) {
 
 /** 起動専用プロセスの環境変数（ホストと同じ。保持役と同じく Electron は Node として使う） */
 function launchEnv() {
-  const env = { ...process.env };
-  delete env.PLEIAD_TOKEN;   // 画面のトークンは要らない
+  const env = stripSecretsEnv({ ...process.env });   // 画面のトークン（新旧両方）は要らない
   delete env.NODE_OPTIONS;       // ホストの診断用の指定（--inspect など）を引き継がない
   delete env.ELECTRON_RUN_AS_NODE;
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';

@@ -159,7 +159,8 @@ export default async function (t) {
     t.ok('モデルの認証キーをリクエスト本文や会話に出さない',
       !JSON.stringify([fixture.model.calls, history, events]).includes('fixture-key-only'));
 
-    // クラウドのホストは全部許可から始まる。選べるのは 3 つ（人がモードを選ぶと次からはそれを覚えるので、選ぶ前に確かめる）
+    // クラウドのホストは全部許可から始まる。選べるのは 3 つ。
+    // 送った会話のモデルやモードは、次の会話の既定として覚えない（人がフォルダーの既定を決めるまで）。以下の会話はモデルをそれぞれ選ぶ
     const vocab = await client.cmd('modes', { backend: 'pleiad-agent' });
     const cloudModes = vocab?.modes ?? vocab ?? {};
     t.ok('クラウドのホストの Pleiad Agent は全部許可が既定で、選べるのは 3 つ',
@@ -176,6 +177,7 @@ export default async function (t) {
       JSON.stringify(client.since(bypassMark).filter(e => e.type === 'running' || e.type === 'permission').slice(0, 3)));
 
     const { sessionId: steerSession } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
+    await client.cmd('setTurnSettings', { sessionId: steerSession, model: 'fixture' });
     const steerMark = client.mark();
     fixture.model.hold();
     try {
@@ -202,6 +204,7 @@ export default async function (t) {
     });
     const writeArgs = { sessionId, messageId: 'ply-agent-write-001', prompt: '[fixture:write]', mode: 'default' };
     const { sessionId: planSession } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
+    await client.cmd('setTurnSettings', { sessionId: planSession, model: 'fixture', mode: 'default' });
     const planMark = client.mark();
     await client.cmd('sendMessage', { ...writeArgs, sessionId: planSession, messageId: 'ply-agent-enter-plan' });
     const beforePlan = await waitForCard(planSession, 'tool', planMark);
@@ -229,6 +232,7 @@ export default async function (t) {
     t.ok('書き込みの再開で利用者の発言は増えない',
       (await client.cmd('loadSession', { sessionId })).messages.filter(m => m.role === 'user' && m.text.includes('[fixture:write]')).length === 1);
     const { sessionId: alwaysSession } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
+    await client.cmd('setTurnSettings', { sessionId: alwaysSession, model: 'fixture', mode: 'default' });
     const grantMark = client.mark();
     await client.cmd('sendMessage', { ...writeArgs, sessionId: alwaysSession, messageId: 'ply-agent-always-allow' });
     const grant = await waitForCard(alwaysSession, 'tool', grantMark);
@@ -247,7 +251,7 @@ export default async function (t) {
     // 承認を待っている間に全部許可へ替えると、待っていた呼び出しを通す（前は CLI が待ちを取り消し、拒否になっていた）
     async function switchToBypass(prompt, messageId) {
       const { sessionId: id } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
-      await client.cmd('setTurnSettings', { sessionId: id, model: 'fixture' });
+      await client.cmd('setTurnSettings', { sessionId: id, model: 'fixture', mode: 'default' });
       const from = client.mark();
       await client.cmd('sendMessage', { sessionId: id, messageId, prompt, mode: 'default' });
       const card = await waitForCard(id, 'tool', from);
@@ -377,6 +381,7 @@ export default async function (t) {
       }
     } });
     const desktopSession = (await client.cmd('newSession', { backend: 'pleiad-agent', cwd })).sessionId;
+    await client.cmd('setTurnSettings', { sessionId: desktopSession, model: 'fixture' });
     const releaseSession = (await client.cmd('newSession', { backend: 'pleiad-agent', cwd })).sessionId;
     await client.cmd('setTurnSettings', { sessionId: releaseSession, model: 'fixture', effort: 'high' });
     await client.runTurn({ sessionId: releaseSession, prompt: 'title and suggestions' });
@@ -396,8 +401,9 @@ export default async function (t) {
     t.ok('会話メニューで変えた状態は Pleiad Agent の会話一覧に残る', listed?.status === '確認済み');
 
     const { sessionId: shellSession } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
+    await client.cmd('setTurnSettings', { sessionId: shellSession, model: 'fixture', mode: 'default' });
     const shellMark = client.mark();
-    const shellTurn = await client.runTurn({ sessionId: shellSession, prompt: 'host shell fixture' });
+    const shellTurn = await client.runTurn({ sessionId: shellSession, prompt: 'host shell fixture', mode: 'default' });
     t.ok('Pleiad のシェルは承認を経て実行され、モデルに結果が戻る',
       shellTurn.outcome === 'ok' &&
       client.since(shellMark).some(e => e.type === 'permission' && e.toolName === 'pleiad_shell' && e.sessionId === shellSession) &&
@@ -625,6 +631,7 @@ export default async function (t) {
     await client.waitFor(event => event.type === 'chromeBrowser' && event.state === 'connected', { ms: 20_000 });
     const handoff = async () => {
       const { sessionId } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
+      await client.cmd('setTurnSettings', { sessionId, model: 'fixture', mode: 'default' });
       const from = client.mark();
       await client.cmd('sendMessage', { sessionId, messageId: 'browser-handoff-fixture', prompt: 'browser handoff fixture' });
       const card = await client.waitFor(event => event.type === 'permission' && event.sessionId === sessionId &&

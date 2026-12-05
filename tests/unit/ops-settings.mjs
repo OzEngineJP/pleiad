@@ -107,6 +107,8 @@ export default async function (t) {
     ['claudeAccount', false, 'human-only（既定のアカウント。アカウントは PC ごと）'],
     ['account', false, 'human-only（既定のアカウント。アカウントは PC ごと）'],
     ['repoDefaults', false, '読むだけ。リポジトリのパスを含む'],
+    ['worktree', false, 'フォルダーの範囲だけ（フォルダーのパスを鍵に持つ）'],
+    ['notify.events', false, '前の版は notify.json の pc で運ばなかった。アカウントの範囲の同期は、同期を範囲ごとに移すときに決める'],
     ['confirmAgentSites', false, 'riskOf（関所を緩める向きがある）'],
     ['chromeAutoAllow', false, 'riskOf（関所を緩める向きがある）'],
     ['confirmExternalLoads', false, 'riskOf（関所を緩める向きがある）'],

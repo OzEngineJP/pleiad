@@ -2,6 +2,7 @@ import { claimToken } from './mcp-token.mjs';
 import { agentT } from './i18n.mjs';
 import { DEFAULT_KINDS } from './delegation-routing.mjs';
 import { DEFAULT_AGENT_IDS } from './backends/agents.mjs';
+import { resolveLegacyToolName } from './legacy-names.mjs';
 
 export const AGENTS_MCP_PATH = '/mcp/agents';
 // 文はエージェントに渡すので会話の言語で引く（agent 名前空間。docs/design.md「多言語対応」）。en は以前の英語の固定文と同じ
@@ -109,7 +110,9 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
       else if (m.method === 'tools/call') {
         try {
           // host の引数は、今使えるホストが無くても受ける（会話の途中で設定が変わっても、説明つきの失敗にする。callAgentOp の host の分岐が理由を言う）
-          const definition = agentTools(locale, [{ name: '', online: false }], backends(), kinds()).find(t => t.name === m.params?.name);
+          // tools/call は S1/S2 の間だけ旧名（ply_delegate・ply_task_*・ply_usage）も受ける（更新をまたいで生きている子向け。legacy-name-ok）
+          const calledName = resolveLegacyToolName(m.params?.name);
+          const definition = agentTools(locale, [{ name: '', online: false }], backends(), kinds()).find(t => t.name === calledName);
           const args = m.params?.arguments ?? {};
           if (!definition || !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => !Object.hasOwn(definition.inputSchema.properties, k))) throw new Error(agentT(locale, 'bridge.invalidTool'));
           const data = await call(await owner(), definition.name, args, { locale });

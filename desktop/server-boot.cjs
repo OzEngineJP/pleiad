@@ -14,6 +14,7 @@ const path = require('node:path');
 const { dataDir } = require('../core/paths.cjs');
 const { spawnDetached } = require('./process.cjs');
 const { createServerLink, readLinkInfo, LINK_FILE } = require('./server-link.cjs');
+const { legacyBootEnv } = require('../core/legacy-names.mjs');
 
 // 起こしたサーバーを待つ上限。起動の速さは PC の混み具合と、拾うもの（付け直すターン・外部 MCP・pleiad_shell のジョブ）の数で大きく変わる
 // （更新の直後、重い PC で 63 秒掛かり、以前の 60 秒の上限を越えて開かなかった）。起こしたプロセスが生きている間はこの上限まで待ち、
@@ -123,7 +124,7 @@ function serverEnv({ baseEnv = process.env, agentBrowserDir = null, root, key, l
     PLEIAD_QUEUED_RESUME_VERSION: queuedResumeVersion,
   });
   if (token) env.PLEIAD_TOKEN = token;
-  return env;
+  return legacyBootEnv(env);
 }
 
 const serverLogFile = root => path.join(root, 'logs', 'server.log');

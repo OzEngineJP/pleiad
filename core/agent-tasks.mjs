@@ -7,6 +7,7 @@ import { taskTitle } from './task-title.mjs';
 import { openData } from './data-schema.mjs';
 import { taskTable } from './db.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
+import { TASK_ID_RE } from './legacy-names.mjs';
 import { redactForPeer } from './redact.mjs';
 import { createTaskIndex } from './agent-tasks-index.mjs';
 
@@ -22,8 +23,8 @@ const MIRROR_FIELDS = [...REMOTE_TASK_FIELDS.flatMap(f => f.mirror ? [f.mirror].
 const CANCEL_HOST_MS = 3000;
 // 上限で止まった枠（エージェント・モデル・アカウント）。完了通知が、自動の振り分けでいつまで飛ばすかを引くのに使う（Issue #111）
 const slotOf = limit => typeof limit?.backend === 'string' ? { backend: limit.backend, model: limit.model ?? null, account: limit.account ?? null } : {};
-// ホストが便りで返す taskId の形。端末の台帳の鍵にするので、形を確かめる（__proto__ や手元のタスクの ID を入れさせない）
-const TASK_ID = /^ply-task-[0-9a-f-]{36}$/;
+// ホストが便りで返す taskId の形。新旧両方（ply-task- / pleiad-task-）を受ける
+const TASK_ID = TASK_ID_RE;
 // 保存障害の間、スケジューラーが保存をやり直す間隔の上限（ms）。500ms から倍にしていく
 const RETRY_MAX = 15000;
 // 保存障害の記録（agent-tasks-errors.log）の大きさの上限。超えたら新しい半分だけ残す

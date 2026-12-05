@@ -15,6 +15,7 @@ import { bootEnv } from '../boot-env.mjs';
 import { dataDirFromEnv } from '../paths.cjs';
 import { holderLink } from '../holder/link.mjs';
 import { ADOPT_TURN_MARK, holderSource, replayRecord } from '../adopt.mjs';
+import { stripSecretsEnv } from '../legacy-names.mjs';
 
 const FAKE_AGENT = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
 const lineOf = value => `${JSON.stringify(value)}\n`;
@@ -29,8 +30,7 @@ export async function spawnHeld({ sessionId, cwd, start }) {
   const id = `fake-held-${crypto.randomUUID().slice(0, 8)}`;
   // 出来事の購読は spawn より前に始める。印と start は最初の書き込みより前（保持役の記録は印から再生する）
   const source = holderSource(client, { id, acked: 0, seq: 0, marks: { [ADOPT_TURN_MARK]: 1 } }, { spawned: true });
-  const env = { ...process.env };
-  delete env.PLEIAD_TOKEN;
+  const env = stripSecretsEnv({ ...process.env });
   delete env.ELECTRON_RUN_AS_NODE;
   client.spawn({ id, command: process.execPath, args: [FAKE_AGENT], cwd: cwd || undefined, env, policy: 'none', keepMs: 10 * 60_000 });
   client.mark(id, ADOPT_TURN_MARK);

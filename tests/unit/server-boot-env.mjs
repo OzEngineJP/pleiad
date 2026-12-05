@@ -64,7 +64,7 @@ export default async function (t) {
     boot.serverEnv({ baseEnv: queuedResumeEnv, queuedResumeVersion: '1.0.0' }).PLEIAD_QUEUED_RESUME_VERSION === '1.0.0' &&
     !boot.serverEnv({ baseEnv: queuedResumeEnv }).PLEIAD_QUEUED_RESUME_VERSION);
   const mainSource = await fs.readFile(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
-  const forkEnv = /forkUtility\([\s\S]*?env: \{([^\n]*)\}/.exec(mainSource)?.[1] ?? '';
+  const forkEnv = /forkUtility\([\s\S]*?env: (?:legacyBootEnv\()?\{([^\n]*)\}/.exec(mainSource)?.[1] ?? '';
   const forkNames = [...forkEnv.matchAll(/\b([A-Z][A-Z0-9_]+):/g)].map(m => m[1]);
   t.ok('utilityProcess が渡すもの（PATH 以外）も全部一覧にある', forkNames.length >= 4 && forkNames.every(k => FOR_CHILDREN.has(k) || isBootEnvName(k)), JSON.stringify(forkNames));
   t.ok('子へ渡すもの（PLEIAD_CONTROL_*・PLEIAD_CLI_*・AGENT_HOST_DATA・ELECTRON_RUN_AS_NODE）は一覧にない',
@@ -83,8 +83,8 @@ export default async function (t) {
   // ---- テストのサーバーの起動（tests/lib/server.mjs）は、実行元のシェルの起動用の変数と、会話のシェルへ渡す PLEIAD_CLI_*・PLEIAD_CONTROL_* を継がない
   const base = serverBaseEnv({ ...bootValues(scratch), PLEIAD_CLI_EXEC: 'Ply.exe', PLEIAD_CLI_SCRIPT: 's', PLEIAD_CLI_ELECTRON: '1', PLEIAD_CONTROL_URL: 'u',
     PLEIAD_MCP_RELAY_CONTEXT_URL: 'c', AGENT_BROWSER_SESSION: 'b', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ANTIGRAVITY_AGENT: '1', PLEIAD_TEST_GUARD_HOME: 'g', AGENT_HOST_DATA: 'd', PLEIAD_CODEX_BIN: 'codex', Path: 'p' });
-  t.ok('serverBaseEnv: 起動用の変数・PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLY_*・AGENT_BROWSER_*・AGY_CLI_*・ANTIGRAVITY_* を除き、PLEIAD_TEST_*・テストが入れる AGENT_HOST_* は残す',
-    JSON.stringify(Object.keys(base).sort()) === JSON.stringify(['PLEIAD_CODEX_BIN', 'AGENT_HOST_DATA', 'PLEIAD_TEST_GUARD_HOME', 'Path']), JSON.stringify(Object.keys(base)));
+  t.ok('serverBaseEnv: 起動用の変数・PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLEIAD_MCP_RELAY_*・PLY_*・AGENT_BROWSER_*・AGY_CLI_*・ANTIGRAVITY_* を除き、PLEIAD_TEST_*・テストが入れる PLEIAD_* は残す',
+    JSON.stringify(Object.keys(base).sort()) === JSON.stringify(['AGENT_HOST_DATA', 'PLEIAD_CODEX_BIN', 'PLEIAD_TEST_GUARD_HOME', 'Path']), JSON.stringify(Object.keys(base)));
 
   // ---- env を組む所ごと（サーバーと同じく process.env から外した後に組む）
   const saved = Object.fromEntries(BOOT_ENV_NAMES.map(k => [k, process.env[k]]));

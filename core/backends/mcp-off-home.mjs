@@ -110,7 +110,7 @@ export const MCP_OFF_IDLE_MS = 24 * 60 * 60 * 1000;
 async function evacuate(at, { manifest, kept, combo }) {
   const name = path.basename(at);
   const info = await lstat(at).catch(() => null);
-  if (!info || info.isSymbolicLink() || name.includes('.ply-link-') || name.endsWith(MANIFEST_SUFFIX)) return true;
+  if (!info || info.isSymbolicLink() || name.includes('.ply-link-') || name.includes('.pleiad-link-') || name.endsWith(MANIFEST_SUFFIX)) return true; // legacy-name-ok
   if (info.isFile() && /\.lock$/i.test(name)) return true;
   const pleiad = manifest?.generated?.[name];
   if (pleiad && info.isFile() && sha(await fs.readFile(at, 'utf8').catch(() => '')) === pleiad) return true;
@@ -261,7 +261,7 @@ export async function settleMcpOffHome(target, { idleMs = MCP_OFF_SETTLE_IDLE_MS
   for (const name of await fs.readdir(target).catch(() => [])) {
     const at = path.join(target, name);
     const info = await lstat(at).catch(() => null);
-    if (!info?.isFile() || /\.lock$/i.test(name) || name.includes('.ply-link-') || now - info.mtimeMs < idleMs) continue;
+    if (!info?.isFile() || /\.lock$/i.test(name) || name.includes('.ply-link-') || name.includes('.pleiad-link-') || now - info.mtimeMs < idleMs) continue; // legacy-name-ok
     try {
       if (Object.hasOwn(generated, name)) {
         // Pleiad が書いたままなら何もしない。エージェントが書き換えたら kept へ（次のそろえで書き直す）

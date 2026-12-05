@@ -25,6 +25,8 @@
  * - PLEIAD_CODEX_HOLDER: Codex の共有の app-server を保持役に載せるか（無停止の更新 段階 3。core/backends/codex-held.mjs）。同上
  * - PLEIAD_OPENCODE_HOLDER: OpenCode の共有のサーバーを保持役に載せるか（無停止の更新。core/backends/opencode-held.mjs）。同上
  */
+import { BOOT_LEGACY_TO_NEW } from './legacy-names.mjs';
+
 export const BOOT_ENV_NAMES = Object.freeze([
   'PLEIAD_KIND',
   'PLEIAD_CLOUD_TENANT_ID', 'PLEIAD_CLOUD_HOST_ID', 'PLEIAD_CLOUD_GENERATION',
@@ -44,15 +46,28 @@ const NAMES = new Set(BOOT_ENV_NAMES);
 // サーバーが起動の時に process.env から外した値。外した後に読むモジュール（段階 2 の保持役の置き場など）はここから読む
 let taken = Object.freeze({});
 
-/** 起動用の変数の名前か（Windows は変数名の大小を区別しないので、大文字にそろえて見る） */
-export const isBootEnvName = name => NAMES.has(String(name).toUpperCase());
+/** 起動用の変数の名前か（新旧両方。Windows は変数名の大小を区別しないので、大文字にそろえて見る） */
+export const isBootEnvName = name => {
+  const upper = String(name).toUpperCase();
+  return NAMES.has(upper) || Object.hasOwn(BOOT_LEGACY_TO_NEW, upper);
+};
 
-/** env から起動用の変数を外し、その値を一覧の名前で返す（凍らせる）。env を直接書き換える */
+/** env から起動用の変数（新旧両方）を外し、その値を新しい一覧の名前で返す（凍らせる）。env を直接書き換える */
 export function takeBootEnv(env = process.env) {
   const values = {};
-  for (const key of Object.keys(env)) {
-    if (!isBootEnvName(key)) continue;
-    values[key.toUpperCase()] = env[key];
+  const keys = Object.keys(env);
+  // 新しい名前を先に写し、旧名は新しい名前が無いときだけ補う（両方 env から外す）
+  for (const key of keys) {
+    const upper = key.toUpperCase();
+    if (!NAMES.has(upper)) continue;
+    values[upper] = env[key];
+    delete env[key];
+  }
+  for (const key of keys) {
+    const upper = key.toUpperCase();
+    if (!Object.hasOwn(BOOT_LEGACY_TO_NEW, upper)) continue;
+    const canonical = BOOT_LEGACY_TO_NEW[upper];
+    if (values[canonical] === undefined) values[canonical] = env[key];
     delete env[key];
   }
   const frozen = Object.freeze(values);

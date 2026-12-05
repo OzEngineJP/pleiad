@@ -1,3 +1,5 @@
+const { adoptLegacyEnv, legacyBootEnv } = require('../core/legacy-names.mjs');
+adoptLegacyEnv(process.env);
 const { app, BrowserWindow, shell, dialog, ipcMain, Notification, nativeTheme, safeStorage, session, nativeImage, Menu, screen, powerMonitor, crashReporter } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -501,7 +503,7 @@ async function boot() {
     cwd: app.getPath('home'),
     // OS の言語はサーバーからは確実に取れない（utilityProcess の Intl は OS の表示言語と一致しないことがある）ので、ここで渡す。
     // 画面の言語を「OS に合わせる」ときに使う（core/i18n.mjs）
-    env: { ...process.env, PATH: `${agentBrowserBin}${path.delimiter}${process.env.PATH || ''}`, PLEIAD_BIND: '127.0.0.1', PLEIAD_PORT: String(savedPort(portFile)), PLEIAD_SYSTEM_LOCALE: systemLanguage(), PLEIAD_SERVER_LOG: utilityLogFile, PLEIAD_RUNTIME_ROOT: utilityHolderRoot, PLEIAD_QUEUED_RESUME_VERSION: queuedResumeVersion },
+    env: legacyBootEnv({ ...process.env, PATH: `${agentBrowserBin}${path.delimiter}${process.env.PATH || ''}`, PLEIAD_BIND: '127.0.0.1', PLEIAD_PORT: String(savedPort(portFile)), PLEIAD_SYSTEM_LOCALE: systemLanguage(), PLEIAD_SERVER_LOG: utilityLogFile, PLEIAD_RUNTIME_ROOT: utilityHolderRoot, PLEIAD_QUEUED_RESUME_VERSION: queuedResumeVersion }),
     stdio: 'pipe', serviceName: 'Pleiad server',
   });
   worker.once('exit', () => { if (!linked) utilityExited = true; });

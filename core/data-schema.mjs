@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t } from './i18n.mjs';
-import { acquire, checkDb, createDb, dbPath, openRaw, transaction } from './db.mjs';
+import { DB_FILE, acquire, checkDb, createDb, dbPath, openRaw, transaction } from './db.mjs';
 import { WORKSPACE_SCHEMA, checkWorkspaceSchema } from './workspace-data/schema.mjs';
 import { acquireDataLock } from './data-lock.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
-import { migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, migrateSchema5To6, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
+import { LEGACY_FILES, migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, migrateSchema5To6, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
 
 // 2: 件数とともに増える記録は SQLite（pleiad.db）の行。1 は記録ごとの JSON ファイル。
 // 形式番号を上げる変更は、バックアップ → 移行 → 突き合わせ → 番号の更新を、ここと同じ形（core/schema-migration.mjs）で足す。
@@ -16,6 +16,25 @@ import { migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3T
 export const DATA_SCHEMA = 6;
 
 const reasonOf = e => String(e?.message ?? e);
+
+/**
+ * 前の版がこのデータ置き場を使った跡（今までの利用者か。core/prefs-migrations.mjs の承認モードの始まり）。置き場からの相対パス。
+ * どの版もサーバーの最初の起動で、会話の記録の DB（pleiad.db）と形式番号（data-schema.json）を作る。形式番号の前の版は、会話の記録などを
+ * JSON（LEGACY_FILES）に書いた。設定を保存していれば prefs.json もある。ロック（pleiad.lock.db）・ログのように、新しい置き場でも
+ * この起動が先に作るものは見ない
+ */
+export const PRIOR_USE_FILES = Object.freeze(['prefs.json', 'data-schema.json', DB_FILE, ...LEGACY_FILES]);
+
+/**
+ * 跡が 1 つでもあれば true（同期・読むだけ）。新しい置き場でも ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、
+ * それより前に呼ぶ。無いと言い切れないとき（読めない等）は、ある（今までの利用者。確認のあるモードの側）とする
+ */
+export function priorUseOf(directory) {
+  return PRIOR_USE_FILES.some(name => {
+    try { fs.statSync(path.join(directory, name)); return true; }
+    catch (e) { return e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR'; }
+  });
+}
 
 /**
  * 現行形式の置き場の確認。DB が無い・形式番号（user_version）が違う・必要な表が無いなら、空の DB を作らずに止める

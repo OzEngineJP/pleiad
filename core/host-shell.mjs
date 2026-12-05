@@ -46,7 +46,8 @@ const argsFor = (file, command) => {
 
 /** 走らせるシェル。{ file, name } か、見つからなければ null */
 export function hostShell(env = process.env) {
-  if (env.PLEIAD_SHELL) return { file: env.PLEIAD_SHELL, name: path.basename(env.PLEIAD_SHELL).replace(/\.exe$/i, '') };
+  const configured = env.PLEIAD_SHELL || env.AGENT_HOST_SHELL; // legacy-name-ok
+  if (configured) return { file: configured, name: path.basename(configured).replace(/\.exe$/i, '') };
   if (process.platform === 'win32') {
     const bash = [env.CLAUDE_CODE_GIT_BASH_PATH, 'C:/Program Files/Git/bin/bash.exe', 'C:/Program Files/Git/usr/bin/bash.exe'].filter(Boolean).find(p => fs.existsSync(p));
     if (bash) return { file: bash, name: 'bash' };

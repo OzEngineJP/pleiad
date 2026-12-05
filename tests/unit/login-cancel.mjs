@@ -53,8 +53,8 @@ export default async function (t) {
     ];
     for (const [label, file, create, id, env] of agents) {
       // 見張りの間隔を長くして、cancel が次の確かめを待たずに返ることを見る
-      process.env[`AGENT_HOST_${env}_LOGIN_MS`] = '60000';
-      process.env[`AGENT_HOST_${env}_POLL_MS`] = '3000';
+      process.env[`PLEIAD_${env}_LOGIN_MS`] = '60000';
+      process.env[`PLEIAD_${env}_POLL_MS`] = '3000';
       const backend = (await load(file))[create]({ command: () => [process.execPath, fixture(id)] });
       t.ok(`${label}: 待っていなければ cancel は何もしない`, (await backend.auth.cancel()).cancelled === false);
       const start = async () => {
@@ -79,8 +79,8 @@ export default async function (t) {
       t.ok(`${label}: 2 度目もやめられる`, (await second.login)?.code === 'CANCELLED');
 
       // 時間切れ
-      process.env[`AGENT_HOST_${env}_LOGIN_MS`] = '150';
-      process.env[`AGENT_HOST_${env}_POLL_MS`] = '20';
+      process.env[`PLEIAD_${env}_LOGIN_MS`] = '150';
+      process.env[`PLEIAD_${env}_POLL_MS`] = '20';
       const quick = (await load(file))[create]({ command: () => [process.execPath, fixture(id)] });
       const events = [];
       const timedOut = await settle(quick.auth.login({ emit: e => events.push(e) }));

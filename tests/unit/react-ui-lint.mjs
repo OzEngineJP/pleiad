@@ -15,6 +15,15 @@ const baselinePath = 'tests/fixtures/react-ui-baseline.json';
 const inventoryPath = 'tests/fixtures/react-legacy-dom-inventory.md';
 // 0.47.0-beta.6 より前の比較元は、仕分け表を docs/migrations/react/ に置いていた。
 const formerInventoryPaths = ['docs/migrations/react/legacy-dom-inventory.md'];
+// 比べる相手（main）の記録にある旧い名前のファイルを、改名後の名前へ読み替える（#134 の名前の移行）。
+// 名前だけが変わったファイルの違反が「新しく増えた」と数えられないようにする。
+const renamedSinceBase = { 'web/ply-instructions-card.mjs': 'web/pleiad-instructions-card.mjs' }; // legacy-name-ok
+const renamePath = file => renamedSinceBase[file] ?? file;
+const renameKey = key => {
+  const old = Object.keys(renamedSinceBase).find(file => key.startsWith(file + ' '));
+  return old ? renamedSinceBase[old] + key.slice(old.length) : key;
+};
+const renameKeys = counts => Object.fromEntries(Object.entries(counts).map(([key, value]) => [renameKey(key), value]));
 const authored = file => /\.(?:[cm]?[jt]sx?|html)$/.test(file) &&
   !/^web\/(generated|vendor|locales)\//.test(file);
 const controls = ['button', 'input', 'select', 'textarea', 'dialog'];
@@ -210,13 +219,15 @@ export default function (t) {
       const previous = JSON.parse(git('show', `${ref}:${baselinePath}`));
       const previousInventory = [inventoryPath, ...formerInventoryPaths]
         .find(file => git('ls-tree', '--name-only', ref, file).trim());
-      const previousRetained = previousInventory ? retainedPaths(git('show', `${ref}:${previousInventory}`)) : retained;
-      const previousWeb = previous.webCounts ?? comparisonInventory(ref, previousRetained);
+      const baseRetained = previousInventory ? retainedPaths(git('show', `${ref}:${previousInventory}`)) : retained;
+      const previousRetained = new Set([...baseRetained].map(renamePath));
+      const previousWeb = renameKeys(previous.webCounts ?? comparisonInventory(ref, baseRetained));
       const grewWeb = Object.keys(before.webCounts).filter(key => before.webCounts[key] > (previousWeb[key] ?? 0));
       const addedRetained = [...retained].filter(file => !previousRetained.has(file));
       t.ok('web 全体の違反と DOM 操作の許可一覧は削減だけ',
         grewWeb.length === 0 && addedRetained.length === 0, [...grewWeb, ...addedRetained].join('\n'));
-      const grew = Object.keys(before.counts).filter(key => before.counts[key] > (previous.counts[key] ?? 0));
+      const previousCounts = renameKeys(previous.counts);
+      const grew = Object.keys(before.counts).filter(key => before.counts[key] > (previousCounts[key] ?? 0));
       const raisedCaps = ['clientLines', 'callSites', 'callFiles'].filter(key => before[key] > previous[key]);
       t.ok('既存違反の基準は削減のみ', grew.length === 0 && raisedCaps.length === 0, [...grew, ...raisedCaps].join('\n'));
     }

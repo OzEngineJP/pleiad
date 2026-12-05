@@ -26,7 +26,8 @@
 //                       folders は触れてよいフォルダーの渡し方 { all, additionalDirectories, writableRoots }。runArgs の botFolders になる）
 //     onTurnEvent(turn, event): void                 … makeEmit の中。bot の会話の分
 //     threadOfSession(sessionId): { channelId, threadId } | null     … 走っているスレッドの bot のターンの会話なら、その書いているスレッド（server.mjs の「スレッド」の枠の突き合わせ）
-//     sessionsOfThread(channelId, threadId): string[]               … そのスレッドに書いている途中の bot の会話（スレッドを開いた接続への流し直し）
+//     restingSession(sessionId): Promise<number|null>              … bot の会話が使用量の上限で休んでいる枠に乗っていれば解除の時刻（ms）。完了通知・sessions.send を休みが明けるまで始めない（Issue #329）
+//     sessionsOfThread(channelId, threadId): string[]             … そのスレッドに書いている途中の bot の会話（スレッドを開いた接続への流し直し）
 //     threadSessions(channelId, threadId): string[]                 … そのスレッドに属する bot の会話（保存済みの ThreadState.sessions と走っているターンの和。開いているスレッドからの pageOpen 等の許可範囲）
 //     onTurnEnd(turn, { outcome, interrupted, requeued }): Promise<void>    … endTurn の最後（ターンを手放した後。最終の返答は lastReply、提示は onTurnEvent の present）
 //                       dispatch がターンの投稿を確定した後に、ルーティンの実行なら routines.onTurnEnd が根の投稿の状態（終了・要確認・失敗・止めた）を決める
@@ -277,6 +278,8 @@ export function createBotHost(deps) {
       const active = dispatch.sessionsOfThread(channelId, threadId);
       return [...new Set([...saved, ...active].filter((id) => typeof id === 'string' && id))];
     }, []),
+    // bot の会話が、使用量の上限で休んでいる枠に乗っていれば解除の時刻（ms）。壊れても「休んでいない」にする（通知を止めっぱなしにしない）
+    restingSession: guard('restingSession', (sessionId) => dispatch.restingSession(sessionId), null),
     onTurnEvent: guard('onTurnEvent', (turn, event, options) => dispatch.onTurnEvent(turn, event, options)),
     onTurnReplayEnd: guard('onTurnReplayEnd', (turn) => dispatch.onTurnReplayEnd(turn)),
     // ターンの投稿を確定した後で、ルーティンの実行なら根の投稿の状態（終了・要確認・失敗・止めた）を決める

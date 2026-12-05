@@ -83,7 +83,7 @@ export function resolveShell(choice = 'default', env = process.env) {
   }
   if (choice === 'cmd') return win ? path.join(root, 'System32/cmd.exe') : null;
   if (choice === 'bash') {
-    const found = hostShell({ ...env, PLEIAD_SHELL: '' });
+    const found = hostShell({ ...env, PLEIAD_SHELL: '', AGENT_HOST_SHELL: '' }); // legacy-name-ok
     if (found && /bash/i.test(found.name)) return found.file;
     return fs.existsSync('/bin/bash') ? '/bin/bash' : null;
   }
@@ -152,7 +152,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     const env = { ...process.env, ...(owner.env ?? {}) };
     const file = resolveShell(choice, env);
     if (!file) throw new Error(agentT(lng, 'shell.shellMissing', { shell: choice }));
-    return { command, cwd, shell: choice, env: { ...env, PLEIAD_SHELL: file } };
+    return { command, cwd, shell: choice, env: { ...env, PLEIAD_SHELL: file, AGENT_HOST_SHELL: file } }; // legacy-name-ok
   }
 
   /** ジョブを始める。終わったら onJobEnd。job.done は結果の Promise。

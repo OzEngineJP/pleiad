@@ -82,6 +82,7 @@ function plain(v, norm, depth = 0) {
   return Object.fromEntries(Object.keys(v).sort().map(k => [k, plain(v[k], norm, depth + 1)]));
 }
 function envRecord(env, norm) {
+  // 子へ渡った env を、名前のまま記録する（新しい名前 PLEIAD_* を旧い名前へ畳まない。fixture も新しい名前で採る）
   const out = {};
   for (const k of Object.keys(env).sort()) {
     if (k.startsWith('=') || k === 'LAUNCH_RECORD_OUT') continue;

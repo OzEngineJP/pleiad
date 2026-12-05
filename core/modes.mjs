@@ -32,7 +32,8 @@ export function modePosition(entry) {
 
 // 保存されたモード名を今のモードに直す（knownMode。一覧から外したモードは、近いモードの aliases に載せておけばそちらへ寄る。
 // Pleiad Agent の auto・acceptEdits → default、readonly → plan）と、何も選んでいない会話が始まるモード（startingMode。
-// isDefault の印 → default → 先頭）。画面と同じ規則なので web/mode-defaults.mjs の 1 つを使う。
+// isDefault の印 → Bypass（範囲が全部で自律が never）→ default → 先頭）。画面と同じ規則なので web/mode-defaults.mjs の 1 つを使う。
+// 前の版の規則（Bypass を挟まない）で始まっていた今までの利用者には、移行がそのモードを書き残す（core/prefs-migrations.mjs）。
 // 始まりのモードは強いもの（クラウドの Pleiad Agent の bypass）でありうるので、知らない値の受け皿（server の firstMode）とは分ける。
 export { knownModeOf as knownMode, defaultModeOf as startingMode } from '../web/mode-defaults.mjs';
 

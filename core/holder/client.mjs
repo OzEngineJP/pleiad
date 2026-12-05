@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { detach } from '../process.mjs';
 import { encodeLine, decodeLine, createLineReader } from '../link-codec.mjs';
 import { HOLDER_RANGE, HOLDER_PROTOCOL, HOLDER_FILE_VERSION, DEFAULT_MAX_FRAME_BYTES, DEFAULT_HELLO_TIMEOUT_MS, ENV, holderPipeName, holderFilePath } from './protocol.mjs';
+import { stripSecretsEnv } from '../legacy-names.mjs';
 
 export const HOLDER_MAIN = fileURLToPath(new URL('./main.mjs', import.meta.url));
 const START_TIMEOUT_MS = 15_000;
@@ -351,8 +352,7 @@ export async function launchHolder({ dataDir, root, key = '', appVersion = '', n
     if (decision.mode === 'unsupported') throw holderError('HOLDER_UNSUPPORTED', `the holder cannot outlive the server: ${decision.reason}`);
     chosen = decision.mode;
   }
-  const holderEnv = { ...env, [ENV.data]: dataDir, [ENV.root]: root, [ENV.key]: key, [ENV.appVersion]: appVersion };
-  delete holderEnv.PLEIAD_TOKEN;          // 保持役は画面のトークンを要らない
+  const holderEnv = stripSecretsEnv({ ...env, [ENV.data]: dataDir, [ENV.root]: root, [ENV.key]: key, [ENV.appVersion]: appVersion }); // 保持役は画面のトークン（新旧両方）を要らない
   delete holderEnv.ELECTRON_RUN_AS_NODE;
   // 開発時の utilityProcess から保持役を起こす場合、同じ Electron 実行ファイルを Node として使う。
   if (process.versions.electron && nodeExe === process.execPath) holderEnv.ELECTRON_RUN_AS_NODE = '1';

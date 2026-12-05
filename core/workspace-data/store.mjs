@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { transaction } from '../db.mjs';
 import { openData } from '../data-schema.mjs';
+import { workspaceAttachmentsDir } from '../paths.cjs';
 import {
   applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock,
   makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument,
@@ -10,7 +11,7 @@ import {
 import { convertCell, field, mergeViewSettings, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
 import { FORMULA_LIMITS, parseFormula } from '../workspace-data-core/formula.mjs';
 import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from '../workspace-data-core/validation.mjs';
-import { WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
+import { WORKSPACE_MOVES_SCHEMA, WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
 const pageFields = 'id, parent_id AS parentId, position, title, kind, inline, generation, revision, created_at AS createdAt, updated_at AS updatedAt';
@@ -256,7 +257,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     for (const { id } of query('SELECT id FROM workspace_databases').all()) {
       if (removed.has(id)) continue;
       const definition = needDatabase(id);
-      conflict(!definition.properties.some(p => p.kind === 'relation' && removed.has(p.databaseId)), 'Remove relations to this database before deleting it');
+      conflict(!definition.properties.some(p => p.kind === 'relation' && !p.unavailable && removed.has(p.databaseId)), 'Remove relations to this database before deleting it');
     }
     const updates = new Map();
     const links = [];
@@ -287,6 +288,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     return { deleted: queue.length, deletionId, pageIds: [...removed] };
   }
   let trashReady = false;
+  let movesReady = false;
   function ensureTrash() {
     // Data directories made by beta.1 have no trash table, so make it the first time it is needed.
     if (trashReady) return;
@@ -609,7 +611,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
   function readAttachment(id) {
     const media = query('SELECT ' + attachmentFields + ' FROM workspace_attachments WHERE id = ?').get(id);
     requireValue(media, 'Attachment does not exist', 'NOT_FOUND');
-    const bytes = fs.readFileSync(path.join(dataDir, 'workspace-attachments', media.digest));
+    const bytes = fs.readFileSync(path.join(workspaceAttachmentsDir(dataDir), media.digest));
     requireValue(bytes.length === media.size && digestOf(bytes) === media.digest, 'Attachment content is damaged');
     return { ...media, bytes: toBase64(bytes) };
   }
@@ -620,7 +622,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     const content = fromBase64(bytes);
     const digest = digestOf(content);
     checkCapacity({ operation: 'addAttachment', pageId, bytes: content.length });
-    const dir = path.join(dataDir, 'workspace-attachments');
+    const dir = workspaceAttachmentsDir(dataDir);
     fs.mkdirSync(dir, { recursive: true });
     const destination = path.join(dir, digest);
     if (!fs.existsSync(destination)) {
@@ -840,6 +842,42 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       query('UPDATE workspace_pages SET created_at = ?, updated_at = ? WHERE id = ?').run(createdAt, updatedAt, id);
     },
     putAttachment, once,
+    transaction: fn => transaction(db, fn),
+    // Deletes a page subtree inside the caller's transaction (the move takes the moved pages away with the rest of its writes)
+    deleteSubtree: id => deletePage(id),
+    // Whether a deletion can still be restored here (the AI's restorePage goes to the place that has it)
+    inTrash(deletionId) {
+      ensureTrash();
+      return Boolean(query('SELECT 1 FROM workspace_trash WHERE id = ?').get(deletionId));
+    },
+    // Turns relations into columns that can no longer be followed (their database moved away); the values stay
+    cutRelations(id, propertyIds) {
+      const definition = needDatabase(id);
+      const properties = definition.properties.map(property => {
+        if (!propertyIds.includes(property.id)) return property;
+        const { pairedPropertyId: _pair, ...rest } = property;
+        return { ...rest, unavailable: true };
+      });
+      query('UPDATE workspace_databases SET properties = ?, revision = revision + 1 WHERE id = ?').run(encode(properties), id);
+    },
+    moves: {
+      get(id) {
+        if (!movesReady) db.exec(WORKSPACE_MOVES_SCHEMA);
+        movesReady = true;
+        const row = query('SELECT data FROM workspace_moves WHERE id = ?').get(id);
+        return row ? decode(row.data) : null;
+      },
+      put(id, record) {
+        if (!movesReady) db.exec(WORKSPACE_MOVES_SCHEMA);
+        movesReady = true;
+        query('INSERT INTO workspace_moves (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(id, encode(record));
+      },
+      list() {
+        if (!movesReady) db.exec(WORKSPACE_MOVES_SCHEMA);
+        movesReady = true;
+        return query('SELECT id, data FROM workspace_moves').all().map(row => ({ ...decode(row.data), id: row.id }));
+      },
+    },
     commentsFor,
     importComment(comment) {
       query('INSERT INTO workspace_comments VALUES (?, ?, ?, ?)').run(comment.id, comment.pageId, comment.threadId, encode(comment));

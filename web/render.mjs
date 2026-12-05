@@ -322,6 +322,7 @@ const TOOL_LABEL = {
   mcp__host__set_status: t("timeline.tool.label.status"),
   mcp__host__set_title: t("timeline.tool.label.title"), mcp__host__fork: t("timeline.tool.label.fork"),
   mcp__pleiad_browser__fill_secret: t("timeline.tool.label.fillSecret"),
+  mcp__ply_browser__fill_secret: t("timeline.tool.label.fillSecret"), // legacy-name-ok
 };
 
 /** ログイン情報の入力（pleiad_browser の fill_secret）。値は入力にも結果にも無い。何を入れたかと、結果の文（項目の名前とサイト）だけ */
@@ -367,6 +368,7 @@ const TOOL_DRAW = {
   mcp__ply__present: drawPresent, mcp__host__present: drawPresent, mcp__host__set_status: drawStatus,
   mcp__host__set_title: drawTitle, mcp__host__fork: drawFork,
   mcp__pleiad_browser__fill_secret: drawFillSecret,
+  mcp__ply_browser__fill_secret: drawFillSecret, // legacy-name-ok
 };
 
 // 対象がファイルのツール（見出しにファイルリンクを添える）と、入力の中でパスを持つキー（エージェントごとに名前が違う）

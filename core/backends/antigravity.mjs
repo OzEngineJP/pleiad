@@ -21,7 +21,7 @@ import { AGY_LEVELS, agyTarget, buildAgyModels, defaultLabelFromLog, parseAgyMod
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { writeAtomic } from "../atomic-file.mjs";
 import { undelivered } from "./undelivered.mjs";
-import { antigravityRefusal } from "./antigravity-limit.mjs";
+import { antigravityRefusal, mayBeRefusal } from "./antigravity-limit.mjs";
 import { agyComputerName, computerFailed, computerPrompt, computerResult, computerToolInput } from "./computer-delivery.mjs";
 import { createHeldAcp, heldAcpPlan, sweepIdleAcp } from "./acp-held.mjs";
 import { createAcpSteer } from "./acp-steer.mjs";
@@ -504,10 +504,10 @@ function acpTool(update, input) {
   const raw = String(update.name || update.title || update.kind || 'tool').replace(/^Run /, '');
   const wrapped = raw === 'call_mcp_tool';
   // agy 1.5.21 以降は call_mcp_tool で包まず mcp_<サーバー名>_<ツール名> の直接のツールで呼ぶ（引数も包まない）
-  const direct = wrapped ? null : /^mcp_.+?_(pleiad_computer_.+)$/.exec(raw)?.[1];
+  const direct = wrapped ? null : /^mcp_.+?_((?:pleiad|ply)_computer_.+)$/.exec(raw)?.[1]; // legacy-name-ok
   const computer = wrapped ? agyComputerName(input) : direct ? agyComputerName({ ToolName: direct }) : null;
   const mcpName = wrapped ? input?.ToolName : raw;
-  const delegate = typeof mcpName === 'string' && /^(?:mcp_.+_)?pleiad_delegate$/.test(mcpName);
+  const delegate = typeof mcpName === 'string' && /^(?:mcp_.+_)?(?:pleiad|ply)_delegate$/.test(mcpName); // legacy-name-ok
   return { name: computer ?? (delegate ? 'pleiad_delegate' : raw), computer,
     input: computer ? computerToolInput(computer, (wrapped ? input?.Arguments : input) ?? {}) : wrapped && delegate ? input?.Arguments ?? {} : input ?? {} };
 }
@@ -713,6 +713,8 @@ export const backend = {
     let sawText = false;
     let text = '';
     let replyTextSinceTool = '';
+    let held = '';   // 上限の 1 行かもしれないので、まだ text.delta に流していない本文（antigravity-limit.mjs の mayBeRefusal）
+    const flushHeld = () => { if (!held) return; const delta = held; held = ''; out({ type: 'text.delta', text: delta }); };
     const toolCalls = [];
     let failed = null;
     let refusal = null;   // 本文の 1 行で上限を断って end_turn で締めた回（antigravityRefusal）
@@ -905,12 +907,16 @@ export const backend = {
             if (!sawText) { sawText = true; out({ type: 'activity', state: 'writing' }); }
             text += delta;
             replyTextSinceTool += delta;
+            held += String(delta);
             saveSoon();
-            return out({ type: 'text.delta', text: String(delta) });
+            // 本文が上限の 1 行（⚠ で始まる改行の無い 1 行）になりうる間は流さない。上限と分かれば捨て、違うと分かればまとめて流す
+            if (mayBeRefusal(replyTextSinceTool)) return;
+            return flushHeld();
           }
           case 'tool_call':
           case 'tool_call_update': {
             out({ type: 'task.activity', output: true });
+            flushHeld();
             replyTextSinceTool = '';
             const id = `${conversationId ?? 'agy'}:${update.toolCallId ?? started.size}`;
             let prev = started.get(id);
@@ -1160,10 +1166,17 @@ export const backend = {
         await Promise.race([steered.drain({ alive: () => !local.signal.aborted && !fatal }).catch(() => {}), stopped]);
         if (fatal) throw fatal;
       }
+      // 保留している本文が上限の 1 行だけなら、本文としては流さず捨てて limited にする（下の else if）。違えば、保留分をここでまとめて流す
+      const heldRefusal = held && stopReason === 'end_turn' && !local.signal.aborted ? antigravityRefusal(replyTextSinceTool) : null;
+      if (heldRefusal) {
+        text = text.slice(0, text.length - held.length);
+        held = '';
+        sawText = text !== '';
+      } else flushHeld();
       const denials = Array.isArray(result?._meta?.antigravity?.deniedActions) ? result._meta.antigravity.deniedActions : [];
       const deniedTurn = denials.length > 0 && !sawText && stopReason === 'end_turn';
       const responded = sawText || started.size > 0 || deniedTurn;
-      const notice = replaying || local.signal.aborted || stopReason !== 'end_turn' ? '' : adminNotice(entry, { askedSkip: yolo, deniedTurn, responded });
+      const notice = replaying || local.signal.aborted || heldRefusal || stopReason !== 'end_turn' ? '' : adminNotice(entry, { askedSkip: yolo, deniedTurn, responded });
       if (notice) {
         const add = `${text ? '\n\n' : ''}${notice}`;
         if (!sawText) { sawText = true; out({ type: 'activity', state: 'writing' }); }
@@ -1192,6 +1205,9 @@ export const backend = {
         ...(denials.length ? { denied: denials.length } : {}), ...(total && (counted || usageFresh) ? { usage: total } : {}) };
     } catch (e) {
       error = fatal ?? e;
+      if (held) {   // 例外で締めるときも、保留した本文は上限の 1 行なら捨て、違えば流す
+        if (antigravityRefusal(replyTextSinceTool)) { text = text.slice(0, text.length - held.length); held = ''; sawText = text !== ''; } else flushHeld();
+      }
       if (!fatal && (hostSignal?.aborted || error?.aborted)) outcome = 'aborted';
       else if (!fatal && sent2 && error?.acpLimit) outcome = 'limited';
       else outcome = 'error';

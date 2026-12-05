@@ -11,6 +11,29 @@ type Controller = ReturnType<typeof mountContextSettings>;
 type CliSetup = { json?: string; claude?: string };
 type CopyAction = 'json' | 'claudeCommand';
 const recentScope = new WeakMap<ContextSettingsOptions, string | null>();
+const LEGACY_PLY_NOTICE_KEY = 'pleiad-legacy-ply-notice-dismissed';
+
+type LegacyPlyRef = { path: string; names: string[] };
+
+function readLegacyNoticeDismissed(): boolean {
+  try { return globalThis.localStorage?.getItem(LEGACY_PLY_NOTICE_KEY) === '1'; } catch { return false; }
+}
+
+function LegacyPlyNotice({ refs, t }: { refs: LegacyPlyRef[]; t: Translate }) {
+  const [dismissed, setDismissed] = useState(readLegacyNoticeDismissed);
+  if (!refs.length || dismissed) return null;
+  const files = refs.map(r => r.path).slice(0, 5).join(', ') + (refs.length > 5 ? ` (+${refs.length - 5})` : '');
+  const dismiss = () => {
+    try { globalThis.localStorage?.setItem(LEGACY_PLY_NOTICE_KEY, '1'); } catch { /* Storage can be unavailable. */ }
+    setDismissed(true);
+  };
+  return <div className="scx-notice" role="status">
+    <p>{t('context.legacyPlyNotice.body', { count: refs.length, files })}</p>
+    <div className="acts">
+      <Button className="btn" onClick={dismiss}>{t('context.legacyPlyNotice.dismiss')}</Button>
+    </div>
+  </div>;
+}
 
 function ExternalCli({ request, t }: { request: ContextSettingsOptions['request']; t: Translate }) {
   const [setup, setSetup] = useState<CliSetup | null>(null);
@@ -52,10 +75,11 @@ function ExternalCli({ request, t }: { request: ContextSettingsOptions['request'
 export function ContextSettings({ options, place, t }: { options: ContextSettingsOptions; place?: string; t: Translate }) {
   const panel = useRef<HTMLDivElement>(null);
   const [controller, setController] = useState<Controller | null>(null);
+  const [legacyPlyRefs, setLegacyPlyRefs] = useState<LegacyPlyRef[]>([]);
   useLayoutEffect(() => {
     if (!panel.current) return;
     const { subscribeBrands, ...controls } = options;
-    const body = mountContextSettings({ ...controls, panel: panel.current, isActive: () => true });
+    const body = mountContextSettings({ ...controls, panel: panel.current, onLegacyPlyRefs: setLegacyPlyRefs, isActive: () => true });
     const stopBrands = subscribeBrands?.(body.refreshBrands);
     setController(body);
     return () => {
@@ -66,6 +90,7 @@ export function ContextSettings({ options, place, t }: { options: ContextSetting
   }, [options]);
   useEffect(() => { void controller?.open({ place: place ?? recentScope.get(options) }); }, [controller, options, place]);
   return <>
+    <LegacyPlyNotice refs={legacyPlyRefs} t={t} />
     <div ref={panel} style={{ display: 'contents' }} />
     {controller?.cliOutlet && createPortal(<ExternalCli request={options.request} t={t} />, controller.cliOutlet)}
   </>;

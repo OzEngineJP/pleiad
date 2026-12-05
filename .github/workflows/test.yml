@@ -238,6 +238,10 @@ jobs:
         run: node scripts/prepare-electron.mjs
       - if: runner.os != 'Linux'
         run: npm run test:safe-storage
+      # userData の移動（agent-host → Pleiad。#134）で、鍵（Local State）が一緒に移る・開いたファイルで EPERM になる等を本物の Electron で見る。Windows だけ
+      - name: Identity move (userData rename)
+        if: runner.os == 'Windows'
+        run: npm run test:identity-move
       - name: Install xvfb and gnome-keyring
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0
@@ -262,15 +266,46 @@ jobs:
         if: runner.os == 'Linux' && !matrix.keyring
         run: xvfb-run -a npx electron --no-sandbox tests/desktop/safe-storage-smoke.cjs
 
+  # Windows のインストーラーの「戻す」の確認（Issue #134・PR-4w）。内部名を変えた版（新 GUID）が入った PC に、古い内部名の版を入れたとき、
+  # 新しい版が片付いて 1 つだけが残り、データが無傷なことを、試験用の 2 つの appId で本物の NSIS のインストーラーを作って確かめる
+  # （scripts/zero-downtime/revert/）。署名の秘密は使わない（無署名）。本物の Pleiad のインストール先・GUID には触れない。
+  # ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
+  windows-revert:
+    needs: decision-ledger
+    if: github.event_name != 'schedule'
+    name: windows-revert
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.16"
+          cache: npm
+      - run: npm ci
+      # NSIS の道具は、リリースと同じ固定したチェックサムの取得（GitHub の 504 に強い）で用意する
+      - name: Prepare verified installer tools
+        run: node scripts/prepare-electron.mjs --release
+      - name: Revert cleanup (new GUID installed, then older installer)
+        run: node scripts/zero-downtime/revert/run.mjs --work temporary/revert
+      - name: Upload revert results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-revert-results
+          path: temporary/revert/results.json
+          if-no-files-found: warn
+          retention-days: 7
+
   # push で回るジョブが全部通ったことを、1 つの名前にまとめる。リリースの ci-gate（scripts/release-ci-gate.mjs）が必須とするのはこのジョブだけで、
   # shard の数や matrix を変えても ci-gate は直さなくてよい。`needs` が全部 success のときだけ走るので、落ちた・飛ばされた shard があればこのジョブは走らない。
   # needs の一覧は、push で回るほかのジョブ全部と一致させる（tests/unit/release-ci-gate.mjs が突き合わせる）
   test-summary:
-    needs: [decision-ledger, test, safe-storage, ui]
+    needs: [decision-ledger, test, safe-storage, ui, windows-revert]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo "decision-ledger、test、safe-storage、ui の全部のジョブが通った"
+      - run: echo "decision-ledger、test、safe-storage、ui、windows-revert の全部のジョブが通った"
 
   # macOS の Keychain 側。リリース時の検査に加え、週次と手動でも確かめる。
   safe-storage-macos:

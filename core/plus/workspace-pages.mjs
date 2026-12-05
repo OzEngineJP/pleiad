@@ -32,6 +32,9 @@ export function relayErrorOf(error) {
     if (isInvalidReference(error)) return new WorkspaceRelayError('INVALID', INVALID_REFERENCE);
     // 保存容量の上限（413）。Plus が書いた人向けの message は detail に残す（名前は QUOTA_EXCEEDED + message に Plus の名前のまま）
     if (error.code === STORAGE_LIMIT) return new WorkspaceRelayError('QUOTA_EXCEEDED', STORAGE_LIMIT, { detail: storageLimitDetail(error) });
+    // 添付などの REST の口は、読むだけのワークスペースの断りを {error: {code: 'conflict', message: 'workspace_read_only'}} で返す
+    // （編集の重なりの CONFLICT にすると、再試行では通らないことが伝わらない）
+    if (error.status === 409 && error.message === 'workspace_read_only') return new WorkspaceRelayError('READ_ONLY', 'workspace_read_only');
     const named = error.body?.code;
     if (isFormulaError(named)) return new WorkspaceRelayError(named, String(error.body.message || named));
     if (typeof named === 'string' && passthrough.has(named)) {

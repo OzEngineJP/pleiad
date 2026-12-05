@@ -22,6 +22,7 @@ import { HOOK_AGENTS, HOOK_EVENTS, UNIFY_TARGETS, maskText } from './hooks-confi
 import { pathKey, containsPath, scanDirectory } from './context-settings.mjs';
 import { writeAtomic } from './atomic-file.mjs';
 import { t } from './i18n.mjs';
+import { acceptOwnerValueS1 } from './legacy-names.mjs';
 
 export const HOOKS_WRITE_FAILED = 'HOOKS_WRITE_FAILED';
 // 書き込みの失敗を、生の Node の誤り（EISDIR: illegal operation …）でなく利用者の言葉で返す（指示・Skills の表の context-agents.json と同じ決まり）
@@ -86,10 +87,11 @@ export function normalizeHook(value, previous = null, now = new Date()) {
 
 /** 担当 1 つ（既定・場所の上書き）を検査する。disabled は今の登録にある id だけ残す */
 export function normalizeOwner(value, ids = null) {
-  if (!record(value) || !OWNERS.includes(value.owner)) throw invalid('plyHooks.owner');
+  const owner = acceptOwnerValueS1(value?.owner);
+  if (!record(value) || !OWNERS.includes(owner)) throw invalid('plyHooks.owner');
   const list = value.disabled === undefined ? [] : value.disabled;
   if (!Array.isArray(list) || list.length > 500 || list.some(id => typeof id !== 'string' || !ID.test(id))) throw invalid('plyHooks.owner');
-  return { owner: value.owner, disabled: [...new Set(list.filter(id => !ids || ids.has(id)))].sort() };
+  return { owner, disabled: [...new Set(list.filter(id => !ids || ids.has(id)))].sort() };
 }
 
 /** 一番近い（深い）上書きを持つ場所 */

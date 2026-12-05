@@ -427,8 +427,8 @@
     "noticeRejection": "- {{command}}（{{reason}}）",
     "noticeLimit": "使用量の上限で止まりました。{{time}} に枠が戻ります。",
     "noticeLimitUnknown": "使用量の上限で止まりました。枠が戻る時刻は分かりません。",
-    "noticeLimitSwitched": "使用量の上限のため {{target}} に切り替えて続けています。",
-    "noticeAuthSwitched": "委譲先のログインが切れたため {{target}} に切り替えて続けています。",
+    "noticeLimitSwitched": "委譲した作業 {{title}}（{{taskId}}）の子が、使用量の上限のため {{target}} に切り替えて続けています。あなた自身の切り替えではありません。",
+    "noticeAuthSwitched": "委譲した作業 {{title}}（{{taskId}}）の子が、委譲先のログインが切れたため {{target}} に切り替えて続けています。あなた自身の切り替えではありません。",
     "continueAfterAuth": "委譲先のログインが切れて中断した作業を、引き継いだ会話と現在の作業状況を確認して続けてください。済んだ作業は繰り返さないでください。\n\n元の依頼\n{{task}}\n\n中断したターンの指示\n{{prompt}}",
     "continueAfterLimit": "使用量の上限で中断した作業を、引き継いだ会話と現在の作業状況を確認して続けてください。済んだ作業は繰り返さないでください。\n\n元の依頼\n{{task}}\n\n中断したターンの指示\n{{prompt}}",
     "retryNoticeLimit": "[Pleiad タスク再試行待ち通知 / {{taskId}}]\n{{title}} の子は使用量の上限に当たり、委譲先が再試行を待っています（{{when}}）。\n理由: {{message}}",
@@ -519,7 +519,9 @@
       "load_skill": "選んだ Skill に従う前に読み込む。スクリプトや参照はその Skill のディレクトリから見た相対パスで解決する。Skill は追加のツール権限を与えない。この会話で渡し済みの本文は、ファイルが変わっていなければ繰り返さない。全文が必要なら full: true を渡す。",
       "instructions_for_path": "子孫のディレクトリで作業する前、またはパス指定の rule に当たるファイルを扱う前に、そこに適用される AGENTS.md / CLAUDE.md / .claude/rules の指示を取得する。id にはファイル（推奨）かディレクトリの絶対パスを渡す。この会話で渡し済みの本文は、ファイルが変わっていなければ繰り返さない。全文が必要なら full: true を渡す。",
       "mcp_resources": "接続中の MCP サーバーのリソースを一覧にする、または読む。uri を省くと一覧、一覧にある URI を渡すとその中身を読む。",
-      "mcp_prompts": "再利用できる MCP のプロンプトを一覧にする、または取得する。name を省くと一覧、一覧にある name と任意の文字列の arguments を渡すと取得する。"
+      "mcp_prompts": "再利用できる MCP のプロンプトを一覧にする、または取得する。name を省くと一覧、一覧にある name と任意の文字列の arguments を渡すと取得する。",
+      "mcp_search": "外部 MCP のツールを名前・サーバー・説明で検索し、入力スキーマ（inputSchema）を返す。省略すると対象サーバーと一覧の概要を返す。",
+      "mcp_call": "mcp_search で見つけた外部 MCP のツールを実行する。tool（m_...）または server と name、および arguments を渡す。"
     },
     "prompt": {
       "descendants": "子孫のディレクトリにあるファイルを読む・編集する前に、その絶対パスで pleiad_context の instructions_for_path ツールを呼ぶこと。返された指示は、示された適用範囲の中でだけ適用する。",
@@ -527,6 +529,7 @@
       "scopedLine": "- {{paths}}（{{base}} から見た相対パス）",
       "skills": "使える Skills（Skill に従う前に、pleiad_context の load_skill を id を付けて呼ぶ。関係するときだけ読み込む）:\n{{catalog}}",
       "externalMcp": "Pleiad に登録した外部 MCP のツールは pleiad_context の一覧に m_ で始まる名前で出ます。説明の先頭の [サーバー名 / ツール名] が元の名前です。",
+      "externalMcpDeferred": "外部 MCP のツールが上限を超えるため、{{deferred}} 件は一覧に出していません（対象サーバー: {{servers}}）。一覧に無い外部 MCP のツールは pleiad_context の mcp_search で名前・サーバー・説明から探し（入力スキーマも返ります）、mcp_call で実行してください。",
       "skillLine": "- {{name}}: {{description}}（id: {{id}}、ディレクトリ: {{dir}}）",
       "none": "（なし）"
     },
@@ -539,7 +542,11 @@
       "unknownTool": "不明なコンテキストのツールです",
       "callFailed": "コンテキストの読み込みまたは MCP 呼び出しに失敗しました。設定・ファイルの変更と接続先を確認してください。",
       "mcpDeclined": "MCP のツール呼び出しは断られました。",
-      "mcpRestarted": "この MCP サーバーは Pleiad の更新で起こし直したので、前の呼び出しで作った状態は残っていません。"
+      "mcpRestarted": "この MCP サーバーは Pleiad の更新で起こし直したので、前の呼び出しで作った状態は残っていません。",
+      "invalidSearchArgs": "mcp_search の引数が不正です。query（文字列）・server（文字列）・limit（1〜25 の整数）だけを指定できます。",
+      "invalidCallArgs": "mcp_call の引数が不正です。tool（m_...）または server と name、および任意の arguments（オブジェクト）を指定してください。",
+      "ambiguousMcpTool": "同名の外部 MCP ツール「{{name}}」が複数のサーバーにあります（{{servers}}）。server または mcp_search の tool（m_...）を指定してください。",
+      "unknownMcpTool": "外部 MCP ツール「{{tool}}」が見つかりません。mcp_search で利用可能なツールを確認してください。"
     }
   },
   "relay": {
@@ -897,8 +904,9 @@
       }
     },
     "workspace": {
-      "fields": {"action":"ワークスペースの操作とその引数。","workspaceId":"組織の ID または personal。省略すると会話のワークスペースを使います。","sessionId":"会話の ID。エージェントは現在の会話を使います。","query":"タイトルに含まれる文字。","limit":"返す件数の上限。","pageId":"workspace.search が返すページの ID。","databaseId":"workspace.search が返すデータベースの ID。","baseVersion":"workspace.readPage が返した版。","blockId":"workspace.readPage が返したブロックの ID。文章を置き換えるときに必須。Markdown の追加では省きます。","change":"行う変更。appendMarkdown はページの末尾に Markdown をブロックとして足します（段落・見出し 1〜3・箇条書き・番号付き・チェック項目・引用・コード・表・区切り線。画像とファイルは不可）。replaceText は 1 つのブロックの文章を置き換えます。","requestId":"呼び出し側で生成した UUID。同じ変更の再試行に限って再利用できます。","viewId":"保存済みビューの ID。省略できます。","filters":"すべての条件を満たす行を返します。項目の ID と型は workspace.queryDatabase で確認できます。","sorts":"優先順に並べた整列条件。","offset":"前回の検索が返した開始位置。","title":"タスクのタイトル。","values":"項目 ID と値の組。workspace.queryDatabase が示す型を使います。"},
+      "fields": {"action":"ワークスペースの操作とその引数。","workspaceId":"組織の ID または personal。省略すると会話のワークスペースを使います。","sessionId":"会話の ID。エージェントは現在の会話を使います。","query":"タイトルに含まれる文字。","limit":"返す件数の上限。","pageId":"workspace.search が返すページの ID。","databaseId":"workspace.search が返すデータベースの ID。","baseVersion":"workspace.readPage が返した版。","blockId":"workspace.readPage が返したブロックの ID。文章を置き換えるときに必須。Markdown の追加では省きます。","change":"行う変更。appendMarkdown はページの末尾に Markdown をブロックとして足します（段落・見出し 1〜3・箇条書き・番号付き・チェック項目・引用・コード・表・区切り線。画像とファイルは不可）。replaceText は 1 つのブロックの文章を置き換えます。","requestId":"呼び出し側で生成した UUID。同じ変更の再試行に限って再利用できます。","viewId":"保存済みビューの ID。省略できます。","filters":"すべての条件を満たす行を返します。項目の ID と型は workspace.queryDatabase で確認できます。","sorts":"優先順に並べた整列条件。","offset":"前回の検索が返した開始位置。","title":"タスクのタイトル。","values":"項目 ID と値の組。workspace.queryDatabase が示す型を使います。","place":"ページの置き場所。pc はこの PC、plus は Pleiad Plus。省くと、そのページがある場所を使います（新しいページは既定の置き場所）。pc は個人の会話でだけ使えます。","pageIds":"移すページの ID。子ページ、データベースの行、添付も一緒に移ります。","to":"移し先。pc はこの PC、plus は Pleiad Plus の個人のワークスペース。"},
       "listWorkspaces": { "summary": "この会話から使えるワークスペースと既定の選択先を返します。" },
+      "movePages": { "summary": "個人のワークスペースのページを、この PC と Pleiad Plus の間で移します。同じ requestId で呼び直すと、途中で止まった移動を最後まで進めます。コメントは移りません。" },
       "get": { "summary": "ページツリー、本文のブロック、添付、コメント、共有設定、データベースの定義・ビュー・行を読みます。" },
       "edit": { "summary": "画面と同じ編集処理で、ページ、ブロック、添付、共有、コメント、データベースの定義・ビュー・行を変更します。" },
       "search": { "summary": "指定したワークスペースでタイトルからページを探します。" },
@@ -1462,23 +1470,37 @@
     },
     "settings": {
       "list": {
-        "summary": "設定の一覧（キー・説明・危険度・読むだけか）を返す。",
-        "prefix": "キーの先頭で絞る（例: compaction.）。"
+        "summary": "設定の一覧（キー・説明・危険度・読むだけか・置ける範囲・今の値と出どころ）を返す。",
+        "prefix": "キーの先頭で絞る（例: compaction.）。",
+        "scope": "この範囲（account・host・folder）で見た値を返し、その範囲に置ける設定だけに絞る。省くとこの PC で効いている値。",
+        "folder": "scope が folder のときのフォルダー（絶対パス。worktree やサブフォルダーは本体のリポジトリにまとめる）。"
       },
       "get": {
-        "summary": "設定の現在値・既定値・危険度を返す。キーは settings.list、値の形は settings.schema。",
-        "key": "設定のキー。"
+        "summary": "設定の値と出どころ・既定値・危険度を返す。キーは settings.list、値の形は settings.schema。",
+        "key": "設定のキー。",
+        "scope": "この範囲（account・host・folder）で見た値を返す。省くとこの PC で効いている値。",
+        "folder": "scope が folder のときのフォルダー（絶対パス）。"
       },
       "schema": {
         "summary": "設定の値の JSON Schema と既定値を返す。key を省くと全部。",
         "key": "設定のキー。省くと全部。"
       },
       "set": {
-        "summary": "設定を変える（キーは settings.list、値の形は settings.schema）。オブジェクトは変える項目だけでよい。",
+        "summary": "設定を変える（キーは settings.list、値の形は settings.schema。範囲は call_op で）。オブジェクトは変える項目だけでよい。",
         "key": "設定のキー。",
         "value": "新しい値（null で既定に戻る設定もある）。",
         "reason": "変える理由（承認カードと記録に出る）。",
-        "backend": "model・effort・mode をエージェントごとに覚えるときの id。"
+        "backend": "model・effort・mode をエージェントごとに覚えるときの id。",
+        "scope": "書く範囲（account: どの PC でも・host: この PC・folder: そのフォルダー）。省くとこの PC（アカウントにしか置けない設定はアカウント）。置ける範囲は settings.get の scopes。",
+        "folder": "scope が folder のときのフォルダー（絶対パス）。"
+      },
+      "reset": {
+        "summary": "1 つの範囲に置いた設定の値を消し、広い範囲の値（無ければ既定）に戻す。危険度はその設定の settings.set と同じ。",
+        "key": "設定のキー（settings.get の resettable が true のもの）。",
+        "scope": "消す範囲（account・host・folder）。省くとこの PC（アカウントにしか置けない設定はアカウント）。",
+        "folder": "scope が folder のときのフォルダー（絶対パス）。",
+        "backend": "model・effort・mode・account のエージェントごとの値を消すときの id。省くとその範囲の既定のエージェント。",
+        "reason": "戻す理由（承認カードと記録に出る）。"
       }
     },
     "delegation": {
@@ -2320,7 +2342,11 @@
     "effort": "新しい会話の既定の思考の深さ。",
     "mode": "承認モードの既定（人間だけが変える）。",
     "claudeAccount": "既定の Claude の接続先（登録したアカウントの id。トークンは持たない。人間だけが変える）。",
-    "repoDefaults": "送信時に覚えたリポジトリごとの既定（読み取り専用）。",
+    "repoDefaults": "フォルダーごとに人が選んだ既定（エージェント・モデル・思考の深さ・承認モード・worktree）を、フォルダーをキーにまとめたもの（読み取り専用。変えるのは settings.set の scope: folder）。",
+    "worktree": "そのフォルダーの新しい会話を git の worktree で始めるか（true / false。フォルダーの範囲だけ。null で既定に戻す）。",
+    "notify": {
+      "events": "この PC に通知を出す出来事（done: 完了・reply: 返事が要る・failed: 失敗。true / false）。渡した項目だけを重ねる。アカウントの範囲。"
+    },
     "compaction": {
       "auto": "自動圧縮の設定（有効・閾値のトークン数・エージェントごとの放置の分数）。delegatedHeadroom は委譲した Claude の子の空きで、子の文脈が固定の部分（最初のリクエストの大きさ）＋ このトークン数を超えると圧縮する（0 でオフ、それ以外は 30000〜1000000）。"
     },

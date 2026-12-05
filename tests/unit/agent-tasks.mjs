@@ -45,7 +45,7 @@ export default async function(t) {
     await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }));
     const tools = (await client.listTools()).tools;
     const names = tools.map(t => t.name);
-    t.ok('SDK クライアントから7ツールが見え、native 名と重ならない', names.length === 7 && names.every(n => n.startsWith('ply_')) && !names.includes('spawn_agent'));
+    t.ok('SDK クライアントから7ツールが見え、native 名と重ならない', names.length === 7 && names.every(n => n.startsWith('pleiad_')) && !names.includes('spawn_agent'));
     const usageTool = tools.find(t => t.name === 'pleiad_usage');
     t.ok('pleiad_usage は backend を任意の文字列で受ける', usageTool?.inputSchema?.properties?.backend?.type === 'string' && usageTool.inputSchema.required.length === 0);
     t.ok('pleiad_usage は読み取り・計画モードの制限に掛けない', !DELEGATING_TOOLS.includes('pleiad_usage') && DELEGATING_TOOLS.includes('pleiad_delegate'));

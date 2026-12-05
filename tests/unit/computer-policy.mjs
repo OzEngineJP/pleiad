@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { decideApp, autoGrantKind, normalizeComputerUse, isUnattendedMode } from '../../core/computer-use/policy.mjs';
 import { isForbiddenApp, isHighRiskApp } from '../../core/computer-use/apps.mjs';
-import { computerMarker, computerDisplay, computerToolInput } from '../../core/computer-use/display.mjs';
+import { computerMarker, computerDisplay, computerToolInput, MARKER_PREFIX } from '../../core/computer-use/display.mjs';
 import { fitScale, toPhysical, toImage, regionToPhysical, displayAt } from '../../core/computer-use/coords.mjs';
 import { createShots, SHOT_ID } from '../../core/computer-use/shots.mjs';
 import { FAKE_APPS } from '../../core/computer-use/driver.mjs';
@@ -83,7 +83,7 @@ export default async function(t) {
 
   // ---- 印の行
   const line = computerMarker({ tool: 'left_click', state: 'ok', title: '保存を押す', app: 'メモ帳', display: 1, grant: undefined, reason: undefined });
-  t.ok('印の行は [pleiad_computer] の後ろに 1 行の JSON（v は 1。undefined の項目は入れない）', line.startsWith('[pleiad_computer] {"v":1,') && !line.includes('\n') && !line.includes('grant') && JSON.parse(line.slice(15)).title === '保存を押す');
+  t.ok('印の行は [pleiad_computer] の後ろに 1 行の JSON（v は 1。undefined の項目は入れない）', line.startsWith('[pleiad_computer] {"v":1,') && !line.includes('\n') && !line.includes('grant') && JSON.parse(line.slice(MARKER_PREFIX.length)).title === '保存を押す');
   const shot = 'a'.repeat(32);
   const shown = computerDisplay(`ディスプレイ 1・1460×821\n${computerMarker({ tool: 'screenshot', state: 'ok', title: '確かめる', shot, w: 1460, h: 821, display: 1 })}`);
   t.ok('computerDisplay: 本文は印の行を除き、images は /computer-shot/<id>.jpg、computer は v を除いた印',

@@ -156,6 +156,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
       incompatibleDialog: () => async () => 'later',
     },
     'electron-updater': { autoUpdater },
+    '../core/legacy-names.mjs': { adoptLegacyEnv: () => [], legacyBootEnv: env => env },
   };
   const require = id => {
     if (id === 'electron') return electron;

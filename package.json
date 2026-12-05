@@ -2,7 +2,7 @@
   "name": "agent-host",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.48.0",
+  "version": "0.49.0-beta.1",
   "type": "module",
   "engines": {
     "node": ">=22.16.0"
@@ -25,6 +25,7 @@
     "lint:decisions": "node scripts/lint-decisions.mjs",
     "lint:magic": "node tests/lint-magic-numbers.mjs",
     "test:safe-storage": "electron tests/desktop/safe-storage-smoke.cjs",
+    "test:identity-move": "node tests/desktop/identity-move.cjs",
     "predesktop": "npm run build:web",
     "desktop": "electron .",
     "desktop:pack": "electron-builder --dir",

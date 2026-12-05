@@ -6,9 +6,18 @@ import { t } from "./i18n.mjs";
 import { loadReactEntry } from "./react-entry.mjs";
 
 export const COMPUTER_PREFIX = "mcp__pleiad_computer__";
-/** pleiad_computer のツールか（Claude・Codex・agy のどれも、正規化でこの名前にそろう） */
-export const isComputerTool = (name) => String(name ?? "").startsWith(COMPUTER_PREFIX);
-export const computerToolName = (name) => String(name ?? "").slice(COMPUTER_PREFIX.length);
+const LEGACY_COMPUTER_PREFIX = "mcp__ply_computer__"; // legacy-name-ok
+/** pleiad_computer のツールか（Claude・Codex・agy のどれも、正規化でこの名前にそろう。古い履歴の旧名も受ける） */
+export const isComputerTool = (name) => {
+  const s = String(name ?? "");
+  return s.startsWith(COMPUTER_PREFIX) || s.startsWith(LEGACY_COMPUTER_PREFIX);
+};
+export const computerToolName = (name) => {
+  const s = String(name ?? "");
+  if (s.startsWith(COMPUTER_PREFIX)) return s.slice(COMPUTER_PREFIX.length);
+  if (s.startsWith(LEGACY_COMPUTER_PREFIX)) return s.slice(LEGACY_COMPUTER_PREFIX.length);
+  return s;
+};
 
 // ---------------------------------------------------------------- 数え方（DOM に触れない）
 

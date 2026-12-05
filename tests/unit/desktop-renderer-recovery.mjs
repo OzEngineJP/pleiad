@@ -273,6 +273,7 @@ function runMainForRecovery({
     },
     './worker-messages.cjs': workerMessages,
     './server-restart.cjs': { createServerRestarter: () => ({ restart: async () => ({ ok: false }) }) },
+    '../core/legacy-names.mjs': { adoptLegacyEnv: () => [], legacyBootEnv: env => env },
   };
 
   const fsMock = {

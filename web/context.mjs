@@ -149,11 +149,12 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
  *   openDelegation?: (() => void) | null,
  *   getPrefs?: () => object,
  *   openClaudeAccount?: ((options: any) => void) | null,
+ *   onLegacyPlyRefs?: ((refs: Array<{ path: string, names: string[] }>) => void) | null,
  *   isActive?: () => boolean,
  * }} options
  */
 export function mountContextSettings({ panel, request: send, subscribe, showMenu, recentPlaces = () => [], backends = () => [],
-  openDelegation = null, getPrefs = () => ({}), openClaudeAccount = null, isActive = () => panel.isConnected }) {
+  openDelegation = null, getPrefs = () => ({}), openClaudeAccount = null, onLegacyPlyRefs = null, isActive = () => panel.isConnected }) {
   let disposed = false;
   let openVersion = 0;
   const timers = new Map();
@@ -1489,6 +1490,7 @@ export function mountContextSettings({ panel, request: send, subscribe, showMenu
       ]);
       if (ticket !== scanTicket) return;
       scan = found; ply = list; agents = native;
+      onLegacyPlyRefs?.(Array.isArray(found?.legacyPlyRefs) ? found.legacyPlyRefs : []);
       rememberAgentNames(grid?.labels); rememberAgentNames(instGrid?.labels); rememberAgentNames(skillGrid?.labels);
       if (grid) { matrix = grid; pollConnectors(); }
       if (Array.isArray(instGrid?.rows) && docInstTicket === docTickets.instruction) docMatrices.instruction = instGrid;

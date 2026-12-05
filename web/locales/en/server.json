@@ -216,7 +216,10 @@
     "accountNotRegistered": "The selected connection is not registered.",
     "unknownPref": "Unknown setting: {{key}}",
     "unknownMode": "Unknown approval mode: {{value}}",
-    "unknownModel": "Unknown model: {{value}}"
+    "unknownModel": "Unknown model: {{value}}",
+    "scopeAccount": "Scope: account (also applies on your other PCs)",
+    "scopeFolder": "Scope: folder {{folder}}",
+    "folderLimitReached": "Folder settings are limited to {{limit}} folders. To set a new folder, first remove the settings of another folder."
   },
   "send": {
     "messageIdRequired": "A message ID is required.",
@@ -1223,6 +1226,10 @@
     "migrated": "Migrated the saved data to the new format (SQLite). A copy from before the migration is in {{backup}}.",
     "devinCandidatesRemoved": "Removed {{count}} Devin candidate(s) from the delegation auto-selection tiers (Devin model names now follow the CLI choices; choose again from the new list).",
     "devinCandidatesFailed": "Could not remove the Devin candidates from the delegation auto-selection tiers. Will retry at the next start:",
+    "settingScopesMigrated": "Saved the settings by scope (account: {{account}}, this PC: {{host}}, folders: {{folders}}). The values in effect are unchanged.",
+    "settingScopesImported": "Imported the settings changed by an earlier version as settings for this PC.",
+    "settingScopesFailed": "Could not save the settings by scope. Starting with the current settings; will retry at the next start:",
+    "jsonBrokenMoved": "{{file}} was broken and could not be read, so it was moved to {{backup}} in the same folder and a new one was written.",
     "locked": "This data folder is in use by another Pleiad process (PID {{pid}}). Opening the same data folder from two processes can corrupt records (for example, a deleted conversation coming back as a fragment), so this process will not start. Quit the other one and start again (folder: {{dir}}).",
     "dbInvalid": "The database (pleiad.db) cannot be used ({{reason}}). Starting with an empty database would lose records, so this process will not start. The data was not changed. Check the data folder and the pre-migration copy."
   },

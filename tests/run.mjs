@@ -28,6 +28,7 @@ const ROOT = path.resolve(TESTS, "..");
 // 登録した suite（tests/ からの相対）。ファイルの `export const name` が名前。web/render.mjs はブラウザ前提なので、
 // 読み込む**前**に DOM を差し替える（runner が読み込みの直前に installDomStub する）。
 const SUITES = [
+  './unit/legacy-names.mjs',
   './unit/usage-reset.mjs',
   // Pleiad Plus（core/plus/）: セッション（ログイン・保管・更新・状態。偽の Plus だけと話す）と ID トークンの検証
   './unit/plus-session.mjs',
@@ -567,6 +568,8 @@ const SUITES = [
   './unit/context-lazy.mjs',
   // 外部 MCP の中継の本文の上限: 読む間だけ効き、長い起動・ツールの答えを切らない
   './unit/context-bridge-timeouts.mjs',
+  // 外部 MCP のツール宣言予算・優先度選択・汎用ツール（mcp_search・mcp_call）
+  './unit/context-mcp-overflow.mjs',
   // 保持役の MCP の口（core/context-mcp-held.mjs）の閉じ方: 止める・記録を捨てる・手を離す
   './unit/context-mcp-held.mjs',
   // 起動で拾った MCP の子を、付けてから止める（本物の保持役と使い捨ての子。付けずに kill すると保持役が捨てて残り続けた）
@@ -584,6 +587,8 @@ const SUITES = [
   './unit/mcp-oauth.mjs',
   './unit/mcp-oauth-more.mjs',
   './unit/mcp-registry-more.mjs',
+  // userData の移動の手順（desktop/identity-move.cjs。#134 の S0。まだ main.cjs には配線していない）
+  './unit/identity-move.mjs',
   // MCP のツール名の長さ（バックエンドが見る名前は 64 字まで。ply_ → pleiad_ の付け替え後も）
   './unit/mcp-tool-name-length.mjs',
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する
@@ -612,6 +617,7 @@ const SUITES = [
   './unit/login-item-server.mjs',
   './unit/login-item-ui.mjs',
   './unit/message-queue.mjs',
+  './unit/server-shell-end-resting.mjs',
   // 送り終わった outbox は刈らない: 古い項目でも returned・undelivered・同じ ID の再試行が見つかる
   './unit/outbox-keep.mjs',
   './unit/message-steer.mjs',
@@ -806,6 +812,8 @@ const SUITES = [
   // 形式 1（記録ごとの JSON）→ 2（SQLite）の移行: 成功・失敗しても元が残る・2 回目は移行しない・整形済み/compact
   './unit/schema-migration.mjs',
   './unit/prefs-migrations.mjs',
+  // 設定の範囲: 一度きりの移行で効いている値が変わらない（乱数の全数）・版を戻した差分はこの PC へ・優先順位と出どころ・ops の scope
+  './unit/settings-scope.mjs',
   // データ置き場のプロセス単位の排他: 生きている別プロセスがあれば止める・古いロックは取り直す・消した会話を更新で戻さない
   './unit/data-lock.mjs',
   // どの公開関数も、DB に書けなければ例外を返し、メモリは書く前のまま
@@ -853,6 +861,8 @@ const SUITES = [
   './unit/node-pty-mode.mjs',
   // 実機の確認（scripts/zero-downtime/stage1-7/）の試験用のインストール版が、利用者のインストール版と重ならない
   './unit/zdtest-isolation.mjs',
+  // Windows で内部名を変えた版から戻したとき、新 GUID の版を片付ける処理（build/installer.nsh）の静的な守り。動きは CI の revert/run.mjs
+  './unit/windows-revert-installer.mjs',
   // デスクトップ版の端末（リモートの窓）: 窓ごとの信頼・preload の出し分け・バッジ。Electron は起こさない
   './unit/desktop-remote.mjs',
   // renderer 落ちからの復帰・連続クラッシュ打ち切り・desktop.log・ローカル crashDumps の上限（Electron は起こさない）
@@ -1353,6 +1363,8 @@ const SUITES = [
   // 会話の ToDo: 保存・操作・会話の削除で消える・形式 3 → 4 の移行
   './unit/session-todos.mjs',
   './unit/workspace-data.mjs',
+  // この PC のページ: サインインなしの個人のワークスペース・AI の読み書き・組織の会話での拒否・Plus との移動（途中の失敗・やり直し・読むだけ）
+  './unit/workspace-local-pages.mjs',
   // デスクトップ版のページ・データベース: ホストの中継で Plus を読み書きする（作成・編集・削除と元に戻す・DB の行・誤りの形・ログアウト）
   './unit/plus-workspace-pages.mjs',
   // ブラウザー版のページ・データベース: Plus のセッション + CSRF で読み書きする（組み立てはデスクトップの中継と共有）

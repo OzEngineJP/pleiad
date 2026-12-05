@@ -21,6 +21,7 @@
 // 受け取った JSON-RPC をそのまま Pleiad へ POST し、返事を stdout へ書く。env が無ければ（利用者が手で
 // このエージェントを選んだなど）ツールを持たない MCP として振る舞う。
 import readline from 'node:readline';
+import { resolveLegacyToolName } from './legacy-names.mjs';
 
 // computer-delivery.mjs の AGY_TOOL_PREFIX と同じ（中継は正常系で i18n を含め他モジュールを読み込まずに軽く起こす）
 const TOOL_PREFIX = 'pleiad_computer_';
@@ -68,10 +69,11 @@ async function agentT(lng, key, vars) {
 /** pleiad_computer の名前の付け外し。tools/list の名前に付け、tools/call の名前から外す */
 const PREFIXES = { computer: TOOL_PREFIX, control: CONTROL_PREFIX };
 function outgoing(up, message) {
+  if (message.method !== 'tools/call' || typeof message.params?.name !== 'string') return message;
+  const resolved = resolveLegacyToolName(message.params.name);
   const prefix = PREFIXES[up.kind];
-  if (!prefix || message.method !== 'tools/call' || typeof message.params?.name !== 'string') return message;
-  const name = message.params.name.startsWith(prefix) ? message.params.name.slice(prefix.length) : message.params.name;
-  return { ...message, params: { ...message.params, name } };
+  const name = prefix && resolved.startsWith(prefix) ? resolved.slice(prefix.length) : resolved;
+  return name === message.params.name ? message : { ...message, params: { ...message.params, name } };
 }
 function incoming(up, method, body) {
   const prefix = PREFIXES[up.kind];
@@ -135,7 +137,7 @@ async function initializeBundled(message) {
 /** 束ねた中継で、この要求を受け持つ接続先。tools/call は名前で、それ以外（resources・prompts）は context */
 function target(message) {
   if (message.method !== 'tools/call') return find('context') ?? null;
-  const name = message.params?.name;
+  const name = resolveLegacyToolName(message.params?.name);
   if (typeof name === 'string' && name.startsWith(TOOL_PREFIX) && find('computer')) return find('computer');
   if (typeof name === 'string' && name.startsWith(CONTROL_PREFIX) && find('control')) return find('control');
   if (BROWSER_TOOLS.has(name) && find('browser')) return find('browser');

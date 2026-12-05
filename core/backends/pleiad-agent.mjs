@@ -573,10 +573,12 @@ export const backend = {
     return result.aborted ? null : result.text;
   },
   // 選べるのは 3 つ。キーは CLI のモード名のまま。外した auto・acceptEdits・readonly の会話は aliases で近いものへ寄せる（core/modes.mjs の knownMode）。
-  // クラウドのホスト（Pleiad が管理するホスト）では全部許可から始める。PC のホストは毎回確認のまま（ホストの設定を緩めない）
+  // 何も選んでいない会話は、ほかのエージェントと同じく全部許可（bypass）から始める（web/mode-defaults.mjs の defaultModeOf が、
+  // 印が無ければ範囲が全部で聞かないモードを選ぶ）。印（isDefault）は前の版と同じくクラウドのホストの bypass にだけ付ける。
+  // 前の版の既定（印 → default → 先頭。PC のホストは毎回確認）は、一度きりの移行が今までの利用者に書き残す（core/prefs-migrations.mjs）
   modes: () => ({
     default: { label: t('pleiadAgent.modes.ask'), short: t('pleiadAgent.modes.askShort'), note: t('pleiadAgent.modes.askNote'),
-      scope: 'workspace', autonomy: 'ask', enforced: false, aliases: ['auto', 'acceptEdits'], ...(managedBackendIds ? {} : { isDefault: true }) },
+      scope: 'workspace', autonomy: 'ask', enforced: false, aliases: ['auto', 'acceptEdits'] },
     plan: { label: t('pleiadAgent.modes.readOnly'), short: t('pleiadAgent.modes.readOnlyShort'), note: t('pleiadAgent.modes.readOnlyNote'),
       scope: 'readonly', autonomy: 'ask', enforced: true, aliases: ['readonly'] },
     bypass: { label: t('pleiadAgent.modes.allowAll'), short: t('pleiadAgent.modes.allowAllShort'), note: t('pleiadAgent.modes.allowAllNote'),

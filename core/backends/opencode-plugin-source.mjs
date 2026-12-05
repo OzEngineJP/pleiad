@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 
 const SECRET = process.env.PLEIAD_OPENCODE_SECRET ?? '';
 const ACCOUNT = process.env.PLEIAD_OPENCODE_ACCOUNT ?? 'login';
-const PLY_INSTRUCTIONS=process.env.PLEIAD_OPENCODE_INSTRUCTION_OWNER==='ply';
+const PLY_INSTRUCTIONS=process.env.PLEIAD_OPENCODE_INSTRUCTION_OWNER==='ply'||process.env.PLEIAD_OPENCODE_INSTRUCTION_OWNER==='pleiad';
 function omitSynthetic(value,texts) {
   if(typeof value==='string') {
     for(const text of texts)value=value.replaceAll('[Synthetic context]: '+text,'');

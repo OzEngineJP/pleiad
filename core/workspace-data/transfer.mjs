@@ -373,8 +373,11 @@ export function workspaceTransfer(service) {
       for (const row of rows.values()) {
         const definition = databases.get(row.databaseId);
         const relationIds = new Set(definition.properties.filter(property => property.kind === 'relation').map(property => property.id));
+        const fileIds = new Set(definition.properties.filter(property => property.kind === 'file').map(property => property.id));
+        // A file cell follows its attachments to their new ids (a file that did not come along is left out)
         const cells = Object.fromEntries(Object.entries(row.cells).map(([id, value]) =>
-          [id, relationIds.has(id) && Array.isArray(value) ? value.filter(target => !outside.has(target)).map(target => mapped(pageIds, target)) : value]));
+          [id, relationIds.has(id) && Array.isArray(value) ? value.filter(target => !outside.has(target)).map(target => mapped(pageIds, target))
+            : fileIds.has(id) && Array.isArray(value) ? value.filter(target => attachmentIds.has(target)).map(target => attachmentIds.get(target)) : value]));
         store.importCells(pageIds.get(row.id), cells);
       }
       for (const item of bundle.attachments) store.putAttachment({ ...item, id: attachmentIds.get(item.id), pageId: pageIds.get(item.pageId) });

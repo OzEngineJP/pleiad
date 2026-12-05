@@ -31,8 +31,11 @@
 //     → そのファイルは Pleiad が探索して発言の前に足して渡す（core/backends/antigravity.mjs。issue #107）
 //   - agy 1.5.23 は MCP のツールを、説明と引数の定義（inputSchema の JSON）の大きさが小さい順に、全部のサーバーを
 //     合わせて約 57〜59 KB まで宣言し、残りは直接のツールにも遅延の一覧にも出さずに落とす（制限の有無によらない。
-//     サーバーを分けても枠は共有。2026-12-04 に gateway を偽装して実測）。外部 MCP が多いと、説明の長い pleiad_delegate（約 6 KB）が最初に落ちる
-//     → 中継の pleiad_agents は説明を短くした口（core/agent-bridge.mjs の briefUrl）につなぎ、詳しい使い方（delegateGuide）は発言の前に足す
+//     サーバーを分けても枠は共有。2026-12-04 に gateway を偽装して実測）。外部 MCP が多いと、説明の長い pleiad_delegate（約 6 KB）や
+//     大きい外部 MCP ツールが落ちる
+//     → 中継の pleiad_agents は説明を短くした口（core/agent-bridge.mjs の briefUrl）につなぎ、詳しい使い方（delegateGuide）は発言の前に足す。
+//       外部 MCP は全 AI 共通で pleiad_context 側が直接公開の予算・優先度（core/context-mcp-tools.mjs）に収め、入りきらない分は小さな汎用ツール
+//       2 つ（mcp_search・mcp_call）で到達させる
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -113,7 +116,7 @@ export function relayMcpServers({ env = {}, contextEnabled = false, agentsEnable
   const kinds = [contextEnabled && 'context', agentsEnabled && 'agents', computerEnabled && 'computer', browserEnabled && 'browser', controlEnabled && 'control'].filter(Boolean);
   if (!kinds.length) return [];
   const pairs = Object.entries({ ...env, ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }).map(([name, value]) => ({ name, value: String(value) }));
-  return [{ name: `ply_${kinds[0]}`, command: execPath, args: [RELAY, ...kinds.map(kind => `--${kind}`)], env: pairs }];
+  return [{ name: `pleiad_${kinds[0]}`, command: execPath, args: [RELAY, ...kinds.map(kind => `--${kind}`)], env: pairs }];
 }
 
 /** 制限した会話（ネイティブの Skills・MCP を止める）か。このときだけ agent 定義（--agent pleiad-context）を使う */
@@ -185,7 +188,7 @@ export async function prepareAgent({ owners, prompt, cwd, url, authorization, lo
     ...(agents?.url ? { PLEIAD_MCP_RELAY_AGENTS_URL: agents.url, PLEIAD_MCP_RELAY_AGENTS_AUTHORIZATION: agents.authorization } : {}),
     ...(computer?.url ? { PLEIAD_MCP_RELAY_COMPUTER_URL: computer.url, PLEIAD_MCP_RELAY_COMPUTER_AUTHORIZATION: computer.authorization } : {}),
     ...(browser?.url ? { PLEIAD_MCP_RELAY_BROWSER_URL: browser.url, PLEIAD_MCP_RELAY_BROWSER_AUTHORIZATION: browser.authorization } : {}),
-    // PLY_CONTROL_* は中継の接続先（MCP の URL）。PLEIAD_CONTROL_* は会話のシェルの pleiad CLI を同じ会話に束縛する接続情報
+    // PLEIAD_MCP_RELAY_CONTROL_* は中継の接続先（MCP の URL）。PLEIAD_CONTROL_* は会話のシェルの pleiad CLI を同じ会話に束縛する接続情報
     ...(control?.url ? { PLEIAD_MCP_RELAY_CONTROL_URL: control.url, PLEIAD_MCP_RELAY_CONTROL_AUTHORIZATION: control.authorization, ...control.env } : {}),
     // PLEIAD_MCP_RELAY_CONTEXT_LOCALE は中継が agy へ返すエラーの言語（会話の言語。core/agy-context-relay.mjs）
     ...(locale ? { PLEIAD_MCP_RELAY_CONTEXT_LOCALE: locale } : {}),

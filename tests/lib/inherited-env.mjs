@@ -26,12 +26,19 @@ export const SCRUBBED_PREFIXES = ['AGENT_HOST_', 'PLEIAD_', 'PLY_', 'AGENT_BROWS
  * - PLEIAD_TEST_*: テストの走らせ手が自分の worker へ渡す印（PLEIAD_TEST_GUARD_HOME・PLEIAD_TEST_WORKER_TAG）
  */
 export const KEPT_ENV = new Set([
-  'AGENT_HOST_DATA', 'PLEIAD_DATA', 'PLEIAD_LOCALE',
+  'PLEIAD_DATA', 'PLEIAD_DATA', 'PLEIAD_LOCALE',
   'PLEIAD_CLAUDE_BIN', 'PLEIAD_CODEX_BIN', 'PLEIAD_AGY_BIN', 'PLEIAD_GIT_BIN',
   'PLEIAD_TASK_SILENCE_MINUTES', 'PLEIAD_TASK_COMMAND_MINUTES',
   'PLEIAD_CHROME_USER_DATA',
+  // S1/S2: 旧名で渡されたテスト実行用の変数も残す
+  'AGENT_HOST_DATA', 'AGENT_HOST_LOCALE', // legacy-name-ok
+  'AGENT_HOST_CLAUDE_BIN', 'AGENT_HOST_CODEX_BIN', 'AGENT_HOST_AGY_BIN', 'AGENT_HOST_GIT_BIN', // legacy-name-ok
+  'AGENT_HOST_TASK_SILENCE_MINUTES', 'AGENT_HOST_TASK_COMMAND_MINUTES', // legacy-name-ok
+  'AGENT_HOST_CHROME_USER_DATA', // legacy-name-ok
 ]);
 const KEPT_PREFIXES = ['PLEIAD_TEST_'];
+/** 会話のシェル・中継・保持役へ Pleiad が差し込む変数。serverBaseEnv でテストサーバーに継がない */
+const SERVER_SCRUBBED_PREFIXES = ['PLEIAD_CLI_', 'PLEIAD_CONTROL_', 'PLEIAD_MCP_RELAY_', 'PLEIAD_OPENCODE_', 'PLEIAD_LINK_', 'PLY_', 'AGENT_BROWSER_', 'AGY_CLI_', 'ANTIGRAVITY_']; // legacy-name-ok
 
 /** この名前は、実行元から継いだものとして外すか（Windows は変数名の大小を区別しないので、大文字にそろえて見る） */
 export function isInheritedEnvName(name) {
@@ -49,14 +56,17 @@ export function scrubInheritedEnv(env = process.env) {
 
 /**
  * テストのサーバーの env の元（tests/lib/server.mjs）。env の写しから、main が起動の時にだけ渡す変数（core/boot-env.mjs）と、
- * Pleiad が会話のシェルへ渡す変数（PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLY_*・AGENT_BROWSER_*。PLEIAD_TEST_* は残す）を除く。
+ * Pleiad が会話のシェル・中継へ渡す変数（PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLEIAD_MCP_RELAY_*（利用者が付ける PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET とは別）・PLY_*・AGENT_BROWSER_*。PLEIAD_TEST_* は残す）を除く。
  * 実行元から継いだ分は test-env が先に外しているが、test-env を読まない入口でも、サーバーと `!` の行の結果が実行元のシェルに左右されない
  * （PLEIAD_CLI_* が残ると cli-launcher の起動口の判定が実行元の Ply.exe を指す）。
- * ほかの AGENT_HOST_* は残す（テストが process.env に入れてサーバーへ継がせるもの: PLEIAD_CODEX_BIN など）
+ * ほかの PLEIAD_* / AGENT_HOST_* は残す（テストが process.env に入れてサーバーへ継がせるもの: PLEIAD_CODEX_BIN など）
  */
 export function serverBaseEnv(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => {
     if (isBootEnvName(name)) return false;
-    return String(name).toUpperCase().startsWith('AGENT_HOST_') || !isInheritedEnvName(name);
+    const upper = String(name).toUpperCase();
+    if (KEPT_PREFIXES.some((p) => upper.startsWith(p))) return true;
+    if (SERVER_SCRUBBED_PREFIXES.some((p) => upper.startsWith(p))) return false;
+    return true;
   }));
 }

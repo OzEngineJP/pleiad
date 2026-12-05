@@ -1770,6 +1770,10 @@
       "nothing": "足した場所 · 見つかったものはありません"
     },
     "scanFailed": "探せませんでした：{{error}}",
+    "legacyPlyNotice": {
+      "body": "指示や Skill のファイル {{count}} 件に旧 MCP 名（ply_*）が見つかりました。Pleiad は新しい名前（pleiad_*。例: pleiad_delegate・pleiad_context）へ移行しています。都合のよいときに更新してください: {{files}}",
+      "dismiss": "閉じる"
+    },
     "loadFailed": "プラグインの設定を読めませんでした：{{error}}",
     "repairDocAgents": "壊れたファイルを退避して直す",
     "repairedDocAgents": "直しました。壊れたファイルは {{file}} として残しています",
@@ -3853,6 +3857,7 @@
     "waitTurn": "送信待ち — 作業が終わると自動で送信",
     "waitReply": "送信待ち — 今の返答が終わると自動で送信",
     "waitOrder": "送信待ち — 前のメッセージが送られてから送信",
+    "waitResting": "送信待ち — 使用量の上限の休みが明けると自動で送信",
     "preparing": "送信準備中",
     "unknownHint": "会話を確認してください。再送すると同じ指示が2回届くことがあります。",
     "retry": "再送する",

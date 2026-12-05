@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { dataDir } from '../core/paths.cjs';
+import { WORKSPACE_ATTACHMENTS_DIR_NAME, dataDir, workspaceAttachmentsDir } from '../core/paths.cjs';
 
 const args = process.argv.slice(2);
 const flag = name => args.includes(name);
@@ -28,8 +28,7 @@ if (out === src || out.startsWith(src + path.sep) || src.startsWith(out + path.s
 if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`destination is not empty: ${out}`);
 fs.mkdirSync(out, { recursive: true });
 
-const WORKSPACE_ATTACHMENTS = 'workspace-attachments';
-const SKIP_DIRS = new Set(['remote', WORKSPACE_ATTACHMENTS]);
+const SKIP_DIRS = new Set(['remote', WORKSPACE_ATTACHMENTS_DIR_NAME]);
 // 秘密の値の置き場は、名前に secret を含むものを階層を問わずすべて写さない（大小を区別しない。ファイルもフォルダーも）。
 // 名前を 1 つずつ挙げるやり方は、次に足される秘密の置き場（名前の形が違うもの・書きかけの .tmp）を黙って写す。広く除けば、
 // 外れたときに起きるのは「写しに無害なファイルが 1 つ足りない」だけで、秘密が漏れる向きには外れない（写しは画面と測定にしか使わない）
@@ -80,13 +79,13 @@ if (fs.existsSync(dbFile)) {
       // Files are immutable and installed before their manifest is committed.
       for (const { digest, size } of copy.prepare('SELECT DISTINCT digest, size FROM workspace_attachments').iterate()) {
         if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid workspace attachment digest');
-        const name = path.join(src, WORKSPACE_ATTACHMENTS, digest);
+        const name = path.join(workspaceAttachmentsDir(src), digest);
         if (!fs.lstatSync(name).isFile()) throw new Error('Invalid workspace attachment file');
         const content = fs.readFileSync(name);
         if (content.length !== size || createHash('sha256').update(content).digest('hex') !== digest) {
           throw new Error('Damaged workspace attachment');
         }
-        const dir = path.join(out, WORKSPACE_ATTACHMENTS);
+        const dir = workspaceAttachmentsDir(out);
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, digest), content);
         files++; bytes += size;

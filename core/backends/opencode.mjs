@@ -92,7 +92,7 @@ const TOOL_HINTS = {
 const rule = (permission, action, pattern = '*') => ({ permission, pattern, action });
 // pleiad_context の指示・Skill・MCP の資源の読み出しは読むだけ（外部 MCP のツールは OpenCode が聞く）
 const READS = ['read', 'glob', 'grep', 'list', 'lsp', 'todoread', 'todowrite', 'skill', 'question', 'task', 'subagent',
-  'pleiad_context_instructions_for_path', 'pleiad_context_load_skill', 'pleiad_context_mcp_resources', 'pleiad_context_mcp_prompts'];
+  'pleiad_context_instructions_for_path', 'pleiad_context_load_skill', 'pleiad_context_mcp_resources', 'pleiad_context_mcp_prompts', 'pleiad_context_mcp_search'];
 const RULES = {
   ask: [rule('*', 'ask'), ...READS.map((p) => rule(p, 'allow'))],
   edit: [rule('*', 'ask'), ...READS.map((p) => rule(p, 'allow')), rule('edit', 'allow')],

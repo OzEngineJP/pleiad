@@ -19,6 +19,9 @@ import { fileURLToPath } from 'node:url';
 import { dataDir } from '../core/paths.cjs';
 import { callMcpTool, mcpTools } from '../core/ops/surfaces/mcp.mjs';
 import { markRuntimeInUse } from '../core/runtime-use.mjs';
+import { adoptLegacyEnv } from '../core/legacy-names.mjs';
+
+adoptLegacyEnv(process.env);
 
 export const EXIT = { ok: 0, usage: 2, notRunning: 3, refused: 4, other: 5, pending: 6 };
 const REFUSED = new Set(['NEEDS_UI', 'NEEDS_APPROVAL', 'READ_ONLY_MODE', 'HOST_SCREEN_ONLY', 'DENIED', 'STALE', 'SETTING_READ_ONLY',
@@ -39,7 +42,7 @@ export function loadTexts(lang) {
 }
 
 export function langOf(env = process.env, given) {
-  const tag = String(given ?? env.PLEIAD_LOCALE ?? env.LC_ALL ?? env.LANG ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return ''; } })()).toLowerCase();
+  const tag = String(given ?? env.PLEIAD_LOCALE ?? env.AGENT_HOST_LOCALE ?? env.LC_ALL ?? env.LANG ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return ''; } })()).toLowerCase(); // legacy-name-ok
   return tag.startsWith('ja') ? 'ja' : 'en';
 }
 

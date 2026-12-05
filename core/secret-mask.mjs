@@ -9,10 +9,12 @@ export const SECRET_MASK = '***';
  * 流れで届く文（エージェントの返答の text.delta・思考の thinking.delta・`!` の行の shell.output）の伏せ方。
  * 値は小さな切れ端にまたがって届くので、1 通ずつ伏せるだけでは漏れる。会話（と行・流れ）ごとに、値の書き出しに当たる末尾だけを持ち越し、
  * 次の切れ端とつないでから伏せる。同じ会話のほかの出来事（text.end・tool.start・shell.done など）が来たら、持ち越した分を先に出す。
+ * ordered(event) が偽の出来事（流れと順を持たない状態の知らせ。圧縮の予約など）は、持ち越した分を出さずに通す。
+ * 先に出すと、値の書き出しが伏せられないまま画面へ出て、続きの切れ端とつながらなくなる。
  * process(event) は、送る出来事の列を返す（持ち越して空になった切れ端は出さない）
  */
 export const STREAM_TYPES = Object.freeze(['text.delta', 'thinking.delta', 'shell.output']);
-export function createStreamMasker(masker, { types = STREAM_TYPES } = {}) {
+export function createStreamMasker(masker, { types = STREAM_TYPES, ordered = () => true } = {}) {
   const held = new Map();   // 流れの鍵 -> { text, template }
   const keyOf = ev => [ev.sessionId ?? '', ev.type, ev.runId ?? '', ev.stream ?? ''].join('\0');
   return {
@@ -28,7 +30,7 @@ export function createStreamMasker(masker, { types = STREAM_TYPES } = {}) {
         return now ? [{ ...event, text: now }] : [];
       }
       const out = [];
-      if (event?.sessionId) {
+      if (event?.sessionId && ordered(event)) {
         for (const [key, h] of held) {
           if (h.template.sessionId !== event.sessionId) continue;
           held.delete(key);

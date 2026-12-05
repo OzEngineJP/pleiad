@@ -41,7 +41,7 @@ function startServer() {
   const server = { child, t0, out: '', exited: null, listenAt: null, listenPort: null };
   const onData = d => {
     server.out += d.toString();
-    if (!server.listenAt) { const m = server.out.match(/agent-host\s+http:\/\/[^:]+:(\d+)\//); if (m) { server.listenAt = Date.now(); server.listenPort = Number(m[1]); } }
+    if (!server.listenAt) { const m = server.out.match(/(?:agent-host|pleiad)\s+http:\/\/[^:]+:(\d+)\//); if (m) { server.listenAt = Date.now(); server.listenPort = Number(m[1]); } } // legacy-name-ok
   };
   child.stdout.on('data', onData); child.stderr.on('data', onData);
   child.once('exit', () => { server.exited = Date.now(); });

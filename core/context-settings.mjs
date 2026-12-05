@@ -39,6 +39,7 @@ import { realpath as realpathCallback } from 'node:fs';
 // 表示用の実体パス。Windows では大文字小文字を実際の表記に戻す（キーは小文字に寄せて持つ）
 const realpathNative = promisify(realpathCallback.native);
 import { z } from 'zod';
+import { acceptOwnerValueS1 } from './legacy-names.mjs';
 import { t } from './i18n.mjs';
 
 export const KINDS = ['instruction', 'skill', 'mcp'];
@@ -70,8 +71,9 @@ const agentsSchema = z.object({
   off: z.record(NAME, z.array(AGENT_ID).max(16)).optional(),
   spread: z.record(NAME, z.array(AGENT_ID).max(16)).optional(),
 }).strict();
+const ownerSchema = z.preprocess(acceptOwnerValueS1, z.enum(['native', 'ply']));
 const kindSchema = z.object({
-  owner: z.enum(['native', 'ply']),
+  owner: ownerSchema,
   user: scopeSchema.nullable(),
   directory: scopeSchema.nullable(),
   disabled: z.array(NAME).max(500).optional(),
@@ -80,7 +82,7 @@ const kindSchema = z.object({
 }).strict();
 // 場所の差分（形式 4）。どの項目も省ける
 const diffSchema = z.object({
-  owner: z.enum(['native', 'ply']).optional(),
+  owner: ownerSchema.optional(),
   user: scopeSchema.nullable().optional(),
   directory: scopeSchema.nullable().optional(),
   disabled: z.array(NAME).max(500).optional(),
@@ -93,7 +95,7 @@ const legacySpec = z.object({
   additionalRoots: paths,
   excludePaths: paths,
 }).strict();
-const ownersSchema = z.object({ instruction: z.enum(['native', 'ply']), skill: z.enum(['native', 'ply']), mcp: z.enum(['native', 'ply']) }).strict();
+const ownersSchema = z.object({ instruction: ownerSchema, skill: ownerSchema, mcp: ownerSchema }).strict();
 
 export const pathKey = p => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
 export const containsPath = (root, file) => { const rel = path.relative(pathKey(root), pathKey(file)); return !rel || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel)); };

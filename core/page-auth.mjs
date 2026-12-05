@@ -5,10 +5,11 @@
 // どちらの入口も Sec-Fetch-Site が same-origin か none（アドレスバー・CDP の移動）のときだけ通す。Chrome は localhost の port 違いを
 // same-site と数え、SameSite=Strict の Cookie も送る。隔離の origin や手元のほかのサーバー（localhost:5173 など）からの要求を、ここで断る。
 import crypto from 'node:crypto';
+import { MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME } from './legacy-names.mjs';
 
 export const PAGES_PATH = '/_pleiad/';
 export const PAGES_COOKIE = 'pleiad_pages';
-export const MAIN_COOKIE = 'pleiad_token';
+export const MAIN_COOKIE = MAIN_COOKIE_NAME;
 const PAGES_LABEL = 'pleiad-pages';
 
 /** ページの Cookie の値。本体のトークンが同じなら同じ値（再起動をまたいでも、トークンを変えるまで変わらない） */
@@ -49,10 +50,14 @@ export function pagesCookieOk(cookieHeader, token) {
   return readCookies(cookieHeader, PAGES_COOKIE).some(value => sameSecret(value, expected));
 }
 
-/** 本体の port の /_pleiad/ の入口: 本体の Cookie のどれかが本体のトークンと合えば通す */
+/** 本体の port の /_pleiad/ の入口: 本体の Cookie（新旧両方）のどれかが本体のトークンと合えば通す */
 export function mainCookieOk(cookieHeader, token, name = MAIN_COOKIE) {
   if (!token) return false;
-  return readCookies(cookieHeader, name).some(value => sameSecret(value, String(token)));
+  if (readCookies(cookieHeader, name).some(value => sameSecret(value, String(token)))) return true;
+  if (name === MAIN_COOKIE) {
+    return readCookies(cookieHeader, LEGACY_MAIN_COOKIE_NAME).some(value => sameSecret(value, String(token)));
+  }
+  return false;
 }
 
 /**

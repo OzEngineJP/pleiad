@@ -23,6 +23,7 @@ import { claudeContextOptions, claudeQueryExtraArgs, unexpectedNativeMcp } from 
 import { docStopsNative, normalizeSlashPath } from './context-capabilities.mjs';
 import { claudeHookCallbacks, mergeCallbacks } from '../hooks-unify.mjs';
 import { undelivered } from './undelivered.mjs';
+import { normalizeLegacyToolName } from '../legacy-names.mjs';
 import { z } from "zod";
 import fs from "node:fs/promises";
 import { statSync } from "node:fs";
@@ -609,15 +610,16 @@ function makeCanUseTool(ctx, askPermission) {
 
 // deny の理由はツールの結果としてエージェントに返る（画面のツールの結果にも出る）。会話の言語（ctx.locale）で
 async function decidePermission(ctx, askPermission, toolName, input, options) {
-  if (AUTO_ALLOW.has(toolName)) return { behavior: "allow", updatedInput: input };
+  const normalizedTool = normalizeLegacyToolName(toolName);
+  if (AUTO_ALLOW.has(normalizedTool)) return { behavior: "allow", updatedInput: input };
   // コンピューターの操作はツールごとに聞かない。アプリ単位の承認は橋（core/computer-bridge.mjs）の中で行う
-  if (isComputerTool(toolName)) return { behavior: "allow", updatedInput: input };
+  if (isComputerTool(normalizedTool)) return { behavior: "allow", updatedInput: input };
   // pleiad_browser も聞かない。サイトの利用の確認は中継が行う
-  if (typeof toolName === "string" && toolName.startsWith(`mcp__${BROWSER_SERVER}__`)) return { behavior: "allow", updatedInput: input };
+  if (typeof normalizedTool === "string" && normalizedTool.startsWith(`mcp__${BROWSER_SERVER}__`)) return { behavior: "allow", updatedInput: input };
   // 操作の一覧（pleiad_control）も聞かない。権限と承認は registry.invoke が会話の承認モードで決める
-  if (typeof toolName === "string" && toolName.startsWith(`mcp__${CONTROL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
+  if (typeof normalizedTool === "string" && normalizedTool.startsWith(`mcp__${CONTROL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
   // pleiad_shell も聞かない。承認は橋（core/shell-bridge.mjs）が会話の承認モードで決める（二重に聞かない）
-  if (typeof toolName === "string" && toolName.startsWith(`mcp__${SHELL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
+  if (typeof normalizedTool === "string" && normalizedTool.startsWith(`mcp__${SHELL_SERVER}__`)) return { behavior: "allow", updatedInput: input };
 
   if (typeof askPermission !== "function") {
     return { behavior: "deny", message: agentT(ctx.locale, 'approval.noHandler', { tool: toolName }) };

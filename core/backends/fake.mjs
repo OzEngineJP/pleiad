@@ -133,8 +133,10 @@ const gateWait = (name, aborted) => new Promise((resolve) => {
 const SIGNAL_PREFIX = "fake-signal: ";
 const announce = (name) => console.log(`  ${SIGNAL_PREFIX}${name}`);
 
+// 何も選んでいない会話は default から始める（isDefault）。本物のエージェントは Bypass から始まる（web/mode-defaults.mjs）が、
+// 試験の会話は承認を確かめるものが多いので、聞く側から始める
 const MODES = {
-  default: { label: "都度確認", short: "都度", note: "全部聞く",     scope: "workspace", autonomy: "ask",   enforced: false },
+  default: { label: "都度確認", short: "都度", note: "全部聞く",     scope: "workspace", autonomy: "ask",   enforced: false, isDefault: true },
   auto:    { label: "auto",     note: "聞かずに進む", scope: "workspace", autonomy: "never", enforced: false },
   // 操作の一覧の権限を会話の承認モードごとに確かめる。読み取り専用と、確認なし・制限なし（Claude の bypass 相当）
   plan:    { label: "plan",     note: "読むだけ",     scope: "readonly",  autonomy: "ask",   enforced: false },

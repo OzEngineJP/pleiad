@@ -6,6 +6,7 @@
 // 並び = 先に終える順（order の小さい順）。after に循環は作らせない。「待ち」は保存しない（未着手で、after のどれかが完了していない）
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { isTaskId } from './legacy-names.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { openData } from './data-schema.mjs';
 import { todoTable } from './db.mjs';
@@ -90,7 +91,7 @@ function setDetails(item, input, checkTask = () => {}) {
   if (input.assignee !== undefined) details.assignee = input.assignee ? cleanText(input.assignee) : null;
   if (input.humanWaiting !== undefined) details.humanWaiting = input.humanWaiting === true;
   if (input.taskId !== undefined && input.taskId !== (details.taskId ?? null)) {
-    if (input.taskId !== null && !/^ply-task-[0-9a-f-]{36}$/.test(input.taskId)) throw invalid('taskId must identify a delegated task');
+    if (input.taskId !== null && !isTaskId(input.taskId)) throw invalid('taskId must identify a delegated task');
     if (input.taskId !== null) checkTask(input.taskId);
     details.taskId = input.taskId;
     delete details.taskStatus;

@@ -428,8 +428,8 @@
     "noticeRejection": "- {{command}} ({{reason}})",
     "noticeLimit": "Stopped at a usage limit. The quota resets at {{time}}.",
     "noticeLimitUnknown": "Stopped at a usage limit. The reset time is unknown.",
-    "noticeLimitSwitched": "Switched to {{target}} due to a usage limit and continuing there.",
-    "noticeAuthSwitched": "Switched to {{target}} because the delegate's login expired, and continuing there.",
+    "noticeLimitSwitched": "The child of your delegated task {{title}} ({{taskId}}) switched to {{target}} due to a usage limit and is continuing there. This is not a switch of your own.",
+    "noticeAuthSwitched": "The child of your delegated task {{title}} ({{taskId}}) switched to {{target}} because the delegate's login expired, and is continuing there. This is not a switch of your own.",
     "continueAfterAuth": "Continue the work interrupted because the previous agent's login expired. Review the conversation history and current workspace first, and avoid repeating completed work.\n\nOriginal request\n{{task}}\n\nInstructions for the interrupted turn\n{{prompt}}",
     "continueAfterLimit": "Continue the work interrupted by a usage limit. Review the conversation history and current workspace first, and avoid repeating completed work.\n\nOriginal request\n{{task}}\n\nInstructions for the interrupted turn\n{{prompt}}",
     "retryNoticeLimit": "[Pleiad task retry wait / {{taskId}}]\nThe child for {{title}} hit a usage limit, and its delegate is waiting to retry ({{when}}).\nReason: {{message}}",
@@ -520,7 +520,9 @@
       "load_skill": "Load a selected Skill before following it. Scripts and references resolve relative to its directory. Skills do not grant extra tool permissions. Text already delivered in this conversation is not repeated unless the file changed; pass full: true to force the full text.",
       "instructions_for_path": "Before working in a descendant directory or on a file matched by a path-scoped rule, get its scoped AGENTS.md / CLAUDE.md / .claude/rules instructions. Pass the file (preferred) or directory absolute path as id. Text already delivered in this conversation is not repeated unless the file changed; pass full: true to force the full text.",
       "mcp_resources": "List or read resources from connected MCP servers. Omit uri to list resources; pass a listed URI to read.",
-      "mcp_prompts": "List or fetch reusable MCP prompts. Omit name to list; pass a listed name and optional string arguments to fetch."
+      "mcp_prompts": "List or fetch reusable MCP prompts. Omit name to list; pass a listed name and optional string arguments to fetch.",
+      "mcp_search": "Search external MCP tools by keyword or server name and return their inputSchema for mcp_call. Omit filters to browse available servers and tools.",
+      "mcp_call": "Call an external MCP tool found via mcp_search. Pass tool (m_...) or server and name, along with arguments."
     },
     "prompt": {
       "descendants": "Before reading or editing a file under a descendant directory, call the pleiad_context instructions_for_path tool for its absolute path. Apply returned instructions only within their stated scope.",
@@ -528,6 +530,7 @@
       "scopedLine": "- {{paths}} (relative to {{base}})",
       "skills": "Available Skills (use pleiad_context load_skill with the id before following a skill; load only when relevant):\n{{catalog}}",
       "externalMcp": "External MCP tools registered in Pleiad appear in the pleiad_context tool list with names starting with m_. The [server name / tool name] prefix in each description identifies the original names.",
+      "externalMcpDeferred": "{{deferred}} additional external MCP tools are omitted from the direct tool list due to the declaration budget (servers: {{servers}}). Use pleiad_context mcp_search to find them by name, server, or description (including their inputSchema) and mcp_call to run them.",
       "skillLine": "- {{name}}: {{description}} (id: {{id}}, directory: {{dir}})",
       "none": "(none)"
     },
@@ -540,7 +543,11 @@
       "unknownTool": "Unknown context tool",
       "callFailed": "Loading the context or calling the MCP server failed. Check the settings, the file changes and the MCP server.",
       "mcpDeclined": "MCP tool call was declined.",
-      "mcpRestarted": "Pleiad restarted this MCP server during an update, so any state from earlier calls is gone."
+      "mcpRestarted": "Pleiad restarted this MCP server during an update, so any state from earlier calls is gone.",
+      "invalidSearchArgs": "Invalid arguments for mcp_search. Only query (string), server (string), and limit (integer 1-25) are allowed.",
+      "invalidCallArgs": "Invalid arguments for mcp_call. Specify tool (m_...) or server and name, with an optional arguments object.",
+      "ambiguousMcpTool": "Multiple external MCP servers expose a tool named \"{{name}}\" ({{servers}}). Specify server or the tool id (m_...) from mcp_search.",
+      "unknownMcpTool": "External MCP tool \"{{tool}}\" was not found. Use mcp_search to list available tools."
     }
   },
   "relay": {
@@ -898,8 +905,9 @@
       }
     },
     "workspace": {
-      "fields": {"action":"Workspace operation and its arguments.","workspaceId":"Organization ID or personal. Defaults to the conversation workspace.","sessionId":"Conversation ID. Agents use their current conversation.","query":"Title text to match.","limit":"Maximum number of results.","pageId":"Page ID from workspace.search.","databaseId":"Database ID from workspace.search.","baseVersion":"Version returned by workspace.readPage.","blockId":"Block ID from workspace.readPage. Required for replaceText. Omit for appendMarkdown.","change":"Change to make. appendMarkdown adds Markdown to the end of the page as blocks (paragraphs, headings 1-3, bulleted, numbered and checklist items, quotes, code, tables, dividers; no images or files). replaceText replaces the text of one block.","requestId":"Caller-generated UUID. Reuse only for an identical retry.","viewId":"Optional saved view ID.","filters":"Typed filters combined with AND. Property IDs and types come from workspace.queryDatabase.","sorts":"Sort keys in priority order.","offset":"Offset returned by the previous query.","title":"Task title.","values":"Values keyed by property ID. Use the types returned by workspace.queryDatabase."},
+      "fields": {"action":"Workspace operation and its arguments.","workspaceId":"Organization ID or personal. Defaults to the conversation workspace.","sessionId":"Conversation ID. Agents use their current conversation.","query":"Title text to match.","limit":"Maximum number of results.","pageId":"Page ID from workspace.search.","databaseId":"Database ID from workspace.search.","baseVersion":"Version returned by workspace.readPage.","blockId":"Block ID from workspace.readPage. Required for replaceText. Omit for appendMarkdown.","change":"Change to make. appendMarkdown adds Markdown to the end of the page as blocks (paragraphs, headings 1-3, bulleted, numbered and checklist items, quotes, code, tables, dividers; no images or files). replaceText replaces the text of one block.","requestId":"Caller-generated UUID. Reuse only for an identical retry.","viewId":"Optional saved view ID.","filters":"Typed filters combined with AND. Property IDs and types come from workspace.queryDatabase.","sorts":"Sort keys in priority order.","offset":"Offset returned by the previous query.","title":"Task title.","values":"Values keyed by property ID. Use the types returned by workspace.queryDatabase.","place":"Where the pages are kept: pc for this PC, plus for Pleiad Plus. Leave it out to use the place that has the page (new pages go to the default place). Only a personal conversation can use pc.","pageIds":"IDs of the pages to move. Their child pages, database rows and attachments move with them.","to":"Where to move them: pc for this PC, plus for the personal workspace on Pleiad Plus."},
       "listWorkspaces": { "summary": "List workspaces available to this conversation and the default workspace." },
+      "movePages": { "summary": "Move pages of the personal workspace between this PC and Pleiad Plus. Calling again with the same requestId finishes a move that stopped part way. Comments are not moved." },
       "get": { "summary": "Read the workspace tree, page blocks, files, comments, sharing, and database definitions, views or rows." },
       "edit": { "summary": "Use the workspace editor to change pages, blocks, attachments, sharing, comments, database definitions, views or rows." },
       "search": { "summary": "Find pages by title in the selected workspace." },
@@ -1463,23 +1471,37 @@
     },
     "settings": {
       "list": {
-        "summary": "List settings (key, description, risk, and whether read-only).",
-        "prefix": "Filter by key prefix (for example compaction.)."
+        "summary": "List settings (key, description, risk, whether read-only, the scopes it can be set at, and the current value with its source).",
+        "prefix": "Filter by key prefix (for example compaction.).",
+        "scope": "Return the values as seen at this scope (account, host or folder), and only the settings that can be set there. Omit for the values in effect on this PC.",
+        "folder": "The folder for scope folder (an absolute path; worktrees and subfolders map to their repository)."
       },
       "get": {
-        "summary": "Return a setting's current value, default, and risk. Find keys with settings.list. The value's shape is in settings.schema.",
-        "key": "The setting key."
+        "summary": "Return a setting's current value and its source, default, and risk. Find keys with settings.list. The value's shape is in settings.schema.",
+        "key": "The setting key.",
+        "scope": "Return the value as seen at this scope (account, host or folder). Omit for the value in effect on this PC.",
+        "folder": "The folder for scope folder (an absolute path)."
       },
       "schema": {
         "summary": "Return a setting's JSON Schema and default. All settings if key is omitted.",
         "key": "The setting key. All settings if omitted."
       },
       "set": {
-        "summary": "Change a setting's value. Find keys with settings.list and the value's shape with settings.schema. For an object setting, pass only the fields to change. A change that loosens a gate waits for the user's approval in a conversation that needs it.",
+        "summary": "Change a setting's value. Find keys with settings.list and the value's shape with settings.schema. For an object setting, pass only the fields to change. To pick a scope, use call_op. A change that loosens a gate waits for the user's approval in a conversation that needs it.",
         "key": "The setting key.",
         "value": "The new value. Some settings go back to the default with null.",
         "reason": "Why it is changed (shown on the approval card and kept in the change log).",
-        "backend": "The agent id, to remember model, effort or mode per agent."
+        "backend": "The agent id, to remember model, effort or mode per agent.",
+        "scope": "Where to write it (account: on every PC, host: this PC, folder: that folder). Omit for this PC (account for settings that only exist at the account scope). The allowed scopes are in scopes of settings.get.",
+        "folder": "The folder for scope folder (an absolute path)."
+      },
+      "reset": {
+        "summary": "Remove a setting's value from one scope so the wider scope's value (or the default) applies. The risk is the same as settings.set of that setting.",
+        "key": "The setting key (one with resettable true in settings.get).",
+        "scope": "The scope to clear (account, host or folder). Omit for this PC (account for settings that only exist at the account scope).",
+        "folder": "The folder for scope folder (an absolute path).",
+        "backend": "The agent id, to clear the per-agent value of model, effort, mode or account. Omit for the default agent at that scope.",
+        "reason": "Why it is reset (shown on the approval card and kept in the change log)."
       }
     },
     "delegation": {
@@ -2321,7 +2343,11 @@
     "effort": "The default thinking depth for new conversations.",
     "mode": "The default approval mode (only a human changes it).",
     "claudeAccount": "The default Claude connection (a registered account id; no token. Only a human changes it).",
-    "repoDefaults": "Defaults remembered for each repository when a message is sent (read only).",
+    "repoDefaults": "The defaults a person chose for each folder (agent, model, thinking depth, approval mode, worktree), keyed by folder (read only; change them with settings.set and scope folder).",
+    "worktree": "Whether new conversations in that folder start in a git worktree (true / false; folder scope only; null goes back to the default).",
+    "notify": {
+      "events": "Which events show a notification on this PC (done, reply: a reply is needed, failed; true / false). Only the fields passed are merged. Account scope."
+    },
     "compaction": {
       "auto": "Auto compaction (enabled, the token threshold, and the idle minutes per agent). delegatedHeadroom is the room for a delegated Claude child: it is compacted once its context passes its fixed part (the size of its first request) plus this many tokens (0 = off, otherwise 30000 to 1000000)."
     },

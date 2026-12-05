@@ -9,6 +9,7 @@ import path from 'node:path';
 import { AcpClient } from './acp-client.mjs';
 import { cliCommand, spawnCli } from '../cli-installation.mjs';
 import { antigravityLimit } from './antigravity-limit.mjs';
+import { AGENT_NAME } from './antigravity-context.mjs';
 import { t } from '../i18n.mjs';
 
 export const MAX_AGY_FRAME_BYTES = 64 * 1024 * 1024;
@@ -129,7 +130,7 @@ export function agyAcpArgs({ cwd, home, extraDirs = [], restricted = false, skip
     ...(cwd ? ['--add-dir', cwd] : []),
     ...(home ? ['--add-dir', home] : []),
     ...extraDirs.flatMap(dir => ['--add-dir', dir]),
-    ...(restricted ? ['--agent', 'pleiad-context'] : []),
+    ...(restricted ? ['--agent', AGENT_NAME] : []),
     ...(skipPermissions ? ['--dangerously-skip-permissions'] : []),
     ...(profile?.args ?? [])];
 }

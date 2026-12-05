@@ -384,7 +384,7 @@ export default async function (t) {
       const ready = await waitFor(() => seen.messages.find(m => m.type === 'ready'), 15_000, 'ready');
       t.ok('本物: detached・stdio なしで起こしたサーバーにパイプでつながり、ready（ポート・トークン）が届く', first.attached === false && pid !== process.pid && Number.isInteger(ready.port) && ready.port > 0 && ready.token.length >= 16);
       t.ok('本物: 使用中の印（run\\<版>-<pid>.lock.db）をサーバーが持つ', await isRuntimeInUse({ root, key: 'test-1.0.0' }) === true);
-      const log = await waitFor(() => { try { const text = fs.readFileSync(logFile, 'utf8'); return text.includes('agent-host  http') ? text : null; } catch { return null; } }, 10_000, 'server.log');
+      const log = await waitFor(() => { try { const text = fs.readFileSync(logFile, 'utf8'); return /(?:agent-host|pleiad)\s+http/.test(text) ? text : null; } catch { return null; } }, 10_000, 'server.log'); // legacy-name-ok
       t.ok('本物: 標準出力が logs\\server.log に出て（stdio は無い）、画面の URL のトークンは伏せてある', log.startsWith('--- server start') && !log.includes(ready.token) && log.includes('token=[redacted]'));
 
       // main が居なくなる（サーバーは残る）

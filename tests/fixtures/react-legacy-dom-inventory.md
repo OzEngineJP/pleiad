@@ -82,7 +82,7 @@
 - `web/notify-settings.mjs`
 - `web/plus-key-row.mjs`
 - `web/plus-settings.mjs`
-- `web/ply-instructions-card.mjs`
+- `web/pleiad-instructions-card.mjs`
 - `web/remote-badge.mjs`
 - `web/remote-hosts.mjs`
 - `web/remote-parts.mjs`

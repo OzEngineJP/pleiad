@@ -52,6 +52,10 @@
   const clientSide = plus || remote || embedded;
   let saved = false;
   try {
+    // 旧名の localStorage キー（agent-host-*）があれば 1 回だけ新名（pleiad-*）へ写す（旧キーはダウングレード用に残す）
+    for (const [oldK, newK] of [['agent-host-lang', 'pleiad-lang'], ['agent-host-lang-source', 'pleiad-lang-source'], ['agent-host-theme', 'pleiad-theme'], ['agent-host-sidebar', 'pleiad-sidebar'], ['agent-host-sidebar-width', 'pleiad-sidebar-width']]) { // legacy-name-ok
+      if (localStorage.getItem(newK) === null) { const v = localStorage.getItem(oldK); if (v !== null) localStorage.setItem(newK, v); }
+    }
     const lang = localStorage.getItem('pleiad-lang');
     const source = localStorage.getItem('pleiad-lang-source');
     if (known(lang) && (!clientSide || source === 'explicit')) { root.lang = lang; saved = true; }
