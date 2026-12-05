@@ -5841,7 +5841,8 @@ function manualPickOf(meta) {
 /**
  * 会話の「エージェントとモデルを自動で選ぶ」を入れる・切る（sessions.setTurnSettings の autoPick）。
  * 入れるとき: 人が選んでいた値を控える（autoPick.manual）。選ぶのは次のターンの prepareTurn。
- * 切るとき: 控えた値を、ふだんの予約（nextSettings）として戻す。承認モードは触らない。戻せなかったら（アカウントを消したなど）
+ * 切るとき: 控えた値を、ふだんの予約（nextSettings）として戻す。承認モードは今の会話のものを保ち、戻す先のエージェントが
+ * 違うときだけ、今のモードの強さを超えない近いもの（carryMode）にする。戻せなかったら（アカウントを消したなど）
  * 切ったまま断りを返し、会話の値は自動で選んだ最後のものが残る。返り値は戻した予約（無ければ null）
  */
 async function setAutoPick(args) {
@@ -5849,7 +5850,8 @@ async function setAutoPick(args) {
   if (typeof autoPick !== 'boolean') throw new Error(t('settings.autoPickInvalid'));
   await settingsWrites.get(sessionId)?.catch(() => {});
   const meta = await store.get(sessionId);
-  if (!meta || !(await resolveBackendForSession(sessionId))) throw new Error(t('session.notFound'));
+  const current = meta ? await resolveBackendForSession(sessionId) : null;
+  if (!meta || !current) throw new Error(t('session.notFound'));
   if (meta.bot || meta.delegation) throw new Error(t('settings.autoPickUnavailable'));
   if (autoPick) {
     if (!meta.autoPick?.on) await store.setSessionData(sessionId, 'autoPick', { on: true, manual: manualPickOf(meta), result: null });
@@ -5859,7 +5861,11 @@ async function setAutoPick(args) {
   if (!meta.autoPick) return null;
   await store.setSessionData(sessionId, 'autoPick', null);
   if (!manual?.backend) return null;
-  return reserveTurnSettings({ sessionId, ...manual, keepPrefs: true });
+  // 戻す先のエージェントが今のものと違うとき、承認モードは今の会話のモードの強さを超えない近いものにする
+  // （自動で選ぶときと同じ carryMode。始まりのモード（Bypass・yolo）へ黙って広げない）。同じエージェントなら保存値のまま
+  const target = manual.backend !== current.id ? getBackend(manual.backend) : null;
+  const carried = target && meta.mode ? carryMode({ fromModes: current.modes(), fromMode: meta.mode, toModes: target.modes() }) : null;
+  return reserveTurnSettings({ sessionId, ...manual, ...(carried ? { mode: carried } : {}), keepPrefs: true });
 }
 
 /** 次のターンの設定を予約する（sessions.setTurnSettings。WS の setTurnSettings の中身）。予約は nextSettings。返り値は予約（取り消しは null） */

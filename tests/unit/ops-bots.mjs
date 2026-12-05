@@ -247,6 +247,21 @@ export default async function (t) {
     approvals.pop();
     const memHumanBackend = await call(human, 'bots.update', { botId: owl, memory: { backend: 'claude' } });
     t.ok('人は承認なしで替えられる', memHumanBackend.ok && memHumanBackend.result.memory.backend === 'claude');
+    // 止めていた自動整理を AI が paused:false だけで再開するのも承認（整理が実際に再び動く）
+    await call(human, 'bots.update', { botId: owl, memory: { autoLearn: true, paused: true } });
+    const resumeBefore = approvals.length;
+    const memAskResume = await call(asking, 'bots.update', { botId: owl, memory: { paused: false } });
+    t.ok('AI が止めていた自動整理を paused:false で再開すると承認カード（まだ再開しない）',
+      memAskResume.pending === true && approvals.length === resumeBefore + 1 && approvals.at(-1).change.loosens === true && (await f.service.get({ botId: owl })).memory.paused === true, JSON.stringify(memAskResume));
+    approvals.pop();
+    const memAskRepause = await call(asking, 'bots.update', { botId: owl, memory: { paused: true } });
+    t.ok('止めたままにする・止める向きは承認なし', memAskRepause.ok && !memAskRepause.pending && approvals.length === resumeBefore, JSON.stringify(memAskRepause));
+    await call(human, 'bots.update', { botId: owl, memory: { autoLearn: false } });
+    const memAskIdleResume = await call(asking, 'bots.update', { botId: owl, memory: { paused: false } });
+    t.ok('OFF のまま止めを外すだけ（整理は動かない）なら承認なし', memAskIdleResume.ok && !memAskIdleResume.pending && approvals.length === resumeBefore, JSON.stringify(memAskIdleResume));
+    await call(human, 'bots.update', { botId: owl, memory: { autoLearn: true, paused: true } });
+    const memHumanResume = await call(human, 'bots.update', { botId: owl, memory: { paused: false } });
+    t.ok('人は承認なしで再開できる', memHumanResume.ok && !memHumanResume.pending && memHumanResume.result.memory.paused === false, JSON.stringify(memHumanResume));
     t.ok('bots.create の riskReason は、記憶の自動整理が既定で ON と言い、カードに memory の行が出る',
       /nightly memory auto-organize ON/i.test(registry.get('bots.create').riskReason));
     const memCard = await call(asking, 'bots.create', { name: 'MemCard', backend: 'claude' });

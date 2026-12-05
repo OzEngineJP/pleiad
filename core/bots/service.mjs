@@ -449,8 +449,11 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         // OFF から ON にするたびに世代（since）を進め、止めていた印を外す（世代は学習全体で 1 つ。core/memory/learn.mjs の botPrefs）
         if (m.autoLearn === true && !before.autoLearn) { merged.since = Math.max(now(), before.since ?? 0) + 1; if (m.paused === undefined) merged.paused = false; }
         next.memory = normalizeBotMemory(merged);
-        // 記憶の整理を始める（OFF→ON）・整理に使うエージェントを替える向きは広げる向き（AI が自分で入れられない。人が入れる）。OFF にする向きは write のまま
-        if ((!before.autoLearn && next.memory.autoLearn) || (next.memory.backend ?? '') !== (before.backend ?? '')) reasons.push('memory');
+        // 記憶の整理を始める（OFF→ON）・止めていた整理を再開する（paused の true→false で、整理が実際に再び動くとき）・
+        // 整理に使うエージェントを替える向きは広げる向き（AI が自分で入れられない。人が入れる）。OFF にする向き・止める向きは write のまま
+        const starts = !before.autoLearn && next.memory.autoLearn;
+        const resumes = before.autoLearn && before.paused && next.memory.autoLearn && !next.memory.paused;
+        if (starts || resumes || (next.memory.backend ?? '') !== (before.backend ?? '')) reasons.push('memory');
         const show = (v) => `${v.autoLearn ? 'on' : 'off'}${v.paused ? ' (paused)' : ''} · ${v.at}${v.backend ? ` · ${v.backend}` : ''}`;
         if (show(before) !== show(next.memory) || before.since !== next.memory.since) row('memory', show(before), show(next.memory));
       }

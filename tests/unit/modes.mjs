@@ -101,6 +101,23 @@ export default async function (t) {
       && carryMode({ fromModes: claude.modes(), fromMode: undefined, toModes: codex.modes() }) === null);
   t.ok('別名の保存値（Pleiad Agent の auto → default）は別名を解いてから比べる',
     carryMode({ fromModes: agentModes, fromMode: 'auto', toModes: codex.modes() }) === 'ask');
+  // 自動選択を切って控えた agent へ戻すときも carryMode: 本物の modes で、どの組み合わせでも Bypass・yolo のような始まりのモードへ広がらない
+  const widened = [];
+  for (const [fromId, from] of Object.entries(BACKENDS)) for (const [toId, to] of Object.entries(BACKENDS)) {
+    if (fromId === toId) continue;
+    for (const fromMode of Object.keys(from.modes())) {
+      const got = carryMode({ fromModes: from.modes(), fromMode, toModes: to.modes() });
+      const start = startingMode(to.modes());
+      const [fs, fa] = rank(from.modes(), fromMode); const [ss, sa] = rank(to.modes(), start);
+      // 始まりのモードが前より強いのに、それになる組み合わせがあってはならない
+      if ((ss > fs || sa > fa) && got === start) widened.push(`${fromId}/${fromMode} → ${toId}/${got}`);
+    }
+  }
+  t.ok('agent が替わるとき、前より強い始まりのモード（Bypass・yolo）にはならない（本物の modes の全組み合わせ）', widened.length === 0, widened.join(' | '));
+  t.ok('Claude の plan → Codex は、始まりの yolo ではなく readonly。Codex の readonly → Claude は plan',
+    carryMode({ fromModes: claude.modes(), fromMode: 'plan', toModes: codex.modes() }) === 'readonly'
+      && carryMode({ fromModes: codex.modes(), fromMode: 'readonly', toModes: claude.modes() }) === 'plan',
+    JSON.stringify([carryMode({ fromModes: claude.modes(), fromMode: 'plan', toModes: codex.modes() }), carryMode({ fromModes: codex.modes(), fromMode: 'readonly', toModes: claude.modes() })]));
   // bot の保存したモードを読む経路は modeFor 1 つ: '' は始まりのモード（Bypass）・語彙に無い値は控えめなもの・保存値はそのまま
   t.ok('modeFor: 保存が無ければ Bypass・外したモードは控えめなもの・保存値はそのまま',
     modeFor(claude.modes(), '') === 'bypass' && modeFor(claude.modes(), 'yolo') === 'default' && modeFor(claude.modes(), 'plan') === 'plan' && modeFor(codex.modes(), '') === 'yolo');

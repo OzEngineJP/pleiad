@@ -92,6 +92,15 @@ export default async function (t) {
     const restored = await row(sid);
     t.ok('次のターンは入れる前に手で選んでいた値（fake）で走る。予約は消える',
       restored?.backend === 'fake' && !restored.nextSettings && (manualModel == null || restored.model === manualModel) && !restored.autoPick, JSON.stringify({ backend: restored?.backend, model: restored?.model }));
+    // 切ったあとも承認モードは広がらない（plan のまま切ると、fake の始まりのモード default（書ける）へ戻さず plan）
+    t.ok('切って agent が戻っても、承認モードは今のもの（plan）を超えない近いもの。始まりのモードへ広げない',
+      offRow?.nextSettings?.mode === 'plan' && restored?.mode === 'plan', JSON.stringify({ reserved: offRow?.nextSettings?.mode, now: restored?.mode }));
+    // 同じ agent のまま切る（agent が替わっていない）なら、保存したモードのまま
+    const same = (await c.cmd('newSession', { backend: 'fake', cwd: ROOT, mode: 'plan' })).sessionId;
+    await c.cmd('setTurnSettings', { sessionId: same, autoPick: true });
+    await c.cmd('setTurnSettings', { sessionId: same, autoPick: false });
+    await send(same, 'echo:same');
+    t.ok('agent が替わらないまま切っても承認モードは保たれる（plan のまま）', (await row(same))?.mode === 'plan', JSON.stringify((await row(same))?.mode));
 
     // ---- 新しい会話を自動選択で始める
     const created = await c.cmd('newSession', { backend: 'fake', cwd: ROOT, autoPick: true });
