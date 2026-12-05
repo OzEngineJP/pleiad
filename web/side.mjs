@@ -239,6 +239,26 @@ function loadRecentSearches() {
  * @param {(channelId: string) => void} [o.onOpenChannel]  置き場所の木の見出しの名前を押した（流れを開く）
  * @param {() => Element[]} [o.channelExtras]  置き場所の木に差し込む節（data-sec が routines は先頭、channels は一時チャットのすぐ下。web/channels/sidebar.mjs が描く）
  */
+/** 描いたときの一覧の入力の写し（あとで外から書き換えられても、描いた時点の中身で比べるため） */
+class Frozen { constructor(v) { this.json = JSON.stringify(v); } }
+function snapshotInput(v) {
+  if (Array.isArray(v)) return v.slice();
+  if (v instanceof Set) return new Set(v);
+  if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, x && typeof x === 'object' ? new Frozen(x) : x]));
+  return v && typeof v === 'object' ? new Frozen(v) : v;
+}
+/** 一覧の入力が、描いたときの写しと同じ中身か（配列・Set は要素の同一性で見る） */
+function sameInput(snap, v) {
+  if (snap === v) return true;
+  if (snap instanceof Frozen) return !!v && typeof v === 'object' && snap.json === JSON.stringify(v);
+  if (!snap || !v || typeof snap !== 'object' || typeof v !== 'object') return false;
+  if (Array.isArray(snap)) return Array.isArray(v) && snap.length === v.length && snap.every((x, i) => x === v[i]);
+  if (snap instanceof Set) return v instanceof Set && snap.size === v.size && [...snap].every((x) => v.has(x));
+  if (snap instanceof Map) return v instanceof Map && snap.size === v.size
+    && [...snap].every(([k, x]) => v.has(k) && (x instanceof Frozen ? sameInput(x, v.get(k)) : x === v.get(k)));
+  return false;
+}
+
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
                              onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch }) {
@@ -435,6 +455,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return list;
   }
   let skeletal = false;
+  /** 最後に一覧を組み直したときの入力の写し（同じ入力の呼び出しを飛ばす） */
+  let painted = null;
   function render() {
     if (skeletal) return;
     if (!isVisible() || frame?.active === false) { dirty = true; return; }
@@ -457,6 +479,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     lastSelection = selection?.item.key ?? null;
     dirty = false;
+    painted = { minute: Math.floor(Date.now() / 60000), input: Object.fromEntries(Object.entries(last).map(([k, v]) => [k, snapshotInput(v)])) };
 
     $("filterBtn").classList.toggle("on", filtering());
     renderChips();
@@ -2129,7 +2152,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       for (const k of made) if (sessions.some((s) => statusKey(s) === k)) made.delete(k);
       // 会話が増えた・更新された（ターンの終わりなど）。語があるなら、本文まで探した結果も取り直す
       listSig = `${last.sessions.length}:${last.sessions.reduce((m, s) => Math.max(m, s.lastModified ?? 0), 0)}`;
-      render();
+      // 同じ入力で何度も呼ばれる（作成・送信の間に、行の公開・状態の公開・既読・見出しの描き直しが続けて呼ぶ）。描いた入力と同じで、隠れて溜めた描き直しも無いなら、組み直さない
+      if (!(painted && !dirty && isVisible() && frame?.active !== false && painted.minute === Math.floor(Date.now() / 60000) && Object.keys(last).every((k) => sameInput(painted.input[k], last[k])))) render();
       for (const fn of rendered) fn();
     },
     /** 持っている一覧のまま、選んでいる会話だけ替える（Channels の面から Chats の面へ戻るとき、一覧を組み直さずに済む） */

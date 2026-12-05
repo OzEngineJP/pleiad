@@ -356,7 +356,19 @@ export function mountSidebarWrites(ports) {
     createSaveOperation, openChangeLog,
   } = ports;
 
+  // 移動・状態変更の描き直しは次のフレームを待たず、今のタスクの終わり（microtask）にまとめる。
+  // rAF だと、操作の直後の行の移りがフレームの前後で 1 フレーム（約 17 ms）ぶれる。同じ連なりの呼び出しは 1 回にまとまる
+  const microPaints = new Map();
+  let microId = 0;
+  const enqueuePaint = (fn) => {
+    const id = ++microId;
+    microPaints.set(id, fn);
+    queueMicrotask(() => { const run = microPaints.get(id); if (run) { microPaints.delete(id); run(); } });
+    return id;
+  };
+  const cancelPaint = (id) => { microPaints.delete(id); };
   const sidebarWrites = createSidebarWrites({
+    enqueuePaint, cancelPaint,
     actions: sidebarActions, createSaveOperation, sessions: () => state.sessions, statuses: () => state.statuses,
     patch: ports.applySessionListDelta, publishStatuses: statuses => { state.statuses = statuses; },
     refresh: () => ports.refresh(), paint: renderSessions, showUndo: (...args) => side.showUndo(...args), notice: sideNote, t,

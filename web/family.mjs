@@ -21,9 +21,9 @@ const canGroup = (child, parent) =>
  * 自己参照・循環・一覧に無い親はそこで打ち切る。
  */
 function nearest(r, byId, shown) {
-  if (r.ungrouped) return null;
-  const seen = new Set([r.id]);
   let p = r.parent?.sessionId;
+  if (r.ungrouped || !p) return null;     // 親の無い行（ほとんど全部）は Set も作らず根
+  const seen = new Set([r.id]);
   for (let i = 0; p && i < MAX_DEPTH; i++) {
     if (seen.has(p)) return null;
     seen.add(p);
