@@ -70,6 +70,7 @@ export default async function (t) {
       FAKE_AGY_PROMPT_LOG: promptLog,
       FAKE_AGY_EXTRA_MODELS: hydrogen.join(","),
       FAKE_AGY_SPLIT_MODEL: "gemini-4-hydrogen",
+      PLEIAD_AGY_REFUSAL_GRACE_MS: "400",   // 上限の 1 行の後に応答が返らない回（limit-text-hang）を待つ猶予を短くする
     },
     dataDir,
     timeoutMs: 30_000,
@@ -307,6 +308,28 @@ export default async function (t) {
     const recovered = await c.runTurn({ prompt: "復帰", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
     t.ok("非成功 result が次のターンへ残らない", recovered.outcome === "ok" && (await spawned()).length === pidCount,
       String(recovered.outcome));
+
+    // 上限の 1 行を流したあと session/prompt の応答を返さない回（2026-12-05 の実物。Issue #339）: 猶予の後に session/cancel を送り、limited で終える。
+    // 上限の文は本文にも流さない。止まった agy は落とし、次のターンは起こし直して普通に返る（上の起動数の確かめの後に置く）
+    for (const prompt of ["limit-text-hang", "limit-text-hang-after-tool"]) {
+      const framesBefore = (await acpFrames()).length;
+      const startedAt = Date.now();
+      const hung = await c.runTurn({ prompt, sessionId: bodySid, cwd: ROOT }, { ms: 20_000 });
+      const waited = Date.now() - startedAt;
+      const ended = hung.events.filter((e) => e.type === "turnResult").at(-1);
+      const trace = JSON.parse(await fs.readFile(path.join(dataDir, "antigravity", `${bodySid}.json`), "utf8")).turnResults.at(-1);
+      const cancels = (await acpFrames()).slice(framesBefore).filter((f) => f.method === "session/cancel");
+      t.ok(`上限の 1 行の後に応答が返らない回は、猶予の後に cancel して limited になる（${prompt}）`, hung.outcome === "limited"
+        && ended?.resetsAt > Date.now() && /^Third-party quota reached\./.test(ended.error ?? "") && cancels.length === 1
+        && waited >= 400 && waited < 15_000 && trace?.source === "exception" && trace.outcome === "limited",
+        JSON.stringify({ outcome: hung.outcome, ended, trace, cancels: cancels.length, waited }));
+      t.ok(`応答が返らない回でも上限の 1 行は本文に流れない（${prompt}）`, !/quota reached/i.test(textOf(hung))
+        && !hung.events.some((e) => e.type === "text.delta" && /⚠|quota/i.test(e.text ?? ""))
+        && !hung.events.some((e) => e.type === "text.end" && /quota reached/i.test(JSON.stringify(e))),
+        JSON.stringify(hung.events.filter((e) => /^text\./.test(e.type))));
+      const next = await c.runTurn({ prompt: "復帰", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
+      t.ok(`応答が返らなかった回の後も、次のターンは起こし直して返る（${prompt}）`, next.outcome === "ok", String(next.outcome));
+    }
 
     // ---- 段。agy の --effort は段違いの id を選ぶことと同じ。--model と同時に渡さず、段違いの id に解決する
     const beforeEffort = (await acpFrames()).length;

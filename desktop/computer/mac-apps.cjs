@@ -5,7 +5,9 @@
 const path = require('node:path');
 const { ComputerError } = require('./errors.cjs');
 
-const SELF_BUNDLE_ID = 'jp.ply.desktop';
+const SELF_BUNDLE_ID = 'jp.ply.desktop'; // legacy-name-ok
+// 製品 id の移行（#134）の間は、旧い id と新しい id のどちらも Pleiad 自身として扱う（橋で入れ替わった版・旧い版を子として起こしたとき）
+const SELF_BUNDLE_IDS = [SELF_BUNDLE_ID, 'dev.pleiad.desktop'];
 const LAUNCH_TIMEOUT_MS = 12_000;
 
 const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().trim();
@@ -23,13 +25,14 @@ function bundleOf(executable) {
  * @param {number} [deps.selfPid] Pleiad の main の pid（オーバーレイの窓の持ち主）
  * @param {string} [deps.selfExe] Pleiad の実行ファイル（process.execPath）
  */
-function createMacApps({ helper, selfPid = process.pid, selfExe = process.execPath, selfBundleId = SELF_BUNDLE_ID }) {
+function createMacApps({ helper, selfPid = process.pid, selfExe = process.execPath, selfBundleId }) {
   const selfApp = bundleOf(selfExe);
+  const selfIds = selfBundleId ? [selfBundleId] : SELF_BUNDLE_IDS;
 
-  /** Pleiad 自身か: 同じ pid・Pleiad の .app の中・Pleiad のバンドル ID（Electron の Helper は jp.ply.desktop.helper など） */
+  /** Pleiad 自身か: 同じ pid・Pleiad の .app の中・Pleiad のバンドル ID（Electron の Helper は <id>.helper など） */
   function isSelf(raw) {
     if (raw.pid === selfPid) return true;
-    if (raw.bundleId && (raw.bundleId === selfBundleId || raw.bundleId.startsWith(`${selfBundleId}.`))) return true;
+    if (raw.bundleId && selfIds.some(id => raw.bundleId === id || raw.bundleId.startsWith(`${id}.`))) return true;
     if (selfApp) {
       if (raw.bundlePath === selfApp) return true;
       if (raw.executable && raw.executable.startsWith(`${selfApp}/`)) return true;
@@ -124,4 +127,4 @@ function createMacApps({ helper, selfPid = process.pid, selfExe = process.execPa
   return { appAt, foreground, inspectAt: appAt, inspectForeground: foreground, findApp, launch, isSelf, toAppInfo, listApps };
 }
 
-module.exports = { createMacApps, bundleOf, SELF_BUNDLE_ID };
+module.exports = { createMacApps, bundleOf, SELF_BUNDLE_ID, SELF_BUNDLE_IDS };

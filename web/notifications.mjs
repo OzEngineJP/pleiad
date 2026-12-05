@@ -113,14 +113,14 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
       }
     }
     if (!target.settings && !target.channelId && !target.sessionId) return Promise.resolve(false);
-    const key = JSON.stringify([target.settings, target.pane, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
+    const key = JSON.stringify([target.settings, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
     if (active?.key === key) return active.promise;
     const visit = { key, promise: null };
     active = visit;
     const isCurrent = () => visit === active;
     visit.promise = (async () => {
       if (!options.keepDrawer) closeDrawer();
-      if (target.settings) return openSettings(target.settings, target.pane);
+      if (target.settings) return openSettings(target.settings);
       if (target.channelId && target.channelId !== 'home') {
         const openedChannel = await openChannel(target);
         if (!openedChannel && isCurrent()) openFailed();
@@ -222,11 +222,11 @@ export function mountNotificationNavigation(ports) {
     openFailed: () => notify(t('notify.openFailed')),
     openSettings: openNotificationSettings,
   });
-  function openNotificationSettings(page, pane) {
-    // 同期で届いた変更は 設定 › Pleiad Plus の「届いた変更」、鍵を待つ PC（同期の鍵の承認）は Plus の面を開く
+  function openNotificationSettings(page) {
+    // 同期の通知（鍵を待つ PC の承認など）は 設定 › Pleiad Plus の面を開く
     if (page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
-      void ports.settingsConnection.openSettings('plus', pane === 'inbox' ? ['inbox'] : []);
+      void ports.settingsConnection.openSettings('plus', []);
       return;
     }
     // 端末の承認待ちは 設定 › リモート

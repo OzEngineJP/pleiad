@@ -125,6 +125,24 @@ export default async function (t) {
       t.ok('脇へ置けなければ旧い場所で動く（何も壊さない）', r2.action === 'retry-later' && r2.userData === d.oldDir && fs.existsSync(path.join(d.newDir, 'Cache', 'x')));
     }
 
+    // ---- mac の橋が新しい場所に置いた物（legacy-app・bridge）だけ → 中途半端として脇へ置かず、移した後も元の位置に残る
+    {
+      const keepOnly = (c) => { fs.mkdirSync(path.join(c.newDir, 'legacy-app', 'Pleiad.app'), { recursive: true }); fs.writeFileSync(path.join(c.newDir, 'legacy-app', 'Pleiad.app', 'marker'), 'LEGACY'); fs.mkdirSync(path.join(c.newDir, 'bridge'), { recursive: true }); };
+      const c = setup(); keepOnly(c);
+      const r = moveUserData({ app: fakeApp(), appData: c.appData, now });
+      t.ok('橋の物だけ: 脇へ置かず（stray 無し）旧い場所から移す', r.action === 'moved' && !r.stray && read(c.newDir, 'Local State') === 'OLD-KEY' && !fs.existsSync(`${c.newDir}.stray-${now()}`));
+      t.ok('橋の物（legacy-app・bridge）は移した後も新しい場所に残り、一時の置き場は残らない', read(c.newDir, 'legacy-app', 'Pleiad.app', 'marker') === 'LEGACY' && fs.existsSync(path.join(c.newDir, 'bridge')) && !fs.existsSync(`${c.newDir}.keep-${now()}`));
+      const d = setup({ old: false }); keepOnly(d);
+      const r2 = moveUserData({ app: fakeApp(), appData: d.appData, now });
+      t.ok('橋の物だけ・旧い場所無し: 新しく始め、橋の物は残る', r2.action === 'fresh' && !r2.stray && read(d.newDir, 'legacy-app', 'Pleiad.app', 'marker') === 'LEGACY');
+      const e = setup(); keepOnly(e); fs.writeFileSync(path.join(e.newDir, 'other'), 'x');
+      const r3 = moveUserData({ app: fakeApp(), appData: e.appData, now });
+      t.ok('橋の物のほかに何かがあれば、今までどおり中途半端として脇へ置く', r3.action === 'moved' && r3.stray === `${e.newDir}.stray-${now()}` && fs.existsSync(path.join(r3.stray, 'legacy-app')));
+      const g = setup(); keepOnly(g); const heldApp = fakeApp(); heldApp.state.locks.add(g.oldDir);
+      const r4 = moveUserData({ app: heldApp, appData: g.appData, now });
+      t.ok('旧い版が動いていて移さないときも、橋の物は元の位置に戻る', r4.action === 'old-alive' && read(g.newDir, 'legacy-app', 'Pleiad.app', 'marker') === 'LEGACY');
+    }
+
     // ---- 新しく入れた人: どちらも無い → 新しい場所で始める。旧い場所は作らない
     {
       const c = setup({ old: false }); const app = fakeApp();

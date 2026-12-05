@@ -10,3 +10,5 @@ bin/pleiad.cmd text eol=crlf
 .githooks/commit-msg text eol=lf
 .githooks/reference-transaction text eol=lf
 .githooks/pre-push text eol=lf
+# mac の橋の入れ替えスクリプト。macOS の sh が読むので LF に固定する
+desktop/mac-bridge-swap.sh text eol=lf
