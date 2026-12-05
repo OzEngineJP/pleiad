@@ -37,6 +37,7 @@ import { assertNotGuarded } from "./test-guard.mjs";
 import { openData } from "./data-schema.mjs";
 import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELD } from "./db.mjs";
 import { COMPUTER_APP_LIMIT, computerAppRow, computerUsePrefs } from "../web/computer-prefs.mjs";
+import { BROWSER_SITE_LIMIT } from "../web/operation-access.mjs";
 import { HOST, PER_BACKEND_KEYS, importTop, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
 
 const DIR = defaultDataDir();
@@ -359,8 +360,11 @@ export async function migratePrefs(migrate) {
 export async function rememberBrowserSite(site) {
   return exclusive(async () => {
     const read = await prefs.read();
-    // 同じエージェント・プロフィール・origin の行を置き換える（プロフィールの無い行と、ある行は別の行）
-    const all = imported({ ...read, agentSitePermissions: [...(read.agentSitePermissions ?? []).filter(row => row.agent !== site.agent || row.origin !== site.origin || (row.profile ?? '') !== (site.profile ?? '')), site] });
+    // 同じエージェント・プロフィール・origin の行を置き換える（プロフィールの無い行と、ある行は別の行）。
+    // 一覧が上限（BROWSER_SITE_LIMIT）なら覚えない（古い行を押し出さない。今回の許可は一度だけになる）
+    const rows = [...(read.agentSitePermissions ?? []).filter(row => row.agent !== site.agent || row.origin !== site.origin || (row.profile ?? '') !== (site.profile ?? '')), site];
+    if (rows.length > BROWSER_SITE_LIMIT) return { ...read };
+    const all = imported({ ...read, agentSitePermissions: rows });
     await prefs.write(all);
     return { ...all };
   });
