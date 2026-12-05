@@ -235,6 +235,8 @@ const SUITES = [
   './unit/operation-access.mjs',
   // 会話の MCP の口を同じトークンで開き直す open({ token })（無停止の更新 2b-3）
   './unit/mcp-bridge-token.mjs',
+  // 更新の入れ替わりの間に届いた MCP の呼び出しを保留して、準備が終わってから答える（Issue #386）
+  './unit/mcp-boot-hold.mjs',
   // ターンの札（無停止の更新 2b-2）: ctx → 札 → 復元の往復・秘密の隔離・上限・知らない版の拒否・途中送信の形
   './unit/turn-card.mjs',
   // 設定 › コンピューターの操作: prefs の検査と既定・store の remember/forget・hostCapabilities.computerUse の判定・節の動き・setPref（docs/specs/desktop.md）
