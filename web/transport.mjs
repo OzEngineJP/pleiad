@@ -3,10 +3,13 @@ import { createPlusHostTransport } from './plus-host-transport.mjs';
 
 /**
  * Workspace data uses the host's authenticated HTTP channel.
- * @param {{ fetch?: typeof fetch, generation?: () => unknown }} options
+ * places: the host keeps pages on this PC and on Plus and answers each when a request names it (`place`). The screen then
+ * reads both and shows them as two sections. Without it, the host's one list is shown as it always was.
+ * @param {{ fetch?: typeof fetch, generation?: () => unknown, places?: boolean }} options
  */
-export function createWorkspaceHttpTransport({ fetch: send = globalThis.fetch.bind(globalThis), generation = () => 0 } = {}) {
+export function createWorkspaceHttpTransport({ fetch: send = globalThis.fetch.bind(globalThis), generation = () => 0, places = false } = {}) {
   return {
+    places,
     /**
      * @param {string} operation
      * @param {Record<string, unknown>} input
@@ -41,7 +44,7 @@ export function createWorkspaceHttpTransport({ fetch: send = globalThis.fetch.bi
  * }} options
  */
 export function createWorkspaceDataTransport({ plus, ...hostOptions } = {}) {
-  return plus ?? createWorkspaceHttpTransport(hostOptions);
+  return plus ?? createWorkspaceHttpTransport({ places: true, ...hostOptions });
 }
 
 const releaseStartup = /^\/_app\/releases\/([a-f0-9]{64})\/startup\.json$/;

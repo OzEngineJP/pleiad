@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import { openWorkspaceData } from './index.mjs';
 import { isObject, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
@@ -22,7 +23,12 @@ const operations = new Set([
   'databaseEvents',
   // この PC と Plus の間のページの移動（moves を渡したときだけ）: 移す前の見積もり・移す・進み具合・止める・途中のものをやめる
   ...MOVE_OPERATIONS,
+  // 新しいページを置く場所の既定（ホストが覚える。{} で読み、{ value: 'pc' | 'plus' } で決める。defaultPlace を渡したときだけ）
+  'defaultPlace',
 ]);
+function pcUserName() {
+  try { return os.userInfo().username || 'PC'; } catch { return 'PC'; }
+}
 const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence', 'databaseEvents']);
 // Plus にしか無い口。この PC のページ（place: 'pc'）には無い（コメント・共有は Plus のページだけ）
 const plusOnly = new Set([...PLUS_ONLY_SCREEN, 'selectWorkspace', 'createWorkspace']);
@@ -37,8 +43,9 @@ const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION
  * local: true なら、入力の place が 'pc' の呼び出しは backend があってもこの PC の SQLite へ回す（個人のワークスペースの
  * この PC の分。サインインしていなくても使える）。place を省くと今までどおり（backend があればそこ）。
  * moves: この PC と Plus の間の移動（core/plus/page-moves.mjs の createPageMoves）。
+ * defaultPlace: 新しいページを置く場所の既定の覚え（core/plus/default-place.mjs。AI の既定と同じもの）。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, moves }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, moves, defaultPlace }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -151,6 +158,14 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       announce(cursor);
       return send(res, 200, {});
     }
+    if (operation === 'defaultPlace') {
+      if (!defaultPlace) return send(res, 404, { code: 'NOT_FOUND' });
+      if (input.value !== undefined) {
+        if (input.value !== 'pc' && input.value !== 'plus') return send(res, 400, { code: 'INVALID' });
+        defaultPlace.set(input.value);
+      }
+      return send(res, 200, { value: defaultPlace.get() ?? null });
+    }
     const { place, ...rest } = input;
     if (place !== undefined && place !== 'pc' && place !== 'plus') return send(res, 400, { code: 'INVALID' });
     // 置き場所の口が無い所（この PC にページを置かないホスト・Plus につながらないホスト）
@@ -170,8 +185,13 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       if (!onThisPc) return send(res, 200, await backend.run(operation, rest));
       // この画面の「Plus では出さない入口」の印。ローカルのストアは全部持つので、印は空（= 全部出す）
       if (operation === 'capabilities') return send(res, 200, { groupBy: true, subItems: true, viewDelete: true });
-      // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）
-      if (operation === 'workspaces') return send(res, 200, { key: 'local', current: '', items: [] });
+      // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）。
+      // ただし place: 'pc' で聞かれたら、この PC のユーザー名の個人のワークスペース 1 つを答える（サインインしていない画面の左の列の名前）
+      if (operation === 'workspaces') {
+        return send(res, 200, place === 'pc'
+          ? { key: 'local', current: 'personal', items: [{ id: 'personal', name: pcUserName() + "'s workspace", kind: 'personal', role: 'owner', group: 'personal', writable: true }] }
+          : { key: 'local', current: '', items: [] });
+      }
       // 使用量と容量・添付のごみ箱は Plus のもの。ローカルのストアには無い（画面は、バナーを出さない）
       if (operation === 'pageSharing' || operation === 'selectWorkspace' || operation === 'createWorkspace' || operation === 'storageUsage'
         || operation === 'deleteAttachment' || operation === 'restoreAttachment' || operation === 'listPeople'

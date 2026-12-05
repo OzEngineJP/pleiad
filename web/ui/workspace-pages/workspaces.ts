@@ -24,6 +24,11 @@ export type WorkspaceSwitcherState = {
   items: WorkspaceItem[];
   /** The last switch did not go through. */
   failed: boolean;
+  /**
+   * The list is the one the host gives without Plus (not signed in, no contract, or Plus out of reach): only the personal
+   * workspace named after this PC's user. There is nothing to add or choose from.
+   */
+  local?: boolean;
 };
 export interface WorkspaceSwitcher {
   getState(): WorkspaceSwitcherState;
@@ -57,6 +62,9 @@ export type CreateFailure = Error & { payment?: true; made?: string };
  */
 const unpaid = (error: unknown) => (error as { code?: unknown } | null)?.code === 'FORBIDDEN' && (error as Error).message === 'not_plus';
 
+/** Plus does not know the person (signed out, no contract) or cannot be reached: the cases where this PC's pages still show. */
+const offline = (error: unknown) => ['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'].includes((error as { code?: string } | null)?.code ?? '');
+
 type Switched = { key?: unknown; current?: unknown; reload?: unknown } | null | undefined;
 type Answer ={ key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
 const groups = new Set<unknown>(['personal', 'organization', 'shared']);
@@ -76,7 +84,7 @@ function parse(value: unknown): Answer | undefined {
  * The browser version cannot change it in place: the host answers `reload: true` after pointing the address at the other
  * workspace, and the page is loaded again there.
  */
-export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'requestWorkspace'>): WorkspaceSwitcher {
+export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'requestWorkspace'> & { places?: boolean }): WorkspaceSwitcher {
   let state: WorkspaceSwitcherState = { status: 'loading', items: [], failed: false };
   let epoch = 0;
   let key: string | undefined;
@@ -98,13 +106,27 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   function refresh() {
     pending ??= (async () => {
       const before = chosen;
+      let local = false;
       try {
-        const answer = parse(await transport.requestWorkspace('workspaces', {}));
+        let answer: Answer | undefined;
+        let failure: unknown;
+        try { answer = parse(await transport.requestWorkspace('workspaces', {})); } catch (error) { failure = error; }
+        // Without Plus (not signed in, no contract) the host still keeps this PC's pages: its own answer names the personal workspace
+        if (!answer && transport.places && (failure === undefined || state.status !== 'ready' || offline(failure))) {
+          try {
+            answer = parse(await transport.requestWorkspace('workspaces', { place: 'pc' }));
+            local = answer !== undefined;
+          } catch { /* the host keeps nothing on this PC either */ }
+        }
         if (before !== chosen) return; // a switch finished while asking: its answer is newer
-        if (!answer) { set({ status: 'unavailable', items: [], current: undefined }); return; }
+        if (!answer) {
+          if (failure !== undefined && state.status === 'ready') return;
+          set({ status: 'unavailable', items: [], current: undefined, local: undefined });
+          return;
+        }
         const changed = key !== undefined && key !== answer.key;
         key = answer.key;
-        set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items });
+        set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items, local });
         if (changed) advance();
       } catch {
         if (before === chosen && state.status !== 'ready') set({ status: 'unavailable', items: [], current: undefined });
