@@ -362,7 +362,8 @@ ${text}`;
     // 宛先として届いた投稿があるか（聞こえただけ・リアクションだけ・引き継ぎだけのターンは false）。無ければターンの投稿を後で作る
     const addressed = triggers.some((p) => !heardIds.has(p.id));
     const suggestionRequest = nextActionRequest(items, posts, channel, sb?.botId);
-    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'), triggers, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
+    const attachments = triggers.flatMap((p) => Array.isArray(p.attachments) ? p.attachments.map((a) => ({ ...a })) : []);
+    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'), triggers, attachments, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
   }
 
   // ------------------------------------------------------------ 起こす
@@ -986,13 +987,15 @@ ${text}`;
       const ids = group.map((i) => i.id);
       const built = await buildPrompt({ sessionId, sb, channel, threadId: group[0].threadId, items: group, lng: await lngOf(sessionId) });
       if (!built.triggers.length && !built.reactions) { await inbox.remove(ids); continue; }
-      const message = { id: `channel-${group[0].id}`, args: { prompt: built.prompt } };
+      // Pleiad Agent の途中送信は添付を受けない（core/backends/pleiad-agent.mjs が添付つきを断る）。本文の [添付] パスの行は残すので、そこは今までどおりパスで渡す
+      const steerAttachments = target.control?.steerAttachments === false ? [] : built.attachments;
+      const message = { id: `channel-${group[0].id}`, args: { prompt: built.prompt, ...(steerAttachments.length ? { attachments: steerAttachments } : {}) } };
       const confirms = Boolean(target.control?.steerConfirms);
       await inbox.mark(ids, 'delivering');
       const callers = callersOf(group);
       const suggestionRequest = rec.channelId === channel.id && rec.threadId === (group[0].threadId ?? null) ? built.suggestionRequest : null;
       if (confirms) {
-        liveSteers.set(message.id, { sessionId, ids, text: built.prompt, cursor: built.cursor, callers, suggestionRequest });
+        liveSteers.set(message.id, { sessionId, ids, text: built.prompt, attachments: steerAttachments, cursor: built.cursor, callers, suggestionRequest });
         turn.control?.touch?.();
       }
       // 人がこのスレッドへ投稿した（聞こえただけでない）: 今の投稿をそこまでで確定し、続きは人の投稿の下の新しい投稿に出す。
@@ -1016,7 +1019,7 @@ ${text}`;
         continue;
       }
       if (!accepted) { liveSteers.delete(message.id); await inbox.mark(ids, 'pending'); return; }
-      if (!confirms) await steered(sessionId, ids, built.prompt, built.cursor, callers, { suggestionRequest });
+      if (!confirms) await steered(sessionId, ids, built.prompt, built.cursor, callers, { suggestionRequest, steerKey: message.id, attachments: steerAttachments });
     }
   }
 
@@ -1032,7 +1035,11 @@ ${text}`;
   const lngOf = async (sessionId) => (await Promise.resolve(host.agentLocaleFor?.(sessionId)).catch(() => null)) ?? locale();
 
   /** 途中送信が渡った: 渡した印を残し、会話の画面へ出す */
-  async function steered(sessionId, ids, text, cursor, callers = [], { replay = false, suggestionRequest = null } = {}) {
+  async function steered(sessionId, ids, text, cursor, callers = [], { replay = false, suggestionRequest = null, steerKey = null, attachments = [] } = {}) {
+    // ターンの終わり（afterResult）の presentWrites の待ちに間に合うよう、最初の await より前に添付の書き出しを始める
+    const present = !replay && steerKey && attachments?.length
+      ? Promise.resolve(host.presentSteeredAttachments?.(sessionId, { key: steerKey, prompt: text, attachments })).catch((e) => log('could not present steered attachments:', errText(e)))
+      : null;
     const rec = active.get(sessionId);
     if (rec && !rec.ended) {
       rec.receivedSteer = true;
@@ -1044,6 +1051,7 @@ ${text}`;
     if (cursor) await updateSidecar(sessionId, (sb) => ({ ...sb, postCursor: cursor }));
     rt()?.turns?.get(sessionId)?.control?.touch?.();
     if (!replay) host.emitSession?.(sessionId, { type: 'channelEvent', rows: channelEventRows(text) });
+    if (present) await present;
   }
 
   /** 心拍から積まれた引き継ぎを実行する直前に、その後 bot が返事を出していれば捨てる（捨てたことは思考の流れに残す） */
@@ -1092,7 +1100,7 @@ ${text}`;
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
       // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける
-      Promise.resolve(host.runTurn({ sessionId, prompt: built.prompt }, () => {}, {
+      Promise.resolve(host.runTurn({ sessionId, prompt: built.prompt, ...(built.attachments.length ? { attachments: built.attachments } : {}) }, () => {}, {
         internal: true, manualBot: humanPostIn(items, built.triggers),
         canStart: () => generation === enablement?.generation() && !(key && stoppedKeys.has(key)),
       }))
@@ -1544,7 +1552,7 @@ ${text}`;
         const live = liveSteers.get(event.messageId);
         if (!live) break;
         liveSteers.delete(event.messageId);
-        if (event.type === 'userMessage.delivered') steered(live.sessionId, live.ids, live.text, live.cursor, live.callers, { suggestionRequest: live.suggestionRequest }).catch((e) => log('could not record a delivered event:', errText(e)));
+        if (event.type === 'userMessage.delivered') steered(live.sessionId, live.ids, live.text, live.cursor, live.callers, { suggestionRequest: live.suggestionRequest, steerKey: event.messageId, attachments: live.attachments }).catch((e) => log('could not record a delivered event:', errText(e)));
         else inbox.mark(live.ids, 'pending').catch(() => {});   // 読まれずに捨てられた。ターンの終わりに送り直す
         break;
       }

@@ -429,6 +429,7 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
         if (control && !trigger) {
           control.handle = handle;
           control.steerConfirms = true;
+          control.steerAttachments = false; // 途中送信は添付を受けない（bot の投稿は本文の [添付] パスだけで渡す。core/bots/dispatch.mjs）
           control.steer = item => {
             if (!item.id || !item.args?.prompt || item.args.attachments?.length || signal?.aborted) return false;
             if (!pendingSteers.has(item.id)) {
@@ -513,7 +514,7 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
     for (const request of requests.values()) request.abort();
     for (const decision of decisions.values()) decision.abort();
     for (const settle of modes.values()) settle(false);
-    if (control) { control.steer = null; control.steerConfirms = false; if (control.handle === handle) control.handle = null; }
+    if (control) { control.steer = null; control.steerConfirms = false; control.steerAttachments = true; if (control.handle === handle) control.handle = null; }
     if (child) {
       child.stdin.end();
       const reap = setTimeout(() => child.kill(), 3000);

@@ -918,7 +918,7 @@
         "since": "Conversations updated at or after this time (ISO string or epoch ms).",
         "until": "Conversations updated at or before this time (ISO string or epoch ms).",
         "speaker": "Whose messages to search: any (default), user or assistant.",
-        "includeDelegated": "Include delegated child conversations. Off by default.",
+        "includeDelegated": "Include delegated child and bot conversations. Off by default.",
         "includeToolInputs": "Also search tool inputs (commands, paths). Off by default.",
         "sessionIds": "Search only inside these conversations.",
         "sort": "relevance (default) or recent (newest first).",
@@ -2185,8 +2185,7 @@
       "changes": "Memory changed since the previous turn:",
       "add": "Added: {{text}}",
       "edit": "Changed: {{text}}",
-      "forget": "Forgotten: {{text}}",
-      "related": "Memory related to this conversation:"
+      "forget": "Forgotten: {{text}}"
     },
     "reason": {
       "empty": "The text is empty.",
