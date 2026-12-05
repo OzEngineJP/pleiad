@@ -157,15 +157,67 @@ function newestRelease(list, semver) {
   throw error;
 }
 
+const BRIDGE_FEED_NAME = 'pleiad-mac.yml';
+const BRIDGE_FEED_TIMEOUT_MS = 20000;
+const BRIDGE_FEED_LIMIT = 100000;
+const NAME_PART = /^[A-Za-z0-9_.-]+$/;
+
+/**
+ * 配布先の最新の Release にある pleiad-mac.yml（mac の橋の入口。desktop/mac-bridge.cjs）を取る。
+ * 返すのは { text, baseUrl }。Release が無い・資産が無い・取れないは null（今までどおりの確認に進む）。
+ * 資産は公開の配布の URL（browser_download_url）から取る。トークンは API の一覧にだけ付ける
+ */
+/** API の一覧の応答の ETag と本文。条件つきの要求（If-None-Match）の 304 は API の回数の上限に数えられないので、確認のたびの呼び出しを軽くする */
+const bridgeApiCache = new Map();
+
+async function fetchBridgeFeed({ config, token, allowPrerelease, fetchFn = globalThis.fetch, cache = bridgeApiCache }) {
+  if (!NAME_PART.test(config?.owner ?? '') || !NAME_PART.test(config?.repo ?? '')) return null;
+  const updaterDir = path.dirname(require.resolve('electron-updater/package.json'));
+  const semver = require(require.resolve('semver', { paths: [updaterDir] }));
+  const headers = { accept: 'application/vnd.github.v3+json', 'user-agent': 'Pleiad', ...(token ? { authorization: `token ${token}` } : {}) };
+  const api = `https://api.github.com/repos/${config.owner}/${config.repo}/releases`;
+  const get = async url => {
+    const key = `${token ? 'auth' : 'public'} ${url}`;
+    const cached = cache.get(key);
+    const response = await fetchFn(url, {
+      headers: { ...headers, ...(cached?.etag ? { 'if-none-match': cached.etag } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(BRIDGE_FEED_TIMEOUT_MS),
+    });
+    if (response.status === 304 && cached) return cached.body;
+    if (!response.ok) return null;
+    const body = await response.json();
+    const etag = response.headers?.get?.('etag');
+    if (etag) cache.set(key, { etag, body });
+    return body;
+  };
+  let release;
+  if (allowPrerelease) {
+    const list = await get(`${api}?per_page=100`);
+    if (!list) return null;
+    try { release = newestRelease(list, semver); } catch { return null; }
+  } else {
+    release = await get(`${api}/latest`);
+    if (!release) return null;
+  }
+  const asset = (Array.isArray(release?.assets) ? release.assets : []).find(item => item?.name === BRIDGE_FEED_NAME);
+  if (typeof asset?.browser_download_url !== 'string') return null;
+  const file = await fetchFn(asset.browser_download_url, { redirect: 'follow', signal: AbortSignal.timeout(BRIDGE_FEED_TIMEOUT_MS) });
+  if (!file.ok) return null;
+  const text = await file.text();
+  return text.length > BRIDGE_FEED_LIMIT ? null : { text, baseUrl: asset.browser_download_url };
+}
+
 async function prepareUpdateCheck(updater, configFile, authOptions) {
   const config = parse(await fs.readFile(configFile, 'utf8'));
-  if (config.provider !== 'github' || config.private !== true) return;
+  if (config.provider !== 'github') return;
+  // 公開の配布先: electron-updater の既定のままで、橋の入口（pleiad-mac.yml）だけトークン無しで見る
+  if (config.private !== true) return { authenticated: false, bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token: null, allowPrerelease }) };
   // Only the GitHub host for which we resolve authentication may receive it.
   if (config.host && config.host !== 'github.com') throw new Error('Unsupported private update host');
   const token = await resolveGitHubToken(authOptions);
   updater.setFeedURL({ ...config, token, provider: 'custom', updateProvider: newestReleaseProvider() });
   // 呼び出し側がエラー文を分けるための印。トークンそのものは返さない。
-  return { authenticated: Boolean(token) };
+  // bridgeFeed は関数（JSON にすると落ちる）。トークンは閉じ込めたまま、mac の橋に配布先の pleiad-mac.yml だけを渡す
+  return { authenticated: Boolean(token), bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token, allowPrerelease }) };
 }
 
-module.exports = { resolveGitHubToken, prepareUpdateCheck, newestRelease, notesBetween };
+module.exports = { resolveGitHubToken, prepareUpdateCheck, fetchBridgeFeed, newestRelease, notesBetween };
