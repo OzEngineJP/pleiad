@@ -734,7 +734,7 @@ Claude・Codex 共通の `pleiad_agents` MCP で、Pleiad 管理の子会話を�
 
 ## API キー（承認済み 2026-10-07）
 
-外部サービスのキーは設定 › 秘密情報と変数（エージェント設定の直下のタブ。2026-10-17 までの名前は「API キー」。`web/api-keys-settings.mjs`。上の「秘密情報と変数」）に 1 回だけ登録する。接続先（Claude Code・Codex）・通話・委譲先の自動選択（Jev・Qwen。どちらも OpenRouter のキー 1 つ）は「どのキーを使うか」を選ぶだけで、キーの入力欄は使う側から無くした。
+外部サービスのキーは設定 › 秘密情報と変数（エージェント設定の直下のタブ。2026-10-17 までの名前は「API キー」。`web/ui/frame/settings/SecretsSettings.tsx`。上の「秘密情報と変数」）に 1 回だけ登録する。接続先（Claude Code・Codex）・通話・委譲先の自動選択（Jev・Qwen。どちらも OpenRouter のキー 1 つ）は「どのキーを使うか」を選ぶだけで、キーの入力欄は使う側から無くした。
 
 - **置き場**: `<data>/api-keys.json`（秘密でない台帳。`{ keys: [{ id: 'key-…', provider, label, createdAt, lastCheck }], uses: { voice, 'judge:jev', 'computer:decider' }, guide, migration }`。200 件まで。`computer:decider` は `wait_until` の問いで、古い置き場を持たない。`judge:cerebras` は 2026-10-09 に廃止し、読み込むときに落として、自動選択に使うキーが無ければ最初の OpenRouter のキーを `judge:jev` に選ぶ（台帳は次の保存で書く。Cerebras のキーの行は消さない）。`provider` が `cerebras` のキーも読み込むときに `custom`（host なし。id・名前・値は変えない）に直す。Cerebras は名前付きのプロバイダーではなく、`cerebras.ai` の互換の接続先もほかと同じ `custom`）と `<data>/api-key-secrets.json`（値。`core/secret-store.mjs`。エントリ `key:<id>`）。接続先の割り当ては `compat-endpoints.json` の各行の `keyRef`。実装は `core/api-keys.mjs`。
 - **同意**: 登録しただけでは、どの機能も外部へ送らない。通話・自動選択は「使うキー」を人が選んで初めて送り、「使わない」なら何も送らない（自動選択は難しさ `mid` で続ける）。
@@ -745,6 +745,8 @@ Claude・Codex 共通の `pleiad_agents` MCP で、Pleiad 管理の子会話を�
 ## 秘密情報と変数（承認済み 2026-10-17）
 
 人が預けた値を、AI が人の代わりに使えるようにする（サイトにログインする・手元に開発の環境を作る）。AI は値を**使えるが、知らない**: 環境変数はシェルが展開し、サイトの入力は Pleiad が入れる。画面は設定 › 秘密情報と変数（2026-10-17 までの「API キー」。[design-system.md](design-system.md)「設定 › 秘密情報と変数」）。
+
+画面は範囲の帯（アカウント・この PC）で保存先を選ぶ。アカウントの層の項目はほかの PC にも渡り、この PC の層の同じ名前の項目がそれを上書きする。API キーはこの PC の層にだけ置き、アカウントへは移せない。アカウントの項目をこの PC だけに移すときは、ほかの PC から消えることを確かめてから `leaveAccount: true` を付けて送る（付けないとサーバーが `LEAVES_ACCOUNT` で断る）。上書きをやめるのは、この PC の項目を消すこと（アカウントの項目は触らない）。
 
 - **置き場**: `<data>/secrets.json`（秘密でない台帳。`{ version: 1, items: [{ id: 'sec-…', kind: 'login' | 'secret' | 'var', label, note, username?, value?（var だけ）, sites, env: { name, scope: 'all' | { folders } } | null, lastUse, createdAt, updatedAt, by: 'human' | 'ai' }], keyUses: { '<API キーの id>': { env, note } } }`。500 件まで）と `<data>/secret-values.json`（値。`core/secret-store.mjs`。エントリ `item:<id>`）。API キーの台帳（下の「API キー」）は変えず、API キーの使い道は `keyUses` に id で持つ（古い版の `core/api-keys.mjs` は知らない項目を書き戻しで落とすため）。実装は `core/secrets.mjs`。
 - **同意**: 登録しただけではどこにも渡さない。使い道（環境変数として渡す・サイトで入力する・Pleiad の機能）を選ぶ操作が同意。
