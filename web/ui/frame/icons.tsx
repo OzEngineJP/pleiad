@@ -127,6 +127,7 @@ const settingsPaths = new Map([
   ['mcp', 'M9 3v5m6-5v5M7 8h10v4a5 5 0 0 1-10 0zm5 9v4'],
   ['hooks', 'M12 4v8a4 4 0 1 1-4-4M12 4a2 2 0 1 0 0 .01'],
   ['services', 'M4 6h16v5H4zm0 7h16v5H4zM8 8.5h.1M8 15.5h.1'],
+  ['sync', 'M20 11a8 8 0 0 0-14.9-3M4 5v4h4m-4 4a8 8 0 0 0 14.9 3M20 19v-4h-4'],
 ]);
 const settingsIconAliases = new Map([
   ['integrations', 'remote'], ['delegation', 'organization'],

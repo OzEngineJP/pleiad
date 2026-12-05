@@ -14,11 +14,13 @@ type Props = {
   opener?: OverlayOpener;
   initialFocus?: RefObject<HTMLElement | null>;
   dismissOutside?: boolean;
+  /** Asked first when Esc is pressed; returning false keeps the dialog open (something inside took the key back instead). */
+  escape?: (event: KeyboardEvent) => unknown;
   className?: string;
   children: ReactNode;
 };
 
-export function Dialog({ id, label, labelledBy, onClose, opener, initialFocus, dismissOutside = true, className = '', children }: Props) {
+export function Dialog({ id, label, labelledBy, onClose, opener, initialFocus, dismissOutside = true, escape, className = '', children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
@@ -36,7 +38,7 @@ export function Dialog({ id, label, labelledBy, onClose, opener, initialFocus, d
     if (!onClose && !node.open) { node.showModal(); initialFocus?.current?.focus(); }
   });
   const dismiss = () => onClose?.();
-  useOverlay(surface, dismiss, opener ?? (() => previous.current), initialFocus, dismissOutside && Boolean(onClose));
+  useOverlay(surface, dismiss, opener ?? (() => previous.current), initialFocus, dismissOutside && Boolean(onClose), true, escape);
   return createPortal(<dialog ref={dialog} id={id} aria-label={label} aria-labelledby={labelledBy} className={`shared-dialog ${className}`}
     onCancel={event => { event.preventDefault(); dismiss(); }}>
     <div ref={surface} className="shared-dialog-content" tabIndex={-1}>

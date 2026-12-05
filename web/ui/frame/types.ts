@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { SettingScope } from '../patterns/ScopeHeaderBar';
+import type { SettingsScopeSource } from './settings-scope';
 
 export interface AppRoute {
   area: string;
@@ -95,6 +96,8 @@ export interface FrameState {
   plusSections?: PlusSectionOpen;
   /** 登録されていれば、アカウントのメニューに「ログイン」「ログアウト」が出る。無ければ「設定」（と運営の画面）だけ。 */
   accountActions?: AccountActions;
+  /** 登録されていれば、範囲を持つ設定の項目が、帯で選んだ範囲の値を読み書きする口（settings.get・settings.set・settings.reset）。 */
+  settingsScope?: SettingsScopeSource;
   listOpen: boolean;
   narrow: boolean;
 }

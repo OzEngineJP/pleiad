@@ -9,7 +9,7 @@ import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
 import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
-import { HOST as HOST_SCOPE, folderChoice, importTop, viewAt } from './settings-scope.mjs';
+import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
 // ここは**エージェント非依存**。エージェントの実行もセッション管理も core/backends/<id>.mjs が持ち、
@@ -31,7 +31,7 @@ import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, migrateLegacySettings, pruneEfforts, decideEffort, effortTierFor, RETIRED_KEYS, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
+import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, routingScopeErrorKey, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
@@ -1282,7 +1282,7 @@ plusSync.onChange(({ approvals }) => {
   try {
     const list = Array.isArray(approvals) ? approvals : [];
     inbox.standing('syncApproval', list.length
-      ? { version: list.map(a => `${a.hostId}:${a.code}`).join(','), at: Date.now(), data: { ask: 'syncApproval', count: list.length, title: list[0].name ?? '', settings: 'plus' } }
+      ? { version: list.map(a => `${a.hostId}:${a.code}`).join(','), at: Date.now(), data: { ask: 'syncApproval', count: list.length, title: list[0].name ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1292,7 +1292,7 @@ plusSync.onChange(({ recoveryAlert }) => {
     const at = recoveryAlert?.requestedAt ?? null;
     inbox.standing('syncRecovery', recoveryAlert
       ? { version: String(at ?? recoveryAlert.readyAt ?? 'recovery'), at: Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.now(),
-        data: { ask: 'syncRecovery', title: recoveryAlert.requestedByName ?? '', settings: 'plus' } }
+        data: { ask: 'syncRecovery', title: recoveryAlert.requestedByName ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1304,7 +1304,7 @@ plusSync.onChange(({ state, wait }) => {
     const r = state === 'waiting_key' && wait?.kind === 'restarted' ? wait : null;
     inbox.standing('syncRestarted', r
       ? { version: String(r.keyId), at: Date.now(),
-        data: { ask: 'syncRestarted', title: r.byName ?? '', settings: 'plus' } }
+        data: { ask: 'syncRestarted', title: r.byName ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1610,8 +1610,8 @@ async function requestedEndpoint(ref, lng, backendId) {
   return { endpoint: hit.id, label: hit.name, agent: hit.agent };
 }
 /** 段に入っている互換の接続先の状態（振り分けの checkCandidate の endpoints）。extra はほかに確かめる id */
-async function routingEndpoints(extra = []) {
-  return compatEndpoints.routingStates([...tierEndpoints(routingSettingsCache), ...extra]).catch(() => []);
+async function routingEndpoints(extra = [], settings = routingSettingsCache) {
+  return compatEndpoints.routingStates([...tierEndpoints(settings), ...extra]).catch(() => []);
 }
 /** pleiad_usage の endpoints の上限（OpenRouter のように数百のモデルを持つ接続先で、返り値を膨らませない） */
 const USAGE_ENDPOINT_MODELS = 20;
@@ -1642,14 +1642,15 @@ async function accountLabelOf(id, accounts) {
  * 自動の選択が無効なら頼めないので、ほかの backend で頼み直すかユーザーに確かめるように返す）。
  * 登録の無いエージェントは wanted のまま（候補にアカウントは無い）
  */
-async function tierAccountFor(backend, wanted, model, lng) {
+async function tierAccountFor(backend, wanted, model, lng, cwd) {
   if (!accountKind(backend)) return wanted;
   const rows = await accountRows(backend);
   if (!rows.length) return wanted;
-  const allowed = [...tierAccounts(routingSettingsCache, backend.id)].filter(a => a === '' || rows.some(r => r.id === a));
+  const settings = await routingSettingsFor(cwd);
+  const allowed = [...tierAccounts(settings, backend.id)].filter(a => a === '' || rows.some(r => r.id === a));
   if (allowed.includes(wanted)) return wanted;
-  if (!allowed.length) throw new Error(routingSettingsCache.enabled ? agentT(lng, 'delegation.accountNotInTiers', { agent: backend.label }) : agentT(lng, 'delegation.accountNotInTiersRoutingOff', { agent: backend.label }));
-  return pickAccount({ backend: backend.id, model, accounts: allowed, usage: routingUsage.snapshot(), settings: routingSettingsCache, now: Date.now(), blocked: slotBlocked });
+  if (!allowed.length) throw new Error(settings.enabled ? agentT(lng, 'delegation.accountNotInTiers', { agent: backend.label }) : agentT(lng, 'delegation.accountNotInTiersRoutingOff', { agent: backend.label }));
+  return pickAccount({ backend: backend.id, model, accounts: allowed, usage: routingUsage.snapshot(), settings, now: Date.now(), blocked: slotBlocked });
 }
 /** 子のターンが始まるところ（引き継ぎの最中を含む）・分岐の最中。この間は子の設定を書かない（reserveTurnSettings も断る） */
 const childStarting = sessionId => forking.has(sessionId) || (switching.has(sessionId) && !runtime.turns.has(sessionId));
@@ -1703,7 +1704,7 @@ async function taskSettingsPlan(owner, args, lng, turn) {
   const preselected = accountGiven ? await requestedAccount(args.account, lng, target) : null;
   const carried = preselected ? preselected.account : target.id === current.id ? beforeAccount : beforeAccount && await accountHas(target, beforeAccount) ? beforeAccount : '';
   // 別のエージェントへ替えるときに継ぐアカウントは、固定の委譲と同じく段に入っているものだけ
-  const account = preselected || target.id === current.id || endpoint ? carried : await tierAccountFor(target, carried, args.model ?? null, lng);
+  const account = preselected || target.id === current.id || endpoint ? carried : await tierAccountFor(target, carried, args.model ?? null, lng, cwd);
   if (!endpoint) target = await backendForAccount(getBackend(target.id), await accountResolve(target, account));
   const asked = await canonicalModel(target, args.model, cwd, endpoint);
   // 互換の接続先から公式へ移るとき（account を書いた）は、接続先のモデル名を公式へ送らず既定に戻す
@@ -2115,7 +2116,7 @@ const routingUsage = createUsageMonitor({
   installed: id => installation(id).installed,
   read: providerQuota,
   candidates: async () => [...new Set([
-    ...levelOrder(routingSettingsCache).flatMap(level => routingSettingsCache.tiers[level] ?? []),
+    ...[routingSettingsCache, ...await folderRoutingSettings()].flatMap(settings => levelOrder(settings).flatMap(level => settings.tiers[level] ?? [])),
     ...(await botHost?.opsDeps().bots.list() ?? []).filter(bot => !bot.plain).flatMap(bot => botCandidates(botRoutingSettings(bot))),
   ])],
   // 候補に書かれたアカウントの一覧で確かめる。アカウントごとに一覧を持つエージェント（'token'）だけ（ほかのエージェントはこれまでどおりバックエンドの一覧）
@@ -2150,7 +2151,7 @@ const ROUTING_USAGE_AUTO = process.env.PLEIAD_ROUTING_USAGE !== 'off';
  */
 async function routeDelegation(args, lng, cwd) {
   assertBackendAllowed(args.backend);
-  const settings = routingSettingsCache;
+  const settings = await routingSettingsFor(cwd);
   if (!kindOrder(settings).includes(args.kind)) throw new Error(agentT(lng, 'routing.kindRequired', { kinds: kindList(lng, settings.kinds) }));
   // 依頼元が名指しした互換の接続先。account とは一緒に書けない。backend を省けば接続先のエージェント。
   // 段に無い接続先も通す（明示したものは通す。と同じ）。自動の選択が無効でも頼める
@@ -2190,7 +2191,7 @@ async function routeDelegation(args, lng, cwd) {
   ]);
   // 選んだ候補を確かめ直す。一覧では裁かず、有効なエージェントとモデル名の形だけを見る。
   const rejected = {};
-  const endpoints = await routingEndpoints();
+  const endpoints = await routingEndpoints([], settings);
   let ok, routing;
   for (;;) {
     ({ ok, routing } = route({ kind: args.kind, judged, settings, usage: routingUsage.snapshot(), now: Date.now(), rejected, blocked: slotBlocked, endpoints }));
@@ -2471,8 +2472,10 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   }
   const from = original.routing?.target ?? { backend: original.backend, model: original.model, account: null };
   // 互換の接続先の候補は、接続先の状態（確認に失敗・キーを読めない・消した）を見て確かめる
-  const endpoints = parsed.endpoint ? await routingEndpoints([parsed.endpoint]) : [];
-  const check = checkCandidate(candidate, { usage: routingUsage.snapshot(), settings: routingSettingsCache, now: Date.now(), blocked: slotBlocked, endpoints });
+  // やり直す先の作業場所のフォルダーの層を重ねた設定で確かめる
+  const settings = await routingSettingsFor(original.worktree?.origin ?? original.cwd);
+  const endpoints = parsed.endpoint ? await routingEndpoints([parsed.endpoint], settings) : [];
+  const check = checkCandidate(candidate, { usage: routingUsage.snapshot(), settings, now: Date.now(), blocked: slotBlocked, endpoints });
   if (parsed.backend === from.backend && parsed.model === from.model && (check.account ?? null) === (from.account ?? null) && (check.endpoint ?? null) === (from.endpoint ?? null))
     throw new Error(t('routing.retry.same'));
   const child = getBackend(parsed.backend);
@@ -2490,7 +2493,7 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   const request = agentTasks.request(original.taskId);
   const routing = manualRouting({ kind: original.routing?.kind ?? null, candidate, check, of: original.taskId, from,
     // 子の思考の強さは、その候補が属する段の値（元の段にあればそれ）
-    effortTier: effortTierFor({ settings: routingSettingsCache, candidate, preferred: original.routing?.tier ?? original.routing?.baseTier ?? null }) });
+    effortTier: effortTierFor({ settings, candidate, preferred: original.routing?.tier ?? original.routing?.baseTier ?? null }) });
   const task = await agentTasks.call(owner, 'pleiad_delegate', { kind: routing.kind, task: request.task, ...(request.title ? { title: request.title } : {}), ...(request.context ? { context: request.context } : {}),
     cwd: original.worktree?.origin ?? original.cwd, isolate: Boolean(original.worktree), backend: parsed.backend, model: parsed.model, account: check.account ?? '', routing, mode: decided.mode }, undefined, await agentLocaleFor(owner));
   // 子が使い始めるので、振り分けに使う使用量を取り直しておく（待たない）
@@ -4146,7 +4149,7 @@ const completionNotices = createCompletionNotices({
 async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCOPE, folder } = {}) {
   assertBackendAllowed(backendId);
   if (key === 'backend') assertBackendAllowed(value);
-  const prefs = scope === HOST_SCOPE
+  const prefs = scope === HOST_SCOPE && !FIELD_KEYS.includes(key)
     ? await store.setPref(key, value, backendId)   // ops-allow-setpref: prefs.json への書き込みの出口（設定の一覧 core/ops/settings.mjs と、既定の記憶だけがここを通る）
     : await store.setScopedPref(key, value, backendId, { scope, folder });
   prefsSaved(prefs, { quiet });
@@ -4976,35 +4979,51 @@ async function applyContextRebuild(enabled) {
 }
 
 /**
- * 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目は既定に戻す）。全体を検証してから保存する。
- * where（{ scope, folder }）がアカウントの範囲なら、アカウントの値に重ねて層へ書く（この PC で効く値は頂から読み直す）
+ * 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目はその範囲の値を外す）。全体を検証してから保存する。
+ * where（{ scope, folder }）の層には、その層で変えた項目だけを置く（広い層・この PC から継いだ値は写さない）。効く値は層を項目ごとに重ねて検証し、
+ * この PC で効く値は頂から読み直す。その層の項目が無くなれば層のキーごと外して、広い層を継ぐ
  */
 async function applyRoutingSettings(patch, where) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(t('routing.settings.notObject', { key: 'settings' }));
   const scope = where?.scope ?? HOST_SCOPE;
-  const raw = { ...migrateLegacySettings(viewAt(await store.getPrefs(), scope, where?.folder).delegationRouting ?? {}).raw };
-  const changes = migrateLegacySettings(patch).raw;
-  for (const [key, value] of Object.entries(changes)) { if (value === null) delete raw[key]; else raw[key] = structuredClone(value); }
-  for (const key of RETIRED_KEYS) delete raw[key];
-  let settings;
-  try { settings = normalizeSettings(raw, { strict: true }); } catch (e) { throw routingSettingsError(e); }
-  if (managedBackendIds) {
-    for (const candidates of Object.values(changes.tiers ?? {})) {
-      for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
-    }
-    settings = managedRoutingSettings(settings);
-    if (raw.tiers) raw.tiers = settings.tiers;
-  }
-  // 段から外した候補の上書きは保存しない（外して入れ直したときに前の上書きが付かない）
-  const efforts = pruneEfforts(raw.efforts, settings);
-  if (efforts) raw.efforts = efforts; else delete raw.efforts;
-  const prefs = await savePref('delegationRouting', Object.keys(raw).length ? raw : null, undefined, { scope, folder: where?.folder });
-  await useRoutingSettings(scope === HOST_SCOPE ? settings : effectiveRouting(prefs));
+  const layer = { scope, folder: where?.folder };
+  let own, settings;
+  try {
+    ({ own, settings } = layerRouting(await store.getPrefs(), patch, layer, {
+      check: (changes) => {
+        const scopedKey = routingScopeErrorKey(changes, scope);
+        if (scopedKey) throw new RoutingSettingsError('scope', { key: scopedKey });
+        if (!managedBackendIds) return;
+        for (const candidates of Object.values(changes.tiers ?? {})) {
+          for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
+        }
+      },
+      manage: managedBackendIds ? managedRoutingSettings : undefined,
+    }));
+  } catch (e) { throw routingSettingsError(e); }
+  const prefs = await savePref('delegationRouting', Object.keys(own).length ? own : null, undefined, layer);
+  await useRoutingSettings(effectiveRouting(prefs));
   return settings;
 }
 
 /** 頂の委譲の設定（この PC で効く値） */
 const effectiveRouting = (prefs) => managedRoutingSettings(normalizeSettings(prefs.delegationRouting));
+
+/**
+ * 会話の作業フォルダー（cwd）で効く委譲の設定。この PC で効く値（routingSettingsCache）に、そのフォルダーの層の項目を重ねる
+ * （core/delegation-routing.mjs の routingAtFolder）。フォルダーの層に項目が無ければ routingSettingsCache そのもの
+ */
+async function routingSettingsFor(cwd) {
+  if (!cwd) return routingSettingsCache;
+  // フォルダーを引けない（無い場所など）ときは、フォルダーの層が無いものとして、この PC で効く値を使う
+  const folder = await repoDefaultKey(cwd).catch(() => null);
+  return routingAtFolder(await store.getPrefs(), folder, { manage: managedRoutingSettings }) ?? routingSettingsCache;
+}
+/** フォルダーの層を持つフォルダーすべての、効く委譲の設定（使用量の見回りが、フォルダーの層だけの候補も読むため） */
+async function folderRoutingSettings() {
+  const prefs = await store.getPrefs();
+  return Object.keys(layersOf(prefs).folders).flatMap(folder => routingAtFolder(prefs, folder, { manage: managedRoutingSettings }) ?? []);
+}
 
 /** この PC で効く委譲の設定を入れ替えて、使用量の見回りと配信を合わせる */
 async function useRoutingSettings(settings) {
@@ -9517,7 +9536,7 @@ agentTasks = await createAgentTasks({
     // アカウントを書かない固定の委譲は、段ごとの候補に入っているアカウントだけを使う（継ぐアカウントが入っていなければ段の中から選ぶ）。
     // 互換の接続先はアカウントを使わないので見ない
     const tierRule = !auto && !chosen && !endpoint && Boolean(accountKind(backend)) && (await accountRows(backend)).length > 0;
-    const account = routedEndpoint ? '' : tierRule ? await tierAccountFor(backend, carried, typeof args.model === 'string' ? args.model : null, lng) : carried;
+    const account = routedEndpoint ? '' : tierRule ? await tierAccountFor(backend, carried, typeof args.model === 'string' ? args.model : null, lng, cwd) : carried;
     if (!endpoint) backend = await backendForAccount(backend, await accountResolve(backend, account));
     // 明示したモデルは全 backend でその文字列を送る。正式な ID は正確に一致する行だけ読み替え、未掲載による拒否はしない。
     const asked = auto ? args.model : await canonicalModel(backend, args.model, cwd, endpoint);
@@ -9530,7 +9549,7 @@ agentTasks = await createAgentTasks({
     if (auto && model !== args.model) throw new Error(agentT(lng, 'routing.modelUnavailable', { model: args.model, backend: backend.id }));
     // 自動の振り分け・人が選び直した委譲の子の強さは、上書き → 段の既定 → そのモデルに合わせる。
     // 振り分けでは断らず、モデルが持たない強さは合わせて記録に残す。固定の委譲は依頼元が書いた値のまま（検証する）
-    const { effort, decided } = auto ? await routedEffort({ settings: routingSettingsCache, tier: manual ? args.routing.effortTier ?? null : args.routing.tier ?? null,
+    const { effort, decided } = auto ? await routedEffort({ settings: await routingSettingsFor(cwd), tier: manual ? args.routing.effortTier ?? null : args.routing.tier ?? null,
       candidate: candidateId(backend.id, model, accountKind(backend) && !endpoint ? account || null : null, endpoint || null), backend, model, cwd, endpoint })
       : { effort: args.effort !== undefined
       ? await validateEffort(backend, args.effort, model, cwd, await endpointRow(endpoint), { allowUnlistedModel: true })
@@ -9594,7 +9613,12 @@ agentTasks = await createAgentTasks({
     const owner = task.parentSessionId;
     const prev = task.routing ?? {};
     const continuing = Boolean(failed?.triedLimits);
-    if (continuing && !routingSettingsCache.enabled) return null;
+    // タスクの worktree が生きていればその中で、無ければ（先の完了で片付けられた）元の場所で走らせる
+    const wt = task.worktree ? await worktreeHost.worktrees.get(task.worktree.id).catch(() => null) : null;
+    const cwd = wt?.path ?? task.worktree?.origin ?? task.cwd;
+    // 委譲した作業場所のフォルダーの層を重ねた設定で選び直す
+    const settings = await routingSettingsFor(cwd);
+    if (continuing && !settings.enabled) return null;
     const lng = await agentLocaleFor(owner);
     const oldSessionId = task.sessionId;
     // 失敗した候補を外す。上限で続ける場合は、同じターンで試した枠だけを再試行しない。
@@ -9608,9 +9632,6 @@ agentTasks = await createAgentTasks({
       modelRejects.record({ backend: prev.target.backend, model: prev.target.model,
         account: prev.target.endpoint ? endpointSlot(prev.target.endpoint) : limitAccount(prev.target.backend, prev.target.account), message: failed.error });
     const judged = { judge: prev.judge ?? 'none', signals: prev.signals ?? null, probabilities: prev.probabilities ?? null, fallback: prev.fallback ?? null };
-    // タスクの worktree が生きていればその中で、無ければ（先の完了で片付けられた）元の場所で走らせる
-    const wt = task.worktree ? await worktreeHost.worktrees.get(task.worktree.id).catch(() => null) : null;
-    const cwd = wt?.path ?? task.worktree?.origin ?? task.cwd;
     // 選んだ候補を確かめ直す（routeDelegation の preflight と同じ。一覧では裁かず、走らせない版は次の候補へ）
     const child = continuing ? await store.get(oldSessionId) : null;
     const source = continuing ? getBackend(child?.backend ?? task.backend) : null;
@@ -9621,17 +9642,17 @@ agentTasks = await createAgentTasks({
     const loginBlocked = (b, a) => loggedOut.some(x => x.backend === b && (x.account || '') === (a || '')) ? { reason: 'login_expired' } : null;
     // 枠の口（a）は、互換の接続先の候補では endpoint:<id>（endpointSlot）。候補の id へ戻して試した枠を引く
     const slotCandidate = (b, m, a) => String(a ?? '').startsWith('endpoint:') ? candidateId(b, m, null, a.slice('endpoint:'.length)) : candidateId(b, m, a || null);
-    const endpoints = await routingEndpoints();
+    const endpoints = await routingEndpoints([], settings);
     for (;;) {
       const blocked = continuing ? (b, m, a) => loginBlocked(b, a) ?? slotBlocked(b, m, a)
         ?? (rejected[slotCandidate(b, m, a)] ? { reason: rejected[slotCandidate(b, m, a)] } : null) : slotBlocked;
-      ({ ok, routing: next } = route({ kind: prev.kind, judged, settings: routingSettingsCache, usage: routingUsage.snapshot(), now: Date.now(),
+      ({ ok, routing: next } = route({ kind: prev.kind, judged, settings, usage: routingUsage.snapshot(), now: Date.now(),
         rejected: continuing ? {} : rejected, blocked, endpoints }));
       if (!ok) {
         // モデルを断られた後に候補が尽きた: 振り分けの失敗と同じ集計の文面で失敗にする（今の routing.exhausted と同じ見せ方）
         if (!failed?.modelRejected) return null;
         const skipped = formatSkippedCandidates(next.skipped);
-        return { exhausted: agentT(lng, 'routing.exhausted', { kind: prev.kind, difficulty: next.difficulty, avoidPercent: routingSettingsCache.avoidPercent, skipped }) };
+        return { exhausted: agentT(lng, 'routing.exhausted', { kind: prev.kind, difficulty: next.difficulty, avoidPercent: settings.avoidPercent, skipped }) };
       }
       const confirmed = await confirmRoutingTarget(next.target, cwd).catch(() => null);
       if (confirmed) {
@@ -9650,7 +9671,7 @@ agentTasks = await createAgentTasks({
       }
       rejected[targetCandidate(next.target)] = getBackend(next.target.backend) ? 'model_unknown' : 'unavailable';
     }
-    const { decided, effort } = await routedEffort({ settings: routingSettingsCache, tier: next.tier ?? null,
+    const { decided, effort } = await routedEffort({ settings, tier: next.tier ?? null,
       candidate: candidateId(backend.id, model, account || null, endpoint || null), backend, model, cwd, endpoint });
     const modes = backend.modes();
     const mode = continuing ? switchMode : modes[task.mode] ? task.mode : firstMode(modes);
