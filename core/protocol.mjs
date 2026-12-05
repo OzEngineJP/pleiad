@@ -102,7 +102,7 @@ export const COMMANDS = new Set([
   'remotePlusRequestsResume', // {} -> RemoteStatus。続けて断ったので止めていた、公式の中継からの申し込みを再開する（RemoteStatus.plus.paused を消す）。ホストの PC の画面だけ
   'plusHostRebind',        // {} -> RemoteStatus。この PC の hostId がほかのアカウントに取られているとき、ホストの鍵を作り直して端末を全部取り消し、Plus へ登録し直す。人だけ
   'setRemoteDeviceAgent',  // { id, stopAll? } -> 端末の行（agent を含む）。この端末から任された作業をすべて止める。docs/specs/remote-relay.md（端末ごとの許可は で無くした）
-  'setRemoteResident',     // { keepRunning?, sleep?: 'working'|'off' } -> RemoteStatus。常駐の設定（§6.3。RemoteStatus.resident に { available, keepRunning, sleep }）
+  'setRemoteResident',     // { sleep?: 'working'|'off' } -> RemoteStatus。常駐の設定（§6.3。RemoteStatus.resident に { available, keepRunning（いつも true）, sleep }）。前の版の keepRunning は受けて捨てる
   'contextSettings', // { cwd? } -> { defaults, places: [{ id, path, kinds: { <kind>: { value, override, from } }, roots, overrides, current }] } 種類ごとの設定と継承（core/context-settings.mjs）
   'slashSkills',     // { cwd } -> 入力欄「/」の候補。コンテキスト画面と同じ探索結果からのスキル一覧（説明文付き）
   'sessionContext', // { sessionId } -> { report, owners, pinned, changed, startedAt, refreshedAt, removedMcp, added, plyParts } この会話が読み込んだ記録。固定された会話では今のファイルと突き合わせる。added は Pleiad が入れた指示、plyParts は Pleiad が足した文の量 [{ id, tokens }]（どちらも直前のターン）

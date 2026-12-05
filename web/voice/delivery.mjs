@@ -59,10 +59,10 @@ export function createVoiceDelivery({ cancel }) {
       return true;
     },
     /** 送信待ち（作業中で渡せない）。時計 ＋ 字 ＋ ［取り消す］。面を一段薄くする */
-    queued(row, item) {
+    queued(row, item, { beforePaint } = {}) {
       const status = row.querySelector('.outbox-status');
       if (!status) return;
-      const first = status.dataset.vcDl !== 'queued';
+      beforePaint?.(status);
       row.classList.add('vc-queued');
       status.classList.remove('outbox-status-failed', 'outbox-status-mark');
       status.classList.add('vc-dl', 'vc-dl-queued');
@@ -75,7 +75,6 @@ export function createVoiceDelivery({ cancel }) {
         catch (e) { button.disabled = false; status.title = String(e?.message ?? e); }
       };
       status.replaceChildren(icon('clock'), document.createTextNode(queuedText(item.waiting)), button);
-      if (first) window.dispatchEvent(new CustomEvent('pleiad:voice-queued', { detail: { id: item.id } }));   // 効果音（index.mjs）が待ちに入ったことを知る
     },
   };
 }

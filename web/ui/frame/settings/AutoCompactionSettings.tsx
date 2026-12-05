@@ -1,24 +1,7 @@
-import { useId, useState, useSyncExternalStore } from 'react';
+import { useId, useSyncExternalStore } from 'react';
 import { Button } from '../../components/Button';
-import { Input } from '../../components/Input';
 import type { createAutoCompactionSettings } from '../../data/auto-compaction-settings.mjs';
 import type { Translate } from '../types';
-
-function NumberField({ id, label, unit, min, max, value, disabled, commit }: {
-  id?: string;
-  label: string; unit: string; min: number; max: number; value: number;
-  disabled: boolean; commit: (value: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return <span className="rt-number-row">
-    <Input id={id} type="number" aria-label={label} min={min} max={max} disabled={disabled}
-      value={draft ?? value} onChange={event => setDraft(event.currentTarget.value)}
-      onBlur={() => {
-        if (draft !== null && Number(draft) !== value) commit(Number(draft));
-        setDraft(null);
-      }} /> <span className="rt-unit">{unit}</span>
-  </span>;
-}
 
 export function AutoCompactionSettings({ source, t }: {
   source: ReturnType<typeof createAutoCompactionSettings>;
@@ -26,8 +9,6 @@ export function AutoCompactionSettings({ source, t }: {
 }) {
   const { prefs, backends, saving, error, rebuildError, rebuildSaved } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const note = useId();
-  const minimum = useId();
-  const delegated = useId();
   const settings = prefs.autoCompaction;
   const rebuild = prefs.contextRebuild === true;
   const off = rebuild ? ' off-part' : '';
@@ -48,21 +29,9 @@ export function AutoCompactionSettings({ source, t }: {
         disabled={disabled} aria-describedby={rebuild ? note : undefined}
         onClick={() => void source.change({ enabled: !(settings?.enabled ?? true) })} />
     </div>
-    <section className={`mp-panel auto-compaction-minimum${off}`}>
-      <label htmlFor={minimum}>{t('compaction.minSize')}</label>
-      <NumberField id={minimum} label={t('compaction.minSize')} unit={t('compaction.kTokens')} min={1} max={10000}
-        value={(settings?.minTokens ?? 150000) / 1000} disabled={disabled}
-        commit={value => void source.change({ minTokens: value * 1000 })} />
-    </section>
-    <section className="mp-panel auto-compaction-minimum">
-      <label htmlFor={delegated}>{t('compaction.delegatedSize')}</label>
-      <NumberField id={delegated} label={t('compaction.delegatedSize')} unit={t('compaction.kTokens')} min={0} max={1000}
-        value={(settings?.delegatedHeadroom ?? 100000) / 1000} disabled={saving}
-        commit={value => void source.change({ delegatedHeadroom: value * 1000 })} />
-      <p className="mp-note">{t('compaction.delegatedHint')}</p>
-    </section>
+    <p className={`mp-note${off}`}>{t('compaction.fixedValues')}</p>
     <section className={`mp-panel auto-compaction-agents${off}`}>
-      <div className="auto-compaction-head"><span>{t('compaction.agent')}</span><span>{t('compaction.enabled')}</span><span>{t('compaction.delay')}</span></div>
+      <div className="auto-compaction-head"><span>{t('compaction.agent')}</span><span>{t('compaction.enabled')}</span></div>
       <div>
         {backends.map(backend => {
           const agent = settings?.[backend.id];
@@ -72,9 +41,6 @@ export function AutoCompactionSettings({ source, t }: {
             <span>{backend.label}</span>
             <Button className="cx-sw" role="switch" aria-label={t('compaction.agentEnabled', params)} aria-checked={agent.enabled}
               disabled={disabled} onClick={() => void source.change({ [backend.id]: { ...agent, enabled: !agent.enabled } })} />
-            <NumberField label={t('compaction.agentDelay', params)} unit={t('compaction.minutes')} min={1} max={10080}
-              value={agent.delayMinutes} disabled={disabled}
-              commit={delayMinutes => void source.change({ [backend.id]: { ...agent, delayMinutes } })} />
           </div>;
         })}
         {backends.filter(backend => !backend.capabilities?.compact).map(backend =>
