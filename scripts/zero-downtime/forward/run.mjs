@@ -6,11 +6,12 @@
 //   4 古い版のアンインストーラーが失敗（入れず、終了コード 3） / 5 アンインストーラーが無い（入れず、終了コード 3） / 6 レジストリだけ残っている
 //   7 利用者が消していたショートカットは作り直さない / 8 旧い名前のショートカットは外す / 9 古い版が無い PC・新 → 新の更新は変わらない
 //   10 /D= の指定は引き継ぎより優先 / 11 対照（引き継ぎの無い新しい版は 2 つ並ぶ）
+//   12 旧い exe が起動中のまま入れる（旧いアンインストーラーが止めて入れ替わる、または止められず終了コード 3 で旧版が使えるまま残る。どちらでもデータは無傷）
 // 触るのは試験用の appId・入れ先・データ・固定のフォルダーだけ（config.mjs の assertForwardIsolated が、本物の Pleiad と重ならないことを毎回確かめる）。署名の秘密は要らない。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cleanEnv, ps, repoRoot } from '../stage1-7/lib.mjs';
 import { NEW, OLD, SHORTCUT, SHORTCUT_LEGACY, TEST, assertForwardIsolated, work as workDir } from './config.mjs';
 import { VARIANTS, buildVariant } from './build-installers.mjs';
@@ -105,18 +106,34 @@ function install(variant, { mode = 'currentuser', dir, update = false, timeout =
 }
 
 /** 0 以外の終了コードで終わるだけの実行ファイル（旧版のアンインストーラーが失敗する場面の差し替え用）。.NET Framework の csc で作る（Windows に付いている） */
-function failingExe(file, code) {
+function buildStubExe(file, source) {
   const windir = process.env.SystemRoot || 'C:\\Windows';
   const csc = path.join(windir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-  const source = `${file}.cs`;
+  const sourceFile = `${file}.cs`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(source, `class P { static int Main() { return ${code}; } }\n`);
-  const r = spawnSync(csc, ['/nologo', `/out:${file}`, source], { stdio: 'inherit' });
-  if (r.status !== 0 || !fs.existsSync(file)) throw new Error('could not build the failing stub executable');
+  fs.writeFileSync(sourceFile, `${source}\n`);
+  const r = spawnSync(csc, ['/nologo', `/out:${file}`, sourceFile], { stdio: 'inherit' });
+  if (r.status !== 0 || !fs.existsSync(file)) throw new Error('could not build the stub executable');
   return file;
 }
+function failingExe(file, code) {
+  return buildStubExe(file, `class P { static int Main() { return ${code}; } }`);
+}
+/** 起動したまま居続ける実行ファイル（旧い Ply.exe が起動中の場面の差し替え用）。10 分たてば自分で終わる */
+function sleepingExe(file) {
+  return buildStubExe(file, 'class P { static void Main() { System.Threading.Thread.Sleep(600000); } }');
+}
+/** 試験用の旧い exe の名前（ZdForwardOld）のプロセスだけを止める。本物の Pleiad・Ply とは名前が違う */
+function killOldStub() {
+  if (!/^zdforward/i.test(OLD.productName)) throw new Error('refusing to stop a process that is not a test stub');
+  ps(`Get-Process -Name '${OLD.productName}' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue`);
+}
+const stubCount = () => ps(`@(Get-Process -Name '${OLD.productName}' -ErrorAction SilentlyContinue).Count`).out;
+const stubRunning = () => stubCount() !== '0';
+const sleepMs = ms => spawnSync('powershell', ['-NoProfile', '-Command', `Start-Sleep -Milliseconds ${ms}`], { stdio: 'ignore' });
 
 function reset() {
+  killOldStub();   // 起動中の試験用の旧い exe は、ファイルを消す前に止める（掴まれたままだと消せない）
   for (const app of [OLD, NEW]) {
     for (const root of ['HKCU', 'HKLM']) {
       for (const sub of [`Software\\${app.guid}`, `${UNINSTALL}\\${app.guid}`]) {
@@ -193,6 +210,7 @@ const scenarios = {
     const o = setupOld({ mode: 'allusers' });
     check(s, '古い版が全ユーザー向けに入った（前提）', o.rc === 0 && exists(path.join(OLD.perMachineDir, OLD.exe)) && hasKeys(OLD, 'HKLM').uninstall && !hasKeys(OLD, 'HKCU').uninstall, `rc=${o.rc}`);
     const rc = install('new', { update: true });
+    console.log(`repin-debug [3 全ユーザー]: ${pinDebug()}`);
     checkMigrated(s, { root: 'HKLM', newDir: NEW.perMachineDir, oldDir: OLD.perMachineDir, snapshot: o.snapshot, rc, user: false, pins: o.pins });
     check(s, '自分のみの新しい版は作られていない（全ユーザーが引き継がれた）', !hasKeys(NEW, 'HKCU').install && !exists(NEW.perUserDir));
     // 全ユーザーの古い版に、画面ありの初回インストールの引数（/S だけ。/allusers も /currentuser も付けない）で上げる
@@ -289,6 +307,38 @@ const scenarios = {
     const entries = uninstallEntries();
     check(s, '引き継ぎが無い新しい版では、古い版が残って 2 つ並ぶ（この試験が引き継ぎの有無を見分けられる）', rc === 0 && entries.length === 2, `rc=${rc} entries=${entries.join(', ')}`);
     check(s, '固定は付け替わらない（古い exe のまま）', same(linkTarget(o.pins.old), path.join(OLD.perUserDir, OLD.exe)));
+  },
+  '12': () => {
+    const s = '12 旧い exe が起動中のまま新しい版を入れる';
+    const o = setupOld();
+    const oldExe = path.join(OLD.perUserDir, OLD.exe);
+    // 入れた旧い exe を、居続ける試験用のものに差し替えて起動する（掴まれたファイルは消せないので、止めなければ入れ替えられない）
+    fs.copyFileSync(sleepingExe(path.join(work, 'sleeping', 'sleep.exe')), oldExe);
+    // 2 つ起動する: Electron は本体・GPU・描画の複数のプロセスで動く。electron-builder の NSIS は「入れ先の下のプロセス」を
+    // PowerShell で数える（(…).Count -gt 0）が、Windows PowerShell 5.1 では 1 件だけだと Count が空になり、止めるべきプロセスが無いと見なして止めない（試験で確かめた）。実物に合わせて 2 つにする
+    for (let n = 0; n < 2; n++) spawn(oldExe, [], { detached: true, stdio: 'ignore', env: cleanEnv() }).unref();
+    let up = false;
+    for (let i = 0; i < 20 && !up; i++) { up = stubCount() === '2'; if (!up) sleepMs(500); }
+    check(s, '旧い exe が起動中（前提。2 プロセス）', up);
+    const rc = install('new', { update: true, timeout: 240000 });
+    const replaced = rc === 0;
+    const blocked = rc === 3;
+    check(s, '入れ替わる（終了コード 0）か、止められず終了コード 3 で止まる（どちらかになる）', replaced || blocked, `rc=${rc}`);
+    console.log(`info [${s}] 結果: ${replaced ? '(a) 旧い exe を止めて入れ替わった' : blocked ? '(b) 止められず終了コード 3 で止まった' : `想定外 rc=${rc}`}`);
+    if (replaced) {
+      checkMigrated(s, { root: 'HKCU', newDir: NEW.perUserDir, oldDir: OLD.perUserDir, snapshot: o.snapshot, rc });
+      let count = stubCount();
+      for (let i = 0; i < 10 && count !== '0'; i++) { sleepMs(500); count = stubCount(); }
+      check(s, '(a) 旧い exe のプロセスは終わっている', count === '0', `count=${count} ${ps(`Get-Process -Name '${OLD.productName}' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) $($_.Path) responding=$($_.Responding) exited=$($_.HasExited)" }`).out}`);
+    } else if (blocked) {
+      check(s, '(b) 新しい版は入っていない（2 つ並ばない）', !exists(NEW.perUserDir) && !anyKeys(NEW));
+      check(s, '(b) 旧い版は使えるまま残っている（入れ先・アンインストーラー・レジストリ）', exists(oldExe) && exists(path.join(OLD.perUserDir, OLD.uninstaller)) && hasKeys(OLD, 'HKCU').uninstall && hasKeys(OLD, 'HKCU').install);
+      check(s, '(b) 旧いショートカットは古い exe を指したまま', same(linkTarget(desktopLink()), oldExe));
+      check(s, '(b) 固定は古い exe のまま', same(linkTarget(o.pins.old), oldExe));
+    }
+    // どちらでも、データ（データ置き場・実行場所・userData・設定・Roaming）は無傷
+    const d = dataIntact(o.snapshot);
+    check(s, 'データに触れていない', d.ok, d.detail);
   },
 };
 

@@ -471,7 +471,7 @@ appId が `dev.pleiad.desktop`（GUID `9981391c-98cf-550f-9988-a89c2581609e`・�
 - `customInstall`: タスクバーの固定（`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`）のうち、旧い `Ply.exe` を指すものを `Pleiad.exe`（アイコン・作業フォルダーも）へ書き換えて AUMID を付け直す。旧い版にあった（利用者が消していなかった）デスクトップ・スタートメニューのショートカットだけを新しい exe・AUMID で残し、名前が違う旧いものは外す。
 - 起動後（`desktop/`）: `pleiad://` とログイン時の起動は、起動のたびに今の exe へ直す既存の処理がそのまま新しい exe を登録する。ログイン時の起動の Run の値は、名前が AUMID なので旧い名前（`jp.ply.desktop`）の値を引き継いで消す（`desktop/login-item.cjs`）。更新の置き場 `%LOCALAPPDATA%\agent-host-updater` は、package.json の `name` を変える版（PR-6）以降に消す（`desktop/legacy-cleanup.cjs`。今の置き場と同じ名前の間は消さない）。
 - データは消さない: 旧いアンインストーラーへ `--delete-app-data` を渡さず、`/KEEP_APP_DATA` を渡す。userData・`~/.agent-host`・実行場所には触れない。
-- 動きの確認は CI の `windows-forward`（`scripts/zero-downtime/forward/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、旧 → 新を本番の更新と同じ引数（`--updated /S --force-run`）で入れて、次を見る: 旧い入れ先とアンインストールの項目が消え、新しい項目が 1 つだけ残る・データが無傷・ショートカットと試験用のタスクバーの固定（偽のフォルダー）が新しい exe を指す・選んだ入れ先を引き継ぐ・全ユーザー向け（ランナーは管理者）・旧い版のアンインストーラーが失敗する／無いときは入れずに終了コード 3 で止まる・旧い版が無い PC は変わらない・引き継ぎの無い対照のインストーラーでは 2 つ並ぶ。本物の Pleiad のインストール先・GUID・タスクバーには触れないことを `assertForwardIsolated` が毎回確かめる。手元でも `node scripts/zero-downtime/forward/run.mjs` で同じ確認ができる（全ユーザー向けの場面は管理者で走らせたときだけ）。
+- 動きの確認は CI の `windows-forward`（`scripts/zero-downtime/forward/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、旧 → 新を本番の更新と同じ引数（`--updated /S --force-run`）で入れて、次を見る: 旧い入れ先とアンインストールの項目が消え、新しい項目が 1 つだけ残る・データが無傷・ショートカットと試験用のタスクバーの固定（偽のフォルダー）が新しい exe を指す・選んだ入れ先を引き継ぐ・全ユーザー向け（ランナーは管理者）・旧い版のアンインストーラーが失敗する／無いときは入れずに終了コード 3 で止まる・旧い版が無い PC は変わらない・引き継ぎの無い対照のインストーラーでは 2 つ並ぶ・旧い exe が起動中のまま入れても、旧いアンインストーラーが止めて入れ替わる（止められなければ終了コード 3 で旧い版が使えるまま残る）かのどちらかで、データは無傷（場面 12。試験用の旧い exe は 2 プロセス起動する。electron-builder の NSIS は入れ先の下のプロセスを PowerShell の `(…).Count -gt 0` で数えるため、Windows PowerShell 5.1 では 1 件だけだと止めるべきものが無いと見なし、止めずに入れ先のファイルだけ動かして入れ替える。Electron は複数のプロセスで動くので実物では起きにくい）。本物の Pleiad のインストール先・GUID・タスクバーには触れないことを `assertForwardIsolated` が毎回確かめる。手元でも `node scripts/zero-downtime/forward/run.mjs` で同じ確認ができる（全ユーザー向けの場面は管理者で走らせたときだけ）。
 - リリースのビルドが appId・実行ファイル名・この処理を持つことは `scripts/verify-windows-architectures.mjs`（`verifyWindowsInstallerForward`）が見る。製品の `installer.nsh` が試験用の差し替え（`PLEIAD_TEST_PIN_DIR`・`PLEIAD_TEST_SILENT_DIALOG`）を定義しないことも見る。
 
 **利用者が 1 度だけすること**
@@ -483,7 +483,7 @@ appId が `dev.pleiad.desktop`（GUID `9981391c-98cf-550f-9988-a89c2581609e`・�
 - 本物の Windows の実機での、旧い版（`Ply.exe`）から新しい版への実際の更新（自動更新・UAC の画面・Pleiad が起動中のとき）。CI は試験用の appId と偽のタスクバーのフォルダーまで。
 - 固定に付け直した AUMID が、実際のタスクバーとトーストの表示で効くこと（CI は固定のファイルの指す先まで確かめる）。
 - ログイン時の起動の Run の値について、Electron の `getLoginItemSettings().launchItems` が旧い名前の値を返すことと、`name` を指した `openAtLogin: false` で消えること（試験は偽の `app` で確かめる。実機では未確認）。
-- Microsoft Store 版は、appId と実行ファイル名の変更が入るが、App Execution Alias の名前は `Ply.exe` のまま（`build/appx-manifest.xml`）。Store の識別子（identityName）は変わらないので、データの置き場は変わらない想定だが、実際の Store 審査・更新は未確認。
+- Microsoft Store 版は、appId と実行ファイル名の変更が入るが、App Execution Alias の名前は `Ply.exe` のまま（`build/appx-manifest.xml`）。Store の識別子（identityName）は変わらないので、データの置き場は変わらない想定だが、実際の Store 審査・更新は未確認。**Microsoft Store 版を出す前に、App Execution Alias（`Ply.exe`）と exe 名（`Pleiad.exe`）の食い違いで動くかを実測する**（リリースの前提条件。実測するまで Store 版は出さない）。
 
 ### 完了通知が出ないときの切り分け（Windows）
 
