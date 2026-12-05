@@ -207,7 +207,10 @@ try {
     for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'usage', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'voice', 'remote', 'plus', 'updates']) {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
     }
-    assert.equal(await page.locator('#openContext').isVisible(), true);
+    // 「プラグイン」の下の 5 画面（指示・Skills・外部 MCP・Hooks・外部サービス）が並ぶ
+    for (const id of ['instructions', 'skills', 'mcp', 'hooks', 'services']) {
+      assert.equal(await page.locator(`#settingsNav #${id}Tab`).isVisible(), true, id);
+    }
     // 課金・組織・プロフィールは設定の「Pleiad Plus」の中にあり、設定の一覧には別の行として出ない
     assert.equal(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').count(), 0);
     await page.locator('#settingsSearch').fill('外観');
