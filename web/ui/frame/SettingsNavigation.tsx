@@ -59,13 +59,14 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
       const label = extension?.label ?? t(key);
       // 契約が無いときは、アカウントはアカウント、ワークスペースは請求・ストレージ・組織・各節の名前でも見つかるようにする
       // （契約があるときは、固定の行ごと隠れ、Plus が返した項目・節が自分の名前で並ぶ）
+      // 「使用量」はエージェントのページの中にあるので、その名前でも見つかるようにする
       const keywords = id === 'plus'
         ? [label, t('settings.plus.account')]
         : id === 'workspace'
           ? [label, t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization'),
             t('settings.workspace.overview'), t('settings.workspace.members'), t('settings.workspace.hosts'),
             t('settings.workspace.policy'), t('settings.workspace.usage'), t('settings.workspace.storage'), t('settings.workspace.admin')]
-          : [label];
+          : id === 'setup' ? [label, t('settings.nav.usage')] : [label];
       return { id, entryId: id, button, panel, label, keywords, hidden: rowHidden(id, settings, plus),
         warning: extension?.warning === true ? extension.warningLabel ?? label : undefined };
     });

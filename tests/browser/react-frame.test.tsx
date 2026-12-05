@@ -168,30 +168,31 @@ test('remote settings fetch on open and release nothing global when the body clo
   }
 });
 
-test('the agent settings route attaches the requested agent and rechecks without a legacy button', async () => {
+function fakeConnections() {
   const detach = vi.fn();
   const openAgent = vi.fn();
   const subscribe = vi.fn(() => detach);
   const agent = { id: 'codex', label: 'Codex' };
-  const presentation = {
+  const connections = {
     read: () => ({ backends: [agent], auth: new Map([[agent.id, { cliPath: 'codex', installed: true }]]),
       authNote: new Map(), logoutNote: new Map(), authUrl: new Map() }),
     subscribe, openAgent, rowAgent: (backend: typeof agent) => backend,
     agentRows: {
-      plan: () => ({}),
-      build: () => {
-        const row = document.createElement('div');
-        row.innerHTML = '<div class="ar2-a"></div>';
-        return row;
-      },
+      on: {}, copied: new Set(), termsUrl: 'https://example.test/terms',
+      plan: () => ({ near: null }), bodyOf: () => 'ok',
     },
     isRemote: () => false, askConnLists: vi.fn(), connCounts: vi.fn(), checkAuthNow: vi.fn(),
-    askLogout: vi.fn(), toggleAgentConn: vi.fn(), connPanel: vi.fn(), authLinks: vi.fn(), authUrlBox: vi.fn(),
+    askLogout: vi.fn(), toggleAgentConn: vi.fn(), connPanel: vi.fn(), submitCode: vi.fn(),
     parkConnPanels: vi.fn(), restoreConnPanels: vi.fn(), restoreConnFocus: vi.fn(), closeAgentConns: vi.fn(),
-    focusTargets: {},
+    focusTargets: { auth: null, logout: null },
   };
+  return { detach, openAgent, subscribe, connections };
+}
+
+test('the agent settings route attaches the requested agent and rechecks without a legacy button', async () => {
+  const { detach, openAgent, subscribe, connections } = fakeConnections();
   const recheck = vi.fn().mockRejectedValueOnce(new Error('Check failed'));
-  const { update } = renderFrame({ desktopSettings: { setup: { presentation, recheck } } });
+  const { update } = renderFrame({ desktopSettings: { setup: { connections, recheck } } });
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['setup', 'codex'] } });
   const button = await screen.findByRole('button', { name: 'settings.agents.recheck' });
@@ -536,7 +537,8 @@ test('settings list seven categories with their items, one Pleiad Plus item unde
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus'] });
   fireEvent.click(within(menu).getByRole('button', { name: 'app.frame.connections' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['integrations'] });
-  expect(categoryLinks(menu, 'agents')).toContain('usageTab');
+  expect(categoryLinks(menu, 'agents')).toContain('delegationTab');
+  expect(categoryLinks(menu, 'agents')).not.toContain('usageTab');
   expect(categoryLinks(menu, 'hosts')).toContain('remoteTab');
   expect(within(menu).getByRole('button', { name: 'settings.nav.connections', pressed: true }).id).toBe('setupTab');
   // 登録した項目（settingsPages に無いもの）を除くと、2 段目の並びは settingsPages のとおり。Plus は 1 つ
@@ -549,18 +551,22 @@ test('settings list seven categories with their items, one Pleiad Plus item unde
   expect(within(menu).queryByRole('button', { name: 'settings.nav.plus' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'Plan admin' })).toBeNull();
   expect(shownCategories(menu)).toEqual(sevenCategories.filter(name => name !== 'settings.category.account'));
-  expect(categoryLinks(menu, 'agents')).toContain('usageTab');
+  expect(categoryLinks(menu, 'agents')).toContain('delegationTab');
   // 検索は「請求」「ストレージ」の名前でワークスペースの項目に当たる。当たらない項目と分類は隠れる
   update({ route, settings, plus });
   const search = within(menu).getByRole('searchbox');
   fireEvent.change(search, { target: { value: 'app.frame.consumption' } });
   expect(menu.querySelector('#workspaceTab')!.className).not.toContain('setting-mismatch');
-  expect(menu.querySelector('#usageTab')!.className).toContain('setting-mismatch');
+  expect(menu.querySelector('#delegationTab')!.className).toContain('setting-mismatch');
   expect(shownCategories(menu)).toEqual(['settings.category.workspace']);
   // 「ストレージ」の名前でもワークスペースの項目に当たる
   fireEvent.change(search, { target: { value: 'app.frame.storage' } });
   expect(menu.querySelector('#workspaceTab')!.className).not.toContain('setting-mismatch');
-  expect(menu.querySelector('#usageTab')!.className).toContain('setting-mismatch');
+  expect(menu.querySelector('#delegationTab')!.className).toContain('setting-mismatch');
+  // 「使用量」の名前では、使用量を中に持つエージェントのページ（setup）に当たる
+  fireEvent.change(search, { target: { value: 'settings.nav.usage' } });
+  expect(menu.querySelector('#setupTab')!.className).not.toContain('setting-mismatch');
+  expect(menu.querySelector('#delegationTab')!.className).toContain('setting-mismatch');
 });
 
 test('a category opens its first item and folds its own items; the item rows jump inside the open page', () => {
@@ -610,7 +616,7 @@ test('a settings page stacks its category\'s items with icon headings, and items
   const settings: SettingsEntry[] = [
     { id: 'setup', label: 'Agents', group: 'application', scopes: ['account', 'host', 'folder'], Body: probe('setup') },
     // 範囲を書いても、本文が範囲を読まない（useSettingScope を呼ばない）項目には帯を出さない
-    { id: 'usage', label: 'Usage', group: 'application', scopes: ['account', 'host'], Body: () => <p>usage body</p> },
+    { id: 'delegation', label: 'Usage', group: 'application', scopes: ['account', 'host'], Body: () => <p>usage body</p> },
     { id: 'autoCompaction', label: 'Compaction', group: 'application', scopes: ['account', 'host'], Body: probe('compaction') },
   ];
   renderFrame({ route: { area: 'settings', path: ['setup'] }, settings,
@@ -618,7 +624,7 @@ test('a settings page stacks its category\'s items with icon headings, and items
   const lane = document.querySelector<HTMLElement>('.settings-lane')!;
   const sections = [...lane.querySelectorAll<HTMLElement>(':scope > .settings-section')];
   // 同じ分類（エージェント）で本文のある項目が、1 枚のページに上から並ぶ
-  expect(sections.map(section => section.dataset.section)).toEqual(['setup', 'usage', 'autoCompaction']);
+  expect(sections.map(section => section.dataset.section)).toEqual(['setup', 'delegation', 'autoCompaction']);
   // 本文が範囲を読まない項目は、印つきの見出し。範囲を読む項目は、範囲の帯が見出しになる（印は帯の題の前）
   const usage = sections[1].querySelector('h3.settings-heading')!;
   expect(usage.querySelector('svg')).not.toBeNull();
@@ -1151,12 +1157,20 @@ test('usage reads the shared source only after opening the page and unsubscribes
   });
   const endpoints = vi.fn().mockResolvedValue([]);
   try {
+    const { connections } = fakeConnections();
+    const scrolled = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
     const { props, update } = renderFrame({
-      desktopSettings: { usage: { source, backends: [{ id: 'codex', label: 'Codex' }], endpoints } } });
+      desktopSettings: { setup: { connections, recheck: async () => {} }, usage: { source, backends: [{ id: 'codex', label: 'Codex' }], endpoints } } });
+    // 使用量だけの項目は左の列にも本文にも無い（設定 › エージェントの中の 1 区画）
     expect(props.outlets.settingsBody.querySelector('#usagePanel')).toBeNull();
+    expect(document.getElementById('usageTab')).toBeNull();
     expect(readUsage).not.toHaveBeenCalled();
-    update({ route: { area: 'settings', path: ['usage'] } });
+    // 使用量へ飛ぶ住所（設定 › エージェントの 2 つ目の印が usage）は、使用量の先頭へ合わせる
+    update({ route: { area: 'settings', path: ['setup', 'usage'] } });
     expect(await screen.findByText('Weekly window')).toBeDefined();
+    expect(document.querySelector('#agentUsage')).not.toBeNull();
+    expect(scrolled).toHaveBeenCalled();
     expect(source.get('codex')).toEqual(result);
     expect(readUsage).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'settings.usage.refresh' }));

@@ -318,5 +318,5 @@ export function createRowKit({ getAuth, getEndpoints, isRemote, termsUrl, action
     // 状態が 1 つだけ（SDK の無いエージェント）なら、名前の行の右に置けるよう、印つきの要素も返す
     return { usable: lv.level === 'usable', status: words.filter(Boolean).join(' · '), state: st?.sdk ? null : bodyEl, op, terms };
   }
-  return { on, waiting, plan, build, paint, bodyOf, condensed };
+  return { on, waiting, copied, termsUrl, plan, build, paint, bodyOf, condensed };
 }
