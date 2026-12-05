@@ -857,7 +857,6 @@
     "web/ui/workspace-pages/editor/EditableText.tsx dom createTextNode": 2,
     "web/ui/workspace-pages/editor/PageEditor.tsx control checkbox": 1,
     "web/ui/workspace-pages/editor/Popover.tsx dom document.body": 1,
-    "web/ui/workspace-pages/sharing/ShareDialog.tsx control checkbox": 1,
     "web/user-message.mjs control button": 1,
     "web/user-message.mjs dom innerHTML": 1,
     "web/visualize-frame.mjs dom createElement": 1,

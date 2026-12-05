@@ -357,6 +357,14 @@ async function browserTests(t, legacyWorkspaceData) {
     await dropBlock(copyA);
     const stays = await personal.run('deleteAttachment', { id: shared.id, pageId: id });
     await dropBlock(copyB);
+    // 共有を Plus が断る理由（message）は、ブラウザーでもデスクトップの中継（plus-workspace-pages）と同じく画面まで届く
+    const publicationId = randomUUID();
+    for (const [action, status, code, message] of [['inherit', 409, 'conflict', 'share_lockout'], ['reissue', 409, 'conflict', 'publication_expired'], ['reissue', 403, 'forbidden', 'publication_scope']]) {
+      fake.state.sharing.fail = { status, code, message };
+      const refused = await failure(personal.run('pageSharing', { pageId: id, action, id: publicationId, body: action === 'inherit' ? { restricted: true } : {} }));
+      t.ok(`共有の操作（${action}）を Plus が ${status} ${message} で断ると、理由（message）を画面へ返す`,
+        refused?.status === status && refused.message === message && refused.code === (status === 409 ? 'CONFLICT' : 'FORBIDDEN'));
+    }
     const last = await personal.run('deleteAttachment', { id: shared.id, pageId: id });
     t.ok('同じ添付を指すブロックが残っていれば { trashed: false }（ごみ箱へ移さない）、最後のブロックを外したときに { trashed: true }',
       JSON.stringify(stays) === '{"trashed":false}' && JSON.stringify(last) === '{"trashed":true}' && fake.state.storage.trashed.has(shared.id));

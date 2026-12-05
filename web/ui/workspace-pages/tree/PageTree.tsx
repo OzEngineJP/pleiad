@@ -45,7 +45,7 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
   const nodes = useRef(new Map<string, HTMLLIElement>());
   const [createMenu, setCreateMenu] = useState(false);
   const newPageButton = useRef<HTMLButtonElement>(null);
-  const canShare = (page: Page) => Boolean(onShare && (page.access ?? 0) >= 4);
+  const canShare = (page: Page) => Boolean(onShare && (page.access ?? 0) >= 1);
   const [menu, setMenu] = useState<(PageMenuState & { id: string; page: Page }) | null>(null);
   const menuPage = menu?.page;
 
