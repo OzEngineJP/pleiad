@@ -18,31 +18,63 @@
 #   REQ: code signing requirement (codesign -R=). Empty means do not install
 #   VERSION: the expected CFBundleShortVersionString of the new app. A different version in the copy is refused
 #   WORK: the work folder path, chosen by main and recorded in the in-progress record. It must be a new direct child of the
-#         TARGET folder named .Pleiad.app.bridge.<suffix>. swap creates it (root only, mode 700) and fails if it already exists
+#         TARGET folder named .Pleiad.app.bridge.<suffix> (suffix: 6-32 letters or digits). swap creates it (root only, mode 700) and fails
+#         if it already exists. TARGET must be /Applications/Pleiad.app or <user's home>/Applications/Pleiad.app.
+#         If the user can already write the TARGET folder, the administrator step is refused (exit 11, no prompt)
 #   Exit codes (swap): 0 ok | 10 verification failed (signature, version, setuid/setgid) | 11 precondition broken (symlink, name, folder) | 1 other
 set -u
 
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
+LC_ALL=C
+export LC_ALL
 
 WAIT_SECONDS=120
+FORCE_ADMIN=
 APP_NAME=Pleiad.app
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 CODESIGN=/usr/bin/codesign
 SPCTL=/usr/sbin/spctl
 DITTO=/usr/bin/ditto
 PLISTBUDDY=/usr/libexec/PlistBuddy
-# Test hooks: stand-ins for codesign, spctl and PlistBuddy, a shorter wait, extra PATH entries. Ignored as root (the administrator step trusts no environment)
+# Test hooks: stand-ins for codesign, spctl and PlistBuddy, a shorter wait, extra PATH entries, the user's home folder,
+# and a switch that forces the administrator path. Ignored as root (the administrator step trusts no environment)
 if [ "$(id -u)" != 0 ]; then
   CODESIGN=${PLEIAD_BRIDGE_CODESIGN:-$CODESIGN}
   SPCTL=${PLEIAD_BRIDGE_SPCTL:-$SPCTL}
   PLISTBUDDY=${PLEIAD_BRIDGE_PLISTBUDDY:-$PLISTBUDDY}
   WAIT_SECONDS=${PLEIAD_BRIDGE_WAIT:-$WAIT_SECONDS}
+  FORCE_ADMIN=${PLEIAD_BRIDGE_FORCE_ADMIN:-}
   [ -z "${PLEIAD_BRIDGE_PATH:-}" ] || PATH=$PLEIAD_BRIDGE_PATH:$PATH
 fi
 
 device_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null; }
 owner_of() { stat -c %U "$1" 2>/dev/null || stat -f %Su "$1" 2>/dev/null; }
+group_of() { stat -c %G "$1" 2>/dev/null || stat -f %Sg "$1" 2>/dev/null; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
+
+# The home folder of USER (the only place besides /Applications the app may live)
+home_of() {
+  if [ "$(id -u)" != 0 ] && [ -n "${PLEIAD_BRIDGE_HOME:-}" ]; then printf '%s' "$PLEIAD_BRIDGE_HOME"; return 0; fi
+  h=$(dscl . -read "/Users/$1" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p')
+  [ -n "$h" ] || h=$(getent passwd "$1" 2>/dev/null | cut -d: -f6)
+  printf '%s' "$h"
+}
+
+# True when USER can write into DIR by its permission bits (owner, group or other class). Unknown counts as writable (fail closed)
+user_can_write() {
+  d=$1; u=$2
+  m=$(mode_of "$d") || return 0
+  o=${m#"${m%?}"}; m=${m%?}; g=${m#"${m%?}"}; m=${m%?}; w=${m#"${m%?}"}
+  if [ "$(owner_of "$d")" = "$u" ]; then bits=$w
+  else
+    bits=$o
+    gr=$(group_of "$d")
+    for x in $(id -Gn "$u" 2>/dev/null); do [ "$x" = "$gr" ] && bits=$g; done
+  fi
+  case "$bits" in [0-7]) ;; *) return 0 ;; esac
+  [ $((bits & 2)) -ne 0 ]
+}
 
 copy_bundle() {
   if [ -x "$DITTO" ]; then "$DITTO" "$1" "$2"; else cp -a "$1" "$2"; fi
@@ -64,9 +96,11 @@ check_version() {
   [ -n "$got" ] && [ "$got" = "$want" ]
 }
 
-# True when the tree holds a setuid or setgid entry. A signed, legitimate .app needs neither
+# True when the tree holds a setuid or setgid entry. A signed, legitimate .app needs neither.
+# If find itself fails the answer is unknown, and unknown counts as found (the caller refuses)
 has_setid() {
-  [ -n "$(find "$1" \( -perm -4000 -o -perm -2000 \) -print 2>/dev/null | head -n 1)" ]
+  found=$(find "$1" \( -perm -4000 -o -perm -2000 \) -print 2>/dev/null) || return 0
+  [ -n "$found" ]
 }
 
 # Give an existing tree to the user. Only entries with link count 1 are touched (a hard link may point outside the tree).
@@ -101,7 +135,8 @@ do_swap() {
   parent=$(dirname "$target")
   [ -d "$parent" ] && [ -w "$parent" ] || exit 11
   check_legacy "$legacy" "$user" || exit 11
-  # The work folder must be a direct child of the target folder with the fixed prefix and a non-empty suffix
+  # The work folder must be a direct child of the target folder named .Pleiad.app.bridge.<suffix>, the suffix being 6-32 letters or digits
+  # (the same shape main picks). The target must be the app in /Applications or in the user's own Applications folder
   case "$work" in
     "$parent"/.$APP_NAME.bridge.?*) ;;
     *) exit 11 ;;
@@ -110,62 +145,104 @@ do_swap() {
   case "$rest" in
     */*) exit 11 ;;
   esac
+  suffix=${rest#.$APP_NAME.bridge.}
+  case "$suffix" in
+    *[!A-Za-z0-9]*) exit 11 ;;
+  esac
+  [ "${#suffix}" -ge 6 ] && [ "${#suffix}" -le 32 ] || exit 11
+  home=$(home_of "$user")
+  case "$target" in
+    /Applications/$APP_NAME) ;;
+    *) [ -n "$home" ] && [ "$target" = "$home/Applications/$APP_NAME" ] || exit 11 ;;
+  esac
 
-  # Remove work folders left by an earlier run that was killed (only real folders owned by whoever runs this step)
+  # Remove work folders left by an earlier run that was killed. Only a real folder owned by whoever runs this step, mode 700,
+  # holding nothing but old.app and Pleiad.app (anything else is not ours: leave it)
   me=$(id -un)
   for d in "$parent"/.$APP_NAME.bridge.*; do
     [ "$d" = "$work" ] && continue
     [ -d "$d" ] && [ ! -L "$d" ] || continue
     [ "$(owner_of "$d")" = "$me" ] || continue
+    [ "$(mode_of "$d")" = 700 ] || continue
+    ours=1
+    for e in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+      [ -e "$e" ] || [ -L "$e" ] || continue
+      case "${e##*/}" in old.app|"$APP_NAME") ;; *) ours=0 ;; esac
+    done
+    [ "$ours" = 1 ] || continue
     rm -rf "$d"
   done
 
-  # Create the work folder in the target folder (same volume, so rename is instant). It must not exist yet; nothing is removed if it does
+  # Create the work folder in the target folder (same volume, so rename is instant). It must not exist yet; nothing is removed if it does.
+  # umask 077 makes it mode 700 at creation (no chmod, which would follow a symlink)
   (umask 077; mkdir "$work") || exit 1
-  chmod 700 "$work" || { rm -rf "$work"; exit 1; }
   phase=0
+
+  # The work folder must still be a real folder, not a symlink, owned by whoever runs this step, mode 700. Checked before every step that uses it
+  check_work() {
+    [ -d "$work" ] && [ ! -L "$work" ] || return 1
+    [ "$(owner_of "$work")" = "$me" ] || return 1
+    [ "$(mode_of "$work")" = 700 ] || return 1
+    return 0
+  }
 
   rollback() {
     trap - EXIT INT TERM HUP
     restored=1
     # phase is set to 1 before the first mv, so a signal during the mv still finds old.app here and can put it back
     if [ "$phase" -ge 1 ] && [ -e "$work/old.app" ]; then
-      rm -rf "$target"
-      mv "$work/old.app" "$target" || restored=0
+      if check_work; then
+        # Move what sits at the target into the work folder first, and delete it there (never delete in the target folder itself)
+        if [ -e "$target" ] || [ -L "$target" ]; then mv "$target" "$work/new.app" || restored=0; fi
+        if [ "$restored" = 1 ]; then mv "$work/old.app" "$target" || restored=0; fi
+      else
+        restored=0
+      fi
     fi
-    # when the old version could not be put back, keep the work folder that holds it
-    [ "$restored" = 1 ] && rm -rf "$work"
+    # when the old version could not be put back (or the work folder is not ours any more), keep the work folder
+    if [ "$restored" = 1 ] && check_work; then rm -rf "$work"; fi
     return 0
   }
   trap 'rollback; exit 1' INT TERM HUP
   trap 'rollback' EXIT
 
   # Copy the staged .app and verify the copy (the staged one sat in a user-writable place for a while, so it is not trusted)
+  check_work || exit 11
   copy_bundle "$staged" "$work/$APP_NAME" || exit 1
+  check_work || exit 11
   if [ "$(id -u)" = 0 ]; then chown -R -h 0:0 "$work/$APP_NAME" || exit 1; fi
   if has_setid "$work/$APP_NAME"; then exit 10; fi
+  check_work || exit 11
   verify_bundle "$work/$APP_NAME" "$req" || exit 10
   check_version "$work/$APP_NAME" "$version" || exit 10
 
-  # Hand the verified copy to the user while it is still inside the root-only work folder (never after the mv, where others can touch it)
-  if ! chown -R -h "$user:$group" "$work/$APP_NAME"; then
+  # Hand the verified copy to the user while it is still inside the root-only work folder (never after the mv, where others can touch it).
+  # Only entries with link count 1 (a hard link may point outside the tree)
+  check_work || exit 11
+  if ! give_tree "$work/$APP_NAME" "$user" "$group"; then
     [ "$(id -u)" != 0 ] || exit 1
   fi
+  # The legacy folder must still be fine before anything is moved (a failure here changes nothing)
+  check_legacy "$legacy" "$user" || exit 11
 
+  check_work || exit 11
   phase=1
   mv "$target" "$work/old.app" || exit 1
+  check_work || exit 11
   mv "$work/$APP_NAME" "$target" || exit 1
   phase=2
 
   # The old version now sits in the work folder: hand it to the user there, then move it to the legacy folder
+  check_work || exit 11
   give_tree "$work/old.app" "$user" "$group" 2>/dev/null || true
   # Check the legacy folder again just before the last mv (no rm is used: only a rename to a name that does not exist)
   check_legacy "$legacy" "$user" || exit 11
+  check_work || exit 11
   mv "$work/old.app" "$legacy/$APP_NAME" || exit 1
   phase=3
   trap - EXIT INT TERM HUP
   if [ -x "$LSREGISTER" ]; then "$LSREGISTER" -u "$legacy/$APP_NAME" >/dev/null 2>&1 || true; fi
-  rm -rf "$work"
+  if check_work; then rm -rf "$work"; fi
   return 0
 }
 
@@ -173,6 +250,7 @@ do_swap() {
 needs_admin() {
   target=$1; user=$2
   parent=$(dirname "$target")
+  [ -z "$FORCE_ADMIN" ] || return 0
   [ -w "$parent" ] || return 0
   if [ -e "$target" ]; then
     [ -w "$target" ] || return 0
@@ -234,8 +312,15 @@ do_main() {
 
   admin=0
   if needs_admin "$target" "$user"; then admin=1; fi
-  err=$(run_swap "$elevate" "$admin" "$body" "$staged" "$target" "$legacy" "$user" "$group" "$req" "$version" "$work" 2>&1)
-  status=$?
+  if [ "$admin" = 1 ] && user_can_write "$(dirname "$target")" "$user"; then
+    # The user can already write the target folder, so nothing there needs administrator privileges. And a work folder placed in a folder the user
+    # can write could be renamed or replaced by the user while the administrator step uses it. So do not elevate: refuse
+    err="the target folder is writable by the user: refusing the administrator step"
+    status=11
+  else
+    err=$(run_swap "$elevate" "$admin" "$body" "$staged" "$target" "$legacy" "$user" "$group" "$req" "$version" "$work" 2>&1)
+    status=$?
+  fi
 
   if [ "$status" -eq 0 ]; then
     rm -rf "$staged"
