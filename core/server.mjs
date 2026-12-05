@@ -145,6 +145,7 @@ import { createWorkspaceOperations } from './plus/workspace.mjs';
 import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection } from './plus/workspace-selection.mjs';
+import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
@@ -3199,10 +3200,12 @@ const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PAT
 // place: 'pc' を付けた呼び出しは、この PC に置くページ（個人のワークスペースのこの PC の分）へ。クラウドのホストには PC が無い
 const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspaceStore(store.dataDir);
 const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages }) : undefined;
+// 新しいページ（親の無いもの）を置く場所の既定。画面の選びと AI の既定は、ホストのこの 1 つを見る
+const pageDefaultPlace = localPages ? createDefaultPlace({ file: path.join(store.dataDir, 'page-default-place.json') }) : undefined;
 const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
-  local: Boolean(localPages), moves: pageMoves,
+  local: Boolean(localPages), moves: pageMoves, defaultPlace: pageDefaultPlace,
   backend: createPlusWorkspacePages({ session: plusSession,
     selection: createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') }),
     // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。Origin はブラウザー版と同じ（collab が許す所）
@@ -6142,6 +6145,7 @@ async function markReads(reads) {
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
   session: plusSession, local: localPages ?? undefined, moves: pageMoves,
+  defaultPlace: pageDefaultPlace && (async () => pageDefaultPlace.get()),
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
     return await conversationWorkspaceId(id) ?? 'personal';

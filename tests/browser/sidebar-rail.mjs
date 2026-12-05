@@ -83,38 +83,30 @@ try {
 
   if (process.env.PLEIAD_TEST_FRAME_SHOTS) await captureComparisons(process.env.PLEIAD_TEST_FRAME_SHOTS);
 
-  // ログインしていない: 左の列にページが出ない。ページの住所で開いても会話へ戻る。ログインすると出る
+  // ログインしていなくても、左の列にページが残る（この PC のページを使える）。ページを開いたままログアウトしても、そのまま開いている。
+  // ページの住所で開いても会話へ戻らない。Plus のブラウザー版だけは、ログインしていなければ入口の画面なので閉じる（そちらは frame-bridge の試験）
   await withPage(1280, {}, async page => {
     await plusKnown(page);
     await page.locator('#facePages').waitFor();
     await server.signOut();
-    await page.locator('#facePages').waitFor({ state: 'detached' });
-    assert.equal(await page.locator('#facePages').count(), 0);
+    // ログアウトの知らせが届いたあとも、札は消えない
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#facePages').count(), 1);
     assert.deepEqual(await page.locator('#sideFace [role=tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.area)),
-      ['chats', 'channels', 'settings']);
-    const backToChats = () => page.waitForFunction(() => location.hash.startsWith('#pleiad/chats'));
-    await page.evaluate(() => { location.hash = '#pleiad/pages'; });
-    await backToChats();
-    assert.equal(await page.locator('#pagesList').count(), 0);
-    await server.signIn();
-    await page.locator('#facePages').waitFor();
-    assert.equal(await selected(page), 'chats');
+      ['chats', 'channels', 'pages', 'settings']);
     await page.locator('#facePages').click();
     await page.locator('#pagesList').waitFor();
     assert.equal(await selected(page), 'pages');
-    // ページを開いたままログアウトすると、直前の会話へ戻る。そのあとページの住所で開いても戻る
+    // ページを開いたままログアウトしても、ページの画面は閉じない
+    await server.signIn();
     await server.signOut();
-    await page.locator('#facePages').waitFor({ state: 'detached' });
-    await backToChats();
-    assert.equal(await page.locator('#pagesList').count(), 0);
-    await page.evaluate(() => { location.hash = '#pleiad/pages'; });
-    await backToChats();
-    assert.equal(await page.locator('#pagesList').count(), 0);
-    assert.equal(await page.locator('#facePages').count(), 0);
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#pagesList').count(), 1);
+    assert.equal(await selected(page), 'pages');
     await server.signIn();
     await page.locator('#facePages').waitFor();
-    assert.equal(await selected(page), 'chats');
-    console.log('OK 1280: Pages is hidden while signed out to Pleiad Plus and shown after sign-in');
+    assert.equal(await selected(page), 'pages');
+    console.log('OK 1280: Pages stays in the rail while signed out to Pleiad Plus (the pages kept on this PC remain usable)');
   });
 
   await withPage(1280, {}, async page => {
