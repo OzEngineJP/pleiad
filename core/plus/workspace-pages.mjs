@@ -119,6 +119,20 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   }
 
   /**
+   * 新しいワークスペースを Plus に作り、そこへ切り替える。名前の決まり（長さ・使えない文字）と、作れるか（Plus の契約）は Plus が見る。
+   * 1 つのワークスペースに結び付いた画面（fixed）からは作らない
+   */
+  async function createWorkspace({ name }) {
+    if (fixed) throw new WorkspaceRelayError('FORBIDDEN', 'Workspace is fixed');
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    requireValue(trimmed, 'Invalid workspace name');
+    await signedInUid();
+    const { id } = await request('POST', '/v1/tenants', { body: { name: trimmed } });
+    requireValue(typeof id === 'string' && id, 'Invalid workspace');
+    return selectWorkspace({ id });
+  }
+
+  /**
    * 画面の入口の出し分けの印。読むだけのワークスペース（ゲスト）は、ページ・データベースを作る・消す・動かす入口を出さない。
    */
   async function capabilities() {
@@ -190,7 +204,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   const subscribeDatabase = connectCollab ? databaseSubscriber({ ticket: databaseId => app.databaseTicket(databaseId), connect: connectCollab }) : undefined;
 
   const operations = {
-    capabilities, workspaces, selectWorkspace, pageSync, pageSyncScope,
+    capabilities, workspaces, selectWorkspace, createWorkspace, pageSync, pageSyncScope,
     // 読む（ブラウザー版と同じ読み手）
     listPages: input => read('listPages', input), getPage: input => read('getPage', input),
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),

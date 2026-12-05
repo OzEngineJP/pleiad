@@ -33,14 +33,18 @@ export interface WorkspaceSwitcher {
    * host reports another account or a workspace that was lost), and the screen then drops what it loaded.
    */
   scope: { getSnapshot: () => number; subscribe: (listener: () => void) => () => void };
-  /** Asks the host for the workspaces the person can choose from. Called each time the page list opens, so a new membership shows up. */
+  /** Asks the host for the workspaces the person can choose from. The rail asks again each time the window comes back, so a new membership shows up. */
   refresh(): Promise<void>;
   /** Resolves once the host has answered the first time (or could not be asked). Later calls do not wait. */
   ready(): Promise<void>;
+  /** Switches to another workspace. A failure sets `failed` (it does not throw). */
   select(id: string): Promise<void>;
+  /** Makes a workspace with this name and switches to it. A failure throws (the dialog that asked shows it). */
+  create(name: string): Promise<void>;
 }
 
-type Answer = { key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
+type Switched = { key?: unknown; current?: unknown; reload?: unknown } | null | undefined;
+type Answer ={ key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
 const groups = new Set<unknown>(['personal', 'organization', 'shared']);
 
 function parse(value: unknown): Answer | undefined {
@@ -95,20 +99,36 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     return pending;
   }
 
+  /** The host switched (to a chosen workspace or one it just made): show it now, then read the list again. */
+  async function switched(answer: Switched, fallback: string, made?: WorkspaceItem) {
+    if (answer?.reload === true) return; // the browser loads the page again in the other workspace
+    if (typeof answer?.key === 'string') key = answer.key;
+    const current = typeof answer?.current === 'string' ? answer.current : fallback;
+    const items = made && !state.items.some(item => item.id === current) ? [...state.items, { ...made, id: current }] : state.items;
+    set({ current, items });
+    advance();
+    await pending; // a read started before the switch answers the old list
+    void refresh();
+  }
+
   async function select(id: string) {
     if (id === state.current) return;
     chosen += 1;
     set({ failed: false });
     try {
-      const answer = await transport.requestWorkspace('selectWorkspace', { id }) as { key?: unknown; current?: unknown; reload?: unknown };
-      if (answer?.reload === true) return; // the browser loads the page again in the other workspace
-      if (typeof answer?.key === 'string') key = answer.key;
-      set({ current: typeof answer?.current === 'string' ? answer.current : id });
-      advance();
-      void refresh();
+      await switched(await transport.requestWorkspace('selectWorkspace', { id }) as Switched, id);
     } catch {
       set({ failed: true });
     }
+  }
+
+  async function create(name: string) {
+    chosen += 1;
+    set({ failed: false });
+    const answer = await transport.requestWorkspace('createWorkspace', { name }) as Switched;
+    if (typeof answer?.current !== 'string' && answer?.reload !== true) throw new Error('No workspace was made');
+    // Until the list is read again, the new one shows under the name typed (the person made it, so it is theirs to write in)
+    await switched(answer, '', { id: '', name: name.trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });
   }
 
   return {
@@ -121,5 +141,6 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     refresh,
     ready: () => state.status === 'loading' ? refresh() : Promise.resolve(),
     select,
+    create,
   };
 }

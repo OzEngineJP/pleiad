@@ -10,7 +10,7 @@ const operations = new Set([
   'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView', 'listPeople',
   'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown',
-  'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace', 'pageSharing',
+  'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace', 'createWorkspace', 'pageSharing',
   // Plus のストレージの使用量と、添付を消す・ごみ箱から戻す口。Plus につながる backend だけが持つ
   'storageUsage', 'deleteAttachment', 'restoreAttachment',
   // 共同編集（Plus の中継だけ）: ページ同期の中継・範囲、と知らせの購読（GET の SSE）
@@ -150,7 +150,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）
       if (operation === 'workspaces') return send(res, 200, { key: 'local', current: '', items: [] });
       // 使用量と容量・添付のごみ箱は Plus のもの。ローカルのストアには無い（画面は、バナーを出さない）
-      if (operation === 'pageSharing' || operation === 'selectWorkspace' || operation === 'storageUsage'
+      if (operation === 'pageSharing' || operation === 'selectWorkspace' || operation === 'createWorkspace' || operation === 'storageUsage'
         || operation === 'deleteAttachment' || operation === 'restoreAttachment' || operation === 'listPeople') {
         return send(res, 404, { code: 'NOT_FOUND' });
       }
