@@ -3054,6 +3054,9 @@
       "workspaceName": "Workspace name",
       "createWorkspace": "Create",
       "createWorkspaceFailed": "Could not create the workspace",
+      "createWorkspaceNeedsPayment": "Could not create the workspace. Creating one requires a payment in Pleiad Plus.",
+      "workspaceNeedsPayment": "Created the workspace \"{{name}}\". To start using it, complete the payment in Pleiad Plus.",
+      "openPayments": "Open payments",
       "switchWorkspaceFailed": "Could not switch workspace",
       "scheduledForDeletion": "Scheduled for deletion"
     },

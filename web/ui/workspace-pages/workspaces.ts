@@ -39,9 +39,23 @@ export interface WorkspaceSwitcher {
   ready(): Promise<void>;
   /** Switches to another workspace. A failure sets `failed` (it does not throw). */
   select(id: string): Promise<void>;
-  /** Makes a workspace with this name and switches to it. A failure throws (the dialog that asked shows it). */
+  /**
+   * Makes a workspace with this name and switches to it. A failure throws (the dialog that asked shows it): a `CreateFailure`
+   * with `payment` when Plus wants a payment first.
+   */
   create(name: string): Promise<void>;
 }
+/**
+ * Why a workspace was not made. `payment`: Plus refused because nothing is paid for it yet. `made`: Plus did make the
+ * organization (it waits for its first payment and does not open until then), so its payment page is the one to open.
+ */
+export type CreateFailure = Error & { payment?: true; made?: string };
+
+/**
+ * Plus's refusal for an account or a new organization that has not paid (403 not_plus). The desktop relay and the browser
+ * reader both pass it on as FORBIDDEN with Plus's name as the message.
+ */
+const unpaid = (error: unknown) => (error as { code?: unknown } | null)?.code === 'FORBIDDEN' && (error as Error).message === 'not_plus';
 
 type Switched = { key?: unknown; current?: unknown; reload?: unknown } | null | undefined;
 type Answer ={ key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
@@ -125,7 +139,19 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   async function create(name: string) {
     chosen += 1;
     set({ failed: false });
-    const answer = await transport.requestWorkspace('createWorkspace', { name }) as Switched;
+    const known = new Set(state.items.map(item => item.id));
+    let answer: Switched;
+    try {
+      answer = await transport.requestWorkspace('createWorkspace', { name }) as Switched;
+    } catch (error) {
+      if (!unpaid(error)) throw error;
+      // Plus may have made the organization before refusing to open it: read the list again (after a read that was already
+      // under way, which answers the old list) and name the one that was not there before
+      await pending;
+      await refresh();
+      const made = state.items.find(item => !known.has(item.id) && item.kind === 'organization');
+      throw Object.assign(error as Error, { payment: true, ...(made && { made: made.id }) }) as CreateFailure;
+    }
     if (typeof answer?.current !== 'string' && answer?.reload !== true) throw new Error('No workspace was made');
     // Until the list is read again, the new one shows under the name typed (the person made it, so it is theirs to write in)
     await switched(answer, '', { id: '', name: name.trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });

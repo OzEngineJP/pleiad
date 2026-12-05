@@ -5,7 +5,7 @@ import type { FrameState, Translate } from '../types';
 
 /** 運営者の画面（Plus の運営者だけ）。ブラウザー版もデスクトップ版も外のブラウザーで開く。 */
 export const operatorUrl = 'https://account.pleiad.dev/admin/tenant-billing';
-const sectionUrls = {
+export const sectionUrls = {
   organization: 'https://app.pleiad.dev/settings/organization',
   billing: 'https://app.pleiad.dev/settings/billing',
   storage: 'https://app.pleiad.dev/settings/storage',

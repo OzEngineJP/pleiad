@@ -2985,6 +2985,9 @@
       "workspaceName": "ワークスペース名",
       "createWorkspace": "作成",
       "createWorkspaceFailed": "ワークスペースを作成できませんでした",
+      "createWorkspaceNeedsPayment": "ワークスペースを作成できませんでした。作成するには、Pleiad Plus での支払いが必要です。",
+      "workspaceNeedsPayment": "ワークスペース「{{name}}」を作成しました。使い始めるには、Pleiad Plus での支払いが必要です。",
+      "openPayments": "支払いの画面を開く",
       "switchWorkspaceFailed": "ワークスペースを切り替えられませんでした",
       "scheduledForDeletion": "削除予定"
     },

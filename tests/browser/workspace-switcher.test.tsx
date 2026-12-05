@@ -15,8 +15,13 @@ const personal: WorkspaceItem = { id: 'me', name: 'Personal', kind: 'personal', 
 const acme: WorkspaceItem = { id: 'acme', name: 'Acme', kind: 'organization', role: 'member', group: 'organization', writable: true };
 const shared: WorkspaceItem = { id: 'ext', name: 'Partner', kind: 'organization', role: 'guest', group: 'shared', writable: false };
 
-/** A host that keeps the choice, like the desktop relay does. A workspace it makes joins the list and becomes the current one. */
-function host(items: WorkspaceItem[], options: { current?: string; account?: string; reload?: boolean; failSelect?: boolean; failCreate?: boolean } = {}) {
+/**
+ * A host that keeps the choice, like the desktop relay does. A workspace it makes joins the list and becomes the current one.
+ * payment: Plus wants a payment first, as the relay passes it on (FORBIDDEN not_plus). 'refuse' makes nothing; 'unpaid' makes the
+ * organization, which then does not open (Plus with the organization's payment taken after it is made).
+ */
+function host(items: WorkspaceItem[], options: { current?: string; account?: string; reload?: boolean; failSelect?: boolean; failCreate?: boolean;
+  payment?: 'refuse' | 'unpaid' } = {}) {
   const state = { current: options.current ?? items[0]?.id ?? '', account: options.account ?? 'user-1' };
   const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
     if (operation === 'workspaces') return { key: `${state.account}:${state.current}`, current: state.current, email: 'user@example.com', items };
@@ -29,6 +34,10 @@ function host(items: WorkspaceItem[], options: { current?: string; account?: str
     if (operation === 'createWorkspace') {
       if (options.failCreate) throw Object.assign(new Error('nope'), { code: 'FORBIDDEN' });
       const id = `made-${items.length}`;
+      if (options.payment) {
+        if (options.payment === 'unpaid') items.push({ id, name: String(input.name).trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });
+        throw Object.assign(new Error('not_plus'), { code: 'FORBIDDEN' });
+      }
       if (options.reload) return { key: `${state.account}:${id}`, current: id, reload: true };
       items.push({ id, name: String(input.name).trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });
       state.current = id;
@@ -156,6 +165,27 @@ test('a workspace the host would not make throws for the dialog to say so and ke
   expect(browser.scope.getSnapshot()).toBe(0);
 });
 
+test('Plus wanting a payment first is told apart, with the organization it made (if any) found by reading the list again', async () => {
+  const refused = createWorkspaceSwitcher(host([personal], { payment: 'refuse' }).transport);
+  await refused.refresh();
+  const nothing = await refused.create('Seamth').catch(error => error);
+  expect(nothing).toMatchObject({ code: 'FORBIDDEN', message: 'not_plus', payment: true });
+  expect(nothing.made).toBeUndefined();
+  const { transport, request } = host([personal, acme], { payment: 'unpaid' });
+  const unpaid = createWorkspaceSwitcher(transport);
+  await unpaid.refresh();
+  await expect(unpaid.create('Seamth')).rejects.toMatchObject({ payment: true, made: 'made-2' });
+  expect(request.mock.calls.map(([operation]) => operation)).toEqual(['workspaces', 'createWorkspace', 'workspaces']);
+  // the person stays where they were; the new one is in the list (it opens once it is paid)
+  expect(unpaid.getState()).toMatchObject({ current: 'me', failed: false });
+  expect(unpaid.getState().items.map(item => item.id)).toEqual(['me', 'acme', 'made-2']);
+  expect(unpaid.scope.getSnapshot()).toBe(0);
+  // another refusal is not taken for one about a payment
+  const other = createWorkspaceSwitcher(host([personal], { failCreate: true }).transport);
+  await other.refresh();
+  expect((await other.create('Seamth').catch(error => error)).payment).toBeUndefined();
+});
+
 /** jsdom has no modal dialog; the shared dialog only needs the open flag. */
 beforeAll(() => {
   if (!HTMLDialogElement.prototype.showModal) {
@@ -168,7 +198,8 @@ beforeAll(() => {
 const translate = (key: string, values?: Record<string, string | number>) => values ? `${key} ${Object.values(values).join(' ')}` : key;
 // The short notice is the page's own toast area, handed in by the frame; here it is only seen being asked for
 const notify = vi.fn();
-const rail = (switcher: WorkspaceSwitcher) => render(<WorkspaceRail switcher={switcher} translate={translate} notify={notify} />);
+const rail = (switcher: WorkspaceSwitcher, props: Partial<Parameters<typeof WorkspaceRail>[0]> = {}) =>
+  render(<WorkspaceRail switcher={switcher} translate={translate} notify={notify} {...props} />);
 const trigger = () => screen.findByRole('button', { name: /^app\.frame\.switchWorkspace / });
 
 test('without a list to show (no switcher, the local store, a host not signed in) the rail has no workspace button', async () => {
@@ -263,6 +294,7 @@ test('adding asks only for a name in the shared confirmation dialog (× and the 
   expect(dialog.classList.contains('confirm-dialog')).toBe(true);
   const input = within(dialog).getByRole('textbox', { name: 'app.frame.workspaceName' });
   expect(within(dialog).getAllByRole('textbox')).toHaveLength(1);
+  expect(input.getAttribute('maxlength')).toBe('100'); // Plus takes names up to 100 characters
   expect(within(dialog).getAllByRole('button').map(node => node.textContent || node.getAttribute('aria-label')))
     .toEqual(['dialog.close', 'app.frame.createWorkspace']);
   expect(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })).toHaveProperty('disabled', true);
@@ -285,6 +317,58 @@ test('a workspace that could not be made keeps the dialog open with the reason, 
   fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Seamth 2' } });
   expect(within(dialog).queryByRole('alert')).toBeNull();
   fireEvent.click(within(dialog).getByRole('button', { name: 'dialog.close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+/** Opens the add dialog and asks for a workspace named Seamth. */
+async function ask() {
+  fireEvent.click(await trigger());
+  fireEvent.click(screen.getByRole('menuitem', { name: 'app.frame.addWorkspace' }));
+  const dialog = screen.getByRole('dialog');
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: ' Seamth ' } });
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
+  return dialog;
+}
+const buttons = (dialog: HTMLElement) => within(dialog).getAllByRole('button').map(node => node.textContent || node.getAttribute('aria-label'));
+
+test('Plus wanting a payment first says so, and the one button then opens the personal payment page (where an organization is paid for first)', async () => {
+  const plusSections = vi.fn(async () => undefined);
+  rail(createWorkspaceSwitcher(host([personal], { payment: 'refuse' }).transport), { plusSections });
+  const dialog = await ask();
+  expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.createWorkspaceNeedsPayment');
+  expect(buttons(dialog)).toEqual(['dialog.close', 'app.frame.openPayments']);
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
+  expect(plusSections).toHaveBeenCalledWith('billing', 'personal', undefined);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('an organization Plus made but will not open until it is paid is named, and its own payment page opens', async () => {
+  const plusSections = vi.fn(async () => undefined);
+  const store = createWorkspaceSwitcher(host([personal], { payment: 'unpaid' }).transport);
+  rail(store, { plusSections });
+  const dialog = await ask();
+  expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.workspaceNeedsPayment Seamth');
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
+  expect(plusSections).toHaveBeenCalledWith('billing', 'organization', 'made-1');
+  expect(store.getState().current).toBe('me');
+});
+
+test('a payment page that cannot be opened says so and keeps the dialog; without the host\'s entry the usual link opens; a new name goes back to creating', async () => {
+  const plusSections = vi.fn(async () => { throw new Error('not an owner'); });
+  rail(createWorkspaceSwitcher(host([personal], { payment: 'refuse' }).transport), { plusSections });
+  let dialog = await ask();
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
+  expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.plusSettingUnavailable');
+  expect(buttons(dialog)).toEqual(['dialog.close', 'app.frame.openPayments']);
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Seamth 2' } });
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+  expect(buttons(dialog)).toEqual(['dialog.close', 'app.frame.createWorkspace']);
+  cleanup();
+  const onExternal = vi.fn();
+  rail(createWorkspaceSwitcher(host([personal], { payment: 'refuse' }).transport), { onExternal });
+  dialog = await ask();
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
+  expect(onExternal).toHaveBeenCalledWith('https://app.pleiad.dev/settings/billing');
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -396,7 +480,21 @@ test('the Plus browser reader makes a workspace through the session with its CSR
   expect(path).toBe('/session/workspaces');
   expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': 'csrf-1' } });
   expect(JSON.parse(String(init.body))).toEqual({ name: 'Seamth' });
+  // the new workspace is opened once before the page loads there (one made before its payment does not open)
+  expect(send.mock.calls[1][0]).toBe('/session/tenants/t-new/workspace');
+  expect(send.mock.calls[1][1]).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': 'csrf-1' } });
   expect(new URL(location.assign.mock.calls[0][0]).searchParams.get('workspace')).toBe('t-new');
+});
+
+test('the Plus browser reader stays on the page when the new organization will not open until it is paid, and says why as the relay does', async () => {
+  const made = { id: 't-new', kind: 'organization', name: 'Seamth', role: 'owner' };
+  const { reader: plus, location } = reader(memberships, 't-me', undefined, async path => path === '/session/workspaces'
+    ? answer(201, { tenants: [...memberships, made] }) : answer(403, { error: { code: 'not_plus', message: 'not plus' } }));
+  await expect(plus.requestWorkspace('createWorkspace', { name: 'Seamth' })).rejects.toMatchObject({ code: 'FORBIDDEN', message: 'not_plus' });
+  expect(location.assign).not.toHaveBeenCalled();
+  const refused = reader(memberships, 't-me', undefined, async () => answer(403, { error: { code: 'not_plus', message: 'not plus' } }));
+  await expect(refused.reader.requestWorkspace('createWorkspace', { name: 'Seamth' })).rejects.toMatchObject({ code: 'FORBIDDEN', message: 'not_plus' });
+  expect(refused.send).toHaveBeenCalledTimes(1);
 });
 
 test('the Plus browser reader asks for no workspace without a name, and passes on Plus\'s refusal or a list without the new one', async () => {

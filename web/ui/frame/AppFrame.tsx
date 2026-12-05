@@ -36,7 +36,7 @@ const nativeTabs = {
   channels: { id: 'faceChannels', wrap: 'faceChannelsWrap', panel: 'channelsView' },
 };
 
-function Rail({ areas, route, plus, settings, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs, workspaces, notify }: AppFrameProps) {
+function Rail({ areas, route, plus, plusSections, settings, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs, workspaces, notify }: AppFrameProps) {
   const tablist = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLSpanElement>(null);
   const tabs = useRef(new Map<string, HTMLButtonElement>());
@@ -84,7 +84,7 @@ function Rail({ areas, route, plus, settings, accountActions, translate: t, onNa
       aria-keyshortcuts={shortcutAria('B')} aria-label="Pleiad" onClick={() => onListChange(!listOpen)}>
       <BrandIcon /><ListIcon className="pm-op" />
     </Button>
-    <WorkspaceRail switcher={workspaces} translate={t} notify={notify} />
+    <WorkspaceRail switcher={workspaces} translate={t} notify={notify} plusSections={plusSections} onExternal={onExternal} />
     <TabList className="side-face" id="sideFace" ref={tablist} aria-orientation="vertical"
       aria-label={t('app.frame.navigation')} onKeyDown={move}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined); }}>

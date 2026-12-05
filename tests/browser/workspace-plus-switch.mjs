@@ -1,7 +1,9 @@
 // Plus につないだデスクトップの「ページ」で、ワークスペース（個人・組織・共有されたページ）を切り替える（段 3）。
 // 実ホスト＋ビルドした画面＋偽の Plus。左のアイコンの列のワークスペースのボタンから、横に開くメニューで選ぶ（今のものにチェック）。
-// 選ぶとそのワークスペースのページに替わり、開いていたページは閉じる。選びは開き直しても残り、
-// 別のアカウントになる・所属が外れると個人に戻る。ゲストの所には作る・消す入口が出ない。メニューの「＋ ワークスペースを追加」で作れる。
+// 選ぶとそのワークスペースのページに替わり、開いていたページは閉じる（前のワークスペースのページを新しい所で開こうとしないので、
+// 「このページを開けません」も読めない応答も出ない）。選びは開き直しても残り、別のアカウントになる・所属が外れると個人に戻る。
+// ゲストの所には作る・消す入口が出ない。メニューの「＋ ワークスペースを追加」で作れ（名前は Plus と同じ 100 字まで）、切り替えた直後でも作れる。
+// Plus が支払いを求めたら、ダイアログが理由を言い、実行のボタンが支払いの画面を開くものに替わる。
 // WORKSPACE_SWITCH_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
@@ -63,6 +65,16 @@ try {
     page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    // コンソールの誤りと、ホストの答えの 4xx・5xx（わざと断らせた作成を除く。読めないページを読みに行けば 404 がここに出る）
+    const consoleErrors = [];
+    page.on('console', message => { if (message.type() === 'error') consoleErrors.push(`${message.text()} ${message.location().url}`); });
+    const refused = [];
+    page.on('response', response => { if (response.status() >= 400) refused.push(`${response.status()} ${new URL(response.url()).pathname}`); });
+    const unexpected = () => ({
+      console: consoleErrors.filter(line => !/\/workspace-data\/createWorkspace$/.test(line)),
+      responses: refused.filter(line => !/^(400|403) \/workspace-data\/createWorkspace$/.test(line)),
+    });
+    const unavailable = () => page.getByText('このページを開けません', { exact: false }).count();
     const goto = async hash => {
       await page.evaluate(next => { location.hash = next; }, hash);
       await page.waitForFunction(next => location.hash === next, hash);
@@ -168,6 +180,7 @@ try {
       await listIs(['Acme の方針', 'Acme のロードマップ']);
       assert.equal(await page.evaluate(() => location.hash), '#pleiad/pages');
       assert.equal(await page.getByRole('textbox', { name: 'ページの題' }).count(), 0);
+      assert.equal(await unavailable(), 0);
       assert.equal((await trigger().textContent()).trim(), 'A');
       await shot('switch-organization');
       await page.reload();
@@ -198,29 +211,39 @@ try {
       await shot('switch-guest-block-menu');
       await page.keyboard.press('Escape');
 
-      // 5. 所属が外れた組織（ゲストの共有が解かれた）を選んだまま開き直したら、個人に戻る
-      plus.removeWorkspace(partner.tenantId);
-      await page.reload();
+      // 5. ページを開いたまま別のワークスペースを選ぶ: 新しい所のページの一覧に替わり、前のページを開こうとしない
+      //    （「このページを開けません」も、読めないページの 404 もコンソールの誤りも出ない）
+      await chooseWorkspace('Personal');
       await showList();
-      await triggerIs('Personal');
       await listIs(['個人のメモ', '日々の記録']);
-      assert.equal(await list().locator('.wp-new-row').count(), 1);
+      assert.equal(await page.evaluate(() => location.hash), '#pleiad/pages');
+      assert.equal(await page.getByRole('textbox', { name: 'ページの題' }).count(), 0);
+      assert.equal(await unavailable(), 0);
+      assert.deepEqual(unexpected(), { console: [], responses: [] });
+      await shot('switch-after-page');
 
-      // 6. ＋ ワークスペースを追加: 名前の欄だけの確認のダイアログ（✖ と「作成」だけ）。作れなければダイアログに理由が出て、
-      //    作れたら閉じてそのワークスペースに移る（空の一覧。作った人は作れる）
-      await goto(`#pleiad/pages/${fixture.personal}`);
-      await titleIs('個人のメモ');
-      await openMenu();
-      await menu().getByRole('menuitem', { name: 'ワークスペースを追加' }).click();
-      const dialog = page.getByRole('dialog', { name: 'ワークスペースを追加' });
-      await dialog.waitFor();
+      // 6. 切り替えた直後に、そのまま ＋ ワークスペースを追加: 名前の欄だけの確認のダイアログ（✖ と「作成」だけ）。名前は 100 字まで。
+      //    作れなければダイアログに理由が出て、作れたら閉じてそのワークスペースに移る（空の一覧。作った人は作れる）
+      const addDialog = async () => {
+        await openMenu();
+        await menu().getByRole('menuitem', { name: 'ワークスペースを追加' }).click();
+        const opened = page.getByRole('dialog', { name: 'ワークスペースを追加' });
+        await opened.waitFor();
+        return opened;
+      };
+      const buttons = target => target.locator('button').evaluateAll(nodes => nodes.map(node => node.textContent.trim() || node.getAttribute('aria-label')));
+      const dialog = await addDialog();
       assert.equal(await menu().count(), 0);
       const nameField = dialog.getByRole('textbox', { name: 'ワークスペース名' });
       assert.equal(await nameField.evaluate(element => element === document.activeElement), true);
       assert.equal(await dialog.getByRole('textbox').count(), 1);
-      assert.deepEqual(await dialog.locator('button').evaluateAll(nodes => nodes.map(node => node.textContent.trim() || node.getAttribute('aria-label'))),
-        ['閉じる', '作成']);
+      assert.deepEqual(await buttons(dialog), ['閉じる', '作成']);
       assert.equal(await dialog.getByRole('button', { name: '作成' }).isDisabled(), true);
+      const long = 'あいうえおかきくけこ'.repeat(10);
+      await nameField.click();
+      await page.keyboard.insertText(long + 'さしすせそ');                                  // 打てるのは 100 字まで（Plus が受ける長さ）
+      assert.equal(await nameField.inputValue(), long);
+      await shot('switch-add-long-name');
       await nameField.fill('Seamth');
       await shot('switch-add');
       plus.state.createFail = { status: 400, body: { error: { code: 'bad_request', message: 'name' } } };
@@ -234,9 +257,51 @@ try {
       await showList();
       await listIs([]);
       assert.equal(await list().locator('.wp-new-row').count(), 1);
+      assert.equal(await unavailable(), 0);
       assert.deepEqual(plus.state.operations.filter(item => item.operation === 'tenant.create').map(item => item.body), [{ name: 'Seamth' }, { name: 'Seamth' }]);
 
-      // 7. ログインし直して別のアカウントになったら、前の人の選びは使わず個人に戻る
+      // 7. Plus が支払いを求めたら、理由とその先（支払いの画面）への入口を出す。押すと外の Plus を開くので、ここでは押さない。
+      //    作れなかった（403 not_plus）: 支払いが要ること。作ったが支払うまで開かない組織: 作ったことと、使い始めるには支払いが要ること
+      const paymentButtons = ['閉じる', '支払いの画面を開く'];
+      let payment = await addDialog();
+      await payment.getByRole('textbox', { name: 'ワークスペース名' }).fill('Unpaid');
+      plus.state.createFail = { status: 403, body: { error: { code: 'not_plus', message: 'not plus' } } };
+      await payment.getByRole('button', { name: '作成' }).click();
+      await payment.getByRole('button', { name: '支払いの画面を開く' }).waitFor();
+      assert.equal(await payment.getByRole('alert').textContent(), 'ワークスペースを作成できませんでした。作成するには、Pleiad Plus での支払いが必要です。');
+      assert.deepEqual(await buttons(payment), paymentButtons);
+      await shot('switch-add-payment-refused');
+      await payment.getByRole('button', { name: '閉じる' }).click();
+      await payment.waitFor({ state: 'hidden' });
+      payment = await addDialog();
+      await payment.getByRole('textbox', { name: 'ワークスペース名' }).fill('Unpaid');
+      plus.state.createUnpaid = true;
+      await payment.getByRole('button', { name: '作成' }).click();
+      await payment.getByRole('button', { name: '支払いの画面を開く' }).waitFor();
+      assert.equal(await payment.getByRole('alert').textContent(), 'ワークスペース「Unpaid」を作成しました。使い始めるには、Pleiad Plus での支払いが必要です。');
+      assert.deepEqual(await buttons(payment), paymentButtons);
+      await shot('switch-add-payment');
+      await payment.getByRole('button', { name: '閉じる' }).click();
+      await payment.waitFor({ state: 'hidden' });
+      await triggerIs('Seamth');                                                       // 今のワークスペースは替わらない
+      await openMenu();
+      assert.deepEqual(await menu().locator('[role=menuitemradio] .lbl').allTextContents(), ['Personal', 'Acme', 'Partner', 'Seamth', 'Unpaid']);
+      await page.keyboard.press('Escape');
+      await menu().waitFor({ state: 'hidden' });
+      assert.deepEqual(unexpected(), { console: [], responses: [] });
+
+      // 8. 所属が外れた組織（ゲストの共有が解かれた）を選んだまま開き直したら、個人に戻る
+      await chooseWorkspace('Partner');
+      await showList();
+      await listIs(['共有メモ']);
+      plus.removeWorkspace(partner.tenantId);
+      await page.reload();
+      await showList();
+      await triggerIs('Personal');
+      await listIs(['個人のメモ', '日々の記録']);
+      assert.equal(await list().locator('.wp-new-row').count(), 1);
+
+      // 9. ログインし直して別のアカウントになったら、前の人の選びは使わず個人に戻る
       await chooseWorkspace('Acme');
       await showList();
       await listIs(['Acme の方針', 'Acme のロードマップ']);
@@ -252,7 +317,8 @@ try {
       await listIs(['個人のメモ', '日々の記録']);
 
       assert.deepEqual(errors, []);
-      console.log('OK Plus workspace switch: rail button and menu, switch closes the page, choice kept, guest without create entries, fall back to personal, add a workspace', width, theme);
+      assert.deepEqual(unexpected(), { console: [], responses: [] });
+      console.log('OK Plus workspace switch: rail button and menu, switch closes the page without opening it elsewhere, choice kept, guest without create entries, add right after a switch, payment refusals, fall back to personal', width, theme);
     } catch (error) {
       if (shots) await page.screenshot({ path: path.join(shots, `failed-${width}-${theme}.png`) }).catch(() => {});
       throw error;
