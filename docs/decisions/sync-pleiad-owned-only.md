@@ -1,5 +1,5 @@
 ---
-title: "同期は Pleiad の設定と skill だけを運び、ほかのツールの skill・指示ファイルには触れない"
+title: "同期は Pleiad の設定・skill・秘密情報だけを運び、ほかのツールの skill・指示ファイルには触れない"
 area: host
 paths:
   - core/plus/sync/targets.mjs
@@ -10,7 +10,7 @@ enforced_by:
 
 ## 決定
 
-Pleiad Plus の同期で運ぶのは、アカウントの層の設定と Pleiad の skill だけにする。ほかのエージェントの skill と指示ファイルは読まず、書かず、消した印も上げない。届いた変更は更新時刻の新しい方を採り、受け入れ待ちは置かない。
+Pleiad Plus の同期で運ぶのは、アカウントの層の設定・秘密情報と Pleiad の skill だけにする。ほかのエージェントの skill と指示ファイルは読まず、書かず、消した印も上げない。届いた変更は更新時刻の新しい方を採り、受け入れ待ちは置かない。
 
 ## 理由
 

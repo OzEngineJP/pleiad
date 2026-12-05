@@ -7,14 +7,20 @@
 //     uid: 覚えのアカウント。今の uid と違えば覚えを捨てて最初から（uid の無い前の版の覚えは今の uid に結ぶ）
 //     purge: 運ばない論理名（前の版だけが運んでいた ~/.claude/skills・~/.agents/skills・全体の指示ファイル・PC ごとの設定）の覚えを
 //       読み込みで外した印。鍵を持っていれば 1 回だけ同期を作り直し（keys.setup の forceNew）、サーバーの古い項目を消した印なしで消す
-//   運ぶもの（targets.mjs）: アカウントの範囲の設定と <data>/skills。運ばない論理名は、
+//     secrets: 秘密情報のアカウントの層（secrets/<sec-id>）の覚え。items とは分けて持つ（前の版のエンジンは読まずに捨てる。
+//       前の版は運ばない論理名の覚えを外すと purge で同期を作り直すので、items に入れない）
+//     secretsBehind: 受けた秘密情報を置けずに cursor だけ進んだ（値を暗号化できない起動・台帳が別のアカウント）か、
+//       secrets の覚えが無い（前の版が書いた覚え・台帳のファイルを失った）。置けるようになった回で、cursor を 0 から受け直す
+//   運ぶもの（targets.mjs）: アカウントの範囲の設定と <data>/skills と、秘密情報のアカウントの層。運ばない論理名は、
 //     受けない（openItem）・消した印を上げない（changedPaths）・手元から消さない（targets.remove が読まない）。
 //     前の版の PC の ~/.claude/skills などは、この版の PC がどう動いても消えない
 //   1 回の流れ: 鍵の始め方（keys.setup）→ 宛ての無いホストへ鍵を渡す → 受ける → 上げる。同時に 1 本だけ回す
 //   いつ: start（Plus のセッションが plus になったとき）・手元の変更（fs.watch と設定の変更を 5 秒まとめる）・10 分ごと。
 //     鍵の受け渡しだけは 5 分ごとにも見る
-//   受けた項目（設定・skill）: 手元が前の回から変わっていなければ書く。変わっていれば平文の mtime の新しい方を採る（同じなら相手）。
+//   受けた項目（設定・skill・秘密情報）: 手元が前の回から変わっていなければ書く。変わっていれば平文の mtime の新しい方を採る（同じなら相手）。
 //     負けた方は残さない。前の版の受け入れ待ち（<data>/plus/sync-inbox）・競合の写し（<data>/plus/sync-conflicts）は読まず、消しもしない
+//   秘密情報の held（値を読めない項目）・heldAll（台帳が壊れた・別のアカウント）: 上げず、消した印も上げない。
+//     受けた版は手元が変わっていないものとして置きに行く（置けなければ secretsBehind）
 //   アカウントの停止（403 not_plus・account_disabled）: stop まで行い、状態は stopped（error に理由）。回し直すのは start（index.mjs）
 //   登録の外れ（403 forbidden・message host）: 止めて状態は unregistered。onHostLost で上（登録の確かめ直し）へ知らせる。
 //     知らせるのは、次にうまく回るまで 1 回だけ（同じ誤りで確かめ直しを繰り返さない）
@@ -55,6 +61,8 @@ const SHARED_SHOW_MS = 7 * DAY;
 
 const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
 const emptyState = (keyId, owner = null) => ({ uid: owner, keyId: keyId ?? null, cursor: 0, items: {} });
+/** 秘密情報のアカウントの層の論理名か（覚えを items と分けて持つ） */
+const isSecretPath = logical => logical.startsWith('secrets/');
 
 const defaultClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const defaultWatch = (dir, opts, listener) => fs.watch(dir, opts, listener);
@@ -69,12 +77,13 @@ const defaultWatch = (dir, opts, listener) => fs.watch(dir, opts, listener);
  * @param {() => string|null} o.hostId
  * @param {(line: string) => void} [o.log]
  * @param {{ subscribe?: (fn: (keys: string[]) => void) => () => void }} [o.settingsEvents] 設定の変更の配信
+ * @param {{ subscribe?: (fn: () => void) => () => void }} [o.secretsEvents] 秘密情報のアカウントの層の、人の変更の配信
  * @param {{ now, setTimeout, clearTimeout }} [o.clock]
  * @param {Function} [o.watch]  fs.watch と同じ形（試験の差し替え用）
  * @param {(status: object) => void} [o.onStatus]
  * @param {() => unknown} [o.onHostLost]  api が 403 host を返した（この PC の登録が外れた）
  */
-export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, log = () => {}, settingsEvents = null,
+export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, log = () => {}, settingsEvents = null, secretsEvents = null,
   clock = defaultClock, watch = defaultWatch, onStatus = () => {}, onHostLost = () => {} }) {
   const plusDir = path.join(dataDir, 'plus');
   const stateFile = path.join(plusDir, 'sync-state.json');
@@ -97,7 +106,7 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   const track = p => { background.add(p); void p.finally(() => background.delete(p)).catch(() => {}); return p; };
   const settingsChangedAt = new Map();
   const tooLarge = new Map();   // 論理名 → sha（413 too_large のものは中身が変わるまで上げない）
-  let unsubscribe = null;
+  let unsubscribe = null, unsubscribeSecrets = null;
   let hostLostCalled = false;   // 403 host を上へ知らせた（次にうまく回るまで知らせ直さない）
 
   function setStatus(patch) {
@@ -121,10 +130,16 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
           .map(s => ({ hostId: s.hostId, name: typeof s.name === 'string' ? s.name : null, at: s.at })).slice(0, SHARED_KEEP);
       }
       if (raw?.purge === true) local.purge = true;
+      const secretRecs = raw?.secrets && typeof raw.secrets === 'object' && !Array.isArray(raw.secrets) ? raw.secrets : null;
+      for (const [logical, rec] of Object.entries(secretRecs ?? {})) if (isSecretPath(logical) && rec && typeof rec === 'object') local.items[logical] = rec;
+      // secrets の無い覚え（前の版が書いた）: 前の版は秘密情報を受けずに cursor を進めている
+      const started = local.cursor !== 0 && local.cursor !== '0' && local.cursor != null;
+      if (raw?.secretsBehind === true || (!secretRecs && started)) local.secretsBehind = true;
     } catch { local = emptyState(null); }
     if (otherAccount()) return dropOtherAccount();
-    // 運ばない論理名の覚えを、消した印を上げずに外す（前の版の dropped も読まない）
-    const kept = Object.entries(local.items).filter(([logical]) => targets.carried(logical));
+    // 運ばない論理名の覚えを、消した印を上げずに外す（前の版の dropped も読まない）。
+    // 秘密情報の覚えは、口が無くても外さない（外すと同期を作り直し、ほかの PC の秘密情報をサーバーから消す）
+    const kept = Object.entries(local.items).filter(([logical]) => isSecretPath(logical) || targets.carried(logical));
     if (kept.length !== Object.keys(local.items).length) {
       local.items = Object.fromEntries(kept);
       local.purge = true;
@@ -145,8 +160,12 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   async function saveLocal() {
     if (!local) return;
     if (!local.uid && uid()) local.uid = uid();
+    // 秘密情報の覚えは secrets に分ける（前の版のエンジンは items だけを読む）
+    const { secretsBehind, ...rest } = local;
+    const items = {}, secrets = {};
+    for (const [logical, rec] of Object.entries(local.items)) (isSecretPath(logical) ? secrets : items)[logical] = rec;
     await fsp.mkdir(plusDir, { recursive: true });
-    await writeAtomic(stateFile, `${JSON.stringify(local)}\n`);
+    await writeAtomic(stateFile, `${JSON.stringify({ ...rest, items, secrets, ...(secretsBehind ? { secretsBehind: true } : {}) })}\n`);
   }
 
   /** 鍵を渡した PC のうち、7 日の間のものを状態に出す */
@@ -246,23 +265,24 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     return entry.mtimeMs ?? clock.now();
   }
 
+  /** 受けた項目を手元に置く。自分で書いたものを、手元の変更として上げ直さない印を付ける（秘密情報は配信の側で、受けた変更を知らせない） */
   async function applyRemote(logical, plain) {
     const abs = targets.localFile(logical);
-    if (plain.deleted) {
-      if (abs) ownWrites.set(abs, { sha: null, at: clock.now() });
-      else ownSettings.set(logical.slice('settings/'.length), clock.now());
-      return targets.remove(logical);
-    }
-    if (abs) ownWrites.set(abs, { sha: sha256(plain.content), at: clock.now() });
-    else ownSettings.set(logical.slice('settings/'.length), clock.now());
+    const own = () => {
+      if (abs) ownWrites.set(abs, { sha: plain.deleted ? null : sha256(plain.content), at: clock.now() });
+      else if (logical.startsWith('settings/')) ownSettings.set(logical.slice('settings/'.length), clock.now());
+    };
+    own();
+    if (plain.deleted) return targets.remove(logical);
     const done = await targets.write(logical, plain.content, plain.mtime);
     if (done && abs && active) ensureWatchers();   // 置き場のフォルダーを今作ったときは、ここから見張る
     return done;
   }
 
-  async function receive(scan, { since } = {}) {
+  /** restart: cursor を 0 から受け直す（secretsBehind を埋める。進めた cursor は覚える） */
+  async function receive(scan, { since, restart = false } = {}) {
     const receivingKey = key;
-    let cursor = since ?? local.cursor ?? 0;
+    let cursor = since ?? (restart ? 0 : local.cursor ?? 0);
     let rekey = false;
     for (let page = 0; page < MAX_PAGES; page++) {
       const out = await client.request('GET', `/v1/sync/items?since=${encodeURIComponent(cursor)}&limit=${PAGE_LIMIT}`);
@@ -283,32 +303,48 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     return { rekey };
   }
 
+  /** 秘密情報の項目を、上げず・消した印も上げない（値を読めない・台帳が壊れた・別のアカウント）か */
+  const heldPath = (scan, logical) => {
+    if (!isSecretPath(logical)) return false;
+    const hold = scan.secretsHold;
+    return !hold || hold.heldAll || hold.held.has(logical);
+  };
+  const kindOf = logical => (logical.startsWith('settings/') ? 'setting' : isSecretPath(logical) ? 'secret' : 'file');
+
   async function receiveOne(it, plain, scan) {
     const logical = plain.path;
     const rec = local.items[logical];
     if (rec && rec.rev >= it.rev) return;   // もう持っている版（自分が上げたものを含む）
-    const entry = scan.get(logical) ?? null;
-    const localSha = entry ? sha256(entry.content) : null;
+    // 読めない手元の秘密情報は、前の回から変わっていないものとして扱う（受けた版を置きに行く。置けば値も戻る）
+    const held = heldPath(scan, logical);
+    const entry = held ? null : scan.get(logical) ?? null;
     const remoteSha = plain.deleted ? null : sha256(plain.content);
     const recSha = rec ? (rec.deleted ? null : rec.sha256) : undefined;
-    const localChanged = rec ? localSha !== recSha : entry !== null;
+    const localSha = held ? recSha : entry ? sha256(entry.content) : null;
+    const localChanged = held ? false : rec ? localSha !== recSha : entry !== null;
     const record = () => { local.items[logical] = { itemId: it.itemId, rev: it.rev, sha256: remoteSha, deleted: plain.deleted, mtime: plain.mtime }; };
+    const notApplied = () => {
+      log(`sync item not applied ${it.itemId}`);
+      // 置けない起動・台帳では cursor だけが進むので、置けるようになった回で受け直す
+      const hold = scan.secretsHold;
+      if (isSecretPath(logical) && hold && (!hold.canApply || hold.heldAll)) local.secretsBehind = true;
+    };
 
     if (!localChanged || localSha === remoteSha) {
-      if (localSha !== remoteSha && !(await applyRemote(logical, plain))) { log(`sync item not applied ${it.itemId}`); return; }
+      if (localSha !== remoteSha && !(await applyRemote(logical, plain))) { notApplied(); return; }
       record();
       if (plain.deleted) scan.delete(logical);
-      else scan.set(logical, { kind: entry?.kind ?? (logical.startsWith('settings/') ? 'setting' : 'file'), content: plain.content, mtimeMs: Date.parse(plain.mtime) });
+      else scan.set(logical, { kind: entry?.kind ?? kindOf(logical), content: plain.content, mtimeMs: Date.parse(plain.mtime) });
       return;
     }
     // 競合: 平文の mtime の新しい方を採る（同じなら相手）
     const mine = localMtime(logical, entry);
     const theirs = Date.parse(plain.mtime) || 0;
     if (theirs >= mine) {
-      if (!(await applyRemote(logical, plain))) { log(`sync item not applied ${it.itemId}`); return; }
+      if (!(await applyRemote(logical, plain))) { notApplied(); return; }
       record();
       if (plain.deleted) scan.delete(logical);
-      else scan.set(logical, { kind: entry?.kind ?? 'file', content: plain.content, mtimeMs: theirs });
+      else scan.set(logical, { kind: entry?.kind ?? kindOf(logical), content: plain.content, mtimeMs: theirs });
     } else {
       record();   // 相手の rev を土台にして、上げる段で手元の版を上げ直す
       if (entry?.kind === 'setting') settingsChangedAt.set(logical, mine);
@@ -354,14 +390,16 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
   function changedPaths(scan) {
     const out = [];
     for (const [logical, entry] of scan) {
+      if (heldPath(scan, logical)) continue;
       const rec = local.items[logical];
       const sha = sha256(entry.content);
       if (tooLarge.get(logical) === sha) continue;
       if (!rec || rec.deleted || rec.sha256 !== sha) out.push(logical);
     }
-    // 消した印は、運ぶ論理名にだけ上げる（前の版だけが運んでいたものに上げると、前の版の PC がそのファイルを消す）
+    // 消した印は、運ぶ論理名にだけ上げる（前の版だけが運んでいたものに上げると、前の版の PC がそのファイルを消す）。
+    // 読めない秘密情報（held）は消したのではないので上げない
     for (const [logical, rec] of Object.entries(local.items)) {
-      if (!scan.has(logical) && !rec.deleted && targets.carried(logical)) out.push(logical);
+      if (!scan.has(logical) && !rec.deleted && targets.carried(logical) && !heldPath(scan, logical)) out.push(logical);
     }
     return out;
   }
@@ -447,10 +485,19 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
       setStatus({ state: 'syncing', error: null });
       const scan = await targets.scan();
       if (!stillRunning()) return;
+      const hold = scan.secretsHold;
+      if (hold?.missing) {
+        // 秘密情報の台帳のファイルが無いのに覚えがある: 消したのではなく失った。消した印を上げずに覚えを外し、受け直す
+        const lost = Object.entries(local.items).filter(([logical, rec]) => isSecretPath(logical) && !rec.deleted).map(([logical]) => logical);
+        for (const logical of lost) delete local.items[logical];
+        if (lost.length) { local.secretsBehind = true; log('sync: account secrets ledger missing'); }
+      }
+      const restart = Boolean(local.secretsBehind && hold?.canApply && !hold.heldAll);
       try {
-        const got = await receive(scan);
+        const got = await receive(scan, { restart });
         if (!stillRunning()) return;
         if (got.rekey) { await saveLocal(); continue; }
+        if (restart) delete local.secretsBehind;
         const up = await upload(scan);
         if (!stillRunning()) return;
         if (up.rekey) { await saveLocal(); continue; }
@@ -620,6 +667,7 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     active = true;
     ensureWatchers();
     unsubscribe = settingsEvents?.subscribe?.(onSettingsChanged) ?? null;
+    unsubscribeSecrets = secretsEvents?.subscribe?.(() => changed()) ?? null;
     scheduleReceive();
     scheduleShare();
     const done = run();
@@ -633,7 +681,8 @@ export function createSyncEngine({ client, keys, targets, dataDir, uid, hostId, 
     clearTimers();
     closeWatchers();
     try { unsubscribe?.(); } catch {}
-    unsubscribe = null;
+    try { unsubscribeSecrets?.(); } catch {}
+    unsubscribe = unsubscribeSecrets = null;
     key = null;
   }
 
