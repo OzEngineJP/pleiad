@@ -50,6 +50,10 @@ export interface SettingsEntry {
   contract?: boolean;
   /** 行の補足（組織名など。契約の項目の sub） */
   sub?: string;
+  /** Plus の設定の契約が指定した分類。古い Plus は付けない */
+  category?: 'account' | 'workspace';
+  /** Plus の設定の契約が返した、分類の中の節。左の列は項目自身ではなく節を並べる */
+  sections?: ReadonlyArray<{ id: string; label: string }>;
   /** 行の右に ⚠ を出す（色だけにしない）。warningLabel は読み上げる名前（状態を含める） */
   warning?: boolean;
   warningLabel?: string;

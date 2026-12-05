@@ -354,93 +354,119 @@ test('the list header icon buttons hold their icons directly, so they line up wi
   }
 });
 
-test('the Plus page in the browser form keeps the same order and opens billing and organization from its rows', async () => {
-  // ブラウザー版（Plus が配る画面）には PlusSettings の登録が無い。枠が同じ並びのページを組み立てる。
+test('the browser fallback splits account and workspace, keeping usage and storage out of account and hiding members/admin for personal workspaces', async () => {
+  // 契約が無いときのフォールバック: アカウントにはアカウント情報だけ、使用量・ストレージ・組織はワークスペースへ置く
   const plusSections = vi.fn();
   const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus'] } });
-  // 入口の行は、開いている間（非同期）押せない。1 つ押すたびに、開き終わるのを待つ
-  const open = async (name: string | RegExp) => {
-    fireEvent.click(within(props.outlets.settingsBody.querySelector('#plusPanel') as HTMLElement).getByRole('button', { name }));
+  const open = async (panelId: string, name: string | RegExp) => {
+    fireEvent.click(within(props.outlets.settingsBody.querySelector(panelId) as HTMLElement).getByRole('button', { name }));
     await act(async () => {});
   };
-  // ログインしていなければ、設定の左の項目も出さず、ページは「ログインしていません」だけ
+  // ログインしていなければ、アカウント・ワークスペースの左の項目を出さない
   expect(screen.queryByRole('button', { name: 'settings.nav.plus' })).toBeNull();
-  update({ plus: signedIn, plusSections: undefined });
-  const page = props.outlets.settingsBody.querySelector('#plusPanel')!;
-  expect(page).not.toBeNull();
-  // 節の先頭は項目の見出し（分類のページに重ねる項目ごと）。その下に Plus のページの並び
-  const [heading, ...sections] = [...page.children];
+  update({ plus: { ...signedIn, operator: true, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } }, plusSections });
+  const accountPage = props.outlets.settingsBody.querySelector('#plusPanel')!;
+  expect(accountPage).not.toBeNull();
+  const [heading, ...sections] = [...accountPage.children];
   expect(heading.matches('h3.settings-heading')).toBe(true);
-  expect(sections.map(section => section.id)).toEqual(['plusAccount', 'plusEntries']);
-  expect(within(page as HTMLElement).getByText('test@example.invalid')).toBeDefined();
-  // 「この PC の接続」は、この PC だけの設定なのでブラウザー版には出さない
-  expect(page.querySelector('#plusThisPc')).toBeNull();
-  expect(within(page as HTMLElement).queryByRole('button', { name: 'settings.plus.signOut' })).toBeNull();
-  // 組織の名前が空でなければ、請求・組織の行がある（この順）。運営者でなければ運営者の行は無い。
-  // ストレージの行は、Plus が storageEnabled を返す（settings に storageEnabled: true がある）ときだけ。まだ読めていない・古い Plus には出ない
-  expect(page.querySelectorAll('[data-plus-entry]')).toHaveLength(2);
-  expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry)).toEqual(['billing', 'organization']);
-  update({ plus: { ...signedIn, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: false } } });
-  expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry)).toEqual(['billing', 'organization']);
-  update({ plus: { ...signedIn, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } } });
-  expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry)).toEqual(['billing', 'storage', 'organization']);
-  await open('app.frame.consumption');
-  expect(props.onExternal).toHaveBeenLastCalledWith('https://app.pleiad.dev/settings/billing');
-  await open('app.frame.storage');
-  expect(props.onExternal).toHaveBeenLastCalledWith('https://app.pleiad.dev/settings/storage');
-  await open(/^app\.frame\.organization/); // 組織の名前（Production team）が副題に付くので、名前は前方一致
-  expect(props.onExternal).toHaveBeenLastCalledWith('https://app.pleiad.dev/settings/organization');
-
-  // ブラウザー版の画面が自分で請求・組織の画面を開く入口を渡したときは、そちらで開き、組織の請求の行も出る
-  update({ plus: { ...signedIn, operator: true, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } },
-    plusSections });
-  await open('app.frame.consumption');
-  expect(plusSections).toHaveBeenLastCalledWith('billing', 'personal');
-  // ストレージは、画面の入口の種類（kind）を決めずに開く（ホストが権限のあるワークスペースを選ぶ）
-  await open('app.frame.storage');
-  expect(plusSections).toHaveBeenLastCalledWith('storage', undefined);
-  await open(/settings\.plus\.organizationBilling/);
-  expect(plusSections).toHaveBeenLastCalledWith('billing', 'organization');
-  await open(/^app\.frame\.organization/);
-  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization');
-  await open('app.frame.operator');
+  expect(sections.map(section => section.id)).toEqual(['plusAccount', 'plusOperator']);
+  expect(within(accountPage as HTMLElement).getByText('test@example.invalid')).toBeDefined();
+  expect(accountPage.querySelector('#plusThisPc')).toBeNull();
+  // アカウントに使用量・ストレージ・組織は出さない
+  expect(accountPage.querySelector('[data-plus-entry="billing"]')).toBeNull();
+  expect(accountPage.querySelector('[data-plus-entry="storage"]')).toBeNull();
+  expect(accountPage.querySelector('[data-plus-entry="organization"]')).toBeNull();
+  await open('#plusPanel', 'app.frame.operator');
   expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
-  expect(props.onExternal).toHaveBeenCalledTimes(4);
 
-  // 個人の請求を出さない契約・組織の無いアカウントでは、その行を出さない。ストレージは権限（owner / admin）で絞らず、storageEnabled だけで決まる
-  update({ plus: { ...signedIn, settings: { organizationName: '', personalBilling: false, organizationBilling: false, storageEnabled: true } } });
-  expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry)).toEqual(['storage']);
-  expect(page.querySelector('#plusEntries')).not.toBeNull();
-  update({ plus: { ...signedIn, settings: { organizationName: '', personalBilling: false, organizationBilling: false, storageEnabled: false } } });
-  expect(page.querySelector('#plusEntries')).toBeNull();
+  // ワークスペース（組織）: 基本情報・メンバー・ホストと連携・共有ポリシー・使用量・ストレージ・管理のすべてが出る
+  const ws = (kind: 'personal' | 'organization', role = 'owner') => ({
+    // 本物のストアと同じく、変わらない間は同じ状態の参照を返す（毎回作り直すと useSyncExternalStore が止まらない）
+    getState: (state => () => state)({
+      status: 'ready' as const, current: kind === 'personal' ? 'ws-p' : 'ws-o',
+      items: [{ id: kind === 'personal' ? 'ws-p' : 'ws-o', name: kind === 'personal' ? "Sato's workspace" : 'Production team', kind, role, group: kind, writable: role !== 'guest' }],
+      failed: false,
+    }),
+    subscribe: () => () => {},
+    scope: { getSnapshot: () => 0, subscribe: () => () => {} },
+    refresh: async () => {}, ready: async () => {}, select: async () => {}, create: async () => {},
+  });
+  update({
+    route: { area: 'settings', path: ['workspace'] },
+    plus: { ...signedIn, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } },
+    plusSections,
+    workspaces: ws('organization'),
+  });
+  const wsPage = props.outlets.settingsBody.querySelector('#workspacePanel') as HTMLElement;
+  expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
+    .toEqual(['overview', 'members', 'hosts', 'policy', 'usage', 'storage', 'admin']);
+  // 左の列と上の帯の両方に、開いているワークスペース名が出る
+  expect(props.outlets.settingsNav.querySelector('.settings-workspace-name')?.textContent).toBe('Production team');
+  expect(props.outlets.settingsHeader.querySelector('.settings-top-workspace')?.textContent).toBe('Production team');
+  await open('#workspacePanel', 'app.frame.storage');
+  expect(plusSections).toHaveBeenLastCalledWith('storage', undefined, 'ws-o');
+  await open('#workspacePanel', /settings\.plus\.organizationBilling/);
+  expect(plusSections).toHaveBeenLastCalledWith('billing', 'organization', 'ws-o');
+  await open('#workspacePanel', /^app\.frame\.organization/);
+  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization', 'ws-o');
+
+  // 個人のワークスペース: メンバー・管理を隠し、使用量とストレージは残る
+  update({
+    route: { area: 'settings', path: ['workspace'] },
+    plus: { ...signedIn, settings: { organizationName: '', personalBilling: true, organizationBilling: false, storageEnabled: true } },
+    plusSections,
+    workspaces: ws('personal'),
+  });
+  expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
+    .toEqual(['overview', 'hosts', 'policy', 'usage', 'storage']);
+  expect(wsPage.querySelector('#plusWorkspaceMembers')).toBeNull();
+  expect(wsPage.querySelector('#plusWorkspaceAdmin')).toBeNull();
+  await open('#workspacePanel', 'app.frame.consumption');
+  expect(plusSections).toHaveBeenLastCalledWith('billing', 'personal', 'ws-p');
+  // ストレージが無効ならストレージのグループを出さない
+  update({
+    route: { area: 'settings', path: ['workspace'] },
+    plus: { ...signedIn, settings: { organizationName: '', personalBilling: false, organizationBilling: false, storageEnabled: false } },
+    plusSections,
+    workspaces: ws('personal'),
+  });
+  expect(wsPage.querySelector('#plusWorkspaceStorage')).toBeNull();
 });
 
-test('the desktop Plus page lists account, then usage and billing, then this PC in one page', async () => {
+test('the desktop Plus pages separate account (without usage or storage) from workspace', async () => {
   const status = { signedIn: true, account: { email: 'person@example.invalid', status: 'free' }, host: { state: 'ok' } };
   const request = vi.fn(async (command: string) => command === 'plusStatus' ? status : null);
   const source = createPlusSettings({ request });
   const plus = { ...signedIn, email: 'person@example.invalid', operator: true,
-    settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } };
-  const { props } = renderFrame({
+    // 組織の名前が無い（開いているワークスペースが個人）ので、ワークスペースのページには個人のプランが出る
+    settings: { organizationName: '', personalBilling: true, organizationBilling: true, storageEnabled: true } };
+  const { props, update } = renderFrame({
     route: { area: 'settings', path: ['plus'] }, plus,
     desktopSettings: { plus: { source, openExternal: vi.fn() } },
   });
   expect(await screen.findByText('person@example.invalid', {}, { timeout: 5000 })).toBeDefined();
   const page = props.outlets.settingsBody.querySelector('#plusPanel') as HTMLElement;
-  expect([...page.querySelectorAll('#plusAccount, #plusEntries, #plusThisPc')].map(section => section.id))
-    .toEqual(['plusAccount', 'plusEntries', 'plusThisPc']);
-  const entries = [...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry);
-  expect(entries).toEqual(['billing', 'storage', 'organization', 'operator', 'remote']);
-  // ログアウトはアカウントの節にある（①）。②の前
+  expect([...page.querySelectorAll('#plusAccount, #plusOperator, #plusThisPc')].map(section => section.id))
+    .toEqual(['plusAccount', 'plusOperator', 'plusThisPc']);
+  // アカウントには請求・ストレージ・組織の行を出さない
+  expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry))
+    .toEqual(['operator', 'remote']);
   const logout = within(page).getByRole('button', { name: 'settings.plus.signOut' });
-  expect(page.querySelector('#plusAccount')!.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(page.querySelector('#plusEntries')!.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   fireEvent.click(within(page).getByRole('button', { name: 'settings.nav.remote' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['remote'] });
   fireEvent.click(within(page).getByRole('button', { name: 'app.frame.operator' }));
   expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
   fireEvent.click(logout);
   expect(request).toHaveBeenCalledWith('plusLogout');
+
+  // ワークスペースのページにプラン・使用量・ストレージ・組織が入る
+  update({ route: { area: 'settings', path: ['workspace'] }, plus, desktopSettings: { plus: { source, openExternal: vi.fn() } } });
+  const wsPage = await waitFor(() => {
+    const node = props.outlets.settingsBody.querySelector('#workspacePanel');
+    if (!node || !node.textContent?.includes('settings.plus.free')) throw new Error('workspace not mounted');
+    return node as HTMLElement;
+  }, { timeout: 5000 });
+  expect(wsPage.querySelector('[data-plus-entry="storage"]')).not.toBeNull();
 });
 
 test('the account menu is one avatar under the settings gear and carries login, settings and logout', async () => {
@@ -538,11 +564,11 @@ test('settings list seven categories with their items, one Pleiad Plus item unde
   const agentsCategory = menu.querySelector('#settings-category-agents')!;
   expect(agentsCategory.querySelector('svg')?.getAttribute('class')).toBe('i');
   expect(agentsCategory.querySelector('svg [fill]')).toBeNull();
-  // Plus の入口はアカウントの分類に 1 つ。Plus が登録した項目は、そのまとまりの分類に並ぶ
+  // Plus の入口はアカウントとワークスペースに分かれる。Plus が登録した項目は、そのまとまりの分類に並ぶ
   expect(categoryLinks(menu, 'account')).toEqual(['plusTab', 'frame-setting-plan-admin']);
-  expect(categoryLinks(menu, 'workspace')).toEqual(['frame-setting-integrations']);
+  expect(categoryLinks(menu, 'workspace')).toEqual(['workspaceTab', 'frame-setting-integrations']);
   expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).id).toBe('plusTab');
-  // 旧設定の「アカウント」「プロフィール」「請求」「組織」「運営者」の入口は、左の項目としては無い（Plus のページの中の行になった）
+  // 旧設定の「アカウント」「プロフィール」「請求」「組織」「運営者」の入口は、左の項目としては無い
   for (const name of ['app.frame.account', 'app.frame.profile', 'app.frame.consumption', 'app.frame.storage', 'app.frame.organization', 'app.frame.operator', 'app.frame.management']) {
     expect(within(menu).queryByRole('button', { name })).toBeNull();
   }
@@ -558,22 +584,22 @@ test('settings list seven categories with their items, one Pleiad Plus item unde
     .toEqual(settingsPages.map(([, button]) => button));
   expect(settingsPages.filter(([, , , key]) => key === 'settings.nav.plus')).toHaveLength(1);
 
-  // ログインしていなければ、Plus の項目も Plus が登録した項目も出さない（アカウントとワークスペースの分類ごと。ほかの項目は変わらない）
+  // ログインしていなければ、Plus の項目も Plus が登録した項目も出さない（アカウントの分類ごと。ほかの項目は変わらない）
   update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
   expect(within(menu).queryByRole('button', { name: 'settings.nav.plus' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'Plan admin' })).toBeNull();
   expect(shownCategories(menu)).toEqual(sevenCategories.filter(name => name !== 'settings.category.account'));
   expect(categoryLinks(menu, 'agents')).toContain('usageTab');
-  // 検索は「請求」「組織」「アカウント」の名前でも Pleiad Plus の項目に当たる。当たらない項目と分類は隠れる
+  // 検索は「請求」「ストレージ」の名前でワークスペースの項目に当たる。当たらない項目と分類は隠れる
   update({ route, settings, plus });
   const search = within(menu).getByRole('searchbox');
   fireEvent.change(search, { target: { value: 'app.frame.consumption' } });
-  expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).className).not.toContain('setting-mismatch');
+  expect(menu.querySelector('#workspaceTab')!.className).not.toContain('setting-mismatch');
   expect(menu.querySelector('#usageTab')!.className).toContain('setting-mismatch');
-  expect(shownCategories(menu)).toEqual(['settings.category.account']);
-  // 「ストレージ」の名前でも Pleiad Plus の項目に当たる
+  expect(shownCategories(menu)).toEqual(['settings.category.workspace']);
+  // 「ストレージ」の名前でもワークスペースの項目に当たる
   fireEvent.change(search, { target: { value: 'app.frame.storage' } });
-  expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).className).not.toContain('setting-mismatch');
+  expect(menu.querySelector('#workspaceTab')!.className).not.toContain('setting-mismatch');
   expect(menu.querySelector('#usageTab')!.className).toContain('setting-mismatch');
 });
 
@@ -692,14 +718,15 @@ function contractSettings(overrides: Partial<PlusSettingsHandlers> = {}, operato
   return { handlers, disposed, mount, settings };
 }
 
-test('settings with a Plus contract list the Plus items under account, the operator category, and drop the fixed Plus row and page', () => {
+test('settings with a legacy Plus contract sort account vs workspace items, show the operator category, and drop the fixed Plus row and page', () => {
   const { settings } = contractSettings();
   const route = { area: 'settings' as const, path: ['plus-account'] };
   const { props, update } = renderFrame({ route, settings, plus: { ...signedIn, operator: true } });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  // 運営者の項目があるときだけ、運営者の分類が最後に出る（ワークスペースは項目が無いので出さない）
-  expect(shownCategories(menu)).toEqual([...sevenCategories.filter(name => name !== 'settings.category.workspace'), 'app.frame.operatorGroup']);
-  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account', 'frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
+  // 古い形の契約（category なし）でも、アカウントはアカウント、使用量・ストレージ・組織はワークスペース、運営者は運営者に振り分ける
+  expect(shownCategories(menu)).toEqual([...sevenCategories, 'app.frame.operatorGroup']);
+  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account']);
+  expect(categoryLinks(menu, 'workspace')).toEqual(['frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
   expect(categoryLinks(menu, 'operator')).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
   expect(within(menu).getByRole('button', { name: 'General' }).id).toBe('generalTab');
   const visible = (category: string) => categoryLinks(menu, category).filter(id =>
@@ -718,18 +745,82 @@ test('settings with a Plus contract list the Plus items under account, the opera
 
   // 検索は名前と補足に当たる
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'production' } });
-  expect(visible('account')).toEqual(['frame-setting-plus-organization']);
-  expect(shownCategories(menu)).toEqual(['settings.category.account']);
+  expect(visible('workspace')).toEqual(['frame-setting-plus-organization']);
+  expect(shownCategories(menu)).toEqual(['settings.category.workspace']);
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'audit' } });
   expect(visible('operator')).toEqual(['frame-setting-operator-audit']);
-  expect(visible('account')).toEqual([]);
+  expect(visible('workspace')).toEqual([]);
 
-  // ログインしていなければ、Plus の項目も運営者の項目も出さない（アカウントと運営者の分類ごと）
+  // ログインしていなければ、Plus の項目も運営者の項目も出さない（アカウント・ワークスペース・運営者の分類ごと）
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: '' } });
   update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
   expect(shownCategories(menu)).toEqual(sevenCategories.filter(name => !['settings.category.account', 'settings.category.workspace'].includes(name)));
   expect(within(menu).queryByRole('button', { name: 'Audit log' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'Billing' })).toBeNull();
+});
+
+test('a categorized Plus contract lists its sections in the second menu level and scrolls inside Shadow DOM without remounting', async () => {
+  const handlers: PlusSettingsHandlers = {
+    session: { id: 'account-1' }, tenantId: 'tenant-org', theme: () => 'light',
+    close: vi.fn(), openExternal: vi.fn(), signOut: vi.fn(), changed: vi.fn(),
+  };
+  const scrolled: string[] = [];
+  const mount = vi.fn((id: string, root: HTMLElement, _context: PlusSettingsContext) => {
+    const host = document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    for (const sec of id === 'plus-account' ? ['profile', 'identity'] : ['overview', 'members', 'usage', 'storage']) {
+      const section = document.createElement('section');
+      section.dataset.section = sec;
+      section.scrollIntoView = () => { scrolled.push(sec); };
+      shadow.append(section);
+    }
+    root.append(host);
+    return () => { host.remove(); };
+  });
+  const contract: PlusSettingsContract = {
+    mount,
+    entries: [
+      {
+        id: 'plus-account', group: 'plus', category: 'account', label: 'Account', sub: 'person@example.invalid',
+        sections: [{ id: 'profile', label: 'Profile' }, { id: 'identity', label: 'Connections' }],
+      },
+      {
+        id: 'plus-workspace', group: 'plus', category: 'workspace', label: 'Workspace', sub: 'Acme', tenantId: 'tenant-org',
+        sections: [
+          { id: 'overview', label: 'General' },
+          { id: 'members', label: 'Members' },
+          { id: 'usage', label: 'Usage' },
+          { id: 'storage', label: 'Storage' },
+        ],
+      },
+    ],
+  };
+  const settings: SettingsEntry[] = [
+    { id: 'general', label: 'General', group: 'application' },
+    ...plusSettingsEntries(contract, handlers, key => key),
+  ];
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus-workspace', 'overview'] }, settings, plus: signedIn });
+  const menu = screen.getByRole('navigation', { name: 'app.settings' });
+  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account-profile', 'frame-setting-plus-account-identity']);
+  expect(categoryLinks(menu, 'workspace')).toEqual([
+    'frame-setting-plus-workspace-overview', 'frame-setting-plus-workspace-members',
+    'frame-setting-plus-workspace-usage', 'frame-setting-plus-workspace-storage',
+  ]);
+  expect(within(menu).getByRole('button', { name: 'General', pressed: true }).id).toBe('frame-setting-plus-workspace-overview');
+  await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+  expect(mount.mock.calls[0][2].section).toBe('overview');
+
+  // 同じワークスペースの中の別の節を押すと、path が [entry, section] になり、mount を作り直さず Shadow DOM の節へ送る
+  fireEvent.click(within(menu).getByRole('button', { name: 'Usage' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-workspace', 'usage'] });
+  update({ route: { area: 'settings', path: ['plus-workspace', 'usage'] } });
+  expect(mount).toHaveBeenCalledTimes(1);
+  expect(scrolled).toEqual(['usage']);
+  expect(within(menu).getByRole('button', { name: 'Usage', pressed: true }).id).toBe('frame-setting-plus-workspace-usage');
+
+  // アカウントの分類を押すと最初の節（profile）へ移る
+  fireEvent.click(menu.querySelector('#settings-category-account')!);
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-account', 'profile'] });
 });
 
 test('the storage item is Plus\'s own item: Pleiad adds no storage row of its own with a contract, and none when Plus returns no item', async () => {
@@ -817,13 +908,17 @@ test('a late cleanup from an async mount is called when the entry was left befor
   expect(cleanup).toHaveBeenCalledOnce();
 });
 
-test('the account menu operator row opens the first operator entry in the frame when the contract has one', async () => {
+test('the account menu opens the contract account and operator entries in the frame when the contract has them', async () => {
   const { settings } = contractSettings();
   const { props } = renderFrame({ settings, plus: { ...signedIn, operator: true } });
-  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
+  const avatar = within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' });
+  fireEvent.click(avatar);
   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.frame.operator' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['operator-accounts'] });
   expect(props.onExternal).not.toHaveBeenCalled();
+  fireEvent.click(avatar);
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.settings' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-account'] });
 });
 
 test('the context\'s profileChanged hands a valid display name on trimmed, and drops everything else', async () => {

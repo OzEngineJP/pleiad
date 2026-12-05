@@ -192,6 +192,18 @@
         "removed": "Stopped reading {{name}}"
       }
     },
+    "workspace": {
+      "overview": "General",
+      "members": "Members",
+      "hosts": "Hosts & integrations",
+      "policy": "Sharing policy",
+      "usage": "Usage",
+      "storage": "Storage",
+      "admin": "Administration",
+      "name": "Workspace name",
+      "personalHosts": "Your account's hosts are always included",
+      "openInPlus": "Manage in Pleiad Plus"
+    },
     "nav": {
       "chatDefaults": "Chat defaults",
       "connections": "Connections",
@@ -403,7 +415,6 @@
     },
       "plus": {
         "account": "Account",
-        "sectionBilling": "Usage, billing and organization",
         "sectionPc": "This PC's connection",
         "organizationBilling": "Organization usage and billing",
         "signedOut": "Not signed in",

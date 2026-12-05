@@ -241,9 +241,9 @@ try {
         await desk.screenshot({ path: path.join(shots, `${name}-${width}-${theme}.png`), animations: 'disabled' });
       };
       const fixedRows = () => desk.locator('[data-plus-entry]').evaluateAll(items => items.map(item => item.getAttribute('data-plus-entry')));
-      await desk.goto(base + '#pleiad/settings/plus');
+      await desk.goto(base + '#pleiad/settings/workspace');
       await desk.waitForSelector('html[data-agent-gate=off]');
-      await desk.locator('#plusAccountRow').waitFor();
+      await desk.locator('#workspacePanel').waitFor();
       // 設定の入口を読み終えた印。読むまでは組織の行も出ていて、読み終えると（偽の Plus に組織は無いので）消える
       await desk.locator('[data-plus-entry="billing"]').waitFor();
       await desk.locator('[data-plus-entry="organization"]').waitFor({ state: 'detached' });
@@ -255,10 +255,10 @@ try {
       await desk.waitForSelector('html[data-agent-gate=off]');
       await desk.locator('[data-plus-entry="storage"]').waitFor();
       const rows = await fixedRows();
-      assert.ok(rows.indexOf('storage') >= 0 && (rows.indexOf('organization') < 0 || rows.indexOf('storage') < rows.indexOf('organization')) &&
-        (rows.indexOf('billing') < 0 || rows.indexOf('billing') < rows.indexOf('storage')), `固定のページの行の並び: ${rows}`);
+      assert.ok(rows.indexOf('storage') >= 0 && (rows.indexOf('billing') < 0 || rows.indexOf('billing') < rows.indexOf('storage')),
+        `固定のページの行の並び: ${rows}`);
       assert.equal(await desk.locator('[data-plus-entry="storage"]').innerText().then(label => label.trim()), 'ストレージ');
-      await deskOverflow('設定 › Pleiad Plus');
+      await deskOverflow('設定 › ワークスペース');
       await deskShot('storage-settings-fixed');
 
       //    (b) 契約がある起動（Plus が配る画面）: 左の列の「ストレージ」は Plus の項目 plus-storage。Pleiad は決め打ちの行を足さない。
