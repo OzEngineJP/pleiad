@@ -254,12 +254,12 @@ export default async function (t) {
   }
 
   // ---- 常駐の設定
-  t.ok('既定は「窓を閉じても続ける」「作業中だけ防ぐ」', DEFAULT_RESIDENT.keepRunning === true && DEFAULT_RESIDENT.sleep === 'working');
+  t.ok('既定は「防がない」。窓を閉じても続けるかは設定にしない', JSON.stringify(DEFAULT_RESIDENT) === JSON.stringify({ sleep: 'off' }));
   t.ok('知らない値は既定に丸める', JSON.stringify(normalizeResident({ keepRunning: 'yes', sleep: 'never' })) === JSON.stringify(DEFAULT_RESIDENT)
-    && normalizeResident({ keepRunning: false, sleep: 'off' }).sleep === 'off');
+    && JSON.stringify(normalizeResident({ keepRunning: false, sleep: 'working' })) === JSON.stringify({ sleep: 'working' }));
   t.ok('スリープの規則は「作業中だけ防ぐ」「防がない」の 2 つ', SLEEP_MODES.join() === 'working,off');
   t.ok('廃止した「リモートが有効な間は防ぐ」（always）は「作業中だけ防ぐ」に読み替える',
-    JSON.stringify(normalizeResident({ keepRunning: false, sleep: 'always' })) === JSON.stringify({ keepRunning: false, sleep: 'working' }));
+    JSON.stringify(normalizeResident({ keepRunning: false, sleep: 'always' })) === JSON.stringify({ sleep: 'working' }));
   const status = { enabled: true, connection: { state: 'connected' }, devices: [{ connected: true }, { connected: true }, { connected: false }] };
   const idle = residentSignal({ status, prefs: DEFAULT_RESIDENT, work: { turns: [], permissions: [], count: 0 }, locale: 'ja' });
   t.ok('main へ送る状態: リモート・接続中の端末・中継の状態', idle.remote && idle.devices === 2 && idle.relay === 'connected' && !idle.working && idle.locale === 'ja', JSON.stringify(idle));
@@ -271,12 +271,13 @@ export default async function (t) {
   try {
     const prefs = createResidentPrefs({ dataDir: scratch });
     await prefs.loaded;
-    t.ok('ファイルが無ければ既定', prefs.get().keepRunning === true && prefs.get().sleep === 'working');
-    await prefs.set({ sleep: 'off' });
+    t.ok('ファイルが無ければ既定', JSON.stringify(prefs.get()) === JSON.stringify({ sleep: 'off' }));
+    await prefs.set({ sleep: 'working' });
     await prefs.set({ keepRunning: false });
     const again = createResidentPrefs({ dataDir: scratch });
     await again.loaded;
-    t.ok('保存して読み直せる（続けて変えても両方残る）', again.get().keepRunning === false && again.get().sleep === 'off', JSON.stringify(again.get()));
+    t.ok('保存して読み直せる。前の版の keepRunning を渡されても受けて捨てる', JSON.stringify(again.get()) === JSON.stringify({ sleep: 'working' })
+      && !('keepRunning' in JSON.parse(await fs.readFile(prefs.file, 'utf8'))), JSON.stringify(again.get()));
     let threw = false;
     try { prefs.set({ sleep: 'sometimes' }); } catch { threw = true; }
     t.ok('知らないスリープの規則は受け付けない', threw);
@@ -289,8 +290,10 @@ export default async function (t) {
     const migrated = createResidentPrefs({ dataDir: scratch });
     await migrated.loaded;
     const rewritten = JSON.parse(await fs.readFile(prefs.file, 'utf8'));
-    t.ok('保存されていた always は working に移り、ほかの値はそのまま', migrated.get().sleep === 'working' && migrated.get().keepRunning === false, JSON.stringify(migrated.get()));
-    t.ok('移した値で resident.json を書き直す', rewritten.sleep === 'working' && rewritten.keepRunning === false, JSON.stringify(rewritten));
+    t.ok('保存されていた always は working に移り、ほかの値はそのまま', migrated.get().sleep === 'working' && !('keepRunning' in migrated.get()), JSON.stringify(migrated.get()));
+    t.ok('移した値で resident.json を書き直す。前の版の keepRunning は消さずに残す', rewritten.sleep === 'working' && rewritten.keepRunning === false, JSON.stringify(rewritten));
+    await migrated.set({ sleep: 'off' });
+    t.ok('あとで変えても、前の版の keepRunning はファイルに残る', JSON.parse(await fs.readFile(prefs.file, 'utf8')).keepRunning === false && migrated.get().sleep === 'off');
   } finally { await fs.rm(scratch, { recursive: true, force: true }); }
 
   // ---- ルーティンの件数。bots-host の公開された口だけを使う
@@ -311,7 +314,8 @@ export default async function (t) {
   const matrix = [['working', false, false], ['working', true, true], ['off', true, false], ['off', false, false]];
   t.ok('スリープ: 作業中だけ / 防がない', matrix.every(([sleep, working, want]) => sleepWanted({ remote: true, sleep, working }) === want)
     && !sleepWanted({ remote: false, sleep: 'working', working: true }));
-  t.ok('ルーティンが無ければ、リモートが有効で設定がオンのときだけ続ける', keepRunning({ remote: true, keepRunning: true }) && !keepRunning({ remote: false, keepRunning: true }) && !keepRunning({ remote: true, keepRunning: false }));
+  t.ok('リモートが有効か有効なルーティンがあれば、いつも続ける（前の版の keepRunning は見ない）', keepRunning({ remote: true }) && keepRunning({ remote: true, keepRunning: false })
+    && keepRunning({ remote: false, routines: 1, keepRunning: false }) && !keepRunning({ remote: false, keepRunning: true }) && !keepRunning({ remote: false, routines: 0 }));
 
   const f = fakes();
   let quits = 0;
@@ -338,7 +342,7 @@ export default async function (t) {
   r.update({ remote: false, keepRunning: true, sleep: 'working', working: true, running: 0, devices: 0, relay: 'disabled', locale: 'en' });
   t.ok('リモートを無効にするとトレイを消し、隠れていた窓を出し直す', !r.hasTray && f.window.visible && !r.blocking);
   r.update({ remote: true, keepRunning: false, sleep: 'working', working: true, running: 1, devices: 0, relay: 'connected', locale: 'en' });
-  t.ok('続ける設定がオフでも作業中の抑止は効く', !r.hasTray && !r.keepOnClose() && r.blocking);
+  t.ok('前の版の続ける設定がオフでも、リモートが有効ならトレイに残り、作業中の抑止も効く', r.hasTray && r.keepOnClose() && r.blocking);
   r.update({ remote: false, routines: 2, keepRunning: false, sleep: 'working', working: false, locale: 'ja' });
   t.ok('リモートと常駐設定がオフでも、有効なルーティンがあればトレイに残る', r.hasTray && r.keepOnClose() && !r.blocking);
   t.ok('ルーティンのために残ることをメニューとツールチップへ 1 行添える',
@@ -377,14 +381,14 @@ export default async function (t) {
     const bootLog = server.tail(200).split('\n').filter(line => /before initialization|remote status:/.test(line));
     t.ok('起動のログに remote の状態の例外（初期化前の参照）が出ない', bootLog.length === 0, bootLog.join('\n'));
     const s0 = await c.cmd('remoteStatus');
-    t.ok('RemoteStatus に常駐の設定が載る（npm start のホストでは使わない）', s0.resident?.available === false && s0.resident.keepRunning === true && s0.resident.sleep === 'working', JSON.stringify(s0.resident));
+    t.ok('RemoteStatus に常駐の設定が載る（npm start のホストでは使わない）', s0.resident?.available === false && s0.resident.keepRunning === true && s0.resident.sleep === 'off', JSON.stringify(s0.resident));
     const from = c.mark();
-    const s1 = await c.cmd('setRemoteResident', { sleep: 'off', keepRunning: false });
-    t.ok('setRemoteResident で変えられ、状態を丸ごと返す', s1.resident.sleep === 'off' && s1.resident.keepRunning === false && s1.connection?.state === 'disabled');
-    const ev = await c.waitFor(e => e.type === 'remoteStatus' && e.status.resident?.sleep === 'off', { from, ms: 5000 }).catch(() => null);
+    const s1 = await c.cmd('setRemoteResident', { sleep: 'working', keepRunning: false });
+    t.ok('setRemoteResident で変えられ、状態を丸ごと返す。前の版の keepRunning は受けても常に続ける', s1.resident.sleep === 'working' && s1.resident.keepRunning === true && s1.connection?.state === 'disabled');
+    const ev = await c.waitFor(e => e.type === 'remoteStatus' && e.status.resident?.sleep === 'working', { from, ms: 5000 }).catch(() => null);
     t.ok('変えるとほかの画面にも remoteStatus が届く', Boolean(ev));
     const saved = JSON.parse(await fs.readFile(path.join(dataDir, 'remote', 'resident.json'), 'utf8'));
-    t.ok('設定は <data>/remote/resident.json に残る', saved.sleep === 'off' && saved.keepRunning === false);
+    t.ok('設定は <data>/remote/resident.json に残る。keepRunning は書かない', saved.sleep === 'working' && !('keepRunning' in saved));
     const bad = await c.cmd('setRemoteResident', { sleep: 'sometimes' }).then(() => null, e => e);
     t.ok('知らない規則は断る', Boolean(bad));
     t.ok('常駐の設定を変えても中継の設定は触らない', (await c.cmd('remoteStatus')).enabled === false);

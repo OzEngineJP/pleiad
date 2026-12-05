@@ -1,6 +1,6 @@
 // 心拍: 毎回安いモデルを呼ぶ（止めるのは眠らせた・OFF・無効・家無しだけ）・渡す事実（時刻と曜日・新しい投稿・条件や時刻の来た気がかり・自分の最後の投稿と返事）・
 // 返事の当てはめ・引き継ぎと歯止め（同じ件・自分から始めた引き継ぎの間隔・生成中）・失敗・呼べない backend・止めた bot・間隔の下限・使用量の枠で止めない・
-// 気がかりの条件と時刻で早める・外から来た文・他の bot の投稿も人の投稿と同じに数える。モデルは身代わり（ask）。チャンネルは本物のサービス、保存は一時のデータ置き場。
+// 気がかりの条件と時刻で早める・外から来た文・他の bot の投稿も人の投稿と同じに数える・安いモデルの枠が bot の候補の切り替えと上限の記録に乗る（host.botSlots）。モデルは身代わり（ask・内部呼出し）。チャンネルは本物のサービス、保存は一時のデータ置き場。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { createChannelService } from '../../core/channels/service.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createPulse, PULSE_FLOOR_MS, SELF_HANDOFF_GAP_MS } from '../../core/brain/pulse.mjs';
 import { normalizePulse } from '../../core/bots/store.mjs';
+import { createSlotLimits } from '../../core/slot-limits.mjs';
 import { openData } from '../../core/data-schema.mjs';
 import { todoTable } from '../../core/db.mjs';
 
@@ -432,6 +433,91 @@ export default async function (t) {
       stopped.did === 'stopped' && stopped.reason === 'internalUnavailable' && last().kind === 'quiet' && last().meta.reason === 'internalUnavailable'
       && brain.state(bot.id).paused === true && !internalCalled, JSON.stringify(stopped));
     plainPulse.stop();
+
+    // ---- (e) 候補の切り替え: 会話のターンと同じ候補の順・同じ上限の記録で、安いモデルを呼ぶ枠を選ぶ（host.botSlots）
+    // 候補 1 = 上限で止まっているログイン中、候補 2 = 登録したアカウント（実機の 12/5 13:49 の形）。記録は本物の createSlotLimits
+    const limits = createSlotLimits({ now });
+    const candidates = [
+      { candidate: 'fake:neon', backend: 'fake', model: 'neon', account: '', endpoint: '' },
+      { candidate: 'fake@acct-2:neon', backend: 'fake', model: 'neon', account: 'acct-2', endpoint: '' },
+    ];
+    const heldOf = (slot) => limits.get(slot.backend, slot.model || null, slot.account);
+    const botSlots = {
+      next: async (_bot, { rejected = {} } = {}) => {
+        const target = candidates.find((c) => !rejected[c.candidate] && !heldOf(c));
+        if (target) return { target };
+        const untils = candidates.map((c) => heldOf(c)?.until).filter(Number.isFinite);
+        return { target: null, until: untils.length ? Math.min(...untils) : null };
+      },
+      held: (slot) => { const held = heldOf(slot); return held ? { until: held.until } : null; },
+      limited: ({ resetsAt, window, ...slot }) => limits.record({ ...slot, resetsAt, window })?.until ?? null,
+      passed: (slot) => limits.clear(slot.backend, slot.model || null, slot.account),
+    };
+    const calledAccounts = [];
+    const limitOf = { '': null, 'acct-2': null };   // アカウント -> 返す上限の解除時刻（null なら通る）
+    const slotHost = {
+      currentLocale: () => 'ja', store: { getPrefs: async () => ({}) }, listBackends: () => [{ id: 'fake' }],
+      getBackend: () => ({ id: 'fake', capabilities: { internalCall: 'ephemeral', accounts: true }, internalTurn: async () => ({}), modes: () => ({ read: { scope: 'readonly', autonomy: 'ask' } }) }),
+      resolveModel: async (_cwd, asked) => asked || 'light', resolveEffort: async () => '',
+      internalCall: async ({ accountId }) => {
+        calledAccounts.push(accountId);
+        if (limitOf[accountId] != null) throw Object.assign(new Error('Individual quota reached. Resets in 73h'), { backendLimit: { resetsAt: limitOf[accountId] } });
+        return { text: JSON.stringify({ do: 'none' }), usage: null, callId: 'slot-call' };
+      },
+      botSlots,
+    };
+    const slotPulse = createPulse({ dataDir: dir, brain, channels, bots, host: slotHost, dispatch, clock: fakeClock, now });
+    const H = 60 * MIN;
+    const reset = () => { for (const c of candidates) limits.clear(c.backend, c.model, c.account); calledAccounts.length = 0; limitOf[''] = null; limitOf['acct-2'] = null; brain.setState(bot.id, { paused: false, failures: 0 }); clock += 11 * MIN; };
+
+    // A: 候補 1 が上限で止まっていると記録されていれば、安いモデルは候補 2 で動く（候補 1 は呼ばない）
+    reset();
+    limits.record({ backend: 'fake', model: 'neon', account: '', resetsAt: clock + 73 * H });
+    const onSecond = await slotPulse.beat(bot.id);
+    t.ok('A: 候補 1 が上限で止まっていれば、安いモデルは候補 2（登録したアカウント）で動く。失敗の行にならない',
+      calledAccounts.join(',') === 'acct-2' && onSecond.did === 'none' && last().meta.reason === 'beat' && brain.state(bot.id).failures === 0, JSON.stringify({ calledAccounts, onSecond }));
+
+    // B: 候補 1 を呼んで上限が返ったら、その枠を記録して同じ心拍のうちに候補 2 を呼ぶ。次の心拍は候補 1 を呼ばない
+    reset();
+    limitOf[''] = clock + 73 * H;
+    const switched = await slotPulse.beat(bot.id);
+    t.ok('B: 候補 1 が上限を返したら、同じ心拍のうちに候補 2 を呼んで判断が付く',
+      calledAccounts.join(',') === ',acct-2' && switched.did === 'none' && last().meta.reason === 'beat', JSON.stringify({ calledAccounts, switched }));
+    t.ok('B: 上限を返した枠は、解除の時刻まで止まった枠として記録される（会話のターンと同じ記録）',
+      limits.get('fake', 'neon', '')?.until === clock + 73 * H);
+    calledAccounts.length = 0;
+    clock += 11 * MIN;
+    await slotPulse.beat(bot.id);
+    t.ok('B: 次の心拍は、止まっている候補 1 を呼ばずに候補 2 だけを呼ぶ', calledAccounts.join(',') === 'acct-2', JSON.stringify(calledAccounts));
+
+    // C: 全部止まっていれば、失敗の待ち（error・指数）にせず、一番早い解除の時刻を次の心拍にして、理由を流れに残す
+    reset();
+    limits.record({ backend: 'fake', model: 'neon', account: '', resetsAt: clock + 73 * H });
+    limits.record({ backend: 'fake', model: 'neon', account: 'acct-2', resetsAt: clock + 5 * H });
+    const allHeld = await slotPulse.beat(bot.id);
+    const heldState = brain.state(bot.id);
+    t.ok('C: 全部の候補が止まっていれば、呼ばずに次の心拍を一番早い解除の時刻にする（失敗の待ちにしない）',
+      calledAccounts.length === 0 && allHeld.did === 'limited' && heldState.nextAt === clock + 5 * H && !heldState.failures
+      && last().kind === 'quiet' && last().meta.reason === 'limited' && last().meta.until === clock + 5 * H && last().meta.error === undefined,
+      JSON.stringify({ calledAccounts, allHeld, nextAt: heldState.nextAt - clock }));
+    // C': 呼んで全部が上限を返したときも、返った解除の時刻のうち一番早いものにする
+    reset();
+    limitOf[''] = clock + 73 * H;
+    limitOf['acct-2'] = clock + 4 * H;
+    const bothLimited = await slotPulse.beat(bot.id);
+    t.ok('C: 呼んだ候補が全部上限を返したら、同じ心拍で全部試して、返った解除の時刻の一番早いものを次の心拍にする',
+      calledAccounts.join(',') === ',acct-2' && bothLimited.did === 'limited' && brain.state(bot.id).nextAt === clock + 4 * H && last().meta.reason === 'limited',
+      JSON.stringify({ calledAccounts, bothLimited, nextAt: brain.state(bot.id).nextAt - clock }));
+
+    // 設定で呼ぶ枠を決めている（Bot.pulse.backend）ときは、候補を切り替えず今までどおりその枠だけを呼ぶ
+    reset();
+    limits.record({ backend: 'fake', model: 'neon', account: '', resetsAt: clock + 73 * H });
+    const pinnedBot = { ...bot, pulse: normalizePulse({ on: true, everyMin: 10, backend: 'fake' }) };
+    const pinnedPulse = createPulse({ dataDir: dir, brain, channels, bots: { list: async () => [pinnedBot], get: async () => pinnedBot }, host: slotHost, dispatch, clock: fakeClock, now });
+    const pinned = await pinnedPulse.beat(bot.id);
+    t.ok('Bot.pulse.backend を決めている bot は、候補の切り替えに乗らず今までどおりの枠を 1 回呼ぶ', calledAccounts.length === 1 && calledAccounts[0] === '' && pinned.did === 'none', JSON.stringify({ calledAccounts, pinned }));
+    pinnedPulse.stop();
+    slotPulse.stop();
   } finally {
     pulse.stop();
     brain.close();

@@ -10,6 +10,9 @@
 //   - 間隔は既定 10 分、bot が決めても 5〜60 分（floorMs 未満にはしない）。PC が止まっていた間の取りこぼしは最新の 1 回だけ
 //   - 気がかりの時刻（wakeOn.at・due）が次の心拍より前なら、次の心拍をその時刻へ前倒しする（下限は守る）。安いモデルの理由の無い自己予約（wakeInMin・wakeAt）は無い
 //   - 安いモデルは道具なし（読み取りのモード・投稿の種類に入れない・channels.* の書き込みは ops が断る）。投稿は賢いモデルへの引き継ぎ経由だけ
+//   - 安いモデルを呼ぶ枠は、会話のターンと同じ bot の候補の順・同じ上限の記録で選ぶ（host.botSlots）。上限で止まった枠は飛ばし、呼んで上限が返ったら
+//     その枠を記録して同じ心拍のうちに次の候補へ進む。全部止まっていれば、失敗の待ちにせず一番早い解除の時刻まで休む（理由 limited）。
+//     呼ぶ枠を設定で決めている（Bot.pulse.backend・夜の整理の backend）ときは、切り替えずにその枠だけを呼ぶ
 //   - 引き継ぎの歯止め: 返事を書いている途中のスレッドは除く・同じ気がかりは同じ場所に人・他の bot の新しい投稿が来るまで引き継ぎ直さない・
 //     自分から始めた引き継ぎ（条件や時刻の来た気がかりでも、自分の番の気がかりでも、関係する新しい投稿でもないもの）は、前の自分から始めた引き継ぎから
 //     SELF_HANDOFF_GAP_MS 空ける・古くなった引き継ぎは賢いモデルを起こす直前に捨てる（core/bots/dispatch.mjs）
@@ -18,6 +21,8 @@
 //
 //   createPulse({ dataDir, brain, channels, bots, host, dispatch, memory, clock, ask, floorMs, tickMs }) → Pulse
 //     host … store.getPrefs・getBackend・listBackends・resolveModel・resolveEffort・internalCall・currentLocale（learn.mjs と同じ）
+//            と botSlots { next(bot, { rejected }) → { target: { candidate, backend, model, account, endpoint } } | { target: null, until },
+//            held(slot) → { until } | null, limited(slot + { resetsAt, window }) → until | null, passed(slot) }（無ければ bot の枠だけを呼ぶ）
 //     dispatch … { handoff, threadBusy }（賢いモデルへの引き継ぎと、稼働中の会話の確認）
 //     ask(prompt, { bot, prefs }) → string | { text, callId?, usage? }   … 安いモデルの身代わり（テスト用）。無ければ内部呼出しで聞く
 //     floorMs・tickMs・everyMs … 間隔の下限・タイマーの確かめる間隔・既定の間隔の上書き（テストと開発中の確かめ用。bots-host が環境変数から渡す）
@@ -33,6 +38,7 @@ import { agentT } from '../i18n.mjs';
 import { narrowestMode } from '../modes.mjs';
 import { capabilityValue } from '../backends/capability-marks.mjs';
 import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
+import { limitOf } from '../backends/limit-error.mjs';
 import { beatPrompt, handoffText, WORK_NOTES_VERSION, workNotesContext } from './inner.mjs';
 import { parseBeat } from './answer.mjs';
 
@@ -186,24 +192,51 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
   const pulseBackendId = (bot, prefs) =>
     bot.pulse?.backend || prefs.memoryLearnBackend || bot.backend || prefs.backend || host.listBackends()[0]?.id;
 
+  /**
+   * 心拍の安いモデルを、bot の候補の順に 1 つずつ試す。会話のターンと同じ段・同じ上限の記録（host.botSlots）で、上限で止まった枠は飛ばす。
+   * 呼んだ枠が上限を返したら（backendLimit）その枠を記録して、同じ心拍のうちに次の候補へ進む。全部止まっていれば { deferred: { until } }（until は一番早い解除の時刻 ms）。
+   * 呼ぶ枠を設定で決めている（Bot.pulse.backend・夜の整理の backend）とき、host.botSlots が無いときは、切り替えずにその枠だけを呼ぶ
+   */
   async function askBackend(bot, prompt, prefs) {
-    const backendId = pulseBackendId(bot, prefs);
+    const slots = host.botSlots;
+    if (!slots || bot.pulse?.backend || prefs.memoryLearnBackend) return askSlot(bot, prompt, prefs, null);
+    const rejected = Object.create(null);
+    const holds = [];
+    for (;;) {
+      const next = await slots.next(bot, { rejected });
+      if (!next.target) {
+        const until = Math.min(...holds, ...(Number.isFinite(next.until) ? [next.until] : []));
+        if (Number.isFinite(until)) return { deferred: { until } };
+        throw new Error('pulse: no usable candidate');
+      }
+      const answer = await askSlot(bot, prompt, prefs, next.target);
+      if (!answer.limited) return answer;
+      rejected[next.target.candidate] = 'recently_limited';
+      if (Number.isFinite(answer.limited.until)) holds.push(answer.limited.until);
+    }
+  }
+
+  /** target（botSlots.next の候補）の枠で安いモデルを 1 回呼ぶ。null なら設定・bot の枠。上限なら { limited: { until } }（記録済み） */
+  async function askSlot(bot, prompt, prefs, target) {
+    const backendId = target?.backend ?? pulseBackendId(bot, prefs);
     const base = host.getBackend(backendId);
     if (!base) throw new Error(`pulse backend unavailable: ${backendId}`);
     const cwd = os.homedir();
-    const own = backendId === bot.backend;
+    const own = target ? true : backendId === bot.backend;
     // 互換の接続先を選んだ bot は、心拍も同じ接続先で動く（アカウントは使わない）。引けない（消した・確認に失敗した等）ときは投げて止める（公式へ落とさない）
-    const endpointId = own && base.capabilities?.compatEndpoints ? bot.endpoint ?? '' : '';
+    const endpointId = own && base.capabilities?.compatEndpoints ? (target ? target.endpoint : bot.endpoint) ?? '' : '';
     const endpoint = endpointId && typeof host.endpointResolve === 'function' ? await host.endpointResolve(endpointId, backendId) : null;
     if (endpointId && !endpoint) throw new Error(`pulse endpoint unavailable: ${endpointId}`);
     const row = endpointId && typeof host.endpointRow === 'function' ? await host.endpointRow(endpointId) : null;
-    const accountId = !endpointId && own && base.capabilities?.accounts ? bot.account ?? '' : '';
+    const accountId = !endpointId && own && base.capabilities?.accounts ? (target ? target.account : bot.account) ?? '' : '';
     // アカウントを引けない（消した等）ときは、ログイン中の一覧へ落とさず、使えないバックエンドを受ける（下の resolveModel が断る。心拍は走らせない）
     const backend = accountId && typeof host.accountBackend === 'function'
       ? await host.accountBackend(base, accountId)
       : base;
     // 接続先では公式の既定（prefs）のモデル・段を持ち込まない
-    const askedModel = bot.pulse?.model || (endpointId ? '' : prefs.backends?.[backendId]?.model) || (!bot.pulse?.backend && !prefs.memoryLearnBackend && own ? bot.model : undefined) || undefined;
+    // 候補の切り替えに乗るときは、Bot.pulse.model は bot 自身の backend の候補にだけ使い、ほかは候補のモデルから選ぶ
+    const askedModel = (target && backendId !== bot.backend ? '' : bot.pulse?.model) || (endpointId ? '' : prefs.backends?.[backendId]?.model)
+      || (!bot.pulse?.backend && !prefs.memoryLearnBackend && own ? (target ? target.model : bot.model) : undefined) || undefined;
     const model = await host.resolveModel(null, askedModel, backend, cwd, endpointId);
     const effort = await host.resolveEffort(null, (endpointId ? '' : prefs.backends?.[backendId]?.effort) || undefined, backend, model, cwd, row);
     const mode = narrowestMode(backend.modes());
@@ -211,17 +244,27 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     // 分離して呼べない backend では第2段を起動しない（恒常的なので、再試行しても同じ。journal 行も作らないで止める）
     if (typeof backend.internalTurn !== 'function' || !capabilityValue(backend.capabilities?.internalCall))
       throw Object.assign(new Error(`pulse backend cannot run isolated internal calls: ${backendId}`), { code: INTERNAL_UNAVAILABLE });
+    // 実際に呼ぶ枠（安いモデル）。会話のターンと同じ記録（limitedSlots）に載せる
+    const slot = { backend: backendId, model, account: accountId, endpoint: endpointId };
+    // すでに止まっている枠は呼ばない（上限は解けるまで何度呼んでも同じ。呼ぶと毎回数秒を使って同じ文が返る）
+    const held = target ? host.botSlots.held(slot) : null;
+    if (held) return { limited: { until: held.until } };
     // 内部呼出し（Issue #180。会話も接続先の履歴も作らない）。
     // 心拍も bot のアカウントの枠で動く。bot 自身の backend（アカウントを選べるもの）で走るときだけ
     let out;
     try {
       out = await host.internalCall({ kind: 'pulse', backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}) });
     } catch (e) {
+      // 上限の印（backendLimit）は枠に記録して、次の候補へ進ませる（記録できない（解除時刻がもう過ぎている）ときは、ふつうの失敗）
+      const limit = limitOf(e);
+      const until = target && limit ? host.botSlots.limited({ ...slot, resetsAt: limit.resetsAt, window: limit.window }) : null;
+      if (until != null) return { limited: { until } };
       e.internalCallAttempted = true;
       throw e;
     }
     if (out?.aborted) return { text: '', usage: out.usage ?? null, backend: backend.id, model, callId: out.callId, aborted: true, reason: out.reason };
     if (!out?.text) throw Object.assign(new Error('pulse: no answer'), { internalCallAttempted: true, usage: out?.usage ?? null });
+    if (target) host.botSlots.passed(slot);
     return { text: out.text, usage: out.usage ?? null, backend: backend.id, model, callId: out.callId };
   }
 
@@ -386,8 +429,10 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       if (e?.code === INTERNAL_UNAVAILABLE) return stopped(bot, { state, at, common, meta, cursor: state.cursorAt ?? since, message: errText(e) });
       return failed(bot, { state, at, every, cursor: state.cursorAt ?? since, common, meta, message: errText(e) });
     }
-    // 中止は失敗として間隔を伸ばす。結果は採用しない
     if (!current()) return skipped;
+    // どの候補も上限で止まっている: 失敗の指数の待ちにせず、一番早い解除の時刻まで心拍を休ませる（上限が解けるまで呼んでも同じ）
+    if (answered.deferred) return limited(bot, { state, at, common, meta, cursor: state.cursorAt ?? since, until: answered.deferred.until });
+    // 中止は失敗として間隔を伸ばす。結果は採用しない
     if (answered.aborted) return failed(bot, { state, at, every, cursor: state.cursorAt ?? since, common, meta, message: `pulse: ${answered.reason ?? 'aborted'}` });
     const usage = answered.usage ?? null;
     const tokens = usage ? { input: usage.inputTokens ?? 0, output: usage.outputTokens ?? 0, cached: usage.cachedTokens ?? 0 } : null;
@@ -427,6 +472,16 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     brain.append(bot.id, { kind: 'quiet', tokens, meta: { ...meta, reason: 'error', error: clip(message, 160) } });
     brain.setState(bot.id, { ...common, cursorAt: cursor, nextAt: at + Math.min(PULSE_CEIL_MS, every * 2 ** Math.min(failures, FAIL_BACKOFF_MAX)), failures });
     return { botId: bot.id, ran: true, reason: meta.reason, did: 'error', error: message };
+  }
+
+  /**
+   * 全部の候補が使用量の上限で止まっている。カーソルは進めず、次の心拍を一番早い解除の時刻（until）にする（失敗の回数は増やさない）。
+   * 理由 'limited' と解除の時刻を brain の流れに残す
+   */
+  function limited(bot, { state, at, common, meta, cursor, until }) {
+    brain.append(bot.id, { kind: 'quiet', meta: { ...meta, reason: 'limited', until } });
+    brain.setState(bot.id, { ...common, cursorAt: cursor, nextAt: Math.max(until, at), failures: state.failures ?? 0 });
+    return { botId: bot.id, ran: true, reason: meta.reason, did: 'limited', until };
   }
 
   /** 恒常的な理由（内部呼出しに対応できない backend 等。Issue #180）。再試行しても同じなので、理由を brain の流れに残して心拍を止める（再試行しない） */

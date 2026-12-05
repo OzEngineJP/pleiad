@@ -29,6 +29,7 @@
       "notLogin": "{{label}} is not a login.",
       "noTab": "This conversation has no Chrome page. Open one with agent-browser open first.",
       "noOrigin": "Could not read the origin of the current page.",
+      "outside": "The current page is in a window of a Chrome profile outside the range the user allowed in Settings, so nothing was entered. Open a new tab with agent-browser open first (it opens in an allowed profile).",
       "missing": "No element matches {{selector}}.",
       "mismatch": "{{label}} cannot be used on this page ({{origin}}; saved sites: {{sites}}). Do not enter it on another site.",
       "frame": "The field is inside an iframe, which fill_secret cannot reach. Ask the user with hand_to_user.",
@@ -40,13 +41,14 @@
       "failed": "Could not enter it. Ask the user with hand_to_user."
     },
     "invalidTool": "Invalid pleiad_browser tool name or arguments.",
+    "off": "Browser use is set to \"Don't use\" in the user's settings. Continue without the browser. If you need it, ask the user to change the setting (Settings › Browser).",
     "closeWindow": { "description": "Close this conversation's Chrome window and save its last image in the conversation. Keep it open if the user may continue or needs the login session.", "closed": "Chrome window closed. A new window opens when you use the browser again.", "none": "This conversation has no open Chrome window.", "failed": "Chrome window could not be closed.", "busy": { "waiting": "The window cannot be closed while a request to the user (hand_to_user) is waiting for an answer. Call again after it is answered.", "human": "The window cannot be closed while the user has taken it over. Call again after the user hands it back." } },
     "closeWindowTask": { "description": "Set task to the taskId of a directly delegated child to close that child's window. Grandchildren and other conversations' children are not allowed.", "argument": "The taskId of a child directly delegated from this conversation. Omit to close this conversation's window.", "none": "The specified child has no open Chrome window.",
       "refused": { "invalid": "Set task to the taskId of a delegated child, as a string.", "notChild": "The specified task is not a child delegated directly from this conversation on this PC. You can't close the windows of grandchildren, other conversations' children, or children on another host.", "changed": "The specified task's ownership has changed, so the window was not closed." } },
     "connectWait": "The user was asked to get Chrome ready or to allow the connection (a confirmation card was shown). Call pleiad_browser hand_to_user (reason: other, message: the situation) to wait, then run agent-browser again once connected. If you can proceed without Chrome, you may do so.",
     "downloadDenied": "In this Chrome, the commands that choose where a download is saved (agent-browser download, wait --download) are not available. Start the download by pressing the link or button with agent-browser click, then check its state and saved path with list_downloads in pleiad_browser (pass seconds as wait). Files are saved to the usual download folder of the person's Chrome.",
     "listProfiles": {
-      "description": "List the Chrome profiles on this PC (display name, folder name, and the note the user wrote) and this conversation's current profile. Call it when the site you need depends on which account is signed in (work, personal, and so on), and pick the profile whose note fits."
+      "description": "List the Chrome profiles on this PC that the user lets agents use (display name, folder name, and the note the user wrote) and this conversation's current profile. Call it when the site you need depends on which account is signed in (work, personal, and so on), and pick the profile whose note fits."
     },
     "useProfile": {
       "description": "Switch the Chrome profile this conversation's windows open in, to one from list_browser_profiles. Windows that are already open stay; the new profile applies from the next window. Refused while Chrome is being operated, a request to the user is waiting, or the user has taken over the window. The switch is recorded in the conversation, where the user sees it.",
@@ -760,7 +762,7 @@
         "refresh": "If true, re-read the account info (at most once per 30 seconds)."
       },
       "syncStatus": {
-        "summary": "Sync state for settings, skills and instruction files (state, last synced, usage, conflict count). Never returns contents or item names."
+        "summary": "Sync state for settings and Pleiad skills (state, last synced, usage). Never returns contents or item names."
       },
       "syncSetEnabled": {
         "summary": "Turns sync on or off (affects every PC on the account).",
@@ -769,29 +771,8 @@
       "syncNow": {
         "summary": "Runs one sync round right now (receive and upload)."
       },
-      "syncReset": {
-        "summary": "At the storage limit, deletes the synced data on the server and starts again from this PC. Other PCs follow automatically."
-      },
       "hostReregister": {
         "summary": "Registers this PC on the Plus account again after it was removed by the user."
-      },
-      "syncOpenConflicts": {
-        "summary": "Opens the folder with the older copies kept on conflict, on this PC."
-      },
-      "syncInbox": {
-        "summary": "Lists the skills and instruction files that arrived from other PCs through sync and are waiting to be taken in."
-      },
-      "syncInboxItem": {
-        "summary": "One waiting change: the local version and the version that arrived.",
-        "id": "The id of the waiting change"
-      },
-      "syncInboxTake": {
-        "summary": "Takes in one waiting change (writes or removes the local file). Nothing is written if the local file changed after the change arrived, or if a newer version arrived after the person read it.",
-        "sha256": "The sha256 of the version the person read (from the waiting change; null for a deletion)",
-        "rev": "The rev of the version the person read (from the waiting change)"
-      },
-      "syncInboxDrop": {
-        "summary": "Discards one waiting change. Local files stay as they are, and the same version is not shown again."
       },
       "syncApprove": {
         "summary": "Allows a PC that is waiting to sync. Call it only after the person compared the confirmation code on both screens.",
@@ -1198,6 +1179,7 @@
       },
       "chromeProfileNotFound": "No Chrome profile \"{{profile}}\". Pass a dir or name from list_browser_profiles.",
       "chromeProfileAmbiguous": "More than one profile matches \"{{profile}}\". Pass the folder name (dir).",
+      "chromeProfileNotAllowed": "The profile \"{{profile}}\" is not one agents may use (Settings › Browser). Pick one from list_browser_profiles, or ask the user to allow it.",
       "badCursor": "The cursor is not valid. Pass the previous result's next as is.",
       "DENIED": "The user did not allow the change ({{id}}). Do not retry; ask the user why.",
       "STALE": "The value kept changing after approval, so {{id}} was not done. Check the current value with settings.get and try again.",
@@ -1327,13 +1309,15 @@
     "settingTarget": "the setting {{key}}",
     "settingTargetLabeled": "the setting \"{{label}}\" ({{key}})",
     "settingLabel": {
+      "browserAccess": "Browser use",
+      "browserSites": "Allowed sites",
+      "chromeProfiles": "Chrome profiles agents may use",
       "confirmAgentSites": "Ask before an agent uses a site",
       "confirmExternalLoads": "Ask before loading external resources",
       "agentSitePermissions": "Allowed sites · Agent access",
       "externalSitePermissions": "Allowed sites · External resources",
       "chromeProfileNotes": "Chrome profile notes",
       "chromeNewProfile": "Chrome profile for new conversations",
-      "chromeAutoAllow": "Answer Chrome's prompt automatically",
       "chromeIdleCloseMinutes": "Close idle Chrome windows after",
       "computerUse": "Computer use",
       "delegationRouting": "Automatic delegate selection",
@@ -1594,14 +1578,14 @@
       "chromePinWindow": { "summary": "Pin which Chrome window the video in the right panel shows. A null windowId releases the pin and follows the window the agent used last. There is one pin per conversation, valid only while the video is being watched. It does not affect the agent. Only the screen and remote devices can call it.", "windowId": "Id of the window to show (one of windowIds in the chromeWindow event).", "tabId": "Id of the tab to show (one of the list in the video state). When given, that tab is pinned." },
       "chromeWindows": { "summary": "List open Chrome windows in this conversation and its directly delegated tasks for the window menu." },
       "chromeNavigate": { "summary": "Navigate the conversation browser", "action": "Navigation, history, tab or file display action", "input": "URL, path or search text typed in the address bar (for navigate)", "view": "File display mode: preview or source" },
-      "listProfiles": { "summary": "List the Chrome profiles on this PC (display name, folder name, and the note from settings), with the conversation's current profile and why it can't be switched right now. Email addresses and other account details are not read.", "profiles": "The profiles: browser (chrome), dir (folder name), name (display name), note (from Settings › Browser; empty if none).", "current": "The conversation's current profile (browser, dir). null if not chosen yet (the first window opens in Chrome's last used profile) or if no conversation is given.", "busy": "Why it can't be switched now: operating (the agent is operating), waiting (a request to the user is waiting), human (the user has taken over the window). null if it can be switched." },
+      "listProfiles": { "summary": "List the Chrome profiles on this PC (display name, folder name, and the note from settings), with the conversation's current profile and why it can't be switched right now. Email addresses and other account details are not read. Only the profiles agents may use (Settings › Browser) are listed.", "all": "true lists the profiles agents may not use too, with allowed: false (the settings screen uses it; agents always get only the allowed ones).", "profiles": "The profiles: browser (chrome), dir (folder name), name (display name), note (from Settings › Browser; empty if none), allowed (whether agents may use it).", "current": "The profile the conversation's windows open in (browser, dir). If the chosen one is outside the profiles agents may use, the first allowed one. null if not chosen yet and every profile is allowed (the first window opens in Chrome's last used profile) or if no conversation is given.", "busy": "Why it can't be switched now: operating (the agent is operating), waiting (a request to the user is waiting), human (the user has taken over the window). null if it can be switched." },
       "useProfile": { "summary": "Switch the Chrome profile the conversation's windows open in, to one from the list. Open windows stay; it applies from the next window. Site permissions are recorded per profile. A switch by the agent is recorded in the conversation.", "browser": "The browser (chrome or edge). Omit to search all.", "profile": "The folder name (dir) or display name (name). The folder name is matched first." },
       "listDownloads": { "summary": "Returns the downloads that started in the Chrome window of a conversation, newest first (an agent can read only its own conversation)", "wait": "Seconds to wait for downloads in progress to finish (0-120). Omit to return right away", "downloads": "Downloads, newest first. state is downloading, completed, canceled (stopped by the person), failed, or unknown (connection lost, result not known). path is present only for finished downloads" },
       "cancelDownload": { "summary": "Stops one download in progress in the Chrome window of a conversation (the person presses it in the downloads list on screen)", "id": "The id of the download to stop (the id from browser.listDownloads)" }
     },
     "control": {
-      "instructions": "Pleiad's features and settings are available through pleiad_control.\nUse list_ops to find operations and input schemas; invoke them with call_op.\nOperations that change Pleiad's state follow this conversation's approval mode. A change that loosens a gate shows the user an approval card and returns status: pending without waiting; the result is delivered to this conversation later. If the code is NEEDS_UI, NEEDS_APPROVAL, or READ_ONLY_MODE, do not retry; tell the user.\nAsk for secret values with secrets.request, not in the conversation.\nRead and write conversation to-dos with todos.*.",
-      "listOps": "List the operations available in Pleiad. Pass an id to get that operation's description, input JSON Schema, and risk. Call it with call_op.",
+      "instructions": "Pleiad's features and settings are available through pleiad_control.\nUse list_ops to find operations and input schemas; invoke them with call_op.\nOperations that change Pleiad's state follow this conversation's approval mode. Except in a mode with no confirmations and no limits, a change that loosens a gate shows the user an approval card and returns status: pending. If the code is NEEDS_UI, NEEDS_APPROVAL, or READ_ONLY_MODE, do not retry; tell the user.\nAsk for secret values with secrets.request, not in the conversation.\nRead and write conversation to-dos with todos.*.",
+      "listOps": "List the operations available in Pleiad. Pass an id to get that operation's description, input JSON Schema, and risk.",
       "listOpsId": "An operation id (for example sessions.list). Omit it to get every id with a one-line description.",
       "listOpsPrefix": "Only ids that start with this (for example sessions.).",
       "callOp": "Call a Pleiad operation. If the input does not fit, the result has code: INVALID and says which field is wrong and why.",
@@ -1865,7 +1849,6 @@
       },
       "setResident": {
         "summary": "Change the desktop app keep-running setting (keep running when the window closes, keep the PC awake).",
-        "keepRunning": "Keep running in the tray when the window closes.",
         "sleep": "When to keep the PC awake (working: while working, off: never)."
       }
     },
@@ -2270,7 +2253,7 @@
     "reason": {
       "paused": "put to sleep", "nothing": "no change", "forced": "manual", "loop": "a concern's condition",
       "reserved": "reserved time", "human": "new post", "review": "reviewing own-turn work", "handoffSuppressed": "kept from handing off again", "handoffBusy": "reply being written", "handoffAnswered": "dropped an answered handoff", "error": "failed", "noHome": "no home channel",
-      "beat": "regular heartbeat", "selfHandoffGap": "kept from checking in again too soon", "internalUnavailable": "this backend can't run the heartbeat"
+      "beat": "regular heartbeat", "selfHandoffGap": "kept from checking in again too soon", "internalUnavailable": "this backend can't run the heartbeat", "limited": "every candidate is at its usage limit"
     },
     "inner": {
       "recent": "These are excerpts from recent messages exchanged in this conversation. Use them as background for the current request.\n{{context}}",
@@ -2326,9 +2309,8 @@
     "account": "Default connection per agent for new chats (a registered account; human only)",
     "locale": "Display language (auto follows the OS).",
     "plus": "Shown-once state for Pleiad Plus screens (dismissed notices).",
-    "voice": "Call mode settings (speech-to-text and text-to-speech models and voice, language, per-call and per-day call length limits, echo cancellation). Only the fields you pass are overlaid; a null field returns to its default. Raising the limits needs the user's approval. The OpenRouter key is not handled here.",
+    "voice": "Call mode settings (speech-to-text and text-to-speech models and voice, and language). Only the fields you pass are overlaid; a null field returns to its default. Call length limits, turn hold, barge-in and echo cancellation are fixed by the product and cannot be changed here. The OpenRouter key is not handled here.",
     "shellTool": "The shell tool each agent uses. Per agent id, native (the agent's own) or ply (only Pleiad's pleiad_shell, with the agent's own shell tool turned off). Agents that can turn theirs off have the nativeShellOff capability.",
-    "instructionBudget": "The guideline for the amount of instructions you wrote (tokens; the right panel's \"Instruction amount\"). null means the default.",
     "backend": "The default agent for new conversations.",
     "memoryLearnBackend": "Agent for automatic memory organization. Empty follows the conversation default.",
     "memoryLearnAt": "Local time for automatic memory organization (HH:MM).",
@@ -2338,7 +2320,6 @@
       "historyRecall": "Whether pressing Up at the start of the message box recalls sent messages (true / false).",
       "suggestions": "Whether a predicted next message is shown in the empty message box after a reply (true / false). Only honored by agents that can produce it (capability promptSuggestions); where Pleiad generates it after the turn, making it spends a little usage."
     },
-    "childThreadRenderer": "How the delegated-child dialog draws its body (live / reread; default live). live draws events directly; reread re-reads the whole history on every event as before. Not shown in the settings screen.",
     "model": "The default model for new conversations.",
     "effort": "The default thinking depth for new conversations.",
     "mode": "The default approval mode (only a human changes it).",
@@ -2349,19 +2330,21 @@
       "events": "Which events show a notification on this PC (done, reply: a reply is needed, failed; true / false). Only the fields passed are merged. Account scope."
     },
     "compaction": {
-      "auto": "Auto compaction (enabled, the token threshold, and the idle minutes per agent). delegatedHeadroom is the room for a delegated Claude child: it is compacted once its context passes its fixed part (the size of its first request) plus this many tokens (0 = off, otherwise 30000 to 1000000)."
+      "auto": "Auto compaction on or off (enabled, and enabled per agent). The numbers (token threshold, idle minutes, the room for a delegated Claude child) are fixed and cannot be changed; an old value passed for them is ignored."
     },
     "contextRebuild": "At conversation boundaries (after idle time, agent switches), hands over a handoff rebuilt from Pleiad's records instead of a summary (true / false). While on, idle auto compaction is stopped.",
+    "browserAccess": "Browser use permission (always: always allow, ask: ask first, off: don't use; default always). ask confirms before opening a site not always-allowed in \"Allowed sites\" and before external loads. off gives conversations no browser and refuses the agent's browser tools. Loosening (off → ask, ask → always) needs the user's approval (except in a conversation in a mode with no confirmations and no limits). If either of the older confirmAgentSites / confirmExternalLoads is on, it is ask.",
+    "browserSites": "Allowed sites (pairs of origin and mode; mode is always: always allow, or ask: ask first). Merges the agent's site permissions and the external-load permissions per origin; if a site is ask anywhere, it is ask. Adding an always site or removing an ask site needs the user's approval (except in a conversation in a mode with no confirmations and no limits). Up to 500.",
+    "chromeProfiles": "Chrome profiles agents may use (a list of browser, dir; null means all; default null). Profiles outside the list can't be chosen, and their open windows can't be used. Must include the profile for new conversations (chromeNewProfile) and can't be empty. Adding profiles or going back to null needs the user's approval (except in a conversation in a mode with no confirmations and no limits).",
     "confirmAgentSites": "Whether to confirm before the agent's browser opens a new site.",
     "confirmExternalLoads": "Whether to confirm before external loads.",
-    "chromeAutoAllow": "Whether Pleiad answers Chrome's \"Allow remote debugging?\" prompt (default true). It answers only for connections a person allowed on the card and for conversations in a no-confirmation mode. Turning it on needs the user's approval.",
     "agentSitePermissions": "Sites always allowed for the agent's browser.",
     "externalSitePermissions": "Sites always allowed for external loads.",
     "chromeProfileNotes": "Notes per Chrome profile (a list of browser, dir, note; note up to 200 characters). Hints for agents choosing a profile, also shown in the profile list.",
-    "chromeNewProfile": "The Chrome profile new conversations start with (browser, dir). null uses Chrome's last used profile. A profile no longer listed is not used.",
+    "chromeNewProfile": "The Chrome profile new conversations start with (browser, dir). null uses Chrome's last used profile. A profile no longer listed is not used. When the profiles agents may use (chromeProfiles) are set, it must be one of them.",
     "chromeIdleCloseMinutes": "Minutes of inactivity before closing a conversation's dedicated Chrome window automatically (default 1440 = 24 hours; 0 disables automatic closing; otherwise 1 to 10080; null resets to the default). Windows in a running turn, operated by the user, or waiting for user input stay open.",
     "launchAtLogin": "Whether Pleiad starts when you sign in to the OS (true / false; the value is the actual OS registration, re-read each time). It starts quietly without bringing the window to the front, so a PC that accepts delegations as a host comes back after a restart. Installed Windows / macOS builds only; it cannot be turned on where unavailable.",
-    "computerUse": "Computer use settings (enabled, allow all apps, always-allowed apps).",
+    "computerUse": "Computer use settings (enabled, allow all apps, always-allowed apps). access is the permission (always: always allow, ask: ask first, off: don't use), derived from enabled and allowAllApps (off = enabled: false, always = allowAllApps: true, otherwise ask). Passing access sets both switches to match. Loosening needs the user's approval (except in a conversation in a mode with no confirmations and no limits).",
     "delegationRouting": "Automatic delegate selection (per-kind auto-select, tiers, candidates, per-tier thinking effort; no keys).",
     "plyInstructions": "The instruction items Pleiad adds to conversations.",
     "addedContext": "The previous version's delegation-instruction switch (replaced by plyInstructions).",

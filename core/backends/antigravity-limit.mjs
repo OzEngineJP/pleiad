@@ -36,3 +36,33 @@ export function antigravityRefusal(text, now = Date.now()) {
   const limit = antigravityLimit(line, now);
   return limit && { message: line.replace(/^⚠️?\s*/, ''), resetsAt: limit.resetsAt };
 }
+
+// 上限の 1 行を流したあと、agy が session/prompt の応答を返さないことがある（2026-12-05 の実物。道具を呼んだ後に上限が来た回）。
+// 応答は期限なしで待つので、そのままではターンが終わらず、limited にも休憩にも入らない。上限の 1 行が届いて本文が完成したら、
+// この猶予だけ応答を待ち、返らなければ呼び出し側が session/cancel を送って limited で締める。
+// 普通は上限の 1 行の直後（数百 ms 以内）に end_turn が返るので、それを待つのに十分で、止まった回を長く占有しない長さにする
+export const REFUSAL_GRACE_MS = 15_000;
+const refusalGraceMs = () => {
+  const ms = Number(process.env.PLEIAD_AGY_REFUSAL_GRACE_MS ?? REFUSAL_GRACE_MS);
+  return Number.isFinite(ms) && ms >= 0 ? ms : REFUSAL_GRACE_MS;
+};
+
+/**
+ * 上限の 1 行の後の応答待ちの見張り。check(text) は本文が増えるたびに呼ぶ: 本文が上限の 1 行（antigravityRefusal）なら猶予のタイマーを（再）始動し、
+ * 違えば止める。猶予が過ぎたら onStuck(refusal) を 1 回呼ぶ。clear() は応答が返ったとき・畳むときに呼ぶ
+ */
+export function createRefusalWatch(onStuck, { graceMs = refusalGraceMs() } = {}) {
+  let timer = null;
+  const clear = () => { clearTimeout(timer); timer = null; };
+  return {
+    clear,
+    check(text) {
+      clear();
+      const refusal = antigravityRefusal(text);
+      if (!refusal) return null;
+      timer = setTimeout(() => { timer = null; onStuck(refusal); }, graceMs);
+      timer.unref?.();
+      return refusal;
+    },
+  };
+}
