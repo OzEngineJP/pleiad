@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import type { SurfaceRoot } from '../../components/MessageOverlays';
 import { Dialog } from '../../components/Dialog';
 import { fmt, t } from '../../../i18n.mjs';
-import { formatCode, platformName } from '../../../remote-state.mjs';
+import { formatCode, platformName } from '../../../remote-code.mjs';
 import { Button } from '../../components/Button';
 import type { RemoteSettingsSource } from './RemoteSettings';
 
