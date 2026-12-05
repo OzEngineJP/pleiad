@@ -136,15 +136,30 @@ export default async function (t) {
   await fs.writeFile(path.join(resetData, 'prefs.json'), JSON.stringify({ autoCompaction: oldPrefs.autoCompaction }));
   const s6 = await start(resetData);
   const c6 = await open({ port: s6.port, token: s6.token, autoAllow: true });
+  const noNumbers = layer => layer === undefined || (!('minTokens' in layer) && !('delegatedHeadroom' in layer) && !layer.claude?.delayMinutes && !layer.codex?.delayMinutes);
+  const numbersKept = top => top?.minTokens === 60_000 && top?.delegatedHeadroom === 45_000 && top?.claude?.delayMinutes === 5 && top?.codex?.delayMinutes === 7;
+  const setAt = (value, scope) => c6.cmd('invoke', { op: 'settings.set', args: { key: 'compaction.auto', value, scope } });
   try {
-    await c6.cmd('setAutoCompaction', { settings: { enabled: false } });
+    await c6.cmd('setAutoCompaction', { settings: { enabled: true } });   // この PC が自分の値として入れる
+    await setAt({ enabled: false }, 'account');
+    const own = await readJson(path.join(resetData, 'prefs.json'));
+    t.ok('この PC が自分の値を持つ間は、アカウントの入切に従わない（古い数は頂に残る）', own.autoCompaction?.enabled === true && numbersKept(own.autoCompaction), JSON.stringify(own.autoCompaction));
     const reset = await c6.cmd('invoke', { op: 'settings.reset', args: { key: 'compaction.auto', scope: 'host' } });
     const after = await readJson(path.join(resetData, 'prefs.json'));
-    const hostLayer = after.scopes?.host?.autoCompaction;
-    t.ok('入切を既定に戻しても、隠れた古い数（閾値・待ち分・委譲の余裕）は消えない', after.autoCompaction?.minTokens === 60_000 && after.autoCompaction?.delegatedHeadroom === 45_000
-      && after.autoCompaction?.claude?.delayMinutes === 5 && after.autoCompaction?.codex?.delayMinutes === 7
-      && hostLayer?.minTokens === 60_000 && hostLayer?.claude?.delayMinutes === 5, JSON.stringify([reset, after.autoCompaction, hostLayer]));
-    t.ok('戻した後の入切は既定（オン）', after.autoCompaction?.enabled === true && (await c6.cmd('prefs')).autoCompaction.enabled === true);
+    t.ok('入切を既定に戻すと、この PC の層には何も残らず、アカウントの入切に従う', after.scopes?.host?.autoCompaction === undefined && after.autoCompaction?.enabled === false
+      && (await c6.cmd('prefs')).autoCompaction.enabled === false, JSON.stringify([reset, after.scopes]));
+    await setAt({ enabled: true }, 'account');
+    const followed = await readJson(path.join(resetData, 'prefs.json'));
+    t.ok('戻した後にアカウント側の入切を変えると、この PC にも効く', followed.scopes?.host?.autoCompaction === undefined && followed.autoCompaction?.enabled === true
+      && (await c6.cmd('prefs')).autoCompaction.enabled === true, JSON.stringify(followed.scopes));
+    t.ok('古い数（閾値・待ち分・委譲の余裕）は、戻した後も前の版が読む頂の値に残る', numbersKept(after.autoCompaction) && numbersKept(followed.autoCompaction), JSON.stringify([after.autoCompaction, followed.autoCompaction]));
+    t.ok('範囲の層（アカウント・この PC）は入切だけを持ち、古い数を置かない', noNumbers(followed.scopes?.account?.autoCompaction) && noNumbers(followed.scopes?.host?.autoCompaction)
+      && noNumbers(after.scopes?.account?.autoCompaction), JSON.stringify(followed.scopes));
+    // アカウントの入切も戻すと既定（オン）。古い数はやはり頂に残る
+    await c6.cmd('invoke', { op: 'settings.reset', args: { key: 'compaction.auto', scope: 'account' } });
+    const bare = await readJson(path.join(resetData, 'prefs.json'));
+    t.ok('アカウントの入切も戻すと既定（オン）になり、古い数は残る', bare.autoCompaction?.enabled === undefined && (await c6.cmd('prefs')).autoCompaction.enabled === true && numbersKept(bare.autoCompaction)
+      && bare.scopes?.account?.autoCompaction === undefined, JSON.stringify(bare.autoCompaction));
   } finally { c6.close(); await s6.stop(); }
   const brokenData = path.join(scratch, 'broken');
   await fs.mkdir(brokenData, { recursive: true });
