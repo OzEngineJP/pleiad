@@ -8,7 +8,7 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
 import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
