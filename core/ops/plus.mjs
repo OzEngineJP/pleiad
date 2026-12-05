@@ -2,16 +2,10 @@
 // agent にはアカウントを名指しする欄（uid・account.uid・account.email）を伏せる。トークン・apiKey はどの口にも出さない。
 // Plus の行を混ぜて返すほかの操作（voice.status・delegation.routing の plus）も plusIdentityShown を通す。
 import { z } from 'zod';
-import { defineOp, MASK, OpError } from './registry.mjs';
+import { defineOp, MASK } from './registry.mjs';
 import { byAgent, run } from './redact.mjs';
 
 const loose = z.record(z.string(), z.unknown());
-/** 取り込む・捨てるの入力: 待っている 1 件と、人が見た版（plus.syncInboxItem が返した sha256・rev）。版が違えば書かずに changed */
-const inboxVersion = z.object({
-  id: z.string().min(1).max(64).describe('agent:ops.plus.syncInboxItem.id'),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/).nullable().describe('agent:ops.plus.syncInboxTake.sha256'),
-  rev: z.number().int().describe('agent:ops.plus.syncInboxTake.rev'),
-});
 
 const IDENTITY = ['uid', 'email'];
 const record = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -61,65 +55,12 @@ export const plusOps = [
     handler: (ctx) => run(ctx, () => ctx.plus.syncNow()),
   }),
   defineOp({
-    id: 'plus.syncReset', summary: 'agent:ops.plus.syncReset.summary', risk: 'write',
-    riskReason: 'At the storage limit only, deletes the synced content on the server and starts over from this PC (other PCs follow automatically); only the settings screen on the host PC can call it, behind its own confirm (not on MCP or the CLI)',
-    // 容量の上限のときだけ通す。ほかのときは 409 NOT_QUOTA
-    input: z.object({}),
-    surfaces: { ui: true, mcp: false, cli: false },
-    hostScreenOnly: true,
-    handler: (ctx) => run(ctx, async () => {
-      const s = (await ctx.plus?.syncStatus?.()) ?? null;
-      if (s?.state !== 'quota') throw new OpError('NOT_QUOTA', 'sync reset is only available when the storage limit is reached');
-      return ctx.plus.syncReset();
-    }),
-  }),
-  // 受け入れ待ち: ほかの PC から届いた skill・指示ファイル。中身を見せるので画面だけの口にする（MCP・CLI に出さない）。
-  // 取り込む・捨てるは ~/.claude などに書くので、この PC の画面だけ（つないだ端末からは呼べない）
-  defineOp({
-    id: 'plus.syncInbox', summary: 'agent:ops.plus.syncInbox.summary', risk: 'read',
-    input: z.object({}),
-    output: z.object({ items: z.array(loose) }),
-    surfaces: { ui: true, mcp: false, cli: false },
-    handler: (ctx) => run(ctx, async () => (await ctx.plus?.syncInbox?.()) ?? { items: [] }),
-  }),
-  defineOp({
-    id: 'plus.syncInboxItem', summary: 'agent:ops.plus.syncInboxItem.summary', risk: 'read',
-    input: z.object({ id: z.string().min(1).max(64).describe('agent:ops.plus.syncInboxItem.id') }),
-    output: z.object({ item: loose.nullable() }),
-    surfaces: { ui: true, mcp: false, cli: false },
-    handler: (ctx, { id }) => run(ctx, async () => (await ctx.plus?.syncInboxItem?.(id)) ?? { item: null }),
-  }),
-  defineOp({
-    id: 'plus.syncInboxTake', summary: 'agent:ops.plus.syncInboxTake.summary', risk: 'write',
-    riskReason: 'Writes (or deletes) a skill or instruction file that arrived from another PC, after the person read its diff; only the host PC\'s settings screen can call it (not on MCP or the CLI)',
-    input: inboxVersion,
-    surfaces: { ui: true, mcp: false, cli: false },
-    hostScreenOnly: true,
-    handler: (ctx, { id, sha256, rev }) => run(ctx, () => ctx.plus.syncInboxTake(id, { sha256, rev })),
-  }),
-  defineOp({
-    id: 'plus.syncInboxDrop', summary: 'agent:ops.plus.syncInboxDrop.summary', risk: 'write',
-    riskReason: 'Discards a change that arrived from another PC without touching local files; only the host PC\'s settings screen can call it (not on MCP or the CLI)',
-    input: inboxVersion,
-    surfaces: { ui: true, mcp: false, cli: false },
-    hostScreenOnly: true,
-    handler: (ctx, { id, sha256, rev }) => run(ctx, () => ctx.plus.syncInboxDrop(id, { sha256, rev })),
-  }),
-  defineOp({
     id: 'plus.hostReregister', summary: 'agent:ops.plus.hostReregister.summary', risk: 'write',
     riskReason: 'Registers this PC on the Plus account again after the user removed it; only the settings screen on the host PC can call it (not on MCP or the CLI)',
     input: z.object({}),
     surfaces: { ui: true, mcp: false, cli: false },
     hostScreenOnly: true,
     handler: (ctx) => run(ctx, async () => { await ctx.plus.hostReregister(); return { ok: true }; }),
-  }),
-  defineOp({
-    id: 'plus.syncOpenConflicts', summary: 'agent:ops.plus.syncOpenConflicts.summary', risk: 'write',
-    riskReason: 'Opens the conflicts folder on this PC in the OS; only the host PC\'s settings screen can call it (not on MCP or the CLI)',
-    input: z.object({}),
-    surfaces: { ui: true, mcp: false, cli: false },
-    hostScreenOnly: true,
-    handler: (ctx) => run(ctx, () => ctx.plus.syncOpenConflicts()),
   }),
   // 同期の鍵の受け渡し。許可する・始め直しに加わる・止めるは、その PC の前の人だけ
   defineOp({

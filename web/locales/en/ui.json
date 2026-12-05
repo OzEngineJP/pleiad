@@ -387,12 +387,11 @@
         "rebindYes": "Rebuild",
         "hostLimit": "This account has reached its limit",
         "autoNotice": "Pleiad Plus will be used for automatic delegation and voice calls",
-        "syncSwitch": "Sync settings, skills and instructions",
+        "syncSwitch": "Sync settings and Pleiad skills",
         "syncWhat": "What's synced",
         "syncWhatItem": {
-          "settings": "Settings (except per-PC values, paths, remotes and secrets)",
-          "pleiadSkills": "Pleiad skills",
-          "instructions": "The global instruction files for Claude, Codex and Gemini"
+          "settings": "Settings (account-wide values; values set only for this PC or a folder stay here)",
+          "pleiadSkills": "Pleiad skills"
         },
         "syncOff": "Sync is off",
         "syncSynced": "Synced · {{time}}",
@@ -414,13 +413,6 @@
         "syncStoppedDisabled": "Sync isn't available for this account right now. It will resume automatically once it is.",
         "syncStoppedNotPlus": "It will resume automatically when you're back on Pleiad Plus.",
         "syncNow": "Sync now",
-        "syncReset": "Reset sync",
-        "syncResetTitle": "Reset sync?",
-        "syncResetBody": "This deletes the synced data on the server and starts again from this PC. Your other PCs follow automatically. Files on every PC stay as they are.",
-        "syncResetYes": "Reset sync",
-        "syncConflicts": "Kept the older copy of {{n}} items changed on another PC at the same time.",
-        "syncOpenFolder": "Open folder",
-        "syncConflictDays": "Removed after 30 days.",
         "syncChangeFailed": "Couldn't change",
         "syncUnnamedPc": "an unnamed PC",
         "syncUnregistered": "Sync is paused because this PC is no longer registered",
@@ -463,38 +455,7 @@
         },
         "hostRemoved": "This PC was removed from Pleiad Plus.",
         "hostReregister": "Register this PC again",
-        "hostReregistered": "This PC had been removed from the account, so it was registered again",
-        "syncInbox_one": "{{count}} change arrived",
-        "syncInbox_other": "{{count}} changes arrived",
-        "inboxTitle": "Changes that arrived",
-        "inboxKind": {
-          "change": "Changed",
-          "new": "New file",
-          "delete": "Deleted"
-        },
-        "inboxFromUnknown": "Another PC",
-        "inboxLoading": "Loading…",
-        "inboxEmpty": "No changes have arrived",
-        "inboxTake": "Apply",
-        "inboxDrop": "Discard",
-        "inboxTaken": "Applied",
-        "inboxDropped": "Discarded",
-        "inboxGone": "This change is no longer waiting",
-        "inboxLocalChanged": "The file on this PC changed after this arrived, so it was not applied. To keep the current file, press Discard.",
-        "inboxNotApplied": "Could not apply this change. Try again.",
-        "inboxBinary": "The contents can't be shown. Check them on the PC that sent this before applying.",
-        "inboxBinaryIncoming": "Arrived version: {{size}}",
-        "inboxBinaryLocal": "Current version on this PC: {{size}}",
-        "inboxBytes_one": "{{count}} byte",
-        "inboxBytes_other": "{{count}} bytes",
-        "inboxBinaryConfirm": "This applies the file without showing its contents. Did you check on the sending PC that the size and sha256 match?",
-        "inboxBinaryConfirmYes": "Checked, apply",
-        "inboxRenewed": "A newer version arrived. Review the changes again before choosing.",
-        "inboxHidden": {
-          "bidi": "Contains characters that change text direction (shown as ⟨U+…⟩ in the diff).",
-          "invisible": "Contains zero-width characters (shown as ⟨U+…⟩ in the diff).",
-          "eol": "Only the line endings differ."
-        }
+        "hostReregistered": "This PC had been removed from the account, so it was registered again"
       },
     "remote": {
       "tabs": {
@@ -4058,8 +4019,6 @@
           "closed": "A device was waiting to be allowed"
         }
       },
-      "syncInbox_one": "{{count}} change arrived through sync",
-      "syncInbox_other": "{{count}} changes arrived through sync",
       "syncApproval": {
         "named": "{{name}} is waiting to be allowed to sync",
         "plain_one": "{{count}} PC is waiting to be allowed to sync",
