@@ -264,6 +264,25 @@ export default async function (t) {
       const orgGroups = [...panel.querySelectorAll('[data-workspace-group]')].map(el => el.dataset.workspaceGroup);
       t.ok('組織のワークスペース（持ち主）: 7 つのグループすべてを出す',
         orgGroups.join(',') === 'overview,members,hosts,policy,usage,storage,admin', orgGroups.join(','));
+      {
+        // 使用量は、開いているワークスペースのものだけ。組織では個人のプラン・今月の利用・購入や管理のボタンを出さない
+        const usageOf = () => panel.querySelector('[data-workspace-group="usage"]');
+        const orgUsage = usageOf();
+        const orgUsageText = orgUsage?.textContent ?? '';
+        t.ok('組織のワークスペース › 使用量: 個人のプラン・今月の利用・購入や管理のボタンを出さない',
+          Boolean(orgUsage) && !orgUsageText.includes('今月の利用') && !orgUsageText.includes('Pleiad Plus') && !orgUsageText.includes('プラン管理')
+          && !orgUsage.querySelector('.rm-acts, [data-fk="getPlus"], [data-fk="billingRefresh"]'), orgUsageText);
+        t.ok('組織のワークスペース › 使用量: 組織の使用状況と請求の入口だけを出し、組織の設定を開く',
+          orgUsageText.includes('組織の使用状況と請求'), orgUsageText);
+        opened.length = 0;
+        const orgBilling = [...orgUsage.querySelectorAll('button')].find(button => button.textContent.includes('組織の使用状況と請求'));
+        orgBilling?.click();
+        t.ok('組織の使用状況と請求の入口は、個人の請求ではなく組織の設定を開く',
+          opened.length === 1 && opened[0].endsWith('/settings/organization'), JSON.stringify(opened));
+        renderWorkspace(personalWorkspace);
+        t.ok('個人のワークスペース › 使用量: 個人のプランと今月の利用を出す', usageOf()?.textContent.includes('今月の利用') === true);
+        renderWorkspace(orgWorkspace);
+      }
 
       // ゲスト: 基本情報だけ
       renderWorkspace({ ...orgWorkspace, role: 'guest', writable: false });

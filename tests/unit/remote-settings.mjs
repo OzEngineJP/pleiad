@@ -173,7 +173,7 @@ export default async function (t) {
 
   // ---- モバイルの殻（ホストの窓の中）では「ほかの PC へ」の面自体を出さない。plyRemote のある窓には
   //      plyDesktop.hosts の橋が無いので、設定の「ほかの PC へ」タブは使えない（デスクトップの窓と同じ。
-  //      モバイルでは購入への誘導を出さない規則は plus-settings.mjs・remote.mjs の分岐が受け持つ）
+  //      モバイルでは購入への誘導を出さない規則は PlusSettings.tsx・remote.mjs の分岐が受け持つ）
   {
     const savedWindow = globalThis.window, savedBody = document.body;
     globalThis.window = { plyRemote: { hostId: 'h1', hostName: 'iPad', shell: 'mobile' }, plyDesktop: {} };

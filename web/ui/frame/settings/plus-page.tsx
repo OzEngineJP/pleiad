@@ -131,12 +131,12 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
       id: 'billing', label: t('app.frame.consumption'),
       open: plusSections ? () => plusSections('billing', 'personal', tenantId) : () => onExternal(sectionUrls.billing),
     } : null)
-    : (plusSections && plusSectionVisible('organization-billing', plus) ? {
+    : (plusSectionVisible('organization-billing', plus) ? {
       id: 'organization-billing', label: t('settings.plus.organizationBilling'), sub: workspaceName || undefined,
-      open: () => plusSections('billing', 'organization', tenantId),
-    } : !plusSections && plusSectionVisible('billing', plus) ? {
-      id: 'billing', label: t('app.frame.consumption'), open: () => onExternal(sectionUrls.billing),
+      open: plusSections ? () => plusSections('billing', 'organization', tenantId) : () => onExternal(sectionUrls.organization),
     } : null);
+  // 個人のプラン・今月の利用・購入や管理のボタンは、個人のワークスペースのときだけ。組織では組織の入口だけを出す
+  const personalUsage = personal ? usageLead : null;
 
   return <>
     {groups.includes('overview') && <section className="rm-group" id="plusWorkspaceOverview" data-workspace-group="overview">
@@ -162,12 +162,12 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
       <div className="rm-gh">{t('settings.workspace.policy')}</div>
       <EntryRow entry={{
         id: 'policy', label: t('settings.workspace.openInPlus'),
-        open: personal ? () => onExternal(sectionUrls.organization) : openOrg,
+        open: openOrg,
       }} t={t} />
     </section>}
-    {groups.includes('usage') && (usageLead || billingEntry) && <section className="rm-group" id="plusWorkspaceUsage" data-workspace-group="usage">
+    {groups.includes('usage') && (personalUsage || billingEntry) && <section className="rm-group" id="plusWorkspaceUsage" data-workspace-group="usage">
       <div className="rm-gh">{t('settings.workspace.usage')}</div>
-      {usageLead}
+      {personalUsage}
       {billingEntry && <EntryRow entry={billingEntry} t={t} />}
     </section>}
     {groups.includes('storage') && <section className="rm-group" id="plusWorkspaceStorage" data-workspace-group="storage">

@@ -414,7 +414,8 @@ test('the desktop Plus pages separate account (without usage or storage) from wo
   const request = vi.fn(async (command: string) => command === 'plusStatus' ? status : null);
   const source = createPlusSettings({ request });
   const plus = { ...signedIn, email: 'person@example.invalid', operator: true,
-    settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } };
+    // 組織の名前が無い（開いているワークスペースが個人）ので、ワークスペースのページには個人のプランが出る
+    settings: { organizationName: '', personalBilling: true, organizationBilling: true, storageEnabled: true } };
   const { props, update } = renderFrame({
     route: { area: 'settings', path: ['plus'] }, plus,
     desktopSettings: { plus: { source, openExternal: vi.fn() } },

@@ -1,4 +1,4 @@
-// 設定 › Pleiad Plus の画面（web/plus-settings.mjs）。実ブラウザーでログイン → 状態ごとの中身を見る。
+// 設定 › アカウント・ワークスペースの画面（web/ui/frame/settings/PlusSettings.tsx）。実ブラウザーでログイン → 状態ごとの中身を見る。
 // 偽の Plus（tests/lib/fake-plus.mjs）だけと話す。外のブラウザーで開く URL は tests/lib/plus-main-port.mjs が
 // PLUS_EXTERNAL_CAPTURE のファイルに記録する（OS のブラウザーは開かない）。
 // 実行: node tests/browser/plus-settings.mjs   （PLUS_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
