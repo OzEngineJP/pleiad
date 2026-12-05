@@ -172,7 +172,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   async function apply(requested, target, { replace = false } = {}) {
     // 古い呼び出しが渡す account の住所は、設定の Pleiad Plus のページへ読み替える
-    const route = requested?.area === 'account' ? currentFrameRoute(requested) : requested;
+    const route = requested?.area === 'account' || requested?.area === 'settings' ? currentFrameRoute(requested) : requested;
     if (!route) return false;
     const revision = ++routeRevision;
     const navigation = getNativeNavigation?.();

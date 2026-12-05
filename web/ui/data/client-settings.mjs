@@ -43,7 +43,7 @@ export function createClientSettings(dependencies) {
     state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
     claudeAccounts, connectorsLoginEvent, runtime, completionNotifications, sessionTodo, paintSideFoot,
     renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, agentRows, loadConfirmedEndpoints,
-    settingsOperations, authUrlBox, sessionStore, side, startNew, hasFailedOutbox, usableNow,
+    settingsOperations, authUrlBox, submitAuthCode, sessionStore, side, startNew, hasFailedOutbox, usableNow,
     refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement, channelsUi,
     authLogin, setDrawer, controls, syncStripVisible, capsOf,
     agentAccounts, openAgentConns, cwdOptions, showMenu, subscribeBrands, channelActions, routingNames,
@@ -281,14 +281,14 @@ export function createClientSettings(dependencies) {
     const setupSettings = {
       recheck: refreshAuth,
       shell: { agents: () => state.backends, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe },
-      presentation: {
+      connections: {
         read: () => state,
         subscribe(listener) {
           authListeners.add(listener);
           return () => authListeners.delete(listener);
         },
         agentRows, rowAgent, isRemote: () => Boolean(window.plyRemote), askConnLists, connCounts,
-        checkAuthNow, askLogout, toggleAgentConn, connPanel, authLinks, authUrlBox,
+        checkAuthNow, askLogout, toggleAgentConn, connPanel, submitCode: submitAuthCode,
         parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns, openAgent: revealAgentConns,
         focusTargets: {
           get auth() { return dependencies.authFocus; },

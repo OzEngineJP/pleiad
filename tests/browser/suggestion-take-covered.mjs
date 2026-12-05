@@ -72,7 +72,7 @@ try {
     await page.evaluate(() => document.getElementById('settings').click());
     await page.waitForFunction(() => document.body.classList.contains('settings'));
     await page.waitForTimeout(300);
-    for (const tab of ['setupTab', 'usageTab', 'instructionsTab', 'inputTab', 'updatesTab']) {
+    for (const tab of ['setupTab', 'delegationTab', 'instructionsTab', 'inputTab', 'updatesTab']) {
       await page.evaluate(id => document.getElementById(id).click(), tab);
       await page.waitForTimeout(200);
       s = await take(page);
