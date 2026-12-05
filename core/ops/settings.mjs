@@ -4,6 +4,7 @@
 //
 // 同期（Plus の同期）: sync: false の設定はほかの PC へ運ばない。パス・機械に固有の値・アカウント・
 //   関所に関わるもの（human-only・guarded・riskOf）・読むだけのものが当たる。全部の判断は tests/unit/ops-settings.mjs の表。
+//   運ぶのは、そのうちアカウントの範囲に置ける設定の、アカウントの層の値だけ（core/plus/sync/settings.mjs）。
 // 範囲（docs/specs/host.md「設定の範囲」。core/settings-scope.mjs）: settings.get・list・set・reset は scope（account・host・folder）と
 //   folder を受ける。省くとこの PC（アカウントにしか置けない設定はアカウント）。置ける範囲は prefKeys の範囲の表で決まり、危険度は範囲で変わらない
 //   （human-only はアカウントでも人だけ）。get・list は値と出どころ（folder・host・account・default）を返す。
@@ -512,6 +513,9 @@ function scopedCtx(ctx, s, where) {
     },
   };
 }
+
+/** アカウントの範囲で読み書きする ctx（settings.get・set の scope: account と同じ）。Plus の同期（core/plus/sync/settings.mjs）が使う */
+export const accountSettingCtx = (ctx, s) => scopedCtx(ctx, s, { scope: ACCOUNT });
 
 /** 値の出どころ（folder・host・account・default）。prefs のキーを持たない設定（OS・別のファイルが持つもの）は host */
 function sourceAt(all, s, where) {

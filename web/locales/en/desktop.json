@@ -98,7 +98,14 @@
     "notDownloaded": "The update has not finished downloading.",
     "unknownAction": "Unknown update action.",
     "verifyFailed": "The update was not applied because its files could not be verified. You can keep using the current version. Check again later.",
-    "networkFailed": "Could not get the update. You can keep using the current version. Check your network connection and try again."
+    "networkFailed": "Could not get the update. You can keep using the current version. Check your network connection and try again.",
+    "bridgeFailed": "The new version could not be verified, so the switch was cancelled. Your current version is unchanged. You can also download the DMG from this page and reinstall: {{url}}",
+    "bridgeRestoredTitle": "The update could not be completed",
+    "bridgeRestored": "Switching to the new version failed, so the previous version was restored. Your data is unchanged. If the update keeps failing, download the DMG from this page and reinstall: {{url}}",
+    "bridgeCancelledTitle": "The update was cancelled",
+    "bridgeCancelled": "The administrator confirmation was not completed, so the update was cancelled. You are still on the previous version and your data is unchanged. Choose \"Restart to update\" again to download it again and update.",
+    "bridgeOpenPage": "Open the download page",
+    "bridgeClose": "Close"
   },
   "resident": {
     "summary": "Relay {{relay}} · Devices online {{devices}} · Running {{running}}",

@@ -762,7 +762,7 @@
         "refresh": "If true, re-read the account info (at most once per 30 seconds)."
       },
       "syncStatus": {
-        "summary": "Sync state for settings, skills and instruction files (state, last synced, usage, conflict count). Never returns contents or item names."
+        "summary": "Sync state for settings and Pleiad skills (state, last synced, usage). Never returns contents or item names."
       },
       "syncSetEnabled": {
         "summary": "Turns sync on or off (affects every PC on the account).",
@@ -771,29 +771,8 @@
       "syncNow": {
         "summary": "Runs one sync round right now (receive and upload)."
       },
-      "syncReset": {
-        "summary": "At the storage limit, deletes the synced data on the server and starts again from this PC. Other PCs follow automatically."
-      },
       "hostReregister": {
         "summary": "Registers this PC on the Plus account again after it was removed by the user."
-      },
-      "syncOpenConflicts": {
-        "summary": "Opens the folder with the older copies kept on conflict, on this PC."
-      },
-      "syncInbox": {
-        "summary": "Lists the skills and instruction files that arrived from other PCs through sync and are waiting to be taken in."
-      },
-      "syncInboxItem": {
-        "summary": "One waiting change: the local version and the version that arrived.",
-        "id": "The id of the waiting change"
-      },
-      "syncInboxTake": {
-        "summary": "Takes in one waiting change (writes or removes the local file). Nothing is written if the local file changed after the change arrived, or if a newer version arrived after the person read it.",
-        "sha256": "The sha256 of the version the person read (from the waiting change; null for a deletion)",
-        "rev": "The rev of the version the person read (from the waiting change)"
-      },
-      "syncInboxDrop": {
-        "summary": "Discards one waiting change. Local files stay as they are, and the same version is not shown again."
       },
       "syncApprove": {
         "summary": "Allows a PC that is waiting to sync. Call it only after the person compared the confirmation code on both screens.",

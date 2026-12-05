@@ -245,13 +245,11 @@ export const DATA_WRITES = [
   { file: 'core/plus/workspace-selection.mjs', sites: 2, targets: [
     { name: 'plus-workspace.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, uid, tenantId } の 1 件。数百バイト。秘密ではない id だけ）', reason: 'デスクトップの「ページ」で選んでいる Plus のワークスペース（tenant）の覚え。次の起動でも同じ所を開くためのもので、選びを変えたときだけ一時ファイルに書いてから置き換える。選びを消すときはファイルごと消す' },
   ] },
-  { file: 'core/plus/sync/engine.mjs', sites: 4, targets: [
-    { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は skill のファイル・全体の指示ファイル 3 つ・既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },
-    { name: 'plus/sync-conflicts/<日時>/<論理名>', limit: '競合で負けた版 1 つにつき 1 ファイル（ITEM_LIMIT_BYTES=1MiB 以下）。CONFLICT_KEEP_MS=30 日を過ぎたフォルダーは起動時に消す', reason: '競合で負けた版の写し。書き換えない' },
-    { name: 'plus/sync-inbox/<id>/{incoming,base,meta.json}', limit: '同期で届いて取り込むのを待っている skill・指示ファイル 1 つにつき 1 フォルダー（id は論理名から決まり、同じ項目は置き換える）。1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。取り込む・捨てるで消える', reason: '受け入れ待ち。届いた版と、届いたときの手元の版の写し' },
+  { file: 'core/plus/sync/engine.mjs', sites: 1, targets: [
+    { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は Pleiad の skill のファイルと、アカウントの範囲の既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },
   ] },
   { file: 'core/plus/sync/targets.mjs', sites: 1, targets: [
-    { name: 'skills/ と (置き場の外) ~/.claude/skills・~/.agents/skills・全体の指示ファイル 3 つ', limit: '1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。ユーザーの skill と指示ファイルの数', reason: 'ほかの PC から受けた skill と指示ファイル。リンクの先には書かない' },
+    { name: 'skills/（Pleiad の skill）', limit: '1 ファイル ITEM_LIMIT_BYTES=1MiB 以下。ユーザーの Pleiad の skill の数', reason: 'ほかの PC から受けた Pleiad の skill。リンクの先には書かない。置き場の外（~/.claude・~/.agents・指示ファイル）には書かない' },
   ] },
   { file: 'core/control-file.mjs', sites: 1, targets: [
     { name: 'control.json', limit: '固定', reason: '起動中ホストの接続情報' },
@@ -353,7 +351,13 @@ export const DATA_WRITES = [
   { file: 'desktop/remote-windows.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use }, cloudHostId? }）', reason: '端末のリモート設定（公式の中継を使うか、開いたクラウドのホストの id）。変更時に丸ごと書く' },
   ] },
-  { file: 'desktop/identity-move.cjs', sites: 4, targets: [
+  { file: 'desktop/mac-bridge.cjs', sites: 3, targets: [
+    { name: '(置き場の外) Electron の appData/Pleiad/bridge/update.zip と extracted/', limit: '更新の zip 1 つ（配布物の大きさ。同じ版は取り直さない）と、その展開 1 つ。確かめに落ちたら bridge/ ごと消し、入れ替えが終われば消える', reason: 'mac の橋（#134）。別の bundle id の新しい版を、electron-updater を通さずに取って署名を確かめるための作業場所。確かめた後だけ入れ替える' },
+    { name: '(置き場の外) Electron の appData/Pleiad/legacy-app/.swap-in-progress.json', limit: '固定の小ささ（{ target, at } の 1 件、数百バイト以下）。入れ替えのたびに上書きし、成功か、入れ先が残ったとき消す', reason: '入れ替え中の記録（入れ先の path）。起動時の復元は、この記録があるときだけ、記録の入れ先へ旧い版を戻す（入れ替えの入れ先と戻す先がずれないため）' },
+    { name: '(置き場の外) Electron の appData/Pleiad/legacy-app/Pleiad.app → 記録の入れ先（/Applications か ~/Applications の Pleiad.app）', limit: '入れ先が無いときだけ 1 回の rename（コピーせず動かすだけで増やさない）', reason: '入れ替えが途中で止まったとき、起動時に旧い版を入れ先へ戻す' },
+  ] },
+  { file: 'desktop/identity-move.cjs', sites: 6, targets: [
+    { name: '(置き場の外) Electron の appData/Pleiad の legacy-app・bridge（mac の橋の置き場）の退避と戻し', limit: '移行時に 2 回の rename（退避 1 回・戻し 1 回。中身は増やさない）', reason: '#134 mac の橋の旧い版・作業場所が、中途半端な新フォルダーの退避（.stray-）に巻き込まれないように、移動の間だけ脇に置く' },
     { name: '(置き場の外) Electron の appData/Pleiad（agent-host からの移動）と Pleiad.stray-<時刻>（中途半端なフォルダーの退避）', limit: '移行時に rename 1 回（退避は中途半端な新フォルダーがあったときだけ 1 回。元のフォルダーを動かすだけで増やさない）', reason: 'userData を旧い名前（agent-host）から新しい名前（Pleiad）へ移す。SQLite DB 起動前の冷えた起動時に実行するため DB の行にはできず、中途半端なフォルダーも壊さないよう退避する' },
     { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
     { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },
