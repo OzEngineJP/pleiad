@@ -81,6 +81,15 @@ CREATE TABLE IF NOT EXISTS workspace_page_people (
 ) WITHOUT ROWID;
 `;
 
+// The record of each move of pages between this PC and Plus, by its request ID: how far it got and what it made, so a
+// second run resumes or cleans up instead of making another copy. Created the first time a move runs, like the trash.
+export const WORKSPACE_MOVES_SCHEMA = `
+CREATE TABLE IF NOT EXISTS workspace_moves (
+  id TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+) WITHOUT ROWID;
+`;
+
 export function checkWorkspaceSchema(db) {
   const required = ['pages', 'comments', 'databases', 'rows', 'relations', 'attachments', 'requests', 'search'];
   const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name));

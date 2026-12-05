@@ -528,6 +528,8 @@ import { loadPageSecrets, movedPageUrl } from './isolated-origins.mjs';
 import { createPageWatch } from './page-watch.mjs';
 import { PAGES_PATH, mainCookieOk, pageRequestOk, pagesCookie } from './page-auth.mjs';
 import { makeWorkspaceDataHttp, WORKSPACE_DATA_PATH } from './workspace-data/http.mjs';
+import { openWorkspaceStore } from './workspace-data/index.mjs';
+import { createPageMoves } from './plus/page-moves.mjs';
 import { COMMON_HEADERS, sendStatus } from './page-listener.mjs';
 
 // /tool-input の返事（数 MiB の入力）を縮める
@@ -3127,11 +3129,14 @@ async function startPageListeners() {
 const AGY_RELAY_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH];
 watchMcpContacts();
 const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPENCODE_RELAY_PATH, OPS_PATH, WORKSPACE_DATA_PATH];
-// ページ・データベースは Pleiad Plus のものだけ（この端末のローカルの SQLite は画面に出さない）。
-// 画面の呼び出しは、このホストの Plus ログインで Plus へ中継する（core/plus/workspace-pages.mjs）。
+// ページ・データベースの画面の呼び出しは、このホストの Plus ログインで Plus へ中継する（core/plus/workspace-pages.mjs）。
+// place: 'pc' を付けた呼び出しは、この PC に置くページ（個人のワークスペースのこの PC の分）へ。クラウドのホストには PC が無い
+const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspaceStore(store.dataDir);
+const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages }) : undefined;
 const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
+  local: Boolean(localPages), moves: pageMoves,
   backend: createPlusWorkspacePages({ session: plusSession,
     selection: createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') }),
     // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。Origin はブラウザー版と同じ（collab が許す所）
@@ -6029,7 +6034,7 @@ async function markReads(reads) {
 
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
-  session: plusSession,
+  session: plusSession, local: localPages ?? undefined, moves: pageMoves,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
     return await conversationWorkspaceId(id) ?? 'personal';

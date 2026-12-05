@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { openWorkspaceData } from './index.mjs';
 import { isObject, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
+import { PLUS_ONLY_SCREEN } from './agent.mjs';
 
 export const WORKSPACE_DATA_PATH = '/workspace-data';
+const MOVE_OPERATIONS = ['movePlan', 'movePages', 'moveStatus', 'moveStop', 'moveAbandon'];
 const operations = new Set([
   'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'restorePage', 'editBlocks', 'exchange',
   'addComment', 'listComments', 'resolveComment', 'search',
@@ -18,18 +20,25 @@ const operations = new Set([
   'pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence',
   // データベースの変更の知らせの購読（GET の SSE。Plus の中継だけ）
   'databaseEvents',
+  // この PC と Plus の間のページの移動（moves を渡したときだけ）: 移す前の見積もり・移す・進み具合・止める・途中のものをやめる
+  ...MOVE_OPERATIONS,
 ]);
 const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence', 'databaseEvents']);
+// Plus にしか無い口。この PC のページ（place: 'pc'）には無い（コメント・共有は Plus のページだけ）
+const plusOnly = new Set([...PLUS_ONLY_SCREEN, 'selectWorkspace']);
 // 1 つのカーソルの大きさの上限（Yjs の相対位置 2 つ。本文は載らない）
 const CURSOR_LIMIT = 2_048;
 const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
-  ['FORBIDDEN', 403], ['CAPACITY', 413]]);
+  ['FORBIDDEN', 403], ['CAPACITY', 413], ['STOPPED', 409], ['MOVE_INCOMPLETE', 409], ['MOVE_ABANDONED', 409]]);
 
 /**
  * backend を渡すと、ローカルの SQLite を開かずにそこへ回す（デスクトップ版は core/plus/workspace-pages.mjs の中継）。
  * backend の誤りは WorkspaceError（status・quota を持てる）で返す。
+ * local: true なら、入力の place が 'pc' の呼び出しは backend があってもこの PC の SQLite へ回す（個人のワークスペースの
+ * この PC の分。サインインしていなくても使える）。place を省くと今までどおり（backend があればそこ）。
+ * moves: この PC と Plus の間の移動（core/plus/page-moves.mjs の createPageMoves）。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, moves }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -142,21 +151,36 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       announce(cursor);
       return send(res, 200, {});
     }
+    const { place, ...rest } = input;
+    if (place !== undefined && place !== 'pc' && place !== 'plus') return send(res, 400, { code: 'INVALID' });
+    // 置き場所の口が無い所（この PC にページを置かないホスト・Plus につながらないホスト）
+    if ((place === 'pc' && backend && !local) || (place === 'plus' && !backend)) return send(res, 404, { code: 'NOT_FOUND' });
+    const onThisPc = !backend || place === 'pc';
     let data;
     try {
-      if (backend) return send(res, 200, await backend.run(operation, input));
+      if (MOVE_OPERATIONS.includes(operation)) {
+        if (!moves) return send(res, 404, { code: 'NOT_FOUND' });
+        const { pageIds, to, requestId } = rest;
+        const result = operation === 'movePlan' ? await moves.plan({ pageIds, to })
+          : operation === 'movePages' ? await moves.move({ pageIds, to, requestId })
+            : operation === 'moveStatus' ? moves.status()
+              : operation === 'moveStop' ? moves.stop({ requestId }) : await moves.abandon({ requestId });
+        return send(res, 200, result);
+      }
+      if (!onThisPc) return send(res, 200, await backend.run(operation, rest));
       // この画面の「Plus では出さない入口」の印。ローカルのストアは全部持つので、印は空（= 全部出す）
       if (operation === 'capabilities') return send(res, 200, { groupBy: true, subItems: true, viewDelete: true });
       // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）
       if (operation === 'workspaces') return send(res, 200, { key: 'local', current: '', items: [] });
       // 使用量と容量・添付のごみ箱は Plus のもの。ローカルのストアには無い（画面は、バナーを出さない）
       if (operation === 'pageSharing' || operation === 'selectWorkspace' || operation === 'storageUsage'
-        || operation === 'deleteAttachment' || operation === 'restoreAttachment' || operation === 'listPeople') {
+        || operation === 'deleteAttachment' || operation === 'restoreAttachment' || operation === 'listPeople'
+        || (place === 'pc' && plusOnly.has(operation)) || backendOnly.has(operation)) {
         return send(res, 404, { code: 'NOT_FOUND' });
       }
       // actor は作成者・更新者の列に入る名前（無ければその列は空のまま）
       data = openWorkspaceData(dataDir, actor && { actor });
-      return send(res, 200, data[operation](input));
+      return send(res, 200, data[operation](rest));
     } catch (error) {
       if (error instanceof WorkspaceError) {
         return send(res, error.status ?? errorStatus.get(error.code) ?? 400,

@@ -21,6 +21,9 @@ const RUNTIME_DIR_NAME = 'agent-host-runtime';
 /** $INSTDIR と前方一致してしまうときに実行場所を移す先（%LOCALAPPDATA% の下。userData と同じ appId の名前） */
 const RUNTIME_FALLBACK_DIR = path.join('jp.ply.desktop', 'runtime');
 
+/** データ置き場の中の、手元（PC）のページの添付ファイルの置き場の名前（中身は SHA-256 の名前のファイル。ページとの対応は pleiad.db の行） */
+const WORKSPACE_ATTACHMENTS_DIR_NAME = 'workspace-attachments';
+
 /** 環境変数の名前。旧名が先 */
 const DATA_ENV_NAMES = Object.freeze(['AGENT_HOST_DATA', 'PLEIAD_DATA']);
 const RUNTIME_ENV_NAMES = Object.freeze(['AGENT_HOST_RUNTIME_DIR', 'PLEIAD_RUNTIME_DIR']);
@@ -67,6 +70,11 @@ function isDefaultDataDir(dir, { home = os.homedir() } = {}) {
   return path.resolve(dir) === path.resolve(home, DATA_DIR_NAME);
 }
 
+/** データ置き場 dir の中の、手元のページの添付ファイルの置き場（core/workspace-data・控えの作成が使う） */
+function workspaceAttachmentsDir(dir) {
+  return path.join(dir, WORKSPACE_ATTACHMENTS_DIR_NAME);
+}
+
 /** 実行場所の上書き（テスト・ハーネス用）。未設定なら undefined */
 function runtimeDirFromEnv(env = process.env) {
   return firstSet(env, RUNTIME_ENV_NAMES);
@@ -80,6 +88,6 @@ function runtimeCandidates({ env = process.env, localAppData = env.LOCALAPPDATA 
 }
 
 module.exports = {
-  DATA_DIR_NAME, DEV_DATA_DIR_NAME, RUNTIME_DIR_NAME, RUNTIME_FALLBACK_DIR, DATA_ENV_NAMES, RUNTIME_ENV_NAMES,
-  dataDirFromEnv, dataDir, devDataDir, withDataDir, publishDataDir, isDefaultDataDir, runtimeDirFromEnv, runtimeCandidates,
+  DATA_DIR_NAME, DEV_DATA_DIR_NAME, RUNTIME_DIR_NAME, RUNTIME_FALLBACK_DIR, WORKSPACE_ATTACHMENTS_DIR_NAME, DATA_ENV_NAMES, RUNTIME_ENV_NAMES,
+  dataDirFromEnv, dataDir, devDataDir, withDataDir, publishDataDir, isDefaultDataDir, workspaceAttachmentsDir, runtimeDirFromEnv, runtimeCandidates,
 };

@@ -5,7 +5,11 @@ import { parseMarkdown } from '../workspace-data/markdown.mjs';
 
 const id = z.uuid();
 const session = { sessionId: z.string().min(1).max(200).optional() };
-const workspaceSelection = { workspaceId: z.union([z.literal('personal'), id]).optional() };
+const workspaceRef = z.union([z.literal('personal'), id]);
+const workspaceSelection = { workspaceId: workspaceRef.optional() };
+// Where the pages are kept: this PC ('pc') or Pleiad Plus ('plus')
+const placeName = z.enum(['pc', 'plus']);
+const placeSelection = { place: placeName.optional() };
 const property = z.union([z.literal('title'), id]);
 const value = z.union([
   z.string().max(8000), z.number(), z.boolean(), z.array(id).max(100),
@@ -72,15 +76,18 @@ const writeAction = z.discriminatedUnion('operation', [
   action('pageSharing', { ...sharing, action: z.enum(['publish', 'stop', 'invite', 'guest', 'revoke', 'grant', 'inherit', 'setPolicy']) }),
 ]);
 
-function requestOf(ctx, { sessionId: requested, workspaceId, ...input }) {
+function requestOf(ctx, { sessionId: requested, workspaceId, place, ...input }) {
   const bound = ctx.actor.sessionId;
   if (ctx.actor.by === 'agent' && (!bound || requested && requested !== bound)) {
     throw new OpError('WORKSPACE_CONVERSATION_REQUIRED', 'Use the workspace of the conversation that made this call.');
   }
   const sessionId = bound ?? requested;
   if (!sessionId) throw new OpError('WORKSPACE_CONVERSATION_REQUIRED', 'Choose a conversation first.');
-  return { sessionId, workspaceId, input };
+  return { sessionId, workspaceId, place, input };
 }
+
+const described = shape => Object.fromEntries(Object.entries(shape)
+  .map(([key, schema]) => [key, schema.describe('agent:ops.workspace.fields.' + key)]));
 
 function operationInput(ctx, args, name) {
   const request = requestOf(ctx, args);
@@ -122,35 +129,35 @@ function wireInput(name, input) {
 
 function workspaceOp(name, shape, output, write = false, screen = false) {
   const prepared = new WeakMap();
-  const prepare = (ctx, sessionId, input, workspaceId) => screen
-    ? ctx.workspace.prepareScreen(sessionId, workspaceId)
-    : ctx.workspace.prepare(sessionId, name, input, workspaceId);
+  // Each call goes to one place (or, for a search or a list, both): the place given, else where the page is kept
+  const prepare = (ctx, sessionId, input, workspaceId, place) => screen
+    ? ctx.workspace.prepareScreen(sessionId, workspaceId, place, input.action)
+    : ctx.workspace.prepare(sessionId, name, input, workspaceId, place);
   return defineOp({
     id: 'workspace.' + name,
     summary: 'agent:ops.workspace.' + name + '.summary',
     risk: write ? 'guarded' : 'read',
     scope: 'session',
-    input: z.object(Object.fromEntries(Object.entries({ ...session, ...workspaceSelection, ...shape })
-      .map(([key, schema]) => [key, schema.describe('agent:ops.workspace.fields.' + key)]))),
+    input: z.object(described({ ...session, ...workspaceSelection, ...(name !== 'listWorkspaces' && placeSelection), ...shape })),
     output,
     surfaces: { ui: true, cli: false, mcp: 'catalog' },
     ...(write ? { async confirm(ctx, args) {
-      const { sessionId, workspaceId, input } = operationInput(ctx, args, name);
-      const grant = await prepare(ctx, sessionId, wireInput(name, input), workspaceId);
+      const { sessionId, workspaceId, place, input } = operationInput(ctx, args, name);
+      const grant = await prepare(ctx, sessionId, wireInput(name, input), workspaceId, place);
       prepared.set(ctx, grant);
       const details = screen ? input.action : input;
       return {
-        before: { tenantId: grant.tenantId, uid: grant.uid, sessionId },
-        rows: Object.entries({ workspace: grant.tenantId, ...details }).map(([key, after]) =>
+        before: { tenantId: grant.tenantId, uid: grant.uid, sessionId, place: grant.place },
+        rows: Object.entries({ workspace: grant.tenantId, place: grant.place, ...details }).map(([key, after]) =>
           ({ path: 'workspace.' + key, before: null, after: key === 'bytes' && screen
             ? `${after.length} base64 characters` : JSON.stringify(after) })),
       };
     } } : {}),
     async handler(ctx, args) {
-      const { sessionId, workspaceId, input } = operationInput(ctx, args, name);
+      const { sessionId, workspaceId, place, input } = operationInput(ctx, args, name);
       if (name === 'listWorkspaces') return ctx.workspace.list(sessionId);
       const sent = wireInput(name, input);
-      const grant = prepared.get(ctx) ?? await prepare(ctx, sessionId, sent, workspaceId);
+      const grant = prepared.get(ctx) ?? await prepare(ctx, sessionId, sent, workspaceId, place);
       if (screen) {
         const { operation, ...args } = input.action;
         return ctx.workspace.runScreen(operation, args, grant);
@@ -160,12 +167,56 @@ function workspaceOp(name, shape, output, write = false, screen = false) {
   });
 }
 
+/**
+ * Moves pages of the personal workspace between this PC and Pleiad Plus (core/plus/page-moves.mjs). The approval card
+ * shows what moves and what cannot be carried; the same request ID again finishes the same move instead of copying twice.
+ */
+function movePagesOp() {
+  const shape = { ...session, ...workspaceSelection, pageIds: z.array(id).min(1).max(50), to: placeName, requestId: id };
+  const checked = new WeakSet();
+  return defineOp({
+    id: 'workspace.movePages',
+    summary: 'agent:ops.workspace.movePages.summary',
+    risk: 'guarded',
+    scope: 'session',
+    input: z.object(described(shape)),
+    output: z.json(),
+    surfaces: { ui: true, cli: false, mcp: 'catalog' },
+    async confirm(ctx, args) {
+      const { sessionId, workspaceId, input: { pageIds, to } } = requestOf(ctx, args);
+      const { uid } = await ctx.workspace.prepareMove(sessionId, workspaceId);
+      checked.add(ctx);
+      const plan = await ctx.workspace.planMove({ pageIds, to });
+      const counts = { pages: plan.pages, databases: plan.databases, rows: plan.rows, attachments: plan.attachments };
+      const rows = { to, ...counts, ...(plan.attachmentBytes !== null && { attachmentBytes: plan.attachmentBytes }),
+        ...(plan.comments && { commentsLeftBehind: plan.comments }), ...(plan.cut.length && { cannotCarry: plan.cut }),
+        ...(plan.overCapacity && { overCapacity: true }), ...(to === 'pc' && { onlyOnThisPc: true }) };
+      return {
+        // The receipt changes when the pages changed after the card was shown, so the person is asked again
+        before: { uid, sessionId, to, ...counts },
+        rows: Object.entries(rows).map(([key, after]) => ({ path: 'workspace.move.' + key, before: null, after: JSON.stringify(after) })),
+      };
+    },
+    async handler(ctx, args) {
+      const { sessionId, workspaceId, input: { pageIds, to, requestId } } = requestOf(ctx, args);
+      if (!checked.has(ctx)) await ctx.workspace.prepareMove(sessionId, workspaceId);
+      return ctx.workspace.move({ pageIds, to, requestId });
+    },
+  });
+}
+
+const placeList = z.array(placeName);
 export const workspaceOps = [
-  workspaceOp('listWorkspaces', {}, z.object({ current: id.nullable(), items: z.array(z.object({
-    id, name: z.string(), kind: z.string(), role: z.string(), group: z.string(), writable: z.boolean(), deleteAt: z.string().optional(),
-  })) })),
+  workspaceOp('listWorkspaces', {}, z.object({
+    current: workspaceRef.nullable(), defaultPlace: placeName, plusUnavailable: z.boolean().optional(),
+    items: z.array(z.object({
+      id: workspaceRef, name: z.string(), kind: z.string(), role: z.string(), group: z.string(), writable: z.boolean(),
+      deleteAt: z.string().optional(), places: placeList,
+    })),
+  })),
   workspaceOp('search', { query: z.string().max(256).optional(), limit: z.int().min(1).max(100).optional() },
-    z.object({ pages: z.array(z.object({ pageId: id, title: z.string(), kind: z.string(), databaseId: id.nullable() })), more: z.boolean() })),
+    z.object({ pages: z.array(z.object({ pageId: id, title: z.string(), kind: z.string(), databaseId: id.nullable(), place: placeName })),
+      more: z.boolean(), plusUnavailable: z.boolean().optional() })),
   workspaceOp('readPage', { pageId: id },
     z.object({ pageId: id, title: z.string(), version, markdown: z.string(), blocks: z.array(z.object({ id, type: z.string() })) })),
   workspaceOp('writePage', { pageId: id, baseVersion: version, blockId: id.optional(), change, requestId: id },
@@ -181,4 +232,5 @@ export const workspaceOps = [
     z.object({ id, version: z.number() }), true),
   workspaceOp('get', { action: readAction }, z.json(), false, true),
   workspaceOp('edit', { action: writeAction }, z.json(), true, true),
+  movePagesOp(),
 ];
