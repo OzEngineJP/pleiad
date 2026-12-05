@@ -49,7 +49,8 @@ export default async function (t) {
     t.ok('既定のレジストリは記述順に並ぶ（CLI を起動せず読める）', defaults.map((b) => b.id).join() === DEFAULT_AGENT_IDS.join(), defaults.map((b) => b.id).join());
     for (const b of defaults) {
       const a = agentPresentation(b.id);
-      t.ok(`${b.id}: 画面の記述はエージェントの記述から来る`, b.shortLabel === a.shortLabel && JSON.stringify(b.brand) === JSON.stringify(a.brand) && b.idleCompaction === a.idleCompaction && b.contextAt === a.contextAt);
+      t.ok(`${b.id}: 画面の記述はエージェントの記述から来る`, b.shortLabel === a.shortLabel && JSON.stringify(b.brand) === JSON.stringify(a.brand) && b.idleCompaction === a.idleCompaction && b.contextAt === a.contextAt
+        && b.shellDefault === a.shellDefault && ['native', 'ply'].includes(b.shellDefault));
     }
     const experimental = await readRegistry(['pleiad-agent']);
     t.ok('通常のホストでは Pleiad Agent を明示した場合だけ選べる',

@@ -14,6 +14,7 @@ import type { createAutoCompactionSettings } from '../data/auto-compaction-setti
 import type { MemorySettingsSource } from './settings/MemorySettings';
 import type { DelegationSettingsSource } from './settings/DelegationSettings';
 import type { SettingsScopeSource } from './settings-scope';
+import type { ChatDefaultsSource } from './settings/ChatDefaultsSettings';
 
 const PlaceStatus = lazy(() => import('./settings/plugins/PlaceStatus').then(module => ({ default: module.PlaceStatus })));
 
@@ -33,6 +34,7 @@ export interface DesktopSettingsSources {
   updates?: ReturnType<typeof createUpdateSettings>;
   memory?: MemorySettingsSource;
   autoCompaction?: ReturnType<typeof createAutoCompactionSettings>;
+  chatDefaults?: ChatDefaultsSource;
   delegation?: DelegationSettingsSource;
 }
 
@@ -75,7 +77,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     },
   });
   if (setup) entries.push({
-    id: 'setup', group: 'application', get label() { return t('settings.nav.agents'); },
+    id: 'setup', group: 'application', get label() { return t('settings.nav.connections'); },
     loadBody: async () => {
       const { SetupSettings } = await import('./settings/SetupSettings');
       return ({ path }) => <SetupSettings options={setup} agent={path[0]} t={t} />;
@@ -180,10 +182,22 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       },
     });
   }
+  if (sources.chatDefaults) {
+    const source = sources.chatDefaults;
+    entries.push({
+      id: 'chatDefaults', group: 'application', get label() { return t('settings.nav.chatDefaults'); },
+      ...(sources.scope ? { scopes: ['account', 'host', 'folder'] as const } : {}),
+      loadBody: async () => {
+        const { ChatDefaultsSettings } = await import('./settings/ChatDefaultsSettings');
+        return () => <ChatDefaultsSettings source={source} t={t} />;
+      },
+    });
+  }
   if (sources.autoCompaction) {
     const source = sources.autoCompaction;
     entries.push({
       id: 'autoCompaction', group: 'application', get label() { return t('settings.nav.autoCompaction'); },
+      ...(sources.scope ? { scopes: ['account', 'host'] as const } : {}),
       loadBody: async () => {
         const { AutoCompactionSettings } = await import('./settings/AutoCompactionSettings');
         return () => <AutoCompactionSettings source={source} t={t} />;

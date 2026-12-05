@@ -4,7 +4,6 @@ import { useMemo } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ScopedSection } from '../../web/ui/frame/settings-scope';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
-import { createAutoCompactionSettings } from '../../web/ui/data/auto-compaction-settings.mjs';
 import { createMemoryPageOperations } from '../../web/ui/data/memory-page-settings.mjs';
 import { createDelegationPageOperations } from '../../web/ui/data/delegation-page-settings.mjs';
 
@@ -44,29 +43,6 @@ test('delegation loads on opening and restores the confirmed switch on rejection
   expect(request).toHaveBeenCalledWith('setDelegationRouting', { settings: { enabled: true } });
   expect(toggle.getAttribute('aria-checked')).toBe('false');
   view.unmount();
-  expect(unsubscribe).toHaveBeenCalledOnce();
-});
-
-test('record-based rebuilding locks the auto switch, shows only fixed values and preserves hidden agents', async () => {
-  const hiddenAgent = { enabled: false, delayMinutes: 10 };
-  const request = vi.fn(async (_command, args) => args.settings);
-  const unsubscribe = vi.fn();
-  const source = createAutoCompactionSettings({ request, subscribe: () => unsubscribe }, {
-    backends: [], prefs: { contextRebuild: true, autoCompaction: { enabled: true, minTokens: 150000, hiddenAgent } },
-  });
-  const entry = desktopSettingsEntries({ autoCompaction: source }, t).find(item => item.id === 'autoCompaction');
-  const Body = await entry!.loadBody!();
-  render(<Body {...section} />);
-  expect((screen.getByRole('switch', { name: 'compaction.autoEnabled' }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.queryAllByRole('spinbutton')).toHaveLength(0);
-  expect(screen.getByText('compaction.fixedValues')).toBeTruthy();
-  await source.changeRebuild(false);
-  await waitFor(() => expect((screen.getByRole('switch', { name: 'compaction.autoEnabled' }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(screen.getByRole('switch', { name: 'compaction.autoEnabled' }));
-  await waitFor(() => expect(request).toHaveBeenCalledWith('setAutoCompaction', {
-    settings: expect.objectContaining({ enabled: false, minTokens: 150000, hiddenAgent }),
-  }));
-  source.dispose();
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 

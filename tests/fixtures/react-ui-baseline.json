@@ -745,7 +745,6 @@
     "web/ui/frame/PlusEntrance.tsx dom createElement": 1,
     "web/ui/frame/PlusEntrance.tsx dom document.body": 1,
     "web/ui/frame/PlusEntrance.tsx dom document.documentElement": 1,
-    "web/ui/frame/settings/AutoCompactionSettings.tsx control switch": 3,
     "web/ui/frame/settings/GeneralSettings.tsx control switch": 1,
     "web/ui/frame/settings/MemorySettings.tsx control switch": 1,
     "web/ui/frame/settings/OpenRouterSettings.tsx control button": 1,

@@ -273,6 +273,7 @@ export function createClientSettings(dependencies) {
     };
     const setupSettings = {
       recheck: refreshAuth,
+      shell: { agents: () => state.backends, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe },
       presentation: {
         read: () => state,
         subscribe(listener) {
@@ -290,7 +291,15 @@ export function createClientSettings(dependencies) {
         },
       },
     };
+    // 設定 › エージェント › チャットの既定値（選んだ範囲の層を読み書きする本文。一覧と接続先の管理は会話の入力欄と同じものを使う）
+    const chatDefaults = {
+      agents: () => state.backends.filter((b) => b.id !== 'fake').map((b) => ({ id: b.id, label: b.label })),
+      loadVocab: (id) => loadVocab(id, '', state.cwd || ''),
+      loadEfforts: ({ backend, model }) => requestHost('efforts', { backend, account: '', model, cwd: state.cwd || undefined }),
+      showMenu, subscribe: settingsConnection.subscribe, openConns: openAgentConns,
+    };
     registerDesktopSettings({
+      chatDefaults,
       setup: setupSettings, device: deviceSettings, updates: dependencies.updatesUi,
       memory: memorySettings, autoCompaction: autoCompactionSettings, delegation: delegationSettings,
       input: inputSettings, notifications: notifySettings, usage: usageSettings,
