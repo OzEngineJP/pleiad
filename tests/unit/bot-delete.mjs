@@ -74,24 +74,25 @@ export default async function(t) {
     const dm = live.dmChannelId;
     await op('channels.post', { channelId: dm, text: 'echo:preserved' });
     const sessionId = await until(async () => (await op('bots.get', { botId: live.id })).dmSessionId);
-    await until(async () => !(await client.cmd('running')).turns.some(x => x.sessionId === sessionId));
+    // 返事の投稿は、本文と state: 'done' が先に保存され、ターンの完了印 completedAt はその後に付く。
+    // running は会話の作成から実行開始までの間も空なので、完了の待ちには使わず、投稿に completedAt が付くのを待つ。
+    const settled = (channelId, bot, count, threadId) => until(async () => {
+      const posts = (await op('channels.read', { channelId, ...(threadId ? { threadId } : {}) })).posts;
+      const replies = posts.filter(p => p.author?.botId === bot);
+      return replies.length >= count && replies.every(p => p.state === 'done' && p.completedAt) && posts;
+    });
+    await settled(dm, live.id, 1);
     const channel = await op('channels.create', { name: 'Archive-tests', members: [live.id] });
     const root = await op('channels.post', { channelId: channel.id, text: 'echo:thread', to: live.id });
-    await until(async () => (await op('channels.read', { channelId: channel.id, threadId: root.id })).threads.some(th => th.sessions?.[live.id]));
-    await until(async () => !(await client.cmd('running')).turns.length);
-    // 会話が作成されてから実行が始まるまでの間は running が空になる。返事の保存完了を待って比較する。
-    const postsBefore = await until(async () => {
-      const posts = (await op('channels.read', { channelId: channel.id, threadId: root.id })).posts;
-      return posts.some(p => p.author?.botId === live.id && p.state === 'done') && posts;
-    });
+    const postsBefore = await settled(channel.id, live.id, 1, root.id);
     const routine = await op('routines.create', { name: 'Later', botId: live.id, channelId: channel.id, prompt: 'echo:later', trigger: { kind: 'daily', at: '23:59' } });
     await client.runTurn({ sessionId, prompt: 'control-info' });
     const control = JSON.parse((await client.cmd('loadSession', { sessionId })).messages.at(-1).text);
     const survivor = await op('bots.create', { name: 'Survivor', backend: 'fake' });
     const shared = await op('channels.post', { channelId: channel.id, text: 'echo:shared', to: live.id });
-    await until(async () => !(await client.cmd('running')).turns.length);
+    await settled(channel.id, live.id, 1, shared.id);
     await op('channels.post', { channelId: channel.id, threadId: shared.id, text: 'echo:other', to: survivor.id });
-    await until(async () => !(await client.cmd('running')).turns.length);
+    await settled(channel.id, survivor.id, 1, shared.id);
     const before = await client.cmd('loadSession', { sessionId });
     const summary = await op('bots.get', { botId: live.id });
     t.ok('確認用に保持会話数と停止ルーティン数を返す', summary.deletion.conversations === 3 && summary.deletion.routines === 1, JSON.stringify(summary.deletion));
@@ -108,7 +109,10 @@ export default async function(t) {
     t.ok('既存スレッドの投稿は保存前に拒否', await fails(() => op('channels.post', { channelId: channel.id, threadId: root.id, text: 'forbidden' })));
     t.ok('閲覧用スレッドの本文編集もサーバーが拒否', await fails(() => op('channels.edit', { channelId: channel.id, postId: root.id, text: 'forbidden edit' }), 'READ_ONLY'));
     const threadAfter = await op('channels.read', { channelId: channel.id, threadId: root.id });
-    t.ok('スレッドに閲覧用状態を保存し、投稿本文を変えない', threadAfter.threads.some(th => th.deletedBot?.id === live.id) && JSON.stringify(threadAfter.posts) === JSON.stringify(postsBefore));
+    const postsSame = JSON.stringify(threadAfter.posts) === JSON.stringify(postsBefore);
+    const threadMarked = threadAfter.threads.some(th => th.deletedBot?.id === live.id);
+    t.ok('スレッドに閲覧用状態を保存し、投稿本文を変えない', threadMarked && postsSame,
+      threadMarked && postsSame ? undefined : JSON.stringify({ threadMarked, threads: threadAfter.threads, before: postsBefore, after: threadAfter.posts }));
     t.ok('チャンネルの members から参照を除去', !(await op('channels.get', { channelId: channel.id })).members.includes(live.id));
     t.ok('ルーティンを削除せず一時停止', (await op('routines.get', { routineId: routine.id })).paused === true);
     t.ok('不在の bot のルーティン再開・手動実行を拒否', await fails(() => op('routines.resume', { routineId: routine.id })) && await fails(() => op('routines.run', { routineId: routine.id })));
@@ -117,7 +121,7 @@ export default async function(t) {
     await op('routines.resume', { routineId: routine.id });
     t.ok('残したルーティンの改名と生存 bot への付け替え・再開は可能', !(await op('routines.get', { routineId: routine.id })).paused);
     await op('channels.post', { channelId: channel.id, threadId: shared.id, text: 'echo:still live', to: survivor.id });
-    await until(async () => !(await client.cmd('running')).turns.length);
+    await settled(channel.id, survivor.id, 2, shared.id);
     const sharedAfter = (await op('channels.read', { channelId: channel.id, threadId: shared.id })).threads.find(th => th.threadId === shared.id);
     t.ok('共有スレッドの生存 bot は会話を継続できる', Boolean(sharedAfter?.sessions?.[survivor.id]) && !sharedAfter.sessions[live.id]);
     const controlRes = await fetch(control.url, { method: 'POST', headers: { authorization: `Bearer ${control.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'call_op', arguments: { op: 'sessions.send', args: { sessionId: sharedAfter.sessions[survivor.id], prompt: 'echo:forbidden token' } } } }) });
