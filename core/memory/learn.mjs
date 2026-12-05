@@ -241,7 +241,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const channelScope = scope ? new Set(scope.channelIds ?? []) : null;
     for (const row of sessionScope?.size === 0 ? [] : await sessionRows()) {
       if (row?.id) knownRows.set(row.id, row);
-      if (!row?.id || ['learner', 'routine'].includes(row.bot?.kind) || row.unsent) continue;
+      if (!row?.id || row.bot?.kind === 'learner' || row.unsent) continue;
       if (sessionScope && !sessionScope.has(row.id)) continue;
       // 走っている会話は読まずに次の回へ（カーソルを進めない。予定の回の lastRunAt は始めた時刻なので、ターンが終わった更新で次に拾える）
       if (sessionRunning(row.id)) { deferred.add(row.id); continue; }

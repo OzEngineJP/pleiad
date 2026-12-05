@@ -123,7 +123,7 @@ export function routingLine(routing, names = defaultNames) {
   if (low) notes.push(lowHeadroomText(low));
   if (routing.baseTier && routing.tier && tierBelow(routing.tier, routing.baseTier, routing.tierIndex, routing.baseTierIndex))
     notes.push(t('routing.line.selectedLower'));
-  const first = routing.skipped?.[0];
+  const first = Array.isArray(routing.skipped) ? routing.skipped[0] : null;
   if (first && !low && !notes.length) notes.push(skippedPhrase(first, names));
   return [head, ...notes].join(t('routing.line.join'));
 }
@@ -395,7 +395,7 @@ export function routingFacts(routing, { names = defaultNames, compaction = null 
   if (routing.usageAt) facts.push(routeFact(t('routing.detail.usageAt'), fmt.dateTime(routing.usageAt)));
   const candidates = [];
   let n = 0;
-  for (const s of routing.skipped ?? []) {
+  for (const s of Array.isArray(routing.skipped) ? routing.skipped : []) {
     const { backend, model, endpoint } = splitCandidate(s.candidate);
     candidates.push(candidateData({ n: ++n, backend, model, used: false, skipped: s, account: endpoint ? undefined : s.account, accountLabel: s.accountLabel,
       endpoint: endpoint ?? s.endpoint ?? null, endpointLabel: s.endpointLabel ?? null,

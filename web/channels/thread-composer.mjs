@@ -6,10 +6,12 @@
 // @ が無ければ前に答えた bot が受ける。設定は bot のページでだけ変える。行は添付と送信だけ。
 // 例外が 1 つ: 行にある「ロゴ + モデル」の札は、いま実際に動いているエージェント・モデルを読むだけの札（▾ なし・面は開かない）。
 // 押すと bot のページの「動かし方」へ移る＝設定を変える場所は今までどおり bot のページだけ（承認済み 2026-12-01。web/channels/agent-run.mjs）。
-// 上段はサブエージェントのボタンだけを使う。送信の日時、待ち行列、文脈のメーター、再開は隠す。
+// 上段はサブエージェントのボタン・文脈のメーター（読むだけ）・自動圧縮の状態（読むだけ）・使用量の札を使う。再開は隠す（文脈のメーターは承認済み 2026-12-05）。
 // 口は流れの入力欄（createChComposer）と同じ形にしてある（thread.mjs がそのまま使う）。
-import { mountResendBand } from '../generated/react.mjs';
+import { mountContextStripMeter, mountContextStripStatus, mountResendBand } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
+import { compactNumber, compactTime } from '../context-strip.mjs';
+import { buildThreadContextView } from './thread-context.mjs';
 import { setupMentionComplete } from './mention-complete.mjs';
 import { setupMentionBlocks } from './mention-blocks.mjs';
 import { draftStore, persistDrafts } from './ch-composer.mjs';
@@ -23,7 +25,7 @@ import { createNextActions } from './next-actions.mjs';
 const PREFIX = 'th';
 const SAVE_WAIT_MS = 400;
 /** スレッドではまだ使わない部品（段ごとに開ける） */
-const UNUSED = ['armedChip', 'draftSaved', 'resume', 'contextMeterWrap', 'contextStripStatus', 'nextSettings',
+const UNUSED = ['armedChip', 'draftSaved', 'resume', 'nextSettings',
   'resumeNote', 'armedNote', 'draftFail', 'connNote', 'cwdChip'];
 
 /**
@@ -53,6 +55,10 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   form.noValidate = true;
   const els = composerEls(PREFIX, form);
   for (const part of UNUSED) if (els[part]) els[part].hidden = true;
+  // 文脈メーターは読むだけ: ポップアップは使わず、表示時に React の readOnly な ContextStripMeter を contextMeterWrap に描く
+  const meterId = els.contextMeter?.id;
+  if (els.contextMeterPop) els.contextMeterPop.hidden = true;
+  if (els.contextMeterWrap) els.contextMeterWrap.hidden = true;
   els.workEntry.hidden = false;
   // 読むだけの札: bot が決まるまでは隠しておく（thread.mjs の syncRunChip が描く）
   els.modelChip.hidden = true;
@@ -358,6 +364,92 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     blocked: () => disabled || busy() || edit.active || pendingEdit || c.shell?.active || c.shell?.blocked || att.items.length > 0,
   });
 
+  // ---- 入力欄の上の帯: 文脈のメーター（読むだけ）・自動圧縮の状態（読むだけ）。帯は列の幅で縮める（チャットの fitContextStrip と同じ）
+  let contextData = null;
+  let contextShown = false;
+  let paintContextMeter = null, paintContextStatus = null;
+  const stripPhone = matchMedia('(max-width:480px)');
+  let stripLevel = 0;
+  const stripNeed = [];
+  const stripIsNarrow = () => stripPhone.matches || stripLevel > 0;
+  function syncStripVisible() {
+    if (!els.contextStrip) return;
+    const prev = els.contextStrip.hidden;
+    els.contextStrip.hidden = els.workEntry.hidden && els.usageChip.hidden && !contextShown;
+    els.contextStrip.classList.toggle('compact', stripIsNarrow());
+    if (prev && !els.contextStrip.hidden) fitStrip();
+  }
+  function fitStrip() {
+    const strip = els.contextStrip;
+    if (!strip) return;
+    const width = strip.getBoundingClientRect().width;
+    strip.classList.toggle('compact', stripIsNarrow());
+    if (strip.hidden || !width) return;
+    const set = (next) => {
+      stripLevel = next;
+      strip.classList.toggle('compact', stripIsNarrow());
+      strip.classList.toggle('tight', stripLevel > 1);
+    };
+    const need = () => {
+      const left = strip.getBoundingClientRect().left;
+      let right = 0;
+      for (const node of strip.children) if (node.offsetParent) right = Math.max(right, node.getBoundingClientRect().right - left);
+      return right;
+    };
+    const before = stripLevel;
+    while (stripLevel > 0 && width >= stripNeed[stripLevel - 1]) set(stripLevel - 1);
+    if (stripLevel !== before) paintContextNow();
+    while (stripLevel < 2 && need() > width + 0.5) {
+      stripNeed[stripLevel] = need();
+      set(stripLevel + 1);
+      paintContextNow();
+    }
+  }
+  function paintContextNow() {
+    const view = contextData
+      ? buildThreadContextView({ target: contextData.target, context: contextData.context, narrow: stripIsNarrow(), t, compactNumber, compactTime })
+      : { show: false };
+    contextShown = Boolean(view.show);
+    if (els.contextStripStatus) paintContextStatus ??= mountContextStripStatus(els.contextStripStatus);
+    if (!view.show) {
+      if (els.contextMeterWrap) els.contextMeterWrap.hidden = true;
+      paintContextStatus?.({});
+      els.contextStrip?.removeAttribute('data-phase');
+      syncStripVisible();
+      return;
+    }
+    if (els.contextStrip) els.contextStrip.dataset.phase = view.phase ?? '';
+    if (els.contextMeterWrap) els.contextMeterWrap.hidden = !view.showMeter;
+    if (view.showMeter && els.contextMeterWrap) {
+      paintContextMeter ??= mountContextStripMeter(els.contextMeterWrap);
+      paintContextMeter({
+        id: meterId,
+        label: view.meterLabel,
+        amounts: view.amounts,
+        narrow: stripIsNarrow(),
+        scheduled: view.scheduled,
+        time: view.time,
+        readOnly: true,
+        subject: view.subject || undefined,
+      });
+    }
+    paintContextStatus?.(view.status);
+    syncStripVisible();
+  }
+  function setContext(next) {
+    contextData = next ?? null;
+    paintContextNow();
+    fitStrip();
+  }
+  const stripWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fitStrip()) : null;
+  if (stripWatch) {
+    for (const node of [els.contextStrip, els.contextMeterWrap, els.usageChip, els.contextStripStatus, els.workEntry]) {
+      if (node) stripWatch.observe(node);
+    }
+  }
+  const onStripPhoneChange = () => { paintContextNow(); fitStrip(); };
+  stripPhone.addEventListener('change', onStripPhoneChange);
+
   return {
     dismissWake,
     showReplyTarget: notices.showReplyTarget,
@@ -365,6 +457,9 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     el: form,
     nextActions,
     work: { strip: els.contextStrip, entry: els.workEntryButton, wrap: els.workEntry, usageChip: els.usageChip, runChip: els.modelChip },
+    setContext,
+    syncStripVisible,
+    hasContext: () => contextShown,
     input,
     editor: c.editor,
     attach: att,
@@ -434,6 +529,8 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       saveDraft();
+      stripWatch?.disconnect();
+      stripPhone.removeEventListener('change', onStripPhoneChange);
       document.removeEventListener('visibilitychange', onHidden);
       removeEventListener('pagehide', saveDraft);
       notices.destroy();
