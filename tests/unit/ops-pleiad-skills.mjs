@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
-import { createPleiadSkills } from '../../core/pleiad-skills.mjs';
+import { createPleiadSkills, MAX_BODY, MAX_DESCRIPTION } from '../../core/pleiad-skills.mjs';
 
 export const name = 'ops-pleiad-skills';
 export const title = 'Pleiad の Skills・指示の層の操作: AI は承認カード・人は通る・riskOf・承認後に一度だけ書く・読む本文を切って伏せる';
@@ -125,6 +125,31 @@ export default async function (t) {
     t.ok('無い Skill を消すと NOT_FOUND', missing.ok === false && missing.code === 'NOT_FOUND', JSON.stringify(missing));
     const badScope = await call(human, 'context.setPleiadSkill', { name: 'x1', scope: 'cloud', on: true }, d4);
     t.ok('層の名前が違えば入力の検査で断る', badScope.ok === false);
+    // 本文・説明の上限は入力の検査（承認カードを出す前）で断る。保存の側と同じ値
+    const dc = fakeDeps(path.join(tmp, 'dc'));
+    const tooLongBody = await call(ask, 'context.savePleiadSkill', { name: 'big', description: 'd', body: 'あ'.repeat(MAX_BODY + 1) }, dc);
+    const tooLongDesc = await call(ask, 'context.savePleiadSkill', { name: 'big', description: 'あ'.repeat(MAX_DESCRIPTION + 1), body: 'b' }, dc);
+    t.ok('本文・説明が保存の上限を超えると、承認カードを出す前に断る（承認を待たせて保存で落とさない）', tooLongBody.ok === false && tooLongDesc.ok === false && !tooLongBody.pending && !tooLongDesc.pending && dc.log.approvals.length === 0,
+      JSON.stringify([tooLongBody, tooLongDesc]).slice(0, 300));
+
+    // ---- アカウントの層に書く承認カードには、ほかの PC にも届くことを 1 文足す
+    const accSave = await call(ask, 'context.savePleiadSkill', { name: 'shared', description: '共有', body: '本文', scope: 'account' }, dc);
+    const hostSave = await call(ask, 'context.savePleiadSkill', { name: 'mine', description: '自分だけ', body: '本文' }, dc);
+    const accNote = dc.log.approvals[0]?.change?.note ?? '', hostNote = dc.log.approvals[1]?.change?.note ?? '';
+    t.ok('アカウントの層の Skill を作る承認カード: 「ほかの PC のエージェントにも届く」の 1 文がある・この PC の層のカードには無い',
+      accSave.pending === true && hostSave.pending === true && accNote.includes('Plus の同期でほかの PC') && !hostNote.includes('Plus の同期でほかの PC'), `${accNote} / ${hostNote}`);
+    await dc.log.approvals[0].proceed();
+    const accDel = await call(ask, 'context.deletePleiadSkill', { name: 'shared' }, dc);
+    t.ok('アカウントの層の Skill を消す・切り替える承認カードにも同じ 1 文がある', accDel.pending === true && (dc.log.approvals.at(-1).change.note ?? '').includes('Plus の同期でほかの PC'));
+    const accOn = await call(ask, 'context.setPleiadSkill', { name: 'shared', on: true }, dc);
+    t.ok('アカウントの層の Skill を入れる承認カードにも同じ 1 文がある', accOn.pending === true && (dc.log.approvals.at(-1).change.note ?? '').includes('Plus の同期でほかの PC'));
+    const accIns = await call(ask, 'context.setPlyInstructions', { action: 'toggle', id: 'todos', on: false, scope: 'account' }, dc);
+    const hostIns = await call(ask, 'context.setPlyInstructions', { action: 'toggle', id: 'todos', on: false }, dc);
+    const insNotes = dc.log.approvals.slice(-2).map((a) => a.change.note ?? '');
+    t.ok('Pleiad の指示をアカウントの層に書く承認カードにも同じ 1 文がある（この PC の層のカードには無い）', accIns.pending === true && hostIns.pending === true && insNotes[0].includes('Plus の同期でほかの PC') && !insNotes[1].includes('Plus の同期でほかの PC'), insNotes.join(' / '));
+    // 作れない理由に、層の内部名（account・host）をそのまま出さない
+    const dup = await dc.store.save({ name: 'dup', description: 'd', body: 'b', scope: 'account' }).then(() => dc.store.save({ name: 'dup', description: 'd', body: 'b', scope: 'host' })).then(() => null, (e) => e);
+    t.ok('同じ名前が別の層にあって断るときの文は、層を「アカウントの層」と言う（account と出さない）', Boolean(dup) && dup.message.includes('アカウントの層') && !/account|host/.test(dup.message), dup?.message);
 
     // ---- 読む: AI には本文を切って秘密を伏せる・人には全文
     const d5 = fakeDeps(path.join(tmp, 'd5'));

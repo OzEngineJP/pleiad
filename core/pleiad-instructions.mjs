@@ -68,8 +68,11 @@ const storedSchema = z.object({
   pin: z.boolean().optional(),
 });
 const CONTENT_FIELDS = ['name', 'body', 'target', 'agents'];
-/** 自分で足した項目の、アカウントの層の項目に「入れる・切る」だけを重ねる札（本文などを持たない）。前の版の読み込みでは落ちる */
-const isStub = item => !isBuiltin(item.id) && CONTENT_FIELDS.every(k => item[k] === undefined);
+/**
+ * 自分で足した項目の、アカウントの層の項目に重ねる札。欄がそろっていない（変えた欄だけを持つ）もの。
+ * 「入れる・切る」と渡す場所だけの札と、この PC で本文などを 1 つ変えた札がある。前の版の読み込みでは落ちる
+ */
+const isStub = item => !isBuiltin(item.id) && !CONTENT_FIELDS.every(k => item[k] !== undefined);
 const cleanStored = ({ pin, places, ...rest }) => ({ ...rest, ...(places !== undefined ? { places: normalizeScope(places) } : {}), ...(pin ? { pin: true } : {}) });
 
 /** 既定の並び（前の版の委譲の指示のスイッチ on を child に写す） */
@@ -206,6 +209,20 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('order'), ids: z.array(z.string()).max(MAX_ITEMS) }).strict(),
 ]);
 
+/** 1 つのエージェントの入れる・切るを、今の（入れているか・エージェントの組）に当てた結果 */
+function toggledAgents(curOn, curAgents, agent, on) {
+  let nextOn = curOn, nextAgents = curAgents;
+  if (on) {
+    nextAgents = !curOn ? [agent] : AGENTS.filter(x => x === agent || curAgents.includes(x));
+    nextOn = true;
+  } else if (curOn) {
+    const rem = AGENTS.filter(x => curAgents.includes(x) && x !== agent);
+    if (rem.length === 0) { nextOn = false; nextAgents = [agent]; }
+    else nextAgents = rem;
+  }
+  return { on: nextOn, agents: nextAgents };
+}
+
 /**
  * 1 つ変えた新しい並びを返す（元の list は変えない）。locale は既定の項目の編集を「既定と同じか」で比べる言語（画面の言語）。
  *   save        { id?, name, body, target, agents }  id が無ければ足す（連動の項目の前 = 最後）。既定の項目は既定と同じ値なら編集扱いにしない
@@ -243,17 +260,7 @@ export function changePlyInstructions(list, args, locale) {
   }
   else if (a.action === 'toggleAgent') {
     const i = at(a.id), item = next[i];
-    const curAgents = item.agents ?? builtinAgents(item.id);
-    let nextOn = item.on;
-    let nextAgents = curAgents;
-    if (a.on) {
-      nextAgents = !item.on ? [a.agent] : AGENTS.filter(x => x === a.agent || curAgents.includes(x));
-      nextOn = true;
-    } else if (item.on) {
-      const rem = AGENTS.filter(x => curAgents.includes(x) && x !== a.agent);
-      if (rem.length === 0) { nextOn = false; nextAgents = [a.agent]; }
-      else nextAgents = rem;
-    }
+    const { on: nextOn, agents: nextAgents } = toggledAgents(item.on, item.agents ?? builtinAgents(item.id), a.agent, a.on);
     const base = isBuiltin(item.id)
       ? {
           name: item.name ?? builtinName(locale, item.id),
@@ -337,6 +344,49 @@ export function layerInstructions(host, account) {
 /** 渡す場所の変更のあとの片付け。'all' は、上の層に絞りが無ければ「欄なし」と同じなので持たない */
 const tidyPlaces = (item, upper) => { if (item.places === 'all' && upper?.places === undefined) delete item.places; };
 
+/** 層を重ねる前（アカウントの層、無ければ既定）の欄の値。自分で足した項目でアカウントの層に無ければ undefined */
+const upperField = (id, field, accItem, locale) => {
+  if (accItem?.[field] !== undefined) return accItem[field];
+  if (!isBuiltin(id)) return undefined;
+  return field === 'name' ? builtinName(locale, id) : field === 'body' ? builtinBody(locale, id) : field === 'target' ? BUILTIN[id].target : builtinAgents(id);
+};
+const sameField = (field, x, y) => (field === 'body' ? String(x).trim() === String(y).trim() : JSON.stringify(x) === JSON.stringify(y));
+
+/**
+ * save・toggleAgent を、この PC の層には「重ねた今の値と違う欄」だけを書いて当てる。
+ *   - 重ねた値と同じ欄は、この PC の層の今のまま（持っていなければ持たない）。画面が重ねた値を全部の欄で送ってきても、変わった欄だけが残る
+ *   - 変えた値が上の層（アカウント・既定）の値に戻るなら、その欄をこの PC の層から外す（また継ぐ）
+ *   - 名前は辞書の訳で固定しない（変えたときだけ持つ）。「入れる・切る」が変わるときだけ on を書き、アカウントの層に同じ既定の項目があれば pin を付ける
+ */
+function overrideFields(list, account, args, locale, accItem) {
+  const parsed = actionSchema.safeParse(args);
+  if (!parsed.success) throw new Error(t('plyInstructions.invalid'));
+  const a = parsed.data, at = list.findIndex(i => i.id === a.id);
+  if (at < 0) throw new Error(t('plyInstructions.notFound'));
+  const eff = layerInstructions(list, account).find(i => i.id === a.id);
+  if (!eff) throw new Error(t('plyInstructions.notFound'));
+  const h = { ...list[at] };
+  const effField = f => eff[f] ?? upperField(a.id, f, accItem, locale);
+  let value, nextOn = eff.on;
+  if (a.action === 'save') {
+    value = { name: a.name, body: a.body, target: a.target, agents: AGENTS.filter(x => a.agents.includes(x)) };
+    if (a.places !== undefined) { h.places = normalizeScope(a.places); tidyPlaces(h, accItem); }
+  } else {
+    const r = toggledAgents(eff.on, effField('agents'), a.agent, a.on);
+    value = { agents: AGENTS.filter(x => r.agents.includes(x)) };
+    nextOn = r.on;
+  }
+  for (const [f, v] of Object.entries(value)) {
+    if (sameField(f, v, effField(f))) continue;
+    const upper = upperField(a.id, f, accItem, locale);
+    if (upper !== undefined && sameField(f, v, upper)) delete h[f]; else h[f] = v;
+  }
+  if (nextOn !== eff.on) { h.on = nextOn; if (isBuiltin(a.id) && accItem) h.pin = true; }
+  const next = list.map(item => ({ ...item }));
+  next[at] = h;
+  return next;
+}
+
 /**
  * この PC の層の 1 つの変更（changePlyInstructions と同じ action に places を足したもの）。account はアカウントの層（変えた項目）。
  *   - アカウントの層の自分で足した項目には札を置いて重ねる（削除はアカウントの層で）。toggleAgent は今の（重ねた）値から絞る
@@ -352,10 +402,9 @@ export function changeHostInstructions(host, account, args, locale) {
     if (args.action === 'delete') throw new Error(t('plyInstructions.accountItem'));
     list.push({ id, on: accItem.on !== false });
   }
-  if (id && accItem && args.action === 'toggleAgent') {
-    const eff = layerInstructions(list, account).find(i => i.id === id);
-    const at = list.findIndex(i => i.id === id);
-    if (eff && at >= 0) list[at] = { ...list[at], on: eff.on, ...Object.fromEntries(CONTENT_FIELDS.filter(f => eff[f] !== undefined).map(f => [f, eff[f]])) };
+  // 内容を変える（save・toggleAgent）は、重ねた値と違う欄だけをこの PC の層に書く（全部の欄を写すと、アカウントで後から変えた値がこの PC に付いてこない）
+  if (id && (isBuiltin(id) || accItem) && (args.action === 'save' || args.action === 'toggleAgent')) {
+    return overrideFields(list, account, args, locale, accItem);
   }
   if (args?.action === 'reset' && id && !isBuiltin(id)) {
     // 札だけの項目は、戻すとは札を外すこと
@@ -369,7 +418,7 @@ export function changeHostInstructions(host, account, args, locale) {
   const next = changePlyInstructions(list, a, locale);
   const item = id ? next.find(i => i.id === id) : null;
   if (item) {
-    if ((a.action === 'toggle' || a.action === 'toggleAgent') && accItem && isBuiltin(id)) item.pin = true;
+    if (a.action === 'toggle' && accItem && isBuiltin(id)) item.pin = true;
     if (a.action === 'places') tidyPlaces(item, accItem);
   }
   return next;

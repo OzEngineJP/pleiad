@@ -7,7 +7,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPleiadSkills, parseSkill, serializeSkill, normalizeState, skillsItem, SKILLS_ID, MAX_SKILLS, FILE_LIMIT_BYTES } from '../../core/pleiad-skills.mjs';
+import { createPleiadSkills, parseSkill, serializeSkill, normalizeState, skillsItem, SKILLS_ID, MAX_SKILLS, MAX_BODY, FILE_LIMIT_BYTES } from '../../core/pleiad-skills.mjs';
 import { createLayerFiles, createStateFiles, placesMatch, STATE_LIMIT_BYTES } from '../../core/pleiad-account.mjs';
 import {
   AGENTS, normalizePlyInstructions, normalizeAccountInstructions, layerInstructions, changeHostInstructions, changeAccountInstructions,
@@ -81,8 +81,60 @@ export default async function (t) {
       t.ok(`作れない: ${label}`, e?.code === 'INVALID' && !(await exists(path.join(data, 'skills-host', args.name ?? 'x'))), e?.message);
     }
 
+    // ---- 書く先の守り（リンク・機器の名前・大きさ・新しい版の状態ファイル）
+    for (const dev of ['con', 'prn', 'aux', 'nul', 'com1', 'com9', 'lpt1', 'lpt9']) {
+      const e = await fails(() => skills.save({ name: dev, description: 'd', body: 'b' }));
+      t.ok(`作れない: Windows の機器の名前「${dev}」`, e?.code === 'INVALID', e?.message);
+    }
+    const okNames = await Promise.all(['console', 'com10', 'null-pointer', 'aux1'].map((n) => skills.save({ name: n, description: 'd', body: 'b' }).then(() => true, () => false)));
+    t.ok('機器の名前に似ただけの名前（console・com10・null-pointer・aux1）は作れる', okNames.every(Boolean));
+    for (const n of ['console', 'com10', 'null-pointer', 'aux1']) await skills.remove(n);
+
+    const linkData = path.join(tmp, 'linked'), linkTarget = path.join(tmp, 'link-target');
+    await fs.mkdir(path.join(linkData, 'skills-host'), { recursive: true });
+    await fs.mkdir(linkTarget, { recursive: true });
+    await fs.writeFile(path.join(linkTarget, 'SKILL.md'), '---\nname: "orig"\ndescription: "元"\n---\n\n元の本文\n');
+    await fs.symlink(linkTarget, path.join(linkData, 'skills-host', 'via-link'), 'junction');
+    const linked = createPleiadSkills(linkData);
+    const viaLink = await fails(() => linked.save({ name: 'via-link', description: '上書き', body: '書き換え' }));
+    t.ok('Skill のフォルダーがリンク（ジャンクション・シンボリックリンク）なら書かない（リンク先を書き換えない）', viaLink?.code === 'INVALID'
+      && (await fs.readFile(path.join(linkTarget, 'SKILL.md'), 'utf8')).includes('元の本文'), viaLink?.message);
+    const rootTarget = path.join(tmp, 'root-target');
+    await fs.mkdir(rootTarget, { recursive: true });
+    const linkData2 = path.join(tmp, 'linked2');
+    await fs.mkdir(linkData2, { recursive: true });
+    await fs.symlink(rootTarget, path.join(linkData2, 'skills-host'), 'junction');
+    const viaRoot = await fails(() => createPleiadSkills(linkData2).save({ name: 'fresh', description: 'd', body: 'b' }));
+    t.ok('層の置き場そのものがリンクでも書かない（リンク先に作らない）', viaRoot?.code === 'INVALID' && (await fs.readdir(rootTarget)).length === 0, viaRoot?.message);
+    const hugeBody = 'あ'.repeat(MAX_BODY), hugeDesc = 'い'.repeat(500);
+    const maxed = createPleiadSkills(path.join(tmp, 'maxed'));
+    const savedMax = await maxed.save({ name: 'max-size', description: hugeDesc, body: hugeBody });
+    t.ok('文字数の上限いっぱいの本文・説明を書いても、読むときの上限（バイト）を超えず、そのまま読み戻せる（書けたのに読めない、が無い）',
+      savedMax.body.trim() === hugeBody && (await fs.stat(path.join(tmp, 'maxed', 'skills-host', 'max-size', 'SKILL.md'))).size <= FILE_LIMIT_BYTES && (await maxed.list()).some((s) => s.name === 'max-size'));
+    const tooMany = await fails(() => maxed.save({ name: 'too-long', description: 'd', body: 'あ'.repeat(MAX_BODY + 1) }));
+    t.ok('本文が文字数の上限を超えれば断る', tooMany?.code === 'INVALID');
+    // 新しい版（version が 1 でない）の状態ファイルは、読むだけで上書きしない
+    const newer = path.join(tmp, 'newer');
+    await fs.mkdir(path.join(newer, 'skills-host', '.state'), { recursive: true });
+    const newerFile = path.join(newer, 'skills-host', '.state', 'skills.json');
+    const newerText = JSON.stringify({ version: 2, skills: { keep: { on: true } }, future: 'x' });
+    await fs.writeFile(newerFile, newerText);
+    const newerSkills = createPleiadSkills(newer);
+    await fs.mkdir(path.join(newer, 'skills-host', 'keep'), { recursive: true });
+    await fs.writeFile(path.join(newer, 'skills-host', 'keep', 'SKILL.md'), 'x');
+    t.ok('新しい版の状態ファイルは読まない（無いものとして扱う）', (await newerSkills.list()).find((s) => s.name === 'keep')?.on === false);
+    const overNewer = await fails(() => newerSkills.setState({ name: 'keep', on: true, scope: 'host' }));
+    t.ok('新しい版の状態ファイルへは書かない（断って、ファイルは 1 バイトも変えない）', overNewer?.code === 'INVALID' && (await fs.readFile(newerFile, 'utf8')) === newerText, overNewer?.message);
+    const saveOverNewer = await fails(() => newerSkills.save({ name: 'second', description: 'd', body: 'b', on: true }));
+    t.ok('新しい版の状態ファイルがあるとき、Skill を作って状態を書く操作も同じく断り、状態ファイルは変わらない', saveOverNewer?.code === 'INVALID' && (await fs.readFile(newerFile, 'utf8')) === newerText, saveOverNewer?.message);
+    const instrFile = createStateFiles(path.join(tmp, 'newer-instr'));
+    await fs.mkdir(path.join(tmp, 'newer-instr'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'newer-instr', 'instructions.json'), JSON.stringify({ version: 3, items: [{ id: 'todos', on: false }] }));
+    const instrWrite = await fails(() => instrFile.update('instructions', () => ({ items: [] })));
+    t.ok('指示の状態ファイルも同じ（新しい版は上書きしない）', instrWrite?.code === 'INVALID' && JSON.parse(await fs.readFile(path.join(tmp, 'newer-instr', 'instructions.json'), 'utf8')).version === 3);
+
     // ---- 数の上限
-    const many = createPleiadSkills(path.join(tmp, 'many'));
+    const many =createPleiadSkills(path.join(tmp, 'many'));
     for (let i = 0; i < MAX_SKILLS; i++) await many.save({ name: `s${i}`, description: 'd', body: 'b' });
     const over = await fails(() => many.save({ name: 'one-more', description: 'd', body: 'b' }));
     t.ok(`上限（${MAX_SKILLS} 件）を超える新規は断る・直すのは通る`, over?.code === 'INVALID' && (await many.save({ name: 's0', description: 'd2', body: 'b' })).description === 'd2');
@@ -146,11 +198,17 @@ export default async function (t) {
     const inProj = normalizeScope({ folders: [proj] });
     t.ok('placesMatch: フォルダーの中（下も）だけ当たる・外と cwd 不明は当たらない', placesMatch(inProj, path.join(proj, 'src')) && placesMatch(inProj, proj)
       && !placesMatch(inProj, other) && !placesMatch(inProj, null) && !placesMatch(inProj, proj + '-sibling'));
+    // 作業場所の候補（cwd と git の本体のフォルダー。worktree の会話は、本体のフォルダーに絞った項目に当たる）
+    const worktreeDir = path.join(tmp, 'wt', 'tree');
+    t.ok('placesMatch: 候補の並びのどれかがフォルダーの中なら当たる（worktree の cwd + 本体のフォルダー）', placesMatch(inProj, [worktreeDir, proj]) && placesMatch(inProj, [proj, worktreeDir])
+      && !placesMatch(inProj, [worktreeDir]) && !placesMatch(inProj, [worktreeDir, other]) && !placesMatch(inProj, []) && !placesMatch(inProj, [null, undefined]) && placesMatch('all', []));
     const placed = createPleiadSkills(path.join(tmp, 'placed'));
     await placed.save({ name: 'everywhere', description: '全部', body: 'b' });
     await placed.save({ name: 'proj-only', description: 'proj だけ', body: 'b', places: { folders: [proj] } });
     t.ok('catalog: cwd がフォルダーの中なら絞った Skill も入る', (await placed.catalog(path.join(proj, 'a'))).map((s) => s.name).join() === 'everywhere,proj-only');
-    t.ok('catalog: cwd が外・不明なら全部の場所の Skill だけ', (await placed.catalog(other)).map((s) => s.name).join() === 'everywhere' && (await placed.catalog(null)).map((s) => s.name).join() === 'everywhere');
+    t.ok('catalog: worktree の cwd でも、本体のフォルダーを候補に渡せば絞った Skill が入る（渡さなければ入らない）', (await placed.catalog([worktreeDir, proj])).map((s) => s.name).join() === 'everywhere,proj-only'
+      && (await placed.catalog(worktreeDir)).map((s) => s.name).join() === 'everywhere');
+    t.ok('catalog: cwd が外・不明なら全部の場所の Skill だけ',(await placed.catalog(other)).map((s) => s.name).join() === 'everywhere' && (await placed.catalog(null)).map((s) => s.name).join() === 'everywhere');
     await placed.setState({ name: 'proj-only', places: 'all' });
     t.ok('場所を all に戻すと、どの会話にも渡る', (await placed.catalog(other)).length === 2);
 
@@ -234,8 +292,61 @@ export default async function (t) {
     const resetStub = changeHostInstructions(stubbed, account, { action: 'reset', id: 'u-team' }, 'ja');
     t.ok('札の reset は札を外す（アカウントの値に戻る）', !resetStub.some((i) => i.id === 'u-team'));
 
+    // この PC の層には、重ねた値と違う欄だけを書く（アカウントのあとの変更に、この PC の項目も付いて行く）
+    const accountLater = normalizeAccountInstructions({ version: 1, items: [
+      { id: 'todos', on: false },
+      { id: 'ask', body: 'アカウントがあとで直した本文', name: '質問のしかた（改）', target: 'all', agents: [...AGENTS] },
+      { id: 'u-team', name: 'チームの指示', body: 'チームの本文（改）', target: 'all', agents: [...AGENTS] },
+    ] });
+    const effOf = (host, acc, id) => layerInstructions(host, acc).find((i) => i.id === id);
+    // (a) アカウントの値のまま保存しても、この PC には本文・名前を固めない → アカウントがあとで変えた本文に付いて行く
+    const layeredAsk = effOf(oldHost, account, 'ask');
+    const savedSame = changeHostInstructions(oldHost, account, { action: 'save', id: 'ask', name: layeredAsk.name, body: layeredAsk.body, target: layeredAsk.target, agents: layeredAsk.agents }, 'ja');
+    const sameRow = savedSame.find((i) => i.id === 'ask');
+    t.ok('この PC の保存: 重ねた値のままなら、本文・名前・渡す先をこの PC に書かない', !sameRow || (sameRow.body === undefined && sameRow.name === undefined && sameRow.target === undefined && sameRow.agents === undefined), JSON.stringify(sameRow));
+    const followed = effOf(savedSame, accountLater, 'ask');
+    t.ok('この PC で保存したあと、アカウントが本文を変えると、重ねた値はアカウントの新しい本文・名前に付いて行く', followed.body === 'アカウントがあとで直した本文' && followed.name === '質問のしかた（改）' && followed.layer.from.body === 'account', JSON.stringify(followed.layer));
+    // この PC で本文だけ変える → 本文だけを書く（名前は書かない）
+    const savedBody = changeHostInstructions(oldHost, account, { action: 'save', id: 'ask', name: layeredAsk.name, body: 'この PC の本文', target: layeredAsk.target, agents: layeredAsk.agents }, 'ja');
+    const bodyRow = savedBody.find((i) => i.id === 'ask');
+    t.ok('この PC で本文だけ変える: 書くのは本文だけ（名前・渡す先は書かない）', bodyRow.body === 'この PC の本文' && bodyRow.name === undefined && bodyRow.target === undefined && bodyRow.agents === undefined, JSON.stringify(bodyRow));
+    const bodyFollow = effOf(savedBody, accountLater, 'ask');
+    t.ok('この PC の本文は、アカウントがあとで変えても勝ち・名前だけはアカウントに付いて行く', bodyFollow.body === 'この PC の本文' && bodyFollow.name === '質問のしかた（改）', JSON.stringify(bodyFollow));
+    // (b) エージェントを 1 つ切る: 渡す先だけを書き、本文・名前・渡す先の種類（target）はアカウントを継ぐ
+    const toggled = changeHostInstructions(oldHost, account, { action: 'toggleAgent', id: 'ask', agent: 'claude', on: false }, 'ja');
+    const togRow = toggled.find((i) => i.id === 'ask');
+    t.ok('この PC でエージェントを 1 つ切る: 書くのは渡す先（agents）だけ（本文・名前・target は書かない）', togRow.body === undefined && togRow.name === undefined && togRow.target === undefined
+      && Array.isArray(togRow.agents) && !togRow.agents.includes('claude') && togRow.agents.includes('codex'), JSON.stringify(togRow));
+    const togFollow = effOf(toggled, accountLater, 'ask');
+    t.ok('エージェントを切ったあとも、アカウントが本文・名前を変えれば付いて行く（渡す先はこの PC の値）', togFollow.body === 'アカウントがあとで直した本文' && togFollow.name === '質問のしかた（改）' && !togFollow.agents.includes('claude'), JSON.stringify(togFollow));
+    // アカウントの項目（自分で足した物）のエージェントを切る場合も同じ
+    const toggledTeam = changeHostInstructions(oldHost, account, { action: 'toggleAgent', id: 'u-team', agent: 'codex', on: false }, 'ja');
+    const teamRow = toggledTeam.find((i) => i.id === 'u-team');
+    t.ok('アカウントの項目のエージェントを切る: 書くのは渡す先だけ・本文はアカウントのあとの変更に付いて行く', teamRow.body === undefined && teamRow.name === undefined && effOf(toggledTeam, accountLater, 'u-team').body === 'チームの本文（改）' && !effOf(toggledTeam, accountLater, 'u-team').agents.includes('codex'), JSON.stringify(teamRow));
+    // (c) 画面が、重ねた値を全項目ぶん送ってくる → 変わった欄だけ書く
+    let cur = oldHost;
+    const shown = (host, acc) => resolvePlyInstructions(layerInstructions(host, acc), 'ja');
+    for (const row of shown(oldHost, account)) {
+      if (!['child', 'codexPolicy', 'todos', 'ask', 'u-team'].includes(row.id)) continue;
+      cur = changeHostInstructions(cur, account, { action: 'save', id: row.id, name: row.name, body: row.body, target: row.target, agents: row.agents }, 'ja');
+    }
+    const pick = (list) => JSON.stringify(list.map((i) => [i.id, i.on, i.name, i.body, i.target, i.agents]));
+    t.ok('画面が重ねた値を全項目ぶん送っても、重ねた結果は変わらない', pick(shown(cur, account)) === pick(shown(oldHost, account)));
+    t.ok('そのとき、この PC の層には本文・名前を 1 つも書かない（書いたのは前の版から持っていた欄だけ）', cur.every((i) => {
+      const before = oldHost.find((o) => o.id === i.id);
+      return ['name', 'body', 'target', 'agents'].every((f) => i[f] === undefined || JSON.stringify(i[f]) === JSON.stringify(before?.[f]));
+    }), JSON.stringify(cur.map((i) => [i.id, Object.keys(i).join('/')])));
+    const laterFollowAll = shown(cur, accountLater);
+    t.ok('そのあと、アカウントが本文・名前を変えると、全項目がそれに付いて行く（この PC に固めていない）', laterFollowAll.find((i) => i.id === 'ask').body.includes('アカウントがあとで直した本文')
+      && laterFollowAll.find((i) => i.id === 'u-team').body.includes('チームの本文（改）'));
+    const savedTwo = changeHostInstructions(cur, account, { action: 'save', id: 'u-team', name: 'チームの指示', body: 'この PC だけ違う本文', target: 'all', agents: [...AGENTS] }, 'ja');
+    const twoRow = savedTwo.find((i) => i.id === 'u-team');
+    t.ok('1 項目だけ変えて送ると、変えた欄（本文）だけが書かれる', twoRow.body === 'この PC だけ違う本文' && twoRow.name === undefined && twoRow.target === undefined && twoRow.agents === undefined, JSON.stringify(twoRow));
+    const backToAccount = changeHostInstructions(savedTwo, account, { action: 'save', id: 'u-team', name: 'チームの指示', body: 'チームの本文', target: 'all', agents: [...AGENTS] }, 'ja');
+    t.ok('アカウントと同じ値に戻して保存すると、この PC の欄は外れる（上の層を継ぐ）', backToAccount.find((i) => i.id === 'u-team')?.body === undefined, JSON.stringify(backToAccount.find((i) => i.id === 'u-team')));
+
     // アカウントの層の変更: 変えた欄だけ
-    const acc1 = changeAccountInstructions([], { action: 'toggle', id: 'ask', on: false }, 'ja');
+    const acc1 =changeAccountInstructions([], { action: 'toggle', id: 'ask', on: false }, 'ja');
     t.ok('アカウントの層で既定の項目を切る: 持つのは変えた項目の { id, on } だけ（ほかの既定の項目・値の全体は持たない）', JSON.stringify(acc1) === '[{"id":"ask","on":false}]', JSON.stringify(acc1));
     const acc2 = changeAccountInstructions(acc1, { action: 'toggle', id: 'ask', on: true }, 'ja');
     t.ok('入れ直した既定の項目は「入れる」という選びとして残り、reset で項目ごと外れる（既定を継ぐ・空なら前の版の値のまま）',

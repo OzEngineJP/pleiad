@@ -27,6 +27,7 @@ import { mcpAgentsFromLegacy, toggleMcpAgent } from '../context-settings.mjs';
 import { buildMcpMatrix, mcpLegacyInfo, planMcpRowPress } from '../context-mcp-matrix.mjs';
 import { byAgent, cwdFor, maskTree, run, sessionFor } from './redact.mjs';
 import { clip, pageOf, PAGE_MAX } from './host.mjs';
+import { MAX_BODY, MAX_DESCRIPTION } from '../pleiad-skills.mjs';
 
 const D = (id, key) => `agent:ops.context.${id}.${key}`;
 const A = (key) => `agent:ops.context.arg.${key}`;
@@ -47,6 +48,8 @@ const cwdArg = z.string().max(4096).nullable().optional().describe(A('cwd'));
 const scopeArg = z.enum(['account', 'host']);
 const placesArg = z.union([z.literal('all'), z.object({ folders: z.array(z.string().min(1).max(4096)).min(1).max(50) }).strict()]);
 const skillName = z.string().min(1).max(64).describe(A('skillName'));
+/** アカウントの層に書くときは、承認カードの説明に「ほかの PC のエージェントにも届く」を 1 文足す */
+const withAccountNote = (note, layer) => (layer === 'account' ? t('opsApproval.withAccountReach', { note }) : note);
 /** Skill 1 つの今の姿（無ければ null）。承認カードの前の値 */
 async function skillView(ctx, name) {
   try {
@@ -454,7 +457,7 @@ export const contextOps = [
       let after = null;
       try { after = await ctx.context.previewPlyInstructions(action); } catch { after = null; }
       const pick = (list) => (list ? Object.fromEntries(list.map((i) => [i.id, { on: i.on !== false, ...(i.name ? { name: i.name } : {}), ...(i.body ? { body: i.body } : {}), ...(i.target ? { target: i.target } : {}), ...(i.agents ? { agents: i.agents } : {}), ...(i.places !== undefined ? { places: i.places } : {}) }])) : null);
-      return { key: null, before, rows: diffRows('plyInstructions', pick(before), pick(after)), note: t('opsApproval.plyInstructions'), loosens: true };
+      return { key: null, before, rows: diffRows('plyInstructions', pick(before), pick(after)), note: withAccountNote(t('opsApproval.plyInstructions'), action.scope), loosens: true };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'set-instructions'] } },
     legacyCommand: 'setPlyInstructions',
@@ -477,8 +480,9 @@ export const contextOps = [
     id: 'context.savePleiadSkill', summary: 'agent:ops.context.savePleiadSkill.summary', risk: 'guarded',
     input: z.object({
       name: skillName,
-      description: z.string().min(1).max(2000).describe(D('savePleiadSkill', 'description')),
-      body: z.string().min(1).max(200_000).describe(D('savePleiadSkill', 'body')),
+      // 上限は保存側（core/pleiad-skills.mjs）と同じ値。ここで落とせば、承認カードを出す前に断れる
+      description: z.string().min(1).max(MAX_DESCRIPTION).describe(D('savePleiadSkill', 'description')),
+      body: z.string().min(1).max(MAX_BODY).describe(D('savePleiadSkill', 'body')),
       scope: scopeArg.optional().describe(D('savePleiadSkill', 'scope')),
       on: z.boolean().optional().describe(D('savePleiadSkill', 'on')),
       places: placesArg.optional().describe(D('savePleiadSkill', 'places')),
@@ -490,7 +494,7 @@ export const contextOps = [
       const layer = before?.source ?? scope ?? 'host';
       const after = { source: layer, description, body, on: on ?? before?.on ?? true, places: places ?? before?.places ?? 'all' };
       const rows = diffRows(`pleiadSkill.${name}`, before ? pickSkill(before) : null, pickSkill(after));
-      return { key: null, before, rows, note: t('opsApproval.pleiadSkill', { name }), loosens: true };
+      return { key: null, before, rows, note: withAccountNote(t('opsApproval.pleiadSkill', { name }), layer), loosens: true };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'save-pleiad-skill'], positional: ['name'] } },
     handler: (ctx, { reason: _r, ...args }) => run(ctx, () => ctx.context.savePleiadSkill(args, ctx.actor)),
@@ -508,12 +512,12 @@ export const contextOps = [
       reason,
     }),
     approvalWords: 'context',
-    confirm: async (ctx, { name, on, places }) => {
+    confirm: async (ctx, { name, scope, on, places }) => {
       const before = await skillView(ctx, name);
       // 指定を外す（null）ときの実際の値は上の層次第なので、カードには「上の層を継ぐ」と出す
       const next = { ...before, ...(on !== undefined ? { on: on === null ? 'inherit' : on } : {}), ...(places !== undefined ? { places: places === null ? 'inherit' : places } : {}) };
       return { key: null, before, rows: diffRows(`pleiadSkill.${name}`, before ? pickSkill(before) : null, before ? pickSkill(next) : null),
-        note: t('opsApproval.pleiadSkill', { name }), loosens: on !== false };
+        note: withAccountNote(t('opsApproval.pleiadSkill', { name }), scope ?? before?.source), loosens: on !== false };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'set-pleiad-skill'], positional: ['name'] } },
     handler: (ctx, { reason: _r, ...args }) => run(ctx, () => ctx.context.setPleiadSkill(args, ctx.actor)),
@@ -524,7 +528,7 @@ export const contextOps = [
     approvalWords: 'context',
     confirm: async (ctx, { name }) => {
       const before = await skillView(ctx, name);
-      return { key: null, before, rows: diffRows(`pleiadSkill.${name}`, before ? pickSkill(before) : null, null), note: t('opsApproval.pleiadSkillDelete', { name }), loosens: false };
+      return { key: null, before, rows: diffRows(`pleiadSkill.${name}`, before ? pickSkill(before) : null, null), note: withAccountNote(t('opsApproval.pleiadSkillDelete', { name }), before?.source), loosens: false };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'delete-pleiad-skill'], positional: ['name'] } },
     handler: (ctx, { name }) => run(ctx, () => ctx.context.deletePleiadSkill({ name }, ctx.actor)),

@@ -1432,8 +1432,12 @@
     "body": "The body must be 1 to {{max}} characters.",
     "scope": "It cannot be put in that layer (an account-layer Skill's state can only be written in the account layer and this PC's layer).",
     "places": "Places must be all, or a list of absolute folder paths.",
-    "exists": "A Skill with that name already exists in the {{layer}} layer.",
-    "tooMany": "Up to {{count}} Skills per layer."
+    "exists": "A Skill with that name already exists in {{layer}}.",
+    "layerName": { "account": "the account layer", "host": "this PC's layer" },
+    "tooMany": "Up to {{count}} Skills per layer.",
+    "link": "That Skill's folder is a link (junction or symbolic link), so nothing is written to it.",
+    "tooBig": "SKILL.md is too large (up to {{max}} bytes).",
+    "stateVersion": "The state file is from a newer version, so it will not be overwritten. Update Pleiad."
   },
   "compaction": {
     "notStarted": "Send a message before compacting this conversation.",
@@ -1577,6 +1581,7 @@
     "plyInstructions": "Changes Pleiad's instructions. The instructions added to agents in each conversation will change.",
     "pleiadSkill": "Creates, changes or turns on the Pleiad Skill \"{{name}}\". The playbooks every agent gets will change.",
     "pleiadSkillDelete": "Deletes the Pleiad Skill \"{{name}}\". This cannot be undone.",
+    "withAccountReach": "{{note}} This is in the account scope, so Plus sync carries it to the agents on your other PCs too.",
     "sessionMcp": "Changes the external MCP \"{{name}}\" in this conversation.",
     "mcpAgent": "Changes whether the external MCP \"{{name}}\" is used by {{agent}}.",
     "mcpRow": "Changes whether the external MCP \"{{name}}\" is used, for all its agents at once.",

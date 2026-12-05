@@ -3,6 +3,7 @@
 //   - 渡す場所: 作業場所がフォルダーの中の会話にだけ。外の会話・切った Skill は届かない
 //   - 層: この PC の層の切る指定がアカウントの入れる指定に勝つ。同期で届いたアカウントの指示の項目もターンごとに読み直して入る
 //   - 前の版の prefs.plyInstructions はそのまま（アップデートで書き換えない）
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,7 +33,17 @@ export default async function (t) {
   await write(path.join(hostDir, 'here-only', 'SKILL.md'), skill('here-only', 'ここだけの手順'));
   await write(path.join(hostDir, 'there-only', 'SKILL.md'), skill('there-only', '別の場所だけの手順'));
   await write(path.join(hostDir, 'not-on', 'SKILL.md'), skill('not-on', '入れていない手順'));
-  const hostState = (extra = {}) => stateJson({ 'here-only': { on: true, places: { folders: [ROOT] } }, 'there-only': { on: true, places: { folders: [path.join(scratch, 'nowhere')] } }, ...extra });
+  // 渡す場所を「git の本体のフォルダー」に絞った Skill・指示は、その worktree の会話にも届く（秘密情報の渡す場所と同じ。本体のフォルダー × worktree）
+  const repoMain = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-skills-repo-')));
+  const repoTree = path.join(await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-skills-wt-'))), 'tree');
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, stdio: 'pipe' });
+  git(repoMain, 'init', '-q');
+  await fs.writeFile(path.join(repoMain, 'a.txt'), 'a');
+  git(repoMain, 'add', '.');
+  git(repoMain, 'commit', '-q', '-m', 'init');
+  git(repoMain, 'worktree', 'add', '-q', '-b', 'wt-branch', repoTree);
+  await write(path.join(hostDir, 'wt-only', 'SKILL.md'), skill('wt-only', '本体のフォルダーに絞った手順'));
+  const hostState = (extra = {}) => stateJson({ 'here-only': { on: true, places: { folders: [ROOT] } }, 'there-only': { on: true, places: { folders: [path.join(scratch, 'nowhere')] } }, 'wt-only': { on: true, places: { folders: [repoMain] } }, ...extra });
   await write(path.join(hostDir, '.state', 'skills.json'), hostState());
 
   const log = path.join(scratch, 'fake-codex.log');
@@ -53,6 +64,10 @@ export default async function (t) {
 
     const outside = await ask(elsewhere);
     t.ok('fake: 作業場所がフォルダーの外の会話には、そのフォルダー限定の Skill は届かず、全部の場所の Skill だけ届く', outside.text.includes('team-docs') && !outside.text.includes('here-only'));
+
+    const inMain = await ask(repoMain), inTree = await ask(repoTree);
+    t.ok('本体のフォルダーに絞った Skill: 本体の会話にも、その worktree の会話にも届き、外の会話には届かない',
+      inMain.text.includes('wt-only') && inTree.text.includes('wt-only') && !outside.text.includes('wt-only') && !inRoot.text.includes('wt-only'), `main=${inMain.text.includes('wt-only')} tree=${inTree.text.includes('wt-only')}`);
 
     // Codex（別のエージェント）にも、同じ口（developerInstructions）で届く
     const { sessionId: cx } = await c.cmd('newSession', { backend: 'codex', cwd: ROOT });
@@ -80,5 +95,7 @@ export default async function (t) {
     await server.stop();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
     await fs.rm(elsewhere, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(path.dirname(repoTree), { recursive: true, force: true }).catch(() => {});
+    await fs.rm(repoMain, { recursive: true, force: true }).catch(() => {});
   }
 }

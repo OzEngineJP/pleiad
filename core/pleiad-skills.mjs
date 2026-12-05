@@ -30,9 +30,13 @@ export const FILE_LIMIT_BYTES = 256 * 1024;
 const CATALOG_DESCRIPTION = 200;
 export const SKILLS_ID = 'plySkills';
 
+/** Windows の機器の名前（con・nul・com1 など）。フォルダーの名前にすると開けなくなるので、名前に使わない */
+const DEVICE_NAME_RX = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 const record = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 // i18n-dynamic: plySkills.
 const fail = (key, vars) => Object.assign(new Error(t(`plySkills.${key}`, vars)), { code: 'INVALID' });
+/** 画面・エラーに出す層の名前（account・host を、そのまま利用者に見せない） */
+const layerWord = (layer) => t(`plySkills.layerName.${layer}`);
 
 // ---- SKILL.md
 
@@ -139,8 +143,15 @@ export function createPleiadSkills(dataDir, { files = createLayerFiles(dataDir) 
 
   const checkName = (name) => {
     if (typeof name !== 'string' || !NAME_RX.test(name)) throw fail('name');
-    if (skippedName(name)) throw fail('reserved');
+    if (skippedName(name) || DEVICE_NAME_RX.test(name)) throw fail('reserved');
   };
+  /** 書く先（層の置き場・Skill のフォルダー・SKILL.md）が、リンク（ジャンクション・シンボリックリンク）なら断る。リンク先の別の場所へ書かないため */
+  async function refuseLinks(layer, name) {
+    for (const p of [roots[layer], path.join(roots[layer], name), path.join(roots[layer], name, 'SKILL.md')]) {
+      const st = await fs.lstat(p).catch(() => null);
+      if (st?.isSymbolicLink()) throw fail('link');
+    }
+  }
   const checkPlaces = (places) => {
     if (places === 'all') return 'all';
     const normalized = normalizeScope(places);
@@ -172,15 +183,20 @@ export function createPleiadSkills(dataDir, { files = createLayerFiles(dataDir) 
       if (scope !== undefined && !LAYERS.includes(scope)) throw fail('scope');
       const existing = (await all()).find((s) => s.name === name);
       const layer = existing ? (scope ?? existing.source) : (scope ?? 'host');
-      if (existing && existing.source !== layer) throw fail('exists', { layer: existing.source });
+      if (existing && existing.source !== layer) throw fail('exists', { layer: layerWord(existing.source) });
       if (!existing) {
         if ((await names(roots[layer])).length >= MAX_SKILLS) throw fail('tooMany', { count: MAX_SKILLS });
-        if ((await all()).some((s) => s.name === name)) throw fail('exists', { layer });
+        if ((await all()).some((s) => s.name === name)) throw fail('exists', { layer: layerWord(layer) });
       }
       const checkedPlaces = places === undefined || places === null ? places : checkPlaces(places);
       const dir = path.join(roots[layer], name);
+      const content = serializeSkill({ name, description: desc, body: text });
+      // 読むときの上限（バイト）を超える SKILL.md は書かない（書けたのに読めない、を作らない）
+      if (Buffer.byteLength(content, 'utf8') > FILE_LIMIT_BYTES) throw fail('tooBig', { max: FILE_LIMIT_BYTES });
+      await refuseLinks(layer, name);
+      await files[layer].update('skills', () => undefined); // 新しい版の状態ファイルなら、ここで断る（SKILL.md だけ書いて状態を書けない、を作らない）
       await fs.mkdir(dir, { recursive: true });
-      await writeAtomic(path.join(dir, 'SKILL.md'), serializeSkill({ name, description: desc, body: text }));
+      await writeAtomic(path.join(dir, 'SKILL.md'), content);
       const change = { on: on ?? (existing ? undefined : true), places: checkedPlaces };
       if (change.on !== undefined || change.places !== undefined) await stateWrite(layer, name, change);
       return name;
@@ -194,6 +210,7 @@ export function createPleiadSkills(dataDir, { files = createLayerFiles(dataDir) 
       const existing = (await all()).find((s) => s.name === name);
       if (!existing) throw Object.assign(new Error(t('plySkills.notFound')), { code: 'NOT_FOUND' });
       const dir = path.join(roots[existing.source], name);
+      for (const l of existing.source === 'account' ? ['account', 'host'] : ['host']) await files[l].update('skills', () => undefined);
       const dst = await fs.lstat(dir).catch(() => null);
       if (dst && !dst.isSymbolicLink()) await fs.rm(dir, { recursive: true, force: true });
       await stateWrite(existing.source, name, { on: null, places: null });

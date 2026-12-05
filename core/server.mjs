@@ -10431,13 +10431,15 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 渡すのは pleiad_agents の instructions の後ろ（下の agentRuntime）。項目ごとに入れたか（入れなかった理由）を会話の記録に残し、右パネルに出す
   // 指示は アカウントの層 → この PC の層 を重ねた今の姿（同期で届いた変更も、ターンごとに読み直して入る）。cwd が渡す場所の外の項目は入れない
   await loadAccountInstructions();
+  // 渡す場所は、作業場所と git の本体のフォルダーの両方で合わせる（worktree の会話も、本体のフォルダーに絞った項目に当たる。秘密情報と同じ）
+  const placeDirs = [cwd, await repoRootMemo.root(cwd).catch(() => null)].filter(Boolean);
   const instructed = turnInstructions({ list: effectivePlyInstructions(), locale: agentLocale, routing: routingSettingsCache.enabled,
     child: Boolean(sessionId && (await store.get(sessionId)).delegation), supported: Boolean(backend.capabilities?.plyInstructions),
     canDelegate: canDelegate(backend.modes()[permissionMode]), bridge: Boolean(backend.capabilities?.plyAgents),
-    agent: INSTRUCTION_AGENTS.includes(backend.id) ? backend.id : null, cwd });
+    agent: INSTRUCTION_AGENTS.includes(backend.id) ? backend.id : null, cwd: cwd === undefined ? undefined : placeDirs });
   // Pleiad の Skills（core/pleiad-skills.mjs）。入っていて、この作業場所に渡すものの名前・説明・SKILL.md の場所を、指示と同じ口
   // （contextRecord.added → pleiad_agents の instructions の後ろ / addedInstructions）で渡す。受け取れるのは plyInstructions の能力を持つエージェントだけ
-  const skillsAdded = backend.capabilities?.plyInstructions ? skillsItem({ skills: await pleiadSkills.catalog(cwd ?? null).catch(() => []), locale: agentLocale }) : null;
+  const skillsAdded = backend.capabilities?.plyInstructions ? skillsItem({ skills: await pleiadSkills.catalog(placeDirs).catch(() => []), locale: agentLocale }) : null;
   const added = skillsAdded ? [...(instructed ?? []), skillsAdded] : instructed;
   if (added) contextRecord.added = added;
   // Hooks の担当が Pleiad の場所。このエージェントへ渡す登録・止めるネイティブ・渡せないものを組み立て、会話の記録に残す。
