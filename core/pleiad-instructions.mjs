@@ -23,6 +23,8 @@ import { z } from 'zod';
 import { agentT, t } from './i18n.mjs';
 import { estimateTokens } from '../web/token-estimate.mjs';
 import { DEFAULT_AGENT_IDS, agentOf } from './backends/agents.mjs';
+import { placesMatch } from './pleiad-account.mjs';
+import { normalizeScope } from './secrets.mjs';
 
 export const TARGETS = ['all', 'parent', 'child'];
 /** 2026-10-19 より前の対象エージェントの選択肢（当時の全部）。この 2 つだけの保存は「当時の全部」とみなす */
@@ -48,8 +50,12 @@ function builtinBody(locale, id) {
 }
 const isBuiltin = id => Object.hasOwn(BUILTIN, id);
 const edited = item => ['name', 'body', 'target', 'agents'].some(k => item[k] !== undefined);
+/** 本文の編集を戻す・既定と同じに戻すときも残すもの（渡す場所と、この PC が選んだ印） */
+const keptMarks = item => ({ ...(item.places !== undefined ? { places: item.places } : {}), ...(item.pin ? { pin: true } : {}) });
 
 const agentsSchema = z.array(z.enum(AGENTS)).min(1).max(AGENTS.length);
+// 渡す場所: 'all'（全部のフォルダー）か { folders: [...] }（そのフォルダーの中の会話だけ。core/secrets.mjs の scope と同じ形）
+const placesSchema = z.custom(v => v === 'all' || (v !== null && typeof v === 'object' && normalizeScope(v) !== null));
 const storedSchema = z.object({
   id: z.string().regex(/^(?:child|codexPolicy|todos|ask|u-[a-z0-9]{4,32})$/),
   on: z.boolean().optional(),
@@ -57,7 +63,14 @@ const storedSchema = z.object({
   body: z.string().min(1).max(MAX_BODY).optional(),
   target: z.enum(TARGETS).optional(),
   agents: agentsSchema.optional(),
+  places: placesSchema.optional(),
+  // この PC が「入れる・切る」を自分で選んだ印（アカウントの層に同じ項目があるとき、アカウントの値を継がない）。前の版は読み捨てる
+  pin: z.boolean().optional(),
 });
+const CONTENT_FIELDS = ['name', 'body', 'target', 'agents'];
+/** 自分で足した項目の、アカウントの層の項目に「入れる・切る」だけを重ねる札（本文などを持たない）。前の版の読み込みでは落ちる */
+const isStub = item => !isBuiltin(item.id) && CONTENT_FIELDS.every(k => item[k] === undefined);
+const cleanStored = ({ pin, places, ...rest }) => ({ ...rest, ...(places !== undefined ? { places: normalizeScope(places) } : {}), ...(pin ? { pin: true } : {}) });
 
 /** 既定の並び（前の版の委譲の指示のスイッチ on を child に写す） */
 const defaults = (on = true) => [{ id: 'child', on }, { id: 'codexPolicy', on: true }, { id: 'todos', on: true }, { id: 'ask', on: true }];
@@ -80,8 +93,10 @@ function fromFormerDelegate(value, locale) {
 /**
  * 保存された値（prefs.json の plyInstructions）を読む。壊れた項目は落とし、既定の項目が欠けていれば足す。
  * legacy は前の版の addedContext。plyInstructions が無いときだけ使う。locale は前の版の delegate を変えるときの名前の言語
+ * keepStubs は、アカウントの層の自分で足した項目に「入れる・切る」だけを重ねる札（isStub）を残す（層を重ねる側だけが true。
+ * 既定は落とす = 今までの読み方）
  */
-export function normalizePlyInstructions(raw, legacy = null, locale = 'ja') {
+export function normalizePlyInstructions(raw, legacy = null, locale = 'ja', { keepStubs = false } = {}) {
   if (!raw || !Array.isArray(raw.items)) return defaults(legacy?.delegation !== false);
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
@@ -90,10 +105,10 @@ export function normalizePlyInstructions(raw, legacy = null, locale = 'ja') {
     const parsed = storedSchema.safeParse(value);
     if (!parsed.success || seen.has(parsed.data.id)) continue;
     const v = parsed.data;
-    // 自分で足したものは全部の項目がそろっていること
-    if (!isBuiltin(v.id) && (!v.name || !v.body || !v.target || !v.agents)) continue;
+    // 自分で足したものは全部の項目がそろっていること（札だけは、重ねる側が読むときに限って残す）
+    if (!isBuiltin(v.id) && (!v.name || !v.body || !v.target || !v.agents) && !(keepStubs && isStub(v))) continue;
     seen.add(v.id);
-    out.push({ ...v, on: v.on !== false });
+    out.push({ ...cleanStored(v), on: v.on !== false });
   }
   for (const [i, item] of defaults().entries()) if (!seen.has(item.id)) out.splice(Math.min(i, out.length), 0, item);
   return out;
@@ -101,12 +116,15 @@ export function normalizePlyInstructions(raw, legacy = null, locale = 'ja') {
 
 /** 画面と実行時に使う形。既定の項目は編集していなければ辞書の文（locale の言語）。委譲と連動の項目を最後に足す */
 export function resolvePlyInstructions(list, locale) {
-  const items = list.map(item => {
-    if (!isBuiltin(item.id)) return { id: item.id, tag: null, modified: false, name: item.name, body: item.body, target: item.target, agents: [...item.agents], on: item.on };
+  // 札（層を重ねる前の、本文を持たない項目）は、重ねてから渡す。重ねずに来たものは項目にしない
+  const items = list.filter(item => isBuiltin(item.id) || !isStub(item)).map(item => {
+    // places は渡す場所（無ければ全部）、layer は層を重ねたときの出どころ（画面の表示用。無ければ付けない）
+    const extra = { places: item.places ?? 'all', ...(item.layer ? { layer: item.layer } : {}) };
+    if (!isBuiltin(item.id)) return { id: item.id, tag: null, modified: false, name: item.name, body: item.body, target: item.target, agents: [...item.agents], on: item.on, ...extra };
     return { id: item.id, tag: 'default', modified: edited(item), name: item.name ?? builtinName(locale, item.id), body: item.body ?? builtinBody(locale, item.id),
-      target: item.target ?? BUILTIN[item.id].target, agents: item.agents ? [...item.agents] : builtinAgents(item.id), on: item.on };
+      target: item.target ?? BUILTIN[item.id].target, agents: item.agents ? [...item.agents] : builtinAgents(item.id), on: item.on, ...extra };
   });
-  items.push({ id: LINKED, tag: 'linked', modified: false, name: builtinName(locale, LINKED), body: builtinBody(locale, LINKED), target: 'parent', agents: [...AGENTS], on: true });
+  items.push({ id: LINKED, tag: 'linked', modified: false, name: builtinName(locale, LINKED), body: builtinBody(locale, LINKED), target: 'parent', agents: [...AGENTS], on: true, places: 'all' });
   return items;
 }
 
@@ -127,13 +145,14 @@ export const itemText = (locale, item) => `${agentT(locale, 'guide.heading', { n
  * このターンに入れる Pleiad の指示。pleiad_agents を持たない子にはコマンドの実行指示だけを入れる。
  * 項目ごとに { id, name, target, inserted, text? , reason? }。入れない理由:
  *   off（スイッチで切った）/ target（入れる会話が違う）/ agent（このエージェントは選んでいない）/
- *   readOnly（読み取り・計画モードの依頼元。pleiad_delegate を受け付けないので委譲の項目は入れない）/ routingOff（委譲先の自動選択が無効）
+ *   readOnly（読み取り・計画モードの依頼元。pleiad_delegate を受け付けないので委譲の項目は入れない）/ routingOff（委譲先の自動選択が無効）/
+ *   place（渡す場所を絞った項目で、この会話の作業場所 cwd がその外。cwd を渡さない呼び出しでは見ない）
  * 子の会話は読み取りのモードでもコマンドの扱い（child）を入れる（子はコマンドを実行するので、依頼元が読み取りのモードでも入れる）
  * agent は backend の種類。選べるエージェント（AGENTS）でなければ、全部のエージェントに入れる項目だけを入れる
  * （Codex だけの方針などは入れない。項目のエージェントを選べないエージェントには、絞った項目が当てはまらない）
  */
 // bridge … 委譲の橋（pleiad_agents）を受け取るか。汎用の指示は届いても、橋が無いエージェントに委譲の振り分けの項目は入れない（plyInstructions=true / plyAgents=false の組合せを許す契約のため）
-export function turnInstructions({ list, locale, child, routing, supported, canDelegate, bridge, agent = null }) {
+export function turnInstructions({ list, locale, child, routing, supported, canDelegate, bridge, agent = null, cwd }) {
   if (!supported) return child ? [{ id: 'childCommand', name: builtinName(locale, 'child'), target: 'child', inserted: true,
     text: agentT(locale, 'guide.commandLifetime') }] : null;
   return resolvePlyInstructions(list, locale).map(item => {
@@ -144,6 +163,7 @@ export function turnInstructions({ list, locale, child, routing, supported, canD
     if (!item.on) return skip('off');
     if ((item.target === 'parent' && child) || (item.target === 'child' && !child)) return skip('target');
     if (agent && (AGENTS.includes(agent) ? !item.agents.includes(agent) : !AGENTS.every(a => item.agents.includes(a)))) return skip('agent');
+    if (cwd !== undefined && !placesMatch(item.places, cwd)) return skip('place');
     if (item.id === LINKED && !bridge) return skip('noBridge');
     if (!child && !canDelegate && item.id === LINKED) return skip('readOnly');
     return { ...base, inserted: true, text: itemText(locale, item) };
@@ -173,10 +193,12 @@ export function screenState(list, locale, { routing = true } = {}) {
 const saveSchema = z.object({
   action: z.literal('save'), id: z.string().optional(),
   name: z.string().trim().min(1).max(MAX_NAME), body: z.string().trim().min(1).max(MAX_BODY),
-  target: z.enum(TARGETS), agents: agentsSchema,
+  target: z.enum(TARGETS), agents: agentsSchema, places: placesSchema.optional(),
 }).strict();
 const actionSchema = z.discriminatedUnion('action', [
   saveSchema,
+  // places: null は渡す場所を外す（上の層・既定を継ぐ）、'all' は全部の場所
+  z.object({ action: z.literal('places'), id: z.string(), places: placesSchema.nullable() }).strict(),
   z.object({ action: z.literal('toggle'), id: z.string(), on: z.boolean() }).strict(),
   z.object({ action: z.literal('toggleAgent'), id: z.string(), agent: z.enum(AGENTS), on: z.boolean() }).strict(),
   z.object({ action: z.literal('delete'), id: z.string() }).strict(),
@@ -199,14 +221,15 @@ export function changePlyInstructions(list, args, locale) {
     const on = onOverride ?? item.on;
     if (!isBuiltin(item.id)) next[i] = { ...item, ...value, on };
     else {
-      const plain = { id: item.id, on };
+      const plain = { id: item.id, on, ...keptMarks(item) };
       const same = value.name === builtinName(locale, item.id) && value.body === builtinBody(locale, item.id).trim()
         && value.target === BUILTIN[item.id].target && value.agents.join() === builtinAgents(item.id).join();
-      next[i] = same ? plain : { ...plain, ...value };
+      next[i] = same ? { ...plain, ...(value.places !== undefined ? { places: value.places } : {}) } : { ...plain, ...value };
     }
   };
   if (a.action === 'save') {
     const value = { name: a.name, body: a.body, target: a.target, agents: AGENTS.filter(x => a.agents.includes(x)) };
+    if (a.places !== undefined) value.places = normalizeScope(a.places);
     if (!a.id) {
       if (next.length >= MAX_ITEMS) throw new Error(t('plyInstructions.tooMany', { count: MAX_ITEMS }));
       next.push({ id: `u-${crypto.randomBytes(6).toString('hex')}`, on: true, ...value });
@@ -214,6 +237,10 @@ export function changePlyInstructions(list, args, locale) {
       applySave(at(a.id), value);
     }
   } else if (a.action === 'toggle') next[at(a.id)].on = a.on;
+  else if (a.action === 'places') {
+    const item = next[at(a.id)];
+    if (a.places === null) delete item.places; else item.places = normalizeScope(a.places);
+  }
   else if (a.action === 'toggleAgent') {
     const i = at(a.id), item = next[i];
     const curAgents = item.agents ?? builtinAgents(item.id);
@@ -242,11 +269,126 @@ export function changePlyInstructions(list, args, locale) {
   } else if (a.action === 'reset') {
     if (!isBuiltin(a.id)) throw new Error(t('plyInstructions.notFound'));
     const i = at(a.id);
-    next[i] = { id: next[i].id, on: next[i].on };
+    next[i] = { id: next[i].id, on: next[i].on, ...keptMarks(next[i]) };
   } else {
     const ids = a.ids.filter(id => id !== LINKED);
     if (ids.length !== next.length || new Set(ids).size !== ids.length || ids.some(id => !next.some(item => item.id === id))) throw new Error(t('plyInstructions.invalid'));
     return ids.map(id => next.find(item => item.id === id));
   }
   return next;
+}
+
+// ---- アカウントの層 → この PC の層（docs/specs/host.md「Pleiad の指示と Skills の範囲」）
+//
+// 保存は 2 つ。この PC の層は今までどおり prefs.plyInstructions（前の版の値は、そのままこの PC の層）。アカウントの層は
+// <data>/skills/.account/instructions.json（core/pleiad-account.mjs。Plus の同期がほかの PC へ運ぶ）で、変えた項目だけを持つ:
+//   既定の項目 … 変えた欄だけ（{ id, on?, name?, body?, target?, agents?, places? }）。自分で足した項目 … 全部の欄（on は無ければ入る）
+// 重ね方は項目ごと・欄ごと。どの欄も、この PC の層が持っていればそれ、無ければアカウントの層、無ければ既定:
+//   - 既定の項目の「入れる・切る」は、この PC が選んだときだけこの PC の値（切ってある・pin（選んだ印）がある）。何も選んでいない
+//     この PC の `{ id, on: true }` はアカウントの値を継ぐ（保存した値の全体を 1 つの値として扱うと、アカウントで変えた欄が全部この PC の値で
+//     隠れて、継ぐ道が切れる）。アカウントの層が空なら、結果はこの PC の層そのまま（前の版の値は並びも含めて変わらない）
+//   - アカウントの層の自分で足した項目は、この PC に札（{ id, on, places? } だけ。isStub）を置くと、この PC だけ入れる・切る・場所を変えられる
+// 並びは、この PC の層の並びに、アカウントの層の自分で足した項目を「最後の既定の項目の後ろ」に入れる（アカウントの層の並びのまま）。
+
+/** アカウントの層の保存（instructions.json）を読む。変えた項目だけ。形の違う項目は落とす。既定の項目は足さない */
+export function normalizeAccountInstructions(raw) {
+  if (!Array.isArray(raw?.items)) return [];
+  const out = [], seen = new Set();
+  for (const stored of raw.items.slice(0, MAX_ITEMS)) {
+    const parsed = storedSchema.safeParse(stored);
+    if (!parsed.success || seen.has(parsed.data.id)) continue;
+    const v = parsed.data;
+    if (!isBuiltin(v.id) && (!v.name || !v.body || !v.target || !v.agents)) continue;
+    seen.add(v.id);
+    const { pin: _pin, ...rest } = cleanStored(v);
+    out.push(rest);
+  }
+  return out;
+}
+
+/** 層を重ねた今の項目の並び（保存と同じ形に layer を足す）。host は keepStubs で読んだこの PC の層、account は normalizeAccountInstructions の結果 */
+export function layerInstructions(host, account) {
+  const acc = new Map(account.map(i => [i.id, i]));
+  const hostById = new Map(host.map(i => [i.id, i]));
+  const compose = (h, a) => {
+    const item = { id: (h ?? a).id }, from = {};
+    for (const f of [...CONTENT_FIELDS, 'places']) {
+      if (h?.[f] !== undefined) { item[f] = h[f]; from[f] = 'host'; }
+      else if (a?.[f] !== undefined) { item[f] = a[f]; from[f] = 'account'; }
+      else from[f] = 'default';
+    }
+    if (h && (!a || h.on === false || h.pin === true || !isBuiltin(h.id))) { item.on = h.on; from.on = 'host'; }
+    else { item.on = a?.on ?? h?.on ?? true; from.on = a?.on !== undefined ? 'account' : 'default'; }
+    item.layer = { account: Boolean(a), host: Boolean(h), from };
+    return item;
+  };
+  const accountUser = account.filter(i => !isBuiltin(i.id));
+  const lastBuiltin = host.reduce((n, item, i) => (isBuiltin(item.id) ? i : n), -1);
+  const out = [], pushAccountUser = () => { for (const a of accountUser) out.push(compose(hostById.get(a.id), a)); };
+  if (lastBuiltin < 0) pushAccountUser();
+  host.forEach((h, i) => {
+    // 札はアカウントの層の項目と一緒に出す（アカウントに無くなった札は項目にしない）
+    if (!isBuiltin(h.id) && (acc.has(h.id) || isStub(h))) { /* 出さない */ } else out.push(compose(h, acc.get(h.id)));
+    if (i === lastBuiltin) pushAccountUser();
+  });
+  return out;
+}
+
+/** 渡す場所の変更のあとの片付け。'all' は、上の層に絞りが無ければ「欄なし」と同じなので持たない */
+const tidyPlaces = (item, upper) => { if (item.places === 'all' && upper?.places === undefined) delete item.places; };
+
+/**
+ * この PC の層の 1 つの変更（changePlyInstructions と同じ action に places を足したもの）。account はアカウントの層（変えた項目）。
+ *   - アカウントの層の自分で足した項目には札を置いて重ねる（削除はアカウントの層で）。toggleAgent は今の（重ねた）値から絞る
+ *   - 既定の項目で「入れる・切る」を変えたとき、アカウントの層に同じ項目があれば pin（選んだ印）を付ける
+ * @returns この PC の層の新しい並び（札を含む。保存する形）
+ */
+export function changeHostInstructions(host, account, args, locale) {
+  const acc = new Map(account.map(i => [i.id, i]));
+  const list = host.map(item => ({ ...item }));
+  const id = typeof args?.id === 'string' ? args.id : null, accItem = id ? acc.get(id) : undefined;
+  let a = args;
+  if (id && accItem && !isBuiltin(id) && !list.some(i => i.id === id)) {
+    if (args.action === 'delete') throw new Error(t('plyInstructions.accountItem'));
+    list.push({ id, on: accItem.on !== false });
+  }
+  if (id && accItem && args.action === 'toggleAgent') {
+    const eff = layerInstructions(list, account).find(i => i.id === id);
+    const at = list.findIndex(i => i.id === id);
+    if (eff && at >= 0) list[at] = { ...list[at], on: eff.on, ...Object.fromEntries(CONTENT_FIELDS.filter(f => eff[f] !== undefined).map(f => [f, eff[f]])) };
+  }
+  if (args?.action === 'reset' && id && !isBuiltin(id)) {
+    // 札だけの項目は、戻すとは札を外すこと
+    const at = list.findIndex(i => i.id === id);
+    if (at >= 0 && isStub(list[at])) { list.splice(at, 1); return list; }
+  }
+  if (args?.action === 'order') {
+    const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));
+    a = { ...args, ids: [...new Set([...ids, ...list.map(i => i.id)])] };
+  }
+  const next = changePlyInstructions(list, a, locale);
+  const item = id ? next.find(i => i.id === id) : null;
+  if (item) {
+    if ((a.action === 'toggle' || a.action === 'toggleAgent') && accItem && isBuiltin(id)) item.pin = true;
+    if (a.action === 'places') tidyPlaces(item, accItem);
+  }
+  return next;
+}
+
+/** アカウントの層の 1 つの変更。変えた項目だけを持つ（既定の項目で何も変わらないものは落とす）。reset は項目ごと外す（既定を継ぐ） */
+export function changeAccountInstructions(account, args, locale) {
+  const prev = new Set(account.map(i => i.id));
+  const list = account.map(item => ({ ...item, on: item.on !== false }));
+  for (const item of defaults()) if (!list.some(i => i.id === item.id)) list.push({ ...item });
+  const id = typeof args?.id === 'string' ? args.id : null;
+  if (args?.action === 'reset' && id && isBuiltin(id)) return account.filter(i => i.id !== id);
+  let a = args;
+  if (args?.action === 'order') {
+    const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));
+    a = { ...args, ids: [...new Set([...ids, ...list.map(i => i.id)])] };
+  }
+  const next = changePlyInstructions(list, a, locale);
+  const item = id ? next.find(i => i.id === id) : null;
+  if (item && a.action === 'places') tidyPlaces(item, undefined);
+  return next.filter(i => !(isBuiltin(i.id) && !prev.has(i.id) && i.on === true && Object.keys(i).length === 2));
 }

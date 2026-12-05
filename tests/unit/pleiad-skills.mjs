@@ -1,0 +1,266 @@
+// Pleiad 自身の Skills と、指示・Skills のアカウントの層（core/pleiad-skills.mjs・core/pleiad-account.mjs・core/pleiad-instructions.mjs）。
+//   - 作る・読む・直す・消す・入れる/切る（一時フォルダーの <data>/skills と <data>/skills-host）。不正な名前・説明・本文・大きすぎるファイル・壊れた状態ファイル
+//   - 渡す場所（places）: 全部 / フォルダーの中だけ。cwd が分からない会話には絞った物を渡さない
+//   - 層: アカウント → この PC を項目ごと・欄ごとに重ねる。アカウントの層が空なら前の版の値のまま。変えた欄だけを持つ
+//   - エージェントへの渡し方: 能力の印（plyInstructions）を持つ全エージェントに、入れた Skill の名前・説明・場所が同じ口で渡る
+//   - 同期: アカウントの層（.account の状態ファイルを含む）は運ぶ。この PC の層（skills-host）は運ばない
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createPleiadSkills, parseSkill, serializeSkill, normalizeState, skillsItem, SKILLS_ID, MAX_SKILLS, FILE_LIMIT_BYTES } from '../../core/pleiad-skills.mjs';
+import { createLayerFiles, createStateFiles, placesMatch, STATE_LIMIT_BYTES } from '../../core/pleiad-account.mjs';
+import {
+  AGENTS, normalizePlyInstructions, normalizeAccountInstructions, layerInstructions, changeHostInstructions, changeAccountInstructions,
+  resolvePlyInstructions, turnInstructions, withAdded,
+} from '../../core/pleiad-instructions.mjs';
+import { normalizeScope } from '../../core/secrets.mjs';
+import { createSyncTargets } from '../../core/plus/sync/targets.mjs';
+import { CAPABILITY_STATES } from '../../core/backends/agent-marks.mjs';
+
+export const name = 'pleiad-skills';
+export const title = 'Pleiad の Skills と指示のアカウントの層: 作る・直す・消す・入れる/切る・渡す場所・層の重ね・全エージェントへの渡し方・同期';
+
+const fails = async (fn) => { try { await fn(); return null; } catch (e) { return e; } };
+
+export default async function (t) {
+  const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-skills-')));
+  const exists = (p) => fs.stat(p).then(() => true, () => false);
+  try {
+    // ---- SKILL.md の読み書き
+    const text = serializeSkill({ name: 'a-b', description: '説明: コロンと # を含む "引用"', body: '本文\r\n2 行目' });
+    const parsed = parseSkill(text);
+    t.ok('SKILL.md: 書いた見出しと本文をそのまま読み戻す（: や # や引用を含んでも）', parsed.name === 'a-b' && parsed.description === '説明: コロンと # を含む "引用"' && parsed.body === '本文\n2 行目\n', JSON.stringify(parsed));
+    t.ok('SKILL.md: 見出しが無ければ全部が本文・BOM と CRLF は読める', parseSkill('hello').body === 'hello' && parseSkill('\uFEFF---\r\nname: x\r\ndescription: d\r\n---\r\n本文\r\n').description === 'd');
+
+    // ---- 作る・読む・直す・消す
+    const data = path.join(tmp, 'data');
+    const skills = createPleiadSkills(data);
+    t.ok('置き場は <data>/skills（アカウント）と <data>/skills-host（この PC）', skills.roots.account === path.join(data, 'skills') && skills.roots.host === path.join(data, 'skills-host'));
+    t.ok('何も無い置き場の一覧は空（フォルダーが無くても投げない）', (await skills.list()).length === 0);
+
+    const made = await skills.save({ name: 'review-notes', description: 'レビューの手順', body: '1. 差分を読む\n2. 指摘する' });
+    t.ok('作る: 既定はこの PC の層・入れた状態・全部の場所', made.source === 'host' && made.on === true && made.places === 'all' && made.body.includes('差分を読む') && made.from.on === 'host', JSON.stringify(made));
+    t.ok('作る: SKILL.md は <data>/skills-host/<名前>/ に書かれ、アカウントの置き場には何も書かない', await exists(path.join(data, 'skills-host', 'review-notes', 'SKILL.md')) && !(await exists(path.join(data, 'skills', 'review-notes'))));
+    t.ok('一覧は本文とファイルの場所を返さない・get は本文を返す', (await skills.list()).every((s) => s.body === undefined && s.file === undefined) && (await skills.get('review-notes')).body.includes('指摘する'));
+
+    const edited = await skills.save({ name: 'review-notes', description: '直した説明', body: '新しい本文' });
+    t.ok('直す: 層と状態（入れた・場所）はそのまま、本文だけ変わる', edited.source === 'host' && edited.on === true && edited.description === '直した説明' && edited.body.trim() === '新しい本文');
+    const wrongLayer = await fails(() => skills.save({ name: 'review-notes', description: 'd', body: 'b', scope: 'account' }));
+    t.ok('直す: 今ある層と別の層へは書かない（二重にしない）', wrongLayer?.code === 'INVALID' && !(await exists(path.join(data, 'skills', 'review-notes'))));
+
+    const off = await skills.setState({ name: 'review-notes', on: false });
+    t.ok('切る: on が false・ファイルは残る', off.on === false && off.from.on === 'host' && await exists(path.join(data, 'skills-host', 'review-notes', 'SKILL.md')));
+    t.ok('切った Skill は渡す一覧に入らない', (await skills.catalog('C:/work')).length === 0);
+    await skills.setState({ name: 'review-notes', on: true });
+    t.ok('入れる: 渡す一覧に入る', (await skills.catalog('C:/work')).map((s) => s.name).join() === 'review-notes');
+    const cleared = await skills.setState({ name: 'review-notes', on: null });
+    t.ok('指定を外す（null）: この PC の層の欄が無くなり、何も入れていない既定（渡さない）に戻る', cleared.on === false && cleared.from.on === 'default' && cleared.layers.host === null);
+
+    const missing = await fails(() => skills.setState({ name: 'nothing', on: true }));
+    const missingGet = await fails(() => skills.get('nothing'));
+    const missingRm = await fails(() => skills.remove('nothing'));
+    t.ok('無い Skill は NOT_FOUND', missing?.code === 'NOT_FOUND' && missingGet?.code === 'NOT_FOUND' && missingRm?.code === 'NOT_FOUND');
+
+    const removed = await skills.remove('review-notes');
+    t.ok('消す: フォルダーと、その名前の状態を消す', removed.removed === true && !(await exists(path.join(data, 'skills-host', 'review-notes'))) && (await skills.list()).length === 0
+      && !JSON.stringify(await createLayerFiles(data).host.read('skills')).includes('review-notes'));
+
+    // ---- 検査
+    const bad = [
+      ['名前の大文字・記号', { name: 'Bad Name', description: 'd', body: 'b' }],
+      ['名前の ..', { name: '../x', description: 'd', body: 'b' }],
+      ['運ばない名前（secret を含む）', { name: 'my-secret', description: 'd', body: 'b' }],
+      ['説明が空', { name: 'ok', description: '  ', body: 'b' }],
+      ['説明が長すぎる', { name: 'ok', description: 'あ'.repeat(501), body: 'b' }],
+      ['本文が空', { name: 'ok', description: 'd', body: '' }],
+      ['層が違う', { name: 'ok', description: 'd', body: 'b', scope: 'cloud' }],
+      ['場所の形が違う', { name: 'ok', description: 'd', body: 'b', places: { folders: [] } }],
+    ];
+    for (const [label, args] of bad) {
+      const e = await fails(() => skills.save(args));
+      t.ok(`作れない: ${label}`, e?.code === 'INVALID' && !(await exists(path.join(data, 'skills-host', args.name ?? 'x'))), e?.message);
+    }
+
+    // ---- 数の上限
+    const many = createPleiadSkills(path.join(tmp, 'many'));
+    for (let i = 0; i < MAX_SKILLS; i++) await many.save({ name: `s${i}`, description: 'd', body: 'b' });
+    const over = await fails(() => many.save({ name: 'one-more', description: 'd', body: 'b' }));
+    t.ok(`上限（${MAX_SKILLS} 件）を超える新規は断る・直すのは通る`, over?.code === 'INVALID' && (await many.save({ name: 's0', description: 'd2', body: 'b' })).description === 'd2');
+
+    // ---- アカウントの層とこの PC の層の重ね（Skill の状態）
+    const acc = await skills.save({ name: 'team-rules', description: 'チームの決まり', body: '決まり', scope: 'account' });
+    t.ok('アカウントの層に作る: <data>/skills/<名前>/ に書かれる（同期が運ぶ置き場）・状態は .account/skills.json', acc.source === 'account' && acc.on === true
+      && await exists(path.join(data, 'skills', 'team-rules', 'SKILL.md')) && await exists(path.join(data, 'skills', '.account', 'skills.json')));
+    t.ok('この PC の層の状態ファイルは同期の置き場の外（skills-host/.state）', !(await exists(path.join(data, 'skills', '.state'))));
+    const hostOff = await skills.setState({ name: 'team-rules', scope: 'host', on: false });
+    t.ok('この PC の層で切る: アカウントで入れていても、この PC では渡らない（欄ごとに この PC が勝つ）', hostOff.on === false && hostOff.from.on === 'host' && hostOff.layers.account.on === true && (await skills.catalog(null)).length === 0);
+    const hostOnly = await skills.setState({ name: 'team-rules', scope: 'host', on: null });
+    t.ok('この PC の指定を外す: アカウントの値を継ぐ（入る）', hostOnly.on === true && hostOnly.from.on === 'account');
+    const places = await skills.setState({ name: 'team-rules', scope: 'host', places: { folders: [path.join(tmp, 'proj')] } });
+    t.ok('場所だけこの PC で絞る: on はアカウントのまま・places はこの PC の値（欄ごとの重ね）', places.on === true && places.from.on === 'account' && places.from.places === 'host' && places.places.folders.length === 1);
+    const hostSkill = await skills.save({ name: 'pc-only', description: 'この PC だけ', body: 'b' });
+    const accountScopeOnHost = await fails(() => skills.setState({ name: hostSkill.name, scope: 'account', on: false }));
+    t.ok('この PC の Skill の状態は、アカウントの層に書けない（ほかの PC に無い Skill の状態を運ばない）', accountScopeOnHost?.code === 'INVALID');
+    t.ok('アカウントの Skill を消すと、この PC の状態の行も消える', (await skills.remove('team-rules')).removed && !JSON.stringify(await createLayerFiles(data).host.read('skills')).includes('team-rules'));
+
+    // 同期で届いただけのファイル（状態なし）は、利用者が入れるまで渡らない
+    await fs.mkdir(path.join(data, 'skills', 'arrived'), { recursive: true });
+    await fs.writeFile(path.join(data, 'skills', 'arrived', 'SKILL.md'), '---\nname: arrived\ndescription: 他の PC から届いた\n---\n\n本文\n');
+    const arrived = (await skills.list()).find((s) => s.name === 'arrived');
+    t.ok('同期で届いただけの Skill は読めるが、状態が無いので渡らない', arrived?.source === 'account' && arrived.on === false && arrived.from.on === 'default' && !(await skills.catalog(null)).some((s) => s.name === 'arrived'));
+    await fs.mkdir(path.join(data, 'skills-host', 'arrived'), { recursive: true });
+    await fs.writeFile(path.join(data, 'skills-host', 'arrived', 'SKILL.md'), '---\nname: arrived\ndescription: この PC の版\n---\n\n本文\n');
+    const shadowed = (await skills.list()).find((s) => s.name === 'arrived');
+    t.ok('同じ名前はこの PC の版が勝ち、勝ったことを示す（shadows）', shadowed.source === 'host' && shadowed.shadows === true && shadowed.description === 'この PC の版');
+    await skills.remove('arrived');
+
+    // ---- 壊れたファイル・前の版の残り・大きすぎるファイル
+    const broken = createPleiadSkills(path.join(tmp, 'broken'));
+    await fs.mkdir(path.join(tmp, 'broken', 'skills', '.account'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'broken', 'skills', '.account', 'skills.json'), '{ not json');
+    await fs.mkdir(path.join(tmp, 'broken', 'skills-host', '.state'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'broken', 'skills-host', '.state', 'skills.json'), JSON.stringify({ version: 99, skills: { a: { on: true } } }));
+    await fs.mkdir(path.join(tmp, 'broken', 'skills', 'ok'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'broken', 'skills', 'ok', 'SKILL.md'), 'ただの本文');
+    await fs.mkdir(path.join(tmp, 'broken', 'skills', 'huge'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'broken', 'skills', 'huge', 'SKILL.md'), 'x'.repeat(FILE_LIMIT_BYTES + 1));
+    await fs.mkdir(path.join(tmp, 'broken', 'skills', 'Not Valid'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'broken', 'skills', 'Not Valid', 'SKILL.md'), 'x');
+    const brokenList = await broken.list();
+    t.ok('壊れた・版の違う状態ファイルは「無い」として読む（投げない）。見出しの無い SKILL.md は読める。大きすぎる物・名前の形が違う物は読まない',
+      brokenList.map((s) => s.name).join() === 'ok' && brokenList[0].on === false && brokenList[0].description === '');
+    await broken.setState({ name: 'ok', on: true });
+    t.ok('壊れた状態ファイルは次の保存で直る（上書きするのはその時だけ）', JSON.parse(await fs.readFile(path.join(tmp, 'broken', 'skills', '.account', 'skills.json'), 'utf8')).version === 1);
+    const stateDir = path.join(tmp, 'state');
+    const sf = createStateFiles(stateDir);
+    await sf.update('skills', () => ({ skills: {} }));
+    await fs.writeFile(path.join(stateDir, 'skills.json'), JSON.stringify({ version: 1, pad: 'x'.repeat(STATE_LIMIT_BYTES) }));
+    t.ok('大きすぎる状態ファイルは読まない', (await sf.read('skills')) === null);
+    t.ok('状態の正規化: 名前の形が違う行・形の違う欄・場所の形が違う欄は落とす', JSON.stringify(normalizeState({ skills: { 'A b': { on: true }, ok: { on: 'yes', places: { folders: [] } }, fine: { on: false, places: 'all' } } })) === '{"fine":{"on":false,"places":"all"}}');
+    const badName = await fails(() => createStateFiles(stateDir).read('../x'));
+    t.ok('状態ファイルの名前に ../ は使えない', badName !== null);
+
+    // ---- 渡す場所
+    const proj = path.join(tmp, 'proj'), other = path.join(tmp, 'other');
+    t.ok('placesMatch: 全部・未指定は常に当たる', placesMatch('all', null) && placesMatch(undefined, other) && placesMatch(null, null));
+    const inProj = normalizeScope({ folders: [proj] });
+    t.ok('placesMatch: フォルダーの中（下も）だけ当たる・外と cwd 不明は当たらない', placesMatch(inProj, path.join(proj, 'src')) && placesMatch(inProj, proj)
+      && !placesMatch(inProj, other) && !placesMatch(inProj, null) && !placesMatch(inProj, proj + '-sibling'));
+    const placed = createPleiadSkills(path.join(tmp, 'placed'));
+    await placed.save({ name: 'everywhere', description: '全部', body: 'b' });
+    await placed.save({ name: 'proj-only', description: 'proj だけ', body: 'b', places: { folders: [proj] } });
+    t.ok('catalog: cwd がフォルダーの中なら絞った Skill も入る', (await placed.catalog(path.join(proj, 'a'))).map((s) => s.name).join() === 'everywhere,proj-only');
+    t.ok('catalog: cwd が外・不明なら全部の場所の Skill だけ', (await placed.catalog(other)).map((s) => s.name).join() === 'everywhere' && (await placed.catalog(null)).map((s) => s.name).join() === 'everywhere');
+    await placed.setState({ name: 'proj-only', places: 'all' });
+    t.ok('場所を all に戻すと、どの会話にも渡る', (await placed.catalog(other)).length === 2);
+
+    // ---- エージェントへの渡し方
+    const item = skillsItem({ skills: await placed.catalog(null), locale: 'ja' });
+    t.ok('渡す項目: 名前・説明・SKILL.md の場所を持ち、全部のエージェントに・全部の会話に入れる形（本文は渡さない）',
+      item.id === SKILLS_ID && item.inserted === true && item.target === 'all' && JSON.stringify(item.agents) === JSON.stringify(AGENTS)
+      && item.text.includes('everywhere') && item.text.includes('proj だけ') && item.text.includes(path.join(tmp, 'placed', 'skills-host', 'everywhere', 'SKILL.md')) && !item.text.includes('\nb\n'), item.text);
+    t.ok('入れた Skill が無ければ渡す項目も無い（指示の文を増やさない）', skillsItem({ skills: [], locale: 'ja' }) === null && skillsItem({ skills: null, locale: 'ja' }) === null);
+    t.ok('指示の後ろに足す口（withAdded）で、元の指示 + Skills の文になる', withAdded('元の指示', [item]) === `元の指示\n\n${item.text}` && withAdded('元の指示', []) === '元の指示');
+    const longDesc = skillsItem({ skills: [{ name: 'x', description: 'あ'.repeat(400), file: '/f' }], locale: 'ja' });
+    t.ok('一覧の説明は 200 字で切る（渡す文を短く保つ）', !longDesc.text.includes('あ'.repeat(201)) && longDesc.text.includes('…'));
+    const en = skillsItem({ skills: [{ name: 'x', description: 'd', file: '/f' }], locale: 'en' });
+    t.ok('画面の言語で見出しが変わる', en.text !== item.text && en.text.includes('x'));
+
+    // 受け取れるエージェント: plyInstructions の能力の印を持つものに、同じ口（contextRecord.added → pleiad_agents の instructions の後ろ）で渡る
+    const ids = Object.keys(CAPABILITY_STATES);
+    const receivers = ids.filter((id) => CAPABILITY_STATES[id].plyInstructions === true);
+    t.ok('渡せるエージェント: 本番の 7 つ（Claude・Codex・Antigravity・OpenCode・Devin・Grok・Pleiad Agent）が全部 plyInstructions を持つ', ids.length === 7 && receivers.length === 7, `${ids.join()} / ${receivers.join()}`);
+    t.ok('渡せないエージェントは無い（能力の印が無いエージェントには、指示と同じ判定で渡さない）', ids.every((id) => CAPABILITY_STATES[id].plyInstructions === true));
+    const noCap = turnInstructions({ list: normalizePlyInstructions(null), locale: 'ja', supported: false, child: false, cwd: null });
+    t.ok('能力の印の無いエージェントは、指示も渡さない（子のコマンド指示だけ）', noCap === null);
+
+    // ---- 指示の渡す場所（turnInstructions の cwd）
+    const hostList = normalizePlyInstructions({ items: [{ id: 'todos', on: true, places: { folders: [proj] } }, { id: 'ask', on: true }] }, null, 'ja', { keepStubs: true });
+    const turn = (cwd) => turnInstructions({ list: layerInstructions(hostList, []), locale: 'ja', routing: true, supported: true, canDelegate: true, bridge: true, child: false, agent: 'claude', cwd });
+    t.ok('指示: 場所の中の会話には入る', turn(path.join(proj, 'x')).find((i) => i.id === 'todos').inserted === true);
+    const outside = turn(other).find((i) => i.id === 'todos');
+    t.ok('指示: 場所の外の会話には入れず、理由は place', outside.inserted === false && outside.reason === 'place');
+    t.ok('指示: cwd を渡さない呼び出しは場所を見ない（前の呼び出しのまま）', turn(undefined).find((i) => i.id === 'todos').inserted === true);
+    t.ok('指示: 場所を持たない項目は、どこでも入る', turn(other).find((i) => i.id === 'ask').inserted === true);
+
+    // ---- 指示の層: アカウント → この PC
+    const hostIds = (list) => list.map((i) => `${i.id}:${i.on}`).join();
+    const oldPrefs = { items: [{ id: 'child', on: false }, { id: 'u-a1b2c3', name: '前の自分の指示', body: '本文', target: 'all', agents: ['claude', 'codex'], on: true }, { id: 'todos', on: true }] };
+    const oldHost = normalizePlyInstructions(oldPrefs, null, 'ja', { keepStubs: true });
+    t.ok('前の版の prefs.plyInstructions は、そのままこの PC の層として読める（places・pin が無くても）', oldHost.find((i) => i.id === 'u-a1b2c3').name === '前の自分の指示' && oldHost.find((i) => i.id === 'child').on === false);
+    const same = layerInstructions(oldHost, []);
+    t.ok('アカウントの層が空なら、重ねた結果はこの PC の層そのまま（並びも on も変わらない）・出どころは host', hostIds(same) === hostIds(oldHost) && same.every((i) => i.layer.account === false));
+    t.ok('重ねた結果を画面の形にしても、前の版と同じ項目・同じ本文', resolvePlyInstructions(same, 'ja').find((i) => i.id === 'u-a1b2c3').body === '本文'
+      && JSON.stringify(resolvePlyInstructions(oldHost, 'ja').map((i) => [i.id, i.on, i.name, i.body])) === JSON.stringify(resolvePlyInstructions(same, 'ja').map((i) => [i.id, i.on, i.name, i.body])));
+
+    const accountRaw = { version: 1, items: [
+      { id: 'todos', on: false },
+      { id: 'ask', body: 'アカウントで直した本文', name: '質問のしかた', target: 'all', agents: [...AGENTS] },
+      { id: 'u-team', name: 'チームの指示', body: 'チームの本文', target: 'all', agents: [...AGENTS] },
+      { id: 'u-bad001', name: '本文なし' },
+    ] };
+    const account = normalizeAccountInstructions(accountRaw);
+    t.ok('アカウントの層の読み込み: 変えた項目だけ持つ・自分で足した物は全欄がそろわなければ落とす・既定の項目は足さない', account.map((i) => i.id).join() === 'todos,ask,u-team');
+    t.ok('アカウントの層の読み込み: 形が違う中身は空の層', normalizeAccountInstructions(null).length === 0 && normalizeAccountInstructions({ items: 'x' }).length === 0);
+    const effective = layerInstructions(oldHost, account);
+    const eff = (id) => effective.find((i) => i.id === id);
+    t.ok('層を重ねる: この PC が選んでいない既定の項目の on はアカウントの値（切る）', eff('todos').on === false && eff('todos').layer.from.on === 'account');
+    t.ok('層を重ねる: 欄ごと（ask は本文をアカウントから・on は既定のまま）', eff('ask').body === 'アカウントで直した本文' && eff('ask').layer.from.body === 'account' && eff('ask').on === true);
+    t.ok('層を重ねる: アカウントで足した項目が入り、この PC の自分の項目は残る', Boolean(eff('u-team')) && Boolean(eff('u-a1b2c3')) && eff('u-team').layer.account === true && eff('u-a1b2c3').layer.host === true);
+    t.ok('並び: アカウントの足した項目は最後の既定の項目の後ろに入る', effective.findIndex((i) => i.id === 'u-team') > effective.findLastIndex((i) => ['child', 'codexPolicy', 'todos', 'ask'].includes(i.id)));
+
+    // この PC で選ぶ（pin）
+    const pinned = changeHostInstructions(oldHost, account, { action: 'toggle', id: 'todos', on: true }, 'ja');
+    t.ok('この PC で入れ直す: pin（選んだ印）が付き、アカウントの切る指定に勝つ', pinned.find((i) => i.id === 'todos').pin === true && layerInstructions(pinned, account).find((i) => i.id === 'todos').on === true
+      && layerInstructions(pinned, account).find((i) => i.id === 'todos').layer.from.on === 'host');
+    // アカウントの項目を、この PC だけ切る（札）
+    const stubbed = changeHostInstructions(oldHost, account, { action: 'toggle', id: 'u-team', on: false }, 'ja');
+    const stub = stubbed.find((i) => i.id === 'u-team');
+    t.ok('アカウントの項目をこの PC だけ切る: この PC には「入れる・切る」だけの札を置く（本文は写さない）', stub && stub.on === false && stub.body === undefined && stub.name === undefined);
+    const afterStub = layerInstructions(stubbed, account).find((i) => i.id === 'u-team');
+    t.ok('札を重ねると、本文はアカウントのまま・on だけこの PC の値', afterStub.on === false && afterStub.body === 'チームの本文' && afterStub.layer.from.on === 'host' && afterStub.layer.from.body === 'account');
+    t.ok('札はこの PC の層の保存を通っても残る（keepStubs）・通常の読み込みでは本文の無い項目として落ちる', normalizePlyInstructions({ items: stubbed }, null, 'ja', { keepStubs: true }).some((i) => i.id === 'u-team')
+      && !normalizePlyInstructions({ items: stubbed }, null, 'ja').some((i) => i.id === 'u-team'));
+    const delAccountItem = await fails(async () => changeHostInstructions(oldHost, account, { action: 'delete', id: 'u-team' }, 'ja'));
+    t.ok('アカウントの項目は、この PC からは消せない（アカウントの層で消す）', Boolean(delAccountItem));
+    // 渡す場所の重ね
+    const placeHost = changeHostInstructions(oldHost, account, { action: 'places', id: 'u-team', places: { folders: [proj] } }, 'ja');
+    const placed2 = layerInstructions(placeHost, account).find((i) => i.id === 'u-team');
+    t.ok('場所をこの PC で絞る: places はこの PC の値・本文はアカウント', JSON.stringify(placed2.places) === JSON.stringify(inProj) && placed2.layer.from.places === 'host' && placed2.body === 'チームの本文');
+    const placeBack = changeHostInstructions(placeHost, account, { action: 'places', id: 'u-team', places: 'all' }, 'ja');
+    t.ok('場所を all に戻す: アカウントに絞りが無ければ欄ごと外れる（持たない）', placeBack.find((i) => i.id === 'u-team')?.places === undefined);
+    const placeNull = changeHostInstructions(placeHost, account, { action: 'places', id: 'u-team', places: null }, 'ja');
+    t.ok('場所の null は欄を外す（上の層を継ぐ）', placeNull.find((i) => i.id === 'u-team')?.places === undefined);
+    const resetStub = changeHostInstructions(stubbed, account, { action: 'reset', id: 'u-team' }, 'ja');
+    t.ok('札の reset は札を外す（アカウントの値に戻る）', !resetStub.some((i) => i.id === 'u-team'));
+
+    // アカウントの層の変更: 変えた欄だけ
+    const acc1 = changeAccountInstructions([], { action: 'toggle', id: 'ask', on: false }, 'ja');
+    t.ok('アカウントの層で既定の項目を切る: 持つのは変えた項目の { id, on } だけ（ほかの既定の項目・値の全体は持たない）', JSON.stringify(acc1) === '[{"id":"ask","on":false}]', JSON.stringify(acc1));
+    const acc2 = changeAccountInstructions(acc1, { action: 'toggle', id: 'ask', on: true }, 'ja');
+    t.ok('入れ直した既定の項目は「入れる」という選びとして残り、reset で項目ごと外れる（既定を継ぐ・空なら前の版の値のまま）',
+      JSON.stringify(acc2) === '[{"id":"ask","on":true}]' && changeAccountInstructions(acc2, { action: 'reset', id: 'ask' }, 'ja').length === 0, JSON.stringify(acc2));
+    const acc3 = changeAccountInstructions([], { action: 'save', name: '共有の指示', body: '本文', target: 'all', agents: ['claude', 'codex'] }, 'ja');
+    t.ok('アカウントの層に足す: 全部の欄を持つ自分の項目', acc3.length === 1 && acc3[0].id.startsWith('u-') && acc3[0].name === '共有の指示' && acc3[0].on === true);
+    const acc4 = changeAccountInstructions(acc3, { action: 'places', id: acc3[0].id, places: { folders: [proj] } }, 'ja');
+    t.ok('アカウントの層で場所を絞る', JSON.stringify(acc4[0].places) === JSON.stringify(inProj));
+    const acc5 = changeAccountInstructions(acc4, { action: 'delete', id: acc4[0].id }, 'ja');
+    t.ok('アカウントの層で足した項目を消す', acc5.length === 0);
+    const acc6 = changeAccountInstructions(account, { action: 'reset', id: 'ask' }, 'ja');
+    t.ok('アカウントの層の reset は項目ごと外す（既定を継ぐ）', !acc6.some((i) => i.id === 'ask') && acc6.some((i) => i.id === 'todos'));
+    t.ok('渡す場所の形が違えば断る', Boolean(await fails(async () => changeAccountInstructions(acc3, { action: 'places', id: acc3[0].id, places: { folders: [] } }, 'ja'))));
+
+    // ---- 同期: アカウントの層だけ運ぶ
+    const syncData = path.join(tmp, 'sync');
+    const sk = createPleiadSkills(syncData);
+    await sk.save({ name: 'shared', description: '共有', body: '本文', scope: 'account' });
+    await sk.save({ name: 'private', description: 'この PC だけ', body: '本文' });
+    await createLayerFiles(syncData).account.update('instructions', () => ({ items: acc3 }));
+    const targets = createSyncTargets({ dataDir: syncData });
+    const seen = [...(await targets.scan()).keys()].sort();
+    t.ok('同期が運ぶ: アカウントの Skill・状態ファイル（skills.json・instructions.json）', ['skills/pleiad/shared/SKILL.md', 'skills/pleiad/.account/skills.json', 'skills/pleiad/.account/instructions.json'].every((k) => seen.includes(k)), seen.join());
+    t.ok('同期が運ばない: この PC の層（skills-host）', !seen.some((k) => k.includes('private') || k.includes('skills-host')), seen.join());
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+}

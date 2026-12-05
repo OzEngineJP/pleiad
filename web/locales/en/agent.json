@@ -691,12 +691,14 @@
       "route": "Using automatic delegate selection",
       "todos": "Conversation to-dos",
       "codexPolicy": "Commands Codex rejects before running",
-      "ask": "Questions to the person"
+      "ask": "Questions to the person",
+      "plySkills": "Pleiad Skills"
     },
     "formerDelegateName": "How to delegate",
     "route": "When delegating, give pleiad_delegate a kind and leave out backend (Pleiad chooses). Write backend only when the user asks for a specific agent or model. When the user asks for a specific Claude connection (a registered account), write backend: \"claude\" and account (the account value from pleiad_usage). If it reports that no candidate has quota left, tell the user. Use pleiad_delegate, not native subagents (such as Claude's Agent tool). Give pleiad_delegate a short title for the background list. Set isolate: true only when the user instructed you to use a worktree. Ask the user whether to use worktrees before running children that write to the same repository in parallel. Omission uses the current workspace. When a completion notice or pleiad_task_status says \"Workspace: worktree … (not merged)\", merging that workspace branch back into the original workspace is your job; resolve conflicts yourself. Pleiad cleans up afterwards.",
     "commandLifetime": "Run commands with a time limit. Start persistent processes (servers and graphical apps) in the background, record their PIDs, and stop them yourself; do not wait indefinitely for exit with commands such as `Start-Process -Wait`. Ending your turn returns the task to the requester as complete. Finish waiting for work first with pleiad_shell `run` `timeoutMs` or `output` `waitMs`; if you cannot wait, say in the result that you are not waiting. When backgrounding with PowerShell `Start-Process`, do not add `-RedirectStandardOutput` or `-RedirectStandardError` (the started process keeps holding the shell's output and the command never returns). If you need a log, redirect inside the started process, for example `Start-Process cmd -ArgumentList '/c','<command> > <log> 2>&1'`.",
     "codexPolicy": "Even in Codex modes without approvals (full, Bypass), Codex's own safety check may reject some commands before they run (for example `blocked by policy`). If a command is rejected, do not try to get around it by rewording it or using a different command. Report the commands that could not run, the reasons, and what was left behind as a result (files that could not be deleted, processes that could not be stopped, and so on).",
+    "skills": "These Skills are available (playbooks Pleiad keeps). When a task matches one, read its SKILL.md and follow it. Only the name and description are listed here.",
     "ask": "Before you ask the person a question (with AskUserQuestion or another question tool), write one or two lines in your reply saying where things stand and what you need them to decide. Do not end a turn with only a question and no text (so the conversation still shows what you asked if the question closes without an answer).",
     "todos": "Before work, read this conversation’s to-dos with todos.list (in a bot conversation, the work of the same bot in other threads is in the bot’s to-dos, `todos.list { botId: 'self' }`, and in the to-dos of the other threads’ conversations). If there are none, add them with todos.add for requests with several steps, such as investigating, fixing, or building (do not add them for answering a question or a one-step task). If there are some, set status to doing and done with todos.update at each start and completion, and add any missing steps.\n- Link delegated tasks with taskId (start, completion, and approval waits are reflected automatically)\n- Write after on an item that cannot start until earlier items are done, even on a single path. Leave after empty only for items that can start without waiting. Steps that can run side by side each connect after the same item\n- Set humanWaiting to true on items that wait for a person’s reply\n- Attach output files or URLs with links (addLinks in update)\n- When a person may have edited after you read, pass the rev you read as ifRev to avoid conflicts\n- Do not make a step so small that one tool call finishes it. Keep enough steps to follow the progress, from a few to a dozen or so\n- Do not delete finished items; set them to done. Delete only items that are no longer needed and items that were added by mistake\n- When many items are done, pass includeDone: false to todos.list to read only the unfinished ones"
   },
@@ -1746,7 +1748,8 @@
         "limit": "How many to return (default 30, at most 100).",
         "cursor": "The next value of the previous result. Continues from there.",
         "maxChars": "The most characters of one body (default 2000, at most 20000). Longer text is cut and marked truncated.",
-        "backend": "The agent id (claude, codex and so on). From a conversation, omit it to use that conversation's agent."
+        "backend": "The agent id (claude, codex and so on). From a conversation, omit it to use that conversation's agent.",
+        "skillName": "The Skill name (lowercase letters, digits, hyphens; up to 64 characters)."
       },
       "settings": {
         "summary": "Context settings (where instructions, Skills and external MCP are read from, and who owns them): the default and the per-place overrides."
@@ -1776,7 +1779,33 @@
         "agents": "Which agents get it (save).",
         "agent": "Agent id (toggleAgent).",
         "on": "On or off (toggle or toggleAgent).",
-        "ids": "The item ids in the new order (order)."
+        "ids": "The item ids in the new order (order).",
+        "scope": "Which layer to change. account is the account layer (it reaches your other PCs through sync); host is this PC only (default).",
+        "places": "Where it applies (action places or save). \"all\" for every folder, or { folders: [absolute path, …] } for conversations inside those folders only. With the places action, null removes it (the layer above applies)."
+      },
+      "pleiadSkills": {
+        "summary": "List Pleiad's Skills (name, description, whether on, where they apply, account layer or this PC). Pass name to also get that Skill's body.",
+        "name": "The Skill name (lowercase letters, digits, hyphens). Omit to list."
+      },
+      "savePleiadSkill": {
+        "summary": "Create or edit a Pleiad Skill (created if the name does not exist). It changes the playbooks every agent gets, so the user must approve.",
+        "name": "The Skill name (lowercase letters, digits, hyphens).",
+        "description": "One line saying when to use the Skill.",
+        "body": "The playbook text (what follows the SKILL.md header).",
+        "scope": "The layer to put it in. account is the account layer (reaches other PCs through sync); host is this PC only. When editing, it stays in the layer it is in.",
+        "on": "Whether it is on. New Skills default to on.",
+        "places": "Where it applies. \"all\" or { folders: [absolute path, …] }."
+      },
+      "setPleiadSkill": {
+        "summary": "Turn a Pleiad Skill on or off, or change where it applies. Turning on, widening places or returning to the layer above needs the user's approval (turning off does not).",
+        "name": "The Skill name.",
+        "scope": "Which layer's state to change. account is the account layer; host is this PC only. Omit for the layer the Skill is in.",
+        "on": "true turns on, false turns off, null removes this layer's choice (the layer above applies).",
+        "places": "Where it applies: \"all\", { folders: [absolute path, …] } or null (removes this layer's choice)."
+      },
+      "deletePleiadSkill": {
+        "summary": "Delete a Pleiad Skill (the file and its on/off state). It cannot be undone, so the user must approve.",
+        "name": "The Skill name."
       },
       "setMcpAgent": {
         "summary": "Turn an external MCP server on or off for one agent (from the next turn). Turning it on, including sharing another agent's definition with it, needs the user's approval.",

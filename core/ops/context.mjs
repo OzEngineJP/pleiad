@@ -8,6 +8,10 @@
 //   setDocAgent・setDocRow（名前×エージェントの表）も、入れる・外すのどちらの向きも guarded。外すのは「守るべき決まり」を減らすので、
 //   外部 MCP（setMcpAgent。外すと呼べる道具が減るだけ）と違い、今の除外（setSettings）と同じ強さにする。指示も Skills も同じ（レビュー M1）。
 //   表の Pleiad の指示のマスは setPlyInstructions（guarded）を通る。
+//   Pleiad の Skills（pleiadSkills は read）。savePleiadSkill・deletePleiadSkill は guarded（全部のエージェントに渡る手順書を作る・直す・消す）。
+//   setPleiadSkill は write で、切るだけ（場所は変えない）のとき以外は riskOf が guarded に上げる（入れる・場所を広げる・層の指定を外すと、
+//   渡る手順が増える）。指示・Skills の層（scope: account は同期でほかの PC へ届く・host はこの PC だけ）の書き換えも同じ口を通る。
+//   人の画面は承認カードを通らない（registry の confirm は agent の行為にだけ掛かる）。
 //   repairDocAgents（読めない context-agents.json を退避して表を触る前の動きに戻す。レビュー M6）も guarded。表で外していた物が旧い設定に戻って渡り直すので、緩める向き。
 //   refresh は write（その会話の固定した文脈を、今のファイルから読み直すだけ。読む場所は変わらない）。
 //   setSessionMcp は write で、外した MCP を戻す向き（removed: false）だけ riskOf が guarded に上げる（戻すと次のターンでつなぎ直す）。
@@ -38,6 +42,20 @@ const maxChars = z.number().int().min(100).max(CONTEXT_CHARS_MAX).optional().des
 const backendArg = z.string().max(40).nullable().optional().describe(A('backend'));
 const sessionArg = z.string().max(200).nullable().optional().describe(A('sessionId'));
 const cwdArg = z.string().max(4096).nullable().optional().describe(A('cwd'));
+
+// Pleiad の指示・Skills の層（account = アカウントの層。同期でほかの PC へ。host = この PC だけ）と、渡す場所（'all' か { folders }）
+const scopeArg = z.enum(['account', 'host']);
+const placesArg = z.union([z.literal('all'), z.object({ folders: z.array(z.string().min(1).max(4096)).min(1).max(50) }).strict()]);
+const skillName = z.string().min(1).max(64).describe(A('skillName'));
+/** Skill 1 つの今の姿（無ければ null）。承認カードの前の値 */
+async function skillView(ctx, name) {
+  try {
+    const out = await ctx.context.pleiadSkills({ name });
+    return out && typeof out === 'object' && out.name ? out : null;
+  } catch { return null; }
+}
+/** 承認カードに出す Skill の項目（本文は長いので字数だけでなく中身そのものを出す。承認する人が読む） */
+const pickSkill = (v) => ({ layer: v.source ?? v.layer, description: v.description, ...(v.body !== undefined ? { body: v.body } : {}), on: v.on, places: v.places });
 
 /**
  * 探索の行 1 つ（AI 向け）: 本文（content）は切り、切ったら truncated。外部 MCP の行の本文は設定ファイルの生の中身で、
@@ -417,7 +435,9 @@ export const contextOps = [
   defineOp({
     id: 'context.setPlyInstructions', summary: 'agent:ops.context.setPlyInstructions.summary', risk: 'guarded',
     input: z.object({
-      action: z.enum(['save', 'toggle', 'toggleAgent', 'delete', 'reset', 'order']).describe(D('setPlyInstructions', 'action')),
+      action: z.enum(['save', 'toggle', 'toggleAgent', 'delete', 'reset', 'order', 'places']).describe(D('setPlyInstructions', 'action')),
+      scope: scopeArg.optional().describe(D('setPlyInstructions', 'scope')),
+      places: placesArg.nullable().optional().describe(D('setPlyInstructions', 'places')),
       id: z.string().max(100).optional().describe(D('setPlyInstructions', 'id')),
       name: z.string().max(200).optional().describe(D('setPlyInstructions', 'name')),
       body: z.string().max(20000).optional().describe(D('setPlyInstructions', 'body')),
@@ -430,15 +450,84 @@ export const contextOps = [
     }),
     approvalWords: 'context',
     confirm: async (ctx, { reason: _r, ...action }) => {
-      const before = ctx.context.plyInstructionItems();
+      const before = await ctx.context.plyInstructionItems(action.scope);
       let after = null;
-      try { after = ctx.context.previewPlyInstructions(action); } catch { after = null; }
-      const pick = (list) => (list ? Object.fromEntries(list.map((i) => [i.id, { on: i.on !== false, ...(i.name ? { name: i.name } : {}), ...(i.body ? { body: i.body } : {}), ...(i.target ? { target: i.target } : {}), ...(i.agents ? { agents: i.agents } : {}) }])) : null);
+      try { after = await ctx.context.previewPlyInstructions(action); } catch { after = null; }
+      const pick = (list) => (list ? Object.fromEntries(list.map((i) => [i.id, { on: i.on !== false, ...(i.name ? { name: i.name } : {}), ...(i.body ? { body: i.body } : {}), ...(i.target ? { target: i.target } : {}), ...(i.agents ? { agents: i.agents } : {}), ...(i.places !== undefined ? { places: i.places } : {}) }])) : null);
       return { key: null, before, rows: diffRows('plyInstructions', pick(before), pick(after)), note: t('opsApproval.plyInstructions'), loosens: true };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'set-instructions'] } },
     legacyCommand: 'setPlyInstructions',
     handler: (ctx, { reason: _r, ...action }) => run(ctx, () => ctx.context.setPlyInstructions(action, ctx.actor)),
+  }),
+  defineOp({
+    id: 'context.pleiadSkills', summary: 'agent:ops.context.pleiadSkills.summary', risk: 'read',
+    input: z.object({ name: skillName.optional(), maxChars }),
+    output: z.object({}).passthrough(),
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'pleiad-skills'], positional: ['name'] } },
+    // 本文は AI・CLI には切って返し、秘密の形を伏せる。画面（人）には今までの形（全文）を返す
+    handler: (ctx, { name, maxChars: chars = CONTEXT_CHARS_MAX }) => run(ctx, async () => {
+      const out = await ctx.context.pleiadSkills({ name });
+      if (!byAgent(ctx)) return out;
+      const row = (s) => (typeof s?.body === 'string' ? { ...s, body: clip(s.body, chars), ...(s.body.length > chars ? { truncated: true } : {}) } : s);
+      return maskTree(Array.isArray(out?.skills) ? { ...out, skills: out.skills.map(row) } : row(out));
+    }),
+  }),
+  defineOp({
+    id: 'context.savePleiadSkill', summary: 'agent:ops.context.savePleiadSkill.summary', risk: 'guarded',
+    input: z.object({
+      name: skillName,
+      description: z.string().min(1).max(2000).describe(D('savePleiadSkill', 'description')),
+      body: z.string().min(1).max(200_000).describe(D('savePleiadSkill', 'body')),
+      scope: scopeArg.optional().describe(D('savePleiadSkill', 'scope')),
+      on: z.boolean().optional().describe(D('savePleiadSkill', 'on')),
+      places: placesArg.optional().describe(D('savePleiadSkill', 'places')),
+      reason,
+    }),
+    approvalWords: 'context',
+    confirm: async (ctx, { name, description, body, scope, on, places }) => {
+      const before = await skillView(ctx, name);
+      const layer = before?.source ?? scope ?? 'host';
+      const after = { source: layer, description, body, on: on ?? before?.on ?? true, places: places ?? before?.places ?? 'all' };
+      const rows = diffRows(`pleiadSkill.${name}`, before ? pickSkill(before) : null, pickSkill(after));
+      return { key: null, before, rows, note: t('opsApproval.pleiadSkill', { name }), loosens: true };
+    },
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'save-pleiad-skill'], positional: ['name'] } },
+    handler: (ctx, { reason: _r, ...args }) => run(ctx, () => ctx.context.savePleiadSkill(args, ctx.actor)),
+  }),
+  defineOp({
+    id: 'context.setPleiadSkill', summary: 'agent:ops.context.setPleiadSkill.summary', risk: 'write',
+    riskReason: 'Turning a Pleiad Skill off only stops it being handed over; turning it on, widening where it applies, or returning to the layer above is raised to guarded by riskOf',
+    // 切るだけ（場所は変えない）は write。入れる・場所を変える・層の指定を外す（上の層が入れていれば入る）は guarded
+    riskOf: (_ctx, { on, places }) => (on === false && places === undefined ? 'write' : 'guarded'),
+    input: z.object({
+      name: skillName,
+      scope: scopeArg.optional().describe(D('setPleiadSkill', 'scope')),
+      on: z.boolean().nullable().optional().describe(D('setPleiadSkill', 'on')),
+      places: placesArg.nullable().optional().describe(D('setPleiadSkill', 'places')),
+      reason,
+    }),
+    approvalWords: 'context',
+    confirm: async (ctx, { name, on, places }) => {
+      const before = await skillView(ctx, name);
+      // 指定を外す（null）ときの実際の値は上の層次第なので、カードには「上の層を継ぐ」と出す
+      const next = { ...before, ...(on !== undefined ? { on: on === null ? 'inherit' : on } : {}), ...(places !== undefined ? { places: places === null ? 'inherit' : places } : {}) };
+      return { key: null, before, rows: diffRows(`pleiadSkill.${name}`, before ? pickSkill(before) : null, before ? pickSkill(next) : null),
+        note: t('opsApproval.pleiadSkill', { name }), loosens: on !== false };
+    },
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'set-pleiad-skill'], positional: ['name'] } },
+    handler: (ctx, { reason: _r, ...args }) => run(ctx, () => ctx.context.setPleiadSkill(args, ctx.actor)),
+  }),
+  defineOp({
+    id: 'context.deletePleiadSkill', summary: 'agent:ops.context.deletePleiadSkill.summary', risk: 'guarded',
+    input: z.object({ name: skillName, reason }),
+    approvalWords: 'context',
+    confirm: async (ctx, { name }) => {
+      const before = await skillView(ctx, name);
+      return { key: null, before, rows: diffRows(`pleiadSkill.${name}`, before ? pickSkill(before) : null, null), note: t('opsApproval.pleiadSkillDelete', { name }), loosens: false };
+    },
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'delete-pleiad-skill'], positional: ['name'] } },
+    handler: (ctx, { name }) => run(ctx, () => ctx.context.deletePleiadSkill({ name }, ctx.actor)),
   }),
   defineOp({
     id: 'context.refresh', summary: 'agent:ops.context.refresh.summary', risk: 'write', scope: 'session',
