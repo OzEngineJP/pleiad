@@ -47,7 +47,7 @@ test('delegation loads on opening and restores the confirmed switch on rejection
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
-test('record-based rebuilding leaves delegated headroom editable and preserves hidden agents', async () => {
+test('record-based rebuilding locks the auto switch, shows only fixed values and preserves hidden agents', async () => {
   const hiddenAgent = { enabled: false, delayMinutes: 10 };
   const request = vi.fn(async (_command, args) => args.settings);
   const unsubscribe = vi.fn();
@@ -58,12 +58,13 @@ test('record-based rebuilding leaves delegated headroom editable and preserves h
   const Body = await entry!.loadBody!();
   render(<Body {...section} />);
   expect((screen.getByRole('switch', { name: 'compaction.autoEnabled' }) as HTMLButtonElement).disabled).toBe(true);
-  const input = screen.getByRole('spinbutton', { name: 'compaction.delegatedSize' }) as HTMLInputElement;
-  expect(input.disabled).toBe(false);
-  fireEvent.change(input, { target: { value: '35' } });
-  fireEvent.blur(input);
+  expect(screen.queryAllByRole('spinbutton')).toHaveLength(0);
+  expect(screen.getByText('compaction.fixedValues')).toBeTruthy();
+  await source.changeRebuild(false);
+  await waitFor(() => expect((screen.getByRole('switch', { name: 'compaction.autoEnabled' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('switch', { name: 'compaction.autoEnabled' }));
   await waitFor(() => expect(request).toHaveBeenCalledWith('setAutoCompaction', {
-    settings: { enabled: true, minTokens: 150000, delegatedHeadroom: 35000, hiddenAgent },
+    settings: expect.objectContaining({ enabled: false, minTokens: 150000, hiddenAgent }),
   }));
   source.dispose();
   expect(unsubscribe).toHaveBeenCalledOnce();

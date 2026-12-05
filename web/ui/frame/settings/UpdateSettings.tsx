@@ -71,9 +71,9 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   }
   const working = busy || ['checking', 'downloading', 'installing'].includes(phase);
   const channel = state?.channel === 'beta' ? 'beta' : 'stable';
-  function toggleChannel() {
-    if (working) return;
-    void source.action('preferences', { channel: channel === 'beta' ? 'stable' : 'beta' });
+  function pickChannel(next: 'stable' | 'beta') {
+    if (working || next === channel) return;
+    void source.action('preferences', { channel: next });
   }
 
   return <>
@@ -105,9 +105,13 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     <p className="t-docs"><a className="md-link" href="https://pleiad.dev/docs/" target="_blank" rel="noopener noreferrer">{t('settings.updates.docs')}</a></p>
     <div className="t-prefs" hidden={!state?.enabled}>
       <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
-        <span className="rm-lbl">{t('settings.updates.beta')}</span>
-        <Button className="cx-sw" role="switch" aria-label={t('settings.updates.beta')} aria-disabled={working}
-          aria-checked={channel === 'beta'} onClick={toggleChannel} />
+        <span className="rm-lbl">{t('settings.updates.channel')}</span>
+        <div className="seg" role="group" aria-label={t('settings.updates.channel')}>
+          {/* i18n-dynamic: settings.updates.channel */}
+          {(['stable', 'beta'] as const).map(value => <Button key={value} className={channel === value ? 'on' : undefined}
+            data-channel={value} aria-pressed={channel === value} aria-disabled={working}
+            onClick={() => pickChannel(value)}>{t(value === 'beta' ? 'settings.updates.channelBeta' : 'settings.updates.channelStable')}</Button>)}
+        </div>
       </div>
     </div>
     <div className="t-sec"><h3>{t('settings.updates.releaseNotes')}</h3>

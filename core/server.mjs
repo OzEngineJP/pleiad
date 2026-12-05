@@ -1289,7 +1289,7 @@ plusSync.onChange(({ approvals }) => {
   try {
     const list = Array.isArray(approvals) ? approvals : [];
     inbox.standing('syncApproval', list.length
-      ? { version: list.map(a => `${a.hostId}:${a.code}`).join(','), at: Date.now(), data: { ask: 'syncApproval', count: list.length, title: list[0].name ?? '', settings: 'plus' } }
+      ? { version: list.map(a => `${a.hostId}:${a.code}`).join(','), at: Date.now(), data: { ask: 'syncApproval', count: list.length, title: list[0].name ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1299,7 +1299,7 @@ plusSync.onChange(({ recoveryAlert }) => {
     const at = recoveryAlert?.requestedAt ?? null;
     inbox.standing('syncRecovery', recoveryAlert
       ? { version: String(at ?? recoveryAlert.readyAt ?? 'recovery'), at: Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.now(),
-        data: { ask: 'syncRecovery', title: recoveryAlert.requestedByName ?? '', settings: 'plus' } }
+        data: { ask: 'syncRecovery', title: recoveryAlert.requestedByName ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1311,7 +1311,7 @@ plusSync.onChange(({ state, wait }) => {
     const r = state === 'waiting_key' && wait?.kind === 'restarted' ? wait : null;
     inbox.standing('syncRestarted', r
       ? { version: String(r.keyId), at: Date.now(),
-        data: { ask: 'syncRestarted', title: r.byName ?? '', settings: 'plus' } }
+        data: { ask: 'syncRestarted', title: r.byName ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });

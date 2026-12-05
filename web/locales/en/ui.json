@@ -141,18 +141,19 @@
     "appearance": {
       "language": {
         "title": "Language",
-        "description": "Used for the interface text and for date and number formats.",
         "auto": "Match OS",
         "autoResolved": "Match OS ({{lang}})",
-        "current": "Showing in {{lang}}",
         "saveFailed": "Couldn't save the language: {{error}}"
       },
       "theme": {
-        "description": "Choose the color theme.",
+        "title": "Theme",
         "auto": "Auto",
         "light": "Light",
         "dark": "Dark"
       }
+    },
+    "sync": {
+      "needPlus": "Settings sync is available once you sign in to Pleiad Plus."
     },
     "category": {
       "general": "General",
@@ -169,13 +170,14 @@
       "apiKeys": "Secrets and variables",
       "apiKeysUnencrypted": "Secrets and variables (stored unencrypted)",
       "usage": "Usage",
-      "appearance": "Appearance",
+      "appearance": "Appearance and language",
+      "sync": "Settings sync",
       "input": "Input",
       "context": "Plugins",
       "notify": "Notifications",
       "voice": "Calls",
       "remote": "Remote",
-      "plus": "Pleiad Plus",      "about": "About & updates",
+      "plus": "Pleiad Plus",      "about": "About Pleiad",
       "delegation": "Delegation",
       "memory": "Bots",
       "autoCompaction": "Auto compaction",
@@ -302,7 +304,9 @@
       "confirmBody": "Saves your conversations and drafts, then restarts Pleiad.",
       "confirmInstall": "Save and restart",
       "later": "Later",
-      "beta": "Get beta versions",
+      "channel": "Release channel",
+      "channelStable": "Stable",
+      "channelBeta": "Beta",
       "releaseNotes": "Release notes",
       "docs": "User guide",
       "mcpTitle": "Use Pleiad from other AI tools",
@@ -332,7 +336,7 @@
       },
       "phone": {
         "title": "Phones",
-        "empty": "No phones are paired. Add one in Settings › Remote.",
+        "empty": "No phones are paired. Add one under Hosts and devices › Connect to this PC.",
         "lastSent": "Last sent {{when}}",
         "never": "Nothing sent yet",
         "on": "On",
@@ -396,7 +400,6 @@
         "getPlus": "Get Pleiad Plus",
         "usage": "This month: {{used}} / {{limit}} credits (resets on {{date}})",
         "limitReached": "Limit reached",
-        "sync": "Sync",
         "manage": "Manage account",
         "signOut": "Sign out",
         "disabled": "This account is no longer available",
@@ -4080,7 +4083,7 @@
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
       "remote": "Settings › Remote",
-      "plus": "Settings › Pleiad Plus"
+      "sync": "Settings › Settings sync"
     },
     "outcome": {
       "allowed": "Approved",
@@ -5496,22 +5499,23 @@
       "plusAccount": "This account can't use the official relay"
     },
     "settings": {
-      "intro": "Talk to the agent: your voice is transcribed and sent to the conversation, and the reply is read aloud. They go through Pleiad Plus or the chosen OpenRouter key.",
       "loadFailed": "Could not load: {{error}}",
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
       "key": {
-        "title": "OpenRouter key"
+        "title": "Key used for calls"
       },
       "models": {
-        "title": "Models and voice",
+        "stt": "Transcription model",
+        "fallback": "Fallback transcription model",
+        "tts": "Speech model",
+        "voice": "Voice",
         "fallbackHint": "Used when the main model is busy and turns a request down. Leave empty for no fallback",
         "language": "Speech language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",
         "en": "English"
-      },
-      "nextCall": "Pause length, speaking to stop the reading, echo cancellation, the acknowledgement phrase, and the waiting narration are fixed in the product."
+      }
     }
   },
   "storage": {
