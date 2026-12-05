@@ -81,7 +81,11 @@ export default async function (t) {
       const host = {
         currentLocale: () => 'ja',
         getBackend: (id) => (id === 'agy' ? { modes: () => bots.modesOf('agy') } : { modes: () => modes }),
-        store: { get: async (id) => hostSessions[id] ?? {}, async setMode(id, mode) { (host.modeSet ??= []).push([id, mode]); } },
+        store: {
+          get: async (id) => hostSessions[id] ?? {},
+          async setMode(id, mode) { (host.modeSet ??= []).push([id, mode]); hostSessions[id] = { ...hostSessions[id], mode }; },
+          async setSessionData(id, key, value) { hostSessions[id] = { ...hostSessions[id], [key]: value }; },
+        },
         runtime: { turns: new Map() },
         aborts: [],
         async abortSessions(args) { host.aborts.push(args); },
@@ -94,10 +98,10 @@ export default async function (t) {
         async wake(args) {
           wakes.push(args);
           const made = await bots.createSession({ botId: args.botId, channel: args.channel, threadId: args.threadId, kind: args.kind ?? 'thread', ...(args.routineId ? { routineId: args.routineId } : {}), rootText: args.post?.text ?? '' });
-          if (args.mode) await host.store.setMode(made.sessionId, args.mode);
+          hostSessions[made.sessionId] = { backend: made.backend, mode: made.mode, bot: { botId: args.botId, kind: made.kind ?? args.kind ?? 'thread' } };
           await channels.threads.update(args.channel.id, args.threadId, { sessions: { [args.botId]: made.sessionId } });
           host.runtime.turns.set(made.sessionId, {});
-          if (args.onSession) await args.onSession(made.sessionId);
+          if (args.onSession && await args.onSession(made.sessionId) === false) return null;
           return { sessionId: made.sessionId, itemId: null };
         },
       };
@@ -205,6 +209,46 @@ export default async function (t) {
       const paused = await w.service.run({ routineId: r.id }, { kind: 'human' });
       t.ok('一時停止中でも手では走らせられる（run は予約と別）', paused.state === 'working' && paused.postId);
       w.service.stop();
+    }
+
+    // ルーティンのモードは、bot の既定・候補の選択に関係なく実行の会話へ入れる
+    {
+      const check = async (routed) => {
+        const w = await world();
+        await w.service.start();
+        if (routed) w.botList[0].routing = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['fake:', 'agy:'] }, efforts: { level_1: {} } };
+        const r = await w.service.create(base(w, { name: '読み取り', mode: 'plan', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false } }), { kind: 'human' });
+        const started = await w.service.run({ routineId: r.id }, { kind: 'human' });
+        const root = (await w.roots()).find((x) => x.id === started.postId);
+        const sessionId = await until(async () => (await w.channels.threads.get(w.channel.id, root.id))?.sessions?.b_owl, { label: 'モードの会話' });
+        const ok = w.wakes[0].mode === 'plan' && (w.host.modeSet ?? []).some(([id, mode]) => id === sessionId && mode === 'plan') && (await w.host.store.get(sessionId)).mode === 'plan';
+        w.service.stop();
+        return ok;
+      };
+      t.ok('ルーティンのモード: 候補が 1 つの bot でも、bot の既定より弱いルーティンのモードを会話へ入れる', await check(false));
+      t.ok('ルーティンのモード: 候補が複数の bot でも、ルーティンのモードを会話へ入れる', await check(true));
+
+      const w = await world();
+      await w.service.start();
+      const hook = await w.service.create(base(w, { name: 'webhook', trigger: { kind: 'webhook' } }), { kind: 'human' });
+      const fired = await w.service.fire(hook.id, { source: 'webhook', note: 'payload' });
+      const root = (await w.roots()).find((x) => x.id === fired.postId);
+      const sessionId = await until(async () => (await w.channels.threads.get(w.channel.id, root.id))?.sessions?.b_owl, { label: 'webhook の会話' });
+      const meta = await w.host.store.get(sessionId);
+      t.ok('webhook: 根の投稿と会話の sidecar の両方に webhook の印を付ける', root.taint === 'webhook' && meta.bot?.taint === 'webhook');
+      w.service.stop();
+
+      const off = await world();
+      await off.service.start();
+      let botEnabled = true;
+      off.host.botEnablement = { allowed: async () => botEnabled, generation: () => 1, enabled: () => botEnabled, finishing: () => false };
+      const createSession = off.bots.createSession;
+      off.bots.createSession = async (args) => { const made = await createSession(args); botEnabled = false; return made; };
+      const stopping = await off.service.create(base(off, { name: '無効化', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false } }), { kind: 'human' });
+      const stopped = await off.service.run({ routineId: stopping.id }, { kind: 'human' });
+      const stoppedRoot = (await off.roots()).find((x) => x.id === stopped.postId);
+      t.ok('bot の無効化: 会話を作った後・ターンを配る前に無効になったら stopped で終える', stopped.state === 'stopped' && await off.stateOf(stoppedRoot) === 'stopped');
+      off.service.stop();
     }
 
     // ================================================================ スキップの理由・実行を始められない

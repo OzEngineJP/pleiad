@@ -903,7 +903,7 @@ ${text}`;
     const sessionBot = mode ? { ...bot, mode } : bot;
     const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
     if (sessionId === undefined || closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
-    if (sessionId && onSession) await onSession(sessionId);
+    if (sessionId && onSession && await onSession(sessionId) === false) return null;
     if (!sessionId) {
       if (!heard && !await restingWake(bot, channel, threadId)) await limitReached({ botId, channelId: channel.id, threadId });
       return null;

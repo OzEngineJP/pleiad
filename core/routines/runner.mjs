@@ -108,7 +108,15 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
         if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
         const mode = await modeFor(routine, bot);
         await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root, mode, kind: 'routine', routineId: routine.id,
-          onSession: (sessionId) => { entry.sessionId = sessionId; bySession.set(sessionId, entry); } });
+          onSession: async (sessionId) => {
+            entry.sessionId = sessionId;
+            bySession.set(sessionId, entry);
+            const meta = await host.store.get(sessionId);
+            if (source === 'webhook') await host.store.setSessionData(sessionId, 'bot', { ...meta.bot, taint: 'webhook' }, { durable: true });
+            if (mode && host.getBackend?.(meta.backend)?.modes?.()?.[mode] && mode !== meta.mode) await host.store.setMode(sessionId, mode);
+            return enabled();
+          } });
+        if (!entry.ended && !enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
         if (!entry.ended) armStartCheck(entry);
       } catch (e) {
         if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
