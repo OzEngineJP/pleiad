@@ -1,6 +1,6 @@
 // bot の会話へ渡す記憶の文。キャッシュの並び: ツール → 人格 → 核の写し（始まり・圧縮の後に 1 回）→ 履歴 → 今のターンの末尾 → 発言。
 //   核の写し … <pleiad-memory-core>。会話の始まりと圧縮の完了後の最初のターンの notes に 1 回だけ（session.snapshotDue）
-//   末尾    … <pleiad-turn-context>。毎ターンの notes に: 時刻（分まで）・前のターンからの記憶の差分（20 件まで）・この話に関係する記憶（5 件まで）
+//   末尾    … <pleiad-turn-context>。毎ターンの notes に: 時刻（分まで）・前のターンからの記憶の差分（20 件まで）
 // i18n-dynamic: agent:memory.turn.
 // i18n-dynamic: agent:memory.kind.
 // 文は辞書 agent:memory.*（会話の言語）。ここは文の組み立てだけで、ファイルも索引も触らない（service.mjs が材料を渡す）。
@@ -12,16 +12,11 @@ import { strengthOf, kindOrder, FADED_BELOW } from './strength.mjs';
 
 /** 末尾の差分に出す件数の上限。超えたら件数と memory.search で引けることだけ */
 export const DELTA_MAX = 20;
-/** 関係する記憶の件数の上限 */
-export const RELATED_MAX = 5;
 /** 核の写しの 1 層あたりのトークンの目安（新しいものから入れ、残りは件数だけ）。段の無い既存の記憶に使う */
 export const CORE_LAYER_TOKENS = 1200;
 /** 段の付いた記憶の核の写しの目安。「いつも」と、今の作業場所の「この作業場所で」で分ける */
 export const CORE_ALWAYS_TOKENS = 6000;
 export const CORE_WORKSPACE_TOKENS = 3000;
-/** 関係する記憶の 1 件の上限と、末尾 1 回の合計の上限（トークン）。件数は RELATED_MAX */
-export const RELATED_ITEM_TOKENS = 150;
-export const RELATED_TOTAL_TOKENS = 2000;
 /** memory.search の件数と合計の上限（各件は RESULT_TOKENS まで。service.mjs） */
 export const SEARCH_MAX = 8;
 export const SEARCH_TOTAL_TOKENS = 1200;
@@ -69,7 +64,7 @@ export function foldDelta(records, { layers, skipVia = null } = {}) {
 /**
  * 核の写しに入れる記憶を選ぶ。層ごとの目安まで、強さ（strength.mjs: 重み × 新しさ）の強い順に入れる。同じ強さなら人が書いた・直した記憶
  * （by.kind === 'human'）を先に、それから新しい更新から。人の行は重み 3 で薄れないので、書き込みを重ねる bot が新しさだけで人の記憶を押し出せない。
- * 薄れた記憶（FADED_BELOW 未満）は入れず、消しもしない（memory.search・関係する記憶では出る）。
+ * 薄れた記憶（FADED_BELOW 未満）は入れず、消しもしない（memory.search では出る）。
  * 返りは { bot, omitted, faded, ids }。本文は種類の順（やめたこと → 約束 → …）、同じ種類の中は時系列。omitted は入れなかった数（faded を含む）
  */
 export function pickCore(entries, { layerTokens = CORE_LAYER_TOKENS, now = Date.now() } = {}) {
@@ -106,7 +101,7 @@ export function clipEntry(entry, tokens) {
 
 /**
  * 順位の順の記憶を、件数（max）・1 件（perItem トークン）・合計（total トークン）の上限に収める。1 件は切り、合計を超える件から後は出さない。
- * 関係する記憶（末尾）と memory.search が同じ形で使う
+ * memory.search・memory.related が結果の上限を揃えるのに使う
  */
 export function fitEntries(entries, { max, perItem, total }) {
   const out = [];
@@ -197,7 +192,7 @@ export function coreSnapshot({ core, locale }) {
 
 /**
  * 毎ターンの末尾の notes 1 件。
- *   now … ms。delta … foldDelta の items。related … 関係する記憶（MemoryEntry の配列）
+ *   now … ms。delta … foldDelta の items
  */
 export function turnContext({ now, delta = [], locale }) {
   const time = agentT(locale, 'memory.turn.time', { time: formatNow(now, locale) });

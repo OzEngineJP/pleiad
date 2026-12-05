@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { startRig, waitUntil } from '../lib/child-modal-rig.mjs';
+
+// 返信が多いスレッド（50 件ずつ読む）で、上へさかのぼっても返信が消えず、全部読み込めて止まること。
+// bot の返信は道具の呼び出しを 2 つ以上含む（作業ログに「束」ができる）。束は paint の中で別の React の根へ描くので、
+// 古いページの行が新しく並ぶとき（会話の履歴は読み込み済み）に React のコミットの中で作ると、返信の一覧ごと消えて
+// 「前の投稿を読み込んでいます…」だけが残っていた。
+const TURNS = Number(process.env.TURNS ?? 55);   // 返信は TURNS × 2 件（人 + bot）。50 件ずつで 3 ページ以上
+const rig = await startRig({ tag: 'channels-thread-older' });
+try {
+  const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
+  await invoke('settings.set', { key: 'botEnabled', value: true });
+  const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
+  const channel = await invoke('channels.create', { name: 'Older', members: [bot.id] });
+  const root = await invoke('channels.post', { channelId: channel.id, text: '根の投稿' });
+  const countReplies = async () => {
+    let n = 0, before;
+    for (;;) {
+      const page = await invoke('channels.read', { channelId: channel.id, threadId: root.id, limit: 100, ...(before ? { before } : {}) });
+      n += page.posts.filter((p) => p.threadId === root.id).length;
+      if (!page.nextBefore) return n;
+      before = page.nextBefore;
+    }
+  };
+  for (let i = 1; i <= TURNS; i++) {
+    const steps = JSON.stringify({ steps: [
+      { tool: 'Bash', input: { command: `echo ${i}` }, result: `o${i}`, ms: 20 },
+      { tool: 'Read', input: { file_path: `/x/${i}.txt` }, result: `r${i}`, ms: 20 },
+      { text: `返事 ${i} です。` },
+    ] });
+    await invoke('channels.post', { channelId: channel.id, threadId: root.id, text: `@Owl steps:${steps}` });
+    await waitUntil(async () => (await countReplies()) >= i * 2, `bot reply ${i}`, 30_000, 100);
+  }
+  const total = await countReplies();
+
+  const hash = `#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(root.id)}`;
+  const page = rig.page;
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 300)); });
+  await page.goto(rig.url + hash);
+  await page.locator('#chThread .th-replies [data-post-id]').first().waitFor();
+  const state = () => page.evaluate(() => {
+    const log = document.querySelector('#chThread .th-log');
+    const older = log.querySelector('.ch-older');
+    return {
+      rows: log.querySelectorAll('.th-replies [data-post-id]').length,
+      olderShown: Boolean(older && !older.hidden),
+      rdiv: log.querySelector('.th-rdiv')?.textContent,
+      bundles: log.querySelectorAll('.th-replies .bundle').length,
+    };
+  });
+  const seen = [await state()];
+  assert.ok(seen[0].olderShown, 'まだ前の投稿がある（最初は 50 件）');
+  for (let step = 0; step < 12; step++) {
+    await page.evaluate(() => { document.querySelector('#chThread .th-log').scrollTop = 0; });
+    await page.waitForTimeout(700);
+    const s = await state();
+    seen.push(s);
+    console.log('step', step, s);
+    if (!s.olderShown) break;
+  }
+  const last = seen.at(-1);
+  assert.deepEqual(errors, [], `ページでエラーが出た: ${errors.join(' / ')}`);
+  assert.ok(seen.every((s) => s.rows > 0), '途中で返信が空にならない');
+  assert.equal(last.olderShown, false, '読み込み中の表示が残っている');
+  assert.equal(last.rows, total, `返信が ${total} 件並ぶ（今は ${last.rows} 件）`);
+  assert.equal(last.rdiv, `${total} 件の返信`);
+  assert.ok(last.bundles > 0, '作業ログの束が描かれている');
+  console.log('ok', last);
+} finally {
+  await rig.close();
+}

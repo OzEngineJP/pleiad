@@ -1,18 +1,19 @@
-// ターンの末尾の文（core/memory/tail.mjs・service.turnContext）: 時刻・記憶の差分（rev）・関係する記憶・渡し済みを繰り返さない・
+// ターンの末尾の文（core/memory/tail.mjs・service.turnContext）: 時刻・記憶の差分（rev）・関連候補は自動で付けない・
 // 核の写しは会話の始まりと圧縮の後だけ・時刻は末尾だけ。sidecar の memRev・snapshotDue・delivered を使う。
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createMemoryService } from '../../core/memory/service.mjs';
+import * as tail from '../../core/memory/tail.mjs';
 import {
   foldDelta, pickCore, pickTieredCore, coreFitCounts, fitEntries, clipEntry, sameWorkspace, coreSnapshot, turnContext, formatNow,
-  DELTA_MAX, RELATED_MAX, RELATED_ITEM_TOKENS, RELATED_TOTAL_TOKENS, SEARCH_MAX, SEARCH_TOTAL_TOKENS, CORE_ALWAYS_TOKENS, CORE_WORKSPACE_TOKENS,
+  DELTA_MAX, SEARCH_MAX, SEARCH_TOTAL_TOKENS, CORE_ALWAYS_TOKENS, CORE_WORKSPACE_TOKENS,
 } from '../../core/memory/tail.mjs';
 import { splitLeadingNotes } from '../../core/system-messages.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
 
 export const name = 'memory-tail';
-export const title = '毎ターンの末尾: 時刻・記憶の差分・関係する記憶・渡し済みを繰り返さない・核の写しは始まりと圧縮の後だけ';
+export const title = '毎ターンの末尾: 時刻・記憶の差分・関連候補は自動で付けない・核の写しは始まりと圧縮の後だけ';
 
 const BOT = { id: 'b_owl12345' };
 const OTHER = 'b_fox98765';
@@ -75,8 +76,9 @@ export default async function (t) {
     const related = Array.from({ length: 9 }, (_, i) => ({ text: `関係${i}` }));
     return (turnContext({ now: AT, related, locale: 'ja' }).match(/関係\d/g) ?? []).length === 0;
   })());
+  t.ok('使われなくなった関係する記憶の定数（RELATED_*）は export していない', !('RELATED_MAX' in tail) && !('RELATED_ITEM_TOKENS' in tail) && !('RELATED_TOTAL_TOKENS' in tail));
 
-  // ---- 段 2 単位 3: 段と作業場所で配送する（pickTieredCore・fitEntries・coreFitCounts・関係する記憶の上限）
+  // ---- 段 2 単位 3: 段と作業場所で配送する（pickTieredCore・fitEntries・coreFitCounts）
   const ent = (id, extra = {}) => ({ id, layer: BOT.id, text: 'あ'.repeat(40), by: HUMAN, at: 1, updatedAt: 1, sources: [], ...extra });
   const WS = 'D:/dev/app', WS_OTHER = 'D:/dev/other';
   t.ok('配送の上限: 全体 6000・この作業場所 3000 トークン', CORE_ALWAYS_TOKENS === 6000 && CORE_WORKSPACE_TOKENS === 3000);
@@ -152,7 +154,7 @@ export default async function (t) {
   })());
   t.ok('memory.search の上限: 8 件・合計 1200 トークン', SEARCH_MAX === 8 && SEARCH_TOTAL_TOKENS === 1200);
 
-  // ---- サービス: 時刻・核・差分・関係する記憶
+  // ---- サービス: 時刻・核・差分
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-tail-'));
   try {
     const svc = createMemoryService({ dataDir: dir });
