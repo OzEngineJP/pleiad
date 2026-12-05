@@ -814,7 +814,7 @@ ${text}`;
   }
 
   /** この bot の、このスレッド（DM なら DM）の会話。無ければ作る */
-  async function sessionFor({ bot, channel, threadId, post, backend = null, cwd = null, limitedSession = null, onApproval }) {
+  async function sessionFor({ bot, channel, threadId, post, backend = null, cwd = null, limitedSession = null, kind = 'thread', routineId = null, onApproval }) {
     const choose = async sessionId => {
       if (!limitedSession && sessionId && (active.has(sessionId) || starting.has(sessionId) || rt()?.turns?.has(sessionId))) {
         return botCandidates(botRoutingSettings(bot)).length > 1 ? { keep: true } : undefined;
@@ -871,7 +871,7 @@ ${text}`;
       }
       if (closed || controller.signal.aborted || (post && (!await allowed() || await threadStopped(channel.id, threadId)))) return;
       const rootText = threadId === post?.id ? post.text : (await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null))?.text ?? '';
-      const made = await bots.createSession({ botId: bot.id, channel, threadId, kind: 'thread', rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
+      const made = await bots.createSession({ botId: bot.id, channel, threadId, kind, ...(routineId ? { routineId } : {}), rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
       await channels.threads.update(channel.id, threadId, { sessions: { [bot.id]: made.sessionId } });
       // 置き換えられた古い会話に印を残す（#261）。スレッドの参照先を先に書き換え、印は後（印だけが先に付いて参照先が古いままになると、bot が黙る）。
       // 古い会話は動いていないときだけここへ来る（choose が、動いている会話は残す）。動いているターンは終わるまで止めない
@@ -887,21 +887,23 @@ ${text}`;
    * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。休憩中なら知らせずに配らない。
    * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない）
    */
-  async function wake({ botId, channel, threadId, post, approved = false, heard = false, talkingTo = null, nextAction = false, onApproval }) {
-    const args = { botId, channel, threadId, post, approved, heard, talkingTo, nextAction, onApproval };
+  async function wake({ botId, channel, threadId, post, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, onApproval, onSession = null }) {
+    const args = { botId, channel, threadId, post, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession };
     if (bots.withActivity) return bots.withActivity(botId, () => wakeOwned(args));
     return wakeOwned(args);
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, approved, heard, talkingTo, nextAction, onApproval }) {
+  async function wakeOwned({ botId, channel, threadId, post, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession }) {
     if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
     // 使用量の上限で休憩中なら配らない（解除の後にもう一度呼んでもらう）。その場所で初めてなら知らせる（聞こえただけの投稿では知らせない）
     const hasAlternatives = botCandidates(botRoutingSettings(bot)).length > 1;
     if (!hasAlternatives && (heard ? resting.until(bot) : await restingWake(bot, channel, threadId))) return null;
-    const sessionId = await sessionFor({ bot, channel, threadId, post, onApproval });
+    const sessionBot = mode ? { ...bot, mode } : bot;
+    const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
     if (sessionId === undefined || closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
+    if (sessionId && onSession) await onSession(sessionId);
     if (!sessionId) {
       if (!heard && !await restingWake(bot, channel, threadId)) await limitReached({ botId, channelId: channel.id, threadId });
       return null;

@@ -91,7 +91,15 @@ export default async function (t) {
       };
       const wakes = [];
       const dispatch = {
-        async wake(args) { wakes.push(args); const sid = (await channels.threads.get(args.channel.id, args.threadId))?.sessions?.[args.botId]; if (sid) host.runtime.turns.set(sid, {}); },
+        async wake(args) {
+          wakes.push(args);
+          const made = await bots.createSession({ botId: args.botId, channel: args.channel, threadId: args.threadId, kind: args.kind ?? 'thread', ...(args.routineId ? { routineId: args.routineId } : {}), rootText: args.post?.text ?? '' });
+          if (args.mode) await host.store.setMode(made.sessionId, args.mode);
+          await channels.threads.update(args.channel.id, args.threadId, { sessions: { [args.botId]: made.sessionId } });
+          host.runtime.turns.set(made.sessionId, {});
+          if (args.onSession) await args.onSession(made.sessionId);
+          return { sessionId: made.sessionId, itemId: null };
+        },
       };
       const service = createRoutineService({ dataDir, channels, bots, dispatch, host, emit: (e) => events.push(e), clock: mc.clock });
       const channel = (await channels.list()).find((c) => c.kind === 'channel' && c.name === 'ops') ?? await channels.create({ name: 'ops' }, { kind: 'human' });
