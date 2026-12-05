@@ -237,7 +237,14 @@ export function createClientSettings(dependencies) {
     // 設定 › API キー。使っている所のリンクは、接続先は設定 › エージェント設定の接続先の面、通話・委譲はそのページへ
     apiKeysSettings = { request: requestHost, subscribe: settingsConnection.subscribe,
       storage: createSecretStorageWatch({ request: requestHost, subscribe: transport.subscribe }),
-      openEndpoints: openAgentConns, recentFolders: () => cwdOptions().map((o) => o.value) };
+      openEndpoints: openAgentConns, openPage: (name) => settingsConnection.openSettings(name),
+      recentFolders: () => cwdOptions().map((o) => o.value),
+      // デスクトップ版のフォルダー選択。ブラウザー版には無く、パスを打つ（結果は文字列・{path}・[パス] のどれでも受ける）
+      chooseFolder: window.plyDesktop?.chooseFolder ? async () => {
+        const picked = await window.plyDesktop.chooseFolder().catch(() => null);
+        const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
+        return typeof chosen === 'string' && chosen ? chosen : null;
+      } : undefined };
     contextSettings = {
       request: requestHost, subscribe: settingsConnection.subscribe,
       openDelegation: () => settingsConnection.openSettings('delegation'),
