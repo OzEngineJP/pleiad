@@ -310,8 +310,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
     /** 話して止める（barge）が、いま効いているか */
     get bargeActive() { return active && bargeArmed(); },
     /**
-     * この通話で効いているエコー除去（始めたときの値）と、話して止めるが入っているか（ready で受けた値）。通話中に設定を替えても、
-     * 録音の制約（getUserMedia）も ready の値も変わらないので、画面（ヒントの一行）はこの値で理由を出す（設定の今の値ではなく）
+     * 話して止めるが入っているか（ready で受けた値。エコー除去はいつも入れる）。画面（ヒントの一行）はこの値で出し分ける
      */
     get bargeEnabled() { return bargeConfigured; },
     /** まとめ待ちの区切りの長さ（ms） */

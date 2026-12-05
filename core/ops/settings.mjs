@@ -289,7 +289,12 @@ export const settings = [
       try { return { after: normalizeVoiceSettings(merged, { strict: true }) }; }
       catch (e) { throw invalid(ctx, e instanceof VoiceSettingsError ? e.message : String(e?.message ?? e)); }
     },
-    write: (ctx, value) => ctx.writes.pref('voice', value) }),
+    // 前の版の廃止した欄（上限・区切りなど）は、読むときに捨てるだけで、保存のときは知らない欄をそのまま残す（前の版へ戻したとき、その人の値が効くように）
+    write: async (ctx, value) => {
+      const stored = (await prefs(ctx)).voice;
+      const kept = stored && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).filter(([key]) => !Object.hasOwn(VOICE_DEFAULTS, key)) : [];
+      await ctx.writes.pref('voice', { ...Object.fromEntries(kept), ...value });
+    } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
   // 常駐の入口を増やす設定なので guarded（束縛なしの agent は断られ、会話の承認モードで聞く）。使えない構成（開発起動・Store 版・Linux・main が居ない起動）でのオンは断る
   defineSetting({ key: 'launchAtLogin', sync: false, summary: S('launchAtLogin'), risk: 'guarded', prefKeys: [],

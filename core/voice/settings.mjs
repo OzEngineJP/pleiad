@@ -16,9 +16,8 @@ export const DEFAULTS = Object.freeze({
 
 /** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/specs/web.md「まとめ待ち」） */
 export const TURN_HOLD_MS = 1200;
-/** 話して読み上げを止める。マイクのエコー除去・ノイズ抑制・自動音量はいつも入れる */
+/** 話して読み上げを止める（マイクのエコー除去・ノイズ抑制・自動音量は、録音の側 web/voice/capture.mjs でいつも入れる） */
 export const BARGE_IN = true;
-export const ECHO_CANCELLATION = true;
 /** 受け取りの一言・待ちの実況はいつも入れる */
 export const ACK_PHRASE = true;
 export const NARRATION = true;

@@ -998,7 +998,7 @@ plusSession.onChange(({ type, status }) => {
   plusHostsCache = null;
   clearCloudCache();
   emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
-  // キー無しの機能: ログインしたら、自動選択と通話のどちらも「使わない」のときだけ仮想のキー plus を両方に選ぶ（{ autoPlus }）
+  // キー無しの機能: ログインしたら、通話の使い先を人がまだ選んでいなければ（キーも無ければ）仮想のキー plus を通話に選ぶ。自動選択も未選択なら同じく plus（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
   if (type === 'signedIn' || type === 'signedOut' || type === 'account' || type === 'config') {

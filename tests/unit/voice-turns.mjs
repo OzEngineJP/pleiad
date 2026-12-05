@@ -5,7 +5,7 @@ import { createTurnHold, holdFor, isFillerOnly, joinText } from '../../web/voice
 import { createSendQueue } from '../../web/voice/send-queue.mjs';
 import { createCallEngine, BARGE_MS, BARGE_THRESHOLD } from '../../web/voice/engine.mjs';
 import { createTranscriber } from '../../core/voice/stt.mjs';
-import { ACK_PHRASE, BARGE_IN, DEFAULTS, ECHO_CANCELLATION, NARRATION, TURN_HOLD_MS } from '../../core/voice/settings.mjs';
+import { ACK_PHRASE, BARGE_IN, DEFAULTS, NARRATION, TURN_HOLD_MS } from '../../core/voice/settings.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'voice-turns';
@@ -136,7 +136,7 @@ export default async function (t) {
 
   // ---- 製品で決めた通話の動き
   {
-    t.ok('固定の動き: 区切り 1.2 秒・話して止める オン・エコー除去 オン・受け取りの一言と待ちの実況 オン', TURN_HOLD_MS === 1200 && BARGE_IN === true && ECHO_CANCELLATION === true && ACK_PHRASE === true && NARRATION === true);
+    t.ok('固定の動き: 区切り 1.2 秒・話して止める オン・受け取りの一言と待ちの実況 オン', TURN_HOLD_MS === 1200 && BARGE_IN === true && ACK_PHRASE === true && NARRATION === true);
     t.ok('設定の既定: 残るのはモデル・声・言語だけ。廃止した欄は持たない', !('turnHold' in DEFAULTS) && !('bargeIn' in DEFAULTS) && !('sounds' in DEFAULTS) && !('echoCancellation' in DEFAULTS) && !('maxCallMinutes' in DEFAULTS) && !('dailyLimitMinutes' in DEFAULTS));
   }
 

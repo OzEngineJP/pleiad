@@ -176,6 +176,43 @@ export default async function (t) {
         && (await w4.apiKeys.list()).uses.voice === 'plus');
     }
 
+    // ---- 人が選んだ「使わない」は、ログインでも起動でも変えない（まだ選んでいない人にだけ plus を既定で入れる）
+    {
+      const session = fakeSession();
+      const picked = async (dir) => JSON.parse(await fs.readFile(path.join(dir, 'api-keys.json'), 'utf8')).voicePicked;
+      const d = await fresh();
+      const w = wire(d, { session });
+      await w.apiKeys.init();
+      await w.apiKeys.setUse('voice', null);
+      t.ok('通話を「使わない」と選んだ人は、ログインしても plus に替えない', (await w.apiKeys.plusSignedIn()) === false && (await w.apiKeys.list()).uses.voice === null);
+      const w2 = wire(d, { session });
+      await w2.apiKeys.init();
+      t.ok('読み込み直した起動のときも「使わない」の選びを守る（台帳に印が残る）', (await w2.apiKeys.plusSignedIn()) === false && (await w2.apiKeys.list()).uses.voice === null && (await picked(d)) === true);
+      // 自動で入った plus は人の選びではない。そのあと人が「使わない」へ替えたら、それは守る
+      const d3 = await fresh();
+      const w3 = wire(d3, { session });
+      await w3.apiKeys.init();
+      await w3.apiKeys.plusSignedIn();
+      t.ok('自動で入った plus には「人が選んだ」印を付けない', (await w3.apiKeys.list()).uses.voice === 'plus' && (await picked(d3)) === false);
+      await w3.apiKeys.setUse('voice', null);
+      t.ok('人が plus から「使わない」へ替えたら、次のログインでも戻さない', (await w3.apiKeys.plusSignedIn()) === false && (await w3.apiKeys.list()).uses.voice === null && (await picked(d3)) === true);
+      // 選んだキーを消したら「使わない」の選びではない（plus が既定で入る）
+      const d4 = await fresh();
+      const w4 = wire(d4, { session });
+      await w4.apiKeys.init();
+      const { id } = await w4.apiKeys.add({ provider: 'openrouter', label: 'x', key: A });
+      await w4.apiKeys.setUse('voice', id);
+      await w4.apiKeys.remove(id);
+      t.ok('通話に選んだキーを消したあとは、選んでいない扱いに戻り、ログインで plus が入る', (await picked(d4)) === false && (await w4.apiKeys.plusSignedIn()) === true && (await w4.apiKeys.list()).uses.voice === 'plus');
+      // 前の版の台帳（印が無い）で通話が「使わない」の人: 選んだかどうかは分からないので、選んでいない扱いにして、ログインで plus を入れる（移行の扱い）
+      const d5 = await fresh();
+      await fs.writeFile(path.join(d5, 'api-keys.json'), JSON.stringify({ version: 1, migration: { done: true }, keys: [], uses: { voice: null, 'judge:routing': null, 'computer:decider': null }, guide: null }), 'utf8');
+      const w5 = wire(d5, { session });
+      await w5.apiKeys.init();
+      t.ok('前の版の台帳（印なし）で通話が未選択なら、選んでいない扱いで plus を既定にする。そのあとは人の選びを守る',
+        (await w5.apiKeys.plusSignedIn()) === true && (await w5.apiKeys.list()).uses.voice === 'plus' && (await w5.apiKeys.setUse('voice', null)).id === null && (await w5.apiKeys.plusSignedIn()) === false);
+    }
+
     // ---- 通話の既定の組み合わせ（ログイン中・ログアウト × 通話にキーあり・なし × 委譲先の自動選択 ON・OFF）
     {
       const outcomes = [];

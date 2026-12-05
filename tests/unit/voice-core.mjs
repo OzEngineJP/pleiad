@@ -148,6 +148,13 @@ export default async function (t) {
       && normalizeVoiceSettings({ ttsVoice: 'Vivian' }).ttsVoice === 'vivian' && normalizeVoiceSettings({ ttsModel: 'other/tts', ttsVoice: 'ara' }).ttsVoice === 'ara');
     const bad = (value) => { try { normalizeVoiceSettings(value, { strict: true }); return null; } catch (e) { return e instanceof VoiceSettingsError ? e.message : String(e); } };
     t.ok('設定: 書くときは不正な欄・知らない欄・廃止した欄を断る', bad({ sttModel: 'x' }) && bad({ maxCallMinutes: 30 }) && bad({ dailyLimitMinutes: 120 }) && bad({ surprise: 1 }) && bad({ language: 'Japanese' }) && bad({ echoCancellation: true }) && bad({ turnHold: 'standard' }) && bad({ bargeIn: true }) && bad({ sounds: 'off' }), `${bad({ maxCallMinutes: 30 })}`);
+    {
+      // 通話の設定の文言を直したときに、関係のない鍵（会話の中の目次・検索の題名）を書き換えていない
+      const ui = async (lang) => JSON.parse(await fs.readFile(path.join(process.cwd(), 'web/locales', lang, 'ui.json'), 'utf8'));
+      const [ja, en] = [await ui('ja'), await ui('en')];
+      t.ok('文言: 会話の中の目次・検索の題名（nav.toc.title）は「目次」「Contents」のまま。通話のキーの文言は別の鍵（apiKeys.voice.selectLabel）',
+        ja.nav.toc.title === '目次' && en.nav.toc.title === 'Contents' && ja.apiKeys.voice.selectLabel === '通話に使うキー' && en.apiKeys.voice.selectLabel === 'Key for voice calls');
+    }
     t.ok('設定: 予備のモデルは空にできる（予備なし）', normalizeVoiceSettings({ sttFallbackModel: '' }, { strict: true }).sttFallbackModel === '');
     t.ok('設定: 言語は auto なら画面の言語・指定すればその言語（地域は落とす）', languageOf({ language: 'auto' }, 'en') === 'en' && languageOf({ language: 'auto' }, 'ja') === 'ja' && languageOf({ language: 'ja' }, 'en') === 'ja' && languageOf({ language: 'en-US' }, 'ja') === 'en');
     t.ok('設定: キーの欄は無い（秘密の置き場だけ）', !Object.keys(DEFAULTS).some((k) => /key|secret|token/i.test(k)));
