@@ -3,6 +3,9 @@
 // 値は返さない（変数の値だけは返す）。危険度は の表のとおり:
 //   一覧 read・変数 write・使い道を狭める write／広げる guarded・削除 guarded・AI が作った値 guarded・人に頼む write。
 //   人の項目の秘密の値を入れる・差し替える（secrets.save・secrets.import・secrets.answerRequest）は human-only（「秘密の値」の組）。
+//   アカウントの層（ほかの PC にも渡る項目）は人だけが足す・変える・消す・層を移す。AI は承認カードを出す前に ACCOUNT_ITEM で断る
+//   （AI が作る値はこの PC の層だけ。アカウントの層の同じ名前を、この PC の層の項目で隠すことも、カードを出す前に DUPLICATE_NAME で断る）。
+//   アカウントの層からこの PC の層へ移すと、ほかの PC からは消える。画面は leaveAccount: true を付けて送る（無ければ LEAVES_ACCOUNT で断り、何も変えない）。
 // 本体はサーバーが ctx.secrets で渡す（core/server.mjs の secretsOps）。
 import { z } from 'zod';
 import { defineOp, OpError } from './registry.mjs';
@@ -19,7 +22,13 @@ const env = z.object({ name: z.string().min(1).max(128), scope: scope.optional()
 const sites = z.array(z.string().min(1).max(300)).max(MAX_SITES);
 
 const agentOf = (ctx) => ctx.principal?.by === 'agent';
+const byOf = (ctx) => (agentOf(ctx) ? 'ai' : 'human');
 const target = (ctx, id) => (id.startsWith('key-') ? ctx.secrets.keyUse(id) : ctx.secrets.store.known(id));
+/** AI がアカウントの層の項目に触れるのを、承認カードを出す前に断る（本体も by: 'ai' で断る。二重の歯止め） */
+const refuseAccount = (ctx, id) => {
+  if (agentOf(ctx) && id && !id.startsWith('key-') && ctx.secrets.store.known(id)?.layer === 'account') throw new SecretsError('ACCOUNT_ITEM');
+};
+const layer = z.enum(['host', 'account']);
 
 /** 渡す場所が広がるか（無かった → ある・フォルダー → すべて・フォルダーが増える） */
 function scopeWidens(before, after) {
@@ -76,12 +85,14 @@ export const secretOps = [
       sites: sites.optional().describe(D('save', 'sites')),
       env: env.nullable().optional().describe(D('save', 'env')),
       toSecret: z.boolean().optional().describe(D('save', 'toSecret')),
+      layer: layer.optional().describe(D('save', 'layer')),
+      leaveAccount: z.boolean().optional().describe(D('save', 'leaveAccount')),
     }),
     surfaces: { ui: true, mcp: false, cli: false },
-    handler: (ctx, { id, kind, value, password, ...rest }) => mapped(async () => {
+    handler: (ctx, { id, kind, value, password, layer: to, leaveAccount, ...rest }) => mapped(async () => {
       if (!id) {
         if (!kind) throw new SecretsError('INVALID');
-        return ctx.secrets.store.create({ kind, value, password, ...rest }, { by: 'human' });
+        return ctx.secrets.store.create({ kind, value, password, ...rest }, { by: 'human', layer: to ?? 'host' });
       }
       const item = ctx.secrets.store.known(id);
       if (!item) throw new SecretsError('NOT_FOUND');
@@ -89,7 +100,9 @@ export const secretOps = [
       if (item.kind === 'var' && value !== undefined) patch.value = value;
       if (item.kind === 'secret' && value) patch.secretValue = value;
       if (item.kind === 'login' && password) patch.secretValue = password;
-      return ctx.secrets.store.update(id, patch);
+      if (to !== undefined) patch.layer = to;
+      if (leaveAccount === true) patch.leaveAccount = true;
+      return ctx.secrets.store.update(id, patch, { by: 'human' });
     }),
   }),
   defineOp({
@@ -100,9 +113,10 @@ export const secretOps = [
       entries: z.array(z.object({ name: z.string().max(200), value: z.string().max(MAX_VALUE), secret: z.boolean() })).max(500).describe(D('import', 'entries')),
       scope: scope.optional().describe(D('import', 'scope')),
       overwrite: z.boolean().optional().describe(D('import', 'overwrite')),
+      layer: layer.optional().describe(D('import', 'layer')),
     }),
     surfaces: { ui: true, mcp: false, cli: false },
-    handler: (ctx, { entries, scope: s, overwrite }) => mapped(() => ctx.secrets.store.importEnv(entries, { scope: s ?? 'all', overwrite: overwrite === true })),
+    handler: (ctx, { entries, scope: s, overwrite, layer: to }) => mapped(() => ctx.secrets.store.importEnv(entries, { scope: s ?? 'all', overwrite: overwrite === true, layer: to ?? 'host' })),
   }),
 
   // 変数（秘密でない値。画面にも出す）。AI も足せる
@@ -120,15 +134,16 @@ export const secretOps = [
     }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['secrets', 'set-variable'] } },
     handler: (ctx, { id, name, value, scope: s, note }) => mapped(async () => {
+      refuseAccount(ctx, id);
       const envValue = { name, scope: s ?? 'all' };
       if (!id) {
-        const { id: created } = await ctx.secrets.store.create({ kind: 'var', label: name, value, env: envValue, note }, { by: agentOf(ctx) ? 'ai' : 'human' });
+        const { id: created } = await ctx.secrets.store.create({ kind: 'var', label: name, value, env: envValue, note }, { by: byOf(ctx) });
         return { id: created, name };
       }
       const item = ctx.secrets.store.known(id);
       if (!item) throw new SecretsError('NOT_FOUND');
       if (item.kind !== 'var') throw new SecretsError('NOT_VARIABLE');
-      await ctx.secrets.store.update(id, { value, env: { name, scope: s ?? item.env?.scope ?? 'all' }, ...(item.label === item.env?.name ? { label: name } : {}), ...(note !== undefined ? { note } : {}) });
+      await ctx.secrets.store.update(id, { value, env: { name, scope: s ?? item.env?.scope ?? 'all' }, ...(item.label === item.env?.name ? { label: name } : {}), ...(note !== undefined ? { note } : {}) }, { by: byOf(ctx) });
       return { id, name };
     }),
   }),
@@ -146,7 +161,14 @@ export const secretOps = [
       note: z.string().max(MAX_NOTE).optional().describe(D('setUses', 'note')),
       reason: z.string().max(500).optional().describe(D('setUses', 'reason')),
     }),
-    riskOf: async (ctx, args) => (agentOf(ctx) && await usesWiden(ctx, args) ? 'guarded' : 'write'),
+    riskOf: async (ctx, args) => {
+      await mapped(async () => {
+        refuseAccount(ctx, args.id);
+        // 名前がほかの層の項目を隠す変更は、承認しても本体が断るので、カードを出す前に断る
+        if (agentOf(ctx) && args.env) await ctx.secrets.store.checkAiEnv(args.env, { id: args.id });
+      });
+      return agentOf(ctx) && await usesWiden(ctx, args) ? 'guarded' : 'write';
+    },
     confirm: async (ctx, args) => {
       const before = await target(ctx, args.id);
       return {
@@ -159,10 +181,10 @@ export const secretOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['secrets', 'set-uses'] } },
     handler: (ctx, { id, env: nextEnv, sites: nextSites, note }) => mapped(async () => {
       if (id.startsWith('key-')) {
-        const r = await ctx.secrets.store.setKeyUse(id, { ...(nextEnv !== undefined ? { env: nextEnv } : {}), ...(note !== undefined ? { note } : {}) });
+        const r = await ctx.secrets.store.setKeyUse(id, { ...(nextEnv !== undefined ? { env: nextEnv } : {}), ...(note !== undefined ? { note } : {}) }, { by: byOf(ctx) });
         return { id, env: r.use?.env ?? null };
       }
-      const r = await ctx.secrets.store.update(id, { ...(nextEnv !== undefined ? { env: nextEnv } : {}), ...(nextSites !== undefined ? { sites: nextSites } : {}), ...(note !== undefined ? { note } : {}) });
+      const r = await ctx.secrets.store.update(id, { ...(nextEnv !== undefined ? { env: nextEnv } : {}), ...(nextSites !== undefined ? { sites: nextSites } : {}), ...(note !== undefined ? { note } : {}) }, { by: byOf(ctx) });
       return { id, env: r.item.env, sites: r.item.sites };
     }),
   }),
@@ -173,13 +195,16 @@ export const secretOps = [
     risk: 'write',
     riskReason: 'Deleting a variable (a non-secret value shown on screen) can be undone by setting it again. Deleting a secret, a password or a login cannot be undone without a person entering the value again, so riskOf raises it to guarded',
     input: z.object({ id: z.string().min(1).max(40).describe(D('delete', 'id')), reason: z.string().max(500).optional().describe(D('delete', 'reason')) }),
-    riskOf: (ctx, { id }) => (agentOf(ctx) && ctx.secrets.store.known(id)?.kind !== 'var' ? 'guarded' : 'write'),
+    riskOf: (ctx, { id }) => mapped(async () => {
+      refuseAccount(ctx, id);
+      return agentOf(ctx) && ctx.secrets.store.known(id)?.kind !== 'var' ? 'guarded' : 'write';
+    }),
     confirm: (ctx, { id }) => {
       const item = ctx.secrets.store.known(id);
       return { before: item ? { id: item.id, updatedAt: item.updatedAt } : null, rows: [{ path: 'item', before: item?.label ?? id, after: null }] };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['secrets', 'delete'], positional: ['id'] } },
-    handler: (ctx, { id }) => mapped(async () => { await ctx.secrets.store.remove(id); return { id, deleted: true }; }),
+    handler: (ctx, { id }) => mapped(async () => { await ctx.secrets.store.remove(id, { by: byOf(ctx) }); return { id, deleted: true }; }),
   }),
 
   // AI が自分で作った値（サービスに作ったアカウントのパスワードなど）。人の項目の値は替えられない
@@ -199,6 +224,12 @@ export const secretOps = [
       note: z.string().max(MAX_NOTE).optional().describe(D('create', 'note')),
       reason: z.string().max(500).optional().describe(D('create', 'reason')),
     }),
+    riskOf: (ctx, { id, env: e }) => mapped(async () => {
+      refuseAccount(ctx, id);
+      // 新しく作る値の名前が、アカウントの層の同じ名前を隠すなら、カードを出さずに断る（承認しても作れない）
+      if (agentOf(ctx) && !id && e) await ctx.secrets.store.checkAiEnv(e);
+      return 'guarded';
+    }),
     confirm: (ctx, args) => {
       const before = args.id ? ctx.secrets.store.known(args.id) : null;
       return {
@@ -215,9 +246,10 @@ export const secretOps = [
         const item = ctx.secrets.store.known(id);
         if (!item) throw new SecretsError('NOT_FOUND');
         if (item.by !== 'ai') throw new SecretsError('HUMAN_ITEM');
+        refuseAccount(ctx, id);
         const secretValue = item.kind === 'login' ? password : value;
         const r = await ctx.secrets.store.update(id, { label, ...(secretValue ? { secretValue } : {}), ...(username !== undefined ? { username } : {}),
-          ...(s !== undefined ? { sites: s } : {}), ...(e !== undefined ? { env: e } : {}), ...(note !== undefined ? { note } : {}) });
+          ...(s !== undefined ? { sites: s } : {}), ...(e !== undefined ? { env: e } : {}), ...(note !== undefined ? { note } : {}) }, { by: byOf(ctx) });
         return { id, label: r.item.label };
       }
       const r = await ctx.secrets.store.create({ kind, label, value, username, password, sites: s, env: e ?? null, note }, { by: 'ai' });

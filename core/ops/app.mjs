@@ -23,7 +23,8 @@ const result = z.object({
 const capability = z.object({ supported: z.boolean(), reason: z.string().nullable() });
 const updateStatus = z.object({
   version: z.string(),
-  channel: z.enum(['stable', 'beta']).nullable(),
+  // alpha: 設定 › アプリ情報・更新の「α 版を受け取る」（デスクトップの更新の設定 desktop/updates.cjs の preferences で変える。ops からは変えられない）
+  channel: z.enum(['stable', 'beta', 'alpha']).nullable(),
   target: z.string().nullable(),
   phase: z.string(),
   progress: z.number().nullable(),

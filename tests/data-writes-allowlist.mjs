@@ -26,6 +26,12 @@ export const DATA_WRITES = [
   { file: 'core/atomic-file.mjs', sites: 2, targets: [
     { name: '(呼び出し側の書き込み先)', limit: '呼び出し側の許可に従う（writeAtomic は共通の土台）', reason: '一時ファイルに書いてから置き換える共通の部品。自分では書き先を決めない' },
   ] },
+  { file: 'core/pleiad-account.mjs', sites: 1, targets: [
+    { name: 'skills/.account/<名前>.json（アカウントの層の状態）/ skills-host/.state/<名前>.json（この PC の層の状態）', limit: 'STATE_LIMIT_BYTES=256KB（超えたファイルは読まない）。名前は skills・instructions の 2 つだけ', reason: 'Pleiad の Skills と指示の、アカウントの層とこの PC の層の選び（入れる・渡す場所・指示の項目）。ユーザーが数十個作る程度で、変更のたびに丸ごと書く' },
+  ] },
+  { file: 'core/pleiad-skills.mjs', sites: 1, targets: [
+    { name: 'skills/<名前>/SKILL.md（アカウントの層）/ skills-host/<名前>/SKILL.md（この PC の層）', limit: 'MAX_SKILLS=100 個・1 つ MAX_BODY=64KB（保存のとき検査）', reason: 'Pleiad が持つ Skill の手順書。1 つ 1 ファイルで、保存のたびにその 1 つだけ書く（削除は、その Skill のフォルダーだけを消す）' },
+  ] },
   { file: 'core/schema-migration.mjs', sites: 8, targets: [
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
     { name: 'backup-schema1-<日時>/（移行前の JSON と形式番号の写し）', limit: '移行 1 回につき JSON 5 つまで。移行前の大きさのまま増えない', reason: '移行前のデータの写し（docs/desktop-releases.md「適用とデータ保護」）。書き換えない。自動では消さない' },
@@ -36,6 +42,9 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/workspace-data/store.mjs', sites: 2, targets: [
     { name: 'workspace-attachments/<SHA-256>（保存中は同じ場所の .<UUID>.tmp）', limit: '同じ内容の添付ファイルは 1 ファイル。添付元と同じ大きさで保存後は書き換えない', reason: '元のバイト列を保存し、ページとの対応は DB の行に置く。一時ファイルへの書き込みを終えてから名前を変える' },
+  ] },
+  { file: 'core/data-schema.mjs', sites: 1, targets: [
+    { name: 'fresh-install.json', limit: '固定（{ createdAt }）。flag wx で 1 回だけ', reason: '新しく入れた置き場の印。最初の起動が、データの形を作る前に書く。増えない' },
   ] },
   { file: 'core/review-mode.mjs', sites: 1, targets: [
     { name: 'review-data.json', limit: '固定（{ review, createdAt }）', reason: '審査モードの置き場の印。空の置き場に起動のとき 1 回だけ書く' },
@@ -203,6 +212,7 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/secrets.mjs', sites: 1, targets: [
     { name: 'secrets.json', limit: '秘密情報と変数の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json）。最後の入力（lastUse）は項目ごとに 1 つを上書き', reason: '設定の台帳。名前・種類・使い道・メモ・変数の値だけ。固定の小ささ' },
+    { name: 'secrets-account.json', limit: 'アカウントの層の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json の account:<id>）と持ち主の uid 1 つ', reason: '設定の台帳。この PC の層と同じ形で、同期で受けた項目もここに書く。固定の小ささ' },
   ] },
   { file: 'core/compat-endpoints.mjs', sites: 3, targets: [
     { name: 'compat-endpoints.json', limit: '互換の接続先。ユーザーが数個作る', reason: '設定の台帳' },
@@ -228,7 +238,7 @@ export const DATA_WRITES = [
     { name: 'hooks-agents.broken-<日時>.json', limit: '読めないファイルを修復・戻すの操作で直すたびに 1 個（名前を変えるだけで中身は書かない）', reason: '読めない選択のファイルの退避（「保存」）' },
   ] },
   { file: 'core/secret-store.mjs', sites: 8, targets: [
-    { name: 'mcp-secrets.json・agent-account-secrets.json・compat-endpoint-secrets.json・voice-secrets.json・api-key-secrets.json・secret-values.json・webhook-secrets.json・remote/secrets.json・plus-secrets.json', limit: 'MCP サーバー・アカウント・接続先・API キー（MAX_KEYS=200）・秘密情報（MAX_ITEMS=500）・端末の数・Plus のセッション 1 件。ユーザーが数個', reason: '暗号化した秘密。1 件ごとに小さい' },
+    { name: 'mcp-secrets.json・agent-account-secrets.json・compat-endpoint-secrets.json・voice-secrets.json・api-key-secrets.json・secret-values.json・webhook-secrets.json・remote/secrets.json・plus-secrets.json', limit: 'MCP サーバー・アカウント・接続先・API キー（MAX_KEYS=200）・秘密情報（この PC の層とアカウントの層、それぞれ MAX_ITEMS=500）・端末の数・Plus のセッション 1 件。ユーザーが数個', reason: '暗号化した秘密。1 件ごとに小さい' },
     { name: '<上の秘密ファイル>.lock', limit: '固定の小ささ（pid だけ）', reason: 'ロックファイル' },
   ] },
   { file: 'core/remote/devices.mjs', sites: 2, targets: [

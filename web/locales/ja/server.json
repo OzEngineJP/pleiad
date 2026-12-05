@@ -516,7 +516,11 @@
       "NOT_LOGIN": "ログイン情報ではありません",
       "SITE_MISMATCH": "{{label}} は、このサイトでは使えません",
       "NOT_VARIABLE": "変数ではありません（秘密の値・ログイン情報は画面か secrets.create で変えます）",
-      "HUMAN_ITEM": "人が登録した項目の値は、AI が差し替えられません"
+      "HUMAN_ITEM": "人が登録した項目の値は、AI が差し替えられません",
+      "ACCOUNT_ITEM": "アカウントの層（ほかの PC にも渡る項目）は、人だけが足す・変える・消す・移すことができます",
+      "ACCOUNT_FILE_BROKEN": "アカウントの層の台帳（secrets-account.json）を読めません。ファイルを直すか退避してください",
+      "VALUE_UNREADABLE": "この項目の値を読めないので、層を移せません。値を入れ直してから移してください",
+      "LEAVES_ACCOUNT": "アカウントからこの PC へ移すと、ほかの PC からは消えます。この PC だけで値を変えたいときは、移さずに同じ名前でこの PC に足してください"
     },
     "requestTitle": "{{agent}} が秘密情報の入力を求めています",
     "requestAnswerOnly": "この依頼は、値を入れて［保存］で答えます。断るときは［やめる］を押してください。",
@@ -1226,6 +1230,8 @@
     "settingScopesMigrated": "設定を範囲ごと（アカウント {{account}} 件・この PC {{host}} 件・フォルダー {{folders}} 件）に分けて保存しました。効いている値は変わりません。",
     "settingScopesImported": "前の版で変えた設定を、この PC の設定として取り込みました。",
     "settingScopesFailed": "設定を範囲ごとに分けて保存できませんでした。今の設定のまま起動し、次の起動でやり直します:",
+    "pluginSourcesPinned": "外部の設定ファイル（~/.claude・~/.codex など）の自動の検出をやめました。今までどおり読み込めるよう、探していた読み込み元を設定（設定 › プラグイン）に書き残しました。不要なら設定で外せます。",
+    "pluginSourcesFailed": "プラグインの読み込み元の設定を書き残せませんでした。次の起動でやり直します:",
     "jsonBrokenMoved": "{{file}} が壊れていて読めなかったので、同じフォルダーの {{backup}} へ移して残し、新しく書きました。",
     "locked": "このデータ置き場は別の Pleiad（プロセス {{pid}}）が使っています。同じデータ置き場を 2 つのプロセスで開くと、消した会話が欠けた形で戻るなど記録が壊れるので、起動しません。もう一方を終了してから起動してください（置き場: {{dir}}）。",
     "dbInvalid": "データベース（pleiad.db）を使えません（{{reason}}）。空のデータベースを作って起動すると記録を失うので、起動しません。データは変更していません。データ置き場と移行前の写しを確かめてください。"
@@ -1411,7 +1417,24 @@
     "invalid": "Pleiad の指示の変更を読み取れません",
     "notFound": "その指示はありません",
     "builtinDelete": "既定の指示は削除できません。スイッチで切ってください",
-    "tooMany": "指示は {{count}} 件までです"
+    "tooMany": "指示は {{count}} 件までです",
+    "accountItem": "アカウントの層の指示はこの PC では消せません。スイッチで切るか、アカウントの層で消してください"
+  },
+  "plySkills": {
+    "invalid": "Pleiad の Skill の変更を読み取れません",
+    "notFound": "その Skill はありません",
+    "name": "Skill の名前は、英小文字・数字・ハイフンだけで 64 字までです",
+    "reserved": "その名前は使えません",
+    "description": "説明は 1 字以上 {{max}} 字までです",
+    "body": "本文は 1 字以上 {{max}} 字までです",
+    "scope": "その層には置けません（アカウントの層の Skill の状態は、アカウントの層とこの PC の層だけに書けます）",
+    "places": "渡す場所は all か、絶対パスのフォルダーの一覧です",
+    "exists": "同じ名前の Skill が{{layer}}にあります",
+    "layerName": { "account": "アカウントの層", "host": "この PC の層" },
+    "tooMany": "Skill は 1 つの層に {{count}} 件までです",
+    "link": "その Skill の置き場はリンク（ジャンクション・シンボリックリンク）なので、書き込みません",
+    "tooBig": "SKILL.md が大きすぎます（{{max}} バイトまで）",
+    "stateVersion": "状態のファイルが新しい版のため、上書きしません。Pleiad を更新してください"
   },
   "compaction": {
     "notStarted": "送信した後に圧縮できます",
@@ -1548,6 +1571,9 @@
     "hooksAgentsReset": "Hook × エージェントの選択を消し、以前の Hooks の担当（任せる・そろえる）の動きに戻します。",
     "contextSettings": "{{place}}のコンテキストの設定を変えます。全部の会話に渡る指示・Skills・外部 MCP が変わります。",
     "plyInstructions": "Pleiad の指示を変えます。会話ごとにエージェントへ足す指示が変わります。",
+    "pleiadSkill": "Pleiad の Skill「{{name}}」を作る・変える・入れます。全部のエージェントに渡る手順が変わります。",
+    "pleiadSkillDelete": "Pleiad の Skill「{{name}}」を消します。元に戻せません。",
+    "withAccountReach": "{{note}}アカウントの範囲なので、Plus の同期でほかの PC のエージェントにも届きます。",
     "sessionMcp": "この会話の外部 MCP「{{name}}」を変えます。",
     "mcpAgent": "外部 MCP「{{name}}」を、{{agent}} で使うかどうかを変えます。",
     "mcpRow": "外部 MCP「{{name}}」を使うかどうかを、エージェントをまとめて変えます。",

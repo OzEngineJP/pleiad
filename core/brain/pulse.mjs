@@ -38,6 +38,7 @@ import { agentT } from '../i18n.mjs';
 import { narrowestMode } from '../modes.mjs';
 import { capabilityValue } from '../backends/capability-marks.mjs';
 import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
+import { limitOf } from '../backends/limit-error.mjs';
 import { beatPrompt, handoffText, WORK_NOTES_VERSION, workNotesContext } from './inner.mjs';
 import { parseBeat } from './answer.mjs';
 
@@ -193,7 +194,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
 
   /**
    * 心拍の安いモデルを、bot の候補の順に 1 つずつ試す。会話のターンと同じ段・同じ上限の記録（host.botSlots）で、上限で止まった枠は飛ばす。
-   * 呼んだ枠が上限を返したら（acpLimit）その枠を記録して、同じ心拍のうちに次の候補へ進む。全部止まっていれば { deferred: { until } }（until は一番早い解除の時刻 ms）。
+   * 呼んだ枠が上限を返したら（backendLimit）その枠を記録して、同じ心拍のうちに次の候補へ進む。全部止まっていれば { deferred: { until } }（until は一番早い解除の時刻 ms）。
    * 呼ぶ枠を設定で決めている（Bot.pulse.backend・夜の整理の backend）とき、host.botSlots が無いときは、切り替えずにその枠だけを呼ぶ
    */
   async function askBackend(bot, prompt, prefs) {
@@ -254,8 +255,9 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     try {
       out = await host.internalCall({ kind: 'pulse', backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}) });
     } catch (e) {
-      // 上限の印（acpLimit）は枠に記録して、次の候補へ進ませる（記録できない（解除時刻がもう過ぎている）ときは、ふつうの失敗）
-      const until = target && e?.acpLimit ? host.botSlots.limited({ ...slot, resetsAt: e.acpLimit.resetsAt, window: e.acpLimit.window }) : null;
+      // 上限の印（backendLimit）は枠に記録して、次の候補へ進ませる（記録できない（解除時刻がもう過ぎている）ときは、ふつうの失敗）
+      const limit = limitOf(e);
+      const until = target && limit ? host.botSlots.limited({ ...slot, resetsAt: limit.resetsAt, window: limit.window }) : null;
       if (until != null) return { limited: { until } };
       e.internalCallAttempted = true;
       throw e;

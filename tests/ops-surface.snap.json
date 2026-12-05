@@ -1753,6 +1753,29 @@
       "input": "046d7ac0be66"
     },
     {
+      "id": "context.deletePleiadSkill",
+      "risk": "guarded",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "context",
+            "delete-pleiad-skill"
+          ],
+          "positional": [
+            "name"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "466292e10a81"
+    },
+    {
       "id": "context.diff",
       "risk": "read",
       "riskOf": false,
@@ -1851,6 +1874,29 @@
       },
       "legacyCommand": "nativeInstructions",
       "input": "aef6b2aea2a9"
+    },
+    {
+      "id": "context.pleiadSkills",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "context",
+            "pleiad-skills"
+          ],
+          "positional": [
+            "name"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "84799bf35245"
     },
     {
       "id": "context.plyInstructions",
@@ -1957,6 +2003,29 @@
       },
       "legacyCommand": "revertDocRows",
       "input": "0f74bbbb8cda"
+    },
+    {
+      "id": "context.savePleiadSkill",
+      "risk": "guarded",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "context",
+            "save-pleiad-skill"
+          ],
+          "positional": [
+            "name"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "67fb69be3111"
     },
     {
       "id": "context.scan",
@@ -2114,6 +2183,29 @@
       "input": "b08ec0ff232d"
     },
     {
+      "id": "context.setPleiadSkill",
+      "risk": "write",
+      "riskOf": true,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "context",
+            "set-pleiad-skill"
+          ],
+          "positional": [
+            "name"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "832b5eafce46"
+    },
+    {
       "id": "context.setPlyInstructions",
       "risk": "guarded",
       "riskOf": false,
@@ -2131,7 +2223,7 @@
         }
       },
       "legacyCommand": "setPlyInstructions",
-      "input": "9b3498699162"
+      "input": "11e0cc7db815"
     },
     {
       "id": "context.setSessionMcp",
@@ -3945,7 +4037,7 @@
         }
       },
       "legacyCommand": "setRemoteResident",
-      "input": "1f4b75a6de1e"
+      "input": "5ce74a75cdd4"
     },
     {
       "id": "remote.status",
@@ -4178,7 +4270,7 @@
     {
       "id": "secrets.create",
       "risk": "guarded",
-      "riskOf": false,
+      "riskOf": true,
       "scope": "global",
       "modeGate": true,
       "hostScreenOnly": false,
@@ -4231,7 +4323,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "0122e7459f48"
+      "input": "ace9e0d14c73"
     },
     {
       "id": "secrets.list",
@@ -4286,7 +4378,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "86aa0f5e8e4d"
+      "input": "09576c305722"
     },
     {
       "id": "secrets.setUses",
@@ -6031,24 +6123,6 @@
       ]
     },
     {
-      "key": "childThreadRenderer",
-      "risk": "write",
-      "riskOf": false,
-      "writable": true,
-      "prefKeys": [
-        "childThreadRenderer"
-      ]
-    },
-    {
-      "key": "chromeAutoAllow",
-      "risk": "write",
-      "riskOf": true,
-      "writable": true,
-      "prefKeys": [
-        "chromeAutoAllow"
-      ]
-    },
-    {
       "key": "chromeIdleCloseMinutes",
       "risk": "write",
       "riskOf": false,
@@ -6188,15 +6262,6 @@
       "writable": true,
       "prefKeys": [
         "externalSitePermissions"
-      ]
-    },
-    {
-      "key": "instructionBudget",
-      "risk": "write",
-      "riskOf": false,
-      "writable": true,
-      "prefKeys": [
-        "instructionBudget"
       ]
     },
     {
@@ -6378,20 +6443,6 @@
       "agent-bound-never-full": "write=allow guarded=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
     },
-    "childThreadRenderer": {
-      "human": "write=allow",
-      "agent-unbound": "write=allow",
-      "agent-bound-ask": "write=allow",
-      "agent-bound-never-full": "write=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
-    },
-    "chromeAutoAllow": {
-      "human": "write=allow guarded=allow",
-      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
-      "agent-bound-ask": "write=allow guarded=ask",
-      "agent-bound-never-full": "write=allow guarded=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
-    },
     "chromeIdleCloseMinutes": {
       "human": "write=allow",
       "agent-unbound": "write=allow",
@@ -6504,13 +6555,6 @@
       "agent-bound-never-full": "write=allow guarded=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
     },
-    "instructionBudget": {
-      "human": "write=allow",
-      "agent-unbound": "write=allow",
-      "agent-bound-ask": "write=allow",
-      "agent-bound-never-full": "write=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
-    },
     "launchAtLogin": {
       "human": "guarded=allow",
       "agent-unbound": "guarded=deny:NEEDS_UI",
@@ -6613,7 +6657,7 @@
   "mcp": [
     {
       "name": "search_sessions",
-      "input": "67ede079bbc1"
+      "input": "6fe2dc757ff5"
     },
     {
       "name": "get_session",
@@ -6964,6 +7008,13 @@
       "positional": []
     },
     {
+      "id": "context.deletePleiadSkill",
+      "path": "context delete-pleiad-skill",
+      "positional": [
+        "name"
+      ]
+    },
+    {
       "id": "context.diff",
       "path": "context diff",
       "positional": []
@@ -7037,6 +7088,13 @@
       "positional": []
     },
     {
+      "id": "context.pleiadSkills",
+      "path": "context pleiad-skills",
+      "positional": [
+        "name"
+      ]
+    },
+    {
       "id": "context.refresh",
       "path": "context refresh",
       "positional": []
@@ -7046,6 +7104,13 @@
       "path": "context remove-place",
       "positional": [
         "place"
+      ]
+    },
+    {
+      "id": "context.savePleiadSkill",
+      "path": "context save-pleiad-skill",
+      "positional": [
+        "name"
       ]
     },
     {
@@ -7079,6 +7144,13 @@
       "id": "context.setPlyInstructions",
       "path": "context set-instructions",
       "positional": []
+    },
+    {
+      "id": "context.setPleiadSkill",
+      "path": "context set-pleiad-skill",
+      "positional": [
+        "name"
+      ]
     },
     {
       "id": "context.settings",

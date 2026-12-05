@@ -832,13 +832,13 @@ export const backend = {
     const stopped = new Promise((_, reject) => { forceReject = reject; }); stopped.catch(() => {});
     let finish;
     // 上限の 1 行を流したあと agy が session/prompt の応答を返さないとき（antigravity-limit.mjs の createRefusalWatch）: 猶予の後に cancel を送り、
-    // 上限（acpLimit。catch で limited）として締める。止まった agy はプロセスごと落とす（stuckLimit）
+    // 上限（backendLimit。catch で limited）として締める。止まった agy はプロセスごと落とす（stuckLimit）
     let stuckLimit = false;
     const refusalWatch = createRefusalWatch((refusal) => {
       if (!prompting || closed || fatal || local.signal.aborted) return;
       stuckLimit = true;
       try { if (entry?.client && entry.sessionId) entry.client.notify('session/cancel', { sessionId: entry.sessionId }); } catch {}
-      forceReject(Object.assign(new Error(refusal.message), { acpLimit: { resetsAt: refusal.resetsAt } }));
+      forceReject(Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } }));
     });
 
     const hostSignal = signal?.signal ?? signal;
@@ -1220,7 +1220,7 @@ export const backend = {
         if (antigravityRefusal(replyTextSinceTool)) { text = text.slice(0, text.length - held.length); held = ''; sawText = text !== ''; } else flushHeld();
       }
       if (!fatal && (hostSignal?.aborted || error?.aborted)) outcome = 'aborted';
-      else if (!fatal && sent2 && error?.acpLimit) outcome = 'limited';
+      else if (!fatal && sent2 && error?.backendLimit) outcome = 'limited';
       else outcome = 'error';
       if (outcome === 'error' && AUTH_REQUIRED.test(String(error?.message ?? ''))) {
         catalog.authGuess = 'out';   // agy が自ら認証を求めた＝未ログインが確定
@@ -1272,7 +1272,7 @@ export const backend = {
     else emit({ type: 'turnResult', outcome, turns: 1, ...(conversationId ? { sessionId: conversationId } : {}),
       ...(outcome === 'error' ? { error: String(failed?.message ?? error?.message ?? t('antigravity.errors.unknownStatus')) } : {}),
       ...(modelRejected ? { kind: 'model', pristine: !sent2 } : {}),
-      ...(outcome === 'limited' && error?.acpLimit ? { error: String(error.message), resetsAt: error.acpLimit.resetsAt, window: null } : {}),
+      ...(outcome === 'limited' && error?.backendLimit ? { error: String(error.message), resetsAt: error.backendLimit.resetsAt, window: null } : {}),
       ...(outcome === 'limited' && refusal ? { error: refusal.message, resetsAt: refusal.resetsAt, window: null } : {}) });
     if (outcome === 'error') {
       const thrown = failed ?? error;
@@ -1497,7 +1497,7 @@ export const backend = {
     const refusalWatch = createRefusalWatch((refusal) => {
       if (aborted) return;
       if (sessionId) { try { client?.notify("session/cancel", { sessionId }); } catch {} }
-      stuckReject(Object.assign(new Error(refusal.message), { acpLimit: { resetsAt: refusal.resetsAt } }));
+      stuckReject(Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } }));
     });
     try {
       client = new AgyAcp({ cwd: work, env: internalEnv(process.env, profile), timeoutMs: START_TIMEOUT_MS, skipPermissions: false, profile,
@@ -1540,7 +1540,7 @@ export const backend = {
       if (result?.stopReason !== "end_turn") throw new Error(t("antigravity.errors.endedWith", { status: result?.stopReason ?? t("antigravity.errors.unknownStatus") }));
       // 上限の断りは ACP のエラーでなく本文 1 行で届くことがある（antigravity-limit.mjs）。候補や題にその文を使わない
       const refusal = antigravityRefusal(text);
-      if (refusal) throw Object.assign(new Error(refusal.message), { acpLimit: { resetsAt: refusal.resetsAt } });
+      if (refusal) throw Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } });
       return done();
     } catch (error) {
       // 止めた後の失敗（落としたプロセスの切断など）は中断として返す

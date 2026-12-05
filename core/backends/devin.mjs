@@ -531,7 +531,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
           // 再試行可能な一時的な上限（rate limit。解除時刻が読めないものも）は limited へ。sent（session/prompt を書き込み済み）
           // の応答だけに限る: 書き込み前の失敗は undelivered の流れを変えず、送信待ちへ戻せるようにする
           outcome = !fatal && (hostSignal?.aborted || error.aborted) ? 'aborted'
-            : (!fatal && sent && error?.acpLimit ? 'limited' : 'error');
+            : (!fatal && sent && error?.backendLimit ? 'limited' : 'error');
         } finally {
           clearTimeout(watchdog); hostSignal?.removeEventListener('abort', onAbort);
           // 途中送信で並んだ分がまだ回っていれば、その決着まで待つ（区切りが来ず次の回に回った分）。
@@ -559,7 +559,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
           // 選んだモデル・思考の強さを CLI が断った（送る前に選択肢に無かったものも）: kind: 'model' で知らせ、委譲の自動の振り分けでは次の候補へ回す
           emit({ type: 'turnResult', outcome, ...(sessionId ? { sessionId } : {}), ...(outcome === 'error' ? { error: String(error?.message ?? t('devin.errors.promptFailed')) } : {}),
             ...(outcome === 'error' && modelRejection(error) ? { kind: 'model', pristine: !sent } : {}),
-            ...(outcome === 'limited' && error?.acpLimit ? { error: String(error.message), resetsAt: error.acpLimit.resetsAt, window: null } : {}) });
+            ...(outcome === 'limited' && error?.backendLimit ? { error: String(error.message), resetsAt: error.backendLimit.resetsAt, window: null } : {}) });
         }
         if (outcome === 'error') throw sent ? error : undelivered(error);
         return { sessionId };

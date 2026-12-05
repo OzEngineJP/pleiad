@@ -315,6 +315,13 @@ export default async function (t) {
     const blocked = unsignedBlockers(checks, oldStable);
     t.ok('ガード: 受け入れない版（BUILD-INFO に印が無い）が残っていれば止める', blocked.length === 1 && blocked[0].includes('v0.13.18') && blocked[0].includes('stable'), blocked.join(' | '));
     t.ok('ガード: BUILD-INFO が取れない版も止める', unsignedBlockers(checks, new Map()).length === 2);
+    // α の利用者は一番新しい α に居る（それより新しい β・安定版が出ていれば、もうそちらへ移っている）。α は v のタグの並びに入らない
+    const withAlpha = [...list, { tag_name: 'alpha-v0.14.1-alpha.2', draft: false }, { tag_name: 'alpha-v0.14.1-alpha.1', draft: false }, { tag_name: 'alpha-v0.14.1-alpha.3', draft: true }];
+    const alphaChecks = releasesToCheck(withAlpha, 'v0.13.18', 'v0.14.0');
+    t.ok('ガード: α があれば、一番新しい公開済みの α も確かめる（下書きは除く）', JSON.stringify(alphaChecks) === JSON.stringify([{ tag: 'v0.13.18', channel: 'stable' }, { tag: 'v0.14.0-beta.2', channel: 'beta' }, { tag: 'alpha-v0.14.1-alpha.2', channel: 'alpha' }]), JSON.stringify(alphaChecks));
+    const passed = releasesToCheck([...withAlpha, { tag_name: 'v0.14.1-beta.1', draft: false }], 'v0.13.18', 'v0.14.2');
+    t.ok('ガード: α より新しい β が出ていれば、α の利用者はそちらへ移っているので α は確かめない', JSON.stringify(passed) === JSON.stringify([{ tag: 'v0.13.18', channel: 'stable' }, { tag: 'v0.14.1-beta.1', channel: 'beta' }]), JSON.stringify(passed));
+    t.ok('ガード: 今から出す α は除き、その前の α を確かめる', JSON.stringify(releasesToCheck(withAlpha, 'v0.13.18', 'alpha-v0.14.1-alpha.2').at(-1)) === JSON.stringify({ tag: 'alpha-v0.14.1-alpha.1', channel: 'alpha' }));
     // 版の一覧は版ごとに配布物の行を持ち、そのまま読むと execFileSync の既定の上限（1 MB）を超えて止まった（v0.14.0）
     const guard = fs.readFileSync(new URL('../../scripts/release-unsigned-guard.mjs', import.meta.url), 'utf8');
     t.ok('ガード: 版の一覧は使う欄（tag_name・draft）だけを取り、gh の出力の上限を広げる', RELEASE_LIST_JQ === '[.[] | {tag_name, draft}]'

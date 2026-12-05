@@ -412,14 +412,14 @@ export default async function (t) {
     const instPanel = p.querySelector('#cx-panel-instruction');
     const skillPanel = p.querySelector('#cx-panel-skill');
     const fold = instPanel.querySelector('details.cx-fold');
-    t.ok('指示・Skills・Hooks のどのタブにも担当 2 択（.cx-seg）が無く、Hooks は登録とエージェントの設定の行を出し、指示の量の目安は畳まれて作業場所 summaryRow がある',
+    t.ok('指示・Skills・Hooks のどのタブにも担当 2 択（.cx-seg）が無く、Hooks は登録とエージェントの設定の行を出し、指示の量の目安の入力は無く（固定）、作業場所 summaryRow がある',
       instPanel.querySelectorAll('.cx-seg').length === 0
       && skillPanel.querySelectorAll('.cx-seg').length === 0
       && p.querySelectorAll('#cx-panel-hooks .cx-seg').length === 0
       && p.querySelector('#cx-panel-hooks [data-key="pleiad:hk-1"]') != null
       && p.querySelector('#cx-panel-hooks [data-key="native:hk-2"]') != null
-      && fold != null && fold.open === false
-      && fold.querySelector('#cxInstructionBudget') != null
+      && fold === null
+      && p.querySelector('#cxInstructionBudget') === null
       && instPanel.querySelector(`[data-key="${WORKSPACE_SUMMARY_KEY}"] .cx-sw`) != null
       && skillPanel.querySelector(`[data-key="${WORKSPACE_SUMMARY_KEY}"] .cx-sw`) != null
       && instPanel.querySelectorAll('.cx-legend.names').length >= 1);

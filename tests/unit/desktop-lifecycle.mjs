@@ -90,11 +90,11 @@ export default async function (t) {
     t.ok('Status reports the current version and causes no writes or downloads', looked.ok &&
       looked.result.version === '1.0.0' && looked.result.restart.supported &&
       updater.checks === 0 && updater.downloads === 0 && (await fs.readdir(temp)).join() === 'updates.json');
-    await updates.command('preferences', { channel: 'beta', autoCheck: false, autoDownload: false });
+    await updates.command('preferences', { channel: 'beta' });
     const prepared = await invoke('app.updatePrepare', {}, 'origin', 'cli');
     t.ok('Prepare downloads on the configured channel without applying', prepared.ok &&
       prepared.result.phase === 'downloaded' && prepared.result.target === '1.1.0' &&
-      prepared.result.channel === 'beta' && updater.channel === 'beta' && updates.state.autoDownload === false &&
+      prepared.result.channel === 'beta' && updater.channel === 'beta' && updates.state.autoDownload === true &&
       updater.checks === 1 && updater.downloads === 1 && !events.length);
     const apply = { requestId: randomUUID(), targetVersion: '1.1.0' };
     for (const [op, args] of [['app.restart', restart], ['app.updateApply', apply]]) {

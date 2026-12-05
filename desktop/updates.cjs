@@ -2,6 +2,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { t } = require('./i18n.cjs');
+const { KINDS, releaseKind } = require('./release-channel.cjs');
+
+/**
+ * 設定が無いときの更新のチャンネル。入っている版の種類（α の版は α、β の版は β、正式な版は安定版）。
+ * 前の版はこの値を知らないので、α を外した利用者の updates.json を前の版が読んでも（channel: 'alpha'）、前の版は自分の既定に戻る
+ */
+function defaultChannel(version) {
+  const kind = releaseKind(version);
+  return kind ?? (String(version).includes('-') ? 'beta' : 'stable');
+}
 
 /**
  * Microsoft Store の版か。Store 用の設定（electron-builder.store.cjs）が package.json に plyStore: true を焼き込む。
@@ -16,12 +26,14 @@ function updaterEnabled({ packaged, pkg, windowsStore, feed }) {
   return Boolean(packaged && !isStoreBuild({ pkg, windowsStore }) && pkg?.plyRelease === true && feed);
 }
 
+// 更新の自動の確認とダウンロードは設定ではない（いつもオン）。以前の版が updates.json に書いた autoCheck / autoDownload は読まずに、
+// 書き直すときもそのまま残す（前の版へ戻したとき、その値で動く）。state の autoCheck / autoDownload は前の版の画面が読むので、いつも true で載せる。
 // No Electron dependency: the state machine is tested with a fake updater.
 class Updates extends EventEmitter {
   /**
    * bridge: mac の橋（desktop/mac-bridge.cjs の createMacBridge。{ check(prepared, { allowPrerelease }), download(offer, onProgress) }）。
    * 配布先に pleiad-mac.yml があって、別の製品 id の版が出ているときだけ、electron-updater の代わりにこれが確認・取得を受け持つ。
-   * 設定（自動で確認・自動でダウンロード・「再起動して更新」）は同じものに従う。無ければ、今までどおり
+   * 確認・取得は自動（常にオン）で、入れ替えは「再起動して更新」。無ければ、今までどおり
    */
   constructor({ updater, version, file, enabled, install, prepareCheck = async () => {}, store = false, bridge = null }) {
     super();
@@ -29,7 +41,8 @@ class Updates extends EventEmitter {
     Object.assign(this, { updater, version, file, enabled, install, prepareCheck, bridge });
     this.offer = null;
     this.authenticated = false;
-    this.state = { version, enabled, store, phase: enabled ? 'idle' : 'unavailable', channel: version.includes('-') ? 'beta' : 'stable', autoCheck: true, autoDownload: true, notice: false, lastChecked: null, previousVersion: null, releases: [] };
+    this.saved = {};
+    this.state = { version, enabled, store, phase: enabled ? 'idle' : 'unavailable', channel: defaultChannel(version), autoCheck: true, autoDownload: true, notice: false, lastChecked: null, previousVersion: null, releases: [] };
     this.busy = false;
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
@@ -59,9 +72,8 @@ class Updates extends EventEmitter {
     let saved = {};
     try { saved = JSON.parse(await fs.readFile(this.file, 'utf8')); }
     catch (e) { if (e.code !== 'ENOENT') throw new Error(t('update.settingsReadFailed')); }
-    this.state.channel = ['stable', 'beta'].includes(saved.channel) ? saved.channel : this.state.channel;
-    this.state.autoDownload = saved.autoDownload !== false;
-    this.state.autoCheck = saved.autoCheck !== false;
+    this.state.channel = KINDS.includes(saved.channel) ? saved.channel : this.state.channel;
+    this.saved = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
     this.state.notice = Boolean(saved.lastVersion && saved.lastVersion !== this.version);
     // 更新した直後の画面が「前の版からの変更」を出すために、前に入っていた版を次の更新まで覚えておく。
     // lastVersion は毎回の起動で今の版に書き換わるので、別の欄に写す。同じ版のまま再起動したときは前の記録を保つ
@@ -71,15 +83,18 @@ class Updates extends EventEmitter {
     await this.save();
     return this.snapshot();
   }
+  // α は先行版も受け取る利用者の上に立つ（α より新しい β・安定版も受け取る）。α を選ぶ印は updater.channel の 'alpha'
+  // （desktop/update-auth.cjs の provider が読む）。α を外しても前の版には戻らない（allowDowngrade は常に false）
   applyChannel() {
-    this.updater.channel = this.state.channel === 'beta' ? 'beta' : 'latest';
-    this.updater.allowPrerelease = this.state.channel === 'beta';
+    const { channel } = this.state;
+    this.updater.channel = channel === 'stable' ? 'latest' : channel;
+    this.updater.allowPrerelease = channel !== 'stable';
     // Setting channel enables downgrade in electron-updater: always override it.
     this.updater.allowDowngrade = false;
   }
   async save() {
     await fs.mkdir(path.dirname(this.file), { recursive: true });
-    await fs.writeFile(this.file + '.tmp', JSON.stringify({ channel: this.state.channel, autoCheck: this.state.autoCheck, autoDownload: this.state.autoDownload, lastVersion: this.version, previousVersion: this.state.previousVersion }));
+    await fs.writeFile(this.file + '.tmp', JSON.stringify({ ...this.saved, channel: this.state.channel, lastVersion: this.version, previousVersion: this.state.previousVersion }));
     await fs.rename(this.file + '.tmp', this.file);
   }
   /**
@@ -88,7 +103,7 @@ class Updates extends EventEmitter {
    */
   async auto(minGap = 0) {
     // 見つけた版を利用者の操作待ちで出している間は確認し直さない（案内が一瞬消える）
-    if (!this.enabled || !this.state.autoCheck || this.busy || this.state.phase === 'available') return false;
+    if (!this.enabled || this.busy || this.state.phase === 'available') return false;
     if (this.lastAttempt && Date.now() - this.lastAttempt < minGap) return false;
     try { await this.command('check'); } catch { /* state に出ている */ }
     return true;
@@ -100,11 +115,12 @@ class Updates extends EventEmitter {
     try {
       if (action === 'dismiss') { this.patch({ notice: false }); return this.snapshot(); }
       if (action === 'preferences') {
-        if (!['stable', 'beta'].includes(value?.channel) || typeof value.autoDownload !== 'boolean' || typeof value.autoCheck !== 'boolean') throw new Error(t('update.invalidSettings'));
+        // autoCheck / autoDownload が来ても（前の版の画面）形は見ずに捨てる
+        if (!KINDS.includes(value?.channel)) throw new Error(t('update.invalidSettings'));
         if (['downloading', 'installing'].includes(this.state.phase)) throw new Error(t('update.busy'));
         const channelChanged = this.state.channel !== value.channel;
         const previous = this.snapshot();
-        Object.assign(this.state, { channel: value.channel, autoCheck: value.autoCheck, autoDownload: value.autoDownload });
+        Object.assign(this.state, { channel: value.channel });
         try { await this.save(); } catch (e) { this.state = previous; throw e; }
         this.applyChannel();
         if (channelChanged) this.patch({ phase: this.enabled ? 'idle' : 'unavailable', target: null, notes: '', releases: [], error: null });
@@ -135,7 +151,7 @@ class Updates extends EventEmitter {
             throw e;
           } finally { this.recheck = null; }
           this.patch({ lastChecked: new Date().toISOString() });
-          if (this.state.phase === 'available' && (action === 'prepare' || this.state.autoDownload)) await this.download();
+          if (this.state.phase === 'available') await this.download();
         } else if (action === 'download') {
           if (this.state.phase !== 'available') throw new Error(t('update.checkFirst'));
           await this.download();
@@ -196,4 +212,4 @@ function releaseList(list) {
 function notesText(notes) {
   return (typeof notes === 'string' ? notes : Array.isArray(notes) ? notes.map(n => `${n.version}\n${n.note || ''}`).join('\n\n') : '').slice(0, 30000);
 }
-module.exports = { Updates, notesText, isStoreBuild, updaterEnabled, releaseList };
+module.exports = { Updates, notesText, isStoreBuild, updaterEnabled, releaseList, defaultChannel };

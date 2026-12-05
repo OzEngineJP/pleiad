@@ -519,7 +519,11 @@
       "NOT_LOGIN": "Not a login",
       "SITE_MISMATCH": "{{label}} cannot be used on this site",
       "NOT_VARIABLE": "Not a variable (change secrets and logins on screen or with secrets.create)",
-      "HUMAN_ITEM": "The AI cannot replace the value of an item a person saved"
+      "HUMAN_ITEM": "The AI cannot replace the value of an item a person saved",
+      "ACCOUNT_ITEM": "Only a person can add, change, delete or move items in the account layer (items shared with your other PCs)",
+      "ACCOUNT_FILE_BROKEN": "Cannot read the account layer file (secrets-account.json). Fix or move the file",
+      "VALUE_UNREADABLE": "This item's value can't be read, so it can't be moved to another layer. Enter the value again, then move it",
+      "LEAVES_ACCOUNT": "Moving this item from your account to this PC removes it from your other PCs. To change the value on this PC only, add an item with the same name on this PC instead"
     },
     "requestTitle": "{{agent}} is asking for a secret",
     "requestAnswerOnly": "Answer this request by entering the value and pressing Save. Press Cancel to decline.",
@@ -1229,6 +1233,8 @@
     "settingScopesMigrated": "Saved the settings by scope (account: {{account}}, this PC: {{host}}, folders: {{folders}}). The values in effect are unchanged.",
     "settingScopesImported": "Imported the settings changed by an earlier version as settings for this PC.",
     "settingScopesFailed": "Could not save the settings by scope. Starting with the current settings; will retry at the next start:",
+    "pluginSourcesPinned": "Automatic detection of external settings files (~/.claude, ~/.codex and so on) is off. To keep what you had, the sources it was reading are now saved in Settings › Plugins. You can turn them off there.",
+    "pluginSourcesFailed": "Could not save the plugin sources setting. Will retry at the next start:",
     "jsonBrokenMoved": "{{file}} was broken and could not be read, so it was moved to {{backup}} in the same folder and a new one was written.",
     "locked": "This data folder is in use by another Pleiad process (PID {{pid}}). Opening the same data folder from two processes can corrupt records (for example, a deleted conversation coming back as a fragment), so this process will not start. Quit the other one and start again (folder: {{dir}}).",
     "dbInvalid": "The database (pleiad.db) cannot be used ({{reason}}). Starting with an empty database would lose records, so this process will not start. The data was not changed. Check the data folder and the pre-migration copy."
@@ -1414,7 +1420,24 @@
     "invalid": "Couldn't read the change to Pleiad's instructions.",
     "notFound": "That instruction does not exist.",
     "builtinDelete": "Default instructions can't be deleted. Turn them off with the switch.",
-    "tooMany": "You can have up to {{count}} instructions."
+    "tooMany": "You can have up to {{count}} instructions.",
+    "accountItem": "An account-layer instruction cannot be deleted on this PC. Turn it off with its switch, or delete it in the account layer."
+  },
+  "plySkills": {
+    "invalid": "Cannot read the change to the Pleiad Skill.",
+    "notFound": "That Skill does not exist.",
+    "name": "A Skill name uses only lowercase letters, digits and hyphens, up to 64 characters.",
+    "reserved": "That name cannot be used.",
+    "description": "The description must be 1 to {{max}} characters.",
+    "body": "The body must be 1 to {{max}} characters.",
+    "scope": "It cannot be put in that layer (an account-layer Skill's state can only be written in the account layer and this PC's layer).",
+    "places": "Places must be all, or a list of absolute folder paths.",
+    "exists": "A Skill with that name already exists in {{layer}}.",
+    "layerName": { "account": "the account layer", "host": "this PC's layer" },
+    "tooMany": "Up to {{count}} Skills per layer.",
+    "link": "That Skill's folder is a link (junction or symbolic link), so nothing is written to it.",
+    "tooBig": "SKILL.md is too large (up to {{max}} bytes).",
+    "stateVersion": "The state file is from a newer version, so it will not be overwritten. Update Pleiad."
   },
   "compaction": {
     "notStarted": "Send a message before compacting this conversation.",
@@ -1556,6 +1579,9 @@
     "hooksAgentsReset": "Clears the hook × agent choices and goes back to the previous hooks owner (leave to agents / Pleiad aligns).",
     "contextSettings": "Changes the context settings for {{place}}. The instructions, Skills and external MCP every conversation gets will change.",
     "plyInstructions": "Changes Pleiad's instructions. The instructions added to agents in each conversation will change.",
+    "pleiadSkill": "Creates, changes or turns on the Pleiad Skill \"{{name}}\". The playbooks every agent gets will change.",
+    "pleiadSkillDelete": "Deletes the Pleiad Skill \"{{name}}\". This cannot be undone.",
+    "withAccountReach": "{{note}} This is in the account scope, so Plus sync carries it to the agents on your other PCs too.",
     "sessionMcp": "Changes the external MCP \"{{name}}\" in this conversation.",
     "mcpAgent": "Changes whether the external MCP \"{{name}}\" is used by {{agent}}.",
     "mcpRow": "Changes whether the external MCP \"{{name}}\" is used, for all its agents at once.",
