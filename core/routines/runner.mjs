@@ -24,7 +24,7 @@
 // 状態: done（終了）・checking（bot が channels.post に state: 'checking' を付けた。要確認）・failed・stopped（人が止めた・更新・終了）・skipped（理由）。緑の「成功」とは出さない。
 import { agentT as defaultAgentT } from '../i18n.mjs';
 import { newId } from '../channels/types.mjs';
-import { knownMode } from '../modes.mjs';
+import { knownMode, modeFor as modeOf } from '../modes.mjs';
 
 /** bot を起こしてからターンが走り始めるのを待つ上限（ms）。過ぎても走っていなければ失敗にする（始められなかったとき、根の投稿を「作業中」のまま残さない） */
 export const START_GRACE_MS = 60_000;
@@ -55,7 +55,7 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
 
   async function modeFor(routine, bot) {
     const modes = host.getBackend?.(bot.backend)?.modes?.() ?? {};
-    return knownMode(modes, routine.mode) ?? knownMode(modes, bot.mode);
+    return knownMode(modes, routine.mode) ?? modeOf(modes, bot.mode);
   }
 
   async function skipped(routine, channel, { runId, reason, missed, note }, { recordLast }) {
@@ -106,19 +106,17 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
       await record(routine.id, { at: clock.now(), runId, state: 'working', postId: root.id });
       try {
         if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
-        const made = await bots.createSession({ botId: bot.id, channel, threadId: root.id, kind: 'routine', routineId: routine.id, rootText: routine.name });
-        entry.sessionId = made.sessionId;
-        if (source === 'webhook') {
-          const sb = (await host.store.get(made.sessionId)).bot;
-          await host.store.setSessionData(made.sessionId, 'bot', { ...sb, taint: 'webhook' }, { durable: true });
-        }
         const mode = await modeFor(routine, bot);
-        if (mode && mode !== made.mode) await host.store.setMode(made.sessionId, mode);
-        bySession.set(made.sessionId, entry);
-        // dispatch の sessionFor は、ThreadState.sessions に登録済みの会話をそのまま使う（kind: 'routine' のまま）
-        await channels.threads.update(channel.id, root.id, { sessions: { [bot.id]: made.sessionId } });
-        if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
-        await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root });
+        await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root, mode, kind: 'routine', routineId: routine.id,
+          onSession: async (sessionId) => {
+            entry.sessionId = sessionId;
+            bySession.set(sessionId, entry);
+            const meta = await host.store.get(sessionId);
+            if (source === 'webhook') await host.store.setSessionData(sessionId, 'bot', { ...meta.bot, taint: 'webhook' }, { durable: true });
+            if (mode && host.getBackend?.(meta.backend)?.modes?.()?.[mode] && mode !== meta.mode) await host.store.setMode(sessionId, mode);
+            return enabled();
+          } });
+        if (!entry.ended && !enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
         if (!entry.ended) armStartCheck(entry);
       } catch (e) {
         if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }

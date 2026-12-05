@@ -105,12 +105,12 @@ export default async function (t) {
     // package.json
     lib.writeVariantPackage(dir, VARIANTS.old101);
     const pkg101 = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    t.ok('橋あり版の package.json は版と macBridge（新しい id・Team・sudo）を持つ', pkg101.version === '1.0.1' && pkg101.macBridge.bundleId === MIGTEST.newId && pkg101.macBridge.teamId === MIGTEST.teamId && pkg101.macBridge.elevate === 'sudo');
+    t.ok('橋あり版の package.json は版と macBridge（新しい id・Team）を持つ', pkg101.version === '1.0.1' && pkg101.macBridge.bundleId === MIGTEST.newId && pkg101.macBridge.teamId === MIGTEST.teamId && !('elevate' in pkg101.macBridge));
     lib.writeVariantPackage(dir, VARIANTS.old100);
     const pkg100 = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
     t.ok('橋なし版は macBridge を持たない', pkg100.version === '1.0.0' && !('macBridge' in pkg100));
-    t.ok('橋の設定が本物の橋の読みに通る（橋あり版は新しい id・sudo。橋なし版は既定）',
-      bridge.bridgeConfig(pkg101).bundleId === MIGTEST.newId && bridge.bridgeConfig(pkg101).elevate === 'sudo' && bridge.bridgeConfig(pkg100).bundleId === bridge.DEFAULT_BUNDLE_ID);
+    t.ok('橋の設定が本物の橋の読みに通る（橋あり版は新しい id。橋なし版は既定）',
+      bridge.bridgeConfig(pkg101).bundleId === MIGTEST.newId && !('elevate' in bridge.bridgeConfig(pkg101)) && bridge.bridgeConfig(pkg100).bundleId === bridge.DEFAULT_BUNDLE_ID);
 
     // electron-builder の設定
     const config = lib.builderConfig(dir, VARIANTS.new200, path.join(dir, 'out'));

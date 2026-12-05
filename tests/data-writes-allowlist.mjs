@@ -366,8 +366,9 @@ export const DATA_WRITES = [
   { file: 'desktop/remote-windows.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use }, cloudHostId? }）', reason: '端末のリモート設定（公式の中継を使うか、開いたクラウドのホストの id）。変更時に丸ごと書く' },
   ] },
-  { file: 'desktop/mac-bridge.cjs', sites: 3, targets: [
-    { name: '(置き場の外) Electron の appData/Pleiad/bridge/update.zip と extracted/', limit: '更新の zip 1 つ（配布物の大きさ。同じ版は取り直さない）と、その展開 1 つ。確かめに落ちたら bridge/ ごと消し、入れ替えが終われば消える', reason: 'mac の橋（#134）。別の bundle id の新しい版を、electron-updater を通さずに取って署名を確かめるための作業場所。確かめた後だけ入れ替える' },
+  { file: 'desktop/mac-bridge.cjs', sites: 4, targets: [
+    { name: '(置き場の外) Electron の appData/Pleiad/bridge/stage/ の update.zip と extracted/', limit: '更新の zip 1 つ（配布物の大きさ。同じ版は取り直さない）と、その展開 1 つ。確かめに落ちたら stage/ ごと消し、入れ替えが終われば消える', reason: 'mac の橋（#134）。別の bundle id の新しい版を、electron-updater を通さずに取って署名を確かめるための作業場所。確かめた後だけ入れ替える。印（下）は stage/ の外に置き、取り直しで消えない' },
+    { name: '(置き場の外) Electron の appData/Pleiad/bridge/bridge-admin-guidance.json（失敗の印 bridge/bridge-failed.json も入れ替えのスクリプトが同じ場所へ書く）', limit: '固定の小ささ（{ version, at } の 1 件、数百バイト以下）。案内を出す版ごとに上書きし、別の版では読み捨てる', reason: '管理者が要る入れ先で DMG の案内を出した版（同じ版の案内を繰り返さない）。bridge/ の中に置くのは、直下だと identity-move が中途半端な新フォルダーと見なして脇へ置くため（PRESERVED_ENTRIES は legacy-app と bridge だけ）' },
     { name: '(置き場の外) Electron の appData/Pleiad/legacy-app/.swap-in-progress.json', limit: '固定の小ささ（{ target, at } の 1 件、数百バイト以下）。入れ替えのたびに上書きし、成功か、入れ先が残ったとき消す', reason: '入れ替え中の記録（入れ先の path）。起動時の復元は、この記録があるときだけ、記録の入れ先へ旧い版を戻す（入れ替えの入れ先と戻す先がずれないため）' },
     { name: '(置き場の外) Electron の appData/Pleiad/legacy-app/Pleiad.app → 記録の入れ先（/Applications か ~/Applications の Pleiad.app）', limit: '入れ先が無いときだけ 1 回の rename（コピーせず動かすだけで増やさない）', reason: '入れ替えが途中で止まったとき、起動時に旧い版を入れ先へ戻す' },
   ] },
@@ -377,8 +378,9 @@ export const DATA_WRITES = [
     { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
     { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },
   ] },
-  { file: 'core/bots/store.mjs', sites: 1, targets: [
+  { file: 'core/bots/store.mjs', sites: 2, targets: [
     { name: 'bots.json', limit: 'bot の定義。人が 1 件ずつ作る（1 件の大きさは NAME_MAX=32 字・PERSONA_MAX_CHARS=6000 字・FOLDERS_MAX=20・SEND_TARGETS_MAX=100。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },
+    { name: 'bots.memory-seeded（bots.json の隣の印）', limit: '固定の小ささ（写し終えた時刻の 1 行）。1 つの置き場に 1 ファイルで、1 回だけ書く', reason: '全体の記憶の設定を bot ごとへ写し終えた印。旧版が bots.json を書き直しても、止めた bot が全体の設定から ON に戻らないようにする' },
   ] },
   { file: 'core/bots/service.mjs', sites: 1, targets: [
     { name: 'uploads/bot-icons/<botId>-<random>.(png|jpg|webp)', limit: 'マジックバイトを確かめた PNG・JPEG・WebP を ICON_INPUT_MAX=1MiB まで写す。画面からの画像は送信前に 256×256 WebP に縮小する。bot ごとに現行の 1 枚だけ保持する', reason: 'bot の画像アイコンの写し。保存成功後に古い写しを消す' },

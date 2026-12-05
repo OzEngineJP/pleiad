@@ -6,8 +6,20 @@ import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { isInternalConversationMeta } from '../channels/types.mjs';
 import { defineOp, OpError } from './registry.mjs';
+import { CHILD_HOSTS_MAX, normalizeChildHosts } from '../remote/agent-protocol.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
+
+/**
+ * 「子にも許可」の一覧を変えると、任せられるホストが増えるか（null は制限なし。増える = 広がる）。
+ * 保存される形（空白を除いて重複なし）に直してから比べる。大文字小文字は別の ID として扱う（増えたと見なして確かめる側に倒す）
+ */
+export function widensChildHosts(before, after) {
+  if (before === null) return false;
+  if (after === null) return true;
+  const had = new Set(normalizeChildHosts(before) ?? []);
+  return (normalizeChildHosts(after) ?? []).some((h) => !had.has(h));
+}
 
 // ---- 上限（定義に書く。AI が 1 回の呼び出しで読む量を抑える）
 export const LIST_DEFAULT = 30;
@@ -351,6 +363,57 @@ export const sessionOps = [
       const moved = await ctx.sessions.setStatus(id, status, { actor: ctx.actor, reason: ctx.principal.by === 'human' ? (ctx.sessions.clientReason?.({ reason, reasonKey, reasonParams }) ?? reason) : reason, alone, backend });
       if (icon) await ctx.statuses.setIcon(status, icon, ctx.actor);
       return { sessionId: id, status, moved };
+    },
+  }),
+
+  // 会話の「子にも許可」のホスト。この会話の AI が、ほかの PC（ホスト）へ子を任せてよい範囲。まだ決めていない会話は一覧の制限なし（hosts: null）
+  defineOp({
+    id: 'sessions.childHosts',
+    summary: 'agent:ops.sessions.childHosts.summary',
+    risk: 'read',
+    scope: 'session',
+    input: z.object({ sessionId: sessionId('childHosts') }),
+    output: z.object({ sessionId: z.string(), hosts: z.array(z.string()).nullable(), by: z.string().nullable(), via: z.string().nullable(), at: z.string().nullable() }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx, { sessionId: id }) => {
+      if (!(await ctx.sessions.get(id))) throw missing(ctx, id);
+      const rec = await ctx.sessions.childHosts(id);
+      return { sessionId: id, hosts: rec?.hosts ?? null, by: rec?.by ?? null, via: rec?.via ?? null, at: rec?.at ?? null };
+    },
+  }),
+
+  // 「子にも許可」のホストを決める。hosts は hostId の配列で、空の配列は「どのホストにも任せない」、null は「一覧の制限なし」に戻す。
+  // 人は承認カードなしで変えられる。AI が広げる向き（一覧を増やす・制限なしに戻す）は関所を緩めるので承認カード（guarded）を挟み、
+  // 狭める向きは確認なしで通す。変えた人・経路は変更の記録に残る
+  defineOp({
+    id: 'sessions.setChildHosts',
+    summary: 'agent:ops.sessions.setChildHosts.summary',
+    risk: 'write',
+    riskReason: 'Narrowing the list of hosts a conversation may hand children to only closes a gate, and a human can set any list. Widening it (adding a host, or going back to no limit) lets the conversation delegate to more machines, so riskOf raises that to guarded when an AI asks',
+    scope: 'session',
+    input: z.object({
+      sessionId: sessionId('setChildHosts'),
+      hosts: z.array(z.string().min(1).max(200)).max(CHILD_HOSTS_MAX).nullable().describe(D('setChildHosts', 'hosts')),
+      reason: z.string().max(500).optional().describe(D('setChildHosts', 'reason')),
+    }),
+    output: z.object({ sessionId: z.string(), hosts: z.array(z.string()).nullable(), changed: z.boolean() }),
+    riskOf: async (ctx, args) => {
+      if (ctx.principal?.by !== 'agent') return 'write';
+      const id = targetOf(ctx, args.sessionId);
+      return widensChildHosts((await ctx.sessions.childHosts(id))?.hosts ?? null, args.hosts) ? 'guarded' : 'write';
+    },
+    confirm: async (ctx, args) => {
+      const id = targetOf(ctx, args.sessionId);
+      const before = (await ctx.sessions.childHosts(id))?.hosts ?? null;
+      const show = (list) => (list === null ? null : list.length ? list.join(', ') : '[]');
+      return { before: { hosts: before }, loosens: widensChildHosts(before, args.hosts), rows: [{ path: 'childHosts', before: show(before), after: show(args.hosts) }] };
+    },
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'setChildHosts'], positional: ['sessionId'] } },
+    handler: async (ctx, { sessionId: given, hosts }) => {
+      const id = targetOf(ctx, given);
+      if (!(await ctx.sessions.get(id))) throw missing(ctx, id);
+      const out = await ctx.sessions.setChildHosts(id, hosts, { actor: ctx.actor, via: ctx.principal.via });
+      return { sessionId: id, hosts: out.hosts, changed: out.changed };
     },
   }),
 

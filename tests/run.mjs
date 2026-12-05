@@ -235,6 +235,8 @@ const SUITES = [
   './unit/operation-access.mjs',
   // 会話の MCP の口を同じトークンで開き直す open({ token })（無停止の更新 2b-3）
   './unit/mcp-bridge-token.mjs',
+  // 更新の入れ替わりの間に届いた MCP の呼び出しを保留して、準備が終わってから答える（Issue #386）
+  './unit/mcp-boot-hold.mjs',
   // ターンの札（無停止の更新 2b-2）: ctx → 札 → 復元の往復・秘密の隔離・上限・知らない版の拒否・途中送信の形
   './unit/turn-card.mjs',
   // 設定 › コンピューターの操作: prefs の検査と既定・store の remember/forget・hostCapabilities.computerUse の判定・節の動き・setPref（docs/specs/desktop.md）
@@ -428,6 +430,7 @@ const SUITES = [
   // 子の再試行の待ち: waiting と回ごとの知らせ・pleiad_task_wait・上限で止まった子の limit と指示の保留
   './unit/agent-tasks-retry.mjs',
   './unit/agent-tasks-auth-switch.mjs',
+  './unit/agent-tasks-limit-background.mjs',
   './unit/task-command-notice.mjs',
   './unit/agent-tasks-command-settle.mjs',
   // 記録の索引: kick・running()・busy・list(owner)・descendants が、完了済みの数千件をなめず動きのある行と親の会話ごとの表だけを引く（全件をなめた版と同じ答え・順番。載せ漏れは監査が直す）
@@ -508,6 +511,10 @@ const SUITES = [
   './unit/server-delegation-routing-folder.mjs',
   // 仕事を始める前に断られた子を次の候補へ任せ直す: 任せ直す・痕跡があれば替えない・回数の上限と記録
   './unit/server-delegation-reroute.mjs',
+  // 会話の自動選択（autoPick）: 入れる・切って元に戻す・上限で次の候補へ・承認モードは選ばない・新しい会話
+  './unit/server-auto-pick.mjs',
+  // 夜の整理の設定は bot ごと（bot.memory）: 1 つでも ON なら ON・全部止めたら paused・時刻は最早・ON でない bot には書かない
+  './unit/memory-learn-bots.mjs',
   // 委譲の画面の 1 回の組み立てで、同じエージェントのモデル一覧は 1 回だけ引く（偽の Devin の起動回数で確かめる）
   './unit/server-delegation-models-share.mjs',
   './unit/server-delegation-effort.mjs',
@@ -758,6 +765,8 @@ const SUITES = [
   './unit/composer-recall.mjs',
   // 承認カード: 受け取られるまで送信中・失敗はカードの中・決着後の一行に対象と開閉
   './unit/approval-card.mjs',
+  // 決着の便りが応答より先に届いたカード: 応答が戻った所で、通知のときと同じ一行に畳む（Chrome の操作待ち・端末の Chrome の待ち）
+  './unit/waiting-card-responded-fold.mjs',
   // コンピューターの操作の表示: 行（題・動詞・サムネイル・止めた理由）・終わった塊の 3 行と「ほか N 件」・承認の中身・通知の見出し
   './unit/computer-use-ui.mjs',
   // 接続の状態（web/connection-status.mjs）: 切れた一行・読み上げ・古いトークンの案内と再確認、開くボタンの印、/auth-check
@@ -1201,6 +1210,7 @@ const SUITES = [
   './unit/agent-tasks-remote.mjs',
   './unit/agent-tasks-remote-notices.mjs',
   './unit/remote-delegation-offline.mjs',
+  './unit/remote-child-hosts.mjs',
   // 端末の AI の口へのレビュー後の守り: 同時数の予約・作りかけの依頼の打ち切り・口の数・質問と「ホストの画面で答える」承認の中継・子孫まで止める
   './unit/remote-agent-hardening.mjs',
   // 設定 › リモートの部品と常駐（トレイ・スリープ。Electron は差し替える）、setRemoteResident
@@ -1470,6 +1480,8 @@ const SUITES = [
   './unit/prepare-electron.mjs',
   // 版上げのスクリプト（scripts/release-bump.mjs）: 前提の検査・版の書き換え（CRLF のまま）・commit とタグ・--push のときだけ atomic に送る・失敗したら元に戻す（一時の git リポジトリ）
   './unit/release-bump.mjs',
+  // main に入る版が α のままなら止める（scripts/release-main-guard.mjs）: 3 ファイルの版・test.yml の条件（統合ブランチ宛ての PR では飛ばす）
+  './unit/release-main-guard.mjs',
   // 手元の main を動かさせない Git フック（.githooks/reference-transaction）: origin に無いコミットへの commit・merge・reset は断り、追いつき・PLEIAD_MAIN_UPDATE=1・ほかのブランチ・origin の無いリポジトリは通す（一時の git リポジトリ）
   './unit/main-guard-hook.mjs',
   // push 前のフック（.githooks/pre-push）: global の core.hooksPath の pre-push があれば引数・標準入力ごと引き継いで終了コードを返し、往復せず、無ければ通す（一時の git リポジトリ・bare の push 先・偽の global pre-push）

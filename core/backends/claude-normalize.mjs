@@ -86,6 +86,28 @@ export function isClaudeModelError(message) {
   return /issue with the selected model|model.{0,60}(?:may not exist|not found|does not exist)|API Error:? 404.{0,200}model/i.test(String(message ?? ''));
 }
 
+/**
+ * 互換の接続先（Nexus など）が使用量・課金の枠の不足を 402 で返した印か。API エラーの合成の assistant 行
+ * （`isApiErrorMessage`・`apiErrorStatus: 402`・`apiErrorType: 'billing_error'`）と、result の `api_error_status: 402`。
+ * 429 と同じ「同じ委譲先ではもう続けられない」上限として扱う。401/403・404・5xx・混雑の一時エラーは含めない
+ */
+function isBillingLimit(m) {
+  if (m.type === 'result') return m.is_error === true && m.api_error_status === 402;
+  if (m.type !== 'assistant') return false;
+  const status = m.apiErrorStatus ?? m.api_error_status;
+  return m.error === 'billing_error' || m.apiErrorType === 'billing_error' || (m.isApiErrorMessage === true && status === 402);
+}
+
+/** 402 の本文の `It resets on December 4, 2026 at 9:29 PM UTC` から解除の時刻（epoch ms）を読む。読めなければ null */
+function billingResetsAt(m) {
+  const body = typeof m.result === 'string' ? m.result
+    : (Array.isArray(m.message?.content) ? m.message.content.map(b => (typeof b?.text === 'string' ? b.text : '')).join('\n') : '');
+  const found = /resets? (?:on|at)\s+([A-Z][a-z]+ \d{1,2}, \d{4}) at (\d{1,2}:\d{2} [AP]M(?: UTC)?)/.exec(body);
+  if (!found) return null;
+  const at = Date.parse(`${found[1]} ${found[2]}${/UTC/.test(found[2]) ? '' : ' UTC'}`);
+  return Number.isFinite(at) ? at : null;
+}
+
 export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = null } = {}) {
   const out = [];
   if (!m || typeof m !== "object") return out;
@@ -115,6 +137,9 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
     }
     if (m.type === 'rate_limit_event') return out;
   }
+
+  // 互換の接続先の使用量・課金の枠の不足（402 / billing_error）。429 と同じ `limit`（解除の時刻は本文から読めたときだけ）
+  if ((m.type === 'assistant' || m.type === 'result') && isBillingLimit(m)) out.push({ type: 'limit', resetsAt: billingResetsAt(m), window: null });
 
   // ログインの期限切れ（401）。SDK は assistant の error: 'authentication_failed' と、result の is_error・api_error_status: 401 で知らせる。
   // 印（authFailed）は claude.mjs が受け取り、失敗の turnResult に kind: 'auth' を付ける（画面へは流さない。'limit' と同じ扱い）
@@ -173,7 +198,8 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
   // ---- 確定した assistant メッセージ。ここで本文の追記は終わる
   if (m.type === "assistant") {
     // 確定した発言の id。走っている最中でも「ここから分岐」の起点にできる
-    out.push({ type: "text.end", ...(m.uuid ? { uuid: String(m.uuid) } : {}) });
+    // apiError: API が断った合成の発言（`API Error: …`）。仕事の成果ではないので、server は「仕事を始めた」に数えない
+    out.push({ type: "text.end", ...(m.uuid ? { uuid: String(m.uuid) } : {}), ...(m.isApiErrorMessage === true ? { apiError: true } : {}) });
     for (const b of m.message?.content ?? []) {
       if (b?.type !== "tool_use" || !b.name) continue;
       const name = normalizeLegacyToolName(String(b.name));

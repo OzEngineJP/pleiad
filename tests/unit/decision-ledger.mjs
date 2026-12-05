@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -50,8 +50,11 @@ export default function (t) {
     limits.host = { decisions, specBytes: Buffer.byteLength(specSource) };
     writeLimits();
   };
+  function runLint(args, script = lint) {
+    return spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' });
+  }
   function expect(label, problem, ...args) {
-    const result = spawnSync(process.execPath, [lint, ...args], { cwd, encoding: 'utf8' });
+    const result = runLint(args);
     const diagnostic = result.stderr || result.stdout || String(result.error);
     const expected = Array.isArray(problem) ? problem : [problem];
     t.ok(label, problem ? result.status === 1 && expected.every(text => diagnostic.includes(text)) : result.status === 0, diagnostic);
@@ -243,6 +246,35 @@ export default function (t) {
     const main = commit('Unrelated source update');
     git('merge', '--no-ff', 'change', '-m', 'Merge branch change');
     expect('別の親の決定削除は元コミットだけで検査する', null, '--range', main, 'HEAD');
+
+    const beforeUntraileredMerge = git('rev-parse', 'HEAD');
+    git('checkout', '-b', 'merge-side');
+    write('core/side.mjs', 'export {};\n');
+    commit('Add side source update');
+    git('checkout', 'main');
+    write('core/main-after-merge.mjs', 'export {};\n');
+    commit('Add main source update');
+    git('merge', '--no-ff', '--no-commit', 'merge-side');
+    const mergedSpecification = specification + '\nマージで現在の動きを補足する。\n';
+    write(spec, mergedSpecification);
+    updateLimits(1, mergedSpecification);
+    git('add', '-A');
+    git('commit', '--no-verify', '-m', 'Merge branch merge-side');
+    const untraileredMerge = git('rev-parse', 'HEAD');
+    const untraileredRange = ['--range', beforeUntraileredMerge, untraileredMerge];
+    const untraileredResult = runLint(untraileredRange);
+    t.ok('例外一覧に無い trailer の無い merge commit は落ちる',
+      untraileredResult.status === 1 &&
+      untraileredResult.stderr.includes(untraileredMerge.slice(0, 12) + ': Add the missing Git trailers') &&
+      untraileredResult.stderr.includes('Decision: spec/host edit') &&
+      untraileredResult.stderr.includes('Decision: policy/limits edit'),
+      untraileredResult.stderr || untraileredResult.stdout);
+    const fixtureLint = join(cwd, 'scripts/lint-decisions.mjs');
+    write('scripts/lint-decisions.mjs', readFileSync(lint, 'utf8').replace(
+      'add6972317e59129bf512890f80c9e6207b88c0b', untraileredMerge));
+    const exemptResult = runLint(untraileredRange, fixtureLint);
+    t.ok('例外一覧にある merge commit は trailer の検査を飛ばす', exemptResult.status === 0, exemptResult.stderr || exemptResult.stdout);
+    copyFileSync(lint, fixtureLint);
 
     policy.allowedMarkdown.push('docs/notes.md');
     writePolicy();

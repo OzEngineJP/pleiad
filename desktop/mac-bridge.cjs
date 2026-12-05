@@ -4,7 +4,7 @@
 //   1. 配布の最新の Release に pleiad-mac.yml（欄 bundleId）があり、その id が自分と違えば、橋に入る。無い間は今までどおり（electron-updater だけ）
 //   2. zip を取り、sha512 を確かめ、ditto で展開し、署名（codesign 2 本・spctl）を全部通す。id と Team は config で替えられる（試験は別の id）
 //   3. 切り離したスクリプト（mac-bridge-swap.sh。path ではなく本文を /bin/sh -c で渡す）が、自分の終了を待って入れ替え、新しい版を起こす。
-//      書けなければ管理者権限を 1 回だけ求める（chown も同時に）。管理者の段は、取った .app を root だけの一時の場所へ写し、写しを確かめ直して、通った写しだけを入れる
+//      入れ先に管理者権限が要る形なら、zip を落とす前に DMG からの入れ直しを案内し、入れ替えは試さない（昇格はしない）
 //   4. 旧い版は <appData>/Pleiad/legacy-app/Pleiad.app に残す（旧い鍵束を読む子 --pleiad-legacy-secrets のため。desktop/legacy-secrets.cjs）
 //   5. どの段階で失敗しても旧い版へ戻し、再インストールの案内を出す。入れ替え前に「入れ替え中」の記録（入れ先の path）を書き、
 //      起動時に記録があり、入れ先が無く legacy-app だけが残っていれば、記録の入れ先へ戻す
@@ -25,13 +25,20 @@ const { macFeedNames } = require('./mac-feeds.cjs');
 const FEED_NAME = macFeedNames().newFeed;
 const DEFAULT_BUNDLE_ID = 'dev.pleiad.desktop';
 const DEFAULT_TEAM_ID = '84HT58865U';
-const ELEVATE_MODES = ['osascript', 'sudo', 'none'];
 const SWAP_SCRIPT = 'mac-bridge-swap.sh';
 const WORK_DIR = 'bridge';
 const LEGACY_DIR = 'legacy-app';
 /** <appData>/Pleiad の中に橋が置く物。userData の移動（desktop/identity-move.cjs の PRESERVED_ENTRIES）が「中途半端」と見なさない */
 const BRIDGE_ENTRIES = Object.freeze([WORK_DIR, LEGACY_DIR]);
+/** 取った zip と展開した .app の置き場（bridge/ の中。毎回作り直す）。印は bridge/ の直下に置くので、作り直しで消えない */
+const STAGE_DIR = 'stage';
+/**
+ * 印は <appData>/Pleiad/bridge/ の下に置く。<appData>/Pleiad の直下に置くと、N+1 の初回起動で identity-move が
+ * 「中途半端なフォルダー」と見なし、Pleiad.stray-<時刻> へ退避してしまう（PRESERVED_ENTRIES は legacy-app・bridge だけ）
+ */
 const MARKER_FILE = 'bridge-failed.json';
+/** 管理者権限が要る入れ先で、DMG の案内を出した版を覚える印。同じ版では 1 回だけ出す */
+const ADMIN_GUIDANCE_FILE = 'bridge-admin-guidance.json';
 /** 入れ替え中の記録（対象の path）。旧い版の置き場の中に置く（置き場ごと identity-move が保つ）。起動時の復元はこの記録があるときだけ働く */
 const SWAP_RECORD_FILE = '.swap-in-progress.json';
 /** 旧い版の置き場の中の名前。入れ先の名前がどうであれ、これに固定する */
@@ -67,7 +74,6 @@ function bridgeConfig(pkg) {
   return {
     bundleId: typeof raw.bundleId === 'string' && ID_PATTERN.test(raw.bundleId) ? raw.bundleId : DEFAULT_BUNDLE_ID,
     teamId: typeof raw.teamId === 'string' && TEAM_PATTERN.test(raw.teamId) ? raw.teamId : DEFAULT_TEAM_ID,
-    elevate: ELEVATE_MODES.includes(raw.elevate) ? raw.elevate : 'osascript',
   };
 }
 
@@ -170,6 +176,62 @@ function releasesPage({ fs = nodeFs, feedFile }) {
     if (config?.provider !== 'github' || !part.test(config.owner ?? '') || !part.test(config.repo ?? '')) return null;
     return `https://github.com/${config.owner}/${config.repo}/releases/latest`;
   } catch { return null; }
+}
+
+/**
+ * 入れ替えに管理者権限が要る形か。入れ先のフォルダー・app 本体が書けない、または中に今の利用者の持ち物でない項目があるとき。
+ * 読めない所があれば安全側（要る）に倒す。symlink の先は辿らない（symlink 自体の持ち主だけを見る）。
+ * deep: false は軽い確かめ（入れ先のフォルダー・app 本体が書けるか、app 本体の持ち主だけ。30 分ごとの確認で使う）。
+ * 中の全項目（7,000 件超の lstat）を見るのは deep: true だけで、落とす前に版ごとに 1 回
+ */
+function targetNeedsAdmin({ fs = nodeFs, target, uid, deep = true }) {
+  const writable = (file) => { try { fs.accessSync(file, fs.constants.W_OK); return true; } catch { return false; } };
+  const parent = nodePath.dirname(target);
+  if (!writable(parent)) return true;
+  if (!fs.existsSync(target)) return false;
+  if (!writable(target)) return true;
+  if (typeof uid !== 'number' || uid < 0) return true;
+  if (!deep) {
+    try { return fs.lstatSync(target).uid !== uid; } catch { return true; }
+  }
+  const stack = [target];
+  while (stack.length) {
+    const current = stack.pop();
+    let stat;
+    try { stat = fs.lstatSync(current); } catch { return true; }
+    if (typeof stat.uid === 'number' && stat.uid !== uid) return true;
+    if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+    let entries;
+    try { entries = fs.readdirSync(current); } catch { return true; }
+    for (const entry of entries) stack.push(nodePath.join(current, entry));
+  }
+  return false;
+}
+
+function readGuidanceFile({ fs, file, version }) {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return value?.version === version ? { version, at: String(value?.at ?? '') } : null;
+  } catch { return null; }
+}
+
+function writeAdminGuidance({ fs = nodeFs, file, version, at = new Date().toISOString() }) {
+  fs.mkdirSync(nodePath.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, `${JSON.stringify({ version, at })}\n`, { mode: 0o600 });
+}
+
+/**
+ * DMG の案内を出した版。無い・壊れている・別の版なら null。
+ * legacyFile は印を <appData>/Pleiad の直下に置いていた版の場所。あれば読んで新しい場所へ写し、古い方は消す
+ */
+function readAdminGuidance({ fs = nodeFs, file, legacyFile, version }) {
+  const current = readGuidanceFile({ fs, file, version });
+  if (!legacyFile || !fs.existsSync(legacyFile)) return current;
+  const old = readGuidanceFile({ fs, file: legacyFile, version });
+  try { fs.rmSync(legacyFile, { force: true }); } catch { /* 次の確認でもう一度 */ }
+  if (current || !old) return current;
+  try { writeAdminGuidance({ fs, file, version, at: old.at }); } catch { /* 写せなくても、この版では案内済みとして扱う */ }
+  return old;
 }
 
 /** zip を取って、大きさと sha512（base64）を確かめる。違えば捨てて投げる */
@@ -278,11 +340,20 @@ async function recoverLegacyApp({ fs = nodeFs, run = runProcess, legacyDir, allo
   return 'recovered';
 }
 
-/** 入れ替えのスクリプトが失敗したときに書く印を、読んで消す。無ければ null */
-function takeFailureMarker({ fs = nodeFs, file }) {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
-  try { fs.rmSync(file, { force: true }); } catch { /* 消せなくても案内は出す */ }
+/**
+ * 入れ替えのスクリプトが失敗したときに書く印を、読んで消す。無ければ null。
+ * legacyFile は印を <appData>/Pleiad の直下に置いていた版の場所（あれば、新しい場所の印が無いときの代わりに読み、消す）
+ */
+function takeFailureMarker({ fs = nodeFs, file, legacyFile }) {
+  let text = null;
+  for (const candidate of [file, legacyFile]) {
+    if (!candidate) continue;
+    let read;
+    try { read = fs.readFileSync(candidate, 'utf8'); } catch { continue; }
+    try { fs.rmSync(candidate, { force: true }); } catch { /* 消せなくても案内は出す */ }
+    text ??= read;
+  }
+  if (text === null) return null;
   try {
     const value = JSON.parse(text);
     return { at: String(value?.at ?? ''), step: String(value?.step ?? ''), version: String(value?.version ?? '') };
@@ -301,21 +372,57 @@ function takeFailureMarker({ fs = nodeFs, file }) {
 function createMacBridge({
   pkg, version, appPath, supportDir, feedFile, platform = process.platform, arch = process.arch, pid = process.pid,
   fs = nodeFs, run = runProcess, fetchFn = globalThis.fetch, spawn = spawnDetached, log = () => {},
-  user = nodeOs.userInfo().username, group = 'staff', home = nodeOs.homedir(), readBody = () => nodeFs.readFileSync(nodePath.join(__dirname, SWAP_SCRIPT), 'utf8'),
+  user = nodeOs.userInfo().username, uid = typeof process.getuid === 'function' ? process.getuid() : 0,
+  home = nodeOs.homedir(), readBody = () => nodeFs.readFileSync(nodePath.join(__dirname, SWAP_SCRIPT), 'utf8'), onAdminGuidance = () => {},
 }) {
   const config = bridgeConfig(pkg);
   const own = appPath ? readAppInfo({ fs, appPath }) : { bundleId: null };
-  const workDir = nodePath.join(supportDir, WORK_DIR);
+  const bridgeDir = nodePath.join(supportDir, WORK_DIR);
+  const workDir = nodePath.join(bridgeDir, STAGE_DIR);
   const legacyDir = nodePath.join(supportDir, LEGACY_DIR);
-  const markerFile = nodePath.join(supportDir, MARKER_FILE);
+  const markerFile = nodePath.join(bridgeDir, MARKER_FILE);
+  const guidanceFile = nodePath.join(bridgeDir, ADMIN_GUIDANCE_FILE);
+  // 印を <appData>/Pleiad の直下に置いていた版の場所（読んだら消す）
+  const legacyMarkerFile = nodePath.join(supportDir, MARKER_FILE);
+  const legacyGuidanceFile = nodePath.join(supportDir, ADMIN_GUIDANCE_FILE);
   const recordFile = nodePath.join(legacyDir, SWAP_RECORD_FILE);
   const allowedTargets = [INSTALL_PATH, homeInstallPath(home)];
   // 入ってよいのは、決まった 2 か所の Pleiad.app で動いているときだけ。DMG の上・App Translocation・名前を変えた app・別の場所の app は入らない
   // （復元と入れ替えが別の場所を指さないため）。すでに新しい id の版なら、橋は要らない
   const enabled = platform === 'darwin' && Boolean(appPath) && allowedTargets.includes(appPath) && Boolean(own.bundleId) && own.bundleId !== config.bundleId;
+  const guided = new Set();
   const bridge = {
-    enabled, config, workDir, legacyDir, markerFile, selfBundleId: own.bundleId, staged: null,
+    enabled, config, workDir, bridgeDir, legacyDir, markerFile, guidanceFile, selfBundleId: own.bundleId, staged: null, blocked: null,
     guidanceUrl: () => releasesPage({ fs, feedFile: feedFile ?? '' }),
+  };
+  const adminError = (version = '') => Object.assign(stepError('admin', 'administrator privileges would be required'), { bridgeStep: 'admin', guidanceUrl: bridge.guidanceUrl(), version });
+  // 全件の走査（7,000 件超の lstat）の結果。版ごとに 1 回だけ（この起動の間）。確認・入れ替えの直前は軽い確かめだけにする
+  const scanned = new Map();
+  const needsAdmin = (version, { deep }) => {
+    if (scanned.get(version) === true) return true;
+    if (targetNeedsAdmin({ fs, target: appPath, uid, deep: false })) return true;
+    if (!deep) return false;
+    if (!scanned.has(version)) scanned.set(version, targetNeedsAdmin({ fs, target: appPath, uid, deep: true }));
+    return scanned.get(version);
+  };
+  /**
+   * 管理者権限が要る入れ先なら、その版の申し出を止める。初回だけ DMG の案内を出し、同じ版では繰り返さない。
+   * deep: 中の全項目まで見る（落とす前の 1 回。結果は版ごとに持つ）。false は軽い確かめ（確認・入れ替えの直前）
+   */
+  const blockAdmin = (offer, { deep = false } = {}) => {
+    if (!enabled || !needsAdmin(offer.version, { deep })) { bridge.blocked = null; return null; }
+    const url = bridge.guidanceUrl();
+    const blocked = { blocked: true, reason: 'admin', version: offer.version, guidanceUrl: url, guided: false };
+    bridge.blocked = blocked;
+    const already = guided.has(offer.version) || Boolean(readAdminGuidance({ fs, file: guidanceFile, legacyFile: legacyGuidanceFile, version: offer.version }));
+    if (already) return blocked;
+    guided.add(offer.version);
+    try { writeAdminGuidance({ fs, file: guidanceFile, version: offer.version }); } catch (error) { log(`bridge admin guidance marker: ${error?.message ?? error}`); }
+    blocked.guided = true;
+    try { onAdminGuidance({ version: offer.version, url }); } catch (error) { log(`bridge admin guidance: ${error?.message ?? error}`); }
+    return blocked;
+  };
+  Object.assign(bridge, {
     /** 配布先の pleiad-mac.yml を見て、橋に入るなら offer を返す。取れない・無い・読めないは null（今までどおりの確認に進む） */
     async check(prepared, { allowPrerelease = false, alpha = false } = {}) {
       if (!enabled || typeof prepared?.bridgeFeed !== 'function') return null;
@@ -323,11 +430,16 @@ function createMacBridge({
         const found = await prepared.bridgeFeed(allowPrerelease, { alpha });
         if (!found) return null;
         const feed = parseBridgeFeed(found.text, { arch, baseUrl: found.baseUrl });
-        return offerFor({ feed, selfBundleId: own.bundleId, config, currentVersion: version });
+        const offer = offerFor({ feed, selfBundleId: own.bundleId, config, currentVersion: version });
+        if (!offer) return null;
+        // 管理者が要る形なら、橋が N+1 を見つけたまま止める（blocked を返す。electron-updater には確認させない）。軽い確かめだけ
+        return blockAdmin(offer) ?? offer;
       } catch (error) { log(`bridge feed: ${error?.message ?? error}`); return null; }
     },
     /** 取って・確かめて、入れ替える元を用意する。失敗は bridgeStep・guidanceUrl を付けて投げる（旧い版は何も変わらない） */
     async download(offer, onProgress) {
+      // 落とす前に、中の全項目まで見る（版ごとに 1 回）。要るなら zip を落とさず、同じ案内を 1 回出す
+      if (blockAdmin(offer, { deep: true })) throw adminError(offer.version);
       if (bridge.staged?.version === offer.version && fs.existsSync(bridge.staged.appPath)) { onProgress?.(PROGRESS_STEPS); return bridge.staged; }
       bridge.staged = null;
       try {
@@ -345,7 +457,12 @@ function createMacBridge({
       if (!enabled || !allowedTargets.includes(appPath)) throw new Error('bridge is not available here');
       if (!staged || !fs.existsSync(staged.appPath)) throw new Error('no staged update');
       if (!semver().valid(staged.version)) throw new Error('invalid staged version');
-      // 取ってから時間がたち、利用者が書き換えられる場所にある。起こす直前にもう一度確かめる（管理者の段でも写しを確かめ直す）
+      if (blockAdmin(staged)) {
+        bridge.staged = null;
+        try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* 次の取得で消す */ }
+        throw adminError(staged.version);
+      }
+      // 取ってから時間がたち、利用者が書き換えられる場所にある。起こす直前にもう一度確かめる（写しの段でも確かめ直す）
       try {
         await verifyApp({ run, appPath: staged.appPath, config });
         const info = readAppInfo({ fs, appPath: staged.appPath });
@@ -355,7 +472,7 @@ function createMacBridge({
         try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* 次の取得で消す */ }
         throw Object.assign(error instanceof Error ? error : new Error(String(error)), { bridgeStep: error?.step ?? 'verify', guidanceUrl: bridge.guidanceUrl() });
       }
-      // スクリプトは path ではなく本文で渡す（管理者権限で走る段が、利用者の書き換えられるファイルを走らせないため）
+      // スクリプトは path ではなく本文で渡す（切り離した段が、利用者の書き換えられるファイルを走らせないため）
       const body = readBody();
       fs.mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
       // 作業場所の名前はここで決めて記録に書く（途中で SIGKILL・停電になっても、起動時の復元が旧い版（<作業場所>/old.app）を探せる）。
@@ -363,7 +480,7 @@ function createMacBridge({
       const work = nodePath.join(nodePath.dirname(appPath), `${SWAP_WORK_PREFIX}${crypto.randomBytes(6).toString('hex')}`);
       fs.writeFileSync(recordFile, `${JSON.stringify({ target: appPath, work, at: new Date().toISOString() })}\n`, { mode: 0o600 });
       fs.rmSync(markerFile, { force: true });
-      const args = ['-c', body, 'sh', 'main', String(pid), staged.appPath, appPath, legacyDir, markerFile, recordFile, user, group, config.elevate, staged.version, requirementString(config), work];
+      const args = ['-c', body, 'sh', 'main', String(pid), staged.appPath, appPath, legacyDir, markerFile, recordFile, user, staged.version, requirementString(config), work];
       const child = spawn('/bin/sh', args, { env: { ...process.env, PLEIAD_BRIDGE_BODY: body } });
       child.once?.('error', error => log(`bridge swap spawn: ${error?.message ?? error}`));
       return child;
@@ -371,13 +488,13 @@ function createMacBridge({
     /** 起動時: 入れ替え中の記録があり、旧い版だけが残っていれば、記録の入れ先へ戻す */
     recover: () => recoverLegacyApp({ fs, run, legacyDir, allowedTargets }),
     /** 起動時: 前回の入れ替えが失敗した印（読んで消す） */
-    takeFailure: () => takeFailureMarker({ fs, file: markerFile }),
-  };
+    takeFailure: () => takeFailureMarker({ fs, file: markerFile, legacyFile: legacyMarkerFile }),
+  });
   return bridge;
 }
 
 module.exports = {
-  FEED_NAME, DEFAULT_BUNDLE_ID, DEFAULT_TEAM_ID, BRIDGE_ENTRIES, MARKER_FILE, INSTALL_PATH, SWAP_RECORD_FILE, SWAP_WORK_PREFIX, LEGACY_APP_NAME, LEGACY_DIR, SWAP_SCRIPT,
+  FEED_NAME, DEFAULT_BUNDLE_ID, DEFAULT_TEAM_ID, BRIDGE_ENTRIES, MARKER_FILE, ADMIN_GUIDANCE_FILE, INSTALL_PATH, SWAP_RECORD_FILE, SWAP_WORK_PREFIX, LEGACY_APP_NAME, LEGACY_DIR, SWAP_SCRIPT,
   homeInstallPath, bridgeConfig, parseBridgeFeed, offerFor, requirementString, verifyCommands, readAppInfo, appPathOf, isNewIdApp, legacyExecutable, releasesPage,
-  downloadVerified, stageUpdate, recoverLegacyApp, takeFailureMarker, createMacBridge,
+  targetNeedsAdmin, readAdminGuidance, writeAdminGuidance, downloadVerified, stageUpdate, recoverLegacyApp, takeFailureMarker, createMacBridge,
 };

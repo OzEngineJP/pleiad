@@ -7,6 +7,7 @@
 //     list(): Bot[]・get(id): Bot|null・byName(name): Bot|null（名前は nameKey で比べる）
 //     put(bot): Promise<Bot>               … 追加か置き換え（id で）
 //     update(id, fn): Promise<Bot>         … fn(現在の bot の写し) が返した bot で置き換える。直列化の中で読み直すので、競合しない
+//     seedMemory(memory): Promise<number>  … 記憶の自動整理の設定（memory）を持たずに読んだ bot へ、全体の設定の写しを入れる（1 回だけ）。入れた数を返す
 //     remove(id): Promise<Bot|null>
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -68,6 +69,22 @@ export function normalizePulse(raw) {
   return { on: p.on !== false, everyMin: Math.min(PULSE_MAX_MINUTES, Math.max(PULSE_MIN_MINUTES, every)), backend: str(p.backend), model: str(p.model), channelId: str(p.channelId) };
 }
 
+/** 記憶の自動整理の既定の時刻 */
+export const MEMORY_LEARN_DEFAULT_AT = '02:00';
+const TIME_RX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * 記憶の自動整理の設定を整える（bot ごと。以前は全体の設定だった memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend）。
+ * autoLearn・paused は true のときだけ（既定は止めたまま）。at は HH:MM（読めなければ既定）、backend は整理に使うエージェント（'' = 会話の既定）。
+ * since は autoLearn を入れた時刻（ms。入れ直すたびに替わる世代の目印。夜の整理の世代は学習全体で 1 つ（動いている bot の since の最大）で、
+ * 読む発言の範囲は直近の一定期間。since より前に静かになったスレッドは追いかけない判定にだけ使う）
+ */
+export function normalizeBotMemory(raw) {
+  const m = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return { autoLearn: m.autoLearn === true, paused: m.paused === true, at: TIME_RX.test(m.at ?? '') ? m.at : MEMORY_LEARN_DEFAULT_AT,
+    backend: str(m.backend), since: Number.isFinite(m.since) && m.since > 0 ? m.since : 0 };
+}
+
 /** フォルダーの並び（先頭が既定の作業場所）。パスの重複（区切り・末尾の / ・Windows の大小）は先のものを残す */
 export function normalizeFolders(list) {
   const seen = new Set(), out = [];
@@ -106,6 +123,8 @@ export function normalizeBot(raw, now = Date.now()) {
     folders: normalizeFolders(raw.folders),
     sendToOthers: raw.sendToOthers !== false,
     pulse: normalizePulse(raw.pulse),
+    // 記憶の自動整理（古い版が bots.json を書き直すと消える。そのときは止めたまま）
+    memory: normalizeBotMemory(raw.memory),
     dmChannelId: str(raw.dmChannelId), dmSessionId: typeof raw.dmSessionId === 'string' && raw.dmSessionId ? raw.dmSessionId : null,
     createdAt: num(raw.createdAt, now), updatedAt: num(raw.updatedAt, num(raw.createdAt, now)),
     // 組み込みの bot（チャンネルのスレッドの「bot なし」。人格・記憶・心拍を持たず、名前で呼べない）
@@ -119,6 +138,8 @@ export function createBotStore({ file } = {}) {
   let bots = [];
   let loaded = false;           // load() が一度成功したか。まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
   let broken = null;            // 読めなかった理由（BotStoreError）。立っている間は書かない
+  let unseeded = new Set();     // 読んだとき memory（記憶の自動整理の設定）を持たなかった bot の id
+  const seededMarker = path.join(path.dirname(file), 'bots.memory-seeded');   // 全体の設定を bot へ写し終えた印（bots.json の外。旧版が bots.json を書き直しても残る）
   let queue = Promise.resolve();
   const serial = (fn) => { const task = queue.catch(() => {}).then(fn); queue = task; return task; };
   const copy = (b) => structuredClone(b);
@@ -158,6 +179,8 @@ export function createBotStore({ file } = {}) {
     broken = null;
     loaded = true;
     bots = data.bots.map((b) => normalizeBot(b)).filter(Boolean);
+    // 記憶の自動整理の設定を持たない行（前の版が書いた行・前の版が書き直して消えた行）。seedMemory が全体の設定から写す
+    unseeded = new Set(data.bots.filter((b) => b && typeof b === 'object' && typeof b.id === 'string' && !(b.memory && typeof b.memory === 'object')).map((b) => b.id));
     // 色を持たない前の版の bot には、作った順の色を付ける。メモリで埋めるだけでここでは書かないが、
     // 次の保存でそのまま残るので、消した bot の分で既存の bot の色がずれない
     const byCreation = [...bots].filter((b) => !b.plain).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
@@ -199,6 +222,32 @@ export function createBotStore({ file } = {}) {
         bots = bots.map((x, j) => (j === i ? next : x));
         try { await save(); } catch (e) { bots = before; throw e; }
         return copy(next);
+      });
+    },
+    /**
+     * 記憶の自動整理の設定を持たない bot（読んだとき memory が無かった行）へ、全体の設定の写しを 1 回だけ入れる。
+     * 「写した」印は bots.json の外（隣の bots.memory-seeded）に持つ。前の版が bots.json を書き直して memory を消しても、
+     * 新しい版へ戻ったとき、まだ残っている古い全体の設定を再び写さない（止めた bot が ON に戻らない）。印があるときに memory の無い行は、止めたまま入れる。
+     * memory が null（全体の設定を読めなかった）なら何もしない（印も付けず、次の起動でやり直す）。返りは入れた bot の数
+     */
+    seedMemory(memory) {
+      return serial(async () => {
+        await ready();
+        if (!memory) return 0;
+        const marked = await fs.access(seededMarker).then(() => true, () => false);
+        const targets = bots.filter((x) => unseeded.has(x.id) && !x.plain);
+        unseeded = new Set();
+        if (targets.length) {
+          const seeded = normalizeBotMemory(marked ? { ...memory, autoLearn: false, paused: false, since: 0 } : memory);
+          const before = bots;
+          bots = bots.map((x) => (targets.includes(x) ? { ...x, memory: seeded } : x));
+          try { await save(); } catch (e) { bots = before; unseeded = new Set(targets.map((x) => x.id)); throw e; }
+        }
+        if (!marked) {
+          await fs.mkdir(path.dirname(file), { recursive: true });
+          await writeAtomic(seededMarker, `${JSON.stringify({ at: Date.now() })}\n`);
+        }
+        return marked ? 0 : targets.length;
       });
     },
     remove(id) {

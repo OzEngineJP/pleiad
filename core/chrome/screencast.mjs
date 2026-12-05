@@ -387,9 +387,23 @@ export function createChromeScreencast({ host, relay, log = () => {} } = {}) {
     return { pinnedWindowId: pinWindowOf(sessionId, watch), pinnedTabId: watch.pin?.tabId ?? null, state: stateOf(sessionId, watch) };
   }
 
+  /**
+   * 依頼カード（Chrome の操作待ち）のために固定したタブを、決着（戻した・断った・中断）で外す。
+   * 固定がそのタブのままのときだけ外す（人が別のタブを選んでいれば、その選びを残す）。自動の固定（ポップアップを追う分）には触らない
+   */
+  async function releasePin(sessionId, tabId) {
+    const watch = watches.get(sessionId);
+    if (!watch || !tabId || !watch.pin || watch.pin.auto || watch.pin.tabId !== tabId) return false;
+    setPin(sessionId, watch, null);
+    await follow(sessionId, watch);
+    pushState(sessionId, watch);
+    return true;
+  }
+
   const on = kind => fn => { listeners[kind].add(fn); return () => listeners[kind].delete(fn); };
   return {
     ready: true,
+    releasePin,
     async request(action, sessionId, args = {}) {
       switch (action) {
         case 'start': return start(sessionId, args.options ?? {});

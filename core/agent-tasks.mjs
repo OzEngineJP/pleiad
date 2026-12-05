@@ -773,7 +773,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
             queueLimitSwitch(r.taskId, loggedOut ? { ...next.routing.target, reason: 'auth' } : next.routing.target);
             continuing = loggedOut ? 'auth' : true;
             const rejections = result.rejections ?? [];
-            result = await execute(structuredClone(r), prompt || r.task, controller.signal, { ...input, continuing });
+            // 上限で裏の作業を止めて閉じた回は、続きの文にそれを添える（次の回へは持ち越さない）
+            const backgroundStopped = limited && result.backgroundStopped === true;
+            result = await execute(structuredClone(r), prompt || r.task, controller.signal, { ...input, continuing, ...(backgroundStopped ? { backgroundStopped } : {}) });
             result = { ...result, rejections: [...rejections, ...(result?.rejections ?? [])] };
             continue;
           }
