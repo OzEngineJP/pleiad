@@ -528,6 +528,13 @@ async function httpTests(t, pcDir) {
     !Object.hasOwn(asked[0][1], 'place') && (await call(both, 'listPages', {})).body.from === 'plus');
   t.ok('この PC のページにコメントの口は無い（404）',
     (await call(both, 'listComments', { place: 'pc', pageId: created.body.id })).status === 404);
+  const named = await call(both, 'workspaces', { place: 'pc' });
+  const personal = named.body.items?.[0];
+  t.ok('place: pc の workspaces は、この PC のユーザー名の個人のワークスペース 1 つを返す（place を省くと従来どおり空）',
+    named.status === 200 && named.body.current === 'personal' && named.body.items.length === 1 &&
+    personal.id === 'personal' && personal.group === 'personal' && personal.writable === true &&
+    personal.name === os.userInfo().username + "'s workspace" &&
+    (await call(makeWorkspaceDataHttp(pcDir, { authorize: () => true }), 'workspaces', {})).body.items.length === 0);
   const plusOnlyHost = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend });
   t.ok('ページを置かないホストの place: pc は 404、知らない place は 400',
     (await call(plusOnlyHost, 'listPages', { place: 'pc' })).status === 404 &&

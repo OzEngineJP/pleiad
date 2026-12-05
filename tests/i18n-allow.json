@@ -11,6 +11,8 @@
     "ui:settings.plus.billing.android",
     "ui:settings.plus.billing.ios",
     "ui:context.workspaceRow.mcp",
+    "ui:workspacePages.places.plus",
+    "ui:workspacePages.places.guideTitle",
     "ui:composer.account.connectors.why.settings",
     "tabs:address.locations.html",
     "pages:new.git",

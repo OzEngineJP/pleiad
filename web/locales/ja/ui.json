@@ -5752,6 +5752,27 @@
       "readOnly": "この組織は削除予定のため、読み取り専用です。変更は保存できません",
       "scheduledNote": "この組織は{{date}}に削除される予定のため、読み取り専用です"
     },
+    "places": {
+      "pc": "この PC",
+      "plus": "Plus",
+      "pcHint": "この PC の中だけに保存します",
+      "plusHint": "ほかの端末と同期・共有できます",
+      "choiceTitle": "新しいページの保存先",
+      "shared": "共有されたワークスペース",
+      "unavailable": "Plus に届きません",
+      "plusUnreachableReason": "いまは Plus に届かないため選べません",
+      "addTo": "{{place}}に新規ページを追加",
+      "guideLink": "Plus でできること",
+      "guideTitle": "Pleiad Plus",
+      "guide": {
+        "sync": "ほかの端末と同期",
+        "syncHint": "スマホやブラウザーからも開けます",
+        "share": "共有と公開",
+        "shareHint": "人を招いて一緒に編集し、ウェブに公開できます",
+        "team": "チームのワークスペース",
+        "teamHint": "チームでページ・bot・チャットを使えます"
+      }
+    },
     "editor": {
       "file": "ファイル",
       "loadingAttachment": "添付を読み込み中…",

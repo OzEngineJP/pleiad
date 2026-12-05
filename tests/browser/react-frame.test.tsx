@@ -50,6 +50,15 @@ test('the rail shows Pages only while signed in to Pleiad Plus', () => {
   expect(names()).toEqual(['chats', 'channels', 'settings']);
 });
 
+test('a Pages area that does not need Plus stays in the rail signed out, once this screen can reach the pages', () => {
+  const pages = { id: 'pages', label: 'Pages', icon: null, requiresPlus: false };
+  const { update } = renderFrame({ areas: [pages], pagesReady: false });
+  const names = () => within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.getAttribute('data-area'));
+  expect(names()).toEqual(['chats', 'channels', 'settings']);
+  update({ pagesReady: true });
+  expect(names()).toEqual(['chats', 'channels', 'pages', 'settings']);
+});
+
 test('the rail keeps Pages on every screen the person moves to while signed in', () => {
   const { update } = renderFrame({ plus: signedIn, route: { area: 'pages', path: [] } });
   const names = () => within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.getAttribute('data-area'));
