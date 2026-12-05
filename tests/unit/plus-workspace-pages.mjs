@@ -673,6 +673,18 @@ export default async function (t) {
     t.ok('リンクの作り直しは POST .../sharing/publications/{id}/reissue へ届き、Plus の答え（url）をそのまま返す',
       reissued.status === 200 && reissued.body.url === 'https://example.invalid/p/reissued' && reissueSent.method === 'POST'
       && reissueSent.tail === 'sharing/publications/' + publicationId + '/reissue');
+    // Plus が共有を断る理由は message にだけ入る（code は conflict/forbidden のまま）。画面が理由を出せるよう、中継は message を残す
+    const refusals = [['inherit', 409, 'conflict', 'share_lockout'], ['reissue', 409, 'conflict', 'publication_expired'], ['reissue', 403, 'forbidden', 'publication_scope']];
+    for (const [action, status, code, message] of refusals) {
+      fake.state.sharing.fail = { status, code, message };
+      const refused = await call('pageSharing', { pageId: id, action, id: publicationId, body: action === 'inherit' ? { restricted: true } : {} });
+      t.ok(`共有の操作（${action}）を Plus が ${status} ${message} で断ると、理由（message: ${message}）を画面へそのまま返す`,
+        refused.status === status && refused.body.code === (status === 409 ? 'CONFLICT' : 'FORBIDDEN') && refused.body.message === message);
+    }
+    fake.state.sharing.fail = { status: 409, code: 'conflict', message: 'something_else' };
+    const otherConflict = await call('pageSharing', { pageId: id, action: 'candidates', body: { q: 'a' } });
+    t.ok('共有の理由でない 409 は、今までどおり message を理由として運ばない（ほかの画面の戻り値を変えない）',
+      otherConflict.status === 409 && otherConflict.body.code === 'CONFLICT' && otherConflict.body.message === 'conflict');
     const badShare = await call('pageSharing', { pageId: 'x', action: 'candidates', body: { q: 'a' } });
     const badAction = await call('pageSharing', { pageId: id, action: 'nothing' });
     t.ok('ページの id が UUID でない・知らない操作は Plus へ送らず 400 INVALID', badShare.body.code === 'INVALID' && badAction.body.code === 'INVALID');

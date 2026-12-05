@@ -24,6 +24,8 @@ export type PagesAreaOptions = EditorOptions & {
   subscribeSync?: (pageId: string, onState: (state: SyncState) => void) => (() => void) | void;
   /** The short notice at the bottom of the app (the "元に戻す" after a page is deleted). Without it the page is still deleted, only the notice is skipped. */
   notify?: Notice;
+  /** Opens the workspace's sharing policy (settings). The sharing dialog offers it to an admin when the policy forbids something; the dialog never changes the policy itself. */
+  openPolicy?: (tenantId?: string) => void;
 };
 const noScope = () => undefined;
 const noSubscription = () => () => {};
@@ -52,7 +54,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
     : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
   const onShare = sharing && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;
-  const dialog = share && onShare && <ShareDialog page={doc} client={store.client} onClose={() => setShare(false)} />;
+  const dialog = share && onShare && <ShareDialog page={doc} client={store.client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {
     return <><Database onShare={onShare} client={store.client} databaseId={id} viewId={routeBlock}
@@ -125,7 +127,7 @@ export function createPagesArea(options: PagesAreaOptions): {
     return <><PageTree key={version}
       onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { navigate(next); closeList(); }}
       onDelete={remove(store, navigate, structure)} />
-      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={store.client} onClose={() => setShare(undefined)} />}</>;
+      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={store.client} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
   }
   function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
     const { store, version } = usePages();

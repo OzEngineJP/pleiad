@@ -33,7 +33,7 @@ export function sender(client: WorkspaceClient, pageId: string): Sender {
 /** What the person is told when Plus refuses or cannot answer. The server decides; this only names why. */
 export function failure(error: unknown) {
   const { status, code, message } = error as { status?: number; code?: string; message?: string };
-  // Plus names the reason in `code`; the desktop relay may carry it in the message instead
+  // Plus puts the reason in `message` (its `code` stays conflict/forbidden); the browser and the desktop relay both carry it through
   const reason = (name: string) => code === name || message === name;
   if (reason('share_lockout')) return 'lockout';
   if (reason('publication_expired')) return 'publicationExpired';

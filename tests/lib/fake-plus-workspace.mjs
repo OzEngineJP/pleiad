@@ -508,6 +508,12 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       state.operations.push({ operation: 'page-sharing', method, tail: tail ?? policy, query: url.search, body, tenant, workspace, pageId,
         authorization: req.headers.authorization, ...via(req) });
       const { sharing } = state;
+      // state.sharing.fail = { status, code, message }: 次の 1 回だけ、Plus が理由（message）つきで断る
+      if (sharing.fail) {
+        const { status, code, message } = sharing.fail;
+        sharing.fail = null;
+        return send(res, status, { error: { code, message } });
+      }
       if (policy) return send(res, 200, sharing.policy);
       if (tail === 'sharing/candidates') return send(res, 200, { people: sharing.people, roles: sharing.roles, invite: null });
       if (/^sharing\/publications\/[^/]+\/reissue$/.test(tail)) {

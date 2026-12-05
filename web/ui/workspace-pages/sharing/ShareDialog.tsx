@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Button, Switch } from '../../components/Controls';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button } from '../../components/Controls';
 import { Dialog, DialogClose } from '../../components/Dialog';
 import type { Database } from '../database/model';
 import { pageName, type Page } from '../model';
@@ -7,7 +7,7 @@ import type { WorkspaceClient } from '../workspace-client';
 import { CopyButton } from './CopyButton';
 import { People } from './People';
 import { Publishing } from './Publishing';
-import { failure, label, levelName, sender, type Grants, type Invitation, type Policy, type Settings } from './api';
+import { failure, label, levelName, sender, type Grants, type Invitation, type Settings } from './api';
 
 /** The address of the page in the window it is open in (a web address only: the desktop window has none to give). */
 function pageLink() {
@@ -30,31 +30,22 @@ function Viewer({ page }: { page: Page }) {
   </section>;
 }
 
-/** The sharing policy of the workspace, changed by an owner or an admin (Plus refuses anyone else). */
-function PolicyPanel({ policy, busy, change }: { policy: Policy; busy: boolean; change: (next: Policy) => void }) {
-  return <section className="wp-sharing-part" aria-labelledby="wp-sharing-policy">
-    <h3 id="wp-sharing-policy">{label('policy')}</h3>
-    <ul className="wp-sharing-list">
-      {(['webPublishing', 'guestInvites'] as const).map(name => <li className="wp-sharing-row" key={name}>
-        <div className="wp-sharing-who"><span className="wp-sharing-name">{label(name)}</span></div>
-        <Switch checked={policy[name]} aria-label={label(name)} disabled={busy} onClick={() => change({ ...policy, [name]: !policy[name] })} />
-      </li>)}
-    </ul>
-  </section>;
-}
-
-export function ShareDialog({ page, client, onClose }: { page: Page; client: WorkspaceClient; onClose: () => void }) {
+export function ShareDialog({ page, client, openPolicy, onClose }: {
+  page: Page; client: WorkspaceClient; onClose: () => void;
+  /** Goes to the workspace's sharing policy in the settings. The policy applies to the whole workspace, so it is never changed from inside this dialog. */
+  openPolicy?: (tenantId?: string) => void;
+}) {
   // Whoever can only read, comment or edit sees their own place; the people and the link are for those with full access. Plus decides it again on every request.
   const manage = (page.access ?? 0) >= 4 || page.viewer?.access === 'share';
   const [settings, setSettings] = useState<Settings>();
   const [grants, setGrants] = useState<Grants>();
   const [views, setViews] = useState<Database['views']>([]);
-  const [policy, setPolicy] = useState<Policy>();
-  const [policyOpen, setPolicyOpen] = useState(false);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [invitation, setInvitation] = useState<Invitation>();
   const [busy, setBusy] = useState(manage);
   const [error, setError] = useState('');
+  // Esc first takes back what is half done in the dialog (typed text, a picked person); only then does it close
+  const takeBack = useRef<() => boolean>(() => false);
   const send = sender(client, page.id);
   const workspace = client.workspaces?.getState();
   const admin = Boolean(workspace?.items.some(item => item.id === workspace.current && ['owner', 'admin'].includes(item.role)));
@@ -77,11 +68,6 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
     const { signal } = abort;
     refresh(signal).catch(() => { if (!signal.aborted) setError('failed'); })
       .finally(() => { if (!signal.aborted) setBusy(false); });
-    if (admin) {
-      send<Policy>('policy', undefined, undefined, signal)
-        .then(result => { if (!signal.aborted) setPolicy(result); })
-        .catch(() => {});
-    }
     return () => abort.abort();
   }, [client, page.id, manage]);
 
@@ -98,13 +84,14 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
     }
   }
 
-  // Why something is switched off by the workspace's policy, and for an admin the way to change that policy
+  // Why something is switched off by the workspace's policy. An admin is shown the way to the policy; anyone else is told to ask one.
   const reason = (text: string): ReactNode => <p className="wp-sharing-note wp-sharing-reason">{text}
-    {admin && policy && <Button className="btn btn-quiet wp-sharing-policy" aria-expanded={policyOpen}
-      onClick={() => setPolicyOpen(open => !open)}>{label('openPolicy')}</Button>}</p>;
+    {admin
+      ? openPolicy && <Button className="btn btn-quiet wp-sharing-policy" onClick={() => { onClose(); openPolicy(workspace?.current); }}>{label('openPolicy')}</Button>
+      : <span>{label('askAdmin')}</span>}</p>;
   const link = pageLink();
 
-  return <Dialog label={label('title')} onClose={onClose} className="wp-sharing">
+  return <Dialog label={label('title')} onClose={onClose} escape={() => !takeBack.current()} className="wp-sharing">
     <header className="wp-sharing-head">
       <div><h2>{label('title')}</h2><p className="wp-sharing-sub">{pageName(page)}</p></div>
       <DialogClose onClose={onClose} />
@@ -113,11 +100,10 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
     {busy && !settings && <p className="wp-sharing-status" role="status">{label('loading')}</p>}
     {!manage ? <Viewer page={page} /> : settings && grants && <div className="wp-sharing-body" aria-busy={busy}>
       <People page={page} grants={grants} settings={settings} send={send} run={run} busy={busy} reason={reason}
-        invitation={invitation} onInvited={setInvitation} />
+        invitation={invitation} onInvited={setInvitation} takeBack={takeBack} />
       <Publishing page={page} settings={settings} views={views} send={send} run={run} busy={busy} reason={reason}
         urls={urls} onUrl={(id, url) => setUrls(current => ({ ...current, [id]: url }))} />
       {link && <div className="wp-sharing-actions"><CopyButton text={link} /></div>}
-      {admin && policy && policyOpen && <PolicyPanel policy={policy} busy={busy} change={next => void run(async () => setPolicy(await send<Policy>('setPolicy', next)))} />}
     </div>}
   </Dialog>;
 }

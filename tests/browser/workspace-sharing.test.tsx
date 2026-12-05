@@ -61,9 +61,9 @@ function plus(options: Options = {}) {
   return { client, sent, request };
 }
 
-async function open(options: Options = {}, shown: Page = page, onClose: () => void = noop) {
+async function open(options: Options = {}, shown: Page = page, onClose: () => void = noop, openPolicy?: (tenantId?: string) => void) {
   const fake = plus(options);
-  const view = render(<ShareDialog page={shown} client={fake.client} onClose={onClose} />);
+  const view = render(<ShareDialog page={shown} client={fake.client} openPolicy={openPolicy} onClose={onClose} />);
   if ((shown.access ?? 0) >= 4) await screen.findByRole('combobox', { hidden: true });
   return { ...fake, ...view };
 }
@@ -84,14 +84,83 @@ test('shows one list of people and roles with a search box, and no user ID field
   expect(screen.getByRole('button', { name: 'dialog.close', hidden: true })).toBeTruthy();
 });
 
-test('finds a person by what is typed, and gives them access by their ID (never typed by the person)', async () => {
+test('finds a person by what is typed, and adds them with the permission chosen first (the ID is never typed by the person)', async () => {
   const { sent } = await open();
   fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: 'hana' } });
   const found = await screen.findByRole('listbox', { hidden: true });
   expect(sent('candidates')[0].body).toEqual({ q: 'hana' });
-  fireEvent.click(within(found).getByRole('button', { name: /Hanako Sato/, hidden: true }));
+  fireEvent.click(within(found).getByRole('option', { name: /Hanako Sato/, hidden: true }));
+  // picking a candidate only starts a draft: nothing is sent until it is added
+  const draft = screen.getByRole('group', { name: label('draft'), hidden: true });
+  expect(within(draft).getByText('Hanako Sato')).toBeTruthy();
+  expect(screen.queryByRole('listbox', { hidden: true })).toBeNull();
+  expect(sent('grant')).toHaveLength(0);
+  fireEvent.click(within(draft).getByRole('button', { name: `${label('access')}: ${label('read')}`, hidden: true }));
+  choose(label('edit'));
+  expect(sent('grant')).toHaveLength(0);
+  fireEvent.click(within(draft).getByRole('button', { name: label('add'), hidden: true }));
   await waitFor(() => expect(sent('grant')).toHaveLength(1));
-  expect(sent('grant')[0].body).toEqual({ kind: 'uid', principal: 'u-9', access: 'read' });
+  expect(sent('grant')[0].body).toEqual({ kind: 'uid', principal: 'u-9', access: 'edit' });
+  expect(screen.queryByRole('group', { name: label('draft'), hidden: true })).toBeNull();
+});
+
+test('a role is also a draft until it is added, and the draft can be taken back', async () => {
+  const { sent } = await open();
+  fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: 'adm' } });
+  fireEvent.click(await screen.findByRole('option', { name: /Admin/, hidden: true }));
+  expect(sent('grant')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: label('discard'), hidden: true }));
+  expect(screen.queryByRole('group', { name: label('draft'), hidden: true })).toBeNull();
+  fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: 'admi' } });
+  fireEvent.click(await screen.findByRole('option', { name: /Admin/, hidden: true }));
+  fireEvent.click(within(screen.getByRole('group', { name: label('draft'), hidden: true })).getByRole('button', { name: label('add'), hidden: true }));
+  await waitFor(() => expect(sent('grant')).toHaveLength(1));
+  expect(sent('grant')[0].body).toEqual({ kind: 'role', principal: 'admin', access: 'read' });
+});
+
+test('the candidate list is a combobox with a listbox: arrow keys move the active option, Enter picks it, Esc takes back the text and then the draft', async () => {
+  const onClose = vi.fn();
+  const { sent } = await open({ candidates: { people: [{ uid: 'u-9', name: 'Hanako Sato' }, { uid: 'u-8', name: 'Hanae Ito' }], roles: [{ role: 'admin', name: 'Admin' }], invite: null } }, page, onClose);
+  const input = screen.getByRole('combobox', { hidden: true });
+  expect(input.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.change(input, { target: { value: 'ha' } });
+  const list = await screen.findByRole('listbox', { hidden: true });
+  const options = within(list).getAllByRole('option', { hidden: true });
+  expect(options.map(option => option.textContent)).toEqual(['Admin' + label('roleTag'), 'Hanako Sato', 'Hanae Ito']);
+  expect(input.getAttribute('aria-expanded')).toBe('true');
+  expect(input.getAttribute('aria-controls')).toBe(list.id);
+  expect(new Set(options.map(option => option.id)).size).toBe(3);
+  expect(options.every(option => option.id && option.getAttribute('aria-selected') === 'false')).toBe(true);
+  // nothing is active until an arrow key is pressed, so Enter on typed text does not pick one by accident
+  expect(input.getAttribute('aria-activedescendant')).toBeNull();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(screen.queryByRole('group', { name: label('draft'), hidden: true })).toBeNull();
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(input.getAttribute('aria-activedescendant')).toBe(options[2].id);
+  expect(options[2].getAttribute('aria-selected')).toBe('true');
+  expect(options[0].getAttribute('aria-selected')).toBe('false');
+  fireEvent.keyDown(input, { key: 'ArrowUp' });
+  expect(input.getAttribute('aria-activedescendant')).toBe(options[1].id);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(within(screen.getByRole('group', { name: label('draft'), hidden: true })).getByText('Hanako Sato')).toBeTruthy();
+  expect(screen.queryByRole('listbox', { hidden: true })).toBeNull();
+  expect(input.getAttribute('aria-activedescendant')).toBeNull();
+  expect(sent('grant')).toHaveLength(0);
+  // Esc: the typed text goes first, then the draft, and only then the dialog itself
+  fireEvent.change(input, { target: { value: 'x' } });
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect((input as HTMLInputElement).value).toBe('');
+  expect(screen.getByRole('group', { name: label('draft'), hidden: true })).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(screen.queryByRole('group', { name: label('draft'), hidden: true })).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test('"no access" and "clear this setting" are different requests, for people and for the default of members', async () => {
@@ -150,15 +219,24 @@ test('lists the people by name and never by the user ID', async () => {
   expect(screen.getAllByText(label('memberDefault'))).toHaveLength(1);
 });
 
-test('invites an email address as a guest, shows the link, and changes the guest scope from the menu', async () => {
+test('invites an email address as a guest only after the permission and the child pages are chosen, shows the link, and changes the guest scope from the menu', async () => {
   const { sent } = await open({
     candidates: { people: [], roles: [], invite: { email: 'new@example.test', allowed: true } },
     guests: [{ invite_id: 'i1', used_by: null, expires_at: '2999-01-01T00:00:00Z', access: 'read', include_children: false }],
   });
   fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: 'new@example.test' } });
-  fireEvent.click(await screen.findByRole('button', { name: label('inviteAs'), hidden: true }));
+  fireEvent.click(await screen.findByRole('option', { name: new RegExp(label('inviteAs')), hidden: true }));
+  expect(sent('invite')).toHaveLength(0);
+  const draft = screen.getByRole('group', { name: label('draft'), hidden: true });
+  fireEvent.click(within(draft).getByRole('button', { name: `${label('access')}: ${label('read')}`, hidden: true }));
+  choose(label('comment'));
+  fireEvent.click(within(draft).getByRole('button', { name: `${label('access')}: ${label('comment')}`, hidden: true }));
+  choose(label('children'));
+  expect(sent('invite')).toHaveLength(0);
+  fireEvent.keyDown(menu(), { key: 'Escape' });
+  fireEvent.click(within(draft).getByRole('button', { name: label('invite'), hidden: true }));
   await waitFor(() => expect(sent('invite')).toHaveLength(1));
-  expect(sent('invite')[0].body).toEqual({ email: 'new@example.test', access: 'read', includeChildren: false });
+  expect(sent('invite')[0].body).toEqual({ email: 'new@example.test', access: 'comment', includeChildren: true });
   expect(await screen.findByDisplayValue('https://example.invalid/invite/1')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: `${label('access')}: ${label('read')}`, hidden: true }));
   choose(label('children'));
@@ -212,23 +290,46 @@ test('publishes a database by view, one switch for each view, with no child page
   expect(screen.queryByRole('checkbox', { name: label('children'), hidden: true })).toBeNull();
 });
 
-test('when the policy forbids publishing and invitations, says why, and only an admin gets the way to the policy', async () => {
+test('when the policy forbids publishing and invitations, says why but never changes the workspace policy from this dialog: an admin gets the way to it in settings, anyone else is told to ask', async () => {
   const policy = { webPublishing: false, guestInvites: false };
-  const first = await open({ policy, candidates: { people: [], roles: [], invite: { email: 'new@example.test', allowed: false } } });
+  const candidates = { people: [], roles: [], invite: { email: 'new@example.test', allowed: false } };
+  const openPolicy = vi.fn();
+  const onClose = vi.fn();
+  const first = await open({ policy, candidates }, page, onClose, openPolicy);
   expect(screen.getByText(label('publishingOff'))).toBeTruthy();
   expect(screen.queryByRole('switch', { name: label('publicSwitch'), hidden: true })).toBeNull();
   fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: 'new@example.test' } });
   expect(await screen.findByText(label('invitesOff'))).toBeTruthy();
-  const link = await screen.findAllByRole('button', { name: label('openPolicy'), hidden: true });
-  expect(link.length).toBeGreaterThan(0);
-  fireEvent.click(link[0]);
-  fireEvent.click(await screen.findByRole('switch', { name: label('webPublishing'), hidden: true }));
-  await waitFor(() => expect(first.sent('setPolicy')).toHaveLength(1));
-  expect(first.sent('setPolicy')[0].body).toEqual({ webPublishing: true, guestInvites: false });
+  const links = await screen.findAllByRole('button', { name: label('openPolicy'), hidden: true });
+  fireEvent.click(links[0]);
+  // the policy is for the whole workspace: no switch of it appears here, nothing is changed, and the person is taken to the settings
+  expect(screen.queryByRole('switch', { name: label('webPublishing'), hidden: true })).toBeNull();
+  expect(screen.queryByRole('switch', { name: label('guestInvites'), hidden: true })).toBeNull();
+  expect(first.sent('setPolicy')).toHaveLength(0);
+  expect(openPolicy).toHaveBeenCalledWith('w1');
+  expect(onClose).toHaveBeenCalledTimes(1);
   cleanup();
-  await open({ policy, role: 'member' });
+  const noOpen = vi.fn();
+  await open({ policy, role: 'member', candidates }, page, noop, noOpen);
   expect(screen.getByText(label('publishingOff'))).toBeTruthy();
+  fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: 'new@example.test' } });
+  expect(await screen.findByText(label('invitesOff'))).toBeTruthy();
+  expect(screen.getAllByText(label('askAdmin')).length).toBeGreaterThan(0);
   expect(screen.queryByRole('button', { name: label('openPolicy'), hidden: true })).toBeNull();
+  expect(noOpen).not.toHaveBeenCalled();
+});
+
+test('an expired publication is shown as expired with its switch off, and turning it on publishes again', async () => {
+  const { sent } = await open({ publications: [{ publication_id: 'pub-page', view_id: null, expires_at: '2000-01-01T00:00:00Z', include_children: false, indexable: false }] });
+  const publicSwitch = screen.getByRole('switch', { name: label('publicSwitch'), hidden: true });
+  expect(publicSwitch.getAttribute('aria-checked')).toBe('false');
+  expect(screen.getByText(label('expired'))).toBeTruthy();
+  fireEvent.click(publicSwitch);
+  await waitFor(() => expect(sent('publish')).toHaveLength(1));
+  expect(sent('publish')[0].body).toEqual({ viewId: null, includeChildren: false, indexable: false, expiresIn: null });
+  expect(sent('stop')).toHaveLength(0);
+  await waitFor(() => expect(screen.getByRole('switch', { name: label('publicSwitch'), hidden: true }).getAttribute('aria-checked')).toBe('true'));
+  expect(screen.queryByText(label('expired'))).toBeNull();
 });
 
 test('shows only the reader\'s own permission when they cannot change the sharing, and asks Plus for nothing', async () => {
@@ -264,6 +365,8 @@ test('a menu closes with Esc and gives the focus back to its button, and Esc the
   await waitFor(() => expect(screen.queryByRole('menu', { hidden: true })).toBeNull());
   expect(document.activeElement).toBe(trigger);
   expect(onClose).not.toHaveBeenCalled();
+  fireEvent.keyDown(trigger, { key: 'Escape' });
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test('the arrow keys move through a menu and its items are named radios with the current one checked', async () => {

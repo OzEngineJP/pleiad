@@ -84,12 +84,17 @@
 .wp-sharing .wp-sharing-pick>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wp-sharing :is(.wp-sharing-pick,.wp-sharing-copy)>.i{flex:none;inline-size:var(--sp-3);block-size:var(--sp-3);fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 /* 探す欄と、その下に出る候補 */
-.wp-sharing-search{display:grid;gap:var(--sp-1)}
+.wp-sharing-search{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-1)}
 .wp-sharing input:not([type=checkbox]){box-sizing:border-box;width:100%;min-height:var(--hit);padding:var(--sp-1) var(--sp-3);
   border:0;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink);font-size:var(--fs-ui)}
 .wp-sharing input::placeholder{color:var(--ink-weak);opacity:1}
 .wp-sharing-found{display:grid;padding:0;list-style:none;max-height:14rem;overflow:auto;overscroll-behavior:contain}
-.wp-sharing-found>li>button{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);width:100%;min-height:var(--hit);text-align:start}
+.wp-sharing-option{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);min-height:var(--hit);padding-inline:var(--sp-2);
+  border-radius:var(--r-s);cursor:pointer}
+.wp-sharing-option.on{background:var(--surface-1)}
+/* 選んだ人（まだ追加していない）: 名前の右に、権限と「追加」 */
+.wp-sharing-draft>.wp-sharing-who{flex:1}
+.wp-sharing-draft>:is(.btn,.wp-sharing-pick){flex:none}
 .wp-sharing-none{padding-block:var(--sp-2)}
 /* ウェブに公開: 1 つごとにスイッチ、入っていれば下に設定 */
 .wp-sharing-public{display:grid;gap:var(--sp-1)}

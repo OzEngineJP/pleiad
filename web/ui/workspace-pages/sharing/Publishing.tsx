@@ -15,14 +15,16 @@ type Props = {
   urls: Record<string, string>; onUrl: (id: string, url: string) => void;
 };
 
-const live = (item?: Publication) => item && (!item.expires_at || Date.parse(item.expires_at) > Date.now());
+/** Public now (on), expired (the entry stays but is off) or not public (no entry): the switch is on only while it is public. */
+const live = (item?: Publication) => Boolean(item && (!item.expires_at || Date.parse(item.expires_at) > Date.now()));
 
 /** One thing that can be public (the page, or one view of a database): its switch, its link, and the settings of the link. */
 function Item({ name, viewId, page, settings, send, run, busy, urls, onUrl }: Omit<Props, 'views' | 'reason'> & { name: string; viewId: string | null }) {
   const entry = settings.publications.find(item => (item.view_id ?? '') === (viewId ?? ''));
   const open = live(entry);
   const allowed = settings.policy.webPublishing && settings.publicDelivery !== false;
-  const saved = entry?.expires_at ? 'keep' : 'never';
+  // an expired date cannot be kept: publishing again starts from "never"
+  const saved = open && entry?.expires_at ? 'keep' : 'never';
   const [expires, setExpires] = useState(saved);
   const [children, setChildren] = useState(entry?.include_children ?? false);
   const [indexable, setIndexable] = useState(entry?.indexable ?? false);
@@ -39,9 +41,9 @@ function Item({ name, viewId, page, settings, send, run, busy, urls, onUrl }: Om
     <div className="wp-sharing-row">
       <div className="wp-sharing-who"><span className="wp-sharing-name">{name}</span>
         {entry && !open && <span className="wp-sharing-meta">{label('expired')}</span>}</div>
-      <Switch checked={Boolean(entry)} aria-label={name} disabled={busy || (!entry && !allowed)}
-        onClick={() => entry ? void run(() => send('stop', undefined, entry.publication_id))
-          : void publish({ expires: 'never', children: false, indexable: false })} />
+      <Switch checked={open} aria-label={name} disabled={busy || (!open && !allowed)}
+        onClick={() => entry && open ? void run(() => send('stop', undefined, entry.publication_id))
+          : void publish({ expires: entry ? expires : 'never', children: entry ? children : false, indexable: entry ? indexable : false })} />
     </div>
     {entry && allowed && <div className="wp-sharing-options">
       {open && (url
@@ -54,7 +56,7 @@ function Item({ name, viewId, page, settings, send, run, busy, urls, onUrl }: Om
       <div className="wp-sharing-opt">
         <span>{label('expires')}</span>
         <PickMenu ghost name={label('expires')} text={expiry} disabled={busy} items={[
-          ...(entry.expires_at ? [{ label: label('keepExpiry'), checked: expires === 'keep', onClick: () => setExpires('keep') }] : []),
+          ...(open && entry.expires_at ? [{ label: label('keepExpiry'), checked: expires === 'keep', onClick: () => setExpires('keep') }] : []),
           ...periods.map(period => ({ label: label(period), checked: expires === period, onClick: () => setExpires(period) })),
         ]} />
       </div>
