@@ -4095,6 +4095,7 @@
       "fixDesktop": "Pleiad デスクトップで開くと、保存済みのものも暗号化します。"
     },
     "scope": {
+      "none": "渡さない",
       "all": "すべてのフォルダー",
       "more": "{{folder}} ほか {{count}}",
       "choose": "フォルダーを選ぶ…",
@@ -4102,7 +4103,12 @@
       "pathPlaceholder": "D:\\dev\\project"
     },
     "uses": {
-      "scope": "渡す場所"
+      "scope": "渡す場所",
+      "lastUse": "最後の入力",
+      "lastUseAt": "{{when}} · {{site}}",
+      "sitesOn": "サイトで自動入力に使う",
+      "sitesEmpty": "サイトを入れてください",
+      "scopeHint": "名前を入れた項目だけ、環境変数として渡します。"
     },
     "errors": {
       "label": "名前を入れてください",
@@ -4116,7 +4122,10 @@
       "inherited": "アカウントから継承",
       "overridden": "この PC で上書きされています",
       "overrides": "この PC で上書き",
-      "overridesValue": "この PC で上書き（アカウント: {{value}}）"
+      "overridesValue": "この PC で上書き（アカウント: {{value}}）",
+      "envName": "環境変数: {{name}}",
+      "label": "表示名: {{name}}",
+      "noEnv": "渡さない"
     },
     "valueHidden": "値は表示しません",
     "layer": {
@@ -4129,7 +4138,6 @@
       "title": "上書きをやめる",
       "message": "この PC の {{name}} を消して、アカウントの値に戻します。",
       "confirm": "戻す",
-      "aria": "{{name}} の上書きをやめる",
       "done": "{{name}} の上書きをやめました。"
     },
     "leave": {
@@ -4168,8 +4176,9 @@
       "done": "{{name}} を追加しました。"
     },
     "fields": {
-      "apiKeyNameHint": "区別したいときの名前（空でも構いません）",
-      "label": "名前",
+      "label": "表示名",
+      "labelPlaceholder": "空なら名前と同じになります",
+      "labelPlaceholderLogin": "空ならサイトと同じになります",
       "site": "サイト",
       "username": "ユーザー名",
       "password": "パスワード",
@@ -4318,6 +4327,7 @@
       "judge": "委譲先の自動選択では使われなくなります"
     },
     "replace": {
+      "cost": "差し替えると、使っている接続先を確かめ直します（わずかに料金がかかることがあります）",
       "done": "{{name}} のキーを差し替えました"
     },
     "result": {

@@ -9,14 +9,15 @@ import { SettingRow } from '../../patterns/SettingRow';
 import type { createSettingsConnection } from '../../data/settings-connection.mjs';
 import type { createSecretStorageWatch } from '../../data/secret-storage-watch.mjs';
 import { providerName } from '../../../api-keys-model.mjs';
+import { fmt } from '../../../i18n.mjs';
 import { statusParts } from '../../../api-key-ui.mjs';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
 import { ImportDialog, ItemDialog } from './SecretsDialogs';
 import './secrets-settings.css';
 import {
-  FOLD_AT, FOLD_SHOWN, MASK, PROVIDER_CHOICES, arrangeRows, draftOf, emptyDraft, envOf, layerOf, rowTitle, saveArgs,
-  scopeKey, scopeText, useEffectText, useLabel, useNav,
+  FOLD_AT, FOLD_SHOWN, MASK, PROVIDER_CHOICES, arrangeRows, draftOf, emptyDraft, labelOf, layerOf, nothingToSave, rowTitle, saveArgs,
+  scopeText, useEffectText, useLabel, useNav,
   type ApiKeyInfo, type ApiUse, type Draft, type Layer, type Row, type Scope, type ShownRow,
 } from './secrets-view';
 
@@ -48,7 +49,7 @@ interface Loaded {
 
 type Dialog =
   | { type: 'add' }
-  | { type: 'edit'; row: Row }
+  | { type: 'edit'; row: Row; draft?: Draft; error?: string }
   | { type: 'leave'; row: Row; draft: Draft }
   | { type: 'release'; row: Row; under: Row | undefined }
   | { type: 'delete'; row: Row }
@@ -83,6 +84,8 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [keep, setKeep] = useState('');
+  const [leaving, setLeaving] = useState(false);
+  const leavingRef = useRef(false);
   const version = useRef(0);
   const alive = useRef(true);
   const latest = useRef<Loaded | null>(null);
@@ -168,7 +171,11 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
   // ---- 追加・編集
   async function saveApiKey(draft: Draft, row: Row | undefined) {
     const value = draft.value.trim();
-    const env = envOf(draft);
+    // 使い道（環境変数・メモ）は、開いた時点から変えた項目だけ送る
+    const changed = saveArgs(draft, row?.id, row ? draftOf(row) : undefined);
+    const uses: Record<string, unknown> = {};
+    if ('env' in changed) uses.env = changed.env;
+    if ('note' in changed) uses.note = changed.note;
     let id = row?.id;
     if (!id) {
       const created = await request('setApiKey', { provider: draft.provider, label: draft.provider === 'custom' ? draft.customName.trim() : '', key: value });
@@ -176,7 +183,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     } else if (value) {
       await request('setApiKey', { id, key: value });
     }
-    if (env || draft.note.trim() || row) await invoke('secrets.setUses', { id, env, note: draft.note.trim() });
+    if (row ? Object.keys(uses).length : uses.env || uses.note) await invoke('secrets.setUses', { id, ...uses });
     const fresh = await load();
     const info = fresh?.keys.find(key => key.id === id);
     const name = info?.label || providerLabel(draft.provider);
@@ -200,11 +207,14 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
 
   async function saveItem(draft: Draft, row: Row | undefined, leaveAccount = false) {
     if (draft.kind === 'apiKey') { await saveApiKey(draft, row); return; }
-    const args = saveArgs(draft, row?.id, row?.layer);
+    const args = saveArgs(draft, row?.id, row ? draftOf(row) : undefined);
     if (leaveAccount) args.leaveAccount = true;
-    await invoke('secrets.save', args);
-    await load();
-    const name = String(args.label ?? '');
+    const name = labelOf(draft) || (row ? titleOf(row) : '');
+    // 変えた項目が無ければ送らない
+    if (!(row && nothingToSave(args))) {
+      await invoke('secrets.save', args);
+      await load();
+    }
     close();
     setMessage(row ? t('secrets.edit.saved', { name }) : t('secrets.add.done', { name }));
   }
@@ -216,6 +226,16 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       if ((e as { code?: string })?.code === 'LEAVES_ACCOUNT' && row) { setDialog({ type: 'leave', row, draft }); return; }
       throw e;
     }
+  }
+
+  /** 「ほかの PC から消えます」の確認。送っている間はもう一度押せない。失敗したら、入れた下書きのまま編集に戻して理由を出す */
+  async function confirmLeave(row: Row, draft: Draft) {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    setLeaving(true);
+    try { await saveItem(draft, row, true); }
+    catch (e) { if (alive.current) setDialog({ type: 'edit', row, draft, error: errorText(e) }); }
+    finally { leavingRef.current = false; if (alive.current) setLeaving(false); }
   }
 
   async function importEntries(entries: { name: string; value: string; secret: boolean }[], scope: Scope, overwrite: boolean) {
@@ -313,7 +333,15 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       if (row.username) parts.push(t('secrets.card.username', { name: row.username }));
       if (row.sites?.length) parts.push(row.sites.join(', '));
     }
+    // 表示名と環境変数の名前が違うときは、見出しに出ていないほうを足す
+    if (row.env && row.kind === 'login') parts.push(t('secrets.row.envName', { name: row.env.name }));
+    else if (row.env && row.kind !== 'apiKey' && row.label !== row.env.name) parts.push(t('secrets.row.label', { name: row.label }));
     if (row.env) parts.push(t('secrets.row.scope', { scope: scopeText(row.env.scope, t) }));
+    else if (row.kind === 'secret' || row.kind === 'var') parts.push(t('secrets.row.noEnv'));
+    if (row.lastUse?.at) {
+      const when = fmt.dateTime(row.lastUse.at);
+      parts.push(`${t('secrets.uses.lastUse')}: ${row.lastUse.site ? t('secrets.uses.lastUseAt', { when, site: row.lastUse.site }) : when}`);
+    }
     if (row.note) parts.push(row.note);
     if (row.by === 'ai') parts.push(t('secrets.card.byAi'));
     if (state === 'own' && row.overrides?.length) {
@@ -336,8 +364,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     return <SettingRow key={`${row.layer}:${row.id}`} className="secrets-row" label={<span className="secrets-name">{name}</span>}
       description={<>{subLine(item)}{row.kind === 'apiKey' && usesList(row)}</>}
       inherited={dim} locked={!editable}
-      reset={release ? { onReset: () => setDialog({ type: 'release', row, under: release }), targetScope: t('secrets.layer.account'),
-        label: t('secrets.release.aria', { name }) } : undefined}>
+      reset={release ? { onReset: () => setDialog({ type: 'release', row, under: release }), targetScope: t('secrets.layer.account') } : undefined}>
       {row.kind === 'var'
         ? <span className="secrets-value secrets-mono">{row.value}</span>
         : <span className="secrets-value" aria-label={t('secrets.valueHidden')}>{MASK}</span>}
@@ -426,14 +453,16 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
 
     {dialog?.type === 'add' && data && <ItemDialog mode="add" initial={emptyDraft(layer, takenFirst)} rows={data.rows} keys={data.keys}
       recent={recent} chooseFolder={chooseFolder} t={t} onSubmit={draft => submitItem(draft, undefined)} onClose={close} />}
-    {dialog?.type === 'edit' && data && <ItemDialog mode="edit" initial={draftOf(dialog.row, scopeKey(dialog.row.env?.scope))}
-      originalLayer={dialog.row.layer} rows={data.rows} keys={data.keys} recent={recent} chooseFolder={chooseFolder} t={t}
+    {dialog?.type === 'edit' && data && <ItemDialog mode="edit" initial={dialog.draft ?? draftOf(dialog.row)} initialError={dialog.error}
+      rowId={dialog.row.id} rows={data.rows} keys={data.keys} recent={recent} chooseFolder={chooseFolder} t={t}
       onSubmit={draft => submitItem(draft, dialog.row)} onDelete={() => setDialog({ type: 'delete', row: dialog.row })} onClose={close} />}
     {dialog?.type === 'import' && data && <ImportDialog layer={layer} rows={data.rows} recent={recent} chooseFolder={chooseFolder} t={t}
       onImport={importEntries} onClose={close} />}
     {dialog?.type === 'leave' && <ConfirmDialog title={t('secrets.leave.title')} confirmLabel={t('secrets.leave.confirm')} danger
-      message={t('secrets.leave.message', { name: titleOf(dialog.row) })} onClose={close}
-      onConfirm={() => { const { draft, row } = dialog; void saveItem(draft, row, true).catch(e => { close(); failed(e); }); }}>
+      confirmDisabled={leaving}
+      message={t('secrets.leave.message', { name: titleOf(dialog.row) })}
+      onClose={() => { const { draft, row } = dialog; if (!leavingRef.current) setDialog({ type: 'edit', row, draft }); }}
+      onConfirm={() => void confirmLeave(dialog.row, dialog.draft)}>
       <p className="secrets-note">{t('secrets.leave.alternative')}</p>
     </ConfirmDialog>}
     {dialog?.type === 'release' && <ConfirmDialog title={t('secrets.release.title')} confirmLabel={t('secrets.release.confirm')}

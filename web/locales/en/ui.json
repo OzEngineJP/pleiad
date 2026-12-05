@@ -4205,6 +4205,7 @@
       "fixDesktop": "Open it in Pleiad Desktop to encrypt what is already saved too."
     },
     "scope": {
+      "none": "Don't pass",
       "all": "All folders",
       "more": "{{folder}} and {{count}} more",
       "choose": "Choose folder…",
@@ -4212,7 +4213,12 @@
       "pathPlaceholder": "/Users/me/project"
     },
     "uses": {
-      "scope": "Folders"
+      "scope": "Folders",
+      "lastUse": "Last entered",
+      "lastUseAt": "{{when}} · {{site}}",
+      "sitesOn": "Use for autofill on the site",
+      "sitesEmpty": "Enter a site",
+      "scopeHint": "Only items with a name are passed as environment variables."
     },
     "errors": {
       "label": "Enter a name",
@@ -4226,7 +4232,10 @@
       "inherited": "Inherited from the account",
       "overridden": "Overridden on this PC",
       "overrides": "Overrides the account on this PC",
-      "overridesValue": "Overrides the account on this PC (account: {{value}})"
+      "overridesValue": "Overrides the account on this PC (account: {{value}})",
+      "envName": "Variable: {{name}}",
+      "label": "Display name: {{name}}",
+      "noEnv": "Not passed"
     },
     "valueHidden": "Value is not shown",
     "layer": {
@@ -4239,7 +4248,6 @@
       "title": "Stop overriding",
       "message": "Remove {{name}} from this PC and go back to the account's value.",
       "confirm": "Go back",
-      "aria": "Stop overriding {{name}}",
       "done": "Stopped overriding {{name}}."
     },
     "leave": {
@@ -4278,8 +4286,9 @@
       "done": "Added {{name}}."
     },
     "fields": {
-      "apiKeyNameHint": "A name to tell keys apart (optional)",
-      "label": "Name",
+      "label": "Display name",
+      "labelPlaceholder": "Same as the name if empty",
+      "labelPlaceholderLogin": "Same as the site if empty",
       "site": "Site",
       "username": "Username",
       "password": "Password",
@@ -4428,6 +4437,7 @@
       "judge": "No longer used for automatic delegate selection"
     },
     "replace": {
+      "cost": "Replacing checks the connections that use it again (this may cost a little).",
       "done": "Replaced the {{name}} key"
     },
     "result": {

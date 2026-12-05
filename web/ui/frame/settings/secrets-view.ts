@@ -113,32 +113,44 @@ export function arrangeRows(rows: readonly Row[], scope: Layer, title: (row: Row
   return out;
 }
 
+/** 渡す場所の選びで「渡さない」を表す印（フォルダーのパスとぶつからない） */
+export const NONE = '\u0000none';
+
 export interface Draft {
   kind: Kind;
+  /** 表示名（API キーは持たない。提供元か「その他」の名前が表示名になる） */
+  label: string;
+  /** 環境変数の名前。渡すときだけ要る */
   name: string;
   provider: string;
   customName: string;
   value: string;
+  /** ログイン情報の 1 つ目のサイト。2 つ目からは moreSites に持ち、触らない */
   site: string;
+  moreSites: string[];
+  /** ログイン情報をサイトの自動入力に使う（切ると sites を空にする） */
+  sitesOn: boolean;
   username: string;
   password: string;
   layer: Layer;
+  /** 渡す場所。'all'・フォルダーの並び・NONE（渡さない） */
   scope: string;
   note: string;
   toSecret: boolean;
 }
 
 export const emptyDraft = (layer: Layer, provider: string): Draft => ({
-  kind: 'secret', name: '', provider, customName: '', value: '', site: '', username: '', password: '',
-  layer, scope: 'all', note: '', toSecret: false,
+  kind: 'secret', label: '', name: '', provider, customName: '', value: '', site: '', moreSites: [], sitesOn: true,
+  username: '', password: '', layer, scope: 'all', note: '', toSecret: false,
 });
 
-export function draftOf(row: Row, scope: string): Draft {
+export function draftOf(row: Row): Draft {
   return {
-    kind: row.kind, name: row.kind === 'login' ? row.label : row.env?.name ?? '',
+    kind: row.kind, label: row.kind === 'apiKey' ? '' : row.label, name: row.env?.name ?? '',
     provider: row.provider ?? 'openrouter', customName: row.kind === 'apiKey' ? row.label : '',
-    value: row.kind === 'var' ? row.value ?? '' : '', site: row.sites?.[0] ?? '',
-    username: row.username ?? '', password: '', layer: row.layer, scope, note: row.note ?? '', toSecret: false,
+    value: row.kind === 'var' ? row.value ?? '' : '', site: row.sites?.[0] ?? '', moreSites: row.sites?.slice(1) ?? [],
+    sitesOn: (row.sites?.length ?? 0) > 0, username: row.username ?? '', password: '', layer: row.layer,
+    scope: row.env ? scopeKey(row.env.scope) : NONE, note: row.note ?? '', toSecret: false,
   };
 }
 
@@ -153,52 +165,78 @@ export function nameProblem(name: string, t: Translate): string | null {
   return null;
 }
 
+/** 渡す場所の下書き（文字）を、サーバーへ送る env に。名前が空か、渡さないを選んでいれば null */
+export const envOf = (draft: Draft): { name: string; scope: Scope } | null =>
+  draft.name.trim() && draft.scope !== NONE ? { name: draft.name.trim(), scope: scopeOfKey(draft.scope) } : null;
+
+/** 送る表示名。空なら、ログイン情報はサイト、ほかは入れた名前（渡さなくても名前は表示名になる）。API キーは持たない */
+export function labelOf(draft: Draft): string {
+  if (draft.kind === 'apiKey') return '';
+  const own = draft.label.trim();
+  if (own) return own;
+  return draft.kind === 'login' ? siteOf(draft.site) : draft.name.trim();
+}
+
+/** ログイン情報の、自動入力に使うサイト（1 つ目を直しても、2 つ目からは残す） */
+export const sitesOf = (draft: Draft): string[] =>
+  draft.sitesOn ? [siteOf(draft.site), ...draft.moreSites].filter(Boolean) : [];
+
 /** 送る前の検査。足りないものがあれば、理由の文を返す */
 export function draftProblem(draft: Draft, editing: boolean, t: Translate): string | null {
-  const name = draft.name.trim();
+  const bad = draft.scope === NONE ? null : nameProblem(draft.name, t);
+  if (bad) return bad;
   if (draft.kind === 'login') {
-    if (!editing && !siteOf(draft.site) && !name) return t('secrets.errors.label');
+    if (!labelOf(draft)) return t('secrets.errors.label');
     if (!editing && !draft.password) return t('secrets.errors.password');
     return null;
   }
-  const bad = nameProblem(draft.name, t);
-  if (bad) return bad;
   if (draft.kind === 'apiKey') {
     if (!editing && !draft.value.trim()) return t('secrets.errors.value');
     if (draft.provider === 'custom' && !draft.customName.trim()) return t('secrets.errors.label');
     return null;
   }
-  if (!name) return t('secrets.errors.label');
+  if (!labelOf(draft)) return t('secrets.errors.label');
   if (draft.kind === 'secret' && !editing && !draft.value) return t('secrets.errors.value');
   return null;
 }
 
-/** 渡す場所の下書き（文字）を、サーバーへ送る env に */
-export const envOf = (draft: Draft): { name: string; scope: Scope } | null =>
-  draft.name.trim() ? { name: draft.name.trim(), scope: scopeOfKey(draft.scope) } : null;
+const sameEnv = (a: ReturnType<typeof envOf>, b: ReturnType<typeof envOf>) =>
+  a === b || (Boolean(a) && Boolean(b) && a!.name === b!.name && sameScope(a!.scope, b!.scope));
 
-/** secrets.save の引数。値は、入れたときだけ送る（空のまま保存すると今の値のまま） */
-export function saveArgs(draft: Draft, id: string | undefined, originalLayer: Layer | undefined): Record<string, unknown> {
-  const args: Record<string, unknown> = { note: draft.note.trim() };
+/**
+ * secrets.save の引数。追加はそろえて送り、編集は開いた時点の下書き（base）から変わった項目だけを送る
+ * （一覧が読み直されても、ほかから入った変更を古い値で上書きしない）。
+ * 値・パスワードは、入れたときだけ送る（空のまま保存すると今の値のまま）。
+ */
+export function saveArgs(draft: Draft, id: string | undefined, base: Draft | undefined): Record<string, unknown> {
+  const args: Record<string, unknown> = {};
   if (id) args.id = id; else args.kind = draft.kind;
+  const was = id ? base : undefined;
+  const note = draft.note.trim();
+  if (!was ? note : note !== was.note.trim()) args.note = note;
+  const label = labelOf(draft);
+  if (!was || label !== labelOf(was)) args.label = label;
+  const env = envOf(draft);
+  if (!was || !sameEnv(env, envOf(was))) args.env = env;
   if (draft.kind === 'login') {
-    const site = siteOf(draft.site);
-    args.label = draft.name.trim() || site;
-    args.username = draft.username.trim();
-    args.sites = site ? [site] : [];
+    const username = draft.username.trim();
+    if (!was ? username : username !== was.username.trim()) args.username = username;
+    const sites = sitesOf(draft);
+    if (!was || sites.join('\n') !== sitesOf(was).join('\n')) args.sites = sites;
     if (draft.password) args.password = draft.password;
   } else {
-    args.label = draft.name.trim();
-    args.env = envOf(draft);
     if (draft.kind === 'secret' && draft.value) args.value = draft.value;
     if (draft.kind === 'var') {
-      args.value = draft.value;
+      if (!was || draft.value !== was.value) args.value = draft.value;
       if (id && draft.toSecret) args.toSecret = true;
     }
   }
-  if (!id || draft.layer !== originalLayer) args.layer = draft.layer;
+  if (!was || draft.layer !== was.layer) args.layer = draft.layer;
   return args;
 }
+
+/** 変わった項目が無い（id だけ）か */
+export const nothingToSave = (args: Record<string, unknown>) => Object.keys(args).every(key => key === 'id');
 
 /** 使い道の使い先を出すときのエージェント名（互換エンドポイントを立てられるエージェント） */
 // backend-allow: 秘密情報の使用先に表示するエージェント名

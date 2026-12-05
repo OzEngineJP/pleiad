@@ -37,14 +37,16 @@ const rowsOf = () => [
 type Call = { op: string; args: Record<string, unknown> };
 
 /** 偽のホスト。secrets.list・apiKeys.list を返し、それ以外の呼び出しは記録して handler に任せる */
-function host(handler: (call: Call) => unknown = () => ({}), rows: unknown[] = rowsOf()) {
+const KEYS = [{ id: 'key-1', provider: 'openrouter', label: 'Fake provider', uses: [] as unknown[] }];
+
+function host(handler: (call: Call) => unknown = () => ({}), rows: unknown[] = rowsOf(), keys: unknown[] = KEYS) {
   const calls: Call[] = [];
   const request = vi.fn(async (command: string, params?: { op: string; args?: Record<string, unknown> }) => {
     if (command !== 'invoke') return { id: 'key-9' };
     const call = { op: params!.op, args: params!.args ?? {} };
     if (call.op === 'secrets.list') return { rows, broken: false, account: { broken: false, otherOwner: false } };
     if (call.op === 'apiKeys.list') {
-      return { keys: [{ id: 'key-1', provider: 'openrouter', label: 'Fake provider', uses: [] }], migration: { state: 'done' }, guide: null };
+      return { keys, migration: { state: 'done' }, guide: null };
     }
     calls.push(call);
     const out = handler(call);
@@ -66,6 +68,9 @@ const toAccount = () => fireEvent.click(screen.getByRole('button', { name: 'patt
 const toHost = () => fireEvent.click(screen.getByRole('button', { name: 'pattern.scope.host' }));
 const names = () => [...document.querySelectorAll('.secrets-name')].map(node => node.textContent);
 const dialog = () => document.querySelector('dialog[open]') as HTMLElement;
+// 上書きをやめるボタンの名前は「アカウントの値に戻す」（行の部品の既定の言い方）
+const RESET = 'pattern.settingRow.resetToScope';
+const SCOPE = /^secrets\.uses\.scope(?!Hint)/;
 
 async function ready() { await waitFor(() => expect(document.querySelector('.secrets-row')).not.toBeNull()); }
 
@@ -81,7 +86,7 @@ test('the band scope is the layer that is written: this PC by default, the accou
   expect((within(dialog()).getByLabelText('secrets.layer.label') as HTMLSelectElement).value).toBe('host');
   fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
   await waitFor(() => expect(calls.find(call => call.op === 'secrets.save')).toBeDefined());
-  expect(calls.find(call => call.op === 'secrets.save')!.args).toMatchObject({ kind: 'secret', label: 'FAKE_ONE', layer: 'host' });
+  expect(calls.find(call => call.op === 'secrets.save')!.args).toMatchObject({ kind: 'secret', label: 'FAKE_ONE', layer: 'host', env: { name: 'FAKE_ONE', scope: 'all' } });
   await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
 
   // アカウントへ切り替えると、アカウントの行だけ。追加の既定の保存先もアカウント
@@ -124,6 +129,8 @@ test('moving an account item to this PC asks first, then sends leaveAccount', as
   expect(saves()).toHaveLength(1);
   expect(saves()[0].args).toMatchObject({ id: 'a-sec', layer: 'host' });
   expect(saves()[0].args.leaveAccount).toBeUndefined();
+  // 名前も場所も変えていないので、env は送らない（サーバーが層の移動に合わせて置き直す）
+  expect(Object.keys(saves()[0].args).sort()).toEqual(['id', 'layer']);
   // 確認すると、同じ内容に leaveAccount を付けて送り直す
   fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.leave.confirm' }));
   await waitFor(() => expect(saves()).toHaveLength(2));
@@ -141,7 +148,9 @@ test('closing the move confirmation sends nothing more', async () => {
   fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.edit.save' }));
   await screen.findByRole('dialog', { name: 'secrets.leave.title' });
   fireEvent.click(within(dialog()).getByRole('button', { name: 'dialog.close' }));
-  await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  // 編集に戻る（入れた内容のまま）。もう送らない
+  await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'secrets.edit.save' })).toBeDefined());
+  expect((within(dialog()).getByLabelText(/^secrets\.layer\.label/) as HTMLSelectElement).value).toBe('host');
   expect(calls.filter(call => call.op === 'secrets.save')).toHaveLength(1);
 });
 
@@ -153,7 +162,7 @@ test('stopping an override asks first and deletes only the item on this PC', asy
   const overriding = [...rows].find(row => row.querySelector('.secrets-name')?.textContent === 'NODE_ENV')!;
   // 上書きしている行には、戻す先（アカウントの値）の表示がある
   expect(overriding.textContent).toContain('secrets.row.overridesValue:fake-account');
-  fireEvent.click(within(overriding as HTMLElement).getByRole('button', { name: 'secrets.release.aria:NODE_ENV' }));
+  fireEvent.click(within(overriding as HTMLElement).getByRole('button', { name: RESET }));
   expect(await screen.findByRole('dialog', { name: 'secrets.release.title' })).toBeDefined();
   expect(calls).toEqual([]);
   fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.release.confirm' }));
@@ -166,7 +175,7 @@ test('closing the override confirmation changes nothing', async () => {
   const { request, calls } = host();
   mount(request);
   await ready();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.release.aria:NODE_ENV' }));
+  fireEvent.click(screen.getByRole('button', { name: RESET }));
   await screen.findByRole('dialog', { name: 'secrets.release.title' });
   fireEvent.click(within(dialog()).getByRole('button', { name: 'dialog.close' }));
   await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
@@ -237,7 +246,7 @@ test('a drive root is shown whole as the delivery place, and an empty folder lis
   const row = [...document.querySelectorAll('.secrets-row')].find(item => item.querySelector('.secrets-name')?.textContent === 'LOCAL_TOKEN')!;
   expect(row.textContent).toContain('secrets.row.scope:D:\\');
   fireEvent.click(screen.getByRole('button', { name: 'secrets.actions.editAria:LOCAL_TOKEN' }));
-  const place = within(dialog()).getByLabelText('secrets.uses.scope') as HTMLSelectElement;
+  const place = within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
   expect(place.value).toBe('D:\\');
   expect([...place.options].map(option => option.value)).toContain('D:\\');
 });
@@ -268,4 +277,215 @@ test('it reloads when the host reports a change, and stops listening on unmount'
   expect(request.mock.calls.length).toBe(before + 2);
   view.unmount();
   expect(stop).toHaveBeenCalledOnce();
+});
+
+// ---- 渡さない・表示名・ログイン情報・送る内容
+
+const sentSaves = (calls: Call[]) => calls.filter(call => call.op === 'secrets.save');
+const rowOf = (name: string) => [...document.querySelectorAll('.secrets-row')].find(item => item.querySelector('.secrets-name')?.textContent === name) as HTMLElement;
+const edit = (name: string) => fireEvent.click(screen.getByRole('button', { name: `secrets.actions.editAria:${name}` }));
+const type = (label: string | RegExp, value: string) => fireEvent.change(within(dialog()).getByLabelText(label), { target: { value } });
+const save = () => fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.edit.save' }));
+
+const memo = { ...base, id: 'h-memo', kind: 'secret', layer: 'host', label: 'MEMO', env: null };
+const login = {
+  ...base, id: 'h-login', kind: 'login', layer: 'host', label: 'example.test', username: 'fake-user', env: null,
+  sites: ['a.example.test', 'b.example.test', 'c.example.test'], lastUse: { at: '2026-01-02T03:04:05Z', site: 'a.example.test' },
+};
+
+test('"don\'t pass" can be chosen, is the only choice while the name is empty, and the dialog keeps its shape', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  expect(place().disabled).toBe(true);
+  expect([...place().options].map(option => option.value)).toEqual(['\u0000none']);
+  const fieldCount = dialog().querySelectorAll('label').length;
+  type('secrets.fields.envName', 'FAKE_NONE');
+  // 名前を入れても欄は増えない。選べるようになり、すべてのフォルダーが入る
+  expect(dialog().querySelectorAll('label').length).toBe(fieldCount);
+  expect(place().disabled).toBe(false);
+  expect(place().value).toBe('all');
+  fireEvent.change(place(), { target: { value: '\u0000none' } });
+  type('secrets.fields.value', FAKE_VALUE);
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toMatchObject({ kind: 'secret', label: 'FAKE_NONE', env: null });
+});
+
+test('an item with no delivery can be saved with only the note changed, without widening where it is passed', async () => {
+  const { request, calls } = host(undefined, [...rowsOf(), memo]);
+  mount(request);
+  await ready();
+  expect(rowOf('MEMO').textContent).toContain('secrets.row.noEnv');
+  edit('MEMO');
+  const place = within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  expect(place.value).toBe('\u0000none');
+  expect(place.disabled).toBe(true);
+  type('secrets.fields.note', 'fake note');
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toEqual({ id: 'h-memo', note: 'fake note' });
+});
+
+test('saving without any change sends nothing', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  edit('LOCAL_TOKEN');
+  save();
+  await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  expect(sentSaves(calls)).toEqual([]);
+});
+
+test('the list shows the display name and the variable name when they differ', async () => {
+  const rows = [
+    ...rowsOf(),
+    { ...base, id: 'h-lab', kind: 'secret', layer: 'host', label: 'Shown name', env: { name: 'NAME_X', scope: 'all' } },
+    { ...login, env: { name: 'LOGIN_PASS', scope: 'all' } },
+  ];
+  const { request } = host(undefined, rows);
+  mount(request);
+  await ready();
+  expect(rowOf('NAME_X').textContent).toContain('secrets.row.label:Shown name');
+  // 見出しが同じ名前の行には、同じことを繰り返さない
+  expect(rowOf('LOCAL_TOKEN').textContent).not.toContain('secrets.row.label');
+  expect(rowOf('example.test').textContent).toContain('secrets.row.envName:LOGIN_PASS');
+});
+
+test('a login item shows the last use and keeps extra sites when only the note changes', async () => {
+  const { request, calls } = host(undefined, [...rowsOf(), login]);
+  mount(request);
+  await ready();
+  const row = rowOf('example.test').textContent!;
+  expect(row).toContain('secrets.uses.lastUse:');
+  expect(row).toContain('|a.example.test');
+  edit('example.test');
+  type('secrets.fields.note', 'fake note');
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toEqual({ id: 'h-login', note: 'fake note' });
+});
+
+test('editing the first site of a login keeps the others; the autofill toggle clears them all', async () => {
+  const { request, calls } = host(undefined, [...rowsOf(), login]);
+  mount(request);
+  await ready();
+  edit('example.test');
+  type('secrets.fields.site', 'https://z.example.test/path');
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toEqual({ id: 'h-login', sites: ['z.example.test', 'b.example.test', 'c.example.test'] });
+
+  await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  edit('example.test');
+  fireEvent.click(within(dialog()).getByRole('checkbox', { name: /^secrets\.uses\.sitesOn/ }));
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(2));
+  expect(sentSaves(calls)[1].args).toEqual({ id: 'h-login', sites: [] });
+});
+
+test('a login item gets a delivery place added, changed and removed in the same form', async () => {
+  const { request, calls } = host(undefined, [...rowsOf(), login]);
+  mount(request);
+  await ready();
+  edit('example.test');
+  expect((within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement).disabled).toBe(true);
+  type('secrets.fields.envName', 'FAKE_LOGIN');
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toEqual({ id: 'h-login', env: { name: 'FAKE_LOGIN', scope: 'all' } });
+  await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+});
+
+test('the delivery of an existing login can be changed and removed', async () => {
+  const delivered = { ...login, env: { name: 'LOGIN_PASS', scope: 'all' } };
+  const { request, calls } = host(undefined, [...rowsOf(), delivered]);
+  mount(request);
+  await ready();
+  edit('example.test');
+  type(SCOPE, 'D:\\');
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toEqual({ id: 'h-login', env: { name: 'LOGIN_PASS', scope: { folders: ['D:\\'] } } });
+  await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  edit('example.test');
+  type('secrets.fields.envName', '');
+  expect((within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement).disabled).toBe(true);
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(2));
+  expect(sentSaves(calls)[1].args).toEqual({ id: 'h-login', env: null });
+});
+
+test('a list reload while the dialog is open does not bring back old values for fields that were not changed', async () => {
+  let notify: (event: object) => void = () => {};
+  const rows = rowsOf();
+  const { request, calls } = host(undefined, rows);
+  mount(request, { subscribe: listener => { notify = listener; return () => {}; } });
+  await ready();
+  edit('LOCAL_TOKEN');
+  type('secrets.fields.note', 'fake note');
+  // 開いている間に、ほかから名前が変わって一覧が読み直される
+  rows[3] = { ...(rows[3] as object), env: { name: 'CHANGED_ELSEWHERE', scope: { folders: ['D:\\'] } } };
+  await act(async () => notify({ type: 'secretsChanged' }));
+  expect(dialog()).not.toBeNull();
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toEqual({ id: 'h-sec', note: 'fake note' });
+});
+
+test('the move confirmation cannot be sent twice, and a failure returns to the dialog with the typed note and the reason', async () => {
+  let finish: (error: Error) => void = () => {};
+  const { request, calls } = host(call => {
+    if (call.op !== 'secrets.save') return {};
+    if (!call.args.leaveAccount) return Object.assign(new Error('leaves'), { code: 'LEAVES_ACCOUNT' });
+    return new Promise((_resolve, reject) => { finish = reject; });
+  });
+  mount(request);
+  await ready();
+  toAccount();
+  edit('API_TOKEN');
+  type(/^secrets\.layer\.label/, 'host');
+  type('secrets.fields.note', 'fake note');
+  save();
+  await screen.findByRole('dialog', { name: 'secrets.leave.title' });
+  const confirm = within(dialog()).getByRole('button', { name: 'secrets.leave.confirm' }) as HTMLButtonElement;
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(confirm.disabled).toBe(true));
+  expect(sentSaves(calls)).toHaveLength(2);
+  await act(async () => finish(new Error('fake failure')));
+  expect((await within(dialog()).findByRole('alert')).textContent).toBe('fake failure');
+  expect((within(dialog()).getByLabelText('secrets.fields.note') as HTMLInputElement).value).toBe('fake note');
+  expect((within(dialog()).getByLabelText(/^secrets\.layer\.label/) as HTMLSelectElement).value).toBe('host');
+  expect(sentSaves(calls)).toHaveLength(2);
+});
+
+test('replacing a key that a connection uses says that it will be checked again', async () => {
+  const used = [{ id: 'key-1', provider: 'openrouter', label: 'Fake provider', uses: [{ kind: 'endpoint', id: 'e-1', agent: 'claude', name: 'Fake endpoint' }] }];
+  const { request } = host(undefined, rowsOf(), used);
+  mount(request);
+  await ready();
+  edit('Fake provider');
+  expect(dialog().textContent).toContain('apiKeys.replace.cost');
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'dialog.close' }));
+  await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  cleanup();
+  const none = host();
+  mount(none.request);
+  await ready();
+  edit('Fake provider');
+  expect(dialog().textContent).not.toContain('apiKeys.replace.cost');
+});
+
+test('an API key can be given a delivery name and a note; only what changed is sent', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  edit('Fake provider');
+  type('secrets.fields.envName', 'FAKE_KEY_VAR');
+  save();
+  await waitFor(() => expect(calls.find(call => call.op === 'secrets.setUses')).toBeDefined());
+  expect(calls.find(call => call.op === 'secrets.setUses')!.args).toEqual({ id: 'key-1', env: { name: 'FAKE_KEY_VAR', scope: 'all' } });
 });

@@ -6,7 +6,7 @@ import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { parseDotenv, looksSecret, reservedName } from '../../../dotenv.mjs';
 import type { Translate } from '../types';
 import {
-  KINDS, PROVIDER_CHOICES, draftProblem, folderCandidates, sameScope, scopeOfKey, scopeText,
+  KINDS, NONE, PROVIDER_CHOICES, draftProblem, folderCandidates, sameScope, scopeOfKey, scopeText, sitesOf,
   type ApiKeyInfo, type Draft, type Kind, type Layer, type Row, type Scope,
 } from './secrets-view';
 
@@ -20,14 +20,17 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
   </label>;
 }
 
-/** 渡す場所（フォルダー）の選択。すべてのフォルダー・使っている場所・最近の場所・フォルダーを選ぶ… */
-export function ScopeField({ label, value, onChange, rows, recent, chooseFolder, disabled, t }: {
+/**
+ * 渡す場所（フォルダー）の選択。渡さない（noneLabel があるとき）・すべてのフォルダー・使っている場所・最近の場所・フォルダーを選ぶ…。
+ * onlyNone: 「渡さない」だけを選べる（環境変数の名前が空の間）。高さは変えない
+ */
+export function ScopeField({ label, value, onChange, rows, recent, chooseFolder, noneLabel, onlyNone, hint, t }: {
   label: string; value: string; onChange: (key: string) => void;
   rows: readonly Row[]; recent: readonly string[];
-  chooseFolder?: () => Promise<string | null>; disabled?: boolean; t: Translate;
+  chooseFolder?: () => Promise<string | null>; noneLabel?: string; onlyNone?: boolean; hint?: string; t: Translate;
 }) {
   const [typing, setTyping] = useState(false);
-  const current = scopeOfKey(value);
+  const current = value === NONE ? 'all' : scopeOfKey(value);
   const options = useMemo(() => {
     const folders = folderCandidates(current, rows, recent);
     const items = folders.map(folder => ({ key: folder, text: folder }));
@@ -45,14 +48,17 @@ export function ScopeField({ label, value, onChange, rows, recent, chooseFolder,
     setTyping(true);
   };
   return <>
-    <Field label={label}>
-      <Select value={value} disabled={disabled} onChange={event => void pick(event.currentTarget.value)}>
-        <option value="all">{t('secrets.scope.all')}</option>
-        {options.map(item => <option key={item.key} value={item.key}>{item.text}</option>)}
-        <option value={CHOOSE}>{t('secrets.scope.choose')}</option>
-      </Select>
+    <Field label={label} hint={hint}>
+      {onlyNone && noneLabel
+        ? <Select value={NONE} disabled onChange={() => {}}><option value={NONE}>{noneLabel}</option></Select>
+        : <Select value={value} onChange={event => void pick(event.currentTarget.value)}>
+          {noneLabel && <option value={NONE}>{noneLabel}</option>}
+          <option value="all">{t('secrets.scope.all')}</option>
+          {options.map(item => <option key={item.key} value={item.key}>{item.text}</option>)}
+          <option value={CHOOSE}>{t('secrets.scope.choose')}</option>
+        </Select>}
     </Field>
-    {typing && <Field label={t('secrets.scope.pathAria')}>
+    {typing && value !== NONE && <Field label={t('secrets.scope.pathAria')}>
       <Input type="text" autoFocus autoComplete="off" spellCheck={false} maxLength={1024}
         placeholder={t('secrets.scope.pathPlaceholder')}
         onChange={event => { const path = event.currentTarget.value.trim(); onChange(path || 'all'); }} />
@@ -66,21 +72,24 @@ const kindName = (kind: Kind, t: Translate) => t(`secrets.kinds.${kind === 'apiK
 const layerName = (layer: Layer, t: Translate) => t(`secrets.layer.${layer}`);
 
 /** 追加と編集のダイアログ。枠なしの入力欄・✕ ・主のボタン 1 つ（やめるボタンは置かない） */
-export function ItemDialog({ mode, initial, originalLayer, rows, keys, recent, chooseFolder, t, onSubmit, onDelete, onClose }: {
+export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, recent, chooseFolder, t, onSubmit, onDelete, onClose }: {
   mode: 'add' | 'edit';
   initial: Draft;
-  originalLayer?: Layer;
+  /** 編集する項目の id（API キーを差し替えるときの注意に使う） */
+  rowId?: string;
   rows: readonly Row[];
   keys: readonly ApiKeyInfo[];
   recent: readonly string[];
   chooseFolder?: () => Promise<string | null>;
   t: Translate;
+  /** 確認から戻ってきたときの、直前の失敗の理由 */
+  initialError?: string;
   onSubmit: (draft: Draft) => Promise<void>;
   onDelete?: () => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError ?? '');
   const [busy, setBusy] = useState(false);
   const editing = mode === 'edit';
   const patch = (next: Partial<Draft>) => { setDraft(was => ({ ...was, ...next })); setError(''); };
@@ -98,15 +107,30 @@ export function ItemDialog({ mode, initial, originalLayer, rows, keys, recent, c
   const valueLabel = apiKey ? t('apiKeys.add.key') : login ? t('secrets.fields.password') : t('secrets.fields.value');
   const secretInput = apiKey || login || draft.kind === 'secret';
   const placeholder = editing && secretInput ? t('secrets.edit.replacePlaceholder') : '';
+  // 接続先が使っているキーを差し替えると、使っている接続先を確かめ直す（わずかに料金がかかる）
+  const costly = apiKey && editing && Boolean(keys.find(key => key.id === rowId)?.uses.some(use => use.kind === 'endpoint'));
+  const envNameField = <Field label={t('secrets.fields.envName')}>
+    <Input type="text" autoComplete="off" spellCheck={false} maxLength={128}
+      placeholder={apiKey ? 'OPENROUTER_API_KEY' : 'NODE_ENV'}
+      value={draft.name} onChange={event => {
+        const name = event.currentTarget.value;
+        // 名前を入れ始めたら、渡さないのままにせず、すべてのフォルダーへ渡す
+        patch({ name, ...(!draft.name.trim() && name.trim() && draft.scope === NONE ? { scope: 'all' } : {}) });
+      }} />
+  </Field>;
   return <ConfirmDialog className="secrets-dialog" title={editing ? t('secrets.edit.title') : t('secrets.add.title')}
     confirmLabel={editing ? t('secrets.edit.save') : t('secrets.add.submit')} confirmDisabled={busy}
     onConfirm={() => void submit()} onClose={onClose} error={error}>
-    <Field label={login ? t('secrets.fields.label') : t('secrets.fields.envName')}
-      hint={apiKey ? t('secrets.fields.apiKeyNameHint') : undefined}>
-      <Input type="text" autoComplete="off" spellCheck={false} maxLength={login ? 200 : 128}
-        placeholder={apiKey ? 'OPENROUTER_API_KEY' : login ? '' : 'NODE_ENV'}
-        value={draft.name} onChange={event => patch({ name: event.currentTarget.value })} />
-    </Field>
+    {login
+      ? <Field label={t('secrets.fields.label')}>
+        <Input type="text" autoComplete="off" spellCheck={false} maxLength={200} placeholder={t('secrets.fields.labelPlaceholderLogin')}
+          value={draft.label} onChange={event => patch({ label: event.currentTarget.value })} />
+      </Field>
+      : envNameField}
+    {!apiKey && !login && <Field label={t('secrets.fields.label')}>
+      <Input type="text" autoComplete="off" spellCheck={false} maxLength={200} placeholder={t('secrets.fields.labelPlaceholder')}
+        value={draft.label} onChange={event => patch({ label: event.currentTarget.value })} />
+    </Field>}
     {!editing && <Field label={t('secrets.add.kind')}>
       <Select value={draft.kind} onChange={event => {
         const kind = event.currentTarget.value as Kind;
@@ -133,18 +157,25 @@ export function ItemDialog({ mode, initial, originalLayer, rows, keys, recent, c
     {login && <>
       <Field label={t('secrets.fields.site')}>
         <Input type="text" autoComplete="off" spellCheck={false} maxLength={300} placeholder="example.com"
-          value={draft.site} onChange={event => patch({ site: event.currentTarget.value })} />
+          value={draft.site} onChange={event => {
+            const site = event.currentTarget.value;
+            patch({ site, ...(!draft.site.trim() && site.trim() ? { sitesOn: true } : {}) });
+          }} />
       </Field>
       <Field label={t('secrets.fields.username')}>
         <Input type="text" autoComplete="off" spellCheck={false} maxLength={200}
           value={draft.username} onChange={event => patch({ username: event.currentTarget.value })} />
       </Field>
     </>}
-    <Field label={valueLabel}>
+    <Field label={valueLabel} hint={costly ? t('apiKeys.replace.cost') : undefined}>
       <Input type={secretInput ? 'password' : 'text'} autoComplete="new-password" spellCheck={false} placeholder={placeholder}
         value={login ? draft.password : draft.value}
         onChange={event => patch(login ? { password: event.currentTarget.value } : { value: event.currentTarget.value })} />
     </Field>
+    {login && <label className="secrets-check">
+      <Checkbox checked={draft.sitesOn} onChange={event => patch({ sitesOn: event.currentTarget.checked })} />
+      <span>{t('secrets.uses.sitesOn')}<small>{sitesOf({ ...draft, sitesOn: true }).join(', ') || t('secrets.uses.sitesEmpty')}</small></span>
+    </label>}
     {draft.kind === 'var' && editing && <label className="secrets-check">
       <Checkbox checked={draft.toSecret} onChange={event => patch({ toSecret: event.currentTarget.checked })} />
       <span>{t('secrets.edit.toSecret')}<small>{t('secrets.edit.toSecretHint')}</small></span>
@@ -156,8 +187,10 @@ export function ItemDialog({ mode, initial, originalLayer, rows, keys, recent, c
         <option value="host">{layerName('host', t)}</option>
       </Select>
     </Field>
-    {!login && draft.name.trim() !== '' && <ScopeField label={t('secrets.uses.scope')} value={draft.scope}
-      onChange={scope => patch({ scope })} rows={rows} recent={recent} chooseFolder={chooseFolder} t={t} />}
+    {login && envNameField}
+    <ScopeField label={t('secrets.uses.scope')} value={draft.name.trim() ? draft.scope : NONE}
+      onChange={scope => patch({ scope })} rows={rows} recent={recent} chooseFolder={chooseFolder} t={t}
+      noneLabel={t('secrets.scope.none')} onlyNone={!draft.name.trim()} hint={t('secrets.uses.scopeHint')} />
     <Field label={t('secrets.fields.note')}>
       <Input type="text" autoComplete="off" maxLength={400} placeholder={t('secrets.fields.notePlaceholder')}
         value={draft.note} onChange={event => patch({ note: event.currentTarget.value })} />

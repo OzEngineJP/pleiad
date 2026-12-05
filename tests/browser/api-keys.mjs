@@ -21,7 +21,8 @@ const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
 
 const A = 'sk-or-v1-' + 'a'.repeat(24), B = 'sk-or-v1-' + 'b'.repeat(24), C = 'csk-' + 'c'.repeat(24), L = 'sk-lite-' + 'l'.repeat(24);
-const SECRET_VALUES = ['fake-account-secret-0001', 'fake-host-secret-0002', 'fake-imported-secret-0003', 'fake-login-password-0004', 'fake-new-api-key-0005'];
+const SECRET_VALUES = ['fake-account-secret-0001', 'fake-host-secret-0002', 'fake-imported-secret-0003', 'fake-login-password-0004', 'fake-new-api-key-0005',
+  'fake-memo-secret-0006', 'fake-shown-secret-0007'];
 
 function chromiumPath() {
   if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
@@ -49,8 +50,9 @@ try {
   await compat.set('delegation-routing:cerebras', { key: C });
   await createSecretStore({ file: path.join(dataDir, 'voice-secrets.json'), cipher: plainCipher }).set('openrouter', { key: B });
 
-  server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_VOICE_API: fakeOr.url,
+  const boot = () => startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake,codex', PLEIAD_VOICE_API: fakeOr.url,
     PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: path.join(dataDir, 'fake-codex.log') } });
+  server = await boot();
   const admin = await open({ port: server.port, token: server.token });
   const invoke = (op, args = {}) => admin.cmd('invoke', { op, args });
   try {
@@ -61,9 +63,22 @@ try {
     await invoke('secrets.save', { kind: 'var', label: 'NODE_ENV', note: '', env: { name: 'NODE_ENV', scope: 'all' }, value: 'fake-host-value', layer: 'host' });
     await invoke('secrets.save', { kind: 'secret', label: 'API_TOKEN', note: '共通の検証用トークン', env: { name: 'API_TOKEN', scope: 'all' }, value: SECRET_VALUES[0], layer: 'account' });
     await invoke('secrets.save', { kind: 'secret', label: 'LOCAL_TOKEN', note: 'この PC だけ', env: { name: 'LOCAL_TOKEN', scope: { folders: ['D:\\'] } }, value: SECRET_VALUES[1], layer: 'host' });
+    // 渡さない秘密の値・表示名と環境変数の名前が違う値・サイトが 3 つのログイン情報（最後の入力の記録つき）
+    await invoke('secrets.save', { kind: 'secret', label: 'MEMO_ONLY', note: '渡さない控え', env: null, value: SECRET_VALUES[5], layer: 'host' });
+    await invoke('secrets.save', { kind: 'secret', label: 'Shown name', note: '', env: { name: 'NAME_X', scope: 'all' }, value: SECRET_VALUES[6], layer: 'host' });
+    await invoke('secrets.save', { kind: 'login', label: 'example.test', note: '検証用', username: 'fake-user', password: SECRET_VALUES[3], env: null,
+      sites: ['a.example.test', 'b.example.test', 'c.example.test'], layer: 'host' });
   } finally {
     admin.ws.close();
   }
+  // 最後の入力は画面からは記録できないので、止めた状態で台帳に書き込み、起こし直す
+  await server.stop();
+  const ledgerFile = path.join(dataDir, 'secrets.json');
+  const ledger = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
+  const seeded = ledger.items.find(item => item.kind === 'login');
+  seeded.lastUse = { at: new Date(Date.now() - 3600_000).toISOString(), sessionId: null, site: 'a.example.test' };
+  fs.writeFileSync(ledgerFile, JSON.stringify(ledger));
+  server = await boot();
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   browser = await chromium.launch({ executablePath: chromiumPath() });
 
@@ -94,7 +109,7 @@ try {
     await target.click();
     await page.locator('#' + panel).waitFor({ state: 'visible' });
   };
-  const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); };
+  const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}${process.env.API_KEYS_SHOTS_SUFFIX || ''}.png`) }); };
   const text = (page, sel) => page.locator(sel).innerText();
   const panel = '#apiKeysPanel';
   const dialog = page => page.locator('dialog[open]');
@@ -127,10 +142,46 @@ try {
   check(await noOverflow(page), '1280・ライト: 横にはみ出さない');
   await shot(page, 'secrets-1280-light-host');
 
+  // ---- 戻した機能: 表示名・渡さない・最後の入力・ログイン情報の渡す場所と自動入力
+  const namedRow = await rowOf(page, 'NAME_X').innerText();
+  check(namedRow.includes('表示名: Shown name'), '一覧: 表示名が環境変数の名前と違うときは両方出る', namedRow);
+  const memoRow = await rowOf(page, 'MEMO_ONLY').innerText();
+  check(memoRow.includes('渡さない'), '一覧: 渡さない値は「渡さない」と出る', memoRow);
+  const loginRow = await rowOf(page, 'example.test').innerText();
+  check(loginRow.includes('最後の入力') && loginRow.includes('a.example.test'), '一覧: ログイン情報に最後の入力の日時とサイトが出る', loginRow);
+  check(await rowOf(page, 'NODE_ENV').first().getByRole('button', { name: 'アカウントの値に戻す' }).count() === 1, '↺: 名前は「アカウントの値に戻す」');
+  await shot(page, 'secrets-1280-light-restored');
+
+  await rowOf(page, 'MEMO_ONLY').getByRole('button', { name: /^編集/ }).click();
+  const memoEdit = dialog(page);
+  await memoEdit.waitFor({ state: 'visible' });
+  const memoPlace = memoEdit.getByLabel(/^渡す場所/);
+  check(await memoPlace.isDisabled() && (await memoPlace.inputValue()) !== 'all', '編集: 渡していない値は「渡さない」のまま（渡す範囲を広げない）');
+  await shot(page, 'secrets-1280-light-edit-none');
+  await memoEdit.getByLabel('メモ', { exact: true }).fill('メモだけ直した');
+  await memoEdit.getByRole('button', { name: '保存', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForFunction(selector => [...document.querySelectorAll(selector + ' .secrets-row')].some(row => row.textContent.includes('メモだけ直した')), panel);
+  check((await rowOf(page, 'MEMO_ONLY').innerText()).includes('渡さない'), '編集: メモだけ直しても、渡さないのまま');
+
+  await rowOf(page, 'example.test').getByRole('button', { name: /^編集/ }).click();
+  const loginEdit = dialog(page);
+  await loginEdit.waitFor({ state: 'visible' });
+  check(await loginEdit.getByRole('checkbox', { name: /サイトで自動入力に使う/ }).isChecked(), '編集: ログイン情報は「サイトで自動入力に使う」が入っている');
+  check(await loginEdit.getByLabel(/^渡す場所/).isDisabled(), '編集: ログイン情報も名前が空なら渡さない');
+  await shot(page, 'secrets-1280-light-edit-login');
+  await loginEdit.getByLabel('メモ', { exact: true }).fill('検証用 · 直した');
+  await loginEdit.getByRole('button', { name: '保存', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForFunction(selector => [...document.querySelectorAll(selector + ' .secrets-row')].some(row => row.textContent.includes('検証用 · 直した')), panel);
+  check((await rowOf(page, 'example.test').innerText()).includes('a.example.test, b.example.test, c.example.test'), '編集: メモだけ直しても、サイトは 3 つのまま残る');
+
   // ---- 追加のダイアログ: 枠なしの入力・✕・主ボタン 1 つ（やめるは置かない）
   await page.locator(`${panel} .secrets-toolbar`).getByRole('button', { name: '追加', exact: true }).click();
   const add = dialog(page);
   await add.waitFor({ state: 'visible' });
+  const addHeight = (await add.boundingBox()).height;
+  check(await add.getByLabel(/^渡す場所/).isDisabled(), '追加ダイアログ: 名前が空の間、渡す場所は「渡さない」だけ');
   check((await add.getByRole('button', { name: '追加', exact: true }).count()) === 1 && (await add.getByRole('button', { name: /やめる|キャンセル/ }).count()) === 0, '追加ダイアログ: 主ボタンは［追加］ 1 つで、やめるボタンは無い');
   check((await add.getByLabel('保存先').inputValue()) === 'host', '追加ダイアログ: 保存先の初期値は帯の範囲（この PC）');
   await shot(page, 'secrets-1280-light-add');
@@ -141,6 +192,8 @@ try {
   await add.getByLabel('種類').selectOption('var');
   check(await add.getByLabel(/提供元/).count() === 0, '追加ダイアログ: 変数には提供元が出ない');
   await add.getByLabel('名前', { exact: true }).fill('FAKE_VAR');
+  check(!(await add.getByLabel(/^渡す場所/).isDisabled()) && Math.abs((await add.boundingBox()).height - addHeight) < 2, '追加ダイアログ: 名前を入れても欄の数と高さは変わらず、渡す場所が選べる');
+  await shot(page, 'secrets-1280-light-add-named');
   await add.getByLabel('値', { exact: true }).fill('fake-var-value');
   await add.getByRole('button', { name: '追加', exact: true }).click();
   await page.waitForFunction(selector => !document.querySelector(selector), 'dialog[open]');
@@ -148,7 +201,7 @@ try {
   check((await rowOf(page, 'FAKE_VAR').innerText()).includes('fake-var-value'), '追加: 変数は一覧に値つきで並ぶ');
 
   // ---- 上書きをやめる: 確認 → この PC の項目だけが消える
-  const release = rowOf(page, 'NODE_ENV').first().getByRole('button', { name: 'NODE_ENV の上書きをやめる' });
+  const release = rowOf(page, 'NODE_ENV').first().getByRole('button', { name: 'アカウントの値に戻す' });
   await release.click();
   await dialog(page).waitFor({ state: 'visible' });
   check((await dialog(page).innerText()).includes('アカウントの値に戻します'), '上書きをやめる: まず確認が出る');
@@ -230,7 +283,9 @@ try {
   const orRow = page.locator(`${panel} .secrets-row`, { hasText: 'OpenRouter 互換' }).first();
   await orRow.getByRole('button', { name: /^編集/ }).click();
   await dialog(page).waitFor({ state: 'visible' });
-  await dialog(page).getByLabel('キー', { exact: true }).fill(A);
+  check((await dialog(page).innerText()).includes('わずかに料金がかかることがあります'), '差し替え: 接続先が使っているキーには、確かめ直しで料金がかかることがある旨が出る');
+  await shot(page, 'secrets-1280-light-edit-cost');
+  await dialog(page).getByLabel(/^キー/).fill(A);
   await dialog(page).getByRole('button', { name: '保存', exact: true }).click();
   await page.waitForSelector(`${panel} .secrets-result button[aria-label]`, { timeout: 20000 });
   check((await text(page, `${panel} .secrets-result`)).includes('つながりました'), '差し替え: 使っている接続先を確かめ直して ✓ を並べる');
@@ -282,6 +337,12 @@ try {
     await dialog(s.page).waitFor({ state: 'visible' });
     check(await noOverflow(s.page), `${width}px・${scheme}・追加のダイアログ: 横にはみ出さない`);
     await shot(s.page, `secrets-${width}-${scheme}-add`);
+    await s.page.keyboard.press('Escape');
+    await s.page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await rowOf(s.page, 'example.test').getByRole('button', { name: /^編集/ }).click();
+    await dialog(s.page).waitFor({ state: 'visible' });
+    check(await noOverflow(s.page), `${width}px・${scheme}・ログイン情報の編集: 横にはみ出さない`);
+    await shot(s.page, `secrets-${width}-${scheme}-edit-login`);
     await s.page.keyboard.press('Escape');
     await s.page.waitForFunction(() => !document.querySelector('dialog[open]'));
     await band(s.page, 'アカウント').click();
