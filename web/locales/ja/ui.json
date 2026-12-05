@@ -214,7 +214,8 @@
       "memory": "bot",
       "autoCompaction": "自動圧縮",
       "browser": "ブラウザー",
-      "computer": "コンピューターの操作"
+      "computer": "コンピューターの操作",
+      "operationAccess": "操作の権限"
     },
     "input": {
       "historyRecall": {
@@ -721,18 +722,36 @@
       "fullAccess": "つないだ端末は、この PC でできることがすべてできます"
     },
     "accessLevel": { "always": "常に許可", "ask": "確認する", "off": "使用しない" },
+    "operationAccess": {
+      "addSite": "＋ サイトを追加",
+      "addSiteTitle": "サイトを追加",
+      "siteField": "サイト",
+      "siteInvalid": "https://example.com の形で入力してください",
+      "addApp": "＋ アプリを追加",
+      "addAppTitle": "アプリを追加",
+      "appName": "アプリの名前",
+      "appLocation": "場所",
+      "appInvalid": "アプリの名前と場所を入力してください",
+      "add": "追加",
+      "removeSite": "「{{origin}}」を許可したサイトから消す",
+      "usableCount_other": "使える {{count}} 個",
+      "backToProfiles": "Chrome のプロフィールの一覧を閉じる",
+      "profileGroupLabel": "既定のプロフィールと使えるプロフィール",
+      "defaultColumn": "既定のプロフィール",
+      "usableColumn": "使える",
+      "makeDefault": "{{name}} を既定にする",
+      "allowProfile": "{{name}} を使えるようにする",
+      "defaultLocked": "既定のプロフィールは外せません",
+      "lastLocked": "使えるプロフィールは 1 つ以上残します",
+      "permitSite": "「{{origin}}」を許可する"
+    },
     "browser": {
-      "description": "外部の読み込みの確認と、エージェントが使う Chrome を設定します。",
-      "descriptionRemote": "外部の読み込みの確認を選びます。エージェントが使う Chrome は PC（ホスト）の画面で設定します。",
       "saveFailed": "保存できませんでした: {{error}}",
-      "agentOperation": { "title": "エージェントの操作", "bundled": "agent-browser {{version}} · 同梱" },
       "access": "ブラウザーの操作",
       "profiles": {
         "title": "Chrome のプロフィール",
         "allowed": "使ってよいプロフィール",
         "all": "すべてのプロフィール",
-        "description": "エージェントのウィンドウを開く Chrome のプロフィールです。会話ごとの切り替えは会話の側で行い、エージェントも一覧から選べます。",
-        "newDefault": "新しい会話のプロフィール",
         "lastUsed": "Chrome の最後に使ったもの",
         "notesTitle": "メモ",
         "notesNote": "エージェントがプロフィールを選ぶときの手がかりです（例: 「仕事のアカウント。社内のサイトはここ」）。メモはエージェントの一覧にも載ります。",
@@ -740,6 +759,34 @@
         "noteLabel": "{{name}} のメモ"
       },
       "agentBrowser": {
+        "setup": {
+          "status": "Chrome の準備が要ります",
+          "copied": "コピーしました",
+          "copyFailed": "コピーできませんでした。アドレスを選んでコピーしてください。",
+          "unreachable": "Chrome が起動していないか、リモート デバッグがオフです",
+          "unreachableNote": "Chrome を閉じているなら、起動すると自動で進みます。起動しているのに進まないときは、次の手順でオンにしてください。",
+          "step1": "次のアドレスをコピーします",
+          "step2": "Chrome のアドレス欄に貼り付けて開き、「Allow remote debugging for this browser instance」をオンにしてください",
+          "note": "オンになったら自動で進みます（押し直しは要りません）。この設定は 1 回だけで、Chrome を起動し直しても残ります。",
+          "copy": "アドレスをコピー"
+        },
+        "permission": {
+          "status": "Chrome に許可の確認が出ています",
+          "raise": "ダイアログを前に出す",
+          "note": "Chrome が確認を出し直しても、そのまま待ちます。「許可する」を押すまで続きます。",
+          "allowing": "Chrome につないでいます…"
+        },
+        "idleClose": {
+          "label": "使われていない Chrome のウィンドウを自動で閉じる",
+          "note": "最後の操作からこの時間が経った会話の専用ウィンドウを閉じ、直前の画面を会話に残します。ターン中・あなたが操作中・入力待ちのウィンドウは閉じません。",
+          "never": "自動で閉じない",
+          "minutes_other": "{{count}} 分",
+          "hours_other": "{{count}} 時間"
+        },
+        "denied": {
+          "status": "Chrome で許可されませんでした",
+          "retry": "もう一度"
+        },
         "title": "エージェントのブラウザー",
         "name": "Chrome",
         "description": "この PC の Chrome につなぎ、エージェントが操作します。",
@@ -755,23 +802,6 @@
           "revoked": "Chrome で許可が取り消されました。",
           "protocol": "Chrome が想定外の応答をしました。"
         },
-        "setup": {
-          "status": "Chrome の準備が要ります",
-          "unreachable": "Chrome が起動していないか、リモート デバッグがオフです",
-          "unreachableNote": "Chrome を閉じているなら、起動すると自動で進みます。起動しているのに進まないときは、次の手順でオンにしてください。",
-          "step1": "次のアドレスをコピーします",
-          "step2": "Chrome のアドレス欄に貼り付けて開き、「Allow remote debugging for this browser instance」をオンにしてください",
-          "note": "オンになったら自動で進みます（押し直しは要りません）。この設定は 1 回だけで、Chrome を起動し直しても残ります。",
-          "copy": "アドレスをコピー",
-          "copied": "コピーしました",
-          "copyFailed": "コピーできませんでした。アドレスを選んでコピーしてください。"
-        },
-        "permission": {
-          "status": "Chrome に許可の確認が出ています",
-          "raise": "ダイアログを前に出す",
-          "allowing": "Chrome につないでいます…",
-          "note": "Chrome が確認を出し直しても、そのまま待ちます。「許可する」を押すまで続きます。"
-        },
         "consent": {
           "status": "会話のエージェントが Chrome への接続の許可を待っています",
           "allow": "許可"
@@ -786,17 +816,6 @@
           "note": "押すと、Pleiad が Chrome の設定の画面を開き、リモート デバッグをオンにしてつなぎます。",
           "manual": "自分でオンにする"
         },
-        "idleClose": {
-          "label": "使われていない Chrome のウィンドウを自動で閉じる",
-          "note": "最後の操作からこの時間が経った会話の専用ウィンドウを閉じ、直前の画面を会話に残します。ターン中・あなたが操作中・入力待ちのウィンドウは閉じません。",
-          "never": "自動で閉じない",
-          "minutes_other": "{{count}} 分",
-          "hours_other": "{{count}} 時間"
-        },
-        "denied": {
-          "status": "Chrome で許可されませんでした",
-          "retry": "もう一度"
-        },
         "connected": {
           "status": "つながっています · {{browser}}",
           "disconnect": "切る",
@@ -804,17 +823,11 @@
         }
       },
       "confirm": {
-        "title": "外部の読み込み",
-        "scope": "可視化と、右の欄で開いた HTML ファイルで、「常に」許可したサイトのほかからの読み込み（画像・スクリプト・通信など）を止めます。Web のページと、既定のブラウザーで開いた HTML ファイルには効きません。すべての画面で共通の設定です。",
-        "scopeRemote": "可視化と、右の欄で開いた HTML ファイルで、「常に」許可したサイトのほかからの読み込み（画像・スクリプト・通信など）を止めます。Web のページと、既定のブラウザーで開いた HTML ファイルには効きません。すべての画面で共通の設定です。",
-        "agentTitle": "エージェントのサイト利用",
         "external": "外部の読み込みの前に確認",
         "agent": "エージェントがサイトを使う前に確認",
         "sites": "許可したサイト",
-        "stopped": "止めた出どころ",
         "externalList": "外部の読み込み",
         "agentList": "エージェントの利用",
-        "permit": "許可",
         "always": "常に",
         "ask": "毎回聞く",
         "remove": "消す",
@@ -823,7 +836,9 @@
         "blocked_other": "外部の読み込みを {{count}} 件止めています",
         "once": "一度だけ",
         "alwaysSite": "このサイトは常に",
-        "deny": "断る"
+        "deny": "断る",
+        "stopped": "止めた出どころ",
+        "permit": "許可"
       }
     },
     "computer": {

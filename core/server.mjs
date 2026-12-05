@@ -5013,8 +5013,6 @@ async function applyRoutingSettings(patch, where) {
   try {
     ({ own, settings } = layerRouting(await store.getPrefs(), patch, layer, {
       check: (changes) => {
-        const scopedKey = routingScopeErrorKey(changes, scope);
-        if (scopedKey) throw new RoutingSettingsError('scope', { key: scopedKey });
         if (!managedBackendIds) return;
         for (const candidates of Object.values(changes.tiers ?? {})) {
           for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);

@@ -1,14 +1,12 @@
 import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
-import { setupBrowserSettings } from '../../web/browser-settings.mjs';
 import { setupChromeProfilePill } from '../../web/chrome-profile-pill.mjs';
 import { profileMenuItems } from '../../web/chrome-profile-menu.mjs';
 import { validProfileNotes, parseProfileKey } from '../../web/chrome-profile-model.mjs';
 
 export const name = 'chrome-profiles-ui';
-export const title = 'プロフィールの設定と共通メニュー: メモ・既定・選択・忙しい理由';
-const tick = () => new Promise(resolve => setImmediate(resolve));
+export const title = 'プロフィールの共通メニューと道具の列の選択: メモ・選択・忙しい理由';
 
 export default async function (t) {
   const profiles = [{ browser: 'chrome', dir: 'Default', name: '個人', note: '' }, { browser: 'chrome', dir: 'Profile 1', name: '仕事', note: '社内サイト用' }];
@@ -30,44 +28,7 @@ export default async function (t) {
   assert.equal(parseProfileKey('chrome:../x'), null);
   t.ok('共通メニューが一覧のメモ・選択中・拒否理由を出し、選択を呼び出し側へ返す', true);
 
-  const nodes = { browserTab: new N('button'), browserPanel: new N('section') };
-  const original = document.getElementById;
-  document.getElementById = id => nodes[id] ?? null;
-  const prefs = { confirmAgentSites: true, chromeNewProfile: work, chromeProfileNotes: [{ ...work, note: '社内サイト用' }], agentSitePermissions: [
-    { agent: 'fake', profile: 'chrome:Default', origin: 'https://site.example', mode: 'always' },
-    { agent: 'fake', profile: 'chrome:Profile 1', origin: 'https://site.example', mode: 'always' },
-  ] };
   const writes = [];
-  try {
-    const settings = setupBrowserSettings({ available: true, getPrefs: () => prefs, getHostCaps: () => ({ chromeBrowser: 'available' }),
-      cmd: async (command, args) => {
-        if (command === 'chromeStatus') return { state: 'off' };
-        if (command === 'invoke') return { profiles, current: null, busy: null };
-        if (command === 'setPref') { writes.push(args); prefs[args.key] = args.value; }
-      } });
-    await settings.hostCapsChanged();
-    const section = nodes.browserPanel.querySelector('.browser-profile-setting');
-    assert.equal(section.hidden, false);
-    const pick = section.querySelector('.browser-pick');
-    const pickInput = pick.querySelector('input');
-    assert.equal(pickInput.attrs.title, 'chrome:Profile 1');
-    pickInput.blur = () => pickInput.dispatchEvent({ type: 'blur' });
-    pickInput.dispatchEvent({ type: 'focus' });
-    pick.querySelector('.clist').children[0].onmousedown({ preventDefault() {} });
-    await tick();
-    assert.equal(prefs.chromeNewProfile, null);
-    const input = section.querySelectorAll('input')[2];
-    assert.equal(input.value, '社内サイト用');
-    input.value = '法人用'; input.onchange(); await tick();
-    assert.deepEqual(prefs.chromeProfileNotes, [{ ...work, note: '法人用' }]);
-    const sites = nodes.browserPanel.querySelectorAll('.browser-site');
-    const one = sites.find(row => row.textContent.includes('個人'));
-    assert(one && sites.some(row => row.textContent.includes('仕事')));
-    one.querySelectorAll('button').at(-1).onclick(); await tick();
-    assert.deepEqual(prefs.agentSitePermissions.map(row => row.profile), ['chrome:Profile 1']);
-    assert(writes.length >= 3);
-  } finally { document.getElementById = original; }
-  t.ok('設定内だけで既定とメモを編集でき、許可の削除は同じサイトの別プロフィールを残す', true);
 
   // ---- 道具の列のプロフィール選択 pill とメニュー（第 10 段）
   {
