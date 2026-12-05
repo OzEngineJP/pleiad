@@ -30,9 +30,9 @@ export const remoteOps = [
   }),
   defineOp({
     id: 'remote.setResident', summary: 'agent:ops.remote.setResident.summary', risk: 'write',
-    riskReason: 'Only decides whether the desktop app keeps running in the tray and keeps the PC awake for remote devices; it does not pair, revoke or change the relay, and a human can undo it',
+    riskReason: 'Only decides whether the desktop app keeps the PC awake for remote devices; it does not pair, revoke or change the relay, and a human can undo it',
+    // 前の版の keepRunning が来ても、形の検査は通して捨てる（z.object は知らない項目を落とす）
     input: z.object({
-      keepRunning: z.boolean().optional().describe('agent:ops.remote.setResident.keepRunning'),
       sleep: z.enum(SLEEP_MODES).optional().describe('agent:ops.remote.setResident.sleep'),
     }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['remote', 'resident'] } },

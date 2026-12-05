@@ -3,7 +3,7 @@ import { inMobileShell } from '../../../remote-badge.mjs';
 import { focusRemoteControl } from '../../../remote-parts.mjs';
 import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from '../../../plus-billing.mjs';
 import { resetDateText } from '../../../plus-key-row.mjs';
-import { PlusSync, RemoteSpinner } from './PlusSync';
+import { RemoteSpinner } from './PlusSync';
 import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
 import { CloseIcon } from '../icons';
@@ -68,7 +68,6 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
     <PlusOperatorRow t={t} />
     <section className="rm-group" id="plusThisPc">
       <div className="rm-gh">{t('settings.plus.sectionPc')}</div>
-      {account?.status === 'plus' && <PlusSync view={state.sync} />}
       <HostState host={status.host} confirming={state.confirming} source={source} t={t} />
       <PlusRemoteLink t={t} />
     </section>

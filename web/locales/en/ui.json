@@ -141,18 +141,19 @@
     "appearance": {
       "language": {
         "title": "Language",
-        "description": "Used for the interface text and for date and number formats.",
         "auto": "Match OS",
         "autoResolved": "Match OS ({{lang}})",
-        "current": "Showing in {{lang}}",
         "saveFailed": "Couldn't save the language: {{error}}"
       },
       "theme": {
-        "description": "Choose the color theme.",
+        "title": "Theme",
         "auto": "Auto",
         "light": "Light",
         "dark": "Dark"
       }
+    },
+    "sync": {
+      "needPlus": "Settings sync is available once you sign in to Pleiad Plus."
     },
     "category": {
       "general": "General",
@@ -181,13 +182,14 @@
       "apiKeys": "Secrets and variables",
       "apiKeysUnencrypted": "Secrets and variables (stored unencrypted)",
       "usage": "Usage",
-      "appearance": "Appearance",
+      "appearance": "Appearance and language",
+      "sync": "Settings sync",
       "input": "Input",
       "context": "Plugins",
       "notify": "Notifications",
       "voice": "Calls",
       "remote": "Remote",
-      "plus": "Pleiad Plus",      "about": "About & updates",
+      "plus": "Pleiad Plus",      "about": "About Pleiad",
       "delegation": "Delegation",
       "memory": "Bots",
       "autoCompaction": "Auto compaction",
@@ -313,9 +315,9 @@
       "confirmBody": "Saves your conversations and drafts, then restarts Pleiad.",
       "confirmInstall": "Save and restart",
       "later": "Later",
-      "autoCheck": "Check for updates automatically",
-      "beta": "Get beta versions",
-      "autoDownload": "Download updates automatically",
+      "channel": "Release channel",
+      "channelStable": "Stable",
+      "channelBeta": "Beta",
       "releaseNotes": "Release notes",
       "docs": "User guide",
       "mcpTitle": "Use Pleiad from other AI tools",
@@ -326,7 +328,6 @@
       "copyFailed": "Couldn't copy",
       "resident": {
         "title": "Keep running",
-        "keepRunning": "Keep running when the window is closed (stay in the tray)",
         "launchAtLogin": "Start Pleiad when you sign in (starts without opening the window)",
         "launchAtLoginBlockedWin": "It is turned off in Windows Settings or the Startup tab of Task Manager. Turn it on there and Pleiad will start.",
         "launchAtLoginBlockedMac": "Allow it in System Settings under Login Items and Pleiad will start.",
@@ -346,7 +347,7 @@
       },
       "phone": {
         "title": "Phones",
-        "empty": "No phones are paired. Add one in Settings › Remote.",
+        "empty": "No phones are paired. Add one under Hosts and devices › Connect to this PC.",
         "lastSent": "Last sent {{when}}",
         "never": "Nothing sent yet",
         "on": "On",
@@ -409,7 +410,6 @@
         "getPlus": "Get Pleiad Plus",
         "usage": "This month: {{used}} / {{limit}} credits (resets on {{date}})",
         "limitReached": "Limit reached",
-        "sync": "Sync",
         "manage": "Manage account",
         "signOut": "Sign out",
         "disabled": "This account is no longer available",
@@ -765,10 +765,6 @@
           "failed": "Couldn't turn on the Chrome setting",
           "note": "Pleiad opens Chrome's settings page, turns on remote debugging, and connects.",
           "manual": "Turn it on yourself"
-        },
-        "autoAllow": {
-          "label": "Answer Chrome's prompt automatically",
-          "note": "Pleiad answers Chrome's \"Allow remote debugging?\" prompt for you, only for connections you allowed on the card or with Connect, and for conversations in a no-confirmation mode."
         },
         "idleClose": {
           "label": "Close idle Chrome windows after",
@@ -1747,12 +1743,6 @@
     "row": {
       "shadowed": "An override in the same location takes precedence",
       "conditional": "Only for {{paths}}"
-    },
-    "budget": {
-      "label": "Budget for your instructions",
-      "unit": "tokens",
-      "note": "When your user and location instructions together exceed this, the conversation's side panel says so (the conversation is not stopped)",
-      "invalid": "Enter a whole number from {{min}} to {{max}}"
     },
     "tabs": {
       "aria": "Plugin categories",
@@ -4088,7 +4078,7 @@
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
       "remote": "Settings › Remote",
-      "plus": "Settings › Pleiad Plus"
+      "sync": "Settings › Settings sync"
     },
     "outcome": {
       "allowed": "Approved",
@@ -4922,15 +4912,9 @@
     "settingFailed": "Could not save auto compaction settings: {{error}}",
     "otherConversationFailed": "Could not complete compaction for “{{title}}”: {{error}}",
     "autoEnabled": "Automatically compact idle conversations",
-    "minSize": "Minimum size",
-    "delegatedSize": "Room before compacting delegated children",
-    "delegatedHint": "A delegated Claude child is compacted automatically by Claude Code once its context passes its fixed part (the size of its first request: instructions, tools, and so on) plus this amount. 0 turns it off (the Claude Code default); otherwise at least 30k. Parent conversations are not affected",
-    "kTokens": "k tokens",
+    "fixedValues": "The size that triggers compaction (150k tokens), the room before delegated children are compacted (100k tokens) and the wait after you leave (50 min for Claude Code, 25 min for the others) are fixed and cannot be changed",
     "agent": "Agent",
     "enabled": "On / Off",
-    "delay": "Delay",
-    "agentDelay": "{{agent}} delay",
-    "minutes": "min",
     "saveFailed": "Could not save auto compaction settings: {{error}}"
   },
   "contextRebuild": {
@@ -5510,22 +5494,23 @@
       "plusAccount": "This account can't use the official relay"
     },
     "settings": {
-      "intro": "Talk to the agent: your voice is transcribed and sent to the conversation, and the reply is read aloud. They go through Pleiad Plus or the chosen OpenRouter key.",
       "loadFailed": "Could not load: {{error}}",
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
       "key": {
-        "title": "OpenRouter key"
+        "title": "Key used for calls"
       },
       "models": {
-        "title": "Models and voice",
+        "stt": "Transcription model",
+        "fallback": "Fallback transcription model",
+        "tts": "Speech model",
+        "voice": "Voice",
         "fallbackHint": "Used when the main model is busy and turns a request down. Leave empty for no fallback",
         "language": "Speech language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",
         "en": "English"
-      },
-      "nextCall": "Pause length, speaking to stop the reading, echo cancellation, the acknowledgement phrase, and the waiting narration are fixed in the product."
+      }
     }
   },
   "storage": {

@@ -32,22 +32,22 @@ const cancelCount = async (from) => (await frames()).slice(from).filter((f) => f
 const closedAgy = async (from) => { const spawned = (await pids()).slice(from); return spawned.length >= 1 && spawned.every((pid) => !alive(pid)); };
 
 try {
-  // ---- 内部呼び出し: 応答が返らなくても、猶予の後に上限（acpLimit）として投げる
+  // ---- 内部呼び出し: 応答が返らなくても、猶予の後に上限（backendLimit）として投げる
   let before = (await frames()).length;
   let spawnedBefore = (await pids()).length;
   let started = Date.now();
   let error = null, value = null;
   try { value = await Promise.race([backend.internalTurn({ prompt: "limit-text-hang" }), new Promise((_, reject) => setTimeout(() => reject(new Error("internalTurn が猶予の後も返らない")), 20_000))]); } catch (e) { error = e; }
   let waited = Date.now() - started;
-  ok("内部呼び出しは、上限の 1 行の後に応答が返らなくても上限として投げる", error?.acpLimit && /^Third-party quota reached\./.test(error.message) && value === null && error.acpLimit.resetsAt > Date.now(),
-    JSON.stringify({ message: error?.message, acpLimit: error?.acpLimit, waited }));
+  ok("内部呼び出しは、上限の 1 行の後に応答が返らなくても上限として投げる", error?.backendLimit && /^Third-party quota reached\./.test(error.message) && value === null && error.backendLimit.resetsAt > Date.now(),
+    JSON.stringify({ message: error?.message, backendLimit: error?.backendLimit, waited }));
   ok("内部呼び出しは猶予の後に（15 秒の手前で）返り、起こした agy を残さない", await cancelCount(before) <= 1 && await closedAgy(spawnedBefore) && waited >= 400 && waited < 15_000,
     JSON.stringify({ waited, cancels: await cancelCount(before), spawned: (await pids()).slice(spawnedBefore) }));
 
   // 応答がすぐ返る従来の経路（上限の 1 行 + end_turn）も上限のまま、普通の返事は返る
   error = null;
   try { await backend.internalTurn({ prompt: "limit-text" }); } catch (e) { error = e; }
-  ok("応答が返る上限の 1 行は、従来どおり上限として投げる", Boolean(error?.acpLimit), error?.message);
+  ok("応答が返る上限の 1 行は、従来どおり上限として投げる", Boolean(error?.backendLimit), error?.message);
   const normal = await backend.internalTurn({ prompt: "こんにちは" });
   ok("普通の内部呼び出しは返事を返す", normal?.text?.includes("了解") && !normal.aborted, JSON.stringify(normal?.text));
 

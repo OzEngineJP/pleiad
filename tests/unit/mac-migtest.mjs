@@ -168,6 +168,63 @@ export default async function (t) {
   t.ok('秘密の暗号文はレポートの artifact に入れない', !/reportDir, `\$\{name\}-secret/.test(runnerSource));
   const modeSource = fs.readFileSync(path.join(root, 'scripts', 'mac-migtest', 'migtest-mode.cjs'), 'utf8');
   t.ok('Squirrel の試験は、更新・本体の出来事とアプリの終了を順に結果へ残す', ['native:', 'updater:update-downloaded', 'updater:quit-and-install', 'app:before-quit', "phase: 'progress'"].every(text => modeSource.includes(text)));
+  t.ok('Squirrel の試験は updater と native の両方の error で文・code・domain を報告に入れ、終わりの phase を progress で上書きしない',
+    modeSource.includes("native.on('error', error => failWith('native:error', 'error', error))")
+    && modeSource.includes("autoUpdater.on('error', error => failWith('updater:error', 'error', error))")
+    && modeSource.includes('domain:')
+    && modeSource.includes('finalReport'));
+
+  // 項目 b（id をまたぐ Squirrel 更新の断り）の判定
+  const { evaluateSquirrelCrossIdRejection, SQUIRREL_REJECT_DOMAIN, SQUIRREL_REJECT_MESSAGE } = await import(pathToFileURL(path.join(root, 'scripts', 'mac-migtest', 'runner.mjs')).href);
+  const rejectEvents = [
+    'updater:checking-for-update',
+    'updater:update-available',
+    'updater:update-downloaded',
+    'updater:quit-and-install',
+    'native:checking-for-update',
+    'native:update-available',
+    'updater:error',
+    'native:error',
+  ].map(eventName => ({ at: '2026-01-01T00:00:00.000Z', name: eventName }));
+  const goodReport = {
+    ok: false,
+    phase: 'error',
+    last: 'native:error',
+    error: `${SQUIRREL_REJECT_MESSAGE} for ${MIGTEST.oldId} within file:///tmp/update.test/`,
+    code: 2,
+    domain: SQUIRREL_REJECT_DOMAIN,
+    events: rejectEvents,
+  };
+  const baseCheck = (report, overrides = {}) => evaluateSquirrelCrossIdRejection({
+    report,
+    actualVersion: VARIANTS.old101.version,
+    actualBundleId: MIGTEST.oldId,
+    ...overrides,
+  });
+  const accepted = baseCheck(goodReport);
+  t.ok('項目 b: update-available と update-downloaded の後に SQRLUpdaterErrorDomain の断りで終わり、元の id・元の版のままなら ok',
+    accepted.ok === true && accepted.errorPhase === 'error' && accepted.domain === SQUIRREL_REJECT_DOMAIN && accepted.code === 2);
+  t.ok('項目 b: updater:error のみ・native:error のみで終わっても、条件を満たせば ok',
+    baseCheck({ ...goodReport, last: 'updater:error', events: rejectEvents.slice(0, -1) }).ok === true
+    && baseCheck({ ...goodReport, events: rejectEvents.filter(event => event.name !== 'updater:error') }).ok === true);
+  t.ok('項目 b: phase が progress のまま（error・domain なし）の報告は not ok',
+    baseCheck({ phase: 'progress', last: 'native:error', events: rejectEvents }).ok === false);
+  t.ok('項目 b: domain が SQRLUpdaterErrorDomain 以外または無しなら not ok',
+    baseCheck({ ...goodReport, domain: 'NSCocoaErrorDomain' }).ok === false
+    && baseCheck({ ...goodReport, domain: null }).ok === false);
+  t.ok('項目 b: 断りの文が無い・別のエラー文なら not ok',
+    baseCheck({ ...goodReport, error: '' }).ok === false
+    && baseCheck({ ...goodReport, error: 'Code signature invalid' }).ok === false);
+  t.ok('項目 b: update-available や update-downloaded の前に落ちたなら not ok',
+    baseCheck({ ...goodReport, phase: 'download-error', events: rejectEvents.slice(0, 2) }).ok === false
+    && baseCheck({ ...goodReport, events: rejectEvents.filter(event => event.name !== 'updater:update-downloaded') }).ok === false
+    && baseCheck({ ...goodReport, events: [{ at: '2026-01-01T00:00:00.000Z', name: 'updater:error' }, ...rejectEvents] }).ok === false);
+  t.ok('項目 b: エラーの後に別の出来事が続いて終わったなら not ok',
+    baseCheck({ ...goodReport, events: [...rejectEvents, { at: '2026-01-01T00:00:00.000Z', name: 'native:update-downloaded' }] }).ok === false);
+  t.ok('項目 b: アプリの版や bundle id が変わっていたら not ok',
+    baseCheck(goodReport, { actualVersion: VARIANTS.new200.version }).ok === false
+    && baseCheck(goodReport, { actualBundleId: MIGTEST.newId }).ok === false);
+
   const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'mac-migration-test.yml'), 'utf8');
   t.ok('artifact は結果（落ちても残る）と大きい成果物に分ける', /name: mac-migtest-report/.test(workflow) && /name: mac-migtest-artifacts/.test(workflow) && workflow.indexOf('name: mac-migtest-report') < workflow.indexOf('name: mac-migtest-artifacts') && !/name: mac-migtest\n/.test(workflow));
 }

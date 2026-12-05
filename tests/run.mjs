@@ -94,6 +94,8 @@ const SUITES = [
   // バックエンドごとの内部呼出しの契約（偽の SDK / RPC で、ephemeral・道具/MCP/hooks の閉じ方・fail-closed）
   './unit/claude-internal-call.mjs',
   './unit/codex-internal-call.mjs',
+  // 内部呼出しの上限の印（error.backendLimit）: Claude・Codex・OpenCode が共通の形で投げる・上限でない失敗には付けない・心拍が次の候補へ進む
+  './unit/internal-limit-mark.mjs',
   // 履歴を残さない口の無い 4 backend の隔離: 使い捨てホーム/DB・道具と認証の閉じ方・ACP の結線と掃除
   './unit/backend-internal-isolation.mjs',
   // 旧内部会話の分類（durable 印だけ・チャンネル/スレッド無し）と、ネイティブ id から host の印を引く境界
@@ -560,8 +562,6 @@ const SUITES = [
   './unit/composer-settings.mjs',
   // アカウント別のモデル一覧の画面配線（委譲表示・bot ページ・スレッド入力欄）
   './unit/web-account-models.mjs',
-  // 設定 › 入力（web/input-settings.mjs）: 次の発言の候補の行は、能力の印があるエージェントがいるときだけ（#147）
-  './unit/input-settings.mjs',
   './unit/context-transports.mjs',
   // 外部 MCP の接続の鍵: 起動ごとに変わる値では変わらず、${env:…} の参照先を変えたら変わる
   './unit/context-key.mjs',
@@ -817,6 +817,7 @@ const SUITES = [
   // 形式 1（記録ごとの JSON）→ 2（SQLite）の移行: 成功・失敗しても元が残る・2 回目は移行しない・整形済み/compact
   './unit/schema-migration.mjs',
   './unit/prefs-migrations.mjs',
+  './unit/retired-settings.mjs',
   // 設定の範囲: 一度きりの移行で効いている値が変わらない（乱数の全数）・版を戻した差分はこの PC へ・優先順位と出どころ・ops の scope
   './unit/settings-scope.mjs',
   // データ置き場のプロセス単位の排他: 生きている別プロセスがあれば止める・古いロックは取り直す・消した会話を更新で戻さない

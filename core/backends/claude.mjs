@@ -51,6 +51,7 @@ import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { claudeOwnDirEnv } from "../claude-connectors-auth.mjs";
 import { OWN_DIR } from "../claude-own-dir.mjs";
 import { createNativeListMemo, projectsStamp } from "../claude-native-list.mjs";
+import { limitError, markLimit, limitOf } from "./limit-error.mjs";
 
 const NL = String.fromCharCode(10);
 
@@ -1727,10 +1728,12 @@ export const backend = {
    * 履歴に残さない 1 回きりの内部呼出し（Issue #180。core/internal-call.mjs → host.internalCall）。
    * 道具も設定も要らないので settingSources / allowedTools を切って軽く回し、persistSession: false で
    * 接続先の会話一覧にも残さない。止められた（signal）ときは null、失敗は投げる（取れた分の使用量は error.usage に載せる）。
-   * 返りは { text, usage }。usage は測れなければ null（0 扱いにしない。core/usage.mjs の internalTask 行へ渡る）
+   * 返りは { text, usage }。usage は測れなければ null（0 扱いにしない。core/usage.mjs の internalTask 行へ渡る）。
+   * 使用量の上限で断られたときは、ふだんのターンと同じ判定（normalizeSdkMessage の limit / limitInfo）で見分け、
+   * 上限の印（error.backendLimit = { resetsAt, window }。core/backends/limit-error.mjs）つきで投げる（断りの文は text に混ぜない）
    */
   async internalTurn({ prompt, model, signal, locale, cwd, endpoint, connectorsEnv = null, connectors = null }) {
-    let text = "", usage = null;
+    let text = "", usage = null, limit = null, limitInfo = null, limitText = "";
     const ac = new AbortController();
     const stop = () => ac.abort();
     if (signal?.aborted) return null;
@@ -1770,7 +1773,19 @@ export const backend = {
           ...(endpoint ? { env: claudeCompatEnv(process.env, endpoint) }
             : connectors?.identity === OWN_DIR ? { env: claudeOwnDirEnv(process.env, connectorsEnv) } : {}) },
       })) {
-        if (m.type === "assistant") for (const b of m.message?.content ?? []) if (b.type === "text") text += b.text;
+        // 上限の見分けは、ふだんのターンと同じ（rate_limit_event は解除時刻と枠だけ覚え、止まった印は断られたときの assistant の error・429 の result だけ）
+        if (m.type === "rate_limit_event" || m.type === "assistant" || m.type === "result") {
+          for (const ev of normalizeSdkMessage(m)) {
+            if (ev.type === "limitInfo") limitInfo = mergeLimit(limitInfo, ev);
+            else if (ev.type === "limit") limit = mergeLimit(limit ?? limitInfo, ev);
+          }
+        }
+        if (m.type === "assistant") {
+          const said = (m.message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+          if (m.error === "rate_limit") limitText = said || limitText;   // 断りの文は返事ではない
+          else text += said;
+        }
+        if (m.type === "result" && limit && !limitText && typeof m.result === "string") limitText = m.result;
         // 最後の result メッセージにこの呼出しの使用量が載る（入力はキャッシュの作成・読みを含む）
         if (m.type === "result" && m.usage) {
           const cached = (m.usage.cache_creation_input_tokens ?? 0) + (m.usage.cache_read_input_tokens ?? 0);
@@ -1778,11 +1793,15 @@ export const backend = {
             costUsd: Number.isFinite(m.total_cost_usd) ? m.total_cost_usd : null };
         }
       }
+      // 断られた（SDK が例外にせず result だけで終えた場合）。取れた text は上限の文ではないので捨てる
+      if (limit && !ac.signal.aborted) throw limitError(limitText || "Claude usage limit reached", limit);
     } catch (err) {
-      // 秘密を消すために Error を作り直しても、呼び出し側が使う code（INTERNAL_UNAVAILABLE 等）・usage・cause は落とさない
-      const e = endpoint ? new Error(redactSecret(err?.message ?? err, endpoint?.key)) : err;
+      // 秘密を消すために Error を作り直しても、呼び出し側が使う code（INTERNAL_UNAVAILABLE 等）・usage・cause・上限の印は落とさない
+      const failure = limit && !ac.signal.aborted && !limitOf(err)
+        ? markLimit(err instanceof Error ? err : new Error(String(err)), limit) : err;
+      const e = endpoint ? new Error(redactSecret(failure?.message ?? failure, endpoint?.key)) : failure;
       e.usage = usage;
-      if (e !== err) { e.code = err?.code; e.cause = err; }
+      if (e !== failure) { e.code = failure?.code; e.cause = failure; if (limitOf(failure)) e.backendLimit = failure.backendLimit; }
       if (ac.signal.aborted) return { text, usage, aborted: true };
       throw e;
     } finally { signal?.removeEventListener?.("abort", stop); }

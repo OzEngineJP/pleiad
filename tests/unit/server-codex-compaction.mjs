@@ -38,7 +38,7 @@ export default async function (t) {
     for (const kind of ['instruction', 'skill', 'mcp']) {
       await c.cmd('setContextSettings', { place: scratch, kind, value: { owner: 'ply', user: none, directory: none } });
     }
-    await c.cmd('setAutoCompaction', { settings: { enabled: true, minTokens: 40000, codex: { enabled: true, delayMinutes: 25 } } });
+    await c.cmd('setAutoCompaction', { settings: { enabled: true, codex: { enabled: true } } });
     const { sessionId: sid } = await c.cmd('newSession', { backend: 'codex', cwd: scratch, mode: 'yolo' });
     const turn = await c.runTurn({ sessionId: sid, prompt: 'first', cwd: scratch }, { ms: 20_000 });
     t.ok('専用サーバーで最初のターンを送れる', turn.outcome === 'ok');

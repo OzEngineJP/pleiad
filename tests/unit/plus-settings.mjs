@@ -28,6 +28,8 @@ const buttonTexts = root => [...root.querySelectorAll('button')].map(btn => btn.
 
 export default async function (t) {
   const { PlusSettings, PlusWorkspaceSettings, PlusPageContext } = await loadReactView(new URL('../../web/ui/frame/settings/PlusSettings.tsx', import.meta.url));
+  // 同期は Plus のアカウントとは別の「設定同期」のページに出る。同じ source で 2 つのページを並べて描く
+  const { SyncSettings } = await loadReactView(new URL('../../web/ui/frame/settings/SyncSettings.tsx', import.meta.url));
 
   // ---- 1. アカウント画面（PlusSettings）: 状態ごとの表示とコマンド（使用量・請求・ストレージは出さない） ----
   {
@@ -57,7 +59,10 @@ export default async function (t) {
       };
       flushSync(() => root.render(createElement(PlusPageContext.Provider, { value: pageValue },
         createElement(PlusSettings, { source, t: translate, openExternal: url => opened.push(url) }))));
-      mounted = () => root.unmount();
+      const syncPanel = document.body.appendChild(document.createElement('section'));
+      const syncRoot = createRoot(syncPanel);
+      flushSync(() => syncRoot.render(createElement(SyncSettings, { source, t: translate })));
+      mounted = () => { root.unmount(); syncRoot.unmount(); };
       const setStatus = status => {
         currentStatus = status;
         flushSync(() => source.event({ type: 'plusStatus', status }));
@@ -161,12 +166,15 @@ export default async function (t) {
 
       // 同期のまとまり・容量上限（リセットのボタンは出さない）
       setStatus({ ...BASE, signedIn: true, account: { ...ACCOUNT, status: 'free', plan: null } });
-      t.ok('free: 同期のまとまりは出さない', !panel.querySelector('#plusSyncSection'));
+      t.ok('free: 同期のまとまりは出さず、Plus にログインすると使えると案内する',
+        !syncPanel.querySelector('#plusSyncSection') && syncPanel.textContent.includes('Pleiad Plus にログインすると使えます'), syncPanel.textContent);
+      t.ok('同期は Plus のアカウントのページには出ない', !panel.querySelector('#plusSyncSection'));
       setStatus({ ...BASE, signedIn: true, account: ACCOUNT, host: { state: 'registered' } });
-      t.ok('plus: 同期のまとまりが出る', panel.querySelector('#plusSyncSection')?.textContent.includes('設定と Pleiad の skill を同期する'));
+      t.ok('plus: 同期のまとまりが設定同期のページに出る', syncPanel.querySelector('#plusSyncSection')?.textContent.includes('設定と Pleiad の skill を同期する'), syncPanel.textContent);
+      t.ok('同期は Plus のアカウントのページには出ない（plus）', !panel.querySelector('#plusSyncSection'));
       flushSync(() => source.event({ type: 'plusSyncStatus', status: { state: 'quota', totalBytes: 2000, limitBytes: 2000 } }));
       t.ok('容量上限でも同期のリセットのボタン・確かめは出さない',
-        !byFk(panel, 'syncReset') && !byFk(panel, 'syncResetYes') && panel.textContent.includes('同期の容量の上限に達しました'));
+        !byFk(panel, 'syncReset') && !byFk(panel, 'syncResetYes') && syncPanel.textContent.includes('同期の容量の上限に達しました'), syncPanel.textContent);
       t.ok('同期のリセットは送らない', !invoked.some(([op]) => op === 'plus.syncReset'));
 
       // ログインで委譲と通話に plus が自動で選ばれた案内（文字の「閉じる」ではなくアイコンの閉じるボタン）
@@ -372,7 +380,10 @@ export default async function (t) {
       const panel = document.body.appendChild(document.createElement('section'));
       const root = createRoot(panel);
       flushSync(() => root.render(createElement(PlusSettings, { source, t: translate, openExternal: () => {} })));
-      unmount = () => root.unmount();
+      const syncPanel = document.body.appendChild(document.createElement('section'));
+      const syncRoot = createRoot(syncPanel);
+      flushSync(() => syncRoot.render(createElement(SyncSettings, { source, t: translate })));
+      unmount = () => { root.unmount(); syncRoot.unmount(); };
       const emit = detail => flushSync(() => source.event(detail));
       await new Promise(resolve => setImmediate(resolve));
       const dialog = () => document.getElementById('plusSyncApproval');
@@ -415,13 +426,13 @@ export default async function (t) {
       byFk(dialog(), 'syncApproveYes').click();
       await new Promise(r => setImmediate(r));
       t.ok('取り下げられていたら窓を閉じ、同期の行に「取り下げられました」',
-        !dialog()?.open && panel.textContent.includes('申し込みが取り下げられました'));
+        !dialog()?.open && syncPanel.textContent.includes('申し込みが取り下げられました'), syncPanel.textContent);
       emit({ type: 'plusSyncStatus', status: { state: 'waiting_key', wait: { kind: 'preparing', relogin: true } } });
       t.ok('自動で始め直すために再ログインが必要なら案内を出す',
-        panel.textContent.includes('ログインし直してください') && byFk(panel, 'syncRelogin') !== null && !byFk(panel, 'syncReset'));
+        syncPanel.textContent.includes('ログインし直してください') && byFk(syncPanel, 'syncRelogin') !== null && !byFk(syncPanel, 'syncReset'));
       emit({ type: 'plusSyncStatus', status: { state: 'waiting_key', wait: { kind: 'restarted', keyId: 'key-new', byName: 'lap' } } });
       replies['plus.syncAcceptRestart'] = { accepted: true, status: { state: 'waiting_key', wait: { kind: 'approval' } } };
-      byFk(panel, 'syncAcceptRestart').click();
+      byFk(syncPanel, 'syncAcceptRestart').click();
       await new Promise(r => setImmediate(r));
       t.ok('始め直された同期に加わる操作は、表示した鍵の ID を送る',
         invoked.at(-1)?.[0] === 'plus.syncAcceptRestart' && invoked.at(-1)[1].keyId === 'key-new');

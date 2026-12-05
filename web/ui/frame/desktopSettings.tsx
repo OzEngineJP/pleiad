@@ -70,6 +70,13 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       return () => <NotificationSettings source={notifications} t={t} />;
     },
   });
+  if (plus) entries.push({
+    id: 'sync', group: 'application', get label() { return t('settings.nav.sync'); },
+    loadBody: async () => {
+      const { SyncSettings } = await import('./settings/SyncSettings');
+      return () => <SyncSettings source={plus.source} t={t} />;
+    },
+  });
   if (setup) entries.push({
     id: 'setup', group: 'application', get label() { return t('settings.nav.agents'); },
     loadBody: async () => {
