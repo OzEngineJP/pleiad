@@ -913,7 +913,7 @@
         "since": "更新≧日時（ISO/epoch ms）。",
         "until": "更新≦日時（ISO/epoch ms）。",
         "speaker": "発言者。既定 any。",
-        "includeDelegated": "委譲の子も含む（既定 false）。",
+        "includeDelegated": "委譲の子と bot の会話も含む（既定 false）。",
         "includeToolInputs": "ツール入力も検索（既定 false）。",
         "sessionIds": "対象の会話 id。",
         "sort": "既定 relevance。",
@@ -2179,8 +2179,7 @@
       "changes": "前のターンから記憶が変わりました:",
       "add": "追加: {{text}}",
       "edit": "直した: {{text}}",
-      "forget": "忘れた: {{text}}",
-      "related": "この話に関係する記憶:"
+      "forget": "忘れた: {{text}}"
     },
     "reason": {
       "empty": "本文が空です。",

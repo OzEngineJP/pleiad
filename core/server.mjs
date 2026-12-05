@@ -512,7 +512,7 @@ import { createPlyShellHolder } from './pleiad-shell-held.mjs';
 import { createHostSessionSearch } from './session-search-host.mjs';
 import { INDEX_FILE as SEARCH_INDEX_FILE } from './session-search-index.mjs';
 import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptionNote, heldNoticeNote, settingsResumePrompt } from './interrupt-stops.mjs';
-import { splitLeadingNotes } from './system-messages.mjs';
+import { splitLeadingNotes, stripMetaLeadingNotes } from './system-messages.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
 import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
@@ -4831,6 +4831,15 @@ function inUploadDir(file) {
   return process.platform === "win32" ? file.toLowerCase().startsWith((UPLOAD_DIR + path.sep).toLowerCase()) : file.startsWith(UPLOAD_DIR + path.sep);
 }
 
+async function presentSteeredAttachments(sessionId, { key, prompt, attachments }, turn = runtime.turns.get(sessionId)) {
+  if (!turn || !attachments?.length) return;
+  (turn.steeredAttachments ??= []).push({ key, prompt });
+  touchCard(turn);
+  const work = presentAttachments(sessionId, attachments, makeEmit({ ...turn, presentKey: key }));
+  turn.presentWrites.push(work);
+  await work;
+}
+
 /**
  * チャンネルの投稿に付ける添付の実物を確かめる（channels.post の attachments）。会話の添付（presentAttachments）と同じ規則で、
  * 置き場（attachFile が置いた、この端末から送ったもの）の中のファイルと、読んでよいホストのファイル（UNC・データ置き場は断る）だけ。
@@ -8939,9 +8948,7 @@ const outbox = createMessageQueue({
     // 渡った合図を出せないバックエンドは受理した時点で渡ったとみなす。合図を後から出すバックエンドは、その合図で台帳に載せる（nativeId も一緒に）
     if (!turn.control.steerConfirms || recovered) await recordHumanDelivery(sessionId, item.id, null, item);
     if (item.args.attachments?.length) {
-      (turn.steeredAttachments ??= []).push({ key: item.id, prompt: item.args.prompt });
-      touchCard(turn);
-      await presentAttachments(sessionId, item.args.attachments, makeEmit({ ...turn, presentKey: item.id }));
+      await presentSteeredAttachments(sessionId, { key: item.id, prompt: item.args.prompt, attachments: item.args.attachments }, turn);
     }
   },
 });
@@ -9978,7 +9985,7 @@ worktreeSweepSoon();
 function makeBotHost() {
   return createBotHost({
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos,
-    createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal,
+    createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
     // 使用量の上限の休みが始まった・明けた。明けたら、休みで待たせていた完了通知・sessions.send を配り直す
     restingChanged: () => {
       // 休みの始まり・明けは、会話の「空いた」出来事ではないので、待っている知らせ（ジョブの終わり・完了通知・設定の承認の結果）を個別に起こす（Issue #329）
@@ -10822,14 +10829,24 @@ async function afterResult(ctx, result) {
   if (turn.info.sessionId) {
     await turn.setup;
     if (attachments.length || turn.steeredAttachments?.length) {
-      await Promise.all(turn.presentWrites);
-      // 中断の後に添えた文は発言から切り分けてから照らす（history.loadTranscript と同じ）
-      const messages = splitLeadingNotes(await ctx.backend.getMessages(turn.info.sessionId));
+      for (let seen = 0; seen < turn.presentWrites.length;) {
+        const batch = turn.presentWrites.slice(seen);
+        seen = turn.presentWrites.length;
+        await Promise.all(batch);
+      }
+      // 中断の後に添えた文は発言から切り分けてから照らす（history.loadTranscript と同じ）。bot の会話ではチャンネル包みの行（channelEvent）も元の prompt と照らす
+      const shownMessages = await ctx.backend.getMessages(turn.info.sessionId);
+      const messages = splitLeadingNotes(shownMessages);
+      const record = await conversation(turn.info.sessionId).catch(() => null);
+      const sourceMessages = Array.isArray(record?.messages) ? record.messages : shownMessages;
+      const channelTextByUuid = new Map(sourceMessages.filter(m => m?.role === 'user' && m.uuid).map(m => [m.uuid, stripMetaLeadingNotes(m.text)]));
       let cursor = ctx.baselineLength;
       // 付け直したターン（restoreTurn）の札は本文の代わりにハッシュを持つ（core/turn-card.mjs）
-      const same = (m, a) => (a.promptHash ? promptHash(m.text) === a.promptHash : m.text === a.prompt);
+      const sameText = (text, a) => (a.promptHash ? promptHash(text) === a.promptHash : text === a.prompt);
+      const matches = (m, a) => (m.role === 'user' && sameText(m.text, a))
+        || (m.kind === 'channelEvent' && Boolean(m.uuid) && channelTextByUuid.has(m.uuid) && sameText(channelTextByUuid.get(m.uuid), a));
       for (const attachment of [{ key: turn.presentKey, ...(ctx.card ? { promptHash: ctx.card.promptHash } : { prompt }) }, ...(turn.steeredAttachments ?? [])]) {
-        const index = messages.findIndex((m, i) => i >= cursor && m.role === 'user' && same(m, attachment));
+        const index = messages.findIndex((m, i) => i >= cursor && matches(m, attachment));
         if (index < 0) continue;
         cursor = index + 1;
         await history.anchorAttachments(turn.info.sessionId, attachment.key, messages[index].uuid);

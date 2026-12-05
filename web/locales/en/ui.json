@@ -3727,7 +3727,7 @@
       "speakerUser": "You",
       "speakerAssistant": "AI",
       "include": "Include",
-      "includeDelegated": "Delegated conversations",
+      "includeDelegated": "Delegated and bot conversations",
       "includeTools": "Tool inputs"
     },
     "emoji": {
