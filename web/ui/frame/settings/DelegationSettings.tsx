@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { createRoutingLevels, diffFromDefaults } from '../../../routing-levels.mjs';
 import { kindText, difficultyText } from '../../../delegation-routing-view.mjs';
@@ -8,8 +8,10 @@ import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
 import { Input, Textarea } from '../../components/Input';
 import { DelayedWait } from '../../components/DelayedWait';
+import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
 import type { createDelegationPageOperations } from '../../data/delegation-page-settings.mjs';
 import type { Translate } from '../types';
+import { useSettingScope } from '../settings-scope';
 
 type LevelOptions = Parameters<typeof createRoutingLevels>[0];
 type Operations = ReturnType<typeof createDelegationPageOperations>;
@@ -273,22 +275,25 @@ function KindTable({ data, source, save, t }: {
   </div>;
 }
 
+// i18n-dynamic: routing.settings.avoidValue
+// i18n-dynamic: routing.settings.paceValue
 export function DelegationSettings({ source, t }: { source: DelegationSettingsSource; t: Translate }) {
   const { operations } = source;
-  const [editor] = useState(operations.createEditor);
+  const settingScope = useSettingScope();
+  // フォルダーを 1 つも選んでいないとき（フォルダーの行が 1 つも無い）は読まない（読むと「フォルダーが要る」で本文が消える）
+  const folderMissing = settingScope?.scope === 'folder' && !settingScope.folder;
+  const editor = useMemo(() => operations.createEditor(settingScope), [operations, settingScope]);
   const snapshot = useSyncExternalStore(editor.store.subscribe, editor.store.getState);
   const data = editor.value(snapshot);
   const [keys, setKeys] = useState<Awaited<ReturnType<Operations['readKeys']>> | null>(null);
   const [modelsRevision, setModelsRevision] = useState(0);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [reset, setReset] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const keyCard = useRef<HTMLElement>(null);
   const keySelectControl = useRef<HTMLButtonElement>(null);
   const levelsHeading = useRef<HTMLHeadingElement>(null);
   const judgeLabel = useId();
-  const enableSwitch = useId();
   const readKeysVersion = useRef(0);
   const refresh = useCallback(async (usageOnly = false, force = false) => {
     if (!usageOnly) setError('');
@@ -321,27 +326,37 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   }, [editor, saveFailed]);
   const readUsage = useCallback(() => refresh(true), [refresh]);
   useEffect(() => {
+    if (folderMissing) return;
     const unsubscribe = operations.subscribe((change?: string) => void refresh(change === 'usage' || change === 'endpoints'));
     void refresh();
     return () => { readKeysVersion.current++; unsubscribe(); };
-  }, [operations, refresh]);
+  }, [operations, refresh, folderMissing]);
 
   const settings = data?.settings;
+  const scope = settingScope?.scope ?? 'host';
+  const folderScope = scope === 'folder';
+  const hostScope = scope === 'host';
+  // 出どころの注記。値が今の範囲の層にあれば「この範囲で設定」、上の層から来ていれば「上の範囲から」、どこにも無ければ「既定値」
+  const scopeName = (name: string) => t(`pattern.scope.${name}`);
+  const origin = data?.scopeSource as string | undefined;
+  const rowSource: SettingSource | undefined = !origin ? undefined
+    : origin === 'default' ? { kind: 'default' }
+      : origin === scope ? { kind: 'local', scopeName: scopeName(scope) }
+        : { kind: 'inherited', scopeName: scopeName(origin) };
   const judgeOptions = settings ? [...new Set<string>([data.defaults.judge, settings.judge])]
     .filter(judge => judge && judge !== 'none') : [];
   const judgeName = (judge: string) => judge === 'none' ? t('routing.settings.judgeNone') : judge;
   const candidates = data?.candidates ?? [];
-  const lacksKey = settings?.judge !== 'none' && !data?.key?.hasKey;
+  // 判定に使うキーは、使う PC ごとの割り当て（この PC の範囲だけで選ぶ）。アカウント・フォルダーの範囲では選ばせず、警告も出さない
+  const lacksKey = hostScope && settings?.judge !== 'none' && !data?.key?.hasKey;
   const lacksCandidates = !candidates.some((candidate: { usable: boolean }) => candidate.usable);
   const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
+  if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} aria-busy={!settings && !error}>
-    <div className="rm-switch">
-      <label className="rm-switch-label" htmlFor={enableSwitch}>{t('routing.settings.enable')}</label>
-      {settings ? <Button id={enableSwitch} className="cx-sw" role="switch" aria-label={t('routing.settings.enable')} aria-checked={settings.enabled}
-        onClick={() => save({ enabled: !settings.enabled })} />
-        : !error && <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>}
-    </div>
+    <SettingRow className="nf-row" label={t('routing.settings.enable')} source={rowSource}
+      toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
+      status={!settings && !error ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
     {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"
       onClick={() => void refresh()}>{t('routing.settings.retry')}</Button></>}</p>}
     {settings && <>
@@ -360,7 +375,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
             heading.focus({ preventScroll: true });
           }}>{t('routing.settings.effective.viewCandidates')}</Button></p>}
       </div>}
-      <section className="mp-panel rt-judges">
+      {!folderScope && <section className="mp-panel rt-judges">
         <h3>{t('routing.settings.judgeTitle')}</h3>
         <div className="rt-judge-row"><span id={judgeLabel}>{t('routing.settings.judgeModel')}</span>
           <Button className="ef-btn" aria-haspopup="menu" aria-expanded={false} aria-describedby={judgeLabel}
@@ -372,10 +387,11 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
               onClick: () => { if (settings.judge !== 'none') save({ judge: 'none' }); },
             }], t('routing.settings.judgeModel'))}>{judgeName(settings.judge)}</Button>
         </div>
-      </section>
-      <section className="mp-panel rt-keys" ref={keyCard}>
+      </section>}
+      {hostScope && <section className="mp-panel rt-keys" ref={keyCard}>
         <KeyChoices data={data} keyList={keys} source={source} changed={refresh} failed={saveFailed} selectControl={keySelectControl} t={t} />
-      </section>
+      </section>}
+      {scope === 'account' && <section className="mp-panel rt-keys-note"><p className="mp-note">{t('routing.settings.keyPerPc')}</p></section>}
       <div className="rt-advanced">
         <div>
           <div className="rt-sub-head"><h3 ref={levelsHeading} tabIndex={-1}>{t('routing.settings.levelsTitle')}</h3></div>
@@ -385,42 +401,45 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
             <Button className="btn rt-refresh" disabled={refreshing || !settings.enabled} onClick={async () => {
               setRefreshing(true);
               try { await refresh(false, true); } finally { setRefreshing(false); }
-            }}>{t(refreshing ? 'routing.settings.refreshing' : 'routing.settings.refresh')}</Button>
+            }}>{refreshing ? t('routing.settings.refreshing') : t('routing.settings.refresh')}</Button>
           </div>
           <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} />
           <h3 className="rt-sub-title">{t('routing.settings.tableTitle')}</h3>
           <KindTable data={data} source={source} save={save} t={t} />
-          <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
-          <div className="rt-policy">
-            {([
-              ['avoidPercent', t('routing.settings.avoid'), t('routing.settings.avoidUnit'), 1, 100, 1],
-              ['paceLimit', t('routing.settings.pace'), t('routing.settings.paceUnit'), 0.1, 10, 0.1],
-            ] as const).map(([key, label, unit, min, max, step]) => <label className="mp-field rt-number" key={key}>
-              <span>{label}</span>
-              <span className="rt-number-row">
-                <CommitField value={String(settings[key])} commit={value => {
-                  const number = Number(value);
-                  if (Number.isFinite(number)) save({ [key]: number === data.defaults[key] ? null : number });
-                }}>{(value, change, commit) => <Input type="number" min={min} max={max} step={step} value={value}
-                  onChange={event => change(event.currentTarget.value)} onBlur={commit} onKeyDown={event => {
-                    if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
-                  }} />}</CommitField>
-                <span className="rt-unit">{unit}</span>
-              </span>
-            </label>)}
-          </div>
+          {scope !== 'account' && <>
+            <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
+            <div className="rt-policy">
+              {([
+                ['avoidPercent', t('routing.settings.avoid'), t('routing.settings.avoidUnit'), 1, 100, 1, 'avoidValue'],
+                ['paceLimit', t('routing.settings.pace'), t('routing.settings.paceUnit'), 0.1, 10, 0.1, 'paceValue'],
+              ] as const).map(([key, label, unit, min, max, step, valueKey]) => {
+                const value = settings[key];
+                const defaultValue = data.defaults[key];
+                const changed = value !== defaultValue;
+                const resetLabel = t('pattern.settingRow.resetToDefaultWithValue', { value: t(`routing.settings.${valueKey}`, { value: String(defaultValue) }) });
+                return <label className="mp-field rt-number" key={key}>
+                  <span>{label}</span>
+                  <span className="rt-number-row">
+                    <CommitField value={String(value)} commit={next => {
+                      const number = Number(next);
+                      if (hostScope && Number.isFinite(number)) save({ [key]: number === defaultValue ? null : number });
+                    }}>{(current, change, commit) => <Input type="number" min={min} max={max} step={step} value={current}
+                      disabled={!hostScope}
+                      onChange={event => change(event.currentTarget.value)} onBlur={commit} onKeyDown={event => {
+                        if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+                      }} />}</CommitField>
+                    <span className="rt-unit">{unit}</span>
+                    {changed && <Button className="btn btn-icon rt-reset-field" aria-label={resetLabel} title={resetLabel}
+                      disabled={!hostScope} onClick={() => save({ [key]: null })}>
+                      <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></svg>
+                    </Button>}
+                  </span>
+                </label>;
+              })}
+            </div>
+          </>}
         </div>
       </div>
-      <div className="rt-reset">{reset ? <div className="mp-confirm">
-        <p>{t('routing.settings.resetConfirm')}</p>
-        <div className="mp-card-actions">
-          <Button className="btn" onClick={() => setReset(false)}>{t('routing.settings.keyCancel')}</Button>
-          <Button className="btn" onClick={() => {
-            setReset(false); save(Object.fromEntries(Object.keys(data.defaults).map(key => [key, null])));
-          }}>{t('routing.settings.reset')}</Button>
-        </div>
-      </div> : <Button className="btn" disabled={JSON.stringify(settings) === JSON.stringify(data.defaults)}
-        onClick={() => setReset(true)}>{t('routing.settings.reset')}</Button>}</div>
     </>}
   </div>;
 }

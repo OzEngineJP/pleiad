@@ -1394,6 +1394,7 @@
       "unknownLevel": "Unknown level: {{level}}",
       "badCandidates": "Invalid candidates for \"{{level}}\" (backend:model, no duplicates, up to 20).",
       "badRow": "Invalid levels for \"{{kind}}\" (three: low, mid, high).",
+      "scope": "\"{{key}}\" cannot be changed in this scope.",
       "badEfforts": "Invalid thinking effort settings for \"{{level}}\".",
       "badEffortKey": "Invalid thinking effort target for \"{{level}}\" (* for the level default, backend:model for a candidate): {{key}}",
       "badEffort": "Invalid thinking effort for \"{{level}}\" (low, medium, high, xhigh, max, or empty to follow the conversation default): {{value}}"
