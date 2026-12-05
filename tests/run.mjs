@@ -859,6 +859,8 @@ const SUITES = [
   './unit/node-pty-mode.mjs',
   // 実機の確認（scripts/zero-downtime/stage1-7/）の試験用のインストール版が、利用者のインストール版と重ならない
   './unit/zdtest-isolation.mjs',
+  // Windows で内部名を変えた版から戻したとき、新 GUID の版を片付ける処理（build/installer.nsh）の静的な守り。動きは CI の revert/run.mjs
+  './unit/windows-revert-installer.mjs',
   // デスクトップ版の端末（リモートの窓）: 窓ごとの信頼・preload の出し分け・バッジ。Electron は起こさない
   './unit/desktop-remote.mjs',
   // renderer 落ちからの復帰・連続クラッシュ打ち切り・desktop.log・ローカル crashDumps の上限（Electron は起こさない）
