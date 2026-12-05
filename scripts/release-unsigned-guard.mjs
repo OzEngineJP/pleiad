@@ -1,11 +1,15 @@
 // 無署名の版を出す前の確かめ（docs/desktop-releases.md「無署名への移り方」）。
 // 利用者の手元の版が無署名の更新を受け入れられるのは、方針（desktop/update-trust.json）で unsigned を accept にした版から。
-// 正式の利用者が取る最新（Latest）と、先行版の利用者が取る一番新しい版の両方が、BUILD-INFO.json に updateAcceptsUnsigned: true を
-// 持つ（= 受け入れる版が届いている）ことを確かめ、無ければ止める。版が 1 つも無ければ（利用者がいない）通す。
+// 正式の利用者が取る最新（Latest）と、先行版の利用者が取る一番新しい版と、α の利用者が取る一番新しい α（それより新しい β・安定版が
+// 出ていなければ）が、BUILD-INFO.json に updateAcceptsUnsigned: true を持つ（= 受け入れる版が届いている）ことを確かめ、無ければ止める。
+// 版が 1 つも無ければ（利用者がいない）通す。
 //   node scripts/release-unsigned-guard.mjs   （env: GH_REPO・GH_TOKEN・RELEASE_TAG。publish-evaluation.ps1 が無署名のときに呼ぶ）
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import releaseChannel from '../desktop/release-channel.cjs';
+import { compareVersions } from '../web/versions.mjs';
 
+const { versionOfTag, releaseKind } = releaseChannel;
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/;
 /** 版の一覧から取る欄（releasesToCheck が見るものだけ）と、gh の出力の上限 */
 export const RELEASE_LIST_JQ = '[.[] | {tag_name, draft}]';
@@ -25,11 +29,14 @@ export function compareTags(a, b) {
  * 戻り値 [{ tag, channel }]（同じ版は 1 つにまとめる）
  */
 export function releasesToCheck(list, latestTag, releaseTag) {
-  const published = list.filter(r => !r.draft && TAG.test(r.tag_name ?? '') && r.tag_name !== releaseTag).map(r => r.tag_name);
-  const newest = published.sort((a, b) => compareTags(b, a))[0] ?? null;
+  const tags = list.filter(r => !r.draft && r.tag_name !== releaseTag).map(r => r.tag_name ?? '');
+  const newest = tags.filter(tag => TAG.test(tag)).sort((a, b) => compareTags(b, a))[0] ?? null;
   const checks = [];
   if (latestTag && latestTag !== releaseTag) checks.push({ tag: latestTag, channel: 'stable' });
   if (newest && newest !== latestTag) checks.push({ tag: newest, channel: 'beta' });
+  // α の利用者は α とそれより新しい β・安定版を受け取る。一番新しい α より新しい版が出ていれば、もうそちらへ移っている
+  const alpha = tags.filter(tag => releaseKind(versionOfTag(tag)) === 'alpha').sort((a, b) => compareVersions(versionOfTag(b), versionOfTag(a)))[0];
+  if (alpha && (!newest || compareVersions(versionOfTag(alpha), newest.slice(1)) > 0)) checks.push({ tag: alpha, channel: 'alpha' });
   return checks;
 }
 
@@ -41,7 +48,7 @@ export function unsignedBlockers(checks, buildInfos) {
 
 async function main() {
   const repo = process.env.GH_REPO, releaseTag = process.env.RELEASE_TAG;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !TAG.test(releaseTag || '') || !process.env.GH_TOKEN) throw new Error('Release tag, repository and token required');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !versionOfTag(releaseTag) || !process.env.GH_TOKEN) throw new Error('Release tag, repository and token required');
   // 版の一覧は版ごとに配布物の行を持ち、版が増えると execFileSync の既定の上限（1 MB）を超えて ENOBUFS で止まる（v0.14.0 で起きた）。
   // 一覧は使う欄（tag_name・draft）だけを --jq で取り、上限も広げておく
   const gh = args => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: GH_MAX_BUFFER });

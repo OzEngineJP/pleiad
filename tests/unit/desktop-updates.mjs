@@ -451,12 +451,12 @@ export default async function(t) {
     await rejects('PLY_MAC_ARCH refuses unknown CPUs', async () => macArchTargets(macTargets, 'universal'));
     await rejects('PLY_MAC_ARCH refuses a CPU the target does not build', async () => macArchTargets([{ target: 'zip', arch: ['x64'] }], 'arm64'));
     // CPU ごとの latest-mac.yml を 1 つにまとめる（scripts/release-mac-merge.mjs）
-    const macBuild = async (arch, { version = '0.1.0-beta.1', extra = [], tamper = false, files } = {}) => {
+    const macBuild = async (arch, { version = '0.1.0-beta.1', extra = [], tamper = false, files, feed = 'latest-mac.yml' } = {}) => {
       const out = path.join(dir, `mac-${arch}-${crypto.randomUUID()}`); await fs.mkdir(out);
       const names = files ?? [`Pleiad-${version}-mac-${arch}.zip`, `Pleiad-${version}-mac-${arch}.dmg`];
       for (const name of [...names, ...names.map(n => `${n}.blockmap`), ...extra]) await fs.writeFile(path.join(out, name), name);
       if (tamper) await fs.writeFile(path.join(out, names[0]), 'tampered');
-      await fs.writeFile(path.join(out, 'latest-mac.yml'), stringify({ version, files: names.map(entry), path: names[0], sha512: entry(names[0]).sha512, releaseDate: `2026-10-17T0${arch === 'x64' ? 1 : 2}:00:00.000Z` }));
+      await fs.writeFile(path.join(out, feed), stringify({ version, files: names.map(entry), path: names[0], sha512: entry(names[0]).sha512, releaseDate: `2026-10-17T0${arch === 'x64' ? 1 : 2}:00:00.000Z` }));
       return out;
     };
     const [x64Build, armBuild] = [await macBuild('x64'), await macBuild('arm64')];
@@ -482,6 +482,28 @@ export default async function(t) {
     await rejects('Merge refuses stray packages that are not in the feed', async () => mergeMacReleases(path.join(dir, 'm6'), '0.1.0-beta.1', [x64Build, await macBuild('arm64', { extra: ['Pleiad-0.1.0-beta.1-mac-x64.zip'] })]));
     await rejects('Merge refuses a feed without a ZIP', async () => mergeMacReleases(path.join(dir, 'm7'), '0.1.0-beta.1', [x64Build, await macBuild('arm64', { files: ['Pleiad-0.1.0-beta.1-mac-arm64.dmg'] })]));
     await rejects('Merge refuses a non-empty output', () => mergeMacReleases(merged, '0.1.0-beta.1', [x64Build, armBuild]));
+    // α（docs/desktop-releases.md「α 版」）: フィードは alpha.yml・alpha-mac.yml。β・安定版の利用者が読む latest*.yml を α の Release に作らない・載せない
+    const ALPHA = '0.1.1-alpha.1';
+    const [alphaX64, alphaArm] = [await macBuild('x64', { version: ALPHA, feed: 'alpha-mac.yml' }), await macBuild('arm64', { version: ALPHA, feed: 'alpha-mac.yml' })];
+    const alphaMerged = path.join(dir, 'alpha-merged');
+    await mergeMacReleases(alphaMerged, ALPHA, [alphaArm, alphaX64]);
+    const alphaMergedNames = await fs.readdir(alphaMerged);
+    t.ok('α: macOS feeds merge into alpha-mac.yml and no latest-mac.yml is written', alphaMergedNames.includes('alpha-mac.yml') && !alphaMergedNames.includes('latest-mac.yml')
+      && parse(await fs.readFile(path.join(alphaMerged, 'alpha-mac.yml'), 'utf8')).files.length === 4, alphaMergedNames.join());
+    await rejects('α: merge refuses CPU builds that only carry latest-mac.yml', async () => mergeMacReleases(path.join(dir, 'm8'), ALPHA, [await macBuild('x64', { version: ALPHA }), await macBuild('arm64', { version: ALPHA })]));
+    const alphaAssets = path.join(dir, 'alpha-assets'); await fs.mkdir(alphaAssets);
+    for (const name of alphaMergedNames) await fs.copyFile(path.join(alphaMerged, name), path.join(alphaAssets, name));
+    await fs.writeFile(path.join(alphaAssets, names[0]), names[0]);
+    await fs.writeFile(path.join(alphaAssets, 'alpha.yml'), stringify({ version: ALPHA, files: [entry(names[0])] }));
+    await prepareArtifacts(alphaAssets, ALPHA, 100, 'α notes', 'all');
+    t.ok('α: release integrity check reads alpha.yml and alpha-mac.yml', (await Promise.all(['alpha.yml', 'alpha-mac.yml'].map(async n => parse(await fs.readFile(path.join(alphaAssets, n), 'utf8'))))).every(m => m.version === ALPHA && m.stagingPercentage === 100 && m.releaseNotes === 'α notes'));
+    await fs.writeFile(path.join(alphaAssets, 'latest.yml'), stringify({ version: ALPHA, files: [entry(names[0])] }));
+    await rejects('α: a latest.yml next to the α assets stops publication (β and stable users would read it)', () => prepareArtifacts(alphaAssets, ALPHA, 100));
+    await fs.rm(path.join(alphaAssets, 'latest.yml'));
+    await fs.rm(path.join(alphaAssets, 'alpha.yml'));
+    await rejects('α: a missing alpha.yml stops publication', () => prepareArtifacts(alphaAssets, ALPHA, 100));
+    await fs.writeFile(path.join(combined, 'alpha-mac.yml'), 'stray');
+    await rejects('β: an alpha-mac.yml next to the β assets stops publication', () => prepareArtifacts(combined, '0.1.0-beta.1', 100));
     await generateReleaseInfo();
     const pkg = JSON.parse(await fs.readFile(new URL('../../package.json', import.meta.url), 'utf8'));
     const info = JSON.parse(await fs.readFile(new URL('../../web/release-info.json', import.meta.url), 'utf8'));

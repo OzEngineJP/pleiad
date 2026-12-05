@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 const pkg = JSON.parse(await fs.readFile('package.json', 'utf8'));
-if (process.env.RELEASE_TAG !== `v${pkg.version}` || !/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(pkg.version)) throw new Error('Tag must match package version');
+// タグは版から決まる 1 つだけ（安定版・β は v<版>、α は alpha-v<版>。desktop/release-channel.cjs）
+const { releaseKind, releaseTag } = createRequire(import.meta.url)('../desktop/release-channel.cjs');
+if (!releaseKind(pkg.version) || process.env.RELEASE_TAG !== releaseTag(pkg.version)) throw new Error('Tag must match package version');
 createRequire(import.meta.url)('../electron-builder.release.cjs');
 // node-pty は optionalDependencies（Linux の CI でビルドに失敗しても npm ci を止めないため）。
 // 配布物には必ず入れる（Claude のアカウントの認可が疑似端末を使う。core/claude-login.mjs）。win / mac は prebuild を使う
