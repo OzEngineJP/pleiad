@@ -58,7 +58,6 @@
 - `web/agent-accounts.mjs`
 - `web/agent-connections.mjs`
 - `web/agent-row.mjs`
-- `web/agent-setup-presentation.mjs`
 - `web/api-key-ui.mjs`
 - `web/claude-accounts.mjs`
 - `web/compat-endpoints.mjs`
@@ -77,7 +76,6 @@
 - `web/mcp-matrix.mjs`
 - `web/notify-settings.mjs`
 - `web/plus-key-row.mjs`
-- `web/plus-settings.mjs`
 - `web/pleiad-instructions-card.mjs`
 - `web/remote-badge.mjs`
 - `web/remote-hosts.mjs`

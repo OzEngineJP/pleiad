@@ -163,6 +163,18 @@
       "account": "アカウント",
       "workspace": "ワークスペース"
     },
+    "workspace": {
+      "overview": "基本情報",
+      "members": "メンバー",
+      "hosts": "ホストと連携",
+      "policy": "共有ポリシー",
+      "usage": "使用量",
+      "storage": "ストレージ",
+      "admin": "管理",
+      "name": "ワークスペース名",
+      "personalHosts": "アカウントのホストが常に入ります",
+      "openInPlus": "Pleiad Plus で管理"
+    },
     "nav": {
       "chatDefaults": "チャットの既定値",
       "connections": "接続先",
@@ -325,7 +337,9 @@
       "confirmBody": "会話と下書きを保存してPleiadを再起動します。",
       "confirmInstall": "保存して再起動",
       "later": "あとで",
-      "beta": "先行版も受け取る",
+      "channel": "配布チャネル",
+      "channelStable": "正式版",
+      "channelBeta": "ベータ",
       "experimental": "試験的な機能",
       "alpha": "α 版を受け取る",
       "alphaConfirm": {
@@ -377,7 +391,6 @@
     },
       "plus": {
         "account": "アカウント",
-        "sectionBilling": "使用状況と請求・組織",
         "sectionPc": "この PC の接続",
         "organizationBilling": "組織の使用状況と請求",
         "signedOut": "ログインしていません",

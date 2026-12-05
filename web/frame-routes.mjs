@@ -9,9 +9,13 @@ export function frameHash({ area, path }) {
 // 同じ中身を持つ Pleiad Plus のページへ読み替える。
 const retiredSettings = new Set(['profile', 'local-account', 'billing', 'organization', 'organization-billing', 'operator']);
 
+// 設定の左の「使用量」の項目は、設定 › エージェント（setup）の中の使用量（setup/usage）に組み込んだ。古い住所はそこへ読み替える。
+const movedSettings = new Map([['usage', ['setup', 'usage']]]);
+
 export function currentFrameRoute({ area, path }) {
   if (area === 'account') return { area: 'settings', path: path.length === 0 || retiredSettings.has(path[0]) ? ['plus'] : path };
   if (area === 'settings' && retiredSettings.has(path[0])) return { area, path: ['plus'] };
+  if (area === 'settings' && movedSettings.has(path[0])) return { area, path: movedSettings.get(path[0]) };
   return { area, path };
 }
 

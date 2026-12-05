@@ -11,8 +11,8 @@ import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
 export const name = 'updates-view';
 export const title = '設定 › バージョンと更新の画面: スイッチは操作中も disabled にしない・押しは無視する・α 版はダイアログで確かめてから・role と aria-live を揃える・進みの通知で一覧を保つ';
 
-// 自動の確認とダウンロードは常にオンで、画面に残るスイッチはベータだけ
-const SWITCHES = ['updateBeta'];
+// 自動の確認とダウンロードは常にオンで、画面に残る切り替えは配布チャネル（正式版・ベータ）だけ
+const SWITCHES = ['updateStable', 'updateBeta'];
 const base = { version: '1.0.0', enabled: true, phase: 'current', autoCheck: true, autoDownload: true, channel: 'stable', lastChecked: null, releases: [] };
 const walk = (n, fn) => { fn(n); for (const c of n.children ?? []) walk(c, fn); };
 const found = (root, sel) => { const out = []; walk(root, n => { if (n.matches?.(sel)) out.push(n); }); return out; };
@@ -48,8 +48,12 @@ export default async function (t) {
       appVersion: host.querySelector('.t-ver'),
       releaseHistory: host.querySelector('.t-sec:not(.t-exp)'),
       updateStatusRow: host.querySelector('.t-status'),
-      ...Object.fromEntries(SWITCHES.map((key, index) => [key, host.querySelectorAll('[role="switch"]')[index]])),
+      updateStable: host.querySelector('[data-channel="stable"]'),
+      updateBeta: host.querySelector('[data-channel="beta"]'),
+      channelRow: host.querySelector('.t-prefs .rm-mrow'),
     };
+    t.ok('The channel is a pair of buttons, not a switch', nodes.updateStable && nodes.updateBeta && host.querySelectorAll('.t-prefs [role="switch"]').length === 0);
+    t.ok('Stable is the pressed one at first', nodes.updateStable.getAttribute('aria-pressed') === 'true' && nodes.updateBeta.getAttribute('aria-pressed') === 'false');
     t.ok('The first status is painted', nodes.appVersion.textContent === 'Pleiad 1.0.0' && calls[0]?.[0] === 'status');
 
     // ---- スイッチ: 押している間は止まって見えるが、disabled にはしない（居場所が外れない）
@@ -58,12 +62,12 @@ export default async function (t) {
     next = { ...base, channel: 'beta' };
     click(beta);
     t.ok('A switch pressed shows the busy state with aria-disabled and stays focusable', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'true' && !nodes[id].disabled));
-    t.ok('The rows are dimmed while it saves', nodes.updateBeta.parentElement.classList.contains('off'));
-    click(nodes.updateBeta); click(nodes.updateBeta);
+    t.ok('The rows are dimmed while it saves', nodes.channelRow.classList.contains('off'));
+    click(nodes.updateBeta); click(nodes.updateStable);
     t.ok('Presses during the round trip are ignored', calls.filter(c => c[0] === 'preferences').length === 1);
     release();
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
-    t.ok('After the save the switches are usable again and show the new value', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false') && beta.getAttribute('aria-checked') === 'true');
+    t.ok('After the save the switches are usable again and show the new value', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false') && beta.getAttribute('aria-pressed') === 'true');
     t.ok('The saved preferences carry the toggled channel', calls.find(c => c[0] === 'preferences')?.[1]?.channel === 'beta');
 
     // ダウンロード済みの待機中もスイッチを操作でき、クリックで preferences を送る
@@ -75,25 +79,25 @@ export default async function (t) {
     t.ok('The defer action hides the ready prompt', !notices.prompt.visible);
     source.setPageOpen(true);
     const beforeDl = calls.length;
-    t.ok('Downloaded: all switches are enabled and rows are not dimmed', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false' && !nodes[id].disabled && !nodes[id].parentElement.classList.contains('off')));
+    t.ok('Downloaded: all switches are enabled and rows are not dimmed', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false' && !nodes[id].disabled) && !nodes.channelRow.classList.contains('off'));
     next = { ...base, phase: 'idle', target: null, channel: 'beta', autoDownload: true };
     click(nodes.updateBeta);
     t.ok('Downloaded: clicking beta sends preferences with channel beta', calls.length === beforeDl + 1 && calls.at(-1)?.[0] === 'preferences' && calls.at(-1)?.[1]?.channel === 'beta');
     release();
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
-    t.ok('Downloaded: after switching channel, beta is checked and switches remain enabled', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false') && nodes.updateBeta.getAttribute('aria-checked') === 'true');
+    t.ok('Downloaded: after switching channel, beta is checked and switches remain enabled', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false') && nodes.updateBeta.getAttribute('aria-pressed') === 'true');
 
     // checking / downloading / installing 中は aria-disabled="true"・親に .off・押しを無視
     for (const lockedPhase of ['checking', 'downloading', 'installing']) {
       push({ ...base, phase: lockedPhase, target: '1.1.0', progress: lockedPhase === 'downloading' ? 40 : null });
       const before = calls.length;
-      t.ok(`${lockedPhase}: switches are aria-disabled and rows have .off`, SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'true' && !nodes[id].disabled && nodes[id].parentElement.classList.contains('off')));
+      t.ok(`${lockedPhase}: switches are aria-disabled and rows have .off`, SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'true' && !nodes[id].disabled) && nodes.channelRow.classList.contains('off'));
       click(nodes.updateBeta);
       t.ok(`${lockedPhase}: a press does nothing`, calls.length === before);
     }
     const beforeIdle = calls.length;
     push(base);
-    t.ok('Back to idle: rows drop .off and switches re-enable', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false' && !nodes[id].parentElement.classList.contains('off')));
+    t.ok('Back to idle: rows drop .off and switches re-enable', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false') && !nodes.channelRow.classList.contains('off'));
     next = { ...base, channel: 'beta' };
     click(nodes.updateBeta);
     t.ok('Back to idle: a press saves again', calls.length === beforeIdle + 1);
@@ -102,7 +106,7 @@ export default async function (t) {
 
     // ---- α 版を受け取る: オンは確かめのダイアログから（閉じたら何も変えない）、オフは確かめず先行版に戻る
     push({ ...base, channel: 'beta' });
-    const alphaSwitch = host.querySelectorAll('[role="switch"]')[1];
+    const alphaSwitch = host.querySelector('.t-exp [role="switch"]');
     const dialog = () => env.document.querySelector('#alphaConfirm');
     const saved = () => calls.filter(c => c[0] === 'preferences').length;
     t.ok('The alpha switch sits under its own heading and is off on beta', alphaSwitch?.getAttribute('aria-label') === translate('settings.updates.alpha')
@@ -122,18 +126,18 @@ export default async function (t) {
     t.ok('Accepting saves the alpha channel and closes the dialog', !dialog() && saved() === before + 1 && calls.at(-1)?.[1]?.channel === 'alpha');
     release();
     await settle();
-    t.ok('On alpha both the alpha and the prerelease switches are on', alphaSwitch.getAttribute('aria-checked') === 'true' && nodes.updateBeta.getAttribute('aria-checked') === 'true');
+    t.ok('On alpha the alpha switch is on and the beta button stays pressed', alphaSwitch.getAttribute('aria-checked') === 'true' && nodes.updateBeta.getAttribute('aria-pressed') === 'true');
     before = saved();
     next = { ...base, channel: 'beta' };
     click(alphaSwitch);
     t.ok('Turning alpha off asks nothing and goes back to prereleases', !dialog() && saved() === before + 1 && calls.at(-1)?.[1]?.channel === 'beta');
     release();
     await settle();
-    t.ok('After leaving alpha the prerelease switch stays on', alphaSwitch.getAttribute('aria-checked') === 'false' && nodes.updateBeta.getAttribute('aria-checked') === 'true');
+    t.ok('After leaving alpha the beta button stays pressed', alphaSwitch.getAttribute('aria-checked') === 'false' && nodes.updateBeta.getAttribute('aria-pressed') === 'true');
     push({ ...base, channel: 'alpha' });
     next = { ...base, channel: 'stable' };
-    click(nodes.updateBeta);
-    t.ok('Turning prereleases off while on alpha goes to stable', calls.at(-1)?.[1]?.channel === 'stable' && !dialog());
+    click(nodes.updateStable);
+    t.ok('Choosing stable while on alpha goes to stable', calls.at(-1)?.[1]?.channel === 'stable' && !dialog());
     release();
     await settle();
 

@@ -267,7 +267,7 @@ export function createMainControls(ports) {
           destination: {
             sent: true, backendLabel: ports.labelOf,
             // エージェントの一覧の下の「使用量」（使用量の画面を開く）
-            openUsage: () => { void ports.settingsConnection.openSettings('usage'); },
+            openUsage: () => { void ports.settingsConnection.openSettings('setup', ['usage']); },
           },
           git: ports.repository.git,
           worktree: ports.repository.worktree,

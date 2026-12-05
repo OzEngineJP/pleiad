@@ -44,12 +44,11 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       const { PlusSettings } = await import('./settings/PlusSettings');
       return () => <PlusSettings {...plus} t={t} />;
     },
-  });
-  if (usage) entries.push({
-    id: 'usage', group: 'application', get label() { return t('settings.nav.usage'); },
+  }, {
+    id: 'workspace', group: 'organization', requiresPlus: true, get label() { return t('settings.category.workspace'); },
     loadBody: async () => {
-      const { UsageSettings } = await import('./settings/UsageSettings');
-      return () => <UsageSettings {...usage} t={t} />;
+      const { PlusWorkspaceSettings } = await import('./settings/PlusSettings');
+      return () => <PlusWorkspaceSettings {...plus} t={t} />;
     },
   });
   if (remote) entries.push({
@@ -77,7 +76,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     id: 'setup', group: 'application', get label() { return t('settings.nav.connections'); },
     loadBody: async () => {
       const { SetupSettings } = await import('./settings/SetupSettings');
-      return ({ path }) => <SetupSettings options={setup} agent={path[0]} t={t} />;
+      return ({ path }) => <SetupSettings options={setup} usage={usage} agent={path[0]} t={t} />;
     },
   });
   if (apiKeys) entries.push({
