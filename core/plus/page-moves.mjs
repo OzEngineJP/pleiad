@@ -9,8 +9,9 @@ import { WorkspaceError } from '../workspace-data-core/validation.mjs';
  * stop it (only before the pages leave the first place: core/workspace-data/move.mjs).
  *
  * openLocal — () => an open store (openWorkspaceStore in core/workspace-data/index.mjs), closed after each call
+ * relayOf — the Plus relay of a workspace ({ session, fixed }) => { run }; a stand-in can be given for a test
  */
-export function createPageMoves({ session, openLocal, clock = () => new Date() }) {
+export function createPageMoves({ session, openLocal, clock = () => new Date(), relayOf = createPlusWorkspacePages }) {
   const running = new Set();
   let current = null;
 
@@ -24,7 +25,7 @@ export function createPageMoves({ session, openLocal, clock = () => new Date() }
     const ended = scheduledForDeletion(tenant);
     if (!tenant || (account && account.status !== 'plus' && !ended)) throw new WorkspaceRelayError('FORBIDDEN', 'not_plus');
     if (writing && ended) throw new WorkspaceRelayError('READ_ONLY', 'workspace_read_only');
-    const relay = createPlusWorkspacePages({ session, fixed: { uid, tenantId: tenant.id } });
+    const relay = relayOf({ session, fixed: { uid, tenantId: tenant.id } });
     return (operation, input) => relay.run(operation, input);
   }
   // The relay found only when a step needs Plus (status never does; giving up a move asks Plus which pages are still there)
