@@ -1367,13 +1367,16 @@
         "password": "パスワード（login）",
         "sites": "入力してよいサイト（login）",
         "env": "環境変数として渡すなら { name, scope }",
-        "toSecret": "変数を秘密の値にする"
+        "toSecret": "変数を秘密の値にする",
+        "layer": "置く層（host: この PC・account: アカウント。変えると層を移す。アカウントからこの PC へ移すと、ほかの PC からは消える）",
+        "leaveAccount": "アカウントからこの PC へ移し、ほかの PC から消すことを人が確かめた印（無ければ LEAVES_ACCOUNT で断り、何も変えない）"
       },
       "import": {
         "summary": "人が .env の内容を取り込む（画面だけ）。",
         "entries": "取り込む名前・値・秘密か",
         "scope": "渡す場所",
-        "overwrite": "登録済みの名前を上書きするか"
+        "overwrite": "登録済みの名前を上書きするか",
+        "layer": "入れる層（host: この PC・account: アカウント）"
       },
       "setVariable": {
         "summary": "変数（秘密でない値。画面にも出る）を登録・変更する。登録すると、その場所の会話の pleiad_shell と、途中の更新に対応するエージェントのシェルへすぐ渡る。ほかのエージェントのシェルは次のターンから。",

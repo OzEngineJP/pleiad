@@ -1368,13 +1368,16 @@
         "password": "Password (login)",
         "sites": "Sites where it may be entered (login)",
         "env": "{ name, scope } to pass it as an environment variable",
-        "toSecret": "Turn a variable into a secret"
+        "toSecret": "Turn a variable into a secret",
+        "layer": "Layer to keep it in (host: this PC, account: your account). Changing it moves the item. Moving it from your account to this PC removes it from your other PCs",
+        "leaveAccount": "Set when the person confirmed moving the item from the account to this PC, which removes it from the other PCs (without it the move is refused with LEAVES_ACCOUNT and nothing changes)"
       },
       "import": {
         "summary": "A person imports .env contents (screen only).",
         "entries": "Names, values and whether each is secret",
         "scope": "Folders",
-        "overwrite": "Whether to overwrite existing names"
+        "overwrite": "Whether to overwrite existing names",
+        "layer": "Layer to import into (host: this PC, account: your account)"
       },
       "setVariable": {
         "summary": "Save or change a variable (a non-secret value that is shown on screen). It is available immediately in pleiad_shell and in agent shells that support updates during a turn, for conversations in its folders. Other agent shells receive it from the next turn.",

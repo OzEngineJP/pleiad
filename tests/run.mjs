@@ -63,6 +63,8 @@ const SUITES = [
   './unit/plus-sync-keys.mjs',
   './unit/plus-sync-targets.mjs',
   './unit/plus-sync-engine.mjs',
+  // 秘密情報のアカウントの層の同期: 同じ id で届く・api には暗号文だけ・上書き／外すと戻る・読めない起動と壊れた台帳は消した印を上げない・平文で置かない・受け直す
+  './unit/plus-sync-secrets.mjs',
   // 同期で届いたもの（Pleiad の skill は待たずに書く・前の版の受け入れ待ちと写しに触れない・運ばない論理名を受けない・中身の無い消した印を受けない）
   './unit/plus-sync-inbox.mjs',
   // 前の版の PC と並べた同期（前の版の ~/.claude/skills・~/.agents/skills・指示ファイルが、この版の片付けと作り直しで消えない）
@@ -501,6 +503,7 @@ const SUITES = [
   // 同じくサーバー全体: kind の検査・自動で選んで子を作る・記録・設定とキーの口（偽の自動選択のモデルと偽の agy）
   './unit/server-delegation-routing.mjs',
   './unit/server-delegation-routing-settings.mjs',
+  './unit/server-delegation-routing-folder.mjs',
   // 仕事を始める前に断られた子を次の候補へ任せ直す: 任せ直す・痕跡があれば替えない・回数の上限と記録
   './unit/server-delegation-reroute.mjs',
   // 委譲の画面の 1 回の組み立てで、同じエージェントのモデル一覧は 1 回だけ引く（偽の Devin の起動回数で確かめる）
@@ -548,6 +551,8 @@ const SUITES = [
   './unit/delegation-settings-plus.mjs',
   // 秘密情報と変数: 置き場（値を出さない・使えない名前・渡す場所の勝ち負け・worktree・.env・origin の照合・伏せる・Claude のシェルへ渡すファイル）
   './unit/secrets-store.mjs',
+  // 秘密情報の層: API キーを一覧へまとめる（台帳は変えない）・アカウントの層・この PC が上書き／外すと戻る・層を移す・壊れた台帳・前の版・同期の口・AI の門・値を出さない
+  './unit/secrets-layers.mjs',
   // 渡す場所の判定が引く git の本体のフォルダーの覚え: 覚えた間は git を起こさない・期限と消失で捨てる・答えは覚えない場合と同じ
   './unit/repo-root-memo.mjs',
   // 秘密情報と変数をサーバー越しに: 操作と権限・ターンのシェルへ渡す・画面へ出る前に伏せる・`!` の行・入力のカード・サイトでの入力
