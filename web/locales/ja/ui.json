@@ -166,7 +166,7 @@
     "nav": {
       "chatDefaults": "チャットの既定値",
       "connections": "接続先",
-      "general": "全般",
+      "general": "この PC",
       "apiKeys": "秘密情報と変数",
       "apiKeysUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
       "usage": "使用量",
@@ -176,7 +176,7 @@
       "context": "プラグイン",
       "notify": "通知",
       "voice": "通話",
-      "remote": "リモート",
+      "remote": "この PC への接続",
       "plus": "Pleiad Plus",      "about": "Pleiad について",
       "delegation": "委譲",
       "memory": "bot",
@@ -223,6 +223,8 @@
     },
     "memory": {
       "botEnabled": "bot をオンにする",
+      "botOffNote": "bot がオフなので、記憶は使えません。",
+      "botOffLink": "設定 › ホストと端末で bot をオンにする",
       "enableTitle": "bot をオンにしますか？",
       "enable": "オンにする",
       "cancel": "キャンセル",
@@ -345,8 +347,8 @@
       "copied": "コピーしました",
       "copyFailed": "コピーできませんでした",
       "resident": {
-        "title": "常駐",
-        "launchAtLogin": "サインイン時に Pleiad を起動する（ウィンドウは出さずに起動）",
+        "launchAtLogin": "ログイン時に起動",
+        "launchAtLoginNote": "ウィンドウは出さずに起動します",
         "launchAtLoginBlockedWin": "Windows の設定またはタスクマネージャーの「スタートアップ」で無効になっています。そこで有効にすると起動します。",
         "launchAtLoginBlockedMac": "システム設定の「ログイン項目」で許可すると起動します。",
         "sleep": "スリープ",
@@ -511,17 +513,36 @@
         "hostReregistered": "この PC の登録が外れていたので、登録し直しました"
       },
     "remote": {
-      "tabs": {
-        "label": "向き",
-        "this": "この PC へ",
-        "other": "ほかの PC へ"
-      },
-      "allow": "ほかの端末からの操作を許可する",
-      "locked": "保存した秘密情報を読めないため、中継につなげません。",
-      "addDevice": "端末を追加",
-      "addHost": "PC を追加",
-      "plusHosts": {
-        "addHint": "Pleiad を入れた PC で、このアカウントにログインします。ログインした PC は、この一覧に並びます。"
+      "allow": "この PC への接続を許可",
+      "relays": {
+        "title": "中継先",
+        "add": "＋ 中継先を追加",
+        "addTitle": "中継先を追加",
+        "plusHint": "Pleiad のアカウントで中継します",
+        "plusAdded": "追加済み",
+        "ownHint": "URL と登録用の秘密情報で追加します",
+        "addAction": "追加",
+        "detach": "外す",
+        "connected": "{{where}} · 接続中",
+        "connectedPlain": "接続中",
+        "ownConnected": "自分の中継サーバー · 接続中",
+        "online": "オンライン",
+        "empty": "中継先はまだありません。",
+        "gated": "この PC への接続を許可すると、中継先と端末を使えます",
+        "removeRelayTitle": "中継先を外す",
+        "removeRelay": "「{{name}}」を外します。登録した端末は取り消しません。",
+        "removeDeviceTitle": "端末を外す",
+        "removeDevice": "「{{name}}」からこの PC につなげなくなります。",
+        "workspaceHost": "ワークスペースのホスト",
+        "workspaceLink": "ワークスペース設定",
+        "removeRelayEnv": "「{{name}}」は環境変数（PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET）の値を使っているので、この画面からは外せません。",
+        "orphanTitle": "つながっていない中継の端末",
+        "orphanHint": "中継先を外したあとも、登録した端末はここに残ります。使わなくなった端末は外してください。",
+        "openPlusSettings": "設定を開く",
+        "manageAccount": "アカウントを管理",
+        "otherTitle": "ほかの PC へ",
+        "otherHint": "この PC から、ほかの PC の Pleiad につなぎます。",
+        "detail": "詳細"
       },
       "workspaces": {
         "title": "この PC を使うワークスペース",
@@ -530,6 +551,12 @@
         "pcNotAllowed": "この組織は個人の PC の利用を許可していません",
         "loading": "ワークスペースを読み込み中…",
         "failed": "ワークスペースの設定を読み込み直してください"
+      },
+      "locked": "保存した秘密情報を読めないため、中継につなげません。",
+      "addDevice": "端末を追加",
+      "addHost": "PC を追加",
+      "plusHosts": {
+        "addHint": "Pleiad を入れた PC で、このアカウントにログインします。ログインした PC は、この一覧に並びます。"
       },
       "groups": {
         "plus": "Pleiad Plus",
@@ -545,7 +572,6 @@
         "plusUnavailable": "Pleiad Plus は今使えません",
         "plusNeedsUpdate": "Pleiad を更新してください",
         "own": "自分の中継サーバー",
-        "plusHead": "Pleiad Plus（公式の中継）",
         "reapprove": "もう一度の許可が要る端末",
         "revoked": "取り消した端末"
       },
@@ -565,7 +591,6 @@
         "notSet": "未設定 · 「編集」で中継の URL と登録用の秘密を入れます"
       },
       "plus": {
-        "connect": "Pleiad Plus でつなぐ",
         "login": "Pleiad Plus にログイン",
         "loginButton": "ブラウザーでログイン",
         "signingIn": "Pleiad Plus にログインします",
@@ -575,17 +600,14 @@
         "resume": "再開する",
         "todo": {
           "install": {
-            "phone": "スマホに Pleiad を入れる",
-            "pc": "相手の PC に Pleiad を入れる"
+            "phone": "スマホに Pleiad を入れる"
           },
           "login": {
-            "phone": "スマホの Pleiad で Pleiad Plus にログイン",
-            "pc": "相手の PC の Pleiad で Pleiad Plus にログイン"
+            "phone": "スマホの Pleiad で Pleiad Plus にログイン"
           }
         },
         "waiting": {
-          "phone": "スマホを待っています",
-          "pc": "相手の PC を待っています"
+          "phone": "スマホを待っています"
         }
       },
       "offline": "オフライン",
@@ -596,12 +618,11 @@
         "added": "追加した日",
         "lastSeen": "最後の接続",
         "never": "まだつないでいません",
-        "revoke": "取り消す",
-        "approvedBy": "許可した端末",
         "thisPc": "この PC",
+        "hideRevoked": "一覧から消す",
+        "approvedBy": "許可した端末",
         "revokedAt": "取り消した日",
-        "revokedBy": "取り消した端末",
-        "hideRevoked": "一覧から消す"
+        "revokedBy": "取り消した端末"
       },
       "wizard": {
         "steps": {
@@ -615,22 +636,10 @@
         "back": "戻る",
         "next": "次へ",
         "close": "閉じる",
-        "approve": "許可する",
-        "kind": "つなぐもの",
-        "phone": "スマホ",
-        "pc": "PC",
-        "installPhone": "スマホに Pleiad を入れます",
-        "stores": "Google Play・App Store",
-        "installQrLabel": "アプリを入れる QR コード",
-        "installQrNote": "スマホのカメラで読んで、アプリを入れます（ペアリングの QR ではありません）",
-        "plusNext": "この後、スマホの Pleiad で Pleiad Plus にログインします（QR は使いません）",
         "installPc": "相手の PC に Pleiad を入れます",
-        "relayGuide": "中継サーバーの立て方",
         "scan": "スマホの Pleiad で QR を読みます",
-        "paste": "相手の PC の Pleiad で、リモート › ほかの PC へ › PC を追加 に貼り付けます",
         "copy": "コピー",
         "left": "残り {{time}}",
-        "confirm": "「{{name}}」をこの PC に追加しますか？",
         "codeLabel": "確認コード",
         "done": "{{name}} をつなぎました",
         "connecting": "中継サーバーにつないでいます…",
@@ -670,18 +679,11 @@
         "secretFromEnv": "環境変数 PLEIAD_RELAY_SECRET の値を使っています。",
         "hostName": "ホスト名",
         "edit": "編集",
-        "save": "保存",
-        "remove": "中継の設定を消す",
-        "removeConfirm": "中継の URL と登録用の秘密を消しますか。この中継へはつながらなくなります。",
-        "removeDevices_other": "この中継でつないだ端末 {{count}} 台は、中継を設定し直すまでつながりません（取り消しはしません）。",
-        "removeConfirmButton": "消す"
+        "save": "保存"
       },
       "devices": {
         "unnamed": "名前のない端末",
-        "revokeConfirm": "「{{name}}」を取り消しますか。この端末はすぐに切れ、もう一度ペアリングするまで使えません。",
-        "keep": "やめる",
         "revokeTasks": "この端末の AI から任された作業 {{count}} 件も止めます。",
-        "revokeConfirmButton": "取り消す",
         "quoted": "「{{name}}」",
         "revokeChain": "この端末が許可した{{names}}も取り消します。"
       },
@@ -711,8 +713,6 @@
         "hint": "端末の画面に同じ数字が出ていることを確かめてから許可してください。",
         "deny": "拒否",
         "approve": "許可する",
-        "cancelled": "端末が承認を待たずに切れました。",
-        "expired": "承認されないまま期限が切れました。",
         "titleAgain": "「{{name}}」をもう一度許可しますか？",
         "addedOn": "{{date}}に追加"
       },

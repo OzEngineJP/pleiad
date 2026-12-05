@@ -1,6 +1,6 @@
 // playwright-cli run-code --filename=tests/browser/remote-other-plus.cjs
 // または node tests/browser/remote-other-plus.cjs
-// 設定 › リモート「ほかの PC へ」の Plus ホスト（issue B6）:
+// 設定 › ホストと端末「ほかの PC へ」の Plus ホスト（issue B6）:
 //   - 未ログイン（Pleiad Plus にログイン）
 //   - free（Pleiad Plus にする）
 //   - disabled（このアカウントでは公式の中継を使えません）
@@ -37,24 +37,15 @@ async function runTest(page, { isDirect = false } = {}) {
     hasDesktop: !!window.plyDesktop,
     hasHosts: !!window.plyDesktop?.hosts,
     plyRemote: !!window.plyRemote,
-    remoteTab: !!document.getElementById('remoteTab'),
-    remotePanel: !!document.getElementById('remotePanel'),
+    otherPcs: !!document.getElementById('hs-other-pcs'),
   }));
   console.log('Page Diagnostics:', diag);
 
-  // 初回案内ダイアログがあれば確実に閉じてから設定を開く
+  // 初回案内ダイアログがあれば確実に閉じてから、設定 › ホストと端末の「ほかの PC へ」の区画を開く
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.evaluate(() => document.getElementById('settings')?.click());
-  await page.waitForFunction(() => document.body.classList.contains('settings'), { timeout: 10_000 });
-
-  // リモート設定を開く
-  await page.locator('#remoteTab').click();
-  await page.waitForSelector('#remotePanel:not([hidden])', { timeout: 10_000 });
-
-  // 「ほかの PC へ」タブへ切り替え
-  const otherTabBtn = page.locator('#remotePanel button[data-fk="seg-other"]');
-  await otherTabBtn.waitFor({ state: 'visible', timeout: 5_000 });
-  await otherTabBtn.click();
+  await page.evaluate(() => { location.hash = '#pleiad/settings/remote'; });
+  await page.waitForSelector('#hs-other-pcs', { state: 'attached', timeout: 10_000 });
+  await page.locator('#hs-other-pcs').scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
 
   // 状態変更をブラウザ側の mockHosts に送るヘルパー
@@ -86,12 +77,12 @@ async function runTest(page, { isDirect = false } = {}) {
   });
 
   // 見出し「Pleiad Plus」が表示されている
-  const plusHead = page.locator('#remotePanel .rm-group .rm-gh:has-text("Pleiad Plus")');
+  const plusHead = page.locator('#hs-other-pcs .rm-group .rm-gh:has-text("Pleiad Plus")');
   await plusHead.waitFor({ state: 'visible', timeout: 5_000 });
   check(await plusHead.isVisible(), '未ログイン: Pleiad Plus 見出しが表示される');
 
   // 「Pleiad Plus にログイン」が表示されている
-  const loginRow = page.locator('#remotePanel .rm-group button:has-text("Pleiad Plus にログイン")');
+  const loginRow = page.locator('#hs-other-pcs .rm-group button:has-text("Pleiad Plus にログイン")');
   check(await loginRow.isVisible(), '未ログイン: Pleiad Plus にログイン 行が表示される');
 
   await shot('01-not-signed-in-light-1280');
@@ -114,9 +105,9 @@ async function runTest(page, { isDirect = false } = {}) {
     ],
   });
 
-  const upgradeRow = page.locator('#remotePanel .rm-group button:has-text("Pleiad Plus にする")');
+  const upgradeRow = page.locator('#hs-other-pcs .rm-group button:has-text("Pleiad Plus の設定")');
   await upgradeRow.waitFor({ state: 'visible', timeout: 5_000 });
-  check(await upgradeRow.isVisible(), 'free: Pleiad Plus にする が表示される');
+  check(await upgradeRow.isVisible(), 'free: Pleiad Plus の設定 の行が表示される');
 
   await shot('02-free-light-1280');
   await setTheme('dark');
@@ -133,7 +124,7 @@ async function runTest(page, { isDirect = false } = {}) {
     ],
   });
 
-  const disabledText = page.locator('#remotePanel :has-text("このアカウントでは公式の中継を使えません")').first();
+  const disabledText = page.locator('#hs-other-pcs :has-text("このアカウントでは公式の中継を使えません")').first();
   await disabledText.waitFor({ state: 'visible', timeout: 5_000 });
   check(await disabledText.isVisible(), 'disabled: このアカウントでは公式の中継を使えません が表示される');
 
@@ -160,19 +151,19 @@ async function runTest(page, { isDirect = false } = {}) {
     ],
   });
 
-  const studioPc = page.locator('#remotePanel .rm-group .rm-nm:has-text("STUDIO-PC")');
+  const studioPc = page.locator('#hs-other-pcs .rm-group .rm-nm:has-text("STUDIO-PC")');
   await studioPc.waitFor({ state: 'visible', timeout: 5_000 });
   check(await studioPc.isVisible(), 'plus: STUDIO-PC が表示される');
 
-  const laptopOffline = page.locator('#remotePanel .rm-group .rm-nm:has-text("LAPTOP-OFFLINE")');
+  const laptopOffline = page.locator('#hs-other-pcs .rm-group .rm-nm:has-text("LAPTOP-OFFLINE")');
   check(await laptopOffline.isVisible(), 'plus: LAPTOP-OFFLINE が表示される');
 
-  const offlineSub = page.locator('#remotePanel .rm-group .rm-row:has-text("LAPTOP-OFFLINE") .rm-sub:has-text("オフライン")');
+  const offlineSub = page.locator('#hs-other-pcs .rm-group .rm-row:has-text("LAPTOP-OFFLINE") .rm-sub:has-text("オフライン")');
   check(await offlineSub.isVisible(), 'plus: オフラインの文言が表示される');
 
-  const ownGroup = page.locator('#remotePanel .rm-group .rm-gh:has-text("自分の中継")');
+  const ownGroup = page.locator('#hs-other-pcs .rm-group .rm-gh:has-text("自分の中継")');
   check(await ownGroup.isVisible(), '自分の中継 見出しが表示される');
-  const ownPc = page.locator('#remotePanel .rm-group .rm-nm:has-text("home-server")');
+  const ownPc = page.locator('#hs-other-pcs .rm-group .rm-nm:has-text("home-server")');
   check(await ownPc.isVisible(), '自分の中継: home-server が表示される');
 
   await shot('04-plus-hosts-light-1280');
@@ -187,7 +178,7 @@ async function runTest(page, { isDirect = false } = {}) {
   // 5. スイッチ「公式の中継を使う」のオン／オフ
   // ================================================================
   await page.setViewportSize({ width: 1280, height: 800 });
-  const plusSwitch = page.locator('#remotePanel button[data-fk="plusConnect"]');
+  const plusSwitch = page.locator('#hs-other-pcs button[data-fk="plusConnect"]');
   check(await plusSwitch.isVisible(), 'スイッチ: 公式の中継を使う スイッチが存在する');
   check(await plusSwitch.getAttribute('aria-checked') === 'true', 'スイッチ: 初期状態は ON');
 
@@ -196,8 +187,8 @@ async function runTest(page, { isDirect = false } = {}) {
   await page.waitForTimeout(200);
 
   // Plus のホスト行が消える
-  check(await page.locator('#remotePanel .rm-nm:has-text("STUDIO-PC")').count() === 0, 'スイッチ OFF: STUDIO-PC が消える');
-  check(await page.locator('#remotePanel .rm-nm:has-text("LAPTOP-OFFLINE")').count() === 0, 'スイッチ OFF: LAPTOP-OFFLINE が消える');
+  check(await page.locator('#hs-other-pcs .rm-nm:has-text("STUDIO-PC")').count() === 0, 'スイッチ OFF: STUDIO-PC が消える');
+  check(await page.locator('#hs-other-pcs .rm-nm:has-text("LAPTOP-OFFLINE")').count() === 0, 'スイッチ OFF: LAPTOP-OFFLINE が消える');
   check(await ownPc.isVisible(), 'スイッチ OFF: 自分の中継の PC は残る');
 
   await shot('05-switch-off-light-1280');
@@ -217,7 +208,7 @@ async function runTest(page, { isDirect = false } = {}) {
     ],
   });
 
-  const maintenanceText = page.locator('#remotePanel :has-text("Pleiad Plus はメンテナンス中です")').first();
+  const maintenanceText = page.locator('#hs-other-pcs :has-text("Pleiad Plus はメンテナンス中です")').first();
   await maintenanceText.waitFor({ state: 'visible', timeout: 5_000 });
   check(await maintenanceText.isVisible(), 'maintenance: Pleiad Plus はメンテナンス中です が表示される');
 
@@ -234,7 +225,7 @@ async function runTest(page, { isDirect = false } = {}) {
   });
 
   await page.waitForTimeout(200);
-  check(await page.locator('#remotePanel .rm-gh:has-text("Pleiad Plus")').count() === 0, 'off: Pleiad Plus 見出しごと出ない');
+  check(await page.locator('#hs-other-pcs .rm-gh:has-text("Pleiad Plus")').count() === 0, 'off: Pleiad Plus 見出しごと出ない');
   check(await ownPc.isVisible(), 'off: 自分の中継は引き続き表示される');
 
   // ================================================================
@@ -255,7 +246,7 @@ async function runTest(page, { isDirect = false } = {}) {
   });
 
   // ＋ ボタン（PC を追加）を押す
-  const addBtn = page.locator('#remotePanel button[data-fk="add"]');
+  const addBtn = page.locator('#hs-other-pcs button[data-fk="add"]');
   await addBtn.waitFor({ state: 'visible', timeout: 5_000 });
   await addBtn.click();
 
@@ -293,7 +284,7 @@ async function runTest(page, { isDirect = false } = {}) {
 
   // 案内文の検証: 「ほかの PC からの操作を許可する」が含まれること
   const guideText = page.locator('dialog#remoteAddHost .rm-lead');
-  check((await guideText.textContent()).includes('ほかの端末からの操作を許可する'), 'ウィザード Step 3: スイッチ名を含む案内文が表示される');
+  check((await guideText.textContent()).includes('この PC への接続を許可'), 'ウィザード Step 3: スイッチ名を含む案内文が表示される');
 
   // 「次へ」ボタンが disabled であること
   check(await nextBtn.isDisabled(), 'ウィザード Step 3: 検出前は次へボタンが無効');
@@ -347,7 +338,8 @@ async function runTest(page, { isDirect = false } = {}) {
 
   // 閉じるをクリック
   await closeBtn.click();
-  await page.waitForTimeout(200);
+  // 閉じるときは背景が薄れてから閉じる（modal-title-bar）。閉じ切るまで待つ
+  await page.waitForFunction(() => !document.getElementById('remoteAddHost')?.open, null, { timeout: 5_000 });
   check(await wizardDialog.evaluate(d => !d.open), 'ウィザード Step 4: 閉じるとダイアログが閉じる');
 
   return { passed: true, checks: results };
@@ -450,9 +442,13 @@ if (require.main === module) {
       };
     });
 
+    const { open } = await import('../lib/ws-client.mjs');
+    const client = await open({ port: server.port, token: server.token });
+    await client.cmd('authLogin', { backend: 'fake' });
+    await client.cmd('completeSetup', { backend: 'fake' });
     try {
       await page.goto(url, { waitUntil: 'load' });
-      await page.waitForTimeout(1500);
+      await page.waitForSelector('html[data-agent-gate]', { state: 'attached', timeout: 15_000 });
       const res = await runTest(page, { isDirect: true });
       console.log('Test PASSED!');
       console.log('Passed checks count:', res.checks.length);
@@ -461,6 +457,7 @@ if (require.main === module) {
       process.exitCode = 1;
     } finally {
       await browser.close().catch(() => {});
+      client?.close?.();
       await server.stop().catch(() => {});
       try { fs.rmSync(scratch, { recursive: true, force: true }); } catch {}
     }
