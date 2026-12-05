@@ -226,7 +226,7 @@ export function mountApiKeysSettings({ root, request: send, openEndpoints = () =
   const navOf = u => (u.kind === 'voice' ? 'voice' : u.kind === 'judge' ? 'delegation' : u.kind === 'computer' ? 'computer' : 'agents');
   function openUse(u) {
     if (u.kind === 'endpoint') { openEndpoints(u.agent); return; }
-    $(u.kind === 'voice' ? 'voiceTab' : u.kind === 'computer' ? 'computerTab' : 'delegationTab')?.click();
+    $(u.kind === 'voice' ? 'voiceTab' : u.kind === 'computer' ? 'browserTab' : 'delegationTab')?.click();
   }
   function pleiadUses(k) {
     const uses = k.uses;
