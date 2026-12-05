@@ -10,7 +10,6 @@ const address = 'chrome://inspect/#remote-debugging';
 // i18n-dynamic: ui:chat.browserHandoff.
 const K = 'chat.browserHandoff.';
 const C = 'chat.browserHandoff.connect.';
-const S = 'settings.browser.agentBrowser.';
 const permissionNotes: Record<string, string> = {
   'screen-permission': 'macScreenPermission', 'accessibility-permission': 'macAccessibilityPermission',
   'chrome-data-permission': 'macChromeDataPermission',
@@ -63,7 +62,7 @@ export function BrowserHandoffContents({ handoff: h, agent, status, busy, copied
   const steps = <ol className="bh-steps">
     <li><span className="n">1</span><span>{t(C + 'step1')}<span className="bh-addr">
       <code>{address}</code><Button className="btn btn-quiet bh-copy" onClick={() => copy(address)}>
-        {copied ? t(S + 'setup.copied') : t(C + 'copy')}</Button></span></span></li>
+        {copied ? t('settings.browser.agentBrowser.setup.copied') : t(C + 'copy')}</Button></span></span></li>
     <li><span className="n">2</span><span>{t(C + 'step2')}</span></li>
   </ol>;
   let body: ReactNode;
@@ -97,21 +96,21 @@ export function BrowserHandoffContents({ handoff: h, agent, status, busy, copied
         {decline(t('chat.approval.deny'))}{primary(t(C + 'enableAllow'), 'enable')}</>;
     } else {
       const permissionNote = permissionNotes[h.setupReason ?? ''];
-      body = <><div className="bh-lead">{failed ? t(C + 'enableFailed') : t(S + 'setup.status')}</div>
+      body = <><div className="bh-lead">{failed ? t(C + 'enableFailed') : t('settings.browser.agentBrowser.setup.status')}</div>
         {note(t(C + (failed ? 'enableFailedNote' : 'auto')))}{steps}{permissionNote && note(t(C + permissionNote))}</>;
-      actions = <>{decline()}{h.enable && failed && primary(t(S + 'denied.retry'), 'enable')}</>;
+      actions = <>{decline()}{h.enable && failed && primary(t('settings.browser.agentBrowser.denied.retry'), 'enable')}</>;
     }
   } else if (h.state === 'consent') {
     body = <ConnectQuestion question={t(C + 'question', { agent: h.agent || t('chat.computerApproval.agent') })} explain={t(C + 'explain')} />;
     actions = <><span className="bh-left">{t(C + 'blocking')}</span>{decline(t('chat.approval.deny'))}{primary(t('chat.approval.allow'), 'consent')}</>;
   } else if (h.state === 'denied') {
-    body = <div className="bh-lead">{t(S + 'denied.status')}</div>;
-    actions = <>{decline()}{primary(t(S + 'denied.retry'), 'connect')}</>;
+    body = <div className="bh-lead">{t('settings.browser.agentBrowser.denied.status')}</div>;
+    actions = <>{decline()}{primary(t('settings.browser.agentBrowser.denied.retry'), 'connect')}</>;
   } else if (h.assist === 'allowing') body = working(t(C + 'allowing'));
   else {
-    body = <><div className="bh-lead">{t(S + 'permission.status')}</div>
-      {note(h.assist === 'allow-failed' ? t(C + 'allowFailedNote') : t(S + 'permission.note'))}</>;
-    actions = <>{decline()}{h.dialog && primary(t(S + 'permission.raise'), 'raiseDialog')}</>;
+    body = <><div className="bh-lead">{t('settings.browser.agentBrowser.permission.status')}</div>
+      {note(h.assist === 'allow-failed' ? t(C + 'allowFailedNote') : t('settings.browser.agentBrowser.permission.note'))}</>;
+    actions = <>{decline()}{h.dialog && primary(t('settings.browser.agentBrowser.permission.raise'), 'raiseDialog')}</>;
   }
   const done = settled !== undefined;
   const mark = handoffMark(t, h);

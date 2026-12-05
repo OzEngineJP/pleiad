@@ -136,7 +136,7 @@ npm run test:delivery -- claude devin # 選ぶ
 - 数秒で消える表示（脇の下の「元に戻す」は 12 秒）は、出す `eval` と `screenshot` を 1 回のコマンドでつなげて撮る。別々に打つと撮る前に消える。
 - 設定のページは中の欄がスクロールするので、`screenshot --full-page` では下が切れる。`resize 1280 1900` のように窓を縦に伸ばしてから撮る。
 - desktop の更新切り替えは `node tests/run.mjs desktop-switch --jobs 1` で、更新ロック・旧サーバーの通常停止・保持役の子を残した新サーバーの起動・失敗時の旧版復旧を検査する。旧 switch-notice 画面の撮影手順は廃止した。
-- **設定 › ブラウザーの「エージェントのブラウザー」**（Chrome への接続。`web/browser-settings.mjs`）は、Electron も本物の Chrome も使わずに web の画面で状態 A〜D にして撮れる（2026-10-06）。サーバーは `tests/lib/parent-port-server.mjs`（parentPort の身代わり。Chrome の OS の層を「使える」と答える）を入口に、`PLEIAD_CHROME_USER_DATA` を偽の Chrome（`tests/lib/fake-chrome.mjs` の `startFakeChrome({ permission: 'hold' })`）の `userDataDir` にして起こす。設定の表示はホストの Chrome の能力に合わせる。
+- **設定 › ブラウザーの「エージェントのブラウザー」**（Chrome への接続。`web/ui/frame/settings/BrowserSettings.tsx`）は、Electron も本物の Chrome も使わずに web の画面で状態 A〜D にして撮れる（2026-10-06）。ブラウザーで開くときは、ページの読み込み前に `window.plyDesktop = { openExternal() {} }` を入れる（agent-browser の `--init-script`。`desktopHost()` が false だと Chrome のプロフィールの行が出ない）。サーバーは `tests/lib/parent-port-server.mjs`（parentPort の身代わり。Chrome の OS の層を「使える」と答える）を入口に、`PLEIAD_CHROME_USER_DATA` を偽の Chrome（`tests/lib/fake-chrome.mjs` の `startFakeChrome({ permission: 'hold' })`）の `userDataDir` にして起こす。設定の表示はホストの Chrome の能力に合わせる。
 
 ## fake で画面を出す
 

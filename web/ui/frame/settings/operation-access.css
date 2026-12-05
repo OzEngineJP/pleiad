@@ -1,0 +1,62 @@
+.oa-rows{display:flex;flex-direction:column;gap:4px}
+.oa-rows .setting-row{padding:6px 0}
+.oa-access{min-width:9em}
+.oa-idle{min-width:8em}
+
+/* 確認する時のサブ一覧（許可したサイト・常に許可したアプリ） */
+.oa-allow{padding:2px 0 8px 14px;display:flex;flex-direction:column;gap:4px}
+.oa-subbar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:30px}
+.oa-subhead{margin:0;font-size:var(--fs-meta);font-weight:500;color:var(--ink-weak)}
+.oa-subhead:focus{outline:none}
+.oa-subhead:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
+.oa-sub-action{flex:none;background:transparent;border:0;padding:4px 0;color:var(--ink-weak);font-size:var(--fs-s);cursor:pointer}
+.oa-sub-action:hover{color:var(--ink)}
+.oa-allow-rows{display:flex;flex-direction:column;gap:2px}
+.oa-site-row{display:flex;align-items:center;gap:12px;min-height:38px;padding:4px 0;min-width:0}
+.oa-site-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-ui);color:var(--ink)}
+.oa-site-actions{display:flex;align-items:center;gap:8px;flex:none}
+.oa-site-actions .seg button{flex:none;padding:4px 10px;font-size:var(--fs-s)}
+.oa-remove-btn{flex:none;padding:4px 10px;font-size:var(--fs-s)}
+.oa-empty{padding:8px 0;color:var(--ink-weak);font-size:var(--fs-s)}
+
+/* 常に許可したアプリ行 */
+.oa-app-row{gap:10px}
+.oa-app-row .cu-appic{flex:none;width:15px;height:15px;stroke:currentColor;fill:none;color:var(--ink-weak)}
+.oa-app-name{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--ink)}
+.oa-app-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-xs);color:var(--ink-weak)}
+
+/* Chrome のプロフィール（1 行サマリー → ホストと同じ 2 列一覧） */
+.oa-chrome-summary-wrap{display:flex;align-items:center;gap:var(--sp-3);min-width:0}
+.oa-chrome-summary{flex:1;min-width:0;padding:6px 0;gap:var(--sp-3);min-height:48px}
+.oa-chrome-summary:hover{background:transparent}
+.oa-chrome-label{flex:1;min-width:0;display:flex;flex-direction:column}
+.oa-chrome-val{flex:none;display:flex;flex-direction:column;align-items:flex-end;min-width:0;max-width:52%}
+.oa-chrome-name{font-size:var(--fs-ui);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.oa-chrome-count{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap}
+.oa-chrome-summary .end{flex:none;display:inline-grid;place-items:center;color:var(--ink-weak)}
+.oa-chrome-summary .end .i{width:16px;height:16px}
+.oa-chrome-inherited .oa-chrome-label .setting-row-label,
+.oa-chrome-inherited .oa-chrome-name{color:var(--ink-weak)}
+.oa-chrome-inherited:is(:hover,:focus-within) .oa-chrome-name{color:var(--ink)}
+.oa-chrome-panel{padding:4px 0}
+.oa-chrome-panel .oa-chrome-back-label{width:auto;color:var(--ink);font-weight:600;font-size:var(--fs-ui)}
+.oa-profile-grid{margin-top:4px}
+
+/* コンピューターの操作 */
+.oa-computer{margin-top:8px}
+.oa-computer .rm-state{margin:10px 0 0}
+.oa-computer .cu-deny-rows,.oa-computer .cu-deny-row,.oa-computer .cu-deny-row:nth-child(even){background:transparent}
+.oa-error{margin:8px 0 0;color:var(--ink-danger);font-size:var(--fs-s)}
+
+@media (max-width:700px){
+  .oa-allow{padding-inline-start:0}
+  .oa-site-row{flex-wrap:wrap;gap:6px 10px}
+  .oa-site-name{flex-basis:100%}
+  .oa-site-actions{width:100%;justify-content:space-between}
+  .oa-app-row{flex-wrap:wrap}
+  .oa-app-name{max-width:none}
+  .oa-app-path{flex-basis:100%;order:3}
+  .oa-app-row .oa-remove-btn{margin-inline-start:auto}
+  .oa-chrome-summary{flex-wrap:wrap;row-gap:4px}
+  .oa-chrome-val{max-width:100%;align-items:flex-end}
+}

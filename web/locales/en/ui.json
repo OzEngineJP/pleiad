@@ -180,7 +180,8 @@
       "memory": "Bots",
       "autoCompaction": "Auto compaction",
       "browser": "Browser",
-      "computer": "Computer use"
+      "computer": "Computer use",
+      "operationAccess": "Permissions"
     },
     "input": {
       "historyRecall": {
@@ -690,74 +691,48 @@
       "fullAccess": "A connected device can do everything this PC can"
     },
     "accessLevel": { "always": "Always allow", "ask": "Ask first", "off": "Don't use" },
+    "operationAccess": {
+      "addSite": "+ Add site",
+      "addSiteTitle": "Add site",
+      "siteField": "Site",
+      "siteInvalid": "Enter a site such as https://example.com",
+      "addApp": "+ Add app",
+      "addAppTitle": "Add app",
+      "appName": "App name",
+      "appLocation": "Location",
+      "appInvalid": "Enter an app name and location",
+      "add": "Add",
+      "removeSite": "Remove \"{{origin}}\" from allowed sites",
+      "usableCount_one": "{{count}} usable",
+      "usableCount_other": "{{count}} usable",
+      "backToProfiles": "Close Chrome profiles",
+      "profileGroupLabel": "Default and usable profiles",
+      "defaultColumn": "Default profile",
+      "usableColumn": "Usable",
+      "makeDefault": "Make {{name}} the default",
+      "allowProfile": "Allow {{name}}",
+      "defaultLocked": "The default profile cannot be unchecked",
+      "lastLocked": "Keep at least one usable profile"
+    },
     "browser": {
-      "description": "Choose whether to confirm external loads, and set up the Chrome that agents use.",
-      "descriptionRemote": "Choose whether to confirm external loads. The Chrome that agents use is set up on the PC (host) screen.",
       "saveFailed": "Couldn't save: {{error}}",
-      "agentOperation": { "title": "Agent operation", "bundled": "agent-browser {{version}} · Bundled" },
       "access": "Browser use",
       "profiles": {
         "title": "Chrome profiles",
         "allowed": "Profiles agents may use",
         "all": "All profiles",
-        "description": "The Chrome profile the agent's windows open in. Switch it per conversation from the conversation; agents can also pick one from the list.",
-        "newDefault": "Profile for new conversations",
-        "lastUsed": "Chrome's last used profile",
-        "notesTitle": "Notes",
-        "notesNote": "Hints for agents choosing a profile (for example, \"Work account. Use for internal sites\"). Notes are shown to agents in the profile list.",
-        "notePlaceholder": "Note (optional)",
-        "noteLabel": "Note for {{name}}"
+        "lastUsed": "Chrome's last used profile"
       },
       "agentBrowser": {
-        "title": "Agent browser",
-        "name": "Chrome",
-        "description": "Connects to the Chrome on this PC so agents can operate it.",
-        "unsupportedOs": "Not available on this OS yet",
-        "unsupportedEnv": "Not available in this environment yet",
-        "giveUp": "Stop",
-        "waiting": "Waiting conversation: {{title}}",
-        "failed": "Couldn’t do that: {{error}}",
-        "off": {
-          "status": "Not connected",
-          "connect": "Connect",
-          "chromeClosed": "Chrome was closed.",
-          "revoked": "Chrome revoked the permission.",
-          "protocol": "Chrome gave an unexpected response."
-        },
         "setup": {
           "status": "Chrome needs setting up",
-          "unreachable": "Chrome isn’t running, or remote debugging is off",
-          "unreachableNote": "If Chrome is closed, it continues on its own once you start Chrome. If Chrome is running and nothing happens, turn it on with these steps.",
-          "step1": "Copy this address",
-          "step2": "Paste it into Chrome’s address bar, open it, and turn on “Allow remote debugging for this browser instance”",
-          "note": "It continues on its own once the setting is on (no need to press again). You only do this once; it stays on after Chrome restarts.",
-          "copy": "Copy address",
           "copied": "Copied",
           "copyFailed": "Couldn’t copy. Select the address and copy it."
         },
         "permission": {
           "status": "Chrome is asking for permission",
           "raise": "Bring the prompt to the front",
-          "allowing": "Connecting to Chrome…",
           "note": "If Chrome shows the prompt again, it keeps waiting. This continues until you press “Allow”."
-        },
-        "consent": {
-          "status": "An agent in a conversation is waiting for permission to connect to Chrome",
-          "allow": "Allow"
-        },
-        "enable": {
-          "macScreenPermission": "Allow Screen Recording for Pleiad in macOS System Settings → Privacy & Security, then try again.",
-          "macAccessibilityPermission": "Allow Accessibility for Pleiad in macOS System Settings → Privacy & Security, then try again.",
-          "macChromeDataPermission": "Allow Pleiad to access Google Chrome data. In System Settings → Privacy & Security → Files & Folders → Pleiad, turn on Google Chrome, then try again.",
-          "connect": "Turn on and connect",
-          "working": "Turning on the Chrome setting…",
-          "failed": "Couldn't turn on the Chrome setting",
-          "note": "Pleiad opens Chrome's settings page, turns on remote debugging, and connects.",
-          "manual": "Turn it on yourself"
-        },
-        "autoAllow": {
-          "label": "Answer Chrome's prompt automatically",
-          "note": "Pleiad answers Chrome's \"Allow remote debugging?\" prompt for you, only for connections you allowed on the card or with Connect, and for conversations in a no-confirmation mode."
         },
         "idleClose": {
           "label": "Close idle Chrome windows after",
@@ -771,25 +746,14 @@
         "denied": {
           "status": "Chrome didn’t allow the connection",
           "retry": "Try again"
-        },
-        "connected": {
-          "status": "Connected · {{browser}}",
-          "disconnect": "Disconnect",
-          "note": "While connected, Chrome windows may show the banner “Chrome is being controlled by automated test software”."
         }
       },
       "confirm": {
-        "title": "External resources",
-        "scope": "In visualizations and HTML files opened in the right panel, blocks loads (images, scripts, requests, and so on) from sites other than those you allow “Always”. Doesn’t apply to web pages or to HTML files opened in the default browser. This setting is shared by all screens.",
-        "scopeRemote": "In visualizations and HTML files opened in the right panel, blocks loads (images, scripts, requests, and so on) from sites other than those you allow “Always”. Doesn’t apply to web pages or to HTML files opened in the default browser. This setting is shared by all screens.",
-        "agentTitle": "Agent site access",
         "external": "Ask before loading external resources",
         "agent": "Ask before an agent uses a site",
         "sites": "Allowed sites",
-        "stopped": "Blocked origins",
         "externalList": "External resources",
         "agentList": "Agent access",
-        "permit": "Allow",
         "always": "Always",
         "ask": "Ask each time",
         "remove": "Remove",
