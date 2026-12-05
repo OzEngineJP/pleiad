@@ -23,7 +23,8 @@ function withLegacyEnv(env) {
   return out;
 }
 const DELEGATE_TOOLS = ['pleiad_delegate', 'ply_delegate']; // legacy-name-ok
-const delegateCard = DELEGATE_TOOLS.map((n) => `.tc[data-tool$="${n}"]`);
+const UNKNOWN_TOOL = /^(不正なツールまたは引数です|Invalid tool or arguments\.)$/; // agent.json の bridge.invalidTool（ja・en）。名前が未知でも引数の誤りでも同じ文
+const delegateCard =DELEGATE_TOOLS.map((n) => `.tc[data-tool$="${n}"]`);
 
 /** 条件が満たされるまで待つ。上限を過ぎたら label つきで落ちる（固定の待ちは使わない） */
 export async function waitUntil(fn, label, ms = 30_000, step = 100) {
@@ -188,12 +189,16 @@ export async function callParent(rig, parent, name, args) {
  *  委譲のツール名は、起動したホストが受ける方を使う（新名で断られたら旧名。基準の版のホストは旧名だけ。上の DELEGATE_TOOLS） */
 export async function delegateChild(rig, parent, { title, task }) {
   const args = { backend: 'fake', kind: 'mechanical', title, task };
+  const failures = [];
   let res;
   for (const name of rig.delegateTool ? [rig.delegateTool] : DELEGATE_TOOLS) {
     res = await callParentRaw(rig, parent, name, args);
     if (!res.isError) { rig.delegateTool = name; break; }
+    failures.push(`${name}: ${String(res.text).slice(0, 200)}`);
+    // 旧名に切り替えるのは「知らない道具（または引数の誤り）」の断りのときだけ。関所・走っていない等、ほかの理由で断られたらそのまま落とす
+    if (!UNKNOWN_TOOL.test(String(res.text).trim())) break;
   }
-  if (res.isError) throw new Error(`delegate failed: ${String(res.text).slice(0, 200)}`);
+  if (res.isError) throw new Error(`delegate failed: ${failures.join(' | ')}`);
   const out = JSON.parse(res.text);
   const row = await waitUntil(async () => (await rig.client.cmd('agentTasks')).find((r) => r.taskId === out.taskId && r.sessionId), `child session of ${title}`);
   return { taskId: out.taskId, childId: row.sessionId };
