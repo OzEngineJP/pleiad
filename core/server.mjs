@@ -8,7 +8,7 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
 import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
@@ -17,6 +17,7 @@ import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, view
 // 承認の保留・猶予・中断（設計メモ §8.5）だけはここに残す。エージェントに散らすと
 // 「host が居ないあいだ deny し続ける」壊れ方がエージェントの数だけ再発する。
 import { createAgentTasks, delegateReply, finalReply, workspaceLine } from './agent-tasks.mjs';
+import { agentTaskReply } from './agent-task-replies.mjs';
 import { historyGaveUp, readWithRetry, transientStorageError } from './history-retry.mjs';
 import { createCompletionNotices, hasPendingChild, canSteerNotice } from './completion-notices.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
@@ -31,7 +32,7 @@ import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, routingScopeErrorKey, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
+import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
@@ -94,7 +95,7 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -232,7 +233,7 @@ import { serveHistory, subagentToolSet, LAZY_MIN, INPUT_HEAD } from "../web/hist
 import { hash53 } from "../web/hash53.mjs";
 import { digestOf } from "../web/outline.mjs";
 import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
-import { rebuildEnabled, REBUILD_LIMITS } from "./context-rebuild.mjs";
+import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
   getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
@@ -513,7 +514,7 @@ import { createPlyShellHolder } from './pleiad-shell-held.mjs';
 import { createHostSessionSearch } from './session-search-host.mjs';
 import { INDEX_FILE as SEARCH_INDEX_FILE } from './session-search-index.mjs';
 import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptionNote, heldNoticeNote, settingsResumePrompt } from './interrupt-stops.mjs';
-import { splitLeadingNotes } from './system-messages.mjs';
+import { splitLeadingNotes, stripMetaLeadingNotes } from './system-messages.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
 import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
@@ -855,9 +856,13 @@ const secrets = createSecrets({
   dataDir: store.dataDir, values: secretValueStore, apiKeys: () => apiKeys,
   // worktree（<リポジトリ>.pleiad/… など）の会話も、元のリポジトリのフォルダーの使い道を引く
   repoRoot: cwd => repoRootMemo.root(cwd),
+  // アカウントの層の台帳を結ぶ Plus のアカウント（plusSession は後で作る。呼ぶのは起動の後）
+  accountUid: () => plusSession.snapshot?.()?.account?.uid ?? null,
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => secretsChanged(change),
 });
+// アカウントの層を人が変えた知らせ（Plus の同期が 5 秒まとめて上げる）。同期で受けた変更・使った記録は知らせない
+const accountSecretsListeners = new Set();
 // 伏せる値の一覧は変わるたびに読み直す（送る口は待てない）。伏せる口（secretMasker・secretStream）はファイルの頭で作る
 let maskRefresh = Promise.resolve();
 function refreshSecretMask() {
@@ -1160,6 +1165,9 @@ plusSync = createPlusSync({
     log: line => console.log(`  ${line}`),
   }),
   settingsEvents: { subscribe: fn => { settingsListeners.add(fn); return () => settingsListeners.delete(fn); } },
+  // 秘密情報のアカウントの層（PC の鍵で包んで運ぶ。サーバーは中身を読めない）
+  accountSecrets: secrets.accountSync,
+  accountSecretsEvents: { subscribe: fn => { accountSecretsListeners.add(fn); return () => accountSecretsListeners.delete(fn); } },
   // api の 403 host（この PC の登録が外れた）→ 台帳を見直し、外れていれば登録し直す
   onHostLost: () => plusHost.recheck(),
   // 同期の券（v2 の api）はホストの鍵で取る。鍵がまだ無ければ作らずに待つ
@@ -1485,13 +1493,13 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     if (args.account !== undefined) throw new Error(agentT(lng, 'delegation.remote.accountUnsupported'));
     // 互換の接続先もこの PC に登録したもの（ホストの接続先は別）
     if (args.endpoint !== undefined) throw new Error(agentT(lng, 'delegation.remote.endpointUnsupported'));
-    return callRemoteDelegate(owner, turn, args, lng);
+    return agentTaskReply(name, await callRemoteDelegate(owner, turn, args, lng));
   }
   if (name.startsWith('pleiad_task_') && name !== 'pleiad_task_list' && agentTasks.get(String(args.taskId ?? ''))?.host) {
-    return remoteDelegation.taskCall({ owner, turn, name, args, signal: turn.ac.signal, lng });
+    return agentTaskReply(name, await remoteDelegation.taskCall({ owner, turn, name, args, signal: turn.ac.signal, lng }));
   }
   // 一覧のホストのタスクの行は、pleiad_task_status と同じ形（host は名前）にする
-  if (name === 'pleiad_task_list') return remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng));
+  if (name === 'pleiad_task_list') return agentTaskReply(name, remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng)));
   // 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
   if (name === 'pleiad_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'));
@@ -1524,11 +1532,11 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     const verdict = await worktreeHost.decideIsolation({ cwd: childCwd, isolate: args.isolate });
     args = { ...args, isolate: verdict.isolate };
   }
-  if (settings) return applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal });
+  if (settings) return agentTaskReply(name, await applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal }));
   const result = await agentTasks.call(owner, name, decided?.mode ? { ...args, mode: decided.mode } : args, turn.ac.signal, lng);
   // 子が使い始めるので、振り分けに使う使用量を取り直しておく（待たない）
   if (name === 'pleiad_delegate' && routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
-  return name === 'pleiad_delegate' ? delegateReply(result) : result;
+  return agentTaskReply(name, name === 'pleiad_delegate' ? delegateReply(result) : result);
 }
 
 /**
@@ -2094,6 +2102,9 @@ async function secretsChanged(change = {}) {
   await refreshSecretMask();
   if (!change.use) await refreshRunningSecrets();
   emitGlobal({ type: 'secretsChanged', sessionId: null });
+  if ((change.layers ?? []).includes('account') && !change.synced && !change.use) {
+    for (const fn of accountSecretsListeners) { try { fn(); } catch {} }
+  }
 }
 /**
  * 古い口（setVoiceKey・setDelegationRoutingKey）の中身。移行済みなら API キーに登録して使うキーに選ぶ（同じ値があれば再利用）、
@@ -3962,6 +3973,8 @@ const watching = new WeakMap();        // ws -> sessionId（main の枠）
 const watchingModal = new WeakMap();   // ws -> sessionId（modal の枠）
 const watchingThread = new WeakMap();  // ws -> { channelId, threadId }（thread の枠）
 const WATCH_EXEMPT = new Set(["turnEnd"]);
+// thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ。使用量はターンの終わりの会話の一覧の更新で読む）。ほかの会話の分は増えない
+const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "compaction", "contextRebuild"]);
 /** slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す */
 function setWatch(ws, slot, sessionId) {
   const map = slot === "modal" ? watchingModal : watching;
@@ -3977,7 +3990,7 @@ function wanted(ws, event) {
   if (!watching.has(ws) || !event?.sessionId || !streamEvents.has(event.type) || WATCH_EXEMPT.has(event.type)) return true;
   if (watching.get(ws) === event.sessionId || watchingModal.get(ws) === event.sessionId) return true;
   const slot = watchingThread.get(ws);
-  if (!slot || !THREAD_STREAM_EVENTS.has(event.type)) return false;
+  if (!slot || !THREAD_SLOT_EVENTS.has(event.type)) return false;
   const th = botHost?.threadOfSession?.(event.sessionId);
   return th?.threadId === slot.threadId && th.channelId === slot.channelId;
 }
@@ -4844,6 +4857,15 @@ async function presentAttachments(sessionId, attachments, emit) {
 /** パスが添付の置き場（UPLOAD_DIR）の中か。Windows はドライブ・フォルダーの大小を区別しない */
 function inUploadDir(file) {
   return process.platform === "win32" ? file.toLowerCase().startsWith((UPLOAD_DIR + path.sep).toLowerCase()) : file.startsWith(UPLOAD_DIR + path.sep);
+}
+
+async function presentSteeredAttachments(sessionId, { key, prompt, attachments }, turn = runtime.turns.get(sessionId)) {
+  if (!turn || !attachments?.length) return;
+  (turn.steeredAttachments ??= []).push({ key, prompt });
+  touchCard(turn);
+  const work = presentAttachments(sessionId, attachments, makeEmit({ ...turn, presentKey: key }));
+  turn.presentWrites.push(work);
+  await work;
 }
 
 /**
@@ -8973,9 +8995,7 @@ const outbox = createMessageQueue({
     // 渡った合図を出せないバックエンドは受理した時点で渡ったとみなす。合図を後から出すバックエンドは、その合図で台帳に載せる（nativeId も一緒に）
     if (!turn.control.steerConfirms || recovered) await recordHumanDelivery(sessionId, item.id, null, item);
     if (item.args.attachments?.length) {
-      (turn.steeredAttachments ??= []).push({ key: item.id, prompt: item.args.prompt });
-      touchCard(turn);
-      await presentAttachments(sessionId, item.args.attachments, makeEmit({ ...turn, presentKey: item.id }));
+      await presentSteeredAttachments(sessionId, { key: item.id, prompt: item.args.prompt, attachments: item.args.attachments }, turn);
     }
   },
 });
@@ -9099,7 +9119,7 @@ function completionNotice(lng, tasks) {
   if (!tasks.length) return stops.join('\n');
   const limit = tasks.length > 1 ? Math.max(2000, Math.floor(16000 / tasks.length)) : 16000;
   const parts = [...tasks].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0)).map(task => ({
-    taskId: task.taskId, backend: task.backend, status: task.status, task: task.task,
+    taskId: task.taskId, backend: task.backend, status: task.status, task: task.title || task.taskId,
     // 「結果」「エラー」の段落は、子が止まっていて最後の回がその結果を書いたときだけ
     ...noticeResultParts(lng, task, limit),
     // 人が委譲先を変えてやり直したタスクは、依頼元のエージェントが作ったものではないので一行添える
@@ -10014,7 +10034,7 @@ worktreeSweepSoon();
 function makeBotHost() {
   return createBotHost({
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos,
-    createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal,
+    createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
     // 使用量の上限の休みが始まった・明けた。明けたら、休みで待たせていた完了通知・sessions.send を配り直す
     restingChanged: () => {
       // 休みの始まり・明けは、会話の「空いた」出来事ではないので、待っている知らせ（ジョブの終わり・完了通知・設定の承認の結果）を個別に起こす（Issue #329）
@@ -10179,24 +10199,36 @@ async function runTurnInternal(args, onStarted, hooks) {
  * 区切り（放置後の送信。「会話の区切りで、記録から組み立て直す」）: 送信のターンの直前に確かめ、条件がそろえば
  * 今のネイティブの会話を捨てて、次の送信を新しい会話＋記録からの引き継ぎで始める印を立てる。
  * 条件は放置の圧縮と同じ組（全体・そのエージェントの行が入っていて、使用トークンが最小サイズ以上）に、
- * キャッシュの持ち時間を過ぎた（エージェントごとの rebuildIdleMinutes）ことを足す。圧縮のターン・中断中・委譲の子・bot は対象外。
+ * キャッシュの持ち時間を過ぎた（エージェントごとの rebuildIdleMinutes）ことを足す。bot は、放置に加えて、
+ * 最小サイズを超えたまま次のターンを送るときも区切る。圧縮のターン・中断中・委譲の子は対象外。
  * ここで条件に合わなければ今の経路（同じ会話の続き。予約があれば放置の圧縮）のまま
  */
 async function maybeRebuildForSend(sessionId, backend) {
   if (!sessionId || !rebuildEnabled(await store.getPrefs())) return;
   const meta = await store.get(sessionId).catch(() => null);
-  if (!meta || meta.delegation || meta.bot || meta.autoCompactionOff || interruptedOf(meta.interrupted)) return;
+  if (!meta || meta.delegation || meta.autoCompactionOff || interruptedOf(meta.interrupted)) return;
   const row = compactionSettings[idleCompactionKey(backend.id)];
   if (!compactionSettings.enabled || !row?.enabled) return;
   const minutes = rebuildIdleMinutes(backend.id);
   if (!Number.isFinite(minutes)) return;
-  if (!Number.isFinite(meta.contextWindow?.usedTokens) || meta.contextWindow.usedTokens < compactionSettings.minTokens) return;
   const last = toMs(meta.completedAt);
-  if (!Number.isFinite(last) || Date.now() - last < minutes * 60_000) return;
-  if (await backend.markForRebuild?.(sessionId, { kind: 'idle', beforeTokens: meta.contextWindow.usedTokens })) {
+  const bot = Boolean(meta.bot);
+  const kind = rebuildTrigger({ bot, idle: Number.isFinite(last) && Date.now() - last >= minutes * 60_000,
+    usedTokens: meta.contextWindow?.usedTokens, minTokens: compactionSettings.minTokens, rebuilds: meta.rebuilds });
+  if (!kind) return;
+  if (await backend.markForRebuild?.(sessionId, { kind, beforeTokens: meta.contextWindow?.usedTokens })) {
+    // 組み立て直しでは記憶の写し・ToDo・ほかのスレッドの一覧はネイティブの会話に残らない。
+    // 圧縮の後と同じく、このターンで全部取り直す（bot でなければ no-op）
+    if (bot) await botHost?.onCompacted(sessionId);
     // i18n-ignore: サーバーのログ
-    console.log(`  会話の区切り: ${sessionId} を記録から組み立て直す`);
+    console.log(`  会話の区切り: ${sessionId} を記録から組み立て直す（${kind}）`);
   }
+}
+
+/** 放置の圧縮を「記録から組み立て直す」に譲るか。組み立てられない bot（未対応のエージェント・失敗の直後）は譲らず、圧縮に落とす */
+async function rebuildSuppressesIdleCompaction(meta, backendId) {
+  return rebuildReplacesIdleCompaction({ enabled: rebuildEnabled(await store.getPrefs()), bot: Boolean(meta?.bot),
+    supported: Number.isFinite(rebuildIdleMinutes(backendId)), rebuilds: meta?.rebuilds });
 }
 
 async function prepareTurn(args, hooks, compactionRevision) {
@@ -10684,7 +10716,7 @@ async function beginTurn(ctx) {
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
     }
   }
-  // 委譲の子の Claude だけ、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親・bot は CLI の既定のまま。docs/design.md「自動圧縮」）
+  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md「自動圧縮」）
   const autoCompactWindow = await delegatedCompaction(ctx);
   // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
@@ -10786,14 +10818,16 @@ async function beginTurn(ctx) {
 }
 
 /**
- * 委譲の子の Claude のターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。委譲の子でない・オフ・利用者の環境変数があれば null。
- * 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
- * 使った閾値と内訳はタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）
+ * 委譲の子と bot の Claude のターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。対象でない・オフ・利用者の環境変数があれば null。
+ * 委譲の子: 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
+ * 使った閾値と内訳をタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）。
+ * bot: 閾値 = minTokens + 5 万（botCompactPlan。ターンの途中で育ちすぎたときの安全網）
  */
 async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
   const meta = await store.get(sessionId);
-  if (!meta.delegation) return null;
+  // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける
+  if (!meta.delegation) return meta.bot ? botCompactPlan(compactionSettings)?.window ?? null : null;
   turn.contextBaseKey = { cwd, model: model || '' };
   const own = meta.contextBase?.tokens;
   const base = validContextBase(own) ? { tokens: own, source: 'own' } : contextBases.estimate(turn.contextBaseKey);
@@ -10858,14 +10892,24 @@ async function afterResult(ctx, result) {
   if (turn.info.sessionId) {
     await turn.setup;
     if (attachments.length || turn.steeredAttachments?.length) {
-      await Promise.all(turn.presentWrites);
-      // 中断の後に添えた文は発言から切り分けてから照らす（history.loadTranscript と同じ）
-      const messages = splitLeadingNotes(await ctx.backend.getMessages(turn.info.sessionId));
+      for (let seen = 0; seen < turn.presentWrites.length;) {
+        const batch = turn.presentWrites.slice(seen);
+        seen = turn.presentWrites.length;
+        await Promise.all(batch);
+      }
+      // 中断の後に添えた文は発言から切り分けてから照らす（history.loadTranscript と同じ）。bot の会話ではチャンネル包みの行（channelEvent）も元の prompt と照らす
+      const shownMessages = await ctx.backend.getMessages(turn.info.sessionId);
+      const messages = splitLeadingNotes(shownMessages);
+      const record = await conversation(turn.info.sessionId).catch(() => null);
+      const sourceMessages = Array.isArray(record?.messages) ? record.messages : shownMessages;
+      const channelTextByUuid = new Map(sourceMessages.filter(m => m?.role === 'user' && m.uuid).map(m => [m.uuid, stripMetaLeadingNotes(m.text)]));
       let cursor = ctx.baselineLength;
       // 付け直したターン（restoreTurn）の札は本文の代わりにハッシュを持つ（core/turn-card.mjs）
-      const same = (m, a) => (a.promptHash ? promptHash(m.text) === a.promptHash : m.text === a.prompt);
+      const sameText = (text, a) => (a.promptHash ? promptHash(text) === a.promptHash : text === a.prompt);
+      const matches = (m, a) => (m.role === 'user' && sameText(m.text, a))
+        || (m.kind === 'channelEvent' && Boolean(m.uuid) && channelTextByUuid.has(m.uuid) && sameText(channelTextByUuid.get(m.uuid), a));
       for (const attachment of [{ key: turn.presentKey, ...(ctx.card ? { promptHash: ctx.card.promptHash } : { prompt }) }, ...(turn.steeredAttachments ?? [])]) {
-        const index = messages.findIndex((m, i) => i >= cursor && m.role === 'user' && same(m, attachment));
+        const index = messages.findIndex((m, i) => i >= cursor && matches(m, attachment));
         if (index < 0) continue;
         cursor = index + 1;
         await history.anchorAttachments(turn.info.sessionId, attachment.key, messages[index].uuid);
@@ -11673,7 +11717,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
         && !queued.some(m => !['sent', 'cancelled'].includes(m.status))
         && compactionSettings.enabled && row?.enabled && turn.backend.capabilities?.compact
         && usage?.usedTokens >= compactionSettings.minTokens && !meta.autoCompactionOff
-        && !rebuildEnabled(await store.getPrefs())
+        && !await rebuildSuppressesIdleCompaction(meta, turn.backend.id)
         && !blockingWaits().some(w => w.payload.sessionId === id))
       compactionScheduler.schedule(id, turn.backend.id, row.delayMinutes * 60_000,
         turn.compactionRevision, usage.usedTokens);
@@ -11785,7 +11829,7 @@ const compactionScheduler = createCompactionScheduler({
     const row = compactionSettings[idleCompactionKey(backend?.id)];
     // 「記録から組み立て直す」が入っている間は発火しない（予約は予約のまま消える）
     return backend?.id === expectedBackend && !sessionBusy(id) && !meta.autoCompactionOff && !meta.delegation
-      && !rebuildEnabled(await store.getPrefs())
+      && !await rebuildSuppressesIdleCompaction(meta, backend?.id)
       && !queued.some(m => !['sent', 'cancelled'].includes(m.status))
       && compactionSettings.enabled && row?.enabled && backend?.capabilities?.compact
       && meta.contextWindow?.usedTokens >= compactionSettings.minTokens

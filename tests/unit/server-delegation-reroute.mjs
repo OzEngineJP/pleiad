@@ -332,7 +332,7 @@ export default async function (t) {
     await setTiers(['fake:rejected-a', 'fake:fast']);
     const refusedFirst = await delegate(sid, { kind: 'trivial', task: 'echo:after-refusal' });
     t.ok('（準備）一覧に無いモデルでも飛ばさず、先頭の候補として選ぶ', refusedFirst.data?.routing?.target?.backend === 'fake' && refusedFirst.data.routing.target.model === 'rejected-a'
-      && !(refusedFirst.data.routing.skipped ?? []).some(x => x.candidate === 'fake:rejected-a'), JSON.stringify(refusedFirst.data?.routing?.skipped));
+      && !('skipped' in refusedFirst.data.routing) && !(refusedFirst.data.routing.skippedReasons ?? []).some(r => r === 'model_unknown' || r === 'model_rejected'), JSON.stringify(refusedFirst.data?.routing));
     const refusedRow = await settle(refusedFirst.data.taskId);
     t.ok('最初のターンでモデルを断られた子は、次の候補（fake:fast）で作り直して完了する（発言は断りの文面だけでも仕事の痕跡にしない）',
       refusedRow?.status === 'completed' && refusedRow.model === 'fast' && refusedRow.sessionId !== refusedFirst.data.sessionId
@@ -342,8 +342,10 @@ export default async function (t) {
       JSON.stringify(refusedRow?.routing?.skipped));
     // 設定を替えずにもう一度: 断られた候補はしばらく選ばない（サーバーの間だけ覚える）
     const second = await delegate(sid, { kind: 'trivial', task: 'echo:again' });
-    t.ok('しばらくは断られた候補を選ばず、最初から次の候補へ（skipped に model_rejected と外す期限）', second.data?.routing?.target?.model === 'fast'
-      && (second.data.routing.skipped ?? []).some(x => x.candidate === 'fake:rejected-a' && x.reason === 'model_rejected' && x.until), second.text.slice(0, 400));
+    const secondRow = await rowOf(second.data?.taskId);
+    t.ok('しばらくは断られた候補を選ばず、最初から次の候補へ（記録の skipped に model_rejected と外す期限、AI 向けは要点）', second.data?.routing?.target?.model === 'fast'
+      && !('skipped' in second.data.routing) && second.data.routing.skippedCount >= 1 && (second.data.routing.skippedReasons ?? []).includes('model_rejected')
+      && (secondRow?.routing?.skipped ?? []).some(x => x.candidate === 'fake:rejected-a' && x.reason === 'model_rejected' && x.until), JSON.stringify({ reply: second.data?.routing, saved: secondRow?.routing?.skipped }).slice(0, 400));
     await settle(second.data.taskId);
     // 振り分けの設定を保存すると、断りの記録は忘れる
     await setTiers(['fake:rejected-a', 'fake:fast']);

@@ -63,6 +63,8 @@ const SUITES = [
   './unit/plus-sync-keys.mjs',
   './unit/plus-sync-targets.mjs',
   './unit/plus-sync-engine.mjs',
+  // 秘密情報のアカウントの層の同期: 同じ id で届く・api には暗号文だけ・上書き／外すと戻る・読めない起動と壊れた台帳は消した印を上げない・平文で置かない・受け直す
+  './unit/plus-sync-secrets.mjs',
   // 同期で届いたもの（Pleiad の skill は待たずに書く・前の版の受け入れ待ちと写しに触れない・運ばない論理名を受けない・中身の無い消した印を受けない）
   './unit/plus-sync-inbox.mjs',
   // 前の版の PC と並べた同期（前の版の ~/.claude/skills・~/.agents/skills・指示ファイルが、この版の片付けと作り直しで消えない）
@@ -465,6 +467,8 @@ const SUITES = [
   './unit/child-first-message-sender.mjs',
   './unit/child-modal-watch-order.mjs',
   './unit/live-snapshot.mjs',
+  // 委譲ツール（pleiad_agents）の AI 向け戻り形: routing 要点・send・list・status・wait・delegate と画面互換
+  './unit/agent-task-replies.mjs',
   './unit/server-agent-tasks.mjs',
   // 承認が片付いた知らせ（permissionSettled）: 子と中継の複製の id ごと・中断でも・片付いた承認への答えは ALREADY_RESOLVED・画面の配線
   './unit/server-permission-settled.mjs',
@@ -541,6 +545,8 @@ const SUITES = [
   './unit/delegation-settings-plus.mjs',
   // 秘密情報と変数: 置き場（値を出さない・使えない名前・渡す場所の勝ち負け・worktree・.env・origin の照合・伏せる・Claude のシェルへ渡すファイル）
   './unit/secrets-store.mjs',
+  // 秘密情報の層: API キーを一覧へまとめる（台帳は変えない）・アカウントの層・この PC が上書き／外すと戻る・層を移す・壊れた台帳・前の版・同期の口・AI の門・値を出さない
+  './unit/secrets-layers.mjs',
   // 渡す場所の判定が引く git の本体のフォルダーの覚え: 覚えた間は git を起こさない・期限と消失で捨てる・答えは覚えない場合と同じ
   './unit/repo-root-memo.mjs',
   // 秘密情報と変数をサーバー越しに: 操作と権限・ターンのシェルへ渡す・画面へ出る前に伏せる・`!` の行・入力のカード・サイトでの入力
@@ -1396,6 +1402,8 @@ const SUITES = [
   './unit/channels-composer-ui.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
+  // スレッドの入力欄の文脈メーター・自動圧縮の状態（承認済み 2026-12-05）: 複数 bot 時の選び方・状態統合・読み取り専用ビュー・配線
+  './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
   './unit/bot-page-model.mjs',
   // 作業場所の判定（web/work-place.mjs）: 中か外かのパス比較（Windows・UNC・`..`）・理由・core の pickCwd と web の「各 bot の動く場所」が同じ答え・既定のモードの選び方が core と同じ

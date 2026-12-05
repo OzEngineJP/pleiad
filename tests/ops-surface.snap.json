@@ -4178,7 +4178,7 @@
     {
       "id": "secrets.create",
       "risk": "guarded",
-      "riskOf": false,
+      "riskOf": true,
       "scope": "global",
       "modeGate": true,
       "hostScreenOnly": false,
@@ -4231,7 +4231,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "0122e7459f48"
+      "input": "ace9e0d14c73"
     },
     {
       "id": "secrets.list",
@@ -4286,7 +4286,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "86aa0f5e8e4d"
+      "input": "09576c305722"
     },
     {
       "id": "secrets.setUses",
@@ -6565,7 +6565,7 @@
   "mcp": [
     {
       "name": "search_sessions",
-      "input": "67ede079bbc1"
+      "input": "6fe2dc757ff5"
     },
     {
       "name": "get_session",
