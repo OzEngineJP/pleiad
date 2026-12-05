@@ -202,6 +202,17 @@ async function flushLifecycleDrafts() {
   return release;
 }
 
+/** 管理者権限が要る入れ先では、zip を落とさず DMG からの入れ直しを案内する（同じ版では mac-bridge.cjs が 1 回に抑える） */
+async function showMacBridgeAdminGuidance({ version, url }) {
+  try {
+    const { response } = await dialog.showMessageBox(window && !window.isDestroyed() ? window : undefined, {
+      type: 'warning', title: 'Pleiad', message: t('update.bridgeAdminTitle'), detail: t('update.bridgeAdmin', { version, url }),
+      buttons: [t('update.bridgeOpenPage'), t('update.bridgeClose')], defaultId: 0, cancelId: 1,
+    });
+    if (response === 0 && /^https:\/\//.test(url)) await shell.openExternal(url);
+  } catch (error) { log(`mac bridge guidance: ${error?.message ?? error}`); }
+}
+
 /**
  * 起動時の橋の後始末。旧い版だけが残っていれば /Applications へ戻し、前回の入れ替えが失敗していたら
  * 元の版へ戻した旨と、DMG から入れ直す案内（M2）を 1 回だけ出す。どちらも失敗しても起動は止めない。
@@ -769,8 +780,7 @@ async function boot() {
     try {
       macBridge = createMacBridge({ pkg, version: app.getVersion(), appPath: appPathOf(process.execPath),
         supportDir: path.join(app.getPath('appData'), 'Pleiad'), feedFile: path.join(process.resourcesPath, 'app-update.yml'), log: line => log(line),
-        // 入れ替えで使う人へ渡すグループ。id -gn と同じ主グループを gid の数で渡す（chown は数も受ける。固定の staff にしない）
-        ...(typeof process.getgid === 'function' ? { group: String(process.getgid()) } : {}) });
+        onAdminGuidance: info => { void showMacBridgeAdminGuidance(info); } });
       if (!macBridge.enabled) macBridge = null;
     } catch (e) { bootLogger.warn?.(`mac bridge: ${e.message}`); macBridge = null; }
   }

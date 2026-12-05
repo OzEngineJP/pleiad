@@ -275,8 +275,7 @@
       "enable": "Turn on",
       "cancel": "Cancel",
       "title": "Memory",
-      "autoLearn": "Organize memories every night",
-      "learnAt": "Organization time",
+      "movedToBots": "The nightly memory organization is now set for each bot. Open a bot below and use \"Organize memories every night\" (new bots start with it on).",
       "changes": {
         "title": "Last organization",
         "absent": "No entry",

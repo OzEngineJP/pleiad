@@ -52,7 +52,7 @@ try {
   oldLearners.forEach((id, i) => side.set(id, { backend: 'fake', createdAt: 1000 + i, bot: { botId: 'b_learner', kind: 'learner' } }));
   // fake の会話の一覧（fake.listSessions）は同じプロセスの全 suite で共有する。この試験の会話（side）だけを見せる
   const listSessions = async () => [...side].map(([id, meta]) => ({ id, ...meta }));
-  const learner = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock,
+  const learner = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock, readPrefs: () => host.store.getPrefs(),
     readMessages: async (id) => fake.getMessages(id), listSessions,
   });
   const first = await learner.runNow();
@@ -133,7 +133,7 @@ try {
   const channelAdoption = (await memory.list({ layer: OWL })).find((entry) => entry.text.includes('週次の報告'));
   assert.deepEqual(channelAdoption.sources.map((source) => source.kind), ['post', 'post']);
   assert.notEqual(channelAdoption.sources[0].postId, channelAdoption.sources[1].postId);
-  const restarted = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock,
+  const restarted = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock, readPrefs: () => host.store.getPrefs(),
     readMessages: async (id) => fake.getMessages(id), listSessions });
   await restarted.start();
   assert.equal((await restarted.runNow()).read, 0, '再起動後も保存したカーソルから再開する');

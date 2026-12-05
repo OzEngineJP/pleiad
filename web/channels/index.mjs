@@ -367,7 +367,14 @@ export function mountClientChannels(ports) {
       : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
     openRoutingConnections: (backend) => openAgentConns(backend),
     // Chats の面へ切り替えるとき、side.setFace が render の代わりに呼ぶ（一覧を 1 回だけ描く）
-    repaintChats: () => { chatsRepainted = true; renderSessions(); },
+    // 一覧のデータは Channels の面にいる間も side.render が受けている。違うのは選んでいる行だけなので、
+    // 一覧を組み直す（renderSessions）代わりに選んでいる会話だけ替えて、今の一覧をこの面に出す
+    repaintChats: (shownId) => {
+      chatsRepainted = true;
+      if (!ports.listLoaded.sessions || shownId === undefined) { renderSessions(); return true; }
+      side.selectCurrent(state.current);
+      return false;
+    },
     noteChats: ({ quiet }) => {
       if (!quiet) {
         noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' });

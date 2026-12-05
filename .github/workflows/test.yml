@@ -34,6 +34,11 @@ jobs:
         with:
           node-version: '22.16.0'
           cache: npm
+      # base が main の PR と main への push だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
+      # 統合ブランチを main に入れるとき、版の 3 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
+      - name: Main must not carry an alpha version
+        if: github.event_name == 'push' || github.base_ref == 'main'
+        run: node scripts/release-main-guard.mjs
       - run: npm ci --ignore-scripts
       - name: Check the document tree and Git trailers
         env:

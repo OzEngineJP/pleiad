@@ -1,10 +1,13 @@
 import { candidateId, EFFORT_LEVELS, LEVEL_ID, parseCandidate } from '../delegation-routing.mjs';
-import { modePosition, resolveDelegatedMode } from '../modes.mjs';
+import { modeFor, modePosition, resolveDelegatedMode } from '../modes.mjs';
 
-export function resolveBotRoutingMode(mode, parent, child) {
+/** bot の保存したモードを、別の候補（child）のモードへ写す。保存値は modeFor で今の語彙に直してから比べる（'' は既定、語彙に無い値は控えめなもの） */
+export function resolveBotRoutingMode(stored, parent, child) {
   const parentModes = parent?.modes();
   const childModes = child?.modes();
-  if (!parentModes?.[mode] || !childModes) return null;
+  if (!parentModes || !childModes) return null;
+  const mode = modeFor(parentModes, stored);
+  if (!parentModes[mode]) return null;
   if (parent.id === child.id) return mode;
   const decision = resolveDelegatedMode({ parentMode: mode, parentModes, childModes });
   if (!decision.mode || decision.escalation) return null;
