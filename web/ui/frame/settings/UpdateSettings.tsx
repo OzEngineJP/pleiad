@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { fmt } from '../../../i18n.mjs';
 import { updateProgress, type createUpdateSettings } from '../../data/update-settings.mjs';
 import { Button } from '../../components/Button';
+import { Switch } from '../../components/Switch';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import type { Translate } from '../types';
 import { createReleaseNotesState, ReleaseNotes, scrollToReleaseHeading } from './ReleaseNotes';
@@ -122,8 +123,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     <div className="t-sec t-exp" hidden={!state?.enabled}><h3>{t('settings.updates.experimental')}</h3>
       <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
         <span className="rm-lbl">{t('settings.updates.alpha')}</span>
-        <Button className="cx-sw" role="switch" aria-label={t('settings.updates.alpha')} aria-disabled={working}
-          aria-checked={channel === 'alpha'} onClick={toggleAlpha} />
+        <Switch aria-label={t('settings.updates.alpha')} aria-disabled={working} checked={channel === 'alpha'} onClick={toggleAlpha} />
       </div>
     </div>
     <div className="t-sec"><h3>{t('settings.updates.releaseNotes')}</h3>
