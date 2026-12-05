@@ -709,7 +709,8 @@
       "makeDefault": "{{name}} を既定にする",
       "allowProfile": "{{name}} を使えるようにする",
       "defaultLocked": "既定のプロフィールは外せません",
-      "lastLocked": "使えるプロフィールは 1 つ以上残します"
+      "lastLocked": "使えるプロフィールは 1 つ以上残します",
+      "permitSite": "「{{origin}}」を許可する"
     },
     "browser": {
       "saveFailed": "保存できませんでした: {{error}}",
@@ -718,18 +719,29 @@
         "title": "Chrome のプロフィール",
         "allowed": "使ってよいプロフィール",
         "all": "すべてのプロフィール",
-        "lastUsed": "Chrome の最後に使ったもの"
+        "lastUsed": "Chrome の最後に使ったもの",
+        "notesTitle": "メモ",
+        "notesNote": "エージェントがプロフィールを選ぶときの手がかりです（例: 「仕事のアカウント。社内のサイトはここ」）。メモはエージェントの一覧にも載ります。",
+        "notePlaceholder": "メモ（任意）",
+        "noteLabel": "{{name}} のメモ"
       },
       "agentBrowser": {
         "setup": {
           "status": "Chrome の準備が要ります",
           "copied": "コピーしました",
-          "copyFailed": "コピーできませんでした。アドレスを選んでコピーしてください。"
+          "copyFailed": "コピーできませんでした。アドレスを選んでコピーしてください。",
+          "unreachable": "Chrome が起動していないか、リモート デバッグがオフです",
+          "unreachableNote": "Chrome を閉じているなら、起動すると自動で進みます。起動しているのに進まないときは、次の手順でオンにしてください。",
+          "step1": "次のアドレスをコピーします",
+          "step2": "Chrome のアドレス欄に貼り付けて開き、「Allow remote debugging for this browser instance」をオンにしてください",
+          "note": "オンになったら自動で進みます（押し直しは要りません）。この設定は 1 回だけで、Chrome を起動し直しても残ります。",
+          "copy": "アドレスをコピー"
         },
         "permission": {
           "status": "Chrome に許可の確認が出ています",
           "raise": "ダイアログを前に出す",
-          "note": "Chrome が確認を出し直しても、そのまま待ちます。「許可する」を押すまで続きます。"
+          "note": "Chrome が確認を出し直しても、そのまま待ちます。「許可する」を押すまで続きます。",
+          "allowing": "Chrome につないでいます…"
         },
         "idleClose": {
           "label": "使われていない Chrome のウィンドウを自動で閉じる",
@@ -741,6 +753,40 @@
         "denied": {
           "status": "Chrome で許可されませんでした",
           "retry": "もう一度"
+        },
+        "title": "エージェントのブラウザー",
+        "name": "Chrome",
+        "description": "この PC の Chrome につなぎ、エージェントが操作します。",
+        "unsupportedOs": "この OS ではまだ使えません",
+        "unsupportedEnv": "この環境ではまだ使えません",
+        "giveUp": "やめる",
+        "waiting": "待っている会話: {{title}}",
+        "failed": "操作できませんでした: {{error}}",
+        "off": {
+          "status": "つながっていません",
+          "connect": "つなぐ",
+          "chromeClosed": "Chrome が閉じました。",
+          "revoked": "Chrome で許可が取り消されました。",
+          "protocol": "Chrome が想定外の応答をしました。"
+        },
+        "consent": {
+          "status": "会話のエージェントが Chrome への接続の許可を待っています",
+          "allow": "許可"
+        },
+        "enable": {
+          "macScreenPermission": "macOS のシステム設定 → プライバシーとセキュリティで、Pleiad の「画面収録」を許可してから、もう一度お試しください。",
+          "macAccessibilityPermission": "macOS のシステム設定 → プライバシーとセキュリティで、Pleiad の「アクセシビリティ」を許可してから、もう一度お試しください。",
+          "macChromeDataPermission": "Pleiad に Google Chrome のデータへのアクセスを許可してください。システム設定 → プライバシーとセキュリティ → ファイルとフォルダ → Pleiad で「Google Chrome」をオンにしてから、もう一度お試しください。",
+          "connect": "オンにしてつなぐ",
+          "working": "Chrome の設定をオンにしています…",
+          "failed": "Chrome の設定をオンにできませんでした",
+          "note": "押すと、Pleiad が Chrome の設定の画面を開き、リモート デバッグをオンにしてつなぎます。",
+          "manual": "自分でオンにする"
+        },
+        "connected": {
+          "status": "つながっています · {{browser}}",
+          "disconnect": "切る",
+          "note": "つないでいる間、Chrome のウィンドウに「Chrome は自動テスト ソフトウェアによって制御されています」の帯が出ることがあります。"
         }
       },
       "confirm": {
@@ -757,7 +803,9 @@
         "blocked_other": "外部の読み込みを {{count}} 件止めています",
         "once": "一度だけ",
         "alwaysSite": "このサイトは常に",
-        "deny": "断る"
+        "deny": "断る",
+        "stopped": "止めた出どころ",
+        "permit": "許可"
       }
     },
     "computer": {

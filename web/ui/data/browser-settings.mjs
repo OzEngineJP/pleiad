@@ -19,7 +19,7 @@ function applySettingLocally(prefs, key, value) {
   else if (key === 'browserSites') {
     const lists = browserSitesWrites(next, value);
     if (!lists.error) for (const [pref, rows] of browserSitesSteps(next, lists)) writePref(next, pref, rows);
-  } else if (['chromeProfiles', 'chromeNewProfile', 'chromeIdleCloseMinutes'].includes(key)) writePref(next, key, value);
+  } else if (['chromeProfiles', 'chromeNewProfile', 'chromeIdleCloseMinutes', 'chromeProfileNotes'].includes(key)) writePref(next, key, value);
   return next;
 }
 
@@ -62,11 +62,6 @@ export function createBrowserSettings(transport, initial) {
     },
     status: () => transport.request('chromeStatus'),
     profiles: () => invoke('browser.listProfiles', { all: true }).then(reply => reply?.profiles ?? []),
-    async save(key, value) {
-      const at = prefsVersion;
-      const prefs = await transport.request('setPref', { key, value });
-      if (at === prefsVersion && prefs) receivePrefs(prefs);
-    },
     async setSetting(key, value) {
       const at = prefsVersion;
       const reply = await invoke('settings.set', { key, value, scope: 'host' });

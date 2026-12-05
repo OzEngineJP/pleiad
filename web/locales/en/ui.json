@@ -712,7 +712,8 @@
       "makeDefault": "Make {{name}} the default",
       "allowProfile": "Allow {{name}}",
       "defaultLocked": "The default profile cannot be unchecked",
-      "lastLocked": "Keep at least one usable profile"
+      "lastLocked": "Keep at least one usable profile",
+      "permitSite": "Allow {{origin}}"
     },
     "browser": {
       "saveFailed": "Couldn't save: {{error}}",
@@ -721,18 +722,29 @@
         "title": "Chrome profiles",
         "allowed": "Profiles agents may use",
         "all": "All profiles",
-        "lastUsed": "Chrome's last used profile"
+        "lastUsed": "Chrome's last used profile",
+        "notesTitle": "Notes",
+        "notesNote": "Hints for agents choosing a profile (for example, \"Work account. Use for internal sites\"). Notes are shown to agents in the profile list.",
+        "notePlaceholder": "Note (optional)",
+        "noteLabel": "Note for {{name}}"
       },
       "agentBrowser": {
         "setup": {
           "status": "Chrome needs setting up",
           "copied": "Copied",
-          "copyFailed": "Couldn’t copy. Select the address and copy it."
+          "copyFailed": "Couldn’t copy. Select the address and copy it.",
+          "unreachable": "Chrome isn’t running, or remote debugging is off",
+          "unreachableNote": "If Chrome is closed, it continues on its own once you start Chrome. If Chrome is running and nothing happens, turn it on with these steps.",
+          "step1": "Copy this address",
+          "step2": "Paste it into Chrome’s address bar, open it, and turn on “Allow remote debugging for this browser instance”",
+          "note": "It continues on its own once the setting is on (no need to press again). You only do this once; it stays on after Chrome restarts.",
+          "copy": "Copy address"
         },
         "permission": {
           "status": "Chrome is asking for permission",
           "raise": "Bring the prompt to the front",
-          "note": "If Chrome shows the prompt again, it keeps waiting. This continues until you press “Allow”."
+          "note": "If Chrome shows the prompt again, it keeps waiting. This continues until you press “Allow”.",
+          "allowing": "Connecting to Chrome…"
         },
         "idleClose": {
           "label": "Close idle Chrome windows after",
@@ -746,6 +758,40 @@
         "denied": {
           "status": "Chrome didn’t allow the connection",
           "retry": "Try again"
+        },
+        "title": "Agent browser",
+        "name": "Chrome",
+        "description": "Connects to the Chrome on this PC so agents can operate it.",
+        "unsupportedOs": "Not available on this OS yet",
+        "unsupportedEnv": "Not available in this environment yet",
+        "giveUp": "Stop",
+        "waiting": "Waiting conversation: {{title}}",
+        "failed": "Couldn’t do that: {{error}}",
+        "off": {
+          "status": "Not connected",
+          "connect": "Connect",
+          "chromeClosed": "Chrome was closed.",
+          "revoked": "Chrome revoked the permission.",
+          "protocol": "Chrome gave an unexpected response."
+        },
+        "consent": {
+          "status": "An agent in a conversation is waiting for permission to connect to Chrome",
+          "allow": "Allow"
+        },
+        "enable": {
+          "macScreenPermission": "Allow Screen Recording for Pleiad in macOS System Settings → Privacy & Security, then try again.",
+          "macAccessibilityPermission": "Allow Accessibility for Pleiad in macOS System Settings → Privacy & Security, then try again.",
+          "macChromeDataPermission": "Allow Pleiad to access Google Chrome data. In System Settings → Privacy & Security → Files & Folders → Pleiad, turn on Google Chrome, then try again.",
+          "connect": "Turn on and connect",
+          "working": "Turning on the Chrome setting…",
+          "failed": "Couldn't turn on the Chrome setting",
+          "note": "Pleiad opens Chrome's settings page, turns on remote debugging, and connects.",
+          "manual": "Turn it on yourself"
+        },
+        "connected": {
+          "status": "Connected · {{browser}}",
+          "disconnect": "Disconnect",
+          "note": "While connected, Chrome windows may show the banner “Chrome is being controlled by automated test software”."
         }
       },
       "confirm": {
@@ -763,7 +809,9 @@
         "blocked_other": "Blocked {{count}} external resources",
         "once": "Just once",
         "alwaysSite": "Always for this site",
-        "deny": "Deny"
+        "deny": "Deny",
+        "stopped": "Blocked origins",
+        "permit": "Allow"
       }
     },
     "computer": {

@@ -1,12 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
-import { Radio, Select } from '../../components/Input';
+import { Input, Radio, Select } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { SettingRow, formatSettingResetLabel, formatSettingSourceNote } from '../../patterns/SettingRow';
 import { browserAccessOf, browserSitesOf } from '../../../operation-access.mjs';
-import { profileKey, browserLabel, validProfileRef, profileLabel } from '../../../chrome-profile-model.mjs';
+import { profileKey, noteOf, browserLabel, validProfileRef, profileLabel, NOTE_MAX } from '../../../chrome-profile-model.mjs';
+import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../../preview-confirm.mjs';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
+import { ChromeConnection, type ChromeAction, type ChromeState } from './ChromeConnection';
 import { ComputerSettings } from './ComputerSettings';
 import type { Translate } from '../types';
 import './operation-access.css';
@@ -20,10 +22,9 @@ type Prefs = {
   chromeIdleCloseMinutes?: number;
   externalSitePermissions?: unknown[]; agentSitePermissions?: unknown[];
   chromeNewProfile?: ProfileRef | null; chromeProfiles?: ProfileRef[] | null;
+  chromeProfileNotes?: (ProfileRef & { note: string })[];
 };
-type ChromeState = { state: string; reason?: string; enableReason?: string; product?: string; assist?: string; enable?: boolean };
 type Snapshot = { prefs: Prefs; chromeCapability: boolean | 'available' | 'unsupported' | null; chromeWaiting: readonly string[]; hostRevision?: number };
-type ChromeAction = 'chromeConnect' | 'chromeDisconnect' | 'chromeEnable' | 'chromeConsent' | 'chromeRaiseDialog';
 
 export interface BrowserSettingsOptions {
   available: boolean;
@@ -33,7 +34,6 @@ export interface BrowserSettingsOptions {
     onChrome: (listener: (state: ChromeState) => void) => () => void;
     status: () => Promise<ChromeState>;
     profiles: () => Promise<Profile[]>;
-    save: <K extends keyof Prefs>(key: K, value: Prefs[K] | null) => Promise<unknown>;
     setSetting: (key: string, value: unknown) => Promise<unknown>;
     resetSetting: (key: string) => Promise<unknown>;
     command: (action: ChromeAction) => Promise<unknown>;
@@ -122,6 +122,21 @@ function SiteRow({ site, save, t }: { site: Site; save: (mode?: Site['mode']) =>
   </div>;
 }
 
+function ProfileNote({ value, onSave, label, placeholder }: {
+  value: string; onSave: (value: string) => void; label: string; placeholder: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return <Input className="oa-note-input" value={draft ?? value} autoComplete="off" maxLength={NOTE_MAX} aria-label={label} placeholder={placeholder}
+    onChange={event => setDraft(event.currentTarget.value)}
+    onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+    onBlur={() => {
+      if (draft === null) return;
+      const next = draft.trim();
+      setDraft(null);
+      if (next !== value) onSave(next);
+    }} />;
+}
+
 function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   prefs: Prefs;
   profiles: Profile[];
@@ -205,6 +220,11 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
     if (validProfileRef(prefs.chromeNewProfile)) await reset('chromeNewProfile');
   };
 
+  const saveNote = (p: Profile, note: string) => {
+    const rows = (prefs.chromeProfileNotes ?? []).filter(row => profileKey(row) !== profileKey(p));
+    void save('chromeProfileNotes', note ? [...rows, { browser: p.browser, dir: p.dir, note }] : rows);
+  };
+
   const sourceNote = formatSettingSourceNote(hostSource(custom, t));
   const resetLabel = formatSettingResetLabel({ targetValue: t('settings.browser.profiles.lastUsed') });
 
@@ -265,14 +285,25 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
         </div>;
       })}
     </div>
+    <div className="oa-notes">
+      <h4 className="oa-subhead">{t('settings.browser.profiles.notesTitle')}</h4>
+      <p className="browser-setting-note">{t('settings.browser.profiles.notesNote')}</p>
+      {profiles.map(p => <label className="oa-note-row" key={profileKey(p)}>
+        <span className="oa-note-name" title={p.dir}>{nameOf(p)}</span>
+        <ProfileNote value={noteOf(prefs.chromeProfileNotes ?? [], p)} placeholder={t('settings.browser.profiles.notePlaceholder')}
+          label={t('settings.browser.profiles.noteLabel', { name: p.name || p.dir })} onSave={note => saveNote(p, note)} />
+      </label>)}
+    </div>
   </div>;
 }
 
 export function BrowserSettings({ available, source, computer, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
   focusConfirmation?: boolean; focusProfile?: boolean; t: Translate;
 }) {
-  const { prefs, chromeCapability, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { prefs, chromeCapability, chromeWaiting, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [chrome, setChrome] = useState<ChromeState | null>(null);
+  const [blocked, setBlocked] = useState(blockedPreviewOrigins);
   const [error, setError] = useState('');
   const [addSiteOpen, setAddSiteOpen] = useState(false);
   const [siteInput, setSiteInput] = useState('');
@@ -293,11 +324,22 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
     return source.resetSetting(key).catch(err => setError(t('settings.browser.saveFailed', { error: err.message })));
   };
   const saveSites = (next: Site[]) => void save('browserSites', next);
+  // 切り替えた行は、一覧の元の位置のまま。新しいサイトだけ末尾に足す
+  const setSiteMode = (origin: string, mode?: Site['mode']) => {
+    if (!mode) { saveSites(sites.filter(site => site.origin !== origin)); return; }
+    saveSites(sites.some(site => site.origin === origin)
+      ? sites.map(site => site.origin === origin ? { origin, mode } : site)
+      : [...sites, { origin, mode }]);
+  };
+  const allowSite = (origin: string) => setSiteMode(origin, 'always');
 
   const accessCustom = access !== 'always';
   const idleMinutes = normalizeIdleMinutes(prefs.chromeIdleCloseMinutes);
   const idleCustom = has(prefs, 'chromeIdleCloseMinutes') && idleMinutes !== DEFAULT_IDLE_MINUTES;
   const showProfiles = available && access !== 'off' && chromeCapability === 'available' && profiles.length > 0;
+  const pendingOrigins = blocked.filter(origin => !sites.some(site => site.origin === origin && site.mode === 'always'));
+  // 接続の節は、使用しないでは隠す（つながっている時だけは、切れるように残す）
+  const showConnection = available && Boolean(chromeCapability) && chrome !== null && (access !== 'off' || chrome.state === 'connected');
 
   useLayoutEffect(() => {
     if (!focusConfirmation || access !== 'ask') return;
@@ -312,13 +354,34 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
   }, [focusProfile, showProfiles]);
 
   useEffect(() => {
-    if (!available || chromeCapability !== 'available') { setProfiles([]); return; }
+    const stop = onBlockedPreviewOrigins(() => setBlocked(blockedPreviewOrigins()));
+    return () => { stop(); };
+  }, []);
+
+  // プロフィールの一覧と Chrome の接続の状態。つながった時にも一覧を取り直す
+  useEffect(() => {
+    if (!available || chromeCapability == null || chromeCapability === false) { setProfiles([]); return; }
     let mounted = true;
-    const request = ++profileRequest.current;
-    void source.profiles().then(rows => {
-      if (mounted && request === profileRequest.current) setProfiles(rows);
-    }, () => { if (mounted && request === profileRequest.current) setProfiles([]); });
-    return () => { mounted = false; };
+    let eventReceived = false;
+    let previous: string | undefined;
+    const loadProfiles = () => {
+      const request = ++profileRequest.current;
+      if (chromeCapability !== 'available') { setProfiles([]); return; }
+      void source.profiles().then(rows => {
+        if (mounted && request === profileRequest.current) setProfiles(rows);
+      }, () => { if (mounted && request === profileRequest.current) setProfiles([]); });
+    };
+    const stop = source.onChrome(next => {
+      eventReceived = true;
+      if (next.state === 'connected' && previous !== 'connected') loadProfiles();
+      previous = next.state;
+      setChrome(next);
+    });
+    void source.status().then(next => {
+      if (mounted && !eventReceived) { previous = next.state; setChrome(next); }
+    }, () => {});
+    loadProfiles();
+    return () => { mounted = false; stop(); };
   }, [source, available, chromeCapability, hostRevision]);
 
   const closeAddSite = () => {
@@ -333,8 +396,7 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
       setSiteError(t('settings.operationAccess.siteInvalid'));
       return;
     }
-    const rest = sites.filter(site => site.origin !== origin);
-    saveSites([...rest, { origin, mode: 'always' }]);
+    allowSite(origin);
     closeAddSite();
   };
 
@@ -354,12 +416,21 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
           </Button>
         </div>
         <div className="oa-allow-rows">
-          {sites.map(site => <SiteRow key={site.origin} site={site} t={t} save={mode => {
-            const next = sites.filter(row => row.origin !== site.origin);
-            saveSites(mode ? [...next, { origin: site.origin, mode }] : next);
-          }} />)}
+          {sites.map(site => <SiteRow key={site.origin} site={site} t={t} save={mode => setSiteMode(site.origin, mode)} />)}
           {!sites.length && <div className="oa-empty">{t('settings.computer.empty')}</div>}
         </div>
+        {pendingOrigins.length > 0 && <>
+          <div className="oa-subbar"><h4 className="oa-subhead">{t('settings.browser.confirm.stopped')}</h4></div>
+          <div className="oa-allow-rows">
+            {pendingOrigins.map(origin => <div className="oa-site-row" key={origin}>
+              <span className="oa-site-name" title={origin}>{origin}</span>
+              <div className="oa-site-actions">
+                <Button className="btn" aria-label={t('settings.operationAccess.permitSite', { origin })}
+                  onClick={() => allowSite(origin)}>{t('settings.browser.confirm.permit')}</Button>
+              </div>
+            </div>)}
+          </div>
+        </>}
       </div>}
       {showProfiles && <div ref={profilesRef} tabIndex={-1}>
         <ChromeProfiles prefs={prefs} profiles={profiles} save={save} reset={reset} t={t} />
@@ -373,6 +444,7 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
           {idleCloseOptions(idleMinutes).map(minutes => <option key={minutes} value={minutes}>{idleCloseLabel(minutes, t)}</option>)}
         </Select>
       </SettingRow>}
+      {showConnection && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting} command={source.command} t={t} />}
     </div>
     {addSiteOpen && <ConfirmDialog
       title={t('settings.operationAccess.addSiteTitle')}

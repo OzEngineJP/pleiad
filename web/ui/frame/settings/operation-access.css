@@ -48,6 +48,18 @@
 .oa-computer .cu-deny-rows,.oa-computer .cu-deny-row,.oa-computer .cu-deny-row:nth-child(even){background:transparent}
 .oa-error{margin:8px 0 0;color:var(--ink-danger);font-size:var(--fs-s)}
 
+/* Chrome の接続・切断 */
+.oa-conn{margin-top:8px;padding:6px 0}
+.oa-conn .browser-setting-note.oa-conn-note{margin:8px 0 0;padding-left:46px}
+.oa-conn .oa-error{padding-left:46px}
+
+/* プロフィールのメモ */
+.oa-notes{margin-top:12px;display:flex;flex-direction:column;gap:6px}
+.oa-notes .browser-setting-note{margin:0 0 4px}
+.oa-note-row{display:flex;align-items:center;gap:12px;min-width:0}
+.oa-note-name{flex:none;width:30%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-ui);color:var(--ink)}
+.oa-note-input{flex:1;min-width:0;background:var(--surface-1);border:0;border-radius:var(--r-m);padding:7px 12px;font-size:var(--fs-s)}
+
 @media (max-width:700px){
   .oa-allow{padding-inline-start:0}
   .oa-site-row{flex-wrap:wrap;gap:6px 10px}
@@ -59,4 +71,7 @@
   .oa-app-row .oa-remove-btn{margin-inline-start:auto}
   .oa-chrome-summary{flex-wrap:wrap;row-gap:4px}
   .oa-chrome-val{max-width:100%;align-items:flex-end}
+  .oa-note-row{flex-wrap:wrap;gap:4px 12px}
+  .oa-note-name{width:100%}
+  .oa-conn .browser-setting-note.oa-conn-note,.oa-conn .oa-error{padding-left:0}
 }
