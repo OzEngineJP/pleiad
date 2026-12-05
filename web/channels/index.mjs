@@ -321,6 +321,7 @@ export function mountClientChannels(ports) {
     commandMsg, showMenu, showChannelMenu, showMessageSource, historyPresent,
   } = ports;
 
+  let chatsRepainted = false;
   const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
   // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/specs/host.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
   const channelHistory = mountChannelHistory($('channelsView'));
@@ -365,12 +366,15 @@ export function mountClientChannels(ports) {
     openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
       : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
     openRoutingConnections: (backend) => openAgentConns(backend),
+    // Chats の面へ切り替えるとき、side.setFace が render の代わりに呼ぶ（一覧を 1 回だけ描く）
+    repaintChats: () => { chatsRepainted = true; renderSessions(); },
     noteChats: ({ quiet }) => {
       if (!quiet) {
         noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' });
         queueMicrotask(() => ports.channelPresence.report());
       }
-      renderSessions();
+      if (chatsRepainted) chatsRepainted = false;   // setFace が描いた直後（同じ切り替え）は描き直さない
+      else renderSessions();
     },
     // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う（docs/design-system.md「バックグラウンド」「委譲カード」）
     background: {

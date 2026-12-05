@@ -390,7 +390,7 @@ export function createSidebar(host, getTabs) {
     },
     show(view) { S.view = view ?? null; paint(); },
     hide() { S.view = null; paint(); },
-    sideTabChanged(tab) { side?.setFace?.(tab); paintDots(); if (S.stale) load(); },
+    sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     defaultView, openDefault, validView,
     /** ルーティンの見出しを開く（閉じたレールの時計から。中身は次の描き直しで出る） */
