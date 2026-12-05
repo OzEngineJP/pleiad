@@ -194,17 +194,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, request =
     const waiting = ['setup', 'consent', 'permission', 'denied'].includes(state) ? getChromeWaiting() : [];
     const name = el('span', 'nm'); name.append(el('strong', null, t(`${k}name`)), el('small', null, waiting.length ? t(`${k}waiting`, { title: waiting.join(' · ') }) : t(`${k}description`)));
     row.append(chromeMark(), name, status, ...actions);
-    // Chrome の確認に自動で答える（既定はオン）。オフにすると、今までどおり Chrome の確認を人が押す
-    const auto = [];
-    if (state !== 'unsupported') {
-      const autoRow = el('label', 'browser-setting');
-      const toggle = el('input', 'cx-sw'); toggle.type = 'checkbox'; toggle.setAttribute('role', 'switch'); toggle.checked = getPrefs().chromeAutoAllow !== false;
-      toggle.onchange = () => save('chromeAutoAllow', toggle.checked);
-      autoRow.append(el('span', null, t(`${k}autoAllow.label`)), toggle);
-      const autoNote = note(t(`${k}autoAllow.note`)); autoNote.classList.add('browser-auto-allow-note');
-      auto.push(autoRow, autoNote);
-    }
-    chromeSection.replaceChildren(el('h3', null, t(`${k}title`)), row, ...details, ...auto, chromeError);
+    chromeSection.replaceChildren(el('h3', null, t(`${k}title`)), row, ...details, chromeError);
   }
   function loadChrome() {
     const caps = getHostCaps();

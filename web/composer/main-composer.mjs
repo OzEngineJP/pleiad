@@ -5,7 +5,7 @@ import { notify } from '../file-actions.mjs';
 import { runMark } from '../arc.mjs';
 import { announce } from '../message-actions.mjs';
 import { createRecall } from './recall.mjs';
-import { inputPrefs } from '../input-settings.mjs';
+import { inputPrefs } from './input-prefs.mjs';
 import { ATTACHMENT_LINE } from '../timeline.mjs';
 import { createSuggestion } from './suggestion.mjs';
 

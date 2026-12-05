@@ -56,10 +56,10 @@ test('device settings read on entry and preserve resident, appearance, computer 
   const route = frame({ device });
   expect(request.mock.calls.map(([name]) => name)).toEqual(['remoteStatus']);
   route('general');
-  const keepRunning = await screen.findByRole('switch', { name: 'settings.updates.resident.keepRunning' });
-  fireEvent.click(keepRunning);
-  await waitFor(() => expect(keepRunning.getAttribute('aria-checked')).toBe('false'));
-  fireEvent.click(await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' }));
+  const launch = await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' });
+  // 窓を閉じても続けるかは設定にしない（スイッチを出さない）
+  expect(screen.queryByRole('switch', { name: 'settings.updates.resident.keepRunning' })).toBeNull();
+  fireEvent.click(launch);
   expect(setLogin).toHaveBeenCalledWith(true);
   route('appearance');
   fireEvent.click(await screen.findByRole('button', { name: 'settings.appearance.theme.dark' }));
@@ -75,9 +75,9 @@ test('device settings read on entry and preserve resident, appearance, computer 
   await waitFor(() => expect(within(list).queryAllByRole('listitem')).toHaveLength(0));
   expect(await screen.findByRole('radio', { name: /OpenRouter/ })).toBeDefined();
   route('voice');
-  const checkbox = await screen.findByRole('checkbox', { name: 'voice.settings.audio.echo' });
-  fireEvent.click(checkbox);
-  expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { echoCancellation: false } } });
+  const language = await screen.findByRole('combobox', { name: 'voice.settings.models.language' });
+  fireEvent.change(language, { target: { value: 'en' } });
+  expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } });
   route();
   device.dispose();
   connection.dispose();

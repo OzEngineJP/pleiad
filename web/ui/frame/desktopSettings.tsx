@@ -40,7 +40,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     id: 'plus', group: 'plus', get label() { return t('settings.nav.plus'); },
     loadBody: async () => {
       const { PlusSettings } = await import('./settings/PlusSettings');
-      return ({ path, navigate }) => <PlusSettings {...plus} inbox={path[0] === 'inbox'} navigate={navigate} t={t} />;
+      return () => <PlusSettings {...plus} t={t} />;
     },
   });
   if (usage) entries.push({
@@ -62,6 +62,13 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     loadBody: async () => {
       const { NotificationSettings } = await import('./settings/NotificationSettings');
       return () => <NotificationSettings source={notifications} t={t} />;
+    },
+  });
+  if (plus) entries.push({
+    id: 'sync', group: 'application', get label() { return t('settings.nav.sync'); },
+    loadBody: async () => {
+      const { SyncSettings } = await import('./settings/SyncSettings');
+      return () => <SyncSettings source={plus.source} t={t} />;
     },
   });
   if (setup) entries.push({

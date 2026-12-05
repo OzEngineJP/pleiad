@@ -66,29 +66,26 @@ export default async function (tt) {
     d = describeNotification({ id: 'n5', kind: 'mention', actor: { kind: 'bot', name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c1', threadId: 't1', postId: 'p1' }, channelName: 'release-ci' }, t);
     tt.ok('@あなた は「Lynx が @あなた と書きました」・@・スレッドの題が無ければ #チャンネルだけ', d.line === 'Lynx が @あなた と書きました' && d.icon === 'mention' && d.place === '#release-ci');
     tt.ok('書いた人の名前が無い @あなた は「@あなた 宛ての投稿があります」', describeNotification({ id: 'n6', kind: 'mention', at: 1, unread: true, target: { channelId: 'c1' } }, t).line === '@あなた 宛ての投稿があります');
-    d = describeNotification({ id: 'n7', kind: 'wait', ask: 'syncInbox', count: 3, at: 1, unread: true, target: { settings: 'plus' } }, t);
-    tt.ok('同期で届いた変更は「同期で届いた変更が 3 件あります」・◆・場所は 設定 › Pleiad Plus', d.line === '同期で届いた変更が 3 件あります' && d.icon === 'wait' && d.place === '設定 › Pleiad Plus' && d.open === true, JSON.stringify(d));
 
-    d = describeNotification({ id: 'n8', kind: 'wait', ask: 'syncApproval', count: 1, title: 'lap', at: 1, unread: true, target: { settings: 'plus' } }, t);
-    tt.ok('新しい PC 1 台が同期の許可を待つと、名前と設定への入口を表示する', d.line === 'lap が同期の許可を待っています' && d.icon === 'wait' && d.place === '設定 › Pleiad Plus' && d.open === true, JSON.stringify(d));
-    d = describeNotification({ id: 'n9', kind: 'wait', ask: 'syncApproval', count: 2, title: 'lap', at: 1, unread: true, target: { settings: 'plus' } }, t);
+    d = describeNotification({ id: 'n8', kind: 'wait', ask: 'syncApproval', count: 1, title: 'lap', at: 1, unread: true, target: { settings: 'sync' } }, t);
+    tt.ok('新しい PC 1 台が同期の許可を待つと、名前と設定への入口を表示する', d.line === 'lap が同期の許可を待っています' && d.icon === 'wait' && d.place === '設定 › 設定同期' && d.open === true, JSON.stringify(d));
+    d = describeNotification({ id: 'n9', kind: 'wait', ask: 'syncApproval', count: 2, title: 'lap', at: 1, unread: true, target: { settings: 'sync' } }, t);
     tt.ok('2 台以上・名前の無い 1 台は台数で書く', d.line === '2 台の PC が同期の許可を待っています'
-      && describeNotification({ id: 'n10', kind: 'wait', ask: 'syncApproval', count: 1, title: '', at: 1, unread: true, target: { settings: 'plus' } }, t).line === '1 台の PC が同期の許可を待っています', d.line);
-    d = describeNotification({ id: 'n11', kind: 'wait', ask: 'syncRecovery', title: 'tablet', at: 1, unread: true, target: { settings: 'plus' } }, t);
+      && describeNotification({ id: 'n10', kind: 'wait', ask: 'syncApproval', count: 1, title: '', at: 1, unread: true, target: { settings: 'sync' } }, t).line === '1 台の PC が同期の許可を待っています', d.line);
+    d = describeNotification({ id: 'n11', kind: 'wait', ask: 'syncRecovery', title: 'tablet', at: 1, unread: true, target: { settings: 'sync' } }, t);
     tt.ok('始め直しの待機中は、依頼した PC の名前と設定への入口を表示する',
-      d.line === 'tablet が同期を始め直そうとしています' && d.icon === 'wait' && d.place === '設定 › Pleiad Plus' && d.open === true
-      && describeNotification({ id: 'n12', kind: 'wait', ask: 'syncRecovery', title: '', at: 1, unread: true, target: { settings: 'plus' } }, t).line === 'ほかの PC が同期を始め直そうとしています', JSON.stringify(d));
-    d = describeNotification({ id: 'n13', kind: 'wait', ask: 'syncRestarted', title: 'tablet', at: 1, unread: true, target: { settings: 'plus' } }, t);
+      d.line === 'tablet が同期を始め直そうとしています' && d.icon === 'wait' && d.place === '設定 › 設定同期' && d.open === true
+      && describeNotification({ id: 'n12', kind: 'wait', ask: 'syncRecovery', title: '', at: 1, unread: true, target: { settings: 'sync' } }, t).line === 'ほかの PC が同期を始め直そうとしています', JSON.stringify(d));
+    d = describeNotification({ id: 'n13', kind: 'wait', ask: 'syncRestarted', title: 'tablet', at: 1, unread: true, target: { settings: 'sync' } }, t);
     tt.ok('始め直しの完了後は、始め直した PC の名前と設定への入口を表示する',
-      d.line === 'tablet で同期が始め直されました' && d.icon === 'wait' && d.place === '設定 › Pleiad Plus' && d.open === true
-      && describeNotification({ id: 'n14', kind: 'wait', ask: 'syncRestarted', title: '', at: 1, unread: true, target: { settings: 'plus' } }, t).line === '同期が始め直されました', JSON.stringify(d));
+      d.line === 'tablet で同期が始め直されました' && d.icon === 'wait' && d.place === '設定 › 設定同期' && d.open === true
+      && describeNotification({ id: 'n14', kind: 'wait', ask: 'syncRestarted', title: '', at: 1, unread: true, target: { settings: 'sync' } }, t).line === '同期が始め直されました', JSON.stringify(d));
 
-    tt.ok('届いた変更の通知は「届いた変更」の面、許可待ちの通知は Plus の面を開く',
-      notificationTarget({ ask: 'syncInbox', target: { settings: 'plus' } }).pane === 'inbox'
-      && notificationTarget({ ask: 'syncApproval', target: { settings: 'plus' } }).pane === undefined
-      && notificationTarget({ ask: 'syncApproval', target: { settings: 'plus' } }).settings === 'plus'
-      && notificationTarget({ ask: 'syncRecovery', target: { settings: 'plus' } }).pane === undefined
-      && notificationTarget({ ask: 'syncRestarted', target: { settings: 'plus' } }).settings === 'plus'
+    tt.ok('同期の通知（許可待ち・始め直し）は 設定同期の面を開く（面の中の区画は指さない）',
+      notificationTarget({ ask: 'syncApproval', target: { settings: 'sync' } }).pane === undefined
+      && notificationTarget({ ask: 'syncApproval', target: { settings: 'sync' } }).settings === 'sync'
+      && notificationTarget({ ask: 'syncRecovery', target: { settings: 'sync' } }).pane === undefined
+      && notificationTarget({ ask: 'syncRestarted', target: { settings: 'sync' } }).settings === 'sync'
       && notificationTarget({ kind: 'done', target: { sessionId: 's1' } }).sessionId === 's1'
       && Object.keys(notificationTarget({})).length === 0);
 

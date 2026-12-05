@@ -47,8 +47,9 @@ export const SCOPE_TABLE = Object.freeze({
   backend: AHF, model: AHF, effort: AHF, mode: AHF, account: AHF, backends: AHF,
   worktree: F,
   shellTool: H, contextRebuild: H, chromeIdleCloseMinutes: H, confirmAgentSites: H, confirmExternalLoads: H,
-  agentSitePermissions: H, externalSitePermissions: H, chromeProfileNotes: H, chromeNewProfile: H, chromeAutoAllow: H,
-  computerUse: H, voice: H, botEnablement: H, plus: H, instructionBudget: H, childThreadRenderer: H,
+  agentSitePermissions: H, externalSitePermissions: H, chromeProfileNotes: H, chromeNewProfile: H,
+  browserAccess: H, chromeProfiles: H,
+  computerUse: H, voice: H, botEnablement: H, plus: H,
   memoryLearnBackend: H, memoryLearnAt: H, memoryLearnPaused: H, memoryAutoLearn: H, memoryLearnFrom: H,
   plyInstructions: H, addedContext: H,
 });
@@ -106,7 +107,34 @@ export function normalizeBackends(value) {
   }
   return out;
 }
-const normalizeValue = (key, value) => (key === 'backends' ? normalizeBackends(value) : norm(value));
+
+// 入切だけを層に持つキー。数（閾値・待ち分・委譲の空き）は前の版だけが読む古い値で、層には置かず、頂にだけ残す
+// （前の版は頂だけを読むので、そのまま効く。新しい版は数を読まない）。層・比べる形は入切（enabled）だけにする
+const ENABLED_ONLY = new Set(['autoCompaction']);
+function enabledOnly(value) {
+  if (!isObject(value)) return undefined;
+  const out = {};
+  for (const [field, v] of Object.entries(value)) {
+    if (field === 'enabled') { if (typeof v === 'boolean') out.enabled = v; }
+    else if (isObject(v) && typeof v.enabled === 'boolean') out[field] = { enabled: v.enabled };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+const normalizeValue = (key, value) => (key === 'backends' ? normalizeBackends(value) : ENABLED_ONLY.has(key) ? enabledOnly(value) : norm(value));
+
+/** 頂の入切だけを層から組んだ値（enabled 側。無ければ undefined）に置き換える。入切以外（前の版の数・知らない欄）は頂のまま残す */
+function overlayEnabled(top, enabled) {
+  const base = isObject(top) ? structuredClone(top) : {};
+  delete base.enabled;
+  for (const [field, v] of Object.entries(base)) {
+    if (isObject(v) && Object.hasOwn(v, 'enabled')) { delete v.enabled; if (!Object.keys(v).length) delete base[field]; }
+  }
+  if (enabled?.enabled !== undefined) base.enabled = enabled.enabled;
+  for (const [field, v] of Object.entries(enabled ?? {})) {
+    if (field !== 'enabled') base[field] = { ...(isObject(base[field]) ? base[field] : {}), enabled: v.enabled };
+  }
+  return Object.keys(base).length ? base : undefined;
+}
 
 /** 設定（prefKeys の組）を置ける範囲: 各キーの範囲の共通部分。表に無いキーを含む・キーの無い設定はこの PC だけ */
 export function allowedScopes(prefKeys) {
@@ -157,8 +185,8 @@ function composeKey({ account, host }, key) {
     if (present(wide) && !isObject(wide)) return narrow === undefined ? copy(wide) : (stackFields(narrow) ?? {});
     return stackFields(wide, narrow) ?? (isObject(wide) || isObject(narrow) ? {} : undefined);
   }
-  if (scopes.includes(HOST) && own(host, key)) return copy(norm(host[key]));
-  if (scopes.includes(ACCOUNT)) return copy(norm(account[key]));
+  if (scopes.includes(HOST) && own(host, key)) return copy(normalizeValue(key, host[key]));
+  if (scopes.includes(ACCOUNT)) return copy(normalizeValue(key, account[key]));
   return undefined;
 }
 
@@ -168,8 +196,10 @@ function recompose(prefs, layers, keys = TOP_KEYS) {
   for (const key of keys) {
     if (!TOP_KEYS.includes(key)) continue;
     const value = composeKey(layers, key);
-    if (value === undefined) delete next[key];
-    else next[key] = value;
+    // 入切だけを層に持つキーは、頂の数を残して入切だけを組み直す（戻す操作でも前の版の数が消えない）
+    const top = ENABLED_ONLY.has(key) ? overlayEnabled(prefs[key], value) : value;
+    if (top === undefined) delete next[key];
+    else next[key] = top;
   }
   return next;
 }
@@ -268,18 +298,18 @@ export function importTop(prefs, { pin = null } = {}) {
     if (key === 'backends') { importBackends(prefs, account, host, pin); continue; }
     const scopes = SCOPE_TABLE[key];
     if (isFieldKey(key) && scopes.includes(HOST) && scopes.includes(ACCOUNT) && Object.keys(fieldsOf(prefs, key)).length) { importFields(prefs, key, account, host); continue; }
-    const want = norm(prefs[key]);
+    const want = normalizeValue(key, prefs[key]);
     if (!scopes.includes(HOST)) {
-      if (!isDeepStrictEqual(norm(account[key]), want)) { if (want === undefined) delete account[key]; else account[key] = copy(want); }
+      if (!isDeepStrictEqual(normalizeValue(key, account[key]), want)) { if (want === undefined) delete account[key]; else account[key] = copy(want); }
       continue;
     }
     if (!scopes.includes(ACCOUNT)) {
-      if (!isDeepStrictEqual(norm(host[key]), want)) { if (want === undefined) delete host[key]; else host[key] = copy(want); }
+      if (!isDeepStrictEqual(normalizeValue(key, host[key]), want)) { if (want === undefined) delete host[key]; else host[key] = copy(want); }
       continue;
     }
-    const inherited = norm(account[key]);
+    const inherited = normalizeValue(key, account[key]);
     if (own(host, key)) {
-      if (isDeepStrictEqual(norm(host[key]), want)) continue;
+      if (isDeepStrictEqual(normalizeValue(key, host[key]), want)) continue;
       if (want !== undefined) host[key] = copy(want);
       else if (inherited !== undefined) host[key] = null;
       else delete host[key];
@@ -294,7 +324,8 @@ export function importTop(prefs, { pin = null } = {}) {
 // ---- 層を書く（アカウント・フォルダーの範囲。この PC の範囲は頂へ書いて importTop で取り込む）
 
 function setField(layer, key, value) {
-  if (present(value)) layer[key] = copy(value);
+  const kept = ENABLED_ONLY.has(key) ? enabledOnly(value) : value;
+  if (present(kept)) layer[key] = copy(kept);
   else delete layer[key];
 }
 

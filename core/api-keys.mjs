@@ -1,7 +1,7 @@
 // API キーの置き場（設定 › API キー、docs/design.md「API キー」）。
 //
 // 外部サービスのキーはここ 1 か所に登録し、使う側（互換の接続先・通話・委譲先の自動選択）は「どのキーを使うか」を選ぶだけにする。
-//   <data>/api-keys.json         秘密でない台帳: { keys: [{ id, provider, label, createdAt, lastCheck }], uses, guide, migration }
+//   <data>/api-keys.json         秘密でない台帳: { keys: [{ id, provider, label, createdAt, lastCheck }], uses, voicePicked, guide, migration }
 //   <data>/api-key-secrets.json  キーの値（core/secret-store.mjs。エントリ key:<id>。Claude のアカウント・MCP と同じ暗号化）
 //   接続先の割り当ては compat-endpoints.json の各行の keyRef（値を持たない。書くのは compatEndpointSave・このモジュールの削除・まとめ）。
 //   通話・自動選択・wait_until の問いの割り当ては uses（voice・judge:routing・computer:decider。judge:routing は OpenRouter の自動選択の判定モデルが使う）。prefs の voice は AI も書ける設定なので、割り当てはそこに置かない。
@@ -75,7 +75,7 @@ const normalizeProvider = value => PROVIDER.test(String(value ?? '')) ? (RETIRED
 
 const sha = value => crypto.createHash('sha256').update('apikey:' + value).digest('hex');
 const iso = ms => new Date(ms).toISOString();
-const emptyState = () => ({ version: 1, migration: null, keys: [], uses: Object.fromEntries(USES.map(u => [u, null])), guide: null });
+const emptyState = () => ({ version: 1, migration: null, keys: [], uses: Object.fromEntries(USES.map(u => [u, null])), guide: null, voicePicked: false });
 
 /** キーを結び付けるホスト。ホストの決まったプロバイダー（OpenRouter）のキーは持たない（null） */
 function normalizeHost(provider, host) {
@@ -102,7 +102,9 @@ function clean(raw) {
     if (how === 'same') { if (!uses[JUDGE_USE]) uses[JUDGE_USE] = id; } else adoptRetiredJudge(uses, keys);
   }
   return { version: 1, migration: raw.migration?.done ? { done: true, at: String(raw.migration.at ?? '') } : null, keys, uses,
-    guide: raw.guide === 'pending' || raw.guide === 'done' ? raw.guide : null };
+    guide: raw.guide === 'pending' || raw.guide === 'done' ? raw.guide : null,
+    // 通話の使い先を人が選んだか（「使わない」を含む）。無い台帳（前の版）は選んでいない扱い
+    voicePicked: raw.voicePicked === true };
 }
 
 /**
@@ -320,7 +322,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     if (eps()?.setKeyRefs) await eps().setKeyRefs(refs);
     const providersWithMany = [...perProvider].filter(([p, n]) => n > 1 && p !== 'custom');
     state = { version: 1, migration: { done: true, at: iso(now()) }, keys: keys.map(({ id, provider, host, label, createdAt, lastCheck }) => ({ id, provider, host, label, createdAt, lastCheck })),
-      uses, guide: providersWithMany.length ? 'pending' : null };
+      uses, guide: providersWithMany.length ? 'pending' : null, voicePicked: false };
     await save();
     return null;
   }
@@ -479,7 +481,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       const usesBefore = USES.filter(u => state.uses[u] === id);
       // 台帳を先に保存する（保存に失敗したら何も変わらない）。接続先の keyRef を外すのはその後で、途中で止まっても、台帳に無いキーを指す参照は
       // 使うとき（keyValue が null）にも次の起動（pruneDangling）にも、黙って送らずに止まる
-      await mutate(s => { s.keys = s.keys.filter(k => k.id !== id); for (const u of USES) if (s.uses[u] === id) s.uses[u] = null; });
+      await mutate(s => { s.keys = s.keys.filter(k => k.id !== id); for (const u of USES) if (s.uses[u] === id) s.uses[u] = null; if (usesBefore.includes('voice')) s.voicePicked = false; });   // 消えたキーは「使わない」の選びではない（Plus にログインしたら既定が入る）
       let detached = [];
       try { detached = await eps()?.detachKey?.(id, { error: t('apiKeys.endpointKeyDeleted') }) ?? []; }
       catch (e) { log('apikeys.detach_failed', { code: String(e?.code ?? '') }); }
@@ -490,15 +492,18 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       return { id, affected };
     },
     /**
-     * Pleiad Plus にログインしたときの自動の選択（onChange に { uses: ['judge:routing','voice'], autoPlus: true } を出す）。
-     * 委譲先の自動選択と音声通話の両方が「使わない」のときだけ、両方に仮想のキー plus を選ぶ。ログアウトでは消さない
+     * Pleiad Plus にログインしたときの自動の選択（onChange に { uses, autoPlus: true } を出す）。
+     * 通話の使い先をまだ選んでいない（人が一度も選ばず、キーも無い）なら、委譲先の自動選択の状態に関係なく仮想のキー plus を選ぶ。委譲先の自動選択も「使わない」なら同じく plus にする。
+     * 人が選んだもの（キー・Plus・「使わない」）は変えない。ログアウトでは消さない
      */
     async plusSignedIn() {
       await ensure();
-      if (!migrated() || state.uses[JUDGE_USE] || state.uses.voice) return false;
-      await mutate(s => { s.uses[JUDGE_USE] = PLUS_KEY_ID; s.uses.voice = PLUS_KEY_ID; });
-      for (const u of [JUDGE_USE, 'voice']) await mirrorUse(u);
-      await emit({ uses: [JUDGE_USE, 'voice'], autoPlus: true });
+      if (!migrated() || state.uses.voice || state.voicePicked) return false;
+      const judge = !state.uses[JUDGE_USE];
+      await mutate(s => { s.uses.voice = PLUS_KEY_ID; if (judge) s.uses[JUDGE_USE] = PLUS_KEY_ID; });
+      const uses = judge ? [JUDGE_USE, 'voice'] : ['voice'];
+      for (const u of uses) await mirrorUse(u);
+      await emit({ uses, autoPlus: true });
       return true;
     },
     /** 中継が credit_exhausted を返した月の状態（{ resetAt }。無ければ null）。過ぎた・上限未満に戻った値は返さない */
@@ -509,7 +514,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       if (!USES.includes(use)) throw new ApiKeyError('UNKNOWN_USE', { use: String(use) });
       if (id === PLUS_KEY_ID) {
         if (!PLUS_USES.has(use)) throw new ApiKeyError('UNSUPPORTED_USE', { use: String(use) });
-        await mutate(s => { s.uses[use] = PLUS_KEY_ID; });
+        await mutate(s => { s.uses[use] = PLUS_KEY_ID; if (use === 'voice') s.voicePicked = true; });
         await mirrorUse(use);
         await emit({ uses: [use] });
         return { use, id: PLUS_KEY_ID };
@@ -519,7 +524,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
         if (!key) throw new ApiKeyError('NOT_FOUND');
         if (key.provider !== USE_PROVIDER[use]) throw new ApiKeyError('PROVIDER_MISMATCH', { provider: providerName(USE_PROVIDER[use]) || USE_PROVIDER[use] });
       }
-      await mutate(s => { s.uses[use] = id ? String(id) : null; });
+      await mutate(s => { s.uses[use] = id ? String(id) : null; if (use === 'voice') s.voicePicked = true; });
       await mirrorUse(use);
       await emit({ uses: [use] });
       return { use, id: state.uses[use] };

@@ -3,7 +3,7 @@
 import { ACK_AFTER_MS, NARRATE_GAP_MS, NARRATE_MAX, NARRATE_QUIET_MS, createWaitVoice, toolKindOf } from '../../core/voice/wait-voice.mjs';
 import { createPhraseCache } from '../../core/voice/phrase-cache.mjs';
 import { createVoiceSession } from '../../core/voice/session.mjs';
-import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
+import { ACK_PHRASE, NARRATION, normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'voice-wait';
@@ -360,25 +360,6 @@ export default async function (t) {
   }
 
   {
-    const h = harness({ settings: { ackPhrase: false, narration: false } });
-    await start(h);
-    h.session.onAgentEvent({ type: 'userMessage', messageId: 'm1', text: '調べて' });
-    await h.msg('handed');
-    h.session.onAgentEvent({ type: 'tool.start', name: 'Read' });
-    h.advance(60_000);
-    await h.settle();
-    t.ok('設定: 受け取りの一言と待ちの実況の両方をオフにすると、何も言わない', h.segs().length === 0);
-    h.session.close();
-    const w = harness({ wait: false });
-    await start(w);
-    await w.msg('handed');
-    w.advance(60_000);
-    await w.settle();
-    t.ok('辞書が無ければ何も言わない（古い呼び出し元・テスト用の hello）', w.segs().length === 0);
-    w.session.close();
-  }
-
-  {
     const h = harness();
     await start(h);
     await h.msg('spk', { on: true });
@@ -405,9 +386,8 @@ export default async function (t) {
   // ---- 設定
   {
     const d = normalizeVoiceSettings({});
-    t.ok('設定の既定: 受け取りの一言・待ちの実況はどちらもオン', d.ackPhrase === true && d.narration === true);
-    t.ok('設定: 読むとき、不正な値は既定（オン）に戻す。書くとき、真偽値でなければ invalid で断る', normalizeVoiceSettings({ ackPhrase: 'no', narration: 0 }).ackPhrase === true
-      && normalizeVoiceSettings({ ackPhrase: false, narration: false }, { strict: true }).narration === false
-      && ['ackPhrase', 'narration'].every((k) => { try { normalizeVoiceSettings({ [k]: 'x' }, { strict: true }); return false; } catch (e) { return e.code === 'invalid'; } }));
+    t.ok('設定: 受け取りの一言・待ちの実況は設定に出さず、いつも入れる（前の版の設定ファイルに残った値は読み捨てる）',
+      ACK_PHRASE === true && NARRATION === true && !('ackPhrase' in d) && !('narration' in d)
+      && !('ackPhrase' in normalizeVoiceSettings({ ackPhrase: false, narration: false })) && !('narration' in normalizeVoiceSettings({ ackPhrase: false, narration: false })));
   }
 }

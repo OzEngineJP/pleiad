@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { inputPrefs } from '../../../input-settings.mjs';
+import { inputPrefs } from '../../../composer/input-prefs.mjs';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { createInputSettings } from '../../data/desktop-settings.mjs';
 import type { Translate } from '../types';

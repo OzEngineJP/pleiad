@@ -30,15 +30,8 @@ export function RemoteSpinner() {
   </svg>;
 }
 
-export function PlusSyncInboxRow({ count, open }: { count: number; open?: () => void }) {
-  return <Button className="rm-row" data-fk="syncInbox" onClick={open}>
-    <span className="card-kind">◆</span><span className="rm-rt"><span className="rm-nm">{t('settings.plus.syncInbox', { count })}</span></span>
-    <span className="rm-end"><svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m6.5 4 4 4-4 4" /></svg></span>
-  </Button>;
-}
-
 function syncState(view: Partial<SyncView>, now: Date) {
-  const { sync: s = {}, onNow, busy, onAskReset, onAcceptRestart, onLogin } = view;
+  const { sync: s = {}, onNow, busy, onAcceptRestart, onLogin } = view;
   const sync = s ?? {};
   const alert = sync.state !== 'disabled' && sync.recoveryAlert;
   const syncNow = <Button className="btn" data-fk="syncNow" disabled={busy} onClick={onNow}>{t('settings.plus.syncNow')}</Button>;
@@ -77,7 +70,6 @@ function syncState(view: Partial<SyncView>, now: Date) {
         <p className="rm-sub">{t('settings.plus.syncQuotaUsage', { used: megaBytes(sync.totalBytes), limit: megaBytes(sync.limitBytes) })}</p>
         <p className="rm-sub">{t('settings.plus.syncQuotaNote')}</p>
       </>;
-      action = <Button className="btn btn-quiet" data-fk="syncReset" disabled={busy} onClick={onAskReset}>{t('settings.plus.syncReset')}</Button>;
       break;
     case 'stopped':
       message = <><p className="rm-weak">{t('settings.plus.syncStopped')}</p>
@@ -106,14 +98,11 @@ function syncState(view: Partial<SyncView>, now: Date) {
 }
 
 export function PlusSync({ view, now = new Date() }: { view: Partial<SyncView>; now?: Date }) {
-  const { enabled = true, sync, confirming, busy, onToggle, onCancelReset, onReset, onOpenConflicts, onOpenInbox, recoveryNote, onRecoveryStop } = view;
+  const { enabled = true, busy, onToggle, recoveryNote, onRecoveryStop } = view;
   const { message, action, alert, line, shared } = syncState(view, now);
   const switchLabel = t('settings.plus.syncSwitch');
-  const reset = confirming && sync?.state === 'quota';
-  const inbox = sync?.state !== 'disabled' && Number.isInteger(sync?.inbox) ? sync.inbox : 0;
   // i18n-dynamic: settings.plus.syncRecoveryNote.
   return <div id="plusSyncSection">
-    <div className="rm-gh">{t('settings.plus.sync')}</div>
     <div className="rm-mrow sync-row"><div className="rm-rt">
       <span className="rm-lbl">{switchLabel}</span>
       {enabled && line && <span className={`sync-st${line.kind === 'wait' ? ' is-wait' : ''}`} role="status" data-state={line.kind}>
@@ -122,8 +111,7 @@ export function PlusSync({ view, now = new Date() }: { view: Partial<SyncView>; 
     </div><Switch aria-label={switchLabel} checked={enabled === true} disabled={busy}
       data-fk="syncToggle" onClick={() => onToggle?.(!enabled)} /></div>
     <details className="sync-what"><summary>{t('settings.plus.syncWhat')}</summary><div className="sync-what-body"><ul className="sync-what-list">
-      <li>{t('settings.plus.syncWhatItem.settings')}</li><li>~/.claude/skills</li><li>~/.agents/skills</li>
-      <li>{t('settings.plus.syncWhatItem.pleiadSkills')}</li><li>{t('settings.plus.syncWhatItem.instructions')}</li>
+      <li>{t('settings.plus.syncWhatItem.settings')}</li><li>{t('settings.plus.syncWhatItem.pleiadSkills')}</li>
     </ul></div></details>
     {view.message && <p className="rm-err">{view.message}</p>}
     {enabled && <>
@@ -133,20 +121,10 @@ export function PlusSync({ view, now = new Date() }: { view: Partial<SyncView>; 
           <p className="rm-sub">{t('settings.plus.syncRecoveryAlertHint', { time: syncTimeText(alert.readyAt, { now }) })}</p></>}
         {recoveryNote && <p className={recoveryNote === 'stopped' ? 'rm-sub' : 'rm-warn'}>{t(`settings.plus.syncRecoveryNote.${recoveryNote}`)}</p>}
         {shared.map((to, index) => <p className="rm-sub" key={index}>{t('settings.plus.syncSharedTo', { name: pcName(to.name), time: syncTimeText(to.at, { now }) })}</p>)}
-        {(sync?.conflicts ?? 0) >= 1 && <div className="rm-mrow"><span className="rm-rt">
-          <span className="rm-nm">{t('settings.plus.syncConflicts', { n: sync.conflicts })}</span>
-          <span className="rm-sub">{t('settings.plus.syncConflictDays')}</span></span>
-          <Button className="btn btn-quiet" data-fk="syncOpenConflicts" onClick={onOpenConflicts}>{t('settings.plus.syncOpenFolder')}</Button>
-        </div>}
       </div>
-      {reset ? <div className="rm-confirm">
-        <p className="sync-confirm-title">{t('settings.plus.syncResetTitle')}</p><p>{t('settings.plus.syncResetBody')}</p>
-        <div className="rm-acts"><Button className="btn btn-quiet" data-fk="syncResetNo" disabled={busy} onClick={onCancelReset}>{t('settings.plus.cancel')}</Button>
-          <Button className="btn rm-danger" data-fk="syncResetYes" disabled={busy} onClick={onReset}>{t('settings.plus.syncResetYes')}</Button></div>
-      </div> : (action || alert) && <div className="rm-acts">{action}
+      {(action || alert) && <div className="rm-acts">{action}
         {alert && <Button className="btn" data-fk="syncRecoveryStop" disabled={busy} onClick={onRecoveryStop}>{t('settings.plus.syncRecoveryStop')}</Button>}
       </div>}
-      {inbox > 0 && <PlusSyncInboxRow count={inbox} open={onOpenInbox} />}
     </>}
   </div>;
 }

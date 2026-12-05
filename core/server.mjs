@@ -8,7 +8,7 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, migrateSettingScopesOnce, startModePins } from './prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
 import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
@@ -52,7 +52,7 @@ import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
 import { createPrReader, basicPr, PR_READ_MAX } from './git-prs.mjs';
 import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
-import { ensureDataSchema, priorUseOf } from './data-schema.mjs';
+import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
 import { eventsNotice, noticeResultParts } from './task-notice-events.mjs';
@@ -94,7 +94,7 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -192,7 +192,6 @@ import { pinnedFetch } from './pinned-fetch.mjs';
 import { createVisualizationCollector, visualizeInstructions } from './visualize.mjs';
 import { plyParts } from './instruction-amount.mjs';
 import { computerPrompt } from './backends/computer-delivery.mjs';
-import { MIN_BUDGET, MAX_BUDGET } from '../web/instruction-amount.mjs';
 import { agentLevel, canPick } from '../web/agent-usable.mjs';
 import { browserEnvironment, browserInstruction, forgetBrowserEnvironment, discardBrowserEnvironment, settleBrowserEnvironment, sweepBrowserEnvironments, chromeRelayBrowser, locateAgentBrowser } from './agent-browser.mjs';
 import { createChromeWindowCloser, resolveChromeIdleMs } from './chrome/close-window.mjs';
@@ -213,7 +212,7 @@ import { holderLink } from './holder/link.mjs';
 import { closeAll as closeDataDb } from './db.mjs';
 import { createApprovalIds } from './approval-id.mjs';
 import { createScreencastHub, screencastCommand } from './browser-screencast.mjs';
-import { createChromeConnection } from './chrome/connection.mjs';
+import { createChromeConnection, autoAllowOf } from './chrome/connection.mjs';
 import { chromeLinkEnabled, openChromeLink, shutdownHolderIfIdle } from './chrome/link.mjs';
 import { chromeHomes, readLastUsedProfile } from './chrome/locate.mjs';
 import { parentPortChromeOs } from './chrome/os.mjs';
@@ -225,7 +224,7 @@ import { createChromeControl } from './chrome/control.mjs';
 import { createChromeScreencast } from './chrome/screencast.mjs';
 import { createBrowserSiteApprovals } from './browser-confirm.mjs';
 import { createBrowserBridge, BROWSER_MCP_PATH } from './browser-bridge.mjs';
-import { validBrowserPref } from '../web/browser-confirm-policy.mjs';
+import { browserAccessOf } from '../web/operation-access.mjs';
 import { computerUsePrefs, validComputerUse } from '../web/computer-prefs.mjs';
 import { computerUseCapability } from './computer-use-capability.mjs';
 import { streamEvents } from "../web/session-stream.mjs";
@@ -246,6 +245,9 @@ import { MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME } from './legacy-names.mjs';
 import { isReviewMode, prepareReviewHost, reviewWorkDir, commandAllowed } from './review-mode.mjs';
 import { startReviewPlusLogin } from './review-plus-login.mjs';
 import { onExit, holderRootFor } from './process.mjs';
+
+/** 中継・プロフィールの選択が持つ操作の権限の元になる設定（savePref・resetPrefs が applyOperationAccess で伝える） */
+const OPERATION_ACCESS_PREFS = new Set(['browserAccess', 'confirmAgentSites', 'confirmExternalLoads', 'chromeProfiles', 'chromeNewProfile']);
 
 // main が起動の時にだけ渡す変数（PLEIAD_HANDOVER・PORT・RUNTIME_KEY・SERVER_LOG など。core/boot-env.mjs）を写して process.env から外す。
 // 子（エージェントの CLI・`!` の行・MCP）は process.env を継ぐので、どれを起こすより前に外す。以後の読み出しはこの写しから。
@@ -306,8 +308,9 @@ const lockWaitedMs = Date.now() - lockFrom;
 if (STARTED_BY_MAIN && lockWaitedMs > 0) console.log(`  [start] got the data lock after ${lockWaitedMs} ms at=${Date.now()}`);
 bootStage('lock');
 // 今までの利用者か: データ置き場に前の版が使った跡（設定・会話の記録の DB・形式番号・形式 1 の JSON）があるか（core/data-schema.mjs）。
-// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見る
-const usedBefore = priorUseOf(store.dataDir);
+// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見て、
+// 新しい置き場には印を書く（最初の起動が途中で落ちても、次の起動がこの版の作ったものを前の版の跡と取り違えない）
+const usedBefore = usedBeforeOf(store.dataDir);
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
@@ -378,8 +381,8 @@ const chromeLink = chromeOs && chromeLinkEnabled({ runtimeRoot: BOOT_ENV.PLEIAD_
   : null;
 const chromeConnection = chromeOs
   ? createChromeConnection({ locate: chromeLocate, os: chromeOs, link: chromeLink, log: line => console.log(`  ${line}`),
-    // 設定 › ブラウザーの「Chrome の確認に自動で答える」（既定はオン）
-    autoAllow: async () => (await store.getPrefs()).chromeAutoAllow !== false })
+    // Chrome の確認に自動で答える（設定には出さない。答えるのは人が許可した接続と確認なしの会話だけ）。前の版で明示して切っていた人（chromeAutoAllow が false）は今までどおり確認する
+    autoAllow: async () => autoAllowOf(await store.getPrefs()) })
   : null;
 // 人を待つ場面の台帳（接続の許可の案内・ログインなどの依頼。core/chrome/handoff.mjs）。待ちは askPermission の outlivesTurn で出す。
 // control は第 6 段の core/chrome/control.mjs（{ state, onChange }）。中継の後に作られるので、下の chromeControl を作った所で useControl で差し込む
@@ -418,6 +421,7 @@ const chromeLoginGroups = createChromeLoginGroups({ changed: () => chromeRelay?.
 const chromeRelay = chromeConnection
   ? createChromeRelay({ connection: chromeConnection, os: chromeOs, locate: chromeLocate, authorize: (request, signal) => browserSiteApprovals(request, signal), deniedMessage: () => t('permission.browserSiteDenied'), log: line => console.log(`  ${line}`),
     profileFor: id => chromeProfiles?.profileFor(id) ?? null, profileUsed: (id, profile) => chromeProfiles?.used(id, profile),
+    profileAllowed: key => chromeProfiles?.allows(key) ?? true,
     carryExtra: {
       snapshot: () => ({ profiles: chromeProfiles?.pending() ?? [], logins: chromeLoginGroups.snapshot() }),
       restore: extra => { chromeProfiles?.restorePending(extra.profiles); chromeLoginGroups.restore(extra.logins); },
@@ -490,7 +494,8 @@ try {
 } catch (err) {
   console.error('  自動圧縮の保存済み設定が不正です。既定値に戻します:', String(err?.message ?? err));
   compactionSettings = normalizeCompactionSettings();
-  await store.setPref('autoCompaction', compactionSettings).catch(saveError => {   // ops-allow-setpref: 起動時に壊れた保存値を既定へ戻す（設定の一覧が読む前）
+  // 直すのは入切だけ。前の版が書いた数・知らない欄は残す（前の版へ戻したときに効くように）
+  await store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, compactionSettings)).catch(saveError => {   // ops-allow-setpref: 起動時に壊れた保存値を既定へ戻す（設定の一覧が読む前）
     console.error('  自動圧縮の既定値を保存できませんでした:', String(saveError?.message ?? saveError));
   });
 }
@@ -619,6 +624,15 @@ const IMAGE_MIME = /^image\//;
 // Native sessions opened outside this host may not have sidecar metadata yet.
 const workspaceRoots = new Set([process.cwd()]);
 const contextSettings = createContextSettings(store.dataDir);
+// 外部の設定ファイル（~/.claude・~/.codex など）の自動の検出は、新しく入れた人では行わない。今までの利用者は、探していた読み込み元を
+// 設定ファイルに書き残して同じに動かす（黙って外れない。設定で外せる）。1 回きり（prefs.json の印）。書けなければ印を立てず、次の起動でやり直す
+try {
+  if (!((await store.getPrefs()).migrations ?? []).includes(PLUGIN_SOURCES)) {
+    const pinned = usedBefore ? await contextSettings.pinDetection() : false;
+    await store.migratePrefs((prefs) => pluginSourcesOnce(prefs, { pinned }));
+    if (pinned) console.log(`  ${t('data.pluginSourcesPinned')}`);
+  }
+} catch (e) { console.error(`  ${t('data.pluginSourcesFailed')}`, String(e?.message ?? e)); }
 const contextAgents = createContextAgents(store.dataDir);
 // 外部 MCP の行のスイッチでオフにする前の組（context-mcp-was.json。覚えだけで、設定ではない）
 const mcpWas = createMcpWas(store.dataDir);
@@ -998,7 +1012,7 @@ plusSession.onChange(({ type, status }) => {
   plusHostsCache = null;
   clearCloudCache();
   emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
-  // キー無しの機能: ログインしたら、自動選択と通話のどちらも「使わない」のときだけ仮想のキー plus を両方に選ぶ（{ autoPlus }）
+  // キー無しの機能: ログインしたら、通話の使い先を人がまだ選んでいなければ（キーも無ければ）仮想のキー plus を通話に選ぶ。自動選択も未選択なら同じく plus（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
   if (type === 'signedIn' || type === 'signedOut' || type === 'account' || type === 'config') {
@@ -1010,7 +1024,9 @@ plusSession.onChange(({ type, status }) => {
 // 印（prefs.plus.entrance）を読んでからセッションを始める。最初の状態から入口の出し入れに反映させるため
 (async () => {
   try { plusEntrance = (await store.getPrefs())?.plus?.entrance === true; } catch { /* 読めなければ印無し */ }
-  await plusSession.init();
+  const plusInitial = await plusSession.init();
+  // 起動時に既にログインしている人にも、通話の Plus の既定を当てる（ログインの出来事を待たない）
+  if (plusInitial?.signedIn) apiKeys.plusSignedIn().catch(() => {});
   void reviewPlusLogin?.ensure();
 })().catch(e => console.error('  plus: 起動の読み込みに失敗:', String(e?.code ?? e?.message ?? e)));
 // 外部 MCP の台帳と一覧の写し（pleiad.db の行。遅延起動・孤児の掃除。core/mcp-ledger.mjs）
@@ -1133,7 +1149,7 @@ const plusHost = createPlusHost({
   apiAdmission: plusAdmission,
   log: line => console.log(`  ${line}`),
 });
-// Pleiad Plus の同期（core/plus/sync/）。設定は画面からの変更と同じ検査（normalize・write）を通して書く
+// Pleiad Plus の同期（core/plus/sync/）。設定は画面からの変更（アカウントの範囲）と同じ検査（normalize・write）を通して書く
 const settingsListeners = new Set();
 plusSync = createPlusSync({
   session: plusSession, host: () => plusHost.host(), secrets: plusSecrets, dataDir: store.dataDir,
@@ -1144,7 +1160,6 @@ plusSync = createPlusSync({
     log: line => console.log(`  ${line}`),
   }),
   settingsEvents: { subscribe: fn => { settingsListeners.add(fn); return () => settingsListeners.delete(fn); } },
-  openFolder: dir => openOnHost('open', dir, { directory: true }),
   // api の 403 host（この PC の登録が外れた）→ 台帳を見直し、外れていれば登録し直す
   onHostLost: () => plusHost.recheck(),
   // 同期の券（v2 の api）はホストの鍵で取る。鍵がまだ無ければ作らずに待つ
@@ -1262,20 +1277,12 @@ const inboxSources = createNotificationSources({
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`),
 });
-// 同期で届いた変更の受け入れ待ち: 1 件以上あれば、あなた待ちの行を 1 つ置く（いちばん新しく届いた時刻が版。件数は同じ行で直す）
-plusSync.onChange(({ inbox: count, inboxAt }) => {
-  try {
-    inbox.standing('syncInbox', count > 0 && inboxAt
-      ? { version: inboxAt, at: Date.parse(inboxAt), data: { ask: 'syncInbox', count, settings: 'plus' } }
-      : null);
-  } catch (e) { console.error(`  notifications: ${e.message}`); }
-});
 // 新しい PC が同期の鍵を待っている（v2）: 承認を待つ申し込みがあれば、あなた待ちの行を 1 つ置く（PC の組が版）
 plusSync.onChange(({ approvals }) => {
   try {
     const list = Array.isArray(approvals) ? approvals : [];
     inbox.standing('syncApproval', list.length
-      ? { version: list.map(a => `${a.hostId}:${a.code}`).join(','), at: Date.now(), data: { ask: 'syncApproval', count: list.length, title: list[0].name ?? '', settings: 'plus' } }
+      ? { version: list.map(a => `${a.hostId}:${a.code}`).join(','), at: Date.now(), data: { ask: 'syncApproval', count: list.length, title: list[0].name ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1285,7 +1292,7 @@ plusSync.onChange(({ recoveryAlert }) => {
     const at = recoveryAlert?.requestedAt ?? null;
     inbox.standing('syncRecovery', recoveryAlert
       ? { version: String(at ?? recoveryAlert.readyAt ?? 'recovery'), at: Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.now(),
-        data: { ask: 'syncRecovery', title: recoveryAlert.requestedByName ?? '', settings: 'plus' } }
+        data: { ask: 'syncRecovery', title: recoveryAlert.requestedByName ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1297,14 +1304,15 @@ plusSync.onChange(({ state, wait }) => {
     const r = state === 'waiting_key' && wait?.kind === 'restarted' ? wait : null;
     inbox.standing('syncRestarted', r
       ? { version: String(r.keyId), at: Date.now(),
-        data: { ask: 'syncRestarted', title: r.byName ?? '', settings: 'plus' } }
+        data: { ask: 'syncRestarted', title: r.byName ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
 // ホストとして常駐する設定（docs/specs/remote-relay.md。core/remote/resident.mjs）。使うのはデスクトップ版のホストだけ（available）。
 // トレイとスリープの抑止は main（desktop/resident.cjs）が持つ。リモート・実行中の作業・ルーティンの変更時に送る
 const residentPrefs = createResidentPrefs({ dataDir: store.dataDir });
-const withResident = status => ({ ...status, resident: { available: mainPort.hosted, ...residentPrefs.get() } });
+// keepRunning は設定ではなくなった（いつも常駐）。前の版の画面・端末が読むので、いつも true で載せる
+const withResident = status => ({ ...status, resident: { available: mainPort.hosted, keepRunning: true, ...residentPrefs.get() } });
 const remoteStatus = async () => withResident(await remote.status());
 /** 設定 › 通知の材料: この PC の設定と、スマホ（デスクトップ版の端末以外）の一覧。鍵は含まない */
 const notifyStatus = async () => ({
@@ -2273,7 +2281,6 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const pinned = candidates.includes(meta?.bot?.routingCandidate) ? meta.bot.routingCandidate : primary;
   const endpointStates = await routingEndpoints(candidates.map(c => parse(c)?.endpoint).filter(Boolean));
   const usage = routingUsage.snapshot();
-  const base = settings.levels[0].id;
   const original = parse(pinned);
   const checked = original && original.model == null && meta?.backend === original.backend && meta.model
     && (meta.claudeAccount ?? '') === (original.account ?? '') && (meta.compatEndpoint ?? '') === (original.endpoint ?? '')
@@ -2294,30 +2301,73 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const parent = getBackend(bot.backend);
   if (!parent?.modes()[bot.mode]) return null;
   const rejected = Object.assign(Object.create(null), { [pinned]: 'recently_limited' });
+  const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
+  const { picked } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: location, accept: async ({ candidate, tier, backend, model, account, endpoint }) => {
+    const mode = resolveBotRoutingMode(bot.mode, parent, backend);
+    if (!mode) throw new Error('Approval mode unavailable');
+    const { effort } = await routedEffort({ settings, tier, candidate, backend, model, cwd: location, endpoint });
+    const retarget = meta?.backend === backend.id && (meta.compatEndpoint ?? '') === endpoint
+      && (endpoint || (meta.claudeAccount ?? '') === account);
+    return { candidate, keep: false, retarget, target: { backend, mode, model, effort, account, endpoint } };
+  } });
+  return picked;
+}
+
+/**
+ * bot の候補（段の順）から、上限で止まった枠・使えない候補を飛ばして先頭の使える候補を選ぶ（会話のターンと心拍の安い判断で共通）。
+ * accept は選んだ候補（確かめ済み）を受けて結果を返す。投げれば、その候補を使えないものとして次へ進む。
+ * 返りは { picked, skipped }。選べなければ picked は null で、skipped は飛ばした候補の行（blocked の枠は until を持つ）
+ */
+async function pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd, accept }) {
+  const base = settings.levels[0].id;
   while (true) {
     const { ok, routing } = routeFromLevel({ settings, base, usage, rejected, blocked, endpoints: endpointStates, limitsOnly: true });
-    if (!ok) return null;
+    if (!ok) return { picked: null, skipped: routing.skipped };
     const { target, tier } = routing;
     const candidate = targetCandidate(target);
     try {
-      const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
-      const confirmed = await confirmRoutingTarget(target, location, { allowDefault: true });
+      const confirmed = await confirmRoutingTarget(target, cwd, { allowDefault: true });
       if (!confirmed) throw new Error('Candidate unavailable');
       const { backend, model, account, endpoint } = confirmed;
-      const mode = resolveBotRoutingMode(bot.mode, parent, backend);
-      if (!mode) throw new Error('Approval mode unavailable');
       const state = checkCandidate(candidateId(backend.id, model || null, account, endpoint),
         { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
       if (!state.ok) throw new Error('Candidate unavailable');
-      const { effort } = await routedEffort({ settings, tier, candidate, backend, model, cwd: location, endpoint });
-      const retarget = meta?.backend === backend.id && (meta.compatEndpoint ?? '') === endpoint
-        && (endpoint || (meta.claudeAccount ?? '') === account);
-      return { candidate, keep: false, retarget, target: { backend, mode, model, effort, account, endpoint } };
+      return { picked: await accept({ candidate, tier, backend, model, account, endpoint }), skipped: [] };
     } catch {
       rejected[candidate] = 'unavailable';
     }
   }
 }
+
+/** 枠の鍵（limitedSlots・slotBlocked と同じ規則）。互換の接続先は接続先の枠、それ以外は枠のアカウント */
+const botSlotOf = ({ backend, model = null, account = '', endpoint = '' }) =>
+  ({ backend, model: model || null, account: endpoint ? endpointSlot(endpoint) : limitAccount(backend, account) });
+
+/**
+ * 心拍の安い判断（内部呼出し）が使う bot の枠。会話のターンと同じ候補の順・同じ上限の記録で選ぶ（core/brain/pulse.mjs の askBackend）。
+ * next は、上限で止まった枠を飛ばした先頭の候補 { target } か、全部止まっているときの { target: null, until }（解除の一番早い時刻 ms。分からなければ null）。
+ * held・limited・passed は、実際に呼ぶ枠（安いモデル）の確かめ・記録・解除
+ */
+const botSlots = {
+  async next(bot, { rejected = Object.create(null) } = {}) {
+    const settings = botRoutingSettings(bot);
+    const candidates = botCandidates(settings);
+    const endpointStates = await routingEndpoints(candidates.map(c => parseCandidate(c, { allowDefault: true })?.endpoint).filter(Boolean));
+    const blocked = (b, m, a) => botSlotBlocked(b, m, a ?? limitAccount(b, ''));
+    const { picked, skipped } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage: routingUsage.snapshot(), cwd: os.homedir(),
+      accept: async ({ candidate, backend, model, account, endpoint }) => ({ candidate, backend: backend.id, model: model || null, account, endpoint }) });
+    if (picked) return { target: picked };
+    const untils = skipped.map(row => Date.parse(row.until)).filter(Number.isFinite);
+    return { target: null, until: untils.length ? Math.min(...untils) : null };
+  },
+  held: slot => {
+    const { backend, model, account } = botSlotOf(slot);
+    const held = botSlotBlocked(backend, model, account);
+    return held ? { until: held.until ?? null } : null;
+  },
+  limited: ({ resetsAt, window, ...slot }) => limitedSlots.record({ ...botSlotOf(slot), resetsAt, window })?.until ?? null,
+  passed: slot => { const { backend, model, account } = botSlotOf(slot); limitedSlots.clear(backend, model, account); },
+};
 
 async function delegationRoutingState(bot = null) {
   const settings = bot ? { ...botRoutingSettings(bot), table: {}, kinds: [], avoidPercent: 100 } : routingSettingsCache;
@@ -2608,7 +2658,9 @@ function openComputerPort(entry, backend, token) {
 // ---- pleiad_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs） ----------------------------
 const browserBridge = createBrowserBridge({ handoffs: chromeHandoffs, closeWindow: async (sessionId, taskId) => chromeWindowCloser?.close(taskId ? await delegatedChromeTarget(sessionId, taskId) : sessionId),
   // 登録したログイン情報をサイトの入力欄に入れる（fill_secret。core/secret-fill.mjs）。Chrome の中継があるホストだけ
-  fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets, log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null });
+  fillSecret: chromeRelay ? createSecretFill({ relay: () => chromeRelay, secrets, log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`) }) : null,
+  // ブラウザーの操作が「使用しない」なら、窓を閉じるほかのツールを断る（ターンの途中で切り替えた会話にも効く）
+  blocked: browserOff });
 const delegatedChromeTarget = (sessionId, taskId) => resolveDelegatedChromeTarget(sessionId, taskId, { task: id => agentTasks?.get(id), meta: id => store.get(id) });
 // プロフィールのツールは ops（browser.listProfiles・useProfile）を通す（画面・CLI と同じ断り・同じ監査）
 if (chromeProfiles) browserBridge.useProfiles({
@@ -3095,7 +3147,7 @@ const browserUnifyWs = createBrowserUnifyWs({ relay: chromeRelay ?? null, ports:
     return (await backend?.getSession(id).catch(() => null))?.cwd;
   },
   profileDir: async id => {
-    const chosen = chromeProfiles?.current(id);
+    const chosen = chromeProfiles?.profileFor(id);
     const home = chromeHomes().find(item => item.browser === (chosen?.browser ?? 'chrome'));
     if (!home) return null;
     const dir = chosen?.dir ?? await readLastUsedProfile(home.userDataDir);
@@ -4101,10 +4153,26 @@ async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCO
     ? await store.setPref(key, value, backendId)   // ops-allow-setpref: prefs.json への書き込みの出口（設定の一覧 core/ops/settings.mjs と、既定の記憶だけがここを通る）
     : await store.setScopedPref(key, value, backendId, { scope, folder });
   prefsSaved(prefs, { quiet });
+  // 操作の権限（ブラウザーの操作・使ってよいプロフィール）は、中継とプロフィールの選択にも伝える
+  if (OPERATION_ACCESS_PREFS.has(key)) applyOperationAccess(prefs);
   // この PC の通知（設定 › 通知）の材料も配り直す
   if (key === NOTIFY_PREF && !quiet) await notifyChanged();
   return prefs;
 }
+
+/**
+ * 操作の権限（web/operation-access.mjs）を中継とプロフィールの選択へ伝える。確認するなら移動の確認を付け、使用しないならエージェントの接続を全部切って新しい接続も断る。
+ * 使ってよいプロフィールの外は選ばせず、外の窓（絞る前から開いていた窓）のタブはエージェントに見せず操作を断る（窓は閉じない）
+ */
+function applyOperationAccess(prefs) {
+  const access = browserAccessOf(prefs);
+  chromeRelay?.setConfirm(access !== 'always');
+  chromeRelay?.setBlocked(access === 'off');
+  chromeProfiles?.setAllowed(prefs);
+  chromeRelay?.profilesChanged();
+}
+/** ブラウザーの操作が「使用しない」か（会話にブラウザーを渡さない・pleiad_browser を断る） */
+async function browserOff() { return browserAccessOf(await store.getPrefs()) === 'off'; }
 
 /**
  * 範囲（{ scope, folder }）の層から設定のキーを外す（settings.reset）。その範囲は広い範囲の値か既定を継ぐ。
@@ -4114,13 +4182,14 @@ async function resetPrefs(keys, backendId, where) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
+  // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の ENABLED_ONLY）
   const prefs = await store.resetScopedPref(keys, backendId, { ...where, check });
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
   }
   if (keys.includes('delegationRouting')) await useRoutingSettings(effectiveRouting(prefs));
-  if (keys.includes('confirmAgentSites')) chromeRelay?.setConfirm(prefs.confirmAgentSites === true);
+  if (keys.some(key => OPERATION_ACCESS_PREFS.has(key))) applyOperationAccess(prefs);
   if (keys.includes('chromeIdleCloseMinutes')) {
     chromeIdleMs = resolveChromeIdleMs(prefs.chromeIdleCloseMinutes);
     if (chromeIdleMs !== null) void sweepChromeIdleWindows();
@@ -4859,12 +4928,13 @@ function settingsChanged(keys, actor = { by: 'human' }) {
  */
 async function applyAutoCompaction(settings, where) {
   if (where && where.scope !== HOST_SCOPE) {
-    const prefs = await savePref('autoCompaction', settings, undefined, { quiet: true, ...where });
+    const prefs = await savePref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings), undefined, { quiet: true, ...where });
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
     return settings;
   }
-  return useCompaction(settings, () => store.setPref('autoCompaction', settings));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
+  // 保存するのは変えられる項目（enabled）だけ。前の版が書いた数（minTokens など）は消さずに残す（core/compaction-settings.mjs の compactionForSave）
+  return useCompaction(settings, async () => store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings)));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
 }
 
 /** 頂の自動圧縮の設定（壊れていれば既定） */
@@ -5018,11 +5088,9 @@ async function migratePlyInstructionAgents() {
   plyInstructionsCache = widened;
 }
 
-/** ブラウザーの確認（ファイルの外部の読み込み・エージェントのサイト）と「このサイトは常に」。保存して、中継にも伝える。値の検査は呼び出し側 */
+/** ブラウザーの操作の権限・確認（ファイルの外部の読み込み・エージェントのサイト）と「このサイトは常に」。保存して、中継にも伝える（savePref の applyOperationAccess）。値の検査は呼び出し側 */
 async function applyBrowserPref(key, value) {
-  const prefs = await savePref(key, value);
-  chromeRelay?.setConfirm(prefs.confirmAgentSites === true);
-  return prefs;
+  return savePref(key, value);
 }
 
 /** 会話を分ける。fork コマンドと sessions.fork が同じ経路を通る。actor は変更の記録の主体（無ければ人間） */
@@ -6343,8 +6411,8 @@ const opsChrome = chromeConnection ? {
   } : null,
   windows: async parentId => {
     const rows = delegatedChromeWindows(parentId, { rows: () => agentTasks?.rowsWhere(row => row.parentSessionId === parentId && row.sessionId && store.peek(row.sessionId)?.delegation?.taskId === row.taskId) ?? [],
-      sessions: () => chromeRelay?.view.sessions() ?? [], summary: id => chromeRelay.view.summary(id), profile: id => chromeProfiles?.current(id), state: id => chromeControl?.state(id)?.state ?? 'idle', waiting: id => Boolean(chromeHandoffs?.current?.(id)) });
-    const profiles = (await chromeProfiles?.list({})?.catch(() => null))?.profiles ?? [];
+      sessions: () => chromeRelay?.view.sessions() ?? [], summary: id => chromeRelay.view.summary(id), profile: id => chromeProfiles?.profileFor(id), state: id => chromeControl?.state(id)?.state ?? 'idle', waiting: id => Boolean(chromeHandoffs?.current?.(id)) });
+    const profiles = (await chromeProfiles?.list({ all: true })?.catch(() => null))?.profiles ?? [];
     return rows.map(row => ({ ...row, profileName: profiles.find(p => p.browser === row.profile?.browser && p.dir === row.profile?.dir)?.name ?? row.profile?.dir ?? null }));
   },
 } : null;
@@ -7536,7 +7604,7 @@ const opsRemote = {
   // agentLines: この PC の AI からほかの PC へ任せる線の、ホストごとの状態（main が持つ。デスクトップ版の外では null）
   status: async () => ({ ...(await remoteStatus()), agentLines: await remoteAgentLinesNow() }),
   setResident: async (patch) => {
-    await residentPrefs.set({ keepRunning: patch.keepRunning, sleep: patch.sleep });
+    await residentPrefs.set({ sleep: patch.sleep });
     const status = await remoteStatus();
     emitGlobal({ type: 'remoteStatus', status, sessionId: null });
     postResident({ status });
@@ -7888,7 +7956,6 @@ function opsDeps(lng = currentLocale()) {
       syncStatus: () => plusSync?.getSyncStatus() ?? null,
       syncSetEnabled: (enabled) => plusSync.setSyncEnabled(enabled),
       syncNow: () => plusSync.engine.run(),
-      syncReset: () => plusSync.resetSync(),
       hostReregister: async () => {
         const before = plusHost.host();
         if (before.state !== 'removed') return;
@@ -7899,11 +7966,6 @@ function opsDeps(lng = currentLocale()) {
         await plusSync.engine.run();
         if (plusSync.getSyncStatus()?.wait?.relogin) await plusSession.login();
       },
-      syncOpenConflicts: () => plusSync.openConflictsFolder(),
-      syncInbox: () => plusSync.inboxList(),
-      syncInboxItem: (id) => plusSync.inboxItem(id),
-      syncInboxTake: (id, seen) => plusSync.inboxTake(id, seen),
-      syncInboxDrop: (id, seen) => plusSync.inboxDrop(id, seen),
       syncApprove: (hostId, code) => plusSync.approveSync(hostId, code),
       syncDeny: (hostId) => plusSync.denySync(hostId),
       syncAcceptRestart: (keyId) => plusSync.acceptRestart(keyId),
@@ -8727,7 +8789,7 @@ const browserSiteApprovals = createBrowserSiteApprovals({
   askPermission, translate: t,
   remember: async site => { const prefs = await store.rememberBrowserSite(site); emitGlobal({ type: 'prefs', sessionId: null, prefs, locale }); },
 });
-chromeRelay?.setConfirm((await store.getPrefs()).confirmAgentSites === true);
+applyOperationAccess(await store.getPrefs());
 
 // ---- コンピューターの操作（docs/specs/desktop.md） ----------------------------
 // driver は main（Electron）への口。Electron でない起動では null で、pleiad_computer は渡さない。
@@ -8754,8 +8816,8 @@ const computerBridge = computerDriver ? createComputerBridge({
     rememberSession: async (sessionId, ids) => store.setSessionData(sessionId, 'computerApps', [...new Set([...((await store.get(sessionId)).computerApps ?? []), ...ids])]),
     rememberAlways: async app => { const prefs = await store.rememberComputerApp(app); emitGlobal({ type: 'prefs', sessionId: null, prefs, locale }); },
     markIntroduced: async () => {
-      const current = normalizeComputerUse((await store.getPrefs()).computerUse);
-      if (!current.introduced) await savePref('computerUse', { ...current, introduced: true });
+      if (normalizeComputerUse((await store.getPrefs()).computerUse).introduced) return;
+      emitGlobal({ type: 'prefs', sessionId: null, prefs: await store.markComputerIntroduced(), locale });
     },
   },
   // wait_until の問い。キーは設定 › コンピューターの操作で人が選んだもの（computer:decider。Pleiad Plus か OpenRouter のキー）。選ぶまでは via が null で、画面を送らない
@@ -8995,6 +9057,8 @@ bootStage('adopt');
 // 付け直しで出し直す承認が同じ行になる（決着の行が dedupeKey で居座って新しい行が載らない、を防ぐ）
 try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.ctx.card.stopping ? [] : a.ctx.card.waits),
     ...[...restoringAgentDecisions.values()].map(item => item.cardId)] }); } catch (e) { console.error('  通知の一覧: あなた待ちを決着させられなかった:', String(e?.message ?? e)); }
+// 前の版の、同期で届いた変更の受け入れ待ちの行（受け入れ待ちはもう無い）。残っていれば消す
+try { inbox.standing('syncInbox', null); } catch (e) { console.error(`  notifications: ${e.message}`); }
 // 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/specs/host.md「完了通知」）
 const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
 // bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
@@ -9972,7 +10036,7 @@ function makeBotHost() {
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
     getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    routeBotSession,
+    routeBotSession, botSlots,
     botRoutingView: bot => delegationRoutingState(bot),
     refreshBotRouting: () => { if (ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {}); },
     // bot のアカウントを検査する側（checkModelEffort）は、引けないアカウントを投げて断る。会話・心拍の側は、投げずに使えないバックエンドを受ける
@@ -10660,9 +10724,9 @@ async function beginTurn(ctx) {
     scanOptions: SCAN_OPTIONS,
     visualizeInstructions: delegatedChild || !backend.capabilities?.visualize ? null : visualizeInstructions(agentLocale),
     ...(delegatedChild ? { delegatedChild: true } : {}),
-    // Chrome の層が使えないホスト（Windows 以外・Electron なし）や、ブラウザーを受け取れないエージェント（印 browser）では、環境・指示・pleiad_browser のどれも渡さない
+    // Chrome の層が使えないホスト（Windows 以外・Electron なし）や、ブラウザーを受け取れないエージェント（印 browser）、ブラウザーの操作が「使用しない」では、環境・指示・pleiad_browser のどれも渡さない
     // Windows では agent-browser のデーモンを Pleiad が先に起こす（子のシェルのパイプをデーモンが持ったまま残らないように）
-    browserEnv: !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' ? null : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: sessionId || turn.key, unlock: turn.userInitiated,
+    browserEnv: !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' || await browserOff() ? null : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: sessionId || turn.key, unlock: turn.userInitiated,
       daemon: agentBrowserEndpoints && BROWSER_PRESTART ? await locateAgentBrowser() : null, cwd, log: line => console.log(`  ${line}`) }).catch(error => { console.error('agent browser unavailable:', error.message); return null; }),
     browserInstructions: null,
     // pleiad_browser。エージェントのブラウザー（Chrome）を渡すターンだけ（下で入れる）
@@ -11270,7 +11334,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null } = {}) {
         }
         releaseContext();
         // 付け直しでも秘密情報以外の既存の環境を保つ。OpenCode の再送と pleiad_shell が同じ接続情報を使う。
-        const browserEnv = !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' ? null
+        const browserEnv = !backend.capabilities?.browser || chromeConnection?.state().state === 'unsupported' || await browserOff() ? null
           : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId, cwd: ctx.cwd }).catch(() => null);
         const controlRuntime = backend.capabilities?.plyControl ? controlRuntimeFor(turn) : null;
         conversationConnection(turn).shellEnv = { ...(browserEnv ?? {}), ...(controlRuntime?.env ?? {}) };

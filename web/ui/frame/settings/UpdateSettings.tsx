@@ -70,11 +70,10 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     showLast = Boolean(lastChecked) && !state.target;
   }
   const working = busy || ['checking', 'downloading', 'installing'].includes(phase);
-  const preferences = { autoCheck: state?.autoCheck !== false, autoDownload: state?.autoDownload === true, channel: state?.channel === 'beta' ? 'beta' : 'stable' };
-  function toggle(key: keyof typeof preferences) {
-    if (working) return;
-    const value = preferences[key];
-    void source.action('preferences', { ...preferences, [key]: key === 'channel' ? value === 'beta' ? 'stable' : 'beta' : !value });
+  const channel = state?.channel === 'beta' ? 'beta' : 'stable';
+  function pickChannel(next: 'stable' | 'beta') {
+    if (working || next === channel) return;
+    void source.action('preferences', { channel: next });
   }
 
   return <>
@@ -105,12 +104,15 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     </div></div>
     <p className="t-docs"><a className="md-link" href="https://pleiad.dev/docs/" target="_blank" rel="noopener noreferrer">{t('settings.updates.docs')}</a></p>
     <div className="t-prefs" hidden={!state?.enabled}>
-      {([['autoCheck', t('settings.updates.autoCheck')], ['autoDownload', t('settings.updates.autoDownload')], ['channel', t('settings.updates.beta')]] as const)
-        .map(([key, label]) => <div className={working ? 'rm-mrow off' : 'rm-mrow'} key={key}>
-          <span className="rm-lbl">{label}</span>
-          <Button className="cx-sw" role="switch" aria-label={label} aria-disabled={working}
-            aria-checked={key === 'channel' ? preferences.channel === 'beta' : preferences[key]} onClick={() => toggle(key)} />
-        </div>)}
+      <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
+        <span className="rm-lbl">{t('settings.updates.channel')}</span>
+        <div className="seg" role="group" aria-label={t('settings.updates.channel')}>
+          {/* i18n-dynamic: settings.updates.channel */}
+          {(['stable', 'beta'] as const).map(value => <Button key={value} className={channel === value ? 'on' : undefined}
+            data-channel={value} aria-pressed={channel === value} aria-disabled={working}
+            onClick={() => pickChannel(value)}>{t(value === 'beta' ? 'settings.updates.channelBeta' : 'settings.updates.channelStable')}</Button>)}
+        </div>
+      </div>
     </div>
     <div className="t-sec"><h3>{t('settings.updates.releaseNotes')}</h3>
       <UpdateHistory source={source} info={info} state={state} notesRequest={notesRequest} />

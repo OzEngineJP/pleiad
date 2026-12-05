@@ -1,7 +1,6 @@
-// 設定 › Pleiad Plus の「同期」（web/plus-sync.mjs）。実ブラウザーで、偽の Plus（tests/lib/fake-plus.mjs）を相手に
-// 本物の同期のエンジンを回して、状態ごとの中身・スイッチ・やり直しの確かめ・競合の行を見る。
+// 設定 › 一般 › 設定の同期（web/plus-sync.mjs）。実ブラウザーで、偽の Plus（tests/lib/fake-plus.mjs）を相手に
+// 本物の同期のエンジンを回して、状態ごとの中身・スイッチ・容量の上限（リセットの操作は出さない）を見る。
 // 偽の Plus は券の口の無い前の版の api のふり（noTickets）。鍵の受け渡しの承認（v2）の画面は tests/browser/plus-sync-admission.mjs が見る。
-// PLEIAD_OS_OPEN=dry で「フォルダーを開く」は窓を開かずに成功する。
 // 実行: node tests/browser/plus-sync.mjs   （PLUS_SYNC_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +19,15 @@ function chromiumPath() {
   const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
   const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
   return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
+}
+/** 設定の列の項目を押す。たたまれた分類の中なら、先に分類を開く */
+async function openTab(page, tab) {
+  const links = await page.locator(`#${tab}`).evaluate(el => el.closest('[id^="settings-category-"]')?.id ?? '');
+  if (links.endsWith('-links')) {
+    const category = page.locator(`#${links.slice(0, -'-links'.length)}`);
+    if ((await category.getAttribute('aria-expanded')) === 'false') await category.click();
+  }
+  await page.locator(`#${tab}`).click();
 }
 const SHOTS = process.env.PLUS_SYNC_SHOTS || '';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -63,11 +71,6 @@ try {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(plus.state.accounts[UID]));
   });
-  // 競合の写し（30 日以内）。エンジンの回し始めに数えられる
-  const stamp = new Date(Date.now() - 60_000).toISOString().replace(/[-:T]/g, m => (m === 'T' ? '-' : '')).slice(0, 15);
-  const conflictDir = path.join(dataDir, 'plus', 'sync-conflicts', stamp);
-  fs.mkdirSync(conflictDir, { recursive: true });
-  fs.writeFileSync(path.join(conflictDir, 'settings_locale.json'), '{"locale":"en"}');
 
   server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
     env: { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile, PLEIAD_OS_OPEN: 'dry',
@@ -111,11 +114,16 @@ try {
   // 起動の直後（ログインの出来事を起こす前）に、設定の「Pleiad Plus」の項目が出る
   await page.waitForSelector('#plusTab:not([hidden])');
   ok('起動直後: 出来事を起こさなくても Pleiad Plus の項目が出る', true);
-  const openPlus = async () => { await page.locator('#plusTab').click(); await page.waitForSelector('#plusPanel:not([hidden])'); };
+  const openPlus = async () => { await openTab(page, 'plusTab'); await page.waitForSelector('#plusPanel:not([hidden])'); };
+  // 同期は 設定 › 一般 › 設定同期 のページに出る（Plus のアカウントのページには出ない）
+  const openSync = async () => { await openTab(page, 'syncTab'); await page.waitForSelector('#syncPanel:not([hidden])'); };
   await openPlus();
+  ok('Plus のアカウントのページに「同期」のまとまりは出ない', !(await page.locator('#plusPanel #plusSyncSection').count()), '');
 
   // 未ログイン: 「同期」のまとまりは無い
+  await openSync();
   ok('未ログイン: 「同期」のまとまりは出さない', !(await page.locator('#plusSyncSection').count()), '');
+  await openPlus();
 
   // ---- ログイン（free）→「同期」は出さない ----
   plus.state.accounts[UID] = { uid: UID, email: 'user@example.com', provider: 'google.com', status: 'free', plan: null, limits: null, usage: null, sync: null };
@@ -134,9 +142,12 @@ try {
   await ext.goto(loginUrl);
   await page.waitForSelector('#plusPanel :text("無料")', { timeout: 15_000 });
   await ext.close();
-  ok('free: 「同期」のまとまりは出さない', !(await page.locator('#plusSyncSection').count()), '');
+  await openSync();
+  ok('free: 「同期」のまとまりは出さず、Plus にログインすると使えると案内する',
+    !(await page.locator('#plusSyncSection').count()) && (await page.locator('#syncPanel').innerText()).includes('Plus にログインすると使えます'), '');
+  await openPlus();
 
-  // ---- plus + waiting_key（自分宛てが無い）。上限は下げておき、やり直しの後の最初の上げで quota にする ----
+  // ---- plus + waiting_key（自分宛てが無い）。上限は下げておき、準備から始めた最初の上げで quota にする ----
   plus.state.accounts[UID] = PLUS_ACCOUNT;
   seedWaitingKey();
   plus.state.syncLimitBytes = 10;
@@ -152,8 +163,9 @@ try {
       await new Promise(r => setTimeout(r, 50));
     }
   }
+  await openSync();
   await page.waitForSelector('#plusSyncSection', { timeout: 20_000 });
-  ok('plus: 「同期」のまとまりが出る（見出し・スイッチ・同期するもの）', (await syncText(page)).includes('同期') && (await syncText(page)).includes('設定・skill・指示ファイルを同期する'));
+  ok('plus: 「同期」のまとまりが出る（見出し・スイッチ・同期するもの）', (await syncText(page)).includes('同期') && (await syncText(page)).includes('設定と Pleiad の skill を同期する'));
   const waitTx = await waitText('#plusSyncSection', 'ほかの PC の許可を待っています', 60_000);
   ok('前の api の許可待ち: PC の名前を案内し、リセットの操作は出さない',
     waitTx.includes('other-pc で Pleiad を開いてください') && !waitTx.includes('同期をリセット'), waitTx);
@@ -164,23 +176,13 @@ try {
   await page.locator('#plusSyncSection [data-fk="syncToggle"]').click();
   await page.waitForFunction(() => document.querySelector('[data-fk=syncToggle]')?.getAttribute('aria-checked') === 'false');
   await page.locator('#plusSyncSection [data-fk="syncToggle"]').click();
-  // やり直しのあとの最初の同期で、上限を越える PUT が 413 → quota
+  // 準備から始めた最初の同期で、上限を越える PUT が 413 → quota
   const quotaTx = await waitText('#plusSyncSection', '同期の容量の上限に達しました', 60_000);
-  ok('quota: 上限・使用量・送られない・「同期をリセット」', quotaTx.includes('/ 0.0 MB') && quotaTx.includes('新しく変えたものは送られません') && quotaTx.includes('同期をリセット'), quotaTx);
+  ok('quota: 上限・使用量・送られない。「同期をリセット」は出さない', quotaTx.includes('/ 0.0 MB') && quotaTx.includes('新しく変えたものは送られません') && !quotaTx.includes('同期をリセット'), quotaTx);
+  // 準備（K の無い同期を作る）の reset は送ってよい。上限から戻るまでに、もう 1 回は送らない
+  const resets = () => plus.state.syncBodies.filter(b => b.method === 'POST' && b.path === '/v1/sync/reset').length;
+  const resetsAtQuota = resets();
   await shots(page, 'quota');
-
-  await page.locator('#plusSyncSection [data-fk="syncReset"]').click();
-  const confirmTx = await waitText('#plusSyncSection', '同期をリセットしますか？');
-  ok('容量の上限でのリセット: 手元のファイルが残ることを伝える', confirmTx.includes('手元のファイルはどの PC でも消えません'), confirmTx);
-  await shots(page, 'reset-confirm');
-  const resetsBefore = plus.state.syncBodies.filter(b => b.path === '/v1/sync/reset').length;
-  await page.locator('#plusSyncSection [data-fk="syncResetNo"]').click();
-  ok('やめる: リセットしない', plus.state.syncBodies.filter(b => b.path === '/v1/sync/reset').length === resetsBefore);
-  await page.locator('#plusSyncSection [data-fk="syncReset"]').click();
-  plus.state.syncLimitBytes = 7_340_032;
-  await page.locator('#plusSyncSection [data-fk="syncResetYes"]').click();
-  await waitText('#plusSyncSection', '同期済み');
-  ok('容量上限でリセットを確かめた場合は鍵が変わる', plus.state.syncBodies.filter(b => b.path === '/v1/sync/reset').length === resetsBefore + 1);
 
   // 上限を戻して、手元の変更（skill を足す → fs.watch → 5 秒まとめて run）で idle へ
   plus.state.syncLimitBytes = 7_340_032;
@@ -193,12 +195,9 @@ try {
   await touchSkill('skill-a');
   const idleTx = await waitText('#plusSyncSection', '同期済み', 60_000);
   ok('idle: 「同期済み」と「今すぐ同期」を表示し、リセットは出さない', idleTx.includes('今すぐ同期') && !idleTx.includes('同期をリセット'), idleTx);
-  ok('競合の写し 1 件: 行と「フォルダーを開く」と 30 日', idleTx.includes('1 件の古い方を残しました') && idleTx.includes('フォルダーを開く') && idleTx.includes('30 日で消えます'), idleTx);
-  await shots(page, 'idle-conflicts');
-  // 「フォルダーを開く」（PLEIAD_OS_OPEN=dry で成功。失敗の文言が出ないことだけ見る）
-  await page.locator('#plusSyncSection button:has-text("フォルダーを開く")').click();
-  await page.waitForTimeout(500);
-  ok('「フォルダーを開く」: 失敗の文言は出ない', !(await syncText(page)).includes('変えられませんでした'));
+  ok('idle: 競合の写しの行・「フォルダーを開く」は出さない', !idleTx.includes('古い方を残しました') && !idleTx.includes('フォルダーを開く'), idleTx);
+  ok('quota → idle: 上限から戻るのに同期のリセット（POST /v1/sync/reset）を送らない', resets() === resetsAtQuota, `${resetsAtQuota} → ${resets()}`);
+  await shots(page, 'idle');
 
   // ---- スイッチの入り切り（PATCH /v1/account） ----
   const patchCalls = () => plus.state.calls.filter(c => c.method === 'PATCH' && c.path === '/v1/account');
@@ -280,7 +279,7 @@ try {
     { const c = await openWs({ port: server.port, token: server.token });
       try { await c.cmd('plusLogout'); } finally { c.ws.close(); } }
     try {
-      await page2.locator('#plusTab').click();
+      await openTab(page2, 'plusTab');
       await page2.waitForSelector('#plusPanel:not([hidden])', { timeout: 15_000 });
       // ログインし直す（外のブラウザーで開く → 偽の Plus の /login → 戻る）
       await page2.waitForSelector('#plusPanel button:has-text("Sign in")', { timeout: 15_000 });
@@ -298,13 +297,15 @@ try {
         if (!done) await new Promise(r => setTimeout(r, 500));
       }
       if (!done) throw new Error('open-external のページを開けない');
+      await openTab(page2, 'syncTab');
+      await page2.waitForSelector('#syncPanel:not([hidden])', { timeout: 15_000 });
       await page2.waitForSelector('#plusSyncSection', { timeout: 30_000 });
     } catch (e) {
       console.log(`  page2 の失敗（loads=${loads}）: ${pageErrs.join(' | ') || '画面のエラーなし'}`);
       throw e;
     }
     const tx2 = await page2.locator('#plusSyncSection').innerText();
-    ok('en: 見出し Sync とスイッチの文言', tx2.includes('Sync') && tx2.includes('Sync settings, skills and instructions'), tx2.slice(0, 200));
+    ok('en: 見出し Sync とスイッチの文言', tx2.includes('Sync') && tx2.includes('Sync settings and Pleiad skills'), tx2.slice(0, 200));
     await shots(page2, 'en');
     await ctx2.close();
   }

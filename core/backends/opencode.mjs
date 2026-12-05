@@ -25,6 +25,7 @@ import crypto from 'node:crypto';
 import { backupV1Database, verifyV1Conversation, v2MigrationComplete, opencodeDatabase } from './opencode-migration.mjs';
 import { loadInternalCredentials, opencodeInternalUsage, prepareOpencodeInternalHome, removeHome as removeInternalHome, sweepInternal } from './opencode-internal.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
+import { limitError, markLimit, limitOf } from './limit-error.mjs';
 
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const LOGIN_POLL_MS = 3_000;
@@ -1175,13 +1176,16 @@ export const backend = {
       await finished;
 
       if (aborted || signal?.aborted || mapper.error?.aborted) return done({ aborted: true });
-      if (limitStop) throw new Error(mapper.limit?.message || 'OpenCode usage limit reached');
+      // 上限の見分けはふだんのターンのもの（mapper.limit・mapper.error.limited・429）をそのまま使い、共通の印（backendLimit）を付ける
+      if (limitStop) throw limitError(mapper.limit?.message || 'OpenCode usage limit reached', { resetsAt: mapper.limit?.resetsAt });
       if (gone) throw gone;
+      if (mapper.error?.limited) throw limitError(mapper.error.message || 'OpenCode usage limit reached', { resetsAt: mapper.error.resetsAt });
       if (mapper.error) throw new Error(mapper.error.message || 'OpenCode internal turn failed');
       return done();
     } catch (error) {
       if (aborted || signal?.aborted) return done({ aborted: true });
       const failure = error instanceof Error ? error : new Error(String(error));
+      if (failure.status === 429 && !limitOf(failure)) markLimit(failure);
       failure.usage ??= currentUsage();
       failure.nativeId ??= sessionId;
       throw failure;

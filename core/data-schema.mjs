@@ -36,6 +36,27 @@ export function priorUseOf(directory) {
   });
 }
 
+/** 新しく入れた置き場の印（最初の起動が、データの形を作る前に書く）。置き場からの相対パス */
+export const FRESH_MARK = 'fresh-install.json';
+
+/**
+ * 今までの利用者か（同期。最初の起動の最初に、ensureDataSchema より前に呼ぶ）。
+ * 前の版の跡（priorUseOf）だけで決めると、新しく入れた人の最初の起動が途中で落ちたとき、この版が作った DB・形式番号・設定を、
+ * 次の起動が前の版の跡と取り違える。そこで、跡が無い置き場では、データの形を作る前に印（FRESH_MARK）を書き、印のある置き場は、
+ * ほかのファイルがいくつ増えても新しい人のままにする。印を書けなくても起動は止めない（この起動だけ新しい人として扱う）
+ */
+export function usedBeforeOf(directory) {
+  const mark = path.join(directory, FRESH_MARK);
+  try { fs.statSync(mark); return false; }
+  catch (e) { if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') return true; }
+  if (priorUseOf(directory)) return true;
+  try {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(mark, JSON.stringify({ createdAt: new Date().toISOString() }), { flag: 'wx' });
+  } catch { /* 書けなくても、この起動は新しい人として進む */ }
+  return false;
+}
+
 /**
  * 現行形式の置き場の確認。DB が無い・形式番号（user_version）が違う・必要な表が無いなら、空の DB を作らずに止める
  * （作って起動すると、記録が消えたことに気付かずに新しい記録を書き始める）。
