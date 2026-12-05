@@ -1,16 +1,18 @@
 // タグのリリースが、同じ commit の main の CI（test.yml の push の run）の成功をそのまま使えるかを決める。
 //
-//   node scripts/release-ci-gate.mjs --tag v0.7.4 --repo OzEngineJP/pleiad [--wait-minutes 40] [--interval-seconds 30] [--missing-grace-minutes 5] [--request-timeout-seconds 20]
+//   node scripts/release-ci-gate.mjs --tag v0.7.4 [--sha <40 桁>] --repo OzEngineJP/pleiad [--wait-minutes 40] [--interval-seconds 30] [--missing-grace-minutes 5] [--request-timeout-seconds 20]
+//   --sha: evaluation-release の source のジョブが解いた commit。タグがもう別の commit を指していたら、判定を出さずに止める（終了コード 2）
 //
 // 結果（GITHUB_OUTPUT の decision）:
 //   reuse    … 同じ commit の test.yml（push・main）の最新の attempt で、必須のジョブがすべて success。release の npm test を省ける
-//   fallback … 使える成功が無い（run が無い・cancelled・skipped・一部だけ・期限までに終わらない・API の失敗）。release の中で npm test を全部回す
+//   fallback … 使える成功が無い（run が無い・cancelled・skipped・一部だけ・期限までに終わらない・API の失敗）か、α のタグ（alpha-source。待たない）。release の中で npm test を全部回す
 //   失敗の終了コード … 同じ commit の CI が赤い（failure・timed_out・action_required・startup_failure）。公開しない
 // 読むのは GitHub の API だけ（GET）。トークンは GITHUB_TOKEN（actions: read）。値はログに出さない。理由と規則は docs/release-ci-reuse.md
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import releaseChannel from '../desktop/release-channel.cjs';
 
 export const WORKFLOW_PATH = '.github/workflows/test.yml';
 export const BRANCH = 'main';
@@ -159,10 +161,16 @@ export async function waitForCi({ read, confirm, deadlineMs, intervalMs, missing
 
 /** タグが指す commit（注釈つきのタグは剥がした先の commit）。 */
 export function resolveTagCommit(tag, cwd = process.cwd()) {
-  if (!/^v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(tag)) throw new Error('Expected release tag (vX.Y.Z or vX.Y.Z-beta.N)');
+  if (!releaseChannel.versionOfTag(tag)) throw new Error('Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)');
   const sha = execFileSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], { cwd, encoding: 'utf8' }).trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Tag does not resolve to a commit');
   return sha;
+}
+
+/** α のタグなら、main の CI を読まずに fallback（全部のテストを回す）。ほかは null（main の CI を読む） */
+export function alphaGate(tag) {
+  if (releaseChannel.releaseKind(releaseChannel.versionOfTag(tag)) !== 'alpha') return null;
+  return { verdict: 'fallback', reason: 'alpha-source', notes: ['Alpha releases come from an integ/* branch, which has no main CI run; the release runs the full test'] };
 }
 
 /**
@@ -193,7 +201,8 @@ export function githubRequest({ token, apiUrl = 'https://api.github.com', fetchI
 }
 
 // 受け付ける引数。知らない名前・2 回目・値の無いものは拒む（綴りを間違えた設定を黙って既定値で走らせない）
-const FLAGS = new Set(['tag', 'repo', 'wait-minutes', 'interval-seconds', 'missing-grace-minutes', 'request-timeout-seconds']);
+// --sha は source のジョブが解いた commit。タグがそこから動いていたら照合しない
+const FLAGS = new Set(['tag', 'sha', 'repo', 'wait-minutes', 'interval-seconds', 'missing-grace-minutes', 'request-timeout-seconds']);
 
 export function parseArgs(argv) {
   const out = {};
@@ -249,8 +258,10 @@ async function main() {
   const token = process.env.GITHUB_TOKEN;
   if (!token) throw new Error('GITHUB_TOKEN is required (actions: read)');
   const sha = resolveTagCommit(opt.tag ?? '');
+  if (opt.sha !== undefined && (!/^[0-9a-f]{40}$/.test(opt.sha) || opt.sha !== sha)) throw new Error('Release tag no longer points at the commit resolved by the source job');
   const request = githubRequest({ token, apiUrl: process.env.GITHUB_API_URL || undefined, timeoutMs });
-  const result = await waitForCi({
+  // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。待たずに release の中で全部のテストを回す（docs/desktop-releases.md「α 版」）
+  const result = alphaGate(opt.tag) ?? await waitForCi({
     read: () => readState({ request, repo, sha }),
     confirm: run => request(`/repos/${repo}/actions/runs/${run.id}`),
     deadlineMs, intervalMs, missingGraceMs,

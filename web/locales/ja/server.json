@@ -1418,7 +1418,24 @@
     "invalid": "Pleiad の指示の変更を読み取れません",
     "notFound": "その指示はありません",
     "builtinDelete": "既定の指示は削除できません。スイッチで切ってください",
-    "tooMany": "指示は {{count}} 件までです"
+    "tooMany": "指示は {{count}} 件までです",
+    "accountItem": "アカウントの層の指示はこの PC では消せません。スイッチで切るか、アカウントの層で消してください"
+  },
+  "plySkills": {
+    "invalid": "Pleiad の Skill の変更を読み取れません",
+    "notFound": "その Skill はありません",
+    "name": "Skill の名前は、英小文字・数字・ハイフンだけで 64 字までです",
+    "reserved": "その名前は使えません",
+    "description": "説明は 1 字以上 {{max}} 字までです",
+    "body": "本文は 1 字以上 {{max}} 字までです",
+    "scope": "その層には置けません（アカウントの層の Skill の状態は、アカウントの層とこの PC の層だけに書けます）",
+    "places": "渡す場所は all か、絶対パスのフォルダーの一覧です",
+    "exists": "同じ名前の Skill が{{layer}}にあります",
+    "layerName": { "account": "アカウントの層", "host": "この PC の層" },
+    "tooMany": "Skill は 1 つの層に {{count}} 件までです",
+    "link": "その Skill の置き場はリンク（ジャンクション・シンボリックリンク）なので、書き込みません",
+    "tooBig": "SKILL.md が大きすぎます（{{max}} バイトまで）",
+    "stateVersion": "状態のファイルが新しい版のため、上書きしません。Pleiad を更新してください"
   },
   "compaction": {
     "notStarted": "送信した後に圧縮できます",
@@ -1555,6 +1572,9 @@
     "hooksAgentsReset": "Hook × エージェントの選択を消し、以前の Hooks の担当（任せる・そろえる）の動きに戻します。",
     "contextSettings": "{{place}}のコンテキストの設定を変えます。全部の会話に渡る指示・Skills・外部 MCP が変わります。",
     "plyInstructions": "Pleiad の指示を変えます。会話ごとにエージェントへ足す指示が変わります。",
+    "pleiadSkill": "Pleiad の Skill「{{name}}」を作る・変える・入れます。全部のエージェントに渡る手順が変わります。",
+    "pleiadSkillDelete": "Pleiad の Skill「{{name}}」を消します。元に戻せません。",
+    "withAccountReach": "{{note}}アカウントの範囲なので、Plus の同期でほかの PC のエージェントにも届きます。",
     "sessionMcp": "この会話の外部 MCP「{{name}}」を変えます。",
     "mcpAgent": "外部 MCP「{{name}}」を、{{agent}} で使うかどうかを変えます。",
     "mcpRow": "外部 MCP「{{name}}」を使うかどうかを、エージェントをまとめて変えます。",

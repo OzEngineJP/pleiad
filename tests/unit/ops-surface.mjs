@@ -265,6 +265,7 @@ export default async function (t) {
       agents: { matrix: async () => ({ agents: [], adopted: false, revision: 'r', rows: [{ key: 'hk-0000000000000000', command: 'x', ...secret }] }) },
     },
     context: { view: async () => ({ defaults: { kinds: { instruction: { value: {} }, skill: { value: {} }, mcp: { value: { owner: 'native' } } }, ...secret }, places: [] }), plyInstructions: () => ({ items: [{ id: 'x', ...secret }] }),
+      pleiadSkills: async () => ({ skills: [{ name: 's', description: 'd', body: 'b', on: true, places: 'all', ...secret }] }),
       // 中身を読む操作
       session: async () => ({ report: { entries: [{ kind: 'mcp', name: 'm', command: 'x', ...secret }] }, owners: {}, pinned: false, changed: null, ...secret }),
       diff: async () => ({ files: [{ path: 'p', before: 'a', after: 'b', ...secret }] }),
