@@ -93,6 +93,26 @@ export default async function (t) {
   t.ok('bot の直近のやりとりは投稿で区切る', botBuilt.stats.posts === 2 && botBuilt.stats.answers === 2 && botBuilt.stats.turns === 2);
   t.ok('bot でも包み全体の上限を守る', botBuilt.context.length <= REBUILD_LIMITS.packageChars);
 
+  // 各ターンの包みに付く前の投稿の写し（history）で同じ投稿が重ならない。黙る印だけの返事は数えない
+  const ev = (postId, body, extra = {}) => ({ role: 'system', kind: 'channelEvent', body, from: 'あなた', postId, ...extra });
+  const dupRows = [
+    ev('p1', '重なる投稿'), assistant('一つ目の返事'),
+    ev('p1', '重なる投稿', { history: true }), ev('p2', '二つ目の投稿'), assistant('[[no-reply]]'),
+    ev('p1', '重なる投稿', { history: true }), ev('p2', '二つ目の投稿', { history: true }), ev(null, '印なしの投稿'), assistant('  [[no-reply]]  '),
+    ev(null, '印なしの投稿', { history: true }), ev('p3', '三つ目の投稿'), assistant('最後の返事'),
+  ];
+  const dupBuilt = build({ messages: dupRows, bot: true });
+  const postsPart = dupBuilt.context.split('\n\n## これまでの返事')[0].split('## スレッドの投稿')[1] ?? '';
+  const count = (s, sub) => s.split(sub).length - 1;
+  t.ok('同じ投稿の写し（ID が同じ）は 1 回だけ並ぶ', count(postsPart, '重なる投稿') === 1 && count(postsPart, '二つ目の投稿') === 1, postsPart);
+  t.ok('ID が取れない行は送り手と本文で見分けて 1 回だけ並ぶ', count(postsPart, '印なしの投稿') === 1 && postsPart.includes('三つ目の投稿'), postsPart);
+  t.ok('投稿の件数は重複を除いた数（4 件）', dupBuilt.stats.posts === 4 && postsPart.includes('4 件'), postsPart);
+  const answersPart = dupBuilt.context.split('## これまでの返事')[1]?.split('\n\n## ')[0] ?? '';
+  t.ok('黙る印だけの返事は「これまでの返事」に入らない', dupBuilt.stats.answers === 2 && !answersPart.includes('no-reply')
+    && answersPart.includes('一つ目の返事') && answersPart.includes('最後の返事'), answersPart);
+  t.ok('送り手が違えば ID の無い同じ本文も別の投稿', build({ messages: [ev(null, '同文'), ev(null, '同文', { from: '別の人' })], bot: true }).stats.posts === 2);
+  t.ok('直近のやりとりは重複を除かず投稿で区切る（既存のまま）', dupBuilt.stats.turns >= 1);
+
   // --- 区切りの条件: 放置（全会話）・最小サイズ超え（bot だけ）・失敗の後は圧縮に落とす ---
   const now = 1_000_000_000_000;
   const MIN = 150_000;

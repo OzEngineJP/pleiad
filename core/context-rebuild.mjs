@@ -8,6 +8,7 @@
 // 渡す messages は、呼び出し側が classifySystemMessages で画面と同じ分類にしてから渡す（`!`・コマンド・要約・包みの行は発言に混ざらない）。
 import crypto from 'node:crypto';
 import { agentT } from './i18n.mjs';
+import { stripSilentMark } from './bots/silence.mjs';
 
 export const REBUILD_LIMITS = Object.freeze({
   // 枠の値は temporary/reports/context-rebuild-probe.md の試しで決めた（混在の文で 1 字あたり約 0.70 トークン。
@@ -236,9 +237,17 @@ export function buildRebuildPackage({ messages, presents = [], taskNotices = [],
     || (bot && m.kind === 'channelEvent' && typeof m.body === 'string'));
   const noticeHashes = new Set(taskNotices ?? []);
   const own = rows.filter(m => isOwn(m, noticeHashes));
-  const posts = bot ? rows.filter(m => m.kind === 'channelEvent')
-    .map(m => ({ text: m.body, label: m.from ? `[${m.from}]` : '' })) : [];
-  const answers = bot ? rows.filter(m => m.role === 'assistant' && typeof m.text === 'string' && m.text.trim())
+  // 各ターンの包みには前の投稿の写し（history）が付くので、同じ投稿は 1 回だけ（投稿の ID。取れない行は送り手と本文）
+  const seenPosts = new Set();
+  const posts = bot ? rows.filter(m => {
+    if (m.kind !== 'channelEvent') return false;
+    const key = m.postId ? `id:${m.postId}` : `body:${m.from ?? ''}\u0000${m.body}`;
+    if (seenPosts.has(key)) return false;
+    seenPosts.add(key);
+    return true;
+  }).map(m => ({ text: m.body, label: m.from ? `[${m.from}]` : '' })) : [];
+  // 黙る印だけの返事（[[no-reply]]）は返事に数えない
+  const answers = bot ? rows.filter(m => m.role === 'assistant' && typeof m.text === 'string' && stripSilentMark(m.text))
     .map(m => ({ text: m.text })) : [];
   const scan = indexScan(rows, presents, noticeHashes);
   const sections = [
