@@ -17,6 +17,7 @@ import { HOST as HOST_SCOPE, folderChoice, importTop, viewAt } from './settings-
 // 承認の保留・猶予・中断（設計メモ §8.5）だけはここに残す。エージェントに散らすと
 // 「host が居ないあいだ deny し続ける」壊れ方がエージェントの数だけ再発する。
 import { createAgentTasks, delegateReply, finalReply, workspaceLine } from './agent-tasks.mjs';
+import { agentTaskReply } from './agent-task-replies.mjs';
 import { historyGaveUp, readWithRetry, transientStorageError } from './history-retry.mjs';
 import { createCompletionNotices, hasPendingChild, canSteerNotice } from './completion-notices.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
@@ -1474,13 +1475,13 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     if (args.account !== undefined) throw new Error(agentT(lng, 'delegation.remote.accountUnsupported'));
     // 互換の接続先もこの PC に登録したもの（ホストの接続先は別）
     if (args.endpoint !== undefined) throw new Error(agentT(lng, 'delegation.remote.endpointUnsupported'));
-    return callRemoteDelegate(owner, turn, args, lng);
+    return agentTaskReply(name, await callRemoteDelegate(owner, turn, args, lng));
   }
   if (name.startsWith('pleiad_task_') && name !== 'pleiad_task_list' && agentTasks.get(String(args.taskId ?? ''))?.host) {
-    return remoteDelegation.taskCall({ owner, turn, name, args, signal: turn.ac.signal, lng });
+    return agentTaskReply(name, await remoteDelegation.taskCall({ owner, turn, name, args, signal: turn.ac.signal, lng }));
   }
   // 一覧のホストのタスクの行は、pleiad_task_status と同じ形（host は名前）にする
-  if (name === 'pleiad_task_list') return remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng));
+  if (name === 'pleiad_task_list') return agentTaskReply(name, remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng)));
   // 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
   if (name === 'pleiad_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'));
@@ -1513,11 +1514,11 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     const verdict = await worktreeHost.decideIsolation({ cwd: childCwd, isolate: args.isolate });
     args = { ...args, isolate: verdict.isolate };
   }
-  if (settings) return applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal });
+  if (settings) return agentTaskReply(name, await applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal }));
   const result = await agentTasks.call(owner, name, decided?.mode ? { ...args, mode: decided.mode } : args, turn.ac.signal, lng);
   // 子が使い始めるので、振り分けに使う使用量を取り直しておく（待たない）
   if (name === 'pleiad_delegate' && routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
-  return name === 'pleiad_delegate' ? delegateReply(result) : result;
+  return agentTaskReply(name, name === 'pleiad_delegate' ? delegateReply(result) : result);
 }
 
 /**
@@ -9065,7 +9066,7 @@ function completionNotice(lng, tasks) {
   if (!tasks.length) return stops.join('\n');
   const limit = tasks.length > 1 ? Math.max(2000, Math.floor(16000 / tasks.length)) : 16000;
   const parts = [...tasks].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0)).map(task => ({
-    taskId: task.taskId, backend: task.backend, status: task.status, task: task.task,
+    taskId: task.taskId, backend: task.backend, status: task.status, task: task.title || task.taskId,
     // 「結果」「エラー」の段落は、子が止まっていて最後の回がその結果を書いたときだけ
     ...noticeResultParts(lng, task, limit),
     // 人が委譲先を変えてやり直したタスクは、依頼元のエージェントが作ったものではないので一行添える
