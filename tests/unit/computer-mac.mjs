@@ -142,6 +142,14 @@ export default async function(t) {
     assert.equal(ownApp.self, true); assert.equal(isForbiddenApp(ownApp), false);
     const ownHelper = apps.toAppInfo({ bundleId: 'jp.ply.desktop.helper', executable: '/helper' });
     assert.equal(ownHelper.self, true); assert.equal(isForbiddenApp(ownHelper), false);
+    // #134 PR-4m: 新しい id（dev.pleiad.desktop）も、旧い id と並んで「自分」。入れ替えの前後どちらの版でも自分の窓を操作しない
+    const newApp = apps.toAppInfo({ bundleId: 'dev.pleiad.desktop', executable: '/Applications/Pleiad.app/Contents/MacOS/Pleiad' });
+    assert.equal(newApp.self, true); assert.equal(isForbiddenApp(newApp), false);
+    const newHelper = apps.toAppInfo({ bundleId: 'dev.pleiad.desktop.helper', executable: '/helper' });
+    assert.equal(newHelper.self, true);
+    assert.equal(apps.toAppInfo({ bundleId: 'dev.pleiad.desktopx', executable: '/other' }).self, false);
+    assert.equal(apps.toAppInfo({ bundleId: 'dev.pleiad.other', executable: '/other' }).self, false);
+    assert.deepEqual([...require('../../desktop/computer/mac-apps.cjs').SELF_BUNDLE_IDS].sort(), ['dev.pleiad.desktop', 'jp.ply.desktop'].sort()); // legacy-name-ok
     for (const bundle of ['com.apple.Terminal', 'com.apple.keychainaccess', 'com.apple.shortcuts', 'com.openai.chat']) assert.equal(isForbiddenApp({ id: `bundle:${bundle}` }), true);
     assert.equal(isHighRiskApp({ id: 'bundle:com.apple.finder' }), true);
     t.ok('bundle の識別・Pleiad 自身・禁止と高リスクのアプリ', true);

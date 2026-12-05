@@ -85,7 +85,6 @@ try {
   }), '設定を開く');
   await page.evaluate(() => document.getElementById('delegationTab')?.click());
   await page.waitForSelector('#delegationPanel .rt-advanced', { state: 'attached' });
-  await page.locator('#delegationPanel .rt-advanced > summary').click();
   const row = c => page.locator(`#delegationPanel .rt-cand-row[data-candidate="${c}"]`);
   await row(candA).waitFor();
   // ---- 1. 候補の行 ----

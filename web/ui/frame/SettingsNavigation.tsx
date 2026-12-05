@@ -1,63 +1,103 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
-import { SearchIcon, SettingsIcon } from './icons';
-import { settingsGroups, settingsPages } from '../../frame-settings.mjs';
-import type { AppRoute, FrameState, SettingsEntry, Translate } from './types';
+import { ChevronIcon, SearchIcon, SettingsCategoryIcon } from './icons';
+import { settingsGroups } from '../../frame-settings.mjs';
+import { categoryOf, entryHidden, isRegistered, registeredCategory, rowHidden } from './settings-categories';
+import type { AppRoute, FrameState, SettingsCategory, Translate } from './types';
 
 interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
   translate: Translate;
   onNavigate: (route: AppRoute) => void;
+  /** 本文で今読んでいる項目（下へ送ると変わる）。2 段目の行に印を付ける。無ければ開いている項目 */
+  current?: string;
+  /** 2 段目の行を押したとき（本文の中のその項目へ移る）。無ければ onNavigate でその項目を開く */
+  onJump?: (id: string) => void;
+  /** 幅が狭い（左の列が引き出し）。分類を押しても引き出しを閉じず、項目を選ばせる */
+  narrow?: boolean;
+  onListChange?: (open: boolean) => void;
 }
 
-export function SettingsNavigation({ route, settings, plus, translate: t, onNavigate }: Props) {
+interface Link { id: string; button: string; panel: string; label: string; keywords: string[]; hidden: boolean; warning?: string; sub?: string }
+
+/**
+ * 設定の左の列。1 段目は分類、2 段目はその分類の項目。開いている分類だけ 2 段目を広げる（開いている分類を押すとたたむ）。
+ * 検索すると、名前が合う項目のある分類をすべて広げ、合わない項目と分類を隠す。
+ */
+export function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, current, onJump, narrow, onListChange }: Props) {
   const [query, setQuery] = useState('');
-  const matches = (...labels: string[]) => labels.some(label => label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  // 左のまとまりは「Pleiad Plus」「運営者」「アプリ」の 3 つ。Plus 側が古いまとまり名（profile・account・organization）で
-  // 登録した項目は、Plus のまとまりに並べる。運営者のまとまりは、見せる項目が無いときは見出しごと出さない。
-  const groupOf = (group: string) => group === 'application' ? 'application' : group === 'operator' ? 'operator' : 'plus';
-  // Plus の設定の契約（ブラウザー版。web/plus-settings-contract.mjs）が項目を返しているときは、固定の「Pleiad Plus」の行の代わりにその項目を並べる
-  const contract = settings.some(entry => entry.contract && entry.loadBody);
-  const entryHidden = (entry: SettingsEntry) => entry.visible === false || Boolean((entry.requiresPlus || entry.group === 'operator') && !plus.connected);
-  const entriesOf = (group: string) => settings.filter(entry => groupOf(entry.group) === group && !settingsPages.some(([id]) => id === entry.id));
-  return <nav className="settings-menu" id="settingsNav" aria-label={t('app.settings')}>
+  const [collapsedFor, setCollapsedFor] = useState<SettingsCategory>();
+  const nav = useRef<HTMLElement>(null);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const term = query.trim().toLocaleLowerCase();
+  const matches = (labels: readonly string[]) => labels.some(label => label.toLocaleLowerCase().includes(term));
+  const open = route.area === 'settings' ? route.path[0] : undefined;
+  const active = categoryOf(open, settings);
+  // 設定を開いたとき、焦点は開いた項目の行へ（開く前はその行がたたまれていて、web/onboarding.mjs の open が焦点を置けない）
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    const was = opened.current;
+    opened.current = Boolean(open);
+    if (!open || was || narrow || nav.current?.contains(document.activeElement)) return;
+    buttons.current.get(open)?.focus();
+  }, [open, narrow]);
+  const jump = (id: string) => onJump ? onJump(id) : onNavigate({ area: 'settings', path: [id] });
+  const categories = settingsGroups.map(([category, heading, rows]) => {
+    const links: Link[] = rows.map(([id, button, panel, key]) => {
+      const extension = settings.find(entry => entry.id === id);
+      const label = extension?.label ?? t(key);
+      // 「請求」「ストレージ」「組織」は Pleiad Plus のページの中にあるので、その名前でも見つかるようにする
+      // （契約があるときは、固定の行ごと隠れ、Plus が返した項目が自分の名前で並ぶ）
+      const keywords = id === 'plus'
+        ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
+      return { id, button, panel, label, keywords, hidden: rowHidden(id, settings, plus),
+        warning: extension?.warning === true ? extension.warningLabel ?? label : undefined };
+    });
+    for (const entry of settings) if (isRegistered(entry) && registeredCategory(entry) === category) {
+      links.push({ id: entry.id, button: `frame-setting-${entry.id}`, panel: 'frameSettingBody', label: entry.label, sub: entry.sub,
+        keywords: [entry.label, ...(entry.sub ? [entry.sub] : [])], hidden: entryHidden(entry, plus) });
+    }
+    const shown = links.filter(link => !link.hidden);
+    const found = shown.filter(link => matches(link.keywords));
+    return { category, label: t(heading), links, first: shown[0]?.id, empty: !shown.length, found: found.length > 0 };
+  });
+  return <nav className="settings-menu" id="settingsNav" ref={nav} aria-label={t('app.settings')}>
     <label className="settings-search"><SearchIcon />
       <Input type="search" id="settingsSearch" value={query} onChange={event => setQuery(event.target.value)}
         aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />
     </label>
-    {settingsGroups.map(([group, heading, rows]) => group === 'operator' && entriesOf(group).every(entryHidden) ? null
-      : <section className="settings-group" key={group}>
-      {(group !== 'plus' || (contract && entriesOf(group).some(entry => !entryHidden(entry)))) && <h3>{t(heading)}</h3>}
-      {rows.map(([id, button, panel, key]) => {
-        const extension = settings.find(entry => entry.id === id);
-        const label = extension?.label ?? t(key);
-        // ブラウザー版（Plus が配る画面）には Pleiad Plus の登録が無い。ログインしていれば、枠が組み立てるページを出す。
-        // 一般・ブラウザーは、この PC だけの設定なので、登録が無ければ出さない。
-        const hidden = (id === 'plus' && contract) || (extension
-          ? Boolean(extension.loadBody && id === 'plus' && !plus.available) || extension.visible === false
-            || Boolean(extension.requiresPlus && !plus.connected)
-          : id === 'plus' ? !plus.connected : ['general', 'browser'].includes(id));
-        // 「請求」「ストレージ」「組織」は Pleiad Plus のページの中にあるので、その名前でも見つかるようにする
-        // （契約があるときは、固定の行ごと隠れ、Plus が返した項目が自分の名前で並ぶ）
-        const keywords = id === 'plus'
-          ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
-        const warning = extension?.warning === true;
-        return <Button key={id} id={button} aria-controls={panel}
-          aria-pressed={route.path[0] === id && route.area === 'settings'}
-          aria-label={warning ? extension?.warningLabel : undefined}
-          hidden={hidden} className={matches(...keywords) ? undefined : 'setting-mismatch'}
-          onClick={() => onNavigate({ area: 'settings', path: [id] })}>
-          <SettingsIcon name={id} />{label}{warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
-        </Button>;
-      })}
-      {entriesOf(group).map(entry =>
-        <Button key={entry.id} id={`frame-setting-${entry.id}`} aria-controls="frameSettingBody"
-          aria-pressed={route.path[0] === entry.id && route.area === 'settings'}
-          hidden={entryHidden(entry) || !matches(entry.label, ...(entry.sub ? [entry.sub] : []))}
-          onClick={() => onNavigate({ area: 'settings', path: [entry.id] })}>
-          <SettingsIcon name={entry.id} />
-          {entry.sub ? <span className="settings-entry-text">{entry.label}<small>{entry.sub}</small></span> : entry.label}
-        </Button>)}
-    </section>)}
+    {categories.map(({ category, label, links, first, empty, found }) => {
+      const expanded = term ? found : category === active && collapsedFor !== category;
+      const linksId = `settings-category-${category}-links`;
+      return <div className="settings-category" key={category} hidden={empty || (Boolean(term) && !found)}>
+        {/* 開いている分類の印は aria-current。aria-pressed にすると、設定を開いたときの焦点（web/onboarding.mjs）が分類へ行く */}
+        <Button id={`settings-category-${category}`} className="settings-category-button"
+          aria-current={category === active ? 'true' : undefined} aria-expanded={expanded} aria-controls={linksId}
+          onClick={() => {
+            if (category === active) { setCollapsedFor(collapsedFor === category ? undefined : category); return; }
+            if (!first) return;
+            setCollapsedFor(undefined);
+            onNavigate({ area: 'settings', path: [first] });
+            // 引き出しでは、分類を選んだら閉じずに中の項目を選ばせる
+            if (narrow) onListChange?.(true);
+          }}>
+          <SettingsCategoryIcon name={category} /><span className="settings-category-name">{label}</span>
+          <ChevronIcon className="settings-category-arrow" />
+        </Button>
+        <div className={expanded ? 'settings-links' : 'settings-links shut'} id={linksId} inert={!expanded}>
+          <div>
+            {links.map(link => <Button key={link.id} id={link.button} aria-controls={link.panel} className={matches(link.keywords)
+              ? 'settings-link' : 'settings-link setting-mismatch'}
+              aria-pressed={open === link.id} aria-current={(current ?? open) === link.id ? 'location' : undefined}
+              aria-label={link.warning} hidden={link.hidden}
+              ref={node => { if (node) buttons.current.set(link.id, node); else buttons.current.delete(link.id); }}
+              onClick={() => jump(link.id)}>
+              {link.sub ? <span className="settings-entry-text">{link.label}<small>{link.sub}</small></span> : link.label}
+              {link.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
+            </Button>)}
+          </div>
+        </div>
+      </div>;
+    })}
   </nav>;
 }

@@ -221,12 +221,13 @@ try {
     await page.locator('#settingsSearch').fill('外観');
     assert.equal(await page.locator('#setupTab').isVisible(), false);
     assert.equal(await page.locator('#appearanceTab').isVisible(), true);
-    await page.locator('#settingsSearch').fill('');
+    // 検索で絞った間は、当たった項目の分類が開いている。分類を開き直さずに、そのまま項目を押す
     await page.locator('#appearanceTab').click();
     await page.waitForURL(/#pleiad\/settings\/appearance$/);
     await page.getByRole('heading', { name: '外観', exact: true }).waitFor();
     await page.goBack();
     await page.locator('#setupPanel').waitFor();
+    await page.locator('#settingsSearch').fill('');
     await page.keyboard.press('Escape');
     assert.equal(await selected(page), 'pages');
     // アカウントの入口は、列のいちばん下（設定の歯車の下）の丸が 1 つだけ。人型のアイコンの画面も、リストの下の行も無い。
@@ -271,7 +272,9 @@ try {
       }));
       assert.equal(Math.round(side.height), 1300, `${label}: sidebar height ${side.height}`);
       assert.equal(Math.round(rail.height), 1300, `${label}: rail height ${rail.height}`);
-      assert.equal(Math.round(main.height), 1300, `${label}: main height ${main.height}`);
+      // ブラウザー版の共通の枠 B は、本文の面の上を 8px あける。面の下は画面の下まで届く
+      assert.ok(main.y >= 0 && main.y <= 8, `${label}: main top ${main.y}`);
+      assert.equal(Math.round(main.y + main.height), 1300, `${label}: main bottom ${main.y + main.height}`);
       assert.ok(composer.y + composer.height >= 1260, `${label}: composer bottom ${composer.y + composer.height}`);
       assert.equal(holder.height, 0, `${label}: brand-mark holder height ${holder.height}`);
       assert.equal(holder.position, 'absolute', `${label}: brand-mark holder position ${holder.position}`);
@@ -351,6 +354,9 @@ try {
     await drawer(page, false);
     await page.locator('#setupPanel').waitFor();
     await openDrawer(page, 'settingsOpener');
+    await drawer(page, true);
+    // 引き出しでは、分類（一般）を押しても閉じず、中の項目を選ばせる
+    await page.locator('#settings-category-general').click();
     await drawer(page, true);
     await page.locator('#appearanceTab').click();
     await drawer(page, false);

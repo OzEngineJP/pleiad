@@ -12,8 +12,11 @@ import type { createUpdateSettings } from '../data/update-settings.mjs';
 import type { createAutoCompactionSettings } from '../data/auto-compaction-settings.mjs';
 import type { MemorySettingsSource } from './settings/MemorySettings';
 import type { DelegationSettingsSource } from './settings/DelegationSettings';
+import type { SettingsScopeSource } from './settings-scope';
 
 export interface DesktopSettingsSources {
+  /** 範囲つきの設定の読み書き。あれば、範囲を持つ項目の見出しが範囲を切り替える帯になる */
+  scope?: SettingsScopeSource;
   input?: ReturnType<typeof createInputSettings>;
   notifications?: ReturnType<typeof createNotificationSettings>;
   usage?: UsageSettingsOptions;

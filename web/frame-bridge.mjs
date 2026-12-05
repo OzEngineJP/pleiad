@@ -84,15 +84,13 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   function paintOutlets() {
-    const { route, areas, settings, nativeLists } = frame();
+    const { route, areas, nativeLists } = frame();
     const extension = areas.find(area => area.id === route.area);
     const settingsOpen = settingsArea(route.area);
     const custom = !settingsOpen && (!nativeArea(route.area) || Boolean(extension?.Body));
     body.classList.toggle('app-area-open', custom);
     body.classList.toggle('frame-custom-area', custom && !nativeArea(route.area));
     body.classList.toggle('frame-list-replaced', Boolean(extension?.List || nativeLists?.[route.area]));
-    const setting = settings.find(entry => entry.id === route.path[0]);
-    body.classList.toggle('frame-settings-replaced', settingsOpen && Boolean(setting?.Body || setting?.loadBody));
     for (const node of covered) {
       const isChannels = node.id === 'channelsView';
       node.inert = custom || settingsOpen || (nativeTab() === 'channels') !== isChannels;
@@ -326,8 +324,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const frameApi = {
     settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
     async openPlusBrowserSettings(section, kind, tenantId) {
-      // 契約があり、その項目が開けるときは、別の画面へ移らず枠の中で開く。無い・開けないときは今までどおり
-      const entry = plusSectionEntryId(contractIds(), section, kind);
+      // 契約があり、その項目が開けるときは、別の画面へ移らず枠の中で開く。無い・開けないときは今までどおり。
+      // 請求・組織の項目は、画面を読み込んだときに Plus が決めた組織に結び付き、ここから組織を替えられない。組織を名指しされたとき
+      // （作ったばかりの組織の支払い）は枠の中で開かず、その組織を付けた行き先へ移る（別の組織の支払いの画面を出さない）。
+      // ストレージの項目は今までどおり枠の中で開く（Plus の画面の中でワークスペースを選び直せる）
+      const named = Boolean(tenantId) && section !== 'storage';
+      const entry = named ? null : plusSectionEntryId(contractIds(), section, kind);
       if (entry && await navigate({ area: 'settings', path: [entry] })) return;
       const [pageId, viewId] = settingsParent.area === 'pages' ? settingsParent.path : [];
       const url = await plusSettingsDestination(plusBrowser, section, {

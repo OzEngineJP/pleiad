@@ -47,8 +47,11 @@ async function workspaceSwitchTests(t) {
   const failing = new Set();
   let account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
   const real = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
+  // GET /v1/account の答え（表示名を含む）。偽の Plus はこの試験の券から uid を読めないので、ここで返す
+  let profile = { uid: 'user-1', email: 'user@example.com', status: 'plus' };
   const session = { status: async () => account, client: { request: (method, requestPath, options) => failing.has(requestPath)
-    ? Promise.reject(new PlusError({ status: 503, code: 'unavailable' })) : real.request(method, requestPath, options) } };
+    ? Promise.reject(new PlusError({ status: 503, code: 'unavailable' }))
+    : requestPath === '/v1/account' ? Promise.resolve(profile) : real.request(method, requestPath, options) } };
   const relay = () => createPlusWorkspacePages({ session, selection: createWorkspaceSelection({ file }) });
   const code = async promise => promise.then(() => undefined, error => relayErrorOf(error).code);
   try {
@@ -56,7 +59,25 @@ async function workspaceSwitchTests(t) {
     const only = await pages.run('workspaces', {});
     t.ok('ワークスペースが 1 つだけなら、一覧は個人の 1 件（key は uid と tenant の組）',
       only.items.length === 1 && only.items[0].id === fake.state.tenantId && only.items[0].group === 'personal'
-      && only.current === fake.state.tenantId && only.key === 'user-1:' + fake.state.tenantId && only.email === 'user@example.com');
+      && only.current === fake.state.tenantId && only.key === 'user-1:' + fake.state.tenantId && only.email === 'user@example.com'
+      && !Object.hasOwn(only, 'displayName'));
+
+    // 個人の所の頭文字に使う表示名。ブラウザー版と同じく、表示名があれば渡し、無い・使えない・読めないときはメールだけ
+    profile = { ...profile, displayName: '  Hanako Yamada ' };
+    const named = await pages.run('workspaces', {});
+    t.ok('Plus のアカウントに表示名があれば、一覧に表示名（前後の空白を落とす）とメールの両方が載る',
+      named.displayName === 'Hanako Yamada' && named.email === 'user@example.com');
+    profile = { ...profile, displayName: 'x'.repeat(41) };
+    const tooLong = await pages.run('workspaces', {});
+    profile = { ...profile, uid: 'user-2', displayName: 'Taro Suzuki' };
+    const otherUser = await pages.run('workspaces', {});
+    profile = { uid: 'user-1', email: 'user@example.com', status: 'plus', displayName: 'Hanako Yamada' };
+    failing.add('/v1/account');
+    const unreadable = await pages.run('workspaces', {});
+    failing.clear();
+    t.ok('表示名が長すぎる・別の人のアカウントの答え・アカウントが読めないときは、表示名を載せず一覧は出す（頭文字はメール）',
+      [tooLong, otherUser, unreadable].every(list => !Object.hasOwn(list, 'displayName') && list.email === 'user@example.com'
+        && list.items.length === 1));
 
     const acme = fake.addWorkspace({ name: 'Acme', role: 'owner' });
     const beta = fake.addWorkspace({ name: 'Beta', role: 'member' });
@@ -221,6 +242,28 @@ async function workspaceSwitchTests(t) {
     await bare.run('selectWorkspace', { id: again.tenantId });
     t.ok('保管するファイルを渡さない中継は、この起動の間だけ選びを覚える（ファイルは作らない）',
       (await bare.run('workspaces', {})).current === again.tenantId && !fs.existsSync(file));
+
+    // 新しいワークスペースを作る: Plus に作って、そのまま選ぶ（名前の前後の空白は落とす）
+    const making = relay();
+    const created = await making.run('createWorkspace', { name: '  Seamth ' });
+    const made = (await making.run('workspaces', {})).items.find(item => item.id === created.current);
+    t.ok('作ると Plus に名前だけを送り、作った所が今の所になって保管される',
+      fake.state.operations.filter(item => item.operation === 'tenant.create').at(-1)?.body.name === 'Seamth'
+      && made?.name === 'Seamth' && made.group === 'organization' && made.writable === true
+      && created.key === 'user-1:' + created.current && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === created.current);
+    const tries = () => fake.state.operations.filter(item => item.operation === 'tenant.create').length;
+    const before = tries();
+    t.ok('名前が空白だけなら Plus に送らず 400 INVALID', await code(making.run('createWorkspace', { name: '   ' })) === 'INVALID' && tries() === before);
+    fake.state.createFail = { status: 403, body: { error: { code: 'forbidden', message: 'plan' } } };
+    t.ok('Plus が断ったら誤りを返し、選びは元のまま',
+      await code(making.run('createWorkspace', { name: 'Other' })) === 'FORBIDDEN'
+      && (await making.run('workspaces', {})).current === created.current && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === created.current);
+    const fixed = createPlusWorkspacePages({ session, fixed: { uid: 'user-1', tenantId: created.current } });
+    t.ok('1 つのワークスペースに結び付いた中継からは作らない（403 FORBIDDEN）',
+      await code(fixed.run('createWorkspace', { name: 'Fixed' })) === 'FORBIDDEN' && tries() === before + 1);
+    account = { signedIn: false };
+    t.ok('ログアウト中に作ると 401 UNAUTHORIZED', await code(making.run('createWorkspace', { name: 'Out' })) === 'UNAUTHORIZED' && tries() === before + 1);
+    account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
   } finally {
     fake.close();
     await plus.close();

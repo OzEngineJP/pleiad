@@ -25,6 +25,17 @@
 .side-account:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px;z-index:2}
 /* 丸が無いとき（Plus が使えない）は、検索・ルーティンの足元を歯車の 1 つ分だけ上げる */
 .side-rail:not(:has(.side-account)) .rail-tools{bottom:calc(var(--sp-2) + var(--rail-hit) + var(--sp-2))}
+/* P の印のすぐ下のワークスペースのボタン（web/ui/frame/WorkspaceRail.tsx）。今のワークスペースの頭文字を角丸の四角に出す。
+   P・このボタン・チャットの札の間は同じ 8px（ボタンがある間だけ、札の列の上の余白を詰める） */
+.side-pm.workspace-trigger{margin-top:var(--sp-2);background:var(--surface-paper);font-weight:600}
+.side-pm.workspace-trigger:is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--surface-hover)}
+.side-rail:has(> .workspace-trigger) > .side-face{margin-top:var(--sp-2)}
+/* 横に開くワークスペースのメニュー: 一覧（多いときは 4 行ほどで中だけ流れる）→ 間 → 「＋ ワークスペースを追加」。太い枠は付けない */
+.pop.menu.workspace-menu{width:240px;max-width:calc(100vw - var(--rail-w) - 16px)}
+.workspace-options{max-height:min(144px,45vh);overflow:auto}
+.workspace-mark{display:grid;place-items:center;flex:none;width:20px;height:20px;font-weight:600}
+.workspace-menu .workspace-add{margin-top:var(--sp-2)}
+.workspace-add svg.i{margin-left:2px}
 .frame-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .side-face-ico-wrap{position:relative;display:inline-flex;flex:none}
 .side-face-ico-wrap > .unread-mark{position:absolute;width:11px;height:11px;top:-5px;right:-6px}
