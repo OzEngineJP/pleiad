@@ -19,6 +19,20 @@ export function diffFromDefaults(value, defaults) {
   return same(value, defaults) ? null : value;
 }
 
+/** 送る値が「既定との差の全体」（サーバーが丸ごと置き換える）の項目。重ねる先は今の値ではなく既定（段の既定に戻した行が残らないように） */
+const REPLACED = new Set(['efforts']);
+
+/** 委譲の設定にパッチを重ねた見え方（null は既定、オブジェクトは項目ごとに重ねる） */
+export function applyPatch(settings, patch, defaults) {
+  const next = structuredClone(settings);
+  for (const [key, value] of Object.entries(patch)) {
+    next[key] = value === null ? structuredClone(defaults[key])
+      : value && typeof value === 'object' && !Array.isArray(value)
+        ? { ...(REPLACED.has(key) ? defaults[key] : next[key]), ...structuredClone(value) } : value;
+  }
+  return next;
+}
+
 function button(text, onclick, className = 'btn') {
   const b = el('button', className, text);
   b.type = 'button';

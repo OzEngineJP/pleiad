@@ -153,7 +153,7 @@ const keep = <T extends HTMLElement>(nodes: Map<string, T>, id: string) => (node
   else nodes.delete(id);
 };
 
-function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, translate: t, onNavigate, onExternal, onListChange, narrow,
+function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, settingsScope, translate: t, onNavigate, onExternal, onListChange, narrow,
   jump, onRead }: AppFrameProps & { jump?: SettingsJump; onRead: (id: string) => void }) {
   const id = route.path[0] === 'computer' ? 'browser' : route.path[0];
   const available = id !== 'plus' || plus.available || !settings.some(entry => entry.id === id && entry.loadBody);
@@ -190,7 +190,8 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
     [plus, plusSections, onExternal, onNavigate]);
   const stacked = sections.map(section => section.id).join(' ');
   // 帯のフォルダーの一覧は、範囲を持つ項目があるページでだけ読む
-  const folders = useScopeFolders(sections.some(section => section.scopes) ? desktopSettings?.scope : undefined);
+  const scopeSource = settingsScope ?? desktopSettings?.scope;
+  const folders = useScopeFolders(sections.some(section => section.scopes) ? scopeSource : undefined);
 
   // 項目を開いた・左の列で項目を押したとき、その見出しを本文の上の端に合わせる。後から読み込まれる本文で位置がずれたら置き直す。
   // 押したとき（jump）だけ、同じ分類の中なら滑らかに動かし、見出しに焦点を置く（一度だけ使う）
@@ -267,7 +268,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
         return <section key={section.id} id={section.panel} className="settings-section" data-section={section.id} aria-label={section.label}
           ref={keep(sectionNodes.current, section.id)}>
           {section.scopes
-            ? <ScopedSection scopes={section.scopes} source={desktopSettings?.scope} folders={folders}
+            ? <ScopedSection scopes={section.scopes} source={scopeSource} folders={folders}
               title={heading(false)} icon={icon} heading={heading(true)}>
               {section.body}
             </ScopedSection>
