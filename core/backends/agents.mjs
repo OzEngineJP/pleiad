@@ -265,5 +265,6 @@ export const agentShortNames = (ids) => Object.fromEntries([...ids].map((id) => 
 /** 画面に渡す記述（describeBackends に載せる分） */
 export function agentPresentation(id) {
   const a = agentOf(id);
-  return { shortLabel: a?.shortLabel ?? null, brand: a?.brand ? { ...a.brand } : null, idleCompaction: idleCompactionKey(id), contextAt: a?.contextAt ?? null, logoutConfirm: a?.logoutConfirm ?? null };
+  return { shortLabel: a?.shortLabel ?? null, brand: a?.brand ? { ...a.brand } : null, idleCompaction: idleCompactionKey(id), contextAt: a?.contextAt ?? null, logoutConfirm: a?.logoutConfirm ?? null,
+    shellDefault: a?.shellDefault === 'ply' ? 'ply' : 'native' };
 }

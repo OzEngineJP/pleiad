@@ -1491,6 +1491,7 @@
         "scope": "消す範囲（account・host・folder）。省くとこの PC（アカウントにしか置けない設定はアカウント）。",
         "folder": "scope が folder のときのフォルダー（絶対パス）。",
         "backend": "model・effort・mode・account のエージェントごとの値を消すときの id。省くとその範囲の既定のエージェント。",
+        "item": "項目ごとに層を重ねる設定（compaction.auto・委譲の設定）だけ。その層から外す項目（settings.get の items の名前）。省くとその層の値を全部外す。",
         "reason": "戻す理由（承認カードと記録に出る）。"
       }
     },
