@@ -3,7 +3,7 @@
 //   node scripts/release-bump.mjs <version> [--from <branch>] [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks]
 //   npm run release:bump -- <version> …
 //
-//   <version>         出す版（0.12.0-beta.10 / 0.12.0。先頭の v は付けても付けなくてもよい）。版は人が決める。このスクリプトは決めない
+//   <version>         出す版（0.12.0-beta.10 / 0.12.0 / α の 0.12.1-alpha.1。先頭の v・alpha-v は付けても付けなくてもよい）。版は人が決める。このスクリプトは決めない
 //   --from <branch>   統合したブランチ（origin/main を含むもの）を main に早送りしてから版上げする。fetch → そのブランチが origin/main を含み
 //                     main の先であることを確かめる → `git merge --ff-only` → 版の commit とタグ。途中で止まったら main は元の位置へ戻す。
 //                     dry-run では早送りしない（そのほかの検査は main の今の内容で行う）
@@ -23,8 +23,14 @@
 //   --docs-unchanged <理由>  見える機能が前の版から変わったのに site/docs が変わっていないときの逃げ道。
 //                     生成の一覧で足りるなど、ページを変えなくてよい理由を書くと通る（理由は出力に残る）
 //
-// 前提: ブランチが main・作業ツリーが clean（原稿 releases/<version>.json だけ未追跡でよい）・origin/main より遅れていない・
-// 版が今までのどれより新しい・タグ v<version> がローカルにも origin にも無い。1 つでも外れたら何も書かずに止まる。
+// α（X.Y.Z-alpha.N。docs/desktop-releases.md「α 版」）: 統合ブランチ（integ/*）の上で版を上げ、タグ alpha-v<version> を作る。
+//   X.Y.Z は今までの β・安定版の X.Y.Z より新しくする（PATCH を 1 つ上げる）。--from・--stable は使わない。統合ブランチは origin/main を
+//   含み、origin/<ブランチ> より遅れていないこと。--push は `git push --atomic origin <ブランチ> alpha-v<version>` の後に、
+//   `gh workflow run evaluation-release.yml --ref main -f tag=alpha-v<version>` で公開を起こす（alpha-v のタグの push では起きない）。
+//   main の CI と文書の確かめは飛ばす（公開の CI が全部のテストを回す。α は site に出さない。文書は統合後の β で確かめる）
+//
+// 前提: ブランチが main（α は integ/*）・作業ツリーが clean（原稿 releases/<version>.json だけ未追跡でよい）・origin より遅れていない・
+// 版が今までのどれより新しい・タグ v<version>（α は alpha-v<version>）がローカルにも origin にも無い。1 つでも外れたら何も書かずに止まる。
 // 書いた後に失敗したら、版と生成物は元に戻す。CRLF のファイルは CRLF のまま保つ（1 行ずつの書き換えで、改行には触れない）。
 // 手元の npm test 全部は走らせない: 赤い commit は CI の結果を読む ci-gate が公開を止める（docs/desktop-releases.md「バージョンと原稿」）。
 // 終了コード: 0 できた / 1 前提か手順が失敗 / 2 引数が不正 / 3 原稿の雛形を置いた（書いてからもう一度）
@@ -34,14 +40,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareVersions } from './release-info.mjs';
+import releaseChannel from '../desktop/release-channel.cjs';
 
-export const VERSION_RE = /^\d+\.\d+\.\d+(?:-beta\.\d+)?$/;
+export const VERSION_RE = /^\d+\.\d+\.\d+(?:-(?:beta|alpha)\.\d+)?$/;
 export const TEMPLATE_TITLE = '（見出しを書く）';
 export const TEMPLATE_ITEM = '（利用者に見える変更を書く）';
+/** α を出せるブランチ（統合ブランチ）。公開の CI も同じ形（origin/integ/*）を確かめる */
+export const ALPHA_BRANCH_RE = /^integ\//;
+/** α の版の X.Y.Z は、今までの β・安定版の X.Y.Z より新しくする（α の利用者が後の β を受け取り、統合後の β がどの α より新しくなるように） */
+export function alphaCoreError(version, known) {
+  const core = (v) => v.replace(/-.*$/, '');
+  const base = known.filter((v) => VERSION_RE.test(v) && releaseChannel.releaseKind(v) !== 'alpha').sort(compareVersions).pop();
+  if (!base || compareVersions(core(version), core(base)) > 0) return null;
+  const [major, minor, patch] = core(base).split('.').map(Number);
+  return `α の版 ${version} の X.Y.Z が今までの β・安定版の最新（${base}）より新しくない。PATCH を上げる（例 ${major}.${minor}.${patch + 1}-alpha.1）`;
+}
 
 const USAGE = `usage: node scripts/release-bump.mjs <version> [--from <branch>] [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks] [--docs-unchanged <理由>]
   --stable  人から正式版の指示があるときに X.Y.Z と一緒に指定する。先行版 X.Y.Z-beta.N には付けない。
-  --from    統合したブランチ（origin/main を含む）を main に早送りしてから版上げする。`;
+  --from    統合したブランチ（origin/main を含む）を main に早送りしてから版上げする。
+  α         X.Y.Z-alpha.N を統合ブランチ（integ/*）の上で打つ。タグは alpha-v<version>、--push で公開まで起こす（--from・--stable は付けない）。`;
 
 export class UsageError extends Error {}
 
@@ -69,15 +87,16 @@ export function parseArgs(argv) {
       default:
         if (a.startsWith('-')) throw new UsageError(`知らないオプション: ${a}`);
         if (o.version !== null) throw new UsageError(`版が 2 つ指定されている: ${o.version} と ${a}`);
-        o.version = a.replace(/^v/, '');
+        o.version = a.replace(/^(?:alpha-)?v/, '');
     }
   }
   if (o.help) return o;
   if (o.version === null) throw new UsageError('版を指定する（例 0.12.0-beta.10）。版は人が決める');
-  if (!VERSION_RE.test(o.version)) throw new UsageError(`版の形が違う: ${o.version}（X.Y.Z か X.Y.Z-beta.N）`);
-  const isBeta = o.version.includes('-beta.');
-  if (isBeta && o.stable) throw new UsageError('先行版には --stable を付けない');
-  if (!isBeta && !o.stable) throw new UsageError(`指示が無ければ先行版 ${o.version}-beta.1 で出す。正式版にするなら --stable を付ける。`);
+  if (!VERSION_RE.test(o.version)) throw new UsageError(`版の形が違う: ${o.version}（X.Y.Z・X.Y.Z-beta.N・X.Y.Z-alpha.N）`);
+  o.kind = releaseChannel.releaseKind(o.version);
+  if (o.kind !== 'stable' && o.stable) throw new UsageError(o.kind === 'alpha' ? 'α には --stable を付けない' : '先行版には --stable を付けない');
+  if (o.kind === 'stable' && !o.stable) throw new UsageError(`指示が無ければ先行版 ${o.version}-beta.1 で出す。正式版にするなら --stable を付ける。`);
+  if (o.kind === 'alpha' && o.from) throw new UsageError('α に --from は使わない（統合ブランチ integ/* の上で、そのまま版を上げる）');
   if (o.push && o.dryRun) throw new UsageError('--push と --dry-run は一緒に使えない');
   if (o.from === 'main') throw new UsageError('--from に main は指定できない（main の先にあるブランチを指定する）');
   return o;
@@ -155,7 +174,8 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   }
   if (o.help) { out(USAGE); return 0; }
   const { version } = o;
-  const tag = `v${version}`;
+  const alpha = o.kind === 'alpha';
+  const tag = releaseChannel.releaseTag(version);
   const notesRel = `releases/${version}.json`;
   const notesPath = path.join(root, notesRel);
 
@@ -176,7 +196,9 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   const warnings = [];
   const info = [];
   const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']).out;
-  if (branch !== 'main') errors.push(`ブランチが main でない（${branch}）。main の上で版を上げる`);
+  if (alpha) {
+    if (!ALPHA_BRANCH_RE.test(branch)) errors.push(`α は統合ブランチ（integ/*）の上で版を上げる（今は ${branch}）。main・β の流れには α を入れない`);
+  } else if (branch !== 'main') errors.push(`ブランチが main でない（${branch}）。main の上で版を上げる`);
   const status = git(['status', '--porcelain', '--untracked-files=all']).raw.split(/\r?\n/).filter(Boolean);
   const dirty = status.filter((l) => l !== `?? ${notesRel}`);
   if (dirty.length) errors.push(`作業ツリーが clean でない（原稿 ${notesRel} だけ未追跡でよい）:\n    ${dirty.join('\n    ')}`);
@@ -224,6 +246,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   for (const f of fs.readdirSync(path.join(root, 'releases')).filter((f) => f.endsWith('.json') && f !== `${version}.json`)) known.push(f.slice(0, -'.json'.length));
   const newest = known.filter((v) => VERSION_RE.test(v)).sort(compareVersions).pop();
   if (compareVersions(version, newest) <= 0) errors.push(`版 ${version} が今までの最新（${newest}）より新しくない`);
+  if (alpha) { const e = alphaCoreError(version, known); if (e) errors.push(e); }
 
   if (git(['rev-parse', '-q', '--verify', `refs/tags/${tag}`], { allowFail: true }).ok) errors.push(`タグ ${tag} がローカルにもう有る`);
   if (!o.offline) {
@@ -232,7 +255,20 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
     else if (remote.out) errors.push(`タグ ${tag} が origin にもう有る`);
     const fetch = git(['fetch', 'origin', 'main'], { allowFail: true });
     if (!fetch.ok) errors.push(`git fetch origin main に失敗した（${fetch.err}）`);
-    else {
+    else if (alpha) {
+      // α: 統合ブランチは origin/main を含み（main の直しと版の番号を見落とさない）、origin/<ブランチ> より遅れていない。
+      // 公開の CI は origin の integ/* にある commit だけを α にする。main の CI は待たない（ci-gate の alpha-source が全部のテストを回す）
+      if (!git(['merge-base', '--is-ancestor', 'refs/remotes/origin/main', 'HEAD'], { allowFail: true }).ok) errors.push(`${branch} が origin/main を含んでいない。origin/main を ${branch} に取り込んで検証し直してから（main の直しが α に抜け、main の最新の β も版の番号から見落とす）`);
+      const f = git(['fetch', 'origin', branch], { allowFail: true });
+      if (!f.ok) errors.push(`origin に ${branch} が無いか読めない（${f.err}）。統合ブランチを origin に置いてから α を出す`);
+      else {
+        const behind = Number(git(['rev-list', '--count', `HEAD..refs/remotes/origin/${branch}`]).out);
+        const ahead = Number(git(['rev-list', '--count', `refs/remotes/origin/${branch}..HEAD`]).out);
+        if (behind > 0) errors.push(`${branch} が origin/${branch} より ${behind} commit 遅れている。git pull --ff-only してから`);
+        else if (ahead > 0) info.push(`${branch} は origin/${branch} より ${ahead} commit 進んでいる（push するとこれも一緒に送られる）`);
+      }
+      info.push('α は main の CI を待たない（公開の CI が全部のテストを回す）');
+    } else {
       const behind = Number(git(['rev-list', '--count', 'HEAD..origin/main']).out);
       const ahead = Number(git(['rev-list', '--count', 'origin/main..HEAD']).out);
       if (behind > 0 && !fromOk) errors.push(`main が origin/main より ${behind} commit 遅れている。git pull --ff-only してから`);
@@ -271,11 +307,16 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   // 文書の確かめ（#149 公開リファレンス）: 見える機能（エージェント・操作・設定・能力の印）が前の版から変わったのに
   // site/docs が変わっていなければ止める。生成の一覧で足りるなど、変えなくてよい理由は --docs-unchanged に書く
   // （site/tools/docs-features.mjs は遅れて読む。文書の道具を持たない写し（試験の一時リポジトリなど）では飛ばす）
+  // α は飛ばす（site に出さない。文書は統合後の β で確かめる）。β・安定版は前の β・安定版のタグと比べる（α のタグは統合ブランチの物なので使わない）
   let docsFeatures = null;
-  try { docsFeatures = await import('../site/tools/docs-features.mjs'); } catch { /* 無ければ飛ばす */ }
-  if (!docsFeatures) warnings.push('文書の確かめ: site/tools/docs-features.mjs を読めないので飛ばした');
-  const prevTag = `v${newest}`;
-  if (docsFeatures && git(['rev-parse', '-q', '--verify', `refs/tags/${prevTag}`], { allowFail: true }).ok) {
+  if (alpha) info.push('文書の確かめ: α は飛ばす（site に出さない。統合後の β で確かめる）');
+  else {
+    try { docsFeatures = await import('../site/tools/docs-features.mjs'); } catch { /* 無ければ飛ばす */ }
+    if (!docsFeatures) warnings.push('文書の確かめ: site/tools/docs-features.mjs を読めないので飛ばした');
+  }
+  const prevRelease = known.filter((v) => VERSION_RE.test(v) && releaseChannel.releaseKind(v) !== 'alpha').sort(compareVersions).pop();
+  const prevTag = prevRelease ? releaseChannel.releaseTag(prevRelease) : null;
+  if (docsFeatures && prevTag && git(['rev-parse', '-q', '--verify', `refs/tags/${prevTag}`], { allowFail: true }).ok) {
     const readNow = (rel) => { const p = path.join(root, ...rel.split('/')); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''; };
     const readPrev = (rel) => git(['show', `${prevTag}:${rel}`], { allowFail: true }).out ?? '';
     // エージェントの一覧は agents.mjs を import して取る（タグ側の写しは worktree 内の一時ファイルへ書いて読み、終わったら消す）
@@ -306,7 +347,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
         else errors.push(`利用者に見える機能が前の版（${prevTag}）から変わっているのに site/docs が変わっていない。文書を見直すか、生成の一覧で足りるなら --docs-unchanged "理由" を付ける（機能とページの対応表は site/docs/docs-coverage.json、試験は docs-coverage）`);
       } else if (changed === false) info.push(`文書の確かめ: 見える機能は ${prevTag} から変わっていない`);
     }
-  } else if (docsFeatures) warnings.push(`文書の確かめ: 前の版のタグ ${prevTag} が無いので飛ばした`);
+  } else if (docsFeatures) warnings.push(`文書の確かめ: 前の版のタグ ${prevTag ?? '（β・安定版の原稿が無い）'} が無いので飛ばした`);
 
   for (const line of info) out(`  ${line}`);
   for (const line of warnings) out(`  注意: ${line}`);
@@ -378,6 +419,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   const sha = git(['rev-parse', '--short=8', 'HEAD']).out;
   out(`できた: commit ${sha} とタグ ${tag}`);
 
+  if (alpha) return pushAlpha({ o, git, run, out, err, branch, tag });
   const pushCmd = `git push --atomic origin main ${tag}`;
   if (o.push) {
     out(pushCmd);
@@ -399,6 +441,44 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
       '（main とタグが一緒に通るか一緒に落ちる。送ると Evaluation release が起動し、CI の結果を待って公開する）',
     ].join('\n'));
   }
+  return 0;
+}
+
+/** origin の GitHub のリポジトリ（owner/repo）。GitHub でなければ null（一時の bare リポジトリの試験では公開を起こさない） */
+export function githubRepoOf(url) {
+  const m = /github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(String(url ?? '').trim());
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/**
+ * α の push と公開の起動。alpha-v のタグの push では Evaluation release が起きない（push の起動は v[0-9]* のタグだけ）ので、
+ * 統合ブランチとタグを一緒に送ったあと、main のワークフローを tag を渡して起こす（docs/desktop-releases.md「α 版」）
+ */
+function pushAlpha({ o, git, run, out, err, branch, tag }) {
+  const pushCmd = `git push --atomic origin ${branch} ${tag}`;
+  const origin = git(['remote', 'get-url', 'origin'], { allowFail: true });
+  const repo = origin.ok ? githubRepoOf(origin.out) : null;
+  const dispatchArgs = ['workflow', 'run', 'evaluation-release.yml', '--ref', 'main', '-f', `tag=${tag}`, ...(repo ? ['--repo', repo] : [])];
+  const dispatchCmd = `gh ${dispatchArgs.join(' ')}`;
+  if (!o.push) {
+    out([
+      '',
+      '!!!! まだ push していない !!!!',
+      `${branch} に版の commit とタグ ${tag} が手元にだけ有る。`,
+      `  送る:   ${pushCmd}`,
+      `  公開:   ${dispatchCmd}（送った後。alpha-v のタグの push だけでは公開は起きない）`,
+      `  やめる: git tag -d ${tag} && git reset --hard origin/${branch}`,
+    ].join('\n'));
+    return 0;
+  }
+  out(pushCmd);
+  const r = git(['push', '--atomic', 'origin', branch, tag], { allowFail: true, inherit: true });
+  if (!r.ok) { err(`push に失敗した。commit とタグはローカルに残っている。直してから ${pushCmd}`); return 1; }
+  if (!repo) { err(`送った。origin が GitHub でないので公開は起こしていない。起こすなら: ${dispatchCmd}`); return 1; }
+  out(dispatchCmd);
+  const d = run('gh', dispatchArgs, { allowFail: true, inherit: true });
+  if (!d.ok) { err(`送ったが、公開を起こせなかった（${d.err || 'gh が失敗した'}）。直してから ${dispatchCmd}`); return 1; }
+  out(`送って公開を起こした。Evaluation release が ${tag} の全部のテストを回してから α として公開する。見る: gh run list -w evaluation-release.yml -L 3`);
   return 0;
 }
 

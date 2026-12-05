@@ -13,7 +13,7 @@ require('./dev-identity.cjs').applyDevIdentity({ app, env: process.env });
 const processStartedAt = Date.now();
 const { createDesktopLog } = require('./desktop-log.cjs');
 const { startCrashReporting, attachChildProcessCrashLogging, attachWindowHealth, createLoopPrompter, pruneCrashDumps } = require('./renderer-recovery.cjs');
-const { Updates, isStoreBuild, updaterEnabled } = require('./updates.cjs');
+const { Updates, isStoreBuild, updaterEnabled, defaultChannel } = require('./updates.cjs');
 const { packagedIdentity, stableLauncher } = require('./msix.cjs');
 const { prepareUpdateCheck } = require('./update-auth.cjs');
 const { createUpdateLog } = require('./update-log.cjs');
@@ -893,7 +893,7 @@ ipcMain.handle('pleiad:login-item', (event, action, value) => {
 });
 ipcMain.handle('pleiad:update', async (event, action, value) => {
   trusted(event);
-  if (!updates) return { version: app.getVersion(), enabled: false, phase: 'unavailable', channel: app.getVersion().includes('-') ? 'beta' : 'stable' };
+  if (!updates) return { version: app.getVersion(), enabled: false, phase: 'unavailable', channel: defaultChannel(app.getVersion()) };
   if (action !== 'status' && lifecycle?.busy)
     throw new Error(lifecycle.stopping ? t('lifecycle.inProgress') : t('update.busy'));
   try {

@@ -7,7 +7,7 @@ import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { evaluate, readState, waitForCi, resolveTagCommit, githubRequest, parseArgs, parseDuration, oneLine, REQUIRED_JOBS, SKIPPED_ON_PUSH, WORKFLOW_PATH } from '../../scripts/release-ci-gate.mjs';
+import { evaluate, readState, waitForCi, resolveTagCommit, alphaGate, githubRequest, parseArgs, parseDuration, oneLine, REQUIRED_JOBS, SKIPPED_ON_PUSH, WORKFLOW_PATH } from '../../scripts/release-ci-gate.mjs';
 
 export const name = 'release-ci-gate';
 export const title = 'リリースは同じ commit の main の CI の完全な成功だけを使い、赤なら公開しない・揃わなければ全部回す';
@@ -291,6 +291,18 @@ export default async function (t) {
     let bad = 0;
     for (const tag of ['main', 'v1.2.3^{tree}', '--help', 'v9.9.9']) { try { resolveTagCommit(tag, dir); } catch { bad += 1; } }
     t.ok('リリースのタグの形でない・無いタグは例外', bad === 4, bad);
+    // α（統合ブランチの commit。docs/desktop-releases.md「α 版」）: タグは alpha-v<X.Y.Z-alpha.N> だけ。取り違えた形は例外
+    git('tag', 'alpha-v1.2.5-alpha.1');
+    git('tag', 'v1.2.5-alpha.1');
+    git('tag', 'alpha-v1.2.5-beta.1');
+    const alphaSha = git('rev-parse', 'HEAD');
+    t.ok('α のタグ alpha-v<版> も commit に解く', resolveTagCommit('alpha-v1.2.5-alpha.1', dir) === alphaSha);
+    let badAlpha = 0;
+    for (const tag of ['v1.2.5-alpha.1', 'alpha-v1.2.5-beta.1']) { try { resolveTagCommit(tag, dir); } catch { badAlpha += 1; } }
+    t.ok('α の版に v のタグ・β の版に alpha-v のタグは、リリースのタグの形でないので例外（git にタグが有っても）', badAlpha === 2, badAlpha);
+    const gated = alphaGate('alpha-v1.2.5-alpha.1');
+    t.ok('α のタグは main の CI を読まずに fallback（alpha-source。release の中で全部のテストを回す）', gated?.verdict === 'fallback' && gated.reason === 'alpha-source', JSON.stringify(gated));
+    t.ok('β・安定版のタグは alphaGate を通らない（今までどおり main の CI を読む）', alphaGate('v1.2.3') === null && alphaGate('v1.2.4-beta.1') === null && alphaGate('v1.2.5-alpha.1') === null && alphaGate('') === null);
 
     // ===== CLI（手元の HTTP サーバーを GitHub の API の代わりにする）=====
     const sha = first;
@@ -340,6 +352,8 @@ export default async function (t) {
     t.ok('CLI: 揃った成功なら decision=reuse と commit を出し、終了コード 0', ok.code === 0 && ok.output.includes('decision=reuse\n') && ok.output.includes(`sha=${sha}\n`), JSON.stringify(ok.log + ok.output));
     t.ok('CLI: reuse の直前に run を読み直す', ok.hits.some(h => h.url === `/repos/${REPO}/actions/runs/37186441550`));
     t.ok('CLI: トークンは見出しで渡し、ログ・出力に出さない', ok.hits.every(h => h.auth === 'Bearer test-token-value' && h.method === 'GET') && !ok.log.includes('test-token-value') && !ok.output.includes('test-token-value'));
+    const alphaCli = await cli(api(s => [run({ head_sha: s })]), [], { args: ['--tag', 'alpha-v1.2.5-alpha.1', ...BASE.slice(2)] });
+    t.ok('CLI: α のタグは GitHub を読まずに decision=fallback（alpha-source）と α の commit を出す（release-tests が全部のテストを回す）', alphaCli.code === 0 && alphaCli.hits.length === 0 && alphaCli.output.includes(`sha=${alphaSha}\n`) && alphaCli.output.includes('reason=alpha-source\n') && alphaCli.output.endsWith('decision=fallback\n'), JSON.stringify(alphaCli.log + alphaCli.output));
 
     const red = await cli(api(s => [run({ head_sha: s, conclusion: 'failure' })]));
     t.ok('CLI: main の CI が赤なら終了コード 1、decision を出さない（release のジョブが走らない）', red.code === 1 && !red.output.includes('decision=') && /main CI is red/.test(red.log), JSON.stringify(red.log + red.output));
@@ -453,10 +467,12 @@ export default async function (t) {
     // サイトの組み直し（site/README.md）は秘密を使うので、書く権限を持つ publish から分け、publish が通ったときだけ走る
     const siteRebuild = rel.jobs['site-rebuild'];
     const SITE_REBUILD_IF = `\${{ !cancelled() && needs.publish.result == 'success' && ${ACTOR_IF} }}`;
-    // Plus への通知（docs/desktop-releases.md「Plus への通知」）もサイトの組み直しと同じ形: publish の後、秘密 1 つ、権限なし
+    // Plus への通知（docs/desktop-releases.md「Plus への通知」）もサイトの組み直しと同じ形: publish の後、秘密 1 つ、権限なし。
+    // ただし α（alpha-v のタグ）では起こさない（Plus のアプリは β・安定版だけを配る。docs/desktop-releases.md「α 版」）
     const plusRelease = rel.jobs['plus-app-release'];
+    const PLUS_RELEASE_IF = `\${{ !cancelled() && needs.publish.result == 'success' && !startsWith(inputs.tag || github.ref_name, 'alpha-') && ${ACTOR_IF} }}`;
     t.ok('ジョブは照合・テスト・ビルド・macOS の検査・公開・サイトの組み直し・Plus への通知だけ（足したら下の権限・秘密・動かせる人の判定に入れる）', JSON.stringify(Object.keys(rel.jobs).sort()) === JSON.stringify(['ci-gate', 'mac', 'mac-smoke', 'plus-app-release', 'publish', 'release-tests', 'site-rebuild', 'windows']), JSON.stringify(Object.keys(rel.jobs)));
-    t.ok('どのジョブも動かせるのは、持ち主と PLY_RELEASE_ACTORS の人の、タグの push か main からの手動実行だけ', gate.if === ACTOR_IF && windows.if === ACTOR_IF && publishJob.if === PUBLISH_IF && mac.if === `${ACTOR_IF} && vars.PLY_MAC_RELEASE == 'on'` && macSmoke.if === `${ACTOR_IF} && vars.PLY_MAC_RELEASE == 'on'` && releaseTests.if === `${ACTOR_IF} && needs.ci-gate.outputs.decision != 'reuse'` && siteRebuild?.if === SITE_REBUILD_IF && plusRelease?.if === SITE_REBUILD_IF, JSON.stringify([gate.if, windows.if, publishJob.if, mac.if, macSmoke.if, releaseTests.if, siteRebuild?.if, plusRelease?.if]));
+    t.ok('どのジョブも動かせるのは、持ち主と PLY_RELEASE_ACTORS の人の、タグの push か main からの手動実行だけ', gate.if === ACTOR_IF && windows.if === ACTOR_IF && publishJob.if === PUBLISH_IF && mac.if === `${ACTOR_IF} && vars.PLY_MAC_RELEASE == 'on'` && macSmoke.if === `${ACTOR_IF} && vars.PLY_MAC_RELEASE == 'on'` && releaseTests.if === `${ACTOR_IF} && needs.ci-gate.outputs.decision != 'reuse'` && siteRebuild?.if === SITE_REBUILD_IF && plusRelease?.if === PLUS_RELEASE_IF, JSON.stringify([gate.if, windows.if, publishJob.if, mac.if, macSmoke.if, releaseTests.if, siteRebuild?.if, plusRelease?.if]));
     t.ok('Plus への通知は publish だけを待ち、権限を何も持たず、checkout せず、使う秘密は PLUS_ACTIONS_TOKEN だけ（publish と同じ release の環境）', plusRelease?.needs === 'publish' && JSON.stringify(plusRelease.permissions) === '{}' && !plusRelease.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout'))
       && JSON.stringify(JSON.stringify(plusRelease).match(/secrets\.\w+/g)) === JSON.stringify(['secrets.PLUS_ACTIONS_TOKEN']) && plusRelease.environment === publishJob.environment, JSON.stringify(plusRelease));
     t.ok('Plus への通知は起こせなくても公開を失敗にしない（警告だけ）', /::warning::PLUS_ACTIONS_TOKEN/.test(plusRelease?.steps?.[0]?.run ?? '') && !/exit 1/.test(plusRelease?.steps?.[0]?.run ?? ''));
@@ -513,6 +529,18 @@ export default async function (t) {
     t.ok('ビルド・macOS の検査は、タグの push のときは github.sha のタグの commit と checkout が同じかを確かめる', [windows, mac, macSmoke].every(job => PIN.test(validateRun(job)) && !/CI_SHA/.test(JSON.stringify(job))));
     t.ok('全部のテストと公開のジョブは、照合した commit と checkout が同じかを確かめる', [releaseTests, publishJob].every(job => /CI_SHA/.test(validateRun(job)) && /needs\.ci-gate\.outputs\.sha/.test(job.env.CI_SHA)));
     t.ok('公開のジョブは、照合した commit がタグの push の commit と同じかも確かめる（ビルドが使った commit で照合している）', /CI_SHA.*GITHUB_SHA.*\^\{commit\}/.test(validateRun(publishJob)));
+    // α（docs/desktop-releases.md「α 版」）: v のタグは今までどおり main にある commit だけ。alpha-v のタグは main からの手動実行だけで、
+    // origin の integ/* にある commit、かつ α を知るソース（desktop/release-channel.cjs がタグと package.json の版を照らす）だけ
+    const sourceJobs = [releaseTests, windows, mac, macSmoke, publishJob];
+    t.ok('どの「Validate release source」も、v のタグは main にあるか（merge-base --is-ancestor HEAD origin/main）を確かめる', sourceJobs.every(job => /'\^v\\d\+.*\(-beta\\\.\\d\+\)\?\$'|\^v\[0-9\]\+.*\(-beta\\\.\[0-9\]\+\)\?\$/.test(validateRun(job)) && /merge-base --is-ancestor HEAD origin\/main/.test(validateRun(job))), JSON.stringify(sourceJobs.map(validateRun)));
+    t.ok('どの「Validate release source」も、alpha-v のタグは手動実行（workflow_dispatch）・origin の integ/* にある commit・release-channel.cjs の照合を求め、ほかの形は止める', sourceJobs.every(job => {
+      const text = validateRun(job);
+      return /\^alpha-v(\\d|\[0-9\])\+.*-alpha\\\.(\\d|\[0-9\])\+\$/.test(text) && /workflow_dispatch/.test(text) && /branch -r --contains HEAD/.test(text) && /origin\/integ\//.test(text) && /node desktop\/release-channel\.cjs/.test(text) && /Expected release tag/.test(text);
+    }), JSON.stringify(sourceJobs.map(validateRun)));
+    t.ok('全部の履歴を取る（integ/* のブランチも見えるように fetch-depth: 0）', sourceJobs.every(job => job.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.ref === '${{ inputs.tag || github.ref_name }}')));
+    t.ok('タグの push の起動は v のタグだけ（alpha-v のタグの push では起きない）', JSON.stringify(rel.on.push.tags) === JSON.stringify(['v[0-9]*']), JSON.stringify(rel.on.push));
+    const macArtifacts = mac.steps.find(s => String(s.uses ?? '').startsWith('actions/upload-artifact'))?.with?.path ?? '';
+    t.ok('mac の配布物は、版の種類のフィード（latest-mac.yml か alpha-mac.yml）を *-mac.yml で拾う', /dist-desktop\/\*-mac\.yml/.test(macArtifacts) && !/latest-mac\.yml/.test(macArtifacts) && /compgen -G 'dist-desktop\/\*-mac\.yml'/.test(verifyMac.run), macArtifacts);
     const winNode = testYml.jobs.test.strategy.matrix.include.find(m => m.os === 'windows-latest').node;
     const nodeOf = job => job.steps.find(s => String(s.uses).startsWith('actions/setup-node'))?.with?.['node-version'];
     t.ok('release の Node は test.yml の Windows の脚と同じ版', [windows, releaseTests].every(job => String(nodeOf(job)) === String(winNode)), `${nodeOf(windows)} / ${nodeOf(releaseTests)} / ${winNode}`);

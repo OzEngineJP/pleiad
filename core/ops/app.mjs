@@ -23,7 +23,8 @@ const result = z.object({
 const capability = z.object({ supported: z.boolean(), reason: z.string().nullable() });
 const updateStatus = z.object({
   version: z.string(),
-  channel: z.enum(['stable', 'beta']).nullable(),
+  // alpha: 設定 › 一般の「α 版を受け取る」（人の画面からだけ変えられる。AI の操作にはチャンネルを変えるものが無い）
+  channel: z.enum(['stable', 'beta', 'alpha']).nullable(),
   target: z.string().nullable(),
   phase: z.string(),
   progress: z.number().nullable(),

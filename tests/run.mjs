@@ -607,6 +607,8 @@ const SUITES = [
   // データ置き場を共有する 2 つのプロセス。本物の子プロセスを 2 本起動する
   './unit/mcp-oauth-processes.mjs',
   './unit/desktop-updates.mjs',
+  // 更新のチャンネル（α 版）: タグとフィードの名前・チャンネルごとの Release の選び方（β と安定版は α を選ばない）・α を外しても前の版に戻らない
+  './unit/alpha-channel.mjs',
   './unit/desktop-lifecycle.mjs',
   // 更新のノート（前に入っていた版の記録・途中の版のノートの切り出しと取得・版の比較）
   './unit/update-release-notes.mjs',

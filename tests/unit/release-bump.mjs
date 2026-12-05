@@ -3,12 +3,14 @@
 //   - 通れば package.json 1 か所・package-lock.json 2 か所・原稿・web/release-info.json の 4 ファイルだけを commit し、タグ v<版> を作る
 //   - push は --push のときだけ（`git push --atomic origin main v<版>` で main とタグが一緒に届く）。既定は次に打つ命令を出すだけ
 //   - release:prepare / 原稿の検査が落ちたら、版と生成物を元に戻して commit もタグも作らない
+//   - α（X.Y.Z-alpha.N）は統合ブランチ（integ/*）の上でだけ打て、タグは alpha-v<版>。X.Y.Z は β・安定版より新しくする。
+//     --push は統合ブランチとタグを送り、公開を gh workflow run で起こす（origin が GitHub でなければ起こさない）。統合後の β はどの α より新しくする
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../lib/server.mjs';
-import { parseArgs, UsageError, bumpPackageJson, bumpPackageLock, checkNotes, notesTemplate, TEMPLATE_TITLE, TEMPLATE_ITEM } from '../../scripts/release-bump.mjs';
+import { parseArgs, UsageError, bumpPackageJson, bumpPackageLock, checkNotes, notesTemplate, TEMPLATE_TITLE, TEMPLATE_ITEM, alphaCoreError, githubRepoOf } from '../../scripts/release-bump.mjs';
 
 export const name = 'release-bump';
 export const title = '版上げのスクリプト: 前提の検査・版の書き換え（CRLF のまま）・commit とタグ・--push のときだけ atomic に送る';
@@ -31,6 +33,12 @@ export default async function (t) {
     t.ok('引数: --from <ブランチ>', parseArgs(['1.0.0-beta.1', '--from', 'integ/x']).from === 'integ/x');
     const bad = [[[], '版が無い'], [['abc'], '版の形'], [['1.0'], '版の形'], [['1.0.0-rc.1'], 'beta 以外'], [['1.0.0', '1.0.1'], '版が 2 つ'], [['1.0.0', '--wat'], '知らないオプション'], [['1.0.0', '--notes'], '値が無い'], [['1.0.0', '--notes', '--push'], '値が無い（次が別のオプション）'], [['1.0.0-beta.1', '--push', '--dry-run'], '同時に使えない']];
     for (const [argv, why] of bad) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
+    const al = parseArgs(['alpha-v0.12.1-alpha.2']);
+    t.ok('α: 版（先頭の alpha-v も外す）は --stable なしで通り、種類は alpha', al.version === '0.12.1-alpha.2' && al.kind === 'alpha' && parseArgs(['0.12.1-alpha.1']).kind === 'alpha' && parseArgs(['0.12.0-beta.1']).kind === 'beta');
+    for (const [argv, why] of [[['0.12.1-alpha.1', '--stable'], 'α に --stable'], [['0.12.1-alpha.1', '--from', 'integ/x'], 'α に --from']]) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
+    t.ok('α の X.Y.Z: β・安定版の最新より新しくなければ、PATCH を上げた版を案内する', alphaCoreError('0.12.0-alpha.1', ['0.12.0-beta.3', '0.11.0']).includes('0.12.1-alpha.1') && alphaCoreError('0.11.9-alpha.1', ['0.12.0']).includes('0.12.1-alpha.1'));
+    t.ok('α の X.Y.Z: β・安定版の最新より新しければ通る（ほかの α は比べない）', alphaCoreError('0.12.1-alpha.2', ['0.12.0-beta.3', '0.12.1-alpha.1']) === null && alphaCoreError('0.13.0-alpha.1', ['0.12.0']) === null);
+    t.ok('公開を起こす先: origin が GitHub のときだけ owner/repo（ほかは null）', githubRepoOf('https://github.com/OzEngineJP/pleiad.git') === 'OzEngineJP/pleiad' && githubRepoOf('git@github.com:OzEngineJP/pleiad.git') === 'OzEngineJP/pleiad' && githubRepoOf('https://github.com/a/b') === 'a/b' && githubRepoOf('D:/tmp/origin.git') === null && githubRepoOf('') === null);
   }
 
   // ---- 版の書き換え --------------------------------------------------------------------------------------------------
@@ -69,11 +77,13 @@ export default async function (t) {
     fs.mkdirSync(path.join(work, 'releases'), { recursive: true });
     fs.mkdirSync(path.join(work, 'web'));
     fs.mkdirSync(path.join(work, 'scripts'));
+    fs.mkdirSync(path.join(work, 'desktop'));
     git(work, 'init', '-q', '-b', 'main');
     for (const [k, v] of [['user.name', 'T'], ['user.email', 't@example.com'], ['core.autocrlf', 'false'], ['commit.gpgsign', 'false'], ['tag.gpgsign', 'false']]) git(work, 'config', k, v);
     for (const f of ['release-info.mjs', 'release-bump.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(work, 'scripts', f));
-    // release-info.mjs は版の比較を web/versions.mjs から読む（画面と同じもの）
+    // release-info.mjs は版の比較を web/versions.mjs から読む（画面と同じもの）。版の種類とタグは desktop/release-channel.cjs
     fs.copyFileSync(path.join(ROOT, 'web', 'versions.mjs'), path.join(work, 'web', 'versions.mjs'));
+    fs.copyFileSync(path.join(ROOT, 'desktop', 'release-channel.cjs'), path.join(work, 'desktop', 'release-channel.cjs'));
     fs.writeFileSync(path.join(work, '.gitignore'), 'temporary/\n');
     fs.writeFileSync(path.join(work, 'package.json'), PKG('0.1.0-beta.2'));
     fs.writeFileSync(path.join(work, 'package-lock.json'), LOCK('0.1.0-beta.2'));
@@ -254,6 +264,60 @@ export default async function (t) {
       const headAfter = git(work, 'rev-parse', 'HEAD');
       t.ok('--from + --push: 早送りした commit も版の commit も、タグと一緒に origin に届く（警告は出ない）', pushed.code === 0 && git(origin, 'rev-parse', 'main') === headAfter && git(origin, 'rev-parse', 'v0.3.0-beta.1^{commit}') === headAfter && git(origin, 'rev-parse', 'main~1') === integ && !pushed.out.includes('まだ push していない'), pushed.out);
       t.ok('（フックの上でも）スクリプトを使わない main への commit は、版上げのあとも断られる', sh('git', ['commit', '--allow-empty', '-q', '-m', 'direct'], work).code !== 0);
+    }
+
+    // α: 統合ブランチ（integ/*）の上でだけ打てる。タグは alpha-v<版>。main の β は、統合のあとどの α より新しくする
+    {
+      const mainTip = git(work, 'rev-parse', 'HEAD');   // 0.3.0-beta.1（origin/main と同じ）
+      const pkgNow = () => fs.readFileSync(path.join(work, 'package.json'), 'utf8');
+      const stop = (label, r, needle, version = '0.3.0-beta.1') => t.ok(`α の前提: ${label}は止まる（終了コード 1・何も書かない）`, r.code === 1 && r.out.includes(needle) && pkgNow() === PKG(version), `${r.code} ${r.out}`);
+      stop('main の上で α', bump(['0.3.1-alpha.1', '--dry-run']), '統合ブランチ（integ/*）');
+      git(work, 'branch', '-q', '-D', 'integ');   // integ/* の名前と重なる（--from の試験で使った）
+      git(work, 'checkout', '-q', '-b', 'integ/a', 'main');
+      fs.writeFileSync(path.join(work, 'alpha.txt'), 'alpha\n');
+      git(work, 'add', '--', 'alpha.txt');
+      git(work, 'commit', '-q', '-m', 'feature alpha');
+      git(work, 'push', '-q', '-u', 'origin', 'integ/a');
+      const integTip = git(work, 'rev-parse', 'HEAD');
+      stop('統合ブランチの上で β', bump(['0.3.1-beta.1', '--dry-run']), 'main でない');
+      stop('X.Y.Z が β・安定版の最新（0.3.0-beta.1）と同じ', bump(['0.3.0-alpha.1', '--dry-run']), '0.3.1-alpha.1');
+      git(work, 'checkout', '-q', '-b', 'integ/local');
+      stop('origin に無い統合ブランチ', bump(['0.3.1-alpha.1', '--dry-run']), 'origin に integ/local が無い');
+      git(work, 'checkout', '-q', '-b', 'integ/old', 'main~1');   // 0.3.0-beta.1 の版上げの前（版は 0.2.0）
+      stop('origin/main を含まない統合ブランチ', bump(['0.3.1-alpha.1', '--dry-run']), 'origin/main を含んでいない', '0.2.0');
+      git(work, 'checkout', '-q', 'integ/a');
+      git(work, 'branch', '-q', '-D', 'integ/local', 'integ/old');
+
+      // 通る（push しない）: 統合ブランチに版の commit とタグ alpha-v<版>。送る命令と公開を起こす命令を出す
+      const alphaNotes = () => fs.writeFileSync(path.join(work, 'releases', '0.3.1-alpha.1.json'), notes('0.3.1-alpha.1'));
+      alphaNotes();
+      const r = bump(['0.3.1-alpha.1', '--skip-checks']);
+      const head = git(work, 'rev-parse', 'HEAD');
+      t.ok('α: 統合ブランチに 4 ファイルだけの commit とタグ alpha-v<版>（v<版> は作らない）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integTip && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.3.1-alpha.1.json', 'web/release-info.json'].join() && git(work, 'rev-parse', 'alpha-v0.3.1-alpha.1^{commit}') === head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.3.1-alpha.1'], work).code !== 0 && untouched(), `${r.code} ${r.out}`);
+      t.ok('α: main の CI と文書の確かめは飛ばすと知らせる', r.out.includes('main の CI を待たない') && r.out.includes('α は飛ばす'), r.out);
+      t.ok('α を push しないときは、統合ブランチとタグを送る命令・公開を起こす命令・やめる手順を出す（origin は動かない）', r.out.includes('git push --atomic origin integ/a alpha-v0.3.1-alpha.1') && r.out.includes('gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.3.1-alpha.1') && r.out.includes('git reset --hard origin/integ/a') && git(origin, 'rev-parse', 'integ/a') === integTip && git(origin, 'rev-parse', 'main') === mainTip, r.out);
+      const web = JSON.parse(fs.readFileSync(path.join(work, 'web', 'release-info.json'), 'utf8'));
+      t.ok('α の画面のノートは α の版を先頭に、β の原稿も持つ', web.version === '0.3.1-alpha.1' && web.releases[0].version === '0.3.1-alpha.1' && web.releases.some((x) => x.version === '0.3.0-beta.1'));
+
+      // --push: 統合ブランチとタグが一緒に届く。origin が GitHub でないので公開は起こさず、起こす命令を出して 1
+      git(work, 'tag', '-d', 'alpha-v0.3.1-alpha.1');
+      git(work, 'reset', '-q', '--hard', 'origin/integ/a');
+      alphaNotes();
+      const pushed = bump(['0.3.1-alpha.1', '--skip-checks', '--push']);
+      const pushedHead = git(work, 'rev-parse', 'HEAD');
+      t.ok('α --push: 統合ブランチとタグ alpha-v<版> が origin に一緒に届き、main は動かない', git(origin, 'rev-parse', 'integ/a') === pushedHead && git(origin, 'rev-parse', 'alpha-v0.3.1-alpha.1^{commit}') === pushedHead && git(origin, 'rev-parse', 'main') === mainTip && pushed.out.includes('git push --atomic origin integ/a alpha-v0.3.1-alpha.1'), pushed.out);
+      t.ok('α --push: origin が GitHub でなければ公開を起こさず、起こす命令を出して終了コード 1', pushed.code === 1 && pushed.out.includes('GitHub でない') && pushed.out.includes('gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.3.1-alpha.1'), `${pushed.code} ${pushed.out}`);
+
+      // 統合のあとの β（main）: どの α より新しくする。β の画面のノートには α の原稿を出さない
+      git(work, 'checkout', '-q', 'main');
+      fs.writeFileSync(path.join(work, 'releases', '0.3.0-beta.2.json'), notes('0.3.0-beta.2'));
+      const low = bump(['0.3.0-beta.2', '--from', 'integ/a', '--skip-checks']);
+      t.ok('統合のあとの β が α（0.3.1-alpha.1）より古いと止まり、main を戻す', low.code === 1 && low.out.includes('0.3.1-alpha.1') && low.out.includes('新しくない') && git(work, 'rev-parse', 'HEAD') === mainTip, `${low.code} ${low.out}`);
+      fs.rmSync(path.join(work, 'releases', '0.3.0-beta.2.json'));
+      fs.writeFileSync(path.join(work, 'releases', '0.3.1-beta.1.json'), notes('0.3.1-beta.1'));
+      const merged = bump(['0.3.1-beta.1', '--from', 'integ/a', '--skip-checks']);
+      const betaWeb = JSON.parse(fs.readFileSync(path.join(work, 'web', 'release-info.json'), 'utf8'));
+      t.ok('統合のあとの β（0.3.1-beta.1）は通り、タグは v<版>。β の画面のノートに α の原稿は出ない', merged.code === 0 && git(work, 'rev-parse', 'HEAD~1') === pushedHead && git(work, 'rev-parse', 'v0.3.1-beta.1^{commit}') === git(work, 'rev-parse', 'HEAD') && betaWeb.version === '0.3.1-beta.1' && !betaWeb.releases.some((x) => x.version.includes('alpha')) && betaWeb.releases.some((x) => x.version === '0.3.0-beta.1'), `${merged.code} ${merged.out}`);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

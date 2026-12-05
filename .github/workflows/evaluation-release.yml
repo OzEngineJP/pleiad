@@ -1,12 +1,13 @@
 name: Evaluation release
 on:
   push:
-    # v0.1.0（正式）と v0.2.0-beta.1（先行版）の両方。android-v... のタグでは発火しない
+    # v0.1.0（正式）と v0.2.0-beta.1（先行版）の両方。android-v... と alpha-v...（α）のタグでは発火しない。
+    # α は main から手動で起こし、tag に統合ブランチ（integ/*）の alpha-v のタグを渡す（scripts/release-bump.mjs <X.Y.Z-alpha.N> --push が送ってから起こす。docs/desktop-releases.md「α 版」）
     tags: ['v[0-9]*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag on main (v0.1.0 or v0.2.0-beta.1)
+        description: Existing release tag (v0.1.0 or v0.2.0-beta.1 on main, alpha-v0.2.1-alpha.1 on an integ/* branch)
         required: true
         type: string
 permissions:
@@ -71,9 +72,15 @@ jobs:
           persist-credentials: false
       - name: Validate release source
         run: |
-          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Expected release tag (vX.Y.Z or vX.Y.Z-beta.N)' }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+          if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+          } elseif ($env:RELEASE_TAG -cmatch '^alpha-v\d+\.\d+\.\d+-alpha\.\d+$') {
+            if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Alpha releases start from workflow_dispatch on main' }
+            if (!(git branch -r --contains HEAD --format='%(refname:short)' | Where-Object { $_ -like 'origin/integ/*' })) { throw 'Alpha release source must be on an integ/* branch' }
+            node desktop/release-channel.cjs $env:RELEASE_TAG | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Alpha release source must know the alpha channel and match the package version' }
+          } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
           if ((git rev-parse HEAD) -cne $env:CI_SHA) { throw 'Checkout does not match the commit checked against main CI' }
       # test.yml の Windows の脚と同じ Node
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -124,8 +131,15 @@ jobs:
           persist-credentials: false
       - name: Validate release source
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || { echo 'Expected release tag (vX.Y.Z or vX.Y.Z-beta.N)'; exit 1; }
-          git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
+            git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
+          elif [[ "$RELEASE_TAG" =~ ^alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
+            [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { echo 'Alpha releases start from workflow_dispatch on main'; exit 1; }
+            git branch -r --contains HEAD --format='%(refname:short)' | grep -q '^origin/integ/' || { echo 'Alpha release source must be on an integ/* branch'; exit 1; }
+            node desktop/release-channel.cjs "$RELEASE_TAG" > /dev/null || { echo 'Alpha release source must know the alpha channel and match the package version'; exit 1; }
+          else
+            echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1
+          fi
           [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")" ] || { echo 'Checkout does not match the pushed tag commit'; exit 1; }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -184,10 +198,18 @@ jobs:
           persist-credentials: false
       - name: Validate release source
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || { echo 'Expected release tag (vX.Y.Z or vX.Y.Z-beta.N)'; exit 1; }
-          git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
+            git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
+          elif [[ "$RELEASE_TAG" =~ ^alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
+            [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { echo 'Alpha releases start from workflow_dispatch on main'; exit 1; }
+            git branch -r --contains HEAD --format='%(refname:short)' | grep -q '^origin/integ/' || { echo 'Alpha release source must be on an integ/* branch'; exit 1; }
+            node desktop/release-channel.cjs "$RELEASE_TAG" > /dev/null || { echo 'Alpha release source must know the alpha channel and match the package version'; exit 1; }
+          else
+            echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1
+          fi
           [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")" ] || { echo 'Checkout does not match the pushed tag commit'; exit 1; }
-          [ "v$(node -p "require('./package.json').version")" = "$RELEASE_TAG" ] || { echo 'Tag must match package version'; exit 1; }
+          version="$(node -p "require('./package.json').version")"
+          [ "v$version" = "$RELEASE_TAG" ] || [ "alpha-v$version" = "$RELEASE_TAG" ] || { echo 'Tag must match package version'; exit 1; }
       # 同梱する Swift のヘルパー（scripts/build-computer-mac.cjs）を computer-mac-helper.yml と同じ Xcode で作る
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_16.4.app
@@ -263,7 +285,8 @@ jobs:
           done < <(find dist-desktop -maxdepth 2 -name '*.app' -print0)
           [ "$count" -eq 1 ] || { echo "Expected one $PLY_MAC_ARCH app, found $count"; exit 1; }
           [ "$(lipo -archs "$app/Contents/MacOS/Pleiad")" = "${PLY_MAC_ARCH/x64/x86_64}" ] || { echo "Pleiad.app is not $PLY_MAC_ARCH"; exit 1; }
-          [ -f dist-desktop/latest-mac.yml ] || { echo 'Missing latest-mac.yml'; exit 1; }
+          # mac のフィードの名前は版の種類で決まる（β・安定版は latest-mac.yml、α は alpha-mac.yml。desktop/release-channel.cjs）。名前の照合は publish の release-mac-merge.mjs がする
+          compgen -G 'dist-desktop/*-mac.yml' > /dev/null || { echo 'Missing the mac update feed (*-mac.yml)'; exit 1; }
       - name: Remove notarization key
         if: always()
         run: rm -f "$RUNNER_TEMP/apple-api-key.p8"
@@ -279,7 +302,7 @@ jobs:
             dist-desktop/*.dmg
             dist-desktop/*.zip
             dist-desktop/*.blockmap
-            dist-desktop/latest-mac.yml
+            dist-desktop/*-mac.yml
   # Windows のビルド・署名。ci-gate・mac のジョブと並んで走り、配布物を artifact windows-release に置く（公開は publish のジョブ。全部のテストは release-tests）
   windows:
     # 署名・ストアの Secrets は Environment「release」にだけ置く（main と v* のタグからしか使えない）
@@ -302,9 +325,15 @@ jobs:
           persist-credentials: false
       - name: Validate release source
         run: |
-          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Expected release tag (vX.Y.Z or vX.Y.Z-beta.N)' }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+          if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+          } elseif ($env:RELEASE_TAG -cmatch '^alpha-v\d+\.\d+\.\d+-alpha\.\d+$') {
+            if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Alpha releases start from workflow_dispatch on main' }
+            if (!(git branch -r --contains HEAD --format='%(refname:short)' | Where-Object { $_ -like 'origin/integ/*' })) { throw 'Alpha release source must be on an integ/* branch' }
+            node desktop/release-channel.cjs $env:RELEASE_TAG | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Alpha release source must know the alpha channel and match the package version' }
+          } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and (git rev-parse HEAD) -cne (git rev-parse "$($env:GITHUB_SHA)^{commit}")) { throw 'Checkout does not match the pushed tag commit' }
       # test.yml の Windows の脚と同じ Node（CI の結果を使うとき、OS・Node・lockfile・commit が CI と同じになる）
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -315,7 +344,8 @@ jobs:
         run: |
           node scripts/release-info.mjs --require-new-notes
           if ($LASTEXITCODE -ne 0) { throw 'Release notes are missing, invalid or unchanged' }
-          if ("v$((Get-Content package.json -Raw | ConvertFrom-Json).version)" -ne $env:RELEASE_TAG) { throw 'Tag must match package version' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -cne $env:RELEASE_TAG -and "alpha-v$version" -cne $env:RELEASE_TAG) { throw 'Tag must match package version' }
           git diff --exit-code -- web/release-info.json
           if ($LASTEXITCODE -ne 0) { throw 'Commit the output of npm run release:prepare before tagging' }
       - name: Configure isolated test paths
@@ -417,9 +447,15 @@ jobs:
           persist-credentials: false
       - name: Validate release source
         run: |
-          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Expected release tag (vX.Y.Z or vX.Y.Z-beta.N)' }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+          if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+          } elseif ($env:RELEASE_TAG -cmatch '^alpha-v\d+\.\d+\.\d+-alpha\.\d+$') {
+            if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Alpha releases start from workflow_dispatch on main' }
+            if (!(git branch -r --contains HEAD --format='%(refname:short)' | Where-Object { $_ -like 'origin/integ/*' })) { throw 'Alpha release source must be on an integ/* branch' }
+            node desktop/release-channel.cjs $env:RELEASE_TAG | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Alpha release source must know the alpha channel and match the package version' }
+          } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
           if ((git rev-parse HEAD) -cne $env:CI_SHA) { throw 'Checkout does not match the commit checked against main CI' }
           # ビルド（windows・mac）は照合を待たずに、タグの push の commit で作っている。照合した commit もそれと同じであること
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:CI_SHA -cne (git rev-parse "$($env:GITHUB_SHA)^{commit}")) { throw 'Checked commit does not match the pushed tag commit' }
@@ -443,12 +479,12 @@ jobs:
         with:
           pattern: mac-*
           path: ${{ runner.temp }}/mac-builds
-      # CPU ごとの latest-mac.yml を 1 つにまとめる（scripts/release-mac-merge.mjs。両 CPU がそろわなければ止まる）
+      # CPU ごとの mac のフィード（β・安定版は latest-mac.yml、α は alpha-mac.yml）を 1 つにまとめる（scripts/release-mac-merge.mjs。両 CPU がそろわなければ止まる）
       - name: Merge macOS builds
         if: needs.mac.result == 'success'
         run: |
           $builds = Join-Path $env:RUNNER_TEMP 'mac-builds'
-          $version = $env:RELEASE_TAG.Substring(1)
+          $version = $env:RELEASE_TAG -creplace '^(alpha-)?v', ''
           node scripts/release-mac-merge.mjs (Join-Path $env:RUNNER_TEMP 'mac-release') $version (Join-Path $builds 'mac-x64') (Join-Path $builds 'mac-arm64')
           if ($LASTEXITCODE -ne 0) { throw 'macOS builds could not be merged' }
       - name: Verify and publish
@@ -460,7 +496,7 @@ jobs:
           # BUILD-INFO.json の signing と、無署名のときの確かめ（windows のジョブの配布物と食い違えば止まる）
           PLY_WINDOWS_SIGNING: ${{ vars.PLY_WINDOWS_SIGNING == 'none' && 'none' || '' }}
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG
-  # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。
+  # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。α（alpha-v のタグ）では起こさない（docs/desktop-releases.md「α 版」）。
   # 版は名指ししない: 古いタグのやり直しで本番が後戻りしないよう、Plus 側が公開済みの最新を選ぶ。
   # トークンは Plus の Actions の起動だけができるもの（docs/desktop-releases.md「Plus への通知」）。
   # 秘密を使うので site-rebuild と同じく publish から分け、権限も checkout も持たず、release の環境に置く。
@@ -468,7 +504,7 @@ jobs:
   plus-app-release:
     needs: publish
     environment: release
-    if: ${{ !cancelled() && needs.publish.result == 'success' && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !startsWith(inputs.tag || github.ref_name, 'alpha-') && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
