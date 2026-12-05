@@ -3,6 +3,7 @@
 //   - ターンのシェルへ渡す: 開始時と途中の保存・削除で渡し直し、一覧の文は名前だけ。エージェントが値を表示しても、画面へ出る前に伏せる（履歴の読み直しも）
 //   - 入力欄の `!` の行にも同じ値が渡り、出力の秘密の値は伏せる
 //   - AI の操作（pleiad_control）: 一覧は値なし・変数は書ける・人の操作（secrets.save）は見えない・AI が作った値は承認カード・入力のカード（secrets.request）
+//   - アカウントの層: 人は作れる・消せる。AI の消す・使い道・変数・隠す名前の作成は承認カードを出さずに断り、返りに値は無い
 //   - 入力のカード: 待たずに返る → カード（値は載せない）→ 人が保存 → 項目ができ、保存した名前だけが会話へ届く。カードの「許可」では保存にならない
 //   - サイトでの入力（core/secret-fill.mjs）: origin が合うときだけ Input.insertText で入れる。返りに値は無い
 import fs from 'node:fs/promises';
@@ -132,12 +133,42 @@ export default async function (t) {
     const info2 = JSON.parse((await c.runTurn({ sessionId, prompt: 'secrets-info' })).events.filter((e) => e.type === 'text.delta').map((e) => e.text).join('') || '{}');
     t.ok('保存後に始めたターンにも、保存した値が環境変数として渡る', info2.names?.includes('STRIPE_KEY'), JSON.stringify(info2));
 
+    // ---- アカウントの層（ほかの PC にも渡る項目）: 人は作れる。AI は承認カードを出さずに断る。返りに値は出ない
+    const ACC = 'acc-' + 'p'.repeat(28);
+    const acc = await invoke('secrets.save', { kind: 'secret', label: 'ACCOUNT_TOKEN', value: ACC, env: { name: 'ACCOUNT_TOKEN', scope: 'all' }, layer: 'account' });
+    const accVar = await invoke('secrets.save', { kind: 'var', label: 'ACCOUNT_VAR', value: 'shared', env: { name: 'ACCOUNT_VAR', scope: 'all' }, layer: 'account' });
+    const accList = await invoke('secrets.list');
+    t.ok('人はアカウントの層に作れる（一覧の rows に層が出て、秘密の値は無い）', accList.rows.find((i) => i.id === acc.id)?.layer === 'account'
+      && accList.rows.find((i) => i.id === accVar.id)?.layer === 'account' && !JSON.stringify(accList).includes(ACC) && !JSON.stringify(acc).includes(ACC));
+    const aiAttempts = [
+      ['secrets.delete', { id: acc.id }, 'ACCOUNT_ITEM'],
+      ['secrets.setUses', { id: acc.id, env: { name: 'ACCOUNT_TOKEN', scope: { folders: [repo] } } }, 'ACCOUNT_ITEM'],
+      ['secrets.setVariable', { id: accVar.id, name: 'ACCOUNT_VAR', value: 'ai-changed' }, 'ACCOUNT_ITEM'],
+      ['secrets.create', { kind: 'secret', label: 'Shadow', value: 'shadow-' + 's'.repeat(20), env: { name: 'ACCOUNT_TOKEN' } }, 'DUPLICATE_NAME'],
+      // この PC の項目の渡す名前を、アカウントの層の名前に変えて隠すのも、承認した後ではなくカードの前に断る
+      ['secrets.setUses', { id: s.id, env: { name: 'ACCOUNT_TOKEN', scope: 'all' } }, 'DUPLICATE_NAME'],
+    ];
+    for (const [op, args, code] of aiAttempts) {
+      r = await c.runTurn({ sessionId, prompt: control(op, args) });
+      t.ok(`AI の ${op}: アカウントの層の項目・名前には承認カードを出さずに ${code} で断る（返りに値は無い）`,
+        toolText(r).includes(code) && !r.events.some((e) => e.type === 'permission') && !toolText(r).includes(ACC), toolText(r));
+    }
+    const accAfter = await invoke('secrets.list');
+    t.ok('AI の試みのあとも、アカウントの層の項目はそのまま（消えず・変わらず・隠す項目も無い）',
+      accAfter.rows.find((i) => i.id === acc.id)?.env?.scope === 'all' && accAfter.rows.find((i) => i.id === accVar.id)?.value === 'shared'
+      && !accAfter.rows.some((i) => i.label === 'Shadow') && accAfter.rows.find((i) => i.id === s.id)?.env?.name === 'API_TOKEN');
+    r = await c.runTurn({ sessionId, prompt: control('secrets.list') });
+    t.ok('AI の secrets.list: アカウントの層の秘密の値も無い', toolText(r).includes('ACCOUNT_TOKEN') && !toolText(r).includes(ACC), toolText(r));
+    await invoke('secrets.delete', { id: acc.id });
+    await invoke('secrets.delete', { id: accVar.id });
+    t.ok('人はアカウントの層の項目を消せる', !(await invoke('secrets.list')).rows.some((i) => i.id === acc.id || i.id === accVar.id));
+
     // ---- 消す
     r = await c.runTurn({ sessionId, prompt: control('secrets.delete', { id: s.id }) });
     t.ok('AI が秘密の値を消すのは承認カード', r.events.some((e) => e.type === 'permission' && e.settingChange?.op === 'secrets.delete'), toolText(r));
     await invoke('secrets.delete', { id: s.id });
     t.ok('人は消せる。消したら渡らない', !(await invoke('secrets.list')).items.some((i) => i.id === s.id));
-    t.ok('ここまでの全部の画面への送信に、秘密の値が無い', !raw.some((m) => m.includes(TOKEN) || m.includes(SAVED)));
+    t.ok('ここまでの全部の画面への送信に、秘密の値が無い', !raw.some((m) => m.includes(TOKEN) || m.includes(SAVED) || m.includes(ACC)));
   } finally {
     c.close();
     await server.stop();
