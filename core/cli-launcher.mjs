@@ -1,7 +1,7 @@
 // pleiad CLI（bin/pleiad.mjs）の起動口と、外の AI に渡す MCP の設定（docs/design.md「操作の一覧」の CLI）。
 //
 // - 起動口は bin/ の pleiad.cmd（Windows）と pleiad（シェルスクリプト）。デスクトップ版では resources/app/bin に入り、
-//   Ply.exe（mac は Pleiad.app の MacOS/Pleiad）の内蔵 Node で bin/pleiad.mjs を走らせる。リポジトリでは node で走らせる
+//   Pleiad.exe（mac は Pleiad.app の MacOS/Pleiad）の内蔵 Node で bin/pleiad.mjs を走らせる。リポジトリでは node で走らせる
 // - サーバーは起動時に bin/ を自分の PATH の先頭に足す。会話のシェル（Claude・Codex・Antigravity のプロセスと `!` の行）はそれを継ぐ
 // - 外の AI の MCP 設定は実行場所の外にある固定の Node 実行ファイルと起動スクリプトを指す
 // - サーバーが版ごとの実行場所で走るときは、NSIS は置き場直下の固定起動口、Store は App Execution Alias を使う
@@ -52,7 +52,7 @@ export const STORE_CLI_ENTRY = "const p=require('node:path');const s=p.join(p.di
 
 /**
  * 外の AI（Claude Code など）の MCP の設定に貼る pleiad mcp の起動の仕方。
- *   execPath  サーバーを走らせている実行ファイル（デスクトップ版は Ply.exe、npm start は node）。実行場所で走るときは版に依らない起動口（stableCli）
+ *   execPath  サーバーを走らせている実行ファイル（デスクトップ版は Pleiad.exe、npm start は node）。実行場所で走るときは版に依らない起動口（stableCli）
  *   electron  Electron の内蔵 Node か（ELECTRON_RUN_AS_NODE=1 を付ける）
  *   dataDir   サーバーのデータ置き場。既定（~/.agent-host）と違えば AGENT_HOST_DATA を付ける
  * 返り: { command, args, env, json（mcpServers の JSON の文字列）, claude（claude mcp add のコマンド） }

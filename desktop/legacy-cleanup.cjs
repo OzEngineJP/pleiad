@@ -1,0 +1,27 @@
+// 内部名を変える前の版（Issue #134）が %LOCALAPPDATA% に残した、もう使わない置き場の片付け。
+// 消すのは更新の一時置き場（electron-updater のダウンロードの置き場）だけで、利用者のデータ（userData・データ置き場・実行場所）には触れない。
+// 旧い置き場の名前は、旧い package.json の name から作られた <name>-updater。今の更新の置き場と同じ名前なら（package.json の name がまだ同じなら）消さない。
+const nodeFs = require('node:fs');
+const nodePath = require('node:path');
+
+const LEGACY_UPDATER_CACHE = 'agent-host-updater'; // legacy-name-ok
+
+/**
+ * Windows の旧い更新の置き場を消す。戻り値は消したか。無い・今の置き場と同じ・消せなかったときは false（起動を止めない）
+ * @param options.platform      process.platform
+ * @param options.env           環境変数（LOCALAPPDATA を読む）
+ * @param options.packageName   今の package.json の name（今の更新の置き場は <name>-updater）
+ * @param options.fs            試験では偽物
+ */
+function removeLegacyUpdaterCache({ platform = process.platform, env = process.env, packageName = '', fs = nodeFs } = {}) {
+  if (platform !== 'win32' || !env?.LOCALAPPDATA) return false;
+  if (`${packageName}-updater`.toLowerCase() === LEGACY_UPDATER_CACHE) return false;
+  const dir = nodePath.win32.join(env.LOCALAPPDATA, LEGACY_UPDATER_CACHE);
+  try {
+    if (!fs.existsSync(dir)) return false;
+    fs.rmSync(dir, { recursive: true, force: true });
+    return true;
+  } catch { return false; }
+}
+
+module.exports = { removeLegacyUpdaterCache, LEGACY_UPDATER_CACHE };

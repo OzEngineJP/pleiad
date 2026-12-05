@@ -100,8 +100,8 @@ export default async function (t) {
     buffer.writeUInt32LE(0x4550, 128); buffer.writeUInt16LE(machine, 132);
     return buffer;
   };
-  const x64 = path.join(builds, 'win-unpacked', 'Ply.exe');
-  const arm64 = path.join(builds, 'win-arm64-unpacked', 'Ply.exe');
+  const x64 = path.join(builds, 'win-unpacked', 'Pleiad.exe');
+  const arm64 = path.join(builds, 'win-arm64-unpacked', 'Pleiad.exe');
   try {
     for (const file of [x64, arm64]) await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(x64, executable(0x8664)); await fs.writeFile(arm64, executable(0xaa64));

@@ -227,6 +227,7 @@ function runMainForRecovery({
     './file-bridge.cjs': { attachFileBridge: () => {} },
     './resident.cjs': { attachResident: options => { calls.residentOptions = options; return { keepOnClose: () => false }; } },
     './login-item.cjs': loginItem,
+    './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {}, update: () => {}, find: () => null, check: () => { throw new Error('no'); }, entries: () => [] }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: () => Promise.resolve() },
