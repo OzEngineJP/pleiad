@@ -59,7 +59,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     id: 'remote', group: 'application', get label() { return t('settings.nav.remote'); },
     loadBody: async () => {
       const [{ RemoteSettings }] = await Promise.all([import('./settings/RemoteSettings'), remote.prepare()]);
-      return () => <RemoteSettings source={remote} />;
+      return () => <RemoteSettings source={remote} t={t} />;
     },
   });
   if (notifications) entries.push({
@@ -147,7 +147,6 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   });
   if (device) entries.push({
     id: 'general', group: 'application', get label() { return t('settings.nav.general'); },
-    get visible() { return device.general.getSnapshot().resident?.available === true; },
     loadBody: async () => {
       const { GeneralSettings } = await import('./settings/GeneralSettings');
       return () => <GeneralSettings source={device.general} t={t} />;

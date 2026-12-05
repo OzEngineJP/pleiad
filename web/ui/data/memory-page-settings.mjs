@@ -3,14 +3,13 @@
 
 /**
  * @param {Pick<Transport, 'request' | 'subscribe'>} transport
- * @param {Pick<BotEnablement, 'read' | 'write'>} botEnablement
+ * @param {Pick<BotEnablement, 'read'>} botEnablement
  */
 export function createMemoryPageOperations(transport, botEnablement) {
   const invoke = (op, args = {}) => transport.request('invoke', { op, args });
   return {
     invoke,
     readEnabled: botEnablement.read,
-    writeEnabled: botEnablement.write,
     setPreference: (key, value) => transport.request('setPref', { key, value }),
     readStatus: () => invoke('memory.learnStatus'),
     retry: () => invoke('memory.learnNow'),

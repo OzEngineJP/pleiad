@@ -1,4 +1,4 @@
-// 設定 › リモート › ほかの PC のクラウドのまとまりを、1280・ライトで 1 枚撮る。
+// 設定 › ホストと端末 › ほかの PC のクラウドのまとまりを、1280・ライトで 1 枚撮る。
 // node tests/browser/remote-cloud-desktop.cjs
 const fs = require('node:fs');
 const os = require('node:os');
@@ -73,14 +73,11 @@ async function main() {
   try {
     await page.goto(`http://127.0.0.1:${server.port}/?token=${encodeURIComponent(server.token)}`, { waitUntil: 'load' });
     await page.waitForSelector('html[data-agent-gate]', { state: 'attached', timeout: 15000 });
-    await page.locator('#settings').click();
-    await page.waitForSelector('#settingsView:not([hidden])', { timeout: 15000 });
-    await page.locator('#settingsNav #remoteTab').click();
-    await page.waitForSelector('#remotePanel:not([hidden])', { timeout: 15000 });
-    await page.locator('#remotePanel button[data-fk="seg-other"]').click();
-    const cloudRow = page.locator('#remotePanel [data-fk="cloud"]');
+    await page.evaluate(() => { location.hash = '#pleiad/settings/remote'; });
+    await page.waitForSelector('#hs-other-pcs', { state: 'attached', timeout: 15000 });
+    const cloudRow = page.locator('#hs-other-pcs [data-fk="cloud"]');
     await cloudRow.waitFor({ state: 'visible', timeout: 15000 });
-    const firstGroupText = await page.locator('#remotePanel .rm-group').first().innerText();
+    const firstGroupText = await page.locator('#hs-other-pcs .rm-group').first().innerText();
     if (!firstGroupText.includes('Pleiad Agent') || !firstGroupText.includes('クラウド（Pleiad Agent）') || !firstGroupText.includes('止まっています')) {
       throw new Error(`unexpected first group: ${firstGroupText}`);
     }
@@ -91,7 +88,7 @@ async function main() {
 
     // 行を押して詳しい画面の「開く」まで確かめる
     await cloudRow.click();
-    const openBtn = page.locator('#remotePanel [data-fk="cloud-open"]');
+    const openBtn = page.locator('#hs-other-pcs [data-fk="cloud-open"]');
     await openBtn.waitFor({ state: 'visible', timeout: 10000 });
     await openBtn.click();
     await page.waitForFunction(() => window.__cloudOpenCalls === 1, null, { timeout: 10000 });

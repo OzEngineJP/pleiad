@@ -9,7 +9,7 @@ import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs
 import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
-import { mountHeaderUsage, mountOnboardingCwd, mountPlusApproval } from '../../generated/react.mjs';
+import { mountHeaderUsage, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { authLinks } from '../../auth-links.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 
@@ -120,7 +120,7 @@ export function createClientSettings(dependencies) {
     if (ev.type === 'mcpAuth') { window.dispatchEvent(new CustomEvent('pleiad:mcp-auth', { detail: ev })); return true; }
     // Claude のアカウントの claude.ai のログイン（claude auth login）の進み具合。設定のアカウントの画面へ渡す
     if (ev.type === 'claudeLogin') { claudeAccounts.loginEvent(ev); connectorsLoginEvent(ev); return true; }
-    // リモート（ホスト側）の状態とペアリング。承認のダイアログはどの画面にいても出す（web/remote.mjs）
+    // リモート（ホスト側）の状態とペアリング。承認のダイアログはどの画面にいても出す（RemoteApproval）
     if (ev.type === 'remoteStatus' || ev.type === 'remotePairing') {
       // 端末の追加の承認待ちは、ホストの画面だけが OS の通知でも知らせる（端末の画面では許可できない）
       if (ev.type === 'remotePairing' && ev.phase === 'request' && runtime.osActions === true) completionNotifications.deviceWaiting(ev.request);
@@ -165,6 +165,7 @@ export function createClientSettings(dependencies) {
       initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
       loginItem: !window.plyRemote ? window.plyDesktop?.loginItem : undefined,
       platform: window.plyDesktop?.platform, voiceUnavailable: browserEmbedded ? unavailableVoice() : undefined,
+      botEnablement,
     });
     autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
     memorySettings = {
@@ -173,6 +174,8 @@ export function createClientSettings(dependencies) {
       getAuth: (id) => state.auth.get(id),
       // 設定を閉じて、その bot のページへ（記憶の欄がそこにある）
       openBot: (id) => { onboarding.close(); channelsUi.show({ kind: 'bot', id, memory: true }); },
+      // bot のスイッチは、設定 › ホストと端末にある
+      openHostSettings: () => settingsConnection.openSettings('general'),
       // 記憶の整理に使うエージェント（memoryLearnBackend は心拍と共用。core の learn.mjs と同じ解決順: 空なら会話の既定、それも無ければ先頭。
       // 明示の id が残って消えた（stale）ときは core もそこで失敗するので、別のエージェントの認証を当てない = null）
       learnBackend: () => {
@@ -214,7 +217,11 @@ export function createClientSettings(dependencies) {
         : account && capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account }) : openAgentConns(backend),
       get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
     };
-    remoteSettings = createRemoteSettings({ request: requestHost, open: onboarding.open, plusHosts });
+    remoteSettings = createRemoteSettings({
+      request: requestHost, open: onboarding.open, plusHosts,
+      openWorkspaceHosts: () => settingsConnection.openSettings('plus-organization'),
+    });
+    mountRemoteApproval(remoteSettings);
     // 設定 › Pleiad Plus
     plusSettings = createPlusSettings({
       request: requestHost, getPrefs: () => state.prefs,
