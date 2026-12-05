@@ -1052,6 +1052,7 @@ const SUITES = [
   './unit/opencode-adopt.mjs',
   './unit/server-agent-account-restart.mjs',
   './unit/antigravity-accounts.mjs',
+  './unit/antigravity-refusal-hang.mjs',
   './unit/antigravity-account-login.mjs',
   './unit/antigravity-logout.mjs',
   './unit/claude-accounts.mjs',
