@@ -121,7 +121,8 @@ const settled = (page) => page.waitForFunction(() => [...document.querySelectorA
 const shot = async (page, name) => {
   if (/hearing/.test(name)) await settled(page); if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, `voice-call-${name}.png`) }); } };
 let lastPage = null;
-const msOf = (page, scope) => page.locator(`${scope} .vc-micwrap`).first().getAttribute('data-ms');
+// 読み上げ中でも聞いている（話して止める。いつも入っている）ので、読み上げ中は speaking-live。この試験では speaking として扱う
+const msOf = async (page, scope) => { const v = await page.locator(`${scope} .vc-micwrap`).first().getAttribute('data-ms'); return v === 'speaking-live' ? 'speaking' : v; };
 async function until(fn, label, ms = 30000) {
   const end = Date.now() + ms;
   let last;
@@ -153,12 +154,10 @@ async function newPage({ width = 1280, height = 820, scheme = 'light', reduced =
 }
 
 try {
-  // ---- 準備: fake のログイン・キー・設定（エコー除去を切って、偽のマイクの音を素通しにする）
+  // ---- 準備: fake のログイン・キー・設定
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
   await admin.cmd('setVoiceKey', { key: KEY });
-  // 受け取りの一言・待ちの実況は、読み上げの間はマイクを閉じる（半二重。エコー除去を切っているため）ので、時刻で話す偽のマイクの場面では切る。専用の場面（下）で入れる
-  await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { echoCancellation: false, ackPhrase: false, narration: false } } });
 
   // ===== Chats の会話 =====
   {
@@ -222,12 +221,6 @@ try {
     await until(async () => (await msOf(page, '#composer')) === 'speaking', 'speaking', 30000);
     check((await page.locator('#thread .m.ai').last().innerText()).includes('署名の鍵は'), '返事の文字は通話していないときと同じ出方で表示される');
     check(await page.locator('#thread .vc-hint').isVisible(), '読み上げ中は返事の下に［止める］の一行');
-    check((await page.locator('#thread .vc-hint').innerText()).includes('エコー除去がオフ'), 'エコー除去なしで始めた通話では、ヒントは「いまはマイクを閉じています（エコー除去がオフのとき）」');
-    // 通話中にエコー除去を入れても、この通話の録音の制約は変わらない。ヒントも変わらず（割り込みが有効に見えない）、次の通話から効く
-    await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { echoCancellation: true } } });
-    await sleep(700);
-    check((await page.locator('#thread .vc-hint').innerText()).includes('エコー除去がオフ') && (await msOf(page, '#composer')) === 'speaking', '通話中に設定のエコー除去を入れても、この通話の表示（閉じている）は変わらない');
-    await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { echoCancellation: false } } });
     await until(async () => (await page.locator('.vc-underlay .vc-ul').count()) > 0, 'underline', 15000);
     const widths = [];
     for (let i = 0; i < 4; i++) { widths.push(await page.locator('.vc-underlay .vc-ul').first().evaluate((n) => new DOMMatrix(getComputedStyle(n).transform).a)); await sleep(350); }
@@ -300,8 +293,6 @@ try {
     fs.writeFileSync(replyFile, JSON.stringify(scenario === 'steer'
       ? { when: QUESTION, script: 'bg 1 16' }
       : { when: QUESTION, steps: [{ tool: 'Grep', input: { pattern: 'x' }, result: 'x', ms: 14000 }, { text: '調べ終わりました。' }] }));
-    // 効果音: steer の場面はオフ（鳴らない）、queued の場面は「すべて」（待ちの音が鳴る）
-    await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { sounds: scenario === 'queued' ? 'all' : 'off' } } });
     const { page, context } = await newPage(scenario === 'steer' ? { on: scenarioBrowser, width: 360, height: 760, scheme: 'dark', beeps: true } : { on: scenarioBrowser, beeps: true });
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
@@ -322,12 +313,9 @@ try {
       await until(async () => { for (let i = 0; i < 3; i++) if (!/AI に渡しました/.test(await label(i))) return false; return true; }, 'all delivered', 40000);
       check(true, '渡った瞬間に、3 通とも「AI に渡しました」へ（✓）。ずっと「次の区切り」のまま残らない');
       await shot(page, 'chat-delivery-sent-360-dark');
-      check((await page.evaluate(() => window.__beeps ?? [])).length === 0, '効果音がオフ（既定）なら、通話の開始も送信も何も鳴らさない');
     } else {
       await until(async () => (await rows.count()) === 3, 'three rows (queued)', 60000);
       await until(async () => (await rows.nth(2).locator('.vc-dl-queued').count()) === 1, 'queued label', 30000);
-      const beeps = await page.evaluate(() => window.__beeps ?? []);
-      check(beeps.filter((v) => v === 400).length >= 2 && beeps.includes(520) && beeps.includes(660), '効果音「すべて」: 送信待ちに入ったら「待ち」（同じ 400Hz を 2 回）、送ったら「送った」（520Hz）、通話の開始（660→880Hz）が鳴る', beeps);
       check(/送信待ち · この作業が終わると送ります/.test(await label(1)) && /送信待ち · この作業が終わると送ります/.test(await label(2)), '作業中に渡せないものは「送信待ち · この作業が終わると送ります」（時計）。会話の中の同じ場所に置く');
       check(await rows.nth(1).getByRole('button', { name: '取り消す' }).isVisible() && await rows.nth(2).getByRole('button', { name: '取り消す' }).isVisible(), '送信待ちの行に［取り消す］');
       check(await page.locator('#thread .mw.vc-queued').count() === 2 && /AI に渡しました/.test(await label(0)), '送信待ちは面を一段薄くし、先に渡ったものは「AI に渡しました」');
@@ -343,16 +331,14 @@ try {
     await scenarioBrowser.close();
     scenarioBrowser = null;
   }
-  await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { sounds: 'off' } } });
   identifyBursts = false;
 
   // ===== 待っている間の声: 受け取りの一言・待ちの実況 =====
-  // 受け取りの一言・待ちの実況は読み上げの間マイクを閉じる（このテストはエコー除去を切った半二重）ので、声を話し終えたあとの場面だけで入れる
+  // 受け取りの一言・待ちの実況は、いつも入っている。この場面で読み上げに出る文を確かめる
   {
     const ttsFrom = api.records.tts.length;
     fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ tool: 'Grep', input: { pattern: 'secret-pattern-xyz' }, result: 'x', ms: 16000 }, { text: '調べ終わりました。' }] }));
     resetTranscript();
-    await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ackPhrase: true, narration: true } } });
     // 前の場面で使った Chromium の録音を再利用せず、先頭から話す。
     scenarioBrowser = await launch(wav);
     const { page, context } = await newPage({ on: scenarioBrowser });
@@ -378,7 +364,6 @@ try {
     await context.close();
     await scenarioBrowser.close();
     scenarioBrowser = null;
-    await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ackPhrase: false, narration: false } } });
     fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
     await sleep(500);
   }
@@ -595,14 +580,7 @@ try {
     check(!(await page.locator('#voicePanel').innerHTML()).includes(KEY), '設定 › 通話の DOM にキーが無い');
     await shot(page, 'settings-voice-1280-light');
     const settingsText = await page.locator('#voicePanel').innerText();
-    check(['話の区切り', '短め', '標準', '長め', '割り込み', '話して読み上げを止める', '効果音', '少なめ', '受け取りの一言', '待ちの実況'].every((w) => settingsText.includes(w)), '設定 › 通話に、話の区切り・割り込み・効果音が足されている');
-    check((await page.locator('#voicePanel .vc-seg[aria-label="区切りの長さ"] button[aria-checked=true]').innerText()) === '標準' && (await page.locator('#voicePanel .vc-seg[aria-label="効果音"] button[aria-checked=true]').innerText()) === 'オフ', '既定は区切り 標準・効果音 オフ（承認済み）');
-    check(await page.locator('#voicePanel input[type=checkbox]').first().isDisabled(), 'エコー除去がオフの間は「話して読み上げを止める」を選べない（効かないので）');
-    await page.locator('#voicePanel .vc-seg[aria-label="区切りの長さ"] button', { hasText: '長め' }).click();
-    await until(async () => (await page.locator('#voicePanel .vc-seg[aria-label="区切りの長さ"] button[aria-checked=true]').innerText()) === '長め' && /約 2\.0 秒/.test(await page.locator('#voicePanel .vc-est').innerText()), 'turn hold saved');
-    check(true, '区切りを「長め」にすると、その場で保存され、待つ長さの説明が替わる');
-    await page.locator('#voicePanel .vc-seg[aria-label="区切りの長さ"] button', { hasText: '標準' }).click();
-    await until(async () => (await page.locator('#voicePanel .vc-seg[aria-label="区切りの長さ"] button[aria-checked=true]').innerText()) === '標準', 'turn hold back');
+    check(['聞き取りのモデル', '言語'].every((w) => settingsText.includes(w)) && !['話の区切り', '割り込み', '効果音', '受け取りの一言', '待ちの実況', 'エコー除去'].some((w) => settingsText.includes(w)), '設定 › 通話は、モデルと言語だけ（話の区切り・割り込み・効果音などは製品で決めた動きで、設定に出さない）');
     await page.setViewportSize({ width: 360, height: 900 });
     check(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), '設定 › 通話は 360 幅で横にはみ出さない');
     await shot(page, 'settings-voice-360-light');

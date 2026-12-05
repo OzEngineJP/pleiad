@@ -45,14 +45,14 @@ export class CaptureError extends Error {
 }
 
 /**
- * @param {{ context: AudioContext, echoCancellation?: boolean, onFrame: (frame: { pcm: ArrayBuffer, rms: number, ms: number }) => void }} o
+ * @param {{ context: AudioContext, onFrame: (frame: { pcm: ArrayBuffer, rms: number, ms: number }) => void }} o
  *   context は通話の開始（クリック）で作って resume 済みのもの。再生と共有する
  */
-export function createCapture({ context, echoCancellation = true, onFrame }) {
+export function createCapture({ context, onFrame }) {
   let stream = null, node = null, source = null, sink = null, moduleUrl = null;
 
   async function open() {
-    const constraints = { audio: { echoCancellation, noiseSuppression: echoCancellation, autoGainControl: echoCancellation, channelCount: 1 } };
+    const constraints = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } };
     // 使用中・不明は 1 回だけ 400ms 後に黙ってやり直す（負荷時に取り合いで落ちる）。権限拒否・機器なしは直し方が違うのでやり直さない
     for (let attempt = 0; ; attempt++) {
       try { return await navigator.mediaDevices.getUserMedia(constraints); }

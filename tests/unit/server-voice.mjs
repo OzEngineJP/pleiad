@@ -50,13 +50,13 @@ export default async function (t) {
     t.ok('voice.status: 登録済みになる。キーは返さない', (await c.cmd('invoke', { op: 'voice.status' })).hasKey === true && !JSON.stringify(await c.cmd('invoke', { op: 'voice.status' })).includes(KEY));
 
     // ---- 設定（settings.set の voice）
-    const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'vivian', maxCallMinutes: 20 } } });
-    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'vivian' && set1.value.maxCallMinutes === 20 && set1.value.sttModel === 'microsoft/mai-transcribe-2');
+    const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'vivian' } } });
+    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'vivian' && set1.value.sttModel === 'microsoft/mai-transcribe-2' && !('maxCallMinutes' in set1.value));
     const invalid = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { maxCallMinutes: 0 } } }).catch((e) => e);
     t.ok('settings.set voice: 範囲外・形の違う値・知らない欄は INVALID', invalid.code === 'INVALID' && (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { surprise: 1 } } }).catch((e) => e)).code === 'INVALID');
     t.ok('settings.set voice: key を含めようとしても受けない（キーは human-only の別の口）', (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { apiKey: KEY } } }).catch((e) => e)).code === 'INVALID');
-    const reset = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: null, maxCallMinutes: null } } });
-    t.ok('settings.set voice: null の欄は既定に戻す', reset.value.ttsVoice === 'ono_anna' && reset.value.maxCallMinutes === 30);
+    const reset = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: null } } });
+    t.ok('settings.set voice: null の欄は既定に戻す', reset.value.ttsVoice === 'ono_anna');
 
     // ---- /voice-ws の認可
     const noToken = await voiceSocket({ port: server.port, token: 'wrong' }).catch((e) => e);
