@@ -51,7 +51,7 @@ export default async function (t) {
   t.ok('human-only から外した 14 のコマンドは、MCP と CLI に出る操作（危険度つき）の legacyCommand で、除外表に無い', wrong.length === 0, wrong.map(([c]) => c).join(' '));
   t.ok('スマホの通知の購読の登録（notifyRegister）は画面の内部（ui-internal）', baseline.commands.notifyRegister === 'ui-internal');
   t.ok('走査が既知の prefs のキーを拾う（走査の規則が壊れていない）',
-    ['computerUse', 'autoCompaction', 'delegationRouting', 'plyInstructions', 'claudeAccount', 'mode', 'model', 'backend'].every((k) => prefKeys.includes(k)), prefKeys.join(' '));
+    ['contextRebuild', 'autoCompaction', 'delegationRouting', 'plyInstructions', 'claudeAccount', 'mode', 'model', 'backend'].every((k) => prefKeys.includes(k)), prefKeys.join(' '));
   t.ok('基準の書き出しを読み戻せる', JSON.stringify(JSON.parse(formatBaseline(baseline))) === JSON.stringify(baseline));
 
   // ---- 自己診断: 仮の基準と仮のレジストリで、落とすべきものを落とす

@@ -3945,7 +3945,7 @@
         }
       },
       "legacyCommand": "setRemoteResident",
-      "input": "1f4b75a6de1e"
+      "input": "5ce74a75cdd4"
     },
     {
       "id": "remote.status",
@@ -6010,24 +6010,6 @@
       ]
     },
     {
-      "key": "childThreadRenderer",
-      "risk": "write",
-      "riskOf": false,
-      "writable": true,
-      "prefKeys": [
-        "childThreadRenderer"
-      ]
-    },
-    {
-      "key": "chromeAutoAllow",
-      "risk": "write",
-      "riskOf": true,
-      "writable": true,
-      "prefKeys": [
-        "chromeAutoAllow"
-      ]
-    },
-    {
       "key": "chromeIdleCloseMinutes",
       "risk": "write",
       "riskOf": false,
@@ -6158,15 +6140,6 @@
       "writable": true,
       "prefKeys": [
         "externalSitePermissions"
-      ]
-    },
-    {
-      "key": "instructionBudget",
-      "risk": "write",
-      "riskOf": false,
-      "writable": true,
-      "prefKeys": [
-        "instructionBudget"
       ]
     },
     {
@@ -6334,20 +6307,6 @@
       "agent-bound-never-full": "human-only=hidden",
       "agent-bound-readonly": "human-only=hidden"
     },
-    "childThreadRenderer": {
-      "human": "write=allow",
-      "agent-unbound": "write=allow",
-      "agent-bound-ask": "write=allow",
-      "agent-bound-never-full": "write=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
-    },
-    "chromeAutoAllow": {
-      "human": "write=allow guarded=allow",
-      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
-      "agent-bound-ask": "write=allow guarded=ask",
-      "agent-bound-never-full": "write=allow guarded=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
-    },
     "chromeIdleCloseMinutes": {
       "human": "write=allow",
       "agent-unbound": "write=allow",
@@ -6452,13 +6411,6 @@
       "agent-bound-ask": "write=allow guarded=ask",
       "agent-bound-never-full": "write=allow guarded=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
-    },
-    "instructionBudget": {
-      "human": "write=allow",
-      "agent-unbound": "write=allow",
-      "agent-bound-ask": "write=allow",
-      "agent-bound-never-full": "write=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "launchAtLogin": {
       "human": "guarded=allow",

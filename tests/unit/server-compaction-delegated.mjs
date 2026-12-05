@@ -98,12 +98,11 @@ export default async function (t) {
     t.ok('子の 2 ターン目からは子自身の固定の部分を使う（80000 + 100000 + 33000 = 213000）', again.at(-1) === '213000'
       && firstRow?.compaction?.source === 'own' && firstRow.compaction.threshold === 180000, `${again} ${JSON.stringify(firstRow?.compaction)}`);
 
+    // 空きは固定の 10 万。送っても（0・小さい値でも）変わらず、断られもしない。放置圧縮を切っても子の窓は同じ
     const saved = await c.cmd('setAutoCompaction', { settings: settings({ enabled: false, delegatedHeadroom: 50000, claude: { enabled: false, delayMinutes: 15 } }) });
-    t.ok('空きの保存', saved.delegatedHeadroom === 50000 && (await c.cmd('prefs')).autoCompaction.delegatedHeadroom === 50000);
-    t.ok('放置圧縮を切っていても、子には新しい空きの窓（60000 + 50000 + 33000 = 143000）を渡す', (await childWindow(c, parent, seen)).window === '143000');
-
-    const refused = await c.cmd('setAutoCompaction', { settings: settings({ delegatedHeadroom: 20000 }) }).then(() => false, () => true);
-    t.ok('30000 未満（0 を除く）の空きは断る', refused && (await c.cmd('prefs')).autoCompaction.delegatedHeadroom === 50000);
+    t.ok('空きを送っても固定の 100000 のまま（保存済みの別の値は消さない）', saved.delegatedHeadroom === 100000 && !saved.enabled
+      && (await c.cmd('prefs')).autoCompaction.delegatedHeadroom === 100000);
+    t.ok('放置圧縮を切っていても、子には固定の空きの窓（60000 + 100000 + 33000 = 193000）を渡す', (await childWindow(c, parent, seen)).window === '193000');
   } finally {
     c.close();
     await server.stop();
@@ -114,12 +113,12 @@ export default async function (t) {
   c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const restarted = await childWindow(c, parent, seen);
-    t.ok('起動し直しても直近の固定の部分を使う（60000 + 50000 + 33000 = 143000）',
-      restarted.window === '143000' && restarted.row.compaction?.source === 'same', JSON.stringify(restarted.row.compaction));
+    t.ok('起動し直しても直近の固定の部分を使う（60000 + 100000 + 33000 = 193000）',
+      restarted.window === '193000' && restarted.row.compaction?.source === 'same', JSON.stringify(restarted.row.compaction));
 
     await c.cmd('setAutoCompaction', { settings: settings({ delegatedHeadroom: 0 }) });
-    const off = await childWindow(c, parent, seen);
-    t.ok('0（オフ）なら子にも渡さず、タスクに閾値を残さない', off.window === 'none' && off.row.compaction == null);
+    const stillOn = await childWindow(c, parent, seen);
+    t.ok('空きに 0 を送っても子の窓は固定のまま（オフにできない）', stillOn.window === '193000' && stillOn.row.compaction?.headroom === 100000);
   } finally {
     c.close();
     await server.stop();

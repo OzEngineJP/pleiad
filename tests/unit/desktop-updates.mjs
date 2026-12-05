@@ -179,20 +179,23 @@ export default async function(t) {
       controller.snapshot().channel === 'stable' && updater.channel === 'latest');
     t.ok('First install does not announce an upgrade', !controller.snapshot().notice);
     t.ok('New installs prepare updates automatically but never auto-install', controller.snapshot().autoDownload && !updater.autoInstallOnAppQuit);
-    await controller.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: true });
+    // 前の版が updates.json に書いた autoCheck / autoDownload は読まない（いつもオン）。書き直しても消さず、そのまま残す
+    await fs.writeFile(file, JSON.stringify({ channel: 'stable', autoCheck: false, autoDownload: false }));
     const manual = new Updates({ updater: new FakeUpdater(), version: '0.1.0', file, enabled: true, install: async () => {} });
     await manual.init();
-    t.ok('Existing manual-download choice is preserved', !manual.snapshot().autoDownload);
+    t.ok('Old manual-download and no-check values are read as always on', manual.snapshot().autoDownload && manual.snapshot().autoCheck);
+    await manual.command('preferences', { channel: 'stable' });
+    const kept = JSON.parse(await fs.readFile(file, 'utf8'));
+    t.ok('Old values stay in the file when it is rewritten', kept.autoCheck === false && kept.autoDownload === false && kept.channel === 'stable');
     t.ok('Stable defaults and explicit install', updater.channel === 'latest' && !updater.allowPrerelease && !updater.allowDowngrade && !updater.autoDownload && !updater.autoInstallOnAppQuit);
     await rejects('Cannot install before downloading', () => controller.command('install'));
     await controller.command('check');
     t.ok('Successful checks expose their time', Number.isFinite(Date.parse(controller.snapshot().lastChecked)));
-    t.ok('Check does not download without consent', controller.snapshot().phase === 'available' && updater.downloads === 0);
-    await controller.command('download');
+    t.ok('Check downloads the found update without asking, but never installs', controller.snapshot().phase === 'downloaded' && updater.downloads === 1 && installed === 0);
+    await rejects('Download needs an offered update', () => controller.command('download'));
     t.ok('Download never installs', controller.snapshot().phase === 'downloaded' && installed === 0);
-    await controller.command('preferences', { channel: 'stable', autoDownload: true, autoCheck: false });
-    t.ok('Downloaded update keeps phase and target when autoCheck/autoDownload change', controller.snapshot().phase === 'downloaded' && controller.snapshot().target === '0.2.0' && controller.snapshot().autoDownload === true && controller.snapshot().autoCheck === false);
-    await controller.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: true });
+    await controller.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: false });
+    t.ok('Old autoCheck/autoDownload values in a preferences call are ignored and the downloaded update stays', controller.snapshot().phase === 'downloaded' && controller.snapshot().target === '0.2.0' && controller.snapshot().autoDownload === true && controller.snapshot().autoCheck === true);
     const checks = updater.checks; await controller.command('check');
     t.ok('Periodic check preserves downloaded update', updater.checks === checks + 1 && controller.snapshot().phase === 'downloaded' && controller.snapshot().target === '0.2.0');
     updater.fail = true; await controller.command('check'); updater.fail = false;
@@ -211,7 +214,7 @@ export default async function(t) {
     const regularVersion = make('0.2.1'); await regularVersion.init();
     t.ok('正式版の版番号でも保存済みのベータ更新チャンネルを維持する',
       regularVersion.snapshot().channel === 'beta' && updater.channel === 'beta' && updater.allowPrerelease);
-    class QuietUpdater extends EventEmitter { checks = 0; async checkForUpdates() { this.checks++; this.emit(this.latest ? 'update-available' : 'update-not-available', { version: this.latest }); } async downloadUpdate() {} }
+    class QuietUpdater extends EventEmitter { checks = 0; async checkForUpdates() { this.checks++; this.emit(this.latest ? 'update-available' : 'update-not-available', { version: this.latest }); } async downloadUpdate() { this.emit('update-downloaded'); } }
     const quiet = new QuietUpdater();
     const timed = new Updates({ updater: quiet, version: '0.1.0', file: path.join(dir, 'auto.json'), enabled: true, install: async () => {} });
     await timed.init();
@@ -221,23 +224,23 @@ export default async function(t) {
     timed.lastAttempt = Date.now() - 61_000;
     t.ok('Automatic check runs again once the gap has passed', await timed.auto(60_000) && quiet.checks === 2);
     quiet.latest = '0.2.0'; await timed.auto();
-    t.ok('Automatic check leaves an offered update alone', timed.snapshot().phase === 'available' && !await timed.auto() && quiet.checks === 3);
+    t.ok('Automatic check downloads the found update', timed.snapshot().phase === 'downloaded' && quiet.checks === 3);
     await timed.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: false });
-    t.ok('Changing autoCheck alone preserves offered update', timed.snapshot().phase === 'available' && !timed.snapshot().autoCheck);
-    quiet.latest = null; await timed.command('check');
-    t.ok('Automatic check respects the opt-out', timed.snapshot().phase === 'current' && !await timed.auto() && quiet.checks === 4);
+    quiet.latest = null;
+    t.ok('Automatic check cannot be turned off', timed.snapshot().autoCheck === true && await timed.auto() && quiet.checks === 4);
     // downloading / installing 中は preferences を拒否し、downloaded 中は channel 切替だけ待機をクリアする
     let finishDownload, finishInstall;
     class ControllableUpdater extends EventEmitter {
       async checkForUpdates() { this.emit('update-available', { version: '0.2.0', releaseNotes: 'notes', plyReleases: [{ version: '0.2.0', date: '2026-11-01', title: 'v0.2.0', body: 'body' }] }); }
-      async downloadUpdate() { await new Promise(resolve => { finishDownload = resolve; }); this.emit('update-downloaded'); }
+      async downloadUpdate() { this.onDownload?.(); await new Promise(resolve => { finishDownload = resolve; }); this.emit('update-downloaded'); }
     }
     const ctrlUpdater = new ControllableUpdater();
     const prefsCtrl = new Updates({ updater: ctrlUpdater, version: '0.1.0', file: path.join(dir, 'prefs-phase.json'), enabled: true, install: () => new Promise(resolve => { finishInstall = resolve; }) });
     await prefsCtrl.init();
-    await prefsCtrl.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: true });
-    await prefsCtrl.command('check');
-    const downloadingRun = prefsCtrl.command('download');
+    await prefsCtrl.command('preferences', { channel: 'stable' });
+    const started = new Promise(resolve => { ctrlUpdater.onDownload = resolve; });
+    const downloadingRun = prefsCtrl.command('check');
+    await started;
     await rejects('Preferences are rejected while downloading', () => prefsCtrl.command('preferences', { channel: 'beta', autoDownload: true, autoCheck: true }));
     finishDownload(); await downloadingRun;
     t.ok('Download finishes after rejected preferences', prefsCtrl.snapshot().phase === 'downloaded' && prefsCtrl.snapshot().target === '0.2.0');
@@ -256,9 +259,10 @@ export default async function(t) {
       prefsCtrl.snapshot().phase === 'idle' && prefsCtrl.snapshot().target === null && prefsCtrl.snapshot().notes === '' && prefsCtrl.snapshot().releases.length === 0
       && prefsCtrl.snapshot().channel === 'beta' && ctrlUpdater.channel === 'beta' && ctrlUpdater.allowPrerelease && !ctrlUpdater.allowDowngrade);
     const persisted = make('0.2.0'); await persisted.init();
-    t.ok('Manual checks and download preference persist', !persisted.snapshot().autoCheck && persisted.snapshot().autoDownload);
+    t.ok('Automatic check and download are always on after a restart', persisted.snapshot().autoCheck && persisted.snapshot().autoDownload);
+    const downloadsBeforePersisted = updater.downloads;
     await persisted.command('check');
-    t.ok('Opted-in automatic download runs after check', updater.downloads === 2 && persisted.snapshot().phase === 'downloaded');
+    t.ok('Automatic download runs after check', updater.downloads === downloadsBeforePersisted + 1 && persisted.snapshot().phase === 'downloaded');
     const offline = make('0.2.0'); await offline.init(); updater.fail = true;
     await rejects('Network error propagates', () => offline.command('check'));
     t.ok('Network failure is recoverable', offline.snapshot().phase === 'error');
@@ -267,18 +271,16 @@ export default async function(t) {
     const downloadsBeforeNewer = updater.downloads; updater.latest = '0.3.0';
     await offline.command('check');
     t.ok('A newer release replaces the downloaded one', offline.snapshot().phase === 'downloaded' && offline.snapshot().target === '0.3.0' && updater.downloads === downloadsBeforeNewer + 1);
-    offline.state.autoDownload = false; updater.latest = '0.4.0';
-    await offline.command('check');
-    t.ok('Without automatic download a newer release is offered', offline.snapshot().phase === 'available' && offline.snapshot().target === '0.4.0' && updater.downloads === downloadsBeforeNewer + 1);
     updater.latest = '0.2.0';
     // 認証なしでも確認は進む。失敗の文は、トークンを付けたかと HTTP の状態コードで分ける
     let authenticated = false;
     const privateController = new Updates({ updater, version: '0.2.0', file, enabled: true, install: async () => {}, prepareCheck: async () => ({ authenticated }) });
-    privateController.state.autoDownload = false;
     const checksBeforeAuth = updater.checks;
     await privateController.command('check');
-    t.ok('A check without any credential is sent and succeeds', privateController.snapshot().phase === 'available' && updater.checks === checksBeforeAuth + 1 && !privateController.snapshot().error);
+    t.ok('A check without any credential is sent and succeeds', privateController.snapshot().phase === 'downloaded' && updater.checks === checksBeforeAuth + 1 && !privateController.snapshot().error);
     const failWith = async (controller, status) => {
+      // 確認がダウンロード済みの版を残して失敗を出さない経路ではなく、失敗の文を見る経路にするため、何も受けていない状態から始める
+      controller.state.phase = 'idle';
       updater.fail = true; updater.failure = Object.assign(new Error('secret request detail'), { statusCode: status });
       try { await rejects('Failed check surfaces as an error', () => controller.command('check')); } finally { updater.fail = false; updater.failure = null; }
       return controller.snapshot().error;
@@ -288,7 +290,7 @@ export default async function(t) {
     t.ok('Unauthenticated 429 is also the rate limit', await failWith(privateController, 429) === tr('update.rateLimited'));
     t.ok('Unauthenticated 404 is not presented as an authentication problem', await failWith(privateController, 404) === tr('update.networkFailed'));
     authenticated = true; await privateController.command('check');
-    t.ok('Authenticated check works and keeps the token out of state', privateController.snapshot().phase === 'available' && !JSON.stringify(privateController.snapshot()).includes('test-private-token'));
+    t.ok('Authenticated check works and keeps the token out of state', privateController.snapshot().phase === 'downloaded' && !JSON.stringify(privateController.snapshot()).includes('test-private-token'));
     for (const status of [401, 403]) t.ok(`Authenticated ${status} points at the credential`, await failWith(privateController, status) === tr('update.authFailed'));
     t.ok('Authenticated 404 (for example no stable release yet) is not blamed on the credential', await failWith(privateController, 404) === tr('update.networkFailed'));
     const authenticatedLimit = await failWith(privateController, 429);

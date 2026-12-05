@@ -45,8 +45,8 @@ export const SCOPE_TABLE = Object.freeze({
   backend: AHF, model: AHF, effort: AHF, mode: AHF, account: AHF, backends: AHF,
   worktree: F,
   shellTool: H, contextRebuild: H, chromeIdleCloseMinutes: H, confirmAgentSites: H, confirmExternalLoads: H,
-  agentSitePermissions: H, externalSitePermissions: H, chromeProfileNotes: H, chromeNewProfile: H, chromeAutoAllow: H,
-  computerUse: H, voice: H, botEnablement: H, plus: H, instructionBudget: H, childThreadRenderer: H,
+  agentSitePermissions: H, externalSitePermissions: H, chromeProfileNotes: H, chromeNewProfile: H,
+  computerUse: H, voice: H, botEnablement: H, plus: H,
   memoryLearnBackend: H, memoryLearnAt: H, memoryLearnPaused: H, memoryAutoLearn: H, memoryLearnFrom: H,
   plyInstructions: H, addedContext: H,
 });

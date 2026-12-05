@@ -58,10 +58,9 @@ CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通�
 ブラウザー版と、release 設定を使わずに作ったパッケージ（`npm run desktop:pack`・`Desktop packages`）では履歴を読めるが自動更新はしない。Microsoft Store 版は Store が更新するので、electron-updater を使わず、Store で更新する案内を出す（[microsoft-store.md](microsoft-store.md)「自動更新」）。
 release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` と配布先を埋め込む。Windows の無署名の配布（`PLY_WINDOWS_SIGNING=none`）もこの設定で作るので、自動更新を持つ。
 
-新規設定の既定は自動確認あり（起動15秒後、以降30分ごと。ウィンドウへ戻ったときも、前回の確認から10分以上あいていれば確認する）、自動ダウンロードあり、明示的な再起動のみ。
-既存の `autoDownload: false` は維持する。自動ダウンロードは設定からいつでも選べる（転送・適用中を除く）。
-自動確認をオフにすると手動確認だけになり、会社の管理端末でも更新時期を選べる。
-自動ダウンロードを許可しても、終了時・作業完了時の自動適用は行わない。
+自動確認（起動15秒後、以降30分ごと。ウィンドウへ戻ったときも、前回の確認から10分以上あいていれば確認する）と自動ダウンロードは常にオンで、設定では切れない。適用は明示的な再起動のみ。
+前の版が `updates.json` に書いた `autoCheck`・`autoDownload` は読んでも使わず、ファイルには消さずに残す（前の版へ戻しても値が生きる）。設定に残るのはチャンネル（ベータ）だけ。
+自動ダウンロードしても、終了時・作業完了時の自動適用は行わない。
 外部の Codex/Claude Code/Procway Code の導入・更新・認証情報には変更を加えない。
 
 更新設定は Electron userData の `updates.json` に保存する。初回インストールでは更新通知を出さず、
