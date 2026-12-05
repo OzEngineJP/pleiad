@@ -336,13 +336,6 @@ function setFields(layer, key, value) {
   else delete layer[key];
 }
 
-/** 項目ごとに重ねるキーの層への書き込み: その層で持つ項目（null の項目は外す）。項目が無ければ層のキーごと外す */
-function setFields(layer, key, value) {
-  const fields = fieldsOf({ [key]: value }, key);
-  if (Object.keys(fields).length) layer[key] = fields;
-  else delete layer[key];
-}
-
 /** setPref と同じ形で、層の key と backends[backendId][key] を書く。null は消す（広い層を継ぐ） */
 function writeLayer(layer, key, value, backendId) {
   if (isFieldKey(key)) { setFields(layer, key, value); return; }
