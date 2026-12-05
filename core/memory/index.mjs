@@ -6,7 +6,7 @@
 // createMemoryIndex({ file, loadSqlite, log }) → {
 //   sync(entries, hash)                          … 正本の写しを渡す。hash が前と違えば索引を作り直す（sqlite を使うときだけ重い）
 //   search({ query, layers?, limit, accept? })            … 語を AND で（3 文字未満の語は LIKE）。MemoryEntry[]（順位順）
-//   related({ text, layers?, exclude?, limit, accept? })  … 文章に関係する記憶（ターンの末尾用）。{ entry, score }[]
+//   related({ text, layers?, exclude?, limit, accept? })  … 文章に関係する記憶（スレッドの作業場所の候補など）。{ entry, score }[]
 //     accept(entry) … 呼び出し側の絞り込み（保存だけ・ほかの作業場所の記憶を外す）。順位づけと件数の上限の前に外すので、外した分で件数が減らない
 //   mode(): 'sqlite' | 'scan' | 'unknown'        … 今どちらの道か（テスト・診断用）
 //   close() }

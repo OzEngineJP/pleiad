@@ -1341,9 +1341,11 @@ export function wrapBackend(native) {
       if (kind) {
         try {
           await reportRebuild({ kind, phase: 'start' });
-          const taskNotices = (await store.get(id).catch(() => null))?.taskNotices ?? [];
-          // 画面と同じ分類（classifySystemMessages）を掛けてから渡す。`!` の入出力・コマンド・要約・包みの行は人の発言に混ざらない
-          const built = buildRebuildPackage({ messages: classifySystemMessages(messages), presents, taskNotices, ref, locale: args.locale });
+          const sessionMeta = await store.get(id).catch(() => null);
+          const taskNotices = sessionMeta?.taskNotices ?? [];
+          // 画面と同じ分類（classifySystemMessages）を掛けてから渡す。`!` の入出力・コマンド・要約は人の発言に混ざらない。
+          // bot の会話では包み（channelEvent）を発言の代わりとして組み立てる
+          const built = buildRebuildPackage({ messages: classifySystemMessages(messages), presents, taskNotices, ref, locale: args.locale, bot: Boolean(sessionMeta?.bot) });
           context = built.context;
           await fs.writeFile(ref, transcript);
           // 組み立てが済んだだけでは区切りにしない。新しい会話を採用（session イベント）したときに complete を残す

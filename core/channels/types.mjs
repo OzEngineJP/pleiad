@@ -48,7 +48,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   copyOf?: string,                                     // 分けたスレッドへ写した投稿の、元の投稿の id
  *   clientId?: string,                                   // 入力欄が送るたびに作る id（人の投稿だけ）。同じ id の投稿はもう一度作らない（送り直し・予定の送信）
  *   answerTo?: string,                                   // 同じスレッドの返信先の投稿 id（人の投稿だけ）。bot には元の投稿の書き出しを引用して届ける
- *   attachments?: { path: string, name: string, kind: 'image'|'file', mime: string, size: number|null, origin: 'device'|'host' }[],  // 人（と AI）が付けたファイル。本文の `[添付] パス` の行と対（Chats の添付と同じ印）。bot へは本文の印のまま渡る
+ *   attachments?: { path: string, name: string, kind: 'image'|'file', mime: string, size: number|null, origin: 'device'|'host' }[],  // 人（と AI）が付けたファイル。本文の `[添付] パス` の行と対（Chats の添付と同じ印）。起こした投稿の分はターンの attachments としても渡る
  *   reactions: { [emoji: string]: Author[] },
  *   taint?: 'webhook'|'web'|null,                         // 外から来た文を含む（記憶の根拠にしない）
  *   routine?: { routineId: string, runId: string, missed?: boolean, reason?: string, payload?: string },
@@ -219,7 +219,7 @@ export function channelThreadEnvelope({ channel, channelId, thread, posts }) {
 }
 /** 核の記憶の写し（会話の始まり・圧縮の後の最初のターンの notes） */
 export const memoryCoreEnvelope = (text) => `<${MEMORY_CORE_TAG}>\n${escapeBody(text)}\n</${MEMORY_CORE_TAG}>`;
-/** 毎ターンの末尾（時刻・記憶の差分・関係する記憶。notes） */
+/** 毎ターンの末尾（時刻・記憶の差分。notes） */
 export const turnContextEnvelope = (text) => `<${TURN_CONTEXT_TAG}>\n${escapeBody(text)}\n</${TURN_CONTEXT_TAG}>`;
 /** bot の思考の流れの末尾と気がかり（自分の下書き）。呼ばれたターンの末尾の notes と、心拍からの起こし方の本文。kind は 'tail'（呼ばれたターン）・'pulse'（自分で起きた） */
 export const innerEnvelope = ({ kind, at }, text) => `<${INNER_TAG}${attrs({ kind, at })}>\n${escapeBody(text)}\n</${INNER_TAG}>`;
