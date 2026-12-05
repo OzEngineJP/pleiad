@@ -3,8 +3,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
+
+// 置き場の既定の名前は core/paths.cjs だけが持つ（tests/lint-data-paths.mjs）。差し替え先・重なりの検査にはそこから取る
+const realPaths = createRequire(import.meta.url)('../../core/paths.cjs');
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -38,7 +42,7 @@ const REAL = Object.freeze({
   newId: 'dev.pleiad.desktop',
   productNames: ['Pleiad', 'Ply'],
   keychainServices: ['Pleiad Safe Storage', 'agent-host Safe Storage', 'Pleiad Dev Safe Storage'],
-  pathNames: ['.agent-host', '.pleiad', 'agent-host-runtime', 'pleiad-runtime'],
+  pathNames: [realPaths.DATA_DIR_NAME, realPaths.DEV_DATA_DIR_NAME, realPaths.RUNTIME_DIR_NAME, '.pleiad', 'pleiad-runtime'],
 });
 
 /** 試験用の識別子・名前・置き場が本物と重ならないこと。重なれば投げる（CI が本物のデータ・Keychain に触れないための関所） */
@@ -78,8 +82,8 @@ export function patchMigtestSource(root = repoRoot) {
   assertMacMigtestIsolated();
   const patches = [];
   patches.push(patchFile(root, 'core/paths.cjs', text => {
-    let out = replaceOnce(text, "const DATA_DIR_NAME = '.agent-host';", `const DATA_DIR_NAME = '${MIGTEST.dataDirName}';`, 'data dir name');
-    out = replaceOnce(out, "const RUNTIME_DIR_NAME = 'agent-host-runtime';", `const RUNTIME_DIR_NAME = '${MIGTEST.runtimeDirName}';`, 'runtime dir name');
+    let out = replaceOnce(text, `const DATA_DIR_NAME = '${realPaths.DATA_DIR_NAME}';`, `const DATA_DIR_NAME = '${MIGTEST.dataDirName}';`, 'data dir name');
+    out = replaceOnce(out, `const RUNTIME_DIR_NAME = '${realPaths.RUNTIME_DIR_NAME}';`, `const RUNTIME_DIR_NAME = '${MIGTEST.runtimeDirName}';`, 'runtime dir name');
     // macOS には LOCALAPPDATA が無い。open から起こしても環境変数を渡せないので、試験用ビルドでは専用の実行場所を焼き込む
     out = replaceOnce(out,
       '  return localAppData ? [path.join(localAppData, RUNTIME_DIR_NAME), path.join(localAppData, RUNTIME_FALLBACK_DIR)] : [];',
