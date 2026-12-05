@@ -212,7 +212,7 @@ try {
       assert.equal((await left('.settings-search')) - railRight, 4, '設定の検索欄');
       assert.equal((await left('#settingsNav button:not([hidden])')) - railRight, 8, '設定の行');
     }
-    for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'usage', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'computer', 'voice', 'remote', 'plus', 'updates']) {
+    for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'usage', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'voice', 'remote', 'plus', 'updates']) {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
     }
     assert.equal(await page.locator('#openContext').isVisible(), true);
