@@ -25,7 +25,7 @@ const { parse: parseYaml } = require('yaml');
 const { run: runProcess } = require('./process.cjs');
 const { moveUserData } = require('./identity-move.cjs');
 const { FLAG: LEGACY_SECRETS_FLAG } = require('./legacy-secrets.cjs');
-const { LEGACY_DIR, LEGACY_APP_NAME, isNewIdApp, legacyExecutable, bridgeConfig } = require('./mac-bridge.cjs');
+const { LEGACY_DIR, LEGACY_APP_NAME, isNewIdApp, legacyExecutable, bridgeConfig, removeBridgeStage } = require('./mac-bridge.cjs');
 
 const NEW_APP_NAME = 'Pleiad';
 const SEALED_BY = 'Pleiad';
@@ -256,6 +256,8 @@ async function migrateSecretKeys({
   const markerFile = nodePath.join(userData, MARKER_FILE);
   const marker = readMarker(fs, markerFile);
   const wrapped = createMigratingSafeStorage(safeStorage);
+  // 橋の作業場所（途中の zip・空の extracted/）は、新しい id の版には要らない。印と legacy-app はここでは消さない
+  removeBridgeStage({ fs, supportDir, log });
   if (marker?.done) { removeLegacyApp({ fs, supportDir, log }); return { status: 'already', safeStorage: wrapped }; }
 
   let available = false;

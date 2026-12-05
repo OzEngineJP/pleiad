@@ -121,6 +121,27 @@ export default async function (t) {
       t.ok('印が done なら legacy-app が残っていても消すだけ', result.status === 'already' && !exists(c.legacyDir));
     }
 
+    // ---- 橋の作業場所（stage/）は、新しい id の最初の起動で消す。印は残す ----
+    {
+      const stageCase = (marker) => {
+        const c = setup();
+        const bridgeDir = path.join(c.supportDir, 'bridge'); const stage = path.join(bridgeDir, 'stage');
+        fs.mkdirSync(path.join(stage, 'extracted'), { recursive: true }); fs.writeFileSync(path.join(stage, 'update.zip'), 'partial');
+        fs.writeFileSync(path.join(bridgeDir, 'bridge-failed.json'), '{}'); fs.writeFileSync(path.join(bridgeDir, 'bridge-admin-guidance.json'), '{}');
+        if (marker) fs.writeFileSync(path.join(c.userData, mig.MARKER_FILE), JSON.stringify(marker));
+        return { c, bridgeDir, stage };
+      };
+      const first = stageCase(null);
+      const r1 = await run(first.c);
+      t.ok('最初の起動（書き直す物が無い）で stage/ を消し、2 つの印は残す', r1.result.status === 'nothing' && !exists(first.stage) && exists(path.join(first.bridgeDir, 'bridge-failed.json')) && exists(path.join(first.bridgeDir, 'bridge-admin-guidance.json')));
+      const done = stageCase({ done: true, outcome: 'rewritten' });
+      const r2 = await run(done.c);
+      t.ok('済んだ印の起動でも、残っている stage/ を消す（印は残す）', r2.result.status === 'already' && !exists(done.stage) && exists(path.join(done.bridgeDir, 'bridge-failed.json')));
+      const unavailable = stageCase(null); standard(unavailable.c);
+      const r3 = await run(unavailable.c, { safeStorage: fakeSafeStorage(false) });
+      t.ok('暗号化が使えない起動でも stage/ は消える（zip を残さない）', r3.result.status === 'unavailable' && !exists(unavailable.stage));
+    }
+
     // ---- 暗号化が使えない（Linux の basic_text など）----
     {
       const c = setup(); standard(c);

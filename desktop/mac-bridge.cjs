@@ -32,6 +32,8 @@ const LEGACY_DIR = 'legacy-app';
 const BRIDGE_ENTRIES = Object.freeze([WORK_DIR, LEGACY_DIR]);
 /** 取った zip と展開した .app の置き場（bridge/ の中。毎回作り直す）。印は bridge/ の直下に置くので、作り直しで消えない */
 const STAGE_DIR = 'stage';
+/** 全件の走査で「管理者が要る」と出た結果を、軽い確かめで持ち続ける長さ。過ぎたら（修正されていないか）取り直す */
+const RESCAN_MS = 6 * 60 * 60 * 1000;
 /**
  * 印は <appData>/Pleiad/bridge/ の下に置く。<appData>/Pleiad の直下に置くと、N+1 の初回起動で identity-move が
  * 「中途半端なフォルダー」と見なし、Pleiad.stray-<時刻> へ退避してしまう（PRESERVED_ENTRIES は legacy-app・bridge だけ）
@@ -361,6 +363,20 @@ function takeFailureMarker({ fs = nodeFs, file, legacyFile }) {
 }
 
 /**
+ * N+1 の最初の起動: 橋の作業場所（stage/）を消す。途中で止まった zip や、入れ替えの後に残った空の extracted/ が対象。
+ * 印（bridge-failed.json・bridge-admin-guidance.json）と legacy-app は触らない。消せなければ false（次の起動でもう一度）
+ */
+function removeBridgeStage({ fs = nodeFs, supportDir, log = () => {} }) {
+  const dir = nodePath.join(supportDir, WORK_DIR, STAGE_DIR);
+  try {
+    if (!fs.existsSync(dir)) return false;
+    fs.rmSync(dir, { recursive: true, force: true });
+    log('bridge stage removed');
+    return true;
+  } catch (error) { log(`bridge stage remove failed: ${error?.code ?? 'error'}`); return false; }
+}
+
+/**
  * main が持つ橋。fs・run・fetch・spawn は試験で差し替える。
  * @param {object} o
  * @param {object} o.pkg package.json（macBridge）
@@ -371,7 +387,7 @@ function takeFailureMarker({ fs = nodeFs, file, legacyFile }) {
  */
 function createMacBridge({
   pkg, version, appPath, supportDir, feedFile, platform = process.platform, arch = process.arch, pid = process.pid,
-  fs = nodeFs, run = runProcess, fetchFn = globalThis.fetch, spawn = spawnDetached, log = () => {},
+  fs = nodeFs, run = runProcess, fetchFn = globalThis.fetch, spawn = spawnDetached, log = () => {}, now = Date.now,
   user = nodeOs.userInfo().username, uid = typeof process.getuid === 'function' ? process.getuid() : 0,
   home = nodeOs.homedir(), readBody = () => nodeFs.readFileSync(nodePath.join(__dirname, SWAP_SCRIPT), 'utf8'), onAdminGuidance = () => {},
 }) {
@@ -396,14 +412,19 @@ function createMacBridge({
     guidanceUrl: () => releasesPage({ fs, feedFile: feedFile ?? '' }),
   };
   const adminError = (version = '') => Object.assign(stepError('admin', 'administrator privileges would be required'), { bridgeStep: 'admin', guidanceUrl: bridge.guidanceUrl(), version });
-  // 全件の走査（7,000 件超の lstat）の結果。版ごとに 1 回だけ（この起動の間）。確認・入れ替えの直前は軽い確かめだけにする
+  // 全件の走査（7,000 件超の lstat）の結果。版ごとに持つ。確認・入れ替えの直前は軽い確かめだけにする。
+  // 「要らない」は、この起動の間は持つ（走査は 1 回）。「要る」は持ち続けず、RESCAN_MS が過ぎた後の確認と、落とす前の走査で、全件を取り直す
+  // （利用者が所有者を直す・root の項目を消すと、再起動なしで橋に戻れる）。案内は版ごとに 1 回のままで、繰り返さない
   const scanned = new Map();
   const needsAdmin = (version, { deep }) => {
-    if (scanned.get(version) === true) return true;
     if (targetNeedsAdmin({ fs, target: appPath, uid, deep: false })) return true;
-    if (!deep) return false;
-    if (!scanned.has(version)) scanned.set(version, targetNeedsAdmin({ fs, target: appPath, uid, deep: true }));
-    return scanned.get(version);
+    const known = scanned.get(version);
+    if (known && !known.needs) return false;
+    if (known && !deep && now() - known.at < RESCAN_MS) return true;
+    if (!known && !deep) return false;
+    const needs = targetNeedsAdmin({ fs, target: appPath, uid, deep: true });
+    scanned.set(version, { needs, at: now() });
+    return needs;
   };
   /**
    * 管理者権限が要る入れ先なら、その版の申し出を止める。初回だけ DMG の案内を出し、同じ版では繰り返さない。
@@ -489,6 +510,13 @@ function createMacBridge({
     recover: () => recoverLegacyApp({ fs, run, legacyDir, allowedTargets }),
     /** 起動時: 前回の入れ替えが失敗した印（読んで消す） */
     takeFailure: () => takeFailureMarker({ fs, file: markerFile, legacyFile: legacyMarkerFile }),
+    /** 起動時に出す案内を決めたことの記録（admin で止まった印を案内に回したとき、同じ版の案内を二度出さない） */
+    markGuided(version) {
+      if (guided.has(version) || readAdminGuidance({ fs, file: guidanceFile, legacyFile: legacyGuidanceFile, version })) return false;
+      guided.add(version);
+      try { writeAdminGuidance({ fs, file: guidanceFile, version }); } catch (error) { log(`bridge admin guidance marker: ${error?.message ?? error}`); }
+      return true;
+    },
   });
   return bridge;
 }
@@ -496,5 +524,6 @@ function createMacBridge({
 module.exports = {
   FEED_NAME, DEFAULT_BUNDLE_ID, DEFAULT_TEAM_ID, BRIDGE_ENTRIES, MARKER_FILE, ADMIN_GUIDANCE_FILE, INSTALL_PATH, SWAP_RECORD_FILE, SWAP_WORK_PREFIX, LEGACY_APP_NAME, LEGACY_DIR, SWAP_SCRIPT,
   homeInstallPath, bridgeConfig, parseBridgeFeed, offerFor, requirementString, verifyCommands, readAppInfo, appPathOf, isNewIdApp, legacyExecutable, releasesPage,
-  targetNeedsAdmin, readAdminGuidance, writeAdminGuidance, downloadVerified, stageUpdate, recoverLegacyApp, takeFailureMarker, createMacBridge,
+  targetNeedsAdmin, readAdminGuidance, writeAdminGuidance, downloadVerified, stageUpdate, recoverLegacyApp, takeFailureMarker, removeBridgeStage, createMacBridge,
+  RESCAN_MS,
 };

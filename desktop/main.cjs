@@ -234,6 +234,11 @@ async function settleMacBridge(bridge) {
       });
       return;
     }
+    // 入れ替えの最後の確かめで「管理者が要る」と分かって止まった（何も試していない）なら、「戻した」ではなく DMG の案内にする。同じ版で案内済みなら出さない
+    if (failure.step === 'admin') {
+      if (bridge.markGuided(failure.version)) await showMacBridgeAdminGuidance({ version: failure.version, url: bridge.guidanceUrl() });
+      return;
+    }
     const url = bridge.guidanceUrl();
     const { response } = await dialog.showMessageBox(window && !window.isDestroyed() ? window : undefined, {
       type: 'warning', title: 'Pleiad', message: t('update.bridgeRestoredTitle'), detail: t('update.bridgeRestored', { url }),
