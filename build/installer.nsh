@@ -270,7 +270,7 @@
             StrCpy $3 ""
             System::Call '$1->3(w .r3, i ${NSIS_MAX_STRLEN}, p 0, i 0) i .r0'
             ; LogicLib の ${andIf}・${orIf} には優先順位が無いので、旧い exe のどちらか（利用者ごと・全員用）と一致するかを別に求める
-            ; 32 ビットのインストーラーは、リンク先の "C:\Program Files\..." を "C:\Program Files (x86)\..." に読み替えて返すことがある。
+            ; 32 ビットのインストーラーの IShellLink::GetPath は、リンク先の "C:\Program Files\..." を "C:\Program Files (x86)\..." の綴りで返す（CI の windows-forward で、全員用の固定の比較に使った値を見て確かめた）。
             ; 全員用の旧い exe は両方の綴りと比べる（$4 = 64 ビット側の綴りの先頭を 32 ビット側に替えたもの）
             StrCpy $4 ""
             ${if} $pleiadFwdExeMachine != ""
@@ -291,13 +291,6 @@
                 StrCpy $0 "1"
               ${endIf}
             ${endIf}
-            !ifdef PLEIAD_TEST_PIN_DIR
-              ; 試験のビルドだけ、読めたリンク先と比べた結果を試験の作業場所に残す（実機の窓には出さない）
-              FileOpen $5 "${PLEIAD_TEST_PIN_DIR}\..\repin-debug.txt" a
-              FileSeek $5 0 END
-              FileWrite $5 "target=$3 user=$pleiadFwdExeUser machine=$pleiadFwdExeMachine alt=$4 match=$0$\r$\n"
-              FileClose $5
-            !endif
             ${if} $0 == "1"
               System::Call '$1->20(w "$appExe") i .r0'
               System::Call '$1->17(w "$appExe", i 0) i .r0'

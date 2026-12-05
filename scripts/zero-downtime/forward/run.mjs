@@ -160,10 +160,6 @@ function setupOld({ variant = 'old', mode = 'currentuser', dir } = {}) {
   return { snapshot, rc, oldDir, pins };
 }
 
-/** 試験のビルドの付け替えが残す、読めたリンク先と比べた結果（失敗の原因を見るため） */
-function pinDebug() {
-  try { return fs.readFileSync(path.join(TEST.home, 'repin-debug.txt'), 'utf8').replace(/\r?\n/g, ' ; '); } catch { return 'no debug file'; }
-}
 
 /** 引き継いだ後の共通の検査 */
 function checkMigrated(s, { root, newDir, oldDir, snapshot, rc, user = true, pins }) {
@@ -181,7 +177,7 @@ function checkMigrated(s, { root, newDir, oldDir, snapshot, rc, user = true, pin
   check(s, 'デスクトップのショートカットが新しい exe を指す', exists(desk) && same(linkTarget(desk), path.join(newDir, NEW.exe)), exists(desk) ? linkTarget(desk) : 'missing');
   check(s, 'スタートメニューのショートカットが新しい exe を指す', exists(menu) && same(linkTarget(menu), path.join(newDir, NEW.exe)), exists(menu) ? linkTarget(menu) : 'missing');
   if (pins) {
-    check(s, 'タスクバーの固定（古い exe を指していたもの）が新しい exe を指す', same(linkTarget(pins.old), path.join(newDir, NEW.exe)), `${linkTarget(pins.old)} | ${pinDebug()}`);
+    check(s, 'タスクバーの固定（古い exe を指していたもの）が新しい exe を指す', same(linkTarget(pins.old), path.join(newDir, NEW.exe)), linkTarget(pins.old));
     check(s, '無関係の固定は変わらない', linkTarget(pins.decoy).toLowerCase().endsWith('whoami.exe'), linkTarget(pins.decoy));
   }
 }
@@ -210,7 +206,6 @@ const scenarios = {
     const o = setupOld({ mode: 'allusers' });
     check(s, '古い版が全ユーザー向けに入った（前提）', o.rc === 0 && exists(path.join(OLD.perMachineDir, OLD.exe)) && hasKeys(OLD, 'HKLM').uninstall && !hasKeys(OLD, 'HKCU').uninstall, `rc=${o.rc}`);
     const rc = install('new', { update: true });
-    console.log(`repin-debug [3 全ユーザー]: ${pinDebug()}`);
     checkMigrated(s, { root: 'HKLM', newDir: NEW.perMachineDir, oldDir: OLD.perMachineDir, snapshot: o.snapshot, rc, user: false, pins: o.pins });
     check(s, '自分のみの新しい版は作られていない（全ユーザーが引き継がれた）', !hasKeys(NEW, 'HKCU').install && !exists(NEW.perUserDir));
     // 全ユーザーの古い版に、画面ありの初回インストールの引数（/S だけ。/allusers も /currentuser も付けない）で上げる
