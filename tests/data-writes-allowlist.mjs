@@ -26,6 +26,12 @@ export const DATA_WRITES = [
   { file: 'core/atomic-file.mjs', sites: 2, targets: [
     { name: '(呼び出し側の書き込み先)', limit: '呼び出し側の許可に従う（writeAtomic は共通の土台）', reason: '一時ファイルに書いてから置き換える共通の部品。自分では書き先を決めない' },
   ] },
+  { file: 'core/pleiad-account.mjs', sites: 1, targets: [
+    { name: 'skills/.account/<名前>.json（アカウントの層の状態）/ skills-host/.state/<名前>.json（この PC の層の状態）', limit: 'STATE_LIMIT_BYTES=256KB（超えたファイルは読まない）。名前は skills・instructions の 2 つだけ', reason: 'Pleiad の Skills と指示の、アカウントの層とこの PC の層の選び（入れる・渡す場所・指示の項目）。ユーザーが数十個作る程度で、変更のたびに丸ごと書く' },
+  ] },
+  { file: 'core/pleiad-skills.mjs', sites: 1, targets: [
+    { name: 'skills/<名前>/SKILL.md（アカウントの層）/ skills-host/<名前>/SKILL.md（この PC の層）', limit: 'MAX_SKILLS=100 個・1 つ MAX_BODY=64KB（保存のとき検査）', reason: 'Pleiad が持つ Skill の手順書。1 つ 1 ファイルで、保存のたびにその 1 つだけ書く（削除は、その Skill のフォルダーだけを消す）' },
+  ] },
   { file: 'core/schema-migration.mjs', sites: 8, targets: [
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
     { name: 'backup-schema1-<日時>/（移行前の JSON と形式番号の写し）', limit: '移行 1 回につき JSON 5 つまで。移行前の大きさのまま増えない', reason: '移行前のデータの写し（docs/desktop-releases.md「適用とデータ保護」）。書き換えない。自動では消さない' },
