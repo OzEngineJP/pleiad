@@ -59,9 +59,10 @@ export function createVoiceDelivery({ cancel }) {
       return true;
     },
     /** 送信待ち（作業中で渡せない）。時計 ＋ 字 ＋ ［取り消す］。面を一段薄くする */
-    queued(row, item) {
+    queued(row, item, { beforePaint } = {}) {
       const status = row.querySelector('.outbox-status');
       if (!status) return;
+      beforePaint?.(status);
       const first = status.dataset.vcDl !== 'queued';
       row.classList.add('vc-queued');
       status.classList.remove('outbox-status-failed', 'outbox-status-mark');
