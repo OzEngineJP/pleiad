@@ -252,7 +252,10 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
   - d. sha512 違い・署名の id 違いの zip を断り、入れ先は変わらない。入れ替えの途中で TERM を送ると旧い版が戻る。KILL したときは、次の起動の復元（別の実行ファイル）が旧い版を戻す
   - e. 旧 1.0.1 が safeStorage で書いた秘密を、署名済みの新 2.0.0 を親にして `legacy-app` の子が読める。親が署名なし・実行ファイルが `legacy-app` の外のときは `forbidden`
   - 確かめられない所: osascript の管理者の確認の窓（sudo の道で代える）、ブラウザーでダウンロードした .app の隔離属性、Keychain の確認の窓（出れば親の 45 秒の時間切れ `timeout-or-prompt` で分かる。runner には答える人がいない）。これは §6.2 の実機で確かめる
-  - artifact `mac-migtest`（保存 7 日）: `mac-migtest-artifacts/` の `old100-arm64.zip`・`old101-arm64.zip`・`new200-arm64.zip`、各版の dmg、`latest-mac.yml`（→ 旧 1.0.1）・`pleiad-mac.yml`（→ 新 2.0.0）、`manifest.json`。`mac-migtest-report/` に各項目の記録。実機で §6.2 A・B を手で試すときは、dmg（旧 1.0.0 か 1.0.1）を入れ、zip と 2 つの yml を同じフォルダーに置いて配り（橋の feed は https が要るので、https の配り先か、通し試験と同じ `migtest-mode` の差し替えを使う）、この 2 つの yml が指す版へ更新させる
+  - 落ちたときの読み方: 落ちた項目は、実行のステップのログに折りたたみ（`[項目名] failure`・`run: …`・`processes`・`Squirrel / ShipIt`・`folders`）で記録が出る（a・b は Squirrel と ShipIt のログ・ShipIt の状態・launchctl も。秘密の暗号文・値は出さない）。大きい artifact を落とさなくても原因が読める。項目の中の確かめ（e の「秘密が読めるか」「署名のない親を断るか」「legacy-app の外を断るか」）は 1 つずつ Job summary に出し、片付けの失敗は警告として別に出す（片付けの失敗で結果を失わない）
+  - 試験用の feed の落とし穴: electron-updater は mac で `channel` に `-mac` を足して `latest-mac.yml` を取りに行く。試験用の設定に `channel: latest-mac` を書くと `latest-mac-mac.yml`（404）を取りに行き、a の更新が始まらない。channel は書かない（既定のまま）
+  - artifact は 2 つ（保存 7 日）。`mac-migtest-report`（小さい結果。`summary.json`・項目ごとの JSON。落ちても残る）と `mac-migtest-artifacts`（大きい。署名した 3 版）
+  - `mac-migtest-artifacts` の中身: `old100-arm64.zip`・`old101-arm64.zip`・`new200-arm64.zip`、各版の dmg、`latest-mac.yml`（→ 旧 1.0.1）・`pleiad-mac.yml`（→ 新 2.0.0）、`manifest.json`。`mac-migtest-report/` に各項目の記録。実機で §6.2 A・B を手で試すときは、dmg（旧 1.0.0 か 1.0.1）を入れ、zip と 2 つの yml を同じフォルダーに置いて配り（橋の feed は https が要るので、https の配り先か、通し試験と同じ `migtest-mode` の差し替えを使う）、この 2 つの yml が指す版へ更新させる
 - 実機での確かめ（計画 §6.2 A）: (1) 旧 id で署名した版を `/Applications` に入れる (2) 試験用の id で署名した zip と `pleiad-mac.yml` を Release に載せ、`macBridge` で試験用の id・Team に向ける (3) 確認 → ダウンロード → 「再起動して更新」で入れ替わり、新しい版が起動し、旧い版が `legacy-app` に残る (4) 入れ先が root 所有のときは管理者権限の確認が 1 回出て、入れ替え後の所有者が利用者になる (5) 署名を壊した zip で、旧い版のまま案内が出る (6) 入れ替えの途中で止めて再起動すると旧い版が戻る
 
 ## 同梱する CLI
