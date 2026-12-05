@@ -397,3 +397,249 @@
     margin-inline-end: calc(8px - var(--sp-3));
   }
 }
+
+/* ---- NotionFilter ---- */
+.notion-filter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.notion-filter-trigger {
+  color: var(--ink-weak);
+}
+
+.notion-filter-trigger:is(:hover, [aria-expanded="true"]) {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+
+.notion-filter-trigger .i {
+  width: 16px;
+  height: 16px;
+}
+
+.notion-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fchip.notion-filter-chip,
+.notion-filter-add {
+  gap: 4px;
+  padding: 2px 8px 2px 6px;
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--fs-meta);
+}
+
+.fchip.notion-filter-chip {
+  color: var(--ink);
+}
+
+.fchip.notion-filter-chip .k {
+  margin-right: 2px;
+  flex: none;
+}
+
+.fchip.notion-filter-chip .v {
+  min-width: 0;
+}
+
+.notion-filter-chip-icon,
+.notion-filter-chip-chevron,
+.notion-filter-kind-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--ink-weak);
+}
+
+.notion-filter-chip-icon .i,
+.notion-filter-chip-chevron .i {
+  width: var(--icon-s);
+  height: var(--icon-s);
+}
+
+.notion-filter-chip-chevron .i {
+  width: 10px;
+  height: 10px;
+}
+
+.fchip.notion-filter-chip:is(:hover, [aria-expanded="true"]) {
+  background: var(--surface-hover);
+}
+
+.notion-filter-add {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-pill);
+  color: var(--ink-weak);
+  background: transparent;
+}
+
+.notion-filter-add .i {
+  width: var(--icon-s);
+  height: var(--icon-s);
+}
+
+.notion-filter-add:is(:hover, [aria-expanded="true"]) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.notion-filter-pop {
+  width: min(250px, calc(100vw - 16px));
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.notion-filter-pop .notion-filter-search {
+  flex: none;
+}
+
+.notion-filter-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.notion-filter-row::before {
+  content: none;
+}
+
+.notion-filter-row:not(.notion-filter-kind-row)[aria-selected="true"] {
+  background: var(--surface-sel);
+}
+
+.notion-filter-kind-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.notion-filter-kind-icon .i {
+  width: 14px;
+  height: 14px;
+}
+
+.notion-filter-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notion-filter-hint {
+  flex: none;
+  max-width: 45%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-weak);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-meta);
+}
+
+.notion-filter-vhead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 2px;
+  min-height: var(--hit);
+}
+
+.notion-filter-vhead .notion-filter-kind-icon {
+  margin-left: 8px;
+}
+
+.notion-filter-vtitle {
+  flex: 1;
+  min-width: 0;
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-weak);
+  font-size: var(--fs-meta);
+  letter-spacing: .06em;
+}
+
+.notion-filter-delete {
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  min-height: var(--hit);
+  padding: 0;
+  color: var(--ink-weak);
+}
+
+.notion-filter-delete:hover {
+  color: var(--ink);
+}
+
+.notion-filter-delete .i {
+  width: 15px;
+  height: 15px;
+}
+
+.notion-filter-check-row {
+  cursor: pointer;
+}
+
+.notion-filter-check-row .ui-checkbox {
+  flex: none;
+  margin: calc((var(--sp-4) - var(--hit)) / 2);
+}
+
+.notion-filter-empty {
+  padding: 8px 10px;
+  color: var(--ink-weak);
+  font-size: var(--fs-meta);
+}
+
+@media (pointer: coarse) {
+  .notion-filter-check-row .ui-checkbox {
+    margin: calc((var(--sp-4) - 44px) / 2);
+  }
+}
+
+@media (max-width: 700px) {
+  .notion-filter-kind-icon,
+  .notion-filter-kind-icon .i {
+    width: var(--icon);
+    height: var(--icon);
+  }
+
+  .notion-filter-delete {
+    width: var(--hit);
+    height: var(--hit);
+  }
+
+  .fchip.notion-filter-chip,
+  .notion-filter-add {
+    min-height: var(--hit);
+    padding: 0 12px 0 10px;
+    gap: 6px;
+  }
+
+  .notion-filter-add {
+    width: var(--hit);
+    padding: 0;
+    justify-content: center;
+  }
+
+  .notion-filter-add-label {
+    display: none;
+  }
+}

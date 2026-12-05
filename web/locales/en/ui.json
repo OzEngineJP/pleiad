@@ -31,6 +31,20 @@
       "selectMainAria": "Make {{name}} the main host",
       "allowChildAria": "Allow {{name}} for children",
       "allowChildDisabledAria": "{{name}} cannot be used by children"
+    },
+    "filter": {
+      "triggerAria": "Filter",
+      "add": "Filter",
+      "addAria": "Add a filter",
+      "search": "Filter",
+      "searchAria": "Filter the filter types",
+      "searchValuesAria": "Filter the {{kind}} values",
+      "kindsAria": "Filter types",
+      "valuesAria": "{{kind}} values",
+      "noMatches": "No matching options",
+      "deleteAria": "Remove the {{kind}} filter",
+      "chipAria": "{{kind}} filter",
+      "chipWithValueAria": "{{kind}} filter: {{value}}"
     }
   },
   "todoTabs": {
