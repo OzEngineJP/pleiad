@@ -209,7 +209,7 @@ test('API keys are read on open and their event callback stops after leaving the
   const subscribe = vi.fn(listener => { notify = listener; return stop; });
   const request = vi.fn(async (_command: string, params: { op: string }) => params.op === 'apiKeys.list'
     ? { keys: [{ id: 'key', label: 'Local provider', provider: 'custom', uses: [] }] }
-    : { items: [], keyUses: {} });
+    : { rows: [{ id: 'key', kind: 'apiKey', layer: 'host', label: 'Local provider', provider: 'custom', note: '', env: null, by: 'user', uses: [] }] });
   const { props, update } = renderFrame({ desktopSettings: { apiKeys: { request, subscribe } } });
   expect(request).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['apiKeys'] } });
@@ -229,7 +229,7 @@ test('API keys are read on open and their event callback stops after leaving the
 async function renderApiKeys(storage: object | null) {
   const request = vi.fn(async (_command: string, params: { op: string }) => params.op === 'apiKeys.list'
     ? { keys: [], storage }
-    : { items: [], keyUses: {} });
+    : { rows: [] });
   const watch = createSecretStorageWatch({ request, subscribe: () => () => {} });
   const { update } = renderFrame({ desktopSettings: { apiKeys: { request, subscribe: () => () => {}, storage: watch } } });
   update({ route: { area: 'settings', path: ['apiKeys'] } });
@@ -243,8 +243,8 @@ test.each([
   ['pending', 'secrets.unencrypted.unavailable', null, 'secrets.unencrypted.fixDesktop'],
 ])('unencrypted storage (%s) shows the warning, the list mark and only its own fix', async (cause, why, fix, otherFix) => {
   await renderApiKeys({ encrypted: false, backend: 'plain', reason: 'x', cause });
-  await waitFor(() => expect(document.querySelector('.ak-storage')).not.toBeNull());
-  const status = document.querySelector('.ak-storage') as HTMLElement;
+  await waitFor(() => expect(document.querySelector('.secrets-storage')).not.toBeNull());
+  const status = document.querySelector('.secrets-storage') as HTMLElement;
   expect(status.getAttribute('role')).toBe('status');
   expect(status.textContent).toContain('secrets.unencrypted.heading');
   expect(status.textContent).toContain(why);
@@ -276,7 +276,7 @@ test('the storage watch reads again when the host connects after the first try f
 test('encrypted storage shows no warning and no list mark', async () => {
   await renderApiKeys({ encrypted: true, backend: 'os', reason: '' });
   await screen.findByRole('region', { name: 'settings.nav.apiKeys' });
-  expect(document.querySelector('.ak-storage')).toBeNull();
+  expect(document.querySelector('.secrets-storage')).toBeNull();
   expect(screen.queryByRole('button', { name: 'settings.nav.apiKeysUnencrypted' })).toBeNull();
   expect(document.body.textContent).not.toContain('secrets.unencrypted.heading');
   expect(document.body.textContent).not.toContain('⚠');
