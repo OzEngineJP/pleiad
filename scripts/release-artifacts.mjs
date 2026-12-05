@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
-import { macFeedNames, macFeedsIn, classifyMacFeed, NEW_BUNDLE_ID, assertFrozenOldFeed } from './mac-bridge-release.mjs';
+import { DEFAULT_CHANNEL, macFeedNames, macFeedsIn, classifyMacFeed, NEW_BUNDLE_ID, MAC_BRIDGE_VERSION, assertFrozenOldFeed, bridgeApplies } from './mac-bridge-release.mjs';
 
 export async function prepareArtifacts(directory, version, percentage, notes, platforms) {
   if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) throw new Error('Rollout must be 0–100');
@@ -23,12 +23,21 @@ export async function prepareArtifacts(directory, version, percentage, notes, pl
   // The new id's feed (macOS bundle id migration, scripts/mac-bridge-release.mjs) is separate; the old id's feed of the same channel then stays on the bridge version.
   // Feed names come only from macFeedNames (desktop/mac-feeds.cjs), for every channel in the release.
   const feeds = platforms === 'windows' ? [] : macFeedsIn(names);
-  if (platforms !== 'windows' && !feeds.some(feed => feed.hasOld)) feeds.unshift({ ...macFeedNames(), hasNew: false, hasOld: false });
+  if (platforms !== 'windows' && !feeds.some(feed => feed.channel === DEFAULT_CHANNEL)) feeds.unshift({ ...macFeedNames(), hasNew: false, hasOld: false });
+  // 橋の版 N より後の mac の版は、新しい id の feed（pleiad-mac.yml・pleiad-<channel>-mac.yml）が必須で、旧い id の feed は必ず版 N のまま。
+  // 新しい feed が欠けた Release は、旧い id の feed に新しい id の版を載せたまま公開できてしまう（旧い id の版が id の違う版を入れて壊れる）ので、ここで止める
+  const afterBridge = platforms !== 'windows' && bridgeApplies(version);
+  if (afterBridge) {
+    for (const feed of feeds) {
+      if (!feed.hasNew) throw new Error(`Missing macOS new-id update feed: ${feed.newFeed} (required for ${version}, after ${MAC_BRIDGE_VERSION})`);
+      if (!feed.hasOld) throw new Error(`Missing macOS old-id update feed: ${feed.oldFeed} (must stay on ${MAC_BRIDGE_VERSION})`);
+    }
+  }
   const metadata = [{ name: 'latest.yml' }, ...feeds.flatMap(feed => [{ name: feed.oldFeed, kind: 'old', hasNew: feed.hasNew }, ...(feed.hasNew ? [{ name: feed.newFeed, kind: 'new' }] : [])])];
   const changes = [];
   for (const { name, kind, hasNew } of metadata) {
     const data = parse(await fs.readFile(path.join(directory, name), 'utf8'));
-    const frozen = kind === 'old' && hasNew;
+    const frozen = kind === 'old' && (afterBridge || hasNew);
     if (frozen) {
       try { assertFrozenOldFeed(data, name); } catch (error) { throw new Error(`Invalid metadata: ${name} (${error.message})`); }
     } else if (data.version !== version || !data.files?.length) throw new Error(`Invalid metadata: ${name}`);

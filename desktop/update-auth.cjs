@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { run } = require('./process.cjs');
 const { parse } = require('yaml');
-const { DEFAULT_CHANNEL, macFeedNames } = require('./mac-feeds.cjs');
+const { DEFAULT_CHANNEL, macFeedNames, newFeedChannelName } = require('./mac-feeds.cjs');
 
 /** execFile の形（失敗は投げる）。中は core/process.mjs の run() */
 async function runFile(command, args, options) {
@@ -39,15 +39,19 @@ async function resolveGitHubToken({ env = process.env, run = runFile, platform =
 // electron-updater は /releases の先頭のプレリリースをそのまま最新とみなす。GitHub はこの一覧を
 // タグ名の文字列順で返すため v0.1.0-beta.9 が beta.11 より前に来て、beta.10 以降が見えなくなる。
 // プレリリースも含めて探すときは、版番号を semver で比べて一番新しいものを選ぶ。
-function newestReleaseProvider({ channelName = null } = {}) {
+function newestReleaseProvider({ macNewId = false, distribution = DEFAULT_CHANNEL } = {}) {
   const updaterDir = path.dirname(require.resolve('electron-updater/package.json'));
   const semver = require(require.resolve('semver', { paths: [updaterDir] }));
   const { PrivateGitHubProvider } = require('electron-updater/out/providers/PrivateGitHubProvider');
   return class NewestReleaseProvider extends PrivateGitHubProvider {
     constructor(options, updater, runtimeOptions) { super(options, updater, options.token || null, runtimeOptions); }
-    // 新しい id の mac の版は、latest-mac.yml ではなく pleiad-mac.yml を更新の入口にする（channelName が渡されたときだけ）
+    // 新しい id の mac の版は、latest-mac.yml ではなく pleiad-mac.yml を更新の入口にする。標準の PrivateGitHubProvider は
+    // getDefaultChannelName だけで名前を作るが、updater.channel（latest か beta）を見てから feed の名前へ写す（GitHubProvider と同じ決まり）
+    getCustomChannelName(channel) {
+      return macNewId ? newFeedChannelName(channel, distribution) : super.getCustomChannelName(channel);
+    }
     getDefaultChannelName() {
-      return channelName ?? super.getDefaultChannelName();
+      return macNewId ? newFeedChannelName(this.updater?.channel, distribution) : super.getDefaultChannelName();
     }
     // トークンが無いときは authorization を付けない（`token undefined` を送ると 401 になる）。
     configureHeaders(accept) {
@@ -213,11 +217,16 @@ async function fetchBridgeFeed({ config, token, allowPrerelease, channel = DEFAU
   return text.length > BRIDGE_FEED_LIMIT ? null : { text, baseUrl: asset.browser_download_url };
 }
 
-/** 公開の配布先で、更新の入口の名前だけ差し替える（標準の GitHubProvider の動きは変えない） */
-function channelGitHubProvider(channelName) {
+/**
+ * 公開の配布先で、更新の入口の名前だけ差し替える（標準の GitHubProvider の動きは変えない）。
+ * 標準の GitHubProvider は updater.channel（Updates.applyChannel が常に latest か beta に立てる）かプレリリースの名前があると
+ * getDefaultChannelName ではなく getCustomChannelName(channel) で名前を作るので、両方を新しい id の feed の名前へ写す
+ */
+function channelGitHubProvider(distribution) {
   const { GitHubProvider } = require('electron-updater/out/providers/GitHubProvider');
   return class ChannelGitHubProvider extends GitHubProvider {
-    getDefaultChannelName() { return channelName; }
+    getCustomChannelName(channel) { return newFeedChannelName(channel, distribution); }
+    getDefaultChannelName() { return newFeedChannelName(null, distribution); }
   };
 }
 
@@ -229,16 +238,16 @@ function channelGitHubProvider(channelName) {
 async function prepareUpdateCheck(updater, configFile, authOptions, { macNewId = false, channel = DEFAULT_CHANNEL } = {}) {
   const config = parse(await fs.readFile(configFile, 'utf8'));
   if (config.provider !== 'github') return;
-  const channelName = macNewId ? macFeedNames(channel).newChannelName : null;
+  if (macNewId) macFeedNames(channel); // 使えない channel は、更新の確認の前に止める
   // 公開の配布先: electron-updater の既定のままで（新しい id の mac だけ入口の名前を替える）、橋の入口（pleiad-mac.yml）をトークン無しで見る
   if (config.private !== true) {
-    if (channelName) updater.setFeedURL({ ...config, provider: 'custom', updateProvider: channelGitHubProvider(channelName) });
+    if (macNewId) updater.setFeedURL({ ...config, provider: 'custom', updateProvider: channelGitHubProvider(channel) });
     return { authenticated: false, bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token: null, allowPrerelease, channel }) };
   }
   // Only the GitHub host for which we resolve authentication may receive it.
   if (config.host && config.host !== 'github.com') throw new Error('Unsupported private update host');
   const token = await resolveGitHubToken(authOptions);
-  updater.setFeedURL({ ...config, token, provider: 'custom', updateProvider: newestReleaseProvider({ channelName }) });
+  updater.setFeedURL({ ...config, token, provider: 'custom', updateProvider: newestReleaseProvider({ macNewId, distribution: channel }) });
   // 呼び出し側がエラー文を分けるための印。トークンそのものは返さない。
   // bridgeFeed は関数（JSON にすると落ちる）。トークンは閉じ込めたまま、mac の橋に配布先の pleiad-mac.yml だけを渡す
   return { authenticated: Boolean(token), bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token, allowPrerelease, channel }) };

@@ -514,16 +514,25 @@ async function settleMacSecrets() {
       supportDir: support, safeStorage, log: line => console.warn('[secret-migration]', line) });
     secretStorage = result.safeStorage;
     macMigrationStatus = result.status;
+    macMigrationPartial = result.partial ?? null;
   } catch (error) { console.warn('[secret-migration]', error?.code ?? error?.message ?? 'failed'); }
 }
 // 案内の窓は文言（desktop/i18n.cjs）が整ってから出す。boot が initDesktopI18n の後に呼ぶ
 let macMigrationStatus = null;
+// 一部だけ移せたとき { remaining, of }。案内で「一部だけ」と伝える
+let macMigrationPartial = null;
 function followUpMacMigration() {
-  if (macMigrationStatus === 'relogin') void guideRelogin();
+  if (macMigrationStatus === 'relogin' || macMigrationStatus === 'partial') void guideRelogin();
+  // 'partial' は移せていない物が残る（legacy-app も残す）ので、旧い id の片付けは済ませない。'relogin' は再試行を終えた状態
   if (['already', 'nothing', 'rewritten', 'relogin'].includes(macMigrationStatus)) void settleMacCleanup();
 }
 async function guideRelogin() {
-  try { await dialog.showMessageBox({ type: 'info', title: 'Pleiad', message: t('macMigration.reloginTitle'), detail: t('macMigration.reloginDetail'), buttons: [t('macMigration.close')], defaultId: 0 }); } catch { /* 案内が出せなくても続ける */ }
+  const partial = macMigrationPartial;
+  const counts = { remaining: partial?.remaining, total: partial?.of };
+  const [message, detail] = !partial ? [t('macMigration.reloginTitle'), t('macMigration.reloginDetail')]
+    : macMigrationStatus === 'partial' ? [t('macMigration.partialTitle'), t('macMigration.partialDetail', counts)]
+      : [t('macMigration.partialTitle'), t('macMigration.partialReloginDetail', counts)];
+  try { await dialog.showMessageBox({ type: 'info', title: 'Pleiad', message, detail, buttons: [t('macMigration.close')], defaultId: 0 }); } catch { /* 案内が出せなくても続ける */ }
 }
 async function settleMacCleanup() {
   try {

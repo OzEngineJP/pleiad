@@ -30,6 +30,32 @@ function macFeedNames(channel = DEFAULT_CHANNEL) {
   return { channel, newFeed: `${newChannelName}.yml`, oldFeed: `${channel}-mac.yml`, newChannelName };
 }
 
+/**
+ * beta の版は既定の feed に載る。Release が置く新しい id の feed は pleiad-mac.yml だけで（pleiad-beta-mac.yml は置かない）、
+ * beta と安定版の違いは更新の受け手の allowPrerelease で決まる。electron-updater は updater.channel = 'beta'、
+ * またはプレリリースの名前（v0.50.0-beta.1 の beta）から `beta` の feed を取りに行くので、ここで既定の feed に写す
+ * （404 から latest へ落ちる electron-updater の fallback に頼らない）
+ */
+const SHARED_FEED_CHANNELS = new Set([DEFAULT_CHANNEL, 'beta']);
+
+/**
+ * electron-updater の channel（updater.channel・options.channel・プレリリースの名前）から、新しい id の feed の channel を決める。
+ * 空なら既定、beta は既定の feed、使えない名前（数字だけ・大文字・pleiad など）は既定、ほかの名前（alpha など）はそのまま
+ */
+function feedChannelFor(requested) {
+  if (requested == null || requested === '' || SHARED_FEED_CHANNELS.has(requested)) return DEFAULT_CHANNEL;
+  return typeof requested === 'string' && CHANNEL_PATTERN.test(requested) && requested !== NEW_ID_PREFIX ? requested : DEFAULT_CHANNEL;
+}
+
+/**
+ * 新しい id の版が electron-updater に返す入口の名前（`.yml` なし）。
+ * distribution: 配布の channel（prepareUpdateCheck の channel。既定以外ならそれが入口）。
+ * 既定のときは requested（updater.channel など）を feedChannelFor で写す
+ */
+function newFeedChannelName(requested, distribution = DEFAULT_CHANNEL) {
+  return macFeedNames(distribution !== DEFAULT_CHANNEL ? distribution : feedChannelFor(requested)).newChannelName;
+}
+
 /** ファイル名が mac の feed なら { kind: 'new' | 'old', channel }、そうでなければ null */
 function classifyMacFeed(name) {
   if (typeof name !== 'string') return null;
@@ -56,4 +82,4 @@ function macFeedsIn(names) {
   return [...found.values()].sort((a, b) => (a.channel === DEFAULT_CHANNEL ? -1 : b.channel === DEFAULT_CHANNEL ? 1 : a.channel.localeCompare(b.channel)));
 }
 
-module.exports = { DEFAULT_CHANNEL, NEW_ID_PREFIX, macFeedNames, classifyMacFeed, macFeedsIn };
+module.exports = { DEFAULT_CHANNEL, NEW_ID_PREFIX, macFeedNames, classifyMacFeed, macFeedsIn, feedChannelFor, newFeedChannelName };

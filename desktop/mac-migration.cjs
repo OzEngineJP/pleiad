@@ -216,8 +216,11 @@ function copyBackupOnce(fs, file) {
   return bak;
 }
 
-/** 1 つのファイルを書き直す（排他の中）。表にある項目だけを新しい鍵で暗号化し直す。書いた項目の数を返す */
-function rewriteFile({ fs, file, safeStorage, table }) {
+/**
+ * 1 つのファイルを書き直す（排他の中）。表にある項目だけを新しい鍵で暗号化し直す。書いた項目の数を返す。
+ * seal が false（このファイルの移行待ちの暗号文のうち、開けなかった物が残る）なら sealedBy を付けない（残りを次の起動でやり直せるように）
+ */
+function rewriteFile({ fs, file, safeStorage, table, seal = true }) {
   const read = readSecretFile(fs, file);
   if (!read?.data) throw new Error('unreadable');
   const data = read.data;
@@ -232,7 +235,7 @@ function rewriteFile({ fs, file, safeStorage, table }) {
   }
   if (!count) return 0;
   copyBackupOnce(fs, file);
-  writeJsonAtomic(fs, file, { ...data, sealedBy: SEALED_BY, entries });
+  writeJsonAtomic(fs, file, { ...data, ...(seal ? { sealedBy: SEALED_BY } : {}), entries });
   return count;
 }
 
@@ -270,7 +273,7 @@ async function migrateSecretKeys({
   const giveUpOrRetry = (reason, extra = {}) => {
     const next = attempts + 1;
     if (next >= MAX_ATTEMPTS) { finish('relogin', { reason, attempts: next, ...extra }); return { status: 'relogin', safeStorage: wrapped, reason }; }
-    writeMarker({ done: false, attempts: next, reason });
+    writeMarker({ done: false, attempts: next, reason, ...extra });
     return { status: 'retry', safeStorage: wrapped, reason };
   };
   function finish(outcome, extra = {}) {
@@ -315,12 +318,15 @@ async function migrateSecretKeys({
   let values = new Map();
   const child = await decryptViaLegacyChild({ fs, supportDir, ciphers, run, log });
   if (child.kind === 'timeout') return giveUpOrRetry('child-timeout');
-  if (child.kind === 'ok') values = child.values;
-  if (!values.size) {
-    // 写しが無い・子が断った・何も開けなかった → 旧い項目を直接読む
+  if (child.kind === 'ok') values = new Map(child.values);
+  // 「全部開けた」かどうかは件数でなく、移行待ちの暗号文ごとに見る。子が一部しか開けなかった分だけ、旧い項目を直接読んで開ける
+  let unresolved = ciphers.filter(cipher => !values.has(cipher));
+  if (unresolved.length) {
     const password = await Promise.resolve().then(readKeychainPassword).catch(() => null);
-    if (password) values = decryptViaKeychain({ password, ciphers });
-    if (!values.size) {
+    if (password) for (const [cipher, value] of decryptViaKeychain({ password, ciphers: unresolved })) values.set(cipher, value);
+    unresolved = ciphers.filter(cipher => !values.has(cipher));
+    // 前の起動で一部だけ移せていた（印に partial がある）なら、今回 1 つも開けなくてもすぐには諦めず、上限まで再試行する
+    if (!values.size && !marker?.partial) {
       // 入れ直し: .bak を残し、ファイルは触らない。入口（legacy-app）は閉じる。旧い鍵束の項目は残す
       const backups = writeBackups();
       finish('relogin', { files: backups, reason: child.kind === 'ok' ? 'undecryptable' : `child-${child.kind}`, attempts: attempts + 1, ...(corrupt.length ? { corrupt } : {}) });
@@ -337,14 +343,21 @@ async function migrateSecretKeys({
   let failed = 0;
   for (const { file, ciphers: own } of targets) {
     if (![...own].some(cipher => wrapped.table.has(cipher))) continue;
+    // このファイルの移行待ちの暗号文が 1 つでも開けないまま残るなら、sealedBy を付けない
+    const seal = [...own].every(cipher => !pending.has(cipher) || wrapped.table.has(cipher));
     try {
-      const count = await lock(`${file}.lock`, async () => rewriteFile({ fs, file, safeStorage, table: wrapped.table }));
+      const count = await lock(`${file}.lock`, async () => rewriteFile({ fs, file, safeStorage, table: wrapped.table, seal }));
       if (count) rewritten.push(label(file));
     } catch (error) { failed += 1; log(`rewrite failed: ${label(file)} (${error?.code ?? error?.message ?? 'error'})`); }
   }
-  if (failed || corrupt.length) {
-    // 書けなかった・壊れたファイルがある。表は残し（この起動の間、口は旧い暗号文にも答える）、印は付けず次の起動でやり直す
-    return { ...giveUpOrRetry(failed ? 'rewrite-failed' : 'corrupt-file', corrupt.length ? { corrupt } : {}), files: rewritten };
+  // 一部だけ移せた: 開けなかった数（暗号文の種類の数）。値は含めない。印と案内に出す
+  const partial = unresolved.length ? { partial: { remaining: unresolved.length, of: Number.isInteger(marker?.partial?.of) ? marker.partial.of : ciphers.length } } : {};
+  if (failed || corrupt.length || unresolved.length) {
+    // 書けなかった・壊れたファイルがある・一部の暗号文が開けない。表は残し（この起動の間、口は旧い暗号文にも答える）、
+    // 印（done）は付けず、legacy-app も消さず、次の起動で残りだけをやり直す。上限に達したら入れ直しの案内で終える
+    const reason = failed ? 'rewrite-failed' : corrupt.length ? 'corrupt-file' : 'partial';
+    const outcome = giveUpOrRetry(reason, { ...(corrupt.length ? { corrupt } : {}), ...partial });
+    return { ...outcome, ...(unresolved.length && outcome.status === 'retry' ? { status: 'partial' } : {}), files: rewritten, ...partial };
   }
 
   // f. 印 → 表を捨てる → 入口を閉じる

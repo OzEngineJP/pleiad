@@ -12,10 +12,11 @@ import { MAC_BRIDGE_VERSION, NEW_BUNDLE_ID, NEW_FEED, OLD_FEED, assertFrozenOldF
 import { mergeMacReleases } from '../../scripts/release-mac-merge.mjs';
 import { prepareArtifacts } from '../../scripts/release-artifacts.mjs';
 import { verifyPublished } from '../../scripts/release-feed.mjs';
+import { probeFeedFiles } from '../lib/mac-feed-probe.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const { prepareUpdateCheck, NEW_ID_MAC_CHANNEL } = require('../../desktop/update-auth.cjs');
+const { NEW_ID_MAC_CHANNEL } = require('../../desktop/update-auth.cjs');
 const feeds = require('../../desktop/mac-feeds.cjs');
 const bridgeModule = require('../../desktop/mac-bridge.cjs');
 
@@ -186,17 +187,27 @@ export default async function (t) {
     t.ok('橋の取り口: 既定は pleiad-mac.yml、alpha は pleiad-alpha-mac.yml を取る', await bridgeFetch() === 'from pleiad-mac.yml' && await bridgeFetch('alpha') === 'from pleiad-alpha-mac.yml');
 
     // ---- アプリ（update-auth）の入口の名前は channel の関数と同じ ----
-    const configFile = path.join(dir, 'app-update.yml');
-    const entryName = async (channel, macNewId = true) => {
-      await fs.writeFile(configFile, stringify({ provider: 'github', owner: 'example', repo: 'releases', private: true, channel: 'latest' }));
-      let feed = null;
-      await prepareUpdateCheck({ setFeedURL(value) { feed = value; } }, configFile, { env: { GH_TOKEN: 'x' }, platform: 'linux', run: async () => { throw new Error('no cli'); } }, { macNewId, ...(channel ? { channel } : {}) });
-      return new feed.updateProvider(feed, { channel: 'latest', allowPrerelease: true, allowDowngrade: false }, { platform: 'darwin', executor: { request: async () => '' } }).getDefaultChannelName();
-    };
-    for (const channel of CHANNELS) t.ok(`新しい id の版の入口: ${channel} は ${macFeedNames(channel).newChannelName}`, await entryName(channel) === macFeedNames(channel).newChannelName);
-    t.ok('channel を渡さなければ既定の入口（pleiad-mac）', await entryName(null) === 'pleiad-mac');
-    t.ok('旧い id の版は、channel を渡しても新しい id の入口にならない', await entryName('alpha', false) !== 'pleiad-alpha-mac' && await entryName('alpha', false) !== 'pleiad-mac');
-    await rejects('使えない channel は更新の確認の前に止まる', () => entryName('Bad/Channel'), /Invalid update channel/);
+    // 本物の provider の getLatestVersion() を偽の HTTP で動かし、読みに行った feed のファイル名を見る（tests/lib/mac-feed-probe.mjs。
+    // updater.channel は Updates.applyChannel と同じく常に latest か beta を立てる。getDefaultChannelName() は直接呼ばない）。
+    // 配布先には新旧・channel の feed を全部置いてあり、読みに行った名前は 1 つだけ（404 から別の名前へ落ちる fallback に頼らない）
+    const probe = options => probeFeedFiles({ dir, macNewId: true, ...options });
+    const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
+    for (const isPrivate of [false, true]) {
+      const where = isPrivate ? 'private' : 'public';
+      t.ok(`[${where}] 安定版（updater.channel=latest）は pleiad-mac.yml だけを読む`, same(await probe({ isPrivate, updaterChannel: 'latest' }), ['pleiad-mac.yml']));
+      t.ok(`[${where}] beta（updater.channel=beta・プレリリースの Release）は pleiad-mac.yml だけを読む（pleiad-beta-mac.yml・beta-mac.yml・latest-mac.yml へ行かない）`,
+        same(await probe({ isPrivate, updaterChannel: 'beta', allowPrerelease: true, tag: 'v0.50.0-beta.1' }), ['pleiad-mac.yml']));
+      t.ok(`[${where}] beta の人が安定版の Release を見つけたときも pleiad-mac.yml だけ`, same(await probe({ isPrivate, updaterChannel: 'beta', allowPrerelease: true, tag: 'v0.50.0' }), ['pleiad-mac.yml']));
+      t.ok(`[${where}] updater.channel が無くても既定の入口（pleiad-mac.yml）`, same(await probe({ isPrivate, updaterChannel: null }), ['pleiad-mac.yml']));
+      t.ok(`[${where}] updater.channel=alpha（α の Release）は pleiad-alpha-mac.yml だけを読む`, same(await probe({ isPrivate, updaterChannel: 'alpha', allowPrerelease: true, tag: 'v0.50.1-alpha.2' }), ['pleiad-alpha-mac.yml']));
+      t.ok(`[${where}] 配布の channel=alpha を渡すと、updater.channel が latest でも pleiad-alpha-mac.yml`, same(await probe({ isPrivate, updaterChannel: 'latest', channel: 'alpha' }), ['pleiad-alpha-mac.yml']));
+      t.ok(`[${where}] 配布の channel=nightly2 も同じ決まりで pleiad-nightly2-mac.yml`, same(await probe({ isPrivate, updaterChannel: 'latest', channel: 'nightly2' }), ['pleiad-nightly2-mac.yml']));
+    }
+    t.ok('旧い id の版（private）は今までどおり latest-mac.yml を読む（新しい id の feed を読まない）', same(await probe({ isPrivate: true, macNewId: false, updaterChannel: 'latest' }), ['latest-mac.yml']));
+    t.ok('旧い id の版（public）は標準の provider のまま（setFeedURL しない）', await probe({ isPrivate: false, macNewId: false, updaterChannel: 'latest' }) === null);
+    t.ok('feedChannelFor: beta は既定の feed、使えない名前は既定、alpha はそのまま', feeds.feedChannelFor('beta') === 'latest' && feeds.feedChannelFor('Bad') === 'latest' && feeds.feedChannelFor('1') === 'latest' && feeds.feedChannelFor('pleiad') === 'latest' && feeds.feedChannelFor('alpha') === 'alpha');
+    await rejects('使えない channel は更新の確認の前に止まる', () => probe({ isPrivate: true, channel: 'Bad/Channel' }), /Invalid update channel/);
+    await rejects('使えない channel は public でも更新の確認の前に止まる', () => probe({ isPrivate: false, channel: 'Bad/Channel' }), /Invalid update channel/);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

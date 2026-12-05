@@ -235,13 +235,74 @@ export default async function (t) {
       t.ok('remoteHostsDir: false なら userData の remote-hosts は触らない', result.status === 'rewritten' && fs.readFileSync(f.remote, 'utf8') === before);
     }
 
-    // ---- 子の答えの検査: JSON でない平文・足りない項目は表に入れない ----
+    // ---- 子の答えの検査: JSON でない平文・足りない項目は表に入れない（開けなかった物が残るので「一部だけ」になる）----
     {
       const c = setup(); const a = oldCipher(SECRET_A); const junk = oldCipher('not json at all');
       c.write('mcp-secrets.json', secretFile({ 'mcp:a': encEntry(a), 'mcp:junk': encEntry(junk) }));
       const { result } = await run(c);
       const file = readJson(path.join(c.dataDir, 'mcp-secrets.json'));
-      t.ok('JSON でない平文は書き直さない（旧い暗号文のまま）が、開けた項目は書き直す', result.status === 'rewritten' && file.entries['mcp:junk'].data === junk && fakeSafeStorage().decryptString(Buffer.from(file.entries['mcp:a'].data, 'base64')) === SECRET_A);
+      t.ok('JSON でない平文は書き直さない（旧い暗号文のまま）が、開けた項目は書き直す', result.status === 'partial' && file.entries['mcp:junk'].data === junk && fakeSafeStorage().decryptString(Buffer.from(file.entries['mcp:a'].data, 'base64')) === SECRET_A);
+      t.ok('開けない暗号文が残るファイルには sealedBy を付けない', file.sealedBy === undefined);
+    }
+
+    // ---- 一部だけ開けたとき: 残りは移行待ちのまま（sealedBy・done・legacy-app の削除をしない）----
+    {
+      const PW = 'dummy-keychain-phrase';
+      /** mcp: a は子が開ける旧い暗号文・b は鍵束の合言葉でだけ開ける v10。remote: 子が開ける暗号文だけ */
+      const partialSetup = () => {
+        const c = setup(); const bCipher = v10Encrypt(PW, SECRET_B);
+        const mcp = c.write('mcp-secrets.json', secretFile({ 'mcp:a': encEntry(oldCipher(SECRET_A)), 'mcp:b': encEntry(bCipher) }));
+        const remote = c.write(path.join('remote-hosts', 'secrets.json'), secretFile({ 'host:1': encEntry(oldCipher(SECRET_C)) }), c.userData);
+        return { c, mcp, remote, bCipher };
+      };
+      // 子が一部だけ開け、残りは鍵束の直読みで開ける → 全部済む
+      {
+        const { c, mcp, remote } = partialSetup();
+        const { result, keychain } = await run(c, { run: fakeChild('ok'), phrase: PW });
+        const file = readJson(mcp);
+        t.ok('子が一部だけ開け、残りを鍵束の直読みで開けられれば、全部移して rewritten（鍵束は 1 回）', result.status === 'rewritten' && keychain === 1 && file.sealedBy === 'Pleiad'
+          && fakeSafeStorage().decryptString(Buffer.from(file.entries['mcp:b'].data, 'base64')) === SECRET_B && readJson(remote).sealedBy === 'Pleiad' && result.partial === undefined);
+        t.ok('全部移せたので done・legacy-app を消す', readJson(path.join(c.userData, mig.MARKER_FILE)).done === true && !exists(c.legacyDir) && noPlaintextOnDisk(c.root));
+      }
+      // 子が全部開けたら、鍵束は読まない（子が開けられなかった分だけ直読みする）
+      {
+        const c = setup(); standard(c);
+        t.ok('子が全部開けたら鍵束は読まない', (await run(c, { run: fakeChild('ok'), phrase: PW })).keychain === 0);
+      }
+      // 直読みでも残る → 開けた分だけ書き直し、残りは移行待ちのまま
+      {
+        const { c, mcp, remote, bCipher } = partialSetup();
+        const first = await run(c, { run: fakeChild('ok'), phrase: 'dummy-wrong-phrase' });
+        const file = readJson(mcp); const markerFile = path.join(c.userData, mig.MARKER_FILE);
+        t.ok('一部だけ開けて残りが開けないとき: status partial・開けた項目は新しい鍵で書き直す・残りは旧い暗号文のまま', first.result.status === 'partial' && first.keychain === 1
+          && fakeSafeStorage().decryptString(Buffer.from(file.entries['mcp:a'].data, 'base64')) === SECRET_A && file.entries['mcp:b'].data === bCipher);
+        t.ok('残りがあるファイルには sealedBy を付けない・残りが無いファイルには付ける', file.sealedBy === undefined && readJson(remote).sealedBy === 'Pleiad');
+        const marker = readJson(markerFile);
+        t.ok('印は done でない・理由 partial・残りの数（2 件中 1 件ではなく暗号文 3 つ中 1 つ）を持つ', marker.done === false && marker.reason === 'partial' && marker.attempts === 1 && marker.partial?.remaining === 1 && marker.partial?.of === 3
+          && first.result.partial?.remaining === 1);
+        t.ok('legacy-app を消さない（残りを次の起動でやり直せる）・.bak を残す', exists(c.legacyDir) && exists(`${mcp}${mig.BAK_SUFFIX}`) && readJson(`${mcp}${mig.BAK_SUFFIX}`).entries['mcp:a'].data === oldCipher(SECRET_A));
+        t.ok('平文はディスクにもログにも出ない', noPlaintextOnDisk(c.root) && first.logs.every(line => PLAINS.every(plain => !line.includes(JSON.parse(plain).token))));
+        t.ok('この起動の間は、残りの旧い暗号文にも表で答える（開けた分）', first.result.safeStorage.decryptString(Buffer.from(oldCipher(SECRET_A), 'base64')) === SECRET_A);
+        // 次の起動は、残りだけを送る・今度は合言葉が合って済む
+        const seen = [];
+        const second = await run(c, { run: fakeChild('ok', seen), phrase: PW });
+        t.ok('次の起動: 移行待ちの残りだけを子へ送り、鍵束で開けて rewritten・sealedBy・done・legacy-app を消す',
+          JSON.parse(seen[0].input).items.length === 1 && second.result.status === 'rewritten' && readJson(mcp).sealedBy === 'Pleiad'
+          && fakeSafeStorage().decryptString(Buffer.from(readJson(mcp).entries['mcp:b'].data, 'base64')) === SECRET_B
+          && readJson(markerFile).done === true && !exists(c.legacyDir));
+      }
+      // 開けない残りが続けば、上限で打ち切って入れ直しの案内（一部だけ移せたことは印に残る）
+      {
+        const { c, mcp } = partialSetup(); const markerFile = path.join(c.userData, mig.MARKER_FILE);
+        const first = await run(c, { run: fakeChild('ok'), phrase: null });
+        const second = await run(c, { run: fakeChild('ok'), phrase: null });
+        t.ok('1・2 回目は partial（試行 1・2）・legacy-app を残す', first.result.status === 'partial' && second.result.status === 'partial' && readJson(markerFile).attempts === 2 && exists(c.legacyDir) && readJson(markerFile).done === false);
+        const third = await run(c, { run: fakeChild('ok'), phrase: null });
+        const marker = readJson(markerFile);
+        t.ok(`${mig.MAX_ATTEMPTS} 回で打ち切り: 入れ直し・一部だけ移せたことと残りの数を印に残す・legacy-app を消す・開けない暗号文は .bak と元のファイルに残る`,
+          third.result.status === 'relogin' && marker.done === true && marker.outcome === 'relogin' && marker.reason === 'partial' && marker.partial?.remaining === 1 && third.result.partial?.remaining === 1
+          && !exists(c.legacyDir) && readJson(mcp).sealedBy === undefined && exists(`${mcp}${mig.BAK_SUFFIX}`));
+      }
     }
 
     // ---- 包んだ safeStorage ----

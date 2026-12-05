@@ -66,6 +66,9 @@
     "regrantLater": "Later",
     "reloginTitle": "Saved secrets could not be carried over",
     "reloginDetail": "Credentials for connected services and remote hosts could not be moved to the new key. Please sign in again where needed.",
+    "partialTitle": "Only some saved secrets could be carried over",
+    "partialDetail": "{{remaining}} of {{total}} saved credentials could not be moved to the new key yet. Pleiad will try the rest again the next time it starts. If it keeps failing, sign in again where needed.",
+    "partialReloginDetail": "{{remaining}} of {{total}} saved credentials could not be moved to the new key after several tries. Please sign in again where needed.",
     "close": "Close"
   },
   "secrets": {

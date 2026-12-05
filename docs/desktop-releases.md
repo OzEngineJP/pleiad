@@ -228,9 +228,12 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 
 ## 製品名と識別子
 
-表示名・配布物・内部の名前は Pleiad（`pleiad`）にそろえる。bundle id と appId は `dev.pleiad.desktop`、Windows の実行ファイルは `Pleiad.exe`、入れ先は `Programs\Pleiad`、データの置き場は `~/.pleiad`、userData は `appData/Pleiad`、runtime は `%LOCALAPPDATA%\pleiad-runtime`、環境変数は `PLEIAD_*`、MCP のサーバー名とツール名は `pleiad_*`、Codex の provider id は `pleiad_<id>_<hash8>`。
+表示名・配布物・内部の名前は Pleiad（`pleiad`）にそろえる（**目標の形**。段階は Issue #134。次の表は、どこまで入ったかを分ける）。
 
-旧名（`agent-host`・`ply`・`AGENT_HOST_*`・`PLY_*`・`~/.agent-host`・`Ply.exe`・`jp.ply.desktop`）を読むのは `core/legacy-names.mjs` と `desktop/legacy-move.cjs` だけ（N〜。外す条件は `docs/decisions/<日付>-rename.md`）。
+- mac（N+1・この文書の「mac の橋」）で入る: bundle id と mac の appId は `dev.pleiad.desktop`、mac の userData は `appData/Pleiad`
+- 目標だが、まだ入っていない（Windows の PR #364 ほか。`package.json` の `name`・データの置き場・環境変数・MCP の名前・Codex の provider id を含む）: Windows の実行ファイル `Pleiad.exe`、入れ先 `Programs\Pleiad`、データの置き場 `~/.pleiad`、runtime `%LOCALAPPDATA%\pleiad-runtime`、環境変数 `PLEIAD_*`、MCP のサーバー名とツール名 `pleiad_*`、Codex の provider id `pleiad_<id>_<hash8>`。入った版からこの文書を「入った」に書き換える
+
+旧名（`agent-host`・`ply`・`AGENT_HOST_*`・`PLY_*`・`~/.agent-host`・`Ply.exe`・`jp.ply.desktop`）を読むのは `core/legacy-names.mjs` と `desktop/identity-move.cjs` だけ（N〜。外す条件は `docs/decisions/<日付>-rename.md`）。
 
 外した後も消さないもの:
 
@@ -272,8 +275,9 @@ mac の bundle id は N+1 で変えた。Squirrel.Mac は id の違う更新を�
 
 N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:` の中だけ。Windows の appId は PR-7w）。更新の経路・秘密の書き直し・片付けは、アプリ自身の bundle id（`isNewIdApp`。`Info.plist` の `CFBundleIdentifier` が `dev.pleiad.desktop`）で決める。ビルドの種類では決めない。
 
-- 2 つの feed: `pleiad-mac.yml`（新 id の zip を指す。`bundleId` の欄つき。N+1 が読み、N の橋も読む）と `latest-mac.yml`（N の zip（旧 id）を指したまま止める。N より前の版が読む）。リリースのワークフロー（`scripts/release-mac-merge.mjs`）が両方を作り、`scripts/release-artifacts.mjs` と `scripts/release-feed.mjs`（公開後の確認）が、`latest-mac.yml` が N の版であること・`pleiad-mac.yml` に `bundleId` があることを確かめる
-- N+1 の読み先: `desktop/update-auth.cjs` の `prepareUpdateCheck(…, { macNewId })`。新 id の版だけ `getDefaultChannelName()` が `pleiad-mac` を返す provider（非公開の配布先は `newestReleaseProvider`、公開は `channelGitHubProvider`）に替わり、`pleiad-mac.yml` を取る。旧 id の版は今までどおり `latest-mac.yml`
+- 2 つの feed: `pleiad-mac.yml`（新 id の zip を指す。`bundleId` の欄つき。N+1 が読み、N の橋も読む）と `latest-mac.yml`（N の zip（旧 id）を指したまま止める。N より前の版が読む）。リリースのワークフロー（`scripts/release-mac-merge.mjs`）が両方を作り、`scripts/release-artifacts.mjs` と `scripts/release-feed.mjs`（公開後の確認）が、`latest-mac.yml` が N の版であること・`pleiad-mac.yml` に `bundleId` があることを確かめる。**N より後の版は新しい feed（`pleiad-mac.yml` と、ほかの channel の `pleiad-<channel>-mac.yml`）が必須**で、欠けたまま公開できない（`latest-mac.yml` に新 id の版が載ったままになり、旧 id の版が id の違う版を入れて壊れるため）。公開後の確認も、N より後の Release に mac の zip・dmg があるのに新しい feed が無ければ失敗にする。旧い feed（`latest-mac.yml`）は N より後の版では常に `assertFrozenOldFeed` を通す。N 自身・N より前の版は今までの単一の feed の形のまま
+- N+1 の読み先: `desktop/update-auth.cjs` の `prepareUpdateCheck(…, { macNewId })`。新 id の版だけ provider が替わる（非公開の配布先は `newestReleaseProvider`、公開は `channelGitHubProvider`）。electron-updater の公開の配布先（`GitHubProvider`）は `getDefaultChannelName()` でなく `getCustomChannelName(updater.channel)` で名前を決め（`Updates.applyChannel()` が常に `latest`・`beta` を入れる）、取れなければ `getDefaultChannelName()` へ戻る。そのため両方を `desktop/mac-feeds.cjs` の `newFeedChannelName` に結ぶ。`beta` と `latest` は同じ既定の `pleiad-mac.yml`（Release は `pleiad-mac.yml` だけを出し、beta か安定版かは `allowPrerelease` で決まる）、ほかの channel（alpha など）は `pleiad-<channel>-mac.yml`。`prepareUpdateCheck` に渡す `channel`（既定でないもの）は `updater.channel` より優先。旧 id の版は今までどおり `latest-mac.yml`
+- 読み先の試験は、本物の provider の `getLatestVersion()` を偽の HTTP で動かし、`updater.channel` を `latest`・`beta`・`alpha` に変えて、実際に読みに行った feed のファイル名を 1 つずつ確かめる（`tests/lib/mac-feed-probe.mjs`。`getDefaultChannelName()` を直接呼ばない。取れずに既定へ戻る経路で偶然 `pleiad-mac.yml` に着く形は許さず、読みに行ったのが 1 つだけであることも確かめる）
 - N の zip の付け直し（S3 = N+2 まで。計画 Q15）: electron-updater の自前の provider は、最新の Release の中から名前でファイルを探す。そのため、毎回のリリースに N の zip（arm64・x64）と blockmap を付け直さないと、N より前の版の更新が壊れる。`scripts/mac-bridge-release.mjs` の `reattachBridgeAssets` が、N の Release から `gh release download`（`ghDownload`）で取り、(1) N の `latest-mac.yml` の版が `MAC_BRIDGE_VERSION` と同じ (2) zip の名前が安全（`.zip` で区切りを含まない）(3) zip ごとに feed の `sha512` と一致 (4) arm64・x64 の両方がある (5) 今回の成果物と名前がぶつからない、を全部確かめてから `latest-mac.yml`（N の feed をそのまま）と一緒に出力へ置く。1 つでも崩れたらリリースを止める
 - N の版は 1 か所: `scripts/mac-bridge-release.mjs` の `MAC_BRIDGE_VERSION`（既定 `0.49.0-beta.2`）。N より新しい版だけが付け直す（`bridgeApplies`）。S3（N+2）で付け直しをやめるときは、`mergeMacReleases` に `bridge` を渡す所と、`latest-mac.yml` の検査を外す
 - feed のファイル名は 1 か所: `desktop/mac-feeds.cjs` の `macFeedNames(channel)`（アプリも公開のスクリプトも、ほかの場所に名前を書き写さない。`tests/unit/mac-feed-channels.mjs` が書き写しを検査する）。channel は既定が `latest`（beta の版もここ）。名前は、既定が `pleiad-mac.yml`・`latest-mac.yml`、ほかの channel（alpha など）が `pleiad-<channel>-mac.yml`・`<channel>-mac.yml`（channel は英小文字と数字だけ。`pleiad` は使えない）。channel を足すときは、呼び出し側に `channel` を渡すだけでよい（`mergeMacReleases` の第 5 引数・環境変数 `MAC_UPDATE_CHANNEL`・`prepareUpdateCheck` の `channel`）。公開前後の検査（`release-artifacts`・`release-feed`）は、配布物にある feed を channel ごとに見る
@@ -287,7 +291,9 @@ N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:`
   - 道 1（主）: `legacy-app` の旧い版を `--pleiad-legacy-secrets` の子として起こし、暗号文を標準入力で渡して平文を標準出力で受ける（平文はディスクに書かない。確認の窓は出ない見込み）。子は N の関所（上の `--pleiad-legacy-secrets`）が、新しい id の親だけに答える。受けた平文が JSON として読めない項目は書き直さない
   - 道 2（落ちどころ 1）: 写しが無い・子が断った・子を起こせない・答えが空のときは、旧い鍵束の項目を `/usr/bin/security find-generic-password -w -s "agent-host Safe Storage"` で直接読み（`readOldKeychainPassword`。確認の窓が 1 回出る）、Chromium の os_crypt の mac の形（PBKDF2-HMAC-SHA1・塩 `saltysalt`・1003 回・16 バイト・AES-128-CBC・IV は空白 16 個・`v10` の接頭辞）で復号する（`decryptWithKeychainPassword`）。旧い鍵束の項目は読むだけで、消さない
   - 道 3（落ちどころ 2）: 子が時間切れなら、印を付けずに次の起動でやり直す（`MAX_ATTEMPTS` = 3 回まで）。上限を越えた・それでも開けないときは、ファイルを触らず `.bak` を残して「入れ直し（relogin）」で終える（Plus のログイン・API キー・MCP の秘密は入れ直し。案内が出る）。印は `<userData>/secret-key-migration.json`
-  - 書き直しが済んだら（入れ直しで終えるときも）、直ちに `legacy-app` を消す（入口を閉じる）
+  - 「全部開けた」かどうかは件数でなく、移行待ちの暗号文ごとに見る。子が一部しか開けなかったときは、開けなかった分だけ鍵束の直読み（道 2）で開ける。それでも残るときは、開けた分だけ書き直し（新しい鍵に替える）、**残りがあるファイルには `sealedBy` を付けず**、印（`secret-key-migration.json`）は `done: false`・`reason: 'partial'`・`partial: { remaining, of }`（開けなかった暗号文の数と全体の数。値は含めない）にして `legacy-app` を消さず、次の起動で残りだけをやり直す（結果の `status` は `partial`。案内は「一部だけ引き継いだ」と数を伝える）。上限（`MAX_ATTEMPTS`）で打ち切ったときは「入れ直し」で終え、印に `partial` を残し、案内は「何度試しても移せなかった数」を伝える
+  - 書き直しが済んだら（入れ直しで終えるときも）、直ちに `legacy-app` を消す（入口を閉じる）。残りが続く間（再試行中）は消さない
+  - 平文について: 書き直しの間、秘密は子の答えと鍵束の復号の結果としてメモリに平文で短く置かれる（ディスクには書かない・ログにも出さない・書き直したら表ごと捨てる）。そのため、その間にこのアプリが落ちて OS がクラッシュダンプを作ると、ダンプに秘密が入りうる（ダンプは手元の PC に残るだけで、こちらからは送らない）。再起動すれば残りをやり直し、ダンプは利用者が消せる
 - 実機で確かめること（計画 §6.2 B・C）: 下の「実機での確かめ（N+1）」
 
 #### 実機での確かめ（N+1。計画 §6.2 B・C）

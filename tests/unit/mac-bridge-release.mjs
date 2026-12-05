@@ -11,9 +11,10 @@ import { MAC_BRIDGE_VERSION, NEW_FEED, OLD_FEED, NEW_BUNDLE_ID, compareVersions,
 import { mergeMacReleases } from '../../scripts/release-mac-merge.mjs';
 import { prepareArtifacts } from '../../scripts/release-artifacts.mjs';
 import { verifyPublished } from '../../scripts/release-feed.mjs';
+import { probeFeedFiles } from '../lib/mac-feed-probe.mjs';
 
 const require = createRequire(import.meta.url);
-const { prepareUpdateCheck, NEW_ID_MAC_CHANNEL } = require('../../desktop/update-auth.cjs');
+const { NEW_ID_MAC_CHANNEL } = require('../../desktop/update-auth.cjs');
 const { isNewIdApp } = require('../../desktop/mac-bridge.cjs');
 
 export const name = 'mac-bridge-release';
@@ -167,10 +168,31 @@ export default async function (t) {
       const bad = await withWindows(merged);
       await prepareArtifacts(bad, NEW, 100, null, 'windows');
     }, /Unexpected macOS assets/);
-    // 今までの形（pleiad-mac.yml 無し）は latest-mac.yml が新しい版のまま通る
+    // N より後の版は、pleiad-mac.yml が無ければ（latest-mac.yml が新しい版のままの形でも、N のままの形でも）公開前に止まる
     const legacyShape = await withWindows(plain);
-    await prepareArtifacts(legacyShape, NEW, 100, 'notes', 'all');
-    t.ok('pleiad-mac.yml 無しの形は今までどおり（latest-mac.yml が新しい版・リリースノートが付く）', parse(await fs.readFile(path.join(legacyShape, OLD_FEED), 'utf8')).releaseNotes === 'notes');
+    await rejects('N より後の版で pleiad-mac.yml が無く、latest-mac.yml が新しい版を指す形は公開前に止まる', () => prepareArtifacts(legacyShape, NEW, 100, 'notes', 'all'), /Missing macOS new-id update feed: pleiad-mac\.yml/);
+    await rejects('N より後の版で pleiad-mac.yml だけが欠けても止まる（latest-mac.yml が N のままでも）', async () => {
+      const bad = await withWindows(merged);
+      await fs.rm(path.join(bad, NEW_FEED));
+      await prepareArtifacts(bad, NEW, 100, null, 'all');
+    }, /Missing macOS new-id update feed/);
+    await rejects('N より後の版で latest-mac.yml が欠けても止まる', async () => {
+      const bad = await withWindows(merged);
+      await fs.rm(path.join(bad, OLD_FEED));
+      await prepareArtifacts(bad, NEW, 100, null, 'all');
+    }, /(Missing macOS old-id update feed|ENOENT|no such file)/);
+    await rejects('N より後の版は、ほかの channel も新しい feed が必須（alpha-mac.yml だけがあれば止まる）', async () => {
+      const bad = await withWindows(merged);
+      await fs.copyFile(path.join(bad, OLD_FEED), path.join(bad, 'alpha-mac.yml'));
+      await prepareArtifacts(bad, NEW, 100, null, 'all');
+    }, /Missing macOS new-id update feed: pleiad-alpha-mac\.yml/);
+    // N 自身（と N 以前の試験の再公開）は今までどおり latest-mac.yml だけ（新しい feed を求めない）
+    const plainN = path.join(dir, 'merged-plain-n');
+    await mergeMacReleases(plainN, MAC_BRIDGE_VERSION, [await build('x64', MAC_BRIDGE_VERSION), await build('arm64', MAC_BRIDGE_VERSION)]);
+    const legacyN = await withWindows(plainN, MAC_BRIDGE_VERSION);
+    await prepareArtifacts(legacyN, MAC_BRIDGE_VERSION, 100, 'notes', 'all');
+    t.ok('N 自身は pleiad-mac.yml 無しで今までどおり通る（latest-mac.yml が N・リリースノートが付く）', parse(await fs.readFile(path.join(legacyN, OLD_FEED), 'utf8')).releaseNotes === 'notes');
+    t.ok('bridgeApplies は N より後だけ真', bridgeApplies(NEW) && !bridgeApplies(MAC_BRIDGE_VERSION) && !bridgeApplies('0.49.0-beta.1') && bridgeApplies('0.50.0') && bridgeApplies('1.0.0'));
 
     // ---- 公開後の検査（release-feed.mjs）----
     const published = prepared => {
@@ -206,22 +228,39 @@ export default async function (t) {
       state.bodies.set(feedId, state.bodies.get(state.assets.find(a => a.name === NEW_FEED).id));
       verifyPublished({ gh: gh(state), repo: 'owner/repo', tag: `v${NEW}` });
     }, /inconsistent: latest-mac\.yml/);
+    // N より後の Release が mac の zip・dmg を持つのに新しい feed が無ければ、公開後の検査で止まる
+    await rejects('公開後: mac の zip を持つ N より後の Release に pleiad-mac.yml が無ければ止まる（latest-mac.yml が N のままでも）', async () => {
+      const state = await published(combined);
+      state.assets.splice(state.assets.findIndex(a => a.name === NEW_FEED), 1);
+      verifyPublished({ gh: gh(state), repo: 'owner/repo', tag: `v${NEW}` });
+    }, /macOS new-id update feed is missing: pleiad-mac\.yml/);
+    await rejects('公開後: 今までの形（latest-mac.yml が新しい版・pleiad-mac.yml 無し）は止まる', async () => {
+      verifyPublished({ gh: gh(await published(legacyShape)), repo: 'owner/repo', tag: `v${NEW}` });
+    }, /macOS new-id update feed is missing: pleiad-mac\.yml/);
+    await rejects('公開後: pleiad-mac.yml があっても latest-mac.yml が新しい版なら（pleiad-mac.yml の有無にかかわらず）止まる', async () => {
+      const state = await published(combined);
+      state.assets.splice(state.assets.findIndex(a => a.name === NEW_FEED), 1);
+      state.bodies.set(state.assets.find(a => a.name === OLD_FEED).id, stringify({ ...parse(state.bodies.get(state.assets.find(a => a.name === OLD_FEED).id)), version: NEW }));
+      verifyPublished({ gh: gh(state), repo: 'owner/repo', tag: `v${NEW}` });
+    }, /macOS new-id update feed is missing/);
+    const verdictN = verifyPublished({ gh: gh(await published(legacyN), { tag: `v${MAC_BRIDGE_VERSION}` }), repo: 'owner/repo', tag: `v${MAC_BRIDGE_VERSION}` });
+    t.ok('公開後: N 自身は pleiad-mac.yml 無しで通る（今までどおり）', verdictN.published && verdictN.manifests.includes(OLD_FEED) && !verdictN.manifests.includes(NEW_FEED));
 
     // ---- 新しい id の版の feed の読み分け（desktop/update-auth.cjs・desktop/mac-bridge.cjs）----
-    const configFile = path.join(dir, 'app-update.yml');
-    const providerOptions = { platform: 'darwin', executor: { request: async () => '' } };
-    const channelOf = async ({ isPrivate, macNewId, token = 'x' }) => {
-      await fs.writeFile(configFile, stringify({ provider: 'github', owner: 'example', repo: 'releases', private: isPrivate, channel: 'latest' }));
-      let feed = null;
-      await prepareUpdateCheck({ setFeedURL(value) { feed = value; } }, configFile, { env: token ? { GH_TOKEN: token } : {}, platform: 'linux', run: async () => { throw new Error('no cli'); } }, macNewId === undefined ? undefined : { macNewId });
-      return feed && new feed.updateProvider(feed, { channel: 'latest', allowPrerelease: true, allowDowngrade: false }, providerOptions).getDefaultChannelName();
-    };
+    // 本物の provider の getLatestVersion() を偽の HTTP で動かし、読みに行った feed のファイル名を見る（tests/lib/mac-feed-probe.mjs。
+    // updater.channel は Updates.applyChannel と同じく latest か beta。getDefaultChannelName() は直接呼ばない。詳しい行列は mac-feed-channels）
+    const feedsRead = options => probeFeedFiles({ dir, ...options });
+    const only = (actual, name) => JSON.stringify(actual) === JSON.stringify([name]);
     t.ok('feed の名前: pleiad-mac（新しい id の版が読む入口）', NEW_ID_MAC_CHANNEL === 'pleiad-mac');
-    t.ok('新しい id の版（private の配布先）は pleiad-mac を読む', await channelOf({ isPrivate: true, macNewId: true }) === 'pleiad-mac');
-    t.ok('新しい id の版（public の配布先）は pleiad-mac を読む', await channelOf({ isPrivate: false, macNewId: true }) === 'pleiad-mac');
-    t.ok('新しい id の版は認証が無くても pleiad-mac を読む', await channelOf({ isPrivate: true, macNewId: true, token: '' }) === 'pleiad-mac');
-    t.ok('旧い id の版（private）は今までどおり latest 系の入口（pleiad-mac にしない）', await channelOf({ isPrivate: true, macNewId: false }) !== 'pleiad-mac' && await channelOf({ isPrivate: true }) !== 'pleiad-mac');
-    t.ok('旧い id の版（public）は標準の provider のまま（setFeedURL しない）', await channelOf({ isPrivate: false, macNewId: false }) === null && await channelOf({ isPrivate: false }) === null);
+    for (const updaterChannel of ['latest', 'beta']) {
+      const prerelease = updaterChannel === 'beta';
+      const tag = prerelease ? 'v0.50.0-beta.1' : 'v0.50.0';
+      t.ok(`新しい id の版（private の配布先・updater.channel=${updaterChannel}）は pleiad-mac.yml を読む`, only(await feedsRead({ isPrivate: true, macNewId: true, updaterChannel, allowPrerelease: prerelease, tag }), 'pleiad-mac.yml'));
+      t.ok(`新しい id の版（public の配布先・updater.channel=${updaterChannel}）は pleiad-mac.yml を読む`, only(await feedsRead({ isPrivate: false, macNewId: true, updaterChannel, allowPrerelease: prerelease, tag }), 'pleiad-mac.yml'));
+    }
+    t.ok('新しい id の版は認証が無くても pleiad-mac.yml を読む（private の配布先）', only(await feedsRead({ isPrivate: true, macNewId: true, updaterChannel: 'latest', token: '' }), 'pleiad-mac.yml'));
+    t.ok('旧い id の版（private）は今までどおり latest-mac.yml（pleiad-mac にしない）', only(await feedsRead({ isPrivate: true, macNewId: false, updaterChannel: 'latest' }), 'latest-mac.yml') && only(await feedsRead({ isPrivate: true, updaterChannel: 'latest' }), 'latest-mac.yml'));
+    t.ok('旧い id の版（public）は標準の provider のまま（setFeedURL しない）', await feedsRead({ isPrivate: false, macNewId: false }) === null && await feedsRead({ isPrivate: false }) === null);
 
     // 新しい id かどうかは、動いている app 自身の bundle id で決める（ビルドの種類でなく）
     const appWithId = (id, extra = {}) => ({ platform: 'darwin', execPath: '/Applications/Pleiad.app/Contents/MacOS/Pleiad', pkg: {},
