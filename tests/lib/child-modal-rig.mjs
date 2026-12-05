@@ -13,6 +13,18 @@ const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// scripts/compare-react-perf.mjs は、基準の版（旧名のホスト。6a840fad1）にもこのファイルを写して測る。
+// 旧名を残すのはそのため（#134 の旧名の入口を消す作業でも、ここの旧名は消さない）。
+// 環境変数・委譲のツール名は、新旧どちらの名前も受ける形で渡す。
+const LEGACY_ENV = { PLEIAD_BACKENDS: 'AGENT_HOST_BACKENDS', PLEIAD_LOCALE: 'AGENT_HOST_LOCALE', PLEIAD_FAKE_GATE_DIR: 'AGENT_HOST_FAKE_GATE_DIR' }; // legacy-name-ok
+function withLegacyEnv(env) {
+  const out = { ...env };
+  for (const [name, legacy] of Object.entries(LEGACY_ENV)) if (name in env && !(legacy in env)) out[legacy] = env[name];
+  return out;
+}
+const DELEGATE_TOOLS = ['pleiad_delegate', 'ply_delegate']; // legacy-name-ok
+const delegateCard = DELEGATE_TOOLS.map((n) => `.tc[data-tool$="${n}"]`);
+
 /** 条件が満たされるまで待つ。上限を過ぎたら label つきで落ちる（固定の待ちは使わない） */
 export async function waitUntil(fn, label, ms = 30_000, step = 100) {
   const until = Date.now() + ms;
@@ -77,7 +89,7 @@ export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280
     env = { ...env, PLEIAD_FAKE_GATE_DIR: dir };
   }
   try {
-    rig.server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', ...env } });
+    rig.server = await startServer({ dataDir: path.join(base, 'data'), env: withLegacyEnv({ PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', ...env }) });
     rig.url = `http://127.0.0.1:${rig.server.port}/?token=${rig.server.token}`;
     rig.client = await open({ ...rig.server });
     await rig.client.cmd('authLogin', { backend: 'fake' });
@@ -146,7 +158,7 @@ export async function openPage(rig, { fresh = true } = {}) {
   await page.goto(rig.url, { waitUntil: 'load' });
   await page.waitForSelector('#groups .row[data-session]', { timeout: 30_000 });
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  if (fresh) await page.evaluate(() => { try { localStorage.removeItem('pleiad-current'); } catch { /* 無し */ } });
+  if (fresh) await page.evaluate(() => { for (const key of ['pleiad-current', 'agent-host-current']) { try { localStorage.removeItem(key); } catch { /* 無し */ } } }); // legacy-name-ok（基準の版の測定用。上の LEGACY_ENV と同じ理由）
 }
 
 /** 根の会話を 1 つ作る（echo の 1 ターン）。委譲の依頼元にも、主として開く会話にもなる */
@@ -157,20 +169,32 @@ export async function makeRoot(rig, prompt = 'echo:根の会話') {
 
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 
-/** 親の会話に ply_* を呼ばせて、結果の JSON を返す（走っている間は少し待って送り直す） */
-export async function callParent(rig, parent, name, args) {
+/** 親の会話に pleiad_* を呼ばせて、{ isError, text } をそのまま返す（走っている間は少し待って送り直す） */
+async function callParentRaw(rig, parent, name, args) {
   const mark = rig.client.mark();
   for (let tries = 0; ; tries++) {
     try { await rig.client.cmd('runTurn', { sessionId: parent, prompt: ply(name, args) }); break; }
     catch (error) { if (tries >= 80) throw error; await sleep(250); }
   }
-  const res = await rig.client.waitFor((e) => e.sessionId === parent && e.type === 'tool.result', { from: mark, ms: 30_000 });
-  return JSON.parse(res.text);
+  return rig.client.waitFor((e) => e.sessionId === parent && e.type === 'tool.result', { from: mark, ms: 30_000 });
 }
 
-/** 子を 1 つ委譲する。子の会話の id が決まるまで待つ。task は台本（steps:@file）など */
+/** 親の会話に pleiad_* を呼ばせて、結果の JSON を返す */
+export async function callParent(rig, parent, name, args) {
+  return JSON.parse((await callParentRaw(rig, parent, name, args)).text);
+}
+
+/** 子を 1 つ委譲する。子の会話の id が決まるまで待つ。task は台本（steps:@file）など。
+ *  委譲のツール名は、起動したホストが受ける方を使う（新名で断られたら旧名。基準の版のホストは旧名だけ。上の DELEGATE_TOOLS） */
 export async function delegateChild(rig, parent, { title, task }) {
-  const out = await callParent(rig, parent, 'pleiad_delegate', { backend: 'fake', kind: 'mechanical', title, task });
+  const args = { backend: 'fake', kind: 'mechanical', title, task };
+  let res;
+  for (const name of rig.delegateTool ? [rig.delegateTool] : DELEGATE_TOOLS) {
+    res = await callParentRaw(rig, parent, name, args);
+    if (!res.isError) { rig.delegateTool = name; break; }
+  }
+  if (res.isError) throw new Error(`delegate failed: ${String(res.text).slice(0, 200)}`);
+  const out = JSON.parse(res.text);
   const row = await waitUntil(async () => (await rig.client.cmd('agentTasks')).find((r) => r.taskId === out.taskId && r.sessionId), `child session of ${title}`);
   return { taskId: out.taskId, childId: row.sessionId };
 }
@@ -207,7 +231,7 @@ export async function openMain(rig, sessionId) {
 export async function openChildModal(rig, parent, taskId) {
   const { page } = rig;
   await openMain(rig, parent);
-  const sel = `.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`;
+  const sel = delegateCard.map((card) => `${card}[data-task-id="${taskId}"] .tc-go`).join(', ');
   await page.waitForSelector(sel, { timeout: 30_000 });
   const opened = () => page.evaluate(() => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId);
   for (let tries = 0; ; tries++) {
