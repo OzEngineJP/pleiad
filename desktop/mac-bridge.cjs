@@ -35,6 +35,10 @@ const SWAP_RECORD_FILE = '.swap-in-progress.json';
 /** 旧い版の置き場の中の名前。入れ先の名前がどうであれ、これに固定する */
 const LEGACY_APP_NAME = 'Pleiad.app';
 const INSTALL_PATH = '/Applications/Pleiad.app';
+/** 入れ替えの作業場所（入れ先と同じフォルダーの直下）の名前。root が作る 700 の場所で、入れ替え中は旧い版（old.app）がここに入る */
+const SWAP_WORK_PREFIX = `.${LEGACY_APP_NAME}.bridge.`;
+const SWAP_WORK_PATTERN = /^[A-Za-z0-9]{6,32}$/;
+const SWAP_WORK_OLD = 'old.app';
 /** 橋に入ってよい入れ先。DMG の上・名前を変えた app・別の場所の app では入らない（~/Applications は homeInstallPath） */
 const homeInstallPath = (home = nodeOs.homedir()) => nodePath.join(home, 'Applications', LEGACY_APP_NAME);
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
@@ -215,7 +219,11 @@ function readSwapRecord({ fs = nodeFs, file, allowedTargets }) {
   try { value = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
   const target = value?.target;
   if (typeof target !== 'string' || !nodePath.isAbsolute(target) || !allowedTargets.includes(target)) return null;
-  return { target };
+  // 作業場所は、入れ先と同じフォルダーの直下の決まった名前だけ。それ以外は無いものとして扱う（記録を書き換えられても別の場所を指さない）
+  const work = value?.work;
+  const valid = typeof work === 'string' && nodePath.dirname(work) === nodePath.dirname(target)
+    && nodePath.basename(work).startsWith(SWAP_WORK_PREFIX) && SWAP_WORK_PATTERN.test(nodePath.basename(work).slice(SWAP_WORK_PREFIX.length));
+  return { target, work: valid ? work : null };
 }
 
 /**
@@ -228,20 +236,31 @@ async function recoverLegacyApp({ fs = nodeFs, run = runProcess, legacyDir, allo
   const record = readSwapRecord({ fs, file, allowedTargets });
   const clear = () => { try { fs.rmSync(file, { force: true }); } catch { /* 次の起動でもう一度 */ } };
   if (!record) { clear(); return 'none'; }
-  const legacy = nodePath.join(legacyDir, LEGACY_APP_NAME);
   const target = record.target;
-  // 入れ先がある（新しい版が入った・元の版へ戻った）か、旧い版が無い（入れ替えの前に止まった）なら、戻すものは無い
-  if (fs.existsSync(target) || !fs.existsSync(legacy)) { clear(); return 'none'; }
-  try { fs.renameSync(legacy, target); clear(); return 'recovered'; }
+  // 旧い版の在り処は 2 つ: 入れ替えの途中で止まったときの作業場所の old.app（読めるときだけ）と、入れ替えが済んだ後の legacy-app
+  const inWork = record.work ? nodePath.join(record.work, SWAP_WORK_OLD) : null;
+  const sources = [inWork, nodePath.join(legacyDir, LEGACY_APP_NAME)].filter(Boolean);
+  const source = sources.find(candidate => fs.existsSync(candidate));
+  // 入れ先がある（新しい版が入った・元の版へ戻った）なら、戻すものは無い
+  if (fs.existsSync(target)) { clear(); return 'none'; }
+  if (!source) {
+    // 作業場所はあるのに中の old.app が見えない（root だけが読める場所に旧い版が残った）。ここでは戻せないので記録を残し、案内に回す
+    if (record.work && fs.existsSync(record.work)) return 'failed';
+    clear();
+    return 'none'; // 入れ替えの前に止まった（旧い版は動かしていない）
+  }
+  try { fs.renameSync(source, target); }
   catch (error) {
     if (error?.code !== 'EXDEV') return 'failed';
+    try {
+      await runChecked({ run, command: '/usr/bin/ditto', args: [source, target], timeoutMs: EXTRACT_TIMEOUT_MS, step: 'restore', label: 'ditto' });
+      fs.rmSync(source, { recursive: true, force: true });
+    } catch { fs.rmSync(target, { recursive: true, force: true }); return 'failed'; }
   }
-  try {
-    await runChecked({ run, command: '/usr/bin/ditto', args: [legacy, target], timeoutMs: EXTRACT_TIMEOUT_MS, step: 'restore', label: 'ditto' });
-    fs.rmSync(legacy, { recursive: true, force: true });
-    clear();
-    return 'recovered';
-  } catch { fs.rmSync(target, { recursive: true, force: true }); return 'failed'; }
+  // 作業場所に残っていた物（旧い版を出した後の空の場所）は片付ける。消せなくても、次の管理者の入れ替えが消す
+  if (record.work) { try { fs.rmSync(record.work, { recursive: true, force: true }); } catch { /* 次の入れ替えが消す */ } }
+  clear();
+  return 'recovered';
 }
 
 /** 入れ替えのスクリプトが失敗したときに書く印を、読んで消す。無ければ null */
@@ -324,9 +343,12 @@ function createMacBridge({
       // スクリプトは path ではなく本文で渡す（管理者権限で走る段が、利用者の書き換えられるファイルを走らせないため）
       const body = readBody();
       fs.mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(recordFile, `${JSON.stringify({ target: appPath, at: new Date().toISOString() })}\n`, { mode: 0o600 });
+      // 作業場所の名前はここで決めて記録に書く（途中で SIGKILL・停電になっても、起動時の復元が旧い版（<作業場所>/old.app）を探せる）。
+      // 作る（mkdir）のは入れ替えの段で、既にあれば入れ替えない
+      const work = nodePath.join(nodePath.dirname(appPath), `${SWAP_WORK_PREFIX}${crypto.randomBytes(6).toString('hex')}`);
+      fs.writeFileSync(recordFile, `${JSON.stringify({ target: appPath, work, at: new Date().toISOString() })}\n`, { mode: 0o600 });
       fs.rmSync(markerFile, { force: true });
-      const args = ['-c', body, 'sh', 'main', String(pid), staged.appPath, appPath, legacyDir, markerFile, recordFile, user, group, config.elevate, staged.version, requirementString(config)];
+      const args = ['-c', body, 'sh', 'main', String(pid), staged.appPath, appPath, legacyDir, markerFile, recordFile, user, group, config.elevate, staged.version, requirementString(config), work];
       const child = spawn('/bin/sh', args, { env: { ...process.env, PLEIAD_BRIDGE_BODY: body } });
       child.once?.('error', error => log(`bridge swap spawn: ${error?.message ?? error}`));
       return child;
@@ -340,7 +362,7 @@ function createMacBridge({
 }
 
 module.exports = {
-  FEED_NAME, DEFAULT_BUNDLE_ID, DEFAULT_TEAM_ID, BRIDGE_ENTRIES, MARKER_FILE, INSTALL_PATH, SWAP_RECORD_FILE, LEGACY_APP_NAME, LEGACY_DIR, SWAP_SCRIPT,
+  FEED_NAME, DEFAULT_BUNDLE_ID, DEFAULT_TEAM_ID, BRIDGE_ENTRIES, MARKER_FILE, INSTALL_PATH, SWAP_RECORD_FILE, SWAP_WORK_PREFIX, LEGACY_APP_NAME, LEGACY_DIR, SWAP_SCRIPT,
   homeInstallPath, bridgeConfig, parseBridgeFeed, offerFor, requirementString, verifyCommands, readAppInfo, appPathOf, legacyExecutable, releasesPage,
   downloadVerified, stageUpdate, recoverLegacyApp, takeFailureMarker, createMacBridge,
 };

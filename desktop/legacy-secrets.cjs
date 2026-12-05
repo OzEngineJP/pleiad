@@ -14,7 +14,8 @@
 // 呼んだ側の確かめ（checkLegacyCaller）。頼まれなくても平文を返す口なので、次が全部そろったときだけ答える（違えば {"ok":false,"error":"forbidden"}）:
 //   macOS・自分が <appData>/Pleiad/legacy-app/Pleiad.app の中の実行ファイル（/Applications の版は答えない）・
 //   親のプロセスが新しい id（dev.pleiad.desktop）と Team で署名された実物（codesign -R=<要件> <親の pid>）
-// PR-6 の受け入れ条件: 移行が済んだら legacy-app を消す（入口ごと閉じる）。docs/desktop-releases.md の「旧 Keychain の入口」を参照。
+// 残るリスク: 署名された親が ELECTRON_RUN_AS_NODE（この製品自身が使うので fuse で閉じられない）で別のコードを走らせて呼ぶ道は、この関所では塞げない。
+// だから PR-6 の受け入れ条件は「移行が済んだら legacy-app を直ちに消す」（入口を開けておく時間を移行の間だけにする）。docs/desktop-releases.md を参照。
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
 const { run: runProcess } = require('./process.cjs');
@@ -70,7 +71,7 @@ function readInput(stdin, { limit = MAX_INPUT_BYTES, timeoutMs = INPUT_TIMEOUT_M
  *   3. 親のプロセス（呼んだ側）が、新しい id・Team で署名された実物である（codesign -R=<要件> <親の pid>。pid を指すので、動いている実物を確かめる）
  * 3 が本当の関所。1・2 は、旧い版以外の場所の実行ファイルが答えないための絞り込み。
  */
-async function checkLegacyCaller({ platform = process.platform, execPath = process.execPath, supportDir, ppid = process.ppid, config, fs = nodeFs, run = runProcess }) {
+async function checkLegacyCaller({ platform = process.platform, execPath = process.execPath, supportDir, ppid = process.ppid, currentPpid = () => process.ppid, config, fs = nodeFs, run = runProcess }) {
   if (platform !== 'darwin' || !supportDir || !config) return false;
   // darwin だけで使うので、path は posix 固定（試験は Windows でも、posix の path と身代わりの fs で同じ判定を通す）
   const posix = nodePath.posix;
@@ -79,7 +80,11 @@ async function checkLegacyCaller({ platform = process.platform, execPath = proce
   if (appPathOf(real) !== posix.join(root, LEGACY_APP_NAME)) return false;
   if (!Number.isInteger(ppid) || ppid <= 1) return false;
   const result = await run('/usr/bin/codesign', ['--verify', `-R=${requirementString(config)}`, String(ppid)], { timeoutMs: CALLER_CHECK_TIMEOUT_MS });
-  return !result.startError && !result.timedOut && result.exitCode === 0;
+  if (result.startError || result.timedOut || result.exitCode !== 0) return false;
+  // codesign が返るまでに親が入れ替わっていないか（確かめたのは最初の pid の実物。親が終わって子が引き取られた・pid が変わったなら答えない）
+  let after;
+  try { after = currentPpid(); } catch { return false; }
+  return after === ppid;
 }
 
 /**

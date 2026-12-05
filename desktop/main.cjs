@@ -212,7 +212,7 @@ async function settleMacBridge(bridge) {
     if (recovered === 'failed') log('mac bridge: legacy app could not be restored');
     const failure = bridge.takeFailure();
     if (!failure) return;
-    // 管理者権限の確認を断っただけなら、入れ直しの案内ではなく「もう一度」の案内にする（元の版のまま、取った .app は残してある）
+    // 管理者権限の確認を断っただけなら、入れ直しの案内ではなく「もう一度」の案内にする（元の版のまま。もう一度「再起動して更新」を選べば、取り直して更新できる）
     if (failure.step === 'cancelled') {
       await dialog.showMessageBox(window && !window.isDestroyed() ? window : undefined, {
         type: 'info', title: 'Pleiad', message: t('update.bridgeCancelledTitle'), detail: t('update.bridgeCancelled'), buttons: [t('update.bridgeClose')], defaultId: 0,
@@ -768,7 +768,9 @@ async function boot() {
   if (updaterOn && process.platform === 'darwin') {
     try {
       macBridge = createMacBridge({ pkg, version: app.getVersion(), appPath: appPathOf(process.execPath),
-        supportDir: path.join(app.getPath('appData'), 'Pleiad'), feedFile: path.join(process.resourcesPath, 'app-update.yml'), log: line => log(line) });
+        supportDir: path.join(app.getPath('appData'), 'Pleiad'), feedFile: path.join(process.resourcesPath, 'app-update.yml'), log: line => log(line),
+        // 入れ替えで使う人へ渡すグループ。id -gn と同じ主グループを gid の数で渡す（chown は数も受ける。固定の staff にしない）
+        ...(typeof process.getgid === 'function' ? { group: String(process.getgid()) } : {}) });
       if (!macBridge.enabled) macBridge = null;
     } catch (e) { bootLogger.warn?.(`mac bridge: ${e.message}`); macBridge = null; }
   }

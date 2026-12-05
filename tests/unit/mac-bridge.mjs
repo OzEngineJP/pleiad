@@ -190,7 +190,7 @@ export default async function (t) {
       const dir = fresh('recover'); const target = path.join(dir, 'Applications', 'Pleiad.app'); const legacyDir = path.join(dir, 'support', 'legacy-app');
       const record = path.join(legacyDir, bridge.SWAP_RECORD_FILE);
       const allowedTargets = [target, path.join(dir, 'Applications', 'Other', 'Pleiad.app')];
-      const writeRecord = (to = target) => { fs.mkdirSync(legacyDir, { recursive: true }); fs.writeFileSync(record, JSON.stringify({ target: to, at: 'x' })); };
+      const writeRecord = (to = target, work) => { fs.mkdirSync(legacyDir, { recursive: true }); fs.writeFileSync(record, JSON.stringify({ target: to, work, at: 'x' })); };
       fs.mkdirSync(path.dirname(target), { recursive: true });
       t.ok('記録も旧い版も無ければ何もしない', await bridge.recoverLegacyApp({ legacyDir, allowedTargets }) === 'none');
       makeApp(path.join(legacyDir, 'Pleiad.app'), { id: OLD_ID, version: '1.0.0', mark: 'LEGACY' });
@@ -220,6 +220,30 @@ export default async function (t) {
       fs.rmSync(target, { recursive: true }); makeApp(path.join(legacyDir, 'Pleiad.app'), { id: OLD_ID, version: '1.0.0' }); writeRecord();
       const denied = { ...fs, existsSync: fs.existsSync, renameSync() { throw Object.assign(new Error('x'), { code: 'EACCES' }); } };
       t.ok('戻せなければ failed（旧い置き場と記録は残す。次の起動でもう一度）', await bridge.recoverLegacyApp({ fs: denied, legacyDir, allowedTargets }) === 'failed' && fs.existsSync(path.join(legacyDir, 'Pleiad.app')) && fs.existsSync(record));
+
+      // 入れ替えの途中で SIGKILL・停電: 旧い版が作業場所（<入れ先のフォルダー>/.Pleiad.app.bridge.*）の old.app に残る。記録の作業場所から戻す
+      fs.rmSync(path.join(legacyDir, 'Pleiad.app'), { recursive: true, force: true }); fs.rmSync(target, { recursive: true, force: true });
+      const work = path.join(path.dirname(target), `${bridge.SWAP_WORK_PREFIX}abc123def456`);
+      const exeOf = (app) => fs.readFileSync(path.join(app, 'Contents', 'MacOS', 'Pleiad'), 'utf8');
+      makeApp(path.join(work, 'old.app'), { id: OLD_ID, version: '1.0.0', mark: 'IN-WORK' }); writeRecord(target, work);
+      t.ok('作業場所に旧い版が残っていれば、記録の作業場所の old.app から入れ先へ戻し、作業場所と記録を片付ける', await bridge.recoverLegacyApp({ legacyDir, allowedTargets }) === 'recovered'
+        && exeOf(target).includes('IN-WORK') && !fs.existsSync(work) && !fs.existsSync(record));
+      // 記録の作業場所が、入れ先と同じフォルダーの決まった名前でなければ見ない（記録を書き換えられても別の場所を指さない）
+      fs.rmSync(target, { recursive: true });
+      const foreign = path.join(dir, 'elsewhere', `${bridge.SWAP_WORK_PREFIX}abc123def456`);
+      makeApp(path.join(foreign, 'old.app'), { id: OLD_ID, version: '1.0.0', mark: 'FOREIGN' }); writeRecord(target, foreign);
+      t.ok('作業場所が入れ先のフォルダーの外なら使わない（旧い版が無ければ何もせず記録を捨てる）', await bridge.recoverLegacyApp({ legacyDir, allowedTargets }) === 'none' && !fs.existsSync(target) && fs.existsSync(path.join(foreign, 'old.app')) && !fs.existsSync(record));
+      const badName = path.join(path.dirname(target), '.Pleiad.app.bridge.');
+      makeApp(path.join(badName, 'old.app'), { id: OLD_ID, version: '1.0.0', mark: 'BADNAME' }); writeRecord(target, badName);
+      t.ok('作業場所の名前が決まった形でなければ使わない', await bridge.recoverLegacyApp({ legacyDir, allowedTargets }) === 'none' && !fs.existsSync(target));
+      fs.rmSync(badName, { recursive: true, force: true });
+      makeApp(path.join(legacyDir, 'Pleiad.app'), { id: OLD_ID, version: '1.0.0', mark: 'LEGACY2' }); writeRecord(target, foreign);
+      t.ok('不正な作業場所でも、legacy-app の旧い版があればそこから戻す', await bridge.recoverLegacyApp({ legacyDir, allowedTargets }) === 'recovered' && exeOf(target).includes('LEGACY2') && fs.existsSync(path.join(foreign, 'old.app')));
+      // 作業場所はあるのに中が見えない（root だけが読める 700）: ここでは戻せない。記録を残して failed
+      fs.rmSync(target, { recursive: true }); fs.mkdirSync(work, { recursive: true }); writeRecord(target, work);
+      t.ok('作業場所があって old.app が見えなければ failed（記録は残す。管理者の入れ替えが片付ける）', await bridge.recoverLegacyApp({ legacyDir, allowedTargets }) === 'failed' && fs.existsSync(record) && !fs.existsSync(target));
+      fs.rmSync(work, { recursive: true, force: true });
+      t.ok('作業場所の名前だけが記録にあり、場所も旧い版も無ければ、何もせず記録を捨てる', (writeRecord(target, work), await bridge.recoverLegacyApp({ legacyDir, allowedTargets })) === 'none' && !fs.existsSync(record));
     }
 
     // ---- 失敗の印
@@ -292,10 +316,12 @@ export default async function (t) {
       const recordFile = path.join(swapper.legacyDir, bridge.SWAP_RECORD_FILE);
       t.ok('launchSwap: 起こす直前に署名の確かめ 3 本をもう一度通す', swapRun.calls.length === verifyBefore + 3 && swapRun.calls.slice(verifyBefore).map(c => c[0].split('/').pop()).join(',') === 'codesign,codesign,spctl' && swapRun.calls.at(-1).at(-1) === swapper.staged.appPath);
       t.ok('launchSwap: /bin/sh -c <本文> sh main（path のスクリプトを渡さない）', command === '/bin/sh' && flag === '-c' && bodyArg === body && zero === 'sh' && mode === 'main' && !fs.existsSync(path.join(swapper.workDir, 'swap.sh')) && spawnEnv[0].PLEIAD_BRIDGE_BODY === body);
-      t.ok('引数: pid・取った .app・入れ先・旧い版の置き場・印・記録・user・group・権限の求め方・版・署名の要件', rest.join('|') === ['4242', swapper.staged.appPath, appPath, swapper.legacyDir, swapper.markerFile, recordFile, 'tester', 'staff', 'none', '2.0.0', bridge.requirementString(config)].join('|'));
+      const workArg = rest.at(-1);
+      t.ok('引数: pid・取った .app・入れ先・旧い版の置き場・印・記録・user・group・権限の求め方・版・署名の要件・作業場所', rest.join('|') === ['4242', swapper.staged.appPath, appPath, swapper.legacyDir, swapper.markerFile, recordFile, 'tester', 'staff', 'none', '2.0.0', bridge.requirementString(config), workArg].join('|'));
+      t.ok('作業場所は入れ先と同じフォルダーの直下の .Pleiad.app.bridge.<乱数>', path.dirname(workArg) === path.dirname(appPath) && /^\.Pleiad\.app\.bridge\.[0-9a-f]{12}$/.test(path.basename(workArg)));
       t.ok('前回の印は起こす前に消す', !fs.existsSync(swapper.markerFile));
       const recorded = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
-      t.ok('入れ替え中の記録（入れ先の path）を、起こす前に書く', recorded.target === appPath && typeof recorded.at === 'string');
+      t.ok('入れ替え中の記録（入れ先の path と作業場所）を、起こす前に書く', recorded.target === appPath && recorded.work === workArg && typeof recorded.at === 'string');
       t.ok('スクリプトの本文は desktop/mac-bridge-swap.sh のまま（写さない・書き換えない）', bodyArg === body && body.startsWith('#!/bin/sh'));
 
       // 取ってから .app が書き換えられた（確かめ直しで止まる）。起こさず、記録も書かない
@@ -404,7 +430,7 @@ export default async function (t) {
       const legacyExec = '/support/Pleiad/legacy-app/Pleiad.app/Contents/MacOS/Pleiad';
       const realFs = (map = {}) => ({ realpathSync: (p) => { if (map[p] === null) throw new Error('ENOENT'); return map[p] ?? p; } });
       const spy = (result = { exitCode: 0, stdout: '', stderr: '' }) => { const calls = []; return { calls, run: async (command, args) => { calls.push([command, ...args]); return result; } }; };
-      const caller = async (over = {}) => { const s = over.spy ?? spy(); const verdict = await legacy.checkLegacyCaller({ platform: 'darwin', execPath: legacyExec, supportDir, ppid: 777, config, fs: realFs(), run: s.run, ...over }); return { verdict, calls: s.calls }; };
+      const caller = async (over = {}) => { const s = over.spy ?? spy(); const verdict = await legacy.checkLegacyCaller({ platform: 'darwin', execPath: legacyExec, supportDir, ppid: 777, currentPpid: () => over.ppid ?? 777, config, fs: realFs(), run: s.run, ...over }); return { verdict, calls: s.calls }; };
       const good = await caller();
       t.ok('関所: 全部そろえば通る（親の pid に codesign -R=<要件>）', good.verdict === true && good.calls.length === 1 && good.calls[0].join(' ') === `/usr/bin/codesign --verify -R=${bridge.requirementString(config)} 777`);
       const mac = await caller({ platform: 'linux' });
@@ -423,6 +449,12 @@ export default async function (t) {
       const missing = await caller({ spy: spy({ startError: 'ENOENT', exitCode: null }) });
       const slowRun = await caller({ spy: spy({ timedOut: true, exitCode: null }) });
       t.ok('関所: codesign が起こせない・時間切れなら答えない', missing.verdict === false && slowRun.verdict === false);
+      // codesign が返るまでに親が入れ替わった（確かめた pid の親ではなくなった）なら答えない
+      const reparented = await caller({ currentPpid: () => 1 });
+      const swappedParent = await caller({ currentPpid: () => 778 });
+      const ppidThrows = await caller({ currentPpid: () => { throw new Error('boom'); } });
+      t.ok('関所: codesign の後に親の pid が変わっていたら答えない（確かめは 1 回走る）', reparented.verdict === false && swappedParent.verdict === false && ppidThrows.verdict === false && reparented.calls.length === 1);
+      t.ok('関所: 親の pid が最初のままなら答える', (await caller({ currentPpid: () => 777 })).verdict === true);
       const orphan = await caller({ ppid: 1 });
       t.ok('関所: 親が launchd（pid 1。呼んだ側が先に終わった）なら答えない', orphan.verdict === false && orphan.calls.length === 0);
       t.ok('関所: 設定が無ければ答えない', (await caller({ config: undefined })).verdict === false && (await caller({ supportDir: '' })).verdict === false);
@@ -453,7 +485,8 @@ export default async function (t) {
         if (staged) makeApp(stagedApp, { id: TEST_ID, version: '2.0.0', mark: stagedMark });
         // main が起こす前に書く入れ替え中の記録（desktop/mac-bridge.cjs の launchSwap）と同じ形
         fs.mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
-        fs.writeFileSync(record, JSON.stringify({ target: targetApp, at: 'x' }));
+        const work = path.join(apps, `${bridge.SWAP_WORK_PREFIX}0123456789ab`);
+        fs.writeFileSync(record, JSON.stringify({ target: targetApp, work, at: 'x' }));
         if (makeLegacyHolder) makeApp(path.join(legacyDir, 'Pleiad.app'), { id: 'stale', version: '0.0.1' });
         const bin = path.join(root, 'bin'); fs.mkdirSync(bin);
         const log = path.join(root, 'open.log'); const tools = path.join(root, 'tools.log');
@@ -463,13 +496,15 @@ export default async function (t) {
           'if [ -f "$last/Contents/MacOS/Pleiad" ] && grep -q TAMPERED "$last/Contents/MacOS/Pleiad"; then echo "rejected" >&2; exit 1; fi', 'exit 0']);
         fs.writeFileSync(path.join(bin, 'codesign'), stub('codesign'), { mode: 0o755 });
         fs.writeFileSync(path.join(bin, 'spctl'), stub('spctl'), { mode: 0o755 });
+        // PlistBuddy の身代わり: Info.plist の CFBundleShortVersionString を返す（macOS 以外には PlistBuddy が無い）
+        fs.writeFileSync(path.join(bin, 'PlistBuddy'), sh(['sed -nE \'s:.*<key>CFBundleShortVersionString</key><string>([^<]*)</string>.*:\\1:p\' "$3"']), { mode: 0o755 });
         const dead = spawnSync(process.execPath, ['-e', '0']).pid;
-        return { root, apps, support, legacyDir, record, stagedApp, targetApp, bin, log, tools, dead, marker: path.join(support, 'bridge-failed.json') };
+        return { root, apps, support, legacyDir, record, stagedApp, targetApp, work, bin, log, tools, dead, marker: path.join(support, 'bridge-failed.json') };
       };
-      const mainArgs = (s, { elevate = 'none', pid = s.dead, req = REQ } = {}) => ['-c', body, 'sh', 'main', String(pid), s.stagedApp, s.targetApp, s.legacyDir, s.marker, s.record, user, group, elevate, '2.0.0', req];
-      const envOf = (s, env = {}) => ({ ...process.env, PATH: `${s.bin}:${process.env.PATH}`, PLEIAD_BRIDGE_BODY: body,
-        PLEIAD_BRIDGE_CODESIGN: path.join(s.bin, 'codesign'), PLEIAD_BRIDGE_SPCTL: path.join(s.bin, 'spctl'), BRIDGE_TEST_APPS: s.apps, ...env });
-      const runMain = (s, { elevate = 'none', env = {}, pid } = {}) => spawnSync('/bin/sh', mainArgs(s, { elevate, pid }), { encoding: 'utf8', env: envOf(s, env), timeout: 60_000 });
+      const mainArgs = (s, { elevate = 'none', pid = s.dead, req = REQ, version = '2.0.0' } = {}) => ['-c', body, 'sh', 'main', String(pid), s.stagedApp, s.targetApp, s.legacyDir, s.marker, s.record, user, group, elevate, version, req, s.work];
+      const envOf = (s, env = {}) => ({ ...process.env, PATH: `${s.bin}:${process.env.PATH}`, PLEIAD_BRIDGE_BODY: body, PLEIAD_BRIDGE_PATH: s.bin,
+        PLEIAD_BRIDGE_CODESIGN: path.join(s.bin, 'codesign'), PLEIAD_BRIDGE_SPCTL: path.join(s.bin, 'spctl'), PLEIAD_BRIDGE_PLISTBUDDY: path.join(s.bin, 'PlistBuddy'), BRIDGE_TEST_APPS: s.apps, ...env });
+      const runMain = (s, { elevate = 'none', env = {}, pid, version } = {}) => spawnSync('/bin/sh', mainArgs(s, { elevate, pid, version }), { encoding: 'utf8', env: envOf(s, env), timeout: 60_000 });
       const runMainAsync = (s, { elevate = 'none', env = {}, pid } = {}) => new Promise((resolve) => {
         const started = Date.now(); let stdout = '';
         const child = spawn('/bin/sh', mainArgs(s, { elevate, pid }), { env: envOf(s, env), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -599,7 +634,7 @@ export default async function (t) {
         // 入れ先の名前は Pleiad.app に固定。別の名前では入れない
         const s = scenario('swap-name');
         const renamed = path.join(s.apps, 'Other.app'); fs.renameSync(s.targetApp, renamed);
-        const r = spawnSync('/bin/sh', ['-c', body, 'sh', 'main', String(s.dead), s.stagedApp, renamed, s.legacyDir, s.marker, s.record, user, group, 'none', '2.0.0', REQ], { encoding: 'utf8', env: envOf(s) });
+        const r = spawnSync('/bin/sh', ['-c', body, 'sh', 'main', String(s.dead), s.stagedApp, renamed, s.legacyDir, s.marker, s.record, user, group, 'none', '2.0.0', REQ, path.join(s.apps, `${bridge.SWAP_WORK_PREFIX}0123456789ab`)],{ encoding: 'utf8', env: envOf(s) });
         t.ok('入れ先の名前が Pleiad.app でなければ入れ替えない（終了コード 11）', r.status === 11 && idOf(renamed) === OLD_ID && !fs.existsSync(path.join(s.legacyDir, 'Pleiad.app')));
       }
       {
@@ -616,7 +651,7 @@ export default async function (t) {
         fs.chmodSync(s.apps, 0o555);
         const r = runMain(s, { elevate: 'sudo' });
         const args = fs.readFileSync(path.join(s.root, 'sudo.args'), 'utf8').trim();
-        t.ok('管理者の段（sudo）: /bin/sh -c <本文> sh swap と 6 つの引数で走り、入れ替わる', r.status === 0 && args === '11 /bin/sh -c sh swap' && idOf(s.targetApp) === TEST_ID && idOf(path.join(s.legacyDir, 'Pleiad.app')) === OLD_ID);
+        t.ok('管理者の段（sudo）: /bin/sh -c <本文> sh swap と 8 つの引数で走り、入れ替わる', r.status === 0 && args === '13 /bin/sh -c sh swap' && idOf(s.targetApp) === TEST_ID && idOf(path.join(s.legacyDir, 'Pleiad.app')) === OLD_ID);
         t.ok('管理者の段に渡るのはスクリプトの本文そのもの（利用者の書き換えられる path を走らせない）', fs.readFileSync(path.join(s.root, 'sudo.body'), 'utf8') === body && !fs.existsSync(path.join(s.support, 'bridge', 'swap.sh')));
         fs.chmodSync(s.apps, 0o755);
       }
@@ -625,16 +660,93 @@ export default async function (t) {
         fs.chmodSync(s.apps, 0o555);
         const r = runMain(s, { elevate: 'osascript' });
         const args = fs.readFileSync(path.join(s.root, 'osascript.args'), 'utf8').trim();
-        t.ok('管理者の段（osascript）: 本文と 6 つの引数を argv で渡し、空白を含む path も壊れない', r.status === 0 && args.startsWith('6 ') && idOf(s.targetApp) === TEST_ID && fs.readFileSync(path.join(s.root, 'osascript.body'), 'utf8') === body);
+        t.ok('管理者の段（osascript）: 本文と 8 つの引数を argv で渡し、空白を含む path も壊れない', r.status === 0 && args.startsWith('8 ') && idOf(s.targetApp) === TEST_ID && fs.readFileSync(path.join(s.root, 'osascript.body'), 'utf8') === body);
         fs.chmodSync(s.apps, 0o755);
       }
       {
-        // 管理者権限の確認を断った: 入れ直しの案内ではなく cancelled。旧い版のまま・取った .app は残す
+        // 管理者権限の確認を断った: 入れ直しの案内ではなく cancelled。旧い版のまま。取った .app は消す（もう一度は取り直す）
         const s = scenario('swap-cancelled'); adminShims(s);
         fs.chmodSync(s.apps, 0o555);
         const r = runMain(s, { elevate: 'osascript', env: { BRIDGE_TEST_CANCEL: '1' } });
+        t.ok('管理者の確認を断ったら step=cancelled・旧い版のまま・取った .app は消す（もう一度は取り直す）', r.status !== 0 && stepOf(s) === 'cancelled' && idOf(s.targetApp) === OLD_ID && !fs.existsSync(s.stagedApp) && opened(s) === `-n ${s.targetApp}`);
+        // (-128) だけを「断った」と見る。-128 を含むだけの別のエラー（例: 1280）は断ったことにしない
+        const other = scenario('swap-not-cancelled'); adminShims(other);
+        fs.writeFileSync(path.join(other.bin, 'osascript'), sh(['echo "execution error: failed with code -1280" >&2; exit 1']), { mode: 0o755 });
+        fs.chmodSync(other.apps, 0o555);
+        runMain(other, { elevate: 'osascript' });
+        fs.chmodSync(other.apps, 0o755);
+        t.ok('(-128) でない失敗（-1280 を含む文面）は cancelled にしない', stepOf(other) === 'swap');
         fs.chmodSync(s.apps, 0o755);
-        t.ok('管理者の確認を断ったら step=cancelled・旧い版のまま・取った .app は残す（もう一度で使える）', r.status !== 0 && stepOf(s) === 'cancelled' && idOf(s.targetApp) === OLD_ID && fs.existsSync(s.stagedApp) && opened(s) === `-n ${s.targetApp}`);
+      }
+      {
+        // 写しに setuid・setgid が付いていたら入れない（ditto は権限ビットを保つので、root の写しの chown の後も残る）。確かめの前に弾く
+        for (const [label, bit] of [['setuid', 0o4755], ['setgid', 0o2755]]) {
+          const s = scenario(`swap-${label}`);
+          fs.chmodSync(path.join(s.stagedApp, 'Contents', 'MacOS', 'Pleiad'), bit);
+          const r = runMain(s);
+          t.ok(`写しに ${label} があれば入れない（終了コード 10・step=verify・旧い版のまま・署名の確かめにも進まない）`, r.status === 10 && stepOf(s) === 'verify' && idOf(s.targetApp) === OLD_ID && markOf(s.targetApp).includes('OLD')
+            && leftovers(s).length === 0 && loggedTools(s).length === 0 && !fs.existsSync(path.join(s.legacyDir, 'Pleiad.app')) && opened(s) === `-n ${s.targetApp}`);
+        }
+        // 写しの版が、渡された版と違えば入れない（古い版・別の版への入れ替えを止める）
+        const mismatch = scenario('swap-version');
+        const mr = runMain(mismatch, { version: '3.0.0' });
+        t.ok('写しの CFBundleShortVersionString が渡された版と違えば入れない（終了コード 10・step=verify・旧い版のまま）', mr.status === 10 && stepOf(mismatch) === 'verify' && idOf(mismatch.targetApp) === OLD_ID && leftovers(mismatch).length === 0 && !fs.existsSync(path.join(mismatch.legacyDir, 'Pleiad.app')));
+        const noVersion = scenario('swap-version-empty');
+        t.ok('版の引数が空なら入れない（終了コード 11）', runMain(noVersion, { version: '' }).status === 11 && idOf(noVersion.targetApp) === OLD_ID);
+      }
+      {
+        // 所有者の付け替えは、root だけが触れる作業場所の中で mv の前に済ませる（mv の後の入れ先は他の人が触れる）。旧い版も作業場所の中で付け替えてから legacy-app へ
+        const s = scenario('swap-order');
+        const events = path.join(s.root, 'events.log');
+        const realChown = spawnSync('/bin/sh', ['-c', 'command -v chown'], { encoding: 'utf8' }).stdout.trim();
+        fs.writeFileSync(path.join(s.bin, 'mv'), sh([`printf 'mv %s\\n' "$*" >> "${events}"`, 'exec /bin/mv "$@"']), { mode: 0o755 });
+        fs.writeFileSync(path.join(s.bin, 'chown'), sh([`printf 'chown %s\\n' "$*" >> "${events}"`, `exec ${realChown} "$@"`]), { mode: 0o755 });
+        // 旧い版の中のハードリンク（外のファイルと同じ実体）は、所有者を付け替えない
+        const hard = path.join(s.targetApp, 'Contents', 'Resources', 'HARDLINKED');
+        fs.mkdirSync(path.dirname(hard), { recursive: true }); fs.writeFileSync(hard, 'shared'); fs.linkSync(hard, path.join(s.root, 'outside-link'));
+        const r = runMain(s);
+        const lines = fs.readFileSync(events, 'utf8').trim().split('\n');
+        const mvs = lines.map((line, i) => [line, i]).filter(([line]) => line.startsWith('mv '));
+        const chowns = lines.map((line, i) => [line, i]).filter(([line]) => line.startsWith('chown '));
+        const copy = path.join(s.work, 'Pleiad.app'); const oldInWork = path.join(s.work, 'old.app');
+        t.ok('mv は 3 回: 入れ先 → 作業場所の old.app、写し → 入れ先、old.app → legacy-app', r.status === 0 && mvs.length === 3 && mvs[0][0] === `mv ${s.targetApp} ${oldInWork}` && mvs[1][0] === `mv ${copy} ${s.targetApp}` && mvs[2][0] === `mv ${oldInWork} ${path.join(s.legacyDir, 'Pleiad.app')}`);
+        const copyChowns = chowns.filter(([line]) => line.split(' ').includes(copy));
+        t.ok('写しの所有者の付け替えは、最初の mv より前（作業場所の中）に済む', copyChowns.length >= 1 && copyChowns.every(([, i]) => i < mvs[0][1]));
+        const oldChowns = chowns.filter(([line]) => line.includes(oldInWork));
+        t.ok('旧い版の所有者の付け替えは、作業場所へ動かした後・legacy-app へ動かす前', oldChowns.length >= 1 && oldChowns.every(([, i]) => i > mvs[0][1] && i < mvs[2][1]));
+        t.ok('mv の後の入れ先・legacy-app へは chown しない（他の人が触れる場所に chown を向けない）', chowns.every(([line, i]) => !line.split(' ').some(token => token === s.targetApp || token.startsWith(`${s.targetApp}/`) || token.startsWith(`${s.legacyDir}/`)) && (i < mvs[2][1])));
+        t.ok('リンク数が 1 でないファイルの所有者は付け替えない（外へのハードリンクを辿らない）', !fs.readFileSync(events, 'utf8').includes('HARDLINKED') && fs.existsSync(path.join(s.legacyDir, 'Pleiad.app', 'Contents', 'Resources', 'HARDLINKED')));
+      }
+      {
+        // 前の入れ替えが殺されて残った作業場所は、次の入れ替えで片付ける（symlink は辿らない・消さない）
+        const s = scenario('swap-clean');
+        const stale = path.join(s.apps, `${bridge.SWAP_WORK_PREFIX}dead00000000`);
+        makeApp(path.join(stale, 'old.app'), { id: OLD_ID, version: '1.0.0' });
+        const victim = path.join(s.root, 'victim'); fs.mkdirSync(victim); fs.writeFileSync(path.join(victim, 'keep'), 'x');
+        const linked = path.join(s.apps, `${bridge.SWAP_WORK_PREFIX}link00000000`); fs.symlinkSync(victim, linked);
+        const r = runMain(s);
+        t.ok('古い .Pleiad.app.bridge.* は次の入れ替えで消す・symlink は消さず先も触れない', r.status === 0 && !fs.existsSync(stale) && fs.lstatSync(linked).isSymbolicLink() && fs.existsSync(path.join(victim, 'keep')) && idOf(s.targetApp) === TEST_ID);
+      }
+      {
+        // 作業場所の名前が既にある（利用者が先に作った）: 何も消さず、入れ替えない
+        const s = scenario('swap-work-exists');
+        fs.mkdirSync(s.work); fs.writeFileSync(path.join(s.work, 'sentinel'), 'x');
+        const r = runMain(s);
+        t.ok('作業場所が既にあれば入れ替えない（消さない・旧い版のまま・step=swap）', r.status !== 0 && fs.existsSync(path.join(s.work, 'sentinel')) && idOf(s.targetApp) === OLD_ID && stepOf(s) === 'swap');
+        // 作業場所の形が合わなければ入れない（入れ先のフォルダーの外・入れ先の直下でない・名前が違う）
+        const cases = { elsewhere: path.join(s.root, 'elsewhere', `${bridge.SWAP_WORK_PREFIX}abcdef`), nested: path.join(s.apps, `${bridge.SWAP_WORK_PREFIX}abc`, 'x'), plain: path.join(s.apps, 'work'), bare: path.join(s.apps, bridge.SWAP_WORK_PREFIX) };
+        const results = Object.entries(cases).map(([name, work]) => {
+          const t2 = scenario(`swap-work-${name}`);
+          const args = mainArgs(t2); args[args.length - 1] = work;
+          const out = spawnSync('/bin/sh', args, { encoding: 'utf8', env: envOf(t2) });
+          return [name, out.status, idOf(t2.targetApp) === OLD_ID && !fs.existsSync(work)];
+        });
+        t.ok('作業場所が入れ先の直下の .Pleiad.app.bridge.<接尾辞> でなければ入れない（終了コード 11・何も作らない）', results.every(([, status, intact]) => status === 11 && intact));
+      }
+      {
+        // 本文は ASCII だけ（osascript の argv の文字コードを実機で確かめていない）。PATH は決まった場所に固定する
+        t.ok('スクリプトの本文は ASCII だけ', /^[\x00-\x7f]*$/.test(body));
+        t.ok('PATH は最初に決まった場所へ固定する（root の段が利用者の PATH を使わない）', body.includes('\nPATH=/usr/bin:/bin:/usr/sbin:/sbin\n') && body.indexOf('PATH=/usr/bin:/bin:/usr/sbin:/sbin') < body.indexOf('id -u'));
       }
       {
         // 待ち: 動いている版が終わるまで待ち、終わったら入れ替える。終わらなければ何もせず終える
