@@ -4224,7 +4224,6 @@
   },
   "secrets": {
     "lead": "Saving something here does not hand it to anything. It is used only where you choose.",
-    "heading": "Secrets",
     "empty": "No secrets yet",
     "broken": "Cannot read the secrets and variables file (secrets.json). Fix or move the file.",
     "unencrypted": {
@@ -4236,6 +4235,7 @@
       "fixDesktop": "Open it in Pleiad Desktop to encrypt what is already saved too."
     },
     "scope": {
+      "none": "Don't pass",
       "all": "All folders",
       "more": "{{folder}} and {{count}} more",
       "choose": "Choose folder…",
@@ -4243,26 +4243,52 @@
       "pathPlaceholder": "/Users/me/project"
     },
     "uses": {
-      "none": "Not used anywhere",
-      "aria": "Where {{name}} is used",
-      "env": "Environment variable",
-      "pleiad": "Pleiad",
-      "sites": "Sites",
+      "scope": "Folders",
       "lastUse": "Last entered",
       "lastUseAt": "{{when}} · {{site}}",
-      "title": "Use",
-      "envOn": "Pass as an environment variable",
-      "envName": "Name",
-      "scope": "Folders",
-      "sitesOn": "Enter on the site",
+      "sitesOn": "Use for autofill on the site",
       "sitesEmpty": "Enter a site",
-      "pleiadTitle": "Pleiad features"
+      "scopeHint": "Only items with a name are passed as environment variables."
     },
     "errors": {
+      "label": "Enter a name",
       "name": "Invalid environment variable name: {{name}} (start with a letter or _, then letters, digits and _)",
       "reserved": "{{name}} is used by Pleiad and cannot be saved",
       "password": "Enter the password",
       "value": "Enter a value"
+    },
+    "row": {
+      "scope": "Passed to: {{scope}}",
+      "inherited": "Inherited from the account",
+      "overridden": "Overridden on this PC",
+      "overrides": "Overrides the account on this PC",
+      "overridesValue": "Overrides the account on this PC (account: {{value}})",
+      "envName": "Variable: {{name}}",
+      "label": "Display name: {{name}}",
+      "noEnv": "Not passed"
+    },
+    "valueHidden": "Value is not shown",
+    "layer": {
+      "label": "Store in",
+      "account": "Account",
+      "host": "This PC",
+      "apiKeyHostOnly": "API keys are stored on this PC only. They can't be kept in the account."
+    },
+    "release": {
+      "title": "Stop overriding",
+      "message": "Remove {{name}} from this PC and go back to the account's value.",
+      "confirm": "Go back",
+      "done": "Stopped overriding {{name}}."
+    },
+    "leave": {
+      "title": "It will disappear from other PCs",
+      "message": "Moving {{name}} to this PC only takes it out of the account, so other PCs can no longer use it.",
+      "confirm": "Keep on this PC only",
+      "alternative": "To keep using it on other PCs, leave it in the account and add an item with the same name and a different value on this PC."
+    },
+    "account": {
+      "broken": "The account's file can't be read, so account items can't be added or edited.",
+      "otherOwner": "This PC's account belongs to someone else, so account items aren't synced (this PC keeps using the current account's values)."
     },
     "kinds": {
       "api": {
@@ -4283,24 +4309,27 @@
       }
     },
     "add": {
-      "open": "+ Add",
-      "title": "Add",
+      "open": "Add",
+      "title": "Add a secret or variable",
       "kind": "Type",
       "submit": "Add",
       "done": "Added {{name}}."
     },
     "fields": {
-      "label": "Name",
+      "label": "Display name",
+      "labelPlaceholder": "Same as the name if empty",
+      "labelPlaceholderLogin": "Same as the site if empty",
       "site": "Site",
       "username": "Username",
       "password": "Password",
       "envName": "Name",
+      "envNamePlaceholderNone": "Only when delivering",
       "value": "Value",
       "note": "Note",
       "notePlaceholder": "What it is for (the AI sees this too)"
     },
     "edit": {
-      "aria": "Edit {{name}}",
+      "title": "Edit a secret or variable",
       "replacePlaceholder": "Enter only to replace",
       "toSecret": "Make it a secret",
       "toSecretHint": "The value will no longer be shown. This cannot be undone.",
@@ -4308,6 +4337,9 @@
       "saved": "Saved {{name}}."
     },
     "delete": {
+      "title": "Delete",
+      "confirm": "Delete {{name}}.",
+      "done": "Deleted {{name}}.",
       "envLabel": "Environment variable {{name}}",
       "envEffect": "no longer passed from the next turn",
       "sitesLabel": "Sites {{sites}}",
@@ -4321,19 +4353,8 @@
       "edit": "Edit",
       "editAria": "Edit · {{name}}"
     },
-    "list": {
-      "used": "Secrets in use",
-      "unusedHeading": "Not used anywhere",
-      "unused": "Secrets not used anywhere",
-      "all": "Secrets"
-    },
-    "vars": {
-      "heading": "Variables",
-      "add": "+ Add",
-      "empty": "No variables yet"
-    },
     "import": {
-      "open": "Import .env",
+      "open": "Import",
       "title": "Import .env",
       "text": "Contents",
       "preview": "To import",
@@ -4349,6 +4370,7 @@
       "submit": "Import {{count}}",
       "malformed": "{{count}} unreadable lines",
       "overwrite": "Overwrite existing names",
+      "layer": "Store in: {{layer}}",
       "done": "Imported ({{created}} new · {{updated}} overwritten · {{skipped}} skipped)."
     }
   },
@@ -4414,19 +4436,15 @@
       },
       "taken": "Registered",
       "name": "Name",
-      "nameAria": "Key name",
       "namePlaceholder": "e.g. Company LiteLLM",
       "key": "Key",
-      "keyAria": "{{provider}} key",
-      "keyAriaCustom": "Key",
       "registeredChecked": "Registered the {{name}} key. Checked ✓",
       "registeredFailed": "Registered the {{name}} key. The check failed."
     },
     "actions": {
       "check": "Check",
       "delete": "Delete",
-      "checkAria": "Check · {{name}}",
-      "deleteAria": "Delete · {{name}}"
+      "checkAria": "Check · {{name}}"
     },
     "check": {
       "ok": "Checked the {{name}} key. Checked ✓",
@@ -4450,7 +4468,6 @@
       "judge": "No longer used for automatic delegate selection"
     },
     "replace": {
-      "input": "New key for {{name}}",
       "cost": "Replacing checks the connections that use it again (this may cost a little).",
       "done": "Replaced the {{name}} key"
     },
@@ -4471,7 +4488,6 @@
       "close": "Close"
     },
     "delete": {
-      "aria": "Confirm deleting {{name}}",
       "withUses": "Delete the {{name}} key? These places will stop working.",
       "noUses": "Delete the {{name}} key? Nothing uses it.",
       "yes": "Delete",

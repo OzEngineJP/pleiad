@@ -4113,7 +4113,6 @@
   },
   "secrets": {
     "lead": "登録しただけでは、どこにも渡しません。使い道を選んだときから使われます。",
-    "heading": "秘密情報",
     "empty": "秘密情報はまだありません",
     "broken": "秘密情報と変数の台帳（secrets.json）を読めません。ファイルを直すか退避してください。",
     "unencrypted": {
@@ -4125,6 +4124,7 @@
       "fixDesktop": "Pleiad デスクトップで開くと、保存済みのものも暗号化します。"
     },
     "scope": {
+      "none": "渡さない",
       "all": "すべてのフォルダー",
       "more": "{{folder}} ほか {{count}}",
       "choose": "フォルダーを選ぶ…",
@@ -4132,26 +4132,52 @@
       "pathPlaceholder": "D:\\dev\\project"
     },
     "uses": {
-      "none": "どこにも使われていません",
-      "aria": "{{name}} の使い道",
-      "env": "環境変数",
-      "pleiad": "Pleiad",
-      "sites": "サイト",
+      "scope": "渡す場所",
       "lastUse": "最後の入力",
       "lastUseAt": "{{when}} · {{site}}",
-      "title": "使い道",
-      "envOn": "環境変数として渡す",
-      "envName": "名前",
-      "scope": "渡す場所",
-      "sitesOn": "サイトで入力する",
+      "sitesOn": "サイトで自動入力に使う",
       "sitesEmpty": "サイトを入れてください",
-      "pleiadTitle": "Pleiad の機能"
+      "scopeHint": "名前を入れた項目だけ、環境変数として渡します。"
     },
     "errors": {
+      "label": "名前を入れてください",
       "name": "環境変数の名前が正しくありません: {{name}}（英字か _ で始め、英数字と _ だけ）",
       "reserved": "{{name}} は Pleiad が使う名前なので登録できません",
       "password": "パスワードを入れてください",
       "value": "値を入れてください"
+    },
+    "row": {
+      "scope": "渡す場所: {{scope}}",
+      "inherited": "アカウントから継承",
+      "overridden": "この PC で上書きされています",
+      "overrides": "この PC で上書き",
+      "overridesValue": "この PC で上書き（アカウント: {{value}}）",
+      "envName": "環境変数: {{name}}",
+      "label": "表示名: {{name}}",
+      "noEnv": "渡さない"
+    },
+    "valueHidden": "値は表示しません",
+    "layer": {
+      "label": "保存先",
+      "account": "アカウント",
+      "host": "この PC",
+      "apiKeyHostOnly": "API キーはこの PC にだけ保存します。アカウントには置けません。"
+    },
+    "release": {
+      "title": "上書きをやめる",
+      "message": "この PC の {{name}} を消して、アカウントの値に戻します。",
+      "confirm": "戻す",
+      "done": "{{name}} の上書きをやめました。"
+    },
+    "leave": {
+      "title": "ほかの PC から消えます",
+      "message": "{{name}} をこの PC だけに移すと、アカウントから外れ、ほかの PC では使えなくなります。",
+      "confirm": "この PC だけにする",
+      "alternative": "ほかの PC でも使いたいときは、保存先をアカウントのままにして、この PC には同じ名前で別の値を追加してください。"
+    },
+    "account": {
+      "broken": "アカウントの台帳を読めないため、アカウントの項目は追加・編集できません。",
+      "otherOwner": "この PC のアカウントは別の持ち主のため、アカウントの項目は同期されません（この PC では今のアカウントの値を使います）。"
     },
     "kinds": {
       "api": {
@@ -4172,24 +4198,27 @@
       }
     },
     "add": {
-      "open": "＋ 追加",
-      "title": "追加",
+      "open": "追加",
+      "title": "秘密情報と変数を追加",
       "kind": "種類",
       "submit": "追加",
       "done": "{{name}} を追加しました。"
     },
     "fields": {
-      "label": "名前",
+      "label": "表示名",
+      "labelPlaceholder": "空なら名前と同じになります",
+      "labelPlaceholderLogin": "空ならサイトと同じになります",
       "site": "サイト",
       "username": "ユーザー名",
       "password": "パスワード",
       "envName": "名前",
+      "envNamePlaceholderNone": "渡すときだけ入れます",
       "value": "値",
       "note": "メモ",
       "notePlaceholder": "何に使うか（AI にも見えます）"
     },
     "edit": {
-      "aria": "{{name}} を編集",
+      "title": "秘密情報と変数を編集",
       "replacePlaceholder": "差し替えるときだけ入力",
       "toSecret": "秘密の値にする",
       "toSecretHint": "画面に値を出さなくなります。変数には戻せません。",
@@ -4197,6 +4226,9 @@
       "saved": "{{name}} を保存しました。"
     },
     "delete": {
+      "title": "削除",
+      "confirm": "{{name}} を削除します。",
+      "done": "{{name}} を削除しました。",
       "envLabel": "環境変数 {{name}}",
       "envEffect": "次のターンから渡されなくなります",
       "sitesLabel": "サイト {{sites}}",
@@ -4210,19 +4242,8 @@
       "edit": "編集",
       "editAria": "編集 · {{name}}"
     },
-    "list": {
-      "used": "使っている秘密情報",
-      "unusedHeading": "どこにも使われていない項目",
-      "unused": "どこにも使われていない秘密情報",
-      "all": "秘密情報"
-    },
-    "vars": {
-      "heading": "変数",
-      "add": "＋ 追加",
-      "empty": "変数はまだありません"
-    },
     "import": {
-      "open": ".env を取り込む",
+      "open": "取り込む",
       "title": ".env を取り込む",
       "text": "内容",
       "preview": "取り込む内容",
@@ -4238,6 +4259,7 @@
       "submit": "{{count}} 件を取り込む",
       "malformed": "読めない行 {{count}}",
       "overwrite": "登録済みの名前を上書きする",
+      "layer": "保存先: {{layer}}",
       "done": "取り込みました（新規 {{created}} · 上書き {{updated}} · 取り込まない {{skipped}}）。"
     }
   },
@@ -4282,7 +4304,7 @@
       "useNow": "登録して使う"
     },
     "add": {
-      "provider": "プロバイダー",
+      "provider": "提供元",
       "providers": {
         "openrouter": {
           "name": "OpenRouter",
@@ -4303,19 +4325,15 @@
       },
       "taken": "登録済み",
       "name": "名前",
-      "nameAria": "キーの名前",
       "namePlaceholder": "例: 社内 LiteLLM",
       "key": "キー",
-      "keyAria": "{{provider}} のキー",
-      "keyAriaCustom": "キー",
       "registeredChecked": "{{name}} のキーを登録しました。確認 ✓",
       "registeredFailed": "{{name}} のキーを登録しました。確認に失敗しました。"
     },
     "actions": {
       "check": "確かめる",
       "delete": "削除",
-      "checkAria": "確かめる · {{name}}",
-      "deleteAria": "削除 · {{name}}"
+      "checkAria": "確かめる · {{name}}"
     },
     "check": {
       "ok": "{{name}} のキーを確かめました。確認 ✓",
@@ -4339,7 +4357,6 @@
       "judge": "委譲先の自動選択では使われなくなります"
     },
     "replace": {
-      "input": "{{name}} の新しいキー",
       "cost": "差し替えると、使っている接続先を確かめ直します（わずかに料金がかかることがあります）",
       "done": "{{name}} のキーを差し替えました"
     },
@@ -4360,7 +4377,6 @@
       "close": "閉じる"
     },
     "delete": {
-      "aria": "{{name}} の削除の確認",
       "withUses": "{{name}} のキーを削除しますか。次の所が使えなくなります。",
       "noUses": "{{name}} のキーを削除しますか。どこにも使われていません。",
       "yes": "削除する",
