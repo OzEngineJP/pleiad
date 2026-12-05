@@ -181,23 +181,21 @@ export function createBotPage(host) {
   const folderNote = el('p', 'bp-locknote bp-folder-note');
   folderNote.hidden = true;
 
-  // 他の会話に送る（畳んだ行の中身。題は行の見出し）
-  const sw = el('button', 'cx-sw');
-  sw.type = 'button';
-  sw.id = 'botSendSwitch';
-  sw.setAttribute('role', 'switch');
-  sw.setAttribute('aria-label', t('channels:bot.send.label'));
-  const sendRow = el('div', 'bp-kvr bp-send');
-  sendRow.append(el('span', 'k', t('channels:bot.send.label')), sw);
-
+  // 畳んだ行のスイッチ（題と cx-sw のボタンの 1 行）
+  const kvSwitch = (rowClass, name, id) => {
+    const button = el('button', 'cx-sw');
+    button.type = 'button';
+    if (id) button.id = id;
+    button.setAttribute('role', 'switch');
+    button.setAttribute('aria-label', name);
+    const row = el('div', `bp-kvr ${rowClass}`);
+    row.append(el('span', 'k', name), button);
+    return [button, row];
+  };
+  // 他の会話に送る（題は行の見出し）
+  const [sw, sendRow] = kvSwitch('bp-send', t('channels:bot.send.label'), 'botSendSwitch');
   // 毎晩、記憶を整理する（bot ごと。止めているときは OFF に見せ、入れ直すと止めた印も外す）
-  const learn = el('button', 'cx-sw');
-  learn.type = 'button';
-  learn.id = 'botLearnSwitch';
-  learn.setAttribute('role', 'switch');
-  learn.setAttribute('aria-label', t('channels:bot.memory.autoLearn'));
-  const learnRow = el('div', 'bp-kvr bp-learn');
-  learnRow.append(el('span', 'k', t('channels:bot.memory.autoLearn')), learn);
+  const [learn, learnRow] = kvSwitch('bp-learn', t('channels:bot.memory.autoLearn'), 'botLearnSwitch');
 
   const runBlk = el('div', 'bp-blk');
   const runHead = el('h4', null, t('channels:bot.run.title'));
@@ -217,13 +215,7 @@ export function createBotPage(host) {
   });
   const routinesSlot = el('div', 'bp-frow-slot');
   routinesSlot.id = 'botRoutinesSlot';
-  const activity = el('button', 'cx-sw');
-  activity.type = 'button';
-  activity.setAttribute('role', 'switch');
-  const activityName = t('channels:bot.brain.activity');
-  activity.setAttribute('aria-label', activityName);
-  const activityRow = el('div', 'bp-kvr bp-activity');
-  activityRow.append(el('span', 'k', activityName), activity);
+  const [activity, activityRow] = kvSwitch('bp-activity', t('channels:bot.brain.activity'));
   const every = el('select', 'mem-control');
   const intervalName = t('channels:bot.brain.activityInterval');
   every.setAttribute('aria-label', intervalName);
