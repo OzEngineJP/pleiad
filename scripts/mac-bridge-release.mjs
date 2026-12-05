@@ -25,20 +25,24 @@ export const NEW_FEED = macFeedNames().newFeed;
 export const OLD_FEED = macFeedNames().oldFeed;
 export const NEW_BUNDLE_ID = 'dev.pleiad.desktop';
 const ARCHS = ['x64', 'arm64'];
-const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/;
+// 版の形（X.Y.Z・X.Y.Z-beta.N・X.Y.Z-alpha.N）は desktop/release-channel.cjs の 1 か所
+const { VERSION: VERSION_PATTERN, releaseTag } = createRequire(import.meta.url)('../desktop/release-channel.cjs');
+/** 同じ X.Y.Z での先行版の順（semver と同じ。alpha < beta < 正式版） */
+const PRERELEASE_RANK = { alpha: 0, beta: 1 };
 
 function parts(version) {
   const match = VERSION_PATTERN.exec(version);
   if (!match) throw new Error(`Invalid version: ${version}`);
-  return { core: match.slice(1, 4).map(Number), beta: match[4] === undefined ? Infinity : Number(match[4]) };
+  return { core: match.slice(1, 4).map(Number), rank: match[4] === undefined ? Infinity : PRERELEASE_RANK[match[4]], number: match[5] === undefined ? 0 : Number(match[5]) };
 }
 
-/** x.y.z-beta.n と x.y.z の大小。同じ x.y.z なら正式版が上 */
+/** X.Y.Z・X.Y.Z-beta.N・X.Y.Z-alpha.N の大小（semver の順）。同じ X.Y.Z なら正式版が上、次に beta、alpha */
 export function compareVersions(a, b) {
   const left = parts(a);
   const right = parts(b);
   for (let i = 0; i < 3; i += 1) if (left.core[i] !== right.core[i]) return left.core[i] < right.core[i] ? -1 : 1;
-  return left.beta === right.beta ? 0 : left.beta < right.beta ? -1 : 1;
+  if (left.rank !== right.rank) return left.rank < right.rank ? -1 : 1;
+  return left.number === right.number ? 0 : left.number < right.number ? -1 : 1;
 }
 
 /** この版が N より後なら、2 つの feed に分けて公開する。N 自身と N より前（試験の再公開）は今までどおり latest-mac.yml だけ */
@@ -93,7 +97,7 @@ export async function reattachBridgeAssets({ output, download, bridgeVersion = M
   // 版 N が公開されたのは既定の channel だけなので、取り元は N の latest-mac.yml。置き先の名前は channel の旧い id 用の feed
   const target = macFeedNames(channel).oldFeed;
   try {
-    await download(`v${bridgeVersion}`, work);
+    await download(releaseTag(bridgeVersion), work);
     const feedText = await fs.readFile(path.join(work, OLD_FEED), 'utf8').catch(() => { throw new Error(`Missing ${OLD_FEED} in v${bridgeVersion}`); });
     const feed = parse(feedText);
     if (feed?.version !== bridgeVersion || !Array.isArray(feed.files) || !feed.files.length) throw new Error(`Invalid ${OLD_FEED} in v${bridgeVersion}`);

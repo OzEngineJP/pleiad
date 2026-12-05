@@ -15,6 +15,7 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 先行版の次に出す正式な版は、先行版と同じ `MAJOR.MINOR.PATCH` から `-beta.N` を外した番号にする（`0.5.0-beta.2` の次が `0.5.0`）。semver では `0.5.0-beta.N` は `0.5.0` より古いので、先行版の利用者にもそのまま届く。
 人が正式版と指示しない限り、先行版で出す。正式版は `release-bump.mjs` に `--stable` を付けたときだけ出せる。
 ソースのタグは `v` + バージョン（`v0.1.0`、`v0.5.0-beta.1`）。公開済みのタグ・配布物は差し替えず、新しい番号で修正する。
+`-alpha.N` の付いた版は α（統合ブランチの試しを、受け取ると決めた人にだけ配る版。下の「α 版」）。番号は今までの β・安定版の最新より PATCH を上げた `X.Y.(Z+1)-alpha.N`、タグは `alpha-v` + バージョン（`alpha-v0.49.1-alpha.1`）。
 
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
 `npm run release:prepare` はアプリ内の `web/release-info.json` と公開用 `temporary/release-notes.md` を生成する。
@@ -37,6 +38,8 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 - worktree のブランチで検証が通ったら、そのブランチから `git push origin HEAD:main` で出し、main で `git pull --ff-only` する（main は追いつくだけ）。
 - 版上げと一緒に出すときは、統合ブランチを `node scripts/release-bump.mjs <版> --from <ブランチ> --push` に渡す（早送り・版の commit・タグ・push を 1 回で行う）。
 
+α は main を動かさず、統合ブランチ（`integ/*`）の上で `node scripts/release-bump.mjs <X.Y.Z-alpha.N> --push` を打つ（下の「α 版」）。
+
 CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通常の公式配布URLがサーバー障害や通信エラーで使えないときは、同じ公式リリースのGitHub APIへ切り替える。どちらもnpmパッケージに固定されたSHA-256で検証してから展開し、配布物の生成にも同じ検証済みアーカイブを渡す。古いタグのやり直しでも、同じ固定の SHA-256 での検証は維持する。
 リリースでは `--release` を付け、Windowsのx64・Arm64両方のアーカイブと、インストーラー生成に使うNSIS・追加部品を準備する。追加部品もビルドツールの依存パッケージに固定されたハッシュで検証する。ビルド後は実行ファイルのCPU種別を確認し、Arm64側にx64が入った配布物の公開を止める。
 
@@ -46,7 +49,7 @@ CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通�
 
 ## Plus への通知
 
-`Evaluation release` の `publish` が正式版・先行版を公開すると、`plus-app-release` のジョブが Plus の `app-release.yml` をすぐ起こす。版は名指しせず、Plus 側が公開済みの最新を `APP_RELEASE_CHANNEL` の範囲で選ぶ。古いタグのやり直しで本番が後戻りしないようにするためと、ベータを拾うかどうかの判断を Plus 側の 1 か所に残すため。Plus の毎時の定時は、通知が取りこぼされたときの予備として残す。
+`Evaluation release` の `publish` が正式版・先行版を公開すると、`plus-app-release` のジョブが Plus の `app-release.yml` をすぐ起こす。版は名指しせず、Plus 側が公開済みの最新を `APP_RELEASE_CHANNEL` の範囲で選ぶ。古いタグのやり直しで本番が後戻りしないようにするためと、ベータを拾うかどうかの判断を Plus 側の 1 か所に残すため。Plus の毎時の定時は、通知が取りこぼされたときの予備として残す。α（`alpha-v` のタグ）の公開では起こさない（`plus-app-release` の `if` が `alpha-` で始まるタグを外す）。
 
 `core/workspace-data-core/**` が main で変わると、`plus-workspace-data-sync.yml` が Plus の `vendor-sync.yml` を起こす。Plus は起動時点の Pleiad main からパッケージを作り、中身が変わったときに計算の試験を通してから Plus の main に反映する。通知元のコミットは記録に使う。
 
@@ -59,7 +62,7 @@ CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通�
 release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` と配布先を埋め込む。Windows の無署名の配布（`PLY_WINDOWS_SIGNING=none`）もこの設定で作るので、自動更新を持つ。
 
 自動確認（起動15秒後、以降30分ごと。ウィンドウへ戻ったときも、前回の確認から10分以上あいていれば確認する）と自動ダウンロードは常にオンで、設定では切れない。適用は明示的な再起動のみ。
-前の版が `updates.json` に書いた `autoCheck`・`autoDownload` は読んでも使わず、ファイルには消さずに残す（前の版へ戻しても値が生きる）。設定に残るのはチャンネル（ベータ）だけ。
+前の版が `updates.json` に書いた `autoCheck`・`autoDownload` は読んでも使わず、ファイルには消さずに残す（前の版へ戻しても値が生きる）。設定に残るのはチャンネル（先行版・α）だけ。
 自動ダウンロードしても、終了時・作業完了時の自動適用は行わない。
 外部の Codex/Claude Code/Procway Code の導入・更新・認証情報には変更を加えない。
 
@@ -276,13 +279,13 @@ mac の bundle id は N+1 で変えた。Squirrel.Mac は id の違う更新を�
 N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:` の中だけ。Windows の appId は PR-7w）。更新の経路・秘密の書き直し・片付けは、アプリ自身の bundle id（`isNewIdApp`。`Info.plist` の `CFBundleIdentifier` が `dev.pleiad.desktop`）で決める。ビルドの種類では決めない。
 
 - 2 つの feed: `pleiad-mac.yml`（新 id の zip を指す。`bundleId` の欄つき。N+1 が読み、N の橋も読む）と `latest-mac.yml`（N の zip（旧 id）を指したまま止める。N より前の版が読む）。リリースのワークフロー（`scripts/release-mac-merge.mjs`）が両方を作り、`scripts/release-artifacts.mjs` と `scripts/release-feed.mjs`（公開後の確認）が、`latest-mac.yml` が N の版であること・`pleiad-mac.yml` に `bundleId` があることを確かめる。**N より後の版は新しい feed（`pleiad-mac.yml` と、ほかの channel の `pleiad-<channel>-mac.yml`）が必須**で、欠けたまま公開できない（`latest-mac.yml` に新 id の版が載ったままになり、旧 id の版が id の違う版を入れて壊れるため）。公開後の確認も、N より後の Release に mac の zip・dmg があるのに新しい feed が無ければ失敗にする。旧い feed（`latest-mac.yml`）は N より後の版では常に `assertFrozenOldFeed` を通す。N 自身・N より前の版は今までの単一の feed の形のまま
-- N+1 の読み先: `desktop/update-auth.cjs` の `prepareUpdateCheck(…, { macNewId })`。新 id の版だけ provider が替わる（非公開の配布先は `newestReleaseProvider`、公開は `channelGitHubProvider`）。electron-updater の公開の配布先（`GitHubProvider`）は `getDefaultChannelName()` でなく `getCustomChannelName(updater.channel)` で名前を決め（`Updates.applyChannel()` が常に `latest`・`beta` を入れる）、取れなければ `getDefaultChannelName()` へ戻る。そのため両方を `desktop/mac-feeds.cjs` の `newFeedChannelName` に結ぶ。`beta` と `latest` は同じ既定の `pleiad-mac.yml`（Release は `pleiad-mac.yml` だけを出し、beta か安定版かは `allowPrerelease` で決まる）、ほかの channel（alpha など）は `pleiad-<channel>-mac.yml`。`prepareUpdateCheck` に渡す `channel`（既定でないもの）は `updater.channel` より優先。旧 id の版は今までどおり `latest-mac.yml`
+- N+1 の読み先: `desktop/update-auth.cjs` の `prepareUpdateCheck(…, { macNewId })`。新 id の版だけ provider が替わる（非公開の配布先は `newestReleaseProvider`、公開は `channelGitHubProvider`）。electron-updater の公開の配布先（`GitHubProvider`）は `getDefaultChannelName()` でなく `getCustomChannelName(updater.channel)` で名前を決め（`Updates.applyChannel()` が常に `latest`・`beta` を入れる）、取れなければ `getDefaultChannelName()` へ戻る。そのため両方を `desktop/mac-feeds.cjs` の `newFeedChannelName` に結ぶ。`beta` と `latest` は同じ既定の `pleiad-mac.yml`（Release は `pleiad-mac.yml` だけを出し、beta か安定版かは `allowPrerelease` で決まる）、ほかの channel（alpha など）は `pleiad-<channel>-mac.yml`。`prepareUpdateCheck` に渡す `channel`（既定でないもの）は `updater.channel` より優先。旧 id の版は今までどおり `latest-mac.yml`。α の Release（タグ `alpha-v…`）を選んだときの入口は `pleiad-alpha-mac.yml`（選んだ Release の種類から `desktop/release-channel.cjs` の `feedName({ identity: 'new' })` が決める。名前は `macFeedNames` 経由）。公開の配布先（`GitHubProvider`）は α の Release を選べない（α を選ぶのは非公開の配布先の `NewestReleaseProvider` だけ。main の仕組みのまま）
 - 読み先の試験は、本物の provider の `getLatestVersion()` を偽の HTTP で動かし、`updater.channel` を `latest`・`beta`・`alpha` に変えて、実際に読みに行った feed のファイル名を 1 つずつ確かめる（`tests/lib/mac-feed-probe.mjs`。`getDefaultChannelName()` を直接呼ばない。取れずに既定へ戻る経路で偶然 `pleiad-mac.yml` に着く形は許さず、読みに行ったのが 1 つだけであることも確かめる）
 - N の zip の付け直し（S3 = N+2 まで。計画 Q15）: electron-updater の自前の provider は、最新の Release の中から名前でファイルを探す。そのため、毎回のリリースに N の zip（arm64・x64）と blockmap を付け直さないと、N より前の版の更新が壊れる。`scripts/mac-bridge-release.mjs` の `reattachBridgeAssets` が、N の Release から `gh release download`（`ghDownload`）で取り、(1) N の `latest-mac.yml` の版が `MAC_BRIDGE_VERSION` と同じ (2) zip の名前が安全（`.zip` で区切りを含まない）(3) zip ごとに feed の `sha512` と一致 (4) arm64・x64 の両方がある (5) 今回の成果物と名前がぶつからない、を全部確かめてから `latest-mac.yml`（N の feed をそのまま）と一緒に出力へ置く。1 つでも崩れたらリリースを止める
 - N の版は 1 か所: `scripts/mac-bridge-release.mjs` の `MAC_BRIDGE_VERSION`（既定 `0.49.0-beta.2`）。N より新しい版だけが付け直す（`bridgeApplies`）。S3（N+2）で付け直しをやめるときは、`mergeMacReleases` に `bridge` を渡す所と、`latest-mac.yml` の検査を外す
-- feed のファイル名は 1 か所: `desktop/mac-feeds.cjs` の `macFeedNames(channel)`（アプリも公開のスクリプトも、ほかの場所に名前を書き写さない。`tests/unit/mac-feed-channels.mjs` が書き写しを検査する）。channel は既定が `latest`（beta の版もここ）。名前は、既定が `pleiad-mac.yml`・`latest-mac.yml`、ほかの channel（alpha など）が `pleiad-<channel>-mac.yml`・`<channel>-mac.yml`（channel は英小文字と数字だけ。`pleiad` は使えない）。channel を足すときは、呼び出し側に `channel` を渡すだけでよい（`mergeMacReleases` の第 5 引数・環境変数 `MAC_UPDATE_CHANNEL`・`prepareUpdateCheck` の `channel`）。公開前後の検査（`release-artifacts`・`release-feed`）は、配布物にある feed を channel ごとに見る
+- feed のファイル名は 1 か所: `desktop/mac-feeds.cjs` の `macFeedNames(channel)`（アプリも公開のスクリプトも、ほかの場所に名前を書き写さない。α の配布の仕組み `desktop/release-channel.cjs` の `feedName`（mac は `identity` が `old` なら旧 id の feed、`new` なら新 id の feed）・`feedFile`・`newIdFeedFile`・`allFeedFiles` も、mac の名前は `macFeedNames(builderChannel(種類))` から決める。種類と channel の対応は、β・安定版が既定の channel（`latest`）、α が `alpha`。`tests/unit/mac-feed-channels.mjs` が書き写しを検査する）。channel は既定が `latest`（beta の版もここ）。名前は、既定が `pleiad-mac.yml`・`latest-mac.yml`、ほかの channel（alpha など）が `pleiad-<channel>-mac.yml`・`<channel>-mac.yml`（channel は英小文字と数字だけ。`pleiad` は使えない）。channel を足すときは、呼び出し側に `channel` を渡すだけでよい（`mergeMacReleases` の第 5 引数・環境変数 `MAC_UPDATE_CHANNEL`・`prepareUpdateCheck` の `channel`）。公開前後の検査（`release-artifacts`・`release-feed`）は、配布物にある feed を channel ごとに見て、版の種類が持つ名前以外（別の種類の旧 id・新 id の feed）が載っていれば止める。α の版は `alpha.yml`・`alpha-mac.yml`（N のまま）・`pleiad-alpha-mac.yml` を載せ、`latest*.yml`・`pleiad-mac.yml` は載せない。β・安定版の Release に `alpha*.yml`・`pleiad-alpha-mac.yml` は載せない
 - 旧 id の feed（`latest-mac.yml`・`<channel>-mac.yml`）は、どの channel でも版 N のまま。新 id の版・`bundleId`・新 id の zip を載せない。`assertFrozenOldFeed` が、付け直し・公開前・公開後の 3 か所で同じ決まりを確かめる。版 N は既定の channel だけで公開されたので、N の zip の取り元は N の `latest-mac.yml`、置き先の名前だけが channel の旧 id の feed になる
-- 旧 id のまま α を入れている人: 橋（`desktop/mac-bridge.cjs` の `offerFor`）は「配布先の版が今の版より新しい」ときだけ入る（`semver.gt`）。α の番号は β・安定版より新しい（`X.Y.(Z+1)-alpha.N`）ので、新 id の β・安定版が今の α より古ければ橋は断り、版を下げる入れ替えをしない。新 id の α の入口は `pleiad-alpha-mac.yml`（`prepareUpdateCheck` / `fetchBridgeFeed` の `channel: 'alpha'`）。α の配布の仕組み（`desktop/release-channel.cjs` の `feedName`）が mac の名前を決めるときは `macFeedNames` を呼ぶ（名前を別に持たない）
+- 旧 id のまま α を入れている人: 橋（`desktop/mac-bridge.cjs` の `offerFor`）は「配布先の版が今の版より新しい」ときだけ入る（`semver.gt`）。α の番号は β・安定版より新しい（`X.Y.(Z+1)-alpha.N`）ので、新 id の β・安定版が今の α より古ければ橋は断り、版を下げる入れ替えをしない。新 id の α の入口は `pleiad-alpha-mac.yml`（`prepareUpdateCheck` / `fetchBridgeFeed` の `channel: 'alpha'`）。橋の取り口も、`updater.channel` が `alpha` のときは `alpha-v` のタグを候補に入れ（`check` の `alpha` 引数 → `bridgeFeed(allowPrerelease, { alpha })` → `fetchBridgeFeed`）、選んだ Release の種類の新 id の feed（β・安定版は `pleiad-mac.yml`、α は `pleiad-alpha-mac.yml`）を取る。α を受け取らない人には α の Release を見せない
 - 起動の流れ（`desktop/main.cjs` の呼び出しは小さな関数に分けてある）:
   1. `applyMacIdentity`（`desktop/mac-migration.cjs`。import 直後）: mac・配布版・新 id・`--pleiad-legacy-secrets` でないときだけ、`app.setName('Pleiad')`（safeStorage の鍵束の項目が `Pleiad Safe Storage` になる）にし、`desktop/identity-move.cjs` の `moveUserData` で userData を `<appData>/agent-host` → `<appData>/Pleiad` へ移す。旧い版が動いていれば（`old-alive`）何も動かさず終わる（旧い版に 2 つ目の起動が届く）。データの置き場（`~/.agent-host`）は動かさない。通し試験のビルド（`pkg.migtest`）は何もしない
   2. `settleMacSecrets` → `migrateSecretKeys`（起動の `boot()` の中、秘密を読む前）: 旧い鍵（`agent-host Safe Storage`）で暗号化された秘密を、新しい鍵で書き直す（下の「秘密の書き直し」）
@@ -347,8 +350,8 @@ Releases は public で、ブラウザーからはログインなしで取得で
 取得したトークンは Electron main のメモリーに留め、画面・設定ファイル・内部サーバーへ渡さない。
 更新ライブラリーの記録は `userData/logs/updater.log` に残す（1MB を超えたら `.old` に 1 世代だけ残す）。差分の取得が効いたか（`Full: … To download: …`）や失敗の理由は、ここで確かめる。
 書く前に、トークン・`authorization`・URL の問い合わせ部分（配信の署名付きの一時 URL の鍵）を伏せる（`desktop/update-log.cjs`）。認証CLIの生エラーは出さない。Pleiadは GitHub CLI の認証情報を書き換えない。
-先行版・安定版とも、`PrivateGitHubProvider` が要求する `latest.yml` / `latest-mac.yml` を配る。
-GitHub Release の prerelease 属性とアプリの先行版設定で選別し、安定版へ先行版を流さない。
+先行版・安定版とも、`PrivateGitHubProvider` が要求する `latest.yml` / `latest-mac.yml` を配る。α は `alpha.yml` / `alpha-mac.yml` だけを配る（名前は `desktop/release-channel.cjs` の `feedName` だけが決める）。
+GitHub Release の prerelease 属性とアプリの先行版設定で選別し、安定版へ先行版を流さない。α はタグの形（`alpha-v`）とフィードの名前で、β・安定版の利用者から外す（下の「α 版」）。
 
 release 設定を使わない未署名のパッケージ（`Desktop packages`）は自動更新を持たず、更新用メタデータも添付しない。次の版は Releases から手動でインストールする。
 無署名の配布（`PLY_WINDOWS_SIGNING=none`）はこれとは別で、release 設定で作り、自動更新を持つ。
@@ -364,6 +367,7 @@ Claude の CLI は既定で保持役に載るので（無停止の更新）、�
 `Evaluation release` は GitHub-hosted `windows-latest` で動く。このPCの常駐プロセス、ログイン状態、self-hosted runnerには依存しない。
 `main` に含まれる `vX.Y.Z`（正式）または `vX.Y.Z-beta.N`（先行版）のタグをpushすると、[同一 commit の main CI の検証結果](release-ci-reuse.md)を確認し、x64/ARM64ビルド・署名・署名検証を行い、そのリポジトリの Releases に配布する（Android のタグ `android-v…` では動かない）。成功を再利用できる場合はリリース環境の短い検査を行い、結果が揃わなければ通常テストを全部回す。main CI の失敗が確認された場合は公開しない。
 正式な版は Latest、先行版は Pre-release として公開する。手動実行（`workflow_dispatch`）でも同じ形のタグを受け付ける。
+α（`alpha-vX.Y.Z-alpha.N`）はタグの push では動かない（push の起動は `v[0-9]*` だけ）。main からの手動実行に統合ブランチ（`integ/*`）のタグを渡し、Pre-release として公開する（下の「α 版」）。
 下書きへアップロードした全ファイルを再取得してSHA-256を照合した後、100%配信で公開する。失敗時は公開へ進まない。既存リリースのバイナリは上書きしない。
 
 初回設定は `powershell -File scripts/setup-evaluation-secrets.ps1`。GitHub CLIで認証済みの管理者が実行する。
@@ -378,7 +382,7 @@ GitHub用の自己署名証明書を作成し、暗号化PFXのBase64を `WIN_CS
 インストーラーの署名を Windows で `Valid` と確かめたい評価端末では、Releaseの `Pleiad-Evaluation.cer` と `evaluation-certificate.ps1` を取得し、別途確認した指紋を指定して `-Action Trust -CertificateFile ... -ExpectedThumbprint ...` を実行する。
 `SIGNING-INFO.json` は公開証明書の指紋と有効期限、`BUILD-INFO.json` はソースコミットとActions実行URLを記録する。
 
-リリースジョブは、リポジトリの持ち主か、Repository Variable `PLY_RELEASE_ACTORS`（JSON の配列。例 `["tekalu1"]`）にある人のタグpushまたはmainからの手動実行に限定し、タグがmainに含まれることも検証する。組織のリポジトリでは持ち主が組織になって人の push と一致しないので、出す人を `PLY_RELEASE_ACTORS` に書く。PRから署名ジョブは実行しない。
+リリースジョブは、リポジトリの持ち主か、Repository Variable `PLY_RELEASE_ACTORS`（JSON の配列。例 `["tekalu1"]`）にある人のタグpushまたはmainからの手動実行に限定し、タグがmainに含まれることも検証する（α のタグは、手動実行で、origin の `integ/*` に含まれることを検証する）。組織のリポジトリでは持ち主が組織になって人の push と一致しないので、出す人を `PLY_RELEASE_ACTORS` に書く。PRから署名ジョブは実行しない。
 
 #### macOS の配布
 
@@ -387,8 +391,8 @@ Repository Variable `PLY_MAC_RELEASE` が `on` のとき、`Evaluation release` 
 - `mac` のジョブは CPU ごとに分け、署名と公証の待ちを重ねる。`PLY_MAC_ARCH`（`x64`・`arm64`）で `electron-builder.release.cjs` の target を 1 つの CPU に絞る（`scripts/release-signing.cjs` の `macArchTargets`）。同梱する Swift のヘルパー（`scripts/build-computer-mac.cjs`）も同じ変数で、その CPU の分だけを 1 回作る（`swift build --arch`。変数が無いときは今までどおり両 CPU 向けの universal）。署名は Mach-O だけを 1 つずつ行う（`electron-builder.yml` の `mac.signIgnore`）。@electron/osx-sign は `.pak`・`.bcmap` などのデータも 1 つずつ署名してタイムスタンプを取りに行き、921 個で約 6.7 分かかっていた。データは `.app` の署名（CodeResources）の封に入る。2026-10-17 の手元（Apple Silicon）の測定で、1 つの CPU の署名・公証・dmg・zip が約 10 分から約 4.5 分になり、2 つの CPU を並べても約 4.5 分。
 - `mac` のジョブは Developer ID Application の証明書で署名し（hardened runtime）、App Store Connect の API キーで公証する。公証は electron-builder 任せにせず `afterSign`（`scripts/notarize-mac.cjs`）で行う（`mac.notarize: false`）。@electron/notarize の既定の再試行は合計数秒しか待たず、Apple 側の一時的な接続断（`xcrun stapler staple` が NSURLError -1005 などで落ちる）を拾えずジョブごと失敗したため。提出から数回・長い間隔でやり直す（`PLY_NOTARIZE_ATTEMPTS`・`PLY_NOTARIZE_DELAY_MS` で変えられる。既定 5 回・90 秒間隔）。`.app` を `codesign --verify --deep --strict`・`xcrun stapler validate`・`spctl --assess` と `lipo`（CPU）で確かめる。`stapler`・`spctl` は Apple のサーバーへ出るので、一時的な切れ（`NSURLErrorDomain`・終了コード 68・`CloudKit query` の失敗など）だけを `verify_apple` が試し直す（最大 5 回。待ちは 30・60・120・240 秒で、試し直すたびに `::warning::` を残す。署名が無い・公証が無い失敗は試し直さない）。1 つの呼び出しの最悪の待ちは 450 秒で、`stapler` と `spctl` の 2 つで 900 秒（15 分）。ビルドのやり直しの待ち（下）の 360 秒と合わせても、ジョブの上限（45 分）に収まる。
 - ビルド（`Build, sign and notarize`）は `scripts/retry-on-codesign-timestamp.mjs` を通して呼ぶ。electron-builder の署名（codesign）が Apple のタイムスタンプのサーバーに届かず `The timestamp service is not available.` で落ちたときだけ、`::warning::` を出し、作りかけの `dist-desktop` を消して、120 秒・240 秒あけて最大 2 回やり直す（合計 3 回まで）。ほかの失敗は、やり直さずに同じ終了コードで落とす。別のタイムスタンプのサーバーは使えない（macOS が受け付けるのは `timestamp.apple.com` だけ）。署名は公証（`afterSign`）より前なので、やり直しで公証を二重に出さない。署名・鍵の検査・公証の手順は変えない（electron-builder の `mac.sign` のフックを使うと、鍵が無いときにビルドですぐ止まる検査が外れるため使わない）。古いタグのやり直しでも動くよう、`mac` のジョブは包みを準備スクリプトと同じく `release-prep/scripts/` から呼ぶ。`Desktop signed release` の macOS のビルドも同じ包みを通し、`verify_apple` は同じ形（5 回・30〜240 秒）。落ちたジョブの自動の再実行はしない（人が見てから `rerun --failed` する）。
-- 確かめた後、dmg・zip・blockmap・`latest-mac.yml` を artifact `mac-x64`・`mac-arm64` に置く。
-- `publish` のジョブは、CPU ごとの `latest-mac.yml` を `scripts/release-mac-merge.mjs` で 1 つにまとめ（版・名前・checksum が合わない、CPU が欠ける・重なると止まる）、`scripts/publish-evaluation.ps1 -WindowsAssets … -MacAssets …` で Windows の配布物と同じ下書きに入れ、`platforms=all` で照合してから一緒に公開する（`RELEASE-PLATFORMS.json`・`BUILD-INFO.json` の `platforms`）。immutable releases なので、公開した後に macOS の分を足せない。`windows` のジョブは同じスクリプトを `-BuildOnly` で呼ぶ。
+- 確かめた後、dmg・zip・blockmap・mac のフィード（β・安定版は `latest-mac.yml`、α は `alpha-mac.yml`）を artifact `mac-x64`・`mac-arm64` に置く。
+- `publish` のジョブは、CPU ごとの mac のフィードを `scripts/release-mac-merge.mjs` で 1 つにまとめ（名前は版の種類から `feedFile` で決め、別のチャンネルの名前のフィードは受け付けない）（版・名前・checksum が合わない、CPU が欠ける・重なると止まる）、`scripts/publish-evaluation.ps1 -WindowsAssets … -MacAssets …` で Windows の配布物と同じ下書きに入れ、`platforms=all` で照合してから一緒に公開する（`RELEASE-PLATFORMS.json`・`BUILD-INFO.json` の `platforms`）。immutable releases なので、公開した後に macOS の分を足せない。`windows` のジョブは同じスクリプトを `-BuildOnly` で呼ぶ。
 - `ci-gate`・`release-tests`・`windows`・`mac`・`mac-smoke` のどれかが落ちる・取り消されると、`publish` のジョブは走らない（macOS を欠いた版を Windows だけで公開しない）。`mac`・`mac-smoke` は片方の CPU が落ちたらもう片方も止める。macOS を出さずに急ぐときは、`PLY_MAC_RELEASE` を外して手動実行し直す。
 - main の通常 CI は Windows と Linux の全件を受け持つ。`mac-smoke` のジョブ（`mac` のビルドとは別）は node-pty、配布、アカウント管理・使用枠、Devin とバックエンド契約の関連試験、および本物の Electron / Keychain の暗号化を公開前に確かめる。関連試験では偽の CLI を使い、実サービスの認証やモデルは呼ばない。ビルドの CPU 指定と試験を実行する Node の CPU は別なので、実行環境もログに残す。
 - macOS の自動更新は electron-updater（Squirrel.Mac）で、zip と `latest-mac.yml` を使う。macOS には `LOCALAPPDATA` が無く、版ごとの実行場所を決められないので、無停止の更新は使わず `utilityProcess` の流れ（作業が無いのを確かめてから入れ替えて起動し直す）になる。Squirrel.Mac は更新後のアプリの署名が今のアプリと同じ Developer ID であることを求めるので、署名の無い macOS 版は自動更新できない。
@@ -408,7 +412,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
 
 1. **橋渡しの版を、今の形（自己署名）で出す。** `desktop/update-trust.json` が `unsigned: "accept"` の版（を含む版）を、今の Variables のまま `Evaluation release` で正式の版（Latest）として出す。今の利用者は、指紋の固定で受け入れる。この版の `BUILD-INFO.json` には `updateAcceptsUnsigned: true` が載る。先行版を受け取る利用者は、正式の版を含めて一番新しい版を取るので、橋渡しの版が一番新しければ 1 つで済む。
 2. **利用者に届くのを待つ。** 起動中の PC は 30 分ごとに確かめてダウンロードし、再起動で入る。届いたかはこちらから見えないので、待つ長さは利用者の数と使い方で決める。
-3. **Repository Variable `PLY_WINDOWS_SIGNING` を `none` にして、次の版を出す。** `Evaluation release` は自己署名の手順を飛ばし、「Verify and publish unsigned」で、署名の Secrets を 1 つも渡さずに作る。公開の前に `scripts/release-unsigned-guard.mjs` が、Latest と一番新しい版の `BUILD-INFO.json` の `updateAcceptsUnsigned` を確かめ、`true` でなければ止める（橋渡しの版を飛ばしたまま出さないため）。配布物がどれも `NotSigned` であることも確かめる。`Pleiad-Evaluation.cer`・`SIGNING-INFO.json` は添付しない。`Desktop signed release` でも、`none` のときは同じ確かめをしてから無署名で作る。
+3. **Repository Variable `PLY_WINDOWS_SIGNING` を `none` にして、次の版を出す。** `Evaluation release` は自己署名の手順を飛ばし、「Verify and publish unsigned」で、署名の Secrets を 1 つも渡さずに作る。公開の前に `scripts/release-unsigned-guard.mjs` が、Latest と一番新しい版（それより新しい α があれば、その α も）の `BUILD-INFO.json` の `updateAcceptsUnsigned` を確かめ、`true` でなければ止める（橋渡しの版を飛ばしたまま出さないため）。配布物がどれも `NotSigned` であることも確かめる。`Pleiad-Evaluation.cer`・`SIGNING-INFO.json` は添付しない。`Desktop signed release` でも、`none` のときは同じ確かめをしてから無署名で作る。
 4. **無署名の版が出て、戻す必要が無いと決めたら、署名の設定を消す。** Environment `release` の Secrets の `WIN_CSC_LINK`・`WIN_CSC_KEY_PASSWORD`、Repository Variables の `PLY_WIN_PUBLISHER`・`PLY_WIN_CERTIFICATE_SHA1`。`PLY_WINDOWS_SIGNING=none` は残す。手元の自己署名の鍵（`%LOCALAPPDATA%/Ply/signing/`）も、署名の版を出し直す必要が無くなってから消す。
 
 橋渡しの版が届く前に止まっていた PC（オフラインのまま・更新を切った PC）は、無署名の版を受け取れない。Releases から手動でインストールし直す（設定と会話は残る）。
@@ -448,7 +452,7 @@ CIは無断でバージョンを決めたりコミット・タグを作ったり
 
 既にダウンロード済みの更新を回収・適用禁止にする機能ではない。インストール済みの不具合版を旧版へ自動で戻すものでもない。起動できない利用者には、修正版のインストーラーによる更新を案内する。
 
-`release-publish.mjs` は台帳にある版の下書き作成・公開・配信率変更を拒否する。公開の完了条件は `release-feed.mjs` が実際の GitHub API から、Release が公開済み、安定版の Latest がそのタグ、ダウンロードした `latest*.yml` が同じ版で添付ファイルを指すことを確認できること。失敗した場合は再公開せず、既に公開された状態を調べる。
+`release-publish.mjs` は台帳にある版の下書き作成・公開・配信率変更を拒否する。公開の完了条件は `release-feed.mjs` が実際の GitHub API から、Release が公開済み、安定版の Latest がそのタグ、ダウンロードしたその版の種類のフィード（`latest*.yml`。α は `alpha*.yml`）が同じ版で添付ファイルを指し、別のチャンネルのフィードが載っていないことを確認できること。失敗した場合は再公開せず、既に公開された状態を調べる。
 
 ### 公開前の画面起動検査
 
@@ -462,7 +466,52 @@ CIは無断でバージョンを決めたりコミット・タグを作ったり
 受信先（`updates.json` の `channel`）の既定は版で決まり（`-` が無ければ stable、あれば beta）、起動時に保存される。保存後は版が変わっても保存した値を使う。
 そのため先行版を入れたことのある利用者は、正式な版に上がっても先行版を受け取り続ける。stable だけにするには「先行版も受け取る」を外す。
 betaから安定版へ戻しても古い版へ戻さず、現在より新しい安定版を待つ。
+α は設定の「α 版を受け取る」を選んだ利用者（`channel` が `alpha`）と、α の版を入れて選択を変えていない利用者だけが対象（下の「α 版」）。
 各OS/CPUに適合した配布物をupdaterが選ぶ。公開前に実機で選択結果を確認する。
+
+## α 版
+
+統合ブランチ（`integ/*`。例 `integ/stage2-beta1`）の作りかけを、受け取ると決めた人にだけ先に配る段。持ちこたえたら統合ブランチを main に入れ、β として出す。α は β・安定版の利用者と、今までに出した版（α を知らない版）には届かない。
+
+### 配り方とその理由
+
+同じリポジトリ（`OzEngineJP/pleiad`）の Releases に、タグ `alpha-vX.Y.Z-alpha.N` の Pre-release として出す。α の Release に載せるフィードは `alpha.yml`・`alpha-mac.yml` だけで、`latest*.yml` は載せない（β・安定版の Release にも `alpha*.yml` を載せない）。
+- **別のリポジトリにしない。** 導入済みのアプリの配布先（`app-update.yml`）はこのリポジトリに焼き込まれている。α の利用者は α より新しい β・安定版も受け取るので、配布先を分けると 2 か所を見る作りが要る。Environment `release` の秘密・Variables・immutable releases の設定もそのまま使える（足した GitHub の設定は、下の「出す前の確かめ」の ruleset だけ）。
+- **タグの頭を `v` にしない。** 今までに出した版の選び方（`NewestReleaseProvider`。先行版を受け取る人）は、タグから `v` を外して semver で読めるものだけを候補にする。`alpha-v…` は読めないので、古い版を直さなくても候補に入らない。`v0.49.1-alpha.1` にすると、`0.49.0-beta.4` を入れた β の利用者に「一番新しい先行版」として届いてしまう。安定版の利用者は `/releases/latest`（Latest）だけを見るので、Pre-release の α は届かない。
+- **フィードの名前を分ける。** 何かの間違いで α の Release が選ばれても、`latest*.yml` が無いので入れられずに失敗する（入れない側に倒れる）。名前は `desktop/release-channel.cjs` の `feedName` の 1 か所で決め、ビルドの設定（`electron-builder.release.cjs` の `channel`）・artifact の照合・mac のまとめ・公開の確かめが同じ関数を使う。#134 の N+1（新しい製品 id）では、mac の名前を `desktop/mac-feeds.cjs` の `macFeedNames` から決める（旧 id: α は `alpha-mac.yml`・β・安定版は `latest-mac.yml`。新 id: α は `pleiad-alpha-mac.yml`・β・安定版は `pleiad-mac.yml`）。古い製品 id の `latest-mac.yml` に α も新 id の版も載せない（N より後の版では旧 id の feed は N のまま）。
+- **選び方。** 新しい版の選び方（`desktop/update-auth.cjs`）は、`updater.channel` が `alpha` で先行版も受け取るときだけ `alpha-v` のタグを候補に入れ、選んだ Release の種類からフィードの名前を決める。`v` のタグに α の版があっても（出し間違い）、誰にも選ばせない。mac の橋の入口は、α を受け取る人にだけ α の Release の `pleiad-alpha-mac.yml` を見せ、そうでなければ `alpha-v` のタグを選ばない。
+
+### 番号
+
+α の版は、その時点の β・安定版の最新から PATCH を 1 つ上げる（β が `0.49.0-beta.4` なら `0.49.1-alpha.1`、`0.49.1-alpha.2`…）。
+- α の利用者は、α より新しい β・安定版を自動で受け取る。main で `0.49.0-beta.5` が出ても α の `0.49.1-alpha.N` より古いので、α の利用者は動かない。main の β の X.Y.Z が α を越えたら（`0.49.1-beta.1` など）、α の利用者にも届く。次の α はその上の PATCH にする（`release-bump.mjs` が、今までの β・安定版の X.Y.Z より新しくない α を止める）。
+- 統合ブランチを main に入れた後の β は、α と同じ X.Y.Z の `-beta.1`（`0.49.1-beta.1`）にする。semver では `alpha` < `beta` なので、どの α より新しく、α の利用者もそのまま β へ移る。
+- α の原稿（`releases/<版>.json`）は統合ブランチと一緒に main に入るが、β・安定版のアプリ内のリリースノート（`web/release-info.json`）には載せない。統合後の β の原稿で、α で入った変更をまとめる。
+
+### 出す前の確かめ
+
+`scripts/release-alpha-guard.mjs` の 3 つを、`release-bump.mjs` の α と `Evaluation release` の `source` ジョブ（読むだけの権限）の両方が使う。
+- **形式を上げる変更は先に main へ入れる。** データの形式（`DATA_SCHEMA` と移行）・通信の形（`PROTOCOL_VERSION`・`IPC_RANGE`）・設定の形を変える変更は、先に main に入れて β で出してから統合ブランチに取り込む（[決定](decisions/desktop-release-versioning.md)）。α の利用者は後で新しい β へ移るので、α で保存したデータと設定をその β がそのまま読めなければならない。出す commit の `DATA_SCHEMA`・`PROTOCOL_VERSION`・`IPC_RANGE`（`core/main-link.mjs` と `desktop/server-link.cjs`）が origin/main より上なら止まる。設定の形は番号を持たないので、出す人が差分を見る。
+- **GitHub の守り。** ruleset「release tags」が `refs/tags/v*` と `refs/tags/alpha-v*` の作成・更新・削除を admin だけに許し、ruleset「protect integ」が `refs/heads/integ/*` の削除と non-fast-forward を禁じる（2026-12 に入れた）。有効な ruleset がこれを守っていなければ止まり、足りないものを出す（読めないときも止まる）。GitHub の `*` は `/` をまたがないので、統合ブランチの名前は `integ/<名前>` の 1 段にする（`release-bump.mjs` は使うブランチそのものが守られていることも確かめる）。
+- **古い α の Release は数十件を超える前に消す。** 今までに出した版は Release の一覧の 1 ページ目（新しい順に 100 件）しか見ない。そこが α で埋まると、その版の利用者に β・安定版が届かなくなる。`release-bump.mjs` は `alpha-v` の Release が 30 件を超えると注意を出す。消すのは統合後の β より古い α から（α の利用者は β へ移っている）。
+
+### 出し方
+
+1. 統合ブランチに origin/main を取り込み、検証して origin に置く（`release-bump.mjs` は、ブランチが origin/main を含み、origin/<ブランチ> より遅れていないことを確かめる）。
+2. 統合ブランチの上で `node scripts/release-bump.mjs 0.49.1-alpha.1 --push` を打つ。上の確かめを通してから、原稿・版の commit・タグ `alpha-v0.49.1-alpha.1` を作り、`git push --atomic origin <ブランチ> alpha-v0.49.1-alpha.1` で送ってから、`gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.49.1-alpha.1` で公開を起こす。main の CI は待たない。文書の確かめは飛ばす（α は site に出さない。統合後の β で確かめる）。`--from`・`--stable` は付けられず、`--push` は `--offline` と一緒に使えない。起こせなかったときは、打つ命令を出して止まる。
+3. `Evaluation release` は main のワークフローで動く。最初の `source` ジョブがタグを 1 回だけ commit に直し（push のときは `GITHUB_SHA` と同じことも確かめる）、α なら上の確かめを通す。後のジョブはその commit を checkout し、タグがまだその commit を指していることを確かめてから組む（β・安定版も同じ）。どのジョブも、手動実行であること・タグの commit が origin の `integ/*` に含まれること・`node desktop/release-channel.cjs <タグ>` が版と合うことを確かめる（v のタグは今までどおり main に含まれることを確かめる）。`ci-gate` は α を `fallback`（理由 `alpha-source`）にして全部のテストを回す（[release-ci-reuse.md](release-ci-reuse.md)）。
+4. `publish` は、Windows・macOS の配布物に添えた組んだ commit（`source-commit.txt`）が `source` の commit と同じことを確かめてから、Pre-release として公開し、`release-feed.mjs` が `alpha*.yml` だけが載っていることを確かめる。`plus-app-release` は起こさない。サイト（`site/tools/build-site.mjs`）は安定版だけを拾うので、α は載らない。
+
+同じ `desktop-release` の並びに入るので、α と β の公開は重ならない。古い `Desktop signed release`・`Desktop publish or rollout` は α を扱わない（β・安定版だけ）。
+
+### 利用者の操作
+
+設定の「アプリ情報・更新」の「試験的な機能」に「α 版を受け取る」のスイッチを置く（release 設定の配布版だけ。見え方は [design-system.md](design-system.md)「アプリの更新」）。
+- オンにするときは確かめの窓を出す。α は不安定なことがある・オフにすると今の α より新しい β か安定版が出たときにそちらへ移り、前の版には戻らない・新しい β か安定版へ移ってもデータはそのまま読める（上の「形式を上げる変更は先に main へ入れる」で守る）・不具合を知らせてほしい、を書き、「受け取る」で `channel` を `alpha` にする。窓を閉じたら何も変えない。
+- オフは確かめずに `channel` を `beta` にする（先行版は受け取り続ける）。「先行版も受け取る」をオフにすると、α も外れて安定版になる。
+- α を外しても `allowDowngrade` は常に `false` なので、今の α より新しい β・安定版が出るまで今の α のまま。
+- α の版を新しく入れた人の既定の `channel` は `alpha`。前の版は `alpha` を知らないので、`updates.json` の `channel: alpha` を前の版が読むと、その版の既定に戻る。
+- チャンネルは画面からデスクトップの更新の設定（`desktop/updates.cjs` の `preferences`）で変え、ops からは変えられない（変える op が無いので、承認カードも要らない）。
 
 ## リリース判定
 
@@ -479,6 +528,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 | 改ざん・署名不正 | 更新を適用しない（`latest.yml` の sha512 と合わない・署名の改ざん・方針に無い署名者や発行元。無署名は、インストール済みの版の方針が `accept` のときだけ通る） |
 | 無署名への橋渡し | 自己署名の旧版 → 橋渡しの版（自己署名・`unsigned: accept`）→ 無署名の版の順に、手動の操作なしで更新できる |
 | 安定版/先行版 | betaが安定版に流れず、古い版に戻らない。正式な版が Latest、先行版が Pre-release で出る |
+| α | α が β・安定版の利用者と今までの版に届かず（`alpha-v` のタグ・`alpha*.yml` だけ）、α を外しても古い版に戻らない。α が Pre-release で出て、Plus を起こさない |
 | 段階配信 | 0%で対象外、100%で対象、設定変更後も同一端末の割当が安定 |
 | 更新通知 | 初回導入は通知なし、更新後1回、リロードで再表示なし |
 

@@ -2,6 +2,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { t } = require('./i18n.cjs');
+const { KINDS, releaseKind } = require('./release-channel.cjs');
+
+/**
+ * 設定が無いときの更新のチャンネル。入っている版の種類（α の版は α、β の版は β、正式な版は安定版）。
+ * 前の版はこの値を知らないので、α を外した利用者の updates.json を前の版が読んでも（channel: 'alpha'）、前の版は自分の既定に戻る
+ */
+function defaultChannel(version) {
+  const kind = releaseKind(version);
+  return kind ?? (String(version).includes('-') ? 'beta' : 'stable');
+}
 
 /**
  * Microsoft Store の版か。Store 用の設定（electron-builder.store.cjs）が package.json に plyStore: true を焼き込む。
@@ -32,7 +42,7 @@ class Updates extends EventEmitter {
     this.offer = null;
     this.authenticated = false;
     this.saved = {};
-    this.state = { version, enabled, store, phase: enabled ? 'idle' : 'unavailable', channel: version.includes('-') ? 'beta' : 'stable', autoCheck: true, autoDownload: true, notice: false, lastChecked: null, previousVersion: null, releases: [] };
+    this.state = { version, enabled, store, phase: enabled ? 'idle' : 'unavailable', channel: defaultChannel(version), autoCheck: true, autoDownload: true, notice: false, lastChecked: null, previousVersion: null, releases: [] };
     this.busy = false;
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
@@ -62,7 +72,7 @@ class Updates extends EventEmitter {
     let saved = {};
     try { saved = JSON.parse(await fs.readFile(this.file, 'utf8')); }
     catch (e) { if (e.code !== 'ENOENT') throw new Error(t('update.settingsReadFailed')); }
-    this.state.channel = ['stable', 'beta'].includes(saved.channel) ? saved.channel : this.state.channel;
+    this.state.channel = KINDS.includes(saved.channel) ? saved.channel : this.state.channel;
     this.saved = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
     this.state.notice = Boolean(saved.lastVersion && saved.lastVersion !== this.version);
     // 更新した直後の画面が「前の版からの変更」を出すために、前に入っていた版を次の更新まで覚えておく。
@@ -73,9 +83,12 @@ class Updates extends EventEmitter {
     await this.save();
     return this.snapshot();
   }
+  // α は先行版も受け取る利用者の上に立つ（α より新しい β・安定版も受け取る）。α を選ぶ印は updater.channel の 'alpha'
+  // （desktop/update-auth.cjs の provider が読む）。α を外しても前の版には戻らない（allowDowngrade は常に false）
   applyChannel() {
-    this.updater.channel = this.state.channel === 'beta' ? 'beta' : 'latest';
-    this.updater.allowPrerelease = this.state.channel === 'beta';
+    const { channel } = this.state;
+    this.updater.channel = channel === 'stable' ? 'latest' : channel;
+    this.updater.allowPrerelease = channel !== 'stable';
     // Setting channel enables downgrade in electron-updater: always override it.
     this.updater.allowDowngrade = false;
   }
@@ -103,7 +116,7 @@ class Updates extends EventEmitter {
       if (action === 'dismiss') { this.patch({ notice: false }); return this.snapshot(); }
       if (action === 'preferences') {
         // autoCheck / autoDownload が来ても（前の版の画面）形は見ずに捨てる
-        if (!['stable', 'beta'].includes(value?.channel)) throw new Error(t('update.invalidSettings'));
+        if (!KINDS.includes(value?.channel)) throw new Error(t('update.invalidSettings'));
         if (['downloading', 'installing'].includes(this.state.phase)) throw new Error(t('update.busy'));
         const channelChanged = this.state.channel !== value.channel;
         const previous = this.snapshot();
@@ -124,7 +137,7 @@ class Updates extends EventEmitter {
           try {
             const prepared = await this.prepareCheck();
             this.authenticated = prepared?.authenticated === true;
-            const offer = this.bridge ? await this.bridge.check(prepared, { allowPrerelease: this.updater.allowPrerelease === true }) : null;
+            const offer = this.bridge ? await this.bridge.check(prepared, { allowPrerelease: this.updater.allowPrerelease === true, alpha: this.updater.channel === 'alpha' }) : null;
             // 橋に入るときは electron-updater に確認させない（同じ版を二重に見つけない）。入らなければ今までどおり
             if (offer) this.offerBridge(offer, ready);
             // 準備済みの橋の版は、今回の確認で配布先が取れなくても（offer が null）手放さない。手放すと electron-updater で入れる道に落ちてしまう。
@@ -199,4 +212,4 @@ function releaseList(list) {
 function notesText(notes) {
   return (typeof notes === 'string' ? notes : Array.isArray(notes) ? notes.map(n => `${n.version}\n${n.note || ''}`).join('\n\n') : '').slice(0, 30000);
 }
-module.exports = { Updates, notesText, isStoreBuild, updaterEnabled, releaseList };
+module.exports = { Updates, notesText, isStoreBuild, updaterEnabled, releaseList, defaultChannel };

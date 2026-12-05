@@ -1,5 +1,6 @@
-// Evaluation release の macOS は CPU ごとのジョブ（mac (x64)・mac (arm64)）で作るので、latest-mac.yml が 2 つできる。
-// 公開のジョブが、両方の配布物を 1 つの場所に写し、latest-mac.yml を 1 つにまとめる（docs/desktop-releases.md「macOS の配布」）。
+// Evaluation release の macOS は CPU ごとのジョブ（mac (x64)・mac (arm64)）で作るので、mac のフィード（β・安定版は latest-mac.yml、
+// α は alpha-mac.yml）が 2 つできる。公開のジョブが、両方の配布物を 1 つの場所に写し、フィードを 1 つにまとめる
+// （docs/desktop-releases.md「macOS の配布」）。フィードの名前は版の種類から desktop/release-channel.cjs の feedFile が決める。
 // electron-updater（MacUpdater）は files から CPU に合う zip を選ぶので、両方の files を並べればよい。
 //   node scripts/release-mac-merge.mjs <写し先> <版> <CPU ごとの artifact の場所>...
 import fs from 'node:fs/promises';
@@ -7,8 +8,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_CHANNEL, macFeedNames, NEW_BUNDLE_ID, bridgeApplies, ghDownload, reattachBridgeAssets } from './mac-bridge-release.mjs';
+import { macFeedNames, NEW_BUNDLE_ID, bridgeApplies, ghDownload, reattachBridgeAssets } from './mac-bridge-release.mjs';
+import releaseChannel from '../desktop/release-channel.cjs';
 
+const { releaseKind, builderChannel } = releaseChannel;
 const ARCHS = ['x64', 'arm64'];
 const ASSET = /\.(dmg|zip|blockmap)$/;
 
@@ -16,11 +19,13 @@ const ASSET = /\.(dmg|zip|blockmap)$/;
  * @param {object} [bridge]  版 N の橋の添え直し（scripts/mac-bridge-release.mjs）。{ download, bridgeVersion? }。
  *   渡すと、まとめた feed を新しい id 用（bundleId つき）で置き、版 N の zip を添え直して旧い id 用の feed を版 N のまま置く。渡さなければ今までどおり旧い id 用の 1 つだけ
  * @param {object} [options]
- * @param {string} [options.channel]  配布の channel（既定 latest）。feed のファイル名は macFeedNames(channel)（desktop/mac-feeds.cjs）で決まる
+ * @param {string} [options.channel]  配布の channel。既定は版の種類から決まる（β・安定版は latest、α は alpha。desktop/release-channel.cjs の builderChannel）。
+ *   feed のファイル名は macFeedNames(channel)（desktop/mac-feeds.cjs）で決まる（feedFile の旧い id の名前と同じ）
  */
-export async function mergeMacReleases(output, version, directories, bridge = null, { channel = DEFAULT_CHANNEL } = {}) {
-  const { oldFeed, newFeed } = macFeedNames(channel);
-  if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version)) throw new Error('Invalid version');
+export async function mergeMacReleases(output, version, directories, bridge = null, { channel } = {}) {
+  const kind = releaseKind(version);
+  if (!kind) throw new Error('Invalid version');
+  const { oldFeed, newFeed } = macFeedNames(channel ?? builderChannel(kind));
   const builds = new Map();
   for (const directory of directories) {
     const names = await fs.readdir(directory);
@@ -55,10 +60,10 @@ export async function mergeMacReleases(output, version, directories, bridge = nu
   if (!bridge) { await fs.writeFile(path.join(output, oldFeed), stringify(feed)); return; }
   // 新しい id の版の feed。欄 bundleId は橋（desktop/mac-bridge.cjs の parseBridgeFeed）が、取った版の id を確かめるのに使う
   await fs.writeFile(path.join(output, newFeed), stringify({ ...feed, bundleId: NEW_BUNDLE_ID }));
-  await reattachBridgeAssets({ output, channel, ...bridge });
+  await reattachBridgeAssets({ output, channel: channel ?? builderChannel(kind), ...bridge });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [output, version, ...directories] = process.argv.slice(2);
-  await mergeMacReleases(output, version, directories, bridgeApplies(version) ? { download: ghDownload() } : null, { channel: process.env.MAC_UPDATE_CHANNEL || DEFAULT_CHANNEL });
+  await mergeMacReleases(output, version, directories, bridgeApplies(version) ? { download: ghDownload() } : null, { channel: process.env.MAC_UPDATE_CHANNEL || undefined });
 }

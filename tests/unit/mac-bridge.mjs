@@ -362,6 +362,10 @@ export default async function (t) {
       t.ok('Release が取れなければ null', await fetchBridgeFeed({ config: cfg, token: null, cache: new Map(), fetchFn: fakeFetch({}) }) === null);
       const pre = { 'https://api.github.com/repos/example/releases/releases?per_page=100': JSON.stringify([{ tag_name: 'v2.1.0-beta.1', draft: false, assets: [{ name: 'pleiad-mac.yml', browser_download_url: assetUrl }] }, { tag_name: 'v2.0.0', assets: [] }]), [assetUrl]: 'version: 2.1.0-beta.1\n' };
       t.ok('beta の確認では最も新しい Release を見る', (await fetchBridgeFeed({ config: cfg, token: null, allowPrerelease: true, cache: new Map(), fetchFn: fakeFetch(pre) }))?.text.includes('2.1.0-beta.1'));
+      // α の Release（alpha-v…）は、より新しく pleiad-mac.yml を持っていても橋の入口にしない（橋は β・安定版の Release だけを見る。docs/desktop-releases.md「α 版」）
+      const alphaUrl = 'https://github.com/example/releases/download/alpha-v2.1.1-alpha.1/pleiad-mac.yml';
+      const withAlpha = { ...pre, 'https://api.github.com/repos/example/releases/releases?per_page=100': JSON.stringify([{ tag_name: 'alpha-v2.1.1-alpha.1', draft: false, prerelease: true, assets: [{ name: 'pleiad-mac.yml', browser_download_url: alphaUrl }] }, ...JSON.parse(pre['https://api.github.com/repos/example/releases/releases?per_page=100'])]), [alphaUrl]: 'version: 2.1.1-alpha.1\n' };
+      t.ok('橋の入口は α の Release を選ばない', (await fetchBridgeFeed({ config: cfg, token: null, allowPrerelease: true, cache: new Map(), fetchFn: fakeFetch(withAlpha) }))?.text === 'version: 2.1.0-beta.1\n');
       t.ok('owner・repo の形が合わなければ取りに行かない', await fetchBridgeFeed({ config: { owner: 'a/b', repo: 'c' }, fetchFn: async () => { throw new Error('must not call'); } }) === null);
       // ETag: 2 回目以降は If-None-Match を付け、304 なら前の本文を使う（API の回数の上限に数えられない）
       const etagCalls = []; const cache = new Map();

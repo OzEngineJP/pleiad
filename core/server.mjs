@@ -111,7 +111,9 @@ import { shouldMarkUsageExpired } from './backends/claude-usage.mjs';
 import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
 import { acceptsPlyContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
-import { AGENTS as INSTRUCTION_AGENTS, changePlyInstructions, normalizePlyInstructions, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
+import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, normalizeAccountInstructions, normalizePlyInstructions, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
+import { createLayerFiles } from './pleiad-account.mjs';
+import { createPleiadSkills, skillsItem } from './pleiad-skills.mjs';
 import { DEFAULT_OWNERS, ROOT_KINDS, containsPath, normalizeKind, pathKey, pruneInherited, resolveConfig, scanDirectory, setKindValue } from './context-settings.mjs';
 import { DOC_KINDS, WORKSPACE_SUMMARY_KEY, createContextAgents, pathIsGone, resolveEffectiveDocSource } from './context-agents.mjs';
 import { createMcpWas } from './context-mcp-was.mjs';
@@ -2079,9 +2081,31 @@ function managedRoutingSettings(settings) {
 }
 let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store.getPrefs()).delegationRouting));
 // Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ前の版の addedContext（委譲の指示のスイッチ）から作る
-let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, prefs.addedContext, currentLocale()); })();
+// これは「この PC の層」（札・場所・pin を含む）。アカウントの層は <data>/skills/.account/instructions.json（Plus の同期が運ぶ。変えた項目だけ）。
+// 今の指示は 2 つの層を項目ごと・欄ごとに重ねたもの（layerInstructions）。アカウントの層が空なら、この PC の層そのまま
+let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, prefs.addedContext, currentLocale(), { keepStubs: true }); })();
+const pleiadLayerFiles = createLayerFiles(store.dataDir);
+const pleiadSkills = createPleiadSkills(store.dataDir, { files: pleiadLayerFiles });
+let accountInstructionsCache = [];
+/** アカウントの層の指示を読み直す（同期で届いた変更も、読むたびに入る）。読めなければ空の層 */
+async function loadAccountInstructions() {
+  accountInstructionsCache = normalizeAccountInstructions(await pleiadLayerFiles.account.read('instructions').catch(() => null));
+  return accountInstructionsCache;
+}
+await loadAccountInstructions();
+const effectivePlyInstructions = () => layerInstructions(plyInstructionsCache, accountInstructionsCache);
 /** 設定 › コンテキストの「Pleiad の指示」。文は画面の言語。委譲と連動の項目は今の委譲先の自動選択の有無を反映する */
-const plyInstructionsState = () => plyInstructionsScreen(plyInstructionsCache, currentLocale(), { routing: routingSettingsCache.enabled });
+const plyInstructionsState = () => plyInstructionsScreen(effectivePlyInstructions(), currentLocale(), { routing: routingSettingsCache.enabled });
+/** 1 つの変更を、どちらの層へ入れるか決める（action.scope: account / host（既定））。保存はしない。重ねた後の並びも返す */
+function planPlyInstructions(action) {
+  const { scope = 'host', ...rest } = action ?? {};
+  if (scope === 'account') {
+    const account = changeAccountInstructions(accountInstructionsCache, rest, currentLocale());
+    return { scope, account, effective: layerInstructions(plyInstructionsCache, account) };
+  }
+  const host = changeHostInstructions(plyInstructionsCache, accountInstructionsCache, rest, currentLocale());
+  return { scope, host, effective: layerInstructions(host, accountInstructionsCache) };
+}
 const routingEndpoint = () => apiKeys.useEndpoint(JUDGE_USE);
 /** API キー・割り当てが変わったとき（core/api-keys.mjs の onChange）。使う側の画面と通話のキーを更新する */
 async function apiKeysChanged(change = {}) {
@@ -7262,13 +7286,43 @@ const opsContext = {
     if (done) settingsChanged(['context.default'], actor);
     return { ok: true, repaired: Boolean(done), backup: done?.backup ?? null };
   },
-  plyInstructions: () => plyInstructionsState(),
-  plyInstructionItems: () => plyInstructionsCache,
-  previewPlyInstructions: (action) => changePlyInstructions(plyInstructionsCache, action, currentLocale()),
+  plyInstructions: async () => { await loadAccountInstructions(); return plyInstructionsState(); },
+  // 承認カードの前後。どちらも重ねた今の姿（変更が account でも host でも、効く値で比べる）
+  plyInstructionItems: async () => { await loadAccountInstructions(); return effectivePlyInstructions(); },
+  previewPlyInstructions: (action) => planPlyInstructions(action).effective,
   setPlyInstructions: async (action, actor) => {
-    await applyPlyInstructions(changePlyInstructions(plyInstructionsCache, action, currentLocale()));
+    await loadAccountInstructions();
+    const { scope: _scope, ...rest } = action ?? {};
+    if (action?.scope === 'account') {
+      // 読み直してから変える（同期で届いた変更を上書きしない）。保存した値で今の層を置き換える
+      let next = null;
+      await pleiadLayerFiles.account.update('instructions', (cur) => {
+        next = changeAccountInstructions(normalizeAccountInstructions(cur), rest, currentLocale());
+        return { items: next };
+      });
+      accountInstructionsCache = next;
+    } else {
+      await applyPlyInstructions(planPlyInstructions(action).host);
+    }
     settingsChanged(['plyInstructions'], actor);
     return plyInstructionsState();
+  },
+  // Pleiad の Skills（core/pleiad-skills.mjs）。名前なしは一覧、あれば本文つきの 1 件
+  pleiadSkills: async ({ name } = {}) => (name ? pleiadSkills.get(name) : { skills: await pleiadSkills.list() }),
+  savePleiadSkill: async (args, actor) => {
+    const out = await pleiadSkills.save(args);
+    settingsChanged(['plyInstructions'], actor);
+    return out;
+  },
+  setPleiadSkill: async (args, actor) => {
+    const out = await pleiadSkills.setState(args);
+    settingsChanged(['plyInstructions'], actor);
+    return out;
+  },
+  deletePleiadSkill: async ({ name }, actor) => {
+    const out = await pleiadSkills.remove(name);
+    settingsChanged(['plyInstructions'], actor);
+    return out;
   },
   refresh: (sessionId) => contextSession.refresh(sessionId),
   setSessionMcp: (sessionId, name, removed) => contextSession.setMcp(sessionId, name, removed),
@@ -8025,7 +8079,8 @@ function opsDeps(lng = currentLocale()) {
         }))).some(Boolean);
       },
       accountIds: async (backendId) => (backendId ? await accountRows(getBackend(backendId)) : (await claudeAccounts.list()).accounts).map(a => a.id),
-      changePlyInstructions: (action) => changePlyInstructions(plyInstructionsCache, action, currentLocale()),
+      // settings.set の plyInstructions は「この PC の層」への変更（アカウントの層は context.setPlyInstructions の scope: account）
+      changePlyInstructions: (action) => changeHostInstructions(plyInstructionsCache, accountInstructionsCache, action, currentLocale()),
       // フォルダーの範囲のキー（本体のリポジトリへまとめたパス。新しい会話の既定を引くときと同じ）
       folderKey: (folder) => repoDefaultKey(folder),
       // サインイン時の起動（OS の登録。main に頼む。core/login-item.mjs）
@@ -10396,10 +10451,18 @@ async function prepareTurn(args, hooks, compactionRevision) {
     ...(previousContext?.plyParts ? { plyParts: previousContext.plyParts } : {}) };
   // Pleiad の指示（core/pleiad-instructions.mjs）。担当によらず、ターンごとに今の設定・モード・子かどうか・エージェントで決める。
   // 渡すのは pleiad_agents の instructions の後ろ（下の agentRuntime）。項目ごとに入れたか（入れなかった理由）を会話の記録に残し、右パネルに出す
-  const added = turnInstructions({ list: plyInstructionsCache, locale: agentLocale, routing: routingSettingsCache.enabled,
+  // 指示は アカウントの層 → この PC の層 を重ねた今の姿（同期で届いた変更も、ターンごとに読み直して入る）。cwd が渡す場所の外の項目は入れない
+  await loadAccountInstructions();
+  // 渡す場所は、作業場所と git の本体のフォルダーの両方で合わせる（worktree の会話も、本体のフォルダーに絞った項目に当たる。秘密情報と同じ）
+  const placeDirs = [cwd, await repoRootMemo.root(cwd).catch(() => null)].filter(Boolean);
+  const instructed = turnInstructions({ list: effectivePlyInstructions(), locale: agentLocale, routing: routingSettingsCache.enabled,
     child: Boolean(sessionId && (await store.get(sessionId)).delegation), supported: Boolean(backend.capabilities?.plyInstructions),
     canDelegate: canDelegate(backend.modes()[permissionMode]), bridge: Boolean(backend.capabilities?.plyAgents),
-    agent: INSTRUCTION_AGENTS.includes(backend.id) ? backend.id : null });
+    agent: INSTRUCTION_AGENTS.includes(backend.id) ? backend.id : null, cwd: cwd === undefined ? undefined : placeDirs });
+  // Pleiad の Skills（core/pleiad-skills.mjs）。入っていて、この作業場所に渡すものの名前・説明・SKILL.md の場所を、指示と同じ口
+  // （contextRecord.added → pleiad_agents の instructions の後ろ / addedInstructions）で渡す。受け取れるのは plyInstructions の能力を持つエージェントだけ
+  const skillsAdded = backend.capabilities?.plyInstructions ? skillsItem({ skills: await pleiadSkills.catalog(placeDirs).catch(() => []), locale: agentLocale }) : null;
+  const added = skillsAdded ? [...(instructed ?? []), skillsAdded] : instructed;
   if (added) contextRecord.added = added;
   // Hooks の担当が Pleiad の場所。このエージェントへ渡す登録・止めるネイティブ・渡せないものを組み立て、会話の記録に残す。
   // 組み立てられなければ送らない（ネイティブと登録が二重に動くか、どちらも動かないため）

@@ -1,14 +1,21 @@
 # The Evaluation release workflow builds each platform in its own job, in parallel, and publishes them together:
 #   -BuildOnly      the windows job: build and sign Windows, and leave the Windows assets in release-assets (uploaded as an artifact).
 #   -WindowsAssets  the publish job: the Windows assets from the windows job, used instead of building here.
-#   -MacAssets      the publish job: the signed and notarized macOS build (dmg, zip, blockmap, latest-mac.yml), merged by scripts/release-mac-merge.mjs.
+#   -MacAssets      the publish job: the signed and notarized macOS build (dmg, zip, blockmap, mac feed), merged by scripts/release-mac-merge.mjs.
 # Without -BuildOnly or -WindowsAssets the script builds Windows itself and publishes, as one step.
 # Both platforms go into one draft and are published together; a published release cannot take assets later (immutable releases).
+# Tags: vX.Y.Z (stable), vX.Y.Z-beta.N (beta), alpha-vX.Y.Z-alpha.N (alpha). Feed names per kind come from desktop/release-channel.cjs
+# (stable and beta: latest.yml / latest-mac.yml; alpha: alpha.yml / alpha-mac.yml), so an alpha release never carries latest*.yml.
 param([Parameter(Mandatory = $true)][string]$Tag, [string]$MacAssets = $env:PLY_MAC_ASSETS, [string]$WindowsAssets = $env:PLY_WINDOWS_ASSETS, [switch]$BuildOnly)
 $ErrorActionPreference = 'Stop'
 if ($BuildOnly -and ($MacAssets -or $WindowsAssets)) { throw 'BuildOnly builds Windows only; it does not take prebuilt assets.' }
 $package = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
-if ($Tag -notmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$' -or $Tag -cne "v$($package.version)") { throw 'Evaluation tag must match the package version (vX.Y.Z or vX.Y.Z-beta.N).' }
+$channelJson = & node.exe desktop/release-channel.cjs $Tag
+if ($LASTEXITCODE -ne 0) { throw 'Evaluation tag must match the package version (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N).' }
+$channel = $channelJson | ConvertFrom-Json
+if ($channel.version -cne $package.version) { throw 'Evaluation tag must match the package version.' }
+$windowsFeed = $channel.windowsFeed
+$macFeed = $channel.macFeed
 if (!$env:GH_TOKEN -or !$env:GITHUB_REPOSITORY) { throw 'Run from the evaluation release workflow.' }
 $env:RELEASE_TAG = $Tag
 $env:GH_REPO = $env:GITHUB_REPOSITORY
@@ -29,9 +36,9 @@ if (!$WindowsAssets) {
   $WindowsAssets = 'dist-desktop'
 }
 New-Item -ItemType Directory -Path release-assets | Out-Null
-$names = Get-ChildItem -LiteralPath $WindowsAssets -File | Where-Object { $_.Name -match '\.(exe|blockmap)$' -or $_.Name -in @('latest.yml','Pleiad-Evaluation.cer','evaluation-certificate.ps1','SIGNING-INFO.json') }
+$names = Get-ChildItem -LiteralPath $WindowsAssets -File | Where-Object { $_.Name -match '\.(exe|blockmap)$' -or $_.Name -in @($windowsFeed,'Pleiad-Evaluation.cer','evaluation-certificate.ps1','SIGNING-INFO.json') }
 foreach ($file in $names) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path release-assets $file.Name) }
-if (!(Test-Path -LiteralPath release-assets/latest.yml) -or !(Get-ChildItem -LiteralPath release-assets -Filter '*.exe')) { throw 'Windows assets are missing the installer or latest.yml.' }
+if (!(Test-Path -LiteralPath (Join-Path release-assets $windowsFeed)) -or !(Get-ChildItem -LiteralPath release-assets -Filter '*.exe')) { throw "Windows assets are missing the installer or $windowsFeed." }
 # The windows job and the publish job read PLY_WINDOWS_SIGNING separately; the assets must match what this job writes into BUILD-INFO.json
 if ($unsigned -eq (Test-Path -LiteralPath release-assets/SIGNING-INFO.json)) { throw 'Windows assets do not match PLY_WINDOWS_SIGNING.' }
 if ($BuildOnly) {
@@ -40,9 +47,10 @@ if ($BuildOnly) {
 }
 $platforms = 'windows'
 if ($MacAssets) {
-  # every *-mac.yml (feed names per channel come only from desktop/mac-feeds.cjs; scripts/release-artifacts.mjs validates each). The new bundle id's feed (pleiad-mac.yml) is separate and the old id's feed (latest-mac.yml) then stays on the bridge version, whose zips are re-attached (scripts/mac-bridge-release.mjs)
+  # every *-mac.yml (feed names come only from desktop/mac-feeds.cjs via desktop/release-channel.cjs; scripts/release-artifacts.mjs validates each and rejects another kind's feeds).
+  # $macFeed is the old bundle id's feed of this kind (latest-mac.yml / alpha-mac.yml); the new bundle id's feed (pleiad-mac.yml / pleiad-alpha-mac.yml) is separate and the old id's feed then stays on the bridge version, whose zips are re-attached (scripts/mac-bridge-release.mjs)
   $macFiles = @(Get-ChildItem -LiteralPath $MacAssets -File | Where-Object { $_.Name -match '\.(dmg|zip|blockmap)$' -or $_.Name -like '*-mac.yml' })
-  if (!($macFiles | Where-Object Name -eq 'latest-mac.yml')) { throw 'macOS assets are missing latest-mac.yml.' }
+  if (!($macFiles | Where-Object Name -eq $macFeed)) { throw "macOS assets are missing $macFeed." }
   foreach ($file in $macFiles) {
     $destination = Join-Path release-assets $file.Name
     if (Test-Path -LiteralPath $destination) { throw "macOS asset collides with a Windows asset: $($file.Name)" }

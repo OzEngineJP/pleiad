@@ -317,10 +317,10 @@ function createMacBridge({
     enabled, config, workDir, legacyDir, markerFile, selfBundleId: own.bundleId, staged: null,
     guidanceUrl: () => releasesPage({ fs, feedFile: feedFile ?? '' }),
     /** 配布先の pleiad-mac.yml を見て、橋に入るなら offer を返す。取れない・無い・読めないは null（今までどおりの確認に進む） */
-    async check(prepared, { allowPrerelease = false } = {}) {
+    async check(prepared, { allowPrerelease = false, alpha = false } = {}) {
       if (!enabled || typeof prepared?.bridgeFeed !== 'function') return null;
       try {
-        const found = await prepared.bridgeFeed(allowPrerelease);
+        const found = await prepared.bridgeFeed(allowPrerelease, { alpha });
         if (!found) return null;
         const feed = parseBridgeFeed(found.text, { arch, baseUrl: found.baseUrl });
         return offerFor({ feed, selfBundleId: own.bundleId, config, currentVersion: version });

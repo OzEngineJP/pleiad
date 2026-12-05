@@ -181,11 +181,11 @@ export default async function (t) {
       await fs.rm(path.join(bad, OLD_FEED));
       await prepareArtifacts(bad, NEW, 100, null, 'all');
     }, /(Missing macOS old-id update feed|ENOENT|no such file)/);
-    await rejects('N より後の版は、ほかの channel も新しい feed が必須（alpha-mac.yml だけがあれば止まる）', async () => {
+    await rejects('N より後の版は、ほかの channel も新しい feed が必須（nightly2-mac.yml だけがあれば止まる）', async () => {
       const bad = await withWindows(merged);
-      await fs.copyFile(path.join(bad, OLD_FEED), path.join(bad, 'alpha-mac.yml'));
+      await fs.copyFile(path.join(bad, OLD_FEED), path.join(bad, 'nightly2-mac.yml'));
       await prepareArtifacts(bad, NEW, 100, null, 'all');
-    }, /Missing macOS new-id update feed: pleiad-alpha-mac\.yml/);
+    }, /Missing macOS new-id update feed: pleiad-nightly2-mac\.yml/);
     // N 自身（と N 以前の試験の再公開）は今までどおり latest-mac.yml だけ（新しい feed を求めない）
     const plainN = path.join(dir, 'merged-plain-n');
     await mergeMacReleases(plainN, MAC_BRIDGE_VERSION, [await build('x64', MAC_BRIDGE_VERSION), await build('arm64', MAC_BRIDGE_VERSION)]);
