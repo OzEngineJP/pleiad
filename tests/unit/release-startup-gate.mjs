@@ -24,6 +24,24 @@ export default async function(t) {
     assert.throws(() => verifyPublished({ gh: args => args.at(-1).endsWith('/latest') ? JSON.stringify({ tag_name: 'v0.28.1' }) : feedGh(args), repo: 'owner/repo', tag: 'v0.28.2' }), /Latest has not switched/);
     assert.throws(() => verifyPublished({ gh: args => args.at(-1) === 'Accept: application/octet-stream' ? 'version: 0.28.1\nfiles:\n  - url: installer.exe\n' : feedGh(args), repo: 'owner/repo', tag: 'v0.28.2' }), /inconsistent/);
     t.ok('Publication requires the real latest pointer and downloaded manifests to match', true);
+    // α（alpha-v<版>）: prerelease で、フィードは alpha.yml・alpha-mac.yml だけ。latest*.yml が載っていたら、β・安定版の利用者に届くので失敗
+    const alphaTag = 'alpha-v0.49.1-alpha.1';
+    const alphaRemote = { tag_name: alphaTag, draft: false, prerelease: true, assets: [{ id: 8, name: 'alpha.yml' }, { id: 9, name: 'alpha-mac.yml' }, { name: 'installer.exe' }, { name: 'app.zip' }] };
+    const alphaGh = args => args.at(-1) === 'Accept: application/octet-stream' ? `version: 0.49.1-alpha.1\nfiles:\n  - url: ${args.at(-3).endsWith('/9') ? 'app.zip' : 'installer.exe'}\n` : JSON.stringify(alphaRemote);
+    assert.deepEqual(verifyPublished({ gh: alphaGh, repo: 'owner/repo', tag: alphaTag }), { tag: alphaTag, published: true, manifests: ['alpha.yml', 'alpha-mac.yml'] });
+    alphaRemote.assets.push({ id: 10, name: 'latest.yml' });
+    assert.throws(() => verifyPublished({ gh: alphaGh, repo: 'owner/repo', tag: alphaTag }), /another channel/);
+    alphaRemote.assets.pop();
+    alphaRemote.prerelease = false;
+    assert.throws(() => verifyPublished({ gh: alphaGh, repo: 'owner/repo', tag: alphaTag }), /channel mismatch/);
+    alphaRemote.prerelease = true;
+    alphaRemote.assets = alphaRemote.assets.filter(a => a.name !== 'alpha-mac.yml');
+    assert.throws(() => verifyPublished({ gh: alphaGh, repo: 'owner/repo', tag: alphaTag }), /macOS update feed is missing/);
+    assert.throws(() => verifyPublished({ gh: alphaGh, repo: 'owner/repo', tag: 'v0.49.1-alpha.1' }), /Unsupported release tag/);
+    // β の Release に alpha.yml が載っていても失敗（α のフィードは α の Release にだけ）
+    const betaRemote = { tag_name: 'v0.49.0-beta.4', draft: false, prerelease: true, assets: [{ id: 11, name: 'latest.yml' }, { id: 12, name: 'alpha.yml' }, { name: 'installer.exe' }] };
+    assert.throws(() => verifyPublished({ gh: args => args.at(-1) === 'Accept: application/octet-stream' ? 'version: 0.49.0-beta.4\nfiles:\n  - url: installer.exe\n' : JSON.stringify(betaRemote), repo: 'owner/repo', tag: 'v0.49.0-beta.4' }), /another channel/);
+    t.ok('α の公開は prerelease で alpha*.yml だけを載せ、latest*.yml との混在・Latest 扱い・v のタグを止める', true);
     const bad = { id: 42, tag_name: 'v0.28.1', immutable: true, assets: [{ name: 'installer.exe' }] };
     const good = { id: 41, tag_name: 'v0.26.2', assets: [] };
     let releases = [bad, good];
