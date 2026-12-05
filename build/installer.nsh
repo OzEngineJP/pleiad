@@ -257,6 +257,9 @@
       Push $1
       Push $2
       Push $3
+      Push $4
+      Push $5
+      Push $6
       StrCpy $R5 ""
       System::Call 'ole32::CoCreateInstance(g "{00021401-0000-0000-C000-000000000046}", p 0, i 1, g "{000214F9-0000-0000-C000-000000000046}", *p .r1) i .r0'
       ${if} $0 == 0
@@ -267,14 +270,34 @@
             StrCpy $3 ""
             System::Call '$1->3(w .r3, i ${NSIS_MAX_STRLEN}, p 0, i 0) i .r0'
             ; LogicLib の ${andIf}・${orIf} には優先順位が無いので、旧い exe のどちらか（利用者ごと・全員用）と一致するかを別に求める
+            ; 32 ビットのインストーラーは、リンク先の "C:\Program Files\..." を "C:\Program Files (x86)\..." に読み替えて返すことがある。
+            ; 全員用の旧い exe は両方の綴りと比べる（$4 = 64 ビット側の綴りの先頭を 32 ビット側に替えたもの）
+            StrCpy $4 ""
+            ${if} $pleiadFwdExeMachine != ""
+              StrLen $5 "$PROGRAMFILES64"
+              StrCpy $6 $pleiadFwdExeMachine $5
+              ${if} $6 == $PROGRAMFILES64
+                StrCpy $6 $pleiadFwdExeMachine "" $5
+                StrCpy $4 "$PROGRAMFILES32$6"
+              ${endIf}
+            ${endIf}
             StrCpy $0 ""
             ${if} $3 != ""
               ${if} $3 == $pleiadFwdExeUser
                 StrCpy $0 "1"
               ${elseIf} $3 == $pleiadFwdExeMachine
                 StrCpy $0 "1"
+              ${elseIf} $3 == $4
+                StrCpy $0 "1"
               ${endIf}
             ${endIf}
+            !ifdef PLEIAD_TEST_PIN_DIR
+              ; 試験のビルドだけ、読めたリンク先と比べた結果を試験の作業場所に残す（実機の窓には出さない）
+              FileOpen $5 "${PLEIAD_TEST_PIN_DIR}\..\repin-debug.txt" a
+              FileSeek $5 0 END
+              FileWrite $5 "target=$3 user=$pleiadFwdExeUser machine=$pleiadFwdExeMachine alt=$4 match=$0$\r$\n"
+              FileClose $5
+            !endif
             ${if} $0 == "1"
               System::Call '$1->20(w "$appExe") i .r0'
               System::Call '$1->17(w "$appExe", i 0) i .r0'
@@ -289,6 +312,9 @@
         ${endIf}
         System::Call '$1->2()'
       ${endIf}
+      Pop $6
+      Pop $5
+      Pop $4
       Pop $3
       Pop $2
       Pop $1

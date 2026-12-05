@@ -143,6 +143,11 @@ function setupOld({ variant = 'old', mode = 'currentuser', dir } = {}) {
   return { snapshot, rc, oldDir, pins };
 }
 
+/** 試験のビルドの付け替えが残す、読めたリンク先と比べた結果（失敗の原因を見るため） */
+function pinDebug() {
+  try { return fs.readFileSync(path.join(TEST.home, 'repin-debug.txt'), 'utf8').replace(/\r?\n/g, ' ; '); } catch { return 'no debug file'; }
+}
+
 /** 引き継いだ後の共通の検査 */
 function checkMigrated(s, { root, newDir, oldDir, snapshot, rc, user = true, pins }) {
   check(s, '新しい版のインストーラーが成功（終了コード 0）', rc === 0, `rc=${rc}`);
@@ -159,7 +164,7 @@ function checkMigrated(s, { root, newDir, oldDir, snapshot, rc, user = true, pin
   check(s, 'デスクトップのショートカットが新しい exe を指す', exists(desk) && same(linkTarget(desk), path.join(newDir, NEW.exe)), exists(desk) ? linkTarget(desk) : 'missing');
   check(s, 'スタートメニューのショートカットが新しい exe を指す', exists(menu) && same(linkTarget(menu), path.join(newDir, NEW.exe)), exists(menu) ? linkTarget(menu) : 'missing');
   if (pins) {
-    check(s, 'タスクバーの固定（古い exe を指していたもの）が新しい exe を指す', same(linkTarget(pins.old), path.join(newDir, NEW.exe)), linkTarget(pins.old));
+    check(s, 'タスクバーの固定（古い exe を指していたもの）が新しい exe を指す', same(linkTarget(pins.old), path.join(newDir, NEW.exe)), `${linkTarget(pins.old)} | ${pinDebug()}`);
     check(s, '無関係の固定は変わらない', linkTarget(pins.decoy).toLowerCase().endsWith('whoami.exe'), linkTarget(pins.decoy));
   }
 }
