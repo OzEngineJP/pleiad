@@ -44,6 +44,12 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       const { PlusSettings } = await import('./settings/PlusSettings');
       return () => <PlusSettings {...plus} t={t} />;
     },
+  }, {
+    id: 'workspace', group: 'organization', requiresPlus: true, get label() { return t('settings.category.workspace'); },
+    loadBody: async () => {
+      const { PlusWorkspaceSettings } = await import('./settings/PlusSettings');
+      return () => <PlusWorkspaceSettings {...plus} t={t} />;
+    },
   });
   if (usage) entries.push({
     id: 'usage', group: 'application', get label() { return t('settings.nav.usage'); },

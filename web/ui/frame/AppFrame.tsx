@@ -5,9 +5,10 @@ import { SettingsNavigation } from './SettingsNavigation';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
 import { AccountMenu } from './AccountMenu';
 import { WorkspaceRail } from './WorkspaceRail';
-import { PlusBrowserPage, PlusPageContext } from './settings/plus-page';
+import { PlusBrowserPage, PlusPageContext, PlusWorkspacePage } from './settings/plus-page';
+import { SettingsSectionJumpContext } from './PlusSettingsEntry';
 import { ScopedSection, useScopeFolders } from './settings-scope';
-import { categoryOf, hasContract, rowHidden } from './settings-categories';
+import { categoryOf, hasContract, registeredCategory, rowHidden, settingsNavPath } from './settings-categories';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { TabList, TabPanel } from '../components/Tabs';
@@ -15,7 +16,7 @@ import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, 
 import { settingsGroups, settingsPages } from '../../frame-settings.mjs';
 import './settings-frame.css';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry, Translate } from './types';
-import type { WorkspaceSwitcher } from '../workspace-pages/workspaces';
+import type { WorkspaceItem, WorkspaceSwitcher, WorkspaceSwitcherState } from '../workspace-pages/workspaces';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
 export type FrameOutlets = Record<'rail' | 'header' | 'list' | 'body' | 'settingsNav' | 'settingsHeader' | 'settingsBody', HTMLElement>;
@@ -106,6 +107,7 @@ function Rail({ areas, route, plus, plusSections, settings, accountActions, tran
         { id: 'settings', 'aria-controls': 'settingsView', title: t('app.settings') })}
     </TabList>
     <AccountMenu plus={plus} translate={t} onNavigate={onNavigate} onExternal={onExternal}
+      accountEntry={settings.find(entry => entry.contract && entry.loadBody && registeredCategory(entry) === 'account')?.id}
       operatorEntry={settings.find(entry => entry.contract && entry.loadBody && entry.group === 'operator')?.id}
       signIn={accountActions?.signIn} signOut={accountActions?.signOut} />
     <div className="rail-tools" id="railTools">
@@ -154,7 +156,7 @@ const keep = <T extends HTMLElement>(nodes: Map<string, T>, id: string) => (node
 };
 
 function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, settingsScope, translate: t, onNavigate, onExternal, onListChange, narrow,
-  jump, onRead }: AppFrameProps & { jump?: SettingsJump; onRead: (id: string) => void }) {
+  jump, onRead, currentWorkspace }: AppFrameProps & { jump?: SettingsJump; onRead: (id: string) => void; currentWorkspace?: WorkspaceItem }) {
   const id = route.path[0] === 'computer' ? 'browser' : route.path[0];
   const available = id !== 'plus' || plus.available || !settings.some(entry => entry.id === id && entry.loadBody);
   const active = available && route.area === 'settings' ? id : '';
@@ -174,8 +176,10 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
     if (allowed && entry?.loadBody) return <LazySettingBody key={entryId} load={entry.loadBody} section={details} translate={t} />;
     const Body = allowed ? entry?.Body : undefined;
     if (Body) return <Body {...details} />;
-    // Pleiad Plus のページ。デスクトップ版は PlusSettings（loadBody）、ブラウザー版（Plus が配る画面）は枠が組み立てる同じ並びのページ
-    return entryId === 'plus' && !contract ? <PlusBrowserPage t={t} /> : undefined;
+    // Pleiad Plus・ワークスペースのページ。デスクトップ版は loadBody、ブラウザー版（契約が無いとき）は枠が組み立てる同じ並びのページ
+    if (entryId === 'plus' && !contract) return <PlusBrowserPage t={t} />;
+    if (entryId === 'workspace' && !contract) return <PlusWorkspacePage t={t} />;
+    return undefined;
   }
   // 固定の行（web/frame-settings.mjs）の項目は、同じ分類の項目を上から順に重ねて 1 枚のページにする。登録された項目はその項目だけ
   const category = settingsGroups.find(([, , rows]) => rows.some(([rowId]) => rowId === active));
@@ -186,8 +190,10 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
         body: bodyOf(rowId, rowId === active ? route.path.slice(1) : []) };
     }).filter(section => section.body);
   const solo = category ? undefined : active ? bodyOf(active, route.path.slice(1)) : undefined;
-  const page = useMemo(() => ({ plus, plusSections, onExternal, openSettings: (setting: string) => onNavigate({ area: 'settings', path: [setting] }) }),
-    [plus, plusSections, onExternal, onNavigate]);
+  const page = useMemo(() => ({
+    plus, plusSections, workspace: currentWorkspace, onExternal,
+    openSettings: (setting: string) => onNavigate({ area: 'settings', path: [setting] }),
+  }), [plus, plusSections, currentWorkspace, onExternal, onNavigate]);
   const stacked = sections.map(section => section.id).join(' ');
   // 帯のフォルダーの一覧は、範囲を持つ項目があるページでだけ読む
   const scopeSource = settingsScope ?? desktopSettings?.scope;
@@ -277,21 +283,34 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
       })}
     </div>}
     <section id="frameSettingBody" className="settings-lane" hidden={!solo}>
-      {solo}
+      <SettingsSectionJumpContext.Provider value={jump}>{solo}</SettingsSectionJumpContext.Provider>
     </section>
   </PlusPageContext.Provider>;
 }
 
 const noStorage = { subscribe: () => () => {}, getSnapshot: () => undefined };
+const noWorkspaceState: WorkspaceSwitcherState = { status: 'unavailable', items: [], failed: false };
+const noWorkspaceSubscribe = () => () => {};
+const getNoWorkspaceState = () => noWorkspaceState;
 
 export function AppFrame(props: AppFrameProps) {
   // 秘密情報の保存の状態が読めたら、設定の一覧の ⚠（暗号化できていないとき）を描き直す
   const secretStorage = props.desktopSettings?.apiKeys?.storage ?? noStorage;
   useSyncExternalStore(secretStorage.subscribe, secretStorage.getSnapshot);
+  const workspaceState = useSyncExternalStore(
+    props.workspaces?.subscribe ?? noWorkspaceSubscribe,
+    props.workspaces?.getState ?? getNoWorkspaceState,
+  );
+  const currentWorkspace = workspaceState.status === 'ready'
+    ? workspaceState.items.find(item => item.id === workspaceState.current) : undefined;
   const desktopEntries = useMemo(() => props.desktopSettings
     ? desktopSettingsEntries(props.desktopSettings, props.translate) : [],
   [props.desktopSettings, props.translate]);
   const settings = [...props.settings, ...desktopEntries.filter(entry => !props.settings.some(setting => setting.id === entry.id))];
+  const workspaceEntrySub = settings.find(entry => entry.id === 'plus-workspace' && entry.contract)?.sub;
+  const workspaceName = currentWorkspace
+    ? (currentWorkspace.name || (currentWorkspace.kind === 'personal' ? (workspaceState.displayName || workspaceState.email || '') : ''))
+    : workspaceEntrySub;
   const { route, translate: t, outlets, onNavigate, onListChange, narrow } = props;
   const areas = [
     { id: 'chats', label: t('channels:side.face.chats'), icon: <ChatIcon /> },
@@ -307,6 +326,7 @@ export function AppFrame(props: AppFrameProps) {
   const settingGroup = settingsGroups.find(([, , rows]) => rows.some(([id]) => id === settingId));
   const settingLabel = settingGroup ? t(settingGroup[1]) : setting?.label ?? t('app.settings');
   const open = route.area === 'settings' ? settingId : undefined;
+  const activeCategory = categoryOf(open, settings);
   const [jump, setJump] = useState<SettingsJump>();
   const [reading, setReading] = useState<{ open?: string; id: string }>();
   const current = reading && reading.open === open ? reading.id : undefined;
@@ -315,7 +335,8 @@ export function AppFrame(props: AppFrameProps) {
   function onJump(id: string) {
     const scroller = outlets.settingsBody.closest<HTMLElement>('.settings-content');
     if (!scroller || !settingsPages.some(([rowId]) => rowId === id)) {
-      onNavigate({ area: 'settings', path: [id] });
+      onNavigate({ area: 'settings', path: settingsNavPath(id) });
+      setJump(prev => ({ id, smooth: true, n: (prev?.n ?? 0) + 1 }));
       if (narrow) onListChange(false);
       return;
     }
@@ -340,7 +361,7 @@ export function AppFrame(props: AppFrameProps) {
   return <>
     {createPortal(<Rail {...props} areas={areas.filter(item => (!item.requiresPlus || props.plus.connected) && (item.id !== 'pages' || props.pagesReady))} />, outlets.rail)}
     {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
-    {createPortal(<SettingsNavigation {...props} settings={settings} current={current} onJump={onJump} />, outlets.settingsNav)}
+    {createPortal(<SettingsNavigation {...props} settings={settings} current={current} onJump={onJump} workspaceName={workspaceName || undefined} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}
     </section>, outlets.list)}
@@ -354,8 +375,9 @@ export function AppFrame(props: AppFrameProps) {
     {createPortal(<div className="settings-top">
       <Opener {...props} id="settingsOpener" />
       <h2>{settingLabel}</h2>
+      {activeCategory === 'workspace' && workspaceName && <span className="settings-top-workspace">{workspaceName}</span>}
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
-    {createPortal(<SettingsPanels {...props} settings={settings} jump={jump} onRead={onRead} />, outlets.settingsBody)}
+    {createPortal(<SettingsPanels {...props} settings={settings} jump={jump} onRead={onRead} currentWorkspace={currentWorkspace} />, outlets.settingsBody)}
   </>;
 }

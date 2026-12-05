@@ -40,12 +40,14 @@ export const settingsGroups = [
     ['remote', 'remoteTab', 'remotePanel', 'settings.nav.remote'],
     ['memory', 'memoryTab', 'memoryPanel', 'settings.nav.memory'],
   ]],
-  // Plus には入口を 1 つだけ置く。アカウント・使用状況と請求・組織・運営者の入口はこのページの中に並べる。
-  // Plus の設定の契約（web/plus-settings-contract.mjs）があるときは、この入口の代わりに Plus が返した項目を並べる
+  // Plus にはアカウントとワークスペースの入口を分けて置く（使用量・ストレージはアカウントから外し、ワークスペースに置く）。
+  // Plus の設定の契約（web/plus-settings-contract.mjs）があるときは、この固定の入口の代わりに Plus が返した項目を並べる
   ['account', 'settings.category.account', [
     ['plus', 'plusTab', 'plusPanel', 'settings.nav.plus'],
   ]],
-  ['workspace', 'settings.category.workspace', []],
+  ['workspace', 'settings.category.workspace', [
+    ['workspace', 'workspaceTab', 'workspacePanel', 'settings.category.workspace'],
+  ]],
   ['operator', 'app.frame.operatorGroup', []],
 ];
 
