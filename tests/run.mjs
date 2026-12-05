@@ -1363,6 +1363,8 @@ const SUITES = [
   // 会話の ToDo: 保存・操作・会話の削除で消える・形式 3 → 4 の移行
   './unit/session-todos.mjs',
   './unit/workspace-data.mjs',
+  // この PC のページ: サインインなしの個人のワークスペース・AI の読み書き・組織の会話での拒否・Plus との移動（途中の失敗・やり直し・読むだけ）
+  './unit/workspace-local-pages.mjs',
   // デスクトップ版のページ・データベース: ホストの中継で Plus を読み書きする（作成・編集・削除と元に戻す・DB の行・誤りの形・ログアウト）
   './unit/plus-workspace-pages.mjs',
   // ブラウザー版のページ・データベース: Plus のセッション + CSRF で読み書きする（組み立てはデスクトップの中継と共有）

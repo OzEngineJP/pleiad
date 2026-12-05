@@ -5798,7 +5798,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "26aa86fdea6d"
+      "input": "cf78ea21234f"
     },
     {
       "id": "workspace.edit",
@@ -5813,7 +5813,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "074a6bf9327d"
+      "input": "fdbca35f064c"
     },
     {
       "id": "workspace.get",
@@ -5828,7 +5828,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "bb8de29ae73c"
+      "input": "1da4ab9c17d8"
     },
     {
       "id": "workspace.listWorkspaces",
@@ -5846,6 +5846,21 @@
       "input": "7345983f3ad6"
     },
     {
+      "id": "workspace.movePages",
+      "risk": "guarded",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "06127a8583ba"
+    },
+    {
       "id": "workspace.queryDatabase",
       "risk": "read",
       "riskOf": false,
@@ -5858,7 +5873,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "c24d21a645fd"
+      "input": "15a1f5cbee8c"
     },
     {
       "id": "workspace.readPage",
@@ -5873,7 +5888,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "ba859396878f"
+      "input": "5b6dde913c83"
     },
     {
       "id": "workspace.search",
@@ -5888,7 +5903,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "4c216b41a535"
+      "input": "a0bc4f06ebe4"
     },
     {
       "id": "workspace.writePage",
@@ -5903,7 +5918,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "c01f0686e4b0"
+      "input": "942f1bd2fab4"
     },
     {
       "id": "worktrees.archive",

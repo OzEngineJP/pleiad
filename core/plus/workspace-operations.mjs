@@ -451,7 +451,8 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     saveDatabase: bound(saveDatabase), createRow: bound(createRow), updateRow: bound(updateRow), addComment: bound(addComment),
     addAttachment: bound(addAttachment), deleteAttachment: bound(deleteAttachment), restoreAttachment: bound(restoreAttachment),
     pageSharing: bound((input, { options }) => pageSharing(input, options)),
-    deletePage: bound(({ id, ifRevision }, { send }) => send('deletePage', { id, ifRevision })),
+    // requestId があれば、同じ要求の再送を Plus が 1 回の削除として扱う（ページの移動が、途中で止まった削除をやり直すのに使う）
+    deletePage: bound(({ id, ifRevision, requestId }, { send }) => send('deletePage', { id, ifRevision, ...(requestId && { requestId }) })),
     restorePage: bound(({ deletionId }, { send }) => send('restorePage', { deletionId })),
     resolveComment: bound((input, { send }) => send('resolveComment', input)),
     // 読む（書く操作と同じ組み立ての中で、コメントの本文の位置・自分の名前を直す／データベースの候補を絞る）
