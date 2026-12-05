@@ -160,7 +160,7 @@ export default async function (t) {
     t.ok('ready: 区切りの長さ（既定 標準 1.2 秒）と、話して止めるが入っているかをクライアントへ渡す', d.sent[0].turnHoldMs === 1200 && d.sent[0].bargeIn === true);
     const c = harness({ settings: { turnHold: 'long', bargeIn: false } });
     await c.hello();
-    t.ok('ready: 設定の区切り（長め 2.0 秒）・話して止める（オフ）がそのまま届く', c.sent[0].turnHoldMs === 2000 && c.sent[0].bargeIn === false);
+    t.ok('ready: 前の版の設定ファイルに残った区切り・割り込みの値は読み捨て、固定の動き（1.2 秒・入）になる', c.sent[0].turnHoldMs === 1200 && c.sent[0].bargeIn === true);
     d.frames(true, 8); d.frames(false, 8);
     await waitFor(() => types(d).includes('final') && d.sent.filter((m) => m.t === 'busy').length >= 2);
     const busy = d.sent.filter((m) => m.t === 'busy');
@@ -224,12 +224,12 @@ export default async function (t) {
 
   // ---- 限度（1 回・1 日・声が無いまま）
   {
-    const h = harness({ settings: { maxCallMinutes: 1 } });
+    const h = harness();
     await h.hello();
-    h.advance(61_000);
+    h.advance(30 * 60_000 + 1000);
     await waitFor(() => types(h).includes('limit'));
     t.ok('1 回の通話の長さの上限に達したら limit: call を送って終える', h.sent.find((m) => m.t === 'limit')?.reason === 'call' && h.closed >= 1 && !h.session.active);
-    const d = harness({ settings: { dailyLimitMinutes: 10 }, today: 9 * 60 });
+    const d = harness({ today: 119 * 60 });
     await d.hello();
     d.advance(61_000);
     await waitFor(() => types(d).includes('limit'));
