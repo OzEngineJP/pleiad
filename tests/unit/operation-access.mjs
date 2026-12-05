@@ -302,6 +302,7 @@ export default async function (t) {
     assert.deepEqual(all.profiles.map(p => [p.dir, p.allowed]), [['Default', false], ['Profile 1', true], ['Profile 2', true]], '人の設定の画面は外のものも allowed: false で読める');
     assert.deepEqual(dirs(await choice.list({ by: 'human' })), ['Profile 1', 'Profile 2']);
     for (const by of ['agent', 'human']) await assert.rejects(choice.use({ sessionId: 'a', profile: '個人', by }), e => e.code === 'NOT_ALLOWED');
+    await assert.rejects(choice.use({ sessionId: 'a', profile: 'Missing', by: 'agent' }), e => e.code === 'NOT_ALLOWED', '絞っていれば、PC に無い名前も外の名前と同じ答え（外のプロフィールの有無を試せない）');
     assert.equal(meta.get('a').chromeProfile, undefined, '断ったら書かない');
     assert.equal((await choice.use({ sessionId: 'a', profile: '副', by: 'agent' })).changed, true);
     await choice.startNew('new-1');

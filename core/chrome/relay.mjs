@@ -135,6 +135,13 @@ class RelayError extends Error {
   constructor(message, code = -32000) { super(message); this.code = code; }
 }
 const denied = what => new RelayError(`${what} denied`);
+/**
+ * 使ってよいプロフィール（設定の chromeProfiles）の範囲の外の窓のタブ（範囲を絞る前から開いていた窓）へのコマンドを断る文。
+ * 窓は閉じない（人が開いているページかもしれない。閉じるのは人と、使われない窓の片付け）。エージェントには新しいタブを勧める
+ */
+export const OUTSIDE_PROFILE_MESSAGE = 'this tab is in a Chrome profile outside the range the user allowed in Settings, so it cannot be used. '
+  + 'Open a new tab instead (it opens in an allowed profile).';
+const OUTSIDE_PROFILE_REASON = 'chrome profile out of range';
 /** エージェントからは受けないダウンロードの命令。断るときは、理由と次の手の文を返す */
 const DOWNLOAD_COMMANDS = new Set(['Browser.setDownloadBehavior', 'Page.setDownloadBehavior', 'Browser.cancelDownload']);
 
@@ -153,6 +160,8 @@ function committedOrigin(frame) {
  * @param deps.locate      Chrome の User Data（core/chrome/locate.mjs の chromeHomes の 1 つ。{ userDataDir, custom? }）
  * @param [deps.profileFor]  会話の窓を開くプロフィール（core/chrome/windows.mjs の profileFor。既定の scope に渡す）
  * @param [deps.profileUsed] 選んでいない会話の最初の窓を開いたプロフィール（同じく profileUsed）
+ * @param [deps.profileAllowed] ('chrome:<フォルダー名>' | null) → 使ってよいプロフィールか（設定の chromeProfiles。null は分からない窓で、範囲を絞っていれば外）。
+ *                        外の窓のタブはエージェントに見せず、コマンドを断る。既定の scope にも渡す（範囲の外の窓を開かない）。既定は全部よい
  * @param [deps.scope]     窓の作り方（openTab・adoptPopup・windowClosed・rebind・reset・forget）。既定は core/chrome/windows.mjs の専用の窓
  * @param [deps.authorize] サイトの利用の確認（core/browser-confirm.mjs の createBrowserSiteApprovals）。({ sessionId, url, profile }, signal) → { allow, message? }。
  *                        profile はタブのプロフィール（'chrome:<フォルダー名>'。scope.profileOf。分からなければ null）
@@ -165,7 +174,7 @@ function committedOrigin(frame) {
  * @param [deps.downloadDeniedText] (sessionId) => エージェントのダウンロードの命令（Browser.setDownloadBehavior・Page.setDownloadBehavior・Browser.cancelDownload）を断るときに返す文（理由と次の手。会話の言語）。無ければ英語の固定
  * @param [deps.hooks] ブラウザーの一本化の口の差し替え（試験用。{ pagePolicy, tabHolder, tabInfo, pageBridge, downloads } の作り方。各モジュールの create* と同じ引数）。無いものは各モジュールの既定
  */
-export function createChromeRelay({ connection, os, locate, log = () => {}, profileFor, profileUsed, scope = createChromeWindows({ os, locate, log, profileFor, profileUsed }), authorize = async () => ({ allow: false }), deniedMessage = () => 'navigation denied',
+export function createChromeRelay({ connection, os, locate, log = () => {}, profileFor, profileUsed, profileAllowed = () => true, scope = createChromeWindows({ os, locate, log, profileFor, profileUsed, profileAllowed }),authorize = async () => ({ allow: false }), deniedMessage = () => 'navigation denied',
   connectWaitMs = CONNECT_WAIT_MS, tabDestroyedWaitMs = TAB_DESTROYED_WAIT_MS, commandTimeoutMs = COMMAND_TIMEOUT_MS, handoff = null, connectWaitText = null, downloadDeniedText = null, turnLive = null, turnSignal = () => undefined, carryExtra = null, now = Date.now, hooks = {} } = {}) {
   const entries = new Map();   // 会話の id -> entry
   const byKey = new Map();
@@ -464,6 +473,32 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       focusChain: null };     // focus emulation の付け外しを 1 つずつ流す順番待ち（focusSync）
   }
   const tabsOf = (state, entry) => [...state.tabs.values()].filter(tab => tab.entry === entry);
+  /** タブの窓のプロフィール（'chrome:<dir>'）。窓の記録で分からなければ、開いた元のタブ（popup）のもの。分からなければ null */
+  function profileKeyOfTab(tab) {
+    for (let at = tab, depth = 0; at && depth < 8; at = at.opener, depth += 1) {
+      const key = scope.profileOf?.(at.entry.id, { windowId: at.windowId, context: at.info?.browserContextId ?? null }) ?? null;
+      if (key) return key;
+    }
+    return null;
+  }
+  /** 使ってよいプロフィールの範囲の外の窓のタブ（範囲を絞る前から開いていた窓。プロフィールの分からない窓も、絞っていれば外） */
+  const outside = tab => { try { return profileAllowed(profileKeyOfTab(tab)) !== true; } catch { return true; } };
+  /** エージェントに見せるタブ（範囲の外の窓のタブを除く） */
+  const agentTabsOf = (state, entry) => tabsOf(state, entry).filter(tab => !outside(tab));
+  const outsideError = () => new RelayError(OUTSIDE_PROFILE_MESSAGE);
+  /**
+   * 会話に、新しく範囲の外になったタブがあれば、agent-browser の縛りの記録を消させ（縛ったタブが見えなくなると tab_gone が続く）、
+   * エージェントの接続を切る。つなぎ直した接続には範囲の中のタブだけが見える。同じタブでは 1 回だけ（設定の保存のたびに切らない）
+   */
+  function noteOutside(state, entry) {
+    const fresh = tabsOf(state, entry).filter(tab => !tab.outsideNoted && outside(tab));
+    if (!fresh.length) return;
+    for (const tab of fresh) tab.outsideNoted = true;
+    for (const fn of [...lostListeners]) {
+      try { fn(entry.id); } catch (error) { log(`chrome-relay: listener failed: ${error?.message ?? error}`); }
+    }
+    closeClients(entry, 1008, OUTSIDE_PROFILE_REASON);
+  }
   const clientsOf = entry => [...entry.clients];
   function addWindow(state, entry, windowId) {
     if (windowId == null || state.windows.has(windowId)) return;
@@ -487,8 +522,11 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     for (const other of entries.values()) if (other !== entry && (other.ai.includes(tab.targetId) || other.human.has(tab.targetId))) forgetTab(other, tab.targetId);
     // 持ち越した AI のタブがつなぎ直しで戻った・閉じた後の繰り上げ先が戻った
     if (up === state) refreshCurrent(entry);
-    // 一時停止中（人が開いたタブなど）は、エージェントの接続に知らせず、エージェントのセッションも付けない
-    if (!entry.paused) for (const client of clientsOf(entry)) {
+    // 一時停止中（人が開いたタブなど）は、エージェントの接続に知らせず、エージェントのセッションも付けない。
+    // 使ってよいプロフィールの外の窓のタブ（持ち越した窓など）も知らせない
+    const hidden = outside(tab);
+    if (hidden) noteOutside(state, entry);
+    if (!entry.paused && !hidden) for (const client of clientsOf(entry)) {
       if (client.discovering) send(client, { method: 'Target.targetCreated', params: { targetInfo: { ...tab.info } } });
       if (client.autoAttach) attachFor(state, client, tab).catch(() => {});
     }
@@ -530,7 +568,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     queueMicrotask(settleDestroyWaiters);
     tab.controller.abort();
     tab.fe = null;   // セッションはタブと一緒に消える
-    for (const client of clientsOf(tab.entry)) if (client.discovering) send(client, { method: 'Target.targetDestroyed', params: { targetId: tab.targetId } });
+    if (!outside(tab)) for (const client of clientsOf(tab.entry)) if (client.discovering) send(client, { method: 'Target.targetDestroyed', params: { targetId: tab.targetId } });
     if (tab.windowId != null && ![...state.tabs.values()].some(other => other.windowId === tab.windowId)) {
       state.windows.delete(tab.windowId);
       tab.entry.windows.delete(tab.windowId);
@@ -692,7 +730,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
         if (titled) notifyView(tab.entry.id, 'title');
         callHook('tabInfo', () => tabInfo.changed(tabHandle(state, tab)));
         callHook('pageBridge', () => pageBridge.changed(tabHandle(state, tab)));
-        for (const client of clientsOf(tab.entry)) if (client.discovering) send(client, { method, params });
+        if (!outside(tab)) for (const client of clientsOf(tab.entry)) if (client.discovering) send(client, { method, params });
         return;
       }
       case 'Target.targetDestroyed': { const tab = state.tabs.get(params.targetId); if (tab) dropTab(state, tab); return; }
@@ -895,7 +933,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     }
     return result.sessionId;
   }
-  const attachFor = (state, client, tab) => attach(state, tab, client);
+  const attachFor = (state, client, tab) => (outside(tab) ? Promise.reject(outsideError()) : attach(state, tab, client));
 
   // ---- focus emulation ---------------------------------------------------------------
   /**
@@ -1236,6 +1274,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   function mine(state, client, targetId) {
     const tab = state.tabs.get(targetId);
     if (!tab || tab.entry !== client.entry) throw denied('target');
+    if (outside(tab)) throw outsideError();
     return tab;
   }
 
@@ -1243,11 +1282,14 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     const rec = state.sessions.get(sessionId);
     if (!rec || rec.client !== client) throw denied('session');
     const tab = rec.tab;
-    // 待ち（確認・準備）の後に送る前に、もう一度一時停止と接続を見る。待っている間に人が引き継いだのに、後ろに並んだコマンドが届かないように
+    // 待ち（確認・準備）の後に送る前に、もう一度一時停止と接続を見る。待っている間に人が引き継いだのに、後ろに並んだコマンドが届かないように。
+    // 使ってよいプロフィールの範囲の外の窓のタブも断る（範囲を絞った後に残ったセッション）
     const live = () => {
       if (client.entry.paused) throw new RelayError(PAUSED_MESSAGE);
       if (client.closed || state.cdp.closed) throw new RelayError('the agent connection is closed');
+      if (outside(tab)) throw outsideError();
     };
+    if (outside(tab)) throw outsideError();
     if (method.startsWith('Target.') && method !== 'Target.setAutoAttach') throw denied('browser command');
     if (DOWNLOAD_COMMANDS.has(method)) throw downloadDenied(client);
     if (SESSION_DENIED.has(method) || SESSION_DENIED_DOMAINS.some(prefix => method.startsWith(prefix))) throw denied('browser command');
@@ -1349,15 +1391,15 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       case 'Target.getBrowserContexts': return { browserContextIds: [] };
       case 'Target.setDiscoverTargets':
         client.discovering = params.discover === true;
-        if (client.discovering) for (const tab of tabsOf(state, entry)) send(client, { method: 'Target.targetCreated', params: { targetInfo: { ...tab.info } } });
+        if (client.discovering) for (const tab of agentTabsOf(state, entry)) send(client, { method: 'Target.targetCreated', params: { targetInfo: { ...tab.info } } });
         return {};
       case 'Target.setAutoAttach':
         // ブラウザー全体の自動 attach は上りへ送らない（利用者の全タブに attach するため）。範囲のタブにだけ attach して真似る
         client.autoAttach = params.autoAttach === true;
-        if (client.autoAttach) queueMicrotask(() => { for (const tab of tabsOf(state, entry)) if (![...client.sessions].some(sid => state.sessions.get(sid)?.tab === tab && state.sessions.get(sid)?.parent == null)) attachFor(state, client, tab).catch(() => {}); });
+        if (client.autoAttach) queueMicrotask(() => { for (const tab of agentTabsOf(state, entry)) if (![...client.sessions].some(sid => state.sessions.get(sid)?.tab === tab && state.sessions.get(sid)?.parent == null)) attachFor(state, client, tab).catch(() => {}); });
         return {};
       case 'Target.getTargets': {
-        const targetInfos = tabsOf(state, entry).map(tab => ({ ...tab.info }));
+        const targetInfos = agentTabsOf(state, entry).map(tab => ({ ...tab.info }));
         // つないで最初にタブを探して 1 枚も無かった。次に作る空のタブは agent-browser の置き場（createTab の spare）
         if (!client.created) client.placeholder = !targetInfos.length;
         return { targetInfos };
@@ -1395,6 +1437,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       case 'Browser.getWindowBounds':
       case 'Browser.setContentsSize':
         if (!entry.windows.has(params.windowId)) throw denied('window');
+        if (tabsOf(state, entry).some(tab => tab.windowId === params.windowId && outside(tab))) throw outsideError();
         // 人の操作のタブのある窓の大きさは変えさせない（人の見ているページの大きさが変わる）
         if (method === 'Browser.setContentsSize' && tabsOf(state, entry).some(tab => tab.windowId === params.windowId && tabHolder.holder?.(entry.id, tab.targetId)?.holder === 'human')) throw new RelayError(HUMAN_MESSAGE);
         return state.cdp.send(method, params);
@@ -1413,7 +1456,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     // タブを探さずに作ったタブ（エージェントが自分で並べたタブ）は閉じない
     const spare = client.spare;
     client.spare = null;
-    const first = client.placeholder === true && !client.created && url === 'about:blank' && !tabsOf(state, entry).length;
+    const first = client.placeholder === true && !client.created && url === 'about:blank' && !agentTabsOf(state, entry).length;
     client.created = true;
     // ファイルのページは、空のタブで開いてタブのセッションで Cookie を入れてから移す（既定の context でないプロフィールの窓）
     const cookieFirst = wantsCookie(url);
@@ -1829,6 +1872,25 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       if (next === blocked) return;
       blocked = next;
       if (blocked) for (const entry of entries.values()) closeClients(entry, 1008, BLOCKED_REASON);
+    },
+    /**
+     * 使ってよいプロフィール（profileAllowed）の設定が変わった（サーバーが保存のたびに呼ぶ）。範囲の外になった窓のタブを持つ会話は、
+     * エージェントの接続を切る（noteOutside）。窓は閉じない（人が使っているページかもしれない。範囲を広げ直せば戻る）。
+     * 範囲の中へ戻ったタブは、つながっている接続に知らせ直す
+     */
+    profilesChanged() {
+      if (!up) return;
+      for (const entry of entries.values()) {
+        for (const tab of tabsOf(up, entry)) {
+          if (!tab.outsideNoted || outside(tab)) continue;
+          tab.outsideNoted = false;
+          if (!entry.paused) for (const client of clientsOf(entry)) {
+            if (client.discovering) send(client, { method: 'Target.targetCreated', params: { targetInfo: { ...tab.info } } });
+            if (client.autoAttach) attachFor(up, client, tab).catch(() => {});
+          }
+        }
+        noteOutside(up, entry);
+      }
     },
     /**
      * 映像（core/chrome/screencast.mjs）の口。会話の窓のタブの一覧・今のタブ・操作中の印・変化の知らせと、中継自身のセッションの付け外し。

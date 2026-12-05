@@ -421,6 +421,7 @@ const chromeLoginGroups = createChromeLoginGroups({ changed: () => chromeRelay?.
 const chromeRelay = chromeConnection
   ? createChromeRelay({ connection: chromeConnection, os: chromeOs, locate: chromeLocate, authorize: (request, signal) => browserSiteApprovals(request, signal), deniedMessage: () => t('permission.browserSiteDenied'), log: line => console.log(`  ${line}`),
     profileFor: id => chromeProfiles?.profileFor(id) ?? null, profileUsed: (id, profile) => chromeProfiles?.used(id, profile),
+    profileAllowed: key => chromeProfiles?.allows(key) ?? true,
     carryExtra: {
       snapshot: () => ({ profiles: chromeProfiles?.pending() ?? [], logins: chromeLoginGroups.snapshot() }),
       restore: extra => { chromeProfiles?.restorePending(extra.profiles); chromeLoginGroups.restore(extra.logins); },
@@ -4112,13 +4113,14 @@ async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCO
 
 /**
  * 操作の権限（web/operation-access.mjs）を中継とプロフィールの選択へ伝える。確認するなら移動の確認を付け、使用しないならエージェントの接続を全部切って新しい接続も断る。
- * 使ってよいプロフィールの外は選ばせない
+ * 使ってよいプロフィールの外は選ばせず、外の窓（絞る前から開いていた窓）のタブはエージェントに見せず操作を断る（窓は閉じない）
  */
 function applyOperationAccess(prefs) {
   const access = browserAccessOf(prefs);
   chromeRelay?.setConfirm(access !== 'always');
   chromeRelay?.setBlocked(access === 'off');
   chromeProfiles?.setAllowed(prefs);
+  chromeRelay?.profilesChanged();
 }
 /** ブラウザーの操作が「使用しない」か（会話にブラウザーを渡さない・pleiad_browser を断る） */
 async function browserOff() { return browserAccessOf(await store.getPrefs()) === 'off'; }

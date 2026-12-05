@@ -8,6 +8,7 @@
 // i18n-dynamic: chat.opApproval.
 import { el } from "./dom.mjs";
 import { has, t } from "./i18n.mjs";
+import { browserLabel } from "./chrome-profile-model.mjs";
 
 const hasText = (v) => typeof v === "string" && v.trim();
 const WORDS_RX = /^[a-z][a-zA-Z]*$/;
@@ -57,23 +58,34 @@ function readJson(text) {
 }
 
 const SITES_SHOWN = 3;
-/** 一覧の 1 件の言い方（サイトは「https://… （常に）」、アプリは名前）。読めなければ null */
-function itemText(kind, item) {
+/**
+ * 一覧の 1 件の言い方（サイトは「https://… （常に）」、アプリは名前）。読めなければ null。
+ * プロフィールはフォルダー名（Default・Profile 1）で言う。画面の表示名はホストの Chrome にしか無い。
+ * 前後の一覧に Chrome 以外のものがあれば（withBrowser）、「Edge · Default」とブラウザーを添える（同じフォルダー名が別のブラウザーにもある）
+ */
+function itemText(kind, item, withBrowser = false) {
   if (!item || typeof item !== "object") return typeof item === "string" ? item : null;
   if (kind === "sites") return hasText(item.origin) ? `${item.origin}${item.mode === "always" ? `（${t("settings.browser.confirm.always")}）` : item.mode === "ask" ? `（${t("settings.browser.confirm.ask")}）` : ""}` : null;
-  // プロフィールはフォルダー名（Default・Profile 1）で言う。画面の表示名はホストの Chrome にしか無い
-  if (kind === "profiles") return hasText(item.dir) ? String(item.dir) : null;
+  if (kind === "profiles") return !hasText(item.dir) ? null : withBrowser && hasText(item.browser) ? `${browserLabel(item.browser)} · ${item.dir}` : String(item.dir);
   const name = item.name ?? item.label ?? item.id;
   return hasText(name) ? String(name) : null;
 }
 
 /** 一覧を読む。配列で全部の件が読めれば文字の配列、そうでなければ null（生の値で出す） */
-function listOf(kind, text) {
+function listOf(kind, text, withBrowser = false) {
   if (text === null) return [];
   const json = readJson(text);
   if (!json.ok || !Array.isArray(json.value)) return null;
-  const items = json.value.map((item) => itemText(kind, item));
+  const items = json.value.map((item) => itemText(kind, item, withBrowser));
   return items.every((x) => x !== null) ? items : null;
+}
+
+/** プロフィールの前後の一覧に Chrome 以外のブラウザーのものがあるか（あれば各件にブラウザーを添える） */
+function otherBrowser(...texts) {
+  return texts.some((text) => {
+    const json = text === null ? null : readJson(text);
+    return json?.ok && Array.isArray(json.value) && json.value.some((item) => item && typeof item === "object" && item.browser !== "chrome");
+  });
 }
 
 /** 一覧の言い方: 3 件まで並べ、残りは「ほか N 件」 */
@@ -87,7 +99,7 @@ const ACCESS_WORDS = ["always", "ask", "off"];
  * 1 つの値の言い方。flag は「オン」「オフ」、access は「常に許可」「確認する」「使用しない」、profiles は並べたフォルダー名（null は「すべて」）。
  * 無かった値は null のまま（呼び出し側が「未設定」にする）。読めなければ生の文字
  */
-function valueText(kind, text) {
+function valueText(kind, text, withBrowser = false) {
   if (text === null) return null;
   const json = readJson(text);
   if (kind === "flag" && json.ok && typeof json.value === "boolean") return json.value ? t("chat.settingApproval.on") : t("chat.settingApproval.off");
@@ -95,7 +107,7 @@ function valueText(kind, text) {
   if (kind === "access" && json.ok && ACCESS_WORDS.includes(json.value)) return t(`settings.accessLevel.${json.value}`);
   if (kind === "profiles" && json.ok && json.value === null) return t("settings.browser.profiles.all");
   if (kind === "profiles") {
-    const items = listOf(kind, text);
+    const items = listOf(kind, text, withBrowser);
     if (items) return listText(items);
   }
   return text;
@@ -110,7 +122,8 @@ export function approvalChange(settingChange) {
       const before = typeof r.before === "string" ? r.before : null;
       const after = typeof r.after === "string" ? r.after : null;
       const label = labelOf(String(r.path));
-      const mark = ["sites", "apps", "profiles"].includes(label.kind) ? { was: listOf(label.kind, before), now: listOf(label.kind, after) } : null;
+      const withBrowser = label.kind === "profiles" && otherBrowser(before, after);
+      const mark = ["sites", "apps", "profiles"].includes(label.kind) ? { was: listOf(label.kind, before, withBrowser), now: listOf(label.kind, after, withBrowser) } : null;
       // 一覧は、前後で増えた件・減った件で言う（件数が多くても、変わった所が見える）。読めない一覧は生の値
       const list = mark?.was && mark?.now ? {
         added: mark.now.filter((x) => !mark.was.includes(x)),
@@ -118,7 +131,7 @@ export function approvalChange(settingChange) {
       } : null;
       return {
         path: String(r.path), ...label, list,
-        before: valueText(label.kind, before), after: valueText(label.kind, after),
+        before: valueText(label.kind, before, withBrowser), after: valueText(label.kind, after, withBrowser),
         raw: { before, after },
       };
     });

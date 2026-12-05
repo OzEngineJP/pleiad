@@ -7,7 +7,8 @@
 //   - プロフィール（第 10 段）: 会話のプロフィール（profileFor。選んだもの・新しい会話の既定）があれば、そのプロフィールの窓を開く。
 //     そのプロフィールの窓がまだ無ければ chrome.exe --profile-directory で開き、あれば createTarget にその窓の browserContextId を渡して、
 //     開いたタブの browserContextId が同じかを確かめる（違えば閉じて chrome.exe で開き直す。どちらもできなければ失敗。違うプロフィールで開かない）。
-//     選んでいないときは今まで通りで、最初の窓を開いたプロフィールを profileUsed で会話に覚える。切り替えても前の窓は閉じない
+//     選んでいないときは今まで通りで、最初の窓を開いたプロフィールを profileUsed で会話に覚える。切り替えても前の窓は閉じない。
+//     使ってよいプロフィール（設定）を絞っているときは、範囲の中と分かるプロフィールでしか開かない（profileAllowed。外なら NO_ALLOWED_PROFILE で断る）
 //   - 2 枚目からのタブ: 新しい窓（createTarget に画面の外の位置を渡す。題の nonce で窓を見つけて隠す）。同じ窓へ足すと、裏のタブは hidden になり
 //     描画が止まる（agent-browser の tab tN が送る bringToFront は中継が握りつぶすので、前へ出せない）ので、タブごとに窓を持つ
 //   - window.open の popup の別窓: 中継が範囲に足したあと adoptPopup。外形（CDP の Browser.getWindowBounds）で窓を見つけて隠す。
@@ -46,6 +47,13 @@ export const PROFILE_LAUNCH_FAILED = 'could not open a window in the selected Ch
   + 'Try the same command again in a minute. If it fails again, ask the user to check that Chrome starts with that profile, '
   + 'or switch the conversation to another profile with list_browser_profiles and use_browser_profile.';
 
+/**
+ * 使ってよいプロフィール（設定）を絞っていて、開ける Chrome のプロフィールがその範囲に無い（Edge だけ・最後に使ったものが外）。
+ * 範囲の外の窓は開かないので、エージェントが次に取れる手を書く
+ */
+export const NO_ALLOWED_PROFILE = 'no window was opened: the browser profiles the user allowed in Settings do not include a Chrome profile Pleiad can open for this conversation. '
+  + 'Switch to an allowed Chrome profile with list_browser_profiles and use_browser_profile, or ask the user to allow one in Settings.';
+
 /** 題に nonce を持つ小さなページ。窓の題が nonce になるので、層が HWND を見つけられる */
 export const nonceUrl = nonce => `data:text/html,<title>PLY-${nonce}</title>`;
 
@@ -67,8 +75,10 @@ async function waitFor(check, totalMs, pollMs) {
  * @param deps.locate  Chrome の User Data（{ userDataDir, custom? }。core/chrome/locate.mjs の chromeHomes）
  * @param [deps.profileFor]   会話の id → 窓を開くプロフィール（{ browser: 'chrome', dir } | null。null は今まで通り profile.last_used）
  * @param [deps.profileUsed]  (会話の id, { browser, dir }) 選んでいない会話の最初の窓を開いたプロフィール（会話に覚えさせる）
+ * @param [deps.profileAllowed] ('chrome:<フォルダー名>' | null) → 使ってよいプロフィールか（設定の chromeProfiles。null に false を返すのは範囲を絞っているとき）。
+ *                             絞っているときは、範囲の中と分かるプロフィールでしか窓を開かない（プロフィールの分からない createTarget の窓に落とさない）
  */
-export function createChromeWindows({ os, locate, log = () => {}, random = () => crypto.randomBytes(8).toString('hex'), timing = {}, profileFor = () => null, profileUsed = () => {} }) {
+export function createChromeWindows({ os, locate, log = () => {}, random = () => crypto.randomBytes(8).toString('hex'), timing = {}, profileFor = () => null, profileUsed = () => {}, profileAllowed = () => true }) {
   const time = { ...DEFAULT_TIMING, ...timing };
   // 確かめ専用の User Data（PLEIAD_CHROME_USER_DATA）。人がプロフィールを開こうとしたときに開く見える窓にも同じ値を渡し、
   // 利用者の既定の Chrome に窓を開かない
@@ -231,8 +241,27 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
     try { want = profileFor(entryId); } catch { want = null; }
     return want?.browser === 'chrome' && typeof want.dir === 'string' && PROFILE_DIR.test(want.dir) ? want.dir : null;
   }
+  const allows = key => { try { return profileAllowed(key) === true; } catch { return false; } };
+
+  /**
+   * 窓を開くプロフィール。会話のもの（wantedProfile）が無いとき、使ってよいプロフィールを絞っていれば、Chrome の最後に使ったものが範囲の中ならそれ、
+   * 外なら開かない（NO_ALLOWED_PROFILE。Edge だけの範囲もここ）。絞っていなければ null（今まで通り最後に使ったもの・createTarget の窓）
+   * @returns {Promise<{ want: string | null, chosen: boolean }>}
+   */
+  async function profileToOpen(entryId) {
+    const chosen = wantedProfile(entryId);
+    if (chosen) {
+      if (!allows(`chrome:${chosen}`)) throw new Error(NO_ALLOWED_PROFILE);
+      return { want: chosen, chosen: true };
+    }
+    if (allows(null)) return { want: null, chosen: false };
+    const last = await readLastUsedProfile(locate?.userDataDir);
+    if (!allows(`chrome:${last}`)) throw new Error(NO_ALLOWED_PROFILE);
+    return { want: last, chosen: false };
+  }
 
   async function openWindow(cdp, entryId, entry, url) {
+    const { want, chosen } = await profileToOpen(entryId);   // 範囲の外なら、OS にも Chrome にも何もせずに断る
     await osReady();
     const layer = os.generation?.() ?? 0;
     let nonce = random();
@@ -240,7 +269,6 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
     const before = await os.foreground();
     const since = features.conceal && features.bounds ? await os.snapshotWindows() : null;
     baseline = since;
-    const want = wantedProfile(entryId);
     const records = [...entry.windows.values()];
     const first = want ? !records.some(record => record.profile === want) : entry.windows.size === 0;
     const spot = features.conceal ? await os.hiddenSpot() : null;
@@ -307,7 +335,7 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
       const token = ref ? await os.exportAgent(ref) : null;
       entry.windows.set(windowId, { ref, nonce, role: first ? 'main' : 'extra', token, ...(!features.conceal ? { unconcealed: true } : {}), profile, context });
       changed();
-      if (!want && launched) {
+      if (!chosen && launched) {
         const id = [...entries].find(([, value]) => value === entry)?.[0] ?? entryId;   // 開く間に新しい会話の id が決まっていれば、その id
         try { profileUsed(id, { browser: 'chrome', dir: profile }); } catch { /* 覚えられなくても窓は使える */ }
       }

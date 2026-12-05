@@ -5,7 +5,7 @@
 //   - 切り替えは一覧にあるプロフィールだけ（知らないフォルダー名を --profile-directory に渡さない）。切り替えても開いている窓は閉じず、次に開く窓から効く
 //   - エージェントが操作中（人の画面・端末から）・人への依頼の待ち・人が引き継いでいる間は断る（code: BUSY、reason: operating | waiting | human）
 //   - エージェントが切り替えたら会話に 1 行残す（present kind: 'chromeProfile'）
-//   - 使ってよいプロフィール（設定の chromeProfiles。null は全部）の外は、一覧に出さず、選べず（code: NOT_ALLOWED）、窓も開かない。
+//   - 使ってよいプロフィール（設定の chromeProfiles。null は全部）の外は、一覧に出さず、選べず（code: NOT_ALLOWED）、窓も開かない。開いている窓は中継が断る（allows）。
 //     会話の選択が外なら、一覧の中の最初のもので開く（docs/specs/host.md「コンピューターとブラウザーの操作」）
 import { validProfileRef, profileKey, parseProfileKey } from '../../web/chrome-profile-model.mjs';
 import { allowedProfileKeys, profileAllowed } from '../../web/operation-access.mjs';
@@ -42,11 +42,15 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
     return { profiles: installed, prefs };
   }
   const allowedRef = ref => profileAllowed(allowed, ref);
-  /** 一覧の外の選択の代わり: PC にある使ってよいプロフィールの最初のもの（一覧をまだ読めていなければ、設定の並びの最初） */
+  /**
+   * 一覧の外の選択の代わり: PC にある使ってよいプロフィールの最初のもの（一覧をまだ読めていなければ、設定の並びの最初）。
+   * 窓を開けるのは Chrome だけなので、Chrome のものを先に選ぶ（Edge を選ぶと、範囲に Chrome があっても窓を開けない）
+   */
   function fallback() {
-    const found = installed.find(allowedRef);
+    const found = installed.find(p => p?.browser === 'chrome' && allowedRef(p)) ?? installed.find(allowedRef);
     if (found) return { browser: found.browser, dir: found.dir };
-    return allowed ? parseProfileKey([...allowed][0]) : null;
+    const keys = allowed ? [...allowed] : [];
+    return keys.length ? parseProfileKey(keys.find(key => key.startsWith('chrome:')) ?? keys[0]) : null;
   }
   /** 会話の窓を開くプロフィール（profileFor）。選んだものが範囲の外・選んでいないときは、範囲を絞っていれば fallback */
   function effective(sessionId) {
@@ -114,8 +118,13 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
     async use({ sessionId, browser = null, profile, by = 'human', agent = null }) {
       const busy = busyOf(sessionId, by);
       if (busy) throw new ProfileChoiceError('BUSY', { reason: busy });
-      const target = pick((await read()).profiles, browser, profile);
-      if (!allowedRef(target)) throw new ProfileChoiceError('NOT_ALLOWED', { profile: String(profile).slice(0, 100) });
+      // 範囲を絞っていれば範囲の中から選ぶ。外にあるのか PC に無いのかを言い分けない（名前を試して、外のプロフィールの有無を知られない）
+      const { profiles } = await read();
+      const notAllowed = () => new ProfileChoiceError('NOT_ALLOWED', { profile: String(profile).slice(0, 100) });
+      let target;
+      try { target = pick(allowed === null ? profiles : profiles.filter(allowedRef), browser, profile); }
+      catch (error) { throw allowed !== null && error?.code === 'NOT_FOUND' ? notAllowed() : error; }
+      if (!allowedRef(target)) throw notAllowed();
       const afterRead = busyOf(sessionId, by);
       if (afterRead) throw new ProfileChoiceError('BUSY', { reason: afterRead });
       const ref = { browser: target.browser, dir: target.dir };
@@ -155,6 +164,8 @@ export function createProfileChoice({ list, peek, save, getPrefs, control = null
      * 選んでいない会話も、範囲を絞っていれば範囲の中の最初のもの（Chrome の最後に使ったプロフィールが外のことがある）
      */
     profileFor: effective,
+    /** 中継と窓の profileAllowed: 'chrome:<dir>'（null は分からない窓）が使ってよい範囲か。範囲を絞っていなければ全部よい */
+    allows: key => profileAllowed(allowed, key),
     /** 本物の会話メタができた後に、仮 id から移した選択を保存する */
     async flush(sessionId) {
       const ref = current(sessionId);

@@ -676,7 +676,7 @@ export const settingOps = [
     id: 'settings.set',
     summary: 'agent:ops.settings.set.summary',
     risk: 'write',
-    riskReason: 'Each setting carries its own risk: the write settings only change a display or a default; the ones that loosen a gate are raised to guarded by riskOf (an approval card for the user), and human-only settings are invisible to an agent',
+    riskReason: 'Each setting carries its own risk: the write settings only change a display or a default; the ones that loosen a gate are raised to guarded by riskOf (an approval card for the user, except in a Bypass conversation), and human-only settings are invisible to an agent',
     legacyCommand: 'setPref',
     // 画面の別の入口。setAutoCompaction（設定 › 自動圧縮）は key が compaction.auto、setDelegationRouting（設定 › 委譲）は key が delegationRouting
     // の settings.set と同じ定義を通る（検査・保存・配信・AI から見た危険度が同じ）
