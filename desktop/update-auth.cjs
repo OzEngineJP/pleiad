@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { run } = require('./process.cjs');
 const { parse } = require('yaml');
+const { DEFAULT_CHANNEL, macFeedNames } = require('./mac-feeds.cjs');
 
 /** execFile の形（失敗は投げる）。中は core/process.mjs の run() */
 async function runFile(command, args, options) {
@@ -161,9 +162,8 @@ function newestRelease(list, semver) {
   throw error;
 }
 
-const BRIDGE_FEED_NAME = 'pleiad-mac.yml';
-// 新しい id の mac の版が更新の入口にする channel 名（electron-updater は `<channel>.yml` を取る。mac の既定は latest-mac）
-const NEW_ID_MAC_CHANNEL = BRIDGE_FEED_NAME.replace(/\.yml$/, '');
+// 新しい id の mac の版が更新の入口にする feed。名前は desktop/mac-feeds.cjs の 1 か所で決まる（electron-updater は `<channel>.yml` を取る）
+const NEW_ID_MAC_CHANNEL = macFeedNames().newChannelName;
 const BRIDGE_FEED_TIMEOUT_MS = 20000;
 const BRIDGE_FEED_LIMIT = 100000;
 const NAME_PART = /^[A-Za-z0-9_.-]+$/;
@@ -176,7 +176,8 @@ const NAME_PART = /^[A-Za-z0-9_.-]+$/;
 /** API の一覧の応答の ETag と本文。条件つきの要求（If-None-Match）の 304 は API の回数の上限に数えられないので、確認のたびの呼び出しを軽くする */
 const bridgeApiCache = new Map();
 
-async function fetchBridgeFeed({ config, token, allowPrerelease, fetchFn = globalThis.fetch, cache = bridgeApiCache }) {
+async function fetchBridgeFeed({ config, token, allowPrerelease, channel = DEFAULT_CHANNEL, fetchFn = globalThis.fetch, cache = bridgeApiCache }) {
+  const { newFeed } = macFeedNames(channel);
   if (!NAME_PART.test(config?.owner ?? '') || !NAME_PART.test(config?.repo ?? '')) return null;
   const updaterDir = path.dirname(require.resolve('electron-updater/package.json'));
   const semver = require(require.resolve('semver', { paths: [updaterDir] }));
@@ -204,7 +205,7 @@ async function fetchBridgeFeed({ config, token, allowPrerelease, fetchFn = globa
     release = await get(`${api}/latest`);
     if (!release) return null;
   }
-  const asset = (Array.isArray(release?.assets) ? release.assets : []).find(item => item?.name === BRIDGE_FEED_NAME);
+  const asset = (Array.isArray(release?.assets) ? release.assets : []).find(item => item?.name === newFeed);
   if (typeof asset?.browser_download_url !== 'string') return null;
   const file = await fetchFn(asset.browser_download_url, { redirect: 'follow', signal: AbortSignal.timeout(BRIDGE_FEED_TIMEOUT_MS) });
   if (!file.ok) return null;
@@ -221,17 +222,18 @@ function channelGitHubProvider(channelName) {
 }
 
 /**
- * options.macNewId: 動いているのが新しい id の mac の版（isNewIdApp）。更新の入口を pleiad-mac.yml にする。
+ * options.macNewId: 動いているのが新しい id の mac の版（isNewIdApp）。更新の入口を新しい id 用の feed（既定の channel なら pleiad-mac.yml）にする。
+ * options.channel: 配布の channel（既定 latest。alpha など）。feed の名前は desktop/mac-feeds.cjs の macFeedNames で決まる
  * 旧い id の版・Windows・Linux は今までどおり（latest.yml / latest-mac.yml）
  */
-async function prepareUpdateCheck(updater, configFile, authOptions, { macNewId = false } = {}) {
+async function prepareUpdateCheck(updater, configFile, authOptions, { macNewId = false, channel = DEFAULT_CHANNEL } = {}) {
   const config = parse(await fs.readFile(configFile, 'utf8'));
   if (config.provider !== 'github') return;
-  const channelName = macNewId ? NEW_ID_MAC_CHANNEL : null;
+  const channelName = macNewId ? macFeedNames(channel).newChannelName : null;
   // 公開の配布先: electron-updater の既定のままで（新しい id の mac だけ入口の名前を替える）、橋の入口（pleiad-mac.yml）をトークン無しで見る
   if (config.private !== true) {
     if (channelName) updater.setFeedURL({ ...config, provider: 'custom', updateProvider: channelGitHubProvider(channelName) });
-    return { authenticated: false, bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token: null, allowPrerelease }) };
+    return { authenticated: false, bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token: null, allowPrerelease, channel }) };
   }
   // Only the GitHub host for which we resolve authentication may receive it.
   if (config.host && config.host !== 'github.com') throw new Error('Unsupported private update host');
@@ -239,7 +241,7 @@ async function prepareUpdateCheck(updater, configFile, authOptions, { macNewId =
   updater.setFeedURL({ ...config, token, provider: 'custom', updateProvider: newestReleaseProvider({ channelName }) });
   // 呼び出し側がエラー文を分けるための印。トークンそのものは返さない。
   // bridgeFeed は関数（JSON にすると落ちる）。トークンは閉じ込めたまま、mac の橋に配布先の pleiad-mac.yml だけを渡す
-  return { authenticated: Boolean(token), bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token, allowPrerelease }) };
+  return { authenticated: Boolean(token), bridgeFeed: allowPrerelease => fetchBridgeFeed({ config, token, allowPrerelease, channel }) };
 }
 
 module.exports = { resolveGitHubToken, prepareUpdateCheck, fetchBridgeFeed, newestRelease, notesBetween, NEW_ID_MAC_CHANNEL };

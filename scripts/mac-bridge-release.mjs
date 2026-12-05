@@ -11,12 +11,18 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { parse } from 'yaml';
+
+// feed のファイル名の決まりは desktop/mac-feeds.cjs の 1 か所（アプリも同じ物を使う）。ここで名前を組み立てない
+const { DEFAULT_CHANNEL, macFeedNames, classifyMacFeed, macFeedsIn } = createRequire(import.meta.url)('../desktop/mac-feeds.cjs');
+export { DEFAULT_CHANNEL, macFeedNames, classifyMacFeed, macFeedsIn };
 
 /** 版 N: 橋（#334）を含む最初の公開版。ここを書き換えれば、添え直す zip と latest-mac.yml の版が替わる（唯一の置き場） */
 export const MAC_BRIDGE_VERSION = '0.49.0-beta.2';
-export const NEW_FEED = 'pleiad-mac.yml';
-export const OLD_FEED = 'latest-mac.yml';
+/** 既定の channel の feed の名前（版 N はこの channel だけで公開された）。ほかの channel は macFeedNames(channel) */
+export const NEW_FEED = macFeedNames().newFeed;
+export const OLD_FEED = macFeedNames().oldFeed;
 export const NEW_BUNDLE_ID = 'dev.pleiad.desktop';
 const ARCHS = ['x64', 'arm64'];
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/;
@@ -45,6 +51,22 @@ export function expectedOldFeedVersion({ version, hasNewFeed, bridgeVersion = MA
   return hasNewFeed ? bridgeVersion : version;
 }
 
+/**
+ * 旧い id の版が読む feed（`<channel>-mac.yml`。latest-mac.yml など）の中身が、版 N のままか確かめる。違えば投げる。
+ * どの channel の物でも、新しい id の版（N より後）の版・zip・bundleId を載せてはいけない（載せると旧い id の版が id の違う版を入れて壊れる）。
+ */
+export function assertFrozenOldFeed(feed, name, bridgeVersion = MAC_BRIDGE_VERSION) {
+  const bad = reason => new Error(`Old-id update feed ${name} ${reason}`);
+  if (classifyMacFeed(name)?.kind !== 'old') throw bad('is not an old-id feed name');
+  if (feed?.version !== bridgeVersion) throw bad(`must stay on ${bridgeVersion} (found ${feed?.version})`);
+  if (feed.bundleId !== undefined) throw bad('must not carry bundleId');
+  if (!Array.isArray(feed.files) || !feed.files.length) throw bad('has no files');
+  for (const file of feed.files) {
+    if (typeof file?.url !== 'string' || !file.url.startsWith(`Pleiad-${bridgeVersion}-`)) throw bad(`points at a file that is not from ${bridgeVersion}: ${file?.url}`);
+  }
+  if (typeof feed.path === 'string' && !feed.path.startsWith(`Pleiad-${bridgeVersion}-`)) throw bad(`path is not from ${bridgeVersion}: ${feed.path}`);
+}
+
 function sha512Of(bytes) {
   return crypto.createHash('sha512').update(bytes).digest('base64');
 }
@@ -66,8 +88,10 @@ export function ghDownload({ bridgeVersion = MAC_BRIDGE_VERSION, repo = process.
  * @param {(tag: string, directory: string) => Promise<void>} o.download  版 N の Release から落とす
  * @returns {Promise<{ version: string, files: string[] }>}
  */
-export async function reattachBridgeAssets({ output, download, bridgeVersion = MAC_BRIDGE_VERSION }) {
+export async function reattachBridgeAssets({ output, download, bridgeVersion = MAC_BRIDGE_VERSION, channel = DEFAULT_CHANNEL }) {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'mac-bridge-'));
+  // 版 N が公開されたのは既定の channel だけなので、取り元は N の latest-mac.yml。置き先の名前は channel の旧い id 用の feed
+  const target = macFeedNames(channel).oldFeed;
   try {
     await download(`v${bridgeVersion}`, work);
     const feedText = await fs.readFile(path.join(work, OLD_FEED), 'utf8').catch(() => { throw new Error(`Missing ${OLD_FEED} in v${bridgeVersion}`); });
@@ -82,11 +106,12 @@ export async function reattachBridgeAssets({ output, download, bridgeVersion = M
       const blockmap = `${file.url}.blockmap`;
       if ((await fs.stat(path.join(work, blockmap)).catch(() => null))?.isFile()) copies.push(blockmap);
     }
+    try { assertFrozenOldFeed(feed, OLD_FEED, bridgeVersion); } catch { throw new Error(`Invalid ${OLD_FEED} in v${bridgeVersion}`); }
     for (const arch of ARCHS) if (!feed.files.some(file => file.url.includes(`-mac-${arch}.`))) throw new Error(`Missing macOS ${arch} ZIP in v${bridgeVersion}`);
     const present = new Set(await fs.readdir(output));
-    for (const name of [...copies, OLD_FEED]) if (present.has(name)) throw new Error(`Bridge asset collides with a new asset: ${name}`);
+    for (const name of [...copies, target]) if (present.has(name)) throw new Error(`Bridge asset collides with a new asset: ${name}`);
     for (const name of copies) await fs.copyFile(path.join(work, name), path.join(output, name), fs.constants.COPYFILE_EXCL);
-    await fs.writeFile(path.join(output, OLD_FEED), feedText);
+    await fs.writeFile(path.join(output, target), feedText);
     return { version: bridgeVersion, files: copies };
   } finally {
     await fs.rm(work, { recursive: true, force: true });

@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
-import { OLD_FEED, NEW_FEED, NEW_BUNDLE_ID, expectedOldFeedVersion } from './mac-bridge-release.mjs';
+import { macFeedNames, macFeedsIn, classifyMacFeed, NEW_BUNDLE_ID, assertFrozenOldFeed } from './mac-bridge-release.mjs';
 
 export async function prepareArtifacts(directory, version, percentage, notes, platforms) {
   if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) throw new Error('Rollout must be 0–100');
@@ -17,25 +17,29 @@ export async function prepareArtifacts(directory, version, percentage, notes, pl
   }
   platforms ||= manifest?.platforms || 'all';
   if (!['windows', 'all'].includes(platforms)) throw new Error('Release platforms must be windows or all');
-  if (platforms === 'windows' && names.some(n => /\.(dmg|zip)$/.test(n) || n === OLD_FEED || n === NEW_FEED)) throw new Error('Unexpected macOS assets in Windows release');
+  if (platforms === 'windows' && names.some(n => /\.(dmg|zip)$/.test(n) || classifyMacFeed(n))) throw new Error('Unexpected macOS assets in Windows release');
   // PrivateGitHubProvider always requests latest*.yml; the release's prerelease
   // flag separates beta from stable, including during staged rollout changes.
-  // pleiad-mac.yml (macOS bundle id migration, scripts/mac-bridge-release.mjs) is the feed for the new id; latest-mac.yml then stays on the bridge version.
-  const hasNewFeed = names.includes(NEW_FEED);
-  const metadata = platforms === 'windows' ? ['latest.yml'] : ['latest.yml', OLD_FEED, ...(hasNewFeed ? [NEW_FEED] : [])];
+  // The new id's feed (macOS bundle id migration, scripts/mac-bridge-release.mjs) is separate; the old id's feed of the same channel then stays on the bridge version.
+  // Feed names come only from macFeedNames (desktop/mac-feeds.cjs), for every channel in the release.
+  const feeds = platforms === 'windows' ? [] : macFeedsIn(names);
+  if (platforms !== 'windows' && !feeds.some(feed => feed.hasOld)) feeds.unshift({ ...macFeedNames(), hasNew: false, hasOld: false });
+  const metadata = [{ name: 'latest.yml' }, ...feeds.flatMap(feed => [{ name: feed.oldFeed, kind: 'old', hasNew: feed.hasNew }, ...(feed.hasNew ? [{ name: feed.newFeed, kind: 'new' }] : [])])];
   const changes = [];
-  for (const name of metadata) {
+  for (const { name, kind, hasNew } of metadata) {
     const data = parse(await fs.readFile(path.join(directory, name), 'utf8'));
-    const frozen = name === OLD_FEED && hasNewFeed;
-    if (data.version !== (frozen ? expectedOldFeedVersion({ version, hasNewFeed }) : version) || !data.files?.length) throw new Error(`Invalid metadata: ${name}`);
-    if (name === NEW_FEED && data.bundleId !== NEW_BUNDLE_ID) throw new Error(`Invalid metadata: ${name} bundleId`);
+    const frozen = kind === 'old' && hasNew;
+    if (frozen) {
+      try { assertFrozenOldFeed(data, name); } catch (error) { throw new Error(`Invalid metadata: ${name} (${error.message})`); }
+    } else if (data.version !== version || !data.files?.length) throw new Error(`Invalid metadata: ${name}`);
+    if (kind === 'new' && data.bundleId !== NEW_BUNDLE_ID) throw new Error(`Invalid metadata: ${name} bundleId`);
     for (const file of data.files) {
       if (path.basename(file.url) !== file.url || !names.includes(file.url)) throw new Error(`Missing or unsafe asset: ${file.url}`);
       const bytes = await fs.readFile(path.join(directory, file.url));
       if (crypto.createHash('sha512').update(bytes).digest('base64') !== file.sha512) throw new Error(`Checksum mismatch: ${file.url}`);
     }
     // Metadata must carry both CPU architectures; never publish a partial matrix.
-    if (name.endsWith('-mac.yml')) {
+    if (kind) {
       for (const arch of ['x64', 'arm64']) if (!data.files.some(f => f.url.includes(arch) && f.url.endsWith('.zip'))) throw new Error(`Missing macOS ${arch} ZIP`);
     }
     // 版 N のまま動かさない feed には、この版のリリースノートを付けない

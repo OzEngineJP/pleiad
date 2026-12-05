@@ -1,0 +1,182 @@
+// mac の feed のファイル名を決める唯一の場所（desktop/mac-feeds.cjs）と、channel（latest・alpha・beta…）ごとの配布の守り。
+// 守るもの: 旧い id の版が読む feed（latest-mac.yml・<channel>-mac.yml）には、どの channel でも新しい id の版を載せない（版 N のまま）。
+// 実際の GitHub は使わない（download は一時のフォルダーから写す身代わり）。
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { parse, stringify } from 'yaml';
+import { MAC_BRIDGE_VERSION, NEW_BUNDLE_ID, NEW_FEED, OLD_FEED, assertFrozenOldFeed, macFeedNames, macFeedsIn, classifyMacFeed } from '../../scripts/mac-bridge-release.mjs';
+import { mergeMacReleases } from '../../scripts/release-mac-merge.mjs';
+import { prepareArtifacts } from '../../scripts/release-artifacts.mjs';
+import { verifyPublished } from '../../scripts/release-feed.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const { prepareUpdateCheck, NEW_ID_MAC_CHANNEL } = require('../../desktop/update-auth.cjs');
+const feeds = require('../../desktop/mac-feeds.cjs');
+const bridgeModule = require('../../desktop/mac-bridge.cjs');
+
+export const name = 'mac-feed-channels';
+export const title = 'mac の feed の名前は 1 か所の関数で決まり、どの channel でも旧い id の feed は版 N のまま（新しい id の版を載せない）';
+
+const sha512 = bytes => crypto.createHash('sha512').update(bytes).digest('base64');
+const CHANNELS = ['latest', 'alpha', 'beta', 'nightly2'];
+const NEW = '0.50.0-beta.1';
+
+export default async function (t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mac-feed-channels-'));
+  const rejects = async (label, action, pattern) => {
+    try { await action(); t.ok(label, false); } catch (error) { t.ok(label, pattern ? pattern.test(String(error?.message)) : true); }
+  };
+  try {
+    // ---- 名前の決まり ----
+    t.ok('既定の channel: pleiad-mac.yml と latest-mac.yml（今までの名前のまま）', macFeedNames().newFeed === 'pleiad-mac.yml' && macFeedNames().oldFeed === 'latest-mac.yml'
+      && NEW_FEED === 'pleiad-mac.yml' && OLD_FEED === 'latest-mac.yml' && feeds.DEFAULT_CHANNEL === 'latest');
+    t.ok('ほかの channel: pleiad-<channel>-mac.yml と <channel>-mac.yml', macFeedNames('alpha').newFeed === 'pleiad-alpha-mac.yml' && macFeedNames('alpha').oldFeed === 'alpha-mac.yml'
+      && macFeedNames('beta').newFeed === 'pleiad-beta-mac.yml' && macFeedNames('beta').oldFeed === 'beta-mac.yml');
+    t.ok('electron-updater に渡す channel 名は新しい feed の `.yml` を除いた物', CHANNELS.every(channel => `${macFeedNames(channel).newChannelName}.yml` === macFeedNames(channel).newFeed));
+    t.ok('channel ごとに 4 つの名前は重ならない', new Set(CHANNELS.flatMap(channel => [macFeedNames(channel).newFeed, macFeedNames(channel).oldFeed])).size === CHANNELS.length * 2);
+    for (const bad of ['', 'Alpha', 'a-b', 'a/b', '../x', 'pleiad', '1a', 5, null]) {
+      await rejects(`使えない channel は止まる: ${JSON.stringify(bad)}`, async () => macFeedNames(bad), /Invalid update channel/);
+    }
+    t.ok('名前から種類と channel が引ける（往復する）', CHANNELS.every(channel => {
+      const names = macFeedNames(channel);
+      const added = classifyMacFeed(names.newFeed); const legacy = classifyMacFeed(names.oldFeed);
+      return added?.kind === 'new' && added.channel === channel && legacy?.kind === 'old' && legacy.channel === channel;
+    }));
+    t.ok('pleiad-mac.yml は新しい id の feed（channel 名 pleiad の旧い feed とは見なさない）', classifyMacFeed('pleiad-mac.yml')?.kind === 'new');
+    t.ok('feed でない名前・既定の channel を名前に出した形は null', ['latest.yml', 'pleiad-latest-mac.yml', 'x.zip', 'a-b-mac.yml', 'Alpha-mac.yml', '', 'latest-mac.yml.blockmap'].every(n => classifyMacFeed(n) === null) && classifyMacFeed(5) === null);
+    t.ok('配布物の一覧から channel ごとに集める（既定が先）', JSON.stringify(macFeedsIn(['alpha-mac.yml', 'pleiad-alpha-mac.yml', 'latest-mac.yml', 'a.zip', 'beta-mac.yml']).map(f => [f.channel, f.hasOld, f.hasNew]))
+      === JSON.stringify([['latest', true, false], ['alpha', true, true], ['beta', true, false]]));
+
+    // アプリの側（desktop）が、同じ名前を使っている
+    t.ok('アプリの入口の名前は同じ関数の物（update-auth・mac-bridge）', NEW_ID_MAC_CHANNEL === macFeedNames().newChannelName && bridgeModule.FEED_NAME === macFeedNames().newFeed);
+
+    // feed の名前をほかの場所へ書き写さない（書き写すと channel を足すとき直し漏れる）
+    const sources = ['scripts/mac-bridge-release.mjs', 'scripts/release-mac-merge.mjs', 'scripts/release-artifacts.mjs', 'scripts/release-feed.mjs', 'desktop/update-auth.cjs', 'desktop/mac-bridge.cjs'];
+    for (const file of sources) {
+      const text = await fs.readFile(path.join(ROOT, file), 'utf8');
+      t.ok(`${file} に feed の名前の文字列が無い（macFeedNames を使う）`, !/['"`](?:pleiad|latest|alpha|beta)(?:-[a-z0-9]+)?-mac\.yml/.test(text));
+    }
+
+    // ---- channel ごとの組み立て・検査 ----
+    const build = async (channel, arch) => {
+      const out = path.join(dir, `build-${channel}-${arch}-${crypto.randomUUID()}`); await fs.mkdir(out);
+      const files = [`Pleiad-${NEW}-mac-${arch}.zip`, `Pleiad-${NEW}-mac-${arch}.dmg`];
+      for (const file of [...files, ...files.map(f => `${f}.blockmap`)]) await fs.writeFile(path.join(out, file), `${file}\n`);
+      await fs.writeFile(path.join(out, macFeedNames(channel).oldFeed), stringify({ version: NEW, files: files.map(url => ({ url, sha512: sha512(`${url}\n`), size: url.length + 1 })), path: files[0], sha512: sha512(`${files[0]}\n`) }));
+      return out;
+    };
+    // 版 N の Release（既定の channel だけで公開された）の身代わり
+    const bridge = path.join(dir, 'bridge'); await fs.mkdir(bridge);
+    const bridgeFiles = [];
+    for (const arch of ['x64', 'arm64']) {
+      const url = `Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.zip`;
+      await fs.writeFile(path.join(bridge, url), `bridge zip ${arch}`);
+      bridgeFiles.push({ url, sha512: sha512(`bridge zip ${arch}`), size: 1 });
+    }
+    await fs.writeFile(path.join(bridge, OLD_FEED), stringify({ version: MAC_BRIDGE_VERSION, files: bridgeFiles, path: bridgeFiles[0].url, sha512: bridgeFiles[0].sha512 }));
+    const download = async (tag, target) => { for (const file of await fs.readdir(bridge)) await fs.copyFile(path.join(bridge, file), path.join(target, file)); };
+
+    const mergedByChannel = new Map();
+    for (const channel of CHANNELS) {
+      const { oldFeed, newFeed } = macFeedNames(channel);
+      const output = path.join(dir, `merged-${channel}`);
+      await mergeMacReleases(output, NEW, [await build(channel, 'arm64'), await build(channel, 'x64')], { download }, { channel });
+      mergedByChannel.set(channel, output);
+      const names = await fs.readdir(output);
+      const added = parse(await fs.readFile(path.join(output, newFeed), 'utf8'));
+      const legacy = parse(await fs.readFile(path.join(output, oldFeed), 'utf8'));
+      t.ok(`${channel}: 新しい feed ${newFeed} は新しい版と bundleId を持つ`, added.version === NEW && added.bundleId === NEW_BUNDLE_ID);
+      t.ok(`${channel}: 旧い id の feed ${oldFeed} は版 N のまま（新しい版・bundleId・新しい zip を載せない）`, legacy.version === MAC_BRIDGE_VERSION && !('bundleId' in legacy)
+        && legacy.files.every(f => f.url.startsWith(`Pleiad-${MAC_BRIDGE_VERSION}-`)) && !JSON.stringify(legacy).includes(NEW));
+      t.ok(`${channel}: 旧い feed の検査（assertFrozenOldFeed）を通る`, (() => { try { assertFrozenOldFeed(legacy, oldFeed); return true; } catch { return false; } })());
+      t.ok(`${channel}: 出力にある mac の feed はこの channel の 2 つだけ`, names.filter(n => classifyMacFeed(n)).sort().join() === [newFeed, oldFeed].sort().join());
+    }
+    t.ok('既定の channel でない出力に latest-mac.yml が紛れ込まない', !(await fs.readdir(mergedByChannel.get('alpha'))).includes(OLD_FEED));
+
+    // 旧い id の feed を壊す形は、どれも止まる
+    const nfeed = parse(await fs.readFile(path.join(mergedByChannel.get('latest'), NEW_FEED), 'utf8'));
+    const lfeed = parse(await fs.readFile(path.join(mergedByChannel.get('latest'), OLD_FEED), 'utf8'));
+    const broken = {
+      '新しい版の feed': nfeed,
+      '版は N だが bundleId がある': { ...lfeed, bundleId: NEW_BUNDLE_ID },
+      '版は N だが zip が新しい版': { ...lfeed, files: nfeed.files },
+      'path が新しい版': { ...lfeed, path: nfeed.path },
+      '版が無い': { ...lfeed, version: undefined },
+      'files が空': { ...lfeed, files: [] },
+    };
+    for (const channel of CHANNELS) for (const [label, feed] of Object.entries(broken)) {
+      await rejects(`assertFrozenOldFeed: ${macFeedNames(channel).oldFeed} が「${label}」なら止まる`, async () => assertFrozenOldFeed(feed, macFeedNames(channel).oldFeed), /Old-id update feed/);
+    }
+    await rejects('assertFrozenOldFeed: 新しい id の feed の名前には使えない', async () => assertFrozenOldFeed(lfeed, NEW_FEED), /not an old-id feed name/);
+
+    // 公開前の検査（release-artifacts）と公開後の検査（release-feed）: 既定の channel と alpha を 1 つのリリースに載せる
+    const combine = async channels => {
+      const combined = path.join(dir, `combined-${channels.join('-')}-${crypto.randomUUID()}`); await fs.mkdir(combined);
+      for (const channel of channels) for (const file of await fs.readdir(mergedByChannel.get(channel))) {
+        try { await fs.copyFile(path.join(mergedByChannel.get(channel), file), path.join(combined, file), fs.constants.COPYFILE_EXCL); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+      }
+      const exe = `Pleiad-${NEW}-win.exe`;
+      await fs.writeFile(path.join(combined, exe), exe);
+      await fs.writeFile(path.join(combined, 'latest.yml'), stringify({ version: NEW, files: [{ url: exe, sha512: sha512(exe) }] }));
+      return combined;
+    };
+    const both = await combine(['latest', 'alpha']);
+    await prepareArtifacts(both, NEW, 100, 'notes', 'all');
+    for (const channel of ['latest', 'alpha']) {
+      const { oldFeed, newFeed } = macFeedNames(channel);
+      const legacy = parse(await fs.readFile(path.join(both, oldFeed), 'utf8'));
+      const added = parse(await fs.readFile(path.join(both, newFeed), 'utf8'));
+      t.ok(`公開前の検査: ${channel} は旧い feed が N のままでリリースノートが付かず、新しい feed にだけ付く`, legacy.version === MAC_BRIDGE_VERSION && !('releaseNotes' in legacy) && added.releaseNotes === 'notes');
+    }
+    for (const channel of ['latest', 'alpha', 'beta']) {
+      const bad = await combine(['latest', 'alpha', 'beta']);
+      const { oldFeed, newFeed } = macFeedNames(channel);
+      await fs.copyFile(path.join(bad, newFeed), path.join(bad, oldFeed));
+      await rejects(`公開前の検査: ${oldFeed} に新しい id の版を載せたら止まる（${channel}）`, () => prepareArtifacts(bad, NEW, 100, null, 'all'), new RegExp(`Invalid metadata: ${oldFeed.replace('.', '\\.')}`));
+    }
+
+    const published = async prepared => {
+      const assets = []; const bodies = new Map(); let id = 1;
+      for (const file of await fs.readdir(prepared)) {
+        assets.push({ id, name: file });
+        if (file.endsWith('.yml')) bodies.set(id, await fs.readFile(path.join(prepared, file), 'utf8'));
+        id += 1;
+      }
+      return { assets, bodies };
+    };
+    const gh = ({ assets, bodies }) => args => {
+      if (args[1].includes('/releases/tags/')) return JSON.stringify({ draft: false, tag_name: `v${NEW}`, prerelease: true, assets });
+      return bodies.get(Number(/releases\/assets\/(\d+)/.exec(args[1])[1]));
+    };
+    const ok = verifyPublished({ gh: gh(await published(both)), repo: 'owner/repo', tag: `v${NEW}` });
+    t.ok('公開後の検査: 既定と alpha の feed が全部通る', ok.manifests.sort().join() === ['alpha-mac.yml', 'latest-mac.yml', 'latest.yml', 'pleiad-alpha-mac.yml', 'pleiad-mac.yml'].sort().join());
+    for (const channel of ['latest', 'alpha']) {
+      await rejects(`公開後の検査: ${macFeedNames(channel).oldFeed} が新しい id の版を指していたら止まる`, async () => {
+        const state = await published(both);
+        const old = state.assets.find(a => a.name === macFeedNames(channel).oldFeed).id;
+        state.bodies.set(old, state.bodies.get(state.assets.find(a => a.name === macFeedNames(channel).newFeed).id));
+        verifyPublished({ gh: gh(state), repo: 'owner/repo', tag: `v${NEW}` });
+      }, /inconsistent/);
+    }
+
+    // ---- アプリ（update-auth）の入口の名前は channel の関数と同じ ----
+    const configFile = path.join(dir, 'app-update.yml');
+    const entryName = async (channel, macNewId = true) => {
+      await fs.writeFile(configFile, stringify({ provider: 'github', owner: 'example', repo: 'releases', private: true, channel: 'latest' }));
+      let feed = null;
+      await prepareUpdateCheck({ setFeedURL(value) { feed = value; } }, configFile, { env: { GH_TOKEN: 'x' }, platform: 'linux', run: async () => { throw new Error('no cli'); } }, { macNewId, ...(channel ? { channel } : {}) });
+      return new feed.updateProvider(feed, { channel: 'latest', allowPrerelease: true, allowDowngrade: false }, { platform: 'darwin', executor: { request: async () => '' } }).getDefaultChannelName();
+    };
+    for (const channel of CHANNELS) t.ok(`新しい id の版の入口: ${channel} は ${macFeedNames(channel).newChannelName}`, await entryName(channel) === macFeedNames(channel).newChannelName);
+    t.ok('channel を渡さなければ既定の入口（pleiad-mac）', await entryName(null) === 'pleiad-mac');
+    t.ok('旧い id の版は、channel を渡しても新しい id の入口にならない', await entryName('alpha', false) !== 'pleiad-alpha-mac' && await entryName('alpha', false) !== 'pleiad-mac');
+    await rejects('使えない channel は更新の確認の前に止まる', () => entryName('Bad/Channel'), /Invalid update channel/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}

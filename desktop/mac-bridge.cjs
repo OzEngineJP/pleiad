@@ -20,7 +20,9 @@ const { pipeline } = require('node:stream/promises');
 const { parse } = require('yaml');
 const { run: runProcess, spawnDetached } = require('./process.cjs');
 
-const FEED_NAME = 'pleiad-mac.yml';
+const { macFeedNames } = require('./mac-feeds.cjs');
+
+const FEED_NAME = macFeedNames().newFeed;
 const DEFAULT_BUNDLE_ID = 'dev.pleiad.desktop';
 const DEFAULT_TEAM_ID = '84HT58865U';
 const ELEVATE_MODES = ['osascript', 'sudo', 'none'];

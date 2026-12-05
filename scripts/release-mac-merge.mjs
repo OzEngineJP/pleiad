@@ -7,26 +7,29 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
-import { NEW_FEED, NEW_BUNDLE_ID, bridgeApplies, ghDownload, reattachBridgeAssets } from './mac-bridge-release.mjs';
+import { DEFAULT_CHANNEL, macFeedNames, NEW_BUNDLE_ID, bridgeApplies, ghDownload, reattachBridgeAssets } from './mac-bridge-release.mjs';
 
 const ARCHS = ['x64', 'arm64'];
 const ASSET = /\.(dmg|zip|blockmap)$/;
 
 /**
  * @param {object} [bridge]  版 N の橋の添え直し（scripts/mac-bridge-release.mjs）。{ download, bridgeVersion? }。
- *   渡すと、まとめた feed を pleiad-mac.yml（bundleId つき）で置き、版 N の zip を添え直して latest-mac.yml を版 N のまま置く。渡さなければ今までどおり latest-mac.yml だけ
+ *   渡すと、まとめた feed を新しい id 用（bundleId つき）で置き、版 N の zip を添え直して旧い id 用の feed を版 N のまま置く。渡さなければ今までどおり旧い id 用の 1 つだけ
+ * @param {object} [options]
+ * @param {string} [options.channel]  配布の channel（既定 latest）。feed のファイル名は macFeedNames(channel)（desktop/mac-feeds.cjs）で決まる
  */
-export async function mergeMacReleases(output, version, directories, bridge = null) {
+export async function mergeMacReleases(output, version, directories, bridge = null, { channel = DEFAULT_CHANNEL } = {}) {
+  const { oldFeed, newFeed } = macFeedNames(channel);
   if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version)) throw new Error('Invalid version');
   const builds = new Map();
   for (const directory of directories) {
     const names = await fs.readdir(directory);
-    if (!names.includes('latest-mac.yml')) throw new Error(`Missing latest-mac.yml in ${directory}`);
-    const data = parse(await fs.readFile(path.join(directory, 'latest-mac.yml'), 'utf8'));
-    if (data?.version !== version || !data.files?.length) throw new Error(`Invalid latest-mac.yml in ${directory}`);
+    if (!names.includes(oldFeed)) throw new Error(`Missing ${oldFeed} in ${directory}`);
+    const data = parse(await fs.readFile(path.join(directory, oldFeed), 'utf8'));
+    if (data?.version !== version || !data.files?.length) throw new Error(`Invalid ${oldFeed} in ${directory}`);
     // 1 つのジョブは 1 つの CPU だけを作る。名前は Pleiad-<版>-mac-<CPU>.<拡張子>（electron-builder.yml の artifactName）
     const archs = new Set(data.files.map(file => ARCHS.find(arch => file.url === `Pleiad-${version}-mac-${arch}${path.extname(file.url)}`)));
-    if (archs.size !== 1 || archs.has(undefined)) throw new Error(`latest-mac.yml in ${directory} must describe one CPU architecture`);
+    if (archs.size !== 1 || archs.has(undefined)) throw new Error(`${oldFeed} in ${directory} must describe one CPU architecture`);
     const [arch] = archs;
     if (builds.has(arch)) throw new Error(`Duplicate macOS ${arch} build`);
     for (const file of data.files) {
@@ -49,13 +52,13 @@ export async function mergeMacReleases(output, version, directories, bridge = nu
   const first = builds.get('x64').data;
   const releaseDate = ARCHS.map(arch => builds.get(arch).data.releaseDate).filter(Boolean).sort().at(-1);
   const feed = { version, files, path: first.path, sha512: first.sha512, ...(releaseDate ? { releaseDate } : {}) };
-  if (!bridge) { await fs.writeFile(path.join(output, 'latest-mac.yml'), stringify(feed)); return; }
+  if (!bridge) { await fs.writeFile(path.join(output, oldFeed), stringify(feed)); return; }
   // 新しい id の版の feed。欄 bundleId は橋（desktop/mac-bridge.cjs の parseBridgeFeed）が、取った版の id を確かめるのに使う
-  await fs.writeFile(path.join(output, NEW_FEED), stringify({ ...feed, bundleId: NEW_BUNDLE_ID }));
-  await reattachBridgeAssets({ output, ...bridge });
+  await fs.writeFile(path.join(output, newFeed), stringify({ ...feed, bundleId: NEW_BUNDLE_ID }));
+  await reattachBridgeAssets({ output, channel, ...bridge });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [output, version, ...directories] = process.argv.slice(2);
-  await mergeMacReleases(output, version, directories, bridgeApplies(version) ? { download: ghDownload() } : null);
+  await mergeMacReleases(output, version, directories, bridgeApplies(version) ? { download: ghDownload() } : null, { channel: process.env.MAC_UPDATE_CHANNEL || DEFAULT_CHANNEL });
 }
