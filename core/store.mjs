@@ -278,7 +278,7 @@ export async function getPrefs({ strict = false } = {}) {
  * 頂（prefs の直下。この PC で効いている値）の key を書いた写しを返し、範囲の層（scopes）へ取り込む（core/settings-scope.mjs の importTop）。
  * pin を付けると、アカウントと同じ値でもこの PC の層に置く（人がこの PC で選んだ印）
  */
-function withTopValue(read, key, value, backendId, { pin = true } = {}) {
+function withTopValue(read, key, value, backendId, { pin = true, items } = {}) {
   const all = { ...read };
   for (const retired of RETIRED_PREFS) delete all[retired];
   if (value === null || value === undefined) delete all[key];
@@ -288,16 +288,16 @@ function withTopValue(read, key, value, backendId, { pin = true } = {}) {
     const previous = all.backends ? all.backends[backendId] : { mode: all.mode, model: all.model };
     all.backends = { ...all.backends, [backendId]: { ...previous, [key]: value } };
   }
-  return importTop(all, { pin: pin ? { key, backendId } : null })?.prefs ?? all;
+  return importTop(all, { pin: pin ? { key, backendId, ...(items ? { items } : {}) } : null })?.prefs ?? all;
 }
 
 /** 頂を書き換えた後（範囲を知らない書き手）に、層へ取り込んだ設定 */
 const imported = (all) => importTop(all)?.prefs ?? all;
 
 /** 既定を上書きする（この PC の範囲）。人間が明示的に選んだときだけ呼ぶ。 */
-export async function setPref(key, value, backendId) {
+export async function setPref(key, value, backendId, { items } = {}) {
   return exclusive(async () => {
-    const all = withTopValue(await prefs.read({ strict: key === 'botEnablement' }), key, value, backendId);
+    const all = withTopValue(await prefs.read({ strict: key === 'botEnablement' }), key, value, backendId, { items });
     await prefs.write(all);
     return { ...all };
   });
@@ -327,9 +327,9 @@ export async function setScopedPref(key, value, backendId, { scope = HOST, folde
  * 範囲の層から keys を外す（その範囲は広い範囲の値か既定を継ぐ）。backendId を付けると backends[backendId] の同じキーも外す。
  * check(next) は書く前の外した後の設定を受け、投げれば書かない（広い範囲から戻る値が、この PC では使えないときなど）
  */
-export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check } = {}) {
+export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check, item } = {}) {
   return exclusive(async () => {
-    const all = withoutScopedValue(await readScoped(), keys, backendId, { scope, folder });
+    const all = withoutScopedValue(await readScoped(), keys, backendId, { scope, folder, item });
     check?.(all);
     await prefs.write(all);
     return { ...all };

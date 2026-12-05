@@ -15,6 +15,7 @@
 //
 // このファイルは書かない: 設定を受け取って、層を書き換えた設定を返すだけ（書くのは core/store.mjs の決まった口）。
 import { isDeepStrictEqual } from 'node:util';
+import { DEFAULT_COMPACTION_SETTINGS } from './compaction-settings.mjs';
 
 export const ACCOUNT = 'account';
 export const HOST = 'host';
@@ -98,6 +99,51 @@ function enabledOnly(value) {
   }
   return Object.keys(out).length ? out : undefined;
 }
+
+// 入切だけを持つキーは、層の中でも項目（全体の enabled・エージェントごとの enabled）ごとに重ねる: 狭い層が持つ項目だけが広い層に勝ち、
+// 持たない項目は広い層（無ければ既定）を継ぐ。層には変えた項目だけを置く（変えていない項目まで置くと、広い層の変更が効かなくなる）
+const flatEnabled = (value) => {
+  const out = {};
+  for (const [field, v] of Object.entries(enabledOnly(value) ?? {})) out[field] = field === 'enabled' ? v : v.enabled;
+  return out;
+};
+const unflatEnabled = (flat) => {
+  const out = {};
+  for (const [field, v] of Object.entries(flat)) out[field] = field === 'enabled' ? v : { enabled: v };
+  return Object.keys(out).length ? out : undefined;
+};
+const ENABLED_DEFAULTS = Object.freeze({ autoCompaction: flatEnabled(DEFAULT_COMPACTION_SETTINGS) });
+
+/**
+ * 入切だけを持つキーの、層に置く値。own はその層が今持つ値、patch は今回の書き込みで変えた項目（enabled か { 〈エージェント〉: { enabled } }）、
+ * all は書き込み後にその層で見える全項目。patch があれば own に patch だけを重ねる。無ければ（同期など全体を受けたとき）all のうち、
+ * 層がすでに持つ項目と既定と違う項目だけを置く。何も残らなければ null（層から外す）
+ */
+/** 入切だけを持つキーの書き込み（enabled か { 〈エージェント〉: { enabled } }）が変える項目の名前 */
+export const enabledItems = (patch) => Object.keys(flatEnabled(patch));
+
+export function enabledLayerValue(key, own, { patch, all }) {
+  const mine = flatEnabled(own);
+  if (patch !== undefined) return unflatEnabled({ ...mine, ...flatEnabled(patch) }) ?? null;
+  const defaults = ENABLED_DEFAULTS[key] ?? {};
+  const out = { ...mine };
+  for (const [field, v] of Object.entries(flatEnabled(all))) if (Object.hasOwn(mine, field) || v !== defaults[field]) out[field] = v;
+  return unflatEnabled(out) ?? null;
+}
+
+/** 入切だけを持つキーで、項目ごとの出どころ（その層から広い方へ、自分の値を持つ最初の層。無ければ既定）。項目は enabled と、エージェントの id */
+export function enabledSources(prefs, key, { scope = HOST } = {}) {
+  const layers = layersOf(prefs);
+  const order = scope === HOST ? [HOST, ACCOUNT] : [ACCOUNT];
+  const out = {};
+  for (const field of Object.keys(ENABLED_DEFAULTS[key] ?? {})) {
+    out[field] = order.find((level) => {
+      const layer = level === HOST ? layers.host : layers.account;
+      return SCOPE_TABLE[key].includes(level) && (level === HOST && layer[key] === null || Object.hasOwn(flatEnabled(layer[key]), field));
+    }) ?? DEFAULT;
+  }
+  return out;
+}
 const normalizeValue = (key, value) => (key === 'backends' ? normalizeBackends(value) : ENABLED_ONLY.has(key) ? enabledOnly(value) : norm(value));
 
 /** 頂の入切だけを層から組んだ値（enabled 側。無ければ undefined）に置き換える。入切以外（前の版の数・知らない欄）は頂のまま残す */
@@ -154,6 +200,11 @@ function composeBackends(account, host) {
 function composeKey({ account, host }, key) {
   if (key === 'backends') return composeBackends(account, host);
   const scopes = SCOPE_TABLE[key];
+  if (ENABLED_ONLY.has(key)) {
+    if (scopes.includes(HOST) && host[key] === null) return undefined;   // 前の版が置いた墓標: この PC では既定
+    const merged = { ...(scopes.includes(ACCOUNT) ? flatEnabled(account[key]) : {}), ...(scopes.includes(HOST) ? flatEnabled(host[key]) : {}) };
+    return unflatEnabled(merged);
+  }
   if (scopes.includes(HOST) && own(host, key)) return copy(normalizeValue(key, host[key]));
   if (scopes.includes(ACCOUNT)) return copy(normalizeValue(key, account[key]));
   return undefined;
@@ -230,6 +281,22 @@ function importBackends(prefs, account, host, pin) {
   }
 }
 
+/** 入切だけを持つキーの取り込み: 頂の項目のうち、この PC の層がすでに持つか、広い層（無ければ既定）と違う項目だけをこの PC の層に置く */
+function importEnabled(key, top, account, host, pin) {
+  const want = flatEnabled(top);
+  const inherited = { ...(ENABLED_DEFAULTS[key] ?? {}), ...flatEnabled(account[key]) };
+  const mine = host[key] === null ? {} : flatEnabled(host[key]);
+  // 頂に入切が 1 つも無いのにアカウントに値があるのは、前の版が頂から消した形: この PC は既定（墓標）
+  if (!Object.keys(want).length && Object.keys(flatEnabled(account[key])).length) { host[key] = null; return; }
+  const pinned = pin?.key === key ? (pin.items ?? Object.keys(want)) : [];   // 人がこの PC で選んだ項目（広い層と同じ値でも置く）
+  const next = {};
+  for (const [field, v] of Object.entries(want)) if (Object.hasOwn(mine, field) || pinned.includes(field) || v !== inherited[field]) next[field] = v;
+  if (isDeepStrictEqual(mine, next) && host[key] !== undefined) return;   // 変わらない（前の版が置いた形・墓標・読めない値はそのまま）
+  const value = unflatEnabled(next);
+  if (value === undefined) delete host[key];
+  else host[key] = value;
+}
+
 /**
  * 頂の値を層へ取り込む（同期・純粋）。頂を書いた口（core/store.mjs の setPref など）が書く前に通し、起動でも 1 回通す
  * （前の版が頂だけを書いた差分を、この PC の層へ移す）。キーごとに、層から組んだ値が頂と違うところだけを書き換える:
@@ -254,6 +321,7 @@ export function importTop(prefs, { pin = null } = {}) {
       if (!isDeepStrictEqual(normalizeValue(key, host[key]), want)) { if (want === undefined) delete host[key]; else host[key] = copy(want); }
       continue;
     }
+    if (ENABLED_ONLY.has(key)) { importEnabled(key, prefs[key], account, host, pin); continue; }
     const inherited = normalizeValue(key, account[key]);
     if (own(host, key)) {
       if (isDeepStrictEqual(normalizeValue(key, host[key]), want)) continue;
@@ -340,7 +408,7 @@ export function withScopedValue(prefs, key, value, backendId, { scope, folder } 
  * 範囲の層から keys を外した prefs を返す（同期・純粋）。その範囲は自分の値を持たなくなり、広い範囲の値（無ければ既定）が効く。
  * host の範囲も層から直接外す（頂へ null を書くと、広い層に値があるとき墓標になって「既定」に固まるため）。
  */
-export function withoutScopedValue(prefs, keys, backendId, { scope, folder } = {}) {
+export function withoutScopedValue(prefs, keys, backendId, { scope, folder, item } = {}) {
   assertScope(scope, folder);
   const layers = layersOf(prefs);
   const next = { account: structuredClone(layers.account), host: structuredClone(layers.host), folders: structuredClone(layers.folders) };
@@ -352,7 +420,17 @@ export function withoutScopedValue(prefs, keys, backendId, { scope, folder } = {
     }
     return recompose(prefs, next, []);
   }
-  clearLayer(scope === ACCOUNT ? next.account : next.host, keys, backendId);
+  const layer = scope === ACCOUNT ? next.account : next.host;
+  // item（入切だけを持つキーの 1 項目）を渡したら、その層のその項目だけを外す（ほかの項目は残す）
+  const only = item !== undefined ? keys.filter((key) => ENABLED_ONLY.has(key)) : [];
+  for (const key of only) {
+    const flat = flatEnabled(layer[key]);
+    delete flat[item];
+    const value = unflatEnabled(flat);
+    if (value === undefined) delete layer[key];
+    else layer[key] = value;
+  }
+  clearLayer(layer, keys.filter((key) => !only.includes(key)), backendId);
   return recompose(prefs, next, [...keys, ...(backendId ? ['backends'] : [])]);
 }
 
